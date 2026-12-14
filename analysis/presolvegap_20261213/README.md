@@ -9,7 +9,7 @@ cutgap_20261213 の README の 1・3 節で「前処理の差」とされた問�
   - `hmap.py 問題 off`: HiGHS の前処理で消えた列を、後処理で戻した乱数の点から「固定」と「同値・補の置き換え」に分け、どちらが LP を上げるかを測る。
   - `cmpfix.py 問題 off 書き出し`: HiGHS の整数列の固定と、当方の前処理の後の境界 (`ENOMOTO_MIP_DIAG_PREDUMP` の `C` 行) を比べ、元の LP に入れた値を出す。
   - `rowkinds.py 問題`: 行の種類 (長さ・全部 0-1 か・等式か) を数える。
-  - `run.py`・`tags.json`・`plan1.sh`・`agg1.py`: 5 節の計測と集計。`plan2.sh`・`agg2.py`・`res2_*.jsonl`・`plan2a.out`・`plan2b.out`: 6 節。`plan3.sh`・`agg3.py`・`res3_*.jsonl`・`plan3a.out`・`plan3b.out`: 7 節。`plan4.sh`・`agg4.py`・`res4_*.jsonl`・`plan4a.out`・`plan4b.out`: 8 節。`fuzz.sh`・`fuzz_def.out`: 9 節。`plan5.sh`・`plan5.out`・`res5_clq.jsonl`: 10 節。`plan6.sh`・`plan6.out`・`res6_clq.jsonl`: 12 節。結果は `res1_*.jsonl`、`plan1a.out`・`plan1b.out`、ログは `logs/` (gzip)。
+  - `run.py`・`tags.json`・`plan1.sh`・`agg1.py`: 5 節の計測と集計。`plan2.sh`・`agg2.py`・`res2_*.jsonl`・`plan2a.out`・`plan2b.out`: 6 節。`plan3.sh`・`agg3.py`・`res3_*.jsonl`・`plan3a.out`・`plan3b.out`: 7 節。`plan4.sh`・`agg4.py`・`res4_*.jsonl`・`plan4a.out`・`plan4b.out`: 8 節。`fuzz.sh`・`fuzz_def.out`: 9 節。`plan5.sh`・`plan5.out`・`res5_clq.jsonl`: 10 節。`plan6.sh`・`plan6.out`・`res6_clq.jsonl`: 12 節。`plan7.sh`・`plan7.out`・`res7_clq.jsonl`: 13 節。結果は `res1_*.jsonl`、`plan1a.out`・`plan1b.out`、ログは `logs/` (gzip)。
 
 ## 1. まとめ
 
@@ -375,3 +375,28 @@ cutgap_20261213 の README の 1・3 節で「前処理の差」とされた問�
 - 次の候補 (どちらも固定の数なし):
   - 窓の成果が 0 になった所で、それまでに見つけたクリーク (行 S と足し手 G) を LP に足して解き直し、新しい点で窓を続ける。LP の手間は窓の手間に数える。
   - 根で、カットのループの中で小数の列を探る形 (FKBv の LAZYPROBE と同じ考え) に任せる。
+
+## 13. LAZYPROBE (FKBv、src/mip/lazyprobe.rs) と PRBCLQ=2v の比べ (HEAD5 の依頼、plan7)
+
+- 版 d3754dbefa (LAZYPROBE の直し 01133c0df を含む)、1T、種 1、300 秒。
+- 形: ed = 既定、c2v = `PRBCLQ=2v`、lz = `LAZYPROBE=1`、lzv = 両方。
+- 台本 `plan7.sh`、結果 `res7_clq.jsonl`、ログ `logs/plan7_logs.tar.gz`。
+- 根の下界 (root bound) は ROOTLPP の行の値 (根のカットのループの後)。
+- 全部探る形 (`2`・`2s`) は 10・12 節 (plan5・plan6) の値。
+
+| 形 | medium 根の下界 | medium 300 秒の解 / 下界 | sprint02 | eil33-2 | turama |
+|---|---|---|---|---|---|
+| ed | 56.56 (plan6 の ed は 55.97) | 825 / 57 | 82.8 秒 | 38.9 秒 | 時間切れ |
+| 全部探る (`2`・`2s`、plan5・6) | **79.22** | 715〜720 | 34.5〜39.3 秒 | 59.4〜72.2 秒 | 時間切れ |
+| c2v | 48.66 | 641 / 49 | 175.7 秒 | 50.9 秒 | 時間切れ |
+| lz | 55.97 | 677 / 56 | 296.7 秒 | 91.4 秒 | 時間切れ |
+| lzv | 47.40 | 771 / 48 | 173.0 秒 | 46.7 秒 | 時間切れ |
+
+- medium の得 (根の下界 56 → 79) が出るのは、前処理で全部の列を探り、クリーク行の拡張に入れたときだけ。
+- LAZYPROBE では戻らない。
+  - カットのループの中で 8 ラウンドに 3224 列を探り、LP は 41.5 → 56.0 まで上がる。
+  - それでも既定のカットのループが届く値 (56.6) と同じ所で止まる。
+  - 根で探って得た組 (80 万組) はクリーク表とカットの元には入るが、前処理の段のクリーク行の拡張には入らないため、とみられる。
+- `2v` は medium で根の下界を下げる (56.6 → 47〜49)。原因は未調べ。x* が正の列だけで止めた半端な拡張が、後のカットのループの働きを変えているとみられる。
+- sprint02・eil33-2 では、LAZYPROBE (lz) は 1T の時間を延ばす (82.8 → 296.7 秒、38.9 → 91.4 秒)。turama はどの形も時間切れで差なし。
+- まとめ: この 4 問では、LAZYPROBE も `2v` も既定より良くならない。medium の得は「前処理で全部の列を探ってクリーク行を拡張する」形 (`2`・`2s`) にしかなく、根での探り (LAZYPROBE) は代わりにならない。
