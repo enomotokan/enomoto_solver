@@ -4470,8 +4470,8 @@ fn memb_diag() -> bool {
     env_str!("ENOMOTO_MIP_MEMB_DIAG").is_some()
 }
 
-/// `ENOMOTO_MIP_MEM2` の `b` の上限 [バイト]: `ENOMOTO_T_MIP_MEM2_BUDGET_MB` (> 0) があればその値、なければ使えるメモリ (cgroup の
-/// 上限 − 今の使用量 と /proc/meminfo の MemAvailable の小さい方、最初に呼んだときの値) × `ENOMOTO_T_MIP_MEM2_FRAC` (既定 0.3)。
+/// `ENOMOTO_MIP_MEM2` の `b` の上限 [バイト]: `ENOMOTO_T_MIP_MEM2_BUDGET_MB` (> 0) があればその値、なければ使えるメモリ (cgroup で
+/// 使える量 ([`cgroup_avail`]、返せるページキャッシュを除く) と /proc/meminfo の MemAvailable の小さい方、最初に呼んだときの値) × `ENOMOTO_T_MIP_MEM2_FRAC` (既定 0.3)。
 /// どちらも読めなければ 4 GB × `ENOMOTO_T_MIP_MEM2_FRAC` / 0.3。
 pub(super) fn mem2_budget() -> usize {
     static V: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
@@ -4481,12 +4481,7 @@ pub(super) fn mem2_budget() -> usize {
             return (mb * 1048576.0) as usize;
         }
         let frac = tunable!("ENOMOTO_T_MIP_MEM2_FRAC", 0.3, f64);
-        let read = |p: &str| std::fs::read_to_string(p).ok().and_then(|t| t.trim().parse::<f64>().ok());
-        let cg = match (read("/sys/fs/cgroup/memory.max"), read("/sys/fs/cgroup/memory.current")) {
-            (Some(mx), Some(cur)) => Some(mx - cur),
-            (Some(mx), None) => Some(mx),
-            _ => read("/sys/fs/cgroup/memory/memory.limit_in_bytes").map(|mx| mx - read("/sys/fs/cgroup/memory/memory.usage_in_bytes").unwrap_or(0.0)),
-        };
+        let cg = cgroup_avail();
         let avail = std::fs::read_to_string("/proc/meminfo")
             .ok()
             .and_then(|t| t.lines().find(|l| l.starts_with("MemAvailable:")).and_then(|l| l.split_whitespace().nth(1)).and_then(|v| v.parse::<f64>().ok()))
@@ -4532,41 +4527,140 @@ pub(crate) fn rss_bytes() -> Option<u64> {
     t.split_whitespace().nth(1)?.parse::<u64>().ok().map(|p| p * 4096)
 }
 
-/// 自分の属する cgroup の (メモリの上限, 使用量) [バイト] (v1 は /proc/self/cgroup の memory の階層と、その親の上限の最小。v2 は memory.max)。
-fn cgroup_mem() -> Option<(f64, f64)> {
-    let read = |p: &str| std::fs::read_to_string(p).ok().and_then(|t| t.trim().parse::<f64>().ok());
+/// 自分の属する cgroup で使えるメモリ [バイト] (cgroup がなければ `None`)。[`cgroup_avail_at`] を `/sys/fs/cgroup` と
+/// `/proc/self/cgroup` で呼ぶ。
+fn cgroup_avail() -> Option<f64> {
     let cg = std::fs::read_to_string("/proc/self/cgroup").ok()?;
-    for l in cg.lines() {
+    cgroup_avail_at(std::path::Path::new("/sys/fs/cgroup"), &cg)
+}
+
+/// cgroup の階層 (`root` の下、`cgroup` は /proc/self/cgroup の中身) で使えるメモリ [バイト]: 上限のある各階層の
+/// 「上限 − (使用量 − 返せるページキャッシュ)」の最小。返せるページキャッシュは memory.stat の、v1 は `total_inactive_file`
+/// (階層の合計。usage_in_bytes も階層の合計)、v2 は `inactive_file` (docker・kubelet の working set と同じ考え)。
+/// v1 の usage_in_bytes・v2 の memory.current にはページキャッシュが入るので、引かないとビルドやファイルの読み込みの後
+/// (キャッシュが数 GB) に使える量を低く見積もり、`ENOMOTO_MIP_MEMCAP` が早く止めた (2026-12-14、analysis/memcap_cache_20261214)。
+/// v1 の memory の行を先に見る (v1 と v2 が混ざった機械では v2 の `0::/` に中身がない。[`crate::memguard`] と同じ順)。
+/// v1 の上限なしは 2^63 近くの値なので 1e18 以上を上限なしとみなす (以前と同じ)。v2 の上限なしは `max` で、数として読めない。
+fn cgroup_avail_at(root: &std::path::Path, cgroup: &str) -> Option<f64> {
+    let read = |p: &std::path::Path, f: &str| std::fs::read_to_string(p.join(f)).ok().and_then(|t| t.trim().parse::<f64>().ok());
+    let stat = |p: &std::path::Path, key: &str| {
+        std::fs::read_to_string(p.join("memory.stat")).ok().and_then(|t| {
+            t.lines().find_map(|l| {
+                let mut it = l.split_whitespace();
+                (it.next() == Some(key)).then(|| it.next().and_then(|v| v.parse::<f64>().ok())).flatten()
+            })
+        })
+    };
+    // base から path の各階層を上へたどり、上限のある階層の「上限 − 返せない使用量」の最小
+    let walk = |base: std::path::PathBuf, path: &str, lim_f: &str, use_f: &str, inact: &str| -> Option<f64> {
+        let mut p = base.join(path.trim_start_matches('/'));
+        let mut best: Option<f64> = None;
+        loop {
+            if let Some(lim) = read(&p, lim_f).filter(|&x| x < 1e18) {
+                let usage = read(&p, use_f).unwrap_or(0.0);
+                let cache = stat(&p, inact).unwrap_or(0.0);
+                let a = lim - (usage - cache).max(0.0);
+                best = Some(best.map_or(a, |b: f64| b.min(a)));
+            }
+            if p == base || !p.pop() || !p.starts_with(&base) {
+                break;
+            }
+        }
+        best
+    };
+    let lines = || cgroup.lines().filter_map(|l| {
         let mut it = l.splitn(3, ':');
-        let (_, ctl, path) = (it.next()?, it.next()?, it.next()?);
+        Some((it.next()?, it.next()?, it.next()?))
+    });
+    for (_, ctl, path) in lines() {
         if ctl.split(',').any(|c| c == "memory") {
-            // v1: 階層を上へたどって上限の最小を取る
-            let mut p = std::path::PathBuf::from(format!("/sys/fs/cgroup/memory{}", path));
-            let usage = read(&format!("{}/memory.usage_in_bytes", p.display()));
-            let mut lim = f64::INFINITY;
-            loop {
-                if let Some(x) = read(&format!("{}/memory.limit_in_bytes", p.display())) {
-                    lim = lim.min(x);
-                }
-                if p.as_os_str() == "/sys/fs/cgroup/memory" || !p.pop() {
-                    break;
-                }
+            if let Some(a) = walk(root.join("memory"), path, "memory.limit_in_bytes", "memory.usage_in_bytes", "total_inactive_file") {
+                return Some(a);
             }
-            if lim.is_finite() && lim < 1e18 {
-                return Some((lim, usage.unwrap_or(0.0)));
-            }
-        } else if ctl.is_empty() {
-            let base = format!("/sys/fs/cgroup{}", path);
-            if let (Some(mx), cur) = (read(&format!("{}/memory.max", base)), read(&format!("{}/memory.current", base))) {
-                return Some((mx, cur.unwrap_or(0.0)));
+        }
+    }
+    for (_, ctl, path) in lines() {
+        if ctl.is_empty() {
+            if let Some(a) = walk(root.to_path_buf(), path, "memory.max", "memory.current", "inactive_file") {
+                return Some(a);
             }
         }
     }
     None
 }
 
+#[cfg(test)]
+mod cgroup_avail_tests {
+    use super::cgroup_avail_at;
+    use std::path::{Path, PathBuf};
+
+    fn dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("enomoto_cgav_{}_{}", name, std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+    fn put(d: &Path, f: &str, v: &str) {
+        std::fs::create_dir_all(d).unwrap();
+        std::fs::write(d.join(f), v).unwrap();
+    }
+
+    /// v1: 上限のある階層の「上限 − (使用量 − total_inactive_file)」の最小。キャッシュは使える分に戻る。
+    #[test]
+    fn v1_subtracts_inactive_file() {
+        let r = dir("v1");
+        let leaf = r.join("memory/a/b");
+        put(&leaf, "memory.limit_in_bytes", "1000");
+        put(&leaf, "memory.usage_in_bytes", "700");
+        put(&leaf, "memory.stat", "cache 600\ninactive_file 10\ntotal_inactive_file 500\n");
+        // 親は上限なし (2^63 近く)
+        put(&r.join("memory/a"), "memory.limit_in_bytes", "9223372036854771712");
+        put(&r.join("memory/a"), "memory.usage_in_bytes", "900");
+        let cg = "4:memory:/a/b\n0::/\n";
+        assert_eq!(cgroup_avail_at(&r, cg), Some(1000.0 - (700.0 - 500.0)));
+        // 親の上限のほうがきついときは親で決まる
+        put(&r.join("memory/a"), "memory.limit_in_bytes", "950");
+        put(&r.join("memory/a"), "memory.stat", "total_inactive_file 100\n");
+        assert_eq!(cgroup_avail_at(&r, cg), Some(950.0 - (900.0 - 100.0)));
+        // memory.stat が読めなければ以前と同じ (上限 − 使用量)
+        std::fs::remove_file(leaf.join("memory.stat")).unwrap();
+        std::fs::remove_file(r.join("memory/a/memory.stat")).unwrap();
+        put(&r.join("memory/a"), "memory.limit_in_bytes", "9223372036854771712");
+        assert_eq!(cgroup_avail_at(&r, cg), Some(300.0));
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    /// v2: memory.max − (memory.current − inactive_file)。`max` は上限なし。
+    #[test]
+    fn v2_subtracts_inactive_file() {
+        let r = dir("v2");
+        put(&r.join("s"), "memory.max", "2000\n");
+        put(&r.join("s"), "memory.current", "1500\n");
+        put(&r.join("s"), "memory.stat", "anon 300\nfile 1200\ninactive_file 1100\nactive_file 100\n");
+        put(&r, "memory.max", "max\n");
+        assert_eq!(cgroup_avail_at(&r, "0::/s\n"), Some(2000.0 - (1500.0 - 1100.0)));
+        // コンテナの中 (cgroup の名前空間で 0::/) は根の memory.max を見る
+        put(&r, "memory.max", "4000\n");
+        put(&r, "memory.current", "3000\n");
+        put(&r, "memory.stat", "inactive_file 2500\n");
+        assert_eq!(cgroup_avail_at(&r, "0::/\n"), Some(3500.0));
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    /// cgroup に上限がない (v1 の上限なし・v2 の max・ファイルなし) ときは None (MemAvailable だけで決まる)。
+    #[test]
+    fn no_limit_is_none() {
+        let r = dir("none");
+        put(&r.join("memory/x"), "memory.limit_in_bytes", "9223372036854771712");
+        put(&r, "memory.max", "max\n");
+        assert_eq!(cgroup_avail_at(&r, "4:memory:/x\n0::/\n"), None);
+        assert_eq!(cgroup_avail_at(&r, ""), None);
+        let _ = std::fs::remove_dir_all(&r);
+    }
+}
+
 /// `ENOMOTO_MIP_MEMCAP` の使えるメモリ [バイト]: `ENOMOTO_T_MIP_MEMCAP_MB` (> 0) があればその値、なければ最初に呼んだときの
-/// (cgroup の上限 − 使用量 と MemAvailable の小さい方) + 自分の RSS (自分の今の持ち物も使える分に数える)。
+/// (cgroup で使える量 ([`cgroup_avail`]、返せるページキャッシュを除く) と MemAvailable の小さい方) + 自分の RSS (自分の今の持ち物も使える分に数える)。
 pub(super) fn memcap_limit() -> u64 {
     static V: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *V.get_or_init(|| {
@@ -4578,7 +4672,7 @@ pub(super) fn memcap_limit() -> u64 {
             .ok()
             .and_then(|t| t.lines().find(|l| l.starts_with("MemAvailable:")).and_then(|l| l.split_whitespace().nth(1)).and_then(|v| v.parse::<f64>().ok()))
             .map(|kb| kb * 1024.0);
-        let cg = cgroup_mem().map(|(mx, cur)| mx - cur);
+        let cg = cgroup_avail();
         let a = match (cg, avail) {
             (Some(c), Some(v)) => c.min(v),
             (Some(c), None) => c,
