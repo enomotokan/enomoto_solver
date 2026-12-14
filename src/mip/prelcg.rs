@@ -3077,7 +3077,8 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
             // 試作 `ENOMOTO_MIP_PRBENUM` ([`super::lcg::Engine::prbenum`]): `k` は列挙の止めの物差しに直前の巡の列の調べの得 ÷ 手間を渡す
             // (なければ 0 = 止めない)、`a` は列挙を列の調べの後に回す
             let (pk, pa_after) = (super::lcg::Engine::prbenum('k'), super::lcg::Engine::prbenum('a') && time_cut.is_none());
-            eng.probe_enum = eng.probe_full && enum_on && !pa_after;
+            // 試作 `ENOMOTO_MIP_PRBENUM` の `c` ([`super::lcg::Engine::prbenum`]): 列挙はこの呼び出しの 1 巡目だけ
+            eng.probe_enum = eng.probe_full && enum_on && !pa_after && !(super::lcg::Engine::prbenum('c') && passes > 0);
             eng.enum_ref = pk.then(|| PRB_SWEEP_EFF.with(|c| c.get()).unwrap_or(0.0));
             let acc0 = eng.sweep_acc;
             // 試作 `ENOMOTO_MIP_PRBGAIN` ([`prbgain`]): 置き換え (`P`) の巡で、塊の数が 2 の冪になるたびにそれまでの成果を見て、0 なら止める

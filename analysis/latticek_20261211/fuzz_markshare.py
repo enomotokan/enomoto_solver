@@ -5,12 +5,14 @@
 行によってなし、下限 0 か −2〜2、上限は無限か有限、連続か整数、費用 c は 1・2.5・0.1、固定の列、目的の定数、最大化。
 判定: 状態が同じで最適値が相対 1e-6 で一致し、当方の点が元の問題で許容誤差 1e-6 で実行可能で目的値が一致。HiGHS と比べた回で、HiGHS が
 実行不能か当方より悪い値を言い、当方の解が元の問題を満たすなら REFBAD (比べ先の誤り) とし、誤答 (BAD) に数えない。
-使い方: ENOMOTO_MIP_HNFPRE_LAT=k python fuzz_markshare.py 問題数 [開始seed]。スレッド数は ENOMOTO_MIP_THREADS (既定 1)。"""
+使い方: python fuzz_markshare.py (層は既定で入る。ENOMOTO_MIP_HNFPRE_LAT=0 で切った道も試せる) 問題数 [開始seed]。スレッド数は ENOMOTO_MIP_THREADS (既定 1)。"""
 import itertools, os, random, re, sys, tempfile, time
 os.environ.setdefault("ENOMOTO_MIP_THREADS", "1")
 # 時間の上限なしで解くので、層の手間の上限を 5 秒分にする (既定の 600 秒分では、水準 k の大きい問題で 1 問に長くかかる。
 # 上限で諦めた問題は普通の解き方に戻るので、その道も確かめられる)
 os.environ.setdefault("ENOMOTO_T_MIP_HNFPRE_LAT_K_NOTL_SECS", "5")
+# 層の行 (HNFPRE_LAT_K) は ENOMOTO_MIP_LOG のときだけ出る (既定化の後)。層の結果を数えるために付ける
+os.environ.setdefault("ENOMOTO_MIP_LOG", "1")
 import highspy
 from enomoto_solver import Model
 inf = float("inf")

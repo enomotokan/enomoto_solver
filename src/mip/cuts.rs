@@ -57,7 +57,9 @@ pub fn with_intvub_mode<R>(m: u8, f: impl FnOnce() -> R) -> R {
 /// その余裕が単純な上下限の余裕以下なら LP 値が整数でなくても使う。連続列の同点の扱い (`ENOMOTO_MIP_VB_TIE_OLD` でない既定) と同じ考え。
 /// 使えなければモード 2 と同じ)
 pub fn intvub_mode() -> u8 {
-    INTVUB_FORCE.with(|c| c.get()).unwrap_or(0)
+    // 試作 `ENOMOTO_MIP_INTVUB_ALL=<1|2|3>` (既定は切、analysis/highsgap_20261214 の 5 位): 全部の分離で、上の動き方で一般整数列を
+    // 変数上下限で置き換える ([`with_intvub_mode`] で決めた所はそちらを使う)。HiGHS は `HighsTransformedLp` でいつも置き換える
+    INTVUB_FORCE.with(|c| c.get()).unwrap_or_else(|| env_str!("ENOMOTO_MIP_INTVUB_ALL").and_then(|v| v.parse::<u8>().ok()).filter(|&m| m <= 3).unwrap_or(0))
 }
 
 impl VarBounds {
@@ -441,7 +443,7 @@ fn small_denom(v: f64, maxden: u64, tol: f64) -> Option<u64> {
 }
 
 /// SCIP の `SCIPcalcIntegralScalar` (分母 10000・倍率 10000 まで) の近似: `vals` を全部整数にする最小の正の倍率
-fn int_scalar(vals: &[f64]) -> Option<f64> {
+pub(crate) fn int_scalar(vals: &[f64]) -> Option<f64> {
     fn gcd(a: u64, b: u64) -> u64 {
         if b == 0 { a } else { gcd(b, a % b) }
     }
