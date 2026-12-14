@@ -29,6 +29,10 @@ pub struct Substitution {
     pub rhs: f64,
     /// 消去変数の係数 (ピボット)。
     pub coeff: f64,
+    /// 消去したときの `x[var]` の境界 (後処理で丸めに使う、[`Self::value_clamped`])。知らなければ ±∞
+    pub lb: f64,
+    /// 同上の上限
+    pub ub: f64,
 }
 
 impl Substitution {
@@ -40,6 +44,40 @@ impl Substitution {
             rhs -= v * x[k];
         }
         rhs / self.coeff
+    }
+
+    /// 後処理で使う値: [`Self::value`] が境界 `[lb, ub]` を越え、越えた分に係数を掛けた行の変化 |coeff|·越えた量 が
+    /// `TOL`·(1 + |rhs|) 以下で、境界へ丸めた後の行の残差も同じ許容に収まるなら、境界へ丸める (それ以外は今の値のまま、
+    /// 最後の確かめに任せる)。係数のごく小さい等式で代入した列は、右辺と Σ の 1 ULP 程度の差が 1/|coeff| 倍に拡がって
+    /// 境界を破る (fuzz_smallcoef 種 1560: 係数 1.6e-9 で 6e-15 の差が x = −3.9e-6 になり下限 0 を破った。
+    /// analysis/smallcoef_20261211 の 9 節)。`ENOMOTO_T_SUBST_CLAMP=0` で前の形 (丸めない)
+    pub fn value_clamped(&self, x: &[f64]) -> f64 {
+        let v = self.value(x);
+        // 診断 `ENOMOTO_DEBUG_SUBST_CLAMP` (振る舞いは変えない): 境界を越えた代入の値を出す
+        if env_str!("ENOMOTO_DEBUG_SUBST_CLAMP").is_some() && !(self.lb <= v && v <= self.ub) || env_str!("ENOMOTO_DEBUG_SUBST_CLAMP").is_some_and(|w| w == "all") {
+            eprintln!("SUBST_CLAMP: var {} value {v:e} bounds [{:e}, {:e}] coeff {:e} rhs {:e}", self.var, self.lb, self.ub, self.coeff, self.rhs);
+        }
+        let b = if v < self.lb {
+            self.lb
+        } else if v > self.ub {
+            self.ub
+        } else {
+            return v;
+        };
+        if tunable!("ENOMOTO_T_SUBST_CLAMP", 1usize, usize) == 0 {
+            return v;
+        }
+        let tol = TOL * (1.0 + self.rhs.abs());
+        if !(self.coeff.abs() * (v - b).abs() <= tol) {
+            return v;
+        }
+        let act = self.terms.iter().fold(self.coeff * b, |s, &(k, a)| s + a * x[k]);
+        if (act - self.rhs).abs() <= tol { b } else { v }
+    }
+
+    /// 境界を知らない代入式 (後処理で丸めない)
+    pub fn new(var: usize, terms: Vec<(usize, f64)>, rhs: f64, coeff: f64) -> Self {
+        Substitution { var, terms, rhs, coeff, lb: f64::NEG_INFINITY, ub: f64::INFINITY }
     }
 }
 
@@ -314,7 +352,7 @@ pub fn eliminate_singleton_equalities_view(n: usize, a: &FaerCsr, b: &[f64], gv:
             *intsing_stats.entry(format!("{kind}/{bnd}/{cst}/rhs{}/add{rows_added}", if rhs == 0.0 { "0" } else { "≠0" })).or_insert(0usize) += 1;
             intsing_len += terms.len();
         }
-        substitutions.push(Substitution { var: j, terms, rhs, coeff });
+        substitutions.push(Substitution { var: j, terms, rhs, coeff, lb: lb[j], ub: ub[j] });
         eliminated_rows[i] = true;
     }
     if intsing_log && !intsing_stats.is_empty() {

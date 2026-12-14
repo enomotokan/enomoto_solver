@@ -462,7 +462,7 @@ impl SbInherit {
 }
 
 /// 待ち行列。
-/// 試作 `ENOMOTO_MIP_QWEIGHT_EXACT` ([`qweight_exact`]、INCRAUDIT 2026-12-11、analysis/hotspot_20261211/README.md 6 節の 1): ノードの重み
+/// `ENOMOTO_MIP_QWEIGHT_EXACT` (既定) ([`qweight_exact`]、INCRAUDIT 2026-12-11、analysis/hotspot_20261211/README.md 6 節の 1): ノードの重み
 /// Σ 0.5^min(深さ, 2000) を、2^-2000 を単位にした整数 (64 ビットの 33 語、下の語から) で正確に持つ。待ち行列の出し入れで差分に足し引きし
 /// (整数なのでずれはたまらない)、読むときに 1 回だけ正しく丸める ([`Self::to_f64`]。足す順によらず同じ値)。
 /// 今の形 (待ち行列の順に f64 で足す) とは最後の桁が違いうる
@@ -534,12 +534,12 @@ impl ExactWeight {
     }
 }
 
-/// 試作 `ENOMOTO_MIP_QWEIGHT_EXACT` (既定では使わない): 待ち行列の重み Σ 0.5^深さ を [`ExactWeight`] で差分に持って読む
-/// (`alns_rates`・`lcg_open_weight`・`adapt_tree_f`・`submipbank`・木の重みの判定)。今の形 (毎ノード待ち行列の全部を f64 で足す) とは最後の桁が
-/// 違いうるので道筋が変わりうる。`1` で入れる
+/// `ENOMOTO_MIP_QWEIGHT_EXACT` (既定で使う、2026-12-11 に利用者の判断で既定化。analysis/hotspot_20261211/README.md の 6.2 節):
+/// 待ち行列の重み Σ 0.5^深さ を [`ExactWeight`] で差分に持って読む (`alns_rates`・`lcg_open_weight`・`adapt_tree_f`・`submipbank`・木の重みの判定)。
+/// 足す順によらず正しく丸めた 1 つの値になる。`0` で前の形 (毎ノード待ち行列の全部を f64 で足す。最後の桁が違いうるので道筋が変わりうる)
 pub fn qweight_exact() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| env_str!("ENOMOTO_MIP_QWEIGHT_EXACT").is_some_and(|v| v == "1"))
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_QWEIGHT_EXACT").is_none_or(|v| v != "0"))
 }
 
 pub struct NodeQueue {
@@ -787,7 +787,7 @@ impl NodeQueue {
     }
 
     /// 待ち行列のノードの重み Σ 0.5^min(深さ, 2000) に、ほかのノードの深さ `extra` の重みを足した正確な和を、1 回だけ丸めて返す
-    /// ([`ExactWeight`]、試作 `ENOMOTO_MIP_QWEIGHT_EXACT`)
+    /// ([`ExactWeight`]、`ENOMOTO_MIP_QWEIGHT_EXACT` (既定))
     pub fn weight_exact(&self, extra: impl IntoIterator<Item = usize>) -> f64 {
         let mut w = self.wexact.clone();
         for d in extra {
@@ -976,7 +976,7 @@ pub fn node_bytes(n: &OpenNode) -> usize {
 
 #[cfg(test)]
 mod tests {
-    /// [`ExactWeight`] (試作 `ENOMOTO_MIP_QWEIGHT_EXACT`): 足し引きした後の値が、正確な和を 1 回丸めた値になる。
+    /// [`ExactWeight`] (`ENOMOTO_MIP_QWEIGHT_EXACT` (既定)): 足し引きした後の値が、正確な和を 1 回丸めた値になる。
     /// 正確に表せる和 (深さの幅が狭い) は f64 で足した値と同じ、非正規化数・0 への丸め・同じ近さの偶数への丸めも IEEE のとおり
     #[test]
     fn exact_weight_rounds_once() {

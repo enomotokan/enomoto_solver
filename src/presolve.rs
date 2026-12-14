@@ -102,11 +102,22 @@ thread_local! {
     /// 試作 `ENOMOTO_MIP_FMELIM` ([`fmelim`]) を回してよいか。外側の最初の解き (再スタート・部分問題・成分でない) の最初の前処理の
     /// 呼び出しの間だけ `true` (呼び出し側 `mip::solve_problem_inner` が立てて下ろす。analysis/fmelim_20261211 の 6 節)
     static FMELIM_ALLOWED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// この解きの最初の前処理で [`fmelim`] が列を 1 本以上消したか ([`fmelim_fired`]。外側の最初の解きの前処理を始めるときに下ろす)
+    static FMELIM_FIRED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// [`FMELIM_ALLOWED`] を立てる・下ろす。
+/// [`FMELIM_ALLOWED`] を立てる・下ろす。立てるとき (外側の最初の解きの最初の前処理) は [`FMELIM_FIRED`] も下ろす。
 pub(crate) fn set_fmelim_allowed(on: bool) {
     FMELIM_ALLOWED.with(|c| c.set(on));
+    if on {
+        FMELIM_FIRED.with(|c| c.set(false));
+    }
+}
+
+/// この解きで [`fmelim`] が列を消したか (段 3: 消したときだけ、プロービングの後のかけ直しを行の減りの見込みで止める
+/// `mip::represolve_after_probe` の `PRR_PRECHECK` を使う。analysis/fmelim_20261211 の 7 節)。
+pub(crate) fn fmelim_fired() -> bool {
+    FMELIM_FIRED.with(|c| c.get())
 }
 
 /// 整数最適化用の前処理: 整数列の印 `is_int` を付けて [`run_extended`] を実行する。スケーリングはしない
@@ -444,7 +455,7 @@ impl PostsolveStep {
     /// 後処理を 1 段適用する (ログを逆順に適用する呼び出し側が使う)。
     pub fn apply(&self, x: &mut [f64]) {
         match self {
-            PostsolveStep::Sub(sub) => x[sub.var] = sub.value(x),
+            PostsolveStep::Sub(sub) => x[sub.var] = sub.value_clamped(x),
             PostsolveStep::ParallelCol(sub) => sub.apply(x),
             PostsolveStep::Forcing(fc) => fc.apply(x),
             PostsolveStep::Slack(sc) => sc.apply(x),
@@ -893,6 +904,9 @@ pub fn run_extended(
                     "FMELIM: columns {} rows removed {} added {} nonzeros {} -> {}",
                     st.cols, st.rows_removed, st.rows_added, st.nnz_before, st.nnz_after
                 );
+            }
+            if st.cols > 0 {
+                FMELIM_FIRED.with(|c| c.set(true));
             }
             for s in recs {
                 lb[s.var] = 0.0;
@@ -1743,12 +1757,12 @@ fn presolve_output_hash(a: &FaerCsr, b: &[f64], g: &FaerCsr, h: &[f64], c: &[f64
 mod tests {
     use super::*;
 
-    /// [`PostsolveStep::cols`] が、後処理の 1 段が値を書く列をすべて含む (知識の倉庫の写し `know::rebase` は、これに出ない列の値が
+    /// [`PostsolveStep::cols`] が、後処理の 1 段が値を書く列をすべて含む (再スタートの持ち越しの写し `carry::rebase` は、これに出ない列の値が
     /// 尺度 d の掛け算だけで戻ると仮定する)。どの段も、`cols` に出ない列の値を変えない
     #[test]
     fn postsolve_step_cols_cover_written_columns() {
         let steps = vec![
-            PostsolveStep::Sub(colsingleton::Substitution { var: 1, terms: vec![(0, 2.0), (3, -1.0)], rhs: 5.0, coeff: 4.0 }),
+            PostsolveStep::Sub(colsingleton::Substitution::new(1, vec![(0, 2.0), (3, -1.0)], 5.0, 4.0)),
             PostsolveStep::ParallelCol(parallelcols::Substitution { var: 2, kept: 4, s: 3.0, var_lb: 0.0, var_ub: 2.0, kept_lb: -1.0 }),
             PostsolveStep::Forcing(forcingcol::ForcingCol { var: 5, lb: 0.0, ub: f64::INFINITY, rows: vec![(vec![(0, 1.0), (3, 1.0)], 4.0, -1.0)], int: false }),
             PostsolveStep::Slack(slackcol::SlackCol { var: 6, lb: 0.0, ub: 3.0, rows: vec![(vec![(0, 1.0)], 2.0, 1.0)] }),

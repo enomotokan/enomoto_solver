@@ -79,7 +79,7 @@ fn key(c: &[Lit]) -> Key {
 }
 
 /// 溜めごとの記録 ([`LitConflictPool::simp_track`]。前処理の LCG と木の LCG の溜めを混ぜない)
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct Track {
     /// 手を入れた節 → 手を入れる前の使われ方 (探索の手間あたりの回数)
     touched: HashMap<Key, f64>,

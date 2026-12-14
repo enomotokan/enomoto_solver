@@ -1,0 +1,14 @@
+HNFPRE: round 0 eq 0 int_eq 0 rat_skip 0 comps 1 done 1 gave_up 0 cols 26 rank 1 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: ROWDOM: 0 dominated sides of 171 rows (0 rows dropped, 0 ranged rows lose one side), 542 pairs compared (0.000s)
+SEPPROF restarts 0 rounds 6 (ms/round): round 4.7 | face prep 0.0 face LP 0.0 (0 solves, 0 used) | pool 0.0 select 0.1 add_rows 0.0 LP 0.4 remove 0.0
+SEPPROF restarts 0   sep@cur 2.8: setup 0.0 rows 0.3 zerohalf 0.0 clique 0.0 implbd 0.0 path_highs 1.4 path 0.4 tab_select 0.0 tab_btran_agg 0.2 tab_gen 0.4 mcf 0.0 finish(in) 0.3 | raw 1521 fin 1521
+SEPPROF restarts 0   sep@face 0.0: setup 0.0 rows 0.0 zerohalf 0.0 clique 0.0 implbd 0.0 path_highs 0.0 path 0.0 tab_select 0.0 tab_btran_agg 0.0 tab_gen 0.0 mcf 0.0 finish(in) 0.0 | raw 0 fin 0
+SEPPROF restarts 0   tableau (parallel form, main thread) per round: btran 0.0 aggregate 0.0 send wait 0.0 drain wait 0.0 | rows 0
+SEPPROF restarts 0   generate_cuts (this thread) per round: calls 1871 mean nnz 7 substituted 1871 raw 252 | subst 0.3 cmir 1.1 extcover 0.1 flowcover 0.4
+SEPPROF restarts 0   cands/chosen per round: rows 10.0/1.5 (face 0.0/0.0, chosen mean nnz 4) implbd 0.3/0.5 (face 0.0/0.0, chosen mean nnz 2) path_highs 45.5/2.0 (face 0.0/0.0, chosen mean nnz 5) path 15.3/0.7 (face 0.0/0.0, chosen mean nnz 6) tableau 52.0/4.5 (face 0.0/0.0, chosen mean nnz 14)
+FACETIME root restarts 0 rounds 6: sep 0.02s (face 0.00s, 0 vertices), LP 0.00s, loop 0.04s, obj -4.3000000000e1
+MIP: RLPPU ROOTLPP: rounds 1, objective propagation would fix 0 (tightened 0), reduced costs of the current LP would fix 0, applied: fixed 0 (LP re-solves 0), cutoff -4.0999959999e1, thread 0
+MIP: MEMCAP: tid 0 limit 3836 MB peak rss 67 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: RCSTRONG: knapsack row (all threads, cumulative): calls 0, pruned 0, tightened 0, built 1 (mean length 0.0)
+{"status": "node_limit", "objective": -40.0, "bound": -43.0, "nodes": 1, "time": 0.1022385590003978}

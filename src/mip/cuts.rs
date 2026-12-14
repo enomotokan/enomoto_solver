@@ -57,7 +57,9 @@ pub fn with_intvub_mode<R>(m: u8, f: impl FnOnce() -> R) -> R {
 /// その余裕が単純な上下限の余裕以下なら LP 値が整数でなくても使う。連続列の同点の扱い (`ENOMOTO_MIP_VB_TIE_OLD` でない既定) と同じ考え。
 /// 使えなければモード 2 と同じ)
 pub fn intvub_mode() -> u8 {
-    INTVUB_FORCE.with(|c| c.get()).unwrap_or(0)
+    // 試作 `ENOMOTO_MIP_INTVUB_ALL=<1|2|3>` (既定は切、analysis/highsgap_20261214 の 5 位): 全部の分離で、上の動き方で一般整数列を
+    // 変数上下限で置き換える ([`with_intvub_mode`] で決めた所はそちらを使う)。HiGHS は `HighsTransformedLp` でいつも置き換える
+    INTVUB_FORCE.with(|c| c.get()).unwrap_or_else(|| env_str!("ENOMOTO_MIP_INTVUB_ALL").and_then(|v| v.parse::<u8>().ok()).filter(|&m| m <= 3).unwrap_or(0))
 }
 
 impl VarBounds {
@@ -441,7 +443,7 @@ fn small_denom(v: f64, maxden: u64, tol: f64) -> Option<u64> {
 }
 
 /// SCIP の `SCIPcalcIntegralScalar` (分母 10000・倍率 10000 まで) の近似: `vals` を全部整数にする最小の正の倍率
-fn int_scalar(vals: &[f64]) -> Option<f64> {
+pub(crate) fn int_scalar(vals: &[f64]) -> Option<f64> {
     fn gcd(a: u64, b: u64) -> u64 {
         if b == 0 { a } else { gcd(b, a % b) }
     }
@@ -524,10 +526,12 @@ fn substitute(vars: &CutVars, base: &[(usize, f64)], rhs: f64) -> Option<(Vec<Te
     let mut terms: Vec<Term> = Vec::with_capacity(base.len());
     let mut beta = rhs;
     // 整数変数の係数 (変数上下限の置き換えで増える分を含む)。base の順を保つ。
-    let mut int_coef: Vec<(usize, f64)> = Vec::new();
+    // 作業用の Vec はスレッドごとに使い回す (置き換えのたびに作り直していた。analysis/copyaudit_20261213)。入れ子で呼ばれても空の Vec になるだけ
+    let mut int_coef: Vec<(usize, f64)> = SUBST_INT.with(|c| c.take());
+    int_coef.clear();
     // 列 → int_coef の位置 + 1 (同じ列が何度現れても線形時間で足し込む)。スレッドごとの密な配列を使い回し、最後に 0 に戻す
     // (以前は HashMap で、根の分離で generate_cuts の時間の 3 割がここだった)
-    SUBST_POS.with(|cell| {
+    let r = SUBST_POS.with(|cell| {
         let mut pos = cell.borrow_mut();
         if pos.len() < vars.lo.len() {
             pos.resize(vars.lo.len(), 0);
@@ -537,12 +541,19 @@ fn substitute(vars: &CutVars, base: &[(usize, f64)], rhs: f64) -> Option<(Vec<Te
             pos[k] = 0;
         }
         r
-    })?;
-    substitute_finish(vars, terms, beta, int_coef)
+    });
+    let out = match r {
+        Some(()) => substitute_finish(vars, terms, beta, &mut int_coef),
+        None => None,
+    };
+    SUBST_INT.with(|c| c.set(int_coef));
+    out
 }
 
 thread_local! {
     static SUBST_POS: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// [`substitute`] の整数列の係数の作業用の Vec (使い回す)
+    static SUBST_INT: std::cell::Cell<Vec<(usize, f64)>> = const { std::cell::Cell::new(Vec::new()) };
 }
 
 fn substitute_with(vars: &CutVars, base: &[(usize, f64)], terms: &mut Vec<Term>, beta: &mut f64, int_coef: &mut Vec<(usize, f64)>, int_pos: &mut [u32]) -> Option<()> {
@@ -798,9 +809,8 @@ fn int_vb_choice_impl(vars: &CutVars, k: usize, a: f64) -> Option<(Sub, f64, f64
     }
 }
 
-fn substitute_finish(vars: &CutVars, mut terms: Vec<Term>, mut beta: f64, int_coef: Vec<(usize, f64)>) -> Option<(Vec<Term>, f64)> {
+fn substitute_finish(vars: &CutVars, mut terms: Vec<Term>, mut beta: f64, int_coef: &mut Vec<(usize, f64)>) -> Option<(Vec<Term>, f64)> {
     // 試作 `ENOMOTO_MIP_INTVUB`: 一般整数列を変数上下限で置き換える (z の係数を足し込むので、先に全部決めてから単純な上下限の処理をする)
-    let mut int_coef = int_coef;
     if intvub_mode() > 0 && vars.vb.is_some_and(|vb| !vb.ivub.is_empty()) {
         let mut extra: Vec<(usize, f64)> = Vec::new();
         for idx in 0..int_coef.len() {
@@ -847,10 +857,10 @@ fn substitute_finish(vars: &CutVars, mut terms: Vec<Term>, mut beta: f64, int_co
     // 試作 `ENOMOTO_MIP_CMIRCLQ` ([`cmirclq_on`]): 0-1 列をクリークの余りで置き換える (置き換えた列の係数は 0 にし、クリークのほかの列の係数を足す)
     if cmirclq_on() || CMIRCLQ_FORCE.with(|f| f.get()) {
         if let Some((g, bin)) = super::cutclq::current() {
-            cmirclq_subst(vars, &g, &bin, &mut terms, &mut beta, &mut int_coef);
+            cmirclq_subst(vars, &g, &bin, &mut terms, &mut beta, int_coef);
         }
     }
-    for (k, a) in int_coef {
+    for &(k, a) in int_coef.iter() {
         if a.abs() < 1e-12 {
             continue;
         }
@@ -1515,7 +1525,9 @@ fn cmir_terms(vars: &CutVars, terms: Vec<Term>, beta: f64) -> Option<RawCut> {
 /// 試作 `ENOMOTO_MIP_CMIRDELTA` の δ の候補を `deltas` の後ろに足し、足したものの作り方を返す (使わなければ空)
 /// (`best_old` は既存の候補の最良の δ)
 fn cmirdelta_extend(terms: &[Term], deltas: &mut Vec<f64>, best_old: Option<f64>) -> Vec<usize> {
-    if !super::cmirdelta::on() {
+    // 候補を作らないと先に分かるとき (切・既定の `n` で既存の最良がない・時間の枠を使い切った) は、整数の項を集めずに戻る
+    // (毎回集めてから捨てていた。analysis/copyaudit_20261213。戻り値は集めた場合と同じ空)
+    if super::cmirdelta::extra_is_empty(best_old) {
         return Vec::new();
     }
     let ints: Vec<(f64, f64, f64)> = terms.iter().filter(|t| t.int).map(|t| (t.a, t.yv, t.yu)).collect();
@@ -3628,12 +3640,13 @@ fn generate_cuts_impl(vars: &CutVars, base: &[(usize, f64)], rhs: f64, flow_cove
     let mut noted = 0usize;
     crate::ticks::add(crate::ticks::SEP, base.len() as u64);
     let mut out = Vec::new();
-    let mut lap = std::time::Instant::now();
+    // 時刻は診断の内訳 (`prof`) があるときだけ読む (なければ毎回の `Instant::now` を省く。analysis/wasteaudit_20261213 の 3 節)
+    let mut lap = prof.is_some().then(std::time::Instant::now);
     let mut mark = |k: usize, prof: &mut Option<(&mut [f64; 4], &mut bool)>| {
-        if let Some((t, _)) = prof.as_mut() {
+        if let (Some((t, _)), Some(l)) = (prof.as_mut(), lap.as_mut()) {
             let now = std::time::Instant::now();
-            t[k] += (now - lap).as_secs_f64();
-            lap = now;
+            t[k] += (now - *l).as_secs_f64();
+            *l = now;
         }
     };
     let sub = substitute(vars, base, rhs);

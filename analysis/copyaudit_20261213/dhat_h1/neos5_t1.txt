@@ -1,0 +1,41 @@
+# /tmp/claude-0/-home-user-enomoto-solver/08eb5d8d-b4a7-54ec-a1ad-005b2c1f78a3/scratchpad/prof/h1/neos5_t1.dhat.json mode=heap 総 34062.2 MB / 60305524 回
+    2693.1 MB   7.9%     102391 回  lu.rs:1823  clone
+    2325.9 MB   6.8%     844316 回  cuts.rs:524  _core::mip::cuts::substitute
+    1991.7 MB   5.8%     799748 回  cuts.rs:2025  _core::mip::cuts::snf_relaxation_with
+    1383.4 MB   4.1%    3346726 回  cuts.rs:1521  _core::mip::cuts::cmirdelta_extend
+    1346.5 MB   4.0%     102391 回  lu.rs:1822  clone
+    1139.6 MB   3.3%    1694958 回  lu.rs:3814  clone
+    1072.2 MB   3.1%     228278 回  lu.rs:3803  <_core::simplex::lu::EtaFile as core::clone::Clone>::clone
+     936.3 MB   2.7%     154327 回  lu.rs:1368  <_core::simplex::lu::MarkowitzState>::peel_column_singletons
+     929.4 MB   2.7%     119726 回  lu.rs:1867  with_counts
+     922.3 MB   2.7%    3346726 回  cuts.rs:554  {closure#0}
+     817.5 MB   2.4%    3070104 回  cuts.rs:2038  _core::mip::cuts::snf_relaxation_with
+     646.5 MB   1.9%    1602789 回  lu.rs:3103  factorize_bordered
+     611.5 MB   1.8%    1688324 回  cuts.rs:1118  new
+     536.1 MB   1.6%     228278 回  lu.rs:3801  <_core::simplex::lu::EtaFile as core::clone::Clone>::clone
+     521.5 MB   1.5%    3165948 回  lu.rs:3199  factorize_bordered
+     380.5 MB   1.1%     783506 回  solver.rs:37451  <_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::proof_absorb
+     355.0 MB   1.0%     178678 回  separation.rs:10753  {closure#0}
+     333.3 MB   1.0%     607312 回  mip_lp.rs:1185  <_core::simplex::mip_lp::TwoStageLp>::build_std
+     333.3 MB   1.0%       7214 回  sparse.rs:817  from_groups
+     333.3 MB   1.0%       7214 回  sparse.rs:838  from_groups_transposed
+     291.7 MB   0.9%     133957 回  solver.rs:37092  <_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::apply_dual_proofs
+     275.2 MB   0.8%     265884 回  solver.rs:3452  flat_changes
+     275.0 MB   0.8%     801216 回  separation.rs:6866  path_aggregation_highs<_core::simplex::mip_lp::TwoStageLp, _core::mip::separation::{impl#2}::separate::{closure_env#27}<_core::simplex::mip_lp::TwoStageLp>>
+     254.1 MB   0.7%      72327 回  slope_intercept_dual.rs:4470  <_core::simplex::slope_intercept_dual::ColCache>::build
+     254.1 MB   0.7%      72327 回  slope_intercept_dual.rs:4471  <_core::simplex::slope_intercept_dual::ColCache>::build
+     254.1 MB   0.7%      72327 回  slope_intercept_dual.rs:4472  <_core::simplex::slope_intercept_dual::ColCache>::build
+     254.1 MB   0.7%      72326 回  slope_intercept_dual.rs:4509  <_core::simplex::slope_intercept_dual::ColCache>::intercept_problem
+     254.1 MB   0.7%      72326 回  slope_intercept_dual.rs:4512  <_core::simplex::slope_intercept_dual::ColCache>::intercept_problem
+     254.1 MB   0.7%      72326 回  slope_intercept_dual.rs:4513  <_core::simplex::slope_intercept_dual::ColCache>::intercept_problem
+     246.7 MB   0.7%     374079 回  lu.rs:5239  <_core::simplex::lu::FtLu>::new
+     210.5 MB   0.6%     733769 回  separation.rs:6807  path_aggregation_highs<_core::simplex::mip_lp::TwoStageLp, _core::mip::separation::{impl#2}::separate::{closure_env#27}<_core::simplex::mip_lp::TwoStageLp>>
+     209.8 MB   0.6%     318709 回  lu.rs:4027  <_core::simplex::lu::EtaFile>::push_scaled_dense
+     194.9 MB   0.6%     123145 回  lu.rs:3805  <_core::simplex::lu::EtaFile as core::clone::Clone>::clone
+     189.0 MB   0.6%     566299 回  sparse.rs:542  UnknownInlinedFun
+     169.4 MB   0.5%      72326 回  slope_intercept_dual.rs:4876  _core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl::<false>
+     169.3 MB   0.5%      72300 回  slope_intercept_dual.rs:2293  _core::simplex::slope_intercept_dual::warm_start_basis
+     162.3 MB   0.5%     202176 回  separation.rs:7336  <_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::path_aggregation::<<_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::separate::{clo
+     160.1 MB   0.5%     319709 回  lu.rs:3122  factorize_bordered
+     146.5 MB   0.4%     924699 回  lu.rs:3159  UnknownInlinedFun
+     145.8 MB   0.4%     318088 回  solver.rs:27795  <_core::mip::solver::Solver<_core::simplex::mip_lp::TwoStageLp>>::nl_eff_bounds

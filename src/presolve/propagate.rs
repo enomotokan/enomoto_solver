@@ -188,8 +188,14 @@ fn snap_tolerated_crossings(lb: &mut [f64], ub: &[f64]) {
     }
 }
 
-/// 境界の交差 `lb > ub` を実行不能とみなす閾値。既定は `PROPAGATE_EPS * (1 + max(|lb|, |ub|))`
-/// (有限な方だけ。相対形、作業 #9)、`ENOMOTO_T_PRESOLVE_REL_TOL=0` で従来の絶対 `PROPAGATE_EPS`。
+/// 境界の交差 `lb > ub` を実行不能とみなす閾値。既定は `CROSSING_EPS * (1 + max(|lb|, |ub|))`
+/// (有限な方だけ。相対形、作業 #9)、`ENOMOTO_T_PRESOLVE_REL_TOL=0` で絶対 `CROSSING_EPS`。
+///
+/// `CROSSING_EPS` (`ENOMOTO_T_PRESOLVE_CROSS_EPS`) は 2026-12-12 から 1e-7 (従来は `PROPAGATE_EPS` = 1e-9。HiGHS の実行可能性の
+/// 許容と同じ桁)。代入で打ち消し合って微小になった係数 (1/3 − 0.9999999/3 = 3.3e-8 など) で割って導いた境界は、代入の前の丸めの誤差を
+/// 1e7 倍ほどに広げ、[`relax_rounding`] (今の行の尺度だけを見る) では緩めきれない。1e-9 を少し越える交差を実行不能とすると、実行可能な
+/// 問題を不能と返していた (analysis/proprow_20261212 の fuzz_sparsify 種 966: 交差 7.6e-9・2.6e-9)。この閾値以内の交差は 1 点に揃える。
+/// 交差のない問題の道は変わらない (閾値は実行不能の判定にだけ使う)
 #[cold]
 #[inline(never)]
 fn crossing_tol(lb: f64, ub: f64) -> f64 {
@@ -199,8 +205,11 @@ fn crossing_tol(lb: f64, ub: f64) -> f64 {
         (false, true) => ub.abs(),
         (false, false) => 0.0,
     };
-    infeas_tol(PROPAGATE_EPS, scale)
+    infeas_tol(tunable!("ENOMOTO_T_PRESOLVE_CROSS_EPS", CROSSING_EPS, f64), scale)
 }
+
+/// [`crossing_tol`] の既定の係数
+const CROSSING_EPS: f64 = 1e-7;
 
 /// 行の活動度が右辺を `violation` (> `PROPAGATE_EPS`) だけ破るとき、それが実行不能判定の許容誤差
 /// `infeas_tol(PROPAGATE_EPS, max(Σ|項|, |b|))` (既定は相対形) を超えるか。まれにしか呼ばれないので

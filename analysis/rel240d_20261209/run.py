@@ -149,12 +149,18 @@ def run(cfg, seed, mps, tl):
         out, _ = pr.communicate()
         ef.seek(0)
         tr = [[float(t), float(z)] for _, t, z in (l.split() for l in ef if l.startswith("MIP-INC ") and len(l.split()) == 3)]
+        # 2026-12-12 (HEAD5 の依頼、analysis/notsolved4t_20261212 の 2 節): 標準エラーの WARNING の行と、木の終わり・終わりの確かめの行を残す
+        # (ran14x18 4T で、主が従の解を受け取れずに古い解・not_solved を返したのを、出たときに捕まえる)。行の数と長さは切り詰める
+        ef.seek(0)
+        warn = [l.rstrip()[:400] for l in ef if "WARNING" in l or l.startswith("MIP_TREE_DIAG: end of tree search")][:40]
     try: res = json.loads([l for l in out.splitlines() if l.startswith("{")][-1])
     except Exception: res = {"status": "killed" if killed else "crash", "returncode": pr.returncode}  # noqa: BLE001
     obj = res.get("objective")
     if tr and isinstance(obj, (int, float)) and abs(obj + tr[-1][1]) < abs(obj - tr[-1][1]):
         tr = [[t, -z] for t, z in tr]
     res["trace"] = tr
+    if warn:
+        res["warn"] = warn
     return res, round(peak), round(time.time() - t0, 1)
 
 

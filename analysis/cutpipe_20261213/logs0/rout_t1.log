@@ -1,0 +1,15 @@
+HNFPRE: round 0 eq 30 int_eq 15 rat_skip 0 comps 1 done 1 gave_up 0 cols 316 rank 16 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: ROWDOM: stopped by the efficiency bound is below the presolve marginal efficiency after 0 pairs (0.000s, expected Some(0.0020217069965222777)s by the measured seconds per tick, time left None)
+SEPPROF restarts 0 rounds 17 (ms/round): round 41.3 | face prep 0.0 face LP 0.0 (0 solves, 0 used) | pool 0.1 select 1.0 add_rows 0.3 LP 4.1 remove 0.2
+SEPPROF restarts 0   sep@cur 37.0: setup 0.0 rows 0.4 zerohalf 0.0 clique 0.0 implbd 0.0 path_highs 19.6 path 10.3 tab_select 0.0 tab_btran_agg 1.2 tab_gen 5.4 mcf 0.0 finish(in) 4.1 | raw 2192 fin 2188
+SEPPROF restarts 0   sep@face 0.0: setup 0.0 rows 0.0 zerohalf 0.0 clique 0.0 implbd 0.0 path_highs 0.0 path 0.0 tab_select 0.0 tab_btran_agg 0.0 tab_gen 0.0 mcf 0.0 finish(in) 0.0 | raw 0 fin 0
+SEPPROF restarts 0   tableau (parallel form, main thread) per round: btran 0.0 aggregate 0.0 send wait 0.0 drain wait 0.0 | rows 0
+SEPPROF restarts 0   generate_cuts (this thread) per round: calls 1592 mean nnz 176 substituted 1592 raw 129 | subst 3.0 cmir 23.3 extcover 0.1 flowcover 3.2
+SEPPROF restarts 0   cands/chosen per round: rows 12.8/11.1 (face 0.0/0.0, chosen mean nnz 23) path_highs 41.6/14.6 (face 0.0/0.0, chosen mean nnz 45) path 6.2/1.5 (face 0.0/0.0, chosen mean nnz 86) tableau 68.1/12.4 (face 0.0/0.0, chosen mean nnz 388)
+FACETIME root restarts 0 rounds 17: sep 0.65s (face 0.00s, 0 vertices), LP 0.07s, loop 0.75s, obj 9.9192445347e2
+MIP: RLPPU ROOTLPP: rounds 1, objective propagation would fix 0 (tightened 0), reduced costs of the current LP would fix 0, applied: fixed 0 (LP re-solves 0), cutoff 1.2390012414e3, thread 0
+MIP: MEMCAP: tid 0 limit 3820 MB peak rss 75 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: RCSTRONG: knapsack row (all threads, cumulative): calls 2, pruned 0, tightened 0, built 1 (mean length 129.0)
+LINLEARN_EXT: added 1 dup 0 conflicts 0 tightened 0 retargets 0 live 1 checked 0 bad 0
+{"status": "node_limit", "objective": 1239.01, "bound": 992.3499999999992, "nodes": 1, "time": 2.0802595330005715}

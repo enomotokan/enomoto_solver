@@ -73,7 +73,7 @@ fn solve_lp_plain(
             node_limit_hit: false,
             mip: None,
         },
-        Status::NotSolved | Status::TimeLimit | Status::NodeLimit => SolveResult {
+        Status::NotSolved | Status::TimeLimit | Status::NodeLimit | Status::MemoryLimit => SolveResult {
             status: Status::NotSolved,
             objective: None,
             x: None,

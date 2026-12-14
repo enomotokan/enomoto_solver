@@ -238,6 +238,7 @@ pub fn merge_parallel_columns_if_any(n: usize, a: &FaerCsr, real_rows: &[Vec<(us
     // かった (swath1: 行 0 の費用 0 の同じ連続列 54 本が、係数の比が -1116.57 で費用 1 の列 0 と同じ群に入り、1 本も併合されない)。
     // 併合先の選び直しは群ごとに `ENOMOTO_T_PRESOLVE_PARALLEL_KEPT_TRIES` 回 (既定 64) まで
     let all_kept = std::env::var_os("ENOMOTO_PRESOLVE_PARALLEL_NO_ALL_KEPT").is_none();
+    let cost_range = tunable!("ENOMOTO_T_PARALLELCOLS_COST_RANGE", 1usize, usize) != 0;
     let kept_tries = if all_kept { std::env::var("ENOMOTO_T_PRESOLVE_PARALLEL_KEPT_TRIES").ok().and_then(|v| v.parse().ok()).unwrap_or(64usize) } else { 1 };
     for members in groups_by_first {
         if members.len() < 2 {
@@ -287,6 +288,12 @@ pub fn merge_parallel_columns_if_any(n: usize, a: &FaerCsr, real_rows: &[Vec<(us
                 let predicted_c_var = s * new_c[kept];
                 let tol = TOL * (1.0 + new_c[var].abs().max(predicted_c_var.abs()));
                 if (new_c[var] - predicted_c_var).abs() > tol {
+                    continue;
+                }
+                // 費用の差を 0 とみなしてよいのは、`var` を幅いっぱいに動かしたときの目的の差 `|c_var - s c_kept| (ub - lb)` も
+                // `TOL` 以内のときだけ (dualfix の `ENOMOTO_T_DUALFIX_COST_RANGE` と同じ形)。スケーリング後の小さな費用 (5.8e-10) の列を
+                // 幅 1.7e11 のまま費用 0 の列に併合し、目的を 0.087 失っていた (fuzz_smallcoef 種 1960。`ENOMOTO_T_PARALLELCOLS_COST_RANGE=0` で前の形)
+                if cost_range && new_c[var] != predicted_c_var && !((new_c[var] - predicted_c_var).abs() * (new_ub[var] - new_lb[var]) <= TOL) {
                     continue;
                 }
                 // s * x_var の取りうる範囲 (z の範囲の増分)。符号で向きを決める (min/max で並べ替えると

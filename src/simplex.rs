@@ -99,11 +99,12 @@ fn dse_exact_row_sparse(lu: &sparse_lu::FtLu, i: usize, out: &mut [f64], et: &mu
 
 /// 超疎の厳密な DSE 重みの計算の作業を LU の決定的演算量カウンタに残さない (手放すときに計算の前の値へ戻す。
 /// `ENOMOTO_T_DSE_EXACT_TICKS=1` で残す)。密な従来の経路 (`ENOMOTO_DSE_EXACT_SPARSE=0`) では使わない (従来どおり数える)。
-struct DseTickGuard<'a>(&'a sparse_lu::FtLu, u64);
+/// あわせて、決定的な手間の時計 ([`crate::ticks`]) には超疎の経路の長さ m の固定の分を数えない (`ENOMOTO_DSE_UNIT_TICK` の `d`、[`sparse_lu::UnitTickGuard`])。
+struct DseTickGuard<'a>(&'a sparse_lu::FtLu, u64, #[allow(dead_code)] sparse_lu::UnitTickGuard);
 
 impl<'a> DseTickGuard<'a> {
     fn new(lu: &'a sparse_lu::FtLu) -> Self {
-        DseTickGuard(lu, lu.synth_tick())
+        DseTickGuard(lu, lu.synth_tick(), sparse_lu::UnitTickGuard::new('d'))
     }
 }
 
@@ -852,6 +853,22 @@ thread_local! {
     static FULL_COST_PERTURBATION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+thread_local! {
+    /// 試作 `ENOMOTO_MIP_ROOTLP_PERTURB` (既定では使わない): MIP の根の LP を解く間だけ費用の摂動に掛ける係数 (既定 1)。
+    /// [`crate::simplex::mip_lp`] が根の LP の求解の前後で入れ替え、写しを解く別スレッドにも渡す
+    static ROOT_PERTURB_MULT: std::cell::Cell<f64> = const { std::cell::Cell::new(1.0) };
+}
+
+/// [`ROOT_PERTURB_MULT`] を `v` にして前の値を返す
+pub(crate) fn set_root_perturb_mult(v: f64) -> f64 {
+    ROOT_PERTURB_MULT.with(|c| c.replace(v))
+}
+
+/// [`ROOT_PERTURB_MULT`] の今の値
+pub(crate) fn root_perturb_mult() -> f64 {
+    ROOT_PERTURB_MULT.with(|c| c.get())
+}
+
 /// [`FULL_COST_PERTURBATION`] の今の値。
 pub(crate) fn full_cost_perturbation() -> bool {
     FULL_COST_PERTURBATION.with(|f| f.get())
@@ -878,6 +895,8 @@ fn perturb_costs(std: &StdForm) -> Vec<f64> {
     } else {
         (tunable!("ENOMOTO_T_PERTURB_FACTOR", 1.0, f64), tunable!("ENOMOTO_T_PERTURB_ZERO_COST_FACTOR", 1.0, f64))
     };
+    // 試作 `ENOMOTO_MIP_ROOTLP_PERTURB` ([`ROOT_PERTURB_MULT`]、根の LP の間だけ。既定 1)
+    let factor = factor * root_perturb_mult();
 
     let mut pc = std.c.clone(); // 摂動後の費用
     for j in 0..n {
@@ -2092,7 +2111,7 @@ fn combine_component_statuses<'a>(statuses: impl Iterator<Item = &'a Status>) ->
             Status::Infeasible => infeasible = true,
             Status::InfeasibleOrUnbounded => infeasible_or_unbounded = true,
             Status::Unbounded => unbounded = true,
-            Status::NotSolved | Status::TimeLimit | Status::NodeLimit => not_solved = true,
+            Status::NotSolved | Status::TimeLimit | Status::NodeLimit | Status::MemoryLimit => not_solved = true,
             Status::Optimal => {}
         }
     }

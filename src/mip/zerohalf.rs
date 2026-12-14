@@ -96,6 +96,19 @@ pub fn zerohalf_cuts(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64],
         use_lower[j] = lf && (!uf || x[j] - l <= u - x[j]);
         xbar[j] = if use_lower[j] { (x[j] - l).max(0.0) } else { (u - x[j]).max(0.0) };
     }
+    // 列: LP 値が境界から離れている整数列だけ (境界上の列は違反量に効かない)
+    let mut col_index = vec![usize::MAX; n];
+    let mut cols: Vec<usize> = Vec::new();
+    for j in 0..n {
+        if col_ok[j] && xbar[j] > 1e-9 {
+            col_index[j] = cols.len();
+            cols.push(j);
+        }
+    }
+    // 試作 `ENOMOTO_MIP_ZH_PRUNE` (既定は切): 分数の列を奇数の係数で含まず、置き換えた右辺が偶数の行の側を落とす
+    // (mod 2 で 0 の行。組み合わせても列にも右辺の奇偶にも効かず、余裕を足すだけ)
+    let prune = env_str!("ENOMOTO_MIP_ZH_PRUNE").is_some_and(|v| v != "0" && v != "off");
+    let mut pruned = 0usize;
     // 対象の行の向き (元の行番号、符号 +1 は <= 側、-1 は >= 側を反転したもの、向きをそろえた右辺)
     let mut sides: Vec<(usize, f64, f64)> = Vec::new();
     // 診断用の手間 ([`crate::ticks::diag_add`]、既定の手間・期限には入れない): 行の非零 + 列
@@ -111,6 +124,19 @@ pub fn zerohalf_cuts(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64],
             }
             let (bs, slack) = (sg * b, sg * (b - act));
             if slack < 1.0 - 2.0 * MIN_VIOL {
+                if prune {
+                    let mut beta = bs;
+                    let mut odd_frac = false;
+                    for &(j, a) in r {
+                        let a = sg * a;
+                        beta -= a * if use_lower[j] { lo[j] } else { up[j] };
+                        odd_frac |= col_index[j] != usize::MAX && (a.round() as i64).rem_euclid(2) == 1;
+                    }
+                    if !odd_frac && (beta.round() as i64).rem_euclid(2) == 0 {
+                        pruned += 1;
+                        continue;
+                    }
+                }
                 sides.push((i, sg, bs));
             }
         }
@@ -118,20 +144,20 @@ pub fn zerohalf_cuts(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64],
     if sides.is_empty() {
         return Vec::new();
     }
-    // 列: LP 値が境界から離れている整数列だけ (境界上の列は違反量に効かない)
-    let mut col_index = vec![usize::MAX; n];
-    let mut cols: Vec<usize> = Vec::new();
-    for j in 0..n {
-        if col_ok[j] && xbar[j] > 1e-9 {
-            col_index[j] = cols.len();
-            cols.push(j);
-        }
-    }
     let nc = cols.len();
     let ns = sides.len();
     let (wc, ws) = (nc.div_ceil(64).max(1), ns.div_ceil(64).max(1));
-    if (ns as f64) * (wc + ws) as f64 > 5e7 {
+    // 大きさの上限 (`ENOMOTO_T_MIP_ZH_MAXWORDS`、既定 5e7 語、以前と同じ)。netdiversion (純 0-1、全行が整数) は行の側が約 12 万で
+    // この上限に掛かり、毎回 0 本で返っていた (analysis/worse_dual3_20261212)
+    let max_words = tunable!("ENOMOTO_T_MIP_ZH_MAXWORDS", 5e7f64, f64);
+    if (ns as f64) * (wc + ws) as f64 > max_words {
+        if env_str!("ENOMOTO_MIP_ZH_VERBOSE").is_some() {
+            eprintln!("MIP: zerohalf: skipped (sides {ns}, pruned {pruned}, columns {nc}, words {:.3e} > {max_words:.3e})", (ns as f64) * (wc + ws) as f64);
+        }
         return Vec::new();
+    }
+    if env_str!("ENOMOTO_MIP_ZH_VERBOSE").is_some() {
+        eprintln!("MIP: zerohalf: sides {ns}, pruned {pruned}, columns {nc}, words {:.3e}", (ns as f64) * (wc + ws) as f64);
     }
     // mod 2 の行を作る
     let mut m2: Vec<Mod2Row> = Vec::with_capacity(ns);
@@ -204,10 +230,17 @@ pub fn zerohalf_cuts(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64],
         }
     }
     cands.sort_by(|a, b| a.0.total_cmp(&b.0));
+    if env_str!("ENOMOTO_MIP_ZH_VERBOSE").is_some() {
+        // 診断: 違反量が最大 (1/2、余裕 0 の行だけで分数の列が全部偶数) の組み合わせの数
+        let nmax = cands.iter().filter(|c| c.0 <= 1e-6).count();
+        eprintln!("MIP: zerohalf: candidates {} (max violation {nmax}), pivots {}", cands.len(), is_pivot.iter().filter(|&&b| b).count());
+    }
     let mut out: Vec<RawCut> = Vec::new();
     let mut seen: Vec<Vec<u64>> = Vec::new();
     let mut c = vec![0.0f64; n];
-    for (_, combo) in cands {
+    // 診断 `ENOMOTO_MIP_ZH_FORCEMAX` (既定では使わない): 違反量が最大 (見積りの余裕 0) の組み合わせのカットに印 (kind 250) を付け、選びを通さず LP に入れる
+    let force_max = env_str!("ENOMOTO_MIP_ZH_FORCEMAX").is_some();
+    for (val, combo) in cands {
         if out.len() >= max_cuts {
             break;
         }
@@ -278,7 +311,7 @@ pub fn zerohalf_cuts(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64],
         }
         let act: f64 = coefs.iter().map(|&(j, a)| a * x[j]).sum();
         if act > rhs + 1e-6 {
-            out.push(RawCut { coefs, rhs, kind: 0 });
+            out.push(RawCut { coefs, rhs, kind: if force_max && val <= 1e-6 { 250 } else { 0 } });
         }
     }
     out

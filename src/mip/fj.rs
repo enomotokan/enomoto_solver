@@ -397,6 +397,11 @@ thread_local! {
     /// 最後の [`fj2_search_from`] の (出発点で違反している行 (不等式に分けた数), 最初の実行可能解までの手の数, その手間, 全部の手の数)。
     /// 最初の解がなければ手の数は `u64::MAX` (analysis/objtarget_20261119/ の 8、診断用)
     pub(super) static FJ_LAST: std::cell::Cell<(usize, u64, u64, u64)> = const { std::cell::Cell::new((0, u64::MAX, u64::MAX, 0)) };
+    /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の腕 2・3 ([`super::lcgprimal`]): 立っていれば [`fj2_search_from`] が違反の行の数が最も少なかった点を
+    /// [`FJ_LEAST`] に残す (写す間隔は `LSBOOST` の `v` と同じく、前に写してから列の数以上の手間。解き方は変えない)
+    pub(super) static FJ_KEEP_LEAST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// [`FJ_KEEP_LEAST`] のときの、最後の [`fj2_search_from`] の違反の最も少ない点 (解が出たら `None`)
+    pub(super) static FJ_LEAST: std::cell::RefCell<Option<Vec<f64>>> = const { std::cell::RefCell::new(None) };
 }
 
 /// [`fj2_search_from`] の組み立て (行の 2 本化・重み・左辺・全列の跳び先とスコア) を切り出したもの。順と式は前と同じ。
@@ -537,6 +542,172 @@ fn fj_build(p: &super::problem::MipProblem, lo: &[f64], up: &[f64], start: Optio
 }
 
 /// [`fj2_search`] で、出発点を `start` にするもの (整数列は四捨五入、境界に収める。`None` なら各列の下限 (なければ上限、なければ 0))
+/// 試作 `ENOMOTO_MIP_ROOTLCGCORE` の `f` (analysis/worse_primal_20261211 7.9 節): 4T の根の LP の同時実行の間、FJ のスレッドの FJ・Local-MIP を
+/// 休ませて、そのコアを LCG の専用スレッドに回す。主が立てて下ろす。FJ のスレッド ([`FJ_THREAD`]) だけが [`hold_now`] で待つ
+pub(crate) static FJ_HOLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+thread_local! {
+    /// FJ のスレッドか ([`FJ_HOLD`] で待つのはこのスレッドだけ)
+    pub(crate) static FJ_THREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// [`hold_now`] で待った秒の合計 (終わりの時刻をその分だけ後ろにずらす)
+    static HELD: std::cell::Cell<std::time::Duration> = const { std::cell::Cell::new(std::time::Duration::ZERO) };
+}
+
+/// 並列の区間の口 (試作 `ENOMOTO_MIP_PARHOLD`、利用者の方針 2026-12-13、analysis/parlcg_20261213): 今空いているコアの数を出す。
+/// 空き = スレッドの数 − 1 (主の流れ) − 並列の区間が主のほかに使っている本数 ([`PAR_EXTRA`])。解探しのスレッド ([`SEARCH_ID`] の番号を持つ
+/// スレッド: PRECHAIN の FJ/Local-MIP、根に残る FJ、FJLCG の worker) は、番号が空きの数以上の間 [`hold_now`]・[`hold_point`] で休み
+/// (状態は保つ。休んだ秒は時間の枠を後ろにずらす)、空きが戻れば再開する。空きの数が変わるのは並列の区間 ([`ParHold`]) の出入りだけで、
+/// 出入りは主の流れの決まった所 (P の始めと終わりなど) で決まる
+pub(crate) static PAR_EXTRA: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// 求解のスレッドの数 (空きの数の元。[`set_threads`] で置く。0 なら口を使わない)
+static PAR_THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// `ENOMOTO_MIP_PARHOLD=文字` (2026-12-13 から既定は `prc`、`=0`・`off` で前の形 (切)。analysis/combo_20261213、HEAD5 の依頼・利用者の承認。
+/// 根拠: PRBPAR・PRGROW と組んだ cmb の既定との秒の sgm 比 P58 1T 0.985・4T 0.954、lcgproof 1T 0.919・4T 1.095): どの並列の区間で解探しを休ませるか。`p` 前処理の並列の区間 (`PRBPAR` の P・`PARLCG` の裏の探索)、
+/// `r` 根の LP の内点法の並列の分解 ([`crate::interior_point::kkt::IpmKkt::factor`])、`c` 根のカットの周と根のヒューリスティクスの段
+/// (主の分離の並列・裏のカット・PAR4ROLE の手伝い・ROOTLPP の手伝い・解発見スレッド。[`root_hold`]。PRECHAIN が根に残す本数も空きの数まで増やす)
+pub(crate) fn parhold(c: char) -> bool {
+    env_def!("ENOMOTO_MIP_PARHOLD", "prc").is_some_and(|v| v.contains(c))
+}
+
+/// 求解のスレッドの数を置く (主の求解の始め)
+pub(crate) fn set_threads(t: usize) {
+    PAR_THREADS.store(t, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// 今空いているコアの数 (主の流れのほか)。口を使わないなら `usize::MAX`
+pub(crate) fn free_cores() -> usize {
+    let t = PAR_THREADS.load(std::sync::atomic::Ordering::Relaxed);
+    if t == 0 {
+        return usize::MAX;
+    }
+    (t - 1).saturating_sub(PAR_EXTRA.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// 並列の区間の見張り: 区間が主のほかに `extra` 本使う ([`PAR_EXTRA`] に足し、落とすと引く)。`extra` が 0 なら何もしない
+pub(crate) struct ParHold(usize);
+
+impl ParHold {
+    pub(crate) fn enter(extra: usize) -> Self {
+        if extra > 0 {
+            PAR_EXTRA.fetch_add(extra, std::sync::atomic::Ordering::Relaxed);
+        }
+        ParHold(extra)
+    }
+}
+
+impl Drop for ParHold {
+    fn drop(&mut self) {
+        if self.0 > 0 {
+            PAR_EXTRA.fetch_sub(self.0, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
+/// 求解のスレッドの数 ([`set_threads`] で置いた値。口を使わないなら 0)
+pub(crate) fn par_threads() -> usize {
+    PAR_THREADS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// `ENOMOTO_MIP_PARHOLD` の `c` (根のカットの周と根のヒューリスティクスの段、HEAD5 の依頼 2026-12-13): 主の求解の根の流れ
+/// ([`root_begin`] から木の始めまで、主のスレッドの上) で口を使うか
+pub(crate) fn root_on() -> bool {
+    parhold('c') && par_threads() > 1 && ROOT_FLOW.with(|f| f.get())
+}
+
+/// `c`: 主の求解の根の LP の後に主のスレッドで呼ぶ (ここから木の始めまでが根の段)
+pub(crate) fn root_begin() {
+    if parhold('c') {
+        ROOT_FLOW.with(|f| f.set(true));
+    }
+}
+
+/// `c`: 主の流れの並列の区間 (分離の `thread::scope` で `nth` 本、主も 1 本として数える) の見張り
+pub(crate) fn sep_hold(nth: usize) -> ParHold {
+    ParHold::enter(if root_on() { nth.saturating_sub(1) } else { 0 })
+}
+
+thread_local! {
+    /// `c`: 根の段で主のほかに動く区間 (名前と見張り)。出入りは主の流れの決まった所 ([`root_hold`]・[`root_release`])。
+    /// 木の始めと次の求解の始めで全部下ろす ([`root_release_all`])
+    static ROOT_HOLDS: std::cell::RefCell<Vec<(&'static str, ParHold)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// `c`: 主の求解の根の段の主のスレッドか ([`root_begin`] で立て、[`root_release_all`] で下ろす)
+    static ROOT_FLOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `c`: 名前 `name` の区間に `extra` 本足す (同じ名前は重ねられる)。口を使わないなら何もしない
+pub(crate) fn root_hold(name: &'static str, extra: usize) {
+    if extra > 0 && root_on() {
+        ROOT_HOLDS.with(|h| h.borrow_mut().push((name, ParHold::enter(extra))));
+    }
+}
+
+/// `c`: 手伝いのスレッドが自分で持つ見張り (スレッドに移し、スレッドの終わりで落とす。決まった所で下ろす [`root_hold`] と違い、
+/// 空きの数が時刻で決まる)。口を使わないなら何もしない見張り
+pub(crate) fn thread_hold(extra: usize) -> ParHold {
+    ParHold::enter(if root_on() { extra } else { 0 })
+}
+
+/// `c`: 名前 `name` の区間の本数
+pub(crate) fn root_count(name: &'static str) -> usize {
+    ROOT_HOLDS.with(|h| h.borrow().iter().filter(|(n, _)| *n == name).map(|(_, p)| p.0).sum())
+}
+
+/// `c`: 名前 `name` の区間を全部下ろす
+pub(crate) fn root_release(name: &'static str) {
+    ROOT_HOLDS.with(|h| h.borrow_mut().retain(|(n, _)| *n != name));
+}
+
+/// `c`: 全部の区間を下ろし、根の段を終える (木の始め・求解の始め)
+pub(crate) fn root_release_all() {
+    ROOT_HOLDS.with(|h| h.borrow_mut().clear());
+    ROOT_FLOW.with(|f| f.set(false));
+}
+
+thread_local! {
+    /// 解探しのスレッドの番号 (0 から。番号が空きの数以上の間は休む)。解探しのスレッドでなければ `None`
+    pub(crate) static SEARCH_ID: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+thread_local! {
+    /// 解探しのスレッドの止めの合図 (立っていれば空きの数で休まない。止める側が join で待つので、休んだままだと止まらない:
+    /// 受け取られずに残った PARLCG の区間で空きが 0 のまま、求解の終わりの PRECHAIN の join で止まった。analysis/parlcg_20261213 4 節)
+    pub(crate) static HOLD_STOP: std::cell::RefCell<Option<Box<dyn Fn() -> bool>>> = const { std::cell::RefCell::new(None) };
+}
+
+fn hold_wanted() -> bool {
+    // 止めの合図が立っていれば、どちらの印でも休まない (止める側が join で待つ。[`FJ_HOLD`] も、それを立てた根の LP の区間から
+    // 下ろさずに抜けて join する道 (1 スレッドの根の LCG で閉じたとき) があるので、合図を先に見る)
+    if HOLD_STOP.with(|h| h.borrow().as_ref().is_some_and(|f| f())) {
+        return false;
+    }
+    (FJ_THREAD.with(|f| f.get()) && FJ_HOLD.load(std::sync::atomic::Ordering::Relaxed))
+        || SEARCH_ID.with(|f| f.get()).is_some_and(|i| i >= free_cores())
+}
+
+/// 解探しのスレッドの休みの点 (区切りで呼ぶ)。休む印が立っていれば下りるまで待ち、待った秒を時間の枠に足す
+pub(crate) fn hold_point() {
+    if hold_wanted() {
+        let t = Instant::now();
+        while hold_wanted() {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        HELD.with(|h| h.set(h.get() + t.elapsed()));
+    }
+}
+
+/// 終わりの時刻と比べる今の時刻。[`FJ_HOLD`] が立っていて FJ のスレッドなら (または解探しのスレッドで番号が空きの数以上なら) 下りるまで待ち、
+/// 待った秒を今の時刻から引く (待った分だけ時間の枠を後ろにずらす)。印がなければ `Instant::now()` と同じ
+pub(crate) fn hold_now() -> Instant {
+    if FJ_THREAD.with(|f| f.get()) || SEARCH_ID.with(|f| f.get()).is_some() {
+        hold_point();
+        let h = HELD.with(|h| h.get());
+        let now = Instant::now();
+        return now.checked_sub(h).unwrap_or(now);
+    }
+    Instant::now()
+}
+
 pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[f64], start: Option<&[f64]>, time_cap: f64, seed: u64, stop: Option<&std::sync::atomic::AtomicBool>) -> Option<Vec<f64>> {
     let n = p.n;
     if n == 0 {
@@ -545,7 +716,7 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
     let t_end = Instant::now() + crate::cancel::secs(time_cap);
     // 試作 `ENOMOTO_MIP_TICKS` の `j` ([`crate::ticks::vclock`]): 終わりを手間で数える
     let tk_end = crate::ticks::vclock().then(|| crate::ticks::total() + time_cap.max(0.0) * 1e9);
-    let past_end = || match tk_end { Some(e) => crate::ticks::total() >= e, None => Instant::now() >= t_end };
+    let past_end = || match tk_end { Some(e) => crate::ticks::total() >= e, None => hold_now() >= t_end };
     let halt = || stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) || past_end();
     let (mut s, row_cons, cons_row, nnz, obj_ci) = fj_build(p, lo, up, start, seed, true, &halt)?;
     // 手間の上限 (非零の数 × 1024、最後の改善から × 256)。`ENOMOTO_T_MIP_FJ_EFFORT_MULT` 倍にする (診断用、既定 1)
@@ -586,6 +757,9 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
     let mut lv: Option<(Vec<f64>, Vec<u32>)> = None;
     let mut lv_eff = 0u64;
     let mut fj_restarts = 0u64;
+    let keep_least = FJ_KEEP_LEAST.with(|c| c.get());
+    let mut least: Option<Vec<f64>> = None;
+    let mut least_eff = 0u64;
     loop {
         steps += 1;
         if s.violated.len() < best_viol {
@@ -601,6 +775,10 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
             if lv_restart && best_viol > 0 && (lv.is_none() || s.effort - lv_eff >= n as u64) {
                 lv = Some((s.x.clone(), s.violated.clone()));
                 lv_eff = s.effort;
+            }
+            if keep_least && best_viol > 0 && (least.is_none() || s.effort - least_eff >= n as u64) {
+                least = Some(s.x.clone());
+                least_eff = s.effort;
             }
         }
         let mut check = s.effort - effort_last_check > 500_000;
@@ -753,6 +931,9 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
     }
     crate::ticks::add(crate::ticks::HEUR, s.effort.saturating_sub(effort_last_check));
     FJ_LAST.with(|c| c.set((start_viol, first_steps, first_effort, steps)));
+    if keep_least {
+        FJ_LEAST.with(|c| *c.borrow_mut() = if best_x.is_some() { None } else { least });
+    }
     if env_str!("ENOMOTO_MIP_FJ_DEBUG").is_some() {
         eprintln!(
             "MIP:   FJ2{repaired}: {} rows (as inequalities), {} nonzeros, {steps} steps, effort {} (max {max_total}), least violated rows {best_viol}, found {} (objective {best_obj:.6e}), stopped by {why}, restarts {fj_restarts}, chain {chain_ok}/{chain_tries} ({chain_cols} columns, check same {chain_same} differ {chain_diff}), {:.2}s",

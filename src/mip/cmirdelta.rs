@@ -160,6 +160,18 @@ pub(crate) fn summary() -> String {
 /// 整数の項 `(係数, LP 値, 上界)` (置き換え後の y の空間) と既存の候補 `existing` から、新しい δ の候補を `(δ, 作り方)` で返す
 /// (`existing` と重なるものは除く)。作り方は 0 = g, 1 = c, 2 = l
 /// `best_old` は既存の候補の中で最良の δ (効き目のあるカットが作れなければ `None`)。絞った形 (`n`) だけが使う
+/// [`extra_deltas`] が整数の項を見ずに空を返すか (切・`n` の形で既存の最良がない・時間の枠を使い切った)。真なら呼ばなくてよい
+pub(crate) fn extra_is_empty(best_old: Option<f64>) -> bool {
+    let m = mode();
+    if m == 0 {
+        return true;
+    }
+    if m & 8 != 0 && best_old.is_none() {
+        return true;
+    }
+    TIME_NS.load(Ordering::Relaxed) as f64 > tunable!("ENOMOTO_T_CMIRDELTA_SECS", 20.0, f64) * 1e9
+}
+
 pub(crate) fn extra_deltas(ints: &[(f64, f64, f64)], existing: &[f64], best_old: Option<f64>) -> Vec<(f64, usize)> {
     let m = mode();
     let mut out: Vec<(f64, usize)> = Vec::new();

@@ -655,6 +655,30 @@ impl Domain {
         self.stack.get(from..)?.iter().filter_map(|c| cut_reason_id(c.reason)).filter(|&i| i >= off).map(|i| i - off).max()
     }
 
+    /// 行の伝播で連続列の境界を採る最小の締め幅 (今の幅に対する割合): [`Self::cont_frac`] があればそれ、なければ [`cont_step_frac`]
+    pub fn cont_step(&self) -> f64 {
+        self.cont_frac.unwrap_or_else(cont_step_frac)
+    }
+
+    /// 診断 `ENOMOTO_MIP_LCGMEM` (analysis/savsched_oom_20261211): `from` から後の記録の内訳
+    /// [整数列の変更, 連続列の変更, 変更のあった列の数, 1 列の変更の最大, その列, 理由なし (決定) の数]
+    pub fn stack_profile(&self, p: &MipProblem, from: usize) -> [u64; 6] {
+        let mut cnt: std::collections::HashMap<usize, u64> = std::collections::HashMap::new();
+        let (mut ni, mut nc, mut nd) = (0u64, 0u64, 0u64);
+        let mut rs: std::collections::BTreeMap<i32, u64> = Default::default();
+        for c in self.stack.iter().skip(from) {
+            if p.is_int[c.col] { ni += 1 } else { nc += 1 }
+            if c.reason == -1 { nd += 1 }
+            if !p.is_int[c.col] {
+                *rs.entry(if c.reason >= 0 { 0 } else { c.reason }).or_default() += 1;
+            }
+            *cnt.entry(c.col).or_default() += 1;
+        }
+        let (mj, mx) = cnt.iter().max_by_key(|(_, v)| **v).map_or((0, 0), |(j, v)| (*j, *v));
+        eprintln!("MIP: LCGMEM stack continuous changes by reason (0 = rows): {rs:?}");
+        [ni, nc, cnt.len() as u64, mx, mj as u64, nd]
+    }
+
     /// 診断 `ENOMOTO_MIP_LCGMEM`: 記録の列の (長さ, 容量のバイト)
     pub fn stack_mem(&self) -> (usize, usize) {
         (self.stack.len(), self.stack.capacity() * std::mem::size_of::<Change>())
@@ -793,10 +817,38 @@ impl Domain {
                     self.max_inf[i] += 1;
                 }
             }
+            // `ENOMOTO_MIP_ACTRECOMP` ([`actrecomp_on`]): 外した項が大きく、差分の桁落ち (項の大きさ × 計算機イプシロン) が
+            // [`ACT_CANCEL_TOL`] を越えうるなら、この行の活動量を一から計算し直す
+            if act_fin(oc) && oc.abs() * f64::EPSILON > ACT_CANCEL_TOL && actrecomp_on() {
+                self.recompute_row(p, i);
+            }
             if mark {
                 self.mark_row(i);
             }
         }
+    }
+
+    /// 行 `i` の活動量を、今の境界から一から計算し直す ([`Self::recompute_activities`] の 1 行分)
+    fn recompute_row(&mut self, p: &MipProblem, i: usize) {
+        let (mut mn, mut mni, mut mx, mut mxi) = (0.0, 0u32, 0.0, 0u32);
+        for &(j, a) in &p.rows[i] {
+            let (cmin, cmax) = if a > 0.0 { (a * self.lo[j], a * self.up[j]) } else { (a * self.up[j], a * self.lo[j]) };
+            if act_fin(cmin) {
+                mn += cmin;
+            } else {
+                mni += 1;
+            }
+            if act_fin(cmax) {
+                mx += cmax;
+            } else {
+                mxi += 1;
+            }
+        }
+        self.min_act[i] = mn;
+        self.min_inf[i] = mni;
+        self.max_act[i] = mx;
+        self.max_inf[i] = mxi;
+        ACT_RECOMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 
     fn set_bound(&mut self, p: &MipProblem, j: usize, upper: bool, v: f64, record: bool) {
@@ -911,6 +963,11 @@ impl Domain {
             adj[a as usize].push(b);
             adj[b as usize].push(a);
         }
+    }
+
+    /// 含意の表で文字 `lit` (`2j` = x_j、`2j + 1` = 1 − x_j) と同時に 1 にならない文字の数 (試作 `ENOMOTO_MIP_PRBENUM` の `o` の行の並べ方)
+    pub fn impl_degree(&self, lit: usize) -> usize {
+        self.impl_adj.as_ref().and_then(|a| a.get(lit)).map_or(0, |v| v.len())
     }
 
     /// 試作 `ENOMOTO_MIP_ROOT_OBJ_PROBE_HULL=2`: 含意 (x_j = v ⇒ y <= b (上限) / y >= b) を表に足す。`list` は (j, v, y, 上限か, b)。
@@ -1914,9 +1971,13 @@ impl Domain {
         }
         let latest_before = |j: usize, upper: bool, before: usize| -> Option<usize> {
             let mut k = if upper { last_up[j] } else { last_lo[j] };
+            let mut steps = 1u64;
             while k != NONE && k >= before {
                 k = prev[k];
+                steps += 1;
             }
+            // `ENOMOTO_MIP_LCGTKX` (既定は入): 鎖を遡った歩数 (数の種類 13 walk)
+            crate::ticks::lcg_count_tkx(13, steps);
             if k == NONE { None } else { Some(k) }
         };
         // 試作 `ENOMOTO_MIP_LCG1` の `i`: 含意表の伝播による変更 `k` の説明。締めた 0-1 列 j の文字 (上限 0 なら x_j = 1 (文字 2j)、
@@ -3082,6 +3143,23 @@ pub(crate) const HUGE_ACT: f64 = 1e15;
 #[inline]
 pub(crate) fn act_fin(c: f64) -> bool {
     c.is_finite() && (c.abs() <= HUGE_ACT || !hugeact_on())
+}
+
+/// [`Domain::update_activity_mark`] で、外した項の差分の桁落ちの見積もり (項の大きさ × 計算機イプシロン) がこれを越えたら、その行の活動量を
+/// 一から計算し直す ([`actrecomp_on`])。伝播の許容誤差 [`FEASTOL`] の千分の一 (|項| がおよそ 9e6 を越えるとき)
+pub(crate) const ACT_CANCEL_TOL: f64 = 1e-3 * FEASTOL;
+
+/// [`Domain::update_activity_mark`] が行の活動量を一から計算し直した回数 (全スレッドの合計、数えるだけ)
+pub static ACT_RECOMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// `ENOMOTO_MIP_ACTRECOMP` (既定で使う、2026-12-13、HEAD5 経由の利用者の了承「正しさの直しなので既定の道でも直してよい」。`=0`・`off` で前の形。
+/// analysis/nodelpts_20261211 の 2 節): 活動量を差分で持つと、一度足した大きな項 (例: 連続列の上限が衝突の節で 1.4e16 に締まり、係数 0.07 を
+/// 掛けて 1e15 弱。[`HUGE_ACT`] の内側なので有限として足す) を後で引いたとき、倍精度の桁落ちで残りの活動量が 0.03 ずれる。
+/// LCG の探索役の定義域で、そのずれた活動量から連続列の下限を誤って締め (36 → 36.333)、最適解の葉を打ち切り値以上と判定して、
+/// 探索全体を誤って閉じた (fuzz_objint の種 5007、NODELPTS の 1T で HiGHS 798・当方 805)。外す項が大きいときだけ一から計算し直す
+fn actrecomp_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_def!("ENOMOTO_MIP_ACTRECOMP", "1").is_some())
 }
 
 fn hugeact_on() -> bool {

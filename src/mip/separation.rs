@@ -11,9 +11,79 @@ use super::domain::FEASTOL;
 use super::lp::{LpStatus, SolveLimits, VarStatus};
 use super::solver::Solver;
 
+/// 試作 `ENOMOTO_MIP_CUTSTOP_PERCUT` (既定は切): 根のカットのループを、ラウンドの 1 本あたりの伸びがそれまでの平均を下回ったら止める
+pub(super) fn cutstop_percut_on() -> bool {
+    env_str!("ENOMOTO_MIP_CUTSTOP_PERCUT").is_some_and(|v| v != "0")
+}
+
+/// 試作 `ENOMOTO_MIP_ZH_ADAPT` (既定は切): zero-half を成果 ÷ 手間で回すかどうか決める ([`Solver::zh_adapt_keep`])
+pub(super) fn zh_adapt_on() -> bool {
+    env_str!("ENOMOTO_MIP_ZH_ADAPT").is_some_and(|v| v != "0")
+}
+
+/// `ENOMOTO_MIP_CUTSEL_PROBE_SEPW`: カットの選びの比べが、始めからの手間の時計で時間の予算を越えたか
+fn probe_tk_over() -> bool {
+    PROBE_TK.with(|c| {
+        let (t0, b) = c.get();
+        b.is_finite() && crate::ticks::total() - t0 >= b
+    })
+}
+
+/// 試作 `ENOMOTO_MIP_CUTPIPE` (既定は切、analysis/cutpipe_20261213、利用者の案): 外側の根のカットのループで、カットを足した LP の
+/// 解き直しを別のスレッドで行い、その間に主のスレッドで解き直す前の点 x_k の分離を先回りで回す (足したカットの行も集約に使える形)。
+/// 次のラウンドでは、先回りの候補を新しい点 x_{k+1} で効き目を計り直し、違反するもの (判定は `ENOMOTO_MIP_SYMAVG` の候補と同じ式) を使う。
+/// 値に `r` を含めば次のラウンドの新しい分離を飛ばして先回りの候補だけを使う (違反するものが 1 本もなければ新しく分離する)。
+/// 含まなければ新しい分離の候補に足す。空いたコア ([`super::fj::free_cores`]) が無いラウンドと、直前に測った LP の秒が分離の秒より短いラウンドは今の逐次の形
+/// 試作 `ENOMOTO_MIP_CUTCAP_OFF` (既定は切、analysis/cutgap_20261213 の 7・8 節): 外側の根のカットのループの、全体の時間の上限に比べた上限を外す。
+/// `t`: ループの時間の上限 (`ENOMOTO_T_MIP_CUT_TIME_FRAC` × 全体) を外し、停滞・STAGEEFF・ラウンドの上限だけで止める。
+/// `p`: カットの選び方の比べを、根の LP の秒が比べの予算 (全体の `ENOMOTO_T_MIP_CUTSEL_PROBE_TIME_FRAC` 倍) の半分を超えるときにも飛ばさない
+/// (`CUTSEL_PROBE_FIT` の `p` を効かせない)。`1` は両方。
+/// physiciansched3-3・neos-848589・sing326・thor50dday は、伸び続けているのに手間の時計の上限 (300 秒の 10%) で止まっていた
+pub(super) fn cutcap_off(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_CUTCAP_OFF").is_some_and(|v| v == "1" || v.contains(c))
+}
+
+pub(super) fn cutpipe_mode() -> Option<char> {
+    env_str!("ENOMOTO_MIP_CUTPIPE").filter(|v| *v != "0").map(|v| if v.contains('r') { 'r' } else { 'a' })
+}
+
+/// [`cutpipe_mode`] の先回りの候補を点 `x` で計り直し、違反するものだけを残す (効き目を `x` での値に置き換える)
+fn cutpipe_refilter(cs: Vec<Candidate>, x: &[f64]) -> Vec<Candidate> {
+    cs.into_iter()
+        .filter_map(|mut c| {
+            let act: f64 = c.coefs.iter().map(|&(j, a)| a * x[j]).sum();
+            let nrm = c.coefs.iter().map(|&(_, a)| a * a).sum::<f64>().sqrt().max(1e-12);
+            let eff = (act - c.rhs) / nrm;
+            (eff > 1e-4 && act - c.rhs > 1e-6 * (1.0 + c.rhs.abs())).then(|| {
+                c.efficacy = eff;
+                c
+            })
+        })
+        .collect()
+}
+
+/// 試作 `ENOMOTO_MIP_CUTPAR_ADAPT` (既定は切): 根のカットのループの平行度の上限を下界の伸びで決める ([`Solver::cutpar_adapt`])
+pub(super) fn cutpar_adapt_on() -> bool {
+    env_str!("ENOMOTO_MIP_CUTPAR_ADAPT").is_some_and(|v| v != "0")
+}
+
+/// `ENOMOTO_MIP_CUTFLAT` (2026-12-13 から既定 `af`、文字を重ねる。`=0`・`off` で全部切 (前の形)、`=a` や `=f` で片方だけ。analysis/worse_dual2_20261212 の 19・20 節):
+/// 根のカットのループの止め方。既定にしたのは a と f (P58 + lcgproof の 1T 種 1・4T 種 1・2 で解けた数は同じ、時間は中立。puriri は木に入る時刻 510 → 178 秒、
+/// uccase9 は根の下界 10865.7 → 10873.9。20.2・20.3 節)。b・c・d・e・g は試作のまま (d・e は早く止めすぎる、g は CUTCAP_OFF と並べて判断)。
+/// `a`: 直前のラウンドで目的値が動かなかったら最少のラウンド数を待たずに止める。`b`: 1 回のカットの LP の時間の上限を、ループの上限の残り
+/// (残りが無ければこのループで最適まで解けたカットの LP の最長の秒) までにする。`c`: カットの LP が時間の上限で止まってカットを外したら止める。
+/// `g`: 上限を越えても、直前のラウンドの速さがループの平均以上なら上限で止めない。`e`: `d` の平均を解き始めからの平均にする。`f`: 速さが平均以上なら停滞と数えない (下回っても今の判定のまま)。
+/// `d` (21 節): 停滞の判定を「このラウンドの上がり ÷ 秒」と「根の LP からの平均の上がり ÷ 秒」の比べにする (上限を越える前から効く)。
+/// neos-3216931-puriri 1T は 1 ラウンド目で上限を越えた後、目的値の動かないラウンドを最少 8 ラウンドの規則で回し、うち 2 回は LP が 60 秒 x 2 で止まっていた
+pub(super) fn cutflat(c: char) -> bool {
+    env_def!("ENOMOTO_MIP_CUTFLAT", "af").is_some_and(|v| v.contains(c))
+}
+
 thread_local! {
     /// 試作 `ENOMOTO_MIP_TIMEDEP` の `c`: カット選びの比べの (手間で数えるか, 使った手間, 予算)。根の LP の反復を 1 とする
     static PROBE_WORK: std::cell::Cell<(bool, f64, f64)> = const { std::cell::Cell::new((false, 0.0, f64::INFINITY)) };
+    /// `ENOMOTO_MIP_CUTSEL_PROBE_SEPW`: カットの選びの比べの始めの手間の時計と、比べの時間の予算 (手間、[`probe_tk_over`])
+    static PROBE_TK: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((0.0, f64::INFINITY)) };
 }
 
 thread_local! {
@@ -215,6 +285,76 @@ pub(super) fn stall_scale(obj: f64, prev: f64, off: f64, submip: bool) -> f64 {
         Some(v) if v.contains('m') => internal.min(user),
         _ => internal,
     }
+}
+
+/// 試作 `ENOMOTO_MIP_STALL_GAPSCALE` (既定は切、analysis/cutgap_20261213 の 3.2 節・6 節): 根のカットのループの停滞の判定 (目的値の相対変化
+/// 1e-4 以下) の尺度を、目的値の大きさではなく残りのギャップ (打ち切り値 − 前のラウンドの目的値) で測る。残りのギャップが今の尺度
+/// (max(|目的値|, 1)) より小さいときだけ効き、新しい閾値は置かない (「残りのギャップの 1e-4 以下しか閉じないラウンドを停滞と数える」)。
+/// 暫定解がなければ今のまま。外側の求解だけ (サブ MIP は今のまま)。dano3_3 は |目的値| 576 に対して根のギャップ全体が 0.11 で、
+/// 今の尺度の 1e-4 (0.058) はギャップの半分にあたり、伸びていても停滞と数えて 6 ラウンドで止めていた
+pub(super) fn stall_gapscale() -> bool {
+    env_str!("ENOMOTO_MIP_STALL_GAPSCALE").is_some_and(|v| v != "0")
+}
+
+/// 試作 `ENOMOTO_MIP_CUTSTOP_RATE` (既定は切、analysis/cutgap_20261213 の 11 節、利用者の決定・HEAD5 の依頼と設計、Gzxc と相談): 外側の根の
+/// カットのループを、次のラウンドで減る木の手間と、そのラウンドの手間の比べで止める。
+/// - 木の大きさは Knuth の見積もり: 各ラウンドの後に根の LP から葉まで 1 本潜り ([`Solver::cutrate_knuth_dive`])、各段で最も端数の大きい整数列を
+///   分けた子 2 つの LP を解いて下界を残し、生きている子 (下界 < 打ち切り値) へ乱数で進む。ノードの数の見積もりは
+///   1 + b1 + b1 b2 + … (b は各段の生きている子の数)。暫定解による刈り込みも深い段の伸びも、潜った結果にそのまま入る。補正の数は置かない。
+/// - 根の下界が g 上がると、どの段の子の下界も g 上がるとみて、打ち切り値を U − g にして同じ記録から数え直す ([`knuth_nodes`])。
+///   減る木の秒 = 1 ノードの秒 (潜った LP 1 回の秒) × (N(U) − N(U − g))、N はそれまでの潜りの平均。
+/// - これがラウンドの秒 (分離・LP と潜りの秒) を下回ったら止める。g は Thompson 抽出 (成果を 1 ラウンドの平均の伸び u を単位に数え、
+///   Gamma(成果 + 1) × u) で揺らす。
+/// - 入のとき (ループの始めに暫定解があるとき) は、根の時間の上限 (`ENOMOTO_T_MIP_CUT_TIME_FRAC`)・ラウンドの上限 (`ENOMOTO_T_MIP_CUT_ROUNDS`、
+///   第 2 段階を含む)・停滞の回数 (`ENOMOTO_T_MIP_CUT_STALL`・`ENOMOTO_T_MIP_CUT_INTOBJ_STALL`) の判定を外し、表のカットの非零の予算
+///   (`ENOMOTO_T_MIP_TAB_NNZ_GAIN`) もかけない。全体の期限・ギャップが閉じたとき・LP が解けないときの止めは残す。暫定解がないときは今の止め方のまま
+///   (刈り込みがなく見積もりが測れない)。子の LP の反復の上限は ROOTLPP と同じ。
+/// - 前の形 (分枝 1 回の率との比べ・single variable tree size・残りの時間での伸び) は止まり方が極端だったので消した (11.1〜11.3 節)
+pub(super) fn cutstop_rate() -> bool {
+    env_str!("ENOMOTO_MIP_CUTSTOP_RATE").is_some_and(|v| v != "0" && v != "off")
+}
+
+/// [`cutstop_rate`] の Knuth の見積もり: 潜りの記録 `levels` (各段の子 2 つの下界と、進んだ子の下界) で、打ち切り値を `u` としたときの
+/// ノードの数 1 + b1 + b1 b2 + …。進んだ子が `u` で刈られる段で道は終わる
+pub(super) fn knuth_nodes(levels: &[(f64, f64, f64)], u: f64) -> f64 {
+    let (mut n, mut prod) = (1.0f64, 1.0f64);
+    for &(a, b, t) in levels {
+        let live = (a < u) as u32 + (b < u) as u32;
+        if live == 0 {
+            break;
+        }
+        prod *= live as f64;
+        n += prod;
+        if !(t < u) {
+            break;
+        }
+    }
+    n
+}
+
+/// 試作 `ENOMOTO_MIP_CUTSEL_HSCORE=a|b` (既定は切、analysis/worse_dual2_20261212 の 27 節): 根のカットの選び方の採点を HiGHS の
+/// `HighsCutPool::separate` と同じ 違反量 ÷ (効いている非零の本数 × 効いている係数のノルム) にする場面を広げる。今は選び方の試し
+/// (`ENOMOTO_MIP_CUTSEL_PROBE`) が POOL を選んだときだけ使う。試しは根の LP が重い問題 (bab2・uccase9) で飛ばされ、固定費用のネットワーク型
+/// (germanrr) ではガードで外される。`a` はその 2 つの場合に HiGHS の採点を使い、`b` は試しとガードをやめて HiGHS の採点 1 つにする。
+/// bab2 の表のカットは HiGHS と同じ程度に強いが非零が多く、今の採点 (違反量 ÷ ノルム) では 1 本も選ばれない (26.3 節)
+pub(super) fn cutsel_hscore() -> Option<char> {
+    env_str!("ENOMOTO_MIP_CUTSEL_HSCORE").and_then(|v| v.chars().find(|c| *c == 'a' || *c == 'b'))
+}
+
+/// 試作 `ENOMOTO_MIP_GAINSCALE` (既定は切、analysis/worse_dual2_20261212 の 25・26 節): 根のカットのループの停滞の判定 (相対変化 1e-4 以下を数える) と
+/// 表のカットの非零の予算 (`ENOMOTO_MIP_TAB_NNZ_CBC`、`sep_last_gain` が `ENOMOTO_T_MIP_TAB_NNZ_GAIN` 以下でかける) の尺度を、|目的値| から
+/// 根の LP からの伸びの合計 G (ループの始めの目的値からの伸び) に替える。閾値は今のまま。HiGHS の `HighsSeparation::separate` も伸びを始めからの伸びと
+/// 比べて止める。germanrr (目的値 4.6e7) は 1 ラウンド 1 万近く伸びても |目的値| の 1e-4 に届かず停滞と数え、表の予算も 6 ラウンド目からかかっていた。
+/// 値に `s` を含めばサブ MIP にも効かせる (なければ外側だけ)
+pub(super) fn gainscale() -> Option<bool> {
+    env_str!("ENOMOTO_MIP_GAINSCALE").filter(|v| *v != "0" && *v != "off").map(|v| v.contains('s'))
+}
+
+/// [`gainscale`] の尺度: 効かせる求解で G = obj − first_obj > 0 なら G、そうでなければ `None` (今の尺度)
+fn gainscale_div(obj: f64, first_obj: f64, submip: bool) -> Option<f64> {
+    let sub = gainscale()?;
+    let g = obj - first_obj;
+    (g > 0.0 && (sub || !submip)).then_some(g)
 }
 
 /// 試作 `ENOMOTO_MIP_STALL_GAIN=x[s][w]` (既定では使わない、analysis/gainstall_20261122): 根のカットのループの停滞の尺度を始めからの伸びにする閾値 x、
@@ -831,6 +971,67 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// HiGHS のカット選択 (`HighsCutPool::separate`): スコア = 違反量 / (効いている非零の数 x 効いている列だけのノルム)
     /// (効いている = LP 解が境界から離れている列)。これまでに見た最良のスコアの `min_factor` 倍以上を残し
     /// (残りが少なすぎれば上位半分、全部残れば係数を下げる)、採ったカットとの平行度が 0.1 を超えるものは捨てる。
+    /// 試作 `ENOMOTO_MIP_CUTPAR_ADAPT` ([`cutpar_adapt_on`]、既定は切。analysis/worse_dual2_20261212 の 2.1 節): 根のカットのループの HiGHS 式の選びの
+    /// 平行度の上限を、前の回からの LP の値の伸びで決める。伸びていれば 1 との中点へ緩め (0.1 → 0.55 → 0.78 → …)、伸びていなければ
+    /// 半分へ締める (下限は既定の値 `base`)。伸びの判定は前の回の値との差が LP の値の相対 1e-9 を越えるか (丸めの程度の伸びを伸びと数えない)。
+    /// nexp-150-20-8-5 では 1 回に入るカットが候補 4000 本超のうち 35〜94 本で根の下界が 71 で止まり、決め打ちの 0.9 で 196.5 になるが根の段が 2 倍になる
+    fn cutpar_adapt(&mut self, base: f64) -> f64 {
+        let obj = self.lp.objective();
+        let (prev, cur) = self.cutpar_ad;
+        let cur = if cur.is_nan() { base } else { cur };
+        let tol = 1e-9 * obj.abs().max(1.0);
+        // `w` (`ENOMOTO_MIP_CUTPAR_ADAPT=w`): 伸びに加えて手間で決める。前の回の伸び ÷ 手間 (前の選びからの手間の時計、分離と LP を含む) が、
+        // 根のループのそれまでの伸びの合計 ÷ 手間の合計以上なら緩め、下なら締める (伸びが同じでも手間が増えれば締まる)
+        let tk = crate::ticks::total();
+        let (tk_prev, sg, st) = self.cutpar_w;
+        let w_mode = env_str!("ENOMOTO_MIP_CUTPAR_ADAPT").is_some_and(|v| v.contains('w'));
+        let gain = obj - prev;
+        let up = if w_mode && !tk_prev.is_nan() {
+            let dt = (tk - tk_prev).max(1.0);
+            let ok = gain > tol && (st <= 0.0 || gain / dt >= sg / st);
+            self.cutpar_w = (tk, sg + gain.max(0.0), st + dt);
+            ok
+        } else {
+            self.cutpar_w = (tk, sg, st);
+            gain > tol
+        };
+        let next = if prev.is_nan() { cur } else if up { 0.5 * (cur + 1.0) } else { (0.5 * cur).max(base) };
+        self.cutpar_ad = (obj, next);
+        if self.params.verbose && env_str!("ENOMOTO_MIP_CUTPAR_ADAPT_LOG").is_some() {
+            eprintln!("MIP: CUTPAR_ADAPT: LP {obj:.10e} (prev {prev:.10e}) maxpar {cur:.3} -> {next:.3}");
+        }
+        next
+    }
+
+    /// 試作 `ENOMOTO_MIP_ZH_ADAPT` ([`zh_adapt_on`]、既定は切。analysis/worse_dual2_20261212 の 14 節): zero-half (既定で切) を根で回し、根のラウンドごとに
+    /// 分離器の統計 ([`super::seplearn`]、根の累計) で、zero-half の伸び ÷ 手間が全部の分離器の伸び ÷ 手間を下回ったら、その求解の残り (根の残りと木) で止める。
+    /// 2 回の呼び出しまでは見ずに回す (1 回目の伸びは LP を解いた後に付くので、少なくとも 1 回分の観測を待つ)。木 (`light`) では根で止めていなければ回す
+    fn zh_adapt_keep(&mut self, light: bool) -> bool {
+        if self.zh_adapt_off {
+            return false;
+        }
+        if light {
+            return true;
+        }
+        let st = &self.sl.st[0];
+        let zk = super::seplearn::key(sepprof::SRC_ZH, 0);
+        let z = st[zk];
+        if z.calls < 2 {
+            return true;
+        }
+        let (tg, tt) = st.iter().fold((0.0, 0.0), |(g, t), e| (g + e.gain.max(0.0), t + e.ticks));
+        let zr = z.gain.max(0.0) / z.ticks.max(1.0);
+        let ar = tg / tt.max(1.0);
+        if z.gain <= 0.0 || zr < ar {
+            self.zh_adapt_off = true;
+            if self.params.verbose {
+                eprintln!("MIP: ZH_ADAPT: zero-half stopped after {} calls (gain {:.4e} ticks {:.3e}, rate {zr:.3e} < all {ar:.3e})", z.calls, z.gain, z.ticks);
+            }
+            return false;
+        }
+        true
+    }
+
     fn select_cuts_highs(&mut self, cands: Vec<Candidate>, max_cuts: usize, x: &[f64], maxpar: f64) -> Vec<Candidate> {
         let tol = FEASTOL;
         let mut sc: Vec<(f64, Candidate)> = Vec::new();
@@ -1012,28 +1213,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let p = self.p;
         // 試作 `ENOMOTO_MIP_DEPDROP=s`: 前処理の最後に、従属な等式を消す前の行から作ったグラフ ([`super::problem::PreStruct::clique`])
         // 試作 `ENOMOTO_MIP_LEARN2` の `t` ([`super::learn2`]): 学んだ長さ 2 の節があれば、それも辺にして作る (前処理の最後の表は使わない)
-        // 試作 `ENOMOTO_MIP_KNOWREAD` の `c` ([`super::know`]、既定は切): LEARN2 `t` の代わりに、知識の倉庫の K2 (全部のスレッドの学んだ長さ 2 の節・
-        // LCG の節・目的のプロービングの組) のうち、今の刈りの上限で使えるもの (支配の札は除く。対称性の札は同じ木の対称性の扱いの下で成り立つので使う)
-        // も辺にして作る。K2 が前に作ったときの 2 倍になったら作り直す (`learned2_at_build` を K2 の件数に使う)
-        let know_c = super::know::read_has('c') && !self.params.submip && super::know::cols() == p.n;
-        let learned: Vec<(u32, u32)> = if know_c && self.clique_graph.is_none() {
-            let mut pos = 0usize;
-            let k2 = super::know::k2_since(&mut pos);
-            self.learned2_at_build = k2.len();
-            let lim = self.prune_limit();
-            let mut e = p.conflict_edges.clone();
-            e.extend(k2.iter().filter(|x| x.scope.usable(lim, true, false)).map(|x| (x.a, x.b)));
-            e.sort_unstable();
-            e.dedup();
-            if self.params.verbose {
-                let nu = k2.iter().filter(|x| x.scope.usable(lim, true, false)).count();
-                let base: std::collections::HashSet<(u32, u32)> = p.conflict_edges.iter().map(|&(a, b)| (a.min(b), a.max(b))).collect();
-                let fresh = k2.iter().filter(|x| x.scope.usable(lim, true, false) && !base.contains(&(x.a, x.b))).count();
-                eprintln!("MIP: KNOWREAD c: K2 pairs not among the conflict pairs: {fresh} (distinct conflict pairs {})", base.len());
-                eprintln!("MIP: KNOWREAD c: clique graph from {} conflict pairs + {} pairs of K2 ({nu} usable at the limit {lim:.6e}, {} new edges)", p.conflict_edges.len(), k2.len(), e.len().saturating_sub(p.conflict_edges.len()));
-            }
-            if e.len() == p.conflict_edges.len() { Vec::new() } else { e }
-        } else if super::learn2('t') && !self.params.submip && !self.learned2.is_empty() && self.clique_graph.is_none() {
+        let learned: Vec<(u32, u32)> = if super::learn2('t') && !self.params.submip && !self.learned2.is_empty() && self.clique_graph.is_none() {
             let mut e = p.conflict_edges.clone();
             e.extend_from_slice(&self.learned2);
             e.sort_unstable();
@@ -1661,7 +1841,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         for r in r_start..k {
             let tk_a = crate::ticks::raw();
-            let over = if td_c { PROBE_WORK.with(|c| { let (_, u, b) = c.get(); u >= b }) } else if tk_c { tk_el() >= tk_budget } else { std::time::Instant::now() >= deadline };
+            let over = if td_c { PROBE_WORK.with(|c| { let (_, u, b) = c.get(); u >= b }) || probe_tk_over() } else if tk_c { tk_el() >= tk_budget } else { std::time::Instant::now() >= deadline };
             // 試作 `ENOMOTO_MIP_CUTSEL_PROBE_FIT` の `d` ([`cutsel_probe_fit`]): 1 ラウンド目の前にも期限を見る
             if self.time_up() || ((r > 0 || fit_d) && over) {
                 break;
@@ -1672,7 +1852,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if pool && r > 0 && alt_has('P') {
                     for (eff, kk) in self.pool_violated(&x) {
                         let (cc, rr, _) = &self.cut_pool[kk];
-                        c.push(Candidate { coefs: cc.clone(), rhs: *rr, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
+                        c.push(Candidate { coefs: cc.to_vec(), rhs: *rr, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
                     }
                 }
                 c.into_iter().partition(|c| !c.forced)
@@ -1681,7 +1861,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // `ENOMOTO_MIP_CUTSEL_PROBE_ALT`: POOL の側は挙げた部品 (S: 点数、N: 本数、P: プールから戻す) だけ使う ([`Self::pool_part`])
             let nmax = if pool && alt_has('N') { 1000usize } else { tunable!("ENOMOTO_T_MIP_ROOT_MAX_CUTS", 50usize, usize) }.min(p.m.max(50));
             let chosen = if pool && alt_has('S') {
-                self.select_cuts_highs(cands, nmax, &x, tunable!("ENOMOTO_T_CUTSEL_HIGHS_MAXPAR", 0.1, f64))
+                self.select_cuts_highs(cands, nmax, &x, tunable!("ENOMOTO_T_CUTSEL_HIGHS_MAXPAR", 0.5, f64))
             } else {
                 select_cuts(cands, nmax, p)
             };
@@ -1790,6 +1970,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// (mc11: 根の下界 11684 -> 11500〜11644)
     pub(super) fn cutsel_guard_fc(&self) -> bool {
         self.fc_network && !self.params.submip && (env_str!("ENOMOTO_MIP_CUTSEL_HIGHS_GUARD").is_some() || env_def!("ENOMOTO_MIP_CUTSEL_PROBE", "rate").is_some())
+    }
+
+    /// 試作 `ENOMOTO_MIP_CUTSEL_HSCORE` ([`cutsel_hscore`]) で、根のカットの選び方を HiGHS の採点 ([`Self::select_cuts_highs`]) にするか。外側の求解だけ。
+    /// `a`: 選び方の試し (`ENOMOTO_MIP_CUTSEL_PROBE`) が決めていない (根の LP が重くて飛ばした、`CUT_PROBE_CHOICE` が 0) か、固定費用のネットワーク型の
+    /// ガード ([`Self::cutsel_guard_fc`]) にかかったとき。`b`: いつも (試しもガードも使わない)
+    fn cutsel_hscore_force(&self) -> bool {
+        if self.params.submip {
+            return false;
+        }
+        match cutsel_hscore() {
+            Some('b') => true,
+            Some('a') => self.cutsel_guard_fc() || CUT_PROBE_CHOICE.load(std::sync::atomic::Ordering::Relaxed) == 0,
+            _ => false,
+        }
     }
 
     pub(super) fn root_cut_highs(&self) -> bool {
@@ -2014,6 +2208,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let eq2c = self.equiv2_cuts();
         let cut_frac = if sub_agg { tunable!("ENOMOTO_T_MIP_SUBMIP_CUT_AGG_TIME_FRAC", 0.5, f64) } else if eq2c { tunable!("ENOMOTO_T_MIP_EQUIV2_CUT_TIME_FRAC", 0.3, f64) } else { tunable!("ENOMOTO_T_MIP_CUT_TIME_FRAC", 0.1, f64) };
         let mut time_cap = if self.params.frac_tl().is_finite() { cut_frac * self.params.frac_tl() } else { f64::INFINITY };
+        // 試作 `ENOMOTO_MIP_CUTCAP_OFF` の `t` ([`cutcap_off`]): 外側の根のループ (サブ MIP でない) の時間の上限を外す
+        if cutcap_off('t') && !self.params.submip {
+            time_cap = f64::INFINITY;
+        }
         // 根のヒューリスティクスの間にカットを強める求解: 止めの合図まで続ける (ラウンド数・時間の上限なし)
         let job = super::solver::CUT_JOB.with(|j| j.borrow().clone()).filter(|_| self.snap.is_some());
         // 試作 `ENOMOTO_MIP_ROOTRACE` ([`super::solver::rootrace_on`]): 主のカットのループと同時に回す写しは、主の 1 ラウンド目が終わる
@@ -2094,6 +2292,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut sym_images = 0usize;
         // 像として新たにプールに入ったカットの番号 (候補に戻すのはこれだけ。ほかのプールのカットは今まで通り)
         let mut sym_pool: std::collections::HashSet<usize> = std::collections::HashSet::new();
+        // 試作 `ENOMOTO_MIP_LIFTSPP=c`: 持ち上げた行 (求解の始めにプールへ入れたもの) も、像と同じく毎ラウンド LP 解が破るものを候補に足す
+        sym_pool.extend(self.lift_pool.iter().copied().filter(|&k| k < self.cut_pool.len()));
         if job.is_some() {
             max_rounds = tunable!("ENOMOTO_T_MIP_BG_CUTS_MAX_ROUNDS", 1000usize, usize);
             time_cap = f64::INFINITY;
@@ -2164,31 +2364,37 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // physiciansched6-2 でも比べる)
         let min_rounds0 = min_rounds;
         let probe_pending = !self.params.submip && self.snap.is_none() && self.params.restarts == 0 && self.cut_cont.is_none() && !self.fc_network && env_def!("ENOMOTO_MIP_CUTSEL_PROBE", "rate").is_some();
+        // 試作 `ENOMOTO_MIP_CUTSEL_HSCORE=b` ([`cutsel_hscore`]): 選び方の試しをしない (根の選び方は HiGHS の採点 1 つ)
+        let probe_pending = probe_pending && cutsel_hscore() != Some('b');
         // 試作 `ENOMOTO_MIP_GAP2_PROBE1` (既定では使わない。analysis/gap2_rootcost_20261109.md): clique の fallback (と zerohalf の試し) で
         // 続ける 2 回目のループでは、カットの選び方の比べをやり直さず 1 回目の選択 (`CUT_PROBE_CHOICE`) をそのまま使う。
         // neos-960392 では 2 回目の比べに 5.9 秒 (1 ラウンドの分離が 2〜3 秒) かかり、選択は 1 回目と同じ (既定) だった
         let probe_pending = probe_pending && !(CLIQUE_FB_SECOND.with(|c| c.get()) && env_str!("ENOMOTO_MIP_GAP2_PROBE1").is_some_and(|v| v != "0") && CUT_PROBE_CHOICE.load(std::sync::atomic::Ordering::Relaxed) != 0);
+        // 下の 2 つの判定の根の LP の秒: 1 スレッドの手間の時計 (`ENOMOTO_MIP_DET1T` の `k`、[`super::solver::rr2_det`]) では手間の秒で数える。
+        // 壁時計の秒だと、根の LP の秒が予算の半分の際にある問題で走りごとに比べるかどうかが変わった (mzzv42z 1T、RR2=me の既定化の決定性の確かめ)
+        let root_lp_secs_p = if super::solver::rr2_det() { self.root_lp_ticks * 1e-9 } else { self.root_lp_secs };
         // 試作 `ENOMOTO_MIP_GAP4` の `p` (既定では使わない。analysis/gap4_rootstuck_mem_20261109.md): 根の LP の秒が比べの時間の予算
         // (全体の `ENOMOTO_T_MIP_CUTSEL_PROBE_TIME_FRAC` 倍) の `ENOMOTO_T_MIP_GAP4_PROBE_FRAC` (0.25) 倍を超えるなら比べない。
         // neos-3216931-puriri (根の LP 10 秒) では比べが 1 ラウンドの LP も終えられず予算 29.7 秒を超えて 43.5 秒使い、0 ラウンドで比べて捨てていた
         let probe_pending = probe_pending
             && !(super::solver::gap4('p')
                 && self.params.frac_tl().is_finite()
-                && self.root_lp_secs > tunable!("ENOMOTO_T_MIP_GAP4_PROBE_FRAC", 0.25, f64) * tunable!("ENOMOTO_T_MIP_CUTSEL_PROBE_TIME_FRAC", 0.05, f64) * self.params.frac_tl()
+                && root_lp_secs_p > tunable!("ENOMOTO_T_MIP_GAP4_PROBE_FRAC", 0.25, f64) * tunable!("ENOMOTO_T_MIP_CUTSEL_PROBE_TIME_FRAC", 0.05, f64) * self.params.frac_tl()
                 && {
                     if self.params.verbose {
-                        eprintln!("MIP: GAP4 p: cut selection probe skipped (root LP {:.2}s)", self.root_lp_secs);
+                        eprintln!("MIP: GAP4 p: cut selection probe skipped (root LP {:.2}s)", root_lp_secs_p);
                     }
                     true
                 });
         // 試作 `ENOMOTO_MIP_CUTSEL_PROBE_FIT` の `p` ([`cutsel_probe_fit`]): 根の LP の秒が比べの予算の半分を超えるなら比べない
         let probe_pending = probe_pending
             && !(cutsel_probe_fit('p')
+                && !cutcap_off('p')
                 && self.params.frac_tl().is_finite()
-                && self.root_lp_secs > 0.5 * tunable!("ENOMOTO_T_MIP_CUTSEL_PROBE_TIME_FRAC", 0.05, f64) * self.params.frac_tl()
+                && root_lp_secs_p > 0.5 * tunable!("ENOMOTO_T_MIP_CUTSEL_PROBE_TIME_FRAC", 0.05, f64) * self.params.frac_tl()
                 && {
                     if self.params.verbose {
-                        eprintln!("MIP: CUTSEL_PROBE_FIT p: cut selection probe skipped (root LP {:.2}s > half the budget)", self.root_lp_secs);
+                        eprintln!("MIP: CUTSEL_PROBE_FIT p: cut selection probe skipped (root LP {:.2}s > half the budget)", root_lp_secs_p);
                     }
                     true
                 });
@@ -2331,6 +2537,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut obj_hist: Vec<f64> = vec![prev_obj];
         // カットを加える前の根の LP の値 (`ENOMOTO_MIP_CUT_STRONG_AUTO` の判定用)
         let cut_lp0 = prev_obj;
+        // 試作 `ENOMOTO_MIP_CUTSTOP_PERCUT` ([`cutstop_percut_on`]): これまでに入れたカットの本数 (外したラウンドは数えない)
+        let percut = cutstop_percut_on() && job.is_none() && !self.params.submip;
+        let mut percut_n = 0usize;
         // `ENOMOTO_T_MIP_CUT_PROG_WIN` = W (> 0): 直近 W ラウンドの目的値の伸びが、ループ全体の伸びの
         // `ENOMOTO_T_MIP_CUT_PROG_EPS` 倍未満なら止める (進み具合による停滞判定。伸びが続く間はラウンド数の上限まで回す)
         let prog_win = if self.params.submip { 0 } else { tunable!("ENOMOTO_T_MIP_CUT_PROG_WIN", 0usize, usize) };
@@ -2377,6 +2586,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         CUT_EXTENDED.with(|c| c.set(false));
         // ラウンドごとの目的値 (`ENOMOTO_MIP_CUT_EXTEND` の判定用。最初は根の LP の値)
         let mut ext_hist: Vec<f64> = vec![first_obj];
+        // 試作 `ENOMOTO_MIP_CUTFLAT` の `g`: `ext_hist` の各値を得た時刻 (cap_clock)
+        let mut ext_t: Vec<f64> = vec![super::cap_clock()];
         self.sep_pass = 0;
         self.sep_last_gain = f64::INFINITY;
         // `ENOMOTO_MIP_CUT_FAIL_RESTORE` (試作、既定では使わない): カットを加えた LP が最適に解けなかったとき (1 回の LP の時間の上限など)、
@@ -2511,22 +2722,45 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let l63_cut = !self.params.submip && job.is_none() && self.snap.is_none() && env_str!("ENOMOTO_MIP_LOSE6_3_CUTRESTART").is_some() && super::early_restart_on();
         // 試作 `ENOMOTO_MIP_ROOTRESTART2` の `m` ([`Solver::rr2_cut_restart_due`]): ラウンドの頭ごとに、残りのラウンドの縮む分と再スタートの手間を比べる
         let rr2_m = !self.params.submip && job.is_none() && self.snap.is_none() && super::solver::rootrestart2('m') && super::early_restart_on();
+        // 試作 `ENOMOTO_MIP_CUTSTOP_RATE` ([`cutstop_rate`]): 外側の主の根だけ。時間の上限とラウンドの上限を外す
+        let rate_on = cutstop_rate() && !self.params.submip && job.is_none() && self.snap.is_none() && self.prune_limit().is_finite();
+        if rate_on {
+            time_cap = f64::INFINITY;
+            max_rounds = usize::MAX;
+        }
+        // Knuth の潜りの記録 (目的値は定数項込み) と、潜りの LP の [秒の合計, 回数]
+        let mut rate_dives: Vec<Vec<(f64, f64, f64)>> = Vec::new();
+        let mut rate_lp = [0.0f64, 0.0];
+        let mut rate_t_prev = std::time::Instant::now();
+        let mut rate_rng: u64 = super::solver::default_seed() ^ 0x2545_f491_4f6c_dd1d;
         let t_rr2 = std::time::Instant::now();
+        let tk_rr2 = crate::ticks::total();
         let l63_min = tunable!("ENOMOTO_T_MIP_LOSE6_3_CUTRESTART_MIN", 3usize, usize);
+        // 試作 `ENOMOTO_MIP_CUTPIPE` ([`cutpipe_mode`]): 前のラウンドの LP の間に先回りで分離した候補 (今の頂点, 面の頂点) と、数 (使ったラウンド, 先回りの候補, 使えた候補)
+        let cutpipe = cutpipe_mode().filter(|_| !self.params.submip && job.is_none());
+        let mut pipe_spec: Option<(Vec<Candidate>, Vec<Candidate>)> = None;
+        let mut pipe_cnt = (0usize, 0usize, 0usize);
+        // 直前に測った分離の秒と LP の秒 (先回りなら別スレッドの LP の秒と先回りの分離の秒)。LP のほうが長いときだけ重ねる (分離のほうが長いと
+        // 重ねても周は縮まず、写しと道筋の違いの分だけ損。analysis/cutpipe_20261213 の h80x6320d)
+        let mut pipe_sl = (f64::INFINITY, 0.0f64);
+        let mut pipe_r_round = false;
         loop {
             self.poll_fj_thread();
             if self.root_gap_closed() {
                 cutstop = "gap_closed";
                 break;
             }
-            if rr2_m && round_ctr >= 1 && !self.early_restart {
+            if rr2_m && round_ctr >= 1 && !self.early_restart && !self.rr2_m_off {
                 // 残りのラウンドの見込み: ここまでの 1 ラウンドの平均の秒 × 残りのラウンドの数
-                let per = t_rr2.elapsed().as_secs_f64() / round_ctr as f64;
+                // 1 スレッドの決定的な時計 ([`super::solver::rr2_det`]) なら手間の秒
+                let el = if super::solver::rr2_det() { (crate::ticks::total() - tk_rr2) * 1e-9 } else { t_rr2.elapsed().as_secs_f64() };
+                let per = el / round_ctr as f64;
                 let w = per * max_rounds.saturating_sub(round_ctr) as f64;
                 if let Some(nw) = self.rr2_cut_restart_due(w) {
                     self.early_restart = true;
                     self.er_at.get_or_insert_with(std::time::Instant::now);
                     self.l63_cut_left = true;
+                    self.rr2_m_left = true;
                     if self.params.verbose {
                         eprintln!("MIP: early restart: {nw} integer columns fixable by reduced costs at cut round {round_ctr} (newly fixed {}), leaving the cut loop (ENOMOTO_MIP_ROOTRESTART2 m, {:.2}s)", self.newly_fixed_ints(), self.start.elapsed().as_secs_f64());
                     }
@@ -2822,7 +3056,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 根の LP の値が 16862 → 16796 に下がって根で再始動した)。1 本の道筋も変わる (秒の代わりに手間で比べる)
                 let td_c = super::timedep('c') || env_def!("ENOMOTO_MIP_CUTSEL_PROBE_WORK", "1").is_some();
                 PROBE_WORK.with(|c| c.set((td_c, 0.0, tunable!("ENOMOTO_T_MIP_TIMEDEP_PROBE_WORK", 5.0, f64))));
-                let probe_over = || if td_c { PROBE_WORK.with(|c| { let (_, u, b) = c.get(); u >= b }) } else { std::time::Instant::now() >= deadline };
+                // `ENOMOTO_MIP_CUTSEL_PROBE_SEPW` (既定、`=0`・`off` で以前の形。analysis/worse_dual2_20261212 の 5 節): 手間で数えるとき、比べの合計の時間の予算
+                // (上の `budget` 秒) を手間の時計 ([`crate::ticks::total`]、分離・LP を含む。1 手間 ≒ 1 ns) でも見て、越えたら比べをやめる。
+                // 比べの判断 (伸びの比べ・早い打ち切り) の手間は以前のまま (LP の反復 + 1 ラウンドに 0.05)。rail507 1T は密なカット (1 本の非零 24860) の
+                // 分離が 1 ラウンド 6〜9 秒で、手間 1.1 / 予算 5 と数え、30 秒の予算を越えて 70 秒回っていた (壁時計の期限は手間で数えるときは見ない)。
+                // 最初の形 (分離の手間を判断の手間に入れる) は berkel (根の LP 551 反復) で 1 ラウンドで予算が尽き、選びが pool → default に変わって
+                // 根のカットの後の値が 1.799e6 → 1.677e6 に下がったのでやめた
+                let sepw = td_c && budget.is_finite() && env_def!("ENOMOTO_MIP_CUTSEL_PROBE_SEPW", "1").is_some();
+                PROBE_TK.with(|c| c.set(if sepw { (crate::ticks::total(), budget * 1e9) } else { (0.0, f64::INFINITY) }));
+                let probe_over = || if td_c { PROBE_WORK.with(|c| { let (_, u, b) = c.get(); u >= b }) || probe_tk_over() } else { std::time::Instant::now() >= deadline };
                 let rate = |g: f64, t: f64| g.max(0.0) / t.max(1e-3);
                 let decisive = |a: (f64, f64), b: (f64, f64)| -> bool {
                     if ratio <= 0.0 {
@@ -2841,7 +3083,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let reuse = td_c && ratio > 0.0 && k > 1 && super::efffix('r');
                 let clq_r = || PROBE_CLIQUE_ROWS.with(|c| c.get());
                 let q0 = clq_r();
-                let (mut hd, mut nd, ed) = self.probe_cut_mode(false, if ratio > 0.0 { 1 } else { k }, deadline, &never, reuse);
+                // 試作 `ENOMOTO_MIP_CUTSEL_PROBE_ZEROKEEP` (既定では使わない、analysis/cutpipe_20261213 の (b) 節): 1 ラウンド目で両方の伸びが 0
+                // (下の `decisive` の「両方 tol 以下」) で既定の側に決まったら、既定の側の 1 ラウンド目の終わりの状態を捨てずに、そこから周を続ける
+                // (比べの後に同じラウンドをやり直さない。ns1116954 は比べの 1 ラウンドが根の LP 級で、両方の伸びが 0 だった)
+                let zkeep = ratio > 0.0 && k > 1 && env_str!("ENOMOTO_MIP_CUTSEL_PROBE_ZEROKEEP").is_some_and(|v| v != "0");
+                let (mut hd, mut nd, ed) = self.probe_cut_mode(false, if ratio > 0.0 { 1 } else { k }, deadline, &never, reuse || zkeep);
                 let q1 = clq_r();
                 let (mut hp, mut np, ep) = self.probe_cut_mode(true, if ratio > 0.0 { 1 } else { k }, deadline, &never, reuse);
                 let q2 = clq_r();
@@ -2849,6 +3095,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let mk = |e: Option<ProbeEnd<L::State>>, h: &[(f64, f64)], n: usize, q: usize| e.filter(|_| h.len() == 1).map(|end| ProbeResume { end, h0: h[0], nadd: n, w: h[0].1, clq: q });
                 let mut res_d = mk(ed, &hd, nd, q1 - q0);
                 let mut res_p = mk(ep, &hp, np, q2 - q1);
+                // `ZEROKEEP` のためだけに残した状態は、k ラウンドの比べの続き (`EFFFIX` の `r`) には使わない (続きを使わないときの道筋を変えない)
+                let mut zend: Option<ProbeEnd<L::State>> = if zkeep && !reuse { res_d.take().map(|r| r.end) } else { None };
                 if ratio > 0.0 && k > 1 {
                     let first_ok = !hd.is_empty() && !hp.is_empty();
                     if first_ok && decisive(hd[0], hp[0]) {
@@ -2969,6 +3217,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     eprintln!("MIP: TIMEDEP c: probe work {:.3} of budget {:.1} (root LP {} iters)", PROBE_WORK.with(|c| c.get().1), PROBE_WORK.with(|c| c.get().2), self.root_lp_iters);
                 }
                 PROBE_WORK.with(|c| c.set((false, 0.0, f64::INFINITY)));
+                PROBE_TK.with(|c| c.set((0.0, f64::INFINITY)));
                 if tie_log && ratio > 0.0 {
                     eprintln!("CUTSEL_TIE: tie {} rounds {m} gain {d_def:.6e} / {d_pool:.6e} cuts {:?} time {t_def:.3} / {t_pool:.3} -> {}{}", tie_counts.is_some(), tie_counts, if pick_pool { "pool" } else { "default" }, if tie_fewer.is_some() { " (fewer)" } else { "" });
                 }
@@ -2991,6 +3240,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 } else {
                     min_rounds = min_rounds0;
                     cap_base += super::cap_clock() - c0;
+                    // `ZEROKEEP`: 1 ラウンド目で両方の伸びが 0 で決まったときだけ、既定の側の 1 ラウンド目の終わりの状態から続ける
+                    let zero = m == 1 && early == "after round 1" && hd[0].0 <= tol && hp[0].0 <= tol;
+                    if zkeep && zero {
+                        if let Some(e) = zend.take().or_else(|| res_d.take().map(|r| r.end)) {
+                            let nr = e.rounds;
+                            self.probe_restore(e);
+                            round_ctr += nr;
+                            if self.params.verbose {
+                                eprintln!("MIP: cut selection probe: both gains zero after round 1; kept the default side's {nr} round(s) (ZEROKEEP)");
+                            }
+                        }
+                    }
                 }
             }
             // 試作 `ENOMOTO_MIP_CLIQUE_CUTS=probe` (課題 CLIQFB): 0 ラウンド目の始め (カットの選び方の比べの後) に、クリークカットの
@@ -3101,10 +3362,35 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             // `CUTHARD`: 上限を越えたら 1 ラウンド目の後は最低の回り数を待たない
             let min_rounds = if cut_hard { min_rounds.min(1) } else { min_rounds };
+            // `ENOMOTO_MIP_CUTFLAT` の `a` (既定): 上限を越えた後、直前のラウンドで目的値が動かなかったら最少のラウンド数を待たない
+            let min_rounds = if cs_outer && cutflat('a') && ext_hist.len() >= 2 && now - cap_base > time_cap && round >= 1 && {
+                let k = ext_hist.len();
+                ext_hist[k - 1] <= ext_hist[k - 2] + 1e-9 * ext_hist[k - 1].abs().max(1.0)
+            } {
+                if self.params.verbose && round < min_rounds {
+                    eprintln!("MIP: cut round {round}: CUTFLAT a: root cut time cap reached ({:.3}s of {time_cap:.2}s) and the last round did not move the objective -> stop", now - cap_base);
+                }
+                0
+            } else {
+                min_rounds
+            };
+            // 試作 `ENOMOTO_MIP_CUTFLAT` の `g` (FKBv の案 A、cutgap README 7 節): 上限を越えても、直前のラウンドの速さ (上がり ÷ 秒) が
+            // ループの始めからの平均の速さ以上なら上限で止めない (延ばす方向にだけ効く。ほかの止め方はそのまま)
+            let cap_hold = cs_outer && cutflat('g') && now - cap_base > time_cap && ext_hist.len() >= 2 && {
+                let k = ext_hist.len();
+                let tiny = 1e-9 * ext_hist[k - 1].abs().max(1.0);
+                let rate = (ext_hist[k - 1] - ext_hist[k - 2]) / (ext_t[k - 1] - ext_t[k - 2]).max(1e-6);
+                let avg = (ext_hist[k - 1] - ext_hist[0]) / (ext_t[k - 1] - ext_t[0]).max(1e-6);
+                let hold = ext_hist[k - 1] - ext_hist[k - 2] > tiny && rate >= avg;
+                if self.params.verbose {
+                    eprintln!("MIP: cut round {round}: CUTFLAT g: past the root cut time cap ({:.3}s of {time_cap:.2}s), last round rate {rate:.3e}/s vs loop average {avg:.3e}/s -> {}", now - cap_base, if hold { "continue" } else { "cap" });
+                }
+                hold
+            };
             if cut_hard && self.params.verbose && now - cap_base > time_cap && round >= 1 && round < min_rounds0 {
                 eprintln!("MIP: cut round {round}: CUTHARD: root cut time cap reached ({:.3}s of {time_cap:.2}s) before the minimum rounds {min_rounds0} -> stop", now - cap_base);
             }
-            if self.time_up() || (now - cap_base > time_cap && round >= min_rounds) || (phase2 && now - t_loop0 > phase2_deadline && !heavy && !determ_job) || stopped(&job) || cont_stop {
+            if self.time_up() || (now - cap_base > time_cap && round >= min_rounds && !cap_hold) || (phase2 && now - t_loop0 > phase2_deadline && !heavy && !determ_job) || stopped(&job) || cont_stop {
                 cutstop = if self.time_up() { "time_limit" } else if now - cap_base > time_cap && round >= min_rounds { "time_cap" } else if phase2 && now - t_loop0 > phase2_deadline && !heavy && !determ_job { "phase2_time" } else { "stopped" };
                 break;
             }
@@ -3300,7 +3586,28 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // `ENOMOTO_MIP_FACEEFF` (既定) ([`faceeff_on`]): 今の頂点と面の頂点の分離の手間を分けて数える
             let fe = faceeff_on() && !self.params.submip && !self.face_off_loop;
             let (fe_tk0, fe_face0) = (crate::ticks::total(), self.face_ticks);
-            let (mut cands, mut fcands) = self.separate_face_split(&x, false);
+            let (mut cands, mut fcands) = match pipe_spec.take() {
+                Some((c1, c2)) => {
+                    let n0 = c1.len() + c2.len();
+                    let (c1, c2) = (cutpipe_refilter(c1, &x), cutpipe_refilter(c2, &x));
+                    pipe_cnt.0 += 1;
+                    pipe_cnt.1 += n0;
+                    pipe_cnt.2 += c1.len() + c2.len();
+                    if self.params.verbose && env_str!("ENOMOTO_MIP_CUTPIPE_LOG").is_some() {
+                        eprintln!("MIP: cut round {round}: CUTPIPE: {} of {n0} look-ahead candidates violated at the new point", c1.len() + c2.len());
+                    }
+                    if cutpipe == Some('r') && !(c1.is_empty() && c2.is_empty()) {
+                        pipe_r_round = true;
+                        (c1, c2)
+                    } else {
+                        let (mut a, mut b) = self.separate_face_split(&x, false);
+                        a.extend(c1);
+                        b.extend(c2);
+                        (a, b)
+                    }
+                }
+                None => self.separate_face_split(&x, false),
+            };
             let fe_face_tk = self.face_ticks - fe_face0;
             let fe_cur_tk = (crate::ticks::total() - fe_tk0 - fe_face_tk).max(0.0);
             // 面の頂点の候補の鍵 (右辺と係数のビット列から。選ばれたカットのうち面の頂点からのものを数える)
@@ -3460,13 +3767,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         continue;
                     }
                     let (c, r, _) = &self.cut_pool[k];
-                    cands.push(Candidate { coefs: c.clone(), rhs: *r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
+                    cands.push(Candidate { coefs: c.to_vec(), rhs: *r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
                 }
             }
             if ((self.params.restarts > 0 && env_str!("ENOMOTO_MIP_RESTART_CUTS_TO_POOL").is_some()) || ((env_str!("ENOMOTO_MIP_CUTSEL_HIGHS_POOL").is_some() || self.pool_part('P')) && !self.cutsel_guard_fc())) && round < tunable!("ENOMOTO_T_MIP_ROOT_POOL_ROUNDS", if self.pool_part('P') { 1000usize } else { 5 }, usize) && env_str!("ENOMOTO_MIP_NO_ROOT_POOL").is_none() {
                 for (eff, k) in self.pool_violated(&x) {
                     let (c, r, _) = &self.cut_pool[k];
-                    cands.push(Candidate { coefs: c.clone(), rhs: *r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
+                    cands.push(Candidate { coefs: c.to_vec(), rhs: *r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
                 }
             }
             // 試作 `ENOMOTO_MIP_OPTFACE_PARCUTS` の `s`: 他の写し (別の頂点から始めた) が作ったカットを `ENOMOTO_T_MIP_OPTFACE_SHARE_EVERY`
@@ -3644,8 +3951,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let chosen = if phase2 {
                 let maxpar = tunable!("ENOMOTO_T_MIP_CUT_PHASE2_MAXPAR", 0.3, f64);
                 self.select_cuts_highs(cands, max_cuts, &x, maxpar)
-            } else if (env_str!("ENOMOTO_MIP_CUTSEL_HIGHS").is_some() || self.pool_part('S')) && !self.cutsel_guard_fc() {
-                let maxpar = tunable!("ENOMOTO_T_CUTSEL_HIGHS_MAXPAR", 0.1, f64);
+            } else if ((env_str!("ENOMOTO_MIP_CUTSEL_HIGHS").is_some() || self.pool_part('S')) && !self.cutsel_guard_fc()) || self.cutsel_hscore_force() {
+                // `ENOMOTO_T_CUTSEL_HIGHS_MAXPAR` (平行度の上限): 2026-12-13 から既定は 0.5 (par05、`=0.1` で前の形)。HEAD5 の依頼・利用者の承認、
+                // analysis/worse_dual2_20261212 の 18 節・22 節 (P58 + lcgproof 60 秒で中立、leo1 の根が大きく伸びる)。上の POOL の側も同じ既定
+                let maxpar = tunable!("ENOMOTO_T_CUTSEL_HIGHS_MAXPAR", 0.5, f64);
+                let maxpar = if !self.params.submip && cutpar_adapt_on() { self.cutpar_adapt(maxpar) } else { maxpar };
                 // `ENOMOTO_MIP_CUTSEL_HIGHS_GUARD` (試作、既定では使わない): HiGHS の点数での選択と既定の選択 (`select_cuts`) の両方を作り、
                 // 和を採る。固定費用のネットワーク型 (`fc_relax`) では HiGHS の点数を使わず、緩めた既定の選択のまま (上の条件。
                 // `ENOMOTO_MIP_ROOT_CUT_HIGHS` の 1 ラウンドの本数・時間の設定もそこでは使わない、[`Solver::root_cut_highs`])。
@@ -3856,6 +4166,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             let sep_secs = t_sep.elapsed().as_secs_f64();
             sep_tot += sep_secs;
+            if !std::mem::take(&mut pipe_r_round) {
+                pipe_sl.0 = sep_secs;
+            }
             nrounds += 1;
             let sel_secs = t_sel0.elapsed().as_secs_f64() - pool_secs;
             if prof {
@@ -4124,6 +4437,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 Some(k) => cap.min((k * ok_lp_secs).max(tunable!("ENOMOTO_T_MIP_S6_CUTLP_TCAP_MIN", 2.0, f64))),
                 None => cap,
             };
+            // 試作 `ENOMOTO_MIP_CUTFLAT` の `b`: 1 回の LP の上限を、ループの上限の残り (無ければ最適まで解けたカットの LP の最長の秒) までにする
+            let cap = if cs_outer && cutflat('b') && ok_lp_secs > 0.0 {
+                let rem = time_cap - (super::cap_clock() - cap_base);
+                let c2 = cap.min(rem.max(ok_lp_secs));
+                if self.params.verbose && c2 < cap {
+                    eprintln!("MIP: cut round {round}: CUTFLAT b: cut LP time cap {cap:.2}s -> {c2:.2}s (remaining {rem:.2}s, longest solved cut LP {ok_lp_secs:.2}s)");
+                }
+                c2
+            } else {
+                cap
+            };
             if job.is_some() && self.params.verbose && round <= 1 {
                 eprintln!("MIP: cut round {round}: background cut LP time cap {cap:.2}s{}", if bg_work.is_some() { format!(", iteration cap {lim}") } else { String::new() });
             }
@@ -4199,7 +4523,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if rob_d || ho5_gain > 0.0 {
                 crate::simplex::mip_lp::FORCE_RESUME_ONCE.with(|c| c.set(true));
             }
-            let mut st = self.lp.solve(&SolveLimits { iteration_limit: solve_lim, cutoff: cut_cutoff, deadline: lp_deadline });
+            // 試作 `ENOMOTO_MIP_CUTPIPE` ([`cutpipe_mode`]): 空いたコアがあれば LP を別のスレッドで解き、その間に x_k を先回りで分離する
+            let pipe_go = cutpipe.is_some() && dump_dir.is_none() && super::fj::free_cores() >= 1 && !crate::ticks::has_gate() && !PROBE_TK.with(|c| c.get().1.is_finite()) && !self.time_up() && pipe_sl.1 >= pipe_sl.0;
+            let mut st = if pipe_go {
+                let (st, spec, sl) = self.cutpipe_solve(&x, SolveLimits { iteration_limit: solve_lim, cutoff: cut_cutoff, deadline: lp_deadline });
+                pipe_spec = Some(spec);
+                pipe_sl = sl;
+                st
+            } else {
+                let t = std::time::Instant::now();
+                let st = self.lp.solve(&SolveLimits { iteration_limit: solve_lim, cutoff: cut_cutoff, deadline: lp_deadline });
+                pipe_sl.1 = t.elapsed().as_secs_f64();
+                st
+            };
             // 試作 `ENOMOTO_MIP_HO5_CUTLP_GAIN` ([`ho5_cutlp_gain`]): 上限 (進みの判定) で止まったカットの LP が、出発の目的値から
             // 大きく伸びていたら、外さずに止まったところから続けて解き切る
             if ho5_gain > 0.0 && rob_p && matches!(st, LpStatus::IterationLimit) && !self.time_up() && !stopped(&job) {
@@ -4539,6 +4875,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     cutstop = "lp_cap_stop";
                     break;
                 }
+                // 試作 `ENOMOTO_MIP_CUTFLAT` の `c`: 時間の上限で止まってカットを外したら止める
+                if cs_outer && cutflat('c') && st == LpStatus::TimeLimit && st2 == LpStatus::Optimal {
+                    if self.params.verbose {
+                        eprintln!("MIP: cut round {round}: CUTFLAT c: the cut LP hit the time cap and the cuts were removed -> stop");
+                    }
+                    cutstop = "cutflat_c";
+                    break;
+                }
                 // `ENOMOTO_T_MIP_CUT_FLAT_STOP`: 外したラウンドも動かないラウンドと数える
                 if flat_stop > 0 && !moved && flat_fail && st2 == LpStatus::Optimal {
                     flat_rounds += 1;
@@ -4564,6 +4908,33 @@ impl<'a, L: MipLp> Solver<'a, L> {
             ok_lp_iters = ok_lp_iters.max(self.lp.total_iterations() - it0);
             cl_last_ok_cuts = rows.len();
             let obj = self.lp.objective();
+            // 試作 `ENOMOTO_MIP_CUTSTOP_PERCUT` (利用者の案、HEAD5 の依頼 2026-12-13、既定は切): 今のラウンドの 1 本あたりの伸び (今 − 前) ÷ 今回の本数 が、
+            // それまでの 1 本あたりの伸び (前 − カットの前の根の LP) ÷ それまでの本数 を下回ったら、今回のカットを外してループを終える (新しい閾値なし)
+            if percut && !rows.is_empty() {
+                let gain_now = (obj - prev_obj) / rows.len() as f64;
+                let avg = if percut_n > 0 { (prev_obj - cut_lp0) / percut_n as f64 } else { f64::NEG_INFINITY };
+                if gain_now < avg {
+                    let mut remove = vec![false; self.lp.num_rows()];
+                    for r in remove.iter_mut().skip(saved_rows) {
+                        *r = true;
+                    }
+                    self.delete_lp_rows(&remove);
+                    if let Some(ss) = &saved_state {
+                        self.lp.restore_state(ss);
+                    }
+                    let st2 = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
+                    if self.params.verbose {
+                        eprintln!(
+                            "MIP: cut round {round}: CUTSTOP_PERCUT: gain per cut {gain_now:.4e} ({} cuts) < mean {avg:.4e} ({percut_n} cuts so far); removed the round's cuts ({st2:?}, obj {:.10e}) and stop",
+                            rows.len(),
+                            self.lp.objective() + p.offset
+                        );
+                    }
+                    cutstop = "percut";
+                    break;
+                }
+                percut_n += rows.len();
+            }
             if bc_eff {
                 super::bigmcyc_note_round(bc_cnt.0, bc_cnt.1, obj - prev_obj, t_lp0.elapsed().as_secs_f64(), t_loop_wall.elapsed().as_secs_f64(), obj - cut_lp0, round, self.params.verbose);
                 bc_cnt = (0, 0);
@@ -4868,6 +5239,21 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let nfrac = fr_now.len();
                 let fsum = frac_sum(&fr_now);
                 let reldiff = (obj - prev_obj) / stall_scale(obj, prev_obj, p.offset, self.params.submip);
+                // 試作 `ENOMOTO_MIP_GAINSCALE` ([`gainscale`]、既定は切): 停滞の相対変化の尺度を、根の LP からの伸びの合計 G = obj − first_obj にする
+                // (閾値 1e-4 はそのまま。G ≤ 0 なら今の尺度)
+                let reldiff = match gainscale_div(obj, first_obj, self.params.submip) {
+                    Some(g) => (obj - prev_obj) / g,
+                    None => reldiff,
+                };
+                // 試作 `ENOMOTO_MIP_STALL_GAPSCALE` ([`stall_gapscale`]、既定は切): 尺度を、ラウンドの始めの残りのギャップ
+                // (打ち切り値 − 前のラウンドの目的値) が今の尺度より小さければそれにする (閾値 1e-4 はそのまま)
+                let reldiff = if stall_gapscale() && !self.params.submip {
+                    let g = self.prune_limit() - (prev_obj + p.offset);
+                    let sc = stall_scale(obj, prev_obj, p.offset, false);
+                    if g.is_finite() && g > 0.0 && g < sc { (obj - prev_obj) / g.max(1e-9 * obj.abs().max(1.0)) } else { reldiff }
+                } else {
+                    reldiff
+                };
                 if fc_mode.is_some_and(|v| v.contains('d')) {
                     prev_rows = self.fraccut_diag(round, obj - prev_obj, reldiff, prev_nfrac, nfrac, prev_fsum, fsum, &prev_rows);
                 }
@@ -4943,6 +5329,27 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                     _ => reldiff,
                 };
+                // 試作 `ENOMOTO_MIP_CUTFLAT` の `d` (21 節): 停滞の判定を「上がった分 ÷ 秒」にする。このラウンドの速さ
+                // (目的値の上がり ÷ このラウンドの壁時計の秒) が、根の LP からここまでの平均の速さ (ループの始めからの上がり ÷
+                // (根の LP の秒 + ループの秒)) 以上なら停滞と数えず、下回れば上がっていても停滞と数える。平均の速さを最大にする
+                // 止め所 (限界の速さ = 平均の速さ) で、固定のしきい値は使わない。停滞の回数の上限・他の止め方はそのまま
+                // `e` (21 節の続き): 比べる平均の速さを「解き始めからの平均」(ループの始めからの上がり ÷ 解き始めからの壁時計の秒、
+                // 前処理・根の LP を含む) にする。`f`: 速さが平均を下回っても、今の判定 (目的値の相対変化 1e-4) で停滞のときだけ停滞と数える
+                // (今より早くは止めず、延ばす方向にだけ効く)。d は 1T の P58 で止めるのが早すぎた (README 20 節)
+                let reldiff = if cs_outer && (cutflat('d') || cutflat('e') || cutflat('f')) {
+                    let dt = t_round0.elapsed().as_secs_f64().max(1e-6);
+                    let tot = if cutflat('e') { self.start.elapsed().as_secs_f64() } else { t_loop0w.elapsed().as_secs_f64() + self.root_lp_secs }.max(1e-6);
+                    let tiny = 1e-9 * obj.abs().max(1.0);
+                    let (rate, avg) = ((obj - prev_obj) / dt, (obj - first_obj) / tot);
+                    let fast = obj - prev_obj > tiny && rate >= avg;
+                    let out = if fast { 1.0 } else if cutflat('f') { reldiff } else { 0.0 };
+                    if self.params.verbose {
+                        eprintln!("MIP: cut round {round}: CUTFLAT rate: rate {rate:.3e}/s ({dt:.2}s) vs average {avg:.3e}/s ({tot:.2}s) -> {} (reldiff {reldiff:.2e})", if out > 1e-4 { "progress" } else { "stall" });
+                    }
+                    out
+                } else {
+                    reldiff
+                };
                 let rs = rate_stop.as_mut().map(|r| r.record(obj, self.lp.total_iterations() - it0));
                 let rs = rs.or_else(|| sa_stop.as_mut().map(|r| r.record(obj)));
                 sa_continue = rs == Some(super::rootstop::Rate::Continue) && sa_stop.is_some();
@@ -4963,6 +5370,48 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     break;
                 }
                 let reldiff = if rs == Some(super::rootstop::Rate::Continue) { 1.0 } else { reldiff };
+                // 試作 `ENOMOTO_MIP_CUTSTOP_RATE` ([`cutstop_rate`]): 次のラウンドで減る木の秒 (Knuth の見積もり) とラウンドの秒を比べて止める。
+                // 続けるなら停滞と数えない
+                let reldiff = if rate_on {
+                    let d = (obj - prev_obj).max(0.0);
+                    let g_all = (obj - first_obj).max(0.0);
+                    let lim = self.prune_limit();
+                    if let Some((lv, secs, nlp)) = self.cutrate_knuth_dive(&mut rate_rng) {
+                        rate_dives.push(lv);
+                        rate_lp[0] += secs;
+                        rate_lp[1] += nlp as f64;
+                    }
+                    // ラウンドの秒: 分離と LP に、この判断のための潜りの秒を足す
+                    let t_round = rate_t_prev.elapsed().as_secs_f64();
+                    let u = g_all / (round_ctr as f64).max(1.0);
+                    let nd = rate_dives.len() as f64;
+                    let stop = if lim.is_finite() && nd > 0.0 && rate_lp[1] > 0.0 && t_round > 0.0 {
+                        // 伸びがまだなければ (u = 0) 減る木はなく、止める側に倒れる
+                        let gs = if u > 0.0 { super::fjlcg::gamma_any(d / u + 1.0, &mut rate_rng) * u } else { 0.0 };
+                        let n0 = rate_dives.iter().map(|lv| knuth_nodes(lv, lim)).sum::<f64>() / nd;
+                        let n1 = rate_dives.iter().map(|lv| knuth_nodes(lv, lim - gs)).sum::<f64>() / nd;
+                        let c = rate_lp[0] / rate_lp[1];
+                        let save = c * (n0 - n1);
+                        if self.params.verbose {
+                            eprintln!(
+                                "MIP: cut round {round}: CUTSTOP_RATE: knuth nodes {n0:.4e} (dives {nd}, depth {}), sampled g {gs:.3e} -> nodes {n1:.4e}, node {c:.3e}s, saved tree {save:.3e}s vs round {t_round:.3e}s -> {}",
+                                rate_dives.last().map_or(0, |v| v.len()),
+                                if save < t_round { "stop" } else { "continue" }
+                            );
+                        }
+                        save < t_round
+                    } else {
+                        false
+                    };
+                    rate_t_prev = std::time::Instant::now();
+                    if stop {
+                        cutstop = "cutstop_rate";
+                        break;
+                    }
+                    1.0
+                } else {
+                    reldiff
+                };
                 // `ENOMOTO_MIP_LASSOAGG=s`: lasso の集約を足したラウンドの後。今の停滞の規則 (目的値の相対変化 1e-4 以下) で伸びていなければ止め、
                 // 伸びていれば停滞を数え直して続ける
                 if lasso_left > 0 {
@@ -5013,6 +5462,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // 225 本のために `obj_step` が無い)
                     let intobj_flat = (intobj_step || gap2_flat.is_some())
                         && !self.params.submip
+                        && !rate_on
                         && obj - first_obj > 1e-6 * obj.abs().max(1.0)
                         && (obj - prev_obj).abs() <= 1e-9 * obj.abs().max(1.0)
                         && env_def!("ENOMOTO_MIP_CUT_INTOBJ_STALL", "1").is_some();
@@ -5138,9 +5588,28 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 prev_nfrac = nfrac;
             }
             self.sep_last_gain = (obj - prev_obj) / obj.abs().max(prev_obj.abs()).max(1.0);
+            // 試作 `ENOMOTO_MIP_GAINSCALE` ([`gainscale`]): 表のカットの非零の予算の伸び (閾値 `ENOMOTO_T_MIP_TAB_NNZ_GAIN`) も同じく G で割る
+            if let Some(g) = gainscale_div(obj, first_obj, self.params.submip) {
+                self.sep_last_gain = (obj - prev_obj) / g;
+            }
+            // 試作 `ENOMOTO_MIP_STALL_GAIN=x` ([`stall_gain`]) のとき、表のカットの非零の予算 (`ENOMOTO_MIP_TAB_NNZ_CBC` の `ENOMOTO_T_MIP_TAB_NNZ_GAIN`) の
+            // 「伸び」も同じ尺度 (始めからの伸び G に対する Δ / G) で測る。予算は Δ / G ≤ x (停滞と数えるのと同じ) のラウンドの後でかかるよう、
+            // 予算の閾値 (既定 1e-4) に合わせて Δ / G を 1e-4 / x 倍した値を入れる。germanrr (目的値 4.6e7) は 1 万近い伸びでも |目的値| の
+            // 1e-4 に届かず、6 ラウンド目から予算で表の行が 3〜4 本に絞られていた (analysis/worse_dual2_20261212 の 25 節)
+            if let Some((x, _, _)) = stall_gain().filter(|&(_, sub, _)| sub || !self.params.submip) {
+                let g = obj - first_obj;
+                if g > 1e-9 * obj.abs().max(1.0) {
+                    self.sep_last_gain = (obj - prev_obj) / g * (1e-4 / x);
+                }
+            }
+            // `ENOMOTO_MIP_CUTSTOP_RATE`: 続けると決めたラウンドの後なので、表のカットの非零の予算をかけない
+            if rate_on {
+                self.sep_last_gain = f64::INFINITY;
+            }
             prev_obj = obj;
             obj_hist.push(obj);
             ext_hist.push(obj);
+            ext_t.push(super::cap_clock());
             // 効いていないカットを外す (論理変数が基底にあり、行が緩んでいるもの)。`ENOMOTO_T_MIP_CUT_REMOVE_EVERY` ラウンドごと
             // `ENOMOTO_T_MIP_ROOT_CUT_AGE` > 0: HiGHS と同じく、効いていないラウンドが続いたカットだけを外す
             // (HiGHS の mip_lp_age_limit = 10)
@@ -5217,6 +5686,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 mp_stats.5
             );
         }
+        if cutpipe.is_some() && self.params.verbose && pipe_cnt.0 > 0 {
+            eprintln!("MIP: CUTPIPE: look-ahead used in {} rounds: {} of {} candidates violated at the new point", pipe_cnt.0, pipe_cnt.2, pipe_cnt.1);
+        }
         if env_str!("ENOMOTO_MIP_DEBUG_FACETIME").is_some() && !self.params.submip {
             eprintln!(
                 "FACETIME {}restarts {} rounds {nrounds}: sep {sep_tot:.2}s (face {:.2}s, {} vertices), LP {lp_tot:.2}s, loop {:.2}s, obj {:.10e}",
@@ -5247,6 +5719,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         if !self.params.submip && st == LpStatus::Optimal && job.is_none() {
             super::record_root_bound(self.lp.objective() + p.offset);
+        }
+        if !self.params.submip && job.is_none() && self.snap.is_none() {
+            super::phase_inc("root_end", None);
         }
         if !self.params.submip && job.is_none() && self.snap.is_none() {
             RSTLOOP_PREV_ROUNDS.with(|c| c.set(round_ctr));
@@ -5295,6 +5770,56 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 抜けるたびに、抜けた理由・ラウンド数・ループの前後の LP の値・暫定解・時間・LP の小数の整数列の数を 1 行の JSON で stderr に出す。
     /// 値は内部の向き (最小化、前処理の定数項を足したもの)。`sense` を掛けると元の問題の向き
     #[allow(clippy::too_many_arguments)]
+    /// 試作 `ENOMOTO_MIP_CUTPIPE` ([`cutpipe_mode`]): 今の LP (カットを足して解き直す前) を写して別のスレッドで `lim` で解き、その間に主のスレッドで
+    /// 写しのほう (解き直す前の点 `x` のまま、足した行を含む) を使って `x` を分離する。解いた LP を戻し、(LP の結果, 先回りの候補) を返す。
+    /// LP の求解が読むスレッドの印 (`PROGRESS_STOP_ONCE`・`FORCE_RESUME_ONCE`・`DSE_SAMPLE_ONCE`)・手間の時計 (数え・期限・vclock)・止めの旗は
+    /// 別のスレッドへ写し、そのスレッドの手間の増えた分を主に足す (手間の数えは逐次と同じ量になる)
+    fn cutpipe_solve(&mut self, x: &[f64], lim: SolveLimits) -> (LpStatus, (Vec<Candidate>, Vec<Candidate>), (f64, f64)) {
+        let t0 = std::time::Instant::now();
+        let copy = self.lp.clone();
+        let mut lp = std::mem::replace(&mut self.lp, copy);
+        let t_clone = t0.elapsed().as_secs_f64();
+        let ps = crate::simplex::mip_lp::PROGRESS_STOP_ONCE.with(|c| c.take());
+        let fr = crate::simplex::mip_lp::FORCE_RESUME_ONCE.with(|c| c.replace(false));
+        let ds = crate::simplex::slope_intercept_dual::DSE_SAMPLE_ONCE.with(|c| c.take());
+        let raw0 = crate::ticks::raw();
+        let left = crate::ticks::left();
+        let vc = crate::ticks::vclock();
+        let halt = crate::cancel::inherit().flag();
+        let _hold = super::fj::ParHold::enter(1);
+        let (lp, st, d, spec, sl) = std::thread::scope(|sc| {
+            let h = sc.spawn(move || {
+                crate::cancel::with_halt(halt, || {
+                    crate::ticks::add_raw(&raw0);
+                    crate::ticks::set_vclock(vc);
+                    if left.is_finite() {
+                        crate::ticks::push_budget(left);
+                    }
+                    crate::simplex::mip_lp::PROGRESS_STOP_ONCE.with(|c| c.set(ps));
+                    crate::simplex::mip_lp::FORCE_RESUME_ONCE.with(|c| c.set(fr));
+                    crate::simplex::slope_intercept_dual::DSE_SAMPLE_ONCE.with(|c| c.set(ds));
+                    let t1 = std::time::Instant::now();
+                    let st = lp.solve(&lim);
+                    let t_lp = t1.elapsed().as_secs_f64();
+                    let r1 = crate::ticks::raw();
+                    let d: [u64; crate::ticks::NK] = std::array::from_fn(|k| r1[k].saturating_sub(raw0[k]));
+                    (lp, st, d, t_lp)
+                })
+            });
+            let t1 = std::time::Instant::now();
+            let spec = self.separate_face_split(x, false);
+            let t_sep = t1.elapsed().as_secs_f64();
+            let (lp, st, d, t_lp) = h.join().expect("CUTPIPE LP thread");
+            if self.params.verbose && env_str!("ENOMOTO_MIP_CUTPIPE_LOG").is_some() {
+                eprintln!("MIP: CUTPIPE: clone {t_clone:.3}s, LP {t_lp:.3}s (thread), look-ahead separation {t_sep:.3}s, total {:.3}s", t0.elapsed().as_secs_f64());
+            }
+            (lp, st, d, spec, (t_sep, t_lp))
+        });
+        self.lp = lp;
+        crate::ticks::add_raw(&d);
+        (st, spec, sl)
+    }
+
     fn cutstop_log(&self, reason: &str, rounds: usize, max_rounds: usize, phase2: bool, stall: usize, intobj_stall: usize, first_obj: f64, t_loop: std::time::Instant, bg: bool, lp_ok: Option<bool>) {
         // 診断 `ENOMOTO_MIP_WORKCOUNT_DIAG` (analysis/workcount_20261125): サブ MIP を含め、根のカットのループの止まった理由を出す
         if env_str!("ENOMOTO_MIP_WORKCOUNT_DIAG").is_some() {
@@ -5354,7 +5879,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     continue;
                 }
                 self.gct_st[1] += 1;
-                let (mut c, mut r) = (self.cut_pool[k].0.clone(), self.cut_pool[k].1);
+                let (mut c, mut r) = (self.cut_pool[k].0.to_vec(), self.cut_pool[k].1);
                 let (nk, _) = retighten_cut(&mut c, &mut r, &is_int, &gl, &gu);
                 if nk == 0 {
                     continue;
@@ -5385,7 +5910,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     *u = u.min(plim);
                 }
                 let norm = c.iter().map(|&(_, v)| v * v).sum::<f64>().sqrt();
-                self.cut_pool[k] = (c, r, norm);
+                self.cut_pool[k] = (c.into(), r, norm);
             }
             if touched {
                 self.cpp.valid = false;
@@ -5433,6 +5958,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     pub(super) fn add_to_pool(&mut self, coefs: &[(usize, f64)], rhs: f64) {
+        self.add_to_pool_inner(coefs, None, rhs);
+    }
+
+    /// [`Self::add_to_pool`] と同じだが、係数の確保を写しと共有する (木の写しから取り込むとき。道筋は同じ)。
+    /// `ENOMOTO_MIP_POOLSHARE=0`・`off` で前の形 (木のスレッドごとに複製する)
+    pub(super) fn add_to_pool_shared(&mut self, coefs: &super::solver::PoolCoefs, rhs: f64) {
+        self.add_to_pool_inner(coefs, if super::solver::pool_share_on() { Some(coefs) } else { None }, rhs);
+    }
+
+    fn add_to_pool_inner(&mut self, coefs: &[(usize, f64)], shared: Option<&super::solver::PoolCoefs>, rhs: f64) {
         let nnz_cap = (tunable!("ENOMOTO_T_MIP_CUT_POOL_NNZ_MULT", 20usize, usize) * self.p.nnz).max(200_000);
         // 最大係数 1 に揃えて 1e-9 の格子で丸めたもののハッシュ ([`pool_key`])
         let key = pool_key(coefs, rhs);
@@ -5467,7 +6002,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let norm = coefs.iter().map(|&(_, v)| v * v).sum::<f64>().sqrt();
         self.cut_pool_nnz += coefs.len();
-        self.cut_pool.push((coefs.to_vec(), rhs, norm));
+        self.cut_pool.push((shared.cloned().unwrap_or_else(|| coefs.into()), rhs, norm));
         // 診断用 `ENOMOTO_MIP_TC` の `p`: 作ったときのノード数・非零・整数列の非零を覚える
         if super::solver::tc_on('p') {
             let ni = coefs.iter().filter(|&&(j, _)| self.p.is_int[j]).count() as u32;
@@ -5567,7 +6102,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.pool_arena.push(arena[k]);
             self.pool_u.push(pu[k]);
             self.cut_pool_nnz += c.0.len();
-            for &(j, v) in &c.0 {
+            for &(j, v) in c.0.iter() {
                 self.pool_idx.push(j as u32);
                 self.pool_val.push(v);
             }
@@ -5616,7 +6151,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         for &(eff, k) in &viol {
             let (c, r, _) = &self.cut_pool[k];
             by_key.entry((c.len(), r.to_bits())).or_default().push(k);
-            cands.push(Candidate { coefs: c.clone(), rhs: *r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
+            cands.push(Candidate { coefs: c.to_vec(), rhs: *r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
         }
         let chosen = select_cuts(cands, tunable!("ENOMOTO_T_MIP_HCM_NODE_MAX_CUTS", 100usize, usize), self.p);
         if chosen.is_empty() {
@@ -5629,7 +6164,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.age_pool();
         for c in &chosen {
             if let Some(ks) = by_key.get(&(c.coefs.len(), c.rhs.to_bits())) {
-                if let Some(&k) = ks.iter().find(|&&k| self.cut_pool[k].0 == c.coefs) {
+                if let Some(&k) = ks.iter().find(|&&k| self.cut_pool[k].0[..] == c.coefs[..]) {
                     self.pool_age[k] = 0;
                 }
             }
@@ -5670,7 +6205,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.lp.num_rows() + viol.len() > cap {
             self.remove_inactive_cuts();
         }
-        let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = viol.iter().map(|&(_, k)| (self.cut_pool[k].0.clone(), f64::NEG_INFINITY, self.cut_pool[k].1)).collect();
+        let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = viol.iter().map(|&(_, k)| (self.cut_pool[k].0.to_vec(), f64::NEG_INFINITY, self.cut_pool[k].1)).collect();
         self.age_pool();
         for &(_, k) in &viol {
             self.pool_age[k] = 0;
@@ -5848,9 +6383,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = cuts.into_iter().map(|(c, r)| (c, f64::NEG_INFINITY, r)).collect();
         super::rowsym::dom_count(3, rows.len() as u64);
-        if self.dom_cut_ids.is_empty() {
-            super::know::set_dom_active();
-        }
         let id0 = self.next_cut_id;
         self.add_cut_rows(&rows);
         self.dom_cut_ids.extend(id0..self.next_cut_id);
@@ -5960,7 +6492,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         crate::simplex::slope_intercept_dual::xprof("hcm_sep");
         for (eff, k) in self.pool_violated(x) {
             let (c, r, _) = &self.cut_pool[k];
-            cands.push(Candidate { coefs: c.clone(), rhs: *r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
+            cands.push(Candidate { coefs: c.to_vec(), rhs: *r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
         }
         crate::simplex::slope_intercept_dual::xprof("hcm_pool");
         if cands.is_empty() {
@@ -8532,7 +9064,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         }
                     }
                 }
-                if let Some(c) = fin {
+                if let Some(mut c) = fin {
+                    // 診断 `ENOMOTO_MIP_ZH_FORCEMAX` ([`super::zerohalf::zerohalf_cuts`]): 違反量が最大の zero-half のカットは選びを通さない
+                    if c.kind == 250 {
+                        c.forced = true;
+                    }
                     if let Some(xd) = dbg_x.as_ref() {
                         let act: f64 = c.coefs.iter().map(|&(j, a)| a * xd[j]).sum();
                         let viol = act - c.rhs > 1e-6 * (1.0 + c.rhs.abs());
@@ -8627,7 +9163,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let alloc = !light && !self.params.submip && super::sepalloc::active();
         let alloc_run = |src: u8| !alloc || super::sepalloc::run(src);
         let alloc_scale = |src: u8, v: usize| if alloc { (v as f64 * super::sepalloc::scale(src)).min(usize::MAX as f64 / 4.0) as usize } else { v };
-        let zh_on = (env_def!("ENOMOTO_MIP_NO_ZEROHALF", "1").is_none() || super::cutmix::zh_on()) && alloc_run(sepprof::SRC_ZH) && self.sep_src_on(sepprof::SRC_ZH, light);
+        let zh_ad = zh_adapt_on() && !self.params.submip && self.zh_adapt_keep(light);
+        let zh_on = (env_def!("ENOMOTO_MIP_NO_ZEROHALF", "1").is_none() || super::cutmix::zh_on() || zh_ad) && alloc_run(sepprof::SRC_ZH) && self.sep_src_on(sepprof::SRC_ZH, light);
         let zh_max = alloc_scale(sepprof::SRC_ZH, 100);
         // clique カットの使い方は下の説明を参照
         let clique_on = clique_cuts_mode().is_some_and(|m| {
@@ -9585,6 +10122,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 true
             };
             let mut nb = 0usize;
+            // 試作 `ENOMOTO_MIP_PARHOLD` の `c` ([`super::fj::sep_hold`]): 根の段の主の分離の並列を区間に数える
+            let _ph = super::fj::sep_hold(nth);
             let cpus: Vec<f64> = std::thread::scope(|sc| {
                 let hs: Vec<_> = (0..nth)
                     .map(|_| {
@@ -9846,6 +10385,30 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     agg[j] = 0.0;
                 }
                 let w_nnz = w.iter().filter(|v| v.abs() > wmin_keep).count();
+                // 診断 `ENOMOTO_MIP_DEBUG_TAB_BASIC` (振る舞いは変えない、analysis/worse_dual2_20261212 の 26 節): 集約行のうち基底の構造列
+                // (単体表の行では、行の基底変数を除き係数がちょうど 0 のはずの列) の本数と係数の大きさを出す
+                if env_str!("ENOMOTO_MIP_DEBUG_TAB_BASIC").is_some() && ok {
+                    let k0 = self.lp.basic_var(s);
+                    let mut is_basic = vec![false; n];
+                    for r in 0..mr {
+                        let b = self.lp.basic_var(r);
+                        if b < n {
+                            is_basic[b] = true;
+                        }
+                    }
+                    let amax = base.iter().filter(|e| e.0 < n).fold(0.0f64, |m, e| m.max(e.1.abs()));
+                    let (mut nb, mut bmax, mut nn) = (0usize, 0.0f64, 0usize);
+                    for &(j, v) in &base {
+                        if j < n {
+                            nn += 1;
+                            if is_basic[j] && j != k0 {
+                                nb += 1;
+                                bmax = bmax.max(v.abs());
+                            }
+                        }
+                    }
+                    eprintln!("TAB_BASIC: row {s} basic var {k0}: structural entries {nn}, of which basic (not the row's) {nb}, max |coef| basic {bmax:.3e} vs all {amax:.3e}");
+                }
                 if dbg_sep {
                     t_agg += t0.elapsed().as_secs_f64();
                     w_nnz_total += w_nnz;
@@ -10228,6 +10791,8 @@ fn sep_parallel_parts(c: &SepParCtx, row_m: usize, zh_on: bool, clique: Option<&
     let hnfcut_st = super::hnfcut::snapshot();
     let cutclq_st = super::cutclq::snapshot();
     let cutclq_ref = &cutclq_st;
+    // 試作 `ENOMOTO_MIP_PARHOLD` の `c` ([`super::fj::sep_hold`]): 根の段の主の分離の並列を区間に数える
+    let _ph = super::fj::sep_hold(nth);
     let parts: Vec<(Vec<(usize, Vec<Candidate>)>, f64)> = std::thread::scope(|sc| {
         let hs: Vec<_> = (0..nth)
             .map(|_| {
@@ -10499,6 +11064,8 @@ fn gen_cuts_parallel(
     // (逐次の分離の `push` の確かめを通らない道)
     let dbg_x: Option<Vec<f64>> = if env_str!("ENOMOTO_MIP_INTVUB_CHECK").is_some() { super::solver::DEBUG_SOL.with(|d| d.borrow().clone()) } else { None };
     let dbg_ref = &dbg_x;
+    // 試作 `ENOMOTO_MIP_PARHOLD` の `c` ([`super::fj::sep_hold`]): 根の段の主の分離の並列を区間に数える
+    let _ph = super::fj::sep_hold(nth);
     let parts: Vec<(Vec<(usize, Vec<Candidate>)>, f64)> = std::thread::scope(|sc| {
         let hs: Vec<_> = (0..nth)
             .map(|t| {
@@ -10695,6 +11262,19 @@ fn pool_key(coefs: &[(usize, f64)], rhs: f64) -> u64 {
     hs.finish()
 }
 
+/// [`finish_cut_impl`] の作業用の Vec (触った列・打ち消す前の大きさ・密から拾った係数)。カット 1 本ごとに作り直していたので、
+/// スレッドごとに持って使い回す (analysis/copyaudit_20261213。中身は毎回空にしてから同じ順に積むので、結果は同じ)
+#[derive(Default)]
+struct FinishWs {
+    touched: Vec<usize>,
+    mag: Vec<(usize, f64)>,
+    dense: Vec<(usize, f64)>,
+}
+
+thread_local! {
+    static FINISH_WS: std::cell::Cell<FinishWs> = std::cell::Cell::new(FinishWs::default());
+}
+
 #[allow(clippy::too_many_arguments)]
 fn finish_cut_impl(
     raw: RawCut,
@@ -10707,19 +11287,41 @@ fn finish_cut_impl(
     incumbent: Option<&[f64]>,
     scratch: &mut [f64],
 ) -> Option<Candidate> {
+    // 入れ子で呼ばれても取り出した側は空の作業領域になるだけ (借用の衝突はない)
+    let mut ws = FINISH_WS.with(|c| c.take());
+    let r = finish_cut_impl_ws(raw, n, lp_rows, is_int, lo, up, x, incumbent, scratch, &mut ws);
+    FINISH_WS.with(|c| c.set(ws));
+    r
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish_cut_impl_ws(
+    raw: RawCut,
+    n: usize,
+    lp_rows: &[Vec<(usize, f64)>],
+    is_int: &[bool],
+    lo: &[f64],
+    up: &[f64],
+    x: &[f64],
+    incumbent: Option<&[f64]>,
+    scratch: &mut [f64],
+    ws: &mut FinishWs,
+) -> Option<Candidate> {
     let kind = raw.kind;
     // 試作 `ENOMOTO_MIP_CMIRDELTA` の診断: 新しい δ で作った CMIR か
     let cmirdelta_new = super::cmirdelta::on() && super::cmirdelta::is_new_raw(&raw.coefs, raw.rhs);
     // 構造変数ごとの係数を密な作業領域 (呼び出し側が長さ n の 0 で用意し、ここで 0 に戻す) に集める。
     // 以前は BTreeMap で、集約行の非零が数千のときは finish_cut が tableau 行のカット生成と同程度の時間を使っていた
-    let mut touched: Vec<usize> = Vec::with_capacity(raw.coefs.len());
+    let touched = &mut ws.touched;
+    touched.clear();
     // 試作 `ENOMOTO_MIP_FINISH_CANCEL` (analysis/rootgap_20261121/wrong_roci): 列ごとに、足し合わせる前の項の絶対値の和 (打ち消す前の大きさ) を持つ。
     // 同じ列が ± で入る (変数上下限の置き換えと行の活動量の代入) と打ち消して浮動小数の残り (1e-16 程度) だけが残り、それが最大係数として
     // 1 に引き伸ばされ、誤ったカットになっていた (rocI-4-11 の LIFTED_COVER: 実質 0 <= 0 のカットが x347 <= 0 になり最適解を切った)
     // 既定で使う前提の試作 (`ENOMOTO_MIP_FINISH_CANCEL=0` で以前の動き)。小さい係数の吸収の下限 (`ENOMOTO_MIP_CUT_SMALL_FLOOR`) は絶対値 1e-7 以下しか
     // 拾わないので、係数が大きい行 (1e3 以上) の打ち消しの残りはすり抜けうる。こちらは列ごとの打ち消す前の大きさに対する相対で見る
     let cancel = env_def!("ENOMOTO_MIP_FINISH_CANCEL", "1").is_some();
-    let mut mag: Vec<(usize, f64)> = Vec::new();
+    let mag = &mut ws.mag;
+    mag.clear();
     let mut add = |j: usize, v: f64, scratch: &mut [f64], touched: &mut Vec<usize>, mag: &mut Vec<(usize, f64)>| {
         if scratch[j] == 0.0 {
             touched.push(j);
@@ -10737,11 +11339,11 @@ fn finish_cut_impl(
     let mut fin_work = raw.coefs.len() as u64;
     for &(k, c) in &raw.coefs {
         if k < n {
-            add(k, c, scratch, &mut touched, &mut mag);
+            add(k, c, scratch, &mut *touched, &mut *mag);
         } else {
             fin_work += lp_rows[k - n].len() as u64;
             for &(j, a) in &lp_rows[k - n] {
-                add(j, c * a, scratch, &mut touched, &mut mag);
+                add(j, c * a, scratch, &mut *touched, &mut *mag);
             }
         }
     }
@@ -10749,8 +11351,9 @@ fn finish_cut_impl(
         crate::ticks::add(crate::ticks::SEP, fin_work + touched.len() as u64);
     }
     touched.sort_unstable();
-    let mut dense: Vec<(usize, f64)> = Vec::with_capacity(touched.len());
-    for &j in &touched {
+    let dense = &mut ws.dense;
+    dense.clear();
+    for &j in touched.iter() {
         let v = scratch[j];
         scratch[j] = 0.0;
         dense.push((j, if v == 1e-300 { 0.0 } else { v }));
@@ -10816,7 +11419,7 @@ fn finish_cut_impl(
     let mut coefs: Vec<(usize, f64)> = Vec::with_capacity(dense.len());
     // 下限があるために吸収した係数の数 (以前の閾値では残ったもの。数え上げ [`SMALL_FLOOR_STATS`] 用)
     let mut floor_only = 0u64;
-    for (j, c) in dense {
+    for &(j, c) in dense.iter() {
         if c.abs() <= small_rel * small_base {
             let by_floor = c.abs() > small_rel * cmax;
             let m = if c > 0.0 { c * lo[j] } else { c * up[j] };

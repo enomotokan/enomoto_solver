@@ -902,3 +902,4 @@ LP の伝播・分枝の側で、それは既存の Proximity Search・`ROOT_OBJ
 - 利用者の方針: 最終的に、不要になった仕組み (既定でなく、閉じた試作・使われなくなった道筋) は消す。
   片付けの第 2 弾として、閉じた試作 (STRUCTCUT・LRNCUT・LRNVB・IBCARRY・HYNORM・BIGMCYC など) の印と道筋も、区切りのよい所でまとめて削除する
   (消す前に、既定の道筋が変わらないことを check_default・fuzz・決定性で確かめる)。
+  - 片付けの候補: BLOCKLNS (`ENOMOTO_MIP_BLOCKLNS`、src/mip/ の塊の fix-and-optimize)。2026-12-11 に利用者の判断で閉じた (analysis/blocklns_20261211/)。

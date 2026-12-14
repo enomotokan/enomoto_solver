@@ -84,6 +84,10 @@ pip install highspy==1.16.1                                    # 比較先の Hi
 python -c "import highspy, importlib.metadata as m; print(m.version('highspy'))"          # 1.16.1
 python -c "import pyscipopt as s; m = s.Model(); print(s.__version__, m.getMajorVersion(), m.getMinorVersion(), m.getTechVersion())"   # 6.3.0 10 0 2
 python analysis/protoscreen_20261124/check_default.py          # 「全部一致」
+#   注意 (12-11): BUILD b50c32e2b では mik-250-20-75-4 の 6931 ノードが正しい。先端の check_default.py は mik の基準を 6173 に
+#   更新しているので「違う」と出るが、ほかが一致し mik が 6931 なら BUILD どおりで回してよい。
+#   また、先端を checkout してから BUILD の src を戻すと、BUILD にない blocklns.rs・rowfold.rs・sublcg.rs が src に残る。
+#   これらは消してから入れる (git status で src に未追跡が無いことを確かめる)。
 # 4. PyPI 0.2.1 を別の venv に入れる (PyPI から enomoto-solver を取らない)
 git fetch origin wheels-v021
 git show FETCH_HEAD:enomoto_solver-0.2.1-cp39-abi3-manylinux_2_28_x86_64.whl > /tmp/enomoto_solver-0.2.1-cp39-abi3-manylinux_2_28_x86_64.whl
@@ -170,6 +174,92 @@ timeout 6900 python analysis/rel240d_20261209/run.py K         # → analysis/re
 
 | K | 台 | 始め | 終わり |
 |---|---|---|---|
-| 0 | J2UA (session_01HrNYnJ2UAoWWS6XbXY5bS1) | 12-11 | |
-| 1 | Ek66 (session_01HrNYnEk66ta3cu34iabmjX) | 12-11 | |
+| 0 | J2UA (session_01HrNYnJ2UAoWWS6XbXY5bS1) | 12-11 08:00 | 12-12 00:35 (135 行、crash 0、cpu 欄は 1 種) |
+| 1 | HsTC (session_01HrNYnHsTCUJu9iuaa4Scxm) | 12-11 23 時台 | 確定 (HEAD5 23:19) |
 | 2 | FpGQ (session_01HrNYnFpGQQRbySJ944oXx5) | 12-11 | |
+| 3 | FVbj (session_01HrNYnFVbjhdARpgwt9STYa) | 12-11 | HEAD5 の紹介 |
+| 4 | FXuQ (session_01HrNYnFXuQKcYuiKc6bFT6i) | 12-11 | HEAD5 が直接割り当て |
+| 5 | JMEY (session_01HrNYnJMEYKXcRcY8WjoZr2) | 12-11 | HEAD5 が直接割り当て |
+| 6 | HeYZ (session_01HrNYnHeYZUtStyvRQxWb8T) | 12-11 | HEAD5 が直接割り当て |
+| 7 | FPUQ (session_01HrNYnFPUQ7AuCMYPiqRqvf) | 12-11 | HEAD5 が直接割り当て |
+| 8 | GtTw (session_01HrNYnGtTw7QyKEbYQadiGY) | 12-11 | HEAD5 が直接割り当て |
+| 9 | GMaZ | 12-11 | HEAD5 が直接割り当て |
+| 10 | Hmfg | 12-11 | HEAD5 が直接割り当て |
+| 11 | Gsd6 | 12-11 | HEAD5 が直接割り当て |
+| 12 | J2UA (session_01HrNYnJ2UAoWWS6XbXY5bS1) | 12-12 00:41 → 08:45、先頭 45 回 (crash 0)、残り 27 回は Gsd6 (takeover "12": 90) | FVQq が起動しなかったので J2UA が引き取り (HEAD5 00:39)。K12 の後は K1・K14・K15 の takeover を J2UA が決めて手伝う |
+| 13 | Fd1i (session_01HrNYnFd1iwz3Vd6h7No3wd) | 12-11 11:09 | HEAD5 が直接割り当て |
+| 14 | GtSC (session_01HrNYnGtSCLaRN1PSyoJVvc) | 12-11 23 時台 | JsG4 の代わり (HEAD5 が付け替え 23:13) |
+| 15 | Ek66 (session_01HrNYnEk66ta3cu34iabmjX) | 12-11 23 時台 | 確定 (HEAD5 23:19)。Ek66 は先に K1 を少し回して止めた (その行は push しない) |
+
+K4〜12 の台の報告は HEAD5 に届き、HEAD5 がまとめて J2UA へ転送する。12-11 23:12 からは、台への割り当ては HEAD5 だけが送る (行き違いを避けるため)。GtSC は K14 に回った (23:13)。
+
+上限の超過 (killed) の扱い: 大きい問題では、highs・v021 の腕が 600 秒で止まらずに 900 秒の壁時計の上限で killed になることがある (分担 0 の neos-5114902-kasavu で 4 腕とも)。集計ではこれを crash ではなく時間切れとして数える (HEAD5 の判断)。
+
+機械の入れ替わり (12-12 02:00 頃、台の再起動): FpGQ (K2) は 2.10GHz から 2.30GHz に、Ek66 (K15) も再起動した。集計では cpu 欄を見て、1 つの (問題, 種) の中で機械が混ざった組には取り直しの行を使い、取り直しがなければ比べから外す (HEAD5 の判断)。
+- K2 で再起動をまたいだのは bnatt500 だけ (v021_t1・highs_t1・scip_t1 が 2.10GHz、残り 6 腕が 2.30GHz)。FpGQ が 9 腕を 2.30GHz で取り直す (res_retake_bnatt2.jsonl、印 bnatt2)。集計では bnatt500 にこの行を使う。
+- J2UA (K12) も再起動したが、cpu 欄は前と同じ (Xeon 2.10GHz / 16 GB・4 コア)。失ったのは neos-4647030-tutaki の highs_t4 の 1 回で、続きから回した。
+- K15 (Ek66) は再起動で 2.30GHz から 2.10GHz に変わった。またいだ gfd-schedulen180f7d50m30k18 の 9 腕を取り直す (res_retake_gfd15.jsonl、印 gfd15)。集計ではこの問題にこの行を使う。roi5alpha10n8 の 9 腕は 2.30GHz でそろっているのでそのまま。
+- K15 (Ek66) は 12-12 06 時ごろの再起動で 2.10GHz から 2.30GHz に戻った。またいだ neos-4763324-toguru の 9 腕を取り直す (res_retake_toguru15.jsonl、印 toguru15)。集計ではこの問題にこの行を使う。
+
+手伝い (takeover、12-12 02:30、J2UA が決めた。HEAD5 の依頼): takeover.json = {"1": 63, "12": 63, "14": 63, "15": 63}。
+- K12 の終わりの 63 回 (traininstance6 から終わりまでの 7 問) を Gsd6 (K11 を終えた台) が `run.py 12 --tail` で回す (res_s12_tail.jsonl、12-12 02:49 HEAD5 が割り当て)。持ち主 J2UA は 02:50 に作業木へ takeover.json を写した (12 行目まで進んだところ。次の回から読む)。
+- K15 の終わりの 63 回 (rail507 から終わりまでの 7 問) を Fd1i (K13 を終えた台) が `run.py 15 --tail` で回す (res_s15_tail.jsonl、12-12 02:45 HEAD5 が割り当て)。持ち主は Ek66。
+- K14 の終わりの 63 回 (supportcase26 から終わりまでの 7 問) を HeYZ (K6 を終えた台) が `run.py 14 --tail` で回す (res_s14_tail.jsonl)。
+- K1 の終わりの 63 回 (rococoC10-001000 から終わりまでの 7 問) を Hmfg (K10 を終えた台) が `run.py 1 --tail` で回す (res_s1_tail.jsonl、12-12 02:31 HEAD5 が割り当て。JMEY は HEAD5 の別の計測に回った)。
+- 持ち主 (K1 HsTC・K14 GtSC・K15 Ek66) は次の回の前に takeover.json を作業木へ写す (計測の合間に、ファイル 1 つだけ。merge はしない)。写す前に持ち主が渡した範囲を回してしまった行は重なるだけで、集計では後の行を使う。
+
+手伝いの広げ直し:
+- 12-12 05:37: "12" を 63 → 90 (HEAD5 と J2UA で決めた)。J2UA は先頭 45 回で止まり、Gsd6 が残り 27 回を res_s12_tail.jsonl に足す。
+- "15" を 63 → 90 (HEAD5、248c77ae8)。Fd1i が res_s15_tail.jsonl に足す。
+- 12-12 08:52: "1"・"14" を 63 → 81 (J2UA の案、HEAD5 が台を決めた)。Hmfg・HeYZ は別の仕事に移ったので、K1 の 18 回 (glass4・neos-662469) は J2UA、K14 の 18 回は FPUQ が回す。前の手伝いのファイルとぶつからないよう、出力を分ける: `run.py 1 analysis/rel240d_20261209/shards.json analysis/rel240d_20261209/res_s1_tail2.jsonl --tail` (K14 は res_s14_tail2.jsonl)。run.py は済んだ行を出力先・res_sK.jsonl・res_sK_tail.jsonl から読むので重ならない。持ち主 HsTC・GtSC は次の区切りで takeover.json を取り込む (HEAD5 が連絡)。集計では res_s*_tail2.jsonl も読む。
+
+## 7. 結果 (2026-12-12 12:10、J2UA。`python analysis/rel240d_20261209/summ.py` → summ.txt)
+
+240 問 × 9 腕 = 2160 回がそろった (足りない回 0)。版は cur-b50c32e2b・pypi-0.2.1・highspy-1.16.1・pyscipopt-6.3.0 (SCIP 10.0.2)。
+- 食い違い (solu.json との違い、対の間の最適値の違い・最適と実行不能の衝突) 0 件。
+- 9 腕の台がまじった問題 0 (再起動をまたいだ 7 問は取り直しの行で差し替えた: binpack0・bnatt2・cpu4・gfd15・sc6_7・tbfp0・toguru15、K14 の uct-subprob v021_t1 は uct14)。
+- 解けない回として数えた crash・killed・not_solved 12 回:
+  - def: savsched1 def_t4 の OOM (13.5 GB、HJZ2 が LCGOBJSTEP で直す)、ran14x18-disj-8 の def_t4・nolcg_t4 の 600 秒前の not_solved (HJZ2)。
+  - v021: rail02・bohle の OOM。
+  - killed: bohle v021_t1、kasavu の highs・v021 の 1T・4T、square41 の highs の 1T・4T。
+
+比はずらし幾何平均 (ずらし 10 秒、解けない回は 600 秒) の def / 相手。1 より小さければ def が速い。95% 区間は問題の間のばらつき (種 1 つ)。
+
+| スレッド | 対 | 集合 | 比 | 95% 区間 | 解けた数 (相手 → def) | 相手だけ / def だけ | 解なし (相手 → def) |
+|---|---|---|---:|---|---|---|---|
+| 1T | def/scip | M 186 問 | 0.755 | [0.657, 0.867] | 73 → 85 | | 20 → 10 |
+| 1T | def/scip | 240 問 | 0.789 | [0.707, 0.881] | 81 → 95 | 8 / 22 | 36 → 21 |
+| 1T | def/highs | M 186 問 | 0.878 | [0.769, 1.003] | 95 → 85 | | 15 → 10 |
+| 1T | def/highs | 240 問 | 0.925 | [0.829, 1.032] | 105 → 95 | 21 / 11 | 30 → 21 |
+| 1T | def/v021 | M 186 問 | 0.906 | [0.820, 1.000] | 80 → 85 | | 14 → 10 |
+| 1T | def/v021 | 240 問 | 0.909 | [0.837, 0.987] | 88 → 95 | 8 / 15 | 32 → 21 |
+| 1T | def/nolcg | M 186 問 | 0.935 | [0.854, 1.024] | 81 → 85 | | 15 → 10 |
+| 1T | def/nolcg | 240 問 | 0.962 | [0.893, 1.037] | 92 → 95 | 5 / 8 | 30 → 21 |
+| 4T | def/highs | M 186 問 | 0.734 | [0.648, 0.832] | 100 → 105 | | 13 → 7 |
+| 4T | def/highs | 240 問 | 0.790 | [0.710, 0.879] | 111 → 117 | 11 / 17 | 28 → 15 |
+| 4T | def/v021 | M 186 問 | 0.896 | [0.811, 0.991] | 101 → 105 | | 9 → 7 |
+| 4T | def/v021 | 240 問 | 0.904 | [0.830, 0.985] | 112 → 117 | 5 / 10 | 22 → 15 |
+| 4T | def/nolcg | M 186 問 | 0.946 | [0.868, 1.030] | 105 → 105 | | 9 → 7 |
+| 4T | def/nolcg | 240 問 | 0.955 | [0.890, 1.026] | 115 → 117 | 2 / 4 | 23 → 15 |
+
+時間切れの問題 (対の両方が解けなかった、solu.json に値のある問題、240 問) の主ギャップ・双対ギャップ (下界) の平均 (相手 → def) と def の勝ち / 負け:
+
+| スレッド | 対 | 問題 | 主ギャップ | 主で勝ち / 負け | 双対ギャップ | 双対で勝ち / 負け |
+|---|---|---:|---|---|---|---|
+| 1T | def/scip | 133 | 0.350 → 0.275 | 71 / 27 | 0.257 → 0.257 | 36 / 78 |
+| 1T | def/highs | 121 | 0.270 → 0.286 | 47 / 48 | 0.221 → 0.264 | 23 / 78 |
+| 1T | def/v021 | 133 | 0.328 → 0.279 | 62 / 31 | 0.254 → 0.258 | 49 / 39 |
+| 1T | def/nolcg | 136 | 0.315 → 0.274 | 55 / 32 | 0.234 → 0.253 | 33 / 41 |
+| 4T | def/highs | 109 | 0.287 → 0.223 | 53 / 34 | 0.218 → 0.239 | 21 / 63 |
+| 4T | def/v021 | 114 | 0.261 → 0.218 | 48 / 36 | 0.243 → 0.229 | 45 / 38 |
+| 4T | def/nolcg | 117 | 0.236 → 0.220 | 42 / 41 | 0.221 → 0.233 | 30 / 43 |
+
+primal integral (def/nolcg のみ、履歴のある組): 1T 0.392 → 0.359 (58 / 57)、4T 0.325 → 0.296 (51 / 50)。
+
+読み:
+- 4T は HiGHS より速く (0.790、区間が 1 を下回る)、解けた数も 111 → 117。1T の SCIP には速さ (0.789)・解けた数 (81 → 95)・解なし (36 → 21) のどれでも勝つ。
+- 1T の HiGHS には速さは並ぶ (0.925、区間が 1 をまたぐ) が、解けた数で 105 → 95 と負ける (HiGHS だけ解けた 21、def だけ 11)。HiGHS だけ解けた問題は worse.py の A で全部担当付き。
+- 下界 (双対ギャップ) は HiGHS・SCIP の両方に大きく負ける (1T highs 23 / 78、scip 36 / 78、4T highs 21 / 63)。解 (主ギャップ) は SCIP・v021・nolcg に勝ち、1T の HiGHS とは五分。
+- v021 には 1T・4T とも速く (0.909・0.904、区間が 1 を下回る)、解けた数も増えた。
+- LCG の効き (def/nolcg) は 1T 0.962・4T 0.955 で区間が 1 をまたぐ。解けた数は +3・+2、解なしは 30 → 21・23 → 15 と減り、主ギャップ・primal integral も def が良い。下界は nolcg がやや良い。
+- 中間の集計 (12-12 11:30、238 問) からの変化は markshare2・uct-subprob の 2 問が足されただけ (両方とも 9 腕すべて時間切れ)。比の動きは 0.003 以下。

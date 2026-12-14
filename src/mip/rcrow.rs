@@ -1,4 +1,4 @@
-//! 試作 `ENOMOTO_MIP_RCROW` (既定は切、analysis/rcrow_20261208): 木と並行に走る LCG ([`super::lcgthread`]) に、被約費用の行を
+//! `ENOMOTO_MIP_RCROW` (2026-12-12 から既定 `re`、`0`・`off` で切。analysis/rcrow_20261208・analysis/lcglprow_20261211): 木と並行に走る LCG ([`super::lcgthread`]) に、被約費用の行を
 //! 線形の制約として持たせる。
 //!
 //! - 行: LP の双対値 y と被約費用 d = c − Aᵀy から `Σ_j d_j x_j ≤ U − Σ_i y_i b_i`。U は打ち切り値 (定数項なし、木と同じ式
@@ -17,14 +17,20 @@
 
 use super::problem::MipProblem;
 
-/// 切り替え (`ENOMOTO_MIP_RCROW`、既定は切)
+/// 切り替え (`ENOMOTO_MIP_RCROW`、既定 `re`)
 pub(crate) fn on() -> bool {
     src_on() || super::regprobe::has('w') || super::solver::rootlpp('w')
 }
 
 /// 根の LP・双対の証明から行を作るか (`ENOMOTO_MIP_RCROW`)。[`on`] は受け渡しの道 (試作 `ENOMOTO_MIP_REGPROBE` の `w` も使う)
 pub(crate) fn src_on() -> bool {
-    env_str!("ENOMOTO_MIP_RCROW").is_some_and(|v| !v.is_empty() && v != "0" && v != "off")
+    val().is_some()
+}
+
+/// `ENOMOTO_MIP_RCROW` の値。未設定なら既定の `re` (根の LP だけ + 根の終わりの後の取り替え。利用者の判断で 2026-12-12 から既定、
+/// analysis/lcglprow_20261211 の rcre: lcgproof 1T 0.991・4T 0.990、P58 1T 1.003・4T 1.010)。`0`・`off`・空なら切 (`None`、前の形)
+fn val() -> Option<&'static str> {
+    env_def!("ENOMOTO_MIP_RCROW", "re").filter(|v| !v.is_empty())
 }
 
 /// `ENOMOTO_MIP_RCROW` の値の文字 (親の依頼 LCGLPROW、analysis/lcglprow_20261211。どの値でも行は作る。文字は組み合わせてよい):
@@ -32,7 +38,7 @@ pub(crate) fn src_on() -> bool {
 /// - `e`: 木の最初の根のノード (深さ 0) の LP からも作る。根の終わりの固定 (被約費用の固定・ROOTLPP など) が入った後の LP なので、
 ///   根のカットのループの終わりの行より締まった行になりうる。同じ係数の行は溜めの指紋で重ならない
 pub(crate) fn has(c: char) -> bool {
-    src_on() && env_str!("ENOMOTO_MIP_RCROW").is_some_and(|v| v.contains(c))
+    val().is_some_and(|v| v.contains(c))
 }
 
 /// 外から LCG に渡す行 `Σ coefs x ≤ scale U − base` (U は定数項なしの打ち切り値)。`int_rhs` なら係数が全部整数で連続の列がない

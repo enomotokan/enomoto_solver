@@ -30,7 +30,7 @@ pub(crate) fn heur() -> bool {
 /// `g` (段 3、木の刈り、1T・4T 共通、`h` とは別): 木のノードの LP 解 x̂ で破れた支配の不等式 cᵀ(x − τx) ≤ 0 (τ ∈ G_row) を、
 /// 大域のカットの行として LP に入れて解き直す ([`dom_separate`]、[`super::solver`] の `dom_round`)。札は支配 (Dom):
 /// 全部の最適解で成り立つ (実行可能解の全部ではない) ので、カットのプール・スレッド間の共有・再スタートの持ち越し・サブ MIP の写しには入れず、
-/// これを入れた後に木で出た知識には `dom` の札を付ける ([`super::know::set_dom_active`])。正しさの議論は analysis/rowsymh_20261210/README.md 9 節
+/// これを入れた求解の知識は、再スタートの境で持ち越さない (子の木はこのカットを使わない)。正しさの議論は analysis/rowsymh_20261210/README.md 9 節
 pub(crate) fn dom_cuts() -> bool {
     env_str!("ENOMOTO_MIP_ROWSYMH").is_some_and(|v| v.contains('g'))
 }

@@ -5296,7 +5296,10 @@ impl FtLu {
             fill,
             tick: TickCell::new({
                 // 手間の単位 ([`crate::ticks`]): 分解の構築の手間
-                crate::ticks::add(crate::ticks::LU, if super::basis_kernel::refac_bal_ticks_est() { est_tick } else { build_tick });
+                let bt = if super::basis_kernel::refac_bal_ticks_est() { est_tick } else { build_tick };
+                crate::ticks::add(crate::ticks::LU, bt);
+                // LCG の間の組み立ては別にも数える (LCG の葉の LP の分解し直し、[`crate::ticks::LX_LUB`])
+                crate::ticks::lcg_count(crate::ticks::LX_LUB, bt);
                 0
             }),
             build_tick,
@@ -7851,7 +7854,11 @@ impl FtLu {
             }
         }
         self.add_tick(tk_batch);
-        self.add_tick(m as u64);
+        // 厳密な DSE 重みの計算の中 ([`unit_tick_on`]) の超疎の経路では、長さ m の固定の分を数えない (`L^T` 段の全走査に落ちたら下で数える)
+        let unit_tick = list_ok && unit_tick_on();
+        if !unit_tick {
+            self.add_tick(m as u64);
+        }
         if list_ok {
             let ok = if *bitqueue {
                 lq.ensure(self.base.m);
@@ -7859,6 +7866,10 @@ impl FtLu {
             } else {
                 self.l_transpose_hyper_out(w, out, cap.as_deref_mut(), touch, marks, lheap, y, rows)
             };
+            if unit_tick {
+                // `L^T` 段は触れた位置の数 (全走査に落ちたら m) を数える
+                self.add_tick(if ok { touch.len() as u64 } else { m as u64 });
+            }
             if ok {
                 *rows_valid = true;
                 prof_btran(3, 1);
@@ -7893,7 +7904,9 @@ impl FtLu {
         let m = self.base.m;
         // tick は関数の中で足し合わせて最後に 1 回だけ加える (合計は同じ。複数スレッドからの BTRAN (クロスオーバーの双対の押し出しの
         // 先読み) で、行ごとの不可分な加算が共有のキャッシュ行を取り合わないように)
-        let mut tk = m as u64;
+        // 厳密な DSE 重みの計算の中 ([`unit_tick_on`]) では、超疎の経路の手間を走査した分だけにする (長さ m の固定の分を足さない)
+        let unit_tick = unit_tick_on();
+        let mut tk = if unit_tick { 0 } else { m as u64 };
         let limit = (tunable!("ENOMOTO_T_BTRAN_HYPER_FRACTION", BTRAN_HYPER_FRACTION, f64) * m as f64) as usize;
         marks.begin();
         heap.qclear();
@@ -7930,6 +7943,9 @@ impl FtLu {
             if touch.len() > limit {
                 // 残り (キー `k` より後) は全走査で処理する。
                 heap.qclear();
+                if unit_tick {
+                    tk += m as u64;
+                }
                 let ns = self.singles.len();
                 let total = ns + self.u_seq.n_headers();
                 for kk in k + 1..total {
@@ -10457,5 +10473,48 @@ mod hnf_singular_tests {
             eprintln!("factorize accepted: x = {x:?}");
         }
         assert!(r.is_none());
+    }
+}
+
+thread_local! {
+    /// [`unit_tick_on`] の印 ([`UnitTickGuard`] が立てる)
+    static UNIT_TICK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `ENOMOTO_DSE_UNIT_TICK` (既定 `dbc`、`0`・`off` で前の数え方): 超疎の単位 BTRAN を続けて呼び、結果を非零の位置だけ使う所では、
+/// 超疎の経路の手間を走査した分だけにし、長さ m の固定の分 (`U^T` 段の始めと `L^T` 段の m) を数えない。文字で場所を選ぶ:
+/// `d` 厳密な DSE 重みの計算 (行ごとに m 回)、`b` `B^-1` の行の非零だけを返す版 (`basis_inverse_row_sparse`、ノードの固定の候補ごと)、
+/// `c` クロスオーバーの双対の押し出しの先読み (候補の列ごと)。前の数え方では DSE 重みの計算が m 回で 2m^2 になり、尺度つきの写しの後の
+/// 温めた解き直し (重みが渡らない) で ns1116954 (m = 11.9 万) が壁時計 1.7 秒に対して手間 59 秒になり、手間で数える LCG の取り分
+/// (ROOTLCG l) を膨らませた (analysis/dseunit_20261213)
+#[inline]
+pub(crate) fn unit_tick_on() -> bool {
+    UNIT_TICK.with(|c| c.get())
+}
+
+fn unit_tick_enabled(place: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let v = V.get_or_init(|| match env_str!("ENOMOTO_DSE_UNIT_TICK") {
+        Some("0" | "off") => String::new(),
+        Some("1" | "on") | None => "dbc".to_string(),
+        Some(v) => v.to_string(),
+    });
+    v.contains(place)
+}
+
+/// [`unit_tick_on`] を立て、捨てるときに元に戻す見張り
+pub(crate) struct UnitTickGuard(bool);
+
+impl UnitTickGuard {
+    /// `place` は [`unit_tick_on`] の文字 (`d`・`b`・`c`)
+    pub(crate) fn new(place: char) -> Self {
+        UnitTickGuard(UNIT_TICK.with(|c| c.replace(unit_tick_enabled(place))))
+    }
+}
+
+impl Drop for UnitTickGuard {
+    fn drop(&mut self) {
+        let prev = self.0;
+        UNIT_TICK.with(|c| c.set(prev));
     }
 }

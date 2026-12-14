@@ -90,8 +90,17 @@ pub fn lcg_extra() -> bool {
 /// 6 LCG の間に PROP に足された生の数 (呼び手が前後の差で足す)、7 行を締める ([`crate::mip::domain::Domain::tighten_le_row`]) ときに読む項、
 /// 8〜11 LCG の間に LP・LPIT・LU・LUM に足された生の数 (呼び手が前後の差で足す。重みは既存の重みとの差で、負なら LCG の間だけ減らす)、
 /// 12 線形の制約を学ぶ衝突解析 (`ENOMOTO_MIP_LINLEARN`、[`crate::mip::linlearn`]) の索引 (列 × 2 + 記録の長さ × 2) と、引いた理由の行の長さ
-pub const LX_N: usize = 13;
-pub const LX_NAMES: [&str; LX_N] = ["anal", "expl", "add", "rewatch", "scan", "setup", "prop", "tight", "lp", "lpit", "lu", "lum", "lin"];
+/// 13 説明で、列の境界の変更の鎖を遡った歩数 (`latest_before`、`ENOMOTO_MIP_LCGTKX` (既定は入) のときだけ [`total`] に入る ([`lcg_count_tkx`]))、
+/// 14 LCG の間の基底の分解の組み立ての手間 (LU に足すのと同じ数。[`LX_LUB`]。葉の LP の 1 回ごとの分解し直し)
+pub const LX_N: usize = 15;
+pub const LX_NAMES: [&str; LX_N] = ["anal", "expl", "add", "rewatch", "scan", "setup", "prop", "tight", "lp", "lpit", "lu", "lum", "lin", "walk", "lub"];
+/// `ENOMOTO_MIP_LCGLUB` (既定は入、`0`・`off` で前の形): LCG の間の基底の分解の組み立てを木と同じ重みで数える ([`lx_weights`] の 14)
+pub fn lcglub() -> bool {
+    env_def!("ENOMOTO_MIP_LCGLUB", "1").is_some()
+}
+
+/// [`lcg_count`] の種類: LCG の間の基底の分解の組み立て ([`crate::simplex::lu`] が LU に足す組み立ての手間と同じ数)
+pub const LX_LUB: usize = 14;
 
 thread_local! {
     static LX: [Cell<u64>; LX_N] = const { [const { Cell::new(0) }; LX_N] };
@@ -105,6 +114,15 @@ thread_local! {
 pub fn lcg_count(k: usize, n: u64) {
     LXA.with(|x| x[k].set(x[k].get().wrapping_add(n)));
     if lcg_extra() {
+        LX.with(|x| x[k].set(x[k].get().wrapping_add(n)));
+    }
+}
+
+/// [`lcg_count`] と同じだが、[`total`] に入れるのは `ENOMOTO_MIP_LCGTKX` (既定は入) のときだけ (`LCGTKX=0` で前の道の手間に戻すための数の種類用)
+#[inline]
+pub fn lcg_count_tkx(k: usize, n: u64) {
+    LXA.with(|x| x[k].set(x[k].get().wrapping_add(n)));
+    if lcg_extra() && crate::mip::lcg::lcgtkx() {
         LX.with(|x| x[k].set(x[k].get().wrapping_add(n)));
     }
 }
@@ -123,6 +141,16 @@ pub fn work_clock() -> f64 {
 /// [`lcg_count`] の数の今の値 (診断と当てはめ用)
 pub fn lcg_raw() -> [u64; LX_N] {
     LX.with(|x| std::array::from_fn(|k| x[k].get()))
+}
+
+/// [`lcg_count`] の種類 `k` の重み ([`lx_weights`])
+pub fn lx_weight(k: usize) -> f64 {
+    lx_weights()[k]
+}
+
+/// [`lcg_count`] の数のいつも数える方の今の値 (診断と当てはめ用)
+pub fn lcg_raw_all() -> [u64; LX_N] {
+    LXA.with(|x| std::array::from_fn(|k| x[k].get()))
 }
 
 /// [`lcg_count`] の数を、種類 `kinds` について足した今の値 (いつも数える方。[`crate::mip::linlearn`] の門の時計用。重みは掛けない)
@@ -146,7 +174,23 @@ fn lx_weights() -> &'static [f64; LX_N] {
     W.get_or_init(|| {
         // tight (7) と lin (12) は、LINLEARN が既定に入った後 (`fitlin.py`、`lcgtk_w6.jsonl`: LCG の 1 回 455 回、25 問) に当てはめ直した値
         // (4 版目の tight は 2.087。LinPool の行を締め直す仕事が増え、wachplan で手間の秒 / 壁時計の秒が 0.47 に下がっていた)
-        let mut w = [0.0, 0.0, 1018.0, 121.0, 1.826, 7.545, 10.1, 4.988, -3.48, 2927.0, -1.994, -1.44, 9.252];
+        // walk (13) は `LCGTKX` のときだけ数える (`LCGTKX=0` で前の道の手間に戻る) (重みは analysis/worse_primal_20261211 の 7 節で当てはめる)
+        let mut w = [0.0, 0.0, 1018.0, 121.0, 1.826, 7.545, 10.1, 4.988, -3.48, 2927.0, -1.994, -1.44, 9.252, 0.0, 0.0];
+        // `ENOMOTO_MIP_LCGTKX` (既定は入): anal・expl・walk の重みを、LCG の 1 回ごとの壁時計の秒に当てはめた値にする (ほかの重みは今のまま固定。
+        // analysis/worse_primal_20261211 の 7 節、`collect2.py` x2 (67 問、1741 回) と `fitx.py`)。「手間の秒 / 壁時計の秒」は
+        // 57 問で中央値 0.71 → 1.07、幾何平均 0.73 → 0.96 (qap10 0.22 → 1.2)
+        if crate::mip::lcg::lcgtkx() {
+            w[0] = 2.843;
+            w[1] = 0.809;
+            w[13] = 13.364;
+        }
+        // `ENOMOTO_MIP_LCGLUB` (既定は入、`0`・`off` で前の形): LCG の間の基底の分解の組み立て ([`LX_LUB`]) を、木と同じ重み (LU の 2.11) で数える
+        // (LCG の間の LU の重みは 0.116 に下げてあり、葉の LP の 1 回ごとの分解し直しが数えられていなかった。satellites2-40 1T の LCGBANK の LCG は
+        // 手間 / 壁時計が 0.10 (既定)・0.21 (FMELIM)。LU の生の数のうち組み立てが 73〜92% で、ここを数えると 0.53・0.79。下げた理由の net12 は
+        // 組み立てが 13% で 0.22 → 0.29。analysis/sat40lcg_20261212 の 3 節)
+        if lcglub() {
+            w[14] = 1.994;
+        }
         for (k, n) in LX_NAMES.iter().enumerate() {
             if let Ok(v) = std::env::var(format!("ENOMOTO_T_TICKS_W_LX_{}", n.to_uppercase())) {
                 if let Ok(x) = v.parse::<f64>() {
@@ -233,11 +277,41 @@ pub fn total() -> f64 {
     // `ENOMOTO_MIP_DET1T` の `k` (既定) の LCG の数 (それ以外では 0 のまま)
     let lw = lx_weights();
     let base = base + LX.with(|x| (0..LX_N).map(|k| lw[k] * x[k].get() as f64).sum::<f64>());
-    if wd > 0.0 {
-        base + wd * DIAG.with(|c| c.get()) as f64
-    } else {
-        base
+    let t = if wd > 0.0 { base + wd * DIAG.with(|c| c.get()) as f64 } else { base };
+    if PUB_ON.with(|o| o.get()) {
+        publish(t);
     }
+    t
+}
+
+thread_local! {
+    /// 試作 `ENOMOTO_MIP_DET1T` の `C` ([`set_publish`]): このスレッドの手間を出す置き場と、その基準 (置いたときの合計)
+    static PUB: std::cell::RefCell<Option<(std::sync::Arc<std::sync::atomic::AtomicU64>, f64)>> = const { std::cell::RefCell::new(None) };
+    static PUB_ON: Cell<bool> = const { Cell::new(false) };
+}
+
+/// 試作 `ENOMOTO_MIP_DET1T` の `C` (前処理の連鎖の歩調合わせ、`mip::prechain`): このスレッドの手間 (置いたときからの [`total`] の増え) を、
+/// [`total`] を読むたびに `a` に出す (f64 のビット。値は減らさない)。`None` で止める
+pub fn set_publish(a: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>) {
+    PUB_ON.with(|o| o.set(false));
+    let base = total();
+    PUB.with(|p| *p.borrow_mut() = a.map(|a| (a, base)));
+    PUB_ON.with(|o| o.set(PUB.with(|p| p.borrow().is_some())));
+}
+
+fn publish(t: f64) {
+    PUB.with(|p| {
+        if let Some((a, base)) = p.borrow().as_ref() {
+            // 負でない f64 のビットは値と同じ順に並ぶので、最大はビットの最大で取れる
+            a.fetch_max((t - base).max(0.0).to_bits(), std::sync::atomic::Ordering::AcqRel);
+        }
+    });
+}
+
+/// [`set_publish`] の今の手間 (出した値の最大。出していなければ 0)
+pub fn published() -> f64 {
+    let _ = total();
+    PUB.with(|p| p.borrow().as_ref().map_or(0.0, |(a, _)| f64::from_bits(a.load(std::sync::atomic::Ordering::Acquire))))
 }
 
 thread_local! {
@@ -473,4 +547,18 @@ pub fn budget_guard(budget: f64) -> BudgetGuard {
 /// 部分 `k` の重み (ns / 手間)。
 pub fn weight(k: usize) -> f64 {
     weights()[k]
+}
+
+/// 診断用: このスレッドの手間の数 (部分ごとの生の数と [`lcg_count`] の数) の写し。[`restore`] で戻すと、その間の仕事を数えなかったことになる
+/// (試作の診断 `ENOMOTO_MIP_PRELCG_KNUTH` の潜りが、本体の予算と道筋を変えないため)
+pub struct Snap([u64; NK], [u64; LX_N], [u64; LX_N]);
+
+pub fn snap() -> Snap {
+    Snap(raw(), lcg_raw(), lcg_raw_all())
+}
+
+pub fn restore(s: &Snap) {
+    RAW.with(|r| (0..NK).for_each(|k| r[k].set(s.0[k])));
+    LX.with(|x| (0..LX_N).for_each(|k| x[k].set(s.1[k])));
+    LXA.with(|x| (0..LX_N).for_each(|k| x[k].set(s.2[k])));
 }

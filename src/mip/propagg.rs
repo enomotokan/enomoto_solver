@@ -49,7 +49,7 @@ impl<L: MipLp> Solver<'_, L> {
             src.push((r, l, u, SRC_CUT));
         }
         for k in 0..self.cut_pool.len() {
-            let mut r = self.cut_pool[k].0.clone();
+            let mut r = self.cut_pool[k].0.to_vec();
             r.sort_by_key(|e| e.0);
             src.push((r, f64::NEG_INFINITY, self.cut_pool[k].1, if self.pool_prop[k] { SRC_PROP } else { SRC_CUT }));
         }
@@ -93,7 +93,7 @@ impl<L: MipLp> Solver<'_, L> {
         let mut made_src = [0u64; 3];
         let mut stats = [0u64; 4]; // [始点, 集約した段, 丸めが作れた, 平行で捨てた]
         let existing: Vec<Vec<(usize, f64)>> = (0..self.cut_pool.len()).filter(|&k| self.pool_prop[k]).map(|k| {
-            let mut r = self.cut_pool[k].0.clone();
+            let mut r = self.cut_pool[k].0.to_vec();
             r.sort_by_key(|e| e.0);
             r
         }).collect();

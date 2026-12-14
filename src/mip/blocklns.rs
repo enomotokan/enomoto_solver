@@ -184,7 +184,84 @@ impl Blocks {
     }
 
     /// 軸が使えるか (A は 2 つ以上の塊、B は 2 つ以上の成分、C はいつも)
-    fn axis_ok(&self, a: usize) -> bool {
+    /// 試作 `ENOMOTO_MIP_LCGPRIMAL` の `a` (腕 4 の壊し方、Gzxc の案): 軸 `axis` (0 = A、1 = B) の乱数の塊から始めて、隣の塊
+    /// (A は同じ事象を共有する塊、B はほかの乱数の成分) へ広げ、`free` な列を `want` 個まで集める。`below(k)` は 0〜k−1 の乱数。
+    /// [`BlockLns::pick`] の軸 A・B と同じたどり方 (種の行はなく、始めの塊を乱数で選ぶ)
+    pub(crate) fn grow(&self, axis: usize, want: usize, free: &dyn Fn(usize) -> bool, below: &mut dyn FnMut(usize) -> usize) -> Vec<usize> {
+        let mut out: Vec<usize> = Vec::new();
+        let mut taken: std::collections::HashSet<usize> = std::collections::HashSet::new();
+        let shuffle = |v: &mut Vec<u32>, below: &mut dyn FnMut(usize) -> usize| {
+            for i in (1..v.len()).rev() {
+                let k = below(i + 1);
+                v.swap(i, k);
+            }
+        };
+        let mut push = |j: usize, out: &mut Vec<usize>| {
+            if out.len() < want && free(j) && taken.insert(j) {
+                out.push(j);
+            }
+        };
+        if axis == 0 {
+            let nb = self.a_ev.len();
+            if nb == 0 {
+                return out;
+            }
+            let mut seen_b = vec![false; nb];
+            let mut order: Vec<u32> = (0..nb as u32).collect();
+            shuffle(&mut order, below);
+            let mut queue: std::collections::VecDeque<u32> = std::collections::VecDeque::new();
+            let mut oi = 0usize;
+            while out.len() < want {
+                let b = match queue.pop_front() {
+                    Some(b) => b,
+                    None => {
+                        // たどり尽くした: まだ見ていない塊を乱数の順に 1 つ
+                        while oi < order.len() && seen_b[order[oi] as usize] {
+                            oi += 1;
+                        }
+                        if oi >= order.len() {
+                            break;
+                        }
+                        seen_b[order[oi] as usize] = true;
+                        order[oi]
+                    }
+                };
+                let mut evs = self.a_ev[b as usize].clone();
+                shuffle(&mut evs, below);
+                let mut next: Vec<u32> = Vec::new();
+                for &e in &evs {
+                    for &j in &self.ev_cols[e as usize] {
+                        push(j as usize, &mut out);
+                    }
+                    for &b2 in &self.ev_a[e as usize] {
+                        if !seen_b[b2 as usize] {
+                            seen_b[b2 as usize] = true;
+                            next.push(b2);
+                        }
+                    }
+                }
+                shuffle(&mut next, below);
+                queue.extend(next);
+            }
+        } else {
+            let nc = self.b_cols.len();
+            let mut comps: Vec<u32> = (0..nc as u32).collect();
+            shuffle(&mut comps, below);
+            for &c in &comps {
+                if out.len() >= want {
+                    break;
+                }
+                let mut cols = self.b_cols[c as usize].clone();
+                shuffle(&mut cols, below);
+                for &j in &cols {
+                    push(j as usize, &mut out);
+                }
+            }
+        }
+        out
+    }
+
+    pub(crate) fn axis_ok(&self, a: usize) -> bool {
         match a {
             0 => self.a_ev.len() >= 2,
             1 => self.b_cols.len() >= 2,
@@ -963,6 +1040,25 @@ mod tests {
         // 資源の行だけで列をつなぐと、時限ごとの 3 成分
         assert_eq!(b.b_cols.len(), 3);
         assert!(b.axis_ok(1) && !b.axis_ok(0) && b.axis_ok(2));
+    }
+
+    /// 試作 `LCGPRIMAL` の `a` の口: 軸 B は成分 (時限) を丸ごと、`want` 個まで、自由な列だけを返す
+    #[test]
+    fn grow_collects_whole_blocks() {
+        let q = tiny();
+        let b = Blocks::detect(&q, &q.col_lo, &q.col_up);
+        let mut st = 12345u64;
+        let mut below = |k: usize| {
+            st = st.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((st >> 33) as usize) % k
+        };
+        let cols = b.grow(1, 3, &|_| true, &mut below);
+        assert_eq!(cols.len(), 3);
+        // 時限 t の列は 3l + t: 1 つの成分 (同じ時限) の 3 列
+        assert!(cols.iter().all(|&j| j % 3 == cols[0] % 3));
+        let few = b.grow(1, 9, &|j| j != 0, &mut below);
+        assert_eq!(few.len(), 8);
+        assert!(!few.contains(&0));
     }
 
     #[test]

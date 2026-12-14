@@ -38,7 +38,7 @@ pub(crate) fn forward(map: &[Subst], x: &mut [f64]) {
 
 /// `x_j = r + g y_j` の後処理の手順。
 pub(crate) fn postsolve_step(s: &Subst) -> crate::presolve::PostsolveStep {
-    crate::presolve::PostsolveStep::Sub(crate::presolve::colsingleton::Substitution { var: s.j, terms: vec![(s.j, -s.g)], rhs: s.r, coeff: 1.0 })
+    crate::presolve::PostsolveStep::Sub(crate::presolve::colsingleton::Substitution::new(s.j, vec![(s.j, -s.g)], s.r, 1.0))
 }
 
 /// 2^52 未満なら f64 で整数を正確に表せる。

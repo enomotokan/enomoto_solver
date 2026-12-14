@@ -4064,6 +4064,8 @@ fn megiddo_dual_push(
                             return None;
                         }
                         if use_sparse {
+                            // 非零の行だけを使うので、決定的な手間の時計に長さ m の固定の分を数えない (`ENOMOTO_DSE_UNIT_TICK` の `c`)
+                            let _ut = sparse_lu::UnitTickGuard::new('c');
                             lu_r.solve_transpose_unit_work_sparse(r, out, et, work, None);
                         } else {
                             lu_r.solve_transpose_unit_work(r, out, et, work, None);

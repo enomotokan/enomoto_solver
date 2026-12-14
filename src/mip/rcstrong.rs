@@ -379,11 +379,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut k = 0;
         for (j, &(pl, pu)) in pend.iter().enumerate() {
             if pu < self.dom.global_up[j] {
-                self.tighten_global_k1(j, true, pu.max(self.dom.global_lo[j]), crate::mip::know::Src::RedCost);
+                self.tighten_global_here(j, true, pu.max(self.dom.global_lo[j]));
                 k += 1;
             }
             if pl > self.dom.global_lo[j] {
-                self.tighten_global_k1(j, false, pl.min(self.dom.global_up[j]), crate::mip::know::Src::RedCost);
+                self.tighten_global_here(j, false, pl.min(self.dom.global_up[j]));
                 k += 1;
             }
         }

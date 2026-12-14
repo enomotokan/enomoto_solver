@@ -22,6 +22,11 @@ CFG = {
     # 40 節: combo7 (副の流れの解の記録) と COMPSPLIT f (成分ごとの FJ2 で先に全体の暫定解)
     "combo7": {"ENOMOTO_MIP_HYBRID": "elrapgtufn", "ENOMOTO_MIP_NODEROLE": "rtc", "ENOMOTO_MIP_LCGGAP": "su"},
     "compf": {"ENOMOTO_MIP_COMPSPLIT": "1f"},
+    # globalshare_20261213: 根の合間の役に節点の LCG の探索役 (NODEROLE l) を入れた組 (節点の定義域から回した LCG の節・閉じたの正しさ)
+    "nodel": {"ENOMOTO_MIP_HYBRID": "elrapgtu", "ENOMOTO_MIP_NODEROLE": "rtl", "ENOMOTO_MIP_LCGGAP": "s"},
+    # globalshare_20261213 9 節: 倉庫を外した後の持ち越し・共有の試作をまとめて入れた組 (FJ に大域的な境界を渡す GSHARE f、LCG2 の根の閉じた、
+    # LCG1 k・LEARN2 r、LCGSHARE b。10 節で IBCARRY を外した)
+    "gshare": {"ENOMOTO_MIP_GSHARE": "sf", "ENOMOTO_MIP_LCG2": "1", "ENOMOTO_MIP_LCG1": "k", "ENOMOTO_MIP_LEARN2": "r", "ENOMOTO_MIP_LCGSHARE": "b"},
 }
 
 

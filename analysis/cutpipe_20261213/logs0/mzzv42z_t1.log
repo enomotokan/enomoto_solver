@@ -1,0 +1,22 @@
+HNFPRE: round 0 eq 3138 int_eq 3138 rat_skip 0 comps 1 done 1 gave_up 0 cols 7809 rank 3139 fixes 0 congs 2 (gen 2, tighten 0, max_mod 40) infeasible false (0.008s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: ROWDOM: 2 dominated sides of 6900 rows (2 rows dropped, 0 ranged rows lose one side), 56412 pairs compared (0.013s)
+HNFPRE: final table: 0 congruences (0.000s)
+HNFPRE: round 0 eq 35 int_eq 35 rat_skip 0 comps 2 done 2 gave_up 0 cols 88 rank 36 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: ROWDOM: 0 dominated sides of 61 rows (0 rows dropped, 0 ranged rows lose one side), 126 pairs compared (0.000s)
+MIP: MEMCAP: tid 0 limit 3823 MB peak rss 0 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+HNFPRE: round 0 eq 3085 int_eq 3085 rat_skip 0 comps 1 done 1 gave_up 0 cols 7693 rank 3086 fixes 0 congs 2 (gen 2, tighten 0, max_mod 40) infeasible false (0.008s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: ROWDOM: 0 dominated sides of 6320 rows (0 rows dropped, 0 ranged rows lose one side), 49005 pairs compared (0.011s)
+HNFPRE: final table: 2 congruences (0.007s)
+SEPPROF restarts 0 rounds 15 (ms/round): round 243.9 | face prep 0.0 face LP 0.0 (0 solves, 0 used) | pool 0.0 select 1.9 add_rows 2.3 LP 114.1 remove 2.3
+SEPPROF restarts 0   sep@cur 191.6: setup 2.3 rows 14.0 zerohalf 0.0 clique 2.0 implbd 1.4 path_highs 18.9 path 0.6 tab_select 0.2 tab_btran_agg 55.9 tab_gen 95.3 mcf 1.1 finish(in) 48.2 | raw 23472 fin 22662
+SEPPROF restarts 0   sep@face 0.0: setup 0.0 rows 0.0 zerohalf 0.0 clique 0.0 implbd 0.0 path_highs 0.0 path 0.0 tab_select 0.0 tab_btran_agg 0.0 tab_gen 0.0 mcf 0.0 finish(in) 0.0 | raw 0 fin 0
+SEPPROF restarts 0   tableau (parallel form, main thread) per round: btran 0.0 aggregate 0.0 send wait 0.0 drain wait 0.0 | rows 0
+SEPPROF restarts 0   generate_cuts (this thread) per round: calls 42374 mean nnz 41 substituted 42374 raw 1423 | subst 14.4 cmir 48.6 extcover 5.5 flowcover 1.9
+SEPPROF restarts 0   cands/chosen per round: clique 25.1/5.3 (face 0.0/0.0, chosen mean nnz 17) implbd 32.1/32.1 (face 0.0/0.0, chosen mean nnz 3) path_highs 2.8/0.1 (face 0.0/0.0, chosen mean nnz 36) tableau 564.9/7.5 (face 0.0/0.0, chosen mean nnz 155)
+FACETIME root restarts 0 rounds 15: sep 1.27s (face 0.00s, 0 vertices), LP 1.71s, loop 8.31s, obj -1.9740000000e4
+MIP: MEMCAP: tid 0 limit 3823 MB peak rss 0 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+LINLEARN_EXT: added 1 dup 0 conflicts 0 tightened 0 retargets 2 live 1 checked 0 bad 0
+{"status": "optimal", "objective": -20540.0, "bound": -20540.0, "nodes": 0, "time": 22.428231874999256}

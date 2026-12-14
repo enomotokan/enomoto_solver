@@ -1,0 +1,72 @@
+== 制限 600.0 秒: 行 360、組 180
+-- t1 修正前: 組 34, 比べになっていない 22, a が悪い 3, 同じ 4, 両方 optimal 4, a が良い 1 | primal integral 合計 def 547.3 / a 594.6 (12 組)
+-- t1 修正後: 組 56, 比べになっていない 39, a が悪い 6, 同じ 5, 両方 optimal 4, a が遅い (>1.2 倍) 1, a が良い 2 | primal integral 合計 def 821.4 / a 831.4 (17 組)
+-- t4 修正前: 組 34, 比べになっていない 22, a が良い 3, a が悪い 2, 同じ 4, 両方 optimal 3, a が遅い (>1.2 倍) 2 | primal integral 合計 def 270.8 / a 254.3 (12 組)
+-- t4 修正後: 組 56, 比べになっていない 42, 同じ 3, a が悪い 6, a が良い 3, 両方 optimal 2, a が遅い (>1.2 倍) 2 | primal integral 合計 def 1208.5 / a 1181.4 (14 組)
+-- 両方 optimal でない組 (問題 スレッド ビルド 状態 def/a 目的値 def/a PI def/a | a の腕 calls/improved)
+   CMS750_4 t1 修正後 time_limit/time_limit 306/344 PI 60.0866/91.6016 | rins 37/5 rand 37/3 grap 37/6 cros 37/2 dins 36/1 lbra 36/0 prox 36/0 muta 37/3
+   academictimetablesmall t1 修正前 time_limit/time_limit 27/32 PI 241.163/288.279 | rins 27/0 rand 30/3 grap 27/1 cros 27/2 dins 27/0 lbra 27/0 prox 26/0 muta 26/0
+   academictimetablesmall t4 修正前 time_limit/time_limit 36/31 PI 121.741/62.3144 | rins 11/1 rand 11/2 grap 11/1 cros 11/2 dins 11/0 lbra 11/0 prox 11/0 muta 10/0
+   assign1-5-8 t1 修正後 time_limit/time_limit 212/212 PI 0.323744/0.253002 | rins 15/0 rand 15/0 grap 15/0 cros 15/0 dins 15/0 lbra 15/0 prox 15/0 muta 14/0
+   assign1-5-8 t4 修正後 time_limit/time_limit 212/212 PI 0.0164285/0.0216498 | rins 21/1 rand 21/0 grap 21/0 cros 21/0 dins 21/0 lbra 20/0 prox 20/0 muta 20/0
+   atlanta-ip t4 修正前 time_limit/time_limit 94.0098/96.01 PI 17.1222/36.503 | rins 11/0 rand 11/0 grap 11/0 cros 11/0 dins 11/1 lbra 11/0 prox 2/0 muta 0/0
+   blp-ar98 t1 修正後 time_limit/time_limit 6250.95/6258.97 PI 10.2604/12.9881 | rins 38/2 rand 39/4 grap 38/3 cros 38/3 dins 38/3 lbra 38/0 prox 38/0 muta 39/5
+   blp-ar98 t4 修正後 time_limit/time_limit 6236.29/6277.53 PI 9.80541/11.0665 | rins 11/0 rand 11/5 grap 11/6 cros 11/0 dins 11/0 lbra 8/0 prox 0/0 muta 0/0
+   bppc4-08 t1 修正後 time_limit/time_limit 53/54 PI 30.0487/17.7459 | rins 108/0 rand 108/1 grap 108/0 cros 108/2 dins 108/1 lbra 108/0 prox 107/0 muta 108/1
+   bppc4-08 t4 修正後 time_limit/time_limit 53/53 PI 4.33475/3.9463 | rins 11/0 rand 11/0 grap 11/0 cros 11/0 dins 11/0 lbra 8/0 prox 0/0 muta 0/0
+   brazil3 t1 修正後 time_limit/time_limit 147/188 PI 197.296/200.552 | rins 37/2 rand 37/4 grap 37/4 cros 37/1 dins 37/0 lbra 37/0 prox 36/0 muta 37/3
+   brazil3 t4 修正後 time_limit/time_limit 197/156 PI 247.587/118.806 | rins 11/2 rand 11/1 grap 11/2 cros 11/0 dins 11/0 lbra 11/0 prox 5/0 muta 0/0
+   cvs16r128-89 t1 修正前 time_limit/time_limit -97/-97 PI 5.90046/5.39876 | rins 48/2 rand 48/2 grap 47/0 cros 48/1 dins 47/0 lbra 47/0 prox 47/0 muta 47/0
+   cvs16r128-89 t4 修正前 time_limit/time_limit -97/-97 PI 12.6312/12.5939 | rins 17/0 rand 17/0 grap 17/0 cros 17/0 dins 17/0 lbra 16/0 prox 16/0 muta 17/1
+   gen-ip002 t1 修正前 time_limit/time_limit -4783.73/-4783.73 PI 0.048064/0.0518429 | rins 129/2 rand 129/0 grap 129/1 cros 129/0 dins 129/0 lbra 128/0 prox 128/0 muta 128/0
+   gen-ip054 t1 修正前 time_limit/time_limit 6847.25/6847.25 PI 0.281701/0.191343 | rins 241/1 rand 241/0 grap 241/1 cros 241/1 dins 241/1 lbra 241/0 prox 241/1 muta 240/0
+   germanrr t4 修正前 time_limit/time_limit 4.83813e+07/5.07006e+07 PI 28.8598/40.6224 | rins 12/1 rand 12/5 grap 12/5 cros 12/4 dins 12/3 lbra 12/0 prox 11/0 muta 11/0
+   irish-electricity t4 修正後 time_limit/time_limit 4.10546e+06/3.75958e+06 PI 168.141/117.474 | rins 11/1 rand 11/6 grap 11/10 cros 9/4 dins 0/0 lbra 0/0 prox 0/0 muta 0/0
+   map10 t1 修正前 time_limit/time_limit -476/-453 PI 121.074/117.235 | rins 11/0 rand 11/0 grap 11/0 cros 11/0 dins 11/0 lbra 7/0 prox 0/0 muta 0/0
+   map10 t4 修正前 time_limit/time_limit -468/-491 PI 51.1066/28.282 | rins 11/0 rand 11/0 grap 11/0 cros 11/0 dins 11/2 lbra 0/0 prox 0/0 muta 0/0
+   map16715-04 t1 修正前 time_limit/time_limit -72/-72 PI 131.567/149.607 | rins 14/0 rand 14/0 grap 14/0 cros 13/0 dins 13/0 lbra 13/0 prox 13/0 muta 13/0
+   map16715-04 t4 修正前 time_limit/time_limit -111/-111 PI 13.7448/58.5081 | rins 11/0 rand 11/0 grap 11/0 cros 11/0 dins 11/0 lbra 11/0 prox 2/0 muta 0/0
+   neos-1456979 t1 修正後 time_limit/time_limit 184/203 PI 84.06/104.287 | rins 63/0 rand 64/5 grap 63/4 cros 64/7 dins 63/3 lbra 63/0 prox 63/0 muta 63/0
+   neos-1456979 t4 修正後 optimal/time_limit 176/180 PI 27.2563/63.7331 | rins 16/0 rand 16/4 grap 16/1 cros 16/0 dins 16/0 lbra 16/0 prox 16/0 muta 15/0
+   neos-2746589-doon t4 修正後 time_limit/time_limit 2103.6/2457.7 PI 168.949/155.331 | rins 11/0 rand 11/6 grap 11/2 cros 11/2 dins 1/0 lbra 0/0 prox 0/0 muta 0/0
+   neos-4338804-snowy t1 修正前 time_limit/time_limit 1477/1478 PI 7.70969/8.98359 | rins 42/3 rand 42/5 grap 41/0 cros 42/3 dins 42/4 lbra 42/1 prox 41/0 muta 41/0
+   neos-4338804-snowy t4 修正前 time_limit/time_limit 1477/1477 PI 1.37071/1.52646 | rins 18/0 rand 18/1 grap 18/0 cros 18/0 dins 18/0 lbra 17/0 prox 17/0 muta 17/0
+   proteindesign121hz512p9 t1 修正後 time_limit/time_limit 1504/1504 PI 3.23993/3.64173 | rins 14/0 rand 13/0 grap 13/0 cros 14/1 dins 13/0 lbra 13/0 prox 13/0 muta 13/0
+   proteindesign121hz512p9 t4 修正後 time_limit/time_limit 1495/1487 PI 6.32175/7.56828 | rins 11/0 rand 11/1 grap 11/0 cros 11/0 dins 1/0 lbra 0/0 prox 0/0 muta 0/0
+   proteindesign122trx11p8 t1 修正後 time_limit/time_limit 1761/1761 PI 3.03105/3.27349 | rins 26/0 rand 26/1 grap 25/0 cros 25/0 dins 25/0 lbra 25/0 prox 25/0 muta 25/0
+   proteindesign122trx11p8 t4 修正後 time_limit/time_limit 1761/1763 PI 3.24476/3.19698 | rins 11/0 rand 11/0 grap 11/0 cros 11/1 dins 11/0 lbra 11/0 prox 4/0 muta 0/0
+   ran14x18-disj-8 t1 修正後 time_limit/time_limit 3755/3741 PI 11.7512/5.80957 | rins 49/1 rand 49/0 grap 49/0 cros 49/1 dins 49/2 lbra 48/0 prox 48/0 muta 49/1
+   roi5alpha10n8 t1 修正後 time_limit/time_limit -31.2077/-31.2077 PI 148.017/145.726 | rins 11/0 rand 11/3 grap 11/0 cros 11/0 dins 11/0 lbra 2/0 prox 0/0 muta 0/0
+   roi5alpha10n8 t4 修正後 time_limit/time_limit -47.8512/-35.5376 PI 237.709/244.898 | rins 11/0 rand 11/0 grap 11/0 cros 11/0 dins 11/0 lbra 1/0 prox 0/0 muta 0/0
+   splice1k1 t4 修正前 time_limit/time_limit -181/-181 PI 8.81901/8.42088 | rins 13/0 rand 13/0 grap 13/0 cros 13/0 dins 13/0 lbra 13/0 prox 12/0 muta 12/0
+   supportcase18 t1 修正後 time_limit/time_limit 50/50 PI 1.34584/1.24197 | rins 14/0 rand 14/0 grap 13/0 cros 13/0 dins 13/0 lbra 13/0 prox 13/0 muta 13/0
+   supportcase18 t4 修正後 time_limit/time_limit 50/50 PI 0.128386/0.164969 | rins 18/1 rand 18/0 grap 18/0 cros 18/0 dins 18/0 lbra 18/0 prox 17/0 muta 17/0
+   supportcase26 t1 修正後 time_limit/time_limit 1764.02/1768.26 PI 12.5619/13.3348 | rins 13/1 rand 13/0 grap 13/0 cros 13/0 dins 13/0 lbra 13/0 prox 12/0 muta 12/0
+   traininstance2 t1 修正前 time_limit/time_limit 75200/72730 PI 29.7223/14.7591 | rins 22/1 rand 21/1 grap 21/0 cros 22/5 dins 22/4 lbra 21/0 prox 21/0 muta 21/1
+   traininstance2 t4 修正前 time_limit/time_limit 73070/72700 PI 14.9191/4.42439 | rins 11/0 rand 11/0 grap 11/0 cros 11/0 dins 11/2 lbra 11/0 prox 1/0 muta 0/0
+   trento1 t1 修正後 time_limit/time_limit 1.54198e+07/1.52115e+07 PI 257.281/228.832 | rins 17/3 rand 17/6 grap 17/5 cros 17/6 dins 17/1 lbra 17/0 prox 17/0 muta 17/1
+   trento1 t4 修正後 time_limit/time_limit 5.19015e+06/1.52107e+07 PI 323.847/442.958 | rins 11/2 rand 11/4 grap 11/3 cros 11/7 dins 11/0 lbra 11/0 prox 0/0 muta 0/0
+== 制限 60.0 秒: 行 360、組 180
+-- t1 修正前: 組 34, 比べになっていない 28, 同じ 2, a が良い 1, 両方 optimal 2, a が悪い 1 | primal integral 合計 def 6.1 / a 6.3 (6 組)
+-- t1 修正後: 組 56, 比べになっていない 50, 同じ 5, 両方 optimal 1 | primal integral 合計 def 2.6 / a 2.5 (6 組)
+-- t4 修正前: 組 34, 比べになっていない 27, a が良い 4, 両方 optimal 1, 同じ 2 | primal integral 合計 def 30.4 / a 27.3 (7 組)
+-- t4 修正後: 組 56, 比べになっていない 53, 同じ 3 | primal integral 合計 def 1.7 / a 1.7 (3 組)
+-- 両方 optimal でない組 (問題 スレッド ビルド 状態 def/a 目的値 def/a PI def/a | a の腕 calls/improved)
+   academictimetablesmall t4 修正前 time_limit/time_limit 46/41 PI 27.9051/24.9444 | rins 11/2 rand 11/1 grap 11/0 cros 2/0 dins 0/0 lbra 0/0 prox 0/0 muta 0/0
+   assign1-5-8 t1 修正後 time_limit/time_limit 212/212 PI 0.254297/0.253167 | rins 11/0 rand 11/0 grap 11/0 cros 3/0 dins 0/0 lbra 0/0 prox 0/0 muta 0/0
+   assign1-5-8 t4 修正後 time_limit/time_limit 212/212 PI 0.0176467/0.0191888 | rins 11/0 rand 11/0 grap 11/0 cros 11/0 dins 4/0 lbra 0/0 prox 0/0 muta 0/0
+   bppc4-08 t1 修正後 time_limit/time_limit 57/57 PI 0.0941/0.1008 | rins 11/0 rand 11/1 grap 11/0 cros 11/0 dins 11/1 lbra 1/0 prox 0/0 muta 0/0
+   cvs16r128-89 t4 修正前 time_limit/time_limit -94/-95 PI 0.8011/0.595581 | rins 11/0 rand 11/1 grap 11/0 cros 11/0 dins 11/0 lbra 0/0 prox 0/0 muta 0/0
+   gen-ip002 t1 修正前 time_limit/time_limit -4783.73/-4783.73 PI 0.0506044/0.0564182 | rins 28/2 rand 28/0 grap 28/1 cros 28/0 dins 28/0 lbra 27/0 prox 27/0 muta 27/0
+   gen-ip002 t4 修正前 time_limit/time_limit -4773.15/-4783.73 PI 0.16615/0.0699227 | rins 21/1 rand 21/0 grap 21/0 cros 20/0 dins 20/0 lbra 20/0 prox 20/0 muta 20/0
+   gen-ip054 t1 修正前 time_limit/time_limit 6856.23/6852.2 PI 0.115445/0.0999566 | rins 50/1 rand 50/0 grap 50/1 cros 50/1 dins 50/1 lbra 50/0 prox 50/1 muta 50/0
+   gen-ip054 t4 修正前 time_limit/time_limit 6848.56/6840.97 PI 0.108501/0.0933553 | rins 16/1 rand 16/0 grap 15/0 cros 15/0 dins 15/0 lbra 15/0 prox 16/1 muta 15/0
+   mas74 t1 修正前 time_limit/time_limit 11857.4/11857.4 PI 0.397102/0.35641 | rins 11/0 rand 11/0 grap 11/0 cros 11/0 dins 11/0 lbra 11/0 prox 1/0 muta 0/0
+   mas74 t4 修正前 time_limit/time_limit 11801.2/11801.2 PI 0.207252/0.232304 | rins 11/1 rand 11/0 grap 11/0 cros 11/2 dins 11/0 lbra 11/0 prox 11/0 muta 0/0
+   mc11 t1 修正後 time_limit/time_limit 11694/11694 PI 0.925049/0.878253 | rins 11/7 rand 11/1 grap 11/2 cros 2/0 dins 0/0 lbra 0/0 prox 0/0 muta 0/0
+   neos-4338804-snowy t1 修正前 time_limit/time_limit 1535/1577 PI 1.0067/1.26086 | rins 11/3 rand 11/4 grap 11/0 cros 11/3 dins 3/0 lbra 0/0 prox 0/0 muta 0/0
+   neos-4338804-snowy t4 修正前 time_limit/time_limit 1483/1483 PI 0.832986/0.977532 | rins 11/1 rand 11/0 grap 11/0 cros 12/1 dins 12/0 lbra 8/0 prox 0/0 muta 0/0
+   neos-911970 t1 修正後 time_limit/time_limit 54.76/54.76 PI 1.10015/1.05184 | rins 11/2 rand 11/0 grap 11/0 cros 1/0 dins 0/0 lbra 0/0 prox 0/0 muta 0/0
+   neos5 t1 修正後 time_limit/time_limit 15/15 PI 0.0365839/0.0299973 | rins 11/0 rand 11/0 grap 11/0 cros 11/0 dins 5/0 lbra 0/0 prox 0/0 muta 0/0
+   ran14x18-disj-8 t4 修正後 time_limit/time_limit 3748/3748 PI 1.52467/1.52895 | rins 11/0 rand 11/0 grap 11/1 cros 2/0 dins 0/0 lbra 0/0 prox 0/0 muta 0/0
+   supportcase18 t4 修正後 time_limit/time_limit 50/50 PI 0.116549/0.133022 | rins 11/0 rand 11/0 grap 11/0 cros 8/0 dins 0/0 lbra 0/0 prox 0/0 muta 0/0

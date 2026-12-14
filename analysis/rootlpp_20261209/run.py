@@ -30,6 +30,22 @@ CFGS = {
     "NRtw": {"ENOMOTO_MIP_PRELCG": "APQJUK", "ENOMOTO_MIP_ROOTLCG": "lo", "ENOMOTO_MIP_ROOTRESTART2": "me", "ENOMOTO_MIP_ROOTLPP": "tw"},
     "NRtwx": {"ENOMOTO_MIP_PRELCG": "APQJUK", "ENOMOTO_MIP_ROOTLCG": "lo", "ENOMOTO_MIP_ROOTRESTART2": "me", "ENOMOTO_MIP_ROOTLPP": "twx"},
     # 試作 RLPPU (根の後の LP プロービングの各回の直前に最新の暫定値で目的の伝播・被約費用の固定を当てる)
+    # 試作 LCGZERO (analysis/worse_dual_20261211 の 7 節): 根の周りの LCG が成果 0 の回を続ける間は取り分を縮める (既定の上に)
+    "Z": {"ENOMOTO_MIP_LCGZERO": "pl"},
+    "Zp": {"ENOMOTO_MIP_LCGZERO": "p"},
+    "Zl": {"ENOMOTO_MIP_LCGZERO": "l"},
+    # TRGAIN の 3 腕比べ (analysis/trgain_20261212): 今の既定 (D)・TREEEFF の f なし・TRGAIN r (守り R の代わりの入口)
+    "Fno": {"ENOMOTO_MIP_TREEEFF": "rpshg"},
+    "TR": {"ENOMOTO_MIP_TRGAIN": "r"},
+    # 衝突解析の休みの判定を前の形 (1 スレッドでも壁時計の秒) に戻す (analysis/trgain_20261212、eil33-2 1T の決定性の直しの比べ先)
+    "CW": {"ENOMOTO_MIP_CONFLICT_REST_WALL": "1"},
+    # 試作 PROPROW s (analysis/worse_dual_20261211 の 12 節): プロービングの前に疎化を 2 つに分ける
+    "S": {"ENOMOTO_MIP_PROPROW": "s"},
+    # LCGLEAFLEN の後退 (app1-2 の根の LP 130 秒) を避けるときの両腕
+    "D0": {"ENOMOTO_MIP_LCGLEAFLEN": "0"},
+    "S0": {"ENOMOTO_MIP_PROPROW": "s", "ENOMOTO_MIP_LCGLEAFLEN": "0"},
+    # ほとんど平行な行の誤答の直し (analysis/nearpar_20261212) の前の形: 微小係数を右辺を動かさずに捨てる・交差の閾値 1e-9・PRR_TIGHT を成果で止めない
+    "NP0": {"ENOMOTO_PRESOLVE_NEARPAR": "0", "ENOMOTO_T_PRESOLVE_CROSS_EPS": "1e-9"},
     "NRtwxU": {"ENOMOTO_MIP_PRELCG": "APQJUK", "ENOMOTO_MIP_ROOTLCG": "lo", "ENOMOTO_MIP_ROOTRESTART2": "me", "ENOMOTO_MIP_ROOTLPP": "twx", "ENOMOTO_MIP_RLPPU": "a"},
 }
 sys.path.insert(0, str(D.parent / "cbcimpl_20261029"))

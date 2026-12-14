@@ -1,0 +1,15 @@
+HNFPRE: round 0 eq 19 int_eq 18 rat_skip 0 comps 1 done 1 gave_up 0 cols 1217 rank 18 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.001s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: ROWDOM: 0 dominated sides of 568 rows (0 rows dropped, 0 ranged rows lose one side), 72128 pairs compared (0.290s)
+SEPPROF restarts 0 rounds 25 (ms/round): round 117.5 | face prep 0.0 face LP 0.0 (0 solves, 0 used) | pool 0.1 select 1.3 add_rows 4.1 LP 13.8 remove 4.3
+SEPPROF restarts 0   sep@cur 90.3: setup 2.6 rows 12.2 zerohalf 0.0 clique 4.1 implbd 0.0 path_highs 14.9 path 0.2 tab_select 0.0 tab_btran_agg 5.8 tab_gen 50.3 mcf 0.1 finish(in) 33.6 | raw 7237 fin 7231
+SEPPROF restarts 0   sep@face 0.0: setup 0.0 rows 0.0 zerohalf 0.0 clique 0.0 implbd 0.0 path_highs 0.0 path 0.0 tab_select 0.0 tab_btran_agg 0.0 tab_gen 0.0 mcf 0.0 finish(in) 0.0 | raw 0 fin 0
+SEPPROF restarts 0   tableau (parallel form, main thread) per round: btran 0.0 aggregate 0.0 send wait 0.0 drain wait 0.0 | rows 0
+SEPPROF restarts 0   generate_cuts (this thread) per round: calls 2786 mean nnz 435 substituted 2786 raw 238 | subst 8.5 cmir 19.6 extcover 7.3 flowcover 0.4
+SEPPROF restarts 0   cands/chosen per round: clique 34.5/4.4 (face 0.0/0.0, chosen mean nnz 55) path_highs 0.2/0.0 (face 0.0/0.0, chosen mean nnz 0) tableau 157.8/0.7 (face 0.0/0.0, chosen mean nnz 1221)
+FACETIME root restarts 0 rounds 25: sep 1.56s (face 0.00s, 0 vertices), LP 0.34s, loop 3.99s, obj 2.9258224321e3
+MIP: RLPPU ROOTLPP: rounds 1, objective propagation would fix 10 (tightened 10), reduced costs of the current LP would fix 0, applied: fixed 10 (LP re-solves 1), cutoff 3.2750032760e3, thread 0
+MIP: MEMCAP: tid 0 limit 3822 MB peak rss 213 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: RCSTRONG: knapsack row (all threads, cumulative): calls 2, pruned 0, tightened 0, built 1 (mean length 500.0)
+LINLEARN_EXT: added 1 dup 0 conflicts 5 tightened 2030 retargets 0 live 1 checked 0 bad 0
+{"status": "node_limit", "objective": 3276.0, "bound": 2945.0, "nodes": 1, "time": 16.660825755000587}
