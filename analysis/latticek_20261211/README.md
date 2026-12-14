@@ -1,6 +1,6 @@
 # LATTICEK: 格子の基底簡約で、markshare 型を目的値の水準ごとに解く (2026-12-11〜14、利用者の承認・HEAD5 の依頼)
 
-試作の印は `ENOMOTO_MIP_HNFPRE_LAT` の文字 `k` (既定は切)。HNFPRE_LAT (`src/mip/hnflat.rs`、記録 `analysis/hnfpre_20261107.md` の §6・§9.2–9.3) の
+**2026-12-14 に既定化した (最後の節)。** 印は `ENOMOTO_MIP_HNFPRE_LAT` の文字 `k`。HNFPRE_LAT (`src/mip/hnflat.rs`、記録 `analysis/hnfpre_20261107.md` の §6・§9.2–9.3) の
 格子の書き直しに「目的値の水準ごとの列挙でスラックを扱う層」を足した (`src/mip/latk.rs`)。
 `k` だけを付けたときは、HNFPRE_LAT の以前の書き直し (`hnflat::on`) は動かない (`k` 以外の文字があるときだけ動く)。
 
@@ -100,3 +100,17 @@ P58 の 58 問を印 `k`・1T・種 1・10 秒で回した (最適 27・時間�
   - Gram–Schmidt は f64。半径を広げ、葉を整数で確かめているので、誤った解は出さない。
     ただし、誤差で解を落とす側の保証は半径の余白だけに頼る。fuzz・単体の試験では落とした例はない。
 - 既定にするかは利用者が決める。害は型に当たらない問題の判定の手間だけで、P58 では見えないほど小さい (上の節)。
+
+## 既定化 (2026-12-14、HEAD5 の依頼・利用者の承認)
+
+- 印: `ENOMOTO_MIP_HNFPRE_LAT` を付けなければ層が入る。`=0`・`off` で前の形 (層も以前の書き直しも入らない)。
+  ほかの値を付けたときは文字 `k` を含むときだけ層が入る (`=1` などで以前の書き直し `hnflat` だけを試す形はそのまま)。
+  `hnflat::on` も `off` を切として扱うように直した (前は `off` で書き直しが入っていた)。
+- 層の行 `HNFPRE_LAT_K:` は verbose か `ENOMOTO_MIP_LOG` のときだけ出す (前は印を付ければいつも出した)。
+  `fuzz_markshare.py` は層の結果を数えるので `ENOMOTO_MIP_LOG=1` を付ける。`run.py` の腕 `def` は既定化の後は層が入る。
+- check_default: markshare_4_0 は markshare 型そのもので、ノード数が 342452 → 2815 に変わった (目的値は同じ。2 回解いて同じ)。
+  ほかの 5 問は型に当たらず一致。`ENOMOTO_MIP_HNFPRE_LAT=0` を引数で渡すと前の基準と全部一致するのを確かめて、`ref_default.json` を書き直した。
+- fuzz (`fuzz.sh def`、印なしの既定で本当の 1T・4T、highspy 1.16.1、`fuzz_def.out`): 全部の組で食い違い 0 (tiny の REFBAD は既知の 1)。
+  `fuzz_markshare.py` は 1T・4T とも食い違い 0・REFBAD 0 で、層の結果の分けは印 `k` のときと同じ (最適 275・実行不能 9・諦め 42・型に当たらず 74)。
+- cargo test: 538 本通る。**`ENOMOTO_MIP_PARHOLD=0` を付けて回した** (cmb の PARHOLD の止まりの件で 4T の試験が終わらないことがあるため。
+  GtSC が直している間の HEAD5 の指示)。`fuzz.sh` の最後の cargo test と、push の前の `push_checked.sh` の cargo test の両方。
