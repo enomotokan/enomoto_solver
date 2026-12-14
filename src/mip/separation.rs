@@ -296,6 +296,22 @@ pub(super) fn stall_gapscale() -> bool {
     env_str!("ENOMOTO_MIP_STALL_GAPSCALE").is_some_and(|v| v != "0")
 }
 
+/// 試作 `ENOMOTO_MIP_GAINSCALE` (既定は切、analysis/worse_dual2_20261212 の 25・26 節): 根のカットのループの停滞の判定 (相対変化 1e-4 以下を数える) と
+/// 表のカットの非零の予算 (`ENOMOTO_MIP_TAB_NNZ_CBC`、`sep_last_gain` が `ENOMOTO_T_MIP_TAB_NNZ_GAIN` 以下でかける) の尺度を、|目的値| から
+/// 根の LP からの伸びの合計 G (ループの始めの目的値からの伸び) に替える。閾値は今のまま。HiGHS の `HighsSeparation::separate` も伸びを始めからの伸びと
+/// 比べて止める。germanrr (目的値 4.6e7) は 1 ラウンド 1 万近く伸びても |目的値| の 1e-4 に届かず停滞と数え、表の予算も 6 ラウンド目からかかっていた。
+/// 値に `s` を含めばサブ MIP にも効かせる (なければ外側だけ)
+pub(super) fn gainscale() -> Option<bool> {
+    env_str!("ENOMOTO_MIP_GAINSCALE").filter(|v| *v != "0" && *v != "off").map(|v| v.contains('s'))
+}
+
+/// [`gainscale`] の尺度: 効かせる求解で G = obj − first_obj > 0 なら G、そうでなければ `None` (今の尺度)
+fn gainscale_div(obj: f64, first_obj: f64, submip: bool) -> Option<f64> {
+    let sub = gainscale()?;
+    let g = obj - first_obj;
+    (g > 0.0 && (sub || !submip)).then_some(g)
+}
+
 /// 試作 `ENOMOTO_MIP_STALL_GAIN=x[s][w]` (既定では使わない、analysis/gainstall_20261122): 根のカットのループの停滞の尺度を始めからの伸びにする閾値 x、
 /// サブ MIP にも効かせるか (`s`)、窓で見る形か (`w`、外側の求解だけ。analysis/gainstall_20261122 の 3 節)
 pub(super) fn stall_gain() -> Option<(f64, bool, bool)> {
@@ -2668,9 +2684,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let el = if super::solver::rr2_det() { (crate::ticks::total() - tk_rr2) * 1e-9 } else { t_rr2.elapsed().as_secs_f64() };
                 let per = el / round_ctr as f64;
                 let w = per * max_rounds.saturating_sub(round_ctr) as f64;
-                // 試作 `ENOMOTO_MIP_RR2_UNIFY` の `m`: 終わりの判定と同じ式 (木の手間の見込み) で決める
-                let due = if super::solver::rr2_unify('m') { self.rr2_cut_restart_due_e(el) } else { self.rr2_cut_restart_due(w) };
-                if let Some(nw) = due {
+                if let Some(nw) = self.rr2_cut_restart_due(w) {
                     self.early_restart = true;
                     self.er_at.get_or_insert_with(std::time::Instant::now);
                     self.l63_cut_left = true;
@@ -2679,17 +2693,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         eprintln!("MIP: early restart: {nw} integer columns fixable by reduced costs at cut round {round_ctr} (newly fixed {}), leaving the cut loop (ENOMOTO_MIP_ROOTRESTART2 m, {:.2}s)", self.newly_fixed_ints(), self.start.elapsed().as_secs_f64());
                     }
                     cutstop = "early_restart";
-                    break;
-                }
-            }
-            // 試作 `ENOMOTO_MIP_RR2_RESUME=c` ([`super::solver::rr2_resume_cap_on`]): 続け直したループが上限 (`m` で抜けた時点までのループの秒) を超えたら止める
-            if let Some((cap, t0, tk0)) = self.rr2_resume_cap.filter(|_| round_ctr >= 1) {
-                let el = if super::solver::rr2_det() { (crate::ticks::total() - tk0) * 1e-9 } else { t0.elapsed().as_secs_f64() };
-                if el > cap {
-                    if self.params.verbose {
-                        eprintln!("MIP: RR2_RESUME c: the resumed cut loop reached its cap {cap:.2}s ({el:.2}s, {round_ctr} rounds); stop");
-                    }
-                    cutstop = "rr2_resume_cap";
                     break;
                 }
             }
@@ -5164,6 +5167,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let nfrac = fr_now.len();
                 let fsum = frac_sum(&fr_now);
                 let reldiff = (obj - prev_obj) / stall_scale(obj, prev_obj, p.offset, self.params.submip);
+                // 試作 `ENOMOTO_MIP_GAINSCALE` ([`gainscale`]、既定は切): 停滞の相対変化の尺度を、根の LP からの伸びの合計 G = obj − first_obj にする
+                // (閾値 1e-4 はそのまま。G ≤ 0 なら今の尺度)
+                let reldiff = match gainscale_div(obj, first_obj, self.params.submip) {
+                    Some(g) => (obj - prev_obj) / g,
+                    None => reldiff,
+                };
                 // 試作 `ENOMOTO_MIP_STALL_GAPSCALE` ([`stall_gapscale`]、既定は切): 尺度を、ラウンドの始めの残りのギャップ
                 // (打ち切り値 − 前のラウンドの目的値) が今の尺度より小さければそれにする (閾値 1e-4 はそのまま)
                 let reldiff = if stall_gapscale() && !self.params.submip {
@@ -5464,6 +5473,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 prev_nfrac = nfrac;
             }
             self.sep_last_gain = (obj - prev_obj) / obj.abs().max(prev_obj.abs()).max(1.0);
+            // 試作 `ENOMOTO_MIP_GAINSCALE` ([`gainscale`]): 表のカットの非零の予算の伸び (閾値 `ENOMOTO_T_MIP_TAB_NNZ_GAIN`) も同じく G で割る
+            if let Some(g) = gainscale_div(obj, first_obj, self.params.submip) {
+                self.sep_last_gain = (obj - prev_obj) / g;
+            }
+            // 試作 `ENOMOTO_MIP_STALL_GAIN=x` ([`stall_gain`]) のとき、表のカットの非零の予算 (`ENOMOTO_MIP_TAB_NNZ_CBC` の `ENOMOTO_T_MIP_TAB_NNZ_GAIN`) の
+            // 「伸び」も同じ尺度 (始めからの伸び G に対する Δ / G) で測る。予算は Δ / G ≤ x (停滞と数えるのと同じ) のラウンドの後でかかるよう、
+            // 予算の閾値 (既定 1e-4) に合わせて Δ / G を 1e-4 / x 倍した値を入れる。germanrr (目的値 4.6e7) は 1 万近い伸びでも |目的値| の
+            // 1e-4 に届かず、6 ラウンド目から予算で表の行が 3〜4 本に絞られていた (analysis/worse_dual2_20261212 の 25 節)
+            if let Some((x, _, _)) = stall_gain().filter(|&(_, sub, _)| sub || !self.params.submip) {
+                let g = obj - first_obj;
+                if g > 1e-9 * obj.abs().max(1.0) {
+                    self.sep_last_gain = (obj - prev_obj) / g * (1e-4 / x);
+                }
+            }
             prev_obj = obj;
             obj_hist.push(obj);
             ext_hist.push(obj);
@@ -10243,6 +10266,30 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     agg[j] = 0.0;
                 }
                 let w_nnz = w.iter().filter(|v| v.abs() > wmin_keep).count();
+                // 診断 `ENOMOTO_MIP_DEBUG_TAB_BASIC` (振る舞いは変えない、analysis/worse_dual2_20261212 の 26 節): 集約行のうち基底の構造列
+                // (単体表の行では、行の基底変数を除き係数がちょうど 0 のはずの列) の本数と係数の大きさを出す
+                if env_str!("ENOMOTO_MIP_DEBUG_TAB_BASIC").is_some() && ok {
+                    let k0 = self.lp.basic_var(s);
+                    let mut is_basic = vec![false; n];
+                    for r in 0..mr {
+                        let b = self.lp.basic_var(r);
+                        if b < n {
+                            is_basic[b] = true;
+                        }
+                    }
+                    let amax = base.iter().filter(|e| e.0 < n).fold(0.0f64, |m, e| m.max(e.1.abs()));
+                    let (mut nb, mut bmax, mut nn) = (0usize, 0.0f64, 0usize);
+                    for &(j, v) in &base {
+                        if j < n {
+                            nn += 1;
+                            if is_basic[j] && j != k0 {
+                                nb += 1;
+                                bmax = bmax.max(v.abs());
+                            }
+                        }
+                    }
+                    eprintln!("TAB_BASIC: row {s} basic var {k0}: structural entries {nn}, of which basic (not the row's) {nb}, max |coef| basic {bmax:.3e} vs all {amax:.3e}");
+                }
                 if dbg_sep {
                     t_agg += t0.elapsed().as_secs_f64();
                     w_nnz_total += w_nnz;
