@@ -7981,8 +7981,9 @@ pub fn solve(p: &MipProblem, params: MipParams) -> MipResult {
     if !params.submip && params.restarts == 0 && super::alns_cp::on() && env_str!("ENOMOTO_MIP_LOG").is_some() {
         super::alns_cp::summary();
     }
-    // 試作 `ENOMOTO_MIP_SUBLCG` の数え (試作を付けた回と、ログを出す回。前段を回していなければ何も出ない。計測の台本が result.sublcg に拾う)
-    if !params.submip && params.restarts == 0 && (super::sublcg::on() || env_str!("ENOMOTO_MIP_LOG").is_some()) {
+    // 試作 `ENOMOTO_MIP_SUBLCG` の数え (試作を付けた回・ログを出す回・`ENOMOTO_MIP_SUBMIP_STAT=1`。前段の数えは前段を回した腕だけ。
+    // 計測の台本が result.sublcg・result.submip に拾う)
+    if !params.submip && params.restarts == 0 && super::sublcg::sm_on() {
         super::sublcg::summary();
     }
     // 試作 `ENOMOTO_MIP_NODEROLE`: 回数と役の統計
@@ -17445,6 +17446,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     super::fj::FJ_THREAD.with(|f| f.set(true));
                     // 試作 `ENOMOTO_MIP_PARHOLD`: 根に残る FJ のスレッドは解探しの 0 番 (空きが 0 の間だけ休む)
                     super::fj::SEARCH_ID.with(|f| f.set(Some(0)));
+                    // 止めの合図が立てば空きの数で休まない (主が join で待つので、休んだままだと止まらない。SUBLCG=1 の 4T で、解き直しの
+                    // 内の求解が外の区間で空き 0 のまま、この FJ のスレッドの join で止まった: analysis/sublcg4_20261213 の種 77)
+                    let stop_h = stop2.clone();
+                    super::fj::HOLD_STOP.with(|h| *h.borrow_mut() = Some(Box::new(move || stop_h.load(std::sync::atomic::Ordering::Relaxed))));
                     if let Some(h) = pm_h {
                         super::premarg_install(h);
                     }
