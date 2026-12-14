@@ -57,7 +57,9 @@ pub fn with_intvub_mode<R>(m: u8, f: impl FnOnce() -> R) -> R {
 /// その余裕が単純な上下限の余裕以下なら LP 値が整数でなくても使う。連続列の同点の扱い (`ENOMOTO_MIP_VB_TIE_OLD` でない既定) と同じ考え。
 /// 使えなければモード 2 と同じ)
 pub fn intvub_mode() -> u8 {
-    INTVUB_FORCE.with(|c| c.get()).unwrap_or(0)
+    // 試作 `ENOMOTO_MIP_INTVUB_ALL=<1|2|3>` (既定は切、analysis/highsgap_20261214 の 5 位): 全部の分離で、上の動き方で一般整数列を
+    // 変数上下限で置き換える ([`with_intvub_mode`] で決めた所はそちらを使う)。HiGHS は `HighsTransformedLp` でいつも置き換える
+    INTVUB_FORCE.with(|c| c.get()).unwrap_or_else(|| env_str!("ENOMOTO_MIP_INTVUB_ALL").and_then(|v| v.parse::<u8>().ok()).filter(|&m| m <= 3).unwrap_or(0))
 }
 
 impl VarBounds {
