@@ -3872,6 +3872,8 @@ impl SnapNode {
 pub(crate) struct WorkPool {
     /// 試作 `ENOMOTO_MIP_NRA_SHARE` ([`nra_share_on`]、analysis/nrashare_20261126): 全スレッドの閉じた葉の数 [実行不能, 下界]
     /// (NODEROWS_ADAPT の φ を全スレッドの合計から数える)
+    /// `ENOMOTO_MIP_LCGTCLK` ([`super::lcgthread::tclk`]): この求解の専用スレッドの受け渡し箱 (従の木のスレッドが自分の手間を書く先。主が置く)
+    pub(super) lcg_sh: std::sync::OnceLock<std::sync::Arc<super::lcgthread::Shared>>,
     pub(super) nra_sh_leaves: [std::sync::atomic::AtomicU64; 2],
     /// 試作 `ENOMOTO_MIP_NRA_SHARE`: 全スレッドのプールのラウンドの伸び [伸びの和, 回] (NODEROWS_ADAPT の `p`・`g` の ĝ を全スレッドの合計から数える)
     pub(super) nra_sh_gain: std::sync::Mutex<[f64; 2]>,
@@ -6871,6 +6873,7 @@ impl WorkPool {
     fn new(threads: usize, lo: Vec<f64>, up: Vec<f64>, pc: Pseudocost) -> Self {
         let nodes = PoolNodes::new();
         WorkPool {
+            lcg_sh: std::sync::OnceLock::new(),
             nra_sh_leaves: [std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0)],
             nra_sh_gain: std::sync::Mutex::new([0.0; 2]),
             nc_rdec: std::sync::atomic::AtomicU8::new(0),
@@ -11418,9 +11421,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     pub(super) fn time_up(&self) -> bool {
-        // 試作 `ENOMOTO_MIP_LCGTCLK` ([`super::lcgthread::tclk`]): 木のスレッドが自分の手間を書く (サブ MIP・写しの外、複数スレッドのとき)
+        // `ENOMOTO_MIP_LCGTCLK` ([`super::lcgthread::tclk`]): 木のスレッドが自分の手間を、この求解の専用スレッドの受け渡し箱に書く
+        // (サブ MIP・写しの外、複数スレッドのとき。主は自分の持つ箱、従は待ち行列に主が置いた箱)
         if super::lcgthread::tclk().is_some() && self.params.threads > 1 && !self.params.submip && self.snap.is_none() && self.watch.is_none() {
-            super::lcgthread::tclk_post(self.pool_tid as usize, crate::ticks::total());
+            let sh = self.lcgt.as_ref().map(|h| &h.sh).or_else(|| self.pool.as_ref().and_then(|p| p.lcg_sh.get()));
+            if let Some(sh) = sh {
+                sh.tclk.post(self.pool_tid as usize, crate::ticks::total());
+            }
         }
         self.deadline.is_some_and(|d| Instant::now() >= d)
             || (self.work_counted() && WORK_BASE.load(std::sync::atomic::Ordering::Relaxed) + self.lp.total_iterations() + self.heur_iters >= work_limit().unwrap_or(u64::MAX))
@@ -27660,6 +27667,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             *s.lcgt.lock().unwrap() = Some(h.sh.clone());
         }
         self.lcgt = Some(h);
+        // `ENOMOTO_MIP_LCGTCLK`: 木の待ち行列がもうあれば、従の木のスレッドが手間を書く先として置く
+        if let Some(pool) = self.pool.as_ref() {
+            let _ = pool.lcg_sh.set(self.lcgt.as_ref().unwrap().sh.clone());
+        }
         if self.params.verbose {
             eprintln!("MIP: LCGTHREAD: started the LCG thread ({:.2}s)", self.start.elapsed().as_secs_f64());
         }
@@ -42762,6 +42773,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         self.pool = Some(pool.clone());
         self.pool_busy = true;
+        // `ENOMOTO_MIP_LCGTCLK`: 専用スレッドがもういれば、従の木のスレッドが手間を書く先として置く
+        if let Some(h) = self.lcgt.as_ref() {
+            let _ = pool.lcg_sh.set(h.sh.clone());
+        }
         self.pc_base = Some(self.pc.clone());
         self.pool_tid = pool.next_tid.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         // racing ramp-up: 従は今の未処理のノードを全部持って始め、各スレッドが同じ木を別の順で探索する
