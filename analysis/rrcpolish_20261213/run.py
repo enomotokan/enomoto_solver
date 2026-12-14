@@ -27,6 +27,9 @@ for th in ("t1", "t4"):
     # 8 節: muc は t の始め方を「観測のない腕を先に」(最初の暫定解は磨く) にした u、mvc は u に再スタートでの統計の引き継ぎを足した v
     CFGS[f"muc_{th}"] = dict(BASE, ENOMOTO_MIP_RRCMORE="1", ENOMOTO_MIP_FJLCG="cu")
     CFGS[f"mvc_{th}"] = dict(BASE, ENOMOTO_MIP_RRCMORE="1", ENOMOTO_MIP_FJLCG="cv")
+    # 9 節: dla は既定に LP の手間の数え (LPACCT) を足したもの、mic は「全整数なら LCG の探索、それ以外は推論だけ」(FJLCG=ci)
+    CFGS[f"dla_{th}"] = dict(BASE, ENOMOTO_MIP_LPACCT="1")
+    CFGS[f"mic_{th}"] = dict(BASE, ENOMOTO_MIP_LPACCT="1", ENOMOTO_MIP_FJLCG="ci")
 NAME, cfgs, seeds, pset = sys.argv[1], sys.argv[2].split(","), [int(x) for x in sys.argv[3].split(",")], sys.argv[4]
 TL = float(sys.argv[5]) if len(sys.argv) > 5 else 600.0
 if pset == "rrc8":
@@ -95,6 +98,8 @@ def run(cfg, seed, mps, tl):
             t = l.rsplit("[", 1)[1].rstrip("]")
             src[t] = src.get(t, 0) + 1
     res["incsrc"] = src
+    # 9 節: LP の手間の数え (主のスレッド・全体・PRECHAIN のスレッド) と、FJLCG の腕の集計・推論だけの腕の数え
+    res["acct"] = [l[:600] for l in lines if "LPACCT" in l or "FJLCG (PRECHAIN" in l or "FJLCG infer" in l][-12:]
     tr = [[float(t), float(z)] for _, t, z in (l.split() for l in lines if l.startswith("MIP-INC ") and len(l.split()) == 3)]
     obj = res.get("objective")
     # 履歴の値は最小化形。最大化の問題は最後の目的値と符号を合わせる (rel240c と同じ)
