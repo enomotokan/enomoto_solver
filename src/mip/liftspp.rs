@@ -22,6 +22,32 @@ pub(crate) fn lp_gate() -> bool {
     env_str!("ENOMOTO_MIP_LIFTSPP").is_some_and(|v| v == "lp")
 }
 
+/// `ENOMOTO_MIP_LIFTSPP=m` (試作、analysis/typegap_20261214 の候補 A): 持ち上げる行を min-max の形に絞る。≤ の形で、連続列がちょうど 1 本で
+/// 係数が負 (z ≥ … の z)、残りの列が全部 0-1 で係数が正の行 (z ≥ Σ a x)。x が集合詰め・分割の行に入ることは選びの方 (`spp_of`) が見る。
+/// 型の判定は行の形の一致だけで、数の閾値は使わない。toguru (z ≥ a_ij x_ij) は全部の持ち上げの行がこの形。P58 の損の元
+/// (neos8 などの、0-1 だけの行が太るだけの持ち上げ) はこの形に当たらない
+pub(crate) fn minmax_only() -> bool {
+    env_str!("ENOMOTO_MIP_LIFTSPP").is_some_and(|v| v == "m")
+}
+
+/// 行 i (≤ の形の向き s) が min-max の形か ([`minmax_only`])
+fn is_minmax_row(p: &MipProblem, i: usize, s: f64) -> bool {
+    let mut ncont = 0usize;
+    for &(j, a) in &p.rows[i] {
+        if p.is_int[j] {
+            if !(bin01(p, j) && s * a > 0.0) {
+                return false;
+            }
+        } else {
+            ncont += 1;
+            if s * a >= 0.0 {
+                return false;
+            }
+        }
+    }
+    ncont == 1
+}
+
 /// LP の緩和の値 (最適で終わらなければ `None`)
 pub(crate) fn lp_value(col_lo: &[f64], col_up: &[f64], cost: &[f64], rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64]) -> Option<f64> {
     let mut lp = crate::simplex::mip_lp::TwoStageLp::new(col_lo, col_up, cost, rows, row_lo, row_up);
@@ -164,6 +190,9 @@ fn compute(p: &MipProblem, verbose: bool) -> (Vec<(usize, Vec<(usize, f64)>)>, V
             continue;
         }
         let Some(s) = side(p, i) else { continue };
+        if minmax_only() && !is_minmax_row(p, i, s) {
+            continue;
+        }
         let b = if s > 0.0 { p.row_up[i] } else { -p.row_lo[i] };
         let r = &p.rows[i];
         // r の正の係数 (≤ の形) の 0-1 列のうち係数の大きい順に、集合詰めの行を持つ最初の列の、いちばん長い集合詰めの行
