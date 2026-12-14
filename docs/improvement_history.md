@@ -14001,3 +14001,13 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - check_default は、消す前 (1c7ae75a6)・消した後 (eaf0cb40d) とも全部一致。
   - 試作の印を付けた check_default と fuzz 1T・4T (bad 0) は、消す前に確かめた。
   - cargo test (push_checked、4T を含む) が通る。
+
+## 2026-12-14: 試作 `ENOMOTO_MIP_FJLCG` の `v` (磨く・続けるの選びの統計を再スタートで引き継ぐ) のコードを消し、`u` は既定にしない (利用者の決定・HEAD5 の依頼)
+
+記録: analysis/rrcpolish_20261213 の 8.1・8.2 節。
+- 比べ (同じ台・同じ版、種 1・2、60 秒、RRCMORE なし): u だけ (FJLCG=`cu`) は既定 `c` に対して P58 1T で 1.172 [95% 区間 1.084, 1.267]、
+  4T で 1.172 [1.087, 1.264]。最初の暫定解を必ず磨く固定の手間が短い問題で効く (drayage-25-23 は 2.8 → 17〜24 秒)。中立に当たらないので
+  既定にしない。前の muc (RRCMORE + u、600 秒) が def と並んだのは 600 秒で固定の手間が薄まるため (RRCMORE 単独は 1T で 1.002 [0.985, 1.019])。
+- `v` は 4T の lcgproof で u より悪かった (1.154 対 0.948)。消したもの: fjlcg.rs の `SEL_CARRY`・`PolishSel::for_solver`・`PolishSel::carry`、
+  solver.rs の再スタートの前の `carry` の呼び出し。`u` のコードは残す (消すかは利用者に聞く)。
+- 確かめ: check_default 全部一致 (v は既定の道を通らない)、cargo test (push_checked、4T を含む)。

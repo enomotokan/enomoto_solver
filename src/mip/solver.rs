@@ -9751,7 +9751,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         polish_dead: false,
         polish_done: None,
         polish_st: [0.0; 5],
-        polish_sel: super::fjlcg::PolishSel::for_solver(params.seed ^ 0x504F_4C53_454C, params.restarts, params.submip || pool_tid != 0),
+        polish_sel: super::fjlcg::PolishSel::new(params.seed ^ 0x504F_4C53_454C),
         polish_own: 0.0,
         orbitope_reason_rows: 0,
         orbitope_reason_nnz: 0,
@@ -39859,10 +39859,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_T1PRIMAL`: 回した回数・当たった回数を再スタートの後の solver に引き継ぐ
         if !self.params.submip {
             self.t1primal_carry();
-        }
-        // 試作 `ENOMOTO_MIP_FJLCG` の `v`: 磨く・続けるの選びの統計を再スタートの後の solver に引き継ぐ
-        if !self.params.submip && self.pool_tid == 0 {
-            self.polish_sel.carry();
         }
         // `ENOMOTO_MIP_TREEEFF` の `g` (試作): この再スタートの得 (新たな固定の数) を、2 回目以降の再スタートの閾値の数
         // ([`Self::maybe_restart`] と同じ `ENOMOTO_T_MIP_RESTART_FAC` × 分母) を期待の得として σ(ln(得 / 期待)) にし、後の solver に渡す

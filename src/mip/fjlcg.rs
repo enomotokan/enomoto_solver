@@ -15,13 +15,13 @@
 //!   予算は成果で伸び縮みする。
 //! - 値の文字 `t` (analysis/rrcpolish_20261213 の 7 節): `p` と同じ口で、新しい暫定解ごとに磨く・磨かずに続けるを成果 ÷ 手間の
 //!   Thompson 抽出で選ぶ ([`PolishSel`])。`p` と一緒に書かなくてよい。
-//! - 値の文字 `u` (7 節の続き): `t` の始め方を「観測のない腕を先に 1 回ずつ試す」にする (最初の暫定解では磨き、その後は Thompson)。
+//! - 値の文字 `u` (7 節の続き。既定にしない: RRCMORE なしの c 対 cu が 1T・4T とも 1.17 倍、8.2 節): `t` の始め方を「観測のない腕を先に 1 回ずつ試す」にする (最初の暫定解では磨き、その後は Thompson)。
 //!   `t` は続ける腕の観測がないうちは磨かないので、`p` の得の大半を出す最初の磨きを必ず飛ばしていた。
 //! - 値の文字 `i` (analysis/rrcpolish_20261213 の 9 節、HEAD5 経由の利用者の案): 連続列のある問題では、LCG の腕から探索をやめて推論だけに
 //!   する ([`PLcg::infer`])。スレッドの最良の解の周りの近傍 (RUINLM の壊し方) の固定を LCG の探索役に仮定として置き、学んだ節つきの伝播
 //!   だけで範囲を締め ([`super::proprepair::repair`] の P→LM・P→FJ)、矛盾した近傍は捨てて核を学んだ節に足す。葉の LP を解かない。全部が
 //!   整数の問題 (連続列なし) は今の探索のまま。`j` は全部の問題で推論だけ (参考)。
-//! - 値の文字 `v`: `u` に加えて、選びの統計を再スタートで消さず後の solver に引き継ぐ ([`PolishSel::for_solver`]・[`PolishSel::carry`])。
+//! - (`v` は消した (2026-12-14、利用者の判断): `u` に加えて選びの統計を再スタートで引き継ぐ形。u より悪かった。analysis/rrcpolish_20261213 の 8.1 節)
 //! - 値の文字 `c` (chain、**既定** (2026-12-13 から。根拠: 4T の時間比 fc/def が P58 で 1.027 (10 秒以上の 18 問で 0.980)、
 //!   lcgproof で 0.933、gap の 10 問で trento1 が最適まで解ける (既定は時間切れ)、1T は動きを変えない。誤答・時間越え 0)。
 //!   analysis/lcgprimal_20261211 の 16 節。HEAD5 経由の利用者の指示): PRECHAIN の FJ・Local-MIP のスレッド
@@ -193,42 +193,14 @@ fn gamma_any(k: f64, s: &mut u64) -> f64 {
     }
 }
 
-thread_local! {
-    /// `v`: 再スタートの後の solver に引き継ぐ選びの統計 ([`PolishSel::carry`] で置き、[`PolishSel::for_solver`] で受け取る)
-    static SEL_CARRY: std::cell::RefCell<Option<PolishSel>> = const { std::cell::RefCell::new(None) };
-}
-
-/// 磨く・続けるを選ぶ形か (`t`・`u`・`v` のどれか)
+/// 磨く・続けるを選ぶ形か (`t`・`u` のどちらか)
 pub(crate) fn polish_select() -> bool {
-    has('t') || has('u') || has('v')
+    has('t') || has('u')
 }
 
 impl PolishSel {
     pub(crate) fn new(seed: u64) -> Self {
         PolishSel { g: [0.0; 2], tk: [0.0; 2], rng: seed | 1, mark: None, n: [[0; 2]; 2] }
-    }
-
-    /// solver を作るときの選び: `v` で再スタートの後 (`restarts > 0`) なら前の solver の統計を引き継ぐ (続ける腕の途中の間は捨てる:
-    /// 前処理で目的値の定数が変わりうるので)。最初の solver では残りを消す。サブ MIP は触らない (磨かない)。
-    pub(crate) fn for_solver(seed: u64, restarts: u32, submip: bool) -> Self {
-        if submip {
-            return Self::new(seed);
-        }
-        let c = SEL_CARRY.with(|c| c.borrow_mut().take());
-        match c {
-            Some(mut s) if restarts > 0 && has('v') => {
-                s.mark = None;
-                s
-            }
-            _ => Self::new(seed),
-        }
-    }
-
-    /// `v`: 再スタートの前に、今の統計を後の solver に渡す
-    pub(crate) fn carry(&self) {
-        if has('v') {
-            SEL_CARRY.with(|c| *c.borrow_mut() = Some(self.clone()));
-        }
     }
 
     /// 腕 `k` の 1 回の成果 `r` (0〜1) と手間 (ticks)
@@ -245,8 +217,8 @@ impl PolishSel {
         if let Some((z0, t0)) = self.mark.take() {
             self.note(S_REST, super::lcgprimal::rel_imp(z0, z), now - t0);
         }
-        // `u`・`v`: 観測のない腕を先に (磨くが先。続ける腕は磨きの後の間で観測が付く)
-        if (has('u') || has('v')) && self.n[S_POLISH][0] == 0 {
+        // `u`: 観測のない腕を先に (磨くが先。続ける腕は磨きの後の間で観測が付く)
+        if has('u') && self.n[S_POLISH][0] == 0 {
             return true;
         }
         if self.n[S_REST][0] == 0 {
