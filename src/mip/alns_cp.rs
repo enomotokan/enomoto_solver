@@ -82,8 +82,10 @@ pub(crate) fn hint_on() -> bool {
 /// `ENOMOTO_MIP_ALNS_HINT` の回数 (サブ MIP の根で FJ2 を回した回数, 打ち切り値より良い解を受け入れた回数)。[`summary`] で出す
 pub(crate) static HINT_STATS: [std::sync::atomic::AtomicU64; 2] = [std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0)];
 
-/// `ENOMOTO_MIP_ALNSARM` → 試作 `ENOMOTO_MIP_ALNS_ARMS` (既定では使わない。analysis/alnsarm_20261213/README.md): 以前の木の大近傍探索の 6 本の腕の
-/// うち、コードはあるが既定では使われていない近傍を、ALNS-CP の近傍として同じ難しさ d と UCB で選ばせる。値の文字で選ぶ (例 `cdm`)。
+/// `ENOMOTO_MIP_ALNS_ARMS` (2026-12-14 から既定 `cd`。`=0`・`off` で前の形 (既定の 3 本だけ、試しの段は番号順に 11 回ずつ) に戻る。
+/// analysis/alnsarm_20261213/README.md §4): 以前の木の大近傍探索の 6 本の腕のうち、コードはあるが使われていなかった近傍を、
+/// ALNS-CP の近傍として同じ難しさ d と UCB で選ばせる。値の文字で選ぶ (例 `cdm`)。既定化は 55 組 × 種 1・2 × 1T/4T で
+/// 勝ち負けが cd に少し良く (1T 18 / 13、4T 20 / 12)、primal integral はほぼ同じだったことによる (利用者の判断)。
 /// - `c`: 近傍 `crossover` (SCIP の heur_crossover、[`Solver::crossover`])。暫定解と解のプールの 2 解 (暫定解以外から乱数で) で値の
 ///   そろわない整数列を先に外し、足りない分を乱数で埋める。外す数は ⌈d × 動ける整数列の数⌉ (今の 3 本と同じ)。`xo` (プールの 1 解) の 3 解版
 /// - `d`: 近傍 `dins` ([`Solver::dins`])。暫定解と LP 解の差 |inc − x| の大きい整数列から順に ⌈d × 動ける整数列の数⌉ 個を外し、外した列は
@@ -94,7 +96,12 @@ pub(crate) static HINT_STATS: [std::sync::atomic::AtomicU64; 2] = [std::sync::at
 /// local branching・proximity search の近傍 (以前の `l`・`p`) は 90 問の計測でほぼ改善しなかったので消した
 /// (analysis/alnsarm_20261213/README.md §3)。
 pub(crate) fn arms_has(c: char) -> bool {
-    env_str!("ENOMOTO_MIP_ALNS_ARMS").is_some_and(|v| v.contains(c))
+    arms_val().is_some_and(|v| v.contains(c))
+}
+
+/// `ENOMOTO_MIP_ALNS_ARMS` の値 (既定 `cd`。`=0`・`off` なら `None`)
+pub(crate) fn arms_val() -> Option<&'static str> {
+    env_def!("ENOMOTO_MIP_ALNS_ARMS", "cd")
 }
 
 /// 近傍 `k` を使うか (0〜2 はいつも、3 は `xo`、4 は `guide`、5 は `rnd_cst`、6 は `graph_cst`、7〜9 は `ENOMOTO_MIP_ALNS_ARMS` の `c` `d` `m`、
@@ -198,7 +205,7 @@ pub(crate) fn summary() {
         fmt(s.avg[..n].iter().map(|a| format!("{a:.2e}")).collect())
     );
     // `ENOMOTO_MIP_ALNS_ARMS` ([`arms_has`]): 使った近傍ごとの 呼んだ回数/改善した回数/手間 (tick 秒) を 1 行で
-    if env_str!("ENOMOTO_MIP_ALNS_ARMS").is_some() {
+    if arms_val().is_some() {
         let v: Vec<String> = (0..NARM).filter(|&k| arm_on(k)).map(|k| format!("{} {}/{}/{:.2}", NAMES[k], s.calls[k], s.improved[k], s.work[k])).collect();
         eprintln!("ALNS-CP arms (calls/improved/work): {}", v.join(", "));
         if super::lcgnbr::on() {
@@ -258,9 +265,10 @@ impl AlnsCp {
         let total: u64 = self.calls.iter().sum();
         // 0 (rins) はいつも候補に残す (作れない近傍だけになっても選ぶものがあるように)。試作 `LCGNBR` (10 番) は `lcg_ok` のときだけ
         let ok = |k: usize| arm_on(k) && (k == 0 || !self.off[k]) && (k != 10 || lcg_ok);
-        // 試作 `ENOMOTO_MIP_ALNS_ARMS` が付いているときだけ: まだ 10 回以下の腕 (UCB が ∞) は番号順に 11 回ずつではなく、
-        // 呼んだ回数の一番少ない腕 (同じなら番号の小さい腕) から 1 回ずつ巡回で試す (短い求解でも後ろの番号の腕が選ばれるように)。既定の道は変えない
-        if env_str!("ENOMOTO_MIP_ALNS_ARMS").is_some() {
+        // `ENOMOTO_MIP_ALNS_ARMS` (既定 `cd`) を使うときだけ: まだ 10 回以下の腕 (UCB が ∞) は番号順に 11 回ずつではなく、
+        // 呼んだ回数の一番少ない腕 (同じなら番号の小さい腕) から 1 回ずつ巡回で試す (短い求解でも後ろの番号の腕が選ばれるように)。
+        // `=0` では前の形 (番号順に 11 回ずつ) に戻る
+        if arms_val().is_some() {
             if let Some(k) = (0..NARM).filter(|&k| ok(k) && self.calls[k] <= 10).min_by_key(|&k| (self.calls[k], k)) {
                 return k;
             }
