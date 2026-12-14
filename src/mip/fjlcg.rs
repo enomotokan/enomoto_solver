@@ -170,7 +170,7 @@ pub(crate) struct PolishSel {
 }
 
 /// Gamma(k, 1) (k > 0。k < 1 は Gamma(k + 1)·U^(1/k)、Marsaglia–Tsang)
-fn gamma_any(k: f64, s: &mut u64) -> f64 {
+pub(crate) fn gamma_any(k: f64, s: &mut u64) -> f64 {
     let unif = |s: &mut u64| ((super::hybrid::next_u64(s) >> 11) as f64 + 0.5) / (1u64 << 53) as f64;
     if k < 1.0 {
         let u = unif(s);
