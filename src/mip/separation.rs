@@ -314,6 +314,13 @@ pub(super) fn cutsel_hscore_union() -> bool {
     env_def!("ENOMOTO_MIP_CUTSEL_HSCORE", "a").is_some_and(|v| v.contains('u'))
 }
 
+/// 試作 `ENOMOTO_MIP_CUTSEL_PROBE_PAR` (既定は切、HEAD5 の依頼・利用者の判断 2026-12-14、analysis/cutgap_20261213 の 15 節。段階 2 の「引き継がない並列」):
+/// 根のカットの選び方の比べ (`CUTSEL_PROBE`) の両側を並べて回す ([`Solver::probe_pair`])。結果の使い方は今と同じ (比べの状態は捨てる)。
+/// `1` で使う。`check` は並べた結果と順に回した結果の両方を出して比べ (`CUTSEL_PROBE_PAR_CHECK same|differ`)、順に回した結果を使う
+pub(super) fn cutsel_probe_par() -> Option<&'static str> {
+    env_str!("ENOMOTO_MIP_CUTSEL_PROBE_PAR").filter(|v| *v != "0" && *v != "off")
+}
+
 /// 試作 `ENOMOTO_MIP_CUTSEL_PROBE_RESUME` (既定は切、analysis/cutgap_20261213 の 13 節、HEAD5 の依頼・利用者の方針): 根のカットの選び方の比べ
 /// (`ENOMOTO_MIP_CUTSEL_PROBE`) で、勝った側の終わりの状態 (足した行・LP の基底・分離器の状態) からループを続け、比べのラウンドを
 /// ループの始めでやり直さない (2026-11-18 に消した `CUTSEL_PROBE_KEEP` と同じ形。消した理由は 2026-11-02 の neos-3083819-nubu の遅れで、
@@ -562,6 +569,7 @@ impl Drop for RaceReport {
 
 /// `ENOMOTO_MIP_EFFFIX` の `r` ([`Separator::probe_cut_mode_r`]): 1 ラウンドだけの比べの終わりの状態と、そのラウンドの記録
 /// (伸びと手間 `h0`・足した本数 `nadd`・手間 `w`・クリークの行の数 `clq`)
+#[derive(Clone)]
 pub(super) struct ProbeResume<S> {
     end: ProbeEnd<S>,
     h0: (f64, f64),
@@ -570,6 +578,7 @@ pub(super) struct ProbeResume<S> {
     clq: usize,
 }
 
+#[derive(Clone)]
 pub(super) struct ProbeEnd<S> {
     pub(super) rows: Vec<(Vec<(usize, f64)>, f64, f64)>,
     lp: S,
@@ -583,6 +592,54 @@ pub(super) struct ProbeEnd<S> {
     tk0: [u64; crate::ticks::NK],
     /// 終わりの LP 解の分数の列の数 (試作 `ENOMOTO_MIP_CLIQUE_CUTS=probe` の判定に使う)
     nfrac: usize,
+}
+
+/// 比べの 1 回 ([`Solver::probe_cut_mode_r`]) の途中の状態 (始め [`Solver::probe_begin`]・LP の前 [`Solver::probe_pre`]・LP の後 [`Solver::probe_post`]・
+/// 終わり [`Solver::probe_finish`] に分けた。並列の試し [`Solver::probe_pair`] が 2 つの側を 1 ラウンドずつ交互に進めるため)
+pub(super) struct ProbeRun<S> {
+    pool: bool,
+    k: usize,
+    deadline: std::time::Instant,
+    keep: bool,
+    t0: std::time::Instant,
+    obj0: f64,
+    st0: S,
+    m0: usize,
+    keep_sel: (f64, f64),
+    keep_rng: u64,
+    keep_tab: (std::collections::HashMap<usize, u64>, u8, (u64, u64), u64, u64),
+    keep_face: (f64, usize, bool, f64, f64),
+    keep_iters: u64,
+    cap: f64,
+    td_c: bool,
+    tk_c: bool,
+    tk0: f64,
+    tk_budget: f64,
+    /// この側の手間の累計 (`TIMEDEP` の `c`・`CUTSEL_PROBE_WORK`、続きの 1 ラウンド目の分も含む)
+    w_side: f64,
+    root_it: f64,
+    gain: f64,
+    hist: Vec<(f64, f64)>,
+    nadd_hist: Vec<usize>,
+    nadd: usize,
+    all_rows: Vec<(Vec<(usize, f64)>, f64, f64)>,
+    fit_d: bool,
+    /// 次のラウンドの番号
+    r: usize,
+    tk_round0: [u64; crate::ticks::NK],
+    tk_a: [u64; crate::ticks::NK],
+    before: f64,
+    it_r0: u64,
+    done: bool,
+}
+
+/// 並列の試し ([`Solver::probe_pair`]) の POOL の側の、主に入っていない間の LP と分離器の状態 ([`Solver::probe_swap`] で入れ替える)
+pub(super) struct ProbeSide<L> {
+    lp: L,
+    rng: u64,
+    tab: (std::collections::HashMap<usize, u64>, u8, (u64, u64), u64, u64),
+    face: (f64, usize, bool, f64, f64),
+    sel: (f64, f64),
 }
 
 thread_local! {
@@ -1827,7 +1884,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// ([`ProbeResume`]) から 2 ラウンド目を始める (1 ラウンド目をやり直さない)。1 ラウンド目の分の手間 ([`PROBE_WORK`])・クリークの行の数・
     /// ラウンドの記録は、やり直したときと同じ量を同じ時点で足す (手間で数えるとき (`TIMEDEP` の `c`・`CUTSEL_PROBE_WORK`) だけ使う)
     pub(super) fn probe_cut_mode_r(&mut self, pool: bool, k: usize, deadline: std::time::Instant, stop: &dyn Fn(usize, f64, f64) -> bool, keep: bool, resume: Option<ProbeResume<L::State>>) -> (Vec<(f64, f64)>, usize, Option<ProbeEnd<L::State>>) {
-        let p = self.p;
+        let mut run = self.probe_begin(pool, k, deadline, keep, resume, stop);
+        while !run.done {
+            let Some(lim) = self.probe_pre(&mut run, None) else {
+                break;
+            };
+            let _tk_guard = run.tk_c.then(|| crate::ticks::budget_guard(run.cap.min(1e6) * 1e9));
+            let st = self.lp.solve(&lim);
+            self.probe_post(&mut run, st, stop);
+        }
+        self.probe_finish(run)
+    }
+
+    /// [`Self::probe_cut_mode_r`] の始め: 戻すための状態を取っておき、`resume` があればその終わりの状態から始める
+    fn probe_begin(&mut self, pool: bool, k: usize, deadline: std::time::Instant, keep: bool, resume: Option<ProbeResume<L::State>>, stop: &dyn Fn(usize, f64, f64) -> bool) -> ProbeRun<L::State> {
         let t0 = std::time::Instant::now();
         let obj0 = self.lp.objective();
         let st0 = self.lp.save_state();
@@ -1848,28 +1918,51 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let tk_c = !td_c && super::ticks_on('c');
         let tk0 = crate::ticks::total();
         let tk_budget = deadline.saturating_duration_since(t0).as_secs_f64();
-        let tk_el = || (crate::ticks::total() - tk0) * 1e-9;
-        let mut w_side = 0.0f64;
         // 単位は max(根の LP の反復, 行の数) (根の LP が受け継いだ基底で 1 反復のときに小さくなりすぎないように。`w` と同じ)
         let root_it = self.root_lp_iters.max(self.p.m as u64).max(1) as f64;
         // 試作 `ENOMOTO_MIP_LOSE6_2_TIE`: 同点の比べ直しでは 1 回の LP の上限も `ENOMOTO_T_MIP_LOSE6_2_TIE_BUDGET` 倍にする
         let cap = cap * LOSE6_2_PROBE_CAP_MULT.with(|c| c.get());
-        let mut gain = 0.0;
-        let mut hist: Vec<(f64, f64)> = Vec::new();
-        // ラウンドごとの足したカットの本数の累計 (試作 `ENOMOTO_MIP_CUTSEL_PROBE_TIE_FEWER` の比べに使う)
-        let mut nadd_hist: Vec<usize> = Vec::new();
-        let mut nadd = 0usize;
-        let mut all_rows: Vec<(Vec<(usize, f64)>, f64, f64)> = Vec::new();
-        let alt_has = |c: char| env_def!("ENOMOTO_MIP_CUTSEL_PROBE_ALT", "NS").is_none_or(|v| v.contains(c));
         // 試作 `ENOMOTO_MIP_CUTSEL_PROBE_FIT` の `d`: 時間で数えるとき (手間で数える `TIMEDEP` の `c`・`TICKS` の `c` では使わない) だけ
         let fit_d = cutsel_probe_fit('d') && !td_c && !tk_c;
-        let mut r_start = 0;
-        let mut tk_round0 = [0u64; crate::ticks::NK];
+        let mut run = ProbeRun {
+            pool,
+            k,
+            deadline,
+            keep,
+            t0,
+            obj0,
+            st0,
+            m0,
+            keep_sel,
+            keep_rng,
+            keep_tab,
+            keep_face,
+            keep_iters,
+            cap,
+            td_c,
+            tk_c,
+            tk0,
+            tk_budget,
+            w_side: 0.0,
+            root_it,
+            gain: 0.0,
+            hist: Vec::new(),
+            nadd_hist: Vec::new(),
+            nadd: 0,
+            all_rows: Vec::new(),
+            fit_d,
+            r: 0,
+            tk_round0: [0u64; crate::ticks::NK],
+            tk_a: [0u64; crate::ticks::NK],
+            before: 0.0,
+            it_r0: 0,
+            done: false,
+        };
         if let Some(rs) = resume {
             let e = rs.end;
             self.lp.add_rows(&e.rows);
             if keep {
-                all_rows.extend(e.rows.iter().cloned());
+                run.all_rows.extend(e.rows.iter().cloned());
             }
             self.lp.restore_state(&e.lp);
             self.rng = e.rng;
@@ -1878,89 +1971,127 @@ impl<'a, L: MipLp> Solver<'a, L> {
             (self.cutsel_best, self.cutsel_factor) = e.sel;
             self.lp.set_total_iterations(e.iters);
             crate::ticks::add_raw(&e.tk0);
-            tk_round0 = e.tk0;
+            run.tk_round0 = e.tk0;
             PROBE_CLIQUE_ROWS.with(|c| c.set(c.get() + rs.clq));
-            w_side = rs.w;
+            run.w_side = rs.w;
             PROBE_WORK.with(|c| {
                 let (on, u, b) = c.get();
                 c.set((on, u + rs.w, b));
             });
-            nadd = rs.nadd;
-            gain = rs.h0.0;
-            hist.push(rs.h0);
-            nadd_hist.push(rs.nadd);
-            r_start = if stop(0, rs.h0.0, rs.h0.1) { k } else { 1 };
+            run.nadd = rs.nadd;
+            run.gain = rs.h0.0;
+            run.hist.push(rs.h0);
+            run.nadd_hist.push(rs.nadd);
+            run.r = if stop(0, rs.h0.0, rs.h0.1) { k } else { 1 };
         }
-        for r in r_start..k {
-            let tk_a = crate::ticks::raw();
-            let over = if td_c { PROBE_WORK.with(|c| { let (_, u, b) = c.get(); u >= b }) || probe_tk_over() } else if tk_c { tk_el() >= tk_budget } else { std::time::Instant::now() >= deadline };
-            // 試作 `ENOMOTO_MIP_CUTSEL_PROBE_FIT` の `d` ([`cutsel_probe_fit`]): 1 ラウンド目の前にも期限を見る
-            if self.time_up() || ((r > 0 || fit_d) && over) {
-                break;
-            }
-            let (cands, forced_r): (Vec<Candidate>, Vec<Candidate>) = {
-                let x = self.lp.col_values();
-                let (mut c, _) = self.separate_face_split(&x, false);
-                if pool && r > 0 && alt_has('P') {
-                    for (eff, kk) in self.pool_violated(&x) {
-                        let (cc, rr, _) = &self.cut_pool[kk];
-                        c.push(Candidate { coefs: cc.to_vec(), rhs: *rr, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
-                    }
-                }
-                c.into_iter().partition(|c| !c.forced)
-            };
-            let x = self.lp.col_values();
-            // `ENOMOTO_MIP_CUTSEL_PROBE_ALT`: POOL の側は挙げた部品 (S: 点数、N: 本数、P: プールから戻す) だけ使う ([`Self::pool_part`])
-            let nmax = if pool && alt_has('N') { 1000usize } else { tunable!("ENOMOTO_T_MIP_ROOT_MAX_CUTS", 50usize, usize) }.min(p.m.max(50));
-            let chosen = if pool && alt_has('S') {
-                self.select_cuts_highs(cands, nmax, &x, tunable!("ENOMOTO_T_CUTSEL_HIGHS_MAXPAR", 0.5, f64))
+        run.done = run.r >= k;
+        run
+    }
+
+    /// 比べの 1 ラウンドの LP の前 (期限の判定・分離・選び・行を足す)。続けるなら LP の解き方を返す。やめるなら `run.done` を立てて `None`。
+    /// `over` は期限の判定の値 (`None` ならここで今の手間・時計から出す。並列の試し [`Self::probe_pair`] は側ごとの値を渡す)
+    fn probe_pre(&mut self, run: &mut ProbeRun<L::State>, over: Option<bool>) -> Option<SolveLimits> {
+        let p = self.p;
+        let r = run.r;
+        if r >= run.k {
+            run.done = true;
+            return None;
+        }
+        run.tk_a = crate::ticks::raw();
+        let over = over.unwrap_or_else(|| {
+            if run.td_c {
+                PROBE_WORK.with(|c| { let (_, u, b) = c.get(); u >= b }) || probe_tk_over()
+            } else if run.tk_c {
+                (crate::ticks::total() - run.tk0) * 1e-9 >= run.tk_budget
             } else {
-                select_cuts(cands, nmax, p)
-            };
-            PROBE_CLIQUE_ROWS.with(|c| c.set(c.get() + chosen.iter().chain(forced_r.iter()).filter(|c| c.src & !sepprof::SRC_FACE == sepprof::SRC_CLIQUE).count()));
-            let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = chosen.iter().chain(forced_r.iter()).map(|c| (c.coefs.clone(), f64::NEG_INFINITY, c.rhs)).collect();
-            if rows.is_empty() {
-                break;
+                std::time::Instant::now() >= run.deadline
             }
-            nadd += rows.len();
-            let before = self.lp.objective();
-            self.lp.add_rows(&rows);
-            if keep {
-                all_rows.extend(rows.iter().cloned());
-            }
-            let _tk_guard = tk_c.then(|| crate::ticks::budget_guard(cap.min(1e6) * 1e9));
-            let d = std::time::Instant::now() + std::time::Duration::from_secs_f64(cap.min(1e6) * if tk_c { 10.0 } else { 1.0 });
-            let d = if fit_d { d.min(deadline) } else { d };
-            let d = Some(self.deadline.map_or(d, |g| g.min(d)));
-            let it_r0 = self.lp.total_iterations();
-            let st = self.lp.solve(&SolveLimits { iteration_limit: 10 * self.avg_node_iters().max(1000) + 10_000, cutoff: f64::INFINITY, deadline: d });
-            if td_c {
-                // 手間 = LP の反復 x (今の行の数 / 比べの始めの行の数) / 根の LP の反復 + 1 ラウンドに 0.05 (分離の分)
-                let w = (self.lp.total_iterations() - it_r0) as f64 * (self.lp.num_rows() as f64 / m0.max(1) as f64) / root_it + 0.05;
-                w_side += w;
-                PROBE_WORK.with(|c| {
-                    let (on, u, b) = c.get();
-                    c.set((on, u + w, b));
-                });
-            }
-            if st != LpStatus::Optimal {
-                break;
-            }
-            gain = self.lp.objective() - obj0;
-            let el = if td_c { w_side } else if tk_c { tk_el() } else { t0.elapsed().as_secs_f64() };
-            hist.push((gain, el));
-            nadd_hist.push(nadd);
-            if r == 0 {
-                let tk_b = crate::ticks::raw();
-                tk_round0 = std::array::from_fn(|q| tk_b[q].wrapping_sub(tk_a[q]));
-            }
-            if stop(r, gain, el) {
-                break;
-            }
-            if self.lp.objective() <= before + 1e-9 * before.abs().max(1.0) && r > 0 && !PROBE_NO_FLAT_STOP.with(|c| c.get()) {
-                break;
-            }
+        });
+        // 試作 `ENOMOTO_MIP_CUTSEL_PROBE_FIT` の `d` ([`cutsel_probe_fit`]): 1 ラウンド目の前にも期限を見る
+        if self.time_up() || ((r > 0 || run.fit_d) && over) {
+            run.done = true;
+            return None;
         }
+        let pool = run.pool;
+        let alt_has = |c: char| env_def!("ENOMOTO_MIP_CUTSEL_PROBE_ALT", "NS").is_none_or(|v| v.contains(c));
+        let (cands, forced_r): (Vec<Candidate>, Vec<Candidate>) = {
+            let x = self.lp.col_values();
+            let (mut c, _) = self.separate_face_split(&x, false);
+            if pool && r > 0 && alt_has('P') {
+                for (eff, kk) in self.pool_violated(&x) {
+                    let (cc, rr, _) = &self.cut_pool[kk];
+                    c.push(Candidate { coefs: cc.to_vec(), rhs: *rr, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
+                }
+            }
+            c.into_iter().partition(|c| !c.forced)
+        };
+        let x = self.lp.col_values();
+        // `ENOMOTO_MIP_CUTSEL_PROBE_ALT`: POOL の側は挙げた部品 (S: 点数、N: 本数、P: プールから戻す) だけ使う ([`Self::pool_part`])
+        let nmax = if pool && alt_has('N') { 1000usize } else { tunable!("ENOMOTO_T_MIP_ROOT_MAX_CUTS", 50usize, usize) }.min(p.m.max(50));
+        let chosen = if pool && alt_has('S') {
+            self.select_cuts_highs(cands, nmax, &x, tunable!("ENOMOTO_T_CUTSEL_HIGHS_MAXPAR", 0.5, f64))
+        } else {
+            select_cuts(cands, nmax, p)
+        };
+        PROBE_CLIQUE_ROWS.with(|c| c.set(c.get() + chosen.iter().chain(forced_r.iter()).filter(|c| c.src & !sepprof::SRC_FACE == sepprof::SRC_CLIQUE).count()));
+        let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = chosen.iter().chain(forced_r.iter()).map(|c| (c.coefs.clone(), f64::NEG_INFINITY, c.rhs)).collect();
+        if rows.is_empty() {
+            run.done = true;
+            return None;
+        }
+        run.nadd += rows.len();
+        run.before = self.lp.objective();
+        self.lp.add_rows(&rows);
+        if run.keep {
+            run.all_rows.extend(rows.iter().cloned());
+        }
+        let cap = run.cap;
+        let d = std::time::Instant::now() + std::time::Duration::from_secs_f64(cap.min(1e6) * if run.tk_c { 10.0 } else { 1.0 });
+        let d = if run.fit_d { d.min(run.deadline) } else { d };
+        let d = Some(self.deadline.map_or(d, |g| g.min(d)));
+        run.it_r0 = self.lp.total_iterations();
+        Some(SolveLimits { iteration_limit: 10 * self.avg_node_iters().max(1000) + 10_000, cutoff: f64::INFINITY, deadline: d })
+    }
+
+    /// 比べの 1 ラウンドの LP の後 (手間の数え・伸びの記録・止めの判定)。`self.lp` はそのラウンドを解いた LP
+    fn probe_post(&mut self, run: &mut ProbeRun<L::State>, st: LpStatus, stop: &dyn Fn(usize, f64, f64) -> bool) {
+        let r = run.r;
+        if run.td_c {
+            // 手間 = LP の反復 x (今の行の数 / 比べの始めの行の数) / 根の LP の反復 + 1 ラウンドに 0.05 (分離の分)
+            let w = (self.lp.total_iterations() - run.it_r0) as f64 * (self.lp.num_rows() as f64 / run.m0.max(1) as f64) / run.root_it + 0.05;
+            run.w_side += w;
+            PROBE_WORK.with(|c| {
+                let (on, u, b) = c.get();
+                c.set((on, u + w, b));
+            });
+        }
+        if st != LpStatus::Optimal {
+            run.done = true;
+            return;
+        }
+        run.gain = self.lp.objective() - run.obj0;
+        let el = if run.td_c { run.w_side } else if run.tk_c { (crate::ticks::total() - run.tk0) * 1e-9 } else { run.t0.elapsed().as_secs_f64() };
+        run.hist.push((run.gain, el));
+        run.nadd_hist.push(run.nadd);
+        if r == 0 {
+            let tk_b = crate::ticks::raw();
+            run.tk_round0 = std::array::from_fn(|q| tk_b[q].wrapping_sub(run.tk_a[q]));
+        }
+        if stop(r, run.gain, el) {
+            run.done = true;
+            return;
+        }
+        if self.lp.objective() <= run.before + 1e-9 * run.before.abs().max(1.0) && r > 0 && !PROBE_NO_FLAT_STOP.with(|c| c.get()) {
+            run.done = true;
+            return;
+        }
+        run.r += 1;
+        run.done = run.r >= run.k;
+    }
+
+    /// 比べの終わり: (`keep` なら) 終わりの状態を取り、足した行を外して LP と分離器の状態を始めのものに戻す
+    fn probe_finish(&mut self, run: ProbeRun<L::State>) -> (Vec<(f64, f64)>, usize, Option<ProbeEnd<L::State>>) {
+        let ProbeRun { pool, k, keep, t0, st0, m0, keep_sel, keep_rng, keep_tab, keep_face, keep_iters, hist, nadd_hist, nadd, mut all_rows, tk_round0, .. } = run;
         let end = keep.then(|| ProbeEnd {
             rows: std::mem::take(&mut all_rows),
             lp: self.lp.save_state(),
@@ -1989,9 +2120,262 @@ impl<'a, L: MipLp> Solver<'a, L> {
         (self.tab_memo, self.tab_memo_mode, self.sstat.tab_memo_stats, self.sstat.tab_calls, self.sstat.tab_tries) = keep_tab;
         (self.sstat.face_secs, self.sstat.face_used, self.face_off_loop, self.sstat.sep_par_cpu, self.last_cut_lp_secs) = keep_face;
         self.lp.set_total_iterations(keep_iters);
-        let _ = gain;
         PROBE_NADD_HIST.with(|h| h.borrow_mut()[pool as usize] = nadd_hist);
         (hist, nadd, end)
+    }
+
+    /// 並列の試し ([`Self::probe_pair`]) の側の入れ替え: LP と、比べが保存して戻す分離器の状態 (乱数・tableau の記憶の組・面の頂点の組・選びの値)
+    fn probe_swap(&mut self, s: &mut ProbeSide<L>) {
+        std::mem::swap(&mut self.lp, &mut s.lp);
+        std::mem::swap(&mut self.rng, &mut s.rng);
+        std::mem::swap(&mut self.tab_memo, &mut s.tab.0);
+        std::mem::swap(&mut self.tab_memo_mode, &mut s.tab.1);
+        std::mem::swap(&mut self.sstat.tab_memo_stats, &mut s.tab.2);
+        std::mem::swap(&mut self.sstat.tab_calls, &mut s.tab.3);
+        std::mem::swap(&mut self.sstat.tab_tries, &mut s.tab.4);
+        std::mem::swap(&mut self.sstat.face_secs, &mut s.face.0);
+        std::mem::swap(&mut self.sstat.face_used, &mut s.face.1);
+        std::mem::swap(&mut self.face_off_loop, &mut s.face.2);
+        std::mem::swap(&mut self.sstat.sep_par_cpu, &mut s.face.3);
+        std::mem::swap(&mut self.last_cut_lp_secs, &mut s.face.4);
+        std::mem::swap(&mut self.cutsel_best, &mut s.sel.0);
+        std::mem::swap(&mut self.cutsel_factor, &mut s.sel.1);
+    }
+
+    /// 試作 `ENOMOTO_MIP_CUTSEL_PROBE_PAR` ([`cutsel_probe_par`]、段階 2): 比べを並べて回せるか。手間で数える比べ (既定) で、4T 以上、
+    /// 主の求解の根で、空きのコアが 2 本以上あるとき (1 本借りても、解探しの 0 番 = LCG のスレッドは休まない。休むのは 1 番以上の解探しだけ)
+    pub(super) fn probe_par_ok(&self) -> bool {
+        cutsel_probe_par().is_some()
+            && !self.params.submip
+            && self.params.threads > 1
+            && super::fj::root_on()
+            && super::fj::free_cores() >= 2
+            && PROBE_WORK.with(|c| c.get().0)
+            && !crate::ticks::has_gate()
+    }
+
+    /// 試作 `ENOMOTO_MIP_CUTSEL_PROBE_PAR` ([`cutsel_probe_par`]): 既定の側 (`pool` = false、止めない) と POOL の側 (止めは `stop_p`。4 つ目の引数は
+    /// 既定の側のそこまでの記録) の比べを `k` ラウンドずつ並べて回す。両側の分離は主のスレッドで順に行い (LP と比べが戻す分離器の状態を入れ替える)、
+    /// 両側の LP を同時に解く (既定の側は主、POOL の側は手伝いのスレッド)。結果は [`Self::probe_cut_mode_r`] を既定の側・POOL の側の順に
+    /// 呼んだときと同じ形 (各側の記録・本数・終わりの状態・足したクリークの行の数)。
+    /// 順に回したときとの違い: (1) 比べが戻さない分離器の状態 (`sep_adapt` など) の書き込みの順が変わる。(2) 手間・手間の時計の期限の判定は、
+    /// 順に回したときの値 (POOL の側は既定の側の全部の手間を足した値) で側ごとに行い、既定の側が終わる前に POOL の側が回した余分のラウンドは
+    /// 終わってから捨てる (手間の数えとクリークの行の数からも引く。使った手間の時計は戻さない)
+    #[allow(clippy::type_complexity)]
+    pub(super) fn probe_pair(&mut self, k: usize, deadline: std::time::Instant, keep: bool, res: [Option<ProbeResume<L::State>>; 2], stop_p: &dyn Fn(usize, f64, f64, &[(f64, f64)]) -> bool) -> [(Vec<(f64, f64)>, usize, Option<ProbeEnd<L::State>>, usize); 2] {
+        let t_pair = std::time::Instant::now();
+        let never = |_: usize, _: f64, _: f64| false;
+        let clq = || PROBE_CLIQUE_ROWS.with(|c| c.get());
+        let tot = crate::ticks::total;
+        let (_, u_start, wb) = PROBE_WORK.with(|c| c.get());
+        let (pt0, ptb) = PROBE_TK.with(|c| c.get());
+        let tk_start = tot();
+        // POOL の側の始めの状態 = 既定の側の始めの状態 (順に回すと、既定の側の終わりで戻した状態から POOL の側が始まる)
+        let mut side = ProbeSide {
+            lp: self.lp.clone(),
+            rng: self.rng,
+            tab: (self.tab_memo.clone(), self.tab_memo_mode, self.sstat.tab_memo_stats, self.sstat.tab_calls, self.sstat.tab_tries),
+            face: (self.sstat.face_secs, self.sstat.face_used, self.face_off_loop, self.sstat.sep_par_cpu, self.last_cut_lp_secs),
+            sel: (self.cutsel_best, self.cutsel_factor),
+        };
+        let [res_d, res_p] = res;
+        let (q, t) = (clq(), tot());
+        let mut rd = self.probe_begin(false, k, deadline, keep, res_d, &never);
+        let (mut clq_d, mut tk_d) = (clq() - q, tot() - t);
+        self.probe_swap(&mut side);
+        let (q, t) = (clq(), tot());
+        let mut rp = {
+            let hd = rd.hist.clone();
+            self.probe_begin(true, k, deadline, keep, res_p, &|r, g, e| stop_p(r, g, e, &hd))
+        };
+        let (mut clq_p, mut tk_p) = (clq() - q, tot() - t);
+        self.probe_swap(&mut side);
+        // POOL の側のラウンドごとの記録 (番号, その前の本数, その前の記録の長さ, 手間, クリークの行, 手間の時計, その前の手間の累計, その前の手間の時計の累計)
+        let mut plog: Vec<(usize, usize, usize, f64, usize, f64, f64, f64)> = Vec::new();
+        let _hold = super::fj::ParHold::enter(1);
+        let (mut n_par, mut t_lp_par) = (0usize, 0.0f64);
+        let over_tk = |used: f64| ptb.is_finite() && tk_start - pt0 + used >= ptb;
+        while !rd.done || !rp.done {
+            let lim_d = if rd.done {
+                None
+            } else {
+                let over = u_start + rd.w_side >= wb || over_tk(tk_d);
+                let (q, t) = (clq(), tot());
+                let l = self.probe_pre(&mut rd, Some(over));
+                clq_d += clq() - q;
+                tk_d += tot() - t;
+                l
+            };
+            let mut pre_p = None;
+            let lim_p = if rp.done {
+                None
+            } else {
+                self.probe_swap(&mut side);
+                // 既定の側がまだ終わっていなければ、その手間はここまでの分 (順に回したときの値以下)。越えたら順に回しても越える
+                let over = u_start + rd.w_side + rp.w_side >= wb || over_tk(tk_d + tk_p);
+                let (q, t, n0, h0, w0, tk0) = (clq(), tot(), rp.nadd, rp.hist.len(), rp.w_side, tk_p);
+                let r = rp.r;
+                let l = self.probe_pre(&mut rp, Some(over));
+                let (dq, dt) = (clq() - q, tot() - t);
+                clq_p += dq;
+                tk_p += dt;
+                pre_p = Some((r, n0, h0, w0, tk0, dq, dt));
+                self.probe_swap(&mut side);
+                l
+            };
+            let (st_d, st_p) = match (lim_d, lim_p) {
+                (Some(ld), Some(lp)) => {
+                    // 両側の LP を同時に解く (POOL の側は手伝いのスレッド。手間の時計・止めの合図・手間の期限を受け継ぎ、使った手間を主に足す。CUTPIPE と同じ)
+                    let raw0 = crate::ticks::raw();
+                    let left = crate::ticks::left();
+                    let vc = crate::ticks::vclock();
+                    let halt = crate::cancel::inherit().flag();
+                    let plp = &mut side.lp;
+                    let t1 = std::time::Instant::now();
+                    let (sd, sp, dp, tkp) = std::thread::scope(|sc| {
+                        let h = sc.spawn(move || {
+                            crate::cancel::with_halt(halt, || {
+                                crate::ticks::add_raw(&raw0);
+                                crate::ticks::set_vclock(vc);
+                                if left.is_finite() {
+                                    crate::ticks::push_budget(left);
+                                }
+                                let a = crate::ticks::total();
+                                let st = plp.solve(&lp);
+                                let b = crate::ticks::total();
+                                let r1 = crate::ticks::raw();
+                                let d: [u64; crate::ticks::NK] = std::array::from_fn(|q| r1[q].saturating_sub(raw0[q]));
+                                (st, d, b - a)
+                            })
+                        });
+                        let a = tot();
+                        let sd = self.lp.solve(&ld);
+                        let td = tot() - a;
+                        let (sp, d, tkp) = h.join().expect("CUTSEL_PROBE_PAR LP thread");
+                        ((sd, td), sp, d, tkp)
+                    });
+                    crate::ticks::add_raw(&dp);
+                    tk_d += sd.1;
+                    tk_p += tkp;
+                    n_par += 1;
+                    t_lp_par += t1.elapsed().as_secs_f64();
+                    if let Some(x) = pre_p.as_mut() {
+                        x.6 += tkp;
+                    }
+                    (Some(sd.0), Some(sp))
+                }
+                (Some(ld), None) => {
+                    let a = tot();
+                    let sd = self.lp.solve(&ld);
+                    tk_d += tot() - a;
+                    (Some(sd), None)
+                }
+                (None, Some(lp)) => {
+                    let a = tot();
+                    let sp = side.lp.solve(&lp);
+                    let dt = tot() - a;
+                    tk_p += dt;
+                    if let Some(x) = pre_p.as_mut() {
+                        x.6 += dt;
+                    }
+                    (None, Some(sp))
+                }
+                (None, None) => (None, None),
+            };
+            if let Some(st) = st_d {
+                self.probe_post(&mut rd, st, &never);
+            }
+            if let Some(st) = st_p {
+                self.probe_swap(&mut side);
+                let w0 = rp.w_side;
+                let hd = &rd.hist;
+                self.probe_post(&mut rp, st, &|r, g, e| stop_p(r, g, e, hd));
+                self.probe_swap(&mut side);
+                if let Some((r, n0, h0, wb0, tkb0, dq, dt)) = pre_p {
+                    plog.push((r, n0, h0, rp.w_side - w0, dq, dt, wb0, tkb0));
+                }
+            }
+        }
+        // 順に回したときに POOL の側が止まるラウンド: 既定の側の全部の手間を足した値で、期限の判定をやり直す
+        // (判定はラウンドの頭、番号 > 0 のとき。`CUTSEL_PROBE_FIT` の `d` は手間で数えるときは使わない)
+        let mut cut_at: Option<usize> = None;
+        for (i, &(r, _, _, _, _, _, wb0, tkb0)) in plog.iter().enumerate() {
+            if r > 0 && (u_start + rd.w_side + wb0 >= wb || over_tk(tk_d + tkb0)) {
+                cut_at = Some(i);
+                break;
+            }
+        }
+        if let Some(i) = cut_at {
+            let (_, n0, h0, _, _, _, _, _) = plog[i];
+            let dw: f64 = plog[i..].iter().map(|x| x.3).sum();
+            let dq: usize = plog[i..].iter().map(|x| x.4).sum();
+            rp.hist.truncate(h0);
+            rp.nadd_hist.truncate(h0);
+            rp.nadd = n0;
+            PROBE_WORK.with(|c| {
+                let (on, u, b) = c.get();
+                c.set((on, u - dw, b));
+            });
+            PROBE_CLIQUE_ROWS.with(|c| c.set(c.get() - dq));
+            clq_p -= dq;
+            if self.params.verbose {
+                eprintln!("MIP: CUTSEL_PROBE_PAR: dropped {} pool round(s) past the sequential budget (work {dw:.3})", plog.len() - i);
+            }
+        }
+        self.probe_swap(&mut side);
+        let (hp, np, ep) = self.probe_finish(rp);
+        self.probe_swap(&mut side);
+        let (hd, nd, ed) = self.probe_finish(rd);
+        if self.params.verbose {
+            eprintln!("MIP: CUTSEL_PROBE_PAR: k {k}: default {} / pool {} rounds, {n_par} LP pair(s) solved together in {t_lp_par:.3}s, {:.3}s in total", hd.len(), hp.len(), t_pair.elapsed().as_secs_f64());
+        }
+        [(hd, nd, ed, clq_d), (hp, np, ep, clq_p)]
+    }
+
+    /// [`Self::probe_pair`] を回す。`ENOMOTO_MIP_CUTSEL_PROBE_PAR=check` なら、続けて (手間の数え・クリークの行の数・手間の時計の起点を並べる前に戻して)
+    /// 順に回し、両側の記録と本数が同じかを `CUTSEL_PROBE_PAR_CHECK` の行に出して、順に回した結果を使う
+    #[allow(clippy::type_complexity)]
+    pub(super) fn probe_pair_run(&mut self, k: usize, deadline: std::time::Instant, keep: bool, res: [Option<ProbeResume<L::State>>; 2], stop_p: &dyn Fn(usize, f64, f64, &[(f64, f64)]) -> bool) -> [(Vec<(f64, f64)>, usize, Option<ProbeEnd<L::State>>, usize); 2] {
+        if cutsel_probe_par() != Some("check") {
+            return self.probe_pair(k, deadline, keep, res, stop_p);
+        }
+        let res2 = res.clone();
+        let (w0, q0, tk0) = (PROBE_WORK.with(|c| c.get()), PROBE_CLIQUE_ROWS.with(|c| c.get()), crate::ticks::total());
+        let t1 = std::time::Instant::now();
+        let a = self.probe_pair(k, deadline, keep, res, stop_p);
+        let t_par = t1.elapsed().as_secs_f64();
+        let dtk = crate::ticks::total() - tk0;
+        PROBE_WORK.with(|c| c.set(w0));
+        PROBE_CLIQUE_ROWS.with(|c| c.set(q0));
+        PROBE_TK.with(|c| {
+            let (t, b) = c.get();
+            c.set((t + dtk, b));
+        });
+        let t2 = std::time::Instant::now();
+        let never = |_: usize, _: f64, _: f64| false;
+        let [rd, rp] = res2;
+        let q = PROBE_CLIQUE_ROWS.with(|c| c.get());
+        let (hd, nd, ed) = self.probe_cut_mode_r(false, k, deadline, &never, keep, rd);
+        let q1 = PROBE_CLIQUE_ROWS.with(|c| c.get());
+        let hd2 = hd.clone();
+        let (hp, np, ep) = self.probe_cut_mode_r(true, k, deadline, &|r, g, e| stop_p(r, g, e, &hd2), keep, rp);
+        let q2 = PROBE_CLIQUE_ROWS.with(|c| c.get());
+        let t_seq = t2.elapsed().as_secs_f64();
+        let same_h = |x: &[(f64, f64)], y: &[(f64, f64)]| x.len() == y.len() && x.iter().zip(y).all(|(p, q)| p.0.to_bits() == q.0.to_bits() && p.1.to_bits() == q.1.to_bits());
+        let same = same_h(&a[0].0, &hd) && same_h(&a[1].0, &hp) && a[0].1 == nd && a[1].1 == np && a[0].3 == q1 - q && a[1].3 == q2 - q1;
+        eprintln!(
+            "CUTSEL_PROBE_PAR_CHECK {} k {k}: par default {} rounds {:?} pool {} rounds {:?} ({t_par:.3}s); seq default {} rounds {:?} pool {} rounds {:?} ({t_seq:.3}s)",
+            if same { "same" } else { "differ" },
+            a[0].0.len(),
+            a[0].0.last(),
+            a[1].0.len(),
+            a[1].0.last(),
+            hd.len(),
+            hd.last(),
+            hp.len(),
+            hp.last()
+        );
+        [(hd, nd, ed, q1 - q), (hp, np, ep, q2 - q1)]
     }
 
     /// `ENOMOTO_MIP_CUTSEL_PROBE_KEEP`: 比べの勝った側の終わりの状態に戻す (足した行を LP に入れ直し、LP・分離器の状態をその時のものにする)。
@@ -3123,10 +3507,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let presume = cutsel_probe_resume() && ratio > 0.0;
                 // 勝った側を引き継ぐための、各側の最後の比べの終わりの状態 (既定の側, POOL の側)
                 let mut fin: [Option<ProbeEnd<L::State>>; 2] = [None, None];
-                let (mut hd, mut nd, ed) = self.probe_cut_mode(false, if ratio > 0.0 { 1 } else { k }, deadline, &never, reuse || zkeep || presume);
-                let q1 = clq_r();
-                let (mut hp, mut np, ep) = self.probe_cut_mode(true, if ratio > 0.0 { 1 } else { k }, deadline, &never, reuse || presume);
-                let q2 = clq_r();
+                // 試作 `ENOMOTO_MIP_CUTSEL_PROBE_PAR` ([`cutsel_probe_par`]): 両側を並べて回す (比べの状態を引き継ぐ試作 (`ZEROKEEP`・`RESUME`)・
+                // `EFFFIX_CHECK` と組むときは順に回す)
+                let par = self.probe_par_ok() && !zkeep && !presume && !(reuse && super::efffix_check());
+                let k1 = if ratio > 0.0 { 1 } else { k };
+                let (mut hd, mut nd, ed, q1, mut hp, mut np, ep, q2) = if par {
+                    let [d, p] = self.probe_pair_run(k1, deadline, reuse, [None, None], &|_, _, _, _| false);
+                    let q1 = q0 + d.3;
+                    (d.0, d.1, d.2, q1, p.0, p.1, p.2, q1 + p.3)
+                } else {
+                    let (hd, nd, ed) = self.probe_cut_mode(false, k1, deadline, &never, reuse || zkeep || presume);
+                    let q1 = clq_r();
+                    let (hp, np, ep) = self.probe_cut_mode(true, k1, deadline, &never, reuse || presume);
+                    (hd, nd, ed, q1, hp, np, ep, clq_r())
+                };
                 // 1 ラウンド目の手間は記録の値そのもの (手間で数えるときの記録の 2 つ目は、そのラウンドの手間 = 0 + w。差を引き算で取るとビットがずれる)
                 let mk = |e: Option<ProbeEnd<L::State>>, h: &[(f64, f64)], n: usize, q: usize| e.filter(|_| h.len() == 1).map(|end| ProbeResume { end, h0: h[0], nadd: n, w: h[0].1, clq: q });
                 let mut res_d = mk(ed, &hd, nd, q1 - q0);
@@ -3201,12 +3595,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             super::efffix_report('r', same, &|| format!("cut selection probe (pool {pool}): cuts {no} / {nn}, work {} / {}, clique rows {} / {}, rounds {:?} / {:?}", PROBE_WORK.with(|c| c.get().1), pw_n.1, clq_r(), pq_n, ho, hn));
                             (ho, no)
                         };
-                        let (fd, fp) = fin.split_at_mut(1);
-                        let (hd2, nd2) = run(self, false, &never, res_d.take(), &mut fd[0]);
-                        let hd_ref = hd2.clone();
-                        let stop = move |r: usize, g: f64, t: f64| r < hd_ref.len() && decisive(hd_ref[r], (g, t));
-                        let (hp2, np2) = run(self, true, &stop, res_p.take(), &mut fp[0]);
-                        (hd, nd, hp, np) = (hd2, nd2, hp2, np2);
+                        if par && !check {
+                            // `CUTSEL_PROBE_PAR`: POOL の側の止めは、順に回したときと同じく既定の側の同じラウンドの値と比べる
+                            let [d, p] = self.probe_pair_run(k, deadline, false, [res_d.take(), res_p.take()], &|r, g, t, h| r < h.len() && decisive(h[r], (g, t)));
+                            (hd, nd, hp, np) = (d.0, d.1, p.0, p.1);
+                        } else {
+                            let (fd, fp) = fin.split_at_mut(1);
+                            let (hd2, nd2) = run(self, false, &never, res_d.take(), &mut fd[0]);
+                            let hd_ref = hd2.clone();
+                            let stop = move |r: usize, g: f64, t: f64| r < hd_ref.len() && decisive(hd_ref[r], (g, t));
+                            let (hp2, np2) = run(self, true, &stop, res_p.take(), &mut fp[0]);
+                            (hd, nd, hp, np) = (hd2, nd2, hp2, np2);
+                        }
                         early = if hp.len() < k { "pool stopped early" } else { "full" };
                     }
                 }
