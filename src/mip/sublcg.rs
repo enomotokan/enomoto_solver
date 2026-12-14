@@ -23,7 +23,18 @@
 //! 文字:
 //! - `1`: 全部 (`r`・`n`・`a`)
 //! - `r`: RINS、`n`: RENS、`a`: ALNS (ALNS-CP を含む)
+//! - `x`: 名前によらず、共通の入口 ([`super::solver::Solver::solve_submip_problem`]) を通る元の目的のサブ MIP の全部
+//!   (根の locks・clique・vbounds・LP face・被約費用、旧 ALNS の腕、名前のない RENS・RINS なども。数えの腕は名前で RINS・RENS・ALNS、
+//!   どれでもなければ OTHER。ヒューリスティクスごとの数えは `SUBMIP stat` の行)。一覧は analysis/sublcg4_20261213/README.md
 //! - `s`: 前段で解が出たらサブ MIP を解かない (既定は解く)
+//! - `p`: 推論だけの軽い形 (12/13、利用者の案、HEAD5 経由)。探索 (決定) も core による修理もしない:
+//!   仮定を探索役の定義域に置き、行・木の衝突のプールの節 (木の LCG が学んだものを含む、前回から増えた分を取り込む)・論理の制約で
+//!   固定点まで伝播したところで止める ([`super::lcg::Engine::set_assume_only`])。
+//!   - 矛盾したら、その近傍を捨てる (サブ MIP を解かない)。core が空なら、上と同じく木を閉じる。
+//!   - 矛盾しなければ、伝播で締まった境界 ([`super::lcg::Engine::take_under_bounds`]) と、探索役の節のうち締めた境界でまだ満たされていない
+//!     0-1 列だけの節を行にしたもの ([`clause_rows`]) を持たせてサブ MIP に渡す。
+//!   - 手間の枠は使わない (伝播の固定点で止まる。安全網はサブ MIP の時間の上限)。
+//!   - 診断 `ENOMOTO_MIP_SUBLCG_CHECK=1`: 捨てた近傍もサブ MIP で解き、打ち切り値より良い解が出たら `SUBLCG_BAD` を出す (正しさの確かめ用)
 //!
 //! 軽い腕 (文字 `l`: LCG の伝播 → FJ・Local-MIP、つなぎ) は 12/13 に消した (analysis/sublcg3_20261212、HEAD5 経由の判断)。
 
@@ -44,7 +55,54 @@ pub(super) fn has(c: char) -> bool {
 }
 
 pub(super) fn on() -> bool {
-    has('r') || has('n') || has('a')
+    has('r') || has('n') || has('a') || has('x')
+}
+
+/// 診断 `ENOMOTO_MIP_SUBLCG_DIAG` の文字 `c` (振る舞いを変えない数え): `b` = 前段の締めを、行の伝播 (木の定義域の行・含意。サブ MIP の
+/// 前処理の伝播でも出る分) でも出るものと、LCG (木のプールの節) からしか出ないものに分けて数える。`w` = 前段で締めた近傍を、締めずにも
+/// もう一度解いて (締めた方の後、締める前の打ち切り値で)、ノード・LP の回数・反復・秒・解の値を並べる (道筋が変わる。比べの計測では使わない)。`v` = `w` の解く順を逆にする (締めずに解く方を先に。
+/// 先に解いた方が後の方の時間・手間の枠を減らす偏りを見る)
+pub(super) fn diag(c: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_SUBLCG_DIAG").map(|v| v.to_string()).unwrap_or_default()).contains(c)
+}
+
+/// ヒューリスティクス (`heur_label`) ごとのサブ MIP の数えを出すか: `ENOMOTO_MIP_SUBMIP_STAT=1`、前段を付けた回、ログを出す回
+pub(super) fn sm_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_SUBMIP_STAT").is_some_and(|v| v == "1")) || on() || env_str!("ENOMOTO_MIP_LOG").is_some()
+}
+
+/// ヒューリスティクスごとのサブ MIP の数え (全スレッドの和、[`sm_add`])。外側の求解の終わりに `SUBMIP stat <名前>: ...` の 1 行ずつ出す
+/// - calls: サブ MIP の入口に来た回数、par: 別スレッドで解き始めた回数 (中の数えは取れない)、found: 解を受け入れた回数
+/// - nodes・lps・lpit・lp-ms・ms: このスレッドで解いたサブ MIP のノード・LP の回数・LP の反復・LP の秒 (ミリ秒)・壁時計 (ミリ秒)。入れ子のサブ MIP を含む
+/// - front・front-ms: 前段を回した回数とその秒、dropped: 前段の矛盾で捨てた回数、fixed: 前段が新しく固定した列、ranged: 固定はしないが範囲を締めた列、
+///   rows: 前段が足した行、also-rows・lcg-only: (診断 `b`) 締めた列のうち行の伝播でも出る分・LCG からしか出ない分
+/// - w-*: (診断 `w`) 締めた近傍の 2 つの解き方の和。w-n 組の数、w-with-* は前段あり、w-without-* は前段なし。w-better-with・w-better-without は解の値が良かった方の回数
+pub(super) const SM_NAMES: [&str; SM_N] = [
+    "calls", "par", "found", "nodes", "lps", "lpit", "lp-ms", "ms", "front", "front-ms", "dropped", "fixed", "ranged", "rows", "also-rows", "lcg-only",
+    "w-n", "w-with-nodes", "w-with-lps", "w-with-lpit", "w-with-lp-ms", "w-with-ms", "w-without-nodes", "w-without-lps", "w-without-lpit", "w-without-lp-ms",
+    "w-without-ms", "w-better-with", "w-better-without"];
+pub(super) const SM_N: usize = 29;
+static SM: std::sync::Mutex<std::collections::BTreeMap<&'static str, [f64; SM_N]>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+pub(super) fn sm_add(label: &'static str, v: &[(usize, f64)]) {
+    let mut g = SM.lock().unwrap_or_else(|e| e.into_inner());
+    let e = g.entry(if label.is_empty() { "(none)" } else { label }).or_insert([0.0; SM_N]);
+    for &(i, x) in v {
+        e[i] += x;
+    }
+}
+
+/// 名前の添え字 ([`SM_NAMES`])
+pub(super) fn sm(name: &str) -> usize {
+    SM_NAMES.iter().position(|n| *n == name).expect("a SUBMIP stat name")
+}
+
+/// 診断 `ENOMOTO_MIP_SUBLCG_CHECK=1` (文字 `p` の捨てた近傍もサブ MIP で解いて確かめる)
+pub(super) fn check() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_SUBLCG_CHECK").is_some_and(|v| v == "1"))
 }
 
 /// 呼び手の名前 (`heur_label`) から腕を引く (0 = RINS、1 = RENS、2 = ALNS)。サブ MIP の腕でなければ `None`
@@ -62,6 +120,9 @@ fn label_kind(label: &str) -> Option<usize> {
 
 /// 呼び手の名前から腕を決める。前段を回さない腕なら `None`
 pub(super) fn kind(label: &str) -> Option<usize> {
+    if has('x') {
+        return Some(label_kind(label).unwrap_or(3));
+    }
     label_kind(label).filter(|&k| has(['r', 'n', 'a'][k]))
 }
 
@@ -72,18 +133,21 @@ pub(super) fn kind_for(label: &str) -> Option<usize> {
     if on() { kind(label) } else { label_kind(label) }
 }
 
-pub(super) const KINDS: [&str; 3] = ["RINS", "RENS", "ALNS"];
+pub(super) const KINDS: [&str; 4] = ["RINS", "RENS", "ALNS", "OTHER"];
 
 /// 数え (腕ごと、全スレッドの和)
-pub(super) const N_STAT: usize = 14;
+pub(super) const N_STAT: usize = 18;
 /// 0 呼び出し、1 仮定なし (飛ばした)、2 前段で解 (修理なし)、3 修理で救った (修理の後に解)、4 近傍が空 (core が空)、
 /// 5 サブ MIP に渡した、6 修理の回数 (core を外した回)、7 外した固定の列の数、8 渡した締め (境界)、9 渡した行、
 /// 10 前段の手間 (千手間 = 1e3 手間)、11 渡したサブ MIP が解を出した、12 前段の壁時計 (ミリ秒)、
-/// 13 学んだ節の単位伝播で近傍に点がないと分かった (サブ MIP を解かない)
+/// 13 学んだ節の単位伝播で近傍に点がないと分かった (サブ MIP を解かない)、
+/// 14 (文字 `p`) 伝播の矛盾で近傍を捨てた、15 (`p`) 木のプールから取り込んだ節、16 (`p`、診断) 捨てた近傍に良い解があった、17 (`p`、診断) 捨てた近傍を確かめた
+/// (文字 `p` では 8 は締めた列の数)
 pub(super) const STAT_NAMES: [&str; N_STAT] = [
-    "calls", "no-assumption", "sat", "repaired", "empty", "passed", "repairs", "unfixed", "tightened", "rows", "kticks", "sub-found", "ms", "clause-empty"];
+    "calls", "no-assumption", "sat", "repaired", "empty", "passed", "repairs", "unfixed", "tightened", "rows", "kticks", "sub-found", "ms", "clause-empty",
+    "dropped", "imported", "check-bad", "checked"];
 
-static STATS: [[AtomicU64; N_STAT]; 3] = [const { [const { AtomicU64::new(0) }; N_STAT] }; 3];
+static STATS: [[AtomicU64; N_STAT]; 4] = [const { [const { AtomicU64::new(0) }; N_STAT] }; 4];
 
 pub(super) fn add(k: usize, i: usize, v: u64) {
     STATS[k][i].fetch_add(v, Relaxed);
@@ -96,10 +160,18 @@ pub(super) fn reset() {
             a.store(0, Relaxed);
         }
     }
+    SM.lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
 /// 全スレッドの合計を標準エラーに出す (外側の求解の終わり、試作を付けた回だけ)
 pub(super) fn summary() {
+    if sm_on() {
+        let g = SM.lock().unwrap_or_else(|e| e.into_inner());
+        for (l, v) in g.iter() {
+            let body: Vec<String> = SM_NAMES.iter().zip(v.iter()).filter(|(_, x)| **x != 0.0).map(|(n, x)| format!("{n} {}", if x.fract() == 0.0 { format!("{x}") } else { format!("{x:.1}") })).collect();
+            eprintln!("SUBMIP stat {l}: {}", body.join(", "));
+        }
+    }
     for (k, s) in STATS.iter().enumerate() {
         let v: Vec<u64> = s.iter().map(|a| a.load(Relaxed)).collect();
         if v[0] == 0 {
@@ -123,6 +195,9 @@ pub(super) struct Local {
     /// 前段の後に回したサブ MIP の手間の和と本数
     pub(super) sub_ticks: f64,
     pub(super) sub_n: f64,
+    /// 文字 `p`: 木の衝突のプールから取り込んだ所の通し番号、探索役の始めを置き直した時の大域の境界の印 ([`super::solver::Solver::global_sig`])
+    pub(super) seq: u64,
+    pub(super) sig: Option<(usize, usize, f64)>,
 }
 
 impl Local {
@@ -274,12 +349,43 @@ mod tests {
     }
 }
 
+/// サブ MIP `sub` に行 Σ a x ≥ b を足す ([`clause_rows`] の形)
+fn with_rows(sub: &mut super::problem::MipProblem, rows: Vec<(Vec<(usize, f64)>, f64)>) {
+    if rows.is_empty() {
+        return;
+    }
+    let mut r = std::mem::take(&mut sub.rows);
+    let mut rl = std::mem::take(&mut sub.row_lo);
+    let mut ru = std::mem::take(&mut sub.row_up);
+    for (row, b) in rows {
+        r.push(row);
+        rl.push(b);
+        ru.push(f64::INFINITY);
+    }
+    let mut s2 = super::problem::MipProblem::from_rows(
+        std::mem::take(&mut sub.col_lo),
+        std::mem::take(&mut sub.col_up),
+        std::mem::take(&mut sub.cost),
+        sub.offset,
+        sub.sense_sign,
+        std::mem::take(&mut sub.is_int),
+        r,
+        rl,
+        ru,
+    );
+    s2.conflict_edges = std::mem::take(&mut sub.conflict_edges);
+    s2.implied_bounds = std::mem::take(&mut sub.implied_bounds);
+    *sub = s2;
+}
+
 /// 前段の答え ([`super::solver::Solver::sublcg_front`])
 pub(super) enum Front {
     /// サブ MIP を解かずにこの答えを返す
     Done(Option<(super::solver::MipStatus, bool)>),
     /// (直した) サブ MIP を解く。前段で解が出たか
     Go(bool),
+    /// (文字 `p`) 伝播が矛盾したので近傍を捨てる (`sub` は変えていない。診断 [`check`] ならそのまま解いて確かめる)
+    Drop,
 }
 
 impl<'a, L: super::lp_api::MipLp> super::solver::Solver<'a, L> {
@@ -308,6 +414,9 @@ impl<'a, L: super::lp_api::MipLp> super::solver::Solver<'a, L> {
         if assum.is_empty() {
             add(k, 1, 1);
             return Front::Go(false);
+        }
+        if has('p') {
+            return self.sublcg_prop(sub, k, &assum);
         }
         let Some(mut eng) = self.sublcg_take_engine() else { return Front::Go(false) };
         // 手間の枠 (まだサブ MIP を測っていなければ、今のサブ MIP の時間の上限を手間 (1e9 手間 = 1 秒) にしたものと、
@@ -411,32 +520,119 @@ impl<'a, L: super::lp_api::MipLp> super::solver::Solver<'a, L> {
         };
         add(k, 8, nt as u64);
         let rows = clause_rows(&learned, p, &sub.col_lo, &sub.col_up);
-        if !rows.is_empty() {
-            add(k, 9, rows.len() as u64);
-            let mut r = std::mem::take(&mut sub.rows);
-            let mut rl = std::mem::take(&mut sub.row_lo);
-            let mut ru = std::mem::take(&mut sub.row_up);
-            for (row, b) in rows {
-                r.push(row);
-                rl.push(b);
-                ru.push(f64::INFINITY);
-            }
-            let mut s2 = super::problem::MipProblem::from_rows(
-                std::mem::take(&mut sub.col_lo),
-                std::mem::take(&mut sub.col_up),
-                std::mem::take(&mut sub.cost),
-                sub.offset,
-                sub.sense_sign,
-                std::mem::take(&mut sub.is_int),
-                r,
-                rl,
-                ru,
-            );
-            s2.conflict_edges = std::mem::take(&mut sub.conflict_edges);
-            s2.implied_bounds = std::mem::take(&mut sub.implied_bounds);
-            *sub = s2;
-        }
+        add(k, 9, rows.len() as u64);
+        with_rows(sub, rows);
         Front::Go(sat)
+    }
+
+    /// 文字 `p` の前段 (推論だけ。説明はこの mod の頭)。`assum` は仮定 (空でない)
+    fn sublcg_prop(&mut self, sub: &mut super::problem::MipProblem, k: usize, assum: &[(usize, bool, f64)]) -> Front {
+        use super::lcg::Under;
+        let p = self.p;
+        let w0 = std::time::Instant::now();
+        let _lx = crate::ticks::lcg_extra_guard(true);
+        let t0 = crate::ticks::total();
+        let Some(mut eng) = self.sublcg_take_engine() else { return Front::Go(false) };
+        // 大域の境界が前に置き直したときから変わっていれば、探索役の始めを今の根の定義域にする (`LCGSHARE` の `b` と同じ形)
+        let sig = self.global_sig();
+        if self.sublcg.sig != Some(sig) {
+            self.sublcg.sig = Some(sig);
+            let mut dom = self.dom.clone();
+            dom.reset_to_root(p);
+            if dom.propagate(p) {
+                eng.reset_domain(p, &dom);
+            }
+        }
+        // 木の衝突のプールに前回から足された節 (木の LCG が学んだものも含む)。オービトープの理由の行を付ける試作のときは渡さない
+        // (`LCGSHARE` の `c` と同じ守り)
+        if !super::solver::orbitope_reason() {
+            let (cl, seq) = self.lit_conflicts.since_with(self.sublcg.seq, true);
+            self.sublcg.seq = seq;
+            add(k, 15, eng.import_clauses(p, &cl) as u64);
+        }
+        // 伝播の固定点で止まる。手間・秒はサブ MIP の時間の上限を安全網にする
+        let (tl, _) = self.submip_time_limit();
+        let tl = tl.max(1e-3);
+        eng.set_assume_only(true);
+        let (u, _out) = self.lcg_engine_run_under(&mut eng, tl * 1e9, tl.min(self.secs_left()), u64::MAX, assum);
+        let u = super::lcgprimal::untaint(u, super::lcgprimal::taint_guard() && eng.is_tainted());
+        eng.set_assume_only(false);
+        let b = eng.take_under_bounds();
+        // 締めた境界でまだ満たされていない、0-1 列だけの節 (行にする候補)
+        let cl = if matches!(u, Under::Budget | Under::Cube(_)) { eng.live_clauses() } else { Vec::new() };
+        self.sublcg.eng = Some(eng);
+        add(k, 10, ((crate::ticks::total() - t0) * 1e-3) as u64);
+        let ms = w0.elapsed().as_secs_f64() * 1e3;
+        add(k, 12, ms as u64);
+        let lab = self.heur_label;
+        sm_add(lab, &[(sm("front"), 1.0), (sm("front-ms"), ms)]);
+        match u {
+            Under::Unsat { core, .. } if core.is_empty() => {
+                add(k, 4, 1);
+                // 仮定によらない矛盾: 打ち切り値より良い解はどこにもない (上の `empty` と同じに木を閉じる)
+                self.dom.root_dead = true;
+                return Front::Done(Some((super::solver::MipStatus::Infeasible, false)));
+            }
+            Under::Unsat { .. } => {
+                add(k, 14, 1);
+                sm_add(lab, &[(sm("dropped"), 1.0)]);
+                return Front::Drop;
+            }
+            Under::Sat(_) => {
+                add(k, 2, 1);
+                if has('s') {
+                    return Front::Done(Some((super::solver::MipStatus::Optimal, true)));
+                }
+                add(k, 5, 1);
+                return Front::Go(true);
+            }
+            Under::Budget | Under::Cube(_) => {}
+        }
+        add(k, 5, 1);
+        // 診断 `b`: 同じ仮定を木の定義域 (行・含意。木のプールの節は使わない) で伝播した境界。サブ MIP の前処理の伝播でも出る分の目安
+        let rp = diag('b')
+            .then(|| {
+                let mut d = self.dom.clone();
+                d.reset_to_root(p);
+                for &(j, up, v) in assum {
+                    if up {
+                        d.tighten_upper(p, j, v);
+                    } else {
+                        d.tighten_lower(p, j, v);
+                    }
+                }
+                d.propagate(p).then_some(d)
+            })
+            .flatten();
+        let (mut nfix, mut nrange, mut nalso) = (0u64, 0u64, 0u64);
+        for (j, l, u) in b.unwrap_or_default() {
+            let (l0, u0) = (sub.col_lo[j], sub.col_up[j]);
+            let (l1, u1) = (l.max(l0), u.min(u0));
+            if l1 <= l0 && u1 >= u0 {
+                continue;
+            }
+            sub.col_lo[j] = l1;
+            sub.col_up[j] = u1;
+            if u1 - l1 <= 1e-9 && u0 - l0 > 1e-9 {
+                nfix += 1;
+            } else {
+                nrange += 1;
+            }
+            if rp.as_ref().is_some_and(|d| d.lo[j] >= l1 - 1e-9 && d.up[j] <= u1 + 1e-9) {
+                nalso += 1;
+            }
+        }
+        add(k, 8, nfix + nrange);
+        let rows = clause_rows(&cl, p, &sub.col_lo, &sub.col_up);
+        add(k, 9, rows.len() as u64);
+        let mut v = vec![(sm("fixed"), nfix as f64), (sm("ranged"), nrange as f64), (sm("rows"), rows.len() as f64)];
+        if rp.is_some() {
+            v.push((sm("also-rows"), nalso as f64));
+            v.push((sm("lcg-only"), (nfix + nrange - nalso) as f64));
+        }
+        sm_add(lab, &v);
+        with_rows(sub, rows);
+        Front::Go(false)
     }
 
     /// 前段の探索役を取り出す (根の定義域から作り、持ち続ける。tainted なもの (確かめられない葉を諦めた・LCGSYM の約束が入った) は

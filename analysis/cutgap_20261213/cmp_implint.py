@@ -10,7 +10,7 @@ P58 = json.loads((WT / "analysis/lcggain_20261208/p58.json").read_text())
 P19 = [p["problem"] for p in json.loads((WT / "analysis/lcggain_20261208/picked.json").read_text())["picked"]]
 PROBS = P58 + [p for p in P19 if p not in P58]
 PROBS += [p for p in ("assign1-5-8",) if p not in PROBS]  # cutgap の型 Q の assign1-5-8
-CFG = {"def": {}, "implint": {"ENOMOTO_MIP_DUAL_IMPLINT_MULTI": "1"}}
+CFG = {"def": {}, "implint": {"ENOMOTO_MIP_DUAL_IMPLINT_MULTI": "1"}, "h": {"ENOMOTO_MIP_DUAL_IMPLINT_MULTI": "1h"}}  # h: HiGHS と同じ範囲の判定も (2026-12-14、def は既定で 1 になった後)
 SEEDS = os.environ.get("SEEDS", "1").split()
 job, par = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 1
 if len(sys.argv) > 3:  # 回す腕を絞る (例: def,nolub)
