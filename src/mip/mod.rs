@@ -8644,7 +8644,7 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
             eprintln!("MIP: presolve: tightened {tightened} coefficients (skipped {skipped} in rows redundant within tolerance), normalized {normalized} integer rows");
         }
     }
-    // 試作 `ENOMOTO_MIP_VBLIFT` ([`vblift`]、既定では使わない): 0-1 の `x ≤ y` の行を使って片側の行から y の項を落とす
+    // `ENOMOTO_MIP_VBLIFT` ([`vblift`]、2026-12-14 に `lmg` を既定に、`=0`・`off` で切): 0-1 の `x ≤ y` の行を使って片側の行から y の項を落とし、変数の下限の行をクリークでまとめる
     if vblift::on() && !submip {
         // `g`: 書き換えの前の行を控え、まとめが無ければ全部、あれば `m` に使われなかった `l` の書き換えを元に戻す
         let gate = vblift::has('g');
