@@ -4239,8 +4239,9 @@ type ParsbItem = (usize, usize, Vec<(usize, f64, f64)>, SolveLimits, u8);
 /// 試作 `ENOMOTO_MIP_PARSB` の `q` (analysis/lcgprimal_20261211 の 17 節): 強分枝の子の LP を、組の終わりを待たずに途切れなく解く作業のスレッド。
 /// 主は候補に着くたびに、まだ誰も取っていない子が作業のスレッドの数より少なければ、次の信頼できない候補の子を足す。作業のスレッドは
 /// 空いた順に足された子を 1 つずつ取って解き (どのスレッドが解いても同じ元の複製から解くので、結果は取った順によらない)、主は当てはめる
-/// 候補の子の結果だけを待つ。木の中では、取る前に待っている木のスレッドの数 + 1 を見て、自分の番号がそれ以上なら抜ける (木の仕事が
-/// 来たら手を返す。番号 0 は抜けない)。落とす ([`Drop`]) と止める合図を立て (解いている子の LP も打ち切る)、作業のスレッドを待つ
+/// 候補の子の結果だけを待つ。木の中では、作業のスレッドは待っている木のスレッドの数まで立て、取る前に今の待っている木のスレッドの数を
+/// 見て、自分の番号がそれ以上なら抜ける (木の仕事が来たら手を返す。2026-12-14 の直し: 前は数 + 1 で番号 0 は抜けず、主と合わせて
+/// 空いたコアより 1 本多く走っていた。P58 4T で約 5% 遅かった)。落とす ([`Drop`]) と止める合図を立て (解いている子の LP も打ち切る)、作業のスレッドを待つ
 struct ParsbPipe {
     sh: std::sync::Arc<ParsbPipeSh>,
     hs: Vec<std::thread::JoinHandle<(f64, f64)>>,
@@ -4358,7 +4359,7 @@ fn parsb_solve_one<L: MipLp>(base: &L, it: &ParsbItem, offset: f64, n: usize, sb
 }
 
 /// 試作 `ENOMOTO_MIP_PARSB` の `q`: [`ParsbPipe`] の作業のスレッド `t` の繰り返し。止める合図、木の中で手を返すとき (待っている木の
-/// スレッドの数 + 1 が `t` 以下、`t` = 0 は返さない)、`ENOMOTO_MIP_DLSTRICT` の `p` で次の子の期限が過ぎたときは、子を取らずに抜ける
+/// スレッドの数が `t` 以下)、`ENOMOTO_MIP_DLSTRICT` の `p` で次の子の期限が過ぎたときは、子を取らずに抜ける
 #[allow(clippy::too_many_arguments)]
 fn parsb_pipe_work<L: MipLp>(t: usize, base: L, sh: &ParsbPipeSh, wp: Option<&WorkPool>, offset: f64, n: usize, sbrc: bool, lpinf: bool) -> (f64, f64) {
     use std::sync::atomic::Ordering::Relaxed;
@@ -4368,7 +4369,7 @@ fn parsb_pipe_work<L: MipLp>(t: usize, base: L, sh: &ParsbPipeSh, wp: Option<&Wo
             let mut g = sh.st.lock().unwrap();
             loop {
                 let leave = sh.stop.load(Relaxed)
-                    || (t > 0 && wp.is_some_and(|pl| t >= pl.idle.load(Relaxed).min(pl.threads) + 1))
+                    || wp.is_some_and(|pl| t >= pl.idle.load(Relaxed).min(pl.threads))
                     || (g.next < g.items.len() && super::dlstrict('p') && super::compsplit::dl_override(g.items[g.next].3.deadline).is_some_and(|d| Instant::now() >= d));
                 if leave {
                     g.live -= 1;
@@ -7981,8 +7982,9 @@ pub fn solve(p: &MipProblem, params: MipParams) -> MipResult {
     if !params.submip && params.restarts == 0 && super::alns_cp::on() && env_str!("ENOMOTO_MIP_LOG").is_some() {
         super::alns_cp::summary();
     }
-    // 試作 `ENOMOTO_MIP_SUBLCG` の数え (試作を付けた回と、ログを出す回。前段を回していなければ何も出ない。計測の台本が result.sublcg に拾う)
-    if !params.submip && params.restarts == 0 && (super::sublcg::on() || env_str!("ENOMOTO_MIP_LOG").is_some()) {
+    // 試作 `ENOMOTO_MIP_SUBLCG` の数え (試作を付けた回・ログを出す回・`ENOMOTO_MIP_SUBMIP_STAT=1`。前段の数えは前段を回した腕だけ。
+    // 計測の台本が result.sublcg・result.submip に拾う)
+    if !params.submip && params.restarts == 0 && super::sublcg::sm_on() {
         super::sublcg::summary();
     }
     // 試作 `ENOMOTO_MIP_NODEROLE`: 回数と役の統計
@@ -9825,7 +9827,16 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
             // 試作 `ENOMOTO_MIP_IMPLINT_TU2` (src/mip/implint_tu.rs)
             super::implint_tu::cut_mask(p, params.verbose && !params.submip)
         } else {
-            let b = p.implied_integers();
+            let mut b = p.implied_integers();
+            // 診断 `ENOMOTO_MIP_IMPLINT_ADD=<file>` (切り分け専用、正しさは保証しない): ファイルの各行の先頭の列番号にも暗黙の整数の印を足す
+            // (前処理なし `ENOMOTO_MIP_NO_PRESOLVE` で、HiGHS の `HIGHS_IMPLINT_DUMP` の元の列番号を渡す。analysis/worse_dual2_20261212 の 24 節)
+            if let Some(f) = env_str!("ENOMOTO_MIP_IMPLINT_ADD").filter(|_| !params.submip) {
+                for j in std::fs::read_to_string(f).unwrap_or_default().lines().filter_map(|l| l.split_whitespace().next()?.parse::<usize>().ok()) {
+                    if j < p.n {
+                        b[j] = true;
+                    }
+                }
+            }
             // 診断 `ENOMOTO_MIP_IMPLINT_SCALE_LOG` (src/mip/implint_scale.rs): 倍率つきの暗黙の整数の本数を出す (振る舞いは変えない)
             if env_str!("ENOMOTO_MIP_IMPLINT_SCALE_LOG").is_some() && !params.submip {
                 super::implint_scale::log(p, &b);
@@ -17436,6 +17447,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     super::fj::FJ_THREAD.with(|f| f.set(true));
                     // 試作 `ENOMOTO_MIP_PARHOLD`: 根に残る FJ のスレッドは解探しの 0 番 (空きが 0 の間だけ休む)
                     super::fj::SEARCH_ID.with(|f| f.set(Some(0)));
+                    // 止めの合図が立てば空きの数で休まない (主が join で待つので、休んだままだと止まらない。SUBLCG=1 の 4T で、解き直しの
+                    // 内の求解が外の区間で空き 0 のまま、この FJ のスレッドの join で止まった: analysis/sublcg4_20261213 の種 77)
+                    let stop_h = stop2.clone();
+                    super::fj::HOLD_STOP.with(|h| *h.borrow_mut() = Some(Box::new(move || stop_h.load(std::sync::atomic::Ordering::Relaxed))));
                     if let Some(h) = pm_h {
                         super::premarg_install(h);
                     }
@@ -30253,7 +30268,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 足すかを見始める候補の添字
     fn parsb_pipe_start(&mut self, snap: &L, nw: usize, cur: usize) -> ParsbPipe {
         // `ENOMOTO_MIP_MEMGUARD`: 作業のスレッドは LP の写しを 2 つ (元の複製と、子ごとの複製) 持つ
-        let tok = crate::memguard::acquire_n(crate::memguard::Kind::Sb, 2 * crate::memguard::est_lp(self.p.m, self.p.n, self.p.nnz), nw);
+        // 木の中では、作業のスレッドは待っている木のスレッドの数 (`nw` - 1) まで (主の分は数えない。主が当てはめや伝播で動く間も
+        // 空いたコアの数を越えない)。木を分け合う前 (根) は木の仕事が来ないので `nw` 本
+        let want = if self.pool.is_some() { nw - 1 } else { nw };
+        let tok = crate::memguard::acquire_n(crate::memguard::Kind::Sb, 2 * crate::memguard::est_lp(self.p.m, self.p.n, self.p.nnz), want);
         let k = tok.len().max(1);
         let keep_par = parsb_flags().is_some_and(|f| f.contains('p'));
         while !keep_par && self.parsb_pools.len() < k {
