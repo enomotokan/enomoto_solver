@@ -13761,7 +13761,7 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - 主の積分は種で向きが入れ替わる (0.958・1.054)。
 - 確かめ:
   - check_default で qnet1 (56 → 6)・mik-250-20-75-4 (5745 → 11421) のノード数が変わり、基準を書き直した (`=0` で前の基準と全部一致)。
-  - fuzz 1T・4T と cargo test。
+  - fuzz 1T・4T (highspy 1.16.1) は 14 本 × 2 とも bad 0。cargo test が通る。
 
 ## 2026-12-14: 試作 `ENOMOTO_MIP_CUTSTOP_RATE` (根のカットのループを伸び ÷ 手間で止める) を打ち切り、コードを消した (利用者の決定・HEAD5 の依頼)
 

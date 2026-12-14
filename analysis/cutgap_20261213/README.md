@@ -809,4 +809,5 @@ neos859080・neos-960392・neos-3083819-nubu・mas76 (Gzxc の挙げた問題)�
   `ENOMOTO_MIP_RR2_HEURRESUME=0`・`off` で前の形。
   - check_default: qnet1 のノード数が 56 → 6、mik-250-20-75-4 のノード数が 5745 → 11421 に変わった (目的値は同じ。2 回解いて同じ)。
     2 問ともヒューリスティクスの後の早めの再スタートを断る問題なので、基準を書き直した (`=0` で前の基準と全部一致)。
-  - fuzz (`fuzz.sh def`、本当の 1T・4T、highspy 1.16.1) と cargo test: 下に追記する。
+  - fuzz (`fuzz.sh def`、印なし、本当の 1T・4T、highspy 1.16.1): 14 本 × 2 とも bad 0 (tiny の refbad 1 は seed 134 の比べ先の HiGHS の誤り)。
+    cargo test 542 件が通る。
