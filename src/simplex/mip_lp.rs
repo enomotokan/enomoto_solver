@@ -27,6 +27,35 @@ pub(crate) use race3::take_race3_winner;
 pub type IpmAbort = Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// 検査 `ENOMOTO_MIP_BINV_ROW_DENSE=check` の [照合した回数, ビット一致しなかった要素の数]
+/// 診断 `ENOMOTO_MIP_LPACCT` (既定は切、analysis/rrcpolish_20261213 の 9 節): [`TwoStageLp::solve`] の回数・反復・秒 (ns) を、スレッドごと
+/// ([`lpacct_thread`]) と全体 ([`lpacct_all`]) で数える。FJLCG の推論だけの形 (`i`) で LP の手間が減るかを見る物差し
+pub(crate) fn lpacct_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_LPACCT").is_some_and(|v| !v.is_empty() && v != "0"))
+}
+thread_local! {
+    static LPACCT: std::cell::Cell<[u64; 3]> = const { std::cell::Cell::new([0; 3]) };
+    static LPACCT_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+static LPACCT_ALL: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+/// このスレッドの [回数, 反復, 秒] (`ENOMOTO_MIP_LPACCT`)
+pub(crate) fn lpacct_thread() -> (u64, u64, f64) {
+    let v = LPACCT.with(|c| c.get());
+    (v[0], v[1], v[2] as f64 * 1e-9)
+}
+/// 全スレッドの [回数, 反復, 秒] (`ENOMOTO_MIP_LPACCT`)
+pub(crate) fn lpacct_all() -> (u64, u64, f64) {
+    let g = |k: usize| LPACCT_ALL[k].load(std::sync::atomic::Ordering::Relaxed);
+    (g(0), g(1), g(2) as f64 * 1e-9)
+}
+/// 外側の求解の始めに数えを 0 に戻す (このスレッドと全体)
+pub(crate) fn lpacct_reset() {
+    LPACCT.with(|c| c.set([0; 3]));
+    for a in &LPACCT_ALL {
+        a.store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 pub(crate) static BINV_ROW_CHECK: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
 
 thread_local! {
@@ -2254,6 +2283,27 @@ impl TwoStageLp {
     /// LP を解く。基底がなく (warm start できない)、このスレッドの [`set_cold_race_threads`] が 2 以上なら、
     /// 二段解法と内点法 + クロスオーバーで同時に解く ([`Self::solve_race`])。それ以外は二段解法だけ ([`Self::solve_once`])。
     pub fn solve(&mut self, lim: &SolveLimits) -> LpStatus {
+        // 診断 `ENOMOTO_MIP_LPACCT` ([`lpacct_on`]): 一番外の呼び出しだけ、回数・反復・秒を数える
+        if !lpacct_on() || LPACCT_DEPTH.with(|d| d.get()) > 0 {
+            return self.solve_core(lim);
+        }
+        LPACCT_DEPTH.with(|d| d.set(1));
+        let (it0, t0) = (self.iters, std::time::Instant::now());
+        let r = self.solve_core(lim);
+        LPACCT_DEPTH.with(|d| d.set(0));
+        let add = [1, self.iters.saturating_sub(it0), t0.elapsed().as_nanos() as u64];
+        LPACCT.with(|c| {
+            let mut v = c.get();
+            for k in 0..3 {
+                v[k] += add[k];
+                LPACCT_ALL[k].fetch_add(add[k], std::sync::atomic::Ordering::Relaxed);
+            }
+            c.set(v);
+        });
+        r
+    }
+
+    fn solve_core(&mut self, lim: &SolveLimits) -> LpStatus {
         // 試作 `ENOMOTO_MIP_DLSTRICT` の `e` ([`crate::mip::dlstrict`]): 期限を過ぎていれば、基底の分解などの用意をせずに打ち切る
         // (neos-873061 の裏のカット・neos-3402454-bohle の強分枝の子で、期限の後に反復の前の用意が 0.5〜1 秒回っていた)
         // 成分分解の成分の求解の中では、外側の求解の期限で見る ([`crate::mip::compsplit::dl_override`])

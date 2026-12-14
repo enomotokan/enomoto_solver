@@ -15,6 +15,13 @@
 //!   予算は成果で伸び縮みする。
 //! - 値の文字 `t` (analysis/rrcpolish_20261213 の 7 節): `p` と同じ口で、新しい暫定解ごとに磨く・磨かずに続けるを成果 ÷ 手間の
 //!   Thompson 抽出で選ぶ ([`PolishSel`])。`p` と一緒に書かなくてよい。
+//! - 値の文字 `u` (7 節の続き): `t` の始め方を「観測のない腕を先に 1 回ずつ試す」にする (最初の暫定解では磨き、その後は Thompson)。
+//!   `t` は続ける腕の観測がないうちは磨かないので、`p` の得の大半を出す最初の磨きを必ず飛ばしていた。
+//! - 値の文字 `i` (analysis/rrcpolish_20261213 の 9 節、HEAD5 経由の利用者の案): 連続列のある問題では、LCG の腕から探索をやめて推論だけに
+//!   する ([`PLcg::infer`])。スレッドの最良の解の周りの近傍 (RUINLM の壊し方) の固定を LCG の探索役に仮定として置き、学んだ節つきの伝播
+//!   だけで範囲を締め ([`super::proprepair::repair`] の P→LM・P→FJ)、矛盾した近傍は捨てて核を学んだ節に足す。葉の LP を解かない。全部が
+//!   整数の問題 (連続列なし) は今の探索のまま。`j` は全部の問題で推論だけ (参考)。
+//! - 値の文字 `v`: `u` に加えて、選びの統計を再スタートで消さず後の solver に引き継ぐ ([`PolishSel::for_solver`]・[`PolishSel::carry`])。
 //! - 値の文字 `c` (chain、**既定** (2026-12-13 から。根拠: 4T の時間比 fc/def が P58 で 1.027 (10 秒以上の 18 問で 0.980)、
 //!   lcgproof で 0.933、gap の 10 問で trento1 が最適まで解ける (既定は時間切れ)、1T は動きを変えない。誤答・時間越え 0)。
 //!   analysis/lcgprimal_20261211 の 16 節。HEAD5 経由の利用者の指示): PRECHAIN の FJ・Local-MIP のスレッド
@@ -148,9 +155,10 @@ pub(crate) const S_REST: usize = 1;
 ///   暫定解の改善、手間はその間の ticks。次の選びは新しい暫定解が出たときなので、最後の (改善のない) 間は数えない。
 /// - 選び: 腕ごとに率 (成果 ÷ ticks) を λ ~ Gamma(成果の和 + ḡ, ticks の和 + t̄) から引き、大きい方 (同じなら続ける)。事前 (ḡ, t̄) は
 ///   両腕を合わせた 1 回あたりの成果と ticks の平均 (観測 1 回ぶん。まだ選んでいない腕の見込みは全体の平均の率)。続ける腕の観測が
-///   まだない最初の選びは続ける。閾値・率・回数の上限は置かない。
+///   まだない最初の選びは続ける (`u`・`v` では観測のない磨く腕を先に試す)。閾値・率・回数の上限は置かない。
 ///   (初めの形の Beta(成果 + 1, 回数 − 成果 + 1) ÷ 1 回の手間は、成果 (相対の改善) が小さく 1 回の手間が腕で大きく違うとき、安い腕
 ///   (磨き) を成果 0 でも選び続けた。milo・mas74 で 4〜6 回続けて磨いて改善 0)
+#[derive(Clone)]
 pub(crate) struct PolishSel {
     g: [f64; 2],
     tk: [f64; 2],
@@ -185,9 +193,42 @@ fn gamma_any(k: f64, s: &mut u64) -> f64 {
     }
 }
 
+thread_local! {
+    /// `v`: 再スタートの後の solver に引き継ぐ選びの統計 ([`PolishSel::carry`] で置き、[`PolishSel::for_solver`] で受け取る)
+    static SEL_CARRY: std::cell::RefCell<Option<PolishSel>> = const { std::cell::RefCell::new(None) };
+}
+
+/// 磨く・続けるを選ぶ形か (`t`・`u`・`v` のどれか)
+pub(crate) fn polish_select() -> bool {
+    has('t') || has('u') || has('v')
+}
+
 impl PolishSel {
     pub(crate) fn new(seed: u64) -> Self {
         PolishSel { g: [0.0; 2], tk: [0.0; 2], rng: seed | 1, mark: None, n: [[0; 2]; 2] }
+    }
+
+    /// solver を作るときの選び: `v` で再スタートの後 (`restarts > 0`) なら前の solver の統計を引き継ぐ (続ける腕の途中の間は捨てる:
+    /// 前処理で目的値の定数が変わりうるので)。最初の solver では残りを消す。サブ MIP は触らない (磨かない)。
+    pub(crate) fn for_solver(seed: u64, restarts: u32, submip: bool) -> Self {
+        if submip {
+            return Self::new(seed);
+        }
+        let c = SEL_CARRY.with(|c| c.borrow_mut().take());
+        match c {
+            Some(mut s) if restarts > 0 && has('v') => {
+                s.mark = None;
+                s
+            }
+            _ => Self::new(seed),
+        }
+    }
+
+    /// `v`: 再スタートの前に、今の統計を後の solver に渡す
+    pub(crate) fn carry(&self) {
+        if has('v') {
+            SEL_CARRY.with(|c| *c.borrow_mut() = Some(self.clone()));
+        }
     }
 
     /// 腕 `k` の 1 回の成果 `r` (0〜1) と手間 (ticks)
@@ -203,6 +244,10 @@ impl PolishSel {
     pub(crate) fn pick(&mut self, z: f64, now: f64) -> bool {
         if let Some((z0, t0)) = self.mark.take() {
             self.note(S_REST, super::lcgprimal::rel_imp(z0, z), now - t0);
+        }
+        // `u`・`v`: 観測のない腕を先に (磨くが先。続ける腕は磨きの後の間で観測が付く)
+        if (has('u') || has('v')) && self.n[S_POLISH][0] == 0 {
+            return true;
         }
         if self.n[S_REST][0] == 0 {
             return false;
@@ -267,6 +312,11 @@ impl Host for PHost<'_> {
     }
 }
 
+/// `i`・`j`: 問題 `p` で LCG の腕を推論だけにするか (`i` は連続列があるとき、`j` はいつも)
+pub(crate) fn lcg_infer(p: &MipProblem) -> bool {
+    has('j') || (has('i') && p.is_int.iter().any(|&b| !b))
+}
+
 /// 解探し向きの LCG の探索役
 pub(crate) struct PLcg {
     eng: Engine,
@@ -281,6 +331,8 @@ pub(crate) struct PLcg {
     pub closed: bool,
     pub calls: u64,
     pub sols: u64,
+    /// `i`・`j`: 捨てた近傍 (核) の数
+    pub cores: u64,
 }
 
 impl PLcg {
@@ -328,7 +380,53 @@ impl PLcg {
         let mut eng = Engine::new(p, &d, phase.clone(), true);
         eng.set_primal(p, true, Some(&phase));
         let obj: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect();
-        Some(PLcg { eng, logic, obj, max_len: super::solver::conflict_max_len_of(p.nint), lp: None, x0: phase, phase_z: f64::INFINITY, closed: false, calls: 0, sols: 0 })
+        Some(PLcg { eng, logic, obj, max_len: super::solver::conflict_max_len_of(p.nint), lp: None, x0: phase, phase_z: f64::INFINITY, closed: false, calls: 0, sols: 0, cores: 0 })
+    }
+
+    /// 仮定 `assum` の下で LCG を回す (`prop` なら伝播だけ: 自由な決定の前で止め、葉の LP を解かない)。打ち切り値は `u`
+    /// (定数項込み)。RUINLM の口 (solver.rs の `lcg_engine_run_under` を使う手順) と同じ: assume_only → solve_under → untaint →
+    /// 戻す → 締めた境界
+    pub(crate) fn under(&mut self, p: &MipProblem, assum: &[super::conflict_pool::Lit], work: f64, prop: bool, u: f64, t_end: Instant, stop: Option<&AtomicBool>) -> super::lcgprimal::UnderRes {
+        self.eng.set_assume_only(prop);
+        let deadline = Some(t_end.min(Instant::now() + Duration::from_secs_f64((10.0 * work * 1e-9).clamp(0.0, 1e9))));
+        let mut h = PHost { p, best: u, sols: Vec::new(), lp: &mut self.lp, x0: &self.x0, deadline };
+        let prm = super::lcg::Params { budget_ticks: work.clamp(1.0, 1e18), deadline, max_len: self.max_len, obj: &self.obj, phase: Vec::new(), stop, max_restarts: 1 };
+        let (r, _) = self.eng.solve_under(p, Some(&mut self.logic), &prm, &mut h, assum);
+        let r = super::lcgprimal::untaint(r, self.eng.is_tainted());
+        self.eng.set_assume_only(false);
+        (r, self.eng.take_under_bounds())
+    }
+
+    /// `i`・`j` の腕の 1 回: スレッドの最良の解 `best` の周りの近傍を壊して、伝播だけで締めてから Local-MIP か FJ で直す
+    /// ([`super::lcgprimal::Ruin::step`] の P→LM・P→FJ だけ)。矛盾した近傍の核は打ち切り値 (最良の解) の下で正しい節なので、探索役に足す
+    /// (最良の解は良くなるだけなので、後でも正しい)。核なしの矛盾は、最良の解より良い解がない (閉じた)
+    pub(crate) fn infer(&mut self, p: &MipProblem, ruin: &mut super::lcgprimal::Ruin, lo: &[f64], up: &[f64], secs: f64, t_end: Instant, stop: Option<&AtomicBool>, best: (f64, &[f64])) -> Option<Vec<f64>> {
+        if self.closed {
+            return None;
+        }
+        let (z, x) = best;
+        let mut cl = Vec::new();
+        ruin.wall_end = Some(t_end.min(Instant::now() + Duration::from_secs_f64((10.0 * secs).clamp(0.0, 1e9))));
+        let (r, _) = {
+            let mut lcg = |a: &[super::conflict_pool::Lit], w: f64, prop: bool| self.under(p, a, w, prop, z, t_end, stop);
+            ruin.step(p, lo, up, x, z, secs.clamp(0.0, 1e9) * 1e9, stop, &mut lcg, &mut cl)
+        };
+        self.calls += 1;
+        self.cores += cl.len() as u64;
+        if !cl.is_empty() {
+            self.eng.add_learned(p, &cl);
+        }
+        match r {
+            super::lcgprimal::RStep::Sol(y) => {
+                self.sols += 1;
+                Some(y)
+            }
+            super::lcgprimal::RStep::Closed => {
+                self.closed = true;
+                None
+            }
+            super::lcgprimal::RStep::Nothing => None,
+        }
     }
 
     /// 1 回 (再スタート 1 回、手間の予算 `secs` × 1e9、壁時計は `t_end` と予算の 10 倍の秒まで) 回す。`best` はスレッドの最良の解
