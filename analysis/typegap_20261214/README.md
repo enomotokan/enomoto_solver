@@ -228,3 +228,28 @@ HiGHS 1.16.1 を根だけ (`mip_max_nodes = 1`、1T、種 1) で回し、手法�
 - `plan_ab.sh a|b|c|d` (1T 種 1・1T 種 2・4T 種 1・4T 種 2。P58 + lcgproof の 69 問、60 秒)。形は td = 既定、tf = `FJ_FRESH=1`、tl = `LIFTSPP=m`
   (`tags.json`)。同じ問題の 3 つの形は同じ台で続けて回す。計測の間は計測中の印 (`<git dir>/measuring`) を置く。
 - `run.py` は presolvegap_20261213 の写しで、残す行に PRECHAIN L・FJ/Local-MIP mix・LIFTSPP を足した。結果は `res_ab_t{1,4}_s{1,2}.jsonl`。
+
+#### 3.2.6 (i) 密な行の伝播の重さ: 試作 `ENOMOTO_MIP_ACTCOMP` (HJZ2、2026-12-14)
+
+- `SIZE2` で前処理が延びた元を gdb のスタックの抜き取りで見た。行の走査 (propagate_row) ではなく、`update_activity_mark` の `ACTRECOMP`
+  (既定。外す項が大きく、差分の桁落ちが `ACT_CANCEL_TOL` = 1e-9 を越えうるなら行の活動量を一から足し直す) だった。予算の行の係数
+  (c_k w_ik、最大 6e6) は 6e6 × 2.2e-16 > 1e-9 なので、固定のたびに 19 万項を足し直す。VB01 のダイブ・LCG・プロービングのどれもここで止まる。
+- 先に試した `PROPSORT` (行の項を寄与の大きい順に並べ、余裕以下の寄与で走査を止める) は効かず (前処理 102 秒)、外した。
+- 試作 `ENOMOTO_MIP_ACTCOMP=1` (src/mip/domain.rs、既定は切): 活動量を補償つきの和 (two-sum、主の値と誤差の項の組) で持ち、`ACTRECOMP` の
+  一からの計算をしない。一から足し直しても 19 万項の和の丸めは残るので、補償つきの差分の方が桁落ちに強い。
+- turia 1T の前処理 (`DEBUG_PRETIME=stop` の total): `SIZE2` だけ 85.5 秒 → `SIZE2` + `ACTCOMP` 11.9 秒。
+- turia 1T 300 秒、`SIZE2` + `ACTCOMP` + `FJ_FRESH`: FJ (同期) が 2.85 秒に 266.2、LP face 62.1 (101.8 秒)、RENS 45.69 (137.6 秒)。
+  **最適 45.370 を 253 秒で証明** (281 ノード)。残る遅れは 2 つ。
+  - 根の発見的解法が 141 秒まで続く (LP face・RENS のサブ MIP が重い)。
+  - 根で整数列の 96.5% (183531 / 190201) を固定しても、ROOTRESTART2 の `e` が「次の段 43.1 秒 × 縮み 0.965 対 再スタート 52.7 秒」の
+    シグモイド 0.441 で再スタートしない (候補 C、Gsd6 の持ち場)。HiGHS はここで再スタートして 24.7 秒で閉じる。
+- 比べ: 既定の turia 1T 300 秒は時間切れ、解 52.74 (最初の解は 24.4 秒の 106.6、RENS 60.2 は 126.7 秒)、下界 44.48。
+- `ACTCOMP=1` だけを入れた check_default は 6 問とも基準と一致 (道筋が変わらない)。cargo test 544 passed。
+
+#### 3.2.7 SIZE2・ACTCOMP の損の確かめ (plan_ab の e〜h)
+
+- `plan_ab.sh e|f|g|h` (a〜d と同じ組: 1T 種 1・1T 種 2・4T 種 1・4T 種 2)。形 ts = `AGG_SIZE2=1` + `ACTCOMP=1`、tsf = それに `FJ_FRESH=1`。
+  既定 td も同じ版で回す (a〜d の後に merge すると、今日入る既定の変更で版が混ざるため。HEAD5、2026-12-14)。結果は `res_as_t{1,4}_s{1,2}.jsonl`。
+- turia の根の再スタートの判定 (3.2.6 節の 2 つ目の遅れ) は、Gsd6 の COLSHRINK (縮みの側) が irp で損になり消した経緯があるので、今は記録に残すだけにする (HEAD5、2026-12-14)。
+- toguru 1T 300 秒 (A の時間): 既定は時間切れ、解 1907.1、下界 1129.5 (301 ノード)。`LIFTSPP=m` は時間切れ、解 1652.8、下界 1503.8
+  (601 ノード)。差 (gap) は 41% → 9%。最適 1613.04 (worse_dual3 の 1 節) には 300 秒では届かない。

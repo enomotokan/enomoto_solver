@@ -14043,6 +14043,17 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - `v` は 4T の lcgproof で u より悪かった (1.154 対 0.948)。消したもの: fjlcg.rs の `SEL_CARRY`・`PolishSel::for_solver`・`PolishSel::carry`、
   solver.rs の再スタートの前の `carry` の呼び出し。`u` のコードは残す (消すかは利用者に聞く)。
 - 確かめ: check_default 全部一致 (v は既定の道を通らない)、cargo test (push_checked、4T を含む)。
+## 2026-12-14: 根のカットの選び方の HiGHS の採点を、既定の採点との合併にする (`ENOMOTO_MIP_CUTSEL_HSCORE` の既定を `a` から `au` に、`=a` で合併なし、`=0`・`off` で前の形。利用者の判断・HEAD5 の依頼)
+
+- 件: a (同じ日の上の項) は、密でも効くカットを落とし、根の LP が重く選び方の試しを飛ばす doon・sing326 で根が下がった (閉じ方 doon 0.10 → 0.00、sing326 0.49 → 0.34)。
+- 直し (src/mip/separation.rs の `cutsel_hscore_union`): a で HiGHS の採点に切り替わるラウンドで、HiGHS の採点で選んだ列と既定の採点で選んだ列を上位から交互に 1 本ずつ採る。同じカットと、既に採ったカットとの平行度が a の上限 (`ENOMOTO_T_CUTSEL_HIGHS_MAXPAR`) を超えるものは飛ばす。本数の上限は a と同じ。新しい固定の数は置かない。
+- 根 (1T・根だけ・300 秒、閉じ方、前の形 → a → au): uccase9 0.28 → 0.37 → 0.38、bab2 0.56 → 0.61 → 0.62、doon 0.10 → 0.00 → 0.10、sing326 0.49 → 0.34 → 0.42。
+- 比べ (P58 + lcgproof、種 1・2、60 秒、138 組、5c9c5620f、au / a):
+  - 1T: 1.003 [0.984, 1.020]、解けた数 97 対 97。
+  - 4T (FpGQ の台): 1.019 [0.984, 1.056]、解けた数 109 対 110 (mzzv42z 種 1 が 16.8 → 60 秒で時間切れ)。
+  - どちらも区間が 1 をまたぐ。詳しくは analysis/worse_dual2_20261212 の 30 節。
+- 確かめ: check_default 全部一致 (基準は書き直さない)。fuzz.sh 1T・4T 22 本とも bad 0 (highspy 1.16.1、4T の symrestart は時間の上限で切れたので単独で回し直した)。cargo test は push_checked。
+
 
 ## 2026-12-14: 試作 `ENOMOTO_MIP_FJLCG` の `u` (磨く・続けるの選びで、観測のない磨く腕を先に試す) のコードも消した (利用者の判断・HEAD5 の依頼)
 
