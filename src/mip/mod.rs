@@ -83,6 +83,7 @@ pub(crate) mod nodelpts;
 mod subb;
 mod alns_cp;
 mod lcgnbr;
+mod vblift;
 pub(crate) mod blocklns;
 pub(crate) mod sympre;
 mod sympre0;
@@ -102,6 +103,7 @@ pub(crate) mod lassoagg;
 pub(crate) mod zerohalf;
 pub(crate) mod hnf;
 pub(crate) mod hnflat;
+pub(crate) mod latk;
 pub(crate) mod hnfcut;
 pub(crate) mod cutclq;
 pub(crate) mod lcgclq;
@@ -1037,6 +1039,27 @@ fn drop_off_thread<T: Send + 'static>(v: T) {
 }
 
 pub fn solve_mip(
+    variables: &[VariableData],
+    objective: &Objective,
+    constraints: &[ConstraintRow],
+    root_solver: RootSolver,
+    opts: LpOptions,
+    settings: MipSettings,
+) -> SolveResult {
+    // 診断 `ENOMOTO_MIP_LPACCT`: 呼んだスレッド (主のスレッド) と全体の LP の回数・反復・秒
+    let acct = crate::simplex::mip_lp::lpacct_on();
+    if acct {
+        crate::simplex::mip_lp::lpacct_reset();
+    }
+    let r = solve_mip_inner(variables, objective, constraints, root_solver, opts, settings);
+    if acct {
+        let (a, b) = (crate::simplex::mip_lp::lpacct_thread(), crate::simplex::mip_lp::lpacct_all());
+        eprintln!("MIP: LPACCT main thread: {} solves, {} iters, {:.3}s; all threads: {} solves, {} iters, {:.3}s", a.0, a.1, a.2, b.0, b.1, b.2);
+    }
+    r
+}
+
+fn solve_mip_inner(
     variables: &[VariableData],
     objective: &Objective,
     constraints: &[ConstraintRow],
@@ -3166,6 +3189,16 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
         PRR_APPLIED.with(|f| f.set(false));
         PRR_OFF.with(|f| f.set(false));
         ROOT_LP_FAILED.with(|f| f.set(false));
+    }
+    // 試作 `ENOMOTO_MIP_HNFPRE_LAT` の文字 `k` (既定では使わない): markshare 型を目的値の水準ごとの格子点の列挙で解く ([`latk`])。
+    // 最適 (または実行不能) を証明できなければ、使った時間を引いて普通の解き方に戻る
+    let mut params = params;
+    if outer && latk::on() && !HNF_LAT_ACTIVE.with(|f| f.get()) {
+        let t_k = std::time::Instant::now();
+        if let Some(r) = latk::solve(p, params.time_limit, params.verbose) {
+            return r;
+        }
+        params.time_limit = (params.time_limit - t_k.elapsed().as_secs_f64()).max(0.0);
     }
     // 試作 `ENOMOTO_MIP_HNFPRE_LAT` (既定では使わない): 整数列を格子の簡約した基底で置き換えた問題を解いて戻す ([`hnflat`])
     if outer && hnflat::on() && !HNF_LAT_ACTIVE.with(|f| f.get()) {
@@ -8608,6 +8641,21 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
         let normalized = normalize_integer_rows(&mut rows, &mut row_lo, &mut row_up, &is_int_now);
         if verbose && (tightened > 0 || normalized > 0 || skipped > 0) {
             eprintln!("MIP: presolve: tightened {tightened} coefficients (skipped {skipped} in rows redundant within tolerance), normalized {normalized} integer rows");
+        }
+    }
+    // 試作 `ENOMOTO_MIP_VBLIFT` ([`vblift`]、既定では使わない): 0-1 の `x ≤ y` の行を使って片側の行から y の項を落とす
+    if vblift::on() && !submip {
+        if vblift::has('l') {
+            let (r, t, v) = vblift::lift(&mut rows, &mut row_lo, &mut row_up, &pre.lb, &pre.ub, &p.is_int);
+            if verbose {
+                eprintln!("MIP: presolve: VBLIFT l: dropped {t} terms in {r} rows using {v} implications x <= y");
+            }
+        }
+        if vblift::has('m') {
+            let (m, c) = vblift::merge(&mut rows, &mut row_lo, &mut row_up, &pre.lb, &pre.ub, &p.is_int);
+            if verbose {
+                eprintln!("MIP: presolve: VBLIFT m: merged variable lower bound rows into {m} rows ({c} rows emptied)");
+            }
         }
     }
     // 係数が定数倍の関係にある行をまとめる (上限側と下限側の組は範囲制約 1 本に、同じ向きはきつい方に)。
@@ -14427,6 +14475,16 @@ thread_local! {
     /// 試作 `ENOMOTO_MIP_PRBENUM` の `k` ([`lcg::Engine::prbenum`]): 置かれていれば、[`enumerate_rows`] の途中の止めを「ここまでの得 ÷ 手間 (ticks) が
     /// この値 (直前のプロービングの列の調べの得 ÷ 手間) を下回ったら」にする (壁時計の経過の割合の `ENUM_ADAPT` `s` の代わり)
     pub(super) static ENUM_TICK_REF: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
+    /// 試作 `ENOMOTO_MIP_PRBENUM` の `b` ([`lcg::Engine::prbenum`]): 置かれていれば、[`enumerate_rows`] は行の数・空振り・途中の止め (`s`・`z`・`k`) を
+    /// 使わず、PRELCG `P` の列の探りと同じ手間の上限 ([`lcg::ProbeCap`]) だけで止める。中身は (手間の重み w0..w2, 数えの始め, 上限 − 含意の項)
+    pub(super) static ENUM_PCAP: std::cell::Cell<Option<([f64; 3], (u64, u64, u64), f64)>> = const { std::cell::Cell::new(None) };
+}
+
+/// [`ENUM_PCAP`] の上限を越えたか (`sel` は行の重なりの比べで見た列の延べ本数。行の走査の重み w0 で数える)
+fn enum_pcap_over(pc: &([f64; 3], (u64, u64, u64), f64), dom: &domain::Domain, sel: u64) -> bool {
+    let (w, s, lim) = pc;
+    let pw = w[0] * (dom.debug_work().saturating_sub(s.0) + sel) as f64 + w[1] * domain::act_work().saturating_sub(s.1) as f64 + w[2] * domain::chg_count().saturating_sub(s.2) as f64;
+    pw > *lim
 }
 
 /// `ENOMOTO_MIP_ENUM_WHERE=loop` ([`enum_where`]): [`probe`] (中でプロービングと列挙) を、新しい固定・締め付け・同値な組・衝突の組が出なくなるまで繰り返す。
@@ -14627,7 +14685,9 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
     // (止めるのは前処理の時間の止め [`presolve_stop`] だけ)。net12 は上限つきでは 30 行で空振り 6 回に当たって何も見つけず、全部 (953 行・0.05 秒) で
     // 根の LP が 68.4 → 128.3 (HiGHS の Enumeration 前処理と同じ)
     // `z` ([`enum_adapt_z`]): この求解の最初の列挙は上限つき
-    let all = enum_presolve_mode().is_some_and(|v| v.starts_with("all")) && !(enum_adapt_z() && ENUM_STEP_LAST.with(|c| c.get()).is_none());
+    // 試作 `ENOMOTO_MIP_PRBENUM` の `b` ([`ENUM_PCAP`]): 行の数・空振りの上限も途中の止めも使わず、PRELCG `P` の列の探りと同じ手間の上限で止める
+    let pcap = ENUM_PCAP.with(|c| c.get());
+    let all = pcap.is_some() || (enum_presolve_mode().is_some_and(|v| v.starts_with("all")) && !(enum_adapt_z() && ENUM_STEP_LAST.with(|c| c.get()).is_none()));
     let max_rows = if all { usize::MAX } else { tunable!("ENOMOTO_T_MIP_ENUM_ROWS", 400usize, usize) };
     let max_fails = if all { usize::MAX } else { tunable!("ENOMOTO_T_MIP_ENUM_FAILS", 6usize, usize) };
     // 試作 `ENOMOTO_MIP_ENUM_ADAPT` の `s` ([`enum_adapt_midstop`]): 列挙の途中の得 (固定・締め付け・同値な組。衝突の組は数えない) と時間。
@@ -14637,8 +14697,11 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
     // `ENOMOTO_MIP_PRBENUM` の `k`: 得 ÷ 手間の物差し (置かれていれば `s`・`z` の途中の止めは使わない)
     // 得は締めた境界と同値な組の数 (プロービングの列の調べの得 (長さ 1 の衝突・連続列の共通の境界・同値) と同じ数え方。`z` でも固定だけにはしない)
     let tref = ENUM_TICK_REF.with(|c| c.get());
-    let mid = mid && tref.is_none();
+    let tref = tref.filter(|_| pcap.is_none());
+    let mid = mid && tref.is_none() && pcap.is_none();
     let mut gain_k = 0usize;
+    // 行の重なりの比べで見た列の延べ本数 (`b` の手間に数える)
+    let mut sel_work = 0u64;
     let row_vars = |dom: &domain::Domain, i: usize| -> Option<Vec<usize>> {
         let mut v = Vec::new();
         for &(j, _) in &prob.rows[i] {
@@ -14661,9 +14724,19 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
     let mut rows: Vec<(f64, usize, Vec<usize>)> = (0..prob.m)
         .filter_map(|i| row_vars(dom, i).map(|v| (v.iter().map(|&j| prob.cols[j].len() as f64).sum::<f64>() / v.len() as f64, i, v)))
         .collect();
-    rows.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+    // 試作 `ENOMOTO_MIP_PRBENUM` の `o` (analysis/presolvegap_20261213 の 2 節): HiGHS の並べ方 (`computeProbingScore`) に寄せ、
+    // 列の含意の数 (x = 1 側 × x = 0 側。含意の表 [`domain::Domain::impl_degree`]) の平均の大きい順に並べる (同じなら列の行の数の平均の順)。
+    // HiGHS の頭打ち (5000・100) は使わない
+    if lcg::Engine::prbenum('o') {
+        let sc = |v: &[usize]| v.iter().map(|&j| dom.impl_degree(2 * j) as f64 * dom.impl_degree(2 * j + 1) as f64).sum::<f64>() / v.len() as f64;
+        let mut r2: Vec<(f64, f64, usize, Vec<usize>)> = rows.into_iter().map(|(a, i, v)| (sc(&v), a, i, v)).collect();
+        r2.sort_by(|a, b| b.0.total_cmp(&a.0).then(b.1.total_cmp(&a.1)).then(a.2.cmp(&b.2)));
+        rows = r2.into_iter().map(|(_, a, i, v)| (a, i, v)).collect();
+    } else {
+        rows.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+    }
     // `ENOMOTO_MIP_ENUM_ADAPT`: 繰り返しの 2 周目からは、前の周で決めた割合 f の行 (並べた順の先頭から) だけを列挙する
-    let max_rows = match ENUM_ADAPT_ROWS.with(|r| r.get()) {
+    let max_rows = match ENUM_ADAPT_ROWS.with(|r| r.get()).filter(|_| pcap.is_none()) {
         Some(f) => max_rows.min(((f * rows.len() as f64).ceil() as usize).max(1)),
         None => max_rows,
     };
@@ -14678,6 +14751,15 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
         if keep.len() >= max_rows {
             break;
         }
+        // `b`: 行を選ぶ間も手間の上限を見る (重なりの比べは行の数の 2 乗の手間)
+        if let Some(pc) = pcap.as_ref() {
+            if keep.len() % 16 == 0 && enum_pcap_over(pc, dom, sel_work) {
+                if env_str!("ENOMOTO_MIP_LOG").is_some() {
+                    eprintln!("MIP: PRBENUM b: stopped choosing the rows at the probing work cap after {} of {} candidate rows", keep.len(), rows.len());
+                }
+                break;
+            }
+        }
         // `ENOMOTO_MIP_ENUM_ADAPT` の `s`: 重なりを外す間も (得はまだ 0 として) 同じ判定を当てる
         if mid && keep.len() % 16 == 0 && enum_adapt_midstop(0, prob.n, enum_since(&te0), el0) {
             if env_str!("ENOMOTO_MIP_LOG").is_some() {
@@ -14691,6 +14773,7 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
                 continue;
             }
             let vb = &rows[b].2;
+            sel_work += (va.len() + vb.len()) as u64;
             let (mut ia, mut ib, mut ov) = (0, 0, 0);
             while ia < va.len() && ib < vb.len() {
                 match va[ia].cmp(&vb[ib]) {
@@ -14778,6 +14861,14 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
                 eprintln!("MIP: ENUM_ADAPT s: stopped the enumeration after {done} of {} rows: gain {gain_mid} in {:.2}s ({el0:.2}s elapsed at the start)", keep.len(), te0.0.elapsed().as_secs_f64());
             }
             break;
+        }
+        if let Some(pc) = pcap.as_ref() {
+            if done > 0 && done % 16 == 0 && enum_pcap_over(pc, dom, sel_work) {
+                if env_str!("ENOMOTO_MIP_LOG").is_some() {
+                    eprintln!("MIP: PRBENUM b: stopped the enumeration at the probing work cap after {done} of {} rows: gain {gain_k}", keep.len());
+                }
+                break;
+            }
         }
         if let Some(r) = tref {
             let tk = crate::ticks::total() - te0.1;

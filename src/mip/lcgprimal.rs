@@ -357,7 +357,7 @@ const RKINDS: usize = 5;
 const RKIND_NAMES: [&str; RKINDS] = ["random", "block", "objective", "axisA", "axisB"];
 /// 直し方 (Local-MIP の後に LCG、Local-MIP だけ、LCG だけ)。3・4 は印 `g` のとき (伝播 → 締めた範囲で Local-MIP・FJ、
 /// [`super::proprepair::repair`]、13 節)
-const RMODES: usize = 5;
+pub(crate) const RMODES: usize = 5;
 const RMODE_NAMES: [&str; RMODES] = ["LM+LCG", "LM", "LCG", "P>LM", "P>FJ"];
 
 /// 腕ごとの Thompson の統計 (成果の和 (0〜1 に収めた回ごとの成果)、回数、手間の和)
@@ -432,11 +432,14 @@ pub(crate) struct Ruin {
     /// 壁時計の安全網 (呼ぶ側が回ごとに置く。求解の期限・呼び出しの 10 倍の網の早い方)。Local-MIP の直しは手間の予算で止めるが、
     /// Local-MIP の手間の数えは実時間より遅い問題がある (brazil3 1T の GAPALLOC=b で時間の上限 300 秒を 25 秒越えた)
     pub wall_end: Option<std::time::Instant>,
+    /// 直し方の許し (`None` は今の形: Local-MIP・LCG・両方、印 `g` なら伝播の 2 つも)。FJLCG の推論だけの形 (`i`・`j`) は伝播の 2 つ
+    /// (P→LM・P→FJ) だけを許す (LCG の探索・葉の LP を回さない)
+    pub mode_mask: Option<[bool; RMODES]>,
 }
 
 impl Ruin {
     pub(crate) fn new(seed: u64) -> Self {
-        Ruin { rng: seed | 1, kind: [RArm::default(); RKINDS], amount: Vec::new(), mode: [RArm::default(); RMODES], seen: Default::default(), st: [0; 12], blocks: None, polish: RArm::default(), round: RArm::default(), pst: [0; 3], pgain: 0.0, kst: [[0; 2]; RKINDS], mst: [[0; 2]; RMODES], wall_end: None }
+        Ruin { rng: seed | 1, kind: [RArm::default(); RKINDS], amount: Vec::new(), mode: [RArm::default(); RMODES], seen: Default::default(), st: [0; 12], blocks: None, polish: RArm::default(), round: RArm::default(), pst: [0; 3], pgain: 0.0, kst: [[0; 2]; RKINDS], mst: [[0; 2]; RMODES], wall_end: None, mode_mask: None }
     }
 
     fn next(&mut self) -> u64 {
@@ -515,7 +518,8 @@ impl Ruin {
         let kind = rpick(&self.kind, &kind_ok, &mut rng);
         let lv = rpick(&self.amount, &vec![true; levels], &mut rng);
         let g_on = super::lcgprimal('g');
-        let mode = rpick(&self.mode, &[true, true, true, g_on, g_on], &mut rng);
+        let mode_ok = self.mode_mask.unwrap_or([true, true, true, g_on, g_on]);
+        let mode = rpick(&self.mode, &mode_ok, &mut rng);
         self.rng = rng;
         let want = nb.div_ceil(1usize << (lv + 1).min(63));
         let want = want.max(1);
