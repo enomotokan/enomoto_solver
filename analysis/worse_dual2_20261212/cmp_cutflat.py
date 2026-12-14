@@ -14,7 +14,7 @@ CFG = {"def": {}, "a": {"ENOMOTO_MIP_CUTFLAT": "a"}, "ab": {"ENOMOTO_MIP_CUTFLAT
        "g": {"ENOMOTO_MIP_CUTFLAT": "g"}, "fg": {"ENOMOTO_MIP_CUTFLAT": "fg"},
        "gs": {"ENOMOTO_MIP_GAINSCALE": "1"},
        "ha": {"ENOMOTO_MIP_CUTSEL_HSCORE": "a"},
-       "hold": {"ENOMOTO_MIP_CUTSEL_HSCORE": "0"}, "hau": {"ENOMOTO_MIP_CUTSEL_HSCORE": "au"}}  # hm・hmh (CUTSEL_HMAIN、28 節) は消した。2026-12-14 から hau が既定 (同日 ha から変更)、hold が前の形  # hb・hbt (CUTSEL_HSCORE=b) は 27 節で消した  # d・e・f は 20・21 節、gs は 26 節 (根のカットのループの停滞と表の予算の尺度を伸びに)
+       "hold": {"ENOMOTO_MIP_CUTSEL_HSCORE": "0"}, "hau": {"ENOMOTO_MIP_CUTSEL_HSCORE": "au"}, "hfr": {"ENOMOTO_MIP_CUTSEL_HFAM": "r"}}  # hm・hmh (CUTSEL_HMAIN、28 節) は消した。2026-12-14 から hau が既定 (同日 ha から変更)、hold が前の形  # hb・hbt (CUTSEL_HSCORE=b) は 27 節で消した  # d・e・f は 20・21 節、gs は 26 節 (根のカットのループの停滞と表の予算の尺度を伸びに)
 SEEDS = os.environ.get("SEEDS", "1").split()
 job, par = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 1
 if len(sys.argv) > 3:  # 回す腕を絞る (例: def,nolub)
