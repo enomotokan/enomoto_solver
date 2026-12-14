@@ -533,7 +533,8 @@ crash 0、最適値の食い違い 0。集計は `analysis/worse_dual2_20261212/
 
 確かめ:
 - check_default は 6 問とも基準と一致した。6 問の道筋は変わらないので、ref_default.json は書き直していない。
-- cargo test・fuzz の結果は下に書く。
+- fuzz の一式 (analysis/earlyheur_20261213/fuzz.sh、本当の 1T・4T、highspy 1.16.1) は 22 本とも bad 0 だった。
+  fuzz_tiny の REFBAD 134 は前からの比べ先のずれ。`mip_fuzz_implint.py` 1000 問は 1T・4T とも bad 0。cargo test は push_checked.sh で回した。
 
 1T で道筋が変わる問題: FKBv の `cmp_implint.py` の 1T 種 1 (`res_implint_t1.jsonl`、版 62dd2b913) で、両方解けた 50 問のうち 1 問。
 これに状態が変わった 1 問と、根の比べの assign1-5-8 を足した 3 問。

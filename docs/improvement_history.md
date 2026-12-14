@@ -13754,3 +13754,4 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   ほかの列が (暗黙の) 整数で係数の比も整数なら、暗黙の整数とする (HiGHS の implied integer と同じ考え)。`h` (HiGHS と同じ広い範囲) は含めない。
 - 結果: assign1-5-8 の根の閉じ方 0.092 → 0.337 (HiGHS と同じ)。P58 + lcgproof 60 秒の秒の sgm 比 1T 0.998・4T 0.997。
 - 1T で道筋が変わる問題: binkar10_1 (ノード 2081 → 2431)、neos-911970 (時間切れ → 最適)、assign1-5-8。
+- 確かめ: check_default 全部一致 (基準は書き直さない)、cargo test、fuzz 1T・4T (highspy 1.16.1) 22 本と mip_fuzz_implint 1000 問 1T・4T はどれも bad 0。
