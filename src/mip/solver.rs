@@ -34923,50 +34923,85 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// 試作 `ENOMOTO_MIP_ROOTLPP` ([`rootlpp`]): 根の後の LP プロービング。時間と子の反復の上限は GAP1 u と同じ (外側の上限)、ギャップの門なし、
     /// 止めるのは STAGEEFF の `r`。計測用に、固定した整数列のうち根の LP の解で端数だった数・根の下界の変化・秒を 1 行出す
-    /// 試作 `ENOMOTO_MIP_CUTSTOP_RATE` ([`super::separation::cutstop_rate`]): 今の根の LP (目的値 `z`、定数項込み) で、最も端数の大きい整数列
-    /// (同点は番号の小さい列) を分けた子 2 つの LP を解き、(小さい方の子の伸び, 大きい方の子の伸び, 子の LP 2 回の手間 (ticks)) を返す。
-    /// 子が実行不能なら伸びは打ち切り値までの差。子の LP が反復の上限などで解けなければ `None`。LP の状態と反復の数は戻す。
+    /// 試作 `ENOMOTO_MIP_CUTSTOP_RATE` ([`super::separation::cutstop_rate`]): Knuth の見積もりのために、今の根の LP から葉まで 1 本潜る。
+    /// 各段で最も端数の大きい整数列 (同点は番号の小さい列) を分けた子 2 つの LP を解き、(子 0 の下界, 子 1 の下界, 進んだ子の下界) を残して
+    /// (定数項込み。実行不能・打ち切りは +inf)、生きている子 (下界 < 打ち切り値) の 1 つへ `rng` で進む。子が両方刈られる・LP が整数・
+    /// 子の LP が解けない (反復の上限など)・期限で終わる。LP の状態と反復の数は戻す。返す値は (段の記録, 潜った LP の秒, LP の数)。
     /// 反復の上限は ROOTLPP と同じ (`ENOMOTO_T_MIP_GAP1_PROBE_ITERMULT` × max(根の LP の反復 / 10, 100))
-    pub(super) fn cutrate_branch_probe(&mut self, z: f64) -> Option<(f64, f64, f64)> {
+    pub(super) fn cutrate_knuth_dive(&mut self, rng: &mut u64) -> Option<(Vec<(f64, f64, f64)>, f64, usize)> {
         let p = self.p;
-        let x = self.lp.col_values();
-        let mut best: Option<(f64, usize)> = None;
-        for j in 0..p.n {
-            if !p.is_int[j] || j >= x.len() {
-                continue;
-            }
-            let f = x[j] - x[j].floor();
-            let d = f.min(1.0 - f);
-            if d > FEASTOL && best.is_none_or(|(b, _)| d > b) {
-                best = Some((d, j));
-            }
+        let lim = self.prune_limit();
+        if !lim.is_finite() {
+            return None;
         }
-        let (_, j) = best?;
         let iter_mult = tunable!("ENOMOTO_T_MIP_GAP1_PROBE_ITERMULT", 2.0, f64);
         let itlim = (iter_mult * (self.root_lp_iters as f64 / 10.0).max(100.0)) as u64;
         let saved = self.lp.save_state();
         let it0 = self.lp.total_iterations();
-        let tk0 = crate::ticks::total();
-        let lim = self.prune_limit();
-        let (fl, ce) = (x[j].floor(), x[j].ceil());
-        let mut child = [f64::NAN; 2];
-        for (k, (l, u)) in [(self.dom.lo[j], fl), (ce, self.dom.up[j])].into_iter().enumerate() {
-            self.lp.set_col_bounds(j, l, u);
-            let st = self.lp.solve(&self.limits_k(itlim, 1));
-            child[k] = match st {
-                LpStatus::Optimal => (self.lp.objective() + p.offset).min(lim),
-                LpStatus::Infeasible | LpStatus::ObjectiveBound if !self.lpinf_untrusted(st) => lim,
-                _ => f64::NAN,
-            };
-            self.lp.restore_state(&saved);
+        let t0 = Instant::now();
+        let mut lo: Vec<f64> = self.dom.lo.clone();
+        let mut up: Vec<f64> = self.dom.up.clone();
+        let mut levels: Vec<(f64, f64, f64)> = Vec::new();
+        let mut nlp = 0usize;
+        loop {
+            if self.time_up() {
+                break;
+            }
+            let x = self.lp.col_values();
+            let mut best: Option<(f64, usize)> = None;
+            for j in 0..p.n {
+                if !p.is_int[j] || j >= x.len() {
+                    continue;
+                }
+                let f = x[j] - x[j].floor();
+                let dd = f.min(1.0 - f);
+                if dd > FEASTOL && best.is_none_or(|(b, _)| dd > b) {
+                    best = Some((dd, j));
+                }
+            }
+            let Some((_, j)) = best else { break };
+            let (fl, ce) = (x[j].floor(), x[j].ceil());
+            let here = self.lp.save_state();
+            let mut bnd = [f64::INFINITY; 2];
+            let mut st_child: [Option<_>; 2] = [None, None];
+            let mut bad = false;
+            for (k, (l, u)) in [(lo[j], fl), (ce, up[j])].into_iter().enumerate() {
+                self.lp.set_col_bounds(j, l, u);
+                let st = self.lp.solve(&self.limits_k(itlim, 1));
+                nlp += 1;
+                match st {
+                    LpStatus::Optimal => {
+                        bnd[k] = self.lp.objective() + p.offset;
+                        st_child[k] = Some(self.lp.save_state());
+                    }
+                    LpStatus::Infeasible | LpStatus::ObjectiveBound if !self.lpinf_untrusted(st) => {}
+                    _ => bad = true,
+                }
+                self.lp.restore_state(&here);
+            }
+            if bad {
+                break;
+            }
+            let live: Vec<usize> = (0..2).filter(|&k| bnd[k] < lim).collect();
+            if live.is_empty() {
+                levels.push((bnd[0], bnd[1], f64::INFINITY));
+                break;
+            }
+            let k = live[if live.len() == 2 { (super::hybrid::next_u64(rng) & 1) as usize } else { 0 }];
+            levels.push((bnd[0], bnd[1], bnd[k]));
+            if k == 0 {
+                up[j] = fl;
+            } else {
+                lo[j] = ce;
+            }
+            match st_child[k].take() {
+                Some(st) => self.lp.restore_state(&st),
+                None => break,
+            }
         }
+        self.lp.restore_state(&saved);
         self.lp.set_total_iterations(it0);
-        let tk = (crate::ticks::total() - tk0).max(0.0);
-        if child.iter().any(|c| !c.is_finite()) {
-            return None;
-        }
-        let (a, b) = ((child[0].min(child[1]) - z).max(0.0), (child[0].max(child[1]) - z).max(0.0));
-        Some((a, b, tk))
+        (!levels.is_empty() && nlp > 0).then(|| (levels, t0.elapsed().as_secs_f64(), nlp))
     }
 
     fn rootlpp_probe(&mut self) {
