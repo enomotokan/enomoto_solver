@@ -965,6 +965,11 @@ impl Domain {
         }
     }
 
+    /// 含意の表で文字 `lit` (`2j` = x_j、`2j + 1` = 1 − x_j) と同時に 1 にならない文字の数 (試作 `ENOMOTO_MIP_PRBENUM` の `o` の行の並べ方)
+    pub fn impl_degree(&self, lit: usize) -> usize {
+        self.impl_adj.as_ref().and_then(|a| a.get(lit)).map_or(0, |v| v.len())
+    }
+
     /// 試作 `ENOMOTO_MIP_ROOT_OBJ_PROBE_HULL=2`: 含意 (x_j = v ⇒ y <= b (上限) / y >= b) を表に足す。`list` は (j, v, y, 上限か, b)。
     /// 足したら、今の定義域で成り立つ向き (固定済みの x_j・範囲を外れた y) も待ち行列に積む。呼び手が [`Self::propagate`] する。根で呼ぶこと
     pub fn add_bound_implications(&mut self, p: &MipProblem, list: &[(usize, usize, usize, bool, f64)]) {
