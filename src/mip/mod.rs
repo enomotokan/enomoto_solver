@@ -84,6 +84,7 @@ mod subb;
 mod alns_cp;
 mod lcgnbr;
 mod vblift;
+mod lazyprobe;
 pub(crate) mod blocklns;
 pub(crate) mod sympre;
 mod sympre0;
