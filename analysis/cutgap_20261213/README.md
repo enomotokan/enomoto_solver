@@ -960,3 +960,10 @@ neos859080・neos-960392・neos-3083819-nubu・mas76 (Gzxc の挙げた問題)�
 - 縮むのは LP が主の問題 (net12) だけ。LP の写しの手間と、捨てるラウンドの分で、ほかは同じか遅くなる。
 - 分離も並べるには、sepstate 3.2 (Solver 抜きの分離) が要る。ただし 4T では分離が既にコアを使うので、見込みは小さい。
   4T の比べの合計は 69 問で 26.7 秒、並べて縮む上限はその半分未満。
+
+### 15.4 打ち切り (HEAD5 の依頼 2026-12-14)
+
+- 対の計測は回さず、`CUTSEL_PROBE_PAR` を消した (印・`ProbeSide`・`probe_swap`・`probe_par_ok`・`probe_pair`・`probe_pair_run`・呼び出しの分かれ道・`ProbeEnd`/`ProbeResume` の Clone)。
+- 理由: 比べは分離が主で、LP だけを並べても壁時計は縮まない (比の幾何平均 1.027、15.2 節)。
+- `probe_cut_mode_r` を 4 つ (`probe_begin`・`probe_pre`・`probe_post`・`probe_finish`) に分けた形と `ProbeRun` は残す (sepstate の 2c で使う。振る舞いは変えない)。
+- 戻し方: `git show 788527a2d -- src/mip/separation.rs | git apply` (消した後の先端に当てる。分けた形の部分は既にあるので、ずれるときは手で当てる)。
