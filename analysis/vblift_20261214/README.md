@@ -42,3 +42,16 @@ aggregation」(presolve/HPresolveVarBndAggregation.cpp、analysis/highsgap_20261
 書き換えたのは 7 問だけ: atlanta-ip (l 22 項・m 44 行)、bab2 (1)、bnatt500 (9)、gfd-schedulen180f7d50m30k18 (10)、
 irish-electricity (167)、neos-3555904-turama (2)、neos-5104907-jarama (6)。square47 は 5 秒では前処理が終わらず不明。
 ほかの 93 問は書き換えがなく、既定と同じ道筋。比べはこの 7 問 + waihi + square47 に絞る (`run.py`)。
+
+## 根の LP が重くなる理由 (waihi、HEAD5 の頼み)
+
+前処理の後の問題 (`ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED`) を HiGHS 1.16.1 の LP (前処理なし、1 スレッド) で解いた:
+
+| 問題 | 根の LP | HiGHS 双対 | HiGHS 主 | 当方 (根の LP) |
+|---|---|---|---|---|
+| 既定の前処理の後 (行 167289) | 0.37 | 2834 反復・3.5 秒 | 5224 反復・10.4 秒 | 3558 反復・約 9 秒 |
+| VBLIFT (l・m) の後 (行 84204) | 7.5 | 25159 反復・28.5 秒 | 23825 反復・14.8 秒 | 38113 反復・約 70 秒 |
+
+HiGHS でも反復が 9 倍・時間が 8 倍になり、当方と HiGHS の比 (約 2.5 倍) は前後で同じ。まとめた 145 本の行 `z ≥ Σ c_i x_i` (1 本に
+x が数百) で LP が退化しやすく重くなるもので、VBLIFT の作りの問題ではない。持ち上げだけ (`l`) では LP は 0.37 のままなので、`m` は外せない。
+(HiGHS 単独の前処理は 1719 行しかまとめず (境界 5)、根の LP は 818 反復。)
