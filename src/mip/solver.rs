@@ -2790,6 +2790,15 @@ pub(super) struct Solver<'a, L: MipLp> {
     pool2_diag_taken: Vec<(usize, u64)>,
 }
 
+
+/// 試作 `ENOMOTO_MIP_POOLDON` (既定は切、HEAD5 経由の利用者の依頼、analysis/lcgprimal_20261211 の 17 節の木の終わりの遊び): 木を分け合う時の
+/// ノードの渡し方。値の文字:
+/// - `p`: 潜りの子 (次に処理するノード) を持っていれば、待っているスレッドに手元の待ち行列の 1 つ目から渡す (前の形は手元に 2 つ要った)
+pub(super) fn pool_don(c: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_POOLDON").filter(|v| *v != "0" && *v != "off").unwrap_or("").to_string()).contains(c)
+}
+
 /// 診断用 (`ENOMOTO_MIP_POOL1_DIAG` = 秒、既定 0 = 出さない)。
 fn pool1_diag_secs() -> f64 {
     tunable!("ENOMOTO_MIP_POOL1_DIAG", 0.0, f64)
@@ -21168,7 +21177,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if let Some(pool) = &self.pool {
                 use std::sync::atomic::Ordering;
                 let (idle, len) = (pool.idle.load(Ordering::Relaxed), pool.len.load(Ordering::Relaxed));
-                if idle > len && self.queue.len() >= 2 && self.pool_hold.is_none() {
+                // 試作 `ENOMOTO_MIP_POOLDON` の `p` ([`pool_don`]): 潜りの子 (次に処理するノード) を持っていれば、手元の待ち行列は 1 つから渡す
+                // (自分の次のノードは潜りの子で足りる)。前の形は手元に 2 つ要るので、子を作る次のノードの処理が終わるまで待つスレッドが残った
+                let keep = if pool_don('p') && plunge.is_some() { 1 } else { 2 };
+                if idle > len && self.queue.len() >= keep && self.pool_hold.is_none() {
                     self.pool_donate(idle - len);
                 }
                 // `ENOMOTO_T_MIP_TREE_LOCAL_CAP` = K (既定 1000、0 で使わない): 自分の待ち行列を K ノードまでにし、超えた分は下界の
@@ -42948,7 +42960,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
     }
 
-    /// 待っているスレッド `want` 本に、自分の待ち行列の下界の小さいノードを渡す (自分の待ち行列の半分まで)。
+    /// 待っているスレッド `want` 本に、自分の待ち行列の下界の小さいノードを渡す (自分の待ち行列の半分まで。[`pool_don`] の `p` で
+    /// 潜りの子を持っている時は、待ち行列の全部まで)。
     fn pool_donate(&mut self, want: usize) {
         use std::sync::atomic::Ordering;
         let Some(pool) = self.pool.clone() else { return };
@@ -45447,7 +45460,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("TREEPAR: {}", r.line(z));
             }
         }
-        if let Some(t) = self.nlt.as_ref() {
+        // 木のノードを 1 つも選ばなかった物 (根で解けた、根の並列・再始動の補助の物など) は出さない
+        // (前は全部 0 の行が混じり、集計で紛らわしかった)
+        if let Some(t) = self.nlt.as_ref().filter(|t| t.n.iter().sum::<u64>() > 0) {
             eprintln!("MIP: NODELPTS tid {} end nodes {}: {}", self.pool_tid, self.nodes, t.line());
         }
         if self.slp1 && stronglp1_has('a') {
