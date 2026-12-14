@@ -1,17 +1,19 @@
-"""NODELPTS の計測 (res_s*.jsonl) をまとめる: python analysis/nodelpts_20261211/summarize.py
+"""NODELPTS の計測 (res_s*.jsonl) をまとめる: python analysis/nodelpts_20261211/summarize.py [tag]
+(tag を付けると res<tag>_s*.jsonl をまとめる。例: 12 で NODELPTS=12 の計測)
 - 対は (問題, スレッド数, 上限, 種)。腕 def と nlt を比べる。
 - 解けた = optimal か infeasible (memory_limit は解けなかった扱い)。時間は上限で頭打ち (解けなければ上限)。
 - 時間比は shifted geometric mean (shift 1 秒) の nlt / def。どちらかが解けた対だけで取る。
 - primal-dual gap = |obj - bound| / max(|obj|, |bound|) (解なしは 1)。両方とも解けなかった対の算術平均。
 - 腕の選ばれた回数は NODELPTS の途中の行 (64・128・… ノードごと) の各 tid の増分を足す (回数が減ったら再始動などの新しい列とみる。
   nlt_lines は最後の 120 行だけなので、長い解き方では始めの方が欠ける)
-  (終わりの行 "end" は木を回さない元のソルバーの値なので 0 になる。使わない)。"""
+  (終わりの行 "end" は使わない。edcb2efff の版では、木のノードを選ばなかった物 (根で解けた、根の並列・再始動の補助の物) も全部 0 の行を出していた)。"""
 import json, math, re, sys
 from collections import defaultdict
 from pathlib import Path
 D = Path(__file__).resolve().parent
 rows = []
-for f in sorted(D.glob("res_s*.jsonl")):
+TAG = sys.argv[1] if len(sys.argv) > 1 else ""
+for f in sorted(D.glob(f"res{TAG}_s*.jsonl")):
     for l in f.read_text().splitlines():
         if l.strip(): rows.append(json.loads(l))
 by = defaultdict(dict)
@@ -73,7 +75,7 @@ for k, v in by.items():
     for a, r in v.items():
         if r["result"].get("status") not in SOLVED + ("time_limit", "memory_limit"): bad.append((k, a, r["result"].get("status")))
 out.append(f"目的値の食い違い・異常な状態: {bad if bad else 'なし'}")
-for grp in [("cpsat", 1), ("cpsat", 4), ("p58", 1), ("p58", 4)]:
+for grp in [("cpsat", 1), ("cpsat", 4), ("p58", 1), ("p58", 4)]:  # 腕の印は def と nlt (nlt の値は分担表の nodelpts)
     ks = [k for k in by if k[4] == grp[0] and k[1] == grp[1] and set(by[k]) == {"def", "nlt"}]
     if not ks: continue
     sd = sum(by[k]["def"]["result"]["status"] in SOLVED for k in ks)

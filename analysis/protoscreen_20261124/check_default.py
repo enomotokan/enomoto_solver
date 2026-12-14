@@ -145,6 +145,10 @@ analysis/deadline_20261213 の 5 節) で mik-250-20-75-4 のノード数が 228
 2026-12-13 (3 回目): `ENOMOTO_T_CUTSEL_HIGHS_MAXPAR` の既定 0.1 → 0.5 (par05、analysis/worse_dual2_20261212 の 18 節・22 節) で exp-1-500-5-5 のノード数が 0 → 1、
 qnet1 のノード数が 16 → 56 に変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。`ENOMOTO_T_CUTSEL_HIGHS_MAXPAR=0.1` を引数で渡すと
 前の基準と全部一致する。
+2026-12-14 (LATTICEK): `ENOMOTO_MIP_HNFPRE_LAT` の文字 `k` (markshare 型を目的値の水準ごとの格子点の列挙で解く層、HEAD5 の依頼・利用者の承認) の
+既定化で markshare_4_0 のノード数が 342452 → 2815 に変わった (層の列挙のノード数。目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。
+markshare_4_0 は markshare 型そのもので、層が 0.005 秒で最適を示す。ほかの 5 問は型に当たらず一致。`ENOMOTO_MIP_HNFPRE_LAT=0` を引数で渡すと
+前の基準と全部一致する (analysis/latticek_20261211)。
 """
 import json, os, subprocess, sys
 from pathlib import Path
