@@ -4164,6 +4164,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 select_cuts(cands, max_cuts, p)
             };
             CUTSEL_DENS_SCALE.with(|v| v.set(0.0));
+            if env_str!("ENOMOTO_MIP_DEBUG_CHOSEN_TRACE").is_some() && !self.params.submip { eprintln!("CHOSEN_TRACE round {round} after_select: {}", chosen.iter().map(|c| format!("{}:{}", c.src, c.coefs.len())).collect::<Vec<_>>().join(" ")); }
             let chosen = if face_cands.is_empty() {
                 chosen
             } else {
@@ -4178,6 +4179,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 chosen
             };
             let mut chosen = chosen;
+            if env_str!("ENOMOTO_MIP_DEBUG_CHOSEN_TRACE").is_some() && !self.params.submip { eprintln!("CHOSEN_TRACE round {round} after_face: {}", chosen.iter().map(|c| format!("{}:{}", c.src, c.coefs.len())).collect::<Vec<_>>().join(" ")); }
             if super::linpre::on() {
                 super::linpre::note(0, chosen.iter().filter(|c| c.src == sepprof::SRC_POOL && c.sub == super::linpre::SUB).count());
             }
@@ -4246,6 +4248,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                 }
             }
+            if env_str!("ENOMOTO_MIP_DEBUG_CHOSEN_TRACE").is_some() && !self.params.submip { eprintln!("CHOSEN_TRACE round {round} before_quota_cuts: {}", chosen.iter().map(|c| format!("{}:{}", c.src, c.coefs.len())).collect::<Vec<_>>().join(" ")); }
             if !quota_cuts.is_empty() {
                 if self.params.verbose && env_str!("ENOMOTO_MIP_DEBUG_AGG_QUOTA").is_some() {
                     eprintln!("MIP: cut round {round}: {} cuts by the aggregation quota, {} by the selection", quota_cuts.len(), chosen.len());
@@ -4288,6 +4291,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
             // 選択の上限まで採ったか (選択を通さないカットは数えない)
+            if env_str!("ENOMOTO_MIP_DEBUG_CHOSEN_TRACE").is_some() && !self.params.submip { eprintln!("CHOSEN_TRACE round {round} before_quota_full: {}", chosen.iter().map(|c| format!("{}:{}", c.src, c.coefs.len())).collect::<Vec<_>>().join(" ")); }
             let quota_full = chosen.len() >= max_cuts && ncands >= 2 * max_cuts;
             chosen.extend(forced);
             // 試作 `ENOMOTO_MIP_NODECNT` の `r`: 根で採ったカットの指紋と出どころ (経路集約か) を覚える ([`Self::nc_root_decide`])
@@ -4366,6 +4370,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if !self.params.submip && env_def!("ENOMOTO_MIP_CUT_CLIQUE_EXTEND", "1").is_some() {
                 self.extend_clique_cuts(&mut chosen, &x, round);
+            if env_str!("ENOMOTO_MIP_DEBUG_CHOSEN_TRACE").is_some() && !self.params.submip { eprintln!("CHOSEN_TRACE round {round} after_extend: {}", chosen.iter().map(|c| format!("{}:{}", c.src, c.coefs.len())).collect::<Vec<_>>().join(" ")); }
             }
             if sl_on {
                 self.sl_prepare(&chosen, &x);
@@ -5862,6 +5867,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.cut_pool_nnz,
                 first_obj + p.offset,
                 self.lp.objective() + p.offset
+            );
+        }
+        if self.params.verbose && cutintscale_on() {
+            eprintln!(
+                "MIP: CUTINTSCALE: {} cuts scaled to integral coefficients, {} with the right-hand side rounded down (all threads, cumulative)",
+                CUTINTSCALE_STATS[0].load(std::sync::atomic::Ordering::Relaxed),
+                CUTINTSCALE_STATS[1].load(std::sync::atomic::Ordering::Relaxed)
             );
         }
         self.lp_probe_diag("cut loop done");
@@ -9685,6 +9697,38 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         self.lzp.implied = lzp_implied;
+        // 試作 `ENOMOTO_MIP_IBAGG` ([`super::ibagg`]、既定は切): 集約した結びつき `Σ a_i x_i ≤ M y + b` を分けた `x_k ≤ b_k + (u_k − b_k) y` を、
+        // 根で違反するものだけ全部足す (implied bound カットと同じく選びを通さない)。u_k は行から出る上限も使う (列の上限が無限でも作れる)
+        if !light && super::ibagg::on() && self.sep_src_on(sepprof::SRC_IMPLBD, light) {
+            let links = match &self.ibagg_links {
+                Some(l) => l.clone(),
+                None => {
+                    let l = std::rc::Rc::new(super::ibagg::links(p));
+                    if self.params.verbose {
+                        eprintln!("MIP: IBAGG: {} links", l.len());
+                    }
+                    self.ibagg_links = Some(l.clone());
+                    l
+                }
+            };
+            let n0 = cands.len();
+            for lk in links.iter() {
+                let (y, k) = (lk.y as usize, lk.k as usize);
+                if sglo[y] == sgup[y] {
+                    continue;
+                }
+                let d = lk.u - lk.b;
+                let act = x[k] - d * x[y];
+                let nrm = (1.0 + d * d).sqrt();
+                if act - lk.b > 1e-6 * nrm * (1.0 + lk.b.abs()) {
+                    let coefs = if y < k { vec![(y, -d), (k, 1.0)] } else { vec![(k, 1.0), (y, -d)] };
+                    push(Some(RawCut { coefs, rhs: lk.b, kind: 0 }), &mut cands, self);
+                }
+            }
+            for c in &mut cands[n0..] {
+                c.forced = true;
+            }
+        }
         tag(&mut cands[nsrc0..], sepprof::SRC_IMPLBD);
         nsrc0 = cands.len();
         sepprof::lap(sepprof::T_IMPLBD, &mut lap);
@@ -11608,6 +11652,54 @@ fn finish_cut_impl_ws(
             }
         }
     }
+    // 試作 `ENOMOTO_MIP_CUTINTSCALE` (既定は切、analysis/highsgap_20261214 の 11 節): 台の列が全部整数なら、係数を整数にする倍率
+    // (最小の係数との比の共通の分母、1 万まで) を掛けて係数を整数に丸め、右辺を切り下げる (HiGHS の `postprocessCut`、
+    // H/mip/HighsCutGeneration.cpp:827-873)。丸めで係数が増えた列は上限、減った列は下限で右辺を補ってから切り下げる
+    if cutintscale_on() && !coefs.is_empty() && coefs.iter().all(|&(j, _)| is_int[j]) {
+        let cmin = coefs.iter().map(|&(_, c)| c.abs()).fold(f64::INFINITY, f64::min);
+        let cmax = coefs.iter().map(|&(_, c)| c.abs()).fold(0.0, f64::max);
+        if cmin > 0.0 && cmin.is_finite() {
+            let alphas: Vec<f64> = coefs.iter().map(|&(_, c)| c.abs() / cmin).collect();
+            if let Some(q) = super::cmirdelta::common_denominator(&alphas, 10_000) {
+                let s = q as f64 / cmin;
+                if s * cmax <= 1e6 && (rhs * s).abs() <= 1e12 {
+                    let mut r = rhs * s;
+                    let mut ok = true;
+                    let mut nc: Vec<(usize, f64)> = Vec::with_capacity(coefs.len());
+                    for &(j, c) in coefs.iter() {
+                        let v = c * s;
+                        let k = v.round();
+                        let d = v - k;
+                        if d < 0.0 {
+                            if !up[j].is_finite() {
+                                ok = false;
+                                break;
+                            }
+                            r -= d * up[j];
+                        } else if d > 0.0 {
+                            if !lo[j].is_finite() {
+                                ok = false;
+                                break;
+                            }
+                            r -= d * lo[j];
+                        }
+                        if k != 0.0 {
+                            nc.push((j, k));
+                        }
+                    }
+                    if ok && !nc.is_empty() && r.is_finite() {
+                        let r1 = (r + 1e-6).floor();
+                        CUTINTSCALE_STATS[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if r1 < r - 1e-6 {
+                            CUTINTSCALE_STATS[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        }
+                        coefs = nc;
+                        rhs = r1;
+                    }
+                }
+            }
+        }
+    }
     // 試作 `ENOMOTO_MIP_CUTCLQ` (既定は切、[`super::cutclq`]): 上の 1 行の締めの後、0-1 列の係数をクリークの表で締める。締められなかったカットで
     // 表を引く手間は、仕上げたカットの手間 (生のカットの項・代入した LP の行の非零と、仕上げた係数の数) の合計まで ([`super::cutclq::tighten`])
     if super::cutclq::on() {
@@ -12707,3 +12799,11 @@ fn base_term_keep(a: f64, k: usize, n: usize, vars: &super::cuts::CutVars, thr: 
     let m = vars.lo[k].abs().max(vars.up[k].abs());
     !(a.abs() * m <= thr)
 }
+
+/// 試作 `ENOMOTO_MIP_CUTINTSCALE` (既定は切): 台が全部整数のカットの係数を整数にそろえ、右辺を切り下げる ([`finish_cut_impl_ws`])
+fn cutintscale_on() -> bool {
+    env_str!("ENOMOTO_MIP_CUTINTSCALE").is_some_and(|v| v != "0" && v != "off")
+}
+
+/// `ENOMOTO_MIP_CUTINTSCALE` の数え: [整数にそろえたカット, そのうち右辺が切り下がったもの]
+pub(super) static CUTINTSCALE_STATS: [std::sync::atomic::AtomicU64; 2] = [std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0)];

@@ -77,6 +77,7 @@ struct Fj {
     nmoves: u64,
     /// 目的の項の単位 (試作 `ENOMOTO_MIP_LSBOOST` の `o` なら 1 / 費用の絶対値の平均 (非零の費用で)、ほかは 1)
     obj_scale: f64,
+    fresh: bool,
     weight_inc: f64,
     effort: u64,
     eq_tol: f64,
@@ -286,6 +287,15 @@ impl Fj {
         if !self.violated.is_empty() {
             let k = (self.next_u64() % self.violated.len() as u64) as usize;
             let ci = self.violated[k] as usize;
+            // 試作 `ENOMOTO_MIP_FJ_FRESH` (analysis/typegap_20261214 の候補 B): 跳び先の値は列が動いたときにしか計算し直さないので、
+            // ほかの列の動きで古くなる (turia の目的の列 z は、最初の 0 のまま min-max の行を満たす値へ跳ばない)。違反の行から選ぶときに、
+            // その行の列の跳び先と点数を今の点で計算し直す (手間は行の列の列の長さの和)
+            if self.fresh {
+                for k in 0..self.cons[ci].coeffs.len() {
+                    let j = self.cons[ci].coeffs[k].0 as usize;
+                    self.reset_moves(j);
+                }
+            }
             if self.uniform() < 0.01 {
                 let k = (self.next_u64() % self.cons[ci].coeffs.len() as u64) as usize;
                 return self.cons[ci].coeffs[k].0 as usize;
@@ -518,6 +528,7 @@ fn fj_build(p: &super::problem::MipProblem, lo: &[f64], up: &[f64], start: Optio
             1.0
         },
         weight_inc: 1.0,
+        fresh: env_str!("ENOMOTO_MIP_FJ_FRESH").is_some(),
         effort: 0,
         eq_tol: 1e-9,
         viol_tol: feastol,
@@ -640,12 +651,6 @@ pub(crate) fn root_hold(name: &'static str, extra: usize) {
     if extra > 0 && root_on() {
         ROOT_HOLDS.with(|h| h.borrow_mut().push((name, ParHold::enter(extra))));
     }
-}
-
-/// `c`: 手伝いのスレッドが自分で持つ見張り (スレッドに移し、スレッドの終わりで落とす。決まった所で下ろす [`root_hold`] と違い、
-/// 空きの数が時刻で決まる)。口を使わないなら何もしない見張り
-pub(crate) fn thread_hold(extra: usize) -> ParHold {
-    ParHold::enter(if root_on() { extra } else { 0 })
 }
 
 /// `c`: 名前 `name` の区間の本数
