@@ -8645,7 +8645,7 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
             eprintln!("MIP: presolve: tightened {tightened} coefficients (skipped {skipped} in rows redundant within tolerance), normalized {normalized} integer rows");
         }
     }
-    // 試作 `ENOMOTO_MIP_VBLIFT` ([`vblift`]、既定では使わない): 0-1 の `x ≤ y` の行を使って片側の行から y の項を落とす
+    // `ENOMOTO_MIP_VBLIFT` ([`vblift`]、2026-12-14 に `lmg` を既定に、`=0`・`off` で切): 0-1 の `x ≤ y` の行を使って片側の行から y の項を落とし、変数の下限の行をクリークでまとめる
     if vblift::on() && !submip {
         // `g`: 書き換えの前の行を控え、まとめが無ければ全部、あれば `m` に使われなかった `l` の書き換えを元に戻す
         let gate = vblift::has('g');
@@ -17182,6 +17182,36 @@ mod tests {
         assert_eq!(r.status, MipStatus::Optimal);
         let z = r.objective.unwrap();
         assert!(z <= -10.9 + 1e-6, "objective {z} (expected -10.9)");
+    }
+
+    /// `ENOMOTO_MIP_LCGTCLK` (analysis/lcgtclk_20261214): 同じプロセスで 4 スレッドの求解を 2 つ同時に回しても、どちらも 1 スレッドと同じ最適値を返す
+    /// (専用スレッドの区切りの状態は求解ごとの [`lcgthread::Shared`] に持つ。前の試作の静的な欄では 2 つの求解の木の手間が混ざった)
+    #[test]
+    fn two_concurrent_4t_solves_keep_their_own_lcg_slices() {
+        // 0-1 の多次元ナップサック (列 80・行 4、係数は決まった擬似乱数。4 スレッドでは木に入り、専用スレッドが区切りを回す: `LCGTK_DIAG=2` で 2 つの求解の合計 4 区切り)。最大化 = 価値の符号を変えて最小化
+        let build = |seed: u64| {
+            let n = 80;
+            let mut s = seed;
+            let mut rnd = move |m: u64| {
+                s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                ((s >> 33) % m) as f64 + 1.0
+            };
+            let cost: Vec<f64> = (0..n).map(|_| -rnd(50)).collect();
+            let rows: Vec<Vec<(usize, f64)>> = (0..4).map(|_| (0..n).map(|j| (j, rnd(40))).collect()).collect();
+            let row_up: Vec<f64> = rows.iter().map(|r| r.iter().map(|&(_, a)| a).sum::<f64>() * 0.3).map(f64::floor).collect();
+            MipProblem::from_rows(vec![0.0; n], vec![1.0; n], cost, 0.0, 1.0, vec![true; n], rows, vec![f64::NEG_INFINITY; 4], row_up)
+        };
+        let (p1, p2) = (build(11), build(29));
+        let one = |p: &MipProblem| solve_problem(p, MipParams { rel_gap: 1e-9, threads: 1, ..MipParams::default() }, true).objective.unwrap();
+        let (z1, z2) = (one(&p1), one(&p2));
+        let (q1, q2) = (p1.clone(), p2.clone());
+        let h1 = std::thread::spawn(move || solve_problem(&q1, MipParams { rel_gap: 1e-9, threads: 4, ..MipParams::default() }, true));
+        let h2 = std::thread::spawn(move || solve_problem(&q2, MipParams { rel_gap: 1e-9, threads: 4, ..MipParams::default() }, true));
+        let (r1, r2) = (h1.join().unwrap(), h2.join().unwrap());
+        assert_eq!(r1.status, MipStatus::Optimal);
+        assert_eq!(r2.status, MipStatus::Optimal);
+        assert!((r1.objective.unwrap() - z1).abs() <= 1e-6, "{:?} vs {z1}", r1.objective);
+        assert!((r2.objective.unwrap() - z2).abs() <= 1e-6, "{:?} vs {z2}", r2.objective);
     }
 
     /// 実行不能な問題を「最適」と答えた例 (analysis/objint_20261112/wrong_seed14.py、analysis/wrongans_20261112.md): 2 行目と 3 行目が
