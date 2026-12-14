@@ -157,6 +157,9 @@ markshare_4_0 は markshare 型そのもので、層が 0.005 秒で最適を示
 立てず、残りのヒューリスティクスを飛ばさずに回す。HEAD5 の依頼・利用者の決定、analysis/cutgap_20261213 の 6.8 節) で qnet1 のノード数が 56 → 6、
 mik-250-20-75-4 のノード数が 5745 → 11421 に変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。2 問とも根のヒューリスティクスの後で
 早めの再スタートを決めて再スタートしなかった問題 (qnet1 は 4 回、mik は 1 回断る)。`ENOMOTO_MIP_RR2_HEURRESUME=0` を引数で渡すと前の基準と全部一致する。
+2026-12-14 (ALNSARM): `ENOMOTO_MIP_ALNS_ARMS` の既定化 (ALNS-CP に近傍 crossover・dins を足し、試しの段を腕ごとに 1 回ずつの巡回にする。
+HEAD5 の依頼・利用者の決定、analysis/alnsarm_20261213 の 4 節) で mik-250-20-75-4 のノード数が 11421 → 8713 に変わった (目的値は同じ。
+2 回解いて同じ) ので、`ref_default.json` を書き直した。`ENOMOTO_MIP_ALNS_ARMS=0` を引数で渡すと前の基準と全部一致する。
 """
 import json, os, subprocess, sys
 from pathlib import Path
