@@ -676,8 +676,13 @@ thread_local! {
 }
 
 fn hold_wanted() -> bool {
+    // 止めの合図が立っていれば、どちらの印でも休まない (止める側が join で待つ。[`FJ_HOLD`] も、それを立てた根の LP の区間から
+    // 下ろさずに抜けて join する道 (1 スレッドの根の LCG で閉じたとき) があるので、合図を先に見る)
+    if HOLD_STOP.with(|h| h.borrow().as_ref().is_some_and(|f| f())) {
+        return false;
+    }
     (FJ_THREAD.with(|f| f.get()) && FJ_HOLD.load(std::sync::atomic::Ordering::Relaxed))
-        || (SEARCH_ID.with(|f| f.get()).is_some_and(|i| i >= free_cores()) && !HOLD_STOP.with(|h| h.borrow().as_ref().is_some_and(|f| f())))
+        || SEARCH_ID.with(|f| f.get()).is_some_and(|i| i >= free_cores())
 }
 
 /// 解探しのスレッドの休みの点 (区切りで呼ぶ)。休む印が立っていれば下りるまで待ち、待った秒を時間の枠に足す
