@@ -811,3 +811,25 @@ neos859080・neos-960392・neos-3083819-nubu・mas76 (Gzxc の挙げた問題)�
     2 問ともヒューリスティクスの後の早めの再スタートを断る問題なので、基準を書き直した (`=0` で前の基準と全部一致)。
   - fuzz (`fuzz.sh def`、印なし、本当の 1T・4T、highspy 1.16.1): 14 本 × 2 とも bad 0 (tiny の refbad 1 は seed 134 の比べ先の HiGHS の誤り)。
     cargo test 542 件が通る。
+
+## 12. check_default の qnet1 の食い違い: LAZYPROBE が既定で入っていた (HEAD5 の依頼 2026-12-14)
+
+- 報告 (JJTM): 先端 9d659c8e11 で check_default の qnet1 だけが基準と違った (ノード 56 → 27、目的値は同じ)。07:34 の版 357cc00f25 では全部一致。
+- 再現: 9d659c8e11 をビルドして 2 回回し、2 回とも 27 (決定的)。
+- 二分探索 (357cc00f25..9d659c8e11 の src、`git bisect run`): 最初に変わったのは 194c300e1 (FKBv の試作 `ENOMOTO_MIP_LAZYPROBE`、
+  コミットの説明は「既定は切」)。PRBENUM bm (f503fc2cd)・PARSB q (fe6a33c82) の後の版 8da059eb3 では 56 のまま。
+- 原因:
+  - `lazyprobe.rs` の `flags()` が `env_def!("ENOMOTO_MIP_LAZYPROBE", "0")` だった。
+  - `env_def!` は、環境変数が `0`・`off` に設定されたときだけ None を返し、未設定のときは既定の文字列を Some で返す。
+  - そのため印なしで Some("0") になり、根のカットのループで毎ラウンド `lazyprobe_round` が動いていた。
+- 影響した版: 194c300e1 が先端に入った 044a5d274 (10:45 UTC ごろ) から、FKBv の直し 01133c0df の前まで (9d659c8e11・ac7e1a85d・7d25855f2 を含む)。
+  - その間の check_default の qnet1 は、9d659c8e11 で 27、ac7e1a85d で 16 (基準 6)。
+  - `ENOMOTO_MIP_LAZYPROBE=0` を付けると全部一致した。
+- 直し: `flags()` を `env_str!("ENOMOTO_MIP_LAZYPROBE").filter(|v| *v != "0" && *v != "off")` にした (未設定・`0`・`off` で切)。中身は変えていない。
+  同じ直しを FKBv も 01133c0df で push しており、取り込みでは FKBv の形 (同じ中身) を使った。
+- 同じ取り違えの見回し: src 全体で `env_def!` に既定値 `"0"`・`"off"`・`""` を渡している所を探した。
+  ほかは hybrid.rs の `ENOMOTO_MIP_LCGMEM` だけで、値が `"1"` かどうかで見ているので正しく切。
+- 確かめ:
+  - check_default は今の基準と全部一致。`ENOMOTO_MIP_LAZYPROBE=1` を付けたときだけ qnet1 が変わる。
+  - 01133c0df を含む先端 1afea9853 でビルドし直して確かめた。check_default は全部一致、未設定で LAZYPROBE は切。
+  - fuzz (`fuzz.sh def`、印なし、本当の 1T・4T、highspy 1.16.1) は 14 本 × 2 とも bad 0。cargo test 542 件が通る。

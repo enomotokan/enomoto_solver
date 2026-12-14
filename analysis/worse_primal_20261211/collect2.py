@@ -17,7 +17,7 @@ HEAVY = ["bab2", "neos-2075418-temuka", "s250r10", "ex10", "qap10", "n2seq36q"] 
 PROBS = HEAVY + P58 + [p for p in P19 if p not in P58 and p not in HEAVY]
 OUT = D / f"lcgtk2_{name}.jsonl"
 done = {json.loads(l)["problem"] for l in open(OUT)} if OUT.exists() else set()
-pat = re.compile(r"LCGTK2: wall ([0-9.e-]+) ticks ([0-9.e+-]+) extra (\d) conflicts (\d+) learned (\d+) lits (\d+) raw \[([0-9, ]*)\] lx \[([0-9, ]*)\]")
+pat = re.compile(r"LCGTK2: (?:thr \S+ )?wall ([0-9.e-]+) ticks ([0-9.e+-]+) extra (\d) conflicts (\d+) learned (\d+) lits (\d+) raw \[([0-9, ]*)\] lx \[([0-9, ]*)\]")
 for p in PROBS:
     rb.fetch(p, WT / ".miplib_cache")
 
