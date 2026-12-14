@@ -1154,7 +1154,7 @@ fn pre1t_fj(prob: &MipProblem) {
     if super::heuristics::fj_feas_extend(prob) || prob.n == 0 {
         return;
     }
-    let win = if tl.is_finite() { (tunable!("ENOMOTO_T_MIP_FJ_TIME_FRAC", 0.05, f64) * tl).min(5.0) } else { 5.0 };
+    let win = if tl.is_finite() { (tunable!("ENOMOTO_T_MIP_FJ_TIME_FRAC", 0.05, f64) * tl).min(tunable!("ENOMOTO_T_MIP_PRE1T_FJ_MAX", 5.0, f64)) } else { tunable!("ENOMOTO_T_MIP_PRE1T_FJ_MAX", 5.0, f64) };
     let cap = if tl.is_finite() { win.min((tl - t0.elapsed().as_secs_f64()).max(0.0)) } else { win };
     if cap <= 0.0 {
         return;
