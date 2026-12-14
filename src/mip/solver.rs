@@ -9825,7 +9825,12 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
             // 試作 `ENOMOTO_MIP_IMPLINT_TU2` (src/mip/implint_tu.rs)
             super::implint_tu::cut_mask(p, params.verbose && !params.submip)
         } else {
-            p.implied_integers()
+            let b = p.implied_integers();
+            // 診断 `ENOMOTO_MIP_IMPLINT_SCALE_LOG` (src/mip/implint_scale.rs): 倍率つきの暗黙の整数の本数を出す (振る舞いは変えない)
+            if env_str!("ENOMOTO_MIP_IMPLINT_SCALE_LOG").is_some() && !params.submip {
+                super::implint_scale::log(p, &b);
+            }
+            b
         },
         cut_imp: if super::implint_tu::tu2_on() && super::implint_tu::tu2_flag('a') {
             let b = p.implied_integers();
