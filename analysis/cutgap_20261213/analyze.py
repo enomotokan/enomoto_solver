@@ -64,7 +64,10 @@ for p in sorted({k[0] for k in rows}):
                     cg_o=co, cg_h=ch, cgc_o=co2, cgc_h=ch2,
                     st_o=(o.get("result") or {}).get("status"), done_o=rootdone(o), st_h=(h.get("result") or {}).get("status"),
                     rs_h=h.get("restarts"), w_o=o["wall"], w_h=h["wall"]))
-json.dump(out, open(os.path.join(here, "summary.json"), "w"), indent=0)
+# 既定の res.jsonl のときだけ summary.json に書く (皆が HiGHS の根の LP の基準として読む。2026-12-14 に一部の問題の集計で上書きした事故の後)。
+# 別の結果ファイルの集計は summary_<その名前>.json に書く
+out_name = "summary.json" if os.path.abspath(src) == os.path.join(here, "res.jsonl") else "summary_" + os.path.splitext(os.path.basename(src))[0] + ".json"
+json.dump(out, open(os.path.join(here, out_name), "w"), indent=0)
 f = lambda x: "  -  " if x is None else f"{x:5.2f}"
 print(f"{'problem':32s} cg_o  cg_h  diff  cgco  cgch  st_o / st_h")
 worse = [r for r in out if r["cg_o"] is not None and r["cg_h"] is not None and r["cg_h"] - r["cg_o"] >= 0.2 and r["done_o"]]

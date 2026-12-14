@@ -104,79 +104,87 @@ pub(crate) fn has(c: char) -> bool {
     on() && val().contains(c)
 }
 
-/// 試作 `ENOMOTO_MIP_LCGTCLK` (既定は切。analysis/lcgtclk_20261214、HEAD5 経由の利用者の決定): 専用スレッドの普通の区切りを、LCG 自身の手間
-/// ([`crate::ticks::total`] の `budget_ticks`) でなく木の手間の進みで止める。予算 (前の区切りの間の木の手間の進み) と止め方が同じ木の時計になり、
-/// LCG の手間の数え方 (`ENOMOTO_MIP_LCGTKX`・`ENOMOTO_MIP_LINMIR_TICK`・重み) が区切りの長さに効かなくなる (analysis/linmir4t_20261214 の 7 節)。
-/// - `0`: 木の 0 番のスレッドの手間 (今の予算の数え方と同じ)。
-/// - `a`: 区切りの始めに手間を書いていた木のスレッドの手間の進みの平均 (0 番のスレッドが長い LP などで止まっても、ほかのスレッドが進めば進む)。
+/// `ENOMOTO_MIP_LCGTCLK` (既定 `a`、`0`・`off` で前の形。analysis/lcgtclk_20261214、HEAD5 経由の利用者の決定): 専用スレッドの普通の区切りを、
+/// LCG 自身の手間 ([`crate::ticks::total`] の `budget_ticks`) でなく木の手間の進みで止める。予算 (前の区切りの間の木の手間の進み) と止め方が
+/// 同じ木の時計になり、LCG の手間の数え方 (`ENOMOTO_MIP_LCGTKX`・`ENOMOTO_MIP_LINMIR_TICK`・重み) が区切りの長さに効かなくなる
+/// (前の形は 2 つの時計の比の分だけ区切りが毎回縮むか伸び、timtab1 4T では 0.4 ms まで縮んだ回があった)。
+/// - `a` (既定): 区切りの始めに手間を書いていた木のスレッドの手間の進みの平均 (0 番のスレッドが長い LP などで止まっても、ほかのスレッドが進めば進む)。
+/// - `t` (試作): 木の 0 番のスレッドの手間 (前の形の予算の数え方と同じ)。
 ///
-/// 木のスレッドは [`tclk_post`] で自分の手間を書く ([`super::solver::Solver::time_up`] から、サブ MIP の外だけ)。
-/// 葉の LP の待ち行列 (`q`)・CUBE の依頼に譲る区切りは今の形のまま。
+/// 木のスレッドは [`Tclk::post`] で自分の手間を書く ([`super::solver::Solver::time_up`] から、サブ MIP の外だけ)。区切りの状態は
+/// 求解ごとの [`Shared`] の [`Tclk`] に持つ (同じプロセスの別の求解と混ざらない)。葉の LP の待ち行列 (`q`)・CUBE の依頼に譲る区切りは前の形のまま。
 pub(crate) fn tclk() -> Option<char> {
     static V: std::sync::OnceLock<Option<char>> = std::sync::OnceLock::new();
-    *V.get_or_init(|| match env_str!("ENOMOTO_MIP_LCGTCLK") {
-        Some("0") => Some('0'),
+    *V.get_or_init(|| match env_def!("ENOMOTO_MIP_LCGTCLK", "a") {
         Some("a") => Some('a'),
+        Some("t") => Some('t'),
         _ => None,
     })
 }
 
-/// [`tclk`] の欄の数 (木のスレッドの番号がこれ以上なら書かない。平均から外れるだけ)
+/// [`Tclk`] の欄の数 (木のスレッドの番号がこれ以上なら書かない。平均から外れるだけ)
 const TCLK_N: usize = 32;
-/// [`tclk`]: 木のスレッドごとの今の手間 (f64 のビット。0 はまだ書いていない)
-static TCLK_NOW: [AtomicU64; TCLK_N] = [const { AtomicU64::new(0) }; TCLK_N];
-/// [`tclk`]: 今の区切りの始めの手間 (0 はその区切りで数えないスレッド)
-static TCLK_START: [AtomicU64; TCLK_N] = [const { AtomicU64::new(0) }; TCLK_N];
-/// [`tclk`]: 今の区切りの予算 (木の手間の進み。0 は区切りの外)
-static TCLK_TARGET: AtomicU64 = AtomicU64::new(0);
-/// [`tclk`]: 今の区切りを止める合図 (予算に届いた、または [`Handle::stop_join`])
-static TCLK_STOP: AtomicBool = AtomicBool::new(false);
 
-/// [`tclk`]: 今の区切りの間の木の手間の進み
-fn tclk_progress() -> f64 {
-    let ld = |a: &AtomicU64| f64::from_bits(a.load(Ordering::Relaxed));
-    if tclk() == Some('a') {
-        let (mut s, mut n) = (0.0, 0usize);
-        for i in 0..TCLK_N {
-            let s0 = ld(&TCLK_START[i]);
-            if s0 > 0.0 {
-                s += (ld(&TCLK_NOW[i]) - s0).max(0.0);
-                n += 1;
+/// [`tclk`] の区切りの状態 (求解ごと。[`Shared::tclk`])
+#[derive(Default)]
+pub(crate) struct Tclk {
+    /// 木のスレッドごとの今の手間 (f64 のビット。0 はまだ書いていない)
+    now: [AtomicU64; TCLK_N],
+    /// 今の区切りの始めの手間 (0 はその区切りで数えないスレッド)
+    start: [AtomicU64; TCLK_N],
+    /// 今の区切りの予算 (木の手間の進み。0 は区切りの外)
+    target: AtomicU64,
+    /// 今の区切りを止める合図 (予算に届いた、または [`Handle::stop_join`])
+    stop: AtomicBool,
+}
+
+impl Tclk {
+    /// 今の区切りの間の木の手間の進み
+    fn progress(&self) -> f64 {
+        let ld = |a: &AtomicU64| f64::from_bits(a.load(Ordering::Relaxed));
+        if tclk() == Some('a') {
+            let (mut s, mut n) = (0.0, 0usize);
+            for i in 0..TCLK_N {
+                let s0 = ld(&self.start[i]);
+                if s0 > 0.0 {
+                    s += (ld(&self.now[i]) - s0).max(0.0);
+                    n += 1;
+                }
+            }
+            if n > 0 {
+                return s / n as f64;
             }
         }
-        if n > 0 {
-            return s / n as f64;
+        let s0 = ld(&self.start[0]);
+        if s0 > 0.0 { (ld(&self.now[0]) - s0).max(0.0) } else { 0.0 }
+    }
+
+    /// 木のスレッド `tid` が今の手間 `t` を書く。区切りの中で予算に届いていれば止める合図を立てる
+    pub(crate) fn post(&self, tid: usize, t: f64) {
+        if tid >= TCLK_N || t <= 0.0 {
+            return;
+        }
+        self.now[tid].store(t.to_bits(), Ordering::Relaxed);
+        let target = f64::from_bits(self.target.load(Ordering::Relaxed));
+        if target > 0.0 && !self.stop.load(Ordering::Relaxed) && self.progress() >= target {
+            self.stop.store(true, Ordering::Relaxed);
         }
     }
-    let s0 = ld(&TCLK_START[0]);
-    if s0 > 0.0 { (ld(&TCLK_NOW[0]) - s0).max(0.0) } else { 0.0 }
-}
 
-/// [`tclk`]: 木のスレッド `tid` が今の手間 `t` を書く。区切りの中で予算に届いていれば止める合図を立てる
-pub(crate) fn tclk_post(tid: usize, t: f64) {
-    if tid >= TCLK_N || t <= 0.0 {
-        return;
+    /// 区切りを始める (始めの手間を写し、予算を置き、止める合図を下ろす)
+    fn begin(&self, budget: f64) {
+        for i in 0..TCLK_N {
+            self.start[i].store(self.now[i].load(Ordering::Relaxed), Ordering::Relaxed);
+        }
+        self.stop.store(false, Ordering::Relaxed);
+        self.target.store(budget.max(f64::MIN_POSITIVE).to_bits(), Ordering::Relaxed);
     }
-    TCLK_NOW[tid].store(t.to_bits(), Ordering::Relaxed);
-    let target = f64::from_bits(TCLK_TARGET.load(Ordering::Relaxed));
-    if target > 0.0 && !TCLK_STOP.load(Ordering::Relaxed) && tclk_progress() >= target {
-        TCLK_STOP.store(true, Ordering::Relaxed);
-    }
-}
 
-/// [`tclk`]: 区切りを始める (始めの手間を写し、予算を置き、止める合図を下ろす)
-fn tclk_begin(budget: f64) {
-    for i in 0..TCLK_N {
-        TCLK_START[i].store(TCLK_NOW[i].load(Ordering::Relaxed), Ordering::Relaxed);
+    /// 区切りを終え、その間の木の手間の進みを返す
+    fn end(&self) -> f64 {
+        self.target.store(0, Ordering::Relaxed);
+        self.progress()
     }
-    TCLK_STOP.store(false, Ordering::Relaxed);
-    TCLK_TARGET.store(budget.max(f64::MIN_POSITIVE).to_bits(), Ordering::Relaxed);
-}
-
-/// [`tclk`]: 区切りを終え、その間の木の手間の進みを返す
-fn tclk_end() -> f64 {
-    TCLK_TARGET.store(0, Ordering::Relaxed);
-    tclk_progress()
 }
 
 /// 役: LCG のスレッドが回る (入れ替わりのスレッドは待つ)
@@ -248,6 +256,8 @@ impl Eff {
 /// 専用のスレッドと木の間の受け渡し箱
 #[derive(Default)]
 pub(crate) struct Shared {
+    /// `ENOMOTO_MIP_LCGTCLK` ([`tclk`]): 区切りを木の手間の進みで止めるための状態 (この求解の木のスレッドが書く)
+    pub(crate) tclk: Tclk,
     /// 木の側が立てる: 止める
     pub stop: AtomicBool,
     /// LCG が閉じた (打ち切り値より良い解がない、または実行不能)
@@ -860,7 +870,7 @@ impl Handle {
     pub(crate) fn stop_join(&mut self) {
         self.sh.stop.store(true, Ordering::Relaxed);
         self.sh.cube_kick.store(true, Ordering::Relaxed);
-        TCLK_STOP.store(true, Ordering::Relaxed);
+        self.sh.tclk.stop.store(true, Ordering::Relaxed);
         if let Some(t) = self.th.take() {
             let _ = t.join();
             report(&self.sh);
@@ -1140,9 +1150,6 @@ pub(crate) fn spawn(
     };
     let sh = Arc::new(Shared::new(limit, ticks0));
     sh.cores.store(cores as u64, Ordering::Relaxed);
-    // 試作 `ENOMOTO_MIP_LCGTCLK`: 前の求解の区切りの残りを消す (木のスレッドの手間は書き直されるまで残してよい。差しか使わない)
-    TCLK_TARGET.store(0, Ordering::Relaxed);
-    TCLK_STOP.store(false, Ordering::Relaxed);
     let sh2 = sh.clone();
     // `q`: 葉の LP を待ち行列に出す (連続列のある問題だけ)
     let leafq = has('q') && !p.is_int.iter().all(|&b| b);
@@ -1469,13 +1476,13 @@ pub(crate) fn spawn(
                     if let Some(a) = lparm.as_mut() {
                         a.begin(&mut h.nlp, budget);
                     }
-                    // 試作 `ENOMOTO_MIP_LCGTCLK` ([`tclk`]): 葉の LP の待ち行列・CUBE の依頼に譲る区切りでなければ、木の手間の進みで止める
+                    // `ENOMOTO_MIP_LCGTCLK` ([`tclk`]): 葉の LP の待ち行列・CUBE の依頼に譲る区切りでなければ、木の手間の進みで止める
                     let tc = tclk().is_some() && !leafq && !kickable;
                     if tc {
                         if sh.stop.load(Ordering::Relaxed) {
                             break;
                         }
-                        tclk_begin(budget);
+                        sh.tclk.begin(budget);
                     }
                     let o = eng
                         .solve_under(
@@ -1487,7 +1494,7 @@ pub(crate) fn spawn(
                                 max_len,
                                 obj: &obj,
                                 phase: Vec::new(),
-                                stop: Some(if tc { &TCLK_STOP } else if leafq { &rstop } else if kickable { &sh.cube_kick } else { &sh.stop }),
+                                stop: Some(if tc { &sh.tclk.stop } else if leafq { &rstop } else if kickable { &sh.cube_kick } else { &sh.stop }),
                                 max_restarts: 1,
                             },
                             &mut h,
@@ -1495,7 +1502,7 @@ pub(crate) fn spawn(
                         )
                         .1;
                     if tc {
-                        tc_prog = Some(tclk_end());
+                        tc_prog = Some(sh.tclk.end());
                     }
                     if let Some(a) = lparm.as_mut() {
                         let closed = o.end == super::lcg::End::Closed && !(super::lcgprimal::taint_guard() && eng.is_tainted());
@@ -2029,5 +2036,31 @@ impl Rule {
     /// 目的値 `z` (定数項を含む) の解があるときの打ち切り値 (定数項なし、LCG の空間)
     pub(crate) fn limit(&self, z: f64) -> f64 {
         super::solver::prune_limit_of(Some(z), f64::INFINITY, self.obj_step, self.lat, self.off, self.rel_gap, self.abs_gap, self.cutoff) - self.off
+    }
+}
+
+#[cfg(test)]
+mod tclk_tests {
+    use super::*;
+
+    /// `ENOMOTO_MIP_LCGTCLK` の区切りの状態は求解ごと ([`Shared::tclk`]): 片方の箱に書いた木の手間・立った止めの合図は、もう片方に効かない
+    /// (前の試作はプロセス全体で 1 組の静的な欄で、同じプロセスで同時に回す 2 つの求解の区切りが混ざった)
+    #[test]
+    fn tclk_state_is_per_solve() {
+        let a = Shared::default();
+        let b = Shared::default();
+        a.tclk.post(0, 100.0);
+        b.tclk.post(0, 100.0);
+        a.tclk.begin(50.0);
+        b.tclk.begin(1e9);
+        // a の木だけが 100 進む: a は予算 50 に届いて止まり、b は進まず止まらない
+        a.tclk.post(0, 200.0);
+        assert!(a.tclk.stop.load(Ordering::Relaxed));
+        assert!(!b.tclk.stop.load(Ordering::Relaxed));
+        assert_eq!(b.tclk.progress(), 0.0);
+        assert_eq!(a.tclk.end(), 100.0);
+        // b の区切りは自分の木の進みで止まる
+        b.tclk.post(0, 100.0 + 1e9);
+        assert!(b.tclk.stop.load(Ordering::Relaxed));
     }
 }

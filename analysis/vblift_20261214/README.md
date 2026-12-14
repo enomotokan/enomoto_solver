@@ -121,3 +121,11 @@ x が数百) で LP が退化しやすく重くなるもので、VBLIFT の作�
 101 問で門が開く (まとめた行がある) のは atlanta-ip (44 行) だけ (`trigger.txt`)。ほかの 100 問は書き換えが全部元に戻り、既定と同じ形の問題になるので、
 差は揺れ (と前処理の手間の分の時間のずれ)。atlanta-ip の 60 秒は 1T 198 → 178・198、4T 96 → 98・98 で、まちまち。
 一般の問題では中立。
+
+## 既定にした (2026-12-14、利用者の決定、HEAD5 の依頼)
+
+`ENOMOTO_MIP_VBLIFT` の未設定を `lmg` にした (`env_def!`、`=0`・`off` で切、`=1` は門なしの `lm`)。
+- check_default: 全部一致 (6 問とも門が開かない) (`check_default.out`)。
+- 既定のままの fuzz: `fuzz_vbl.py` 3000 件 × 1T・4T (種 9000〜) 誤答 0 (`fuzz_vbl_def.out`)、既存の fuzz 一式 1T・4T 誤答 0・REFBAD は種 134 だけ、
+  cargo test 540 通過 (`fuzz_def.out`)。
+- 記録: docs/improvement_history.md の 2026-12-14 の項。
