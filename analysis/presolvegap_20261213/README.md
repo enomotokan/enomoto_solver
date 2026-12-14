@@ -154,7 +154,7 @@ cutgap_20261213 の README の 1・3 節で「前処理の差」とされた問�
   - (i) 列挙は PRELCG `P` の 1 回の呼び出しの 1 巡目だけで回す。
   - (ii) 列挙の固定・締めは列の探りの成果に数えない (`cap1` に上げない)。
 - plan2: P58 + lcgproof の 69 問、種 1、60 秒。形は ed = 既定、eb = `b`、ebc = `bc` (`o` は 5 節で揺れの中だったので外した)。
-  - 1T はこの台 (`res2_p58l_t1.jsonl`)。
+  - 1T はこの台 (`res2_p58l_t1.jsonl`。ed・eb のログは plan1 と同じ名前になるので `logs/plan2a_t1_ed_eb_logs.tar.gz` に固めた)。
   - 4T は JMEY の台 (`res2_p58l_t4.jsonl`、版 33edfedec、ログは `logs/plan2b_t4_logs.tar.gz`)。
   - 集計は `agg2.py`。
 
