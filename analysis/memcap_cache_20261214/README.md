@@ -12,7 +12,7 @@
   cgroup がなければ今まで通り MemAvailable だけ。`mem2_budget` (`ENOMOTO_MIP_MEM2` の `b`、既定では使わない) も同じ関数を使う。
 - 見せた: 上限 11 GB の子 cgroup に返せるページキャッシュを 4.4 GB 詰めて supportcase12 を 4T・200 秒で解くと、
   直す前は見積もり 7716 MB で 37 秒に段階 3 → `memory_limit`、直した後は 9489 MB で止まらず `time_limit` (暫定解 -7321.97 → -7370.15)。
-- 確かめ: cargo test (新しい 3 本を含む。push_checked で全部)、check_default 全部一致、fuzz 1T・4T (下の 5 節)。
+- 確かめ: cargo test (新しい 3 本を含む。push_checked で全部)、check_default 全部一致、fuzz 1T・4T 22 本とも bad 0 (5 節)。
 - 過去の `memory_limit`: 記録のある 13 行の見積もりは 6.3〜11.8 GB (上限 14.3 GB)。centralrnd の 8 行 (6.3〜6.7 GB) はほぼ確実にこの穴で、
   notsolved4t の 5 行 (10.0〜11.8 GB) も止まった RSS (9.2〜11.1 GB) が 0.9 × 14.3 GB = 12.9 GB より下なので、この穴がなければ止まらなかった
   見込み (別の大きなプロセスが同じ cgroup にいなかったなら)。4 節。
@@ -85,4 +85,4 @@
 - cargo test: push_checked で全部 (新しい単体の試し 3 本は先に単独で通した)。
 - check_default: 全部一致 (既定の道筋は基準と同じ。6 問ともメモリの段階に入らない大きさなので見積もりは効かない)。
 - fuzz (`T="1 4" L=analysis/memcap_cache_20261214/fuzz_logs bash analysis/rootlp_iter_20261211/fuzz.sh`): 結果は `fuzz.out`。
-  FUZZ_RESULT_PLACEHOLDER
+  11 種 × 1T・4T の 22 本とも bad 0 (tiny の REFBAD 1 は既知の種 134、HiGHS 側の誤り)。
