@@ -7371,6 +7371,14 @@ pub(crate) fn better_obj(z: f64, b: f64, scale: f64) -> bool {
 /// - `m`: 根のカットのラウンドの頭でも判定する (被約費用で固定できる列も数える)。W = 残りのラウンドの見込みの秒
 /// - `a`: 根の内点法の丸めの初めに、費用 0 の内点法の双対で固定する (`ENOMOTO_MIP_HO4_ACFIX=d` と同じ。HiGHS の解析的中心による固定に当たる)
 /// `ENOMOTO_MIP_RR2_RESUME` (**既定は入**、2026-12-14 に既定化、利用者の決定。`=0`・`off` で前の形。analysis/cutgap_20261213 の 3.1・6.2〜6.7 節):
+/// 試作 `ENOMOTO_MIP_RR2_COLSHRINK` (既定は切。analysis/cutgap_20261213 の 14 節): [`rootrestart2`] の `e` の縮む割合 s (新たに固定した列の非零 /
+/// 自由だった列の非零) に、自由だった整数列のうち新たに固定した本数の割合 s_col も入れ、s = 1 − (1 − s_nnz)(1 − s_col) にする。
+/// 木の手間を (ノードの数) × (ノード 1 つの LP の手間) と見て、前者は探索する整数列の数で、後者は LP の大きさ (非零) で縮むとする。
+/// 新しい固定の数は置かない。irp は自由な整数列 19044 本のうち 12112 本を固定し s_nnz 0.639 で σ 0.437 と見送るが、HiGHS は根で再スタートする
+pub(crate) fn rr2_colshrink_on() -> bool {
+    env_str!("ENOMOTO_MIP_RR2_COLSHRINK").is_some_and(|v| v != "0" && v != "off")
+}
+
 /// [`rootrestart2`] の `m` で根のカットのループを抜けた後、根の終わりの判定 (`e` の式) が再スタートしないと決めるなら、早めの再スタートを
 /// 取り消してカットのループに戻り、本来の止め方で最後まで回す (この根では `m` を止める。根のヒューリスティクスも飛ばさない)。
 /// `m` は残りのラウンドの見込みの秒を W にし、`e` は木の見込みの秒を W にするので食い違い、前の形では mik-250-20-75-4・n3div36・
@@ -38663,11 +38671,27 @@ impl<'a, L: MipLp> Solver<'a, L> {
         go
     }
 
+    /// [`rootrestart2`] の `e` (根の終わりの判定と [`Self::rr2_heur_e_ok`]) の縮む割合: 新たに固定した列の非零 / 自由だった列の非零
+    /// ([`Self::restart_shrink`])。[`rr2_colshrink_on`] なら、自由だった整数列のうち新たに固定した本数の割合 s_col と合わせて 1 − (1 − s)(1 − s_col)
+    fn rr2_e_shrink(&self) -> f64 {
+        let (_, nnz_new, nnz_free, _, _) = self.restart_shrink();
+        let s = nnz_new as f64 / nnz_free.max(1) as f64;
+        if !rr2_colshrink_on() {
+            return s;
+        }
+        let free = self.p.nint.saturating_sub(self.root_fixed0);
+        let sc = (self.newly_fixed_ints() as f64 / free.max(1) as f64).min(1.0);
+        let st = 1.0 - (1.0 - s) * (1.0 - sc);
+        if self.params.verbose {
+            eprintln!("MIP: RR2_COLSHRINK: shrink nnz {s:.4}, free integer columns {sc:.4} ({} of {free}) -> {st:.4}", self.newly_fixed_ints());
+        }
+        st
+    }
+
     /// `ENOMOTO_MIP_RR2_HEURRESUME` ([`rr2_heur_resume_on`]、既定は入): 根のヒューリスティクス `name` の後に、根の終わりの判定 ([`Self::maybe_restart`] の `e`)
     /// と同じ式で再スタートするかを見る (縮む割合は今の大域の固定、次の段は [`Self::rr2_tree_work`])。しないなら早めの再スタートを立てない
     pub(super) fn rr2_heur_e_ok(&self, name: &str) -> bool {
-        let (_, nnz_new, nnz_free, _, _) = self.restart_shrink();
-        let s = nnz_new as f64 / nnz_free.max(1) as f64;
+        let s = self.rr2_e_shrink();
         let go = self.rr2_value(self.rr2_tree_work(), s, "heur resume check");
         if !go && self.params.verbose {
             eprintln!("MIP: RR2_HEURRESUME: early restart after {name} declined ({} newly fixed integer columns); the root heuristics go on", self.newly_fixed_ints());
@@ -39319,8 +39343,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         } else if rootrestart2('e') && !self.force_restart {
             // 試作 `ENOMOTO_MIP_ROOTRESTART2` の `e`: 固定の割合の閾値と RSTCRIT の代わりに、次の段 (木: 期限までの残り) の縮む分と再スタートの手間を比べる
-            let (_, nnz_new, nnz_free, _, _) = self.restart_shrink();
-            let s = nnz_new as f64 / nnz_free.max(1) as f64;
+            let s = self.rr2_e_shrink();
             if nint == 0 || newly == 0 || !self.rr2_value(self.rr2_tree_work(), s, "end") {
                 return None;
             }
