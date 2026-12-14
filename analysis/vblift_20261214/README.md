@@ -22,3 +22,23 @@ aggregation」(presolve/HPresolveVarBndAggregation.cpp、analysis/highsgap_20261
 - `fuzz_vbl.py` (waihi 型の乱数生成: y = Σ x・Σ x ≤ y・x ≤ y の 3 形、big-M の行、余りの項、仕事の行): 3000 件 × 1T・4T、誤答 0 (`fuzz_vbl.out`)。
 - `fuzz.sh 1` (既存の fuzz 一式、1T・4T、`ENOMOTO_MIP_VBLIFT=1`): 誤答 0、REFBAD は fuzz_tiny の種 134 だけ (HiGHS 1.16.1 の既知の誤り)。
   cargo test 538 通過 (`fuzz_1.out`)。
+
+## waihi 600 秒 (1T、種 1、`logs/`)
+
+| 腕 | 解 | 下界 | ノード | 木に入った時刻 |
+|---|---|---|---|---|
+| 既定 (CUTFLAT `af` 込み) | 98.9 | 1.63 | 0 | (入れず) |
+| VBLIFT | 73.9 | 7.5 | 101 | 310 秒 |
+| VBLIFT + `ROOTCAP=kr` | 73.9 | 7.5 | 101 | 302 秒 |
+| HiGHS 1.16.1 | 65.1 | 14.2 | 2 | |
+
+- 根の LP は 70 秒 (既定 9 秒)。根のカットは 7.5 から動かず CUTFLAT で早く止まる。
+- 前処理の中の FJ の 73.9 は、TPRE で「元の問題の解として打ち切り値と答えの控え」に回り、木の暫定解は FJ の 130.5 から始まる
+  (既定では前処理の解が木に引き継がれていた (`start solution from before the restart: accepted true`))。
+- blp-ic98・blp-ar98 (HJZ2 の頼み): VBLIFT は何も書き換えず、根の LP は既定と同じ。
+
+## どの問題で書き換えるか (`trigger.txt`、P58 + lcgproof の 101 問、5 秒の前処理)
+
+書き換えたのは 7 問だけ: atlanta-ip (l 22 項・m 44 行)、bab2 (1)、bnatt500 (9)、gfd-schedulen180f7d50m30k18 (10)、
+irish-electricity (167)、neos-3555904-turama (2)、neos-5104907-jarama (6)。square47 は 5 秒では前処理が終わらず不明。
+ほかの 93 問は書き換えがなく、既定と同じ道筋。比べはこの 7 問 + waihi + square47 に絞る (`run.py`)。
