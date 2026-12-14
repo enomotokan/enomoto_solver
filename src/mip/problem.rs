@@ -762,14 +762,15 @@ mod tests {
     }
 }
 
-/// `ENOMOTO_MIP_DUAL_IMPLINT_MULTI` (2026-12-14 から既定は `1`、`=0`・`off` で前の形。analysis/cutgap_20261213 の 10.3 節、FKBv の試作、
-/// HEAD5 の依頼・利用者の承認): 双対側の暗黙の整数の判定 ([`MipProblem::implied_integers`]) を、2 本以上の行に入る列にも使う。
-/// 根拠: assign1-5-8 の根の閉じ方 0.092 → 0.337 (HiGHS と同じ)、型 Q のほかの 5 問は変わらない。`h` は既定に含めない
+/// `ENOMOTO_MIP_DUAL_IMPLINT_MULTI` (2026-12-14 から既定は `1`、同日 `1h` に広げた。`=1` で `h` なし、`=0`・`off` で前の形。
+/// analysis/cutgap_20261213 の 10.3〜10.6 節、FKBv の試作、HEAD5 の依頼・利用者の承認): 双対側の暗黙の整数の判定
+/// ([`MipProblem::implied_integers`]) を、2 本以上の行に入る列にも使う。
+/// 根拠: assign1-5-8 の根の閉じ方 0.092 → 0.337 (HiGHS と同じ)、型 Q のほかの 5 問は変わらない。`h` は HiGHS と範囲をそろえる (69 問で中立)
 pub(crate) fn dual_implint_multi() -> bool {
-    env_def!("ENOMOTO_MIP_DUAL_IMPLINT_MULTI", "1").is_some()
+    env_def!("ENOMOTO_MIP_DUAL_IMPLINT_MULTI", "1h").is_some()
 }
 
-/// [`dual_implint_multi`] の文字 `h`: HiGHS と同じ範囲 (費用を問わず、全部の行の両側の辺が整数) の判定も使う
+/// [`dual_implint_multi`] の文字 `h` (2026-12-14 から既定): HiGHS と同じ範囲 (費用を問わず、全部の行の両側の辺が整数) の判定も使う
 pub(crate) fn dual_implint_multi_h() -> bool {
-    env_def!("ENOMOTO_MIP_DUAL_IMPLINT_MULTI", "1").is_some_and(|v| v.contains('h'))
+    env_def!("ENOMOTO_MIP_DUAL_IMPLINT_MULTI", "1h").is_some_and(|v| v.contains('h'))
 }

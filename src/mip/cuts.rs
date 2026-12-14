@@ -443,7 +443,7 @@ fn small_denom(v: f64, maxden: u64, tol: f64) -> Option<u64> {
 }
 
 /// SCIP の `SCIPcalcIntegralScalar` (分母 10000・倍率 10000 まで) の近似: `vals` を全部整数にする最小の正の倍率
-fn int_scalar(vals: &[f64]) -> Option<f64> {
+pub(crate) fn int_scalar(vals: &[f64]) -> Option<f64> {
     fn gcd(a: u64, b: u64) -> u64 {
         if b == 0 { a } else { gcd(b, a % b) }
     }

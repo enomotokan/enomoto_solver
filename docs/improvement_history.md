@@ -13756,6 +13756,19 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 1T で道筋が変わる問題: binkar10_1 (ノード 2081 → 2431)、neos-911970 (時間切れ → 最適)、assign1-5-8。
 - 確かめ: check_default 全部一致 (基準は書き直さない)、cargo test、fuzz 1T・4T (highspy 1.16.1) 22 本と mip_fuzz_implint 1000 問 1T・4T はどれも bad 0。
 
+## 2026-12-14: markshare 型を目的値の水準ごとの格子点の列挙で解く層 LATTICEK を既定に (`ENOMOTO_MIP_HNFPRE_LAT` の文字 `k`、印なしで入る。`=0`・`off` で前の形。HEAD5 の依頼・利用者の承認)
+
+記録: analysis/latticek_20261211/README.md。
+- 形 (`src/mip/latk.rs`): 行がすべて等式で、費用 0・有界の整数列と、費用の等しい ±1 の単一列 (スラック) だけの問題 (markshare 型) を行の形で判定する (閾値なし)。
+  目的の水準 k = Σ s' = 0, 1, 2, … ごとに、スラックの分け方を全部試す。等式系は AHL の核の書き直し (LLL + BKZ-20)、特殊解は i128 の Bareiss の消去、
+  格子点は箱を囲む球の中の Fincke–Pohst の列挙、葉は整数で厳密に確かめる。手間 (ticks) が時間の上限の半分を超えたら普通の解き方に戻る。
+  見つけた解は元の問題で確かめる。層は 1 スレッド。
+- 結果 (600 秒、種 1〜3): markshare_4_0 0.006 秒 (既定 1T 8.6〜12.9 秒)、markshare_5_0 0.037 秒 (既定 1T 時間切れ・4T 354〜411 秒)、
+  markshare1 0.57〜0.64 秒・markshare2 2.2〜2.5 秒 (既定は 1T・4T とも時間切れ)。P58 で型に当たるのは markshare_4_0 だけ。
+- 確かめ: check_default で markshare_4_0 のノード数が 342452 → 2815 に変わり、基準を書き直した (`=0` で前の基準と全部一致)。
+  fuzz 1T・4T (highspy 1.16.1) と新しい fuzz_markshare.py (400 問、総当たり・HiGHS と突き合わせ) はどれも bad 0。
+  cargo test は `ENOMOTO_MIP_PARHOLD=0` で回した (cmb の PARHOLD の止まりの件が直るまで)。
+
 ## 2026-12-14: memcap の使えるメモリの見積もりから返せるページキャッシュを引く (HEAD5 の依頼)
 
 記録: analysis/memcap_cache_20261214。
@@ -13768,3 +13781,11 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 過去の行: centralrnd の memory_limit 8 行 (見積もり 6.3〜6.7 GB) はこの穴、notsolved4t の 5 行 (10.0〜11.8 GB) も穴がなければ止まらなかった見込み。
   rel240d の `time_limit` で 600 秒より前に終わった 6 行も段階 3 の止まりと見られる。
 - 確かめ: cargo test (単体の試し 3 本を足した)、check_default 全部一致、fuzz 1T・4T 22 本とも bad 0。
+
+## 2026-12-14: DUAL_IMPLINT_MULTI の既定を 1h に (HiGHS と同じ範囲の暗黙の整数、HEAD5 の依頼・利用者の判断)
+
+記録: analysis/cutgap_20261213 の 10.6・10.7 節。
+- 中身: 双対側の暗黙の整数の判定に、HiGHS の `isImpliedInteger` の双対側と同じ範囲を足す (費用を問わず、列の入る全部の行の有限の両側の辺と
+  係数の比が整数、ほかの列が (暗黙の) 整数、列の境界が整数なら暗黙の整数)。`=1` で前の既定、`=0`・`off` で全部切。
+- 前後: P58 + lcgproof + assign1-5-8 の 69 問・60 秒で 1T 1.010 (解けた 51 / 51)・4T 0.989 (55 / 55)。この組では h でしか拾えない列が少なく中立。
+- 確かめ: check_default 全部一致 (基準は書き直さない)、cargo test 1T・4T (PARHOLD=0)、fuzz 1T・4T 22 本と mip_fuzz_implint 3000 問 1T・4T はどれも bad 0。
