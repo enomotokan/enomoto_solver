@@ -21,6 +21,10 @@ pub(crate) fn strengthen_inequalities(rows: &mut [Vec<(usize, f64)>], row_lo: &m
     let feastol = 1e-6;
     let small_matrix_value = 1e-9;
     let mut num = 0usize;
+    // 整数列の境界は整数に丸めて使う (前処理のこの段では整数列の境界がまだ整数でないことがある。HiGHS の手順は整数の境界を前提にする。
+    // 整数列のとれる値は丸めた範囲に限られるので、正しさは変わらない)
+    let bl = |j: usize| if is_int[j] { (lo[j] - 1e-9).ceil() } else { lo[j] };
+    let bu = |j: usize| if is_int[j] { (up[j] + 1e-9).floor() } else { up[j] };
     // 列の数の 1/20 (少なくとも 1000) より長い行は扱わない (HiGHS と同じ)
     let rowsize_limit = 1000usize.max(ncols / 20);
     for i in 0..rows.len() {
@@ -47,19 +51,20 @@ pub(crate) fn strengthen_inequalities(rows: &mut [Vec<(usize, f64)>], row_lo: &m
         let mut pos: Vec<usize> = Vec::new();
         let mut skip = false;
         for (k, &(j, a)) in rows[i].iter().enumerate() {
-            if !lo[j].is_finite() || !up[j].is_finite() {
+            let (lj, uj) = (bl(j), bu(j));
+            if !lj.is_finite() || !uj.is_finite() || uj < lj {
                 skip = true;
                 break;
             }
             let mut w = a * scale;
-            let ub = up[j] - lo[j];
+            let ub = uj - lj;
             let c: i8;
             if w > 0.0 {
                 c = 1;
-                maxviolation += up[j] * w;
+                maxviolation += uj * w;
             } else {
                 c = -1;
-                maxviolation += lo[j] * w;
+                maxviolation += lj * w;
                 w = -w;
             }
             if !is_int[j] {
@@ -156,6 +161,10 @@ pub(crate) fn strengthen_inequalities(rows: &mut [Vec<(usize, f64)>], row_lo: &m
             continue;
         }
         // 係数と右辺を書き換える (direction = scale: 行は scale * (ax) <= scale * 辺 の形で扱った)
+        let dump = env_str!("ENOMOTO_MIP_STRENGTHEN_INEQ_DUMP").is_some();
+        if dump {
+            eprintln!("STRENGTHEN before row {i}: {:?} [{}, {}]", rows[i], row_lo[i], row_up[i]);
+        }
         let mut rhs = if scale < 0.0 { row_lo[i] } else { row_up[i] };
         let direction = scale;
         for &k in &idx {
@@ -163,18 +172,24 @@ pub(crate) fn strengthen_inequalities(rows: &mut [Vec<(usize, f64)>], row_lo: &m
             let p = pos[k];
             let j = rows[i][p].0;
             if comp[k] == -1 {
-                rhs += coefdelta * lo[j];
+                rhs += coefdelta * bl(j);
                 rows[i][p].1 += coefdelta;
             } else {
-                rhs -= coefdelta * up[j];
+                rhs -= coefdelta * bu(j);
                 rows[i][p].1 -= coefdelta;
             }
         }
         rows[i].retain(|&(_, a)| a.abs() > small_matrix_value);
+        if dump {
+            eprintln!("STRENGTHEN bounds {:?}", rows[i].iter().map(|&(j, _)| (j, lo[j], up[j], is_int[j])).collect::<Vec<_>>());
+        }
         if scale < 0.0 {
             row_lo[i] = rhs;
         } else {
             row_up[i] = rhs;
+        }
+        if dump {
+            eprintln!("STRENGTHEN after  row {i}: {:?} [{}, {}]", rows[i], row_lo[i], row_up[i]);
         }
         num += idx.len();
     }
@@ -191,7 +206,7 @@ mod tests {
         for j in 0..lo.len() {
             let mut next = Vec::new();
             for p in &pts {
-                let mut v = lo[j];
+                let mut v = (lo[j] - 1e-9).ceil();
                 while v <= up[j] + 1e-9 {
                     let mut q = p.clone();
                     q.push(v);
@@ -219,10 +234,12 @@ mod tests {
             seed
         };
         let mut changed_rows = 0;
-        for _ in 0..3000 {
+        for t in 0..6000 {
             let n = 2 + (rnd() % 5) as usize;
-            let lo = vec![0.0; n];
-            let up: Vec<f64> = (0..n).map(|_| if rnd() % 4 == 0 { 2.0 } else { 1.0 }).collect();
+            // 半分は前処理の途中と同じく、整数列の境界が整数でない・負の下限の形 (fuzz の seed 67 の誤りを捕まえる形)
+            let odd = t % 2 == 1;
+            let lo: Vec<f64> = (0..n).map(|_| if odd { -((rnd() % 3) as f64) + if rnd() % 2 == 0 { 0.3 } else { 0.0 } } else { 0.0 }).collect();
+            let up: Vec<f64> = (0..n).map(|j| lo[j].floor() + 1.0 + (rnd() % 2) as f64 + if odd && rnd() % 2 == 0 { 0.6 } else { 0.0 }).collect();
             let mut row: Vec<(usize, f64)> = (0..n).map(|j| (j, (rnd() % 19) as f64 - 9.0)).filter(|&(_, a)| a != 0.0).collect();
             if row.len() < 2 {
                 continue;
