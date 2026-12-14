@@ -310,6 +310,14 @@ pub(super) fn cutsel_hscore() -> bool {
 /// HiGHS の採点で選んだ列と既定の採点で選んだ列を、上位から交互に 1 本ずつ採る (同じカットと、既に採ったカットとの平行度が a の上限
 /// (`ENOMOTO_T_CUTSEL_HIGHS_MAXPAR`) を超えるものは飛ばす。本数の上限は a と同じ)。a は密でも効くカットを落とし、根の LP が重く選び方の
 /// 試しを飛ばす sing326・doon で根が下がった (29 節)。新しい固定の数は置かない
+/// 試作 `ENOMOTO_MIP_CUTSEL_HFAM` (既定は切、analysis/worse_dual2_20261212 の 32 節): HiGHS の採点の選び方 ([`Solver::select_cuts_highs`]) で、
+/// 全体の下限 (適応の係数 × これまでの最良) を通らなかったカットも、同じ族 (分離器) のそのラウンドの最良の `ENOMOTO_T_CUTSEL_HFAM_FRAC` (0.5) 倍
+/// 以上なら残す。`r` は族の最良に対する比で並べ (族の間で交互)、ほかの値は全体の下限を通ったものの後ろに点数順に足す。eil33-2 は LAZYPROBE 入りで
+/// 疎なクリークのカットが最良を上げ、表のカットが全部下限の下に落ちていた (31 節)。戻り値は `Some(r か)`
+pub(super) fn cutsel_hfam() -> Option<bool> {
+    env_str!("ENOMOTO_MIP_CUTSEL_HFAM").filter(|v| *v != "0" && *v != "off").map(|v| v.contains('r'))
+}
+
 pub(super) fn cutsel_hscore_union() -> bool {
     env_def!("ENOMOTO_MIP_CUTSEL_HSCORE", "au").is_some_and(|v| v.contains('u'))
 }
@@ -1218,7 +1226,29 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else if keep > upper {
             self.cutsel_factor = sc[upper].0 / self.cutsel_best;
         }
-        sc.truncate(keep);
+        let hfam = cutsel_hfam();
+        if hfam.is_some() && keep < sc.len() {
+            // 試作 `ENOMOTO_MIP_CUTSEL_HFAM`: 全体の下限 (cutsel_factor × cutsel_best) を通らなかったカットも、同じ族のそのラウンドの最良の
+            // frac 倍以上なら残す。並べ方は `r` なら族の最良に対する比 (族の間で上位から交互になる)、ほかは全体の下限を通ったものの後ろに点数順
+            let frac = tunable!("ENOMOTO_T_CUTSEL_HFAM_FRAC", 0.5, f64);
+            let mut fam_best = [0.0f64; 16];
+            for (v, c) in &sc {
+                let f = (c.src % 16) as usize;
+                fam_best[f] = fam_best[f].max(*v);
+            }
+            let rel = hfam == Some(true);
+            let tail = sc.split_off(keep);
+            let nglob = sc.len();
+            sc.extend(tail.into_iter().filter(|(v, c)| *v >= frac * fam_best[(c.src % 16) as usize]));
+            if env_str!("ENOMOTO_MIP_DEBUG_CUTSEL_HFAM").is_some() {
+                eprintln!("CUTSEL_HFAM: glob {nglob} + fam {} (max_cuts {max_cuts})", sc.len() - nglob);
+            }
+            if rel {
+                sc.sort_by(|a, b| (b.0 / fam_best[(b.1.src % 16) as usize]).total_cmp(&(a.0 / fam_best[(a.1.src % 16) as usize])).then(b.0.total_cmp(&a.0)));
+            }
+        } else {
+            sc.truncate(keep);
+        }
         let mut chosen: Vec<(f64, Candidate)> = Vec::new();
         for (_, c) in sc {
             if chosen.len() >= max_cuts {
