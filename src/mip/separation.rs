@@ -10028,6 +10028,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if env_str!("ENOMOTO_MIP_DEBUG_MCF").is_some() {
                     eprintln!("MCF sep: {} aggregations, {} cands, {:.3}s", aggs.len(), cands.len() - n_start, t0.elapsed().as_secs_f64());
                 }
+                // 試作 `ENOMOTO_MIP_MCF_FORCE` (既定は切、型ごとの調べの候補 2 の前段、analysis/typegap_20261214): 根では MCF の cut-set の
+                // カットを選び (質の閾値・平行度・本数の上限) を通さずに全部入れる (implied bound カットと同じ扱い)
+                if !light && env_str!("ENOMOTO_MIP_MCF_FORCE").is_some_and(|v| v != "0" && v != "off") {
+                    for c in &mut cands[n_start..] {
+                        c.forced = true;
+                    }
+                }
             }
         }
         tag(&mut cands[nsrc0..], sepprof::SRC_MCF);

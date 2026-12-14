@@ -186,3 +186,19 @@ HJZ2 の木までの比べ (presolvegap_20261213 の 13 節、1T・300 秒) で�
   - 残り 24 問は 0.01 以内。
 - 見立て: 上がるのは 1 問で、下がるのは 5 問。整数にそろえたカットは選び方の採点 (尺度・平行度) で別の扱いになり、道が変わると見られるが、損を埋めるほどの得はない。既定は切のまま残す。P58 には回さない。
 - 注: この版の既定 (def4) は、カットの選び方の既定化 (`CUTSEL_HSCORE=a`) の後。doon の既定の閉じ方は、9 節の def3 (0.095) と違って 0.000。
+
+## 12. 11 位 (単体表の行の元と選び方) の既存の試作の根の比べ (cutgap の 30 問、1T、ノード 1、300 秒、版 0ebc66ce6、`vb30.sh thr,def5` と `tsl`)
+
+- 閉じ方の基準は fedd4b0a7 の summary.json (30 問)。c31cbddc4 で一時 4 問に上書きされていたため、その版を読んだ (Gzxc が直した)。
+- `ENOMOTO_MIP_TAB_HIGHS_RULES=1` (thr、HiGHS の `HighsTableauSeparator` と同じ行の選び方): 上がった 9 問、下がった 7 問。
+  - 上がった: nexp-150 0.292 → 0.570、radiationm40 0.460 → 0.636、irp 0.446 → 0.595、germanrr 0.145 → 0.199、physiciansched3-3 0.043 → 0.067、neos17・thor50dday・radiationm18・sing326 は 0.01〜0.03。
+  - 下がった: qap10 0.147 → 0.000、neos-848589 0.776 → 0.695、leo1 0.434 → 0.356、n3div36 0.581 → 0.543、p200x1188c 0.943 → 0.913、assign1-5-8・toguru は 0.01〜0.02。
+  - buildingenergy は外から止められた (戻り値 -9、114 秒)。メモリの見積もりの止めと見られ、根の結果がない。
+- `ENOMOTO_MIP_TAB_SLACK=1` (tsl、整数の行の論理変数も単体表の行の元にする): 上がった 6 問、下がった 3 問。
+  - 上がった: **germanrr 0.145 → 0.310**、leo2 0.323 → 0.402、n3div36 0.581 → 0.636、nexp-150 0.292 → 0.341、uccase9 0.371 → 0.388、leo1 0.434 → 0.451。
+  - 下がった: radiationm18 0.706 → 0.570、radiationm40 0.460 → 0.346、toguru (0.02)。
+  - 根の時間は germanrr 91 → 129 秒、leo2 59 → 124 秒、n3div36 33 → 66 秒と延びる。
+- 見立て:
+  - TAB_SLACK は、単体表のカットが伸びの大半の問題 (germanrr・leo2) で効き、下がるのは radiation の 2 問だけ。木までの比べ (P58 + lcgproof) に進める価値がある。
+  - TAB_HIGHS_RULES は振れが大きい (qap10 が 0 まで落ちる、buildingenergy が止まる)。そのままでは既定の候補にならない。
+  - radiationm18・radiationm40 は、CUTINTSCALE (11 節) でも下がった。カットの形が少し変わるだけで根が大きく動く問題と見る。
