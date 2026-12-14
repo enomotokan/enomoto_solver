@@ -9641,6 +9641,38 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         self.lzp.implied = lzp_implied;
+        // 試作 `ENOMOTO_MIP_IBAGG` ([`super::ibagg`]、既定は切): 集約した結びつき `Σ a_i x_i ≤ M y + b` を分けた `x_k ≤ b_k + (u_k − b_k) y` を、
+        // 根で違反するものだけ全部足す (implied bound カットと同じく選びを通さない)。u_k は行から出る上限も使う (列の上限が無限でも作れる)
+        if !light && super::ibagg::on() && self.sep_src_on(sepprof::SRC_IMPLBD, light) {
+            let links = match &self.ibagg_links {
+                Some(l) => l.clone(),
+                None => {
+                    let l = std::rc::Rc::new(super::ibagg::links(p));
+                    if self.params.verbose {
+                        eprintln!("MIP: IBAGG: {} links", l.len());
+                    }
+                    self.ibagg_links = Some(l.clone());
+                    l
+                }
+            };
+            let n0 = cands.len();
+            for lk in links.iter() {
+                let (y, k) = (lk.y as usize, lk.k as usize);
+                if sglo[y] == sgup[y] {
+                    continue;
+                }
+                let d = lk.u - lk.b;
+                let act = x[k] - d * x[y];
+                let nrm = (1.0 + d * d).sqrt();
+                if act - lk.b > 1e-6 * nrm * (1.0 + lk.b.abs()) {
+                    let coefs = if y < k { vec![(y, -d), (k, 1.0)] } else { vec![(k, 1.0), (y, -d)] };
+                    push(Some(RawCut { coefs, rhs: lk.b, kind: 0 }), &mut cands, self);
+                }
+            }
+            for c in &mut cands[n0..] {
+                c.forced = true;
+            }
+        }
         tag(&mut cands[nsrc0..], sepprof::SRC_IMPLBD);
         nsrc0 = cands.len();
         sepprof::lap(sepprof::T_IMPLBD, &mut lap);
