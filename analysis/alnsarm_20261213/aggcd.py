@@ -2,9 +2,10 @@
 """ALNSARM の測り直し (cd) の集計。res_cd*_600.jsonl を読み、def と cd (ENOMOTO_MIP_ALNS_ARMS=cd) を (問題, スレッド) ごとに比べる。
 前回 (res_s*_600.jsonl の def と a=cdlpm) の同じ組も並べる。agg.py の lit・arms・sense_of・pint を使う。
 
-使い方: cd analysis/alnsarm_20261213 && python3 aggcd.py
+使い方: cd analysis/alnsarm_20261213 && python3 aggcd.py [種 ...] (既定 1。種 1 は res_cd0/cd1_600、種 2 は res_cd0s2/cd1s2_600。
+種を 2 つ以上渡すと、組ごとに種で足し合わせた PI と、種ごとの勝ち負けの和も出す)
 """
-import glob, json, math
+import glob, json, math, sys
 from collections import defaultdict
 from agg import lit, arms, sense_of, pint
 
@@ -39,9 +40,14 @@ def better(a, b, sense):
     return 1 if sense * (b - a) > 0 else -1
 
 
-def main():
+def files(seed):
+    return "res_cd[01]_600.jsonl" if seed == 1 else f"res_cd[01]s{seed}_600.jsonl"
+
+
+def main(seed):
+    print(f"== 種 {seed}")
     new = defaultdict(dict)
-    for r in rows("res_cd*_600.jsonl"):
+    for r in rows(files(seed)):
         cfg, th = r["cfg"].rsplit("_", 1)
         new[(r["problem"], th)][cfg] = r
     old = defaultdict(dict)
@@ -91,7 +97,22 @@ def main():
         print("   cd の腕 (calls/improved): " + ", ".join(f"{k} {v[0]}/{v[1]}" for k, v in armsum[th].items()))
     print("-- 組ごと (def/cd)")
     print("\n".join(lines))
+    return cnt, pis
 
 
 if __name__ == "__main__":
-    main()
+    seeds = [int(x) for x in sys.argv[1:]] or [1]
+    tot = defaultdict(lambda: defaultdict(int))
+    tpi = defaultdict(lambda: [0.0, 0.0, 0])
+    for sd in seeds:
+        cnt, pis = main(sd)
+        for th in cnt:
+            for k, v in cnt[th].items():
+                tot[th][k] += v
+            for i in range(3):
+                tpi[th][i] += pis[th][i]
+    if len(seeds) > 1:
+        print(f"== 種 {','.join(map(str, seeds))} の和")
+        for th in sorted(tot):
+            s = tpi[th]
+            print(f"-- {th}: " + ", ".join(f"{k} {v}" for k, v in sorted(tot[th].items())) + f" | PI 合計 def {s[0]:.1f} / cd {s[1]:.1f} ({s[2]} 組・種)")
