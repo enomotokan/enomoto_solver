@@ -202,3 +202,17 @@ HJZ2 の木までの比べ (presolvegap_20261213 の 13 節、1T・300 秒) で�
   - TAB_SLACK は、単体表のカットが伸びの大半の問題 (germanrr・leo2) で効き、下がるのは radiation の 2 問だけ。木までの比べ (P58 + lcgproof) に進める価値がある。
   - TAB_HIGHS_RULES は振れが大きい (qap10 が 0 まで落ちる、buildingenergy が止まる)。そのままでは既定の候補にならない。
   - radiationm18・radiationm40 は、CUTINTSCALE (11 節) でも下がった。カットの形が少し変わるだけで根が大きく動く問題と見る。
+
+## 13. TAB_SLACK の木までの比べ (P58 + lcgproof の 69 問、種 1・2、60 秒、版 f2711c81c、`cmp_tabslack.py`)
+
+- 1T は FKBv の台 (`res_tabslack_t1.jsonl`)、4T は FMc3 の台 (`res_tabslack_t4.jsonl`、52f8e0129)。どちらも 276 行で、落ち 0・食い違い 0・止まり (wall > 90 秒) 0。
+- 既定 (def) は、今日既定に入った au・ALNSARM cd・LCGTCLK・VBLIFT を含む同じ版。集計は `summ_arm.py`。
+
+| | 解けた (def / tsl、138 組) | 時間の幾何平均 tsl/def | 木に入る時刻 tsl/def |
+|---|---|---|---|
+| 1T | 98 / 98 | 1.040 | 1.027 |
+| 4T | 110 / 110 | 1.022 | 1.109 |
+
+- 遅くなった組: 1T では noswot (12 → 24〜31 秒)・neos-960392・bnatt500/1 (32 → 60 秒)・neos-911970/2 (33 → 60 秒)。4T では neos-827175 (7 → 25 秒)・30n20b8 (25 → 36〜42 秒)。
+- 速くなった組: 1T では rout/1 (13 → 6 秒)・bnatt500/2 (60 → 35 秒)・misc07/2・net12/2。4T では timtab1/2 (25 → 13 秒)・noswot/1・neos-911970/1・10teams。
+- 見立て: 根の閉じ方は cutgap の 30 問で上がる (12 節) が、木までは速くならない。根が重くなる分 (木に入る時刻 1.03〜1.11 倍) を取り返せない。既定にはしない。試作のまま残すか消すかは HEAD5 の判断に任せる。
