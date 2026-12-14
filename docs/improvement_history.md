@@ -13747,14 +13747,14 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   60 秒で終わらない問題のノード数の差は時間の揺れ。bnatt500 の差 (def だけ 57 秒で解けた) も揺れ (回し直すとどちらも 60 秒で終わらない)。
 - 確かめ: check_default 6 問とも基準と一致 (基準は書き直さない)、fuzz 1T・4T (highspy 1.16.1) は 22 本とも bad 0 (REFBAD は既知の 1)、cargo test (push_checked で)。
 
-## 2026-12-14: LAZYPROBE が env_def! の取り違えで 194c300e1 から既定で入っていたのを切に戻す (HEAD5 の依頼)
+## 2026-12-14: LAZYPROBE が env_def! の取り違えで 194c300e1 から既定で入っていたのを切に戻す (HEAD5 の依頼、直しは FKBv の 01133c0df)
 
 記録: analysis/cutgap_20261213 の 12 節。
 - 穴:
   - 試作 `ENOMOTO_MIP_LAZYPROBE` (FKBv、194c300e1、説明は「既定は切」) の `flags()` が `env_def!("ENOMOTO_MIP_LAZYPROBE", "0")` だった。
   - `env_def!` は未設定のときに既定の文字列を Some で返すので、印なしで入っていた。
   - 根のカットのループで毎ラウンド `lazyprobe_round` が動き、既定の道が利用者の承認なしに変わっていた。
-- 影響した版: 194c300e1 から、この直しの前まで (7d25855f2 を含む)。
+- 影響した版: 194c300e1 が先端に入った 044a5d274 (10:45 UTC ごろ) から、FKBv の直し 01133c0df の前まで (9d659c8e11・ac7e1a85d・7d25855f2 を含む)。
   - その間の check_default の qnet1 のノード数は、9d659c8e11 で 27 (基準 56)、ac7e1a85d で 16 (基準 6)。
   - 見つけた経緯: JJTM の報告から、git bisect で特定した。
 - 直し: `flags()` を `env_str!` にし、未設定・`0`・`off` で切にした (FKBv の 01133c0df と同じ形)。中身は変えていない。

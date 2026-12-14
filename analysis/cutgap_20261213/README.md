@@ -822,7 +822,7 @@ neos859080・neos-960392・neos-3083819-nubu・mas76 (Gzxc の挙げた問題)�
   - `lazyprobe.rs` の `flags()` が `env_def!("ENOMOTO_MIP_LAZYPROBE", "0")` だった。
   - `env_def!` は、環境変数が `0`・`off` に設定されたときだけ None を返し、未設定のときは既定の文字列を Some で返す。
   - そのため印なしで Some("0") になり、根のカットのループで毎ラウンド `lazyprobe_round` が動いていた。
-- 影響した版: 194c300e1 から、この直しの前まで (7d25855f2 を含む)。
+- 影響した版: 194c300e1 が先端に入った 044a5d274 (10:45 UTC ごろ) から、FKBv の直し 01133c0df の前まで (9d659c8e11・ac7e1a85d・7d25855f2 を含む)。
   - その間の check_default の qnet1 は、9d659c8e11 で 27、ac7e1a85d で 16 (基準 6)。
   - `ENOMOTO_MIP_LAZYPROBE=0` を付けると全部一致した。
 - 直し: `flags()` を `env_str!("ENOMOTO_MIP_LAZYPROBE").filter(|v| *v != "0" && *v != "off")` にした (未設定・`0`・`off` で切)。中身は変えていない。
