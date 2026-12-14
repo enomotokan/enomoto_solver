@@ -275,3 +275,13 @@ cutgap_20261213 の README の 1・3 節で「前処理の差」とされた問�
   - `t` が `m` に上乗せする分は、1T と 4T で向きが逆で、揺れの中。
   - mzzv42z の列挙の秒は、最初の呼び出し (比べる相手がない) で使われるので `t` では減らない。
   - 既定にするかは HEAD5 が決める。得のある 3 問 (net12・beavma・bnatt500) を保ち、全体はほぼ中立。
+
+## 9. `PRBENUM` の既定を `bm` に (2026-12-14、利用者の決定・HEAD5 の依頼)、`t` を消す
+
+- `ENOMOTO_MIP_PRBENUM` の既定を `bm` にした (`Engine::prbenum` を `env_def!` に。`=0`・`off` で前の既定)。`k`・`a`・`o`・`c` は試作のまま。
+- 試作の `t` (8 節の Thompson 抽出) は採らないので消した (`ENUM_TS`・`enum_ts_worse`・`enum_ts_probe`)。
+- 確かめ:
+  - 既定で net12 1T の根の LP が 128.29、`=0` で 68.40 に戻る。
+  - check_default は 6 問とも基準と一致 (基準は書き直さない。6 問では列挙の得がなく、道筋が変わらない)。
+  - fuzz (`fuzz.sh def`、本当の 1T・4T、highspy 1.16.1、`fuzz_def.out`): 28 本とも bad 0 (fuzz_tiny の refbad 1 は比べ先の HiGHS の誤りで既知)。cargo test 542 件通過。
+- 記録: docs/improvement_history.md の 2026-12-14 の項。
