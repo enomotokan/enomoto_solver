@@ -1,5 +1,5 @@
 """VBLIFT の計測 (analysis/lcgnbr_20261213/run.py の写し): python run.py 名前 腕,... 種,... 問題の組 [秒]。
-腕の名前の末尾 _t1 / _t4 でスレッド数を決める。腕: def (既定)・vbl (ENOMOTO_MIP_VBLIFT=1)。秒は既定 600。
+腕の名前の末尾 _t1 / _t4 でスレッド数を決める。腕: def (既定)・vbl (ENOMOTO_MIP_VBLIFT=1)・vblg (ENOMOTO_MIP_VBLIFT=lmg、門つき)。秒は既定 600。
 問題の組: gapb (解の悪い問題 32 問、analysis/lcgprimal_20261211/shards_gapset.json)・p58 (analysis/scipslow_20261119/shards_P.json の 58 問)・
 gap0〜gap2・問題名を , で並べたもの。res_<名前>.jsonl に足し、途中から再開できる。同じ (問題, 種) の腕は続けて回す (同じ台)。
 analysis/rrcpolish_20261213/run.py の写し (腕と、ログから拾う行だけ替えた)。結果の alns に「ALNS-CP summary」「ALNS-CP arms」の行を入れる。"""
@@ -15,6 +15,8 @@ CFGS = {}
 for th in ("t1", "t4"):
     CFGS[f"def_{th}"] = dict(BASE)
     CFGS[f"vbl_{th}"] = dict(BASE, ENOMOTO_MIP_VBLIFT="1")
+    # 門つき (まとめた行が無ければ書き換えを捨て、まとめに使われなかった持ち上げも元に戻す、HEAD5 の指示)
+    CFGS[f"vblg_{th}"] = dict(BASE, ENOMOTO_MIP_VBLIFT="lmg")
 NAME, cfgs, seeds, pset = sys.argv[1], sys.argv[2].split(","), [int(x) for x in sys.argv[3].split(",")], sys.argv[4]
 TL = float(sys.argv[5]) if len(sys.argv) > 5 else 600.0
 if pset == "primalset":
