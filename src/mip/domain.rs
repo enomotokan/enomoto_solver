@@ -965,6 +965,11 @@ impl Domain {
         }
     }
 
+    /// 含意の表に、0-1 列 a と b が同時に 1 にならない組 (文字 `2a` と `2b`) があるか (試作 `ENOMOTO_MIP_PRBCLQ=2v` の足し手のクリーク)
+    pub fn conflict_ones(&self, a: usize, b: usize) -> bool {
+        self.impl_adj.as_ref().and_then(|adj| adj.get(2 * a)).is_some_and(|v| v.contains(&(2 * b as u32)))
+    }
+
     /// 含意の表で文字 `lit` (`2j` = x_j、`2j + 1` = 1 − x_j) と同時に 1 にならない文字の数 (試作 `ENOMOTO_MIP_PRBENUM` の `o` の行の並べ方)
     pub fn impl_degree(&self, lit: usize) -> usize {
         self.impl_adj.as_ref().and_then(|a| a.get(lit)).map_or(0, |v| v.len())
