@@ -1,0 +1,41 @@
+版: {'cur': '0.2.1 /home/user/enomoto_solver/python/enomoto_solver/__init__.py', 'highs': '1.16.1', 'prev': '0.2.1 /home/user/enomoto_solver/python/enomoto_solver/__init__.py'} cur-d81a68bb2
+== 1. git の版・作業木
+  作業木 /home/user/enomoto_solver
+  版 d81a68bb253ff95adc2165f057b2090584676c98 (2026-12-14 13:03:36 +0000)
+  ok: src・python・Cargo.*・pyproject.toml に未コミットの変更なし
+== 2. 読み込むソルバー
+  import enomoto_solver -> /home/user/enomoto_solver/python/enomoto_solver/__init__.py (版 0.2.1)
+  ok: この作業木の python/ を読む
+  ok: .so (/home/user/enomoto_solver/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so) は target/release/lib_core.so と同じ
+  ok: lib_core.so は src より新しい
+  前の版の作業木 /home/user/enomoto_solver: 版 d81a68bb253ff95adc2165f057b2090584676c98
+  ok: 前の版の .so あり
+== 3. highspy
+  pip show highspy: 1.16.1、import した版: 1.16.1 (PYTHONPATH=/tmp/claude-0/-home-user-enomoto-solver/73d0c415-6aab-5ce0-b6a6-d7bc7782e4ae/scratchpad/hs116)
+  ok: import する highspy は 1.16.1
+== 4. ディスクの空き
+  /dev/vda        252G   32G  7.1G  82% /
+  ok: 空き 5 GB 以上
+== 5. 台の表示
+  ホスト名 vm
+  CPU(s):                                  4
+  Model name:                              Intel(R) Xeon(R) Processor @ 2.30GHz
+  Thread(s) per core:                      1
+  Core(s) per socket:                      4
+  Socket(s):                               1
+  /proc/cpuinfo: cpu MHz		: 2300.000
+  nproc 4
+  メモリ 15 GB (使用 0 GB、空き 15 GB)
+== 6. ほかの計測・ビルド
+  ok: 走っている計測・ビルドなし
+  ok: 計測中の印なし
+== 7. drop_caches
+  ok: 計測で動く台本に drop_caches への書き込みなし
+  注: 計測では使わない台本に drop_caches への書き込みがある (使わないこと): scripts/auto_bench/mitt_full.py
+
+preflight: OK
+
+gen-ip054 def_t1 1 time_limit 20.002942235999967 84
+gen-ip054 prev_t1 1 time_limit 20.003455263999967 84
+gen-ip054 highs_t1 1 Time limit reached 20.003546228999994 62
+gen-ip054 def_t4 1 time_limit 20.00759428999993 117
