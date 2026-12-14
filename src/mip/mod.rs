@@ -79,11 +79,11 @@ mod hybrid;
 mod sideflow;
 pub(crate) mod fjlcg;
 pub(crate) mod gapalloc;
-pub(crate) mod nodelpts;
 mod subb;
 mod alns_cp;
 mod lcgnbr;
 mod vblift;
+mod lazyprobe;
 pub(crate) mod blocklns;
 pub(crate) mod sympre;
 mod sympre0;
@@ -4744,8 +4744,8 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                         eprintln!("{l}");
                     }
                 }
-                // 試作 `ENOMOTO_MIP_ROWSYMH` の `g`: 支配のカットの数えを 1 行
-                if rowsym::dom_cuts() && outer_level {
+                // `ENOMOTO_MIP_ROWSYMH` の `g` (2026-12-14 から既定): 支配のカットの数えを 1 行 (ログのときだけ)
+                if rowsym::dom_cuts() && outer_level && params.verbose {
                     if let Some(l) = rowsym::dom_line() {
                         eprintln!("{l}");
                     }
@@ -14397,6 +14397,11 @@ pub(super) fn enum_adapt_reset(t0: std::time::Instant) {
     ENUM_TK0.with(|c| c.set(crate::ticks::total()));
     ENUM_STEP_LAST.with(|c| c.set(None));
     ENUM_MEMO.with(|m| m.borrow_mut().clear());
+}
+
+/// 前処理の期限 ([`PRESOLVE_DEADLINE`]。時間の上限がなければ `None`)
+pub(super) fn presolve_deadline() -> Option<std::time::Instant> {
+    PRESOLVE_DEADLINE.with(|d| d.get())
 }
 
 /// 求解の始め ([`enum_adapt_reset`]) の手間 ([`crate::ticks::total`])。試作 `ENOMOTO_MIP_PRBCLQ=2s` の釣り合いの物差し

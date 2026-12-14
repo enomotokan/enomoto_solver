@@ -1368,12 +1368,6 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// `ENOMOTO_MIP_STRONGLP1` の数え: (ノード, 分離のラウンド, そのうち潜りの子, 加えたカット, 分離の秒, 溜め場のラウンド, 戻したカット,
     /// 暫定解の更新, LP の値の伸びの和 (打ち切り値までの差に対する割合))
     pub(super) slp1_st: [f64; 9],
-    /// 試作 `ENOMOTO_MIP_NODELPTS` ([`super::nodelpts`]): ノードごとの LP の強さの段の選び手 (木のスレッドごと、サブ MIP では使わない)
-    pub(super) nlt: Option<Box<super::nodelpts::NodeLpTs>>,
-    /// 今のノードの段 (0 = LP なし、1 = LP だけ、2 = 既定、3 = 強い分離)。切なら いつも 2
-    pub(super) nlt_arm: u8,
-    /// 段 3 を選ぶ前の [`Self::slp1s`] (ノードの終わりに戻す)
-    pub(super) nlt_slp1s_save: bool,
     /// [`Self::tree_sep`] で、固定費用ネットワーク型ならノードの分離でも経路集約の始点を使う
     pub(super) tree_sep_fc: bool,
     /// 試作 `ENOMOTO_MIP_NODECNT` の `p`・`h` で [`Self::tree_sep_fc`] を立てたか (固定費用ネットワーク型の判定には当たらない)
@@ -2612,6 +2606,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     objredo_g: [u64; 3],
     /// 試作 `ENOMOTO_MIP_OBJPROBE` ([`Self::objprobe_round`]) の状態
     pub(super) objp: ObjProbeState,
+    /// 試作 `ENOMOTO_MIP_LAZYPROBE` ([`super::lazyprobe`]) の状態
+    pub(super) lzp: super::lazyprobe::LazyProbeState,
     /// 強分枝の子の伝播の数え: [伝播で切れた子, 子の LP に渡した境界, ノードに置いた境界, 連鎖, 刈ったノード, 擬似費用に入れなかった子 (`SB_PROP_PSKIP`)、
     /// 入れ直した子 (`l`・`t`)、そのうち伝播なしの伸びが伝播つきと同じだった子、`t` の解き直しの時間 (ナノ秒)、`t` の解き直しの反復]
     sb_prop_stats: [u64; 10],
@@ -7447,12 +7443,13 @@ pub(crate) fn better_obj(z: f64, b: f64, scale: f64) -> bool {
 /// 取り消してカットのループに戻り、本来の止め方で最後まで回す (この根では `m` を止める。根のヒューリスティクスも飛ばさない)。
 /// `m` は残りのラウンドの見込みの秒を W にし、`e` は木の見込みの秒を W にするので食い違い、前の形では mik-250-20-75-4・n3div36・
 /// p200x1188c で `m` が 1〜7 ラウンドでループを抜け、根のヒューリスティクスも飛ばしたのに、終わりの判定で再スタートせずそのまま木に入っていた
-/// 試作 `ENOMOTO_MIP_RR2_HEURRESUME` (既定は切、analysis/cutgap_20261213 の 6.8 節): 根のヒューリスティクスの後の早めの再スタート
+/// `ENOMOTO_MIP_RR2_HEURRESUME` (**既定は入**、2026-12-14 に既定化、利用者の決定。`=0`・`off` で前の形。analysis/cutgap_20261213 の 6.8 節): 根のヒューリスティクスの後の早めの再スタート
 /// (被約費用の固定・RENS などの後、固定の割合の閾値) を決める時点で、根の終わりの判定 (`e` の式) を当てる。再スタートしないなら早めの再スタートを
 /// 立てず、残りの根のヒューリスティクスを飛ばさずに回す ([`rr2_resume_on`] と同じ考え。新しい固定の数は置かない)。
 /// 今は早めの再スタートを決めて残りのヒューリスティクスを飛ばした後、終わりの判定で再スタートしないことがある
 pub(crate) fn rr2_heur_resume_on() -> bool {
-    env_str!("ENOMOTO_MIP_RR2_HEURRESUME").is_some_and(|v| v != "0")
+    // 既定は入 (2026-12-14、利用者の決定: RR2_RESUME と同じく意図しない近道をふさぐ直しで、時間は中立)。`0`・`off` で前の形
+    !matches!(env_str!("ENOMOTO_MIP_RR2_HEURRESUME").as_deref(), Some("0") | Some("off"))
 }
 
 pub(crate) fn rr2_resume_on() -> bool {
@@ -9238,9 +9235,6 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         slp1_secs: [0.0; 2],
         slp1_prev: None,
         slp1_rng: (0x5851_F42D_4C95_7F2D ^ params.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15)).max(1),
-        nlt: (!params.submip && super::nodelpts::on()).then(|| Box::new(super::nodelpts::NodeLpTs::new(params.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (pool_tid as u64).wrapping_mul(0xD1B5_4A32_D192_ED03)))),
-        nlt_arm: 2,
-        nlt_slp1s_save: false,
         tree_sep_fc: !params.submip
             && env_str!("ENOMOTO_MIP_NO_TREE_SEP").is_none()
             && env_str!("ENOMOTO_MIP_TREE_SEP_NO_FC").is_none()
@@ -9946,6 +9940,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         objredo_stats: [0; 3],
         objredo_g: [0; 3],
         objp: ObjProbeState::default(),
+        lzp: Default::default(),
         sb_prop_stats: [0; 10],
         sb_tighten_count: 0,
         sb_of_count: 0,
@@ -11521,6 +11516,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     pub(super) fn time_up(&self) -> bool {
+        // 試作 `ENOMOTO_MIP_LCGTCLK` ([`super::lcgthread::tclk`]): 木のスレッドが自分の手間を書く (サブ MIP・写しの外、複数スレッドのとき)
+        if super::lcgthread::tclk().is_some() && self.params.threads > 1 && !self.params.submip && self.snap.is_none() && self.watch.is_none() {
+            super::lcgthread::tclk_post(self.pool_tid as usize, crate::ticks::total());
+        }
         self.deadline.is_some_and(|d| Instant::now() >= d)
             || (self.work_counted() && WORK_BASE.load(std::sync::atomic::Ordering::Relaxed) + self.lp.total_iterations() + self.heur_iters >= work_limit().unwrap_or(u64::MAX))
             || (self.iter_cap > 0 && self.lp.total_iterations() >= self.iter_cap)
@@ -21924,10 +21923,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
             first = false;
             self.nodes += 1;
             self.nl_begin(node.lcgk);
-            // 試作 `ENOMOTO_MIP_NODELPTS`: 前のノードを記して、このノードの段を選ぶ
-            if self.nlt.is_some() {
-                self.nlt_begin(node.depth);
-            }
             // 試作 `ENOMOTO_MIP_ROWSYMH` の診断 `t` (解き方は変えない): ノードの重みを数え、最初の LP 解で不等式の破れを見る
             let rs_tree = super::rowsym::tree_diag() && !self.params.submip;
             if rs_tree {
@@ -22517,16 +22512,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let mut cc_round_done = false;
             self.confcut_node_added = false;
             let action = loop {
-                // 試作 `ENOMOTO_MIP_NODELPTS` の段 0: LP を解かずに分枝する (分けられない葉なら段 1 に回して LP を解く)
-                if self.nlt_arm == 0 && resolves == 0 {
-                    if let Some(b) = self.nlt_branch_nolp() {
-                        break Some(Some(b));
-                    }
-                    if let Some(t) = self.nlt.as_mut() {
-                        t.to_lp();
-                    }
-                    self.nlt_arm = 1;
-                }
                 // 試作 `ENOMOTO_MIP_GEN_LAZY` の外し直し (年齢が上限を超えた戻した行。`ENOMOTO_T_MIP_GEN_LAZY_AGE`)
                 self.gen_lazy_redrop();
                 if genlazy::fixrow_on() && !self.params.submip {
@@ -24136,7 +24121,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // `HighsSeparation::separate`) 繰り返す。最初のラウンドはプールのカットだけ (予算に数えない。既定のプールの
                 // ラウンドに相当し、年齢で外れた根のカットを戻す)、2 ラウンド目からは新しい分離も合わせ、ノードの分離に使った
                 // 時間が経過時間の `ENOMOTO_T_MIP_HCM_NODE_SEP_FRAC` 倍に収まる間だけ行う
-                let hcm_sep = self.highs_cutmgmt() && node.depth > 0 && plunge_depth == 0 && self.nlt_arm != 1;
+                let hcm_sep = self.highs_cutmgmt() && node.depth > 0 && plunge_depth == 0;
                 if hcm_sep {
                     let feastol = 1e-6 * self.hcm_root_obj.abs().max(1.0);
                     let fresh = hcm_sep_rounds > 0;
@@ -24336,7 +24321,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 試作 `ENOMOTO_MIP_STRONGLP1`: 強い LP の木の作業者は、潜りの子でも毎ノード、時間の予算なしに根と同じラウンド数まで分離する
                 // (LP の値が伸びる間。伸びの規則は既定と同じ 1.01 倍)
                 let ts_max = if self.slp1s { tunable!("ENOMOTO_T_MIP_CUT_ROUNDS", 25usize, usize) } else { tunable!("ENOMOTO_T_MIP_TREE_SEP_ROUNDS", 5usize, usize) };
-                let ts_due = self.tree_sep && self.nlt_arm != 1 && !hcm_sep && node.depth > 0 && (plunge_depth == 0 || self.slp1s) && ts_rounds < ts_max && {
+                let ts_due = self.tree_sep && !hcm_sep && node.depth > 0 && (plunge_depth == 0 || self.slp1s) && ts_rounds < ts_max && {
                     let feastol = 1e-6 * node_obj.abs().max(1.0);
                     if ts_rounds == 0 {
                         // `ENOMOTO_MIP_TREESEP2` の b・c: 終盤・下界に近いノードでは既定の判定によらず分離する ([`Solver::ts2_force`])
@@ -24416,7 +24401,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         self.slp1_st[8] += ((node_obj.min(lim) - ts_first) / (lim - ts_first)).max(0.0);
                     }
                 }
-                let nca = !self.tree_sep && self.nlt_arm != 1 && env_str!("ENOMOTO_MIP_NODE_CUT_ADAPT").is_some() && !self.params.submip && !self.nca_dense();
+                let nca = !self.tree_sep && env_str!("ENOMOTO_MIP_NODE_CUT_ADAPT").is_some() && !self.params.submip && !self.nca_dense();
                 if nca && !hcm_sep && node.depth > 0 && plunge_depth == 0 && (nca_rounds == 0 || (nca_last_ok && self.nca_lp_budget_ok())) && nca_rounds < tunable!("ENOMOTO_T_MIP_NODE_CUT_ADAPT_ROUNDS", 3usize, usize) && (self.node_cuts_due(node.depth) || self.node_cut_adapt_due()) {
                     nca_rounds += 1;
                     nca_last_ok = false;
@@ -24437,7 +24422,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         nc_res_tk = crate::ticks::total();
                         continue;
                     }
-                } else if !self.tree_sep && self.nlt_arm != 1 && !nca && !hcm_sep && resolves == 0 && node.depth > 0 && plunge_depth == 0 && self.node_cuts_due(node.depth) {
+                } else if !self.tree_sep && !nca && !hcm_sep && resolves == 0 && node.depth > 0 && plunge_depth == 0 && self.node_cuts_due(node.depth) {
                     let t_nc = Instant::now();
                     let tk_nc = crate::ticks::total();
                     let it_nc = self.lp.total_iterations();
@@ -24572,13 +24557,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // LP なしの分枝 (branch_without_lp が子ノードを積んだ)
                 continue;
             };
-            // 試作 `ENOMOTO_MIP_NODELPTS`: 分枝したノードの成果は下界の伸びの割合
-            if self.nlt.is_some() {
-                let lim = self.prune_limit();
-                if let Some(t) = self.nlt.as_mut() {
-                    t.branched(node_obj, node.lower_bound, lim);
-                }
-            }
             // 子ノードを作る
             // LP が解けずに分けたノード (node_obj = -inf) でも、親の下界は子でも成り立つ
             let lp_obj = node_obj;
@@ -27618,65 +27596,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// LP が解けなかったノードを、定義域の広い整数列の中点で分ける。分けられる列がなければ未解決として印を付ける。
-    /// 試作 `ENOMOTO_MIP_NODELPTS` ([`super::nodelpts`]): 前のノードを記して、このノード (深さ `depth`) の段を選ぶ ([`Self::nlt_arm`])。
-    /// 段 3 は [`Self::slp1s`] を立てる (ノードの終わり = 次のノードの始めで戻す)
-    fn nlt_begin(&mut self, depth: usize) {
-        if self.nlt_arm == 3 {
-            self.slp1s = self.nlt_slp1s_save;
-        }
-        let inc = self.incumbent.as_ref().map(|(z, _)| *z);
-        let glb = self.global_lower_bound();
-        let nodes = self.nodes;
-        let tid = self.pool_tid;
-        let Some(t) = self.nlt.as_mut() else { return };
-        let arm = t.begin(depth, inc, glb);
-        if t.line_due(nodes) {
-            eprintln!("MIP: NODELPTS tid {tid} nodes {nodes}: {}", t.line());
-        }
-        self.nlt_arm = arm as u8;
-        if arm == 3 {
-            self.nlt_slp1s_save = self.slp1s;
-            self.slp1s = true;
-        }
-    }
-
-    /// 試作 `ENOMOTO_MIP_NODELPTS` の段 0: LP を解かずに分ける列と値。列は決まっていない整数列のうち擬費用の点数 (小数部 0.5) の最大、
-    /// 同点なら伝播の数 (両側の和) の多い列、それも同点なら番号の小さい列。値は定義域の真ん中 (小数部 0.5)。整数列が全部決まっていれば None
-    fn nlt_branch_nolp(&mut self) -> Option<(usize, f64, f64, Vec<(usize, f64)>)> {
-        // 強分岐を通らないので、前のノードの強分岐の子の下界 (`last_sb`) を消す。残すと、同じ列で分けた子に別のノードの下界が付き、
-        // 最適解を含む子を刈る (bigbound の fuzz の種 656 で、段 0 と段 1 の組で誤答になった)
-        self.last_sb = None;
-        let mut best: Option<(usize, f64, f64)> = None;
-        for j in 0..self.p.n {
-            if !self.p.is_int[j] || self.dom.lo[j] >= self.dom.up[j] {
-                continue;
-            }
-            let sc = self.pc.score(j, 0.5);
-            let inf = self.pc.inference(j, false) + self.pc.inference(j, true);
-            let better = match best {
-                None => true,
-                Some((_, bs, bi)) => sc > bs * (1.0 + 1e-12) || (sc >= bs * (1.0 - 1e-12) && inf > bi),
-            };
-            if better {
-                best = Some((j, sc, inf));
-            }
-        }
-        let (j, _, _) = best?;
-        let (lo, up) = (self.dom.lo[j], self.dom.up[j]);
-        let mid = if lo.is_finite() && up.is_finite() {
-            ((lo + up) / 2.0).floor() + 0.5
-        } else if lo.is_finite() {
-            lo + 0.5
-        } else if up.is_finite() {
-            up - 0.5
-        } else {
-            0.5
-        };
-        Some((j, mid, f64::NEG_INFINITY, vec![(j, mid)]))
-    }
-
     fn branch_without_lp(&mut self) -> Option<(usize, f64, f64, Vec<(usize, f64)>)> {
-        // 強分岐を通らないので、前のノードの強分岐の子の下界を消す ([`Self::nlt_branch_nolp`] と同じ。NODELPTS の fuzz で見つけた)
+        // 強分岐を通らないので、前のノードの強分岐の子の下界 (`last_sb`) を消す。残すと、同じ列で分けた子に別のノードの下界が付き、
+        // 最適解を含む子を刈る (試作 NODELPTS の LP なしの分枝の fuzz で見つけた。analysis/nodelpts_20261211 の 2 節)
         self.last_sb = None;
         let mut best: Option<(usize, f64)> = None;
         for j in 0..self.p.n {
@@ -34923,87 +34845,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// 試作 `ENOMOTO_MIP_ROOTLPP` ([`rootlpp`]): 根の後の LP プロービング。時間と子の反復の上限は GAP1 u と同じ (外側の上限)、ギャップの門なし、
     /// 止めるのは STAGEEFF の `r`。計測用に、固定した整数列のうち根の LP の解で端数だった数・根の下界の変化・秒を 1 行出す
-    /// 試作 `ENOMOTO_MIP_CUTSTOP_RATE` ([`super::separation::cutstop_rate`]): Knuth の見積もりのために、今の根の LP から葉まで 1 本潜る。
-    /// 各段で最も端数の大きい整数列 (同点は番号の小さい列) を分けた子 2 つの LP を解き、(子 0 の下界, 子 1 の下界, 進んだ子の下界) を残して
-    /// (定数項込み。実行不能・打ち切りは +inf)、生きている子 (下界 < 打ち切り値) の 1 つへ `rng` で進む。子が両方刈られる・LP が整数・
-    /// 子の LP が解けない (反復の上限など)・期限で終わる。LP の状態と反復の数は戻す。返す値は (段の記録, 潜った LP の秒, LP の数)。
-    /// 反復の上限は ROOTLPP と同じ (`ENOMOTO_T_MIP_GAP1_PROBE_ITERMULT` × max(根の LP の反復 / 10, 100))
-    pub(super) fn cutrate_knuth_dive(&mut self, rng: &mut u64) -> Option<(Vec<(f64, f64, f64)>, f64, usize)> {
-        let p = self.p;
-        let lim = self.prune_limit();
-        if !lim.is_finite() {
-            return None;
-        }
-        let iter_mult = tunable!("ENOMOTO_T_MIP_GAP1_PROBE_ITERMULT", 2.0, f64);
-        let itlim = (iter_mult * (self.root_lp_iters as f64 / 10.0).max(100.0)) as u64;
-        let saved = self.lp.save_state();
-        let it0 = self.lp.total_iterations();
-        let t0 = Instant::now();
-        let mut lo: Vec<f64> = self.dom.lo.clone();
-        let mut up: Vec<f64> = self.dom.up.clone();
-        let mut levels: Vec<(f64, f64, f64)> = Vec::new();
-        let mut nlp = 0usize;
-        loop {
-            if self.time_up() {
-                break;
-            }
-            let x = self.lp.col_values();
-            let mut best: Option<(f64, usize)> = None;
-            for j in 0..p.n {
-                if !p.is_int[j] || j >= x.len() {
-                    continue;
-                }
-                let f = x[j] - x[j].floor();
-                let dd = f.min(1.0 - f);
-                if dd > FEASTOL && best.is_none_or(|(b, _)| dd > b) {
-                    best = Some((dd, j));
-                }
-            }
-            let Some((_, j)) = best else { break };
-            let (fl, ce) = (x[j].floor(), x[j].ceil());
-            let here = self.lp.save_state();
-            let mut bnd = [f64::INFINITY; 2];
-            let mut st_child: [Option<_>; 2] = [None, None];
-            let mut bad = false;
-            for (k, (l, u)) in [(lo[j], fl), (ce, up[j])].into_iter().enumerate() {
-                self.lp.set_col_bounds(j, l, u);
-                let st = self.lp.solve(&self.limits_k(itlim, 1));
-                nlp += 1;
-                match st {
-                    LpStatus::Optimal => {
-                        bnd[k] = self.lp.objective() + p.offset;
-                        st_child[k] = Some(self.lp.save_state());
-                    }
-                    LpStatus::Infeasible | LpStatus::ObjectiveBound if !self.lpinf_untrusted(st) => {}
-                    _ => bad = true,
-                }
-                self.lp.restore_state(&here);
-            }
-            if bad {
-                break;
-            }
-            let live: Vec<usize> = (0..2).filter(|&k| bnd[k] < lim).collect();
-            if live.is_empty() {
-                levels.push((bnd[0], bnd[1], f64::INFINITY));
-                break;
-            }
-            let k = live[if live.len() == 2 { (super::hybrid::next_u64(rng) & 1) as usize } else { 0 }];
-            levels.push((bnd[0], bnd[1], bnd[k]));
-            if k == 0 {
-                up[j] = fl;
-            } else {
-                lo[j] = ce;
-            }
-            match st_child[k].take() {
-                Some(st) => self.lp.restore_state(&st),
-                None => break,
-            }
-        }
-        self.lp.restore_state(&saved);
-        self.lp.set_total_iterations(it0);
-        (!levels.is_empty() && nlp > 0).then(|| (levels, t0.elapsed().as_secs_f64(), nlp))
-    }
-
     fn rootlpp_probe(&mut self) {
         let p = self.p;
         let t0 = Instant::now();
@@ -39043,7 +38884,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         go
     }
 
-    /// 試作 `ENOMOTO_MIP_RR2_HEURRESUME` ([`rr2_heur_resume_on`]): 根のヒューリスティクス `name` の後に、根の終わりの判定 ([`Self::maybe_restart`] の `e`)
+    /// `ENOMOTO_MIP_RR2_HEURRESUME` ([`rr2_heur_resume_on`]、既定は入): 根のヒューリスティクス `name` の後に、根の終わりの判定 ([`Self::maybe_restart`] の `e`)
     /// と同じ式で再スタートするかを見る (縮む割合は今の大域の固定、次の段は [`Self::rr2_tree_work`])。しないなら早めの再スタートを立てない
     pub(super) fn rr2_heur_e_ok(&self, name: &str) -> bool {
         let (_, nnz_new, nnz_free, _, _) = self.restart_shrink();
@@ -45817,11 +45658,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
             for r in &rows {
                 eprintln!("TREEPAR: {}", r.line(z));
             }
-        }
-        // 木のノードを 1 つも選ばなかった物 (根で解けた、根の並列・再始動の補助の物など) は出さない
-        // (前は全部 0 の行が混じり、集計で紛らわしかった)
-        if let Some(t) = self.nlt.as_ref().filter(|t| t.n.iter().sum::<u64>() > 0) {
-            eprintln!("MIP: NODELPTS tid {} end nodes {}: {}", self.pool_tid, self.nodes, t.line());
         }
         if self.slp1 && stronglp1_has('a') {
             let a = &self.slp1_arms;
