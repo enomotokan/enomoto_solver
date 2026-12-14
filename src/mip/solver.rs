@@ -39993,12 +39993,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// 試作 `ENOMOTO_MIP_SUBMIP_EARLY` ([`super::gapalloc::submip_early`]) を使う求解か (2 スレッド以上の外側の根)
-    fn sme_on(&self) -> bool {
-        (super::gapalloc::submip_early('a') || super::gapalloc::submip_early('w')) && mip_threads() > 1 && !self.params.submip && self.snap.is_none() && self.nodes <= 1
+    pub(super) fn sme_on(&self) -> bool {
+        (super::gapalloc::submip_early('a') || super::gapalloc::submip_early('w') || super::gapalloc::submip_early('s')) && mip_threads() > 1 && !self.params.submip && self.snap.is_none() && self.nodes <= 1
     }
 
     /// `SUBMIP_EARLY`: 今、並列のサブ MIP を出せる空きの数 (同時の上限を超えない。口 `PARHOLD` の `c` を使うなら `free_cores()` でも押さえる)
-    fn sme_room(&self) -> usize {
+    pub(super) fn sme_room(&self) -> usize {
         let r = submip_par_limit().saturating_sub(self.pending_submips.len());
         if super::fj::root_on() { r.min(super::fj::free_cores()) } else { r }
     }
