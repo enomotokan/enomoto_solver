@@ -13777,6 +13777,17 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - check_default で qnet1 (56 → 6)・mik-250-20-75-4 (5745 → 11421) のノード数が変わり、基準を書き直した (`=0` で前の基準と全部一致)。
   - fuzz 1T・4T (highspy 1.16.1) は 14 本 × 2 とも bad 0。cargo test が通る。
 
+## 2026-12-14: 試作 `ENOMOTO_MIP_CUTSEL_PROBE_PAR` (カットの選び方の比べの両側の LP を同時に解く) を打ち切り、コードを消した (HEAD5 の依頼・利用者の判断)
+
+記録: analysis/cutgap_20261213 の 15 節。
+- 試した形 (既定は切): 両側の分離は主で順に行い、両側の LP を主と手伝いのスレッドで同時に解く。空きのコアが 2 本以上のときだけ使い、LCG のスレッドは休ませない。
+- 結果 (手元 4 コア、4T、9 問 × 2 回): 選びは全部同じ。比べの壁時計の比の幾何平均は 1.027。
+  - 得は net12 4.7 → 3.1 秒だけ。損は nw04 4.1 → 5.4 秒、glass-sc 0.58 → 0.93 秒。
+- 理由: 比べの大部分は分離で、LP を並べても縮まない。4T の比べの合計は、P58 + lcgproof の 69 問で 26.7 秒と小さい。
+- 残したもの: `probe_cut_mode_r` を 4 つに分けた形 (`probe_begin`・`probe_pre`・`probe_post`・`probe_finish`、`ProbeRun`)。sepstate の 2c で使う。振る舞いは変えない。
+- 戻し方: `git show 788527a2d -- src/mip/separation.rs | git apply` (分けた形の部分は既にあるので、ずれるときは手で当てる)。
+- 確かめ: check_default 全部一致、cargo test。
+
 ## 2026-12-14: 試作 `ENOMOTO_MIP_RR2_COLSHRINK` (根の終わりの再スタートの判定に自由な整数列の減りを入れる) を打ち切り、コードを消した (HEAD5 の依頼)
 
 記録: analysis/cutgap_20261213 の 14 節。
@@ -13960,6 +13971,27 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - `ENOMOTO_MIP_ACTRECOMP`: 大きな項 (|項| > 1e-3·FEASTOL/ε) を外すとき、行の活動量を一から計算し直す。
 - 確かめ: check_default 全部一致、cargo test (push_checked)。
 
+## 2026-12-14: 変数の上下限の持ち上げとクリークでのまとめを既定にする (`ENOMOTO_MIP_VBLIFT` を既定 `lmg` で入れる (新)、`=0`・`off` で前の形。HEAD5 の依頼・利用者の決定)
+
+記録: analysis/vblift_20261214/README.md (元の調べは analysis/waihi_20261211)。
+- 穴: neos-4532248-waihi で、前処理の後の根の LP が 0.37 (HiGHS の前処理の後は 5)。big-M の行 `z − c y − c x ≥ −c` (83230 本) と、
+  等式 `y = Σ x_i` から出る含意 x ≤ y を組み合わせる縮約 (HiGHS 1.16 の「Implied variable bound aggregation」、analysis/highsgap_20261214 の 3 位) がなかった。
+- 中身 (`src/mip/vblift.rs`、前処理の係数の強化の直後):
+  - `l`: 行の最小活動量から含意 x ≤ y (0-1 どうし) を集め、`≤` の行で y の係数 > 0・残りの最大活動量 ≤ b − a_y なら y の項を落とす (`z ≥ c x` に)。
+  - `m`: 変数の下限の行 `z ≥ c_i x_i` を、1 本の行から見えるクリークごとに `z ≥ Σ c_i x_i` の 1 本にまとめる。
+  - `g` (門、固定の数は使わない): まとめた行が無ければ書き換えを全部戻し、まとめに使われなかった `l` の書き換えも戻す。
+  - どれも整数解を変えず、列の値も変えないので後処理は要らない。
+- 効き目:
+  - waihi: 根の LP 0.37 → 7.5 (VBLIFT の後に HiGHS の前処理をかけた値と同じ)。600 秒で解 98.9〜102.2 → 73.9 (1T)、65.5 → 61.6〜65.1 (4T)、下界 1.6〜3.7 → 7.5。
+    根の LP は 9 → 70 秒に重くなる (まとめた行で LP そのものが重くなる。HiGHS で解いても 8 倍)。
+  - 門のない形では gfd-schedulen180f7d50m30k18 が 6 回とも遅かった (4T で約 2 割) が、門で書き換えが全部戻り損が消えた (1T 103 → 99 秒、4T 157 → 145 秒)。
+  - P58 + lcgproof の 101 問 × 1T・4T × 種 1・2、60 秒: 解けた数 1T 96 / 96・4T 113 / 114、両方解けた組の時間比 0.992・0.981。
+    門が開くのは atlanta-ip だけで、一般の問題では中立。
+- 確かめ:
+  - 形を絞った fuzz (`fuzz_vbl.py`、y = Σ x・Σ x ≤ y・x ≤ y の 3 形、big-M の行、余りの項) 3000 件 × 1T・4T を、`1`・`lmg`・既定で、いずれも誤答 0。
+  - 既存の fuzz 一式 (`fuzz.sh`、1T・4T) 誤答 0 (REFBAD は fuzz_tiny の種 134 だけ)。
+  - check_default は全部一致 (6 問とも門が開かず、既定の道筋は変わらない)。cargo test 通過。
+
 ## 2026-12-14: 専用スレッドの区切りを木の手間の時計で止める (`ENOMOTO_MIP_LCGTCLK` の既定を `a` に、`=0`・`off` で前の形。利用者の決定・HEAD5 の依頼)
 
 記録: analysis/lcgtclk_20261214 (経緯は analysis/linmir4t_20261214 の 6・7 節)。
@@ -14021,3 +14053,14 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - 4T (FpGQ の台): 1.019 [0.984, 1.056]、解けた数 109 対 110 (mzzv42z 種 1 が 16.8 → 60 秒で時間切れ)。
   - どちらも区間が 1 をまたぐ。詳しくは analysis/worse_dual2_20261212 の 30 節。
 - 確かめ: check_default 全部一致 (基準は書き直さない)。fuzz.sh 1T・4T 22 本とも bad 0 (highspy 1.16.1、4T の symrestart は時間の上限で切れたので単独で回し直した)。cargo test は push_checked。
+
+
+## 2026-12-14: 試作 `ENOMOTO_MIP_FJLCG` の `u` (磨く・続けるの選びで、観測のない磨く腕を先に試す) のコードも消した (利用者の判断・HEAD5 の依頼)
+
+記録: analysis/rrcpolish_20261213 の 8.2 節。
+- 消した理由: RRCMORE なしの c 対 cu が P58 1T・4T (60 秒、種 1・2) とも 1.172 倍 (95% 区間は 1T [1.084, 1.267]、4T [1.087, 1.264])。
+  最初の暫定解を必ず 1 回磨く固定の手間が短く解ける問題で効く。600 秒でも def と並ぶだけ (8.1 節)。
+- 消したもの: fjlcg.rs の `PolishSel::pick` の `u` の分岐 (観測のない磨く腕を先に) と、`polish_select` の `has('u')`。`t` (PolishSel) は残す。
+  `FJLCG=cu` などを渡すと、`u` の文字は無視される (`c` と同じ)。
+- 戻すとき: 消したコミット (この項のコミット) と、v を消した d97f0862c の中の fjlcg.rs・solver.rs の変更を revert する。u・v を入れた版は be0203445。
+- 確かめ: check_default 全部一致 (u は既定の道を通らない)、cargo test (push_checked、4T を含む)。
