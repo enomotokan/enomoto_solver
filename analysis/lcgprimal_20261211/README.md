@@ -719,3 +719,21 @@ Hexaly の ruin-and-recreate をまねる。暫定解がある間だけ動く。
   - d は trento1 で大きく悪化したので止めます。c は 1T で中立です (成果のある腕を埋もれさせない)。
     c は P58 4T を種 1・2 で mns 対 mnsc で比べます (GU3W・G6Uy)。
   - 確かめ: fuzz の一式 (4T mnscd、1T b2cd) は誤答 0、cargo test は 528 本通りました。
+- 試作 `ENOMOTO_MIP_POOLDON` の `p` (2026-12-13、既定は切。HEAD5 経由の利用者の指示、固定の数を足さない形):
+  - 木を分け合うとき、潜りの子を持っていれば、自分の待ち行列のノードが 1 つでも空いたスレッドに渡します (今は 2 つ以上のときだけ)。
+    木の終わりに 1 本だけがノードを抱えて、残りが遊ぶのを減らすための直しです。
+  - 遊びの割合 (`analysis/wasteaudit_20261213/idlephase.py`、4 問 mzzv42z・timtab1・neos-911970・30n20b8、4T 120 秒、def → p):
+    - 木の終わり 1 秒: 11.4% → 2.9%。
+    - 木の始め 1 秒: 17.8% → 15.1%。
+    - 木全体: 5.1% → 5.7%。
+    - 壁時計: 30n20b8 38.9 → 34.4 秒、timtab1 27.0 → 20.0 秒。
+  - 木の始めの 1 秒の内訳 (def): timtab1 は木のスレッドが 0.47〜0.74 コア、PARSB 0.54、LCG 0.33。
+    30n20b8 はまだ根の強分枝の中で、PARSB 1.69、LCG 0.95、主 0.31 (木のスレッドは約 1.6 秒まで立たない)。
+    残る遊びは PARSB の組の終わりの待ちと、組の中の決まった割り振りから来ます (続きは PARSB の `q`)。
+  - 確かめ:
+    - fuzz の一式は 1T・4T とも誤答 0 でした。
+    - cargo test は、1T で 530 本通りました。
+    - 4T の cargo test は、既定の PARHOLD (eb0cc58ee) で `unbounded_root_relaxation_is_split_into_infeasible_or_unbounded` が
+      求解の後の join で止まり続けます (POOLDON によらず、既定でも起きる。直しは別のセッション)。
+      そのため 4T は `ENOMOTO_MIP_PARHOLD=0` を付けて回し、530 本通りました。
+  - 計測: P58 600 秒 + lcgproof 300 秒の 4T を、def_t4 対 pd_t4 で種 1 (G6Uy)・種 2 (FUGc) に頼みます。

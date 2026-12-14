@@ -507,6 +507,8 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
     // 試作 `ENOMOTO_MIP_FJLCG` の `l`: 腕の配分 (版が替わったら見込みを戻す) と、LCG の腕の通しの数 [回, 解, 閉じた]
     let mut alloc = super::fjlcg::Alloc::new(seed ^ 0xF11C_6700);
     let mut lcg_tot = [0u64; 3];
+    // `FJLCG` の `i`・`j`: 推論だけの腕の [捨てた近傍 (核), 推論だけで回した回]
+    let mut inf_tot = [0u64; 2];
     // 試作 `ENOMOTO_MIP_FJLCG` の `c` ([`super::fjlcg`] の `c`): 磨きの巡の通しの数 [巡, 良くなった巡, 磨き終えた解]
     let mut pol_tot = [0u64; 3];
     // `C` ([`Lock`]): このスレッド (番号 `me`) の時計を出し、FJ・Local-MIP を手間で数える (歩調合わせの間だけ)
@@ -608,6 +610,16 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
         let cpol = super::fjlcg::has('c');
         alloc.reset();
         let mut plcg: Option<super::fjlcg::PLcg> = None;
+        // `FJLCG` の `i`・`j`: LCG の腕を推論だけにする (近傍の固定を伝播で締めて直す。葉の LP を解かない)。壊し方・直し方の選びは RUINLM と同じ
+        let infer = super::fjlcg::lcg_infer(sp);
+        let mut ruin = infer.then(|| {
+            let mut r = super::lcgprimal::Ruin::new(seed ^ 0x494E_4645_525F_4C43 ^ ver);
+            let mut m = [false; super::lcgprimal::RMODES];
+            m[3] = true;
+            m[4] = true;
+            r.mode_mask = Some(m);
+            r
+        });
         let mut lcg_dead = !(fjl || cpol);
         // `c`: 磨き終えた解の印 ([`super::fjlcg::sol_hash`]、探す問題 `sp` の空間) と、磨きの Local-MIP (探しの Local-MIP とは別)
         let mut pol_done: Option<u64> = None;
@@ -760,7 +772,8 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
             let arm: u8 = if pol_due {
                 5
             } else if fjl_now {
-                let ok = [true, lm_alive, !lcg_dead, blk_on && !blk_dead];
+                // 推論だけの LCG の腕は、壊す元のスレッドの最良の解ができてから
+                let ok = [true, lm_alive, !lcg_dead && (!infer || my_best_x.is_some()), blk_on && !blk_dead];
                 match alloc.pick(&ok) {
                     super::fjlcg::A_FJ => 1,
                     super::fjlcg::A_LM => 2,
@@ -859,13 +872,21 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
                     }
                 }
                 let sl = if mixs { last_fj.unwrap_or(slice) } else { slice };
-                let r = plcg.as_mut().and_then(|e| e.run(sp, sl, t_end, Some(&*sh.wstop[id]), my_best_x.as_ref().map(|x| (my_best, x.as_slice()))));
+                let r = match (plcg.as_mut(), ruin.as_mut(), my_best_x.as_ref()) {
+                    (Some(e), Some(ru), Some(x)) => e.infer(sp, ru, &lo0, &up0, sl, t_end, Some(&*sh.wstop[id]), (my_best, x.as_slice())),
+                    (Some(_), Some(_), None) => None,
+                    (e, _, _) => e.and_then(|e| e.run(sp, sl, t_end, Some(&*sh.wstop[id]), my_best_x.as_ref().map(|x| (my_best, x.as_slice())))),
+                };
                 if plcg.as_ref().is_some_and(|e| e.closed) {
                     lcg_dead = true;
                     lcg_tot[2] += 1;
                 }
                 lcg_tot[0] += 1;
                 lcg_tot[1] += u64::from(r.is_some());
+                if infer {
+                    inf_tot[1] += 1;
+                    inf_tot[0] = plcg.as_ref().map_or(inf_tot[0], |e| e.cores);
+                }
                 r
             } else if arm == 3 {
                 // 塊の腕 ([`super::heuristics::fj_lmip_mix`] と同じ回し方): 違反の段は Local-MIP の今の点から、改善の段はこのスレッドの最良の解から
@@ -1005,6 +1026,13 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
             pol_tot[2],
             sh.t0.elapsed().as_secs_f64()
         );
+    }
+    if sh.verbose && inf_tot[1] > 0 {
+        eprintln!("MIP: FJLCG infer (PRECHAIN thread {id}): {} inference-only LCG slices, {} neighbourhoods dropped (cores)", inf_tot[1], inf_tot[0]);
+    }
+    if sh.verbose && crate::simplex::mip_lp::lpacct_on() {
+        let a = crate::simplex::mip_lp::lpacct_thread();
+        eprintln!("MIP: LPACCT PRECHAIN thread {id}: {} solves, {} iters, {:.3}s", a.0, a.1, a.2);
     }
     sh.running.fetch_sub(1, Ordering::AcqRel);
     if super::blocklns::on() {
