@@ -79,3 +79,15 @@ x が数百) で LP が退化しやすく重くなるもので、VBLIFT の作�
   (gfd と bnatt500 の 2 問だけ)。
 - 見立て: 効くのは m (まとめ) が効いて LP の境界が上がる問題 (waihi) と、l の書き換えが多い問題 (irish-electricity)。書き換えの少ない問題
   (gfd の 10 項など) では道筋が変わるだけ。既定にするなら「m でまとめた行があるとき」か「l で落とした項が多いとき」だけ使う門が要りそう。
+
+## 門 `g` (HEAD5 の指示、固定の数は使わない)
+
+`ENOMOTO_MIP_VBLIFT=lmg`: 書き換えの前の行を控え、`m` でまとめた行が 1 本もなければ `l`・`m` の書き換えを全部元に戻す。まとめた行があれば、
+`l` の書き換えはまとめに使われた行だけ残す。3 種の記録では、irish-electricity・gfd-schedulen180f7d50m30k18 の `l` は根の LP を変えていない
+(irish 3594723.66 と gfd は根の LP なしで同じ)。waihi も `l` だけでは 0.37 のままで、境界を上げたのは `m`。
+
+- 試し (90 秒): waihi は 145 行をまとめて元に戻すもの 0、gfd・irish はまとめ 0 で全部元に戻す (既定と同じ道筋)、atlanta-ip はまとめ 44 行を残し `l` の 18 行を戻す。
+- 確かめ: `fuzz_vbl.py` 3000 件 × 1T・4T (種 5000〜) 誤答 0 (`fuzz_vbl_g.out`)、`fuzz.sh lmg` 誤答 0・REFBAD は種 134 だけ、cargo test 542 通過 (`fuzz_lmg.out`)。
+
+計測 (`run.py` の腕 `vblg`): (1) 9 問 × def・vblg × 1T・4T × 種 1、600 秒。(2) P58 + lcgproof の 101 問 (`shards.json`、lcgnbr と同じ 8 分担)
+× def・vblg × 1T・4T × 種 1・2、60 秒。def も同じ版で回す。

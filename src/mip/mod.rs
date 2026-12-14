@@ -84,6 +84,7 @@ mod subb;
 mod alns_cp;
 mod lcgnbr;
 mod vblift;
+mod lazyprobe;
 pub(crate) mod blocklns;
 pub(crate) mod sympre;
 mod sympre0;
@@ -8646,16 +8647,37 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
     }
     // 試作 `ENOMOTO_MIP_VBLIFT` ([`vblift`]、既定では使わない): 0-1 の `x ≤ y` の行を使って片側の行から y の項を落とす
     if vblift::on() && !submip {
+        // `g`: 書き換えの前の行を控え、まとめが無ければ全部、あれば `m` に使われなかった `l` の書き換えを元に戻す
+        let gate = vblift::has('g');
+        let snap = gate.then(|| (rows.clone(), row_lo.clone(), row_up.clone()));
         if vblift::has('l') {
             let (r, t, v) = vblift::lift(&mut rows, &mut row_lo, &mut row_up, &pre.lb, &pre.ub, &p.is_int);
             if verbose {
                 eprintln!("MIP: presolve: VBLIFT l: dropped {t} terms in {r} rows using {v} implications x <= y");
             }
         }
+        let mut used = vec![false; rows.len()];
+        let mut merged = 0usize;
         if vblift::has('m') {
-            let (m, c) = vblift::merge(&mut rows, &mut row_lo, &mut row_up, &pre.lb, &pre.ub, &p.is_int);
+            let (m, c, u) = vblift::merge(&mut rows, &mut row_lo, &mut row_up, &pre.lb, &pre.ub, &p.is_int);
+            used = u;
+            merged = m;
             if verbose {
                 eprintln!("MIP: presolve: VBLIFT m: merged variable lower bound rows into {m} rows ({c} rows emptied)");
+            }
+        }
+        if let Some((r0, lo0, up0)) = snap {
+            let mut reverted = 0usize;
+            for i in 0..rows.len() {
+                if (merged == 0 || !used[i]) && (rows[i] != r0[i] || row_lo[i] != lo0[i] || row_up[i] != up0[i]) {
+                    rows[i] = r0[i].clone();
+                    row_lo[i] = lo0[i];
+                    row_up[i] = up0[i];
+                    reverted += 1;
+                }
+            }
+            if verbose {
+                eprintln!("MIP: presolve: VBLIFT g: reverted {reverted} rows (merged rows {merged})");
             }
         }
     }
