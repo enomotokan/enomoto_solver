@@ -412,8 +412,14 @@ impl LitConflictPool {
     /// 試作 `ENOMOTO_MIP_LCGSHARE` の `c`: 通し番号 `after` より後に足して今も生きている衝突 (LCG の探索役から入れたもの (`lcg_slot`) は除く:
     /// 探索役が自分で学んだ節を返さない) と、今の通し番号。番号の順
     pub fn since(&self, after: u64) -> (Vec<Vec<Lit>>, u64) {
+        self.since_with(after, false)
+    }
+
+    /// [`Self::since`] の、`with_lcg` なら LCG の探索役から入れたものも含める版 (試作 `ENOMOTO_MIP_SUBLCG` の `p`: 前段の探索役は
+    /// 木の LCG とは別なので、木の LCG が学んだ節も要る)
+    pub fn since_with(&self, after: u64, with_lcg: bool) -> (Vec<Vec<Lit>>, u64) {
         let mut v: Vec<(u64, &Vec<Lit>)> = (0..self.slots.len())
-            .filter(|&s| self.slot_seq.get(s).is_some_and(|&q| q > after) && !self.lcg_slot.get(s).copied().unwrap_or(false))
+            .filter(|&s| self.slot_seq.get(s).is_some_and(|&q| q > after) && (with_lcg || !self.lcg_slot.get(s).copied().unwrap_or(false)))
             .filter_map(|s| self.slots[s].as_ref().map(|c| (self.slot_seq[s], c)))
             .collect();
         v.sort_by_key(|x| x.0);
