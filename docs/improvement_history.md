@@ -13777,6 +13777,17 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - check_default で qnet1 (56 → 6)・mik-250-20-75-4 (5745 → 11421) のノード数が変わり、基準を書き直した (`=0` で前の基準と全部一致)。
   - fuzz 1T・4T (highspy 1.16.1) は 14 本 × 2 とも bad 0。cargo test が通る。
 
+## 2026-12-14: 試作 `ENOMOTO_MIP_CUTSEL_PROBE_PAR` (カットの選び方の比べの両側の LP を同時に解く) を打ち切り、コードを消した (HEAD5 の依頼・利用者の判断)
+
+記録: analysis/cutgap_20261213 の 15 節。
+- 試した形 (既定は切): 両側の分離は主で順に行い、両側の LP を主と手伝いのスレッドで同時に解く。空きのコアが 2 本以上のときだけ使い、LCG のスレッドは休ませない。
+- 結果 (手元 4 コア、4T、9 問 × 2 回): 選びは全部同じ。比べの壁時計の比の幾何平均は 1.027。
+  - 得は net12 4.7 → 3.1 秒だけ。損は nw04 4.1 → 5.4 秒、glass-sc 0.58 → 0.93 秒。
+- 理由: 比べの大部分は分離で、LP を並べても縮まない。4T の比べの合計は、P58 + lcgproof の 69 問で 26.7 秒と小さい。
+- 残したもの: `probe_cut_mode_r` を 4 つに分けた形 (`probe_begin`・`probe_pre`・`probe_post`・`probe_finish`、`ProbeRun`)。sepstate の 2c で使う。振る舞いは変えない。
+- 戻し方: `git show 788527a2d -- src/mip/separation.rs | git apply` (分けた形の部分は既にあるので、ずれるときは手で当てる)。
+- 確かめ: check_default 全部一致、cargo test。
+
 ## 2026-12-14: 試作 `ENOMOTO_MIP_RR2_COLSHRINK` (根の終わりの再スタートの判定に自由な整数列の減りを入れる) を打ち切り、コードを消した (HEAD5 の依頼)
 
 記録: analysis/cutgap_20261213 の 14 節。
