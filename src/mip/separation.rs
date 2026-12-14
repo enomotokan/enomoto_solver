@@ -67,14 +67,16 @@ pub(super) fn cutpar_adapt_on() -> bool {
     env_str!("ENOMOTO_MIP_CUTPAR_ADAPT").is_some_and(|v| v != "0")
 }
 
-/// 試作 `ENOMOTO_MIP_CUTFLAT` (既定は切、文字を重ねる。analysis/worse_dual2_20261212 の 19・20 節): 根のカットのループの時間の上限を越えた後の止め方。
+/// `ENOMOTO_MIP_CUTFLAT` (2026-12-13 から既定 `af`、文字を重ねる。`=0`・`off` で全部切 (前の形)、`=a` や `=f` で片方だけ。analysis/worse_dual2_20261212 の 19・20 節):
+/// 根のカットのループの止め方。既定にしたのは a と f (P58 + lcgproof の 1T 種 1・4T 種 1・2 で解けた数は同じ、時間は中立。puriri は木に入る時刻 510 → 178 秒、
+/// uccase9 は根の下界 10865.7 → 10873.9。20.2・20.3 節)。b・c・d・e・g は試作のまま (d・e は早く止めすぎる、g は CUTCAP_OFF と並べて判断)。
 /// `a`: 直前のラウンドで目的値が動かなかったら最少のラウンド数を待たずに止める。`b`: 1 回のカットの LP の時間の上限を、ループの上限の残り
 /// (残りが無ければこのループで最適まで解けたカットの LP の最長の秒) までにする。`c`: カットの LP が時間の上限で止まってカットを外したら止める。
 /// `g`: 上限を越えても、直前のラウンドの速さがループの平均以上なら上限で止めない。`e`: `d` の平均を解き始めからの平均にする。`f`: 速さが平均以上なら停滞と数えない (下回っても今の判定のまま)。
 /// `d` (21 節): 停滞の判定を「このラウンドの上がり ÷ 秒」と「根の LP からの平均の上がり ÷ 秒」の比べにする (上限を越える前から効く)。
 /// neos-3216931-puriri 1T は 1 ラウンド目で上限を越えた後、目的値の動かないラウンドを最少 8 ラウンドの規則で回し、うち 2 回は LP が 60 秒 x 2 で止まっていた
 pub(super) fn cutflat(c: char) -> bool {
-    env_str!("ENOMOTO_MIP_CUTFLAT").is_some_and(|v| v.contains(c))
+    env_def!("ENOMOTO_MIP_CUTFLAT", "af").is_some_and(|v| v.contains(c))
 }
 
 thread_local! {
@@ -1798,7 +1800,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // `ENOMOTO_MIP_CUTSEL_PROBE_ALT`: POOL の側は挙げた部品 (S: 点数、N: 本数、P: プールから戻す) だけ使う ([`Self::pool_part`])
             let nmax = if pool && alt_has('N') { 1000usize } else { tunable!("ENOMOTO_T_MIP_ROOT_MAX_CUTS", 50usize, usize) }.min(p.m.max(50));
             let chosen = if pool && alt_has('S') {
-                self.select_cuts_highs(cands, nmax, &x, tunable!("ENOMOTO_T_CUTSEL_HIGHS_MAXPAR", 0.1, f64))
+                self.select_cuts_highs(cands, nmax, &x, tunable!("ENOMOTO_T_CUTSEL_HIGHS_MAXPAR", 0.5, f64))
             } else {
                 select_cuts(cands, nmax, p)
             };
@@ -2666,7 +2668,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let el = if super::solver::rr2_det() { (crate::ticks::total() - tk_rr2) * 1e-9 } else { t_rr2.elapsed().as_secs_f64() };
                 let per = el / round_ctr as f64;
                 let w = per * max_rounds.saturating_sub(round_ctr) as f64;
-                if let Some(nw) = self.rr2_cut_restart_due(w) {
+                // 試作 `ENOMOTO_MIP_RR2_UNIFY` の `m`: 終わりの判定と同じ式 (木の手間の見込み) で決める
+                let due = if super::solver::rr2_unify('m') { self.rr2_cut_restart_due_e(el) } else { self.rr2_cut_restart_due(w) };
+                if let Some(nw) = due {
                     self.early_restart = true;
                     self.er_at.get_or_insert_with(std::time::Instant::now);
                     self.l63_cut_left = true;
@@ -3283,7 +3287,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             // `CUTHARD`: 上限を越えたら 1 ラウンド目の後は最低の回り数を待たない
             let min_rounds = if cut_hard { min_rounds.min(1) } else { min_rounds };
-            // 試作 `ENOMOTO_MIP_CUTFLAT` の `a`: 上限を越えた後、直前のラウンドで目的値が動かなかったら最少のラウンド数を待たない
+            // `ENOMOTO_MIP_CUTFLAT` の `a` (既定): 上限を越えた後、直前のラウンドで目的値が動かなかったら最少のラウンド数を待たない
             let min_rounds = if cs_outer && cutflat('a') && ext_hist.len() >= 2 && now - cap_base > time_cap && round >= 1 && {
                 let k = ext_hist.len();
                 ext_hist[k - 1] <= ext_hist[k - 2] + 1e-9 * ext_hist[k - 1].abs().max(1.0)
@@ -3873,7 +3877,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let maxpar = tunable!("ENOMOTO_T_MIP_CUT_PHASE2_MAXPAR", 0.3, f64);
                 self.select_cuts_highs(cands, max_cuts, &x, maxpar)
             } else if (env_str!("ENOMOTO_MIP_CUTSEL_HIGHS").is_some() || self.pool_part('S')) && !self.cutsel_guard_fc() {
-                let maxpar = tunable!("ENOMOTO_T_CUTSEL_HIGHS_MAXPAR", 0.1, f64);
+                // `ENOMOTO_T_CUTSEL_HIGHS_MAXPAR` (平行度の上限): 2026-12-13 から既定は 0.5 (par05、`=0.1` で前の形)。HEAD5 の依頼・利用者の承認、
+                // analysis/worse_dual2_20261212 の 18 節・22 節 (P58 + lcgproof 60 秒で中立、leo1 の根が大きく伸びる)。上の POOL の側も同じ既定
+                let maxpar = tunable!("ENOMOTO_T_CUTSEL_HIGHS_MAXPAR", 0.5, f64);
                 let maxpar = if !self.params.submip && cutpar_adapt_on() { self.cutpar_adapt(maxpar) } else { maxpar };
                 // `ENOMOTO_MIP_CUTSEL_HIGHS_GUARD` (試作、既定では使わない): HiGHS の点数での選択と既定の選択 (`select_cuts`) の両方を作り、
                 // 和を採る。固定費用のネットワーク型 (`fc_relax`) では HiGHS の点数を使わず、緩めた既定の選択のまま (上の条件。
