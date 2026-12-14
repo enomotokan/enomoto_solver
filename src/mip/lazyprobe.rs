@@ -19,6 +19,7 @@
 //!
 //! 値の文字:
 //! - `1` (または任意の値): 上の形で入れる。
+//! - 切り分け用: `G` クリーク表に足さない、`D` 定義域の含意に足さない、`I` implied bound カットの元に足さない。
 //! - `s`: 探ってから次に探るまでの LP 値の上がりの速さ (手間は `cap_clock`) が、最初に探ってからの平均の速さを下回ったら、
 //!   このループでは探るのをやめる。doon では 1 ラウンドの上がりが 0 になった所で止まり、閉じ方が 0.44 → 0.34 に下がった。
 
@@ -113,7 +114,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 (true, true) => {
                     if let Some(d) = r.derived {
                         edges.extend(d.edges);
-                        self.lzp.implied.extend(d.implied);
+                        if !v.contains('I') {
+                            self.lzp.implied.extend(d.implied);
+                        }
                         tight.extend(d.tight);
                     }
                 }
@@ -141,9 +144,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         if !edges.is_empty() {
-            self.dom.add_implications(p.n, &edges);
-            let g = self.clique_graph_get();
-            self.clique_graph = Some(std::sync::Arc::new(g.with_extra(&edges)));
+            if !v.contains('D') {
+                self.dom.add_implications(p.n, &edges);
+            }
+            if !v.contains('G') {
+                let g = self.clique_graph_get();
+                self.clique_graph = Some(std::sync::Arc::new(g.with_extra(&edges)));
+            }
         }
         let mut resolved = false;
         if changed {

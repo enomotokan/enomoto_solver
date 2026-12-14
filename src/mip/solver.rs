@@ -1368,12 +1368,6 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// `ENOMOTO_MIP_STRONGLP1` の数え: (ノード, 分離のラウンド, そのうち潜りの子, 加えたカット, 分離の秒, 溜め場のラウンド, 戻したカット,
     /// 暫定解の更新, LP の値の伸びの和 (打ち切り値までの差に対する割合))
     pub(super) slp1_st: [f64; 9],
-    /// 試作 `ENOMOTO_MIP_NODELPTS` ([`super::nodelpts`]): ノードごとの LP の強さの段の選び手 (木のスレッドごと、サブ MIP では使わない)
-    pub(super) nlt: Option<Box<super::nodelpts::NodeLpTs>>,
-    /// 今のノードの段 (0 = LP なし、1 = LP だけ、2 = 既定、3 = 強い分離)。切なら いつも 2
-    pub(super) nlt_arm: u8,
-    /// 段 3 を選ぶ前の [`Self::slp1s`] (ノードの終わりに戻す)
-    pub(super) nlt_slp1s_save: bool,
     /// [`Self::tree_sep`] で、固定費用ネットワーク型ならノードの分離でも経路集約の始点を使う
     pub(super) tree_sep_fc: bool,
     /// 試作 `ENOMOTO_MIP_NODECNT` の `p`・`h` で [`Self::tree_sep_fc`] を立てたか (固定費用ネットワーク型の判定には当たらない)
@@ -9241,9 +9235,6 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         slp1_secs: [0.0; 2],
         slp1_prev: None,
         slp1_rng: (0x5851_F42D_4C95_7F2D ^ params.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15)).max(1),
-        nlt: (!params.submip && super::nodelpts::on()).then(|| Box::new(super::nodelpts::NodeLpTs::new(params.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (pool_tid as u64).wrapping_mul(0xD1B5_4A32_D192_ED03)))),
-        nlt_arm: 2,
-        nlt_slp1s_save: false,
         tree_sep_fc: !params.submip
             && env_str!("ENOMOTO_MIP_NO_TREE_SEP").is_none()
             && env_str!("ENOMOTO_MIP_TREE_SEP_NO_FC").is_none()
@@ -21932,10 +21923,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
             first = false;
             self.nodes += 1;
             self.nl_begin(node.lcgk);
-            // 試作 `ENOMOTO_MIP_NODELPTS`: 前のノードを記して、このノードの段を選ぶ
-            if self.nlt.is_some() {
-                self.nlt_begin(node.depth);
-            }
             // 試作 `ENOMOTO_MIP_ROWSYMH` の診断 `t` (解き方は変えない): ノードの重みを数え、最初の LP 解で不等式の破れを見る
             let rs_tree = super::rowsym::tree_diag() && !self.params.submip;
             if rs_tree {
@@ -22525,16 +22512,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let mut cc_round_done = false;
             self.confcut_node_added = false;
             let action = loop {
-                // 試作 `ENOMOTO_MIP_NODELPTS` の段 0: LP を解かずに分枝する (分けられない葉なら段 1 に回して LP を解く)
-                if self.nlt_arm == 0 && resolves == 0 {
-                    if let Some(b) = self.nlt_branch_nolp() {
-                        break Some(Some(b));
-                    }
-                    if let Some(t) = self.nlt.as_mut() {
-                        t.to_lp();
-                    }
-                    self.nlt_arm = 1;
-                }
                 // 試作 `ENOMOTO_MIP_GEN_LAZY` の外し直し (年齢が上限を超えた戻した行。`ENOMOTO_T_MIP_GEN_LAZY_AGE`)
                 self.gen_lazy_redrop();
                 if genlazy::fixrow_on() && !self.params.submip {
@@ -24144,7 +24121,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // `HighsSeparation::separate`) 繰り返す。最初のラウンドはプールのカットだけ (予算に数えない。既定のプールの
                 // ラウンドに相当し、年齢で外れた根のカットを戻す)、2 ラウンド目からは新しい分離も合わせ、ノードの分離に使った
                 // 時間が経過時間の `ENOMOTO_T_MIP_HCM_NODE_SEP_FRAC` 倍に収まる間だけ行う
-                let hcm_sep = self.highs_cutmgmt() && node.depth > 0 && plunge_depth == 0 && self.nlt_arm != 1;
+                let hcm_sep = self.highs_cutmgmt() && node.depth > 0 && plunge_depth == 0;
                 if hcm_sep {
                     let feastol = 1e-6 * self.hcm_root_obj.abs().max(1.0);
                     let fresh = hcm_sep_rounds > 0;
@@ -24344,7 +24321,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 試作 `ENOMOTO_MIP_STRONGLP1`: 強い LP の木の作業者は、潜りの子でも毎ノード、時間の予算なしに根と同じラウンド数まで分離する
                 // (LP の値が伸びる間。伸びの規則は既定と同じ 1.01 倍)
                 let ts_max = if self.slp1s { tunable!("ENOMOTO_T_MIP_CUT_ROUNDS", 25usize, usize) } else { tunable!("ENOMOTO_T_MIP_TREE_SEP_ROUNDS", 5usize, usize) };
-                let ts_due = self.tree_sep && self.nlt_arm != 1 && !hcm_sep && node.depth > 0 && (plunge_depth == 0 || self.slp1s) && ts_rounds < ts_max && {
+                let ts_due = self.tree_sep && !hcm_sep && node.depth > 0 && (plunge_depth == 0 || self.slp1s) && ts_rounds < ts_max && {
                     let feastol = 1e-6 * node_obj.abs().max(1.0);
                     if ts_rounds == 0 {
                         // `ENOMOTO_MIP_TREESEP2` の b・c: 終盤・下界に近いノードでは既定の判定によらず分離する ([`Solver::ts2_force`])
@@ -24424,7 +24401,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         self.slp1_st[8] += ((node_obj.min(lim) - ts_first) / (lim - ts_first)).max(0.0);
                     }
                 }
-                let nca = !self.tree_sep && self.nlt_arm != 1 && env_str!("ENOMOTO_MIP_NODE_CUT_ADAPT").is_some() && !self.params.submip && !self.nca_dense();
+                let nca = !self.tree_sep && env_str!("ENOMOTO_MIP_NODE_CUT_ADAPT").is_some() && !self.params.submip && !self.nca_dense();
                 if nca && !hcm_sep && node.depth > 0 && plunge_depth == 0 && (nca_rounds == 0 || (nca_last_ok && self.nca_lp_budget_ok())) && nca_rounds < tunable!("ENOMOTO_T_MIP_NODE_CUT_ADAPT_ROUNDS", 3usize, usize) && (self.node_cuts_due(node.depth) || self.node_cut_adapt_due()) {
                     nca_rounds += 1;
                     nca_last_ok = false;
@@ -24445,7 +24422,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         nc_res_tk = crate::ticks::total();
                         continue;
                     }
-                } else if !self.tree_sep && self.nlt_arm != 1 && !nca && !hcm_sep && resolves == 0 && node.depth > 0 && plunge_depth == 0 && self.node_cuts_due(node.depth) {
+                } else if !self.tree_sep && !nca && !hcm_sep && resolves == 0 && node.depth > 0 && plunge_depth == 0 && self.node_cuts_due(node.depth) {
                     let t_nc = Instant::now();
                     let tk_nc = crate::ticks::total();
                     let it_nc = self.lp.total_iterations();
@@ -24580,13 +24557,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // LP なしの分枝 (branch_without_lp が子ノードを積んだ)
                 continue;
             };
-            // 試作 `ENOMOTO_MIP_NODELPTS`: 分枝したノードの成果は下界の伸びの割合
-            if self.nlt.is_some() {
-                let lim = self.prune_limit();
-                if let Some(t) = self.nlt.as_mut() {
-                    t.branched(node_obj, node.lower_bound, lim);
-                }
-            }
             // 子ノードを作る
             // LP が解けずに分けたノード (node_obj = -inf) でも、親の下界は子でも成り立つ
             let lp_obj = node_obj;
@@ -27626,65 +27596,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// LP が解けなかったノードを、定義域の広い整数列の中点で分ける。分けられる列がなければ未解決として印を付ける。
-    /// 試作 `ENOMOTO_MIP_NODELPTS` ([`super::nodelpts`]): 前のノードを記して、このノード (深さ `depth`) の段を選ぶ ([`Self::nlt_arm`])。
-    /// 段 3 は [`Self::slp1s`] を立てる (ノードの終わり = 次のノードの始めで戻す)
-    fn nlt_begin(&mut self, depth: usize) {
-        if self.nlt_arm == 3 {
-            self.slp1s = self.nlt_slp1s_save;
-        }
-        let inc = self.incumbent.as_ref().map(|(z, _)| *z);
-        let glb = self.global_lower_bound();
-        let nodes = self.nodes;
-        let tid = self.pool_tid;
-        let Some(t) = self.nlt.as_mut() else { return };
-        let arm = t.begin(depth, inc, glb);
-        if t.line_due(nodes) {
-            eprintln!("MIP: NODELPTS tid {tid} nodes {nodes}: {}", t.line());
-        }
-        self.nlt_arm = arm as u8;
-        if arm == 3 {
-            self.nlt_slp1s_save = self.slp1s;
-            self.slp1s = true;
-        }
-    }
-
-    /// 試作 `ENOMOTO_MIP_NODELPTS` の段 0: LP を解かずに分ける列と値。列は決まっていない整数列のうち擬費用の点数 (小数部 0.5) の最大、
-    /// 同点なら伝播の数 (両側の和) の多い列、それも同点なら番号の小さい列。値は定義域の真ん中 (小数部 0.5)。整数列が全部決まっていれば None
-    fn nlt_branch_nolp(&mut self) -> Option<(usize, f64, f64, Vec<(usize, f64)>)> {
-        // 強分岐を通らないので、前のノードの強分岐の子の下界 (`last_sb`) を消す。残すと、同じ列で分けた子に別のノードの下界が付き、
-        // 最適解を含む子を刈る (bigbound の fuzz の種 656 で、段 0 と段 1 の組で誤答になった)
-        self.last_sb = None;
-        let mut best: Option<(usize, f64, f64)> = None;
-        for j in 0..self.p.n {
-            if !self.p.is_int[j] || self.dom.lo[j] >= self.dom.up[j] {
-                continue;
-            }
-            let sc = self.pc.score(j, 0.5);
-            let inf = self.pc.inference(j, false) + self.pc.inference(j, true);
-            let better = match best {
-                None => true,
-                Some((_, bs, bi)) => sc > bs * (1.0 + 1e-12) || (sc >= bs * (1.0 - 1e-12) && inf > bi),
-            };
-            if better {
-                best = Some((j, sc, inf));
-            }
-        }
-        let (j, _, _) = best?;
-        let (lo, up) = (self.dom.lo[j], self.dom.up[j]);
-        let mid = if lo.is_finite() && up.is_finite() {
-            ((lo + up) / 2.0).floor() + 0.5
-        } else if lo.is_finite() {
-            lo + 0.5
-        } else if up.is_finite() {
-            up - 0.5
-        } else {
-            0.5
-        };
-        Some((j, mid, f64::NEG_INFINITY, vec![(j, mid)]))
-    }
-
     fn branch_without_lp(&mut self) -> Option<(usize, f64, f64, Vec<(usize, f64)>)> {
-        // 強分岐を通らないので、前のノードの強分岐の子の下界を消す ([`Self::nlt_branch_nolp`] と同じ。NODELPTS の fuzz で見つけた)
+        // 強分岐を通らないので、前のノードの強分岐の子の下界 (`last_sb`) を消す。残すと、同じ列で分けた子に別のノードの下界が付き、
+        // 最適解を含む子を刈る (試作 NODELPTS の LP なしの分枝の fuzz で見つけた。analysis/nodelpts_20261211 の 2 節)
         self.last_sb = None;
         let mut best: Option<(usize, f64)> = None;
         for j in 0..self.p.n {
@@ -45744,11 +45658,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
             for r in &rows {
                 eprintln!("TREEPAR: {}", r.line(z));
             }
-        }
-        // 木のノードを 1 つも選ばなかった物 (根で解けた、根の並列・再始動の補助の物など) は出さない
-        // (前は全部 0 の行が混じり、集計で紛らわしかった)
-        if let Some(t) = self.nlt.as_ref().filter(|t| t.n.iter().sum::<u64>() > 0) {
-            eprintln!("MIP: NODELPTS tid {} end nodes {}: {}", self.pool_tid, self.nodes, t.line());
         }
         if self.slp1 && stronglp1_has('a') {
             let a = &self.slp1_arms;
