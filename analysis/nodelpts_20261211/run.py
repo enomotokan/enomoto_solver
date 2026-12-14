@@ -13,12 +13,13 @@ WT = D.parents[1]
 sys.path.insert(0, str(WT / "scripts"))
 import run_miplib_benchmark as rb  # noqa: E402
 
-PLAN = json.loads((D / "shards.json").read_text())
+# 分担表は既定で shards.json。環境変数 NLT_PLAN で別の表 (例: shards12.json) を選べる。表に "tag" があれば結果は res<tag>_s<番号>.jsonl
+PLAN = json.loads((D / os.environ.get("NLT_PLAN", "shards.json")).read_text())
 BUILD = PLAN["build"]
 ARMS = {"def": {}, "nlt": {"ENOMOTO_MIP_NODELPTS": PLAN["nodelpts"]}}
 K = int(sys.argv[1])
 JOBS = PLAN["shards"][K]
-OUT = D / f"res_s{K}.jsonl"
+OUT = D / f"res{PLAN.get('tag', '')}_s{K}.jsonl"
 LOGS = D / "logs"; LOGS.mkdir(exist_ok=True)
 
 cur = subprocess.run([sys.executable, "-c", "import enomoto_solver as e; print(e.__file__)"], capture_output=True, text=True, cwd="/").stdout.strip()

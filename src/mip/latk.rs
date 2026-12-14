@@ -1,4 +1,5 @@
-//! 試作 `ENOMOTO_MIP_HNFPRE_LAT` の文字 `k` (既定では使わない): 目的値の水準ごとの格子点の列挙で、markshare 型の問題を解く
+//! `ENOMOTO_MIP_HNFPRE_LAT` の文字 `k` (既定で入る。2026-12-14 に既定化、利用者の承認): 目的値の水準ごとの格子点の列挙で、markshare 型の問題を解く
+//! (印を付けないとき入る。`0`・`off` で切る。ほかの値を付けたときは文字 `k` を含むときだけ入る)
 //! (analysis/latticek_20261211/README.md)。
 //!
 //! 型 ([`detect`]、行の形だけで判定し閾値はない): 行はすべて等式。固定されていない列は
@@ -23,9 +24,10 @@ use super::problem::MipProblem;
 use super::solver::{MipResult, MipStatus};
 use std::collections::HashSet;
 
-/// 文字 `k` が立っているか。
+/// 層を使うか。印がなければ入る (既定)。`0`・`off` で切る。ほかの値なら文字 `k` を含むときだけ入る
+/// (`1` などで以前の書き直し [`super::hnflat`] だけを試すときは、層は入らない)。
 pub(crate) fn on() -> bool {
-    env_str!("ENOMOTO_MIP_HNFPRE_LAT").is_some_and(|v| v.contains('k'))
+    env_str!("ENOMOTO_MIP_HNFPRE_LAT").map_or(true, |v| v != "0" && v != "off" && v.contains('k'))
 }
 
 /// スラック列 (s = lo + s'、s' ≥ 0)。
@@ -673,7 +675,8 @@ fn compositions(sl: &[Slack], k: i64, f: &mut dyn FnMut(&[i64]) -> bool) -> bool
 pub(crate) fn solve(p: &MipProblem, time_limit: f64, verbose: bool) -> Option<MipResult> {
     let t0 = std::time::Instant::now();
     let mk = detect(p)?;
-    let quiet = env_str!("ENOMOTO_MIP_HNFPRE_QUIET").is_some() && !verbose;
+    // 層の行は verbose か `ENOMOTO_MIP_LOG` のときだけ出す (既定で入るので、普段は黙る)。`ENOMOTO_MIP_HNFPRE_QUIET` で消える
+    let quiet = !verbose && (env_str!("ENOMOTO_MIP_LOG").is_none() || env_str!("ENOMOTO_MIP_HNFPRE_QUIET").is_some());
     let frac = tunable!("ENOMOTO_T_MIP_HNFPRE_LAT_K_FRAC", 0.5, f64);
     // 時間の上限がない (無限・とても大きい) ときは `ENOMOTO_T_MIP_HNFPRE_LAT_K_NOTL_SECS` 秒 (既定 600) を上限の代わりにする
     let tl = if time_limit.is_finite() && time_limit < 1e6 { time_limit } else { tunable!("ENOMOTO_T_MIP_HNFPRE_LAT_K_NOTL_SECS", 600.0, f64) };
