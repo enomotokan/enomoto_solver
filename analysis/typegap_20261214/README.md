@@ -329,3 +329,11 @@ HiGHS 1.16.1 を根だけ (`mip_max_nodes = 1`、1T、種 1) で回し、手法�
   - 消したのは ac39194c5 で、git revert (175e542e7) で打ち消している。戻すときは、この revert を打ち消すか、ac39194c5 を当て直す。
   - `run_ibagg.py` の腕 mf は、印が効かなくなるので既定と同じになる (残しても害はない)。
 - 族ごとの伸び ÷ 手間で分離器 (neos-848589 の経路の集約など) を止める形は、HEAD5 の判断で今は記録に残すだけにした (3.3.2 節の見立て。Gzxc との相談も後回し)。
+
+#### 3.3.4 IBAGG の既定化 (2026-12-18、HEAD5 の依頼・利用者の判断)
+
+- 印: `ENOMOTO_MIP_IBAGG` を付けなければ入る。`=0`・`off` で前の形 (src/mip/ibagg.rs の `on`)。
+- check_default: 6 問とも基準と一致した。exp-1-500-5-5・qnet1 は型に当たる行を持つが、道筋は変わらない。基準は書き直していない。
+- fuzz (`fuzz_ibagg.sh def`、印なしの既定、本当の 1T・4T、施設配置の fuzz 1000 問を含む、`fuzz_ibagg_def.out`): FUZZ_RESULT
+- cargo test: push_checked で通した (4T を含む)。
+- 記録: docs/improvement_history.md の 2026-12-18 の項。

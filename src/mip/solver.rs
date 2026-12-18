@@ -2454,7 +2454,7 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) path_offset: usize,
     /// 試作 `ENOMOTO_MIP_LASSOAGG=s` ([`super::lassoagg`]): 次の分離のラウンドで lasso の集約を足す (伸びが鈍って止める判定が出たときだけ立てる)
     pub(super) lasso_round: bool,
-    /// 試作 `ENOMOTO_MIP_IBAGG` ([`super::ibagg`]): 集約した結びつきの行を分けた組 (最初に使うときに作る)
+    /// `ENOMOTO_MIP_IBAGG` ([`super::ibagg`]、既定で入る): 集約した結びつきの行を分けた組 (最初に使うときに作る)
     pub(super) ibagg_links: Option<std::rc::Rc<Vec<super::ibagg::Link>>>,
     /// 目的関数の非零の係数 (目的関数の伝播用、最初に使うときに作る)
     obj_cols: Option<std::rc::Rc<Vec<(usize, f64)>>>,
