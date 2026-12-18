@@ -880,6 +880,21 @@ pub(super) struct SepState {
     /// 試作 `ENOMOTO_MIP_MC11FIX2` の `c` ([`mc11fix2`]): `cut_cont` で主が続けるループを、初めから第 2 段階 (HiGHS のスコア) で
     /// このラウンド数だけ回す (0 なら使わない)
     pub(super) cut_cont_p2: usize,
+    // 段 2d-1: SepStats から移した、判断に使われている値 (統計を戻すかどうかで道筋が変わらないように)
+    /// 試作 `ENOMOTO_MIP_NODECNT` の `r`: 根で採ったカットの数・そのうち経路集約のカットの数
+    pub(super) nc_root_cnt: [u64; 2],
+    /// ノードで加えたカットの非零の数の指数移動平均 (`ENOMOTO_T_MIP_NODE_CUT_ADAPT_DENSITY`、[`Solver::nca_dense`])。
+    /// まだ測っていなければ None (最初に LP にある根のカットの行の平均で始める)
+    pub(super) nca_cut_nnz: Option<f64>,
+    /// D2b の適応版の計数: [待ち行列から取って基底を復元したノード, その最初の LP の反復, うち基底の数が合わなかったノード, その反復,
+    /// 行の上限で足し直さなかった復元, 使い始めたときのカットの行の数, `r` で外した足し直した行]
+    pub(super) d2b_adapt: [u64; 7],
+    /// 試作 `ENOMOTO_MIP_DENSECUT` (analysis/densecut_20261113.md): 直前のノードの分離のラウンドで加えたカットの非零の平均
+    pub(super) dcut_last_nnz: f64,
+    /// 試作 `ENOMOTO_MIP_NODEROWS_ADAPT` の `3`: カットの年齢を進めた回数 (`age_cuts` の呼び出しの数)
+    pub(super) nra_age_tick: u64,
+    /// 試作 `ENOMOTO_MIP_CONFCUT`: このノードで衝突・証明のカットが LP に入ったか
+    pub(super) confcut_node_added: bool,
 }
 
 /// 段 2b (analysis/sepstate_20261214): 分離器の材料 (最初の分離で作り、後は主に読む。`Solver` から移した。動きは変えない)。`Solver::smat`
@@ -958,15 +973,8 @@ pub(super) struct SepStats {
     /// (`g` で、ラウンドが `ENOMOTO_T_MIP_NODECNT_GATE_N` (既定 30) 回たまって経路集約を採ったラウンドの割合が
     /// `ENOMOTO_T_MIP_NODECNT_GATE` (既定 0.3) 未満なら、ノードの経路集約をやめる)
     pub(super) nc_path_stats: [u64; 4],
-    /// 試作 `ENOMOTO_MIP_NODECNT` の `r`: 根で採ったカットの数・そのうち経路集約のカットの数
-    pub(super) nc_root_cnt: [u64; 2],
     /// 試作 `ENOMOTO_MIP_POOL_SEL` の数: [ラウンド, 戻したカット, 破られていたカット, (`e`) 伸びた, 伸びなかった, 外したカット]
     pub(super) poolsel_stats: [u64; 6],
-    /// 試作 `ENOMOTO_MIP_NODEROWS_ADAPT` の `3`: カットの年齢を進めた回数 (`age_cuts` の呼び出しの数)
-    pub(super) nra_age_tick: u64,
-    /// ノードで加えたカットの非零の数の指数移動平均 (`ENOMOTO_T_MIP_NODE_CUT_ADAPT_DENSITY`、[`Solver::nca_dense`])。
-    /// まだ測っていなければ None (最初に LP にある根のカットの行の平均で始める)
-    pub(super) nca_cut_nnz: Option<f64>,
     /// 診断用 `ENOMOTO_MIP_TC` の `p`: カットプールに入れたカットの (作ったときのノード数, 非零, 整数列の非零) と、伝播で締めた・刈った回数
     /// ([根で作ったカット, 木で作ったカット] x [締めた, 刈った]、効いたカットの非零の和)
     pub(super) tc_pool_born: std::collections::HashMap<u64, (u64, u32, u32)>,
@@ -976,16 +984,11 @@ pub(super) struct SepStats {
     /// `ENOMOTO_MIP_HL2_D2` の計数: [一括削除で守った, D2a の上限で外した, D2b で取っておいた行, D2b で足し直した復元, 足し直した行,
     /// 取っておいた行がなく足し直せなかった, 効いていたカットの番号と保存した基底の数が合わない, 足し直した後も基底の数が合わない]
     pub(super) d2_stats: [u64; 8],
-    /// D2b の適応版の計数: [待ち行列から取って基底を復元したノード, その最初の LP の反復, うち基底の数が合わなかったノード, その反復,
-    /// 行の上限で足し直さなかった復元, 使い始めたときのカットの行の数, `r` で外した足し直した行]
-    pub(super) d2b_adapt: [u64; 7],
     /// 試作 `ENOMOTO_MIP_CONFCUT` ([`confcut_has`]、analysis/confcut_20261124) の数: [分離で候補を作った回, 衝突の候補, 証明の候補,
     /// LP に入った衝突のカット, LP に入った証明のカット, 'n' のラウンド, カットが入ったノード, そのうち刈ったノード,
     /// (診断 `ENOMOTO_MIP_CONFCUT_DIAG=2`) clique の表で調べた衝突の候補, そのうち隣接する 2 リテラルを含むもの]
     /// (LP に入った数はカットの指紋 `confcut_fp` で数えるので、プールから戻ったものも含む)
     pub(super) confcut_stats: [u64; 10],
-    /// 試作 `ENOMOTO_MIP_CONFCUT`: このノードで衝突・証明のカットが LP に入ったか
-    pub(super) confcut_node_added: bool,
     /// 診断 `ENOMOTO_MIP_INTVUB_DUMP` を出したか
     pub(super) intvub_dumped: bool,
     /// 診断 `ENOMOTO_MIP_TREESEP_DIAG=秒` (analysis/treesep_20261107.md) と試作 `ENOMOTO_MIP_TREESEP2` の計数:
@@ -997,8 +1000,6 @@ pub(super) struct SepStats {
     /// ノードの LP の数 (数えた回), 根の後に入ったカットの行の和, その非零の和, カットの行の非零の和 (全部), 伸びの比の和 (打ち切りは 1),
     /// 伸びを測った回, 密と判定されて深さの規則で始めたラウンド, 密の判定で止めた回 (始め・続き)]
     pub(super) dcd: [f64; 10],
-    /// 試作 `ENOMOTO_MIP_DENSECUT` (analysis/densecut_20261113.md): 直前のノードの分離のラウンドで加えたカットの非零の平均
-    pub(super) dcut_last_nnz: f64,
     /// 試作 `ENOMOTO_MIP_DENSECUT` の数え: [`a` で外した行, `g` で外した行, 伸びの小さかった密なラウンド, 密なラウンド]
     pub(super) dcut_stats: [u64; 4],
     /// (照合した行の数, 同じだった行の数)
@@ -4530,8 +4531,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if self.sep.nc_path_forced && super::solver::nodecnt('r') && !self.params.submip {
                 for c in &chosen {
                     let is_path = matches!(c.src % sepprof::SRC_FACE, sepprof::SRC_PATH | sepprof::SRC_PATHH);
-                    self.sstat.nc_root_cnt[0] += 1;
-                    self.sstat.nc_root_cnt[1] += is_path as u64;
+                    self.sep.nc_root_cnt[0] += 1;
+                    self.sep.nc_root_cnt[1] += is_path as u64;
                     self.sep.nc_root_fp.insert(cut_fingerprint(&c.coefs, c.rhs), is_path);
                 }
             }
@@ -6567,7 +6568,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.sep.nc_rdec == 0 {
             if let Some(d) = self.pool.as_ref().map(|pl| pl.nc_rdec.load(Ordering::Relaxed)).filter(|&d| d != 0) {
                 self.sep.nc_rdec = d;
-            } else if self.sstat.nc_root_cnt[0] > 0 {
+            } else if self.sep.nc_root_cnt[0] > 0 {
                 let m = self.lp.num_rows();
                 let ncut = self.cut_ids.len().min(m);
                 let y = self.lp.row_duals();
@@ -6583,7 +6584,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 let share = tight_path as f64 / tight.max(1) as f64;
                 // 判定は根で採った経路集約のカットの本数 (効いている行の割合は診断に出すだけ: 効く neos-1456979 で 0、効かない tr12-30 で 0.71 と分けられない)
-                let on = self.sstat.nc_root_cnt[1] >= tunable!("ENOMOTO_T_MIP_NODECNT_ROOT_PATH", 5u64, u64);
+                let on = self.sep.nc_root_cnt[1] >= tunable!("ENOMOTO_T_MIP_NODECNT_ROOT_PATH", 5u64, u64);
                 self.sep.nc_rdec = if on { 1 } else { 2 };
                 if let Some(pl) = &self.pool {
                     pl.nc_rdec.store(self.sep.nc_rdec, Ordering::Relaxed);
@@ -6591,8 +6592,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if env_str!("ENOMOTO_MIP_LOG").is_some() {
                     eprintln!(
                         "MIP: NODECNT root gate: cut rows {ncut}, matched root cuts {matched}, tight {tight}, tight path {tight_path} (share {share:.3}); root chosen {} (path {}); node path aggregation {}",
-                        self.sstat.nc_root_cnt[0],
-                        self.sstat.nc_root_cnt[1],
+                        self.sep.nc_root_cnt[0],
+                        self.sep.nc_root_cnt[1],
                         if on { "on" } else { "off" }
                     );
                 }
@@ -6791,12 +6792,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = chosen.into_iter().map(|c| (c.coefs, f64::NEG_INFINITY, c.rhs)).collect();
         // 加えるカットの非零の数の平均を効き目で続けるノードの分離の密度の判定 ([`Solver::nca_dense`]) に入れる
         let d = rows.iter().map(|r| r.0.len()).sum::<usize>() as f64 / rows.len() as f64;
-        self.sstat.dcut_last_nnz = d;
+        self.sep.dcut_last_nnz = d;
         if super::solver::densecut_diag() {
             self.sstat.dcd[0] += rows.len() as f64;
             self.sstat.dcd[1] += d * rows.len() as f64;
         }
-        self.sstat.nca_cut_nnz = Some(self.sstat.nca_cut_nnz.map_or(d, |e| 0.9 * e + 0.1 * d));
+        self.sep.nca_cut_nnz = Some(self.sep.nca_cut_nnz.map_or(d, |e| 0.9 * e + 0.1 * d));
         // カットはプールにも入れ (他のノードで違反すれば戻る)、このノードで効いていないカットは外してから加える
         // (HiGHS の aging と同じく LP を小さく保つ。外したカットもプールにあれば戻せる)
         if env_str!("ENOMOTO_MIP_NODE_CUTS_KEEP").is_none() {
@@ -6932,7 +6933,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             for (c, _, r) in rows {
                 if let Some(&is_proof) = self.sep.confcut_fp.get(&cut_fingerprint(c, *r)) {
                     self.sstat.confcut_stats[if is_proof { 4 } else { 3 }] += 1;
-                    self.sstat.confcut_node_added = true;
+                    self.sep.confcut_node_added = true;
                 }
             }
         }
@@ -7078,7 +7079,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_NRA_ORDER` の `c`・`d`: 締まった回数を数える
         self.nra_tight_update();
         // 試作 `ENOMOTO_MIP_NODEROWS_ADAPT` の `3`: 年齢を進めた回数 (外した行の年齢をこの差で見積もる)
-        self.sstat.nra_age_tick += 1;
+        self.sep.nra_age_tick += 1;
         if self.cut_age.is_empty() {
             return;
         }
@@ -7340,7 +7341,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 self.delete_lp_rows(&remove);
                 removed += cnt;
-                self.sstat.d2b_adapt[6] += cnt as u64;
+                self.sep.d2b_adapt[6] += cnt as u64;
             }
             if self.d2b_readd_ids.len() > 2 * self.cut_ids.len() + 100 {
                 let live: std::collections::HashSet<u64> = self.cut_ids.iter().copied().collect();
