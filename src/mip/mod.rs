@@ -82,6 +82,7 @@ pub(crate) mod gapalloc;
 mod subb;
 mod alns_cp;
 mod lcgnbr;
+mod minmaxbis;
 mod vblift;
 mod lazyprobe;
 pub(crate) mod blocklns;
@@ -12685,7 +12686,7 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
             proprow::split(prob, verbose);
         }
         let (r, eq, fx, tg) = prelcg::probe_replace(prob, verbose);
-        // 試作 `ENOMOTO_MIP_LIFTSPP` ([`liftspp::lift`]、既定は切): プロービングの含意と集合詰めの行で行を持ち上げ、そろった行を平行な行の併合で 1 本にする
+        // `ENOMOTO_MIP_LIFTSPP` ([`liftspp::lift`]、既定 `m` = min-max の形の行だけ。`=0`・`off` で切): プロービングの含意と集合詰めの行で行を持ち上げ、そろった行を平行な行の併合で 1 本にする
         if liftspp::cut_mode() && r != Some(false) {
             // 試作 `ENOMOTO_MIP_LIFTSPP=c` ([`liftspp::cut_mode`]): 行は書き換えず、持ち上げた行をカットとして溜める (前処理の後に写して求解のカットプールへ)
             let k = liftspp::lift_cuts(prob, verbose);
