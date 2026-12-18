@@ -3,7 +3,8 @@
 //!
 //! 1. 段の族の候補: その期の列を 1 本ずつ受け持ち、互いに列を共有しない行の組 (期ごとの能力・需要の行)。
 //!    (a) 整数列を含む行を長い順に見て、列が重ならない行を拾った組、(b) 向き (等式・以下・以上・両側) と長さが同じ行の組
-//!    (同じく列の重ならない部分を拾う)。3 本以上のものだけ。(b) は族の行が直接含む整数列の多い順に 3 組まで (手間の上限)
+//!    (同じく列の重ならない部分を拾う)、(c) (b) の長さを 2 の冪の幅でまとめた組 (前処理で列が抜けて長さのばらけた期ごとの行のため)。
+//!    3 本以上のものだけ。(b)・(c) は族の行が直接含む整数列の多い順に 4 組ずつ (手間の上限)
 //! 2. 族の行 k の列に段 k を付ける。族に入らない行で、段の付いた列の段がただ 1 つなら、その行の段のない列にその段を伝える
 //!    (変わらなくなるまで。(発電機, 期) ごとの行の列に期を伝える)
 //! 3. 族に入らない行が含む段の組 (2 段以上) を「つなぎ」とし、段を 3 通りに並べる: Fiedler ベクトル (ふつうと正規化したラプラシアン)、
@@ -33,7 +34,7 @@ pub(crate) struct TimeIdx {
     pub kappa: f64,
     /// 並べ方 ("degree"・"fiedler"・"nfiedler")
     pub how: &'static str,
-    /// 族の作り方 ("greedy"・"group")
+    /// 族の作り方 ("greedy"・"group"・"group2")
     pub fam: &'static str,
 }
 
@@ -262,19 +263,28 @@ fn evaluate(p: &MipProblem, fam: &[usize]) -> (f64, f64, f64, &'static str, Vec<
 pub(crate) fn detect(p: &MipProblem) -> Option<TimeIdx> {
     let withint: Vec<usize> = (0..p.m).filter(|&i| p.rows[i].len() >= 2 && p.rows[i].iter().any(|&(j, _)| p.is_int[j])).collect();
     let mut fams: Vec<(&'static str, Vec<usize>)> = vec![("greedy", pack(p, &withint))];
-    let mut groups: std::collections::BTreeMap<(u8, usize), Vec<usize>> = std::collections::BTreeMap::new();
-    for &i in &withint {
-        groups.entry((row_kind(p, i), p.rows[i].len())).or_default().push(i);
+    // (b) 行の組: 長さがまったく同じ組と、長さを 2 の冪の幅でまとめた組 (前処理で列が抜けて長さが少しずつ違う期ごとの行も 1 つにする:
+    // irish の前処理の後の需要の行は長さ 106〜202)。それぞれ族の行が直接含む整数列の多い順に 4 組を評価する (手間の上限)
+    for (nm, log2) in [("group", false), ("group2", true)] {
+        let mut groups: std::collections::BTreeMap<(u8, usize), Vec<usize>> = std::collections::BTreeMap::new();
+        for &i in &withint {
+            let l = p.rows[i].len();
+            groups.entry((row_kind(p, i), if log2 { l.ilog2() as usize } else { l })).or_default().push(i);
+        }
+        let mut gs: Vec<(usize, Vec<usize>)> = groups
+            .into_values()
+            .filter(|g| g.len() >= 3)
+            .map(|g| pack(p, &g))
+            .filter(|f| f.len() >= 3)
+            .map(|f| (f.iter().map(|&i| p.rows[i].iter().filter(|&&(j, _)| p.is_int[j]).count()).sum::<usize>(), f))
+            .collect();
+        gs.sort_by_key(|g| std::cmp::Reverse(g.0));
+        for g in gs.into_iter().take(4) {
+            if !fams.iter().any(|f| f.1 == g.1) {
+                fams.push((nm, g.1));
+            }
+        }
     }
-    let mut gs: Vec<(usize, Vec<usize>)> = groups
-        .into_values()
-        .filter(|g| g.len() >= 3)
-        .map(|g| pack(p, &g))
-        .filter(|f| f.len() >= 3)
-        .map(|f| (f.iter().map(|&i| p.rows[i].iter().filter(|&&(j, _)| p.is_int[j]).count()).sum::<usize>(), f))
-        .collect();
-    gs.sort_by_key(|g| std::cmp::Reverse(g.0));
-    fams.extend(gs.into_iter().take(3).map(|g| ("group", g.1)));
     let mut best: Option<TimeIdx> = None;
     for (nm, fam) in fams {
         if fam.len() < 3 {
@@ -321,8 +331,8 @@ impl<L: super::lp_api::MipLp> super::solver::Solver<'_, L> {
     /// 試作 `ENOMOTO_MIP_TWIN` の `r`: 時間の窓の relax-and-fix (根のヒューリスティクスの段、HEAD5 の置き場の指示 2026-12-18)。
     /// 暫定解がなく、時間の添字が見つかる (点数 > 0) 問題だけで回す。段を並びの前から ⌈√段の数⌉ 個の窓に等しく分け、窓ごとにサブ MIP を解く:
     /// 前の窓の整数列は求めた値に固定、今の窓の整数列は整数、後ろの窓の整数列は整数性を外す (段の付かない整数列はいつも整数)。
-    /// 解いた窓の整数列を固定して次へ進み、最後の窓の解 (全部の整数列が整数) を暫定解の候補にする。時間はサブ MIP 1 回分の上限
-    /// ([`Self::submip_time_limit`]、RENS などと同じ) を残りの窓で等しく分ける。窓の解が見つからなければそこでやめる
+    /// 解いた窓の整数列を固定して次へ進み、最後の窓の解 (全部の整数列が整数) を暫定解の候補にする。窓のサブ MIP は最初の解で止め、
+    /// 時間は全体でサブ MIP 1 回分の上限 ([`Self::submip_time_limit`]、RENS などと同じ) の中。窓の解が見つからなければそこでやめる
     pub(super) fn relax_and_fix(&mut self) -> bool {
         if self.params.submip || self.incumbent.is_some() {
             return false;
@@ -352,12 +362,13 @@ impl<L: super::lp_api::MipLp> super::solver::Solver<'_, L> {
                     sub.is_int[j] = false;
                 }
             }
-            let left = (cap - t0.elapsed().as_secs_f64()).max(0.0);
-            let tl = left / (nw - w) as f64;
+            // 窓のサブ MIP は最初の解で止める (相対ギャップの許容を無限大)。時間はサブ MIP 1 回分の上限の残り全部 (使わなかった分は後ろの窓へ)
+            let tl = (cap - t0.elapsed().as_secs_f64()).max(0.0);
             if tl <= 0.0 || self.time_up() {
                 return false;
             }
-            let params = super::solver::MipParams::submip_base(tl.min(self.secs_left()), 500, self.params.seed ^ w as u64);
+            let mut params = super::solver::MipParams::submip_base(tl.min(self.secs_left()), 500, self.params.seed ^ w as u64);
+            params.rel_gap = f64::INFINITY;
             let res = super::solve_problem(&sub, params, true);
             self.heur_iters += res.lp_iterations;
             if verbose {
