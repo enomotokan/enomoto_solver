@@ -351,6 +351,8 @@ pub(crate) fn carry_nets(nets: &[McfNetwork], fate: &dyn Fn(usize) -> RowFate, m
 /// 検出の途中の状態 (SCIP の `MCFDATA`)
 struct Data<'a> {
     p: &'a MipProblem,
+    /// [`Data::extract_flow`] が、このスレッドの期限 ([`crate::cancel::deadline`]) か止める合図で途中で抜けた
+    cut: bool,
     flowrowsigns: Vec<u8>,
     flowrowscalars: Vec<f64>,
     flowrowscores: Vec<f64>,
@@ -444,7 +446,7 @@ fn mcf_time(tag: &str, t0: std::time::Instant) {
 /// `ENOMOTO_MIP_HIDNET` の `a` なら、隠れた網の成分を足す ([`hidnet_mode`])
 pub(super) fn extract(p: &MipProblem) -> (Vec<McfNetwork>, McfStats) {
     let (mut nets, mut st) = extract_repair(p);
-    if hidnet_mode().is_some_and(|v| v.contains('a')) {
+    if st.fail != "deadline" && hidnet_mode().is_some_and(|v| v.contains('a')) {
         let used: std::collections::HashSet<usize> = nets.iter().flat_map(|g| g.rows()).collect();
         let hid = super::hidnet::networks(p, &used);
         st.hidden = hid.len();
@@ -459,6 +461,9 @@ fn extract_repair(p: &MipProblem) -> (Vec<McfNetwork>, McfStats) {
     let t0 = std::time::Instant::now();
     let (nets, st) = extract_base(p);
     mcf_time("extract_base", t0);
+    if st.fail == "deadline" {
+        return (nets, st);
+    }
     let Some(mode) = mcf_repair_mode() else { return (nets, st) };
     if !nets.is_empty() && mode != "a" {
         return (nets, st);
@@ -526,6 +531,7 @@ pub(super) fn extract_base(p: &MipProblem) -> (Vec<McfNetwork>, McfStats) {
     }
     let mut d = Data {
         p,
+        cut: false,
         flowrowsigns: vec![0; m],
         flowrowscalars: vec![0.0; m],
         flowrowscores: vec![0.0; m],
@@ -550,38 +556,56 @@ pub(super) fn extract_base(p: &MipProblem) -> (Vec<McfNetwork>, McfStats) {
         directed: true,
         arc_incons: Vec::new(),
     };
+    let tph = std::time::Instant::now();
     d.extract_flow_rows();
+    mcf_time("extract_flow_rows", tph);
     st.flowcands = d.flowcands.len();
     if d.flowcands.is_empty() {
         st.fail = "no flow rows";
         return (Vec::new(), st);
     }
+    let tph = std::time::Instant::now();
     let (ok, nflowrows) = d.extract_flow();
+    mcf_time("extract_flow", tph);
+    if d.cut {
+        st.fail = "deadline";
+        return (Vec::new(), st);
+    }
     st.flowrows = nflowrows;
     st.commodities = d.ncom - d.nempty;
     if !ok {
         st.fail = "flow";
         return (Vec::new(), st);
     }
+    let tph = std::time::Instant::now();
     d.extract_capacity_rows();
+    mcf_time("extract_capacity_rows", tph);
     st.capcands = d.capacitycands.len();
     st.directed = d.directed;
     if d.capacitycands.is_empty() {
         st.fail = "no capacity rows";
         return (Vec::new(), st);
     }
+    let tph = std::time::Instant::now();
     d.extract_capacities();
+    mcf_time("extract_capacities", tph);
+    let tph = std::time::Instant::now();
     d.extract_nodes();
+    mcf_time("extract_nodes", tph);
     for s in d.comsigns.iter_mut() {
         if *s == 0 {
             *s = 1;
         }
     }
+    let tph = std::time::Instant::now();
     d.cleanup_network();
+    mcf_time("cleanup_network", tph);
     st.commodities = d.ncom;
     st.arcs = d.caprows.len();
     st.nodes = d.nnodes;
+    let tph = std::time::Instant::now();
     let (ok, incons) = d.identify_sources_targets();
+    mcf_time("identify_sources_targets", tph);
     st.inconsistencies = incons;
     if !ok {
         st.fail = "inconsistent";
@@ -614,6 +638,7 @@ fn missing_node_rows(p: &MipProblem) -> Option<(usize, Vec<(Vec<(usize, f64)>, f
     }
     let mut d = Data {
         p,
+        cut: false,
         flowrowsigns: vec![0; m],
         flowrowscalars: vec![0.0; m],
         flowrowscores: vec![0.0; m],
@@ -643,7 +668,7 @@ fn missing_node_rows(p: &MipProblem) -> Option<(usize, Vec<(Vec<(usize, f64)>, f
         return None;
     }
     let (ok, _) = d.extract_flow();
-    if !ok {
+    if !ok || d.cut {
         return None;
     }
     let ncom = d.ncom;
@@ -968,6 +993,13 @@ impl Data<'_> {
         let skip = skiptried_on();
         let mut tried = if skip { vec![false; self.p.m] } else { Vec::new() };
         for i in 0..self.flowcands.len() {
+            // 求解の期限 (呼び手が [`crate::cancel::with_deadline`] で置く) を過ぎたら抜ける。大きい品種を作っては消すのを繰り返す問題
+            // (savsched1: 品種 11489 回、行を延べ 2163 万本、3 回で約 40 秒) で、根のカットの 1 回目が時間の上限を 40〜50 秒越えていた
+            // (analysis/rowsymh_20261210 の 11 節)
+            if crate::cancel::deadline_passed() || crate::cancel::halt_requested() {
+                self.cut = true;
+                break;
+            }
             let r = self.flowcands[i];
             if skip && tried[r] {
                 continue;
@@ -2210,6 +2242,19 @@ mod tests {
 
     /// 品種 k の節点 3 + k の流量保存の行を消すと元の検出は失敗し、欠けた節点の行を補うと同じ大きさの網が見つかる
     /// (`ENOMOTO_MIP_MCF_REPAIR`)。集約の重みは元の行だけを指し、同じ行は 1 回だけ
+    /// 期限を過ぎていれば、網の検出は品種を作らずに抜け、fail 'deadline' を返す (補い・隠れた網も探さない)。期限がなければ同じ問題で網が見つかる
+    #[test]
+    fn extract_stops_at_the_deadline() {
+        let (p, _, _) = network_design();
+        let past = std::time::Instant::now();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        let (nets, st) = crate::cancel::with_deadline(Some(past), || extract(&p));
+        assert!(nets.is_empty());
+        assert_eq!(st.fail, "deadline");
+        let (nets, st) = extract(&p);
+        assert!(!nets.is_empty(), "fail {}", st.fail);
+    }
+
     #[test]
     fn repairs_missing_node_rows() {
         let (p, nv, na) = network_design();

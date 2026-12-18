@@ -14099,6 +14099,17 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - cargo test は push_checked で通った (4T を含む)。
 - 戻すとき: `ENOMOTO_MIP_ALNS_ARMS=0`。既定の値は `src/mip/alns_cp.rs` の `arms_val`。
 
+## 2026-12-18: MCF の網の検出が求解の期限を見る (savsched1 が時間の上限を越える件、HEAD5 の依頼)
+
+- 原因: 根のカットの 0 周目の MCF の網の検出 (`mcf::extract_flow`) が期限を見ず、savsched1 で約 40 秒かかっていた。
+  そのため 1T 種 2 が 637 秒、4T 種 2 hg が 644 秒で終わっていた (上限 600 秒)。
+- 直し: `extract_flow` の各回の頭で期限と止める合図を見て、過ぎていたら fail "deadline" で網なしを返す。
+  この結果は控えない。期限の中で終わる問題の道筋は変わらない。新しい固定の数はない。
+- 診断: LCG の専用スレッドを止めるのに 1 秒より長く待ったら、ログに待った秒と段を出す。
+  4T 種 3 bg の 711 秒 (原因 B) を捕まえるためで、調べている途中。
+- 確かめ: check_default は全部一致。fuzz_def.sh の 1T・4T は bad 0 で、既知の REFBAD 1 件だけ。
+- 詳しくは `analysis/rowsymh_20261210/README.md` §11。
+
 ## 2026-12-18: 試作 `ENOMOTO_MIP_SUBLCG` (サブ MIP の前段の LCG) を打ち切り、コードを消した (HEAD5 の依頼・利用者の方針「不要な仕組みは消す」)
 
 記録: analysis/sublcg_20261211・sublcg3_20261212・sublcg4_20261213 (「結果」の節)。
