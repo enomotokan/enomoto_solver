@@ -29,6 +29,7 @@ pub(crate) mod clrsym;
 // 試作 `ENOMOTO_MIP_ROWFOLD` (行だけの色分けで畳んで対称な形の解を作る、analysis/rowfold_20261211)
 pub(crate) mod rowfold;
 pub(crate) mod structype;
+pub(crate) mod fjlcg1t;
 pub(crate) mod carry;
 pub(crate) mod rcrow;
 pub(crate) mod regprobe;
@@ -82,8 +83,10 @@ pub(crate) mod gapalloc;
 mod subb;
 mod alns_cp;
 mod lcgnbr;
+mod minmaxbis;
 mod vblift;
 mod lazyprobe;
+mod binpack;
 pub(crate) mod blocklns;
 pub(crate) mod sympre;
 mod sympre0;

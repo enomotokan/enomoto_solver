@@ -586,6 +586,8 @@ pub(super) struct ProbeEnd<S> {
     tk0: [u64; crate::ticks::NK],
     /// 終わりの LP 解の分数の列の数 (試作 `ENOMOTO_MIP_CLIQUE_CUTS=probe` の判定に使う)
     nfrac: usize,
+    /// 試作 `ENOMOTO_MIP_CUTSEL_PROBE_ALLBACK` ([`probe_allback`]): 終わりの分離の状態の全部
+    all: Option<(Box<SepState>, Option<Box<SepStats>>)>,
 }
 
 /// 比べの 1 回 ([`Solver::probe_cut_mode_r`]) の途中の状態 (始め [`Solver::probe_begin`]・LP の前 [`Solver::probe_pre`]・LP の後 [`Solver::probe_post`]・
@@ -605,6 +607,8 @@ pub(super) struct ProbeRun<S> {
     keep_tab: (std::collections::HashMap<usize, u64>, u8, (u64, u64), u64, u64),
     keep_face: (f64, usize, bool, f64, f64),
     keep_iters: u64,
+    /// 試作 `ENOMOTO_MIP_CUTSEL_PROBE_ALLBACK` ([`probe_allback`]): 始めの分離の状態の全部
+    keep_all: Option<(Box<SepState>, Option<Box<SepStats>>)>,
     cap: f64,
     td_c: bool,
     tk_c: bool,
@@ -2041,6 +2045,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let keep_tab = (self.sep.tab_memo.clone(), self.sep.tab_memo_mode, self.sstat.tab_memo_stats, self.sstat.tab_calls, self.sstat.tab_tries);
         let keep_face = (self.sstat.face_secs, self.sstat.face_used, self.sep.face_off_loop, self.sstat.sep_par_cpu, self.sep.last_cut_lp_secs);
         let keep_iters = self.lp.total_iterations();
+        let keep_all = self.probe_all_save();
         let cap = if self.params.frac_tl().is_finite() { (self.cut_lp_time_frac() * self.params.frac_tl()).max(1.0) } else { f64::INFINITY };
         // 試作 `ENOMOTO_MIP_TIMEDEP` の `c`: 比べの時間を手間で数える ([`PROBE_WORK`])。LP 1 回の時間の上限は 5 倍の安全網
         let (td_c, _, _) = PROBE_WORK.with(|c| c.get());
@@ -2070,6 +2075,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             keep_tab,
             keep_face,
             keep_iters,
+            keep_all,
             cap,
             td_c,
             tk_c,
@@ -2102,6 +2108,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             (self.sstat.face_secs, self.sstat.face_used, self.sep.face_off_loop, self.sstat.sep_par_cpu, self.sep.last_cut_lp_secs) = e.face;
             (self.sep.cutsel_best, self.sep.cutsel_factor) = e.sel;
             self.lp.set_total_iterations(e.iters);
+            self.probe_all_load(e.all);
             crate::ticks::add_raw(&e.tk0);
             run.tk_round0 = e.tk0;
             PROBE_CLIQUE_ROWS.with(|c| c.set(c.get() + rs.clq));
@@ -2223,7 +2230,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// 比べの終わり: (`keep` なら) 終わりの状態を取り、足した行を外して LP と分離器の状態を始めのものに戻す
     fn probe_finish(&mut self, run: ProbeRun<L::State>) -> (Vec<(f64, f64)>, usize, Option<ProbeEnd<L::State>>) {
-        let ProbeRun { pool, k, keep, t0, st0, m0, keep_sel, keep_rng, keep_tab, keep_face, keep_iters, hist, nadd_hist, nadd, mut all_rows, tk_round0, .. } = run;
+        let ProbeRun { pool, k, keep, t0, st0, m0, keep_sel, keep_rng, keep_tab, keep_face, keep_iters, keep_all, hist, nadd_hist, nadd, mut all_rows, tk_round0, .. } = run;
         let end = keep.then(|| ProbeEnd {
             rows: std::mem::take(&mut all_rows),
             lp: self.lp.save_state(),
@@ -2235,6 +2242,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             rounds: hist.len(),
             tk0: tk_round0,
             nfrac: self.fractional(&self.lp.col_values()).len(),
+            all: self.probe_all_save(),
         });
         let mut remove = vec![false; self.lp.num_rows()];
         for rr in remove.iter_mut().skip(m0) {
@@ -2252,6 +2260,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         (self.sep.tab_memo, self.sep.tab_memo_mode, self.sstat.tab_memo_stats, self.sstat.tab_calls, self.sstat.tab_tries) = keep_tab;
         (self.sstat.face_secs, self.sstat.face_used, self.sep.face_off_loop, self.sstat.sep_par_cpu, self.sep.last_cut_lp_secs) = keep_face;
         self.lp.set_total_iterations(keep_iters);
+        self.probe_all_load(keep_all);
         PROBE_NADD_HIST.with(|h| h.borrow_mut()[pool as usize] = nadd_hist);
         (hist, nadd, end)
     }
@@ -2271,6 +2280,23 @@ impl<'a, L: MipLp> Solver<'a, L> {
         (self.sstat.face_secs, self.sstat.face_used, self.sep.face_off_loop, self.sstat.sep_par_cpu, self.sep.last_cut_lp_secs) = e.face;
         (self.sep.cutsel_best, self.sep.cutsel_factor) = e.sel;
         self.lp.set_total_iterations(e.iters);
+        self.probe_all_load(e.all);
+    }
+
+    /// 試作 `ENOMOTO_MIP_CUTSEL_PROBE_ALLBACK` ([`probe_allback`]): 分離の状態の全部を写す (切なら `None`)
+    fn probe_all_save(&self) -> Option<(Box<SepState>, Option<Box<SepStats>>)> {
+        let (s, t) = probe_allback();
+        s.then(|| (Box::new(self.sep.clone()), t.then(|| Box::new(self.sstat.clone()))))
+    }
+
+    /// [`Self::probe_all_save`] で写したものに戻す (上で個別に戻したものも、写した時の値で上書きされる)
+    fn probe_all_load(&mut self, all: Option<(Box<SepState>, Option<Box<SepStats>>)>) {
+        if let Some((sep, st)) = all {
+            self.sep = *sep;
+            if let Some(st) = st {
+                self.sstat = *st;
+            }
+        }
     }
 
     /// `ENOMOTO_MIP_CUTSEL_PROBE` (既定 `rate`、`0` で外す。計測 23 で既定化) で、根の 1 ラウンド目の比べで POOL の選び方が選ばれたか
@@ -12432,6 +12458,18 @@ pub(crate) fn cutsel_dens() -> Option<bool> {
         Some("fc") => Some(false),
         _ => None,
     })
+}
+
+/// 試作 `ENOMOTO_MIP_CUTSEL_PROBE_ALLBACK` (既定では切、analysis/sepstate_20261214 9 節): 選び方の試し (`ENOMOTO_MIP_CUTSEL_PROBE`) の後、
+/// 今まで戻していた値 (選びの値・乱数・tableau の記憶・面の頂点の勘定・LP の反復) だけでなく、分離の選び方・適応の状態 [`SepState`] の全部
+/// (`sl`・`sep_adapt`・`cutpar_*`・`sep_pass`・`path_offset` など) を試しの前のものに戻す。`t` を含めば統計 [`SepStats`] も全部戻す。
+/// 値は `1` か `s` (SepState)、`st` (両方)。KEEP で勝った側に戻すときは、その側の終わりの状態の全部にする。道筋が変わる直し。
+/// thread_local に置いた分離器の状態 (段 2d で移す予定) は戻さない
+pub(crate) fn probe_allback() -> (bool, bool) {
+    match env_str!("ENOMOTO_MIP_CUTSEL_PROBE_ALLBACK") {
+        Some(v) if v != "0" && v != "off" => (true, v.contains('t')),
+        _ => (false, false),
+    }
 }
 
 pub(crate) fn cutsel_probe_fit(c: char) -> bool {
