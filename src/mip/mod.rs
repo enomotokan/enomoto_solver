@@ -28,6 +28,7 @@ pub(crate) mod rowsym;
 pub(crate) mod clrsym;
 // 試作 `ENOMOTO_MIP_ROWFOLD` (行だけの色分けで畳んで対称な形の解を作る、analysis/rowfold_20261211)
 pub(crate) mod rowfold;
+pub(crate) mod structype;
 pub(crate) mod carry;
 pub(crate) mod rcrow;
 pub(crate) mod regprobe;
@@ -5848,6 +5849,10 @@ fn carry_prestruct(p: &MipProblem, nets: &[mcf::McfNetwork], mapped: &std::colle
 /// - `vb`: 変数上下限 ([`cuts::VarBounds::from_rows`])。分離 ([`solver::Solver::separate`]) とヒューリスティクス (vbounds) が、
 ///   スレッドごと・呼ぶごとに作っていたのを 1 回にする。結果は変わらない (同じ p の行から作る)。`ENOMOTO_MIP_PRE_VB=0` で作らない
 fn build_prestruct(mut p: MipProblem, _params: &MipParams) -> MipProblem {
+    // 診断 `ENOMOTO_MIP_STRUCTYPE_DEBUG`: 型の判定 ([`structype`]) の結果を出す (動きは変えない)
+    if !_params.submip {
+        structype::debug_print(&p);
+    }
     let mut s = problem::PreStruct::default();
     if env_def!("ENOMOTO_MIP_PRE_VB", "1").is_some() {
         s.vb = Some(std::sync::Arc::new(cuts::VarBounds::from_rows(p.n, &p.is_int, &p.rows, &p.row_lo, &p.row_up)));
