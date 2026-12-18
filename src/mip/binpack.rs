@@ -5,6 +5,8 @@
 //! - 作る方: 根のヒューリスティクスの並びの `binpack` (`ENOMOTO_MIP_BINPACK=1`、[`Solver::binpack_heur`])。暫定解があれば、続けて直す方も回す。
 //! - 直す方: ALNS-CP の近傍 17 番 `packdp` (`ENOMOTO_MIP_ALNS_ARMS` の文字 `p`、[`Solver::binpack_direct`])。サブ MIP を使わず、DP で直した
 //!   解をそのまま渡す。成果 ÷ 手間は ALNS-CP の UCB が他の近傍と同じに数える。
+//! - FJLCG の腕 6 `BINPACK` (`ENOMOTO_MIP_FJLCG` の文字 `f`、[`xarm`]): GZRx の口 ([`super::fjlcg::XArm`]) で、FJLCG のスレッドの
+//!   成果 ÷ 秒の Thompson 抽出に入る。暫定解がなくても選ばれ、初めの 1 回は作る方、その後はスレッドの最良の解からの直し。
 //! - 型の割合 ([`super::structype`] の `knap`・`assign`) のどちらかが 0 の問題では形を探さない (腕を作らない)。
 //!
 //! 形の見つけ方 (閾値なし。当たる列の割合 [`BinPack::share`] をそのまま腕の重みに使う):
@@ -210,6 +212,11 @@ impl BinPack {
     /// 詰める列の割合 (腕の事前の重み)
     pub(crate) fn share(&self) -> f64 {
         self.share
+    }
+
+    /// 大きさがみな整数か (直しの DP を使えるか)
+    pub(crate) fn int_sizes(&self) -> bool {
+        self.int_sizes
     }
 
     /// 品目の数と箱の数
@@ -679,6 +686,51 @@ mod tests {
                 assert!(p.objective(&x) < p.objective(&x0));
             }
         }
+    }
+}
+
+/// FJLCG の腕 6 `BINPACK` を作る ([`super::fjlcg::xarms`] から)。`ENOMOTO_MIP_FJLCG` に文字 `f` がなければ、型の割合 (`knap`・`assign`)
+/// のどちらかが 0 なら、形がなければ `None`。重みは詰める列の割合
+pub(crate) fn xarm(sp: &MipProblem, st: &super::structype::StructType, _seed: u64) -> Option<(Box<dyn super::fjlcg::XArm>, f64)> {
+    if !super::fjlcg::has('f') || st.shares.knap <= 0.0 || st.shares.assign <= 0.0 {
+        return None;
+    }
+    let bp = BinPack::detect(sp, &sp.col_lo, &sp.col_up)?;
+    let w = bp.share();
+    Some((Box::new(PackArm { bp, built: false }), w))
+}
+
+/// FJLCG の腕 6 の状態
+struct PackArm {
+    bp: BinPack,
+    /// 作る方を回したか (版ごとに 1 回)
+    built: bool,
+}
+
+impl super::fjlcg::XArm for PackArm {
+    fn run(&mut self, cx: &super::fjlcg::XCtx) -> Option<Vec<f64>> {
+        let better = |y: &[f64]| cx.best.is_none_or(|(z, _)| cx.sp.objective(y) < z);
+        if !self.built {
+            self.built = true;
+            if let Some(x) = self.bp.construct(cx.sp, cx.lo, cx.up) {
+                if better(&x) {
+                    return Some(x);
+                }
+            }
+        }
+        let (_, xb) = cx.best?;
+        if cx.stop.load(std::sync::atomic::Ordering::Relaxed) {
+            return None;
+        }
+        let until = cx.t_end.min(Instant::now() + std::time::Duration::from_secs_f64(cx.secs.max(0.0)));
+        self.bp.improve(cx.sp, cx.lo, cx.up, xb, until, cx.seed).filter(|y| better(y))
+    }
+    fn needs_best(&self) -> bool {
+        false
+    }
+    fn dead(&self) -> bool {
+        // 作り終えて、直しの DP が使えない (大きさが整数でない) なら、もう選ばない
+        self.built && !self.bp.int_sizes()
     }
 }
 
