@@ -14149,3 +14149,15 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - fuzz 一式 (`analysis/typegap_20261214/fuzz_ibagg.sh def`、印なしの既定、本当の 1T・4T、highspy 1.16.1): 1T・4T とも全組 bad 0 (tiny の REFBAD 1 は既知の HiGHS 側。施設配置 facility 1000 問 1T・4T とも bad 0 refbad 0 (optimal 766・infeasible 234))。cargo test 544 passed
   - cargo test は push_checked で通った (4T を含む)。
 - 戻すとき: `ENOMOTO_MIP_IBAGG=0`。
+
+## 2026-12-18: LCG の専用スレッドの根の段の休み (`i`) が、止める合図と求解の期限で起きる (savsched1 が時間の上限を越える件の原因 B、HEAD5 の承認)
+
+- 原因: 既定の `ENOMOTO_MIP_LCGTHREAD=efizow` の `i` では、根の段でほかのスレッドがコアを全部使っている間、
+  LCG のスレッドが前の区切りの秒だけ `sleep` していた。
+  savsched1 では 1 区切りが 132 秒かかり、その後の眠りが合図を見なかった。
+  そのため 4T 種 3 bg の求解の終わりが約 110 秒遅れた (708 秒・714 秒)。gdb で眠りの中にいるのを確かめた。
+- 直し: `park_timeout(min(前の区切りの秒, 期限までの残り))` にし、`stop_join` で join の前に `unpark` する。
+  期限の前の眠りの長さは変わらない。
+- 結果: 直した版の 4T 種 3 bg は 603.8 秒・608.3 秒で、待ちはなかった。
+- 確かめ: check_default は全部一致。fuzz_def.sh の 1T・4T は bad 0 で、既知の REFBAD 1 件だけ。
+- 詳しくは `analysis/rowsymh_20261210/README.md` §11.3。
