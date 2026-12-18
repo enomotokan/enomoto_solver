@@ -9047,6 +9047,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         dcut_last_nnz: 0.0,
         nra_age_tick: 0,
         confcut_node_added: false,
+        tls: Default::default(),
     };
     let mut s: Solver<L> = Solver {
         sep,

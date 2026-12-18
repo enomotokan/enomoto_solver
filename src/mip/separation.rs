@@ -21,13 +21,6 @@ pub(super) fn zh_adapt_on() -> bool {
     env_str!("ENOMOTO_MIP_ZH_ADAPT").is_some_and(|v| v != "0")
 }
 
-/// `ENOMOTO_MIP_CUTSEL_PROBE_SEPW`: カットの選びの比べが、始めからの手間の時計で時間の予算を越えたか
-fn probe_tk_over() -> bool {
-    PROBE_TK.with(|c| {
-        let (t0, b) = c.get();
-        b.is_finite() && crate::ticks::total() - t0 >= b
-    })
-}
 
 /// 試作 `ENOMOTO_MIP_CUTPIPE` (既定は切、analysis/cutpipe_20261213、利用者の案): 外側の根のカットのループで、カットを足した LP の
 /// 解き直しを別のスレッドで行い、その間に主のスレッドで解き直す前の点 x_k の分離を先回りで回す (足したカットの行も集約に使える形)。
@@ -80,13 +73,6 @@ pub(super) fn cutflat(c: char) -> bool {
 }
 
 thread_local! {
-    /// 試作 `ENOMOTO_MIP_TIMEDEP` の `c`: カット選びの比べの (手間で数えるか, 使った手間, 予算)。根の LP の反復を 1 とする
-    static PROBE_WORK: std::cell::Cell<(bool, f64, f64)> = const { std::cell::Cell::new((false, 0.0, f64::INFINITY)) };
-    /// `ENOMOTO_MIP_CUTSEL_PROBE_SEPW`: カットの選びの比べの始めの手間の時計と、比べの時間の予算 (手間、[`probe_tk_over`])
-    static PROBE_TK: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((0.0, f64::INFINITY)) };
-}
-
-thread_local! {
     /// `ENOMOTO_MIP_CLIQUE_CUTS=auto` の、最初の求解 (再スタート前) の判定。再スタートの後の求解が引き継ぐ
     static CLIQUE_AUTO_FIRST: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
     /// `ENOMOTO_MIP_CLIQUE_CUTS=fallback` で clique カットを加えて回す 2 回目のループの中か (時間の上限をループの始めから数える)
@@ -94,19 +80,10 @@ thread_local! {
     /// 試作 `ENOMOTO_T_MIP_CLIQUE_FB_MARGINAL` (analysis/rootgap_20261116 の 3 節): 外側の主の根のカットのループのラウンドごとの目的値 (fallback の判定で、
     /// 最後の k ラウンドの伸びと比べる)
     static CLQFB_HIST: std::cell::RefCell<Vec<f64>> = const { std::cell::RefCell::new(Vec::new()) };
-    /// [`Solver::probe_cut_mode`] で、目的値が動かないラウンドでも止めずに k ラウンド回すか (試作 `ENOMOTO_MIP_CLIQUE_CUTS=probe` の比べ。
-    /// neos-1456979 はクリークカットを入れても 3 ラウンド目までは目的値が 154 のままで、4 ラウンド目から伸びる)
-    static PROBE_NO_FLAT_STOP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// [`Solver::probe_cut_mode`] で選んだカットのうちクリークの分離器から来た本数 (試作 `ENOMOTO_MIP_CLIQUE_CUTS=probe_s` の数え)
-    static PROBE_CLIQUE_ROWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// `ENOMOTO_MIP_CUT_AGG` の `e` で根のカットの時間の上限を延ばした後か (延ばした後は面の頂点での分離を止める)
     static CUT_EXTENDED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// 試作 `ENOMOTO_MIP_CLQFB_CAP` 用: clique fallback の試しの前の根のカットのループの (LP の秒の合計, LP の反復の合計, ラウンド数)
-    static CLQFB_LOOP: std::cell::Cell<(f64, u64, usize)> = const { std::cell::Cell::new((0.0, 0, 0)) };
     /// `ENOMOTO_MIP_CLIQUE_CUTS=sigmoid` (既定)・`sigmoid_a` の、最初の求解 (再スタート前) の割合 f。再スタートの後の求解が引き継ぐ
     static CLIQUE_SIG_FIRST: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
-    /// 同じく、最初の求解の根で測った点数 s (`sigmoid_a` の決め直しで使う)
-    static CLIQUE_SIG_S: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
 }
 
 /// `ENOMOTO_MIP_CLIQUE_CUTS=sigmoid` (cand1119 で既定)・`sigmoid_a` (試作) か (analysis/rootgap_20261116/clq の README、[`Solver::clique_sig_init`])
@@ -815,6 +792,46 @@ impl SepAdapt {
     }
 }
 
+/// 段 2d-2 (analysis/sepstate_20261214 10 節): 分離の thread_local だったもののうち、1 つの Solver の求解の中で閉じていて道筋に効くもの
+/// (移しても動きは変わらない。再スタートへ引き継ぐもの・サブ MIP と分け合うもの・呼び出しの間だけの引数の代わり・作業領域・診断は thread_local のまま)。
+/// [`SepState`] の中に置く。試作 `ENOMOTO_MIP_CUTSEL_PROBE_ALLBACK` でも (thread_local のときと同じく) 戻さない
+#[derive(Clone)]
+pub(super) struct SepTls {
+    /// 試作 `ENOMOTO_MIP_TIMEDEP` の `c`・`ENOMOTO_MIP_CUTSEL_PROBE_WORK`: カット選びの比べの (手間で数えるか, 使った手間, 予算)。根の LP の反復を 1 とする
+    pub(super) probe_work: (bool, f64, f64),
+    /// `ENOMOTO_MIP_CUTSEL_PROBE_SEPW`: カットの選びの比べの始めの手間の時計と、比べの時間の予算 (手間、[`Solver::probe_tk_over`])
+    pub(super) probe_tk: (f64, f64),
+    /// [`Solver::probe_cut_mode`] で、目的値が動かないラウンドでも止めずに k ラウンド回すか (試作 `ENOMOTO_MIP_CLIQUE_CUTS=probe` の比べ。
+    /// neos-1456979 はクリークカットを入れても 3 ラウンド目までは目的値が 154 のままで、4 ラウンド目から伸びる)
+    pub(super) probe_no_flat_stop: bool,
+    /// [`Solver::probe_cut_mode`] で選んだカットのうちクリークの分離器から来た本数 (試作 `ENOMOTO_MIP_CLIQUE_CUTS=probe_s` の数え)
+    pub(super) probe_clique_rows: usize,
+    /// 試作 `ENOMOTO_MIP_CLQFB_CAP` 用: clique fallback の試しの前の根のカットのループの (LP の秒の合計, LP の反復の合計, ラウンド数)
+    pub(super) clqfb_loop: (f64, u64, usize),
+    /// `ENOMOTO_MIP_CLIQUE_CUTS=sigmoid_a` の、最初の求解の根で測った点数 s
+    pub(super) clique_sig_s: f64,
+    /// [`Solver::probe_cut_mode`] の最後の呼び出しのラウンドごとの足したカットの本数の累計 (添字 0: 既定、1: POOL)。
+    /// 試作 `ENOMOTO_MIP_CUTSEL_PROBE_TIE_FEWER` の同点の比べに使う
+    pub(super) probe_nadd_hist: [Vec<usize>; 2],
+    /// 試作 `ENOMOTO_MIP_LOSE6_2_TIE` ([`lose6_2_tie`]): 同点の比べ直しの間だけ、比べの 1 回の LP の上限に掛ける倍率
+    pub(super) lose6_2_probe_cap_mult: f64,
+}
+
+impl Default for SepTls {
+    fn default() -> Self {
+        SepTls {
+            probe_work: (false, 0.0, f64::INFINITY),
+            probe_tk: (0.0, f64::INFINITY),
+            probe_no_flat_stop: false,
+            probe_clique_rows: 0,
+            clqfb_loop: (0.0, 0, 0),
+            clique_sig_s: 0.0,
+            probe_nadd_hist: [Vec::new(), Vec::new()],
+            lose6_2_probe_cap_mult: 1.0,
+        }
+    }
+}
+
 /// 段 2c (analysis/sepstate_20261214): 分離の選び方・適応の状態 (`Solver` から移した。動きは変えない)。`Solver::sep`
 #[derive(Clone)]
 pub(super) struct SepState {
@@ -895,6 +912,8 @@ pub(super) struct SepState {
     pub(super) nra_age_tick: u64,
     /// 試作 `ENOMOTO_MIP_CONFCUT`: このノードで衝突・証明のカットが LP に入ったか
     pub(super) confcut_node_added: bool,
+    /// 段 2d-2: thread_local から移した値 ([`SepTls`])
+    pub(super) tls: SepTls,
 }
 
 /// 段 2b (analysis/sepstate_20261214): 分離器の材料 (最初の分離で作り、後は主に読む。`Solver` から移した。動きは変えない)。`Solver::smat`
@@ -1709,7 +1728,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             return (false, 0);
         }
-        PROBE_NO_FLAT_STOP.with(|c| c.set(true));
+        self.sep.tls.probe_no_flat_stop = true;
         // `probe` (v2、分担の計測の形) は「なし」→「あり」の順
         let first0 = if skip {
             None
@@ -1717,12 +1736,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.smat.clique_auto = Some(false);
             Some(self.probe_cut_mode(pool, k, deadline, &never, true))
         };
-        PROBE_CLIQUE_ROWS.with(|c| c.set(0));
+        self.sep.tls.probe_clique_rows = 0;
         self.smat.clique_auto = Some(true);
         let (h1, n1, e1) = self.probe_cut_mode(pool, k, deadline, &never, true);
-        let nclq = PROBE_CLIQUE_ROWS.with(|c| c.get());
+        let nclq = self.sep.tls.probe_clique_rows;
         if skip && nclq == 0 {
-            PROBE_NO_FLAT_STOP.with(|c| c.set(false));
+            self.sep.tls.probe_no_flat_stop = false;
             let mut nr = 0;
             if let Some(e) = e1.filter(|_| !rest) {
                 nr = e.rounds;
@@ -1744,7 +1763,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.probe_cut_mode(pool, k, deadline, &never, true)
             }
         };
-        PROBE_NO_FLAT_STOP.with(|c| c.set(false));
+        self.sep.tls.probe_no_flat_stop = false;
         // `probe_f`: 両方の側がそろっている同じラウンド数の値で比べる (比べの時間の上限で片方が早く止まったとき、ラウンド数の違う伸びを比べない)
         let m = if clique_cuts_mode() == Some("probe_f") { h0.len().min(h1.len()) } else { usize::MAX };
         let at = |h: &Vec<(f64, f64)>| if m == usize::MAX { h.last().copied() } else { m.checked_sub(1).and_then(|i| h.get(i).copied()) };
@@ -1852,7 +1871,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             Some(v) if self.params.restarts > 0 => v,
             _ => {
                 let (s, f) = self.clique_sig_score();
-                CLIQUE_SIG_S.with(|c| c.set(s));
+                self.sep.tls.clique_sig_s = s;
                 f
             }
         };
@@ -1890,7 +1909,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             None => 0.0,
         };
         let lr = ((gc + eps) / (gr + eps)).ln().clamp(-5.0, 5.0);
-        let s = CLIQUE_SIG_S.with(|c| c.get());
+        let s = self.sep.tls.clique_sig_s;
         let (a, b) = (tunable!("ENOMOTO_T_MIP_CLIQUE_SIG_A", 1.8, f64), tunable!("ENOMOTO_T_MIP_CLIQUE_SIG_B", 0.41, f64));
         let f = sigmoid(a * (s - b) + tunable!("ENOMOTO_T_MIP_CLIQUE_SIG_BETA", 1.0, f64) * lr);
         if self.params.verbose || env_str!("ENOMOTO_MIP_DEBUG_CLQSIG").is_some() {
@@ -1908,7 +1927,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let cap = if mode.is_empty() {
             None
         } else {
-            let (lp_s, lp_it, nr) = CLQFB_LOOP.with(|c| c.get());
+            let (lp_s, lp_it, nr) = self.sep.tls.clqfb_loop;
             let mult = tunable!("ENOMOTO_T_MIP_CLQFB_CAP_MULT", 3.0, f64);
             let it_ref = (lp_it as f64 / nr.max(1) as f64).max(root_iters as f64);
             let s_ref = (lp_s / nr.max(1) as f64).max(self.root_lp_secs);
@@ -2018,7 +2037,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// [`Self::probe_cut_mode`] に、`ENOMOTO_MIP_EFFFIX` の `r` の続き (`resume`) を足したもの: 同じ選び方の 1 ラウンドだけの比べの終わりの状態
-    /// ([`ProbeResume`]) から 2 ラウンド目を始める (1 ラウンド目をやり直さない)。1 ラウンド目の分の手間 ([`PROBE_WORK`])・クリークの行の数・
+    /// ([`ProbeResume`]) から 2 ラウンド目を始める (1 ラウンド目をやり直さない)。1 ラウンド目の分の手間 ([`SepTls::probe_work`])・クリークの行の数・
     /// ラウンドの記録は、やり直したときと同じ量を同じ時点で足す (手間で数えるとき (`TIMEDEP` の `c`・`CUTSEL_PROBE_WORK`) だけ使う)
     pub(super) fn probe_cut_mode_r(&mut self, pool: bool, k: usize, deadline: std::time::Instant, stop: &dyn Fn(usize, f64, f64) -> bool, keep: bool, resume: Option<ProbeResume<L::State>>) -> (Vec<(f64, f64)>, usize, Option<ProbeEnd<L::State>>) {
         let mut run = self.probe_begin(pool, k, deadline, keep, resume, stop);
@@ -2048,8 +2067,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let keep_iters = self.lp.total_iterations();
         let keep_all = self.probe_all_save();
         let cap = if self.params.frac_tl().is_finite() { (self.cut_lp_time_frac() * self.params.frac_tl()).max(1.0) } else { f64::INFINITY };
-        // 試作 `ENOMOTO_MIP_TIMEDEP` の `c`: 比べの時間を手間で数える ([`PROBE_WORK`])。LP 1 回の時間の上限は 5 倍の安全網
-        let (td_c, _, _) = PROBE_WORK.with(|c| c.get());
+        // 試作 `ENOMOTO_MIP_TIMEDEP` の `c`: 比べの時間を手間で数える ([`SepTls::probe_work`])。LP 1 回の時間の上限は 5 倍の安全網
+        let (td_c, _, _) = self.sep.tls.probe_work;
         let cap = if td_c { 5.0 * cap } else { cap };
         // 試作 `ENOMOTO_MIP_TICKS` の `c` ([`super::ticks_on`]): 比べの経過・打ち切り・1 回の LP の上限を手間の秒 ([`crate::ticks`]) で数える
         // (秒あたりの伸びの比べが回ごとに変わっていた。neos5 では伸びが同じで default と pool の選びが回ごとに違った)
@@ -2059,7 +2078,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 単位は max(根の LP の反復, 行の数) (根の LP が受け継いだ基底で 1 反復のときに小さくなりすぎないように。`w` と同じ)
         let root_it = self.root_lp_iters.max(self.p.m as u64).max(1) as f64;
         // 試作 `ENOMOTO_MIP_LOSE6_2_TIE`: 同点の比べ直しでは 1 回の LP の上限も `ENOMOTO_T_MIP_LOSE6_2_TIE_BUDGET` 倍にする
-        let cap = cap * LOSE6_2_PROBE_CAP_MULT.with(|c| c.get());
+        let cap = cap * self.sep.tls.lose6_2_probe_cap_mult;
         // 試作 `ENOMOTO_MIP_CUTSEL_PROBE_FIT` の `d`: 時間で数えるとき (手間で数える `TIMEDEP` の `c`・`TICKS` の `c` では使わない) だけ
         let fit_d = cutsel_probe_fit('d') && !td_c && !tk_c;
         let mut run = ProbeRun {
@@ -2112,12 +2131,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.probe_all_load(e.all);
             crate::ticks::add_raw(&e.tk0);
             run.tk_round0 = e.tk0;
-            PROBE_CLIQUE_ROWS.with(|c| c.set(c.get() + rs.clq));
+            self.sep.tls.probe_clique_rows += rs.clq;
             run.w_side = rs.w;
-            PROBE_WORK.with(|c| {
-                let (on, u, b) = c.get();
-                c.set((on, u + rs.w, b));
-            });
+            self.sep.tls.probe_work.1 += rs.w;
             run.nadd = rs.nadd;
             run.gain = rs.h0.0;
             run.hist.push(rs.h0);
@@ -2140,7 +2156,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         run.tk_a = crate::ticks::raw();
         let over = over.unwrap_or_else(|| {
             if run.td_c {
-                PROBE_WORK.with(|c| { let (_, u, b) = c.get(); u >= b }) || probe_tk_over()
+                self.sep.tls.probe_work.1 >= self.sep.tls.probe_work.2 || self.probe_tk_over()
             } else if run.tk_c {
                 (crate::ticks::total() - run.tk0) * 1e-9 >= run.tk_budget
             } else {
@@ -2173,7 +2189,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else {
             select_cuts(cands, nmax, p)
         };
-        PROBE_CLIQUE_ROWS.with(|c| c.set(c.get() + chosen.iter().chain(forced_r.iter()).filter(|c| c.src & !sepprof::SRC_FACE == sepprof::SRC_CLIQUE).count()));
+        self.sep.tls.probe_clique_rows += chosen.iter().chain(forced_r.iter()).filter(|c| c.src & !sepprof::SRC_FACE == sepprof::SRC_CLIQUE).count();
         let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = chosen.iter().chain(forced_r.iter()).map(|c| (c.coefs.clone(), f64::NEG_INFINITY, c.rhs)).collect();
         if rows.is_empty() {
             run.done = true;
@@ -2200,10 +2216,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 手間 = LP の反復 x (今の行の数 / 比べの始めの行の数) / 根の LP の反復 + 1 ラウンドに 0.05 (分離の分)
             let w = (self.lp.total_iterations() - run.it_r0) as f64 * (self.lp.num_rows() as f64 / run.m0.max(1) as f64) / run.root_it + 0.05;
             run.w_side += w;
-            PROBE_WORK.with(|c| {
-                let (on, u, b) = c.get();
-                c.set((on, u + w, b));
-            });
+            self.sep.tls.probe_work.1 += w;
         }
         if st != LpStatus::Optimal {
             run.done = true;
@@ -2221,7 +2234,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             run.done = true;
             return;
         }
-        if self.lp.objective() <= run.before + 1e-9 * run.before.abs().max(1.0) && r > 0 && !PROBE_NO_FLAT_STOP.with(|c| c.get()) {
+        if self.lp.objective() <= run.before + 1e-9 * run.before.abs().max(1.0) && r > 0 && !self.sep.tls.probe_no_flat_stop {
             run.done = true;
             return;
         }
@@ -2262,7 +2275,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         (self.sstat.face_secs, self.sstat.face_used, self.sep.face_off_loop, self.sstat.sep_par_cpu, self.sep.last_cut_lp_secs) = keep_face;
         self.lp.set_total_iterations(keep_iters);
         self.probe_all_load(keep_all);
-        PROBE_NADD_HIST.with(|h| h.borrow_mut()[pool as usize] = nadd_hist);
+        self.sep.tls.probe_nadd_hist[pool as usize] = nadd_hist;
         (hist, nadd, end)
     }
 
@@ -2284,6 +2297,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.probe_all_load(e.all);
     }
 
+    /// `ENOMOTO_MIP_CUTSEL_PROBE_SEPW`: カットの選びの比べが、始めからの手間の時計で時間の予算を越えたか
+    fn probe_tk_over(&self) -> bool {
+        let (t0, b) = self.sep.tls.probe_tk;
+        b.is_finite() && crate::ticks::total() - t0 >= b
+    }
+
     /// 試作 `ENOMOTO_MIP_CUTSEL_PROBE_ALLBACK` ([`probe_allback`]): 分離の状態の全部を写す (切なら `None`)
     fn probe_all_save(&self) -> Option<(Box<SepState>, Option<Box<SepStats>>)> {
         let (s, t) = probe_allback();
@@ -2293,7 +2312,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// [`Self::probe_all_save`] で写したものに戻す (上で個別に戻したものも、写した時の値で上書きされる)
     fn probe_all_load(&mut self, all: Option<(Box<SepState>, Option<Box<SepStats>>)>) {
         if let Some((sep, st)) = all {
+            // 段 2d-2 で移した `tls` は (thread_local だったときと同じく) 戻さない
+            let tls = std::mem::take(&mut self.sep.tls);
             self.sep = *sep;
+            self.sep.tls = tls;
             if let Some(st) = st {
                 self.sstat = *st;
             }
@@ -3376,7 +3398,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 時間で数えると、規則 `rate` (伸び ÷ 秒) と早い打ち切りが、スレッドの取り合いや機械の速さで変わる (nw04: 4 本で pool を選び、
                 // 根の LP の値が 16862 → 16796 に下がって根で再始動した)。1 本の道筋も変わる (秒の代わりに手間で比べる)
                 let td_c = super::timedep('c') || env_def!("ENOMOTO_MIP_CUTSEL_PROBE_WORK", "1").is_some();
-                PROBE_WORK.with(|c| c.set((td_c, 0.0, tunable!("ENOMOTO_T_MIP_TIMEDEP_PROBE_WORK", 5.0, f64))));
+                self.sep.tls.probe_work = (td_c, 0.0, tunable!("ENOMOTO_T_MIP_TIMEDEP_PROBE_WORK", 5.0, f64));
                 // `ENOMOTO_MIP_CUTSEL_PROBE_SEPW` (既定、`=0`・`off` で以前の形。analysis/worse_dual2_20261212 の 5 節): 手間で数えるとき、比べの合計の時間の予算
                 // (上の `budget` 秒) を手間の時計 ([`crate::ticks::total`]、分離・LP を含む。1 手間 ≒ 1 ns) でも見て、越えたら比べをやめる。
                 // 比べの判断 (伸びの比べ・早い打ち切り) の手間は以前のまま (LP の反復 + 1 ラウンドに 0.05)。rail507 1T は密なカット (1 本の非零 24860) の
@@ -3384,8 +3406,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 最初の形 (分離の手間を判断の手間に入れる) は berkel (根の LP 551 反復) で 1 ラウンドで予算が尽き、選びが pool → default に変わって
                 // 根のカットの後の値が 1.799e6 → 1.677e6 に下がったのでやめた
                 let sepw = td_c && budget.is_finite() && env_def!("ENOMOTO_MIP_CUTSEL_PROBE_SEPW", "1").is_some();
-                PROBE_TK.with(|c| c.set(if sepw { (crate::ticks::total(), budget * 1e9) } else { (0.0, f64::INFINITY) }));
-                let probe_over = || if td_c { PROBE_WORK.with(|c| { let (_, u, b) = c.get(); u >= b }) || probe_tk_over() } else { std::time::Instant::now() >= deadline };
+                self.sep.tls.probe_tk = if sepw { (crate::ticks::total(), budget * 1e9) } else { (0.0, f64::INFINITY) };
+                let probe_over = |me: &Self| if td_c { me.sep.tls.probe_work.1 >= me.sep.tls.probe_work.2 || me.probe_tk_over() } else { std::time::Instant::now() >= deadline };
                 let rate = |g: f64, t: f64| g.max(0.0) / t.max(1e-3);
                 let decisive = |a: (f64, f64), b: (f64, f64)| -> bool {
                     if ratio <= 0.0 {
@@ -3402,8 +3424,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // (勝った側の終わりの状態からループを続ける試作 `ENOMOTO_MIP_CUTSEL_PROBE_KEEP` は 2026-11-18 に削除)
                 // `ENOMOTO_MIP_EFFFIX` の `r`: 1 ラウンドの比べの終わりの状態を残し、k ラウンドの比べはそこから続ける (手間で数えるときだけ)
                 let reuse = td_c && ratio > 0.0 && k > 1 && super::efffix('r');
-                let clq_r = || PROBE_CLIQUE_ROWS.with(|c| c.get());
-                let q0 = clq_r();
+                let clq_r = |me: &Self| me.sep.tls.probe_clique_rows;
+                let q0 = clq_r(self);
                 // 試作 `ENOMOTO_MIP_CUTSEL_PROBE_ZEROKEEP` (既定では使わない、analysis/cutpipe_20261213 の (b) 節): 1 ラウンド目で両方の伸びが 0
                 // (下の `decisive` の「両方 tol 以下」) で既定の側に決まったら、既定の側の 1 ラウンド目の終わりの状態を捨てずに、そこから周を続ける
                 // (比べの後に同じラウンドをやり直さない。ns1116954 は比べの 1 ラウンドが根の LP 級で、両方の伸びが 0 だった)
@@ -3413,9 +3435,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 勝った側を引き継ぐための、各側の最後の比べの終わりの状態 (既定の側, POOL の側)
                 let mut fin: [Option<ProbeEnd<L::State>>; 2] = [None, None];
                 let (mut hd, mut nd, ed) = self.probe_cut_mode(false, if ratio > 0.0 { 1 } else { k }, deadline, &never, reuse || zkeep || presume);
-                let q1 = clq_r();
+                let q1 = clq_r(self);
                 let (mut hp, mut np, ep) = self.probe_cut_mode(true, if ratio > 0.0 { 1 } else { k }, deadline, &never, reuse || presume);
-                let q2 = clq_r();
+                let q2 = clq_r(self);
                 // 1 ラウンド目の手間は記録の値そのもの (手間で数えるときの記録の 2 つ目は、そのラウンドの手間 = 0 + w。差を引き算で取るとビットがずれる)
                 let mk = |e: Option<ProbeEnd<L::State>>, h: &[(f64, f64)], n: usize, q: usize| e.filter(|_| h.len() == 1).map(|end| ProbeResume { end, h0: h[0], nadd: n, w: h[0].1, clq: q });
                 let mut res_d = mk(ed, &hd, nd, q1 - q0);
@@ -3426,7 +3448,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let first_ok = !hd.is_empty() && !hp.is_empty();
                     if first_ok && decisive(hd[0], hp[0]) {
                         early = "after round 1";
-                    } else if probe_over() {
+                    } else if probe_over(self) {
                         early = if td_c { "work budget" } else { "time budget" };
                     } else if first_ok && lose6_2_tie() && (hd[0].0 - hp[0].0).abs() <= tol + 1e-9 * hd[0].0.abs().max(hp[0].0.abs()) {
                         // 試作 `ENOMOTO_MIP_LOSE6_2_TIE` ([`lose6_2_tie`]): 1 ラウンド目の伸びが同じなら、両方を同じラウンド数
@@ -3435,16 +3457,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         let r2 = tunable!("ENOMOTO_T_MIP_LOSE6_2_TIE_ROUNDS", 2usize, usize).clamp(2, k);
                         let bmult = tunable!("ENOMOTO_T_MIP_LOSE6_2_TIE_BUDGET", 4.0, f64).max(1.0);
                         let dl2 = t_probe0 + std::time::Duration::from_secs_f64((bmult * budget).min(1e6));
-                        LOSE6_2_PROBE_CAP_MULT.with(|c| c.set(bmult));
+                        self.sep.tls.lose6_2_probe_cap_mult = bmult;
                         let (hd2, nd2, _) = self.probe_cut_mode(false, r2, dl2, &never, false);
                         let (hp2, np2, _) = self.probe_cut_mode(true, r2, dl2, &never, false);
-                        LOSE6_2_PROBE_CAP_MULT.with(|c| c.set(1.0));
+                        self.sep.tls.lose6_2_probe_cap_mult = 1.0;
                         (hd, nd, hp, np) = (hd2, nd2, hp2, np2);
                         early = if hd.len().min(hp.len()) < r2 { "tie, stopped early" } else { "tie" };
                     } else if first_ok
                         && env_def!("ENOMOTO_MIP_CUTSEL_PROBE_AFFORD", "1").is_some()
                         && (hd[0].1 + hp[0].1) * k as f64
-                            > if td_c { PROBE_WORK.with(|c| { let (_, u, b) = c.get(); (b - u).max(0.0) }) } else { deadline.saturating_duration_since(std::time::Instant::now()).as_secs_f64() }
+                            > if td_c { (self.sep.tls.probe_work.2 - self.sep.tls.probe_work.1).max(0.0) } else { deadline.saturating_duration_since(std::time::Instant::now()).as_secs_f64() }
                     {
                         // `ENOMOTO_MIP_CUTSEL_PROBE_AFFORD` (treeclose 9.64 節。cand1119 (9.74 節) で既定にした、`0`・`off` で以前の動き): 1 ラウンド目の両側の時間から、k ラウンドの比べが
                         // 残りの予算に収まらないと見込めるときは、1 ラウンド目の値で決める (tbfp-network: 1 ラウンド 3〜6 秒、k ラウンドの比べに 31 秒使い、
@@ -3476,18 +3498,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                 *fin = e;
                                 return (h, n);
                             }
-                            let (pw, pq) = (PROBE_WORK.with(|c| c.get()), clq_r());
+                            let (pw, pq) = (me.sep.tls.probe_work, clq_r(me));
                             let (hn, nn, _) = me.probe_cut_mode_r(pool, k, deadline, stop, false, rs);
-                            let (pw_n, pq_n) = (PROBE_WORK.with(|c| c.get()), clq_r());
-                            PROBE_WORK.with(|c| c.set(pw));
-                            PROBE_CLIQUE_ROWS.with(|c| c.set(pq));
+                            let (pw_n, pq_n) = (me.sep.tls.probe_work, clq_r(me));
+                            me.sep.tls.probe_work = pw;
+                            me.sep.tls.probe_clique_rows = pq;
                             let (ho, no, _) = me.probe_cut_mode(pool, k, deadline, stop, false);
                             let same = ho.len() == hn.len()
                                 && ho.iter().zip(&hn).all(|(a, b)| a.0.to_bits() == b.0.to_bits() && a.1.to_bits() == b.1.to_bits())
                                 && no == nn
-                                && PROBE_WORK.with(|c| c.get().1).to_bits() == pw_n.1.to_bits()
-                                && clq_r() == pq_n;
-                            super::efffix_report('r', same, &|| format!("cut selection probe (pool {pool}): cuts {no} / {nn}, work {} / {}, clique rows {} / {}, rounds {:?} / {:?}", PROBE_WORK.with(|c| c.get().1), pw_n.1, clq_r(), pq_n, ho, hn));
+                                && me.sep.tls.probe_work.1.to_bits() == pw_n.1.to_bits()
+                                && clq_r(me) == pq_n;
+                            super::efffix_report('r', same, &|| format!("cut selection probe (pool {pool}): cuts {no} / {nn}, work {} / {}, clique rows {} / {}, rounds {:?} / {:?}", me.sep.tls.probe_work.1, pw_n.1, clq_r(me), pq_n, ho, hn));
                             (ho, no)
                         };
                         let (fd, fp) = fin.split_at_mut(1);
@@ -3521,10 +3543,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 診断 `ENOMOTO_MIP_CUTSEL_PROBE_TIE_LOG`: 同点かどうかと両側の本数を (詳しい表示でなくても) 標準エラーに出す (TIE_FEWER の有無によらない)
                 let tie_log = env_str!("ENOMOTO_MIP_CUTSEL_PROBE_TIE_LOG").is_some();
                 let tie_counts = if m > 0 && (d_def - d_pool).abs() <= tol + 1e-9 * d_def.abs().max(d_pool.abs()) {
-                    PROBE_NADD_HIST.with(|h| {
-                        let h = h.borrow();
+                    {
+                        let h = &self.sep.tls.probe_nadd_hist;
                         h[0].get(m - 1).copied().zip(h[1].get(m - 1).copied())
-                    })
+                    }
                 } else {
                     None
                 };
@@ -3549,10 +3571,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 CUT_PROBE_CHOICE.store(if pick_pool { 2 } else { 1 }, std::sync::atomic::Ordering::Relaxed);
                 if td_c && self.params.verbose {
-                    eprintln!("MIP: TIMEDEP c: probe work {:.3} of budget {:.1} (root LP {} iters)", PROBE_WORK.with(|c| c.get().1), PROBE_WORK.with(|c| c.get().2), self.root_lp_iters);
+                    eprintln!("MIP: TIMEDEP c: probe work {:.3} of budget {:.1} (root LP {} iters)", self.sep.tls.probe_work.1, self.sep.tls.probe_work.2, self.root_lp_iters);
                 }
-                PROBE_WORK.with(|c| c.set((false, 0.0, f64::INFINITY)));
-                PROBE_TK.with(|c| c.set((0.0, f64::INFINITY)));
+                self.sep.tls.probe_work = (false, 0.0, f64::INFINITY);
+                self.sep.tls.probe_tk = (0.0, f64::INFINITY);
                 if tie_log && ratio > 0.0 {
                     eprintln!("CUTSEL_TIE: tie {} rounds {m} gain {d_def:.6e} / {d_pool:.6e} cuts {:?} time {t_def:.3} / {t_pool:.3} -> {}{}", tie_counts.is_some(), tie_counts, if pick_pool { "pool" } else { "default" }, if tie_fewer.is_some() { " (fewer)" } else { "" });
                 }
@@ -3859,7 +3881,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             let fb_early = tunable!("ENOMOTO_T_MIP_CLIQUE_FB_EARLY", 0usize, usize);
             if clique_fb && fb_early > 0 && round == fb_early && job.is_none() && self.lp.objective() - first_obj <= 1e-9 * self.lp.objective().abs().max(1.0) {
-                CLQFB_LOOP.with(|c| c.set((lp_tot, loop_iters, nrounds)));
+                self.sep.tls.clqfb_loop = (lp_tot, loop_iters, nrounds);
                 if self.clique_fallback_trial(root_iters, first_obj) {
                     if self.params.restarts == 0 {
                         CLIQUE_AUTO_FIRST.with(|c| c.set(Some(true)));
@@ -4911,7 +4933,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 crate::simplex::mip_lp::FORCE_RESUME_ONCE.with(|c| c.set(true));
             }
             // 試作 `ENOMOTO_MIP_CUTPIPE` ([`cutpipe_mode`]): 空いたコアがあれば LP を別のスレッドで解き、その間に x_k を先回りで分離する
-            let pipe_go = cutpipe.is_some() && dump_dir.is_none() && super::fj::free_cores() >= 1 && !crate::ticks::has_gate() && !PROBE_TK.with(|c| c.get().1.is_finite()) && !self.time_up() && pipe_sl.1 >= pipe_sl.0;
+            let pipe_go = cutpipe.is_some() && dump_dir.is_none() && super::fj::free_cores() >= 1 && !crate::ticks::has_gate() && !self.sep.tls.probe_tk.1.is_finite() && !self.time_up() && pipe_sl.1 >= pipe_sl.0;
             let mut st = if pipe_go {
                 let (st, spec, sl) = self.cutpipe_solve(&x, SolveLimits { iteration_limit: solve_lim, cutoff: cut_cutoff, deadline: lp_deadline });
                 pipe_spec = Some(spec);
@@ -6046,7 +6068,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let st = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
         if clique_fb && st == LpStatus::Optimal && job.is_none() && !self.time_up() {
-            CLQFB_LOOP.with(|c| c.set((lp_tot, loop_iters, nrounds)));
+            self.sep.tls.clqfb_loop = (lp_tot, loop_iters, nrounds);
             let on = self.clique_fallback_trial(root_iters, first_obj);
             if self.params.restarts == 0 {
                 CLIQUE_AUTO_FIRST.with(|c| c.set(Some(on)));
@@ -12480,14 +12502,6 @@ pub(crate) fn cutsel_probe_fit(c: char) -> bool {
 thread_local! {
     /// 試作 `ENOMOTO_MIP_CUTSEL_DENS` の重みの尺度 (K / 問題の非零の数)。0 なら使わない。カット選択の間だけ置く
     static CUTSEL_DENS_SCALE: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
-    /// [`Solver::probe_cut_mode`] の最後の呼び出しのラウンドごとの足したカットの本数の累計 (添字 0: 既定、1: POOL)。
-    /// 試作 `ENOMOTO_MIP_CUTSEL_PROBE_TIE_FEWER` の同点の比べに使う
-    static PROBE_NADD_HIST: std::cell::RefCell<[Vec<usize>; 2]> = const { std::cell::RefCell::new([Vec::new(), Vec::new()]) };
-}
-
-thread_local! {
-    /// 試作 `ENOMOTO_MIP_LOSE6_2_TIE` ([`lose6_2_tie`]): 同点の比べ直しの間だけ、比べの 1 回の LP の上限に掛ける倍率
-    static LOSE6_2_PROBE_CAP_MULT: std::cell::Cell<f64> = const { std::cell::Cell::new(1.0) };
 }
 
 /// 試作 `ENOMOTO_MIP_MUSHAGG` (x0 を消す 2 本の行の集約と変数上下限の 0-1 cover) の有効性の確かめ
