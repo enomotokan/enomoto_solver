@@ -14161,3 +14161,17 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   (種 1・2 合わせて 1T 1.000、4T 1.000)。解けた数は減らない。全部の行に当てる `=1` は P58 で 1T 1.116・4T 1.082 の損だった (worse_dual3 の 4 節)。
 - 確かめ: check_default 全部一致、fuzz 1T・4T 全部 bad 0、cargo test 544 passed。
 - 戻すとき: `ENOMOTO_MIP_LIFTSPP=0`。既定の値は `src/mip/liftspp.rs` の `on`・`minmax_only`。
+
+## 2026-12-18: 試作 `ENOMOTO_MIP_FACLNS` (施設配置の開閉の手、ALNS-CP の近傍 11 番) を打ち切り、コードを消した (HEAD5 の指示・利用者の方針「不要な仕組みは消す」)
+
+記録: analysis/structheur_20261218/faclns/README.md。
+- 中身: 構造を使う解探しの優先順 4。暫定解の施設 (変数上限の行か IBAGG の型の行で 2 本以上の列を縛る 0-1 列) に add / drop / swap の 1 手を加えて固定し、
+  まわりの整数列を難しさ d で外したサブ MIP。入るかは型の部品 `structype` の施設配置の割合で決めた。
+- 結果 (種 1、300 秒):
+  - 施設の近傍は map10 (1T・4T)・momentum1 (4T) で 38 回呼ばれ、改善 0。同じ回で、ほかの近傍は改善している。
+  - 当たる 5 問のうち neos-848589・irish-electricity・neos-5104907-jarama では、ALNS-CP がそもそも回らない (根が終わらないか、暫定解がない)。
+  - 施設を全部開く出発点は、5 問とも施設の数の行 (Σy = p・≤ p) があって実行不能。
+- 消したもの: src/mip/faclns.rs、`Solver::faclns`、ALNS-CP の 11 番の入口。11 番は空き番号として残した (名前 `unused11`、NARM は 13 のまま)。
+- 戻すとき: 消す前の最後の版は 847d555aa。または、コミット「FACLNS の試作のコードを消す」を revert する。
+- 確かめ: check_default 全部一致、push_checked。
+

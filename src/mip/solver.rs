@@ -2391,8 +2391,6 @@ pub(super) struct Solver<'a, L: MipLp> {
     wclock0: f64,
     /// `ENOMOTO_MIP_IBAGG` ([`super::ibagg`]、既定で入る): 集約した結びつきの行を分けた組 (最初に使うときに作る)
     pub(super) ibagg_links: Option<std::rc::Rc<Vec<super::ibagg::Link>>>,
-    /// 試作 `ENOMOTO_MIP_FACLNS` ([`super::faclns`]): 施設の組 (ALNS-CP の近傍 11 番が最初に使うときに作る)
-    pub(super) faclns: Option<std::rc::Rc<super::faclns::Fac>>,
     /// 目的関数の非零の係数 (目的関数の伝播用、最初に使うときに作る)
     obj_cols: Option<std::rc::Rc<Vec<(usize, f64)>>>,
     /// 試作 `ENOMOTO_MIP_LCG1` の `o`: 目的の伝播 (理由つき) に使った打ち切り値 (定数項を除いたもの) の最小。解析で目的の行を
@@ -9716,7 +9714,6 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         multi_ticks: 0.0,
         wclock0: crate::ticks::work_clock(),
         ibagg_links: None,
-        faclns: None,
         obj_cols: None,
         objprop_umin: f64::INFINITY,
         logic: None,
