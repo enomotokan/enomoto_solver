@@ -734,6 +734,23 @@ impl super::fjlcg::XArm for PackArm {
     }
 }
 
+
+/// 診断 `ENOMOTO_MIP_BINPACK_DETECT_ONLY` (既定は切、analysis/structheur_20261218): 前処理の後の問題で型の割合と詰め込みの検出だけを
+/// 一行に出す (呼ぶ側でプロセスを終える。どの問題で発火するかを数える用)
+pub(crate) fn detect_report(p: &MipProblem) {
+    let t0 = std::time::Instant::now();
+    let st = super::structype::analyze(p);
+    let gate = st.shares.knap > 0.0 && st.shares.assign > 0.0;
+    let bp = if gate { BinPack::detect(p, &p.col_lo, &p.col_up) } else { None };
+    match bp {
+        Some(b) => {
+            let (ni, nb) = b.dims();
+            eprintln!("MIP: BINPACK_DETECT: fire {ni} items, {nb} bins, share {:.3}, int sizes {} (knap {:.3}, assign {:.3}, {:.3}s)", b.share(), b.int_sizes(), st.shares.knap, st.shares.assign, t0.elapsed().as_secs_f64());
+        }
+        None => eprintln!("MIP: BINPACK_DETECT: none gate {gate} (knap {:.3}, assign {:.3}, {:.3}s)", st.shares.knap, st.shares.assign, t0.elapsed().as_secs_f64()),
+    }
+}
+
 impl<'a, L: MipLp> Solver<'a, L> {
     /// 詰め込みの形 (求解ごとに 1 回探し、`self.bpk` に覚える)。型の割合の `knap`・`assign` のどちらかが 0 なら探さない
     pub(super) fn binpack_get(&mut self) -> Option<Arc<BinPack>> {
