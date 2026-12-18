@@ -272,3 +272,14 @@ pub(super) struct CutPool { rows, arena, age, hash, keys, nnz, prop, u, idx, val
 - 試作 `ENOMOTO_MIP_CUTSEL_PROBE_ALLBACK` は SepState の全部を戻すが、`tls` だけは今の値を保つ (thread_local のときと同じく戻さない)。
   `PROBE_WORK`・`PROBE_CLIQUE_ROWS`・`PROBE_NADD_HIST` は、比べの途中で増えた分を後で使うため。
 - `probe_tk_over` は `Solver` のメソッドにした。`clq_r`・`probe_over` のクロージャは `&Self` を引数にとる形にした。
+
+### 2d の確かめ (2d-1 と 2d-2 を合わせた版。既定化した ALLBACK `s` を取り込んだ後)
+
+- ビルド: 警告 115 (取り込む前の基準と同じ)。
+- check_default: 全部一致。`ENOMOTO_MIP_CUTSEL_PROBE_ALLBACK=s` (既定化の前に試した形) でも全部一致。
+- 決定性 (`determ.py`、P58、1T、種 1、60 秒、同じ版を 2 回): 両方で解けた 38 問はノード数まで一致した。
+  食い違いは 5 問 (eil33-2・mc11・pk1・qiu・roll3000) で、どれも片方は解け、片方は時間切れだった。
+  解けた側も 54〜60 秒で、上限ぎりぎりの台の速さのぶれと見る (同じノード数 51537 の mas76 で、時間は 21.5 秒と 16.4 秒)。
+  2c のときの 44 問すべて一致より少ないのは、今回の台が遅く、ぶれが大きかったため。道筋の違いの印 (両方で解けてノード数が違う問題) はない。
+- fuzz 一式 (1T・4T): 22 本とも bad 0 (REFBAD 134 は既知の HiGHS 側)。
+- cargo test は push_checked で (1T 全部・4T mip::)。
