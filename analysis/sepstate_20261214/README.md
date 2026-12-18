@@ -195,3 +195,22 @@ pub(super) struct CutPool { rows, arena, age, hash, keys, nnz, prop, u, idx, val
   - 2b の直前の版 (ab482399a) との比べ: 両方で解けた 42 問が全部一致した。食い違いは neos-911970 だけ (前の版は 17870 ノードで時間切れ、2b の版は 2 回とも 17607 ノードで最適)。
     neos-911970 は、2a の同じ版の 2 回でも「16654 ノードで時間切れ」と「17607 ノードで最適」に分かれた。経過時間で判断が変わる問題で、版の違いではない。
 - fuzz の一式 (1T・4T) は 22 本とも bad 0。cargo test (1T の全部と 4T の mip::) は push_checked.sh で回した。
+
+## 8. 段 2c (2026-12-18): 分離の選び方・適応の状態の 29 個を `SepState` (`Solver::sep`) に
+
+- 土台: Gsd6 の 398b7b4ac (プローブの保存・戻しを `probe_begin`/`probe_pre`/`probe_post`/`probe_finish` と `ProbeRun` に分けたもの) と、Gzxc の au 71d95c440 が届いた後の a4b6679b4。
+- 移したもの: D 群の 29 個 (`cutsel_best`・`cutsel_factor`・`cutpar_ad`・`cutpar_w`・`zh_adapt_off`・`sep_adapt`・`sl`・`tab_sig`・`tab_memo`・
+  `tab_memo_mode`・`face_off_loop`・`face_pts`・`sep_pass`・`sep_last_gain`・`path_offset`・`lasso_round`・`hcm_auto`・`nc_rdec`・`nc_path_forced`・
+  `nc_root_fp`・`confcut_fp`・`localcut_gfp`・`sep_local`・`sep_act_override`・`path_collect`・`dom_ready`・`last_cut_lp_secs`・`cut_cont`・`cut_cont_p2`)。
+- 置き換えた箇所: `self.X` を `self.sep.X` に。separation.rs 174、solver.rs 26。
+- 初期化: 2b と同じく構造体の前の `let sep = SepState { .. }` に移した (式は `p`・`params`・`snap` だけを読む)。
+- プローブが保存して戻すものは変えていない (読む先が `self.sep.*`・`self.sstat.*` になっただけ)。
+- `SepState` も Send + Clone であることをコンパイル時に確かめる。
+
+確かめ:
+- 警告の数は 112 のまま。check_default は全部一致。
+- 決定性 (P58 1T 60 秒):
+  - 2c の版の 2 回: 両方で解けた 44 問が全部一致した。食い違いはなし。
+  - 2c の直前の版 (a4b6679b4) との比べ: 両方で解けた 43 問が全部一致した。食い違いは timtab1 だけ (前の版は 21798 ノードで時間切れ、2c の版は 25822 ノードで最適)。
+    2a の比べでも出た、60 秒ぎりぎりの問題。
+- fuzz の一式 (1T・4T) は 22 本とも bad 0 (fuzz_tiny の REFBAD 134 は前から)。cargo test (1T の全部と 4T の mip::) は push_checked.sh で回した。
