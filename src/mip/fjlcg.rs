@@ -15,8 +15,6 @@
 //!   予算は成果で伸び縮みする。
 //! - 値の文字 `t` (analysis/rrcpolish_20261213 の 7 節): `p` と同じ口で、新しい暫定解ごとに磨く・磨かずに続けるを成果 ÷ 手間の
 //!   Thompson 抽出で選ぶ ([`PolishSel`])。`p` と一緒に書かなくてよい。
-//! - 値の文字 `y` (試作、既定は切、analysis/structheur_20261218 の優先順 5): min-max の目的の二分の腕 ([`A_MM`]、[`super::minmaxbis`])。
-//!   目的が 1 列 z だけの問題で、z の上限を目標まで締めた問題をスレッドの最良の解から Local-MIP で直す。z が入る行の割合を点数の重みにする。
 //! - (`u`・`v` は消した (2026-12-14、利用者の判断。analysis/rrcpolish_20261213 の 8.1・8.2 節): `u` は `t` の始め方を「観測のない腕を先に
 //!   1 回ずつ試す」(最初の暫定解は磨く) にする形、`v` は `u` に加えて選びの統計を再スタートで引き継ぐ形。RRCMORE なしの c 対 cu が
 //!   1T・4T とも 1.17 倍 (最初の磨きの固定の手間)、v は u より悪かった。戻し方は docs/improvement_history.md の 2026-12-14 の項)
@@ -73,15 +71,15 @@ pub(crate) const A_FJ: usize = 0;
 pub(crate) const A_LM: usize = 1;
 pub(crate) const A_LCG: usize = 2;
 pub(crate) const A_BLK: usize = 3;
-/// 4 は Gzxc の Lagrange (文字 `g`)、6 は FKBv の FFD/DP (文字 `f`) に割り当て済み (HEAD5、2026-12-18)。7 は FK7C の時間の窓 (relax-and-fix)。
+/// 4 は Gzxc の Lagrange (文字 `g`。2026-12-18 に閉じて消した、番号は空き)、6 は FKBv の FFD/DP (文字 `f`) に割り当て済み (HEAD5、2026-12-18)。7 は FK7C の時間の窓 (relax-and-fix)。
 /// 4・6・7 は [`XArm`] の口 ([`xarms`] に登録する) で回す
 pub(crate) const A_LAGR: usize = 4;
-/// 試作 `y` ([`super::minmaxbis`]): min-max の目的の二分
-pub(crate) const A_MM: usize = 5;
+/// 5 は空き (試作 `y` の min-max の目的の二分の番号。PRECHAIN のスレッドは根で止まり回らないので、ALNS-CP の近傍 15 (`z`) に移したが、そこでも効かずに 2026-12-18 に消した。
+/// analysis/structheur_20261218/minmax/README.md)
 pub(crate) const A_BINPACK: usize = 6;
 pub(crate) const A_RNF: usize = 7;
 pub(crate) const NARM: usize = 8;
-pub(crate) const ARM_NAMES: [&str; NARM] = ["FJ", "Local-MIP", "LCG", "BLOCKLNS", "LAGR", "MINMAX", "BINPACK", "RNF"];
+pub(crate) const ARM_NAMES: [&str; NARM] = ["FJ", "Local-MIP", "LCG", "BLOCKLNS", "LAGR", "(5)", "BINPACK", "RNF"];
 
 /// 構造を使う解探しの腕の口 (analysis/structheur_20261218 の優先順 2・6・8。GZRx、2026-12-18)。
 ///
@@ -131,10 +129,10 @@ pub(crate) fn xarms(sp: &MipProblem, seed: u64) -> Vec<(usize, Box<dyn XArm>, f6
     let mut v: Vec<(usize, Box<dyn XArm>, f64)> = Vec::new();
     let st = std::cell::OnceCell::new();
     let _st = || st.get_or_init(|| super::structype::analyze(sp));
-    let _ = seed;
-    // 例 (各担当が 1 行ずつ足す):
-    // if let Some((a, w)) = super::lagr::xarm(sp, _st(), seed) { v.push((A_LAGR, a, w)); }
-    // if let Some((a, w)) = super::binpack::xarm(sp, _st(), seed) { v.push((A_BINPACK, a, w)); }
+    // 例 (各担当が 1 行ずつ足す)。腕 4 (Gzxc の Lagrange、文字 `g`) は 2026-12-18 に閉じて消した (analysis/structheur_20261218/lagrange.md)。
+    if let Some((a, w)) = super::binpack::xarm(sp, _st(), seed) {
+        v.push((A_BINPACK, a, w));
+    }
     // if let Some((a, w)) = super::rnf::xarm(sp, _st(), seed) { v.push((A_RNF, a, w)); }
     // 時間の窓の relax-and-fix (FK7C、試作 `ENOMOTO_MIP_TWIN` の `x`)。時間の添字は structype でなく timeidx が自分で見る
     if let Some((a, w)) = super::timeidx::xarm(sp, seed) {
