@@ -6,8 +6,9 @@
 set -u
 cd "$(dirname "$0")/../.."
 for k in $(env | grep -o '^ENOMOTO_[A-Z0-9_]*'); do unset $k; done
+# 引数 def は印を付けない (2026-12-18 の既定化の後は IBAGG が入る)。それ以外はその値を ENOMOTO_MIP_IBAGG に付ける
 V=${1:-1}
-export ENOMOTO_MIP_IBAGG=$V
+[ "$V" != def ] && export ENOMOTO_MIP_IBAGG=$V
 L=${L:-analysis/typegap_20261214/fuzz_logs/$V}
 mkdir -p $L
 python3 -c "import highspy, importlib.metadata as m; print('HIGHSPY:', m.version('highspy'))"
