@@ -353,7 +353,7 @@ pub(crate) enum Step {
     Solved(Vec<f64>),
     /// 窓のサブ MIP が時間内に解を出さなかった (同じ窓をやり直せる)
     NoSol,
-    /// 窓が解けなかった (実行不能・ノードの上限): 1 つ前の窓の固定を外し、窓の幅を倍にした (次の歩で解き直す)
+    /// 窓が実行不能だった: 1 つ前の窓の固定を外し、窓の幅を倍にした (次の歩で解き直す)
     Back,
     /// 全部の段を 1 つの窓にしても解けなかった (もう回さない)
     Fail,
@@ -407,7 +407,8 @@ impl Rnf {
                 sub.is_int[j] = false;
             }
         }
-        let mut params = super::solver::MipParams::submip_base(tl.max(0.0), 500, seed);
+        // ノードの上限は置かない (最初の解で止まる。止めるのは時間)
+        let mut params = super::solver::MipParams::submip_base(tl.max(0.0), u64::MAX, seed);
         params.rel_gap = f64::INFINITY;
         params.verbose = twin_has('v');
         if twin_has('h') {
@@ -418,7 +419,8 @@ impl Rnf {
         let res = super::solve_problem(&sub, params, true);
         WIN_LIGHT.with(|c| c.set(prev));
         let Some(x) = res.x.clone() else {
-            if res.status == super::solver::MipStatus::TimeLimit {
+            // 実行不能と分かったときだけ戻る (時間切れなどは同じ窓をやり直せる)
+            if res.status != super::solver::MipStatus::Infeasible {
                 return (Step::NoSol, res);
             }
             if a == 0 && b >= ns {
