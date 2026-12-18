@@ -12460,15 +12460,15 @@ pub(crate) fn cutsel_dens() -> Option<bool> {
     })
 }
 
-/// 試作 `ENOMOTO_MIP_CUTSEL_PROBE_ALLBACK` (既定では切、analysis/sepstate_20261214 9 節): 選び方の試し (`ENOMOTO_MIP_CUTSEL_PROBE`) の後、
+/// `ENOMOTO_MIP_CUTSEL_PROBE_ALLBACK` (2026-12-18 に `s` を既定化、`=0`・`off` で前の形。analysis/sepstate_20261214 9 節): 選び方の試し (`ENOMOTO_MIP_CUTSEL_PROBE`) の後、
 /// 今まで戻していた値 (選びの値・乱数・tableau の記憶・面の頂点の勘定・LP の反復) だけでなく、分離の選び方・適応の状態 [`SepState`] の全部
 /// (`sl`・`sep_adapt`・`cutpar_*`・`sep_pass`・`path_offset` など) を試しの前のものに戻す。`t` を含めば統計 [`SepStats`] も全部戻す。
-/// 値は `1` か `s` (SepState)、`st` (両方)。KEEP で勝った側に戻すときは、その側の終わりの状態の全部にする。道筋が変わる直し。
+/// 値は `1` か `s` (SepState、既定)、`st` (両方、試作のまま)。KEEP で勝った側に戻すときは、その側の終わりの状態の全部にする。
 /// thread_local に置いた分離器の状態 (段 2d で移す予定) は戻さない
 pub(crate) fn probe_allback() -> (bool, bool) {
-    match env_str!("ENOMOTO_MIP_CUTSEL_PROBE_ALLBACK") {
-        Some(v) if v != "0" && v != "off" => (true, v.contains('t')),
-        _ => (false, false),
+    match env_def!("ENOMOTO_MIP_CUTSEL_PROBE_ALLBACK", "s") {
+        Some(v) => (true, v.contains('t')),
+        None => (false, false),
     }
 }
 
