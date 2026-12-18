@@ -1929,6 +1929,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     gab_zlast: f64,
     /// 試作 `ENOMOTO_MIP_GAPALLOC` の `e`: 全体の LCG の探索役が学んだ節の除いた空間 Σ (1/2)^長さ の累計 ([`Self::hybrid_lcg_run_tk`] で足す)
     gab_lcg_space: f64,
+    /// 試作 `ENOMOTO_MIP_TWIN` ([`super::timeidx`]): 時間の添字の検出の結果 (求解で 1 回だけ作る。外の `None` はまだ作っていない、中の `None` は見つからない)
+    pub(super) twin: Option<Option<std::sync::Arc<super::timeidx::TimeIdx>>>,
     /// `GAPALLOC` の `2` (2 段の選び): 下の段 (改善の集まりの中の腕) の Thompson 抽出と、腕を選んだ時の暫定解の目的値
     gab_low: Option<super::gapalloc::ShareAlloc>,
     gab_z0: f64,
@@ -9424,6 +9426,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         gab_last: [0.0; 8],
         gab_zlast: f64::INFINITY,
         gab_lcg_space: 0.0,
+        twin: None,
         gab_low: None,
         gab_z0: f64::INFINITY,
         gab_idle_n: 0,
