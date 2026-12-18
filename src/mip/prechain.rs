@@ -506,6 +506,8 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
     let mut cl_round = 0u64;
     // 試作 `ENOMOTO_MIP_FJLCG` の `l`: 腕の配分 (版が替わったら見込みを戻す) と、LCG の腕の通しの数 [回, 解, 閉じた]
     let mut alloc = super::fjlcg::Alloc::new(seed ^ 0xF11C_6700);
+    // 試作 `FJLCG` の `g` の記録 (最後の版の、最後の切れの後の要約)
+    let mut lag_line: Option<String> = None;
     let mut lcg_tot = [0u64; 3];
     // `FJLCG` の `i`・`j`: 推論だけの腕の [捨てた近傍 (核), 推論だけで回した回]
     let mut inf_tot = [0u64; 2];
@@ -625,6 +627,10 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
         let mut pol_done: Option<u64> = None;
         let mut pol_lm: Option<super::localmip::LocalMip> = None;
         let mut seen_my = f64::INFINITY;
+        // 試作 `FJLCG` の `g` ([`super::lagsc`]): 被覆・分割のラグランジュ緩和の腕 (被覆の形の行がなければ作らない)。直しの Local-MIP は別に持つ
+        let mut lag = if super::fjlcg::has('g') { super::lagsc::LagSc::new(sp, &lo0, &up0) } else { None };
+        let mut lag_lm: Option<super::localmip::LocalMip> = None;
+        let mut lag_tot = [0u64; 3];
         loop {
             if sh.quit(id) {
                 break 'epochs;
@@ -760,7 +766,7 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
             };
             let blk_due = if blk_on { sh3(3) * (t_fj + t_lm + t_blk) - t_blk } else { 0.0 };
             // `c`: 暫定解が出た後は `l` の腕の配分 (FJ・Local-MIP・LCG・塊を成果 ÷ 秒で選ぶ) に移す
-            let fjl_now = fjl || (cpol && my_best.is_finite());
+            let fjl_now = fjl || (cpol && my_best.is_finite()) || lag.is_some();
             // `FJLCG` の `l`: 新しい暫定解 (このスレッドの最良が良くなった。ほかのスレッド・主の解の受け取りを含む) で見込みを戻す
             if fjl_now && my_best < seen_my {
                 seen_my = my_best;
@@ -769,15 +775,19 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
             // `c`: 最良の解がまだ磨き終えていなければ、磨きの巡を 1 つ (腕 5)。出発点はその時点の最良の解だけで、もっと良い解が来れば
             // (ほかのスレッド・主の解の受け取りを含む) 次の巡はそこから。巡で良くならなければ、その解を磨き終えた印を付ける
             let pol_due = cpol && my_best_x.as_ref().is_some_and(|x| pol_done != Some(super::fjlcg::sol_hash(x)));
-            let arm: u8 = if pol_due {
+            // 診断 `ENOMOTO_MIP_DEBUG_LAGSC_FORCE`: ラグランジュの腕だけを回す (組み立ての力を見る)
+            let arm: u8 = if lag.is_some() && env_str!("ENOMOTO_MIP_DEBUG_LAGSC_FORCE").is_some() {
+                6
+            } else if pol_due {
                 5
             } else if fjl_now {
                 // 推論だけの LCG の腕は、壊す元のスレッドの最良の解ができてから
-                let ok = [true, lm_alive, !lcg_dead && (!infer || my_best_x.is_some()), blk_on && !blk_dead];
+                let ok = [true, lm_alive, !lcg_dead && (!infer || my_best_x.is_some()), blk_on && !blk_dead, lag.is_some()];
                 match alloc.pick(&ok) {
                     super::fjlcg::A_FJ => 1,
                     super::fjlcg::A_LM => 2,
                     super::fjlcg::A_BLK => 3,
+                    super::fjlcg::A_LAG => 6,
                     _ => 4,
                 }
             } else if blk_on {
@@ -861,6 +871,46 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
                     // 良くならなかった: 磨き終えた (もっと良い解が来るまで磨き直さない)
                     pol_done = Some(super::fjlcg::sol_hash(&x0));
                     pol_tot[2] += 1;
+                    None
+                }
+            } else if arm == 6 {
+                // `FJLCG` の `g`: ラグランジュの 1 切れ (劣勾配と組み立て)。組み立てた点が実行可能でなければ、残りの秒で Local-MIP で直す
+                let sl = if mixs { last_fj.unwrap_or(slice) } else { slice };
+                let lg = lag.as_mut().unwrap();
+                let (f, bad) = lg.step(sp, &lo0, &up0, sl, t_end, Some(&*sh.wstop[id]), my_best_x.as_ref().map(|x| (my_best, x.as_slice())), seed ^ 0x4C41_4753_4C4D ^ ver ^ lag_tot[0]);
+                lag_tot[0] += 1;
+                lag_line = Some(format!("{}: type share {:.3}, cost share {:.3}, slices {}, feasible builds {}", lg.line(), lg.frac(sp), lg.cost_share(sp), lag_tot[0], lag_tot[1] + u64::from(f.is_some())));
+                if f.is_some() {
+                    lag_tot[1] += 1;
+                    f
+                } else if let Some(xb) = bad {
+                    if lag_lm.is_none() {
+                        lag_lm = super::localmip::LocalMip::new(sp, &lo0, &up0, seed ^ 0x4C41_4752_414E_4745 ^ ver, true);
+                    }
+                    match lag_lm.as_mut() {
+                        Some(l) => {
+                            l.set_start(&xb);
+                            let best: std::cell::RefCell<Option<(f64, Vec<f64>)>> = std::cell::RefCell::new(None);
+                            let cb = |y: &[f64]| {
+                                let zy = sp.objective(y);
+                                let mut b = best.borrow_mut();
+                                if b.as_ref().is_none_or(|(zb, _)| zy < *zb) {
+                                    *b = Some((zy, y.to_vec()));
+                                }
+                            };
+                            let rest = (sl - el()).max(0.0);
+                            if det {
+                                l.run_work_until(rest * 1e9, t_end, Some(&*sh.wstop[id]), &cb);
+                            } else {
+                                l.run((Instant::now() + Duration::from_secs_f64(rest)).min(t_end), Some(&*sh.wstop[id]), &cb);
+                            }
+                            let r = best.into_inner().filter(|(z, y)| *z < my_best && sp.is_feasible(y, 1e-6)).map(|b| b.1);
+                            lag_tot[2] += u64::from(r.is_some());
+                            r
+                        }
+                        None => None,
+                    }
+                } else {
                     None
                 }
             } else if arm == 4 {
@@ -1002,6 +1052,7 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
                     1 => super::fjlcg::A_FJ,
                     2 => super::fjlcg::A_LM,
                     3 => super::fjlcg::A_BLK,
+                    6 => super::fjlcg::A_LAG,
                     _ => super::fjlcg::A_LCG,
                 };
                 alloc.note(k, r, el());
@@ -1026,6 +1077,11 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
             pol_tot[2],
             sh.t0.elapsed().as_secs_f64()
         );
+    }
+    if sh.verbose {
+        if let Some(l) = lag_line.as_ref() {
+            eprintln!("MIP: FJLCG {l} (PRECHAIN thread {id})");
+        }
     }
     if sh.verbose && inf_tot[1] > 0 {
         eprintln!("MIP: FJLCG infer (PRECHAIN thread {id}): {} inference-only LCG slices, {} neighbourhoods dropped (cores)", inf_tot[1], inf_tot[0]);

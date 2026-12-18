@@ -22,6 +22,9 @@
 //!   する ([`PLcg::infer`])。スレッドの最良の解の周りの近傍 (RUINLM の壊し方) の固定を LCG の探索役に仮定として置き、学んだ節つきの伝播
 //!   だけで範囲を締め ([`super::proprepair::repair`] の P→LM・P→FJ)、矛盾した近傍は捨てて核を学んだ節に足す。葉の LP を解かない。全部が
 //!   整数の問題 (連続列なし) は今の探索のまま。`j` は全部の問題で推論だけ (参考)。
+//! - 値の文字 `g` (試作、既定は切。analysis/structheur_20261218 の優先順 2): 被覆・分割の行を持つ問題 (型の割合 > 0) で、ラグランジュ緩和の
+//!   解探しの腕 ([`super::lagsc`]、CFT の形、LP を使わない) を足す。乗数は切れをまたいで持ち越す。組み立てた点が実行可能でなければ
+//!   Local-MIP で直す。この腕がある問題では、暫定解の前から腕の配分を成果 ÷ 秒の Thompson 抽出にする。
 //! - 値の文字 `c` (chain、**既定** (2026-12-13 から。根拠: 4T の時間比 fc/def が P58 で 1.027 (10 秒以上の 18 問で 0.980)、
 //!   lcgproof で 0.933、gap の 10 問で trento1 が最適まで解ける (既定は時間切れ)、1T は動きを変えない。誤答・時間越え 0)。
 //!   analysis/lcgprimal_20261211 の 16 節。HEAD5 経由の利用者の指示): PRECHAIN の FJ・Local-MIP のスレッド
@@ -71,8 +74,10 @@ pub(crate) const A_FJ: usize = 0;
 pub(crate) const A_LM: usize = 1;
 pub(crate) const A_LCG: usize = 2;
 pub(crate) const A_BLK: usize = 3;
-pub(crate) const NARM: usize = 4;
-pub(crate) const ARM_NAMES: [&str; NARM] = ["FJ", "Local-MIP", "LCG", "BLOCKLNS"];
+/// 試作 `g` ([`super::lagsc`]): 被覆・分割のラグランジュ緩和の解探し
+pub(crate) const A_LAG: usize = 4;
+pub(crate) const NARM: usize = 5;
+pub(crate) const ARM_NAMES: [&str; NARM] = ["FJ", "Local-MIP", "LCG", "BLOCKLNS", "Lagrange"];
 
 /// 腕の配分 (成果 ÷ 秒の Thompson 抽出)
 #[derive(Default)]
@@ -94,7 +99,9 @@ impl Alloc {
 
     /// 使える腕 (`ok`) から 1 つ選ぶ
     pub(crate) fn pick(&mut self, ok: &[bool; NARM]) -> usize {
-        for k in 0..NARM {
+        // まだ回していない腕を先に (順は FJ、ラグランジュ (`g`)、Local-MIP、LCG、塊。ラグランジュは `g` のときだけ使え、PRECHAIN が根に入るまでの
+        // 少ない切れで順番が来るように FJ の次に置く)
+        for k in [A_FJ, A_LAG, A_LM, A_LCG, A_BLK] {
             if ok[k] && self.st[k].n == 0.0 {
                 return k;
             }
