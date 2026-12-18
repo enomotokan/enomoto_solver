@@ -112,7 +112,8 @@ pub(crate) fn arms_val() -> Option<&'static str> {
 
 /// 近傍 `k` を使うか (0〜2 はいつも、3 は `xo`、4 は `guide`、5 は `rnd_cst`、6 は `graph_cst`、7〜9 は `ENOMOTO_MIP_ALNS_ARMS` の `c` `d` `m`、
 /// 10 は同じく `k` (試作 `LCGNBR`、[`super::lcgnbr`])、11 は空き (試作 `ENOMOTO_MIP_FACLNS` (施設の開閉) の番号。効かずに 2026-12-18 に消した、analysis/structheur_20261218/faclns/README.md)、12 は `ENOMOTO_MIP_ALNS_ARMS` の `b` (試作 `bigm`)、
-/// 15 は同じく `z` (試作 min-max の二分、[`super::minmaxbis`])、17 は同じく `p` (試作の詰め込みの DP、[`super::binpack`])。13・14・16 はほかの試作の枠)
+/// 15 は空き (試作 `z` の min-max の目的の二分。効かずに 2026-12-18 に消した、analysis/structheur_20261218/minmax/README.md)、
+/// 17 は同じく `p` (試作の詰め込みの DP、[`super::binpack`])。13 は試作 `ENOMOTO_MIP_TWIN` の `f` (時間の窓、[`super::timeidx`])、14・16 はほかの試作の枠)
 fn arm_on(k: usize) -> bool {
     match k {
         0..=2 => true,
@@ -126,7 +127,7 @@ fn arm_on(k: usize) -> bool {
         10 => super::lcgnbr::on(),
         11 => false,
         12 => arms_has('b'),
-        15 => arms_has('z'),
+        13 => super::timeidx::twin_has('f'),
         17 => arms_has('p'),
         _ => false,
     }
@@ -180,21 +181,19 @@ impl Adaptive {
 }
 
 pub(crate) const NAMES: [&str; NARM] = [
-    "rins", "random", "graph", "xo", "guide", "rnd_cst", "graph_cst", "crossover", "dins", "mutation", "lcgnbr", "unused11", "bigm", "nb13", "nb14", "minmax", "nb16", "packdp",
+    "rins", "random", "graph", "xo", "guide", "rnd_cst", "graph_cst", "crossover", "dins", "mutation", "lcgnbr", "unused11", "bigm", "twin", "nb14", "unused15", "nb16", "packdp",
 ];
 pub(crate) const NARM: usize = 18;
-/// 試作 `z` ([`super::minmaxbis`]): min-max の目的の二分の近傍の番号
-pub(crate) const K_MINMAX: usize = 15;
 /// `heur_label` (木の中・根のカットの合間)
 pub(crate) const TREE_LABELS: [&str; NARM] = [
     "tree ALNS-CP rins", "tree ALNS-CP random", "tree ALNS-CP graph", "tree ALNS-CP xo", "tree ALNS-CP guide", "tree ALNS-CP rnd_cst", "tree ALNS-CP graph_cst",
-    "tree ALNS-CP crossover", "tree ALNS-CP dins", "tree ALNS-CP mutation", "tree ALNS-CP lcgnbr", "tree ALNS-CP unused11", "tree ALNS-CP bigm", "tree ALNS-CP nb13",
-    "tree ALNS-CP nb14", "tree ALNS-CP minmax", "tree ALNS-CP nb16", "tree ALNS-CP packdp",
+    "tree ALNS-CP crossover", "tree ALNS-CP dins", "tree ALNS-CP mutation", "tree ALNS-CP lcgnbr", "tree ALNS-CP unused11", "tree ALNS-CP bigm", "tree ALNS-CP twin",
+    "tree ALNS-CP nb14", "tree ALNS-CP unused15", "tree ALNS-CP nb16", "tree ALNS-CP packdp",
 ];
 const ROOT_LABELS: [&str; NARM] = [
     "root ALNS-CP rins", "root ALNS-CP random", "root ALNS-CP graph", "root ALNS-CP xo", "root ALNS-CP guide", "root ALNS-CP rnd_cst", "root ALNS-CP graph_cst",
-    "root ALNS-CP crossover", "root ALNS-CP dins", "root ALNS-CP mutation", "root ALNS-CP lcgnbr", "root ALNS-CP unused11", "root ALNS-CP bigm", "root ALNS-CP nb13",
-    "root ALNS-CP nb14", "root ALNS-CP minmax", "root ALNS-CP nb16", "root ALNS-CP packdp",
+    "root ALNS-CP crossover", "root ALNS-CP dins", "root ALNS-CP mutation", "root ALNS-CP lcgnbr", "root ALNS-CP unused11", "root ALNS-CP bigm", "root ALNS-CP twin",
+    "root ALNS-CP nb14", "root ALNS-CP unused15", "root ALNS-CP nb16", "root ALNS-CP packdp",
 ];
 
 /// 近傍 `bigm` ([`arms_has`] の `b`) の大 M の離接の行と、型の割合 ([`super::structype::analyze`] の `shares.bigm`)。
@@ -258,9 +257,6 @@ pub(crate) fn summary() {
     if arms_val().is_some() {
         let v: Vec<String> = (0..NARM).filter(|&k| arm_on(k)).map(|k| format!("{} {}/{}/{:.2}", NAMES[k], s.calls[k], s.improved[k], s.work[k])).collect();
         eprintln!("ALNS-CP arms (calls/improved/work): {}", v.join(", "));
-        if arm_on(K_MINMAX) {
-            eprintln!("MIP: ALNS-CP minmax: share {:.3}, targets tried {}, hit {}", s.w[K_MINMAX], s.mm.n[0], s.mm.n[1]);
-        }
         if super::lcgnbr::on() {
             let w: Vec<u64> = super::lcgnbr::WHY.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
             eprintln!("MIP: LCGNBR: activity looked up {} times: 1T engine none {} tainted {} no conflicts {}, 4T copy none {}, usable {}", w.iter().sum::<u64>(), w[0], w[1], w[2], w[3], w[4]);
@@ -298,25 +294,13 @@ pub(crate) struct AlnsCp {
     pub work: [f64; NARM],
     /// 作れなかった近傍 ([`Solver::alns_cp_build`] が None を返した): この求解では UCB の候補から外す (回数も付けない)
     pub off: [bool; NARM],
-    /// 腕の重み (型の割合。初めは 1、構造の近傍 (`bigm`・`minmax`) は最初に作った時に型の割合を置く): UCB の値に掛け、試しの段の巡回は 回数 ÷ 重み で選ぶ
+    /// 腕の重み (型の割合。初めは 1、構造の近傍 (`bigm`) は最初に作った時に型の割合を置く): UCB の値に掛け、試しの段の巡回は 回数 ÷ 重み で選ぶ
     pub w: [f64; NARM],
-    /// 試作 `z` ([`super::minmaxbis`]): 二分の状態
-    pub mm: super::minmaxbis::Bis,
 }
 
 impl AlnsCp {
     pub const fn new() -> Self {
-        AlnsCp {
-            d: [Adaptive::new(); NARM],
-            calls: [0; NARM],
-            avg: [0.0; NARM],
-            solved: [0; NARM],
-            improved: [0; NARM],
-            work: [0.0; NARM],
-            off: [false; NARM],
-            w: [1.0; NARM],
-            mm: super::minmaxbis::Bis::new(),
-        }
+        AlnsCp { d: [Adaptive::new(); NARM], calls: [0; NARM], avg: [0.0; NARM], solved: [0; NARM], improved: [0; NARM], work: [0.0; NARM], off: [false; NARM], w: [1.0; NARM] }
     }
     /// CP-SAT の `GetUCBScore`
     pub fn ucb(&self, k: usize, total: u64) -> f64 {
@@ -575,12 +559,38 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let p = self.p;
         let target = ((d * free.len() as f64).ceil() as usize).clamp(1, free.len());
         match k {
-            K_MINMAX => {
-                // 試作 `z` ([`super::minmaxbis`]): min-max の型 (目的が 1 列) でなければ作らない (この求解では候補から外れる)。
-                // 外す列は `random` と同じ。打ち切り値の目標は [`Solver::alns_cp_run`] で付ける
-                let (_, s) = super::minmaxbis::detect(p)?;
-                state().w[K_MINMAX] = s;
-                Some(Nbhd::Relax(self.alns_cp_relax(1, free, target, x, inc)))
+            13 => {
+                // 試作 `ENOMOTO_MIP_TWIN` の `f` (時間の窓の fix-and-optimize、[`super::timeidx`]): 乱数で選んだ段から、外す整数列が
+                // target に届くまで隣の段を (後ろ、端なら前) 段ごとに足した窓の整数列を外す。窓の外と段のない整数列は暫定解に固定
+                // (時間の添字が見つからない問題では None: この求解では候補から外れる)
+                let ti = self.twin_idx()?;
+                let mut by: Vec<Vec<usize>> = vec![Vec::new(); ti.nstage];
+                for &j in free {
+                    let s = ti.stage[j];
+                    if s != u32::MAX {
+                        by[s as usize].push(j);
+                    }
+                }
+                let ns = by.len();
+                if by.iter().all(|v| v.is_empty()) {
+                    return None;
+                }
+                let s0 = ((self.rand() * ns as f64) as usize).min(ns - 1);
+                let (mut a, mut b) = (s0, s0 + 1);
+                let mut out = by[s0].clone();
+                while out.len() < target && (a > 0 || b < ns) {
+                    if b < ns {
+                        out.extend_from_slice(&by[b]);
+                        b += 1;
+                    } else {
+                        a -= 1;
+                        out.extend_from_slice(&by[a]);
+                    }
+                }
+                if out.is_empty() {
+                    return None;
+                }
+                Some(Nbhd::Relax(out))
             }
             10 => {
                 // 試作 `LCGNBR` ([`super::lcgnbr`]): 主の LCG の探索役の活動度の高い列から外す (情報のない回は [`pick_with`] が選ばない)
@@ -790,18 +800,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else if hint_on() {
             super::SUBMIP_HINT.with(|s| *s.borrow_mut() = Some(inc.clone()));
         }
-        // 試作 `z` ([`super::minmaxbis`]): 打ち切り値を目標 T = z* − f (z* − L) にする (目的が z の 1 列なので z ≤ T と同じ)。
-        // L は根の下界と z の下限 (定数項を足した目的値) の大きい方
-        let mm_t = if k == K_MINMAX {
-            let jz = super::minmaxbis::detect(p).map(|(j, _)| j);
-            let lz = jz.map_or(f64::NEG_INFINITY, |j| if p.col_lo[j].is_finite() { p.offset + p.cost[j] * p.col_lo[j] } else { f64::NEG_INFINITY });
-            let l = self.root_lb_now().max(lz);
-            let b = state().mm;
-            b.target(z0, l)
-        } else {
-            None
-        };
-        let r = self.solve_submip_problem(sub, 500, mm_t);
+        let r = self.solve_submip_problem(sub, 500, None);
         super::SUBMIP_HINT.with(|s| *s.borrow_mut() = None);
         let dt = (crate::ticks::total() - t0) / 1e9;
         let z1 = self.incumbent.as_ref().map_or(z0, |(z, _)| *z);
@@ -820,11 +819,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         s.work[k] += dt;
         s.add_gain(k, gain);
-        if k == K_MINMAX {
-            if let Some(t) = mm_t {
-                s.mm.note(z1 <= t + 1e-9 * t.abs().max(1.0));
-            }
-        }
         let s = s.clone();
         if self.params.verbose {
             eprintln!(
@@ -839,9 +833,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 s.solved,
                 s.improved
             );
-            if let Some(t) = mm_t {
-                eprintln!("MIP:   ALNS-CP minmax: target cutoff {t:.6e} (incumbent {z0:.6e} -> {z1:.6e}), hits {}/{}", s.mm.n[1], s.mm.n[0]);
-            }
         }
         acc && z1 < z0
     }
