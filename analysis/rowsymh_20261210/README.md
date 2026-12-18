@@ -427,3 +427,45 @@
   - 入れ替えで良くなった回は 1T 21・4T 28 (h の分を含む)。
 - 部 p (primalset): HEAD5 の判断で止めた。b が働くのは付いて動く列のある塊がある問題だけで、primalset でそれに当たるのは neos-848589・savsched1 だけ。
 - 見立て: b は、働く 3 問でも、暫定解・時間をはっきり良くしない。既定に入れる理由はない。試作として残す (既定は切)。
+
+## 11. savsched1 が時間の上限 (600 秒) を越える件 (2026-12-18、HEAD5 の依頼)
+
+### 11.1 越え方
+
+- これまでの 4277 行のうち 3% より長く越えたのは、savsched1 (37〜111 秒越え) と dt の腕の 3 行 (5〜18 秒) だけだった。
+- savsched1 の越え方は 2 種類あった。
+
+| 行 | 時間 | 原因 |
+|---|---|---|
+| 1T 種 2 def | 637 秒 | A: 根のカットの 0 周目の MCF の網の検出が期限を見ない |
+| 4T 種 2 hg | 644 秒 | A と同じ |
+| 4T 種 3 bg | 711 秒 | B: カットの 1 周目が期限に当たってから "finish start" まで約 110 秒。直前が LCGTHREAD の行で、LCG の専用スレッドの終わりを待っていたらしい (lcg_secs 168、再スタート 1)。FJLCG のスレッドは 598 秒で止まっていた |
+
+### 11.2 原因 A: MCF の網の検出
+
+- 前処理後の問題を書き出して網の検出だけ測ると、`extract_flow` が 3 回で 14.9 + 13.7 + 10.6 ≈ 39.6 秒かかり、
+  行を 2160 万足した末に fail 'inconsistent' (網なし) だった。この間は期限も止める合図も見ていなかった。
+- 直し (1ee1ec2a7):
+  - `extract_flow` の品種の組み立ての各回の頭で `crate::cancel::deadline_passed()`・`halt_requested()` を見る。
+    過ぎていたら抜けて、`fail = "deadline"` で網なしを返す。修理 (`extract_repair`) と隠れた網 (hidnet) の探しもしない。
+  - `separation.rs` の `mcf_networks` で、検出を `with_deadline(sep_deadline(...))` の中で回す。
+    fail が "deadline" のときは結果を控えない (次に呼ばれたら探し直す)。
+  - 新しい固定の数は入れていない。期限の中で終わる問題の道筋は変わらない。
+  - 単体テスト `extract_stops_at_the_deadline`: 過ぎた期限では網なし・fail "deadline"、期限なしでは網が見つかる。
+  - 試しに 5 秒の期限を付けると、5.005 秒で fail "deadline" で抜けた。
+- 直したあと 1T 種 2 を測り直すと 600.08 秒で終わった (この回は MCF の検出が 423 秒で期限より前に済んでいた)。
+- `ENOMOTO_MIP_MCF_TIME` を付けると、検出の段ごとの時間を出す (診断だけ)。
+
+### 11.3 原因 B: LCG の専用スレッド (調べ中)
+
+- 4T 種 3 def を時刻付きで測り直すと 600.98 秒で、再現しなかった。
+- 診断 (2ae0e95b7): `lcgthread::Handle::stop_join` で 1 秒より長く待ったら、待った秒と、止める合図のときの段
+  (1 ループの頭、2 CUBE の solve_under、3 ar.step、4 ru.step、5 本体の eng.solve_under) を
+  `MIP: LCGTHREAD: waited ... (step N ...)` と出す (`ENOMOTO_MIP_LOG` のときだけ。道筋は変えない)。
+- この診断の入った版で savsched1 4T を何回か回して、止まらない段を捕まえる。直す前に HEAD5 に知らせる。
+
+### 11.4 確かめ (1ee1ec2a7 で)
+
+- check_default: 全部一致。
+- fuzz_def.sh (15 本 × 1T・4T): 全部 bad 0。REFBAD は既知の fuzz_tiny 種 134 (highspy の誤り) の 1 件だけ。
+- cargo test は push_checked で通す。
