@@ -10,11 +10,12 @@
 //! - 根のカットのループの各ラウンドの受け取り口 (worker の解を主が受け取る所)
 //!
 //! 何秒渡すか (新しい閾値・率は置かない):
-//! - worker の取り分 w = (成果の和 + 2 m0) / (渡した回 + 2)。成果は 1 回の間の連鎖の最良の改善の相対の量 ([`super::lcgprimal::rel_imp`]、
-//!   最初の解は 1)。事前の平均 m0 は「一般の線形 (general linear) でない行の割合」(型の判定 [`super::structype`])。0-1 の列を含む行が
+//! - worker の取り分 w = (当たった回 + 2 m0) / (渡した回 + 2)。当たりは 1 回の間に連鎖の最良が良くなったこと (T1PRIMAL の h と同じ)。事前の平均 m0 は「一般の線形 (general linear) でない行の割合」(型の判定 [`super::structype`])。0-1 の列を含む行が
 //!   多いほど局所探索の当たりを見込む (型の割合は事前にだけ使う)。
-//! - 根に入ってからの主の秒 T と、worker が使った秒 S について、w T − S (貯え) が 1 回の長さ (直前の 1 回が使った秒。始めは FJ の 1 切れ
-//!   `ENOMOTO_T_MIP_FJ_MIX_SLICE`) 以上たまったら、貯えの分を渡す (T1PRIMAL と同じ貯えの形)。易しい問題では貯えがたまる前に根が終わる。
+//! - 根に入ってからの主の秒 T と、worker が使った秒 S について、w T − S (貯え) が腕の 1 回の長さ (FJ の 1 切れ
+//!   `ENOMOTO_T_MIP_FJ_MIX_SLICE`、0.2 秒) 以上たまったら、貯えの分を渡す (T1PRIMAL と同じ貯えの形)。易しい問題では貯えがたまる前に根が終わる。
+//!   (始めの版は 1 回の長さを直前の 1 回が使った秒にしていた。最初の 1 回は版の用意 (FJ_P3 の問題・Local-MIP を作る) を含んで長く、
+//!   ns1760995 では 9 秒 → 37 秒と伸びて、根の LP の 134 秒で 2 回しか渡らなかった。用意は腕の 1 回の長さではないので外した)
 //! - 木に入ったら連鎖は今の 4T と同じに止まる (PRECHAIN の `r` なら続く)。
 use std::cell::RefCell;
 use std::time::Instant;
@@ -27,11 +28,11 @@ pub(crate) fn on() -> bool {
 struct St {
     /// 根に入った時刻 (主の秒を数える始め)
     t0: Instant,
-    /// worker が使った秒・渡した回・成果の和・直前の 1 回の秒
+    /// worker が使った秒・渡した回・成果の和・腕の 1 回の長さ (FJ の 1 切れ)
     spent: f64,
     n: f64,
     gain: f64,
-    last: f64,
+    unit: f64,
     /// 事前の平均 (一般の線形でない行の割合)
     m0: f64,
     /// 計測: 根の LP の合間で渡した回
@@ -48,7 +49,7 @@ pub(crate) fn begin(p: &super::problem::MipProblem, verbose: bool) {
     let st = super::structype::analyze(p);
     let m0 = (1.0 - st.class_share(super::structype::RowClass::GeneralLinear)).clamp(0.0, 1.0);
     let slice = tunable!("ENOMOTO_T_MIP_FJ_MIX_SLICE", 0.2, f64).max(0.01);
-    ST.with(|s| *s.borrow_mut() = Some(St { t0: Instant::now(), spent: 0.0, n: 0.0, gain: 0.0, last: slice, m0, n_lp: 0, verbose }));
+    ST.with(|s| *s.borrow_mut() = Some(St { t0: Instant::now(), spent: 0.0, n: 0.0, gain: 0.0, unit: slice, m0, n_lp: 0, verbose }));
     if verbose {
         eprintln!("MIP: FJLCG1T: started at the root (prior share {m0:.3} = 1 - general linear rows)");
     }
@@ -62,7 +63,7 @@ pub(crate) fn tick(in_lp: bool) {
         let main = s.t0.elapsed().as_secs_f64() - s.spent;
         let w = (s.gain + 2.0 * s.m0) / (s.n + 2.0);
         let bank = w * main - s.spent;
-        (bank >= s.last).then_some(bank)
+        (bank >= s.unit).then_some(bank)
     });
     let Some(secs) = due else { return };
     if !super::prechain::baton_on() {
@@ -71,18 +72,18 @@ pub(crate) fn tick(in_lp: bool) {
     let z0 = super::prechain::chain_best_z();
     let used = super::prechain::baton_give(secs);
     let z1 = super::prechain::chain_best_z();
-    let r = match (z0, z1) {
-        (_, None) => 0.0,
+    // 当たり (1 回の間に連鎖の最良が良くなったか)。改善の量 (相対) にすると、少しずつ良くなる回が外れに近く数えられて
+    // 取り分が下がり続けた (ns1760995 1T: 9 回で成果の和 0.8、取り分 0.25)。主の側の当たりの率と比べる形ではないので、当たりの率にする
+    let r: f64 = match (z0, z1) {
         (None, Some(_)) => 1.0,
-        (Some(a), Some(b)) if b < a => super::lcgprimal::rel_imp(a, b),
+        (Some(a), Some(b)) if b < a => 1.0,
         _ => 0.0,
     };
     ST.with(|s| {
         if let Some(s) = s.borrow_mut().as_mut() {
             s.spent += used;
             s.n += 1.0;
-            s.gain += r.clamp(0.0, 1.0);
-            s.last = used.max(1e-3);
+            s.gain += r;
             s.n_lp += u64::from(in_lp);
         }
     });

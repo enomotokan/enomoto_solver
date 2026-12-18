@@ -1929,6 +1929,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     gab_zlast: f64,
     /// 試作 `ENOMOTO_MIP_GAPALLOC` の `e`: 全体の LCG の探索役が学んだ節の除いた空間 Σ (1/2)^長さ の累計 ([`Self::hybrid_lcg_run_tk`] で足す)
     gab_lcg_space: f64,
+    /// 試作 `ENOMOTO_MIP_TWIN` ([`super::timeidx`]): 時間の添字の検出の結果 (求解で 1 回だけ作る。外の `None` はまだ作っていない、中の `None` は見つからない)
+    pub(super) twin: Option<Option<std::sync::Arc<super::timeidx::TimeIdx>>>,
     /// `GAPALLOC` の `2` (2 段の選び): 下の段 (改善の集まりの中の腕) の Thompson 抽出と、腕を選んだ時の暫定解の目的値
     gab_low: Option<super::gapalloc::ShareAlloc>,
     gab_z0: f64,
@@ -2444,6 +2446,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) objp: ObjProbeState,
     /// 試作 `ENOMOTO_MIP_LAZYPROBE` ([`super::lazyprobe`]) の状態
     pub(super) lzp: super::lazyprobe::LazyProbeState,
+    /// 試作の詰め込みの形 ([`super::binpack`]、求解ごとに 1 回探す。外側の `None` はまだ探していない)
+    pub(super) bpk: Option<Option<std::sync::Arc<super::binpack::BinPack>>>,
     /// 強分枝の子の伝播の数え: [伝播で切れた子, 子の LP に渡した境界, ノードに置いた境界, 連鎖, 刈ったノード, 擬似費用に入れなかった子 (`SB_PROP_PSKIP`)、
     /// 入れ直した子 (`l`・`t`)、そのうち伝播なしの伸びが伝播つきと同じだった子、`t` の解き直しの時間 (ナノ秒)、`t` の解き直しの反復]
     sb_prop_stats: [u64; 10],
@@ -7144,6 +7148,17 @@ thread_local! {
     static NODEPRE_EXACT: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
 }
 
+/// `f` を、今の深さ ([`super::heuristics::SUBMIP_DEPTH`]) で作るサブ MIP を解き切るための求解 ([`NODEPRE_EXACT`]) にして呼ぶ
+/// (発見法のサブ MIP の打ち切り (停滞・解なし) を使わない)。試作 `ENOMOTO_MIP_TWIN` の relax-and-fix の窓のサブ MIP が使う
+/// (最初の解までが仕事なので、解なしの打ち切り `ENOMOTO_T_MIP_SUBMIP_NOSOL_CAP` (250 ノード) で止めない)
+pub(crate) fn with_exact_submip<R>(f: impl FnOnce() -> R) -> R {
+    let d = super::heuristics::SUBMIP_DEPTH.with(|d| d.get());
+    let e0 = NODEPRE_EXACT.with(|c| c.replace(Some(d)));
+    let r = f();
+    NODEPRE_EXACT.with(|c| c.set(e0));
+    r
+}
+
 fn nodepre_set_base(p: &MipProblem) {
     let b = super::premarg::totals().map(|(m, t)| ((p.m, p.n, p.nnz), m, t));
     *NODEPRE_BASE.lock().unwrap_or_else(|e| e.into_inner()) = b;
@@ -9434,6 +9449,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         gab_last: [0.0; 8],
         gab_zlast: f64::INFINITY,
         gab_lcg_space: 0.0,
+        twin: None,
         gab_low: None,
         gab_z0: f64::INFINITY,
         gab_idle_n: 0,
@@ -9752,6 +9768,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         objredo_g: [0; 3],
         objp: ObjProbeState::default(),
         lzp: Default::default(),
+        bpk: None,
         sb_prop_stats: [0; 10],
         sb_tighten_count: 0,
         sb_of_count: 0,
@@ -19375,6 +19392,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if self.incumbent.is_none() && env_str!("ENOMOTO_MIP_NO_TRIVIAL").is_none() && !triv_late {
                     heur!("trivial", self.trivial());
                 }
+                // 試作 `ENOMOTO_MIP_BINPACK` ([`super::binpack`]): 詰め込みの形の問題だけ、FFD・BFD・部分和 DP で作り、暫定解を DP で直す
+                if super::binpack::root_on() && !self.params.submip {
+                    heur!("binpack", self.binpack_heur());
+                }
                 heur!("randomized rounding", self.randomized_rounding(&x, 3));
                 // 試作 `ENOMOTO_MIP_ROBUST` の `f` ([`robust`]): 軽い丸めまでで暫定解がなければ、重いもの (interior rounding・サブ MIP・
                 // ダイビング) の前に種を変えた FJ・Local-MIP をもう一度回す (ns1116954 は後ろの重いもので時間を使い切る: interior rounding 10 秒、
@@ -19583,6 +19604,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     if scip_heur_ok(self) {
                         heur!("vbounds (tight)", self.vbounds_heur(false));
                     }
+                }
+                // 試作 `ENOMOTO_MIP_TWIN` の `r` ([`super::timeidx`]): 時間の窓の relax-and-fix (暫定解がなく時間の添字が見つかる問題だけ。
+                // 窓のサブ MIP は直に解き、並列モードの口は通らない)
+                if super::timeidx::twin_has('r') && self.incumbent.is_none() {
+                    heur!("relax-and-fix", self.relax_and_fix());
                 }
                 // 並列モード: 別スレッドのサブ MIP の結果を出した順に受け取る
                 self.parallel_submips = false;
@@ -41167,6 +41193,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             None
         });
         self.fj_thread = Some((h, stop));
+        // `FJLCG1T`: 主の暫定解をすぐ渡す (根の LP の間は受け取り口を通らないので、渡さないと worker は自分の悪い解を磨き続ける。
+        // ns1760995 1T: 主の −253.6 が渡らず、worker は −95 → −231 を磨いて 12 本とも主に受け付けられなかった)
+        if super::prechain::baton_on() {
+            self.post_prechain();
+        }
         if self.params.verbose {
             eprintln!("MIP: PRECHAIN: the FJ/Local-MIP threads from the presolve continue at the root (restarts {}, {:.2}s)", self.params.restarts, self.start.elapsed().as_secs_f64());
         }
