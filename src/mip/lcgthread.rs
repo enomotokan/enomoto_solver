@@ -260,6 +260,9 @@ pub(crate) struct Shared {
     pub(crate) tclk: Tclk,
     /// 木の側が立てる: 止める
     pub stop: AtomicBool,
+    /// 診断: 専用のスレッドが今いる段 (0 = 区切りの外、1 = 区切りの頭、2 = CUBE の解き、3 = LCGPRIMAL の FJ の腕、4 = 壊して直す腕、
+    /// 5 = 区切りの LCG の解き)。止める合図の後に待った秒が長いとき [`Handle::stop_join`] が出す
+    pub(crate) step: AtomicU8,
     /// LCG が閉じた (打ち切り値より良い解がない、または実行不能)
     pub closed: AtomicBool,
     /// 閉じたときの LCG の打ち切り値 (`f64` のビット、定数項を除く)。閉じた印の印 ([`super::knowscope`]、木の側で自分の刈りの上限と比べる)
@@ -872,7 +875,16 @@ impl Handle {
         self.sh.cube_kick.store(true, Ordering::Relaxed);
         self.sh.tclk.stop.store(true, Ordering::Relaxed);
         if let Some(t) = self.th.take() {
+            let (t0, step) = (Instant::now(), self.sh.step.load(Ordering::Relaxed));
+            // `i` の休み ([`std::thread::park_timeout`]) から起こす
+            t.thread().unpark();
             let _ = t.join();
+            // 診断: 止める合図から 1 秒より長く待ったら、そのときの段を出す (savsched1 の 4T で求解の終わりが約 110 秒遅れた件、
+            // analysis/rowsymh_20261210 の 11 節。どこで合図・期限を見ていないかを突き止めるため)
+            let w = t0.elapsed().as_secs_f64();
+            if w > 1.0 && env_str!("ENOMOTO_MIP_LOG").is_some() {
+                eprintln!("MIP: LCGTHREAD: waited {w:.2}s for the thread to stop (step {step} at the stop signal)");
+            }
             report(&self.sh);
         }
     }
@@ -1217,6 +1229,7 @@ pub(crate) fn spawn(
                 eng.set_track_frac(true);
             }
             while !sh.stop.load(Ordering::Relaxed) && deadline.is_none_or(|d| Instant::now() < d) {
+                sh.step.store(1, Ordering::Relaxed);
                 super::fj::hold_point();
                 // 段 2: 木の役の間は待つ
                 if stage2 && !sh.role_lcg() {
@@ -1228,7 +1241,11 @@ pub(crate) fn spawn(
                 // `i`: 根の段で、ほかのスレッドがコアを全部使っている間は休む (空きの有無だけで決める)
                 if root_idle && !sh.swing.load(Ordering::Relaxed) && !ROOT_LEND.load(Ordering::Relaxed) && !idle_core(me.as_deref(), cores) {
                     let t = Instant::now();
-                    std::thread::sleep(wait);
+                    // 眠る長さは前の区切りの秒 (`wait`) だが、止める合図 ([`Handle::stop_join`] が起こす) と求解の期限で起きる。
+                    // savsched1 の 4T で 1 区切りが 132 秒かかり、その後の眠りが合図を見ずに求解の終わりを約 110 秒遅らせていた
+                    // (analysis/rowsymh_20261210 の 11 節)。期限の前の眠りの長さは変えない
+                    let nap = deadline.map_or(wait, |d| wait.min(d.saturating_duration_since(t)));
+                    std::thread::park_timeout(nap);
                     sh.stats[15].fetch_add((t.elapsed().as_secs_f64() * 1e6) as u64, Ordering::Relaxed);
                     sh.stats[16].fetch_add(1, Ordering::Relaxed);
                     continue;
@@ -1347,6 +1364,7 @@ pub(crate) fn spawn(
                     let e = ceng.as_mut().unwrap();
                     let ku = sh.limit().min(h.own_lim);
                     let tc = Instant::now();
+                    sh.step.store(2, Ordering::Relaxed);
                     let (u, mut o) = e.solve_under(
                         p,
                         clogic.as_mut(),
@@ -1402,6 +1420,7 @@ pub(crate) fn spawn(
                     // `LCGPRIMAL` の `b`・`c`: FJ の秒の上限はこの区切りの手間の予算 (1e9 手間 = 1 秒)、仮定つきの LCG の手間は FJ が使った手間
                     let mut acc = super::lcg::Out::empty(super::lcg::End::Timeout);
                     let lpx = lp_x.clone();
+                    sh.step.store(3, Ordering::Relaxed);
                     let res = ar.step(p, budget * 1e-9, lpx.as_deref(), Some(&sh.stop), &mut |assum: &[Lit], bt: f64| {
                         // 腕 3: 仮定を全部置いて伝播したところで止める (締めた境界を FJ に返す)
                         eng.set_assume_only(super::lcgprimal('c'));
@@ -1439,6 +1458,7 @@ pub(crate) fn spawn(
                     let (zx, x) = rx.clone().unwrap();
                     let mut acc = super::lcg::Out::empty(super::lcg::End::Timeout);
                     let mut cores: Vec<Vec<Lit>> = Vec::new();
+                    sh.step.store(4, Ordering::Relaxed);
                     let (res, g) = ru.step(p, &p.col_lo, &p.col_up, &x, zx, budget, Some(&sh.stop), &mut |assum: &[Lit], bt: f64, only: bool| {
                         // `only` (印 `g`、[`super::proprepair::propagate`]): 仮定を全部置いて伝播したところで止め、締めた境界を返す
                         eng.set_assume_only(only);
@@ -1484,6 +1504,7 @@ pub(crate) fn spawn(
                         }
                         sh.tclk.begin(budget);
                     }
+                    sh.step.store(5, Ordering::Relaxed);
                     let o = eng
                         .solve_under(
                             p,

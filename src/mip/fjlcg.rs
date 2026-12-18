@@ -15,6 +15,8 @@
 //!   予算は成果で伸び縮みする。
 //! - 値の文字 `t` (analysis/rrcpolish_20261213 の 7 節): `p` と同じ口で、新しい暫定解ごとに磨く・磨かずに続けるを成果 ÷ 手間の
 //!   Thompson 抽出で選ぶ ([`PolishSel`])。`p` と一緒に書かなくてよい。
+//! - 値の文字 `y` (試作、既定は切、analysis/structheur_20261218 の優先順 5): min-max の目的の二分の腕 ([`A_MM`]、[`super::minmaxbis`])。
+//!   目的が 1 列 z だけの問題で、z の上限を目標まで締めた問題をスレッドの最良の解から Local-MIP で直す。z が入る行の割合を点数の重みにする。
 //! - (`u`・`v` は消した (2026-12-14、利用者の判断。analysis/rrcpolish_20261213 の 8.1・8.2 節): `u` は `t` の始め方を「観測のない腕を先に
 //!   1 回ずつ試す」(最初の暫定解は磨く) にする形、`v` は `u` に加えて選びの統計を再スタートで引き継ぐ形。RRCMORE なしの c 対 cu が
 //!   1T・4T とも 1.17 倍 (最初の磨きの固定の手間)、v は u より悪かった。戻し方は docs/improvement_history.md の 2026-12-14 の項)
@@ -71,8 +73,72 @@ pub(crate) const A_FJ: usize = 0;
 pub(crate) const A_LM: usize = 1;
 pub(crate) const A_LCG: usize = 2;
 pub(crate) const A_BLK: usize = 3;
-pub(crate) const NARM: usize = 4;
-pub(crate) const ARM_NAMES: [&str; NARM] = ["FJ", "Local-MIP", "LCG", "BLOCKLNS"];
+/// 4 は Gzxc の Lagrange (文字 `g`。2026-12-18 に閉じて消した、番号は空き)、6 は FKBv の FFD/DP (文字 `f`) に割り当て済み (HEAD5、2026-12-18)。7 は FK7C の時間の窓 (relax-and-fix)。
+/// 4・6・7 は [`XArm`] の口 ([`xarms`] に登録する) で回す
+pub(crate) const A_LAGR: usize = 4;
+/// 試作 `y` ([`super::minmaxbis`]): min-max の目的の二分
+pub(crate) const A_MM: usize = 5;
+pub(crate) const A_BINPACK: usize = 6;
+pub(crate) const A_RNF: usize = 7;
+pub(crate) const NARM: usize = 8;
+pub(crate) const ARM_NAMES: [&str; NARM] = ["FJ", "Local-MIP", "LCG", "BLOCKLNS", "LAGR", "MINMAX", "BINPACK", "RNF"];
+
+/// 構造を使う解探しの腕の口 (analysis/structheur_20261218 の優先順 2・6・8。GZRx、2026-12-18)。
+///
+/// FJLCG の腕 (4T の PRECHAIN のスレッド、1T は試作 `ENOMOTO_MIP_FJLCG1T` の時分け) として、成果 ÷ 秒の Thompson 抽出で
+/// FJ・Local-MIP・LCG などと時間を分け合う。腕を書く側は、この trait を実装して [`xarms`] に 1 行足すだけでよい
+/// (prechain.rs の worker は触らない)。
+/// - 1 回 ([`XArm::run`]) は [`XCtx::secs`] 秒 (FJ の 1 切れと同じ) を目安に、[`XCtx::t_end`] と [`XCtx::stop`] で必ず止まること。
+///   長い仕事は状態を自分で持って、次の回に続きから回す。
+/// - 返すのは探す問題 `cx.sp` の空間の解 (列の数 `sp.n`)。暫定解より目的が良いものだけを返す (枠が `sp.is_feasible` で確かめ、
+///   スレッドの最良を良くしたら主に渡す)。成果は枠が数える: スレッドの最良の改善の相対の量 ([`super::lcgprimal::rel_imp`])、最初の解は 1。
+/// - 暫定解がない間も回すなら [`XArm::needs_best`] を偽にする (組み立ての腕)。
+/// - これ以上回しても無駄 (作れない・閉じた) なら [`XArm::dead`] を真にする (以後選ばない)。
+pub(crate) trait XArm {
+    /// 1 回回す
+    fn run(&mut self, cx: &XCtx) -> Option<Vec<f64>>;
+    /// 暫定解 (スレッドの最良の解 `cx.best`) がないと回せないか (既定は真)
+    fn needs_best(&self) -> bool {
+        true
+    }
+    /// もう選ばないか
+    fn dead(&self) -> bool {
+        false
+    }
+}
+
+/// [`XArm::run`] に渡す状態
+pub(crate) struct XCtx<'a> {
+    /// 探す問題 (FJLCG のスレッドの今の版の問題。FJ_P3 があればその問題)。前処理の後の問題で、列の番号は版の中で変わらない
+    pub sp: &'a MipProblem,
+    /// 探す問題の列の範囲 (版の始めの範囲)
+    pub lo: &'a [f64],
+    pub up: &'a [f64],
+    /// スレッドの最良の解 (目的値は `sp.objective`、定数項を含む)。ほかのスレッド・主の暫定解の受け取りを含む
+    pub best: Option<(f64, &'a [f64])>,
+    /// この 1 回の秒の目安と、超えてはいけない期限・止める合図
+    pub secs: f64,
+    pub t_end: Instant,
+    pub stop: &'a AtomicBool,
+    /// 回ごとに変わる種
+    pub seed: u64,
+}
+
+/// 腕を作る (FJLCG のスレッドが版ごとに 1 回呼ぶ)。戻り値は (腕の番号, 腕, 点数の重み)。重みは型の割合
+/// ([`super::structype::analyze`] の `shares` の当たる欄。閾値で切らない)。割合が 0 なら腕を作らない (None を返す) こと。
+/// 各腕の試作の入り切り (既定は切) は、それぞれの `xarm` の中で見る
+pub(crate) fn xarms(sp: &MipProblem, seed: u64) -> Vec<(usize, Box<dyn XArm>, f64)> {
+    let mut v: Vec<(usize, Box<dyn XArm>, f64)> = Vec::new();
+    let st = std::cell::OnceCell::new();
+    let _st = || st.get_or_init(|| super::structype::analyze(sp));
+    // 例 (各担当が 1 行ずつ足す)。腕 4 (Gzxc の Lagrange、文字 `g`) は 2026-12-18 に閉じて消した (analysis/structheur_20261218/lagrange.md)。
+    if let Some((a, w)) = super::binpack::xarm(sp, _st(), seed) {
+        v.push((A_BINPACK, a, w));
+    }
+    // if let Some((a, w)) = super::rnf::xarm(sp, _st(), seed) { v.push((A_RNF, a, w)); }
+    v.retain(|(k, _, w)| *k < NARM && *w > 0.0);
+    v
+}
 
 /// 腕の配分 (成果 ÷ 秒の Thompson 抽出)
 #[derive(Default)]
@@ -85,6 +151,8 @@ pub(crate) struct Alloc {
     pub tsecs: [f64; NARM],
     pub tgain: [f64; NARM],
     pub resets: u64,
+    /// 腕の点数の重み (0 は 1 とみなす。試作 `y` の型の割合 s、[`Self::set_weight`])
+    wt: [f64; NARM],
 }
 
 impl Alloc {
@@ -106,7 +174,8 @@ impl Alloc {
             }
             let th = super::hybrid::beta_draw(&self.st[k], &mut self.rng);
             let per = (self.secs[k] / self.st[k].n).max(1e-9);
-            let sc = th / per;
+            let wk = if self.wt[k] > 0.0 { self.wt[k] } else { 1.0 };
+            let sc = wk * th / per;
             if sc > best.1 {
                 best = (k, sc);
             }
@@ -124,6 +193,11 @@ impl Alloc {
         self.n[k][1] += u64::from(r > 0.0);
         self.tsecs[k] += secs;
         self.tgain[k] += r;
+    }
+
+    /// 腕 `k` の点数の重み (試作 `y` の型の割合)
+    pub(crate) fn set_weight(&mut self, k: usize, w: f64) {
+        self.wt[k] = w;
     }
 
     /// 新しい暫定解が来た: 見込みを戻す

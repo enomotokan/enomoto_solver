@@ -14099,6 +14099,17 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - cargo test は push_checked で通った (4T を含む)。
 - 戻すとき: `ENOMOTO_MIP_ALNS_ARMS=0`。既定の値は `src/mip/alns_cp.rs` の `arms_val`。
 
+## 2026-12-18: MCF の網の検出が求解の期限を見る (savsched1 が時間の上限を越える件、HEAD5 の依頼)
+
+- 原因: 根のカットの 0 周目の MCF の網の検出 (`mcf::extract_flow`) が期限を見ず、savsched1 で約 40 秒かかっていた。
+  そのため 1T 種 2 が 637 秒、4T 種 2 hg が 644 秒で終わっていた (上限 600 秒)。
+- 直し: `extract_flow` の各回の頭で期限と止める合図を見て、過ぎていたら fail "deadline" で網なしを返す。
+  この結果は控えない。期限の中で終わる問題の道筋は変わらない。新しい固定の数はない。
+- 診断: LCG の専用スレッドを止めるのに 1 秒より長く待ったら、ログに待った秒と段を出す。
+  4T 種 3 bg の 711 秒 (原因 B) を捕まえるためで、調べている途中。
+- 確かめ: check_default は全部一致。fuzz_def.sh の 1T・4T は bad 0 で、既知の REFBAD 1 件だけ。
+- 詳しくは `analysis/rowsymh_20261210/README.md` §11。
+
 ## 2026-12-18: 試作 `ENOMOTO_MIP_SUBLCG` (サブ MIP の前段の LCG) を打ち切り、コードを消した (HEAD5 の依頼・利用者の方針「不要な仕組みは消す」)
 
 記録: analysis/sublcg_20261211・sublcg3_20261212・sublcg4_20261213 (「結果」の節)。
@@ -14118,3 +14129,78 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - analysis/sublcg_20261211/fuzz.sh の `TS` (回す並びの指定)。
   - 固定してサブ MIP を解くヒューリスティクスの一覧 (analysis/sublcg4_20261213/README.md)。
 - 確かめ: check_default 全部一致、push_checked。
+
+## 2026-12-18: 集約した結びつきの行を分けたカットを根で足す IBAGG を既定に (`ENOMOTO_MIP_IBAGG`、印なしで入る。`=0`・`off` で前の形。HEAD5 の依頼・利用者の判断)
+
+記録: analysis/typegap_20261214/README.md の 3.3.1・3.3.2・3.3.4 節。
+- 形 (`src/mip/ibagg.rs`):
+  - 行の形の一致だけで型を決める (閾値なし)。0-1 列がちょうど 1 本 (y)、一般整数なしで、残りが同じ向きの連続列の行 Σ a_i x_i ≤ M·y + b。
+  - これを列ごとの x_k ≤ b_k + (u_k − b_k)·y に分ける。u_k は列の上限、y = 1 の値、ほかの行から出る上限の最小。列の上限が無限でも作れる。
+  - 根で LP 解が破るものだけを、implied bound カットと同じく選びを通さずに足す。
+- 狙い: neos-848589 (施設配置) では x の列の上限が無限で、implied bound のカットが 1 本も作られず、根が 1824 で止まっていた (HiGHS 2347)。
+- 結果:
+  - neos-848589 の根 (1T・300 秒): 1824 → 1940。根の時間の上限を外すと 2349 で、HiGHS と並ぶ。
+    - 上限の中で止まる残りの元は、効かない経路の集約の手間 (99 秒で伸び 2.8%)。族ごとの伸び ÷ 手間で止める形は、記録に残すだけにした。
+  - P58 ∪ lcgproof の 69 問 (60 秒、種 1・2、目的値の食い違い 0):
+    - 時間の比 (IBAGG / 既定) は 1T 0.992・1.003、4T 1.036・0.968 で、中立。
+    - 型に当たる問題は 19 問。
+- 確かめ:
+  - check_default: 6 問とも基準と一致 (exp-1-500-5-5・qnet1 は型に当たるが道筋は変わらない)。基準は書き直していない。
+  - fuzz 一式 (`analysis/typegap_20261214/fuzz_ibagg.sh def`、印なしの既定、本当の 1T・4T、highspy 1.16.1): 1T・4T とも全組 bad 0 (tiny の REFBAD 1 は既知の HiGHS 側。施設配置 facility 1000 問 1T・4T とも bad 0 refbad 0 (optimal 766・infeasible 234))。cargo test 544 passed
+  - cargo test は push_checked で通った (4T を含む)。
+- 戻すとき: `ENOMOTO_MIP_IBAGG=0`。
+
+## 2026-12-18: LCG の専用スレッドの根の段の休み (`i`) が、止める合図と求解の期限で起きる (savsched1 が時間の上限を越える件の原因 B、HEAD5 の承認)
+
+- 原因: 既定の `ENOMOTO_MIP_LCGTHREAD=efizow` の `i` では、根の段でほかのスレッドがコアを全部使っている間、
+  LCG のスレッドが前の区切りの秒だけ `sleep` していた。
+  savsched1 では 1 区切りが 132 秒かかり、その後の眠りが合図を見なかった。
+  そのため 4T 種 3 bg の求解の終わりが約 110 秒遅れた (708 秒・714 秒)。gdb で眠りの中にいるのを確かめた。
+- 直し: `park_timeout(min(前の区切りの秒, 期限までの残り))` にし、`stop_join` で join の前に `unpark` する。
+  期限の前の眠りの長さは変わらない。
+- 結果: 直した版の 4T 種 3 bg は 603.8 秒・608.3 秒で、待ちはなかった。
+- 確かめ: check_default は全部一致。fuzz_def.sh の 1T・4T は bad 0 で、既知の REFBAD 1 件だけ。
+- 詳しくは `analysis/rowsymh_20261210/README.md` §11.3。
+
+## 2026-12-18: 集合詰めの行による持ち上げを min-max の形の行だけ既定で入れる (`ENOMOTO_MIP_LIFTSPP` を既定 `m` に、`=0`・`off` で前の形。利用者の判断・HEAD5 の依頼)
+
+記録: analysis/typegap_20261214/README.md (3.2.4・3.2.8・3.2.9 節)。
+- 中身: `LIFTSPP` (プロービングの含意と集合詰めの行で行に列を足す持ち上げ。HiGHS の前処理の持ち上げに当たる) を、z ≥ Σ a x の形の行
+  (片側の行で連続列がちょうど 1 本・係数の向きが z ≥ …、残りが全部 0-1 で係数が正) だけに当てる。型の判定は行の形の一致だけで、数の閾値はない。
+- 効き目: toguru の根の LP 1121.0 → 1483.7 (HiGHS と同じ)、1T 300 秒で下界 1129.5 → 1503.8・解 1907.1 → 1652.8 (最適 1613.04)。
+  turia・niemur・germanrr では根の LP は変わらない。
+- 損の確かめ (FpGQ、版 c8b7aa73c、P58 + lcgproof の 69 問、60 秒、時間の比の幾何平均): 1T 種 1 1.018・種 2 0.982、4T 種 1 1.004・種 2 0.997
+  (種 1・2 合わせて 1T 1.000、4T 1.000)。解けた数は減らない。全部の行に当てる `=1` は P58 で 1T 1.116・4T 1.082 の損だった (worse_dual3 の 4 節)。
+- 確かめ: check_default 全部一致、fuzz 1T・4T 全部 bad 0、cargo test 544 passed。
+- 戻すとき: `ENOMOTO_MIP_LIFTSPP=0`。既定の値は `src/mip/liftspp.rs` の `on`・`minmax_only`。
+
+## 2026-12-18: 試作 `ENOMOTO_MIP_FACLNS` (施設配置の開閉の手、ALNS-CP の近傍 11 番) を打ち切り、コードを消した (HEAD5 の指示・利用者の方針「不要な仕組みは消す」)
+
+記録: analysis/structheur_20261218/faclns/README.md。
+- 中身: 構造を使う解探しの優先順 4。暫定解の施設 (変数上限の行か IBAGG の型の行で 2 本以上の列を縛る 0-1 列) に add / drop / swap の 1 手を加えて固定し、
+  まわりの整数列を難しさ d で外したサブ MIP。入るかは型の部品 `structype` の施設配置の割合で決めた。
+- 結果 (種 1、300 秒):
+  - 施設の近傍は map10 (1T・4T)・momentum1 (4T) で 38 回呼ばれ、改善 0。同じ回で、ほかの近傍は改善している。
+  - 当たる 5 問のうち neos-848589・irish-electricity・neos-5104907-jarama では、ALNS-CP がそもそも回らない (根が終わらないか、暫定解がない)。
+  - 施設を全部開く出発点は、5 問とも施設の数の行 (Σy = p・≤ p) があって実行不能。
+- 消したもの: src/mip/faclns.rs、`Solver::faclns`、ALNS-CP の 11 番の入口。11 番は空き番号として残した (名前 `unused11`、NARM は 13 のまま)。
+- 戻すとき: 消す前の最後の版は 847d555aa。または、コミット「FACLNS の試作のコードを消す」を revert する。
+- 確かめ: check_default 全部一致、push_checked。
+
+## 2026-12-18: 選び方の試しの後に分離の選び方・適応の状態を全部戻す (`ENOMOTO_MIP_CUTSEL_PROBE_ALLBACK` を既定 `s` に、`=0`・`off` で前の形。利用者の判断・HEAD5 の依頼)
+
+記録: analysis/sepstate_20261214/README.md の 9 節。
+- 形 (`src/mip/separation.rs` の `probe_allback`・`probe_all_save`・`probe_all_load`):
+  - 根の選び方の試し (`ENOMOTO_MIP_CUTSEL_PROBE`) は、終わった後に一部の値しか戻していなかった (選びの値・乱数・tableau の記憶・面の頂点の勘定・LP の反復)。
+    `sl`・`sep_adapt`・`cutpar_*`・`sep_pass`・`path_offset` などは、試しの中で動いたまま残っていた。
+  - 既定 `s` では、試しの前に `SepState` をまるごと写し、終わりにそれに戻す。KEEP で勝った側に戻すとき (`probe_restore`・resume) は、その側の終わりの状態をまるごと使う。
+  - `st` (統計の `SepStats` も戻す) は試作のまま。thread_local に置いた状態は戻さない。
+- 結果 (P58、1T、種 1、60 秒):
+  - `s` は 43 問が def と一致した (ノード数まで同じ)。違ったのは 60 秒ぎりぎりの timtab1 だけ (def は 56.4 秒で最適、`s` は時間切れ)。解けた数は 44 → 43。
+  - `st` は道筋を変え、悪くした (mas76 のノード 51537 → 93227、pk1・qiu・timtab1 が時間切れ)。統計の中に判断に使う値が混じっていたため。これは段 2d-1 で状態の側に移す。
+  - ねらいは保守性で、試しの副作用が残る道を閉じること。速さの上の得は見えない。
+- 確かめ:
+  - check_default: 全部一致 (基準は書き直していない)。
+  - fuzz 一式 (`analysis/earlyheur_20261213/fuzz.sh`、1T・4T、highspy 1.16.1): 22 本とも bad 0 (tiny の REFBAD 134 は既知の HiGHS 側)。
+  - cargo test は push_checked で通った (4T を含む)。
+- 戻すとき: `ENOMOTO_MIP_CUTSEL_PROBE_ALLBACK=0`。

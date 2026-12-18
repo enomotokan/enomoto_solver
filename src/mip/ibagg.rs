@@ -1,4 +1,4 @@
-//! 試作 `ENOMOTO_MIP_IBAGG` (既定は切。型ごとの調べの候補 D、analysis/typegap_20261214 の 3.3 節): 集約した結びつきの行
+//! `ENOMOTO_MIP_IBAGG` (既定で入る。2026-12-18 に既定化、利用者の判断。`0`・`off` で前の形。型ごとの調べの候補 D、analysis/typegap_20261214 の 3.3 節): 集約した結びつきの行
 //! `Σ_i a_i x_i ≤ M·y + b` (x は連続、y は 0-1) を、列ごとの結びつき `x_k ≤ b_k + (u_k − b_k)·y` に分けたカットを根で足す。
 //!
 //! - 型 (行の形の一致だけで決め、数の閾値は置かない): 0-1 列がちょうど 1 本 (y) で、残りが全部連続列の行。不等式の向きをそろえた
@@ -13,9 +13,9 @@
 
 use super::problem::MipProblem;
 
-/// 印 `ENOMOTO_MIP_IBAGG` が立っているか (`0`・`off` は切)。
+/// 使うか。印がなければ入る (既定)。`0`・`off` で切る。
 pub(super) fn on() -> bool {
-    env_str!("ENOMOTO_MIP_IBAGG").is_some_and(|v| v != "0" && v != "off")
+    env_str!("ENOMOTO_MIP_IBAGG").map_or(true, |v| v != "0" && v != "off")
 }
 
 /// 分けた結びつき 1 本: `x_k − (u − b)·y ≤ b`。
