@@ -1929,6 +1929,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     gab_zlast: f64,
     /// 試作 `ENOMOTO_MIP_GAPALLOC` の `e`: 全体の LCG の探索役が学んだ節の除いた空間 Σ (1/2)^長さ の累計 ([`Self::hybrid_lcg_run_tk`] で足す)
     gab_lcg_space: f64,
+    /// 試作 `ENOMOTO_MIP_TWIN` ([`super::timeidx`]): 時間の添字の検出の結果 (求解で 1 回だけ作る。外の `None` はまだ作っていない、中の `None` は見つからない)
+    pub(super) twin: Option<Option<std::sync::Arc<super::timeidx::TimeIdx>>>,
     /// `GAPALLOC` の `2` (2 段の選び): 下の段 (改善の集まりの中の腕) の Thompson 抽出と、腕を選んだ時の暫定解の目的値
     gab_low: Option<super::gapalloc::ShareAlloc>,
     gab_z0: f64,
@@ -2229,6 +2231,11 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 診断用 (`ENOMOTO_MIP_DEBUG_ROWS_ALL`): 表示済みの行 (カットの番号)
     pub(super) dbg_rows_seen: std::collections::HashSet<u64>,
     workers: Vec<std::thread::JoinHandle<MipResult>>,
+    /// `ENOMOTO_MIP_MEMCAP` の段 3 で、木を分け合う従としてこのスレッドが退いたか ([`Solver::memcap_stop`])。
+    /// 退く従は残ったノードを共有の待ち行列に返し、働いている数 (`busy`) から抜ける ([`Solver::finish_limit`])
+    mem_retire: std::cell::Cell<bool>,
+    /// 主: 従が退き終えたのを見たときの [`MEMCAP_SEQ`] (0 = まだ見ていない)。その後に読み直した段で止めるかを決める ([`Solver::memcap_stop`])
+    mem_seq: std::cell::Cell<u64>,
     worker_totals: (u64, u64),
     pool_stats: [u64; 3],
     /// 診断用 (`ENOMOTO_PROF_TREE_PAR`): 木の探索の内訳と、今のノードの種類 ([`TreeProf::kind_n`])。
@@ -4687,11 +4694,7 @@ pub(super) fn memcap_start() {
     static STARTED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
     STARTED.get_or_init(|| {
         let limit = memcap_limit() as f64;
-        let fr = [
-            tunable!("ENOMOTO_T_MIP_MEMCAP_FRAC", 0.7, f64),
-            tunable!("ENOMOTO_T_MIP_MEMCAP_FRAC2", 0.8, f64),
-            tunable!("ENOMOTO_T_MIP_MEMCAP_FRAC3", 0.9, f64),
-        ];
+        let fr = memcap_fracs();
         let secs = tunable!("ENOMOTO_T_MIP_MEMCAP_SECS", 0.5, f64).max(0.01);
         let t0 = Instant::now();
         let _ = std::thread::Builder::new().name("memcap".into()).spawn(move || {
@@ -4714,6 +4717,15 @@ pub(super) fn memcap_start() {
             }
         });
     });
+}
+
+/// `ENOMOTO_MIP_MEMCAP` の段階 1・2・3 の境 (使えるメモリ [`memcap_limit`] に対する RSS の割合)
+pub(super) fn memcap_fracs() -> [f64; 3] {
+    [
+        tunable!("ENOMOTO_T_MIP_MEMCAP_FRAC", 0.7, f64),
+        tunable!("ENOMOTO_T_MIP_MEMCAP_FRAC2", 0.8, f64),
+        tunable!("ENOMOTO_T_MIP_MEMCAP_FRAC3", 0.9, f64),
+    ]
 }
 
 /// `ENOMOTO_MIP_MEMCAP` の今の段階 (使わないなら 0)。
@@ -7136,6 +7148,17 @@ thread_local! {
     static NODEPRE_EXACT: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
 }
 
+/// `f` を、今の深さ ([`super::heuristics::SUBMIP_DEPTH`]) で作るサブ MIP を解き切るための求解 ([`NODEPRE_EXACT`]) にして呼ぶ
+/// (発見法のサブ MIP の打ち切り (停滞・解なし) を使わない)。試作 `ENOMOTO_MIP_TWIN` の relax-and-fix の窓のサブ MIP が使う
+/// (最初の解までが仕事なので、解なしの打ち切り `ENOMOTO_T_MIP_SUBMIP_NOSOL_CAP` (250 ノード) で止めない)
+pub(crate) fn with_exact_submip<R>(f: impl FnOnce() -> R) -> R {
+    let d = super::heuristics::SUBMIP_DEPTH.with(|d| d.get());
+    let e0 = NODEPRE_EXACT.with(|c| c.replace(Some(d)));
+    let r = f();
+    NODEPRE_EXACT.with(|c| c.set(e0));
+    r
+}
+
 fn nodepre_set_base(p: &MipProblem) {
     let b = super::premarg::totals().map(|(m, t)| ((p.m, p.n, p.nnz), m, t));
     *NODEPRE_BASE.lock().unwrap_or_else(|e| e.into_inner()) = b;
@@ -9433,6 +9456,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         gab_last: [0.0; 8],
         gab_zlast: f64::INFINITY,
         gab_lcg_space: 0.0,
+        twin: None,
         gab_low: None,
         gab_z0: f64::INFINITY,
         gab_idle_n: 0,
@@ -9592,6 +9616,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         dbg_rows_seen: Default::default(),
         pool,
         workers: Vec::new(),
+        mem_retire: std::cell::Cell::new(false),
+        mem_seq: std::cell::Cell::new(0),
         worker_totals: (0, 0),
         pool_stats: [0; 3],
         tprof: TreeProf::default(),
@@ -11323,6 +11349,44 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.deadline.map_or(f64::INFINITY, |d| d.saturating_duration_since(Instant::now()).as_secs_f64())
     }
 
+    /// `ENOMOTO_MIP_MEMCAP` の段 3 (RSS が使えるメモリの 9 割を超えた) で、このスレッドの求解を止めるか。
+    /// - 木を分け合う従 (外側の求解の木のスレッド): このスレッドだけ退く (残ったノードは [`Self::finish_limit`] が共有の待ち行列に返す)。
+    /// - 主 (外側の求解): 退いていない従がまだ動いていれば止めず、従が退くのを待つ (1 本で続ける)。従がいなければ求解を止め、
+    ///   止めたことを [`MEMCAP_STOPPED`] に残す (外側の求解の状態が `memory_limit` になる)。
+    /// - サブ MIP・そのほかの写し: 止める (印は残さない。主の状態の取り違えを防ぐ)。
+    ///
+    /// neos-848589 の 4T では、4 本の木を始めた直後の RSS の増え (木のスレッドごとの LP の写し) で段 3 に当たり、求解ごと止まっていた
+    /// (analysis/rowsymh_20261210 の 12 節)
+    fn memcap_stop(&self) -> bool {
+        if self.params.submip || self.watch.is_some() {
+            return true;
+        }
+        if self.snap.is_some() {
+            if self.pool.is_some() {
+                self.mem_retire.set(true);
+            }
+            return true;
+        }
+        if self.workers.iter().any(|h| !h.is_finished()) {
+            self.mem_seq.set(0);
+            return false;
+        }
+        // 従が退き終えた後に、見張りが RSS を読み直すまで待つ (段は見張りが周期で書くので、退く前の読みで止めないように)。
+        // 読み直しの途中の回は退く前に読んだかもしれないので、見た後に 2 回進むのを待つ
+        if !self.workers.is_empty() {
+            let now = MEMCAP_SEQ.load(std::sync::atomic::Ordering::Relaxed);
+            if self.mem_seq.get() == 0 {
+                self.mem_seq.set(now.max(1));
+                return false;
+            }
+            if now < self.mem_seq.get() + 2 {
+                return false;
+            }
+        }
+        MEMCAP_STOPPED.store(true, std::sync::atomic::Ordering::Relaxed);
+        true
+    }
+
     pub(super) fn time_up(&self) -> bool {
         // `ENOMOTO_MIP_LCGTCLK` ([`super::lcgthread::tclk`]): 木のスレッドが自分の手間を、この求解の専用スレッドの受け渡し箱に書く
         // (サブ MIP・写しの外、複数スレッドのとき。主は自分の持つ箱、従は待ち行列に主が置いた箱)
@@ -11343,10 +11407,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             || self.subcap_heavy()
             || self.subcap_t_up()
             || self.sublb_reached()
-            || (memcap_level() >= 3 && {
-                MEMCAP_STOPPED.store(true, std::sync::atomic::Ordering::Relaxed);
-                true
-            })
+            || (memcap_level() >= 3 && self.memcap_stop())
             || (self.snap.is_some() && FIND_STOP.with(|f| f.borrow().as_ref().is_some_and(|s| s.load(std::sync::atomic::Ordering::Relaxed))))
             || (self.p4s_active && self.pending_submips.iter().all(|it| it.0.is_finished() || it.7.as_ref().is_some_and(|l| l.paused())))
             || self.pool.as_ref().is_some_and(|p| p.stop.load(std::sync::atomic::Ordering::Relaxed))
@@ -19550,6 +19611,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     if scip_heur_ok(self) {
                         heur!("vbounds (tight)", self.vbounds_heur(false));
                     }
+                }
+                // 試作 `ENOMOTO_MIP_TWIN` の `r` ([`super::timeidx`]): 時間の窓の relax-and-fix (暫定解がなく時間の添字が見つかる問題だけ。
+                // 窓のサブ MIP は直に解き、並列モードの口は通らない)
+                if super::timeidx::twin_has('r') && self.incumbent.is_none() {
+                    heur!("relax-and-fix", self.relax_and_fix());
                 }
                 // 並列モード: 別スレッドのサブ MIP の結果を出した順に受け取る
                 self.parallel_submips = false;
@@ -31860,6 +31926,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let mut g = pool.inner.lock().unwrap();
             g.nodes.extend(back);
             pool.len.store(g.nodes.len(), std::sync::atomic::Ordering::Relaxed);
+            // `ENOMOTO_MIP_MEMCAP` の段 3 で退く従 ([`Self::memcap_stop`]): 働いている数から抜け、下界の欄を空ける (主が残りのノードを続けて探す)。
+            // 待っている数 (`idle`) には入れない (空いたスレッドとして強分枝の手伝いなどに数えられないように)
+            if self.mem_retire.get() {
+                if self.pool_busy {
+                    g.busy -= 1;
+                    self.pool_busy = false;
+                }
+                if let Some(sl) = pool.slots.get(self.pool_tid as usize) {
+                    sl.lb.store(f64::INFINITY.to_bits(), std::sync::atomic::Ordering::Relaxed);
+                }
+                if self.params.verbose || env_str!("ENOMOTO_MIP_LOG").is_some() {
+                    eprintln!("MIP: MEMCAP: tree thread {} retired at level 3 ({} nodes returned to the shared queue)", self.pool_tid, g.nodes.len());
+                }
+            }
         }
         let mut lb = self.queue.best_lower_bound();
         if let Some(n) = current {
@@ -41120,6 +41200,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             None
         });
         self.fj_thread = Some((h, stop));
+        // `FJLCG1T`: 主の暫定解をすぐ渡す (根の LP の間は受け取り口を通らないので、渡さないと worker は自分の悪い解を磨き続ける。
+        // ns1760995 1T: 主の −253.6 が渡らず、worker は −95 → −231 を磨いて 12 本とも主に受け付けられなかった)
+        if super::prechain::baton_on() {
+            self.post_prechain();
+        }
         if self.params.verbose {
             eprintln!("MIP: PRECHAIN: the FJ/Local-MIP threads from the presolve continue at the root (restarts {}, {:.2}s)", self.params.restarts, self.start.elapsed().as_secs_f64());
         }
@@ -42647,6 +42732,29 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 従のスレッドはそれぞれ問題の写し (LP・ノード) を持つので、持てる写しの数だけ起こす
         // (プールの数 `busy` はこの本数で始めるので、プールを作る前に決める)。持った分は各スレッドが終わるときに返す
         let mut mg_tokens = crate::memguard::acquire_n(crate::memguard::Kind::TreeWorker, crate::memguard::est_copy(self.p.m, self.p.n, self.p.nnz), tt - 1);
+        // `ENOMOTO_MIP_MEMCAP` ([`memcap`]): 写しを足した見込みの RSS が段 2 の境 (使えるメモリ [`memcap_limit`] の 8 割) を越えない数だけ起こす。
+        // `memguard` の上限 (cgroup・MemTotal) は memcap の上限 (始めの MemAvailable + 自分の RSS) より大きいことがあり、neos-848589 の 4T で
+        // 木を始めた直後に段 3 で求解ごと止まっていた (analysis/rowsymh_20261210 の 12 節)
+        if memcap() && !self.params.submip && mg_tokens.len() > 0 {
+            if let Some(rss) = rss_bytes() {
+                let room = memcap_fracs()[1] * memcap_limit() as f64 - rss as f64;
+                let each = crate::memguard::est_copy(self.p.m, self.p.n, self.p.nnz).max(1) as f64;
+                let k = (room.max(0.0) / each) as usize;
+                if k < mg_tokens.len() {
+                    if self.params.verbose {
+                        eprintln!(
+                            "MIP: MEMCAP: {} of {} tree thread copies ({:.2} GB each; RSS {:.2} GB, level-2 line {:.2} GB)",
+                            k,
+                            mg_tokens.len(),
+                            each / 1e9,
+                            rss as f64 / 1e9,
+                            memcap_fracs()[1] * memcap_limit() as f64 / 1e9
+                        );
+                    }
+                    mg_tokens.truncate(k);
+                }
+            }
+        }
         crate::memguard::tree_started();
         let tt = 1 + mg_tokens.len();
         let n = tt - 1;
