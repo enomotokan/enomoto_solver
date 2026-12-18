@@ -28,6 +28,7 @@ pub(crate) mod rowsym;
 pub(crate) mod clrsym;
 // 試作 `ENOMOTO_MIP_ROWFOLD` (行だけの色分けで畳んで対称な形の解を作る、analysis/rowfold_20261211)
 pub(crate) mod rowfold;
+pub(crate) mod structype;
 pub(crate) mod carry;
 pub(crate) mod rcrow;
 pub(crate) mod regprobe;
@@ -81,8 +82,10 @@ pub(crate) mod gapalloc;
 mod subb;
 mod alns_cp;
 mod lcgnbr;
+mod minmaxbis;
 mod vblift;
 mod lazyprobe;
+mod binpack;
 pub(crate) mod blocklns;
 pub(crate) mod sympre;
 mod sympre0;
@@ -5847,6 +5850,10 @@ fn carry_prestruct(p: &MipProblem, nets: &[mcf::McfNetwork], mapped: &std::colle
 /// - `vb`: 変数上下限 ([`cuts::VarBounds::from_rows`])。分離 ([`solver::Solver::separate`]) とヒューリスティクス (vbounds) が、
 ///   スレッドごと・呼ぶごとに作っていたのを 1 回にする。結果は変わらない (同じ p の行から作る)。`ENOMOTO_MIP_PRE_VB=0` で作らない
 fn build_prestruct(mut p: MipProblem, _params: &MipParams) -> MipProblem {
+    // 診断 `ENOMOTO_MIP_STRUCTYPE_DEBUG`: 型の判定 ([`structype`]) の結果を出す (動きは変えない)
+    if !_params.submip {
+        structype::debug_print(&p);
+    }
     let mut s = problem::PreStruct::default();
     if env_def!("ENOMOTO_MIP_PRE_VB", "1").is_some() {
         s.vb = Some(std::sync::Arc::new(cuts::VarBounds::from_rows(p.n, &p.is_int, &p.rows, &p.row_lo, &p.row_up)));
@@ -12680,7 +12687,7 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
             proprow::split(prob, verbose);
         }
         let (r, eq, fx, tg) = prelcg::probe_replace(prob, verbose);
-        // 試作 `ENOMOTO_MIP_LIFTSPP` ([`liftspp::lift`]、既定は切): プロービングの含意と集合詰めの行で行を持ち上げ、そろった行を平行な行の併合で 1 本にする
+        // `ENOMOTO_MIP_LIFTSPP` ([`liftspp::lift`]、既定 `m` = min-max の形の行だけ。`=0`・`off` で切): プロービングの含意と集合詰めの行で行を持ち上げ、そろった行を平行な行の併合で 1 本にする
         if liftspp::cut_mode() && r != Some(false) {
             // 試作 `ENOMOTO_MIP_LIFTSPP=c` ([`liftspp::cut_mode`]): 行は書き換えず、持ち上げた行をカットとして溜める (前処理の後に写して求解のカットプールへ)
             let k = liftspp::lift_cuts(prob, verbose);

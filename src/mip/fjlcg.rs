@@ -15,6 +15,8 @@
 //!   予算は成果で伸び縮みする。
 //! - 値の文字 `t` (analysis/rrcpolish_20261213 の 7 節): `p` と同じ口で、新しい暫定解ごとに磨く・磨かずに続けるを成果 ÷ 手間の
 //!   Thompson 抽出で選ぶ ([`PolishSel`])。`p` と一緒に書かなくてよい。
+//! - 値の文字 `y` (試作、既定は切、analysis/structheur_20261218 の優先順 5): min-max の目的の二分の腕 ([`A_MM`]、[`super::minmaxbis`])。
+//!   目的が 1 列 z だけの問題で、z の上限を目標まで締めた問題をスレッドの最良の解から Local-MIP で直す。z が入る行の割合を点数の重みにする。
 //! - (`u`・`v` は消した (2026-12-14、利用者の判断。analysis/rrcpolish_20261213 の 8.1・8.2 節): `u` は `t` の始め方を「観測のない腕を先に
 //!   1 回ずつ試す」(最初の暫定解は磨く) にする形、`v` は `u` に加えて選びの統計を再スタートで引き継ぐ形。RRCMORE なしの c 対 cu が
 //!   1T・4T とも 1.17 倍 (最初の磨きの固定の手間)、v は u より悪かった。戻し方は docs/improvement_history.md の 2026-12-14 の項)
@@ -71,8 +73,11 @@ pub(crate) const A_FJ: usize = 0;
 pub(crate) const A_LM: usize = 1;
 pub(crate) const A_LCG: usize = 2;
 pub(crate) const A_BLK: usize = 3;
-pub(crate) const NARM: usize = 4;
-pub(crate) const ARM_NAMES: [&str; NARM] = ["FJ", "Local-MIP", "LCG", "BLOCKLNS"];
+/// 4 は Gzxc の Lagrange (文字 `g`)、6 は FKBv の FFD/DP (文字 `f`) に割り当て済み (HEAD5、2026-12-18)
+/// 試作 `y` ([`super::minmaxbis`]): min-max の目的の二分
+pub(crate) const A_MM: usize = 5;
+pub(crate) const NARM: usize = 6;
+pub(crate) const ARM_NAMES: [&str; NARM] = ["FJ", "Local-MIP", "LCG", "BLOCKLNS", "(4)", "MINMAX"];
 
 /// 腕の配分 (成果 ÷ 秒の Thompson 抽出)
 #[derive(Default)]
@@ -85,6 +90,8 @@ pub(crate) struct Alloc {
     pub tsecs: [f64; NARM],
     pub tgain: [f64; NARM],
     pub resets: u64,
+    /// 腕の点数の重み (0 は 1 とみなす。試作 `y` の型の割合 s、[`Self::set_weight`])
+    wt: [f64; NARM],
 }
 
 impl Alloc {
@@ -106,7 +113,8 @@ impl Alloc {
             }
             let th = super::hybrid::beta_draw(&self.st[k], &mut self.rng);
             let per = (self.secs[k] / self.st[k].n).max(1e-9);
-            let sc = th / per;
+            let wk = if self.wt[k] > 0.0 { self.wt[k] } else { 1.0 };
+            let sc = wk * th / per;
             if sc > best.1 {
                 best = (k, sc);
             }
@@ -124,6 +132,11 @@ impl Alloc {
         self.n[k][1] += u64::from(r > 0.0);
         self.tsecs[k] += secs;
         self.tgain[k] += r;
+    }
+
+    /// 腕 `k` の点数の重み (試作 `y` の型の割合)
+    pub(crate) fn set_weight(&mut self, k: usize, w: f64) {
+        self.wt[k] = w;
     }
 
     /// 新しい暫定解が来た: 見込みを戻す
