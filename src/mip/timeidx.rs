@@ -416,7 +416,8 @@ impl Rnf {
         }
         let light = twin_has('h');
         let prev = WIN_LIGHT.with(|c| c.replace(light));
-        let res = super::solve_problem(&sub, params, true);
+        // 解なしの打ち切り (250 ノード) で止めない: 最初の解までが仕事
+        let res = super::solver::with_exact_submip(|| super::solve_problem(&sub, params, true));
         WIN_LIGHT.with(|c| c.set(prev));
         let Some(x) = res.x.clone() else {
             // 実行不能と分かったときだけ戻る (時間切れなどは同じ窓をやり直せる)

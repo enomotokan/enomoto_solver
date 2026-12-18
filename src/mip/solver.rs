@@ -7136,6 +7136,17 @@ thread_local! {
     static NODEPRE_EXACT: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
 }
 
+/// `f` を、今の深さ ([`super::heuristics::SUBMIP_DEPTH`]) で作るサブ MIP を解き切るための求解 ([`NODEPRE_EXACT`]) にして呼ぶ
+/// (発見法のサブ MIP の打ち切り (停滞・解なし) を使わない)。試作 `ENOMOTO_MIP_TWIN` の relax-and-fix の窓のサブ MIP が使う
+/// (最初の解までが仕事なので、解なしの打ち切り `ENOMOTO_T_MIP_SUBMIP_NOSOL_CAP` (250 ノード) で止めない)
+pub(crate) fn with_exact_submip<R>(f: impl FnOnce() -> R) -> R {
+    let d = super::heuristics::SUBMIP_DEPTH.with(|d| d.get());
+    let e0 = NODEPRE_EXACT.with(|c| c.replace(Some(d)));
+    let r = f();
+    NODEPRE_EXACT.with(|c| c.set(e0));
+    r
+}
+
 fn nodepre_set_base(p: &MipProblem) {
     let b = super::premarg::totals().map(|(m, t)| ((p.m, p.n, p.nnz), m, t));
     *NODEPRE_BASE.lock().unwrap_or_else(|e| e.into_inner()) = b;
