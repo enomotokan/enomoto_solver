@@ -112,7 +112,8 @@ pub(crate) fn arms_val() -> Option<&'static str> {
 
 /// 近傍 `k` を使うか (0〜2 はいつも、3 は `xo`、4 は `guide`、5 は `rnd_cst`、6 は `graph_cst`、7〜9 は `ENOMOTO_MIP_ALNS_ARMS` の `c` `d` `m`、
 /// 10 は同じく `k` (試作 `LCGNBR`、[`super::lcgnbr`])、11 は空き (試作 `ENOMOTO_MIP_FACLNS` (施設の開閉) の番号。効かずに 2026-12-18 に消した、analysis/structheur_20261218/faclns/README.md)、12 は `ENOMOTO_MIP_ALNS_ARMS` の `b` (試作 `bigm`)、
-/// 17 は同じく `p` (試作の詰め込みの DP、[`super::binpack`])。13〜16 はほかの試作の枠)
+/// 15 は空き (試作 `z` の min-max の目的の二分。効かずに 2026-12-18 に消した、analysis/structheur_20261218/minmax/README.md)、
+/// 17 は同じく `p` (試作の詰め込みの DP、[`super::binpack`])。13・14・16 はほかの試作の枠)
 fn arm_on(k: usize) -> bool {
     match k {
         0..=2 => true,
@@ -179,19 +180,19 @@ impl Adaptive {
 }
 
 pub(crate) const NAMES: [&str; NARM] = [
-    "rins", "random", "graph", "xo", "guide", "rnd_cst", "graph_cst", "crossover", "dins", "mutation", "lcgnbr", "unused11", "bigm", "nb13", "nb14", "nb15", "nb16", "packdp",
+    "rins", "random", "graph", "xo", "guide", "rnd_cst", "graph_cst", "crossover", "dins", "mutation", "lcgnbr", "unused11", "bigm", "nb13", "nb14", "unused15", "nb16", "packdp",
 ];
 pub(crate) const NARM: usize = 18;
 /// `heur_label` (木の中・根のカットの合間)
 pub(crate) const TREE_LABELS: [&str; NARM] = [
     "tree ALNS-CP rins", "tree ALNS-CP random", "tree ALNS-CP graph", "tree ALNS-CP xo", "tree ALNS-CP guide", "tree ALNS-CP rnd_cst", "tree ALNS-CP graph_cst",
     "tree ALNS-CP crossover", "tree ALNS-CP dins", "tree ALNS-CP mutation", "tree ALNS-CP lcgnbr", "tree ALNS-CP unused11", "tree ALNS-CP bigm", "tree ALNS-CP nb13",
-    "tree ALNS-CP nb14", "tree ALNS-CP nb15", "tree ALNS-CP nb16", "tree ALNS-CP packdp",
+    "tree ALNS-CP nb14", "tree ALNS-CP unused15", "tree ALNS-CP nb16", "tree ALNS-CP packdp",
 ];
 const ROOT_LABELS: [&str; NARM] = [
     "root ALNS-CP rins", "root ALNS-CP random", "root ALNS-CP graph", "root ALNS-CP xo", "root ALNS-CP guide", "root ALNS-CP rnd_cst", "root ALNS-CP graph_cst",
     "root ALNS-CP crossover", "root ALNS-CP dins", "root ALNS-CP mutation", "root ALNS-CP lcgnbr", "root ALNS-CP unused11", "root ALNS-CP bigm", "root ALNS-CP nb13",
-    "root ALNS-CP nb14", "root ALNS-CP nb15", "root ALNS-CP nb16", "root ALNS-CP packdp",
+    "root ALNS-CP nb14", "root ALNS-CP unused15", "root ALNS-CP nb16", "root ALNS-CP packdp",
 ];
 
 /// 近傍 `bigm` ([`arms_has`] の `b`) の大 M の離接の行と、型の割合 ([`super::structype::analyze`] の `shares.bigm`)。

@@ -41113,6 +41113,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             None
         });
         self.fj_thread = Some((h, stop));
+        // `FJLCG1T`: 主の暫定解をすぐ渡す (根の LP の間は受け取り口を通らないので、渡さないと worker は自分の悪い解を磨き続ける。
+        // ns1760995 1T: 主の −253.6 が渡らず、worker は −95 → −231 を磨いて 12 本とも主に受け付けられなかった)
+        if super::prechain::baton_on() {
+            self.post_prechain();
+        }
         if self.params.verbose {
             eprintln!("MIP: PRECHAIN: the FJ/Local-MIP threads from the presolve continue at the root (restarts {}, {:.2}s)", self.params.restarts, self.start.elapsed().as_secs_f64());
         }
