@@ -14150,6 +14150,18 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - cargo test は push_checked で通った (4T を含む)。
 - 戻すとき: `ENOMOTO_MIP_IBAGG=0`。
 
+## 2026-12-18: LCG の専用スレッドの根の段の休み (`i`) が、止める合図と求解の期限で起きる (savsched1 が時間の上限を越える件の原因 B、HEAD5 の承認)
+
+- 原因: 既定の `ENOMOTO_MIP_LCGTHREAD=efizow` の `i` では、根の段でほかのスレッドがコアを全部使っている間、
+  LCG のスレッドが前の区切りの秒だけ `sleep` していた。
+  savsched1 では 1 区切りが 132 秒かかり、その後の眠りが合図を見なかった。
+  そのため 4T 種 3 bg の求解の終わりが約 110 秒遅れた (708 秒・714 秒)。gdb で眠りの中にいるのを確かめた。
+- 直し: `park_timeout(min(前の区切りの秒, 期限までの残り))` にし、`stop_join` で join の前に `unpark` する。
+  期限の前の眠りの長さは変わらない。
+- 結果: 直した版の 4T 種 3 bg は 603.8 秒・608.3 秒で、待ちはなかった。
+- 確かめ: check_default は全部一致。fuzz_def.sh の 1T・4T は bad 0 で、既知の REFBAD 1 件だけ。
+- 詳しくは `analysis/rowsymh_20261210/README.md` §11.3。
+
 ## 2026-12-18: 集合詰めの行による持ち上げを min-max の形の行だけ既定で入れる (`ENOMOTO_MIP_LIFTSPP` を既定 `m` に、`=0`・`off` で前の形。利用者の判断・HEAD5 の依頼)
 
 記録: analysis/typegap_20261214/README.md (3.2.4・3.2.8・3.2.9 節)。
@@ -14175,3 +14187,20 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 戻すとき: 消す前の最後の版は 847d555aa。または、コミット「FACLNS の試作のコードを消す」を revert する。
 - 確かめ: check_default 全部一致、push_checked。
 
+## 2026-12-18: 選び方の試しの後に分離の選び方・適応の状態を全部戻す (`ENOMOTO_MIP_CUTSEL_PROBE_ALLBACK` を既定 `s` に、`=0`・`off` で前の形。利用者の判断・HEAD5 の依頼)
+
+記録: analysis/sepstate_20261214/README.md の 9 節。
+- 形 (`src/mip/separation.rs` の `probe_allback`・`probe_all_save`・`probe_all_load`):
+  - 根の選び方の試し (`ENOMOTO_MIP_CUTSEL_PROBE`) は、終わった後に一部の値しか戻していなかった (選びの値・乱数・tableau の記憶・面の頂点の勘定・LP の反復)。
+    `sl`・`sep_adapt`・`cutpar_*`・`sep_pass`・`path_offset` などは、試しの中で動いたまま残っていた。
+  - 既定 `s` では、試しの前に `SepState` をまるごと写し、終わりにそれに戻す。KEEP で勝った側に戻すとき (`probe_restore`・resume) は、その側の終わりの状態をまるごと使う。
+  - `st` (統計の `SepStats` も戻す) は試作のまま。thread_local に置いた状態は戻さない。
+- 結果 (P58、1T、種 1、60 秒):
+  - `s` は 43 問が def と一致した (ノード数まで同じ)。違ったのは 60 秒ぎりぎりの timtab1 だけ (def は 56.4 秒で最適、`s` は時間切れ)。解けた数は 44 → 43。
+  - `st` は道筋を変え、悪くした (mas76 のノード 51537 → 93227、pk1・qiu・timtab1 が時間切れ)。統計の中に判断に使う値が混じっていたため。これは段 2d-1 で状態の側に移す。
+  - ねらいは保守性で、試しの副作用が残る道を閉じること。速さの上の得は見えない。
+- 確かめ:
+  - check_default: 全部一致 (基準は書き直していない)。
+  - fuzz 一式 (`analysis/earlyheur_20261213/fuzz.sh`、1T・4T、highspy 1.16.1): 22 本とも bad 0 (tiny の REFBAD 134 は既知の HiGHS 側)。
+  - cargo test は push_checked で通った (4T を含む)。
+- 戻すとき: `ENOMOTO_MIP_CUTSEL_PROBE_ALLBACK=0`。
