@@ -111,7 +111,7 @@ pub(crate) fn arms_val() -> Option<&'static str> {
 }
 
 /// 近傍 `k` を使うか (0〜2 はいつも、3 は `xo`、4 は `guide`、5 は `rnd_cst`、6 は `graph_cst`、7〜9 は `ENOMOTO_MIP_ALNS_ARMS` の `c` `d` `m`、
-/// 10 は同じく `k` (試作 `LCGNBR`、[`super::lcgnbr`])、11 は `ENOMOTO_MIP_ALNS_ARMS` の `b` (試作 `bigm`))
+/// 10 は同じく `k` (試作 `LCGNBR`、[`super::lcgnbr`])、11 は施設配置 (GtBL の受け持ちの番号。ここでは使わない)、12 は `ENOMOTO_MIP_ALNS_ARMS` の `b` (試作 `bigm`))
 fn arm_on(k: usize) -> bool {
     match k {
         0..=2 => true,
@@ -123,7 +123,7 @@ fn arm_on(k: usize) -> bool {
         8 => arms_has('d'),
         9 => arms_has('m'),
         10 => super::lcgnbr::on(),
-        11 => arms_has('b'),
+        12 => arms_has('b'),
         _ => false,
     }
 }
@@ -173,39 +173,45 @@ impl Adaptive {
     }
 }
 
-pub(crate) const NAMES: [&str; NARM] = ["rins", "random", "graph", "xo", "guide", "rnd_cst", "graph_cst", "crossover", "dins", "mutation", "lcgnbr", "bigm"];
-pub(crate) const NARM: usize = 12;
+pub(crate) const NAMES: [&str; NARM] = ["rins", "random", "graph", "xo", "guide", "rnd_cst", "graph_cst", "crossover", "dins", "mutation", "lcgnbr", "facility", "bigm"];
+pub(crate) const NARM: usize = 13;
 /// `heur_label` (木の中・根のカットの合間)
 pub(crate) const TREE_LABELS: [&str; NARM] = [
     "tree ALNS-CP rins", "tree ALNS-CP random", "tree ALNS-CP graph", "tree ALNS-CP xo", "tree ALNS-CP guide", "tree ALNS-CP rnd_cst", "tree ALNS-CP graph_cst",
-    "tree ALNS-CP crossover", "tree ALNS-CP dins", "tree ALNS-CP mutation", "tree ALNS-CP lcgnbr", "tree ALNS-CP bigm",
+    "tree ALNS-CP crossover", "tree ALNS-CP dins", "tree ALNS-CP mutation", "tree ALNS-CP lcgnbr", "tree ALNS-CP facility", "tree ALNS-CP bigm",
 ];
 const ROOT_LABELS: [&str; NARM] = [
     "root ALNS-CP rins", "root ALNS-CP random", "root ALNS-CP graph", "root ALNS-CP xo", "root ALNS-CP guide", "root ALNS-CP rnd_cst", "root ALNS-CP graph_cst",
-    "root ALNS-CP crossover", "root ALNS-CP dins", "root ALNS-CP mutation", "root ALNS-CP lcgnbr", "root ALNS-CP bigm",
+    "root ALNS-CP crossover", "root ALNS-CP dins", "root ALNS-CP mutation", "root ALNS-CP lcgnbr", "root ALNS-CP facility", "root ALNS-CP bigm",
 ];
 
-/// 近傍 `bigm` ([`arms_has`] の `b`) の大 M の離接の行: 3 本の行で、2 値の列 (整数で境界が [0, 1] の中) が 1 本、ほかの 2 本は 2 値でなく、
-/// その 2 本の係数の和が 0 (S_i − S_j + M y ≤ M の形)。structheur の classify.py と同じ数え方 (型の割合の部品が src/mip/ に届くまでの仮)。
-/// 返り値は (行の番号, その 2 値の列) の並び
-pub(crate) fn bigm_rows(p: &super::problem::MipProblem) -> Vec<(usize, usize)> {
-    let bin = |j: usize| p.is_int[j] && p.col_lo[j] >= 0.0 && p.col_up[j] <= 1.0;
+/// 近傍 `bigm` ([`arms_has`] の `b`) の大 M の離接の行と、型の割合 ([`super::structype::analyze`] の `shares.bigm`)。
+/// 行は型の判定と同じ数え方: 固定の列を除いて 3 本の行で、2 値の列 ([`super::structype::StructType::binary`]) が 1 本、ほかの 2 本の係数の和が 0
+/// (S_i − S_j + M y ≤ M の形)。返り値は ((行の番号, その 2 値の列) の並び, 割合)。割合が 0 なら行も空
+pub(crate) fn bigm_rows(p: &super::problem::MipProblem) -> (Vec<(usize, usize)>, f64) {
+    let st = super::structype::analyze(p);
+    let share = st.shares.bigm;
     let mut out = Vec::new();
+    if share <= 0.0 {
+        return (out, 0.0);
+    }
+    let fixed = |j: usize| p.col_lo[j] >= p.col_up[j];
     for (i, r) in p.rows.iter().enumerate().take(p.m) {
+        let r: Vec<(usize, f64)> = r.iter().copied().filter(|&(j, a)| a != 0.0 && !fixed(j)).collect();
         if r.len() != 3 {
             continue;
         }
-        let nb = r.iter().filter(|&&(j, _)| bin(j)).count();
+        let nb = r.iter().filter(|&&(j, _)| st.binary[j]).count();
         if nb != 1 {
             continue;
         }
-        let o: Vec<f64> = r.iter().filter(|&&(j, _)| !bin(j)).map(|&(_, a)| a).collect();
-        if (o[0] + o[1]).abs() <= 1e-9 * o[0].abs().max(o[1].abs()).max(1.0) {
-            let b = r.iter().find(|&&(j, _)| bin(j)).map(|&(j, _)| j).unwrap();
+        let o: Vec<f64> = r.iter().filter(|&&(j, _)| !st.binary[j]).map(|&(_, a)| a).collect();
+        if (o[0] + o[1]).abs() < 1e-9 {
+            let b = r.iter().find(|&&(j, _)| st.binary[j]).map(|&(j, _)| j).unwrap();
             out.push((i, b));
         }
     }
-    out
+    (out, share)
 }
 
 /// 共有の状態 (プロセスに 1 つ。求解の始めに [`reset`] で初めに戻す)
@@ -277,11 +283,13 @@ pub(crate) struct AlnsCp {
     pub work: [f64; NARM],
     /// 作れなかった近傍 ([`Solver::alns_cp_build`] が None を返した): この求解では UCB の候補から外す (回数も付けない)
     pub off: [bool; NARM],
+    /// 腕の重み (型の割合。初めは 1、構造の近傍 (`bigm`) は最初に作った時に型の割合を置く): UCB の値に掛け、試しの段の巡回は 回数 ÷ 重み で選ぶ
+    pub w: [f64; NARM],
 }
 
 impl AlnsCp {
     pub const fn new() -> Self {
-        AlnsCp { d: [Adaptive::new(); NARM], calls: [0; NARM], avg: [0.0; NARM], solved: [0; NARM], improved: [0; NARM], work: [0.0; NARM], off: [false; NARM] }
+        AlnsCp { d: [Adaptive::new(); NARM], calls: [0; NARM], avg: [0.0; NARM], solved: [0; NARM], improved: [0; NARM], work: [0.0; NARM], off: [false; NARM], w: [1.0; NARM] }
     }
     /// CP-SAT の `GetUCBScore`
     pub fn ucb(&self, k: usize, total: u64) -> f64 {
@@ -301,11 +309,13 @@ impl AlnsCp {
         // 呼んだ回数の一番少ない腕 (同じなら番号の小さい腕) から 1 回ずつ巡回で試す (短い求解でも後ろの番号の腕が選ばれるように)。
         // `=0` では前の形 (番号順に 11 回ずつ) に戻る
         if arms_val().is_some() {
-            if let Some(k) = (0..NARM).filter(|&k| ok(k) && self.calls[k] <= 10).min_by_key(|&k| (self.calls[k], k)) {
+            // 重み ([`AlnsCp::w`]、初めは 1) で割った回数の少ない腕から (重みが全部 1 なら前と同じ順)
+            if let Some(k) = (0..NARM).filter(|&k| ok(k) && self.calls[k] <= 10).min_by(|&a, &b| (self.calls[a] as f64 / self.w[a]).total_cmp(&(self.calls[b] as f64 / self.w[b])).then(a.cmp(&b))) {
                 return k;
             }
         }
-        (0..NARM).filter(|&k| ok(k)).max_by(|&a, &b| self.ucb(a, total).total_cmp(&self.ucb(b, total)).then(b.cmp(&a))).unwrap()
+        let score = |k: usize| if self.w[k] == 1.0 { self.ucb(k, total) } else { self.w[k] * self.ucb(k, total) };
+        (0..NARM).filter(|&k| ok(k)).max_by(|&a, &b| score(a).total_cmp(&score(b)).then(b.cmp(&a))).unwrap()
     }
     pub fn add_gain(&mut self, k: usize, gain: f64) {
         self.calls[k] += 1;
@@ -552,9 +562,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                 }))
             }
-            11 => {
+            12 => {
                 // bigm ([`bigm_rows`]): 大 M の行の動ける 2 値を、同じ非 2 値の列でつながる塊として幅優先で外す
-                let rows = bigm_rows(p);
+                // 型の割合 (`structype` の bigm) が 0 なら作らない (この求解では候補から外れる)。割合は腕の重み ([`AlnsCp::w`]) にする
+                let (rows, share) = bigm_rows(p);
+                state().w[k] = share;
+                if rows.is_empty() {
+                    return None;
+                }
                 let mut is_free = vec![false; p.n];
                 for &j in free {
                     is_free[j] = true;
