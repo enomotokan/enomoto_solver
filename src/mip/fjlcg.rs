@@ -73,7 +73,7 @@ pub(crate) const A_FJ: usize = 0;
 pub(crate) const A_LM: usize = 1;
 pub(crate) const A_LCG: usize = 2;
 pub(crate) const A_BLK: usize = 3;
-/// 4 は Gzxc の Lagrange (文字 `g`)、6 は FKBv の FFD/DP (文字 `f`) に割り当て済み (HEAD5、2026-12-18)。7 は FK7C の時間の窓 (relax-and-fix)。
+/// 4 は Gzxc の Lagrange (文字 `g`。2026-12-18 に閉じて消した、番号は空き)、6 は FKBv の FFD/DP (文字 `f`) に割り当て済み (HEAD5、2026-12-18)。7 は FK7C の時間の窓 (relax-and-fix)。
 /// 4・6・7 は [`XArm`] の口 ([`xarms`] に登録する) で回す
 pub(crate) const A_LAGR: usize = 4;
 /// 試作 `y` ([`super::minmaxbis`]): min-max の目的の二分
@@ -131,10 +131,7 @@ pub(crate) fn xarms(sp: &MipProblem, seed: u64) -> Vec<(usize, Box<dyn XArm>, f6
     let mut v: Vec<(usize, Box<dyn XArm>, f64)> = Vec::new();
     let st = std::cell::OnceCell::new();
     let _st = || st.get_or_init(|| super::structype::analyze(sp));
-    // 例 (各担当が 1 行ずつ足す):
-    if let Some((a, w)) = super::lagsc::xarm(sp, _st(), seed) {
-        v.push((A_LAGR, a, w));
-    }
+    // 例 (各担当が 1 行ずつ足す)。腕 4 (Gzxc の Lagrange、文字 `g`) は 2026-12-18 に閉じて消した (analysis/structheur_20261218/lagrange.md)。
     if let Some((a, w)) = super::binpack::xarm(sp, _st(), seed) {
         v.push((A_BINPACK, a, w));
     }
