@@ -14218,3 +14218,17 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - fuzz 一式 (`analysis/earlyheur_20261213/fuzz.sh`、1T・4T、highspy 1.16.1): 22 本とも bad 0 (tiny の REFBAD 134 は既知の HiGHS 側)。
   - cargo test は push_checked で通った (4T を含む)。
 - 戻すとき: `ENOMOTO_MIP_CUTSEL_PROBE_ALLBACK=0`。
+
+## 2026-12-18: 試作 `ENOMOTO_MIP_RRCMORE` (根の被約費用のサブ MIP を、下界か暫定値が良くなっている間ノード上限を延ばして続ける) のコードを消した (利用者の判断「不要な仕組みは消す」・HEAD5 の依頼)
+
+記録: analysis/rrcpolish_20261213 の 8.2 節。
+- 消した理由: 既定の `c` と比べて得が見えず、そもそもほとんど動かない。
+  - P58 1T 60 秒の cm/c は 1.002 [0.985, 1.019]、4T は 0.971 [0.937, 1.007]、lcgproof 4T 300 秒は 1.044 [0.896, 1.217]。
+    gapb 32 問 4T 300 秒 (種 1・2) は良 18・悪 21・同じ 21 で、悪い側 (jarama・trento1・brazil3・milo) はログで見ると RRCMORE が動いておらず、4T の揺れ。
+  - P58 と gapb の 90 問を 1T 300 秒・種 1・LOG で数えると、RRCMORE の行が出たのは 2 問だけ。続けたのは neos-860300 の 1 問 (3 回、解は見つからず)。
+    そこでも c と同じ最適 3201 (根、節点 1) で、時間は c 24.5 秒・cm 27.4 秒。neos-1456979 は 250 節点で止めて c と同じ結果。
+  - 「成果 ÷ 手間」で続けを決める直しは、効く所が無いので作らない。
+- 消したもの: heuristics.rs の `rrc_more`・`RRC_EXT` と `root_reduced_cost_inner` での立て下ろし、solver.rs の `MipParams::node_ext`、
+  `rrc_ck`・`rrc_nosol`、`rrc_nosol_continue`、ノード上限での延長。`ENOMOTO_MIP_RRCMORE` を渡しても何も起きない。
+- 戻すとき: この項のコミットを revert する。RRCMORE を入れたのは ad0920532。
+- 確かめ: check_default 全部一致 (RRCMORE は既定の道を通らない。analysis/rrcpolish_20261213/check/check_default_rrcmore_removed.out)、cargo test (push_checked、4T を含む)。
