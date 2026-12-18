@@ -5,7 +5,7 @@
 - raw: 元の問題の LP (HiGHS、前処理なし)
 - ours: 当方の前処理の後の問題 (`ENOMOTO_MIP_DEBUG_PRESOLVED_MPS`、最初の前処理の後・再スタートの前) の LP を HiGHS で (前処理なし) 解いた値
 - highs: HiGHS の MIP の前処理 (`presolve()`、既定の規則) の後の LP
-- scip: SCIP の根の LP (前処理の後、カット・発見的解法・再スタートなし、ノード 1 の根の下界 `getDualboundRoot`)
+- scip: SCIP の根の LP (前処理の後、カット・発見的解法・再スタート・強分枝なし、ノード 1 の根の下界 `getDualboundRoot`)
 1 スレッド。各段の時間の上限は TL 秒 (既定 600)。"""
 import json, os, subprocess, sys, time
 from pathlib import Path
@@ -78,7 +78,8 @@ def scip(mps):
     m = pyscipopt.Model(); m.hideOutput(); m.readProblem(str(mps))
     m.setParam("limits/time", TL); m.setParam("limits/nodes", 1); m.setParam("parallel/maxnthreads", 1)
     m.setSeparating(pyscipopt.SCIP_PARAMSETTING.OFF); m.setHeuristics(pyscipopt.SCIP_PARAMSETTING.OFF)
-    m.setParam("presolving/maxrestarts", 0); m.setParam("branching/relpscost/sbiterquot", 0.0)
+    # 強分枝は根の下界を動かす (子の結果で根の下界を上げる) ので、強分枝をしない leastinf を最も先にする。伝播は既定のまま
+    m.setParam("presolving/maxrestarts", 0); m.setParam("branching/leastinf/priority", 10**8)
     m.optimize()
     st = m.getStatus()
     try:
