@@ -8957,7 +8957,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let t0 = std::time::Instant::now();
         // 試作 `ENOMOTO_MIP_DEPDROP` の `c`: 消した従属な等式を行の後ろ (番号 p.m 以降) に足した問題で網を探す。網の節点の流量保存の行が
         // 1 本でも欠けると検出は 'inconsistent' で失敗する (nu25-pr12: 81 品種それぞれの 1 本、analysis/nodewarm_20261129 の 13 節)
-        let (nets, st) = match self.smat.depdrop_aux.as_deref() {
+        // 求解の期限を、網の検出の中でも見る ([`super::mcf::extract`] は期限を過ぎると網なしで抜け、fail 'deadline' を返す)
+        let dl = sep_deadline(self.deadline);
+        let (nets, st) = crate::cancel::with_deadline(dl, || match self.smat.depdrop_aux.as_deref() {
             Some(aux) => {
                 let p = self.p;
                 let aug = super::MipProblem::from_rows(
@@ -8974,7 +8976,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 super::mcf::extract(&aug)
             }
             None => super::mcf::extract(self.p),
-        };
+        });
         if env_str!("ENOMOTO_MIP_DEBUG_MCF").is_some() || env_str!("ENOMOTO_MIP_LOG").is_some() {
             let desc: Vec<String> = nets.iter().map(|g| format!("{}n/{}a({}uncap)/{}k{}", g.nnodes, g.narcs(), g.nuncap, g.ncom, if g.directed { "" } else { "/undir" })).collect();
             eprintln!(
@@ -9001,7 +9003,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             );
         }
         let nets = std::sync::Arc::new(nets);
-        self.smat.mcf_nets = Some(nets.clone());
+        // 期限で途中で抜けた検出は控えない (次に呼ばれたら探し直す)
+        if st.fail != "deadline" {
+            self.smat.mcf_nets = Some(nets.clone());
+        }
         nets
     }
 
