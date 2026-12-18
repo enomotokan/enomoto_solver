@@ -166,8 +166,8 @@ CPLEX の polishing (Rothberg 2007) と Gurobi の PartitionPlace は、型を�
 
 | 型 | 既にあるもの | 足りないもの |
 |---|---|---|
-| 被覆・分割・詰め | FJ / FJ2、Local-MIP (lift, breakthrough)、heur_scip の clique_heur, locks_heur、LCG (clique 伝播)、ALNS-CP の graph 近傍 | Lagrange (CFT / Wedelin)。行を保つ 2-flip / swap の手 (Umetani) |
-| 割り当て・GAP | GAPALLOC、Local-MIP、FJLCG | MTHG、ejection chain、分割行の中の swap / shift の手 |
+| 被覆・分割・詰め | FJ / FJ2、Local-MIP (lift, breakthrough、**集合分割の行の中の入れ替え `LMIP_SWAP` (既定、cand1113)**)、heur_scip の clique_heur, locks_heur、LCG (clique 伝播)、ALNS-CP の graph 近傍 | Lagrange (CFT / Wedelin)。FJ の側の行を保つ手。分割行どうしをまたぐ 2 段の交換 (ejection chain) |
+| 割り当て・GAP | GAPALLOC、Local-MIP、FJLCG | MTHG、ejection chain、2 つの割り当てを互いに取り替える手 (行 2 本の swap) |
 | 施設配置 | vbounds_heur, vbounds01、RENS / RINS | 開閉の add/drop/swap と、x を LP で解き直す手 |
 | ロットサイズ・時間 | T1PRIMAL、TPRE、ALNS-CP の rins / dins | 時間の窓の relax-and-fix / fix-and-optimize (時間の添字の検出も) |
 | 大 M・スケジューリング | heur_shift (shifting)、LCG、alldiff | 2 値の反転 + 連続の LP 修復 (indicator 型の手) |
@@ -202,7 +202,8 @@ CPLEX の polishing (Rothberg 2007) と Gurobi の PartitionPlace は、型を�
 
 ### 補足
 
-- **1 位を先頭にした理由**: 当たる問題が最も多く、解なしとギャップの負けの両方に当たる。行の情報はもうあり、Local-MIP の手を 1 つ足すだけで済む。比較相手 (HiGHS 1.16、SCIP 10) はどちらもこの型の交換の手を持たない。ただし Local-MIP の lift 手は、分割行の中の 1 列の 0→1 を許さない (等式が崩れる)。そのため、**対の手がないことが、satellites2 などで止まる原因になっている見込みがある** (未確認。実装前に 1 問で確かめる)。
+- **1 位を先頭にした理由**: 当たる問題が最も多く、解なしとギャップの負けの両方に当たる。比較相手 (HiGHS 1.16、SCIP 10) はどちらもこの型の交換の手を持たない。
+- **訂正 (2026-12-18、送った後に気づいた)**: 初めの版で「Local-MIP には分割行を保つ対の手がない」と書いたのは誤り。Local-MIP には `ENOMOTO_MIP_LMIP_SWAP` (src/mip/localmip/swap.rs、2026-11-12 から既定、analysis/binheur_20261111) があり、集合分割の行 (等式・0-1・係数が同じ・Σ = 1) の中で 1 を立てる列を入れ替える組の手を、違反行の tight move に相手を付ける形ですでに持っている。したがって 1 位の中身は「足す」ではなく、(a) FJ の側に同じ手がないこと、(b) 2 つの割り当てを互いに取り替える手 (2 本の分割行で同時に入れ替える swap) と ejection chain がないこと、(c) 今の組の手が違反行の tight move から始まる (違反がない時は目的の行からだけ) ので、目的を良くする入れ替えの探し方が狭いこと、のどれが止まりの元かを 1 問で確かめてから決める (GZRx の受け持ち、12-18 から)。
 - 2 位は、報告 (12-11) の 2 位と同じ系統。報告が書くとおり、rail01 と rail02 は純粋な被覆ではない (aggregation が 44%)。そのため、効くのは nursesched や highschool のような被覆・分割が 9 割を超える問題のほうになる見込み。
 - **作らない方がよいもの**: 塊ごとの LNS (BLOCKLNS)。分解の検出ができておらず、閉じた結果もある。分解が要る PADM / DPS も同じ理由で後に回す。
 
@@ -227,3 +228,19 @@ python3 -I shtypes.py <作業 dir>
 ```
 
 `shtypes.py` は `types.py` という名前だと標準ライブラリを隠すので、この名前にした。
+
+## 7. 型の判定の部品 (src/mip/structype.rs、2026-12-18)
+
+HEAD5 の依頼 (利用者の依頼「構造を使う解探しをそれぞれ試作」) を受けて、優先順 1〜8 の試作で共通に使う部品として、2 節の判定を Rust に移した。
+
+- `structype::analyze(p: &MipProblem) -> StructType` は、O(非零の数) で次を返す。
+  - `row_class`: 行ごとの型。MIPLIB 2017 の 17 種類 (`RowClass`)。
+  - `class_count`、`class_share(c)`: 型ごとの数と割合。
+  - `shares`: 型の割合 (`TypeShares`)。欄は setppc、assign、gap、facility、arc、knap、bigm、edge、minmax、vb、general で、どれも 0〜1。`named()` で名前と値の組になる。
+  - `partition_rows`、`partition_deg`: 集合分割の行と、列ごとに入っている集合分割の行の数。
+  - `binary`: 2 値の列か。
+- 診断 `ENOMOTO_MIP_STRUCTYPE_DEBUG=1`: 前処理の最後 (`build_prestruct` の入口、サブ MIP は除く) で 2 行出す。動きは変えない。
+- Python 版と比べた結果:
+  - glass4 と kakapo は全部の欄が一致した。
+  - satellites2-60-fs は行の型と arc の割合が違った。原因は判定の違いではなく、比べた問題の段の違い。Rust は従属な等式を消す前 (DEPDROP の前) の行で数え、Python は消した後の書き出し (`DUMP_PRESOLVED3`) で数えている (行が 14650 と 14061)。
+- 直した誤り: Python 版は、Σ x ≥ 1 の被覆の行を ≤ の向きに直してから調べていたので、invariant knapsack と判定していた。被覆を先に見るように直した (`classify.py` も同じに直した)。どちらも「被覆・分割・詰め」の集まりに入るので、3 節の表の数は変わらない。

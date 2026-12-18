@@ -64,6 +64,10 @@ def rclass(i):
                 b = U - sum(a for _, a in r if a < 0)
                 return "set partitioning" if abs(b - 1) < 1e-9 else "cardinality"
             return "equation knapsack"
+        # 片側 ≥ の行で、補変数込みで Σ y ≥ 1 なら被覆 (≤ の向きに直すと invariant knapsack に見えるので先に見る。
+        # 2026-12-18 に直した。直す前の表は被覆を invariant knapsack に数えていたが、どちらも「被覆・分割・詰め」の集まりなので表の数は変わらない)
+        if U == math.inf and all(abs(abs(a) - 1) < 1e-12 for _, a in r) and abs(L - sum(a for _, a in r if a < 0) - 1) < 1e-9:
+            return "set covering"
         sides = []
         if U < math.inf: sides.append(side(1, U))
         if L > -math.inf: sides.append(side(-1, -L))
