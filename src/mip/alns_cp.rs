@@ -111,7 +111,8 @@ pub(crate) fn arms_val() -> Option<&'static str> {
 }
 
 /// 近傍 `k` を使うか (0〜2 はいつも、3 は `xo`、4 は `guide`、5 は `rnd_cst`、6 は `graph_cst`、7〜9 は `ENOMOTO_MIP_ALNS_ARMS` の `c` `d` `m`、
-/// 10 は同じく `k` (試作 `LCGNBR`、[`super::lcgnbr`])、11 は試作 `ENOMOTO_MIP_FACLNS` (施設の開閉、[`super::faclns`])、12 は `ENOMOTO_MIP_ALNS_ARMS` の `b` (試作 `bigm`))
+/// 10 は同じく `k` (試作 `LCGNBR`、[`super::lcgnbr`])、11 は空き (試作 `ENOMOTO_MIP_FACLNS` (施設の開閉) の番号。効かずに 2026-12-18 に消した、analysis/structheur_20261218/faclns/README.md)、12 は `ENOMOTO_MIP_ALNS_ARMS` の `b` (試作 `bigm`)、
+/// 17 は同じく `p` (試作の詰め込みの DP、[`super::binpack`])。13〜16 はほかの試作の枠)
 fn arm_on(k: usize) -> bool {
     match k {
         0..=2 => true,
@@ -123,8 +124,9 @@ fn arm_on(k: usize) -> bool {
         8 => arms_has('d'),
         9 => arms_has('m'),
         10 => super::lcgnbr::on(),
-        11 => super::faclns::on(),
+        11 => false,
         12 => arms_has('b'),
+        17 => arms_has('p'),
         _ => false,
     }
 }
@@ -137,6 +139,8 @@ pub(crate) enum Nbhd {
     Problem { sub: super::problem::MipProblem, size: usize },
     /// [`Nbhd::Relax`] と同じく外す整数列 (1 つ目)。加えて、2 つ目の 2 値を反転した暫定解をサブ MIP の根の FJ2 の出発点に渡す (`bigm`)
     RelaxFlip(Vec<usize>, Vec<usize>),
+    /// サブ MIP を使わず、近傍の中で直した解をそのまま渡す (詰め込みの DP: packdp)。直せなければ `None`
+    Direct(Option<Vec<f64>>),
 }
 
 /// CP-SAT の `AdaptiveParameterValue`
@@ -174,16 +178,20 @@ impl Adaptive {
     }
 }
 
-pub(crate) const NAMES: [&str; NARM] = ["rins", "random", "graph", "xo", "guide", "rnd_cst", "graph_cst", "crossover", "dins", "mutation", "lcgnbr", "facility", "bigm"];
-pub(crate) const NARM: usize = 13;
+pub(crate) const NAMES: [&str; NARM] = [
+    "rins", "random", "graph", "xo", "guide", "rnd_cst", "graph_cst", "crossover", "dins", "mutation", "lcgnbr", "unused11", "bigm", "nb13", "nb14", "nb15", "nb16", "packdp",
+];
+pub(crate) const NARM: usize = 18;
 /// `heur_label` (木の中・根のカットの合間)
 pub(crate) const TREE_LABELS: [&str; NARM] = [
     "tree ALNS-CP rins", "tree ALNS-CP random", "tree ALNS-CP graph", "tree ALNS-CP xo", "tree ALNS-CP guide", "tree ALNS-CP rnd_cst", "tree ALNS-CP graph_cst",
-    "tree ALNS-CP crossover", "tree ALNS-CP dins", "tree ALNS-CP mutation", "tree ALNS-CP lcgnbr", "tree ALNS-CP facility", "tree ALNS-CP bigm",
+    "tree ALNS-CP crossover", "tree ALNS-CP dins", "tree ALNS-CP mutation", "tree ALNS-CP lcgnbr", "tree ALNS-CP unused11", "tree ALNS-CP bigm", "tree ALNS-CP nb13",
+    "tree ALNS-CP nb14", "tree ALNS-CP nb15", "tree ALNS-CP nb16", "tree ALNS-CP packdp",
 ];
 const ROOT_LABELS: [&str; NARM] = [
     "root ALNS-CP rins", "root ALNS-CP random", "root ALNS-CP graph", "root ALNS-CP xo", "root ALNS-CP guide", "root ALNS-CP rnd_cst", "root ALNS-CP graph_cst",
-    "root ALNS-CP crossover", "root ALNS-CP dins", "root ALNS-CP mutation", "root ALNS-CP lcgnbr", "root ALNS-CP facility", "root ALNS-CP bigm",
+    "root ALNS-CP crossover", "root ALNS-CP dins", "root ALNS-CP mutation", "root ALNS-CP lcgnbr", "root ALNS-CP unused11", "root ALNS-CP bigm", "root ALNS-CP nb13",
+    "root ALNS-CP nb14", "root ALNS-CP nb15", "root ALNS-CP nb16", "root ALNS-CP packdp",
 ];
 
 /// 近傍 `bigm` ([`arms_has`] の `b`) の大 M の離接の行と、型の割合 ([`super::structype::analyze`] の `shares.bigm`)。
@@ -247,10 +255,6 @@ pub(crate) fn summary() {
     if arms_val().is_some() {
         let v: Vec<String> = (0..NARM).filter(|&k| arm_on(k)).map(|k| format!("{} {}/{}/{:.2}", NAMES[k], s.calls[k], s.improved[k], s.work[k])).collect();
         eprintln!("ALNS-CP arms (calls/improved/work): {}", v.join(", "));
-        if super::faclns::on() {
-            let m: Vec<u64> = super::faclns::MOVES.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
-            eprintln!("MIP: FACLNS moves add {} drop {} swap {}", m[0], m[1], m[2]);
-        }
         if super::lcgnbr::on() {
             let w: Vec<u64> = super::lcgnbr::WHY.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
             eprintln!("MIP: LCGNBR: activity looked up {} times: 1T engine none {} tainted {} no conflicts {}, 4T copy none {}, usable {}", w.iter().sum::<u64>(), w[0], w[1], w[2], w[3], w[4]);
@@ -268,9 +272,6 @@ pub(crate) fn reset() {
         *s = AlnsCp::new();
     }
     for c in &HINT_STATS {
-        c.store(0, std::sync::atomic::Ordering::Relaxed);
-    }
-    for c in &super::faclns::MOVES {
         c.store(0, std::sync::atomic::Ordering::Relaxed);
     }
 }
@@ -337,7 +338,7 @@ impl AlnsCp {
 
 impl<'a, L: MipLp> Solver<'a, L> {
     /// 乱数の並べ替え (Fisher–Yates、[`Solver::rand`] を使うので種で決まる)
-    pub(super) fn alns_cp_shuffle(&mut self, v: &mut [usize]) {
+    fn alns_cp_shuffle(&mut self, v: &mut [usize]) {
         for i in (1..v.len()).rev() {
             let j = ((self.rand() * (i + 1) as f64) as usize).min(i);
             v.swap(i, j);
@@ -556,7 +557,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let p = self.p;
         let target = ((d * free.len() as f64).ceil() as usize).clamp(1, free.len());
         match k {
-            11 => self.faclns_build(d, free, x, inc),
             10 => {
                 // 試作 `LCGNBR` ([`super::lcgnbr`]): 主の LCG の探索役の活動度の高い列から外す (情報のない回は [`pick_with`] が選ばない)
                 // 選んだ後に情報が消えた (まれ) ときは、None (この求解で候補から外れる) ではなく乱数の近傍で代える
@@ -671,12 +671,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 sub.col_up = up;
                 Some(Nbhd::Problem { sub, size: v.len() })
             }
+            17 => {
+                // 試作の詰め込みの DP ([`super::binpack`]): 暫定解の箱を DP で詰め直して減らす。形がなければ None (この求解では選ばない)
+                let seed = self.params.seed ^ (state().calls[17].wrapping_mul(0x9E37_79B9_7F4A_7C15));
+                self.binpack_direct(inc, seed).map(Nbhd::Direct)
+            }
             _ => Some(Nbhd::Relax(self.alns_cp_relax(k, free, target, x, inc))),
         }
     }
 
     /// `relax` 以外の動ける整数列 `free` を暫定解の値に固定した境界 (大域の境界から)
-    pub(super) fn alns_cp_fix_rest(&self, free: &[usize], relax: &[usize], inc: &[f64]) -> (Vec<f64>, Vec<f64>) {
+    fn alns_cp_fix_rest(&self, free: &[usize], relax: &[usize], inc: &[f64]) -> (Vec<f64>, Vec<f64>) {
         let (mut lo, mut up) = (self.dom.global_lo.clone(), self.dom.global_up.clone());
         let mut keep = vec![false; self.p.n];
         for &j in relax {
@@ -707,6 +712,27 @@ impl<'a, L: MipLp> Solver<'a, L> {
             state().off[k] = true;
             return false;
         };
+        // サブ MIP を使わない近傍 (packdp): 直した解をそのまま渡し、同じ尺度 (目的の改善の割合 ÷ (1 + 手間)) で数える
+        if let Nbhd::Direct(sol) = nb {
+            let t0 = crate::ticks::total();
+            let acc = sol.is_some_and(|y| self.try_incumbent(y));
+            let dt = (crate::ticks::total() - t0) / 1e9;
+            let z1 = self.incumbent.as_ref().map_or(z0, |(z, _)| *z);
+            let mut s = state();
+            if z1 < z0 {
+                s.d[k].increase();
+                s.solved[k] += 1;
+                s.improved[k] += 1;
+            } else {
+                s.d[k].decrease();
+            }
+            s.work[k] += dt;
+            s.add_gain(k, ((z0 - z1) / z0.abs().max(1.0)).max(0.0) / (1.0 + dt));
+            if self.params.verbose {
+                eprintln!("MIP:   ALNS-CP tid {} {} direct improved {acc} z {z0:.6e} -> {z1:.6e} dtick {dt:.3}", self.pool_tid, NAMES[k]);
+            }
+            return acc && z1 < z0;
+        }
         // `ENOMOTO_MIP_ALNS_HINT` ([`hint_on`]): 暫定解をサブ MIP に渡す (サブ MIP の前処理の後の空間に写して根で使う。使われなければ下で消す)
         let mut flip_hint: Option<Vec<f64>> = None;
         let (sub, size) = match nb {
@@ -730,6 +756,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 (sub, relax.len())
             }
             Nbhd::Problem { sub, size } => (sub, size),
+            Nbhd::Direct(_) => unreachable!(),
         };
         let t0 = crate::ticks::total();
         let w0 = std::time::Instant::now();

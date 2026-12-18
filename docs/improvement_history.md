@@ -14150,6 +14150,18 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - cargo test は push_checked で通った (4T を含む)。
 - 戻すとき: `ENOMOTO_MIP_IBAGG=0`。
 
+## 2026-12-18: LCG の専用スレッドの根の段の休み (`i`) が、止める合図と求解の期限で起きる (savsched1 が時間の上限を越える件の原因 B、HEAD5 の承認)
+
+- 原因: 既定の `ENOMOTO_MIP_LCGTHREAD=efizow` の `i` では、根の段でほかのスレッドがコアを全部使っている間、
+  LCG のスレッドが前の区切りの秒だけ `sleep` していた。
+  savsched1 では 1 区切りが 132 秒かかり、その後の眠りが合図を見なかった。
+  そのため 4T 種 3 bg の求解の終わりが約 110 秒遅れた (708 秒・714 秒)。gdb で眠りの中にいるのを確かめた。
+- 直し: `park_timeout(min(前の区切りの秒, 期限までの残り))` にし、`stop_join` で join の前に `unpark` する。
+  期限の前の眠りの長さは変わらない。
+- 結果: 直した版の 4T 種 3 bg は 603.8 秒・608.3 秒で、待ちはなかった。
+- 確かめ: check_default は全部一致。fuzz_def.sh の 1T・4T は bad 0 で、既知の REFBAD 1 件だけ。
+- 詳しくは `analysis/rowsymh_20261210/README.md` §11.3。
+
 ## 2026-12-18: 集合詰めの行による持ち上げを min-max の形の行だけ既定で入れる (`ENOMOTO_MIP_LIFTSPP` を既定 `m` に、`=0`・`off` で前の形。利用者の判断・HEAD5 の依頼)
 
 記録: analysis/typegap_20261214/README.md (3.2.4・3.2.8・3.2.9 節)。
@@ -14161,6 +14173,19 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   (種 1・2 合わせて 1T 1.000、4T 1.000)。解けた数は減らない。全部の行に当てる `=1` は P58 で 1T 1.116・4T 1.082 の損だった (worse_dual3 の 4 節)。
 - 確かめ: check_default 全部一致、fuzz 1T・4T 全部 bad 0、cargo test 544 passed。
 - 戻すとき: `ENOMOTO_MIP_LIFTSPP=0`。既定の値は `src/mip/liftspp.rs` の `on`・`minmax_only`。
+
+## 2026-12-18: 試作 `ENOMOTO_MIP_FACLNS` (施設配置の開閉の手、ALNS-CP の近傍 11 番) を打ち切り、コードを消した (HEAD5 の指示・利用者の方針「不要な仕組みは消す」)
+
+記録: analysis/structheur_20261218/faclns/README.md。
+- 中身: 構造を使う解探しの優先順 4。暫定解の施設 (変数上限の行か IBAGG の型の行で 2 本以上の列を縛る 0-1 列) に add / drop / swap の 1 手を加えて固定し、
+  まわりの整数列を難しさ d で外したサブ MIP。入るかは型の部品 `structype` の施設配置の割合で決めた。
+- 結果 (種 1、300 秒):
+  - 施設の近傍は map10 (1T・4T)・momentum1 (4T) で 38 回呼ばれ、改善 0。同じ回で、ほかの近傍は改善している。
+  - 当たる 5 問のうち neos-848589・irish-electricity・neos-5104907-jarama では、ALNS-CP がそもそも回らない (根が終わらないか、暫定解がない)。
+  - 施設を全部開く出発点は、5 問とも施設の数の行 (Σy = p・≤ p) があって実行不能。
+- 消したもの: src/mip/faclns.rs、`Solver::faclns`、ALNS-CP の 11 番の入口。11 番は空き番号として残した (名前 `unused11`、NARM は 13 のまま)。
+- 戻すとき: 消す前の最後の版は 847d555aa。または、コミット「FACLNS の試作のコードを消す」を revert する。
+- 確かめ: check_default 全部一致、push_checked。
 
 ## 2026-12-18: 選び方の試しの後に分離の選び方・適応の状態を全部戻す (`ENOMOTO_MIP_CUTSEL_PROBE_ALLBACK` を既定 `s` に、`=0`・`off` で前の形。利用者の判断・HEAD5 の依頼)
 
