@@ -115,7 +115,8 @@ pub(crate) struct TypeShares {
     pub(crate) assign: f64,
     /// 一般化割り当て (GAP): 2 値の列のうち、割り当ての列で容量の行 (knapsack, invariant knapsack, bin packing, mixed binary) にも入る列の割合
     pub(crate) gap: f64,
-    /// 施設配置: 変数上限の行で 2 本以上の列を縛る 2 値の列 y の、縛られる列の (固定でない列の中の) 割合
+    /// 施設配置: 変数上限の行で 2 本以上の列を縛る 2 値の列 y と、集約した結びつきの行 (Σ a x ≤ M y + b、2 値の列 1 本と逆の向きの
+    /// 2 値でない列 2 本以上) の y に縛られる列の、(固定でない列の中の) 割合
     pub(crate) facility: f64,
     /// 流れの保存: ちょうど 2 本の等式の行に、符号が逆で大きさが同じ係数で入る列 (弧) の割合
     pub(crate) arc: f64,
@@ -373,6 +374,31 @@ pub(crate) fn analyze(p: &MipProblem) -> StructType {
         }
     }
     let mut fl_x = vec![false; n];
+    // 集約した結びつきの行 (IBAGG の型、Σ a_j x_j ≤ M y + b): 2 値の列 y が 1 本だけで、ほかの列 (2 本以上、2 値でない) の係数がどれも
+    // y と逆の向き (≤ の形に直して x は正、y は負)。y = 0 で x を全部 b 以下に締めるので、x は y に縛られる (変数上限の行の集約形)。
+    // neos-848589 では変数上限の行がなく、この形の行だけで施設配置の割合が 0 になっていた (GtBL の施設配置の近傍が回らない。2026-12-18)
+    for &i in &live {
+        let r = &rows_f[i];
+        if r.len() < 3 {
+            continue;
+        }
+        let ys: Vec<usize> = (0..r.len()).filter(|&k| binary[r[k].0]).collect();
+        if ys.len() != 1 {
+            continue;
+        }
+        let ay = r[ys[0]].1;
+        let up_side = p.row_up[i] < f64::INFINITY;
+        let lo_side = p.row_lo[i] > f64::NEG_INFINITY;
+        // ≤ の側: x は正・y は負。≥ の側: x は負・y は正 (符号を返すと同じ形)
+        let ok = |sgn: f64| sgn * ay < 0.0 && r.iter().enumerate().all(|(k, &(_, a))| k == ys[0] || sgn * a > 0.0);
+        if (up_side && ok(1.0)) || (lo_side && ok(-1.0)) {
+            for (k, &(j, _)) in r.iter().enumerate() {
+                if k != ys[0] {
+                    fl_x[j] = true;
+                }
+            }
+        }
+    }
     for y in 0..n {
         let v = &mut partner[y];
         v.sort_unstable();
@@ -488,6 +514,25 @@ mod tests {
         assert!((st.shares.assign - 0.75).abs() < 1e-12);
         assert!((st.shares.gap - 0.75).abs() < 1e-12);
         assert!(st.shares.minmax > 0.0);
+    }
+
+    #[test]
+    fn aggregated_linking_row_counts_as_facility() {
+        // x0 + 2 x1 + 3 x2 ≤ 10 y (y = 列 3、2 値)。x は連続 [0, 10]
+        let inf = f64::INFINITY;
+        let p = MipProblem::from_rows(
+            vec![0.0; 4],
+            vec![10.0, 10.0, 10.0, 1.0],
+            vec![0.0, 0.0, 0.0, 1.0],
+            0.0,
+            1.0,
+            vec![false, false, false, true],
+            vec![vec![(0, 1.0), (1, 2.0), (2, 3.0), (3, -10.0)], vec![(0, 1.0), (1, 1.0), (2, 1.0)]],
+            vec![-inf, 1.0],
+            vec![0.0, inf],
+        );
+        let st = analyze(&p);
+        assert!((st.shares.facility - 0.75).abs() < 1e-12, "{}", st.shares.facility);
     }
 
     #[test]
