@@ -2232,6 +2232,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// `ENOMOTO_MIP_MEMCAP` の段 3 で、木を分け合う従としてこのスレッドが退いたか ([`Solver::memcap_stop`])。
     /// 退く従は残ったノードを共有の待ち行列に返し、働いている数 (`busy`) から抜ける ([`Solver::finish_limit`])
     mem_retire: std::cell::Cell<bool>,
+    /// 主: 従が退き終えたのを見たときの [`MEMCAP_SEQ`] (0 = まだ見ていない)。その後に読み直した段で止めるかを決める ([`Solver::memcap_stop`])
+    mem_seq: std::cell::Cell<u64>,
     worker_totals: (u64, u64),
     pool_stats: [u64; 3],
     /// 診断用 (`ENOMOTO_PROF_TREE_PAR`): 木の探索の内訳と、今のノードの種類 ([`TreeProf::kind_n`])。
@@ -9592,6 +9594,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         pool,
         workers: Vec::new(),
         mem_retire: std::cell::Cell::new(false),
+        mem_seq: std::cell::Cell::new(0),
         worker_totals: (0, 0),
         pool_stats: [0; 3],
         tprof: TreeProf::default(),
@@ -11341,7 +11344,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return true;
         }
         if self.workers.iter().any(|h| !h.is_finished()) {
+            self.mem_seq.set(0);
             return false;
+        }
+        // 従が退き終えた後に、見張りが RSS を読み直すまで待つ (段は見張りが周期で書くので、退く前の読みで止めないように)。
+        // 読み直しの途中の回は退く前に読んだかもしれないので、見た後に 2 回進むのを待つ
+        if !self.workers.is_empty() {
+            let now = MEMCAP_SEQ.load(std::sync::atomic::Ordering::Relaxed);
+            if self.mem_seq.get() == 0 {
+                self.mem_seq.set(now.max(1));
+                return false;
+            }
+            if now < self.mem_seq.get() + 2 {
+                return false;
+            }
         }
         MEMCAP_STOPPED.store(true, std::sync::atomic::Ordering::Relaxed);
         true
