@@ -14098,3 +14098,15 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
     - 問題 44 を乱数の種 2・3 で解くと、cd が速かった (種 2: 256 / 279 秒、種 3: 15 / 26 秒、cd / `=0`)。種 0 での遅さは探索の道筋の当たり外れで、cd の一様な遅さではない。
   - cargo test は push_checked で通った (4T を含む)。
 - 戻すとき: `ENOMOTO_MIP_ALNS_ARMS=0`。既定の値は `src/mip/alns_cp.rs` の `arms_val`。
+
+## 2026-12-18: 集合詰めの行による持ち上げを min-max の形の行だけ既定で入れる (`ENOMOTO_MIP_LIFTSPP` を既定 `m` に、`=0`・`off` で前の形。利用者の判断・HEAD5 の依頼)
+
+記録: analysis/typegap_20261214/README.md (3.2.4・3.2.8・3.2.9 節)。
+- 中身: `LIFTSPP` (プロービングの含意と集合詰めの行で行に列を足す持ち上げ。HiGHS の前処理の持ち上げに当たる) を、z ≥ Σ a x の形の行
+  (片側の行で連続列がちょうど 1 本・係数の向きが z ≥ …、残りが全部 0-1 で係数が正) だけに当てる。型の判定は行の形の一致だけで、数の閾値はない。
+- 効き目: toguru の根の LP 1121.0 → 1483.7 (HiGHS と同じ)、1T 300 秒で下界 1129.5 → 1503.8・解 1907.1 → 1652.8 (最適 1613.04)。
+  turia・niemur・germanrr では根の LP は変わらない。
+- 損の確かめ (FpGQ、版 c8b7aa73c、P58 + lcgproof の 69 問、60 秒、時間の比の幾何平均): 1T 種 1 1.018・種 2 0.982、4T 種 1 1.004・種 2 0.997
+  (種 1・2 合わせて 1T 1.000、4T 1.000)。解けた数は減らない。全部の行に当てる `=1` は P58 で 1T 1.116・4T 1.082 の損だった (worse_dual3 の 4 節)。
+- 確かめ: check_default 全部一致、fuzz 1T・4T 全部 bad 0、cargo test 544 passed。
+- 戻すとき: `ENOMOTO_MIP_LIFTSPP=0`。既定の値は `src/mip/liftspp.rs` の `on`・`minmax_only`。
