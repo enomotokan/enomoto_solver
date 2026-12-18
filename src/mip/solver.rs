@@ -19036,6 +19036,38 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 } else {
                     None
                 };
+                // 診断 `ENOMOTO_MIP_BINPACK_DIAG` (既定は切、analysis/structheur_20261218): 詰め込みの形 ([`super::binpack`]) の当たりと、
+                // 作った解・直した解の目的値を出し、`a` なら暫定解として渡す (FJLCG の腕につなぐ前の確かめ用)
+                if let Some(v) = env_str!("ENOMOTO_MIP_BINPACK_DIAG").filter(|v| *v != "0" && *v != "off") {
+                    if !self.params.submip {
+                        let p = self.p;
+                        let (glo, gup) = (self.dom.global_lo.clone(), self.dom.global_up.clone());
+                        let t0 = Instant::now();
+                        match super::binpack::BinPack::detect(p, &glo, &gup) {
+                            None => eprintln!("MIP: BINPACK_DIAG: no packing structure ({:.3}s)", t0.elapsed().as_secs_f64()),
+                            Some(bp) => {
+                                let (ni, nb) = bp.dims();
+                                let x = bp.construct(p, &glo, &gup);
+                                let zc = x.as_ref().map(|x| p.objective(x) + p.offset);
+                                eprintln!("MIP: BINPACK_DIAG: {ni} items, {nb} bins, share {:.3}; construct {zc:?} ({:.3}s); incumbent {:?}", bp.share(), t0.elapsed().as_secs_f64(), self.incumbent.as_ref().map(|(z, _)| *z));
+                                let t1 = Instant::now();
+                                let base = match (&x, self.incumbent.as_ref()) {
+                                    (Some(x), Some((zi, xi))) => Some(if p.objective(x) + p.offset <= *zi { x.clone() } else { xi.clone() }),
+                                    (Some(x), None) => Some(x.clone()),
+                                    (None, Some((_, xi))) => Some(xi.clone()),
+                                    _ => None,
+                                };
+                                let xi = base.as_ref().and_then(|b| bp.improve(p, &glo, &gup, b, t1 + std::time::Duration::from_secs(2), 0x5EED));
+                                eprintln!("MIP: BINPACK_DIAG: improve {:?} ({:.3}s)", xi.as_ref().map(|x| p.objective(x) + p.offset), t1.elapsed().as_secs_f64());
+                                if v.contains('a') {
+                                    for y in [x, xi].into_iter().flatten() {
+                                        self.try_incumbent(y);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 let rh_frac = tunable!("ENOMOTO_T_MIP_ROOT_HEUR_TIME_FRAC", 0.0, f64);
                 let rh_frac_noinc = tunable!("ENOMOTO_T_MIP_ROOT_HEUR_TIME_FRAC_NOINC", 0.5, f64);
                 let rh_over = |s: &Self| {
