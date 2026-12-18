@@ -303,7 +303,8 @@ pub(crate) fn detect(p: &MipProblem) -> Option<TimeIdx> {
 /// - `r`: 根のヒューリスティクスの段の relax-and-fix ([`super::solver::Solver::relax_and_fix`]、暫定解がなく時間の添字が見つかる問題だけ)
 /// - `x`: 同じ relax-and-fix を FJLCG の腕 7 (`A_RNF`、[`super::fjlcg::XArm`]) にする ([`xarm`]。1 回に 1 窓)。`r` と別に入り切りできる
 ///   (比べで「根の段だけ」「XArm だけ」「両方」を見るため、HEAD5 の指示)
-/// - `h`: 窓のサブ MIP では重い根のヒューリスティクス ([`HEAVY`]) を回さない (試し。cmflsp の窓で int shifting・trivial が 4 秒使った)
+/// - `h`: 窓のサブ MIP を軽くする: 根のカットを回さず ([`win_light`])、重い根のヒューリスティクス ([`HEAVY`]) も回さない (試し。cmflsp の
+///   窓のサブ MIP は 16.5 秒のうちカットに 7.7 秒を使い、解を出したのは randomized rounding だった)
 /// - `d`: 検出の結果と relax-and-fix の経過を出す (診断、道筋は変えない)。`v`: 窓のサブ MIP の経過も出す
 pub(crate) fn twin_has(c: char) -> bool {
     env_str!("ENOMOTO_MIP_TWIN").is_some_and(|v| v.contains(c))
@@ -330,6 +331,16 @@ impl<L: super::lp_api::MipLp> super::solver::Solver<'_, L> {
     }
 }
 
+
+thread_local! {
+    /// `h`: このスレッドで窓のサブ MIP を解いている間だけ立てる (サブ MIP の根のカットのラウンドを 0 にする、separation.rs)
+    static WIN_LIGHT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `h`: 今のスレッドが窓のサブ MIP の中か (中の入れ子のサブ MIP も含む)
+pub(crate) fn win_light() -> bool {
+    WIN_LIGHT.with(|c| c.get())
+}
 
 /// `h` で窓のサブ MIP の根で回さないヒューリスティクス (名前は [`super::solver::heur_bit`] の表)
 const HEAVY: [&str; 6] = ["int shifting", "trivial", "randomized rounding", "interior rounding", "local search", "min relaxation"];
@@ -390,7 +401,10 @@ impl Rnf {
         if twin_has('h') {
             params.skip_heurs = HEAVY.iter().fold(0, |m, n| m | super::solver::heur_bit(n));
         }
+        let light = twin_has('h');
+        let prev = WIN_LIGHT.with(|c| c.replace(light));
         let res = super::solve_problem(&sub, params, true);
+        WIN_LIGHT.with(|c| c.set(prev));
         let Some(x) = res.x.clone() else { return (Step::NoSol, res) };
         for j in 0..p.n {
             let s = self.ti.stage[j];
