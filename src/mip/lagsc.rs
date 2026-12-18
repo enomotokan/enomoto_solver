@@ -13,8 +13,10 @@
 //!   割り引いた費用での点数 (c̃ > 0 は c̃ ÷ 新しく覆う行の数、c̃ ≤ 0 は c̃ × その数) の小さい列から覆う。分割・詰めの行 (上限 1) が
 //!   既に 1 の列は選ばない。覆った後、被覆の行だけに入っていて取り除いても覆いが崩れない列を、費用の大きい順に外す。
 //!   被覆の形の行に入らない列は、暫定解があればその値、なければ割り引いた費用の符号で境界に置く。
-//! - 組み立てた点が実行可能ならその解を返す。実行可能でなければ、点を返して呼ぶ側 (prechain の腕 6) が Local-MIP で直す。
-//! - 型の割合: 被覆の形の行の割合 ([`LagSc::frac`])。0 なら作らない (腕を回さない)。GZRx の型の部品が届いたら差し替える。
+//! - 組み立てた点が実行可能ならその解を返す。実行可能でなければ、その点から Local-MIP で直す。
+//! - 腕の口: GZRx の [`XArm`] ([`super::fjlcg::xarms`] に登録、腕の番号 [`super::fjlcg::A_LAGR`])。重みは型の割合
+//!   ([`super::structype`] の setppc)。0 なら作らない。暫定解の前から回す (組み立ての腕)。
+use super::fjlcg::{XArm, XCtx};
 use super::problem::MipProblem;
 use std::time::Instant;
 
@@ -472,5 +474,61 @@ impl LagSc {
 
     pub(crate) fn line(&self) -> String {
         format!("Lagrange: {} iterations, best bound {:.6e}, target {:.6e}, step {:.3e}, builds {} covered {} feasible {}, reduced-cost Local-MIP {} feasible {}", self.iters, self.best_lb, self.sc_ub, self.lam, self.builds, self.covered, self.feas, self.lms, self.lm_feas)
+    }
+}
+
+/// FJLCG の腕 ([`XArm`]) としての包み
+pub(crate) struct LagArm {
+    lag: LagSc,
+}
+
+/// 腕を作る (`ENOMOTO_MIP_FJLCG` に `g` があり、型の割合 setppc が正で、緩める行があるとき)
+pub(crate) fn xarm(sp: &MipProblem, st: &super::structype::StructType, _seed: u64) -> Option<(Box<dyn XArm>, f64)> {
+    if !super::fjlcg::has('g') || st.shares.setppc <= 0.0 {
+        return None;
+    }
+    let lag = LagSc::new(sp, &sp.col_lo, &sp.col_up)?;
+    Some((Box::new(LagArm { lag }), st.shares.setppc))
+}
+
+impl XArm for LagArm {
+    fn run(&mut self, cx: &XCtx) -> Option<Vec<f64>> {
+        let t0 = Instant::now();
+        let (f, bad) = self.lag.step(cx.sp, cx.lo, cx.up, cx.secs, cx.t_end, Some(cx.stop), cx.best, cx.seed);
+        let better = |y: &[f64]| cx.best.is_none_or(|(z, _)| cx.sp.objective(y) < z);
+        if let Some(x) = f {
+            return better(&x).then_some(x);
+        }
+        // 組み立てた点が実行可能でなければ、その点から Local-MIP で残りの秒だけ直す
+        let xb = bad?;
+        let rest = cx.secs - t0.elapsed().as_secs_f64();
+        if rest <= 0.0 {
+            return None;
+        }
+        let mut l = super::localmip::LocalMip::new(cx.sp, cx.lo, cx.up, cx.seed ^ 0x4C41_4752_414E_4745, true)?;
+        l.set_start(&xb);
+        let found: std::cell::RefCell<Option<(f64, Vec<f64>)>> = std::cell::RefCell::new(None);
+        let cb = |y: &[f64]| {
+            let z = cx.sp.objective(y);
+            let mut f = found.borrow_mut();
+            if f.as_ref().is_none_or(|(b, _)| z < *b) {
+                *f = Some((z, y.to_vec()));
+            }
+        };
+        l.run((Instant::now() + std::time::Duration::from_secs_f64(rest)).min(cx.t_end), Some(cx.stop), &cb);
+        let (_, y) = found.into_inner()?;
+        (cx.sp.is_feasible(&y, 1e-6) && better(&y)).then_some(y)
+    }
+
+    fn needs_best(&self) -> bool {
+        false
+    }
+}
+
+impl Drop for LagArm {
+    fn drop(&mut self) {
+        if env_str!("ENOMOTO_MIP_DEBUG_LAGSC").is_some() {
+            eprintln!("MIP: FJLCG {}", self.lag.line());
+        }
     }
 }
