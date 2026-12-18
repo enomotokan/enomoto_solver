@@ -19504,6 +19504,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         heur!("vbounds (tight)", self.vbounds_heur(false));
                     }
                 }
+                // 試作 `ENOMOTO_MIP_TWIN` の `r` ([`super::timeidx`]): 時間の窓の relax-and-fix (暫定解がなく時間の添字が見つかる問題だけ。
+                // 窓のサブ MIP は直に解き、並列モードの口は通らない)
+                if super::timeidx::twin_has('r') && self.incumbent.is_none() {
+                    heur!("relax-and-fix", self.relax_and_fix());
+                }
                 // 並列モード: 別スレッドのサブ MIP の結果を出した順に受け取る
                 self.parallel_submips = false;
                 let z_join0 = self.incumbent.as_ref().map(|(z, _)| *z);

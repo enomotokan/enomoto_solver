@@ -290,7 +290,8 @@ pub(crate) fn detect(p: &MipProblem) -> Option<TimeIdx> {
 
 /// 試作 `ENOMOTO_MIP_TWIN` (既定は切、HEAD5 の割り当て 2026-12-18): 時間の窓の解探し。値の文字で選ぶ (例 `f`)。
 /// - `f`: ALNS-CP の近傍 13 番 "twin" (時間の窓の fix-and-optimize、[`super::alns_cp`])
-/// - `d`: 検出の結果を 1 行出す (診断、道筋は変えない)
+/// - `r`: 根のヒューリスティクスの段の relax-and-fix ([`super::solver::Solver::relax_and_fix`]、暫定解がなく時間の添字が見つかる問題だけ)
+/// - `d`: 検出の結果と relax-and-fix の経過を出す (診断、道筋は変えない)
 pub(crate) fn twin_has(c: char) -> bool {
     env_str!("ENOMOTO_MIP_TWIN").is_some_and(|v| v.contains(c))
 }
@@ -313,5 +314,69 @@ impl<L: super::lp_api::MipLp> super::solver::Solver<'_, L> {
             self.twin = Some(r.map(std::sync::Arc::new));
         }
         self.twin.clone().flatten()
+    }
+}
+
+impl<L: super::lp_api::MipLp> super::solver::Solver<'_, L> {
+    /// 試作 `ENOMOTO_MIP_TWIN` の `r`: 時間の窓の relax-and-fix (根のヒューリスティクスの段、HEAD5 の置き場の指示 2026-12-18)。
+    /// 暫定解がなく、時間の添字が見つかる (点数 > 0) 問題だけで回す。段を並びの前から ⌈√段の数⌉ 個の窓に等しく分け、窓ごとにサブ MIP を解く:
+    /// 前の窓の整数列は求めた値に固定、今の窓の整数列は整数、後ろの窓の整数列は整数性を外す (段の付かない整数列はいつも整数)。
+    /// 解いた窓の整数列を固定して次へ進み、最後の窓の解 (全部の整数列が整数) を暫定解の候補にする。時間はサブ MIP 1 回分の上限
+    /// ([`Self::submip_time_limit`]、RENS などと同じ) を残りの窓で等しく分ける。窓の解が見つからなければそこでやめる
+    pub(super) fn relax_and_fix(&mut self) -> bool {
+        if self.params.submip || self.incumbent.is_some() {
+            return false;
+        }
+        let Some(ti) = self.twin_idx() else { return false };
+        let p = self.p;
+        let ns = ti.nstage;
+        let nw = ((ns as f64).sqrt().ceil() as usize).clamp(1, ns);
+        let t0 = std::time::Instant::now();
+        let (cap, _) = self.submip_time_limit();
+        let mut fixed: Vec<Option<f64>> = vec![None; p.n];
+        let verbose = self.params.verbose || twin_has('d');
+        for w in 0..nw {
+            let (a, b) = ((w * ns / nw) as u32, ((w + 1) * ns / nw) as u32);
+            let mut sub = p.clone();
+            sub.col_lo = self.dom.global_lo.clone();
+            sub.col_up = self.dom.global_up.clone();
+            for j in 0..p.n {
+                if !p.is_int[j] {
+                    continue;
+                }
+                let s = ti.stage[j];
+                if let Some(v) = fixed[j] {
+                    sub.col_lo[j] = v;
+                    sub.col_up[j] = v;
+                } else if s != u32::MAX && s >= b {
+                    sub.is_int[j] = false;
+                }
+            }
+            let left = (cap - t0.elapsed().as_secs_f64()).max(0.0);
+            let tl = left / (nw - w) as f64;
+            if tl <= 0.0 || self.time_up() {
+                return false;
+            }
+            let params = super::solver::MipParams::submip_base(tl.min(self.secs_left()), 500, self.params.seed ^ w as u64);
+            let res = super::solve_problem(&sub, params, true);
+            self.heur_iters += res.lp_iterations;
+            if verbose {
+                eprintln!(
+                    "TWIN relax-and-fix: window {}/{} stages {}..{} status {:?} nodes {} objective {:?} ({:.2}s of {:.2}s)",
+                    w + 1, nw, a, b, res.status, res.nodes, res.objective, t0.elapsed().as_secs_f64(), cap
+                );
+            }
+            let Some(x) = res.x else { return false };
+            for j in 0..p.n {
+                let s = ti.stage[j];
+                if p.is_int[j] && fixed[j].is_none() && s != u32::MAX && s >= a && s < b {
+                    fixed[j] = Some(x[j].round().clamp(self.dom.global_lo[j], self.dom.global_up[j]));
+                }
+            }
+            if w + 1 == nw {
+                return self.try_incumbent(x);
+            }
+        }
+        false
     }
 }
