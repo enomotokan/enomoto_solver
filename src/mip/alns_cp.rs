@@ -93,6 +93,11 @@ pub(crate) static HINT_STATS: [std::sync::atomic::AtomicU64; 2] = [std::sync::at
 /// - `m`: 近傍 `mutation` (SCIP の heur_mutation、[`Solver::mutation`])。乱数で選んだ ⌈d × 動ける整数列の数⌉ 個を外す。形は `random` と
 ///   同じだが、d と UCB の状態を別に持つ (依頼のとおり本数を絞らない)
 ///
+/// - `b` (試作、既定では使わない。analysis/structheur_20261218 の優先順 3、HEAD5 の依頼 2026-12-18): 近傍 `bigm` ([`bigm_rows`])。
+///   大 M の離接の行 (2 値 1 本と、係数の和が 0 の非 2 値 2 本の 3 本の行) の 2 値を、同じ非 2 値の列でつながる塊として幅優先で
+///   ⌈d × 大 M の行の動ける 2 値の数⌉ 本外し、ほかの整数列は暫定解に固定する (連続列は元の境界のまま、サブ MIP の LP で直す)。
+///   外した 2 値を反転した点を、サブ MIP の根の FJ2 の出発点として渡す (`SUBMIP_HINT`)。大 M の行がなければ作らない (UCB の候補から外れる)
+///
 /// local branching・proximity search の近傍 (以前の `l`・`p`) は 90 問の計測でほぼ改善しなかったので消した
 /// (analysis/alnsarm_20261213/README.md §3)。
 pub(crate) fn arms_has(c: char) -> bool {
@@ -105,7 +110,7 @@ pub(crate) fn arms_val() -> Option<&'static str> {
 }
 
 /// 近傍 `k` を使うか (0〜2 はいつも、3 は `xo`、4 は `guide`、5 は `rnd_cst`、6 は `graph_cst`、7〜9 は `ENOMOTO_MIP_ALNS_ARMS` の `c` `d` `m`、
-/// 10 は同じく `k` (試作 `LCGNBR`、[`super::lcgnbr`]))
+/// 10 は同じく `k` (試作 `LCGNBR`、[`super::lcgnbr`])、11 は `ENOMOTO_MIP_ALNS_ARMS` の `b` (試作 `bigm`))
 fn arm_on(k: usize) -> bool {
     match k {
         0..=2 => true,
@@ -117,6 +122,7 @@ fn arm_on(k: usize) -> bool {
         8 => arms_has('d'),
         9 => arms_has('m'),
         10 => super::lcgnbr::on(),
+        11 => arms_has('b'),
         _ => false,
     }
 }
@@ -127,6 +133,8 @@ pub(crate) enum Nbhd {
     Relax(Vec<usize>),
     /// 部分問題をそのまま渡す (境界を変える近傍: dins)。`size` はログに出す大きさ
     Problem { sub: super::problem::MipProblem, size: usize },
+    /// [`Nbhd::Relax`] と同じく外す整数列。加えて、外した列の 2 値を反転した暫定解をサブ MIP の根の FJ2 の出発点に渡す (`bigm`)
+    RelaxFlip(Vec<usize>),
 }
 
 /// CP-SAT の `AdaptiveParameterValue`
@@ -164,17 +172,40 @@ impl Adaptive {
     }
 }
 
-pub(crate) const NAMES: [&str; NARM] = ["rins", "random", "graph", "xo", "guide", "rnd_cst", "graph_cst", "crossover", "dins", "mutation", "lcgnbr"];
-pub(crate) const NARM: usize = 11;
+pub(crate) const NAMES: [&str; NARM] = ["rins", "random", "graph", "xo", "guide", "rnd_cst", "graph_cst", "crossover", "dins", "mutation", "lcgnbr", "bigm"];
+pub(crate) const NARM: usize = 12;
 /// `heur_label` (木の中・根のカットの合間)
 pub(crate) const TREE_LABELS: [&str; NARM] = [
     "tree ALNS-CP rins", "tree ALNS-CP random", "tree ALNS-CP graph", "tree ALNS-CP xo", "tree ALNS-CP guide", "tree ALNS-CP rnd_cst", "tree ALNS-CP graph_cst",
-    "tree ALNS-CP crossover", "tree ALNS-CP dins", "tree ALNS-CP mutation", "tree ALNS-CP lcgnbr",
+    "tree ALNS-CP crossover", "tree ALNS-CP dins", "tree ALNS-CP mutation", "tree ALNS-CP lcgnbr", "tree ALNS-CP bigm",
 ];
 const ROOT_LABELS: [&str; NARM] = [
     "root ALNS-CP rins", "root ALNS-CP random", "root ALNS-CP graph", "root ALNS-CP xo", "root ALNS-CP guide", "root ALNS-CP rnd_cst", "root ALNS-CP graph_cst",
-    "root ALNS-CP crossover", "root ALNS-CP dins", "root ALNS-CP mutation", "root ALNS-CP lcgnbr",
+    "root ALNS-CP crossover", "root ALNS-CP dins", "root ALNS-CP mutation", "root ALNS-CP lcgnbr", "root ALNS-CP bigm",
 ];
+
+/// 近傍 `bigm` ([`arms_has`] の `b`) の大 M の離接の行: 3 本の行で、2 値の列 (整数で境界が [0, 1] の中) が 1 本、ほかの 2 本は 2 値でなく、
+/// その 2 本の係数の和が 0 (S_i − S_j + M y ≤ M の形)。structheur の classify.py と同じ数え方 (型の割合の部品が src/mip/ に届くまでの仮)。
+/// 返り値は (行の番号, その 2 値の列) の並び
+pub(crate) fn bigm_rows(p: &super::problem::MipProblem) -> Vec<(usize, usize)> {
+    let bin = |j: usize| p.is_int[j] && p.col_lo[j] >= 0.0 && p.col_up[j] <= 1.0;
+    let mut out = Vec::new();
+    for (i, r) in p.rows.iter().enumerate().take(p.m) {
+        if r.len() != 3 {
+            continue;
+        }
+        let nb = r.iter().filter(|&&(j, _)| bin(j)).count();
+        if nb != 1 {
+            continue;
+        }
+        let o: Vec<f64> = r.iter().filter(|&&(j, _)| !bin(j)).map(|&(_, a)| a).collect();
+        if (o[0] + o[1]).abs() <= 1e-9 * o[0].abs().max(o[1].abs()).max(1.0) {
+            let b = r.iter().find(|&&(j, _)| bin(j)).map(|&(j, _)| j).unwrap();
+            out.push((i, b));
+        }
+    }
+    out
+}
 
 /// 共有の状態 (プロセスに 1 つ。求解の始めに [`reset`] で初めに戻す)
 static STATE: std::sync::Mutex<AlnsCp> = std::sync::Mutex::new(AlnsCp::new());
@@ -520,6 +551,76 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                 }))
             }
+            11 => {
+                // bigm ([`bigm_rows`]): 大 M の行の動ける 2 値を、同じ非 2 値の列でつながる塊として幅優先で外す
+                let rows = bigm_rows(p);
+                let mut is_free = vec![false; p.n];
+                for &j in free {
+                    is_free[j] = true;
+                }
+                // 2 値 → その大 M の行、非 2 値の列 → それを含む大 M の行
+                let mut by_bin: std::collections::HashMap<usize, Vec<usize>> = std::collections::HashMap::new();
+                let mut by_other: std::collections::HashMap<usize, Vec<usize>> = std::collections::HashMap::new();
+                for (q, &(i, b)) in rows.iter().enumerate() {
+                    if !is_free[b] {
+                        continue;
+                    }
+                    by_bin.entry(b).or_default().push(q);
+                    for &(j, _) in &p.rows[i] {
+                        if j != b {
+                            by_other.entry(j).or_default().push(q);
+                        }
+                    }
+                }
+                let mut bins: Vec<usize> = by_bin.keys().copied().collect();
+                if bins.is_empty() {
+                    return None;
+                }
+                bins.sort_unstable();
+                let target = ((d * bins.len() as f64).ceil() as usize).clamp(1, bins.len());
+                let mut taken: std::collections::HashSet<usize> = std::collections::HashSet::new();
+                let mut seen_o: std::collections::HashSet<usize> = std::collections::HashSet::new();
+                let mut out: Vec<usize> = Vec::new();
+                let mut start: Vec<usize> = bins.clone();
+                self.alns_cp_shuffle(&mut start);
+                for b0 in start {
+                    if out.len() >= target {
+                        break;
+                    }
+                    if taken.contains(&b0) {
+                        continue;
+                    }
+                    taken.insert(b0);
+                    out.push(b0);
+                    let mut level = vec![b0];
+                    while !level.is_empty() && out.len() < target {
+                        let mut next: Vec<usize> = Vec::new();
+                        for &b in &level {
+                            for &q in &by_bin[&b] {
+                                for &(j, _) in &p.rows[rows[q].0] {
+                                    if j == b || !seen_o.insert(j) {
+                                        continue;
+                                    }
+                                    for &q2 in by_other.get(&j).map_or(&[][..], |v| &v[..]) {
+                                        let b2 = rows[q2].1;
+                                        if is_free[b2] && taken.insert(b2) {
+                                            next.push(b2);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        self.alns_cp_shuffle(&mut next);
+                        for &b in &next {
+                            if out.len() < target {
+                                out.push(b);
+                            }
+                        }
+                        level = next;
+                    }
+                }
+                Some(Nbhd::RelaxFlip(out))
+            }
             8 => {
                 // dins: |inc − x| の大きい列から (同じ差は乱数の順) target 個を外し、暫定解 ± max(差, 1) に締める
                 if x.len() != p.n {
@@ -577,9 +678,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return false;
         };
         // `ENOMOTO_MIP_ALNS_HINT` ([`hint_on`]): 暫定解をサブ MIP に渡す (サブ MIP の前処理の後の空間に写して根で使う。使われなければ下で消す)
+        let mut flip_hint: Option<Vec<f64>> = None;
         let (sub, size) = match nb {
             Nbhd::Relax(relax) => {
                 let (lo, up) = self.alns_cp_fix_rest(&free, &relax, &inc);
+                let mut sub = p.clone();
+                sub.col_lo = lo;
+                sub.col_up = up;
+                (sub, relax.len())
+            }
+            Nbhd::RelaxFlip(relax) => {
+                let (lo, up) = self.alns_cp_fix_rest(&free, &relax, &inc);
+                let mut h = inc.clone();
+                for &j in &relax {
+                    h[j] = 1.0 - h[j].round();
+                }
+                flip_hint = Some(h);
                 let mut sub = p.clone();
                 sub.col_lo = lo;
                 sub.col_up = up;
@@ -589,7 +703,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         };
         let t0 = crate::ticks::total();
         let w0 = std::time::Instant::now();
-        if hint_on() {
+        if let Some(h) = flip_hint {
+            super::SUBMIP_HINT.with(|s| *s.borrow_mut() = Some(h));
+        } else if hint_on() {
             super::SUBMIP_HINT.with(|s| *s.borrow_mut() = Some(inc.clone()));
         }
         let r = self.solve_submip_problem(sub, 500, None);
