@@ -636,6 +636,18 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
         } else {
             None
         };
+        // 構造を使う解探しの腕 ([`super::fjlcg::XArm`]、[`super::fjlcg::xarms`] に登録したもの): 版ごとに作り、型の割合を点数の重みにする。
+        // `x_cons`: 暫定解がなくても回せる (組み立ての) 腕があれば、解が出る前から腕の配分 (`l` の形) で選ぶ
+        let mut xa: Vec<Option<Box<dyn super::fjlcg::XArm>>> = (0..super::fjlcg::NARM).map(|_| None).collect();
+        let mut x_cons = false;
+        let mut x_n = 0u64;
+        if fjl || cpol {
+            for (ka, a, w) in super::fjlcg::xarms(sp, seed ^ 0x5841_524D ^ ver) {
+                alloc.set_weight(ka, w);
+                x_cons |= !a.needs_best();
+                xa[ka] = Some(a);
+            }
+        }
         loop {
             if sh.quit(id) {
                 break 'epochs;
@@ -771,7 +783,7 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
             };
             let blk_due = if blk_on { sh3(3) * (t_fj + t_lm + t_blk) - t_blk } else { 0.0 };
             // `c`: 暫定解が出た後は `l` の腕の配分 (FJ・Local-MIP・LCG・塊を成果 ÷ 秒で選ぶ) に移す
-            let fjl_now = fjl || (cpol && my_best.is_finite());
+            let fjl_now = fjl || (cpol && (my_best.is_finite() || x_cons));
             // `FJLCG` の `l`: 新しい暫定解 (このスレッドの最良が良くなった。ほかのスレッド・主の解の受け取りを含む) で見込みを戻す
             if fjl_now && my_best < seen_my {
                 seen_my = my_best;
@@ -784,12 +796,23 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
                 5
             } else if fjl_now {
                 // 推論だけの LCG の腕は、壊す元のスレッドの最良の解ができてから
-                let ok = [true, lm_alive, !lcg_dead && (!infer || my_best_x.is_some()), blk_on && !blk_dead, false, mmb.is_some() && my_best_x.is_some()];
+                let xok = |k: usize| xa[k].as_ref().is_some_and(|a| !a.dead() && (!a.needs_best() || my_best_x.is_some()));
+                let ok = [
+                    true,
+                    lm_alive,
+                    !lcg_dead && (!infer || my_best_x.is_some()) && (my_best.is_finite() || !x_cons || fjl),
+                    blk_on && !blk_dead,
+                    xok(super::fjlcg::A_LAGR),
+                    mmb.is_some() && my_best_x.is_some(),
+                    xok(super::fjlcg::A_BINPACK),
+                    xok(super::fjlcg::A_RNF),
+                ];
                 match alloc.pick(&ok) {
                     super::fjlcg::A_FJ => 1,
                     super::fjlcg::A_LM => 2,
                     super::fjlcg::A_BLK => 3,
                     super::fjlcg::A_MM => 7,
+                    k @ (super::fjlcg::A_LAGR | super::fjlcg::A_BINPACK | super::fjlcg::A_RNF) => 20 + k as u8,
                     _ => 4,
                 }
             } else if blk_on {
@@ -875,6 +898,22 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
                     pol_tot[2] += 1;
                     None
                 }
+            } else if arm >= 20 {
+                // 構造を使う解探しの腕 ([`super::fjlcg::XArm`]): 1 回は FJ の 1 切れと同じ秒が目安
+                let sl = if mixs { last_fj.unwrap_or(slice) } else { slice };
+                let cx = super::fjlcg::XCtx {
+                    sp,
+                    lo: &lo0,
+                    up: &up0,
+                    best: my_best_x.as_ref().map(|x| (my_best, x.as_slice())),
+                    secs: sl,
+                    t_end,
+                    stop: &sh.wstop[id],
+                    seed: seed ^ ver ^ x_n.wrapping_mul(0x9E37_79B9_7F4A_7C15),
+                };
+                x_n += 1;
+                let r = xa[(arm - 20) as usize].as_mut().and_then(|a| a.run(&cx));
+                r.filter(|y| y.len() == sp.n && sp.is_feasible(y, 1e-6) && better(sp.objective(y), my_best))
             } else if arm == 7 {
                 // `FJLCG` の `y` ([`super::minmaxbis`]): z の上限を目標 T まで締めた問題を、このスレッドの最良の解から Local-MIP で直す
                 // (1 切れは FJ と同じ秒)。z ≤ T の解が出れば目標の割合を保ち、出なければ半分にする
@@ -1048,6 +1087,7 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
                     2 => super::fjlcg::A_LM,
                     3 => super::fjlcg::A_BLK,
                     7 => super::fjlcg::A_MM,
+                    a if a >= 20 => (a - 20) as usize,
                     _ => super::fjlcg::A_LCG,
                 };
                 alloc.note(k, r, el());
