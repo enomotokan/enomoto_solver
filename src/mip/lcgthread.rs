@@ -876,6 +876,8 @@ impl Handle {
         self.sh.tclk.stop.store(true, Ordering::Relaxed);
         if let Some(t) = self.th.take() {
             let (t0, step) = (Instant::now(), self.sh.step.load(Ordering::Relaxed));
+            // `i` の休み ([`std::thread::park_timeout`]) から起こす
+            t.thread().unpark();
             let _ = t.join();
             // 診断: 止める合図から 1 秒より長く待ったら、そのときの段を出す (savsched1 の 4T で求解の終わりが約 110 秒遅れた件、
             // analysis/rowsymh_20261210 の 11 節。どこで合図・期限を見ていないかを突き止めるため)
@@ -1239,7 +1241,11 @@ pub(crate) fn spawn(
                 // `i`: 根の段で、ほかのスレッドがコアを全部使っている間は休む (空きの有無だけで決める)
                 if root_idle && !sh.swing.load(Ordering::Relaxed) && !ROOT_LEND.load(Ordering::Relaxed) && !idle_core(me.as_deref(), cores) {
                     let t = Instant::now();
-                    std::thread::sleep(wait);
+                    // 眠る長さは前の区切りの秒 (`wait`) だが、止める合図 ([`Handle::stop_join`] が起こす) と求解の期限で起きる。
+                    // savsched1 の 4T で 1 区切りが 132 秒かかり、その後の眠りが合図を見ずに求解の終わりを約 110 秒遅らせていた
+                    // (analysis/rowsymh_20261210 の 11 節)。期限の前の眠りの長さは変えない
+                    let nap = deadline.map_or(wait, |d| wait.min(d.saturating_duration_since(t)));
+                    std::thread::park_timeout(nap);
                     sh.stats[15].fetch_add((t.elapsed().as_secs_f64() * 1e6) as u64, Ordering::Relaxed);
                     sh.stats[16].fetch_add(1, Ordering::Relaxed);
                     continue;
