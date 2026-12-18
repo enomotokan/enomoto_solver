@@ -334,6 +334,6 @@ HiGHS 1.16.1 を根だけ (`mip_max_nodes = 1`、1T、種 1) で回し、手法�
 
 - 印: `ENOMOTO_MIP_IBAGG` を付けなければ入る。`=0`・`off` で前の形 (src/mip/ibagg.rs の `on`)。
 - check_default: 6 問とも基準と一致した。exp-1-500-5-5・qnet1 は型に当たる行を持つが、道筋は変わらない。基準は書き直していない。
-- fuzz (`fuzz_ibagg.sh def`、印なしの既定、本当の 1T・4T、施設配置の fuzz 1000 問を含む、`fuzz_ibagg_def.out`): FUZZ_RESULT
+- fuzz (`fuzz_ibagg.sh def`、印なしの既定、本当の 1T・4T、施設配置の fuzz 1000 問を含む、`fuzz_ibagg_def.out`): 1T・4T とも全組 bad 0 (tiny の REFBAD 1 は既知の HiGHS 側。施設配置 facility 1000 問 1T・4T とも bad 0 refbad 0 (optimal 766・infeasible 234))。cargo test 544 passed
 - cargo test: push_checked で通した (4T を含む)。
 - 記録: docs/improvement_history.md の 2026-12-18 の項。

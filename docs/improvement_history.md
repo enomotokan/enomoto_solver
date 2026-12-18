@@ -14115,6 +14115,6 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
     - 型に当たる問題は 19 問。
 - 確かめ:
   - check_default: 6 問とも基準と一致 (exp-1-500-5-5・qnet1 は型に当たるが道筋は変わらない)。基準は書き直していない。
-  - fuzz 一式 (`analysis/typegap_20261214/fuzz_ibagg.sh def`、印なしの既定、本当の 1T・4T、highspy 1.16.1): FUZZ_RESULT
+  - fuzz 一式 (`analysis/typegap_20261214/fuzz_ibagg.sh def`、印なしの既定、本当の 1T・4T、highspy 1.16.1): 1T・4T とも全組 bad 0 (tiny の REFBAD 1 は既知の HiGHS 側。施設配置 facility 1000 問 1T・4T とも bad 0 refbad 0 (optimal 766・infeasible 234))。cargo test 544 passed
   - cargo test は push_checked で通った (4T を含む)。
 - 戻すとき: `ENOMOTO_MIP_IBAGG=0`。
