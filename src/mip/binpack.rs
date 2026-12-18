@@ -101,7 +101,11 @@ impl BinPack {
                 nitem += 1;
             }
         }
+        let dbg = env_str!("ENOMOTO_MIP_BINPACK_DEBUG").is_some();
         if nitem < 2 {
+            if dbg {
+                eprintln!("BINPACK detect: {nitem} item rows");
+            }
             return None;
         }
         // 箱の行: (行, 符号) で ≤ の形に読む
@@ -123,6 +127,10 @@ impl BinPack {
             if neg.len() > 1 || npos < 2 || rhs < -1e-9 {
                 continue;
             }
+            // 集合詰めの行 (係数が全部 1、右辺 1 以下、開閉の列なし: 同じ箱に入れられない組・クリーク) は容量の行に数えない
+            if neg.is_empty() && rhs <= 1.0 + 1e-9 && r.iter().all(|&(_, a)| sg * a == 1.0) {
+                continue;
+            }
             let (y, cy) = match neg.first() {
                 Some(&(j, a)) => (Some(j), -a),
                 None => (None, 0.0),
@@ -134,6 +142,9 @@ impl BinPack {
             bins.push(Bin { row: i, sg, cap_open: rhs + cy, y, cost, forced_open, forced_closed });
         }
         if bins.len() < 2 {
+            if dbg {
+                eprintln!("BINPACK detect: {nitem} item rows, {} bin rows", bins.len());
+            }
             return None;
         }
         // 詰める列: 品目の行 1 本、箱の行 1 本 (正の係数)
@@ -174,11 +185,19 @@ impl BinPack {
                 }
             }
         }
-        if packed == 0 || items.iter().any(|it| it.cands.is_empty()) {
+        // 候補のない品目 (詰める列のない品目) は動かさない品目として扱う ([`BinPack::improve`] では固定の重さ、作り方では作れない)。
+        // 全部の品目に候補がなければ形なし
+        if packed == 0 || items.iter().all(|it| it.cands.is_empty()) {
+            if dbg {
+                eprintln!("BINPACK detect: {nitem} item rows, {} bin rows, {packed} packing columns, {} items without a candidate", bins.len(), items.iter().filter(|it| it.cands.is_empty()).count());
+            }
             return None;
         }
         for it in &mut items {
             it.size = it.cands.iter().map(|c| c.size).fold(0.0, f64::max);
+        }
+        if dbg {
+            eprintln!("BINPACK detect: {nitem} item rows, {} bin rows, {packed} packing columns, {} items without a candidate", bins.len(), items.iter().filter(|it| it.cands.is_empty()).count());
         }
         if int_sizes {
             int_sizes = bins.iter().all(|b| (b.cap_open - b.cap_open.round()).abs() <= 1e-9);

@@ -17,10 +17,12 @@ inf = float("inf")
 
 def gen(seed):
     g = random.Random(seed)
-    ni = g.randint(3, 12); nb = g.randint(2, 7)
+    # 半分は大きめ (根のヒューリスティクスの段まで届くように): 品目 15〜35、箱 5〜14
+    ni, nb = (g.randint(15, 35), g.randint(5, 14)) if g.random() < 0.5 else (g.randint(3, 12), g.randint(2, 7))
     frac = g.random() < 0.1
-    sizes = [g.randint(1, 9) + (g.choice([0.5, 0.25]) if frac and g.random() < 0.5 else 0) for _ in range(ni)]
-    cap = [float(g.randint(max(sizes) if g.random() < 0.9 else 3, max(sizes) + 10)) for _ in range(nb)]
+    sizes = [g.randint(1, 9 if ni <= 12 else 40) + (g.choice([0.5, 0.25]) if frac and g.random() < 0.5 else 0) for _ in range(ni)]
+    mx = int(-(-max(sizes) // 1))
+    cap = [float(g.randint(mx if g.random() < 0.9 else 3, mx + 10 if ni <= 12 else int(2.5 * mx))) for _ in range(nb)]
     hasy = [g.random() < 0.9 for _ in range(nb)]
     ycost = [float(g.choice([1, 1, 1, 2, 3])) for _ in range(nb)]
     xcost = g.random() < 0.3
@@ -86,7 +88,7 @@ def ours(lp):
         else:
             if l > -inf: M.add_constraint(e >= l)
             if u < inf: M.add_constraint(e <= u)
-    s = M.solve(mip_rel_gap=1e-9, threads=int(os.environ.get("ENOMOTO_MIP_THREADS", "0") or 0) or None)
+    s = M.solve(mip_rel_gap=1e-9, threads=int(os.environ.get("ENOMOTO_MIP_THREADS", "0") or 0) or None, log=bool(os.environ.get("BPFUZZ_LOG")))  # BPFUZZ_LOG=1: ソルバーの記録を出す (試作が動いたかを数える)
     return s.status, s.objective
 
 
