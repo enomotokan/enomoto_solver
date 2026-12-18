@@ -124,9 +124,6 @@ thread_local! {
     pub(super) static SUBMIP_CHILD: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// このスレッドで解いているサブ MIP の入れ子の深さ (元の問題は 0。[`Solver::solve_submip_problem`] で 1 つ増やす)。
     pub(super) static SUBMIP_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-    /// このスレッドで最後に解き終えたサブ MIP の (ノード数, 解の目的値 (元の問題の [`MipProblem::objective`]、なければ NaN))。
-    /// 試作 `ENOMOTO_MIP_SUBLCG` の数え ([`super::sublcg::sm_add`]) が使う (振る舞いは変えない)
-    pub(super) static LAST_SUB: std::cell::Cell<(u64, f64)> = const { std::cell::Cell::new((0, f64::NAN)) };
     /// 試作 `ENOMOTO_MIP_RRCMORE` ([`rrc_more`]): 外側の求解が根の被約費用のサブ MIP を作っている間だけ立てる (サブ MIP の
     /// `MipParams::node_ext` にする)
     pub(super) static RRC_EXT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -2172,109 +2169,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let bounds = diag.then(|| (sub.col_lo.clone(), sub.col_up.clone()));
         // 試作 `ENOMOTO_MIP_SUBMIPBANK` ([`super::submipbank`]): 外側の求解の sub-MIP の 1 本ごとに、主ギャップの減りと手間を数える
         self.smb_begin();
-        // 試作 `ENOMOTO_MIP_SUBLCG` ([`super::sublcg`]): 外側の求解の RINS・RENS・ALNS のサブ MIP の前段に LCG を置く
-        // (元の目的のサブ MIP で、列の並びが元の問題と同じものだけ)
-        let mut sub = sub;
-        // 試作 `ENOMOTO_MIP_SUBLCG` の数え ([`super::sublcg::sm_add`]): ヒューリスティクスごとのサブ MIP の回数・LP の手間 (外側の求解だけ。
-        // サブ MIP の中のサブ MIP は外側のサブ MIP の数えに入る)
-        let rec = !self.params.submip && super::sublcg::sm_on();
-        let lab = self.heur_label;
-        if rec {
-            super::sublcg::sm_add(lab, &[(super::sublcg::sm("calls"), 1.0), (super::sublcg::sm("par"), self.parallel_submips as u8 as f64)]);
-        }
-        let skind = (self.submip_front && cutoff.is_none() && sub.n == self.p.n && !self.params.submip).then(|| super::sublcg::kind_for(self.heur_label)).flatten();
-        // 診断 `ENOMOTO_MIP_SUBLCG_DIAG` の `w`: 締める前の近傍と打ち切り値 (締めた方を解いた後に、締めずにも解いて並べる)
-        let pair = (rec && skind.is_some() && super::sublcg::diag('w') && !self.parallel_submips).then(|| (sub.clone(), self.prune_limit()));
-        let front = skind.map(|k| (k, self.sublcg_front(&mut sub, k)));
-        let front = match front {
-            Some((_, super::sublcg::Front::Done(r))) => {
-                self.smb_end();
-                return r;
-            }
-            Some((k, super::sublcg::Front::Drop)) => {
-                // 診断 `ENOMOTO_MIP_SUBLCG_CHECK=1`: 捨てた近傍もそのまま解き、打ち切り値より良い解が出たら知らせる (前段の誤り)
-                let r = if super::sublcg::check() {
-                    let lim = self.prune_limit();
-                    let r = self.solve_submip_problem_body(sub, node_limit, cutoff);
-                    super::sublcg::add(k, 17, 1);
-                    let z = self.incumbent.as_ref().map(|(_, x)| self.p.objective(x));
-                    if let Some(z) = z.filter(|&z| r.as_ref().is_some_and(|x| x.1) && z < lim - 1e-6 * (1.0 + lim.abs())) {
-                        super::sublcg::add(k, 16, 1);
-                        eprintln!("SUBLCG_BAD: {} dropped a neighbourhood holding a better solution: {z} (prune limit {lim})", self.heur_label);
-                    }
-                    r
-                } else {
-                    Some((super::solver::MipStatus::Infeasible, false))
-                };
-                self.smb_end();
-                return r;
-            }
-            Some((k, super::sublcg::Front::Go(sat))) => Some((k, sat)),
-            None => None,
-        };
-        let ts0 = crate::ticks::total();
-        let tally = |me: &Self| (super::lp_api::lp_tally(), me.heur_iters, Instant::now());
-        // (ノード, LP の回数, LP の反復, LP のミリ秒, 壁時計のミリ秒, 解の値)
-        let used = |me: &Self, t0: ((u64, f64), u64, Instant)| {
-            let ((n1, s1), it1) = (super::lp_api::lp_tally(), me.heur_iters);
-            let (nodes, z) = LAST_SUB.with(|c| c.get());
-            (nodes as f64, (n1 - t0.0 .0) as f64, (it1 - t0.1) as f64, (s1 - t0.0 .1) * 1e3, t0.2.elapsed().as_secs_f64() * 1e3, z)
-        };
-        // 診断 `w` の締めずに解く方 (`v` なら締めた方より先に解く: 解く順の偏りを見る)
-        let pair = match (pair, front) {
-            (Some(x), Some((_, false))) => Some(x),
-            _ => None,
-        };
-        let solve0 = |me: &mut Self, (sub0, lim0): (super::problem::MipProblem, f64)| {
-            let t1 = tally(me);
-            LAST_SUB.with(|c| c.set((0, f64::NAN)));
-            let _ = me.solve_submip_problem_body(sub0, node_limit, Some(lim0));
-            used(me, t1)
-        };
-        let (pair, pre) = if super::sublcg::diag('v') { (None, pair.map(|x| solve0(self, x))) } else { (pair, None) };
-        let t0 = tally(self);
-        LAST_SUB.with(|c| c.set((0, f64::NAN)));
         let r = self.solve_submip_problem_body(sub, node_limit, cutoff);
-        if rec {
-            use super::sublcg::sm;
-            let w = used(self, t0);
-            let found = r.as_ref().is_some_and(|x| x.1) as u8 as f64;
-            super::sublcg::sm_add(lab, &[(sm("found"), found), (sm("nodes"), w.0), (sm("lps"), w.1), (sm("lpit"), w.2), (sm("lp-ms"), w.3), (sm("ms"), w.4)]);
-            // 診断 `w`: 前段で締めた近傍 (前段で解が出た回を除く) を、締めずに締める前の打ち切り値で解き直して並べる
-            if let Some(o) = pre.or_else(|| pair.map(|x| solve0(self, x))) {
-                let better = |a: f64, b: f64| a.is_finite() && (b.is_nan() || a < b - 1e-9 * (1.0 + b.abs()));
-                super::sublcg::sm_add(
-                    lab,
-                    &[
-                        (sm("w-n"), 1.0),
-                        (sm("w-with-nodes"), w.0),
-                        (sm("w-with-lps"), w.1),
-                        (sm("w-with-lpit"), w.2),
-                        (sm("w-with-lp-ms"), w.3),
-                        (sm("w-with-ms"), w.4),
-                        (sm("w-without-nodes"), o.0),
-                        (sm("w-without-lps"), o.1),
-                        (sm("w-without-lpit"), o.2),
-                        (sm("w-without-lp-ms"), o.3),
-                        (sm("w-without-ms"), o.4),
-                        (sm("w-better-with"), better(w.5, o.5) as u8 as f64),
-                        (sm("w-better-without"), better(o.5, w.5) as u8 as f64),
-                    ],
-                );
-            }
-        }
-        if let Some((k, sat)) = front {
-            self.sublcg.sub_ticks += crate::ticks::total() - ts0;
-            self.sublcg.sub_n += 1.0;
-            let found = r.as_ref().is_some_and(|x| x.1);
-            if found {
-                super::sublcg::add(k, 11, 1);
-            }
-            if sat && !found {
-                self.smb_end();
-                return Some((r.map_or(super::solver::MipStatus::NotSolved, |x| x.0), true));
-            }
-        }
         self.smb_end();
         if let (Some((lo, up)), Some((st, _))) = (bounds, r.as_ref()) {
             self.subnogood_record(&lo, &up, *st);
@@ -2683,7 +2578,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
             eprintln!("MIP: SMT end id={id} status={:?} nodes={} objective={:?} secs={:.3} T={:.3}{}", r.status, r.nodes, r.objective, t_sub.elapsed().as_secs_f64(), submip_trace_secs(), if paused.is_some() { " paused=1" } else { "" });
         }
         self.submip_full_nodes = r.nodes >= node_limit;
-        LAST_SUB.with(|c| c.set((r.nodes, r.x.as_ref().map_or(f64::NAN, |x| p.objective(x)))));
         self.last_submip_nodes = r.nodes;
         self.last_submip_bound = r.best_bound;
         super::solver::ROOT_SUBMIP_CTL.with(|s| *s.borrow_mut() = None);
