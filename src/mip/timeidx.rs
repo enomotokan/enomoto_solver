@@ -353,34 +353,46 @@ pub(crate) enum Step {
     Solved(Vec<f64>),
     /// 窓のサブ MIP が時間内に解を出さなかった (同じ窓をやり直せる)
     NoSol,
+    /// 窓が解けなかった (実行不能・ノードの上限): 1 つ前の窓の固定を外し、窓の幅を倍にした (次の歩で解き直す)
+    Back,
+    /// 全部の段を 1 つの窓にしても解けなかった (もう回さない)
+    Fail,
 }
 
 /// 時間の窓の relax-and-fix の中身 (根の段 [`super::solver::Solver::relax_and_fix`] と FJLCG の腕 [`RnfArm`] で共有)。
-/// 段を並びの前から ⌈√段の数⌉ 個の窓に等しく分け、1 歩で 1 窓のサブ MIP を解く: 前の窓の整数列は求めた値に固定、今の窓の整数列は整数、
-/// 後ろの窓の整数列は整数性を外す (段の付かない整数列はいつも整数)。窓のサブ MIP は最初の解で止める (相対ギャップの許容を無限大)
+/// 窓の幅の初めは ⌈段の数 / ⌈√段の数⌉⌉ 段。1 歩で 1 窓のサブ MIP を解く: 前の窓の整数列は求めた値に固定、今の窓の整数列は整数、
+/// 後ろの窓の整数列は整数性を外す (段の付かない整数列はいつも整数)。窓のサブ MIP は最初の解で止める (相対ギャップの許容を無限大)。
+/// 窓が解けなければ (前の窓の固定で実行不能になる、relax-and-fix のよくある行き詰まり)、1 つ前の窓の固定を外して幅を倍にする
 pub(crate) struct Rnf {
     ti: std::sync::Arc<TimeIdx>,
-    nw: usize,
-    /// 次に解く窓
-    pub w: usize,
+    /// ここより前の段の整数列は固定してある
+    pub fix_end: u32,
+    /// 窓の幅 (段)
+    wlen: u32,
     fixed: Vec<Option<f64>>,
 }
 
 impl Rnf {
     pub(crate) fn new(ti: std::sync::Arc<TimeIdx>, n: usize) -> Self {
-        let nw = ((ti.nstage as f64).sqrt().ceil() as usize).clamp(1, ti.nstage.max(1));
-        Rnf { ti, nw, w: 0, fixed: vec![None; n] }
+        let ns = ti.nstage.max(1);
+        let nw = ((ns as f64).sqrt().ceil() as usize).clamp(1, ns);
+        let wlen = ns.div_ceil(nw) as u32;
+        Rnf { ti, fix_end: 0, wlen, fixed: vec![None; n] }
     }
 
-    pub(crate) fn windows(&self) -> usize {
-        self.nw
+    /// 今の窓 (段の区間)
+    pub(crate) fn window(&self) -> (u32, u32) {
+        (self.fix_end, (self.fix_end + self.wlen).min(self.ti.nstage as u32))
     }
 
-    /// 次の窓のサブ MIP を `tl` 秒までで解く。`lo`・`up` は列の範囲
+    pub(crate) fn nstage(&self) -> usize {
+        self.ti.nstage
+    }
+
+    /// 今の窓のサブ MIP を `tl` 秒までで解く。`lo`・`up` は列の範囲
     pub(crate) fn step(&mut self, p: &MipProblem, lo: &[f64], up: &[f64], tl: f64, seed: u64) -> (Step, super::solver::MipResult) {
-        let ns = self.ti.nstage;
-        let w = self.w;
-        let (a, b) = ((w * ns / self.nw) as u32, ((w + 1) * ns / self.nw) as u32);
+        let ns = self.ti.nstage as u32;
+        let (a, b) = self.window();
         let mut sub = p.clone();
         sub.col_lo = lo.to_vec();
         sub.col_up = up.to_vec();
@@ -405,15 +417,33 @@ impl Rnf {
         let prev = WIN_LIGHT.with(|c| c.replace(light));
         let res = super::solve_problem(&sub, params, true);
         WIN_LIGHT.with(|c| c.set(prev));
-        let Some(x) = res.x.clone() else { return (Step::NoSol, res) };
+        let Some(x) = res.x.clone() else {
+            if res.status == super::solver::MipStatus::TimeLimit {
+                return (Step::NoSol, res);
+            }
+            if a == 0 && b >= ns {
+                return (Step::Fail, res);
+            }
+            // 1 つ前の窓の固定を外し、幅を倍にする
+            let back = a.saturating_sub(self.wlen);
+            for j in 0..p.n {
+                let s = self.ti.stage[j];
+                if s != NONE && s >= back {
+                    self.fixed[j] = None;
+                }
+            }
+            self.fix_end = back;
+            self.wlen = self.wlen.saturating_mul(2).min(ns);
+            return (Step::Back, res);
+        };
         for j in 0..p.n {
             let s = self.ti.stage[j];
             if p.is_int[j] && self.fixed[j].is_none() && s != NONE && s >= a && s < b {
                 self.fixed[j] = Some(x[j].round().clamp(lo[j], up[j]));
             }
         }
-        self.w += 1;
-        if self.w >= self.nw {
+        self.fix_end = b;
+        if b >= ns {
             (Step::Solved(x), res)
         } else {
             (Step::Next, res)
@@ -425,7 +455,7 @@ impl<L: super::lp_api::MipLp> super::solver::Solver<'_, L> {
     /// 試作 `ENOMOTO_MIP_TWIN` の `r`: 時間の窓の relax-and-fix (根のヒューリスティクスの段、HEAD5 の置き場の指示 2026-12-18)。
     /// 暫定解がなく、時間の添字が見つかる (点数 > 0) 問題だけで回す ([`Rnf`])。時間は全体でサブ MIP 1 回分の上限
     /// ([`Self::submip_time_limit`]、RENS などと同じ) の中で、窓ごとに残り全部を渡す (最初の解で止めるので、使わなかった分は後ろの窓へ)。
-    /// 窓の解が見つからなければそこでやめる。最後の窓の解を暫定解の候補にする
+    /// 窓が時間切れか、全部の段でも解けなければやめる。最後の窓の解を暫定解の候補にする
     pub(super) fn relax_and_fix(&mut self) -> bool {
         if self.params.submip || self.incumbent.is_some() {
             return false;
@@ -441,20 +471,21 @@ impl<L: super::lp_api::MipLp> super::solver::Solver<'_, L> {
             if tl <= 0.0 || self.time_up() {
                 return false;
             }
-            let w = r.w;
+            let (a, b) = r.window();
             let (glo, gup) = (self.dom.global_lo.clone(), self.dom.global_up.clone());
-            let (st, res) = r.step(p, &glo, &gup, tl, self.params.seed ^ w as u64);
+            let (st, res) = r.step(p, &glo, &gup, tl, self.params.seed ^ a as u64);
             self.heur_iters += res.lp_iterations;
             if verbose {
                 eprintln!(
-                    "TWIN relax-and-fix: window {}/{} status {:?} nodes {} objective {:?} ({:.2}s of {:.2}s)",
-                    w + 1, r.windows(), res.status, res.nodes, res.objective, t0.elapsed().as_secs_f64(), cap
+                    "TWIN relax-and-fix: window stages {a}..{b} of {} status {:?} nodes {} objective {:?} ({:.2}s of {:.2}s){}",
+                    r.nstage(), res.status, res.nodes, res.objective, t0.elapsed().as_secs_f64(), cap,
+                    if matches!(st, Step::Back) { " -> back" } else { "" }
                 );
             }
             match st {
-                Step::Next => {}
+                Step::Next | Step::Back => {}
                 Step::Solved(x) => return self.try_incumbent(x),
-                Step::NoSol => return false,
+                Step::NoSol | Step::Fail => return false,
             }
         }
     }
@@ -481,8 +512,12 @@ impl super::fjlcg::XArm for RnfArm {
         }
         let (st, _) = self.r.step(cx.sp, cx.lo, cx.up, tl, cx.seed);
         match st {
-            Step::Next => {
+            Step::Next | Step::Back => {
                 self.tries = 0;
+                None
+            }
+            Step::Fail => {
+                self.done = true;
                 None
             }
             Step::NoSol => {
