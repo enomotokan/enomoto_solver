@@ -51,3 +51,13 @@
 - 当たる 5 問のうち 3 問 (neos-848589, irish, jarama) は、ALNS-CP がそもそも回らない (根が終わらないか、暫定解がない)。近傍を足しても届かない。
 - 回る 2 問 (map10, momentum1) では、1 手の開閉は暫定解を良くしなかった。施設の数の行がある p-median の形では、1 本の swap の後の割り当てのサブ MIP は、暫定解を上回らなかった。
 - 暫定解のない問題に向けた「全部開いて閉じていく」構成は、施設の数の行があるので、そのままでは作れない。
+
+## 4. 消した (2026-12-18、HEAD5 の指示・利用者の方針「不要な仕組みは消す」)
+
+- 理由: 上の 3 節のとおり、施設の近傍は呼ばれても暫定解を良くせず、当たる問題の多くでは ALNS-CP が回らない。
+- 消したもの: `src/mip/faclns.rs` 一式 (`ENOMOTO_MIP_FACLNS`・施設の見つけ方・近傍の作り方・手の数え)、`Solver::faclns`、ALNS-CP の 11 番の入口と要約の行。
+  - ALNS-CP の近傍 11 番は空き番号として残した (`arm_on(11)` は偽、名前は `unused11`)。NARM は 13 のまま (12 は bigm)。
+- 戻し方: 消す前の最後の版は 847d555aa (`git show 847d555aa:src/mip/faclns.rs`)。alns_cp.rs の 11 番の入口 (`11 => super::faclns::on()`、`11 => self.faclns_build(d, free, x, inc)`)、要約・reset の `MOVES`、
+  `alns_cp_shuffle`・`alns_cp_fix_rest` の `pub(super)`、solver.rs の `faclns` の欄、mod.rs の `mod faclns;` を戻す。または、この節のコミット「FACLNS の試作のコードを消す」を revert する。
+- `run.py` の腕 fl・fld は、消した後は既定と同じ動きになる。
+- 確かめ: check_default は 6 問とも基準と一致した (既定は切だったので、道筋は変わらない)。cargo test は push_checked で通した。

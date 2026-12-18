@@ -83,7 +83,6 @@ pub(crate) mod lagsc;
 pub(crate) mod gapalloc;
 mod subb;
 mod alns_cp;
-mod faclns;
 mod lcgnbr;
 mod minmaxbis;
 mod vblift;
