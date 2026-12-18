@@ -83,7 +83,6 @@ pub(crate) mod gapalloc;
 mod subb;
 mod alns_cp;
 mod lcgnbr;
-mod minmaxbis;
 mod vblift;
 mod lazyprobe;
 mod binpack;
