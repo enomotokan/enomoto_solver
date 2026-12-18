@@ -1820,8 +1820,6 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) hy_ts: Option<super::hybrid::Thompson>,
     /// 試作 `ENOMOTO_MIP_HYBRID` の `g`: 根の LCG の探索役 ([`Self::hybrid_lcg_run`]) と、前に回したときの暫定解の値
     hy_lcg: Option<super::lcg::Engine>,
-    /// 試作 `ENOMOTO_MIP_SUBLCG` ([`super::sublcg`]): サブ MIP の前段の LCG の状態
-    pub(super) sublcg: super::sublcg::Local,
     /// 試作 `ENOMOTO_MIP_LCGACT`: 読んだ LCG のスレッドの活動度の版と、活動度を置いた回数 (診断)
     lcgact_ver: u64,
     lcgact_n: u64,
@@ -1927,15 +1925,10 @@ pub(super) struct Solver<'a, L: MipLp> {
     gab: Option<Box<(super::gapalloc::ShareAlloc, Option<(usize, f64, f64, f64, bool)>, bool, f64)>>,
     /// `GAPALLOC` の `b`: 腕ごとの直前の 1 回の手間と、前に [`Self::gap_tick_b`] を呼んだ時の手間 (木の 1 ノードの手間)
     gab_last: [f64; 8],
-    /// `GAPALLOC` の `f` (腕 7): 前段つき大近傍探索の 1 回の間だけ [`Self::submip_front`] を立てる。終わったらこの値に戻す
-    gab_front_restore: Option<bool>,
     /// `GAPALLOC` の `d`: 前に [`Self::gap_tick_b`] で選んだ時の暫定解の値 (良くなったら成果 0 の腕を試し直す)
     gab_zlast: f64,
     /// 試作 `ENOMOTO_MIP_GAPALLOC` の `e`: 全体の LCG の探索役が学んだ節の除いた空間 Σ (1/2)^長さ の累計 ([`Self::hybrid_lcg_run_tk`] で足す)
     gab_lcg_space: f64,
-    /// サブ MIP (RINS・RENS・ALNS) の前に SUBLCG の前段を付けるか。既定は `ENOMOTO_MIP_SUBLCG` と同じ
-    /// (GAPALLOC b の下の段の腕が、その 1 回だけ立てる)
-    pub(super) submip_front: bool,
     /// `GAPALLOC` の `2` (2 段の選び): 下の段 (改善の集まりの中の腕) の Thompson 抽出と、腕を選んだ時の暫定解の目的値
     gab_low: Option<super::gapalloc::ShareAlloc>,
     gab_z0: f64,
@@ -2396,7 +2389,7 @@ pub(super) struct Solver<'a, L: MipLp> {
     multi_ticks: f64,
     /// 求解の始めの [`crate::ticks::work_clock`] (衝突解析の休みの判定の比べ先)
     wclock0: f64,
-    /// 試作 `ENOMOTO_MIP_IBAGG` ([`super::ibagg`]): 集約した結びつきの行を分けた組 (最初に使うときに作る)
+    /// `ENOMOTO_MIP_IBAGG` ([`super::ibagg`]、既定で入る): 集約した結びつきの行を分けた組 (最初に使うときに作る)
     pub(super) ibagg_links: Option<std::rc::Rc<Vec<super::ibagg::Link>>>,
     /// 目的関数の非零の係数 (目的関数の伝播用、最初に使うときに作る)
     obj_cols: Option<std::rc::Rc<Vec<(usize, f64)>>>,
@@ -7787,7 +7780,6 @@ pub fn solve(p: &MipProblem, params: MipParams) -> MipResult {
     // `ENOMOTO_MIP_ALNS` (既定): 外側の求解の始め (再スタートの後の求解は除く) で、全スレッドで共有する近傍の状態を初めに戻す
     if !params.submip && params.restarts == 0 {
         super::alns_cp::reset();
-        super::sublcg::reset();
         noderole_reset();
     }
     // ヒューリスティクスのサブ MIP は小さいことが多いので、基底のない求解も二段解法だけで解く (同時実行しない)
@@ -7798,11 +7790,6 @@ pub fn solve(p: &MipProblem, params: MipParams) -> MipResult {
     let r = if params.submip { crate::log::suspend(run) } else { run() };
     if !params.submip && params.restarts == 0 && super::alns_cp::on() && env_str!("ENOMOTO_MIP_LOG").is_some() {
         super::alns_cp::summary();
-    }
-    // 試作 `ENOMOTO_MIP_SUBLCG` の数え (試作を付けた回・ログを出す回・`ENOMOTO_MIP_SUBMIP_STAT=1`。前段の数えは前段を回した腕だけ。
-    // 計測の台本が result.sublcg・result.submip に拾う)
-    if !params.submip && params.restarts == 0 && super::sublcg::sm_on() {
-        super::sublcg::summary();
     }
     // 試作 `ENOMOTO_MIP_NODEROLE`: 回数と役の統計
     if !params.submip && params.restarts == 0 && env_str!("ENOMOTO_MIP_NODEROLE").is_some() {
@@ -9390,7 +9377,6 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         hy_alns: None,
         hy_ts: None,
         hy_lcg: None,
-        sublcg: super::sublcg::Local::default(),
         lcgact_ver: 0,
         lcgact_n: 0,
         qr_new: Vec::new(),
@@ -9435,9 +9421,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         ga_lcg: None,
         ga_lns: None,
         gab: None,
-        submip_front: super::sublcg::on(),
         gab_last: [0.0; 8],
-        gab_front_restore: None,
         gab_zlast: f64::INFINITY,
         gab_lcg_space: 0.0,
         gab_low: None,
@@ -23378,10 +23362,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             crate::ticks::pop_budget(prev);
                         }
                         self.lns_ticks += crate::ticks::total() - tk_lns0;
-                        // `GAPALLOC` の `f` (腕 7): 前段を立てたのはこの 1 回だけ
-                        if let Some(f) = self.gab_front_restore.take() {
-                            self.submip_front = f;
-                        }
                         self.lns_iters += self.heur_iters - hi0;
                         self.lns_secs += t_lns.elapsed().as_secs_f64();
                         if let Some((ev, z0)) = mu0 {
@@ -28603,9 +28583,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.gab.is_none() {
             self.gab = Some(Box::new((ShareAlloc::new(8, self.rng ^ 0x6A9B_110C), None, false, self.root_lp_ticks.max(1.0))));
         }
-        if let Some(f) = self.gab_front_restore.take() {
-            self.submip_front = f;
-        }
         let mut g = self.gab.take().unwrap();
         if let Some((k, t0, w0, lim0, had)) = g.1 {
             if k == 0 && tk - t0 < self.gab_slice(&g) {
@@ -28643,8 +28620,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if g.0.pick(&[true, true, false, false, false, false, false, false], w_now) == 0 {
                 0
             } else {
-                // `f` (FK7C の SUBLCG の前段、HEAD5 経由の利用者の方針): 前段つき大近傍探索 (7) を足す
-                let ok = [false, true, has_inc, has_inc, has_inc, has_inc, has_inc && self.polish_needed(), has_inc && super::gapalloc::has('f')];
+                // 枠 7 は空き (以前の `f`「前段つき大近傍探索」。SUBLCG を消したので無くした、analysis/sublcg4_20261213)。枠の数は 8 のまま
+                let ok = [false, true, has_inc, has_inc, has_inc, has_inc, has_inc && self.polish_needed(), false];
                 let seed = self.rng ^ 0x6A9B_1102;
                 self.gab_low.get_or_insert_with(|| ShareAlloc::new(8, seed)).pick(&ok, f64::INFINITY)
             }
@@ -28716,16 +28693,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.gab_last[k] = used.max(1.0);
                 closed
             }
-            3 | 7 => {
-                // 3: 大近傍探索、7 (`f`): 同じ大近傍探索に SUBLCG の前段を付ける (この 1 回だけ `submip_front` を立てる)。どちらも次の
-                // 大近傍探索の場所 (木のノードの区切り) で 1 回回り、成果は次の [`Self::gap_tick_b`] で記す
+            3 => {
+                // 3: 大近傍探索。次の大近傍探索の場所 (木のノードの区切り) で 1 回回り、成果は次の [`Self::gap_tick_b`] で記す
                 g.2 = true;
                 self.gab = Some(g);
                 self.gab_lns_budget = slice;
-                if k == 7 {
-                    self.gab_front_restore = Some(self.submip_front);
-                    self.submip_front = true;
-                }
                 false
             }
             5 => {
