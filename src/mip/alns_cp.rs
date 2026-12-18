@@ -95,7 +95,8 @@ pub(crate) static HINT_STATS: [std::sync::atomic::AtomicU64; 2] = [std::sync::at
 ///
 /// - `b` (試作、既定では使わない。analysis/structheur_20261218 の優先順 3、HEAD5 の依頼 2026-12-18): 近傍 `bigm` ([`bigm_rows`])。
 ///   大 M の離接の行 (2 値 1 本と、係数の和が 0 の非 2 値 2 本の 3 本の行) の 2 値を、同じ非 2 値の列でつながる塊として幅優先で
-///   ⌈d × 大 M の行の動ける 2 値の数⌉ 本外し、ほかの整数列は暫定解に固定する (連続列は元の境界のまま、サブ MIP の LP で直す)。
+///   ⌈d × 大 M の行の動ける 2 値の数⌉ 本外す。大 M の行の 2 値でない動ける整数列 (時刻など) も全部外し、ほかの整数列は暫定解に固定する
+///   (連続列は元の境界のまま。どちらもサブ MIP の LP で直す)。
 ///   外した 2 値を反転した点を、サブ MIP の根の FJ2 の出発点として渡す (`SUBMIP_HINT`)。大 M の行がなければ作らない (UCB の候補から外れる)
 ///
 /// local branching・proximity search の近傍 (以前の `l`・`p`) は 90 問の計測でほぼ改善しなかったので消した
@@ -133,8 +134,8 @@ pub(crate) enum Nbhd {
     Relax(Vec<usize>),
     /// 部分問題をそのまま渡す (境界を変える近傍: dins)。`size` はログに出す大きさ
     Problem { sub: super::problem::MipProblem, size: usize },
-    /// [`Nbhd::Relax`] と同じく外す整数列。加えて、外した列の 2 値を反転した暫定解をサブ MIP の根の FJ2 の出発点に渡す (`bigm`)
-    RelaxFlip(Vec<usize>),
+    /// [`Nbhd::Relax`] と同じく外す整数列 (1 つ目)。加えて、2 つ目の 2 値を反転した暫定解をサブ MIP の根の FJ2 の出発点に渡す (`bigm`)
+    RelaxFlip(Vec<usize>, Vec<usize>),
 }
 
 /// CP-SAT の `AdaptiveParameterValue`
@@ -619,7 +620,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         level = next;
                     }
                 }
-                Some(Nbhd::RelaxFlip(out))
+                // 大 M の行の 2 値でない動ける整数列 (時刻など) は全部外す (2 値を反転したら動ける必要がある。差の行だけなら LP の解が整数になる)
+                let mut relax = out.clone();
+                let mut keys: Vec<usize> = by_other.keys().copied().filter(|&j| is_free[j]).collect();
+                keys.sort_unstable();
+                relax.extend(keys);
+                Some(Nbhd::RelaxFlip(relax, out))
             }
             8 => {
                 // dins: |inc − x| の大きい列から (同じ差は乱数の順) target 個を外し、暫定解 ± max(差, 1) に締める
@@ -687,10 +693,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 sub.col_up = up;
                 (sub, relax.len())
             }
-            Nbhd::RelaxFlip(relax) => {
+            Nbhd::RelaxFlip(relax, flips) => {
                 let (lo, up) = self.alns_cp_fix_rest(&free, &relax, &inc);
                 let mut h = inc.clone();
-                for &j in &relax {
+                for &j in &flips {
                     h[j] = 1.0 - h[j].round();
                 }
                 flip_hint = Some(h);
