@@ -9833,7 +9833,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         self.lzp.implied = lzp_implied;
-        // 試作 `ENOMOTO_MIP_IBAGG` ([`super::ibagg`]、既定は切): 集約した結びつき `Σ a_i x_i ≤ M y + b` を分けた `x_k ≤ b_k + (u_k − b_k) y` を、
+        // `ENOMOTO_MIP_IBAGG` ([`super::ibagg`]、既定で入る。`0`・`off` で切る): 集約した結びつき `Σ a_i x_i ≤ M y + b` を分けた `x_k ≤ b_k + (u_k − b_k) y` を、
         // 根で違反するものだけ全部足す (implied bound カットと同じく選びを通さない)。u_k は行から出る上限も使う (列の上限が無限でも作れる)
         if !light && super::ibagg::on() && self.sep_src_on(sepprof::SRC_IMPLBD, light) {
             let links = match &self.ibagg_links {

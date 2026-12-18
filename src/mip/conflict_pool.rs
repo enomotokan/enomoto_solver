@@ -261,7 +261,7 @@ pub struct LitConflictPool {
     grp_slot: Vec<u8>,
     pub grp: Vec<[u64; 4]>,
     pub lcg_stats: [u64; 3],
-    /// 出どころ「heur」(ヒューリスティクスの中の LCG が学んだ節、[`HeurClauses`]。LCGPRIMAL・SUBLCG・CLAUSELEN の共通の口): 真の間に
+    /// 出どころ「heur」(ヒューリスティクスの中の LCG が学んだ節、[`HeurClauses`]。LCGPRIMAL・CLAUSELEN の共通の口): 真の間に
     /// [`Self::add`] した衝突に印を付ける (数えるためだけ。`mark_lcg` とは別の印で、LCG の配分の数え `lcg_stats` には入れない)。
     /// `heur_stats` は印の付いた衝突が [矛盾, 境界を締めた] に使われた回数と、[2] 入れた数
     pub mark_heur: bool,
@@ -412,14 +412,8 @@ impl LitConflictPool {
     /// 試作 `ENOMOTO_MIP_LCGSHARE` の `c`: 通し番号 `after` より後に足して今も生きている衝突 (LCG の探索役から入れたもの (`lcg_slot`) は除く:
     /// 探索役が自分で学んだ節を返さない) と、今の通し番号。番号の順
     pub fn since(&self, after: u64) -> (Vec<Vec<Lit>>, u64) {
-        self.since_with(after, false)
-    }
-
-    /// [`Self::since`] の、`with_lcg` なら LCG の探索役から入れたものも含める版 (試作 `ENOMOTO_MIP_SUBLCG` の `p`: 前段の探索役は
-    /// 木の LCG とは別なので、木の LCG が学んだ節も要る)
-    pub fn since_with(&self, after: u64, with_lcg: bool) -> (Vec<Vec<Lit>>, u64) {
         let mut v: Vec<(u64, &Vec<Lit>)> = (0..self.slots.len())
-            .filter(|&s| self.slot_seq.get(s).is_some_and(|&q| q > after) && (with_lcg || !self.lcg_slot.get(s).copied().unwrap_or(false)))
+            .filter(|&s| self.slot_seq.get(s).is_some_and(|&q| q > after) && !self.lcg_slot.get(s).copied().unwrap_or(false))
             .filter_map(|s| self.slots[s].as_ref().map(|c| (self.slot_seq[s], c)))
             .collect();
         v.sort_by_key(|x| x.0);
@@ -1630,7 +1624,7 @@ mod tests {
     }
 }
 
-/// ヒューリスティクスの中の LCG (LCGPRIMAL の腕 2・3 の FJ・Local-MIP との往復、SUBLCG の RINS・RENS・ALNS の前段など) が学んだ節の
+/// ヒューリスティクスの中の LCG (LCGPRIMAL の腕 2・3 の FJ・Local-MIP との往復など) が学んだ節の
 /// 受け渡しの形 (出どころ「heur」。HEAD5 経由の利用者の取り決め、2026-12-11)。木へは 1T・木のスレッドなら
 /// [`super::solver::Solver::give_heur_clauses`]、別のスレッドからは [`super::lcgthread::Shared::push_heur`] (LCG の専用スレッドの受け渡し) で入れる。
 /// - `cl`: 節 (木の問題の列の番号)。`lbd`: 節ごとの LBD (足りない分・0 は長さ)。
