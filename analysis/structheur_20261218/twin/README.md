@@ -66,7 +66,7 @@
 
 - check_default 全部一致 (既定の道筋は基準と同じ)。
 - fuzz 1T (TWIN=frxh): 全部 bad 0 (tiny の REFBAD 1 件は HiGHS 側の既知のもの)。cargo test 552 通過。
-- fuzz 4T: 下に書き足す。
+- fuzz 4T (TWIN=frxh): 全部 bad 0 (REFBAD は同じ tiny の 1 件)。cargo test 552 通過。
 
 ## 5. 次の案 (まだしていない)
 
