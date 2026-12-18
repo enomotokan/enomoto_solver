@@ -275,7 +275,8 @@ P58 + lcgproof の 69 問、60 秒。時間の比は形 ÷ 既定 td の幾何�
 
 - `ENOMOTO_MIP_LIFTSPP` を既定 `m` (min-max の形の行だけ) に。`=0`・`off` で前の形 (切)、`=1`・`=lp`・`=c` は前と同じ意味で使える。
 - 確かめ: check_default は 6 問とも基準と一致 (この形に当たる行がない)。fuzz (`fuzz.sh def`、1T・4T、highspy 1.16.1) は全部 bad 0
-  (domcol の fuzz は台本の取り込みの癖で 0 問になる。presolvegap の 9 節と同じ)。cargo test 544 passed。
+  (domcol の fuzz も 1T・4T とも 2000 問 bad 0。ログの「bad 0 of 0」は取り込み元の mip_fuzz_vs_highs.py が問題数 0 で取り込まれたときに出す行で、
+  domcol 自身の行「bad 0 of 2000」はその後にある。初めの報告で 0 問と書いたのは読み違い)。cargo test 544 passed。
 - 損の確かめは 3.2.8 節 (P58 + lcgproof 1T・4T 種 1・2 で 1.000 / 1.000)。効くのは toguru (根の LP 1121 → 1484)。
 
 ### 3.3 候補 D (集約した結びつきを分けたカット、試作 `ENOMOTO_MIP_IBAGG`) と候補 2′ (`ENOMOTO_MIP_MCF_FORCE`) (GtBL、2026-12-14、HEAD5 の依頼・利用者の決定)
