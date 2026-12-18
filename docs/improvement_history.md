@@ -13777,6 +13777,17 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - check_default で qnet1 (56 → 6)・mik-250-20-75-4 (5745 → 11421) のノード数が変わり、基準を書き直した (`=0` で前の基準と全部一致)。
   - fuzz 1T・4T (highspy 1.16.1) は 14 本 × 2 とも bad 0。cargo test が通る。
 
+## 2026-12-14: 試作 `ENOMOTO_MIP_CUTSEL_PROBE_PAR` (カットの選び方の比べの両側の LP を同時に解く) を打ち切り、コードを消した (HEAD5 の依頼・利用者の判断)
+
+記録: analysis/cutgap_20261213 の 15 節。
+- 試した形 (既定は切): 両側の分離は主で順に行い、両側の LP を主と手伝いのスレッドで同時に解く。空きのコアが 2 本以上のときだけ使い、LCG のスレッドは休ませない。
+- 結果 (手元 4 コア、4T、9 問 × 2 回): 選びは全部同じ。比べの壁時計の比の幾何平均は 1.027。
+  - 得は net12 4.7 → 3.1 秒だけ。損は nw04 4.1 → 5.4 秒、glass-sc 0.58 → 0.93 秒。
+- 理由: 比べの大部分は分離で、LP を並べても縮まない。4T の比べの合計は、P58 + lcgproof の 69 問で 26.7 秒と小さい。
+- 残したもの: `probe_cut_mode_r` を 4 つに分けた形 (`probe_begin`・`probe_pre`・`probe_post`・`probe_finish`、`ProbeRun`)。sepstate の 2c で使う。振る舞いは変えない。
+- 戻し方: `git show 788527a2d -- src/mip/separation.rs | git apply` (分けた形の部分は既にあるので、ずれるときは手で当てる)。
+- 確かめ: check_default 全部一致、cargo test。
+
 ## 2026-12-14: 試作 `ENOMOTO_MIP_RR2_COLSHRINK` (根の終わりの再スタートの判定に自由な整数列の減りを入れる) を打ち切り、コードを消した (HEAD5 の依頼)
 
 記録: analysis/cutgap_20261213 の 14 節。
@@ -14032,6 +14043,17 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - `v` は 4T の lcgproof で u より悪かった (1.154 対 0.948)。消したもの: fjlcg.rs の `SEL_CARRY`・`PolishSel::for_solver`・`PolishSel::carry`、
   solver.rs の再スタートの前の `carry` の呼び出し。`u` のコードは残す (消すかは利用者に聞く)。
 - 確かめ: check_default 全部一致 (v は既定の道を通らない)、cargo test (push_checked、4T を含む)。
+## 2026-12-14: 根のカットの選び方の HiGHS の採点を、既定の採点との合併にする (`ENOMOTO_MIP_CUTSEL_HSCORE` の既定を `a` から `au` に、`=a` で合併なし、`=0`・`off` で前の形。利用者の判断・HEAD5 の依頼)
+
+- 件: a (同じ日の上の項) は、密でも効くカットを落とし、根の LP が重く選び方の試しを飛ばす doon・sing326 で根が下がった (閉じ方 doon 0.10 → 0.00、sing326 0.49 → 0.34)。
+- 直し (src/mip/separation.rs の `cutsel_hscore_union`): a で HiGHS の採点に切り替わるラウンドで、HiGHS の採点で選んだ列と既定の採点で選んだ列を上位から交互に 1 本ずつ採る。同じカットと、既に採ったカットとの平行度が a の上限 (`ENOMOTO_T_CUTSEL_HIGHS_MAXPAR`) を超えるものは飛ばす。本数の上限は a と同じ。新しい固定の数は置かない。
+- 根 (1T・根だけ・300 秒、閉じ方、前の形 → a → au): uccase9 0.28 → 0.37 → 0.38、bab2 0.56 → 0.61 → 0.62、doon 0.10 → 0.00 → 0.10、sing326 0.49 → 0.34 → 0.42。
+- 比べ (P58 + lcgproof、種 1・2、60 秒、138 組、5c9c5620f、au / a):
+  - 1T: 1.003 [0.984, 1.020]、解けた数 97 対 97。
+  - 4T (FpGQ の台): 1.019 [0.984, 1.056]、解けた数 109 対 110 (mzzv42z 種 1 が 16.8 → 60 秒で時間切れ)。
+  - どちらも区間が 1 をまたぐ。詳しくは analysis/worse_dual2_20261212 の 30 節。
+- 確かめ: check_default 全部一致 (基準は書き直さない)。fuzz.sh 1T・4T 22 本とも bad 0 (highspy 1.16.1、4T の symrestart は時間の上限で切れたので単独で回し直した)。cargo test は push_checked。
+
 
 ## 2026-12-14: 試作 `ENOMOTO_MIP_FJLCG` の `u` (磨く・続けるの選びで、観測のない磨く腕を先に試す) のコードも消した (利用者の判断・HEAD5 の依頼)
 
@@ -14042,3 +14064,57 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   `FJLCG=cu` などを渡すと、`u` の文字は無視される (`c` と同じ)。
 - 戻すとき: 消したコミット (この項のコミット) と、v を消した d97f0862c の中の fjlcg.rs・solver.rs の変更を revert する。u・v を入れた版は be0203445。
 - 確かめ: check_default 全部一致 (u は既定の道を通らない)、cargo test (push_checked、4T を含む)。
+
+## 2026-12-14: ALNS-CP に近傍 crossover・dins を足し、試しの段を巡回にする (`ENOMOTO_MIP_ALNS_ARMS` を既定 `cd` に、`=0`・`off` で前の形。利用者の決定・HEAD5 の依頼)
+
+記録: analysis/alnsarm_20261213/README.md (§3 は 5 本の全部入り `cdlpm`、§4 は `cd` の測り直し)。
+- 中身:
+  - ALNS-CP の近傍 (rins・random・graph) に、以前の木の大近傍探索の腕にあった近傍を ALNS-CP の形で足す。
+    - `crossover` (7 番): 暫定解と解のプールの 2 解で値のそろわない整数列を先に外す。
+    - `dins` (8 番): 暫定解と LP 解の差の大きい整数列を外し、暫定解 ± max(差, 1) に締める。
+    - 外す数は、ほかと同じく ⌈d × 動ける整数列の数⌉。d と UCB の状態は近傍ごとに持つ。
+  - 試しの段 (呼んだ回数が 10 回以下で UCB が ∞ の腕) を、番号順に 11 回ずつではなく、呼んだ回数の少ない腕から 1 回ずつの巡回にする
+    (FinV の 684ef7edb。`ENOMOTO_MIP_ALNS_ARMS` を使うときだけ)。
+  - 文字 `m` (mutation) と `k` (LCGNBR) は試作のまま残す (既定に入れない)。
+- 経緯:
+  - 5 本の全部入り `cdlpm` (90 問 × 1T/4T × 600・60 秒) は 1T で悪く、4T で五分だった。
+  - local branching・proximity は約 3000 回呼んで改善 2 回だったので、コードを消した (45bb97c5d)。
+- 効き目 (前回 600 秒で新しい腕が呼ばれた 55 組、600 秒):
+
+  | 種 | スレッド | cd が良い | cd が悪い | 同じ | PI 合計 (def / cd) |
+  |---|---|---|---|---|---|
+  | 1・2 の和 | 1T | 18 | 13 | 11 | 2545 / 2518 |
+  | 1・2 の和 | 4T | 20 | 12 | 11 | 2734 / 2814 |
+
+  - 勝ち負けは cd に少し良く、PI はほぼ同じ。符号検定では 1T p ≈ 0.47、4T p ≈ 0.22 で、はっきりした差ではない。
+  - 種 1 と種 2 で同じ向きになった組は、cd が良い組 (1T 5・4T 5) のほうが、悪い組 (1T 2・4T 2) より多い。
+  - 両方 optimal の時間は、種によって向きが変わる。
+- 確かめ:
+  - check_default: mik-250-20-75-4 のノード数が 11421 → 8713 に変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。
+    `ENOMOTO_MIP_ALNS_ARMS=0` では前の基準と全部一致する。
+  - fuzz 一式 (`analysis/alnsarm_20261213/fuzz.sh cd`、1T・4T): 誤答 0 (REFBAD は fuzz_tiny の種 134 だけ)。
+    - fuzz_symrestart 1T の合計時間は 2607 秒で、`=0` (639 秒) より長かった。ほぼ全部が問題 44 の 1 問による
+      (cd 2181 秒・217 万ノード、`=0` 297 秒・39 万ノード。ほかの 43 問は両方 24 秒)。
+    - 問題 44 を乱数の種 2・3 で解くと、cd が速かった (種 2: 256 / 279 秒、種 3: 15 / 26 秒、cd / `=0`)。種 0 での遅さは探索の道筋の当たり外れで、cd の一様な遅さではない。
+  - cargo test は push_checked で通った (4T を含む)。
+- 戻すとき: `ENOMOTO_MIP_ALNS_ARMS=0`。既定の値は `src/mip/alns_cp.rs` の `arms_val`。
+
+## 2026-12-18: 試作 `ENOMOTO_MIP_SUBLCG` (サブ MIP の前段の LCG) を打ち切り、コードを消した (HEAD5 の依頼・利用者の方針「不要な仕組みは消す」)
+
+記録: analysis/sublcg_20261211・sublcg3_20261212・sublcg4_20261213 (「結果」の節)。
+- 中身: RINS・RENS・ALNS などのサブ MIP の前に、固定・境界を仮定として LCG の定義域に置く前段。`1` は探索と修理つき、`p` は伝播だけ
+  (矛盾なら近傍を捨て、矛盾しなければ締めた境界と 0-1 の節の行をサブ MIP に渡す)、`x` は共通の入口 `solve_submip_problem` を通る全部に付ける。
+- 結果 (sublcg4、36 分担・1032 行、4 台、種 1・2):
+  - 解探しの組 56 問 4T 600 秒: PI 平均 def 0.4504、slc (`1`) 0.4600、slp (`xp`) 0.4505 (勝ち/負け 39/50)。
+  - P58 60 秒: slp/def の時間比 1T 1.036 [0.977, 1.098]、4T 0.980 [0.939, 1.023]。slc も区別できない。
+  - サブ MIP の中の LP の手間 (1 回あたりの反復) は RENS・ALNS rins・locks・clique で 1〜5 割減るだけ、ALNS random・graph (解探しの組) では増えた。
+    締めのうち LCG の節からしか出ないものは ALNS で 5〜10%。大きな問題では前段そのものの秒が減った LP の秒を上回った。
+- 消したもの: src/mip/sublcg.rs 一式 (`ENOMOTO_MIP_SUBLCG`・`_CHECK`・`_DIAG` (b・w・v)・`ENOMOTO_MIP_SUBMIP_STAT` の数え)、入口の前段と数え、
+  `Solver::sublcg`・`submip_front`、`LAST_SUB`、lp_api の `LP_TALLY`、conflict_pool の `since_with`、GAPALLOC の `f` (腕 7「前段つき大近傍探索」。
+  腕の枠は 8 のままで 7 は空き。`f` を付けない設定の動きは変わらない)。
+- 戻すとき: 消す前の最後の版は bd4566ac9 (`git show bd4566ac9:src/mip/sublcg.rs`)。または、この項のコミット「SUBLCG の試作のコードを消す」を revert する。
+- 残したもの:
+  - FJ のスレッドに止めの合図 (`HOLD_STOP`) を渡す直し (ac1293e4c。SUBLCG の 4T の fuzz の種 77 で見つけた PARHOLD の止まり)。
+  - analysis/sublcg_20261211/fuzz.sh の `TS` (回す並びの指定)。
+  - 固定してサブ MIP を解くヒューリスティクスの一覧 (analysis/sublcg4_20261213/README.md)。
+- 確かめ: check_default 全部一致、push_checked。

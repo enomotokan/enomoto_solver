@@ -15,7 +15,7 @@ pub(crate) fn why(k: usize) {
 /// `ENOMOTO_MIP_ALNS_ARMS` に `k` があるか
 pub(crate) fn on() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| env_str!("ENOMOTO_MIP_ALNS_ARMS").is_some_and(|v| v.contains('k')))
+    *V.get_or_init(|| super::alns_cp::arms_has('k'))
 }
 
 /// 外す整数列: `free` (動ける整数列、呼び手が乱数の順に並べたもの) を活動度の高い順に安定に並べ替え、上から `target` 個。
