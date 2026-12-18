@@ -94,3 +94,9 @@ FJLCG の腕 `A_RNF` に引き取らせる形を試作して測った (TWIN=rxhd
 cmflsp と irish のどちらにも TWIN で解が出ないので、HEAD5 の基準どおり閉じる。コードは消す方向 (HEAD5 の判断を待つ)。
 時間の添字の検出そのものは当たる (cmflsp・irish で名前の時間と Spearman 0.99 以上) が、窓 1 つのサブ MIP が重く、
 根の 1 回分の時間 (46〜74 秒) では cmflsp の 4 窓目と irish の 1 窓目が解けない。
+
+## 8. 消した (2026-12-18、HEAD5 の指示)
+
+timeidx.rs と、ALNS-CP の近傍 13 (`twin`、番号は空き `unused13`)、FJLCG の腕 7 の登録 (`A_RNF` の番号は空き)、根の段の `relax-and-fix`、
+separation.rs の `WIN_LIGHT` (窓のサブ MIP の根のカットを止める)、solver.rs の `twin` の欄と `with_exact_submip` を消した。
+戻すときは dfdcc29db (消す前の版) の src/mip/timeidx.rs と、上の各所の差分を拾う。`fuzz_twin.sh` は記録として残す (今の版では TWIN の環境変数は効かない)。

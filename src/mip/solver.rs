@@ -1929,8 +1929,6 @@ pub(super) struct Solver<'a, L: MipLp> {
     gab_zlast: f64,
     /// 試作 `ENOMOTO_MIP_GAPALLOC` の `e`: 全体の LCG の探索役が学んだ節の除いた空間 Σ (1/2)^長さ の累計 ([`Self::hybrid_lcg_run_tk`] で足す)
     gab_lcg_space: f64,
-    /// 試作 `ENOMOTO_MIP_TWIN` ([`super::timeidx`]): 時間の添字の検出の結果 (求解で 1 回だけ作る。外の `None` はまだ作っていない、中の `None` は見つからない)
-    pub(super) twin: Option<Option<std::sync::Arc<super::timeidx::TimeIdx>>>,
     /// `GAPALLOC` の `2` (2 段の選び): 下の段 (改善の集まりの中の腕) の Thompson 抽出と、腕を選んだ時の暫定解の目的値
     gab_low: Option<super::gapalloc::ShareAlloc>,
     gab_z0: f64,
@@ -7138,17 +7136,6 @@ thread_local! {
     static NODEPRE_EXACT: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
 }
 
-/// `f` を、今の深さ ([`super::heuristics::SUBMIP_DEPTH`]) で作るサブ MIP を解き切るための求解 ([`NODEPRE_EXACT`]) にして呼ぶ
-/// (発見法のサブ MIP の打ち切り (停滞・解なし) を使わない)。試作 `ENOMOTO_MIP_TWIN` の relax-and-fix の窓のサブ MIP が使う
-/// (最初の解までが仕事なので、解なしの打ち切り `ENOMOTO_T_MIP_SUBMIP_NOSOL_CAP` (250 ノード) で止めない)
-pub(crate) fn with_exact_submip<R>(f: impl FnOnce() -> R) -> R {
-    let d = super::heuristics::SUBMIP_DEPTH.with(|d| d.get());
-    let e0 = NODEPRE_EXACT.with(|c| c.replace(Some(d)));
-    let r = f();
-    NODEPRE_EXACT.with(|c| c.set(e0));
-    r
-}
-
 fn nodepre_set_base(p: &MipProblem) {
     let b = super::premarg::totals().map(|(m, t)| ((p.m, p.n, p.nnz), m, t));
     *NODEPRE_BASE.lock().unwrap_or_else(|e| e.into_inner()) = b;
@@ -9439,7 +9426,6 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         gab_last: [0.0; 8],
         gab_zlast: f64::INFINITY,
         gab_lcg_space: 0.0,
-        twin: None,
         gab_low: None,
         gab_z0: f64::INFINITY,
         gab_idle_n: 0,
@@ -19557,11 +19543,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     if scip_heur_ok(self) {
                         heur!("vbounds (tight)", self.vbounds_heur(false));
                     }
-                }
-                // 試作 `ENOMOTO_MIP_TWIN` の `r` ([`super::timeidx`]): 時間の窓の relax-and-fix (暫定解がなく時間の添字が見つかる問題だけ。
-                // 窓のサブ MIP は直に解き、並列モードの口は通らない)
-                if super::timeidx::twin_has('r') && self.incumbent.is_none() {
-                    heur!("relax-and-fix", self.relax_and_fix());
                 }
                 // 並列モード: 別スレッドのサブ MIP の結果を出した順に受け取る
                 self.parallel_submips = false;
