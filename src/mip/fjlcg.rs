@@ -131,9 +131,10 @@ pub(crate) fn xarms(sp: &MipProblem, seed: u64) -> Vec<(usize, Box<dyn XArm>, f6
     let mut v: Vec<(usize, Box<dyn XArm>, f64)> = Vec::new();
     let st = std::cell::OnceCell::new();
     let _st = || st.get_or_init(|| super::structype::analyze(sp));
-    let _ = seed;
     // 例 (各担当が 1 行ずつ足す):
-    // if let Some((a, w)) = super::lagr::xarm(sp, _st(), seed) { v.push((A_LAGR, a, w)); }
+    if let Some((a, w)) = super::lagsc::xarm(sp, _st(), seed) {
+        v.push((A_LAGR, a, w));
+    }
     // if let Some((a, w)) = super::binpack::xarm(sp, _st(), seed) { v.push((A_BINPACK, a, w)); }
     // if let Some((a, w)) = super::rnf::xarm(sp, _st(), seed) { v.push((A_RNF, a, w)); }
     v.retain(|(k, _, w)| *k < NARM && *w > 0.0);
