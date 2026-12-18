@@ -119,9 +119,6 @@ pub struct MipParams {
     pub seed: u64,
     /// 元の問題の空間で暫定解を確かめる鎖の番号 ([`super::origchk`]、0 なら確かめない)。外側の求解で振り、再スタート・スレッドへは写しで渡る
     pub chain_id: u64,
-    /// 試作 `ENOMOTO_MIP_RRCMORE` ([`super::heuristics::rrc_more`]): 根の被約費用のサブ MIP か。ノードの上限に届いたとき、前の区切りから
-    /// 下界か暫定値が良くなっていれば同じノード数だけ上限を延ばす (再スタートの子にも渡る。この求解の中のサブ MIP には渡さない)
-    pub node_ext: bool,
 }
 
 /// 種の既定値: 環境変数 `ENOMOTO_T_MIP_SEED` (計測の台本用) の値、なければ 0
@@ -150,7 +147,6 @@ impl MipParams {
             tl_base: f64::NAN,
             seed,
             chain_id: 0,
-            node_ext: false,
         }
     }
 
@@ -466,7 +462,7 @@ fn light_root_heur(name: &str) -> bool {
 
 impl Default for MipParams {
     fn default() -> Self {
-        MipParams { time_limit: f64::INFINITY, node_limit: u64::MAX, rel_gap: 0.0, abs_gap: 0.0, verbose: false, submip: false, cutoff: f64::INFINITY, restarts: 0, skip_heurs: 0, threads: 1, distinguish: false, fc_submip: false, tl_base: f64::NAN, seed: default_seed(), chain_id: 0, node_ext: false }
+        MipParams { time_limit: f64::INFINITY, node_limit: u64::MAX, rel_gap: 0.0, abs_gap: 0.0, verbose: false, submip: false, cutoff: f64::INFINITY, restarts: 0, skip_heurs: 0, threads: 1, distinguish: false, fc_submip: false, tl_base: f64::NAN, seed: default_seed(), chain_id: 0 }
     }
 }
 
@@ -1603,10 +1599,6 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) submip_full_nodes: bool,
     /// 別スレッドに出した直近の根の RENS のサブ MIP のノード上限 ([`rens_more_nodes_real`])
     pub(super) rens_spawn_node_limit: u64,
-    /// 試作 `ENOMOTO_MIP_RRCMORE` (`MipParams::node_ext`): 前の区切りの (下界, 暫定値, 1 区切りのノード数)
-    pub(super) rrc_ck: Option<(f64, f64, u64)>,
-    /// 試作 `ENOMOTO_MIP_RRCMORE`: 解のないサブ MIP の止め (`ENOMOTO_T_MIP_SUBMIP_NOSOL_CAP`) の前の区切りの (下界, 次に見るノード数)
-    pub(super) rrc_nosol: Option<(f64, u64)>,
     /// `ENOMOTO_MIP_RENS_RESUME` ([`rens_resume_on`]): ノード上限で一時停止している直近の根の RENS のサブ MIP (呼び出し側)
     pub(super) rens_paused: Option<PausedSubmip>,
     /// `ENOMOTO_MIP_RENS_RESUME`: この求解 (サブ MIP) がノード上限で呼ぶ一時停止の手続き ([`RESUME_HOOK`]、サブ MIP の側)
@@ -1929,8 +1921,6 @@ pub(super) struct Solver<'a, L: MipLp> {
     gab_zlast: f64,
     /// 試作 `ENOMOTO_MIP_GAPALLOC` の `e`: 全体の LCG の探索役が学んだ節の除いた空間 Σ (1/2)^長さ の累計 ([`Self::hybrid_lcg_run_tk`] で足す)
     gab_lcg_space: f64,
-    /// 試作 `ENOMOTO_MIP_TWIN` ([`super::timeidx`]): 時間の添字の検出の結果 (求解で 1 回だけ作る。外の `None` はまだ作っていない、中の `None` は見つからない)
-    pub(super) twin: Option<Option<std::sync::Arc<super::timeidx::TimeIdx>>>,
     /// `GAPALLOC` の `2` (2 段の選び): 下の段 (改善の集まりの中の腕) の Thompson 抽出と、腕を選んだ時の暫定解の目的値
     gab_low: Option<super::gapalloc::ShareAlloc>,
     gab_z0: f64,
@@ -7148,17 +7138,6 @@ thread_local! {
     static NODEPRE_EXACT: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
 }
 
-/// `f` を、今の深さ ([`super::heuristics::SUBMIP_DEPTH`]) で作るサブ MIP を解き切るための求解 ([`NODEPRE_EXACT`]) にして呼ぶ
-/// (発見法のサブ MIP の打ち切り (停滞・解なし) を使わない)。試作 `ENOMOTO_MIP_TWIN` の relax-and-fix の窓のサブ MIP が使う
-/// (最初の解までが仕事なので、解なしの打ち切り `ENOMOTO_T_MIP_SUBMIP_NOSOL_CAP` (250 ノード) で止めない)
-pub(crate) fn with_exact_submip<R>(f: impl FnOnce() -> R) -> R {
-    let d = super::heuristics::SUBMIP_DEPTH.with(|d| d.get());
-    let e0 = NODEPRE_EXACT.with(|c| c.replace(Some(d)));
-    let r = f();
-    NODEPRE_EXACT.with(|c| c.set(e0));
-    r
-}
-
 fn nodepre_set_base(p: &MipProblem) {
     let b = super::premarg::totals().map(|(m, t)| ((p.m, p.n, p.nnz), m, t));
     *NODEPRE_BASE.lock().unwrap_or_else(|e| e.into_inner()) = b;
@@ -9299,8 +9278,6 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         rens_biggap_done: false,
         submip_full_nodes: false,
         rens_spawn_node_limit: 0,
-        rrc_ck: None,
-        rrc_nosol: None,
         rens_paused: None,
         // 成分分解 (`ENOMOTO_MIP_COMPSPLIT` の `r`) の成分の求解も、根だけの段で一時停止させる ([`super::compsplit`])
         resume_hook: if (params.submip || super::compsplit::in_child()) && snap.is_none() && pool.is_none() { RESUME_HOOK.with(|s| s.borrow_mut().take()) } else { None },
@@ -9456,7 +9433,6 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         gab_last: [0.0; 8],
         gab_zlast: f64::INFINITY,
         gab_lcg_space: 0.0,
-        twin: None,
         gab_low: None,
         gab_z0: f64::INFINITY,
         gab_idle_n: 0,
@@ -16860,24 +16836,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.lc_secs += t0.elapsed().as_secs_f64();
     }
 
-    /// 試作 `ENOMOTO_MIP_RRCMORE` (`MipParams::node_ext`): 解のないまま `k` ノード (`ENOMOTO_T_MIP_SUBMIP_NOSOL_CAP`) 進んだサブ MIP を
-    /// 止めるかわりに、前の区切り (始めは根の終わりの下界、[`Self::rrc_ck`]) から下界が良くなっていれば `k` ノードずつ続ける。続けるなら真
-    fn rrc_nosol_continue(&mut self, k: u64) -> bool {
-        let lb = self.global_lower_bound();
-        let (b0, next) = self.rrc_nosol.unwrap_or((self.rrc_ck.map_or(f64::NEG_INFINITY, |c| c.0), k));
-        if self.nodes < next {
-            return true;
-        }
-        let better = lb.is_finite() && (!b0.is_finite() || lb > b0 + 1e-9 * b0.abs().max(1.0));
-        if env_str!("ENOMOTO_MIP_LOG").is_some() {
-            eprintln!("MIP: RRCMORE: no solution at {} nodes, bound {lb:.10e} (was {b0:.10e}) -> {}", self.nodes, if better { "continue" } else { "stop" });
-        }
-        if better {
-            self.rrc_nosol = Some((lb, next.saturating_add(k)));
-        }
-        better
-    }
-
     pub(super) fn global_lower_bound(&self) -> f64 {
         let mut lb = self.queue.best_lower_bound().min(self.cur_lb);
         if let Some(pool) = &self.pool {
@@ -19612,11 +19570,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         heur!("vbounds (tight)", self.vbounds_heur(false));
                     }
                 }
-                // 試作 `ENOMOTO_MIP_TWIN` の `r` ([`super::timeidx`]): 時間の窓の relax-and-fix (暫定解がなく時間の添字が見つかる問題だけ。
-                // 窓のサブ MIP は直に解き、並列モードの口は通らない)
-                if super::timeidx::twin_has('r') && self.incumbent.is_none() {
-                    heur!("relax-and-fix", self.relax_and_fix());
-                }
                 // 並列モード: 別スレッドのサブ MIP の結果を出した順に受け取る
                 self.parallel_submips = false;
                 let z_join0 = self.incumbent.as_ref().map(|(z, _)| *z);
@@ -21280,27 +21233,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     return self.finish_limit(MipStatus::TimeLimit, plunge.as_ref());
                 }
             }
-            // 試作 `ENOMOTO_MIP_RRCMORE` ([`super::heuristics::rrc_more`]): 根の被約費用のサブ MIP は、上限に届いたとき前の区切り
-            // (始めはこの判定に最初に来たとき) から下界か暫定値が良くなっていれば、同じノード数だけ上限を延ばす
-            if self.params.node_ext && self.pool.is_none() {
-                let lb = self.global_lower_bound();
-                let z = self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z);
-                match self.rrc_ck {
-                    None => self.rrc_ck = Some((lb, z, self.params.node_limit.max(1))),
-                    Some((b0, z0, chunk)) if self.nodes >= self.params.node_limit => {
-                        let tol = |v: f64| 1e-9 * v.abs().max(1.0);
-                        let better = (lb.is_finite() && (!b0.is_finite() || lb > b0 + tol(b0))) || (z.is_finite() && (!z0.is_finite() || z < z0 - tol(z0)));
-                        if env_str!("ENOMOTO_MIP_LOG").is_some() {
-                            eprintln!("MIP: RRCMORE: node limit {} at bound {lb:.10e} (was {b0:.10e}), incumbent {z:.10e} (was {z0:.10e}) -> {}", self.params.node_limit, if better { "continue" } else { "stop" });
-                        }
-                        if better {
-                            self.params.node_limit = self.params.node_limit.saturating_add(chunk);
-                            self.rrc_ck = Some((lb, z, chunk));
-                        }
-                    }
-                    _ => {}
-                }
-            }
             if self.nodes >= self.params.node_limit && !(self.resume_hook.is_some() && self.resume_pause(plunge.as_ref())) {
                 self.dbg_submip_stop("node limit");
                 return self.finish_limit(MipStatus::NodeLimit, plunge.as_ref());
@@ -21325,7 +21257,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     && (self.root_submip.is_some() || env_str!("ENOMOTO_MIP_SUBMIP_NOSOL_CAP_ROOT").is_none())
                     && !(SUBMIP_IN_THREAD.with(|f| f.get()) && env_def!("ENOMOTO_MIP_SUBMIP_NOSOL_CAP_SERIAL", "1").is_some())
                     && !self.root_submip.as_ref().is_some_and(|c| c.outer_t1)
-                    && !(self.params.node_ext && self.rrc_nosol_continue(k))
                 {
                     self.dbg_submip_stop("no solution");
                     return self.finish_limit(MipStatus::NodeLimit, plunge.as_ref());
