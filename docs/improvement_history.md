@@ -14161,3 +14161,29 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 結果: 直した版の 4T 種 3 bg は 603.8 秒・608.3 秒で、待ちはなかった。
 - 確かめ: check_default は全部一致。fuzz_def.sh の 1T・4T は bad 0 で、既知の REFBAD 1 件だけ。
 - 詳しくは `analysis/rowsymh_20261210/README.md` §11.3。
+
+## 2026-12-18: 集合詰めの行による持ち上げを min-max の形の行だけ既定で入れる (`ENOMOTO_MIP_LIFTSPP` を既定 `m` に、`=0`・`off` で前の形。利用者の判断・HEAD5 の依頼)
+
+記録: analysis/typegap_20261214/README.md (3.2.4・3.2.8・3.2.9 節)。
+- 中身: `LIFTSPP` (プロービングの含意と集合詰めの行で行に列を足す持ち上げ。HiGHS の前処理の持ち上げに当たる) を、z ≥ Σ a x の形の行
+  (片側の行で連続列がちょうど 1 本・係数の向きが z ≥ …、残りが全部 0-1 で係数が正) だけに当てる。型の判定は行の形の一致だけで、数の閾値はない。
+- 効き目: toguru の根の LP 1121.0 → 1483.7 (HiGHS と同じ)、1T 300 秒で下界 1129.5 → 1503.8・解 1907.1 → 1652.8 (最適 1613.04)。
+  turia・niemur・germanrr では根の LP は変わらない。
+- 損の確かめ (FpGQ、版 c8b7aa73c、P58 + lcgproof の 69 問、60 秒、時間の比の幾何平均): 1T 種 1 1.018・種 2 0.982、4T 種 1 1.004・種 2 0.997
+  (種 1・2 合わせて 1T 1.000、4T 1.000)。解けた数は減らない。全部の行に当てる `=1` は P58 で 1T 1.116・4T 1.082 の損だった (worse_dual3 の 4 節)。
+- 確かめ: check_default 全部一致、fuzz 1T・4T 全部 bad 0、cargo test 544 passed。
+- 戻すとき: `ENOMOTO_MIP_LIFTSPP=0`。既定の値は `src/mip/liftspp.rs` の `on`・`minmax_only`。
+
+## 2026-12-18: 試作 `ENOMOTO_MIP_FACLNS` (施設配置の開閉の手、ALNS-CP の近傍 11 番) を打ち切り、コードを消した (HEAD5 の指示・利用者の方針「不要な仕組みは消す」)
+
+記録: analysis/structheur_20261218/faclns/README.md。
+- 中身: 構造を使う解探しの優先順 4。暫定解の施設 (変数上限の行か IBAGG の型の行で 2 本以上の列を縛る 0-1 列) に add / drop / swap の 1 手を加えて固定し、
+  まわりの整数列を難しさ d で外したサブ MIP。入るかは型の部品 `structype` の施設配置の割合で決めた。
+- 結果 (種 1、300 秒):
+  - 施設の近傍は map10 (1T・4T)・momentum1 (4T) で 38 回呼ばれ、改善 0。同じ回で、ほかの近傍は改善している。
+  - 当たる 5 問のうち neos-848589・irish-electricity・neos-5104907-jarama では、ALNS-CP がそもそも回らない (根が終わらないか、暫定解がない)。
+  - 施設を全部開く出発点は、5 問とも施設の数の行 (Σy = p・≤ p) があって実行不能。
+- 消したもの: src/mip/faclns.rs、`Solver::faclns`、ALNS-CP の 11 番の入口。11 番は空き番号として残した (名前 `unused11`、NARM は 13 のまま)。
+- 戻すとき: 消す前の最後の版は 847d555aa。または、コミット「FACLNS の試作のコードを消す」を revert する。
+- 確かめ: check_default 全部一致、push_checked。
+

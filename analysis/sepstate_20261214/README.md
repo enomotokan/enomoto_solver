@@ -195,3 +195,50 @@ pub(super) struct CutPool { rows, arena, age, hash, keys, nnz, prop, u, idx, val
   - 2b の直前の版 (ab482399a) との比べ: 両方で解けた 42 問が全部一致した。食い違いは neos-911970 だけ (前の版は 17870 ノードで時間切れ、2b の版は 2 回とも 17607 ノードで最適)。
     neos-911970 は、2a の同じ版の 2 回でも「16654 ノードで時間切れ」と「17607 ノードで最適」に分かれた。経過時間で判断が変わる問題で、版の違いではない。
 - fuzz の一式 (1T・4T) は 22 本とも bad 0。cargo test (1T の全部と 4T の mip::) は push_checked.sh で回した。
+
+## 8. 段 2c (2026-12-18): 分離の選び方・適応の状態の 29 個を `SepState` (`Solver::sep`) に
+
+- 土台: Gsd6 の 398b7b4ac (プローブの保存・戻しを `probe_begin`/`probe_pre`/`probe_post`/`probe_finish` と `ProbeRun` に分けたもの) と、Gzxc の au 71d95c440 が届いた後の a4b6679b4。
+- 移したもの: D 群の 29 個 (`cutsel_best`・`cutsel_factor`・`cutpar_ad`・`cutpar_w`・`zh_adapt_off`・`sep_adapt`・`sl`・`tab_sig`・`tab_memo`・
+  `tab_memo_mode`・`face_off_loop`・`face_pts`・`sep_pass`・`sep_last_gain`・`path_offset`・`lasso_round`・`hcm_auto`・`nc_rdec`・`nc_path_forced`・
+  `nc_root_fp`・`confcut_fp`・`localcut_gfp`・`sep_local`・`sep_act_override`・`path_collect`・`dom_ready`・`last_cut_lp_secs`・`cut_cont`・`cut_cont_p2`)。
+- 置き換えた箇所: `self.X` を `self.sep.X` に。separation.rs 174、solver.rs 26。
+- 初期化: 2b と同じく構造体の前の `let sep = SepState { .. }` に移した (式は `p`・`params`・`snap` だけを読む)。
+- プローブが保存して戻すものは変えていない (読む先が `self.sep.*`・`self.sstat.*` になっただけ)。
+- `SepState` も Send + Clone であることをコンパイル時に確かめる。
+
+確かめ:
+- 警告の数は 112 のまま。check_default は全部一致。
+- 決定性 (P58 1T 60 秒):
+  - 2c の版の 2 回: 両方で解けた 44 問が全部一致した。食い違いはなし。
+  - 2c の直前の版 (a4b6679b4) との比べ: 両方で解けた 43 問が全部一致した。食い違いは timtab1 だけ (前の版は 21798 ノードで時間切れ、2c の版は 25822 ノードで最適)。
+    2a の比べでも出た、60 秒ぎりぎりの問題。
+- fuzz の一式 (1T・4T) は 22 本とも bad 0 (fuzz_tiny の REFBAD 134 は前から)。cargo test (1T の全部と 4T の mip::) は push_checked.sh で回した。
+
+## 9. 試作 `ENOMOTO_MIP_CUTSEL_PROBE_ALLBACK` (2026-12-18、既定は切): 選び方の試しの後に分離の状態を全部戻す
+
+ねらい: 選び方の試し (`ENOMOTO_MIP_CUTSEL_PROBE`) は、終わった後に一部の値しか戻していなかった (選びの値・乱数・tableau の記憶・面の頂点の勘定・LP の反復)。
+`sl`・`sep_adapt`・`cutpar_*` などは試しの中で動いたまま残る。今の既定の道筋はこれをそのまま写している。この試作では、それらも全部試しの前の値に戻す。
+
+- 値は `s` (または `1`) と `st` の 2 つ。
+  - `s`: `SepState` をまるごと試しの前の値に戻す。
+  - `st`: 統計の `SepStats` もまるごと戻す。
+- KEEP で勝った側に戻すとき (`probe_restore`・resume) は、その側の終わりの状態をまるごと使う。
+- thread_local に置いた状態は戻さない (段 2d で移す予定)。
+- 印が切のときと `s` のとき、check_default は全部一致した。
+
+結果 (P58、1T、種 1、60 秒。`allback/{def,s,st}.jsonl`):
+
+| 形 | 解けた数 | def との比べ (両方で解けた問題) | 3 つとも解けた 41 問の時間の和 / shifted geo |
+|---|---|---|---|
+| def | 44 | — | 494.0 / 5.41 |
+| `s` | 43 | 43 問一致。食い違いは timtab1 (def 56.4 秒で最適、`s` は時間切れ) だけ | 451.0 / 4.89 |
+| `st` | 41 | 40 問一致。mas76 はノードが 51537 から 93227 に増えた。pk1・qiu・timtab1 は時間切れ | 545.3 / 5.74 |
+
+- `s` は timtab1 を除いてノード数まで def と同じだった。
+  - 時間の和の差は、回ごとのばらつきとみる (ノード数が同じ問題で出ている)。
+  - SepState の、試しの中で動いて戻されていなかった値は、この組では道筋にほとんど効いていない。
+  - 既定にしても今の道筋はほぼ変わらない。そのぶん、直して得られるものも見えない。
+- `st` は道筋を変え、悪くした。統計として分けた E 群 (`SepStats`) にも、判断に使われている値がある。候補は次の 6 個。
+  - `nc_root_cnt`・`nca_cut_nnz`・`d2b_adapt`・`dcut_last_nnz`・`nra_age_tick`・`confcut_node_added`
+  - 以後の段では、これらを状態の側 (`SepState`) に移すのがよい。統計を戻すかどうかで道筋が変わらないようにするため。

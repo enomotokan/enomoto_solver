@@ -1,4 +1,5 @@
-//! 試作 `ENOMOTO_MIP_LIFTSPP` (既定では使わない、analysis/worse_dual3_20261212): 集合詰めの行 (Σ_{k∈S} x_k ≤ 1、0-1 列・係数が同じ) を使った
+//! `ENOMOTO_MIP_LIFTSPP` (既定 `m` = min-max の形の行だけ、2026-12-18 に利用者の判断で既定化 (analysis/typegap_20261214 の 3.2.8 節)。
+//! `=0`・`off` で前の形 (切)、`=1` で全部の行、`=lp`・`=c` は試作。analysis/worse_dual3_20261212): 集合詰めの行 (Σ_{k∈S} x_k ≤ 1、0-1 列・係数が同じ) を使った
 //! 行の持ち上げ。HiGHS 1.16.1 の前処理のプロービング・列挙が行に列を足す持ち上げ (neos-4763324-toguru・nursesched-medium-hint03 の型 E) に当たる。
 //!
 //! 片側の行 r (≤ の形に直して Σ a_i y_i ≤ b) と、r の正の係数の 0-1 列を含む集合詰めの行 S について、S の列で r に無い x_k ごとに、
@@ -11,23 +12,23 @@
 
 use super::problem::MipProblem;
 
-/// `ENOMOTO_MIP_LIFTSPP` が入か (`1`)。
+/// `ENOMOTO_MIP_LIFTSPP` が入か (既定 `m`。`=0`・`off` で切)。
 pub(crate) fn on() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| env_str!("ENOMOTO_MIP_LIFTSPP").is_some_and(|v| v != "0" && v != "off"))
+    *V.get_or_init(|| env_def!("ENOMOTO_MIP_LIFTSPP", "m").is_some())
 }
 
 /// `ENOMOTO_MIP_LIFTSPP=lp`: 持ち上げの前後の LP の値を比べ、上がったときだけ持ち上げを残す (neos8・net12 のように LP が上がらず行が太るだけの害を除く)
 pub(crate) fn lp_gate() -> bool {
-    env_str!("ENOMOTO_MIP_LIFTSPP").is_some_and(|v| v == "lp")
+    env_def!("ENOMOTO_MIP_LIFTSPP", "m") == Some("lp")
 }
 
-/// `ENOMOTO_MIP_LIFTSPP=m` (試作、analysis/typegap_20261214 の候補 A): 持ち上げる行を min-max の形に絞る。≤ の形で、連続列がちょうど 1 本で
+/// `ENOMOTO_MIP_LIFTSPP=m` (既定、analysis/typegap_20261214 の候補 A、P58 + lcgproof 1T・4T 種 1・2 で 1.000 / 1.000): 持ち上げる行を min-max の形に絞る。≤ の形で、連続列がちょうど 1 本で
 /// 係数が負 (z ≥ … の z)、残りの列が全部 0-1 で係数が正の行 (z ≥ Σ a x)。x が集合詰め・分割の行に入ることは選びの方 (`spp_of`) が見る。
 /// 型の判定は行の形の一致だけで、数の閾値は使わない。toguru (z ≥ a_ij x_ij) は全部の持ち上げの行がこの形。P58 の損の元
 /// (neos8 などの、0-1 だけの行が太るだけの持ち上げ) はこの形に当たらない
 pub(crate) fn minmax_only() -> bool {
-    env_str!("ENOMOTO_MIP_LIFTSPP").is_some_and(|v| v == "m")
+    env_def!("ENOMOTO_MIP_LIFTSPP", "m") == Some("m")
 }
 
 /// 行 i (≤ の形の向き s) が min-max の形か ([`minmax_only`])
@@ -358,7 +359,7 @@ pub(crate) fn lift(p: &mut MipProblem, verbose: bool) -> (usize, usize) {
 /// LP 解が破るものだけを候補に足し、木の中ではプールの分離 (既定の経路) で戻す。LP を余分に解かないので、`lp` の判定の代わりに
 /// 「LP 解を切るときだけ入る」になる
 pub(crate) fn cut_mode() -> bool {
-    env_str!("ENOMOTO_MIP_LIFTSPP").is_some_and(|v| v == "c")
+    env_def!("ENOMOTO_MIP_LIFTSPP", "m") == Some("c")
 }
 
 thread_local! {
