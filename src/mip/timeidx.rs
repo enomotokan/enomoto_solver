@@ -301,7 +301,7 @@ pub(crate) fn detect(p: &MipProblem) -> Option<TimeIdx> {
 /// 試作 `ENOMOTO_MIP_TWIN` (既定は切、HEAD5 の割り当て 2026-12-18): 時間の窓の解探し。値の文字で選ぶ (例 `f`)。
 /// - `f`: ALNS-CP の近傍 13 番 "twin" (時間の窓の fix-and-optimize、[`super::alns_cp`])
 /// - `r`: 根のヒューリスティクスの段の relax-and-fix ([`super::solver::Solver::relax_and_fix`]、暫定解がなく時間の添字が見つかる問題だけ)
-/// - `d`: 検出の結果と relax-and-fix の経過を出す (診断、道筋は変えない)
+/// - `d`: 検出の結果と relax-and-fix の経過を出す (診断、道筋は変えない)。`v`: 窓のサブ MIP の経過も出す
 pub(crate) fn twin_has(c: char) -> bool {
     env_str!("ENOMOTO_MIP_TWIN").is_some_and(|v| v.contains(c))
 }
@@ -369,6 +369,8 @@ impl<L: super::lp_api::MipLp> super::solver::Solver<'_, L> {
             }
             let mut params = super::solver::MipParams::submip_base(tl.min(self.secs_left()), 500, self.params.seed ^ w as u64);
             params.rel_gap = f64::INFINITY;
+            // 診断 `v`: 窓のサブ MIP の経過も出す
+            params.verbose = twin_has('v');
             let res = super::solve_problem(&sub, params, true);
             self.heur_iters += res.lp_iterations;
             if verbose {
