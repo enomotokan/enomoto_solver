@@ -14099,6 +14099,26 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - cargo test は push_checked で通った (4T を含む)。
 - 戻すとき: `ENOMOTO_MIP_ALNS_ARMS=0`。既定の値は `src/mip/alns_cp.rs` の `arms_val`。
 
+## 2026-12-18: 試作 `ENOMOTO_MIP_SUBLCG` (サブ MIP の前段の LCG) を打ち切り、コードを消した (HEAD5 の依頼・利用者の方針「不要な仕組みは消す」)
+
+記録: analysis/sublcg_20261211・sublcg3_20261212・sublcg4_20261213 (「結果」の節)。
+- 中身: RINS・RENS・ALNS などのサブ MIP の前に、固定・境界を仮定として LCG の定義域に置く前段。`1` は探索と修理つき、`p` は伝播だけ
+  (矛盾なら近傍を捨て、矛盾しなければ締めた境界と 0-1 の節の行をサブ MIP に渡す)、`x` は共通の入口 `solve_submip_problem` を通る全部に付ける。
+- 結果 (sublcg4、36 分担・1032 行、4 台、種 1・2):
+  - 解探しの組 56 問 4T 600 秒: PI 平均 def 0.4504、slc (`1`) 0.4600、slp (`xp`) 0.4505 (勝ち/負け 39/50)。
+  - P58 60 秒: slp/def の時間比 1T 1.036 [0.977, 1.098]、4T 0.980 [0.939, 1.023]。slc も区別できない。
+  - サブ MIP の中の LP の手間 (1 回あたりの反復) は RENS・ALNS rins・locks・clique で 1〜5 割減るだけ、ALNS random・graph (解探しの組) では増えた。
+    締めのうち LCG の節からしか出ないものは ALNS で 5〜10%。大きな問題では前段そのものの秒が減った LP の秒を上回った。
+- 消したもの: src/mip/sublcg.rs 一式 (`ENOMOTO_MIP_SUBLCG`・`_CHECK`・`_DIAG` (b・w・v)・`ENOMOTO_MIP_SUBMIP_STAT` の数え)、入口の前段と数え、
+  `Solver::sublcg`・`submip_front`、`LAST_SUB`、lp_api の `LP_TALLY`、conflict_pool の `since_with`、GAPALLOC の `f` (腕 7「前段つき大近傍探索」。
+  腕の枠は 8 のままで 7 は空き。`f` を付けない設定の動きは変わらない)。
+- 戻すとき: 消す前の最後の版は bd4566ac9 (`git show bd4566ac9:src/mip/sublcg.rs`)。または、この項のコミット「SUBLCG の試作のコードを消す」を revert する。
+- 残したもの:
+  - FJ のスレッドに止めの合図 (`HOLD_STOP`) を渡す直し (ac1293e4c。SUBLCG の 4T の fuzz の種 77 で見つけた PARHOLD の止まり)。
+  - analysis/sublcg_20261211/fuzz.sh の `TS` (回す並びの指定)。
+  - 固定してサブ MIP を解くヒューリスティクスの一覧 (analysis/sublcg4_20261213/README.md)。
+- 確かめ: check_default 全部一致、push_checked。
+
 ## 2026-12-18: 集約した結びつきの行を分けたカットを根で足す IBAGG を既定に (`ENOMOTO_MIP_IBAGG`、印なしで入る。`=0`・`off` で前の形。HEAD5 の依頼・利用者の判断)
 
 記録: analysis/typegap_20261214/README.md の 3.3.1・3.3.2・3.3.4 節。
