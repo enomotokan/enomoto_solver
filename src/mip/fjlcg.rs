@@ -74,7 +74,7 @@ pub(crate) const A_BLK: usize = 3;
 /// 4 は Gzxc の Lagrange (文字 `g`。2026-12-18 に閉じて消した、番号は空き)、6 は FKBv の FFD/DP (文字 `f`) に割り当て済み (HEAD5、2026-12-18)。7 は FK7C の時間の窓 (relax-and-fix)。
 /// 4・6・7 は [`XArm`] の口 ([`xarms`] に登録する) で回す
 pub(crate) const A_LAGR: usize = 4;
-/// 5 は空き (試作 `y` の min-max の目的の二分の番号。PRECHAIN のスレッドは根で止まり回らないので、ALNS-CP の近傍 15 (`z`) に移した。
+/// 5 は空き (試作 `y` の min-max の目的の二分の番号。PRECHAIN のスレッドは根で止まり回らないので、ALNS-CP の近傍 15 (`z`) に移したが、そこでも効かずに 2026-12-18 に消した。
 /// analysis/structheur_20261218/minmax/README.md)
 pub(crate) const A_BINPACK: usize = 6;
 pub(crate) const A_RNF: usize = 7;
@@ -134,6 +134,10 @@ pub(crate) fn xarms(sp: &MipProblem, seed: u64) -> Vec<(usize, Box<dyn XArm>, f6
         v.push((A_BINPACK, a, w));
     }
     // if let Some((a, w)) = super::rnf::xarm(sp, _st(), seed) { v.push((A_RNF, a, w)); }
+    // 時間の窓の relax-and-fix (FK7C、試作 `ENOMOTO_MIP_TWIN` の `x`)。時間の添字は structype でなく timeidx が自分で見る
+    if let Some((a, w)) = super::timeidx::xarm(sp, seed) {
+        v.push((A_RNF, a, w));
+    }
     v.retain(|(k, _, w)| *k < NARM && *w > 0.0);
     v
 }
