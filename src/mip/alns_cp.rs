@@ -105,7 +105,7 @@ pub(crate) fn arms_val() -> Option<&'static str> {
 }
 
 /// 近傍 `k` を使うか (0〜2 はいつも、3 は `xo`、4 は `guide`、5 は `rnd_cst`、6 は `graph_cst`、7〜9 は `ENOMOTO_MIP_ALNS_ARMS` の `c` `d` `m`、
-/// 10 は同じく `k` (試作 `LCGNBR`、[`super::lcgnbr`]))
+/// 10 は同じく `k` (試作 `LCGNBR`、[`super::lcgnbr`])、17 は同じく `p` (試作の詰め込みの DP、[`super::binpack`])。11〜16 はほかの試作の枠)
 fn arm_on(k: usize) -> bool {
     match k {
         0..=2 => true,
@@ -117,6 +117,7 @@ fn arm_on(k: usize) -> bool {
         8 => arms_has('d'),
         9 => arms_has('m'),
         10 => super::lcgnbr::on(),
+        17 => arms_has('p'),
         _ => false,
     }
 }
@@ -127,6 +128,8 @@ pub(crate) enum Nbhd {
     Relax(Vec<usize>),
     /// 部分問題をそのまま渡す (境界を変える近傍: dins)。`size` はログに出す大きさ
     Problem { sub: super::problem::MipProblem, size: usize },
+    /// サブ MIP を使わず、近傍の中で直した解をそのまま渡す (詰め込みの DP: packdp)。直せなければ `None`
+    Direct(Option<Vec<f64>>),
 }
 
 /// CP-SAT の `AdaptiveParameterValue`
@@ -164,16 +167,19 @@ impl Adaptive {
     }
 }
 
-pub(crate) const NAMES: [&str; NARM] = ["rins", "random", "graph", "xo", "guide", "rnd_cst", "graph_cst", "crossover", "dins", "mutation", "lcgnbr"];
-pub(crate) const NARM: usize = 11;
+pub(crate) const NAMES: [&str; NARM] =
+    ["rins", "random", "graph", "xo", "guide", "rnd_cst", "graph_cst", "crossover", "dins", "mutation", "lcgnbr", "nb11", "nb12", "nb13", "nb14", "nb15", "nb16", "packdp"];
+pub(crate) const NARM: usize = 18;
 /// `heur_label` (木の中・根のカットの合間)
 pub(crate) const TREE_LABELS: [&str; NARM] = [
     "tree ALNS-CP rins", "tree ALNS-CP random", "tree ALNS-CP graph", "tree ALNS-CP xo", "tree ALNS-CP guide", "tree ALNS-CP rnd_cst", "tree ALNS-CP graph_cst",
-    "tree ALNS-CP crossover", "tree ALNS-CP dins", "tree ALNS-CP mutation", "tree ALNS-CP lcgnbr",
+    "tree ALNS-CP crossover", "tree ALNS-CP dins", "tree ALNS-CP mutation", "tree ALNS-CP lcgnbr", "tree ALNS-CP nb11", "tree ALNS-CP nb12", "tree ALNS-CP nb13",
+    "tree ALNS-CP nb14", "tree ALNS-CP nb15", "tree ALNS-CP nb16", "tree ALNS-CP packdp",
 ];
 const ROOT_LABELS: [&str; NARM] = [
     "root ALNS-CP rins", "root ALNS-CP random", "root ALNS-CP graph", "root ALNS-CP xo", "root ALNS-CP guide", "root ALNS-CP rnd_cst", "root ALNS-CP graph_cst",
-    "root ALNS-CP crossover", "root ALNS-CP dins", "root ALNS-CP mutation", "root ALNS-CP lcgnbr",
+    "root ALNS-CP crossover", "root ALNS-CP dins", "root ALNS-CP mutation", "root ALNS-CP lcgnbr", "root ALNS-CP nb11", "root ALNS-CP nb12", "root ALNS-CP nb13",
+    "root ALNS-CP nb14", "root ALNS-CP nb15", "root ALNS-CP nb16", "root ALNS-CP packdp",
 ];
 
 /// 共有の状態 (プロセスに 1 つ。求解の始めに [`reset`] で初めに戻す)
@@ -540,6 +546,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 sub.col_up = up;
                 Some(Nbhd::Problem { sub, size: v.len() })
             }
+            17 => {
+                // 試作の詰め込みの DP ([`super::binpack`]): 暫定解の箱を DP で詰め直して減らす。形がなければ None (この求解では選ばない)
+                let seed = self.params.seed ^ (state().calls[17].wrapping_mul(0x9E37_79B9_7F4A_7C15));
+                self.binpack_direct(inc, seed).map(Nbhd::Direct)
+            }
             _ => Some(Nbhd::Relax(self.alns_cp_relax(k, free, target, x, inc))),
         }
     }
@@ -576,6 +587,27 @@ impl<'a, L: MipLp> Solver<'a, L> {
             state().off[k] = true;
             return false;
         };
+        // サブ MIP を使わない近傍 (packdp): 直した解をそのまま渡し、同じ尺度 (目的の改善の割合 ÷ (1 + 手間)) で数える
+        if let Nbhd::Direct(sol) = nb {
+            let t0 = crate::ticks::total();
+            let acc = sol.is_some_and(|y| self.try_incumbent(y));
+            let dt = (crate::ticks::total() - t0) / 1e9;
+            let z1 = self.incumbent.as_ref().map_or(z0, |(z, _)| *z);
+            let mut s = state();
+            if z1 < z0 {
+                s.d[k].increase();
+                s.solved[k] += 1;
+                s.improved[k] += 1;
+            } else {
+                s.d[k].decrease();
+            }
+            s.work[k] += dt;
+            s.add_gain(k, ((z0 - z1) / z0.abs().max(1.0)).max(0.0) / (1.0 + dt));
+            if self.params.verbose {
+                eprintln!("MIP:   ALNS-CP tid {} {} direct improved {acc} z {z0:.6e} -> {z1:.6e} dtick {dt:.3}", self.pool_tid, NAMES[k]);
+            }
+            return acc && z1 < z0;
+        }
         // `ENOMOTO_MIP_ALNS_HINT` ([`hint_on`]): 暫定解をサブ MIP に渡す (サブ MIP の前処理の後の空間に写して根で使う。使われなければ下で消す)
         let (sub, size) = match nb {
             Nbhd::Relax(relax) => {
@@ -586,6 +618,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 (sub, relax.len())
             }
             Nbhd::Problem { sub, size } => (sub, size),
+            Nbhd::Direct(_) => unreachable!(),
         };
         let t0 = crate::ticks::total();
         let w0 = std::time::Instant::now();
