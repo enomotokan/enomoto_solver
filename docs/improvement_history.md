@@ -14187,3 +14187,16 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 戻すとき: 消す前の最後の版は 847d555aa。または、コミット「FACLNS の試作のコードを消す」を revert する。
 - 確かめ: check_default 全部一致、push_checked。
 
+
+## 2026-12-18: メモリの見張り (MEMCAP) で、木の写しを起こす前に数を絞り、段 3 では従の木スレッドから退く (neos-848589 の 4T の memory_limit、HEAD5 の指示)
+
+- 起き方: 以前の 4T の 9 行のうち 8 行は、4 本の木が始まって 3〜120 秒で memory_limit になった。
+  木の開始で LP の写しが 1 本 約 0.6 GB 増える。memguard の上限 (cgroup か MemTotal) は MEMCAP の上限より大きく、写しの数を絞らなかった。
+- 直し (a): 木の開始で、段 2 の境 (上限の 0.8) までの空きを写しの見込み (`est_copy`) で割り、起こす写しをその数までに絞る。
+- 直し (b): 段 3 で、従の木スレッドは手元のノードを共有の列に返して退く (`idle` は増やさない)。
+  主は、従がみな終わって見張りが 2 回読み直すまで待ち、それでも段 3 なら止まる。
+- `MEMCAP_STOPPED` (外の状態を memory_limit にする印) は主の木の停止だけで立てる。サブ MIP や従の停止では立てない。
+- 結果: MEMCAP_MB=8000 の neos-848589 4T は、写しを 3 本から 1 本に絞って 2 本の木で 603.0 秒の TimeLimit になった。
+  (b) は gen-ip002 4T (MEMCAP_MB=167) で従 3 本が退き、主 1 本で 90 秒の TimeLimit まで続いた。
+- 確かめ: check_default は全部一致。fuzz_def.sh の 1T・4T は bad 0 で、既知の REFBAD 1 件だけ。
+- 詳しくは `analysis/rowsymh_20261210/README.md` §12。
