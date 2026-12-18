@@ -136,6 +136,10 @@ pub(crate) fn xarms(sp: &MipProblem, seed: u64) -> Vec<(usize, Box<dyn XArm>, f6
     // if let Some((a, w)) = super::lagr::xarm(sp, _st(), seed) { v.push((A_LAGR, a, w)); }
     // if let Some((a, w)) = super::binpack::xarm(sp, _st(), seed) { v.push((A_BINPACK, a, w)); }
     // if let Some((a, w)) = super::rnf::xarm(sp, _st(), seed) { v.push((A_RNF, a, w)); }
+    // 時間の窓の relax-and-fix (FK7C、試作 `ENOMOTO_MIP_TWIN` の `x`)。時間の添字は structype でなく timeidx が自分で見る
+    if let Some((a, w)) = super::timeidx::xarm(sp, seed) {
+        v.push((A_RNF, a, w));
+    }
     v.retain(|(k, _, w)| *k < NARM && *w > 0.0);
     v
 }

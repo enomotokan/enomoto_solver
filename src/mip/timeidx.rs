@@ -301,6 +301,9 @@ pub(crate) fn detect(p: &MipProblem) -> Option<TimeIdx> {
 /// 試作 `ENOMOTO_MIP_TWIN` (既定は切、HEAD5 の割り当て 2026-12-18): 時間の窓の解探し。値の文字で選ぶ (例 `f`)。
 /// - `f`: ALNS-CP の近傍 13 番 "twin" (時間の窓の fix-and-optimize、[`super::alns_cp`])
 /// - `r`: 根のヒューリスティクスの段の relax-and-fix ([`super::solver::Solver::relax_and_fix`]、暫定解がなく時間の添字が見つかる問題だけ)
+/// - `x`: 同じ relax-and-fix を FJLCG の腕 7 (`A_RNF`、[`super::fjlcg::XArm`]) にする ([`xarm`]。1 回に 1 窓)。`r` と別に入り切りできる
+///   (比べで「根の段だけ」「XArm だけ」「両方」を見るため、HEAD5 の指示)
+/// - `h`: 窓のサブ MIP では重い根のヒューリスティクス ([`HEAVY`]) を回さない (試し。cmflsp の窓で int shifting・trivial が 4 秒使った)
 /// - `d`: 検出の結果と relax-and-fix の経過を出す (診断、道筋は変えない)。`v`: 窓のサブ MIP の経過も出す
 pub(crate) fn twin_has(c: char) -> bool {
     env_str!("ENOMOTO_MIP_TWIN").is_some_and(|v| v.contains(c))
@@ -327,69 +330,172 @@ impl<L: super::lp_api::MipLp> super::solver::Solver<'_, L> {
     }
 }
 
+
+/// `h` で窓のサブ MIP の根で回さないヒューリスティクス (名前は [`super::solver::heur_bit`] の表)
+const HEAVY: [&str; 6] = ["int shifting", "trivial", "randomized rounding", "interior rounding", "local search", "min relaxation"];
+
+/// relax-and-fix の 1 歩の結果
+pub(crate) enum Step {
+    /// 窓を 1 つ固めた (次の窓へ)
+    Next,
+    /// 最後の窓を解いた: 全部の整数列が整数の解
+    Solved(Vec<f64>),
+    /// 窓のサブ MIP が時間内に解を出さなかった (同じ窓をやり直せる)
+    NoSol,
+}
+
+/// 時間の窓の relax-and-fix の中身 (根の段 [`super::solver::Solver::relax_and_fix`] と FJLCG の腕 [`RnfArm`] で共有)。
+/// 段を並びの前から ⌈√段の数⌉ 個の窓に等しく分け、1 歩で 1 窓のサブ MIP を解く: 前の窓の整数列は求めた値に固定、今の窓の整数列は整数、
+/// 後ろの窓の整数列は整数性を外す (段の付かない整数列はいつも整数)。窓のサブ MIP は最初の解で止める (相対ギャップの許容を無限大)
+pub(crate) struct Rnf {
+    ti: std::sync::Arc<TimeIdx>,
+    nw: usize,
+    /// 次に解く窓
+    pub w: usize,
+    fixed: Vec<Option<f64>>,
+}
+
+impl Rnf {
+    pub(crate) fn new(ti: std::sync::Arc<TimeIdx>, n: usize) -> Self {
+        let nw = ((ti.nstage as f64).sqrt().ceil() as usize).clamp(1, ti.nstage.max(1));
+        Rnf { ti, nw, w: 0, fixed: vec![None; n] }
+    }
+
+    pub(crate) fn windows(&self) -> usize {
+        self.nw
+    }
+
+    /// 次の窓のサブ MIP を `tl` 秒までで解く。`lo`・`up` は列の範囲
+    pub(crate) fn step(&mut self, p: &MipProblem, lo: &[f64], up: &[f64], tl: f64, seed: u64) -> (Step, super::solver::MipResult) {
+        let ns = self.ti.nstage;
+        let w = self.w;
+        let (a, b) = ((w * ns / self.nw) as u32, ((w + 1) * ns / self.nw) as u32);
+        let mut sub = p.clone();
+        sub.col_lo = lo.to_vec();
+        sub.col_up = up.to_vec();
+        for j in 0..p.n {
+            if !p.is_int[j] {
+                continue;
+            }
+            if let Some(v) = self.fixed[j] {
+                sub.col_lo[j] = v;
+                sub.col_up[j] = v;
+            } else if self.ti.stage[j] != NONE && self.ti.stage[j] >= b {
+                sub.is_int[j] = false;
+            }
+        }
+        let mut params = super::solver::MipParams::submip_base(tl.max(0.0), 500, seed);
+        params.rel_gap = f64::INFINITY;
+        params.verbose = twin_has('v');
+        if twin_has('h') {
+            params.skip_heurs = HEAVY.iter().fold(0, |m, n| m | super::solver::heur_bit(n));
+        }
+        let res = super::solve_problem(&sub, params, true);
+        let Some(x) = res.x.clone() else { return (Step::NoSol, res) };
+        for j in 0..p.n {
+            let s = self.ti.stage[j];
+            if p.is_int[j] && self.fixed[j].is_none() && s != NONE && s >= a && s < b {
+                self.fixed[j] = Some(x[j].round().clamp(lo[j], up[j]));
+            }
+        }
+        self.w += 1;
+        if self.w >= self.nw {
+            (Step::Solved(x), res)
+        } else {
+            (Step::Next, res)
+        }
+    }
+}
+
 impl<L: super::lp_api::MipLp> super::solver::Solver<'_, L> {
     /// 試作 `ENOMOTO_MIP_TWIN` の `r`: 時間の窓の relax-and-fix (根のヒューリスティクスの段、HEAD5 の置き場の指示 2026-12-18)。
-    /// 暫定解がなく、時間の添字が見つかる (点数 > 0) 問題だけで回す。段を並びの前から ⌈√段の数⌉ 個の窓に等しく分け、窓ごとにサブ MIP を解く:
-    /// 前の窓の整数列は求めた値に固定、今の窓の整数列は整数、後ろの窓の整数列は整数性を外す (段の付かない整数列はいつも整数)。
-    /// 解いた窓の整数列を固定して次へ進み、最後の窓の解 (全部の整数列が整数) を暫定解の候補にする。窓のサブ MIP は最初の解で止め、
-    /// 時間は全体でサブ MIP 1 回分の上限 ([`Self::submip_time_limit`]、RENS などと同じ) の中。窓の解が見つからなければそこでやめる
+    /// 暫定解がなく、時間の添字が見つかる (点数 > 0) 問題だけで回す ([`Rnf`])。時間は全体でサブ MIP 1 回分の上限
+    /// ([`Self::submip_time_limit`]、RENS などと同じ) の中で、窓ごとに残り全部を渡す (最初の解で止めるので、使わなかった分は後ろの窓へ)。
+    /// 窓の解が見つからなければそこでやめる。最後の窓の解を暫定解の候補にする
     pub(super) fn relax_and_fix(&mut self) -> bool {
         if self.params.submip || self.incumbent.is_some() {
             return false;
         }
         let Some(ti) = self.twin_idx() else { return false };
         let p = self.p;
-        let ns = ti.nstage;
-        let nw = ((ns as f64).sqrt().ceil() as usize).clamp(1, ns);
         let t0 = std::time::Instant::now();
         let (cap, _) = self.submip_time_limit();
-        let mut fixed: Vec<Option<f64>> = vec![None; p.n];
+        let mut r = Rnf::new(ti, p.n);
         let verbose = self.params.verbose || twin_has('d');
-        for w in 0..nw {
-            let (a, b) = ((w * ns / nw) as u32, ((w + 1) * ns / nw) as u32);
-            let mut sub = p.clone();
-            sub.col_lo = self.dom.global_lo.clone();
-            sub.col_up = self.dom.global_up.clone();
-            for j in 0..p.n {
-                if !p.is_int[j] {
-                    continue;
-                }
-                let s = ti.stage[j];
-                if let Some(v) = fixed[j] {
-                    sub.col_lo[j] = v;
-                    sub.col_up[j] = v;
-                } else if s != u32::MAX && s >= b {
-                    sub.is_int[j] = false;
-                }
-            }
-            // 窓のサブ MIP は最初の解で止める (相対ギャップの許容を無限大)。時間はサブ MIP 1 回分の上限の残り全部 (使わなかった分は後ろの窓へ)
-            let tl = (cap - t0.elapsed().as_secs_f64()).max(0.0);
+        loop {
+            let tl = (cap - t0.elapsed().as_secs_f64()).min(self.secs_left());
             if tl <= 0.0 || self.time_up() {
                 return false;
             }
-            let mut params = super::solver::MipParams::submip_base(tl.min(self.secs_left()), 500, self.params.seed ^ w as u64);
-            params.rel_gap = f64::INFINITY;
-            // 診断 `v`: 窓のサブ MIP の経過も出す
-            params.verbose = twin_has('v');
-            let res = super::solve_problem(&sub, params, true);
+            let w = r.w;
+            let (glo, gup) = (self.dom.global_lo.clone(), self.dom.global_up.clone());
+            let (st, res) = r.step(p, &glo, &gup, tl, self.params.seed ^ w as u64);
             self.heur_iters += res.lp_iterations;
             if verbose {
                 eprintln!(
-                    "TWIN relax-and-fix: window {}/{} stages {}..{} status {:?} nodes {} objective {:?} ({:.2}s of {:.2}s)",
-                    w + 1, nw, a, b, res.status, res.nodes, res.objective, t0.elapsed().as_secs_f64(), cap
+                    "TWIN relax-and-fix: window {}/{} status {:?} nodes {} objective {:?} ({:.2}s of {:.2}s)",
+                    w + 1, r.windows(), res.status, res.nodes, res.objective, t0.elapsed().as_secs_f64(), cap
                 );
             }
-            let Some(x) = res.x else { return false };
-            for j in 0..p.n {
-                let s = ti.stage[j];
-                if p.is_int[j] && fixed[j].is_none() && s != u32::MAX && s >= a && s < b {
-                    fixed[j] = Some(x[j].round().clamp(self.dom.global_lo[j], self.dom.global_up[j]));
-                }
-            }
-            if w + 1 == nw {
-                return self.try_incumbent(x);
+            match st {
+                Step::Next => {}
+                Step::Solved(x) => return self.try_incumbent(x),
+                Step::NoSol => return false,
             }
         }
+    }
+}
+
+/// 試作 `ENOMOTO_MIP_TWIN` の `x`: relax-and-fix を FJLCG の腕 7 にした包み ([`Rnf`] を共有)。1 回に 1 窓を解く。窓のサブ MIP の時間は
+/// 1 回の目安 `cx.secs` の 2^(同じ窓で解が出なかった回数) 倍 (期限 `cx.t_end` まで)。最後の窓まで解いたら、その解を返して閉じる
+/// (同じ順でやり直しても同じ解になるので)
+pub(crate) struct RnfArm {
+    r: Rnf,
+    tries: i32,
+    done: bool,
+}
+
+impl super::fjlcg::XArm for RnfArm {
+    fn run(&mut self, cx: &super::fjlcg::XCtx) -> Option<Vec<f64>> {
+        if self.done || cx.stop.load(std::sync::atomic::Ordering::Relaxed) {
+            return None;
+        }
+        let left = cx.t_end.saturating_duration_since(std::time::Instant::now()).as_secs_f64();
+        let tl = (cx.secs * 2f64.powi(self.tries)).min(left);
+        if tl <= 0.0 {
+            return None;
+        }
+        let (st, _) = self.r.step(cx.sp, cx.lo, cx.up, tl, cx.seed);
+        match st {
+            Step::Next => {
+                self.tries = 0;
+                None
+            }
+            Step::NoSol => {
+                self.tries += 1;
+                None
+            }
+            Step::Solved(x) => {
+                self.done = true;
+                let z = cx.sp.objective(&x);
+                cx.best.is_none_or(|(zb, _)| z < zb).then_some(x)
+            }
+        }
+    }
+    fn needs_best(&self) -> bool {
         false
     }
+    fn dead(&self) -> bool {
+        self.done
+    }
+}
+
+/// FJLCG の腕を作る ([`super::fjlcg::xarms`])。`x` が入っていて、時間の添字が見つかる (点数 > 0) ときだけ。重みは点数
+pub(crate) fn xarm(sp: &MipProblem, _seed: u64) -> Option<(Box<dyn super::fjlcg::XArm>, f64)> {
+    if !twin_has('x') {
+        return None;
+    }
+    let ti = detect(sp)?;
+    let w = ti.score;
+    Some((Box::new(RnfArm { r: Rnf::new(std::sync::Arc::new(ti), sp.n), tries: 0, done: false }), w))
 }
