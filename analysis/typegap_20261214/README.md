@@ -275,8 +275,23 @@ P58 + lcgproof の 69 問、60 秒。時間の比は形 ÷ 既定 td の幾何�
 
 - `ENOMOTO_MIP_LIFTSPP` を既定 `m` (min-max の形の行だけ) に。`=0`・`off` で前の形 (切)、`=1`・`=lp`・`=c` は前と同じ意味で使える。
 - 確かめ: check_default は 6 問とも基準と一致 (この形に当たる行がない)。fuzz (`fuzz.sh def`、1T・4T、highspy 1.16.1) は全部 bad 0
-  (domcol の fuzz は台本の取り込みの癖で 0 問になる。presolvegap の 9 節と同じ)。cargo test 544 passed。
+  (domcol の fuzz も 1T・4T とも 2000 問 bad 0。ログの「bad 0 of 0」は取り込み元の mip_fuzz_vs_highs.py が問題数 0 で取り込まれたときに出す行で、
+  domcol 自身の行「bad 0 of 2000」はその後にある。初めの報告で 0 問と書いたのは読み違い)。cargo test 544 passed。
 - 損の確かめは 3.2.8 節 (P58 + lcgproof 1T・4T 種 1・2 で 1.000 / 1.000)。効くのは toguru (根の LP 1121 → 1484)。
+
+#### 3.2.10 plan_ab e〜h の結果 (FpGQ、版 6298c2462、`res_as_t{1,4}_s{1,2}.jsonl`、集計 `agg_as.py`)
+
+ts = `ENOMOTO_AGG_SIZE2=1`+`ENOMOTO_MIP_ACTCOMP=1`、tsf = ts+`ENOMOTO_MIP_FJ_FRESH=1`。69 問 × 60 秒、crash 0、最適値の食い違い 0。
+時間の比は td に対するずらしなしの幾何平均 (解けない回は 60 秒)。
+
+| 腕 | 1T 種 1 | 1T 種 2 | 4T 種 1 | 4T 種 2 | 解けた数 (td/腕、4 本の和) |
+|---|---|---|---|---|---|
+| ts | 1.022 | 1.023 | 0.971 | 1.004 | 204 / 205 |
+| tsf | 1.070 | 1.042 | 1.012 | 1.049 | 204 / 204 |
+
+- ts は 1T で 2% 遅く 4T で 1〜3% 速い、ほぼ差なし。解けた数の差は bnatt500・roll3000・pk1 (ts だけ解けた) と eil33-2 (td だけ) など、時間の境目の揺れ。
+- tsf は 4 本とも遅い (3a の tf と同じ向き)。mik-250 1T 種 1 は 13.0→35.7 秒、misc07・net12 は時間切れ。neos-911970・neos17 は速くなる。
+- turia を解くには ts と FJ_FRESH の組が要る (3.2.4〜3.2.7 の試し)。FJ_FRESH を既定の道に入れるのは、構造で更新の場を絞ってから (閾値は足さない、lpstrong 段 1 の後)。
 
 ### 3.3 候補 D (集約した結びつきを分けたカット、試作 `ENOMOTO_MIP_IBAGG`) と候補 2′ (`ENOMOTO_MIP_MCF_FORCE`) (GtBL、2026-12-14、HEAD5 の依頼・利用者の決定)
 

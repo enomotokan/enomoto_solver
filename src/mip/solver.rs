@@ -2391,8 +2391,6 @@ pub(super) struct Solver<'a, L: MipLp> {
     wclock0: f64,
     /// `ENOMOTO_MIP_IBAGG` ([`super::ibagg`]、既定で入る): 集約した結びつきの行を分けた組 (最初に使うときに作る)
     pub(super) ibagg_links: Option<std::rc::Rc<Vec<super::ibagg::Link>>>,
-    /// 試作 `ENOMOTO_MIP_FACLNS` ([`super::faclns`]): 施設の組 (ALNS-CP の近傍 11 番が最初に使うときに作る)
-    pub(super) faclns: Option<std::rc::Rc<super::faclns::Fac>>,
     /// 目的関数の非零の係数 (目的関数の伝播用、最初に使うときに作る)
     obj_cols: Option<std::rc::Rc<Vec<(usize, f64)>>>,
     /// 試作 `ENOMOTO_MIP_LCG1` の `o`: 目的の伝播 (理由つき) に使った打ち切り値 (定数項を除いたもの) の最小。解析で目的の行を
@@ -2441,6 +2439,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) objp: ObjProbeState,
     /// 試作 `ENOMOTO_MIP_LAZYPROBE` ([`super::lazyprobe`]) の状態
     pub(super) lzp: super::lazyprobe::LazyProbeState,
+    /// 試作の詰め込みの形 ([`super::binpack`]、求解ごとに 1 回探す。外側の `None` はまだ探していない)
+    pub(super) bpk: Option<Option<std::sync::Arc<super::binpack::BinPack>>>,
     /// 強分枝の子の伝播の数え: [伝播で切れた子, 子の LP に渡した境界, ノードに置いた境界, 連鎖, 刈ったノード, 擬似費用に入れなかった子 (`SB_PROP_PSKIP`)、
     /// 入れ直した子 (`l`・`t`)、そのうち伝播なしの伸びが伝播つきと同じだった子、`t` の解き直しの時間 (ナノ秒)、`t` の解き直しの反復]
     sb_prop_stats: [u64; 10],
@@ -9716,7 +9716,6 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         multi_ticks: 0.0,
         wclock0: crate::ticks::work_clock(),
         ibagg_links: None,
-        faclns: None,
         obj_cols: None,
         objprop_umin: f64::INFINITY,
         logic: None,
@@ -9743,6 +9742,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         objredo_g: [0; 3],
         objp: ObjProbeState::default(),
         lzp: Default::default(),
+        bpk: None,
         sb_prop_stats: [0; 10],
         sb_tighten_count: 0,
         sb_of_count: 0,
@@ -19330,6 +19330,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let triv_late = self.params.submip && super::heuristics::subheur('t');
                 if self.incumbent.is_none() && env_str!("ENOMOTO_MIP_NO_TRIVIAL").is_none() && !triv_late {
                     heur!("trivial", self.trivial());
+                }
+                // 試作 `ENOMOTO_MIP_BINPACK` ([`super::binpack`]): 詰め込みの形の問題だけ、FFD・BFD・部分和 DP で作り、暫定解を DP で直す
+                if super::binpack::root_on() && !self.params.submip {
+                    heur!("binpack", self.binpack_heur());
                 }
                 heur!("randomized rounding", self.randomized_rounding(&x, 3));
                 // 試作 `ENOMOTO_MIP_ROBUST` の `f` ([`robust`]): 軽い丸めまでで暫定解がなければ、重いもの (interior rounding・サブ MIP・
