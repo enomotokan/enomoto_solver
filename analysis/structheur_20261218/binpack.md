@@ -55,4 +55,11 @@ rel240d (600 秒) では、どのソルバーも最適 48 を出していない 
 
 ## 5. 腕 6 を入れた形の fuzz
 
-(回している途中。結果を書き足す)
+設定は `ENOMOTO_MIP_FJLCG=cf ENOMOTO_MIP_BINPACK=1 ENOMOTO_MIP_ALNS_ARMS=cdp` (根の詰め込み・ALNS-CP 近傍 17・FJLCG 腕 6 を全部入れた形)。
+
+| 検査 | 結果 |
+|---|---|
+| 詰め込みの fuzz (scripts/mip_fuzz_binpack.py) 2000 問 1T | bad 0 (optimal 1395, infeasible 605), 834.7 秒 |
+| 同 4T | bad 0 (同じ内訳), 140.8 秒 |
+| 一般の fuzz 一式 (earlyheur_20261213/fuzz.sh) 1T・4T 22 本 | 全部 bad 0 (refbad 1 は既知の HiGHS 側の誤り 134 番) |
+
