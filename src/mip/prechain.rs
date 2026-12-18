@@ -134,6 +134,55 @@ pub(crate) struct Shared {
     verbose: bool,
     /// 試作 DET1T の `C` ([`Lock`]): 前処理の間の歩調合わせ (立てたときだけ)
     ls: Option<Lock>,
+    /// 試作 `ENOMOTO_MIP_FJLCG1T` ([`Baton`]): 1 スレッドで、主と worker を交互に動かす (立てたときだけ)
+    baton: Option<Baton>,
+}
+
+/// 試作 `ENOMOTO_MIP_FJLCG1T` (既定は切、analysis/structheur_20261218 の 9 節。HEAD5 経由の利用者の判断 (i)): 1 スレッドの求解で、
+/// PRECHAIN の worker を 1 本立て、主と交互に動かす (同時に動く CPU は常に 1 本)。主が [`baton_give`] で秒を渡すと、worker はその期限まで
+/// 腕を回し (腕の期限 `t_end` もその期限で切る)、区切りで休んで主に返す。主はその間待つ。いつ・何秒渡すかは [`super::fjlcg1t`] が決める
+pub(crate) struct Baton {
+    m: Mutex<BatonSt>,
+    cv: std::sync::Condvar,
+}
+
+#[derive(Default)]
+struct BatonSt {
+    /// 渡した回の通し番号と、worker が休みに入った回の番号 (同じなら worker は休んでいる)
+    gen: u64,
+    parked: u64,
+    /// 今の回の期限
+    until: Option<Instant>,
+}
+
+impl Baton {
+    fn new() -> Self {
+        Baton { m: Mutex::new(BatonSt::default()), cv: std::sync::Condvar::new() }
+    }
+
+    /// worker の区切り: 期限を過ぎていれば休み、次に渡されるまで (か抜けるまで) 待つ。抜けるなら偽
+    fn park(&self, quit: &dyn Fn() -> bool) -> bool {
+        let mut g = self.m.lock().unwrap();
+        if g.until.is_some_and(|u| Instant::now() < u) && g.parked < g.gen {
+            return true;
+        }
+        g.parked = g.gen;
+        self.cv.notify_all();
+        loop {
+            if quit() {
+                return false;
+            }
+            if g.parked < g.gen && g.until.is_some_and(|u| Instant::now() < u) {
+                return true;
+            }
+            g = self.cv.wait_timeout(g, Duration::from_millis(5)).unwrap().0;
+        }
+    }
+
+    /// 今の回の期限 (worker の腕の期限を切る)
+    fn until(&self) -> Option<Instant> {
+        self.m.lock().unwrap().until
+    }
 }
 
 /// 試作 `ENOMOTO_MIP_DET1T` の `C` (既定では使わない、analysis/parlcg_20261213 の 10 節): 前処理の間、主 (番号 0) と連鎖のスレッド
@@ -493,7 +542,10 @@ type P3 = Arc<super::FjP3>;
 fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
     super::fj::SKIP_REPAIR_ON_STOP.with(|c| c.set(true));
     // 試作 `ENOMOTO_MIP_PARHOLD` ([`super::fj::free_cores`]): 解探しのスレッドの番号 (番号が空きの数以上の間は休む)
-    super::fj::SEARCH_ID.with(|f| f.set(Some(id)));
+    // (`FJLCG1T` の交互の連鎖では休みは [`Baton`] が決める。1 スレッドでは空きが 0 なので、印を付けると休んだまま主を待たせる)
+    if sh.baton.is_none() {
+        super::fj::SEARCH_ID.with(|f| f.set(Some(id)));
+    }
     let sh2 = sh.clone();
     super::fj::HOLD_STOP.with(|h| *h.borrow_mut() = Some(Box::new(move || sh2.stop.load(Ordering::Relaxed) || sh2.wstop.get(id).is_some_and(|w| w.load(Ordering::Relaxed)))));
     let slice = tunable!("ENOMOTO_T_MIP_FJ_MIX_SLICE", 0.2, f64).max(0.01);
@@ -534,6 +586,12 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
     }
     let _leave = Leave(sh.ls.as_ref(), me);
     'epochs: loop {
+        // `FJLCG1T` ([`Baton`]): 版を替えて探し始める用意も、渡された秒の中で行う
+        if let Some(b) = &sh.baton {
+            if !b.park(&|| sh.quit(id)) {
+                break 'epochs;
+            }
+        }
         n_ep += 1;
         let t_setup = Instant::now();
         let (ver, q) = match ls_on() {
@@ -652,6 +710,12 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
             if sh.quit(id) {
                 break 'epochs;
             }
+            // `FJLCG1T` ([`Baton`]): 渡された秒が尽きたら休んで主に返す
+            if let Some(b) = &sh.baton {
+                if !b.park(&|| sh.quit(id)) {
+                    break 'epochs;
+                }
+            }
             // 試作 PRELCG の `N` ([`lend`]): 前処理の LCG の補助の探索役にスレッドを貸している間は休む
             while id + sh.lent.load(Ordering::Relaxed) >= sh.active.load(Ordering::Relaxed) && !sh.quit(id) {
                 std::thread::sleep(Duration::from_millis(2));
@@ -769,7 +833,11 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
                     }
                 }
             }
-            let t_end = sh.deadline();
+            // `FJLCG1T`: 腕の期限を、渡された秒の期限で切る
+            let t_end = match sh.baton.as_ref().and_then(|b| b.until()) {
+                Some(u) => sh.deadline().min(u),
+                None => sh.deadline(),
+            };
             let lm_share = match leader {
                 0 => 0.5,
                 2 => lead,
@@ -1754,9 +1822,11 @@ pub(crate) fn chain_state() -> Option<(usize, u64)> {
 /// 最初の求解の始めに呼ぶ ([`super::solve_problem_inner`])
 pub(crate) fn arm(threads: usize, time_limit: f64, verbose: bool, seed: u64) {
     LCGX.with(|c| *c.borrow_mut() = LcgX { verbose, t0: Some(Instant::now()), ..Default::default() });
-    if on() && threads >= 2 {
+    BATON_MODE.store(on() && threads == 1 && super::fjlcg1t::on(), Ordering::Relaxed);
+    if on() && (threads >= 2 || BATON_MODE.load(Ordering::Relaxed)) {
         PENDING.with(|p| p.set(Some((threads, time_limit, Instant::now(), verbose, seed))));
-    } else if on() && has('L') {
+    }
+    if on() && threads < 2 && has('L') {
         LCGX.with(|c| {
             let mut c = c.borrow_mut();
             c.pre1t = Some((time_limit, Instant::now(), verbose, seed));
@@ -1843,6 +1913,7 @@ fn spawn(q: Arc<MipProblem>, k: usize, deadline: (Instant, Instant), t0: Instant
         setup_ns: AtomicU64::new(0),
         verbose,
         ls: (lockstep() && !root && salt == 0).then(|| Lock::new(k, q.clone())),
+        baton: BATON_MODE.load(Ordering::Relaxed).then(Baton::new),
     });
     let base = seed.wrapping_mul(0xD1B5_4A32_D192_ED03) ^ 0x5851_F42D_4C95_7F2D ^ salt.wrapping_mul(0xA076_1D64_78BD_642F);
     let handles = (0..k)
@@ -1967,6 +2038,7 @@ pub(crate) fn extend_to(t: Instant) {
 
 /// 走っている連鎖を止めて待つ (根のカットのループの終わり、`r` なら木に入るとき)
 pub(crate) fn stop_current() {
+    super::fjlcg1t::end();
     if let Some(c) = CUR.with(|c| c.borrow_mut().take()) {
         c.finish();
     }
@@ -2026,4 +2098,38 @@ impl Shared {
         *b = Some((self.root_ver.load(Ordering::Acquire), Arc::new((l, u))));
         self.bnd_ser.fetch_add(1, Ordering::Release);
     }
+}
+
+/// 試作 `ENOMOTO_MIP_FJLCG1T`: この求解で 1 スレッドの交互の連鎖 ([`Baton`]) を立てるか (最初の求解の [`arm`] で決める)
+static BATON_MODE: AtomicBool = AtomicBool::new(false);
+
+/// `FJLCG1T`: 交互の連鎖が走っているか (主のスレッド)
+pub(crate) fn baton_on() -> bool {
+    BATON_MODE.load(Ordering::Relaxed) && CUR.with(|c| c.borrow().as_ref().is_some_and(|c| c.sh.baton.is_some() && !c.all_done()))
+}
+
+/// `FJLCG1T`: worker に `secs` 秒渡し、休みに入るまで待つ (主はその間動かない)。使った秒を返す (連鎖がなければ 0)
+pub(crate) fn baton_give(secs: f64) -> f64 {
+    let Some(sh) = CUR.with(|c| c.borrow().as_ref().filter(|c| !c.all_done()).map(|c| c.sh.clone())) else { return 0.0 };
+    let Some(b) = sh.baton.as_ref() else { return 0.0 };
+    let t = Instant::now();
+    let mut g = b.m.lock().unwrap();
+    g.gen += 1;
+    g.until = Some(t + Duration::from_secs_f64(secs.max(0.0)));
+    let my = g.gen;
+    b.cv.notify_all();
+    // worker が休みに入る (この回の番号を書く) か、抜けるまで待つ
+    while g.parked < my {
+        if sh.running.load(Ordering::Acquire) == 0 || sh.stop.load(Ordering::Relaxed) {
+            break;
+        }
+        g = b.cv.wait_timeout(g, Duration::from_millis(5)).unwrap().0;
+    }
+    g.until = None;
+    t.elapsed().as_secs_f64()
+}
+
+/// `FJLCG1T`: 連鎖のスレッドの最良の目的値 (成果を数える。版の問題の空間)
+pub(crate) fn chain_best_z() -> Option<f64> {
+    CUR.with(|c| c.borrow().as_ref().and_then(|c| c.sh.best.lock().unwrap().as_ref().map(|(_, z, _)| *z)))
 }

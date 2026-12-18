@@ -17135,7 +17135,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if self.snap.is_some() || env_str!("ENOMOTO_MIP_DEBUG_NO_FJ").is_some() {
                 // 木の写しから解く: 解探しはしない (`ENOMOTO_MIP_DEBUG_NO_FJ` は診断用に FJ を使わない)
-            } else if !self.params.submip && !proof_only() && mip_threads() > 1 && (self.params.restarts == 0 || super::prechain::has('r')) && super::prechain::on() && self.attach_prechain(cap) {
+            } else if !self.params.submip && !proof_only() && (mip_threads() > 1 || super::prechain::baton_on()) && (self.params.restarts == 0 || super::prechain::has('r')) && super::prechain::on() && self.attach_prechain(cap) {
                 // 試作 `ENOMOTO_MIP_PRECHAIN`: 前処理の間に立てた FJ・Local-MIP のスレッドを根の FJ のスレッドとして続ける ([`Self::attach_prechain`])
             } else if !self.params.submip && !proof_only() && mip_threads() > 1 {
                 // 並列モード: 別スレッドで根の LP・切除平面と同時に回す (根のヒューリスティクスの前に受け取る)
@@ -17886,6 +17886,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else if super::hybrid::has('p') && mip_threads() == 1 && root_kind == Some(4) && !proof_only() && self.fj_thread.is_none() {
             // 試作 `ENOMOTO_MIP_HYBRID` の `p` ([`Self::with_root_lp_ls`]): 1 スレッドの根の LP の反復の合間に局所探索を時分けで回す
             self.with_root_lp_ls(|s| s.lp.solve(&SolveLimits { deadline: s.deadline, ..Default::default() }))
+        } else if matches!(root_kind, Some(3) | Some(4)) && !self.params.submip {
+            // 試作 `ENOMOTO_MIP_FJLCG1T` ([`super::fjlcg1t`]): 1 スレッドの根の LP の反復の合間に交互の連鎖へ秒を渡す (切なら今までどおり)
+            let dl = self.deadline;
+            super::fjlcg1t::with_root_lp(|| self.lp.solve(&SolveLimits { deadline: dl, ..Default::default() }))
         } else {
             self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() })
         };
@@ -27953,6 +27957,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let submip = self.params.submip;
         let clk = move || if det_k { (crate::ticks::total() - ticks0) * 1e-9 } else { start.elapsed().as_secs_f64() };
         let hook = Box::new(move || {
+            // 試作 `ENOMOTO_MIP_FJLCG1T` ([`super::fjlcg1t`]): この合間にも交互の連鎖に秒を渡す (切なら何もしない)
+            super::fjlcg1t::tick(true);
             let mut g = st2.borrow_mut();
             if g.closed {
                 return;
@@ -41025,6 +41031,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         self.lmboost_bg_tick(None);
         self.post_prechain();
+        // 試作 `ENOMOTO_MIP_FJLCG1T` ([`super::fjlcg1t`]): 受け取り口 (根のカットの各ラウンド) で交互の連鎖へ秒を渡す (切なら何もしない)
+        super::fjlcg1t::tick(false);
         // 試作 `ENOMOTO_MIP_GSHARE` の `f`: 大域的な境界が変わっていれば FJ のスレッドの箱に置き直す
         if self.fj_gbox.is_some() {
             let sig = self.global_sig();
@@ -41080,6 +41088,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
             t_end
         };
         let Some(sh) = super::prechain::attach(pc, t_end, t_ext, self.params.restarts, self.params.verbose, self.params.seed) else { return false };
+        // 試作 `ENOMOTO_MIP_FJLCG1T` ([`super::fjlcg1t`]): 1 スレッドの交互の連鎖なら、根の主の秒を数え始める
+        // 交互の連鎖の時間は渡す秒で決まるので、worker の打ち切りは求解の期限まで延ばす
+        if super::prechain::baton_on() {
+            super::fjlcg1t::begin(self.p, self.params.verbose);
+            super::prechain::extend_to(self.deadline.unwrap_or_else(|| Instant::now() + std::time::Duration::from_secs(1 << 30)));
+        }
         sh.has_inc.store(self.incumbent.is_some() && !self.inc_only_fj, std::sync::atomic::Ordering::Relaxed);
         self.fj_has_inc = Some(sh.has_inc.clone());
         self.lmip_mailbox = Some(sh.mailbox.clone());
