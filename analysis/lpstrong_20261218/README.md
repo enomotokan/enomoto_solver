@@ -328,3 +328,22 @@ GcYE たちの比べ (analysis/slow240e_20261219/prbsimple.md、P58+lcgproof 1T/
 - 既定にする前に、次を見る。
   - eil33-2 の遅れの切り分け。
   - 240 問・collection の時間。
+
+### eil33-2 の遅れの切り分け (`res_eil.jsonl`、tags.json の `def_e`・`cr_e` は `ENOMOTO_MIP_ROOTRESTART2=e`)
+
+- 分かれ目は、根のカットの選び方の試し (`ENOMOTO_MIP_CUTSEL_PROBE`、既定 / pool を伸びで比べる) の判定だった。
+  - def: pool が 3 ラウンドで +46.1、既定が +5.2 なので、pool を選ぶ。カットの後の下界は 870.5。
+  - cr: 6 ラウンドで pool が +7.4、既定が +13.7 なので、既定を選ぶ。カットの後の下界は 828.9。
+  - 拡張した行のもとでは、pool 側のカットが伸びにくくなっている。
+- 根のカットの 1 回目の後の早い再始動 (ROOTRESTART2 の `m`) は、この結果でしかない。
+  - 根の LP が上がると、被約費用で固定できる列が 708 本に増えて、再始動が決まる。
+  - `ROOTRESTART2=e` で `m` を切っても、cr は時間切れのまま (種 1・2)。カットの後の下界も 830。def_e は 44.4 秒で解ける。
+- 拡張で足した列 (20 行に 1506 列) が、なぜ pool のカットの伸びを下げるかは、まだ見ていない。
+  閾値を置かずに防ぐ形は、まだ見つけていない。
+
+### 240 問の分担表 (`plan240.py` → `shards240.json`)
+
+- 腕は def・cr、1T・4T、種 1、600 秒。同じ (問題, スレッド数) の 2 腕は続けて解く。
+- 10 の分担で、それぞれ 96 回 (見積り 10.2 時間)。build は 91af157e4。
+- 回し方: `python analysis/earlyheur_20261213/run.py K analysis/lpstrong_20261218/shards240.json analysis/lpstrong_20261218/res240_sK.jsonl`
+- 集計: `python analysis/earlyheur_20261213/summ.py --arms def,cr analysis/lpstrong_20261218/res240_s*.jsonl`
