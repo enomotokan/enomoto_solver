@@ -13,6 +13,8 @@ sys.path.insert(0, str(WT / "scripts"))
 import run_miplib_benchmark as rb  # noqa: E402
 TL = float(os.environ.get("TL", "300"))
 OUT = D / os.environ.get("OUT", "hscan.jsonl")
+# ARMS=all,offall,off15,... で回す腕を絞る (大きい問題用。未指定なら全部)
+ARMS = set(os.environ["ARMS"].split(",")) if os.environ.get("ARMS") else None
 # MIP で LP を締めうる規則 (survey_highs.md の 3 節で ◎・○・△ のもの) と、その他の縮小
 RULES = {5: "DominatedCol", 9: "DoubletonEq", 12: "Aggregator", 13: "Parallel", 14: "Sparsify", 15: "Probing",
          16: "Enumeration", 17: "DualFixing", 19: "ColStuffing", 20: "DualFixProbing", 22: "FourierMotzkin", 23: "WeakDomCol"}
@@ -47,15 +49,15 @@ def main(probs):
             continue
         mps = rb.fetch(p, WT / ".miplib_cache")
         r = {"problem": p, "arms": {}}
-        r["arms"]["all"] = lp_after(mps, 0)
-        r["arms"]["lift0"] = lp_after(mps, 0, {"mip_lifting_for_probing": 0})
-        for k in RULES:
-            r["arms"][f"off{k}"] = lp_after(mps, 1 << k)
-        r["arms"]["offall"] = lp_after(mps, OFFALL)
+        specs = [("all", 0, None), ("lift0", 0, {"mip_lifting_for_probing": 0})]
+        specs += [(f"off{k}", 1 << k, None) for k in RULES]
+        specs.append(("offall", OFFALL, None))
         # 1 つずつ切っても落ちないとき (同じ締めを別の規則も出すとき) のために、その規則だけを入れる腕と、probing と enumeration を両方切る腕
-        for k in RULES:
-            r["arms"][f"only{k}"] = lp_after(mps, OFFALL & ~(1 << k))
-        r["arms"]["off15_16"] = lp_after(mps, (1 << 15) | (1 << 16))
+        specs += [(f"only{k}", OFFALL & ~(1 << k), None) for k in RULES]
+        specs.append(("off15_16", (1 << 15) | (1 << 16), None))
+        for name, off, extra in specs:
+            if ARMS is None or name in ARMS:
+                r["arms"][name] = lp_after(mps, off, extra)
         with open(OUT, "a") as f:
             f.write(json.dumps(r) + "\n")
         print(p, {a: round(x["v"], 6) for a, x in r["arms"].items()}, flush=True)
