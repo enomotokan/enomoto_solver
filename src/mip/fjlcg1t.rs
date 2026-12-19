@@ -30,6 +30,14 @@ pub(crate) fn on() -> bool {
 ///   各ラウンド) ごとに、前の口から暫定解か下界が動いていれば、その間の秒は数えない。根の LP の合間 (下界・暫定解が見えない) は止まっている側に数える。
 ///   主が自分で進んでいる間は worker に時間を回さない (易しい問題は根のカットで下界が毎回動く)。
 /// - `g`: 取り分 w に、最後に見た相対ギャップ g (0〜1、暫定解がなければ 1) を掛ける。ギャップが小さい (ほぼ解けた) 問題では渡さない。
+/// - `u`: 最初の 1 回は、貯えが worker の用意の秒の見積もり (前処理の 1 スレッドの FJ・Local-MIP の窓が使った秒、
+///   [`super::prechain::pre1t_secs`]) 以上になってから渡す (rent-or-buy: 用意は 1 回きりの買いの費用)。最初の 1 回は版を替えて探し
+///   始める用意 (FJ_P3 の問題・Local-MIP を作る) を含み、渡した秒を越えて使われた (air03 1T で 2.3 秒、nw04 で 3.7 秒)。
+/// `p`: 交互の連鎖の worker は FJ_P3 の問題を作らず、根の問題のまま探す (作る秒が最初の 1 回を渡した秒より長くした。air03 1T で 2.26 秒)
+pub(crate) fn skip_p3() -> bool {
+    has('p')
+}
+
 fn has(c: char) -> bool {
     env_str!("ENOMOTO_MIP_FJLCG1T").is_some_and(|v| v.contains(c))
 }
@@ -97,7 +105,8 @@ pub(crate) fn tick(in_lp: bool, sig: Option<(Option<f64>, f64)>) {
             w *= s.gap;
         }
         let bank = w * main - s.spent;
-        (bank >= s.unit).then_some(bank)
+        let need = if has('u') && s.n == 0.0 { s.unit.max(super::prechain::pre1t_secs()) } else { s.unit };
+        (bank >= need).then_some(bank)
     });
     let Some(secs) = due else { return };
     if !super::prechain::baton_on() {
