@@ -45,13 +45,13 @@ use super::problem::MipProblem;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
-/// `ENOMOTO_MIP_FJLCG` が文字 `c` を含むか (未設定・空は既定の `c` (2026-12-13 から)、`0`・`off` で空)
+/// `ENOMOTO_MIP_FJLCG` が文字 `c` を含むか (未設定・空は既定の `cf` (`c` は 2026-12-13 から、`f` (腕 6 の詰め込み) は 2026-12-18 から。`c` で前の形)、`0`・`off` で空)
 pub(crate) fn has(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| match env_str!("ENOMOTO_MIP_FJLCG") {
         Some("0") | Some("off") => String::new(),
         Some(v) if !v.is_empty() => v.to_string(),
-        _ => "c".to_string(),
+        _ => "cf".to_string(),
     })
     .contains(c)
 }
@@ -71,7 +71,7 @@ pub(crate) const A_FJ: usize = 0;
 pub(crate) const A_LM: usize = 1;
 pub(crate) const A_LCG: usize = 2;
 pub(crate) const A_BLK: usize = 3;
-/// 4 は Gzxc の Lagrange (文字 `g`。2026-12-18 に閉じて消した、番号は空き)、6 は FKBv の FFD/DP (文字 `f`) に割り当て済み (HEAD5、2026-12-18)。7 は FK7C の時間の窓 (relax-and-fix)。
+/// 4 は Gzxc の Lagrange (文字 `g`。2026-12-18 に閉じて消した、番号は空き)、6 は FKBv の FFD/DP (文字 `f`) に割り当て済み (HEAD5、2026-12-18)。7 は FK7C の時間の窓 (relax-and-fix、試作 `ENOMOTO_MIP_TWIN` の `x`。2026-12-18 に閉じて消した、番号は空き、analysis/structheur_20261218/twin/README.md)。
 /// 4・6・7 は [`XArm`] の口 ([`xarms`] に登録する) で回す
 pub(crate) const A_LAGR: usize = 4;
 /// 5 は空き (試作 `y` の min-max の目的の二分の番号。PRECHAIN のスレッドは根で止まり回らないので、ALNS-CP の近傍 15 (`z`) に移したが、そこでも効かずに 2026-12-18 に消した。
@@ -134,10 +134,6 @@ pub(crate) fn xarms(sp: &MipProblem, seed: u64) -> Vec<(usize, Box<dyn XArm>, f6
         v.push((A_BINPACK, a, w));
     }
     // if let Some((a, w)) = super::rnf::xarm(sp, _st(), seed) { v.push((A_RNF, a, w)); }
-    // 時間の窓の relax-and-fix (FK7C、試作 `ENOMOTO_MIP_TWIN` の `x`)。時間の添字は structype でなく timeidx が自分で見る
-    if let Some((a, w)) = super::timeidx::xarm(sp, seed) {
-        v.push((A_RNF, a, w));
-    }
     v.retain(|(k, _, w)| *k < NARM && *w > 0.0);
     v
 }
