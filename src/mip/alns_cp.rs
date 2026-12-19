@@ -105,9 +105,9 @@ pub(crate) fn arms_has(c: char) -> bool {
     arms_val().is_some_and(|v| v.contains(c))
 }
 
-/// `ENOMOTO_MIP_ALNS_ARMS` の値 (既定 `cd`。`=0`・`off` なら `None`)
+/// `ENOMOTO_MIP_ALNS_ARMS` の値 (既定 `cdp`。`=0`・`off` なら `None`。`p` (詰め込みの DP) は 2026-12-18 に既定にした、`cd` で前の形)
 pub(crate) fn arms_val() -> Option<&'static str> {
-    env_def!("ENOMOTO_MIP_ALNS_ARMS", "cd")
+    env_def!("ENOMOTO_MIP_ALNS_ARMS", "cdp")
 }
 
 /// 近傍 `k` を使うか (0〜2 はいつも、3 は `xo`、4 は `guide`、5 は `rnd_cst`、6 は `graph_cst`、7〜9 は `ENOMOTO_MIP_ALNS_ARMS` の `c` `d` `m`、

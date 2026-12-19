@@ -14232,3 +14232,26 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   `rrc_ck`・`rrc_nosol`、`rrc_nosol_continue`、ノード上限での延長。`ENOMOTO_MIP_RRCMORE` を渡しても何も起きない。
 - 戻すとき: この項のコミットを revert する。RRCMORE を入れたのは ad0920532。
 - 確かめ: check_default 全部一致 (RRCMORE は既定の道を通らない。analysis/rrcpolish_20261213/check/check_default_rrcmore_removed.out)、cargo test (push_checked、4T を含む)。
+
+## 2026-12-18: ビンパッキングの形の 3 つの手を既定に (`ENOMOTO_MIP_BINPACK`・`ENOMOTO_MIP_ALNS_ARMS` の `p`・`ENOMOTO_MIP_FJLCG` の `f`。利用者の判断・HEAD5 の依頼)
+
+記録: analysis/structheur_20261218/binpack.md。
+- 形 (`src/mip/binpack.rs`):
+  - 品目の行 (0-1 列で係数 1 の等式 Σ x = 1) と、箱の容量行 (Σ a_i x_i − C y ≤ r) を見つける。
+  - 型の割合 ([`structype`] の knap・assign) のどちらかが 0 の問題では探さない。
+- 3 つの手:
+  - 根のヒューリスティクス `binpack`: FFD・BFD・部分和 DP で作り、暫定解を DP で直す。
+  - ALNS-CP の近傍 17 `packdp`: サブ MIP を使わず、DP で直した解をそのまま渡す。
+  - FJLCG の腕 6 `BINPACK`: 初めの 1 回は作り、その後はスレッドの最良の解から直す。
+- 結果 (supportcase18。rel240d の 600 秒は 1T 51・4T 50、HiGHS 49、下界 48):
+  - 1T 60 秒で根の binpack を入れると、0.94 秒で 49 (既定は 7 秒で 50)。
+  - 4T 60 秒で腕 6 を入れると、2.2 秒で最適 48 を証明 (既定は時間切れで 50)。
+- 当たる範囲: 240 問のうち検出が当たるのは 21 問。詰め込みの列の割合が 0.5 を超えるのは supportcase18・neos-4413714-turia・csched008 の 3 問だけ。
+  - turia と csched008 では、60 秒の範囲で効き目は見えない。
+  - P58 ∪ lcgproof には当たる問題がない。600 秒の比べは要らないとの判断 (HEAD5 経由の利用者)。
+- 確かめ:
+  - check_default: 6 問とも基準と一致 (当たる問題がない)。基準は書き直していない。
+  - fuzz 一式 (`analysis/earlyheur_20261213/fuzz.sh`、印なしの既定、本当の 1T・4T、highspy 1.16.1): 1T・4T とも 22 組すべて bad 0 (tiny の REFBAD 1 は既知の HiGHS 側の 134 番)。
+  - 詰め込みの fuzz (`scripts/mip_fuzz_binpack.py` 2000 問、印なしの既定): 1T・4T とも bad 0 (optimal 1395・infeasible 605)。
+  - cargo test は push_checked で通った (4T を含む)。
+- 戻すとき: `ENOMOTO_MIP_BINPACK=0`・`ENOMOTO_MIP_ALNS_ARMS=cd`・`ENOMOTO_MIP_FJLCG=c` (どれか 1 つだけでも戻せる)。
