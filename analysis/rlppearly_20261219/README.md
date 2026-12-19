@@ -132,3 +132,12 @@
   - 1T の全部: 551 passed、0 failed (20 ignored)。
   - 4T の mip::: 236 passed、0 failed。
 - 既定 (試作は切): push_checked で回す。
+
+## 8. 既定化 (2026-12-19、利用者の承認・HEAD5 の依頼)
+
+- `rootlpp_early` の未設定を入にした (`0`・`off`・空で切 = 前の形)。docs/improvement_history.md の 2026-12-19 の項。
+- 既定にした版 (最新の枝を取り込んだ上):
+  - check_default: 既定 (`check_default_def.out`) も `ENOMOTO_MIP_ROOTLPP_EARLY=0` (`check_default_def_off.out`) も 6 問とも基準と一致。1T で道筋の変わる問題はないので、基準は書き直していない。
+  - 既定のままで、30n20b8 1T の ROOTLPP が 1 本で止まることを確かめた (試作の形と同じ)。
+  - fuzz (`fuzz_def.sh`・`fuzz_def.out`、印なし): 1T・4T とも全部 bad 0 (tiny の REFBAD 134 は既知の HiGHS 側。symrestart の 1T の種 44 は前の形でも 300 秒の上限を越える既知の件)。
+  - cargo test は push_checked で通した (4T の mip:: を含む)。

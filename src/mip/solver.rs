@@ -6168,7 +6168,7 @@ pub(crate) struct StageEff {
     pub p_one: f64,
 }
 
-/// 試作 `ENOMOTO_MIP_ROOTLPP_EARLY` (既定は切。`1` などで入、`0`・`off`・空で切。HEAD5 の依頼 2026-12-19、analysis/rlppearly_20261219):
+/// `ENOMOTO_MIP_ROOTLPP_EARLY` (**未設定は入で既定で使う** (2026-12-19、利用者の承認)。`0`・`off`・空で切 (前の形)。HEAD5 の依頼 2026-12-19、analysis/rlppearly_20261219):
 /// 根の後の LP プロービング (`ENOMOTO_MIP_ROOTLPP`、STAGEEFF の段 `r`) で成果 (固定・下界の上がり) がまだ 0 のときの止め方を変える。
 /// 前の形 (事前 1/2) は「段の前と同じ秒まで」止めず、dano3_5 1T では成果 0 のまま 34 本の子 LP に 40 秒使った (analysis/regr1t_20261219)。
 /// この形では、k 本試して成果 0 なら、子 1 本が成果を出す見込みを Jeffreys の事前 (Beta(½, ½)) の事後平均 ½ / (k + 1) とし、
@@ -6177,7 +6177,11 @@ pub(crate) struct StageEff {
 /// 診断 `ENOMOTO_MIP_ROOTLPP_EARLY_DIAG` (値は問わない): 判定ごとに k・段の秒・壁時計の秒・t_T・p₁・p_T・e_S・e_T・取り分を `RLPPE` の 1 行で出す
 pub(crate) fn rootlpp_early() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| matches!(env_str!("ENOMOTO_MIP_ROOTLPP_EARLY"), Some(v) if !v.is_empty() && v != "0" && v != "off"))
+    // **未設定は入で既定で使う** (2026-12-19、利用者の承認・HEAD5 の依頼、analysis/rlppearly_20261219)。`0`・`off`・空で切る (前の形)
+    *V.get_or_init(|| match env_str!("ENOMOTO_MIP_ROOTLPP_EARLY") {
+        Some(v) => !(v.is_empty() || v == "0" || v == "off"),
+        None => true,
+    })
 }
 
 impl StageEff {
