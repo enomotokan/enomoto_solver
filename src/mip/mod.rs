@@ -16417,13 +16417,16 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
             ps.insert(pos, (scale, 1));
         }
     };
+    // 試作 `ENOMOTO_MIP_SPARSIFY_TIE=a` (既定は切、analysis/slow240e_20261219 の deep2.md 6 節): 消せる非零の数が同じ倍率の中では、HiGHS の
+    // |倍率| の小さいもの (行の係数の向きを保つ) ではなく、倍率の値の小さいもの (前の `sparsify_rows` と同じ選び方) を採る
+    let tie_asc = sparsify_tie_asc();
     let best_scale = |ps: &[(f64, i64)], misses: i64| -> (f64, i64) {
         let (mut scale, mut num) = (0.0f64, 0i64);
         for &(s, c) in ps {
             if c <= misses {
                 continue;
             }
-            if c > num || (c == num && s.abs() < scale.abs()) {
+            if c > num || (c == num && !tie_asc && s.abs() < scale.abs()) {
                 scale = s;
                 num = c;
             }
@@ -17450,4 +17453,10 @@ impl Drop for DebugSolScope {
 /// `=0`・`off` で使わない (前の既定)、`=early` は前処理の前にかける試作)。analysis/dualeq2_20261127
 pub(crate) fn dualeq() -> Option<&'static str> {
     env_def!("ENOMOTO_MIP_DUALEQ", "1")
+}
+
+/// 試作 `ENOMOTO_MIP_SPARSIFY_TIE=a` を使うか ([`sparsify_rows_highs`] の同点の倍率の選び方。既定は切)
+fn sparsify_tie_asc() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_SPARSIFY_TIE").is_some_and(|v| v.contains('a')))
 }
