@@ -1814,6 +1814,8 @@ pub(crate) fn disarm() {
         }
         c.verbose = false;
     });
+    // `FJLCG1T`: 根の終わりで止めなかった (根の途中で時間切れ) なら、ここで記録を出す
+    super::fjlcg1t::end();
     if let Some(c) = CUR.with(|c| c.borrow_mut().take()) {
         c.finish();
     }
