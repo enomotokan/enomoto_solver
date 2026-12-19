@@ -4565,7 +4565,8 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 _ => prob,
             };
             // 診断用: クリーク行の拡張の後の問題 (`ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED2=ファイル`)
-            if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED2").filter(|_| !params.submip && params.restarts == 0) {
+            // 成分分解の子の問題 ([`compsplit::in_child`]) では書かない: 子が外側の問題の書き出しを上書きしていた (seymour1、analysis/lpstrong_20261218)
+            if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED2").filter(|_| !params.submip && params.restarts == 0 && !compsplit::in_child()) {
                 dump_mps(&prob, &f);
             }
             // `ENOMOTO_MIP_SMS` の `p` (既定、[`sms`]、analysis/deep_murg_20261203): 単一機械スケジューリングの位置の行を足す (検出されなければ何もしない)
@@ -4710,7 +4711,8 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             };
             // 診断用: 対称性の行を加えた後の問題 (`ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED3=ファイル`)。`ENOMOTO_MIP_DEBUG_STOP_PRESOLVED` なら
             // 書き出した後にプロセスを終える (前処理の結果の再現性の確かめ用。前処理の時間は書き出しの前に出す)
-            if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED3").filter(|_| !params.submip && params.restarts == 0) {
+            // 成分分解の子 ([`compsplit::in_child`]) と、成分に分けた外側の問題 (`comp_r`) では書かない (子が上書きしていた。analysis/lpstrong_20261218)
+            if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED3").filter(|_| !params.submip && params.restarts == 0 && !compsplit::in_child() && comp_r.is_none()) {
                 eprintln!("MIP: presolve finished in {:.3}s (before the dump, offset {})", t_pre.elapsed().as_secs_f64(), prob.offset);
                 dump_mps(&prob, &f);
                 if env_str!("ENOMOTO_MIP_DEBUG_STOP_PRESOLVED").is_some() {
@@ -7210,8 +7212,9 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
     q
 }
 
-/// 診断用 (`ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED=ファイル`): 前処理後の問題 (最小化形、offset は目的の定数列 `OBJCONST` に入れない) を
-/// 固定形式でない MPS に書き出す。列は `C<番号>`、行は `R<番号>`。
+/// 診断用 (`ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED=ファイル`): 前処理後の問題 (最小化形) を固定形式でない MPS に書き出す。列は `C<番号>`、
+/// 行は `R<番号>`。目的の定数項 `offset` は目的の行の右辺 (` RHS OBJ -offset`、[`MipProblem::write_mps`] と同じ書き方) に書く
+/// (以前は書かず、LP の値を元の問題と比べられなかった。analysis/lpstrong_20261218)。
 pub(crate) fn dump_mps(p: &MipProblem, f: &str) {
     use std::fmt::Write as _;
     let mut s = String::new();
@@ -7241,6 +7244,9 @@ pub(crate) fn dump_mps(p: &MipProblem, f: &str) {
         let _ = writeln!(s, "    MEND 'MARKER' 'INTEND'");
     }
     let _ = writeln!(s, "RHS");
+    if p.offset != 0.0 {
+        let _ = writeln!(s, "    RHS OBJ {:.17e}", -p.offset);
+    }
     for i in 0..p.m {
         let r = if p.row_up[i].is_finite() { p.row_up[i] } else { p.row_lo[i] };
         if r != 0.0 {
