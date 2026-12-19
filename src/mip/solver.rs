@@ -7350,6 +7350,9 @@ pub(crate) fn better_obj(z: f64, b: f64, scale: f64) -> bool {
 /// - `e`: 根の最後の判定 (`maybe_restart`、木の中の再スタートは今のまま)。W = 期限までの残り (木は解けるまで残りの時間を使う)
 /// - `m`: 根のカットのラウンドの頭でも判定する (被約費用で固定できる列も数える)。W = 残りのラウンドの見込みの秒
 /// - `a`: 根の内点法の丸めの初めに、費用 0 の内点法の双対で固定する (`ENOMOTO_MIP_HO4_ACFIX=d` と同じ。HiGHS の解析的中心による固定に当たる)
+/// - `w` (試作、既定に含めない。HEAD5 の依頼 2026-12-19、analysis/wachplan_20261219 の 7 節): `e` の木の手間の見込みで、暫定解はあるが根のカットのループが
+///   下界を伸ばさなかった ("no root progress") ときに、期限までの残りでなく、外側の求解の始めからの経過秒 (これまでと同じだけ残ると見る) を W にする。
+///   wachplan 4T で、根の LP = 根の下界 (-9)・暫定解 -8 のまま、W = 残り 596 秒 × 縮む割合 1.3% と 1.5 秒の比べで再スタートを 3〜4 回重ねていた
 /// `ENOMOTO_MIP_RR2_RESUME` (**既定は入**、2026-12-14 に既定化、利用者の決定。`=0`・`off` で前の形。analysis/cutgap_20261213 の 3.1・6.2〜6.7 節):
 /// [`rootrestart2`] の `m` で根のカットのループを抜けた後、根の終わりの判定 (`e` の式) が再スタートしないと決めるなら、早めの再スタートを
 /// 取り消してカットのループに戻り、本来の止め方で最後まで回す (この根では `m` を止める。根のヒューリスティクスも飛ばさない)。
@@ -39282,7 +39285,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else if ub - lb <= 0.0 {
             (0.0, "gap closed")
         } else if !(lp0.is_finite() && t.is_finite() && t > 0.0 && lb - lp0 > 0.0) {
-            (left, "no root progress")
+            // `w`: 下界が伸びないときは、木の手間を、これまでにかかった秒と同じだけ残ると見る
+            if rootrestart2('w') {
+                (rr2_now().unwrap_or(left), "no root progress, elapsed")
+            } else {
+                (left, "no root progress")
+            }
         } else {
             (t * (ub - lb) / (lb - lp0), "root rate")
         };
