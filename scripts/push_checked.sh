@@ -3,7 +3,7 @@
 # リポジトリの根から: bash scripts/push_checked.sh <ブランチ> [diff --check で見るパス ...]
 # 手順: fetch → (今の HEAD に) merge → (最後に cargo test が通ったコミットから src/・Cargo.* が変わっていれば) cargo test (1 スレッドで全部、4 スレッドで mip::) → diff --check → HEAD を遠隔の <ブランチ> に push。
 # cargo test が通らなければ (終了コードが 0 でないか、"test result: ok" がないか、FAILED があれば) push せずに止める。
-# 通ったコミットは .git/push_checked_tested に書く (コミットしない)。計測を回している間は呼ばないこと (ビルドが走る)。
+# 通ったコミットは <git dir>/push_checked_tested に書く (作業木では .git がファイルなので git rev-parse --git-dir で置き場を決める) (コミットしない)。計測を回している間は呼ばないこと (ビルドが走る)。
 # 計測中の印 (<git dir>/measuring、置いたプロセスが生きている) があれば、何もせずに止まる。
 set -u
 cd "$(dirname "$0")/.."
@@ -23,7 +23,8 @@ B=${1:?ブランチ}
 shift
 git fetch -q origin "$B" || { echo "push_checked: fetch に失敗"; exit 1; }
 git merge --no-edit FETCH_HEAD || { echo "push_checked: merge に失敗 (衝突を直してからもう一度)"; exit 1; }
-last=$(cat .git/push_checked_tested 2>/dev/null || true)
+T="$(git rev-parse --git-dir)/push_checked_tested"
+last=$(cat "$T" 2>/dev/null || true)
 if [ -z "$last" ] || ! git cat-file -e "$last^{commit}" 2>/dev/null || ! git diff --quiet "$last" HEAD -- src Cargo.toml Cargo.lock; then
   out=$(mktemp)
   LD_LIBRARY_PATH=/usr/local/lib cargo test --release --config 'target.x86_64-unknown-linux-gnu.rustflags=["-C","link-arg=-L/usr/local/lib","-C","link-arg=-lpython3.13"]' > "$out" 2>&1
@@ -43,7 +44,7 @@ if [ -z "$last" ] || ! git cat-file -e "$last^{commit}" 2>/dev/null || ! git dif
     exit 1
   fi
   rm -f "$out"
-  git rev-parse HEAD > .git/push_checked_tested
+  git rev-parse HEAD > "$T"
 else
   echo "push_checked: src は最後に通ったコミット $last から変わっていない (cargo test を省く)"
 fi
