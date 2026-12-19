@@ -50,6 +50,13 @@ impl CliqueGraph {
     /// [`Self::build_with`] を、`stop` が真を返したら途中でやめる (`None`) 形で作る (`extra` の 65536 組ごと・行の 64 本ごとに見る)。
     #[allow(clippy::too_many_arguments)]
     pub fn build_with_stop(n: usize, rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], binary: &[bool], lo: &[f64], up: &[f64], extra: &[(u32, u32)], stop: &dyn Fn() -> bool) -> Option<Self> {
+        Self::build_with_stop_rows(n, rows, row_lo, row_up, binary, lo, up, extra, stop, clqrow_on())
+    }
+
+    /// [`Self::build_with_stop`] で、上限で辺にしきれない行のうち行全体が clique の行を行の形 (`crows`) で持つか (`clqrow`) を
+    /// 呼ぶ側が決める形。試作 `ENOMOTO_MIP_CLQEXT_ROWS` (クリーク行の拡張) が `ENOMOTO_MIP_CLQROW` と別に使う
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_with_stop_rows(n: usize, rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], binary: &[bool], lo: &[f64], up: &[f64], extra: &[(u32, u32)], stop: &dyn Fn() -> bool, clqrow: bool) -> Option<Self> {
         let _fc = super::pretime::fine("clq_build");
         // `ENOMOTO_MIP_EFFFIX` の `c`: 隣接を Vec に積み、最後に並べ替えて重複を除く (出力は昇順・重複なしで、HashSet の形と同じ)。
         // 確かめ (`ENOMOTO_MIP_EFFFIX_CHECK`) では両方に積んで比べる
@@ -67,7 +74,6 @@ impl CliqueGraph {
                 adj[b as usize].insert(a);
             }
         };
-        let clqrow = clqrow_on();
         let mut crows: Vec<Vec<u32>> = Vec::new();
         for (k, &(a, b)) in extra.iter().enumerate() {
             if k % 65536 == 0 && stop() {
@@ -274,8 +280,8 @@ impl CliqueGraph {
         self.adj[u as usize].binary_search(&v).is_ok()
     }
 
-    /// [`Self::adjacent`] に、`ENOMOTO_MIP_CLQROW` の長い行 (`crows`) を共有する組も含めたもの (分離だけで使う)
-    fn adjacent_rows(&self, u: u32, v: u32) -> bool {
+    /// [`Self::adjacent`] に、`ENOMOTO_MIP_CLQROW` の長い行 (`crows`) を共有する組も含めたもの (分離と、試作 `ENOMOTO_MIP_CLQEXT_ROWS` の拡張で使う)
+    pub(crate) fn adjacent_rows(&self, u: u32, v: u32) -> bool {
         if self.adjacent(u, v) {
             return true;
         }
@@ -292,6 +298,24 @@ impl CliqueGraph {
             }
         }
         false
+    }
+
+    /// 文字 `u` に隣接する文字 (昇順、重複なし)。辺のほかに、`u` を含む長い行 (`crows`) の文字も含める (同じ列の文字は除く)
+    pub(crate) fn neighbors_rows(&self, u: u32) -> Vec<u32> {
+        let mut v: Vec<u32> = self.adj[u as usize].clone();
+        if !self.lit_crows.is_empty() {
+            for &r in &self.lit_crows[u as usize] {
+                v.extend(self.crows[r as usize].iter().copied().filter(|&w| w / 2 != u / 2));
+            }
+            v.sort_unstable();
+            v.dedup();
+        }
+        v
+    }
+
+    /// 文字 `u` の隣接の数の上からの見積もり (辺の数 + `u` を含む長い行の文字の数の和)。拡張の起点の選びに使う
+    pub(crate) fn degree_rows(&self, u: u32) -> usize {
+        self.adj[u as usize].len() + if self.lit_crows.is_empty() { 0 } else { self.lit_crows[u as usize].iter().map(|&r| self.crows[r as usize].len()).sum() }
     }
 
     /// `ENOMOTO_MIP_CLQROW` の長い行の数 (診断の表示用)
