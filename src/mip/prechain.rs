@@ -78,6 +78,8 @@ struct Epoch {
 
 /// スレッドの間で分け合う状態
 pub(crate) struct Shared {
+    /// 作ったときの暫定解の記録の文脈 ([`super::inc_ctx`])。作業スレッドは成分分解の後も動き続け、出す値は作ったときの問題の値
+    inc_ctx: u64,
     stop: Arc<AtomicBool>,
     /// 番号がこれ以上のスレッドは次の区切りで抜ける (根に入ったら減らす)
     active: AtomicUsize,
@@ -429,8 +431,9 @@ impl Shared {
         self.n_found.fetch_add(1, Ordering::Relaxed);
         self.first_at.lock().unwrap().get_or_insert(self.t0.elapsed().as_secs_f64());
         super::phase_inc("chain_first", Some(z));
-        // 全体の暫定解の記録にもその時点で入れる (前処理の終わりまで遅れて見えた、analysis/lockfill_20261213。記録だけで道筋は変えない)
-        super::record_incumbent(z);
+        // 全体の暫定解の記録にもその時点で入れる (前処理の終わりまで遅れて見えた、analysis/lockfill_20261213。記録だけで道筋は変えない)。
+        // 作ったときの文脈で入れる (成分分解の後に全体の値を成分の値として入れていた、analysis/mzzv42z_inc_20261219)
+        super::record_incumbent_from(self.inc_ctx, z);
         if ver == self.root_ver.load(Ordering::Acquire) {
             self.mailbox.lock().unwrap().push(x.to_vec());
         }
@@ -1831,6 +1834,7 @@ pub(crate) fn prepar_share(threads: usize) -> Option<usize> {
 #[allow(clippy::too_many_arguments)]
 fn spawn(q: Arc<MipProblem>, k: usize, deadline: (Instant, Instant), t0: Instant, verbose: bool, salt: u64, root: bool, seed: u64) -> (Arc<Shared>, Vec<std::thread::JoinHandle<()>>) {
     let sh = Arc::new(Shared {
+        inc_ctx: super::inc_ctx(),
         stop: Arc::new(AtomicBool::new(false)),
         active: AtomicUsize::new(k),
         running: AtomicUsize::new(k),
