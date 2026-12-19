@@ -6156,6 +6156,22 @@ pub(crate) struct StageEff {
     /// 壁時計だと止める点が走りごとに変わり、1 スレッドでも道筋がずれた (`ENOMOTO_MIP_ROOTLPP` の一括の形の h80x6320d 1T で
     /// 74 / 66 列で止まり、ノード数 2 / 1。根の周りの既定化の決定性の確かめ、analysis/rootdef_20261210)
     pub tk0: Option<f64>,
+    /// 試作 `ENOMOTO_MIP_ROOTLPP_EARLY` ([`rootlpp_early`]) 用: この段で試した子の数 (呼び手が入れる。0 なら使わない) と、
+    /// 固定 1 本の成果 −ln(W(固定 1 本) / W) ([`Solver::stage_over`] が入れる)
+    pub trials: usize,
+    pub p_one: f64,
+}
+
+/// 試作 `ENOMOTO_MIP_ROOTLPP_EARLY` (既定は切。`1` などで入、`0`・`off`・空で切。HEAD5 の依頼 2026-12-19、analysis/rlppearly_20261219):
+/// 根の後の LP プロービング (`ENOMOTO_MIP_ROOTLPP`、STAGEEFF の段 `r`) で成果 (固定・下界の上がり) がまだ 0 のときの止め方を変える。
+/// 前の形 (事前 1/2) は「段の前と同じ秒まで」止めず、dano3_5 1T では成果 0 のまま 34 本の子 LP に 40 秒使った (analysis/regr1t_20261219)。
+/// この形では、k 本試して成果 0 なら、子 1 本が成果を出す見込みを Jeffreys の事前 (Beta(½, ½)) の事後平均 ½ / (k + 1) とし、
+/// 成果 1 本の大きさを固定 1 本分の W の減り p₁ とみて、段の効率の見込みを e_S = p₁ · ½ / (k + 1) ÷ (子 1 本の秒 = 段の秒 / k) とする。
+/// これを成果が出たときと同じ取り分の規則 e_S / (e_S + e_T) に入れる。閾値は置かない (½ は何も知らないときの標準の事前)
+/// 診断 `ENOMOTO_MIP_ROOTLPP_EARLY_DIAG` (値は問わない): 判定ごとに k・段の秒・壁時計の秒・t_T・p₁・p_T・e_S・e_T・取り分を `RLPPE` の 1 行で出す
+pub(crate) fn rootlpp_early() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| matches!(env_str!("ENOMOTO_MIP_ROOTLPP_EARLY"), Some(v) if !v.is_empty() && v != "0" && v != "off"))
 }
 
 impl StageEff {
@@ -6174,6 +6190,17 @@ impl StageEff {
             return (false, t_s, p_s);
         }
         if p_s <= 0.0 {
+            if self.tag == "r" && self.trials > 0 && self.p_one > 0.0 && rootlpp_early() {
+                // `ROOTLPP_EARLY`: k 本試して成果 0。見込みの効率 e_S = p₁ · ½ / (k + 1) ÷ (t_S / k) を取り分の規則に入れる
+                let k = self.trials as f64;
+                let e_s = self.p_one * 0.5 / (k + 1.0) / (t_s / k).max(f64::MIN_POSITIVE);
+                let e_t = self.p_before / self.t_before;
+                let share = e_s / (e_s + e_t);
+                if std::env::var_os("ENOMOTO_MIP_ROOTLPP_EARLY_DIAG").is_some() {
+                    eprintln!("RLPPE k {} t_s {t_s:.4} wall {:.4} t_before {:.3} p_one {:.3e} p_before {:.4} e_s {e_s:.3e} e_t {e_t:.3e} share {share:.4}", self.trials, self.t0.elapsed().as_secs_f64(), self.t_before, self.p_one, self.p_before);
+                }
+                return (t_s > share * (t_s + self.t_before), t_s, p_s);
+            }
             // 事前 1/2: 段の前と同じ秒まで
             return (t_s > self.t_before, t_s, p_s);
         }
@@ -11271,7 +11298,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let tk = mip_threads() == 1;
         let now_tk = crate::ticks::total();
         let t_before = if tk { (now_tk - self.ticks0) * 1e-9 } else { self.start.elapsed().as_secs_f64() };
-        Some(StageEff { tag, t0: Instant::now(), t_before, p_before, w0, stopped: false, tk0: tk.then_some(now_tk) })
+        Some(StageEff { tag, t0: Instant::now(), t_before, p_before, w0, stopped: false, tk0: tk.then_some(now_tk), trials: 0, p_one: 0.0 })
     }
 
     /// [`stageeff`] の `h`: 根のヒューリスティクスの段を止めるか (段の間でなければ偽)
@@ -11288,6 +11315,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return true;
         }
         let w = self.stage_w(lb, extra_fixed);
+        if st.trials > 0 && st.tag == "r" && rootlpp_early() {
+            let w1 = self.stage_w(lb, extra_fixed + 1);
+            st.p_one = if w > 0.0 && w1 > 0.0 { (w / w1).ln().max(0.0) } else { 0.0 };
+        }
         let (stop, t_s, p_s) = st.over(w);
         if stop {
             st.stopped = true;
@@ -35285,7 +35316,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // `STAGEEFF` の `g`: この回りで集めた (まだ入れていない) 固定も成果に数える (`u`・`l` では学んだ節・溜めた下界も)
                 let gain = fixes.len() + if rp_u || rp_l { rp[0] + rp[5] } else { 0 };
                 let stage_stop = match stage.as_mut() {
-                    Some(st) => self.stage_over(st, z, gain),
+                    Some(st) => {
+                        // `ROOTLPP_EARLY` ([`rootlpp_early`]): 段 `r` で試した子の数を渡す
+                        st.trials = probed;
+                        self.stage_over(st, z, gain)
+                    }
                     None => false,
                 };
                 // `u` の連鎖で既に定まった列は試さない
