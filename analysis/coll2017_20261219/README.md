@@ -9,8 +9,8 @@
   - 開発で既定の採否を決めたのは benchmark 240 問 (rel240e で def/v021 は 1T 0.850・4T 0.872)。
   - collection でも同じほど v021 から良くなっているか、HiGHS との差が同じかを見る (6 節)。
 - 種 1、600 秒、372 問 (`problems.json` の `all`)。
-  - 8 分担 (`shards.json`、`plan.py 8`)、2232 回。
-  - 見積りは各分担 29.5〜30.1 時間 (2 節)。
+  - 12 分担 (`shards.json`、`plan.py 12`、HEAD5 の指定)、2232 回。
+  - 見積りは各分担 19.6〜20.0 時間 (2 節)。
   - 同じ問題の 6 腕は同じ分担 = 同じ台で続けて回す。
 - 台本は analysis/rel240e_20261218 の写し:
   - `run.py`: 計測中の印の文だけを変えた。
@@ -79,7 +79,7 @@
 | 12 | 19.6〜20.0 時間 | |
 | 16 | 14.6〜15.2 時間 | |
 
-- 8 台で約 1.25 日。HEAD5 の目安 (8 台で 1 日半) に収まるので、372 問のままにした。
+- HEAD5 の指定で 12 分担にした (各 19.6〜20.0 時間)。372 問のまま。
 - benchmark は「解くのに手応えのある」問題として選ばれた集まり。collection の easy にはもっと易しい問題が多いはずなので、実際は見積りより短くなる見込み。
 - 見積りより遅れた分担は、rel240c と同じ手伝い (`takeover.json` と `--tail`) で、終わりの組を空いた台に渡す。
 
@@ -118,7 +118,7 @@ timeout 6900 python3 analysis/coll2017_20261219/run.py K
 
 # 5. 2 時間ごとの途中 push (run.py が止まって計測中の印が消えた後、次の回を始める前に)
 python3 analysis/coll2017_20261219/check.py analysis/coll2017_20261219/res_sK.jsonl    # 誤答の候補 0 件であること
-git add -f analysis/coll2017_20261219/res_sK.jsonl && git commit -m "coll2017 分担 K の途中 (N/279 回)"
+git add -f analysis/coll2017_20261219/res_sK.jsonl && git commit -m "coll2017 分担 K の途中 (N/186 回)"
 bash scripts/push_checked.sh ccr-1beed81b-ex0uhq      # 取り込みで src が変わったら、1 の src を BUILD にそろえる手順をやり直してから 4 へ
 ```
 
@@ -167,6 +167,10 @@ bash scripts/push_checked.sh ccr-1beed81b-ex0uhq      # 取り込みで src が�
 | 5 | | | |
 | 6 | | | |
 | 7 | | | |
+| 8 | | | |
+| 9 | | | |
+| 10 | | | |
+| 11 | | | |
 
 ## 6. 集計 (`summ.py`)
 
