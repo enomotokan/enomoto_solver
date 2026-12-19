@@ -17161,7 +17161,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if self.snap.is_some() || env_str!("ENOMOTO_MIP_DEBUG_NO_FJ").is_some() {
                 // 木の写しから解く: 解探しはしない (`ENOMOTO_MIP_DEBUG_NO_FJ` は診断用に FJ を使わない)
-            } else if !self.params.submip && !proof_only() && (mip_threads() > 1 || super::prechain::baton_on()) && (self.params.restarts == 0 || super::prechain::has('r')) && super::prechain::on() && self.attach_prechain(cap) {
+            } else if !self.params.submip && !proof_only() && mip_threads() > 1 && (self.params.restarts == 0 || super::prechain::has('r')) && super::prechain::on() && self.attach_prechain(cap) {
                 // 試作 `ENOMOTO_MIP_PRECHAIN`: 前処理の間に立てた FJ・Local-MIP のスレッドを根の FJ のスレッドとして続ける ([`Self::attach_prechain`])
             } else if !self.params.submip && !proof_only() && mip_threads() > 1 {
                 // 並列モード: 別スレッドで根の LP・切除平面と同時に回す (根のヒューリスティクスの前に受け取る)
@@ -17420,6 +17420,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if !ok && super::rowfold::fj_on() && self.snap.is_none() && self.pool_tid == 0 {
                     self.rowfold_fj_1t(cap.min(fj_secs));
                 }
+            }
+            // 試作 `ENOMOTO_MIP_FJLCG1T` ([`super::fjlcg1t`]): 1 スレッドの交互の連鎖を根の問題に付け替え、受け渡し箱だけを付ける。
+            // FJ のスレッドとしては付けない (`fj_thread` を立てると主の根の分かれ道が変わり、渡す回が 0 でも道筋が変わった。
+            // noswot 1T: 0 回で 13717 → 39794 ノード、analysis/structheur_20261218 の 11.1 節)。上の 1 スレッドの FJ の道はそのまま通る
+            if self.snap.is_none() && !self.params.submip && !proof_only() && self.params.restarts == 0 && super::prechain::on() && super::prechain::baton_on() {
+                self.attach_prechain(cap);
             }
         }
         // 木を分け合う従: 準備の間に主が終わっていたら、根の LP を解かずに抜ける
@@ -41116,10 +41122,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
             super::fjlcg1t::begin(self.p, self.params.verbose);
             super::prechain::extend_to(self.deadline.unwrap_or_else(|| Instant::now() + std::time::Duration::from_secs(1 << 30)));
         }
-        sh.has_inc.store(self.incumbent.is_some() && !self.inc_only_fj, std::sync::atomic::Ordering::Relaxed);
-        self.fj_has_inc = Some(sh.has_inc.clone());
+        let baton = super::prechain::baton_on();
+        if !baton {
+            sh.has_inc.store(self.incumbent.is_some() && !self.inc_only_fj, std::sync::atomic::Ordering::Relaxed);
+            self.fj_has_inc = Some(sh.has_inc.clone());
+        }
         self.lmip_mailbox = Some(sh.mailbox.clone());
         self.prechain = Some(sh.clone());
+        // `FJLCG1T`: 1 スレッドの交互の連鎖は FJ のスレッドとして付けない (主の道筋を既定と同じに保つ)。止めるのは `join_fj_thread`。
+        // 主の暫定解はすぐ渡す (根の LP の間は受け取り口を通らない。ns1760995 1T: 渡さないと worker は自分の悪い解を磨き続けた)
+        if baton {
+            self.post_prechain();
+            if self.params.verbose {
+                eprintln!("MIP: FJLCG1T: the chain from the presolve continues at the root (mailbox only, {:.2}s)", self.start.elapsed().as_secs_f64());
+            }
+            return true;
+        }
         // 主の `join_fj_thread` が待つ手: 止める合図かスレッドが全部終わるまで待つだけ (連鎖は主のスレッドに置いたまま。止めるのは
         // `join_fj_thread` の後 ([`super::prechain::stop_current`]、`r` なら木に入るとき))
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -41131,11 +41149,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
             None
         });
         self.fj_thread = Some((h, stop));
-        // `FJLCG1T`: 主の暫定解をすぐ渡す (根の LP の間は受け取り口を通らないので、渡さないと worker は自分の悪い解を磨き続ける。
-        // ns1760995 1T: 主の −253.6 が渡らず、worker は −95 → −231 を磨いて 12 本とも主に受け付けられなかった)
-        if super::prechain::baton_on() {
-            self.post_prechain();
-        }
         if self.params.verbose {
             eprintln!("MIP: PRECHAIN: the FJ/Local-MIP threads from the presolve continue at the root (restarts {}, {:.2}s)", self.params.restarts, self.start.elapsed().as_secs_f64());
         }
@@ -41146,7 +41159,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     fn post_prechain(&mut self) {
         let Some(sh) = self.prechain.clone() else { return };
         // `r`: 木に入ったら止める (再スタートの後の根まで続ける)。それ以外は根のカットのループの終わり (`join_fj_thread`) で止めている
-        if self.fj_thread.is_none() && (!super::prechain::has('r') || self.nodes > 1 || !super::prechain::running()) {
+        if self.fj_thread.is_none() && !super::prechain::baton_on() && (!super::prechain::has('r') || self.nodes > 1 || !super::prechain::running()) {
             if super::prechain::has('r') {
                 super::prechain::stop_current();
             }
@@ -41536,6 +41549,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     fn join_fj_thread(&mut self) {
         self.fj_gbox = None;
+        // 試作 `ENOMOTO_MIP_FJLCG1T`: 1 スレッドの交互の連鎖 (FJ のスレッドとしては付けていない) をここで止め、残った解を受け取る
+        if self.fj_thread.is_none() && self.prechain.is_some() && super::prechain::baton_on() {
+            super::prechain::stop_current();
+            self.prechain = None;
+            self.poll_lmip_thread();
+        }
         // `j`: 門で止まったのを確かめてから止めの合図を出す (止まる点が手間で決まる)
         if let Some((g, _, _)) = self.fj_gate.take() {
             g.wait_paused();
