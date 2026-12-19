@@ -242,3 +242,44 @@ pub(super) struct CutPool { rows, arena, age, hash, keys, nnz, prop, u, idx, val
 - `st` は道筋を変え、悪くした。統計として分けた E 群 (`SepStats`) にも、判断に使われている値がある。候補は次の 6 個。
   - `nc_root_cnt`・`nca_cut_nnz`・`d2b_adapt`・`dcut_last_nnz`・`nra_age_tick`・`confcut_node_added`
   - 以後の段では、これらを状態の側 (`SepState`) に移すのがよい。統計を戻すかどうかで道筋が変わらないようにするため。
+
+## 10. 段 2d (2026-12-18): 判断に使う統計の 6 個と、求解の中で閉じた thread_local の 8 個を `SepState` に
+
+### 2d-1: `SepStats` から `SepState` へ 6 個
+
+- 9 節の `st` で、統計を戻すと道筋が変わることが分かった。統計の群に入れていたが、判断に使われている値を、状態の側に移す。
+- 移したもの: `nc_root_cnt`・`nca_cut_nnz`・`d2b_adapt`・`dcut_last_nnz`・`nra_age_tick`・`confcut_node_added`。
+- 置き換えた箇所: `self.sstat.X` を `self.sep.X` に (separation.rs 12、solver.rs 22)。初期値は前と同じ既定値。
+
+### 2d-2: thread_local の 8 個を `SepTls` (`SepState::tls`) に
+
+設計 (3.1 節) では「分離の入口で今のスレッドの値と入れ替え、出口で戻す」形を考えていた。しかし、thread_local には同じスレッドで動くほかの Solver と値を分け合っているものがある。
+そういうものを Solver ごとに分けると、振る舞いが変わる。そこで、対象の 38 個 (separation.rs 25・cutclq 4・hnfcut 1・cutconf 5・seplearn 3) を 1 つずつ読み、次の 4 つに分けた。
+
+| 分け | 名前 | 扱い |
+|---|---|---|
+| 1 つの Solver の求解の中で閉じていて、道筋に効く | `PROBE_WORK`・`PROBE_TK`・`PROBE_NO_FLAT_STOP`・`PROBE_CLIQUE_ROWS`・`CLQFB_LOOP`・`CLIQUE_SIG_S`・`PROBE_NADD_HIST`・`LOSE6_2_PROBE_CAP_MULT` | 今回 `SepTls` に移した |
+| 同上。ただし Solver を持たない関数 (`sepprof::lap`・seplearn の足し込み) から触る | `LAST_TICKS`・seplearn の `SLT`・`SLK` | 移せるが、呼ぶ所 18 か所に `&mut self.sep` を通す配管が要る。値は 1 回の呼び出しの中の差としてしか使わないので、今回は見送った |
+| 再スタートの後の求解に引き継ぐ | `CLIQUE_AUTO_FIRST`・`CLIQUE_SIG_FIRST`・`RSTLOOP_PREV_ROUNDS`・cutconf の `SECS`・`LGATE_CREDIT`・`EXT` | 単に移すと変わる。再スタートの Solver へ値を渡す仕組みが要る |
+| 同じスレッドのサブ MIP と分け合う | `CLIQUE_FB_SECOND`・`CLQFB_HIST`・`CUT_EXTENDED`・`OBJSTEP_LAST`・cutclq の `BANK` | 移すと変わる (多くは試作の組み合わせのときだけ)。`BANK` は一度も戻さず、外の Solver・再スタート・サブ MIP・木で 1 つの残高を分け合う |
+| 呼び出しの間だけの引数の代わり・作業領域・診断 | `AT_FACE`・`FINISH_ANY`・`CUTSEL_DENS_SCALE`・cutclq と hnfcut の `CUR`、`FINISH_WS`・cutconf の `ACC`、`PROF`・`INTVUB_CHECK`・`ROWSRC` など | 移す必要がない |
+
+前提として確かめたこと:
+- 再スタートは、同じスレッドで新しい Solver を作り直す。
+- サブ MIP (RENS・RINS など) は、普通は同じスレッドで解く。外の根のループの途中で走るのは、試作の PRIMAL の `c`・SUBMIPBANK の `r`・BLOCKLNS だけ。
+- 裏のカット・ROOTRACE・木のワーカー・並列の分離は、呼ぶたびに新しいスレッドを立てる。そのため thread_local は既定値から始まり、Solver ごとの既定値と同じになる。
+
+- 試作 `ENOMOTO_MIP_CUTSEL_PROBE_ALLBACK` は SepState の全部を戻すが、`tls` だけは今の値を保つ (thread_local のときと同じく戻さない)。
+  `PROBE_WORK`・`PROBE_CLIQUE_ROWS`・`PROBE_NADD_HIST` は、比べの途中で増えた分を後で使うため。
+- `probe_tk_over` は `Solver` のメソッドにした。`clq_r`・`probe_over` のクロージャは `&Self` を引数にとる形にした。
+
+### 2d の確かめ (2d-1 と 2d-2 を合わせた版。既定化した ALLBACK `s` を取り込んだ後)
+
+- ビルド: 警告 115 (取り込む前の基準と同じ)。
+- check_default: 全部一致。`ENOMOTO_MIP_CUTSEL_PROBE_ALLBACK=s` (既定化の前に試した形) でも全部一致。
+- 決定性 (`determ.py`、P58、1T、種 1、60 秒、同じ版を 2 回): 両方で解けた 38 問はノード数まで一致した。
+  食い違いは 5 問 (eil33-2・mc11・pk1・qiu・roll3000) で、どれも片方は解け、片方は時間切れだった。
+  解けた側も 54〜60 秒で、上限ぎりぎりの台の速さのぶれと見る (同じノード数 51537 の mas76 で、時間は 21.5 秒と 16.4 秒)。
+  2c のときの 44 問すべて一致より少ないのは、今回の台が遅く、ぶれが大きかったため。道筋の違いの印 (両方で解けてノード数が違う問題) はない。
+- fuzz 一式 (1T・4T): 22 本とも bad 0 (REFBAD 134 は既知の HiGHS 側)。
+- cargo test は push_checked で (1T 全部・4T mip::)。
