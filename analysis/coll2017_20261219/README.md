@@ -165,7 +165,7 @@ bash scripts/push_checked.sh ccr-1beed81b-ex0uhq      # 取り込みで src が�
 | 1 | FVbj | 12-19 | |
 | 2 | Fnaw | 12-19 | |
 | 3 | Fcs | 12-19 | |
-| 4 | Gm3w | 12-19 | |
+| 4 | JJTM (Gm3w は highspy の導入が止められたため替え) | 12-19 | |
 | 5 | HEQ1 | 12-19 | |
 | 6 | Gkoa | 12-19 | |
 | 7 | FinV | 12-19 | |
