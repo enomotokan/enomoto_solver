@@ -7503,6 +7503,14 @@ fn clqext_cap_on() -> bool {
     env_def!("ENOMOTO_MIP_CLQEXT_CAP", "1").is_some()
 }
 
+/// 試作 `ENOMOTO_MIP_CLQEXT_ROWS` (既定では使わない、analysis/lpstrong_20261218 の 8 節): クリーク行の拡張 ([`extend_clique_rows`]) の衝突グラフで、
+/// 1 行から作る辺の上限 (`clique::MAX_ROW_LITS`・`MAX_ROW_EDGES`) にかかる行のうち行全体が clique の行を、辺にせず行の形で持ち、
+/// 候補の集めと隣接の判定に入れる (HiGHS のクリーク表は行の clique を clique のまま持つ)。既定では上限を越えた分の辺が落ち、
+/// nursesched-sprint02 (336 列の集合分割の行、5.6 万組) では拡張が極大にならず、根の LP が HiGHS の前処理の後の LP より低かった
+fn clqext_rows_on() -> bool {
+    env_str!("ENOMOTO_MIP_CLQEXT_ROWS").is_some_and(|v| v != "0")
+}
+
 fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
     let _pt = pretime::guard("clqext");
     g5clq_rss("start");
@@ -7510,7 +7518,8 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
     let n = prob.n;
     let binary: Vec<bool> = (0..n).map(|j| prob.is_int[j] && prob.col_lo[j] == 0.0 && prob.col_up[j] == 1.0).collect();
     // 時間の上限・止めの合図 ([`presolve_stop`]) で衝突グラフを作り切れなければ拡張しない
-    let Some(g) = clique::CliqueGraph::build_with_stop(n, &prob.rows, &prob.row_lo, &prob.row_up, &binary, &prob.col_lo, &prob.col_up, &prob.conflict_edges, &presolve_stop) else {
+    let ext_rows_on = clqext_rows_on();
+    let Some(g) = clique::CliqueGraph::build_with_stop_rows(n, &prob.rows, &prob.row_lo, &prob.row_up, &binary, &prob.col_lo, &prob.col_up, &prob.conflict_edges, &presolve_stop, ext_rows_on || clique::clqrow_on()) else {
         if verbose {
             eprintln!("MIP: clique extension: stopped while building the conflict graph (time limit or stop signal, {:.2}s); not used", t0.elapsed().as_secs_f64());
         }
@@ -7628,31 +7637,35 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
         // 候補: 隣接の最も少ない文字の隣接から
         // 試作 `ENOMOTO_MIP_ORDINV` の `q` (crate::presolve::ordkey): 同点の文字と候補の順を列番号でなく列の鍵の順にする
         // (候補を番号順に貪欲に足すと、並べ替えで足す文字が変わる: roll3000・ns1116954・physiciansched6-2)
+        // 試作 `ENOMOTO_MIP_CLQEXT_ROWS` ([`clqext_rows_on`]): 隣接に長い行 (行の形で持つ clique) を含める
+        let deg = |x: u32| if ext_rows_on { g.degree_rows(x) } else { g.neighbors(x).len() };
+        let adjf = |x: u32, y: u32| if ext_rows_on { g.adjacent_rows(x, y) } else { g.adjacent(x, y) };
         let l0 = match &okeys {
-            Some(k) => *lits.iter().min_by_key(|&&x| (g.neighbors(x).len(), k[(x / 2) as usize], x % 2, x)).unwrap(),
-            None => *lits.iter().min_by_key(|&&x| g.neighbors(x).len()).unwrap(),
+            Some(k) => *lits.iter().min_by_key(|&&x| (deg(x), k[(x / 2) as usize], x % 2, x)).unwrap(),
+            None => *lits.iter().min_by_key(|&&x| deg(x)).unwrap(),
         };
+        let nb_rows: Option<Vec<u32>> = ext_rows_on.then(|| g.neighbors_rows(l0));
+        let nb0: &[u32] = nb_rows.as_deref().unwrap_or(g.neighbors(l0));
         // 候補 (行の全部の文字と隣接するもの) を、候補どうしの隣接の数の多い順 (同点は列の鍵) に並べる。番号の順の貪欲より
         // 大きなクリークを作りやすく、同じ鍵の列どうしの同点も減る。候補が多すぎるときは鍵の順だけ
         let cand_sorted: Option<Vec<u32>> = okeys.as_ref().map(|k| {
-            let mut v: Vec<u32> = g
-                .neighbors(l0)
+            let mut v: Vec<u32> = nb0
                 .iter()
                 .copied()
                 .filter(|&c| {
                     let jc = (c / 2) as usize;
-                    !in_row.contains(&jc) && col_lo[jc] != col_up[jc] && lits.iter().all(|&x| x == l0 || g.adjacent(x, c))
+                    !in_row.contains(&jc) && col_lo[jc] != col_up[jc] && lits.iter().all(|&x| x == l0 || adjf(x, c))
                 })
                 .collect();
             if v.len() <= tunable!("ENOMOTO_T_MIP_ORDINV_CLQ_DEG_MAX", 2000usize, usize) {
-                let deg: std::collections::HashMap<u32, usize> = v.iter().map(|&c| (c, v.iter().filter(|&&d| d / 2 != c / 2 && g.adjacent(c, d)).count())).collect();
+                let deg: std::collections::HashMap<u32, usize> = v.iter().map(|&c| (c, v.iter().filter(|&&d| d / 2 != c / 2 && adjf(c, d)).count())).collect();
                 v.sort_by_key(|&x| (std::cmp::Reverse(deg[&x]), k[(x / 2) as usize], x % 2, x));
             } else {
                 v.sort_by_key(|&x| (k[(x / 2) as usize], x % 2, x));
             }
             v
         });
-        for &c in cand_sorted.as_deref().unwrap_or(g.neighbors(l0)) {
+        for &c in cand_sorted.as_deref().unwrap_or(nb0) {
             if add.len() >= max_add {
                 break;
             }
@@ -7660,7 +7673,7 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
             if in_row.contains(&jc) || col_lo[jc] == col_up[jc] {
                 continue;
             }
-            if lits.iter().all(|&x| x == l0 || g.adjacent(x, c)) && add.iter().all(|&y| (y / 2) as usize != jc && g.adjacent(y, c)) {
+            if lits.iter().all(|&x| x == l0 || adjf(x, c)) && add.iter().all(|&y| (y / 2) as usize != jc && adjf(y, c)) {
                 add.push(c);
             }
         }
