@@ -25,6 +25,10 @@ mod treefix;
 #[path = "genlazy.rs"]
 pub(crate) mod genlazy;
 
+/// 試作 `ENOMOTO_MIP_TCUTLAZY` (木のノードの LP で働いていないカットの行を外し、破られたら戻す)
+#[path = "tcutlazy.rs"]
+pub(crate) mod tcutlazy;
+
 /// 証明 `sum a_j x_j` の境界 `lo`/`up` での最小活動量 (有限部分, 無限の項の数) と `max_j |a_j| (u_j - l_j)`
 /// (余裕がこれ以上ならどの境界も締まらない。境界は締まるだけなので以後も上界)。
 fn proof_min_activity(coefs: &[(usize, f64)], lo: &[f64], up: &[f64]) -> (f64, u32, f64) {
@@ -2109,6 +2113,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     row_orig_memo: Option<((usize, usize, usize, u64), Rc<Vec<usize>>)>,
     /// LP のカットの行 (元の行より後ろ) の年齢: 続けて効いていなかったノードの LP の数 ([`Self::age_cuts`])。
     pub(super) cut_age: Vec<u32>,
+    /// 試作 `ENOMOTO_MIP_TCUTLAZY` ([`tcutlazy`]): 木で外したカットの行の控えと数
+    pub(super) tcl: tcutlazy::TcutLazy,
     /// LP のカットの行の番号 (追加順に振る、行を消しても変わらない)。`cut_age` と同じ並び。
     pub(super) cut_ids: Vec<u64>,
     pub(super) next_cut_id: u64,
@@ -9554,6 +9560,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         ls_root_x: snap.as_ref().and_then(|sn| sn.ls_root_x.clone()),
         failed_heurs: 0,
         cut_age: Vec::new(),
+        tcl: Default::default(),
         cut_ids: Vec::new(),
         cut_norm: std::collections::HashMap::new(),
         merged_cuts: std::collections::HashSet::new(),
@@ -22950,6 +22957,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     if self.nodes % tunable!("ENOMOTO_T_MIP_CUT_AGING_EVERY", 20u64, u64) == 0 {
                         self.remove_aged_cuts();
                     }
+                    // 試作 `ENOMOTO_MIP_TCUTLAZY` ([`tcutlazy`]): 働いていないカットの行を閾値なしで外して控える
+                    if tcutlazy::active() && self.nodes % tcutlazy::every() == 0 {
+                        self.tcl_drop();
+                    }
                 }
                 if resolves == 0 {
                     if let Some((j, up, parent_val, parent_obj)) = node.branch.filter(|b| b.3.is_finite()) {
@@ -23044,6 +23055,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             continue;
                         }
                     }
+                }
+                // 試作 `ENOMOTO_MIP_TCUTLAZY` ([`tcutlazy`]): 外した行を LP 解が破れば戻して解き直す
+                if tcutlazy::on() && !self.params.submip && self.tcl_restore() {
+                    resolves += 1;
+                    continue;
                 }
                 let x = self.lp.col_values();
                 let frac = self.fractional(&x);
@@ -46041,6 +46057,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if genlazy::on() && self.gen_lazy_stats[0] > 0 {
                 self.gen_lazy_report();
+            }
+            if tcutlazy::on() && !self.params.submip {
+                self.tcl_report();
             }
             if env_str!("ENOMOTO_MIP_NODE_CUT_ADAPT").is_some() || self.tree_sep {
                 eprintln!("MIP: adaptive node cuts: rounds {} effective {} skipped {} (rate {:.3}), node cut secs {:.2}, outcomes cutoff/<0.02/<0.1/<0.3/>=0.3 {:?}, cut nnz {:?} (rows mean {:.1})", self.nca_stats[0], self.nca_stats[1], self.nca_stats[2], self.nca_ema, self.node_cut_secs, self.nca_hist, self.sep.nca_cut_nnz, self.p.rows.iter().map(|r| r.len()).sum::<usize>() as f64 / self.p.m.max(1) as f64);
