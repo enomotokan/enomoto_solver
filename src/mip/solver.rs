@@ -19952,7 +19952,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     eprintln!("MIP: ROOTRACE: waited {:.2}s more for the background cuts ({why}; main loop work {main_work} iters)", tw.elapsed().as_secs_f64());
                 }
             }
+            super::overrun::mark("bg cuts stop");
             let res = bg.finish();
+            super::overrun::mark("bg cuts joined");
             self.er_diag("background cuts joined");
             // `ERWAIT` の `b`: 止めた裏のカットの LP は最適とは限らないので行を置き換えない。終わったラウンドのカットの行 (妥当な不等式) は
             // カットプールに入れる
@@ -20753,6 +20755,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
             eprintln!("MIP: CUTDUAL tree start: rows {m0} (nnz {nnz0}), cuts in LP {} (nnz {nnz}), with nonzero dual {kd} (nnz {nnzd})", mr.saturating_sub(m0));
+        }
+        if !self.params.submip && self.snap.is_none() && self.watch.is_none() && self.pool_tid == 0 {
+            super::overrun::mark("tree start");
         }
         if self.params.verbose && !self.params.submip && self.snap.is_none() && self.watch.is_none() && self.pool_tid == 0 {
             eprintln!("TRSTAT: tree start outer {:.2} solve {:.2} restarts {} lb {:.10e} ub {:.10e}", super::outer_elapsed().unwrap_or(f64::NAN), self.tr_t0, self.params.restarts, self.tr_root_lb, self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z));
@@ -26206,6 +26211,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             self.submip_time_max = keep;
             let dt = t.elapsed().as_secs_f64();
+            if !self.params.submip && self.time_up() {
+                super::overrun::mark(if use_lm { "heuristic role Local-MIP call ended after the stop" } else { "heuristic role ALNS call ended after the stop" });
+            }
             if end_diag() && self.time_up() {
                 eprintln!("MIP: heuristic role (tid {}): {} call took {dt:.2}s and ended after the stop ({:.2}s)", self.pool_tid, if use_lm { "Local-MIP" } else { "ALNS" }, pool.t0.elapsed().as_secs_f64());
             }
@@ -27972,7 +27980,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let clk = move || if det_k { (crate::ticks::total() - ticks0) * 1e-9 } else { start.elapsed().as_secs_f64() };
         let hook = Box::new(move || {
             // 試作 `ENOMOTO_MIP_FJLCG1T` ([`super::fjlcg1t`]): この合間にも交互の連鎖に秒を渡す (切なら何もしない)
-            super::fjlcg1t::tick(true);
+            super::fjlcg1t::tick(true, None);
             let mut g = st2.borrow_mut();
             if g.closed {
                 return;
@@ -41060,7 +41068,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.lmboost_bg_tick(None);
         self.post_prechain();
         // 試作 `ENOMOTO_MIP_FJLCG1T` ([`super::fjlcg1t`]): 受け取り口 (根のカットの各ラウンド) で交互の連鎖へ秒を渡す (切なら何もしない)
-        super::fjlcg1t::tick(false);
+        if super::fjlcg1t::on() {
+            let sig = (self.incumbent.as_ref().map(|(z, _)| *z), self.global_lower_bound());
+            super::fjlcg1t::tick(false, Some(sig));
+        }
         // 試作 `ENOMOTO_MIP_GSHARE` の `f`: 大域的な境界が変わっていれば FJ のスレッドの箱に置き直す
         if self.fj_gbox.is_some() {
             let sig = self.global_sig();
@@ -44557,8 +44568,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 従が終わったときの解 (従の問題は主の問題の写しなので、主の解としてそのまま使える)
         let mut ended: Vec<(f64, Option<Vec<f64>>)> = Vec::new();
         let t_stop = Instant::now();
+        if !self.params.submip {
+            super::overrun::mark("tree threads stop");
+        }
         for (k, h) in std::mem::take(&mut self.workers).into_iter().enumerate() {
             let jr = h.join();
+            if !self.params.submip && t_stop.elapsed().as_secs_f64() >= 1.0 {
+                super::overrun::mark(&format!("tree thread {k} joined late"));
+            }
             if self.params.verbose || end_diag() {
                 eprintln!("MIP: tree thread {k} joined {:.3}s after the stop signal ({:.2}s)", t_stop.elapsed().as_secs_f64(), self.start.elapsed().as_secs_f64());
             }
@@ -44930,6 +44947,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.submip && super::subb::sub_tables() {
             super::subb::add(&super::subb::SYM_STATS[5], self.orbitope_fixings);
             super::subb::add(&super::subb::SYM_STATS[6], self.of_stats[0]);
+        }
+        if !self.params.submip && self.snap.is_none() {
+            super::overrun::mark("finish start");
         }
         if (self.params.verbose || end_diag()) && !self.params.submip && self.snap.is_none() {
             eprintln!("MIP: finish start {status:?} ({:.2}s)", self.start.elapsed().as_secs_f64());
@@ -46118,6 +46138,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     g.1[k] += self.poly_diag_f[k];
                 }
             }
+        }
+        if !self.params.submip && self.snap.is_none() {
+            super::overrun::mark("finish done");
         }
         if (self.params.verbose || end_diag()) && !self.params.submip && self.snap.is_none() {
             eprintln!("MIP: finish done ({:.2}s)", self.start.elapsed().as_secs_f64());

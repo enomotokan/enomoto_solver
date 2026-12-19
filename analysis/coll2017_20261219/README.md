@@ -158,6 +158,7 @@ bash scripts/push_checked.sh ccr-1beed81b-ex0uhq      # 取り込みで src が�
 ## 5. 台と分担 (HEAD5 が割り当て、書き足す)
 
 各台は手順 1 の checkout の代わりに `git worktree add --detach ../es_coll 1219e19da` の別の作業木で回す (HEAD5 の依頼 2026-12-19)。
+その作業木の analysis/coll2017_20261219 は古い (2 腕・8 分担・BUILD f7e60cb44) ので、`git checkout <本線の先端> -- analysis/coll2017_20261219 scripts/preflight.sh` で台本だけ先端にそろえ、run.py の版の確かめが def・v021・highs の 3 腕になることを見てから回す (src は 1219e19da のまま)。
 
 | K | 台 | 始め | 終わり |
 |---|---|---|---|
@@ -165,7 +166,7 @@ bash scripts/push_checked.sh ccr-1beed81b-ex0uhq      # 取り込みで src が�
 | 1 | FVbj | 12-19 | |
 | 2 | Fnaw | 12-19 | |
 | 3 | Fcs | 12-19 | |
-| 4 | Gm3w | 12-19 | |
+| 4 | JJTM (Gm3w は highspy の導入が止められたため替え) | 12-19 | |
 | 5 | HEQ1 | 12-19 | |
 | 6 | Gkoa | 12-19 | |
 | 7 | FinV | 12-19 | |
