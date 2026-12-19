@@ -1,4 +1,4 @@
-"""FJLCG1T の比べの集計: python3 analysis/structheur_20261218/agg_f1t.py [種 (既定 1)]
+"""FJLCG1T の比べの集計: python3 analysis/structheur_20261218/agg_f1t.py [種 (既定 1)] [腕 (既定 f1t)]
 res_f1t_s*.jsonl を読み、問題ごとに def と f1t を比べる。組は tgt (目標の 84 問) と p58 (f1t_shards.json)。
 - 両方解けた問題: 時間の比 f1t/def の幾何平均 (10 秒ずらし) と、ブートストラップの 95% 区間。
 - 解けた数、答えの食い違い (両方最適で目的値が違う)。
@@ -11,8 +11,10 @@ D = Path(__file__).resolve().parent
 sh = json.loads((D / "f1t_shards.json").read_text())
 grp = {p: "tgt" for p in sh["tgt"]} | {p: "p58" for p in sh["p58"]}
 SEED = int(sys.argv[1]) if len(sys.argv) > 1 else 1
+# 比べる腕 (既定 f1t。gp の比べは python3 agg_f1t.py 1 gp)。ファイルは res_<腕>_s*.jsonl
+B = sys.argv[2] if len(sys.argv) > 2 else "f1t"
 R = {}
-for f in sorted(D.glob("res_f1t_s*.jsonl")):
+for f in sorted(D.glob(f"res_{B}_s*.jsonl")):
     if (SEED == 1) == ("_seed" in f.name) or (SEED != 1 and not f.name.endswith(f"_seed{SEED}.jsonl")):
         continue
     for l in f.read_text().splitlines():
@@ -35,13 +37,13 @@ def pint(r, zs, tl):
 def num(x):
     return x if isinstance(x, (int, float)) and math.isfinite(x) else None
 for G in ("tgt", "p58"):
-    probs = sorted(p for p in grp if grp[p] == G and (p, "def_t1") in R and (p, "f1t_t1") in R)
-    solved = {c: 0 for c in ("def_t1", "f1t_t1")}
+    probs = sorted(p for p in grp if grp[p] == G and (p, "def_t1") in R and (p, f"{B}_t1") in R)
+    solved = {c: 0 for c in ("def_t1", f"{B}_t1")}
     ratios, better, same, worse, pis, mism, crash = [], [], 0, [], [], [], []
     for p in probs:
-        a, b = R[(p, "def_t1")], R[(p, "f1t_t1")]
+        a, b = R[(p, "def_t1")], R[(p, f"{B}_t1")]
         ra, rb = a["result"], b["result"]
-        for c, r in (("def_t1", ra), ("f1t_t1", rb)):
+        for c, r in (("def_t1", ra), (f"{B}_t1", rb)):
             solved[c] += r.get("status") in ("optimal", "infeasible")
             if str(r.get("status")).startswith("crash") or r.get("status") in ("not_solved", "fetch_error"):
                 crash.append((p, c, r.get("status")))
@@ -69,7 +71,7 @@ for G in ("tgt", "p58"):
         else:
             same += 1
     print(f"== {G}: {len(probs)} 問")
-    print(f"  解けた数 def {solved['def_t1']} / f1t {solved['f1t_t1']}、答えの食い違い {len(mism)} {mism[:5]}、crash など {crash}")
+    print(f"  解けた数 def {solved['def_t1']} / f1t {solved[B + '_t1']}、答えの食い違い {len(mism)} {mism[:5]}、crash など {crash}")
     if ratios:
         lg = [math.log(x) for x in ratios]
         m = math.exp(sum(lg) / len(lg))
