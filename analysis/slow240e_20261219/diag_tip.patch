@@ -1,0 +1,54 @@
+diff --git a/src/mip/heur_scip.rs b/src/mip/heur_scip.rs
+index 55307dd9d..eacaed52a 100644
+--- a/src/mip/heur_scip.rs
++++ b/src/mip/heur_scip.rs
+@@ -378,6 +378,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             return false;
+         }
+         let binary = |j: usize| p.is_int[j] && self.dom.global_lo[j] == 0.0 && self.dom.global_up[j] == 1.0;
++        let clqfix0 = std::env::var_os("ENOMOTO_DIAG_CLQFIX0").is_some();
+         let mut cliques: Vec<usize> = (0..p.m)
+             .filter(|&i| {
+                 let r = &p.rows[i];
+@@ -385,7 +386,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                     return false;
+                 }
+                 let c = r[0].1;
+-                c > 0.0 && r.iter().all(|&(j, a)| binary(j) && (a - c).abs() <= 1e-12 * c) && (p.row_up[i] - c).abs() <= 1e-9 * c
++                // 調べ用 (slow240e C、`ENOMOTO_DIAG_CLQFIX0`): 0 に固定された列 (根の簡約費用での固定など) は行の中にあっても妨げにしない
++                let ok = |j: usize| binary(j) || (clqfix0 && p.is_int[j] && self.dom.global_lo[j] == 0.0 && self.dom.global_up[j] == 0.0);
++                c > 0.0 && r.iter().all(|&(j, a)| ok(j) && (a - c).abs() <= 1e-12 * c) && (p.row_up[i] - c).abs() <= 1e-9 * c
+             })
+             .collect();
+         if cliques.is_empty() {
+@@ -398,7 +401,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             if p.rows[i].iter().any(|&(j, _)| chosen[j]) {
+                 continue;
+             }
+-            let best = p.rows[i].iter().map(|&(j, _)| j).max_by(|&a, &b| (x[a] - 1e-6 * p.cost[a]).total_cmp(&(x[b] - 1e-6 * p.cost[b])));
++            let best = p.rows[i].iter().map(|&(j, _)| j).filter(|&j| binary(j)).max_by(|&a, &b| (x[a] - 1e-6 * p.cost[a]).total_cmp(&(x[b] - 1e-6 * p.cost[b])));
+             if let Some(j) = best {
+                 chosen[j] = true;
+                 fixes.push((j, 1.0));
+diff --git a/src/mip/mod.rs b/src/mip/mod.rs
+index 89e407112..40e392684 100644
+--- a/src/mip/mod.rs
++++ b/src/mip/mod.rs
+@@ -771,6 +771,17 @@ pub(crate) fn record_incumbent_from(ctx: u64, z: f64) {
+     if solver::better_obj(g, s.best_z, g) {
+         s.best_z = g;
+         s.last_sol = Some(t);
++        // 調べ用 (slow240e C): 暫定解が良くなるたびに、どの関数から来たかを呼び出しの列で出す
++        if std::env::var_os("ENOMOTO_DIAG_INCSRC").is_some() {
++            let bt = std::backtrace::Backtrace::force_capture().to_string();
++            let fr: Vec<String> = bt
++                .lines()
++                .filter(|l| (l.contains("enomoto") || l.contains("_core::")) && !l.contains("record_incumbent") && !l.contains("backtrace") && !l.trim_start().starts_with("at "))
++                .map(|l| l.split(": ").nth(1).unwrap_or(l).trim().replace("enomoto_core::", "").replace("_core::", ""))
++                .take(8)
++                .collect();
++            eprintln!("INCSRC {t:.3} {g:.6} {:?} {}", std::thread::current().name(), fr.join(" < "));
++        }
+     }
+     drop(s);
+     if trace_inc_on() {
