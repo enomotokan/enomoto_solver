@@ -1,0 +1,386 @@
+MIP: VUBAGG 0 columns x = y from variable upper bound rows (0.00s)
+MIP_FOLD: integer groups: 0 accepted, 0 rejected (V_R rows 1192; rejected for V_R 0, non-±1 0, TU 0; net true accepted by net 0 work 0 over 0, panics 0, cert fails 0)
+MIP_FOLD: no fold (n 840 m 1192) in 0.009s (reason line 526, ratio 1.000)
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: rows 1192 -> 1060, free columns 840 -> 708, nonzeros 3432 -> 3696, postsolve steps 132 (parallel columns merged: 0 integer, 0 continuous)
+MIP: early probing: 48 probed, 0 of 708 free columns fixed (0.00s), not used
+MIP:   VB01: 0 bound nodes in the implication graph < 0.65 x 48 free integer columns: not used
+MIP: VBCLQ e: before the LP probing: no solution (0.00s)
+MIP: LP probing pass 1: 36 candidates, 0 fixings (16 LPs, 3164 iters, 0.29s)
+MIP: LP probing: tried 8 columns, fixed 0, LP -9.3163884517e2 -> -9.3163884517e2 (16 LPs, 3164 iters, 0.29s, PREPAR 1 threads, 1 windows)
+MIP: LP probing: root LP 0.03s (791 iters, size 5596), tried 8, fixed 0, basis passed false, total 3955 iters 0.29s, ticks first 3.027e7 children 2.716e8
+MIP: enumeration presolve (after probing): 0 rows, 0 solutions, 0 fixed, 0 bounds tightened, 0 equivalent pairs, 0 new conflict pairs (0.00s)
+MIP: probing: 48 of 48 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 0 implications (0.00s, cpu 0.00s, work 0, pwork 183768, chg 0)
+MIP: probing: PREPAR 1 threads, 2 windows, 48 of 48 probes from the windows
+MIP: probing: 0 equivalent binary pairs
+MIP: ENUM_WHERE=loop: round 1: 0 fixed, 0 tightened, 0 new equivalent pairs, 0 new conflict pairs (0.00s)
+MIP: presolve: 0 dominated binaries fixed (0.00s)
+MIP: presolve: sparsified 0 rows (late)
+MIP: sparsify-late stats m 1060 n 840 bincols 48 changed 0 binonly 0 shrunk<=1 0 nnz 3696 -> 3696 gate 0.000 (f 0.000 b 0.000)
+MIP: presolve: DUALEQ made 0 rows equations (0 with two columns) (late, 0.00s)
+HNFPRE: round 0 eq 0 int_eq 0 rat_skip 0 comps 0 done 0 gave_up 0 cols 0 rank 0 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 48
+MIP: clique extension: 0 rows extended, 0 nonzeros added, 0 columns fixed, 0 duplicate and 0 dominated rows removed (0 edges, 0.00s)
+MIP: ROWCLEAN: dropped 0 of 1060 rows implied by the column bounds (0.000s)
+MIP: SMS: 0 machines (0 jobs), 0 position rows added
+MIP: DEPDROP s: no dependent equations (0.000s)
+MIP: ROWDOM: 0 dominated sides of 1060 rows (0 rows dropped, 0 ranged rows lose one side), 3704 pairs compared (0.003s)
+MIP: symmetry: SYMSIGN true SYMSCALE false: flipped 0, scaled 0, tie rows doubled 0 of 1060 rows for the detection
+MIP: symmetry: refinement 0.00s, work 55752 (ENOMOTO_MIP_HO6_SYMWORK: not counted in the caps)
+MIP: symmetry: SYMPRE probe: 189 cells, 189 done as orbits, 3 probes, 3 generators (0.002s)
+MIP: symmetry: refinements stopped by the iteration cap 0 of 6 (ENOMOTO_MIP_HO6_SYMREFINE true)
+MIP: symmetry: PPLEX: 0 of 1 components upgraded, 0 packing orbisacks (0 rows) from 0 generators and 3 new involutions (0.00s)
+MIP: symmetry: orbital fixing with 3 of 3 generators
+MIP: symmetry: ORBPP 0 of 0 orbitopes static (packing, >= 3 rows, >= 10 columns), fixed 0 columns to 0
+MIP: symmetry: 3 generators, 189 orbits on 652 columns, 0 lex-leader rows (0.00s, work 116257, search 0, verify 16788, detect 0.00s, refine 0.00s, log work 245503)
+MIP: objective step with implied integers: None (without: None); costed non-integer columns 264 (e.g. [(48, -16.947, 0.0, 0.26, 3), (49, -16.947, 0.0, 0.26, 3), (50, -16.947, 0.0, 0.26, 3), (51, -16.947, 0.0, 0.26, 3), (52, -16.947, 0.0, 2.73, 3)])
+MIP: OBJINT l: lattice None (solved here)
+MIP: OBJINT c: lattice None (offset 0.0000000000e0), step None
+MIP: fixed-charge check: vb rows 396 of 1060, continuous with vb 396 of 660
+MIP: fixed-integer LP dual check: c x 2.2345019730e3, dual bound -5.4370653600e3 -> solve
+MIP: fixed-integer LP improved incumbent 2.2345019730e3 -> 1.4630751431e3
+MIP:   global fixed integers 0 of 48 (newly 0 since the root LP)
+MIP: new incumbent 1.4630751431e3 at node 0 (0.04s) [tree]
+MIP: feasibility jump found a solution (0.04s)
+MIP: root LP basis from the presolve LP probing: none
+MIP: solving the root LP (0.04s)
+MIP: root LP -9.3163884517e2 (791 iters, 0.10s)
+MIP: root LP size: rows 1060, free columns 708, nonzeros 3696
+MIP: root LP work: 0.030274 tick-s (791 iters, 0.061s)
+MIP: fixed-charge check: vb rows 396 of 1060, continuous with vb 396 of 660
+MIP: fixed-charge check: vb rows 396 of 1060, continuous with vb 396 of 660
+CUTMIX types restarts 0 m 1060 n 708 vbrow 0.374 vbcol 0.600 fc 0 fcnode 0 cont 0.932 genint 0.000 knap 0.000 knaptight 0.000 knapgub 0.000 knapgubcol 0.000 mixknap 0.000 setp 0.000 introw 0.000 intsmall 0.000 flow 0.000
+CLQSIG s 0.0000 sp 0.0000 ed 0.0000 fr 0.0000 vi 0.0000 (rows 1060 bin 48 edges 0 frac 36) a 1.8 b 0.41 f 0.3234
+MIP: clique sigmoid: f 0.3234, clique cuts per root round 32
+MIP: fixed-charge check: vb rows 396 of 1060, continuous with vb 396 of 660
+MIP: robust cut LP cap: size false, double false, progress true
+MIP: fixed-charge check: vb rows 396 of 1060, continuous with vb 396 of 660
+MIP: fixed-charge check: vb rows 396 of 1060, continuous with vb 396 of 660
+MCF detect: rows 1060 cols 840 | flow cands 528 flow rows 528 commodities 66 cap cands 532 arcs 3 nodes 398 incons 0.67 directed | fail 'inconsistent' | networks [] fc_network false | repaired 0 (base fail '') | hidden 0 nets 0 nodes, incons dropped 0 | 0.003s
+MIP: cut selection probe: compared at 1 rounds (after round 1), probe wall 0.23s (budget 3.0s)
+MIP: cut selection probe (6 rounds): default 1 cuts gain -1.136868e-13 (0.18s), pool 1 cuts gain -1.136868e-13 (0.18s) -> default (rule rate, probe 0.36s in total, 0.33s)
+MIP: cut round 0: 1 cuts (of 72, sep 0.08s, LP 231 iters), LP rows 1061 (cut rows mean nnz 172), obj -9.3163884517e2 (0.42s)
+MIP: OBJPROBE r: round 0: randomized rounding none (incumbent Some(1463.0751430530045) -> Some(1463.0751430530045), 0.00s, 0.42s)
+MIP: cut round 1: root cut time cap check: clock 0.180s of cap 6.00s (min rounds 8)
+MIP: cut round 1: mpsep gate: optimal face width 396 (threshold 530, 1060 rows) -> narrow; stop
+MIP: cut round 1: 1 cuts (of 26, sep 0.13s, LP 398 iters), LP rows 1062 (cut rows mean nnz 220), obj -9.2895650216e2 (0.58s)
+MIP: OBJPROBE r: round 1: randomized rounding none (incumbent Some(1463.0751430530045) -> Some(1463.0751430530045), 0.00s, 0.58s)
+MIP: cut round 2: root cut time cap check: clock 0.481s of cap 6.00s (min rounds 8)
+MIP: cut round 2: 1 cuts (of 84, sep 0.15s, LP 228 iters), LP rows 1063 (cut rows mean nnz 202), obj -9.1913690002e2 (0.75s)
+MIP: OBJPROBE r: round 2: randomized rounding none (incumbent Some(1463.0751430530045) -> Some(1463.0751430530045), 0.00s, 0.75s)
+MIP: cut round 3: root cut time cap check: clock 0.797s of cap 6.00s (min rounds 8)
+MIP: cut round 3: 1 cuts (of 72, sep 0.17s, LP 133 iters), LP rows 1064 (cut rows mean nnz 264), obj -9.1209784871e2 (0.93s)
+MIP: OBJPROBE r: round 3: randomized rounding none (incumbent Some(1463.0751430530045) -> Some(1463.0751430530045), 0.00s, 0.93s)
+MIP: cut round 4: root cut time cap check: clock 1.138s of cap 6.00s (min rounds 8)
+MIP: cut round 4: 1 cuts (of 78, sep 0.19s, LP 278 iters), LP rows 1065 (cut rows mean nnz 238), obj -8.9996043629e2 (1.15s)
+MIP: OBJPROBE r: round 4: randomized rounding none (incumbent Some(1463.0751430530045) -> Some(1463.0751430530045), 0.00s, 1.15s)
+MIP: cut round 5: root cut time cap check: clock 1.553s of cap 6.00s (min rounds 8)
+MIP: cut round 5: 1 cuts (of 24, sep 0.18s, LP 120 iters), LP rows 1065 (cut rows mean nnz 223), obj -8.9752451300e2 (1.34s)
+MIP: OBJPROBE r: round 5: randomized rounding none (incumbent Some(1463.0751430530045) -> Some(1463.0751430530045), 0.00s, 1.34s)
+MIP: cut round 6: root cut time cap check: clock 1.933s of cap 6.00s (min rounds 8)
+MIP: cut round 6: 1 cuts (of 96, sep 0.19s, LP 146 iters), LP rows 1066 (cut rows mean nnz 262), obj -8.9527750866e2 (1.54s)
+MIP: OBJPROBE r: round 6: randomized rounding none (incumbent Some(1463.0751430530045) -> Some(1463.0751430530045), 0.00s, 1.55s)
+MIP: cut round 7: root cut time cap check: clock 2.305s of cap 6.00s (min rounds 8)
+MIP: cut round 7: 1 cuts (of 24, sep 0.25s, LP 116 iters), LP rows 1067 (cut rows mean nnz 298), obj -8.9459192675e2 (1.80s)
+MIP: OBJPROBE r: round 7: randomized rounding none (incumbent Some(1463.0751430530045) -> Some(1463.0751430530045), 0.00s, 1.80s)
+MIP: cut round 8: root cut time cap check: clock 2.798s of cap 6.00s (min rounds 8)
+MIP: cut round 8: 2 cuts (of 56, sep 0.27s, LP 286 iters), LP rows 1069 (cut rows mean nnz 354), obj -8.9191480297e2 (2.10s)
+MIP: OBJPROBE r: round 8: randomized rounding none (incumbent Some(1463.0751430530045) -> Some(1463.0751430530045), 0.00s, 2.10s)
+MIP: cut round 9: root cut time cap check: clock 3.352s of cap 6.00s (min rounds 8)
+MIP: cut round 9: 1 cuts (of 26, sep 0.32s, LP 52 iters), LP rows 1070 (cut rows mean nnz 379), obj -8.9157922534e2 (2.42s)
+MIP: OBJPROBE r: round 9: randomized rounding none (incumbent Some(1463.0751430530045) -> Some(1463.0751430530045), 0.00s, 2.43s)
+MIP: cut round 10: root cut time cap check: clock 3.934s of cap 6.00s (min rounds 8)
+MIP: cut round 10: 1 cuts (of 48, sep 0.29s, LP 103 iters), LP rows 1071 (cut rows mean nnz 399), obj -8.9115757660e2 (2.73s)
+MIP: cut round 11: root cut time cap check: clock 4.507s of cap 6.00s (min rounds 8)
+MIP: cut round 11: 1 cuts (of 68, sep 0.32s, LP 82 iters), LP rows 1072 (cut rows mean nnz 416), obj -8.9100937609e2 (3.06s)
+MIP: cut round 12: root cut time cap check: clock 5.131s of cap 6.00s (min rounds 8)
+MIP: cut round 12: 1 cuts (of 72, sep 0.33s, LP 62 iters), LP rows 1073 (cut rows mean nnz 431), obj -8.9088384020e2 (3.40s)
+MIP: cut round 13: root cut time cap check: clock 5.759s of cap 6.00s (min rounds 8)
+MIP: mpsep: 0 rounds with extra points, 0 points, 0 extra candidates, chosen 0 cuts (0 do not cut x*), 0.000s
+SEP cmirdelta: calls 890 with_new 0 new_deltas 0 wins 0 (g 0 c 0 l 0, no_old 0) mean_gain 1.000 cands_new 0 chosen 0/14 eff_new 0.0000 eff_all 0.0728 time 0.000s
+MIP: cut loop done: 14 cuts added, 13 in LP, pool 14 cuts (5876 nonzeros), obj -9.3163884517e2 -> -8.9088384020e2
+MIP: LMBOOST: not used (Local-MIP improvements 0, last at 0.00s, incumbent only from the FJ thread false, gap 1.609, 3.77s)
+MIP: early root reduced costs stored (0 newly fixed integer columns, 3.77s)
+MIP: ROOTCAP h: root heuristics budget 121.91s, 48.77s each (root LP 0.03s in ticks, weight 0.025, remaining 55.91s, 3.77s)
+MIP: root heuristic simple rounding: none (0.00s)
+MIP: root heuristic ZI round: none (0.00s)
+MIP: root heuristic rounding: none (0.00s)
+MIP: root heuristic shifting: none (0.00s)
+MIP: root heuristic int shifting: none (0.00s)
+MIP: root heuristic randomized rounding: none (0.00s)
+MIP:   interior rounding: 1 interior points, vertex false (0.09s)
+MIP:   interior rounding: 1 rounded points tried, found false
+MIP: root heuristic interior rounding: none (0.12s)
+MIP: root heuristic root reduced cost: none (0.00s)
+MIP:   LP face: only 0 of 48 integer columns fixed
+MIP: root heuristic LP face: none (0.00s)
+CUTMIX clique edges total 3 rows 0 implonly 3 implpairs 6 bin 17
+MIP: fixed-charge check: vb rows 176 of 574, continuous with vb 176 of 397
+CUTMIX clique edges total 4 rows 0 implonly 4 implpairs 8 bin 16
+MIP: fixed-charge check: vb rows 176 of 572, continuous with vb 176 of 397
+MIP:   sub-MIP: 677 free columns of 840, status NodeLimit, nodes 60, objective Some(-18.839138075330712), 1.55s, 4606 LP iterations, TICKS cpu 2.125 lp 5215554 prop 264060 sep 58765259 pre 23646 heur 0 node 84840 lpit 5842 lu 66178037 lum 13420908
+MIP: fixed-integer LP dual check: c x -1.8839138075e1, dual bound -3.5086000600e2 -> solve
+MIP:   global fixed integers 0 of 48 (newly 0 since the root LP)
+MIP: new incumbent -1.8839134955e1 at node 0 (5.56s) [RENS]
+MIP:   SUBFIX RENS try 1: target 0.60, fixing rate 0.65, depth 31, 0 backtracks, 17 free integer columns of 48, status Some(NodeLimit), nodes 60, accepted true, 1.56s (dive+sub 1.67s)
+MIP: root heuristic RENS: found (1.67s)
+MIP:   locks: fixing rate 0.69
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 15
+MIP:   sub-MIP: 675 free columns of 840, status Optimal, nodes 0, objective Some(2717.449143053013), 0.02s, 639 LP iterations, TICKS cpu 0.022 lp 690321 prop 4620 sep 0 pre 16490 heur 0 node 0 lpit 787 lu 3256066 lum 1976772
+MIP: root heuristic locks: none (0.02s)
+MIP: root heuristic clique: none (0.00s)
+MIP:   vbounds (loose): fixing rate 0.75
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 12
+MIP:   sub-MIP: 672 free columns of 840, status Infeasible, nodes 0, objective None, 0.01s, 469 LP iterations, TICKS cpu 0.011 lp 324025 prop 576 sep 0 pre 16992 heur 0 node 0 lpit 468 lu 916603 lum 993344
+MIP: root heuristic vbounds (loose): none (0.01s)
+MIP:   vbounds (tight): fixing rate 0.77
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 3
+MIP:   sub-MIP: 665 free columns of 840, status Infeasible, nodes 0, objective None, 0.00s, 4 LP iterations, TICKS cpu 0.001 lp 925 prop 9308 sep 0 pre 7998 heur 0 node 0 lpit 4 lu 14311 lum 3211
+MIP: root heuristic vbounds (tight): none (0.00s)
+MIP:   RINS (HiGHS fill): fixing rate 0.00 from agreeing columns, 0.25 after fill (48 free integer columns)
+MIP:   RINS skipped: fixing rate 0.25 below 0.50 (S4_RINSRATE)
+MIP: root heuristic RINS: none (0.00s)
+MIP: after root heuristics: incumbent Some(-18.83913495454754) (5.59s)
+MIP: root objective probing: skipped (gap 9.789e-1 (LP -8.9088384020e2, incumbent -1.8839134955e1), 48 fractional binaries)
+MIP: GAP1 u: LP probing skipped (gap 9.789e-1)
+MIP: restart check: newly fixed 0, integer columns 48, free at the root 48, threshold 0.5, root LP 0.06s
+TRSTAT: tree start outer 5.91 solve 5.59 restarts 0 lb -9.3163884517e2 ub -1.8839134955e1
+MIP:     5.59s nodes        1 open       0 lb inf ub -1.88391350e1 lp_iters 3894 sb_iters 0 sb_lps 0 sb_secs 0.00 node_iters 0 (first 0, lps 0) heur_iters 6585 dive_iters 0 lp_rows 1073 node_cut_secs 0.00
+MIP:     8.53s nodes        3 open       2 lb -8.90883840e2 ub -1.88391350e1 lp_iters 26932 sb_iters 22541 sb_lps 150 sb_secs 2.86 node_iters 497 (first 497, lps 2) heur_iters 6585 dive_iters 0 lp_rows 1073 node_cut_secs 0.00
+CUTMIX clique edges total 1 rows 0 implonly 1 implpairs 2 bin 24
+MIP: fixed-charge check: vb rows 209 of 713, continuous with vb 209 of 492
+MIP:   sub-MIP: 684 free columns of 840, status TimeLimit, nodes 0, objective Some(778.8711430530036), 0.18s, 634 LP iterations, TICKS cpu 0.303 lp 631064 prop 17040 sep 8819230 pre 17857 heur 0 node 0 lpit 734 lu 4126290 lum 1926602
+MIP:   ALNS-CP tid 0 rins d 0.500 -> 0.293 relaxed 24/48 TimeLimit improved false z -1.883913e1 -> -1.883913e1 dtick 0.303 (0.18s) calls [1, 0, 0, 0, 0, 0, 0] solved [0, 0, 0, 0, 0, 0, 0] improved [0, 0, 0, 0, 0, 0, 0]
+CUTMIX clique edges total 2 rows 0 implonly 2 implpairs 4 bin 14
+MIP: fixed-charge check: vb rows 139 of 517, continuous with vb 135 of 392
+MIP:   sub-MIP: 675 free columns of 840, status TimeLimit, nodes 0, objective Some(283.60688305300107), 0.17s, 469 LP iterations, TICKS cpu 0.305 lp 367636 prop 13318 sep 9068801 pre 25385 heur 0 node 0 lpit 553 lu 3461808 lum 991878
+MIP:   ALNS-CP tid 0 rins d 0.293 -> 0.186 relaxed 15/48 TimeLimit improved false z -1.883913e1 -> -1.883913e1 dtick 0.305 (0.17s) calls [2, 0, 0, 0, 0, 0, 0] solved [0, 0, 0, 0, 0, 0, 0] improved [0, 0, 0, 0, 0, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 9
+MIP: fixed-charge check: vb rows 71 of 275, continuous with vb 71 of 238
+MIP:   sub-MIP: 669 free columns of 840, status Optimal, nodes 0, objective Some(-18.83913694699948), 0.03s, 271 LP iterations, TICKS cpu 0.039 lp 105957 prop 2189 sep 1013931 pre 19408 heur 0 node 0 lpit 283 lu 750345 lum 336904
+MIP: fixed-integer LP dual check: c x -1.8839136947e1, dual bound -8.2913122713e2 -> solve
+MIP:   global fixed integers 0 of 48 (newly 0 since the root LP)
+MIP: new incumbent -1.8839136947e1 at node 101 (9.94s) [tree ALNS-CP rins]
+MIP:   ALNS-CP tid 0 rins d 0.186 -> 0.279 relaxed 9/48 Optimal improved true z -1.883913e1 -> -1.883914e1 dtick 0.060 (0.04s) calls [3, 0, 0, 0, 0, 0, 0] solved [1, 0, 0, 0, 0, 0, 0] improved [1, 0, 0, 0, 0, 0, 0]
+MIP: CW_RAMP (tid 0): conflict weight 0.0000 -> 0.1000 at node 200 (conflicts per node 1.55, smoothed 1.55)
+MIP:    10.53s nodes      223 open      58 lb -8.29106865e2 ub -1.88391369e1 lp_iters 40769 sb_iters 26212 sb_lps 178 sb_secs 3.29 node_iters 9368 (first 9167, lps 223) heur_iters 10508 dive_iters 1254 lp_rows 1074 node_cut_secs 0.00
+MIP: fixed-integer LP dual check: c x -2.3245339956e1, dual bound -2.5845039000e2 -> solve
+MIP: fixed-integer LP improved incumbent -2.3245339956e1 -> -2.3245340000e1
+MIP:   global fixed integers 0 of 48 (newly 0 since the root LP)
+MIP: new incumbent -2.3245340000e1 at node 275 (10.71s) [tree]
+CUTMIX clique edges total 1 rows 0 implonly 1 implpairs 2 bin 13
+MIP: fixed-charge check: vb rows 132 of 367, continuous with vb 121 of 296
+MIP:   sub-MIP: 674 free columns of 840, status TimeLimit, nodes 0, objective Some(64.35134000000096), 0.29s, 396 LP iterations, TICKS cpu 0.307 lp 271615 prop 8716 sep 9272603 pre 15170 heur 0 node 0 lpit 454 lu 2588720 lum 576648
+MIP:   ALNS-CP tid 0 rins d 0.279 -> 0.192 relaxed 14/48 TimeLimit improved false z -2.324534e1 -> -2.324534e1 dtick 0.307 (0.29s) calls [4, 0, 0, 0, 0, 0, 0] solved [1, 0, 0, 0, 0, 0, 0] improved [1, 0, 0, 0, 0, 0, 0]
+MIP:    12.69s nodes      604 open      99 lb -7.30472149e2 ub -2.32453400e1 lp_iters 54831 sb_iters 27850 sb_lps 216 sb_secs 3.50 node_iters 21728 (first 21232, lps 609) heur_iters 11032 dive_iters 1318 lp_rows 1067 node_cut_secs 0.00
+MIP:    14.69s nodes     1099 open     162 lb -6.75176421e2 ub -2.32453400e1 lp_iters 73137 sb_iters 28451 sb_lps 234 sb_secs 3.58 node_iters 39186 (first 38655, lps 1106) heur_iters 11404 dive_iters 1443 lp_rows 1065 node_cut_secs 0.00
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 9
+MIP: fixed-charge check: vb rows 77 of 214, continuous with vb 66 of 186
+MIP:   sub-MIP: 670 free columns of 840, status Optimal, nodes 0, objective Some(-40.8702369469995), 0.04s, 217 LP iterations, TICKS cpu 0.057 lp 68661 prop 4792 sep 1592555 pre 22013 heur 0 node 0 lpit 234 lu 669485 lum 216748
+MIP: fixed-integer LP dual check: c x -4.0870236947e1, dual bound -7.9647275191e2 -> solve
+MIP:   global fixed integers 0 of 48 (newly 0 since the root LP)
+MIP: new incumbent -4.0870236947e1 at node 1504 (16.26s) [tree ALNS-CP rins]
+MIP:   ALNS-CP tid 0 rins d 0.192 -> 0.271 relaxed 10/48 Optimal improved true z -2.324534e1 -> -4.087024e1 dtick 0.068 (0.05s) calls [5, 0, 0, 0, 0, 0, 0] solved [2, 0, 0, 0, 0, 0, 0] improved [2, 0, 0, 0, 0, 0, 0]
+CUTMIX clique edges total 2 rows 0 implonly 2 implpairs 4 bin 13
+MIP: fixed-charge check: vb rows 143 of 333, continuous with vb 121 of 267
+MIP:   sub-MIP: 674 free columns of 840, status TimeLimit, nodes 0, objective Some(121.10446305300005), 0.20s, 405 LP iterations, TICKS cpu 0.313 lp 236855 prop 8180 sep 9464099 pre 13293 heur 0 node 0 lpit 430 lu 2753269 lum 494610
+MIP:   ALNS-CP tid 0 rins d 0.271 -> 0.197 relaxed 14/48 TimeLimit improved false z -4.087024e1 -> -4.087024e1 dtick 0.313 (0.20s) calls [6, 0, 0, 0, 0, 0, 0] solved [2, 0, 0, 0, 0, 0, 0] improved [2, 0, 0, 0, 0, 0, 0]
+MIP:    16.76s nodes     1605 open     194 lb -6.20297626e2 ub -4.08702369e1 lp_iters 92161 sb_iters 28451 sb_lps 234 sb_secs 3.59 node_iters 58139 (first 57608, lps 1609) heur_iters 12111 dive_iters 1457 lp_rows 1064 node_cut_secs 0.00
+MIP: NODECNT root gate: cut rows 2, matched root cuts 2, tight 0, tight path 0 (share 0.000); root chosen 14 (path 0); node path aggregation off
+MIP:    18.76s nodes     2089 open     240 lb -6.20297626e2 ub -4.08702369e1 lp_iters 109604 sb_iters 28451 sb_lps 234 sb_secs 3.60 node_iters 75138 (first 74588, lps 2092) heur_iters 12691 dive_iters 1593 lp_rows 1061 node_cut_secs 0.03
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 9
+MIP: fixed-charge check: vb rows 88 of 292, continuous with vb 88 of 252
+MIP:   sub-MIP: 670 free columns of 840, status Optimal, nodes 0, objective Some(-40.8702369469991), 0.03s, 255 LP iterations, TICKS cpu 0.022 lp 87730 prop 2726 sep 518499 pre 20048 heur 0 node 0 lpit 257 lu 484091 lum 326224
+MIP:   ALNS-CP tid 0 rins d 0.197 -> 0.266 relaxed 10/48 Optimal improved false z -4.087024e1 -> -4.087024e1 dtick 0.022 (0.03s) calls [7, 0, 0, 0, 0, 0, 0] solved [3, 0, 0, 0, 0, 0, 0] improved [2, 0, 0, 0, 0, 0, 0]
+CUTMIX clique edges total 2 rows 0 implonly 2 implpairs 4 bin 11
+MIP: fixed-charge check: vb rows 121 of 245, continuous with vb 99 of 198
+MIP:   sub-MIP: 673 free columns of 840, status TimeLimit, nodes 0, objective Some(-40.87023694699944), 0.22s, 316 LP iterations, TICKS cpu 0.281 lp 141339 prop 6332 sep 8529005 pre 14379 heur 0 node 0 lpit 327 lu 2423688 lum 353396
+MIP:   ALNS-CP tid 0 rins d 0.266 -> 0.200 relaxed 13/48 TimeLimit improved false z -4.087024e1 -> -4.087024e1 dtick 0.281 (0.22s) calls [8, 0, 0, 0, 0, 0, 0] solved [3, 0, 0, 0, 0, 0, 0] improved [2, 0, 0, 0, 0, 0, 0]
+MIP:    20.76s nodes     2565 open     296 lb -5.53838529e2 ub -4.08702369e1 lp_iters 124809 sb_iters 28865 sb_lps 250 sb_secs 3.65 node_iters 89879 (first 89245, lps 2567) heur_iters 13312 dive_iters 1593 lp_rows 1062 node_cut_secs 0.03
+CUTMIX clique edges total 1 rows 0 implonly 1 implpairs 2 bin 9
+MIP: fixed-charge check: vb rows 99 of 277, continuous with vb 88 of 236
+MIP:   sub-MIP: 670 free columns of 840, status TimeLimit, nodes 0, objective Some(187.19776305300078), 0.27s, 402 LP iterations, TICKS cpu 0.300 lp 199482 prop 5596 sep 9138679 pre 16562 heur 0 node 0 lpit 421 lu 1776516 lum 507498
+MIP:   ALNS-CP tid 0 rins d 0.200 -> 0.152 relaxed 10/48 TimeLimit improved false z -4.087024e1 -> -4.087024e1 dtick 0.300 (0.27s) calls [9, 0, 0, 0, 0, 0, 0] solved [3, 0, 0, 0, 0, 0, 0] improved [2, 0, 0, 0, 0, 0, 0]
+MIP: fixed-integer LP dual check: c x -4.0870237047e1, dual bound -1.1577597695e2 -> solve
+MIP: fixed-integer LP dual check: c x -4.0870237047e1, dual bound -1.1577597695e2 -> solve
+MIP: fixed-integer LP dual check: c x -4.3581740530e1, dual bound -6.9781318000e2 -> solve
+MIP:   global fixed integers 0 of 48 (newly 0 since the root LP)
+MIP: new incumbent -4.3581739929e1 at node 2685 (21.54s) [tree]
+MIP: CW_RAMP (tid 0): conflict weight 0.0521 -> 0.0418 at node 2800 (conflicts per node 0.61, smoothed 0.66)
+MIP:    22.76s nodes     2947 open     316 lb -5.53838529e2 ub -4.35817399e1 lp_iters 136848 sb_iters 28865 sb_lps 250 sb_secs 3.66 node_iters 101703 (first 101069, lps 2942) heur_iters 13979 dive_iters 1643 lp_rows 1061 node_cut_secs 0.03
+MIP: CW_RAMP (tid 0): conflict weight 0.0452 -> 0.0701 at node 3200 (conflicts per node 0.88, smoothed 0.78)
+MIP: CW_RAMP (tid 0): conflict weight 0.0701 -> 0.0488 at node 3400 (conflicts per node 0.59, smoothed 0.69)
+MIP:    24.77s nodes     3427 open     330 lb -5.27249256e2 ub -4.35817399e1 lp_iters 156716 sb_iters 28865 sb_lps 250 sb_secs 3.67 node_iters 121229 (first 120579, lps 3422) heur_iters 14403 dive_iters 1725 lp_rows 1061 node_cut_secs 0.03
+MIP: fixed-integer LP dual check: c x -1.1524825709e2, dual bound -1.6812289695e2 -> solve
+MIP:   global fixed integers 0 of 48 (newly 0 since the root LP)
+MIP: new incumbent -1.1524825692e2 at node 3533 (25.15s) [tree]
+MIP: fixed-integer LP dual check: c x -1.1965447705e2, dual bound -1.5931045695e2 -> solve
+MIP:   global fixed integers 0 of 48 (newly 0 since the root LP)
+MIP: new incumbent -1.1965447691e2 at node 3548 (25.18s) [tree]
+MIP: fixed-integer LP dual check: c x -1.1965447705e2, dual bound -1.5931045695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.1965447703e2, dual bound -1.5049801695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.1965447707e2, dual bound -1.7693533695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.1965447707e2, dual bound -1.7693533695e2 -> solve
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 7
+MIP: fixed-charge check: vb rows 61 of 169, continuous with vb 59 of 144
+MIP:   sub-MIP: 668 free columns of 840, status Optimal, nodes 0, objective Some(-27.651576946999647), 0.10s, 302 LP iterations, TICKS cpu 0.156 lp 103673 prop 4564 sep 4646968 pre 22540 heur 0 node 0 lpit 328 lu 1438746 lum 255600
+MIP:   ALNS-CP tid 0 rins d 0.152 -> 0.197 relaxed 8/48 Optimal improved false z -1.196545e2 -> -1.196545e2 dtick 0.156 (0.10s) calls [10, 0, 0, 0, 0, 0, 0] solved [4, 0, 0, 0, 0, 0, 0] improved [2, 0, 0, 0, 0, 0, 0]
+CUTMIX clique edges total 1 rows 0 implonly 1 implpairs 2 bin 8
+MIP:   sub-MIP: 670 free columns of 840, status Infeasible, nodes 0, objective None, 0.00s, 191 LP iterations, TICKS cpu 0.004 lp 50139 prop 4548 sep 0 pre 18721 heur 0 node 0 lpit 190 lu 189214 lum 182484
+MIP:   ALNS-CP tid 0 rins d 0.197 -> 0.254 relaxed 10/48 Infeasible improved false z -1.196545e2 -> -1.196545e2 dtick 0.004 (0.00s) calls [11, 0, 0, 0, 0, 0, 0] solved [5, 0, 0, 0, 0, 0, 0] improved [2, 0, 0, 0, 0, 0, 0]
+CUTMIX clique edges total 2 rows 0 implonly 2 implpairs 4 bin 24
+MIP: fixed-charge check: vb rows 231 of 586, continuous with vb 219 of 402
+MIP:   sub-MIP: 684 free columns of 840, status TimeLimit, nodes 0, objective Some(932.5611230530026), 0.10s, 608 LP iterations, TICKS cpu 0.144 lp 618457 prop 16246 sep 3768194 pre 27881 heur 0 node 0 lpit 753 lu 4763376 lum 1695118
+MIP:   ALNS-CP tid 0 random d 0.500 -> 0.293 relaxed 24/48 TimeLimit improved false z -1.196545e2 -> -1.196545e2 dtick 0.144 (0.10s) calls [11, 1, 0, 0, 0, 0, 0] solved [5, 0, 0, 0, 0, 0, 0] improved [2, 0, 0, 0, 0, 0, 0]
+MIP: CW_RAMP (tid 0): conflict weight 0.0450 -> 0.0531 at node 3800 (conflicts per node 0.73, smoothed 0.70)
+MIP:    26.77s nodes     3914 open     251 lb -5.20835013e2 ub -1.19654477e2 lp_iters 175410 sb_iters 28865 sb_lps 250 sb_secs 3.67 node_iters 139722 (first 139072, lps 3900) heur_iters 15705 dive_iters 1725 lp_rows 1062 node_cut_secs 0.06
+MIP: fixed-integer LP dual check: c x -1.1965447707e2, dual bound -1.9896643695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.1965447707e2, dual bound -1.9896643695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.1965447712e2, dual bound -1.9456021695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.1965447712e2, dual bound -1.9456021695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.1965447710e2, dual bound -1.7252911695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.1965447705e2, dual bound -1.5490423695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.1965447710e2, dual bound -1.7693533695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.1965447709e2, dual bound -1.7252911695e2 -> solve
+MIP:    28.77s nodes     4382 open     259 lb -5.20835013e2 ub -1.19654477e2 lp_iters 194940 sb_iters 29372 sb_lps 258 sb_secs 3.72 node_iters 158086 (first 157436, lps 4365) heur_iters 16510 dive_iters 1871 lp_rows 1060 node_cut_secs 0.25
+MIP: fixed-integer LP dual check: c x -1.2846691699e2, dual bound -1.5490423695e2 -> solve
+MIP:   global fixed integers 0 of 48 (newly 0 since the root LP)
+MIP: new incumbent -1.2846691683e2 at node 4411 (28.85s) [tree]
+MIP: fixed-integer LP dual check: c x -1.3287313700e2, dual bound -1.6371667695e2 -> solve
+MIP:   global fixed integers 0 of 48 (newly 0 since the root LP)
+MIP: new incumbent -1.3287313683e2 at node 4413 (28.86s) [tree]
+CUTMIX clique edges total 2 rows 0 implonly 2 implpairs 4 bin 15
+MIP: fixed-charge check: vb rows 121 of 343, continuous with vb 108 of 244
+MIP:   sub-MIP: 675 free columns of 840, status TimeLimit, nodes 0, objective Some(178.38532305300026), 0.18s, 415 LP iterations, TICKS cpu 0.300 lp 255893 prop 8432 sep 9066936 pre 21166 heur 0 node 0 lpit 484 lu 2023047 lum 634906
+MIP:   ALNS-CP tid 0 random d 0.293 -> 0.186 relaxed 15/48 TimeLimit improved false z -1.328731e2 -> -1.328731e2 dtick 0.300 (0.18s) calls [11, 2, 0, 0, 0, 0, 0] solved [5, 0, 0, 0, 0, 0, 0] improved [2, 0, 0, 0, 0, 0, 0]
+MIP: fixed-integer LP dual check: c x -1.3287313699e2, dual bound -1.5931045695e2 -> solve
+MIP:    30.77s nodes     4836 open     235 lb -5.03470613e2 ub -1.32873137e2 lp_iters 213701 sb_iters 29372 sb_lps 258 sb_secs 3.73 node_iters 176587 (first 175937, lps 4817) heur_iters 17185 dive_iters 1871 lp_rows 1060 node_cut_secs 0.25
+MIP: fixed-integer LP dual check: c x -1.3287313697e2, dual bound -1.5490423695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.3287313697e2, dual bound -1.5490423695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.3287313700e2, dual bound -1.9896643695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.3287313700e2, dual bound -1.9896643695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.3287313702e2, dual bound -1.8574777695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.3287313702e2, dual bound -1.8574777695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.3287313699e2, dual bound -1.8574777695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.3287313699e2, dual bound -1.8574777695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.3287313699e2, dual bound -1.8574777695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.3287313699e2, dual bound -1.8574777695e2 -> solve
+MIP:    32.77s nodes     5287 open     222 lb -4.79330132e2 ub -1.32873137e2 lp_iters 232678 sb_iters 29372 sb_lps 258 sb_secs 3.74 node_iters 194953 (first 194262, lps 5267) heur_iters 17811 dive_iters 1886 lp_rows 1062 node_cut_secs 0.31
+MIP: fixed-integer LP dual check: c x -1.3287313700e2, dual bound -1.8134155695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.3287313700e2, dual bound -1.8134155695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.3287313699e2, dual bound -1.8134155695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.3287313697e2, dual bound -1.7252911695e2 -> solve
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 8
+MIP: fixed-charge check: vb rows 70 of 177, continuous with vb 59 of 151
+MIP:   sub-MIP: 669 free columns of 840, status Optimal, nodes 0, objective Some(-40.870236947000016), 0.01s, 156 LP iterations, TICKS cpu 0.010 lp 32861 prop 4492 sep 180724 pre 18937 heur 0 node 0 lpit 158 lu 192342 lum 123219
+MIP:   ALNS-CP tid 0 random d 0.186 -> 0.279 relaxed 9/48 Optimal improved false z -1.328731e2 -> -1.328731e2 dtick 0.010 (0.01s) calls [11, 3, 0, 0, 0, 0, 0] solved [5, 1, 0, 0, 0, 0, 0] improved [2, 0, 0, 0, 0, 0, 0]
+CUTMIX clique edges total 2 rows 0 implonly 2 implpairs 4 bin 13
+MIP:   sub-MIP: 674 free columns of 840, status Infeasible, nodes 0, objective None, 0.01s, 295 LP iterations, TICKS cpu 0.007 lp 113208 prop 8648 sep 0 pre 21038 heur 0 node 0 lpit 294 lu 510699 lum 337560
+MIP:   ALNS-CP tid 0 random d 0.279 -> 0.403 relaxed 14/48 Infeasible improved false z -1.328731e2 -> -1.328731e2 dtick 0.007 (0.01s) calls [11, 4, 0, 0, 0, 0, 0] solved [5, 2, 0, 0, 0, 0, 0] improved [2, 0, 0, 0, 0, 0, 0]
+CUTMIX clique edges total 1 rows 0 implonly 1 implpairs 2 bin 19
+MIP: fixed-charge check: vb rows 154 of 459, continuous with vb 143 of 326
+MIP:   sub-MIP: 680 free columns of 840, status TimeLimit, nodes 0, objective Some(485.23756305299986), 0.23s, 485 LP iterations, TICKS cpu 0.287 lp 373729 prop 9536 sep 8522534 pre 24119 heur 0 node 0 lpit 558 lu 3159531 lum 917123
+MIP:   ALNS-CP tid 0 random d 0.403 -> 0.286 relaxed 20/48 TimeLimit improved false z -1.328731e2 -> -1.328731e2 dtick 0.287 (0.23s) calls [11, 5, 0, 0, 0, 0, 0] solved [5, 2, 0, 0, 0, 0, 0] improved [2, 0, 0, 0, 0, 0, 0]
+MIP: fixed-integer LP dual check: c x -1.3287313697e2, dual bound -1.4609179695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.3287313697e2, dual bound -1.4609179695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.3287313700e2, dual bound -1.5931045695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.3287313700e2, dual bound -1.5931045695e2 -> solve
+MIP:    34.77s nodes     5615 open     196 lb -4.28347372e2 ub -1.32873137e2 lp_iters 247403 sb_iters 29372 sb_lps 258 sb_secs 3.74 node_iters 209094 (first 208403, lps 5593) heur_iters 19331 dive_iters 1886 lp_rows 1061 node_cut_secs 0.31
+MIP: fixed-integer LP dual check: c x -1.3287313702e2, dual bound -1.9896643695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.3287313702e2, dual bound -1.9896643695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.3287313701e2, dual bound -1.9015399695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.3287313701e2, dual bound -1.9015399695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.3287313703e2, dual bound -2.1659131695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.3287313703e2, dual bound -2.1659131695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.3287313702e2, dual bound -1.7252911695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.3287313700e2, dual bound -1.6812289695e2 -> solve
+MIP:    36.78s nodes     6114 open     175 lb -4.06369236e2 ub -1.32873137e2 lp_iters 264759 sb_iters 30099 sb_lps 284 sb_secs 3.82 node_iters 224586 (first 223697, lps 6097) heur_iters 20506 dive_iters 1924 lp_rows 1060 node_cut_secs 0.37
+MIP: fixed-integer LP dual check: c x -1.3287313707e2, dual bound -1.9896643695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.3287313700e2, dual bound -1.6812289695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.3287313713e2, dual bound -2.1218509695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.3287313713e2, dual bound -2.1218509695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.3287313700e2, dual bound -1.5490423695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.3287313698e2, dual bound -1.5049801695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.3287313704e2, dual bound -1.8134155695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.3287313699e2, dual bound -1.6812289695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.3287313697e2, dual bound -1.5490423695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.3287313697e2, dual bound -1.5490423695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.3287313697e2, dual bound -1.4609179695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.3287313697e2, dual bound -1.4609179695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.3287313699e2, dual bound -1.6812289695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.3287313699e2, dual bound -1.6812289695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.3287313700e2, dual bound -1.5931045695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.3287313698e2, dual bound -1.5931045695e2 -> solve
+MIP: fixed-integer LP dual check: c x -1.3287313698e2, dual bound -1.5490423695e2 -> solve
+MIP:    38.78s nodes     6521 open     140 lb -3.53177555e2 ub -1.32873137e2 lp_iters 278908 sb_iters 30099 sb_lps 284 sb_secs 3.83 node_iters 237363 (first 236474, lps 6502) heur_iters 21878 dive_iters 1924 lp_rows 1060 node_cut_secs 0.63
+MIP:    40.79s nodes     6796 open     103 lb -3.38340922e2 ub -1.32873137e2 lp_iters 291774 sb_iters 30099 sb_lps 284 sb_secs 3.83 node_iters 249032 (first 248143, lps 6777) heur_iters 23147 dive_iters 1996 lp_rows 1060 node_cut_secs 0.98
+CUTMIX clique edges total 1 rows 0 implonly 1 implpairs 2 bin 13
+MIP: fixed-charge check: vb rows 121 of 318, continuous with vb 110 of 251
+MIP:   sub-MIP: 674 free columns of 840, status Optimal, nodes 0, objective Some(-49.682676946999706), 0.05s, 325 LP iterations, TICKS cpu 0.046 lp 155739 prop 7628 sep 1184434 pre 20926 heur 0 node 0 lpit 331 lu 1031517 lum 372651
+MIP:   ALNS-CP tid 0 random d 0.286 -> 0.394 relaxed 14/48 Optimal improved false z -1.328731e2 -> -1.328731e2 dtick 0.046 (0.05s) calls [11, 6, 0, 0, 0, 0, 0] solved [5, 3, 0, 0, 0, 0, 0] improved [2, 0, 0, 0, 0, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 19
+MIP: fixed-charge check: vb rows 176 of 519, continuous with vb 176 of 367
+MIP:   sub-MIP: 679 free columns of 840, status TimeLimit, nodes 0, objective Some(568.4280230530019), 0.23s, 571 LP iterations, TICKS cpu 0.256 lp 501978 prop 5729 sep 7475100 pre 15255 heur 0 node 0 lpit 708 lu 3132343 lum 1391900
+MIP:   ALNS-CP tid 0 random d 0.394 -> 0.291 relaxed 19/48 TimeLimit improved false z -1.328731e2 -> -1.328731e2 dtick 0.256 (0.23s) calls [11, 7, 0, 0, 0, 0, 0] solved [5, 3, 0, 0, 0, 0, 0] improved [2, 0, 0, 0, 0, 0, 0]
+MIP: warning: a generated cut cuts off the incumbent (rejected)
+MIP:    42.80s nodes     7135 open      28 lb -2.38905714e2 ub -1.32873137e2 lp_iters 305570 sb_iters 30099 sb_lps 284 sb_secs 3.84 node_iters 261282 (first 260393, lps 7115) heur_iters 25589 dive_iters 1996 lp_rows 1060 node_cut_secs 1.23
+MIP: finish start Optimal (43.08s)
+MIP: MEMCAP: tid 0 limit 12843 MB peak rss 84 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: ROOTPAR_PH f: final polish 0.012s, leak estimate - (already added), objective changed by the LP -1.141e-7, tolerance leak bound LP 7.664e-6 MIP 6.036e-3
+MIP:    43.09s nodes     7191 open       0 lb inf ub -1.32873137e2 lp_iters 307322 sb_iters 30099 sb_lps 284 sb_secs 3.84 node_iters 262867 (first 261978, lps 7171) heur_iters 25756 dive_iters 1996 lp_rows 1060 node_cut_secs 1.23
+MIP: TICKS cpu 38.430 total 38430361661 lp 604025228 prop 261947964 sep 412257746 pre 438928 heur 2315069 node 13747740 lpit 324655 lu 5899963155 lum 1473309289
+MIP: dual proofs and conflicts 4417 (conflicts added 11 (from proofs 3459), Farkas 1, pruned 38 nodes, tightened 993 bounds, rejected as numerically unreliable 0)
+MIP: propagation conflicts: analysed 122, no 1-UIP 21, 1-UIP not a row 0, no decision set 10, decision set not a row 0; not a row because continuous 0, general integer 0, both sides 0
+MIP: cut pool propagation: calls 14338, pruned 5 nodes, tightened 130 bounds, 0.55s, pool 3473 cuts (120863 nonzeros); updated terms 27653248, candidates 375086 (12506736 nonzeros), rebuilds 29
+MIP: TC r: reduced-cost fixings passed to children 595; child change lists: mean length 17.7 (mean depth 16.4), max 37, open nodes now 0
+MIP: DFSBB4: d 48.0 (frac), L 144, root fractional 48, integers 48, mean depth of dive bottoms 18.1 (3515 dives)
+MIP: DFSBB: kind 2, W 5000 (root LP iterations 791), plunges 319, ended by the work limit 42, ended at a leaf or by pruning 277
+MIP: GAP1 uw: child selection down 0 up 0; branching selections 3687, with ties 1 (candidates in ties 3698), changed by the queue counts 0; objective proofs not violated beyond the tolerance 21
+MIP: objective propagation: pruned 0 nodes, tightened 0 bounds; strong branching children infeasible by propagation 0, propagated bounds passed to child LPs 0, node bounds from both children 0 (ENOMOTO_MIP_SB_PROBEBD), chained by node propagation 0, nodes pruned 0 (=2), child gains kept out of the pseudocosts 0, re-entered 0 (same as with propagation 0), re-solves 0.000s 0 iters (ENOMOTO_MIP_SB_PROP_PSKIP)
+MIP: literal conflicts: added 5378, in pool 1178 (aged out 4200), pruned 5 nodes, tightened 93 bounds
+MIP: proof CMIR cuts: tried 3459, added 3459, entered the cut pool 3459
+MIP: conflict analysis (HiGHS style): calls 3586, conflicts 5878, added 5378, mean length 29.1, max length 114, 0.16s
+MIP: conflict score diag: analyses 3586, bumped columns per analysis 42.60, analyses without conflict 0.006, lit reasons asked per analysis 0.00 (max 2), used 0.00, analyses cut by the budget 0.000
+MIP: cw ramp diag: scored 3687, weight > 0 3565, mean weight 7.37e-2, top changed 610, r_bar 0.861
+MIP: lit explain budget (all threads): resolved 12, analyses cut by the budget 3, arena rows 4501, per analysis (0,1,2,3-4,5-8,9-16,17-32,33-64,65-) [3576, 8, 2, 0, 0, 0, 0, 0, 0]
+MIP: conflict analysis failures (all calls): no decision 0, too long midway 20, reason row lacks column 0, empty 0, too long at the end 11 (total length 1806), max length 50
+MIP: NODECNT root gate (tid 0): decision 2 (root chosen cuts 14, path 0)
+MIP: NODECNT node path aggregation (tid 0): rounds 0, rounds with path cuts 0, path cuts 0 of 0 chosen, still on true
+MIP: branching: 3687 selections, 1 without strong branching for dual degeneracy; sb LPs 284 iters 30099
+MIP: DEGEN_BRANCH (tid 0): node LPs measured 3687, mean dual degeneracy 0.1256, weight 1.804e-7
+MIP: PAR4ROLE: helpers a 0 b 0, helper solutions 0, accepted as incumbent 0, s heuristics while waiting 0 found 0
+MIP: inference: branchings counted 7190, mean bound changes after a branching 71.45 (ENOMOTO_MIP_INF_ALL false)
+MIP: conflict weight FLAT (tid 0): hybrid scores 0, with the flat condition 0; positive gains 3931 of 3942 observations
+MIP: PLSB (tid 0): undecided 172 (few samples 58, no gap 114, depth>=50 0), continue 132, stop 2, continued past lookahead 13, stopped before lookahead 2; tree gains n 78 zero 32
+MIP: marginal LP infeasibility (all threads, cumulative): checked with a fresh LP 0 no conclusion 0 strong branching children unknown 0 root and LP probing 0 fresh LP feasible 0
+MIP: leaves with all integer columns fixed and no LP result (all threads, cumulative): 0; closed by a fresh LP: infeasible 0 at the prune limit 0 new incumbent 0; left unresolved 0
+MIP: integral-looking node LP solutions outside the domain (LP bounds behind the domain), re-solved: 0
+MIP: LP infeasibility certificates, minimum uniform violation (log10 bins <-12 .. >=-4, other): [0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0]
+MIP: sibling backtracks 3238; basis restores 3556 (basic count mismatch 0), first LP iterations after a restore 131613
+MIP: RESTORE_MAP: mapped by cut id 0 times (0 rows), kept the current basis 0 times, used the mapped basis 0 times; not mapped: no ids 0, no row log 0, count mismatch 0
+MIP: HL2_D2: protected inactive cuts kept 0 (dropped by the D2a limits 0); D2b: rows stored 10, restores with re-added rows 30 (43 rows), failed for missing rows 0, protection count mismatch 0, still mismatched 0
+MIP: D2BADAPT: threads switched on 0 (all); this thread: on false, queue restores 0 (0.0it), mismatched 0 (0.0it), skipped by the row cap 0 (cut rows at the switch 0), re-added rows removed by r 43
+MIP: mem1 sibling LU (all threads): held at most 1, pushed 3614, dropped 2400, adopted 1188
+MIP: cut small-coefficient floor (all threads): coefficients absorbed only by the floor 0, in cuts 0, cuts emptied 0, cuts dropped (infinite bound) 0
+MIP: cut cancellation check (all threads): residual coefficients 90566, in cuts 3133, of which not absorbed by the small-coefficient rule 0, cuts changed 0, cuts emptied 0
+MIP: CMIRGEN high f0 (> 0.995) CMIR cuts (all threads): made 825 (f0 <= 0.999 619, <= 0.9999 182, above 24), finished 43, kept 41, dropped by the coefficient range 0, dropped otherwise 2; kept coefficient range <= 1e2 0, <= 1e4 41, <= 1e6 0
+MIP: GAP4 c: dense cuts kept out of the cut pool propagation (all threads, counted per rebuild): 406
+MIP: memc (all threads): packed nodes 0, changes 0 (0 bytes packed, 0 unpacked), bases 0 (0 bytes packed, 0 unpacked)
+MIP: basis nb diag: tree first LPs restored 3520 iters 131613 (37.4/LP), others 3621 iters 130365 (36.0/LP); root LPs: submip 23 lps 7681 iters (334.0/LP) 0.13s, bgcopy 0 lps 0 iters (0.0/LP) 0.00s, find 0 lps 0 iters (0.0/LP) 0.00s, restart 0 lps 0 iters (0.0/LP) 0.00s, main 1 lps 791 iters (791.0/LP) 0.06s; nb hints applied 3552 solves, 2453984 given, 69449 changed
+MIP: node rows adapt (NODEROWS_ADAPT): leaves infeasible 43 bound 3485 (share 0.0125, f now 0.0003, mean f 0.0000); cleanups 93 rows removed 0 kept 131; pool selection rounds 0 (bound raised 0 of 0)
+MIP: NODEROWS_ADAPT u (tid 0): rows removed 0 returned 0 (share 0.0000), f_u 0.0003 (f_phi 0.0003)
+MIP: node diag: nodes 7191 node LPs 7171 mean rows 1062.5 iters 262867 (36.7/LP) LP secs 24.71 sep rounds 22 added 0 node cut secs 1.23 final rows 1060
+MIP: LOCALCUT: rounds 22 candidates 0 same as global 0 added 0 removed 0; gate 0 passed 0, gain 0.000000e0 secs 0.000
+MIP: adaptive node cuts: rounds 0 effective 0 skipped 0 (rate 1.000), node cut secs 1.23, outcomes cutoff/<0.02/<0.1/<0.3/>=0.3 [0, 0, 0, 0, 0], cut nnz Some(419.7142857142857) (rows mean 3.5)
+MIP: orbital fixing (3 generators): fixed 369 bounds at 352 nodes, pruned 2 nodes
+MIP: finish done (43.09s)
+MIP: RCSTRONG: knapsack row (all threads, cumulative): calls 0, pruned 0, tightened 0, built 9 (mean length 0.0)
+ALNS-CP summary: calls [11, 7, 0] solved [5, 3, 0] improved [2, 0, 0] d [0.254, 0.291, 0.500] avg gain [6.45e-2, 0.00e0, 0.00e0]
+MIP: SUBFIX summary: dives 1 sub-MIPs 1 accepted 1 root-infeasible retries 0 below 0.1 0; success 1 (mean rate 0.65), infeasible 0 (mean rate NaN)
+MIP: solve returned Optimal after 43.41s (time limit 60.00s; 43.41s from the entry of solve_mip)
+MIP: POLISH_WARM: LPs 1 (replaced 1, not solved 0), leak estimates 91, 0.012s, 705 iters; uncertain estimates in the tree 0; uncertain at the end 0 (returned the verified solution 0, polished without the deadline 0 in 0.000s); final leak estimate 0.000e0 (not added: polished)
+MIP: polished the solution (43.41s)
+MIP: POLISH_STRICT=2: incumbent polishes 0 (replaced 0), 0.000s
+MIP: solve_mip ends 43.41s after its entry

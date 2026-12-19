@@ -1,0 +1,228 @@
+diff --git a/highs/mip/HighsImplications.h b/highs/mip/HighsImplications.h
+index a82cc1d..96db32c 100644
+--- a/highs/mip/HighsImplications.h
++++ b/highs/mip/HighsImplications.h
+@@ -49,7 +49,7 @@ class HighsImplications {
+     }
+   };
+ 
+- private:
++ public:  // 診断のため公開
+   std::vector<HighsHashTree<HighsInt, VarBound>> vubs;
+   std::vector<HighsHashTree<HighsInt, VarBound>> vlbs;
+ 
+diff --git a/highs/mip/HighsMipSolverData.cpp b/highs/mip/HighsMipSolverData.cpp
+index c26129c..fe7c563 100644
+--- a/highs/mip/HighsMipSolverData.cpp
++++ b/highs/mip/HighsMipSolverData.cpp
+@@ -18,6 +18,8 @@
+ #include "parallel/HighsParallel.h"
+ #include "presolve/HPresolve.h"
+ #include "util/HighsIntegers.h"
++#include "io/HMPSIO.h"
++#include <cstdlib>
+ 
+ HighsMipSolverData::HighsMipSolverData(HighsMipSolver& mipsolver)
+     : mipsolver(mipsolver),
+@@ -1337,6 +1339,12 @@ void HighsMipSolverData::performRestart() {
+   presolvedModel = getLp().getLp();
+   presolvedModel.offset_ = offset;
+   presolvedModel.integrality_ = std::move(integrality);
++  if (const char* dp = mipsolver.submip ? nullptr : std::getenv("HIGHS_DUMP_RESTART")) {
++    HighsModel m; m.lp_ = presolvedModel; m.lp_.row_names_.resize(m.lp_.num_row_); m.lp_.col_names_.resize(m.lp_.num_col_); for (HighsInt q = 0; q < m.lp_.num_row_; ++q) m.lp_.row_names_[q] = "r" + std::to_string(q); for (HighsInt q = 0; q < m.lp_.num_col_; ++q) m.lp_.col_names_[q] = "c" + std::to_string(q); m.lp_.integrality_.resize(m.lp_.num_col_, HighsVarType::kContinuous); m.lp_.col_lower_ = getDomain().col_lower_; m.lp_.col_upper_ = getDomain().col_upper_;
++    std::string fn = std::string(dp) + "_r" + std::to_string(numRestarts) + "_pre.mps";
++    writeModelAsMps(*mipsolver.options_mip_, fn, m);
++    printf("DUMP %s cuts %d offset %.10g lower_bound %.12g upper_bound %.12g\n", fn.c_str(), (int)numCuts, offset, lower_bound, upper_bound);
++  }
+ #ifdef HIGHS_DEBUGSOL
+   bool debugSolActive = false;
+   std::swap(debugSolution.debugSolActive, debugSolActive);
+@@ -1444,6 +1452,13 @@ void HighsMipSolverData::performRestart() {
+ #endif
+   runSetup();
+   if (mipsolver.terminate()) return;
++  if (const char* dp = mipsolver.submip ? nullptr : std::getenv("HIGHS_DUMP_RESTART")) {
++    HighsModel m; m.lp_ = *mipsolver.model_;
++    m.lp_.col_lower_ = getDomain().col_lower_; m.lp_.col_upper_ = getDomain().col_upper_; m.lp_.row_names_.resize(m.lp_.num_row_); m.lp_.col_names_.resize(m.lp_.num_col_); for (HighsInt q = 0; q < m.lp_.num_row_; ++q) m.lp_.row_names_[q] = "r" + std::to_string(q); for (HighsInt q = 0; q < m.lp_.num_col_; ++q) m.lp_.col_names_[q] = "c" + std::to_string(q); m.lp_.integrality_.resize(m.lp_.num_col_, HighsVarType::kContinuous);
++    std::string fn = std::string(dp) + "_r" + std::to_string(numRestarts) + "_post.mps";
++    writeModelAsMps(*mipsolver.options_mip_, fn, m);
++    printf("DUMP %s offset %.10g lower_bound %.12g upper_bound %.12g\n", fn.c_str(), mipsolver.model_->offset_, lower_bound, upper_bound);
++  }
+ 
+   postSolveStack.removeCutsFromModel(numCuts);
+ 
+diff --git a/highs/mip/HighsSeparation.cpp b/highs/mip/HighsSeparation.cpp
+index a2c144c..419bda3 100644
+--- a/highs/mip/HighsSeparation.cpp
++++ b/highs/mip/HighsSeparation.cpp
+@@ -1,3 +1,5 @@
++#include <cstdlib>
++#include <string>
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+ /*                                                                       */
+ /*    This file is part of the HiGHS linear optimization suite           */
+@@ -35,9 +37,11 @@ HighsSeparation::HighsSeparation(HighsMipWorker& mipworker)
+   implBoundClock = 990;
+   cliqueClock = 991;
+   const HighsMipSolver& mipsolver = mipworker.getMipSolver();
+-  separators.emplace_back(new HighsTableauSeparator(mipsolver));
+-  separators.emplace_back(new HighsPathSeparator(mipsolver));
+-  separators.emplace_back(new HighsModkSeparator(mipsolver));
++  const char* off = std::getenv("HIGHS_SEP_OFF");
++  std::string o = off ? off : "";
++  if (o.find('t') == std::string::npos) separators.emplace_back(new HighsTableauSeparator(mipsolver));
++  if (o.find('p') == std::string::npos) separators.emplace_back(new HighsPathSeparator(mipsolver));
++  if (o.find('m') == std::string::npos) separators.emplace_back(new HighsModkSeparator(mipsolver));
+ }
+ 
+ HighsInt HighsSeparation::separationRound(HighsDomain& propdomain,
+@@ -91,6 +95,8 @@ HighsInt HighsSeparation::separationRound(HighsDomain& propdomain,
+ 
+   if (!mipdata.parallelLockActive())
+     lp->getMipSolver().profiling_->start(implBoundClock);
++  static const std::string sepoff = std::getenv("HIGHS_SEP_OFF") ? std::getenv("HIGHS_SEP_OFF") : "";
++  if (sepoff.find('i') == std::string::npos)
+   mipdata.implications.separateImpliedBounds(
+       *lp, lp->getSolution().col_value, mipworker_.getCutPool(),
+       mipdata.feastol, mipworker_.getGlobalDomain(),
+@@ -107,6 +113,7 @@ HighsInt HighsSeparation::separationRound(HighsDomain& propdomain,
+ 
+   if (!mipdata.parallelLockActive())
+     lp->getMipSolver().profiling_->start(cliqueClock);
++  if (sepoff.find('c') == std::string::npos)
+   mipdata.cliquetable.separateCliques(
+       lp->getMipSolver(), sol.col_value, mipworker_.getCutPool(),
+       mipdata.feastol,
+diff --git a/highs/mip/HighsTableauSeparator.cpp b/highs/mip/HighsTableauSeparator.cpp
+index fa58ef2..2d2b7f4 100644
+--- a/highs/mip/HighsTableauSeparator.cpp
++++ b/highs/mip/HighsTableauSeparator.cpp
+@@ -11,6 +11,9 @@
+ #include "mip/HighsTableauSeparator.h"
+ 
+ #include <algorithm>
++#include <cstdio>
++#include <cstdlib>
++#include <string>
+ 
+ #include "../extern/pdqsort/pdqsort.h"
+ #include "mip/HighsCutGeneration.h"
+@@ -53,6 +56,38 @@ void HighsTableauSeparator::separateLpSolution(HighsLpRelaxation& lpRelaxation,
+   HighsInt numCol = lpRelaxation.numCols();
+ 
+   HighsCutGeneration cutGen(lpRelaxation, cutpool);
++  static int tabDumpCalls = 0;
++  FILE* tdf = nullptr;
++  if (const char* dp = std::getenv("HIGHS_DUMP_TAB")) {
++    int want = std::getenv("HIGHS_DUMP_TAB_CALL") ? std::atoi(std::getenv("HIGHS_DUMP_TAB_CALL")) : 0;
++    int cur = mip.submip ? -1 : tabDumpCalls++;
++    if (cur >= 0 && (want < 0 || cur == want)) {
++      tdf = std::fopen((std::string(dp) + "_" + std::to_string(cur)).c_str(), "w");
++      const auto& sol0 = lpRelaxation.getSolution();
++      const auto& gd = transLp.getGlobaldom();
++      std::fprintf(tdf, "TAB %d %d %d %.12g %d\n", (int)numCol, (int)numRow, (int)mip.numRow(), lpRelaxation.getObjective(), 0);
++      for (HighsInt j = 0; j < numCol; ++j) std::fprintf(tdf, "COL %d %.17g %.17g %.17g %d %.17g\n", (int)j, sol0.col_value[j], gd.col_lower_[j], gd.col_upper_[j], (int)mip.isColIntegral(j), lpRelaxation.getLp().col_cost_[j]);
++      for (HighsInt i = 0; i < numRow; ++i) std::fprintf(tdf, "ROW %d %.17g %.17g %.17g %d\n", (int)i, sol0.row_value[i], lpRelaxation.rowLower(i), lpRelaxation.rowUpper(i), (int)lpRelaxation.isRowIntegral(i));
++      for (HighsInt i = 0; i < numRow; ++i) {
++        HighsInt rl; const HighsInt* ri; const double* rv;
++        lpRelaxation.getRow(i, rl, ri, rv);
++        std::fprintf(tdf, "RNZ %d %d", (int)i, (int)rl);
++        for (HighsInt q = 0; q < rl; ++q) std::fprintf(tdf, " %d %.17g", (int)ri[q], rv[q]);
++        std::fprintf(tdf, "\n");
++      }
++      const auto& impl = mip.mipdata_->implications;
++      for (HighsInt j = 0; j < numCol; ++j) {
++        if (mip.isColIntegral(j)) continue;
++        for (int up = 0; up < 2; ++up) {
++          std::fprintf(tdf, "VB %d %d", (int)j, up);
++          auto f = [&](HighsInt bincol, HighsImplications::VarBound& vb) { std::fprintf(tdf, " %d %.17g %.17g", (int)bincol, vb.coef, vb.constant); };
++          auto& im = const_cast<HighsImplications&>(impl);
++          if (up) im.vubs[j].for_each(f); else im.vlbs[j].for_each(f);
++          std::fprintf(tdf, "\n");
++        }
++      }
++    }
++  }
+ 
+   std::vector<HighsInt> baseRowInds;
+   std::vector<double> baseRowVals;
+@@ -228,17 +263,28 @@ void HighsTableauSeparator::separateLpSolution(HighsLpRelaxation& lpRelaxation,
+         lpSolver.getLp(), baseRowInds.data(), baseRowVals.data(),
+         baseRowInds.size());
+ 
+-    double rhs = 0;
+-    cutGen.generateCut(transLp, baseRowInds, baseRowVals, rhs);
+-    if (transLp.getGlobaldom().infeasible()) break;
+-
+-    lpAggregator.getCurrentAggregation(baseRowInds, baseRowVals, true);
+-    rhs = 0;
+-    cutGen.generateCut(transLp, baseRowInds, baseRowVals, rhs);
++    for (int sgn = 0; sgn < 2; ++sgn) {
++      if (sgn == 1) lpAggregator.getCurrentAggregation(baseRowInds, baseRowVals, true);
++      double rhs = 0;
++      if (tdf) {
++        std::fprintf(tdf, "B %d %d %d %d", sgn, (int)fracvar.basisIndex, (int)basisinds[fracvar.basisIndex], (int)baseRowInds.size());
++        for (size_t q = 0; q < baseRowInds.size(); ++q) std::fprintf(tdf, " %d %.17g", (int)baseRowInds[q], baseRowVals[q]);
++        std::fprintf(tdf, "\n");
++      }
++      HighsInt nc0 = cutpool.getNumCuts();
++      bool ok = cutGen.generateCut(transLp, baseRowInds, baseRowVals, rhs);
++      if (tdf) {
++        std::fprintf(tdf, "C %d %d %.17g %d", (int)ok, (int)(cutpool.getNumCuts() != nc0), rhs, ok ? (int)baseRowInds.size() : 0);
++        if (ok) for (size_t q = 0; q < baseRowInds.size(); ++q) std::fprintf(tdf, " %d %.17g", (int)baseRowInds[q], baseRowVals[q]);
++        std::fprintf(tdf, "\n");
++      }
++      if (transLp.getGlobaldom().infeasible()) break;
++    }
+     if (transLp.getGlobaldom().infeasible()) break;
+ 
+     lpAggregator.clear();
+     if (bestScore == -1.0 && cutpool.getNumCuts() != numCuts)
+       bestScore = fracvar.score;
+   }
++  if (tdf) std::fclose(tdf);
+ }
+diff --git a/highs/mip/HighsTransformedLp.cpp b/highs/mip/HighsTransformedLp.cpp
+index 609c7dd..73ae359 100644
+--- a/highs/mip/HighsTransformedLp.cpp
++++ b/highs/mip/HighsTransformedLp.cpp
+@@ -1,3 +1,4 @@
++#include <cstdlib>
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+ /*                                                                       */
+ /*    This file is part of the HiGHS linear optimization suite           */
+@@ -46,13 +47,14 @@ HighsTransformedLp::HighsTransformedLp(const HighsLpRelaxation& lprelaxation,
+     simpleUbDist[col] = bestub - lpSolution.col_value[col];
+     if (simpleUbDist[col] <= mipsolver.mipdata_->feastol)
+       simpleUbDist[col] = 0.0;
+-    bestVub[col] = implications.getBestVub(col, lpSolution, bestub, globaldom_);
++    static const bool noVB = std::getenv("HIGHS_NO_VB") != nullptr;
++    if (!noVB) bestVub[col] = implications.getBestVub(col, lpSolution, bestub, globaldom_);
+ 
+     double bestlb = globaldom_.col_lower_[col];
+     simpleLbDist[col] = lpSolution.col_value[col] - bestlb;
+     if (simpleLbDist[col] <= mipsolver.mipdata_->feastol)
+       simpleLbDist[col] = 0.0;
+-    bestVlb[col] = implications.getBestVlb(col, lpSolution, bestlb, globaldom_);
++    if (!noVB) bestVlb[col] = implications.getBestVlb(col, lpSolution, bestlb, globaldom_);
+ 
+     lbDist[col] = lpSolution.col_value[col] - bestlb;
+     if (lbDist[col] <= mipsolver.mipdata_->feastol) lbDist[col] = 0.0;
+diff --git a/highs/presolve/HPresolve.cpp b/highs/presolve/HPresolve.cpp
+index 4c20fac..ef666c4 100644
+--- a/highs/presolve/HPresolve.cpp
++++ b/highs/presolve/HPresolve.cpp
+@@ -1,3 +1,4 @@
++#include <cstdlib>
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+ /*                                                                       */
+ /*    This file is part of the HiGHS linear optimization suite           */
+@@ -8042,6 +8043,8 @@ void HPresolve::extractVarBounds(HighsInt row) {
+   // return if row is empty or a singleton or contains no integer variables
+   if (mipsolver == nullptr || rowsize[row] <= 1 || rowsizeInteger[row] == 0)
+     return;
++  static const bool noExtract = std::getenv("HIGHS_NO_EXTRACT_VB") != nullptr;
++  if (noExtract) return;
+ 
+   // check if variable bounds can be derived from row
+   HighsInt numInfSumLower = impliedRowBounds.getNumInfSumLower(row);

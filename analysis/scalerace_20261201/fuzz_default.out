@@ -1,0 +1,21 @@
+== 既定 (環境変数なし) 4 スレッド
+benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0: bad 0 of 400 time 4.0 (strict 9: 値の一致だけの以前の判定) | 写し勝ち (4T) 20 写し勝ち (G5SEQ) 0
+benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 1000: bad 0 of 400 time 4.0 (strict 12: 値の一致だけの以前の判定) | 写し勝ち (4T) 12 写し勝ち (G5SEQ) 0
+scripts/mip_fuzz_vs_highs.py 300: bad 0 of 300 time 7.3 | 写し勝ち (4T) 53 写し勝ち (G5SEQ) 0
+== 既定 1 スレッド・G5SEQ_SIZE=0 (G5SEQ をすべての基底のない求解に)
+benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0: bad 0 of 400 time 3.5 (strict 9: 値の一致だけの以前の判定) | 写し勝ち (4T) 0 写し勝ち (G5SEQ) 0
+benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 1000: bad 0 of 400 time 4.4 (strict 12: 値の一致だけの以前の判定) | 写し勝ち (4T) 0 写し勝ち (G5SEQ) 0
+scripts/mip_fuzz_vs_highs.py 300: bad 0 of 300 time 5.1 | 写し勝ち (4T) 0 写し勝ち (G5SEQ) 0
+== ROOTLP_SCALE_RACE=f (写しだけ) 4 スレッド
+benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0: bad 0 of 400 time 3.8 (strict 9: 値の一致だけの以前の判定) | 写し勝ち (4T) 1205 写し勝ち (G5SEQ) 0
+benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 1000: bad 0 of 400 time 4.2 (strict 12: 値の一致だけの以前の判定) | 写し勝ち (4T) 1207 写し勝ち (G5SEQ) 0
+scripts/mip_fuzz_vs_highs.py 300: bad 0 of 300 time 6.6 | 写し勝ち (4T) 860 写し勝ち (G5SEQ) 0
+== G5SEQ_SCALE=f (写しだけ) 1 スレッド・G5SEQ_SIZE=0
+benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0: bad 0 of 400 time 3.8 (strict 9: 値の一致だけの以前の判定) | 写し勝ち (4T) 0 写し勝ち (G5SEQ) 1685
+benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 1000: bad 0 of 400 time 4.0 (strict 12: 値の一致だけの以前の判定) | 写し勝ち (4T) 0 写し勝ち (G5SEQ) 1722
+scripts/mip_fuzz_vs_highs.py 300: bad 0 of 300 time 4.8 | 写し勝ち (4T) 0 写し勝ち (G5SEQ) 749
+== 前の形 (ROOTLP_SCALE_RACE=0 G5SEQ_SCALE=0) 4 スレッド
+benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0: bad 0 of 400 time 3.3 (strict 9: 値の一致だけの以前の判定) | 写し勝ち (4T) 0 写し勝ち (G5SEQ) 0
+benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 1000: bad 0 of 400 time 3.7 (strict 12: 値の一致だけの以前の判定) | 写し勝ち (4T) 0 写し勝ち (G5SEQ) 0
+scripts/mip_fuzz_vs_highs.py 300: bad 0 of 300 time 7.5 | 写し勝ち (4T) 0 写し勝ち (G5SEQ) 0
+test result: ok. 432 passed; 0 failed; 20 ignored; 0 measured; 0 filtered out; finished in 2.13s

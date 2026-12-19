@@ -1,0 +1,460 @@
+| 問題 | T | 前処理 | 根の LP | 根のカット | 根の解探し | 根の残り | 木 | 止まった段 | ノード | 根の LP の反復 |
+|---|---|---:|---:|---:|---:|---:|---:|---|---:|---:|
+| app1-2 | 4 | 5 | 1 | 66 | 9 | 45 | 475 | 木 | 4838 | 613 |
+| bab2 | 4 | 14 | 12 | 55 | 50 | 4 | 465 | 木 | 739 | 29888 |
+| bab6 | 4 | 14 | 9 | 112 | 50 | 6 | 409 | 木 | 1722 | 28800 |
+| cmflsp50-24-8-8 | 1 | 1 | 1 | 90 | 36 | 0 | 473 | 木 | 7447 | 7637 |
+| cryptanalysiskb128n5obj14 | 4 | 87 | 12 | 69 | 51 | 4 | 376 | 木 | 44 | 13696 |
+| cryptanalysiskb128n5obj16 | 4 | 97 | 15 | 71 | 60 | 4 | 354 | 木 | 62 | 13760 |
+| csched008 | 1 | 0 | 0 | 0 | 7 | 0 | 593 | 木 | 104661 | 2575 |
+| germanrr | 1 | 5 | 3 | 10 | 23 | 0 | 559 | 木 | 20712 | 9112 |
+| gfd-schedulen180f7d50m30k18 | 4 | 51 | 65 | 84 | 129 | 14 | 258 | 木 | 4 | 16896 |
+| highschool1-aigio | 4 | 16 | 20 | 86 | 69 | 65 | 344 | 木 | 56 | 14080 |
+| irish-electricity | 1 | 21 | 74 | 18 | 111 | 0 | 376 | 木 | 101 | 44843 |
+| neos-1354092 | 4 | 3 | 3 | 43 | 46 | 1 | 503 | 木 | 2845 | 11584 |
+| neos-2746589-doon | 4 | 10 | 3 | 7 | 54 | 1 | 525 | 木 | 5203 | 6336 |
+| neos-3402454-bohle | 4 | 52 | 24 | 290 | 181 | 0 | 53 | 木 | 1 | 330 |
+| neos-3656078-kumeu | 4 | 8 | 4 | 146 | 8 | 165 | 269 | 木 | 5 | 12631 |
+| neos-5104907-jarama | 4 | 18 | 129 | 453+ | — | — | — | 根のカット | 0 | 34825 |
+| ns1644855 | 4 | 9 | 321 | 270+ | — | — | — | 根のカット | 0 | 177659 |
+| ns1952667 | 4 | 18 | 0 | 9 | 32 | 0 | 540 | 木 | 5314 | 172 |
+| peg-solitaire-a3 | 4 | 3 | 1 | 3 | 10 | 1 | 583 | 木 | 5709 | 5433 |
+| physiciansched3-3 | 4 | 24 | 23 | 131 | 63 | 129 | 231 | 木 | 24 | 47722 |
+| rail01 | 4 | 12 | 25 | 248 | 98 | 59 | 158 | 木 | 4 | 52032 |
+| rail02 | 4 | 19 | 96 | 209 | 96 | 114 | 65 | 木 | 4 | 119808 |
+| rd-rplusc-21 | 1 | 13 | 0 | 9 | 11 | 0 | 567 | 木 | 23678 | 353 |
+| s100 | 1 | 31 | 547 | 21+ | — | — | — | 根のカット | 0 | 189248 |
+| square47 | 4 | 57 | 542+ | — | — | — | — | 根の LP | 0 | None |
+| supportcase19 | 4 | 58 | 542+ | — | — | — | — | 根の LP | 0 | None |
+| supportcase22 | 4 | 6 | 5 | 166 | 88 | 58 | 277 | 木 | 4 | 1552 |
+| triptim1 | 4 | 15 | 15 | 33 | 58 | 6 | 473 | 木 | 4 | 16896 |
+
+## 解探しの部品 (問題ごと)
+
+### app1-2 (app1-2_t4.log.gz)
+- 根の発見法: simple rounding none (0.0s)・ZI round none (0.0s)・rounding none (0.0s)・shifting none (0.0s)・int shifting none (0.1s)・randomized rounding none (0.1s)・interior rounding none (3.1s)・root reduced cost none (0.0s)・LP face none (0.0s)・RENS none (0.3s)・locks none (0.0s)・clique none (0.0s)・vbounds (loose) none (0.0s)・vbounds (tight) none (0.0s)・RINS none (5.0s)
+- RENS:   RENS: fixing rate 0.80 (target 0.80, 0 backtracks)
+- RENS:   no-incumbent RENS (sub-MIP depth 0) try 1: target 0.80, fixing rate 0.80, found false (69.94s)
+- RENS:   parallel sub-MIP (RENS): status Infeasible, nodes 0, objective None, 0.11s
+- ALNS-CP: {'rins': {'TimeLimit': 36, 'Infeasible': 34}, 'random': {'Infeasible': 45, 'TimeLimit': 25}, 'graph': {'Infeasible': 44, 'TimeLimit': 26}} | ALNS-CP summary: calls [70, 70, 70] solved [34, 45, 44] improved [0, 0, 0] d [0.126, 0.998, 0.998] avg gain [0.00e0, 0.00e0, 0.00e0]
+- LCGBANK: 3 回、最後: CG for 6.91s (bank 6.67s), hit false; LCG hits/n 0/3 tree 2/3; LCG 7.8s of 42.4s (162.80s)
+- SUBFIX: SUBFIX summary: dives 0 sub-MIPs 0 accepted 0 root-infeasible retries 0 below 0.1 0; success 0 (mean rate NaN), infeasible 0 (mean rate NaN)
+- LP:   interior rounding: 1 interior points, vertex true (2.64s)
+- LP probing: LP probing: root LP 0.72s (606 iters, size 342353), tried 27, fixed 17, basis passed true, total 3791 iters 2.74s, ticks first 7.585e9 children 3.756e11
+- 暫定解: [(51.12, -41.0, 'Local-MIP')] | 終わり: nodes 4838 open 983 lb -2.13414573e2 ub -4.10000000e1 | 再スタート 0 [] | 注 []
+
+### bab2 (bab2_t4.log.gz)
+- 早い FJ/Local-MIP: presolve: early FJ/Local-MIP for the feasibility problem: 4 threads (FJ 3, Local-MIP 1), FJ 3 tries, Local-MIP 47072 steps, found false by none (1.88s, cap 6.00s)
+- Local-MIP の違反の行の最少: 151 (各回 [151] )
+- 根の local search の違反の最少: ['2.040e2']
+- repair:   repair: 199 violated rows, 29712 free columns, remaining violation 1.525e2
+- 根の発見法: simple rounding none (0.0s)・ZI round none (0.0s)・rounding none (0.0s)・shifting none (0.0s)・int shifting none (0.0s)・trivial none (0.1s)・randomized rounding none (0.1s)・interior rounding none (11.5s)・root reduced cost none (0.9s)・LP face none (0.1s)・RENS none (1.7s)・RENS (LP before cuts) none (0.2s)・locks none (2.1s)・clique none (1.2s)・vbounds (loose) none (0.0s)・vbounds (tight) none (0.0s)・feasibility pump none (4.9s)・fractional diving none (3.4s)・vector length diving none (6.3s)・coefficient diving none (4.4s)・shift-and-propagate none (0.0s)・robust FJ none (2.0s)・local search none (3.2s)・repair none (6.1s)
+- RENS:   RENS: fixing rate 0.58 (target 0.80, 1 backtracks)
+- RENS:   no-incumbent RENS (sub-MIP depth 0) try 1: target 0.80, fixing rate 0.58, found false (81.98s)
+- RENS:   parallel sub-MIP (RENS (LP before cuts)): status Infeasible, nodes 0, objective None, 2.07s
+- RENS:   parallel sub-MIP (RENS): status TimeLimit, nodes 0, objective None, 24.58s
+- FP: RHBUDGET: feasibility pump cap 1333 iterations (LP iterations so far 33384)
+- FP: root heuristic feasibility pump: none (4.89s)
+- ALNS-CP: {} | ALNS-CP summary: calls [0, 0, 0] solved [0, 0, 0] improved [0, 0, 0] d [0.500, 0.500, 0.500] avg gain [0.00e0, 0.00e0, 0.00e0]
+- LCGBANK: 8 回、最後:  for 2.90s (bank 2.90s), hit false; LCG hits/n 0/8 tree 2/8; LCG 19.0s of 260.7s (456.53s)
+- SUBFIX: SUBFIX summary: dives 0 sub-MIPs 0 accepted 0 root-infeasible retries 0 below 0.1 0; success 0 (mean rate NaN), infeasible 0 (mean rate NaN)
+- LP:   interior rounding: 1 interior points, vertex true (11.39s)
+- LP probing: LP probing: the first LP stopped: IterationLimit (0.33s, limit 30.00s)
+- 暫定解: [] | 終わり: nodes 739 open 735 lb -3.63658772e5 ub inf | 再スタート 0 [] | 注 []
+
+### bab6 (bab6_t4.log.gz)
+- 早い FJ/Local-MIP: presolve: early FJ/Local-MIP for the feasibility problem: 4 threads (FJ 3, Local-MIP 1), FJ 6 tries, Local-MIP 83056 steps, found false by none (1.81s, cap 6.00s)
+- Local-MIP の違反の行の最少: 96 (各回 [96] )
+- 根の local search の違反の最少: ['1.880e2']
+- repair:   repair: 181 violated rows, 16901 free columns, remaining violation 1.560e2
+- 根の発見法: simple rounding none (0.0s)・ZI round none (0.0s)・rounding none (0.0s)・shifting none (0.0s)・int shifting none (0.0s)・trivial none (0.1s)・randomized rounding none (0.1s)・interior rounding none (12.1s)・root reduced cost none (0.4s)・LP face none (0.1s)・RENS none (0.8s)・RENS (LP before cuts) none (0.1s)・locks none (0.5s)・clique none (0.5s)・vbounds (loose) none (0.0s)・vbounds (tight) none (0.0s)・feasibility pump none (4.3s)・fractional diving none (13.0s)・vector length diving none (6.4s)・coefficient diving none (6.5s)・shift-and-propagate none (0.0s)・robust FJ none (1.9s)・local search none (3.1s)・repair none (0.3s)
+- RENS:   RENS: fixing rate 0.80 (target 0.80, 0 backtracks)
+- RENS:   no-incumbent RENS (sub-MIP depth 0) try 1: target 0.80, fixing rate 0.80, found false (134.11s)
+- RENS:   parallel sub-MIP (RENS (LP before cuts)): status Infeasible, nodes 0, objective None, 0.53s
+- RENS:   parallel sub-MIP (RENS): status TimeLimit, nodes 0, objective None, 24.85s
+- FP: RHBUDGET: feasibility pump cap 1427 iterations (LP iterations so far 42707)
+- FP: root heuristic feasibility pump: none (4.32s)
+- ALNS-CP: {} | ALNS-CP summary: calls [0, 0, 0] solved [0, 0, 0] improved [0, 0, 0] d [0.500, 0.500, 0.500] avg gain [0.00e0, 0.00e0, 0.00e0]
+- LCGBANK: 8 回、最後: G for 1.25s (bank 1.23s), hit false; LCG hits/n 0/8 tree 5/8; LCG 6.3s of 298.3s (475.62s)
+- SUBFIX: SUBFIX summary: dives 0 sub-MIPs 0 accepted 0 root-infeasible retries 0 below 0.1 0; success 0 (mean rate NaN), infeasible 0 (mean rate NaN)
+- LP:   interior rounding: 1 interior points, vertex true (12.03s)
+- LP probing: LP probing: the first LP stopped: IterationLimit (0.16s, limit 30.00s)
+- 暫定解: [] | 終わり: nodes 1722 open 999 lb -2.87726136e5 ub inf | 再スタート 0 [] | 注 []
+
+### cmflsp50-24-8-8 (cmflsp50-24-8-8_t1.log.gz)
+- 早い FJ/Local-MIP:   early FJ/Local-MIP (1 thread): FJ 2.52s (5.20s in ticks), Local-MIP 0.31s (0.80s in ticks), budget in ticks true
+- 早い FJ/Local-MIP: presolve: early FJ/Local-MIP for the feasibility problem: 1 threads (FJ 1, Local-MIP 1), FJ 5 tries, Local-MIP 13952 steps, found false by none (2.83s, cap 6.00s)
+- 根の local search の違反の最少: ['1.555e2']
+- repair:   repair: 296 violated rows, 8246 free columns, remaining violation 2.001e1
+- 根の発見法: simple rounding none (0.0s)・ZI round none (0.0s)・rounding none (0.0s)・shifting none (0.0s)・int shifting none (0.1s)・trivial none (0.5s)・randomized rounding none (0.7s)・interior rounding none (2.3s)・root reduced cost none (0.0s)・LP face none (0.0s)・RENS none (10.2s)・RENS (LP before cuts) none (3.7s)・feasibility pump none (3.9s)・fractional diving none (1.8s)・vector length diving none (1.5s)・coefficient diving none (1.8s)・shift-and-propagate none (0.1s)・locks none (0.0s)・clique none (0.0s)・vbounds (loose) none (0.0s)・vbounds (tight) none (0.0s)・robust FJ none (2.8s)・local search none (2.1s)・repair none (4.0s)
+- RENS:   RENS: fixing rate 0.80 (target 0.80, 0 backtracks)
+- RENS:   no-incumbent RENS (sub-MIP depth 0) try 1: target 0.80, fixing rate 0.80, found false (104.76s)
+- FP: RHBUDGET: feasibility pump cap 1275 iterations (LP iterations so far 27598)
+- FP: root heuristic feasibility pump: none (3.87s)
+- ALNS-CP: {} | ALNS-CP summary: calls [0, 0, 0] solved [0, 0, 0] improved [0, 0, 0] d [0.500, 0.500, 0.500] avg gain [0.00e0, 0.00e0, 0.00e0]
+- LCGBANK: 1 回、最後: CG for 0.00s (bank 0.00s), hit false; LCG hits/n 0/1 tree 1/1; LCG 0.0s of 22.1s (152.56s)
+- SUBFIX: SUBFIX summary: dives 0 sub-MIPs 0 accepted 0 root-infeasible retries 0 below 0.1 0; success 0 (mean rate NaN), infeasible 0 (mean rate NaN)
+- LP:   interior rounding: 1 interior points, vertex false (1.50s)
+- LP probing: LP probing: the first LP stopped: IterationLimit (0.38s, limit 30.00s)
+- 暫定解: [] | 終わり: nodes 7447 open 6367 lb 5.48133222e7 ub inf | 再スタート 0 [] | 注 []
+
+### cryptanalysiskb128n5obj14 (cryptanalysiskb128n5obj14_t4.log.gz)
+- 早い FJ/Local-MIP: presolve: early FJ/Local-MIP for the feasibility problem: 4 threads (FJ 3, Local-MIP 1), FJ 170 tries, Local-MIP 7054624 steps, found false by none (66.72s, cap 59.96s)
+- 早い FJ/Local-MIP: robust FJ retry skipped (FEAS_NORETRY: the early FJ/Local-MIP found nothing within its limit)
+- Local-MIP の違反の行の最少: 55 (各回 [55] )
+- 根の local search の違反の最少: ['7.900e1']
+- repair:   repair: 69 violated rows, 244 free columns, remaining violation 5.415e1
+- 根の発見法: simple rounding none (0.0s)・ZI round none (0.0s)・rounding none (0.0s)・shifting none (0.0s)・int shifting none (0.0s)・trivial none (0.0s)・randomized rounding none (0.0s)・interior rounding none (11.7s)・root reduced cost none (0.0s)・LP face none (0.0s)・RENS none (0.8s)・RENS (LP before cuts) none (0.0s)・locks none (0.2s)・clique none (0.2s)・vbounds (loose) none (0.0s)・vbounds (tight) none (0.0s)・feasibility pump none (8.5s)・fractional diving none (10.1s)・vector length diving none (8.2s)・coefficient diving none (9.3s)・shift-and-propagate none (0.1s)・robust FJ none (0.0s)・local search none (1.9s)・repair none (0.2s)
+- RENS:   RENS: fixing rate 0.19 (target 0.80, 1 backtracks)
+- RENS:   no-incumbent RENS (sub-MIP depth 0) try 1: target 0.80, fixing rate 0.19, found false (93.87s)
+- RENS:   parallel sub-MIP (RENS): status Infeasible, nodes 0, objective None, 0.20s
+- RENS:   parallel sub-MIP (RENS (LP before cuts)): status Infeasible, nodes 0, objective None, 0.17s
+- FP: RHBUDGET: feasibility pump cap 1399 iterations (LP iterations so far 39987)
+- FP: root heuristic feasibility pump: none (8.46s)
+- ALNS-CP: {} | ALNS-CP summary: calls [0, 0, 0] solved [0, 0, 0] improved [0, 0, 0] d [0.500, 0.500, 0.500] avg gain [0.00e0, 0.00e0, 0.00e0]
+- LCGBANK: 4 回、最後: for 44.28s (bank 44.28s), hit false; LCG hits/n 0/4 tree 1/4; LCG 58.8s of 91.8s (332.04s)
+- SUBFIX: SUBFIX summary: dives 0 sub-MIPs 0 accepted 0 root-infeasible retries 0 below 0.1 0; success 0 (mean rate NaN), infeasible 0 (mean rate NaN)
+- LP:   interior rounding: 1 interior points, vertex true (11.63s)
+- LP probing: LP probing: the first LP stopped: IterationLimit (1.81s, limit 30.00s)
+- 暫定解: [] | 終わり: nodes 44 open 14 lb 0.00000000e0 ub inf | 再スタート 0 [] | 注 []
+
+### cryptanalysiskb128n5obj16 (cryptanalysiskb128n5obj16_t4.log.gz)
+- 早い FJ/Local-MIP: presolve: early FJ/Local-MIP for the feasibility problem: 4 threads (FJ 3, Local-MIP 1), FJ 165 tries, Local-MIP 7054528 steps, found false by none (73.02s, cap 59.96s)
+- 早い FJ/Local-MIP: robust FJ retry skipped (FEAS_NORETRY: the early FJ/Local-MIP found nothing within its limit)
+- Local-MIP の違反の行の最少: 51 (各回 [51] )
+- 根の発見法: simple rounding none (0.0s)・ZI round none (0.0s)・rounding none (0.0s)・shifting none (0.0s)・int shifting none (0.0s)・trivial none (0.1s)・randomized rounding none (0.0s)・interior rounding none (10.8s)・root reduced cost none (0.0s)・LP face none (0.0s)・RENS none (0.4s)・RENS (LP before cuts) none (0.1s)・locks none (0.3s)・clique none (0.2s)・vbounds (loose) none (0.0s)・vbounds (tight) none (0.0s)・feasibility pump none (9.4s)・fractional diving none (9.3s)・vector length diving none (19.6s)・coefficient diving none (9.4s)・shift-and-propagate none (0.1s)・robust FJ none (0.0s)
+- RENS:   RENS: fixing rate 0.10 (target 0.80, 1 backtracks)
+- RENS:   no-incumbent RENS (sub-MIP depth 0) try 1: target 0.80, fixing rate 0.10, found false (97.05s)
+- RENS:   parallel sub-MIP (RENS): status Infeasible, nodes 0, objective None, 0.33s
+- RENS:   parallel sub-MIP (RENS (LP before cuts)): status Infeasible, nodes 0, objective None, 0.27s
+- FP: RHBUDGET: feasibility pump cap 1360 iterations (LP iterations so far 36066)
+- FP: root heuristic feasibility pump: none (9.39s)
+- ALNS-CP: {} | ALNS-CP summary: calls [0, 0, 0] solved [0, 0, 0] improved [0, 0, 0] d [0.500, 0.500, 0.500] avg gain [0.00e0, 0.00e0, 0.00e0]
+- LCGBANK: 6 回、最後: or 19.90s (bank 19.90s), hit false; LCG hits/n 0/6 tree 2/6; LCG 59.9s of 141.7s (402.50s)
+- SUBFIX: SUBFIX summary: dives 0 sub-MIPs 0 accepted 0 root-infeasible retries 0 below 0.1 0; success 0 (mean rate NaN), infeasible 0 (mean rate NaN)
+- LP:   interior rounding: 1 interior points, vertex true (10.74s)
+- LP probing: LP probing: the first LP stopped: IterationLimit (2.54s, limit 30.00s)
+- 暫定解: [] | 終わり: nodes 62 open 8 lb 0.00000000e0 ub inf | 再スタート 0 [] | 注 []
+
+### csched008 (csched008_t1.log.gz)
+- 早い FJ/Local-MIP:   early FJ/Local-MIP (1 thread): FJ 0.55s (1.80s in ticks), Local-MIP 0.50s (4.20s in ticks), budget in ticks true
+- 早い FJ/Local-MIP: presolve: early FJ/Local-MIP for the feasibility problem: 1 threads (FJ 1, Local-MIP 1), FJ 22 tries, Local-MIP 172032 steps, found false by none (1.05s, cap 6.00s)
+- 根の local search の違反の最少: ['1.200e1']
+- repair:   repair: 6 violated rows, 158 free columns, remaining violation 2.400e0
+- 根の発見法: simple rounding none (0.0s)・ZI round none (0.0s)・rounding none (0.0s)・shifting none (0.0s)・int shifting none (0.0s)・trivial none (0.0s)・randomized rounding none (0.0s)・interior rounding none (0.0s)・root reduced cost none (0.0s)・LP face none (0.0s)・RENS none (2.5s)・RENS (LP before cuts) none (0.0s)・feasibility pump none (1.6s)・fractional diving none (0.1s)・vector length diving none (0.1s)・coefficient diving none (0.1s)・shift-and-propagate none (0.0s)・locks none (0.0s)・clique none (0.0s)・vbounds (loose) none (0.0s)・vbounds (tight) none (0.0s)・robust FJ none (1.1s)・local search none (1.2s)・repair none (0.0s)
+- RENS:   RENS: fixing rate 0.81 (target 0.80, 0 backtracks)
+- RENS:   no-incumbent RENS (sub-MIP depth 0) try 1: target 0.80, fixing rate 0.81, found false (2.89s)
+- FP: RHBUDGET: feasibility pump cap 1045 iterations (LP iterations so far 4588)
+- FP: root heuristic feasibility pump: none (1.55s)
+- ALNS-CP: {} | ALNS-CP summary: calls [0, 0, 0] solved [0, 0, 0] improved [0, 0, 0] d [0.500, 0.500, 0.500] avg gain [0.00e0, 0.00e0, 0.00e0]
+- LCGBANK: 0 回、最後: None
+- SUBFIX: SUBFIX summary: dives 0 sub-MIPs 0 accepted 0 root-infeasible retries 0 below 0.1 0; success 0 (mean rate NaN), infeasible 0 (mean rate NaN)
+- LP:   interior rounding: 1 interior points, vertex true (0.03s)
+- LP probing: LP probing: root LP 0.07s (2575 iters, size 7306), tried 8, fixed 0, basis passed false, total 4248 iters 0.14s, ticks first 7.002e7 children 7.377e7
+- 暫定解: [] | 終わり: nodes 104661 open 84076 lb 1.71000000e2 ub inf | 再スタート 0 [] | 注 []
+
+### germanrr (germanrr_t1.log.gz)
+- 早い FJ/Local-MIP:   early FJ/Local-MIP (1 thread): FJ 1.83s (5.20s in ticks), Local-MIP 0.21s (0.80s in ticks), budget in ticks true
+- 早い FJ/Local-MIP: presolve: early FJ/Local-MIP for the feasibility problem: 1 threads (FJ 1, Local-MIP 1), FJ 5 tries, Local-MIP 16384 steps, found false by none (2.05s, cap 6.00s)
+- 根の local search の違反の最少: ['1.400e1']
+- repair:   repair: 9 violated rows, 2482 free columns, remaining violation 5.000e0
+- 根の発見法: simple rounding none (0.0s)・ZI round none (0.0s)・rounding none (0.0s)・shifting none (0.0s)・int shifting none (0.0s)・trivial none (0.2s)・randomized rounding none (0.0s)・interior rounding none (0.9s)・root reduced cost none (7.9s)・LP face none (3.1s)・RENS none (0.1s)・RENS (LP before cuts) none (0.0s)・feasibility pump none (3.0s)・fractional diving none (1.3s)・vector length diving none (1.0s)・coefficient diving none (0.8s)・shift-and-propagate none (0.0s)・locks none (0.1s)・clique none (0.0s)・vbounds (loose) none (0.0s)・vbounds (tight) none (0.0s)・robust FJ none (2.0s)・local search none (2.9s)・repair none (0.0s)
+- RENS:   RENS: fixing rate 0.00 (target 0.80, 1 backtracks)
+- RENS:   no-incumbent RENS (sub-MIP depth 0) try 1: target 0.80, fixing rate 0.00, found false (25.36s)
+- FP: RHBUDGET: feasibility pump cap 1104 iterations (LP iterations so far 10432)
+- FP: root heuristic feasibility pump: none (2.98s)
+- ALNS-CP: {} | ALNS-CP summary: calls [0, 0, 0] solved [0, 0, 0] improved [0, 0, 0] d [0.500, 0.500, 0.500] avg gain [0.00e0, 0.00e0, 0.00e0]
+- LCGBANK: 6 回、最後: G for 0.05s (bank 0.05s), hit false; LCG hits/n 0/6 tree 6/6; LCG 0.2s of 457.7s (494.57s)
+- SUBFIX: SUBFIX summary: dives 0 sub-MIPs 0 accepted 0 root-infeasible retries 0 below 0.1 0; success 0 (mean rate NaN), infeasible 0 (mean rate NaN)
+- LP:   interior rounding: 1 interior points, vertex true (0.90s)
+- LP probing: LP probing: root LP 0.51s (1968 iters, size 188155), tried 23, fixed 4, basis passed true, total 7196 iters 2.94s, ticks first 3.898e8 children 7.382e9
+- 暫定解: [] | 終わり: nodes 20712 open 20252 lb 4.61864349e7 ub inf | 再スタート 0 [] | 注 []
+
+### gfd-schedulen180f7d50m30k18 (gfd-schedulen180f7d50m30k18_t4.log.gz)
+- 早い FJ/Local-MIP: presolve: early FJ/Local-MIP for the feasibility problem: 4 threads (FJ 3, Local-MIP 1), FJ 5 tries, Local-MIP 941280 steps, found false by none (36.86s, cap 6.00s)
+- Local-MIP の違反の行の最少: 105 (各回 [105] )
+- 根の発見法: simple rounding none (0.0s)・ZI round none (0.0s)・rounding none (0.0s)・shifting none (0.0s)・int shifting none (0.0s)・trivial none (0.0s)・randomized rounding none (0.0s)・interior rounding none (0.0s)・root reduced cost none (0.0s)・LP face none (0.0s)・RENS none (0.1s)・RENS (LP before cuts) none (0.0s)・locks none (0.2s)・clique none (0.9s)・vbounds (loose) none (0.0s)・vbounds (tight) none (0.0s)・feasibility pump none (11.7s)・fractional diving none (37.0s)・vector length diving none (21.8s)・coefficient diving none (19.7s)・shift-and-propagate none (0.2s)・robust FJ none (36.9s)
+- RENS:   RENS: fixing rate 0.00 (target 0.80, 1 backtracks)
+- RENS:   no-incumbent RENS (sub-MIP depth 0) try 1: target 0.80, fixing rate 0.00, found false (149.10s)
+- RENS:   parallel sub-MIP (RENS (LP before cuts)): status Infeasible, nodes 0, objective None, 0.18s
+- FP: RHBUDGET: feasibility pump cap 1222 iterations (LP iterations so far 22259)
+- FP: root heuristic feasibility pump: none (11.69s)
+- ALNS-CP: {} | ALNS-CP summary: calls [0, 0, 0] solved [0, 0, 0] improved [0, 0, 0] d [0.500, 0.500, 0.500] avg gain [0.00e0, 0.00e0, 0.00e0]
+- LCGBANK: 0 回、最後: None
+- SUBFIX: SUBFIX summary: dives 0 sub-MIPs 0 accepted 0 root-infeasible retries 0 below 0.1 0; success 0 (mean rate NaN), infeasible 0 (mean rate NaN)
+- LP probing: LP probing: the first LP stopped: IterationLimit (0.22s, limit 30.00s)
+- 暫定解: [] | 終わり: nodes 4 open 3 lb 1.00000000e0 ub inf | 再スタート 0 [] | 注 []
+
+### highschool1-aigio (highschool1-aigio_t4.log.gz)
+- 早い FJ/Local-MIP: presolve: early FJ/Local-MIP for the feasibility problem: 4 threads (FJ 3, Local-MIP 1), FJ 4 tries, Local-MIP 470640 steps, found false by none (8.35s, cap 6.00s)
+- Local-MIP の違反の行の最少: 50 (各回 [50] )
+- 根の発見法: simple rounding none (0.0s)・ZI round none (0.0s)・rounding none (0.0s)・shifting none (0.0s)・int shifting none (0.0s)・trivial none (0.1s)・randomized rounding none (0.1s)・interior rounding none (8.3s)・root reduced cost none (0.0s)・LP face none (0.0s)・RENS none (1.2s)・RENS (LP before cuts) none (0.0s)・locks none (0.2s)・clique none (0.1s)・vbounds (loose) none (0.0s)・vbounds (tight) none (0.0s)・feasibility pump none (10.3s)・fractional diving none (8.9s)・vector length diving none (5.5s)・coefficient diving none (25.9s)・shift-and-propagate none (0.0s)・robust FJ none (8.4s)
+- RENS:   RENS: fixing rate 0.80 (target 0.80, 0 backtracks)
+- RENS:   no-incumbent RENS (sub-MIP depth 0) try 1: target 0.80, fixing rate 0.80, found false (115.44s)
+- RENS:   parallel sub-MIP (RENS (LP before cuts)): status Infeasible, nodes 0, objective None, 0.34s
+- RENS:   parallel sub-MIP (RENS): status Infeasible, nodes 0, objective None, 10.70s
+- FP: RHBUDGET: feasibility pump cap 1239 iterations (LP iterations so far 23927)
+- FP: root heuristic feasibility pump: none (10.32s)
+- ALNS-CP: {} | ALNS-CP summary: calls [0, 0, 0] solved [0, 0, 0] improved [0, 0, 0] d [0.500, 0.500, 0.500] avg gain [0.00e0, 0.00e0, 0.00e0]
+- LCGBANK: 6 回、最後:  for 4.82s (bank 4.81s), hit false; LCG hits/n 0/6 tree 2/6; LCG 26.5s of 186.7s (574.74s)
+- SUBFIX: SUBFIX summary: dives 0 sub-MIPs 0 accepted 0 root-infeasible retries 0 below 0.1 0; success 0 (mean rate NaN), infeasible 0 (mean rate NaN)
+- LP:   interior rounding: 1 interior points, vertex false (8.06s)
+- LP probing: LP probing: the first LP stopped: IterationLimit (0.77s, limit 30.00s)
+- 暫定解: [] | 終わり: nodes 56 open 52 lb 4.00000000e0 ub inf | 再スタート 0 [] | 注 []
+
+### irish-electricity (irish-electricity_t1.log.gz)
+- 早い FJ/Local-MIP:   early FJ/Local-MIP (1 thread): FJ 5.53s (5.40s in ticks), Local-MIP 0.39s (0.60s in ticks), budget in ticks true
+- 早い FJ/Local-MIP: presolve: early FJ/Local-MIP for the feasibility problem: 1 threads (FJ 1, Local-MIP 1), FJ 4 tries, Local-MIP 43488 steps, found false by none (5.92s, cap 6.00s)
+- 根の local search の違反の最少: ['6.337e4']
+- repair:   repair: 1412 violated rows, no point (TimeLimit)
+- 根の発見法: simple rounding none (0.0s)・ZI round none (0.0s)・rounding none (0.0s)・shifting none (0.0s)・int shifting none (0.0s)・trivial none (1.8s)・randomized rounding none (0.0s)・interior rounding none (0.0s)・root reduced cost none (3.8s)・LP face none (0.1s)・RENS none (13.8s)・RENS (LP before cuts) none (0.1s)・feasibility pump none (14.1s)・fractional diving none (16.4s)・vector length diving none (16.6s)・coefficient diving none (30.5s)・shift-and-propagate none (0.1s)・locks none (0.1s)・clique none (0.0s)・vbounds (loose) none (0.1s)・vbounds (tight) none (0.3s)・robust FJ none (5.9s)・local search none (0.8s)・repair none (6.0s)
+- RENS:   RENS: fixing rate 0.61 (target 0.80, 0 backtracks)
+- RENS:   no-incumbent RENS (sub-MIP depth 0) try 1: target 0.80, fixing rate 0.61, found false (113.16s)
+- FP: RHBUDGET: feasibility pump cap 1532 iterations (LP iterations so far 53203)
+- FP: root heuristic feasibility pump: none (14.06s)
+- ALNS-CP: {} | ALNS-CP summary: calls [0, 0, 0] solved [0, 0, 0] improved [0, 0, 0] d [0.500, 0.500, 0.500] avg gain [0.00e0, 0.00e0, 0.00e0]
+- LCGBANK: 0 回、最後: None
+- SUBFIX: SUBFIX summary: dives 0 sub-MIPs 0 accepted 0 root-infeasible retries 0 below 0.1 0; success 0 (mean rate NaN), infeasible 0 (mean rate NaN)
+- LP probing: LP probing: the first LP stopped: IterationLimit (0.33s, limit 30.00s)
+- 暫定解: [] | 終わり: nodes 101 open 100 lb 3.63108486e6 ub inf | 再スタート 0 [] | 注 []
+
+### neos-1354092 (neos-1354092_t4.log.gz)
+- 早い FJ/Local-MIP: presolve: early FJ/Local-MIP for the feasibility problem: 4 threads (FJ 3, Local-MIP 1), FJ 8 tries, Local-MIP 77376 steps, found false by none (2.78s, cap 6.00s)
+- Local-MIP の違反の行の最少: 234 (各回 [234] )
+- 根の local search の違反の最少: ['4.000e1']
+- repair:   repair: 40 violated rows, no point (TimeLimit)
+- 根の発見法: simple rounding none (0.0s)・ZI round none (0.0s)・rounding none (0.0s)・shifting none (0.0s)・int shifting none (0.0s)・trivial none (0.1s)・randomized rounding none (0.0s)・interior rounding none (2.8s)・root reduced cost none (0.0s)・LP face none (0.0s)・RENS none (0.1s)・RENS (LP before cuts) none (0.0s)・locks none (0.0s)・clique none (0.1s)・vbounds (loose) none (0.0s)・vbounds (tight) none (0.0s)・feasibility pump none (4.2s)・fractional diving none (2.9s)・vector length diving none (3.1s)・coefficient diving none (2.1s)・shift-and-propagate none (0.0s)・robust FJ none (2.8s)・local search none (4.2s)・repair none (6.0s)
+- RENS:   RENS: fixing rate 0.80 (target 0.80, 0 backtracks)
+- RENS:   no-incumbent RENS (sub-MIP depth 0) try 1: target 0.80, fixing rate 0.80, found false (49.98s)
+- RENS:   parallel sub-MIP (RENS (LP before cuts)): paused at the node limit (500 nodes, objective None)
+- RENS:   parallel sub-MIP (RENS (LP before cuts)): status NodeLimit, nodes 500, objective None, 27.48s
+- RENS:   parallel sub-MIP (RENS): status NodeLimit, nodes 500, objective None, 30.33s
+- FP: RHBUDGET: feasibility pump cap 1437 iterations (LP iterations so far 43743)
+- FP: root heuristic feasibility pump: none (4.25s)
+- ALNS-CP: {} | ALNS-CP summary: calls [0, 0, 0] solved [0, 0, 0] improved [0, 0, 0] d [0.500, 0.500, 0.500] avg gain [0.00e0, 0.00e0, 0.00e0]
+- LCGBANK: 40 回、最後: or 2.23s (bank 2.22s), hit false; LCG hits/n 0/40 tree 6/40; LCG 49.5s of 459.2s (558.61s)
+- SUBFIX: SUBFIX summary: dives 0 sub-MIPs 0 accepted 0 root-infeasible retries 0 below 0.1 0; success 0 (mean rate NaN), infeasible 0 (mean rate NaN)
+- LP:   interior rounding: 1 interior points, vertex true (2.58s)
+- LP probing: LP probing: the first LP stopped: IterationLimit (1.70s, limit 30.00s)
+- 暫定解: [] | 終わり: nodes 2845 open 1000 lb 4.60000000e1 ub inf | 再スタート 0 [] | 注 []
+
+### neos-2746589-doon (neos-2746589-doon_t4.log.gz)
+- 根の発見法: simple rounding none (0.0s)・ZI round none (0.0s)・rounding none (0.0s)・shifting none (0.0s)・int shifting none (0.0s)・randomized rounding none (0.0s)・interior rounding none (1.9s)・root reduced cost none (0.1s)・LP face none (0.0s)・RENS none (10.1s)・locks none (0.0s)・clique none (0.0s)・vbounds (loose) none (0.0s)・vbounds (tight) none (0.0s)・RINS found (0.3s)
+- RENS:   parallel sub-MIP (RENS): status Infeasible, nodes 0, objective None, 0.07s
+- ALNS-CP: {'rins': {'TimeLimit': 15, 'Infeasible': 3, 'Optimal': 4}, 'random': {'TimeLimit': 8, 'Infeasible': 7, 'Optimal': 1}, 'graph': {'TimeLimit': 10, 'Infeasible': 9}} | ALNS-CP summary: calls [22, 22, 22] solved [7, 11, 11] improved [6, 4, 1] d [0.042, 0.553, 0.601] avg gain [1.03e-2, 5.66e-4, 3.38e-5]
+- LCGBANK: 7 回、最後:  for 6.61s (bank 6.61s), hit false; LCG hits/n 1/7 tree 5/7; LCG 15.1s of 334.4s (399.70s)
+- SUBFIX: SUBFIX summary: dives 1 sub-MIPs 1 accepted 0 root-infeasible retries 0 below 0.1 0; success 0 (mean rate NaN), infeasible 0 (mean rate NaN)
+- LP:   interior rounding: 1 interior points, vertex true (1.86s)
+- LP probing: LP probing: the first LP stopped: IterationLimit (1.33s, limit 30.00s)
+- 暫定解: [(6.66, 3945.4, 'Local-MIP'), (7.85, 3851.8, 'Local-MIP'), (9.45, 3812.9, 'Local-MIP'), (63.79, 2995.2, 'RINS'), (87.66, 2985.5, 'tree')] | 終わり: nodes 5203 open 1000 lb 1.98850000e3 ub 2.07360000e3 | 再スタート 0 [] | 注 []
+
+### neos-3402454-bohle (neos-3402454-bohle_t4.log.gz)
+- 早い FJ/Local-MIP: presolve: early FJ/Local-MIP for the feasibility problem: 4 threads (FJ 3, Local-MIP 1), FJ 3 tries, Local-MIP 1840 steps, found false by none (16.07s, cap 6.00s)
+- Local-MIP の違反の行の最少: 11 (各回 [11] )
+- 根の発見法: simple rounding none (0.0s)・ZI round none (0.1s)・rounding none (0.1s)・shifting none (0.1s)・int shifting none (0.1s)・trivial none (1.1s)・randomized rounding none (0.8s)・interior rounding none (0.0s)・root reduced cost none (0.0s)・LP face none (0.0s)・RENS none (13.7s)・RENS (LP before cuts) none (0.2s)・locks none (0.6s)・clique none (0.6s)・vbounds (loose) none (0.0s)・vbounds (tight) none (0.0s)・feasibility pump none (145.9s)・shift-and-propagate none (1.6s)・robust FJ none (16.3s)
+- RENS:   RENS: fixing rate 0.81 (target 0.80, 0 backtracks)
+- RENS:   no-incumbent RENS (sub-MIP depth 0) try 1: target 0.80, fixing rate 0.81, found false (330.71s)
+- FP: RHBUDGET: feasibility pump cap 1025 iterations (LP iterations so far 2588)
+- FP: root heuristic feasibility pump: stopped at the time cap (ROOTCAP)
+- FP: root heuristic feasibility pump: none (145.95s)
+- ALNS-CP: {} | ALNS-CP summary: calls [0, 0, 0] solved [0, 0, 0] improved [0, 0, 0] d [0.500, 0.500, 0.500] avg gain [0.00e0, 0.00e0, 0.00e0]
+- LCGBANK: 0 回、最後: None
+- SUBFIX: SUBFIX summary: dives 0 sub-MIPs 0 accepted 0 root-infeasible retries 0 below 0.1 0; success 0 (mean rate NaN), infeasible 0 (mean rate NaN)
+- LP: memory guard: copies not made: strong branching 4, sub-MIP 4, worker 1, FJ 1, IPM 1, race 1 (limit 14.34 GB)
+- LP probing: LP probing: the first LP stopped: IterationLimit (5.62s, limit 30.00s)
+- 暫定解: [] | 終わり: nodes 1 open 1 lb 6.72500000e-2 ub inf | 再スタート 0 [] | 注 []
+
+### neos-3656078-kumeu (neos-3656078-kumeu_t4.log.gz)
+- 根の発見法: simple rounding none (0.0s)・ZI round none (0.0s)・rounding none (0.0s)・shifting none (0.0s)・int shifting none (0.0s)・randomized rounding none (0.0s)・interior rounding none (1.5s)・root reduced cost none (0.0s)・LP face none (0.0s)・RENS none (1.9s)・locks none (0.0s)・clique none (0.0s)・vbounds (loose) none (0.0s)・vbounds (tight) none (0.0s)・RINS found (2.8s)
+- RENS:   parallel sub-MIP (RENS): status Infeasible, nodes 0, objective None, 0.03s
+- ALNS-CP: {} | ALNS-CP summary: calls [0, 0, 0] solved [0, 0, 0] improved [0, 0, 0] d [0.500, 0.500, 0.500] avg gain [0.00e0, 0.00e0, 0.00e0]
+- LCGBANK: 1 回、最後: for 26.38s (bank 26.37s), hit true; LCG hits/n 1/1 tree 1/1; LCG 26.4s of 119.9s (538.85s)
+- SUBFIX: SUBFIX summary: dives 1 sub-MIPs 0 accepted 0 root-infeasible retries 0 below 0.1 1; success 0 (mean rate NaN), infeasible 0 (mean rate NaN)
+- LP:   interior rounding: 1 interior points, vertex false (1.46s)
+- LP probing: LP probing: root LP 4.28s (12258 iters, size 84780), tried 1, fixed 0, basis passed true, total 13292 iters 5.67s, ticks first 4.894e9 children 2.456e9
+- 暫定解: [(48.55, -12002.8, 'Local-MIP'), (59.27, -12390.4, 'Local-MIP'), (84.37, -12402.7, 'Local-MIP'), (90.25, -12427.6, 'Local-MIP'), (96.38, -12590.8, 'Local-MIP')] | 終わり: nodes 5 open 1 lb -1.76862224e4 ub -1.29286000e4 | 再スタート 0 [] | 注 []
+
+### neos-5104907-jarama (neos-5104907-jarama_t4.log.gz)
+- 根の発見法: 
+- ALNS-CP: {} | ALNS-CP summary: calls [0, 0, 0] solved [0, 0, 0] improved [0, 0, 0] d [0.500, 0.500, 0.500] avg gain [0.00e0, 0.00e0, 0.00e0]
+- LCGBANK: 0 回、最後: None
+- SUBFIX: SUBFIX summary: dives 0 sub-MIPs 0 accepted 0 root-infeasible retries 0 below 0.1 0; success 0 (mean rate NaN), infeasible 0 (mean rate NaN)
+- LP probing: LP probing: the first LP stopped: IterationLimit (0.38s, limit 30.00s)
+- 暫定解: [] | 終わり: nodes 0 open 0 lb inf ub inf | 再スタート 0 [] | 注 ['前処理の秒は終わりの差から']
+
+### ns1644855 (ns1644855_t4.log.gz)
+- 根の発見法: 
+- ALNS-CP: {} | ALNS-CP summary: calls [0, 0, 0] solved [0, 0, 0] improved [0, 0, 0] d [0.500, 0.500, 0.500] avg gain [0.00e0, 0.00e0, 0.00e0]
+- LCGBANK: 0 回、最後: None
+- SUBFIX: SUBFIX summary: dives 0 sub-MIPs 0 accepted 0 root-infeasible retries 0 below 0.1 0; success 0 (mean rate NaN), infeasible 0 (mean rate NaN)
+- LP probing: LP probing: the first LP stopped: IterationLimit (0.36s, limit 30.00s)
+- 暫定解: [] | 終わり: nodes 0 open 0 lb inf ub inf | 再スタート 0 [] | 注 ['前処理の秒は終わりの差から']
+
+### ns1952667 (ns1952667_t4.log.gz)
+- 早い FJ/Local-MIP: presolve: early FJ/Local-MIP for the feasibility problem: 4 threads (FJ 3, Local-MIP 1), FJ 61 tries, Local-MIP 6720 steps, found false by none (16.00s, cap 59.99s)
+- 早い FJ/Local-MIP: robust FJ retry skipped (FEAS_NORETRY: the early FJ/Local-MIP found nothing within its limit)
+- Local-MIP の違反の行の最少: 33 (各回 [33] )
+- 根の local search の違反の最少: ['2.496e3']
+- repair:   repair: 36 violated rows, no point (TimeLimit)
+- 根の発見法: simple rounding none (0.0s)・ZI round none (0.0s)・rounding none (0.0s)・shifting none (0.0s)・int shifting none (0.0s)・trivial none (0.4s)・randomized rounding none (0.2s)・interior rounding none (0.8s)・root reduced cost none (0.0s)・LP face none (0.0s)・RENS none (8.2s)・RENS (LP before cuts) none (0.0s)・locks none (0.0s)・clique none (0.0s)・vbounds (loose) none (0.0s)・vbounds (tight) none (0.0s)・feasibility pump none (4.0s)・fractional diving none (1.8s)・vector length diving none (0.9s)・coefficient diving none (1.3s)・shift-and-propagate none (0.1s)・robust FJ none (0.0s)・local search none (2.5s)・repair none (6.0s)
+- RENS:   RENS: fixing rate 0.80 (target 0.80, 0 backtracks)
+- RENS:   no-incumbent RENS (sub-MIP depth 0) try 1: target 0.80, fixing rate 0.80, found false (19.14s)
+- RENS:   parallel sub-MIP (RENS (LP before cuts)): status Infeasible, nodes 0, objective None, 0.37s
+- RENS:   parallel sub-MIP (RENS): status NodeLimit, nodes 500, objective None, 13.92s
+- FP: RHBUDGET: feasibility pump cap 1004 iterations (LP iterations so far 463)
+- FP: root heuristic feasibility pump: none (4.04s)
+- FP: PAR4ROLE s: feasibility pump while waiting for 1 parallel sub-MIPs: none (0.36s), incumbent None -> None (33.06s)
+- ALNS-CP: {} | ALNS-CP summary: calls [0, 0, 0] solved [0, 0, 0] improved [0, 0, 0] d [0.500, 0.500, 0.500] avg gain [0.00e0, 0.00e0, 0.00e0]
+- LCGBANK: 42 回、最後: r 0.46s (bank 0.36s), hit false; LCG hits/n 0/42 tree 1/42; LCG 253.9s of 538.8s (580.81s)
+- SUBFIX: SUBFIX summary: dives 0 sub-MIPs 0 accepted 0 root-infeasible retries 0 below 0.1 0; success 0 (mean rate NaN), infeasible 0 (mean rate NaN)
+- LP:   interior rounding: 1 interior points, vertex true (0.20s)
+- LP probing: LP probing: root LP 0.14s (172 iters, size 348946), tried 8, fixed 0, basis passed false, total 284 iters 0.28s, ticks first 1.657e8 children 1.175e8
+- 暫定解: [] | 終わり: nodes 5314 open 206 lb 0.00000000e0 ub inf | 再スタート 0 [] | 注 []
+
+### peg-solitaire-a3 (peg-solitaire-a3_t4.log.gz)
+- 早い FJ/Local-MIP: presolve: early FJ/Local-MIP for the feasibility problem: 4 threads (FJ 3, Local-MIP 1), FJ 56 tries, Local-MIP 470640 steps, found false by none (2.46s, cap 6.00s)
+- Local-MIP の違反の行の最少: 5 (各回 [5] )
+- 根の local search の違反の最少: ['1.100e1']
+- repair:   repair: 11 violated rows, 91 free columns, remaining violation 1.100e1
+- 根の発見法: simple rounding none (0.0s)・ZI round none (0.0s)・rounding none (0.0s)・shifting none (0.0s)・int shifting none (0.0s)・trivial none (0.0s)・randomized rounding none (0.0s)・interior rounding none (0.3s)・root reduced cost none (0.0s)・LP face none (0.0s)・RENS none (0.6s)・RENS (LP before cuts) none (0.0s)・locks none (0.0s)・clique none (0.0s)・vbounds (loose) none (0.0s)・vbounds (tight) none (0.0s)・feasibility pump none (3.7s)・fractional diving none (0.6s)・vector length diving none (0.6s)・coefficient diving none (0.4s)・shift-and-propagate none (0.0s)・robust FJ none (2.5s)・local search none (0.9s)・repair none (0.0s)
+- RENS:   RENS: fixing rate 0.73 (target 0.80, 1 backtracks)
+- RENS:   no-incumbent RENS (sub-MIP depth 0) try 1: target 0.80, fixing rate 0.73, found false (4.34s)
+- RENS:   parallel sub-MIP (RENS): status Infeasible, nodes 0, objective None, 0.02s
+- RENS:   parallel sub-MIP (RENS (LP before cuts)): status Infeasible, nodes 0, objective None, 0.01s
+- FP: RHBUDGET: feasibility pump cap 1112 iterations (LP iterations so far 11236)
+- FP: root heuristic feasibility pump: none (3.72s)
+- ALNS-CP: {} | ALNS-CP summary: calls [0, 0, 0] solved [0, 0, 0] improved [0, 0, 0] d [0.500, 0.500, 0.500] avg gain [0.00e0, 0.00e0, 0.00e0]
+- LCGBANK: 25 回、最後: r 1.81s (bank 1.81s), hit false; LCG hits/n 0/25 tree 20/25; LCG 27.4s of 569.6s (583.31s)
+- SUBFIX: SUBFIX summary: dives 0 sub-MIPs 0 accepted 0 root-infeasible retries 0 below 0.1 0; success 0 (mean rate NaN), infeasible 0 (mean rate NaN)
+- LP:   interior rounding: 1 interior points, vertex true (0.29s)
+- LP probing: LP probing: root LP 0.90s (5973 iters, size 34863), tried 32, fixed 1, basis passed true, total 23862 iters 2.34s, ticks first 9.937e8 children 8.799e9
+- 暫定解: [] | 終わり: nodes 5709 open 993 lb 1.00000000e0 ub inf | 再スタート 0 [] | 注 []
+
+### physiciansched3-3 (physiciansched3-3_t4.log.gz)
+- 早い FJ/Local-MIP: presolve: early FJ/Local-MIP for the feasibility problem: 4 threads (FJ 3, Local-MIP 1), FJ 0 tries, Local-MIP 0 steps, found false by none (0.00s, cap 0.00s)
+- 早い FJ/Local-MIP: presolve: early FJ/Local-MIP for the feasibility problem: 4 threads (FJ 3, Local-MIP 1), FJ 3 tries, Local-MIP 7 steps, found true by FJ (0.00s, cap 0.06s)
+- Local-MIP の違反の行の最少: 1 (各回 [1] )
+- 根の発見法: simple rounding none (0.0s)・ZI round none (0.0s)・rounding none (0.0s)・shifting none (0.0s)・int shifting none (0.0s)・randomized rounding none (0.0s)・interior rounding none (3.8s)・root reduced cost none (0.0s)・LP face none (0.0s)・RENS none (33.5s)・locks none (0.0s)・clique none (0.0s)・vbounds (loose) none (0.0s)・vbounds (tight) none (0.0s)
+- RENS:   parallel sub-MIP (RENS): status Infeasible, nodes 0, objective None, 0.07s
+- ALNS-CP: {} | ALNS-CP summary: calls [0, 0, 0] solved [0, 0, 0] improved [0, 0, 0] d [0.500, 0.500, 0.500] avg gain [0.00e0, 0.00e0, 0.00e0]
+- LCGBANK: 0 回、最後: None
+- SUBFIX: SUBFIX summary: dives 0 sub-MIPs 0 accepted 0 root-infeasible retries 0 below 0.1 0; success 0 (mean rate NaN), infeasible 0 (mean rate NaN)
+- SUBFIX: SUBFIX summary: dives 0 sub-MIPs 0 accepted 0 root-infeasible retries 0 below 0.1 0; success 0 (mean rate NaN), infeasible 0 (mean rate NaN)
+- SUBFIX: SUBFIX summary: dives 1 sub-MIPs 2 accepted 0 root-infeasible retries 1 below 0.1 0; success 0 (mean rate NaN), infeasible 1 (mean rate 0.60)
+- SUBFIX: SUBFIX summary: dives 1 sub-MIPs 2 accepted 0 root-infeasible retries 1 below 0.1 0; success 0 (mean rate NaN), infeasible 1 (mean rate 0.60)
+- LP:   interior rounding: IPM (cost) failed (3.80s)
+- LP:   interior rounding: 0 interior points, vertex false (3.80s)
+- LP probing: LP probing: the first LP stopped: IterationLimit (1.77s, limit 30.00s)
+- LP probing: LP probing: the first LP stopped: IterationLimit (2.82s, limit 30.00s)
+- 暫定解: [(79.7, 3278505.0267, 'Local-MIP')] | 終わり: nodes 24 open 21 lb 2.58725401e6 ub 3.27850503e6 | 再スタート 0 [] | 注 []
+
+### rail01 (rail01_t4.log.gz)
+- 早い FJ/Local-MIP: presolve: early FJ/Local-MIP for the feasibility problem: 4 threads (FJ 3, Local-MIP 1), FJ 7 tries, Local-MIP 403408 steps, found false by none (4.01s, cap 6.00s)
+- Local-MIP の違反の行の最少: 40 (各回 [40] )
+- 根の発見法: simple rounding none (0.0s)・ZI round none (0.0s)・rounding none (0.0s)・shifting none (0.0s)・int shifting none (0.0s)・trivial none (0.4s)・randomized rounding none (0.1s)・interior rounding none (5.0s)・root reduced cost none (0.2s)・LP face none (0.1s)・RENS none (0.8s)・RENS (LP before cuts) none (0.1s)・locks none (0.1s)・clique none (0.3s)・vbounds (loose) none (0.0s)・vbounds (tight) none (0.0s)・feasibility pump none (9.2s)・fractional diving none (38.6s)・vector length diving none (38.6s)・shift-and-propagate none (0.0s)・robust FJ none (4.1s)
+- RENS:   RENS: fixing rate 0.80 (target 0.80, 0 backtracks)
+- RENS:   no-incumbent RENS (sub-MIP depth 0) try 1: target 0.80, fixing rate 0.80, found false (280.00s)
+- RENS:   parallel sub-MIP (RENS (LP before cuts)): status Infeasible, nodes 0, objective None, 0.11s
+- RENS:   parallel sub-MIP (RENS): status Infeasible, nodes 0, objective None, 0.59s
+- FP: RHBUDGET: feasibility pump cap 2542 iterations (LP iterations so far 154263)
+- FP: root heuristic feasibility pump: none (9.23s)
+- ALNS-CP: {} | ALNS-CP summary: calls [0, 0, 0] solved [0, 0, 0] improved [0, 0, 0] d [0.500, 0.500, 0.500] avg gain [0.00e0, 0.00e0, 0.00e0]
+- LCGBANK: 0 回、最後: None
+- SUBFIX: SUBFIX summary: dives 0 sub-MIPs 0 accepted 0 root-infeasible retries 0 below 0.1 0; success 0 (mean rate NaN), infeasible 1 (mean rate 0.50)
+- LP:   interior rounding: IPM (cost) failed (5.03s)
+- LP:   interior rounding: 0 interior points, vertex false (5.03s)
+- LP probing: LP probing: the first LP stopped: IterationLimit (0.09s, limit 30.00s)
+- 暫定解: [] | 終わり: nodes 4 open 3 lb -8.03661161e1 ub inf | 再スタート 0 [] | 注 []
+
+### rail02 (rail02_t4.log.gz)
+- 早い FJ/Local-MIP: presolve: early FJ/Local-MIP for the feasibility problem: 4 threads (FJ 3, Local-MIP 1), FJ 3 tries, Local-MIP 434432 steps, found false by none (4.35s, cap 6.00s)
+- Local-MIP の違反の行の最少: 40 (各回 [40] )
+- 根の発見法: simple rounding none (0.0s)・ZI round none (0.0s)・rounding none (0.0s)・shifting none (0.0s)・int shifting none (0.0s)・trivial none (0.3s)・randomized rounding none (0.2s)・interior rounding none (0.0s)・root reduced cost none (0.5s)・LP face none (0.1s)・RENS none (1.2s)・RENS (LP before cuts) none (0.1s)・locks none (0.4s)・clique none (0.3s)・vbounds (loose) none (0.0s)・vbounds (tight) none (0.0s)・feasibility pump none (12.9s)・fractional diving none (75.7s)・shift-and-propagate none (0.1s)・robust FJ none (4.4s)
+- RENS:   RENS: fixing rate 0.80 (target 0.80, 0 backtracks)
+- RENS:   no-incumbent RENS (sub-MIP depth 0) try 1: target 0.80, fixing rate 0.80, found false (307.42s)
+- RENS:   parallel sub-MIP (RENS (LP before cuts)): status Infeasible, nodes 0, objective None, 0.38s
+- RENS:   parallel sub-MIP (RENS): status Infeasible, nodes 0, objective None, 13.62s
+- FP: RHBUDGET: feasibility pump cap 2433 iterations (LP iterations so far 143345)
+- FP: root heuristic feasibility pump: none (12.87s)
+- ALNS-CP: {} | ALNS-CP summary: calls [0, 0, 0] solved [0, 0, 0] improved [0, 0, 0] d [0.500, 0.500, 0.500] avg gain [0.00e0, 0.00e0, 0.00e0]
+- LCGBANK: 0 回、最後: None
+- SUBFIX: SUBFIX summary: dives 0 sub-MIPs 0 accepted 0 root-infeasible retries 0 below 0.1 0; success 0 (mean rate NaN), infeasible 0 (mean rate NaN)
+- LP probing: LP probing: the first LP stopped: IterationLimit (0.17s, limit 30.00s)
+- 暫定解: [] | 終わり: nodes 4 open 3 lb -2.06092110e2 ub inf | 再スタート 0 [] | 注 []
+
+### rd-rplusc-21 (rd-rplusc-21_t1.log.gz)
+- 早い FJ/Local-MIP:   early FJ/Local-MIP (1 thread): FJ 1.39s (4.63s in ticks), Local-MIP 0.39s (1.37s in ticks), budget in ticks true
+- 早い FJ/Local-MIP: presolve: early FJ/Local-MIP for the feasibility problem: 1 threads (FJ 1, Local-MIP 1), FJ 7 tries, Local-MIP 5136 steps, found false by none (1.79s, cap 6.00s)
+- 根の local search の違反の最少: ['1.574e0']
+- repair:   repair: 19 violated rows, 51 free columns, remaining violation 7.766e-1
+- 根の発見法: simple rounding none (0.0s)・ZI round none (0.0s)・rounding none (0.0s)・shifting none (0.0s)・int shifting none (0.0s)・trivial none (0.0s)・randomized rounding none (0.0s)・interior rounding none (0.5s)・root reduced cost none (0.0s)・LP face none (0.0s)・RENS none (0.1s)・RENS (LP before cuts) none (0.0s)・feasibility pump none (4.2s)・fractional diving none (1.1s)・vector length diving none (1.4s)・coefficient diving none (0.8s)・shift-and-propagate none (0.0s)・locks none (0.0s)・clique none (0.0s)・vbounds (loose) none (0.0s)・vbounds (tight) none (0.0s)・robust FJ none (1.8s)・local search none (0.8s)・repair none (0.1s)
+- RENS:   RENS: fixing rate 0.82 (target 0.80, 0 backtracks)
+- RENS:   no-incumbent RENS (sub-MIP depth 0) try 1: target 0.80, fixing rate 0.82, found false (10.59s)
+- FP: RHBUDGET: feasibility pump cap 1022 iterations (LP iterations so far 2299)
+- FP: root heuristic feasibility pump: none (4.18s)
+- ALNS-CP: {} | ALNS-CP summary: calls [0, 0, 0] solved [0, 0, 0] improved [0, 0, 0] d [0.500, 0.500, 0.500] avg gain [0.00e0, 0.00e0, 0.00e0]
+- LCGBANK: 0 回、最後: None
+- SUBFIX: SUBFIX summary: dives 0 sub-MIPs 0 accepted 0 root-infeasible retries 0 below 0.1 0; success 0 (mean rate NaN), infeasible 0 (mean rate NaN)
+- LP:   interior rounding: 1 interior points, vertex true (0.41s)
+- LP probing: LP probing: root LP 0.46s (368 iters, size 407064), tried 2, fixed 0, basis passed false, total 779 iters 0.97s, ticks first 1.287e10 children 5.025e10
+- 暫定解: [] | 終わり: nodes 23678 open 6403 lb 1.00000000e2 ub inf | 再スタート 0 [] | 注 []
+
+### s100 (s100_t1.log.gz)
+- 根の発見法: 
+- ALNS-CP: {} | ALNS-CP summary: calls [0, 0, 0] solved [0, 0, 0] improved [0, 0, 0] d [0.500, 0.500, 0.500] avg gain [0.00e0, 0.00e0, 0.00e0]
+- LCGBANK: 0 回、最後: None
+- SUBFIX: SUBFIX summary: dives 0 sub-MIPs 0 accepted 0 root-infeasible retries 0 below 0.1 0; success 0 (mean rate NaN), infeasible 0 (mean rate NaN)
+- LP probing: LP probing: the first LP stopped: IterationLimit (1.71s, limit 30.00s)
+- 暫定解: [] | 終わり: nodes 0 open 0 lb inf ub inf | 再スタート 0 [] | 注 ['前処理の秒は終わりの差から']
+
+### square47 (square47_t4.log.gz)
+- 根の発見法: 
+- ALNS-CP: {} | ALNS-CP summary: calls [0, 0, 0] solved [0, 0, 0] improved [0, 0, 0] d [0.500, 0.500, 0.500] avg gain [0.00e0, 0.00e0, 0.00e0]
+- LCGBANK: 0 回、最後: None
+- SUBFIX: SUBFIX summary: dives 0 sub-MIPs 0 accepted 0 root-infeasible retries 0 below 0.1 0; success 0 (mean rate NaN), infeasible 0 (mean rate NaN)
+- LP probing: LP probing: the first LP stopped: IterationLimit (0.99s, limit 30.00s)
+- 暫定解: [] | 終わり: nodes 0 open 0 lb inf ub inf | 再スタート 0 [] | 注 ['前処理の秒は終わりの差から']
+
+### supportcase19 (supportcase19_t4.log.gz)
+- 根の発見法: 
+- ALNS-CP: {} | ALNS-CP summary: calls [0, 0, 0] solved [0, 0, 0] improved [0, 0, 0] d [0.500, 0.500, 0.500] avg gain [0.00e0, 0.00e0, 0.00e0]
+- LCGBANK: 0 回、最後: None
+- SUBFIX: SUBFIX summary: dives 0 sub-MIPs 0 accepted 0 root-infeasible retries 0 below 0.1 0; success 0 (mean rate NaN), infeasible 0 (mean rate NaN)
+- LP probing: LP probing: the first LP stopped: IterationLimit (0.66s, limit 30.00s)
+- 暫定解: [] | 終わり: nodes 0 open 0 lb inf ub inf | 再スタート 0 [] | 注 ['前処理の秒は終わりの差から']
+
+### supportcase22 (supportcase22_t4.log.gz)
+- 早い FJ/Local-MIP: presolve: early FJ/Local-MIP for the feasibility problem: 4 threads (FJ 3, Local-MIP 1), FJ 3 tries, Local-MIP 17600 steps, found false by none (2.96s, cap 6.00s)
+- Local-MIP の違反の行の最少: 1 (各回 [1] )
+- 根の発見法: simple rounding none (0.0s)・ZI round none (0.0s)・rounding none (0.0s)・shifting none (0.0s)・int shifting none (0.0s)・trivial none (0.3s)・randomized rounding none (0.2s)・interior rounding none (18.3s)・root reduced cost none (0.1s)・LP face none (0.0s)・RENS none (1.1s)・RENS (LP before cuts) none (0.0s)・locks none (1.4s)・clique none (0.0s)・vbounds (loose) none (0.0s)・vbounds (tight) none (0.0s)・feasibility pump none (17.2s)・fractional diving none (23.4s)・vector length diving none (22.9s)・shift-and-propagate none (0.2s)・robust FJ none (3.0s)
+- RENS:   RENS: fixing rate 0.93 (target 0.80, 0 backtracks)
+- RENS:   no-incumbent RENS (sub-MIP depth 0) try 1: target 0.80, fixing rate 0.93, found false (190.89s)
+- RENS:   parallel sub-MIP (RENS): status Infeasible, nodes 0, objective None, 1.47s
+- RENS:   parallel sub-MIP (RENS (LP before cuts)): status Infeasible, nodes 0, objective None, 1.44s
+- FP: RHBUDGET: feasibility pump cap 1199 iterations (LP iterations so far 19915)
+- FP: root heuristic feasibility pump: none (17.19s)
+- ALNS-CP: {} | ALNS-CP summary: calls [0, 0, 0] solved [0, 0, 0] improved [0, 0, 0] d [0.500, 0.500, 0.500] avg gain [0.00e0, 0.00e0, 0.00e0]
+- LCGBANK: 0 回、最後: None
+- SUBFIX: SUBFIX summary: dives 0 sub-MIPs 0 accepted 0 root-infeasible retries 0 below 0.1 0; success 0 (mean rate NaN), infeasible 1 (mean rate 0.50)
+- LP:   interior rounding: 1 interior points, vertex true (18.20s)
+- LP probing: LP probing: the first LP stopped: IterationLimit (0.38s, limit 30.00s)
+- 暫定解: [] | 終わり: nodes 4 open 2 lb 8.18181818e-2 ub inf | 再スタート 0 [] | 注 []
+
+### triptim1 (triptim1_t4.log.gz)
+- 早い FJ/Local-MIP: presolve: early FJ/Local-MIP for the feasibility problem: 4 threads (FJ 3, Local-MIP 1), FJ 6 tries, Local-MIP 117664 steps, found false by none (6.51s, cap 6.00s)
+- Local-MIP の違反の行の最少: 123 (各回 [123] )
+- 根の発見法: simple rounding none (0.0s)・ZI round none (0.0s)・rounding none (0.0s)・shifting none (0.0s)・int shifting none (0.0s)・trivial none (0.8s)・randomized rounding none (0.4s)・interior rounding none (4.8s)・root reduced cost none (0.2s)・LP face none (0.0s)・RENS none (4.6s)・RENS (LP before cuts) none (0.0s)・locks none (0.2s)・clique none (0.3s)・vbounds (loose) none (0.1s)・vbounds (tight) none (0.0s)・feasibility pump none (5.0s)・fractional diving none (13.6s)・vector length diving none (16.7s)・coefficient diving none (3.9s)・shift-and-propagate none (0.4s)・robust FJ none (6.5s)
+- RENS:   RENS: fixing rate 0.65 (target 0.80, 1 backtracks)
+- RENS:   no-incumbent RENS (sub-MIP depth 0) try 1: target 0.80, fixing rate 0.65, found false (58.85s)
+- RENS:   parallel sub-MIP (RENS): status Infeasible, nodes 0, objective None, 0.25s
+- RENS:   parallel sub-MIP (RENS (LP before cuts)): status Infeasible, nodes 0, objective None, 0.24s
+- FP: RHBUDGET: feasibility pump cap 1192 iterations (LP iterations so far 19261)
+- FP: root heuristic feasibility pump: none (4.95s)
+- ALNS-CP: {} | ALNS-CP summary: calls [0, 0, 0] solved [0, 0, 0] improved [0, 0, 0] d [0.500, 0.500, 0.500] avg gain [0.00e0, 0.00e0, 0.00e0]
+- LCGBANK: 0 回、最後: None
+- SUBFIX: SUBFIX summary: dives 0 sub-MIPs 0 accepted 0 root-infeasible retries 0 below 0.1 0; success 0 (mean rate NaN), infeasible 0 (mean rate NaN)
+- LP:   interior rounding: IPM (cost) failed (4.77s)
+- LP:   interior rounding: 0 interior points, vertex false (4.77s)
+- LP probing: LP probing: the first LP stopped: IterationLimit (0.44s, limit 30.00s)
+- 暫定解: [] | 終わり: nodes 4 open 3 lb 2.28680875e1 ub inf | 再スタート 0 [] | 注 []
+

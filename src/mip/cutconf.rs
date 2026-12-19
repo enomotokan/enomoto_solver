@@ -407,7 +407,7 @@ pub fn analyze(dom: &Domain, p: &MipProblem, start: &ConflictStart, max_len: usi
                 }
                 -p.row_lo[i]
             }
-            ConflictStart::Src(ConflictSrc::Col(_)) => f64::NAN,
+            ConflictStart::Src(ConflictSrc::Col(_)) | ConflictStart::Lits(_) => f64::NAN,
             ConflictStart::Proof(c, r) => {
                 for &(j, a) in c {
                     acc.add(j, a);

@@ -1,0 +1,14 @@
+HNFPRE: round 0 eq 10 int_eq 0 rat_skip 0 comps 0 done 0 gave_up 0 cols 0 rank 0 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: ROWDOM: 61 dominated sides of 1587 rows (49 rows dropped, 12 ranged rows lose one side), 31595 pairs compared (0.012s)
+SEPPROF restarts 0 rounds 25 (ms/round): round 96.2 | face prep 0.0 face LP 0.0 (0 solves, 0 used) | pool 0.1 select 0.5 add_rows 0.6 LP 10.7 remove 0.6
+SEPPROF restarts 0   sep@cur 85.4: setup 0.2 rows 2.8 zerohalf 0.0 clique 0.1 implbd 0.1 path_highs 44.4 path 14.1 tab_select 0.0 tab_btran_agg 5.9 tab_gen 17.7 mcf 0.0 finish(in) 13.2 | raw 14129 fin 12527
+SEPPROF restarts 0   sep@face 0.0: setup 0.0 rows 0.0 zerohalf 0.0 clique 0.0 implbd 0.0 path_highs 0.0 path 0.0 tab_select 0.0 tab_btran_agg 0.0 tab_gen 0.0 mcf 0.0 finish(in) 0.0 | raw 0 fin 0
+SEPPROF restarts 0   tableau (parallel form, main thread) per round: btran 0.0 aggregate 0.0 send wait 0.0 drain wait 0.0 | rows 0
+SEPPROF restarts 0   generate_cuts (this thread) per round: calls 8649 mean nnz 80 substituted 8649 raw 545 | subst 6.9 cmir 43.0 extcover 0.5 flowcover 7.8
+SEPPROF restarts 0   cands/chosen per round: rows 41.9/8.2 (face 0.0/0.0, chosen mean nnz 11) clique 12.7/1.2 (face 0.0/0.0, chosen mean nnz 4) implbd 2.2/2.2 (face 0.0/0.0, chosen mean nnz 2) path_highs 93.8/0.6 (face 0.0/0.0, chosen mean nnz 24) path 5.0/0.2 (face 0.0/0.0, chosen mean nnz 84) tableau 287.0/2.1 (face 0.0/0.0, chosen mean nnz 191)
+FACETIME root restarts 0 rounds 25: sep 2.07s (face 0.00s, 0 vertices), LP 0.27s, loop 2.52s, obj 1.2325158445e4
+MIP: RLPPU ROOTLPP: rounds 1, objective propagation would fix 0 (tightened 0), reduced costs of the current LP would fix 0, applied: fixed 0 (LP re-solves 0), cutoff 1.3497999987e4, thread 0
+MIP: MEMCAP: tid 0 limit 3820 MB peak rss 95 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: RCSTRONG: knapsack row (all threads, cumulative): calls 2, pruned 0, tightened 0, built 1 (mean length 27.0)
+{"status": "node_limit", "objective": 13498.00000000001, "bound": 12327.581834247563, "nodes": 1, "time": 11.189053180999508}

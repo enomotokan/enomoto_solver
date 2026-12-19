@@ -228,6 +228,12 @@ mod prof_phases {
     pub(super) static POOL_SHRANK: AtomicUsize = AtomicUsize::new(0);
     /// 実行不能行プールの大きさが前反復と同じだった回数。
     pub(super) static POOL_SAME: AtomicUsize = AtomicUsize::new(0);
+    /// 診断 (analysis/rootlp_iter_20261211 の 13 節): `x_B` の更新での入る列の結果 a_q の非零の数の和・フリップの結果の非零の数の和・
+    /// 非零行の一覧を使った回数・遅延ヒープで CHUZR を決めた回数
+    pub(super) static XB_ALPHA_NNZ: AtomicUsize = AtomicUsize::new(0);
+    pub(super) static XB_FLIP_NNZ: AtomicUsize = AtomicUsize::new(0);
+    pub(super) static XB_LIST_USED: AtomicUsize = AtomicUsize::new(0);
+    pub(super) static CHUZR_HEAP_USED: AtomicUsize = AtomicUsize::new(0);
     /// 選ばれた行について、維持している DSE 重みと真の値 `‖rho‖^2` を比較した回数。
     pub(super) static DSE_CHECKED: AtomicUsize = AtomicUsize::new(0);
     /// DSE 重みの相対誤差が 1% 未満だった回数。
@@ -263,6 +269,9 @@ mod prof_phases {
     /// 全カウンタを 0 に戻す(求解の開始時に呼ぶ)。
     pub(super) fn reset() {
         use std::sync::atomic::Ordering::Relaxed;
+        for c in [&XB_ALPHA_NNZ, &XB_FLIP_NNZ, &XB_LIST_USED, &CHUZR_HEAP_USED] {
+            c.store(0, Relaxed);
+        }
         for c in [
             &BTRAN,
             &PRICE,
@@ -379,6 +388,13 @@ mod prof_phases {
             "  avg_bfrt_flips/iter={:.3} avg_infeasible_pool/iter={:.1}",
             BFRT_FLIPS.load(Relaxed) as f64 / iters as f64,
             INFEASIBLE_POOL.load(Relaxed) as f64 / iters as f64
+        );
+        eprintln!(
+            "  xb_alpha_nnz/iter={:.1} xb_flip_nnz/iter={:.1} xb_list_used={:.1}% chuzr_heap_used={:.1}%",
+            XB_ALPHA_NNZ.load(Relaxed) as f64 / iters as f64,
+            XB_FLIP_NNZ.load(Relaxed) as f64 / iters as f64,
+            100.0 * XB_LIST_USED.load(Relaxed) as f64 / iters as f64,
+            100.0 * CHUZR_HEAP_USED.load(Relaxed) as f64 / iters as f64
         );
         {
             // ピボット順の再利用(`sparse_lu::factorize_reusing`): 試行回数・採用回数・試行時間・
@@ -647,7 +663,19 @@ fn bfrt_reached(w_r: Affine1, cum: Affine1, x_b_base_r: f64) -> bool {
         return slope_diff <= 0.0;
     }
     let base_diff = w_r.base - cum.base;
-    base_diff <= tunable!("ENOMOTO_T_PRIMAL_FEAS_TOL", PRIMAL_FEAS_TOL, f64) * w_r.base.abs().max(x_b_base_r.abs()).max(1.0)
+    // `ENOMOTO_SIMPLEX_BFRT_ABS` (既定、[`bfrt_abs_on`]): 許容を相対でなく絶対の主の実行可能の許容にする (HiGHS と同じ)
+    let scale = if bfrt_abs_on() { 1.0 } else { w_r.base.abs().max(x_b_base_r.abs()).max(1.0) };
+    base_diff <= tunable!("ENOMOTO_T_PRIMAL_FEAS_TOL", PRIMAL_FEAS_TOL, f64) * scale
+}
+
+/// `ENOMOTO_SIMPLEX_BFRT_ABS` (既定で使う、2026-12-12 から。`0`・`off` で前の相対の許容。analysis/rootlp_iter_20261211 の 14・16 節): BFRT のフリップを続けるかの判定
+/// ([`bfrt_reached`]) の許容を、`PRIMAL_FEAS_TOL` × max(|w_r|, |x_r|, 1) (相対) から `PRIMAL_FEAS_TOL` (絶対) にする。HiGHS
+/// (`HEkkDualRow::chooseFinal`) はフリップの変化の和が |δ| に届くまで (初めの値 1e-12、実質ちょうど) フリップを続ける。ns1760995 では
+/// 行 `-x8 + x132 <= 0` (x132 は上限 93917.44337、x8 の上限 93917.44328) で、x8 をフリップした残り 9.4e-5 を相対の許容 (1e-7 × 9.4e4 = 9.4e-3) で
+/// 「届いた」とみなし、費用のある x132 でなく x8 を主の歩み 9.4e4 で入れていた (HiGHS は x8 をフリップして x132 を入れ、双対の目的値が大きく進む)
+pub(crate) fn bfrt_abs_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_def!("ENOMOTO_SIMPLEX_BFRT_ABS", "1").is_some())
 }
 
 /// steepest-edge/Devex のスコア `Δ_i(M)^2 / w_i`(論文 5.4 節 Step 2(b) の行の重み付き選択を 6.1 節 (b') の辞書式比較に拡張したもの)の比較用表現。候補行では
@@ -821,6 +849,9 @@ fn refactorize(
     basis_pos: &[Option<usize>],
     prev: Option<&sparse_lu::FtLu>,
 ) -> Option<sparse_lu::FtLu> {
+    if refac_deadline_stop() {
+        return None;
+    }
     let r = super::basis_kernel::factorize_basis(std, basis_pos, prev);
     if r.is_none() {
         SINGULAR_BAILOUT.with(|f| f.set(true));
@@ -829,6 +860,28 @@ fn refactorize(
         }
     }
     r
+}
+
+/// `ENOMOTO_MIP_REFAC_DEADLINE` (既定 1、`0`・`off` で使わない。analysis/nodewarm_20261129 の 7 節): [`ExtControl`] の時刻の上限を過ぎたか、
+/// 止めの合図が立っていれば、再分解をせずに `None` を返し、打ち切りの理由を `TimeLimit` にする
+/// (手間の期限 `crate::ticks::over` は見ない: 木のノードの LP の手間の上限など決定的な上限で道筋が変わる。check_default の mik-250-20-75-4)
+/// (特異の印は立てない)。ns1644855 の根の LP は終わり近くで反復ごとに再分解が特異になり、巻き戻し ([`rollback_core`]、
+/// 再分解を最大 4 回) と閾値を上げた再分解を繰り返して 1 反復に数秒かかり、32 反復ごとの [`ext_check`] が 10 秒ほど届かず、
+/// 期限の後の巻き戻しで 18 秒を使って期限を 20〜26 秒過ぎていた。期限の前の道筋は変えない。
+fn refac_deadline_stop() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| env_def!("ENOMOTO_MIP_REFAC_DEADLINE", "1").is_some_and(|v| v != "0" && v != "off")) {
+        return false;
+    }
+    let Some(c) = EXT_CTRL.with(|x| x.get()) else { return false };
+    let past = c.deadline.is_some_and(|d| std::time::Instant::now() >= d) || crate::cancel::halted();
+    if past {
+        EXT_STOP.with(|x| x.set(ExtStop::TimeLimit));
+        if env_str!("ENOMOTO_DEBUG_EXT_ITERS").is_some() {
+            eprintln!("DEBUG_EXT: refactorize skipped after the deadline (ENOMOTO_MIP_REFAC_DEADLINE)");
+        }
+    }
+    past
 }
 
 thread_local! {
@@ -1156,6 +1209,17 @@ pub(crate) fn ext_nc_rec() -> NcRec {
     EXT_NC.with(|x| x.get())
 }
 
+thread_local! {
+    /// `ENOMOTO_MIP_DL_SLOW`: 直前の 32 反復の区切りの時刻と、その 32 反復が遅かったか
+    static DL_BLOCK: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+    static DL_SLOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn dl_slow_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_def!("ENOMOTO_MIP_DL_SLOW", "1").is_some())
+}
+
 fn ext_check(iter_idx: usize, stage_b: bool, bound: impl FnOnce() -> f64) -> bool {
     EXT_ITERS.with(|x| x.set(x.get() + 1));
     let Some(mut c) = EXT_CTRL.with(|x| x.get()) else { return false };
@@ -1191,8 +1255,12 @@ fn ext_check(iter_idx: usize, stage_b: bool, bound: impl FnOnce() -> f64) -> boo
     let mut bval: Option<f64> = None;
     if let Some((pr, last)) = EXT_PROG.with(|x| x.get()) {
         if iter_idx >= pr.from && (iter_idx - pr.from) % pr.window.max(1) == 0 {
-            // 段階 B でなければ双対の目的値が下界にならないので、そこで打ち切る (今までの反復の上限と同じ)
-            if !stage_b {
+            // 段階 B でなければ双対の目的値が下界にならないので、そこで打ち切る (今までの反復の上限と同じ)。
+            // `ENOMOTO_MIP_CUTLP_STAGEA` (2026-12-13 に既定に入れた、0・off で前の形。analysis/worse_dual2_20261212 の 16・17 節): 段階 A では進みを測れないので打ち切らず、
+            // 安全網の上限 (`ExtControl::iteration_limit`) まで続ける (leo1 は根のカットの 4 回目の LP が 1000 反復で段階 A のまま打ち切られ、
+            // カットを外して根のカットのループが 1.1 秒で終わっていた。HiGHS は 625 ラウンド回して根で 3.886e8 → 3.960e8)。
+            // 既定に入れた根拠: P58 + lcgproof の 60 秒の時間比 1T 1.000・4T 1.013 / 0.985 (種 1 / 2) で中立、判定の穴の直し、leo1 の根の下界 3.8958e8 → 3.8992e8
+            if !stage_b && env_def!("ENOMOTO_MIP_CUTLP_STAGEA", "1").is_none() {
                 EXT_STOP.with(|x| x.set(ExtStop::IterationLimit));
                 EXT_PROG_STOPPED.with(|x| x.set(Some((iter_idx, f64::NAN, f64::NAN))));
                 return true;
@@ -1216,6 +1284,25 @@ fn ext_check(iter_idx: usize, stage_b: bool, bound: impl FnOnce() -> f64) -> boo
             }
         }
     }
+    // `ENOMOTO_MIP_DL_SLOW` (既定オン、2026-11-30、`0` か `off` で前の形): 期限は 32 反復ごとに見るが、直前の 32 反復に 32 ms 以上かかった
+    // (1 反復 1 ms 以上の) LP では毎反復見る。neos-3402454-bohle (288 万行) の強分枝の子の LP は 1 反復約 0.18 秒で、32 反復ごとでは期限を
+    // 最大約 6 秒越え、4 スレッドの求解が 600 秒の上限で 607〜609 秒かかった (analysis/hang_20261129 の 8 節)。期限の前の道筋は変わらない
+    let slow_now = if iter_idx & 31 == 0 {
+        let now = std::time::Instant::now();
+        let slow = dl_slow_on() && DL_BLOCK.with(|b| b.replace(Some(now))).is_some_and(|t0| iter_idx > 0 && now.duration_since(t0).as_secs_f64() >= 0.032);
+        DL_SLOW.with(|x| x.set(slow));
+        false
+    } else {
+        DL_SLOW.with(|x| x.get())
+    };
+    if slow_now {
+        if let Some(d) = c.deadline {
+            if std::time::Instant::now() >= d {
+                EXT_STOP.with(|x| x.set(ExtStop::TimeLimit));
+                return true;
+            }
+        }
+    }
     if iter_idx & 31 == 0 {
         if let Some(d) = c.deadline {
             if std::time::Instant::now() >= d {
@@ -1230,7 +1317,10 @@ fn ext_check(iter_idx: usize, stage_b: bool, bound: impl FnOnce() -> f64) -> boo
             return true;
         }
     }
-    let due = iter_idx % 8 == 0 || bval.is_some();
+    // 試作 `ENOMOTO_T_EXT_CUTOFF_EVERY` (既定 8、INCRAUDIT 2026-12-11、analysis/hotspot_20261211/README.md 6 節の 6): 目的の上限 (カットオフ) で
+    // 打ち切るかを何反復おきに見るか。近道が使えない基底では、見るたびに BTRAN と全部の列の被約費用で下界を計り直す
+    // ([`lower_bound_from_basis`]、neos-911970 で 3.5%)。間隔を広げると打ち切る反復が遅れうる (道筋が変わる)
+    let due = iter_idx % tunable!("ENOMOTO_T_EXT_CUTOFF_EVERY", 8usize, usize).max(1) == 0 || bval.is_some();
     let main = stage_b && c.cutoff.is_finite() && due;
     // 診断: 読み直した値 (下げていない) を下界が越えた最初の反復を見積もる
     let shadow = stage_b && due && nc.is_some_and(|r| r.shadow < c.cutoff && r.shadow_hit.is_none());
@@ -1444,6 +1534,31 @@ thread_local! {
 /// 試作 `ENOMOTO_SIMPLEX_BFRT_GROUP=<文字>` (既定では使わない、analysis/lpwarm_20261118) の文字 `c` が有効か。
 /// `g`: BFRT を Harris の組ごとに進め、最後の組で |alpha| 最大を入れる。`z`: `Zero` (自由) の非基底列を入れるとき、最小添字でなく |alpha| 最大を選ぶ。
 /// `1` は `gz` と同じ。[`BFRT_GROUP_SCOPE`] が 1 なら `gz`、2 なら使わない
+/// 試作 `ENOMOTO_SIMPLEX_HARRIS_D` (既定では使わない、`=1` で使う。analysis/rootlp_iter_20261211 の 11 節): 双対単体法の比のテストの Harris の窓を、
+/// HiGHS (`HEkkDualRow::chooseFinal`) と同じく被約費用の空間の許容で取る: 組 = まだ見ていない候補のうち比が `min (比 + Td / |alpha|)` 以下のもの、
+/// `Td` = `HARRIS_RATIO_TOL` (1e-7、HiGHS の双対の実行可能の許容と同じ)。組ごとに BFRT を進め、最後の組の |alpha| 最大を入れる
+/// (`ENOMOTO_SIMPLEX_BFRT_GROUP=g` の作りに、`Td` と下のピボットの守りを足したもの。費用の摂動は残す)。今までの窓は比の空間で一定の幅 1e-7 なので、
+/// |alpha| の大きい候補では費用の摂動 (5e-7 × 最大の費用) の差が窓に埋もれ、摂動なしと同じ退化した道に入っていた (ns1760995・square47)。
+/// 全部の双対単体法 (木のノードの LP を含む) に効く
+pub(crate) fn harris_d_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_SIMPLEX_HARRIS_D").is_some_and(|v| v != "0" && v != "off"))
+}
+
+/// [`harris_d_on`] の `s` (`ENOMOTO_SIMPLEX_HARRIS_D=s`、analysis/rootlp_iter_20261211 の 12 節): 組の中で飛ばした候補の被約費用の符号の誤りを、
+/// HiGHS と同じく双対の許容 `Td` までは許し、費用をずらさない (越えたときだけ今までどおりずらす)。今までは誤りが 0 を少しでも越えると
+/// 費用をずらして 0 に戻していたので、ずらしが積もって仕上げの主単体法が長くなっていた (neos-827175)。HiGHS は許容の中の双対の実行不能を残し、
+/// 作り直しのときに許容を越えたものだけを直す (`HEkkDual::correctDual`)
+pub(crate) fn harris_d_tolerant() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| harris_d_on() && env_str!("ENOMOTO_SIMPLEX_HARRIS_D").is_some_and(|v| v.contains('s')))
+}
+
+thread_local! {
+    /// [`harris_d_on`] のピボットの守りで組の選びを使わなかった回数 (診断)
+    pub(crate) static HARRIS_D_GUARD: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 fn bfrt_group_mode(c: char) -> bool {
     static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     match BFRT_GROUP_SCOPE.with(|s| s.get()) {
@@ -1968,6 +2083,18 @@ thread_local! {
 pub(crate) fn request_stop_state(on: bool) {
     WANT_STOP_STATE.with(|w| w.set(on));
     LAST_STOP_STATE.with(|l| *l.borrow_mut() = None);
+}
+
+thread_local! {
+    /// 外部の打ち切り (時間・反復の上限) で止まったとき、そのときの基底の双対を [`take_bound_duals`] に残すか ([`request_stop_duals`])
+    static WANT_STOP_DUALS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `ENOMOTO_MIP_ROOTLP_SAFEBD` (既定で使う): 外部の打ち切り (時間・反復の上限) で主ループを抜けるとき、そのときの基底の
+/// 双対 `y = B^-T c_B` (真の費用、標準形の行) を [`take_bound_duals`] に残すかを設定する。MIP の LP ラッパーが、終わらなかった根の LP
+/// から正しい下界 (ラグランジュの下界) を作るために使う (analysis/rootlp_iter_20261211 の 6.2 節)
+pub(crate) fn request_stop_duals(on: bool) {
+    WANT_STOP_DUALS.with(|w| w.set(on));
 }
 
 /// 外部の打ち切りで止まったときの状態を取り出す ([`request_stop_state`])。
@@ -2817,6 +2944,11 @@ fn shift_degenerate_costs(std: &StdForm, nb_status: &[Option<NbStatus>], base: f
 #[allow(clippy::too_many_arguments)]
 /// 仕上げの主単体法 ([`super::run_phase2_incremental`]) が数値的に破綻して打ち切ったことを記録する
 /// ([`solve_slope_intercept_dual`] が同じ基底から安全モードで解き直す)。
+/// [`mark_restart_bailout`] の印を読んで消す (主単体法の試作 `ENOMOTO_LP_PRIMAL` が、第 2 段の関数の破綻検出の打ち切りを見分けるのに使う)
+pub(crate) fn take_restart_bailout() -> bool {
+    RESTART_BAILOUT.with(|f| f.replace(false))
+}
+
 pub(crate) fn mark_restart_bailout() {
     RESTART_BAILOUT.with(|f| f.set(true));
 }
@@ -5408,12 +5540,15 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
     let h2_td = tunable!("ENOMOTO_T_SIMPLEX_H2_TD", 1e-8, f64);
     let mut harris2_skip: Vec<usize> = Vec::new();
     // 試作 `ENOMOTO_SIMPLEX_BFRT_GROUP` (既定では使わない、analysis/lpwarm_20261118): BFRT を Harris の組ごとに進める (主ループの比のテスト)
-    let bfrt_group_on = bfrt_group_mode('g');
+    // 試作 `ENOMOTO_SIMPLEX_HARRIS_D` ([`harris_d_on`]): 同じ組の形を、Harris の許容を被約費用の空間の `HARRIS_RATIO_TOL` で取って使う (摂動は残す)
+    let harris_d = harris_d_on();
+    let harris_d_s = harris_d_tolerant();
+    let bfrt_group_on = bfrt_group_mode('g') || harris_d;
     // `ENOMOTO_SIMPLEX_RETRY_ZMAX` (2026-11-27 から既定、`=0`・`off` で使わない。analysis/lpgap_20261126/README.md 8 節): 破綻の後の解き直し (`safe_pivot`) では、
     // `Zero` 列も |alpha| 最大で選ぶ (`z` と同じ)。解き直しは極小の軸を避けるための回なのに、`Zero` 列だけは最小添字で |alpha| = 1e-9 の列を
     // 入れ続け、特異な基底の巻き戻しを繰り返して「50 回続けて捨てた」で終わり、LP 全体が `NotSolved` になっていた (supportcase42 の LP 緩和)
     let zero_pick_alpha = bfrt_group_mode('z') || (safe_pivot && env_def!("ENOMOTO_SIMPLEX_RETRY_ZMAX", "1").is_some_and(|v| v != "0" && v != "off"));
-    let bg_td = tunable!("ENOMOTO_T_SIMPLEX_BG_TD", 1e-9, f64);
+    let bg_td = if harris_d && env_str!("ENOMOTO_T_SIMPLEX_BG_TD").is_none() { HARRIS_RATIO_TOL } else { tunable!("ENOMOTO_T_SIMPLEX_BG_TD", 1e-9, f64) };
     let mut group_buf: Vec<Cand> = Vec::new();
     let mut group_rest: Vec<Cand> = Vec::new();
     let mut diag_h2_shifts = 0usize;
@@ -5809,6 +5944,10 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 LAST_STOP_STATE.with(|l| *l.borrow_mut() = Some((basis.clone(), dse.w.clone(), hint)));
                 LAST_DSE_AGE.with(|c| c.set(dse_age0.saturating_add(ext_iterations() - dse_age_it0)));
             }
+            // `ENOMOTO_MIP_ROOTLP_SAFEBD`: 止めたときの基底の双対を残す (下界の値は呼ぶ側が元の費用・境界で安全側に計算し直す)
+            if WANT_STOP_DUALS.with(|w| w.get()) && matches!(ext_stop(), ExtStop::TimeLimit | ExtStop::IterationLimit) {
+                let _ = lower_bound_from_basis(std, &basis, &lu);
+            }
             return None; // 外部の打ち切り条件 (分枝限定法の LP)
         }
         if let Some(sb) = &shared_bound {
@@ -5960,6 +6099,9 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             });
             shortlist_ready = true;
             chuzr_heap_ready = true;
+            if profile_phases {
+                prof_phases::CHUZR_HEAP_USED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
         }
         // 短縮リストが有効でプールが十分大きければ、リスト内の最良行がカットを超えるかを試す。
         if shortlist_active && shortlist_was_valid && infeasible_rows.rows.len() > CHUZR_SHORTLIST_MIN_POOL_FACTOR * shortlist_k {
@@ -7061,6 +7203,12 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                         best = idx;
                     }
                 }
+                // `ENOMOTO_SIMPLEX_HARRIS_D` のピボットの守り: 最後の組の |alpha| 最大が小さい (`ENOMOTO_T_SIMPLEX_HW_SMALL`、既定 1e-6) なら組の選びを使わず、
+                // 今までの比の空間の Harris (パス 2) で選ぶ (窓が |alpha| の小さい候補ほど広くなるので、小さい軸だけの組になりうる)
+                if harris_d && !bfrt_group_mode('g') && group_buf[best].hat_alpha.abs() < hw_small {
+                    HARRIS_D_GUARD.with(|c| c.set(c.get() + 1));
+                    break;
+                }
                 final_pick = Some((best, end));
                 break;
             }
@@ -7753,6 +7901,11 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         // 非ゼロ行を昇順に列挙し、それだけを走査する。`0..m` 走査と同じ行を同じ順に訪れるので、
         // `x_B` の値も `InfeasibleRows` の変更順(chuzr のタイブレークに効く)もビット単位で同一。
         // `None` なら全行走査。
+        if profile_phases {
+            use std::sync::atomic::Ordering::Relaxed;
+            prof_phases::XB_ALPHA_NNZ.fetch_add(alpha_nnz, Relaxed);
+            prof_phases::XB_FLIP_NNZ.fetch_add(if combined_pending { combined_nnz } else { 0 }, Relaxed);
+        }
         let xb_list_len: Option<usize> = {
             let est = alpha_nnz + if combined_pending { combined_nnz } else { 0 };
             if (est as f64) <= tunable!("ENOMOTO_T_XB_LIST_DENSITY", XB_LIST_DENSITY, f64) * m as f64 {
@@ -7814,6 +7967,9 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 0
             }
         };
+        if profile_phases && xb_list_len.is_some() {
+            prof_phases::XB_LIST_USED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         timed!(profile_phases, prof_phases::XB_UPDATE, {
             if xb_par_threads > 0 {
                 let list = xb_list_len.map(|k| &xb_rows[..k]);
@@ -7942,7 +8098,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         // 被約費用・フリップの数・この反復の後の主実行不能の行の数を出す
         if iterlog_on() {
             eprintln!(
-                "ITERLOG it={iter_idx} r={r} out={} q={q} {} alpha={alpha_q:.3e} theta={theta_base:.3e} dj={dj_q:.3e} xr={:.3e} flips={} inf={} w_r={:.3e}",
+                "ITERLOG it={iter_idx} r={r} out={} q={q} {} alpha={alpha_q:.3e} theta={theta_base:.3e} dj={dj_q:.3e} xr={:.3e} flips={} inf={} w_r={:.3e} aq={alpha_nnz}",
                 basis[r],
                 if q < n_orig { "col" } else { "slack" },
                 x_r.base,
@@ -8209,10 +8365,12 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             }
         });
         // 試作 `ENOMOTO_SIMPLEX_HARRIS2`: 飛ばした候補の被約費用が符号を誤ったら費用をずらして 0 に戻す
+        // `ENOMOTO_SIMPLEX_HARRIS_D=s` ([`harris_d_tolerant`]): 組の許容 `bg_td` までの符号の誤りは残す (費用をずらさない)
+        let h2_tol = if harris_d_s { bg_td } else { 0.0 };
         for &j in &harris2_skip {
             let bad = match nb_status[j] {
-                Some(NbStatus::Lower) => d[j] < 0.0,
-                Some(NbStatus::Upper) => d[j] > 0.0,
+                Some(NbStatus::Lower) => d[j] < -h2_tol,
+                Some(NbStatus::Upper) => d[j] > h2_tol,
                 _ => false,
             };
             if bad {
@@ -8848,6 +9006,14 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
     let mut flip_restarted = false;
     // 主単体法への引き継ぎから双対ループへ戻った回数 (cont1 策2)。
     let mut handoff_rounds = 0usize;
+    // `ENOMOTO_T_DUAL_RANGE_CHECK` (既定 1、`0` で前の形。analysis/smallcoef_20261211 の 4.1 節の A2。P58 で 1T は中立 (1.001)、
+    // 4T の 1 回目の 1.059 は取り直しで 1.004 (同じ版どうしの揺れ 0.976) と揺れだったので既定にした (7 節)): 最適の判定は尺度付けの後の
+    // 被約費用 d'_j を絶対の `TOL` と比べるので、費用の小さい列で係数の大きい列 (尺度 d_j が小さい) は元の尺度で向きの誤った被約費用が
+    // あっても「最適」になる (fuzz_smallcoef 種 1404: 費用 −1e-6・係数 71240 の列が d'_j ≈ 1e-11 で動かない)。幅の有限な非基底の列で、
+    // 被約費用に幅を掛けた目的の改善の上限 |d'_j| (ub'_j − lb'_j) (尺度によらず元の問題と同じ値) が `TOL` を越えるものを反対側の境界へ
+    // 反転して、このループ (真の被約費用) を続ける。反転は `HANDOFF_MAX_ROUNDS` 回まで (越えたら前の形のとおり今の点を返す)
+    let range_check = tunable!("ENOMOTO_T_DUAL_RANGE_CHECK", 1usize, usize) != 0;
+    let mut range_rounds = 0usize;
 
     // 作業 #5 M2 (主ループの `infeas_check!` と同じ考え): 実行不能を結論する直前に、(1) 更新済みの分解なら
     // 再分解してやり直し、(2) Farkas の証明([`infeasibility_certified`]、真の境界)が成り立たなければ LU の閾値を
@@ -9062,6 +9228,43 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
                     }
                 }
                 eprintln!("DEBUG_EXT: true-cost dual infeasibility: max abs {amax:.3e}, max rel to |c|+sum|a y| {rmax:.3e}, #rel>1e-12/1e-10/1e-8/1e-6 = {cnt:?}");
+            }
+            // A2 (`range_check`、上の宣言を参照): 許容 (`dual_tol`) の内でも、幅いっぱいに動かすと目的が `TOL` を越えて良くなる列
+            if true_dual_feasible && range_check && range_rounds < HANDOFF_MAX_ROUNDS {
+                let range_flips: Vec<usize> = (0..n_total)
+                    .filter(|&j| {
+                        let (lo, hi) = (std.lb[j], std.ub[j]);
+                        if !(lo.is_finite() && hi.is_finite()) || lo == hi {
+                            return false;
+                        }
+                        let noise = round_k * d_mag[j];
+                        match nb_status[j] {
+                            Some(NbStatus::Lower) => true_d[j] < -noise && -true_d[j] * (hi - lo) > TOL,
+                            Some(NbStatus::Upper) => true_d[j] > noise && true_d[j] * (hi - lo) > TOL,
+                            _ => false,
+                        }
+                    })
+                    .collect();
+                if !range_flips.is_empty() {
+                    if env_str!("ENOMOTO_DEBUG_EXT_ITERS").is_some() {
+                        eprintln!("DEBUG_EXT: polish range-check flips={} round={range_rounds} at polish_iter={iter_idx}", range_flips.len());
+                    }
+                    for &j in &range_flips {
+                        nb_status[j] = Some(match nb_status[j] {
+                            Some(NbStatus::Lower) => NbStatus::Upper,
+                            _ => NbStatus::Lower,
+                        });
+                    }
+                    range_rounds += 1;
+                    d.copy_from_slice(&true_d);
+                    pivot_log.clear();
+                    pivot_flips.clear();
+                    lu.solve_into(&compute_rhs_plain(std, nb_status), &mut lu_scratch, &mut x_b);
+                    noise_feasible.fill(false);
+                    infeasible_rows.rebuild(m, |i| row_infeasible_plain(std, basis, &x_b, &noise_feasible, i, tol_floor));
+                    stall_count = 0;
+                    continue;
+                }
             }
             let mut t = super::Tableau { std, basis: basis.to_vec(), basis_pos: basis_pos.to_vec(), nb_status: nb_status.to_vec(), x };
             if true_dual_feasible {

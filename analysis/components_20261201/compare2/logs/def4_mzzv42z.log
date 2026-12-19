@@ -1,0 +1,28 @@
+Presolve: 10460 rows, 11717 columns -> 7605 rows, 7808 columns (11.34s)
+Root LP: the two-phase method finished first (0.72s)
+Root LP: objective -2.1476984160e4 (0.73s)
+Root cuts: objective -2.1476984160e4 -> -2.0741581616e4, 471 cuts in the LP (4.69s)
+Restart 1: 206 of 11717 integer columns newly fixed at the root (8.03s)
+Presolve: 6968 rows, 7308 columns -> 6159 rows, 6373 columns (3.25s)
+Root LP: the two-phase method finished first (1.51s)
+Root LP: objective -2.0732049267e4 (1.68s)
+Root cuts: objective -2.0732049267e4 -> -2.0708777417e4, 115 cuts in the LP (4.81s)
+     time      nodes      open        best bound         incumbent       gap
+     5.8s          1         0    -2.070600000e4                 -         -
+    11.3s          7         2    -2.070600000e4                 -         -
+    16.9s        106        13    -2.070600000e4                 -         -
+    22.0s        391        48    -2.070400000e4                 -         -
+    28.9s        604        23    -2.068000000e4    -2.054000000e4     0.68%
+    30.8s        632         0    -2.054000000e4    -2.054000000e4     0.00%
+RESULT {"status": "optimal", "objective": -20540.0, "best_bound": -20540.0, "nodes": 632, "root_bound": -20706.74707865191, "first_solution_time": 11.646413821, "first_solution_objective": 0.0, "time": 53.90987796100126}
+HNFPRE: round 0 eq 3136 int_eq 3136 rat_skip 0 comps 42 done 42 gave_up 0 cols 7656 rank 3135 fixes 0 congs 2 (gen 2, tighten 0, max_mod 40) infeasible false (0.006s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+HNFPRE: round 0 eq 2867 int_eq 2691 rat_skip 0 comps 44 done 44 gave_up 0 cols 6251 rank 2687 fixes 2 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.007s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 2 columns
+HNFPRE: round 1 eq 2666 int_eq 2666 rat_skip 0 comps 44 done 44 gave_up 0 cols 6225 rank 2661 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.005s) gave_up_why 0/0/0
+HNFPRE: round 1 tightened 0 columns
+MIP: MEMCAP: tid 1 limit 11727 MB peak rss 826 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: MEMCAP: tid 2 limit 11727 MB peak rss 826 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: MEMCAP: tid 3 limit 11727 MB peak rss 826 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: MEMCAP: tid 0 limit 11727 MB peak rss 826 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: RCSTRONG: knapsack row (all threads, cumulative): calls 1452, pruned 0, tightened 6558, built 8 (mean length 869.8)

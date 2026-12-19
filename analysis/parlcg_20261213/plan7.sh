@@ -1,0 +1,14 @@
+#!/bin/bash
+# plan7: DET1T の `P` に前処理の LCG の葉の LP の同時実行の止め (`no_race`、10 節) を足した確かめ (2026-12-13)。
+# 形: dq = 新しい既定、dqr = dq の繰り返し (決定性)、dw = 前の形 (onilkW)。P58 + lcgproof・4T・種 1・60 秒
+# リポジトリの根から: bash analysis/parlcg_20261213/plan7.sh。止まったら同じコマンドで続きから
+set -u
+export OPENBLAS_NUM_THREADS=1
+export PYTHONPATH=${HS116:-/root/hs116}
+for k in $(env | grep -o "^ENOMOTO_[A-Z0-9_]*"); do unset $k; done
+cd "$(dirname "$0")/../.."
+D=analysis/parlcg_20261213
+mapfile -t P < <({ cat analysis/rowsymh_20261210/p58.txt; tr " " "\n" < analysis/eqlit_20261209/lcgproof.txt; } | awk 'NF && !s[$1]++')
+a=(); for p in "${P[@]}"; do for t in dq dqr dw; do a+=("$p:4:1:$t"); done; done
+OUT=res7_p58l.jsonl TL=60 python3 $D/run.py "${a[@]}"
+echo all-done-plan7

@@ -1,0 +1,1484 @@
+MIP: VUBAGG 0 columns x = y from variable upper bound rows (0.00s)
+MIP_FOLD: integer groups: 0 accepted, 0 rejected (V_R rows 486; rejected for V_R 0, non-±1 0, TU 0; net true accepted by net 0 work 0 over 0, panics 0, cert fails 0)
+MIP_FOLD: no fold (n 535 m 486) in 0.006s (reason line 526, ratio 0.995)
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: rows 486 -> 486, free columns 511 -> 511, nonzeros 4931 -> 3194, postsolve steps 0 (parallel columns merged: 0 integer, 0 continuous)
+MIP: early probing: 64 probed, 0 of 511 free columns fixed (0.00s), not used
+MIP:   VB01: 0 bound nodes in the implication graph < 0.65 x 300 free integer columns: not used
+MIP: VBCLQ e: before the LP probing: no solution (0.00s)
+MIP: LP probing pass 1: 171 candidates, 0 fixings (16 LPs, 419 iters, 0.05s)
+MIP: LP probing: tried 8 columns, fixed 0, LP 6.8149850150e-4 -> 6.8149850150e-4 (16 LPs, 419 iters, 0.05s, PREPAR 4 threads, 1 windows)
+MIP: LP probing: root LP 0.02s (471 iters, size 4215), tried 8, fixed 0, basis passed false, total 890 iters 0.05s, ticks first 1.563e7 children 4.137e7
+MIP: enumeration presolve (after probing): 0 rows, 0 solutions, 0 fixed, 0 bounds tightened, 0 equivalent pairs, 0 new conflict pairs (0.00s)
+MIP: probing: 300 of 300 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 0 implications (0.02s, cpu 0.00s, work 0, pwork 98080, chg 0)
+MIP: probing: PREPAR 4 threads, 3 windows, 300 of 300 probes from the windows
+MIP: probing: 0 equivalent binary pairs
+MIP: ENUM_WHERE=loop: round 1: 0 fixed, 0 tightened, 0 new equivalent pairs, 0 new conflict pairs (0.02s)
+MIP: presolve: 0 dominated binaries fixed (0.00s)
+MIP: presolve: sparsified 0 rows (late)
+MIP: sparsify-late stats m 486 n 535 bincols 300 changed 0 binonly 0 shrunk<=1 0 nnz 3194 -> 3194 gate 0.000 (f 0.000 b 0.000)
+MIP: presolve: DUALEQ made 0 rows equations (0 with two columns) (late, 0.00s)
+HNFPRE: round 0 eq 1 int_eq 0 rat_skip 0 comps 0 done 0 gave_up 0 cols 0 rank 0 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 300
+MIP: clique extension: 0 rows extended, 0 nonzeros added, 0 columns fixed, 0 duplicate and 0 dominated rows removed (0 edges, 0.00s)
+MIP: ROWCLEAN: dropped 0 of 486 rows implied by the column bounds (0.000s)
+MIP: SMS: 0 machines (0 jobs), 0 position rows added
+MIP: DEPDROP s: no dependent equations (0.000s)
+MIP: ROWDOM: 0 dominated sides of 486 rows (0 rows dropped, 0 ranged rows lose one side), 0 pairs compared (0.000s)
+MIP: symmetry: SYMSIGN true SYMSCALE false: flipped 1, scaled 0, tie rows doubled 0 of 486 rows for the detection
+MIP: symmetry: refinement 0.00s, work 22227 (ENOMOTO_MIP_HO6_SYMWORK: not counted in the caps)
+MIP: symmetry: refinements stopped by the iteration cap 0 of 1 (ENOMOTO_MIP_HO6_SYMREFINE true)
+MIP: symmetry: none (0.00s, work 22227, search 0, verify 0, detect 0.00s, refine 0.00s, log work 109089)
+MIP: objective step with implied integers: None (without: None); costed non-integer columns 185 (e.g. [(350, 0.00134, 0.0, 1.0, 1), (351, 0.00045, 0.0, 1.0, 1), (352, 0.00045, 0.0, 1.0, 1), (353, 0.00045, 0.0, 1.0, 1), (354, 0.00045, 0.0, 1.0, 1)])
+MIP: OBJINT c: lattice None (offset 0.0000000000e0), step None
+MIP: fixed-charge check: vb rows 0 of 486, continuous with vb 0 of 211
+MIP: root LP basis from the presolve LP probing: none
+MIP: solving the root LP (0.00s)
+MIP: FJ problem (FJ_P3): rows 486 -> 486, free columns 511 -> 511, 0 continuous bounds tightened (0.00s)
+MIP: root LP 6.8149850150e-4 (471 iters, 0.02s)
+MIP: root LP size: rows 486, free columns 511, nonzeros 3194
+MIP: root LP work: 0.015628 tick-s (471 iters, 0.016s)
+MIP: LCGGAP: root LP dual degeneracy d 0.0000 (basic + zero reduced cost / rows 0.8951)
+MIP: fixed-integer LP dual check: c x 2.2268761239e-1, dual bound 6.8149850150e-4 -> solve
+MIP:   global fixed integers 0 of 300 (newly 0 since the root LP)
+MIP: new incumbent 2.2268761239e-1 at node 0 (0.02s) [tree]
+MIP: fixed-charge check: vb rows 0 of 486, continuous with vb 0 of 211
+MIP: fixed-charge check: vb rows 0 of 486, continuous with vb 0 of 211
+CUTMIX types restarts 0 m 486 n 511 vbrow 0.000 vbcol 0.000 fc 0 fcnode 0 cont 0.413 genint 0.000 knap 0.000 knaptight 0.000 knapgub 0.000 knapgubcol 0.000 mixknap 0.000 setp 0.000 introw 0.000 intsmall 0.000 flow 0.002
+CLQSIG s 0.0000 sp 0.0000 ed 0.0000 fr 0.0000 vi 0.0000 (rows 486 bin 300 edges 0 frac 171) a 1.8 b 0.41 f 0.3234
+MIP: clique sigmoid: f 0.3234, clique cuts per root round 32
+MIP: fixed-charge check: vb rows 0 of 486, continuous with vb 0 of 211
+MIP: robust cut LP cap: size false, double false, progress true
+MIP: Local-MIP solution accepted false (0.02s)
+MIP: fixed-charge check: vb rows 0 of 486, continuous with vb 0 of 211
+MIP: fixed-charge check: vb rows 0 of 486, continuous with vb 0 of 211
+MCF detect: rows 486 cols 535 | flow cands 1 flow rows 0 commodities 0 cap cands 0 arcs 0 nodes 0 incons 0.00 undirected | fail 'flow' | networks [] fc_network false | repaired 0 (base fail '') | hidden 0 nets 0 nodes, incons dropped 0 | 0.000s
+MIP: cut selection probe: compared at 6 rounds (full), probe wall 0.29s (budget 3.0s)
+MIP: cut selection probe (6 rounds): default 72 cuts gain 5.131045e-2 (0.10s), pool 96 cuts gain 4.574055e-2 (0.13s) -> default (rule rate, probe 0.23s in total, 0.31s)
+MIP: cut round 0: clique extension of cuts: 23 set packing cuts, 0 extended by 0 literals (31 literals with cut edges)
+MIP: cut round 0: 23 cuts (of 864, sep 0.02s, LP 62 iters), LP rows 509 (cut rows mean nnz 2), obj 1.8513817849e-2 (0.33s)
+MIP: OBJPROBE r: round 0: randomized rounding none (incumbent Some(0.22268761238761287) -> Some(0.22268761238761287), 0.00s, 0.33s)
+MIP: Local-MIP solution accepted false (0.33s)
+MIP: Local-MIP solution accepted false (0.33s)
+MIP: Local-MIP solution accepted false (0.33s)
+MIP: Local-MIP solution accepted false (0.33s)
+MIP: cut round 1: root cut time cap check: clock 0.019s of cap 6.00s (min rounds 8)
+MIP: cut round 1: clique extension of cuts: 8 set packing cuts, 0 extended by 0 literals (40 literals with cut edges)
+MIP: cut round 1: 9 cuts (of 1012, sep 0.02s, LP 36 iters), LP rows 516 (cut rows mean nnz 2), obj 2.3425950716e-2 (0.35s)
+MIP: OBJPROBE r: round 1: randomized rounding none (incumbent Some(0.22268761238761287) -> Some(0.22268761238761287), 0.00s, 0.35s)
+MIP: cut round 2: root cut time cap check: clock 0.037s of cap 6.00s (min rounds 8)
+MIP: cut round 2: clique extension of cuts: 12 set packing cuts, 0 extended by 0 literals (53 literals with cut edges)
+MIP: cut round 2: 13 cuts (of 853, sep 0.02s, LP 21 iters), LP rows 529 (cut rows mean nnz 2), obj 3.1472383866e-2 (0.37s)
+MIP: OBJPROBE r: round 2: randomized rounding none (incumbent Some(0.22268761238761287) -> Some(0.22268761238761287), 0.00s, 0.37s)
+MIP: cut round 3: root cut time cap check: clock 0.056s of cap 6.00s (min rounds 8)
+MIP: cut round 3: clique extension of cuts: 6 set packing cuts, 0 extended by 0 literals (59 literals with cut edges)
+MIP: cut round 3: 7 cuts (of 804, sep 0.02s, LP 22 iters), LP rows 536 (cut rows mean nnz 2), obj 3.6376412009e-2 (0.38s)
+MIP: OBJPROBE r: round 3: randomized rounding none (incumbent Some(0.22268761238761287) -> Some(0.22268761238761287), 0.00s, 0.39s)
+MIP: cut round 4: root cut time cap check: clock 0.074s of cap 6.00s (min rounds 8)
+MIP: cut round 4: clique extension of cuts: 9 set packing cuts, 0 extended by 0 literals (69 literals with cut edges)
+MIP: cut round 4: 9 cuts (of 698, sep 0.02s, LP 23 iters), LP rows 545 (cut rows mean nnz 2), obj 4.1289570955e-2 (0.40s)
+MIP: OBJPROBE r: round 4: randomized rounding none (incumbent Some(0.22268761238761287) -> Some(0.22268761238761287), 0.00s, 0.40s)
+MIP: cut round 5: root cut time cap check: clock 0.092s of cap 6.00s (min rounds 8)
+MIP: cut round 5: clique extension of cuts: 11 set packing cuts, 0 extended by 0 literals (80 literals with cut edges)
+MIP: cut round 5: 11 cuts (of 682, sep 0.02s, LP 19 iters), LP rows 556 (cut rows mean nnz 2), obj 5.1991949104e-2 (0.42s)
+MIP: OBJPROBE r: round 5: randomized rounding none (incumbent Some(0.22268761238761287) -> Some(0.22268761238761287), 0.00s, 0.42s)
+MIP: cut round 6: root cut time cap check: clock 0.111s of cap 6.00s (min rounds 8)
+MIP: cut round 6: clique extension of cuts: 4 set packing cuts, 0 extended by 0 literals (84 literals with cut edges)
+MIP: cut round 6: 4 cuts (of 640, sep 0.01s, LP 6 iters), LP rows 560 (cut rows mean nnz 2), obj 5.4224102956e-2 (0.44s)
+MIP: OBJPROBE r: round 6: randomized rounding none (incumbent Some(0.22268761238761287) -> Some(0.22268761238761287), 0.00s, 0.44s)
+MIP: cut round 7: root cut time cap check: clock 0.129s of cap 6.00s (min rounds 8)
+MIP: cut round 7: clique extension of cuts: 3 set packing cuts, 0 extended by 0 literals (87 literals with cut edges)
+MIP: cut round 7: 3 cuts (of 635, sep 0.02s, LP 12 iters), LP rows 563 (cut rows mean nnz 2), obj 5.6252580948e-2 (0.45s)
+MIP: OBJPROBE r: round 7: randomized rounding none (incumbent Some(0.22268761238761287) -> Some(0.22268761238761287), 0.00s, 0.46s)
+MIP: cut round 8: root cut time cap check: clock 0.148s of cap 6.00s (min rounds 8)
+MIP: cut round 8: clique extension of cuts: 3 set packing cuts, 0 extended by 0 literals (90 literals with cut edges)
+MIP: cut round 8: 3 cuts (of 641, sep 0.02s, LP 8 iters), LP rows 564 (cut rows mean nnz 2), obj 5.8228725485e-2 (0.47s)
+MIP: OBJPROBE r: round 8: randomized rounding none (incumbent Some(0.22268761238761287) -> Some(0.22268761238761287), 0.00s, 0.47s)
+MIP: cut round 9: root cut time cap check: clock 0.166s of cap 6.00s (min rounds 8)
+MIP: cut round 9: clique extension of cuts: 4 set packing cuts, 0 extended by 0 literals (94 literals with cut edges)
+MIP: cut round 9: 4 cuts (of 638, sep 0.02s, LP 35 iters), LP rows 567 (cut rows mean nnz 2), obj 6.0721024430e-2 (0.49s)
+MIP: OBJPROBE r: round 9: randomized rounding none (incumbent Some(0.22268761238761287) -> Some(0.22268761238761287), 0.00s, 0.49s)
+MIP: cut round 10: root cut time cap check: clock 0.186s of cap 6.00s (min rounds 8)
+MIP: cut round 10: clique extension of cuts: 8 set packing cuts, 0 extended by 0 literals (101 literals with cut edges)
+MIP: cut round 10: 8 cuts (of 577, sep 0.02s, LP 9 iters), LP rows 561 (cut rows mean nnz 2), obj 6.6525472709e-2 (0.51s)
+MIP: cut round 11: root cut time cap check: clock 0.202s of cap 6.00s (min rounds 8)
+MIP: cut round 11: clique extension of cuts: 2 set packing cuts, 0 extended by 0 literals (103 literals with cut edges)
+MIP: cut round 11: 2 cuts (of 536, sep 0.02s, LP 21 iters), LP rows 563 (cut rows mean nnz 2), obj 7.0525357370e-2 (0.53s)
+MIP: cut round 12: root cut time cap check: clock 0.219s of cap 6.00s (min rounds 8)
+MIP: cut round 12: clique extension of cuts: 2 set packing cuts, 0 extended by 0 literals (105 literals with cut edges)
+MIP: cut round 12: 2 cuts (of 532, sep 0.02s, LP 5 iters), LP rows 565 (cut rows mean nnz 2), obj 7.3638061030e-2 (0.55s)
+MIP: cut round 13: root cut time cap check: clock 0.236s of cap 6.00s (min rounds 8)
+MIP: cut round 13: clique extension of cuts: 1 set packing cuts, 0 extended by 0 literals (105 literals with cut edges)
+MIP: cut round 13: 1 cuts (of 543, sep 0.03s, LP 4 iters), LP rows 566 (cut rows mean nnz 2), obj 7.4086181092e-2 (0.58s)
+MIP: cut round 14: root cut time cap check: clock 0.253s of cap 6.00s (min rounds 8)
+MIP: cut round 14: clique extension of cuts: 8 set packing cuts, 0 extended by 0 literals (112 literals with cut edges)
+MIP: cut round 14: 8 cuts (of 521, sep 0.03s, LP 25 iters), LP rows 574 (cut rows mean nnz 2), obj 7.9436550592e-2 (0.61s)
+MIP: cut round 15: root cut time cap check: clock 0.270s of cap 6.00s (min rounds 8)
+MIP: cut round 15: clique extension of cuts: 3 set packing cuts, 0 extended by 0 literals (114 literals with cut edges)
+MIP: cut round 15: 3 cuts (of 500, sep 0.02s, LP 9 iters), LP rows 577 (cut rows mean nnz 2), obj 8.0781926645e-2 (0.62s)
+MIP: cut round 16: root cut time cap check: clock 0.287s of cap 6.00s (min rounds 8)
+MIP: cut round 16: clique extension of cuts: 4 set packing cuts, 0 extended by 0 literals (118 literals with cut edges)
+MIP: cut round 16: 4 cuts (of 446, sep 0.02s, LP 5 iters), LP rows 581 (cut rows mean nnz 2), obj 8.3013866134e-2 (0.64s)
+MIP: cut round 17: root cut time cap check: clock 0.304s of cap 6.00s (min rounds 8)
+MIP: cut round 17: clique extension of cuts: 2 set packing cuts, 0 extended by 0 literals (119 literals with cut edges)
+MIP: cut round 17: 2 cuts (of 440, sep 0.02s, LP 3 iters), LP rows 583 (cut rows mean nnz 2), obj 8.7015468817e-2 (0.66s)
+MIP: cut round 18: root cut time cap check: clock 0.321s of cap 6.00s (min rounds 8)
+MIP: cut round 18: 13 cuts (of 442, sep 0.02s, LP 135 iters), LP rows 595 (cut rows mean nnz 2), obj 8.7382822836e-2 (0.68s)
+MIP: cut round 19: root cut time cap check: clock 0.344s of cap 6.00s (min rounds 8)
+MIP: cut round 19: clique extension of cuts: 4 set packing cuts, 0 extended by 0 literals (123 literals with cut edges)
+MIP: cut round 19: 6 cuts (of 348, sep 0.02s, LP 12 iters), LP rows 592 (cut rows mean nnz 2), obj 9.2720661897e-2 (0.71s)
+MIP: cut round 20: root cut time cap check: clock 0.363s of cap 6.00s (min rounds 8)
+MIP: cut round 20: 2 cuts (of 338, sep 0.02s, LP 3 iters), LP rows 594 (cut rows mean nnz 3), obj 9.3616168192e-2 (0.72s)
+MIP: cut round 21: root cut time cap check: clock 0.381s of cap 6.00s (min rounds 8)
+MIP: cut round 21: clique extension of cuts: 2 set packing cuts, 0 extended by 0 literals (125 literals with cut edges)
+MIP: cut round 21: 3 cuts (of 343, sep 0.02s, LP 8 iters), LP rows 597 (cut rows mean nnz 3), obj 9.4955350615e-2 (0.74s)
+MIP: cut round 22: root cut time cap check: clock 0.399s of cap 6.00s (min rounds 8)
+MIP: cut round 22: clique extension of cuts: 5 set packing cuts, 0 extended by 0 literals (130 literals with cut edges)
+MIP: cut round 22: 6 cuts (of 330, sep 0.02s, LP 43 iters), LP rows 603 (cut rows mean nnz 3), obj 9.7080159778e-2 (0.76s)
+MIP: cut round 23: root cut time cap check: clock 0.418s of cap 6.00s (min rounds 8)
+MIP: cut round 23: clique extension of cuts: 2 set packing cuts, 0 extended by 0 literals (132 literals with cut edges)
+MIP: cut round 23: 3 cuts (of 328, sep 0.02s, LP 4 iters), LP rows 604 (cut rows mean nnz 3), obj 1.0018142746e-1 (0.78s)
+MIP: cut round 24: root cut time cap check: clock 0.437s of cap 6.00s (min rounds 8)
+MIP: cut round 24: clique extension of cuts: 1 set packing cuts, 0 extended by 0 literals (133 literals with cut edges)
+MIP: cut round 24: 1 cuts (of 326, sep 0.02s, LP 4 iters), LP rows 605 (cut rows mean nnz 3), obj 1.0062962387e-1 (0.80s)
+MIP: mpsep: 0 rounds with extra points, 0 points, 0 extra candidates, chosen 0 cuts (0 do not cut x*), 0.000s
+SEP cmirdelta: calls 24243 with_new 0 new_deltas 0 wins 0 (g 0 c 0 l 0, no_old 0) mean_gain 1.000 cands_new 0 chosen 0/150 eff_new 0.0000 eff_all 0.6301 time 0.002s
+MIP: cut loop done: 150 cuts added, 119 in LP, pool 4114 cuts (30695 nonzeros), obj 6.8149850150e-4 -> 1.0062962387e-1
+MIP: LMBOOST: not used (Local-MIP improvements 0, last at 0.00s, incumbent only from the FJ thread false, gap 0.122, 0.80s)
+MIP: ROOTSTOP b: newly fixed 0 + fixable by reduced costs 1 at the background cut start, restart not expected; background cuts started (0.80s)
+MIP: background cuts: determ BgDeterm { win: 5, eps: 0.0001, unit: 1000, work_iters: 20000, rate: 0.0, cont: true, gap_eps: 0.0 } (root LP 471 iters)
+MIP: background cuts: basis with the column values not passed (root LP 0.02s)
+MIP: early root reduced costs stored (1 newly fixed integer columns, 0.80s)
+MIP: ROOTCAP h: root heuristics budget 233.36s, 93.34s each (root LP 0.02s in ticks, weight 0.013, remaining 59.12s, 0.80s)
+MIP: root heuristic simple rounding: none (0.00s)
+MIP: root heuristic ZI round: none (0.00s)
+MIP: root heuristic rounding: none (0.00s)
+MIP: root heuristic shifting: none (0.00s)
+MIP: fixed-charge check: vb rows 0 of 486, continuous with vb 0 of 211
+MIP: root heuristic int shifting: none (0.00s)
+MIP: root heuristic randomized rounding: none (0.00s)
+MIP: fixed-charge check: vb rows 0 of 486, continuous with vb 0 of 211
+MIP: fixed-charge check: vb rows 0 of 486, continuous with vb 0 of 211
+CUTMIX types restarts 0 m 486 n 511 vbrow 0.000 vbcol 0.000 fc 0 fcnode 0 cont 0.413 genint 0.000 knap 0.000 knaptight 0.000 knapgub 0.000 knapgubcol 0.000 mixknap 0.000 setp 0.000 introw 0.000 intsmall 0.000 flow 0.002
+MIP: fixed-charge check: vb rows 0 of 486, continuous with vb 0 of 211
+MIP: fixed-charge check: vb rows 0 of 486, continuous with vb 0 of 211
+MIP: fixed-charge check: vb rows 0 of 486, continuous with vb 0 of 211
+MCF detect: rows 486 cols 535 | flow cands 1 flow rows 0 commodities 0 cap cands 0 arcs 0 nodes 0 incons 0.00 undirected | fail 'flow' | networks [] fc_network false | repaired 0 (base fail '') | hidden 0 nets 0 nodes, incons dropped 0 | 0.000s
+MIP:   interior rounding: 1 interior points, vertex true (0.16s)
+MIP:   interior rounding: 1 rounded points tried, found false
+MIP: root heuristic interior rounding: none (0.16s)
+MIP:   root reduced cost: 88 lurking bounds, fixing rate 0.29, free columns 0.7888
+MIP: root heuristic root reduced cost: none (0.00s)
+MIP:   LP face: only 88 of 299 integer columns fixed
+MIP: root heuristic LP face: none (0.00s)
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 119
+MIP: fixed-charge check: vb rows 0 of 485, continuous with vb 0 of 211
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 37
+MIP: fixed-charge check: vb rows 0 of 482, continuous with vb 0 of 211
+MIP:   sub-MIP: 330 free columns of 535, status NodeLimit, nodes 50, objective Some(0.19018808191808242), 1.02s, 4199 LP iterations, TICKS cpu 1.407 lp 5122694 prop 192464 sep 27354421 pre 32289 heur 0 node 192357 lpit 9309 lu 165551797 lum 18735874
+MIP: oneopt improved 1.9018808192e-1 -> 1.7320808192e-1
+MIP: fixed-integer LP dual check: c x 1.7320808192e-1, dual bound 8.3692452287e-2 -> solve
+MIP:   global fixed integers 1 of 300 (newly 1 since the root LP)
+MIP: new incumbent 1.7320808192e-1 at node 0 (1.99s) [RENS]
+MIP:   SUBFIX RENS try 1: target 0.60, fixing rate 0.60, depth 180, 0 backtracks, 119 free integer columns of 299, status Some(NodeLimit), nodes 50, accepted true, 1.02s (dive+sub 1.02s)
+MIP: root heuristic RENS: found (1.02s)
+MIP:   locks: fixing rate 0.70
+MIP:   parallel sub-MIP started (locks): 301 free columns of 535
+MIP: root heuristic locks: none (0.00s)
+MIP: root heuristic clique: none (0.00s)
+MIP: root heuristic vbounds (loose): none (0.00s)
+MIP: root heuristic vbounds (tight): none (0.00s)
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 90
+MIP:   dive ran out of budget at depth 55 (407 iterations, 0 backtracks)
+MIP: PAR4ROLE s: fractional diving while waiting for 1 parallel sub-MIPs: none (0.01s), incumbent Some(0.17320808191808237) -> Some(0.17320808191808237) (2.00s)
+MIP:   parallel sub-MIP (locks): status Optimal, nodes 0, objective Some(0.8316943756243688), 0.01s
+MIP:   RINS (HiGHS fill): fixing rate 0.47 from agreeing columns, 0.47 after fill (299 free integer columns)
+MIP:   RINS skipped: fixing rate 0.47 below 0.50 (S4_RINSRATE)
+MIP: root heuristic RINS: none (0.00s)
+MIP: after root heuristics: incumbent Some(0.17320808191808237) (2.00s)
+MIP: background cuts: determ: waited 0.33s (safety cap 17.38s, done, background end stalled), 59 rounds, 1354 LP iters (1.35 x 1000 of cap 20000), obj Some(0.1383218709381259) (2.33s)
+MIP: background cuts: rounds so far [0.1 at 0.83s, 0.1 at 0.85s, 0.1 at 0.87s, 0.1 at 0.90s, 0.1 at 0.92s, 0.1 at 0.94s, 0.1 at 0.96s, 0.1 at 0.98s, 0.1 at 0.99s, 0.1 at 1.02s, 0.1 at 1.04s, 0.1 at 1.06s, 0.1 at 1.08s, 0.1 at 1.10s, 0.1 at 1.12s, 0.1 at 1.14s, 0.1 at 1.16s, 0.1 at 1.18s, 0.1 at 1.20s, 0.1 at 1.22s, 0.1 at 1.24s, 0.1 at 1.26s, 0.1 at 1.28s, 0.1 at 1.31s, 0.1 at 1.33s, 0.1 at 1.35s, 0.1 at 1.38s, 0.1 at 1.40s, 0.1 at 1.43s, 0.1 at 1.45s, 0.1 at 1.47s, 0.1 at 1.49s, 0.1 at 1.52s, 0.1 at 1.55s, 0.1 at 1.58s, 0.1 at 1.61s, 0.1 at 1.65s, 0.1 at 1.68s, 0.1 at 1.71s, 0.1 at 1.74s, 0.1 at 1.77s, 0.1 at 1.80s, 0.1 at 1.83s, 0.1 at 1.86s, 0.1 at 1.89s, 0.1 at 1.93s, 0.1 at 1.96s, 0.1 at 1.99s, 0.1 at 2.02s, 0.1 at 2.04s, 0.1 at 2.07s, 0.1 at 2.10s, 0.1 at 2.12s, 0.1 at 2.15s, 0.1 at 2.18s, 0.1 at 2.22s, 0.1 at 2.26s, 0.1 at 2.30s, 0.1 at 2.33s]
+MIP: background cuts: root LP re-solved before replacing the cuts: Optimal, 1 iters (2.33s)
+MIP: background cuts: LP solve time with the replaced cuts 0.002s
+MIP: background cuts: LP with the replaced cuts: Optimal, 1 iters (2.34s)
+MIP: background cuts: 59 rounds, 170 cut rows (was 119), obj 1.0062962387e-1 -> 1.3832187094e-1 (waited 0.33s, 2.34s)
+MIP: root reduced costs re-stored after the background cuts (2 newly fixed integer columns)
+MIP: root objective probing: skipped (gap 3.489e-2 (LP 1.3832187094e-1, incumbent 1.7320808192e-1), 123 fractional binaries)
+MIP: GAP1 u: LP probing skipped (gap 3.489e-2)
+MIP: restart check: newly fixed 2, integer columns 300, free at the root 300, threshold 3.0, root LP 0.02s
+TRSTAT: tree start outer 2.41 solve 2.34 restarts 0 lb 6.8149850150e-4 ub 1.7320808192e-1
+MIP:     2.34s nodes        1 open       0 lb inf ub 1.73208082e-1 lp_iters 1791 sb_iters 0 sb_lps 0 sb_secs 0.00 node_iters 0 (first 0, lps 0) heur_iters 5231 dive_iters 0 lp_rows 656 node_cut_secs 0.00
+MIP: 1 of 4 tree threads take the heuristic role once a solution exists
+MIP: tree search with 4 threads (2.37s)
+MIP: fixed-charge check: vb rows 0 of 486, continuous with vb 0 of 211
+MIP: fixed-charge check: vb rows 0 of 486, continuous with vb 0 of 211
+MIP: fixed-charge check: vb rows 0 of 486, continuous with vb 0 of 211
+MIP: fixed-integer LP dual check: c x 1.5543832577e-1, dual bound 1.3923986195e-1 -> solve
+MIP: fixed-integer LP improved incumbent 1.5543832577e-1 -> 1.5515860140e-1
+MIP:   global fixed integers 18 of 300 (newly 18 since the root LP)
+MIP: new incumbent 1.5515860140e-1 at node 8 (3.05s) [tree rounding]
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (35 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5560860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (35 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5560860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5560860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (35 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5560860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (35 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5560860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5560860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (35 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5560860140e-1, dual bound 1.4828688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5560860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (35 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5560860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5560860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (35 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5560860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5560860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5560860140e-1, dual bound 1.4828688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5560860140e-1, dual bound 1.4828688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4828688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5560860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4782688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4782688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (35 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4782688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4782688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4782688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4782688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5469860140e-1, dual bound 1.4782688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5560860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5560860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5560860140e-1, dual bound 1.4828688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5560860140e-1, dual bound 1.4828688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4828688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5560860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5560860140e-1, dual bound 1.4828688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4828688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4828688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4828688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5335860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4782688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4782688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4782688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5469860140e-1, dual bound 1.4782688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5469860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4917688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4782688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5469860140e-1, dual bound 1.4782688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5469860140e-1, dual bound 1.4782688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5424860140e-1, dual bound 1.4782688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5469860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5469860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (3 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5560860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5560860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5560860140e-1, dual bound 1.4828688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5560860140e-1, dual bound 1.4828688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4828688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5560860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5560860140e-1, dual bound 1.4828688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4828688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4828688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4828688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5335860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4782688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4782688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4782688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5469860140e-1, dual bound 1.4782688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5469860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4917688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4782688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5469860140e-1, dual bound 1.4782688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5469860140e-1, dual bound 1.4782688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5424860140e-1, dual bound 1.4782688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5469860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5469860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5560860140e-1, dual bound 1.4828688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4828688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4828688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4828688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5335860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5335860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4828688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4828688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4828688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4828688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5335860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5335860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5290860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5335860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5335860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5469860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4917688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4782688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5469860140e-1, dual bound 1.4782688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5469860140e-1, dual bound 1.4782688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5424860140e-1, dual bound 1.4782688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5469860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5469860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5469860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5469860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5424860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5469860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5469860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4917688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4917688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4917688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5469860140e-1, dual bound 1.4782688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5424860140e-1, dual bound 1.4782688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5424860140e-1, dual bound 1.4782688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5379860140e-1, dual bound 1.4782688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5469860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5469860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5424860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5469860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5469860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5424860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5469860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5560860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5560860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5560860140e-1, dual bound 1.4828688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5560860140e-1, dual bound 1.4828688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4828688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5560860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5560860140e-1, dual bound 1.4828688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4828688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4828688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4828688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5335860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4782688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4782688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4782688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5469860140e-1, dual bound 1.4782688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5469860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4917688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4782688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5469860140e-1, dual bound 1.4782688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5469860140e-1, dual bound 1.4782688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5424860140e-1, dual bound 1.4782688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5469860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5469860140e-1, dual bound 1.4827688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5559860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5514860140e-1, dual bound 1.4872688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5560860140e-1, dual bound 1.4828688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4828688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5515860140e-1, dual bound 1.4828688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4828688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5335860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5335860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5425860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5470860140e-1, dual bound 1.4828688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4783688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5380860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5335860140e-1, dual bound 1.4738688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: fixed-integer LP dual check: c x 1.5335860140e-1, dual bound 1.4693688373e-1 -> solve
+MIP: fixed-integer LP: Infeasible (2 iters)
+MIP: LCGBANK: q 0.5000 (f 0.5000 d 0.0000 c 1.0000) w 1.000 -> LCG for 0.35s (bank 0.35s), hit false; LCG hits/n 0/1 tree 1/1; LCG 0.4s of 0.7s (3.08s)
+MIP: oneopt improved 1.5489171828e-1 -> 1.5444171828e-1
+MIP: fixed-integer LP dual check: c x 1.5444171828e-1, dual bound 1.0533816959e-1 -> solve
+MIP:   global fixed integers 22 of 300 (newly 22 since the root LP)
+MIP: new incumbent 1.5444171828e-1 at node 11 (3.43s) [other thread: tree rounding]
+MIP: fixed-integer LP dual check: c x 1.5419992008e-1, dual bound 1.0554279102e-1 -> solve
+MIP:   global fixed integers 22 of 300 (newly 22 since the root LP)
+MIP: new incumbent 1.5419992008e-1 at node 11 (3.43s) [other thread: tree rounding]
+MIP: fixed-integer LP dual check: c x 1.5331531469e-1, dual bound 1.0599279102e-1 -> solve
+MIP:   global fixed integers 22 of 300 (newly 22 since the root LP)
+MIP: new incumbent 1.5331531469e-1 at node 11 (3.44s) [other thread: tree rounding]
+MIP: fixed-integer LP dual check: c x 1.5295691309e-1, dual bound 1.0599279102e-1 -> solve
+MIP:   global fixed integers 22 of 300 (newly 22 since the root LP)
+MIP: new incumbent 1.5295691309e-1 at node 11 (3.44s) [other thread: tree rounding]
+MIP: fixed-integer LP dual check: c x 1.5223336663e-1, dual bound 1.0533816959e-1 -> solve
+MIP:   global fixed integers 22 of 300 (newly 22 since the root LP)
+MIP: new incumbent 1.5223336663e-1 at node 11 (3.44s) [other thread: tree rounding]
+MIP: fixed-integer LP dual check: c x 1.5214686314e-1, dual bound 1.0379152297e-1 -> solve
+MIP:   global fixed integers 22 of 300 (newly 22 since the root LP)
+MIP: new incumbent 1.5214686314e-1 at node 12 (3.44s) [other thread (tree)]
+MIP: fixed-integer LP dual check: c x 1.5147544456e-1, dual bound 1.0379167607e-1 -> solve
+MIP:   global fixed integers 22 of 300 (newly 22 since the root LP)
+MIP: new incumbent 1.5147544456e-1 at node 13 (3.45s) [other thread (tree)]
+MIP: fixed-integer LP dual check: c x 1.5099906094e-1, dual bound -2.3507019314e-1 -> solve
+MIP:   global fixed integers 23 of 300 (newly 23 since the root LP)
+MIP: new incumbent 1.5099906094e-1 at node 31 (3.48s) [other thread: tree rounding]
+MIP: fixed-integer LP dual check: c x 1.5073906094e-1, dual bound -4.0497162837e-2 -> solve
+MIP:   global fixed integers 24 of 300 (newly 24 since the root LP)
+MIP: new incumbent 1.5073906094e-1 at node 81 (3.53s) [other thread: tree rounding]
+MIP: fixed-integer LP dual check: c x 1.5055937063e-1, dual bound -4.0947162837e-2 -> solve
+MIP:   global fixed integers 24 of 300 (newly 24 since the root LP)
+MIP: new incumbent 1.5055937063e-1 at node 82 (3.53s) [other thread: tree rounding]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 138
+MIP: fixed-charge check: vb rows 0 of 485, continuous with vb 0 of 211
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 138
+MIP: fixed-charge check: vb rows 0 of 484, continuous with vb 0 of 211
+MIP:   sub-MIP: 349 free columns of 535, status TimeLimit, nodes 0, objective Some(0.15686324675324725), 0.33s, 435 LP iterations, TICKS cpu 0.303 lp 276029 prop 1980 sep 8629810 pre 16541 heur 0 node 0 lpit 522 lu 9360403 lum 1032096
+MIP:   ALNS-CP tid 0 rins d 0.500 -> 0.293 relaxed 138/276 TimeLimit improved false z 1.505594e-1 -> 1.505594e-1 dtick 0.303 (0.33s) calls [1, 0, 0, 0, 0, 0, 0] solved [0, 0, 0, 0, 0, 0, 0] improved [0, 0, 0, 0, 0, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 81
+MIP: fixed-charge check: vb rows 0 of 484, continuous with vb 0 of 211
+MIP:   sub-MIP: 292 free columns of 535, status TimeLimit, nodes 0, objective Some(0.15599138861138948), 0.04s, 251 LP iterations, TICKS cpu 0.050 lp 154414 prop 1167 sep 1231171 pre 16353 heur 0 node 0 lpit 302 lu 2601944 lum 528016
+MIP:   ALNS-CP tid 0 rins d 0.293 -> 0.124 relaxed 81/276 TimeLimit improved false z 1.505594e-1 -> 1.505594e-1 dtick 0.050 (0.04s) calls [3, 0, 0, 0, 0, 0, 0] solved [0, 0, 0, 0, 0, 0, 0] improved [0, 0, 0, 0, 0, 0, 0]
+MIP: NODECNT root gate: cut rows 181, matched root cuts 98, tight 91, tight path 78 (share 0.857); root chosen 150 (path 128); node path aggregation on
+MIP: fixed-integer LP dual check: c x 1.5054894106e-1, dual bound 1.0586974338e-1 -> solve
+MIP:   global fixed integers 24 of 300 (newly 24 since the root LP)
+MIP: new incumbent 1.5054894106e-1 at node 104 (3.96s) [other thread (tree)]
+MIP: fixed-integer LP dual check: c x 1.5051392607e-1, dual bound 1.0543216295e-1 -> solve
+MIP:   global fixed integers 24 of 300 (newly 24 since the root LP)
+MIP: new incumbent 1.5051392607e-1 at node 104 (3.96s) [other thread (tree)]
+MIP: fixed-integer LP dual check: c x 1.5050268065e-1, dual bound 1.0587970746e-1 -> solve
+MIP:   global fixed integers 24 of 300 (newly 24 since the root LP)
+MIP: new incumbent 1.5050268065e-1 at node 104 (3.96s) [other thread (tree)]
+MIP: fixed-integer LP dual check: c x 1.5049925075e-1, dual bound 1.0535616144e-1 -> solve
+MIP:   global fixed integers 24 of 300 (newly 24 since the root LP)
+MIP: new incumbent 1.5049925075e-1 at node 104 (3.96s) [other thread (tree)]
+MIP: fixed-integer LP dual check: c x 1.5046717283e-1, dual bound 1.0580616144e-1 -> solve
+MIP:   global fixed integers 24 of 300 (newly 24 since the root LP)
+MIP: new incumbent 1.5046717283e-1 at node 104 (3.97s) [other thread (tree)]
+MIP: fixed-integer LP dual check: c x 1.5028076257e-1, dual bound 1.0535616144e-1 -> solve
+MIP:   global fixed integers 24 of 300 (newly 24 since the root LP)
+MIP: new incumbent 1.5028076257e-1 at node 104 (3.97s) [other thread (tree)]
+MIP: fixed-integer LP dual check: c x 1.5025236763e-1, dual bound 1.0535616144e-1 -> solve
+MIP:   global fixed integers 24 of 300 (newly 24 since the root LP)
+MIP: new incumbent 1.5025236763e-1 at node 104 (3.97s) [other thread: tree randomized rounding]
+MIP: fixed-integer LP dual check: c x 1.5014418581e-1, dual bound 1.0543216295e-1 -> solve
+MIP:   global fixed integers 24 of 300 (newly 24 since the root LP)
+MIP: new incumbent 1.5014418581e-1 at node 104 (3.97s) [other thread (tree)]
+MIP: fixed-integer LP dual check: c x 1.5006921079e-1, dual bound 1.4920100708e-1 -> solve
+MIP:   global fixed integers 25 of 300 (newly 25 since the root LP)
+MIP: new incumbent 1.5006921079e-1 at node 254 (4.09s) [other thread (tree)]
+MIP: fixed-integer LP dual check: c x 1.5000257742e-1, dual bound 1.4941557873e-1 -> solve
+MIP:   global fixed integers 25 of 300 (newly 25 since the root LP)
+MIP: new incumbent 1.5000257742e-1 at node 268 (4.14s) [other thread: tree randomized rounding]
+MIP: MEMCAP: tid 3 limit 12336 MB peak rss 149 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: node rows adapt (thread 3): nodes 435 leaves infeasible 46 bound 164 (share 0.2155, f now 0.0096, mean f 0.0000); cleanups 16 rows removed 78 kept 642; pool selection rounds 0 (bound raised 0 of 0); mean rows 705.7
+MIP: MEMCAP: tid 2 limit 12336 MB peak rss 149 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: node rows adapt (thread 2): nodes 513 leaves infeasible 55 bound 194 (share 0.2155, f now 0.0096, mean f 0.0000); cleanups 21 rows removed 67 kept 1126; pool selection rounds 0 (bound raised 0 of 0); mean rows 704.8
+MIP: MEMCAP: tid 1 limit 12336 MB peak rss 149 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: node rows adapt (thread 1): nodes 214 leaves infeasible 18 bound 86 (share 0.2155, f now 0.0096, mean f 0.0000); cleanups 3 rows removed 3 kept 140; pool selection rounds 0 (bound raised 0 of 0); mean rows 699.4
+MIP: tree thread 0 joined 0.001s after the stop signal (4.15s)
+MIP: tree thread 1 joined 0.001s after the stop signal (4.15s)
+MIP: tree thread 2 joined 0.001s after the stop signal (4.15s)
+MIP: LCGGAP metrics final: g 0.0016 d0 0.0000 dt 0.0026 (LPs 158) c 0.3202 (leaves 659, nodes 278)
+MIP: finish start Optimal (4.15s)
+MIP: MEMCAP: tid 0 limit 12336 MB peak rss 149 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: tree search threads: worker nodes 1162, nodes given away 16, taken 2, global bounds taken from other threads 2, proofs 220 and conflicts 15 taken from other threads
+MIP: ROOTPAR_PH f: final polish 0.006s, leak estimate 3.042e-17 (already added), objective changed by the LP 4.469e-15, tolerance leak bound LP 3.367e-9 MIP 3.368e-6
+MIP:     4.16s nodes      278 open       0 lb inf ub 1.50002577e-1 lp_iters 30239 sb_iters 25102 sb_lps 584 sb_secs 0.69 node_iters 2222 (first 2043, lps 248) heur_iters 8049 dive_iters 1008 lp_rows 705 node_cut_secs 0.08 pool_len 0 pool_idle 4
+MIP: TICKS cpu 3.570 total 3570202006 lp 14725272 prop 5017138 sep 59823443 pre 80816 heur 0 node 475174 lpit 23632 lu 540244524 lum 57896969
+MIP: dual proofs and conflicts 406 (conflicts added 0 (from proofs 93), Farkas 8, pruned 29 nodes, tightened 6690 bounds, rejected as numerically unreliable 0)
+MIP: propagation conflicts: analysed 0, no 1-UIP 0, 1-UIP not a row 0, no decision set 0, decision set not a row 0; not a row because continuous 0, general integer 0, both sides 0
+MIP: cut pool propagation: calls 823, pruned 6 nodes, tightened 10272 bounds, 0.03s, pool 5051 cuts (61337 nonzeros); updated terms 2758749, candidates 62304 (513203 nonzeros), rebuilds 2
+MIP: TC r: reduced-cost fixings passed to children 2587; child change lists: mean length 19.1 (mean depth 19.1), max 29, open nodes now 0
+MIP: DFSBB4: d 159.0 (frac), L 477, root fractional 159, integers 300, mean depth of dive bottoms 21.7 (131 dives)
+MIP: DFSBB: kind 2, W 5000 (root LP iterations 471), plunges 10, ended by the work limit 2, ended at a leaf or by pruning 8
+MIP: GAP1 u: child selection down 0 up 0; branching selections 0, with ties 0 (candidates in ties 0), changed by the queue counts 0; objective proofs not violated beyond the tolerance 0
+MIP: objective propagation: pruned 4 nodes, tightened 646 bounds; strong branching children infeasible by propagation 0, propagated bounds passed to child LPs 0, node bounds from both children 0 (ENOMOTO_MIP_SB_PROBEBD), chained by node propagation 0, nodes pruned 0 (=2), child gains kept out of the pseudocosts 0, re-entered 0 (same as with propagation 0), re-solves 0.000s 0 iters (ENOMOTO_MIP_SB_PROP_PSKIP)
+MIP: literal conflicts: added 134, in pool 134 (aged out 0), pruned 1 nodes, tightened 183 bounds
+MIP: proof CMIR cuts: tried 93, added 93, entered the cut pool 93
+MIP: conflict analysis (HiGHS style): calls 103, conflicts 120, added 119, mean length 29.7, max length 190, 0.00s
+MIP: conflict score diag: analyses 103, bumped columns per analysis 39.97, analyses without conflict 0.000, lit reasons asked per analysis 0.24 (max 1), used 0.24, analyses cut by the budget 0.000
+MIP: cw ramp diag: scored 148, weight > 0 36, mean weight 6.91e-3, top changed 19, r_bar 0.430
+MIP: lit explain budget (all threads): resolved 1617, analyses cut by the budget 347, arena rows 838, per analysis (0,1,2,3-4,5-8,9-16,17-32,33-64,65-) [78, 25, 0, 0, 0, 0, 0, 0, 0]
+MIP: conflict analysis failures (all calls): no decision 0, too long midway 0, reason row lacks column 0, empty 0, too long at the end 0 (total length 0), max length 50
+MIP: PARSB tid 0: batches 88 solved children 502 lp clones 15 (0.001s) batch wall 0.547s worker solve 0.917s; lookups 500 used 500 input differs 0 integral 0 verify 0 mismatch 0
+MIP: NODECNT root gate (tid 0): decision 1 (root chosen cuts 150, path 128)
+MIP: NODECNT node path aggregation (tid 0): rounds 2, rounds with path cuts 2, path cuts 3 of 6 chosen, still on true
+MIP: branching: 148 selections, 0 without strong branching for dual degeneracy; sb LPs 584 iters 25102
+MIP: DEGEN_BRANCH (tid 0): node LPs measured 148, mean dual degeneracy 0.0033, weight 1.079e-8
+MIP: PAR4ROLE: helpers a 0 b 0, helper solutions 0, accepted as incumbent 0, s heuristics while waiting 1 found 0
+MIP: inference: branchings counted 1396, mean bound changes after a branching 0.00 (ENOMOTO_MIP_INF_ALL false)
+MIP: conflict weight FLAT (tid 0): hybrid scores 0, with the flat condition 0; positive gains 704 of 3373 observations
+MIP: PLSB (tid 0): undecided 32 (few samples 10, no gap 22, depth>=50 0), continue 323, stop 1, continued past lookahead 221, stopped before lookahead 1; tree gains n 225 zero 65
+MIP: marginal LP infeasibility (all threads, cumulative): checked with a fresh LP 0 no conclusion 0 strong branching children unknown 0 root and LP probing 0 fresh LP feasible 0
+MIP: leaves with all integer columns fixed and no LP result (all threads, cumulative): 0; closed by a fresh LP: infeasible 0 at the prune limit 0 new incumbent 0; left unresolved 0
+MIP: integral-looking node LP solutions outside the domain (LP bounds behind the domain), re-solved: 0
+MIP: LP infeasibility certificates, minimum uniform violation (log10 bins <-12 .. >=-4, other): [0, 0, 0, 0, 0, 0, 0, 0, 3, 90, 0]
+MIP: sibling backtracks 123; basis restores 130 (basic count mismatch 0), first LP iterations after a restore 663
+MIP: RESTORE_MAP: mapped by cut id 0 times (0 rows), kept the current basis 0 times, used the mapped basis 0 times; not mapped: no ids 0, no row log 0, count mismatch 0
+MIP: HL2_D2: protected inactive cuts kept 0 (dropped by the D2a limits 0); D2b: rows stored 0, restores with re-added rows 0 (0 rows), failed for missing rows 0, protection count mismatch 0, still mismatched 0
+MIP: D2BADAPT: threads switched on 0 (all); this thread: on false, queue restores 0 (0.0it), mismatched 0 (0.0it), skipped by the row cap 0 (cut rows at the switch 0), re-added rows removed by r 0
+MIP: mem1 sibling LU (all threads): held at most 0, pushed 0, dropped 0, adopted 628
+MIP: cut small-coefficient floor (all threads): coefficients absorbed only by the floor 0, in cuts 0, cuts emptied 0, cuts dropped (infinite bound) 0
+MIP: cut cancellation check (all threads): residual coefficients 50069, in cuts 19449, of which not absorbed by the small-coefficient rule 0, cuts changed 0, cuts emptied 0
+MIP: CMIRGEN high f0 (> 0.995) CMIR cuts (all threads): made 20310 (f0 <= 0.999 19332, <= 0.9999 957, above 21), finished 19962, kept 18430, dropped by the coefficient range 0, dropped otherwise 1532; kept coefficient range <= 1e2 667, <= 1e4 17763, <= 1e6 0
+MIP: GAP4 c: dense cuts kept out of the cut pool propagation (all threads, counted per rebuild): 692
+MIP: memc (all threads): packed nodes 45, changes 514 (2056 bytes packed, 12336 unpacked), bases 0 (0 bytes packed, 0 unpacked)
+MIP: basis nb diag: tree first LPs restored 558 iters 4778 (8.6/LP), others 691 iters 9139 (13.2/LP); root LPs: submip 6 lps 1557 iters (259.5/LP) 0.04s, bgcopy 1 lps 1 iters (1.0/LP) 0.00s, find 0 lps 0 iters (0.0/LP) 0.00s, restart 0 lps 0 iters (0.0/LP) 0.00s, main 1 lps 471 iters (471.0/LP) 0.02s; nb hints applied 637 solves, 225527 given, 7347 changed
+MIP: node rows adapt (NODEROWS_ADAPT): leaves infeasible 30 bound 101 (share 0.2155, f now 0.0096, mean f 0.0000); cleanups 4 rows removed 0 kept 111; pool selection rounds 0 (bound raised 0 of 0)
+MIP: NODEROWS_ADAPT u (tid 0): rows removed 0 returned 0 (share 0.0000), f_u 0.0096 (f_phi 0.0096)
+MIP: node diag: nodes 278 node LPs 248 mean rows 672.2 iters 2222 (9.0/LP) LP secs 0.12 sep rounds 2 added 2 node cut secs 0.08 final rows 705
+MIP: adaptive node cuts: rounds 2 effective 1 skipped 0 (rate 0.950), node cut secs 0.08, outcomes cutoff/<0.02/<0.1/<0.3/>=0.3 [0, 1, 1, 0, 0], cut nnz Some(9.77796685082873) (rows mean 6.6)
+MIP: finish done (4.16s)
+MIP: RCSTRONG: knapsack row (all threads, cumulative): calls 4627, pruned 0, tightened 953, built 69 (mean length 55.8)
+ALNS-CP summary: calls [3, 0, 0] solved [0, 0, 0] improved [0, 0, 0] d [0.124, 0.500, 0.500] avg gain [0.00e0, 0.00e0, 0.00e0]
+MIP: SUBFIX summary: dives 1 sub-MIPs 1 accepted 1 root-infeasible retries 0 below 0.1 0; success 1 (mean rate 0.60), infeasible 0 (mean rate NaN)
+MIP: solve returned Optimal after 4.24s (time limit 60.00s; 4.24s from the entry of solve_mip)
+MIP: POLISH_WARM: LPs 9 (replaced 9, not solved 0), leak estimates 96, 0.022s, 511 iters; uncertain estimates in the tree 0; uncertain at the end 0 (returned the verified solution 0, polished without the deadline 0 in 0.000s); final leak estimate 0.000e0 (not added: polished)
+MIP: polished the solution (4.24s)
+MIP: POLISH_STRICT=2: incumbent polishes 0 (replaced 0), 0.000s
+MIP: solve_mip ends 4.24s after its entry

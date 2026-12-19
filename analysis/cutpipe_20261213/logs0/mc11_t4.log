@@ -1,0 +1,23 @@
+HNFPRE: round 0 eq 398 int_eq 0 rat_skip 0 comps 1 done 1 gave_up 0 cols 1519 rank 1 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: ROWDOM: 0 dominated sides of 1915 rows (0 rows dropped, 0 ranged rows lose one side), 0 pairs compared (0.000s)
+EARLYHEUR: ran [trivial] found none objective - ticks 4.392339e5 (solve so far 2.332813e7) secs 0.0097 at 0.011s
+MIP: RLPPU ROOTLPP t: rounds 1, objective propagation would fix 0 (tightened 0), reduced costs of the current LP would fix 0, applied: fixed 0 (LP re-solves 0), cutoff 3.8025000000e4, thread 0
+MIP: RLPPU ROOTLPP t: rounds 1, objective propagation would fix 0 (tightened 0), reduced costs of the current LP would fix 0, applied: fixed 0 (LP re-solves 0), cutoff 3.8025000000e4, thread 0
+SEPPROF restarts 0 rounds 25 (ms/round): round 34.0 | face prep 0.0 face LP 0.0 (0 solves, 0 used) | pool 0.4 select 0.4 add_rows 0.3 LP 9.0 remove 0.3
+SEPPROF restarts 0   sep@cur 22.7: setup 0.1 rows 1.6 zerohalf 0.0 clique 0.0 implbd 0.0 path_highs 7.3 path 4.9 tab_select 0.0 tab_btran_agg 8.8 tab_gen 0.0 mcf 0.0 finish(in) 0.5 | raw 22203 fin 22140
+SEPPROF restarts 0   sep@face 0.0: setup 0.0 rows 0.0 zerohalf 0.0 clique 0.0 implbd 0.0 path_highs 0.0 path 0.0 tab_select 0.0 tab_btran_agg 0.0 tab_gen 0.0 mcf 0.0 finish(in) 0.0 | raw 0 fin 0
+SEPPROF restarts 0   tableau (parallel form, main thread) per round: btran 2.1 aggregate 1.8 send wait 2.9 drain wait 0.6 | rows 223
+SEPPROF restarts 0   generate_cuts (this thread) per round: calls 8773 mean nnz 9 substituted 8773 raw 942 | subst 1.6 cmir 2.6 extcover 0.3 flowcover 2.4
+SEPPROF restarts 0   cands/chosen per round: rows 191.5/11.9 (face 0.0/0.0, chosen mean nnz 4) path_highs 694.1/22.6 (face 0.0/0.0, chosen mean nnz 9) path 413.4/12.8 (face 0.0/0.0, chosen mean nnz 8) tableau 440.8/2.8 (face 0.0/0.0, chosen mean nnz 59)
+FACETIME root restarts 0 rounds 25: sep 0.59s (face 0.00s, 0 vertices), LP 0.22s, loop 0.85s, obj 1.1081755312e4
+MIP: RLPPU ROOTLPP t: rounds 1, objective propagation would fix 0 (tightened 0), reduced costs of the current LP would fix 0, applied: fixed 0 (LP re-solves 0), cutoff 3.8025000000e4, thread 0
+FACETIME bg restarts 0 rounds 14: sep 0.63s (face 0.00s, 0 vertices), LP 0.21s, loop 0.86s, obj 1.1240260862e4
+LINLEARN_EXT: added 3 dup 0 conflicts 3 tightened 108111 retargets 2 live 3 checked 0 bad 0
+LCGTHREAD: {"lcg_secs": 1.769, "conflicts": 3090, "restarts": 14, "rounds": 76, "learned": 2997, "solutions": 0, "closed_at": null, "unknown_leaves": 0, "leaf_lps": 73, "leaf_lp_secs": 0.073, "tree_clauses": 2987, "tree_sols": 0, "ticks": 2363409689, "leaf_proofs": 73, "leaf_closed_noproof": 0, "p_lcg": 0.0000e0, "p_tree": 1.0000e0, "t_lcg": 1.769, "t_tree": 1.366, "to_tree": 1, "to_lcg": 0, "root_wait_secs": 0.483, "root_waits": 50, "q_jobs": 0, "q_helped": 0, "q_help_secs": 0.000, "q_self": 0, "q_self_secs": 0.000, "q_maxlen": 0, "q_delay_avg": 0.0000, "q_delay_max": 0.0000, "q_nogoods": 0, "q_nogood_len_avg": 0.00, "q_unknown": 0, "q_wait_secs": 0.000, "q_sols": 0, "lim_delays": 2, "lim_delay_avg": 0.0087, "lim_delay_max": 0.0174, "lim_overtaken": 0, "g_lcg": [0.0000e0, 0.0000e0], "g_tree": [0.0000e0, 0.0000e0], "g_dup": 0, "rc_made": 3, "rc_make_secs": 0.000, "rc_added": 3, "rc_dup": 0, "rc_conflicts": 3, "rc_tightened": 108111, "rc_retargets": 2, "rc_live": 3}
+MIP: MEMCAP: tid 0 limit 3810 MB peak rss 261 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: MEMCAP: tid 1 limit 3810 MB peak rss 261 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: MEMCAP: tid 3 limit 3810 MB peak rss 261 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: MEMCAP: tid 2 limit 3810 MB peak rss 261 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: RCSTRONG: knapsack row (all threads, cumulative): calls 2, pruned 0, tightened 0, built 1 (mean length 364.0)
+{"status": "node_limit", "objective": 12066.0, "bound": 11246.0, "nodes": 1, "time": 2.4021488769994903}

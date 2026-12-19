@@ -1,0 +1,10 @@
+--- filyouzicha_NuPBO/source_code/basis_pms.cpp	2026-12-02 10:19:42.811204839 +0000
++++ nupbo_nc/basis_pms.cpp	2026-12-03 11:47:59.854420582 +0000
+@@ -357,6 +357,7 @@
+ 		avg_clause_coe[c] = round(double(avg_clause_coe[c] / (double)clause_lit_count[c]));
+ 		if (avg_clause_coe[c] < 1)
+ 			avg_clause_coe[c] = 1;
++		avg_clause_coe[c] = 1; // pbls の切り分け: 正規化を外す
+ 		
+ 		clause_lit[c][i].var_num = 0;
+ 		clause_lit[c][i].clause_num = -1;

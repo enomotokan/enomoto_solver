@@ -1,0 +1,22 @@
+HNFPRE: round 0 eq 85 int_eq 85 rat_skip 0 comps 31 done 31 gave_up 0 cols 4509 rank 86 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.002s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: ROWDOM: 36 dominated sides of 491 rows (36 rows dropped, 0 ranged rows lose one side), 2854 pairs compared (0.004s)
+EARLYHEUR: ran [trivial] found none objective - ticks 5.481075e6 (solve so far 1.422316e9) secs 0.0364 at 0.046s
+MIP: RLPPU ROOTLPP t: rounds 1, objective propagation would fix 784 (tightened 786), reduced costs of the current LP would fix 0, applied: fixed 784 (LP re-solves 1), cutoff 3.0200000000e2, thread 0
+SEPPROF restarts 0 rounds 12 (ms/round): round 471.5 | face prep 0.0 face LP 0.0 (0 solves, 0 used) | pool 0.6 select 3.9 add_rows 1.6 LP 319.5 remove 1.5
+SEPPROF restarts 0   sep@cur 164.3: setup 1.6 rows 7.0 zerohalf 0.0 clique 16.4 implbd 2.0 path_highs 14.8 path 1.9 tab_select 0.1 tab_btran_agg 120.3 tab_gen 0.0 mcf 0.1 finish(in) 2.6 | raw 10686 fin 10683
+SEPPROF restarts 0   sep@face 0.0: setup 0.0 rows 0.0 zerohalf 0.0 clique 0.0 implbd 0.0 path_highs 0.0 path 0.0 tab_select 0.0 tab_btran_agg 0.0 tab_gen 0.0 mcf 0.0 finish(in) 0.0 | raw 0 fin 0
+SEPPROF restarts 0   tableau (parallel form, main thread) per round: btran 5.8 aggregate 21.9 send wait 85.0 drain wait 3.5 | rows 126
+SEPPROF restarts 0   generate_cuts (this thread) per round: calls 4091 mean nnz 201 substituted 4091 raw 652 | subst 8.8 cmir 29.4 extcover 0.7 flowcover 0.4
+SEPPROF restarts 0   cands/chosen per round: rows 94.8/12.5 (face 0.0/0.0, chosen mean nnz 48) clique 64.0/13.4 (face 0.0/0.0, chosen mean nnz 65) implbd 86.9/90.7 (face 0.0/0.0, chosen mean nnz 7) path_highs 189.8/0.3 (face 0.0/0.0, chosen mean nnz 84) tableau 92.9/1.2 (face 0.0/0.0, chosen mean nnz 3244)
+FACETIME root restarts 0 rounds 12: sep 2.03s (face 0.00s, 0 vertices), LP 3.83s, loop 6.84s, obj 2.0200000000e2
+FACETIME bg restarts 0 rounds 5: sep 0.68s (face 0.00s, 0 vertices), LP 2.12s, loop 2.83s, obj 2.0200000000e2
+MIP: RLPPU ROOTLPP t: rounds 1, objective propagation would fix 784 (tightened 786), reduced costs of the current LP would fix 0, applied: fixed 784 (LP re-solves 1), cutoff 3.0200000000e2, thread 0
+LINLEARN_EXT: added 2 dup 1 conflicts 0 tightened 0 retargets 0 live 2 checked 0 bad 0
+LCGTHREAD: {"lcg_secs": 10.354, "conflicts": 8369, "restarts": 33, "rounds": 49, "learned": 8368, "solutions": 0, "closed_at": 12.343, "unknown_leaves": 0, "leaf_lps": 0, "leaf_lp_secs": 0.000, "tree_clauses": 8100, "tree_sols": 0, "ticks": 12859575381, "leaf_proofs": 0, "leaf_closed_noproof": 0, "p_lcg": 1.0000e0, "p_tree": 0.0000e0, "t_lcg": 10.099, "t_tree": 4.182, "to_tree": 0, "to_lcg": 0, "root_wait_secs": 1.905, "root_waits": 11, "q_jobs": 0, "q_helped": 0, "q_help_secs": 0.000, "q_self": 0, "q_self_secs": 0.000, "q_maxlen": 0, "q_delay_avg": 0.0000, "q_delay_max": 0.0000, "q_nogoods": 0, "q_nogood_len_avg": 0.00, "q_unknown": 0, "q_wait_secs": 0.000, "q_sols": 0, "lim_delays": 1, "lim_delay_avg": 0.2367, "lim_delay_max": 0.2367, "lim_overtaken": 0, "g_lcg": [0.0000e0, 0.0000e0], "g_tree": [0.0000e0, 0.0000e0], "g_dup": 0, "rc_made": 3, "rc_make_secs": 0.000, "rc_added": 2, "rc_dup": 1, "rc_conflicts": 0, "rc_tightened": 0, "rc_retargets": 0, "rc_live": 2}
+MIP: MEMCAP: tid 0 limit 3778 MB peak rss 594 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: MEMCAP: tid 1 limit 3778 MB peak rss 594 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: MEMCAP: tid 2 limit 3778 MB peak rss 594 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: MEMCAP: tid 3 limit 3778 MB peak rss 594 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: RCSTRONG: knapsack row (all threads, cumulative): calls 2, pruned 0, tightened 0, built 1 (mean length 1.0)
+{"status": "node_limit", "objective": 302.0, "bound": 202.0, "nodes": 1, "time": 16.965525087999595}

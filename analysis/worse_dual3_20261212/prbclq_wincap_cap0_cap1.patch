@@ -1,0 +1,34 @@
+diff --git a/src/mip/lcg.rs b/src/mip/lcg.rs
+index b8b30c59a..5fdc759b7 100644
+--- a/src/mip/lcg.rs
++++ b/src/mip/lcg.rs
+@@ -1041,7 +1041,11 @@ impl ProbeCap {
+                     }
+                     // `=2`: 窓は、まだ探っていない列全体から無作為に選んだ 16 列 (判定の間隔) から始め、続ける間だけ倍にする
+                     // (窓の比が残り全体の比の偏らない見積もりになる。窓の (始め, 終わり) は探った列の数)
++                    // 窓の手間の合計は、基準の段と合わせて今ある `cap1` までに抑える (基準の段がすでに `cap1` に達していれば窓を開かない)
+                     let p0 = self.probed as f64;
++                    if pw + 16.0 * pw / p0.max(1.0) > self.cap1 {
++                        return true;
++                    }
+                     self.clq_win = Some((gain / pw, p0, self.clq_gain, p0 + 16.0, ratio0, edges));
+                     self.clq_sample = 16;
+                     self.clq_accw = ClqAcc::default();
+@@ -1077,7 +1081,16 @@ impl ProbeCap {
+                     if xw < x0 {
+                         return true;
+                     }
+-                    let (p0, m) = (self.probed as f64, 2.0 * (end - w0));
++                    // 次の窓は倍にするが、見込み手間 (これまでの列あたりの手間 × 窓の列数) が基準の上限 `cap0` を越えない幅で止める
++                    // (1 つの窓で手間をかけすぎない。下限は判定の間隔 16 列)
++                    let p0 = self.probed as f64;
++                    let per_col = pw / p0.max(1.0);
++                    // 合計の手間は `cap1` まで: 残りに 16 列 (判定の間隔) が入らなければ止める
++                    let left = ((self.cap1 - pw) / per_col.max(f64::MIN_POSITIVE)).floor();
++                    if left < 16.0 {
++                        return true;
++                    }
++                    let m = (2.0 * (end - w0)).min((self.cap0 / per_col.max(f64::MIN_POSITIVE)).floor()).max(16.0).min(left);
+                     self.clq_win = Some((rate0, p0, self.clq_gain, p0 + m, ratio0, edges));
+                     self.clq_sample = m as usize;
+                     self.clq_accw = ClqAcc::default();

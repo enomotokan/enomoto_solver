@@ -104,7 +104,7 @@ M.set_objective(x + 2 * y, sense="maximize")
 M.add_constraint(x + y <= 10)
 M.add_constraint(x - y >= -4)
 
-sol = M.solve()
+sol = M.solve()                     # options go to solve (e.g. M.solve(threads=4, time_limit=60))
 print(sol.status, sol.objective)    # optimal 17.0
 print(x.value, y.value)             # 3.0 7.0
 ```
@@ -123,6 +123,7 @@ print(x.value, y.value)             # 3.0 7.0
   `quicksum` accepts any mix of variables, expressions and numbers. If it contains no expression, it returns the sum of the numbers (`0.0` if empty).
 - Linear expressions are written with `+`, `-`, scalar multiplication and division by numbers, and constraints with `<=`, `>=` and `==`. The objective and constraints are limited to linear expressions. Building an expression of degree two or higher, such as a product of variables (`x * y`), a power (`x ** 2`) or division by an expression (`1 / x`), raises a `TypeError` stating that it is not linear.
 - `set_objective(f, sense="minimize" | "maximize")` sets the objective function (the default is minimization).
+- All solver options, such as the number of threads and the time limit, are passed as arguments of `M.solve(...)` (not when creating `Model()`). Example: `sol = M.solve(threads=4, time_limit=60)`.
 - Arguments of `solve()` (all optional):
 
   | Argument | Meaning |
@@ -130,11 +131,28 @@ print(x.value, y.value)             # 3.0 7.0
   | `threads` | Number of threads to use (default: half of the available CPUs rounded up, as in HiGHS; see `enomoto_solver.default_threads()`). With 2 or more, an LP is solved at the same time by the two-phase method and the interior-point method + crossover, and for integer programs the tree search is also shared. For details, see "Number of threads (`threads`)" below. |
   | `lp_solver` | The LP method (default `"auto"`; see "Choosing the LP method" below). The former name `root_solver` is still accepted but deprecated (`DeprecationWarning`). |
   | `distinguish_infeasible_unbounded` | Whether to distinguish infeasible from unbounded when there is no finite optimal value (default `False`; see "Result status, and infeasible or unbounded problems" below). |
-  | `time_limit`, `mip_rel_gap`, `node_limit` | Termination criteria for integer programs (seconds, relative gap (default 0), number of nodes). |
+  | `time_limit` | Time limit in seconds. The default `None` means no limit: the solver runs until it finishes. It applies to both LP and integer programs; when the limit is hit the status is `"time_limit"` (for integer programs, values can be read if there is an incumbent). |
+  | `mip_rel_gap`, `node_limit` | Stopping criteria for integer programs (relative gap, default 0; number of nodes, default unlimited). |
   | `log` | Whether to output the log (default `True`; see "Log" below). |
   | `seed` | Random seed for integer programs (an integer in [0, 2**64); default `None`). See "Random seed (`seed`)" below. |
 
 - `solve()` always returns a `Solution` and raises no exception even when the problem is infeasible, unbounded or not solved. Judge the result by `Solution.status`. Only when `status` is `"optimal"` (for integer programs stopped at a limit, when there is an incumbent) does `objective` hold a value and can each variable's value be read with `.value`. Otherwise `objective` is `None` and reading `.value` raises `RuntimeError`.
+
+### Number of threads (`threads`)
+
+`solve(threads=...)` specifies the number of threads to use. If omitted, (number of CPUs available to this process + 1) / 2 threads are used, as in HiGHS (`enomoto_solver.default_threads()`; 2 with 4 logical cores, 4 with 8). A value above the number of CPUs available to this process (`enomoto_solver.max_threads()`) is capped there. The whole solve, including parallel sections such as presolve, runs on this number of threads.
+
+| `threads` | LP (`lp_solver="auto"`) | MIP |
+|---|---|---|
+| 1 | Solved by the slope–intercept dual two-phase method only. | Both the relaxations and the tree search are solved on 1 thread. |
+| k ≥ 2 | Solved at the same time by the two-phase method (1 thread) and the proximal interior-point method + crossover (k − 1 threads), adopting the side that reaches a conclusion first. | Relaxations that cannot be warm-started (the root, etc.) are solved at the same time in the same way as on the left, and after the root is processed the tree is shared among k threads for the search ("Parallel search" below). |
+
+In parallel execution, the threads are divided before starting into separate pools for the two-phase method (1 thread) and for the interior-point method + crossover (the rest), so the two methods never take each other's threads. If the two-phase method finishes first, its basic solution is used as it is; if the interior-point method + crossover finishes first, the optimal basis obtained in the crossover's finish (the main loop of the two-phase method) is used as it is. The losing side is stopped, and its termination is not waited for.
+
+```python
+import enomoto_solver
+sol = M.solve(threads=enomoto_solver.max_threads())   # use all available CPUs
+```
 
 ### Result status, and infeasible or unbounded problems
 
@@ -185,7 +203,7 @@ M = Model()
 items = [(M.add_variable(int, 0, 1), value, weight) for value, weight in [(60, 10), (100, 20), (120, 30)]]
 M.set_objective(quicksum(v * value for v, value, _ in items), sense="maximize")
 M.add_constraint(quicksum(v * weight for v, _, weight in items) <= 50)
-sol = M.solve(time_limit=60)
+sol = M.solve(time_limit=60, threads=4)   # solve with a 60 s limit on 4 threads
 print(sol.objective, [round(v.value) for v, _, _ in items])   # 220.0 [0, 1, 1]
 print(sol.best_bound, sol.mip_gap, sol.nodes)                 # 220.0 0.0 0
 ```
@@ -226,6 +244,26 @@ The relative gap measures the difference between the objective value of the incu
 
 The solution returned is polished before it is reported: integer variables are rounded to exact integers, and if there are continuous variables, the LP of the original problem with the integer variables fixed to those values is solved again and its solution is taken when it violates the constraints no more than the original one and its objective value is not worse. `objective` is then recomputed from the returned values with compensated summation, so it agrees with the objective of the returned solution up to rounding error (on the MIPLIB 2017 instances in `benchmarks/`, the relative error against the reference optimal values is 10⁻¹⁵ or less). Incumbents are polished in the same way each time one is found during the search, and the polished objective value is used for pruning. The LPs inside branch and bound may return solutions that violate many rows slightly within the tolerances, which would otherwise make the objective value lower than the true one. A polished solution that reduces the violation is taken even if its objective value is worse. When the polishing LP of a solution cannot be solved before the time limit, an estimate of the leak (the row and bound violations weighted by the dual values) is added to its objective value.
 
+### Logical constraints
+
+Logical constraints on 0-1 variables (integer variables with bounds within [0, 1]) can be written directly. A literal is a 0-1 variable `x` (true when `x = 1`) or its negation `~x` (true when `x = 0`).
+
+```python
+M = Model()
+a, b, c = (M.add_variable(int, 0, 1) for _ in range(3))
+M.add_or(a, b, c)          # a ∨ b ∨ c        (a + b + c ≥ 1)
+M.add_implies(a, ~b)       # a ⇒ ¬b           ((1 − a) + (1 − b) ≥ 1)
+M.add_at_most_one(a, c)    # at most one of a, c is true   (a + c ≤ 1)
+M.set_objective(3 * a + 2 * b + 4 * c)
+sol = M.solve()
+print(sol.objective, a.value, b.value, c.value)   # 2.0 0.0 1.0 0.0
+```
+
+- `add_or(*lits)` (clause: at least one literal is true), `add_implies(a, *b)` (if `a` is true, at least one of `b` is true), `add_at_most_one(*lits)`, `add_exactly_one(*lits)`, `add_equiv(a, b)` (a ⇔ b) and `add_xor(a, b)` (exactly one of the two).
+- Each call is turned into one linear row (a negated literal `~x` enters as `1 − x`) and passed in the same way as `add_constraint`. Presolve and the lazy-clause-generation search recognize such rows as clauses and at-most-one constraints, so models with many clauses are solved as well.
+- Literals are passed as separate arguments (unpack a list with `M.add_or(*lits)`). A repeated literal counts once. An empty list, a variable that is not 0-1, or a variable of another `Model` raises `ValueError`. A clause that contains both `x` and `~x` always holds and adds nothing; a constraint whose literals cancel out to a statement that never holds raises `ValueError`.
+- Indicator constraints (a linear constraint enforced only when a literal is true) are not provided, since they need big-M coefficients.
+
 ### Reading MPS files (`readModel`)
 
 `Model.readModel(path)` reads an MPS file into an empty Model (gzip-compressed if the name ends in `.gz`). The Rust core (`src/mps.rs`) does the parsing. The variables appear in `M.variables` in column order, and `M.get_variable(column_name)` returns one by name.
@@ -241,7 +279,7 @@ Format:
 
 - The file is first read as free format (fields separated by blanks). Fixed-format files whose names contain no blanks read the same way (MIPLIB and Mittelmann instances are written like this).
 - Only if that fails (for example a row defined twice, or a line with the wrong number of fields), the data lines are read again by fixed-format columns: 2–3, 5–12, 15–22, 25–36, 40–47 and from 50 on. Names may then contain blanks (Netlib `forplan` has rows such as `DEDO3 1R`). HiGHS falls back from free to fixed format in the same way. If the fixed-format reading fails too, the error of the free-format reading is reported.
-- Sections: `NAME`, `OBJSENSE` (`MAX`/`MAXIMIZE`/`MIN`/`MINIMIZE`, on the same line or the next; `OBJSENS` is accepted too), `ROWS` (`N`/`L`/`G`/`E`), `COLUMNS` (integer columns between `'MARKER'` `'INTORG'` and `'INTEND'`), `RHS`, `RANGES`, `BOUNDS` (`UP`/`LO`/`FX`/`FR`/`MI`/`PL`/`BV`/`LI`/`UI`) and `ENDATA`. Lines starting with `*` are comments.
+- Sections: `NAME`, `OBJSENSE` (`MAX`/`MAXIMIZE`/`MIN`/`MINIMIZE`, on the same line or the next; `OBJSENS` is accepted too), `ROWS` (`N`/`L`/`G`/`E`), `COLUMNS` (integer columns between `'MARKER'` `'INTORG'` and `'INTEND'`), `RHS`, `RANGES`, `BOUNDS` (`UP`/`LO`/`FX`/`FR`/`MI`/`PL`/`BV`/`LI`/`UI`) and `ENDATA`. Lines starting with `*` are comments. A file without `ENDATA` is rejected as truncated.
 
 The conventions follow HiGHS:
 
@@ -259,22 +297,6 @@ Unlike HiGHS:
 A file with no readable data (empty, only comments, or only `NAME`) raises `ValueError`; it is not read as a problem with no variables.
 
 Not supported (raise `ValueError`): quadratic terms (`QUADOBJ`, `QSECTION`, `QMATRIX`, `QCMATRIX`), `SOS`, `INDICATORS`, `GENCONS`, `PWLOBJ`, and semi-continuous / semi-integer bounds (`SC`, `SI`).
-
-### Number of threads (`threads`)
-
-`solve(threads=...)` specifies the number of threads to use. If omitted, (number of CPUs available to this process + 1) / 2 threads are used, as in HiGHS (`enomoto_solver.default_threads()`; 2 with 4 logical cores, 4 with 8). A value above the number of CPUs available to this process (`enomoto_solver.max_threads()`) is capped there. The whole solve, including parallel sections such as presolve, runs on this number of threads.
-
-| `threads` | LP (`lp_solver="auto"`) | MIP |
-|---|---|---|
-| 1 | Solved by the slope–intercept dual two-phase method only. | Both the relaxations and the tree search are solved on 1 thread. |
-| k ≥ 2 | Solved at the same time by the two-phase method (1 thread) and the proximal interior-point method + crossover (k − 1 threads), adopting the side that reaches a conclusion first. | Relaxations that cannot be warm-started (the root, etc.) are solved at the same time in the same way as on the left, and after the root is processed the tree is shared among k threads for the search ("Parallel search" above). |
-
-In parallel execution, the threads are divided before starting into separate pools for the two-phase method (1 thread) and for the interior-point method + crossover (the rest), so the two methods never take each other's threads. If the two-phase method finishes first, its basic solution is used as it is; if the interior-point method + crossover finishes first, the optimal basis obtained in the crossover's finish (the main loop of the two-phase method) is used as it is. The losing side is stopped, and its termination is not waited for.
-
-```python
-import enomoto_solver
-sol = M.solve(threads=enomoto_solver.max_threads())   # use all available CPUs
-```
 
 ### Log
 

@@ -1,0 +1,12 @@
+DEBUG_EXT_TRACE: iter=2000 infeasible_rows=15448 stall_count=2 bland_mode=false remaining_m_side=0 obj_inc=(2.9434707479e4,0.000000e0) degenerate_pivots=0 zero_steps=0 dev_slope_nz=0 dev_max=8.460e1 d
+DEBUG_EXT_TRACE: iter=8000 infeasible_rows=33166 stall_count=0 bland_mode=false remaining_m_side=0 obj_inc=(2.9434711328e4,0.000000e0) degenerate_pivots=13 zero_steps=0 dev_slope_nz=0 dev_max=1.854e5 
+PROF_PHASES_EXT wall=81763.992ms iters=8902 (9184.9us/iter) accounted=93.9% of wall refactor_count=17 (verify=0 try_update=0 bump=0 drift=2 d_drift=0 illcond=0 max_updates=0 infeas_check=0 clock=15) m
+  avg_bfrt_flips/iter=2.603 avg_infeasible_pool/iter=31674.8
+  density_gate_ftrans=0 final_expected_density col_aq=0.160 bfrt=0.075
+  btran_path no_hyper=0 u_abort=0 dense_reta=0 hyper_ok=8902 l_abort=0 calls=8902 avg_density=0.00209 avg_result=0.00210
+  btran(rho_p)         3329.926ms    4.1% of wall  374.065us/iter
+  chuzr                10951.650ms   13.4% of wall  1230.246us/iter
+  ftran                37140.397ms   45.4% of wall  4172.141us/iter
+  xb_update            10788.423ms   13.2% of wall  1211.910us/iter
+  dse_update           3921.322ms    4.8% of wall  440.499us/iter
+CUTLP: rep=0 status=IterationLimit iters=8903 time=82.034s (9214.2 us/iter) obj=0.0000000000e0

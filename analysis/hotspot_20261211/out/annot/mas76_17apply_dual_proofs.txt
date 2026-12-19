@@ -1,0 +1,11 @@
+## 17apply_dual_proofs (全体の 14.3%)  命令の種類ごと: 読み込みを伴う 50%、FP 演算 11%、分岐 12%、ほか 27%
+   15.4%  movsd  0x8(%r14),%xmm0                        ← for (i, &(j, a)) in self.dual_proofs[k].0.iter().enumerate() {
+    5.7%  movapd %xmm1,%xmm2                            ← tf_max = tf_max.max(a.abs() * (self.proof_val_up[j] - self.proof_val_lo[j]));
+    5.1%  jb     ea7208 <<_core::mip::solver::Solver<_core::simplex::m ← if keys[i] <= slack + 1e-9 && env_str!("ENOMOTO_MIP_PROOF_NO_EARLY_STOP").is_none() {
+    4.8%  andpd  %xmm3,%xmm1                            ← tf_max = tf_max.max(a.abs() * (self.proof_val_up[j] - self.proof_val_lo[j]));
+    3.2%  cmpb   $0x0,0x20(%rax,%rcx,8)                 ← if *obj {
+    2.5%  movsd  %xmm0,-0x300(%rbp)                     ← let slack = rhs - minact;
+    2.5%  je     ea7054 <<_core::mip::solver::Solver<_core::simplex::m ← let tf_skip = tf_p && self.proof_hot[k].thr <= slack + 1e-9;
+    2.4%  movapd %xmm1,-0x2a0(%rbp)                     ← tf_max = tf_max.max(a.abs() * (self.proof_val_up[j] - self.proof_val_lo[j]));
+    2.3%  cmp    %rsi,%r15                              ← for (i, &(j, a)) in self.dual_proofs[k].0.iter().enumerate() {
+    1.9%  cmp    -0x2c0(%rbp),%rax                      ← if tf_skip && !tf_check {

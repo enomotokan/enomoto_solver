@@ -50,7 +50,23 @@ impl CliqueGraph {
     /// [`Self::build_with`] を、`stop` が真を返したら途中でやめる (`None`) 形で作る (`extra` の 65536 組ごと・行の 64 本ごとに見る)。
     #[allow(clippy::too_many_arguments)]
     pub fn build_with_stop(n: usize, rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], binary: &[bool], lo: &[f64], up: &[f64], extra: &[(u32, u32)], stop: &dyn Fn() -> bool) -> Option<Self> {
-        let mut adj: Vec<HashSet<u32>> = vec![HashSet::new(); 2 * n];
+        let _fc = super::pretime::fine("clq_build");
+        // `ENOMOTO_MIP_EFFFIX` の `c`: 隣接を Vec に積み、最後に並べ替えて重複を除く (出力は昇順・重複なしで、HashSet の形と同じ)。
+        // 確かめ (`ENOMOTO_MIP_EFFFIX_CHECK`) では両方に積んで比べる
+        let fast = super::efffix('c');
+        let check = fast && super::efffix_check();
+        let mut adj: Vec<HashSet<u32>> = if !fast || check { vec![HashSet::new(); 2 * n] } else { Vec::new() };
+        let mut adjv: Vec<Vec<u32>> = if fast { vec![Vec::new(); 2 * n] } else { Vec::new() };
+        let mut ins = |a: u32, b: u32| {
+            if fast {
+                adjv[a as usize].push(b);
+                adjv[b as usize].push(a);
+            }
+            if !fast || check {
+                adj[a as usize].insert(b);
+                adj[b as usize].insert(a);
+            }
+        };
         let clqrow = clqrow_on();
         let mut crows: Vec<Vec<u32>> = Vec::new();
         for (k, &(a, b)) in extra.iter().enumerate() {
@@ -61,8 +77,7 @@ impl CliqueGraph {
             if ja == jb || ja >= n || jb >= n || !binary[ja] || !binary[jb] || lo[ja] == up[ja] || lo[jb] == up[jb] {
                 continue;
             }
-            adj[a as usize].insert(b);
-            adj[b as usize].insert(a);
+            ins(a, b);
         }
         for (i, r) in rows.iter().enumerate() {
             if i % 64 == 0 && stop() {
@@ -79,7 +94,8 @@ impl CliqueGraph {
                 for &(j, a0) in r {
                     let a = sign * a0;
                     let m = if a > 0.0 { a * lo[j] } else { a * up[j] };
-                    if !m.is_finite() {
+                    // `ENOMOTO_MIP_HUGEACT` ([`super::domain::act_fin`]): 絶対値が 1e15 を越える寄与は無限と同じ (和に入れると桁落ちで誤った衝突の組を作りうる)
+                    if !super::domain::act_fin(m) {
                         ok = false;
                         break;
                     }
@@ -125,8 +141,7 @@ impl CliqueGraph {
                         if lits[u].1 / 2 == lits[v].1 / 2 {
                             continue;
                         }
-                        adj[lits[u].1 as usize].insert(lits[v].1);
-                        adj[lits[v].1 as usize].insert(lits[u].1);
+                        ins(lits[u].1, lits[v].1);
                         edges += 1;
                         if edges >= max_row_edges() {
                             break 'outer;
@@ -135,14 +150,28 @@ impl CliqueGraph {
                 }
             }
         }
-        let adj = adj
-            .into_iter()
-            .map(|s| {
-                let mut v: Vec<u32> = s.into_iter().collect();
+        let old = |adj: Vec<HashSet<u32>>| -> Vec<Vec<u32>> {
+            adj.into_iter()
+                .map(|s| {
+                    let mut v: Vec<u32> = s.into_iter().collect();
+                    v.sort_unstable();
+                    v
+                })
+                .collect()
+        };
+        let adj = if fast {
+            for v in adjv.iter_mut() {
                 v.sort_unstable();
-                v
-            })
-            .collect();
+                v.dedup();
+            }
+            if check {
+                let o = old(adj);
+                super::efffix_report('c', o == adjv, &|| format!("clique graph: {} vs {} edges", o.iter().map(|v| v.len()).sum::<usize>(), adjv.iter().map(|v| v.len()).sum::<usize>()));
+            }
+            adjv
+        } else {
+            old(adj)
+        };
         let mut lit_crows: Vec<Vec<u32>> = if crows.is_empty() { Vec::new() } else { vec![Vec::new(); 2 * n] };
         for (r, l) in crows.iter().enumerate() {
             for &u in l {
@@ -168,7 +197,8 @@ impl CliqueGraph {
                 for &(j, a0) in r {
                     let a = sign * a0;
                     let m = if a > 0.0 { a * lo[j] } else { a * up[j] };
-                    if !m.is_finite() {
+                    // `ENOMOTO_MIP_HUGEACT` ([`super::domain::act_fin`]): 絶対値が 1e15 を越える寄与は無限と同じ (和に入れると桁落ちで誤った衝突の組を作りうる)
+                    if !super::domain::act_fin(m) {
                         ok = false;
                         break;
                     }
@@ -211,6 +241,28 @@ impl CliqueGraph {
     /// 辺があるか。
     pub fn num_edges(&self) -> usize {
         self.adj.iter().map(|a| a.len()).sum::<usize>() / 2
+    }
+
+    /// このグラフに衝突の組 `extra` (文字の組) を足したグラフ (`ENOMOTO_MIP_CLQROW` の長い行はそのまま持つ)。
+    pub fn with_extra(&self, extra: &[(u32, u32)]) -> Self {
+        let mut adj = self.adj.clone();
+        for &(a, b) in extra {
+            if a / 2 == b / 2 || a as usize >= adj.len() || b as usize >= adj.len() {
+                continue;
+            }
+            adj[a as usize].push(b);
+            adj[b as usize].push(a);
+        }
+        for a in adj.iter_mut() {
+            a.sort_unstable();
+            a.dedup();
+        }
+        CliqueGraph { adj, crows: self.crows.clone(), lit_crows: self.lit_crows.clone() }
+    }
+
+    /// 文字の数 (2 × 列の数)。
+    pub fn num_lits(&self) -> usize {
+        self.adj.len()
     }
 
     /// 文字 `u` に隣接する文字 (昇順)。

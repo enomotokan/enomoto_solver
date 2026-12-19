@@ -1,0 +1,13 @@
+== G5SEQ_SCALE=f threads=1 G5SEQ_SIZE=0 (G5SEQ をすべての基底のない求解に)
+benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0: bad 0 of 400 time 3.8 (strict 9: 値の一致だけの以前の判定) | 写し勝ち 1685 組の比べ 1685
+benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 1000: bad 0 of 400 time 4.1 (strict 12: 値の一致だけの以前の判定) | 写し勝ち 1722 組の比べ 1722
+scripts/mip_fuzz_vs_highs.py 300: bad 0 of 300 time 4.6 | 写し勝ち 749 組の比べ 749
+== G5SEQ_SCALE=1 threads=1 G5SEQ_SIZE=0 (G5SEQ をすべての基底のない求解に)
+benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0: bad 0 of 400 time 3.3 (strict 9: 値の一致だけの以前の判定) | 写し勝ち 0 組の比べ 1685
+benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 1000: bad 0 of 400 time 3.7 (strict 12: 値の一致だけの以前の判定) | 写し勝ち 0 組の比べ 1722
+scripts/mip_fuzz_vs_highs.py 300: bad 0 of 300 time 4.4 | 写し勝ち 0 組の比べ 748
+== G5SEQ_SCALE=0 threads=1 G5SEQ_SIZE=0 (G5SEQ をすべての基底のない求解に)
+benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0: bad 0 of 400 time 3.3 (strict 9: 値の一致だけの以前の判定) | 写し勝ち 0 組の比べ 0
+benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 1000: bad 0 of 400 time 3.4 (strict 12: 値の一致だけの以前の判定) | 写し勝ち 0 組の比べ 0
+scripts/mip_fuzz_vs_highs.py 300: bad 0 of 300 time 4.5 | 写し勝ち 0 組の比べ 0
+test result: ok. 432 passed; 0 failed; 20 ignored; 0 measured; 0 filtered out; finished in 2.43s

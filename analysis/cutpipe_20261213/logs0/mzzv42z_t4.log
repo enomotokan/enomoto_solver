@@ -1,0 +1,32 @@
+HNFPRE: round 0 eq 3138 int_eq 3138 rat_skip 0 comps 1 done 1 gave_up 0 cols 7809 rank 3139 fixes 0 congs 2 (gen 2, tighten 0, max_mod 40) infeasible false (0.008s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: ROWDOM: 2 dominated sides of 6900 rows (2 rows dropped, 0 ranged rows lose one side), 56412 pairs compared (0.013s)
+HNFPRE: final table: 0 congruences (0.000s)
+HNFPRE: round 0 eq 35 int_eq 35 rat_skip 0 comps 2 done 2 gave_up 0 cols 88 rank 36 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: ROWDOM: 0 dominated sides of 61 rows (0 rows dropped, 0 ranged rows lose one side), 126 pairs compared (0.000s)
+SEPPROF restarts 0 rounds 0 (ms/round): round 0.0 | face prep 0.0 face LP 0.0 (0 solves, 0 used) | pool 0.0 select 0.0 add_rows 0.0 LP 0.0 remove 0.0
+SEPPROF restarts 0   sep@cur 0.0: setup 0.0 rows 0.0 zerohalf 0.0 clique 0.0 implbd 0.0 path_highs 0.0 path 0.0 tab_select 0.0 tab_btran_agg 0.0 tab_gen 0.0 mcf 0.0 finish(in) 0.0 | raw 0 fin 0
+SEPPROF restarts 0   sep@face 0.0: setup 0.0 rows 0.0 zerohalf 0.0 clique 0.0 implbd 0.0 path_highs 0.0 path 0.0 tab_select 0.0 tab_btran_agg 0.0 tab_gen 0.0 mcf 0.0 finish(in) 0.0 | raw 0 fin 0
+SEPPROF restarts 0   tableau (parallel form, main thread) per round: btran 0.0 aggregate 0.0 send wait 0.0 drain wait 0.0 | rows 0
+SEPPROF restarts 0   generate_cuts (this thread) per round: calls 0 mean nnz 0 substituted 0 raw 0 | subst 0.0 cmir 0.0 extcover 0.0 flowcover 0.0
+SEPPROF restarts 0   cands/chosen per round:
+FACETIME root restarts 0 rounds 0: sep 0.00s (face 0.00s, 0 vertices), LP 0.00s, loop 0.00s, obj -8.0000000000e2
+LCGTHREAD: {"lcg_secs": 0.000, "conflicts": 10, "restarts": 0, "rounds": 123, "learned": 7, "solutions": 5, "closed_at": null, "unknown_leaves": 0, "leaf_lps": 0, "leaf_lp_secs": 0.000, "tree_clauses": 7, "tree_sols": 1, "ticks": 416156, "leaf_proofs": 0, "leaf_closed_noproof": 0, "p_lcg": 0.0000e0, "p_tree": 0.0000e0, "t_lcg": 0.001, "t_tree": 0.000, "to_tree": 0, "to_lcg": 0, "root_wait_secs": 0.001, "root_waits": 2, "q_jobs": 0, "q_helped": 0, "q_help_secs": 0.000, "q_self": 0, "q_self_secs": 0.000, "q_maxlen": 0, "q_delay_avg": 0.0000, "q_delay_max": 0.0000, "q_nogoods": 0, "q_nogood_len_avg": 0.00, "q_unknown": 0, "q_wait_secs": 0.000, "q_sols": 0, "lim_delays": 1, "lim_delay_avg": 0.0006, "lim_delay_max": 0.0006, "lim_overtaken": 0, "g_lcg": [0.0000e0, 0.0000e0], "g_tree": [0.0000e0, 0.0000e0], "g_dup": 0, "rc_made": 2, "rc_make_secs": 0.000, "rc_added": 0, "rc_dup": 0, "rc_conflicts": 0, "rc_tightened": 0, "rc_retargets": 0, "rc_live": 0}
+MIP: MEMCAP: tid 0 limit 3796 MB peak rss 0 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+HNFPRE: round 0 eq 3085 int_eq 3085 rat_skip 0 comps 1 done 1 gave_up 0 cols 7693 rank 3086 fixes 0 congs 2 (gen 2, tighten 0, max_mod 40) infeasible false (0.009s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: ROWDOM: 0 dominated sides of 6320 rows (0 rows dropped, 0 ranged rows lose one side), 49005 pairs compared (0.011s)
+HNFPRE: final table: 2 congruences (0.009s)
+SEPPROF restarts 0 rounds 14 (ms/round): round 204.0 | face prep 0.0 face LP 0.0 (0 solves, 0 used) | pool 0.0 select 2.1 add_rows 2.4 LP 117.9 remove 2.1
+SEPPROF restarts 0   sep@cur 131.5: setup 2.3 rows 13.9 zerohalf 0.0 clique 2.2 implbd 1.2 path_highs 19.0 path 1.7 tab_select 0.2 tab_btran_agg 89.9 tab_gen 0.0 mcf 1.1 finish(in) 0.2 | raw 2383 fin 2383
+SEPPROF restarts 0   sep@face 0.0: setup 0.0 rows 0.0 zerohalf 0.0 clique 0.0 implbd 0.0 path_highs 0.0 path 0.0 tab_select 0.0 tab_btran_agg 0.0 tab_gen 0.0 mcf 0.0 finish(in) 0.0 | raw 0 fin 0
+SEPPROF restarts 0   tableau (parallel form, main thread) per round: btran 31.4 aggregate 23.0 send wait 32.2 drain wait 0.7 | rows 768
+SEPPROF restarts 0   generate_cuts (this thread) per round: calls 42516 mean nnz 16 substituted 42516 raw 207 | subst 8.0 cmir 17.4 extcover 5.6 flowcover 1.8
+SEPPROF restarts 0   cands/chosen per round: clique 27.0/6.6 (face 0.0/0.0, chosen mean nnz 18) implbd 35.9/35.9 (face 0.0/0.0, chosen mean nnz 3) path_highs 0.6/0.1 (face 0.0/0.0, chosen mean nnz 128) tableau 602.6/8.4 (face 0.0/0.0, chosen mean nnz 103)
+FACETIME root restarts 0 rounds 14: sep 0.93s (face 0.00s, 0 vertices), LP 1.65s, loop 6.54s, obj -1.9740000000e4
+FACETIME bg restarts 0 rounds 6: sep 0.25s (face 0.00s, 0 vertices), LP 0.31s, loop 0.61s, obj -1.9740000000e4
+LINLEARN_EXT: added 2 dup 0 conflicts 12 tightened 1619869 retargets 7 live 2 checked 0 bad 0
+LCGTHREAD: {"lcg_secs": 6.231, "conflicts": 13201, "restarts": 59, "rounds": 74, "learned": 13200, "solutions": 112, "closed_at": 8.060, "unknown_leaves": 0, "leaf_lps": 0, "leaf_lp_secs": 0.000, "tree_clauses": 12900, "tree_sols": 3, "ticks": 12335513133, "leaf_proofs": 0, "leaf_closed_noproof": 0, "p_lcg": 0.0000e0, "p_tree": 0.0000e0, "t_lcg": 6.230, "t_tree": 0.000, "to_tree": 0, "to_lcg": 0, "root_wait_secs": 1.766, "root_waits": 21, "q_jobs": 0, "q_helped": 0, "q_help_secs": 0.000, "q_self": 0, "q_self_secs": 0.000, "q_maxlen": 0, "q_delay_avg": 0.0000, "q_delay_max": 0.0000, "q_nogoods": 0, "q_nogood_len_avg": 0.00, "q_unknown": 0, "q_wait_secs": 0.000, "q_sols": 0, "lim_delays": 4, "lim_delay_avg": 0.0199, "lim_delay_max": 0.0791, "lim_overtaken": 0, "g_lcg": [0.0000e0, 0.0000e0], "g_tree": [0.0000e0, 0.0000e0], "g_dup": 0, "rc_made": 2, "rc_make_secs": 0.000, "rc_added": 2, "rc_dup": 0, "rc_conflicts": 12, "rc_tightened": 1619869, "rc_retargets": 7, "rc_live": 2}
+MIP: MEMCAP: tid 0 limit 3796 MB peak rss 0 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+{"status": "optimal", "objective": -20540.0, "bound": -20540.0, "nodes": 0, "time": 20.331240264999906}

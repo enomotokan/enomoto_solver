@@ -1,0 +1,160 @@
+#### ENOMOTO_MIP_THREADS=1 PRELCG=
+== fuzz_tiny: env ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0
+rc=0 確かめの失敗 0 最後の通算
+bad 0 of 400 time 3.5 (strict 9: 値の一致だけの以前の判定)
+== fuzz_highs: env ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_vs_highs.py 300
+rc=0 確かめの失敗 0 最後の通算 {"calls": 218, "ran": 75, "removed": 590, "shrunk": 352, "shrunk_lits": 638, "units": 9, "pairs": 28, "vivified": 216, "ssr": 532, "check_fail": 0, "checked": 609, "ticks": 15377867, "clauses": 28, "budget": 1.1499e5, "gain_simp": 748, "gain_search": 79499, "submip": [0, 0, 0]}
+bad 0 of 300 time 4.4
+== fuzz_objint: python3 analysis/objint_20261112/fuzz_objint.py 1000 0
+rc=0 確かめの失敗 0 最後の通算
+bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 52 new step 100 new step and nodes>0 0 c range with width 26 c and nodes>0 0 time 53.1
+== fuzz_slack: python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 0
+rc=0 確かめの失敗 0 最後の通算
+done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+== fuzz_tiny2: env ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 1000
+rc=0 確かめの失敗 0 最後の通算
+bad 0 of 400 time 3.6 (strict 12: 値の一致だけの以前の判定)
+== fuzz_objint2: python3 analysis/objint_20261112/fuzz_objint.py 1000 5000
+rc=0 確かめの失敗 0 最後の通算
+bad 0 of 1000 status {'optimal': 971, 'infeasible': 29} with nodes>0 50 new step 95 new step and nodes>0 0 c range with width 26 c and nodes>0 0 time 53.3
+== fuzz_slack2: python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 5000
+rc=0 確かめの失敗 0 最後の通算
+done 1000 (seeds 5000..5999): mismatches 0, HiGHS statuses {'Infeasible': 655, 'Unbounded': 4, 'Primal infeasible or unbounded': 101, 'Optimal': 240}
+== fuzz_sym: python3 scripts/mip_fuzz_symmetric.py 300 0
+rc=0 確かめの失敗 0 最後の通算 {"calls": 2, "ran": 2, "removed": 53, "shrunk": 0, "shrunk_lits": 0, "units": 0, "pairs": 0, "vivified": 0, "ssr": 0, "check_fail": 0, "checked": 0, "ticks": 140070, "clauses": 181, "budget": 5.1647e4, "gain_simp": 7, "gain_search": 17, "submip": [0, 0, 0]}
+bad 0 of 300 time 12.9
+== fuzz_sym2: python3 scripts/mip_fuzz_symmetric.py 100 1000 2
+rc=0 確かめの失敗 0 最後の通算 {"calls": 29, "ran": 20, "removed": 116, "shrunk": 61, "shrunk_lits": 62, "units": 0, "pairs": 0, "vivified": 0, "ssr": 62, "check_fail": 0, "checked": 62, "ticks": 1852378, "clauses": 100, "budget": 2.7670e4, "gain_simp": 11, "gain_search": 1188, "submip": [0, 0, 0]}
+bad 0 of 100 time 2.4
+== fuzz_symdyn: python3 analysis/symdyn_20261110/fuzz_symdyn.py 300 0
+rc=0 確かめの失敗 0 最後の通算 {"calls": 30, "ran": 26, "removed": 2037, "shrunk": 606, "shrunk_lits": 694, "units": 0, "pairs": 1, "vivified": 0, "ssr": 694, "check_fail": 0, "checked": 694, "ticks": 4139012, "clauses": 100, "budget": 5.5630e4, "gain_simp": 50, "gain_search": 1278, "submip": [0, 0, 0]}
+bad 0 of 300 time 8.4 {'circcut': 36, 'knap': 32, 'graph': 39, 'maxcut': 41, 'bisect': 32, 'assign': 41, 'intrefl': 40, 'cutcover': 39}
+== fuzz_mcf: python3 scripts/mip_fuzz_mcf.py 300 0
+rc=0 確かめの失敗 0 最後の通算 {"calls": 3788, "ran": 1332, "removed": 743, "shrunk": 576, "shrunk_lits": 1233, "units": 1, "pairs": 1, "vivified": 3472, "ssr": 907, "check_fail": 0, "checked": 1021, "ticks": 72076621, "clauses": 8, "budget": 2.8914e5, "gain_simp": 62437, "gain_search": 14970997, "submip": [0, 0, 0]}
+bad 0 of 300 {'optimal': 282, 'infeasible': 18} time 27.1
+== fuzz_fc: python3 scripts/mip_fuzz_fixed_charge.py 300 0
+rc=0 確かめの失敗 0 最後の通算 {"calls": 169, "ran": 97, "removed": 164, "shrunk": 63, "shrunk_lits": 139, "units": 1, "pairs": 1, "vivified": 108, "ssr": 56, "check_fail": 0, "checked": 96, "ticks": 842436, "clauses": 25, "budget": 3.4625e5, "gain_simp": 459, "gain_search": 10495, "submip": [0, 0, 0]}
+bad 0 of 300 {'optimal': 214, 'infeasible': 86} time 3.9
+== fuzz_fc_big: python3 analysis/lcgleafq_20261207/fuzz_fc_big.py 100 0
+rc=0 確かめの失敗 0 最後の通算 {"calls": 1951, "ran": 564, "removed": 111, "shrunk": 37, "shrunk_lits": 103, "units": 0, "pairs": 0, "vivified": 134, "ssr": 80, "check_fail": 0, "checked": 91, "ticks": 52370864, "clauses": 27, "budget": 1.9570e6, "gain_simp": 1114, "gain_search": 10039343, "submip": [0, 0, 0]}
+bad 0 of 100 {'infeasible': 78, 'optimal': 22} time 23.9
+#### ENOMOTO_MIP_THREADS=4 PRELCG=
+== fuzz_tiny: env ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0
+rc=0 確かめの失敗 0 最後の通算
+bad 0 of 400 time 3.4 (strict 9: 値の一致だけの以前の判定)
+== fuzz_highs: env ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_vs_highs.py 300
+rc=0 確かめの失敗 0 最後の通算 {"calls": 458, "ran": 297, "removed": 529, "shrunk": 246, "shrunk_lits": 568, "units": 5, "pairs": 10, "vivified": 2884, "ssr": 532, "check_fail": 0, "checked": 560, "ticks": 29592132, "clauses": 161, "budget": 1.3888e5, "gain_simp": 34909, "gain_search": 570594, "submip": [0, 0, 0]}
+bad 0 of 300 time 7.9
+== fuzz_objint: python3 analysis/objint_20261112/fuzz_objint.py 1000 0
+rc=0 確かめの失敗 0 最後の通算
+bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 255 new step 105 new step and nodes>0 2 c range with width 26 c and nodes>0 4 time 103.6
+== fuzz_slack: python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 0
+rc=0 確かめの失敗 0 最後の通算
+done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+== fuzz_tiny2: env ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 1000
+rc=0 確かめの失敗 0 最後の通算
+bad 0 of 400 time 3.6 (strict 12: 値の一致だけの以前の判定)
+== fuzz_objint2: python3 analysis/objint_20261112/fuzz_objint.py 1000 5000
+rc=0 確かめの失敗 0 最後の通算
+bad 0 of 1000 status {'optimal': 971, 'infeasible': 29} with nodes>0 234 new step 98 new step and nodes>0 4 c range with width 27 c and nodes>0 2 time 102.3
+== fuzz_slack2: python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 5000
+rc=0 確かめの失敗 0 最後の通算
+done 1000 (seeds 5000..5999): mismatches 0, HiGHS statuses {'Infeasible': 655, 'Unbounded': 4, 'Primal infeasible or unbounded': 101, 'Optimal': 240}
+== fuzz_sym: python3 scripts/mip_fuzz_symmetric.py 300 0
+rc=0 確かめの失敗 0 最後の通算 {"calls": 15, "ran": 12, "removed": 810, "shrunk": 212, "shrunk_lits": 445, "units": 2, "pairs": 3, "vivified": 1, "ssr": 445, "check_fail": 0, "checked": 445, "ticks": 1206119, "clauses": 104, "budget": 3.5798e4, "gain_simp": 14, "gain_search": 210, "submip": [0, 0, 0]}
+bad 0 of 300 time 16.4
+== fuzz_sym2: python3 scripts/mip_fuzz_symmetric.py 100 1000 2
+rc=0 確かめの失敗 0 最後の通算 {"calls": 77, "ran": 14, "removed": 234, "shrunk": 58, "shrunk_lits": 59, "units": 0, "pairs": 0, "vivified": 0, "ssr": 59, "check_fail": 0, "checked": 59, "ticks": 1287854, "clauses": 184, "budget": 7.0516e4, "gain_simp": 40, "gain_search": 50962, "submip": [0, 0, 0]}
+bad 0 of 100 time 10.0
+== fuzz_symdyn: python3 analysis/symdyn_20261110/fuzz_symdyn.py 300 0
+rc=0 確かめの失敗 0 最後の通算 {"calls": 29, "ran": 21, "removed": 972, "shrunk": 480, "shrunk_lits": 646, "units": 0, "pairs": 3, "vivified": 9, "ssr": 640, "check_fail": 0, "checked": 644, "ticks": 3652757, "clauses": 100, "budget": 4.8354e4, "gain_simp": 53, "gain_search": 1290, "submip": [0, 0, 0]}
+bad 0 of 300 time 8.9 {'circcut': 36, 'knap': 32, 'graph': 39, 'maxcut': 41, 'bisect': 32, 'assign': 41, 'intrefl': 40, 'cutcover': 39}
+== fuzz_mcf: python3 scripts/mip_fuzz_mcf.py 300 0
+rc=0 確かめの失敗 0 最後の通算 {"calls": 626, "ran": 118, "removed": 74, "shrunk": 80, "shrunk_lits": 166, "units": 2, "pairs": 1, "vivified": 133, "ssr": 88, "check_fail": 0, "checked": 121, "ticks": 4087405, "clauses": 2, "budget": 1.0620e5, "gain_simp": 655, "gain_search": 9143085, "submip": [0, 0, 0]}
+bad 0 of 300 {'optimal': 282, 'infeasible': 18} time 25.5
+== fuzz_fc: python3 scripts/mip_fuzz_fixed_charge.py 300 0
+rc=0 確かめの失敗 0 最後の通算 {"calls": 82, "ran": 36, "removed": 42, "shrunk": 24, "shrunk_lits": 50, "units": 3, "pairs": 0, "vivified": 36, "ssr": 18, "check_fail": 0, "checked": 31, "ticks": 188637, "clauses": 11, "budget": 6.3131e3, "gain_simp": 626, "gain_search": 7327, "submip": [0, 0, 0]}
+bad 0 of 300 {'optimal': 214, 'infeasible': 86} time 3.9
+== fuzz_fc_big: python3 analysis/lcgleafq_20261207/fuzz_fc_big.py 100 0
+rc=0 確かめの失敗 0 最後の通算 {"calls": 1175, "ran": 417, "removed": 81, "shrunk": 53, "shrunk_lits": 134, "units": 0, "pairs": 0, "vivified": 502, "ssr": 51, "check_fail": 0, "checked": 81, "ticks": 24862715, "clauses": 11, "budget": 1.2748e6, "gain_simp": 2316, "gain_search": 8883130, "submip": [0, 0, 0]}
+bad 0 of 100 {'infeasible': 78, 'optimal': 22} time 25.6
+#### ENOMOTO_MIP_THREADS=1 PRELCG=A
+== fuzz_tiny: env ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0
+rc=0 確かめの失敗 0 最後の通算 {"calls": 155, "ran": 1, "removed": 0, "shrunk": 0, "shrunk_lits": 0, "units": 0, "pairs": 0, "vivified": 1, "ssr": 0, "check_fail": 0, "checked": 0, "ticks": 943, "clauses": 1, "budget": 8.4053e4, "gain_simp": 0, "gain_search": 1, "submip": [0, 0, 0]}
+bad 0 of 400 time 4.0 (strict 9: 値の一致だけの以前の判定)
+== fuzz_highs: env ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_vs_highs.py 300
+rc=0 確かめの失敗 0 最後の通算 {"calls": 260, "ran": 33, "removed": 369, "shrunk": 98, "shrunk_lits": 204, "units": 9, "pairs": 22, "vivified": 94, "ssr": 135, "check_fail": 0, "checked": 183, "ticks": 1919431, "clauses": 10, "budget": 2.3284e4, "gain_simp": 8, "gain_search": 370, "submip": [0, 0, 0]}
+bad 0 of 300 time 5.5
+== fuzz_objint: python3 analysis/objint_20261112/fuzz_objint.py 1000 0
+rc=0 確かめの失敗 0 最後の通算
+bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 356 new step 121 new step and nodes>0 7 c range with width 19 c and nodes>0 6 time 334.3
+== fuzz_slack: python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 0
+rc=0 確かめの失敗 0 最後の通算
+done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+== fuzz_tiny2: env ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 1000
+rc=0 確かめの失敗 0 最後の通算 {"calls": 163, "ran": 1, "removed": 0, "shrunk": 0, "shrunk_lits": 0, "units": 0, "pairs": 0, "vivified": 1, "ssr": 0, "check_fail": 0, "checked": 0, "ticks": 638, "clauses": 1, "budget": 4.3062e4, "gain_simp": 0, "gain_search": 1, "submip": [0, 0, 0]}
+bad 0 of 400 time 4.3 (strict 12: 値の一致だけの以前の判定)
+== fuzz_objint2: python3 analysis/objint_20261112/fuzz_objint.py 1000 5000
+rc=0 確かめの失敗 0 最後の通算
+bad 0 of 1000 status {'optimal': 971, 'infeasible': 29} with nodes>0 324 new step 123 new step and nodes>0 6 c range with width 17 c and nodes>0 2 time 319.8
+== fuzz_slack2: python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 5000
+rc=0 確かめの失敗 0 最後の通算
+done 1000 (seeds 5000..5999): mismatches 0, HiGHS statuses {'Infeasible': 655, 'Unbounded': 4, 'Primal infeasible or unbounded': 101, 'Optimal': 240}
+== fuzz_sym: python3 scripts/mip_fuzz_symmetric.py 300 0
+rc=0 確かめの失敗 0 最後の通算 {"calls": 22, "ran": 18, "removed": 497, "shrunk": 204, "shrunk_lits": 443, "units": 0, "pairs": 2, "vivified": 0, "ssr": 443, "check_fail": 0, "checked": 443, "ticks": 3318334, "clauses": 103, "budget": 1.0123e5, "gain_simp": 8, "gain_search": 264, "submip": [0, 0, 0]}
+bad 0 of 300 time 12.9
+== fuzz_sym2: python3 scripts/mip_fuzz_symmetric.py 100 1000 2
+rc=0 確かめの失敗 0 最後の通算 {"calls": 58, "ran": 38, "removed": 437, "shrunk": 204, "shrunk_lits": 368, "units": 2, "pairs": 3, "vivified": 40, "ssr": 319, "check_fail": 0, "checked": 345, "ticks": 11029166, "clauses": 100, "budget": 2.7670e4, "gain_simp": 25, "gain_search": 1176, "submip": [0, 0, 0]}
+bad 0 of 100 time 2.8
+== fuzz_symdyn: python3 analysis/symdyn_20261110/fuzz_symdyn.py 300 0
+rc=0 確かめの失敗 0 最後の通算 {"calls": 47, "ran": 22, "removed": 862, "shrunk": 485, "shrunk_lits": 873, "units": 1, "pairs": 9, "vivified": 67, "ssr": 797, "check_fail": 0, "checked": 836, "ticks": 3390370, "clauses": 39, "budget": 1.5178e5, "gain_simp": 48, "gain_search": 400, "submip": [0, 0, 0]}
+bad 0 of 300 time 43.0 {'circcut': 36, 'knap': 32, 'graph': 39, 'maxcut': 41, 'bisect': 32, 'assign': 41, 'intrefl': 40, 'cutcover': 39}
+== fuzz_mcf: python3 scripts/mip_fuzz_mcf.py 300 0
+rc=0 確かめの失敗 0 最後の通算 {"calls": 1103, "ran": 855, "removed": 482, "shrunk": 722, "shrunk_lits": 2019, "units": 20, "pairs": 21, "vivified": 532, "ssr": 1050, "check_fail": 0, "checked": 1414, "ticks": 17236067, "clauses": 123, "budget": 6.0264e5, "gain_simp": 156, "gain_search": 7210, "submip": [0, 0, 0]}
+bad 0 of 300 {'optimal': 282, 'infeasible': 18} time 28.3
+== fuzz_fc: python3 scripts/mip_fuzz_fixed_charge.py 300 0
+rc=0 確かめの失敗 0 最後の通算 {"calls": 368, "ran": 170, "removed": 26, "shrunk": 7, "shrunk_lits": 9, "units": 2, "pairs": 1, "vivified": 6, "ssr": 4, "check_fail": 0, "checked": 7, "ticks": 29791, "clauses": 1, "budget": 6.2493e3, "gain_simp": 0, "gain_search": 1434, "submip": [0, 0, 0]}
+bad 0 of 300 {'optimal': 214, 'infeasible': 86} time 4.1
+== fuzz_fc_big: python3 analysis/lcgleafq_20261207/fuzz_fc_big.py 100 0
+rc=0 確かめの失敗 0 最後の通算 {"calls": 233, "ran": 191, "removed": 41, "shrunk": 41, "shrunk_lits": 108, "units": 0, "pairs": 0, "vivified": 7, "ssr": 68, "check_fail": 0, "checked": 74, "ticks": 12314988, "clauses": 1, "budget": 2.7575e4, "gain_simp": 0, "gain_search": 4306, "submip": [0, 0, 0]}
+bad 0 of 100 {'infeasible': 78, 'optimal': 22} time 24.7
+#### ENOMOTO_MIP_THREADS=4 PRELCG=A
+== fuzz_tiny: env ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0
+rc=0 確かめの失敗 0 最後の通算 {"calls": 155, "ran": 1, "removed": 0, "shrunk": 0, "shrunk_lits": 0, "units": 0, "pairs": 0, "vivified": 1, "ssr": 0, "check_fail": 0, "checked": 0, "ticks": 943, "clauses": 1, "budget": 8.4053e4, "gain_simp": 0, "gain_search": 1, "submip": [0, 0, 0]}
+bad 0 of 400 time 3.8 (strict 9: 値の一致だけの以前の判定)
+== fuzz_highs: env ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_vs_highs.py 300
+rc=0 確かめの失敗 0 最後の通算 {"calls": 368, "ran": 61, "removed": 757, "shrunk": 299, "shrunk_lits": 613, "units": 11, "pairs": 28, "vivified": 117, "ssr": 539, "check_fail": 0, "checked": 584, "ticks": 5028067, "clauses": 10, "budget": 2.3284e4, "gain_simp": 294, "gain_search": 1197, "submip": [0, 0, 0]}
+bad 0 of 300 time 5.8
+== fuzz_objint: python3 analysis/objint_20261112/fuzz_objint.py 1000 0
+rc=0 確かめの失敗 0 最後の通算
+bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 331 new step 132 new step and nodes>0 4 c range with width 18 c and nodes>0 5 time 423.7
+== fuzz_slack: python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 0
+rc=0 確かめの失敗 0 最後の通算
+done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+== fuzz_tiny2: env ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 1000
+rc=0 確かめの失敗 0 最後の通算 {"calls": 163, "ran": 1, "removed": 0, "shrunk": 0, "shrunk_lits": 0, "units": 0, "pairs": 0, "vivified": 1, "ssr": 0, "check_fail": 0, "checked": 0, "ticks": 638, "clauses": 1, "budget": 4.3062e4, "gain_simp": 0, "gain_search": 1, "submip": [0, 0, 0]}
+bad 0 of 400 time 4.7 (strict 12: 値の一致だけの以前の判定)
+== fuzz_objint2: python3 analysis/objint_20261112/fuzz_objint.py 1000 5000
+rc=0 確かめの失敗 0 最後の通算
+bad 0 of 1000 status {'optimal': 971, 'infeasible': 29} with nodes>0 304 new step 118 new step and nodes>0 7 c range with width 21 c and nodes>0 1 time 378.7
+== fuzz_slack2: python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 5000
+rc=0 確かめの失敗 0 最後の通算
+done 1000 (seeds 5000..5999): mismatches 0, HiGHS statuses {'Infeasible': 655, 'Unbounded': 4, 'Primal infeasible or unbounded': 101, 'Optimal': 240}
+== fuzz_sym: python3 scripts/mip_fuzz_symmetric.py 300 0
+rc=0 確かめの失敗 0 最後の通算 {"calls": 51, "ran": 45, "removed": 1811, "shrunk": 385, "shrunk_lits": 986, "units": 5, "pairs": 4, "vivified": 0, "ssr": 986, "check_fail": 0, "checked": 986, "ticks": 5677500, "clauses": 176, "budget": 3.7167e4, "gain_simp": 104, "gain_search": 639, "submip": [0, 0, 0]}
+bad 0 of 300 time 14.7
+== fuzz_sym2: python3 scripts/mip_fuzz_symmetric.py 100 1000 2
+rc=0 確かめの失敗 0 最後の通算 {"calls": 123, "ran": 57, "removed": 790, "shrunk": 567, "shrunk_lits": 808, "units": 2, "pairs": 4, "vivified": 40, "ssr": 759, "check_fail": 0, "checked": 785, "ticks": 12885815, "clauses": 100, "budget": 2.7670e4, "gain_simp": 32, "gain_search": 37248, "submip": [0, 0, 0]}
+bad 0 of 100 time 4.1
+== fuzz_symdyn: python3 analysis/symdyn_20261110/fuzz_symdyn.py 300 0
+rc=0 確かめの失敗 0 最後の通算 {"calls": 44, "ran": 23, "removed": 838, "shrunk": 388, "shrunk_lits": 756, "units": 0, "pairs": 7, "vivified": 49, "ssr": 708, "check_fail": 0, "checked": 734, "ticks": 3417920, "clauses": 39, "budget": 9.5189e4, "gain_simp": 45, "gain_search": 436, "submip": [0, 0, 0]}
+bad 0 of 300 time 42.3 {'circcut': 36, 'knap': 32, 'graph': 39, 'maxcut': 41, 'bisect': 32, 'assign': 41, 'intrefl': 40, 'cutcover': 39}
+== fuzz_mcf: python3 scripts/mip_fuzz_mcf.py 300 0
+rc=0 確かめの失敗 0 最後の通算 {"calls": 1535, "ran": 961, "removed": 599, "shrunk": 851, "shrunk_lits": 2526, "units": 46, "pairs": 23, "vivified": 766, "ssr": 1172, "check_fail": 0, "checked": 1681, "ticks": 19717177, "clauses": 123, "budget": 6.0264e5, "gain_simp": 1600, "gain_search": 717088, "submip": [0, 0, 0]}
+bad 0 of 300 {'optimal': 282, 'infeasible': 18} time 28.6
+== fuzz_fc: python3 scripts/mip_fuzz_fixed_charge.py 300 0
+rc=0 確かめの失敗 0 最後の通算 {"calls": 636, "ran": 255, "removed": 113, "shrunk": 44, "shrunk_lits": 108, "units": 5, "pairs": 5, "vivified": 115, "ssr": 45, "check_fail": 0, "checked": 73, "ticks": 449893, "clauses": 1, "budget": 6.2493e3, "gain_simp": 2585, "gain_search": 21937, "submip": [0, 0, 0]}
+bad 0 of 300 {'optimal': 214, 'infeasible': 86} time 4.6
+== fuzz_fc_big: python3 analysis/lcgleafq_20261207/fuzz_fc_big.py 100 0
+rc=0 確かめの失敗 1 最後の通算 {"calls": 1630, "ran": 551, "removed": 90, "shrunk": 61, "shrunk_lits": 143, "units": 0, "pairs": 0, "vivified": 262, "ssr": 61, "check_fail": 1, "checked": 92, "ticks": 52486478, "clauses": 20, "budget": 1.5692e6, "gain_simp": 2894, "gain_search": 449470, "submip": [0, 0, 1]}
+bad 0 of 100 {'infeasible': 78, 'optimal': 22} time 26.1

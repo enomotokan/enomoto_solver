@@ -1,0 +1,11 @@
+## 15chain_move_hash (全体の 9.7%)  命令の種類ごと: 読み込みを伴う 51%、FP 演算 0%、分岐 4%、ほか 46%
+    6.3%  movups (%rdx),%xmm0                           ← 00000000008d5ce0 <core::slice::sort::unstable::quicksort::quicksort::<(usize, f64), <[(usize, f64)]>::sort_uns
+    5.5%  movups %xmm0,(%rdx)                           ← 00000000008d5ce0 <core::slice::sort::unstable::quicksort::quicksort::<(usize, f64), <[(usize, f64)]>::sort_uns
+    4.9%  movups 0x10(%rdx),%xmm0                       ← 00000000008d5ce0 <core::slice::sort::unstable::quicksort::quicksort::<(usize, f64), <[(usize, f64)]>::sort_uns
+    4.1%  mov    %rsi,%r10                              ← 00000000008d5ce0 <core::slice::sort::unstable::quicksort::quicksort::<(usize, f64), <[(usize, f64)]>::sort_uns
+    4.1%  movups %xmm0,-0x10(%rdx)                      ← 00000000008d5ce0 <core::slice::sort::unstable::quicksort::quicksort::<(usize, f64), <[(usize, f64)]>::sort_uns
+    3.4%  movups (%rax,%r10,1),%xmm0                    ← 00000000008d5ce0 <core::slice::sort::unstable::quicksort::quicksort::<(usize, f64), <[(usize, f64)]>::sort_uns
+    3.0%  movups %xmm0,(%rdi)                           ← 00000000008d5ce0 <core::slice::sort::unstable::quicksort::quicksort::<(usize, f64), <[(usize, f64)]>::sort_uns
+    2.5%  mov    $0x0,%ebx                              ← 00000000008d5ce0 <core::slice::sort::unstable::quicksort::quicksort::<(usize, f64), <[(usize, f64)]>::sort_uns
+    2.1%  jmp    8d63a3 <core::slice::sort::unstable::quicksort::quick ← 00000000008d5ce0 <core::slice::sort::unstable::quicksort::quicksort::<(usize, f64), <[(usize, f64)]>::sort_uns
+    2.0%  add    $0xfffffffffffffcb0,%r9                ← 00000000008d5ce0 <core::slice::sort::unstable::quicksort::quicksort::<(usize, f64), <[(usize, f64)]>::sort_uns

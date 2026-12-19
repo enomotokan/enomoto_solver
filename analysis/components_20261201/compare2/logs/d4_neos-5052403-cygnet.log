@@ -1,0 +1,67 @@
+Presolve: 38268 rows, 32868 columns -> 19134 rows, 27642 columns (2.61s)
+Components: 6 components (6 to solve), columns [4621, 4614, 4603, 4603, 4601, 4600], constant 0e0 (0.997s)
+Presolve: 3186 rows, 4614 columns -> 3186 rows, 4614 columns (2.00s)
+Root LP: the interior-point method + crossover finished first (2.90s)
+Root LP: objective 3.0179627601e1 (2.92s)
+Root cuts: objective 3.0179627601e1 -> 3.0272623901e1, 2 cuts in the LP (6.67s)
+     time      nodes      open        best bound         incumbent       gap
+     6.7s          0         0     3.100000000e1     3.400000000e1     8.82%
+Presolve: 3187 rows, 4600 columns -> 3187 rows, 4600 columns (1.91s)
+Root LP: the interior-point method + crossover finished first (2.55s)
+Root LP: objective 3.0000000000e1 (2.58s)
+Root cuts: objective 3.0000000000e1 -> 3.0000000000e1, 1 cuts in the LP (6.77s)
+     time      nodes      open        best bound         incumbent       gap
+     6.8s          0         0     3.000000000e1     3.400000000e1    11.76%
+Presolve: 3188 rows, 4601 columns -> 3188 rows, 4601 columns (1.90s)
+Root LP: the interior-point method + crossover finished first (2.42s)
+Root LP: objective 2.9666666667e1 (2.44s)
+Root cuts: objective 2.9666666667e1 -> 3.0000000000e1, 1 cuts in the LP (3.19s)
+     time      nodes      open        best bound         incumbent       gap
+     3.2s          0         0     3.000000000e1     3.000000000e1     0.00%
+Presolve: 3190 rows, 4603 columns -> 3190 rows, 4603 columns (1.99s)
+Root LP: the interior-point method + crossover finished first (2.53s)
+Root LP: objective 2.9666666667e1 (2.56s)
+     time      nodes      open        best bound         incumbent       gap
+     7.9s          0         0     3.000000000e1     3.100000000e1     3.23%
+Presolve: 3190 rows, 4603 columns -> 3190 rows, 4603 columns (2.01s)
+Root LP: the interior-point method + crossover finished first (2.76s)
+Root LP: objective 2.9750000000e1 (2.78s)
+Root cuts: objective 2.9750000000e1 -> 3.0000000000e1, 2 cuts in the LP (7.88s)
+     time      nodes      open        best bound         incumbent       gap
+     7.9s          0         0     3.000000000e1     3.100000000e1     3.23%
+Presolve: 3193 rows, 4621 columns -> 3193 rows, 4621 columns (2.14s)
+Root LP: the interior-point method + crossover finished first (2.83s)
+Root LP: objective 3.0237410072e1 (2.85s)
+Root cuts: objective 3.0237410072e1 -> 3.0400000000e1, 2 cuts in the LP (7.09s)
+     time      nodes      open        best bound         incumbent       gap
+     7.7s          0         0     3.100000000e1     3.500000000e1    11.43%
+Component 2 (4614 columns, 3186 rows, round 1): TimeLimit objective Some(34.0) bound 3.1e1 nodes 0 (budget 8.783e0 s)
+Component 4 (4600 columns, 3187 rows, round 1): TimeLimit objective Some(34.0) bound 3.000000000000001e1 nodes 0 (budget 8.784e0 s)
+Component 5 (4601 columns, 3188 rows, round 1): Optimal objective Some(30.0) bound 3e1 nodes 0 (budget 8.783e0 s)
+Component 0 (4603 columns, 3190 rows, round 1): TimeLimit objective Some(31.0) bound 3e1 nodes 0 (budget 9.982e0 s)
+Component 3 (4603 columns, 3190 rows, round 1): TimeLimit objective Some(31.0) bound 3e1 nodes 0 (budget 9.975e0 s)
+Component 1 (4621 columns, 3193 rows, round 1): TimeLimit objective Some(35.0) bound 3.1e1 nodes 0 (budget 9.952e0 s)
+Components: combined TimeLimit objective Some(195.0) bound 1.82e2 nodes 0 (53.79s)
+RESULT {"status": "time_limit", "objective": 195.0, "best_bound": 182.0, "nodes": 0, "root_bound": 30.0, "first_solution_time": 12.135678431, "first_solution_objective": 41.0, "time": 60.09728761800034}
+HNFPRE: round 0 eq 0 int_eq 0 rat_skip 0 comps 0 done 0 gave_up 0 cols 0 rank 0 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+COMPSPLIT: 6 components, 0 copies, 6 to solve
+HNFPRE: round 0 eq 0 int_eq 0 rat_skip 0 comps 0 done 0 gave_up 0 cols 0 rank 0 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: MEMCAP: tid 0 limit 11699 MB peak rss 0 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+HNFPRE: round 0 eq 0 int_eq 0 rat_skip 0 comps 0 done 0 gave_up 0 cols 0 rank 0 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: MEMCAP: tid 0 limit 11699 MB peak rss 0 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+HNFPRE: round 0 eq 0 int_eq 0 rat_skip 0 comps 0 done 0 gave_up 0 cols 0 rank 0 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: MEMCAP: tid 0 limit 11699 MB peak rss 0 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+HNFPRE: round 0 eq 0 int_eq 0 rat_skip 0 comps 0 done 0 gave_up 0 cols 0 rank 0 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: MEMCAP: tid 0 limit 11699 MB peak rss 0 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+HNFPRE: round 0 eq 0 int_eq 0 rat_skip 0 comps 0 done 0 gave_up 0 cols 0 rank 0 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: MEMCAP: tid 0 limit 11699 MB peak rss 0 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+HNFPRE: round 0 eq 0 int_eq 0 rat_skip 0 comps 0 done 0 gave_up 0 cols 0 rank 0 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: MEMCAP: tid 0 limit 11699 MB peak rss 0 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: MEMCAP: tid 0 limit 11699 MB peak rss 0 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0

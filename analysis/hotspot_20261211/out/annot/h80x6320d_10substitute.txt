@@ -1,0 +1,11 @@
+## 10substitute (全体の 5.7%)  命令の種類ごと: 読み込みを伴う 40%、FP 演算 21%、分岐 8%、ほか 31%
+    4.2%  cmp    %r14,%rdx                              ← let slack = d * vars.x[y] + e - x;
+    4.2%  mulsd  %xmm1,%xmm0                            ← let slack = d * vars.x[y] + e - x;
+    3.7%  mov    -0x130(%rbp),%rsi                      ← let (l, u, x) = (vars.lo[k], vars.up[k], vars.x[k]);
+    2.7%  ucomisd %xmm3,%xmm1                           ← let use_lower = match (l.is_finite(), u.is_finite()) {
+    2.3%  addsd  %xmm2,%xmm0                            ← let slack = d * vars.x[y] + e - x;
+    1.8%  ucomisd %xmm0,%xmm1                           ← if l == u {
+    1.7%  test   %rcx,%rcx                              ← if slack >= -1e-9 && slack < best.0 - 1e-9 {
+    1.6%  subsd  -0xc0(%rbp),%xmm0                      ← let slack = d * vars.x[y] + e - x;
+    1.2%  movsd  -0x100846f(%rip),%xmm4        # 121928 <GCC_except_ta ← let slack = d * vars.x[y] + e - x;
+    1.2%  jne    112ccd7 <_core::mip::cuts::substitute+0x3497> ← if l == u {

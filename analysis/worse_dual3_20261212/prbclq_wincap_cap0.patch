@@ -1,0 +1,17 @@
+diff --git a/src/mip/lcg.rs b/src/mip/lcg.rs
+index b8b30c59a..8a13158e7 100644
+--- a/src/mip/lcg.rs
++++ b/src/mip/lcg.rs
+@@ -1077,7 +1077,11 @@ impl ProbeCap {
+                     if xw < x0 {
+                         return true;
+                     }
+-                    let (p0, m) = (self.probed as f64, 2.0 * (end - w0));
++                    // 次の窓は倍にするが、見込み手間 (これまでの列あたりの手間 × 窓の列数) が基準の上限 `cap0` を越えない幅で止める
++                    // (1 つの窓で手間をかけすぎない。下限は判定の間隔 16 列)
++                    let p0 = self.probed as f64;
++                    let per_col = pw / p0.max(1.0);
++                    let m = (2.0 * (end - w0)).min((self.cap0 / per_col.max(f64::MIN_POSITIVE)).floor()).max(16.0);
+                     self.clq_win = Some((rate0, p0, self.clq_gain, p0 + m, ratio0, edges));
+                     self.clq_sample = m as usize;
+                     self.clq_accw = ClqAcc::default();

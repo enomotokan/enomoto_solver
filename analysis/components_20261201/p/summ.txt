@@ -1,0 +1,23 @@
+問題 58: 分けない問題で def と同じ (状態・ノード・目的値) 41、違う 14、分けた 3
+時間の幾何平均 (10 秒ずらし、解けなければ 60 秒): def 17.09 秒、c1 17.07 秒 (比 0.999)
+
+分けない問題で違ったもの (状態, ノード, 目的値) 時間:
+   ('30n20b8', ('time_limit', 4, None), 60.0, ('time_limit', 101, None), 60.0)
+   ('assign1-5-8', ('time_limit', 65119, 212.0), 60.0, ('time_limit', 64977, 212.0), 60.0)
+   ('bppc4-08', ('time_limit', 10901, 57.0), 60.0, ('time_limit', 10955, 56.0), 60.0)
+   ('cvs16r128-89', ('time_limit', 131, -74.0), 60.0, ('time_limit', 102, -74.0), 60.0)
+   ('gen-ip002', ('time_limit', 123799, -4775.400852), 60.0, ('time_limit', 127283, -4775.400852), 60.0)
+   ('gen-ip054', ('time_limit', 150273, 6851.924747), 60.0, ('time_limit', 157013, 6851.924747), 60.0)
+   ('mas74', ('time_limit', 208250, 11801.185729), 60.0, ('time_limit', 212111, 11801.185729), 60.0)
+   ('mc11', ('time_limit', 3617, 11708.0), 60.0, ('time_limit', 3590, 11708.0), 60.0)
+   ('neos-1456979', ('time_limit', 1453, 236.0), 60.0, ('time_limit', 1475, 236.0), 60.0)
+   ('neos5', ('time_limit', 119188, 15.0), 60.0, ('time_limit', 117300, 15.0), 60.0)
+   ('pk1', ('time_limit', 167170, 11.0), 60.0, ('time_limit', 162546, 11.0), 60.0)
+   ('ran14x18-disj-8', ('time_limit', 4852, 3736.0), 60.0, ('time_limit', 4794, 3736.0), 60.0)
+   ('supportcase26', ('time_limit', 25575, 1872.492285), 60.0, ('time_limit', 24386, 1872.492285), 60.0)
+   ('timtab1', ('time_limit', 23964, 764772.0), 60.0, ('time_limit', 23391, 764772.0), 60.0)
+
+分けた問題: COMPSPLIT 行 / def (状態, ノード, 目的値) 時間 / c1 (状態, ノード, 目的値) 時間
+   ('fiber', 'COMPSPLIT: 2 components, 0 copies, 2 to solve', ('optimal', 17, 405935.18), 1.6, ('optimal', 7, 405935.18), 0.9)
+   ('mzzv42z', 'COMPSPLIT: 2 components, 0 copies, 2 to solve', ('optimal', 133, -20540.0), 50.8, ('optimal', 83, -20540.0), 45.8)
+   ('physiciansched6-2', 'COMPSPLIT: 14 components, 9 copies, 5 to solve', ('optimal', 0, 49324.0), 22.0, ('optimal', 0, 49324.0), 23.6)

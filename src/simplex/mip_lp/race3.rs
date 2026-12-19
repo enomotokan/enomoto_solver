@@ -80,7 +80,7 @@ impl TwoStageLp {
             }
             let (cancel, bound, tx, lim) = (cancel.clone(), bound.clone(), tx.clone(), *lim);
             let flags = sid::tl_flags();
-            std::thread::Builder::new()
+            std::thread::Builder::new().name("e-lprace3".into())
                 .stack_size(64 << 20)
                 .spawn(move || {
                     if kind == "cold" && !head_wait(head, &cancel) {

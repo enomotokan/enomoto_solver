@@ -425,6 +425,11 @@ fn solve_box_lp_scaled(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], 
             rel_res: (f64::INFINITY, f64::INFINITY, f64::INFINITY),
         };
     };
+    // 診断 (ENOMOTO_DEBUG_IPM): 設定 (`Aᵀ`・正規方程式か拡大系の組み立て・並べ替え・記号分解) の秒と、分解・求解の集計の始まり
+    let setup_secs = t_kkt.elapsed().as_secs_f64();
+    if debug {
+        let _ = crate::interior_point::kkt::take_ipm_prof();
+    }
     if debug {
         eprintln!(
             "IPM kkt={} nnz(A)={} nnz(L)={} flops={:.2e} setup={:.2}s",
@@ -1397,6 +1402,7 @@ fn solve_box_lp_scaled(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], 
             crate::phase_timing::record("ipm_push_best", brel.0.max(brel.1).max(brel.2));
             if debug {
                 eprintln!("IPM profile total={:.3}s factor={:.3}s solve={:.3}s other={:.3}s", t_kkt.elapsed().as_secs_f64(), prof.0, prof.1, t_kkt.elapsed().as_secs_f64() - prof.0 - prof.1);
+                eprintln!("IPM prof2 setup={setup_secs:.3}s {:?}", crate::interior_point::kkt::take_ipm_prof());
             }
             return BoxIpmResult { status, x: bx, y: by.iter().map(|v| -v).collect(), rc: brc, iters, rel_res: brel };
         }
@@ -1406,6 +1412,7 @@ fn solve_box_lp_scaled(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], 
             if debug {
                 eprintln!("IPM end status={status:?} iters={iters}; returning best iterate rel_res={brel:?}");
         eprintln!("IPM profile total={:.3}s factor={:.3}s solve={:.3}s other={:.3}s", t_kkt.elapsed().as_secs_f64(), prof.0, prof.1, t_kkt.elapsed().as_secs_f64() - prof.0 - prof.1);
+                eprintln!("IPM prof2 setup={setup_secs:.3}s {:?}", crate::interior_point::kkt::take_ipm_prof());
             }
             return BoxIpmResult { status, x: bx, y: by.iter().map(|v| -v).collect(), rc: brc, iters, rel_res: brel };
         }
@@ -1422,6 +1429,7 @@ fn solve_box_lp_scaled(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], 
         eprintln!("IPM factor breakdown: assemble={asm:.3}s numeric={num:.3}s");
         eprintln!("IPM end status={status:?} iters={iters} rel_res={rel:?}");
         eprintln!("IPM profile total={:.3}s factor={:.3}s solve={:.3}s other={:.3}s", t_kkt.elapsed().as_secs_f64(), prof.0, prof.1, t_kkt.elapsed().as_secs_f64() - prof.0 - prof.1);
+                eprintln!("IPM prof2 setup={setup_secs:.3}s {:?}", crate::interior_point::kkt::take_ipm_prof());
     }
     BoxIpmResult { status, x, y: y.iter().map(|v| -v).collect(), rc, iters, rel_res: rel }
 }

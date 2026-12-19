@@ -1,0 +1,14 @@
+HNFPRE: round 0 eq 35 int_eq 35 rat_skip 0 comps 35 done 35 gave_up 0 cols 840 rank 35 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: ROWDOM: 0 dominated sides of 107 rows (0 rows dropped, 0 ranged rows lose one side), 96 pairs compared (0.000s)
+SEPPROF restarts 0 rounds 25 (ms/round): round 14.4 | face prep 0.0 face LP 0.0 (0 solves, 0 used) | pool 0.1 select 0.3 add_rows 0.1 LP 3.6 remove 0.1
+SEPPROF restarts 0   sep@cur 10.0: setup 0.0 rows 0.8 zerohalf 0.0 clique 0.1 implbd 0.0 path_highs 1.7 path 0.2 tab_select 0.0 tab_btran_agg 0.7 tab_gen 6.4 mcf 0.0 finish(in) 3.6 | raw 8715 fin 8708
+SEPPROF restarts 0   sep@face 0.0: setup 0.0 rows 0.0 zerohalf 0.0 clique 0.0 implbd 0.0 path_highs 0.0 path 0.0 tab_select 0.0 tab_btran_agg 0.0 tab_gen 0.0 mcf 0.0 finish(in) 0.0 | raw 0 fin 0
+SEPPROF restarts 0   tableau (parallel form, main thread) per round: btran 0.0 aggregate 0.0 send wait 0.0 drain wait 0.0 | rows 0
+SEPPROF restarts 0   generate_cuts (this thread) per round: calls 843 mean nnz 87 substituted 843 raw 349 | subst 0.7 cmir 4.3 extcover 0.2 flowcover 0.1
+SEPPROF restarts 0   cands/chosen per round: rows 39.8/10.2 (face 0.0/0.0, chosen mean nnz 22) path_highs 102.8/0.8 (face 0.0/0.0, chosen mean nnz 18) path 14.6/0.0 (face 0.0/0.0, chosen mean nnz 36) tableau 93.6/0.1 (face 0.0/0.0, chosen mean nnz 347)
+FACETIME root restarts 0 rounds 25: sep 0.27s (face 0.00s, 0 vertices), LP 0.09s, loop 0.40s, obj 4.6864166667e1
+MIP: RLPPU ROOTLPP: rounds 1, objective propagation would fix 0 (tightened 0), reduced costs of the current LP would fix 0, applied: fixed 0 (LP re-solves 0), cutoff 6.3299999937e1, thread 0
+MIP: MEMCAP: tid 0 limit 3835 MB peak rss 78 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: RCSTRONG: knapsack row (all threads, cumulative): calls 2, pruned 0, tightened 0, built 1 (mean length 143.0)
+{"status": "node_limit", "objective": 63.30000000000001, "bound": 47.17803278688532, "nodes": 1, "time": 0.9958005390008111}

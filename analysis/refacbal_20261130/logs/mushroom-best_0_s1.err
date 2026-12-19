@@ -1,0 +1,1364 @@
+MIP: VUBAGG 0 columns x = y from variable upper bound rows (0.00s)
+MIP_FOLD: integer groups: 0 accepted, 0 rejected (V_R rows 8350; rejected for V_R 0, non-±1 0, TU 0; net true accepted by net 0 work 0 over 0, panics 0, cert fails 0)
+MIP_FOLD: no fold (n 8468 m 8580) in 0.063s (reason line 526, ratio 0.993)
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: tightened 8124 coefficients (skipped 0 in rows redundant within tolerance), normalized 0 integer rows
+MIP: presolve: rows 8580 -> 8576, free columns 8468 -> 8464, nonzeros 188735 -> 180492, postsolve steps 4 (parallel columns merged: 0 integer, 0 continuous)
+MIP: early probing: 64 probed, 0 of 8464 free columns fixed (0.00s), not used
+MIP:   VB01: 0 bound nodes in the implication graph < 0.65 x 8351 free integer columns: not used
+MIP: VBCLQ e: before the LP probing: no solution (0.00s)
+LUCLOCK {"m": 8576, "n": 17044, "iters": 311, "secs": 0.1595, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP: LP probing pass 1: 21 candidates, 0 fixings (16 LPs, 1210 iters, 1.57s)
+MIP: LP probing: tried 8 columns, fixed 0, LP 1.2682926829e-5 -> 1.2682926829e-5 (16 LPs, 1210 iters, 1.57s, PREPAR 1 threads, 2 windows)
+MIP: LP probing: root LP 0.17s (316 iters, size 197536), tried 8, fixed 0, basis passed false, total 1526 iters 1.57s, ticks first 2.060e8 children 6.247e9
+MIP: enumeration presolve (after probing): 0 rows, 0 solutions, 0 fixed, 0 bounds tightened, 0 equivalent pairs, 0 new conflict pairs (0.00s)
+MIP: probing: 8237 of 8237 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 0 implications (0.03s, cpu 0.00s, work 0, pwork 6334530, chg 0)
+MIP: probing: PREPAR 1 threads, 43 windows, 8237 of 8237 probes from the windows
+MIP: probing: 0 equivalent binary pairs
+MIP: ENUM_WHERE=loop: round 1: 0 fixed, 0 tightened, 0 new equivalent pairs, 0 new conflict pairs (0.04s)
+MIP: presolve: 0 dominated binaries fixed (0.33s)
+MIP: presolve: sparsified 0 rows (late)
+MIP: sparsify-late stats m 8576 n 8468 bincols 8237 changed 0 binonly 0 shrunk<=1 0 nnz 180492 -> 180492 gate 0.000 (f 0.000 b 0.000)
+MIP: presolve: DUALEQ made 0 rows equations (0 with two columns) (late, 0.00s)
+HNFPRE: round 0 eq 0 int_eq 0 rat_skip 0 comps 0 done 0 gave_up 0 cols 0 rank 0 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 8237
+MIP: clique extension: 0 rows extended, 0 nonzeros added, 0 columns fixed, 0 duplicate and 0 dominated rows removed (0 edges, 0.01s)
+MIP: ROWCLEAN: dropped 0 of 8576 rows implied by the column bounds (0.001s)
+MIP: symmetry: SYMSIGN true SYMSCALE false: flipped 0, scaled 0, tie rows doubled 0 of 8576 rows for the detection
+MIP: symmetry: refinement 0.03s, work 1512112 (ENOMOTO_MIP_HO6_SYMWORK: not counted in the caps)
+MIP: symmetry: SYMPRE probe: 1064 cells, 846 done as orbits, 36 probes, 10 generators (0.317s, stopped by the caps)
+MIP: symmetry: refinements stopped by the iteration cap 0 of 78 (ENOMOTO_MIP_HO6_SYMREFINE true)
+MIP: symmetry: PPLEX: 0 of 6 components upgraded, 0 packing orbisacks (0 rows) from 0 generators and 3 new involutions (0.00s)
+MIP: symmetry: orbital fixing with 8 of 11 generators
+MIP: symmetry: ORBPP 0 of 1 orbitopes static (packing, >= 3 rows, >= 10 columns), fixed 0 columns to 0
+MIP: symmetry: 1 full orbitopes (2x4)
+MIP: symmetry: 11 generators, 1064 orbits on 2233 columns, 0 lex-leader rows (0.45s, work 17799149, search 186296, verify 9481728, detect 0.44s, refine 0.24s, log work 28941429)
+MIP: objective step with implied integers: None (without: None); costed non-integer columns 0 (e.g. [])
+MIP: OBJINT c: lattice None (offset 0.0000000000e0), step None
+MIP: fixed-charge check: vb rows 226 of 8576, continuous with vb 113 of 113
+MIP: oneopt improved 9.5068167522e2 -> 5.9265799101e2
+MIP: fixed-integer LP dual check: c x 5.9265799101e2, dual bound 5.9265526316e2 -> solve
+MIP: fixed-integer LP improved incumbent 5.9265799101e2 -> 5.9265783697e2
+MIP:   global fixed integers 4 of 8355 (newly 4 since the root LP)
+MIP: new incumbent 5.9265783697e2 at node 0 (0.31s) [tree]
+MIP: feasibility jump found a solution (0.31s)
+MIP: root LP basis from the presolve LP probing: none
+MIP: solving the root LP (0.31s)
+LUCLOCK {"m": 8576, "n": 17044, "iters": 311, "secs": 0.1601, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP: root LP 1.2682926829e-5 (316 iters, 0.48s)
+MIP: root LP size: rows 8576, free columns 8464, nonzeros 180492
+MIP: root LP work: 0.206033 tick-s (316 iters, 0.167s)
+MIP: fixed-charge check: vb rows 226 of 8576, continuous with vb 113 of 113
+MIP: fixed-charge check: vb rows 226 of 8576, continuous with vb 113 of 113
+CUTMIX types restarts 0 m 8576 n 8464 vbrow 0.026 vbcol 1.000 fc 0 fcnode 0 cont 0.013 genint 0.014 knap 0.000 knaptight 0.000 knapgub 0.000 knapgubcol 0.000 mixknap 0.974 setp 0.000 introw 0.026 intsmall 0.000 flow 0.000
+MIP: clique graph: 0 edges (0 from rows, probing implications 0)
+CLQSIG s 0.0000 sp 0.0000 ed 0.0000 fr 0.0000 vi 0.0000 (rows 8576 bin 8241 edges 0 frac 10) a 1.8 b 0.41 f 0.3234
+MIP: clique sigmoid: f 0.3234, clique cuts per root round 32
+MIP: fixed-charge check: vb rows 226 of 8576, continuous with vb 113 of 113
+MIP: robust cut LP cap: size false, double false, progress true
+MIP: fixed-charge check: vb rows 226 of 8576, continuous with vb 113 of 113
+MIP: fixed-charge check: vb rows 226 of 8576, continuous with vb 113 of 113
+MCF detect: rows 8576 cols 8468 | flow cands 226 flow rows 0 commodities 0 cap cands 0 arcs 0 nodes 0 incons 0.00 undirected | fail 'flow' | networks [] fc_network false | 0.002s
+LUCLOCK {"m": 8594, "n": 17062, "iters": 204, "secs": 0.1087, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 9576, "n": 18044, "iters": 487, "secs": 0.3644, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8594, "n": 17062, "iters": 204, "secs": 0.1059, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8629, "n": 17097, "iters": 285, "secs": 0.1821, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8679, "n": 17147, "iters": 248, "secs": 0.1210, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 9576, "n": 18044, "iters": 487, "secs": 0.3373, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 10576, "n": 19044, "iters": 215, "secs": 0.1140, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 10834, "n": 19302, "iters": 284, "secs": 0.1966, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP: cut selection probe: compared at 6 rounds (full), probe wall 4.53s (budget 30.0s)
+MIP: cut selection probe (6 rounds): default 168 cuts gain 2.375245e-2 (1.55s), pool 3260 cuts gain 1.901538e-2 (1.85s) -> default (rule rate, probe 3.41s in total, 5.01s)
+LUCLOCK {"m": 8594, "n": 17062, "iters": 204, "secs": 0.0971, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP: cut round 0: 18 cuts (of 27372, sep 0.16s, LP 204 iters), LP rows 8594 (cut rows mean nnz 9), obj 7.9058408216e-3 (5.30s)
+MIP: OBJPROBE r: round 0: randomized rounding none (incumbent Some(592.6578369704749) -> Some(592.6578369704749), 0.04s, 5.36s)
+MIP: cut round 1: root cut time cap check: clock 0.312s of cap 60.00s (min rounds 8)
+LUCLOCK {"m": 8629, "n": 17097, "iters": 285, "secs": 0.1630, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP: cut round 1: 35 cuts (of 27372, sep 0.15s, LP 286 iters), LP rows 8629 (cut rows mean nnz 9), obj 1.5797419769e-2 (5.71s)
+MIP: OBJPROBE r: round 1: randomized rounding none (incumbent Some(592.6578369704749) -> Some(592.6578369704749), 0.07s, 5.82s)
+MIP: cut round 2: root cut time cap check: clock 0.750s of cap 60.00s (min rounds 8)
+LUCLOCK {"m": 8678, "n": 17146, "iters": 297, "secs": 0.1947, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP: cut round 2: 50 cuts (of 24372, sep 0.21s, LP 297 iters), LP rows 8678 (cut rows mean nnz 15), obj 1.7146742898e-2 (6.27s)
+MIP: OBJPROBE r: round 2: randomized rounding none (incumbent Some(592.6578369704749) -> Some(592.6578369704749), 0.05s, 6.38s)
+MIP: cut round 3: root cut time cap check: clock 1.171s of cap 60.00s (min rounds 8)
+MIP: cut round 3: 50 cuts (of 16843, sep 0.15s, LP 124 iters), LP rows 8685 (cut rows mean nnz 17), obj 1.7789163992e-2 (6.61s)
+MIP: OBJPROBE r: round 3: randomized rounding none (incumbent Some(592.6578369704749) -> Some(592.6578369704749), 0.04s, 6.67s)
+MIP: cut round 4: root cut time cap check: clock 1.424s of cap 60.00s (min rounds 8)
+MIP: cut round 4: 13 cuts (of 15378, sep 0.12s, LP 4 iters), LP rows 8688 (cut rows mean nnz 15), obj 1.7789163992e-2 (6.83s)
+MIP: OBJPROBE r: round 4: randomized rounding none (incumbent Some(592.6578369704749) -> Some(592.6578369704749), 0.03s, 6.87s)
+MIP: cut round 5: root cut time cap check: clock 1.594s of cap 60.00s (min rounds 8)
+MIP: cut round 5: mpsep gate: optimal face width 42 (threshold 4288, 8576 rows) -> narrow; stop
+MIP: cut round 5: 50 cuts (of 12444, sep 0.13s, LP 139 iters), LP rows 8736 (cut rows mean nnz 18), obj 1.9769168806e-2 (7.08s)
+MIP: OBJPROBE r: round 5: randomized rounding none (incumbent Some(592.6578369704749) -> Some(592.6578369704749), 0.03s, 7.12s)
+MIP: cut round 6: root cut time cap check: clock 1.847s of cap 60.00s (min rounds 8)
+MIP: cut round 6: 25 cuts (of 15811, sep 0.15s, LP 130 iters), LP rows 8756 (cut rows mean nnz 17), obj 2.1949393453e-2 (7.35s)
+MIP: OBJPROBE r: round 6: randomized rounding none (incumbent Some(592.6578369704749) -> Some(592.6578369704749), 0.05s, 7.43s)
+MIP: cut round 7: root cut time cap check: clock 2.124s of cap 60.00s (min rounds 8)
+MIP: cut round 7: 50 cuts (of 8965, sep 0.12s, LP 109 iters), LP rows 8768 (cut rows mean nnz 19), obj 2.2501556483e-2 (7.64s)
+MIP: OBJPROBE r: round 7: randomized rounding none (incumbent Some(592.6578369704749) -> Some(592.6578369704749), 0.05s, 7.76s)
+MIP: cut round 8: root cut time cap check: clock 2.387s of cap 60.00s (min rounds 8)
+MIP: cut round 8: 50 cuts (of 7508, sep 0.15s, LP 89 iters), LP rows 8804 (cut rows mean nnz 20), obj 2.3020069924e-2 (7.98s)
+MIP: OBJPROBE r: round 8: randomized rounding none (incumbent Some(592.6578369704749) -> Some(592.6578369704749), 0.05s, 8.05s)
+MIP: cut round 9: root cut time cap check: clock 2.637s of cap 60.00s (min rounds 8)
+MIP: cut round 9: 50 cuts (of 8172, sep 0.10s, LP 55 iters), LP rows 8836 (cut rows mean nnz 25), obj 2.3211738888e-2 (8.20s)
+MIP: OBJPROBE r: round 9: randomized rounding none (incumbent Some(592.6578369704749) -> Some(592.6578369704749), 0.04s, 8.25s)
+MIP: cut round 10: root cut time cap check: clock 2.851s of cap 60.00s (min rounds 8)
+MIP: cut round 10: 2 cuts (of 8418, sep 0.10s, LP 83 iters), LP rows 8782 (cut rows mean nnz 21), obj 2.3657078396e-2 (8.42s)
+MIP: cut round 11: root cut time cap check: clock 3.049s of cap 60.00s (min rounds 8)
+MIP: cut round 11: 50 cuts (of 10766, sep 0.12s, LP 108 iters), LP rows 8831 (cut rows mean nnz 22), obj 2.4038477652e-2 (8.61s)
+MIP: cut round 12: root cut time cap check: clock 3.264s of cap 60.00s (min rounds 8)
+MIP: cut round 12: 50 cuts (of 9528, sep 0.12s, LP 94 iters), LP rows 8828 (cut rows mean nnz 20), obj 2.4172937758e-2 (8.80s)
+MIP: cut round 13: root cut time cap check: clock 3.468s of cap 60.00s (min rounds 8)
+MIP: cut round 13: 50 cuts did not move the objective; up to 100 cuts per round from now
+MIP: cut round 13: 50 cuts (of 6272, sep 0.16s, LP 39 iters), LP rows 8854 (cut rows mean nnz 20), obj 2.4256532534e-2 (9.02s)
+MIP: cut round 14: root cut time cap check: clock 3.631s of cap 60.00s (min rounds 8)
+MIP: cut round 14: 100 cuts (of 5570, sep 0.10s, LP 92 iters), LP rows 8952 (cut rows mean nnz 20), obj 2.4545992865e-2 (9.19s)
+MIP: cut round 15: root cut time cap check: clock 3.836s of cap 60.00s (min rounds 8)
+MIP: cut round 15: 100 cuts (of 4880, sep 0.10s, LP 42 iters), LP rows 8992 (cut rows mean nnz 22), obj 2.4859104594e-2 (9.35s)
+MIP: cut round 16: root cut time cap check: clock 4.007s of cap 60.00s (min rounds 8)
+MIP: cut round 16: 100 cuts (of 1234, sep 0.12s, LP 103 iters), LP rows 9019 (cut rows mean nnz 24), obj 2.5986426847e-2 (9.60s)
+MIP: cut round 17: root cut time cap check: clock 4.225s of cap 60.00s (min rounds 8)
+MIP: cut round 17: 100 cuts (of 2832, sep 0.12s, LP 9 iters), LP rows 9086 (cut rows mean nnz 21), obj 2.6106265375e-2 (9.76s)
+MIP: cut round 18: root cut time cap check: clock 4.375s of cap 60.00s (min rounds 8)
+MIP: cut round 18: 100 cuts (of 694, sep 0.08s, LP 44 iters), LP rows 9162 (cut rows mean nnz 22), obj 2.6386800664e-2 (9.90s)
+MIP: cut round 19: root cut time cap check: clock 4.548s of cap 60.00s (min rounds 8)
+MIP: cut round 19: 100 cuts (of 1756, sep 0.08s, LP 58 iters), LP rows 9208 (cut rows mean nnz 23), obj 2.6724498073e-2 (10.05s)
+MIP: cut round 20: root cut time cap check: clock 4.735s of cap 60.00s (min rounds 8)
+MIP: cut round 20: 100 cuts did not move the objective; up to 200 cuts per round from now
+MIP: cut round 20: 100 cuts (of 588, sep 0.08s, LP 76 iters), LP rows 9180 (cut rows mean nnz 23), obj 2.6747676889e-2 (10.21s)
+MIP: cut round 21: root cut time cap check: clock 4.935s of cap 60.00s (min rounds 8)
+MIP: cut round 21: 200 cuts did not move the objective; up to 400 cuts per round from now
+MIP: cut round 21: 200 cuts (of 4174, sep 0.09s, LP 49 iters), LP rows 9221 (cut rows mean nnz 23), obj 2.6763745849e-2 (10.35s)
+MIP: cut round 22: root cut time cap check: clock 5.112s of cap 60.00s (min rounds 8)
+MIP: cut round 22: 290 cuts (of 582, sep 0.08s, LP 54 iters), LP rows 9312 (cut rows mean nnz 23), obj 2.6790095875e-2 (10.49s)
+MIP: cut round 23: root cut time cap check: clock 5.297s of cap 60.00s (min rounds 8)
+MIP: cut round 23: 400 cuts did not move the objective; up to 800 cuts per round from now
+MIP: cut round 23: 400 cuts (of 1778, sep 0.10s, LP 34 iters), LP rows 9638 (cut rows mean nnz 23), obj 2.6795586675e-2 (10.64s)
+MIP: cut round 24: root cut time cap check: clock 5.472s of cap 60.00s (min rounds 8)
+MIP: cut round 24: 5 cuts (of 20, sep 0.08s, LP 57 iters), LP rows 9641 (cut rows mean nnz 24), obj 2.6859002749e-2 (10.78s)
+MIP: cut round 25: root cut time cap check: clock 5.671s of cap 60.00s (min rounds 8)
+MIP: cut round 25: 314 cuts (of 658, sep 0.09s, LP 33 iters), LP rows 9320 (cut rows mean nnz 25), obj 2.6874817030e-2 (10.92s)
+MIP: cut round 26: root cut time cap check: clock 5.841s of cap 60.00s (min rounds 8)
+MIP: cut round 26: 800 cuts did not move the objective; up to 1000 cuts per round from now
+MIP: cut round 26: 800 cuts (of 3092, sep 0.14s, LP 36 iters), LP rows 9743 (cut rows mean nnz 23), obj 2.6887176057e-2 (11.12s)
+MIP: cut round 27: root cut time cap check: clock 6.013s of cap 60.00s (min rounds 8)
+MIP: cut round 27: 73 cuts (of 154, sep 0.08s, LP 48 iters), LP rows 9161 (cut rows mean nnz 25), obj 2.6917642952e-2 (11.25s)
+MIP: cut round 28: root cut time cap check: clock 6.193s of cap 60.00s (min rounds 8)
+MIP: cut round 28: 193 cuts (of 398, sep 0.08s, LP 20 iters), LP rows 9328 (cut rows mean nnz 24), obj 2.6933333122e-2 (11.38s)
+MIP: cut round 29: root cut time cap check: clock 6.355s of cap 60.00s (min rounds 8)
+MIP: cut round 29: 1 cuts (of 10, sep 0.06s, LP 14 iters), LP rows 9329 (cut rows mean nnz 24), obj 2.6935258033e-2 (11.47s)
+MIP: cut round 30: root cut time cap check: clock 6.490s of cap 60.00s (min rounds 8)
+MIP: cut round 30: 1 cuts (of 10, sep 0.08s, LP 4 iters), LP rows 9138 (cut rows mean nnz 25), obj 2.6935439876e-2 (11.59s)
+MIP: cut round 31: root cut time cap check: clock 6.641s of cap 60.00s (min rounds 8)
+MIP: cut round 31: 1 cuts (of 16, sep 0.08s, LP 7 iters), LP rows 9115 (cut rows mean nnz 26), obj 2.6935738287e-2 (11.70s)
+MIP: cut round 32: root cut time cap check: clock 6.793s of cap 60.00s (min rounds 8)
+MIP: cut round 32: 337 cuts (of 962, sep 0.10s, LP 17 iters), LP rows 9451 (cut rows mean nnz 25), obj 2.6937071498e-2 (11.85s)
+MIP: cut round 33: root cut time cap check: clock 6.954s of cap 60.00s (min rounds 8)
+MIP: cut round 33: 305 cuts (of 614, sep 0.10s, LP 2 iters), LP rows 9420 (cut rows mean nnz 25), obj 2.6937250452e-2 (11.99s)
+MIP: cut round 34: root cut time cap check: clock 7.106s of cap 60.00s (min rounds 8)
+MIP: cut round 34: 1 cuts (of 2, sep 0.08s, LP 2 iters), LP rows 9117 (cut rows mean nnz 27), obj 2.6937295244e-2 (12.11s)
+MIP: cut round 35: root cut time cap check: clock 7.257s of cap 60.00s (min rounds 8)
+MIP: cut round 35: 1 cuts (of 2, sep 0.06s, LP 2 iters), LP rows 9118 (cut rows mean nnz 28), obj 2.6937295244e-2 (12.20s)
+MIP: cut round 36: root cut time cap check: clock 7.384s of cap 60.00s (min rounds 8)
+MIP: mpsep: 0 rounds with extra points, 0 points, 0 extra candidates, chosen 0 cuts (0 do not cut x*), 0.000s
+SEP cmirdelta: calls 428482 with_new 4 new_deltas 12 wins 0 (g 0 c 0 l 0, no_old 0) mean_gain 1.000 cands_new 0 chosen 0/4165 eff_new 0.0000 eff_all 0.0080 time 0.094s
+MIP: cut loop done: 4165 cuts added, 542 in LP, pool 32783 cuts (643116 nonzeros), obj 1.2682926829e-5 -> 2.6937295244e-2
+MIP: LMBOOST: not used (Local-MIP improvements 0, last at 0.00s, incumbent only from the FJ thread false, gap 1.000, 12.26s)
+MIP: early root reduced costs stored (0 newly fixed integer columns, 12.27s)
+MIP: root heuristic simple rounding: none (0.00s)
+MIP: root heuristic ZI round: none (0.00s)
+MIP: root heuristic rounding: none (0.00s)
+MIP: fixed-integer LP dual check: c x 2.4126480840e1, dual bound 2.3839706767e1 -> solve
+LUCLOCK {"m": 9118, "n": 17586, "iters": 304, "secs": 0.1784, "builds": 1, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP: fixed-integer LP improved incumbent 2.4126480840e1 -> 2.4126396021e1
+MIP:   global fixed integers 4 of 8355 (newly 0 since the root LP)
+MIP: new incumbent 2.4126396021e1 at node 0 (12.48s) [shifting]
+MIP: root heuristic shifting: found (0.21s)
+LUCLOCK {"m": 9118, "n": 17586, "iters": 304, "secs": 0.1689, "builds": 1, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP: root heuristic int shifting: none (0.19s)
+MIP: root heuristic randomized rounding: none (0.12s)
+MIP:   interior rounding: 1 interior points, vertex true (1.84s)
+MIP:   interior rounding: 6 rounded points tried, found false
+MIP: root heuristic interior rounding: none (2.26s)
+MIP:   root reduced cost: 8187 lurking bounds, fixing rate 0.50, free columns 0.5063
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 4060
+LUCLOCK {"m": 8576, "n": 17044, "iters": 409, "secs": 0.2332, "builds": 2, "clock": 2, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP: fixed-charge check: vb rows 226 of 8576, continuous with vb 113 of 113
+CUTMIX clique edges total 9 rows 9 implonly 0 implpairs 18 bin 22
+LUCLOCK {"m": 8773, "n": 17241, "iters": 580, "secs": 0.2386, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8773, "n": 17241, "iters": 209, "secs": 0.0961, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8773, "n": 17241, "iters": 513, "secs": 0.3915, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:   sub-MIP: 4287 free columns of 8468, status TimeLimit, nodes 9, objective Some(0.07899871630295252), 4.65s, 4191 LP iterations, TICKS cpu 6.003 lp 40572930 prop 12368684 sep 47466701 pre 1110597 heur 0 node 153396 lpit 4476 lu 1797014923 lum 155095343
+MIP: fixed-integer LP dual check: c x 7.8998716303e-2, dual bound 2.6937295244e-2 -> solve
+MIP:   global fixed integers 8128 of 8355 (newly 8124 since the root LP)
+MIP: new incumbent 7.8998716303e-2 at node 0 (19.83s) [root reduced cost]
+MIP: root heuristic root reduced cost: found (4.80s)
+MIP:   LP face: only 63 of 227 integer columns fixed
+MIP: root heuristic LP face: none (0.00s)
+CUTMIX clique edges total 6 rows 0 implonly 6 implpairs 12 bin 40
+MIP: fixed-charge check: vb rows 77 of 215, continuous with vb 43 of 43
+MIP:   sub-MIP: 266 free columns of 8468, status Infeasible, nodes 0, objective None, 0.03s, 73 LP iterations, TICKS cpu 0.035 lp 16204 prop 9194 sep 37394 pre 392195 heur 0 node 0 lpit 72 lu 184656 lum 68651
+MIP:   SUBFIX RENS try 1: target 0.49, fixing rate 0.33, depth 80, 10 backtracks, 153 free integer columns of 227, status Some(Infeasible), nodes 0, accepted false, 0.03s (dive+sub 0.55s)
+MIP:   SUBFIX RENS found nothing; running the default RENS as well
+CUTMIX clique edges total 6 rows 6 implonly 0 implpairs 12 bin 20
+MIP:   sub-MIP: 158 free columns of 8468, status Infeasible, nodes 0, objective None, 0.02s, 45 LP iterations, TICKS cpu 0.028 lp 5495 prop 3200 sep 0 pre 321938 heur 0 node 0 lpit 44 lu 37041 lum 22260
+MIP: root heuristic RENS: none (0.58s)
+MIP:   locks: fixing rate 0.73
+CUTMIX clique edges total 3 rows 0 implonly 3 implpairs 6 bin 14
+MIP:   sub-MIP: 174 free columns of 8468, status Infeasible, nodes 0, objective None, 0.02s, 82 LP iterations, TICKS cpu 0.030 lp 101882 prop 26260 sep 0 pre 305479 heur 0 node 0 lpit 82 lu 1237157 lum 380328
+MIP: root heuristic locks: none (0.05s)
+MIP: root heuristic clique: none (0.00s)
+MIP:   vbounds (loose): fixing rate 0.87
+CUTMIX clique edges total 4 rows 0 implonly 4 implpairs 8 bin 5
+MIP:   sub-MIP: 142 free columns of 8468, status Infeasible, nodes 0, objective None, 0.02s, 9 LP iterations, TICKS cpu 0.031 lp 981 prop 1878 sep 0 pre 368600 heur 0 node 0 lpit 9 lu 24513 lum 4312
+MIP: root heuristic vbounds (loose): none (0.05s)
+MIP:   vbounds (tight): fixing rate 0.86
+CUTMIX clique edges total 2 rows 0 implonly 2 implpairs 4 bin 4
+MIP:   sub-MIP: 144 free columns of 8468, status Infeasible, nodes 0, objective None, 0.02s, 10 LP iterations, TICKS cpu 0.032 lp 1125 prop 1058 sep 0 pre 376348 heur 0 node 0 lpit 10 lu 26501 lum 4830
+MIP: root heuristic vbounds (tight): none (0.06s)
+MIP:   RINS (HiGHS fill): fixing rate 0.79 from agreeing columns, 0.79 after fill (227 free integer columns)
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 23
+MIP: fixed-charge check: vb rows 46 of 182, continuous with vb 23 of 23
+CUTMIX clique edges total 7 rows 4 implonly 3 implpairs 12 bin 12
+MIP:   sub-MIP: 160 free columns of 8468, status NodeLimit, nodes 164, objective Some(0.05533697047496788), 0.51s, 5138 LP iterations, TICKS cpu 0.535 lp 1279618 prop 2485630 sep 864911 pre 415524 heur 0 node 1418600 lpit 5308 lu 29997512 lum 4785789
+MIP: fixed-integer LP dual check: c x 5.5336970475e-2, dual bound 2.6937295244e-2 -> solve
+MIP:   global fixed integers 8128 of 8355 (newly 8124 since the root LP)
+MIP: new incumbent 5.5336970475e-2 at node 0 (21.21s) [RINS]
+MIP: root heuristic RINS: found (0.63s)
+MIP: after root heuristics: incumbent Some(0.05533697047496788) (21.21s)
+MIP: root objective probing: skipped (gap 2.840e-2 (LP 2.6937295244e-2, incumbent 5.5336970475e-2), 22 fractional binaries)
+MIP: GAP1 u: LP probing skipped (gap 2.840e-2)
+MIP: restart check: newly fixed 8124, integer columns 8355, free at the root 8351, threshold 83.5, root LP 0.17s
+MIP: RSTCRIT n: restart skipped (newly fixed columns hold 8124 of 180492 nonzeros, 4.5% < 5.0%)
+TRSTAT: tree start outer 23.77 solve 21.21 restarts 0 lb 1.2682926829e-5 ub 5.5336970475e-2
+MIP:    21.21s nodes        1 open       0 lb inf ub 5.53369705e-2 lp_iters 3354 sb_iters 0 sb_lps 0 sb_secs 0.00 node_iters 0 (first 0, lps 0) heur_iters 10020 dive_iters 0 lp_rows 9118 node_cut_secs 0.00
+MIP:    24.95s nodes        3 open       2 lb 2.69372952e-2 ub 5.53369705e-2 lp_iters 9416 sb_iters 6058 sb_lps 140 sb_secs 3.72 node_iters 4 (first 4, lps 2) heur_iters 10020 dive_iters 0 lp_rows 9118 node_cut_secs 0.00
+MIP:    27.48s nodes        4 open       3 lb 2.69372952e-2 ub 5.53369705e-2 lp_iters 13622 sb_iters 10252 sb_lps 204 sb_secs 6.23 node_iters 16 (first 16, lps 3) heur_iters 10020 dive_iters 0 lp_rows 9118 node_cut_secs 0.00
+LUCLOCK {"m": 9118, "n": 17586, "iters": 205, "secs": 0.1054, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 9118, "n": 17586, "iters": 220, "secs": 0.1516, "builds": 1, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 7, "bound_tick": 145107, "shared": false, "mode": ""}
+LUCLOCK {"m": 9118, "n": 17586, "iters": 225, "secs": 0.1019, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 9118, "n": 17586, "iters": 200, "secs": 0.1089, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 9118, "n": 17586, "iters": 250, "secs": 0.1457, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 9118, "n": 17586, "iters": 234, "secs": 0.1227, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:    32.70s nodes        5 open       4 lb 2.69372952e-2 ub 5.53369705e-2 lp_iters 20445 sb_iters 15850 sb_lps 272 sb_secs 10.67 node_iters 153 (first 153, lps 4) heur_iters 12196 dive_iters 1088 lp_rows 9118 node_cut_secs 0.00
+LUCLOCK {"m": 9118, "n": 17586, "iters": 226, "secs": 0.1226, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 9118, "n": 17586, "iters": 266, "secs": 0.1433, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 1, "bound_tick": 51524, "shared": false, "mode": ""}
+LUCLOCK {"m": 9118, "n": 17586, "iters": 501, "secs": 0.2858, "builds": 1, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 9118, "n": 17586, "iters": 231, "secs": 0.1090, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 9118, "n": 17586, "iters": 238, "secs": 0.1264, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 3, "bound_tick": 134276, "shared": false, "mode": ""}
+LUCLOCK {"m": 9118, "n": 17586, "iters": 215, "secs": 0.0908, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 9118, "n": 17586, "iters": 202, "secs": 0.0934, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:    35.96s nodes        6 open       5 lb 2.69372952e-2 ub 5.53369705e-2 lp_iters 24551 sb_iters 19829 sb_lps 324 sb_secs 13.83 node_iters 280 (first 280, lps 5) heur_iters 12196 dive_iters 1088 lp_rows 9118 node_cut_secs 0.00
+LUCLOCK {"m": 9118, "n": 17586, "iters": 203, "secs": 0.0987, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:    39.06s nodes        7 open       6 lb 2.69372952e-2 ub 5.53369705e-2 lp_iters 28146 sb_iters 23313 sb_lps 382 sb_secs 16.84 node_iters 391 (first 391, lps 6) heur_iters 12196 dive_iters 1088 lp_rows 9118 node_cut_secs 0.00
+MIP:    41.06s nodes       15 open      14 lb 2.69372952e-2 ub 5.53369705e-2 lp_iters 30466 sb_iters 25273 sb_lps 416 sb_secs 18.52 node_iters 751 (first 751, lps 14) heur_iters 12196 dive_iters 1088 lp_rows 9118 node_cut_secs 0.00
+LUCLOCK {"m": 9118, "n": 17586, "iters": 210, "secs": 0.1174, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 9118, "n": 17586, "iters": 223, "secs": 0.1098, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 9118, "n": 17586, "iters": 201, "secs": 0.1103, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 14, "bound_tick": 529596, "shared": false, "mode": ""}
+MIP:    43.09s nodes       48 open      17 lb 2.69372952e-2 ub 5.53369705e-2 lp_iters 32619 sb_iters 25376 sb_lps 420 sb_secs 18.61 node_iters 2801 (first 2767, lps 47) heur_iters 12196 dive_iters 1088 lp_rows 9118 node_cut_secs 0.00
+LUCLOCK {"m": 9118, "n": 17586, "iters": 308, "secs": 0.2531, "builds": 1, "clock": 0, "maxupd": 1, "fill": 0, "bounds": 34, "bound_tick": 1408166, "shared": false, "mode": ""}
+LUCLOCK {"m": 9118, "n": 17586, "iters": 425, "secs": 0.2681, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 15, "bound_tick": 1172507, "shared": false, "mode": ""}
+LUCLOCK {"m": 9118, "n": 17586, "iters": 409, "secs": 0.2678, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 46, "bound_tick": 2172327, "shared": false, "mode": ""}
+MIP:    45.13s nodes       71 open      16 lb 2.69372952e-2 ub 5.53369705e-2 lp_iters 34610 sb_iters 25576 sb_lps 426 sb_secs 18.80 node_iters 4566 (first 4475, lps 70) heur_iters 12248 dive_iters 1114 lp_rows 9118 node_cut_secs 0.00
+LUCLOCK {"m": 9118, "n": 17586, "iters": 264, "secs": 0.1340, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 17, "bound_tick": 582787, "shared": false, "mode": ""}
+LUCLOCK {"m": 9118, "n": 17586, "iters": 211, "secs": 0.0972, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 20, "bound_tick": 548420, "shared": false, "mode": ""}
+LUCLOCK {"m": 9118, "n": 17586, "iters": 305, "secs": 0.1743, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 36
+MIP: fixed-charge check: vb rows 72 of 492, continuous with vb 36 of 36
+CUTMIX clique edges total 6 rows 6 implonly 0 implpairs 12 bin 13
+MIP:   sub-MIP: 227 free columns of 8468, status TimeLimit, nodes 42, objective Some(0.06321566110397943), 0.30s, 2285 LP iterations, TICKS cpu 0.302 lp 1333863 prop 2323659 sep 1430274 pre 428087 heur 0 node 376320 lpit 2368 lu 39400514 lum 4760171
+MIP:   ALNS-CP tid 0 rins d 0.500 -> 0.293 relaxed 114/227 TimeLimit improved false z 5.533697e-2 -> 5.533697e-2 dtick 0.302 (0.30s) calls [1, 0, 0] solved [0, 0, 0] improved [0, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 21
+MIP: fixed-charge check: vb rows 42 of 154, continuous with vb 21 of 21
+CUTMIX clique edges total 2 rows 1 implonly 1 implpairs 4 bin 3
+MIP:   sub-MIP: 180 free columns of 8468, status TimeLimit, nodes 95, objective Some(0.055333761232349135), 0.33s, 1946 LP iterations, TICKS cpu 0.301 lp 382382 prop 1180826 sep 596497 pre 414495 heur 0 node 819090 lpit 2009 lu 12071101 lum 1583086
+MIP:   global fixed integers 8128 of 8355 (newly 8124 since the root LP)
+MIP: new incumbent 5.5333761232e-2 at node 101 (47.61s) [tree ALNS-CP rins]
+MIP:   ALNS-CP tid 0 rins d 0.293 -> 0.186 relaxed 67/227 TimeLimit improved true z 5.533697e-2 -> 5.533376e-2 dtick 0.301 (0.33s) calls [2, 0, 0] solved [0, 0, 0] improved [1, 0, 0]
+MIP: NODECNT root gate: cut rows 562, matched root cuts 548, tight 32, tight path 0 (share 0.000); root chosen 4165 (path 1); node path aggregation off
+LUCLOCK {"m": 9158, "n": 17626, "iters": 235, "secs": 0.1465, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:    48.35s nodes      102 open      17 lb 2.77407012e-2 ub 5.53337612e-2 lp_iters 37215 sb_iters 26030 sb_lps 430 sb_secs 19.13 node_iters 6717 (first 6168, lps 104) heur_iters 16479 dive_iters 1114 lp_rows 9158 node_cut_secs 0.37
+LUCLOCK {"m": 9158, "n": 17626, "iters": 277, "secs": 0.1198, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 26, "bound_tick": 850757, "shared": false, "mode": ""}
+LUCLOCK {"m": 9158, "n": 17626, "iters": 301, "secs": 0.1589, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 34, "bound_tick": 1253595, "shared": false, "mode": ""}
+LUCLOCK {"m": 9158, "n": 17626, "iters": 337, "secs": 0.1627, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 1, "bound_tick": 52367, "shared": false, "mode": ""}
+MIP:    50.40s nodes      128 open      27 lb 2.77407012e-2 ub 5.53337612e-2 lp_iters 39997 sb_iters 26160 sb_lps 432 sb_secs 19.22 node_iters 9247 (first 8608, lps 132) heur_iters 16723 dive_iters 1236 lp_rows 9158 node_cut_secs 0.37
+LUCLOCK {"m": 9158, "n": 17626, "iters": 223, "secs": 0.1039, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 9158, "n": 17626, "iters": 225, "secs": 0.1108, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 1, "bound_tick": 44363, "shared": false, "mode": ""}
+LUCLOCK {"m": 9158, "n": 17626, "iters": 222, "secs": 0.1128, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 12, "bound_tick": 365010, "shared": false, "mode": ""}
+LUCLOCK {"m": 9158, "n": 17626, "iters": 263, "secs": 0.1437, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 29, "bound_tick": 894843, "shared": false, "mode": ""}
+LUCLOCK {"m": 9158, "n": 17626, "iters": 281, "secs": 0.1310, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 1, "bound_tick": 46061, "shared": false, "mode": ""}
+LUCLOCK {"m": 9158, "n": 17626, "iters": 301, "secs": 0.1590, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:    52.59s nodes      156 open      25 lb 2.77407012e-2 ub 5.53337612e-2 lp_iters 42678 sb_iters 26505 sb_lps 434 sb_secs 19.42 node_iters 11583 (first 10944, lps 159) heur_iters 16723 dive_iters 1236 lp_rows 9158 node_cut_secs 0.37
+MIP:    54.63s nodes      184 open      27 lb 2.77407012e-2 ub 5.53337612e-2 lp_iters 44936 sb_iters 26736 sb_lps 442 sb_secs 19.68 node_iters 13610 (first 12967, lps 190) heur_iters 16723 dive_iters 1236 lp_rows 9158 node_cut_secs 0.37
+LUCLOCK {"m": 9158, "n": 17626, "iters": 335, "secs": 0.2071, "builds": 1, "clock": 0, "maxupd": 1, "fill": 0, "bounds": 18, "bound_tick": 883763, "shared": false, "mode": ""}
+LUCLOCK {"m": 9158, "n": 17626, "iters": 265, "secs": 0.1469, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 32, "bound_tick": 1055669, "shared": false, "mode": ""}
+LUCLOCK {"m": 9158, "n": 17626, "iters": 271, "secs": 0.1239, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 9158, "n": 17626, "iters": 261, "secs": 0.1301, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 21, "bound_tick": 740553, "shared": false, "mode": ""}
+MIP: CW_RAMP (tid 0): conflict weight 0.0000 -> 0.1000 at node 200 (conflicts per node 1.94, smoothed 1.94)
+LUCLOCK {"m": 9158, "n": 17626, "iters": 707, "secs": 0.4577, "builds": 2, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 1, "bound_tick": 19461, "shared": false, "mode": ""}
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 18
+MIP: fixed-charge check: vb rows 36 of 122, continuous with vb 18 of 18
+CUTMIX clique edges total 3 rows 3 implonly 0 implpairs 6 bin 6
+MIP:   sub-MIP: 156 free columns of 8468, status TimeLimit, nodes 99, objective Some(0.05534017971758662), 0.27s, 2379 LP iterations, TICKS cpu 0.302 lp 399136 prop 521199 sep 517653 pre 421707 heur 0 node 850410 lpit 2487 lu 9570775 lum 1545852
+MIP:   ALNS-CP tid 0 rins d 0.186 -> 0.124 relaxed 43/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.302 (0.27s) calls [3, 0, 0] solved [0, 0, 0] improved [1, 0, 0]
+CUTMIX clique edges total 1 rows 0 implonly 1 implpairs 2 bin 11
+MIP: fixed-charge check: vb rows 24 of 74, continuous with vb 12 of 12
+CUTMIX clique edges total 2 rows 2 implonly 0 implpairs 4 bin 4
+MIP:   sub-MIP: 142 free columns of 8468, status Optimal, nodes 25, objective Some(0.055333761232349135), 0.09s, 431 LP iterations, TICKS cpu 0.105 lp 47583 prop 96272 sep 300517 pre 440192 heur 0 node 213550 lpit 464 lu 1360521 lum 186337
+MIP:   ALNS-CP tid 0 rins d 0.124 -> 0.179 relaxed 29/227 Optimal improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.105 (0.09s) calls [4, 0, 0] solved [1, 0, 0] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 18
+MIP: fixed-charge check: vb rows 36 of 122, continuous with vb 18 of 18
+CUTMIX clique edges total 3 rows 3 implonly 0 implpairs 6 bin 6
+MIP:   sub-MIP: 154 free columns of 8468, status TimeLimit, nodes 99, objective Some(0.05534017971758662), 0.32s, 2379 LP iterations, TICKS cpu 0.302 lp 399136 prop 521199 sep 517653 pre 421705 heur 0 node 850410 lpit 2487 lu 9570775 lum 1545852
+MIP:   ALNS-CP tid 0 rins d 0.179 -> 0.127 relaxed 41/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.302 (0.32s) calls [5, 0, 0] solved [1, 0, 0] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 9
+MIP: fixed-charge check: vb rows 18 of 58, continuous with vb 9 of 9
+MIP:   sub-MIP: 142 free columns of 8468, status Optimal, nodes 0, objective Some(0.055333761232349135), 0.03s, 42 LP iterations, TICKS cpu 0.035 lp 3127 prop 1291 sep 34587 pre 395184 heur 0 node 0 lpit 46 lu 59570 lum 13234
+MIP:   ALNS-CP tid 0 rins d 0.127 -> 0.175 relaxed 29/227 Optimal improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.035 (0.03s) calls [6, 0, 0] solved [2, 0, 0] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 18
+MIP: fixed-charge check: vb rows 36 of 122, continuous with vb 18 of 18
+CUTMIX clique edges total 3 rows 3 implonly 0 implpairs 6 bin 6
+MIP:   sub-MIP: 153 free columns of 8468, status TimeLimit, nodes 99, objective Some(0.05534017971758662), 0.29s, 2379 LP iterations, TICKS cpu 0.302 lp 399136 prop 521199 sep 517653 pre 421703 heur 0 node 850410 lpit 2487 lu 9570775 lum 1545852
+MIP:   ALNS-CP tid 0 rins d 0.175 -> 0.130 relaxed 40/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.302 (0.29s) calls [7, 0, 0] solved [2, 0, 0] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 6
+MIP:   sub-MIP: 143 free columns of 8468, status Infeasible, nodes 0, objective None, 0.02s, 20 LP iterations, TICKS cpu 0.034 lp 1093 prop 3280 sep 0 pre 400772 heur 0 node 0 lpit 19 lu 7075 lum 4284
+MIP:   ALNS-CP tid 0 rins d 0.130 -> 0.173 relaxed 30/227 Infeasible improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.034 (0.02s) calls [8, 0, 0] solved [3, 0, 0] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 18
+MIP: fixed-charge check: vb rows 36 of 122, continuous with vb 18 of 18
+CUTMIX clique edges total 3 rows 3 implonly 0 implpairs 6 bin 6
+MIP:   sub-MIP: 153 free columns of 8468, status TimeLimit, nodes 99, objective Some(0.05534017971758662), 0.33s, 2379 LP iterations, TICKS cpu 0.302 lp 399136 prop 521199 sep 517653 pre 421703 heur 0 node 850410 lpit 2487 lu 9570775 lum 1545852
+MIP:   ALNS-CP tid 0 rins d 0.173 -> 0.131 relaxed 40/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.302 (0.33s) calls [9, 0, 0] solved [3, 0, 0] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 10
+MIP: fixed-charge check: vb rows 22 of 74, continuous with vb 11 of 11
+CUTMIX clique edges total 2 rows 2 implonly 0 implpairs 4 bin 3
+MIP:   sub-MIP: 143 free columns of 8468, status Optimal, nodes 5, objective Some(0.05534980744544284), 0.08s, 168 LP iterations, TICKS cpu 0.065 lp 18028 prop 37747 sep 333400 pre 472564 heur 0 node 42710 lpit 196 lu 1149040 lum 73241
+MIP:   ALNS-CP tid 0 rins d 0.131 -> 0.171 relaxed 30/227 Optimal improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.065 (0.08s) calls [10, 0, 0] solved [4, 0, 0] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 18
+MIP: fixed-charge check: vb rows 36 of 122, continuous with vb 18 of 18
+CUTMIX clique edges total 3 rows 3 implonly 0 implpairs 6 bin 6
+MIP:   sub-MIP: 152 free columns of 8468, status TimeLimit, nodes 99, objective Some(0.05534017971758662), 0.31s, 2379 LP iterations, TICKS cpu 0.302 lp 399136 prop 521199 sep 517653 pre 421701 heur 0 node 850410 lpit 2487 lu 9570775 lum 1545852
+MIP:   ALNS-CP tid 0 rins d 0.171 -> 0.133 relaxed 39/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.302 (0.31s) calls [11, 0, 0] solved [4, 0, 0] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 29
+MIP: fixed-charge check: vb rows 60 of 494, continuous with vb 30 of 30
+MIP:   sub-MIP: 227 free columns of 8468, status Optimal, nodes 0, objective Some(0.055333761232349135), 0.04s, 102 LP iterations, TICKS cpu 0.049 lp 56711 prop 18645 sep 253976 pre 414352 heur 0 node 0 lpit 110 lu 1842375 lum 217557
+MIP:   ALNS-CP tid 0 random d 0.500 -> 0.707 relaxed 114/227 Optimal improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.049 (0.04s) calls [11, 1, 0] solved [4, 1, 0] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 58
+MIP: fixed-charge check: vb rows 118 of 1096, continuous with vb 59 of 59
+CUTMIX clique edges total 4 rows 4 implonly 0 implpairs 8 bin 21
+MIP:   sub-MIP: 274 free columns of 8468, status TimeLimit, nodes 6, objective Some(0.0869094993581515), 0.30s, 885 LP iterations, TICKS cpu 0.301 lp 1188755 prop 327036 sep 3937671 pre 460017 heur 0 node 57384 lpit 1000 lu 47301091 lum 4278603
+MIP:   ALNS-CP tid 0 random d 0.707 -> 0.538 relaxed 161/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.301 (0.30s) calls [11, 2, 0] solved [4, 1, 0] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 34
+MIP: fixed-charge check: vb rows 68 of 1014, continuous with vb 34 of 34
+CUTMIX clique edges total 1 rows 1 implonly 0 implpairs 2 bin 6
+MIP:   sub-MIP: 236 free columns of 8468, status TimeLimit, nodes 21, objective Some(0.05534338896020536), 0.28s, 1327 LP iterations, TICKS cpu 0.300 lp 1558362 prop 2253471 sep 2177425 pre 451513 heur 0 node 199122 lpit 1448 lu 49047800 lum 5676119
+MIP:   ALNS-CP tid 0 random d 0.538 -> 0.359 relaxed 123/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.300 (0.28s) calls [11, 3, 0] solved [4, 1, 0] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 15
+MIP: fixed-charge check: vb rows 32 of 112, continuous with vb 16 of 16
+MIP:   sub-MIP: 195 free columns of 8468, status Optimal, nodes 0, objective Some(0.055333761232349135), 0.02s, 39 LP iterations, TICKS cpu 0.034 lp 5020 prop 2661 sep 14053 pre 396581 heur 0 node 0 lpit 42 lu 55277 lum 22356
+MIP:   ALNS-CP tid 0 random d 0.359 -> 0.519 relaxed 82/227 Optimal improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.034 (0.02s) calls [11, 4, 0] solved [4, 2, 0] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 24
+MIP: fixed-charge check: vb rows 50 of 489, continuous with vb 25 of 25
+MIP:   sub-MIP: 231 free columns of 8468, status Optimal, nodes 0, objective Some(0.055333761232349135), 0.03s, 56 LP iterations, TICKS cpu 0.042 lp 30469 prop 14734 sep 145133 pre 414373 heur 0 node 0 lpit 61 lu 862267 lum 122872
+MIP:   ALNS-CP tid 0 random d 0.519 -> 0.658 relaxed 118/227 Optimal improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.042 (0.03s) calls [11, 5, 0] solved [4, 3, 0] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 50
+MIP: fixed-charge check: vb rows 104 of 1956, continuous with vb 52 of 52
+MIP:   sub-MIP: 263 free columns of 8468, status Optimal, nodes 0, objective Some(0.055333761232349135), 0.05s, 118 LP iterations, TICKS cpu 0.061 lp 231689 prop 63432 sep 253754 pre 429952 heur 0 node 0 lpit 116 lu 5714899 lum 1019116
+MIP:   ALNS-CP tid 0 random d 0.658 -> 0.752 relaxed 150/227 Optimal improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.061 (0.05s) calls [11, 6, 0] solved [4, 4, 0] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 62
+MIP: fixed-charge check: vb rows 128 of 2853, continuous with vb 64 of 64
+MIP:   sub-MIP: 284 free columns of 8468, status Optimal, nodes 0, objective Some(0.055333761232349135), 0.09s, 159 LP iterations, TICKS cpu 0.093 lp 455733 prop 280085 sep 507212 pre 486657 heur 0 node 0 lpit 157 lu 13047890 lum 1985739
+MIP:   ALNS-CP tid 0 random d 0.752 -> 0.817 relaxed 171/227 Optimal improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.093 (0.09s) calls [11, 7, 0] solved [4, 5, 0] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 75
+LUCLOCK {"m": 4538, "n": 13006, "iters": 222, "secs": 0.0474, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP: fixed-charge check: vb rows 150 of 4538, continuous with vb 75 of 75
+MIP:   sub-MIP: 299 free columns of 8468, status TimeLimit, nodes 0, objective None, 0.25s, 373 LP iterations, TICKS cpu 0.308 lp 1722529 prop 391479 sep 3446855 pre 546866 heur 0 node 0 lpit 372 lu 60232732 lum 6755303
+MIP:   ALNS-CP tid 0 random d 0.817 -> 0.756 relaxed 186/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.308 (0.26s) calls [11, 8, 0] solved [4, 5, 0] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 67
+MIP: fixed-charge check: vb rows 136 of 4132, continuous with vb 68 of 68
+MIP:   sub-MIP: 285 free columns of 8468, status TimeLimit, nodes 0, objective Some(0.055333761232349135), 0.22s, 286 LP iterations, TICKS cpu 0.300 lp 1195544 prop 315898 sep 4438444 pre 514589 heur 0 node 0 lpit 284 lu 46389015 lum 4769769
+MIP:   ALNS-CP tid 0 random d 0.756 -> 0.679 relaxed 172/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.300 (0.22s) calls [11, 9, 0] solved [4, 5, 0] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 52
+MIP: fixed-charge check: vb rows 106 of 975, continuous with vb 53 of 53
+CUTMIX clique edges total 1 rows 1 implonly 0 implpairs 2 bin 7
+MIP:   sub-MIP: 268 free columns of 8468, status TimeLimit, nodes 13, objective Some(0.05535622593068033), 0.31s, 1194 LP iterations, TICKS cpu 0.301 lp 1394284 prop 734702 sep 3402919 pre 453689 heur 0 node 122759 lpit 1303 lu 45132098 lum 5026999
+MIP:   ALNS-CP tid 0 random d 0.679 -> 0.582 relaxed 155/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.301 (0.31s) calls [11, 10, 0] solved [4, 5, 0] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 39
+MIP: fixed-charge check: vb rows 86 of 951, continuous with vb 43 of 43
+MIP:   sub-MIP: 246 free columns of 8468, status Optimal, nodes 0, objective Some(0.055333761232349135), 0.06s, 146 LP iterations, TICKS cpu 0.066 lp 144043 prop 26024 sep 573531 pre 399402 heur 0 node 0 lpit 144 lu 5451629 lum 570310
+MIP:   ALNS-CP tid 0 random d 0.582 -> 0.675 relaxed 133/227 Optimal improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.066 (0.06s) calls [11, 11, 0] solved [4, 6, 0] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 8
+MIP:   sub-MIP: 227 free columns of 8468, status Infeasible, nodes 0, objective None, 0.02s, 31 LP iterations, TICKS cpu 0.032 lp 3245 prop 1972 sep 0 pre 378239 heur 0 node 0 lpit 30 lu 18650 lum 13300
+MIP:   ALNS-CP tid 0 graph d 0.500 -> 0.707 relaxed 114/227 Infeasible improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.032 (0.02s) calls [11, 11, 1] solved [4, 6, 1] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 47
+MIP: fixed-charge check: vb rows 104 of 4474, continuous with vb 52 of 52
+MIP:   sub-MIP: 274 free columns of 8468, status TimeLimit, nodes 0, objective Some(0.06321566110397943), 0.29s, 188 LP iterations, TICKS cpu 0.412 lp 883914 prop 365186 sep 4102378 pre 602180 heur 0 node 0 lpit 194 lu 102693061 lum 3677910
+MIP:   ALNS-CP tid 0 graph d 0.707 -> 0.538 relaxed 161/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.412 (0.29s) calls [11, 11, 2] solved [4, 6, 1] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 9
+MIP:   sub-MIP: 236 free columns of 8468, status Infeasible, nodes 0, objective None, 0.03s, 40 LP iterations, TICKS cpu 0.033 lp 7724 prop 5834 sep 0 pre 380682 heur 0 node 0 lpit 39 lu 76589 lum 35308
+MIP:   ALNS-CP tid 0 graph d 0.538 -> 0.692 relaxed 123/227 Infeasible improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.033 (0.03s) calls [11, 11, 3] solved [4, 6, 2] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 44
+MIP: fixed-charge check: vb rows 96 of 3256, continuous with vb 48 of 48
+MIP:   sub-MIP: 271 free columns of 8468, status TimeLimit, nodes 0, objective Some(0.07899871630295252), 0.25s, 327 LP iterations, TICKS cpu 0.307 lp 1139558 prop 371315 sep 3904742 pre 523266 heur 0 node 0 lpit 339 lu 57340938 lum 4377448
+MIP:   ALNS-CP tid 0 graph d 0.692 -> 0.554 relaxed 158/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.307 (0.25s) calls [11, 11, 4] solved [4, 6, 2] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 12
+MIP: fixed-charge check: vb rows 36 of 246, continuous with vb 18 of 18
+MIP:   sub-MIP: 239 free columns of 8468, status Optimal, nodes 0, objective Some(0.055333761232349135), 0.03s, 56 LP iterations, TICKS cpu 0.036 lp 15404 prop 6580 sep 25609 pre 398834 heur 0 node 0 lpit 58 lu 236692 lum 72358
+MIP:   ALNS-CP tid 0 graph d 0.554 -> 0.683 relaxed 126/227 Optimal improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.036 (0.04s) calls [11, 11, 5] solved [4, 6, 3] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 42
+MIP: fixed-charge check: vb rows 90 of 1212, continuous with vb 45 of 45
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 3
+MIP:   sub-MIP: 269 free columns of 8468, status TimeLimit, nodes 4, objective Some(0.09486521181001281), 0.24s, 645 LP iterations, TICKS cpu 0.307 lp 974862 prop 909229 sep 4115911 pre 478252 heur 0 node 38720 lpit 749 lu 49835705 lum 3462124
+MIP:   ALNS-CP tid 0 graph d 0.683 -> 0.564 relaxed 156/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.307 (0.24s) calls [11, 11, 6] solved [4, 6, 3] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 14
+MIP: fixed-charge check: vb rows 40 of 253, continuous with vb 20 of 20
+MIP:   sub-MIP: 241 free columns of 8468, status Optimal, nodes 0, objective Some(0.055333761232349135), 0.02s, 48 LP iterations, TICKS cpu 0.034 lp 13241 prop 5222 sep 26584 pre 380983 heur 0 node 0 lpit 50 lu 198525 lum 63786
+MIP:   ALNS-CP tid 0 graph d 0.564 -> 0.678 relaxed 128/227 Optimal improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.034 (0.03s) calls [11, 11, 7] solved [4, 6, 4] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 40
+MIP: fixed-charge check: vb rows 88 of 2124, continuous with vb 44 of 44
+MIP:   sub-MIP: 267 free columns of 8468, status TimeLimit, nodes 0, objective Some(0.06321566110397943), 0.33s, 343 LP iterations, TICKS cpu 0.305 lp 775761 prop 207735 sep 4587392 pre 470514 heur 0 node 0 lpit 351 lu 50356592 lum 3029741
+MIP:   ALNS-CP tid 0 graph d 0.678 -> 0.570 relaxed 154/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.305 (0.33s) calls [11, 11, 8] solved [4, 6, 4] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 15
+MIP: fixed-charge check: vb rows 42 of 158, continuous with vb 21 of 21
+MIP:   sub-MIP: 243 free columns of 8468, status Optimal, nodes 0, objective Some(0.055333761232349135), 0.02s, 44 LP iterations, TICKS cpu 0.033 lp 7746 prop 6370 sep 18796 pre 379400 heur 0 node 0 lpit 45 lu 113677 lum 36362
+MIP:   ALNS-CP tid 0 graph d 0.570 -> 0.674 relaxed 130/227 Optimal improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.033 (0.02s) calls [11, 11, 9] solved [4, 6, 5] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 39
+MIP: fixed-charge check: vb rows 86 of 4256, continuous with vb 43 of 43
+MIP:   sub-MIP: 266 free columns of 8468, status TimeLimit, nodes 0, objective Some(0.06321566110397943), 0.27s, 268 LP iterations, TICKS cpu 0.300 lp 1171981 prop 459261 sep 3848515 pre 566274 heur 0 node 0 lpit 270 lu 52965043 lum 4738504
+MIP:   ALNS-CP tid 0 graph d 0.674 -> 0.575 relaxed 153/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.300 (0.27s) calls [11, 11, 10] solved [4, 6, 5] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 17
+MIP:   sub-MIP: 244 free columns of 8468, status Infeasible, nodes 0, objective None, 0.02s, 53 LP iterations, TICKS cpu 0.034 lp 26167 prop 15124 sep 0 pre 387711 heur 0 node 0 lpit 52 lu 323891 lum 107296
+MIP:   ALNS-CP tid 0 graph d 0.575 -> 0.670 relaxed 131/227 Infeasible improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.034 (0.02s) calls [11, 11, 11] solved [4, 6, 6] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 13
+MIP: fixed-charge check: vb rows 30 of 96, continuous with vb 15 of 15
+CUTMIX clique edges total 3 rows 3 implonly 0 implpairs 6 bin 6
+MIP:   sub-MIP: 144 free columns of 8468, status Optimal, nodes 25, objective Some(0.055333761232349135), 0.14s, 504 LP iterations, TICKS cpu 0.107 lp 69238 prop 105146 sep 375352 pre 404526 heur 0 node 214100 lpit 544 lu 1948022 lum 256774
+MIP:   ALNS-CP tid 0 rins d 0.133 -> 0.169 relaxed 31/227 Optimal improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.107 (0.14s) calls [12, 11, 11] solved [5, 6, 6] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 51
+MIP: fixed-charge check: vb rows 106 of 2588, continuous with vb 53 of 53
+MIP:   sub-MIP: 267 free columns of 8468, status TimeLimit, nodes 0, objective Some(0.07112323491655966), 0.22s, 339 LP iterations, TICKS cpu 0.304 lp 934437 prop 182670 sep 4555892 pre 461098 heur 0 node 0 lpit 349 lu 50243644 lum 3554295
+MIP:   ALNS-CP tid 0 random d 0.675 -> 0.585 relaxed 154/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.304 (0.22s) calls [12, 12, 11] solved [5, 6, 6] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 39
+MIP: fixed-charge check: vb rows 90 of 2820, continuous with vb 45 of 45
+MIP:   sub-MIP: 266 free columns of 8468, status TimeLimit, nodes 0, objective Some(0.055333761232349135), 0.23s, 226 LP iterations, TICKS cpu 0.300 lp 667637 prop 225786 sep 4696865 pre 502288 heur 0 node 0 lpit 228 lu 46520902 lum 2570501
+MIP:   ALNS-CP tid 0 graph d 0.670 -> 0.579 relaxed 153/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.300 (0.23s) calls [12, 12, 12] solved [5, 6, 6] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 18
+MIP: fixed-charge check: vb rows 36 of 122, continuous with vb 18 of 18
+CUTMIX clique edges total 3 rows 3 implonly 0 implpairs 6 bin 6
+MIP:   sub-MIP: 152 free columns of 8468, status TimeLimit, nodes 99, objective Some(0.05534017971758662), 0.31s, 2379 LP iterations, TICKS cpu 0.302 lp 399136 prop 521199 sep 517653 pre 421701 heur 0 node 850410 lpit 2487 lu 9570775 lum 1545852
+MIP:   ALNS-CP tid 0 rins d 0.169 -> 0.134 relaxed 39/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.302 (0.32s) calls [13, 12, 12] solved [5, 6, 6] improved [1, 0, 0]
+CUTMIX clique edges total 4 rows 0 implonly 4 implpairs 5 bin 33
+MIP: fixed-charge check: vb rows 65 of 530, continuous with vb 33 of 33
+MIP:   sub-MIP: 246 free columns of 8468, status Optimal, nodes 0, objective Some(0.055333761232349135), 0.06s, 143 LP iterations, TICKS cpu 0.053 lp 83564 prop 54650 sep 312079 pre 405816 heur 0 node 0 lpit 149 lu 2963505 lum 320158
+MIP:   ALNS-CP tid 0 random d 0.585 -> 0.673 relaxed 133/227 Optimal improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.053 (0.06s) calls [13, 13, 12] solved [5, 7, 6] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 18
+MIP: fixed-charge check: vb rows 44 of 343, continuous with vb 22 of 22
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 1
+MIP:   sub-MIP: 245 free columns of 8468, status TimeLimit, nodes 76, objective Some(0.055353016688061585), 0.29s, 1578 LP iterations, TICKS cpu 0.301 lp 639290 prop 1847399 sep 1044513 pre 453590 heur 0 node 669636 lpit 1644 lu 18890758 lum 2298810
+MIP:   ALNS-CP tid 0 graph d 0.579 -> 0.466 relaxed 132/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.301 (0.29s) calls [13, 13, 13] solved [5, 7, 6] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 12
+MIP: fixed-charge check: vb rows 28 of 89, continuous with vb 14 of 14
+CUTMIX clique edges total 6 rows 3 implonly 3 implpairs 9 bin 5
+MIP:   sub-MIP: 144 free columns of 8468, status Optimal, nodes 11, objective Some(0.05533697047496788), 0.09s, 290 LP iterations, TICKS cpu 0.079 lp 37602 prop 56500 sep 374396 pre 454989 heur 0 node 94127 lpit 321 lu 1403340 lum 144741
+MIP:   ALNS-CP tid 0 rins d 0.134 -> 0.168 relaxed 31/227 Optimal improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.079 (0.10s) calls [14, 13, 13] solved [6, 7, 6] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 51
+MIP: fixed-charge check: vb rows 106 of 1746, continuous with vb 53 of 53
+MIP:   sub-MIP: 266 free columns of 8468, status TimeLimit, nodes 0, objective Some(0.06322207958921691), 0.22s, 406 LP iterations, TICKS cpu 0.300 lp 757961 prop 128374 sep 4953669 pre 435385 heur 0 node 0 lpit 412 lu 44438195 lum 2758801
+MIP:   ALNS-CP tid 0 random d 0.673 -> 0.588 relaxed 153/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.300 (0.22s) calls [14, 14, 13] solved [6, 7, 6] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 3
+MIP:   sub-MIP: 219 free columns of 8468, status Infeasible, nodes 0, objective None, 0.04s, 20 LP iterations, TICKS cpu 0.033 lp 935 prop 517 sep 0 pre 394678 heur 0 node 0 lpit 19 lu 6582 lum 3741
+MIP:   ALNS-CP tid 0 graph d 0.466 -> 0.576 relaxed 106/227 Infeasible improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.033 (0.04s) calls [14, 14, 14] solved [6, 7, 7] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 18
+MIP: fixed-charge check: vb rows 36 of 122, continuous with vb 18 of 18
+CUTMIX clique edges total 3 rows 3 implonly 0 implpairs 6 bin 6
+MIP:   sub-MIP: 152 free columns of 8468, status TimeLimit, nodes 99, objective Some(0.05534017971758662), 0.32s, 2379 LP iterations, TICKS cpu 0.302 lp 399136 prop 521199 sep 517653 pre 421701 heur 0 node 850410 lpit 2487 lu 9570775 lum 1545852
+MIP:   ALNS-CP tid 0 rins d 0.168 -> 0.134 relaxed 39/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.302 (0.32s) calls [15, 14, 14] solved [6, 7, 7] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 40
+MIP: fixed-charge check: vb rows 88 of 879, continuous with vb 44 of 44
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+MIP:   sub-MIP: 247 free columns of 8468, status Optimal, nodes 17, objective Some(0.055333761232349135), 0.20s, 393 LP iterations, TICKS cpu 0.210 lp 390285 prop 796471 sep 2223759 pre 441335 heur 0 node 158899 lpit 435 lu 24916837 lum 1438192
+MIP:   ALNS-CP tid 0 random d 0.588 -> 0.671 relaxed 134/227 Optimal improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.210 (0.20s) calls [15, 15, 14] solved [6, 8, 7] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 17
+MIP:   sub-MIP: 244 free columns of 8468, status Infeasible, nodes 0, objective None, 0.02s, 53 LP iterations, TICKS cpu 0.034 lp 27464 prop 20618 sep 0 pre 390642 heur 0 node 0 lpit 52 lu 318941 lum 111690
+MIP:   ALNS-CP tid 0 graph d 0.576 -> 0.661 relaxed 131/227 Infeasible improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.034 (0.02s) calls [15, 15, 15] solved [6, 8, 8] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 12
+MIP: fixed-charge check: vb rows 24 of 83, continuous with vb 12 of 12
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 2
+MIP:   sub-MIP: 144 free columns of 8468, status TimeLimit, nodes 112, objective Some(0.055359435173299075), 0.20s, 1342 LP iterations, TICKS cpu 0.300 lp 175476 prop 291662 sep 441688 pre 421043 heur 0 node 957712 lpit 1399 lu 4625090 lum 647736
+MIP:   ALNS-CP tid 0 rins d 0.134 -> 0.108 relaxed 31/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.300 (0.20s) calls [16, 15, 15] solved [6, 8, 8] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 49
+MIP: fixed-charge check: vb rows 102 of 2763, continuous with vb 51 of 51
+MIP:   sub-MIP: 266 free columns of 8468, status TimeLimit, nodes 0, objective Some(0.07111681643132217), 0.23s, 316 LP iterations, TICKS cpu 0.337 lp 923639 prop 221572 sep 4806057 pre 453083 heur 0 node 0 lpit 327 lu 62742581 lum 3443996
+MIP:   ALNS-CP tid 0 random d 0.671 -> 0.591 relaxed 153/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.337 (0.23s) calls [16, 16, 15] solved [6, 8, 8] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 36
+MIP: fixed-charge check: vb rows 82 of 2852, continuous with vb 41 of 41
+MIP:   sub-MIP: 263 free columns of 8468, status TimeLimit, nodes 0, objective Some(0.055333761232349135), 0.23s, 198 LP iterations, TICKS cpu 0.305 lp 592501 prop 247071 sep 5074134 pre 491060 heur 0 node 0 lpit 202 lu 44161576 lum 2334806
+MIP:   ALNS-CP tid 0 graph d 0.661 -> 0.578 relaxed 150/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.305 (0.23s) calls [16, 16, 16] solved [6, 8, 8] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 6
+MIP: fixed-charge check: vb rows 16 of 50, continuous with vb 8 of 8
+MIP:   sub-MIP: 138 free columns of 8468, status Optimal, nodes 0, objective Some(0.055333761232349135), 0.03s, 21 LP iterations, TICKS cpu 0.035 lp 1230 prop 2980 sep 10705 pre 412092 heur 0 node 0 lpit 22 lu 19347 lum 5772
+MIP:   ALNS-CP tid 0 rins d 0.108 -> 0.134 relaxed 25/227 Optimal improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.035 (0.03s) calls [17, 16, 16] solved [7, 8, 8] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 40
+MIP: fixed-charge check: vb rows 82 of 1407, continuous with vb 41 of 41
+CUTMIX clique edges total 2 rows 2 implonly 0 implpairs 4 bin 10
+MIP:   sub-MIP: 248 free columns of 8468, status TimeLimit, nodes 8, objective Some(0.055333761232349135), 0.26s, 588 LP iterations, TICKS cpu 0.306 lp 943268 prop 654672 sep 3639997 pre 478763 heur 0 node 79000 lpit 652 lu 52801991 lum 3506580
+MIP:   ALNS-CP tid 0 random d 0.591 -> 0.494 relaxed 135/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.306 (0.27s) calls [17, 17, 16] solved [7, 8, 8] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 18
+MIP: fixed-charge check: vb rows 48 of 607, continuous with vb 24 of 24
+MIP:   sub-MIP: 245 free columns of 8468, status Optimal, nodes 0, objective Some(0.055333761232349135), 0.03s, 72 LP iterations, TICKS cpu 0.039 lp 46879 prop 25950 sep 83921 pre 393496 heur 0 node 0 lpit 74 lu 1116804 lum 194895
+MIP:   ALNS-CP tid 0 graph d 0.578 -> 0.659 relaxed 132/227 Optimal improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.039 (0.03s) calls [17, 17, 17] solved [7, 8, 9] improved [1, 0, 0]
+CUTMIX clique edges total 1 rows 0 implonly 1 implpairs 2 bin 9
+MIP: fixed-charge check: vb rows 20 of 62, continuous with vb 12 of 12
+MIP:   sub-MIP: 144 free columns of 8468, status Optimal, nodes 0, objective Some(0.055333761232349135), 0.04s, 57 LP iterations, TICKS cpu 0.037 lp 4455 prop 5466 sep 80460 pre 403543 heur 0 node 0 lpit 60 lu 140199 lum 18779
+MIP:   ALNS-CP tid 0 rins d 0.134 -> 0.164 relaxed 31/227 Optimal improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.037 (0.04s) calls [18, 17, 17] solved [8, 8, 9] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 30
+MIP: fixed-charge check: vb rows 64 of 380, continuous with vb 32 of 32
+CUTMIX clique edges total 2 rows 2 implonly 0 implpairs 4 bin 7
+MIP:   sub-MIP: 226 free columns of 8468, status Optimal, nodes 39, objective Some(0.055333761232349135), 0.27s, 1047 LP iterations, TICKS cpu 0.207 lp 469910 prop 1096878 sep 1136255 pre 420905 heur 0 node 345072 lpit 1076 lu 16071436 lum 1533000
+MIP:   ALNS-CP tid 0 random d 0.494 -> 0.589 relaxed 113/227 Optimal improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.207 (0.27s) calls [18, 18, 17] solved [8, 9, 9] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 36
+MIP: fixed-charge check: vb rows 80 of 1348, continuous with vb 40 of 40
+MIP:   sub-MIP: 263 free columns of 8468, status TimeLimit, nodes 0, objective Some(0.06321566110397943), 0.33s, 440 LP iterations, TICKS cpu 0.300 lp 637223 prop 90045 sep 4836920 pre 425364 heur 0 node 0 lpit 444 lu 47228322 lum 2304000
+MIP:   ALNS-CP tid 0 graph d 0.659 -> 0.581 relaxed 150/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.300 (0.34s) calls [18, 18, 18] solved [8, 9, 9] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 17
+MIP: fixed-charge check: vb rows 34 of 118, continuous with vb 17 of 17
+CUTMIX clique edges total 8 rows 4 implonly 4 implpairs 12 bin 7
+MIP:   sub-MIP: 151 free columns of 8468, status TimeLimit, nodes 99, objective Some(0.05535301668806159), 0.46s, 2258 LP iterations, TICKS cpu 0.301 lp 368257 prop 685779 sep 486679 pre 421931 heur 0 node 850014 lpit 2390 lu 9726168 lum 1468168
+MIP:   ALNS-CP tid 0 rins d 0.164 -> 0.134 relaxed 38/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.301 (0.47s) calls [19, 18, 18] solved [8, 9, 9] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 39
+MIP: fixed-charge check: vb rows 82 of 1078, continuous with vb 41 of 41
+MIP:   sub-MIP: 247 free columns of 8468, status Optimal, nodes 0, objective Some(0.055333761232349135), 0.27s, 453 LP iterations, TICKS cpu 0.198 lp 533348 prop 29028 sep 3157947 pre 400237 heur 0 node 0 lpit 457 lu 25673768 lum 1843415
+MIP:   ALNS-CP tid 0 random d 0.589 -> 0.664 relaxed 134/227 Optimal improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.198 (0.27s) calls [19, 19, 18] solved [8, 10, 9] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 18
+MIP: fixed-charge check: vb rows 46 of 317, continuous with vb 23 of 23
+MIP:   sub-MIP: 245 free columns of 8468, status Optimal, nodes 0, objective Some(0.055333761232349135), 0.04s, 88 LP iterations, TICKS cpu 0.039 lp 29850 prop 11859 sep 127149 pre 384470 heur 0 node 0 lpit 88 lu 829371 lum 117213
+MIP:   ALNS-CP tid 0 graph d 0.581 -> 0.657 relaxed 132/227 Optimal improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.039 (0.04s) calls [19, 19, 19] solved [8, 10, 10] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 12
+MIP: fixed-charge check: vb rows 25 of 85, continuous with vb 13 of 13
+CUTMIX clique edges total 1 rows 1 implonly 0 implpairs 2 bin 2
+MIP:   sub-MIP: 144 free columns of 8468, status Optimal, nodes 75, objective Some(0.055333761232349135), 0.23s, 1098 LP iterations, TICKS cpu 0.221 lp 135692 prop 270705 sep 440170 pre 417138 heur 0 node 641475 lpit 1145 lu 3738885 lum 498953
+MIP:   ALNS-CP tid 0 rins d 0.134 -> 0.164 relaxed 31/227 Optimal improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.221 (0.23s) calls [20, 19, 19] solved [9, 10, 10] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 52
+MIP: fixed-charge check: vb rows 110 of 2970, continuous with vb 55 of 55
+MIP:   sub-MIP: 264 free columns of 8468, status Optimal, nodes 0, objective Some(0.055333761232349135), 0.07s, 133 LP iterations, TICKS cpu 0.090 lp 409584 prop 271984 sep 489827 pre 482301 heur 0 node 0 lpit 135 lu 12566629 lum 1785037
+MIP:   ALNS-CP tid 0 random d 0.664 -> 0.724 relaxed 151/227 Optimal improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.090 (0.07s) calls [20, 20, 19] solved [9, 11, 10] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 36
+MIP: fixed-charge check: vb rows 82 of 2399, continuous with vb 41 of 41
+MIP:   sub-MIP: 263 free columns of 8468, status TimeLimit, nodes 0, objective Some(0.055333761232349135), 0.22s, 334 LP iterations, TICKS cpu 0.303 lp 839046 prop 156747 sep 4838119 pre 462071 heur 0 node 0 lpit 338 lu 46090842 lum 3199796
+MIP:   ALNS-CP tid 0 graph d 0.657 -> 0.582 relaxed 150/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.303 (0.23s) calls [20, 20, 20] solved [9, 11, 10] improved [1, 0, 0]
+CUTMIX clique edges total 1 rows 0 implonly 1 implpairs 2 bin 17
+MIP: fixed-charge check: vb rows 34 of 117, continuous with vb 17 of 17
+CUTMIX clique edges total 1 rows 1 implonly 0 implpairs 2 bin 4
+MIP:   sub-MIP: 151 free columns of 8468, status TimeLimit, nodes 102, objective Some(0.05534017971758662), 0.29s, 2064 LP iterations, TICKS cpu 0.301 lp 342385 prop 408198 sep 515397 pre 438974 heur 0 node 867085 lpit 2186 lu 8396981 lum 1323189
+MIP:   ALNS-CP tid 0 rins d 0.164 -> 0.135 relaxed 38/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.301 (0.29s) calls [21, 20, 20] solved [9, 11, 10] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 63
+MIP: fixed-charge check: vb rows 128 of 4878, continuous with vb 64 of 64
+MIP:   sub-MIP: 278 free columns of 8468, status TimeLimit, nodes 0, objective Some(0.055333761232349135), 0.28s, 290 LP iterations, TICKS cpu 0.409 lp 1486918 prop 182720 sep 3922801 pre 514682 heur 0 node 0 lpit 300 lu 104550402 lum 5822434
+MIP:   ALNS-CP tid 0 random d 0.724 -> 0.665 relaxed 165/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.409 (0.29s) calls [21, 21, 20] solved [9, 11, 10] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 19
+MIP:   sub-MIP: 246 free columns of 8468, status Infeasible, nodes 0, objective None, 0.02s, 55 LP iterations, TICKS cpu 0.036 lp 47212 prop 24296 sep 0 pre 397155 heur 0 node 0 lpit 54 lu 515628 lum 187660
+MIP:   ALNS-CP tid 0 graph d 0.582 -> 0.656 relaxed 133/227 Infeasible improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.036 (0.02s) calls [21, 21, 21] solved [9, 11, 11] improved [1, 0, 0]
+CUTMIX clique edges total 3 rows 0 implonly 3 implpairs 6 bin 10
+MIP: fixed-charge check: vb rows 26 of 85, continuous with vb 13 of 13
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+MIP:   sub-MIP: 144 free columns of 8468, status NodeLimit, nodes 19, objective Some(0.055333761232349135), 0.09s, 408 LP iterations, TICKS cpu 0.094 lp 49952 prop 92386 sep 278816 pre 471544 heur 0 node 162507 lpit 432 lu 1284967 lum 191152
+MIP:   ALNS-CP tid 0 rins d 0.135 -> 0.112 relaxed 31/227 NodeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.094 (0.09s) calls [22, 21, 21] solved [9, 11, 11] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 53
+MIP: fixed-charge check: vb rows 108 of 1902, continuous with vb 54 of 54
+CUTMIX clique edges total 7 rows 5 implonly 2 implpairs 14 bin 12
+MIP:   sub-MIP: 265 free columns of 8468, status TimeLimit, nodes 6, objective Some(0.055333761232349135), 0.31s, 640 LP iterations, TICKS cpu 0.302 lp 1356630 prop 1748672 sep 3752409 pre 485438 heur 0 node 62220 lpit 692 lu 45896131 lum 4910967
+MIP:   ALNS-CP tid 0 random d 0.665 -> 0.596 relaxed 152/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.302 (0.31s) calls [22, 22, 21] solved [9, 11, 11] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 35
+MIP: fixed-charge check: vb rows 80 of 1062, continuous with vb 40 of 40
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+MIP:   sub-MIP: 262 free columns of 8468, status Optimal, nodes 29, objective Some(0.05533697047496788), 0.26s, 727 LP iterations, TICKS cpu 0.259 lp 822479 prop 3047530 sep 1206190 pre 460270 heur 0 node 276370 lpit 747 lu 39654951 lum 3078619
+MIP:   ALNS-CP tid 0 graph d 0.656 -> 0.715 relaxed 149/227 Optimal improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.259 (0.26s) calls [22, 22, 22] solved [9, 11, 12] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 1
+MIP:   sub-MIP: 139 free columns of 8468, status Infeasible, nodes 0, objective None, 0.03s, 4 LP iterations, TICKS cpu 0.038 lp 23 prop 48 sep 0 pre 454631 heur 0 node 0 lpit 3 lu 464 lum 95
+MIP:   ALNS-CP tid 0 rins d 0.112 -> 0.134 relaxed 26/227 Infeasible improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.038 (0.03s) calls [23, 22, 22] solved [10, 11, 12] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 40
+MIP: fixed-charge check: vb rows 84 of 614, continuous with vb 42 of 42
+MIP:   sub-MIP: 249 free columns of 8468, status TimeLimit, nodes 0, objective Some(0.07901476251604622), 0.05s, 271 LP iterations, TICKS cpu 0.066 lp 197459 prop 30977 sep 513317 pre 391148 heur 0 node 0 lpit 285 lu 5457155 lum 718619
+MIP:   ALNS-CP tid 0 random d 0.596 -> 0.513 relaxed 136/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.066 (0.06s) calls [23, 23, 22] solved [10, 11, 12] improved [1, 0, 0]
+LUCLOCK {"m": 9168, "n": 17636, "iters": 346, "secs": 0.2075, "builds": 1, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 9202, "n": 17670, "iters": 348, "secs": 0.2055, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:    69.43s nodes      202 open      27 lb 2.84719298e-2 ub 5.53337612e-2 lp_iters 48980 sb_iters 27344 sb_lps 450 sb_secs 20.10 node_iters 17046 (first 15552, lps 216) heur_iters 57621 dive_iters 1236 lp_rows 9202 node_cut_secs 0.90
+LUCLOCK {"m": 9202, "n": 17670, "iters": 297, "secs": 0.1947, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 32, "bound_tick": 1176084, "shared": false, "mode": ""}
+LUCLOCK {"m": 9202, "n": 17670, "iters": 231, "secs": 0.1178, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 19, "bound_tick": 578811, "shared": false, "mode": ""}
+LUCLOCK {"m": 9202, "n": 17670, "iters": 208, "secs": 0.1021, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 14, "bound_tick": 385521, "shared": false, "mode": ""}
+MIP:    71.43s nodes      228 open      43 lb 2.84719298e-2 ub 5.53337612e-2 lp_iters 51413 sb_iters 27628 sb_lps 452 sb_secs 20.28 node_iters 19185 (first 17682, lps 245) heur_iters 57641 dive_iters 1246 lp_rows 9202 node_cut_secs 0.90
+LUCLOCK {"m": 9202, "n": 17670, "iters": 235, "secs": 0.1679, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 24, "bound_tick": 639831, "shared": false, "mode": ""}
+LUCLOCK {"m": 9202, "n": 17670, "iters": 214, "secs": 0.0706, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:    73.46s nodes      268 open      47 lb 2.84719298e-2 ub 5.53337612e-2 lp_iters 52716 sb_iters 27628 sb_lps 452 sb_secs 20.28 node_iters 20488 (first 18983, lps 284) heur_iters 57641 dive_iters 1246 lp_rows 9202 node_cut_secs 0.90
+LUCLOCK {"m": 9202, "n": 17670, "iters": 214, "secs": 0.1082, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 14, "bound_tick": 393779, "shared": false, "mode": ""}
+LUCLOCK {"m": 9202, "n": 17670, "iters": 219, "secs": 0.1094, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 11, "bound_tick": 354645, "shared": false, "mode": ""}
+LUCLOCK {"m": 9202, "n": 17670, "iters": 744, "secs": 0.5552, "builds": 2, "clock": 0, "maxupd": 1, "fill": 0, "bounds": 50, "bound_tick": 2580699, "shared": false, "mode": ""}
+MIP:    76.12s nodes      302 open      37 lb 3.05066326e-2 ub 5.53337612e-2 lp_iters 55234 sb_iters 27908 sb_lps 454 sb_secs 20.46 node_iters 22726 (first 21084, lps 316) heur_iters 57641 dive_iters 1246 lp_rows 9226 node_cut_secs 1.01
+LUCLOCK {"m": 9226, "n": 17694, "iters": 212, "secs": 0.0822, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 9226, "n": 17694, "iters": 317, "secs": 0.2804, "builds": 1, "clock": 0, "maxupd": 1, "fill": 0, "bounds": 36, "bound_tick": 1266097, "shared": false, "mode": ""}
+MIP:    78.14s nodes      338 open      51 lb 3.05066326e-2 ub 5.53337612e-2 lp_iters 57428 sb_iters 28127 sb_lps 460 sb_secs 20.67 node_iters 24701 (first 23030, lps 356) heur_iters 57641 dive_iters 1246 lp_rows 9226 node_cut_secs 1.01
+LUCLOCK {"m": 9226, "n": 17694, "iters": 430, "secs": 0.2610, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 39, "bound_tick": 1674550, "shared": false, "mode": ""}
+LUCLOCK {"m": 9226, "n": 17694, "iters": 262, "secs": 0.1304, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 18, "bound_tick": 613291, "shared": false, "mode": ""}
+MIP:    80.17s nodes      368 open      55 lb 3.05066326e-2 ub 5.53337612e-2 lp_iters 59161 sb_iters 28297 sb_lps 470 sb_secs 20.95 node_iters 26211 (first 24532, lps 387) heur_iters 57747 dive_iters 1299 lp_rows 9226 node_cut_secs 1.01
+LUCLOCK {"m": 9226, "n": 17694, "iters": 201, "secs": 0.1546, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 20, "bound_tick": 535500, "shared": false, "mode": ""}
+MIP:    82.28s nodes      383 open      48 lb 3.05066326e-2 ub 5.53337612e-2 lp_iters 60610 sb_iters 28528 sb_lps 478 sb_secs 21.44 node_iters 27429 (first 25723, lps 403) heur_iters 57747 dive_iters 1299 lp_rows 9226 node_cut_secs 1.01
+LUCLOCK {"m": 9226, "n": 17694, "iters": 228, "secs": 0.1145, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 20, "bound_tick": 593833, "shared": false, "mode": ""}
+LUCLOCK {"m": 9226, "n": 17694, "iters": 211, "secs": 0.0947, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 20, "bound_tick": 529616, "shared": false, "mode": ""}
+LUCLOCK {"m": 9226, "n": 17694, "iters": 820, "secs": 0.5595, "builds": 2, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 76, "bound_tick": 3036768, "shared": false, "mode": ""}
+LUCLOCK {"m": 9243, "n": 17711, "iters": 209, "secs": 0.1111, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:    84.69s nodes      402 open      51 lb 3.08342270e-2 ub 5.53337612e-2 lp_iters 63040 sb_iters 28816 sb_lps 486 sb_secs 21.79 node_iters 29571 (first 27637, lps 426) heur_iters 57747 dive_iters 1299 lp_rows 9243 node_cut_secs 1.26
+LUCLOCK {"m": 9243, "n": 17711, "iters": 295, "secs": 0.1709, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 9243, "n": 17711, "iters": 204, "secs": 0.1001, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 9243, "n": 17711, "iters": 201, "secs": 0.0830, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 9243, "n": 17711, "iters": 297, "secs": 0.1390, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:    86.76s nodes      432 open      61 lb 3.08342270e-2 ub 5.53337612e-2 lp_iters 65558 sb_iters 29016 sb_lps 490 sb_secs 21.97 node_iters 31889 (first 29882, lps 458) heur_iters 57747 dive_iters 1299 lp_rows 9243 node_cut_secs 1.26
+LUCLOCK {"m": 9232, "n": 17700, "iters": 338, "secs": 0.1641, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 9232, "n": 17700, "iters": 201, "secs": 0.1162, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 18, "bound_tick": 525600, "shared": false, "mode": ""}
+LUCLOCK {"m": 9232, "n": 17700, "iters": 240, "secs": 0.1262, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 19, "bound_tick": 660150, "shared": false, "mode": ""}
+MIP:    88.98s nodes      458 open      59 lb 3.08342270e-2 ub 5.53337612e-2 lp_iters 67495 sb_iters 29213 sb_lps 502 sb_secs 22.33 node_iters 33629 (first 31593, lps 489) heur_iters 57747 dive_iters 1299 lp_rows 9232 node_cut_secs 1.26
+LUCLOCK {"m": 9232, "n": 17700, "iters": 329, "secs": 0.1810, "builds": 1, "clock": 0, "maxupd": 1, "fill": 0, "bounds": 22, "bound_tick": 913321, "shared": false, "mode": ""}
+LUCLOCK {"m": 9232, "n": 17700, "iters": 311, "secs": 0.2227, "builds": 1, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 25, "bound_tick": 949530, "shared": false, "mode": ""}
+LUCLOCK {"m": 9232, "n": 17700, "iters": 327, "secs": 0.2091, "builds": 1, "clock": 0, "maxupd": 1, "fill": 0, "bounds": 22, "bound_tick": 1119490, "shared": false, "mode": ""}
+LUCLOCK {"m": 9232, "n": 17700, "iters": 243, "secs": 0.1571, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 28, "bound_tick": 954526, "shared": false, "mode": ""}
+MIP:    91.22s nodes      482 open      61 lb 3.08342270e-2 ub 5.53337612e-2 lp_iters 70284 sb_iters 29561 sb_lps 512 sb_secs 22.58 node_iters 36070 (first 33931, lps 515) heur_iters 57747 dive_iters 1299 lp_rows 9232 node_cut_secs 1.26
+LUCLOCK {"m": 9232, "n": 17700, "iters": 281, "secs": 0.1566, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 26, "bound_tick": 966956, "shared": false, "mode": ""}
+LUCLOCK {"m": 9232, "n": 17700, "iters": 288, "secs": 0.1717, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 21, "bound_tick": 802234, "shared": false, "mode": ""}
+LUCLOCK {"m": 9232, "n": 17700, "iters": 306, "secs": 0.1664, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 32, "bound_tick": 1146764, "shared": false, "mode": ""}
+LUCLOCK {"m": 9232, "n": 17700, "iters": 329, "secs": 0.1981, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 32, "bound_tick": 1314314, "shared": false, "mode": ""}
+LUCLOCK {"m": 9232, "n": 17700, "iters": 252, "secs": 0.1137, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 9232, "n": 17700, "iters": 201, "secs": 0.0847, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:    93.24s nodes      499 open      58 lb 3.08342270e-2 ub 5.53337612e-2 lp_iters 72761 sb_iters 29799 sb_lps 516 sb_secs 22.78 node_iters 38260 (first 36112, lps 533) heur_iters 57845 dive_iters 1348 lp_rows 9232 node_cut_secs 1.26
+LUCLOCK {"m": 9233, "n": 17701, "iters": 826, "secs": 0.5548, "builds": 2, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:    95.38s nodes      518 open      71 lb 3.24277920e-2 ub 5.53337612e-2 lp_iters 75487 sb_iters 30132 sb_lps 524 sb_secs 23.06 node_iters 40653 (first 38325, lps 557) heur_iters 57845 dive_iters 1348 lp_rows 9253 node_cut_secs 1.28
+LUCLOCK {"m": 9253, "n": 17721, "iters": 201, "secs": 0.0725, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 9253, "n": 17721, "iters": 349, "secs": 0.2421, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 39, "bound_tick": 1798066, "shared": false, "mode": ""}
+LUCLOCK {"m": 9253, "n": 17721, "iters": 236, "secs": 0.1460, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 23, "bound_tick": 624971, "shared": false, "mode": ""}
+MIP:    97.38s nodes      541 open      74 lb 3.24277920e-2 ub 5.53337612e-2 lp_iters 77519 sb_iters 30370 sb_lps 532 sb_secs 23.27 node_iters 42447 (first 40035, lps 582) heur_iters 57845 dive_iters 1348 lp_rows 9246 node_cut_secs 1.28
+LUCLOCK {"m": 9246, "n": 17714, "iters": 408, "secs": 0.2613, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 27, "bound_tick": 1494929, "shared": false, "mode": ""}
+LUCLOCK {"m": 9246, "n": 17714, "iters": 452, "secs": 0.2964, "builds": 1, "clock": 0, "maxupd": 1, "fill": 0, "bounds": 47, "bound_tick": 1875706, "shared": false, "mode": ""}
+MIP:    99.40s nodes      562 open      71 lb 3.24277920e-2 ub 5.53337612e-2 lp_iters 79567 sb_iters 30592 sb_lps 536 sb_secs 23.41 node_iters 44273 (first 41849, lps 604) heur_iters 57845 dive_iters 1348 lp_rows 9246 node_cut_secs 1.28
+LUCLOCK {"m": 9246, "n": 17714, "iters": 231, "secs": 0.1084, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 9246, "n": 17714, "iters": 308, "secs": 0.1616, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 34, "bound_tick": 1176545, "shared": false, "mode": ""}
+LUCLOCK {"m": 9246, "n": 17714, "iters": 277, "secs": 0.1587, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 32, "bound_tick": 1044634, "shared": false, "mode": ""}
+LUCLOCK {"m": 9246, "n": 17714, "iters": 307, "secs": 0.1495, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:   101.41s nodes      591 open      78 lb 3.24277920e-2 ub 5.53337612e-2 lp_iters 81676 sb_iters 31012 sb_lps 542 sb_secs 23.74 node_iters 45962 (first 43507, lps 635) heur_iters 57845 dive_iters 1348 lp_rows 9246 node_cut_secs 1.28
+LUCLOCK {"m": 9247, "n": 17715, "iters": 556, "secs": 0.4187, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 58, "bound_tick": 2899133, "shared": false, "mode": ""}
+LUCLOCK {"m": 9266, "n": 17734, "iters": 230, "secs": 0.0957, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:   103.47s nodes      614 open      93 lb 3.24277920e-2 ub 5.53337612e-2 lp_iters 83937 sb_iters 31058 sb_lps 546 sb_secs 23.86 node_iters 48177 (first 45248, lps 663) heur_iters 57845 dive_iters 1348 lp_rows 9272 node_cut_secs 1.63
+LUCLOCK {"m": 9272, "n": 17740, "iters": 219, "secs": 0.1139, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 19, "bound_tick": 613301, "shared": false, "mode": ""}
+LUCLOCK {"m": 9272, "n": 17740, "iters": 291, "secs": 0.1442, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 9272, "n": 17740, "iters": 306, "secs": 0.1599, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:   105.50s nodes      639 open      88 lb 3.24277920e-2 ub 5.53337612e-2 lp_iters 85999 sb_iters 31284 sb_lps 556 sb_secs 24.16 node_iters 50009 (first 47077, lps 688) heur_iters 57853 dive_iters 1352 lp_rows 9272 node_cut_secs 1.63
+LUCLOCK {"m": 9272, "n": 17740, "iters": 414, "secs": 0.2562, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 9272, "n": 17740, "iters": 367, "secs": 0.2658, "builds": 1, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 31, "bound_tick": 1325010, "shared": false, "mode": ""}
+LUCLOCK {"m": 9272, "n": 17740, "iters": 306, "secs": 0.1973, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 37, "bound_tick": 1865015, "shared": false, "mode": ""}
+LUCLOCK {"m": 9272, "n": 17740, "iters": 214, "secs": 0.1344, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 23, "bound_tick": 679246, "shared": false, "mode": ""}
+LUCLOCK {"m": 9272, "n": 17740, "iters": 286, "secs": 0.1885, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 31, "bound_tick": 1216016, "shared": false, "mode": ""}
+MIP:   107.53s nodes      663 open      90 lb 3.24277920e-2 ub 5.53337612e-2 lp_iters 88187 sb_iters 31670 sb_lps 560 sb_secs 24.45 node_iters 51811 (first 48879, lps 710) heur_iters 57853 dive_iters 1352 lp_rows 9272 node_cut_secs 1.63
+LUCLOCK {"m": 9272, "n": 17740, "iters": 457, "secs": 0.3246, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 54, "bound_tick": 2667682, "shared": false, "mode": ""}
+LUCLOCK {"m": 9272, "n": 17740, "iters": 316, "secs": 0.2071, "builds": 1, "clock": 0, "maxupd": 1, "fill": 0, "bounds": 13, "bound_tick": 589575, "shared": false, "mode": ""}
+LUCLOCK {"m": 9272, "n": 17740, "iters": 421, "secs": 0.3314, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 51, "bound_tick": 2711280, "shared": false, "mode": ""}
+LUCLOCK {"m": 9272, "n": 17740, "iters": 333, "secs": 0.2335, "builds": 1, "clock": 0, "maxupd": 1, "fill": 0, "bounds": 37, "bound_tick": 1632277, "shared": false, "mode": ""}
+LUCLOCK {"m": 9272, "n": 17740, "iters": 299, "secs": 0.1563, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 12, "bound_tick": 533336, "shared": false, "mode": ""}
+LUCLOCK {"m": 9272, "n": 17740, "iters": 248, "secs": 0.1193, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:   109.54s nodes      673 open      88 lb 3.24277920e-2 ub 5.53337612e-2 lp_iters 90669 sb_iters 31831 sb_lps 562 sb_secs 24.57 node_iters 54132 (first 51200, lps 720) heur_iters 57853 dive_iters 1352 lp_rows 9272 node_cut_secs 1.63
+LUCLOCK {"m": 9272, "n": 17740, "iters": 473, "secs": 0.2548, "builds": 1, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 10, "bound_tick": 209264, "shared": false, "mode": ""}
+LUCLOCK {"m": 9272, "n": 17740, "iters": 225, "secs": 0.1058, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 7, "bound_tick": 260432, "shared": false, "mode": ""}
+LUCLOCK {"m": 9272, "n": 17740, "iters": 498, "secs": 0.3005, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 35, "bound_tick": 1761734, "shared": false, "mode": ""}
+LUCLOCK {"m": 9272, "n": 17740, "iters": 276, "secs": 0.1221, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 9272, "n": 17740, "iters": 236, "secs": 0.1097, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:   111.55s nodes      691 open      88 lb 3.24277920e-2 ub 5.53337612e-2 lp_iters 93341 sb_iters 32083 sb_lps 566 sb_secs 24.72 node_iters 56552 (first 53577, lps 739) heur_iters 57853 dive_iters 1352 lp_rows 9272 node_cut_secs 1.63
+LUCLOCK {"m": 9273, "n": 17741, "iters": 696, "secs": 0.4700, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 26, "bound_tick": 910173, "shared": false, "mode": ""}
+MIP:   113.58s nodes      712 open      87 lb 3.24277920e-2 ub 5.53337612e-2 lp_iters 95469 sb_iters 32299 sb_lps 572 sb_secs 24.90 node_iters 58421 (first 55205, lps 763) heur_iters 57939 dive_iters 1395 lp_rows 9290 node_cut_secs 1.72
+LUCLOCK {"m": 9290, "n": 17758, "iters": 422, "secs": 0.2601, "builds": 1, "clock": 0, "maxupd": 1, "fill": 0, "bounds": 37, "bound_tick": 1847328, "shared": false, "mode": ""}
+LUCLOCK {"m": 9290, "n": 17758, "iters": 233, "secs": 0.1650, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 1, "bound_tick": 45672, "shared": false, "mode": ""}
+LUCLOCK {"m": 9287, "n": 17755, "iters": 428, "secs": 0.2768, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 47, "bound_tick": 2379893, "shared": false, "mode": ""}
+MIP:   115.58s nodes      740 open      89 lb 3.24277920e-2 ub 5.53337612e-2 lp_iters 97378 sb_iters 32546 sb_lps 574 sb_secs 25.08 node_iters 60083 (first 56853, lps 789) heur_iters 57939 dive_iters 1395 lp_rows 9287 node_cut_secs 1.72
+LUCLOCK {"m": 9287, "n": 17755, "iters": 327, "secs": 0.1795, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 9287, "n": 17755, "iters": 312, "secs": 0.1833, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 32, "bound_tick": 1335968, "shared": false, "mode": ""}
+LUCLOCK {"m": 9287, "n": 17755, "iters": 317, "secs": 0.1533, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 9287, "n": 17755, "iters": 214, "secs": 0.1001, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 5, "bound_tick": 168074, "shared": false, "mode": ""}
+LUCLOCK {"m": 9287, "n": 17755, "iters": 204, "secs": 0.0927, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 9287, "n": 17755, "iters": 329, "secs": 0.1919, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 10, "bound_tick": 559241, "shared": false, "mode": ""}
+MIP:   117.78s nodes      766 open      89 lb 3.24277920e-2 ub 5.53337612e-2 lp_iters 100026 sb_iters 32915 sb_lps 578 sb_secs 25.35 node_iters 62362 (first 59132, lps 814) heur_iters 57939 dive_iters 1395 lp_rows 9287 node_cut_secs 1.72
+LUCLOCK {"m": 9287, "n": 17755, "iters": 305, "secs": 0.1587, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 9287, "n": 17755, "iters": 243, "secs": 0.1026, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 9287, "n": 17755, "iters": 468, "secs": 0.3475, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 54, "bound_tick": 2696232, "shared": false, "mode": ""}
+LUCLOCK {"m": 9287, "n": 17755, "iters": 316, "secs": 0.1681, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:   119.80s nodes      786 open      89 lb 3.24277920e-2 ub 5.53337612e-2 lp_iters 102293 sb_iters 33377 sb_lps 582 sb_secs 25.66 node_iters 64167 (first 60930, lps 834) heur_iters 57939 dive_iters 1395 lp_rows 9287 node_cut_secs 1.72
+LUCLOCK {"m": 9287, "n": 17755, "iters": 278, "secs": 0.1256, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 9287, "n": 17755, "iters": 361, "secs": 0.1730, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 1, "bound_tick": 53217, "shared": false, "mode": ""}
+LUCLOCK {"m": 9287, "n": 17755, "iters": 475, "secs": 0.2997, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 39, "bound_tick": 2012627, "shared": false, "mode": ""}
+LUCLOCK {"m": 9288, "n": 17756, "iters": 416, "secs": 0.2009, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 9288, "n": 17756, "iters": 247, "secs": 0.0987, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:   121.82s nodes      808 open      95 lb 3.26957638e-2 ub 5.53337612e-2 lp_iters 105113 sb_iters 33377 sb_lps 582 sb_secs 25.67 node_iters 66987 (first 63748, lps 857) heur_iters 57939 dive_iters 1395 lp_rows 9288 node_cut_secs 1.74
+LUCLOCK {"m": 9288, "n": 17756, "iters": 235, "secs": 0.0929, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 9287, "n": 17755, "iters": 281, "secs": 0.1393, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 1, "bound_tick": 56926, "shared": false, "mode": ""}
+MIP:   123.91s nodes      833 open      92 lb 3.26957638e-2 ub 5.53337612e-2 lp_iters 107477 sb_iters 33684 sb_lps 596 sb_secs 25.97 node_iters 69044 (first 65703, lps 889) heur_iters 57939 dive_iters 1395 lp_rows 9287 node_cut_secs 1.74
+LUCLOCK {"m": 9287, "n": 17755, "iters": 268, "secs": 0.1480, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 9287, "n": 17755, "iters": 341, "secs": 0.1912, "builds": 1, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 9287, "n": 17755, "iters": 320, "secs": 0.2396, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 9287, "n": 17755, "iters": 413, "secs": 0.2677, "builds": 1, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 39, "bound_tick": 1978063, "shared": false, "mode": ""}
+MIP:   126.08s nodes      861 open      94 lb 3.26957638e-2 ub 5.53337612e-2 lp_iters 109778 sb_iters 34050 sb_lps 600 sb_secs 26.25 node_iters 70979 (first 67634, lps 919) heur_iters 57939 dive_iters 1395 lp_rows 9282 node_cut_secs 1.74
+LUCLOCK {"m": 9282, "n": 17750, "iters": 201, "secs": 0.1008, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 9, "bound_tick": 290757, "shared": false, "mode": ""}
+LUCLOCK {"m": 9282, "n": 17750, "iters": 446, "secs": 0.2945, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 38, "bound_tick": 1638882, "shared": false, "mode": ""}
+LUCLOCK {"m": 9282, "n": 17750, "iters": 424, "secs": 0.2783, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 26, "bound_tick": 1616672, "shared": false, "mode": ""}
+LUCLOCK {"m": 9282, "n": 17750, "iters": 264, "secs": 0.1271, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:   128.51s nodes      894 open      91 lb 3.26957638e-2 ub 5.53337612e-2 lp_iters 112164 sb_iters 34324 sb_lps 602 sb_secs 26.43 node_iters 73062 (first 69717, lps 951) heur_iters 57997 dive_iters 1424 lp_rows 9282 node_cut_secs 1.74
+LUCLOCK {"m": 9284, "n": 17752, "iters": 757, "secs": 0.4880, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 31, "bound_tick": 1166030, "shared": false, "mode": ""}
+LUCLOCK {"m": 9284, "n": 17752, "iters": 217, "secs": 0.1203, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 12, "bound_tick": 406060, "shared": false, "mode": ""}
+LUCLOCK {"m": 9284, "n": 17752, "iters": 509, "secs": 0.3622, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 57, "bound_tick": 2672696, "shared": false, "mode": ""}
+MIP:   130.69s nodes      915 open     102 lb 3.26957638e-2 ub 5.53337612e-2 lp_iters 114960 sb_iters 34476 sb_lps 604 sb_secs 26.52 node_iters 75706 (first 72361, lps 972) heur_iters 57997 dive_iters 1424 lp_rows 9284 node_cut_secs 1.76
+LUCLOCK {"m": 9284, "n": 17752, "iters": 354, "secs": 0.2279, "builds": 1, "clock": 0, "maxupd": 1, "fill": 0, "bounds": 31, "bound_tick": 1306254, "shared": false, "mode": ""}
+LUCLOCK {"m": 9284, "n": 17752, "iters": 243, "secs": 0.1206, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 9284, "n": 17752, "iters": 281, "secs": 0.1362, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 18, "bound_tick": 638284, "shared": false, "mode": ""}
+LUCLOCK {"m": 9284, "n": 17752, "iters": 328, "secs": 0.2130, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 36, "bound_tick": 1584953, "shared": false, "mode": ""}
+MIP:   132.73s nodes      934 open     101 lb 3.26957638e-2 ub 5.53337612e-2 lp_iters 117248 sb_iters 34731 sb_lps 612 sb_secs 26.81 node_iters 77739 (first 74394, lps 991) heur_iters 57997 dive_iters 1424 lp_rows 9284 node_cut_secs 1.76
+LUCLOCK {"m": 9284, "n": 17752, "iters": 304, "secs": 0.2000, "builds": 1, "clock": 0, "maxupd": 1, "fill": 0, "bounds": 33, "bound_tick": 1064941, "shared": false, "mode": ""}
+LUCLOCK {"m": 9284, "n": 17752, "iters": 270, "secs": 0.1501, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 13, "bound_tick": 610163, "shared": false, "mode": ""}
+MIP:   134.82s nodes      968 open     103 lb 3.26957638e-2 ub 5.53337612e-2 lp_iters 119295 sb_iters 35007 sb_lps 614 sb_secs 26.97 node_iters 79510 (first 76165, lps 1025) heur_iters 57997 dive_iters 1424 lp_rows 9282 node_cut_secs 1.76
+LUCLOCK {"m": 9282, "n": 17750, "iters": 228, "secs": 0.0926, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 9282, "n": 17750, "iters": 230, "secs": 0.1054, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 27, "bound_tick": 746682, "shared": false, "mode": ""}
+LUCLOCK {"m": 9294, "n": 17762, "iters": 315, "secs": 0.1990, "builds": 2, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:   137.19s nodes     1002 open     101 lb 3.26957638e-2 ub 5.53337612e-2 lp_iters 121484 sb_iters 35477 sb_lps 622 sb_secs 27.30 node_iters 81229 (first 77726, lps 1064) heur_iters 57997 dive_iters 1424 lp_rows 9294 node_cut_secs 2.00
+LUCLOCK {"m": 9294, "n": 17762, "iters": 282, "secs": 0.1362, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 9294, "n": 17762, "iters": 208, "secs": 0.0890, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:   139.30s nodes     1034 open     107 lb 3.26957638e-2 ub 5.53337612e-2 lp_iters 123848 sb_iters 35477 sb_lps 622 sb_secs 27.30 node_iters 83593 (first 80077, lps 1101) heur_iters 57997 dive_iters 1424 lp_rows 9294 node_cut_secs 2.00
+LUCLOCK {"m": 9294, "n": 17762, "iters": 287, "secs": 0.1344, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 11, "bound_tick": 395689, "shared": false, "mode": ""}
+LUCLOCK {"m": 9294, "n": 17762, "iters": 364, "secs": 0.2074, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 31, "bound_tick": 1345542, "shared": false, "mode": ""}
+LUCLOCK {"m": 9294, "n": 17762, "iters": 233, "secs": 0.1130, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 1, "bound_tick": 44085, "shared": false, "mode": ""}
+LUCLOCK {"m": 9294, "n": 17762, "iters": 369, "secs": 0.1898, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:   141.35s nodes     1055 open     106 lb 3.26957638e-2 ub 5.53337612e-2 lp_iters 126213 sb_iters 35730 sb_lps 632 sb_secs 27.64 node_iters 85596 (first 82030, lps 1122) heur_iters 58215 dive_iters 1533 lp_rows 9294 node_cut_secs 2.00
+LUCLOCK {"m": 9294, "n": 17762, "iters": 222, "secs": 0.1268, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 26, "bound_tick": 832641, "shared": false, "mode": ""}
+MIP:   143.45s nodes     1086 open     107 lb 3.26957638e-2 ub 5.53337612e-2 lp_iters 128500 sb_iters 35976 sb_lps 640 sb_secs 27.90 node_iters 87637 (first 84004, lps 1156) heur_iters 58215 dive_iters 1533 lp_rows 9294 node_cut_secs 2.00
+LUCLOCK {"m": 9294, "n": 17762, "iters": 217, "secs": 0.1044, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 26, "bound_tick": 653299, "shared": false, "mode": ""}
+TRSTAT: due outer 147.55 solve 144.99 root 21.21 tree 123.78 restarts 0 nodes 1100 open 107 q 0.0683 est 39161 est_left 1687.78 est_left_h 4283.0 lb 3.2695763800e-2 root_lb 1.2682926829e-5 ub 5.5333761232e-2 gap 2.264e-2 newly 8124/8351 (0.9728) cuts 708/8576 tcuts 4090 (nra 3600, pool 32999, rec 0) rowdrop 0 est_r 1687.78 left 452.4 guard pass
+MIP: TREE restart: 8124 newly fixed integer columns at node 1100 (145.00s)
+MIP: restart check: newly fixed 8124, integer columns 8355, free at the root 8351, threshold 83.5, root LP 0.17s
+MIP: NODEROWS_ADAPT k2: 0 tight cuts from the cut pool (not in the LP) carried into the restart
+MIP: restart 1 (8124 of 8355 integer columns newly fixed at the root, 490 cuts kept) (145.00s)
+MIP: RESTART_ROOT_CUTS: 32999 of 32999 cuts in the cut pool passed to the cut pool after the restart
+MIP: TREEEFF g: restart gain 8124 newly fixed, expected 83.5, weight 0.9897 for the next tree restart
+MIP: restart 1: pseudocost observations: columns up 124, down 141, both 118 (free integer columns 227); observations up 441, down 771; nodes 1100
+MIP: RESTART_ROOT_CUTS: global lower bound 3.2695763800e-2 at the restart kept as a floor of the returned bound
+MIP: GAP4 r: released the LP, cut pool and queue of the solver before restart 1
+MIP: RESTART_DROP_FIXED: not used (pseudocosts carried)
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: tightened 0 coefficients (skipped 0 in rows redundant within tolerance), normalized 7693 integer rows
+MIP: presolve: merged 1 parallel rows (0 new equations)
+MIP: presolve: rows 9066 -> 8624, free columns 340 -> 340, nonzeros 190721 -> 172835, postsolve steps 0 (parallel columns merged: 0 integer, 0 continuous)
+MIP: ENUM_ADAPT: enumeration (after probing): gain 0 in 0.00s (1.66s elapsed) -> stop
+MIP: probing: 113 of 113 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 0 implications (0.01s, cpu 0.00s, work 0, pwork 3360212, chg 0)
+MIP: probing: PREPAR 1 threads, 3 windows, 113 of 113 probes from the windows
+MIP: probing: 0 equivalent binary pairs
+MIP: ENUM_WHERE=loop: round 1: 0 fixed, 0 tightened, 0 new equivalent pairs, 0 new conflict pairs (0.01s)
+MIP: presolve: 0 dominated binaries fixed (0.02s)
+HNFPRE: round 0 eq 0 int_eq 0 rat_skip 0 comps 0 done 0 gave_up 0 cols 0 rank 0 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: restart cuts mapped through the presolve by substitution: 32999 of 32999 kept (without substitution 32999)
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 113
+MIP: clique extension: 0 rows extended, 0 nonzeros added, 0 columns fixed, 0 duplicate and 0 dominated rows removed (0 edges, 0.01s)
+MIP: ROWCLEAN: dropped 0 of 8624 rows implied by the column bounds (0.000s)
+MIP: symmetry: orbital fixing after the restart keeps 5 of 8 generators
+MIP: objective step with implied integers: None (without: None); costed non-integer columns 0 (e.g. [])
+MIP: OBJINT c: lattice None (offset 0.0000000000e0), step None
+MIP: fixed-charge check: vb rows 226 of 8624, continuous with vb 113 of 113
+MIP: restart 1: started from the mapped pseudocost: columns up 124, down 141, both 118; observations up 441, down 771
+MIP: 29958 cuts from before the restart put in the cut pool
+MIP: fixed-integer LP dual check: c x 5.5333761232e-2, dual bound 5.5263157895e-2 -> solve
+MIP:   global fixed integers 8128 of 8355 (newly 8128 since the root LP)
+MIP: new incumbent 5.5333761232e-2 at node 0 (0.04s) [tree]
+MIP: start solution from before the restart: accepted true
+MIP: root LP basis from the presolve LP probing: none
+MIP: root LP basis from before the restart: 485 of 8624 rows matched; not used (ENOMOTO_MIP_TREE3_RBASIS)
+MIP: clique graph: 0 edges (0 from rows, probing implications 0)
+MIP:   VB01: 0 bound nodes in the implication graph < 0.65 x 227 free integer columns: not used
+MIP: VBCLQ e: VB01 before the root LP (the first LP of this solve): none (0.00s)
+MIP: VBCLQ: pseudo-objective with cliques: 0 objective columns substituted, 0 fixed in 1 passes, slack 5.533376e-2, free integers now 227, cutoff 5.5333760232e-2 (0.00s)
+MIP: solving the root LP (0.28s)
+LUCLOCK {"m": 8624, "n": 17092, "iters": 502, "secs": 0.2614, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP: root LP 2.3499748842e-2 (503 iters, 0.55s)
+MIP: root LP size: rows 8624, free columns 340, nonzeros 172835
+MIP: root LP work: 0.382414 tick-s (503 iters, 0.267s)
+MIP: fixed-charge check: vb rows 226 of 8624, continuous with vb 113 of 113
+MIP: fixed-charge check: vb rows 226 of 8624, continuous with vb 113 of 113
+CUTMIX types restarts 1 m 8624 n 340 vbrow 0.026 vbcol 1.000 fc 0 fcnode 0 cont 0.332 genint 0.502 knap 0.000 knaptight 0.000 knapgub 0.000 knapgubcol 0.000 mixknap 0.026 setp 0.005 introw 0.925 intsmall 0.899 flow 0.000
+MIP: clique sigmoid: f 0.3234, clique cuts per root round 32
+MIP: fixed-charge check: vb rows 226 of 8624, continuous with vb 113 of 113
+MIP: robust cut LP cap: size false, double false, progress true
+MIP: fixed-charge check: vb rows 226 of 8624, continuous with vb 113 of 113
+MIP: fixed-charge check: vb rows 226 of 8624, continuous with vb 113 of 113
+MCF detect: rows 8624 cols 8468 | flow cands 8397 flow rows 15 commodities 1 cap cands 8218 arcs 40 nodes 15 incons 1.00 undirected | fail 'inconsistent' | networks [] fc_network false | 0.006s
+MIP: cut round 0: 4 cuts (of 92, sep 0.05s, LP 86 iters), LP rows 8628 (cut rows mean nnz 97), obj 2.4109900936e-2 (0.67s)
+MIP: OBJPROBE r: round 0: randomized rounding none (incumbent Some(0.055333761232349135) -> Some(0.055333761232349135), 0.07s, 0.78s)
+MIP: OBJPROBE p: round 0: gap 3.122e-2, 15 probed, 0 fixed, 0 fixed by reduced costs, LP 2.4109900936e-2 -> 2.4109900936e-2 (None), cutoff 5.5333760232e-2 (0.00s, total 0.00s, 0.79s)
+MIP: cut round 1: root cut time cap check: clock 0.233s of cap 60.00s (min rounds 8)
+MIP: cut round 1: 5 cuts (of 1359, sep 0.08s, LP 191 iters), LP rows 8631 (cut rows mean nnz 66), obj 2.6727790103e-2 (1.02s)
+MIP: OBJPROBE r: round 1: randomized rounding none (incumbent Some(0.055333761232349135) -> Some(0.055333761232349135), 0.08s, 1.14s)
+MIP: OBJPROBE p: round 1: gap 2.861e-2, 8 probed, 0 fixed, 0 fixed by reduced costs, LP 2.6727790103e-2 -> 2.6727790103e-2 (None), cutoff 5.5333760232e-2 (0.00s, total 0.00s, 1.14s)
+MIP: cut round 2: root cut time cap check: clock 0.571s of cap 60.00s (min rounds 8)
+MIP: cut round 2: 3 cuts (of 427, sep 0.07s, LP 157 iters), LP rows 8632 (cut rows mean nnz 41), obj 3.0244091220e-2 (1.32s)
+MIP: OBJPROBE r: round 2: randomized rounding none (incumbent Some(0.055333761232349135) -> Some(0.055333761232349135), 0.07s, 1.44s)
+MIP: OBJPROBE p: round 2: gap 2.509e-2, 3 probed, 0 fixed, 0 fixed by reduced costs, LP 3.0244091220e-2 -> 3.0244091220e-2 (None), cutoff 5.5333760232e-2 (0.00s, total 0.00s, 1.44s)
+MIP: cut round 3: root cut time cap check: clock 0.876s of cap 60.00s (min rounds 8)
+MIP: cut round 3: 1 cuts (of 70, sep 0.04s, LP 28 iters), LP rows 8633 (cut rows mean nnz 55), obj 3.0331424006e-2 (1.53s)
+MIP: OBJPROBE r: round 3: randomized rounding none (incumbent Some(0.055333761232349135) -> Some(0.055333761232349135), 0.07s, 1.62s)
+MIP: cut round 4: root cut time cap check: clock 1.064s of cap 60.00s (min rounds 8)
+MIP: cut round 4: mpsep gate: optimal face width 35 (threshold 4312, 8624 rows) -> narrow; stop
+MIP: cut round 4: 3 cuts (of 90, sep 0.04s, LP 25 iters), LP rows 8636 (cut rows mean nnz 70), obj 3.0394813871e-2 (1.71s)
+MIP: OBJPROBE r: round 4: randomized rounding none (incumbent Some(0.055333761232349135) -> Some(0.055333761232349135), 0.07s, 1.81s)
+MIP: mpsep: 0 rounds with extra points, 0 points, 0 extra candidates, chosen 0 cuts (0 do not cut x*), 0.000s
+SEP cmirdelta: calls 483096 with_new 315 new_deltas 868 wins 44 (g 0 c 44 l 0, no_old 0) mean_gain 2.489 cands_new 1 chosen 0/4181 eff_new 0.0000 eff_all 0.0083 time 0.106s
+MIP: cut loop done: 16 cuts added, 11 in LP, pool 31522 cuts (602051 nonzeros), obj 2.3499748842e-2 -> 3.0394813871e-2
+MIP: early root reduced costs stored (0 newly fixed integer columns, 1.84s)
+MIP: root heuristic simple rounding: none (0.00s)
+MIP: root heuristic ZI round: none (0.00s)
+MIP: root heuristic rounding: skipped (no solution before the restart)
+MIP: root heuristic shifting: skipped (no solution before the restart)
+MIP: root heuristic int shifting: skipped (no solution before the restart)
+MIP: root heuristic randomized rounding: none (0.10s)
+MIP: root heuristic interior rounding: skipped (no solution before the restart)
+MIP: root heuristic root reduced cost: skipped (no solution before the restart)
+MIP: root heuristic LP face: skipped (no solution before the restart)
+MIP: root heuristic RENS: skipped (no solution before the restart)
+MIP: root heuristic locks: skipped (no solution before the restart)
+MIP: root heuristic clique: skipped (no solution before the restart)
+MIP: root heuristic vbounds (loose): skipped (no solution before the restart)
+MIP: root heuristic vbounds (tight): skipped (no solution before the restart)
+MIP: fixed-charge check: vb rows 38 of 136, continuous with vb 19 of 19
+MIP:   sub-MIP: 157 free columns of 8468, status NodeLimit, nodes 58, objective Some(0.055333761232349135), 0.19s, 1423 LP iterations, TICKS cpu 0.182 lp 245238 prop 453304 sep 111767 pre 363375 heur 0 node 499032 lpit 1495 lu 5368258 lum 982708
+MIP: root heuristic RINS: none (0.19s)
+MIP: after root heuristics: incumbent Some(0.055333761232349135) (2.13s)
+MIP: root objective probing: skipped (gap 2.494e-2 (LP 3.0394813871e-2, incumbent 5.5333761232e-2), 24 fractional binaries)
+MIP: GAP1 u: LP probing skipped (gap 2.494e-2)
+MIP: restart check: newly fixed 0, integer columns 8355, free at the root 227, threshold 83.5, root LP 0.27s
+TRSTAT: tree start outer 149.85 solve 2.13 restarts 1 lb 2.3499748842e-2 ub 5.5333761232e-2
+MIP:     2.13s nodes        1 open       0 lb inf ub 5.53337612e-2 lp_iters 991 sb_iters 0 sb_lps 0 sb_secs 0.00 node_iters 0 (first 0, lps 0) heur_iters 1423 dive_iters 0 lp_rows 8635 node_cut_secs 0.00
+LUCLOCK {"m": 8635, "n": 17103, "iters": 208, "secs": 0.0956, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8635, "n": 17103, "iters": 236, "secs": 0.1429, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8635, "n": 17103, "iters": 245, "secs": 0.1446, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8635, "n": 17103, "iters": 205, "secs": 0.1031, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8635, "n": 17103, "iters": 213, "secs": 0.0989, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:     7.35s nodes        3 open       2 lb 3.03948139e-2 ub 5.53337612e-2 lp_iters 8544 sb_iters 7417 sb_lps 118 sb_secs 5.13 node_iters 136 (first 136, lps 2) heur_iters 1423 dive_iters 0 lp_rows 8635 node_cut_secs 0.00
+LUCLOCK {"m": 8635, "n": 17103, "iters": 233, "secs": 0.1457, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:     9.45s nodes        4 open       3 lb 3.03948139e-2 ub 5.53337612e-2 lp_iters 10669 sb_iters 9446 sb_lps 162 sb_secs 7.14 node_iters 232 (first 232, lps 3) heur_iters 1423 dive_iters 0 lp_rows 8635 node_cut_secs 0.00
+LUCLOCK {"m": 8635, "n": 17103, "iters": 284, "secs": 0.1334, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8635, "n": 17103, "iters": 244, "secs": 0.1096, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8635, "n": 17103, "iters": 255, "secs": 0.1353, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8635, "n": 17103, "iters": 225, "secs": 0.1045, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8635, "n": 17103, "iters": 231, "secs": 0.1135, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8635, "n": 17103, "iters": 232, "secs": 0.1110, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8635, "n": 17103, "iters": 219, "secs": 0.1113, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:    13.00s nodes        5 open       4 lb 3.03948139e-2 ub 5.53337612e-2 lp_iters 15629 sb_iters 13236 sb_lps 212 sb_secs 9.93 node_iters 386 (first 302, lps 5) heur_iters 3455 dive_iters 1016 lp_rows 8635 node_cut_secs 0.00
+LUCLOCK {"m": 8635, "n": 17103, "iters": 206, "secs": 0.1369, "builds": 1, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8635, "n": 17103, "iters": 229, "secs": 0.1278, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8635, "n": 17103, "iters": 234, "secs": 0.1200, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8635, "n": 17103, "iters": 278, "secs": 0.1559, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:    15.29s nodes        8 open       5 lb 3.03948139e-2 ub 5.53337612e-2 lp_iters 19081 sb_iters 16216 sb_lps 252 sb_secs 11.88 node_iters 858 (first 774, lps 8) heur_iters 3455 dive_iters 1016 lp_rows 8635 node_cut_secs 0.00
+LUCLOCK {"m": 8635, "n": 17103, "iters": 243, "secs": 0.1212, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8635, "n": 17103, "iters": 434, "secs": 0.3129, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 31, "bound_tick": 1869650, "shared": false, "mode": ""}
+MIP:    17.44s nodes       14 open       7 lb 3.03948139e-2 ub 5.53337612e-2 lp_iters 21369 sb_iters 17440 sb_lps 310 sb_secs 13.19 node_iters 1765 (first 1610, lps 20) heur_iters 3769 dive_iters 1173 lp_rows 8635 node_cut_secs 0.00
+LUCLOCK {"m": 8635, "n": 17103, "iters": 377, "secs": 0.2097, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8635, "n": 17103, "iters": 670, "secs": 0.3889, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 68, "bound_tick": 2989946, "shared": false, "mode": ""}
+MIP:    19.82s nodes       24 open       5 lb 3.03948139e-2 ub 5.53337612e-2 lp_iters 24581 sb_iters 19076 sb_lps 362 sb_secs 14.40 node_iters 3341 (first 3044, lps 41) heur_iters 3769 dive_iters 1173 lp_rows 8635 node_cut_secs 0.00
+LUCLOCK {"m": 8635, "n": 17103, "iters": 217, "secs": 0.0971, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 1, "bound_tick": 32958, "shared": false, "mode": ""}
+LUCLOCK {"m": 8635, "n": 17103, "iters": 225, "secs": 0.0947, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 1, "bound_tick": 36562, "shared": false, "mode": ""}
+LUCLOCK {"m": 8635, "n": 17103, "iters": 514, "secs": 0.2984, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8635, "n": 17103, "iters": 379, "secs": 0.1957, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8635, "n": 17103, "iters": 293, "secs": 0.1516, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8635, "n": 17103, "iters": 241, "secs": 0.1226, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8635, "n": 17103, "iters": 456, "secs": 0.2995, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 29, "bound_tick": 1824191, "shared": false, "mode": ""}
+MIP:    21.97s nodes       37 open       4 lb 3.03948139e-2 ub 5.53337612e-2 lp_iters 27751 sb_iters 19996 sb_lps 370 sb_secs 15.01 node_iters 5591 (first 5253, lps 56) heur_iters 3769 dive_iters 1173 lp_rows 8635 node_cut_secs 0.00
+LUCLOCK {"m": 8635, "n": 17103, "iters": 244, "secs": 0.1162, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8635, "n": 17103, "iters": 344, "secs": 0.2211, "builds": 1, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8635, "n": 17103, "iters": 426, "secs": 0.2967, "builds": 1, "clock": 0, "maxupd": 1, "fill": 0, "bounds": 19, "bound_tick": 1264739, "shared": false, "mode": ""}
+LUCLOCK {"m": 8635, "n": 17103, "iters": 222, "secs": 0.1110, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 12, "bound_tick": 428051, "shared": false, "mode": ""}
+LUCLOCK {"m": 8635, "n": 17103, "iters": 238, "secs": 0.1215, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:    24.00s nodes       45 open       8 lb 3.03948139e-2 ub 5.53337612e-2 lp_iters 30510 sb_iters 21601 sb_lps 382 sb_secs 16.21 node_iters 6745 (first 6407, lps 64) heur_iters 3769 dive_iters 1173 lp_rows 8635 node_cut_secs 0.00
+LUCLOCK {"m": 8635, "n": 17103, "iters": 269, "secs": 0.1413, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:    26.10s nodes       57 open      10 lb 3.03948139e-2 ub 5.53337612e-2 lp_iters 33001 sb_iters 22953 sb_lps 412 sb_secs 17.38 node_iters 7884 (first 7349, lps 80) heur_iters 3769 dive_iters 1173 lp_rows 8635 node_cut_secs 0.00
+LUCLOCK {"m": 8635, "n": 17103, "iters": 283, "secs": 0.1378, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8635, "n": 17103, "iters": 282, "secs": 0.1353, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8635, "n": 17103, "iters": 489, "secs": 0.3134, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8635, "n": 17103, "iters": 312, "secs": 0.1603, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:    28.24s nodes       76 open       9 lb 3.03948139e-2 ub 5.53337612e-2 lp_iters 35908 sb_iters 24013 sb_lps 422 sb_secs 18.15 node_iters 9731 (first 9111, lps 101) heur_iters 3769 dive_iters 1173 lp_rows 8635 node_cut_secs 0.00
+LUCLOCK {"m": 8635, "n": 17103, "iters": 285, "secs": 0.1441, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8635, "n": 17103, "iters": 358, "secs": 0.1861, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:    30.54s nodes       93 open       8 lb 3.03948139e-2 ub 5.53337612e-2 lp_iters 38802 sb_iters 25235 sb_lps 458 sb_secs 19.12 node_iters 11372 (first 10561, lps 128) heur_iters 3831 dive_iters 1204 lp_rows 8635 node_cut_secs 0.00
+LUCLOCK {"m": 8635, "n": 17103, "iters": 211, "secs": 0.0869, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8635, "n": 17103, "iters": 693, "secs": 0.4088, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 56, "bound_tick": 2886341, "shared": false, "mode": ""}
+CUTMIX clique edges total 3 rows 3 implonly 0 implpairs 6 bin 49
+LUCLOCK {"m": 4581, "n": 13049, "iters": 252, "secs": 0.0864, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP: fixed-charge check: vb rows 106 of 4581, continuous with vb 53 of 53
+MIP:   sub-MIP: 276 free columns of 8468, status TimeLimit, nodes 0, objective Some(0.055333761232349156), 0.33s, 317 LP iterations, TICKS cpu 0.406 lp 1494034 prop 841708 sep 3307358 pre 539119 heur 0 node 0 lpit 321 lu 109274849 lum 5974143
+MIP:   ALNS-CP tid 0 graph d 0.715 -> 0.657 relaxed 163/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.406 (0.33s) calls [23, 23, 23] solved [10, 11, 12] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 16
+MIP: fixed-charge check: vb rows 24 of 85, continuous with vb 12 of 12
+CUTMIX clique edges total 3 rows 3 implonly 0 implpairs 6 bin 6
+MIP:   sub-MIP: 144 free columns of 8468, status Optimal, nodes 79, objective Some(0.055333761232349135), 0.19s, 1282 LP iterations, TICKS cpu 0.232 lp 171222 prop 344087 sep 464240 pre 405807 heur 0 node 675687 lpit 1343 lu 4072400 lum 589407
+MIP:   ALNS-CP tid 0 rins d 0.134 -> 0.161 relaxed 31/227 Optimal improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.232 (0.19s) calls [24, 23, 23] solved [11, 11, 12] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 33
+MIP:   sub-MIP: 230 free columns of 8468, status Infeasible, nodes 0, objective None, 0.02s, 72 LP iterations, TICKS cpu 0.036 lp 48605 prop 18953 sep 0 pre 393727 heur 0 node 0 lpit 71 lu 615134 lum 205608
+MIP:   ALNS-CP tid 0 random d 0.513 -> 0.594 relaxed 117/227 Infeasible improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.036 (0.02s) calls [24, 24, 23] solved [11, 12, 12] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 36
+MIP: fixed-charge check: vb rows 82 of 2759, continuous with vb 41 of 41
+MIP:   sub-MIP: 263 free columns of 8468, status TimeLimit, nodes 0, objective Some(0.055333761232349135), 0.23s, 369 LP iterations, TICKS cpu 0.304 lp 1061402 prop 159495 sep 4693000 pre 451004 heur 0 node 0 lpit 373 lu 47969770 lum 4032990
+MIP:   ALNS-CP tid 0 graph d 0.657 -> 0.588 relaxed 150/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.304 (0.23s) calls [24, 24, 24] solved [11, 12, 12] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 20
+MIP: fixed-charge check: vb rows 30 of 101, continuous with vb 15 of 15
+CUTMIX clique edges total 5 rows 5 implonly 0 implpairs 10 bin 8
+MIP:   sub-MIP: 150 free columns of 8468, status TimeLimit, nodes 105, objective Some(0.055333761232349135), 0.40s, 2018 LP iterations, TICKS cpu 0.301 lp 287626 prop 642812 sep 438026 pre 406303 heur 0 node 899745 lpit 2117 lu 7529394 lum 1094602
+MIP:   ALNS-CP tid 0 rins d 0.161 -> 0.135 relaxed 37/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.301 (0.41s) calls [25, 24, 24] solved [11, 12, 12] improved [1, 0, 0]
+CUTMIX clique edges total 1 rows 1 implonly 0 implpairs 2 bin 52
+MIP: fixed-charge check: vb rows 94 of 1932, continuous with vb 47 of 47
+CUTMIX clique edges total 8 rows 4 implonly 4 implpairs 14 bin 11
+MIP:   sub-MIP: 248 free columns of 8468, status Optimal, nodes 3, objective Some(0.055333761232349135), 0.27s, 534 LP iterations, TICKS cpu 0.278 lp 1094519 prop 761655 sep 3823485 pre 519383 heur 0 node 31200 lpit 545 lu 40061235 lum 3914890
+MIP:   ALNS-CP tid 0 random d 0.594 -> 0.661 relaxed 135/227 Optimal improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.278 (0.27s) calls [25, 25, 24] solved [11, 13, 12] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 60
+LUCLOCK {"m": 4744, "n": 13212, "iters": 247, "secs": 0.0872, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP: fixed-charge check: vb rows 100 of 4744, continuous with vb 50 of 50
+MIP:   sub-MIP: 247 free columns of 8468, status TimeLimit, nodes 0, objective Some(0.1026925545571245), 0.24s, 310 LP iterations, TICKS cpu 0.301 lp 1703524 prop 382024 sep 2829692 pre 575557 heur 0 node 0 lpit 353 lu 64746300 lum 6964677
+MIP:   ALNS-CP tid 0 graph d 0.588 -> 0.508 relaxed 134/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.301 (0.25s) calls [25, 25, 25] solved [11, 13, 12] improved [1, 0, 0]
+CUTMIX clique edges total 3 rows 3 implonly 0 implpairs 6 bin 16
+MIP: fixed-charge check: vb rows 20 of 75, continuous with vb 10 of 10
+MIP:   sub-MIP: 144 free columns of 8468, status Optimal, nodes 0, objective Some(0.055333761232349135), 0.03s, 47 LP iterations, TICKS cpu 0.034 lp 4434 prop 3116 sep 24996 pre 388474 heur 0 node 0 lpit 51 lu 68841 lum 18145
+MIP:   ALNS-CP tid 0 rins d 0.135 -> 0.161 relaxed 31/227 Optimal improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.034 (0.03s) calls [26, 25, 25] solved [12, 13, 12] improved [1, 0, 0]
+CUTMIX clique edges total 1 rows 1 implonly 0 implpairs 2 bin 59
+MIP: fixed-charge check: vb rows 102 of 1787, continuous with vb 51 of 51
+MIP:   sub-MIP: 263 free columns of 8468, status TimeLimit, nodes 0, objective Some(0.07112323491655966), 0.24s, 446 LP iterations, TICKS cpu 0.319 lp 914700 prop 283004 sep 4736709 pre 480111 heur 0 node 0 lpit 476 lu 53317910 lum 3215414
+MIP:   ALNS-CP tid 0 random d 0.661 -> 0.595 relaxed 150/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.319 (0.24s) calls [26, 26, 25] solved [12, 13, 12] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 22
+MIP:   sub-MIP: 229 free columns of 8468, status Infeasible, nodes 0, objective None, 0.02s, 51 LP iterations, TICKS cpu 0.033 lp 27927 prop 20741 sep 0 pre 372419 heur 0 node 0 lpit 50 lu 249394 lum 109282
+MIP:   ALNS-CP tid 0 graph d 0.508 -> 0.587 relaxed 116/227 Infeasible improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.033 (0.02s) calls [26, 26, 26] solved [12, 13, 13] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 20
+MIP: fixed-charge check: vb rows 30 of 101, continuous with vb 15 of 15
+CUTMIX clique edges total 5 rows 5 implonly 0 implpairs 10 bin 8
+MIP:   sub-MIP: 150 free columns of 8468, status TimeLimit, nodes 105, objective Some(0.055333761232349135), 0.35s, 2018 LP iterations, TICKS cpu 0.301 lp 287626 prop 642812 sep 438026 pre 406305 heur 0 node 899745 lpit 2117 lu 7529394 lum 1094602
+MIP:   ALNS-CP tid 0 rins d 0.161 -> 0.135 relaxed 37/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.301 (0.35s) calls [27, 26, 26] solved [12, 13, 13] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 47
+MIP:   sub-MIP: 249 free columns of 8468, status Infeasible, nodes 0, objective None, 0.03s, 77 LP iterations, TICKS cpu 0.040 lp 78101 prop 51689 sep 0 pre 426430 heur 0 node 0 lpit 76 lu 944663 lum 322400
+MIP:   ALNS-CP tid 0 random d 0.595 -> 0.660 relaxed 136/227 Infeasible improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.040 (0.03s) calls [27, 27, 26] solved [12, 14, 13] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 28
+MIP: fixed-charge check: vb rows 66 of 978, continuous with vb 33 of 33
+MIP:   sub-MIP: 247 free columns of 8468, status Optimal, nodes 0, objective Some(0.055333761232349135), 0.06s, 126 LP iterations, TICKS cpu 0.059 lp 129538 prop 45446 sep 394026 pre 387363 heur 0 node 0 lpit 128 lu 4971627 lum 531238
+MIP:   ALNS-CP tid 0 graph d 0.587 -> 0.653 relaxed 134/227 Optimal improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.059 (0.06s) calls [27, 27, 27] solved [12, 14, 14] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 16
+MIP: fixed-charge check: vb rows 28 of 83, continuous with vb 14 of 14
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+MIP:   sub-MIP: 144 free columns of 8468, status Optimal, nodes 7, objective Some(0.055333761232349135), 0.04s, 141 LP iterations, TICKS cpu 0.052 lp 15076 prop 35862 sep 106575 pre 379425 heur 0 node 59857 lpit 148 lu 419789 lum 61572
+MIP:   ALNS-CP tid 0 rins d 0.135 -> 0.160 relaxed 31/227 Optimal improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.052 (0.04s) calls [28, 27, 27] solved [13, 14, 14] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 59
+MIP: fixed-charge check: vb rows 106 of 3179, continuous with vb 53 of 53
+MIP:   sub-MIP: 263 free columns of 8468, status TimeLimit, nodes 0, objective Some(0.07111681643132217), 0.24s, 280 LP iterations, TICKS cpu 0.305 lp 944028 prop 299423 sep 4316302 pre 583721 heur 0 node 0 lpit 289 lu 49386230 lum 3578554
+MIP:   ALNS-CP tid 0 random d 0.660 -> 0.597 relaxed 150/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.305 (0.24s) calls [28, 28, 27] solved [13, 14, 14] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 45
+LUCLOCK {"m": 2030, "n": 10498, "iters": 224, "secs": 0.0261, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP: fixed-charge check: vb rows 92 of 2030, continuous with vb 46 of 46
+MIP:   sub-MIP: 262 free columns of 8468, status TimeLimit, nodes 0, objective None, 0.27s, 526 LP iterations, TICKS cpu 0.304 lp 1122098 prop 203279 sep 4263108 pre 432718 heur 0 node 0 lpit 520 lu 53589832 lum 4407777
+MIP:   ALNS-CP tid 0 graph d 0.653 -> 0.588 relaxed 149/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.304 (0.27s) calls [28, 28, 28] solved [13, 14, 14] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 20
+MIP: fixed-charge check: vb rows 30 of 101, continuous with vb 15 of 15
+CUTMIX clique edges total 5 rows 5 implonly 0 implpairs 10 bin 8
+MIP:   sub-MIP: 150 free columns of 8468, status TimeLimit, nodes 105, objective Some(0.055333761232349135), 0.30s, 2018 LP iterations, TICKS cpu 0.301 lp 287626 prop 642812 sep 438026 pre 406303 heur 0 node 899745 lpit 2117 lu 7529394 lum 1094602
+MIP:   ALNS-CP tid 0 rins d 0.160 -> 0.136 relaxed 37/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.301 (0.30s) calls [29, 28, 28] solved [13, 14, 14] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 45
+MIP: fixed-charge check: vb rows 78 of 750, continuous with vb 39 of 39
+MIP:   sub-MIP: 249 free columns of 8468, status Optimal, nodes 0, objective Some(0.0632284980744544), 0.04s, 128 LP iterations, TICKS cpu 0.048 lp 102524 prop 72461 sep 274960 pre 373786 heur 0 node 0 lpit 133 lu 2405790 lum 356889
+MIP:   ALNS-CP tid 0 random d 0.597 -> 0.659 relaxed 136/227 Optimal improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.048 (0.04s) calls [29, 29, 28] solved [13, 15, 14] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 51
+MIP: fixed-charge check: vb rows 94 of 4832, continuous with vb 47 of 47
+MIP:   sub-MIP: 247 free columns of 8468, status TimeLimit, nodes 0, objective Some(0.055333761232349135), 0.24s, 246 LP iterations, TICKS cpu 0.309 lp 1218431 prop 535630 sep 3832931 pre 733064 heur 0 node 0 lpit 248 lu 50256642 lum 4779742
+MIP:   ALNS-CP tid 0 graph d 0.588 -> 0.513 relaxed 134/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.309 (0.24s) calls [29, 29, 29] solved [13, 15, 14] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 15
+MIP: fixed-charge check: vb rows 26 of 87, continuous with vb 13 of 13
+CUTMIX clique edges total 6 rows 6 implonly 0 implpairs 12 bin 14
+MIP:   sub-MIP: 144 free columns of 8468, status Optimal, nodes 9, objective Some(0.07901476251604621), 0.08s, 423 LP iterations, TICKS cpu 0.076 lp 63824 prop 50012 sep 446750 pre 415651 heur 0 node 76995 lpit 487 lu 1793774 lum 202943
+MIP:   ALNS-CP tid 0 rins d 0.136 -> 0.160 relaxed 31/227 Optimal improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.076 (0.09s) calls [30, 29, 29] solved [14, 15, 14] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 56
+MIP: fixed-charge check: vb rows 100 of 2945, continuous with vb 50 of 50
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+MIP:   sub-MIP: 263 free columns of 8468, status Optimal, nodes 7, objective Some(0.055333761232349135), 0.23s, 244 LP iterations, TICKS cpu 0.279 lp 770490 prop 2681333 sep 3205388 pre 612345 heur 0 node 79891 lpit 258 lu 38294350 lum 3067584
+MIP:   ALNS-CP tid 0 random d 0.659 -> 0.711 relaxed 150/227 Optimal improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.279 (0.23s) calls [30, 30, 29] solved [14, 16, 14] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 8
+MIP:   sub-MIP: 230 free columns of 8468, status Infeasible, nodes 0, objective None, 0.02s, 30 LP iterations, TICKS cpu 0.031 lp 6390 prop 1759 sep 0 pre 363917 heur 0 node 0 lpit 29 lu 40408 lum 27090
+MIP:   ALNS-CP tid 0 graph d 0.513 -> 0.587 relaxed 117/227 Infeasible improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.031 (0.02s) calls [30, 30, 30] solved [14, 16, 15] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 20
+MIP: fixed-charge check: vb rows 30 of 101, continuous with vb 15 of 15
+CUTMIX clique edges total 5 rows 5 implonly 0 implpairs 10 bin 8
+MIP:   sub-MIP: 150 free columns of 8468, status TimeLimit, nodes 105, objective Some(0.055333761232349135), 0.30s, 2018 LP iterations, TICKS cpu 0.301 lp 287626 prop 642812 sep 438026 pre 406303 heur 0 node 899745 lpit 2117 lu 7529394 lum 1094602
+MIP:   ALNS-CP tid 0 rins d 0.160 -> 0.136 relaxed 37/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.301 (0.30s) calls [31, 30, 30] solved [14, 16, 15] improved [1, 0, 0]
+CUTMIX clique edges total 1 rows 1 implonly 0 implpairs 2 bin 66
+LUCLOCK {"m": 3712, "n": 12180, "iters": 223, "secs": 0.0397, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP: fixed-charge check: vb rows 122 of 3712, continuous with vb 61 of 61
+MIP:   sub-MIP: 275 free columns of 8468, status TimeLimit, nodes 0, objective Some(0.06322849807445442), 0.22s, 395 LP iterations, TICKS cpu 0.300 lp 1534317 prop 343612 sep 3294473 pre 631610 heur 0 node 0 lpit 403 lu 56599253 lum 5949783
+MIP:   ALNS-CP tid 0 random d 0.711 -> 0.660 relaxed 162/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.300 (0.22s) calls [31, 31, 30] solved [14, 16, 15] improved [1, 0, 0]
+CUTMIX clique edges total 1 rows 1 implonly 0 implpairs 2 bin 34
+MIP: fixed-charge check: vb rows 76 of 1335, continuous with vb 38 of 38
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+MIP:   sub-MIP: 247 free columns of 8468, status Optimal, nodes 3, objective Some(0.055333761232349135), 0.11s, 274 LP iterations, TICKS cpu 0.122 lp 400955 prop 959738 sep 917745 pre 523350 heur 0 node 29409 lpit 291 lu 13880525 lum 1571092
+MIP:   ALNS-CP tid 0 graph d 0.587 -> 0.649 relaxed 134/227 Optimal improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.122 (0.11s) calls [31, 31, 31] solved [14, 16, 16] improved [1, 0, 0]
+CUTMIX clique edges total 2 rows 2 implonly 0 implpairs 4 bin 15
+MIP: fixed-charge check: vb rows 24 of 86, continuous with vb 12 of 12
+CUTMIX clique edges total 2 rows 2 implonly 0 implpairs 4 bin 4
+MIP:   sub-MIP: 144 free columns of 8468, status Optimal, nodes 25, objective Some(0.055391527599486505), 0.10s, 394 LP iterations, TICKS cpu 0.101 lp 48722 prop 97076 sep 227810 pre 430702 heur 0 node 213850 lpit 440 lu 1178577 lum 193918
+MIP:   ALNS-CP tid 0 rins d 0.136 -> 0.160 relaxed 31/227 Optimal improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.101 (0.10s) calls [32, 31, 31] solved [15, 16, 16] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 55
+MIP: fixed-charge check: vb rows 98 of 983, continuous with vb 49 of 49
+MIP:   sub-MIP: 263 free columns of 8468, status Optimal, nodes 0, objective Some(0.055333761232349135), 0.09s, 365 LP iterations, TICKS cpu 0.109 lp 394228 prop 95014 sep 1248939 pre 438838 heur 0 node 0 lpit 367 lu 11605332 lum 1383400
+MIP:   ALNS-CP tid 0 random d 0.660 -> 0.710 relaxed 150/227 Optimal improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.109 (0.09s) calls [32, 32, 31] solved [15, 17, 16] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 60
+LUCLOCK {"m": 6698, "n": 15166, "iters": 298, "secs": 0.1306, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP: fixed-charge check: vb rows 116 of 6698, continuous with vb 58 of 58
+MIP:   sub-MIP: 261 free columns of 8468, status TimeLimit, nodes 0, objective Some(0.10269255455712449), 0.31s, 301 LP iterations, TICKS cpu 0.514 lp 2208615 prop 716953 sep 1446163 pre 676910 heur 0 node 0 lpit 325 lu 178927925 lum 9015512
+MIP:   ALNS-CP tid 0 graph d 0.649 -> 0.588 relaxed 148/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.514 (0.31s) calls [32, 32, 32] solved [15, 17, 16] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 20
+MIP: fixed-charge check: vb rows 30 of 101, continuous with vb 15 of 15
+CUTMIX clique edges total 5 rows 5 implonly 0 implpairs 10 bin 8
+MIP:   sub-MIP: 150 free columns of 8468, status TimeLimit, nodes 105, objective Some(0.055333761232349135), 0.27s, 2018 LP iterations, TICKS cpu 0.301 lp 287626 prop 642812 sep 438026 pre 406305 heur 0 node 899745 lpit 2117 lu 7529394 lum 1094602
+MIP:   ALNS-CP tid 0 rins d 0.160 -> 0.136 relaxed 37/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.301 (0.27s) calls [33, 32, 32] solved [15, 17, 16] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 64
+MIP: fixed-charge check: vb rows 118 of 2647, continuous with vb 59 of 59
+MIP:   sub-MIP: 275 free columns of 8468, status TimeLimit, nodes 0, objective Some(0.0632284980744544), 0.23s, 343 LP iterations, TICKS cpu 0.304 lp 973059 prop 115492 sep 4681600 pre 549415 heur 0 node 0 lpit 355 lu 44919544 lum 3671714
+MIP:   ALNS-CP tid 0 random d 0.710 -> 0.660 relaxed 162/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.304 (0.24s) calls [33, 33, 32] solved [15, 17, 16] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 60
+LUCLOCK {"m": 6690, "n": 15158, "iters": 260, "secs": 0.1021, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP: fixed-charge check: vb rows 114 of 6690, continuous with vb 57 of 57
+MIP:   sub-MIP: 247 free columns of 8468, status TimeLimit, nodes 0, objective Some(0.10269255455712448), 0.28s, 295 LP iterations, TICKS cpu 0.515 lp 2463501 prop 619419 sep 1437836 pre 675052 heur 0 node 0 lpit 363 lu 178613132 lum 9847791
+MIP:   ALNS-CP tid 0 graph d 0.588 -> 0.518 relaxed 134/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.515 (0.29s) calls [33, 33, 33] solved [15, 17, 16] improved [1, 0, 0]
+CUTMIX clique edges total 3 rows 3 implonly 0 implpairs 6 bin 15
+MIP: fixed-charge check: vb rows 24 of 86, continuous with vb 12 of 12
+CUTMIX clique edges total 1 rows 1 implonly 0 implpairs 2 bin 3
+MIP:   sub-MIP: 144 free columns of 8468, status Optimal, nodes 53, objective Some(0.05535301668806159), 0.14s, 915 LP iterations, TICKS cpu 0.172 lp 119784 prop 174070 sep 412372 pre 405493 heur 0 node 453362 lpit 983 lu 3453535 lum 436686
+MIP:   ALNS-CP tid 0 rins d 0.136 -> 0.159 relaxed 31/227 Optimal improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.172 (0.14s) calls [34, 33, 33] solved [16, 17, 16] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 62
+MIP: fixed-charge check: vb rows 96 of 613, continuous with vb 48 of 48
+CUTMIX clique edges total 3 rows 1 implonly 2 implpairs 6 bin 5
+MIP:   sub-MIP: 263 free columns of 8468, status TimeLimit, nodes 25, objective Some(0.055333761232349135), 0.29s, 2569 LP iterations, TICKS cpu 0.301 lp 1880795 prop 1167409 sep 1931405 pre 444012 heur 0 node 227025 lpit 2671 lu 46553085 lum 6684237
+MIP:   ALNS-CP tid 0 random d 0.660 -> 0.603 relaxed 150/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.301 (0.29s) calls [34, 34, 33] solved [16, 17, 16] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 46
+MIP:   sub-MIP: 231 free columns of 8468, status Infeasible, nodes 0, objective None, 0.07s, 138 LP iterations, TICKS cpu 0.087 lp 540656 prop 150188 sep 0 pre 605213 heur 0 node 0 lpit 137 lu 12825579 lum 2353184
+MIP:   ALNS-CP tid 0 graph d 0.518 -> 0.587 relaxed 118/227 Infeasible improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.087 (0.07s) calls [34, 34, 34] solved [16, 17, 17] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 20
+MIP: fixed-charge check: vb rows 30 of 101, continuous with vb 15 of 15
+CUTMIX clique edges total 5 rows 5 implonly 0 implpairs 10 bin 8
+MIP:   sub-MIP: 150 free columns of 8468, status TimeLimit, nodes 105, objective Some(0.055333761232349135), 0.27s, 2018 LP iterations, TICKS cpu 0.301 lp 287626 prop 642812 sep 438026 pre 406305 heur 0 node 899745 lpit 2117 lu 7529394 lum 1094602
+MIP:   ALNS-CP tid 0 rins d 0.159 -> 0.136 relaxed 37/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.301 (0.27s) calls [35, 34, 34] solved [16, 17, 17] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 42
+MIP:   sub-MIP: 250 free columns of 8468, status Infeasible, nodes 0, objective None, 0.03s, 65 LP iterations, TICKS cpu 0.038 lp 58708 prop 161809 sep 0 pre 416052 heur 0 node 0 lpit 64 lu 434300 lum 215578
+MIP:   ALNS-CP tid 0 random d 0.603 -> 0.660 relaxed 137/227 Infeasible improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.038 (0.03s) calls [35, 35, 34] solved [16, 18, 17] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 26
+MIP: fixed-charge check: vb rows 62 of 965, continuous with vb 31 of 31
+MIP:   sub-MIP: 247 free columns of 8468, status Optimal, nodes 0, objective Some(0.055333761232349135), 0.03s, 94 LP iterations, TICKS cpu 0.044 lp 95766 prop 45134 sep 122329 pre 385785 heur 0 node 0 lpit 96 lu 2436417 lum 404377
+MIP:   ALNS-CP tid 0 graph d 0.587 -> 0.646 relaxed 134/227 Optimal improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.044 (0.03s) calls [35, 35, 35] solved [16, 18, 18] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 14
+MIP: fixed-charge check: vb rows 26 of 82, continuous with vb 13 of 13
+CUTMIX clique edges total 8 rows 6 implonly 2 implpairs 16 bin 9
+MIP:   sub-MIP: 144 free columns of 8468, status Optimal, nodes 21, objective Some(0.055333761232349135), 0.09s, 625 LP iterations, TICKS cpu 0.106 lp 85675 prop 70182 sep 430066 pre 440662 heur 0 node 179550 lpit 686 lu 2563239 lum 278563
+MIP:   ALNS-CP tid 0 rins d 0.136 -> 0.159 relaxed 31/227 Optimal improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.106 (0.09s) calls [36, 35, 35] solved [17, 18, 18] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 60
+MIP:   sub-MIP: 263 free columns of 8468, status Infeasible, nodes 0, objective None, 0.03s, 115 LP iterations, TICKS cpu 0.046 lp 205698 prop 56552 sep 0 pre 407612 heur 0 node 0 lpit 114 lu 3658275 lum 842880
+MIP:   ALNS-CP tid 0 random d 0.660 -> 0.708 relaxed 150/227 Infeasible improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.046 (0.03s) calls [36, 36, 35] solved [17, 19, 18] improved [1, 0, 0]
+CUTMIX clique edges total 3 rows 3 implonly 0 implpairs 6 bin 42
+MIP: fixed-charge check: vb rows 88 of 1654, continuous with vb 44 of 44
+CUTMIX clique edges total 5 rows 2 implonly 3 implpairs 10 bin 4
+MIP:   sub-MIP: 260 free columns of 8468, status TimeLimit, nodes 9, objective Some(0.09482028241335047), 0.27s, 986 LP iterations, TICKS cpu 0.306 lp 1850131 prop 4163719 sep 1540600 pre 524283 heur 0 node 91098 lpit 1074 lu 64993997 lum 7172554
+MIP:   ALNS-CP tid 0 graph d 0.646 -> 0.588 relaxed 147/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.306 (0.28s) calls [36, 36, 36] solved [17, 19, 18] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 21
+MIP: fixed-charge check: vb rows 30 of 103, continuous with vb 15 of 15
+CUTMIX clique edges total 5 rows 5 implonly 0 implpairs 10 bin 8
+MIP:   sub-MIP: 150 free columns of 8468, status TimeLimit, nodes 104, objective Some(0.055333761232349135), 0.29s, 2123 LP iterations, TICKS cpu 0.301 lp 306807 prop 626437 sep 441180 pre 406358 heur 0 node 891384 lpit 2222 lu 7852161 lum 1166429
+MIP:   ALNS-CP tid 0 rins d 0.159 -> 0.137 relaxed 37/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.301 (0.29s) calls [37, 36, 36] solved [17, 19, 18] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 69
+MIP: fixed-charge check: vb rows 116 of 1117, continuous with vb 58 of 58
+CUTMIX clique edges total 2 rows 2 implonly 0 implpairs 4 bin 4
+MIP:   sub-MIP: 274 free columns of 8468, status TimeLimit, nodes 5, objective Some(0.07901155327342743), 0.24s, 975 LP iterations, TICKS cpu 0.301 lp 1283993 prop 1236337 sep 3924944 pre 451250 heur 0 node 47925 lpit 1059 lu 45593257 lum 4765966
+MIP:   ALNS-CP tid 0 random d 0.708 -> 0.660 relaxed 161/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.301 (0.25s) calls [37, 37, 36] solved [17, 19, 18] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 59
+LUCLOCK {"m": 5500, "n": 13968, "iters": 286, "secs": 0.1120, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP: fixed-charge check: vb rows 104 of 5500, continuous with vb 52 of 52
+MIP:   sub-MIP: 247 free columns of 8468, status TimeLimit, nodes 0, objective None, 0.23s, 302 LP iterations, TICKS cpu 0.301 lp 1659479 prop 596301 sep 2075234 pre 885652 heur 0 node 0 lpit 296 lu 63632883 lum 6902538
+MIP:   ALNS-CP tid 0 graph d 0.588 -> 0.521 relaxed 134/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.301 (0.23s) calls [37, 37, 37] solved [17, 19, 18] improved [1, 0, 0]
+CUTMIX clique edges total 2 rows 2 implonly 0 implpairs 4 bin 17
+MIP: fixed-charge check: vb rows 24 of 88, continuous with vb 12 of 12
+CUTMIX clique edges total 2 rows 2 implonly 0 implpairs 4 bin 4
+MIP:   sub-MIP: 145 free columns of 8468, status Optimal, nodes 33, objective Some(0.055333761232349135), 0.12s, 651 LP iterations, TICKS cpu 0.127 lp 91707 prop 157987 sep 408371 pre 397031 heur 0 node 282348 lpit 746 lu 2570869 lum 329483
+MIP:   ALNS-CP tid 0 rins d 0.137 -> 0.159 relaxed 32/227 Optimal improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.127 (0.12s) calls [38, 37, 37] solved [18, 19, 18] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 50
+MIP: fixed-charge check: vb rows 102 of 1983, continuous with vb 51 of 51
+CUTMIX clique edges total 4 rows 3 implonly 1 implpairs 8 bin 11
+MIP:   sub-MIP: 263 free columns of 8468, status TimeLimit, nodes 4, objective Some(0.055333761232349135), 0.23s, 530 LP iterations, TICKS cpu 0.306 lp 1110950 prop 1727830 sep 3632277 pre 578543 heur 0 node 41804 lpit 552 lu 49707299 lum 4087115
+MIP:   ALNS-CP tid 0 random d 0.660 -> 0.606 relaxed 150/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.306 (0.23s) calls [38, 38, 37] solved [18, 19, 18] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 26
+MIP: fixed-charge check: vb rows 60 of 961, continuous with vb 30 of 30
+MIP:   sub-MIP: 232 free columns of 8468, status Optimal, nodes 0, objective Some(0.055333761232349135), 0.03s, 93 LP iterations, TICKS cpu 0.044 lp 94373 prop 45042 sep 122017 pre 385558 heur 0 node 0 lpit 95 lu 2442312 lum 398857
+MIP:   ALNS-CP tid 0 graph d 0.521 -> 0.587 relaxed 119/227 Optimal improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.044 (0.03s) calls [38, 38, 38] solved [18, 19, 19] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 20
+MIP: fixed-charge check: vb rows 30 of 101, continuous with vb 15 of 15
+CUTMIX clique edges total 5 rows 5 implonly 0 implpairs 10 bin 8
+MIP:   sub-MIP: 150 free columns of 8468, status TimeLimit, nodes 105, objective Some(0.055333761232349135), 0.30s, 2018 LP iterations, TICKS cpu 0.301 lp 287626 prop 642812 sep 438026 pre 406305 heur 0 node 899745 lpit 2117 lu 7529394 lum 1094602
+MIP:   ALNS-CP tid 0 rins d 0.159 -> 0.137 relaxed 37/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.301 (0.30s) calls [39, 38, 38] solved [18, 19, 19] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 54
+MIP: fixed-charge check: vb rows 84 of 1111, continuous with vb 42 of 42
+CUTMIX clique edges total 3 rows 3 implonly 0 implpairs 6 bin 8
+MIP:   sub-MIP: 251 free columns of 8468, status TimeLimit, nodes 13, objective Some(0.055333761232349135), 0.26s, 757 LP iterations, TICKS cpu 0.302 lp 984993 prop 1551797 sep 2815283 pre 509495 heur 0 node 124527 lpit 827 lu 53926355 lum 3472218
+MIP:   ALNS-CP tid 0 random d 0.606 -> 0.544 relaxed 138/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.302 (0.26s) calls [39, 39, 38] solved [18, 19, 19] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 56
+LUCLOCK {"m": 3869, "n": 12337, "iters": 235, "secs": 0.0593, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP: fixed-charge check: vb rows 94 of 3869, continuous with vb 47 of 47
+MIP:   sub-MIP: 247 free columns of 8468, status TimeLimit, nodes 0, objective None, 0.26s, 306 LP iterations, TICKS cpu 0.377 lp 1207403 prop 301545 sep 3661961 pre 683130 heur 0 node 0 lpit 305 lu 87699734 lum 4871655
+MIP:   ALNS-CP tid 0 graph d 0.587 -> 0.522 relaxed 134/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.377 (0.26s) calls [39, 39, 39] solved [18, 19, 19] improved [1, 0, 0]
+CUTMIX clique edges total 1 rows 1 implonly 0 implpairs 2 bin 14
+MIP: fixed-charge check: vb rows 24 of 78, continuous with vb 12 of 12
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 2
+MIP:   sub-MIP: 145 free columns of 8468, status Optimal, nodes 35, objective Some(0.055333761232349135), 0.10s, 589 LP iterations, TICKS cpu 0.126 lp 64847 prop 118635 sep 261994 pre 431473 heur 0 node 299110 lpit 622 lu 1716222 lum 249189
+MIP:   ALNS-CP tid 0 rins d 0.137 -> 0.158 relaxed 32/227 Optimal improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.126 (0.10s) calls [40, 39, 39] solved [19, 19, 19] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 43
+MIP: fixed-charge check: vb rows 68 of 1605, continuous with vb 34 of 34
+MIP:   sub-MIP: 237 free columns of 8468, status Optimal, nodes 0, objective Some(0.0632284980744544), 0.04s, 88 LP iterations, TICKS cpu 0.056 lp 148002 prop 76106 sep 193136 pre 466734 heur 0 node 0 lpit 91 lu 3804749 lum 632418
+MIP:   ALNS-CP tid 0 random d 0.544 -> 0.605 relaxed 124/227 Optimal improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.056 (0.05s) calls [40, 40, 39] solved [19, 20, 19] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 25
+MIP: fixed-charge check: vb rows 60 of 801, continuous with vb 30 of 30
+MIP:   sub-MIP: 232 free columns of 8468, status Optimal, nodes 0, objective Some(0.055333761232349135), 0.04s, 116 LP iterations, TICKS cpu 0.051 lp 98763 prop 34951 sep 305335 pre 380991 heur 0 node 0 lpit 118 lu 3159619 lum 401532
+MIP:   ALNS-CP tid 0 graph d 0.522 -> 0.587 relaxed 119/227 Optimal improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.051 (0.04s) calls [40, 40, 40] solved [19, 20, 20] improved [1, 0, 0]
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 20
+MIP: fixed-charge check: vb rows 30 of 101, continuous with vb 15 of 15
+CUTMIX clique edges total 5 rows 5 implonly 0 implpairs 10 bin 8
+MIP:   sub-MIP: 149 free columns of 8468, status TimeLimit, nodes 85, objective Some(0.055333761232349135), 0.25s, 1822 LP iterations, TICKS cpu 0.257 lp 263589 prop 529006 sep 437878 pre 406303 heur 0 node 728365 lpit 1921 lu 6685961 lum 990151
+MIP:   ALNS-CP tid 0 rins d 0.158 -> 0.137 relaxed 36/227 TimeLimit improved false z 5.533376e-2 -> 5.533376e-2 dtick 0.257 (0.25s) calls [41, 40, 40] solved [19, 20, 20] improved [1, 0, 0]
+MIP: NODECNT root gate: cut rows 31, matched root cuts 11, tight 3, tight path 0 (share 0.000); root chosen 16 (path 0); node path aggregation off
+MIP:    41.53s nodes      102 open       7 lb 3.14479410e-2 ub 5.53337612e-2 lp_iters 40657 sb_iters 25235 sb_lps 458 sb_secs 19.12 node_iters 13227 (first 11834, lps 144) heur_iters 39832 dive_iters 1204 lp_rows 8661 node_cut_secs 0.38
+LUCLOCK {"m": 8661, "n": 17129, "iters": 255, "secs": 0.1190, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8661, "n": 17129, "iters": 213, "secs": 0.0879, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8661, "n": 17129, "iters": 202, "secs": 0.0820, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8661, "n": 17129, "iters": 213, "secs": 0.0910, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8661, "n": 17129, "iters": 212, "secs": 0.1058, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:    43.63s nodes      126 open      15 lb 3.14479410e-2 ub 5.53337612e-2 lp_iters 43385 sb_iters 25819 sb_lps 484 sb_secs 19.76 node_iters 15371 (first 13955, lps 173) heur_iters 39832 dive_iters 1204 lp_rows 8661 node_cut_secs 0.38
+LUCLOCK {"m": 8661, "n": 17129, "iters": 203, "secs": 0.0868, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 18, "bound_tick": 487111, "shared": false, "mode": ""}
+LUCLOCK {"m": 8661, "n": 17129, "iters": 442, "secs": 0.2094, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8661, "n": 17129, "iters": 249, "secs": 0.1224, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 1, "bound_tick": 46714, "shared": false, "mode": ""}
+LUCLOCK {"m": 8661, "n": 17129, "iters": 393, "secs": 0.2701, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 20, "bound_tick": 1334881, "shared": false, "mode": ""}
+LUCLOCK {"m": 8661, "n": 17129, "iters": 239, "secs": 0.1209, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:    45.70s nodes      145 open      18 lb 3.14479410e-2 ub 5.53337612e-2 lp_iters 46303 sb_iters 26930 sb_lps 494 sb_secs 20.52 node_iters 17166 (first 15731, lps 191) heur_iters 39856 dive_iters 1216 lp_rows 8661 node_cut_secs 0.38
+LUCLOCK {"m": 8661, "n": 17129, "iters": 472, "secs": 0.3137, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 45, "bound_tick": 2194441, "shared": false, "mode": ""}
+LUCLOCK {"m": 8661, "n": 17129, "iters": 233, "secs": 0.1156, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 1, "bound_tick": 44726, "shared": false, "mode": ""}
+LUCLOCK {"m": 8661, "n": 17129, "iters": 372, "secs": 0.1996, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 23, "bound_tick": 1250044, "shared": false, "mode": ""}
+MIP:    47.87s nodes      165 open      18 lb 3.14479410e-2 ub 5.53337612e-2 lp_iters 49087 sb_iters 27439 sb_lps 506 sb_secs 20.94 node_iters 19441 (first 17837, lps 213) heur_iters 39856 dive_iters 1216 lp_rows 8661 node_cut_secs 0.38
+LUCLOCK {"m": 8661, "n": 17129, "iters": 286, "secs": 0.1461, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 6, "bound_tick": 273989, "shared": false, "mode": ""}
+LUCLOCK {"m": 8661, "n": 17129, "iters": 281, "secs": 0.1443, "builds": 1, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 1, "bound_tick": 39826, "shared": false, "mode": ""}
+LUCLOCK {"m": 8661, "n": 17129, "iters": 394, "secs": 0.2513, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 20, "bound_tick": 1184237, "shared": false, "mode": ""}
+MIP:    49.91s nodes      195 open      16 lb 3.14479410e-2 ub 5.53337612e-2 lp_iters 51511 sb_iters 27763 sb_lps 514 sb_secs 21.12 node_iters 21541 (first 19905, lps 247) heur_iters 39856 dive_iters 1216 lp_rows 8661 node_cut_secs 0.38
+LUCLOCK {"m": 8661, "n": 17129, "iters": 209, "secs": 0.0726, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 1, "bound_tick": 31265, "shared": false, "mode": ""}
+LUCLOCK {"m": 8661, "n": 17129, "iters": 449, "secs": 0.2629, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 42, "bound_tick": 2349414, "shared": false, "mode": ""}
+LUCLOCK {"m": 8661, "n": 17129, "iters": 352, "secs": 0.1817, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 21, "bound_tick": 914761, "shared": false, "mode": ""}
+MIP: CW_RAMP (tid 0): conflict weight 0.0542 -> 0.1000 at node 200 (conflicts per node 1.79, smoothed 1.79)
+LUCLOCK {"m": 8661, "n": 17129, "iters": 643, "secs": 0.3875, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8671, "n": 17139, "iters": 413, "secs": 0.2499, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 39, "bound_tick": 1692781, "shared": false, "mode": ""}
+LUCLOCK {"m": 8687, "n": 17155, "iters": 233, "secs": 0.1272, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:    52.07s nodes      203 open      18 lb 3.85954215e-2 ub 5.53337612e-2 lp_iters 54466 sb_iters 28001 sb_lps 516 sb_secs 21.30 node_iters 24149 (first 21871, lps 261) heur_iters 40074 dive_iters 1325 lp_rows 8687 node_cut_secs 0.65
+LUCLOCK {"m": 8687, "n": 17155, "iters": 204, "secs": 0.1049, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8687, "n": 17155, "iters": 361, "secs": 0.1896, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 33, "bound_tick": 1518940, "shared": false, "mode": ""}
+MIP:    54.08s nodes      233 open      24 lb 3.85954215e-2 ub 5.53337612e-2 lp_iters 57309 sb_iters 28350 sb_lps 522 sb_secs 21.58 node_iters 26643 (first 24272, lps 293) heur_iters 40074 dive_iters 1325 lp_rows 8687 node_cut_secs 0.65
+LUCLOCK {"m": 8687, "n": 17155, "iters": 284, "secs": 0.1552, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 10, "bound_tick": 476114, "shared": false, "mode": ""}
+LUCLOCK {"m": 8687, "n": 17155, "iters": 305, "secs": 0.1413, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 1, "bound_tick": 54039, "shared": false, "mode": ""}
+LUCLOCK {"m": 8687, "n": 17155, "iters": 220, "secs": 0.1045, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 1, "bound_tick": 39745, "shared": false, "mode": ""}
+LUCLOCK {"m": 8687, "n": 17155, "iters": 255, "secs": 0.1668, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 26, "bound_tick": 968405, "shared": false, "mode": ""}
+LUCLOCK {"m": 8687, "n": 17155, "iters": 331, "secs": 0.2281, "builds": 1, "clock": 0, "maxupd": 1, "fill": 0, "bounds": 30, "bound_tick": 1312051, "shared": false, "mode": ""}
+MIP:    56.16s nodes      252 open      23 lb 3.85954215e-2 ub 5.53337612e-2 lp_iters 60323 sb_iters 28716 sb_lps 526 sb_secs 21.82 node_iters 29291 (first 26877, lps 313) heur_iters 40074 dive_iters 1325 lp_rows 8687 node_cut_secs 0.65
+LUCLOCK {"m": 8687, "n": 17155, "iters": 401, "secs": 0.2451, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8687, "n": 17155, "iters": 410, "secs": 0.2410, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8687, "n": 17155, "iters": 233, "secs": 0.1093, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8687, "n": 17155, "iters": 257, "secs": 0.1288, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 1, "bound_tick": 42539, "shared": false, "mode": ""}
+LUCLOCK {"m": 8687, "n": 17155, "iters": 426, "secs": 0.2802, "builds": 1, "clock": 0, "maxupd": 1, "fill": 0, "bounds": 25, "bound_tick": 1545677, "shared": false, "mode": ""}
+MIP:    58.22s nodes      272 open      23 lb 3.85954215e-2 ub 5.53337612e-2 lp_iters 63108 sb_iters 29147 sb_lps 528 sb_secs 22.11 node_iters 31645 (first 29231, lps 333) heur_iters 40074 dive_iters 1325 lp_rows 8687 node_cut_secs 0.65
+LUCLOCK {"m": 8687, "n": 17155, "iters": 357, "secs": 0.1974, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8687, "n": 17155, "iters": 209, "secs": 0.0951, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 1, "bound_tick": 39130, "shared": false, "mode": ""}
+LUCLOCK {"m": 8687, "n": 17155, "iters": 209, "secs": 0.1008, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 1, "bound_tick": 45252, "shared": false, "mode": ""}
+LUCLOCK {"m": 8687, "n": 17155, "iters": 288, "secs": 0.1463, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8687, "n": 17155, "iters": 214, "secs": 0.1072, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8687, "n": 17155, "iters": 451, "secs": 0.2743, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:    60.30s nodes      294 open      21 lb 3.85954215e-2 ub 5.53337612e-2 lp_iters 65968 sb_iters 29237 sb_lps 532 sb_secs 22.24 node_iters 34415 (first 31964, lps 356) heur_iters 40074 dive_iters 1325 lp_rows 8687 node_cut_secs 0.65
+LUCLOCK {"m": 8687, "n": 17155, "iters": 797, "secs": 0.6018, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 85, "bound_tick": 4499848, "shared": false, "mode": ""}
+LUCLOCK {"m": 8687, "n": 17155, "iters": 876, "secs": 0.5128, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 75, "bound_tick": 4128935, "shared": false, "mode": ""}
+LUCLOCK {"m": 8697, "n": 17165, "iters": 223, "secs": 0.1114, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 28, "bound_tick": 767450, "shared": false, "mode": ""}
+LUCLOCK {"m": 8707, "n": 17175, "iters": 256, "secs": 0.1436, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 32, "bound_tick": 1027720, "shared": false, "mode": ""}
+MIP:    62.40s nodes      302 open      23 lb 3.85954215e-2 ub 5.53337612e-2 lp_iters 68902 sb_iters 29478 sb_lps 536 sb_secs 22.44 node_iters 37108 (first 34076, lps 369) heur_iters 40074 dive_iters 1325 lp_rows 8708 node_cut_secs 0.70
+LUCLOCK {"m": 8708, "n": 17176, "iters": 217, "secs": 0.1069, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 28, "bound_tick": 708967, "shared": false, "mode": ""}
+LUCLOCK {"m": 8708, "n": 17176, "iters": 277, "secs": 0.2277, "builds": 1, "clock": 0, "maxupd": 1, "fill": 0, "bounds": 35, "bound_tick": 1112131, "shared": false, "mode": ""}
+LUCLOCK {"m": 8708, "n": 17176, "iters": 326, "secs": 0.1899, "builds": 1, "clock": 0, "maxupd": 1, "fill": 0, "bounds": 31, "bound_tick": 1246060, "shared": false, "mode": ""}
+LUCLOCK {"m": 8708, "n": 17176, "iters": 257, "secs": 0.1284, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 30, "bound_tick": 948994, "shared": false, "mode": ""}
+MIP:    64.40s nodes      339 open      28 lb 3.85954215e-2 ub 5.53337612e-2 lp_iters 71353 sb_iters 29810 sb_lps 538 sb_secs 22.64 node_iters 39227 (first 36195, lps 404) heur_iters 40074 dive_iters 1325 lp_rows 8708 node_cut_secs 0.70
+LUCLOCK {"m": 8708, "n": 17176, "iters": 280, "secs": 0.1377, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 11, "bound_tick": 472764, "shared": false, "mode": ""}
+LUCLOCK {"m": 8708, "n": 17176, "iters": 253, "secs": 0.1197, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 3, "bound_tick": 119255, "shared": false, "mode": ""}
+LUCLOCK {"m": 8708, "n": 17176, "iters": 485, "secs": 0.3137, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 55, "bound_tick": 2863030, "shared": false, "mode": ""}
+LUCLOCK {"m": 8708, "n": 17176, "iters": 217, "secs": 0.1583, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 16, "bound_tick": 635343, "shared": false, "mode": ""}
+MIP:    66.43s nodes      366 open      29 lb 3.85954215e-2 ub 5.53337612e-2 lp_iters 73548 sb_iters 30100 sb_lps 544 sb_secs 22.91 node_iters 41065 (first 38027, lps 434) heur_iters 40208 dive_iters 1392 lp_rows 8708 node_cut_secs 0.70
+LUCLOCK {"m": 8708, "n": 17176, "iters": 436, "secs": 0.3045, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 47, "bound_tick": 2629343, "shared": false, "mode": ""}
+LUCLOCK {"m": 8708, "n": 17176, "iters": 305, "secs": 0.1829, "builds": 1, "clock": 0, "maxupd": 1, "fill": 0, "bounds": 22, "bound_tick": 942571, "shared": false, "mode": ""}
+LUCLOCK {"m": 8708, "n": 17176, "iters": 358, "secs": 0.2304, "builds": 1, "clock": 0, "maxupd": 1, "fill": 0, "bounds": 45, "bound_tick": 1661811, "shared": false, "mode": ""}
+MIP:    68.44s nodes      394 open      29 lb 3.85954215e-2 ub 5.53337612e-2 lp_iters 75826 sb_iters 30119 sb_lps 546 sb_secs 22.92 node_iters 43324 (first 40284, lps 463) heur_iters 40208 dive_iters 1392 lp_rows 8708 node_cut_secs 0.70
+LUCLOCK {"m": 8706, "n": 17174, "iters": 608, "secs": 0.3577, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8733, "n": 17201, "iters": 355, "secs": 0.1597, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8733, "n": 17201, "iters": 355, "secs": 0.1911, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8733, "n": 17201, "iters": 224, "secs": 0.1087, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:    70.56s nodes      406 open      35 lb 3.93499316e-2 ub 5.53337612e-2 lp_iters 78762 sb_iters 30899 sb_lps 556 sb_secs 23.33 node_iters 45480 (first 41869, lps 484) heur_iters 40208 dive_iters 1392 lp_rows 8733 node_cut_secs 1.11
+LUCLOCK {"m": 8733, "n": 17201, "iters": 380, "secs": 0.2718, "builds": 1, "clock": 0, "maxupd": 1, "fill": 0, "bounds": 44, "bound_tick": 1800705, "shared": false, "mode": ""}
+LUCLOCK {"m": 8733, "n": 17201, "iters": 607, "secs": 0.3974, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 50, "bound_tick": 2358062, "shared": false, "mode": ""}
+LUCLOCK {"m": 8733, "n": 17201, "iters": 213, "secs": 0.0879, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8733, "n": 17201, "iters": 227, "secs": 0.0928, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 3, "bound_tick": 97172, "shared": false, "mode": ""}
+LUCLOCK {"m": 8733, "n": 17201, "iters": 241, "secs": 0.1091, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 26, "bound_tick": 739628, "shared": false, "mode": ""}
+MIP:    72.68s nodes      435 open      32 lb 3.93499316e-2 ub 5.53337612e-2 lp_iters 81395 sb_iters 30910 sb_lps 558 sb_secs 23.37 node_iters 48102 (first 44489, lps 512) heur_iters 40208 dive_iters 1392 lp_rows 8733 node_cut_secs 1.11
+LUCLOCK {"m": 8733, "n": 17201, "iters": 484, "secs": 0.2843, "builds": 1, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 40, "bound_tick": 1694511, "shared": false, "mode": ""}
+LUCLOCK {"m": 8733, "n": 17201, "iters": 215, "secs": 0.1163, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8733, "n": 17201, "iters": 334, "secs": 0.1728, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8733, "n": 17201, "iters": 795, "secs": 0.5088, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 42, "bound_tick": 1579710, "shared": false, "mode": ""}
+LUCLOCK {"m": 8733, "n": 17201, "iters": 710, "secs": 0.4845, "builds": 2, "clock": 0, "maxupd": 1, "fill": 0, "bounds": 34, "bound_tick": 1431930, "shared": false, "mode": ""}
+LUCLOCK {"m": 8743, "n": 17211, "iters": 217, "secs": 0.1087, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8749, "n": 17217, "iters": 410, "secs": 0.2325, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:    75.87s nodes      453 open      30 lb 4.06716243e-2 ub 5.53337612e-2 lp_iters 85724 sb_iters 31322 sb_lps 560 sb_secs 23.65 node_iters 52019 (first 47892, lps 533) heur_iters 40208 dive_iters 1392 lp_rows 8749 node_cut_secs 1.40
+LUCLOCK {"m": 8749, "n": 17217, "iters": 289, "secs": 0.1385, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8749, "n": 17217, "iters": 410, "secs": 0.2727, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 3, "bound_tick": 277366, "shared": false, "mode": ""}
+LUCLOCK {"m": 8749, "n": 17217, "iters": 201, "secs": 0.1194, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8749, "n": 17217, "iters": 322, "secs": 0.1704, "builds": 1, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8749, "n": 17217, "iters": 521, "secs": 0.3288, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 58, "bound_tick": 2607243, "shared": false, "mode": ""}
+MIP:    78.29s nodes      473 open      34 lb 4.06716243e-2 ub 5.53337612e-2 lp_iters 88966 sb_iters 31753 sb_lps 564 sb_secs 24.03 node_iters 54830 (first 50700, lps 554) heur_iters 40208 dive_iters 1392 lp_rows 8749 node_cut_secs 1.40
+LUCLOCK {"m": 8749, "n": 17217, "iters": 795, "secs": 0.5014, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8749, "n": 17217, "iters": 521, "secs": 0.3062, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 66, "bound_tick": 2845982, "shared": false, "mode": ""}
+LUCLOCK {"m": 8749, "n": 17217, "iters": 553, "secs": 0.3407, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 70, "bound_tick": 2906949, "shared": false, "mode": ""}
+LUCLOCK {"m": 8749, "n": 17217, "iters": 312, "secs": 0.1649, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:    80.39s nodes      483 open      32 lb 4.06716243e-2 ub 5.53337612e-2 lp_iters 92084 sb_iters 32311 sb_lps 572 sb_secs 24.37 node_iters 57267 (first 53059, lps 566) heur_iters 40454 dive_iters 1515 lp_rows 8749 node_cut_secs 1.40
+LUCLOCK {"m": 8749, "n": 17217, "iters": 200, "secs": 0.0940, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 25, "bound_tick": 644024, "shared": false, "mode": ""}
+LUCLOCK {"m": 8749, "n": 17217, "iters": 308, "secs": 0.1893, "builds": 1, "clock": 0, "maxupd": 1, "fill": 0, "bounds": 39, "bound_tick": 1358108, "shared": false, "mode": ""}
+LUCLOCK {"m": 8749, "n": 17217, "iters": 279, "secs": 0.1571, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 35, "bound_tick": 1078564, "shared": false, "mode": ""}
+LUCLOCK {"m": 8749, "n": 17217, "iters": 501, "secs": 0.3442, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 63, "bound_tick": 2566377, "shared": false, "mode": ""}
+LUCLOCK {"m": 8749, "n": 17217, "iters": 225, "secs": 0.1044, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 29, "bound_tick": 856471, "shared": false, "mode": ""}
+LUCLOCK {"m": 8749, "n": 17217, "iters": 704, "secs": 0.4411, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 88, "bound_tick": 3728871, "shared": false, "mode": ""}
+MIP:    82.60s nodes      500 open      31 lb 4.06716243e-2 ub 5.53337612e-2 lp_iters 95020 sb_iters 32341 sb_lps 576 sb_secs 24.46 node_iters 60173 (first 55959, lps 585) heur_iters 40454 dive_iters 1515 lp_rows 8749 node_cut_secs 1.40
+LUCLOCK {"m": 8749, "n": 17217, "iters": 550, "secs": 0.3652, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 69, "bound_tick": 2719235, "shared": false, "mode": ""}
+LUCLOCK {"m": 8749, "n": 17217, "iters": 1035, "secs": 0.7343, "builds": 2, "clock": 2, "maxupd": 0, "fill": 0, "bounds": 130, "bound_tick": 6008566, "shared": false, "mode": ""}
+LUCLOCK {"m": 8749, "n": 17217, "iters": 233, "secs": 0.1132, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 30, "bound_tick": 834808, "shared": false, "mode": ""}
+LUCLOCK {"m": 8749, "n": 17217, "iters": 247, "secs": 0.1294, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 31, "bound_tick": 944353, "shared": false, "mode": ""}
+LUCLOCK {"m": 8749, "n": 17217, "iters": 599, "secs": 0.3954, "builds": 2, "clock": 0, "maxupd": 1, "fill": 0, "bounds": 75, "bound_tick": 2558213, "shared": false, "mode": ""}
+MIP:    84.97s nodes      509 open      30 lb 4.06716243e-2 ub 5.53337612e-2 lp_iters 98226 sb_iters 32782 sb_lps 580 sb_secs 24.74 node_iters 62938 (first 58721, lps 595) heur_iters 40454 dive_iters 1515 lp_rows 8749 node_cut_secs 1.40
+LUCLOCK {"m": 8749, "n": 17217, "iters": 508, "secs": 0.3127, "builds": 1, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 64, "bound_tick": 2201026, "shared": false, "mode": ""}
+MIP:    87.11s nodes      522 open      29 lb 4.06716243e-2 ub 5.53337612e-2 lp_iters 100814 sb_iters 32794 sb_lps 582 sb_secs 24.79 node_iters 65514 (first 60439, lps 613) heur_iters 40454 dive_iters 1515 lp_rows 8764 node_cut_secs 2.08
+MIP:    89.11s nodes      552 open      33 lb 4.06716243e-2 ub 5.53337612e-2 lp_iters 103079 sb_iters 32975 sb_lps 588 sb_secs 24.94 node_iters 67598 (first 62458, lps 642) heur_iters 40454 dive_iters 1515 lp_rows 8764 node_cut_secs 2.08
+LUCLOCK {"m": 8764, "n": 17232, "iters": 416, "secs": 0.5843, "builds": 3, "clock": 0, "maxupd": 1, "fill": 0, "bounds": 52, "bound_tick": 1667468, "shared": false, "mode": ""}
+LUCLOCK {"m": 8760, "n": 17228, "iters": 278, "secs": 0.1641, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 35, "bound_tick": 1268604, "shared": false, "mode": ""}
+LUCLOCK {"m": 8760, "n": 17228, "iters": 283, "secs": 0.3114, "builds": 2, "clock": 0, "maxupd": 1, "fill": 0, "bounds": 36, "bound_tick": 866255, "shared": false, "mode": ""}
+MIP:    91.18s nodes      565 open      30 lb 4.06716243e-2 ub 5.53337612e-2 lp_iters 105875 sb_iters 32975 sb_lps 588 sb_secs 24.94 node_iters 70394 (first 65254, lps 653) heur_iters 40454 dive_iters 1515 lp_rows 8760 node_cut_secs 2.08
+LUCLOCK {"m": 8770, "n": 17238, "iters": 277, "secs": 0.1474, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 35, "bound_tick": 1055154, "shared": false, "mode": ""}
+MIP:    93.46s nodes      576 open      33 lb 4.06716243e-2 ub 5.53337612e-2 lp_iters 108355 sb_iters 33636 sb_lps 600 sb_secs 25.54 node_iters 72213 (first 66458, lps 670) heur_iters 40454 dive_iters 1515 lp_rows 8770 node_cut_secs 2.61
+LUCLOCK {"m": 8770, "n": 17238, "iters": 230, "secs": 0.1262, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 29, "bound_tick": 752719, "shared": false, "mode": ""}
+MIP:    95.47s nodes      599 open      32 lb 4.06716243e-2 ub 5.53337612e-2 lp_iters 110476 sb_iters 34027 sb_lps 626 sb_secs 25.83 node_iters 73943 (first 68065, lps 703) heur_iters 40454 dive_iters 1515 lp_rows 8770 node_cut_secs 2.61
+LUCLOCK {"m": 8765, "n": 17233, "iters": 321, "secs": 0.2173, "builds": 1, "clock": 0, "maxupd": 1, "fill": 0, "bounds": 41, "bound_tick": 1371992, "shared": false, "mode": ""}
+MIP:    97.50s nodes      628 open      31 lb 4.06716243e-2 ub 5.53337612e-2 lp_iters 112608 sb_iters 34152 sb_lps 632 sb_secs 25.91 node_iters 75950 (first 70017, lps 733) heur_iters 40454 dive_iters 1515 lp_rows 8765 node_cut_secs 2.61
+MIP:    99.59s nodes      667 open      32 lb 4.06716243e-2 ub 5.53337612e-2 lp_iters 114463 sb_iters 34152 sb_lps 632 sb_secs 25.91 node_iters 77805 (first 71872, lps 767) heur_iters 40454 dive_iters 1515 lp_rows 8765 node_cut_secs 2.61
+LUCLOCK {"m": 8765, "n": 17233, "iters": 255, "secs": 0.1999, "builds": 1, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 32, "bound_tick": 761692, "shared": false, "mode": ""}
+LUCLOCK {"m": 8766, "n": 17234, "iters": 349, "secs": 0.1996, "builds": 1, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 44, "bound_tick": 1395994, "shared": false, "mode": ""}
+MIP:   101.76s nodes      689 open      34 lb 4.06716243e-2 ub 5.53337612e-2 lp_iters 116790 sb_iters 34191 sb_lps 636 sb_secs 25.99 node_iters 80093 (first 73878, lps 792) heur_iters 40454 dive_iters 1515 lp_rows 8766 node_cut_secs 2.95
+MIP:   103.89s nodes      729 open      34 lb 4.06716243e-2 ub 5.53337612e-2 lp_iters 118499 sb_iters 34368 sb_lps 648 sb_secs 26.19 node_iters 81625 (first 75320, lps 834) heur_iters 40454 dive_iters 1515 lp_rows 8766 node_cut_secs 2.95
+LUCLOCK {"m": 8766, "n": 17234, "iters": 227, "secs": 0.0997, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 29, "bound_tick": 775573, "shared": false, "mode": ""}
+LUCLOCK {"m": 8766, "n": 17234, "iters": 278, "secs": 0.1799, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:   106.38s nodes      771 open      38 lb 4.14859175e-2 ub 5.53337612e-2 lp_iters 120342 sb_iters 34762 sb_lps 664 sb_secs 26.49 node_iters 83072 (first 76522, lps 878) heur_iters 40458 dive_iters 1517 lp_rows 8771 node_cut_secs 3.18
+LUCLOCK {"m": 8771, "n": 17239, "iters": 212, "secs": 0.1068, "builds": 1, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8772, "n": 17240, "iters": 363, "secs": 0.2017, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8780, "n": 17248, "iters": 519, "secs": 0.2855, "builds": 1, "clock": 1, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:   108.63s nodes      790 open      39 lb 4.14859175e-2 ub 5.53337612e-2 lp_iters 123117 sb_iters 34808 sb_lps 668 sb_secs 26.57 node_iters 85801 (first 78956, lps 904) heur_iters 40458 dive_iters 1517 lp_rows 8780 node_cut_secs 3.65
+LUCLOCK {"m": 8780, "n": 17248, "iters": 321, "secs": 0.1915, "builds": 1, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:   110.63s nodes      818 open      41 lb 4.14859175e-2 ub 5.53337612e-2 lp_iters 125394 sb_iters 34808 sb_lps 668 sb_secs 26.57 node_iters 88078 (first 81233, lps 932) heur_iters 40458 dive_iters 1517 lp_rows 8780 node_cut_secs 3.65
+LUCLOCK {"m": 8780, "n": 17248, "iters": 337, "secs": 0.1650, "builds": 1, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8780, "n": 17248, "iters": 242, "secs": 0.1180, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8780, "n": 17248, "iters": 271, "secs": 0.1736, "builds": 1, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:   112.73s nodes      847 open      36 lb 4.14859175e-2 ub 5.53337612e-2 lp_iters 127684 sb_iters 34842 sb_lps 672 sb_secs 26.67 node_iters 90334 (first 83486, lps 961) heur_iters 40458 dive_iters 1517 lp_rows 8780 node_cut_secs 3.65
+LUCLOCK {"m": 8780, "n": 17248, "iters": 241, "secs": 0.1143, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8784, "n": 17252, "iters": 368, "secs": 0.2103, "builds": 1, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:   114.78s nodes      866 open      39 lb 4.23626363e-2 ub 5.53337612e-2 lp_iters 129812 sb_iters 35096 sb_lps 678 sb_secs 26.81 node_iters 92208 (first 85090, lps 987) heur_iters 40458 dive_iters 1517 lp_rows 8790 node_cut_secs 4.02
+LUCLOCK {"m": 8790, "n": 17258, "iters": 270, "secs": 0.1877, "builds": 2, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 21, "bound_tick": 510971, "shared": false, "mode": ""}
+LUCLOCK {"m": 8790, "n": 17258, "iters": 205, "secs": 0.0878, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8790, "n": 17258, "iters": 221, "secs": 0.0893, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:   116.80s nodes      900 open      35 lb 4.23626363e-2 ub 5.53337612e-2 lp_iters 131969 sb_iters 35123 sb_lps 680 sb_secs 26.86 node_iters 94282 (first 87162, lps 1020) heur_iters 40570 dive_iters 1573 lp_rows 8790 node_cut_secs 4.05
+LUCLOCK {"m": 8783, "n": 17251, "iters": 202, "secs": 0.0722, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8786, "n": 17254, "iters": 484, "secs": 0.2866, "builds": 2, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8811, "n": 17279, "iters": 262, "secs": 0.1558, "builds": 1, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:   118.83s nodes      914 open      35 lb 4.23870365e-2 ub 5.53337612e-2 lp_iters 133896 sb_iters 35123 sb_lps 680 sb_secs 26.86 node_iters 96209 (first 88746, lps 1040) heur_iters 40570 dive_iters 1573 lp_rows 8811 node_cut_secs 4.63
+LUCLOCK {"m": 8811, "n": 17279, "iters": 257, "secs": 0.1175, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8811, "n": 17279, "iters": 397, "secs": 0.2585, "builds": 1, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 29, "bound_tick": 823908, "shared": false, "mode": ""}
+MIP:   120.88s nodes      940 open      33 lb 4.23870365e-2 ub 5.53337612e-2 lp_iters 136085 sb_iters 35123 sb_lps 680 sb_secs 26.86 node_iters 98398 (first 90935, lps 1066) heur_iters 40570 dive_iters 1573 lp_rows 8811 node_cut_secs 4.67
+LUCLOCK {"m": 8811, "n": 17279, "iters": 305, "secs": 0.1563, "builds": 1, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8811, "n": 17279, "iters": 337, "secs": 0.2639, "builds": 2, "clock": 0, "maxupd": 1, "fill": 0, "bounds": 25, "bound_tick": 783855, "shared": false, "mode": ""}
+LUCLOCK {"m": 8831, "n": 17299, "iters": 459, "secs": 0.2726, "builds": 1, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 52, "bound_tick": 1576293, "shared": false, "mode": ""}
+MIP:   122.98s nodes      961 open      32 lb 4.28304637e-2 ub 5.53337612e-2 lp_iters 138350 sb_iters 35123 sb_lps 680 sb_secs 26.86 node_iters 100663 (first 92974, lps 1091) heur_iters 40570 dive_iters 1573 lp_rows 8829 node_cut_secs 4.85
+LUCLOCK {"m": 8829, "n": 17297, "iters": 211, "secs": 0.1387, "builds": 1, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 22, "bound_tick": 505687, "shared": false, "mode": ""}
+LUCLOCK {"m": 8829, "n": 17297, "iters": 228, "secs": 0.1978, "builds": 2, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 23, "bound_tick": 561025, "shared": false, "mode": ""}
+LUCLOCK {"m": 8829, "n": 17297, "iters": 284, "secs": 0.1326, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8829, "n": 17297, "iters": 250, "secs": 0.1240, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 16, "bound_tick": 525800, "shared": false, "mode": ""}
+LUCLOCK {"m": 8829, "n": 17297, "iters": 264, "secs": 0.2033, "builds": 1, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 29, "bound_tick": 820881, "shared": false, "mode": ""}
+MIP:   125.00s nodes      981 open      28 lb 4.28304637e-2 ub 5.53337612e-2 lp_iters 140679 sb_iters 35173 sb_lps 682 sb_secs 26.89 node_iters 102942 (first 95253, lps 1111) heur_iters 40570 dive_iters 1573 lp_rows 8829 node_cut_secs 4.89
+LUCLOCK {"m": 8829, "n": 17297, "iters": 322, "secs": 0.1702, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8830, "n": 17298, "iters": 290, "secs": 0.1491, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+LUCLOCK {"m": 8831, "n": 17299, "iters": 217, "secs": 0.2280, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 26, "bound_tick": 743561, "shared": false, "mode": ""}
+MIP:   127.14s nodes     1004 open      25 lb 4.39857520e-2 ub 5.53337612e-2 lp_iters 142603 sb_iters 35191 sb_lps 684 sb_secs 26.92 node_iters 104848 (first 97061, lps 1135) heur_iters 40570 dive_iters 1573 lp_rows 8831 node_cut_secs 5.06
+LUCLOCK {"m": 8831, "n": 17299, "iters": 230, "secs": 0.1447, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 29, "bound_tick": 807486, "shared": false, "mode": ""}
+MIP:   129.14s nodes     1034 open      23 lb 4.39857520e-2 ub 5.53337612e-2 lp_iters 144052 sb_iters 35312 sb_lps 690 sb_secs 27.04 node_iters 106176 (first 98351, lps 1162) heur_iters 40570 dive_iters 1573 lp_rows 8831 node_cut_secs 5.16
+LUCLOCK {"m": 8831, "n": 17299, "iters": 200, "secs": 0.1386, "builds": 2, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 20, "bound_tick": 415134, "shared": false, "mode": ""}
+LUCLOCK {"m": 8831, "n": 17299, "iters": 200, "secs": 0.1173, "builds": 1, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 18, "bound_tick": 412288, "shared": false, "mode": ""}
+LUCLOCK {"m": 8833, "n": 17301, "iters": 295, "secs": 0.1687, "builds": 1, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP:   131.17s nodes     1063 open      16 lb 5.06004782e-2 ub 5.53337612e-2 lp_iters 145891 sb_iters 35331 sb_lps 692 sb_secs 27.06 node_iters 107996 (first 100144, lps 1185) heur_iters 40570 dive_iters 1573 lp_rows 8836 node_cut_secs 5.32
+LUCLOCK {"m": 8836, "n": 17304, "iters": 226, "secs": 0.1118, "builds": 0, "clock": 0, "maxupd": 0, "fill": 0, "bounds": 0, "bound_tick": 0, "shared": false, "mode": ""}
+MIP: finish start Optimal (132.60s)
+MIP: MEMCAP: tid 0 limit 13285 MB peak rss 344 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: ROOTPAR_PH f: final polish 0.018s, leak estimate 5.473e-19 (already added), objective changed by the LP 6.939e-18, tolerance leak bound LP 3.424e-12 MIP 3.660e-10
+MIP:   132.62s nodes     1085 open       0 lb inf ub 5.53337612e-2 lp_iters 147055 sb_iters 35331 sb_lps 692 sb_secs 27.06 node_iters 109160 (first 101284, lps 1203) heur_iters 40570 dive_iters 1573 lp_rows 8854 node_cut_secs 5.39
+MIP: TICKS cpu 331.712 total 331712333901 lp 2650181399 prop 2664254721 sep 479923797 pre 60605978 heur 101949638 node 63396592 lpit 371954 lu 116287434829 lum 10459968110
+MIP: dual proofs and conflicts 703 (conflicts added 0 (from proofs 590), Farkas 13, pruned 25 nodes, tightened 3567 bounds, rejected as numerically unreliable 17)
+MIP: propagation conflicts: analysed 47, no 1-UIP 0, 1-UIP not a row 0, no decision set 0, decision set not a row 0; not a row because continuous 0, general integer 0, both sides 0
+MIP: cut pool propagation: calls 2411, pruned 23 nodes, tightened 1323 bounds, 3.31s, pool 31707 cuts (625232 nonzeros); updated terms 100106724, candidates 14492579 (305658230 nonzeros), rebuilds 5
+MIP: TC r: reduced-cost fixings passed to children 5118; child change lists: mean length 11.2 (mean depth 10.7), max 25, open nodes now 0
+MIP: DFSBB4: d 44.0 (frac), L 132, root fractional 44, integers 8355, mean depth of dive bottoms 12.9 (540 dives)
+MIP: DFSBB: kind 2, W 5000 (root LP iterations 503), plunges 47, ended by the work limit 6, ended at a leaf or by pruning 41
+MIP: GAP1 u: child selection down 0 up 0; branching selections 0, with ties 0 (candidates in ties 0), changed by the queue counts 0; objective proofs not violated beyond the tolerance 12
+MIP: objective propagation: pruned 3 nodes, tightened 332 bounds; strong branching children infeasible by propagation 0, propagated bounds passed to child LPs 0, node bounds from both children 0 (ENOMOTO_MIP_SB_PROBEBD), chained by node propagation 0, nodes pruned 0 (=2), child gains kept out of the pseudocosts 0, re-entered 0 (same as with propagation 0), re-solves 0.000s 0 iters (ENOMOTO_MIP_SB_PROP_PSKIP)
+MIP: literal conflicts: added 880, in pool 608 (aged out 272), pruned 9 nodes, tightened 2084 bounds
+MIP: proof CMIR cuts: tried 590, added 113, entered the cut pool 113
+MIP: conflict analysis (HiGHS style): calls 658, conflicts 1075, added 880, mean length 24.6, max length 2606, 0.06s
+MIP: conflict score diag: analyses 658, bumped columns per analysis 43.45, analyses without conflict 0.000, lit reasons asked per analysis 0.31 (max 16), used 0.31, analyses cut by the budget 0.000
+MIP: cw ramp diag: scored 658, weight > 0 658, mean weight 8.64e-2, top changed 226, r_bar 0.858
+MIP: lit explain budget (all threads): resolved 254, analyses cut by the budget 15, arena rows 29185, per analysis (0,1,2,3-4,5-8,9-16,17-32,33-64,65-) [608, 15, 7, 7, 16, 5, 0, 0, 0]
+MIP: conflict analysis failures (all calls): no decision 0, too long midway 0, reason row lacks column 0, empty 0, too long at the end 0 (total length 0), max length 50
+MIP: NODECNT root gate (tid 0): decision 2 (root chosen cuts 16, path 0)
+MIP: NODECNT node path aggregation (tid 0): rounds 50, rounds with path cuts 0, path cuts 0 of 72 chosen, still on true
+MIP: branching: 658 selections, 0 without strong branching for dual degeneracy; sb LPs 692 iters 35331
+MIP: PAR4ROLE: helpers a 0 b 0, helper solutions 0, accepted as incumbent 0, s heuristics while waiting 0 found 0
+MIP: inference: branchings counted 2183, mean bound changes after a branching 38.94 (ENOMOTO_MIP_INF_ALL false)
+MIP: conflict weight FLAT (tid 0): hybrid scores 0, with the flat condition 0; positive gains 2120 of 2372 observations
+MIP: PLSB (tid 0): undecided 196 (few samples 11, no gap 185, depth>=50 0), continue 157, stop 10, continued past lookahead 41, stopped before lookahead 10; tree gains n 183 zero 24
+MIP: marginal LP infeasibility (all threads, cumulative): checked with a fresh LP 0 no conclusion 0 strong branching children unknown 0 root and LP probing 0 fresh LP feasible 0
+MIP: leaves with all integer columns fixed and no LP result (all threads, cumulative): 0; closed by a fresh LP: infeasible 0 at the prune limit 0 new incumbent 0; left unresolved 0
+MIP: integral-looking node LP solutions outside the domain (LP bounds behind the domain), re-solved: 0
+MIP: LP infeasibility certificates, minimum uniform violation (log10 bins <-12 .. >=-4, other): [0, 0, 0, 0, 0, 0, 0, 0, 0, 293, 0]
+MIP: sibling backtracks 499; basis restores 545 (basic count mismatch 0), first LP iterations after a restore 64744
+MIP: RESTORE_MAP: mapped by cut id 0 times (0 rows), kept the current basis 0 times, used the mapped basis 0 times; not mapped: no ids 0, no row log 0, count mismatch 0
+MIP: HL2_D2: protected inactive cuts kept 0 (dropped by the D2a limits 0); D2b: rows stored 5, restores with re-added rows 4 (10 rows), failed for missing rows 0, protection count mismatch 0, still mismatched 0
+MIP: D2BADAPT: threads switched on 0 (all); this thread: on false, queue restores 0 (0.0it), mismatched 0 (0.0it), skipped by the row cap 0 (cut rows at the switch 0), re-added rows removed by r 8
+MIP: mem1 sibling LU (all threads): held at most 1, pushed 1230, dropped 884, adopted 554
+MIP: cut small-coefficient floor (all threads): coefficients absorbed only by the floor 0, in cuts 0, cuts emptied 0, cuts dropped (infinite bound) 0
+MIP: cut cancellation check (all threads): residual coefficients 65249, in cuts 21585, of which not absorbed by the small-coefficient rule 0, cuts changed 0, cuts emptied 0
+MIP: CMIRGEN high f0 (> 0.995) CMIR cuts (all threads): made 331691 (f0 <= 0.999 325876, <= 0.9999 5815, above 0), finished 331545, kept 327367, dropped by the coefficient range 0, dropped otherwise 4178; kept coefficient range <= 1e2 12385, <= 1e4 314982, <= 1e6 0
+MIP: GAP4 c: dense cuts kept out of the cut pool propagation (all threads, counted per rebuild): 0
+MIP: memc (all threads): packed nodes 0, changes 0 (0 bytes packed, 0 unpacked), bases 0 (0 bytes packed, 0 unpacked)
+MIP: basis nb diag: tree first LPs restored 958 iters 117972 (123.1/LP), others 1121 iters 68813 (61.4/LP); root LPs: submip 184 lps 13406 iters (72.9/LP) 2.20s, bgcopy 0 lps 0 iters (0.0/LP) 0.00s, find 0 lps 0 iters (0.0/LP) 0.00s, restart 1 lps 503 iters (503.0/LP) 0.27s, main 1 lps 316 iters (316.0/LP) 0.17s; nb hints applied 2612 solves, 4138418 given, 22953 changed
+MIP: node rows adapt (NODEROWS_ADAPT): leaves infeasible 65 bound 472 (share 0.1224, f now 0.0020, mean f 0.0000); cleanups 45 rows removed 0 kept 8078; pool selection rounds 0 (bound raised 0 of 0)
+MIP: node diag: nodes 1085 node LPs 1203 mean rows 8736.4 iters 109160 (90.7/LP) LP secs 75.86 sep rounds 65 added 50 node cut secs 5.39 final rows 8854
+MIP: adaptive node cuts: rounds 50 effective 9 skipped 0 (rate 0.250), node cut secs 5.39, outcomes cutoff/<0.02/<0.1/<0.3/>=0.3 [0, 41, 9, 0, 0], cut nnz Some(155.2964118155416) (rows mean 20.0)
+MIP: orbital fixing (5 generators): fixed 81 bounds at 63 nodes, pruned 0 nodes
+MIP: orbitopes 1: fixed 4 bounds, pruned 0 nodes
+MIP: symmetry: 0 heuristic solutions mapped to the symmetry-reduced problem, 1 could not be
+MIP: finish done (132.62s)
+MIP: RCSTRONG: knapsack row (all threads, cumulative): calls 5064, pruned 0, tightened 0, built 3 (mean length 61.0)
+MIP: RCSTRONG: knapsack row (all threads, cumulative): calls 5064, pruned 0, tightened 0, built 3 (mean length 61.0)
+ALNS-CP summary: calls [41, 40, 40] solved [19, 20, 20] improved [1, 0, 0] d [0.137, 0.605, 0.587] avg gain [6.02e-8, 0.00e0, 0.00e0]
+MIP: SUBFIX summary: dives 1 sub-MIPs 1 accepted 0 root-infeasible retries 0 below 0.1 0; success 1 (mean rate 0.50), infeasible 1 (mean rate 0.33)
+MIP: solve returned Optimal after 280.35s (time limit 600.00s)
+MIP: POLISH_WARM: LPs 1 (replaced 1, not solved 0), leak estimates 226, 0.018s, 9 iters; uncertain estimates in the tree 1; uncertain at the end 0 (returned the verified solution 0, polished without the deadline 0 in 0.000s); final leak estimate 0.000e0 (not added: polished)
+MIP: polished the solution (280.37s)
+MIP: POLISH_STRICT=2: incumbent polishes 0 (replaced 0), 0.000s

@@ -1,0 +1,49 @@
+== tiny_t1: ENOMOTO_MIP_THREADS=1 ENOMOTO_MIP_ROOTLCG=l ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0
+rc=0
+bad 0 of 400 time 4.6 (strict 9: 値の一致だけの以前の判定)
+== highs_t1: ENOMOTO_MIP_THREADS=1 ENOMOTO_MIP_ROOTLCG=l ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_vs_highs.py 300
+rc=0
+bad 0 of 300 time 10.7
+== objint_t1: ENOMOTO_MIP_THREADS=1 ENOMOTO_MIP_ROOTLCG=l python3 analysis/objint_20261112/fuzz_objint.py 1000 0
+rc=0
+bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 98 new step 140 new step and nodes>0 0 c range with width 8 c and nodes>0 0 time 117.8
+== slack_t1: ENOMOTO_MIP_THREADS=1 ENOMOTO_MIP_ROOTLCG=l python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 0
+rc=0
+done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+== domcol_t1: ENOMOTO_MIP_THREADS=1 ENOMOTO_MIP_ROOTLCG=l python3 analysis/pregd_20261128/fuzz_domcol.py 2000 0
+rc=0
+bad 0 of 2000 statuses {'Optimal': 2000} time 48.2
+== eqlit_t1: ENOMOTO_MIP_THREADS=1 ENOMOTO_MIP_ROOTLCG=l python3 analysis/eqlit_20261209/fuzz_eqlit.py 300 0
+rc=0
+bad 0 of 300 status {'optimal': 246, 'infeasible': 54} problems with EQLIT runs 0 with equivalences 0 EQLIT {"runs": 0, "equiv": 0, "fixed": 0, "contradictions": 0, "clauses_rewritten": 0, "removed_taut": 0, "removed_dup": 0, "removed_subsumed": 0, "eq_rows": 0, "rows_rewritten": 0, "returned_equiv": 0, "returned_fixed": 0, "kept_inside": 0, "no_input": 0, "lines": 0} time 716.4
+== fc_t1: ENOMOTO_MIP_THREADS=1 ENOMOTO_MIP_ROOTLCG=l ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_fixed_charge.py 300 0
+rc=0
+bad 0 of 300 {'optimal': 214, 'infeasible': 86} time 9.1
+== sym_t1: ENOMOTO_MIP_THREADS=1 ENOMOTO_MIP_ROOTLCG=l ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_symmetric.py 200 0
+rc=0
+bad 0 of 200 time 28.8
+== tiny_t4: ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0
+rc=0
+bad 0 of 400 time 5.0 (strict 9: 値の一致だけの以前の判定)
+== highs_t4: ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_vs_highs.py 300
+rc=0
+bad 0 of 300 time 7.6
+== objint_t4: ENOMOTO_MIP_THREADS=4 python3 analysis/objint_20261112/fuzz_objint.py 1000 0
+rc=0
+bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 30 new step 125 new step and nodes>0 0 c range with width 11 c and nodes>0 0 time 79.8
+== slack_t4: ENOMOTO_MIP_THREADS=4 python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 0
+rc=0
+done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+== domcol_t4: ENOMOTO_MIP_THREADS=4 python3 analysis/pregd_20261128/fuzz_domcol.py 2000 0
+rc=0
+bad 0 of 2000 statuses {'Optimal': 2000} time 49.0
+== eqlit_t4: ENOMOTO_MIP_THREADS=4 python3 analysis/eqlit_20261209/fuzz_eqlit.py 300 0
+rc=0
+bad 0 of 300 status {'optimal': 246, 'infeasible': 54} problems with EQLIT runs 0 with equivalences 0 EQLIT {"runs": 0, "equiv": 0, "fixed": 0, "contradictions": 0, "clauses_rewritten": 0, "removed_taut": 0, "removed_dup": 0, "removed_subsumed": 0, "eq_rows": 0, "rows_rewritten": 0, "returned_equiv": 0, "returned_fixed": 0, "kept_inside": 0, "no_input": 0, "lines": 0} time 420.9
+== fc_t4: ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_fixed_charge.py 300 0
+rc=0
+bad 0 of 300 {'optimal': 214, 'infeasible': 86} time 5.4
+== sym_t4: ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_symmetric.py 200 0
+rc=0
+bad 0 of 200 time 7.8
+all-done

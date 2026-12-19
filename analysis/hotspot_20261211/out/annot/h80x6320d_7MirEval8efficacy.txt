@@ -1,0 +1,11 @@
+## 7MirEval8efficacy (全体の 14.1%)  命令の種類ごと: 読み込みを伴う 34%、FP 演算 50%、分岐 0%、ほか 16%
+   22.8%  addsd  %xmm0,%xmm6                            ← let cj = at.floor() + (fj - f0).max(0.0) / (1.0 - f0);
+   16.6%  movsd  0x8(%rbx),%xmm0                        ← norm += cj * cj;
+   15.3%  addpd  %xmm6,%xmm4                            ← norm += cj * cj;
+   14.4%  add    $0x10,%rbx                             ← norm += cj * cj;
+    6.9%  movapd -0x40(%rbp),%xmm2                      ← let at = a / delta;
+    4.0%  unpcklpd %xmm6,%xmm0                          ← norm += cj * cj;
+    3.2%  movsd  (%rbx),%xmm0                           ← for &(a, yv) in &self.int_terms {
+    2.9%  subsd  %xmm3,%xmm6                            ← let cj = at.floor() + (fj - f0).max(0.0) / (1.0 - f0);
+    2.6%  movapd -0x50(%rbp),%xmm3                      ← let at = a / delta;
+    2.2%  movapd -0x70(%rbp),%xmm6                      ← let at = a / delta;

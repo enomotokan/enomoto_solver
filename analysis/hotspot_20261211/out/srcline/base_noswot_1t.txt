@@ -1,0 +1,81 @@
+標本 30164
+ 4.72% src/simplex/lu.rs:4583  [add] < add_tick
+ 2.85% src/ticks.rs:194  [{closure#0}] < try_with<[core::cell::Cell<u64>; 9], _core::ticks:
+ 2.74% src/simplex/lu.rs:3887  [dot] < <_core::simplex::lu::FtLu>::pair_r_u_permute
+ 1.97% src/simplex/lu.rs:3909  [axpy] < <_core::simplex::lu::FtLu>::pair_r_u_permute
+ 1.72% (_core の外) __memmove_avx512_unaligned_erms  [] <
+ 1.56% src/simplex/lu.rs:4053  [<_core::simplex::lu::EtaFile>::push_scaled_dense] <
+ 1.50% src/simplex/lu.rs:6566  [<_core::simplex::lu::FtLu>::pair_r_u_permute] <
+ 1.42% src/simplex/lu.rs:7238  [<_core::simplex::lu::FtLu>::permute_out] <
+ 1.16% src/simplex/lu.rs:7242  [<_core::simplex::lu::FtLu>::permute_out] <
+ 1.15% src/simplex/slope_intercept_dual.rs:3797  [refresh_row] <
+ 1.05% src/simplex/slope_intercept_dual.rs:3790  [_core::simplex::slope_intercept_dual::refresh_row] <
+ 0.96% src/simplex/lu.rs:3908  [axpy] < <_core::simplex::lu::FtLu>::pair_r_u_permute
+ 0.85% src/simplex/lu.rs:6560  [<_core::simplex::lu::FtLu>::pair_r_u_permute] <
+ 0.83% src/simplex/lu.rs:4054  [<_core::simplex::lu::EtaFile>::push_scaled_dense] <
+ 0.83% libmimalloc-sys-0.1.49/c_src/mimalloc/v3/src/alloc.c:50  [mi_page_malloc_zero] < _mi_page_malloc_zero
+ 0.80% src/simplex/lu.rs:3909  [axpy] < <_core::simplex::lu::FtLu>::solve_transpose_unit_w
+ 0.79% src/simplex/slope_intercept_dual.rs:7971  [_core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl:] <
+ 0.76% src/simplex/lu.rs:5545  [<_core::simplex::lu::FtLu>::u_transpose_sweep_track] <
+ 0.71% src/simplex/slope_intercept_dual.rs:?  [_core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl:] <
+ 0.66% src/simplex/slope_intercept_dual.rs:3781  [_core::simplex::slope_intercept_dual::refresh_row] <
+ 0.64% src/simplex/slope_intercept_dual.rs:3789  [_core::simplex::slope_intercept_dual::refresh_row] <
+ 0.63% src/simplex/lu.rs:4804  [_core::simplex::lu::permute_btran_out_capture::<true>] <
+ 0.58% src/simplex/lu.rs:5547  [<_core::simplex::lu::FtLu>::u_transpose_sweep_track] <
+ 0.56% (_core の外) blas_thread_server  [] <
+ 0.56% src/simplex/lu.rs:5561  [<_core::simplex::lu::FtLu>::u_transpose_sweep_track] <
+ 0.56% src/simplex/slope_intercept_dual.rs:702  [cmp_tol] < cmp_lex
+ 0.55% src/simplex.rs:2325  [<_core::simplex::DseState>::update_after_pivot] <
+ 0.53% src/simplex/slope_intercept_dual.rs:7968  [_core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl:] <
+ 0.53% (_core の外) __memset_avx512_unaligned_erms  [] <
+ 0.52% src/simplex/lu.rs:7241  [<_core::simplex::lu::FtLu>::permute_out] <
+ 0.51% src/simplex/slope_intercept_dual.rs:7970  [_core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl:] <
+ 0.51% src/simplex/lu.rs:?  [<_core::simplex::lu::EtaFile>::push_scaled_dense] <
+ 0.47% src/simplex.rs:2341  [<_core::simplex::DseState>::update_after_pivot] <
+ 0.47% src/simplex/slope_intercept_dual.rs:9617  [compact_rows<_core::simplex::slope_intercept_dual::solve_slope_interce] < _core::simplex::slope_intercept_dual::solve_slope_
+ 0.44% src/simplex/lu.rs:7235  [<_core::simplex::lu::FtLu>::permute_out] <
+ 0.44% src/simplex/lu.rs:4019  [<_core::simplex::lu::EtaFile>::push_scaled_dense] <
+ 0.40% src/simplex/slope_intercept_dual.rs:3785  [_core::simplex::slope_intercept_dual::refresh_row] <
+ 0.39% src/simplex/lu.rs:4803  [_core::simplex::lu::permute_btran_out_capture::<true>] <
+ 0.38% (_core の外) _int_malloc  [] <
+ 0.37% src/simplex/slope_intercept_dual.rs:3803  [_core::simplex::slope_intercept_dual::refresh_row] <
+ 0.37% src/simplex/lu.rs:3908  [axpy] < <_core::simplex::lu::FtLu>::solve_transpose_unit_w
+ 0.36% std:core/src/slice/index.rs:?  [_core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl:] <
+ 0.35% src/simplex/lu.rs:5551  [<_core::simplex::lu::FtLu>::u_transpose_sweep_track] <
+ 0.34% src/simplex/slope_intercept_dual.rs:7972  [_core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl:] <
+ 0.33% src/simplex/lu.rs:5562  [<_core::simplex::lu::FtLu>::u_transpose_sweep_track] <
+ 0.33% src/simplex/lu.rs:6565  [<_core::simplex::lu::FtLu>::pair_r_u_permute] <
+ 0.33% src/simplex/basis_kernel.rs:843  [_core::simplex::basis_kernel::factorize_basis] <
+ 0.32% src/simplex/lu.rs:6557  [<_core::simplex::lu::FtLu>::pair_r_u_permute] <
+ 0.32% src/simplex/lu.rs:5746  [<_core::simplex::lu::FtLu>::u_solve_into] <
+ 0.31% src/simplex/lu.rs:4051  [<_core::simplex::lu::EtaFile>::push_scaled_dense] <
+ 0.30% src/simplex.rs:2393  [set] < _core::simplex::slope_intercept_dual::refresh_row
+ 0.30% src/simplex/lu.rs:5564  [<_core::simplex::lu::FtLu>::u_transpose_sweep_track] <
+ 0.30% src/ticks.rs:194  [add] < add_tick_m
+ 0.30% src/simplex/slope_intercept_dual.rs:5206  [_core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl:] <
+ 0.30% (_core の外) __tls_get_addr  [] <
+ 0.29% src/sparse.rs:838  [outer_slice] < col
+ 0.29% std:core/src/iter/adapters/zip.rs:?  [<_core::simplex::lu::FtLu>::u_transpose_sweep_track] <
+ 0.29% (_core の外) __vdso_clock_gettime  [] <
+ 0.28% src/simplex/lu.rs:7614  [<_core::simplex::lu::FtLu>::solve_transpose_unit_work] <
+ 0.28% src/simplex/slope_intercept_dual.rs:?  [<_core::simplex::slope_intercept_dual::RowBounds>::deviation_at] <
+ 0.26% src/simplex/lu.rs:4235  [btran_tin] < bt_drop
+ 0.26% src/simplex/lu.rs:?  [<_core::simplex::lu::FtLu>::pair_r_u_permute] <
+ 0.26% src/simplex/lu.rs:5546  [<_core::simplex::lu::FtLu>::u_transpose_sweep_track] <
+ 0.26% src/simplex/slope_intercept_dual.rs:674  [new] < _core::simplex::slope_intercept_dual::solve_slope_
+ 0.26% src/simplex/slope_intercept_dual.rs:6498  [{closure#245}<false>] < compact_rows<_core::simplex::slope_intercept_dual:
+ 0.26% src/simplex.rs:2342  [<_core::simplex::DseState>::update_after_pivot] <
+ 0.26% src/simplex/lu.rs:3646  [<_core::simplex::lu::LuFactors>::l_transpose_gather_cols] <
+ 0.25% src/simplex/slope_intercept_dual.rs:9618  [compact_rows<_core::simplex::slope_intercept_dual::solve_slope_interce] < _core::simplex::slope_intercept_dual::solve_slope_
+ 0.25% libmimalloc-sys-0.1.49/c_src/mimalloc/v3/src/alloc.c:50  [mi_page_malloc_zero] < mi_theap_malloc_small_zero_nonnull
+ 0.25% src/simplex/lu.rs:3909  [<_core::simplex::lu::FtLu>::solve_transpose_unit_work] < solve_transpose_unit_work
+ 0.25% src/simplex/slope_intercept_dual.rs:6068  [_core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl:] <
+ 0.25% src/simplex/lu.rs:2129  [_core::simplex::lu::detect_border_columns] <
+ 0.24% src/simplex/slope_intercept_dual.rs:6466  [_core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl:] <
+ 0.24% src/simplex/lu.rs:6559  [<_core::simplex::lu::FtLu>::pair_r_u_permute] <
+ 0.23% src/simplex/lu.rs:4055  [<_core::simplex::lu::EtaFile>::push_scaled_dense] <
+ 0.23% src/simplex/slope_intercept_dual.rs:4847  [_core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl:] <
+ 0.23% src/simplex/lu.rs:3909  [<_core::simplex::lu::FtLu>::pair_r_u_permute] < pair_r_u_permute
+ 0.22% src/simplex/slope_intercept_dual.rs:3659  [<_core::simplex::slope_intercept_dual::RowBounds>::deviation_at] <
+ 0.22% src/simplex/slope_intercept_dual.rs:?  [_core::simplex::slope_intercept_dual::compute_rhs_affine] <
+ 0.22% src/simplex/lu.rs:3865  [<_core::simplex::lu::FtLu>::pair_r_u_permute] < axpy

@@ -1,0 +1,11 @@
+## 20update_activity_mark (全体の 11.5%)  命令の種類ごと: 読み込みを伴う 38%、FP 演算 20%、分岐 6%、ほか 35%
+   11.0%  ucomisd %xmm3,%xmm6                           ← let affects_min = (a > 0.0) != upper;
+   11.0%  mov    (%rbx),%r12                            ← for &(i, a) in &p.cols[j] {
+    7.0%  movsd  %xmm6,(%rax,%r12,8)                    ← if act_fin(nc) {
+    3.6%  and    %rdx,%rax                              ← c.is_finite() && (c.abs() <= HUGE_ACT || !hugeact_on())
+    3.0%  cmp    %r13,%rbx                              ← ACT_WORK.with(|w| w.set(w.get() + p.cols[j].len() as u64 + 1));
+    2.8%  mov    0x1b8(%r15),%r14                       ← self.in_queue[i] = true;
+    2.7%  ucomisd %xmm0,%xmm5                           ← c.is_finite() && (c.abs() <= HUGE_ACT || !hugeact_on())
+    2.5%  mov    0x80(%r15),%rsi                        ← if act_fin(nc) {
+    2.4%  seta   %al                                    ← let affects_min = (a > 0.0) != upper;
+    2.4%  subsd  %xmm7,%xmm0                            ← self.max_act[i] -= oc;

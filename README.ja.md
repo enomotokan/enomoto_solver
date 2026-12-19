@@ -104,7 +104,7 @@ M.set_objective(x + 2 * y, sense="maximize")
 M.add_constraint(x + y <= 10)
 M.add_constraint(x - y >= -4)
 
-sol = M.solve()
+sol = M.solve()                     # 設定は solve の引数で渡す (例: M.solve(threads=4, time_limit=60))
 print(sol.status, sol.objective)    # optimal 17.0
 print(x.value, y.value)             # 3.0 7.0
 ```
@@ -123,18 +123,36 @@ print(x.value, y.value)             # 3.0 7.0
   `quicksum` には変数・式・数値を混ぜて渡せます．式が 1 つもなければ数値の和(空なら `0.0`)を返します．
 - 線型式は `+`，`-`，スカラー倍，数値での割り算で，制約は `<=`，`>=`，`==` で書きます．目的関数と制約は線型式に限ります．変数どうしの積(`x * y`)，べき乗(`x ** 2`)，式での割り算(`1 / x`)のように二次以上になる式を作ると，線型でないことを示す `TypeError` になります．
 - `set_objective(f, sense="minimize" | "maximize")` で目的関数を設定します(既定は最小化)．
+- スレッド数・時間制限などの設定は，すべて `M.solve(...)` の引数で渡します(`Model()` を作るときではありません)．例：`sol = M.solve(threads=4, time_limit=60)`．
 - `solve()` の引数(すべて省略可)：
 
   | 引数 | 意味 |
   |---|---|
-  | `threads` | 使うスレッドの数(既定は，使える CPU の数 + 1 の半分．HiGHS と同じ．`enomoto_solver.default_threads()`)．2 以上なら LP を二段解法と内点法 + クロスオーバーで同時に解き，整数最適化では木の探索も分け合います．詳しくは下の「スレッド数(`threads`)」． |
+  | `threads` | 使うスレッドの数(既定は，使える CPU の数 + 1 の半分．HiGHS と同じ．`enomoto_solver.default_threads()`)．2 以上なら LP を二段解法と内点法 + クロスオーバーで同時に解き，整数最適化では木の探索も分け合います．詳しくはすぐ下の「スレッド数(`threads`)」． |
   | `lp_solver` | LP の解法(既定 `"auto"`．下の「LP の解法の選択」)．以前の名前 `root_solver` も受け付けますが，非推奨です(`DeprecationWarning` を出します)． |
   | `distinguish_infeasible_unbounded` | 有限な最適値がないとき，実行不可能か非有界かを区別するか(既定 `False`．下の「結果の状態と，実行不可能・非有界な問題」)． |
-  | `time_limit`，`mip_rel_gap`，`node_limit` | 整数最適化の打ち切り条件(秒，相対ギャップ(既定 0)，ノード数)． |
+  | `time_limit` | 制限時間(秒)．既定の `None` は無制限で，解き終わるまで止まりません．LP にも整数最適化にも効き，期限で止まると status は `"time_limit"` です(整数最適化では暫定解があれば値を読めます)． |
+  | `mip_rel_gap`，`node_limit` | 整数最適化の打ち切り条件(相対ギャップ(既定 0)，ノード数(既定 無制限))． |
   | `log` | ログを出すか(既定 `True`．下の「ログ」)． |
   | `seed` | 整数最適化の乱数の種(0 以上 2**64 未満の整数．既定 `None`)．下の「乱数の種(`seed`)」． |
 
 - `solve()` は常に `Solution` を返し，実行不可能・非有界・求解失敗でも例外は送出しません．結果は `Solution.status` で判断します．`status` が `"optimal"` のとき(整数最適化で打ち切ったときは，暫定解があれば)だけ `objective` に値が入り，各変数の値を `.value` で読めます．それ以外では `objective` は `None` で，`.value` を読むと `RuntimeError` になります．
+
+### スレッド数(`threads`)
+
+`solve(threads=...)` で使うスレッドの数を指定します．省略すると，HiGHS と同じく(このプロセスが使える CPU の数 + 1) / 2 にします(`enomoto_solver.default_threads()`．論理コアが 4 なら 2，8 なら 4)．このプロセスが使える CPU の数(`enomoto_solver.max_threads()`)を超える値は，そこで頭打ちにします．プリソルブなどの並列区間も含め，求解全体をこの数のスレッドで動かします．
+
+| `threads` | LP(`lp_solver="auto"`) | MIP |
+|---|---|---|
+| 1 | 傾き・切片双対二段解法だけで解きます． | 緩和問題も木の探索も 1 スレッドで解きます． |
+| k ≥ 2 | 二段解法(1 スレッド)と近接内点法 + クロスオーバー(k − 1 スレッド)で同時に解き，先に結論を出した側を採ります． | warm start できない緩和問題(根など)を左と同じように同時に解き，根の処理の後は k 本のスレッドで木を分け合って探索します(下の「探索の並列化」)． |
+
+同時実行では，始める前にスレッドを二段解法用(1 本)と内点法 + クロスオーバー用(残り)の別々のプールに分けるので，二つの解法が互いのスレッドを奪い合うことはありません．二段解法が先に解ければその基底解をそのまま使い，内点法 + クロスオーバーが先なら，クロスオーバーの仕上げ(二段解法の主ループ)で得た最適基底をそのまま使います．負けた側は打ち切り，その終了は待ちません．
+
+```python
+import enomoto_solver
+sol = M.solve(threads=enomoto_solver.max_threads())   # 使える CPU をすべて使う
+```
 
 ### 結果の状態と，実行不可能・非有界な問題
 
@@ -185,7 +203,7 @@ M = Model()
 items = [(M.add_variable(int, 0, 1), value, weight) for value, weight in [(60, 10), (100, 20), (120, 30)]]
 M.set_objective(quicksum(v * value for v, value, _ in items), sense="maximize")
 M.add_constraint(quicksum(v * weight for v, _, weight in items) <= 50)
-sol = M.solve(time_limit=60)
+sol = M.solve(time_limit=60, threads=4)   # 60 秒・4 スレッドで解く
 print(sol.objective, [round(v.value) for v, _, _ in items])   # 220.0 [0, 1, 1]
 print(sol.best_bound, sol.mip_gap, sol.nodes)                 # 220.0 0.0 0
 ```
@@ -226,6 +244,26 @@ print(sol.best_bound, sol.mip_gap, sol.nodes)                 # 220.0 0.0 0
 
 返す解は報告の前に研磨します．整数変数はちょうどの整数に丸め，連続変数があれば，整数変数をその値に固定した元の問題の LP を解き直し，その解が元の解より制約を破らず目的値も悪くならなければそれに取り替えます．`objective` は返す値から誤差補償つきの和で計算し直すので，返す解の目的値と丸め誤差の範囲で一致します(`benchmarks/` の MIPLIB 2017 の問題では，参照の最適値との相対誤差は 10⁻¹⁵ 以下)．暫定解は探索の途中でも見つけるたびに同じように研磨し，刈り込みにも研磨した目的値を使います．分枝限定法の中の LP は許容誤差の範囲で多くの行を少しずつ破った解を返すことがあり，そのままでは目的値が本当の値より低くなるためです．研磨で違反が減れば，目的値が悪くなってもその解を採ります．時間の上限までに研磨の LP が解けなかった解には，行と境界の違反に双対値を掛けて見積もった分を目的値に足します．
 
+### 論理の制約
+
+0-1 変数(境界が [0, 1] に収まる整数変数)の論理の制約を直接書けます．文字(リテラル)は 0-1 変数 `x`(`x = 1` のとき真)か，その否定 `~x`(`x = 0` のとき真)です．
+
+```python
+M = Model()
+a, b, c = (M.add_variable(int, 0, 1) for _ in range(3))
+M.add_or(a, b, c)          # a ∨ b ∨ c        (a + b + c ≥ 1)
+M.add_implies(a, ~b)       # a ⇒ ¬b           ((1 − a) + (1 − b) ≥ 1)
+M.add_at_most_one(a, c)    # a と c のうち真は高々 1 つ   (a + c ≤ 1)
+M.set_objective(3 * a + 2 * b + 4 * c)
+sol = M.solve()
+print(sol.objective, a.value, b.value, c.value)   # 2.0 0.0 1.0 0.0
+```
+
+- `add_or(*lits)`(節：少なくとも 1 つの文字が真)，`add_implies(a, *b)`(`a` が真なら `b` のどれかが真)，`add_at_most_one(*lits)`，`add_exactly_one(*lits)`，`add_equiv(a, b)`(a ⇔ b)，`add_xor(a, b)`(2 つのちょうど一方が真)があります．
+- どれも 1 本の 1 次の行に直し(否定の文字 `~x` は `1 − x` として入ります)，`add_constraint` と同じ口で渡します．プリソルブと遅延節生成(LCG)の探索がこの行を節・高々 1 つの制約として見つけて使うので，節の多い問題も解けます．
+- 文字は別々の引数で渡します(リストは `M.add_or(*lits)` のように展開します)．同じ文字の重複は 1 つとして扱います．空の並び，0-1 でない変数，ほかの `Model` の変数は `ValueError` になります．`x` と `~x` を両方含む節はいつも成り立つので何も足しません．文字が打ち消し合ってどの割り当てでも成り立たない制約は `ValueError` になります．
+- 指標制約(文字が真のときだけ 1 次の制約を課す)は，大きな係数(big-M)が要るので用意していません．
+
 ### MPS ファイルの読み込み(`readModel`)
 
 `Model.readModel(path)` で MPS ファイル(末尾が `.gz` なら gzip 圧縮のまま)を空の Model に読み込みます．読み取りは Rust コア(`src/mps.rs`)が行います．変数は列の順に `M.variables` に並び，`M.get_variable(列の名前)` で取り出せます．
@@ -241,7 +279,7 @@ print(sol.objective, M.get_variable("C0001").value)
 
 - まず自由形式(空白区切り)で読みます．名前に空白を含まない固定欄形式も，そのまま同じに読めます(MIPLIB・Mittelmann の問題はこの形です)．
 - 自由形式で読めないとき(同じ行の名前が 2 回出る，欄の数が合わない，など)だけ，データの行を固定欄の桁(2〜3・5〜12・15〜22・25〜36・40〜47・50 桁以降)で読み直します．このとき名前に空白を含められます(Netlib の `forplan` は `DEDO3 1R` のような行の名前を持ちます)．HiGHS も自由形式で読めなければ固定形式で読み直します．固定欄でも読めなければ，自由形式で読んだときのエラーを返します．
-- 区切り: `NAME`・`OBJSENSE`(`MAX`/`MAXIMIZE`/`MIN`/`MINIMIZE`，同じ行でも次の行でもよく，`OBJSENS` も可)・`ROWS`(`N`/`L`/`G`/`E`)・`COLUMNS`(`'MARKER'` の `'INTORG'` と `'INTEND'` の間が整数列)・`RHS`・`RANGES`・`BOUNDS`(`UP`/`LO`/`FX`/`FR`/`MI`/`PL`/`BV`/`LI`/`UI`)・`ENDATA`．`*` で始まる行は注釈です．
+- 区切り: `NAME`・`OBJSENSE`(`MAX`/`MAXIMIZE`/`MIN`/`MINIMIZE`，同じ行でも次の行でもよく，`OBJSENS` も可)・`ROWS`(`N`/`L`/`G`/`E`)・`COLUMNS`(`'MARKER'` の `'INTORG'` と `'INTEND'` の間が整数列)・`RHS`・`RANGES`・`BOUNDS`(`UP`/`LO`/`FX`/`FR`/`MI`/`PL`/`BV`/`LI`/`UI`)・`ENDATA`．`*` で始まる行は注釈です．`ENDATA` の無いファイルは途中で切れたものとしてエラーになります．
 
 約束事は HiGHS にそろえています:
 
@@ -259,22 +297,6 @@ HiGHS と違う点:
 読めるデータが無いファイル(空・注釈だけ・`NAME` だけ)は `ValueError` になります(変数 0 個の問題としては読みません)．
 
 扱えないもの(`ValueError` になります): 二次の項(`QUADOBJ`・`QSECTION`・`QMATRIX`・`QCMATRIX`)・`SOS`・`INDICATORS`・`GENCONS`・`PWLOBJ`・半連続と半整数の境界(`SC`・`SI`)．
-
-### スレッド数(`threads`)
-
-`solve(threads=...)` で使うスレッドの数を指定します．省略すると，HiGHS と同じく(このプロセスが使える CPU の数 + 1) / 2 にします(`enomoto_solver.default_threads()`．論理コアが 4 なら 2，8 なら 4)．このプロセスが使える CPU の数(`enomoto_solver.max_threads()`)を超える値は，そこで頭打ちにします．プリソルブなどの並列区間も含め，求解全体をこの数のスレッドで動かします．
-
-| `threads` | LP(`lp_solver="auto"`) | MIP |
-|---|---|---|
-| 1 | 傾き・切片双対二段解法だけで解きます． | 緩和問題も木の探索も 1 スレッドで解きます． |
-| k ≥ 2 | 二段解法(1 スレッド)と近接内点法 + クロスオーバー(k − 1 スレッド)で同時に解き，先に結論を出した側を採ります． | warm start できない緩和問題(根など)を左と同じように同時に解き，根の処理の後は k 本のスレッドで木を分け合って探索します(上の「探索の並列化」)． |
-
-同時実行では，始める前にスレッドを二段解法用(1 本)と内点法 + クロスオーバー用(残り)の別々のプールに分けるので，二つの解法が互いのスレッドを奪い合うことはありません．二段解法が先に解ければその基底解をそのまま使い，内点法 + クロスオーバーが先なら，クロスオーバーの仕上げ(二段解法の主ループ)で得た最適基底をそのまま使います．負けた側は打ち切り，その終了は待ちません．
-
-```python
-import enomoto_solver
-sol = M.solve(threads=enomoto_solver.max_threads())   # 使える CPU をすべて使う
-```
 
 ### ログ
 

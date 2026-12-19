@@ -1,0 +1,81 @@
+標本 30136
+ 1.85% src/mip/solver.rs:?  [<_core::mip::solver::Solver>::propagate_cut_pool_incr] <
+ 1.76% libmimalloc-sys-0.1.49/c_src/mimalloc/v3/src/alloc.c:50  [mi_page_malloc_zero] < _mi_page_malloc_zero
+ 1.43% src/mip/solver.rs:34290  [<_core::mip::solver::Solver>::propagate_cut_pool_incr] <
+ 1.39% src/mip/solver.rs:34559  [cpp_apply_changes] < <_core::mip::solver::Solver<_core::simplex::mip_lp
+ 1.32% src/mip/domain.rs:1579  [tighten_le_row<core::iter::adapters::map::Map<core::iter::adapters::zi] < <_core::mip::solver::Solver<_core::simplex::mip_lp
+ 1.27% (_core の外) __memmove_avx512_unaligned_erms  [] <
+ 1.26% src/mip/solver.rs:?  [cpp_apply_changes] < <_core::mip::solver::Solver<_core::simplex::mip_lp
+ 0.99% (_core の外) _int_malloc  [] <
+ 0.98% src/mip/domain.rs:1509  [<_core::mip::domain::Domain>::propose_lower] <
+ 0.93% src/mip/domain.rs:1578  [tighten_le_row<core::iter::adapters::map::Map<core::iter::adapters::zi] < <_core::mip::solver::Solver<_core::simplex::mip_lp
+ 0.83% src/mip/cuts.rs:1144  [<_core::mip::cuts::MirEval>::efficacy] <
+ 0.79% (_core の外) __libc_calloc  [] <
+ 0.78% src/mip/solver.rs:34568  [cpp_apply_changes] < <_core::mip::solver::Solver<_core::simplex::mip_lp
+ 0.75% src/mip/domain.rs:1369  [propagate_row] < propagate_impl
+ 0.72% src/mip/domain.rs:1360  [propagate_row] < <_core::mip::domain::Domain>::propagate_impl
+ 0.71% src/mip/domain.rs:1369  [propagate_row] < <_core::mip::domain::Domain>::propagate_impl
+ 0.70% libmimalloc-sys-0.1.49/c_src/mimalloc/v3/src/alloc.c:50  [mi_page_malloc_zero] < mi_theap_malloc_small_zero_nonnull
+ 0.68% src/mip/domain.rs:1497  [<_core::mip::domain::Domain>::propose_lower] <
+ 0.65% src/mip/solver.rs:34544  [<_core::mip::solver::Solver>::propagate_cut_pool_incr] < cpp_apply_changes<_core::simplex::mip_lp::TwoStage
+ 0.63% src/mip/cuts.rs:1146  [<_core::mip::cuts::MirEval>::efficacy] <
+ 0.62% (_core の外) __memset_avx512_unaligned_erms  [] <
+ 0.62% src/mip/domain.rs:3057  [act_fin] < <_core::mip::domain::Domain>::update_activity_mark
+ 0.61% src/simplex/lu.rs:7238  [<_core::simplex::lu::FtLu>::permute_out] <
+ 0.59% src/mip/solver.rs:34569  [cpp_apply_changes] < <_core::mip::solver::Solver<_core::simplex::mip_lp
+ 0.58% src/mip/solver.rs:34303  [<_core::mip::solver::Solver>::propagate_cut_pool_incr] <
+ 0.58% src/mip/domain.rs:1502  [<_core::mip::domain::Domain>::propose_lower] <
+ 0.57% (_core の外) __tls_get_addr  [] <
+ 0.56% src/mip/solver.rs:34539  [upd] < cpp_apply_changes<_core::simplex::mip_lp::TwoStage
+ 0.56% src/simplex/lu.rs:4583  [add] < add_tick
+ 0.54% (_core の外) blas_thread_server  [] <
+ 0.52% src/mip/domain.rs:?  [propagate_row] < <_core::mip::domain::Domain>::propagate_impl
+ 0.50% src/mip/domain.rs:760  [<_core::mip::domain::Domain>::update_activity_mark] <
+ 0.50% src/mip/solver.rs:35294  [<_core::mip::solver::Solver>::apply_dual_proofs] <
+ 0.48% src/mip/domain.rs:1395  [propagate_row] < <_core::mip::domain::Domain>::propagate_impl
+ 0.46% src/mip/domain.rs:3057  [act_fin] < propagate_row
+ 0.45% (_core の外) __vdso_clock_gettime  [] <
+ 0.44% src/simplex/lu.rs:7242  [<_core::simplex::lu::FtLu>::permute_out] <
+ 0.44% src/mip/solver.rs:35588  [<_core::mip::solver::Solver>::proof_absorb] <
+ 0.44% (_core の外) malloc  [] <
+ 0.42% src/mip/solver.rs:35636  [<_core::mip::solver::Solver>::proof_absorb] <
+ 0.42% src/ticks.rs:194  [{closure#0}] < try_with<[core::cell::Cell<u64>; 9], _core::ticks:
+ 0.41% src/simplex/mip_lp.rs:4479  [{closure#0}] < {closure#0}<&(usize, f64), f64, f64, _core::simple
+ 0.40% src/mip/cuts.rs:?  [substitute_with] < {closure#0}
+ 0.39% src/mip/solver.rs:34570  [cpp_apply_changes] < <_core::mip::solver::Solver<_core::simplex::mip_lp
+ 0.38% src/mip/solver.rs:34539  [<_core::mip::solver::Solver>::propagate_cut_pool_incr] < cpp_apply_changes<_core::simplex::mip_lp::TwoStage
+ 0.37% src/mip/conflict_pool.rs:1315  [<_core::mip::conflict_pool::LitConflictPool>::propagate_inner] <
+ 0.37% src/mip/domain.rs:762  [<_core::mip::domain::Domain>::update_activity_mark] <
+ 0.36% src/mip/solver.rs:34566  [cpp_apply_changes] < <_core::mip::solver::Solver<_core::simplex::mip_lp
+ 0.35% src/mip/domain.rs:1601  [tighten_le_row<core::iter::adapters::map::Map<core::iter::adapters::zi] < <_core::mip::solver::Solver<_core::simplex::mip_lp
+ 0.34% src/mip/conflict_pool.rs:1338  [<_core::mip::conflict_pool::LitConflictPool>::propagate_inner] <
+ 0.34% src/mip/domain.rs:1580  [tighten_le_row<core::iter::adapters::map::Map<core::iter::adapters::zi] < <_core::mip::solver::Solver<_core::simplex::mip_lp
+ 0.33% src/mip/solver.rs:35593  [<_core::mip::solver::Solver>::proof_absorb] <
+ 0.32% src/mip/domain.rs:1498  [<_core::mip::domain::Domain>::propose_lower] <
+ 0.31% libmimalloc-sys-0.1.49/c_src/mimalloc/v3/src/alloc-aligned.c:215  [mi_theap_malloc_zero_aligned_at] < mi_theap_malloc_aligned_at
+ 0.31% src/mip/solver.rs:34563  [cpp_apply_changes] < <_core::mip::solver::Solver<_core::simplex::mip_lp
+ 0.30% src/mip/cuts.rs:1141  [<_core::mip::cuts::MirEval>::efficacy] <
+ 0.30% src/mip/domain.rs:1368  [propagate_row] < <_core::mip::domain::Domain>::propagate_impl
+ 0.29% src/mip/separation.rs:5578  [<_core::mip::solver::Solver>::pool_violated] <
+ 0.28% src/mip/solver.rs:34281  [<_core::mip::solver::Solver>::propagate_cut_pool_incr] <
+ 0.28% (_core の外) unlink_chunk.isra.0  [] <
+ 0.28% src/simplex/lu.rs:3887  [dot] < <_core::simplex::lu::FtLu>::pair_r_u_permute_track
+ 0.27% src/mip/domain.rs:?  [<_core::mip::domain::Domain>::update_activity_mark] <
+ 0.26% src/mip/solver.rs:34291  [<_core::mip::solver::Solver>::propagate_cut_pool_incr] <
+ 0.25% src/mip/domain.rs:1518  [<_core::mip::domain::Domain>::propose_lower] <
+ 0.25% src/mip/solver.rs:35315  [<_core::mip::solver::Solver>::apply_dual_proofs] <
+ 0.25% src/mip/domain.rs:1336  [propagate_row] < <_core::mip::domain::Domain>::propagate_impl
+ 0.25% src/mip/cuts.rs:1143  [<_core::mip::cuts::MirEval>::efficacy] <
+ 0.25% src/mip/solver.rs:34310  [<_core::mip::solver::Solver>::propagate_cut_pool_incr] <
+ 0.24% src/mip/domain.rs:766  [<_core::mip::domain::Domain>::update_activity_mark] <
+ 0.24% src/mip/solver.rs:34670  [<_core::mip::solver::Solver>::cutpool_prop_cut] <
+ 0.24% src/mip/solver.rs:34565  [cpp_apply_changes] < <_core::mip::solver::Solver<_core::simplex::mip_lp
+ 0.24% src/mip/domain.rs:1298  [<_core::mip::domain::Domain>::propagate_impl] <
+ 0.24% std:core/src/num/f64.rs:1224  [<f64>::to_bits] < <f64 as compiler_builtins::math::libm_math::suppor
+ 0.24% std:core/src/slice/index.rs:?  [<_core::mip::solver::Solver>::cutpool_prop_cut] <
+ 0.23% src/simplex/lu.rs:3909  [axpy] < <_core::simplex::lu::FtLu>::pair_r_u_permute_track
+ 0.23% src/mip/solver.rs:?  [<_core::mip::solver::Solver>::apply_dual_proofs] <
+ 0.23% src/mip/solver.rs:34283  [<_core::mip::solver::Solver>::propagate_cut_pool_incr] <
+ 0.22% src/mip/conflict_pool.rs:?  [<_core::mip::conflict_pool::LitConflictPool>::propagate_inner] <
+ 0.22% src/mip/domain.rs:1506  [<_core::mip::domain::Domain>::propose_lower] <
+ 0.22% src/simplex/slope_intercept_dual.rs:5206  [_core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl:] <

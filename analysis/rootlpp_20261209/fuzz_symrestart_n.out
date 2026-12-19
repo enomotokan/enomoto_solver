@@ -1,0 +1,16 @@
+== symrestart_t1 (ENOMOTO_MIP_PRELCG=APQJUK ENOMOTO_MIP_ROOTLCG=lo ENOMOTO_MIP_ROOTRESTART2=me ENOMOTO_MIP_ROOTLPP=twx)
+== symrestart_t1: ENOMOTO_MIP_KNOWSCOPE=1 ENOMOTO_MIP_TREE_RESTART=force ENOMOTO_T_MIP_RESTART_FIRST_FAC=0 ENOMOTO_T_MIP_RESTART_FAC=0 ENOMOTO_T_MIP_TREE_RESTART_FIRST=20 ENOMOTO_T_MIP_TREE_RESTART_EVERY=10 ENOMOTO_T_MIP_TREE_RESTART_FIX_FRAC=0 ENOMOTO_MIP_THREADS=1 python3 analysis/knowstore_20261208/fuzz_symrestart.py 300 0
+bad 0 of 300 with nodes 35 with restarts 19 restarts 31 dom at restarts (domcol, on sym, dualfix, on sym, orbitope rows partial, full, tie on sym, orbitope rows partial by ties, DOMSYM dropped domcol, dualfix) [0, 0, 1905, 1462, 517, 1593, 0, 0, 0, 0] problems with dom on sym 17 with partial orbitope rows 2 with partial orbitope rows by ties 0 time 3438.2
+rc=0
+== symmetric2_t1: ENOMOTO_MIP_KNOWSCOPE=1 ENOMOTO_MIP_TREE_RESTART=force ENOMOTO_T_MIP_RESTART_FIRST_FAC=0 ENOMOTO_T_MIP_RESTART_FAC=0 ENOMOTO_T_MIP_TREE_RESTART_FIRST=20 ENOMOTO_T_MIP_TREE_RESTART_EVERY=10 ENOMOTO_T_MIP_TREE_RESTART_FIX_FRAC=0 ENOMOTO_MIP_THREADS=1 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_symmetric.py 300 0 2
+bad 0 of 300 time 243.7
+rc=0
+== symrestart_t1 done
+== symrestart_t4 (ENOMOTO_MIP_PRELCG=APQJUK ENOMOTO_MIP_ROOTLCG=lo ENOMOTO_MIP_ROOTRESTART2=me ENOMOTO_MIP_ROOTLPP=twx)
+== symrestart_t4: ENOMOTO_MIP_KNOWSCOPE=1 ENOMOTO_MIP_TREE_RESTART=force ENOMOTO_T_MIP_RESTART_FIRST_FAC=0 ENOMOTO_T_MIP_RESTART_FAC=0 ENOMOTO_T_MIP_TREE_RESTART_FIRST=20 ENOMOTO_T_MIP_TREE_RESTART_EVERY=10 ENOMOTO_T_MIP_TREE_RESTART_FIX_FRAC=0 ENOMOTO_MIP_THREADS=4 python3 analysis/knowstore_20261208/fuzz_symrestart.py 300 0
+bad 0 of 300 with nodes 39 with restarts 16 restarts 27 dom at restarts (domcol, on sym, dualfix, on sym, orbitope rows partial, full, tie on sym, orbitope rows partial by ties, DOMSYM dropped domcol, dualfix) [0, 0, 1547, 1230, 564, 815, 0, 0, 0, 0] problems with dom on sym 16 with partial orbitope rows 2 with partial orbitope rows by ties 0 time 700.2
+rc=0
+== symmetric2_t4: ENOMOTO_MIP_KNOWSCOPE=1 ENOMOTO_MIP_TREE_RESTART=force ENOMOTO_T_MIP_RESTART_FIRST_FAC=0 ENOMOTO_T_MIP_RESTART_FAC=0 ENOMOTO_T_MIP_TREE_RESTART_FIRST=20 ENOMOTO_T_MIP_TREE_RESTART_EVERY=10 ENOMOTO_T_MIP_TREE_RESTART_FIX_FRAC=0 ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_symmetric.py 300 0 2
+bad 0 of 300 time 20.5
+rc=0
+== symrestart_t4 done

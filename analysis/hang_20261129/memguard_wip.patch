@@ -1,0 +1,428 @@
+diff --git a/src/interior_point/kkt.rs b/src/interior_point/kkt.rs
+index 0c27187db..a483725c9 100644
+--- a/src/interior_point/kkt.rs
++++ b/src/interior_point/kkt.rs
+@@ -1894,6 +1894,10 @@ impl IpmKkt {
+             g5cancel_note("kkt (an abandoned ordering is still running)");
+             return None;
+         }
++        // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): KKT 系を作るとメモリの上限を越えるなら内点法を諦める
++        if !crate::memguard::admit(crate::memguard::Kind::Ipm, crate::memguard::est_ipm(a.nrows(), a.ncols(), a.compute_nnz())) {
++            return None;
++        }
+         if env_str!("ENOMOTO_IPM_AUGMENTED").is_none() {
+             if let Some(nk) = NormalKkt::new(a) {
+                 // `ENOMOTO_IPM_KKT_AUG_RATIO=r` (既定 4、2026-11-22 から。`=0` で比べない。analysis/rootlp_ipm_fail_20261105.md・analysis/shelved_20261122): 正規方程式の分解の演算量が
+diff --git a/src/lib.rs b/src/lib.rs
+index 5c041847a..68ab94354 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -88,6 +88,7 @@ macro_rules! user_log {
+ mod cancel;
+ mod graph;
+ mod log;
++mod memguard;
+ mod interior_point;
+ mod mip;
+ mod model;
+diff --git a/src/memguard.rs b/src/memguard.rs
+new file mode 100644
+index 000000000..521554406
+--- /dev/null
++++ b/src/memguard.rs
+@@ -0,0 +1,263 @@
++//! メモリの見張り (`ENOMOTO_MIP_MEMGUARD`、既定オン、2026-11-29、`0` か `off` で使わない。analysis/hang_20261129 の 7 節)。
++//!
++//! 機械のメモリの上限 (cgroup の `memory.max` / `memory.limit_in_bytes`、なければ `/proc/meminfo` の `MemTotal`) と今の使用量
++//! (cgroup の無名ページ (`memory.stat` の `anon` / `total_rss`)、なければこのプロセスの RSS) を読み、問題の写しを新しく作る前に
++//! 写し 1 つの大きさを行・列・非零から見積もって、`今の使用量 + 見積り > 上限` ならその写しを作らずに飛ばす ([`admit`])。
++//! 閾値は置かず、上限そのものと見積りだけで決める。スレッド数にも依らない。
++//!
++//! neos-3402454-bohle (288 万行・2904 列・非零 890 万) の 4 スレッドでは、同時実行の内点法の拡大系・FJ の写し・RENS・別スレッドの
++//! サブ MIP の写しが重なって約 14 GB の上限を越え、OOM で殺されていた。
++//!
++//! 飛ばした回数は種類ごとに数え、[`summary`] で出す (`ENOMOTO_MIP_LOG`)。
++
++use std::sync::atomic::{AtomicU64, Ordering};
++use std::sync::OnceLock;
++
++/// 見張りを使うか
++pub fn on() -> bool {
++    static V: OnceLock<bool> = OnceLock::new();
++    *V.get_or_init(|| env_def!("ENOMOTO_MIP_MEMGUARD", "1").is_some())
++}
++
++/// 写しの種類 (飛ばした回数の数え分け)
++#[derive(Clone, Copy, Debug)]
++pub enum Kind {
++    /// サブ MIP (RENS など、同じスレッドで解くもの)
++    SubMip,
++    /// 別スレッドで解くサブ MIP
++    SubMipThread,
++    /// LP の写し 1 つを解く分 (行と列の両方の並び・基底の分解・解く間の作業領域) の大きさの見積り (バイト)。bohle の並列の強分枝で、
++/// 作業のスレッド 4 本が子の写しを同時に解いて 8 GB から上限 (14.3 GB) を越えた (1 本 1.6 GB 以上) のに合わせた
++pub fn est_lp(m: usize, n: usize, nnz: usize) -> u64 {
++    (150 * nnz as u64) + 150 * (m + n) as u64
++}
++
++/// 木の写しを別スレッドで解く仕事 (解発見・背景のカット・手伝い)
++    Worker,
++    /// 木の探索の従のスレッド
++    TreeWorker,
++    /// Feasibility Jump 用の問題の写し
++    Fj,
++    /// 内点法 (KKT 系)
++    Ipm,
++    /// 同時実行 (二段解法と内点法 + クロスオーバー) の内点法側
++    Race,
++    /// 並列の強分枝の作業のスレッド (LP の写し)
++    Sb,
++}
++
++const NK: usize = 8;
++const NAMES: [&str; NK] = ["sub-MIP", "sub-MIP thread", "worker", "tree worker", "FJ", "IPM", "race", "strong branching LP"];
++static SKIPS: [AtomicU64; NK] = [const { AtomicU64::new(0) }; NK];
++
++/// cgroup のメモリの情報の置き場所
++enum Cg {
++    /// cgroup v2: `memory.max`・`memory.stat` のある階層 (自分から根まで)
++    V2(Vec<String>),
++    /// cgroup v1: `memory.limit_in_bytes`・`memory.stat` のある階層 (自分から根まで)
++    V1(Vec<String>),
++    None,
++}
++
++fn cgroup() -> &'static Cg {
++    static C: OnceLock<Cg> = OnceLock::new();
++    C.get_or_init(|| {
++        let Ok(s) = std::fs::read_to_string("/proc/self/cgroup") else { return Cg::None };
++        let chain = |base: &str, path: &str, probe: &str| -> Vec<String> {
++            let mut out = Vec::new();
++            let mut p = path.trim_end_matches('/').to_string();
++            loop {
++                let d = format!("{base}{p}");
++                if std::path::Path::new(&format!("{d}/{probe}")).exists() {
++                    out.push(d);
++                }
++                if p.is_empty() || p == "/" {
++                    break;
++                }
++                match p.rfind('/') {
++                    Some(i) => p.truncate(i),
++                    None => break,
++                }
++            }
++            out
++        };
++        // v1 の memory の行 (`4:memory:/path`) を先に見る (v2 の `0::/` は v1 と混ざった機械では中身がない)
++        for l in s.lines() {
++            let mut it = l.splitn(3, ':');
++            let (_, ctl, path) = (it.next(), it.next().unwrap_or(""), it.next().unwrap_or(""));
++            if ctl.split(',').any(|c| c == "memory") {
++                let c = chain("/sys/fs/cgroup/memory", path, "memory.limit_in_bytes");
++                if !c.is_empty() {
++                    return Cg::V1(c);
++                }
++            }
++        }
++        for l in s.lines() {
++            if let Some(path) = l.strip_prefix("0::") {
++                let c = chain("/sys/fs/cgroup", path, "memory.max");
++                if !c.is_empty() {
++                    return Cg::V2(c);
++                }
++            }
++        }
++        Cg::None
++    })
++}
++
++fn read_u64(f: &str) -> Option<u64> {
++    std::fs::read_to_string(f).ok()?.trim().parse().ok()
++}
++
++fn stat_field(f: &str, key: &str) -> Option<u64> {
++    let s = std::fs::read_to_string(f).ok()?;
++    s.lines().find_map(|l| {
++        let mut it = l.split_whitespace();
++        (it.next() == Some(key)).then(|| it.next().and_then(|v| v.parse().ok())).flatten()
++    })
++}
++
++fn mem_total() -> Option<u64> {
++    stat_field("/proc/meminfo", "MemTotal:").map(|k| k * 1024)
++}
++
++/// メモリの上限 (バイト)。cgroup の上限 (階層の最小) と `MemTotal` の小さい方。読めなければ `None`
++pub fn limit() -> Option<u64> {
++    static L: OnceLock<Option<u64>> = OnceLock::new();
++    *L.get_or_init(|| {
++        let cg = match cgroup() {
++            // v2 の `max` は数にならないので飛ぶ
++            Cg::V2(c) => c.iter().filter_map(|d| read_u64(&format!("{d}/memory.max"))).min(),
++            // v1 の上限なしは 2^63 近くの値
++            Cg::V1(c) => c.iter().filter_map(|d| read_u64(&format!("{d}/memory.limit_in_bytes"))).filter(|&v| v < (1u64 << 60)).min(),
++            Cg::None => None,
++        };
++        match (cg, mem_total()) {
++            (Some(a), Some(b)) => Some(a.min(b)),
++            (a, b) => a.or(b),
++        }
++    })
++}
++
++/// このプロセスの RSS (バイト)
++fn self_rss() -> Option<u64> {
++    let s = std::fs::read_to_string("/proc/self/statm").ok()?;
++    let pages: u64 = s.split_whitespace().nth(1)?.parse().ok()?;
++    Some(pages * 4096)
++}
++
++/// 今の使用量 (バイト): cgroup の無名ページ (ページキャッシュは返せるので数えない) とこのプロセスの RSS の大きい方
++pub fn current() -> Option<u64> {
++    let cg = match cgroup() {
++        Cg::V2(c) => c.first().and_then(|d| stat_field(&format!("{d}/memory.stat"), "anon")),
++        Cg::V1(c) => c.first().and_then(|d| stat_field(&format!("{d}/memory.stat"), "total_rss")),
++        Cg::None => None,
++    };
++    match (cg, self_rss()) {
++        (Some(a), Some(b)) => Some(a.max(b)),
++        (a, b) => a.or(b),
++    }
++}
++
++/// 問題 (行 `m`・列 `n`・非零 `nnz`) を解く写し 1 つ (問題・前処理・LP の行と列・基底の分解・ノードの写し) の大きさの見積り (バイト)。
++/// neos-3402454-bohle (m 288 万・n 2904・非零 890 万) で、背景のカットの写し (根の LP・カットの LP を解く) 1 つが RSS を約 4.4 GB
++/// 増やすのに合わせた (非零 400 バイト + 行・列 300 バイト)
++pub fn est_solver(m: usize, n: usize, nnz: usize) -> u64 {
++    (400 * nnz as u64) + 300 * (m + n) as u64
++}
++
++/// 木の写しを別スレッドで解く仕事 (解発見・背景のカット・手伝い) の大きさの見積り (バイト)。写しの上で根のカットのループ・ヒューリスティクス
++/// (その中の写し) も回すので、[`est_solver`] の 2 倍とする (bohle の主は前処理の後から根の間に約 7 GB 増える。背景のカットの写しは起こして 10 秒で
++/// 4.3 GB 増え、その後も増えて主と合わせて上限を越えた)
++pub fn est_worker(m: usize, n: usize, nnz: usize) -> u64 {
++    2 * est_solver(m, n, nnz)
++}
++
++/// 内点法の KKT 系 (拡大系の組み立て・並べ替え・記号分解) の大きさの見積り (バイト)。bohle の拡大系 (288 万 + 2904 次、非零 890 万) の
++/// 組み立てで RSS が約 5 GB 増えたのに合わせた
++pub fn est_ipm(m: usize, n: usize, nnz: usize) -> u64 {
++    (400 * nnz as u64) + 500 * (m + n) as u64
++}
++
++/// 大きさ `est` の写しを作ってよいか。見張りを使わない・上限か使用量が読めないときは常に `true`。作れないときは `kind` の回数を数える
++pub fn admit(kind: Kind, est: u64) -> bool {
++    if !on() {
++        return true;
++    }
++    let (Some(lim), Some(cur)) = (limit(), current()) else { return true };
++    if cur.saturating_add(est) <= lim {
++        return true;
++    }
++    SKIPS[kind as usize].fetch_add(1, Ordering::Relaxed);
++    if env_str!("ENOMOTO_MIP_MEMGUARD_LOG").is_some() {
++        eprintln!(
++            "MEMGUARD: skipped a {} copy (estimate {:.2} GB, in use {:.2} GB, limit {:.2} GB)",
++            NAMES[kind as usize],
++            est as f64 / 1e9,
++            cur as f64 / 1e9,
++            lim as f64 / 1e9
++        );
++    }
++    false
++}
++
++/// 大きさ `est` の写しを `n` 個まで作るとき、上限に収まる個数 (`今の使用量 + k * est <= 上限` の最大の `k`)。見張りを使わない・
++/// 読めないときは `n`。作れない分は `kind` の回数に数える
++pub fn admit_n(kind: Kind, est: u64, n: usize) -> usize {
++    if !on() || n == 0 {
++        return n;
++    }
++    let (Some(lim), Some(cur)) = (limit(), current()) else { return n };
++    let k = if est == 0 { n } else { (lim.saturating_sub(cur) / est).min(n as u64) as usize };
++    if k < n {
++        SKIPS[kind as usize].fetch_add((n - k) as u64, Ordering::Relaxed);
++        if env_str!("ENOMOTO_MIP_MEMGUARD_LOG").is_some() {
++            eprintln!(
++                "MEMGUARD: {k} of {n} {} copies fit (estimate {:.2} GB each, in use {:.2} GB, limit {:.2} GB)",
++                NAMES[kind as usize],
++                est as f64 / 1e9,
++                cur as f64 / 1e9,
++                lim as f64 / 1e9
++            );
++        }
++    }
++    k
++}
++
++/// `n` 個まで作るとき、上限に収まる最大の個数 `t` (`今の使用量 + bytes(t) <= 上限`、`bytes` は `t` について増える)。見張りを使わない・
++/// 読めないときは `n`。作れない分は `kind` の回数に数える
++pub fn fit_count(kind: Kind, n: usize, bytes: impl Fn(usize) -> u64) -> usize {
++    if !on() || n == 0 {
++        return n;
++    }
++    let (Some(lim), Some(cur)) = (limit(), current()) else { return n };
++    let mut t = n;
++    while t > 0 && cur.saturating_add(bytes(t)) > lim {
++        t -= 1;
++    }
++    if t < n {
++        SKIPS[kind as usize].fetch_add((n - t) as u64, Ordering::Relaxed);
++        if env_str!("ENOMOTO_MIP_MEMGUARD_LOG").is_some() {
++            eprintln!("MEMGUARD: {t} of {n} {} copies fit (in use {:.2} GB, limit {:.2} GB)", NAMES[kind as usize], cur as f64 / 1e9, lim as f64 / 1e9);
++        }
++    }
++    t
++}
++
++/// 飛ばした回数 (種類の順)
++pub fn skips() -> [u64; NK] {
++    std::array::from_fn(|k| SKIPS[k].load(Ordering::Relaxed))
++}
++
++/// 飛ばした回数を 1 行で出す (1 回もなければ出さない)
++pub fn summary() {
++    let s = skips();
++    if s.iter().all(|&v| v == 0) {
++        return;
++    }
++    let parts: Vec<String> = (0..NK).filter(|&k| s[k] > 0).map(|k| format!("{} {}", NAMES[k], s[k])).collect();
++    eprintln!(
++        "MIP: memory guard: skipped copies: {} (limit {:.2} GB)",
++        parts.join(", "),
++        limit().map_or(f64::NAN, |v| v as f64 / 1e9)
++    );
++}
+diff --git a/src/mip/heuristics.rs b/src/mip/heuristics.rs
+index 383a13485..4f7fcdadf 100644
+--- a/src/mip/heuristics.rs
++++ b/src/mip/heuristics.rs
+@@ -2035,6 +2035,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
+     /// 戻り値は (サブ MIP の状態, 解を受け入れたか)。
+     pub(super) fn solve_submip_problem(&mut self, mut sub: super::problem::MipProblem, node_limit: u64, cutoff: Option<f64>) -> Option<(super::solver::MipStatus, bool)> {
+         let p = self.p;
++        // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 解く写しを作るとメモリの上限を越えるなら解かない
++        if !crate::memguard::admit(crate::memguard::Kind::SubMip, crate::memguard::est_solver(sub.m, sub.n, sub.nnz)) {
++            return None;
++        }
+         let (lo, up) = (std::mem::take(&mut sub.col_lo), std::mem::take(&mut sub.col_up));
+         // 伝播の丸め誤差で下限 > 上限 (ごくわずか) になった列は 1 点に固定する
+         let (mut lo, mut up) = (lo, up);
+diff --git a/src/mip/mod.rs b/src/mip/mod.rs
+index 309387781..1f758aa1c 100644
+--- a/src/mip/mod.rs
++++ b/src/mip/mod.rs
+@@ -697,6 +697,10 @@ pub fn solve_mip(
+     if solver::end_diag() || params.verbose {
+         eprintln!("MIP: solve returned {:?} after {:.2}s (time limit {:.2}s)", r.status, t_solve.elapsed().as_secs_f64(), params.time_limit);
+     }
++    // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): メモリの上限で飛ばした写しの数 (1 回もなければ出さない)
++    if params.verbose && !params.submip {
++        crate::memguard::summary();
++    }
+     // `ENOMOTO_MIP_SUBA_CUT` (試作): サブ MIP が打ち切り値より悪いとして捨てた解の数
+     if params.verbose && solver::suba_cut() {
+         eprintln!("MIP: SUBA_CUT rejected {} sub-MIP solutions worse than the cutoff", solver::SUBA_CUT_REJECTS.load(std::sync::atomic::Ordering::Relaxed));
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index c6d185ea4..277568190 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -12157,7 +12157,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                         let fjstop = env_def!("ENOMOTO_MIP_SMALL2_FJSTOP", "1").is_some();
+                         let halt = fjstop.then(|| stop2.clone());
+                         let tp3 = std::time::Instant::now();
+-                        let p3 = crate::cancel::with_halt(halt, || super::with_presolve_deadline(fj_deadline, || super::fj_p3_problem(&pc)));
++                        // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): FJ 用の問題の写しを作るとメモリの上限を越えるなら作らない (元の問題で FJ を回す)
++                        let p3 = if crate::memguard::admit(crate::memguard::Kind::Fj, crate::memguard::est_solver(pc.m, pc.n, pc.nnz)) {
++                            crate::cancel::with_halt(halt, || super::with_presolve_deadline(fj_deadline, || super::fj_p3_problem(&pc)))
++                        } else {
++                            None
++                        };
+                         // 診断 (`ENOMOTO_MIP_FJ_DEBUG`): FJ_P3 の前処理の秒と、終わったときに止めの合図が立っていたか (止めに遅れて気づく所の切り分け)
+                         if env_str!("ENOMOTO_MIP_FJ_DEBUG").is_some() {
+                             eprintln!("MIP:   FJ_P3 presolve {:.2}s (stop {} at the end, {} rows, {} columns)", tp3.elapsed().as_secs_f64(), stop2.load(std::sync::atomic::Ordering::Relaxed), pc.m, pc.n);
+@@ -13154,7 +13159,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         }
+         let mut find_spawned = false;
+         let light_root = self.params.restarts > 0 && self.params.cutoff.is_finite() && env_str!("ENOMOTO_MIP_LIGHT_RESTART_ROOT").is_some();
+-        if find_thread_on() && !light_root && self.snap.is_none() && !self.params.submip && self.params.threads > if thread_budget_on() { 3 } else { 2 } && self.fj_poor() && !self.fractional(&self.lp.col_values()).is_empty() {
++        if find_thread_on() && !light_root && self.snap.is_none() && !self.params.submip && self.params.threads > if thread_budget_on() { 3 } else { 2 } && self.fj_poor() && !self.fractional(&self.lp.col_values()).is_empty() && crate::memguard::admit(crate::memguard::Kind::Worker, self.est_copy()) {
+             let snap = self.make_snapshot(&Portfolio::new(), &mut None, false);
+             let remaining = self.secs_left();
+             let budget = (tunable!("ENOMOTO_T_MIP_FIND_THREAD_FRAC", 0.3, f64) * remaining).min(tunable!("ENOMOTO_T_MIP_FIND_THREAD_MAX", 20.0, f64));
+@@ -13192,6 +13197,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             let bg_mode = env_str!("ENOMOTO_MIP_BG_CUTS").or(if env_str!("ENOMOTO_MIP_NO_BG_CUTS").is_none() { Some("1") } else { None });
+             // 試作 `ENOMOTO_MIP_ROOTSTOP` の `b`: 再スタートが見込まれる根では裏のカットを起こさない
+             let bg_mode = bg_mode.filter(|_| !(super::rootstop::on('b') && self.rootstop_skip_bg()));
++            // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 写しを作るとメモリの上限を越えるなら起こさない
++            let bg_mode = bg_mode.filter(|_| crate::memguard::admit(crate::memguard::Kind::Worker, self.est_copy()));
+             if let Some(mode) = bg_mode {
+                 let determ = BgDeterm::new(root_iters);
+                 if let Some(d) = &determ {
+@@ -20806,6 +20813,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             spec.insert(j, ParsbSpec { cutoff, jb: (lo.to_bits(), up.to_bits()), orb, extra, res: [None, None] });
+         }
+         let k = nw.min(items.len()).max(1);
++        // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 作業のスレッドは子ごとに LP の写しを 1 つ作って解き (同時に本数分)、まだ元の複製の
++        // ないスレッドはそれも作るので、メモリの上限に収まる本数にする (少なくとも 1 本)
++        let est = crate::memguard::est_lp(self.p.m, self.p.n, self.p.nnz);
++        let have = lps.len();
++        let k = crate::memguard::fit_count(crate::memguard::Kind::Sb, k, |t| est * (t + t.saturating_sub(have)) as u64).max(1);
+         // 作業のスレッドごとの元の複製 (解かない)。子ごとにこれをもう一度複製して解く
+         while lps.len() < k {
+             let tc = Instant::now();
+@@ -28491,7 +28503,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
+     }
+ 
+     /// 別スレッドでサブ MIP を解き始める (同時に走らせるのはスレッド数 - 1 本まで。超えたら古いものを待つ)。
++    /// この問題の木の写しを別スレッドで解く仕事 1 つの大きさの見積り ([`crate::memguard::est_worker`])
++    pub(super) fn est_copy(&self) -> u64 {
++        crate::memguard::est_worker(self.p.m, self.p.n, self.p.nnz)
++    }
++
+     pub(super) fn spawn_submip(&mut self, sub: MipProblem, mut params: MipParams) {
++        // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 解く写しを作るとメモリの上限を越えるなら出さない
++        if !crate::memguard::admit(crate::memguard::Kind::SubMipThread, crate::memguard::est_solver(sub.m, sub.n, sub.nnz)) {
++            return;
++        }
+         let lim = submip_par_limit();
+         if self.pending_submips.len() >= lim {
+             self.join_submips(lim - 1);
+@@ -29693,6 +29714,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
+     /// `mask` が 0 でなければ [`PAR4_B_STEPS`] のその根のヒューリスティクスだけ、0 なら解発見スレッドの並びを `rot` だけずらして回す。
+     /// 時間の予算は解発見スレッドと同じ (`ENOMOTO_T_MIP_FIND_THREAD_FRAC` x 残り、`ENOMOTO_T_MIP_FIND_THREAD_MAX` まで)
+     fn par4_spawn(&mut self, role: char, mask: u32, rot: u8, root_iters: u64) {
++        // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 写しを作るとメモリの上限を越えるなら起こさない
++        if !crate::memguard::admit(crate::memguard::Kind::Worker, self.est_copy()) {
++            return;
++        }
+         let snap = self.make_snapshot(&Portfolio::new(), &mut None, false);
+         let remaining = self.secs_left();
+         let budget = (tunable!("ENOMOTO_T_MIP_FIND_THREAD_FRAC", 0.3, f64) * remaining).min(tunable!("ENOMOTO_T_MIP_FIND_THREAD_MAX", 20.0, f64));
+@@ -30220,6 +30245,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         // 試作 `ENOMOTO_MIP_OBJSHAVE`: 下界の専任スレッドの分だけ木のスレッドを 1 本減らす (目的が整数の刻みを取る問題だけ)
+         let shave_step = self.objshave_step();
+         let tt = if shave_step.is_some() && !objshave_dynamic() && tt >= 2 { tt - 1 } else { tt };
++        // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 従のスレッドはそれぞれ問題の LP を持つので、メモリの上限に収まる本数だけ起こす
++        // (プールの数 `busy` はこの本数で始めるので、プールを作る前に決める)
++        let tt = 1 + crate::memguard::admit_n(crate::memguard::Kind::TreeWorker, crate::memguard::est_solver(self.p.m, self.p.n, self.p.nnz), tt - 1);
+         let n = tt - 1;
+         // 以後は木の探索が全てのスレッドを使うので、このスレッドの基底のない求解は同時実行にしない
+         crate::simplex::mip_lp::set_cold_race_threads(1);
+diff --git a/src/simplex/mip_lp.rs b/src/simplex/mip_lp.rs
+index 15b53ca82..29484dbf5 100644
+--- a/src/simplex/mip_lp.rs
++++ b/src/simplex/mip_lp.rs
+@@ -2404,6 +2404,11 @@ impl TwoStageLp {
+         if threads < 2 {
+             return self.solve_once(lim);
+         }
++        // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 内点法側 (問題の写しと KKT 系) を作るとメモリの上限を越えるなら、二段解法だけで解く
++        let nnz: usize = self.rows.iter().map(|r| r.len()).sum();
++        if !crate::memguard::admit(crate::memguard::Kind::Race, crate::memguard::est_ipm(self.rows.len(), self.n, nnz)) {
++            return self.solve_once(lim);
++        }
+         let build = |k: usize, name: &'static str| rayon::ThreadPoolBuilder::new().num_threads(k).thread_name(move |i| format!("enomoto-mip-{name}-{i}")).build();
+         let (Ok(pool_s), Ok(pool)) = (build(1, "simplex"), build(threads - 1, "ipm")) else {
+             return self.solve_once(lim);

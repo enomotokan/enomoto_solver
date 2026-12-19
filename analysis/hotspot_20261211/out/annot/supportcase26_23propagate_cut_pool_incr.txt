@@ -1,0 +1,11 @@
+## 23propagate_cut_pool_incr (全体の 13.7%)  命令の種類ごと: 読み込みを伴う 46%、FP 演算 19%、分岐 9%、ほか 26%
+   11.7%  mov    0x8ff0(%rdx),%rax                      ← if ni == 1 || rhs - mn < st.cap[k] + 1e-6 * (1.0 + rhs.abs() + mn.abs()) {
+    4.8%  movsd  %xmm0,(%rax,%r12,8)                    ← *mn += c * v;
+    4.7%  movsd  0x8(%r14),%xmm0                        ← for &(k, c) in &st.cols[j] {
+    3.6%  cmp    %rbx,%r14                              ← st.work[0] += st.cols[j].len() as u64;
+    3.3%  mov    %r13,%rax                              ← st.mark[ku] = true;
+    3.1%  sub    (%rax,%r13,4),%ecx                     ← self.cpp.work[2] += (self.pool_start[k as usize + 1] - self.pool_start[k as usize]) as u64;
+    3.0%  subsd  %xmm1,%xmm2                            ← *mn -= c * o;
+    2.8%  jne    eb900c <<_core::mip::solver::Solver<_core::simplex::m ← if !st.mark[ku] {
+    2.5%  ucomisd -0x80(%rbp),%xmm1                     ← if c > 0.0 {
+    2.4%  ucomisd -0x190(%rbp),%xmm1                    ← if o.is_finite() {

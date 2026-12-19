@@ -1,0 +1,37 @@
+neos859080
+  base s1 inf    3.6s rb=1 n=549  | s2 inf    3.9s rb=1 n=1521  | s3 inf    3.4s rb=1 n=995
+  rr   s1 inf    6.6s rb=2 n=51355 copy | s2 inf    7.7s rb=2 n=50177 copy | s3 inf    5.1s rb=2 n=32871 copy
+  rrc  s1 inf    4.1s rb=2 n=10235 copy | s2 inf    6.3s rb=2 n=40267 copy | s3 inf    3.9s rb=2 n=10857 copy
+triptim1
+  base s1 TL  300.0s rb=22.8681 n=4  | s2 TL  300.0s rb=22.8681 n=4  | s3 TL  300.0s rb=22.8681 n=4
+  rr   s1 TL  300.1s rb=22.8681 n=4 main | s2 TL  300.0s rb=22.8681 n=4 main | s3 TL  300.0s rb=22.8681 n=4 main
+  rrc  s1 TL  300.1s rb=22.8681 n=4 main | s2 TL  300.0s rb=22.8681 n=4 main | s3 TL  300.0s rb=22.8681 n=4 main
+mc11
+  base s1 opt   19.1s rb=11607.5 n=3578  | s2 opt   17.9s rb=11671.2 n=270  | s3 opt   20.1s rb=11643.4 n=2380
+  rr   s1 opt   29.4s rb=11627.9 n=2887 main | s2 opt   16.2s rb=11641.9 n=786 copy | s3 opt   26.8s rb=11609.3 n=5377 main
+  rrc  s1 opt   30.6s rb=11578.9 n=3907 main | s2 opt   15.5s rb=11641.9 n=866 copy | s3 opt   34.4s rb=11610 n=4771 main
+beasleyC3
+  base s1 opt   14.4s rb=742.16 n=2485  | s2 opt   13.1s rb=746.304 n=2806  | s3 opt   12.3s rb=746.734 n=1407
+  rr   s1 opt   14.2s rb=745.985 n=1701 copy | s2 opt   11.0s rb=727.688 n=3287 main | s3 opt   14.1s rb=723.871 n=3652 main
+  rrc  s1 opt   15.2s rb=745.133 n=2607 copy | s2 opt   10.5s rb=745.196 n=1187 main | s3 opt   15.5s rb=747.818 n=1048 main
+nw04
+  base s1 opt   19.8s rb=16862 n=0  | s2 opt   15.4s rb=16862 n=0  | s3 opt   17.4s rb=16862 n=0
+  rr   s1 opt   19.7s rb=16862 n=0 - | s2 opt   16.0s rb=16862 n=0 - | s3 opt   17.9s rb=16862 n=0 -
+  rrc  s1 opt   21.3s rb=16862 n=0 - | s2 opt   16.0s rb=16862 n=0 - | s3 opt   17.3s rb=16862 n=0 -
+mzzv42z
+  base s1 opt   59.0s rb=-19889 n=113  | s2 opt   59.5s rb=-19889 n=186  | s3 opt   49.1s rb=-19890 n=81
+  rr   s1 opt   67.8s rb=-19888.8 n=161 main | s2 opt   59.0s rb=-19888.8 n=163 main | s3 opt   54.9s rb=-19888.3 n=103 main
+  rrc  s1 opt   64.0s rb=-19888.4 n=86 main | s2 opt   58.8s rb=-19887.6 n=147 main | s3 opt   55.1s rb=-19888.8 n=133 main
+fhnw-binpack4-4
+  base s1 inf    7.7s rb=0 n=4405  | s2 inf   10.1s rb=0 n=14685  | s3 inf    8.0s rb=0 n=7957
+  rr   s1 inf    8.8s rb=0 n=5004 main | s2 inf    8.9s rb=0 n=6130 main | s3 inf    8.8s rb=0 n=10497 main
+  rrc  s1 inf    9.4s rb=0 n=4494 main | s2 inf    9.1s rb=0 n=6034 main | s3 inf    7.7s rb=0 n=5503 main
+supportcase7
+  base s1 opt  182.3s rb=-1170.62 n=127  | s2 opt  163.2s rb=-1209.56 n=360  | s3 opt  163.9s rb=-1181.92 n=267
+  rr   s1 opt  202.4s rb=-1166.03 n=181 copy | s2 opt  228.2s rb=-1157.5 n=268 copy | s3 opt  255.7s rb=-1150.7 n=97 copy
+  rrc  s1 opt  230.1s rb=-1162.17 n=163 copy | s2 opt  152.2s rb=-1173.91 n=189 copy | s3 opt  236.0s rb=-1153.07 n=39 copy
+
+印     解けた/回  秒の幾何平均 (時間切れ = 上限)
+base   21/24  28.1
+rr     21/24  32.5
+rrc    21/24  31.2

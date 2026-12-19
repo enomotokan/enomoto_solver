@@ -1,0 +1,109 @@
+== 8 ワーカー (13 回、13 問)
+| 部品 | 改善の回数 | 改善量の取り分 (問題の和) | 最初の解 (問題の和) | 最後の解 (問題の和) |
+|---|---:|---:|---:|---:|
+| LS:fj_restart | 8 | 0.00 | 8.00 | 0.00 |
+| full:core | 14 | 1.13 | 1.00 | 3.00 |
+| full:no_lp | 17 | 1.25 | 1.00 | 1.00 |
+| LNS:graph_var | 58 | 0.73 | 0.00 | 2.00 |
+| LNS:graph_arc | 80 | 1.32 | 0.00 | 1.00 |
+| full:quick_restart | 4 | 1.18 | 0.00 | 1.00 |
+| full:fs_random_no_lp | 1 | 0.00 | 1.00 | 1.00 |
+| LNS:rnd_var | 74 | 1.82 | 0.00 | 0.00 |
+| full:reduced_costs | 1 | 0.40 | 0.00 | 1.00 |
+| LNS:graph_cst | 64 | 0.25 | 0.00 | 1.00 |
+| LS:ls_restart | 27 | 0.08 | 0.00 | 1.00 |
+| LNS:rens_pump | 1 | 0.00 | 1.00 | 0.00 |
+| LNS:graph_dec | 77 | 0.84 | 0.00 | 0.00 |
+| LNS:rnd_cst | 63 | 0.67 | 0.00 | 0.00 |
+| LS:ls_restart_decay | 28 | 0.56 | 0.00 | 0.00 |
+| LNS:rins_lp | 24 | 0.36 | 0.00 | 0.00 |
+| LNS:rens_lp | 1 | 0.09 | 0.00 | 0.00 |
+| LS:ls_restart_perturb | 25 | 0.07 | 0.00 | 0.00 |
+| LS:ls_restart_decay_perturb | 12 | 0.06 | 0.00 | 0.00 |
+| LS:ls_restart_compound | 17 | 0.05 | 0.00 | 0.00 |
+| LNS:rins_pump | 1 | 0.04 | 0.00 | 0.00 |
+| LS:ls_restart_compound_perturb | 23 | 0.03 | 0.00 | 0.00 |
+| LS:ls_restart_decay_compound_perturb | 14 | 0.03 | 0.00 | 0.00 |
+| LS:ls_restart_decay_compound | 19 | 0.02 | 0.00 | 0.00 |
+| full:default_lp | 1 | 0.00 | 0.00 | 0.00 |
+
+問題ごとの改善量の取り分の上位 3:
+- 30n20b8: LNS:graph_arc 0.67, LNS:graph_var 0.26, LNS:rins_pump 0.04
+- comp07-2idx: LNS:rnd_var 0.33, LNS:rins_lp 0.11, LNS:graph_var 0.10
+- comp21-2idx: LNS:rnd_var 0.40, full:core 0.29, LNS:rins_lp 0.06
+- cryptanalysiskb128n5obj16: 
+- highschool1-aigio: LNS:rnd_var 0.52, LS:ls_restart_decay 0.17, LNS:graph_dec 0.13
+- mzzv11: LNS:rnd_cst 0.26, LNS:graph_dec 0.23, LNS:graph_var 0.23
+- neos-662469: full:core 0.17, LNS:rnd_var 0.16, LNS:rnd_cst 0.10
+- nursesched-medium-hint03: LNS:rnd_var 0.36, LS:ls_restart_decay 0.27, LNS:rins_lp 0.11
+- proteindesign122trx11p8: full:core 0.51, full:no_lp 0.27, full:quick_restart 0.18
+- splice1k1: full:no_lp 0.95, full:core 0.03, LNS:graph_var 0.01
+- square47: full:quick_restart 1.00
+- supportcase6: full:reduced_costs 0.40, LNS:rnd_cst 0.20, LNS:graph_dec 0.20
+- wachplan: 
+
+== 4 ワーカー (39 回、13 問)
+| 部品 | 改善の回数 | 改善量の取り分 (問題の和) | 最初の解 (問題の和) | 最後の解 (問題の和) |
+|---|---:|---:|---:|---:|
+| full:core | 70 | 1.50 | 0.67 | 2.00 |
+| full:no_lp | 102 | 1.12 | 1.33 | 1.00 |
+| full:default_lp | 24 | 0.86 | 0.33 | 2.00 |
+| LNS:rnd_var | 239 | 2.31 | 0.00 | 0.67 |
+| LS:fj_restart | 8 | 0.00 | 2.67 | 0.00 |
+| LS:fj_restart_perturb_obj | 8 | 0.00 | 2.67 | 0.00 |
+| LNS:rnd_cst | 245 | 0.91 | 0.00 | 1.67 |
+| LNS:graph_arc | 261 | 0.87 | 0.00 | 1.33 |
+| LS:fj_restart_compound_obj | 5 | 0.00 | 1.67 | 0.33 |
+| LNS:graph_var | 202 | 1.39 | 0.00 | 0.33 |
+| LNS:rens_pump | 4 | 0.00 | 1.33 | 0.33 |
+| LNS:graph_dec | 218 | 1.00 | 0.00 | 0.33 |
+| LNS:graph_cst | 216 | 0.31 | 0.00 | 1.00 |
+| LNS:rins_pump | 9 | 0.06 | 0.00 | 0.67 |
+| LS:fj_restart_decay_obj | 2 | 0.00 | 0.67 | 0.00 |
+| LS:ls_restart_decay_compound_perturb | 28 | 0.09 | 0.00 | 0.33 |
+| LS:fj_restart_decay_perturb_obj | 1 | 0.00 | 0.33 | 0.00 |
+| LS:fj_restart_obj | 1 | 0.00 | 0.33 | 0.00 |
+| LS:ls_restart_compound | 47 | 0.25 | 0.00 | 0.00 |
+| LS:ls_restart | 37 | 0.19 | 0.00 | 0.00 |
+| LS:ls_restart_decay | 38 | 0.05 | 0.00 | 0.00 |
+| LS:ls_restart_decay_compound | 36 | 0.04 | 0.00 | 0.00 |
+| LS:ls_restart_compound_perturb | 29 | 0.03 | 0.00 | 0.00 |
+| LS:ls_restart_perturb | 43 | 0.02 | 0.00 | 0.00 |
+| LS:ls_restart_decay_perturb | 22 | 0.01 | 0.00 | 0.00 |
+| LS:fj_restart_decay | 1 | 0.01 | 0.00 | 0.00 |
+
+問題ごとの改善量の取り分の上位 3:
+- 30n20b8: full:core 0.45, LNS:graph_var 0.32, LNS:graph_arc 0.10
+- comp07-2idx: LNS:rnd_var 0.29, full:core 0.27, LNS:rnd_cst 0.11
+- comp21-2idx: LNS:rnd_var 0.37, full:core 0.17, LNS:graph_arc 0.11
+- cryptanalysiskb128n5obj16: 
+- highschool1-aigio: LNS:rnd_var 0.61, LNS:rnd_cst 0.16, LNS:graph_dec 0.10
+- mzzv11: LNS:graph_var 0.37, LNS:graph_arc 0.18, full:core 0.14
+- neos-662469: LNS:rnd_var 0.21, full:core 0.20, LNS:graph_dec 0.13
+- nursesched-medium-hint03: LNS:rnd_var 0.27, LNS:graph_dec 0.19, full:core 0.12
+- proteindesign122trx11p8: LNS:graph_var 0.40, full:default_lp 0.17, LS:ls_restart 0.17
+- splice1k1: full:default_lp 0.50, full:no_lp 0.49, full:core 0.01
+- square47: full:no_lp 0.49, LNS:rnd_var 0.28, full:default_lp 0.19
+- supportcase6: LNS:rnd_cst 0.31, LNS:graph_dec 0.22, LNS:rnd_var 0.20
+- wachplan: 
+
+== 1 ワーカー (13 回、13 問)
+| 部品 | 改善の回数 | 改善量の取り分 (問題の和) | 最初の解 (問題の和) | 最後の解 (問題の和) |
+|---|---:|---:|---:|---:|
+| full:main | 154 | 9.00 | 11.00 | 11.00 |
+
+問題ごとの改善量の取り分の上位 3:
+- 30n20b8: full:main 1.00
+- comp07-2idx: full:main 1.00
+- comp21-2idx: full:main 1.00
+- cryptanalysiskb128n5obj16: 
+- highschool1-aigio: full:main 1.00
+- mzzv11: full:main 1.00
+- neos-662469: 
+- nursesched-medium-hint03: 
+- proteindesign122trx11p8: full:main 1.00
+- splice1k1: full:main 1.00
+- square47: full:main 1.00
+- supportcase6: full:main 1.00
+- wachplan: 
+

@@ -16,7 +16,7 @@
 pub struct SlackCol {
     /// 消去した列。
     pub var: usize,
-    /// 消去時の上下限 (どちらも有限)。
+    /// 消去時の上下限 (このモジュールではどちらも有限。[`super::fmelim`] の記録では無限もある)。
     pub lb: f64,
     pub ub: f64,
     /// 取り除く前の行: `(他の項, 右辺, x_j の係数)`、行は `Σ 他の項 + coeff * x_j <= rhs`。
@@ -40,7 +40,19 @@ impl SlackCol {
                 lo = lo.max(t);
             }
         }
-        let v = if lo <= hi { lo } else { 0.5 * (lo + hi) };
+        // 上下限が無限の列 ([`super::fmelim`] の記録) では、区間の有限の端を使う (両端とも無限なら 0)。
+        // 上下限が有限の列 (このモジュールの記録) では `lo` が有限なので、以前と同じ値になる
+        let v = if lo <= hi {
+            if lo.is_finite() {
+                lo
+            } else if hi.is_finite() {
+                hi.min(0.0)
+            } else {
+                0.0
+            }
+        } else {
+            0.5 * (lo + hi)
+        };
         x[self.var] = v.max(self.lb).min(self.ub);
     }
 }

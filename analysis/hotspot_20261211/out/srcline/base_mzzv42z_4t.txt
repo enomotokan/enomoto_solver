@@ -1,0 +1,81 @@
+標本 22850
+11.32% src/mip/domain.rs:1177  [<_core::mip::domain::Domain>::propagate_impl] <
+ 2.11% src/mip/domain.rs:1227  [<_core::mip::domain::Domain>::propagate_impl] <
+ 1.67% (_core の外) __memmove_avx512_unaligned_erms  [] <
+ 1.56% src/mip/domain.rs:1581  [tighten_le_row<core::iter::adapters::copied::Copied<core::slice::iter:] < <_core::mip::lcg::Engine>::run_under
+ 1.52% src/mip/domain.rs:762  [<_core::mip::domain::Domain>::update_activity_mark] <
+ 1.35% src/simplex/lu.rs:3909  [axpy] < <_core::simplex::lu::FtLu>::pair_r_u_permute_track
+ 1.18% src/mip/localmip.rs:154  [viol_at] < viol_at
+ 1.15% src/simplex/lu.rs:4583  [add] < add_tick
+ 1.13% src/mip/domain.rs:760  [<_core::mip::domain::Domain>::update_activity_mark] <
+ 1.11% src/mip/domain.rs:3057  [act_fin] < <_core::mip::domain::Domain>::update_activity_mark
+ 0.76% (_core の外) blas_thread_server  [] <
+ 0.75% src/mip/domain.rs:1601  [tighten_le_row<core::iter::adapters::copied::Copied<core::slice::iter:] < <_core::mip::lcg::Engine>::run_under
+ 0.71% src/mip/domain.rs:3057  [<_core::mip::lcg::Engine>::run_under] < tighten_le_row<core::iter::adapters::copied::Copie
+ 0.68% libmimalloc-sys-0.1.49/c_src/mimalloc/v3/src/alloc.c:50  [mi_page_malloc_zero] < _mi_page_malloc_zero
+ 0.67% src/simplex/lu.rs:7238  [<_core::simplex::lu::FtLu>::permute_out] <
+ 0.63% src/mip/domain.rs:777  [<_core::mip::domain::Domain>::update_activity_mark] <
+ 0.61% std:core/src/ptr/mod.rs:551  [core::slice::sort::unstable::quicksort::quicksort::<u32, <u32 as core:] < {closure#0}<u32, fn(&u32, &u32) -> bool>
+ 0.58% src/simplex/lu.rs:7242  [<_core::simplex::lu::FtLu>::permute_out] <
+ 0.54% (_core の外) __vdso_clock_gettime  [] <
+ 0.52% src/mip/domain.rs:1189  [<_core::mip::domain::Domain>::propagate_impl] <
+ 0.52% src/mip/domain.rs:?  [<_core::mip::domain::Domain>::update_activity_mark] <
+ 0.47% src/mip/domain.rs:1360  [propagate_row] < propagate_impl
+ 0.46% src/simplex/lu.rs:3887  [dot] < <_core::simplex::lu::FtLu>::pair_r_u_permute_track
+ 0.46% src/mip/fj.rs:372  [<_core::mip::fj::Fj>::do_move] <
+ 0.45% src/mip/localmip.rs:147  [bounds] < viol_at
+ 0.45% src/mip/localmip.rs:2012  [_core::mip::localmip::chain_move_fast::<_core::mip::localmip::St>::{cl] <
+ 0.43% src/mip/domain.rs:1580  [tighten_le_row<core::iter::adapters::copied::Copied<core::slice::iter:] < <_core::mip::lcg::Engine>::run_under
+ 0.42% src/simplex/slope_intercept_dual.rs:3197  [_core::simplex::slope_intercept_dual::residual_norm_affine] <
+ 0.42% src/simplex/lu.rs:3908  [axpy] < <_core::simplex::lu::FtLu>::pair_r_u_permute_track
+ 0.39% src/simplex/lu.rs:7140  [<_core::simplex::lu::FtLu>::pair_r_u_permute_tracked] <
+ 0.38% src/mip/domain.rs:1578  [tighten_le_row<core::iter::adapters::copied::Copied<core::slice::iter:] < <_core::mip::lcg::Engine>::run_under
+ 0.38% src/simplex/lu.rs:4804  [_core::simplex::lu::permute_btran_out_capture::<true>] <
+ 0.36% src/mip/fj.rs:363  [<_core::mip::fj::Fj>::do_move] <
+ 0.36% src/mip/localmip.rs:156  [viol_at] < viol_at
+ 0.35% (_core の外) __memset_avx512_unaligned_erms  [] <
+ 0.33% src/mip/domain.rs:?  [propagate_row] < propagate_impl
+ 0.33% std:core/src/ptr/mod.rs:642  [core::slice::sort::unstable::quicksort::quicksort::<u32, <u32 as core:] < {closure#0}<u32, fn(&u32, &u32) -> bool>
+ 0.33% std:core/src/ptr/mod.rs:642  [copy<u32>] < {closure#0}<u32, fn(&u32, &u32) -> bool>
+ 0.33% src/mip/domain.rs:1369  [propagate_row] < <_core::mip::domain::Domain>::propagate_impl
+ 0.33% src/mip/localmip.rs:2037  [_core::mip::localmip::chain_move_fast::<_core::mip::localmip::St>::{cl] <
+ 0.33% (_core の外) _raw_spin_unlock_irqrestore  [] <
+ 0.32% src/simplex/lu.rs:3909  [<_core::simplex::lu::FtLu>::pair_r_u_permute_tracked] < pair_r_u_permute_tracked
+ 0.32% src/simplex/lu.rs:3626  [<_core::simplex::lu::LuFactors>::l_transpose_scatter_rows] <
+ 0.32% src/mip/domain.rs:782  [<_core::mip::domain::Domain>::update_activity_mark] <
+ 0.31% src/simplex/slope_intercept_dual.rs:?  [_core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl:] <
+ 0.31% src/simplex/slope_intercept_dual.rs:6480  [_core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl:] <
+ 0.30% src/mip/domain.rs:1600  [tighten_le_row<core::iter::adapters::copied::Copied<core::slice::iter:] < <_core::mip::lcg::Engine>::run_under
+ 0.29% src/mip/domain.rs:2872  [row_tol] < propagate_row
+ 0.29% src/simplex/lu.rs:5647  [<_core::simplex::lu::FtLu>::u_transpose_sweep_track_live] <
+ 0.29% src/mip/domain.rs:1579  [<_core::mip::lcg::Engine>::run_under] < <_core::mip::lcg::Engine>::run_under
+ 0.28% src/simplex/lu.rs:7241  [<_core::simplex::lu::FtLu>::permute_out] <
+ 0.28% src/mip/domain.rs:1199  [<_core::mip::domain::Domain>::propagate_impl] <
+ 0.28% src/mip/domain.rs:1579  [tighten_le_row<core::iter::adapters::copied::Copied<core::slice::iter:] < <_core::mip::lcg::Engine>::run_under
+ 0.28% src/simplex/lu.rs:7133  [<_core::simplex::lu::FtLu>::pair_r_u_permute_tracked] <
+ 0.27% src/mip/localmip.rs:154  [_core::mip::localmip::chain_move_fast::<_core::mip::localmip::St>::{cl] < viol_at
+ 0.27% src/simplex/lu.rs:3887  [dot] < pair_r_u_permute_tracked
+ 0.27% src/mip/domain.rs:3057  [<_core::mip::domain::Domain>::update_activity_mark] < <_core::mip::domain::Domain>::update_activity_mark
+ 0.27% std:core/src/tuple.rs:195  [lt<u32, u32>] < call_mut<fn(&(u32, u32), &(u32, u32)) -> bool, (&(
+ 0.26% src/mip/domain.rs:1579  [tighten_le_row<core::iter::adapters::copied::Copied<core::slice::iter:] < propagate_le_row_tag<_core::simplex::mip_lp::TwoSt
+ 0.26% src/mip/domain.rs:3057  [act_fin] < tighten_le_row<core::iter::adapters::copied::Copie
+ 0.25% src/mip/domain.rs:1596  [tighten_le_row<core::iter::adapters::copied::Copied<core::slice::iter:] < <_core::mip::lcg::Engine>::run_under
+ 0.25% src/mip/domain.rs:2353  [<_core::mip::domain::Domain>::analyze_multi_bumps::{closure#16}] <
+ 0.25% std:core/src/slice/sort/unstable/quicksort.rs:312  [partition_lomuto_branchless_cyclic<u32, fn(&u32, &u32) -> bool>] < partition<u32, fn(&u32, &u32) -> bool>
+ 0.25% src/mip/domain.rs:1472  [<_core::mip::domain::Domain>::propose_upper] <
+ 0.25% libmimalloc-sys-0.1.49/c_src/mimalloc/v3/src/alloc.c:50  [mi_page_malloc_zero] < mi_theap_malloc_small_zero_nonnull
+ 0.25% src/mip/fj.rs:361  [<_core::mip::fj::Fj>::do_move] <
+ 0.24% src/mip/domain.rs:1336  [propagate_row] < <_core::mip::domain::Domain>::propagate_impl
+ 0.24% src/mip/localmip.rs:147  [_core::mip::localmip::chain_move_fast::<_core::mip::localmip::St>::{cl] < viol_at
+ 0.23% std:core/src/ptr/mod.rs:642  [core::slice::sort::unstable::quicksort::quicksort::<usize, <usize as c] < swap_if_less<usize, fn(&usize, &usize) -> bool>
+ 0.23% src/mip/domain.rs:1327  [row_sides] < <_core::mip::domain::Domain>::propagate_impl
+ 0.23% src/mip/fj.rs:354  [<_core::mip::fj::Fj>::do_move] <
+ 0.23% src/mip/localmip.rs:2006  [_core::mip::localmip::chain_move_fast::<_core::mip::localmip::St>::{cl] <
+ 0.23% std:core/src/ptr/mod.rs:551  [core::slice::sort::unstable::quicksort::quicksort::<usize, <usize as c] < {closure#0}<usize, fn(&usize, &usize) -> bool>
+ 0.23% src/simplex/lu.rs:5649  [<_core::simplex::lu::FtLu>::u_transpose_sweep_track_live] <
+ 0.23% src/simplex/lu.rs:3909  [axpy] < <_core::simplex::lu::FtLu>::solve_transpose_unit_w
+ 0.23% std:core/src/cmp.rs:2011  [cmp] < find_key_index<alloc::collections::btree::node::ma
+ 0.22% std:core/src/num/f64.rs:1224  [<f64>::to_bits] < <f64 as compiler_builtins::math::libm_math::suppor
+ 0.22% src/mip/domain.rs:757  [<_core::mip::domain::Domain>::update_activity_mark] < try_with<core::cell::Cell<u64>, _core::mip::domain
+ 0.22% src/mip/domain.rs:763  [<_core::mip::domain::Domain>::update_activity_mark] <
+ 0.22% src/mip/domain.rs:1200  [<_core::mip::domain::Domain>::propagate_impl] <

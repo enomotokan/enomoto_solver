@@ -20,7 +20,7 @@ SCIP 10.0.2 と HiGHS 1.15.1 は 11-17 の行 (analysis/vsscip_20261117・analys
 
 ```
 pip install maturin highspy==1.15.1 && pip install -e .     # 今の版 (この台本のコミットでビルド)
-sh analysis/final_20261118/setup_v019.sh                     # 0.1.9 を .v019env に
+sh analysis/final_20261118/setup_v019.sh <wheel>             # 0.1.9 を .v019env に (wheel は 1 回だけ pip download して各機械に渡す。PyPI から機械ごとに取らない)
 ```
 
 ## 集計 (summ.py)

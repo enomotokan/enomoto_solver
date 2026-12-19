@@ -311,6 +311,12 @@ fn kkt(e: &Err, w: f64) -> f64 {
 
 /// `min c^T x, A x = b, l <= x <= u` を PDLP で解く。
 pub fn solve_pdlp(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], opts: &PdlpOptions) -> PdlpResult {
+    solve_pdlp_from(a, b, c, l, u, opts, None)
+}
+
+/// [`solve_pdlp`] を、元の尺度の主・双対の点 `start = (x0, y0)` から始める (温かい開始。試作 `ENOMOTO_MIP_LMIP_CONTLP` の `p` が、
+/// 整数を固定した連続の LP を前の点から解き直すのに使う)。`None` なら [`solve_pdlp`] と同じ (主は 0 を境界に射影した点、双対は 0)
+pub fn solve_pdlp_from(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], opts: &PdlpOptions, start: Option<(&[f64], &[f64])>) -> PdlpResult {
     let t0 = Instant::now();
     let debug = env_str!("ENOMOTO_DEBUG_PDLP").is_some();
     let m = a.nrows();
@@ -320,8 +326,10 @@ pub fn solve_pdlp(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], opts:
     let nc = norm2(c);
     let proj = |j: usize, v: f64| v.max(s.l[j]).min(s.u[j]);
 
-    let mut x: Vec<f64> = (0..n).map(|j| proj(j, 0.0)).collect();
-    let mut y = vec![0.0; m];
+    let (mut x, mut y): (Vec<f64>, Vec<f64>) = match start {
+        Some((x0, y0)) if x0.len() == n && y0.len() == m => ((0..n).map(|j| proj(j, x0[j] / s.dc[j])).collect(), (0..m).map(|i| y0[i] / s.dr[i]).collect()),
+        _ => ((0..n).map(|j| proj(j, 0.0)).collect(), vec![0.0; m]),
+    };
     let mut ax = vec![0.0; m];
     let mut aty = vec![0.0; n];
     s.a.mul(&x, &mut ax);

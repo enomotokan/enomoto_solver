@@ -88,6 +88,7 @@ macro_rules! user_log {
 mod cancel;
 mod graph;
 mod log;
+mod memguard;
 mod interior_point;
 mod mip;
 mod model;

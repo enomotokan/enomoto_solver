@@ -194,10 +194,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     continue;
                 }
                 if self.dom.lo[j] > self.dom.global_lo[j] {
-                    self.dom.tighten_global(p, j, false, self.dom.lo[j]);
+                    self.tighten_global_here(j, false, self.dom.lo[j]);
                 }
                 if self.dom.up[j] < self.dom.global_up[j] {
-                    self.dom.tighten_global(p, j, true, self.dom.up[j]);
+                    self.tighten_global_here(j, true, self.dom.up[j]);
                 }
             }
         }
@@ -278,9 +278,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         for (j, at_lower, d, bound) in list {
             let (gl, gu) = (self.dom.global_lo[j], self.dom.global_up[j]);
             if at_lower {
-                self.dom.tighten_global(p, j, true, bound + gap / d);
+                self.tighten_global_here(j, true, bound + gap / d);
             } else {
-                self.dom.tighten_global(p, j, false, bound - gap / (-d));
+                self.tighten_global_here(j, false, bound - gap / (-d));
             }
             k += (self.dom.global_lo[j] > gl || self.dom.global_up[j] < gu) as usize;
         }

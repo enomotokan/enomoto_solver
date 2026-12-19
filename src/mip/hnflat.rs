@@ -14,8 +14,9 @@
 
 use super::problem::MipProblem;
 
+/// 書き直しを使うか (印が `0`・`off` 以外。文字 `k` ([`super::latk`]、既定で入る) だけのときは書き直さない)
 pub(crate) fn on() -> bool {
-    env_str!("ENOMOTO_MIP_HNFPRE_LAT").is_some_and(|v| v != "0")
+    env_str!("ENOMOTO_MIP_HNFPRE_LAT").is_some_and(|v| v != "0" && v != "off" && v.chars().any(|c| c != 'k'))
 }
 
 /// 書き直した問題と、元へ戻すための情報。
@@ -53,7 +54,7 @@ impl LatReform {
 
 /// 整数の行ベクトルの基底を LLL で簡約する (δ = 0.99、Gram–Schmidt は f64)。行の操作は整数のままなので、簡約の出来が
 /// 浮動小数の誤差で悪くなっても、結果は元の格子の基底 (単模な変換) のまま。溢れ・手間の上限で `None`。
-fn lll(b: &mut [Vec<i128>], max_steps: usize, deadline: std::time::Instant) -> Option<()> {
+pub(crate) fn lll(b: &mut [Vec<i128>], max_steps: usize, deadline: std::time::Instant) -> Option<()> {
     let n = b.len();
     if n <= 1 {
         return Some(());

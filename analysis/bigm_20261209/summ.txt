@@ -1,0 +1,98 @@
+# 大 M の条件つきの式の数え上げ (bigmscan2.py、元の問題)
+
+## P58 (58 問)
+
+- 大 M の行がある: 19 問 (非零の 1 割以上: 10 問)
+- 型ごとの問題の数 (行が 1 本でもある): gen_bnd 9、multi_bnd 5、prec_bnd 2、prec_unb 1、vub_bnd 10、vub_unb 2
+- 主な型 (行の数が最も多い型) ごとの問題の数: vub 12、prec 3、multi 2、gen 2
+- 境界より緩い M (係数の締めで縮む) がある: 3 問
+- 順序の選言の対 (prec の行が両向きにそろう列の対) がある: 2 問 (1 つの y で両向き 1 問、2 つの y 1 問、そのうち y_ij + y_ji の行がある 0 問)
+
+## lcgproof (19 問)
+
+- 大 M の行がある: 3 問 (非零の 1 割以上: 2 問)
+- 型ごとの問題の数 (行が 1 本でもある): gen_bnd 1、multi_bnd 1、vub_bnd 2
+- 主な型 (行の数が最も多い型) ごとの問題の数: vub 2、prec 0、multi 1、gen 0
+- 境界より緩い M (係数の締めで縮む) がある: 0 問
+- 順序の選言の対 (prec の行が両向きにそろう列の対) がある: 0 問 (1 つの y で両向き 0 問、2 つの y 0 問、そのうち y_ij + y_ji の行がある 0 問)
+
+## miplib240 (240 問)
+
+- 大 M の行がある: 101 問 (非零の 1 割以上: 65 問)
+- 型ごとの問題の数 (行が 1 本でもある): gen_bnd 24、gen_unb 13、multi_bnd 43、multi_unb 1、prec_bnd 20、prec_unb 8、vub_bnd 57、vub_unb 8
+- 主な型 (行の数が最も多い型) ごとの問題の数: vub 47、prec 16、multi 23、gen 15
+- 境界より緩い M (係数の締めで縮む) がある: 26 問
+- 順序の選言の対 (prec の行が両向きにそろう列の対) がある: 18 問 (1 つの y で両向き 9 問、2 つの y 10 問、そのうち y_ij + y_ji の行がある 1 問)
+
+## 大 M の行の非零が全体の 1 割以上の問題
+
+| 問題 | 集合 | 行 | 非零の割合 | 主な型 | 型の内訳 | 緩い M | 選言の対 (1 つの y / 2 つの y / 対の行あり) |
+|---|---|---|---|---|---|---|---|
+| neos-5107597-kakapo | miplib240 | 6384 | 99% | prec | prec_unb 6384 | 0 | 1596 (1596 / 0 / 0) |
+| mushroom-best | miplib240 | 8350 | 95% | gen | vub_bnd 226、gen_bnd 8124 | 0 | 0 (0 / 0 / 0) |
+| supportcase26 | P58,miplib240 | 792 | 95% | prec | prec_unb 792 | 0 | 396 (396 / 0 / 0) |
+| neos-1122047 | miplib240 | 47960 | 88% | prec | prec_unb 47960 | 0 | 0 (0 / 0 / 0) |
+| glass4 | miplib240 | 351 | 82% | gen | prec_bnd 48、prec_unb 82、gen_unb 221 | 48 | 33 (0 / 33 / 0) |
+| neos-1582420 | miplib240 | 10000 | 81% | vub | vub_bnd 10000 | 0 | 0 (0 / 0 / 0) |
+| proteindesign121hz512p9 | miplib240 | 222 | 75% | multi | multi_bnd 222 | 0 | 0 (0 / 0 / 0) |
+| proteindesign122trx11p8 | miplib240 | 186 | 75% | multi | multi_bnd 186 | 0 | 0 (0 / 0 / 0) |
+| neos-3004026-krka | miplib240 | 8320 | 60% | prec | prec_bnd 8320 | 0 | 4160 (0 / 4160 / 0) |
+| neos-4338804-snowy | miplib240 | 1260 | 60% | prec | prec_bnd 840、prec_unb 420 | 840 | 420 (0 / 420 / 0) |
+| neos-3046615-murg | miplib240 | 240 | 57% | prec | prec_unb 240 | 0 | 120 (0 / 120 / 120) |
+| gfd-schedulen180f7d50m30k18 | miplib240 | 243741 | 57% | prec | vub_bnd 36851、prec_bnd 206323、multi_bnd 567 | 57410 | 65242 (65238 / 4 / 0) |
+| neos-1456979 | P58,miplib240 | 6545 | 54% | prec | prec_bnd 6545 | 2475 | 1840 (0 / 1840 / 0) |
+| pg | miplib240 | 100 | 52% | multi | multi_bnd 100 | 0 | 0 (0 / 0 / 0) |
+| 30n20b8 | P58,miplib240 | 90 | 50% | multi | multi_bnd 90 | 60 | 0 (0 / 0 / 0) |
+| neos-848589 | miplib240 | 747 | 50% | gen | gen_unb 747 | 0 | 0 (0 / 0 / 0) |
+| p200x1188c | P58,miplib240 | 1188 | 50% | vub | vub_bnd 1188 | 0 | 0 (0 / 0 / 0) |
+| sp150x300d | P58,miplib240 | 300 | 50% | vub | vub_bnd 300 | 0 | 0 (0 / 0 / 0) |
+| neos-4532248-waihi | miplib240 | 83230 | 48% | multi | multi_bnd 83230 | 83218 | 0 (0 / 0 / 0) |
+| neos-4954672-berkel | miplib240 | 1022 | 47% | vub | vub_unb 672、gen_unb 350 | 0 | 0 (0 / 0 / 0) |
+| neos-4738912-atrato | miplib240 | 1100 | 46% | gen | vub_bnd 120、multi_bnd 62、gen_bnd 918 | 980 | 0 (0 / 0 / 0) |
+| traininstance2 | miplib240 | 5216 | 44% | prec | vub_bnd 28、prec_bnd 5088、multi_bnd 60、gen_bnd 40 | 21 | 2528 (2528 / 0 / 0) |
+| traininstance6 | miplib240 | 4101 | 44% | prec | vub_bnd 17、prec_bnd 4040、multi_bnd 32、gen_bnd 12 | 19 | 2013 (2013 / 0 / 0) |
+| neos-1171737 | miplib240 | 1170 | 42% | gen | gen_unb 1170 | 0 | 0 (0 / 0 / 0) |
+| beavma | P58 | 195 | 40% | vub | vub_bnd 195 | 0 | 0 (0 / 0 / 0) |
+| neos-4763324-toguru | miplib240 | 53130 | 40% | vub | vub_bnd 53130 | 0 | 0 (0 / 0 / 0) |
+| neos-1171448 | miplib240 | 2457 | 39% | gen | gen_unb 2457 | 0 | 0 (0 / 0 / 0) |
+| supportcase40 | miplib240 | 20200 | 39% | vub | vub_bnd 20200 | 0 | 0 (0 / 0 / 0) |
+| lectsched-5-obj | miplib240 | 15630 | 38% | gen | vub_bnd 102、prec_bnd 228、multi_bnd 1829、gen_bnd 13471 | 4841 | 57 (57 / 0 / 0) |
+| lotsize | miplib240 | 1195 | 36% | vub | vub_unb 1195 | 0 | 0 (0 / 0 / 0) |
+| rocI-4-11 | miplib240 | 4180 | 36% | vub | vub_bnd 2596、multi_bnd 1584 | 0 | 0 (0 / 0 / 0) |
+| piperout-08 | miplib240 | 6440 | 35% | vub | vub_bnd 6321、prec_bnd 14、multi_bnd 19、gen_bnd 86 | 270 | 7 (7 / 0 / 0) |
+| neos-3656078-kumeu | miplib240 | 9588 | 34% | vub | vub_bnd 8445、vub_unb 284、prec_unb 835、multi_bnd 24 | 7537 | 0 (0 / 0 / 0) |
+| neos-3754480-nidda | miplib240 | 200 | 34% | vub | vub_unb 100、prec_unb 100 | 0 | 0 (0 / 0 / 0) |
+| uccase9 | miplib240 | 29289 | 31% | vub | vub_bnd 20694、multi_bnd 8593、gen_bnd 2 | 0 | 0 (0 / 0 / 0) |
+| piperout-27 | miplib240 | 7341 | 31% | vub | vub_bnd 7224、prec_bnd 22、multi_bnd 17、gen_bnd 78 | 433 | 11 (11 / 0 / 0) |
+| neos-3627168-kasai | miplib240 | 658 | 31% | vub | vub_unb 560、gen_unb 98 | 0 | 0 (0 / 0 / 0) |
+| cbs-cta | miplib240 | 9256 | 29% | vub | vub_bnd 9256 | 0 | 0 (0 / 0 / 0) |
+| tr12-30 | miplib240 | 360 | 29% | vub | vub_unb 360 | 0 | 0 (0 / 0 / 0) |
+| fastxgemm-n2r6s0t2 | miplib240 | 2448 | 25% | vub | vub_bnd 2448 | 0 | 0 (0 / 0 / 0) |
+| exp-1-500-5-5 | P58,miplib240 | 250 | 25% | vub | vub_bnd 250 | 0 | 0 (0 / 0 / 0) |
+| graphdraw-domain | miplib240 | 214 | 25% | prec | prec_bnd 180、multi_bnd 34 | 180 | 90 (0 / 90 / 0) |
+| neos-5195221-niemur | miplib240 | 4752 | 24% | multi | multi_bnd 4752 | 4752 | 0 (0 / 0 / 0) |
+| csched007 | miplib240 | 50 | 24% | multi | multi_bnd 50 | 0 | 0 (0 / 0 / 0) |
+| csched008 | miplib240 | 50 | 23% | multi | multi_bnd 50 | 0 | 0 (0 / 0 / 0) |
+| neos-4300652-rahue | miplib240 | 20748 | 23% | vub | vub_bnd 20748 | 0 | 0 (0 / 0 / 0) |
+| unitcal_7 | miplib240 | 14078 | 23% | vub | vub_bnd 13406、gen_unb 672 | 0 | 0 (0 / 0 / 0) |
+| fhnw-binpack4-4 | miplib240 | 182 | 22% | prec | vub_bnd 26、prec_bnd 156 | 0 | 78 (0 / 78 / 0) |
+| fhnw-binpack4-48 | miplib240 | 1260 | 21% | prec | vub_bnd 70、prec_bnd 1190 | 0 | 595 (0 / 595 / 0) |
+| uccase12 | miplib240 | 40131 | 21% | vub | vub_bnd 31113、multi_bnd 9018 | 0 | 0 (0 / 0 / 0) |
+| sct2 | miplib240 | 691 | 21% | multi | vub_bnd 332、multi_bnd 346、gen_bnd 13 | 0 | 0 (0 / 0 / 0) |
+| supportcase7 | miplib240 | 945 | 21% | multi | vub_bnd 12、multi_bnd 516、gen_bnd 409、gen_unb 8 | 0 | 0 (0 / 0 / 0) |
+| supportcase33 | miplib240 | 14397 | 20% | prec | prec_bnd 14315、multi_bnd 82 | 14397 | 2265 (0 / 2265 / 0) |
+| radiationm40-10-02 | miplib240 | 31200 | 19% | vub | vub_bnd 15600、prec_bnd 15600 | 0 | 0 (0 / 0 / 0) |
+| radiationm18-12-05 | miplib240 | 7344 | 19% | vub | vub_bnd 3672、prec_bnd 3672 | 0 | 0 (0 / 0 / 0) |
+| neos-662469 | miplib240 | 328 | 18% | multi | multi_bnd 328 | 136 | 0 (0 / 0 / 0) |
+| neos-5114902-kasavu | miplib240 | 7644 | 17% | gen | gen_bnd 7644 | 0 | 0 (0 / 0 / 0) |
+| neos-5104907-jarama | miplib240 | 3696 | 17% | gen | gen_bnd 3696 | 0 | 0 (0 / 0 / 0) |
+| neos-5049753-cuanza | miplib240 | 3552 | 17% | gen | gen_bnd 3552 | 0 | 0 (0 / 0 / 0) |
+| atlanta-ip | miplib240 | 5941 | 15% | multi | vub_bnd 2090、multi_bnd 3851 | 0 | 0 (0 / 0 / 0) |
+| 10teams | P58,lcgproof | 40 | 15% | multi | multi_bnd 40 | 0 | 0 (0 / 0 / 0) |
+| blend2 | P58 | 93 | 14% | vub | vub_unb 85、gen_bnd 8 | 0 | 0 (0 / 0 / 0) |
+| momentum1 | miplib240 | 7013 | 14% | vub | vub_bnd 7013 | 0 | 0 (0 / 0 / 0) |
+| neos859080 | lcgproof,miplib240 | 80 | 12% | vub | vub_bnd 80 | 0 | 0 (0 / 0 / 0) |
+| sing44 | miplib240 | 15995 | 11% | vub | vub_bnd 15995 | 0 | 0 (0 / 0 / 0) |
+| binkar10_1 | P58,miplib240 | 170 | 11% | gen | gen_bnd 170 | 0 | 0 (0 / 0 / 0) |
+| sing326 | miplib240 | 14978 | 11% | vub | vub_bnd 14978 | 0 | 0 (0 / 0 / 0) |
+| neos-2746589-doon | miplib240 | 14824 | 11% | vub | vub_bnd 14824 | 14562 | 0 (0 / 0 / 0) |

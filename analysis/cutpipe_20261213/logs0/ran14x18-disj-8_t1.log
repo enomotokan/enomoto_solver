@@ -1,0 +1,15 @@
+HNFPRE: round 0 eq 32 int_eq 0 rat_skip 0 comps 0 done 0 gave_up 0 cols 0 rank 0 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: ROWDOM: 0 dominated sides of 447 rows (0 rows dropped, 0 ranged rows lose one side), 6089 pairs compared (0.006s)
+SEPPROF restarts 0 rounds 21 (ms/round): round 154.9 | face prep 0.0 face LP 0.0 (0 solves, 0 used) | pool 0.1 select 0.4 add_rows 0.2 LP 3.7 remove 0.2
+SEPPROF restarts 0   sep@cur 217.7: setup 0.1 rows 2.4 zerohalf 0.0 clique 0.0 implbd 0.0 path_highs 111.8 path 81.1 tab_select 0.0 tab_btran_agg 4.2 tab_gen 18.1 mcf 0.0 finish(in) 14.6 | raw 7360 fin 6931
+SEPPROF restarts 0   sep@face 0.0: setup 0.0 rows 0.0 zerohalf 0.0 clique 0.0 implbd 0.0 path_highs 0.0 path 0.0 tab_select 0.0 tab_btran_agg 0.0 tab_gen 0.0 mcf 0.0 finish(in) 0.0 | raw 0 fin 0
+SEPPROF restarts 0   tableau (parallel form, main thread) per round: btran 0.0 aggregate 0.0 send wait 0.0 drain wait 0.0 | rows 0
+SEPPROF restarts 0   generate_cuts (this thread) per round: calls 7535 mean nnz 249 substituted 7535 raw 350 | subst 25.4 cmir 131.3 extcover 0.3 flowcover 24.9
+SEPPROF restarts 0   cands/chosen per round: rows 9.2/2.3 (face 0.0/0.0, chosen mean nnz 18) path_highs 53.7/4.4 (face 0.0/0.0, chosen mean nnz 35) path 11.9/0.7 (face 0.0/0.0, chosen mean nnz 31) tableau 102.2/0.7 (face 0.0/0.0, chosen mean nnz 500)
+FACETIME root restarts 0 rounds 21: sep 3.07s (face 0.00s, 0 vertices), LP 0.08s, loop 5.07s, obj 3.4652794058e3
+MIP: RLPPU ROOTLPP: rounds 1, objective propagation would fix 0 (tightened 0), reduced costs of the current LP would fix 0, applied: fixed 0 (LP re-solves 0), cutoff 3.8949999961e3, thread 0
+MIP: MEMCAP: tid 0 limit 3820 MB peak rss 87 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: RCSTRONG: knapsack row (all threads, cumulative): calls 2, pruned 0, tightened 0, built 1 (mean length 121.0)
+LINLEARN_EXT: added 1 dup 0 conflicts 0 tightened 0 retargets 2 live 1 checked 0 bad 0
+{"status": "node_limit", "objective": 3895.0000000051, "bound": 3467.4828215636053, "nodes": 1, "time": 18.925063302000126}

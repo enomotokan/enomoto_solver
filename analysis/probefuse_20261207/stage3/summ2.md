@@ -1,0 +1,42 @@
+
+## 1T
+- binkar10_1: def opt 10.2, ENOMOTO_MIP_PRELCG=Pc opt 13.5, ENOMOTO_MIP_PRELCG=PcQ opt 13.0
+- drayage-25-23: def opt 0.8, ENOMOTO_MIP_PRELCG=Pc opt 2.1, ENOMOTO_MIP_PRELCG=PcQ opt 2.0
+- eil33-2: def opt 38.5, ENOMOTO_MIP_PRELCG=Pc tim 60.0, ENOMOTO_MIP_PRELCG=PcQ tim 60.0
+- fiber: def opt 1.3, ENOMOTO_MIP_PRELCG=Pc opt 1.6, ENOMOTO_MIP_PRELCG=PcQ opt 1.7
+- neos-960392: def opt 4.0, ENOMOTO_MIP_PRELCG=Pc opt 1.3, ENOMOTO_MIP_PRELCG=PcQ opt 1.3
+- neos8: def opt 4.1, ENOMOTO_MIP_PRELCG=Pc opt 2.9, ENOMOTO_MIP_PRELCG=PcQ opt 2.7
+- noswot: def opt 8.7, ENOMOTO_MIP_PRELCG=Pc opt 15.5, ENOMOTO_MIP_PRELCG=PcQ opt 13.1
+- qnet1: def opt 3.1, ENOMOTO_MIP_PRELCG=Pc opt 4.1, ENOMOTO_MIP_PRELCG=PcQ opt 4.3
+- roll3000: def opt 44.4, ENOMOTO_MIP_PRELCG=Pc opt 29.2, ENOMOTO_MIP_PRELCG=PcQ opt 29.0
+- rout: def opt 10.9, ENOMOTO_MIP_PRELCG=Pc opt 7.0, ENOMOTO_MIP_PRELCG=PcQ opt 7.7
+- 計 def: 解けた 42 / 58、時間の合計 1448 秒、幾何平均 (+1) 10.53 秒
+- 計 ENOMOTO_MIP_PRELCG=Pc: 解けた 40 / 58、時間の合計 1470 秒、幾何平均 (+1) 10.73 秒
+- 計 ENOMOTO_MIP_PRELCG=PcQ: 解けた 41 / 58、時間の合計 1463 秒、幾何平均 (+1) 10.69 秒
+- 目的値の食い違い: なし
+
+## 4T
+- 30n20b8: def opt 48.8, ENOMOTO_MIP_PRELCG=Pc tim 60.1, ENOMOTO_MIP_PRELCG=PcQ opt 32.0
+- air03: def opt 1.8, ENOMOTO_MIP_PRELCG=Pc opt 4.2, ENOMOTO_MIP_PRELCG=PcQ opt 3.7
+- dcmulti: def opt 1.1, ENOMOTO_MIP_PRELCG=Pc opt 1.0, ENOMOTO_MIP_PRELCG=PcQ opt 1.3
+- eil33-2: def opt 12.7, ENOMOTO_MIP_PRELCG=Pc opt 25.8, ENOMOTO_MIP_PRELCG=PcQ opt 26.1
+- h80x6320d: def opt 39.1, ENOMOTO_MIP_PRELCG=Pc opt 26.9, ENOMOTO_MIP_PRELCG=PcQ opt 41.0
+- markshare_4_0: def opt 2.6, ENOMOTO_MIP_PRELCG=Pc opt 3.4, ENOMOTO_MIP_PRELCG=PcQ opt 3.0
+- mas76: def opt 14.0, ENOMOTO_MIP_PRELCG=Pc opt 8.8, ENOMOTO_MIP_PRELCG=PcQ opt 10.1
+- mc11: def opt 12.4, ENOMOTO_MIP_PRELCG=Pc opt 19.7, ENOMOTO_MIP_PRELCG=PcQ opt 20.5
+- misc07: def opt 5.7, ENOMOTO_MIP_PRELCG=Pc opt 6.2, ENOMOTO_MIP_PRELCG=PcQ opt 7.6
+- neos-860300: def opt 11.1, ENOMOTO_MIP_PRELCG=Pc opt 14.8, ENOMOTO_MIP_PRELCG=PcQ opt 15.7
+- neos-911970: def opt 9.7, ENOMOTO_MIP_PRELCG=Pc opt 11.5, ENOMOTO_MIP_PRELCG=PcQ opt 14.3
+- neos5: def opt 25.7, ENOMOTO_MIP_PRELCG=Pc opt 32.1, ENOMOTO_MIP_PRELCG=PcQ opt 23.4
+- neos8: def opt 3.9, ENOMOTO_MIP_PRELCG=Pc opt 2.6, ENOMOTO_MIP_PRELCG=PcQ opt 2.7
+- noswot: def opt 6.5, ENOMOTO_MIP_PRELCG=Pc opt 6.9, ENOMOTO_MIP_PRELCG=PcQ opt 4.6
+- p200x1188c: def opt 2.0, ENOMOTO_MIP_PRELCG=Pc opt 1.3, ENOMOTO_MIP_PRELCG=PcQ opt 1.2
+- physiciansched6-2: def opt 16.2, ENOMOTO_MIP_PRELCG=Pc opt 16.4, ENOMOTO_MIP_PRELCG=PcQ opt 12.0
+- pk1: def opt 18.8, ENOMOTO_MIP_PRELCG=Pc opt 15.8, ENOMOTO_MIP_PRELCG=PcQ opt 13.8
+- qnet1: def opt 2.3, ENOMOTO_MIP_PRELCG=Pc opt 2.0, ENOMOTO_MIP_PRELCG=PcQ opt 1.7
+- rout: def opt 5.1, ENOMOTO_MIP_PRELCG=Pc opt 3.9, ENOMOTO_MIP_PRELCG=PcQ opt 3.4
+- timtab1: def opt 18.1, ENOMOTO_MIP_PRELCG=Pc opt 20.0, ENOMOTO_MIP_PRELCG=PcQ opt 14.6
+- 計 def: 解けた 48 / 58、時間の合計 983 秒、幾何平均 (+1) 6.85 秒
+- 計 ENOMOTO_MIP_PRELCG=Pc: 解けた 47 / 58、時間の合計 1010 秒、幾何平均 (+1) 7.04 秒
+- 計 ENOMOTO_MIP_PRELCG=PcQ: 解けた 48 / 58、時間の合計 980 秒、幾何平均 (+1) 6.85 秒
+- 目的値の食い違い: なし

@@ -196,7 +196,9 @@ pub fn tarjan_scc(adj: &[Vec<usize>]) -> Vec<Vec<usize>> {
 /// 「独立に処理してよい」の意味は用途による。正方で構造的に正則な行列なら各対角
 /// ブロックも正方・構造的正則で、ブロックごとに独立に LU 分解できる。一般の長方形・
 /// 階数落ち行列で行ごとの性質 (一次従属性など) を調べる用途での保証は
-/// `presolve::redundancy::dulmage_mendelsohn_blocks` の説明を参照。
+/// 限られる (以前は `presolve::redundancy` の階数判定の前処理に使い、「単独ブロックの行は従属になりえない」として
+/// 調べずに残していたが、行の少ない長方形の系で従属を見落とした (ns1644855) ため 2026-11-30 にやめた。現在は本番コードから使われていない)。
+#[allow(dead_code)]
 pub fn dulmage_mendelsohn_blocks(adj: &[Vec<usize>], n_cols: usize) -> Vec<Vec<usize>> {
     let n_rows = adj.len();
     let match_row = max_bipartite_matching(adj, n_cols);
@@ -271,6 +273,57 @@ pub fn dulmage_mendelsohn_blocks_topological(adj: &[Vec<usize>], n_cols: usize) 
         eprintln!("DM_SPLIT p={n_rows} matching_us={matching_us} remap_us={remap_us} tarjan_us={tarjan_us}");
     }
     Some((components, match_row))
+}
+
+/// 連結成分を求める union-find (LP の成分分解 [`crate::simplex`] と MIP の成分分解 `crate::mip::compsplit` で共用)。
+///
+/// 経路圧縮つきで、再帰しない (根まで辿ってから、通った節を根につなぎ直す)。再帰版は親の鎖の長さだけスタックを使い、
+/// 列あたりの非零の多い neos-3025225 (69,846 列) で鎖が数万段になり、Windows のスレッドのスタック (1 MB) を溢れて
+/// 異常終了していた (Linux でも `ulimit -s 1024` で再現)。
+pub struct Dsu {
+    parent: Vec<usize>,
+}
+
+impl Dsu {
+    /// `n` 個の要素がそれぞれ 1 つの成分をなす状態。
+    pub fn new(n: usize) -> Self {
+        Dsu { parent: (0..n).collect() }
+    }
+
+    /// `x` の成分の根。
+    pub fn find(&mut self, x: usize) -> usize {
+        let mut root = x;
+        while self.parent[root] != root {
+            root = self.parent[root];
+        }
+        let mut cur = x;
+        while self.parent[cur] != root {
+            let next = self.parent[cur];
+            self.parent[cur] = root;
+            cur = next;
+        }
+        root
+    }
+
+    /// `a` と `b` の成分を併合する (`a` の根を `b` の根につなぐ)。
+    pub fn union(&mut self, a: usize, b: usize) {
+        let (ra, rb) = (self.find(a), self.find(b));
+        if ra != rb {
+            self.parent[ra] = rb;
+        }
+    }
+
+    /// `keep(j)` の要素だけを成分ごとにまとめる (成分は根の番号の順、成分の中は番号の昇順)。
+    pub fn groups(&mut self, keep: impl Fn(usize) -> bool) -> Vec<Vec<usize>> {
+        let mut groups: std::collections::BTreeMap<usize, Vec<usize>> = std::collections::BTreeMap::new();
+        for j in 0..self.parent.len() {
+            if keep(j) {
+                let root = self.find(j);
+                groups.entry(root).or_default().push(j);
+            }
+        }
+        groups.into_values().collect()
+    }
 }
 
 #[cfg(test)]
@@ -480,5 +533,16 @@ mod tests {
             let want = max_bipartite_matching_recursive_reference(&adj, n_cols);
             assert_eq!(got, want, "adj={adj:?} n_cols={n_cols}");
         }
+    }
+
+    #[test]
+    fn dsu_groups_by_root_order() {
+        let mut d = Dsu::new(6);
+        d.union(0, 3);
+        d.union(4, 3);
+        d.union(1, 5);
+        // 成分は根の番号の順 (根は 3 と 5 と 2)、成分の中は番号の昇順。keep で外した要素は入れない
+        assert_eq!(d.groups(|_| true), vec![vec![2], vec![0, 3, 4], vec![1, 5]]);
+        assert_eq!(d.groups(|j| j != 4), vec![vec![2], vec![0, 3], vec![1, 5]]);
     }
 }

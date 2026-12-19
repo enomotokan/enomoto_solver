@@ -23,7 +23,7 @@
 //! 詳しい導出・経緯は改良履歴メモを参照。
 
 use crate::presolve::colsingleton::Substitution;
-use crate::sparse::{FaerCsr, SparseAccum, axpy_row, csr_from_rows, csr_rows};
+use crate::sparse::{FaerCsr, SparseAccum, axpy_row_safe, csr_from_rows, csr_rows};
 use crate::params::presolve::{SUBSTITUTION_PIVOT_RATIO, TOL};
 
 /// [`eliminate_free_variables`] の結果。
@@ -144,7 +144,7 @@ pub fn eliminate_free_variables(n: usize, a: &FaerCsr, b: &[f64], c: &[f64], lb:
             }
             let a_i2j = a_rows[i2].iter().find(|&&(k, _)| k == j).unwrap().1;
             let factor = a_i2j / coeff;
-            a_rows[i2] = axpy_row(&mut accum, &a_rows[i2], &pivot_row, factor, j, TOL);
+            a_rows[i2] = axpy_row_safe(&mut accum, &a_rows[i2], &pivot_row, factor, j, TOL, &lb[..], &ub[..], None);
             b[i2] -= factor * rhs_i;
         }
 
@@ -154,7 +154,7 @@ pub fn eliminate_free_variables(n: usize, a: &FaerCsr, b: &[f64], c: &[f64], lb:
                 continue;
             };
             let factor = a_i2j / coeff;
-            real_rows[i2] = axpy_row(&mut accum, &real_rows[i2], &pivot_row, factor, j, TOL);
+            real_rows[i2] = axpy_row_safe(&mut accum, &real_rows[i2], &pivot_row, factor, j, TOL, &lb[..], &ub[..], Some(&mut real_rhs[i2]));
             real_rhs[i2] -= factor * rhs_i;
         }
 
@@ -168,7 +168,7 @@ pub fn eliminate_free_variables(n: usize, a: &FaerCsr, b: &[f64], c: &[f64], lb:
             c[j] = 0.0;
         }
 
-        substitutions.push(Substitution { var: j, terms, rhs: rhs_i, coeff });
+        substitutions.push(Substitution::new(j, terms, rhs_i, coeff));
         eliminated[j] = true;
         a_rows.remove(best_i);
         b.remove(best_i);
@@ -224,7 +224,7 @@ pub fn eliminate_free_variables(n: usize, a: &FaerCsr, b: &[f64], c: &[f64], lb:
             c[j] = 0.0;
         }
 
-        substitutions.push(Substitution { var: j, terms, rhs: rhs_i, coeff });
+        substitutions.push(Substitution::new(j, terms, rhs_i, coeff));
         eliminated[j] = true;
         real_rows.remove(i);
         real_rhs.remove(i);

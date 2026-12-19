@@ -1,0 +1,72 @@
+== fuzz_tiny (t4): benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0
+THREADS-SEEN {4: 2}
+rc=0
+bad 0 of 400 time 4.7 (strict 9: 値の一致だけの以前の判定)
+== fuzz_highs (t4): scripts/mip_fuzz_vs_highs.py 300 0
+THREADS-SEEN {4: 2}
+rc=0
+bad 0 of 300 time 5.5
+== fuzz_objint (t4): analysis/objint_20261112/fuzz_objint.py 1000 0
+THREADS-SEEN {4: 2}
+rc=0
+bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 22 new step 100 new step and nodes>0 0 c range with width 26 c and nodes>0 1 time 71.9
+== fuzz_slack (t4): analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 0
+THREADS-SEEN {4: 2}
+rc=0
+done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+== fuzz_tiny2 (t4): benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 1000
+THREADS-SEEN {4: 2}
+rc=0
+bad 0 of 400 time 4.5 (strict 12: 値の一致だけの以前の判定)
+== fuzz_objint2 (t4): analysis/objint_20261112/fuzz_objint.py 1000 5000
+THREADS-SEEN {4: 2}
+rc=0
+bad 0 of 1000 status {'optimal': 971, 'infeasible': 29} with nodes>0 19 new step 95 new step and nodes>0 0 c range with width 27 c and nodes>0 0 time 61.4
+== fuzz_slack2 (t4): analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 5000
+THREADS-SEEN {4: 2}
+rc=0
+done 1000 (seeds 5000..5999): mismatches 0, HiGHS statuses {'Infeasible': 655, 'Unbounded': 4, 'Primal infeasible or unbounded': 101, 'Optimal': 240}
+== fuzz_bigbound (t4): scripts/mip_fuzz_bigbound.py 1000 0
+THREADS-SEEN {4: 4}
+rc=0
+bad 0 of 2000 (problems with a 9.2e17 bound 1748 ) time 33.6
+== fuzz_rcbig (t4): analysis/prelcg_20261206/fuzz_rcbig.py 1000 0 big
+THREADS-SEEN {4: 2}
+rc=0
+bad 0 of 1000 time 15.0
+== fuzz_clique (t4): scripts/mip_fuzz_clique.py 500 0
+THREADS-SEEN {4: 2}
+rc=0
+bad 0 of 500 time 19.9
+== fuzz_fixed_charge (t4): scripts/mip_fuzz_fixed_charge.py 500 0
+THREADS-SEEN {4: 2}
+rc=0
+bad 0 of 500 {'optimal': 363, 'infeasible': 137} time 7.0
+== fuzz_genlazy (t4): scripts/mip_fuzz_genlazy.py 500 0
+THREADS-SEEN {4: 2}
+rc=0
+bad 0 of 500 time 32.8
+== fuzz_symmetric (t4): scripts/mip_fuzz_symmetric.py 200 0
+THREADS-SEEN {4: 2}
+rc=0
+bad 0 of 200 time 6.8
+== fuzz_components (t4): scripts/mip_fuzz_components.py 200 0
+THREADS-SEEN {4: 2}
+rc=0
+bad 0 of 200 statuses {'optimal': 150, 'infeasible': 50} time 13.7
+== fuzz_mcf (t4): scripts/mip_fuzz_mcf.py 200 0
+THREADS-SEEN {4: 2}
+rc=0
+bad 0 of 200 {'optimal': 189, 'infeasible': 11} time 18.7
+== fuzz_eqlit (t4): analysis/eqlit_20261209/fuzz_eqlit.py 300 0
+THREADS-SEEN {4: 2}
+rc=0
+bad 0 of 300 status {'optimal': 246, 'infeasible': 54} problems with EQLIT runs 0 with equivalences 0 EQLIT {"runs": 0, "equiv": 0, "fixed": 0, "contradictions": 0, "clauses_rewritten": 0, "removed_taut": 0, "removed_dup": 0, "removed_subsumed": 0, "eq_rows": 0, "rows_rewritten": 0, "returned_equiv": 0, "returned_fixed": 0, "kept_inside": 0, "no_input": 0, "lines": 0} time 387.5
+== fuzz_domcol (t4): analysis/pregd_20261128/fuzz_domcol.py 2000 0
+THREADS-SEEN {4: 2}
+rc=0
+bad 0 of 2000 statuses {'Optimal': 2000} time 32.3
+== fuzz_symrestart (t4): analysis/knowstore_20261208/fuzz_symrestart.py 300 0
+THREADS-SEEN {4: 2}
+rc=0
+bad 0 of 300 with nodes 35 with restarts 13 restarts 18 dom at restarts (domcol, on sym, dualfix, on sym, orbitope rows partial, full, tie on sym, orbitope rows partial by ties, DOMSYM dropped domcol, dualfix) [0, 0, 826, 556, 271, 339, 0, 0, 0, 0] problems with dom on sym 13 with partial orbitope rows 2 with partial orbitope rows by ties 0 time 625.8

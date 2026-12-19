@@ -1,0 +1,65 @@
+<html><head><meta http-equiv="Content-Type" content="text/html; charset=windows-1252">
+<title></title>
+<meta name="generator" content="HTML::TextToHTML v2.25">
+</head> 
+<body>
+<pre><p>23 November 2026    =========================================================
+                    Open Source MIPFEAS Benchmark on the MIPLIB2017 Instances
+                    =========================================================
+                    Michael Bussieck, mbussieck@gams.com, assisted by NVIDIA
+</p></pre>
+<p>The 233 feasible benchmark instances of <a href="https://miplib.zib.de/">MIPLIB2017</a> have been used in this new benchmark. The goal is to determine how fast solvers find good feasible solutions in a given time
+as measured by the PRIMARY INTEGRAL which is defined as 
+  <math xmlns="http://www.w3.org/1998/Math/MathML" display="inline" displaystyle="true">
+    <mi>P(t)=</mi>
+    <msubsup>
+      <mo>&#8747;</mo>
+      <mn>0</mn>
+      <mi>T</mi>
+    </msubsup>
+    <mn>2</mn>
+    <mtext>&nbsp;if&nbsp;</mtext>
+    <mi>z(t)=</mi>
+    <mo>&#8734;,</mo>
+    <mn>1</mn>
+    <mtext>&nbsp;if&nbsp;</mtext>
+    <mi>z(t)</mi><msup><mi>z</mi><mi>*</mi></msup>
+    <mi>&lt;0</mi>
+    <mtext>&nbsp;else&nbsp;</mtext>
+    <mfrac>
+      <mrow>
+        <mi>|z(t)-</mi><msup><mi>z</mi><mi>*</mi></msup><mi>|</mi>
+      </mrow>
+      <mrow>
+        <mtext>max</mtext>
+		<mi>(|z(t)|,|</mi><msup><mi>z</mi><mi>*</mi></msup><mi>|,1)</mi>
+      </mrow>
+    </mfrac>
+    <mi>dt / T</mi>
+  </math>
+  where <math><msup><mi>z</mi><mo>*</mo></msup></math> is the optimal solution value, 
+  <math><mi>z(t)</mi></math> is the incumbent value at time <math><mi>t</mi></math>. For a detailed explanation there is a <a href="https://www.gams.com/blog/2026/03/expanding-the-focus-introducing-the-mipfeas-benchmark/">blog post on the GAMS web site</a>.
+</p>
+
+<br>The following codes were run through GAMS for T=600 seconds with default setting (including the thread parameter) on an NVIDIA DGX Spark, equipped with an ARM CPU (10 Cortex-X925 performance cores and 10 Cortex-A725 efficiency cores) and a GB10 120GB VRAM GPU. Cbc ran with threads=20 and SCIPConc with threads=10. The ReXi solver ran directly on the MPS instances with arguments <tt>--workers 10</tt> and <tt>--timelimit 600</tt>. A script has been used to convert the ReXi logs to tracefiles.<p>
+
+ CBC-2.10.13          <a href="https://github.com/coin-or/Cbc">CBC</a><br>
+ cuOpt-26.10          <a href="https://github.com/NVIDIA/cuopt">cuOpt</a><br>
+ HiGHS-1.16.0         <a href="https://github.com/ERGO-Code/HiGHS">HiGHS</a><br>
+ ReXi-Opt-26.10       <a href="https://rexi-opt.org/">ReXi</a><br>
+ SCIP(spx)-10.1.0     <a href="https://github.com/scipopt/scip">SCIP</a><br>
+ SCIPConc(spx)-11.0.0 <a href="https://www.scipopt.org/doc/html/CONCSCIP.php">SCIPConc</a><br>
+ This benchmark also includes the commercial solvers <a href="https://www.copt.de/">COPT (8.0.7)</a>, <a href="https://www.ibm.com/products/ilog-cplex-optimization-studio">CPLEX (22.2.0.0)</a>, and <a href="https://www.fico.com/en/products/fico-xpress-optimization">Xpress (10.0.0)</a>. While we cannot publish individual results, the vendors agreed to publish results in an aggregated form. So we present them as the virtual mean commercial solver (VMCS).<br>
+<p>
+</p><pre>
++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+solver                    cbc   cuopt   highs    rexi    scip scipconc    VMCS 
+Geom. Mean (sh=0.001)  0.0968  0.0088  0.0336  0.0103  0.0597   0.0168  0.0114 
+Geom. Mean [Scaled]   10.9847  1.0000  3.8093  1.1691  6.7724   1.9045  1.2976 
+Feasible found (#)        192     231     217     223     206      223     227 
+Proven Optimal (#)         80      82     140     113      84      115     184 
++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+
+</pre>
+</body>
+</html>

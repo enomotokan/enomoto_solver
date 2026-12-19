@@ -1,0 +1,125 @@
+== 種 1
+-- t1: cd が悪い 8, cd が良い 7, 両方 optimal, cd が速い (<1/1.2) 3, 両方 optimal, cd が遅い (>1.2 倍) 1, 両方 optimal, 同じくらい 4, 同じ 6 | PI 合計 def 1480.0 / cd 1254.2 (21 組)
+   cd の腕 (calls/improved): rins 1753/21, random 1756/42, graph 1746/49, crossover 1743/34, dins 1737/23
+-- t4: cd が悪い 6, cd が良い 11, 両方 optimal, cd が速い (<1/1.2) 2, 両方 optimal, cd が遅い (>1.2 倍) 1, 両方 optimal, 同じくらい 1, 同じ 5 | PI 合計 def 1444.8 / cd 1584.7 (22 組)
+   cd の腕 (calls/improved): rins 845/42, random 841/50, graph 841/53, crossover 834/56, dins 831/34
+-- 組ごと (def/cd)
+   CMS750_4 t1 time_limit/time_limit 306.0/329.0 PI 59.5/73.0 [cd が悪い] | cd の腕 rins 105/7 rand 105/7 grap 105/11 cros 105/2 dins 105/4 | 前回 def 306.0 / a 344.0
+   academictimetablesmall t1 time_limit/time_limit 244.0/41.0 PI 528.6/331.4 [cd が良い] | cd の腕 rins 46/0 rand 48/5 grap 46/0 cros 48/2 dins 45/0 | 前回 def 27.0 / a 32.0
+   academictimetablesmall t4 optimal/time_limit 0.0/20.0 PI 205.7/600.0 [cd が悪い] | cd の腕 rins 10/0 rand 10/0 grap 9/0 cros 9/0 dins 9/0 | 前回 def 36.0 / a 31.0
+   assign1-5-8 t1 time_limit/time_limit 212.00000000000003/212.00000000000003 PI 0.2/0.2 [同じ] | cd の腕 rins 39/0 rand 38/0 grap 38/0 cros 38/0 dins 38/0 | 前回 def 212.00000000000003 / a 212.00000000000003
+   assign1-5-8 t4 time_limit/time_limit 212.0/212.0 PI 0.0/0.0 [同じ] | cd の腕 rins 53/0 rand 53/1 grap 52/0 cros 52/0 dins 52/0 | 前回 def 212.0 / a 212.0
+   atlanta-ip t4 time_limit/time_limit 95.00961003581/93.00980718535 PI 29.1/19.5 [cd が良い] | cd の腕 rins 11/0 rand 11/1 grap 11/1 cros 11/1 dins 10/0 | 前回 def 94.00976588122 / a 96.00995899166
+   blp-ar98 t1 time_limit/time_limit 6250.9545536000005/6315.954867200001 PI 9.7/13.3 [cd が悪い] | cd の腕 rins 60/0 rand 60/5 grap 60/6 cros 60/4 dins 59/0 | 前回 def 6250.9545536000005 / a 6258.966463999999
+   blp-ar98 t4 time_limit/time_limit 6219.690532799998/6218.3133296 PI 9.2/8.0 [cd が良い] | cd の腕 rins 26/2 rand 27/6 grap 27/10 cros 26/4 dins 26/0 | 前回 def 6236.293716799999 / a 6277.533403200001
+   bppc4-08 t1 time_limit/time_limit 55.0/56.0 PI 10.1/15.7 [cd が悪い] | cd の腕 rins 21/0 rand 21/0 grap 20/0 cros 20/0 dins 20/0 | 前回 def 53.0 / a 54.0
+   bppc4-08 t4 time_limit/time_limit 53.0/53.0 PI 3.5/2.1 [同じ] | cd の腕 rins 22/0 rand 22/0 grap 22/0 cros 21/0 dins 21/0 | 前回 def 53.0 / a 53.0
+   brazil3 t1 time_limit/time_limit 161.0/179.0 PI 166.9/189.2 [cd が悪い] | cd の腕 rins 49/0 rand 50/2 grap 51/10 cros 50/2 dins 49/0 | 前回 def 147.0 / a 188.0
+   brazil3 t4 time_limit/time_limit 96.0/155.0 PI 258.0/276.2 [cd が悪い] | cd の腕 rins 19/3 rand 19/0 grap 20/5 cros 19/0 dins 19/1 | 前回 def 197.0 / a 156.0
+   cvs16r128-89 t1 time_limit/time_limit -97.0/-97.0 PI 5.0/5.4 [同じ] | cd の腕 rins 91/0 rand 92/2 grap 91/1 cros 91/1 dins 91/1 | 前回 def -97.0 / a -97.0
+   cvs16r128-89 t4 time_limit/time_limit -96.0/-97.0 PI 12.1/7.5 [cd が良い] | cd の腕 rins 33/0 rand 33/1 grap 32/0 cros 33/1 dins 32/0 | 前回 def -97.0 / a -97.0
+   gen-ip002 t1 time_limit/time_limit -4783.7333916/-4783.7333916 PI 0.1/0.1 [同じ] | cd の腕 rins 191/0 rand 191/0 grap 190/0 cros 190/0 dins 190/0 | 前回 def -4783.7333916 / a -4783.7333916
+   gen-ip002 t4 time_limit/optimal -4778.1844607/-4783.7333916 PI 0.9/0.1 [cd が良い] | cd の腕 rins 131/1 rand 130/0 grap 130/0 cros 130/1 dins 130/0 | 前回 def -4783.7333916 / a -4783.7333916
+   gen-ip054 t1 time_limit/time_limit 6840.9656417920005/6841.618386388 PI 0.7/0.7 [cd が悪い] | cd の腕 rins 553/2 rand 553/0 grap 552/1 cros 552/2 dins 552/0 | 前回 def 6847.251271676 / a 6847.251271676
+   gen-ip054 t4 optimal/optimal 時間 275/129 秒
+   germanrr t4 time_limit/time_limit 48199339.56700001/48278061.6748 PI 21.0/34.3 [cd が悪い] | cd の腕 rins 52/14 rand 52/13 grap 52/15 cros 52/24 dins 52/11 | 前回 def 48381262.4444 / a 50700603.02099999
+   irish-electricity t4 time_limit/time_limit 5932309.725638094/5057061.138458137 PI 192.5/123.9 [cd が良い] | cd の腕 rins 15/7 rand 14/7 grap 15/8 cros 14/7 dins 15/9 | 前回 def 4105455.989880857 / a 3759581.8409406105
+   map10 t1 time_limit/time_limit -476.0/-448.0 PI 132.4/139.3 [cd が悪い] | cd の腕 rins 9/0 rand 9/0 grap 8/0 cros 8/0 dins 8/0 | 前回 def -476.0 / a -453.0
+   map10 t4 time_limit/time_limit -470.0/-491.0 PI 39.3/24.4 [cd が良い] | cd の腕 rins 16/1 rand 15/1 grap 16/1 cros 15/0 dins 15/0 | 前回 def -468.0 / a -491.0
+   map16715-04 t1 time_limit/time_limit -80.00000000000087/-95.0 PI 109.0/74.2 [cd が良い] | cd の腕 rins 16/0 rand 16/1 grap 16/0 cros 16/0 dins 17/2 | 前回 def -72.00000000000013 / a -72.00000000000013
+   map16715-04 t4 time_limit/time_limit -92.00000000000051/-111.0 PI 110.9/18.8 [cd が良い] | cd の腕 rins 13/0 rand 13/0 grap 13/0 cros 13/0 dins 12/0 | 前回 def -111.00000000000009 / a -111.0
+   markshare_4_0 t1 optimal/optimal 時間 11/11 秒
+   mas74 t1 optimal/optimal 時間 495/348 秒
+   mas74 t4 optimal/optimal 時間 108/91 秒
+   mc11 t1 optimal/optimal 時間 64/85 秒
+   mik-250-20-75-4 t1 optimal/optimal 時間 16/18 秒
+   neos-1456979 t1 time_limit/time_limit 182.0/180.0 PI 72.4/40.9 [cd が良い] | cd の腕 rins 116/3 rand 117/6 grap 116/6 cros 116/6 dins 117/8 | 前回 def 184.0 / a 203.0
+   neos-1456979 t4 optimal/optimal 時間 265/498 秒
+   neos-2746589-doon t4 time_limit/time_limit 2419.7/2051.8 PI 155.3/141.2 [cd が良い] | cd の腕 rins 21/5 rand 22/12 grap 22/3 cros 22/11 dins 21/5 | 前回 def 2103.6 / a 2457.7
+   neos-4338804-snowy t1 time_limit/time_limit 1483.0/1479.0 PI 8.5/8.6 [cd が良い] | cd の腕 rins 91/3 rand 90/0 grap 90/2 cros 90/0 dins 90/0 | 前回 def 1476.9999999999968 / a 1477.999999999999
+   neos-4338804-snowy t4 time_limit/time_limit 1476.9999999999968/1476.9999999999977 PI 1.9/2.1 [同じ] | cd の腕 rins 53/0 rand 53/0 grap 53/0 cros 53/0 dins 54/2 | 前回 def 1476.9999999999966 / a 1477.0
+   neos-911970 t1 optimal/optimal 時間 90/42 秒
+   neos5 t1 optimal/optimal 時間 133/157 秒
+   noswot t1 optimal/optimal 時間 10/9 秒
+   proteindesign121hz512p9 t1 time_limit/time_limit 1506.0/1506.0 PI 3.6/3.5 [同じ] | cd の腕 rins 38/0 rand 39/2 grap 38/0 cros 38/0 dins 38/0 | 前回 def 1504.0 / a 1504.0
+   proteindesign121hz512p9 t4 time_limit/time_limit 1502.0/1504.0 PI 3.0/3.0 [cd が悪い] | cd の腕 rins 4/0 rand 4/0 grap 4/0 cros 3/0 dins 3/0 | 前回 def 1495.0 / a 1487.0
+   proteindesign122trx11p8 t1 time_limit/time_limit 1762.0/1763.0 PI 3.5/3.1 [cd が悪い] | cd の腕 rins 49/0 rand 49/0 grap 49/2 cros 48/0 dins 48/0 | 前回 def 1761.0 / a 1761.0
+   proteindesign122trx11p8 t4 time_limit/time_limit 1764.0/1759.0 PI 4.2/3.0 [cd が良い] | cd の腕 rins 41/0 rand 41/1 grap 41/0 cros 41/0 dins 40/0 | 前回 def 1761.0 / a 1763.0
+   ran14x18-disj-8 t1 time_limit/time_limit 3766.000000167041/3736.0000003666323 PI 12.6/8.7 [cd が良い] | cd の腕 rins 35/0 rand 35/0 grap 35/0 cros 34/0 dins 35/1 | 前回 def 3755.0000008564944 / a 3740.9999999851507
+   ran14x18-disj-8 t4 optimal/optimal 時間 495/370 秒
+   roi5alpha10n8 t1 time_limit/time_limit -31.207726052679998/-31.207726052679998 PI 129.0/124.9 [同じ] | cd の腕 rins 15/0 rand 15/1 grap 15/1 cros 15/0 dins 14/0 | 前回 def -31.207726052679998 / a -31.207726052679998
+   roi5alpha10n8 t4 time_limit/time_limit -38.304328351079995/-39.009309546489995 PI 148.3/140.6 [cd が良い] | cd の腕 rins 13/0 rand 13/1 grap 12/0 cros 12/0 dins 12/0 | 前回 def -47.85124734712999 / a -35.53757219519
+   splice1k1 t4 time_limit/time_limit -185.0/-181.0 PI 8.4/20.6 [cd が悪い] | cd の腕 rins 40/0 rand 40/0 grap 39/0 cros 39/0 dins 39/0 | 前回 def -181.0 / a -181.0
+   supportcase18 t1 time_limit/time_limit 50.0/50.0 PI 0.3/0.3 [同じ] | cd の腕 rins 38/0 rand 38/0 grap 38/0 cros 37/0 dins 37/0 | 前回 def 50.0 / a 50.0
+   supportcase18 t4 time_limit/time_limit 50.0/50.0 PI 0.1/0.1 [同じ] | cd の腕 rins 34/1 rand 34/0 grap 34/0 cros 33/0 dins 34/1 | 前回 def 50.0 / a 50.0
+   supportcase26 t1 time_limit/time_limit 1764.0178743456202/1772.5102968480683 PI 12.5/6.8 [cd が悪い] | cd の腕 rins 19/0 rand 19/0 grap 19/0 cros 19/0 dins 19/0 | 前回 def 1764.0178743456202 / a 1768.2640855968477
+   supportcase26 t4 time_limit/optimal 1745.124182346033/1745.1241823460698 PI 6.1/5.3 [同じ] | cd の腕 rins 16/0 rand 16/0 grap 16/1 cros 16/0 dins 16/0 | 前回 def 1745.1241823460698 / a 1745.1241823460698
+   timtab1 t1 optimal/optimal 時間 56/41 秒
+   traininstance2 t1 time_limit/time_limit 72680.0/72520.0 PI 15.3/17.1 [cd が良い] | cd の腕 rins 43/2 rand 43/4 grap 42/2 cros 43/5 dins 42/2 | 前回 def 75200.0 / a 72730.0
+   traininstance2 t4 time_limit/time_limit 73760.0/73480.0 PI 6.4/2.1 [cd が良い] | cd の腕 rins 21/0 rand 21/1 grap 21/0 cros 20/0 dins 21/1 | 前回 def 73070.0 / a 72700.0
+   trento1 t1 time_limit/time_limit 15419782.0/15315309.0 PI 199.9/197.8 [cd が良い] | cd の腕 rins 11/2 rand 11/4 grap 11/5 cros 10/5 dins 10/2 | 前回 def 15419782.0 / a 15211478.0
+   trento1 t4 time_limit/time_limit 5189487.0/5189691.0 PI 228.8/152.0 [cd が悪い] | cd の腕 rins 37/3 rand 37/3 grap 37/3 cros 38/4 dins 37/2 | 前回 def 5190151.0 / a 15210692.0
+== 種 2
+-- t1: cd が悪い 5, cd が良い 11, 両方 optimal, cd が速い (<1/1.2) 3, 両方 optimal, cd が遅い (>1.2 倍) 3, 両方 optimal, 同じくらい 2, 同じ 5, 比べになっていない 1 | PI 合計 def 1065.4 / cd 1263.8 (21 組)
+   cd の腕 (calls/improved): rins 1966/35, random 1966/43, graph 1961/48, crossover 1964/47, dins 1954/34
+-- t4: cd が悪い 6, cd が良い 9, 両方 optimal, cd が遅い (>1.2 倍) 2, 両方 optimal, 同じくらい 3, 同じ 6 | PI 合計 def 1289.2 / cd 1228.9 (21 組)
+   cd の腕 (calls/improved): rins 998/24, random 1002/53, graph 998/60, crossover 993/56, dins 987/24
+-- 組ごと (def/cd)
+   CMS750_4 t1 time_limit/time_limit 328.0/330.0 PI 31.6/49.5 [cd が悪い] | cd の腕 rins 149/15 rand 148/6 grap 149/13 cros 149/4 dins 148/13 | 前回 def 306.0 / a 344.0
+   academictimetablesmall t1 time_limit/time_limit 416.0/1464.0 PI 190.3/465.9 [cd が悪い] | cd の腕 rins 37/4 rand 38/2 grap 37/1 cros 38/3 dins 37/3 | 前回 def 27.0 / a 32.0
+   academictimetablesmall t4 time_limit/time_limit 32.0/34.0 PI 38.9/140.5 [cd が悪い] | cd の腕 rins 13/1 rand 13/1 grap 13/2 cros 13/0 dins 13/0 | 前回 def 36.0 / a 31.0
+   assign1-5-8 t1 time_limit/time_limit 212.0/212.00000000000003 PI 0.1/0.1 [同じ] | cd の腕 rins 79/0 rand 79/0 grap 78/0 cros 78/0 dins 78/0 | 前回 def 212.00000000000003 / a 212.00000000000003
+   assign1-5-8 t4 time_limit/time_limit 212.0/212.0 PI 0.0/0.0 [同じ] | cd の腕 rins 95/1 rand 95/0 grap 95/0 cros 95/1 dins 95/0 | 前回 def 212.0 / a 212.0
+   atlanta-ip t4 time_limit/time_limit 100.00955856339/99.0098048545 PI 67.6/81.6 [cd が良い] | cd の腕 rins 15/0 rand 15/8 grap 16/4 cros 15/7 dins 15/0 | 前回 def 94.00976588122 / a 96.00995899166
+   blp-ar98 t1 time_limit/time_limit 6273.983892799999/6265.816390400001 PI 9.3/10.0 [cd が良い] | cd の腕 rins 87/2 rand 87/5 grap 87/4 cros 88/6 dins 87/3 | 前回 def 6250.9545536000005 / a 6258.966463999999
+   blp-ar98 t4 time_limit/time_limit 6216.815568000001/6220.4955488000005 PI 12.4/11.4 [cd が悪い] | cd の腕 rins 32/1 rand 32/7 grap 32/2 cros 32/4 dins 33/2 | 前回 def 6236.293716799999 / a 6277.533403200001
+   bppc4-08 t1 time_limit/time_limit 54.0/54.0 PI 16.9/13.3 [同じ] | cd の腕 rins 37/0 rand 37/0 grap 37/0 cros 37/0 dins 37/0 | 前回 def 53.0 / a 54.0
+   bppc4-08 t4 time_limit/time_limit 52.999999946/53.0 PI 2.6/3.0 [同じ] | cd の腕 rins 12/0 rand 12/0 grap 12/0 cros 11/0 dins 11/0 | 前回 def 53.0 / a 53.0
+   brazil3 t1 time_limit/time_limit 210.0/204.0 PI 94.2/91.5 [cd が良い] | cd の腕 rins 47/0 rand 48/2 grap 48/10 cros 48/3 dins 47/0 | 前回 def 147.0 / a 188.0
+   brazil3 t4 time_limit/time_limit 148.0/144.0 PI 197.6/202.4 [cd が良い] | cd の腕 rins 19/0 rand 19/2 grap 20/5 cros 19/0 dins 19/0 | 前回 def 197.0 / a 156.0
+   cvs16r128-89 t1 time_limit/time_limit -97.0/-97.0 PI 8.2/8.3 [同じ] | cd の腕 rins 79/0 rand 79/3 grap 79/1 cros 79/2 dins 78/0 | 前回 def -97.0 / a -97.0
+   cvs16r128-89 t4 time_limit/time_limit -95.0/-97.0 PI 14.1/5.7 [cd が良い] | cd の腕 rins 31/0 rand 31/1 grap 31/0 cros 31/2 dins 30/0 | 前回 def -97.0 / a -97.0
+   gen-ip002 t1 time_limit/time_limit -4783.7333916/-4783.7333916 PI 0.2/0.2 [同じ] | cd の腕 rins 292/1 rand 292/0 grap 292/0 cros 292/0 dins 292/0 | 前回 def -4783.7333916 / a -4783.7333916
+   gen-ip002 t4 optimal/optimal 時間 502/452 秒
+   gen-ip054 t1 time_limit/time_limit 6847.251271676/6840.9656417920005 PI 0.7/0.3 [cd が良い] | cd の腕 rins 487/2 rand 487/1 grap 487/1 cros 487/1 dins 487/0 | 前回 def 6847.251271676 / a 6847.251271676
+   gen-ip054 t4 optimal/optimal 時間 164/151 秒
+   germanrr t4 time_limit/time_limit 47778988.71159999/48235999.14060004 PI 31.7/39.5 [cd が悪い] | cd の腕 rins 41/10 rand 41/9 grap 41/18 cros 41/19 dins 41/7 | 前回 def 48381262.4444 / a 50700603.02099999
+   irish-electricity t4 time_limit/time_limit 5549313.072237782/6550410.598504985 PI 131.9/164.1 [cd が悪い] | cd の腕 rins 10/1 rand 10/1 grap 10/1 cros 10/1 dins 9/1 | 前回 def 4105455.989880857 / a 3759581.8409406105
+   map10 t1 time_limit/time_limit -413.0/-409.00000000000017 PI 38.0/39.1 [cd が悪い] | cd の腕 rins 7/0 rand 7/0 grap 7/0 cros 7/0 dins 6/0 | 前回 def -476.0 / a -453.0
+   map10 t4 time_limit/time_limit -491.0/-491.0 PI 21.6/3.8 [同じ] | cd の腕 rins 6/0 rand 6/0 grap 6/0 cros 5/0 dins 5/0 | 前回 def -468.0 / a -491.0
+   map16715-04 t1 time_limit/time_limit -42.00000000000014/-63.0 PI 246.5/217.9 [cd が良い] | cd の腕 rins 29/0 rand 29/1 grap 28/0 cros 28/0 dins 29/1 | 前回 def -72.00000000000013 / a -72.00000000000013
+   map16715-04 t4 time_limit/time_limit -108.00000000000024/-111.00000000000007 PI 32.9/13.4 [cd が良い] | cd の腕 rins 15/0 rand 15/0 grap 15/0 cros 14/0 dins 14/0 | 前回 def -111.00000000000009 / a -111.0
+   markshare_4_0 t1 optimal/optimal 時間 0/0 秒
+   mas74 t1 optimal/optimal 時間 309/376 秒
+   mas74 t4 optimal/optimal 時間 92/106 秒
+   mc11 t1 optimal/optimal 時間 81/60 秒
+   mik-250-20-75-4 t1 optimal/optimal 時間 16/15 秒
+   neos-1456979 t1 time_limit/time_limit 183.0/178.0 PI 101.4/48.4 [cd が良い] | cd の腕 rins 146/4 rand 145/4 grap 145/6 cros 146/6 dins 146/6 | 前回 def 184.0 / a 203.0
+   neos-1456979 t4 optimal/optimal 時間 262/364 秒
+   neos-2746589-doon t4 time_limit/time_limit 2483.0/2188.7 PI 162.0/176.2 [cd が良い] | cd の腕 rins 20/2 rand 21/9 grap 20/8 cros 21/6 dins 21/7 | 前回 def 2103.6 / a 2457.7
+   neos-4338804-snowy t1 time_limit/time_limit 1477.9999999999966/1480.0 PI 5.7/7.1 [cd が悪い] | cd の腕 rins 103/3 rand 103/3 grap 104/3 cros 104/3 dins 103/1 | 前回 def 1476.9999999999968 / a 1477.999999999999
+   neos-4338804-snowy t4 time_limit/time_limit 1477.0/1471.0 PI 14.2/10.7 [cd が良い] | cd の腕 rins 45/1 rand 46/2 grap 46/1 cros 46/1 dins 45/0 | 前回 def 1476.9999999999966 / a 1477.0
+   neos-911970 t1 optimal/optimal 時間 28/37 秒
+   neos5 t1 optimal/optimal 時間 169/137 秒
+   noswot t1 optimal/optimal 時間 12/12 秒
+   proteindesign121hz512p9 t1 time_limit/time_limit 1508.0/1504.0 PI 5.3/3.8 [cd が良い] | cd の腕 rins 16/0 rand 17/1 grap 16/0 cros 16/0 dins 16/0 | 前回 def 1504.0 / a 1504.0
+   proteindesign121hz512p9 t4 time_limit/time_limit 1504.0/1504.0 PI 2.3/2.4 [同じ] | cd の腕 rins 6/0 rand 6/0 grap 6/0 cros 6/0 dins 5/0 | 前回 def 1495.0 / a 1487.0
+   proteindesign122trx11p8 t1 time_limit/time_limit 1758.0/1763.0 PI 3.7/4.9 [cd が悪い] | cd の腕 rins 62/0 rand 62/0 grap 62/2 cros 62/0 dins 62/0 | 前回 def 1761.0 / a 1761.0
+   proteindesign122trx11p8 t4 time_limit/time_limit 1759.0/1762.0 PI 3.3/3.7 [cd が悪い] | cd の腕 rins 57/0 rand 57/0 grap 56/0 cros 56/0 dins 56/0 | 前回 def 1761.0 / a 1763.0
+   ran14x18-disj-8 t1 time_limit/time_limit 3748.0000021024302/3712.00000004107 PI 9.0/7.6 [cd が良い] | cd の腕 rins 93/0 rand 93/1 grap 93/1 cros 93/2 dins 92/0 | 前回 def 3755.0000008564944 / a 3740.9999999851507
+   ran14x18-disj-8 t4 optimal/optimal 時間 280/371 秒
+   roi5alpha10n8 t1 time_limit/time_limit -29.536359616839995/-33.35115333092 PI 188.4/177.5 [cd が良い] | cd の腕 rins 6/0 rand 6/1 grap 5/1 cros 5/0 dins 5/0 | 前回 def -31.207726052679998 / a -31.207726052679998
+   roi5alpha10n8 t4 time_limit/time_limit -40.11359158641999/-42.61313314903 PI 164.3/158.6 [cd が良い] | cd の腕 rins 8/0 rand 8/2 grap 7/2 cros 7/0 dins 7/0 | 前回 def -47.85124734712999 / a -35.53757219519
+   splice1k1 t4 time_limit/time_limit -132.0/-141.0 PI 74.8/10.4 [cd が良い] | cd の腕 rins 32/0 rand 32/0 grap 31/0 cros 31/0 dins 31/0 | 前回 def -181.0 / a -181.0
+   supportcase18 t1 time_limit/time_limit 50.0/50.0 PI 0.5/0.6 [同じ] | cd の腕 rins 19/0 rand 19/0 grap 19/0 cros 19/0 dins 18/0 | 前回 def 50.0 / a 50.0
+   supportcase18 t4 time_limit/time_limit 50.0/50.0 PI 0.1/0.1 [同じ] | cd の腕 rins 34/0 rand 34/0 grap 34/0 cros 34/0 dins 33/0 | 前回 def 50.0 / a 50.0
+   supportcase26 t1 time_limit/time_limit 1768.2640855967654/1764.0178743455247 PI 12.4/7.1 [cd が良い] | cd の腕 rins 31/0 rand 31/2 grap 31/0 cros 31/0 dins 30/0 | 前回 def 1764.0178743456202 / a 1768.2640855968477
+   supportcase26 t4 optimal/time_limit 1745.1241823460698/1745.1241823460264 PI 7.4/11.6 [同じ] | cd の腕 rins 25/0 rand 25/0 grap 24/0 cros 24/0 dins 24/0 | 前回 def 1745.1241823460698 / a 1745.1241823460698
+   timtab1 t1 optimal/optimal 時間 62/101 秒
+   traininstance2 t1 time_limit/time_limit 74040.0/73580.0 PI 23.5/15.4 [cd が良い] | cd の腕 rins 34/0 rand 34/1 grap 34/0 cros 34/3 dins 34/4 | 前回 def 75200.0 / a 72730.0
+   traininstance2 t4 time_limit/time_limit 72400.0/73580.0 PI 3.3/13.6 [cd が悪い] | cd の腕 rins 18/0 rand 19/1 grap 19/1 cros 19/2 dins 19/1 | 前回 def 73070.0 / a 72700.0
+   trento1 t1 time_limit/time_limit 15216367.0/15214772.0 PI 79.4/95.4 [cd が良い] | cd の腕 rins 18/1 rand 19/5 grap 18/5 cros 18/9 dins 18/2 | 前回 def 15419782.0 / a 15211478.0
+   trento1 t4 time_limit/time_limit 5290359.0/5189609.0 PI 306.0/176.3 [cd が良い] | cd の腕 rins 25/1 rand 26/6 grap 25/8 cros 26/10 dins 25/4 | 前回 def 5190151.0 / a 15210692.0
+== 種 1,2 の和
+-- t1: cd が悪い 13, cd が良い 18, 両方 optimal, cd が速い (<1/1.2) 6, 両方 optimal, cd が遅い (>1.2 倍) 4, 両方 optimal, 同じくらい 6, 同じ 11, 比べになっていない 1 | PI 合計 def 2545.4 / cd 2518.0 (42 組・種)
+-- t4: cd が悪い 12, cd が良い 20, 両方 optimal, cd が速い (<1/1.2) 2, 両方 optimal, cd が遅い (>1.2 倍) 3, 両方 optimal, 同じくらい 4, 同じ 11 | PI 合計 def 2734.0 / cd 2813.7 (43 組・種)

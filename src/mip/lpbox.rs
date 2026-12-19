@@ -42,6 +42,10 @@ pub(crate) fn on(c: char) -> bool {
 impl<'a, L: MipLp> Solver<'a, L> {
     /// 根のカットのループの後に 1 回呼ぶ。暫定解が良くなったら真
     pub(super) fn lpbox_heur(&mut self) -> bool {
+        self.hs_run("lpbox_heur", |s| s.lpbox_heur_hs())
+    }
+
+    fn lpbox_heur_hs(&mut self) -> bool {
         let p = self.p;
         let t_all = Instant::now();
         let xl = self.lp.col_values();
@@ -97,7 +101,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
             let before: Vec<(f64, f64)> = (0..p.n).map(|j| (self.dom.lo[j], self.dom.up[j])).collect();
-            let ok = !self.dom.infeasible && self.dom.propagate(p);
+            let ok = !self.dom.infeasible && self.heur_propagate(pos, 'n');
             if ok {
                 let nprop = (0..p.n).filter(|&j| self.dom.lo[j] > before[j].0 || self.dom.up[j] < before[j].1).count();
                 boxed = Some((self.dom.lo.clone(), self.dom.up.clone(), nfix, nbox, nprop));
@@ -294,6 +298,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 根の丸めとダイブ (分数・係数・ベクトル長、暫定解があれば誘導) を回す ([`Self::lpbox_dives`] を使い回す。予算も同じ 0.05 × LP 反復 + 1000)。
     /// サブ MIP の中のダイブ (暫定解がない間だけ、誘導なし) と違い、丸めの成否によらず回す。暫定解が良くなったら真
     pub(super) fn rensdive(&mut self) -> bool {
+        self.hs_run("rensdive", |s| s.rensdive_hs())
+    }
+
+    fn rensdive_hs(&mut self) -> bool {
         let p = self.p;
         let xl = self.lp.col_values();
         if xl.len() < p.n {
@@ -322,7 +330,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
         }
-        let ok = !self.dom.infeasible && self.dom.propagate(p);
+        let ok = !self.dom.infeasible && self.heur_propagate(pos, 'n');
         let note = if ok {
             self.lpbox_dives(&xbar, pos, true)
         } else {

@@ -54,7 +54,7 @@ def feasible(lp, x, tol=1e-6):
         if a < l - tol * (1 + abs(l)) or a > u + tol * (1 + abs(u)): return False
     return True
 N = int(sys.argv[1]); s0 = int(sys.argv[2]) if len(sys.argv) > 2 else 0
-bad = 0; t0 = time.time(); st = {}
+bad = 0; refbad = 0; t0 = time.time(); st = {}
 for s in range(s0, s0 + N):
     lp = gen(s)
     hs, hv = highs(lp)
@@ -65,6 +65,9 @@ for s in range(s0, s0 + N):
         ok = os_ == "optimal" and abs(ov - hv) <= 1e-6 * (1 + abs(hv)) and feasible(lp, x)
     elif hs == "Infeasible":
         ok = os_ == "infeasible"
-    if not ok:
+    if not ok and hs == "Optimal" and os_ == "optimal" and ov < hv - 1e-6 * (1 + abs(hv)) and feasible(lp, x):
+        # 当方の方が良い値で、当方の解が元の行・境界・整数性を満たす: 比べ先 (HiGHS) の誤り。BAD に数えず分けて出す (種 2880、analysis/lrncut_20261210)
+        refbad += 1; print("REFBAD", s, hs, hv, os_, ov, flush=True)
+    elif not ok:
         bad += 1; print("BAD", s, hs, hv, os_, ov, flush=True)
-print(f"bad {bad} of {N} statuses {st} time {time.time() - t0:.1f}")
+print(f"bad {bad} of {N} statuses {st} time {time.time() - t0:.1f}" + (f" refbad {refbad}" if refbad else ""))

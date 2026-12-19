@@ -1,0 +1,99 @@
+#### ENOMOTO_MIP_THREADS=1 PRELCG=1q
+== fuzz_tiny: env ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0
+rc=0 葉の LP を解いた回 9
+Result: optimal, objective -7.12, best bound -7.12, gap 0.00%, nodes 0 (0.00s)
+bad 0 of 400 time 3.1 (strict 9: 値の一致だけの以前の判定)
+== fuzz_highs: env ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_vs_highs.py 300
+rc=0 葉の LP を解いた回 240
+Result: optimal, objective -78.37836523, best bound -78.37836523, gap 0.00%, nodes 0 (0.00s)
+bad 0 of 300 time 3.6
+== fuzz_objint: python3 analysis/objint_20261112/fuzz_objint.py 1000 0
+rc=0 葉の LP を解いた回 0
+bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 56 new step 102 new step and nodes>0 0 c range with width 26 c and nodes>0 0 time 42.8
+== fuzz_slack: python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 0
+rc=0 葉の LP を解いた回 0
+done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+== fuzz_tiny2: env ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 1000
+rc=0 葉の LP を解いた回 17
+Result: optimal, objective -18.64000127, best bound -18.64000127, gap 0.00%, nodes 0 (0.00s)
+bad 0 of 400 time 3.5 (strict 12: 値の一致だけの以前の判定)
+== fuzz_objint2: python3 analysis/objint_20261112/fuzz_objint.py 1000 5000
+rc=0 葉の LP を解いた回 0
+bad 0 of 1000 status {'optimal': 971, 'infeasible': 29} with nodes>0 44 new step 96 new step and nodes>0 0 c range with width 27 c and nodes>0 0 time 42.2
+== fuzz_slack2: python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 5000
+rc=0 葉の LP を解いた回 0
+done 1000 (seeds 5000..5999): mismatches 0, HiGHS statuses {'Infeasible': 655, 'Unbounded': 4, 'Primal infeasible or unbounded': 101, 'Optimal': 240}
+== fuzz_sym: python3 scripts/mip_fuzz_symmetric.py 300 0
+rc=0 葉の LP を解いた回 0
+Result: infeasible, objective -, best bound inf, gap -, nodes 0 (0.00s)
+bad 0 of 300 time 10.4
+== fuzz_sym2: python3 scripts/mip_fuzz_symmetric.py 100 1000 2
+rc=0 葉の LP を解いた回 0
+Result: infeasible, objective -, best bound inf, gap -, nodes 0 (0.00s)
+bad 0 of 100 time 2.4
+== fuzz_symdyn: python3 analysis/symdyn_20261110/fuzz_symdyn.py 300 0
+rc=0 葉の LP を解いた回 34
+Result: optimal, objective -15, best bound -15, gap 0.00%, nodes 0 (0.00s)
+bad 0 of 300 time 6.7 {'circcut': 36, 'knap': 32, 'graph': 39, 'maxcut': 41, 'bisect': 32, 'assign': 41, 'intrefl': 40, 'cutcover': 39}
+== fuzz_mcf: python3 scripts/mip_fuzz_mcf.py 300 0
+rc=0 葉の LP を解いた回 165
+Result: optimal, objective 220, best bound 220, gap 0.00%, nodes 0 (0.01s)
+bad 0 of 300 {'optimal': 282, 'infeasible': 18} time 23.0
+== fuzz_fc: python3 scripts/mip_fuzz_fixed_charge.py 300 0
+rc=0 葉の LP を解いた回 137
+Result: optimal, objective 15, best bound 15, gap 0.00%, nodes 0 (0.01s)
+bad 0 of 300 {'optimal': 214, 'infeasible': 86} time 2.9
+== fuzz_fc_big: python3 analysis/lcgleafq_20261207/fuzz_fc_big.py 100 0
+rc=0 葉の LP を解いた回 46
+Result: infeasible, objective -, best bound inf, gap -, nodes 0 (0.00s)
+bad 0 of 100 {'infeasible': 78, 'optimal': 22} time 20.4
+#### ENOMOTO_MIP_THREADS=4 PRELCG=1q
+== fuzz_tiny: env ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0
+rc=0 葉の LP を解いた回 10
+Result: optimal, objective -7.12, best bound -7.12, gap 0.00%, nodes 0 (0.00s)
+bad 0 of 400 time 2.6 (strict 9: 値の一致だけの以前の判定)
+== fuzz_highs: env ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_vs_highs.py 300
+rc=0 葉の LP を解いた回 232
+Result: optimal, objective -78.37836523, best bound -78.37836523, gap 0.00%, nodes 0 (0.00s)
+bad 0 of 300 time 5.0
+== fuzz_objint: python3 analysis/objint_20261112/fuzz_objint.py 1000 0
+rc=0 葉の LP を解いた回 0
+bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 245 new step 102 new step and nodes>0 2 c range with width 26 c and nodes>0 4 time 83.9
+== fuzz_slack: python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 0
+rc=0 葉の LP を解いた回 0
+done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+== fuzz_tiny2: env ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 1000
+rc=0 葉の LP を解いた回 17
+Result: optimal, objective -18.64000127, best bound -18.64000127, gap 0.00%, nodes 0 (0.00s)
+bad 0 of 400 time 2.9 (strict 12: 値の一致だけの以前の判定)
+== fuzz_objint2: python3 analysis/objint_20261112/fuzz_objint.py 1000 5000
+rc=0 葉の LP を解いた回 0
+bad 0 of 1000 status {'optimal': 971, 'infeasible': 29} with nodes>0 250 new step 96 new step and nodes>0 4 c range with width 27 c and nodes>0 3 time 84.9
+== fuzz_slack2: python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 5000
+rc=0 葉の LP を解いた回 0
+done 1000 (seeds 5000..5999): mismatches 0, HiGHS statuses {'Infeasible': 655, 'Unbounded': 4, 'Primal infeasible or unbounded': 101, 'Optimal': 240}
+== fuzz_sym: python3 scripts/mip_fuzz_symmetric.py 300 0
+rc=0 葉の LP を解いた回 0
+Result: infeasible, objective -, best bound inf, gap -, nodes 0 (0.00s)
+bad 0 of 300 time 9.6
+== fuzz_sym2: python3 scripts/mip_fuzz_symmetric.py 100 1000 2
+rc=0 葉の LP を解いた回 0
+Result: infeasible, objective -, best bound inf, gap -, nodes 0 (0.00s)
+bad 0 of 100 time 2.0
+== fuzz_symdyn: python3 analysis/symdyn_20261110/fuzz_symdyn.py 300 0
+rc=0 葉の LP を解いた回 36
+Result: optimal, objective -15, best bound -15, gap 0.00%, nodes 0 (0.00s)
+bad 0 of 300 time 6.8 {'circcut': 36, 'knap': 32, 'graph': 39, 'maxcut': 41, 'bisect': 32, 'assign': 41, 'intrefl': 40, 'cutcover': 39}
+== fuzz_mcf: python3 scripts/mip_fuzz_mcf.py 300 0
+rc=0 葉の LP を解いた回 161
+Result: optimal, objective 220, best bound 220, gap 0.00%, nodes 0 (0.02s)
+bad 0 of 300 {'optimal': 282, 'infeasible': 18} time 23.3
+== fuzz_fc: python3 scripts/mip_fuzz_fixed_charge.py 300 0
+rc=0 葉の LP を解いた回 151
+Result: optimal, objective 15, best bound 15, gap 0.00%, nodes 0 (0.01s)
+bad 0 of 300 {'optimal': 214, 'infeasible': 86} time 3.1
+== fuzz_fc_big: python3 analysis/lcgleafq_20261207/fuzz_fc_big.py 100 0
+rc=0 葉の LP を解いた回 33
+Result: infeasible, objective -, best bound inf, gap -, nodes 0 (0.00s)
+bad 0 of 100 {'infeasible': 78, 'optimal': 22} time 20.0
+全部一致 (既定の道筋は基準と同じ)

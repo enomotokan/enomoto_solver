@@ -1,0 +1,99 @@
+== smallcoef_t1: ENOMOTO_MIP_THREADS=1 ENOMOTO_MIP_REL_GAP=1e-9 python3 analysis/highsfix_20261211/fuzz_smallcoef.py 2000 0
+rc=0
+BAD 1912 Infeasible inf optimal -1494.0000000001999 feasible
+BAD 1918 Infeasible inf optimal 0.5999823587782865 feasible
+BAD 1932 Infeasible inf optimal -18.0 feasible
+BAD 1934 Infeasible inf optimal -470.0 feasible
+REFBAD 1954 Optimal 1021.9999990379971 optimal 1021.0002387701811
+bad 129 of 2000 statuses {'Optimal': 1870, 'Infeasible': 118, 'Solve error': 11, 'HiGHS crash': 1} time 58.8 refbad 40
+== tiny_t1: ENOMOTO_MIP_THREADS=1 ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0
+rc=0
+REFBAD 134 highs Infeasible inf ours optimal -28.59
+bad 0 of 400 time 4.7 (strict 29: 値の一致だけの以前の判定) refbad 1
+== highs_t1: ENOMOTO_MIP_THREADS=1 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_vs_highs.py 300
+rc=0
+HIGHSPY: 1.16.1
+bad 0 of 300 time 9.0
+== objint_t1: ENOMOTO_MIP_THREADS=1 python3 analysis/objint_20261112/fuzz_objint.py 1000 0
+rc=0
+bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 213 new step 95 new step and nodes>0 0 c range with width 19 c and nodes>0 1 time 86.4
+== slack_t1: ENOMOTO_MIP_THREADS=1 python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 0
+rc=0
+done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+== domcol_t1: ENOMOTO_MIP_THREADS=1 python3 analysis/pregd_20261128/fuzz_domcol.py 2000 0
+rc=0
+HIGHSPY: 1.16.1
+bad 0 of 0 time 0.0
+bad 0 of 2000 statuses {'Optimal': 2000} time 37.8
+== eqlit_t1: ENOMOTO_MIP_THREADS=1 python3 analysis/eqlit_20261209/fuzz_eqlit.py 300 0
+rc=0
+bad 0 of 300 status {'optimal': 246, 'infeasible': 54} problems with EQLIT runs 0 with equivalences 0 EQLIT {"runs": 0, "equiv": 0, "fixed": 0, "contradictions": 0, "clauses_rewritten": 0, "removed_taut": 0, "removed_dup": 0, "removed_subsumed": 0, "eq_rows": 0, "rows_rewritten": 0, "returned_equiv": 0, "returned_fixed": 0, "kept_inside": 0, "no_input": 0, "lines": 0} time 451.3
+== fc_t1: ENOMOTO_MIP_THREADS=1 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_fixed_charge.py 300 0
+rc=0
+HIGHSPY: 1.16.1
+bad 0 of 300 {'optimal': 214, 'infeasible': 86} time 5.4
+== bigbound_t1: ENOMOTO_MIP_THREADS=1 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_bigbound.py 300 0
+rc=0
+HIGHSPY: 1.16.1
+bad 0 of 600 (problems with a 9.2e17 bound 536 ) time 12.2
+== bigm_t1: ENOMOTO_MIP_THREADS=1 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_bigm.py 300 0
+rc=0
+HIGHSPY: 1.16.1
+bad 0 of 300 {'optimal': 279, 'infeasible': 21} ref_bad 0 time 21.6
+== sym2_t1: ENOMOTO_MIP_THREADS=1 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_symmetric.py 300 0 2
+rc=0
+HIGHSPY: 1.16.1
+bad 0 of 300 time 96.5
+== symrestart_t1: ENOMOTO_MIP_THREADS=1 python3 analysis/knowstore_20261208/fuzz_symrestart.py 200 0
+rc=0
+bad 0 of 200 with nodes 24 with restarts 0 restarts 0 dom at restarts (domcol, on sym, dualfix, on sym, orbitope rows partial, full, tie on sym, orbitope rows partial by ties, DOMSYM dropped domcol, dualfix) [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] problems with dom on sym 0 with partial orbitope rows 0 with partial orbitope rows by ties 0 time 598.2
+== smallcoef_t4: ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 analysis/highsfix_20261211/fuzz_smallcoef.py 2000 0
+rc=0
+BAD 1912 Infeasible inf optimal -1494.0000000001999 feasible
+BAD 1918 Infeasible inf optimal 0.5999823587782865 feasible
+BAD 1932 Infeasible inf optimal -18.0 feasible
+BAD 1934 Infeasible inf optimal -470.0 feasible
+REFBAD 1954 Optimal 1021.9999990379971 optimal 1021.0002387701811
+bad 133 of 2000 statuses {'Optimal': 1870, 'Infeasible': 118, 'Solve error': 11, 'HiGHS crash': 1} time 56.6 refbad 41
+== tiny_t4: ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0
+rc=0
+REFBAD 134 highs Infeasible inf ours optimal -28.59
+bad 0 of 400 time 4.3 (strict 29: 値の一致だけの以前の判定) refbad 1
+== highs_t4: ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_vs_highs.py 300
+rc=0
+HIGHSPY: 1.16.1
+bad 0 of 300 time 6.3
+== objint_t4: ENOMOTO_MIP_THREADS=4 python3 analysis/objint_20261112/fuzz_objint.py 1000 0
+rc=0
+bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 30 new step 93 new step and nodes>0 1 c range with width 19 c and nodes>0 0 time 48.7
+== slack_t4: ENOMOTO_MIP_THREADS=4 python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 0
+rc=0
+done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+== domcol_t4: ENOMOTO_MIP_THREADS=4 python3 analysis/pregd_20261128/fuzz_domcol.py 2000 0
+rc=0
+HIGHSPY: 1.16.1
+bad 0 of 0 time 0.0
+bad 0 of 2000 statuses {'Optimal': 2000} time 44.9
+== eqlit_t4: ENOMOTO_MIP_THREADS=4 python3 analysis/eqlit_20261209/fuzz_eqlit.py 300 0
+rc=0
+bad 0 of 300 status {'optimal': 246, 'infeasible': 54} problems with EQLIT runs 0 with equivalences 0 EQLIT {"runs": 0, "equiv": 0, "fixed": 0, "contradictions": 0, "clauses_rewritten": 0, "removed_taut": 0, "removed_dup": 0, "removed_subsumed": 0, "eq_rows": 0, "rows_rewritten": 0, "returned_equiv": 0, "returned_fixed": 0, "kept_inside": 0, "no_input": 0, "lines": 0} time 223.9
+== fc_t4: ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_fixed_charge.py 300 0
+rc=0
+HIGHSPY: 1.16.1
+bad 0 of 300 {'optimal': 214, 'infeasible': 86} time 6.2
+== bigbound_t4: ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_bigbound.py 300 0
+rc=0
+HIGHSPY: 1.16.1
+bad 0 of 600 (problems with a 9.2e17 bound 536 ) time 10.1
+== bigm_t4: ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_bigm.py 300 0
+rc=0
+HIGHSPY: 1.16.1
+bad 0 of 300 {'optimal': 279, 'infeasible': 21} ref_bad 0 time 17.9
+== sym2_t4: ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_symmetric.py 300 0 2
+rc=0
+HIGHSPY: 1.16.1
+bad 0 of 300 time 8.5
+== symrestart_t4: ENOMOTO_MIP_THREADS=4 python3 analysis/knowstore_20261208/fuzz_symrestart.py 200 0
+rc=0
+bad 0 of 200 with nodes 27 with restarts 0 restarts 0 dom at restarts (domcol, on sym, dualfix, on sym, orbitope rows partial, full, tie on sym, orbitope rows partial by ties, DOMSYM dropped domcol, dualfix) [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] problems with dom on sym 0 with partial orbitope rows 0 with partial orbitope rows by ties 0 time 321.5
+all-done

@@ -34,7 +34,7 @@
 //! 開発経緯・計測値は改良履歴メモを参照。
 
 use crate::presolve::colsingleton::Substitution;
-use crate::sparse::{FaerCsr, SparseAccum, axpy_row, csr_from_rows, csr_is_canonical, csr_rows};
+use crate::sparse::{FaerCsr, SparseAccum, axpy_row_safe, csr_from_rows, csr_is_canonical, csr_rows};
 use crate::params::presolve::{AGG_V2_MAX_CONSECUTIVE_FILLIN_FAILURES, MAX_CONSECUTIVE_FILLIN_FAILURES, MAX_FILLIN, SUBSTITUTION_PIVOT_RATIO, TOL};
 
 /// Aggregator の 1 回の呼び出し結果 (縮小後の問題と、事後復元用の代入列)。
@@ -339,7 +339,7 @@ pub fn eliminate_implied_free_columns_if_any(n: usize, a: &FaerCsr, b: &[f64], c
         for &i2 in &other_a {
             let a_i2j = a_rows[i2].iter().find(|&&(k, _)| k == j).unwrap().1;
             let factor = a_i2j / coeff;
-            a_rows[i2] = axpy_row(&mut accum, &a_rows[i2], &pivot_row, factor, j, TOL);
+            a_rows[i2] = axpy_row_safe(&mut accum, &a_rows[i2], &pivot_row, factor, j, TOL, &lb[..], &ub[..], None);
             // fill-in はピボット行の残り列にしか生じないので、その列の索引に追記。
             for &(k, _) in &terms {
                 a_col_idx[k].push(i2);
@@ -350,7 +350,7 @@ pub fn eliminate_implied_free_columns_if_any(n: usize, a: &FaerCsr, b: &[f64], c
         for &i2 in &other_g {
             let a_i2j = real_rows[i2].iter().find(|&&(k, _)| k == j).unwrap().1;
             let factor = a_i2j / coeff;
-            real_rows[i2] = axpy_row(&mut accum, &real_rows[i2], &pivot_row, factor, j, TOL);
+            real_rows[i2] = axpy_row_safe(&mut accum, &real_rows[i2], &pivot_row, factor, j, TOL, &lb[..], &ub[..], Some(&mut real_rhs[i2]));
             for &(k, _) in &terms {
                 g_col_idx[k].push(i2);
             }
@@ -368,7 +368,7 @@ pub fn eliminate_implied_free_columns_if_any(n: usize, a: &FaerCsr, b: &[f64], c
         }
 
         // 境界保存行は不要: `j` は implied-free なので復元値は箱の内側に入る。
-        substitutions.push(Substitution { var: j, terms, rhs: rhs_i, coeff });
+        substitutions.push(Substitution { var: j, terms, rhs: rhs_i, coeff, lb: lb[j], ub: ub[j] });
         col_eliminated[j] = true;
         row_deleted[row_idx] = true;
     }
@@ -576,7 +576,7 @@ pub fn eliminate_implied_free_columns_xrow(n: usize, a: &FaerCsr, b: &[f64], c: 
         for &i2 in &other_a {
             let a_i2j = a_rows[i2].iter().find(|&&(k, _)| k == j).unwrap().1;
             let factor = a_i2j / coeff;
-            a_rows[i2] = axpy_row(&mut accum, &a_rows[i2], &pivot_row, factor, j, TOL);
+            a_rows[i2] = axpy_row_safe(&mut accum, &a_rows[i2], &pivot_row, factor, j, TOL, &lb[..], &ub[..], None);
             b[i2] -= factor * rhs_i;
             // 行の内容が変わったので活動量キャッシュを無効化。
             row_activity[i2] = None;
@@ -584,7 +584,7 @@ pub fn eliminate_implied_free_columns_xrow(n: usize, a: &FaerCsr, b: &[f64], c: 
         for &i2 in &other_g {
             let a_i2j = real_rows[i2].iter().find(|&&(k, _)| k == j).unwrap().1;
             let factor = a_i2j / coeff;
-            real_rows[i2] = axpy_row(&mut accum, &real_rows[i2], &pivot_row, factor, j, TOL);
+            real_rows[i2] = axpy_row_safe(&mut accum, &real_rows[i2], &pivot_row, factor, j, TOL, &lb[..], &ub[..], Some(&mut real_rhs[i2]));
             real_rhs[i2] -= factor * rhs_i;
         }
 
@@ -598,7 +598,7 @@ pub fn eliminate_implied_free_columns_xrow(n: usize, a: &FaerCsr, b: &[f64], c: 
             c[j] = 0.0;
         }
 
-        substitutions.push(Substitution { var: j, terms, rhs: rhs_i, coeff });
+        substitutions.push(Substitution { var: j, terms, rhs: rhs_i, coeff, lb: lb[j], ub: ub[j] });
         col_eliminated[j] = true;
         row_deleted[row_idx] = true;
     }
@@ -702,6 +702,12 @@ fn tree2_intagg_def_only() -> bool {
 
 /// `ENOMOTO_AGG_PIVOT_COL` (既定で入れる、`=0` で切る): ピボットの比を列の側でも判定する。
 /// analysis/pcd_20261117 (P −4.1% [−8.9, −0.2]・M −3.9% [−10.0, +3.3]、解けた数 164→168) で既定にした。
+/// `ENOMOTO_AGG_SIZE2` (既定で入れる、2026-12-18、利用者の判断。`=0`・`off` で前の形): ピボット行か列の長さが 2 ならピボットの比を見ない
+/// (HiGHS の `aggregator` と同じ。analysis/typegap_20261214 の 3.2.7・3.2.10〜3.2.12 節)
+fn size2_on() -> bool {
+    env_def!("ENOMOTO_AGG_SIZE2", "1").is_some()
+}
+
 fn pivot_col_on() -> bool {
     env_def!("ENOMOTO_AGG_PIVOT_COL", "1").is_some()
 }
@@ -1056,7 +1062,11 @@ pub fn eliminate_implied_free_columns_v2_scaled(n: usize, a: &FaerCsr, b: &[f64]
                 }
                 return int_pivot_row(&a_rows[i], j, coeff, b[i], int_mask.as_ref().unwrap());
             }
-            coeff.abs() >= ratio * row_max
+            // `ENOMOTO_AGG_SIZE2` (既定で入れる、analysis/typegap_20261214 の候補 B): HiGHS の `aggregator` と同じく、ピボット行の長さか列の長さが 2 なら
+            // ピボット比を見ずに代入する (HiGHS は fill-in も見ない。規則を読んで自前で書いた)。turia の `C_k = Σ w x` (列は等式 1 本と
+            // ナップサック 1 本だけに出る) を、係数 1 対 行の最大 984 の比で落としていた
+            (size2_on() && (a_rows[i].len() == 2 || la.len() + lg.len() == 2))
+                || coeff.abs() >= ratio * row_max
                 || (!col_scale.is_empty() && piv_mag(j, coeff) >= ratio * row_max_u)
                 // `ENOMOTO_AGG_PIVOT_COL` (既定で入れる、analysis/prbsubst_20261117・pcd_20261117): HiGHS の `aggregator` と同じく、行の最大係数との比で
                 // 落ちても列 j の係数の最大との比で通れば認める (HiGHS は行と列の短い方から見て、だめならもう一方を見る。規則を読んで自前で書いた)。
@@ -1111,7 +1121,7 @@ pub fn eliminate_implied_free_columns_v2_scaled(n: usize, a: &FaerCsr, b: &[f64]
         let rhs_i = b[row_idx];
         for &i2 in &other_a {
             let factor = coef_of(&a_rows[i2], j) / coeff;
-            a_rows[i2] = axpy_row(&mut accum, &a_rows[i2], &pivot_row, factor, j, TOL);
+            a_rows[i2] = axpy_row_safe(&mut accum, &a_rows[i2], &pivot_row, factor, j, TOL, &lb[..], &ub[..], None);
             b[i2] -= factor * rhs_i;
             // 内容が変わったのでキャッシュを無効化し、新たに現れ得る列の索引へ追記。
             act_a[i2] = None;
@@ -1123,7 +1133,7 @@ pub fn eliminate_implied_free_columns_v2_scaled(n: usize, a: &FaerCsr, b: &[f64]
         }
         for &i2 in &other_g {
             let factor = coef_of(&real_rows[i2], j) / coeff;
-            real_rows[i2] = axpy_row(&mut accum, &real_rows[i2], &pivot_row, factor, j, TOL);
+            real_rows[i2] = axpy_row_safe(&mut accum, &real_rows[i2], &pivot_row, factor, j, TOL, &lb[..], &ub[..], Some(&mut real_rhs[i2]));
             real_rhs[i2] -= factor * rhs_i;
             act_g[i2] = None;
             for &(k, _) in &terms {
@@ -1140,7 +1150,7 @@ pub fn eliminate_implied_free_columns_v2_scaled(n: usize, a: &FaerCsr, b: &[f64]
             }
             c[j] = 0.0;
         }
-        substitutions.push(Substitution { var: j, terms, rhs: rhs_i, coeff });
+        substitutions.push(Substitution { var: j, terms, rhs: rhs_i, coeff, lb: lb[j], ub: ub[j] });
         row_deleted[row_idx] = true;
     }
 

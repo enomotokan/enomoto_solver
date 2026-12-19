@@ -1,0 +1,72 @@
+== fuzz_sym (APQ, 1T, scale 1)
+bad 0 of 200 time 27.8
+== fuzz_sym (APQ, 1T, scale 2)
+bad 0 of 200 time 133.0
+== fuzz_rcbig (APQ, 1T)
+bad 0 of 500 time 6.5
+== fuzz_tiny: env ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0
+rc=0
+Presolve: the problem is infeasible (0.00s)
+Result: optimal, objective -7.12, best bound -7.12, gap 0.00%, nodes 0 (0.01s)
+bad 0 of 400 time 3.7 (strict 9: 値の一致だけの以前の判定)
+== fuzz_highs: env ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_vs_highs.py 300
+rc=0
+Solving with the slope-intercept dual two-phase method
+Result: optimal, objective -78.37836523, best bound -78.37836523, gap 0.00%, nodes 0 (0.01s)
+bad 0 of 300 time 6.7
+== fuzz_objint: python3 analysis/objint_20261112/fuzz_objint.py 1000 0
+rc=0
+bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 343 new step 140 new step and nodes>0 2 c range with width 8 c and nodes>0 0 time 111.6
+== fuzz_slack: python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 0
+rc=0
+done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+== fuzz_tiny2: env ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 1000
+rc=0
+Solving with the slope-intercept dual two-phase method
+Result: optimal, objective -18.64000127, best bound -18.64000127, gap 0.00%, nodes 0 (0.00s)
+bad 0 of 400 time 3.7 (strict 12: 値の一致だけの以前の判定)
+== fuzz_objint2: python3 analysis/objint_20261112/fuzz_objint.py 1000 5000
+rc=0
+bad 0 of 1000 status {'optimal': 971, 'infeasible': 29} with nodes>0 336 new step 139 new step and nodes>0 3 c range with width 11 c and nodes>0 0 time 99.7
+== fuzz_slack2: python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 5000
+rc=0
+done 1000 (seeds 5000..5999): mismatches 0, HiGHS statuses {'Infeasible': 655, 'Unbounded': 4, 'Primal infeasible or unbounded': 101, 'Optimal': 240}
+== cargo test (ENOMOTO_MIP_PRELCG=APQ)
+rc=0
+test result: ok. 488 passed; 0 failed; 20 ignored; 0 measured; 0 filtered out; finished in 6.19s
+== fuzz_sym (APQ, 4T, scale 1)
+bad 0 of 200 time 6.6
+== fuzz_sym (APQ, 4T, scale 2)
+bad 0 of 200 time 8.1
+== fuzz_rcbig (APQ, 4T)
+bad 0 of 500 time 7.9
+== fuzz_tiny: env ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0
+rc=0
+Presolve: the problem is infeasible (0.00s)
+Result: optimal, objective -7.12, best bound -7.12, gap 0.00%, nodes 0 (0.01s)
+bad 0 of 400 time 4.2 (strict 9: 値の一致だけの以前の判定)
+== fuzz_highs: env ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_vs_highs.py 300
+rc=0
+Solving with the slope-intercept dual two-phase method
+Result: optimal, objective -78.37836523, best bound -78.37836523, gap 0.00%, nodes 0 (0.01s)
+bad 0 of 300 time 6.7
+== fuzz_objint: python3 analysis/objint_20261112/fuzz_objint.py 1000 0
+rc=0
+bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 19 new step 122 new step and nodes>0 0 c range with width 10 c and nodes>0 0 time 54.6
+== fuzz_slack: python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 0
+rc=0
+done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+== fuzz_tiny2: env ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 1000
+rc=0
+Solving with the slope-intercept dual two-phase method
+Result: optimal, objective -18.64000127, best bound -18.64000127, gap 0.00%, nodes 0 (0.01s)
+bad 0 of 400 time 5.1 (strict 12: 値の一致だけの以前の判定)
+== fuzz_objint2: python3 analysis/objint_20261112/fuzz_objint.py 1000 5000
+rc=0
+bad 0 of 1000 status {'optimal': 971, 'infeasible': 29} with nodes>0 21 new step 128 new step and nodes>0 0 c range with width 11 c and nodes>0 0 time 57.3
+== fuzz_slack2: python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 5000
+rc=0
+done 1000 (seeds 5000..5999): mismatches 0, HiGHS statuses {'Infeasible': 655, 'Unbounded': 4, 'Primal infeasible or unbounded': 101, 'Optimal': 240}
+== cargo test (ENOMOTO_MIP_PRELCG=APQ)
+rc=0
+test result: ok. 488 passed; 0 failed; 20 ignored; 0 measured; 0 filtered out; finished in 6.16s

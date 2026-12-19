@@ -1,0 +1,581 @@
+MIP: VUBAGG 0 columns x = y from variable upper bound rows (0.00s)
+MIP_FOLD: integer groups: 482 accepted, 0 rejected (V_R rows 2529; rejected for V_R 0, non-±1 0, TU 0; net true accepted by net 0 work 0 over 0, panics 0, cert fails 0)
+MIP_FOLD: n 4500 -> 3025, m 7029 -> 5554 (ints 4500 -> 3025, int groups 482 with 1957 cols, bip cols 0, bip rows 0, neg cols 0, absorbed 5554) in 0.029s
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: tightened 2525 coefficients (skipped 0 in rows redundant within tolerance), normalized 0 integer rows
+MIP: presolve: merged 12 parallel rows (12 new equations)
+MIP: presolve: rows 5554 -> 5046, free columns 3025 -> 2529, nonzeros 22778 -> 21266, postsolve steps 0 (parallel columns merged: 0 integer, 0 continuous)
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: rows 5046 -> 5034, free columns 2529 -> 2517, nonzeros 21266 -> 21242, postsolve steps 12 (parallel columns merged: 0 integer, 0 continuous)
+MIP: early probing: 64 probed, 6 of 2517 free columns fixed (0.00s), not used
+MIP:   VB01 (loose, best): 177 fixings, 4 backtracks, infeasible, fixing rate 0.35 (all columns 0.46)
+MIP:   VB01 (loose, worst): 28 fixings, 2 backtracks, infeasible, fixing rate 0.19 (all columns 0.32)
+MIP:   VB01 (tight): 40 fixings, 11 backtracks, fixing rate 0.40 (all columns 0.50)
+MIP:   VB01 (tight, best): 35 fixings, 5 backtracks, infeasible, fixing rate 0.19 (all columns 0.33)
+MIP: VB01 on the presolved problem: none (0.00s)
+MIP: VBCLQ e: before the LP probing: no solution (0.00s)
+MIP: LP probing pass 1: 749 candidates, 0 fixings (12 LPs, 2556 iters, 0.67s)
+MIP: LP probing: tried 6 columns, fixed 0, LP 0.0000000000e0 -> 0.0000000000e0 (12 LPs, 2556 iters, 0.67s, PREPAR 4 threads, 2 windows)
+MIP: LP probing: root LP 0.33s (3418 iters, size 29301), tried 6, fixed 0, basis passed false, total 5974 iters 0.67s, ticks first 4.161e8 children 1.805e9
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 400 rows: gain 24 in 0.02s (0.73s elapsed at the start)
+MIP: enumeration presolve (after probing): 16 rows, 103 solutions, 24 fixed, 0 bounds tightened, 0 equivalent pairs, 2 new conflict pairs (0.03s)
+MIP: probing: equivalence pass with implications: 20 pairs found (0.04s), not used
+MIP: probing: 2486 of 2517 binaries probed (1 passes), 44 fixed, 11 bounds tightened, 90672 implications (0.12s, cpu 0.00s, work 40356, pwork 41419718, chg 9632)
+MIP: probing: PREPAR 4 threads, 56 windows, 2454 of 2486 probes from the windows
+MIP: probing: 2 equivalent binary pairs
+MIP: probing: CLQPRB=g: the default probing found 44 fixed, 11 tightened, 2 equivalent pairs (0.12s); redoing it with the implications
+MIP: ENUM_ADAPT: enumeration (after probing): gain 24 of 3025 columns in 53.00s (0.73s elapsed): g 0.0079 c 72.4630 s -0.344 f 0.1158 -> continue
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 581 rows: gain 24 in 0.02s (0.86s elapsed at the start)
+MIP: enumeration presolve (after probing): 16 rows, 103 solutions, 24 fixed, 0 bounds tightened, 0 equivalent pairs, 0 new conflict pairs (0.03s)
+MIP: probing: equivalence pass with implications: 20 pairs found (0.04s), not used
+MIP: probing: 2486 of 2517 binaries probed (1 passes), 44 fixed, 11 bounds tightened, 102380 implications (0.12s, cpu 0.01s, work 749342, pwork 46518153, chg 233326)
+MIP: probing: 2 equivalent binary pairs
+MIP: probing: CLQPRB=s: gain ratio 1.000
+MIP: probing: CLQPRB=r: the implications found 44 fixed, 11 tightened, 2 equivalent pairs, not enough over the default; the default result is used
+MIP: ENUM_WHERE=loop: round 1: 44 fixed, 11 tightened, 2 new equivalent pairs, 2 new conflict pairs (0.24s)
+MIP: ENUM_ADAPT: loop round 1: gain 48 of 3025 columns in 106.00s (0.69s elapsed): g 0.0159 c 153.8681 s -0.344 f 0.1158 -> continue
+MIP: ENUM_ADAPT: enumeration (after probing): gain 24 of 3025 columns in 53.00s (0.86s elapsed): g 0.0079 c 61.6962 s -0.344 f 0.1158 -> continue
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 579 rows: gain 0 in 0.02s (0.96s elapsed at the start)
+MIP: enumeration presolve (after probing): 16 rows, 93 solutions, 0 fixed, 0 bounds tightened, 3 equivalent pairs, 6 new conflict pairs (0.03s)
+MIP: probing: equivalence pass with implications: 42 pairs found (0.06s), not used
+MIP: probing: 2439 of 2439 binaries probed (1 passes), 5 fixed, 0 bounds tightened, 92898 implications (0.12s, cpu 0.00s, work 25572, pwork 24146694, chg 5947)
+MIP: probing: PREPAR 4 threads, 28 windows, 2439 of 2439 probes from the windows
+MIP: probing: 16 equivalent binary pairs
+MIP: ENUM_WHERE=loop: round 2: 5 fixed, 0 tightened, 14 new equivalent pairs, 6 new conflict pairs (0.36s)
+MIP: ENUM_ADAPT: loop round 2: gain 5 of 3025 columns in 50.00s (0.93s elapsed): g 0.0017 c 53.6568 s -1.000 f 0.0007 -> continue
+MIP: ENUM_ADAPT: enumeration (after probing): gain 0 in 50.00s (0.96s elapsed) -> stop
+MIP: probing: equivalence pass with implications: 42 pairs found (0.04s), not used
+MIP: probing: 2434 of 2434 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 93358 implications (0.07s, cpu 0.00s, work 0, pwork 23109571, chg 0)
+MIP: probing: PREPAR 4 threads, 21 windows, 2434 of 2434 probes from the windows
+MIP: probing: 14 equivalent binary pairs
+MIP: ENUM_WHERE=loop: round 3: 0 fixed, 0 tightened, 1 new equivalent pairs, 0 new conflict pairs (0.43s)
+MIP: ENUM_ADAPT: loop round 3: gain 0 in 0.00s (1.05s elapsed) -> stop
+MIP: presolve again after probing (round 1)
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: tightened 76 coefficients (skipped 0 in rows redundant within tolerance), normalized 0 integer rows
+MIP: presolve: merged 10 parallel rows (10 new equations)
+MIP: presolve: rows 5034 -> 4880, free columns 2434 -> 2434, nonzeros 21242 -> 20418, postsolve steps 0 (parallel columns merged: 0 integer, 0 continuous)
+MIP: ENUM_ADAPT: enumeration (after probing): gain 0 in 50.00s (0.96s elapsed) -> stop
+MIP: probing: equivalence pass with implications: 36 pairs found (0.04s), not used
+MIP: probing: 2434 of 2434 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 93353 implications (0.07s, cpu 0.00s, work 0, pwork 40658063, chg 0)
+MIP: probing: PREPAR 4 threads, 21 windows, 2434 of 2434 probes from the windows
+MIP: probing: 14 equivalent binary pairs
+MIP: ENUM_WHERE=loop: round 1: 0 fixed, 0 tightened, 14 new equivalent pairs, 0 new conflict pairs (0.07s)
+MIP: ENUM_ADAPT: loop round 1: gain 0 in 0.00s (1.13s elapsed) -> stop
+MIP: presolve: 0 dominated binaries fixed (0.01s)
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: tightened 1 coefficients (skipped 0 in rows redundant within tolerance), normalized 0 integer rows
+MIP: presolve: merged 1 parallel rows (0 new equations)
+MIP: presolve: rows 4894 -> 4866, free columns 2434 -> 2422, nonzeros 20446 -> 20384, postsolve steps 12 (parallel columns merged: 0 integer, 0 continuous)
+MIP: ENUM_ADAPT: enumeration (after probing): gain 0 in 50.00s (0.96s elapsed) -> stop
+MIP: probing: equivalence pass with implications: 4 pairs found (0.04s), not used
+MIP: probing: 2422 of 2422 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 92896 implications (0.08s, cpu 0.00s, work 0, pwork 40482122, chg 0)
+MIP: probing: PREPAR 4 threads, 21 windows, 2422 of 2422 probes from the windows
+MIP: probing: 0 equivalent binary pairs
+MIP: ENUM_WHERE=loop: round 1: 0 fixed, 0 tightened, 0 new equivalent pairs, 0 new conflict pairs (0.08s)
+MIP: presolve: 0 dominated binaries fixed (0.02s)
+MIP: presolve again after probing: rows 5034 -> 4866 (less than 10% fewer), the result is not used
+MIP: presolve: sparsified 0 rows (late)
+MIP: sparsify-late stats m 5034 n 3025 bincols 2434 changed 0 binonly 0 shrunk<=1 0 nnz 21242 -> 21242 gate 0.000 (f 0.000 b 0.000)
+MIP: presolve: DUALEQ made 0 rows equations (0 with two columns) (late, 0.00s)
+HNFPRE: round 0 eq 0 int_eq 0 rat_skip 0 comps 0 done 0 gave_up 0 cols 0 rank 0 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+CUTMIX clique edges total 52113 rows 7755 implonly 44358 implpairs 93358 bin 2434
+MIP: clique extension: 0 rows extended, 0 nonzeros added, 0 columns fixed, 0 duplicate and 0 dominated rows removed (52113 edges, 0.01s)
+MIP: ROWCLEAN: dropped 144 of 5034 rows implied by the column bounds (0.000s)
+MIP: symmetry: SYMSIGN true SYMSCALE false: flipped 0, scaled 0, tie rows doubled 0 of 4890 rows for the detection
+MIP: symmetry: refinement 0.00s, work 197012 (ENOMOTO_MIP_HO6_SYMWORK: not counted in the caps)
+MIP: symmetry: SYMPRE probe: 15 cells, 15 done as orbits, 23 probes, 23 generators (0.030s)
+MIP: symmetry: refinements stopped by the iteration cap 0 of 39 (ENOMOTO_MIP_HO6_SYMREFINE true)
+MIP: symmetry: PPLEX: 0 of 9 components upgraded, 0 packing orbisacks (0 rows) from 0 generators and 0 new involutions (0.00s)
+MIP: symmetry: orbital fixing with 9 of 23 generators
+MIP: symmetry: ORBPP 0 of 6 orbitopes static (packing, >= 3 rows, >= 10 columns), fixed 0 columns to 0
+MIP: symmetry: 6 full orbitopes (1x3, 1x4, 1x3, 1x3, 1x4, 1x3)
+MIP: symmetry: 23 generators, 15 orbits on 38 columns, 0 lex-leader rows (0.04s, work 854944, search 0, verify 657432, detect 0.04s, refine 0.01s, log work 1341384)
+MIP: objective step with implied integers: Some(1.0) (without: Some(1.0)); costed non-integer columns 0 (e.g. [])
+MIP: OBJINT c: lattice Some(ObjLat { s: 1.0, base: 0.0, m: 0.0, mm: 1e-9 }) (offset 0.0000000000e0), step Some(1.0)
+MIP: root LP basis from the presolve LP probing: none
+MIP: solving the root LP (0.00s)
+MIP: ENUM_ADAPT s: stopped the enumeration after 16 of 400 rows: gain 0 in 0.03s (0.09s elapsed at the start)
+MIP: root LP 0.0000000000e0 (1686 iters, 0.38s)
+MIP: root LP size: rows 4890, free columns 2434, nonzeros 20438
+MIP: root LP work: 0.297675 tick-s (1686 iters, 0.382s)
+CUTMIX types restarts 0 m 4890 n 2434 vbrow 0.000 vbcol 0.000 fc 0 fcnode 0 cont 0.000 genint 0.000 knap 0.498 knaptight 0.090 knapgub 0.000 knapgubcol 0.000 mixknap 0.498 setp 0.502 introw 0.502 intsmall 0.502 flow 0.000
+MIP: clique graph: 52113 edges (7755 from rows, probing implications 93358)
+CLQSIG s 0.6573 sp 0.0000 ed 0.6290 fr 1.0000 vi 1.0000 (rows 4890 bin 3025 edges 52113 frac 735) a 1.8 b 0.41 f 0.6095
+MIP: clique sigmoid: f 0.6095, clique cuts per root round 61
+MIP: robust cut LP cap: size false, double false, progress true
+MCF detect: rows 4890 cols 3025 | flow cands 2456 flow rows 419 commodities 1 cap cands 4233 arcs 576 nodes 419 incons 12.00 undirected | fail 'inconsistent' | networks [] fc_network false | repaired 0 (base fail '') | hidden 0 nets 0 nodes, incons dropped 0 | 0.002s
+MIP: FJ problem (FJ_P3): rows 4890 -> 4862, free columns 2434 -> 2420, 0 continuous bounds tightened (0.47s)
+MIP: cut selection probe: compared at 1 rounds (after round 1), probe wall 0.49s (budget 30.0s)
+MIP: cut selection probe (6 rounds): default 50 cuts gain 0.000000e0 (0.20s), pool 150 cuts gain 0.000000e0 (0.32s) -> default (rule rate, probe 0.52s in total, 0.89s)
+MIP: cut round 0: clique extension of cuts: 35 set packing cuts, 31 extended by 93 literals (0 literals with cut edges)
+MIP: cut round 0: 50 cuts did not move the objective; up to 100 cuts per round from now
+MIP: cut round 0: 50 cuts (of 1563, sep 0.07s, LP 646 iters), LP rows 4940 (cut rows mean nnz 4), obj 0.0000000000e0 (1.12s)
+MIP: OBJPROBE r: round 0: randomized rounding none (incumbent None -> None, 0.00s, 1.12s)
+MIP: cut round 1: root cut time cap check: clock 0.209s of cap 60.00s (min rounds 8)
+MIP: cut round 1: mpsep gate: optimal face width 2433 (threshold 2445, 4890 rows) -> narrow; stop
+MIP: cut round 1: clique extension of cuts: 57 set packing cuts, 49 extended by 123 literals (0 literals with cut edges)
+MIP: cut round 1: 73 cuts (of 600, sep 0.02s, LP 640 iters), LP rows 5012 (cut rows mean nnz 4), obj 0.0000000000e0 (1.34s)
+MIP: OBJPROBE r: round 1: randomized rounding none (incumbent None -> None, 0.00s, 1.35s)
+MIP: cut round 2: root cut time cap check: clock 0.388s of cap 60.00s (min rounds 8)
+MIP: cut round 2: clique extension of cuts: 35 set packing cuts, 30 extended by 69 literals (0 literals with cut edges)
+MIP: cut round 2: 42 cuts (of 463, sep 0.02s, LP 506 iters), LP rows 5051 (cut rows mean nnz 4), obj 0.0000000000e0 (1.49s)
+MIP: OBJPROBE r: round 2: randomized rounding none (incumbent None -> None, 0.00s, 1.49s)
+MIP: cut round 3: root cut time cap check: clock 0.527s of cap 60.00s (min rounds 8)
+MIP: cut round 3: clique extension of cuts: 21 set packing cuts, 19 extended by 43 literals (0 literals with cut edges)
+MIP: cut round 3: 30 cuts (of 424, sep 0.02s, LP 319 iters), LP rows 5078 (cut rows mean nnz 4), obj 0.0000000000e0 (1.59s)
+MIP: OBJPROBE r: round 3: randomized rounding none (incumbent None -> None, 0.00s, 1.59s)
+MIP: cut round 4: root cut time cap check: clock 0.617s of cap 60.00s (min rounds 8)
+MIP: cut round 4: clique extension of cuts: 26 set packing cuts, 19 extended by 50 literals (0 literals with cut edges)
+MIP: cut round 4: 29 cuts (of 417, sep 0.02s, LP 400 iters), LP rows 5103 (cut rows mean nnz 4), obj 0.0000000000e0 (1.71s)
+MIP: OBJPROBE r: round 4: randomized rounding none (incumbent None -> None, 0.00s, 1.71s)
+MIP: cut round 5: root cut time cap check: clock 0.726s of cap 60.00s (min rounds 8)
+MIP: cut round 5: clique extension of cuts: 1 set packing cuts, 0 extended by 0 literals (0 literals with cut edges)
+MIP: cut round 5: 1 cuts (of 393, sep 0.02s, LP 293 iters), LP rows 5097 (cut rows mean nnz 4), obj 0.0000000000e0 (1.80s)
+MIP: OBJPROBE r: round 5: randomized rounding none (incumbent None -> None, 0.00s, 1.80s)
+MIP: cut round 6: root cut time cap check: clock 0.809s of cap 60.00s (min rounds 8)
+MIP: cut round 6: clique extension of cuts: 14 set packing cuts, 11 extended by 20 literals (0 literals with cut edges)
+MIP: cut round 6: 22 cuts (of 410, sep 0.02s, LP 323 iters), LP rows 5111 (cut rows mean nnz 4), obj 0.0000000000e0 (1.92s)
+MIP: OBJPROBE r: round 6: randomized rounding none (incumbent None -> None, 0.00s, 1.92s)
+MIP: cut round 7: root cut time cap check: clock 0.901s of cap 60.00s (min rounds 8)
+MIP: cut round 7: clique extension of cuts: 19 set packing cuts, 14 extended by 26 literals (0 literals with cut edges)
+MIP: cut round 7: 24 cuts (of 346, sep 0.02s, LP 384 iters), LP rows 5132 (cut rows mean nnz 4), obj 0.0000000000e0 (2.04s)
+MIP: OBJPROBE r: round 7: randomized rounding none (incumbent None -> None, 0.00s, 2.05s)
+MIP: cut round 8: root cut time cap check: clock 1.008s of cap 60.00s (min rounds 8)
+MIP: cut round 8: clique extension of cuts: 8 set packing cuts, 8 extended by 25 literals (0 literals with cut edges)
+MIP: cut round 8: 9 cuts (of 333, sep 0.03s, LP 237 iters), LP rows 5138 (cut rows mean nnz 4), obj 0.0000000000e0 (2.13s)
+MIP: OBJPROBE r: round 8: randomized rounding none (incumbent None -> None, 0.00s, 2.13s)
+MIP: cut round 9: root cut time cap check: clock 1.079s of cap 60.00s (min rounds 8)
+MIP: cut round 9: clique extension of cuts: 26 set packing cuts, 16 extended by 34 literals (0 literals with cut edges)
+MIP: cut round 9: 33 cuts (of 319, sep 0.02s, LP 309 iters), LP rows 5167 (cut rows mean nnz 7), obj 0.0000000000e0 (2.23s)
+MIP: OBJPROBE r: round 9: randomized rounding none (incumbent None -> None, 0.00s, 2.23s)
+MIP: cut round 10: root cut time cap check: clock 1.174s of cap 60.00s (min rounds 8)
+MIP: cut round 10: clique extension of cuts: 16 set packing cuts, 10 extended by 19 literals (0 literals with cut edges)
+MIP: cut round 10: 18 cuts (of 284, sep 0.02s, LP 222 iters), LP rows 5182 (cut rows mean nnz 10), obj 0.0000000000e0 (2.31s)
+MIP: mpsep: 0 rounds with extra points, 0 points, 0 extra candidates, chosen 0 cuts (0 do not cut x*), 0.000s
+SEP cmirdelta: calls 6224 with_new 2121 new_deltas 6363 wins 0 (g 0 c 0 l 0, no_old 0) mean_gain 1.000 cands_new 0 chosen 0/331 eff_new 0.0000 eff_all 0.2138 time 0.012s
+MIP: cut loop done: 331 cuts added, 287 in LP, pool 1219 cuts (5530 nonzeros), obj 0.0000000000e0 -> 0.0000000000e0
+MIP: LMBOOST: not used (Local-MIP improvements 0, last at 0.00s, incumbent only from the FJ thread false, gap 0.000, 2.31s)
+MIP: ROOTSTOP b: newly fixed 0 + fixable by reduced costs 0 at the background cut start, restart not expected; background cuts started (2.31s)
+MIP: background cuts: determ BgDeterm { win: 5, eps: 0.0001, unit: 1686, work_iters: 33720, rate: 0.0, cont: true, gap_eps: 0.0 } (root LP 1686 iters)
+MIP: background cuts: basis with the column values not passed (root LP 0.38s)
+MIP: early root reduced costs stored (0 newly fixed integer columns, 2.32s)
+MIP: root heuristic simple rounding: none (0.00s)
+MIP: root heuristic ZI round: none (0.00s)
+MIP: root heuristic rounding: none (0.00s)
+MIP: root heuristic shifting: none (0.00s)
+MIP: root heuristic int shifting: none (0.00s)
+MIP: root heuristic trivial: none (0.00s)
+MIP: root heuristic randomized rounding: none (0.00s)
+CUTMIX types restarts 0 m 4890 n 2434 vbrow 0.000 vbcol 0.000 fc 0 fcnode 0 cont 0.000 genint 0.000 knap 0.498 knaptight 0.039 knapgub 0.000 knapgubcol 0.000 mixknap 0.498 setp 0.502 introw 0.502 intsmall 0.502 flow 0.000
+MCF detect: rows 4890 cols 3025 | flow cands 2456 flow rows 419 commodities 1 cap cands 4233 arcs 576 nodes 419 incons 12.00 undirected | fail 'inconsistent' | networks [] fc_network false | repaired 0 (base fail '') | hidden 0 nets 0 nodes, incons dropped 0 | 0.002s
+MIP:   interior rounding: 1 interior points, vertex true (0.23s)
+MIP:   interior rounding: 6 rounded points tried, found false
+MIP: root heuristic interior rounding: none (0.23s)
+MIP: root heuristic root reduced cost: none (0.00s)
+MIP:   LP face: only 1 of 2434 integer columns fixed
+MIP: root heuristic LP face: none (0.00s)
+MIP:   neighbourhood dive: LP Infeasible at fixing rate 0.65 (105 iterations, limit 2437)
+MIP:   RENS: fixing rate 0.60 (target 0.80, 1 backtracks)
+MIP:   parallel sub-MIP started (RENS): 980 free columns of 3025
+MIP:   no-incumbent RENS (sub-MIP depth 0) try 1: target 0.80, fixing rate 0.60, found false (2.70s)
+MIP: root heuristic RENS: none (0.15s)
+MIP:   parallel sub-MIP started (RENS (LP before cuts)): 735 free columns of 3025
+MIP: root heuristic RENS (LP before cuts): none (0.00s)
+MIP:   locks: fixing rate 0.67
+MIP:   parallel sub-MIP started (locks): 806 free columns of 3025
+MIP:   parallel sub-MIP (RENS (LP before cuts)): status Infeasible, nodes 0, objective None, 0.00s
+MIP: root heuristic locks: none (0.00s)
+MIP: root heuristic clique: none (0.00s)
+MIP: root heuristic vbounds (loose): none (0.00s)
+MIP: root heuristic vbounds (tight): none (0.00s)
+MIP: RHBUDGET: feasibility pump cap 1066 iterations (LP iterations so far 6634)
+MIP:   FP stage 3 LS: cap 10.00s, 4.00s (ticks: the early FJ/Local-MIP line above), 0 free continuous columns, until restart false, accepted false
+MIP:   parallel sub-MIP (RENS): status Infeasible, nodes 0, objective None, 4.29s
+MIP:   parallel sub-MIP (locks): status Infeasible, nodes 0, objective None, 4.29s
+MIP: root heuristic feasibility pump: none (4.29s)
+MIP: RHBUDGET: fractional diving cap 1331 iterations (LP iterations so far 6634)
+MIP:   dive ran out of budget at depth 333 (1333 iterations, 0 backtracks)
+MIP: root heuristic fractional diving: none (0.62s)
+MIP: RHBUDGET: vector length diving cap 1331 iterations (LP iterations so far 6634)
+MIP:   dive ran out of budget at depth 8 (1344 iterations, 0 backtracks)
+MIP: root heuristic vector length diving: none (0.34s)
+MIP: RHBUDGET: coefficient diving cap 1331 iterations (LP iterations so far 6634)
+MIP:   dive ran out of budget at depth 315 (1332 iterations, 0 backtracks)
+MIP: root heuristic coefficient diving: none (0.64s)
+MIP:   shift-and-propagate: gave up (22 decisions, 20 backtracks, 250 rows violated before the LP)
+MIP: root heuristic shift-and-propagate: none (0.00s)
+MIP:   early Local-MIP thread 3: initialized in 0.00s
+MIP:   early Local-MIP thread 3: 513424 steps, least violated rows 22, chain moves 0 (mean length 0.0), 1.15s
+MIP: presolve: early FJ/Local-MIP for the feasibility problem: 4 threads (FJ 3, Local-MIP 1), FJ 91 tries, Local-MIP 513424 steps, found false by none (3.52s, cap 6.00s)
+MIP: root heuristic robust FJ: none (3.52s)
+MIP:   local search: 453239 steps, work 301204875 (14572.8 x nnz 20669), stopped by time false, cap 5.00s
+MIP:   local search: least violation 4.933e0
+MIP: root heuristic local search: none (0.85s)
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+MIP:   repair: 22 violated rows, 99 free columns, remaining violation 6.253e0
+MIP: root heuristic repair: none (0.01s)
+MIP: after root heuristics: incumbent None (12.98s)
+MIP: background cuts: determ: waited 0.00s (safety cap 175.68s, done, background end stalled), 6 rounds, 1199 LP iters (0.71 x 1686 of cap 33720), obj Some(0.0) (12.98s)
+MIP: background cuts: rounds so far [0.0 at 2.58s, 0.0 at 2.63s, 0.0 at 2.69s, 0.0 at 2.75s, 0.0 at 2.84s, 0.0 at 2.91s]
+MIP: background cuts: root LP re-solved before replacing the cuts: Optimal, 1 iters (12.98s)
+MIP: background cuts: 6 rounds, obj 0.0000000000e0 not above 0.0000000000e0; not used (waited 0.00s)
+MIP: restart check: newly fixed 0, integer columns 3025, free at the root 2434, threshold 30.2, root LP 0.38s
+TRSTAT: tree start outer 14.39 solve 12.98 restarts 0 lb 0.0000000000e0 ub inf
+MIP:    12.98s nodes        1 open       0 lb inf ub inf lp_iters 11711 sb_iters 0 sb_lps 0 sb_secs 0.00 node_iters 0 (first 0, lps 0) heur_iters 5744 dive_iters 0 lp_rows 5177 node_cut_secs 0.00
+MIP: 1 of 4 tree threads take the heuristic role once a solution exists
+MIP: tree search with 4 threads (13.47s)
+MIP: LCG: Timeout after 0.03s (budget inf ticks): conflicts 100 decisions 1031 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 100 (added 98), incumbent None, longest step 0.000s
+MIP: HYBRID t: LCG for 0.03s (window 13.58s), hit true; arms hits/n tree 0/1 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 1/1; secs tree 13.6 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 0.0 (13.61s)
+MIP: LCG: Timeout after 0.05s (budget inf ticks): conflicts 132 decisions 1294 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 132 (added 129), incumbent None, longest step 0.000s
+MIP: HYBRID t: LCG for 0.05s (window 0.05s), hit true; arms hits/n tree 0/2 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 2/2; secs tree 13.6 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 0.1 (13.70s)
+MIP: LCG: Timeout after 0.46s (budget inf ticks): conflicts 1094 decisions 4449 restarts 6 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 1094 (added 1067), incumbent None, longest step 0.004s
+MIP: HYBRID t: LCG for 0.46s (window 0.46s), hit true; arms hits/n tree 0/3 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 3/3; secs tree 14.1 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 0.5 (14.62s)
+MIP:    15.00s nodes       10 open       7 lb 0.00000000e0 ub inf lp_iters 21583 sb_iters 6302 sb_lps 38 sb_secs 0.48 node_iters 2343 (first 2343, lps 9) heur_iters 8198 dive_iters 1227 lp_rows 5177 node_cut_secs 0.00 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 0.47s (budget inf ticks): conflicts 768 decisions 2070 restarts 5 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 768 (added 740), incumbent None, longest step 0.005s
+MIP: HYBRID t: LCG for 0.47s (window 0.47s), hit true; arms hits/n tree 0/4 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 4/4; secs tree 14.6 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 1.0 (15.56s)
+MIP: LCG: Timeout after 0.54s (budget inf ticks): conflicts 683 decisions 1044 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 683 (added 678), incumbent None, longest step 0.003s
+MIP: HYBRID t: LCG for 0.54s (window 0.54s), hit true; arms hits/n tree 0/5 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 5/5; secs tree 15.1 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 1.6 (16.64s)
+MIP:    17.12s nodes       29 open      24 lb 0.00000000e0 ub inf lp_iters 26046 sb_iters 6302 sb_lps 38 sb_secs 0.49 node_iters 6806 (first 6806, lps 27) heur_iters 8198 dive_iters 1227 lp_rows 5177 node_cut_secs 0.00 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 0.58s (budget inf ticks): conflicts 680 decisions 1221 restarts 3 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 680 (added 668), incumbent None, longest step 0.004s
+MIP: HYBRID t: LCG for 0.58s (window 0.58s), hit true; arms hits/n tree 0/6 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 6/6; secs tree 15.7 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 2.1 (17.81s)
+MIP: LCG: Timeout after 0.59s (budget inf ticks): conflicts 706 decisions 1918 restarts 4 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 706 (added 680), incumbent None, longest step 0.004s
+MIP: HYBRID t: LCG for 0.59s (window 0.59s), hit true; arms hits/n tree 0/7 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 7/7; secs tree 16.3 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 2.7 (18.99s)
+MIP:    19.17s nodes       56 open      21 lb 0.00000000e0 ub inf lp_iters 30062 sb_iters 6302 sb_lps 38 sb_secs 0.49 node_iters 10822 (first 10822, lps 39) heur_iters 8198 dive_iters 1227 lp_rows 5177 node_cut_secs 0.00 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 0.61s (budget inf ticks): conflicts 812 decisions 1786 restarts 5 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 812 (added 788), incumbent None, longest step 0.006s
+MIP: HYBRID t: LCG for 0.61s (window 0.60s), hit true; arms hits/n tree 0/8 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 8/8; secs tree 16.9 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 3.3 (20.20s)
+MIP: LCG: Timeout after 0.62s (budget inf ticks): conflicts 706 decisions 1374 restarts 3 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 706 (added 696), incumbent None, longest step 0.002s
+MIP: HYBRID t: LCG for 0.62s (window 0.62s), hit true; arms hits/n tree 0/9 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 9/9; secs tree 17.5 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 4.0 (21.44s)
+MIP:    21.44s nodes       86 open      19 lb 0.00000000e0 ub inf lp_iters 34980 sb_iters 6302 sb_lps 38 sb_secs 0.49 node_iters 15740 (first 15740, lps 53) heur_iters 8198 dive_iters 1227 lp_rows 5177 node_cut_secs 0.00 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 0.64s (budget inf ticks): conflicts 670 decisions 925 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 670 (added 667), incumbent None, longest step 0.006s
+MIP: HYBRID t: LCG for 0.64s (window 0.64s), hit true; arms hits/n tree 0/10 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 10/10; secs tree 18.1 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 4.6 (22.72s)
+MIP: NODECNT root gate: cut rows 307, matched root cuts 99, tight 0, tight path 0 (share 0.000); root chosen 331 (path 89); node path aggregation on
+MIP: LCG: Timeout after 0.65s (budget inf ticks): conflicts 841 decisions 1269 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 841 (added 835), incumbent None, longest step 0.002s
+MIP: HYBRID t: LCG for 0.65s (window 0.65s), hit true; arms hits/n tree 0/11 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 11/11; secs tree 18.8 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 5.3 (24.02s)
+MIP:    24.02s nodes      103 open      26 lb 0.00000000e0 ub inf lp_iters 40605 sb_iters 6302 sb_lps 38 sb_secs 0.49 node_iters 21205 (first 20242, lps 68) heur_iters 8518 dive_iters 1387 lp_rows 5217 node_cut_secs 0.11 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 0.67s (budget inf ticks): conflicts 643 decisions 792 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 643 (added 643), incumbent None, longest step 0.003s
+MIP: HYBRID t: LCG for 0.67s (window 0.67s), hit false; arms hits/n tree 0/12 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 11/12; secs tree 19.4 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 5.9 (25.36s)
+MIP: HYBRID t: LCG clauses used in the tree (1852 -> 1913), last LCG pull counted as a hit
+MIP:    26.06s nodes      139 open      24 lb 0.00000000e0 ub inf lp_iters 46845 sb_iters 6302 sb_lps 38 sb_secs 0.49 node_iters 27445 (first 25627, lps 88) heur_iters 8518 dive_iters 1387 lp_rows 5217 node_cut_secs 0.20 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 0.75s (budget inf ticks): conflicts 827 decisions 2426 restarts 6 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 827 (added 785), incumbent None, longest step 0.002s
+MIP: HYBRID t: LCG for 0.75s (window 0.75s), hit true; arms hits/n tree 0/13 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 13/13; secs tree 20.2 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 6.7 (26.85s)
+MIP: LCG: Timeout after 0.78s (budget inf ticks): conflicts 837 decisions 1885 restarts 4 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 837 (added 811), incumbent None, longest step 0.004s
+MIP: HYBRID t: LCG for 0.78s (window 0.77s), hit true; arms hits/n tree 0/14 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 14/14; secs tree 21.0 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 7.4 (28.40s)
+MIP:    28.40s nodes      151 open      32 lb 0.00000000e0 ub inf lp_iters 50330 sb_iters 6302 sb_lps 38 sb_secs 0.50 node_iters 30930 (first 29112, lps 98) heur_iters 8518 dive_iters 1387 lp_rows 5217 node_cut_secs 0.20 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 0.80s (budget inf ticks): conflicts 781 decisions 1821 restarts 4 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 781 (added 757), incumbent None, longest step 0.002s
+MIP: HYBRID t: LCG for 0.80s (window 0.80s), hit true; arms hits/n tree 0/15 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 15/15; secs tree 21.7 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 8.3 (30.00s)
+MIP:    30.53s nodes      185 open      28 lb 0.00000000e0 ub inf lp_iters 56743 sb_iters 6302 sb_lps 38 sb_secs 0.50 node_iters 37223 (first 35405, lps 114) heur_iters 8758 dive_iters 1507 lp_rows 5217 node_cut_secs 0.20 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 0.95s (budget inf ticks): conflicts 790 decisions 1274 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 790 (added 786), incumbent None, longest step 0.003s
+MIP: HYBRID t: LCG for 0.95s (window 0.94s), hit true; arms hits/n tree 0/16 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 16/16; secs tree 22.7 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 9.2 (31.89s)
+MIP: CW_RAMP (tid 0): conflict weight 0.0000 -> 0.1000 at node 200 (conflicts per node 1.50, smoothed 1.50)
+MIP:    32.57s nodes      213 open      30 lb 0.00000000e0 ub inf lp_iters 61038 sb_iters 6302 sb_lps 38 sb_secs 0.50 node_iters 41518 (first 39700, lps 129) heur_iters 8758 dive_iters 1507 lp_rows 5217 node_cut_secs 0.20 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 1.13s (budget inf ticks): conflicts 1286 decisions 2840 restarts 7 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 1286 (added 1252), incumbent None, longest step 0.005s
+MIP: HYBRID t: LCG for 1.13s (window 1.12s), hit true; arms hits/n tree 0/17 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 17/17; secs tree 23.8 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 10.3 (34.13s)
+MIP:    34.70s nodes      237 open      32 lb 0.00000000e0 ub inf lp_iters 64989 sb_iters 6302 sb_lps 38 sb_secs 0.50 node_iters 45469 (first 43651, lps 142) heur_iters 8758 dive_iters 1507 lp_rows 5217 node_cut_secs 0.20 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 1.20s (budget inf ticks): conflicts 1134 decisions 2357 restarts 7 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 1134 (added 1098), incumbent None, longest step 0.004s
+MIP: HYBRID t: LCG for 1.20s (window 1.19s), hit true; arms hits/n tree 0/18 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 18/18; secs tree 25.0 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 11.5 (36.52s)
+MIP:    36.71s nodes      243 open      38 lb 0.00000000e0 ub inf lp_iters 68021 sb_iters 6302 sb_lps 38 sb_secs 0.50 node_iters 48501 (first 45660, lps 151) heur_iters 8758 dive_iters 1507 lp_rows 5217 node_cut_secs 0.37 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 1.23s (budget inf ticks): conflicts 1252 decisions 1932 restarts 2 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 1252 (added 1233), incumbent None, longest step 0.004s
+MIP: HYBRID t: LCG for 1.23s (window 1.22s), hit true; arms hits/n tree 0/19 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 19/19; secs tree 26.2 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 12.8 (38.97s)
+MIP:    38.97s nodes      261 open      52 lb 0.00000000e0 ub inf lp_iters 71857 sb_iters 6302 sb_lps 38 sb_secs 0.51 node_iters 52258 (first 49417, lps 167) heur_iters 8916 dive_iters 1586 lp_rows 5217 node_cut_secs 0.37 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 1.25s (budget inf ticks): conflicts 1133 decisions 1386 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 1133 (added 1133), incumbent None, longest step 0.003s
+MIP: HYBRID t: LCG for 1.25s (window 1.24s), hit false; arms hits/n tree 0/20 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 19/20; secs tree 27.5 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 14.0 (41.46s)
+MIP:    41.46s nodes      324 open      47 lb 0.00000000e0 ub inf lp_iters 79226 sb_iters 6302 sb_lps 38 sb_secs 0.51 node_iters 59627 (first 56786, lps 196) heur_iters 8916 dive_iters 1586 lp_rows 5217 node_cut_secs 0.37 pool_len 0 pool_idle 0
+MIP: HYBRID t: LCG clauses used in the tree (2588 -> 2589), last LCG pull counted as a hit
+MIP: LCG: Timeout after 1.27s (budget inf ticks): conflicts 1133 decisions 1693 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 1133 (added 1127), incumbent None, longest step 0.004s
+MIP: HYBRID t: LCG for 1.27s (window 1.26s), hit true; arms hits/n tree 0/21 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 21/21; secs tree 28.7 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 15.3 (43.99s)
+MIP:    43.99s nodes      342 open      53 lb 0.00000000e0 ub inf lp_iters 84683 sb_iters 6302 sb_lps 38 sb_secs 0.51 node_iters 65084 (first 61018, lps 211) heur_iters 8916 dive_iters 1586 lp_rows 5217 node_cut_secs 0.52 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 1.28s (budget inf ticks): conflicts 942 decisions 1104 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 942 (added 942), incumbent None, longest step 0.004s
+MIP: HYBRID t: LCG for 1.28s (window 1.27s), hit false; arms hits/n tree 0/22 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 21/22; secs tree 30.0 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 16.5 (46.54s)
+MIP:    46.54s nodes      377 open      60 lb 0.00000000e0 ub inf lp_iters 89961 sb_iters 6302 sb_lps 38 sb_secs 0.52 node_iters 70362 (first 66296, lps 232) heur_iters 8916 dive_iters 1586 lp_rows 5217 node_cut_secs 0.52 pool_len 0 pool_idle 0
+MIP: HYBRID t: LCG clauses used in the tree (2653 -> 2665), last LCG pull counted as a hit
+MIP: LCG: Timeout after 1.40s (budget inf ticks): conflicts 1147 decisions 1389 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 1147 (added 1147), incumbent None, longest step 0.006s
+MIP: HYBRID t: LCG for 1.40s (window 1.40s), hit false; arms hits/n tree 0/23 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 22/23; secs tree 31.4 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 18.0 (49.34s)
+MIP:    49.34s nodes      408 open      63 lb 0.00000000e0 ub inf lp_iters 94994 sb_iters 6302 sb_lps 38 sb_secs 0.52 node_iters 75383 (first 71317, lps 250) heur_iters 8940 dive_iters 1598 lp_rows 5217 node_cut_secs 0.52 pool_len 0 pool_idle 0
+MIP: HYBRID t: LCG clauses used in the tree (2687 -> 2689), last LCG pull counted as a hit
+MIP: LCG: Timeout after 1.46s (budget inf ticks): conflicts 1272 decisions 2641 restarts 7 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 1272 (added 1244), incumbent None, longest step 0.003s
+MIP: HYBRID t: LCG for 1.46s (window 1.45s), hit true; arms hits/n tree 0/24 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 24/24; secs tree 32.8 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 19.4 (52.26s)
+MIP:    52.26s nodes      445 open      70 lb 0.00000000e0 ub inf lp_iters 101305 sb_iters 6302 sb_lps 38 sb_secs 0.52 node_iters 81694 (first 76631, lps 275) heur_iters 8940 dive_iters 1598 lp_rows 5217 node_cut_secs 0.63 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 1.48s (budget inf ticks): conflicts 1248 decisions 2766 restarts 8 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 1248 (added 1227), incumbent None, longest step 0.005s
+MIP: HYBRID t: LCG for 1.48s (window 1.47s), hit true; arms hits/n tree 0/25 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 25/25; secs tree 34.3 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 20.9 (55.21s)
+MIP:    55.21s nodes      475 open      88 lb 0.00000000e0 ub inf lp_iters 107121 sb_iters 6302 sb_lps 38 sb_secs 0.53 node_iters 87204 (first 82141, lps 299) heur_iters 9552 dive_iters 1904 lp_rows 5217 node_cut_secs 0.63 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 1.73s (budget inf ticks): conflicts 1462 decisions 2867 restarts 6 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 1462 (added 1439), incumbent None, longest step 0.004s
+MIP: HYBRID t: LCG for 1.73s (window 1.72s), hit true; arms hits/n tree 0/26 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 26/26; secs tree 36.0 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 22.6 (58.65s)
+MIP:    58.66s nodes      541 open      86 lb 0.00000000e0 ub inf lp_iters 115329 sb_iters 6302 sb_lps 38 sb_secs 0.53 node_iters 95412 (first 89622, lps 335) heur_iters 9552 dive_iters 1904 lp_rows 5216 node_cut_secs 0.72 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 1.75s (budget inf ticks): conflicts 1518 decisions 3345 restarts 8 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 1518 (added 1473), incumbent None, longest step 0.005s
+MIP: HYBRID t: LCG for 1.75s (window 1.73s), hit true; arms hits/n tree 0/27 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 27/27; secs tree 37.8 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 24.4 (62.13s)
+MIP:    62.13s nodes      614 open      99 lb 0.00000000e0 ub inf lp_iters 124749 sb_iters 6302 sb_lps 38 sb_secs 0.54 node_iters 104832 (first 99042, lps 379) heur_iters 9552 dive_iters 1904 lp_rows 5213 node_cut_secs 0.72 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 1.94s (budget inf ticks): conflicts 1775 decisions 2584 restarts 2 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 1775 (added 1763), incumbent None, longest step 0.005s
+MIP: HYBRID t: LCG for 1.94s (window 1.92s), hit true; arms hits/n tree 0/28 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 28/28; secs tree 39.7 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 26.3 (65.98s)
+MIP:    65.99s nodes      651 open     116 lb 0.00000000e0 ub inf lp_iters 132763 sb_iters 6302 sb_lps 38 sb_secs 0.54 node_iters 112846 (first 105959, lps 409) heur_iters 9552 dive_iters 1904 lp_rows 5213 node_cut_secs 0.87 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 1.99s (budget inf ticks): conflicts 1702 decisions 3009 restarts 7 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 1702 (added 1681), incumbent None, longest step 0.003s
+MIP: HYBRID t: LCG for 1.99s (window 1.98s), hit true; arms hits/n tree 0/29 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 29/29; secs tree 41.7 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 28.3 (69.96s)
+MIP:    69.96s nodes      696 open     119 lb 0.00000000e0 ub inf lp_iters 141511 sb_iters 6302 sb_lps 38 sb_secs 0.55 node_iters 121594 (first 114707, lps 434) heur_iters 9552 dive_iters 1904 lp_rows 5213 node_cut_secs 0.87 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 2.04s (budget inf ticks): conflicts 1812 decisions 3599 restarts 8 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 1812 (added 1769), incumbent None, longest step 0.005s
+MIP: HYBRID t: LCG for 2.04s (window 2.03s), hit true; arms hits/n tree 0/30 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 30/30; secs tree 43.7 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 30.3 (74.03s)
+MIP:    74.03s nodes      741 open     122 lb 0.00000000e0 ub inf lp_iters 149582 sb_iters 6302 sb_lps 38 sb_secs 0.55 node_iters 129665 (first 121431, lps 461) heur_iters 9552 dive_iters 1904 lp_rows 5213 node_cut_secs 1.10 pool_len 0 pool_idle 0
+MIP:    76.05s nodes      804 open     133 lb 0.00000000e0 ub inf lp_iters 158795 sb_iters 6302 sb_lps 38 sb_secs 0.56 node_iters 138878 (first 130644, lps 500) heur_iters 9552 dive_iters 1904 lp_rows 5213 node_cut_secs 1.10 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 2.10s (budget inf ticks): conflicts 1848 decisions 3416 restarts 9 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 1848 (added 1820), incumbent None, longest step 0.008s
+MIP: HYBRID t: LCG for 2.10s (window 2.08s), hit true; arms hits/n tree 0/31 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 31/31; secs tree 45.8 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 32.4 (78.21s)
+MIP:    78.21s nodes      805 open     134 lb 0.00000000e0 ub inf lp_iters 159103 sb_iters 6302 sb_lps 38 sb_secs 0.56 node_iters 139186 (first 130952, lps 501) heur_iters 9552 dive_iters 1904 lp_rows 5213 node_cut_secs 1.10 pool_len 0 pool_idle 0
+MIP:    80.21s nodes      846 open     145 lb 0.00000000e0 ub inf lp_iters 166956 sb_iters 6302 sb_lps 38 sb_secs 0.57 node_iters 146992 (first 137725, lps 530) heur_iters 9646 dive_iters 1951 lp_rows 5213 node_cut_secs 1.24 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 2.12s (budget inf ticks): conflicts 1996 decisions 3716 restarts 7 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 1996 (added 1965), incumbent None, longest step 0.004s
+MIP: HYBRID t: LCG for 2.12s (window 2.11s), hit true; arms hits/n tree 0/32 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 32/32; secs tree 47.9 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 34.6 (82.44s)
+MIP:    82.44s nodes      848 open     145 lb 0.00000000e0 ub inf lp_iters 167367 sb_iters 6302 sb_lps 38 sb_secs 0.57 node_iters 147403 (first 138136, lps 531) heur_iters 9646 dive_iters 1951 lp_rows 5213 node_cut_secs 1.24 pool_len 0 pool_idle 0
+MIP:    84.44s nodes      922 open     149 lb 0.00000000e0 ub inf lp_iters 175786 sb_iters 6302 sb_lps 38 sb_secs 0.57 node_iters 155822 (first 146555, lps 570) heur_iters 9646 dive_iters 1951 lp_rows 5213 node_cut_secs 1.24 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 2.14s (budget inf ticks): conflicts 1676 decisions 2330 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 1676 (added 1669), incumbent None, longest step 0.004s
+MIP: HYBRID t: LCG for 2.14s (window 2.13s), hit true; arms hits/n tree 0/33 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 33/33; secs tree 50.0 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 36.7 (86.71s)
+MIP:    86.71s nodes      927 open     152 lb 0.00000000e0 ub inf lp_iters 176333 sb_iters 6302 sb_lps 38 sb_secs 0.57 node_iters 156369 (first 147102, lps 574) heur_iters 9646 dive_iters 1951 lp_rows 5213 node_cut_secs 1.24 pool_len 0 pool_idle 0
+MIP:    88.73s nodes      972 open     183 lb 0.00000000e0 ub inf lp_iters 186266 sb_iters 6302 sb_lps 38 sb_secs 0.58 node_iters 166302 (first 155959, lps 615) heur_iters 9646 dive_iters 1951 lp_rows 5212 node_cut_secs 1.34 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 2.16s (budget inf ticks): conflicts 1737 decisions 2047 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 1737 (added 1736), incumbent None, longest step 0.003s
+MIP: HYBRID t: LCG for 2.16s (window 2.15s), hit true; arms hits/n tree 0/34 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 34/34; secs tree 52.2 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 38.9 (91.03s)
+MIP:    91.03s nodes      980 open     189 lb 0.00000000e0 ub inf lp_iters 187120 sb_iters 6302 sb_lps 38 sb_secs 0.58 node_iters 167156 (first 156813, lps 622) heur_iters 9646 dive_iters 1951 lp_rows 5212 node_cut_secs 1.34 pool_len 0 pool_idle 0
+MIP:    93.35s nodes     1040 open     171 lb 0.00000000e0 ub inf lp_iters 196565 sb_iters 6302 sb_lps 38 sb_secs 0.58 node_iters 176587 (first 165046, lps 646) heur_iters 9674 dive_iters 1965 lp_rows 5215 node_cut_secs 1.44 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 2.45s (budget inf ticks): conflicts 1958 decisions 2602 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 1958 (added 1956), incumbent None, longest step 0.007s
+MIP: HYBRID t: LCG for 2.45s (window 2.43s), hit true; arms hits/n tree 0/35 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 35/35; secs tree 54.6 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 41.3 (95.91s)
+MIP:    95.91s nodes     1041 open     172 lb 0.00000000e0 ub inf lp_iters 196979 sb_iters 6302 sb_lps 38 sb_secs 0.59 node_iters 177001 (first 165460, lps 647) heur_iters 9674 dive_iters 1965 lp_rows 5215 node_cut_secs 1.44 pool_len 0 pool_idle 0
+MIP:    97.95s nodes     1089 open     184 lb 0.00000000e0 ub inf lp_iters 205984 sb_iters 6302 sb_lps 38 sb_secs 0.59 node_iters 186006 (first 174465, lps 677) heur_iters 9674 dive_iters 1965 lp_rows 5214 node_cut_secs 1.44 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 2.49s (budget inf ticks): conflicts 1699 decisions 2075 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 1699 (added 1696), incumbent None, longest step 0.005s
+MIP: HYBRID t: LCG for 2.49s (window 2.48s), hit true; arms hits/n tree 0/36 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 36/36; secs tree 57.1 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 43.8 (100.88s)
+MIP:   100.88s nodes     1095 open     190 lb 0.00000000e0 ub inf lp_iters 207693 sb_iters 6302 sb_lps 38 sb_secs 0.59 node_iters 187715 (first 176174, lps 683) heur_iters 9674 dive_iters 1965 lp_rows 5214 node_cut_secs 1.44 pool_len 0 pool_idle 0
+MIP:   103.22s nodes     1140 open     187 lb 0.00000000e0 ub inf lp_iters 217673 sb_iters 6302 sb_lps 38 sb_secs 0.60 node_iters 197593 (first 185009, lps 709) heur_iters 9878 dive_iters 2067 lp_rows 5215 node_cut_secs 1.52 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 2.52s (budget inf ticks): conflicts 1823 decisions 2115 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 1823 (added 1822), incumbent None, longest step 0.017s
+MIP: HYBRID t: LCG for 2.52s (window 2.50s), hit false; arms hits/n tree 0/37 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 36/37; secs tree 59.6 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 46.3 (105.89s)
+MIP:   105.89s nodes     1143 open     190 lb 0.00000000e0 ub inf lp_iters 218437 sb_iters 6302 sb_lps 38 sb_secs 0.60 node_iters 198357 (first 185773, lps 712) heur_iters 9878 dive_iters 2067 lp_rows 5215 node_cut_secs 1.52 pool_len 0 pool_idle 0
+MIP: HYBRID t: LCG clauses used in the tree (3364 -> 3365), last LCG pull counted as a hit
+MIP:   107.90s nodes     1204 open     205 lb 0.00000000e0 ub inf lp_iters 226451 sb_iters 6302 sb_lps 38 sb_secs 0.60 node_iters 206371 (first 193787, lps 751) heur_iters 9878 dive_iters 2067 lp_rows 5213 node_cut_secs 1.52 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 2.55s (budget inf ticks): conflicts 1938 decisions 2344 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 1938 (added 1938), incumbent None, longest step 0.005s
+MIP: HYBRID t: LCG for 2.55s (window 2.54s), hit true; arms hits/n tree 0/38 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 38/38; secs tree 62.1 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 48.9 (110.98s)
+MIP:   110.98s nodes     1222 open     197 lb 0.00000000e0 ub inf lp_iters 228404 sb_iters 6302 sb_lps 38 sb_secs 0.60 node_iters 208324 (first 195740, lps 756) heur_iters 9878 dive_iters 2067 lp_rows 5213 node_cut_secs 1.52 pool_len 0 pool_idle 0
+MIP:   113.01s nodes     1253 open     218 lb 0.00000000e0 ub inf lp_iters 236612 sb_iters 6302 sb_lps 38 sb_secs 0.61 node_iters 216532 (first 202781, lps 786) heur_iters 9878 dive_iters 2067 lp_rows 5215 node_cut_secs 1.64 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 2.70s (budget inf ticks): conflicts 2429 decisions 5144 restarts 14 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 2429 (added 2369), incumbent None, longest step 0.004s
+MIP: HYBRID t: LCG for 2.70s (window 2.69s), hit true; arms hits/n tree 0/39 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 39/39; secs tree 64.8 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 51.6 (116.37s)
+MIP:   116.37s nodes     1271 open     218 lb 0.00000000e0 ub inf lp_iters 239310 sb_iters 6302 sb_lps 38 sb_secs 0.61 node_iters 219230 (first 205479, lps 795) heur_iters 9878 dive_iters 2067 lp_rows 5213 node_cut_secs 1.64 pool_len 0 pool_idle 0
+MIP:   118.41s nodes     1327 open     220 lb 0.00000000e0 ub inf lp_iters 248677 sb_iters 6302 sb_lps 38 sb_secs 0.62 node_iters 228597 (first 214846, lps 824) heur_iters 9878 dive_iters 2067 lp_rows 5214 node_cut_secs 1.64 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 2.85s (budget inf ticks): conflicts 2518 decisions 4667 restarts 11 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 2518 (added 2475), incumbent None, longest step 0.005s
+MIP: HYBRID t: LCG for 2.85s (window 2.82s), hit true; arms hits/n tree 0/40 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 40/40; secs tree 67.6 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 54.4 (122.04s)
+MIP:   122.04s nodes     1341 open     228 lb 0.00000000e0 ub inf lp_iters 252077 sb_iters 6302 sb_lps 38 sb_secs 0.62 node_iters 231997 (first 217304, lps 838) heur_iters 9878 dive_iters 2067 lp_rows 5213 node_cut_secs 1.73 pool_len 0 pool_idle 0
+MIP:   124.09s nodes     1380 open     245 lb 0.00000000e0 ub inf lp_iters 259444 sb_iters 6302 sb_lps 38 sb_secs 0.62 node_iters 239361 (first 224668, lps 866) heur_iters 9884 dive_iters 2070 lp_rows 5212 node_cut_secs 1.73 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 2.94s (budget inf ticks): conflicts 2378 decisions 4103 restarts 6 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 2378 (added 2340), incumbent None, longest step 0.010s
+MIP: HYBRID t: LCG for 2.94s (window 2.92s), hit true; arms hits/n tree 0/41 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 41/41; secs tree 70.5 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 57.4 (127.90s)
+MIP:   127.91s nodes     1419 open     240 lb 0.00000000e0 ub inf lp_iters 263205 sb_iters 6302 sb_lps 38 sb_secs 0.63 node_iters 243122 (first 228429, lps 883) heur_iters 9884 dive_iters 2070 lp_rows 5210 node_cut_secs 1.73 pool_len 0 pool_idle 0
+MIP:   129.93s nodes     1451 open     260 lb 0.00000000e0 ub inf lp_iters 271567 sb_iters 6302 sb_lps 38 sb_secs 0.63 node_iters 251484 (first 235806, lps 912) heur_iters 9884 dive_iters 2070 lp_rows 5217 node_cut_secs 1.83 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 3.00s (budget inf ticks): conflicts 2484 decisions 4895 restarts 10 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 2484 (added 2436), incumbent None, longest step 0.012s
+MIP: HYBRID t: LCG for 3.00s (window 2.99s), hit true; arms hits/n tree 0/42 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 42/42; secs tree 73.5 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 60.4 (133.90s)
+MIP:   133.90s nodes     1479 open     272 lb 0.00000000e0 ub inf lp_iters 276014 sb_iters 6302 sb_lps 38 sb_secs 0.64 node_iters 255931 (first 240253, lps 932) heur_iters 9884 dive_iters 2070 lp_rows 5216 node_cut_secs 1.83 pool_len 0 pool_idle 0
+MIP:   135.93s nodes     1544 open     271 lb 0.00000000e0 ub inf lp_iters 285198 sb_iters 6302 sb_lps 38 sb_secs 0.64 node_iters 265110 (first 248099, lps 967) heur_iters 9894 dive_iters 2075 lp_rows 5212 node_cut_secs 1.98 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 3.07s (budget inf ticks): conflicts 2862 decisions 5806 restarts 13 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 2862 (added 2809), incumbent None, longest step 0.006s
+MIP: HYBRID t: LCG for 3.07s (window 3.05s), hit true; arms hits/n tree 0/43 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 43/43; secs tree 76.6 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 63.4 (140.02s)
+MIP:   140.02s nodes     1573 open     278 lb 0.00000000e0 ub inf lp_iters 289766 sb_iters 6302 sb_lps 38 sb_secs 0.64 node_iters 269678 (first 252667, lps 985) heur_iters 9894 dive_iters 2075 lp_rows 5212 node_cut_secs 1.98 pool_len 0 pool_idle 0
+MIP:   142.25s nodes     1649 open     270 lb 0.00000000e0 ub inf lp_iters 301300 sb_iters 6302 sb_lps 38 sb_secs 0.65 node_iters 281212 (first 262209, lps 1028) heur_iters 9894 dive_iters 2075 lp_rows 5212 node_cut_secs 2.14 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 3.11s (budget inf ticks): conflicts 2443 decisions 4423 restarts 8 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 2443 (added 2388), incumbent None, longest step 0.005s
+MIP: HYBRID t: LCG for 3.11s (window 3.09s), hit true; arms hits/n tree 0/44 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 44/44; secs tree 79.7 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 66.5 (146.22s)
+MIP:   146.22s nodes     1666 open     275 lb 0.00000000e0 ub inf lp_iters 304794 sb_iters 6302 sb_lps 38 sb_secs 0.65 node_iters 284553 (first 265550, lps 1039) heur_iters 10200 dive_iters 2228 lp_rows 5212 node_cut_secs 2.14 pool_len 0 pool_idle 0
+MIP:   148.56s nodes     1726 open     271 lb 0.00000000e0 ub inf lp_iters 315436 sb_iters 6302 sb_lps 38 sb_secs 0.66 node_iters 295195 (first 276192, lps 1068) heur_iters 10200 dive_iters 2228 lp_rows 5212 node_cut_secs 2.14 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 3.23s (budget inf ticks): conflicts 2375 decisions 3049 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 2375 (added 2370), incumbent None, longest step 0.008s
+MIP: HYBRID t: LCG for 3.23s (window 3.21s), hit true; arms hits/n tree 0/45 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 45/45; secs tree 82.9 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 69.8 (152.67s)
+MIP:   152.82s nodes     1748 open     269 lb 0.00000000e0 ub inf lp_iters 319610 sb_iters 6302 sb_lps 38 sb_secs 0.66 node_iters 299369 (first 279637, lps 1081) heur_iters 10200 dive_iters 2228 lp_rows 5212 node_cut_secs 2.20 pool_len 0 pool_idle 0
+MIP:   154.83s nodes     1822 open     271 lb 0.00000000e0 ub inf lp_iters 328399 sb_iters 6302 sb_lps 38 sb_secs 0.66 node_iters 308158 (first 287681, lps 1122) heur_iters 10200 dive_iters 2228 lp_rows 5212 node_cut_secs 2.29 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 3.36s (budget inf ticks): conflicts 2778 decisions 4805 restarts 7 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 2778 (added 2755), incumbent None, longest step 0.005s
+MIP: HYBRID t: LCG for 3.36s (window 3.34s), hit true; arms hits/n tree 0/46 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 46/46; secs tree 86.2 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 73.1 (159.36s)
+MIP:   159.36s nodes     1877 open     272 lb 0.00000000e0 ub inf lp_iters 334149 sb_iters 6302 sb_lps 38 sb_secs 0.67 node_iters 313908 (first 293431, lps 1150) heur_iters 10200 dive_iters 2228 lp_rows 5212 node_cut_secs 2.29 pool_len 0 pool_idle 0
+MIP:   161.42s nodes     1904 open     283 lb 0.00000000e0 ub inf lp_iters 342700 sb_iters 6302 sb_lps 38 sb_secs 0.67 node_iters 322459 (first 299636, lps 1175) heur_iters 10200 dive_iters 2228 lp_rows 5212 node_cut_secs 2.65 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 3.41s (budget inf ticks): conflicts 2742 decisions 5803 restarts 11 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 2742 (added 2667), incumbent None, longest step 0.009s
+MIP: HYBRID t: LCG for 3.41s (window 3.39s), hit true; arms hits/n tree 0/47 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 47/47; secs tree 89.6 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 76.6 (166.16s)
+MIP:   166.16s nodes     1958 open     279 lb 0.00000000e0 ub inf lp_iters 348956 sb_iters 6302 sb_lps 38 sb_secs 0.68 node_iters 328715 (first 305892, lps 1201) heur_iters 10200 dive_iters 2228 lp_rows 5212 node_cut_secs 2.65 pool_len 0 pool_idle 0
+MIP:   168.26s nodes     2004 open     289 lb 0.00000000e0 ub inf lp_iters 358251 sb_iters 6302 sb_lps 38 sb_secs 0.68 node_iters 338010 (first 314070, lps 1232) heur_iters 10200 dive_iters 2228 lp_rows 5250 node_cut_secs 2.80 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 3.46s (budget inf ticks): conflicts 2822 decisions 5603 restarts 12 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 2822 (added 2750), incumbent None, longest step 0.010s
+MIP: HYBRID t: LCG for 3.46s (window 3.44s), hit true; arms hits/n tree 0/48 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 48/48; secs tree 93.0 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 80.0 (173.07s)
+MIP:   173.07s nodes     2041 open     286 lb 0.00000000e0 ub inf lp_iters 363811 sb_iters 6302 sb_lps 38 sb_secs 0.69 node_iters 343570 (first 319630, lps 1249) heur_iters 10200 dive_iters 2228 lp_rows 5247 node_cut_secs 2.80 pool_len 0 pool_idle 0
+MIP:   175.24s nodes     2096 open     285 lb 0.00000000e0 ub inf lp_iters 372943 sb_iters 6302 sb_lps 38 sb_secs 0.69 node_iters 352641 (first 327301, lps 1282) heur_iters 10322 dive_iters 2289 lp_rows 5271 node_cut_secs 3.03 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 3.55s (budget inf ticks): conflicts 2790 decisions 4500 restarts 8 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 2790 (added 2759), incumbent None, longest step 0.007s
+MIP: HYBRID t: LCG for 3.55s (window 3.53s), hit true; arms hits/n tree 0/49 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 49/49; secs tree 96.6 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 83.6 (180.15s)
+MIP:   180.15s nodes     2132 open     281 lb 0.00000000e0 ub inf lp_iters 378944 sb_iters 6302 sb_lps 38 sb_secs 0.69 node_iters 358642 (first 331606, lps 1304) heur_iters 10322 dive_iters 2289 lp_rows 5239 node_cut_secs 3.19 pool_len 0 pool_idle 0
+MIP:   182.17s nodes     2195 open     282 lb 0.00000000e0 ub inf lp_iters 387574 sb_iters 6302 sb_lps 38 sb_secs 0.70 node_iters 367272 (first 340236, lps 1336) heur_iters 10322 dive_iters 2289 lp_rows 5239 node_cut_secs 3.19 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 3.98s (budget inf ticks): conflicts 3016 decisions 6104 restarts 15 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 3016 (added 2946), incumbent None, longest step 0.013s
+MIP: HYBRID t: LCG for 3.98s (window 3.96s), hit true; arms hits/n tree 0/50 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 50/50; secs tree 100.5 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 87.5 (188.09s)
+MIP:   188.09s nodes     2231 open     280 lb 0.00000000e0 ub inf lp_iters 394462 sb_iters 6302 sb_lps 38 sb_secs 0.70 node_iters 374160 (first 346206, lps 1356) heur_iters 10322 dive_iters 2289 lp_rows 5240 node_cut_secs 3.33 pool_len 0 pool_idle 0
+MIP:   190.11s nodes     2283 open     284 lb 0.00000000e0 ub inf lp_iters 402610 sb_iters 6302 sb_lps 38 sb_secs 0.71 node_iters 382308 (first 354354, lps 1384) heur_iters 10322 dive_iters 2289 lp_rows 5235 node_cut_secs 3.33 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 4.05s (budget inf ticks): conflicts 2889 decisions 5524 restarts 9 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 2889 (added 2825), incumbent None, longest step 0.007s
+MIP: HYBRID t: LCG for 4.05s (window 4.02s), hit true; arms hits/n tree 0/51 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 51/51; secs tree 104.6 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 91.6 (196.16s)
+MIP:   196.16s nodes     2319 open     284 lb 0.00000000e0 ub inf lp_iters 410531 sb_iters 6302 sb_lps 38 sb_secs 0.71 node_iters 390075 (first 362121, lps 1402) heur_iters 10630 dive_iters 2443 lp_rows 5236 node_cut_secs 3.33 pool_len 0 pool_idle 0
+MIP:   198.16s nodes     2365 open     286 lb 0.00000000e0 ub inf lp_iters 418309 sb_iters 6302 sb_lps 38 sb_secs 0.72 node_iters 397853 (first 367940, lps 1432) heur_iters 10630 dive_iters 2443 lp_rows 5242 node_cut_secs 3.55 pool_len 0 pool_idle 0
+MIP:   200.22s nodes     2413 open     280 lb 0.00000000e0 ub inf lp_iters 425054 sb_iters 6302 sb_lps 38 sb_secs 0.72 node_iters 404598 (first 374685, lps 1454) heur_iters 10630 dive_iters 2443 lp_rows 5239 node_cut_secs 3.55 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 4.34s (budget inf ticks): conflicts 3342 decisions 4283 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 3342 (added 3337), incumbent None, longest step 0.044s
+MIP: HYBRID t: LCG for 4.34s (window 4.31s), hit true; arms hits/n tree 0/52 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 52/52; secs tree 108.9 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 95.9 (204.81s)
+MIP:   204.82s nodes     2416 open     279 lb 0.00000000e0 ub inf lp_iters 425674 sb_iters 6302 sb_lps 38 sb_secs 0.72 node_iters 405218 (first 375305, lps 1455) heur_iters 10630 dive_iters 2443 lp_rows 5239 node_cut_secs 3.55 pool_len 0 pool_idle 0
+MIP:   206.83s nodes     2465 open     292 lb 0.00000000e0 ub inf lp_iters 435050 sb_iters 6302 sb_lps 38 sb_secs 0.73 node_iters 414594 (first 383785, lps 1489) heur_iters 10630 dive_iters 2443 lp_rows 5237 node_cut_secs 3.62 pool_len 0 pool_idle 0
+MIP:   208.85s nodes     2518 open     289 lb 0.00000000e0 ub inf lp_iters 443456 sb_iters 6302 sb_lps 38 sb_secs 0.73 node_iters 423000 (first 391151, lps 1518) heur_iters 10630 dive_iters 2443 lp_rows 5242 node_cut_secs 3.70 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 4.40s (budget inf ticks): conflicts 3484 decisions 4348 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 3484 (added 3477), incumbent None, longest step 0.007s
+MIP: HYBRID t: LCG for 4.40s (window 4.37s), hit true; arms hits/n tree 0/53 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 53/53; secs tree 113.2 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 100.3 (213.58s)
+MIP:   213.58s nodes     2525 open     292 lb 0.00000000e0 ub inf lp_iters 445056 sb_iters 6302 sb_lps 38 sb_secs 0.73 node_iters 424600 (first 392751, lps 1523) heur_iters 10630 dive_iters 2443 lp_rows 5242 node_cut_secs 3.70 pool_len 0 pool_idle 0
+MIP:   215.60s nodes     2606 open     293 lb 0.00000000e0 ub inf lp_iters 454025 sb_iters 6302 sb_lps 38 sb_secs 0.74 node_iters 433569 (first 401720, lps 1564) heur_iters 10630 dive_iters 2443 lp_rows 5234 node_cut_secs 3.70 pool_len 0 pool_idle 0
+MIP:   217.78s nodes     2643 open     298 lb 0.00000000e0 ub inf lp_iters 463146 sb_iters 6302 sb_lps 38 sb_secs 0.75 node_iters 442690 (first 409759, lps 1588) heur_iters 10630 dive_iters 2443 lp_rows 5242 node_cut_secs 3.81 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 4.42s (budget inf ticks): conflicts 3169 decisions 3690 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 3169 (added 3169), incumbent None, longest step 0.006s
+MIP: HYBRID t: LCG for 4.42s (window 4.40s), hit true; arms hits/n tree 0/54 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 54/54; secs tree 117.6 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 104.8 (222.40s)
+MIP:   222.40s nodes     2646 open     299 lb 0.00000000e0 ub inf lp_iters 464006 sb_iters 6302 sb_lps 38 sb_secs 0.75 node_iters 443550 (first 410619, lps 1590) heur_iters 10630 dive_iters 2443 lp_rows 5242 node_cut_secs 3.81 pool_len 0 pool_idle 0
+MIP:   224.41s nodes     2690 open     301 lb 0.00000000e0 ub inf lp_iters 471701 sb_iters 6302 sb_lps 38 sb_secs 0.75 node_iters 451245 (first 418314, lps 1613) heur_iters 10630 dive_iters 2443 lp_rows 5239 node_cut_secs 3.81 pool_len 0 pool_idle 0
+MIP:   226.51s nodes     2731 open     302 lb 0.00000000e0 ub inf lp_iters 480232 sb_iters 6302 sb_lps 38 sb_secs 0.75 node_iters 459776 (first 425954, lps 1637) heur_iters 10630 dive_iters 2443 lp_rows 5231 node_cut_secs 3.92 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 4.50s (budget inf ticks): conflicts 3045 decisions 4161 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 3045 (added 3043), incumbent None, longest step 0.005s
+MIP: HYBRID t: LCG for 4.50s (window 4.47s), hit true; arms hits/n tree 0/55 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 55/55; secs tree 122.1 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 109.2 (231.37s)
+MIP:   231.37s nodes     2737 open     300 lb 0.00000000e0 ub inf lp_iters 481439 sb_iters 6302 sb_lps 38 sb_secs 0.76 node_iters 460983 (first 427161, lps 1639) heur_iters 10630 dive_iters 2443 lp_rows 5231 node_cut_secs 3.92 pool_len 0 pool_idle 0
+MIP:   233.38s nodes     2808 open     299 lb 0.00000000e0 ub inf lp_iters 489652 sb_iters 6302 sb_lps 38 sb_secs 0.76 node_iters 469110 (first 435288, lps 1674) heur_iters 10802 dive_iters 2529 lp_rows 5228 node_cut_secs 3.92 pool_len 0 pool_idle 0
+MIP:   235.38s nodes     2845 open     302 lb 0.00000000e0 ub inf lp_iters 496794 sb_iters 6302 sb_lps 38 sb_secs 0.77 node_iters 476252 (first 441468, lps 1697) heur_iters 10802 dive_iters 2529 lp_rows 5240 node_cut_secs 4.02 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 4.57s (budget inf ticks): conflicts 3571 decisions 4221 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 3571 (added 3571), incumbent None, longest step 0.007s
+MIP: HYBRID t: LCG for 4.57s (window 4.54s), hit false; arms hits/n tree 0/56 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 55/56; secs tree 126.6 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 113.8 (240.48s)
+MIP:   240.48s nodes     2868 open     301 lb 0.00000000e0 ub inf lp_iters 499004 sb_iters 6302 sb_lps 38 sb_secs 0.77 node_iters 478462 (first 443678, lps 1708) heur_iters 10802 dive_iters 2529 lp_rows 5240 node_cut_secs 4.02 pool_len 0 pool_idle 0
+MIP: HYBRID t: LCG clauses used in the tree (4994 -> 4995), last LCG pull counted as a hit
+MIP:   242.79s nodes     2918 open     299 lb 0.00000000e0 ub inf lp_iters 506937 sb_iters 6302 sb_lps 38 sb_secs 0.77 node_iters 486395 (first 449641, lps 1738) heur_iters 10802 dive_iters 2529 lp_rows 5290 node_cut_secs 4.42 pool_len 0 pool_idle 0
+MIP:   244.83s nodes     2958 open     301 lb 0.00000000e0 ub inf lp_iters 516174 sb_iters 6302 sb_lps 38 sb_secs 0.78 node_iters 495632 (first 457061, lps 1765) heur_iters 10802 dive_iters 2529 lp_rows 5244 node_cut_secs 4.57 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 4.70s (budget inf ticks): conflicts 3106 decisions 3613 restarts 0 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 3106 (added 3106), incumbent None, longest step 0.012s
+MIP: HYBRID t: LCG for 4.70s (window 4.68s), hit false; arms hits/n tree 0/57 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 56/57; secs tree 131.3 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 118.5 (249.86s)
+MIP:   249.86s nodes     2963 open     304 lb 0.00000000e0 ub inf lp_iters 517607 sb_iters 6302 sb_lps 38 sb_secs 0.78 node_iters 497065 (first 458494, lps 1769) heur_iters 10802 dive_iters 2529 lp_rows 5237 node_cut_secs 4.57 pool_len 0 pool_idle 0
+MIP: HYBRID t: LCG clauses used in the tree (5011 -> 5012), last LCG pull counted as a hit
+MIP:   251.87s nodes     3023 open     300 lb 0.00000000e0 ub inf lp_iters 525525 sb_iters 6302 sb_lps 38 sb_secs 0.78 node_iters 504983 (first 466412, lps 1797) heur_iters 10802 dive_iters 2529 lp_rows 5235 node_cut_secs 4.57 pool_len 0 pool_idle 0
+MIP:   253.88s nodes     3055 open     312 lb 0.00000000e0 ub inf lp_iters 532727 sb_iters 6302 sb_lps 38 sb_secs 0.79 node_iters 512185 (first 472623, lps 1822) heur_iters 10802 dive_iters 2529 lp_rows 5246 node_cut_secs 4.66 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 4.83s (budget inf ticks): conflicts 3934 decisions 5344 restarts 3 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 3934 (added 3920), incumbent None, longest step 0.006s
+MIP: HYBRID t: LCG for 4.83s (window 4.80s), hit true; arms hits/n tree 0/58 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 58/58; secs tree 136.1 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 123.4 (259.50s)
+MIP:   259.50s nodes     3090 open     311 lb 0.00000000e0 ub inf lp_iters 536224 sb_iters 6302 sb_lps 38 sb_secs 0.79 node_iters 515682 (first 476120, lps 1839) heur_iters 10802 dive_iters 2529 lp_rows 5239 node_cut_secs 4.66 pool_len 0 pool_idle 0
+MIP:   261.51s nodes     3148 open     319 lb 0.00000000e0 ub inf lp_iters 545055 sb_iters 6302 sb_lps 38 sb_secs 0.80 node_iters 524443 (first 483887, lps 1875) heur_iters 10942 dive_iters 2599 lp_rows 5246 node_cut_secs 4.71 pool_len 0 pool_idle 0
+MIP:   263.58s nodes     3196 open     325 lb 0.00000000e0 ub inf lp_iters 553942 sb_iters 6302 sb_lps 38 sb_secs 0.80 node_iters 533330 (first 492774, lps 1902) heur_iters 10942 dive_iters 2599 lp_rows 5246 node_cut_secs 4.71 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 4.98s (budget inf ticks): conflicts 4655 decisions 11068 restarts 24 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 4655 (added 4489), incumbent None, longest step 0.008s
+MIP: HYBRID t: LCG for 4.98s (window 4.95s), hit true; arms hits/n tree 0/59 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 59/59; secs tree 141.1 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 128.3 (269.42s)
+MIP:   269.42s nodes     3218 open     321 lb 0.00000000e0 ub inf lp_iters 557310 sb_iters 6302 sb_lps 38 sb_secs 0.81 node_iters 536698 (first 496142, lps 1911) heur_iters 10942 dive_iters 2599 lp_rows 5246 node_cut_secs 4.71 pool_len 0 pool_idle 0
+MIP:   271.43s nodes     3255 open     330 lb 0.00000000e0 ub inf lp_iters 565044 sb_iters 6302 sb_lps 38 sb_secs 0.81 node_iters 544432 (first 503035, lps 1937) heur_iters 10942 dive_iters 2599 lp_rows 5245 node_cut_secs 4.80 pool_len 0 pool_idle 0
+MIP:   273.48s nodes     3318 open     333 lb 0.00000000e0 ub inf lp_iters 573868 sb_iters 6302 sb_lps 38 sb_secs 0.82 node_iters 553256 (first 511859, lps 1970) heur_iters 10942 dive_iters 2599 lp_rows 5236 node_cut_secs 4.80 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 5.05s (budget inf ticks): conflicts 4426 decisions 8321 restarts 14 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 4426 (added 4337), incumbent None, longest step 0.005s
+MIP: HYBRID t: LCG for 5.05s (window 4.98s), hit true; arms hits/n tree 0/60 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 60/60; secs tree 146.1 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 133.4 (279.45s)
+MIP:   279.46s nodes     3354 open     335 lb 0.00000000e0 ub inf lp_iters 578943 sb_iters 6302 sb_lps 38 sb_secs 0.82 node_iters 558331 (first 516040, lps 1992) heur_iters 10942 dive_iters 2599 lp_rows 5242 node_cut_secs 4.86 pool_len 0 pool_idle 0
+MIP:   281.71s nodes     3400 open     331 lb 0.00000000e0 ub inf lp_iters 587304 sb_iters 6302 sb_lps 38 sb_secs 0.82 node_iters 566692 (first 523695, lps 2016) heur_iters 10942 dive_iters 2599 lp_rows 5238 node_cut_secs 4.93 pool_len 0 pool_idle 0
+MIP:   283.78s nodes     3445 open     328 lb 0.00000000e0 ub inf lp_iters 597446 sb_iters 6302 sb_lps 38 sb_secs 0.83 node_iters 576829 (first 531636, lps 2045) heur_iters 10952 dive_iters 2604 lp_rows 5217 node_cut_secs 5.09 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 5.14s (budget inf ticks): conflicts 3807 decisions 8679 restarts 19 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 3807 (added 3677), incumbent None, longest step 0.007s
+MIP: HYBRID t: LCG for 5.14s (window 5.12s), hit true; arms hits/n tree 0/61 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 61/61; secs tree 151.2 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 138.5 (289.72s)
+MIP:   289.83s nodes     3465 open     326 lb 0.00000000e0 ub inf lp_iters 601131 sb_iters 6302 sb_lps 38 sb_secs 0.83 node_iters 580514 (first 534766, lps 2056) heur_iters 10952 dive_iters 2604 lp_rows 5217 node_cut_secs 5.09 pool_len 0 pool_idle 0
+MIP:   292.00s nodes     3524 open     323 lb 0.00000000e0 ub inf lp_iters 610551 sb_iters 6302 sb_lps 38 sb_secs 0.83 node_iters 589934 (first 542797, lps 2089) heur_iters 10952 dive_iters 2604 lp_rows 5240 node_cut_secs 5.19 pool_len 0 pool_idle 0
+MIP:   294.04s nodes     3571 open     330 lb 0.00000000e0 ub inf lp_iters 618169 sb_iters 6302 sb_lps 38 sb_secs 0.84 node_iters 597552 (first 550415, lps 2117) heur_iters 10952 dive_iters 2604 lp_rows 5233 node_cut_secs 5.19 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 5.17s (budget inf ticks): conflicts 3361 decisions 4952 restarts 3 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 3361 (added 3330), incumbent None, longest step 0.008s
+MIP: HYBRID t: LCG for 5.17s (window 5.15s), hit true; arms hits/n tree 0/62 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 62/62; secs tree 156.3 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 143.7 (300.04s)
+MIP:   300.04s nodes     3600 open     327 lb 0.00000000e0 ub inf lp_iters 621132 sb_iters 6302 sb_lps 38 sb_secs 0.84 node_iters 600515 (first 553378, lps 2130) heur_iters 10952 dive_iters 2604 lp_rows 5233 node_cut_secs 5.19 pool_len 0 pool_idle 0
+MIP:   302.06s nodes     3638 open     333 lb 0.00000000e0 ub inf lp_iters 628380 sb_iters 6302 sb_lps 38 sb_secs 0.85 node_iters 607763 (first 559837, lps 2155) heur_iters 10952 dive_iters 2604 lp_rows 5217 node_cut_secs 5.19 pool_len 0 pool_idle 0
+MIP:   304.22s nodes     3684 open     333 lb 0.00000000e0 ub inf lp_iters 635565 sb_iters 6302 sb_lps 38 sb_secs 0.85 node_iters 614839 (first 566385, lps 2181) heur_iters 11170 dive_iters 2713 lp_rows 5216 node_cut_secs 5.19 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 5.31s (budget inf ticks): conflicts 3886 decisions 5907 restarts 8 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 3886 (added 3856), incumbent None, longest step 0.019s
+MIP: HYBRID t: LCG for 5.31s (window 5.28s), hit true; arms hits/n tree 0/63 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 63/63; secs tree 161.6 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 149.0 (310.62s)
+MIP:   310.78s nodes     3701 open     330 lb 0.00000000e0 ub inf lp_iters 639287 sb_iters 6302 sb_lps 38 sb_secs 0.86 node_iters 618561 (first 568542, lps 2195) heur_iters 11170 dive_iters 2713 lp_rows 5262 node_cut_secs 5.39 pool_len 0 pool_idle 0
+MIP:   312.85s nodes     3766 open     325 lb 0.00000000e0 ub inf lp_iters 651215 sb_iters 6302 sb_lps 38 sb_secs 0.86 node_iters 630489 (first 578434, lps 2234) heur_iters 11170 dive_iters 2713 lp_rows 5224 node_cut_secs 5.44 pool_len 0 pool_idle 0
+MIP:   314.85s nodes     3842 open     329 lb 0.00000000e0 ub inf lp_iters 663077 sb_iters 6302 sb_lps 38 sb_secs 0.87 node_iters 642351 (first 590296, lps 2275) heur_iters 11170 dive_iters 2713 lp_rows 5220 node_cut_secs 5.44 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 5.59s (budget inf ticks): conflicts 4450 decisions 9765 restarts 22 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 4450 (added 4328), incumbent None, longest step 0.009s
+MIP: HYBRID t: LCG for 5.59s (window 5.56s), hit true; arms hits/n tree 0/64 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 64/64; secs tree 167.2 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 154.6 (321.77s)
+MIP:   321.77s nodes     3867 open     328 lb 0.00000000e0 ub inf lp_iters 668237 sb_iters 6302 sb_lps 38 sb_secs 0.87 node_iters 647511 (first 594800, lps 2289) heur_iters 11170 dive_iters 2713 lp_rows 5222 node_cut_secs 5.44 pool_len 0 pool_idle 0
+MIP:   323.78s nodes     3962 open     337 lb 0.00000000e0 ub inf lp_iters 677416 sb_iters 6302 sb_lps 38 sb_secs 0.88 node_iters 656690 (first 603979, lps 2341) heur_iters 11170 dive_iters 2713 lp_rows 5214 node_cut_secs 5.44 pool_len 0 pool_idle 0
+MIP:   325.87s nodes     4003 open     336 lb 0.00000000e0 ub inf lp_iters 685740 sb_iters 6302 sb_lps 38 sb_secs 0.88 node_iters 665014 (first 610978, lps 2366) heur_iters 11170 dive_iters 2713 lp_rows 5225 node_cut_secs 5.53 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 5.64s (budget inf ticks): conflicts 3733 decisions 6966 restarts 11 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 3733 (added 3661), incumbent None, longest step 0.011s
+MIP: HYBRID t: LCG for 5.64s (window 5.61s), hit true; arms hits/n tree 0/65 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 65/65; secs tree 172.8 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 160.2 (333.02s)
+MIP:   333.02s nodes     4044 open     345 lb 0.00000000e0 ub inf lp_iters 691416 sb_iters 6302 sb_lps 38 sb_secs 0.89 node_iters 670690 (first 616654, lps 2391) heur_iters 11170 dive_iters 2713 lp_rows 5222 node_cut_secs 5.53 pool_len 0 pool_idle 0
+MIP:   335.04s nodes     4106 open     345 lb 0.00000000e0 ub inf lp_iters 699209 sb_iters 6302 sb_lps 38 sb_secs 0.89 node_iters 678483 (first 623999, lps 2425) heur_iters 11170 dive_iters 2713 lp_rows 5222 node_cut_secs 5.53 pool_len 0 pool_idle 0
+MIP:   337.17s nodes     4162 open     343 lb 0.00000000e0 ub inf lp_iters 708700 sb_iters 6302 sb_lps 38 sb_secs 0.90 node_iters 687974 (first 632021, lps 2456) heur_iters 11170 dive_iters 2713 lp_rows 5259 node_cut_secs 5.79 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 5.75s (budget inf ticks): conflicts 3290 decisions 6856 restarts 15 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 3290 (added 3198), incumbent None, longest step 0.005s
+MIP: HYBRID t: LCG for 5.75s (window 5.70s), hit true; arms hits/n tree 0/66 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 66/66; secs tree 178.5 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 166.0 (344.48s)
+MIP:   344.73s nodes     4192 open     335 lb 0.00000000e0 ub inf lp_iters 714447 sb_iters 6302 sb_lps 38 sb_secs 0.90 node_iters 693669 (first 636505, lps 2473) heur_iters 11274 dive_iters 2765 lp_rows 5243 node_cut_secs 6.02 pool_len 0 pool_idle 0
+MIP:   346.99s nodes     4259 open     328 lb 0.00000000e0 ub inf lp_iters 722605 sb_iters 6302 sb_lps 38 sb_secs 0.91 node_iters 701827 (first 642853, lps 2510) heur_iters 11274 dive_iters 2765 lp_rows 5238 node_cut_secs 6.11 pool_len 0 pool_idle 0
+MIP:   349.10s nodes     4339 open     320 lb 0.00000000e0 ub inf lp_iters 730784 sb_iters 6302 sb_lps 38 sb_secs 0.91 node_iters 710006 (first 650442, lps 2548) heur_iters 11274 dive_iters 2765 lp_rows 5219 node_cut_secs 6.11 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 5.83s (budget inf ticks): conflicts 5152 decisions 7915 restarts 7 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 5152 (added 5115), incumbent None, longest step 0.003s
+MIP: HYBRID t: LCG for 5.83s (window 5.79s), hit true; arms hits/n tree 0/67 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 67/67; secs tree 184.3 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 171.8 (356.10s)
+MIP:   356.10s nodes     4380 open     319 lb 0.00000000e0 ub inf lp_iters 735820 sb_iters 6302 sb_lps 38 sb_secs 0.92 node_iters 715042 (first 655084, lps 2570) heur_iters 11274 dive_iters 2765 lp_rows 5239 node_cut_secs 6.11 pool_len 0 pool_idle 0
+MIP:   358.18s nodes     4443 open     318 lb 0.00000000e0 ub inf lp_iters 744422 sb_iters 6302 sb_lps 38 sb_secs 0.92 node_iters 723644 (first 663686, lps 2601) heur_iters 11274 dive_iters 2765 lp_rows 5233 node_cut_secs 6.11 pool_len 0 pool_idle 0
+MIP:   360.18s nodes     4499 open     322 lb 0.00000000e0 ub inf lp_iters 751703 sb_iters 6302 sb_lps 38 sb_secs 0.93 node_iters 730925 (first 670010, lps 2634) heur_iters 11274 dive_iters 2765 lp_rows 5250 node_cut_secs 6.20 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 5.90s (budget inf ticks): conflicts 4453 decisions 5448 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 4453 (added 4448), incumbent None, longest step 0.006s
+MIP: HYBRID t: LCG for 5.90s (window 5.85s), hit true; arms hits/n tree 0/68 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 68/68; secs tree 190.1 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 177.7 (367.84s)
+MIP:   367.84s nodes     4551 open     320 lb 0.00000000e0 ub inf lp_iters 759539 sb_iters 6302 sb_lps 38 sb_secs 0.94 node_iters 738761 (first 677366, lps 2662) heur_iters 11274 dive_iters 2765 lp_rows 5231 node_cut_secs 6.20 pool_len 0 pool_idle 0
+MIP:   369.90s nodes     4623 open     314 lb 0.00000000e0 ub inf lp_iters 767926 sb_iters 6302 sb_lps 38 sb_secs 0.94 node_iters 747071 (first 684538, lps 2699) heur_iters 11428 dive_iters 2842 lp_rows 5228 node_cut_secs 6.20 pool_len 0 pool_idle 0
+MIP:   371.98s nodes     4662 open     309 lb 0.00000000e0 ub inf lp_iters 775640 sb_iters 6302 sb_lps 38 sb_secs 0.95 node_iters 754785 (first 690182, lps 2723) heur_iters 11428 dive_iters 2842 lp_rows 5242 node_cut_secs 6.30 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 5.96s (budget inf ticks): conflicts 4467 decisions 7261 restarts 8 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 4467 (added 4417), incumbent None, longest step 0.005s
+MIP: HYBRID t: LCG for 5.96s (window 5.93s), hit true; arms hits/n tree 0/69 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 69/69; secs tree 196.0 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 183.7 (379.73s)
+MIP:   379.73s nodes     4718 open     303 lb 0.00000000e0 ub inf lp_iters 785377 sb_iters 6302 sb_lps 38 sb_secs 0.95 node_iters 764522 (first 698681, lps 2752) heur_iters 11428 dive_iters 2842 lp_rows 5234 node_cut_secs 6.30 pool_len 0 pool_idle 0
+MIP:   381.76s nodes     4787 open     300 lb 0.00000000e0 ub inf lp_iters 794529 sb_iters 6302 sb_lps 38 sb_secs 0.96 node_iters 773674 (first 707420, lps 2787) heur_iters 11428 dive_iters 2842 lp_rows 5223 node_cut_secs 6.30 pool_len 0 pool_idle 0
+MIP:   383.85s nodes     4849 open     296 lb 0.00000000e0 ub inf lp_iters 803108 sb_iters 6302 sb_lps 38 sb_secs 0.96 node_iters 782253 (first 715339, lps 2818) heur_iters 11428 dive_iters 2842 lp_rows 5229 node_cut_secs 6.30 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 6.03s (budget inf ticks): conflicts 4911 decisions 10841 restarts 22 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 4911 (added 4740), incumbent None, longest step 0.013s
+MIP: HYBRID t: LCG for 6.03s (window 5.99s), hit true; arms hits/n tree 0/70 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 70/70; secs tree 202.0 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 189.7 (391.75s)
+MIP:   391.75s nodes     4869 open     294 lb 0.00000000e0 ub inf lp_iters 808599 sb_iters 6302 sb_lps 38 sb_secs 0.97 node_iters 787744 (first 719617, lps 2831) heur_iters 11428 dive_iters 2842 lp_rows 5235 node_cut_secs 6.30 pool_len 0 pool_idle 0
+MIP:   393.75s nodes     4920 open     293 lb 0.00000000e0 ub inf lp_iters 817815 sb_iters 6302 sb_lps 38 sb_secs 0.97 node_iters 796960 (first 727436, lps 2861) heur_iters 11428 dive_iters 2842 lp_rows 5226 node_cut_secs 6.40 pool_len 0 pool_idle 0
+MIP:   395.79s nodes     4989 open     286 lb 0.00000000e0 ub inf lp_iters 826486 sb_iters 6302 sb_lps 38 sb_secs 0.98 node_iters 805631 (first 735028, lps 2896) heur_iters 11428 dive_iters 2842 lp_rows 5230 node_cut_secs 6.40 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 6.09s (budget inf ticks): conflicts 4866 decisions 8810 restarts 16 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 4866 (added 4786), incumbent None, longest step 0.007s
+MIP: HYBRID t: LCG for 6.09s (window 6.05s), hit true; arms hits/n tree 0/71 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 71/71; secs tree 208.1 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 195.8 (403.89s)
+MIP:   403.89s nodes     5058 open     289 lb 0.00000000e0 ub inf lp_iters 834540 sb_iters 6302 sb_lps 38 sb_secs 0.98 node_iters 813685 (first 743082, lps 2932) heur_iters 11428 dive_iters 2842 lp_rows 5223 node_cut_secs 6.40 pool_len 0 pool_idle 0
+MIP:   406.01s nodes     5125 open     284 lb 0.00000000e0 ub inf lp_iters 843859 sb_iters 6302 sb_lps 38 sb_secs 0.99 node_iters 823004 (first 751150, lps 2968) heur_iters 11428 dive_iters 2842 lp_rows 5244 node_cut_secs 6.40 pool_len 0 pool_idle 0
+MIP:   408.06s nodes     5177 open     284 lb 0.00000000e0 ub inf lp_iters 852420 sb_iters 6302 sb_lps 38 sb_secs 0.99 node_iters 831565 (first 758711, lps 2998) heur_iters 11428 dive_iters 2842 lp_rows 5227 node_cut_secs 6.40 pool_len 0 pool_idle 0
+MIP: LCG: Timeout after 6.12s (budget inf ticks): conflicts 4243 decisions 7266 restarts 16 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 4243 (added 4187), incumbent None, longest step 0.009s
+MIP: HYBRID t: LCG for 6.12s (window 6.09s), hit true; arms hits/n tree 0/72 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 72/72; secs tree 214.2 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 201.9 (416.10s)
+MIP:   416.10s nodes     5223 open     286 lb 0.00000000e0 ub inf lp_iters 858386 sb_iters 6302 sb_lps 38 sb_secs 1.00 node_iters 837531 (first 764191, lps 3024) heur_iters 11428 dive_iters 2842 lp_rows 5231 node_cut_secs 6.40 pool_len 0 pool_idle 0
+MIP:   418.16s nodes     5262 open     281 lb 0.00000000e0 ub inf lp_iters 866495 sb_iters 6302 sb_lps 38 sb_secs 1.00 node_iters 845640 (first 770620, lps 3048) heur_iters 11428 dive_iters 2842 lp_rows 5244 node_cut_secs 6.51 pool_len 0 pool_idle 0
+MIP:   420.26s nodes     5337 open     264 lb 0.00000000e0 ub inf lp_iters 874387 sb_iters 6302 sb_lps 38 sb_secs 1.01 node_iters 853529 (first 778030, lps 3079) heur_iters 11434 dive_iters 2845 lp_rows 5234 node_cut_secs 6.51 pool_len 0 pool_idle 0
+MIP: LCG: Closed after 3.40s (budget inf ticks): conflicts 1925 decisions 2797 restarts 1 solutions 0 unknown leaves 0 proof leaves 0 local clauses 0+0, learned 1924 (added 1914), incumbent None, longest step 0.008s
+MIP: HYBRID t: LCG for 3.40s (window 6.35s), hit true; arms hits/n tree 0/73 LS 0/0 ALNS 0/0 shave 0/0 dive 0/0 LCG 73/73; secs tree 220.5 LS 0.0 ALNS 0.0 shave 0.0 dive 0.0 LCG 205.3 (425.85s)
+MIP:   425.97s nodes     5415 open     242 lb 0.00000000e0 ub inf lp_iters 884500 sb_iters 6302 sb_lps 38 sb_secs 1.01 node_iters 863642 (first 786511, lps 3114) heur_iters 11434 dive_iters 2845 lp_rows 5242 node_cut_secs 6.51 pool_len 0 pool_idle 0
+MIP: MEMCAP: tid 1 limit 12533 MB peak rss 564 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: node rows adapt (thread 1): nodes 10274 leaves infeasible 5085 bound 0 (share 0.9999, f now 0.9998, mean f 0.0000); cleanups 369 rows removed 12675 kept 22878; pool selection rounds 0 (bound raised 0 of 0); mean rows 5257.6
+MIP: MEMCAP: tid 3 limit 12533 MB peak rss 564 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: node rows adapt (thread 3): nodes 9296 leaves infeasible 4629 bound 0 (share 0.9999, f now 0.9998, mean f 0.0000); cleanups 342 rows removed 10876 kept 22009; pool selection rounds 0 (bound raised 0 of 0); mean rows 5264.1
+MIP: MEMCAP: tid 2 limit 12533 MB peak rss 564 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: node rows adapt (thread 2): nodes 10069 leaves infeasible 5004 bound 0 (share 0.9999, f now 0.9998, mean f 0.0000); cleanups 348 rows removed 11694 kept 21642; pool selection rounds 0 (bound raised 0 of 0); mean rows 5258.0
+MIP: tree thread 0 joined 0.005s after the stop signal (428.93s)
+MIP: tree thread 1 joined 0.005s after the stop signal (428.93s)
+MIP: tree thread 2 joined 0.006s after the stop signal (428.93s)
+MIP: finish start Infeasible (428.93s)
+MIP: MEMCAP: tid 0 limit 12533 MB peak rss 564 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: tree search threads: worker nodes 29639, nodes given away 2, taken 147, global bounds taken from other threads 61, proofs 7 and conflicts 6948 taken from other threads
+MIP:   428.93s nodes     5804 open       0 lb inf ub inf lp_iters 884500 sb_iters 6302 sb_lps 38 sb_secs 1.01 node_iters 863642 (first 786511, lps 3114) heur_iters 11434 dive_iters 2845 lp_rows 5242 node_cut_secs 6.51 pool_len 0 pool_idle 4
+MIP: TICKS cpu 218.837 total 218836839890 lp 5185676305 prop 5569805840 sep 31692107 pre 493769 heur 301204875 node 42851810 lpit 878407 lu 46201424222 lum 22898560912
+MIP: dual proofs and conflicts 55 (conflicts added 0 (from proofs 24), Farkas 24, pruned 51 nodes, tightened 859 bounds, rejected as numerically unreliable 0)
+MIP: propagation conflicts: analysed 2347, no 1-UIP 0, 1-UIP not a row 0, no decision set 0, decision set not a row 0; not a row because continuous 0, general integer 0, both sides 0
+MIP: cut pool propagation: calls 7569, pruned 657 nodes, tightened 16873 bounds, 0.71s, pool 3624 cuts (11638 nonzeros); updated terms 2949299, candidates 1727080 (4778044 nonzeros), rebuilds 15
+MIP: TC r: reduced-cost fixings passed to children 0; child change lists: mean length 28.6 (mean depth 28.6), max 50, open nodes now 0
+MIP: DFSBB4: d 916.0 (frac), L 2748, root fractional 916, integers 3025, mean depth of dive bottoms 30.1 (2956 dives)
+MIP: DFSBB: kind 2, W 8430 (root LP iterations 1686), plunges 576, ended by the work limit 34, ended at a leaf or by pruning 542
+MIP: GAP1 u: child selection down 0 up 0; branching selections 0, with ties 0 (candidates in ties 0), changed by the queue counts 0; objective proofs not violated beyond the tolerance 0
+MIP: objective propagation: pruned 0 nodes, tightened 0 bounds; strong branching children infeasible by propagation 0, propagated bounds passed to child LPs 0, node bounds from both children 0 (ENOMOTO_MIP_SB_PROBEBD), chained by node propagation 0, nodes pruned 0 (=2), child gains kept out of the pseudocosts 0, re-entered 0 (same as with propagation 0), re-solves 0.000s 0 iters (ENOMOTO_MIP_SB_PROP_PSKIP)
+MIP: literal conflicts: added 173703, in pool 5000 (aged out 92), pruned 1510 nodes, tightened 25914 bounds
+MIP: proof CMIR cuts: tried 24, added 24, entered the cut pool 24
+MIP: conflict analysis (HiGHS style): calls 2429, conflicts 5671, added 4802, mean length 11.8, max length 1007, 0.24s
+MIP: conflict score diag: analyses 2429, bumped columns per analysis 76.75, analyses without conflict 0.000, lit reasons asked per analysis 5.84 (max 16), used 5.84, analyses cut by the budget 0.000
+MIP: cw ramp diag: scored 2829, weight > 0 2713, mean weight 9.21e-2, top changed 1, r_bar 1.226
+MIP: lit explain budget (all threads): resolved 210603, analyses cut by the budget 12152, arena rows 9900, per analysis (0,1,2,3-4,5-8,9-16,17-32,33-64,65-) [435, 236, 295, 315, 425, 722, 1, 0, 0]
+MIP: conflict analysis failures (all calls): no decision 0, too long midway 0, reason row lacks column 0, empty 0, too long at the end 0 (total length 0), max length 50
+MIP: PARSB tid 0: batches 5 solved children 40 lp clones 4 (0.002s) batch wall 0.480s worker solve 1.620s; lookups 38 used 38 input differs 0 integral 0 verify 0 mismatch 0
+MIP: NODECNT root gate (tid 0): decision 1 (root chosen cuts 331, path 89)
+MIP: NODECNT node path aggregation (tid 0): rounds 65, rounds with path cuts 65, path cuts 337 of 1296 chosen, still on true
+MIP: branching: 2829 selections, 2828 without strong branching for dual degeneracy; sb LPs 38 iters 6302
+MIP: DEGEN_BRANCH (tid 0): node LPs measured 2829, mean dual degeneracy 0.9991, weight 9.899e-1
+MIP: PAR4ROLE: helpers a 0 b 0, helper solutions 0, accepted as incumbent 0, s heuristics while waiting 0 found 0
+MIP: inference: branchings counted 34972, mean bound changes after a branching 167.26 (ENOMOTO_MIP_INF_ALL false)
+MIP: conflict weight FLAT (tid 0): hybrid scores 0, with the flat condition 0; positive gains 186 of 17720 observations
+MIP: PLSB (tid 0): undecided 916 (few samples 916, no gap 0, depth>=50 0), continue 0, stop 0, continued past lookahead 0, stopped before lookahead 0; tree gains n 0 zero 19
+MIP: marginal LP infeasibility (all threads, cumulative): checked with a fresh LP 0 no conclusion 0 strong branching children unknown 0 root and LP probing 0 fresh LP feasible 0
+MIP: leaves with all integer columns fixed and no LP result (all threads, cumulative): 0; closed by a fresh LP: infeasible 0 at the prune limit 0 new incumbent 0; left unresolved 0
+MIP: integral-looking node LP solutions outside the domain (LP bounds behind the domain), re-solved: 0
+MIP: LP infeasibility certificates, minimum uniform violation (log10 bins <-12 .. >=-4, other): [0, 0, 0, 0, 0, 0, 0, 0, 0, 33, 0]
+MIP: sibling backtracks 2414; basis restores 2599 (basic count mismatch 0), first LP iterations after a restore 355472
+MIP: RESTORE_MAP: mapped by cut id 0 times (0 rows), kept the current basis 0 times, used the mapped basis 0 times; not mapped: no ids 0, no row log 0, count mismatch 0
+MIP: HL2_D2: protected inactive cuts kept 0 (dropped by the D2a limits 0); D2b: rows stored 1203, restores with re-added rows 225 (4146 rows), failed for missing rows 0, protection count mismatch 0, still mismatched 0
+MIP: D2BADAPT: threads switched on 0 (all); this thread: on false, queue restores 0 (0.0it), mismatched 0 (0.0it), skipped by the row cap 0 (cut rows at the switch 0), re-added rows removed by r 299
+MIP: mem1 sibling LU (all threads): held at most 1, pushed 17044, dropped 9661, adopted 7230
+MIP: cut small-coefficient floor (all threads): coefficients absorbed only by the floor 0, in cuts 0, cuts emptied 0, cuts dropped (infinite bound) 0
+MIP: cut cancellation check (all threads): residual coefficients 368366, in cuts 31173, of which not absorbed by the small-coefficient rule 0, cuts changed 0, cuts emptied 0
+MIP: CMIRGEN high f0 (> 0.995) CMIR cuts (all threads): made 4 (f0 <= 0.999 4, <= 0.9999 0, above 0), finished 4, kept 4, dropped by the coefficient range 0, dropped otherwise 0; kept coefficient range <= 1e2 4, <= 1e4 0, <= 1e6 0
+MIP: GAP4 c: dense cuts kept out of the cut pool propagation (all threads, counted per rebuild): 154
+MIP: memc (all threads): packed nodes 168, changes 1892 (7568 bytes packed, 45408 unpacked), bases 0 (0 bytes packed, 0 unpacked)
+MIP: basis nb diag: tree first LPs restored 7689 iters 2900731 (377.3/LP), others 10065 iters 2916985 (289.8/LP); root LPs: submip 1 lps 0 iters (0.0/LP) 0.00s, bgcopy 1 lps 1 iters (1.0/LP) 0.08s, find 0 lps 0 iters (0.0/LP) 0.00s, restart 0 lps 0 iters (0.0/LP) 0.00s, main 1 lps 1686 iters (1686.0/LP) 0.38s; nb hints applied 6951 solves, 10863575 given, 939913 changed
+MIP: node rows adapt (NODEROWS_ADAPT): leaves infeasible 2585 bound 0 (share 0.9999, f now 0.9998, mean f 0.0000); cleanups 184 rows removed 7026 kept 5592; pool selection rounds 0 (bound raised 0 of 0)
+MIP: NODEROWS_ADAPT u (tid 0): rows removed 6742 returned 5513 (share 0.8177), f_u 0.9992 (f_phi 0.9998)
+MIP: node diag: nodes 5804 node LPs 3114 mean rows 5223.8 iters 863642 (277.3/LP) LP secs 189.38 sep rounds 65 added 65 node cut secs 6.51 final rows 5242
+MIP: adaptive node cuts: rounds 65 effective 7 skipped 44 (rate 0.149), node cut secs 6.51, outcomes cutoff/<0.02/<0.1/<0.3/>=0.3 [0, 58, 1, 3, 3], cut nnz Some(2.2137504613576535) (rows mean 4.2)
+MIP: orbital fixing (9 generators): fixed 0 bounds at 0 nodes, pruned 0 nodes
+MIP: orbitopes 6: fixed 0 bounds, pruned 0 nodes
+MIP: finish done (428.93s)
+ALNS-CP summary: calls [0, 0, 0] solved [0, 0, 0] improved [0, 0, 0] d [0.500, 0.500, 0.500] avg gain [0.00e0, 0.00e0, 0.00e0]
+MIP: SUBFIX summary: dives 0 sub-MIPs 0 accepted 0 root-infeasible retries 0 below 0.1 0; success 0 (mean rate NaN), infeasible 0 (mean rate NaN)
+MIP: solve returned Infeasible after 430.36s (time limit 600.00s)

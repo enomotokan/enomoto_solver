@@ -1,0 +1,83 @@
+== tiny_t1: ENOMOTO_MIP_THREADS=1 ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0 
+rc=0
+REFBAD 134 highs Infeasible inf ours optimal -28.59
+bad 0 of 400 time 3.9 (strict 29: 値の一致だけの以前の判定) refbad 1
+== highs_t1: ENOMOTO_MIP_THREADS=1 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_vs_highs.py 300 
+rc=0
+HIGHSPY: 1.16.1
+bad 0 of 300 time 8.5
+== objint_t1: ENOMOTO_MIP_THREADS=1 python3 analysis/objint_20261112/fuzz_objint.py 1000 0 
+rc=0
+bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 233 new step 95 new step and nodes>0 0 c range with width 19 c and nodes>0 1 time 84.5
+== slack_t1: ENOMOTO_MIP_THREADS=1 python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 0 
+rc=0
+done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+== domcol_t1: ENOMOTO_MIP_THREADS=1 python3 analysis/pregd_20261128/fuzz_domcol.py 2000 0 
+rc=0
+HIGHSPY: 1.16.1
+bad 0 of 0 time 0.0
+bad 0 of 2000 statuses {'Optimal': 2000} time 48.9
+== eqlit_t1: ENOMOTO_MIP_THREADS=1 python3 analysis/eqlit_20261209/fuzz_eqlit.py 300 0 
+rc=0
+bad 0 of 300 status {'optimal': 246, 'infeasible': 54} problems with EQLIT runs 0 with equivalences 0 EQLIT {"runs": 0, "equiv": 0, "fixed": 0, "contradictions": 0, "clauses_rewritten": 0, "removed_taut": 0, "removed_dup": 0, "removed_subsumed": 0, "eq_rows": 0, "rows_rewritten": 0, "returned_equiv": 0, "returned_fixed": 0, "kept_inside": 0, "no_input": 0, "lines": 0} time 425.6
+== fc_t1: ENOMOTO_MIP_THREADS=1 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_fixed_charge.py 300 0 
+rc=0
+HIGHSPY: 1.16.1
+bad 0 of 300 {'optimal': 214, 'infeasible': 86} time 5.0
+== bigbound_t1: ENOMOTO_MIP_THREADS=1 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_bigbound.py 300 0 
+rc=0
+HIGHSPY: 1.16.1
+bad 0 of 600 (problems with a 9.2e17 bound 536 ) time 11.1
+== bigm_t1: ENOMOTO_MIP_THREADS=1 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_bigm.py 300 0 
+rc=0
+HIGHSPY: 1.16.1
+bad 0 of 300 {'optimal': 279, 'infeasible': 21} ref_bad 0 time 21.2
+== sym2_t1: ENOMOTO_MIP_THREADS=1 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_symmetric.py 300 0 2 
+rc=0
+HIGHSPY: 1.16.1
+bad 0 of 300 time 90.5
+== symrestart_t1: ENOMOTO_MIP_THREADS=1 python3 analysis/knowstore_20261208/fuzz_symrestart.py 200 0 
+rc=0
+bad 0 of 200 with nodes 24 with restarts 0 restarts 0 dom at restarts (domcol, on sym, dualfix, on sym, orbitope rows partial, full, tie on sym, orbitope rows partial by ties, DOMSYM dropped domcol, dualfix) [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] problems with dom on sym 0 with partial orbitope rows 0 with partial orbitope rows by ties 0 time 556.4
+== tiny_t4: ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0 
+rc=0
+REFBAD 134 highs Infeasible inf ours optimal -28.59
+bad 0 of 400 time 4.4 (strict 29: 値の一致だけの以前の判定) refbad 1
+== highs_t4: ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_vs_highs.py 300 
+rc=0
+HIGHSPY: 1.16.1
+bad 0 of 300 time 7.0
+== objint_t4: ENOMOTO_MIP_THREADS=4 python3 analysis/objint_20261112/fuzz_objint.py 1000 0 
+rc=0
+bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 59 new step 97 new step and nodes>0 3 c range with width 19 c and nodes>0 0 time 59.7
+== slack_t4: ENOMOTO_MIP_THREADS=4 python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 0 
+rc=0
+done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+== domcol_t4: ENOMOTO_MIP_THREADS=4 python3 analysis/pregd_20261128/fuzz_domcol.py 2000 0 
+rc=0
+HIGHSPY: 1.16.1
+bad 0 of 0 time 0.0
+bad 0 of 2000 statuses {'Optimal': 2000} time 44.3
+== eqlit_t4: ENOMOTO_MIP_THREADS=4 python3 analysis/eqlit_20261209/fuzz_eqlit.py 300 0 
+rc=0
+bad 0 of 300 status {'optimal': 246, 'infeasible': 54} problems with EQLIT runs 0 with equivalences 0 EQLIT {"runs": 0, "equiv": 0, "fixed": 0, "contradictions": 0, "clauses_rewritten": 0, "removed_taut": 0, "removed_dup": 0, "removed_subsumed": 0, "eq_rows": 0, "rows_rewritten": 0, "returned_equiv": 0, "returned_fixed": 0, "kept_inside": 0, "no_input": 0, "lines": 0} time 211.6
+== fc_t4: ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_fixed_charge.py 300 0 
+rc=0
+HIGHSPY: 1.16.1
+bad 0 of 300 {'optimal': 214, 'infeasible': 86} time 5.9
+== bigbound_t4: ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_bigbound.py 300 0 
+rc=0
+HIGHSPY: 1.16.1
+bad 0 of 600 (problems with a 9.2e17 bound 536 ) time 10.4
+== bigm_t4: ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_bigm.py 300 0 
+rc=0
+HIGHSPY: 1.16.1
+bad 0 of 300 {'optimal': 279, 'infeasible': 21} ref_bad 0 time 19.5
+== sym2_t4: ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_symmetric.py 300 0 2 
+rc=0
+HIGHSPY: 1.16.1
+bad 0 of 300 time 8.0
+== symrestart_t4: ENOMOTO_MIP_THREADS=4 python3 analysis/knowstore_20261208/fuzz_symrestart.py 200 0 
+rc=0
+bad 0 of 200 with nodes 26 with restarts 0 restarts 0 dom at restarts (domcol, on sym, dualfix, on sym, orbitope rows partial, full, tie on sym, orbitope rows partial by ties, DOMSYM dropped domcol, dualfix) [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] problems with dom on sym 0 with partial orbitope rows 0 with partial orbitope rows by ties 0 time 295.5
+all-done

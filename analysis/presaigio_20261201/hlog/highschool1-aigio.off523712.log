@@ -1,0 +1,34 @@
+Running HiGHS 1.15.1 (git hash: 04024d7): Copyright (c) 2026 under MIT licence terms
+Includes third-party software components, see THIRD_PARTY_NOTICES.md for full details
+readMPS: Trying to open file /home/user/enomoto_solver/.miplib_cache/highschool1-aigio.mps
+readMPS: Read NAME    OK
+readMPS: Read ROWS    OK
+readMPS: Read COLUMNS OK
+readMPS: Read RHS     OK
+Number of BV entries in BOUNDS section is 319686
+Number of LI entries in BOUNDS section is 718
+readMPS: Read BOUNDS  OK
+ MIP      : highschool1-aigio
+Rows      : 92568
+Cols      : 320404
+Nonzeros  : 1562168
+Integer   : 320404 (319686 binary)
+Presolving model
+Presolve rules not allowed:
+   Rule  6 (set bit  6 =    64): Forcing row
+   Rule  7 (set bit  7 =   128): Forcing col
+   Rule  8 (set bit  8 =   256): Free col substitution
+   Rule 10 (set bit 10 =  1024): Dependent equations
+   Rule 11 (set bit 11 =  2048): Dependent free columns
+   Rule 12 (set bit 12 =  4096): Aggregator
+   Rule 13 (set bit 13 =  8192): Parallel rows and columns
+   Rule 14 (set bit 14 = 16384): Sparsify
+   Rule 15 (set bit 15 = 32768): Probing
+   Rule 16 (set bit 16 = 65536): Enumeration
+   Rule 17 (set bit 17 = 131072): Dual fixing
+   Rule 18 (set bit 18 = 262144): Col stuffing
+65199 rows, 54250 cols, 1240626 nonzeros 1s
+61904 rows, 52934 cols, 1194876 nonzeros 1s
+Presolve reductions: rows 61904(-30664); columns 52934(-267470); nonzeros 1194876(-367292) 
+Presolve reductions: rows 61904(-30664); columns 52934(-267470); nonzeros 1194876(-367292) 
+Presolve status: Reduced

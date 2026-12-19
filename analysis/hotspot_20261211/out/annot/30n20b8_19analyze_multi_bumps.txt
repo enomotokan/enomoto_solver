@@ -1,0 +1,11 @@
+## 19analyze_multi_bumps (全体の 5.0%)  命令の種類ごと: 読み込みを伴う 59%、FP 演算 11%、分岐 7%、ほか 23%
+   12.8%  movsd  -0x92aa05(%rip),%xmm1        # 121318 <GCC_except_tab ← c.is_finite() && (c.abs() <= HUGE_ACT || !hugeact_on())
+    8.8%  movapd %xmm0,-0xa0(%rbp)                      ← if !act_fin(a * g) {
+    8.6%  cmp    -0x110(%rbp),%r12                      ← while k != NONE && k >= before {
+    8.1%  movq   %xmm0,%rax                             ← if !act_fin(a * g) {
+    6.2%  cmp    $0x1,%r15                              ← for (j, a) in terms {
+    6.1%  andpd  %xmm2,%xmm0                            ← let mut k = if upper { last_up[j] } else { last_lo[j] };
+    5.6%  mov    -0x2a0(%rbp),%rax                      ← if j == skip || a == 0.0 {
+    5.4%  mov    0x10(%rax),%rsi                        ← let mut k = if upper { last_up[j] } else { last_lo[j] };
+    5.2%  mov    (%rax),%rcx                            ← let glo = |j: usize| rlo[j].max(self.global_lo[j]);
+    3.5%  movapd -0xa0(%rbp),%xmm0                      ← c.is_finite() && (c.abs() <= HUGE_ACT || !hugeact_on())

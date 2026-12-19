@@ -1,0 +1,81 @@
+標本 50781
+ 3.75% src/mip/cuts.rs:1146  [<_core::mip::cuts::MirEval>::efficacy] <
+ 2.77% src/mip/cuts.rs:1144  [<_core::mip::cuts::MirEval>::efficacy] <
+ 2.28% src/mip/domain.rs:1581  [<_core::mip::lcg::Engine>::run_under] < run_under
+ 2.16% (_core の外) __memmove_avx512_unaligned_erms  [] <
+ 1.78% src/mip/cuts.rs:1141  [<_core::mip::cuts::MirEval>::efficacy] <
+ 1.66% src/mip/domain.rs:2353  [{closure#16}] <
+ 1.54% src/mip/domain.rs:2409  [{closure#0}] < {closure#18}
+ 1.32% src/mip/cuts.rs:1143  [<_core::mip::cuts::MirEval>::efficacy] <
+ 1.25% src/mip/fj.rs:372  [<_core::mip::fj::Fj>::do_move] <
+ 1.17% std:core/src/num/f64.rs:1224  [<f64>::to_bits] < <f64 as compiler_builtins::math::libm_math::suppor
+ 0.92% libmimalloc-sys-0.1.49/c_src/mimalloc/v3/src/alloc.c:50  [mi_page_malloc_zero] < _mi_page_malloc_zero
+ 0.91% src/mip/domain.rs:1581  [tighten_le_row<core::iter::adapters::copied::Copied<core::slice::iter:] < <_core::mip::lcg::Engine>::run_under
+ 0.86% src/mip/fj.rs:363  [<_core::mip::fj::Fj>::do_move] <
+ 0.83% src/mip/domain.rs:1601  [tighten_le_row<core::iter::adapters::copied::Copied<core::slice::iter:] < <_core::mip::lcg::Engine>::run_under
+ 0.74% src/mip/domain.rs:?  [tighten_le_row<core::iter::adapters::copied::Copied<core::slice::iter:] < <_core::mip::lcg::Engine>::run_under
+ 0.71% src/mip/domain.rs:3057  [act_fin] < tighten_le_row<core::iter::adapters::copied::Copie
+ 0.70% (_core の外) __memset_avx512_unaligned_erms  [] <
+ 0.70% std:compiler-builtins/compiler-builtins/src/math/../../../libm/src/math/generic/floor.rs:41  [compiler_builtins::math::libm_math::generic::floor::floor_status::<f64] < compiler_builtins::math::libm_math::floor::floor
+ 0.65% src/mip/fj.rs:247  [update_weights] < <_core::mip::fj::Fj>::select_variable
+ 0.63% src/mip/domain.rs:1579  [tighten_le_row<core::iter::adapters::copied::Copied<core::slice::iter:] < <_core::mip::lcg::Engine>::run_under
+ 0.62% std:compiler-builtins/compiler-builtins/src/math/../../../libm/src/math/generic/floor.rs:32  [compiler_builtins::math::libm_math::generic::floor::floor_status::<f64] < compiler_builtins::math::libm_math::floor::floor
+ 0.60% src/mip/fj.rs:361  [<_core::mip::fj::Fj>::do_move] <
+ 0.60% src/mip/domain.rs:2353  [<_core::mip::domain::Domain>::analyze_multi_bumps::{closure#16}] <
+ 0.51% src/mip/fj.rs:354  [<_core::mip::fj::Fj>::do_move] <
+ 0.50% std:core/src/ops/bit.rs:613  [<u64 as core::ops::bit::Shr<u32>>::shr] < compiler_builtins::math::libm_math::generic::floor
+ 0.50% src/simplex/lu.rs:4583  [add] < add_tick
+ 0.43% src/simplex/lu.rs:3909  [axpy] < <_core::simplex::lu::FtLu>::pair_r_u_permute_track
+ 0.40% src/mip/cuts.rs:584  [substitute_with] < {closure#0}
+ 0.38% src/mip/domain.rs:1600  [tighten_le_row<core::iter::adapters::copied::Copied<core::slice::iter:] < <_core::mip::lcg::Engine>::run_under
+ 0.38% (_core の外) _int_malloc  [] <
+ 0.38% (_core の外) __vdso_clock_gettime  [] <
+ 0.37% src/mip/domain.rs:2410  [{closure#0}] < {closure#0}<&usize, _core::mip::domain::{impl#0}::
+ 0.36% src/mip/domain.rs:?  [{closure#1}] < {closure#10}
+ 0.35% libmimalloc-sys-0.1.49/c_src/mimalloc/v3/src/alloc.c:50  [mi_page_malloc_zero] < mi_theap_malloc_small_zero_nonnull
+ 0.34% src/mip/domain.rs:3057  [<_core::mip::domain::Domain>::analyze_multi_bumps::{closure#10}] < {closure#1}
+ 0.34% src/mip/domain.rs:1596  [tighten_le_row<core::iter::adapters::copied::Copied<core::slice::iter:] < <_core::mip::lcg::Engine>::run_under
+ 0.34% src/simplex/slope_intercept_dual.rs:6480  [_core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl:] <
+ 0.34% (_core の外) blas_thread_server  [] <
+ 0.33% src/mip/cuts.rs:?  [substitute_with] < {closure#0}
+ 0.31% src/simplex/lu.rs:3887  [dot] < <_core::simplex::lu::FtLu>::pair_r_u_permute_track
+ 0.31% src/mip/domain.rs:1177  [propagate_impl] <
+ 0.31% src/mip/domain.rs:2158  [{closure#1}] < {closure#10}
+ 0.30% src/mip/cuts.rs:?  [substitute_finish] < substitute
+ 0.30% src/mip/fj.rs:246  [update_weights] < <_core::mip::fj::Fj>::select_variable
+ 0.28% src/mip/domain.rs:2120  [{closure#1}] < {closure#10}
+ 0.27% src/simplex/lu.rs:3649  [<_core::simplex::lu::LuFactors>::l_transpose_gather_cols] <
+ 0.26% src/simplex/slope_intercept_dual.rs:?  [_core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl:] <
+ 0.26% src/mip/cuts.rs:564  [substitute_with] < {closure#0}
+ 0.25% src/mip/separation.rs:6794  [{closure#13}<_core::simplex::mip_lp::TwoStageLp, _core::mip::separatio] < fold<usize, f64, _core::mip::separation::{impl#2}:
+ 0.25% std:core/src/cmp.rs:2011  [cmp] < find_key_index<alloc::collections::btree::node::ma
+ 0.24% (_core の外) malloc  [] <
+ 0.24% src/mip/domain.rs:3057  [act_fin] < {closure#1}
+ 0.23% (_core の外) __tls_get_addr  [] <
+ 0.23% src/mip/cuts.rs:1521  [cmirdelta_extend] <
+ 0.23% src/simplex/slope_intercept_dual.rs:6476  [_core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl:] <
+ 0.23% src/mip/domain.rs:762  [<_core::mip::domain::Domain>::update_activity_mark] <
+ 0.23% src/mip/fj.rs:?  [update_good] < <_core::mip::fj::Fj>::do_move
+ 0.22% src/mip/domain.rs:1899  [<_core::mip::domain::Domain>::analyze_multi_bumps::{closure#10}] < {closure#1}
+ 0.21% src/mip/fj.rs:?  [<_core::mip::fj::Fj>::do_move] <
+ 0.21% src/mip/fj.rs:45  [score] < <_core::mip::fj::Fj>::do_move
+ 0.21% src/mip/cuts.rs:1983  [is_binary] < snf_relaxation_with
+ 0.20% src/mip/separation.rs:9600  [<_core::mip::solver::Solver>::separate::{closure#96}] <
+ 0.20% src/mip/domain.rs:497  [lit_pos_levels] <
+ 0.20% src/mip/domain.rs:497  [{closure#1}] < {closure#0}<((usize, bool), usize), _core::mip::do
+ 0.20% src/mip/domain.rs:2158  [<_core::mip::domain::Domain>::analyze_multi_bumps::{closure#10}] < {closure#10}
+ 0.19% std:core/src/iter/adapters/copied.rs:51  [<core::iter::adapters::copied::Copied<core::slice::iter::Iter<(usize, ] <
+ 0.19% libmimalloc-sys-0.1.49/c_src/mimalloc/v3/src/alloc-aligned.c:215  [mi_theap_malloc_zero_aligned_at] < mi_theap_malloc_aligned_at
+ 0.19% src/mip/domain.rs:2105  [{closure#10}] <
+ 0.19% src/mip/cuts.rs:583  [substitute_with] < {closure#0}
+ 0.19% src/mip/localmip.rs:147  [bounds] < viol_at
+ 0.19% src/simplex/lu.rs:7984  [l_transpose_hyper_out<_core::simplex::lu::MonoMaxQueue>] < <_core::simplex::lu::FtLu>::solve_transpose_unit_w
+ 0.19% src/mip/cuts.rs:?  [snf_relaxation_with] < {closure#0}
+ 0.19% src/simplex/slope_intercept_dual.rs:5846  [_core::simplex::slope_intercept_dual::solve_slope_intercept_dual_impl:] <
+ 0.19% src/mip/fj.rs:362  [<_core::mip::fj::Fj>::do_move] <
+ 0.19% src/mip/domain.rs:2240  [<_core::mip::domain::Domain>::analyze_multi_bumps::{closure#11}] < find<(usize, f64), _core::mip::domain::{impl#0}::a
+ 0.18% src/mip/localmip.rs:154  [viol_at] < viol_at
+ 0.18% src/mip/conflict_pool.rs:306  [holds] < {closure#1}
+ 0.18% src/simplex/slope_intercept_dual.rs:4657  [<_core::simplex::slope_intercept_dual::PriceMat>::build] <
+ 0.18% src/mip/domain.rs:3057  [<_core::mip::lcg::Engine>::run_under] < tighten_le_row<core::iter::adapters::copied::Copie
+ 0.18% src/mip/domain.rs:1497  [<_core::mip::domain::Domain>::propose_lower] <

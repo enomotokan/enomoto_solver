@@ -1,0 +1,5 @@
+domcol 2000..5999 t1: bad 1 of 4000 statuses {'Optimal': 4000} time 118.3
+BAD 2880 Optimal 5.959080490636005 optimal 5.629785955579571
+domcol 2000..5999 t4: bad 1 of 4000 statuses {'Optimal': 4000} time 201.6
+BAD 2880 Optimal 5.959080490636005 optimal 5.629785955579571
+# 種 2880 は比べ先の HiGHS の誤り (当方の解 5.6298 は実行可能・破れ 7e-15、HiGHS に当方の整数を固定すると 5.6298 で解ける。既定でも同じ答え)

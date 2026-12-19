@@ -53,13 +53,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         // 整数の幅: x_j - llo <= g / d_j。丸めの余裕 1e-9 (相対) を足す
                         let v = llo + (g / d[j] * (1.0 + 1e-9) + 1e-9).floor();
                         if v < up {
-                            self.dom.tighten_global(p, j, true, v.max(lo));
+                            self.tighten_global_here(j, true, v.max(lo));
                             if self.dom.global_up[j] <= lo { nlo += 1 } else { nlt += 1 }
                         }
                     } else if d[j] < 0.0 && lup.is_finite() {
                         let v = lup - (g / -d[j] * (1.0 + 1e-9) + 1e-9).floor();
                         if v > lo {
-                            self.dom.tighten_global(p, j, false, v.min(up));
+                            self.tighten_global_here(j, false, v.min(up));
                             if self.dom.global_lo[j] >= up { nup += 1 } else { nut += 1 }
                         }
                     }
@@ -109,9 +109,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 時間の上限を 10〜11 秒超えた (AMD と METIS は `rayon::join` で並ぶので 1 スレッドで最も長い。
         // analysis/mittelmann_ready_20261103/threads.md)
         // 試作 `ENOMOTO_MIP_ROOTCAP` の `k` ([`super::solver::rootcap`]) も同じ判定 (係数は 1)
-        if (env_str!("ENOMOTO_MIP_IPM_HEUR_LPGATE").is_some() || (super::solver::rootcap('k') && self.snap.is_none() && self.rootcap_until.is_some())) && self.root_lp_secs > tunable!("ENOMOTO_T_MIP_IPM_HEUR_LPGATE_MULT", 1.0, f64) * budget {
+        // 根の LP の秒: 1 スレッドの手間の時計 (`ENOMOTO_MIP_DET1T` の `k`、[`super::solver::rr2_det`]) では手間の秒で数える。壁時計の秒だと、
+        // 根の LP の秒が予算の際にある問題で走りごとに丸めを回すかどうかが変わった (physiciansched6-2 1T、PROPROW s の既定化の決定性の確かめ:
+        // 根の LP 2.37 秒 / 予算 2.16 秒で、最初の解が 49424 / 49324 にずれた。analysis/proprow_20261212)
+        let root_lp_secs_g = if super::solver::rr2_det() { self.root_lp_ticks * 1e-9 } else { self.root_lp_secs };
+        // 試作 `ENOMOTO_MIP_CENTRALRND` の `g` ([`centralrnd`]): この門を使わない (HiGHS の central rounding は根の LP の重さで止めない)
+        if !centralrnd('g') && (env_str!("ENOMOTO_MIP_IPM_HEUR_LPGATE").is_some() || (super::solver::rootcap('k') && self.snap.is_none() && self.rootcap_until.is_some())) && root_lp_secs_g > tunable!("ENOMOTO_T_MIP_IPM_HEUR_LPGATE_MULT", 1.0, f64) * budget {
             if self.params.verbose {
-                eprintln!("MIP:   interior rounding: skipped (root LP {:.2}s > budget {budget:.2}s)", self.root_lp_secs);
+                eprintln!("MIP:   interior rounding: skipped (root LP {root_lp_secs_g:.2}s > budget {budget:.2}s)");
             }
             return false;
         }
@@ -122,11 +127,30 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if !self.params.submip && self.snap.is_none() && acfix_d() {
             self.acfix_dual(Instant::now() + Duration::from_secs_f64(budget));
         }
+        // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 内点法の KKT 系を持てなければ回さない (持った分はこの関数の終わりに返す)
+        let Some(_mg_tok) = crate::memguard::acquire(crate::memguard::Kind::Ipm, crate::memguard::est_ipm(p.m, p.n, p.nnz)) else {
+            return false;
+        };
         let det_i = super::solver::det1t('i');
         let deadline = Instant::now() + Duration::from_secs_f64(if det_i { 10.0 * budget } else { budget });
+        // `ENOMOTO_MIP_IPM_HEUR_GDL` (既定オン、2026-11-29、`0` か `off` で前の形): 壁時計の安全網 (`DET1T` の `i` では予算の 10 倍) を全体の期限までにする
+        // (neos-3402454-bohle の 1 スレッド 600 秒では、403 秒に始まった内点法の期限が 10 倍の 278 秒後で、全体の期限を越えていた。analysis/hang_20261129)
+        let deadline = match self.deadline {
+            Some(g) if env_def!("ENOMOTO_MIP_IPM_HEUR_GDL", "1").is_some() => deadline.min(g),
+            _ => deadline,
+        };
         let _det_budget = det_i.then(|| crate::ticks::budget_guard(budget * 1e9));
         let _det_ipm = det_i.then(crate::ticks::ipm_work_guard);
-        let past = || Instant::now() >= deadline || (det_i && crate::ticks::ipm_over());
+        let past0 = || Instant::now() >= deadline || (det_i && crate::ticks::ipm_over());
+        // 試作 `ENOMOTO_MIP_IPMRND_GRACE=f` (既定では使わない、analysis/worse_primal_20261211): 内点法が期限まで使い切って点を返したとき、
+        // 丸めを今から予算の f 倍 (壁時計、全体の期限まで) だけ続ける。splice1k1 の 1 スレッドでは内点法が予算 (30 秒) を使い切り、
+        // 内点を 1 つ得たのに丸めた点を 1 つも試さなかった (HiGHS は central rounding、C で -337 を出す。当方は -121)
+        let grace = env_str!("ENOMOTO_MIP_IPMRND_GRACE").and_then(|v| v.parse::<f64>().ok());
+        let round_until: std::cell::Cell<Option<Instant>> = std::cell::Cell::new(None);
+        let past = || match round_until.get() {
+            Some(u) => Instant::now() >= u,
+            None => past0(),
+        };
         // 0: 費用つき (最適面の中心付近) + クロスオーバーの頂点、1: 費用 0 (実行可能領域の中心付近、頂点なし)、2: 両方
         let mode = tunable!("ENOMOTO_T_MIP_IPM_MODE", 0u8, u8);
         let mut centers: Vec<(&str, Vec<f64>)> = Vec::new();
@@ -222,11 +246,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         for &(j, at_lo) in &cands {
                             if at_lo {
                                 let v = self.dom.global_lo[j];
-                                self.dom.tighten_global(p, j, true, v);
+                                self.tighten_global_here(j, true, v);
                                 nlo += 1;
                             } else {
                                 let v = self.dom.global_up[j];
-                                self.dom.tighten_global(p, j, false, v);
+                                self.tighten_global_here(j, false, v);
                                 nup += 1;
                             }
                         }
@@ -261,6 +285,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
             order.sort_by(|&a, &b| (x[a] - x[a].round()).abs().total_cmp(&(x[b] - x[b].round()).abs()));
             s.propagate_rounding_from(x, &order, None, start)
         };
+        if let Some(f) = grace.filter(|_| !centers.is_empty() && past0()) {
+            let u = Instant::now() + Duration::from_secs_f64(f * budget);
+            round_until.set(Some(self.deadline.map_or(u, |g| g.min(u))));
+            // 内点法の手間の期限 (`DET1T` の `i`) は丸めには持ち込まない
+            drop(_det_ipm);
+            drop(_det_budget);
+            if self.params.verbose {
+                eprintln!("MIP:   interior rounding: ENOMOTO_MIP_IPMRND_GRACE: the IPM used up its budget; rounding for {:.2}s more", f * budget);
+            }
+        }
+        // 試作 `ENOMOTO_MIP_CENTRALRND` の `l`: 丸めた点の連続部分の LP の反復上限を HiGHS の `tryRoundedPoint` と同じ
+        // max(10000, 2 × 最初の根の LP の反復) 以上にする (irish-electricity 1T では 5 点のうち 3 点が、整数を全部固定できたのに
+        // 上限 1000 で止まっていた。analysis/centralrnd_20261212)
+        if centralrnd('l') {
+            self.rr_lp_iter_min = (2 * self.root_lp_iters).max(10_000);
+        }
         let mut found = false;
         let alphas = [1.0, 0.8, 0.6, 0.4, 0.2];
         for (_, xc) in &centers {
@@ -277,11 +317,21 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 found |= try_point(self, xv, Some((b.as_slice(), xv.as_slice())), &mut seen, &mut tried);
             }
         }
+        self.rr_lp_iter_min = 0;
         if self.params.verbose {
             eprintln!("MIP:   interior rounding: {tried} rounded points tried, found {found}");
         }
         found
     }
+}
+
+/// 試作 `ENOMOTO_MIP_CENTRALRND` (既定は空 = 前の形、analysis/centralrnd_20261212): 内点からの丸め ([`Solver::interior_rounding`]) を HiGHS の
+/// central rounding (`HighsPrimalHeuristics::centralRounding`) に寄せる。値の文字:
+/// - `g`: 根の LP の秒が予算を超えるなら内点法を始めない門 (`ENOMOTO_MIP_ROOTCAP` の `k`・`ENOMOTO_MIP_IPM_HEUR_LPGATE`) を使わない
+/// - `l`: 丸めた点の連続部分の LP の反復上限を max(10000, 2 × 最初の根の LP の反復) 以上にする (HiGHS の `tryRoundedPoint` と同じ)
+pub(super) fn centralrnd(c: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_CENTRALRND").unwrap_or_default().to_string()).contains(c)
 }
 
 /// 試作 `ENOMOTO_MIP_HO4_ACFIX` の `d` ([`Solver::acfix_dual`])

@@ -1,0 +1,6 @@
+benchmark 以外 825 問、easy・非零 ≤ 2e6 491 問、group を 2 問までにして 386 問
+型: {'mixed': 263, 'bin': 74, 'int': 49}  (240 問は {'mixed': 151, 'bin': 45, 'int': 44} )
+大きさ: {'中 (1e4〜1e5)': 172, '大 (1e5〜1e6)': 86, '小 (<1e4)': 115, '特大 (1e6〜2e6)': 13}
+タグ: [('mixed_binary', 269), ('variable_bound', 226), ('benchmark_suitable', 196), ('precedence', 171), ('aggregations', 167), ('set_partitioning', 159), ('general_linear', 154), ('invariant_knapsack', 141), ('decomposition', 136), ('set_packing', 114), ('cardinality', 99), ('numerics', 97), ('binary', 79), ('set_covering', 66), ('knapsack', 65), ('binpacking', 42), ('integer_knapsack', 38), ('indicator', 28), ('feasibility', 24), ('infeasible', 21)]
+実行不能: 21
+見積り: rel240 の def_t4 で同じ条件の 221 回の wall の平均 356 秒 (解けた割合 0.48) → 386 問 × 1 設定 × 1 種 = 38.2 時間 (1 台)、1T・4T × 2 設定 (def と候補) なら 153 時間

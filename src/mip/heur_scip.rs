@@ -18,6 +18,23 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.sol_pool.iter().any(|(_, y)| same(y)) {
             return;
         }
+        // `ENOMOTO_MIP_ALNS_XO` の `p` ([`super::alns_cp::xo`]): crowding。整数列のハミング距離が最も近い解より良ければその解と入れ替える
+        if super::alns_cp::xo_has('p') && !self.sol_pool.is_empty() {
+            let dist = |y: &[f64]| (0..p.n).filter(|&j| p.is_int[j] && (x[j] - y[j]).abs() > 0.5).count();
+            let near = (0..self.sol_pool.len()).min_by_key(|&q| (dist(&self.sol_pool[q].1), q)).unwrap();
+            let drop = if z < self.sol_pool[near].0 {
+                Some(near)
+            } else if self.sol_pool.len() < POOL_SIZE {
+                None
+            } else if z < self.sol_pool[POOL_SIZE - 1].0 {
+                Some(POOL_SIZE - 1)
+            } else {
+                return;
+            };
+            if let Some(q) = drop {
+                self.sol_pool.remove(q);
+            }
+        }
         let pos = self.sol_pool.partition_point(|(w, _)| *w <= z);
         if pos >= POOL_SIZE {
             return;
@@ -134,6 +151,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 固定 (列, 値) を順に積んで伝播し (矛盾したものは飛ばす)、整数列の固定率が `stop_rate` に達したら止める。
     /// 固定率が `min_rate` 以上ならその定義域でサブ MIP を解く。定義域は戻す。
     fn fix_then_submip(&mut self, fixes: &[(usize, f64)], stop_rate: f64, min_rate: f64, label: &str) -> bool {
+        self.hs_run("fix_then_submip", |s| s.fix_then_submip_hs(fixes, stop_rate, min_rate, label))
+    }
+
+    fn fix_then_submip_hs(&mut self, fixes: &[(usize, f64)], stop_rate: f64, min_rate: f64, label: &str) -> bool {
         let p = self.p;
         let ints: Vec<usize> = (0..p.n).filter(|&j| p.is_int[j] && self.dom.lo[j] < self.dom.up[j]).collect();
         if ints.is_empty() || fixes.is_empty() {
@@ -143,7 +164,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let rate = |s: &Self| ints.iter().filter(|&&j| s.dom.lo[j] == s.dom.up[j]).count() as f64 / nint;
         // 試作 `ENOMOTO_MIP_GAP4` の `k`: locks の固定の伝播に前処理の含意 (`conflict_edges`) も使う (写しの定義域で固定し、終わったら戻す)。
         // 行の伝播だけでは、`q` の前処理が含意で見つけた矛盾を見落とし、サブ MIP の前処理ですぐ実行不能になっていた (neos-3216931-puriri)
-        let saved_dom = if label == "locks" && super::solver::gap4('k') && !p.conflict_edges.is_empty() {
+        // 試作 `ENOMOTO_MIP_LOCKS_IMPL` ([`locks_impl`]): `GAP4` の `k` のうち、含意を使った伝播だけ (やり直しはしない)
+        let saved_dom = if label == "locks" && (super::solver::gap4('k') || locks_impl()) && !p.conflict_edges.is_empty() {
             let mut d = self.dom.clone();
             d.add_implications(p.n, &p.conflict_edges);
             if !d.propagate(p) {
@@ -156,9 +178,33 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let pos = self.dom.stack_len();
         let work0 = self.dom.debug_work();
         let work_cap = 20 * p.rows.iter().map(|r| r.len() as u64).sum::<u64>() + 1_000_000;
+        // 試作 `ENOMOTO_MIP_LOCKS_EXACT` (既定オフ、analysis/deep_puriri_20261203): 固定を 1 本ずつ積み、伝播の後に固定率を見る。
+        // その 1 本 (と伝播) で目標を越えるなら、その 1 本だけを戻して次の候補へ進み、目標にちょうど届いたら止める (16 本ごとに見る
+        // 前の形は、伝播で一度に多く固まると目標を大きく越え (neos-3216931-puriri で 0.65 → 0.89)、サブ MIP がすぐ実行不能になった)
+        let exact = locks_exact() && label == "locks";
+        // 試作 `ENOMOTO_MIP_LOCKS_WHY` ([`locks_why`]): 積んだ固定の下の LP が実行不能なら、その証明の理由 (衝突解析で決定だけに
+        // 戻した組) に出てきた locks の固定だけを外して積み直す。
+        // 外した固定は二度と積まないので、外す組は毎回広がり、前と同じ固定の組に戻ることはない (新しい定数・回数の決め打ちなし)
+        let why = locks_why() && label == "locks";
+        let mut excluded = if why { vec![false; p.n] } else { Vec::new() };
+        let mut is_fix = if why { vec![false; p.n] } else { Vec::new() };
+        if why {
+            for &(j, _) in fixes {
+                is_fix[j] = true;
+            }
+        }
+        let mut n_excluded = 0usize;
+        let mut why_rounds = 0usize;
+        'why: loop {
+        let mut counted = if exact { vec![false; p.n] } else { Vec::new() };
+        let mut nfixed = 0usize;
+        let mut fresh: Vec<usize> = Vec::new();
         for (k, &(j, v)) in fixes.iter().enumerate() {
             if k % 64 == 0 && (self.time_up() || self.dom.debug_work() - work0 > work_cap) {
                 break;
+            }
+            if why && excluded[j] {
+                continue;
             }
             if self.dom.lo[j] == self.dom.up[j] || v < self.dom.lo[j] || v > self.dom.up[j] {
                 continue;
@@ -166,14 +212,100 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let before = self.dom.stack_len();
             self.dom.tighten_lower(p, j, v);
             self.dom.tighten_upper(p, j, v);
-            if !self.dom.propagate(p) {
+            if !self.heur_propagate(before, 'n') {
                 self.dom.backtrack_to(p, before);
+                continue;
+            }
+            if exact {
+                // この 1 本と伝播で新たに固定された整数列 (始めに自由だったもの)
+                fresh.clear();
+                for t in before..self.dom.stack_len() {
+                    let c = self.dom.trail_entry(t).0;
+                    if p.is_int[c] && !counted[c] && self.dom.lo[c] == self.dom.up[c] {
+                        counted[c] = true;
+                        fresh.push(c);
+                    }
+                }
+                if (nfixed + fresh.len()) as f64 > stop_rate * nint && nfixed > 0 {
+                    for &c in &fresh {
+                        counted[c] = false;
+                    }
+                    self.dom.backtrack_to(p, before);
+                    continue;
+                }
+                nfixed += fresh.len();
+                if nfixed as f64 >= stop_rate * nint {
+                    break;
+                }
                 continue;
             }
             if k % 16 == 0 && rate(self) >= stop_rate {
                 break;
             }
         }
+        if !why || self.time_up() || self.dom.debug_work() - work0 > work_cap {
+            break 'why;
+        }
+        // 積んだ固定の下で LP を解き、実行不能なら Farkas の証明 (`d x <= rhs`、d = -y^T A、行は LP の行) を衝突解析で決定だけの組に戻し、
+        // その中の locks の固定を理由とする (puriri の locks のサブ MIP は LP の緩和だけで実行不能。行の伝播・1 列ずつのプロービングでは見えない)。
+        // LP 1 回の反復の上限は根のダイビングと同じ RHBUDGET の規則 (その求解の LP 反復の割合 + 定数、SCIP の maxlpiterquot と同じ形)
+        let mut reason: Vec<usize> = Vec::new();
+        {
+            let saved_lp = self.lp.save_state();
+            self.sync_lp();
+            let it0 = self.lp.total_iterations();
+            let cap = (tunable!("ENOMOTO_T_MIP_RHBUDGET_DIVE_Q", 0.05, f64) * it0 as f64) as u64 + tunable!("ENOMOTO_T_MIP_RHBUDGET_OFS", 1000u64, u64);
+            let st = self.lp.solve(&self.limits_k(cap, 2));
+            self.heur_iters += self.lp.total_iterations() - it0;
+            if st == super::lp::LpStatus::Infeasible {
+                if let Some(ray) = self.lp.farkas_ray() {
+                    for sign in [1.0, -1.0] {
+                        let mut d = vec![0.0; p.n];
+                        for i in 0..self.lp.num_rows().min(ray.len()) {
+                            let yi = sign * ray[i];
+                            if yi.abs() <= 1e-12 {
+                                continue;
+                            }
+                            let (lo, up) = self.lp.row_bounds(i);
+                            if !(if yi > 0.0 { lo } else { up }).is_finite() {
+                                continue;
+                            }
+                            for &(j, a) in self.lp.row_ref(i) {
+                                d[j] -= yi * a;
+                            }
+                        }
+                        let coefs: Vec<(usize, f64)> = d.iter().enumerate().filter(|e| e.1.abs() > 1e-12).map(|(j, &v)| (j, v)).collect();
+                        if let Some(lits) = self.dom.analyze_proof_conflict(p, &coefs, p.n, true) {
+                            reason.extend(lits.iter().map(|l| l.0).filter(|&j| is_fix[j]));
+                        }
+                        if !reason.is_empty() {
+                            break;
+                        }
+                    }
+                }
+            }
+            self.lp.restore_state(&saved_lp);
+            if self.params.verbose && self.nodes <= 1 {
+                eprintln!("MIP:   locks: LOCKS_WHY LP {st:?} ({} iterations), reason {} fixings", self.lp.total_iterations() - it0, reason.len());
+            }
+        }
+        reason.sort_unstable();
+        reason.dedup();
+        reason.retain(|&j| !excluded[j]);
+        if reason.is_empty() {
+            break 'why;
+        }
+        for &j in &reason {
+            excluded[j] = true;
+        }
+        n_excluded += reason.len();
+        why_rounds += 1;
+        self.dom.backtrack_to(p, pos);
+        }
+        if why && self.params.verbose && self.nodes <= 1 {
+            eprintln!("MIP:   locks: LOCKS_WHY removed {n_excluded} fixings in {why_rounds} rounds");
+        }
+
         let fr = rate(self);
         let (lo, up) = (self.dom.lo.clone(), self.dom.up.clone());
         match saved_dom {
@@ -283,7 +415,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.submip {
             return false;
         }
-        let vb = VarBounds::from_rows(p.n, &p.is_int, &p.rows, &p.row_lo, &p.row_up);
+        // 前処理の最後に作った変数上下限 ([`MipProblem::pre`]) があればそれを使う (無ければここで作る。同じ p の行から作るので同じもの)
+        let vb = match p.pre.as_ref().and_then(|s| s.vb.clone()) {
+            Some(vb) => vb,
+            None => std::sync::Arc::new(VarBounds::from_rows(p.n, &p.is_int, &p.rows, &p.row_lo, &p.row_up)),
+        };
         let mut want: Vec<Option<bool>> = vec![None; p.n]; // 制御側の列を上限に (true) / 下限に
         for k in 0..p.n {
             for &(y, d, _) in &vb.vub[k] {
@@ -318,6 +454,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 悪い側だけ、締める型の目的を見ない・良い側だけ・悪い側だけ (費用 >= 0 なら 0 が良い側。目的で選ばない列は固定せず残す)。
     /// 手間: グラフの辺の数に比例する並べ替えと、型ごとの伝播 (`fix_then_submip` と同じ手間の上限) とサブ MIP (500 ノード)。
     pub(super) fn vbounds01_heur(&mut self) -> bool {
+        self.hs_run("vbounds01_heur", |s| s.vbounds01_heur_hs())
+    }
+
+    fn vbounds01_heur_hs(&mut self) -> bool {
         let p = self.p;
         if self.params.submip {
             return false;
@@ -936,7 +1076,9 @@ pub(super) fn vb01_fix_dom(p: &MipProblem, dom: &mut Domain, order: &[u32], tigh
 pub(crate) fn vbounds01_on_problem(p: &MipProblem, verbose: bool, time_limit: f64, seed: u64) -> Option<(f64, Vec<f64>)> {
     let t0 = std::time::Instant::now();
     let binary: Vec<bool> = (0..p.n).map(|j| p.is_int[j] && p.col_lo[j] >= 0.0 && p.col_up[j] <= 1.0).collect();
-    let g = super::clique::CliqueGraph::build_with(p.n, &p.rows, &p.row_lo, &p.row_up, &binary, &p.col_lo, &p.col_up, &p.conflict_edges);
+    // 前処理の期限・止めの合図 ([`super::presolve_stop`]) を、グラフを作る途中・固定の途中・変種の間で見る。止めたらそこまでの解を返す
+    // (サブ MIP の時間の上限も前処理の期限までの残りで切る。analysis/hybrid_20261202 35 節)
+    let g = super::clique::CliqueGraph::build_with_stop(p.n, &p.rows, &p.row_lo, &p.row_up, &binary, &p.col_lo, &p.col_up, &p.conflict_edges, &super::presolve_stop)?;
     let fb: Vec<bool> = (0..p.n).map(|j| p.is_int[j] && p.col_lo[j] == 0.0 && p.col_up[j] == 1.0).collect();
     let ints: Vec<usize> = (0..p.n).filter(|&j| p.is_int[j] && p.col_lo[j] < p.col_up[j]).collect();
     let cliques = if vb01_clq() { vb01_cliques(p, &p.col_lo, &p.col_up, &fb) } else { Default::default() };
@@ -954,10 +1096,26 @@ pub(crate) fn vbounds01_on_problem(p: &MipProblem, verbose: bool, time_limit: f6
     }
     let mut best: Option<(f64, Vec<f64>)> = None;
     let (mut skip1, mut skip2) = (false, false);
-    let stop = || false;
+    let stop = super::presolve_stop;
+    // 試作 `ENOMOTO_MIP_VBCLQ` の `g` (既定オフ、analysis/hybrid_20261202 36 節): 解が出た後は、サブ MIP を回した変種が解を良くしなければ、
+    // 次の変種のサブ MIP は回さない (解が出るまでは回す)。1 本の時間の上限 × 変種の数 (時間の上限の 5% × 5 本) という決め打ちの取り分の代わりに、
+    // 当たり続ける間だけ続ける形 (割合を置かない)
+    let gate = super::solver::vbclq().is_some_and(|v| v.contains('g'));
+    let mut last_hit = true;
     for (tight, obj) in VB01_VARIANTS {
         if (obj == 1 && skip1) || (obj == 2 && skip2) {
             continue;
+        }
+        if super::presolve_stop() {
+            break;
+        }
+        // 解がまだなければ止めない (最初の変種が外れて後の変種が見つける問題がある: splice1k1 は 1 本目が外れ、後の変種が −121 を出す。
+        // 1 本目で止めると −3 で終わった)。解が出た後は、前のサブ MIP が良くしなかったら止める
+        if gate && best.is_some() && !last_hit {
+            if verbose {
+                eprintln!("MIP:   VB01: the previous sub-MIP did not improve the solution; the remaining variants are skipped (VBCLQ g)");
+            }
+            break;
         }
         let (bounds, all1, all2, log) = vb01_fix_dom(p, &mut dom, &order, tight, obj, &ints, &stop);
         if verbose {
@@ -971,11 +1129,13 @@ pub(crate) fn vbounds01_on_problem(p: &MipProblem, verbose: bool, time_limit: f6
         let mut sub = p.clone();
         sub.col_lo = lo;
         sub.col_up = up;
-        let params = super::solver::MipParams { cutoff: best.as_ref().map_or(f64::INFINITY, |(z, _)| *z), ..super::solver::MipParams::submip_base(time_limit, 500, seed) };
+        let params = super::solver::MipParams { cutoff: best.as_ref().map_or(f64::INFINITY, |(z, _)| *z), ..super::solver::MipParams::submip_base(time_limit.min(super::presolve_secs_left().unwrap_or(f64::INFINITY)), 500, seed) };
         let r = super::solve_problem(&sub, params, true);
+        last_hit = false;
         if let Some(x) = r.x {
             let z = p.objective(&x);
             if p.is_feasible(&x, 1e-6) && best.as_ref().is_none_or(|(b, _)| z < *b) {
+                last_hit = true;
                 if verbose {
                     eprintln!("MIP:   {}: sub-MIP solution {z:.10e}", vb01_label(tight, obj));
                 }
@@ -1013,4 +1173,23 @@ pub(super) fn lpface_count(line: &str) {
             let _ = writeln!(w, "{line}");
         }
     }
+}
+
+/// 試作 `ENOMOTO_MIP_LOCKS_EXACT` (既定オフ、analysis/deep_puriri_20261203): locks の固定を 1 本ずつ積み、固定率が目標を越える 1 本は戻す
+/// ([`super::solver::Solver::fix_then_submip`] の中)
+fn locks_exact() -> bool {
+    env_str!("ENOMOTO_MIP_LOCKS_EXACT").is_some_and(|v| v != "0" && v != "off")
+}
+
+/// 試作 `ENOMOTO_MIP_LOCKS_IMPL` (既定オフ、analysis/deep_puriri_20261203): locks の固定の伝播に前処理の含意 (`conflict_edges`) も使う
+/// (`ENOMOTO_MIP_GAP4` の `k` のうちこの部分だけ。固定率を半分にするやり直しはしない)。neos-3216931-puriri では、行の伝播だけでは
+/// 含意と矛盾する固定を積み、locks のサブ MIP が根ですぐ実行不能になっていた (GAP4=k では 3 種とも locks が解を出した)
+fn locks_impl() -> bool {
+    env_str!("ENOMOTO_MIP_LOCKS_IMPL").is_some_and(|v| v != "0" && v != "off")
+}
+
+/// 試作 `ENOMOTO_MIP_LOCKS_WHY` (既定オフ、analysis/deep_puriri_20261203): locks の固定を積んだ後、その境界の LP が実行不能なら、
+/// Farkas の証明を衝突解析で決定に戻した組に出てきた固定だけを外して積み直す (外した固定は二度と積まない)
+fn locks_why() -> bool {
+    env_str!("ENOMOTO_MIP_LOCKS_WHY").is_some_and(|v| v != "0" && v != "off")
 }

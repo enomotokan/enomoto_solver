@@ -1,0 +1,11 @@
+## 31solve_slope_intercept_dual_impl (全体の 14.2%)  命令の種類ごと: 読み込みを伴う 51%、FP 演算 15%、分岐 7%、ほか 28%
+    5.4%  cmp    %rax,%rbx                              ← if a != 0.0 {
+    2.8%  cmp    %rax,%rbx                              ← if let Some(k) = xb_list_len {
+    2.4%  cmp    %rax,%rbx                              ← if flip {
+    2.1%  subsd  %xmm0,%xmm1                            ← d[j] -= theta_d * (a_p[j] + 0.0);
+    1.8%  movsd  %xmm0,-0x100(%rbp)                     ← let (c, keep) = chuzc1_filter_one(j, a_p[j], nb_status[j], d[j], d_dir_f);
+    1.8%  movsd  %xmm2,-0x60(%rbp)                      ← (Cand { j, hat_alpha, ratio: stable_tie_snap(hat_c / hat_alpha.abs()) }, keep)
+    1.8%  cmp    %rax,%rbx                              ← refresh_row(&mut infeasible_rows, &mut row_dev, &row_bounds, &x_b_base, &x_b_slope, i);
+    1.8%  xorpd  %xmm1,%xmm1                            ← d[j] -= theta_d * (a_p[j] + 0.0);
+    1.7%  mulsd  -0xd0(%rbp),%xmm0                      ← a_p[j] += rv * v;
+    1.7%  mov    -0x210(%rbp),%rax                      ← a_p[j] += rv * v;

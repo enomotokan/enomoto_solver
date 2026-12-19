@@ -1,0 +1,11 @@
+## 16cutpool_prop_cut (全体の 5.1%)  命令の種類ごと: 読み込みを伴う 38%、FP 演算 26%、分岐 6%、ほか 30%
+   17.0%  movsd  (%rdi,%r13,8),%xmm6                    ← ninf += 1;
+   14.1%  ucomisd %xmm2,%xmm6                           ← let b = if c > 0.0 { self.lo[j] } else { self.up[j] };
+    5.8%  movq   %xmm6,%rax                             ← if if prod { act_fin(c * b) } else { b.is_finite() && act_fin(c * b) } {
+    5.0%  mov    %r11,%rax                              ← let b = if c > 0.0 { self.lo[j] } else { self.up[j] };
+    2.1%  movapd %xmm0,-0xa0(%rbp)                      ← let (s0, e0) = (self.pool_start[k] as usize, self.pool_start[k + 1] as usize);
+    2.0%  mov    -0x88(%rbp),%r13                       ← if self.infeasible {
+    1.9%  movsd  0x18(%rax,%rcx,8),%xmm0                ← let (s0, e0) = (self.pool_start[k] as usize, self.pool_start[k + 1] as usize);
+    1.7%  mulsd  %xmm0,%xmm4                            ← if ninf == 0 && c.abs() * (up - lo) <= gap + 1e-9 * (1.0 + gap.abs()) {
+    1.7%  movapd %xmm3,%xmm0                            ← let (lo, up) = (self.lo[j], self.up[j]);
+    1.6%  mov    (%rcx),%rsi                            ← let b = if c > 0.0 { self.lo[j] } else { self.up[j] };

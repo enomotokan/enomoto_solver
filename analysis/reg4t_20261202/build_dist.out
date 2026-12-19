@@ -1,0 +1,22 @@
+== build gen-base: RUSTFLAGS= -Cprofile-generate=/home/user/es_rel240/target/dist-work/raw-base
+📦 Built wheel for abi3 Python ≥ 3.9 to /home/user/es_rel240/target/dist-work/gen-base/enomoto_solver-0.2.1-cp39-abi3-manylinux_2_39_x86_64.whl
+== build gen-base: 542 秒、hash mismatch 0
+== train base: scripts/pgo_train.py --time-limit 10 --threads 1,4
+total 107.7s
+== train base: 108 秒
+== build base: RUSTFLAGS= -Cprofile-use=/home/user/es_rel240/target/dist-work/base.profdata
+📦 Built wheel for abi3 Python ≥ 3.9 to /home/user/es_rel240/target/dist-work/base/enomoto_solver-0.2.1-cp39-abi3-manylinux_2_39_x86_64.whl
+== build base: 432 秒、hash mismatch 0
+== build gen-v3: RUSTFLAGS= -Cprofile-generate=/home/user/es_rel240/target/dist-work/raw-v3 -Ctarget-cpu=x86-64-v3
+📦 Built wheel for abi3 Python ≥ 3.9 to /home/user/es_rel240/target/dist-work/gen-v3/enomoto_solver-0.2.1-cp39-abi3-manylinux_2_39_x86_64.whl
+== build gen-v3: 513 秒、hash mismatch 0
+== train v3: scripts/pgo_train.py --time-limit 10 --threads 1,4
+total 110.9s
+== train v3: 111 秒
+== build v3: RUSTFLAGS= -Cprofile-use=/home/user/es_rel240/target/dist-work/v3.profdata -Ctarget-cpu=x86-64-v3
+📦 Built wheel for abi3 Python ≥ 3.9 to /home/user/es_rel240/target/dist-work/v3/enomoto_solver-0.2.1-cp39-abi3-manylinux_2_39_x86_64.whl
+== build v3: 434 秒、hash mismatch 0
+/home/user/es_rel240/dist_reg4t/enomoto_solver-0.2.1-cp39-abi3-manylinux_2_39_x86_64.whl (15092511 バイト、enomoto_solver/_core.abi3.so と enomoto_solver/_core_v3.abi3.so)
+total 14740
+-rw-r--r-- 1 root root 15092511 Dec  2 20:45 enomoto_solver-0.2.1-cp39-abi3-manylinux_2_39_x86_64.whl
+== 全体: 2150 秒

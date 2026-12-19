@@ -1,0 +1,135 @@
+問題 87 (3 設定がそろった問題 87)、失敗 0 []
+解の破れ > 1e-06: {}
+
+== 1 スレッド (この計測、同じ台)。各欄は PI / 主ギャップ / 既知の値に届いた / 解あり / 最初の解 SGM 秒 / 証明 (食い違い)
+
+| 型 | 問題 | PI の問題 | 当方 | Exact LP あり | Exact LP なし |
+|---|---:|---:|---|---|---|
+| 整数だけ (bin+int) | 87 | 80 | 0.486 / 0.340 / 31 / 70 / 9.13 / 24 (0) | 0.496 / 0.389 / 25 / 69 / 4.74 / 18 (0) | 0.494 / 0.411 / 24 / 70 / 3.63 / 15 (0) |
+| bin | 46 | 42 | 0.474 / 0.301 / 19 / 37 / 11.20 / 13 (0) | 0.439 / 0.342 / 12 / 37 / 5.49 / 7 (0) | 0.436 / 0.349 / 13 / 37 / 4.17 / 6 (0) |
+| bin・sppc | 14 | 12 | 0.219 / 0.080 / 7 / 14 / 5.44 / 6 (0) | 0.486 / 0.333 / 1 / 12 / 6.30 / 0 (0) | 0.496 / 0.345 / 2 / 12 / 5.78 / 0 (0) |
+| bin・other | 32 | 30 | 0.576 / 0.398 / 12 / 23 / 14.76 / 7 (0) | 0.420 / 0.346 / 11 / 25 / 5.19 / 7 (0) | 0.412 / 0.351 / 11 / 25 / 3.64 / 6 (0) |
+| int | 41 | 38 | 0.500 / 0.384 / 12 / 33 / 7.24 / 11 (0) | 0.558 / 0.441 / 13 / 32 / 4.01 / 11 (0) | 0.558 / 0.479 / 11 / 33 / 3.09 / 9 (0) |
+| int・sppc | 7 | 6 | 0.767 / 0.493 / 1 / 4 / 29.74 / 1 (0) | 0.683 / 0.562 / 1 / 5 / 7.09 / 1 (0) | 0.678 / 0.561 / 1 / 6 / 3.23 / 0 (0) |
+| int・other | 34 | 32 | 0.450 / 0.362 / 11 / 29 / 5.44 / 10 (0) | 0.535 / 0.416 / 12 / 27 / 3.58 / 10 (0) | 0.535 / 0.463 / 10 / 27 / 3.06 / 9 (0) |
+
+勝ち負け (左の設定に対して右が勝ち / 負け。PI | 主ギャップ)
+
+| 型 | LP あり 対 当方: PI | 主ギャップ | LP なし 対 当方: PI | 主ギャップ | LP あり 対 LP なし: PI | 主ギャップ |
+|---|---|---|---|---|---|---|
+| 整数だけ (bin+int) | 34 / 36 | 21 / 38 | 33 / 38 | 23 / 38 | 26 / 37 | 24 / 17 |
+| bin | 20 / 18 | 9 / 23 | 19 / 19 | 10 / 22 | 15 / 18 | 13 / 9 |
+| bin・sppc | 2 / 10 | 1 / 12 | 2 / 10 | 1 / 11 | 8 / 2 | 6 / 4 |
+| bin・other | 18 / 8 | 8 / 11 | 17 / 9 | 9 / 11 | 7 / 16 | 7 / 5 |
+| int | 14 / 18 | 12 / 15 | 14 / 19 | 13 / 16 | 11 / 19 | 11 / 8 |
+| int・sppc | 3 / 1 | 3 / 2 | 4 / 1 | 4 / 2 | 1 / 4 | 1 / 3 |
+| int・other | 11 / 17 | 9 / 13 | 10 / 18 | 9 / 14 | 10 / 15 | 10 / 5 |
+
+== 参考: cpsat_20261202 の同じ問題の行 (別の台・別の時刻。当方 1T はこの計測の当方 1T との揺れの目安にもなる)
+
+| 型 | 問題 | PI の問題 | 当方 1T (cpsat) | CP-SAT 1T | 当方 4T | CP-SAT 4T |
+|---|---:|---:|---|---|---|---|
+| 整数だけ (bin+int) | 87 | 80 | 0.474 / 0.335 / 32 / 70 / 8.42 / 27 (0) | 0.453 / 0.358 / 30 / 71 / 7.27 / 26 (0) | 0.429 / 0.301 / 36 / 72 / 6.92 / 28 (0) | 0.310 / 0.190 / 42 / 77 / 4.42 / 32 (0) |
+| bin | 46 | 42 | 0.457 / 0.299 / 19 / 37 / 10.29 / 15 (0) | 0.424 / 0.357 / 14 / 37 / 7.49 / 12 (0) | 0.408 / 0.262 / 19 / 38 / 8.60 / 16 (0) | 0.296 / 0.182 / 19 / 40 / 5.68 / 14 (0) |
+| int | 41 | 38 | 0.492 / 0.375 / 13 / 33 / 6.70 / 12 (0) | 0.485 / 0.358 / 16 / 34 / 7.03 / 14 (0) | 0.451 / 0.346 / 17 / 34 / 5.41 / 12 (0) | 0.325 / 0.199 / 23 / 37 / 3.30 / 18 (0) |
+
+Exact LP あり 対 CP-SAT 4T・当方 4T (PI | 主ギャップ の勝ち / 負け、左に対して右)
+
+  整数だけ (bin+int): CP-SAT 4T 対 Exact LP あり 55 / 15 | 51 / 2、当方 4T 対 Exact LP あり 40 / 30 | 43 / 15
+  bin: CP-SAT 4T 対 Exact LP あり 29 / 8 | 27 / 2、当方 4T 対 Exact LP あり 21 / 17 | 25 / 7
+  int: CP-SAT 4T 対 Exact LP あり 26 / 7 | 24 / 0、当方 4T 対 Exact LP あり 19 / 13 | 18 / 8
+
+証明の食い違い (0 回): []
+
+当方の履歴が合わず PI・最初の解から外した問題 (7): academictimetablesmall decomp2 lectsched-5-obj mzzv42z neos-3004026-krka neos-5052403-cygnet seymour
+exact_lp: 衝突数の中央値 10465、再スタート 45、LP 呼び出し 4、LP 時間 2.16 秒、Farkas 制約 0、双対の制約 0
+exact_nolp: 衝突数の中央値 11443、再スタート 47、LP 呼び出し 0、LP 時間 0.00 秒、Farkas 制約 0、双対の制約 0
+
+問題ごと (PI 当方 / LP あり / LP なし / CP-SAT 4T、主ギャップ 同じ順、状態)。LP あり − 当方 の PI の差の小さい順:
+  30n20b8 [int,other] PI 1.000 / 0.018 / 0.013 / 0.076  gap 1.000 / 0.000 / 0.000 / 0.000  time_limit / optimal / optimal
+  academictimetablesmall [bin,other] (履歴外し) PI 1.000 / 0.053 / 0.049 / 0.187  gap 1.000 / 0.000 / 0.000 / 0.000  time_limit / optimal / optimal
+  ex10 [bin,other] PI 1.000 / 0.062 / 0.005 / 0.112  gap 0.000 / 0.000 / 0.000 / 0.000  time_limit / optimal / optimal
+  bnatt400 [bin,other] PI 1.000 / 0.073 / 0.090 / 0.006  gap 1.000 / 0.000 / 0.000 / 0.000  time_limit / optimal / optimal
+  neos-3555904-turama [bin,other] PI 0.964 / 0.091 / 0.072 / 0.122  gap 0.000 / 0.000 / 0.000 / 0.000  time_limit / feasible / feasible
+  ex9 [bin,other] PI 0.716 / 0.047 / 0.002 / 0.020  gap 0.000 / 0.000 / 0.000 / 0.000  optimal / optimal / optimal
+  lectsched-5-obj [int,other] (履歴外し) PI 0.634 / 0.012 / 0.013 / 0.035  gap 0.333 / 0.000 / 0.000 / 0.000  time_limit / optimal / optimal
+  s100 [bin,other] PI 1.000 / 0.403 / 0.327 / 1.000  gap 1.000 / 0.200 / 0.197 / 1.000  time_limit / feasible / feasible
+  rail02 [bin,other] PI 1.000 / 0.462 / 0.481 / 0.780  gap 1.000 / 0.380 / 0.418 / 0.394  time_limit / feasible / feasible
+  cod105 [bin,sppc] PI 0.535 / 0.006 / 0.003 / 0.012  gap 0.000 / 0.000 / 0.000 / 0.000  optimal / feasible / feasible
+  k1mushroom [int,other] PI 0.564 / 0.039 / 0.019 / 0.277  gap 0.182 / 0.000 / 0.000 / 0.000  time_limit / optimal / optimal
+  neos-5052403-cygnet [bin,sppc] (履歴外し) PI 0.936 / 0.431 / 0.410 / 0.574  gap 0.341 / 0.311 / 0.292 / 0.229  time_limit / feasible / feasible
+  supportcase10 [bin,other] PI 0.582 / 0.082 / 0.068 / 0.106  gap 0.533 / 0.000 / 0.000 / 0.000  time_limit / feasible / feasible
+  supportcase33 [int,other] PI 0.583 / 0.103 / 0.150 / 0.077  gap 0.174 / 0.014 / 0.058 / 0.000  time_limit / feasible / feasible
+  mzzv11 [int,sppc] PI 0.492 / 0.039 / 0.037 / 0.049  gap 0.004 / 0.024 / 0.015 / 0.000  time_limit / feasible / feasible
+  rail01 [bin,other] PI 1.000 / 0.581 / 0.569 / 0.518  gap 1.000 / 0.520 / 0.520 / 0.296  time_limit / feasible / feasible
+  mzzv42z [int,sppc] (履歴外し) PI 0.431 / 0.015 / 0.010 / 0.043  gap 0.002 / 0.000 / 0.000 / 0.000  time_limit / optimal / feasible
+  sorrell3 [bin,other] PI 0.615 / 0.221 / 0.183 / 0.097  gap 0.188 / 0.188 / 0.125 / 0.062  time_limit / feasible / feasible
+  chromaticindex1024-7 [bin,other] PI 0.440 / 0.056 / 0.040 / 0.090  gap 0.000 / 0.000 / 0.000 / 0.000  time_limit / feasible / feasible
+  rococoB10-011000 [int,sppc] PI 0.717 / 0.396 / 0.426 / 0.075  gap 0.442 / 0.290 / 0.325 / 0.064  time_limit / feasible / feasible
+  qap10 [bin,other] PI 0.372 / 0.071 / 0.071 / 0.025  gap 0.040 / 0.066 / 0.066 / 0.000  time_limit / feasible / feasible
+  supportcase6 [int,other] PI 0.765 / 0.500 / 0.472 / 0.490  gap 0.577 / 0.439 / 0.439 / 0.281  time_limit / feasible / feasible
+  tbfp-network [bin,other] PI 0.793 / 0.567 / 0.544 / 0.537  gap 0.766 / 0.519 / 0.499 / 0.245  time_limit / feasible / feasible
+  cvs16r128-89 [bin,other] PI 0.439 / 0.244 / 0.259 / 0.066  gap 0.155 / 0.206 / 0.216 / 0.052  time_limit / feasible / feasible
+  splice1k1 [int,other] PI 0.744 / 0.577 / 0.534 / 0.244  gap 0.693 / 0.000 / 0.431 / 0.000  time_limit / feasible / feasible
+  chromaticindex512-7 [bin,other] PI 0.142 / 0.021 / 0.011 / 0.055  gap 0.000 / 0.000 / 0.000 / 0.000  time_limit / optimal / optimal
+  neos8 [int,other] PI 0.121 / 0.011 / 0.004 / 0.022  gap 0.000 / 0.000 / 0.000 / 0.000  optimal / optimal / optimal
+  supportcase18 [bin,other] PI 0.176 / 0.077 / 0.078 / 0.037  gap 0.094 / 0.059 / 0.059 / 0.020  time_limit / feasible / feasible
+  square41 [int,sppc] PI 1.000 / 0.925 / 0.898 / 0.870  gap 1.000 / 0.894 / 0.894 / 0.821  time_limit / feasible / feasible
+  brazil3 [int,other] PI 0.935 / 0.865 / 0.747 / 0.381  gap 0.909 / 0.795 / 0.647 / 0.200  time_limit / feasible / feasible
+  wachplan [int,other] PI 0.058 / 0.004 / 0.001 / 0.004  gap 0.000 / 0.000 / 0.000 / 0.000  time_limit / feasible / feasible
+  comp07-2idx [int,other] PI 0.994 / 0.947 / 0.999 / 0.113  gap 0.992 / 0.000 / 0.999 / 0.000  time_limit / optimal / feasible
+  neos-950242 [int,other] PI 0.047 / 0.004 / 0.010 / 0.021  gap 0.000 / 0.000 / 0.000 / 0.000  optimal / optimal / optimal
+  seymour [bin,sppc] (履歴外し) PI 0.085 / 0.047 / 0.048 / 0.011  gap 0.009 / 0.032 / 0.039 / 0.002  time_limit / feasible / feasible
+  graph20-20-1rand [bin,other] PI 0.036 / 0.006 / 0.003 / 0.003  gap 0.000 / 0.000 / 0.000 / 0.000  optimal / feasible / feasible
+  reblock115 [bin,other] PI 0.077 / 0.055 / 0.112 / 0.011  gap 0.000 / 0.039 / 0.100 / 0.001  time_limit / feasible / feasible
+  glass-sc [bin,sppc] PI 0.065 / 0.052 / 0.060 / 0.005  gap 0.000 / 0.042 / 0.000 / 0.000  time_limit / feasible / feasible
+  nursesched-medium-hint03 [int,other] PI 0.996 / 0.987 / 0.987 / 0.953  gap 0.994 / 0.985 / 0.985 / 0.879  time_limit / feasible / feasible
+  p0201 [bin,other] PI 0.003 / 0.001 / 0.000 / 0.000  gap 0.000 / 0.000 / 0.000 / 0.000  optimal / optimal / feasible
+  bab2 [bin,other] PI 1.000 / 1.000 / 1.000 / 1.000  gap 1.000 / 1.000 / 1.000 / 1.000  time_limit / unknown / unknown
+  bab6 [bin,other] PI 1.000 / 1.000 / 1.000 / 1.000  gap 1.000 / 1.000 / 1.000 / 1.000  time_limit / unknown / unknown
+  cryptanalysiskb128n5obj16 [int,other] PI 1.000 / 1.000 / 1.000 / 1.000  gap 1.000 / 1.000 / 1.000 / 0.000  time_limit / unknown / unknown
+  highschool1-aigio [int,other] PI 1.000 / 1.000 / 1.000 / 1.000  gap 1.000 / 1.000 / 1.000 / 1.000  time_limit / feasible / unknown
+  neos-1354092 [int,sppc] PI 1.000 / 1.000 / 1.000 / 1.000  gap 1.000 / 1.000 / 1.000 / 1.000  time_limit / unknown / unknown
+  ns1952667 [int,other] PI 1.000 / 1.000 / 1.000 / 1.000  gap 1.000 / 1.000 / 1.000 / 1.000  time_limit / unknown / unknown
+  peg-solitaire-a3 [bin,other] PI 1.000 / 1.000 / 1.000 / 1.000  gap 1.000 / 1.000 / 1.000 / 1.000  time_limit / unknown / unknown
+  square47 [int,sppc] PI 1.000 / 1.000 / 0.975 / 0.953  gap 1.000 / 1.000 / 0.968 / 0.900  time_limit / unknown / feasible
+  supportcase19 [int,other] PI 1.000 / 1.000 / 1.000 / 1.000  gap 1.000 / 1.000 / 1.000 / 1.000  time_limit / unknown / unknown
+  supportcase22 [bin,other] PI 1.000 / 1.000 / 1.000 / 1.000  gap 1.000 / 1.000 / 1.000 / 1.000  time_limit / unknown / unknown
+  netdiversion [bin,other] PI 1.000 / 1.000 / 1.000 / 1.000  gap 1.000 / 1.000 / 1.000 / 1.000  time_limit / unknown / unknown
+  hypothyroid-k1 [int,other] PI 0.020 / 0.025 / 0.024 / 0.040  gap 0.000 / 0.000 / 0.000 / 0.000  optimal / optimal / optimal
+  gt2 [int,other] PI 0.001 / 0.007 / 0.050 / 0.004  gap 0.000 / 0.000 / 0.000 / 0.000  optimal / optimal / optimal
+  decomp2 [bin,other] (履歴外し) PI 0.003 / 0.010 / 0.008 / 0.021  gap 0.000 / 0.000 / 0.000 / 0.000  optimal / optimal / optimal
+  air05 [bin,sppc] PI 0.257 / 0.264 / 0.271 / 0.116  gap 0.000 / 0.193 / 0.239 / 0.074  optimal / feasible / feasible
+  eil33-2 [bin,sppc] PI 0.127 / 0.137 / 0.139 / 0.112  gap 0.000 / 0.059 / 0.054 / 0.056  optimal / feasible / feasible
+  neos-2657525-crna [int,other] PI 0.783 / 0.796 / 0.787 / 0.318  gap 0.781 / 0.781 / 0.776 / 0.000  time_limit / feasible / feasible
+  neos-3083819-nubu [int,other] PI 0.044 / 0.070 / 0.088 / 0.005  gap 0.000 / 0.034 / 0.060 / 0.000  optimal / feasible / feasible
+  opm2-z10-s4 [bin,other] PI 0.452 / 0.478 / 0.468 / 0.180  gap 0.281 / 0.465 / 0.466 / 0.059  time_limit / feasible / feasible
+  gen-ip054 [int,other] PI 0.002 / 0.033 / 0.016 / 0.002  gap 0.002 / 0.018 / 0.008 / 0.001  time_limit / feasible / feasible
+  enlight_hard [int,other] PI 0.001 / 0.034 / 0.001 / 0.000  gap 0.000 / 0.000 / 0.000 / 0.000  optimal / optimal / optimal
+  gen-ip002 [int,other] PI 0.004 / 0.076 / 0.125 / 0.004  gap 0.002 / 0.059 / 0.121 / 0.002  time_limit / feasible / feasible
+  neos-662469 [int,other] PI 0.853 / 0.939 / 0.939 / 0.713  gap 0.735 / 0.939 / 0.939 / 0.395  time_limit / feasible / feasible
+  air03 [bin,sppc] PI 0.064 / 0.166 / 0.233 / 0.076  gap 0.000 / 0.055 / 0.135 / 0.000  optimal / feasible / feasible
+  comp21-2idx [int,other] PI 0.822 / 0.975 / 0.979 / 0.437  gap 0.720 / 0.971 / 0.979 / 0.288  time_limit / feasible / feasible
+  co-100 [bin,other] PI 0.814 / 1.000 / 1.000 / 0.474  gap 0.640 / 1.000 / 1.000 / 0.010  time_limit / unknown / unknown
+  irp [bin,sppc] PI 0.069 / 0.266 / 0.243 / 0.076  gap 0.000 / 0.032 / 0.012 / 0.000  optimal / feasible / feasible
+  eilA101-2 [bin,sppc] PI 0.753 / 1.000 / 1.000 / 0.460  gap 0.625 / 1.000 / 1.000 / 0.200  time_limit / unknown / unknown
+  proteindesign122trx11p8 [int,other] PI 0.145 / 0.436 / 0.961 / 0.179  gap 0.011 / 0.063 / 0.386 / 0.000  time_limit / feasible / feasible
+  neos-787933 [bin,other] PI 0.005 / 0.340 / 0.353 / 0.028  gap 0.000 / 0.167 / 0.302 / 0.000  optimal / feasible / feasible
+  nursesched-sprint02 [int,sppc] PI 0.394 / 0.738 / 0.734 / 0.238  gap 0.000 / 0.725 / 0.724 / 0.121  optimal / feasible / feasible
+  neos-957323 [bin,other] PI 0.045 / 0.422 / 0.391 / 0.127  gap 0.000 / 0.307 / 0.311 / 0.000  optimal / feasible / feasible
+  n2seq36q [bin,other] PI 0.151 / 0.579 / 0.564 / 0.104  gap 0.030 / 0.380 / 0.386 / 0.000  time_limit / feasible / feasible
+  neos-1582420 [int,other] PI 0.241 / 0.684 / 0.505 / 0.136  gap 0.000 / 0.521 / 0.417 / 0.099  optimal / feasible / feasible
+  sp97ar [bin,sppc] PI 0.120 / 0.616 / 0.618 / 0.283  gap 0.034 / 0.572 / 0.577 / 0.124  time_limit / feasible / feasible
+  fast0507 [bin,sppc] PI 0.154 / 0.711 / 0.718 / 0.343  gap 0.028 / 0.266 / 0.266 / 0.240  time_limit / feasible / feasible
+  rococoC10-001000 [int,other] PI 0.079 / 0.649 / 0.348 / 0.005  gap 0.015 / 0.291 / 0.201 / 0.000  time_limit / feasible / feasible
+  neos-631710 [bin,other] PI 0.413 / 1.000 / 1.000 / 0.586  gap 0.000 / 1.000 / 1.000 / 0.038  time_limit / unknown / unknown
+  neos-4738912-atrato [int,other] PI 0.032 / 0.641 / 0.639 / 0.127  gap 0.004 / 0.590 / 0.605 / 0.056  time_limit / feasible / feasible
+  neos-960392 [bin,other] PI 0.039 / 0.667 / 0.669 / 0.101  gap 0.000 / 0.588 / 0.567 / 0.000  optimal / feasible / feasible
+  sp98ar [bin,sppc] PI 0.135 / 0.787 / 0.799 / 0.276  gap 0.031 / 0.749 / 0.785 / 0.102  time_limit / feasible / feasible
+  neos-3024952-loue [int,other] PI 0.339 / 1.000 / 1.000 / 0.249  gap 0.145 / 1.000 / 1.000 / 0.056  time_limit / unknown / unknown
+  nu25-pr12 [int,other] PI 0.009 / 0.696 / 0.729 / 0.005  gap 0.000 / 0.658 / 0.679 / 0.000  optimal / feasible / feasible
+  n3div36 [bin,sppc] PI 0.120 / 0.833 / 0.862 / 0.325  gap 0.048 / 0.356 / 0.439 / 0.158  time_limit / feasible / feasible
+  nw04 [bin,sppc] PI 0.222 / 1.000 / 1.000 / 0.162  gap 0.000 / 1.000 / 1.000 / 0.026  optimal / unknown / unknown
+  proteindesign121hz512p9 [int,other] PI 0.156 / 1.000 / 1.000 / 0.254  gap 0.024 / 1.000 / 1.000 / 0.000  time_limit / unknown / unknown
+  neos-3381206-awhea [int,other] PI 0.048 / 1.000 / 1.000 / 0.018  gap 0.000 / 1.000 / 1.000 / 0.000  optimal / unknown / unknown
+  neos-3004026-krka [int,other] (履歴外し) PI 0.010 / 1.000 / 1.000 / 1.000  gap 0.000 / 0.000 / 0.000 / 0.000  optimal / optimal / optimal

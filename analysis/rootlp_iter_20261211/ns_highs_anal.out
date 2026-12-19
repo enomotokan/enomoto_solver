@@ -1,0 +1,86 @@
+BTRAN Full performed 27 times
+           0 hyper-sparse operations (  0%)
+           1 hyper-sparse results    (  3%)
+    0.740985 density of result (362962 / 489838 nonzeros)
+PRICE Full performed 27 times
+          27 hyper-sparse operations (100%)
+           1 hyper-sparse results    (  3%)
+    0.883668 density of result (15867 / 17956 nonzeros)
+BTRAN BcFsCg performed 0 times
+PRICE BcFsCg performed 0 times
+BTRAN e_p  performed 8902 times
+        8902 hyper-sparse operations (100%)
+        8902 hyper-sparse results    (100%)
+ 0.000434841 density of result (213 / 489838 nonzeros)
+PRICE a_p  performed 8902 times
+        8902 hyper-sparse operations (100%)
+        1505 hyper-sparse results    ( 16%)
+   0.0861379 density of result (1546 / 17956 nonzeros)
+FTRAN      performed 8902 times
+        8902 hyper-sparse operations (100%)
+        6318 hyper-sparse results    ( 70%)
+  0.00931368 density of result (4562 / 489838 nonzeros)
+FTRAN BFRT performed 500 times
+         500 hyper-sparse operations (100%)
+         403 hyper-sparse results    ( 80%)
+   0.0103944 density of result (5091 / 489838 nonzeros)
+FTRAN DSE  performed 8902 times
+        3070 hyper-sparse operations ( 34%)
+        1785 hyper-sparse results    ( 20%)
+   0.0737206 density of result (36111 / 489838 nonzeros)
+BTRAN PSE  performed 0 times
+Invert    performed 24 times: average frequency = 370
+          24 (100%) Invert operations due to pseudo-clock
+           0 (  0%) costly DSE        iterations
+         512 (           0:         512)    0.5557           921 |    6    9    3    4 |  DSE |         0
+         512 (         512:        1024)    0.4153          1232 |    4    7    2    2 |  DSE |         0
+         512 (        1024:        1536)    1.0916           469 |    2    6    1    2 |  DSE |         1
+         512 (        1536:        2048)    1.8182           281 |    2    6    1    1 |  DSE |         0
+         512 (        2048:        2560)    1.9527           262 |    2    5    1    1 |  DSE |         0
+         512 (        2560:        3072)    2.2583           226 |    1    5    0    1 |  DSE |         1
+         512 (        3072:        3584)    2.6304           194 |    1    5    1    1 |  DSE |         0
+         512 (        3584:        4096)    2.6282           194 |    2    5    1    1 |  DSE |         0
+         512 (        4096:        4608)    2.5756           198 |    2    6    1    1 |  DSE |         0
+         512 (        4608:        5120)    3.1209           164 |    2    5    1    1 |  DSE |         0
+         512 (        5120:        5632)    2.7210           188 |    2    6    1    1 |  DSE |         0
+         512 (        5632:        6144)    2.7142           188 |    2    5    1    1 |  DSE |         0
+         512 (        6144:        6656)    2.9332           174 |    2    6    2    1 |  DSE |        -1
+         512 (        6656:        7168)    2.5314           202 |    3    6    2    1 |  DSE |        -1
+         512 (        7168:        7680)    2.4381           210 |    2    6    2    1 |  DSE |        -1
+         512 (        7680:        8192)    2.4128           212 |    3    6    1    1 |  DSE |        -1
+         512 (        8192:        8704)    2.4443           209 |    2    6    2    1 |  DSE |        -1
+         198 (        8704:        8902)    0.8813           224 |    3    6    1    1 |  DSE |        -1
+SimplexInner-time  Operation                       :    Time     ( Total;  Ideal;  Local):    Calls  Time/Call
+SimplexInner-time  COMPUTE_DUAL                    :  4.0980e-01 (  1.1%;   1.1%;   1.1%):       29  1.4131e-02
+SimplexInner-time  CORRECT_DUAL                    :  1.0149e-02 (  0.0%;   0.0%;   0.0%):       25  4.0595e-04
+SimplexInner-time  COMPUTE_PRIMAL                  :  2.0291e-01 (  0.5%;   0.5%;   0.5%):       27  7.5151e-03
+SimplexInner-time  COLLECT_PR_IFS                  :  5.4729e-02 (  0.1%;   0.1%;   0.1%):       25  2.1892e-03
+SimplexInner-time  COMPUTE_PR_IFS                  :  3.4208e-02 (  0.1%;   0.1%;   0.1%):       27  1.2670e-03
+SimplexInner-time  COMPUTE_DU_IFS                  :  1.0614e-02 (  0.0%;   0.0%;   0.0%):       28  3.7908e-04
+SimplexInner-time  COMPUTE_DU_OBJ                  :  9.4289e-03 (  0.0%;   0.0%;   0.0%):       26  3.6265e-04
+SimplexInner-time  COMPUTE_PR_OBJ                  :  8.3928e-04 (  0.0%;   0.0%;   0.0%):        2  4.1964e-04
+SimplexInner-time  INVERT                          :  5.9609e-01 (  1.6%;   1.6%;   1.6%):       25  2.3844e-02
+SimplexInner-time  REPORT_REBUILD                  :  5.7842e-04 (  0.0%;   0.0%;   0.0%):       25  2.3137e-05
+SimplexInner-time  PERM_WT                         :  3.8183e-02 (  0.1%;   0.1%;   0.1%):       49  7.7924e-04
+SimplexInner-time  CHUZC0                          :  1.2817e-03 (  0.0%;   0.0%;   0.0%):     8902  1.4398e-07
+SimplexInner-time  CHUZC1                          :  1.3275e-01 (  0.3%;   0.3%;   0.4%):     8902  1.4912e-05
+SimplexInner-time  CHUZC2                          :  1.0643e-01 (  0.3%;   0.3%;   0.3%):     8902  1.1956e-05
+SimplexInner-time  CHUZC3                          :  2.8127e-02 (  0.1%;   0.1%;   0.1%):     8902  3.1596e-06
+SimplexInner-time  CHUZC4                          :  1.2695e-02 (  0.0%;   0.0%;   0.0%):     8902  1.4260e-06
+SimplexInner-time  CHUZC5                          :  4.6399e-04 (  0.0%;   0.0%;   0.0%):     8902  5.2122e-08
+SimplexInner-time  FTRAN                           :  1.1074e+01 ( 29.0%;  29.0%;  29.2%):     8902  1.2440e-03
+SimplexInner-time  CHUZR_DUAL                      :  1.5889e+00 (  4.2%;   4.2%;   4.2%):     8902  1.7849e-04
+SimplexInner-time  BTRAN                           :  1.6430e+00 (  4.3%;   4.3%;   4.3%):     8902  1.8457e-04
+SimplexInner-time  PRICE                           :  8.5648e-01 (  2.2%;   2.2%;   2.3%):     8902  9.6212e-05
+SimplexInner-time  FTRAN_BFRT                      :  4.1451e-01 (  1.1%;   1.1%;   1.1%):      500  8.2902e-04
+SimplexInner-time  FTRAN_DSE                       :  1.6143e+01 ( 42.2%;  42.3%;  42.6%):     8902  1.8134e-03
+SimplexInner-time  BTRAN_FULL                      :  1.6074e-01 (  0.4%;   0.4%;   0.4%):       27  5.9534e-03
+SimplexInner-time  PRICE_FULL                      :  7.4238e-02 (  0.2%;   0.2%;   0.2%):       27  2.7496e-03
+SimplexInner-time  UPDATE_DSE_WEIGHT               :  1.1752e+00 (  3.1%;   3.1%;   3.1%):     8902  1.3202e-04
+SimplexInner-time  UPDATE_PRIMAL                   :  2.8368e+00 (  7.4%;   7.4%;   7.5%):    35608  7.9668e-05
+SimplexInner-time  UPDATE_DUAL                     :  8.0275e-02 (  0.2%;   0.2%;   0.2%):     4298  1.8677e-05
+SimplexInner-time  UPDATE_PIVOTS                   :  1.5771e-02 (  0.0%;   0.0%;   0.0%):     8902  1.7716e-06
+SimplexInner-time  UPDATE_FACTOR                   :  1.1278e-01 (  0.3%;   0.3%;   0.3%):     8902  1.2669e-05
+SimplexInner-time  UPDATE_MATRIX                   :  5.7699e-02 (  0.2%;   0.2%;   0.2%):     8902  6.4816e-06
+SimplexInner-time  SUM                             :  3.7883e+01 ( 99.1%;  99.4%; 100.0%)
+SimplexInner-time  TOTAL                           :  3.8221e+01

@@ -1,0 +1,34 @@
+== fuzz_tiny: env ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0
+rc=1
+        seed=seed,
+    )
+pyo3_runtime.PanicException: cannot convert float seconds to Duration: value is either too big or NaN
+== fuzz_highs: env ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_vs_highs.py 300
+rc=1
+        seed=seed,
+    )
+pyo3_runtime.PanicException: cannot convert float seconds to Duration: value is either too big or NaN
+== fuzz_objint: python3 analysis/objint_20261112/fuzz_objint.py 1000 0
+rc=1
+        seed=seed,
+    )
+pyo3_runtime.PanicException: cannot convert float seconds to Duration: value is either too big or NaN
+== fuzz_slack: python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 0
+rc=0
+done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+== fuzz_tiny2: env ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 1000
+rc=1
+        seed=seed,
+    )
+pyo3_runtime.PanicException: cannot convert float seconds to Duration: value is either too big or NaN
+== fuzz_objint2: python3 analysis/objint_20261112/fuzz_objint.py 1000 5000
+rc=1
+        seed=seed,
+    )
+pyo3_runtime.PanicException: cannot convert float seconds to Duration: value is either too big or NaN
+== fuzz_slack2: python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 5000
+rc=0
+done 1000 (seeds 5000..5999): mismatches 0, HiGHS statuses {'Infeasible': 655, 'Unbounded': 4, 'Primal infeasible or unbounded': 101, 'Optimal': 240}
+== cargo test (ENOMOTO_MIP_NODEROLE=rtc)
+rc=0
+test result: ok. 445 passed; 0 failed; 20 ignored; 0 measured; 0 filtered out; finished in 1.87s

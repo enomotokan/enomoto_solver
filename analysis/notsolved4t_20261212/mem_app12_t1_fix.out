@@ -1,0 +1,30 @@
+    3.80      245 MIP: root LP basis from the presolve LP probing: none
+    4.13      246 MIP: ROOTLCG: before the root LP: closed false (0.33s in this call, 0.86s)
+    4.13      246 MIP: solving the root LP (0.86s)
+    4.76      329 MIP: ROOTLCG l: in the root LP: 9 LCG runs, 1.81s, closed false, solutions 0, learned 0; LCG hits/n 0/10 (1.49s)
+    4.76      329 MIP: root LP -2.6371340245e2 (588 iters, 1.49s)
+    4.77      329 MIP: root LP size: rows 39036, free columns 13265, nonzeros 270471
+    4.77      329 MIP: root LP work: 8.876206 tick-s (588 iters, 0.631s)
+    4.77      329 MIP: LCGGAP: root LP dual degeneracy d 0.9794 (basic + zero reduced cost / rows 0.3331)
+    5.22      332 MIP: ROOTLCG: after the root LP: closed false (0.45s in this call, 1.95s)
+    5.22      332 MIP: CUTSEL_PROBE_FIT p: cut selection probe skipped (root LP 8.88s > half the budget)
+    7.20      316 MIP: ROOTLCG: cut round 0: closed false (0.49s in this call, 3.93s)
+    9.29      311 MIP: ROOTLCG: cut round 1: closed false (0.50s in this call, 6.02s)
+   11.43      327 MIP: ROOTLCG: cut round 2: closed false (0.51s in this call, 8.16s)
+   13.67      342 MIP: ROOTLCG: cut round 3: closed false (0.51s in this call, 10.40s)
+   15.44      335 MIP: ROOTLCG: cut round 4: closed false (0.00s in this call, 12.17s)
+   17.34      349 MIP: ROOTLCG: cut round 5: closed false (0.54s in this call, 14.07s)
+   19.06      350 MIP: ROOTLCG: cut round 6: closed false (0.00s in this call, 15.79s)
+   21.41      317 MIP: ROOTLCG: cut round 7: closed false (0.65s in this call, 18.14s)
+   23.13      316 MIP: ROOTLCG: cut round 8: closed false (0.00s in this call, 19.86s)
+   23.23      334 MIP: ROOTLCG: after the root heuristics: closed false (0.00s in this call, 19.96s)
+   23.23      334 MIP: ROOTCAP h: root heuristics budget 23.75s, 11.88s each (root LP 8.88s in ticks, weight 0.747, remaining 126.95s, 19.96s)
+   27.60      383 MIP:   global fixed integers 300 of 13300 (newly 0 since the root LP)
+   32.82      374 MIP: ROOTLPP: probed 174 columns (174 LPs), fixed by the probing 1; integer columns fixed globally 1 (fractional in the root LP 1); root bound -2.5865712724e2 -> -2.5865712724e2; pseudocost observations (0, 0) -> (0, 0); 1.616s (restarts 0)
+   32.82      374 MIP: restart check: newly fixed 1, integer columns 13300, free at the root 13000, threshold 133.0, root LP 0.63s
+   32.82      374 MIP: ROOTRESTART2 tree work: 95.67s (root rate; root LP -2.637134e2, root bound -2.586571e2, incumbent -2.300000e1, cut loop 16.01s, left 95.67s)
+   49.90      377 MIP: restart check: newly fixed 145, integer columns 13300, free at the root 13000, threshold 133.0, root LP 0.63s
+   49.90      377 MIP: ROOTRESTART2 tree work: 61.12s (root rate; root LP -2.637134e2, root bound -2.586571e2, incumbent -2.300000e1, cut loop 16.01s, left 61.12s)
+  150.20      464 MIP: DFSBB: kind 2, W 5000 (root LP iterations 588), plunges 98, ended by the work limit 18, ended at a leaf or by pruning 80
+  150.20      464 MIP: basis nb diag: tree first LPs restored 370 iters 17796 (48.1/LP), others 1561 iters 14372 (9.2/LP); root LPs: submip 143 lps 31830 iters (222.6/LP) 2.19s, bgcopy 0 lps 0 iters (0.0/LP) 0.00s, find 0 lps 0 iters (0.0/LP) 0.00s, restart 0 lps 0 iters (0.0/LP) 0.00s, main 1 lps 5
+  150.26      464 END peak 468 MB rc 0 {"status": "time_limit", "objective": -23.0, "bound": -227.0, "nodes": 2024, "time": 150.0301908649999, "root_bound": -258.65712724166974, "root_lp_value": -263.71340244659467, "root_lp_time": 0.630910906, "first_solution_time": 27.409432823, "first_solution_ob
