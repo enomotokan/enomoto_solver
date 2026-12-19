@@ -25,6 +25,10 @@ mod treefix;
 #[path = "genlazy.rs"]
 pub(crate) mod genlazy;
 
+/// 試作 `ENOMOTO_MIP_TCUTLAZY` (木のノードの LP で働いていないカットの行を外し、破られたら戻す)
+#[path = "tcutlazy.rs"]
+pub(crate) mod tcutlazy;
+
 /// 証明 `sum a_j x_j` の境界 `lo`/`up` での最小活動量 (有限部分, 無限の項の数) と `max_j |a_j| (u_j - l_j)`
 /// (余裕がこれ以上ならどの境界も締まらない。境界は締まるだけなので以後も上界)。
 fn proof_min_activity(coefs: &[(usize, f64)], lo: &[f64], up: &[f64]) -> (f64, u32, f64) {
@@ -2109,6 +2113,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     row_orig_memo: Option<((usize, usize, usize, u64), Rc<Vec<usize>>)>,
     /// LP のカットの行 (元の行より後ろ) の年齢: 続けて効いていなかったノードの LP の数 ([`Self::age_cuts`])。
     pub(super) cut_age: Vec<u32>,
+    /// 試作 `ENOMOTO_MIP_TCUTLAZY` ([`tcutlazy`]): 木で外したカットの行の控えと数
+    pub(super) tcl: tcutlazy::TcutLazy,
     /// LP のカットの行の番号 (追加順に振る、行を消しても変わらない)。`cut_age` と同じ並び。
     pub(super) cut_ids: Vec<u64>,
     pub(super) next_cut_id: u64,
@@ -6156,6 +6162,22 @@ pub(crate) struct StageEff {
     /// 壁時計だと止める点が走りごとに変わり、1 スレッドでも道筋がずれた (`ENOMOTO_MIP_ROOTLPP` の一括の形の h80x6320d 1T で
     /// 74 / 66 列で止まり、ノード数 2 / 1。根の周りの既定化の決定性の確かめ、analysis/rootdef_20261210)
     pub tk0: Option<f64>,
+    /// 試作 `ENOMOTO_MIP_ROOTLPP_EARLY` ([`rootlpp_early`]) 用: この段で試した子の数 (呼び手が入れる。0 なら使わない) と、
+    /// 固定 1 本の成果 −ln(W(固定 1 本) / W) ([`Solver::stage_over`] が入れる)
+    pub trials: usize,
+    pub p_one: f64,
+}
+
+/// 試作 `ENOMOTO_MIP_ROOTLPP_EARLY` (既定は切。`1` などで入、`0`・`off`・空で切。HEAD5 の依頼 2026-12-19、analysis/rlppearly_20261219):
+/// 根の後の LP プロービング (`ENOMOTO_MIP_ROOTLPP`、STAGEEFF の段 `r`) で成果 (固定・下界の上がり) がまだ 0 のときの止め方を変える。
+/// 前の形 (事前 1/2) は「段の前と同じ秒まで」止めず、dano3_5 1T では成果 0 のまま 34 本の子 LP に 40 秒使った (analysis/regr1t_20261219)。
+/// この形では、k 本試して成果 0 なら、子 1 本が成果を出す見込みを Jeffreys の事前 (Beta(½, ½)) の事後平均 ½ / (k + 1) とし、
+/// 成果 1 本の大きさを固定 1 本分の W の減り p₁ とみて、段の効率の見込みを e_S = p₁ · ½ / (k + 1) ÷ (子 1 本の秒 = 段の秒 / k) とする。
+/// これを成果が出たときと同じ取り分の規則 e_S / (e_S + e_T) に入れる。閾値は置かない (½ は何も知らないときの標準の事前)
+/// 診断 `ENOMOTO_MIP_ROOTLPP_EARLY_DIAG` (値は問わない): 判定ごとに k・段の秒・壁時計の秒・t_T・p₁・p_T・e_S・e_T・取り分を `RLPPE` の 1 行で出す
+pub(crate) fn rootlpp_early() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| matches!(env_str!("ENOMOTO_MIP_ROOTLPP_EARLY"), Some(v) if !v.is_empty() && v != "0" && v != "off"))
 }
 
 impl StageEff {
@@ -6174,6 +6196,17 @@ impl StageEff {
             return (false, t_s, p_s);
         }
         if p_s <= 0.0 {
+            if self.tag == "r" && self.trials > 0 && self.p_one > 0.0 && rootlpp_early() {
+                // `ROOTLPP_EARLY`: k 本試して成果 0。見込みの効率 e_S = p₁ · ½ / (k + 1) ÷ (t_S / k) を取り分の規則に入れる
+                let k = self.trials as f64;
+                let e_s = self.p_one * 0.5 / (k + 1.0) / (t_s / k).max(f64::MIN_POSITIVE);
+                let e_t = self.p_before / self.t_before;
+                let share = e_s / (e_s + e_t);
+                if std::env::var_os("ENOMOTO_MIP_ROOTLPP_EARLY_DIAG").is_some() {
+                    eprintln!("RLPPE k {} t_s {t_s:.4} wall {:.4} t_before {:.3} p_one {:.3e} p_before {:.4} e_s {e_s:.3e} e_t {e_t:.3e} share {share:.4}", self.trials, self.t0.elapsed().as_secs_f64(), self.t_before, self.p_one, self.p_before);
+                }
+                return (t_s > share * (t_s + self.t_before), t_s, p_s);
+            }
             // 事前 1/2: 段の前と同じ秒まで
             return (t_s > self.t_before, t_s, p_s);
         }
@@ -9527,6 +9560,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         ls_root_x: snap.as_ref().and_then(|sn| sn.ls_root_x.clone()),
         failed_heurs: 0,
         cut_age: Vec::new(),
+        tcl: Default::default(),
         cut_ids: Vec::new(),
         cut_norm: std::collections::HashMap::new(),
         merged_cuts: std::collections::HashSet::new(),
@@ -11271,7 +11305,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let tk = mip_threads() == 1;
         let now_tk = crate::ticks::total();
         let t_before = if tk { (now_tk - self.ticks0) * 1e-9 } else { self.start.elapsed().as_secs_f64() };
-        Some(StageEff { tag, t0: Instant::now(), t_before, p_before, w0, stopped: false, tk0: tk.then_some(now_tk) })
+        Some(StageEff { tag, t0: Instant::now(), t_before, p_before, w0, stopped: false, tk0: tk.then_some(now_tk), trials: 0, p_one: 0.0 })
     }
 
     /// [`stageeff`] の `h`: 根のヒューリスティクスの段を止めるか (段の間でなければ偽)
@@ -11288,6 +11322,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return true;
         }
         let w = self.stage_w(lb, extra_fixed);
+        if st.trials > 0 && st.tag == "r" && rootlpp_early() {
+            let w1 = self.stage_w(lb, extra_fixed + 1);
+            st.p_one = if w > 0.0 && w1 > 0.0 { (w / w1).ln().max(0.0) } else { 0.0 };
+        }
         let (stop, t_s, p_s) = st.over(w);
         if stop {
             st.stopped = true;
@@ -22919,6 +22957,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     if self.nodes % tunable!("ENOMOTO_T_MIP_CUT_AGING_EVERY", 20u64, u64) == 0 {
                         self.remove_aged_cuts();
                     }
+                    // 試作 `ENOMOTO_MIP_TCUTLAZY` ([`tcutlazy`]): 働いていないカットの行を閾値なしで外して控える
+                    if tcutlazy::active() && self.nodes % tcutlazy::every() == 0 {
+                        self.tcl_drop();
+                    }
                 }
                 if resolves == 0 {
                     if let Some((j, up, parent_val, parent_obj)) = node.branch.filter(|b| b.3.is_finite()) {
@@ -23013,6 +23055,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             continue;
                         }
                     }
+                }
+                // 試作 `ENOMOTO_MIP_TCUTLAZY` ([`tcutlazy`]): 外した行を LP 解が破れば戻して解き直す
+                if tcutlazy::on() && !self.params.submip && self.tcl_restore() {
+                    resolves += 1;
+                    continue;
                 }
                 let x = self.lp.col_values();
                 let frac = self.fractional(&x);
@@ -28907,6 +28954,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let fix_c = lcgbank_fix('c');
         // `w`・`t`: 守りの試作 (既定に含めない、33 節)
         let (fix_w, fix_t) = (lcgbank_fix('w'), lcgbank_fix('t'));
+        // `b`: 1 回の上限・外れで取り分を下げる・外れの後の貯えを捨てる (試作、既定に含めない)
+        let fix_b = lcgbank_fix('b');
         // `LCGBANK` の `e` (試作、35 節): 成果で配る
         let eff = lcgbank('e');
         let w_open = if fix_c || fix_w || eff { self.lcg_open_weight(depth) } else { 0.0 };
@@ -29025,6 +29074,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let b = self.lcgb.as_ref().unwrap();
         // `e`: 効率の比 (事前は `q` なら q、なければ 1/2)
         let share = if eff { b.eff_share(prior) } else { share };
+        // `b` の (2): LCG の当たりの率の事後の平均を掛ける (外れが続くほど下がる)
+        let share = if fix_b { share * (b.lcg.hits + 1.0) / (b.lcg.n + 2.0) } else { share };
         // `d` (試作、analysis/lcgbank1t_20261210。LCGTHREAD の e の試し直しと同じ仕組み): 取り分が 0 か 1 に張り付いた (成果 0 の腕が
         // 締め出された) とき、締め出した時刻 (根の後からの秒) を覚え、そこからの経過がその時刻を越えるか暫定解が変わったら (待ちは倍々に伸びる)、
         // 締め出された腕を 1 区切り試し直す。LCG なら最初の 1 回 (自然な単位) と同じ秒だけ回し、木なら前の LCG の 1 回と同じ秒だけ LCG を止める
@@ -29107,6 +29158,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             Some(u1) if fix_t => secs.min(u1 + b.hit_secs),
             _ => secs,
         };
+        // `b` の (1): 直前の木の窓の秒まで
+        let secs = if fix_b { secs.min(now - b.win_t) } else { secs };
         if secs <= 0.0 {
             return false;
         }
@@ -29186,6 +29239,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             b.first_used = Some(used);
         } else if hit {
             b.hit_secs += used;
+        }
+        // `b` の (3): 外れた回の後は、使わずに残った貯えを捨てる (使った秒を、今の取り分 × 経過まで進める)
+        if fix_b && !hit && force_l.is_none() {
+            b.spent = b.spent.max(share * (t_end - b.t0));
         }
         b.win_z = z2;
         b.win_lb = lb2;
@@ -35275,7 +35332,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // `STAGEEFF` の `g`: この回りで集めた (まだ入れていない) 固定も成果に数える (`u`・`l` では学んだ節・溜めた下界も)
                 let gain = fixes.len() + if rp_u || rp_l { rp[0] + rp[5] } else { 0 };
                 let stage_stop = match stage.as_mut() {
-                    Some(st) => self.stage_over(st, z, gain),
+                    Some(st) => {
+                        // `ROOTLPP_EARLY` ([`rootlpp_early`]): 段 `r` で試した子の数を渡す
+                        st.trials = probed;
+                        self.stage_over(st, z, gain)
+                    }
                     None => false,
                 };
                 // `u` の連鎖で既に定まった列は試さない
@@ -45996,6 +46057,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if genlazy::on() && self.gen_lazy_stats[0] > 0 {
                 self.gen_lazy_report();
+            }
+            if tcutlazy::on() && !self.params.submip {
+                self.tcl_report();
             }
             if env_str!("ENOMOTO_MIP_NODE_CUT_ADAPT").is_some() || self.tree_sep {
                 eprintln!("MIP: adaptive node cuts: rounds {} effective {} skipped {} (rate {:.3}), node cut secs {:.2}, outcomes cutoff/<0.02/<0.1/<0.3/>=0.3 {:?}, cut nnz {:?} (rows mean {:.1})", self.nca_stats[0], self.nca_stats[1], self.nca_stats[2], self.nca_ema, self.node_cut_secs, self.nca_hist, self.sep.nca_cut_nnz, self.p.rows.iter().map(|r| r.len()).sum::<usize>() as f64 / self.p.m.max(1) as f64);
