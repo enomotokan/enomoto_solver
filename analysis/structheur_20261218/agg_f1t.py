@@ -71,7 +71,7 @@ for G in ("tgt", "p58"):
         else:
             same += 1
     print(f"== {G}: {len(probs)} 問")
-    print(f"  解けた数 def {solved['def_t1']} / f1t {solved['f1t_t1']}、答えの食い違い {len(mism)} {mism[:5]}、crash など {crash}")
+    print(f"  解けた数 def {solved['def_t1']} / f1t {solved[B + '_t1']}、答えの食い違い {len(mism)} {mism[:5]}、crash など {crash}")
     if ratios:
         lg = [math.log(x) for x in ratios]
         m = math.exp(sum(lg) / len(lg))
