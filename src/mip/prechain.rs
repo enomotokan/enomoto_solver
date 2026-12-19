@@ -604,7 +604,9 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
         };
         let is_root = ver == sh.root_ver.load(Ordering::Acquire);
         // 根の問題: 番号 0 のスレッドが FJ_P3 の問題を作る (止める合図・求解の期限で打ち切る)
-        if is_root && fj_p3 && id == 0 && sh.p3.lock().unwrap().as_ref().is_none_or(|(v, _)| *v != ver) {
+        // `FJLCG1T` の `p` ([`super::fjlcg1t::skip_p3`]): 交互の連鎖では FJ_P3 の問題を作らず、根の問題のまま探す (作るのに air03 で 2.3 秒、
+        // 渡した秒を越えて使われ、易しい問題の上乗せの元になった)
+        if is_root && fj_p3 && id == 0 && !(sh.baton.is_some() && super::fjlcg1t::skip_p3()) && sh.p3.lock().unwrap().as_ref().is_none_or(|(v, _)| *v != ver) {
             let dl = Some(sh.deadline());
             // 止める合図 (主の根のカットのループの終わり) と求解の期限で打ち切る (今の根の FJ のスレッドと同じ)
             let r = crate::cancel::with_halt(Some(sh.wstop[id].clone()), || super::with_presolve_deadline(dl, || super::fj_p3_problem(&q)));
