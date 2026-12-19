@@ -563,8 +563,6 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
     let mut inf_tot = [0u64; 2];
     // 試作 `ENOMOTO_MIP_FJLCG` の `c` ([`super::fjlcg`] の `c`): 磨きの巡の通しの数 [巡, 良くなった巡, 磨き終えた解]
     let mut pol_tot = [0u64; 3];
-    // 試作 `ENOMOTO_MIP_FJLCG` の `y` ([`super::minmaxbis`]): min-max の目的の二分の腕の通しの数 [回, z ≤ 目標の解が出た回]
-    let mut mm_tot = [0u64; 2];
     // `C` ([`Lock`]): このスレッド (番号 `me`) の時計を出し、FJ・Local-MIP を手間で数える (歩調合わせの間だけ)
     let me = id + 1;
     let quit_ls = || sh.quit(id);
@@ -685,15 +683,6 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
         let mut pol_done: Option<u64> = None;
         let mut pol_lm: Option<super::localmip::LocalMip> = None;
         let mut seen_my = f64::INFINITY;
-        // `FJLCG` の `y`: min-max の型 (目的が 1 列 z) なら二分の腕を作り、z が入る行の割合を点数の重みにする (割合 0 なら作らない)
-        let mut mmb = if super::minmaxbis::on() && (fjl || cpol) {
-            super::minmaxbis::detect(sp).map(|(jz, s)| {
-                alloc.set_weight(super::fjlcg::A_MM, s);
-                super::minmaxbis::Bis::new(jz, s)
-            })
-        } else {
-            None
-        };
         // 構造を使う解探しの腕 ([`super::fjlcg::XArm`]、[`super::fjlcg::xarms`] に登録したもの): 版ごとに作り、型の割合を点数の重みにする。
         // `x_cons`: 暫定解がなくても回せる (組み立ての) 腕があれば、解が出る前から腕の配分 (`l` の形) で選ぶ
         let mut xa: Vec<Option<Box<dyn super::fjlcg::XArm>>> = (0..super::fjlcg::NARM).map(|_| None).collect();
@@ -871,7 +860,7 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
                     !lcg_dead && (!infer || my_best_x.is_some()) && (my_best.is_finite() || !x_cons || fjl),
                     blk_on && !blk_dead,
                     xok(super::fjlcg::A_LAGR),
-                    mmb.is_some() && my_best_x.is_some(),
+                    false,
                     xok(super::fjlcg::A_BINPACK),
                     xok(super::fjlcg::A_RNF),
                 ];
@@ -879,7 +868,6 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
                     super::fjlcg::A_FJ => 1,
                     super::fjlcg::A_LM => 2,
                     super::fjlcg::A_BLK => 3,
-                    super::fjlcg::A_MM => 7,
                     k @ (super::fjlcg::A_LAGR | super::fjlcg::A_BINPACK | super::fjlcg::A_RNF) => 20 + k as u8,
                     _ => 4,
                 }
@@ -982,39 +970,6 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
                 x_n += 1;
                 let r = xa[(arm - 20) as usize].as_mut().and_then(|a| a.run(&cx));
                 r.filter(|y| y.len() == sp.n && sp.is_feasible(y, 1e-6) && better(sp.objective(y), my_best))
-            } else if arm == 7 {
-                // `FJLCG` の `y` ([`super::minmaxbis`]): z の上限を目標 T まで締めた問題を、このスレッドの最良の解から Local-MIP で直す
-                // (1 切れは FJ と同じ秒)。z ≤ T の解が出れば目標の割合を保ち、出なければ半分にする
-                let b = mmb.as_mut().unwrap();
-                let x0 = my_best_x.clone().unwrap();
-                let sl = if mixs { last_fj.unwrap_or(slice) } else { slice };
-                let mut found: Option<Vec<f64>> = None;
-                if let Some(tz) = b.target(x0[b.jz], lo0[b.jz]) {
-                    let mut up = up0.clone();
-                    up[b.jz] = tz.max(lo0[b.jz]);
-                    if let Some(mut l) = super::localmip::LocalMip::new(sp, &lo0, &up, seed ^ 0x4D49_4E4D_4158_0000 ^ ver ^ b.n[0], true) {
-                        l.set_start(&x0);
-                        let best: std::cell::RefCell<Option<(f64, Vec<f64>)>> = std::cell::RefCell::new(None);
-                        let zc = my_best;
-                        let cb = |y: &[f64]| {
-                            let zy = sp.objective(y);
-                            let mut bb = best.borrow_mut();
-                            if zy < zc && bb.as_ref().is_none_or(|(zb, _)| zy < *zb) {
-                                *bb = Some((zy, y.to_vec()));
-                            }
-                        };
-                        if det {
-                            l.run_work_until(sl * 1e9, t_end, Some(&*sh.wstop[id]), &cb);
-                        } else {
-                            l.run((Instant::now() + Duration::from_secs_f64(sl)).min(t_end), Some(&*sh.wstop[id]), &cb);
-                        }
-                        found = best.into_inner().map(|(_, y)| y).filter(|y| sp.is_feasible(y, 1e-6));
-                    }
-                }
-                b.note(found.is_some());
-                mm_tot[0] += 1;
-                mm_tot[1] += u64::from(found.is_some());
-                found
             } else if arm == 4 {
                 // `FJLCG` の `l`: 解探し向きの LCG を 1 回 (再スタート 1 回、手間の予算は FJ の 1 切れと同じ秒)
                 if plcg.is_none() {
@@ -1154,7 +1109,6 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
                     1 => super::fjlcg::A_FJ,
                     2 => super::fjlcg::A_LM,
                     3 => super::fjlcg::A_BLK,
-                    7 => super::fjlcg::A_MM,
                     a if a >= 20 => (a - 20) as usize,
                     _ => super::fjlcg::A_LCG,
                 };
@@ -1180,9 +1134,6 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
             pol_tot[2],
             sh.t0.elapsed().as_secs_f64()
         );
-    }
-    if sh.verbose && super::minmaxbis::on() {
-        eprintln!("MIP: FJLCG y (PRECHAIN thread {id}): min-max bisection slices {}, hits (z <= target) {}", mm_tot[0], mm_tot[1]);
     }
     if sh.verbose && inf_tot[1] > 0 {
         eprintln!("MIP: FJLCG infer (PRECHAIN thread {id}): {} inference-only LCG slices, {} neighbourhoods dropped (cores)", inf_tot[1], inf_tot[0]);
@@ -1863,6 +1814,8 @@ pub(crate) fn disarm() {
         }
         c.verbose = false;
     });
+    // `FJLCG1T`: 根の終わりで止めなかった (根の途中で時間切れ) なら、ここで記録を出す
+    super::fjlcg1t::end();
     if let Some(c) = CUR.with(|c| c.borrow_mut().take()) {
         c.finish();
     }

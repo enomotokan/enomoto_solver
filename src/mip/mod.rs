@@ -83,7 +83,6 @@ pub(crate) mod gapalloc;
 mod subb;
 mod alns_cp;
 mod lcgnbr;
-mod minmaxbis;
 mod vblift;
 mod lazyprobe;
 mod binpack;
@@ -4680,6 +4679,11 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                     eprintln!("MIP: stopped after the presolve (ENOMOTO_MIP_DEBUG_STOP_PRESOLVED)");
                     std::process::exit(0);
                 }
+            }
+            // 診断 `ENOMOTO_MIP_BINPACK_DETECT_ONLY` (既定は切): 前処理の後で詰め込みの形の検出だけを出して終える
+            if !params.submip && params.restarts == 0 && env_str!("ENOMOTO_MIP_BINPACK_DETECT_ONLY").is_some() {
+                binpack::detect_report(&prob);
+                std::process::exit(0);
             }
             if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_SOL").filter(|_| !params.submip) {
                 let x0: Vec<f64> = std::fs::read_to_string(f).unwrap().lines().map(|l| l.trim().parse().unwrap()).collect();
