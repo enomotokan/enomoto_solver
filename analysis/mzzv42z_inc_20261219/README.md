@@ -82,5 +82,8 @@ ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_TRACE_INC=1 python3 scripts/run_miplib_benchma
   - root_bound は −20540.98 と −20540.00 で、根の LP の値 −21476.98 以上になった。
   - 答えは 2 回とも optimal −20540。
 - check_default: 6 問とも基準と一致 (`check_default.out`)。
-- fuzz 一式 (TAGS=d、1T・4T。`fuzz_all.sh`、出力は `fuzz_d_t1.out`・`fuzz_d_t4.out`・`fuzz_symrestart_d.out`): 7 節に書く。
-- cargo test: 7 節に書く。
+- fuzz 一式 (TAGS=d、env なしの既定。`fuzz_all.sh`)
+  - `fuzz_d_t1.out`・`fuzz_d_t4.out` は、それぞれ 16 本とも bad 0、HiGHS との比べの mismatches も 0。
+  - `fuzz_symrestart_d.out` (300 問、1T・4T) は bad 0。
+  - 400 問の 2 本に出る `refbad 1` は、基準の側の 1 問である。前の一式 (analysis/trgain_20261212 の `fuzz_c_t1.out`・`fuzz_c_t4.out`) にも同じく出ている。
+- cargo test: push_checked の中で回し、通った (4T の mip:: の test を含む)。
