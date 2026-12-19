@@ -27972,7 +27972,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let clk = move || if det_k { (crate::ticks::total() - ticks0) * 1e-9 } else { start.elapsed().as_secs_f64() };
         let hook = Box::new(move || {
             // 試作 `ENOMOTO_MIP_FJLCG1T` ([`super::fjlcg1t`]): この合間にも交互の連鎖に秒を渡す (切なら何もしない)
-            super::fjlcg1t::tick(true);
+            super::fjlcg1t::tick(true, None);
             let mut g = st2.borrow_mut();
             if g.closed {
                 return;
@@ -41060,7 +41060,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.lmboost_bg_tick(None);
         self.post_prechain();
         // 試作 `ENOMOTO_MIP_FJLCG1T` ([`super::fjlcg1t`]): 受け取り口 (根のカットの各ラウンド) で交互の連鎖へ秒を渡す (切なら何もしない)
-        super::fjlcg1t::tick(false);
+        if super::fjlcg1t::on() {
+            let sig = (self.incumbent.as_ref().map(|(z, _)| *z), self.global_lower_bound());
+            super::fjlcg1t::tick(false, Some(sig));
+        }
         // 試作 `ENOMOTO_MIP_GSHARE` の `f`: 大域的な境界が変わっていれば FJ のスレッドの箱に置き直す
         if self.fj_gbox.is_some() {
             let sig = self.global_sig();
