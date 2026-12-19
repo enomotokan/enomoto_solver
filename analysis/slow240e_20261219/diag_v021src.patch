@@ -1,0 +1,22 @@
+diff --git a/src/mip/mod.rs b/src/mip/mod.rs
+index 77d7c888a..4304c7fda 100644
+--- a/src/mip/mod.rs
++++ b/src/mip/mod.rs
+@@ -453,6 +453,17 @@ pub(crate) fn record_incumbent(z: f64) {
+         if solver::better_obj(z, s.best_z, z) {
+             s.best_z = z;
+             s.last_sol = Some(t);
++            // 調べ用 (slow240e C): 暫定解が良くなるたびに、どの関数から来たかを呼び出しの列で出す
++            if std::env::var_os("ENOMOTO_DIAG_INCSRC").is_some() {
++                let bt = std::backtrace::Backtrace::force_capture().to_string();
++                let fr: Vec<String> = bt
++                    .lines()
++                    .filter(|l| (l.contains("enomoto") || l.contains("_core::")) && !l.contains("record_incumbent") && !l.contains("backtrace") && !l.trim_start().starts_with("at "))
++                    .map(|l| l.split(": ").nth(1).unwrap_or(l).trim().replace("enomoto_core::", "").replace("_core::", ""))
++                    .take(8)
++                    .collect();
++                eprintln!("INCSRC {t:.3} {z:.6} {:?} {}", std::thread::current().name(), fr.join(" < "));
++            }
+         }
+     }
+ }

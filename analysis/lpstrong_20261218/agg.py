@@ -16,7 +16,7 @@ for l in open(WT / "analysis/instsets_20261203/raw/miplib2017-v37.solu"):
     t = l.split()
     if len(t) >= 3 and t[0] in ("=opt=", "=best="):
         opt[t[1]] = float(t[2])
-OK = {"ours0": ("Optimal",), "ours": ("Optimal",), "highs": ("Optimal",), "scip": ("nodelimit", "optimal")}
+OK = {"ours0": ("Optimal",), "ours": ("Optimal",), "sym": ("Optimal",), "highs": ("Optimal",), "scip": ("nodelimit", "optimal")}
 
 
 def closed(r, k):
@@ -35,10 +35,19 @@ R = [json.loads(l) for l in open(D / "res.jsonl")]
 O2 = {}
 if (D / "res_ours2.jsonl").exists():
     O2 = {r["problem"]: r for r in map(json.loads, open(D / "res_ours2.jsonl"))}
+# res_ours3.jsonl (ours3.py、12-19 に書き出しを直した後): d2 があればそれを当方の値に、d3 (対称性の行の後) を sym に使う
+O3 = {}
+if (D / "res_ours3.jsonl").exists():
+    O3 = {r["problem"]: r for r in map(json.loads, open(D / "res_ours3.jsonl"))}
 for r in R:
     r["ours0"], r["ours0_st"] = r["ours"], r["ours_st"]
     o2 = O2.get(r["problem"])
-    if o2 and o2.get("ncols_ours") is not None and o2["ncols_ours"] == o2.get("ncols_ours2") and o2.get("ours2_off") is not None:
+    o3 = O3.get(r["problem"])
+    if o3 and o3.get("d2_st") == "Optimal":
+        r["ours"], r["ours_st"] = o3["d2"], o3["d2_st"]
+        if o3.get("d3_st") == "Optimal":
+            r["sym"], r["sym_st"] = o3["d3"], o3["d3_st"]
+    elif o2 and o2.get("ncols_ours") is not None and o2["ncols_ours"] == o2.get("ncols_ours2") and o2.get("ours2_off") is not None:
         r["ours"], r["ours_st"] = o2["ours2"], o2["ours2_st"]
     else:
         r["fallback"] = True
@@ -53,8 +62,14 @@ for k in ("highs", "scip"):
     w = sum(1 for _, c in both if c[k] > c["ours"] + 0.01)
     l = sum(1 for _, c in both if c[k] < c["ours"] - 0.01)
     print(f"  {k}: 比べられる {len(both)}、当方より 1% 以上詰めた {w}、当方の方が 1% 以上詰めた {l}")
+# 対称性の行の後 (sym) で比べ直す (SCIP の根は対称性の制約を含む)
+for k in ("highs", "scip"):
+    both = [x for x in have if x[1][k] is not None and x[1]["sym"] is not None]
+    w = sum(1 for _, c in both if c[k] > c["sym"] + 0.01)
+    l = sum(1 for _, c in both if c[k] < c["sym"] - 0.01)
+    print(f"  {k} (当方は対称性の行の後): 比べられる {len(both)}、当方より 1% 以上詰めた {w}、当方の方が 1% 以上詰めた {l}")
 print("\n当方が負けている問題 (closed の差が 0.01 以上、差の大きい順、* は前処理の直後の値で代わりにした問題):")
-print(f"{'問題':32s} {'直後':>7s} {'当方':>7s} {'HiGHS':>7s} {'SCIP':>7s}")
+print(f"{'問題':32s} {'直後':>7s} {'当方':>7s} {'対称後':>7s} {'HiGHS':>7s} {'SCIP':>7s}")
 lose = []
 for p, c in have:
     best = max([c[k] for k in ("highs", "scip") if c[k] is not None], default=None)
@@ -62,7 +77,7 @@ for p, c in have:
         lose.append((best - c["ours"], p, c))
 f = lambda v: "   -   " if v is None else f"{v:7.3f}"
 for d, p, c in sorted(lose, reverse=True):
-    print(f"{p:32s} {f(c['ours0'])} {f(c['ours'])} {f(c['highs'])} {f(c['scip'])}")
+    print(f"{p:32s} {f(c['ours0'])} {f(c['ours'])} {f(c['sym'])} {f(c['highs'])} {f(c['scip'])}")
 print("\n当方が HiGHS より 1% 以上詰めた問題 (* は前処理の直後の値で代わりにした問題):")
 print(" ".join(f"{p}({c['ours']:.3f}/{c['highs']:.3f})" for p, c in have if c["highs"] is not None and c["highs"] < c["ours"] - 0.01))
 if "--all" in sys.argv:
