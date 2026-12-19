@@ -702,8 +702,10 @@ fn tree2_intagg_def_only() -> bool {
 
 /// `ENOMOTO_AGG_PIVOT_COL` (既定で入れる、`=0` で切る): ピボットの比を列の側でも判定する。
 /// analysis/pcd_20261117 (P −4.1% [−8.9, −0.2]・M −3.9% [−10.0, +3.3]、解けた数 164→168) で既定にした。
+/// `ENOMOTO_AGG_SIZE2` (既定で入れる、2026-12-18、利用者の判断。`=0`・`off` で前の形): ピボット行か列の長さが 2 ならピボットの比を見ない
+/// (HiGHS の `aggregator` と同じ。analysis/typegap_20261214 の 3.2.7・3.2.10〜3.2.12 節)
 fn size2_on() -> bool {
-    env_str!("ENOMOTO_AGG_SIZE2").is_some_and(|v| v == "1")
+    env_def!("ENOMOTO_AGG_SIZE2", "1").is_some()
 }
 
 fn pivot_col_on() -> bool {
@@ -1060,7 +1062,7 @@ pub fn eliminate_implied_free_columns_v2_scaled(n: usize, a: &FaerCsr, b: &[f64]
                 }
                 return int_pivot_row(&a_rows[i], j, coeff, b[i], int_mask.as_ref().unwrap());
             }
-            // 試作 `ENOMOTO_AGG_SIZE2` (analysis/typegap_20261214 の候補 B): HiGHS の `aggregator` と同じく、ピボット行の長さか列の長さが 2 なら
+            // `ENOMOTO_AGG_SIZE2` (既定で入れる、analysis/typegap_20261214 の候補 B): HiGHS の `aggregator` と同じく、ピボット行の長さか列の長さが 2 なら
             // ピボット比を見ずに代入する (HiGHS は fill-in も見ない。規則を読んで自前で書いた)。turia の `C_k = Σ w x` (列は等式 1 本と
             // ナップサック 1 本だけに出る) を、係数 1 対 行の最大 984 の比で落としていた
             (size2_on() && (a_rows[i].len() == 2 || la.len() + lg.len() == 2))
