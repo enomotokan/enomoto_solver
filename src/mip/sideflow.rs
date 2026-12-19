@@ -118,6 +118,8 @@ struct St {
     lcg: Option<SideLcg>,
     /// 局所探索の腕の 1 回が使った秒の最大 (LCG の腕の最初の 1 回の上限)
     max_pull: f64,
+    /// 始めたときの暫定解の記録の文脈 ([`super::inc_ctx`]、[`publish`] に渡す)
+    inc_ctx: u64,
 }
 
 pub(super) struct SideFlow {
@@ -147,6 +149,7 @@ impl SideFlow {
         let (tx, rx, stop, handle) = spawn_mix(q.clone(), p.col_lo.clone(), p.col_up.clone(), seed);
         let mt = super::solver::mip_threads() > 1;
         let t0 = Instant::now();
+        let inc_ctx = super::inc_ctx();
         let use_lcg = super::hybrid::has('g') && p.nint > 0;
         let mut lcg = None;
         let mut lcg_handle = None;
@@ -158,7 +161,7 @@ impl SideFlow {
             let (d_tx, _) = mpsc::channel::<Msg>();
             let (_, d_rx) = mpsc::channel::<Reply>();
             let real = (std::mem::replace(&mut tx, d_tx), std::mem::replace(&mut rx, d_rx));
-            lcg_handle = Some(mt_ctl(real.0, real.1, q.clone(), stop.clone(), seed, params.time_limit, pub_sols.clone()));
+            lcg_handle = Some(mt_ctl(real.0, real.1, q.clone(), stop.clone(), seed, params.time_limit, pub_sols.clone(), inc_ctx));
         } else if mt {
             // 同時に回す: 止める合図 (前処理の終わり) か時間の上限まで
             let secs = if params.time_limit.is_finite() { params.time_limit } else { 1e9 };
@@ -166,7 +169,7 @@ impl SideFlow {
         } else if use_lcg {
             lcg = SideLcg::new(p);
         }
-        let st = St { tx, rx, ts: Thompson::new(seed, None, f64::NEG_INFINITY), sols: Vec::new(), slices: 0, secs: 0.0, rec0: super::premarg::count(), pre_z0: f64::INFINITY, side_best: f64::INFINITY, lcg, max_pull: 0.0 };
+        let st = St { tx, rx, ts: Thompson::new(seed, None, f64::NEG_INFINITY), sols: Vec::new(), slices: 0, secs: 0.0, rec0: super::premarg::count(), pre_z0: f64::INFINITY, side_best: f64::INFINITY, lcg, max_pull: 0.0, inc_ctx };
         Some(SideFlow { st: Rc::new(RefCell::new(st)), stop, handle: Some(handle), lcg_handle, pub_sols, q, t0, mt, time_limit: params.time_limit, verbose: params.verbose })
     }
 
@@ -228,10 +231,11 @@ impl SideFlow {
                 let first_lcg = s.ts.arms[ARM_LCG].n == 0.0;
                 let mr = if first_lcg { 1 } else { u64::MAX };
                 let secs = if first_lcg && s.max_pull > 0.0 { secs.min(s.max_pull) } else { secs };
+                let inc_ctx = s.inc_ctx;
                 let l = s.lcg.as_mut().unwrap();
                 let n0 = l.sols.len();
                 let (_used, hit) = l.run(&q, secs, left, None, mr);
-                publish(&q, &l.sols[n0..]);
+                publish(&q, &l.sols[n0..], inc_ctx);
                 s.ts.after(ARM_LCG, w, hit, clock(), None, f64::NEG_INFINITY);
                 return;
             }
@@ -243,7 +247,7 @@ impl SideFlow {
             let z = r.sols.iter().filter(|x| x.len() == q.n).map(|x| q.objective(x)).fold(f64::INFINITY, f64::min);
             let hit = z < s.side_best.min(s.pre_z0);
             s.side_best = s.side_best.min(z);
-            publish(&q, &r.sols);
+            publish(&q, &r.sols, s.inc_ctx);
             s.sols.extend(r.sols);
             s.slices += 1;
             s.secs += r.used;
@@ -267,6 +271,7 @@ impl SideFlow {
             side_best: f64::INFINITY,
             lcg: None,
             max_pull: 0.0,
+            inc_ctx: 0,
         }))))
         .ok()
         .expect("side flow still shared")
@@ -382,10 +387,11 @@ impl Drop for SideFlow {
 /// 最初の解の時刻・`ENOMOTO_MIP_TRACE_INC`) に入れる。解そのものは前処理の終わりに [`SideFlow::finish`] で開始解の経路に渡す (今と同じ)。
 /// それまでは、前処理の始めに見つけた解も前処理の後でしか記録されず、最初の解の時刻が前処理の長さだけ遅れて見えた
 /// (cod105・ex9 の 1T、analysis/hybrid_20261202 40 節)。求解の道筋は変えない (記録の値を読むのは既定オフの試作だけ)
-fn publish(q: &MipProblem, sols: &[Vec<f64>]) {
+/// 記録は始めたときの文脈 `inc_ctx` で入れる (制御のスレッドは成分分解の後も動くことがある、analysis/mzzv42z_inc_20261219)
+fn publish(q: &MipProblem, sols: &[Vec<f64>], inc_ctx: u64) {
     let z = sols.iter().filter(|x| x.len() == q.n && q.is_feasible(x, 1e-6)).map(|x| q.objective(x)).fold(f64::INFINITY, f64::min);
     if z.is_finite() {
-        super::record_incumbent(z);
+        super::record_incumbent_from(inc_ctx, z);
     }
 }
 
@@ -403,7 +409,7 @@ struct CtlOut {
 /// - 腕の 1 回: 局所探索は自然な単位 (FJ の 1 回か Local-MIP の 1 切れ)。LCG は次の再スタートまでで、局所探索の 1 回の最大の秒まで
 ///   (1 回の手間をほかの腕とそろえる。定数なし)。
 /// - 各腕を 1 回ずつ引いてから抽出する。当たりは、局所探索なら副の流れの最良が良くなった、LCG なら解が良くなったか閉じた
-fn mt_ctl(tx: mpsc::Sender<Msg>, rx: mpsc::Receiver<Reply>, q: Arc<MipProblem>, stop: Arc<AtomicBool>, seed: u64, tl: f64, pub_sols: Arc<std::sync::Mutex<Vec<Vec<f64>>>>) -> std::thread::JoinHandle<CtlOut> {
+fn mt_ctl(tx: mpsc::Sender<Msg>, rx: mpsc::Receiver<Reply>, q: Arc<MipProblem>, stop: Arc<AtomicBool>, seed: u64, tl: f64, pub_sols: Arc<std::sync::Mutex<Vec<Vec<f64>>>>, inc_ctx: u64) -> std::thread::JoinHandle<CtlOut> {
     std::thread::Builder::new()
         .name("sideflow".into())
         .stack_size(64 << 20)
@@ -438,7 +444,7 @@ fn mt_ctl(tx: mpsc::Sender<Msg>, rx: mpsc::Receiver<Reply>, q: Arc<MipProblem>, 
                     let z = r.sols.iter().filter(|x| x.len() == q.n).map(|x| q.objective(x)).fold(f64::INFINITY, f64::min);
                     arms[0].record(z < side_best);
                     side_best = side_best.min(z);
-                    publish(&q, &r.sols);
+                    publish(&q, &r.sols, inc_ctx);
                     if let Ok(mut v) = pub_sols.lock() {
                         v.extend(r.sols.iter().cloned());
                     }
@@ -452,7 +458,7 @@ fn mt_ctl(tx: mpsc::Sender<Msg>, rx: mpsc::Receiver<Reply>, q: Arc<MipProblem>, 
                     let (_, hit) = lcg.as_mut().unwrap().run(&q, secs, left, Some(&stop), 1);
                     arms[1].record(hit);
                     if let Some(l) = lcg.as_ref() {
-                        publish(&q, &l.sols[n0..]);
+                        publish(&q, &l.sols[n0..], inc_ctx);
                     }
                     if let (Some(l), Ok(mut v)) = (lcg.as_ref(), pub_sols.lock()) {
                         v.extend(l.sols[n0..].iter().cloned());
