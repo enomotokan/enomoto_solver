@@ -753,7 +753,15 @@ pub(crate) fn objtarget_bounds() -> Option<(f64, f64)> {
 /// (全成分の最良の和 + 定数) に直して記録し、全成分に解がそろうまでは記録しない (それまでは first_solution_* が成分の値になっていて、
 /// MIP-INC は全成分の求解が始まるまで出なかった。analysis/hybrid_20261202 40 節)。記録の値は報告と既定オフの試作だけが読む (求解の道筋は変えない)
 pub(crate) fn record_incumbent(z: f64) {
-    let Some(g) = whole_value(z) else { return };
+    record_incumbent_from(inc_ctx(), z);
+}
+
+/// [`record_incumbent`] の、値を出す側が作られたときの文脈 `ctx` ([`inc_ctx`]) を添える形。前処理で起動して成分分解の後も
+/// 動き続けるスレッド (`prechain` の作業スレッド・`sideflow` の制御スレッド) は、作られたときの文脈で値を出す。
+/// 成分分解の前に作られたものの値は全体の値なので、成分の表を通さずにそのまま記録する。今までは今の成分の値として表に入り、
+/// 全体の値が二重に足されて最適値より良い値が記録された (mzzv42z の 4T、analysis/mzzv42z_inc_20261219)
+pub(crate) fn record_incumbent_from(ctx: u64, z: f64) {
+    let Some(g) = whole_value(ctx, z) else { return };
     let Ok(mut s) = RUN_STATS.lock() else { return };
     let t = s.t0.map_or(0.0, |t0| t0.elapsed().as_secs_f64());
     if s.first_sol.is_none() {
@@ -792,12 +800,22 @@ pub(crate) struct CompTrace {
     rep: Vec<usize>,
     /// 成分ごとの最良の値 (成分の目的値)
     best: Vec<f64>,
+    /// この表の世代 ([`inc_ctx`]。表を置くたびに [`COMP_GEN`] から取る、1 から)
+    gen: u64,
     /// 今解いている成分 (成分を並べて同時に解くときは `usize::MAX` で、各スレッドの [`COMP_CUR`] を見る)
     cur: usize,
     /// 成分ごとの最初の根の LP の (値, 秒) と、根の下界 (成分の目的値。[`record_root_lp`]・[`record_root_bound`] が成分の中で書く。
     /// 成分分解の終わりに [`comp_root_finish`] が全体の値 (定数 + 和) にまとめて [`RUN_STATS`] に置く。記録だけで求解の道筋は変えない)
     root_lp: Vec<Option<(f64, f64)>>,
     root_bound: Vec<Option<f64>>,
+}
+
+/// 成分の表の世代の数え ([`CompTrace::gen`])
+static COMP_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// 暫定解の記録の今の文脈: 成分分解の中ならその表の世代、外なら 0 ([`record_incumbent_from`] に添える)
+pub(crate) fn inc_ctx() -> u64 {
+    INC_TRACE.lock().ok().and_then(|s| s.comp.as_ref().map(|c| c.gen)).unwrap_or(0)
 }
 
 pub(crate) static INC_TRACE: std::sync::Mutex<IncTrace> = std::sync::Mutex::new(IncTrace { best: f64::INFINITY, comp: None });
@@ -813,11 +831,16 @@ fn comp_cur_of(c: &CompTrace) -> usize {
     if t != usize::MAX { t } else { c.cur }
 }
 
-/// [`record_incumbent`] の値 `z` を全体の値に直す (成分分解の外ならそのまま。中なら今の成分の最良を更新して、全成分にそろえば和 + 定数、
-/// そろわなければ・どの成分か分からなければ `None`)
-fn whole_value(z: f64) -> Option<f64> {
+/// [`record_incumbent_from`] の値 `z` を全体の値に直す (成分分解の外ならそのまま。中なら今の成分の最良を更新して、全成分にそろえば和 + 定数、
+/// そろわなければ・どの成分か分からなければ `None`)。
+/// 値を出す側の文脈 `ctx` が今の表と違うとき: 0 (成分分解の前に作られた側) なら `z` は全体の値なのでそのまま、
+/// 別の世代 (終わった成分分解の中で作られた側) なら成分の値で全体の値に直せないので `None`
+fn whole_value(ctx: u64, z: f64) -> Option<f64> {
     let Ok(mut s) = INC_TRACE.lock() else { return Some(z) };
-    let Some(c) = s.comp.as_mut() else { return Some(z) };
+    let Some(c) = s.comp.as_mut() else { return (ctx == 0).then_some(z) };
+    if ctx != c.gen {
+        return (ctx == 0).then_some(z);
+    }
     let cur = comp_cur_of(c);
     if cur >= c.best.len() {
         return None;
@@ -850,7 +873,10 @@ fn trace_inc(t: f64, g: f64) {
 /// 成分分解の始まり・終わりを [`INC_TRACE`] に知らせる (`None` で終わり)
 pub(crate) fn trace_inc_comp(constant: f64, rep: Option<Vec<usize>>) {
     if let Ok(mut s) = INC_TRACE.lock() {
-        s.comp = rep.map(|rep| CompTrace { constant, best: vec![f64::INFINITY; rep.len()], root_lp: vec![None; rep.len()], root_bound: vec![None; rep.len()], rep, cur: usize::MAX });
+        s.comp = rep.map(|rep| {
+            let gen = COMP_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            CompTrace { constant, best: vec![f64::INFINITY; rep.len()], root_lp: vec![None; rep.len()], root_bound: vec![None; rep.len()], rep, gen, cur: usize::MAX }
+        });
     }
 }
 
