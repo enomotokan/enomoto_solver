@@ -27,6 +27,14 @@ PGO=${PGO:-1}
 TRAIN_ARGS=${TRAIN_ARGS:---time-limit 10 --threads 1,4}
 case "$(uname -m)" in x86_64|amd64|AMD64) DUAL=${DUAL:-1} ;; *) DUAL=${DUAL:-0} ;; esac
 BASE_RUSTFLAGS=${RUSTFLAGS:-}
+# macOS: cc クレート (1.4) は RUSTFLAGS の -Cprofile-generate・-Cprofile-use を、C のコンパイラが clang なら C にも引き継ぐ
+# (mimalloc の C のコードが Apple の clang で計測つきに組まれる)。Apple の clang の計測は rustc の LLVM の計測の実行時と版が合わず、
+# 計測用の版が最初の solve の rayon のスレッドの始めで落ちた (__llvm_profile_instrument_target の SIGSEGV、mimalloc の mi_thread_init の中。
+# 0.2.0 の aarch64・0.3.0 の x86_64、analysis/macpgo_20261219)。C には PGO を掛けない (環境の CFLAGS は引き継ぎより後に並ぶので打ち消せる)。
+# Linux (gcc)・Windows (MSVC) では cc が引き継がないので何もしない
+if [ "$(uname -s)" = Darwin ]; then
+  export CFLAGS="${CFLAGS:-} -fno-profile-generate -fno-profile-use"
+fi
 export CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
 # Windows の既定の文字コード (cp1252) では日本語の表示で落ちるので、Python の入出力を UTF-8 にする
 export PYTHONUTF8=1 PYTHONIOENCODING=utf-8
