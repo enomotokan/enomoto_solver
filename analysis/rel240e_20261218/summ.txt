@@ -1,0 +1,191 @@
+行 960、設定ごと {'def_t1': 240, 'def_t4': 240, 'v021_t1': 240, 'v021_t4': 240}
+取り直しの行 {}
+版 (ver 欄) {'pypi-0.2.1': 480, 'cur-1f2b738e2': 480}
+機械 {'Intel(R) Xeon(R) Processor @ 2.30GHz / 16 GB': 278, 'Intel(R) Xeon(R) Processor @ 2.10GHz / 16 GB': 682}
+足りない回 0: []
+crash・killed・not_solved 5 (どれも解けない回として数える): [('neos-3402454-bohle', 'v021_t1', 'killed', 9666), ('neos-3402454-bohle', 'v021_t4', 'crash', 13331), ('neos-5114902-kasavu', 'v021_t1', 'killed', 4842), ('neos-5114902-kasavu', 'v021_t4', 'killed', 11196), ('rail02', 'v021_t4', 'crash', 13588)]
+4 腕の台がまじった問題 4: co-100 def_t1: @ 2.30GHz / 16 GB / v021_t1: @ 2.30GHz / 16 GB / def_t4: @ 2.10GHz / 16 GB / v021_t4: @ 2.10GHz / 16 GB; savsched1 def_t1: @ 2.30GHz / 16 GB / v021_t1: @ 2.30GHz / 16 GB / def_t4: @ 2.10GHz / 16 GB / v021_t4: @ 2.30GHz / 16 GB; square41 def_t1: @ 2.10GHz / 16 GB / v021_t1: @ 2.10GHz / 16 GB / def_t4: @ 2.30GHz / 16 GB / v021_t4: @ 2.30GHz / 16 GB; trento1 def_t1: @ 2.30GHz / 16 GB / v021_t1: @ 2.30GHz / 16 GB / def_t4: @ 2.30GHz / 16 GB / v021_t4: @ 2.10GHz / 16 GB
+
+== 食い違い (誤答) 0 件
+
+== 記録の最良より悪い答えを返した回 (見つけた解の取りこぼしの疑い。成分分解の記録のずれも含む) 1 件
+   mzzv42z def_t4: 記録の最良 -39310 / 返した答え -20540 (optimal)
+
+== 1 スレッド: def / v021 (1 より小さければ def が速い)
+
+| 集合 | 組 | 比 | 95% 区間 | 解けた数 v021 → def | v021 だけ | def だけ | 1.25 倍超の遅れ | 0.8 倍未満 |
+|---|---:|---:|---|---|---:|---:|---:|---:|
+| M 186 問 | 186 | 0.843 | [0.754, 0.942] | 79 → 90 | 1 | 12 | 15 | 28 |
+| 240 問全部 | 240 | 0.850 | [0.777, 0.930] | 87 → 102 | 1 | 16 | 15 | 34 |
+
+時間切れの問題 (対の両方が解けなかった、既知の値のある問題):
+
+| 集合 | 問題 | 主ギャップの平均 v021 → def | 主で def 勝ち / 負け | 双対ギャップの平均 v021 → def | 双対で def 勝ち / 負け | PI の組 (外した) | PI の平均 v021 → def | PI で def 勝ち / 負け |
+|---|---:|---|---|---|---|---|---|---|
+| M 186 問 | 93 | 0.2270 → 0.1906 | 43 / 24 | 0.1885 → 0.1809 | 39 / 27 | — | — | — |
+| 240 問全部 | 133 | 0.3168 → 0.2492 | 63 / 29 | 0.2430 → 0.2023 | 62 / 36 | — | — | — |
+
+v021 だけ解けた 1: neos-1456979 (M) 1.30: def time_limit 600.0s / v021 optimal 460.9s
+def だけ解けた 16: bnatt400 (M) 0.04: def optimal 16.5s / v021 time_limit 600.0s; bnatt500 (M) 0.07: def infeasible 35.0s / v021 time_limit 600.0s; chromaticindex1024-7 (M) 0.03: def optimal 11.1s / v021 time_limit 600.0s; comp07-2idx (M) 0.03: def optimal 7.7s / v021 time_limit 600.0s; ex10 (残り) 0.30: def optimal 174.6s / v021 time_limit 600.0s; fast0507 (M) 0.95: def optimal 567.6s / v021 time_limit 600.0s; gfd-schedulen180f7d50m30k18 (残り) 0.18: def optimal 98.3s / v021 time_limit 600.0s; markshare2 (M) 0.02: def optimal 2.6s / v021 time_limit 600.0s; mushroom-best (M) 0.89: def optimal 535.7s / v021 time_limit 600.0s; neos-3046615-murg (M) 0.08: def optimal 36.8s / v021 time_limit 600.0s; neos-933966 (M) 0.41: def optimal 237.3s / v021 time_limit 600.0s; net12 (M) 0.13: def optimal 66.7s / v021 time_limit 600.0s; netdiversion (残り) 0.88: def optimal 525.8s / v021 time_limit 600.0s; rococoC10-001000 (M) 0.91: def optimal 543.4s / v021 time_limit 600.0s; swath3 (M) 0.20: def optimal 110.3s / v021 time_limit 600.0s; triptim1 (残り) 0.39: def optimal 226.7s / v021 time_limit 600.0s
+1.25 倍超の遅れ 15 問 (240 問全部、比の大きい順):
+   pg (M) 6.69: def optimal 156.9s / v021 optimal 15.0s
+   neos-911970 (M) 5.38: def optimal 122.7s / v021 optimal 14.7s
+   neos-1171448 (M) 5.16: def optimal 170.3s / v021 optimal 25.0s
+   nursesched-sprint02 (M) 2.66: def optimal 97.2s / v021 optimal 30.2s
+   neos17 (M) 2.06: def optimal 22.3s / v021 optimal 5.7s
+   dano3_3 (M) 1.94: def optimal 107.6s / v021 optimal 50.7s
+   neos-2978193-inde (M) 1.70: def optimal 77.6s / v021 optimal 41.4s
+   neos-1122047 (M) 1.53: def optimal 8.6s / v021 optimal 2.2s
+   timtab1 (M) 1.51: def optimal 55.5s / v021 optimal 33.3s
+   piperout-27 (M) 1.45: def optimal 32.5s / v021 optimal 19.4s
+   drayage-25-23 (M) 1.43: def optimal 5.3s / v021 optimal 0.7s
+   unitcal_7 (M) 1.41: def optimal 423.6s / v021 optimal 298.4s
+   rail507 (M) 1.31: def optimal 540.9s / v021 optimal 409.4s
+   rocI-4-11 (M) 1.31: def optimal 519.4s / v021 optimal 393.4s
+   neos-1456979 (M) 1.30: def time_limit 600.0s / v021 optimal 460.9s
+0.8 倍未満 34 問 (240 問全部、比の小さい順):
+   markshare2 (M) 0.02: def optimal 2.6s / v021 time_limit 600.0s
+   comp07-2idx (M) 0.03: def optimal 7.7s / v021 time_limit 600.0s
+   chromaticindex512-7 (M) 0.03: def optimal 2.0s / v021 optimal 375.6s
+   chromaticindex1024-7 (M) 0.03: def optimal 11.1s / v021 time_limit 600.0s
+   bnatt400 (M) 0.04: def optimal 16.5s / v021 time_limit 600.0s
+   ns1208400 (M) 0.04: def optimal 4.1s / v021 optimal 306.9s
+   bnatt500 (M) 0.07: def infeasible 35.0s / v021 time_limit 600.0s
+   neos-3046615-murg (M) 0.08: def optimal 36.8s / v021 time_limit 600.0s
+   ex9 (残り) 0.10: def optimal 50.9s / v021 optimal 578.1s
+   net12 (M) 0.13: def optimal 66.7s / v021 time_limit 600.0s
+   30n20b8 (M) 0.17: def optimal 56.3s / v021 optimal 370.8s
+   gfd-schedulen180f7d50m30k18 (残り) 0.18: def optimal 98.3s / v021 time_limit 600.0s
+   swath3 (M) 0.20: def optimal 110.3s / v021 time_limit 600.0s
+   n2seq36q (M) 0.22: def optimal 8.7s / v021 optimal 76.2s
+   ex10 (残り) 0.30: def optimal 174.6s / v021 time_limit 600.0s
+   fhnw-binpack4-4 (M) 0.33: def infeasible 5.4s / v021 infeasible 36.4s
+   cod105 (M) 0.34: def optimal 2.6s / v021 optimal 27.3s
+   ns1830653 (M) 0.36: def optimal 167.7s / v021 optimal 480.6s
+   triptim1 (残り) 0.39: def optimal 226.7s / v021 time_limit 600.0s
+   neos-933966 (M) 0.41: def optimal 237.3s / v021 time_limit 600.0s
+   mcsched (M) 0.41: def optimal 190.3s / v021 optimal 478.7s
+   mzzv42z (M) 0.41: def optimal 27.6s / v021 optimal 81.5s
+   pg5_34 (M) 0.52: def optimal 238.3s / v021 optimal 471.1s
+   fastxgemm-n2r6s0t2 (M) 0.53: def optimal 105.6s / v021 optimal 207.9s
+   istanbul-no-cutoff (M) 0.56: def optimal 321.8s / v021 optimal 587.4s
+   markshare_4_0 (M) 0.60: def optimal 0.0s / v021 optimal 6.7s
+   neos859080 (M) 0.64: def infeasible 4.5s / v021 infeasible 12.7s
+   supportcase7 (残り) 0.65: def optimal 193.0s / v021 optimal 303.8s
+   seymour1 (M) 0.69: def optimal 202.9s / v021 optimal 296.4s
+   neos-957323 (M) 0.71: def optimal 5.8s / v021 optimal 12.1s
+   neos-2987310-joes (残り) 0.72: def optimal 10.8s / v021 optimal 18.9s
+   neos-4722843-widden (M) 0.73: def optimal 54.3s / v021 optimal 78.6s
+   mas74 (M) 0.74: def optimal 301.7s / v021 optimal 414.0s
+   pk1 (M) 0.78: def optimal 53.1s / v021 optimal 70.6s
+
+== 4 スレッド: def / v021 (1 より小さければ def が速い)
+
+| 集合 | 組 | 比 | 95% 区間 | 解けた数 v021 → def | v021 だけ | def だけ | 1.25 倍超の遅れ | 0.8 倍未満 |
+|---|---:|---:|---|---|---:|---:|---:|---:|
+| M 186 問 | 185 | 0.866 | [0.784, 0.958] | 103 → 109 | 1 | 7 | 21 | 30 |
+| 240 問全部 | 238 | 0.872 | [0.804, 0.945] | 114 → 124 | 2 | 12 | 24 | 39 |
+
+台が違うので外した組: ['savsched1', 'trento1']
+
+時間切れの問題 (対の両方が解けなかった、既知の値のある問題):
+
+| 集合 | 問題 | 主ギャップの平均 v021 → def | 主で def 勝ち / 負け | 双対ギャップの平均 v021 → def | 双対で def 勝ち / 負け | PI の組 (外した) | PI の平均 v021 → def | PI で def 勝ち / 負け |
+|---|---:|---|---|---|---|---|---|---|
+| M 186 問 | 73 | 0.1461 → 0.1152 | 36 / 20 | 0.1851 → 0.1798 | 29 / 22 | — | — | — |
+| 240 問全部 | 108 | 0.2577 → 0.1871 | 53 / 28 | 0.2328 → 0.1934 | 45 / 34 | — | — | — |
+
+v021 だけ解けた 2: neos-4413714-turia (残り) 1.35: def memory_limit 600.0s / v021 optimal 441.1s; tbfp-network (M) 3.04: def time_limit 600.0s / v021 optimal 190.6s
+def だけ解けた 12: bnatt500 (M) 0.06: def infeasible 23.7s / v021 time_limit 600.0s; csched008 (M) 0.47: def optimal 276.2s / v021 time_limit 600.0s; gfd-schedulen180f7d50m30k18 (残り) 0.23: def optimal 132.4s / v021 time_limit 600.0s; k1mushroom (残り) 0.99: def optimal 595.5s / v021 time_limit 600.0s; lectsched-5-obj (M) 0.13: def optimal 72.3s / v021 time_limit 600.0s; markshare2 (M) 0.02: def optimal 2.7s / v021 time_limit 600.0s; neos-3046615-murg (M) 0.03: def optimal 8.9s / v021 time_limit 600.0s; neos-5052403-cygnet (残り) 0.20: def optimal 111.0s / v021 time_limit 600.0s; net12 (M) 0.04: def optimal 12.4s / v021 time_limit 600.0s; ns1952667 (M) 0.31: def optimal 181.1s / v021 time_limit 600.0s; rd-rplusc-21 (残り) 0.30: def optimal 171.2s / v021 time_limit 600.0s; triptim1 (残り) 0.70: def optimal 419.5s / v021 time_limit 600.0s
+1.25 倍超の遅れ 24 問 (240 問全部、比の大きい順):
+   neos-1456979 (M) 3.98: def optimal 336.5s / v021 optimal 77.2s
+   tbfp-network (M) 3.04: def time_limit 600.0s / v021 optimal 190.6s
+   cbs-cta (M) 2.60: def optimal 22.9s / v021 optimal 2.6s
+   n2seq36q (M) 2.60: def optimal 77.8s / v021 optimal 23.8s
+   fast0507 (M) 1.83: def optimal 335.7s / v021 optimal 178.4s
+   mas74 (M) 1.71: def optimal 175.1s / v021 optimal 98.4s
+   ran14x18-disj-8 (M) 1.69: def optimal 533.6s / v021 optimal 311.6s
+   neos-1171448 (M) 1.59: def optimal 49.4s / v021 optimal 27.4s
+   qap10 (M) 1.55: def optimal 45.1s / v021 optimal 25.5s
+   pg (M) 1.55: def optimal 21.8s / v021 optimal 10.5s
+   gmu-35-40 (M) 1.51: def optimal 268.9s / v021 optimal 174.2s
+   supportcase26 (M) 1.47: def optimal 483.1s / v021 optimal 325.4s
+   graphdraw-domain (M) 1.44: def optimal 470.1s / v021 optimal 324.3s
+   roi2alpha3n4 (残り) 1.41: def optimal 188.3s / v021 optimal 130.4s
+   neos-911970 (M) 1.40: def optimal 24.7s / v021 optimal 14.8s
+   dano3_5 (M) 1.39: def optimal 533.5s / v021 optimal 382.3s
+   tr12-30 (M) 1.36: def optimal 314.3s / v021 optimal 228.0s
+   neos-3627168-kasai (M) 1.35: def optimal 45.8s / v021 optimal 31.3s
+   neos-4413714-turia (残り) 1.35: def memory_limit 600.0s / v021 optimal 441.1s
+   nursesched-sprint02 (M) 1.30: def optimal 35.1s / v021 optimal 24.6s
+   pk1 (M) 1.30: def optimal 20.8s / v021 optimal 13.6s
+   fiball (M) 1.28: def optimal 86.4s / v021 optimal 65.0s
+   binkar10_1 (M) 1.28: def optimal 8.5s / v021 optimal 4.4s
+   netdiversion (残り) 1.25: def optimal 418.1s / v021 optimal 331.3s
+0.8 倍未満 39 問 (240 問全部、比の小さい順):
+   markshare2 (M) 0.02: def optimal 2.7s / v021 time_limit 600.0s
+   neos-3046615-murg (M) 0.03: def optimal 8.9s / v021 time_limit 600.0s
+   net12 (M) 0.04: def optimal 12.4s / v021 time_limit 600.0s
+   chromaticindex1024-7 (M) 0.04: def optimal 10.9s / v021 optimal 525.8s
+   bnatt500 (M) 0.06: def infeasible 23.7s / v021 time_limit 600.0s
+   chromaticindex512-7 (M) 0.07: def optimal 2.0s / v021 optimal 155.6s
+   bnatt400 (M) 0.12: def optimal 10.5s / v021 optimal 161.0s
+   lectsched-5-obj (M) 0.13: def optimal 72.3s / v021 time_limit 600.0s
+   neos-5052403-cygnet (残り) 0.20: def optimal 111.0s / v021 time_limit 600.0s
+   fastxgemm-n2r6s0t2 (M) 0.21: def optimal 17.3s / v021 optimal 119.3s
+   gfd-schedulen180f7d50m30k18 (残り) 0.23: def optimal 132.4s / v021 time_limit 600.0s
+   ns1208400 (M) 0.28: def optimal 16.6s / v021 optimal 86.5s
+   rd-rplusc-21 (残り) 0.30: def optimal 171.2s / v021 time_limit 600.0s
+   ns1952667 (M) 0.31: def optimal 181.1s / v021 time_limit 600.0s
+   pg5_34 (M) 0.34: def optimal 38.9s / v021 optimal 133.5s
+   CMS750_4 (M) 0.42: def optimal 34.3s / v021 optimal 95.2s
+   rocI-4-11 (M) 0.42: def optimal 87.9s / v021 optimal 222.1s
+   nw04 (残り) 0.45: def optimal 24.1s / v021 optimal 66.0s
+   cod105 (M) 0.46: def optimal 2.2s / v021 optimal 16.5s
+   csched008 (M) 0.47: def optimal 276.2s / v021 time_limit 600.0s
+   30n20b8 (M) 0.52: def optimal 38.7s / v021 optimal 83.0s
+   ns1830653 (M) 0.54: def optimal 51.6s / v021 optimal 104.6s
+   comp07-2idx (M) 0.54: def optimal 22.2s / v021 optimal 49.2s
+   mzzv11 (M) 0.55: def optimal 61.7s / v021 optimal 120.4s
+   traininstance6 (M) 0.57: def optimal 195.0s / v021 optimal 351.2s
+   ex9 (残り) 0.62: def optimal 64.0s / v021 optimal 110.2s
+   mcsched (M) 0.63: def optimal 76.2s / v021 optimal 127.2s
+   supportcase33 (M) 0.64: def optimal 81.0s / v021 optimal 132.6s
+   gen-ip054 (M) 0.65: def optimal 144.7s / v021 optimal 226.6s
+   gen-ip002 (M) 0.67: def optimal 275.4s / v021 optimal 415.7s
+   neos-957323 (M) 0.69: def optimal 6.0s / v021 optimal 13.0s
+   supportcase6 (残り) 0.70: def optimal 148.0s / v021 optimal 215.0s
+   physiciansched6-2 (M) 0.70: def optimal 13.4s / v021 optimal 23.3s
+   triptim1 (残り) 0.70: def optimal 419.5s / v021 time_limit 600.0s
+   ex10 (残り) 0.71: def optimal 136.9s / v021 optimal 198.1s
+   neos-960392 (M) 0.72: def optimal 0.9s / v021 optimal 5.1s
+   graph20-20-1rand (M) 0.75: def optimal 1.3s / v021 optimal 5.0s
+   mzzv42z (M) 0.76: def optimal 38.2s / v021 optimal 53.6s
+   supportcase7 (残り) 0.77: def optimal 221.1s / v021 optimal 288.9s
+
+== まとめ (比は分子 / 分母のずらし幾何平均の比、1 より小さければ def が速い)
+
+| スレッド | 対 | 集合 | 組 | 比 | 95% 区間 | 解けた数 (分母 → def) | 解なし (分母 → def) |
+|---|---|---|---:|---:|---|---|---|
+| 1 スレッド | def/v021 | M 186 問 | 186 | 0.843 | [0.754, 0.942] | 79 → 90 | 14 → 10 |
+| 1 スレッド | def/v021 | 240 問全部 | 240 | 0.850 | [0.777, 0.930] | 87 → 102 | 32 → 20 |
+| 4 スレッド | def/v021 | M 186 問 | 185 | 0.866 | [0.784, 0.958] | 103 → 109 | 9 → 5 |
+| 4 スレッド | def/v021 | 240 問全部 | 238 | 0.872 | [0.804, 0.945] | 114 → 124 | 24 → 13 |
+
+== 上限 600 秒を 2 秒より多く越えた回 (求解の呼び出しの時間) 16 回、設定ごと {'def_t4': 1, 'v021_t1': 8, 'v021_t4': 7}
+   neos-5049753-cuanza v021_t1: +56.0 秒 (wall 657.7)
+   s100 def_t4: +53.2 秒 (wall 655.3)
+   buildingenergy v021_t4: +43.1 秒 (wall 644.4)
+   neos-5049753-cuanza v021_t4: +25.9 秒 (wall 627.7)
+   buildingenergy v021_t1: +24.1 秒 (wall 625.6)
+   thor50dday v021_t1: +22.0 秒 (wall 622.6)
+   snp-02-004-104 v021_t4: +15.3 秒 (wall 616.3)
+   dano3_5 v021_t1: +14.0 秒 (wall 614.5)
+   ns1644855 v021_t1: +10.5 秒 (wall 611.5)
+   snp-02-004-104 v021_t1: +9.8 秒 (wall 610.5)
+   neos-873061 v021_t4: +5.3 秒 (wall 606.1)
+   neos-873061 v021_t1: +4.7 秒 (wall 605.5)
+   uccase9 v021_t4: +2.9 秒 (wall 603.7)
+   thor50dday v021_t4: +2.8 秒 (wall 603.7)
+   uccase9 v021_t1: +2.8 秒 (wall 603.5)
+   neos-4647030-tutaki v021_t4: +2.3 秒 (wall 604.7)
