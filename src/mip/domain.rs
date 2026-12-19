@@ -166,7 +166,7 @@ pub struct Domain {
     pub up: Vec<f64>,
     /// 行ごとの最小活動量の有限部分と、`-inf` の項の数。
     min_act: Vec<f64>,
-    /// 試作 `ENOMOTO_MIP_ACTCOMP` ([`actcomp_on`]): 最小・最大の活動量の丸めの誤差 (補償の項)。切ってあれば空
+    /// `ENOMOTO_MIP_ACTCOMP` ([`actcomp_on`]、既定で使う): 最小・最大の活動量の丸めの誤差 (補償の項)。切ってあれば空
     min_err: Vec<f64>,
     max_err: Vec<f64>,
     min_inf: Vec<u32>,
@@ -799,7 +799,7 @@ impl Domain {
         ACT_WORK.with(|w| w.set(w.get() + p.cols[j].len() as u64 + 1));
         crate::ticks::add(crate::ticks::PROP, p.cols[j].len() as u64 + 1);
         CHG_COUNT.with(|w| w.set(w.get() + 1));
-        // 試作 `ENOMOTO_MIP_ACTCOMP`: 活動量を補償つきで足し引きし (two-sum)、大きい項を外したときの一からの計算 (`ACTRECOMP`) をしない
+        // `ENOMOTO_MIP_ACTCOMP` (既定で使う): 活動量を補償つきで足し引きし (two-sum)、大きい項を外したときの一からの計算 (`ACTRECOMP`) をしない
         let comp = !self.min_err.is_empty();
         for &(i, a) in &p.cols[j] {
             // a > 0 なら下限は最小活動量、上限は最大活動量に効く (a < 0 なら逆)。
@@ -3190,11 +3190,11 @@ pub static ACT_RECOMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU
 /// 掛けて 1e15 弱。[`HUGE_ACT`] の内側なので有限として足す) を後で引いたとき、倍精度の桁落ちで残りの活動量が 0.03 ずれる。
 /// LCG の探索役の定義域で、そのずれた活動量から連続列の下限を誤って締め (36 → 36.333)、最適解の葉を打ち切り値以上と判定して、
 /// 探索全体を誤って閉じた (fuzz_objint の種 5007、NODELPTS の 1T で HiGHS 798・当方 805)。外す項が大きいときだけ一から計算し直す
-/// 試作 `ENOMOTO_MIP_ACTCOMP` (analysis/typegap_20261214 の 3.2.6 節): 活動量を補償つきの和で持つ。`ACTRECOMP` の一からの計算は、
+/// `ENOMOTO_MIP_ACTCOMP` (既定で使う、2026-12-18、利用者の判断。`=0`・`off` で前の形 = `ACTRECOMP`、analysis/typegap_20261214 の 3.2.6・3.2.12 節): 活動量を補償つきの和で持つ。`ACTRECOMP` の一からの計算は、
 /// 係数が大きい長い行 (turia の `AGG_SIZE2` の後の 19 万項の予算の行、係数 6e6) で固定のたびに行全体を足し直し、前処理が 2 秒から 45 秒に延びた
 fn actcomp_on() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| env_str!("ENOMOTO_MIP_ACTCOMP").is_some_and(|v| v == "1"))
+    *V.get_or_init(|| env_def!("ENOMOTO_MIP_ACTCOMP", "1").is_some())
 }
 
 /// 補償つきの足し算 (two-sum): `act + err` に `x` を足し、`act` に主の値、`err` に丸めの誤差を残す

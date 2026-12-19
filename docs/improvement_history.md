@@ -14255,3 +14255,21 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - 詰め込みの fuzz (`scripts/mip_fuzz_binpack.py` 2000 問、印なしの既定): 1T・4T とも bad 0 (optimal 1395・infeasible 605)。
   - cargo test は push_checked で通った (4T を含む)。
 - 戻すとき: `ENOMOTO_MIP_BINPACK=0`・`ENOMOTO_MIP_ALNS_ARMS=cd`・`ENOMOTO_MIP_FJLCG=c` (どれか 1 つだけでも戻せる)。
+
+## 2026-12-19: 集約の長さ 2 の扱い (`ENOMOTO_AGG_SIZE2`) と活動値の補償和 (`ENOMOTO_MIP_ACTCOMP`) を既定に (`=0`・`off` で前の形。利用者の判断・HEAD5 の依頼)
+
+記録: analysis/typegap_20261214/README.md の 3.2.7・3.2.10〜3.2.12 節。
+- 形:
+  - `ENOMOTO_AGG_SIZE2` (`src/presolve/aggregator.rs` の `size2_on`): 集約でピボットの行か列の長さが 2 なら、ピボットの比を見ずに消す (HiGHS の `aggregator` と同じ)。
+  - `ENOMOTO_MIP_ACTCOMP` (`src/mip/domain.rs` の `actcomp_on`): 行の活動値の最小・最大を two-sum の補償和で持ち、丸めの溜まりを打ち消す。`ACTRECOMP` (定期的な全部の計算し直し) は通らない。
+  - `ENOMOTO_MIP_FJ_FRESH` は試作のまま (既定は切)。
+- 結果 (typegap の plan_ab の 69 問、60 秒、種 1・2、時間の比は td に対する幾何平均):
+  - 二つを合わせた ts と td の時間の比は、1T で 1.022・1.023、4T で 0.971・1.004。解けた数 (4 本の和) は td 204、ts 205。
+  - 1T で別々に測ると、SIZE2 (tz) は 0.976・0.973、ACTCOMP (tc) は 1.003・1.007。
+    同じ道筋の組の比は、同じ並びの 3 回で ts 1.027・tz 0.971・tc 0.987 と振れていて、1T の遅れは台の揺れの中。
+  - 前処理の後の問題が変わったのは 12 組で、どれも ACTCOMP の丸めによるもの。SIZE2 はこの集合の前処理の後の問題を変えない。
+- 確かめ:
+  - check_default: 全部一致 (基準は書き直していない)。
+  - fuzz 一式 (`analysis/earlyheur_20261213/fuzz.sh`、1T・4T、highspy 1.16.1): 22 本とも bad 0 (tiny の REFBAD 134 は既知の HiGHS 側)。
+  - cargo test は push_checked で通した (4T を含む)。
+- 戻すとき: `ENOMOTO_AGG_SIZE2=0`・`ENOMOTO_MIP_ACTCOMP=0`。
