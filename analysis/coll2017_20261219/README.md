@@ -1,20 +1,29 @@
-# coll2017: MIPLIB 2017 collection の benchmark 以外の 372 問で、今の既定と HiGHS 1.16.1 を比べる (利用者の依頼・HEAD5 2026-12-19、FKBv)
+# coll2017: MIPLIB 2017 collection の benchmark 以外の 372 問で、今の既定・PyPI 0.2.1・HiGHS 1.16.1 を比べる (利用者の依頼・HEAD5 2026-12-19、FKBv)
 
-- 腕: `def_t1`・`def_t4` (今の既定、版は `cfg.BUILD`) と `highs_t1`・`highs_t4` (highspy 1.16.1、rel240d の highs 腕と同じ設定: threads、mip_rel_gap = 0)。
+- 腕は 3 つ × 1T・4T:
+  - `def`: 今の既定。版は `cfg.BUILD`。
+  - `v021`: PyPI の enomoto-solver 0.2.1 の既定。rel240e と同じ `.v021env`、枝 wheels-v021 の wheel、sha256 `50372d93…51d3f`。
+    2026-12-19 に HEAD5 が追加した (利用者の決定)。
+  - `highs`: highspy 1.16.1。rel240d の highs 腕と同じ設定 (threads、mip_rel_gap = 0)。
+- 狙い (HEAD5): 汎化の確かめ。
+  - 開発で既定の採否を決めたのは benchmark 240 問 (rel240e で def/v021 は 1T 0.850・4T 0.872)。
+  - collection でも同じほど v021 から良くなっているか、HiGHS との差が同じかを見る (6 節)。
 - 種 1、600 秒、372 問 (`problems.json` の `all`)。
-  - 8 分担 (`shards.json`、`plan.py 8`)、1488 回。
-  - 見積りは各分担 19.5〜19.9 時間 (2 節)。
-  - 同じ問題の 4 腕は同じ分担 = 同じ台で続けて回す。
+  - 8 分担 (`shards.json`、`plan.py 8`)、2232 回。
+  - 見積りは各分担 29.5〜30.1 時間 (2 節)。
+  - 同じ問題の 6 腕は同じ分担 = 同じ台で続けて回す。
 - 台本は analysis/rel240e_20261218 の写し:
   - `run.py`: 計測中の印の文だけを変えた。
   - `plan.py`: 見積りを MIPLIB の状態ごとの平均にした。
-  - `cfg.py`: 腕を def と highs にした。
+  - `cfg.py`: 腕を def・v021・highs にした。
   - 新しく足したもの:
     - 選定の `select.py`。
     - 正解の値との照合の `check.py`。
+    - 集計の `summ.py`: rel240d の summ.py をもとに、240 問の値と並べる形にした。
 - プレフライト・計測中の印・台の識別の記録・2 時間の上限ごとの回し直しは rel240e と同じ。
-- 版 `cfg.BUILD` = `f7e60cb4407f42f1e4fa57a0cab78beec75a5740` (2026-12-19 の先端)。
-  - binpack の既定化 (0930a4e93) の後、release030 の台本まで。
+- 版 `cfg.BUILD` = `1219e19da7fd93421432ca16f8fd078df542379e` (2026-12-19 の先端)。
+  - binpack の既定化 (0930a4e93) と、暫定解の記録の直し (7b48bac50) の後。
+  - 7b48bac50 は記録 (result.trace) だけの直しで、集計の「記録の最良より悪い答え」に効く。
   - この台で check_default 全部一致。cargo test は push_checked で通した。
 
 ## 1. 選び方 (`select.py`、根拠)
@@ -53,18 +62,26 @@
 
 - 選んだ問題は rel240d にないので、問題ごとの実時間は分からない。
 - そこで、rel240d (種 1・600 秒) の実時間を MIPLIB の状態ごと・腕ごとに平均して見積もった (`shards.json` の `est_per_arm_s`)。
+- def の値は rel240d の def (12-11 の既定) のもの。
 
-| 状態 | def_t1 | def_t4 | highs_t1 | highs_t4 | 1 問 4 腕 | 出どころの問題の数 |
-|---|---:|---:|---:|---:|---:|---:|
-| easy | 393 秒 | 337 | 397 | 378 | 1505 秒 | 234 |
-| hard | 604 | 603 | 608 | 610 | 2425 | 5 |
+| 状態 | def_t1 | def_t4 | v021_t1 | v021_t4 | highs_t1 | highs_t4 | 1 問 6 腕 | 出どころの問題の数 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| easy | 393 秒 | 337 | 418 | 359 | 397 | 378 | 2282 秒 | 234 |
+| hard | 604 | 603 | 662 | 494 | 608 | 610 | 3581 | 5 |
 
-- 合計 157 時間 → 8 分担で各 19.5〜19.9 時間 (速さ 1 の台。2 時間ごとの回し直しの手間は入れていない)。
+- 合計 237.9 時間 (速さ 1 の台。2 時間ごとの回し直しの手間は入れていない)。
+- 台の数ごとの 1 台あたり (`plan.py K`):
+
+| 台の数 | 6 腕 (2232 回) | 1T だけ (3 腕、1116 回、`--arms4=`) |
+|---:|---:|---:|
+| 8 | 29.5〜30.1 時間 | 15.6〜15.9 時間 |
+| 10 | 23.4〜24.1 時間 | |
+| 12 | 19.6〜20.0 時間 | |
+| 16 | 14.6〜15.2 時間 | |
+
+- 8 台で約 1.25 日。HEAD5 の目安 (8 台で 1 日半) に収まるので、372 問のままにした。
 - benchmark は「解くのに手応えのある」問題として選ばれた集まり。collection の easy にはもっと易しい問題が多いはずなので、実際は見積りより短くなる見込み。
-- **足りないときの案**:
-  - **1T だけにする**: `plan.py 8 --arms4=` で 744 回、各 10.2〜10.4 時間。
-  - **台を増やす**: 10 台なら各約 15.7 時間。
-  - **見積りより遅れた分担**: rel240c と同じ手伝い (`takeover.json` と `--tail`) で、終わりの組を空いた台に渡す。
+- 見積りより遅れた分担は、rel240c と同じ手伝い (`takeover.json` と `--tail`) で、終わりの組を空いた台に渡す。
 
 ## 3. 各台の手順 (リポジトリの根から)
 
@@ -72,7 +89,7 @@
 # 1. 取り込みとビルド (計測中の印があれば build_checked は止まる)
 git fetch origin ccr-1beed81b-ex0uhq && git merge --no-edit FETCH_HEAD
 #    src などを BUILD にそろえる (取り込んだ先端が BUILD より新しいと run.py が「cfg.BUILD と違う」で止まるため。計測の後に git checkout HEAD -- 同じ道 で戻す)
-git checkout f7e60cb4407f42f1e4fa57a0cab78beec75a5740 -- src python Cargo.toml Cargo.lock pyproject.toml
+git checkout 1219e19da7fd93421432ca16f8fd078df542379e -- src python Cargo.toml Cargo.lock pyproject.toml
 git status --short -- src python      # 未追跡 (BUILD にないファイル) があれば消す
 bash scripts/build_checked.sh
 python3 -c "import importlib.metadata as m, enomoto_solver as e; print(m.version('enomoto-solver'), e.__file__)"   # この作業木の python/
@@ -80,6 +97,16 @@ python3 -c "import importlib.metadata as m, enomoto_solver as e; print(m.version
 # 2. HiGHS をそろえる (enomoto-solver ではないので PyPI から入れてよい)
 pip install highspy==1.16.1
 python3 -c "import importlib.metadata as m; print(m.version('highspy'))"     # 1.16.1
+
+# 2b. PyPI 0.2.1 の venv (rel240e と同じ。wheel は枝 wheels-v021 のもの。PyPI から enomoto-solver を取らない)
+git fetch origin wheels-v021
+git show FETCH_HEAD:enomoto_solver-0.2.1-cp39-abi3-manylinux_2_28_x86_64.whl > /tmp/enomoto_solver-0.2.1-cp39-abi3-manylinux_2_28_x86_64.whl
+sha256sum /tmp/enomoto_solver-0.2.1-cp39-abi3-manylinux_2_28_x86_64.whl   # 50372d9388e7f685252dad0057679f9136161410e9c8d7464d4b1f2513751d3f
+[ -x .v021env/bin/python ] || python3 -m venv --system-site-packages .v021env
+.v021env/bin/pip install -q --no-index /tmp/enomoto_solver-0.2.1-cp39-abi3-manylinux_2_28_x86_64.whl
+.v021env/bin/pip install -q highspy==1.16.1     # run.py は v021 の腕で PYTHONPATH を外すので、venv にも highspy を入れる (rel240e の README 1 節)
+(cd / && /home/user/enomoto_solver/.v021env/bin/python -c "import importlib.metadata as m, enomoto_solver as e, highspy; print(m.version('enomoto-solver'), e.__file__, highspy.Highs().version())")
+#   → 0.2.1 <repo>/.v021env/.../enomoto_solver/__init__.py 1.16.1
 
 # 3. 計測の前の確かめ (run.py も始めに回す。OK であること。drop_caches はしない)
 bash scripts/preflight.sh
@@ -91,7 +118,7 @@ timeout 6900 python3 analysis/coll2017_20261219/run.py K
 
 # 5. 2 時間ごとの途中 push (run.py が止まって計測中の印が消えた後、次の回を始める前に)
 python3 analysis/coll2017_20261219/check.py analysis/coll2017_20261219/res_sK.jsonl    # 誤答の候補 0 件であること
-git add -f analysis/coll2017_20261219/res_sK.jsonl && git commit -m "coll2017 分担 K の途中 (N/188 回)"
+git add -f analysis/coll2017_20261219/res_sK.jsonl && git commit -m "coll2017 分担 K の途中 (N/279 回)"
 bash scripts/push_checked.sh ccr-1beed81b-ex0uhq      # 取り込みで src が変わったら、1 の src を BUILD にそろえる手順をやり直してから 4 へ
 ```
 
@@ -110,22 +137,23 @@ bash scripts/push_checked.sh ccr-1beed81b-ex0uhq      # 取り込みで src が�
   - 上限 + 300 秒で打ち切った killed は、rel240d と同じく時間切れとして数える。
 - 終わったら `res_sK.jsonl` を push し、HEAD5 に行の数・誤答の候補の数・crash の数を知らせる。
 
-## 4. 試し (この台、`shards_try.json`・`res_try.jsonl`、版 f7e60cb44、上限 30 秒)
+## 4. 試し (この台、`shards_try.json`・`res_try.jsonl`、版 1219e19da、上限 30 秒)
 
-3 問 × 4 腕。preflight OK。
+3 問 × 6 腕。preflight OK。v021 の行の `ver` は `pypi-0.2.1`。
 
-| 問題 | 正解 | def_t1 | def_t4 | highs_t1 | highs_t4 |
-|---|---|---|---|---|---|
-| neos-2652786-brda (非零 1690) | opt 4.7925 | 時間切れ (6.632) | 時間切れ | 時間切れ | 時間切れ |
-| disctom (非零 30000) | opt −5000 | 最適 1.3 秒 | 最適 1.3 秒 | 時間切れ | 時間切れ |
-| stein9inf (非零 54) | inf | 実行不能 0.4 秒 | 0.01 秒 | 0.009 秒 | 0.008 秒 |
+| 問題 | 正解 | def 1T / 4T | v021 1T / 4T | highs 1T / 4T |
+|---|---|---|---|---|
+| neos-2652786-brda (非零 1690) | opt 4.7925 | 時間切れ / 時間切れ | 時間切れ / 時間切れ | 時間切れ / 時間切れ |
+| disctom (非零 30000) | opt −5000 | 最適 1.2 秒 / 1.2 秒 | 最適 1.5 秒 / 0.9 秒 | 時間切れ / 時間切れ |
+| stein9inf (非零 54) | inf | 実行不能 0.4 秒 / 0.01 秒 | 0.3 秒 / 2.0 秒 | 0.009 秒 / 0.009 秒 |
 
 - `check.py` は誤答の候補 0 件。
-- わざと値を変えた行では、2 件を捕まえた:
+- わざと値を変えた行では、2 件を捕まえた (前の試しの行で):
   - disctom の最適値を −4999 にした行。
   - stein9inf に解を持たせた行。
-- HiGHS の状態の名前 ("Time limit reached" など) は、check.py が当方の名前にそろえる。
+- HiGHS の状態の名前 ("Time limit reached" など) は、check.py・summ.py が当方の名前にそろえる。
 - HiGHS が解なしで返す目的値 inf は、値なしとして扱う。
+- `summ.py` も試しの行で動いた。240 問の def/v021 は 1T 0.850・4T 0.872 で、HEAD5 の値と一致した。
 
 ## 5. 台と分担 (HEAD5 が割り当て、書き足す)
 
@@ -140,10 +168,20 @@ bash scripts/push_checked.sh ccr-1beed81b-ex0uhq      # 取り込みで src が�
 | 6 | | | |
 | 7 | | | |
 
-## 6. 集計
+## 6. 集計 (`summ.py`)
 
-全部そろった後に、rel240d の summ.py と同じ表で集計する:
-- ずらし幾何平均の比と区間。
+全部そろった後に `python3 analysis/coll2017_20261219/summ.py` で出す。rel240e と同じ指標を、def/v021・def/highs・v021/highs の 3 つの対 × 1T・4T で出す:
+- ずらし幾何平均の比 (ずらし 10 秒) と 95% 区間。
 - 解けた数、解なし。
-- 時間切れの主・双対ギャップの勝ち負け。
-- check.py の誤答の候補。
+- 時間切れの問題の主ギャップ・双対ギャップの平均と勝ち負け。
+
+あわせて次も出す:
+- 片方だけ解けた問題、1.25 倍超の遅れ・0.8 倍未満の問題。
+- 食い違い: solu との不一致、対の間の不一致。
+- 記録の最良より悪い答え。
+
+最後のまとめの表で、各対の collection の値の下に benchmark 240 問の値を並べる:
+- def/v021: rel240e (今の既定 1f2b738e2 と 0.2.1)。
+- v021/highs: rel240d (どちらもソフトは今回と同じ)。
+- def/highs: rel240d (def は 12-11 の b50c32e2b で、今の既定より前)。
+  - 参考に、間接の推定も並べる: rel240e の def/v021 × rel240d の v021/highs。
