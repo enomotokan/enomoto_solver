@@ -14273,3 +14273,29 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - fuzz 一式 (`analysis/earlyheur_20261213/fuzz.sh`、1T・4T、highspy 1.16.1): 22 本とも bad 0 (tiny の REFBAD 134 は既知の HiGHS 側)。
   - cargo test は push_checked で通した (4T を含む)。
 - 戻すとき: `ENOMOTO_AGG_SIZE2=0`・`ENOMOTO_MIP_ACTCOMP=0`。
+
+## 2026-12-19: 根の後の LP プロービングで、成果 0 のときの止めを Jeffreys の見込みで決める (`ENOMOTO_MIP_ROOTLPP_EARLY` を既定に、`=0`・`off` で前の形。利用者の承認・HEAD5 の依頼)
+
+記録: analysis/rlppearly_20261219/README.md (きっかけは analysis/regr1t_20261219/dano3_5.md)。
+- きっかけ: dano3_5 が今の既定の 1T で 600 秒に解けなくなった件を調べた (regr1t)。
+  - 主な原因は運と台の速さだった。
+  - 種によらず決まって出る損は、ROOTLPP (段 `r`) が成果 0 のまま毎回 39〜44 秒使うことだった。
+  - STAGEEFF の前の形は、成果 0 の間は事前 1/2 で「段の前と同じ秒まで」止めない。
+- 形 (`src/mip/solver.rs` の `rootlpp_early`・`StageEff::over`): 段 `r` で k 本試して成果 0 なら、次のように決める。新しい閾値は置かない。
+  - 子 1 本が成果を出す見込み: Jeffreys の事前 Beta(½, ½) の事後平均 ½ / (k + 1)
+  - 成果 1 本の大きさ: 固定 1 本分の W の減り p₁
+  - 段の効率の見込み: e_S = p₁ · ½ / (k + 1) ÷ (子 1 本の秒)
+  - これを、成果が出たときと同じ取り分の規則 e_S / (e_S + e_T) に入れる。成果が出たら前と同じ規則に戻る。
+  - 診断 `ENOMOTO_MIP_ROOTLPP_EARLY_DIAG` で、判定ごとの数を出す。
+- 結果 (試作の形で測ったもの):
+  - dano3_5 1T: ROOTLPP の秒が 39〜43 → 2.4〜3.4 秒 (手間の秒)、木の始まりが 28〜33 秒早い。道筋は同じ。
+  - P58 + lcgproof の 69 問 (60 秒、種 1):
+    - 1T: 0.978 [0.945, 1.005]、解けた数 48 → 47 (60 秒の際の 3 問の出入り)。ROOTLPP の秒の和は 58.8 → 13.0 秒、固定は 635 → 633 本。
+    - 4T: 0.983 [0.944, 1.021]、53 → 53。4T では ROOTLPP が手伝いのスレッドで並べて回るので、効かない。
+  - ROOTLPP が固定を出していた 14 問: 11 問は同じ。eil33-2 で固定を 1 本取りこぼした (時間は 53.6 → 42.8 秒)。
+- 確かめ:
+  - check_default: 既定にした版で 6 問とも基準と一致 (`=0` でも一致)。基準は書き直していない。
+  - fuzz 一式 (`analysis/rlppearly_20261219/fuzz_def.sh`、印なしの既定、本当の 1T・4T、highspy 1.16.1): 1T・4T とも全部 bad 0 (tiny の REFBAD 134 は既知の HiGHS 側。symrestart の 1T の種 44 は前の形でも 300 秒の上限を越える既知の件)。
+  - symrestart: 1 問に時間の上限が無いので、種ごとに 300 秒の上限で回した (`symrestart_seeds.sh`)。1T の種 44 は前の形 (`=0`) でも上限を越える既知の件。
+  - cargo test は push_checked で通した (4T を含む)。試作の形でも `ENOMOTO_MIP_ROOTLPP_EARLY=1` で 1T 551 passed、4T mip:: 236 passed。
+- 戻すとき: `ENOMOTO_MIP_ROOTLPP_EARLY=0`。
