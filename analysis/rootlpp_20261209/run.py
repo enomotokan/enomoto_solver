@@ -41,6 +41,8 @@ CFGS = {
     "CW": {"ENOMOTO_MIP_CONFLICT_REST_WALL": "1"},
     # 試作 PROPROW s (analysis/worse_dual_20261211 の 12 節): プロービングの前に疎化を 2 つに分ける
     "S": {"ENOMOTO_MIP_PROPROW": "s"},
+    # 疎化の同点の倍率の選び方 (analysis/slow240e_20261219 の deep2.md 6 節): 試作 SPARSIFY_TIE=a
+    "TA": {"ENOMOTO_MIP_SPARSIFY_TIE": "a"},
     # LCGLEAFLEN の後退 (app1-2 の根の LP 130 秒) を避けるときの両腕
     "D0": {"ENOMOTO_MIP_LCGLEAFLEN": "0"},
     "S0": {"ENOMOTO_MIP_PROPROW": "s", "ENOMOTO_MIP_LCGLEAFLEN": "0"},
