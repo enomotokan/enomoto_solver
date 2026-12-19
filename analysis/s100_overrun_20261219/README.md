@@ -90,6 +90,15 @@ MIP: WARNING: OVERRUN TimeLimit returned 0.08s after the time limit (60.08s of 6
   fuzz のログに OVERRUN の行は出なかった (時間上限 60 s の rowcost も含む)。
 - cargo test: push_checked で回す。
 
+- 診断を入れた先端 (8ecbbc405 の build) で s100 4T 600 s をさらに 2 回 (scratchpad の tsrun.py):
+
+  | 回 | 状態 | 時間 | wall | ノード | 目的値 | 限界 | WARNING |
+  |---|---|---|---|---|---|---|---|
+  | 1 | time_limit | 600.61 | 602.6 | 101 | -0.132923 | -0.170290 | 出ない |
+  | 2 | time_limit | 600.45 | 602.4 | 1 | -0.132923 | -0.170176 | 出ない |
+
+  どちらも solve は上限の 0.15〜0.16 s 後に返った。超過は再現しない (2.10GHz の台)。
+
 ## 6. 残り
 
 - 先端では 3.1 の型が直っており、4 回とも超過しなかった。ただ、GU3W の 1 回の 53 秒の段は特定できていない。
