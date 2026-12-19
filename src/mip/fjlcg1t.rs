@@ -25,6 +25,15 @@ pub(crate) fn on() -> bool {
     env_str!("ENOMOTO_MIP_FJLCG1T").is_some_and(|v| v != "0" && v != "off")
 }
 
+/// 値の文字 (analysis/structheur_20261218 の 13 節、易しい問題で上乗せを出さない形の試作。HEAD5 経由の利用者の依頼):
+/// - `s`: 貯えのもとの主の秒 T を、主の側の成果 (暫定解の改善・全体の下界の上がり) が止まっていた秒だけにする。受け取り口 (根のカットの
+///   各ラウンド) ごとに、前の口から暫定解か下界が動いていれば、その間の秒は数えない。根の LP の合間 (下界・暫定解が見えない) は止まっている側に数える。
+///   主が自分で進んでいる間は worker に時間を回さない (易しい問題は根のカットで下界が毎回動く)。
+/// - `g`: 取り分 w に、最後に見た相対ギャップ g (0〜1、暫定解がなければ 1) を掛ける。ギャップが小さい (ほぼ解けた) 問題では渡さない。
+fn has(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_FJLCG1T").is_some_and(|v| v.contains(c))
+}
+
 struct St {
     /// 根に入った時刻 (主の秒を数える始め)
     t0: Instant,
@@ -37,6 +46,12 @@ struct St {
     m0: f64,
     /// 計測: 根の LP の合間で渡した回
     n_lp: u64,
+    /// `s`・`g`: 前の口の時刻 (worker の秒を除くため、渡した後に置き直す)、主の成果が止まっていた秒の和、前の口で見た (暫定解, 下界)、
+    /// 最後に見た相対ギャップ
+    last_t: Instant,
+    stalled: f64,
+    last_sig: Option<(Option<f64>, f64)>,
+    gap: f64,
     verbose: bool,
 }
 
@@ -49,19 +64,38 @@ pub(crate) fn begin(p: &super::problem::MipProblem, verbose: bool) {
     let st = super::structype::analyze(p);
     let m0 = (1.0 - st.class_share(super::structype::RowClass::GeneralLinear)).clamp(0.0, 1.0);
     let slice = tunable!("ENOMOTO_T_MIP_FJ_MIX_SLICE", 0.2, f64).max(0.01);
-    ST.with(|s| *s.borrow_mut() = Some(St { t0: Instant::now(), spent: 0.0, n: 0.0, gain: 0.0, unit: slice, m0, n_lp: 0, verbose }));
+    ST.with(|s| *s.borrow_mut() = Some(St { t0: Instant::now(), spent: 0.0, n: 0.0, gain: 0.0, unit: slice, m0, n_lp: 0, verbose, last_t: Instant::now(), stalled: 0.0, last_sig: None, gap: 1.0 }));
     if verbose {
         eprintln!("MIP: FJLCG1T: started at the root (prior share {m0:.3} = 1 - general linear rows)");
     }
 }
 
 /// 渡す所で呼ぶ。貯えが 1 回の長さ以上なら worker に渡す。`in_lp` は根の LP の合間か (計測)
-pub(crate) fn tick(in_lp: bool) {
+/// `sig` は受け取り口で主が見た (暫定解の目的値, 全体の下界)。根の LP の合間は `None`
+pub(crate) fn tick(in_lp: bool, sig: Option<(Option<f64>, f64)>) {
     let due = ST.with(|s| {
-        let s = s.borrow();
-        let s = s.as_ref()?;
-        let main = s.t0.elapsed().as_secs_f64() - s.spent;
-        let w = (s.gain + 2.0 * s.m0) / (s.n + 2.0);
+        let mut s = s.borrow_mut();
+        let s = s.as_mut()?;
+        // `s`: 前の口から主の成果が動いていなければ、その間の秒を止まっていた秒に足す
+        let now = Instant::now();
+        let dt = now.saturating_duration_since(s.last_t).as_secs_f64();
+        s.last_t = now;
+        let moved = match (sig, s.last_sig) {
+            (Some((z, lb)), Some((z0, lb0))) => z.zip(z0).map_or(z.is_some() && z0.is_none(), |(a, b)| a < b) || lb > lb0,
+            _ => false,
+        };
+        if !moved {
+            s.stalled += dt;
+        }
+        if let Some((z, lb)) = sig {
+            s.last_sig = Some((z, lb));
+            s.gap = super::gapalloc::gap(z, lb).min(1.0);
+        }
+        let main = if has('s') { s.stalled } else { s.t0.elapsed().as_secs_f64() - s.spent };
+        let mut w = (s.gain + 2.0 * s.m0) / (s.n + 2.0);
+        if has('g') {
+            w *= s.gap;
+        }
         let bank = w * main - s.spent;
         (bank >= s.unit).then_some(bank)
     });
@@ -74,9 +108,12 @@ pub(crate) fn tick(in_lp: bool) {
     let z1 = super::prechain::chain_best_z();
     // 当たり (1 回の間に連鎖の最良が良くなったか)。改善の量 (相対) にすると、少しずつ良くなる回が外れに近く数えられて
     // 取り分が下がり続けた (ns1760995 1T: 9 回で成果の和 0.8、取り分 0.25)。主の側の当たりの率と比べる形ではないので、当たりの率にする
+    // 当たりは主の暫定解 (最後に受け取り口で見た値) より良くなった時だけ (連鎖が自分の系統を磨いて主より悪いまま良くなった回は数えない。
+    // qnet1 1T: 主より悪い改善を当たりに数えて、取り分が 0.66 のまま 5 回渡していた)
+    let zm = ST.with(|s| s.borrow().as_ref().and_then(|s| s.last_sig.and_then(|(z, _)| z)));
     let r: f64 = match (z0, z1) {
-        (None, Some(_)) => 1.0,
-        (Some(a), Some(b)) if b < a => 1.0,
+        (None, Some(b)) if zm.is_none_or(|m| b < m) => 1.0,
+        (Some(a), Some(b)) if b < a && zm.is_none_or(|m| b < m) => 1.0,
         _ => 0.0,
     };
     ST.with(|s| {
@@ -85,6 +122,8 @@ pub(crate) fn tick(in_lp: bool) {
             s.n += 1.0;
             s.gain += r;
             s.n_lp += u64::from(in_lp);
+            // worker の秒は主の秒に数えない
+            s.last_t = Instant::now();
         }
     });
 }
@@ -94,7 +133,7 @@ pub(crate) fn with_root_lp<R>(f: impl FnOnce() -> R) -> R {
     if !ST.with(|s| s.borrow().is_some()) || !super::prechain::baton_on() {
         return f();
     }
-    crate::cancel::with_yield(Box::new(|| tick(true)), f)
+    crate::cancel::with_yield(Box::new(|| tick(true, None)), f)
 }
 
 /// 連鎖を止めるとき (根の終わり) に呼ぶ: 記録を出して片付ける
@@ -102,13 +141,15 @@ pub(crate) fn end() {
     if let Some(s) = ST.with(|s| s.borrow_mut().take()) {
         if s.verbose {
             eprintln!(
-                "MIP: FJLCG1T: {} slices ({} in the root LP), worker {:.2}s of {:.2}s, gain {:.3}, share {:.3}",
+                "MIP: FJLCG1T: {} slices ({} in the root LP), worker {:.2}s of {:.2}s, gain {:.3}, share {:.3}, stalled {:.2}s, gap {:.3}",
                 s.n,
                 s.n_lp,
                 s.spent,
                 s.t0.elapsed().as_secs_f64(),
                 s.gain,
-                (s.gain + 2.0 * s.m0) / (s.n + 2.0)
+                (s.gain + 2.0 * s.m0) / (s.n + 2.0),
+                s.stalled,
+                s.gap
             );
         }
     }
