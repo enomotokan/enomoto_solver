@@ -42,7 +42,6 @@ jobs:
   # 学習は作った wheel を動かすので、どの対象もその機械で直に作る (クロスでは作らない)。
   # 設計と測った結果は analysis/buildopt_20261122/README.md の 7 節。
   linux:
-    if: github.event_name != 'workflow_dispatch'   # 一時 (macOS の PGO の確かめ、済んだら戻す)
     strategy:
       fail-fast: false
       matrix:
@@ -82,7 +81,6 @@ jobs:
           path: dist
 
   windows:
-    if: github.event_name != 'workflow_dispatch'   # 一時 (macOS の PGO の確かめ、済んだら戻す)
     runs-on: windows-latest
     defaults:
       run:
@@ -127,7 +125,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     env:
       PY: python
-      PGO: ${{ github.event_name == 'workflow_dispatch' && '1' || matrix.pgo }}   # 一時: dispatch では aarch64 も PGO ありで確かめる (済んだら戻す)
+      PGO: ${{ matrix.pgo }}
       MATURIN_ARGS: --features pyo3/abi3-py39
     steps:
       - uses: actions/checkout@v4
