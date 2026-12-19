@@ -40,10 +40,12 @@ for r in R:
     o2 = O2.get(r["problem"])
     if o2 and o2.get("ncols_ours") is not None and o2["ncols_ours"] == o2.get("ncols_ours2") and o2.get("ours2_off") is not None:
         r["ours"], r["ours_st"] = o2["ours2"], o2["ours2_st"]
+    else:
+        r["fallback"] = True
 rows = []
 for r in R:
     c = {k: closed(r, k) for k in OK}
-    rows.append((r["problem"], c))
+    rows.append((r["problem"] + ("*" if r.get("fallback") else ""), c))
 have = [x for x in rows if x[1]["ours"] is not None]
 print(f"問題 {len(R)}、元の LP と最適値に差があり当方の値が使える問題 {len(have)}")
 for k in ("highs", "scip"):
@@ -51,7 +53,7 @@ for k in ("highs", "scip"):
     w = sum(1 for _, c in both if c[k] > c["ours"] + 0.01)
     l = sum(1 for _, c in both if c[k] < c["ours"] - 0.01)
     print(f"  {k}: 比べられる {len(both)}、当方より 1% 以上詰めた {w}、当方の方が 1% 以上詰めた {l}")
-print("\n当方が負けている問題 (closed の差が 0.01 以上、差の大きい順):")
+print("\n当方が負けている問題 (closed の差が 0.01 以上、差の大きい順、* は前処理の直後の値で代わりにした問題):")
 print(f"{'問題':32s} {'直後':>7s} {'当方':>7s} {'HiGHS':>7s} {'SCIP':>7s}")
 lose = []
 for p, c in have:
@@ -61,6 +63,8 @@ for p, c in have:
 f = lambda v: "   -   " if v is None else f"{v:7.3f}"
 for d, p, c in sorted(lose, reverse=True):
     print(f"{p:32s} {f(c['ours0'])} {f(c['ours'])} {f(c['highs'])} {f(c['scip'])}")
+print("\n当方が HiGHS より 1% 以上詰めた問題 (* は前処理の直後の値で代わりにした問題):")
+print(" ".join(f"{p}({c['ours']:.3f}/{c['highs']:.3f})" for p, c in have if c["highs"] is not None and c["highs"] < c["ours"] - 0.01))
 if "--all" in sys.argv:
     print("\n使えない値:")
     for r in R:
