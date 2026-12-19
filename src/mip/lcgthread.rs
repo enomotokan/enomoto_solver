@@ -882,6 +882,10 @@ impl Handle {
             // 診断: 止める合図から 1 秒より長く待ったら、そのときの段を出す (savsched1 の 4T で求解の終わりが約 110 秒遅れた件、
             // analysis/rowsymh_20261210 の 11 節。どこで合図・期限を見ていないかを突き止めるため)
             let w = t0.elapsed().as_secs_f64();
+            // 診断 ([`super::overrun`]): 長く待ったら上限の超過の印にも置く
+            if w > 1.0 {
+                super::overrun::mark(&format!("LCG thread joined {w:.2}s after the stop (step {step})"));
+            }
             if w > 1.0 && env_str!("ENOMOTO_MIP_LOG").is_some() {
                 eprintln!("MIP: LCGTHREAD: waited {w:.2}s for the thread to stop (step {step} at the stop signal)");
             }
