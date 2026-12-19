@@ -45,13 +45,13 @@ use super::problem::MipProblem;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
-/// `ENOMOTO_MIP_FJLCG` が文字 `c` を含むか (未設定・空は既定の `c` (2026-12-13 から)、`0`・`off` で空)
+/// `ENOMOTO_MIP_FJLCG` が文字 `c` を含むか (未設定・空は既定の `cf` (`c` は 2026-12-13 から、`f` (腕 6 の詰め込み) は 2026-12-18 から。`c` で前の形)、`0`・`off` で空)
 pub(crate) fn has(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| match env_str!("ENOMOTO_MIP_FJLCG") {
         Some("0") | Some("off") => String::new(),
         Some(v) if !v.is_empty() => v.to_string(),
-        _ => "c".to_string(),
+        _ => "cf".to_string(),
     })
     .contains(c)
 }
