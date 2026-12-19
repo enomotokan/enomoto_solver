@@ -11,10 +11,6 @@ RUSTFLAGS="-Cprofile-generate=$W/raw" CARGO_TARGET_DIR="$ROOT/target/dist-gen" m
 python -m venv "$W/venv"; "$W/venv/bin/python" -m pip install -q --no-index --no-deps "$W"/whl/*.whl
 P="$W/venv/bin/python"
 T="$ROOT/scripts/pgo_train.py --time-limit 10 --threads 1 --seeds 1"
-echo "== ulimit -s: $(ulimit -s)"
-echo "== (A) そのまま"; (cd "$W" && "$P" -X faulthandler $T 2>&1 | tail -15); echo "rc A: ${PIPESTATUS[0]}"
-echo "== (B) RUST_MIN_STACK=268435456"; (cd "$W" && RUST_MIN_STACK=268435456 "$P" -X faulthandler $T 2>&1 | tail -15); echo "rc B: ${PIPESTATUS[0]}"
-echo "== (C) lldb"
-(cd "$W" && lldb --batch -o "process handle SIGSEGV -s true -p false" -o run -o "thread list" -o "bt 60" -o "bt all 12" -k "bt 60" -k quit -- "$P" $T 2>&1 | grep -v "^\s*$" | head -400)
-echo "== (D) 4 スレッド、RUST_MIN_STACK=268435456"; (cd "$W" && RUST_MIN_STACK=268435456 "$P" -X faulthandler "$ROOT/scripts/pgo_train.py" --time-limit 10 --threads 1,4 2>&1 | tail -30); echo "rc D: ${PIPESTATUS[0]}"
+echo "== (C) lldb (exec の後も続ける)"
+(cd "$W" && lldb --batch -o "process handle SIGSEGV -s true -p false -n true" -o "process handle SIGBUS -s true -p false -n true" -o run -o continue -o continue -o "thread list" -o "thread backtrace all -c 40" -o "register read" -o "disassemble -p -c 12" -o "image list -b" -k "thread backtrace all -c 40" -k quit -- "$P" $T 2>&1 | grep -v "^\s*$" | head -700)
 exit 0
