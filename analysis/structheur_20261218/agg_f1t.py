@@ -1,4 +1,4 @@
-"""FJLCG1T の比べの集計: python3 analysis/structheur_20261218/agg_f1t.py
+"""FJLCG1T の比べの集計: python3 analysis/structheur_20261218/agg_f1t.py [種 (既定 1)]
 res_f1t_s*.jsonl を読み、問題ごとに def と f1t を比べる。組は tgt (目標の 84 問) と p58 (f1t_shards.json)。
 - 両方解けた問題: 時間の比 f1t/def の幾何平均 (10 秒ずらし) と、ブートストラップの 95% 区間。
 - 解けた数、答えの食い違い (両方最適で目的値が違う)。
@@ -10,8 +10,11 @@ from pathlib import Path
 D = Path(__file__).resolve().parent
 sh = json.loads((D / "f1t_shards.json").read_text())
 grp = {p: "tgt" for p in sh["tgt"]} | {p: "p58" for p in sh["p58"]}
+SEED = int(sys.argv[1]) if len(sys.argv) > 1 else 1
 R = {}
 for f in sorted(D.glob("res_f1t_s*.jsonl")):
+    if (SEED == 1) == ("_seed" in f.name) or (SEED != 1 and not f.name.endswith(f"_seed{SEED}.jsonl")):
+        continue
     for l in f.read_text().splitlines():
         if l.strip():
             r = json.loads(l)
