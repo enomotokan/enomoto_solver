@@ -1287,6 +1287,7 @@ fn pre1t_fj(prob: &MipProblem) {
     super::heuristics::MIX_STALL.with(|c| c.set(prev_stall));
     let x = found.into_inner().unwrap().filter(|x| prob.is_feasible(x, 1e-6));
     LCGX.with(|c| c.borrow_mut().y_used += t.elapsed().as_secs_f64());
+    PRE1T_SECS.with(|c| c.set(t.elapsed().as_secs_f64()));
     if verbose {
         eprintln!(
             "MIP: PRECHAIN L: 1-thread FJ + Local-MIP before the first presolve LCG round {:.2}s (cap {cap:.2}s): {} ({:.2}s)",
@@ -2089,4 +2090,15 @@ pub(crate) fn baton_give(secs: f64) -> f64 {
 /// `FJLCG1T`: 連鎖のスレッドの最良の目的値 (成果を数える。版の問題の空間)
 pub(crate) fn chain_best_z() -> Option<f64> {
     CUR.with(|c| c.borrow().as_ref().and_then(|c| c.sh.best.lock().unwrap().as_ref().map(|(_, z, _)| *z)))
+}
+
+thread_local! {
+    /// 試作 `ENOMOTO_MIP_FJLCG1T` の `u` ([`super::fjlcg1t`]): 前処理の 1 スレッドの FJ・Local-MIP の窓 ([`pre1t_fj`]) が使った秒
+    /// (worker が版を替えて探し始める用意の秒の見積もり。用意 + 探しなので多めに出る。回っていなければ 0)
+    static PRE1T_SECS: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+}
+
+/// `FJLCG1T` の `u`: [`PRE1T_SECS`] の値
+pub(crate) fn pre1t_secs() -> f64 {
+    PRE1T_SECS.with(|c| c.get())
 }
