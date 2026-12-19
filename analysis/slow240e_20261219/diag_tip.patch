@@ -1,8 +1,62 @@
 diff --git a/src/mip/heur_scip.rs b/src/mip/heur_scip.rs
-index 55307dd9d..eacaed52a 100644
+index 55307dd9d..131020e97 100644
 --- a/src/mip/heur_scip.rs
 +++ b/src/mip/heur_scip.rs
-@@ -378,6 +378,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -195,11 +195,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         }
+         let mut n_excluded = 0usize;
+         let mut why_rounds = 0usize;
++        // 試作 `ENOMOTO_MIP_FIXRETRY` ([`fixretry_on`]、既定は切、analysis/slow240e_20261219/C.md 6 節): locks・clique の固定を積んだ後、
++        // その境界の LP が実行不能か打ち切り値に届く (サブ MIP がすぐ「解なし」になる形) なら、積んだ固定の前半だけに減らして積み直す。
++        // LP が通るか固定が無くなるまで繰り返す (閾値は置かない)
++        let retry = fixretry_on() && (label == "locks" || label == "clique") && !self.params.submip;
++        let mut retry_lim = fixes.len();
++        let mut retry_rounds = 0usize;
+         'why: loop {
++        let mut k_reached = 0usize;
+         let mut counted = if exact { vec![false; p.n] } else { Vec::new() };
+         let mut nfixed = 0usize;
+         let mut fresh: Vec<usize> = Vec::new();
+         for (k, &(j, v)) in fixes.iter().enumerate() {
++            if k >= retry_lim {
++                break;
++            }
++            k_reached = k + 1;
+             if k % 64 == 0 && (self.time_up() || self.dom.debug_work() - work0 > work_cap) {
+                 break;
+             }
+@@ -243,9 +254,29 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 break;
+             }
+         }
+-        if !why || self.time_up() || self.dom.debug_work() - work0 > work_cap {
++        if !(why || retry) || self.time_up() || self.dom.debug_work() - work0 > work_cap {
+             break 'why;
+         }
++        if retry {
++            let saved_lp = self.lp.save_state();
++            self.sync_lp();
++            let it0 = self.lp.total_iterations();
++            let cap = (tunable!("ENOMOTO_T_MIP_RHBUDGET_DIVE_Q", 0.05, f64) * it0 as f64) as u64 + tunable!("ENOMOTO_T_MIP_RHBUDGET_OFS", 1000u64, u64);
++            let st = self.lp.solve(&self.limits_k(cap, 2));
++            self.heur_iters += self.lp.total_iterations() - it0;
++            self.lp.restore_state(&saved_lp);
++            let bad = matches!(st, super::lp::LpStatus::Infeasible | super::lp::LpStatus::ObjectiveBound);
++            if self.params.verbose && self.nodes <= 1 {
++                eprintln!("MIP:   {label}: FIXRETRY round {retry_rounds}: {k_reached} of {} fixings stacked, fixing rate {:.2}, LP {st:?}", fixes.len(), rate(self));
++            }
++            if !bad || k_reached <= 1 {
++                break 'why;
++            }
++            retry_lim = k_reached / 2;
++            retry_rounds += 1;
++            self.dom.backtrack_to(p, pos);
++            continue 'why;
++        }
+         // 積んだ固定の下で LP を解き、実行不能なら Farkas の証明 (`d x <= rhs`、d = -y^T A、行は LP の行) を衝突解析で決定だけの組に戻し、
+         // その中の locks の固定を理由とする (puriri の locks のサブ MIP は LP の緩和だけで実行不能。行の伝播・1 列ずつのプロービングでは見えない)。
+         // LP 1 回の反復の上限は根のダイビングと同じ RHBUDGET の規則 (その求解の LP 反復の割合 + 定数、SCIP の maxlpiterquot と同じ形)
+@@ -378,6 +409,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
              return false;
          }
          let binary = |j: usize| p.is_int[j] && self.dom.global_lo[j] == 0.0 && self.dom.global_up[j] == 1.0;
@@ -10,7 +64,7 @@ index 55307dd9d..eacaed52a 100644
          let mut cliques: Vec<usize> = (0..p.m)
              .filter(|&i| {
                  let r = &p.rows[i];
-@@ -385,7 +386,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -385,7 +417,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                      return false;
                  }
                  let c = r[0].1;
@@ -21,7 +75,7 @@ index 55307dd9d..eacaed52a 100644
              })
              .collect();
          if cliques.is_empty() {
-@@ -398,7 +401,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -398,7 +432,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
              if p.rows[i].iter().any(|&(j, _)| chosen[j]) {
                  continue;
              }
@@ -30,6 +84,19 @@ index 55307dd9d..eacaed52a 100644
              if let Some(j) = best {
                  chosen[j] = true;
                  fixes.push((j, 1.0));
+@@ -1190,6 +1224,12 @@ fn locks_impl() -> bool {
+ 
+ /// 試作 `ENOMOTO_MIP_LOCKS_WHY` (既定オフ、analysis/deep_puriri_20261203): locks の固定を積んだ後、その境界の LP が実行不能なら、
+ /// Farkas の証明を衝突解析で決定に戻した組に出てきた固定だけを外して積み直す (外した固定は二度と積まない)
++/// 試作 `ENOMOTO_MIP_FIXRETRY` (既定は切、analysis/slow240e_20261219/C.md 6 節): [`Solver::fix_then_submip`] の locks・clique で、固定の下の LP が
++/// 実行不能か打ち切り値に届くなら固定を前半に減らして積み直す
++fn fixretry_on() -> bool {
++    env_str!("ENOMOTO_MIP_FIXRETRY").is_some_and(|v| v != "0" && v != "off")
++}
++
+ fn locks_why() -> bool {
+     env_str!("ENOMOTO_MIP_LOCKS_WHY").is_some_and(|v| v != "0" && v != "off")
+ }
 diff --git a/src/mip/mod.rs b/src/mip/mod.rs
 index 89e407112..40e392684 100644
 --- a/src/mip/mod.rs
