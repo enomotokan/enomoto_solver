@@ -98,6 +98,7 @@ pub(crate) mod heur_ipm;
 pub(crate) mod heur_shift;
 pub(crate) mod symmetry;
 pub(crate) mod symdyn;
+pub(crate) mod overrun;
 pub(crate) mod cuts;
 pub(crate) mod separation;
 pub(crate) mod snfmodk;
@@ -893,6 +894,10 @@ pub(crate) fn secs_since_last_incumbent() -> Option<f64> {
 pub(crate) fn phase_inc(name: &str, z: Option<f64>) {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     static SEEN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    // 診断 ([`overrun`]): 段の名前を上限の超過の印にも置く (成分分解の中は置かない)
+    if !INC_TRACE.lock().ok().is_some_and(|s| s.comp.is_some()) {
+        overrun::mark(name);
+    }
     if !*ON.get_or_init(|| env_str!("ENOMOTO_MIP_PHASE_INC").is_some()) {
         return;
     }
@@ -1163,6 +1168,10 @@ fn solve_mip_inner(
     // なければこのスレッド数にする
     let prev_mt = solver::MIP_THREADS_DEFAULT.swap(params.threads, std::sync::atomic::Ordering::Relaxed);
     let t_solve = std::time::Instant::now();
+    // 診断 ([`overrun`]): 外側の求解で上限を越えて返ったときに出す段の印を始める
+    if !params.submip {
+        overrun::begin();
+    }
     // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 外側の求解で、写し 1 つの見積りと木の従のスレッドの予定の本数を置く
     if !params.submip {
         crate::memguard::begin(p.m, p.n, p.nnz, params.threads.saturating_sub(1));
@@ -1330,6 +1339,9 @@ fn solve_mip_inner(
             "MIP: DIVENOGOOD propagation conflicts analyzed {} clauses added {} lp infeasible {} (untrusted {}) farkas proofs {}; dive clauses used: conflicts {} tightenings {} (in dives {} / {}); pool pruned dive tries {}",
             g(0), g(1), g(2), g(4), g(3), g(5), g(6), g(7), g(8), g(9)
         );
+    }
+    if !params.submip {
+        overrun::end(t_solve.elapsed().as_secs_f64(), params.time_limit, &r.status);
     }
     if solver::end_diag() || params.verbose {
         eprintln!(
