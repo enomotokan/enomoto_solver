@@ -54,7 +54,7 @@ impl CliqueGraph {
     }
 
     /// [`Self::build_with_stop`] で、上限で辺にしきれない行のうち行全体が clique の行を行の形 (`crows`) で持つか (`clqrow`) を
-    /// 呼ぶ側が決める形。試作 `ENOMOTO_MIP_CLQEXT_ROWS` (クリーク行の拡張) が `ENOMOTO_MIP_CLQROW` と別に使う
+    /// 呼ぶ側が決める形。`ENOMOTO_MIP_CLQEXT_ROWS` (既定) (クリーク行の拡張) が `ENOMOTO_MIP_CLQROW` と別に使う
     #[allow(clippy::too_many_arguments)]
     pub fn build_with_stop_rows(n: usize, rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], binary: &[bool], lo: &[f64], up: &[f64], extra: &[(u32, u32)], stop: &dyn Fn() -> bool, clqrow: bool) -> Option<Self> {
         let _fc = super::pretime::fine("clq_build");
@@ -280,7 +280,7 @@ impl CliqueGraph {
         self.adj[u as usize].binary_search(&v).is_ok()
     }
 
-    /// [`Self::adjacent`] に、`ENOMOTO_MIP_CLQROW` の長い行 (`crows`) を共有する組も含めたもの (分離と、試作 `ENOMOTO_MIP_CLQEXT_ROWS` の拡張で使う)
+    /// [`Self::adjacent`] に、`ENOMOTO_MIP_CLQROW` の長い行 (`crows`) を共有する組も含めたもの (分離と、`ENOMOTO_MIP_CLQEXT_ROWS` (既定) の拡張で使う)
     pub(crate) fn adjacent_rows(&self, u: u32, v: u32) -> bool {
         if self.adjacent(u, v) {
             return true;
