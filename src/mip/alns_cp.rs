@@ -82,7 +82,9 @@ pub(crate) fn hint_on() -> bool {
 /// `ENOMOTO_MIP_ALNS_HINT` の回数 (サブ MIP の根で FJ2 を回した回数, 打ち切り値より良い解を受け入れた回数)。[`summary`] で出す
 pub(crate) static HINT_STATS: [std::sync::atomic::AtomicU64; 2] = [std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0)];
 
-/// `ENOMOTO_MIP_ALNS_ARMS` (2026-12-14 から既定 `cd`。`=0`・`off` で前の形 (既定の 3 本だけ、試しの段は番号順に 11 回ずつ) に戻る。
+/// `ENOMOTO_MIP_ALNS_ARMS` (2026-12-20 に利用者の判断で既定化: 既定は `0` (腕なし、既定の 3 本だけ、試しの段は番号順に 11 回ずつ)。
+/// 根拠は analysis/alnsarm_recheck_20261219/README.md (69 問 × 種 1・2 × 1T/4T で `0` / `cdp` の時間比 0.980、解けた数 223 → 224、
+/// neos-911970 が 1T で 2〜5 倍速い)。`cdp` などの文字を渡すと腕を使う。2026-12-14〜12-19 は既定 `cd`→`cdp` だった。
 /// analysis/alnsarm_20261213/README.md §4): 以前の木の大近傍探索の 6 本の腕のうち、コードはあるが使われていなかった近傍を、
 /// ALNS-CP の近傍として同じ難しさ d と UCB で選ばせる。値の文字で選ぶ (例 `cdm`)。既定化は 55 組 × 種 1・2 × 1T/4T で
 /// 勝ち負けが cd に少し良く (1T 18 / 13、4T 20 / 12)、primal integral はほぼ同じだったことによる (利用者の判断)。
@@ -105,9 +107,10 @@ pub(crate) fn arms_has(c: char) -> bool {
     arms_val().is_some_and(|v| v.contains(c))
 }
 
-/// `ENOMOTO_MIP_ALNS_ARMS` の値 (既定 `cdp`。`=0`・`off` なら `None`。`p` (詰め込みの DP) は 2026-12-18 に既定にした、`cd` で前の形)
+/// `ENOMOTO_MIP_ALNS_ARMS` の値 (2026-12-20 に利用者の判断で既定化: 既定は `0` で `None`。根拠は analysis/alnsarm_recheck_20261219/README.md。
+/// 前の既定は `cdp` (`p` (詰め込みの DP) は 2026-12-18 に足した)。`=0`・`off` なら `None`)
 pub(crate) fn arms_val() -> Option<&'static str> {
-    env_def!("ENOMOTO_MIP_ALNS_ARMS", "cdp")
+    env_def!("ENOMOTO_MIP_ALNS_ARMS", "0")
 }
 
 /// 近傍 `k` を使うか (0〜2 はいつも、3 は `xo`、4 は `guide`、5 は `rnd_cst`、6 は `graph_cst`、7〜9 は `ENOMOTO_MIP_ALNS_ARMS` の `c` `d` `m`、
@@ -315,7 +318,7 @@ impl AlnsCp {
         let total: u64 = self.calls.iter().sum();
         // 0 (rins) はいつも候補に残す (作れない近傍だけになっても選ぶものがあるように)。試作 `LCGNBR` (10 番) は `lcg_ok` のときだけ
         let ok = |k: usize| arm_on(k) && (k == 0 || !self.off[k]) && (k != 10 || lcg_ok);
-        // `ENOMOTO_MIP_ALNS_ARMS` (既定 `cd`) を使うときだけ: まだ 10 回以下の腕 (UCB が ∞) は番号順に 11 回ずつではなく、
+        // `ENOMOTO_MIP_ALNS_ARMS` (2026-12-20 から既定は `0` で使わない) を使うときだけ: まだ 10 回以下の腕 (UCB が ∞) は番号順に 11 回ずつではなく、
         // 呼んだ回数の一番少ない腕 (同じなら番号の小さい腕) から 1 回ずつ巡回で試す (短い求解でも後ろの番号の腕が選ばれるように)。
         // `=0` では前の形 (番号順に 11 回ずつ) に戻る
         if arms_val().is_some() {

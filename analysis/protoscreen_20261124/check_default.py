@@ -160,6 +160,11 @@ mik-250-20-75-4 のノード数が 5745 → 11421 に変わった (目的値は�
 2026-12-14 (ALNSARM): `ENOMOTO_MIP_ALNS_ARMS` の既定化 (ALNS-CP に近傍 crossover・dins を足し、試しの段を腕ごとに 1 回ずつの巡回にする。
 HEAD5 の依頼・利用者の決定、analysis/alnsarm_20261213 の 4 節) で mik-250-20-75-4 のノード数が 11421 → 8713 に変わった (目的値は同じ。
 2 回解いて同じ) ので、`ref_default.json` を書き直した。`ENOMOTO_MIP_ALNS_ARMS=0` を引数で渡すと前の基準と全部一致する。
+2026-12-20 (3 つの既定化、利用者の判断・HEAD5 の依頼、analysis/default3_20261220): `ENOMOTO_MIP_ALNS_ARMS` の既定を `cdp` → `0`、
+`ENOMOTO_MIP_LCGBANK_FIX` の既定を `ac` → `abc`、`ENOMOTO_MIP_OBJRAT` を既定で入にした。mik-250-20-75-4 のノード数が 8713 → 6101 に変わった
+(目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。ほかの 5 問は一致。別々に戻すと ALNS_ARMS だけ `0` で 5893、
+LCGBANK_FIX の `b` だけで 8765、OBJRAT はこの 6 問の道筋を変えない。`ENOMOTO_MIP_ALNS_ARMS=cdp ENOMOTO_MIP_LCGBANK_FIX=ac` を引数で渡すと
+前の基準と全部一致する。
 """
 import json, os, subprocess, sys
 from pathlib import Path
