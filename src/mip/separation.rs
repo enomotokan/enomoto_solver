@@ -7305,6 +7305,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.sync_cut_age();
         // 試作 `ENOMOTO_MIP_NRA_ORDER` の `c`・`d`: 締まった回数を数える
         self.nra_tight_update();
+        // 試作 `ENOMOTO_MIP_TCUTPROMO` ([`super::solver::tcutpromo`]): 張り付きを数え、張り付き続ける大域のカットの行を捨てない行に格上げする
+        self.tcp_observe();
         // 試作 `ENOMOTO_MIP_NODEROWS_ADAPT` の `3`: 年齢を進めた回数 (外した行の年齢をこの差で見積もる)
         self.sep.nra_age_tick += 1;
         if self.cut_age.is_empty() {
@@ -11850,7 +11852,7 @@ pub(super) fn retighten_cut(coefs: &mut [(usize, f64)], rhs: &mut f64, is_int: &
 }
 
 /// [`Solver::add_to_pool`] の重複判定のキー (最大係数 1 に揃えて 1e-9 の格子で丸めたもののハッシュ)
-fn pool_key(coefs: &[(usize, f64)], rhs: f64) -> u64 {
+pub(super) fn pool_key(coefs: &[(usize, f64)], rhs: f64) -> u64 {
     use std::hash::{Hash, Hasher};
     let cmax = coefs.iter().fold(0.0f64, |m, &(_, v)| m.max(v.abs())).max(1e-300);
     let mut hs = std::collections::hash_map::DefaultHasher::new();
