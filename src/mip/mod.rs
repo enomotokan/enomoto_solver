@@ -4025,18 +4025,23 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             let free_cols = |q: &MipProblem| (0..q.n).filter(|&j| q.col_lo[j] < q.col_up[j]).count();
             let MipProblem { col_lo, col_up, cost, offset, sense_sign, is_int, rows, mut row_lo, mut row_up, cols, .. } = prob.clone();
             let t0 = std::time::Instant::now();
-            let k = dual_row_equalities(&rows, &mut row_lo, &mut row_up, &cols, &cost, &is_int, &col_lo, &col_up);
+            let (k, kcs) = dual_row_equalities(&rows, &mut row_lo, &mut row_up, &cols, &cost, &is_int, &col_lo, &col_up);
             // 等式にした行のうち、固定でない列が 2 本の行 (2 項等式の消去が列を代入で消せる行) の数
             let k2 = (0..rows.len())
                 .filter(|&i| row_lo[i] == row_up[i] && prob.row_lo[i] != prob.row_up[i] && rows[i].iter().filter(|e| col_lo[e.0] < col_up[e.0]).count() == 2)
                 .count();
             if params.verbose {
                 eprintln!("MIP: presolve: DUALEQ made {k} rows equations ({k2} with two columns) (late, {:.2}s)", t0.elapsed().as_secs_f64());
+                if let Some(v) = dualeq_cs() {
+                    eprintln!("MIP: presolve: DUALEQ_CS={v}: {kcs} rows by costed continuous column singletons{}", if v == "n" { " (counted only)" } else { "" });
+                }
             }
             // 2 列の行が 1 本もなければかけ直さない (`ENOMOTO_T_MIP_DUALEQ_NEED2=0` で数を見ない)。ns1116954 は 741 行を等式にしても
             // かけ直しが何も減らさず、かけ直し (プロービングを含む約 3 秒) の分だけ遅くなっていた
             let need2 = tunable!("ENOMOTO_T_MIP_DUALEQ_NEED2", 1usize, usize) != 0;
-            if k == 0 || (need2 && k2 == 0) {
+            // 列シングルトンによる行 (`ENOMOTO_MIP_DUALEQ_CS=1`) は、かけ直しの列シングルトンの代入が列を消すのでかけ直す
+            let kcs_used = if dualeq_cs() == Some("n") { 0 } else { kcs };
+            if k == 0 || (need2 && k2 == 0 && kcs_used == 0) {
                 Some(Presolved::Reduced { prob, postsolve, scaling })
             } else {
                 let q = MipProblem::from_rows(col_lo, col_up, cost, offset, sense_sign, is_int, rows, row_lo, row_up);
@@ -8029,9 +8034,19 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
 /// このとき `r` を等式にしても最適解が 1 つは残る。1 回の呼び出しで複数の組 (j, r) を選ぶときは、選んだ列はほかの選んだ行に
 /// 現れないようにする (動かす順によらず等号が保たれる)。HiGHS はこの形で neos859080 の `y_a + y_b <= 1` (y_b は費用 0 で、
 /// ほかには `x_k <= 10 y_b` にしか出ない) を等式にして `y_b = 1 - y_a` と代入し、0-1 列 40 本を消す (等式は既定の 2 項等式の
-/// 消去が代入する)。等式にした行の数を返す。最適解の集合を狭めるだけ (実行可能な点は変えない) なので後処理は要らない
+/// 消去が代入する)。最適解の集合を狭めるだけ (実行可能な点は変えない) なので後処理は要らない。
+///
+/// 試作 `ENOMOTO_MIP_DUALEQ_CS` (既定は切、analysis/slow_coll_20261219/nsrand-ipx.md 6 節): 上の (4) の例外として、費用のある連続の
+/// 列シングルトン `j` も使う。`r` のほかの列はすべて整数列 (か整数値に固定) に限る。`r` を等式にすると、かけ直しの列シングルトンの
+/// 代入が `j` を消し、目的に刻みが出る (nsrand-ipx: `z - Σ a_k x_k ≥ 0`、`a_k` は 160 の倍数で刻み 160)。刻みが出るのは、
+/// 費用のある連続列がすべてこうして消え、代入した後の目的 (`c_k - Σ c_j b_k / a_rj`) の係数に共通の刻みがある
+/// ([`MipProblem::step_of`]) ときだけなので、そうでなければ列シングルトンによる行はすべて戻す (neos-1367061 は費用のある連続列が
+/// 35000 本あり、294 行を等式にしても刻みは出ず、49 秒で解けていたのが 600 秒で解けなくなった)。`=1` で使い、`=n` は数えるだけ
+/// (行は変えない。ふるい用)。
+///
+/// 返すのは (等式にした行の数、そのうち列シングルトンによる行の数 (`=n` では数えただけの行の数で、前の数には入れない))
 #[allow(clippy::too_many_arguments)]
-fn dual_row_equalities(rows: &[Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &mut [f64], cols: &[Vec<(usize, f64)>], cost: &[f64], is_int: &[bool], col_lo: &[f64], col_up: &[f64]) -> usize {
+fn dual_row_equalities(rows: &[Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &mut [f64], cols: &[Vec<(usize, f64)>], cost: &[f64], is_int: &[bool], col_lo: &[f64], col_up: &[f64]) -> (usize, usize) {
     let m = rows.len();
     let n = cols.len().min(cost.len());
     let integral = |v: f64| (v - v.round()).abs() <= 1e-9 * v.abs().max(1.0);
@@ -8039,6 +8054,12 @@ fn dual_row_equalities(rows: &[Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &
     let mut used_row = vec![false; m];
     let mut blocked_row = vec![false; m];
     let mut count = 0usize;
+    let mut count_cs = 0usize;
+    // 列シングルトンによる行 (行、元の両辺、列、係数) と、費用のある連続列 (固定でない) の数
+    let mut cs_rows: Vec<(usize, f64, f64, usize, f64)> = Vec::new();
+    let costed_cont = (0..n).filter(|&j| cost[j] != 0.0 && !is_int[j] && col_lo[j] < col_up[j]).count();
+    // 費用のある連続列がすべて列シングルトンでなければ、どう選んでも刻みは出ないので使わない
+    let cs = dualeq_cs().filter(|_| costed_cont > 0 && (0..n).all(|j| cost[j] == 0.0 || is_int[j] || col_lo[j] >= col_up[j] || cols[j].len() == 1));
     // 等式にした行の元の両辺 (前処理の期限・止めの合図で止めたら戻し、変化なしにする。analysis/hybrid_20261202 35 節)
     let mut undo: Vec<(usize, f64, f64)> = Vec::new();
     for j in 0..n {
@@ -8047,10 +8068,12 @@ fn dual_row_equalities(rows: &[Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &
                 row_lo[r] = l;
                 row_up[r] = u;
             }
-            return 0;
+            return (0, 0);
         }
-        // 1 行にしか出ない列は列シングルトンの縮約 (不等式のまま扱う方が強い) に任せる
-        if col_lo[j] >= col_up[j] || cols[j].len() < 2 {
+        // 1 行にしか出ない列は列シングルトンの縮約 (不等式のまま扱う方が強い) に任せる。ただし `ENOMOTO_MIP_DUALEQ_CS` では
+        // 費用のある連続の列シングルトンを使う (刻みの条件は行を決めた後で見る)
+        let single = cols[j].len() == 1;
+        if col_lo[j] >= col_up[j] || cols[j].is_empty() || (single && !(cs.is_some() && !is_int[j] && cost[j] != 0.0)) {
             continue;
         }
         for dir in [1.0f64, -1.0] {
@@ -8114,6 +8137,10 @@ fn dual_row_equalities(rows: &[Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &
             if is_int[j] && (!int_ok || !integral(rhs / a)) {
                 continue;
             }
+            // 列シングルトン: 代入で j を消した後の目的に r のほかの列が整数列 (か整数値に固定) としてだけ入るときだけ (刻みは最後に見る)
+            if single && !rows[r].iter().all(|&(k, b)| k == j || b == 0.0 || (k < n && (is_int[k] || (col_lo[k] == col_up[k] && integral(col_lo[k]))))) {
+                continue;
+            }
             // 等号にしたときの x_j = (rhs - S) / a の、dir の向きの端が x_j の境界を越えない
             let bound = if dir > 0.0 { col_up[j] } else { col_lo[j] };
             if bound.is_finite() {
@@ -8134,6 +8161,14 @@ fn dual_row_equalities(rows: &[Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &
                     continue;
                 }
             }
+            if single {
+                count_cs += 1;
+                cs_rows.push((r, row_lo[r], row_up[r], j, a));
+                // `=n` は数えるだけ (行は変えない)
+                if cs == Some("n") {
+                    break;
+                }
+            }
             undo.push((r, row_lo[r], row_up[r]));
             if upper {
                 row_lo[r] = row_up[r];
@@ -8150,7 +8185,31 @@ fn dual_row_equalities(rows: &[Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &
             break;
         }
     }
-    count
+    // 列シングルトンによる行: 費用のある連続列がすべて消え、代入した後の目的に刻みがあるときだけ残す。そうでなければ戻す
+    // (戻した行を除いても、残りの等式化はそれぞれの列の議論のまま成り立つ)
+    if !cs_rows.is_empty() {
+        let mut c2: Vec<f64> = (0..n).map(|k| if col_lo[k] < col_up[k] && !(cs_rows.iter().any(|e| e.3 == k)) { cost[k] } else { 0.0 }).collect();
+        for &(r, _, _, j, a) in &cs_rows {
+            for &(k, b) in &rows[r] {
+                if k != j && k < n && col_lo[k] < col_up[k] {
+                    c2[k] -= cost[j] * b / a;
+                }
+            }
+        }
+        let all_int = (0..n).all(|k| c2[k] == 0.0 || is_int[k]);
+        let coefs: Vec<f64> = c2.iter().filter(|v| **v != 0.0).map(|v| v.abs()).collect();
+        if cs_rows.len() < costed_cont || !all_int || MipProblem::step_of(&coefs).is_none() {
+            if cs != Some("n") {
+                for &(r, l, u, _, _) in &cs_rows {
+                    row_lo[r] = l;
+                    row_up[r] = u;
+                }
+                count -= cs_rows.len();
+            }
+            count_cs = 0;
+        }
+    }
+    (count, count_cs)
 }
 
 /// [`tree2_forceq_rows`]・[`forceq_int_rows`] で、列 `j` (係数 `a`、境界 `[lo, up]`) の項の幅 `|a| (up - lo)` が一致の許容 `tol` 以下か
@@ -8752,7 +8811,7 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
     // ([`dual_row_equalities`])。元の行で錠を数えるので、前処理で消える冗長な行も錠に数えてしまう (gt2)。ふつうは `=1` (前処理の最後)
     if dualeq() == Some("early") && !submip {
         let t0 = std::time::Instant::now();
-        let k = dual_row_equalities(&p.rows, &mut p_row_lo, &mut p_row_up, &p.cols, &p.cost, &p.is_int, &col_lo, &col_up);
+        let (k, _) = dual_row_equalities(&p.rows, &mut p_row_lo, &mut p_row_up, &p.cols, &p.cost, &p.is_int, &col_lo, &col_up);
         if verbose {
             eprintln!("MIP: presolve: DUALEQ made {k} rows equations ({:.2}s)", t0.elapsed().as_secs_f64());
         }
@@ -17618,6 +17677,12 @@ impl Drop for DebugSolScope {
 /// `=0`・`off` で使わない (前の既定)、`=early` は前処理の前にかける試作)。analysis/dualeq2_20261127
 pub(crate) fn dualeq() -> Option<&'static str> {
     env_def!("ENOMOTO_MIP_DUALEQ", "1")
+}
+
+/// 試作 `ENOMOTO_MIP_DUALEQ_CS` の値 (既定は切。`=1` で費用のある連続の列シングルトンの行も等式にする、`=n` は数えるだけ。
+/// [`dual_row_equalities`]、analysis/slow_coll_20261219/nsrand-ipx.md 6 節)
+fn dualeq_cs() -> Option<&'static str> {
+    env_str!("ENOMOTO_MIP_DUALEQ_CS").filter(|v| *v != "0" && *v != "off")
 }
 
 /// 試作 `ENOMOTO_MIP_SPARSIFY_TIE=a` を使うか ([`sparsify_rows_highs`] の同点の倍率の選び方。既定は切)

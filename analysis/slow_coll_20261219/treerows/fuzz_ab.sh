@@ -7,10 +7,10 @@ set -u
 cd "$(dirname "$0")/../../.."
 export PYTHONPATH=${ES_PY:-/home/user/es_slow/python}
 for k in $(env | grep -o '^ENOMOTO_[A-Z0-9_]*'); do unset $k; done
-# 試作 ENOMOTO_MIP_TREEROWS=ab を入れて回す (k16x240b.md 6 節)
-export ENOMOTO_MIP_TREEROWS=ab
+# 試作 ENOMOTO_MIP_TREEROWS=${TR:-ab} を入れて回す (k16x240b.md 6 節。abc は TR=abc)
+export ENOMOTO_MIP_TREEROWS=${TR:-ab}
 # 目的だけ崩す対称性のファズ (g のカットが出る形、9.4 節) も足す
-L=${L:-analysis/rowsymh_20261210/fuzz_logs/treerows_ab}
+L=${L:-analysis/rowsymh_20261210/fuzz_logs/treerows_${TR:-ab}}
 mkdir -p $L
 python3 -c "import highspy, importlib.metadata as m; print('HIGHSPY:', m.version('highspy'))"
 run() { name=$1; shift; grep -qE "^(bad|done) " $L/$name.log 2>/dev/null && { echo "== $name: 済み"; grep -E "^(bad|done) " $L/$name.log | tail -1; return; }; echo "== $name: $*"; env "$@" > $L/$name.log 2>&1; echo "rc=$?"; grep -E "^(HIGHSPY|bad|done|BAD|REFBAD|seed)" $L/$name.log | tail -6; }
