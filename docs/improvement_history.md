@@ -14316,3 +14316,15 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - fuzz 一式 (`analysis/default3_20261220/fuzz.sh`、earlyheur の 11 本 + fuzz_objrat、印なしの既定、本当の 1T・4T、highspy 1.16.1): 1T・4T とも 12 本すべて bad 0 (tiny の REFBAD 134 は既知の HiGHS 側)。
   - cargo test は push_checked で通した。
 - 戻すとき: `ENOMOTO_MIP_ALNS_ARMS=cdp`・`ENOMOTO_MIP_LCGBANK_FIX=ac`・`ENOMOTO_MIP_OBJRAT=0` (どれか 1 つだけでも戻せる)。
+
+## 2026-12-20: クリーク行の拡張で長い集合分割の行を行の形で持つ (`ENOMOTO_MIP_CLQEXT_ROWS` を既定に、`=0`・`off` で前の形。利用者の判断・HEAD5 の依頼)
+
+記録: analysis/lpstrong_20261218/README.md の 8〜10 節。
+- `ENOMOTO_MIP_CLQEXT_ROWS` (`src/mip/mod.rs` の `clqext_rows_on`): クリーク行の拡張の衝突グラフで、1 行の辺の上限にかかる clique の行を辺にせず行の形で持ち、候補の集めと隣接の判定に入れる。
+  - 根拠: 240 問 × 種 1・600 秒で 1T は解けた数 104 → 104・秒の比 1.002、4T は 120 → 123・0.974、誤答・crash 0 (§9)。nursesched の 4 問 (sprint02・medium04・sprint-hidden09・sprint-late03) が 1T で解ける (§8)。
+  - eil33-2 の遅れは根のカットの選び方の比べ (CUTSEL_PROBE) の揺れ (密な表のカット 1 本の当たり外れ) によるもので、拡張の仕組みによるものではない (§10)。
+- 確かめ:
+  - check_default: 6 問とも基準と一致。基準は書き直していない。
+  - fuzz 一式 (`analysis/default3_20261220/fuzz.sh`、印なしの既定、本当の 1T・4T、highspy 1.16.1): 1T・4T とも 12 本すべて bad 0 (tiny の REFBAD 134 は既知の HiGHS 側)。
+  - cargo test は push_checked で通した。
+- 戻すとき: `ENOMOTO_MIP_CLQEXT_ROWS=0`。
