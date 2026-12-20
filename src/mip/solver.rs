@@ -2185,6 +2185,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 試作 `ENOMOTO_MIP_TREEROWS` の b: プールのカットが使われずにいた後でまた使われた (LP に戻された・伝播で締めた・同じカットがまた作られた)
     /// ときの、使われずにいたプールのラウンドの数の最大 (0 = まだ見ていない)
     pub(super) tr_gmax: u32,
+    /// 試作 `ENOMOTO_MIP_TREEROWS` の b: プールの年齢を進めた回数 ([`Self::age_pool`]) と、[`Self::tr_gmax`] が最後に伸びたときのその回数 (c で使う)
+    pub(super) tr_rounds: u32,
+    pub(super) tr_g_round: u32,
     /// 試作 `ENOMOTO_MIP_TREEROWS` の b: 前の詰め直しから、使われずにいるカット (年齢が [`Self::tr_gmax`] を超えたもの) の非零を走査した数の和
     pub(super) tr_dead_work: u64,
     /// 試作 `ENOMOTO_MIP_TREEROWS` の b: 木に入った時点のカットプールの本数 (`usize::MAX` = まだ木に入っていない。b は木に入ってから効く)
@@ -5733,6 +5736,11 @@ fn of_orbit_cap(l: usize) -> (usize, Option<u64>) {
     let l = l.max(1);
     let cap = (bytes / (4 * l as u64)).min(l as u64) as usize;
     (cap.max(256), Some(bytes / 4))
+}
+
+/// 試作 `ENOMOTO_MIP_ORBITOPE_BRANCH_ALL` (既定は切): [`Solver::orbitope_branching_column`] をパッキングでない行にも使う
+fn orbitope_branch_all() -> bool {
+    env_str!("ENOMOTO_MIP_ORBITOPE_BRANCH_ALL").is_some_and(|v| v != "0" && v != "off")
 }
 
 /// ノードでカットプールを伝播するか (既定。`ENOMOTO_MIP_NO_CUTPOOL_PROP` で止める。サブ MIP でも使う。
@@ -9802,6 +9810,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         tr_ret: [0; 2],
         tr_removed_keys: std::collections::HashSet::new(),
         tr_gmax: 0,
+        tr_rounds: 0,
+        tr_g_round: 0,
         tr_dead_work: 0,
         tr_pool_root: usize::MAX,
         tr_stats: [0; 12],
@@ -22419,6 +22429,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if replay.is_some() {
                     self.rp_log(&node, rp_stage, f64::NAN, f64::NAN, -1, &mut rp_stats);
                 }
+                // 診断 `ENOMOTO_MIP_DIAG_ORBINF` (既定は切、解き方は変えない、analysis/slow_coll_20261219/neos-826650.md): 伝播で実行不能になった葉の
+                // 段・深さと、根からの分枝の経路 (列 u = 下限を上げた (1 側)、d = 上限を下げた (0 側)) を 1 行ずつ出す (外側の木、最初の 20000 葉)
+                if !self.params.submip && env_str!("ENOMOTO_MIP_DIAG_ORBINF").is_some() && self.pc.infeasible_leaves < 20000 {
+                    let path: Vec<String> = node.changes.iter().filter(|c| !c.sym).map(|c| format!("{}{}", c.col, if c.upper { 'd' } else { 'u' })).collect();
+                    eprintln!("ORBINF {} {} {}", if rp_stage.is_empty() { "?" } else { rp_stage }, node.depth, path.join(" "));
+                }
                 self.pc.infeasible_leaves += 1;
                 if node.ffc > 0 {
                     self.ffa[node.ffc as usize][1] += 1;
@@ -32788,7 +32804,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let Some(&(k, i)) = self.orb_col.get(&col) else { return (col, value) };
         let o = &self.orbitopes[k];
-        if !o.row_packing[i] || o.static_pp {
+        // 試作 `ENOMOTO_MIP_ORBITOPE_BRANCH_ALL` (案 1b、既定は切、analysis/slow_coll_20261219/neos-826650.md): パッキングでない行でも
+        // 最も左の固定されていない列で分枝する (cvs の 3 問で ORBGRP_SPLIT の完全オービトープを使うと、実行不能の葉が 83 → 2181 に増え、
+        // 分枝とオービトープの固定がかみ合っていないとみたため)
+        if (!o.row_packing[i] && !orbitope_branch_all()) || o.static_pp {
             return (col, value);
         }
         for &j in &o.vars[i] {
@@ -47641,7 +47660,9 @@ fn ln_mix(h: u64, c: &BoundChange) -> u64 {
 /// `b` = 木の中では、上限を見ずにプールに入れる経路 (双対証明の CMIR など) も既定のプールの非零の上限を見て、超えたら年齢の高いカットから追い出す。
 /// プールのカットが使われずにいた後でまた使われた (LP に戻された・伝播で境界を締めた・同じカットがまた作られた) ときの、使われずにいたラウンドの
 /// 数の最大 G を覚え、使われずに G を超えたカットを「もう使われない」とみなす。その走査に費やした非零の和がプール全体の非零に達したら (詰め直しの
-/// 手間と、残して走査し続ける手間が釣り合ったら) まとめて追い出す。伝播専用の行は追い出さない
+/// 手間と、残して走査し続ける手間が釣り合ったら) まとめて追い出す。伝播専用の行は追い出さない。
+/// c (b と組で使う): G は木に入ってから経ったラウンドより長くは測れない (打ち切られた観測) ので、G が最後に伸びてから G を超えるラウンドの
+/// あいだ伸びずにいるまで年齢で追い出さない (fuzz_symrestart の種 44: 序盤の小さい G でプールを削ると、プールでの伝播の効き目が下がって切られる。k16x240b.md 6 節)
 pub(super) fn treerows_has(c: char) -> bool {
     env_str!("ENOMOTO_MIP_TREEROWS").is_some_and(|v| v.contains(c))
 }
