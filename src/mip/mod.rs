@@ -4630,7 +4630,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             // 探し直す ([`ho6_symrestart_due`])。HiGHS は再スタートのたびに前処理の後の模型で対称性を探す (uccase12: 元の模型には
             // 対称性がなく、根の被約費用などで固定が進んだ再スタートの後の模型で生成元 187〜262 個)。列の番号は再スタートで変わらない
             // (前処理は列を固定するだけ) ので、見つけた生成元・オービトープはそのまま次の段の求解に渡る
-            let sym_restart = !early_sol && !params.submip && params.restarts > 0 && !sym_late && env_str!("ENOMOTO_MIP_NO_SYMMETRY").is_none() && ho6_symrestart_due();
+            let sym_restart = !early_sol && !params.submip && params.restarts > 0 && !sym_late && env_str!("ENOMOTO_MIP_NO_SYMMETRY").is_none() && (ho6_symrestart_due() || ho6_symrestart_lost(&prob, &params));
             // `ENOMOTO_MIP_SUBB_SYM` (試作): サブ MIP も自分の表 ([`subb::SymScope`]) に検出する
             // 診断 `ENOMOTO_MIP_SYMPRE0_DIAG`: 前処理の後の問題で同じ数え方をする
             if env_str!("ENOMOTO_MIP_SYMPRE0_DIAG").is_some() && !params.submip && params.restarts == 0 && !early_sol {
@@ -5773,6 +5773,26 @@ pub(crate) fn sym_of() -> bool {
 }
 
 /// [`sym_of`] で、再スタートの後の問題 `p` で前の求解の生成元を確かめ直し、成り立つものだけを残す。
+/// `ENOMOTO_MIP_HO6_SYMRESTART` の値 `c` (試作、案 C、analysis/slow_coll_20261219/neos-826650.md): 前の段の orbital fixing の生成元のうち、
+/// 再スタートの後の問題 `p` で成り立たなくなったものがあれば探し直す ([`sym_of_reverify`] と同じ確かめを前に回す)。
+/// 前の段のオービトープ・lex-leader の生成元は見ない (それだけのときは探し直さない)
+fn ho6_symrestart_lost(p: &MipProblem, params: &MipParams) -> bool {
+    if !env_str!("ENOMOTO_MIP_HO6_SYMRESTART").is_some_and(|v| v.contains('c')) {
+        return false;
+    }
+    let Some(gens) = SYM_OF_GENS.with(|t| t.borrow().clone()) else { return false };
+    if gens.is_empty() {
+        return false;
+    }
+    let view = solver::depeq_sym_view(p, params);
+    let p = view.as_ref().unwrap_or(p);
+    let kept = symmetry::verify_generators(p, &gens).len();
+    if params.verbose {
+        eprintln!("MIP: symmetry: HO6_SYMRESTART c: {kept} of {} generators hold after the restart{}", gens.len(), if kept < gens.len() { " (detecting again)" } else { "" });
+    }
+    kept < gens.len()
+}
+
 /// `ENOMOTO_MIP_HO6_SYMRESTART` (試作): 再スタートの後に対称性を探し直すか。それまでの段で対称性 (orbital fixing の生成元・
 /// lex-leader の生成元・オービトープ) が 1 つも見つかっていないときだけ
 fn ho6_symrestart_due() -> bool {
@@ -6880,7 +6900,8 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
             &prob,
             &sym,
             &used,
-            tunable!("ENOMOTO_T_MIP_ORBGRP_WORK", 50_000_000u64, u64),
+            // 試作 `ENOMOTO_MIP_ORBGRP_LAZYK` ([`symmetry::orbgrp_lazyk`]): 核の元を探さない形は手間の上限を `ENOMOTO_T_MIP_ORBGRP_WORK_LAZYK` (2e9) にする
+            if symmetry::orbgrp_lazyk() { tunable!("ENOMOTO_T_MIP_ORBGRP_WORK_LAZYK", 2_000_000_000u64, u64) } else { tunable!("ENOMOTO_T_MIP_ORBGRP_WORK", 50_000_000u64, u64) },
             tunable!("ENOMOTO_T_MIP_ORBGRP_MAXS", 256usize, usize),
         );
         for &k in &gused {
@@ -7480,6 +7501,34 @@ fn g5clq_rss(tag: &str) {
     }
 }
 
+/// 今の RSS (MB、/proc/self/status の VmRSS。読めなければ 0)
+fn rss_mb() -> u64 {
+    std::fs::read_to_string("/proc/self/status").ok().and_then(|s| s.lines().find(|l| l.starts_with("VmRSS:")).and_then(|l| l.split_whitespace().nth(1)).and_then(|v| v.parse::<u64>().ok())).unwrap_or(0) / 1024
+}
+
+/// 診断 `ENOMOTO_MIP_DEBUG_CLQEXTTAB` (analysis/cliquetable_20261220、求解は変えない): クリーク行の拡張 ([`extend_clique_rows`]) の
+/// 衝突グラフを作った所で、グラフの辺の数・作る時間・RSS の増え、行の形で持った行 (`ENOMOTO_MIP_CLQEXT_ROWS`)、含意の組の数、
+/// 行の片側ごとのクリーク表の大きさと 1 行の上限に当たる行 ([`clique::CliqueGraph::table_census`])、双子の文字 ([`clique::CliqueGraph::twin_census`]) を
+/// `CLQEXTTAB {json}` の 1 行で出す
+fn clqexttab_report(prob: &MipProblem, binary: &[bool], g: &clique::CliqueGraph, build_s: f64, rss0: u64) {
+    let rss1 = rss_mb();
+    let t0 = std::time::Instant::now();
+    let census = clique::CliqueGraph::table_census(&prob.rows, &prob.row_lo, &prob.row_up, binary, &prob.col_lo, &prob.col_up);
+    let twins = g.twin_census();
+    eprintln!(
+        "CLQEXTTAB {{\"m\":{},\"n\":{},\"nnz\":{},\"n_bin\":{},\"edges\":{},\"impl_pairs\":{},\"crows\":{},\"crows_lits\":{},\"build_s\":{build_s:.3},\"rss0_mb\":{rss0},\"rss1_mb\":{rss1},{census},{twins},\"census_s\":{:.3}}}",
+        prob.rows.len(),
+        prob.n,
+        prob.rows.iter().map(|r| r.len()).sum::<usize>(),
+        binary.iter().filter(|&&b| b).count(),
+        g.num_edges(),
+        prob.conflict_edges.len(),
+        g.num_long_rows(),
+        g.long_rows_lits(),
+        t0.elapsed().as_secs_f64()
+    );
+}
+
 /// `ENOMOTO_MIP_ROWCLEAN` (2026-11-28 に既定化、`=0`・`off` で切る。analysis/presize240_20261127 の 7・8 節) を使うか
 pub(crate) fn rowclean_on() -> bool {
     env_def!("ENOMOTO_MIP_ROWCLEAN", "1").is_some()
@@ -7558,12 +7607,19 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
     let binary: Vec<bool> = (0..n).map(|j| prob.is_int[j] && prob.col_lo[j] == 0.0 && prob.col_up[j] == 1.0).collect();
     // 時間の上限・止めの合図 ([`presolve_stop`]) で衝突グラフを作り切れなければ拡張しない
     let ext_rows_on = clqext_rows_on();
+    // 診断 `ENOMOTO_MIP_DEBUG_CLQEXTTAB` ([`clqexttab_report`]): 衝突グラフを作る時間と RSS の増え
+    let tab_diag = env_str!("ENOMOTO_MIP_DEBUG_CLQEXTTAB").is_some();
+    let tab_t0 = std::time::Instant::now();
+    let tab_rss0 = if tab_diag { rss_mb() } else { 0 };
     let Some(g) = clique::CliqueGraph::build_with_stop_rows(n, &prob.rows, &prob.row_lo, &prob.row_up, &binary, &prob.col_lo, &prob.col_up, &prob.conflict_edges, &presolve_stop, ext_rows_on || clique::clqrow_on()) else {
         if verbose {
             eprintln!("MIP: clique extension: stopped while building the conflict graph (time limit or stop signal, {:.2}s); not used", t0.elapsed().as_secs_f64());
         }
         return prob;
     };
+    if tab_diag {
+        clqexttab_report(&prob, &binary, &g, tab_t0.elapsed().as_secs_f64(), tab_rss0);
+    }
     cutmix::log_clique(&prob, &binary, g.num_edges());
     g5clq_rss("graph");
     // `ENOMOTO_MIP_CLIQUE_EXTEND_ROWS_FIRST` (試作、既定では使わない): まず行から作る衝突グラフ (プロービングの含意なし) だけで

@@ -142,3 +142,57 @@
 - 同じサブ問題を外側の求解として解くと、2 成分に分かれて 11.5 秒で 106 (JCST)。
 - uccase8 と同じく、効く・効かないを決めているのは成分分けの有無ではない。大きい成分を「サブ MIP の形」で解く力と時間 (FVQq の切り分けの本題、hsfast.md の 11 節)。
 - ログ: `logs_uc/supportcase34_subcomp1_80s.log.gz`・`supportcase34_subcomp1_nocap_80s.log.gz`。
+
+### 5.6 サブ MIP の形の中の差を 1 つずつ (sub4・sub0、`DEBUG_AS_SUBMIP`、14.25 秒)
+
+| サブ問題 | 設定 (`DEBUG_AS_SUBMIP=1` に足したもの) | 解 | 根のカットの後の界 |
+|---|---|---|---|
+| sub4 | なし | 11320.4 | 11104.7 (5 回で停滞) |
+| sub4 | `ENOMOTO_T_MIP_SUBMIP_RELIABLE=-1` (強分岐あり、FVQq の勧め) | 11305.2 | 同 |
+| sub4 | `ENOMOTO_T_MIP_SUBMIP_CUT_ROUNDS=25` | 11320.4 | 11104.7 (上限を上げても 5 回で止まる) |
+| sub4 | `ENOMOTO_MIP_STALL_SCALE=u` | 11320.4 | **11110.9** (249 本) |
+| sub4 | `STALL_SCALE=u`・`CUT_ROUNDS=25`・`RELIABLE=-1` | 11314.4 | 11110.9 |
+| sub4 | 外側の形 (比べ) | **11164.0** | 11125.8 |
+| sub0 | `SUBCOMP=1` (5.3 節、ノード上限 500) | 11169.0 | – |
+| sub0 | `SUBCOMP=1`・`STALL_SCALE=u`・`CUT_ROUNDS=25`・`RELIABLE=-1` (ノード上限なし) | 11945.4 | – |
+
+- **サブ MIP の根のカットが 5 回で止まる理由。** 停滞の判定 (目的値の相対変化 1e-4 以下) の分母が、定数項を抜いた LP の目的値 |−5.3e5| になっている (`separation::stall_scale` の既定 `internal`)。
+  - 実際の目的値は約 1.1e4 で、伸びを約 48 分の 1 に見積もる。そのため毎回「停滞」(+2) と数えて、5 回で止まる (`ENOMOTO_MIP_DEBUG_CUTEXIT=s`)。
+  - 外側の根は別の判定 (CUTFLAT) なので、この影響を受けない。
+  - 定数込みで測る既存の試作 `ENOMOTO_MIP_STALL_SCALE=u` で、カットは 249 本まで進み、界は 11104.7 から 11110.9 になる。ただし解は変わらない。
+- 強分岐 (`RELIABLE=-1`) の効き目は小さい (11320 → 11305)。
+- sub0 は設定の組み合わせで 11169 と 11945 に分かれ、揺れが大きい。SUBCOMP の成分ごとの上限 (ノード・時間) の配り方に敏感らしい。
+- 外側の形の 11164 には、どの組み合わせでも届かない。差は、カット・強分岐・止め方以外の部品にある。
+  - FVQq が neos-555424 で進めている「`params.submip` の読み出しを番号で切り替える版で ddmin」に、uccase8 の sub4 を加えるのが早い (5.7 へ)。
+
+### 5.7 sub4 の ddmin (FVQq の道具、hsfast.md 11 節)
+
+- 版: 作業木 /home/user/es_sg (先端 cf1e6eb99) に `logs_hsfast/sg_gen.py` をかけて build した。`params.submip` の読み出し 1005 か所を、環境変数 `SG` の番号で外側の扱いに切り替えられる (番号と場所は `logs_hsfast/sgmap.txt`)。
+- 条件: `DEBUG_AS_SUBMIP=1`・`SUBCOMP=1`・`ENOMOTO_MIP_NODE_LIMIT=500`、打ち切り値なし、1T。台本は `logs_uc/sg_ddmin_uc.py`、結果は `logs_uc/uccase8_sub4_ddmin.out`。
+  - 時間の上限は置かなかった。14.25 秒の上限では、`SG=1-1005` でも 11176〜11320 に揺れた (前処理が時間を越えると対称性を飛ばすなど、時刻しだいの部品があるため)。
+  - ノード上限だけなら両端とも 2 回とも同じ値になった。
+- 両端: `SG` なしは 11320.4 (500 ノード、約 3.5 秒)。`SG=1-1005` は 11184.6 (208 ノードで最適、約 13〜16 秒)。しきい値は 11200。
+- **最小の組: 60・61・133・155・857** (5 か所。1 か所ずつではどれも 11218〜11320)。
+
+| 番号 | 場所 | 中身 (外側の扱いにすると) |
+|---|---|---|
+| 60 | heuristics.rs:3069 `rens_hs` の `nested` | サブ MIP の中でも、外側と同じ形の RENS を回す |
+| 61 | heuristics.rs:3202 | サブ MIP の根でも SUBFIX の RENS (HiGHS の形のダイブ) を回す |
+| 133 | mod.rs:3788 `PRESOLVE_IN_SUBMIP` | 前処理を「サブ MIP の中」でない扱いにする |
+| 155 | mod.rs:4584 | サブ MIP でも ROWCLEAN (列の境界だけで満たされる行を落とす) を使う |
+| 857 | solver.rs:35942 `objprobe_round` | サブ MIP でも根の打ち切り値つきプロービング (OBJPROBE) を回す |
+
+- 組の中で 1 つ抜いたときの値 (ddmin の途中から):
+
+  | 抜いた番号 | 値 |
+  |---|---|
+  | 60 | 11211 |
+  | 61 | 11211 |
+  | 133 | 11295 |
+  | 155 | 11287 |
+  | 857 | 11205 |
+
+  133・155 (前処理) が一番効く。RENS の入れ子 (60・61) と OBJPROBE (857) はそれぞれ少し。
+- 555424 sub0 の結果 (強分岐 809・ALNS-CP 76/77・根のカット 228/229・入れ子の RENS 60/61) と重なるのは、入れ子の RENS 60/61。uccase8 sub4 では、強分岐・ALNS-CP・根のカットの番号は要らなかった。
+- 5.6 節の stall_scale は、この組には出てこない。根のカットの差は解には効かず、界だけに効く。
+- 次: 実際の根のサブ MIP が外側から受け取る状態 (`SUBMIP_BASIS`・`SUBMIP_PC`・`SUBMIP_HS_DROP`・`SUBMIP_R0`・`ROOT_SUBMIP_CTL`) の切り分け (FVQq との分担で Gw2y)。
