@@ -458,7 +458,7 @@ pub(crate) fn deduce_part(p: &MipProblem, part: &Part, lo: &[f64], up: &[f64], u
             // 覆い: Q のどれか 1 文字は真
             if left.len() == 1 {
                 set_lit(&mut out, left[0], true);
-            } else {
+            } else if !implied_cover(p, &left, lo, up) {
                 out.cover.push(qi);
             }
             // 行から作ったクリーク: 行の Q 以外の自由な列は 0
@@ -477,6 +477,37 @@ pub(crate) fn deduce_part(p: &MipProblem, part: &Part, lo: &[f64], up: &[f64], u
     out.fix1.sort_unstable();
     out.fix1.dedup();
     Some(out)
+}
+
+/// 文字 `left` (どれか 1 つは真) の覆いが、すでにある行から出るか: `left` の最初の列を含む行で、係数が正で同じ a の
+/// 自由な列がすべて `left` の (補変数でない) 文字の列で、固定された列を除いた左辺の下限が a 以上のもの。
+/// 再スタートで等式にして渡した覆いを、次の求解で覆いと数え直さない (数え直すと再スタートが毎回起きる。pigeon で 4 回)
+fn implied_cover(p: &MipProblem, left: &[u32], lo: &[f64], up: &[f64]) -> bool {
+    if left.iter().any(|&l| l & 1 == 1) {
+        return false;
+    }
+    let j0 = (left[0] / 2) as usize;
+    'row: for &(i, a) in &p.cols[j0] {
+        if a <= 0.0 || !p.row_lo[i].is_finite() {
+            continue;
+        }
+        let mut rest = p.row_lo[i];
+        let mut nfree = 0usize;
+        for &(k, b) in &p.rows[i] {
+            if lo[k] == up[k] {
+                rest -= b * lo[k];
+                continue;
+            }
+            if (b - a).abs() > 1e-12 * a || !left.contains(&(2 * k as u32)) {
+                continue 'row;
+            }
+            nfree += 1;
+        }
+        if nfree > 0 && rest >= a - 1e-9 * (1.0 + a) {
+            return true;
+        }
+    }
+    false
 }
 
 /// ノードの伝播の回数・刈ったノード・固定した列の数 (全スレッドの合計、表示用)
