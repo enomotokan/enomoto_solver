@@ -1,31 +1,70 @@
-# fuzz_subouter.sh 1 (版 b70b20a49a、ENOMOTO_MIP_SUBOUTER=1) のまとめ
+# fuzz_subouter.sh (ENOMOTO_MIP_SUBOUTER=1) のまとめ
+# 直した版 (31bdae6f8、ROOTLPP の状態などの退避を入れた後): 1T・4T とも 15 本すべて誤答 0
+
+## 4T
+== fuzz_tiny (t4): benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0
+bad 0 of 400 time 4.3 (strict 9: 値の一致だけの以前の判定)
+== fuzz_highs (t4): scripts/mip_fuzz_vs_highs.py 300 0
+bad 0 of 300 time 7.3
+== fuzz_objint (t4): analysis/objint_20261112/fuzz_objint.py 1000 0
+bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 25 new step 110 new step and nodes>0 0 c range with width 25 c and nodes>0 0 time 75.2
+== fuzz_slack (t4): analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 0
+done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+== fuzz_tiny2 (t4): benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 1000
+bad 0 of 400 time 10.6 (strict 12: 値の一致だけの以前の判定)
+== fuzz_objint2 (t4): analysis/objint_20261112/fuzz_objint.py 1000 5000
+bad 0 of 1000 status {'optimal': 971, 'infeasible': 29} with nodes>0 36 new step 101 new step and nodes>0 1 c range with width 25 c and nodes>0 0 time 130.4
+== fuzz_slack2 (t4): analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 5000
+done 1000 (seeds 5000..5999): mismatches 0, HiGHS statuses {'Infeasible': 655, 'Unbounded': 4, 'Primal infeasible or unbounded': 101, 'Optimal': 240}
+== fuzz_bigbound (t4): scripts/mip_fuzz_bigbound.py 1000 0
+bad 0 of 2000 (problems with a 9.2e17 bound 1748 ) time 52.1
+== fuzz_rcbig (t4): analysis/prelcg_20261206/fuzz_rcbig.py 1000 0 big
+bad 0 of 1000 time 19.5
+== fuzz_clique (t4): scripts/mip_fuzz_clique.py 500 0
+bad 0 of 500 time 22.0
+== fuzz_fixed_charge (t4): scripts/mip_fuzz_fixed_charge.py 500 0
+bad 0 of 500 {'optimal': 363, 'infeasible': 137} time 9.6
+== fuzz_genlazy (t4): scripts/mip_fuzz_genlazy.py 500 0
+bad 0 of 500 time 32.2
+== fuzz_symmetric (t4): scripts/mip_fuzz_symmetric.py 200 0
+bad 0 of 200 time 8.0
+== fuzz_components (t4): scripts/mip_fuzz_components.py 200 0
+bad 0 of 200 statuses {'optimal': 150, 'infeasible': 50} time 8.2
+== fuzz_mcf (t4): scripts/mip_fuzz_mcf.py 200 0
+bad 0 of 200 {'optimal': 189, 'infeasible': 11} time 20.3
+
+## 1T
 == fuzz_tiny (t1): benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0
-bad 0 of 400 time 3.5 (strict 9: 値の一致だけの以前の判定)
+bad 0 of 400 time 3.9 (strict 9: 値の一致だけの以前の判定)
 == fuzz_highs (t1): scripts/mip_fuzz_vs_highs.py 300 0
-bad 0 of 300 time 4.1
+bad 0 of 300 time 5.3
 == fuzz_objint (t1): analysis/objint_20261112/fuzz_objint.py 1000 0
-bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 168 new step 112 new step and nodes>0 3 c range with width 25 c and nodes>0 0 time 59.8
+bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 156 new step 112 new step and nodes>0 2 c range with width 25 c and nodes>0 0 time 63.4
 == fuzz_slack (t1): analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 0
 done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
 == fuzz_tiny2 (t1): benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 1000
 bad 0 of 400 time 4.0 (strict 12: 値の一致だけの以前の判定)
 == fuzz_objint2 (t1): analysis/objint_20261112/fuzz_objint.py 1000 5000
-bad 0 of 1000 status {'optimal': 971, 'infeasible': 29} with nodes>0 183 new step 102 new step and nodes>0 3 c range with width 25 c and nodes>0 0 time 61.9
+bad 0 of 1000 status {'optimal': 971, 'infeasible': 29} with nodes>0 186 new step 103 new step and nodes>0 4 c range with width 25 c and nodes>0 0 time 62.2
 == fuzz_slack2 (t1): analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 5000
 done 1000 (seeds 5000..5999): mismatches 0, HiGHS statuses {'Infeasible': 655, 'Unbounded': 4, 'Primal infeasible or unbounded': 101, 'Optimal': 240}
 == fuzz_bigbound (t1): scripts/mip_fuzz_bigbound.py 1000 0
-bad 0 of 2000 (problems with a 9.2e17 bound 1748 ) time 43.4
+bad 0 of 2000 (problems with a 9.2e17 bound 1748 ) time 34.3
 == fuzz_rcbig (t1): analysis/prelcg_20261206/fuzz_rcbig.py 1000 0 big
-bad 0 of 1000 time 16.0
+bad 0 of 1000 time 15.2
 == fuzz_clique (t1): scripts/mip_fuzz_clique.py 500 0
 bad 0 of 500 time 17.2
 == fuzz_fixed_charge (t1): scripts/mip_fuzz_fixed_charge.py 500 0
-bad 0 of 500 {'optimal': 363, 'infeasible': 137} time 10.3
+bad 0 of 500 {'optimal': 363, 'infeasible': 137} time 7.7
 == fuzz_genlazy (t1): scripts/mip_fuzz_genlazy.py 500 0
-bad 0 of 500 time 21.4
+bad 0 of 500 time 19.8
 == fuzz_symmetric (t1): scripts/mip_fuzz_symmetric.py 200 0
-bad 0 of 200 time 3.4
+bad 0 of 200 time 2.9
 == fuzz_components (t1): scripts/mip_fuzz_components.py 200 0
-bad 0 of 200 statuses {'optimal': 150, 'infeasible': 50} time 7.6
+bad 0 of 200 statuses {'optimal': 150, 'infeasible': 50} time 6.7
 == fuzz_mcf (t1): scripts/mip_fuzz_mcf.py 200 0
-bad 0 of 200 {'optimal': 189, 'infeasible': 11} time 18.8
+bad 0 of 200 {'optimal': 189, 'infeasible': 11} time 18.4
+
+# 前の版 (b70b20a49a) の 4T: fuzz_objint で誤答 1 (種 125、最大化、最適 -232 に -236。ROOTLPP の状態がサブ MIP と混ざった形、hsfast.md 12.1)
+== fuzz_objint (t4): analysis/objint_20261112/fuzz_objint.py 1000 0
+bad 1 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 21 new step 110 new step and nodes>0 0 c range with width 25 c and nodes>0 0 time 75.3
