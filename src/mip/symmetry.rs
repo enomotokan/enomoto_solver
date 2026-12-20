@@ -2125,6 +2125,71 @@ impl ColGroup {
     }
 }
 
+/// 試作 `ENOMOTO_MIP_ORBGRP_SPLIT` (案 A、既定は切): [`find_orbitopes_grp`] で、入れ替えが動かす行の外の列を長さ s の行に分ける
+fn orbgrp_split() -> bool {
+    env_str!("ENOMOTO_MIP_ORBGRP_SPLIT").is_some_and(|v| v != "0" && v != "off")
+}
+
+/// 試作 `ENOMOTO_MIP_ORBGRP_LAZYK` (案 B、既定は切): [`find_orbitopes_grp`] で核の元を最初は探さず、要るときだけ群を作り直して探す。
+/// 核の元を探す試みのたびに問題全体の置換 (列数 n) を作るので、s 32・n 5024 (neos-826650) では手間の大半がここにかかっていた。
+/// 核を探さない形の手間の上限は `ENOMOTO_T_MIP_ORBGRP_WORK_LAZYK` (既定 2e9。neos-826650 で 1.6 秒ほど)
+pub(crate) fn orbgrp_lazyk() -> bool {
+    env_str!("ENOMOTO_MIP_ORBGRP_LAZYK").is_some_and(|v| v != "0" && v != "off")
+}
+
+/// [`orbgrp_split`]: 入れ替え `fs[c]` (列 c と c+1) が動かす `outside` の列を、長さ s の行 (行の上で `fs[c]` が位置 c と c+1 だけを入れ替える) に分ける。
+/// 動く列の全部を分けられれば行を返す (動かない列は行にしない)。分けられない列があれば `None`
+fn split_outside(fs: &[Vec<usize>], outside: &[usize], s: usize, work: &mut u64) -> Option<Vec<Vec<usize>>> {
+    let out: std::collections::HashSet<usize> = outside.iter().copied().collect();
+    let mut done: std::collections::HashSet<usize> = std::collections::HashSet::new();
+    let mut lines = Vec::new();
+    for &x in outside {
+        if done.contains(&x) || fs.iter().all(|f| f[x] == x) {
+            continue;
+        }
+        // 入れ替えの作用での x の軌道
+        let mut orb = vec![x];
+        let mut seen: std::collections::HashSet<usize> = std::collections::HashSet::from([x]);
+        let mut i = 0;
+        while i < orb.len() {
+            let y = orb[i];
+            i += 1;
+            for f in fs {
+                *work += 1;
+                if seen.insert(f[y]) {
+                    if !out.contains(&f[y]) || orb.len() >= s {
+                        return None;
+                    }
+                    orb.push(f[y]);
+                }
+            }
+        }
+        if orb.len() != s {
+            return None;
+        }
+        // 位置 0: fs[0] だけが動かす列
+        let p0 = orb.iter().copied().find(|&y| fs[0][y] != y && fs.iter().skip(1).all(|f| f[y] == y))?;
+        let mut line = vec![p0];
+        for f in fs {
+            let y = f[*line.last().unwrap()];
+            line.push(y);
+        }
+        line.truncate(s);
+        // 行の上で fs[c] が位置 c と c+1 だけを入れ替えるか
+        for (c, f) in fs.iter().enumerate() {
+            for d in 0..s {
+                *work += 1;
+                if f[line[d]] != line[if d == c { c + 1 } else if d == c + 1 { c } else { d }] {
+                    return None;
+                }
+            }
+        }
+        done.extend(line.iter().copied());
+        lines.push(line);
+    }
+    Some(lines)
+}
+
 /// `f` に、`kernel` の生む群の元 k を後ろから掛けた f∘k で、`outside` の列を全て動かさないものを探す (行の外の列への働きだけで幅優先、高々 4096 通り)。
 fn fix_outside(f: Vec<usize>, kernel: &[Vec<usize>], outside: &[usize], work: &mut u64) -> Option<Vec<usize>> {
     if kernel.is_empty() {
@@ -2332,7 +2397,7 @@ pub fn find_orbitopes_grp(p: &MipProblem, sym: &Symmetry, used: &[bool], work_ca
                 (o0.iter().map(|&j| pos0[&g[j]] as u16).collect(), std::rc::Rc::new(g.clone()))
             })
             .collect();
-        let Some(mut cg) = ColGroup::new(s, cgens, work_cap.saturating_sub(work), !outside.is_empty()) else {
+        let Some(mut cg) = ColGroup::new(s, cgens, work_cap.saturating_sub(work), !outside.is_empty() && !orbgrp_lazyk()) else {
             if dbg {
                 eprintln!("SYM ORBGRP reject: {} gens, s {s}: Schreier-Sims over the work cap", gens.len());
             }
@@ -2347,7 +2412,8 @@ pub fn find_orbitopes_grp(p: &MipProblem, sym: &Symmetry, used: &[bool], work_ca
             }
             continue;
         }
-        let mut swaps = Vec::with_capacity(s - 1);
+        // 隣の列の入れ替えを実現する全体の置換を先に全部作る (試作 `ENOMOTO_MIP_ORBGRP_SPLIT` で行の外の列を行に分けるため)
+        let mut fs: Vec<Vec<usize>> = Vec::with_capacity(s - 1);
         for c in 0..s - 1 {
             let mut t: Vec<u16> = (0..s as u16).collect();
             t.swap(c, c + 1);
@@ -2360,6 +2426,44 @@ pub fn find_orbitopes_grp(p: &MipProblem, sym: &Symmetry, used: &[bool], work_ca
                 }
                 continue 'comp;
             }
+            fs.push(f);
+        }
+        // 試作 `ENOMOTO_MIP_ORBGRP_SPLIT` (案 A、既定は切、analysis/slow_coll_20261219/neos-826650.md): 入れ替えが行の外の整数列を動かすとき、
+        // 動く列を入れ替えの作用で長さ s の行に分けられれば (各行の上で入れ替え c がちょうど列 c と c+1 を入れ替える)、その行を行列に足す
+        // (neos-826650: 大きさ 64 の軌道が 32 ずつの 2 行に分かれる)。分けられなければ前の形 (核の元で動きを消す・捨てる) に戻る
+        if orbgrp_split() && outside.iter().any(|&j| fs.iter().any(|f| f[j] != j)) {
+            if let Some(lines) = split_outside(&fs, &outside, s, &mut work) {
+                if dbg {
+                    eprintln!("SYM ORBGRP split: {} columns outside the matrix into {} rows of {s}", lines.len() * s, lines.len());
+                }
+                let inl: std::collections::HashSet<usize> = lines.iter().flatten().copied().collect();
+                outside.retain(|j| !inl.contains(j));
+                mat.extend(lines);
+            } else if dbg {
+                eprintln!("SYM ORBGRP split: failed ({}x{s})", mat.len());
+            }
+        }
+        // 試作 `ENOMOTO_MIP_ORBGRP_LAZYK` (案 B): 核の元は、入れ替えが行の外の列を動かすときだけ、群を作り直して探す
+        if !cg.want_kernel && outside.iter().any(|&j| fs.iter().any(|f| f[j] != j)) {
+            let cgens: Vec<(Vec<u16>, std::rc::Rc<Vec<usize>>)> = gens
+                .iter()
+                .map(|&k| {
+                    let g = &sym.generators[k];
+                    (o0.iter().map(|&j| pos0[&g[j]] as u16).collect(), std::rc::Rc::new(g.clone()))
+                })
+                .collect();
+            let Some(cg2) = ColGroup::new(s, cgens, work_cap.saturating_sub(work), true) else {
+                if dbg {
+                    eprintln!("SYM ORBGRP reject: {} gens, s {s}: Schreier-Sims with the kernel over the work cap", gens.len());
+                }
+                work = work_cap + 1;
+                continue;
+            };
+            work += cg2.work;
+            cg = cg2;
+        }
+        let mut swaps = Vec::with_capacity(s - 1);
+        for (c, f) in fs.into_iter().enumerate() {
             // 行の外の整数列は動かさない (動かすと、それへの分枝で道の領域が列の入れ替えで閉じない)。動かすなら、列に恒等に働く元
             // (`cg.kernel` の生む群) を後ろから掛けて、行の外の動きを消せるか幅優先で探す (行の上の働きは変わらない)
             let f = if outside.iter().any(|&j| f[j] != j) { fix_outside(f, &cg.kernel, &outside, &mut work).unwrap_or_default() } else { f };

@@ -216,3 +216,26 @@ wachplan 4T、先端 bfc916129 + w (`runs_rr2w_4t.jsonl`・`runs_rr2w2_4t.jsonl`
   4T で w 12 問 (多くは 1〜3 秒の問題。遅いのは timtab1 18.2→26.4、fiber 0.5→1.8、p0201 0.9→2.6、速いのは pk1 26.9→20.0、neos8 8.1→4.8)・
   wf 5 問 (mas76 13.0→9.6、rout 5.1→3.7 など、遅いのは p200x1188c 1.9→2.6 だけ)。
 - どちらも P58 ではほぼ中立 (ゆらぎの内)。`wf` は 4T でやや良い。`f` を戻すかは利用者の判断。
+
+### 7.4 `wf` の 600 秒の確かめ (利用者の判断「600 秒で確かめてから既定化を決める」)
+
+P58 種 1、600 秒、build ce58e47ff、腕は `wf` (ROOTRESTART2=mew + TREEEFF=rpshgf) と既定 (`plan_w600.py`・`shards_w600.json`)。
+1T は Ei45 (`p58w600_s0.jsonl`)、4T は FMc3 が別の台で (`p58w600_s1.jsonl`)。
+
+| | 幾何平均 wf/既定 | 解けた数 wf・既定 | 1.3 倍を超えた問題 |
+|---|---|---|---|
+| 1T | 0.990 | 49・49 | graph20-20-1rand 5.8→4.0、neos-911970 147.3→385.7 (ノード 55109→135365) |
+| 4T | 1.005 | 53・52 | wf だけ解けた gen-ip002 (549.8 秒)。速い gen-ip054 380.7→169.3、noswot 13.6→6.5。遅い neos-1456979 223.7→490.8、supportcase26 355.5→516.2、30n20b8 28.3→45.8 |
+
+- 目的値の食い違い・落ちた回はなし。
+- 誤答の確かめ (build 9bf50bc08): fuzz 16 本 (`fuzz_wf.sh`) は 1T・4T とも全部 rc=0 (`fuzz_wf_t1.out`・`fuzz_wf_t4.out`)。
+  check_default (analysis/protoscreen_20261124) は既定・wf とも 6 問すべて基準と一致 (wf は 6 問の道筋を変えない)。
+- まとめ: 600 秒でも P58 ではほぼ中立 (4T で 1 問多く解ける)、wachplan 4T は 0/3 → 4/4 (7.2 節)。既定化するかは利用者の判断。
+
+### 7.5 既定化 (2026-12-20、利用者の判断・HEAD5 の依頼)
+
+`ENOMOTO_MIP_ROOTRESTART2` の既定を `me` → `mew`、`ENOMOTO_MIP_TREEEFF` の既定を `rpshg` → `rpshgf` にした (docs/improvement_history.md の同じ日の項)。
+- check_default: 新しい既定で 6 問とも基準と一致 (前の形の `me`・`rpshg` でも一致、基準は書き直していない)。
+- fuzz 一式 (`fuzz_def.sh` = analysis/default3_20261220/fuzz.sh の写し、印なしの既定、本当の 1T・4T): 1T・4T とも 12 本すべて bad 0 (`fuzz_def_t1.out`・`fuzz_def_t4.out`)。
+- cargo test は push_checked で通した。
+- FcsJ (gaula の試作 `TRGCUT`、再スタートを続けたい側) に知らせた。
