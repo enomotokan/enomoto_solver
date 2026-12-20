@@ -334,7 +334,8 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
     // `ENOMOTO_MIP_SUBCOMP=2` (試作): 外側の問題そのものが成分に分かれて解かれているとき (uccase8 など) も、その成分の中の
     // サブ MIP を分ける (`1` は成分の求解の中のサブ MIP では分けない)。止めるのは成分の求解そのもの (入れ子の深さが同じ) だけ
     let sub_in_child = sub_ok && env_str!("ENOMOTO_MIP_SUBCOMP").is_some_and(|v| v == "2");
-    let blocked_by_child = if sub_in_child { child_blocks_subcomp2() } else { in_child() };
+    // 試作 `ENOMOTO_MIP_SUBOUTER` (hsfast.md の 12 節): 外側の形で解く根のサブ MIP も、`2` と同じ規則で成分の中でも分ける
+    let blocked_by_child = if sub_in_child || params.sub_outer { child_blocks_subcomp2() } else { in_child() };
     if !on() || blocked_by_child || (params.submip && !sub_ok) || params.restarts > 0 {
         return None;
     }

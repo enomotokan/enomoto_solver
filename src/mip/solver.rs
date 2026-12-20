@@ -29,6 +29,10 @@ pub(crate) mod genlazy;
 #[path = "tcutlazy.rs"]
 pub(crate) mod tcutlazy;
 
+/// 試作 `ENOMOTO_MIP_ROOTRECUT` (木が進んだら、カットプールで根の LP を取り直して根の界・大域の固定・捨てない行にする)
+#[path = "rootrecut.rs"]
+pub(crate) mod rootrecut;
+
 /// 証明 `sum a_j x_j` の境界 `lo`/`up` での最小活動量 (有限部分, 無限の項の数) と `max_j |a_j| (u_j - l_j)`
 /// (余裕がこれ以上ならどの境界も締まらない。境界は締まるだけなので以後も上界)。
 fn proof_min_activity(coefs: &[(usize, f64)], lo: &[f64], up: &[f64]) -> (f64, u32, f64) {
@@ -123,6 +127,9 @@ pub struct MipParams {
     pub seed: u64,
     /// 元の問題の空間で暫定解を確かめる鎖の番号 ([`super::origchk`]、0 なら確かめない)。外側の求解で振り、再スタート・スレッドへは写しで渡る
     pub chain_id: u64,
+    /// 試作 `ENOMOTO_MIP_SUBOUTER` (既定は切、analysis/slow_coll_20261219/hsfast.md の 12 節): 外側の根の RENS・RINS のサブ MIP を、
+    /// `submip` を偽にして外側の求解と同じ形で解いているか。成果連動の打ち切り ([`ROOT_SUBMIP_CTL`]) はこの印でも受け取る
+    pub sub_outer: bool,
 }
 
 /// 種の既定値: 環境変数 `ENOMOTO_T_MIP_SEED` (計測の台本用) の値、なければ 0
@@ -151,6 +158,7 @@ impl MipParams {
             tl_base: f64::NAN,
             seed,
             chain_id: 0,
+            sub_outer: false,
         }
     }
 
@@ -466,7 +474,7 @@ fn light_root_heur(name: &str) -> bool {
 
 impl Default for MipParams {
     fn default() -> Self {
-        MipParams { time_limit: f64::INFINITY, node_limit: u64::MAX, rel_gap: 0.0, abs_gap: 0.0, verbose: false, submip: false, cutoff: f64::INFINITY, restarts: 0, skip_heurs: 0, threads: 1, distinguish: false, fc_submip: false, tl_base: f64::NAN, seed: default_seed(), chain_id: 0 }
+        MipParams { time_limit: f64::INFINITY, node_limit: u64::MAX, rel_gap: 0.0, abs_gap: 0.0, verbose: false, submip: false, cutoff: f64::INFINITY, restarts: 0, skip_heurs: 0, threads: 1, distinguish: false, fc_submip: false, tl_base: f64::NAN, seed: default_seed(), chain_id: 0, sub_outer: false }
     }
 }
 
@@ -2135,6 +2143,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) cut_age: Vec<u32>,
     /// 試作 `ENOMOTO_MIP_TCUTLAZY` ([`tcutlazy`]): 木で外したカットの行の控えと数
     pub(super) tcl: tcutlazy::TcutLazy,
+    /// 試作 `ENOMOTO_MIP_ROOTRECUT` ([`rootrecut`]): 根の取り直しの状態と数
+    pub(super) rrc: rootrecut::RootRecut,
     /// LP のカットの行の番号 (追加順に振る、行を消しても変わらない)。`cut_age` と同じ並び。
     pub(super) cut_ids: Vec<u64>,
     pub(super) next_cut_id: u64,
@@ -9448,7 +9458,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         subcap_t1: None,
         subcap_leaves0: None,
         subcap_deferred: std::collections::VecDeque::new(),
-        root_submip: if params.submip { ROOT_SUBMIP_CTL.with(|c| c.borrow_mut().take()) } else { None },
+        root_submip: if params.submip || params.sub_outer { ROOT_SUBMIP_CTL.with(|c| c.borrow_mut().take()) } else { None },
         last_improve_node: None,
         submip_basis: None,
         submip_pc: None,
@@ -9637,6 +9647,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         failed_heurs: 0,
         cut_age: Vec::new(),
         tcl: Default::default(),
+        rrc: Default::default(),
         cut_ids: Vec::new(),
         cut_norm: std::collections::HashMap::new(),
         merged_cuts: std::collections::HashSet::new(),
@@ -21588,7 +21599,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     if pooled.is_some() {
                         self.queue.skip_pop();
                     }
-                    let n = match pinned.or(pooled).or_else(|| match self.dfsbb_kind() {
+                    let mut n = match pinned.or(pooled).or_else(|| match self.dfsbb_kind() {
                         // 試作 `ENOMOTO_MIP_PARORD` の `a`・`e` ([`parord`]): 作業者 0 は大域の下界最小、ほかは推定値だけ
                         2 | 3 if parord('a') && self.pool.is_some() && self.pool_tid == 0 => self.parord_a_pop(),
                         2 | 3 if parord('e') && self.pool.is_some() && self.pool_tid != 0 => self.queue.pop_hgs(u64::MAX),
@@ -21663,6 +21674,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                 }
                             }
                             self.dom.reset_to_root(self.p);
+                        }
+                        // 試作 `ENOMOTO_MIP_ROOTRECUT` ([`rootrecut`]): 根に戻った所で、成果で配った間隔ごとにカットプールで根の LP を取り直す。
+                        // 上がった根の界は取り出したノードの下界の床にもする
+                        if rootrecut::on() && self.pool_tid == 0 && self.snap.is_none() && !self.params.submip {
+                            if let Some(z) = self.rrc_tick() {
+                                n.lower_bound = n.lower_bound.max(z);
+                            }
                         }
                         let mut ok = true;
                         for c in &n.changes {
@@ -25126,6 +25144,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// ([`Self::refresh_obj_lat`]、刈り込みの上限が格子の刻みで下がる)、固定で格子が変わった (刻みが出た・粗くなった・基点が動いた)
     /// なら、同じ被約費用でもう一度固定する。格子は大域的な境界だけで決まり、固定は増える一方で列は有限なので終わる
     pub(super) fn root_redcost_fixing(&mut self) {
+        self.root_redcost_fixing_main();
+        // 試作 `ENOMOTO_MIP_ROOTRECUT` ([`rootrecut`]): 取り直した根の被約費用でも固定する (控えがなければ何もしない)
+        if self.rrc.redcost.is_some() {
+            self.rrc_refix();
+        }
+    }
+
+    fn root_redcost_fixing_main(&mut self) {
         if !objint('r') || self.root_redcost.is_none() {
             return self.root_redcost_fixing_once();
         }
@@ -46195,6 +46221,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if tcutlazy::on() && !self.params.submip {
                 self.tcl_report();
+            }
+            if rootrecut::on() && !self.params.submip && self.snap.is_none() && self.pool_tid == 0 {
+                self.rrc_report();
             }
             if env_str!("ENOMOTO_MIP_NODE_CUT_ADAPT").is_some() || self.tree_sep {
                 eprintln!("MIP: adaptive node cuts: rounds {} effective {} skipped {} (rate {:.3}), node cut secs {:.2}, outcomes cutoff/<0.02/<0.1/<0.3/>=0.3 {:?}, cut nnz {:?} (rows mean {:.1})", self.nca_stats[0], self.nca_stats[1], self.nca_stats[2], self.nca_ema, self.node_cut_secs, self.nca_hist, self.sep.nca_cut_nnz, self.p.rows.iter().map(|r| r.len()).sum::<usize>() as f64 / self.p.m.max(1) as f64);
