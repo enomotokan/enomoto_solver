@@ -220,3 +220,40 @@ HiGHS は同じ 600 秒で、強い分枝に 46360 反復、衝突プール 4378
 - P58 では r は中立で、1T +2.4%・4T -3.3% は種 1 つの幅の中にある。解けた数は変わらず、誤答も crash もない。
 - supportcase20・k16x240b でも、restart の後の根は上がるが、600 秒の界はほぼ変わらない (4.1)。
 - 既定にする理由も、既定にしない理由も弱い。界の伸びが木で決まる問題 (supportcase20) には効かない。既定は切のまま置くのを勧める。
+
+### 4.3 gaula 1T: r と TRGCUT の組み合わせ (900 秒、種 1〜3、先端 bc3e49391)
+
+FcsJ の `ENOMOTO_MIP_TRGCUT=1` ([gaula.md](gaula.md) 7 節) と組み合わせた。既定と TRGCUT 単独の結果は、gaula.md 7 節の表のもの。
+
+| 腕 | 種 1 | 種 2 | 種 3 | 木の restart | 最良解 / 界 |
+|---|---|---|---|---|---|
+| 既定 (gaula.md 7 節) | 時間切れ | 時間切れ | 時間切れ | 1 回 | |
+| TRGCUT=1 (gaula.md 7 節) | 時間切れ | 時間切れ | 時間切れ | 4 回 | |
+| r | 時間切れ (273379 ノード) | 時間切れ (230395) | 時間切れ (260589) | 1 回 | 159 / 151 (3 種とも) |
+| r + TRGCUT=1 | 時間切れ (230742) | 時間切れ (213706) | 時間切れ (199984) | 2〜3 回 | 159 / 151 (3 種とも) |
+
+- r で覚えた根の終わりの行は 338 本。gaula の根はカットで動かない (150.65 のまま) ので、これを戻しても restart の後の根は上がらない。
+- r + TRGCUT では、restart の得の「持ち越すカットの増え」が 332〜459 本に増え、restart が 2〜3 回続いた。
+  - r が根の行を毎回足すぶん、増えが大きく数えられている。
+  - それでも、NODEROWS_ADAPT が木の中のカットを LP から外す (k2 で LP の外から戻すのは 5〜169 本) ので、解けない。
+- どちらの組でも、gaula は解けない。gaula を解くには NODEROWS_ADAPT の側 (gaula.md 2 節の NODEROWS_ADAPT=0 + TREEEFF=rpsh で解ける) を直す必要がある、という FcsJ の見立てと合う。
+
+### 4.4 誤答の確かめ (fuzz・check_default・cargo test)
+
+- fuzz: `analysis/default3_20261220/fuzz.sh` の一式に `EXTRA="ENOMOTO_MIP_RESTART_ROOT_CUTS=r"` を足し、1T・4T で回した (build af04cc098、出力は [../rstroot_20261220/fuzz_r.out](../rstroot_20261220/fuzz_r.out))。
+  - 12 種 × 2 スレッド数の 24 本すべてで bad 0。
+  - tiny の refbad 1 (134 番) は HiGHS の側の誤りで、既定の一式 (default3) にも同じ 1 件がある。
+  - ただし fuzz の問題は小さく、木の中の restart はほとんど起きない (symrestart でも restart 0)。r の道筋を通る回は少なく、確かめとしては弱い。P58 (4.2) の 1T・4T で最適値の食い違いが 0 だったことと合わせて見る。
+- check_default ([../rstroot_20261220/check_default_def.out](../rstroot_20261220/check_default_def.out)・[check_default_r.out](../rstroot_20261220/check_default_r.out))
+  - 既定: 6 問とも基準と一致。
+  - r: 5 問は一致。mik-250-20-75-4 だけノード数が変わる (6101 → 7441)。目的値は同じ。木の restart のある問題なので、行の足し方が変わって道筋が変わるのは想定どおり。
+- cargo test: 既定 (push_checked) と `ENOMOTO_MIP_RESTART_ROOT_CUTS=r` を入れた形の両方で、553 件通過・失敗 0。
+
+### 4.5 まとめ
+
+- r は狙いどおり、restart の後の根を上げる (supportcase20 1T +1159、4T +781、k16x240b +170)。
+- しかし、600 秒の界 (supportcase20・k16x240b) は変わらない。P58 の時間も 1T 1.024・4T 0.967 で、種 1 つの幅の中にある。
+- gaula は、r 単独でも TRGCUT と組み合わせても解けない。
+- 誤答の確かめはすべて通った (fuzz bad 0、P58 の食い違い 0、cargo test 通過)。
+- **勧め: 既定は切のまま。** 既定化するかどうかは、HEAD5 が利用者に尋ねる。
+  - supportcase20 で HiGHS に追いつくには、木の界の伸び (2 節の案 1・3) のほうが要る。

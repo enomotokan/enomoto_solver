@@ -47,6 +47,9 @@ CFGS = {
     "OG": {"ENOMOTO_MIP_OBJPROP_REDO": "g"},
     "B": {"ENOMOTO_MIP_PROPB": "rctl"},
     "OGB": {"ENOMOTO_MIP_OBJPROP_REDO": "g", "ENOMOTO_MIP_PROPB": "rctl"},
+    # 2026-12-20 に g が既定になった後の比べ: G0 = 前の既定 (g なし)、BG0 = B で g なし
+    "G0": {"ENOMOTO_MIP_OBJPROP_REDO": "0"},
+    "BG0": {"ENOMOTO_MIP_OBJPROP_REDO": "0", "ENOMOTO_MIP_PROPB": "rctl"},
     # LCGLEAFLEN の後退 (app1-2 の根の LP 130 秒) を避けるときの両腕
     "D0": {"ENOMOTO_MIP_LCGLEAFLEN": "0"},
     "S0": {"ENOMOTO_MIP_PROPROW": "s", "ENOMOTO_MIP_LCGLEAFLEN": "0"},
