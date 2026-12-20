@@ -50,3 +50,10 @@
   - gen-ip002 は 1T では両腕とも時間切れで、D の 4T の 403.9 秒も 600 秒の境に近い。ran14x18-disj-8 の 593.8 秒は境そのもの。どちらも 1 種だけでは揺れと区別しにくい。
 - まとめ: 1T は中立 (+0.8%、区間は 0 をまたぐ)。4T は +4.1% 遅いが区間は 0 をまたぎ、大きい差の多くは u の効かない問題の揺れ。4T で解けた数が 2 減ったのは、どちらも 600 秒の境の近くの問題。
   前の判定 (2 節、binkar10_1 が 1.5〜1.6 倍遅い) は今回は出ていない (1T 11.0 → 12.0 秒、4T 8.9 → 8.0 秒)。
+
+## 5. fuzz と check_default (`STALL_SCALE=u`、先端 53e6f976be で build)
+
+- fuzz: `bash analysis/stallscale_20261220/fuzz_ss.sh 1` と `... 4` (fuzz_subcomp.sh の写しで、SUBCOMP の代わりに `ENOMOTO_MIP_STALL_SCALE=u`)。
+  - 1T・4T とも 15 本すべて bad 0 (fuzz_slack・fuzz_slack2 は mismatches 0)。fuzz_tiny・fuzz_tiny2 の refbad 1 は前からの基準側の件。
+- check_default: `python analysis/protoscreen_20261124/check_default.py ENOMOTO_MIP_STALL_SCALE=u` で 6 問とも基準と一致 (6 問は offset が 0 か効かず、道筋が変わらない)。
+- 正しさの面の問題はない。速さは 4 節のとおり 1T 中立・4T は区間が 0 をまたぐ +4.1%。
