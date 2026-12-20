@@ -12,7 +12,7 @@
 //!   得。効いていない方が多い行は残すと LP が太るだけ (NODEROWS_ADAPT・年齢で外す方が得)。境目は「どちらが多いか」の 1/2 で、
 //!   見たノードが少ないうちは信頼限界が下がるので、回数を決め打ちせずに見た数に応じて慎重になる (全て効いていても 4 ノード要る)。
 //! - 格上げの前の確かめ (候補ごとに一度だけ。通らなければ以後は見ない):
-//!   1. 大域のカットプールにある行だけ (局所カット・LP にだけある行は除く)。プールの鍵 ([`super::separation::pool_key`]) で探す。
+//!   1. 大域のカットプールにある行だけ (局所カット・LP にだけある行は除く)。プールの鍵 ([`crate::mip::separation::pool_key`]) で探す。
 //!   2. knowscope の印: プールのそのカットの印 `pool_u` (成り立つのはその値より良い解) が今の刈りの上限以上 (木がまだ探す解の全てで
 //!      成り立つ) であること。格上げした行の印は控え (`u`) に残す。再スタートで行を持ち越すときの印 (`know_cut_u`) はプールの印、
 //!      プールから追い出されていれば今の刈りの上限 (印より小さいので安全側) になる。
@@ -59,7 +59,7 @@ fn wilson_lo(t: u32, n: u32) -> f64 {
 
 impl<'a, L: MipLp> Solver<'a, L> {
     /// [`Self::age_cuts`] から呼ぶ: 張り付きを数え、判定を満たした行を確かめて格上げする
-    pub(super) fn tcp_observe(&mut self) {
+    pub(crate) fn tcp_observe(&mut self) {
         if !on() || self.params.submip || self.nodes == 0 {
             return;
         }
@@ -137,10 +137,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return;
         }
         // 1. 大域のカットプールにあるか (LP の行の並びのままの鍵、並べ替えた鍵、プールを並べ替えて作り直した表の順に探す)
-        let mut k = self.cut_pool_keys.get(&super::separation::pool_key(&r, rhs)).copied();
+        let mut k = self.cut_pool_keys.get(&crate::mip::separation::pool_key(&r, rhs)).copied();
         if k.is_none() {
             r.sort_by_key(|&(j, _)| j);
-            let key = super::separation::pool_key(&r, rhs);
+            let key = crate::mip::separation::pool_key(&r, rhs);
             k = self.cut_pool_keys.get(&key).copied();
             if k.is_none() {
                 let sig = (self.cut_pool.len(), self.cut_pool_nnz);
@@ -149,7 +149,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     for q in 0..self.cut_pool.len() {
                         let mut c = self.cut_pool[q].0.to_vec();
                         c.sort_by_key(|&(j, _)| j);
-                        m.insert(super::separation::pool_key(&c, self.cut_pool[q].1), q);
+                        m.insert(crate::mip::separation::pool_key(&c, self.cut_pool[q].1), q);
                     }
                     self.tcp.sorted_keys = Some((m, sig));
                     self.tcp.stats[7] += 1.0;
