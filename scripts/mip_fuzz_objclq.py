@@ -5,7 +5,8 @@ HiGHS と最適値を突き合わせる (python scripts/mip_fuzz_objclq.py 問�
 - ときどき混ぜる形: y を作らず費用を δ に直に置く、重みの違い、費用が正の列、y_i ≥ y_j の順の行、置けない (上限 0) の列、
   1 台の機械の順序の big-M (開始時刻 s_i、順の 0-1 列 ℓ_ij、s_i + p_i ≤ s_j + M (1 − ℓ_ij)、ℓ_ij + ℓ_ji ≥ y_i + y_j − 1、s_i + p_i ≤ H + M (1 − y_i))、
   積む数の下限 (実行不能も混ざる)。
-比較は相対ギャップ 1e-9。印は環境変数で渡す (例: ENOMOTO_MIP_OBJCLQ=1 ENOMOTO_MIP_SMSRESTART=1 ENOMOTO_MIP_THREADS=4)。"""
+比較は相対ギャップ 1e-9。印は環境変数で渡す (例: ENOMOTO_MIP_OBJCLQ=1 ENOMOTO_MIP_SMSRESTART=1 ENOMOTO_MIP_THREADS=4。`g`・`n` の確かめは ENOMOTO_MIP_OBJCLQ=gn)。
+0-1 列の一部を 1 - x に置き換えた問題も混ぜる (費用が正の列・補変数の文字のクリーク)。"""
 import os, random, sys, time
 import highspy
 from enomoto_solver import Model
@@ -74,6 +75,18 @@ def gen(seed):
         # 積む数の下限 (実行不能も混ざる)
         cols = [y[i] for i in y] if not noy else [d[key] for key in d]
         row([(j, 1.0) for j in cols], float(g.randint(1, ni)), inf)
+    if g.random() < 0.4:
+        # 0-1 列の一部を x' = 1 - x に置き換える (費用が正の列と補変数の文字のクリーク: `ENOMOTO_MIP_OBJCLQ` の `g` の向きの確かめ)。
+        # 目的の定数項は両方のソルバーで同じだけずれるので足さない
+        flip = {j for j in range(len(lo)) if it[j] and lo[j] >= 0.0 and up[j] <= 1.0 and g.random() < 0.5}
+        for j in flip:
+            lo[j], up[j] = 1.0 - up[j], 1.0 - lo[j]
+            c[j] = -c[j]
+        for r in range(len(rows)):
+            sh = sum(a for j, a in rows[r] if j in flip)
+            rows[r] = [(j, -a if j in flip else a) for j, a in rows[r]]
+            rlo[r] -= sh
+            rup[r] -= sh
     return lo, up, c, it, rows, rlo, rup
 
 
