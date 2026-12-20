@@ -12,6 +12,18 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "census.jsonl")
 rows = [json.loads(l) for l in open(path)]
+# 閉じた双子の hash の不具合 (8ee14e09b、3a8505993 で直す) の前に数えた問題は、census_twin.jsonl の数え直しで置き換える
+tw_path = os.path.join(os.path.dirname(path), "census_twin.jsonl")
+twin = {}
+if os.path.exists(tw_path):
+    for l in open(tw_path):
+        r = json.loads(l)
+        if r.get("tab"):
+            twin[r["problem"]] = r["tab"]
+for r in rows:
+    if r["problem"] in twin:
+        r["tab"] = twin[r["problem"]]
+print(f"双子の数え直しで置き換えた問題 {sum(1 for r in rows if r['problem'] in twin)}")
 
 root_lp = {}
 rp = os.path.join(HERE, "..", "lpstrong_20261218", "res240_all.jsonl")
@@ -75,6 +87,10 @@ for s in ("p58", "rel240", "coll"):
     print(f"  行の形で持つ問題 {sum(1 for x in xs if x['crows'])}  行数 {sum(x['crows'] for x in xs)}")
     print(f"  双子 (開) のある問題 {sum(1 for x in xs if x['twin_o_groups'])}"
           f"  (閉) {sum(1 for x in xs if x['twin_c_groups'])}")
+    print(f"  切り捨てた対 (上限に当たる行のうち丸ごとのクリークでないもの) {sum(x['cap_lost_partial'] for x in xs):,}")
+    print(f"  メモリ (隣の並び 2*辺*4B) の合計 {sum(x['edges'] for x in xs)*8/2**20:.0f}MB  最大 {max(x['edges'] for x in xs)*8/2**20:.0f}MB"
+          f"  表 (文字の数*4B*2) の合計 {sum(x['tab_lits'] for x in xs)*8/2**20:.0f}MB")
+    print(f"  辺 > 行の対 (行から来ない辺が多い) の問題 {sum(1 for x in xs if x['edges'] > x['row_pairs'])}")
     print(f"  作る時間の合計 {sum(x['build_s'] for x in xs):.2f}s  根まで {sum(x['t_main'] for x in xs):.1f}s")
 
 def show(title, xs, n=30):

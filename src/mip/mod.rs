@@ -901,6 +901,19 @@ pub(crate) fn trace_inc_comp(constant: f64, rep: Option<Vec<usize>>) {
     }
 }
 
+/// サブ MIP の中の成分分解 (`ENOMOTO_MIP_SUBCOMP`・`ENOMOTO_MIP_SUBOUTER`) の間、外側の成分の表を退避する (終わりに
+/// [`trace_inc_comp_restore`] で戻す。退避しないと、外側が成分に分かれている問題 (uccase8) で外側の表を上書きして最後に消す)
+pub(crate) fn trace_inc_comp_take() -> Option<CompTrace> {
+    INC_TRACE.lock().ok().and_then(|mut s| s.comp.take())
+}
+
+/// [`trace_inc_comp_take`] で退避した表を戻す
+pub(crate) fn trace_inc_comp_restore(c: Option<CompTrace>) {
+    if let Ok(mut s) = INC_TRACE.lock() {
+        s.comp = c;
+    }
+}
+
 /// 今解いている成分 ([`trace_inc_comp`] の中。`usize::MAX` で受け取らない)
 pub(crate) fn trace_inc_cur(c: usize) {
     if let Ok(mut s) = INC_TRACE.lock() {
@@ -4308,7 +4321,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     // 空間に戻して外側の答えの候補と打ち切り値にする (下の `tpre_orig`。neos-4532248-waihi 1T: PRECHAIN L の FJ + Local-MIP が 7 秒で 102.2 を
     // 見つけたが、後の前処理で外れて捨てられ、前処理の LCG の 643.2 が開始解になり、600 秒で 628.2 を返していた。analysis/lockfill_20261213 7 節)
     let mut prechain_orig: Option<Vec<f64>> = None;
-    // `ENOMOTO_MIP_PRE1T_INFFIRST=p` (2026-12-20 から既定、[`prechain::pre1t_at_presolve_end`]): 1 スレッドの FJ を前処理の後に回す
+    // `ENOMOTO_MIP_PRE1T_INFFIRST=p`・`po` (2026-12-20 から既定、今の既定は `po`、[`prechain::pre1t_at_presolve_end`]): 1 スレッドの FJ を前処理の後に回す
     if let Some(Presolved::Reduced { prob, .. }) = &presolved {
         if hnf_subst_map.is_empty() && outer_solve(&params) {
             prechain::pre1t_at_presolve_end(prob);

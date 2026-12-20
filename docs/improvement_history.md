@@ -14381,3 +14381,26 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - 狙いの fuzz (`scripts/mip_fuzz_objclq.py` 300 問、印なしの既定): 1T・4T とも bad 0 (`fuzz_default_objclq_t1.out`・`_t4.out`)。
   - cargo test は push_checked で通した。
 - 戻すとき: `ENOMOTO_MIP_OBJCLQ=0`・`ENOMOTO_MIP_SMSRESTART=0` (どちらか 1 つだけでも戻せる)。
+
+## 2026-12-20: 暫定解が良くなったときの大域の伝播 `g` を既定に (`ENOMOTO_MIP_OBJPROP_REDO` を `g` に。利用者の承認・HEAD5 の依頼)
+
+記録: analysis/slow240e_20261219/deep2.md 9・10 節。
+- `ENOMOTO_MIP_OBJPROP_REDO` (`src/mip/solver.rs` の `objprop_redo`): 既定 切 → `g`。暫定解が良くなるたびに、根の被約費用の固定のかけ直しと一緒に、大域の境界で目的の行と行を伝播して整数列を締める (`global_obj_prop_ex`)。
+  前は、行の伝播で締めた境界は木が根に戻ったときにしか大域に入らなかった (`GLOBALFIX b`)。
+- 根拠 (10 節、版 9ecf08509): P58 600 秒・種 1 で g/前の時間比は 1T 0.972 (0.916–1.031、解けた数 49/49)・4T 1.005 (0.968–1.042、53/53)。
+  neos-4413714-turia 4T は種 1〜3 とも解ける (158.7・226.6・179.8 秒。前の既定は 3 種とも時間切れ)。
+- 確かめ: check_default は 6 問とも基準と一致 (`=0` でも一致、基準は書き直していない)。fuzz 一式 (`analysis/slow240e_20261219/fuzz_def.sh`、印なしの既定、本当の 1T・4T、`fuzz_def.out`) は 1T・4T とも 12 本すべて bad 0 (tiny の REFBAD 134 は既知の HiGHS 側)。
+  試作のときの fuzz (`fuzz_og.sh`、1T・4T・symrestart) もすべて bad 0。cargo test は push_checked で通した。
+- 戻すとき: `ENOMOTO_MIP_OBJPROP_REDO=0` (`p` を与えると `p` だけになる。両方は `gp`)。
+
+## 2026-12-20: 前処理の後に回す 1 スレッドの FJ を、前処理の最初の LCG の回の時点の問題で回す (`ENOMOTO_MIP_PRE1T_INFFIRST` の既定を `p` から `po` に、`=p` で前の形。利用者の承認・HEAD5 の依頼)
+
+記録: analysis/pre1tfj_infeas_20261220/README.md 5 節。`src/mip/prechain.rs` の `pre1t_orig_on`。
+- 前処理の最初の LCG の回の時点の問題 (`p` より前の既定で FJ を回していた問題) を写して取っておき、前処理で実行不能と分からなければそれで FJ を回す。解は `take_presolve_solution` で前処理の後の問題に写す。
+  - 根拠: `p` の副作用 (前処理の後の問題で FJ が解を見つけにくい) の直し。P58 1T 600 秒 (種 1) で `p` と比べ、解けた数 49 / 49、シフト付き幾何平均 15.70 / 15.46 秒、最初の暫定解の時刻 0.091 / 0.091 秒。
+    blend2 (0.98 → 0.03 秒)・blp-ar98 (2.33 → 1.49 秒) の最初の暫定解の遅れが直る。flugpl (0.009 → 0.20 秒)・30n20b8 (4.0 → 6.2 秒) などでは逆に遅れる。
+- 確かめ:
+  - check_default (1T): 6 問とも基準と一致 (基準は書き直していない)。
+  - fuzz 一式: 試作の形 (`EXTRA=ENOMOTO_MIP_PRE1T_INFFIRST=po`) で 1T・4T 24 本 bad 0 (`fuzz_inffpo.out`)、既定にした版で 1T 12 本 bad 0 (`fuzz_default_po_t1.out`。4T では 1 スレッドの FJ は回らない)。tiny の REFBAD 134 は既知の HiGHS 側。
+  - cargo test は push_checked で通した。
+- 戻すとき: `ENOMOTO_MIP_PRE1T_INFFIRST=p` (`=0` でさらに前の形)。
