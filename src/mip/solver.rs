@@ -25264,6 +25264,37 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             ok = d.propagate(p);
         }
+        // 試作 `ENOMOTO_MIP_OBJCLQ` ([`super::objclq`]): クリークを使う目的の伝播。固定を入れ、覆いの数を再スタートの判定に残す
+        if ok && super::objclq::on() && !self.params.submip {
+            match super::objclq::deduce(p, &d.lo, &d.up, u) {
+                None => ok = false,
+                Some(r) => {
+                    for &j in &r.fix0 {
+                        d.tighten_upper(p, j, d.lo[j]);
+                    }
+                    for &j in &r.fix1 {
+                        d.tighten_lower(p, j, d.up[j]);
+                    }
+                    if !(r.fix0.is_empty() && r.fix1.is_empty()) {
+                        ok = !d.infeasible && d.propagate(p);
+                    }
+                    if self.pool_tid == 0 {
+                        super::objclq::note_cover(r.cover.len());
+                    }
+                    if self.params.verbose && r.nclq > 0 {
+                        eprintln!(
+                            "MIP: OBJCLQ {tag}: cutoff {:.10e}, {} cliques ({} costed columns), fixed {} to 0 and {} to 1, {} covering rows",
+                            u + p.offset,
+                            r.nclq,
+                            r.ncol,
+                            r.fix0.len(),
+                            r.fix1.len(),
+                            r.cover.len()
+                        );
+                    }
+                }
+            }
+        }
         if !ok {
             // 打ち切り値より良い解がない (根の下で矛盾)。ここでは何もしない (木が刈って閉じる)
             if self.params.verbose {
@@ -39364,7 +39395,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.fixmore_root("restart_check");
         let nint = p.nint;
         let fixed = (0..p.n).filter(|&j| p.is_int[j] && self.dom.global_lo[j] == self.dom.global_up[j]).count();
-        let newly = fixed.saturating_sub(self.root_fixed0);
+        // 試作 `ENOMOTO_MIP_OBJCLQ`: クリークを使う目的の伝播の覆い 1 個を、消された列 (C_i = Σ_Q x) の固定 1 本と数える
+        let objclq_cover = if super::objclq::on() && !self.params.submip && self.pool_tid == 0 { super::objclq::cover() } else { 0 };
+        let newly = fixed.saturating_sub(self.root_fixed0) + objclq_cover;
+        if objclq_cover > 0 && self.params.verbose {
+            eprintln!("MIP: OBJCLQ: {objclq_cover} covering rows counted as newly fixed columns for the restart");
+        }
         // 初回は新たな固定が整数列 (`p.nint`、固定済みの列も含む全部) の `ENOMOTO_T_MIP_RESTART_FIRST_FAC` (既定 0.01、`0` で以前と同じく
         // 1 本でもあれば) 以上、2 回目以降は `ENOMOTO_T_MIP_RESTART_FAC` (0.025) 以上で再スタートする。HiGHS (`evaluateRootNode` の根の最後) は
         // 初回は固定が 1 本でもあれば、2 回目以降は 2.5% 以上だが、その割合 (`percentageInactiveIntegers`) は前処理の後の模型の (自由な)
@@ -39395,7 +39431,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // `ENOMOTO_MIP_TREE_RESTART` (試作): 木の中の再スタートは固定の数をここでは見ない ([`Self::tree_restart_due`] が見る。`force` なら
         // HiGHS と同じく見ない)
         // 試作 `ENOMOTO_MIP_RSTROB` ([`rstrob_band`]): 固定の数が閾値の帯の中なら、数の条件と RSTCRIT の縮みの条件を帯の向きで決める
-        let band = if self.force_restart || nint == 0 { None } else { rstrob_band(newly as f64 / (fac * denom as f64).max(1e-9)) };
+        let band = if self.force_restart || nint == 0 || objclq_cover > 0 { None } else { rstrob_band(newly as f64 / (fac * denom as f64).max(1e-9)) };
         if let Some(go) = band {
             if self.params.verbose {
                 eprintln!("MIP: RSTROB: newly fixed {newly} within the band around the threshold {:.1}: restart {go}", fac * denom as f64);
@@ -39403,7 +39439,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if !go {
                 return None;
             }
-        } else if rootrestart2('e') && !self.force_restart {
+        } else if rootrestart2('e') && !self.force_restart && objclq_cover == 0 {
+            // (`ENOMOTO_MIP_OBJCLQ` の覆いがあれば、ここでなく下の数の条件で決める: 覆いは列の固定でないので縮みの見積もりに出ない)
             // 試作 `ENOMOTO_MIP_ROOTRESTART2` の `e`: 固定の割合の閾値と RSTCRIT の代わりに、次の段 (木: 期限までの残り) の縮む分と再スタートの手間を比べる
             let (_, nnz_new, nnz_free, _, _) = self.restart_shrink();
             let s = nnz_new as f64 / nnz_free.max(1) as f64;
@@ -39418,7 +39455,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             // 試作 `ENOMOTO_MIP_RSTCRIT` ([`Self::rstcrit_gate`]): 縮みの小さい再スタートを見送る
             // `ENOMOTO_MIP_RCLOOP` の `r` で決まったときは縮みの条件 (RSTCRIT) も見ない (下界の上がりで決める)
-            if !self.force_restart && !rc_r && !self.rstcrit_gate(true) {
+            if !self.force_restart && !rc_r && objclq_cover == 0 && !self.rstcrit_gate(true) {
                 return None;
             }
         }
