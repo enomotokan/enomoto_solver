@@ -2158,6 +2158,13 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) ts2_forced: u64,
     /// 根の後に LP に入ったカットの番号の境 (これ以上の番号のカットを `ENOMOTO_MIP_TREESEP2` の a・d で木のカットとして扱う)
     pub(super) ts2_id0: u64,
+    /// 試作 `ENOMOTO_MIP_TREEROWS` ([`treerows_has`]) の a: 木のカットの行のうち効いている (緩みのない) 行の数の指数移動平均 (負 = まだ測っていない)
+    pub(super) tr_ema: f64,
+    /// 試作 `ENOMOTO_MIP_TREEROWS` の b: 木に入った時点のカットプールの本数 (`usize::MAX` = まだ木に入っていない。b は木に入ってから効く)
+    pub(super) tr_pool_root: usize,
+    /// 試作 `ENOMOTO_MIP_TREEROWS` の数え: a の [呼んだ回, 外した行, 上限の和, 上限の最大, 効いている行の和, 木のカットの行の和]、
+    /// b の [年齢で追い出した回, 年齢で追い出した本数, 非零の上限で追い出した回, 上限で追い出した本数, 上限を見ずに入れる経路で上限を見た本数, 伝播で効いて年齢を戻した回]
+    pub(super) tr_stats: [u64; 12],
     /// 目的値の二分探索 ([`Self::objective_bisection`]): 目的値が `bisect_lb` 未満の解はないと証明した値、
     /// 次の目標値の位置 (下界と暫定解の間の割合)、最後に呼んだノード数、使った時間、(呼び出し, 解, 証明) の回数。
     pub(super) bisect_lb: f64,
@@ -9629,6 +9636,9 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         ts2_glb: (f64::NEG_INFINITY, 0.0),
         ts2_forced: 0,
         ts2_id0: u64::MAX,
+        tr_ema: -1.0,
+        tr_pool_root: usize::MAX,
+        tr_stats: [0; 12],
         // 試作 `ENOMOTO_MIP_OBJSHAVE`: 同じ一番外の求解の前の求解 (再スタートの前) で下界の専任が示した値を引き継ぐ
         bisect_lb: if !params.submip && snap.is_none() && (objshave_on() || super::hybrid::has('s')) { OBJSHAVE_CARRY.with(|c| c.get()) } else { f64::NEG_INFINITY },
         bisect_frac: 0.5,
@@ -22304,6 +22314,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if self.ts2_id0 == u64::MAX && node.depth > 0 {
                 self.sync_cut_age();
                 self.ts2_id0 = self.next_cut_id;
+                self.tr_pool_root = self.cut_pool.len();
             }
             let mut ts_first = f64::NEG_INFINITY;
             let mut ts_last = f64::NEG_INFINITY;
@@ -36982,6 +36993,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     Ok(c) => {
                         if c {
                             self.cpp.fired.push(k);
+                            // 試作 `ENOMOTO_MIP_TREEROWS` の b: 伝播で境界を締めたカットは使われたものとして年齢を戻す
+                            if self.tr_pool_on() {
+                                self.pool_age[k as usize] = 0;
+                                self.tr_stats[11] += 1;
+                            }
                         }
                         changed |= c
                     }
@@ -45652,6 +45668,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("MIP: proof prunes verified by re-solving the node LP: correct {}, WRONG {} (DEFINITE {}), not verified {}", self.proof_verify_stats[0], self.proof_verify_stats[1], self.proof_verify_stats[3], self.proof_verify_stats[2]);
             }
             eprintln!("MIP: propagation conflicts: analysed {}, no 1-UIP {}, 1-UIP not a row {}, no decision set {}, decision set not a row {}; not a row because continuous {}, general integer {}, both sides {}", self.conf_stats[0], self.conf_stats[1], self.conf_stats[2], self.conf_stats[3], self.conf_stats[4], self.conf_stats[5], self.conf_stats[6], self.conf_stats[7]);
+            if treerows_has('a') || treerows_has('b') {
+                let t = &self.tr_stats;
+                eprintln!(
+                    "MIP: TREEROWS (tid {}): a calls {} rows removed {} cap mean {:.1} max {} tight tree rows mean {:.1} tree rows mean {:.1}; b aged evictions {} ({} cuts), cap evictions {} ({} cuts), uncapped paths capped {}, age resets by propagation {}",
+                    self.pool_tid, t[0], t[1], t[2] as f64 / t[0].max(1) as f64, t[3], t[4] as f64 / t[0].max(1) as f64, t[5] as f64 / t[0].max(1) as f64, t[6], t[7], t[8], t[9], t[10], t[11]
+                );
+            }
             if cutpool_prop() {
                 eprintln!("MIP: cut pool propagation: calls {}, pruned {} nodes, tightened {} bounds, {:.2}s, pool {} cuts ({} nonzeros); updated terms {}, candidates {} ({} nonzeros), rebuilds {}", self.cutpool_prop_stats[0], self.cutpool_prop_stats[1], self.cutpool_prop_stats[2], self.cutpool_prop_stats[3] as f64 * 1e-9, self.cut_pool.len(), self.cut_pool_nnz, self.cpp.work[0], self.cpp.work[1], self.cpp.work[2], self.cpp.work[3]);
                 if self.pool_prop.iter().any(|&b| b) {
@@ -47165,4 +47188,15 @@ fn ln_mix(h: u64, c: &BoundChange) -> u64 {
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     z ^ (z >> 31)
+}
+
+/// 試作 `ENOMOTO_MIP_TREEROWS` (既定では使わない、analysis/slow_coll_20261219/k16x240b.md 6 節) の形の文字 `c` を含むか。文字は組み合わせる:
+/// `a` = 木で LP に足すカット (根の後に入ったもの、番号が [`Solver::ts2_id0`] 以上) の行の上限を、効いている (緩みのない) 木のカットの行の
+/// 数の指数移動平均の `ENOMOTO_T_MIP_TREEROWS_K` (既定 2) 倍 (最低 `ENOMOTO_T_MIP_TREEROWS_MIN`、既定 20) にし、足す前に超える分だけ
+/// 緩んだ木のカットの行を年齢の高い順に外す (根のカットの行は外さない)。`b` = 木の中では、上限を見ずにプールに入れる経路 (双対証明の
+/// CMIR など) もプールの非零の上限を見て、超えたら年齢の高いカットから追い出す。プールから戻すラウンドごとに、年齢が
+/// `ENOMOTO_T_MIP_TREEROWS_POOL_AGE` (既定 30 ラウンド) を超えたカットがプールの 1 割を超えたら追い出す。伝播で境界を締めたカットは
+/// 年齢を戻す (伝播の候補になるカットを、使われているものに絞る)。根で作ったカットと伝播専用の行は追い出さない
+pub(super) fn treerows_has(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_TREEROWS").is_some_and(|v| v.contains(c))
 }
