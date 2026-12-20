@@ -5402,8 +5402,8 @@ fn tree_restart_on() -> bool {
     matches!(tree_restart_mode(), 1 | 2)
 }
 
-/// `ENOMOTO_MIP_TREEEFF=文字` (既定 `rpshg`。analysis/treeeff_20261111.md、g は analysis/t1primal_20261126 12 節、f は analysis/treef_20261209・trgain_20261212):
-/// 木の中の再スタートを既定に入れられる形にする束。`=rpshgf` で f を付けた前の既定に、`=rpsh` で g も外した形に戻る。
+/// `ENOMOTO_MIP_TREEEFF=文字` (既定 `rpshgf`。analysis/treeeff_20261111.md、g は analysis/t1primal_20261126 12 節、f は analysis/treef_20261209・trgain_20261212・wachplan_20261219 7 節):
+/// 木の中の再スタートを既定に入れられる形にする束。`=rpshg` で f を外した形 (2026-12-12〜12-20 の既定) に、`=rpsh` で g も外した形に戻る。
 /// - `r`: 木の中の再スタートを HiGHS 式の判定 ([`Solver::tree_restart_due`]、固定の数を問わない `force` と同じ) で行い、損の型を
 ///   `ENOMOTO_MIP_TREE_RESTART_GUARD` の `KR` で見送る (ガードを別に置いたらそちらを使う)。加えて、効いているカットの行が問題の行の
 ///   `ENOMOTO_T_MIP_TREEEFF_CRATIO` (0.3) 倍以上なら `R` (木がほぼ閉じている) を当てない (カットを持ち込む再スタートは閉じかけでも通す)。
@@ -5420,7 +5420,10 @@ fn tree_restart_on() -> bool {
 ///   重みの大きいほうにする。前回の得が小さくても、今の候補で多く固定されていれば再スタートを遅らせない。
 /// - `c` (試作、既定では使わない。analysis/why1t_20261130 11 節): 重みを今の候補の得だけで決める (今の新たな固定の数 k、期待の得は
 ///   根の始めに自由な整数列 × `ENOMOTO_T_MIP_RESTART_FAC`)。最初の求解でも当てる。`g` より先に見る。
-/// - `f` (2026-12-09 に既定化、2026-12-12 に既定から外す (利用者の判断、analysis/trgain_20261212 の 3 腕比べ)。analysis/wachrst_20261209・treef_20261209): ガード `R` の再スタートの費用を、根のやり直し + r × 木の全体の秒の見込み
+/// - `f` (2026-12-09 に既定化、2026-12-12 に既定から外す (利用者の判断、analysis/trgain_20261212 の 3 腕比べ)、2026-12-20 に利用者の判断で既定化
+///   (`ENOMOTO_MIP_ROOTRESTART2` の `w` と一緒に。根拠は analysis/wachplan_20261219 7.4 節: P58 600 秒で 1T 0.990・解けた数 49/49、4T 1.005・52 → 53、
+///   wachplan 4T 0/3 → 4/4。12-12 に外したときは根の再スタートが残っていて効かなかったが、`w` で根の再スタートが止まると、残る木の中の再スタートを
+///   この守りが止めて効く)。analysis/wachrst_20261209・treef_20261209): ガード `R` の再スタートの費用を、根のやり直し + r × 木の全体の秒の見込み
 ///   (木の秒 / q。r は [`Solver::tree_restart_due`] と同じ、まだ自由な割合の 2 乗) にする。子の求解は木を全体からやり直すので、
 ///   木の残り (木の秒 × (1 − q) / q。前の判定からの q の伸びでなく全体の平均) が「r 倍に縮んだ木の全体」より短ければ再スタートしない
 ///   (根のやり直しを除けば q ≥ 1 − r なら止まる)。`w` より先に見る。効いているカットが多い再スタート (`ENOMOTO_T_MIP_TREEEFF_CRATIO`) は
@@ -5463,7 +5466,8 @@ pub(super) fn tcutpin_on() -> bool {
 }
 
 pub(super) fn treeeff(c: char) -> bool {
-    env_def!("ENOMOTO_MIP_TREEEFF", "rpshg").is_some_and(|v| v.contains(c))
+    // 既定は rpshgf (2026-12-20 に利用者の判断で f を戻した。analysis/wachplan_20261219 7.4 節)
+    env_def!("ENOMOTO_MIP_TREEEFF", "rpshgf").is_some_and(|v| v.contains(c))
 }
 
 /// `ENOMOTO_MIP_GFRST` (2026-12-03 から既定 `1`、`0`・`off` で前の形。analysis/treebound_20261201・candabl_20261202): 木の根のノードで `GLOBALFIX` の `a` が整数列の固定を大域的な境界に
@@ -7422,13 +7426,15 @@ pub(crate) fn better_obj(z: f64, b: f64, scale: f64) -> bool {
     }
 }
 
-/// `ENOMOTO_MIP_ROOTRESTART2` (**既定は `me`**、2026-12-12 に既定化、利用者の承認。analysis/prelcgeff_20261209・rootdef_20261210。`=0` で前の形に戻る。analysis/rootrestart_20261126): 根の再スタートの判定を、固定の割合の閾値
+/// `ENOMOTO_MIP_ROOTRESTART2` (**既定は `mew`**、2026-12-12 に `me` を既定化、利用者の承認。2026-12-20 に利用者の判断で `w` を足した。analysis/prelcgeff_20261209・rootdef_20261210。`=0` で前の形に戻る。analysis/rootrestart_20261126): 根の再スタートの判定を、固定の割合の閾値
 /// (初回 1%・2 回目以降 2.5%、分母は全部の整数列) から「次の段の手間 W × 縮む割合 s」と「再スタートの手間 C」の比べにする
 /// ([`Solver::rr2_value`])。新しい閾値は置かない。文字:
 /// - `e`: 根の最後の判定 (`maybe_restart`、木の中の再スタートは今のまま)。W = 期限までの残り (木は解けるまで残りの時間を使う)
 /// - `m`: 根のカットのラウンドの頭でも判定する (被約費用で固定できる列も数える)。W = 残りのラウンドの見込みの秒
 /// - `a`: 根の内点法の丸めの初めに、費用 0 の内点法の双対で固定する (`ENOMOTO_MIP_HO4_ACFIX=d` と同じ。HiGHS の解析的中心による固定に当たる)
-/// - `w` (試作、既定に含めない。HEAD5 の依頼 2026-12-19、analysis/wachplan_20261219 の 7 節): `e` の木の手間の見込みで、暫定解はあるが根のカットのループが
+/// - `w` (2026-12-20 に利用者の判断で既定化、`ENOMOTO_MIP_TREEEFF` の `f` と一緒に。根拠は analysis/wachplan_20261219 7.4 節: P58 600 秒で
+///   1T 0.990・解けた数 49/49、4T 1.005・52 → 53、wachplan 4T 0/3 → 4/4 (`w` だけでは 2/4、`f` が木の中の再スタートを止めて 4/4)。
+///   HEAD5 の依頼 2026-12-19、analysis/wachplan_20261219 の 7 節): `e` の木の手間の見込みで、暫定解はあるが根のカットのループが
 ///   下界を伸ばさなかった ("no root progress") ときに、期限までの残りでなく、外側の求解の始めからの経過秒 (これまでと同じだけ残ると見る) を W にする。
 ///   wachplan 4T で、根の LP = 根の下界 (-9)・暫定解 -8 のまま、W = 残り 596 秒 × 縮む割合 1.3% と 1.5 秒の比べで再スタートを 3〜4 回重ねていた
 ///   再スタートの後の子で暫定解がない (前処理後の問題で実行可能でなく落ちた。打ち切り値は渡っている) ときも同じく経過秒を W にする
@@ -7453,9 +7459,9 @@ pub(crate) fn rr2_resume_on() -> bool {
 }
 
 pub(crate) fn rootrestart2(c: char) -> bool {
-    // 既定は me (2026-12-12、利用者の承認)。1 スレッドの判定は手間の秒 ([`rr2_det`]) で数えるので走りごとに変わらない
+    // 既定は mew (2026-12-12 に me、利用者の承認。2026-12-20 に利用者の判断で w を足した、analysis/wachplan_20261219 7.4 節)。1 スレッドの判定は手間の秒 ([`rr2_det`]) で数えるので走りごとに変わらない
     // (2026-12-10 の根の周りの既定化では、判定が壁時計の秒だったため見送っていた)。`0`・`off`・`none` で前の形 (固定の割合の閾値) に戻る
-    rr2_letters(env_def!("ENOMOTO_MIP_ROOTRESTART2", "me"), c)
+    rr2_letters(env_def!("ENOMOTO_MIP_ROOTRESTART2", "mew"), c)
 }
 
 /// 試作 `ENOMOTO_MIP_RSTLOOSE=文字` (既定では使わない。analysis/rootrestart_20261126/README.md の 10 節): 根の再スタートの閾値をなるべく緩めに
@@ -7949,7 +7955,8 @@ pub fn solve(p: &MipProblem, params: MipParams) -> MipResult {
         let _ = super::heuristics::frag_t0();
     }
     // `ENOMOTO_MIP_ALNS` (既定): 外側の求解の始め (再スタートの後の求解は除く) で、全スレッドで共有する近傍の状態を初めに戻す
-    if !params.submip && params.restarts == 0 {
+    // 試作 `ENOMOTO_MIP_SUBOUTER` の外側の形のサブ MIP (`sub_outer`) では戻さない (外側の求解の途中なので。hsfast.md の 12 節)
+    if !params.submip && !params.sub_outer && params.restarts == 0 {
         super::alns_cp::reset();
         noderole_reset();
     }
@@ -7958,8 +7965,8 @@ pub fn solve(p: &MipProblem, params: MipParams) -> MipResult {
     // LP の実装は傾き・切片二段解法
     let run = || solve_with::<crate::simplex::mip_lp::TwoStageLp>(p, params, None, None);
     // サブ MIP の経過は利用者向けのログに出さない
-    let r = if params.submip { crate::log::suspend(run) } else { run() };
-    if !params.submip && params.restarts == 0 && super::alns_cp::on() && env_str!("ENOMOTO_MIP_LOG").is_some() {
+    let r = if params.submip || params.sub_outer { crate::log::suspend(run) } else { run() };
+    if !params.submip && !params.sub_outer && params.restarts == 0 && super::alns_cp::on() && env_str!("ENOMOTO_MIP_LOG").is_some() {
         super::alns_cp::summary();
     }
     // 試作 `ENOMOTO_MIP_NODEROLE`: 回数と役の統計
@@ -8333,7 +8340,76 @@ pub(super) fn rstrob_band(ratio: f64) -> Option<bool> {
     (ratio >= 1.0 / b && ratio < b).then_some(go)
 }
 
+/// 試作 `ENOMOTO_MIP_SUBOUTER` (analysis/slow_coll_20261219/hsfast.md の 12 節): 外側の形のサブ MIP (`sub_outer`、`submip` が偽) を
+/// 外側の求解と同じスレッドで解く間だけ、外側の求解の途中の状態を持つスレッドごとの欄 (対称性の表・根の基底・再スタートの持ち越し・
+/// 開始解・根の並列の作業の口など) を空にし、終わりに外側の値へ戻す。サブ MIP の側は `submip` で外していた所を通るので、
+/// 戻さないと外側の表をサブ問題の表で上書きする (neos-555424 で、外側の再スタートの後の FJ がサブ問題の `SYM_ORIG` (166 列) で
+/// 解を作り、長さの違う解で落ちた)。サブ MIP に渡す欄 (`SUBMIP_BASIS`・`SUBMIP_PC`・`ROOT_SUBMIP_CTL`) は触らない
+pub(crate) struct SubOuterTls(Vec<Box<dyn FnOnce()>>);
+
+macro_rules! sub_outer_swap {
+    ($v:ident, $($t:path),* $(,)?) => {
+        $(
+            {
+                let old = $t.with(|c| c.borrow_mut().take());
+                $v.push(Box::new(move || $t.with(|c| *c.borrow_mut() = old)));
+            }
+        )*
+    };
+}
+
+impl SubOuterTls {
+    pub(crate) fn enter() -> Self {
+        let mut v: Vec<Box<dyn FnOnce()>> = Vec::new();
+        sub_outer_swap!(
+            v,
+            FIND_OUT,
+            FIND_STOP,
+            PAR4_SH,
+            CUT_JOB,
+            BG_ROOT_BASIS,
+            BG_ROOT_X,
+            BG_ROOT_DSE,
+            DEBUG_SOL,
+            START_SOL,
+            REF_SOL,
+            FJ_HINT,
+            ROOT_BASIS,
+            PROBE_BASIS_INFO,
+            ROOT_DSE,
+            RESTART_BASIS,
+            ROOT_BASIS_ROWS,
+            ROOT_BASIS_SAVED,
+            RESTART_X,
+            ROLE_POOL,
+            super::RESTART_SOL,
+            super::RESTART_LITS,
+            super::RESTART_CUTS,
+            super::RESTART_MCF,
+            super::RESTART_PC,
+            super::ORBITOPES,
+            super::SYM_ORIG,
+            super::SYM_LEX_GENS,
+            super::SYM_SST_CHAIN,
+            super::SYM_OF_GENS,
+            super::SYM_ALL_GENS,
+            super::SYM_CUT_GENS,
+        );
+        SubOuterTls(v)
+    }
+}
+
+impl Drop for SubOuterTls {
+    fn drop(&mut self) {
+        for f in self.0.drain(..).rev() {
+            f();
+        }
+    }
+}
+
 /// 再スタートの回数の上限 (`ENOMOTO_T_MIP_MAX_RESTARTS`、既定 4。[`small1`] の `r` なら `ENOMOTO_T_MIP_SMALL1_RESTARTS`)。
+/// 試作 `ENOMOTO_MIP_SUBOUTER` の外側の形のサブ MIP (`sub_outer`) は再スタートしない (呼ぶ所で `sub_outer ||` を付けている。再スタートの
+/// 持ち越し (`RESTART_SOL` など) はスレッドごとの欄で、外側の求解の途中で使うと混ざる。hsfast.md の 12 節)
 fn max_restarts(p: &MipProblem) -> u32 {
     if small1(p, 'r') {
         return tunable!("ENOMOTO_T_MIP_SMALL1_RESTARTS", 10u32, u32);
@@ -38734,7 +38810,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// [`Self::maybe_restart`] の閾値を越えている (この根の終わりで再スタートが見込まれる) か。閾値の数え方は [`Self::maybe_restart`] と同じ
     pub(super) fn restart_expected(&self, extra: usize) -> bool {
         let p = self.p;
-        if self.params.submip || self.snap.is_some() || self.params.restarts >= max_restarts(p) || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() || p.nint == 0 {
+        if self.params.submip || self.snap.is_some() || (self.params.sub_outer || self.params.restarts >= max_restarts(p)) || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() || p.nint == 0 {
             return false;
         }
         let newly = self.newly_fixed_ints() + extra;
@@ -38790,7 +38866,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.submip || self.snap.is_some() || self.time_up() || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() {
             return false;
         }
-        if self.params.restarts >= max_restarts(self.p) {
+        if self.params.sub_outer || self.params.restarts >= max_restarts(self.p) {
             return false;
         }
         let nint = self.p.nint;
@@ -38913,7 +38989,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.submip || self.snap.is_some() || self.incumbent.is_none() || self.time_up() || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() {
             return None;
         }
-        if self.params.restarts >= max_restarts(self.p) {
+        if self.params.sub_outer || self.params.restarts >= max_restarts(self.p) {
             return None;
         }
         let would = self.redcost_fixable_now()?;
@@ -38953,7 +39029,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.submip || self.snap.is_some() || self.incumbent.is_none() || self.time_up() || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() {
             return None;
         }
-        if self.params.restarts >= max_restarts(self.p) {
+        if self.params.sub_outer || self.params.restarts >= max_restarts(self.p) {
             return None;
         }
         let p = self.p;
@@ -39559,7 +39635,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.restarts == 0 && !self.params.submip {
             RCLOOP_PREV_ROOT_LB.with(|c| c.set(f64::NAN));
         }
-        if self.params.submip || self.params.restarts >= max_restarts(self.p) || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() || self.time_up() {
+        if self.params.submip || (self.params.sub_outer || self.params.restarts >= max_restarts(self.p)) || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() || self.time_up() {
             return None;
         }
         // 診断 `ENOMOTO_MIP_ROOTRESTART_FORCE` (既定では使わない。analysis/worse_dual2_20261212 の 8 節): 最初の根の終わりで、新たな固定の数によらず
@@ -44457,7 +44533,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return false;
         }
         self.tr_huge = 0;
-        if self.params.restarts >= max_restarts(self.p) || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() || self.time_up() {
+        if (self.params.sub_outer || self.params.restarts >= max_restarts(self.p)) || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() || self.time_up() {
             return false;
         }
         // 新たな固定の数の閾値 (`force` でなければ。従を止める前に確かめる)
