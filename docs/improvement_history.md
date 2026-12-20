@@ -14381,3 +14381,14 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - 狙いの fuzz (`scripts/mip_fuzz_objclq.py` 300 問、印なしの既定): 1T・4T とも bad 0 (`fuzz_default_objclq_t1.out`・`_t4.out`)。
   - cargo test は push_checked で通した。
 - 戻すとき: `ENOMOTO_MIP_OBJCLQ=0`・`ENOMOTO_MIP_SMSRESTART=0` (どちらか 1 つだけでも戻せる)。
+
+## 2026-12-20: 暫定解が良くなったときの大域の伝播 `g` を既定に (`ENOMOTO_MIP_OBJPROP_REDO` を `g` に。利用者の承認・HEAD5 の依頼)
+
+記録: analysis/slow240e_20261219/deep2.md 9・10 節。
+- `ENOMOTO_MIP_OBJPROP_REDO` (`src/mip/solver.rs` の `objprop_redo`): 既定 切 → `g`。暫定解が良くなるたびに、根の被約費用の固定のかけ直しと一緒に、大域の境界で目的の行と行を伝播して整数列を締める (`global_obj_prop_ex`)。
+  前は、行の伝播で締めた境界は木が根に戻ったときにしか大域に入らなかった (`GLOBALFIX b`)。
+- 根拠 (10 節、版 9ecf08509): P58 600 秒・種 1 で g/前の時間比は 1T 0.972 (0.916–1.031、解けた数 49/49)・4T 1.005 (0.968–1.042、53/53)。
+  neos-4413714-turia 4T は種 1〜3 とも解ける (158.7・226.6・179.8 秒。前の既定は 3 種とも時間切れ)。
+- 確かめ: check_default は 6 問とも基準と一致 (`=0` でも一致、基準は書き直していない)。fuzz 一式 (`analysis/slow240e_20261219/fuzz_def.sh`、印なしの既定、本当の 1T・4T、`fuzz_def.out`) は 1T・4T とも 12 本すべて bad 0 (tiny の REFBAD 134 は既知の HiGHS 側)。
+  試作のときの fuzz (`fuzz_og.sh`、1T・4T・symrestart) もすべて bad 0。cargo test は push_checked で通した。
+- 戻すとき: `ENOMOTO_MIP_OBJPROP_REDO=0` (`p` を与えると `p` だけになる。両方は `gp`)。
