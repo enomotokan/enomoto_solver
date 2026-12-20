@@ -3595,6 +3595,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if self.params.verbose {
                     eprintln!("MIP: cut selection probe ({k} rounds): default {n_def} cuts gain {d_def:.6e} ({t_def:.2}s), pool {n_pool} cuts gain {d_pool:.6e} ({t_pool:.2}s) -> {} (rule {rule}, probe {:.2}s in total, {:.2}s)", if pick_pool { "pool" } else { "default" }, t_def + t_pool, self.start.elapsed().as_secs_f64());
                 }
+                // 診断 `ENOMOTO_MIP_DEBUG_CUTSEL_PROBE` の値に `x` があれば、比べの判定を出したところで処理を終える (比べだけを多くの問題で集めるため)
+                if env_str!("ENOMOTO_MIP_DEBUG_CUTSEL_PROBE").is_some_and(|v| v.contains('x')) {
+                    eprintln!("MIP: CUTSEL_PROBE_DIAG: exit after the probe");
+                    std::process::exit(0);
+                }
                 // `RESUME`: 勝った側の終わりの状態に戻し、そのラウンドの数だけ進める (比べのラウンドをループの始めでやり直さない)
                 let mut resumed = false;
                 if fin_ok {
