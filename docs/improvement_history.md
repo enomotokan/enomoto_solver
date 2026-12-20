@@ -14299,3 +14299,20 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - symrestart: 1 問に時間の上限が無いので、種ごとに 300 秒の上限で回した (`symrestart_seeds.sh`)。1T の種 44 は前の形 (`=0`) でも上限を越える既知の件。
   - cargo test は push_checked で通した (4T を含む)。試作の形でも `ENOMOTO_MIP_ROOTLPP_EARLY=1` で 1T 551 passed、4T mip:: 236 passed。
 - 戻すとき: `ENOMOTO_MIP_ROOTLPP_EARLY=0`。
+
+## 2026-12-20: 3 つの既定化 (`ENOMOTO_MIP_ALNS_ARMS` を `0` に、`ENOMOTO_MIP_LCGBANK_FIX` を `abc` に、`ENOMOTO_MIP_OBJRAT` を入に。利用者の判断・HEAD5 の依頼)
+
+記録: analysis/default3_20261220/README.md。
+- `ENOMOTO_MIP_ALNS_ARMS` (`src/mip/alns_cp.rs` の `arms_val`): 既定 `cdp` → `0` (腕なし)。
+  - 根拠 (analysis/alnsarm_recheck_20261219): P58 + lcgproof の 69 問 × 種 1・2、600 秒で、`0`/`cdp` の時間比は 1T 0.988・4T 0.973、合わせて 0.980 [0.947, 1.012]。
+    解けた数 223 → 224。neos-911970 は 1T で 2〜5 倍速い。これを除くと 0.993。
+  - ALNS の詰め込みの DP の腕 (`p`) も既定では使わなくなる。
+- `ENOMOTO_MIP_LCGBANK_FIX` (`src/mip/hybrid.rs` の `lcgbank_fix`): 既定 `ac` → `abc` (試作 `b` を既定に)。
+  - 根拠 (analysis/wachplan_20261219 6 節・6.5 節): supportcase33 1T を 0/3 → 7/8、P58 1T 0.958。4T では通らない (mas76 4T の差は揺らぎ)。
+- `ENOMOTO_MIP_OBJRAT` (`src/mip/solver.rs` の `objrat_on`): 既定で入。
+  - 根拠 (analysis/slow_coll_20261219 5 節): neos-954925・neos-956971・neos-957143 が時間切れ → 3〜10 秒。P58・rel240 では刻みが付く問題がなく道筋は同じ。
+- 確かめ:
+  - check_default: mik-250-20-75-4 のノード数が 8713 → 6101 (目的値は同じ。3 回解いて同じ)。ほかの 5 問は一致。`ref_default.json` を書き直した。
+  - fuzz 一式 (`analysis/default3_20261220/fuzz.sh`、earlyheur の 11 本 + fuzz_objrat、印なしの既定、本当の 1T・4T、highspy 1.16.1): 1T・4T とも 12 本すべて bad 0 (tiny の REFBAD 134 は既知の HiGHS 側)。
+  - cargo test は push_checked で通した。
+- 戻すとき: `ENOMOTO_MIP_ALNS_ARMS=cdp`・`ENOMOTO_MIP_LCGBANK_FIX=ac`・`ENOMOTO_MIP_OBJRAT=0` (どれか 1 つだけでも戻せる)。

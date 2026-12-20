@@ -4,7 +4,9 @@
 //!
 //! 置き場 (HEAD5 経由の利用者の判断):
 //! - 作る方: 根のヒューリスティクスの並びの `binpack` (`ENOMOTO_MIP_BINPACK`、既定は入、[`Solver::binpack_heur`])。暫定解があれば、続けて直す方も回す。
-//! - 直す方: ALNS-CP の近傍 17 番 `packdp` (`ENOMOTO_MIP_ALNS_ARMS` の文字 `p`、[`Solver::binpack_direct`])。サブ MIP を使わず、DP で直した
+//! - 直す方: ALNS-CP の近傍 17 番 `packdp` (`ENOMOTO_MIP_ALNS_ARMS` の文字 `p`、[`Solver::binpack_direct`])。
+//!   2026-12-20 に利用者の判断で `ENOMOTO_MIP_ALNS_ARMS` の既定が `0` (腕なし) になったので、既定では使わない
+//!   (`ENOMOTO_MIP_ALNS_ARMS=cdp` で使う。analysis/alnsarm_recheck_20261219/README.md)。サブ MIP を使わず、DP で直した
 //!   解をそのまま渡す。成果 ÷ 手間は ALNS-CP の UCB が他の近傍と同じに数える。
 //! - FJLCG の腕 6 `BINPACK` (`ENOMOTO_MIP_FJLCG` の文字 `f`、[`xarm`]): GZRx の口 ([`super::fjlcg::XArm`]) で、FJLCG のスレッドの
 //!   成果 ÷ 秒の Thompson 抽出に入る。暫定解がなくても選ばれ、初めの 1 回は作る方、その後はスレッドの最良の解からの直し。
