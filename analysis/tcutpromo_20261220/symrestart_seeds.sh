@@ -5,7 +5,7 @@
 set -u
 cd "$(dirname "$0")/../.."
 for k in $(env | grep -o '^ENOMOTO_[A-Z0-9_]*'); do unset $k; done
-export ENOMOTO_MIP_TCUTPROMO=1  # TCUTPROMO の fuzz の写し (tcutpromo_20261220)
+export ENOMOTO_MIP_TCUTPROMO=${TCP:-1}  # TCUTPROMO の fuzz の写し (tcutpromo_20261220)
 export PYTHONPATH="$PWD/python" OPENBLAS_NUM_THREADS=1
 t=$1; N=${2:-200}; TO=${3:-300}; bad=0; slow=""
 for s in $(seq 0 $((N - 1))); do
