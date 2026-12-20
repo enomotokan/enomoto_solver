@@ -244,6 +244,108 @@ impl CliqueGraph {
         st
     }
 
+    /// 診断 `ENOMOTO_MIP_DEBUG_CLQEXTTAB` (analysis/cliquetable_20261220、求解は変えない): 行の片側ごとの衝突の組を、クリーク表
+    /// (HiGHS の `HighsCliqueTable` の形、行から作るクリークを文字の並びのまま持つ) にしたときの大きさと、今の 1 行の上限
+    /// ([`MAX_ROW_LITS`]・[`MAX_ROW_EDGES`]、tunable を含む) に当たる行を数える。クリーク表の大きさは、重みの大きい順の先頭の
+    /// 「どの 2 つも衝突する」部分 C を 1 つのクリークに、C の外の文字 v ごとに「v + C のうち v と衝突する先頭の部分」を 1 つのクリークにした
+    /// ときの文字の総数 (閾値のグラフの分け方。行から出る組はどれもどれかのクリークに入る)。
+    /// 返す値: JSON の中身 (中かっこなし)
+    pub(crate) fn table_census(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], binary: &[bool], lo: &[f64], up: &[f64]) -> String {
+        let (ml, me) = (max_row_lits(), max_row_edges() as u64);
+        let (mut sides, mut pairs_total, mut tab_lits, mut tab_cliques) = (0u64, 0u64, 0u64, 0u64);
+        let (mut whole, mut whole_lits) = (0u64, 0u64);
+        let (mut cap_lits, mut cap_edges, mut cap_whole, mut cap_pairs_whole, mut cap_lost_partial) = (0u64, 0u64, 0u64, 0u64, 0u64);
+        let mut cap_lens: Vec<usize> = Vec::new();
+        for (i, r) in rows.iter().enumerate() {
+            for (sign, b) in [(1.0, row_up[i]), (-1.0, -row_lo[i])] {
+                if !b.is_finite() {
+                    continue;
+                }
+                let mut minact = 0.0;
+                let mut w: Vec<f64> = Vec::new();
+                let mut ok = true;
+                for &(j, a0) in r {
+                    let a = sign * a0;
+                    let m = if a > 0.0 { a * lo[j] } else { a * up[j] };
+                    if !super::domain::act_fin(m) {
+                        ok = false;
+                        break;
+                    }
+                    minact += m;
+                    if binary[j] && lo[j] < up[j] && a != 0.0 {
+                        w.push(a.abs());
+                    }
+                }
+                if !ok || w.len() < 2 {
+                    continue;
+                }
+                let slack = b - minact;
+                let tol = 1e-9 * (1.0 + b.abs());
+                w.sort_by(|a, b| b.total_cmp(a));
+                if w[0] + w[1] <= slack + tol {
+                    continue;
+                }
+                let k = w.len();
+                // 先頭の「どの 2 つも衝突する」部分の長さ c (w[c-2] + w[c-1] > slack の最大の c)
+                let mut c = 2;
+                while c < k && w[c - 1] + w[c] > slack + tol {
+                    c += 1;
+                }
+                // C の外の文字 v ごとに、C のうち v と衝突する先頭の長さ p_v (v が後ろほど短い)
+                let (mut pairs, mut tl, mut tc) = ((c * (c - 1) / 2) as u64, c as u64, 1u64);
+                let mut p = c;
+                for &wv in &w[c..] {
+                    while p > 0 && w[p - 1] + wv <= slack + tol {
+                        p -= 1;
+                    }
+                    if p == 0 {
+                        break;
+                    }
+                    pairs += p as u64;
+                    tl += p as u64 + 1;
+                    tc += 1;
+                }
+                sides += 1;
+                pairs_total += pairs;
+                tab_lits += tl;
+                tab_cliques += tc;
+                let is_whole = c == k;
+                if is_whole {
+                    whole += 1;
+                    whole_lits += k as u64;
+                }
+                let capped = k > ml || pairs > me;
+                if capped {
+                    if k > ml {
+                        cap_lits += 1;
+                    } else {
+                        cap_edges += 1;
+                    }
+                    cap_lens.push(k);
+                    if is_whole {
+                        cap_whole += 1;
+                        cap_pairs_whole += pairs;
+                    } else {
+                        // 今の作り方で入る組は、文字の上限を超えれば 0、辺の上限なら上限まで
+                        cap_lost_partial += pairs - if k > ml { 0 } else { me };
+                    }
+                }
+            }
+        }
+        cap_lens.sort_unstable_by(|a, b| b.cmp(a));
+        let top: Vec<String> = cap_lens.iter().take(8).map(|l| l.to_string()).collect();
+        format!(
+            "\"sides\":{sides},\"row_pairs\":{pairs_total},\"tab_lits\":{tab_lits},\"tab_cliques\":{tab_cliques},\"whole\":{whole},\"whole_lits\":{whole_lits},\"cap_lits\":{cap_lits},\"cap_edges\":{cap_edges},\"cap_whole\":{cap_whole},\"cap_pairs_whole\":{cap_pairs_whole},\"cap_lost_partial\":{cap_lost_partial},\"cap_len_sum\":{},\"cap_len_top\":[{}]",
+            cap_lens.iter().sum::<usize>(),
+            top.join(",")
+        )
+    }
+
+    /// 行の形で持つ長い行 (`crows`) の文字の数の和 (診断の表示用)
+    pub(crate) fn long_rows_lits(&self) -> usize {
+        self.crows.iter().map(|r| r.len()).sum()
+    }
+
     /// 辺があるか。
     pub fn num_edges(&self) -> usize {
         self.adj.iter().map(|a| a.len()).sum::<usize>() / 2
