@@ -767,6 +767,8 @@ pub struct Engine {
     eq: super::eqlit::State,
     /// `rows` のうち [`Self::set_rows`] で置いた行 (前に並べる)
     ext_rows: std::sync::Arc<Vec<(Vec<(usize, f64)>, f64, bool)>>,
+    /// 試作 `ENOMOTO_MIP_PROPB` の `l` ([`super::propb`]): 伝播専用の行 (`ext_rows` の前に必ず並べる)
+    propb_rows: std::sync::Arc<Vec<(Vec<(usize, f64)>, f64, bool)>>,
 }
 
 /// `ENOMOTO_MIP_LCGCONT` (analysis/lcgdup_20261208、既定は形 5): 学んだ節の課す文字が連続列で、緩めた否定が定義域を締めないとき、
@@ -1288,6 +1290,7 @@ impl Engine {
             rows_all: false,
             eq: super::eqlit::State::default(),
             ext_rows: std::sync::Arc::new(Vec::new()),
+            propb_rows: std::sync::Arc::new(Vec::new()),
             row_stats: [0; 2],
             obj_stats: [0; 2],
             dep_stats: [0; 3],
@@ -1310,6 +1313,14 @@ impl Engine {
         };
         if e.dup.is_some() {
             e.pool.rm_why = Some(Default::default());
+        }
+        // 試作 `ENOMOTO_MIP_PROPB` の `l`: 伝播専用の行を始めから置く
+        if super::propb::has('l') {
+            let rows = super::propb::rows_for(p);
+            if !rows.is_empty() {
+                e.propb_rows = std::sync::Arc::new(super::propb::le_rows(&rows).into_iter().map(|(c, r)| (c, r, false)).collect());
+                e.install_rows(p);
+            }
         }
         e
     }
@@ -2274,10 +2285,10 @@ impl Engine {
 
     /// `rows` を [`Self::set_rows`] の行と、試作 `ENOMOTO_MIP_EQLIT` の行 (後ろ) を並べたものに置き直す。次の伝播で全部の行を調べる
     fn install_rows(&mut self, p: &MipProblem) {
-        let rows: Vec<(Vec<(usize, f64)>, f64, bool)> = if self.eq.rows.is_empty() {
+        let rows: Vec<(Vec<(usize, f64)>, f64, bool)> = if self.eq.rows.is_empty() && self.propb_rows.is_empty() {
             (*self.ext_rows).clone()
         } else {
-            self.ext_rows.iter().chain(self.eq.rows.iter()).cloned().collect()
+            self.propb_rows.iter().chain(self.ext_rows.iter()).chain(self.eq.rows.iter()).cloned().collect()
         };
         let mut cols: Vec<Vec<u32>> = vec![Vec::new(); p.n];
         for (r, (c, _, _)) in rows.iter().enumerate() {
