@@ -465,6 +465,11 @@
   - 外側の形のサブ MIP は再スタートしない。
 - **入れ子が止まらない**: 外側の形のサブ MIP の中の根の RENS がまた外側の形になる (成分の子も印を引き継ぐ)。obra の種 3 でスタックが溢れた。入れ子の深さ 0 で、`sub_outer` でない求解だけに限った。
 - **記録**: サブ MIP の中の値を共有の記録 (`RUN_STATS`・`MIP-INC`) に入れない。サブ MIP の中の成分分解は外側の成分の表を退避して戻す (SUBCOMP の回にもあった、記録だけの崩れ)。
+- **ROOTLPP の状態の混ざり (誤答)**: fuzz 一式 4T の fuzz_objint の種 125 (最大化、最適 -232) で、-234・-236 を最適として返した (6 回中 4 回。試作を切れば 6 回とも正しい、`ENOMOTO_MIP_ROOTLPP=0` でも正しい)。
+  - 外側の形のサブ MIP が同じスレッドの ROOTLPP の状態 (`RLPP_MAIN`・`RLPP_SH`) を使い、外側の ROOTLPP の助手が別の問題の界を受け取った。
+  - `SubOuterTls` に ROOTLPP の状態・厳密な下界の口 (`lbboard`)・FJ の暫定解の印・TPRE を足した (31bdae6f8、push 24b76f14c)。同じ種で 8 回とも -232。
+  - 中断の合図 (`cancel`) と手間の勘定の口 (`ticks`) はサブ MIP も外側と一緒に止まるよう、退避しない。
+- 残る共有: ALNS-CP の近傍の成績 (`alns_cp::STATE`、プロセスに 1 つ) は、外側の形のサブ MIP の中の呼び出しも足し込む (初めに戻すことはしない)。正しさには関わらず、外側の近傍の選び方に少し効く。
 
 ### 12.2 6 問 (1T・600 秒・種 1、同じ台で既定と並べる、`subouter/six_t1_s1.jsonl`。最初の版は `six_t1_s1_v1.jsonl`)
 
@@ -484,5 +489,6 @@
 
 - cargo test: push_checked で通過 (553・4T 238)。
 - check_default (`analysis/protoscreen_20261124/check_default.py`、試作は切): 6 問とも基準と一致。
-- fuzz 一式 1T (`fuzz_subouter/fuzz_subouter.sh 1`): **15 本とも誤答 0** (`fuzz_subouter/fuzz_summary.txt`)。4T は回している。
+- fuzz 一式 (`fuzz_subouter/fuzz_subouter.sh`): 直した版で **1T・4T とも 15 本すべて誤答 0** (`fuzz_subouter/fuzz_summary.txt`)。前の版の 4T の誤答 1 件は 12.1 の ROOTLPP の混ざり。
+- 12.2 の 6 問は ROOTLPP の直しの前の版 (1T)。ROOTLPP の助手は 1T では動かないので、1T の結果は変わらないと見ている。
 - P58 1T・4T (600 秒、既定と並べる、`p58_subouter/wide.py`) はこれから。

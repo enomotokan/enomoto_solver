@@ -7269,6 +7269,18 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
         let dims: Vec<String> = orbs.iter().map(|o| format!("{}x{}{}", o.vars.len(), o.vars[0].len(), if o.packing { " packing" } else { "" })).collect();
         eprintln!("MIP: symmetry: {} full orbitopes ({})", orbs.len(), dims.join(", "));
     }
+    // 診断 `ENOMOTO_MIP_DIAG_ORBDUMP=<ファイル>` (既定は切、解き方は変えない、analysis/slow_coll_20261219/neos-826650.md): 完全オービトープの
+    // 行列 (行ごとの列の番号) とパッキングの行の印を 1 個 1 行の JSON で書き足す (分枝した列のオービトープの位置を数えるため)
+    if let Some(f) = env_str!("ENOMOTO_MIP_DIAG_ORBDUMP").filter(|_| !params.submip) {
+        use std::io::Write;
+        if let Ok(mut w) = std::fs::OpenOptions::new().create(true).append(true).open(f) {
+            for (k, o) in orbs.iter().enumerate() {
+                let rows: Vec<String> = o.vars.iter().map(|r| format!("[{}]", r.iter().map(|j| j.to_string()).collect::<Vec<_>>().join(","))).collect();
+                let pk: Vec<&str> = o.row_packing.iter().map(|&b| if b { "1" } else { "0" }).collect();
+                let _ = writeln!(w, "{{\"k\": {k}, \"restarts\": {}, \"rows\": [{}], \"row_packing\": [{}]}}", params.restarts, rows.join(","), pk.join(","));
+            }
+        }
+    }
     ORBITOPES.with(|t| *t.borrow_mut() = Some(std::rc::Rc::new(orbs)));
     if env_str!("ENOMOTO_MIP_SYM_DEBUG").is_some() {
         for (k, g) in sym.generators.iter().enumerate() {
