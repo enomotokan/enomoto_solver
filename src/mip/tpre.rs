@@ -179,7 +179,7 @@ pub(crate) struct Gated {
 }
 
 thread_local! {
-    static GATED: std::cell::RefCell<Option<std::rc::Rc<Gated>>> = const { std::cell::RefCell::new(None) };
+    pub(crate) static GATED: std::cell::RefCell<Option<std::rc::Rc<Gated>>> = const { std::cell::RefCell::new(None) };
 }
 
 pub(crate) fn set_gated(gate: std::sync::Arc<crate::ticks::Gate>, slot: SolSlot) {
