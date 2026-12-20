@@ -44,3 +44,19 @@ HEAD5 の依頼 (2026-12-20)。analysis/stein15inf_crash_20261220 の新しい f
    実行可能な問題でも LCG の入力 (暫定解の手がかり) の順が変わるので、道筋の変わる範囲が一番広い。
 
 案 1 なら、まず計測なしで coll2017 の 1T の def の pre1t の時刻を集め (verbose の行)、上限を決めてから check_default・fuzz・1T の計測を回す。
+
+## 4. 試作 `ENOMOTO_MIP_PRE1T_INFFIRST` (案 3、HEAD5 の依頼 2026-12-20、既定は切)
+
+- `=1`: 1 スレッドの FJ + Local-MIP を、前処理の最初の LCG の回の後に回す (回が実行不能を示せば回さない)。`src/mip/prechain.rs` の
+  `inffirst_begin`・`inffirst_end` と、`prelcg::round` の始めと終わり。
+- `=p`: 前処理を全部終えた後 (前処理の後の問題、HNFPRE の置き換えがないとき) に回す (`pre1t_at_presolve_end`、`mod.rs` の
+  `take_presolve_solution` の前)。前処理の中の LCG の回と LP による固定は FJ の解なしで回る。
+- 1T の時間 (先端の版、台は同じ):
+  - fuzz の実行不能 21 種 (`fuzz_inf21_t1.txt`: 種・切の状態と秒・`=1`・`=p`): 平均 切 1.87 秒、`=1` 1.17 秒、`=p` 0.52 秒。
+    `=1` で速くなったのは 7 種だけ (多くは 2 回目の LCG の回で実行不能を示す)。`=p` で 0.5 秒を超えるのは 6 種で、どれも前処理の後
+    (根・木) で示す問題。状態の違いはない。
+  - MIPLIB (`miplib_inf_t1.txt`、600 秒の上限): enlight4/9/11・stein9inf は 切 1.3〜1.6 秒、`=1` も同じ、`=p` 0.01 秒。
+    stein15inf 2.58 / 2.66 / 1.54 秒、flugplinf 1.87 / 1.84 / 1.68 秒 (前処理の後で示す)。enlight は LCG ではなく後の HNFPRE が示す。
+- check_default: `=1`・`=p` とも 6 問一致 (`check_default_inff.out`・`check_default_inffp.out`)。mik-250-20-75-4 のログで FJ の位置が
+  動いたことを確かめた (最初の LCG の回の枠と結果は同じ)。
+- fuzz・P58 1T: 回している途中。
