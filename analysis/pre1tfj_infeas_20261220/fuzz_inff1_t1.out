@@ -1,0 +1,20 @@
+== tiny_t1: ENOMOTO_MIP_THREADS=1 ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0 ENOMOTO_MIP_PRE1T_INFFIRST=1
+rc=0
+REFBAD 134 highs Infeasible inf ours optimal -28.5900001654
+bad 0 of 400 time 6.5 (strict 29: 値の一致だけの以前の判定) refbad 1
+== highs_t1: ENOMOTO_MIP_THREADS=1 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_vs_highs.py 300 ENOMOTO_MIP_PRE1T_INFFIRST=1
+rc=0
+HIGHSPY: 1.16.1
+bad 0 of 300 time 8.7
+== objint_t1: ENOMOTO_MIP_THREADS=1 python3 analysis/objint_20261112/fuzz_objint.py 1000 0 ENOMOTO_MIP_PRE1T_INFFIRST=1
+rc=0
+bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 114 new step 115 new step and nodes>0 2 c range with width 25 c and nodes>0 0 time 71.1
+== slack_t1: ENOMOTO_MIP_THREADS=1 python3 analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 0 ENOMOTO_MIP_PRE1T_INFFIRST=1
+rc=0
+done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+== domcol_t1: ENOMOTO_MIP_THREADS=1 python3 analysis/pregd_20261128/fuzz_domcol.py 2000 0 ENOMOTO_MIP_PRE1T_INFFIRST=1
+rc=0
+HIGHSPY: 1.16.1
+bad 0 of 0 time 0.0
+bad 0 of 2000 statuses {'Optimal': 2000} time 41.5
+== eqlit_t1: ENOMOTO_MIP_THREADS=1 python3 analysis/eqlit_20261209/fuzz_eqlit.py 300 0 ENOMOTO_MIP_PRE1T_INFFIRST=1

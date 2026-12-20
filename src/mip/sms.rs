@@ -22,6 +22,32 @@ use std::collections::HashMap;
 
 /// 文字 `c` が `ENOMOTO_MIP_SMS` に含まれるか。既定 (付けない) は `p` だけ (2026-12-03 に既定化、利用者の判断、analysis/rel240b の段階 2)。
 /// `=0`・`off` で使わない
+/// 試作 `ENOMOTO_MIP_SMSRESTART` (既定では使わない。analysis/slow_coll_20261219/pigeon.md): 最初の求解 (再スタート前) で機械が 1 台も
+/// 見つからなかったときだけ、根の再スタートの後の問題で位置の行の検出をやり直す。pigeon-10・13 は暫定解の打ち切りで箱を積む列 C_i が
+/// すべて 1 に決まった後の問題にだけ 1 台の機械 (10・13 仕事) が現れ、最初の求解では見つからない (前の求解で足した行を重ねて足す
+/// 不具合 (timtab1) は、最初に 0 台だったときに絞るので起きない)
+pub(crate) fn restart_on() -> bool {
+    env_str!("ENOMOTO_MIP_SMSRESTART").is_some_and(|v| v != "0" && v != "off")
+}
+
+thread_local! {
+    /// [`restart_on`]: (求解の鎖の番号、これまでに見つけた機械の台数)。最初の求解で書き、再スタートの後の求解で読む
+    static FOUND: std::cell::Cell<(u64, usize)> = const { std::cell::Cell::new((u64::MAX, 0)) };
+}
+
+/// [`restart_on`]: 鎖 `chain` で見つけた台数を `k` 台足す (`first` なら書き直す)
+pub(crate) fn note_found(chain: u64, k: usize, first: bool) {
+    FOUND.with(|c| {
+        let (ch, n) = c.get();
+        c.set((chain, if first || ch != chain { k } else { n + k }));
+    });
+}
+
+/// [`restart_on`]: 鎖 `chain` の最初の求解が記録されていて、まだ 1 台も見つかっていないか
+pub(crate) fn none_found(chain: u64) -> bool {
+    FOUND.with(|c| c.get() == (chain, 0))
+}
+
 pub(crate) fn sms_has(c: char) -> bool {
     match env_str!("ENOMOTO_MIP_SMS") {
         None => c == 'p',
