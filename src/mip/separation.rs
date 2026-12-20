@@ -6434,6 +6434,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         for a in self.pool_age.iter_mut() {
             *a = a.saturating_add(1);
         }
+        self.tr_rounds = self.tr_rounds.saturating_add(1);
     }
 
     /// プールが上限 `nnz_cap` に達したとき、年齢の大きい (長く使われていない) カットから非零数が上限の
@@ -6514,6 +6515,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let g = self.pool_age[k];
         if g > self.tr_gmax {
             self.tr_gmax = g;
+            self.tr_g_round = self.tr_rounds;
         }
     }
 
@@ -6531,6 +6533,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 非零に達したらまとめて追い出す (詰め直すと伝播の差分評価を作り直すので、少しずつは外さない)。プールから戻すラウンドごとに呼ぶ
     pub(super) fn tr_pool_age_evict(&mut self) {
         if !self.tr_pool_on() || self.tr_gmax == 0 {
+            return;
+        }
+        // c: G は打ち切られた観測 (木に入ってからのラウンドより長い間あきは見えない) なので、G が最後に伸びてから G を超える
+        // ラウンドのあいだ伸びずにいる (記録が、その記録の長さより長く破られていない) ときだけ年齢で追い出す
+        if super::solver::treerows_has('c') && self.tr_rounds.saturating_sub(self.tr_g_round) <= self.tr_gmax {
             return;
         }
         let lim = self.tr_gmax;
