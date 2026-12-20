@@ -5779,6 +5779,11 @@ fn ho6_symrestart_due() -> bool {
     if env_str!("ENOMOTO_MIP_HO6_SYMRESTART").is_none() {
         return false;
     }
+    // 値に `a` があれば (試作、analysis/slow_coll_20261219/neos-826650.md): 前の段で対称性が見つかっていても、再スタートのたびに探し直す
+    // (再スタートの根の固定で前の生成元が全部崩れても、HiGHS と同じく今の問題で新しい群を探す)
+    if env_str!("ENOMOTO_MIP_HO6_SYMRESTART").is_some_and(|v| v.contains('a')) {
+        return true;
+    }
     let none = |v: Option<usize>| v.is_none_or(|k| k == 0);
     none(SYM_OF_GENS.with(|t| t.borrow().as_ref().map(|g| g.len()))) && none(SYM_LEX_GENS.with(|t| t.borrow().as_ref().map(|g| g.len()))) && none(ORBITOPES.with(|t| t.borrow().as_ref().map(|o| o.len())))
 }

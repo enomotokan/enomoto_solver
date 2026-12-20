@@ -29,6 +29,10 @@ pub(crate) mod genlazy;
 #[path = "tcutlazy.rs"]
 pub(crate) mod tcutlazy;
 
+/// 試作 `ENOMOTO_MIP_ROOTRECUT` (木が進んだら、カットプールで根の LP を取り直して根の界・大域の固定・捨てない行にする)
+#[path = "rootrecut.rs"]
+pub(crate) mod rootrecut;
+
 /// 証明 `sum a_j x_j` の境界 `lo`/`up` での最小活動量 (有限部分, 無限の項の数) と `max_j |a_j| (u_j - l_j)`
 /// (余裕がこれ以上ならどの境界も締まらない。境界は締まるだけなので以後も上界)。
 fn proof_min_activity(coefs: &[(usize, f64)], lo: &[f64], up: &[f64]) -> (f64, u32, f64) {
@@ -123,6 +127,9 @@ pub struct MipParams {
     pub seed: u64,
     /// 元の問題の空間で暫定解を確かめる鎖の番号 ([`super::origchk`]、0 なら確かめない)。外側の求解で振り、再スタート・スレッドへは写しで渡る
     pub chain_id: u64,
+    /// 試作 `ENOMOTO_MIP_SUBOUTER` (既定は切、analysis/slow_coll_20261219/hsfast.md の 12 節): 外側の根の RENS・RINS のサブ MIP を、
+    /// `submip` を偽にして外側の求解と同じ形で解いているか。成果連動の打ち切り ([`ROOT_SUBMIP_CTL`]) はこの印でも受け取る
+    pub sub_outer: bool,
 }
 
 /// 種の既定値: 環境変数 `ENOMOTO_T_MIP_SEED` (計測の台本用) の値、なければ 0
@@ -151,6 +158,7 @@ impl MipParams {
             tl_base: f64::NAN,
             seed,
             chain_id: 0,
+            sub_outer: false,
         }
     }
 
@@ -466,7 +474,7 @@ fn light_root_heur(name: &str) -> bool {
 
 impl Default for MipParams {
     fn default() -> Self {
-        MipParams { time_limit: f64::INFINITY, node_limit: u64::MAX, rel_gap: 0.0, abs_gap: 0.0, verbose: false, submip: false, cutoff: f64::INFINITY, restarts: 0, skip_heurs: 0, threads: 1, distinguish: false, fc_submip: false, tl_base: f64::NAN, seed: default_seed(), chain_id: 0 }
+        MipParams { time_limit: f64::INFINITY, node_limit: u64::MAX, rel_gap: 0.0, abs_gap: 0.0, verbose: false, submip: false, cutoff: f64::INFINITY, restarts: 0, skip_heurs: 0, threads: 1, distinguish: false, fc_submip: false, tl_base: f64::NAN, seed: default_seed(), chain_id: 0, sub_outer: false }
     }
 }
 
@@ -2139,6 +2147,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) cut_age: Vec<u32>,
     /// 試作 `ENOMOTO_MIP_TCUTLAZY` ([`tcutlazy`]): 木で外したカットの行の控えと数
     pub(super) tcl: tcutlazy::TcutLazy,
+    /// 試作 `ENOMOTO_MIP_ROOTRECUT` ([`rootrecut`]): 根の取り直しの状態と数
+    pub(super) rrc: rootrecut::RootRecut,
     /// LP のカットの行の番号 (追加順に振る、行を消しても変わらない)。`cut_age` と同じ並び。
     pub(super) cut_ids: Vec<u64>,
     pub(super) next_cut_id: u64,
@@ -2286,6 +2296,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     of_node_fixes: Vec<BoundChange>,
     /// orbital fixing の集計: 固定した境界の数、固定したノードの数、矛盾で刈ったノードの数。
     of_stats: [u64; 3],
+    /// 試作 `ENOMOTO_MIP_SYM_OF_ORBIT_AUTO` の記憶の記録 ([`of_orbit_cap`]): [控え (`of_stab_memo`) の置換の要素の数 (今)、その最大、
+    /// 軌道の上限、作った軌道の点の数の最大、控えを記憶の枠で捨てた回数]
+    of_mem: [u64; 5],
     /// `ENOMOTO_MIP_SYMDYN` (既定 `f`: orbital fixing の後に動的な辞書式の縮小)・試作 `ENOMOTO_MIP_SYMREFL` ([`super::symdyn`])
     symdyn: Option<Rc<super::symdyn::DynSym>>,
     symdyn_stats: super::symdyn::DynStats,
@@ -5672,6 +5685,22 @@ fn prop_fixpoint() -> bool {
 /// Schreier 生成元で作る (分枝した列を全て固定する元を多く残し、軌道が細かくなりにくい)。
 fn of_schreier() -> bool {
     env_str!("ENOMOTO_MIP_NO_SYM_OF_SCHREIER").is_none()
+}
+
+/// 試作 `ENOMOTO_MIP_SYM_OF_ORBIT_AUTO` (既定は切、analysis/slow_coll_20261219/neos-1324574.md): orbital fixing の Schreier 生成元の
+/// 軌道の上限を、決め打ち (`ENOMOTO_T_MIP_SYM_OF_SCHREIER_ORBIT` 256) でなく、置換の長さ `l` (動く列の数) と記憶の枠
+/// `ENOMOTO_T_MIP_SYM_OF_ORBIT_MEM_MB` (既定 256) から決める: max(256, min(l, 枠 / (4 l)))。軌道の写しは点の数 × l × 4 バイト
+/// なので、上限でも写しは枠に収まる。あわせて、控え (`of_stab_memo`) の置換の要素が枠の 4 倍の要素数 (枠のバイト数) を超えたら捨てる。
+/// neos-1324574 (軌道 870、l = 5220) は既定の 256 で固定群が空になり、orbital fixing が 18 ノードでしか働かない。
+/// 戻り値: (軌道の上限, 控えの要素の枠 (切なら `None`))
+fn of_orbit_cap(l: usize) -> (usize, Option<u64>) {
+    if env_str!("ENOMOTO_MIP_SYM_OF_ORBIT_AUTO").is_none_or(|v| v == "0" || v == "off") {
+        return (tunable!("ENOMOTO_T_MIP_SYM_OF_SCHREIER_ORBIT", 256usize, usize), None);
+    }
+    let bytes = (tunable!("ENOMOTO_T_MIP_SYM_OF_ORBIT_MEM_MB", 256usize, usize) as u64) << 20;
+    let l = l.max(1);
+    let cap = (bytes / (4 * l as u64)).min(l as u64) as usize;
+    (cap.max(256), Some(bytes / 4))
 }
 
 /// ノードでカットプールを伝播するか (既定。`ENOMOTO_MIP_NO_CUTPOOL_PROP` で止める。サブ MIP でも使う。
@@ -9459,7 +9488,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         subcap_t1: None,
         subcap_leaves0: None,
         subcap_deferred: std::collections::VecDeque::new(),
-        root_submip: if params.submip { ROOT_SUBMIP_CTL.with(|c| c.borrow_mut().take()) } else { None },
+        root_submip: if params.submip || params.sub_outer { ROOT_SUBMIP_CTL.with(|c| c.borrow_mut().take()) } else { None },
         last_improve_node: None,
         submip_basis: None,
         submip_pc: None,
@@ -9648,6 +9677,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         failed_heurs: 0,
         cut_age: Vec::new(),
         tcl: Default::default(),
+        rrc: Default::default(),
         cut_ids: Vec::new(),
         cut_norm: std::collections::HashMap::new(),
         merged_cuts: std::collections::HashSet::new(),
@@ -9749,6 +9779,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         of_stab_memo: std::collections::HashMap::new(),
         of_node_fixes: Vec::new(),
         of_stats: [0; 3],
+        of_mem: [0; 5],
         symdyn: if params.submip || !super::symdyn::symdyn() {
             None
         } else {
@@ -21606,7 +21637,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     if pooled.is_some() {
                         self.queue.skip_pop();
                     }
-                    let n = match pinned.or(pooled).or_else(|| match self.dfsbb_kind() {
+                    let mut n = match pinned.or(pooled).or_else(|| match self.dfsbb_kind() {
                         // 試作 `ENOMOTO_MIP_PARORD` の `a`・`e` ([`parord`]): 作業者 0 は大域の下界最小、ほかは推定値だけ
                         2 | 3 if parord('a') && self.pool.is_some() && self.pool_tid == 0 => self.parord_a_pop(),
                         2 | 3 if parord('e') && self.pool.is_some() && self.pool_tid != 0 => self.queue.pop_hgs(u64::MAX),
@@ -21681,6 +21712,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                 }
                             }
                             self.dom.reset_to_root(self.p);
+                        }
+                        // 試作 `ENOMOTO_MIP_ROOTRECUT` ([`rootrecut`]): 根に戻った所で、成果で配った間隔ごとにカットプールで根の LP を取り直す。
+                        // 上がった根の界は取り出したノードの下界の床にもする
+                        if rootrecut::on() && self.pool_tid == 0 && self.snap.is_none() && !self.params.submip {
+                            if let Some(z) = self.rrc_tick() {
+                                n.lower_bound = n.lower_bound.max(z);
+                            }
                         }
                         let mut ok = true;
                         for c in &n.changes {
@@ -25144,6 +25182,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// ([`Self::refresh_obj_lat`]、刈り込みの上限が格子の刻みで下がる)、固定で格子が変わった (刻みが出た・粗くなった・基点が動いた)
     /// なら、同じ被約費用でもう一度固定する。格子は大域的な境界だけで決まり、固定は増える一方で列は有限なので終わる
     pub(super) fn root_redcost_fixing(&mut self) {
+        self.root_redcost_fixing_main();
+        // 試作 `ENOMOTO_MIP_ROOTRECUT` ([`rootrecut`]): 取り直した根の被約費用でも固定する (控えがなければ何もしない)
+        if self.rrc.redcost.is_some() {
+            self.rrc_refix();
+        }
+    }
+
+    fn root_redcost_fixing_main(&mut self) {
         if !objint('r') || self.root_redcost.is_none() {
             return self.root_redcost_fixing_once();
         }
@@ -33008,10 +33054,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
             stab.sort_unstable();
             stab.dedup();
             if self.of_cache.0 != stab {
-                if self.of_stab_memo.len() > tunable!("ENOMOTO_T_MIP_SYM_OF_SCHREIER_MEMO", 20000usize, usize) {
+                let (max_orbit, mem_cap) = of_orbit_cap(of.support_len());
+                if self.of_stab_memo.len() > tunable!("ENOMOTO_T_MIP_SYM_OF_SCHREIER_MEMO", 20000usize, usize) || mem_cap.is_some_and(|c| self.of_mem[0] > c) {
+                    if mem_cap.is_some_and(|c| self.of_mem[0] > c) {
+                        self.of_mem[4] += 1;
+                    }
                     self.of_stab_memo.clear();
+                    self.of_mem[0] = 0;
                 }
-                let max_orbit = tunable!("ENOMOTO_T_MIP_SYM_OF_SCHREIER_ORBIT", 256usize, usize);
+                self.of_mem[2] = max_orbit as u64;
                 let max_gens = tunable!("ENOMOTO_T_MIP_SYM_OF_SCHREIER_GENS", 64usize, usize).max(of.gens.len());
                 let mut h: Rc<Vec<Rc<Vec<u32>>>> = self.of_stab_memo.entry(Vec::new()).or_insert_with(|| Rc::new(of.base_perms())).clone();
                 for i in 0..stab.len() {
@@ -33022,7 +33073,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     h = match self.of_stab_memo.get(&key) {
                         Some(g) => g.clone(),
                         None => {
-                            let g = Rc::new(super::symmetry::OrbitalGens::schreier_stabilizer(&h, stab[i], max_orbit, max_gens));
+                            let (g, norb, new) = super::symmetry::OrbitalGens::schreier_stabilizer_n(&h, stab[i], max_orbit, max_gens);
+                            let g = Rc::new(g);
+                            // 記憶の記録: 新しく作った置換だけを数える (`h` から写した置換は共有している)。控えを捨てても、
+                            // 先の段の控えが持つ置換は残るので、記憶の上限の目安
+                            self.of_mem[0] += (new * of.support_len()) as u64;
+                            self.of_mem[1] = self.of_mem[1].max(self.of_mem[0]);
+                            self.of_mem[3] = self.of_mem[3].max(norb as u64);
                             self.of_stab_memo.insert(key, g.clone());
                             g
                         }
@@ -46286,6 +46343,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if tcutlazy::on() && !self.params.submip {
                 self.tcl_report();
             }
+            if rootrecut::on() && !self.params.submip && self.snap.is_none() && self.pool_tid == 0 {
+                self.rrc_report();
+            }
             if env_str!("ENOMOTO_MIP_NODE_CUT_ADAPT").is_some() || self.tree_sep {
                 eprintln!("MIP: adaptive node cuts: rounds {} effective {} skipped {} (rate {:.3}), node cut secs {:.2}, outcomes cutoff/<0.02/<0.1/<0.3/>=0.3 {:?}, cut nnz {:?} (rows mean {:.1})", self.nca_stats[0], self.nca_stats[1], self.nca_stats[2], self.nca_ema, self.node_cut_secs, self.nca_hist, self.sep.nca_cut_nnz, self.p.rows.iter().map(|r| r.len()).sum::<usize>() as f64 / self.p.m.max(1) as f64);
             }
@@ -46296,6 +46356,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if (self.symdyn.is_none() || super::symdyn::symdyn_keep_of()) && !self.of_gens.is_empty() {
                 eprintln!("MIP: orbital fixing ({} generators): fixed {} bounds at {} nodes, pruned {} nodes", self.of_gens.gens.len(), self.of_stats[0], self.of_stats[1], self.of_stats[2]);
+                let l = self.of_gens.support_len() as f64;
+                eprintln!(
+                    "MIP: orbital fixing memory (ENOMOTO_MIP_SYM_OF_ORBIT_AUTO {}): orbit cap {}, largest orbit built {} (transversal {:.1} MB), stabilizer memo peak {:.1} MB, memo dropped for memory {} times",
+                    env_str!("ENOMOTO_MIP_SYM_OF_ORBIT_AUTO").unwrap_or("off"),
+                    self.of_mem[2],
+                    self.of_mem[3],
+                    self.of_mem[3] as f64 * l * 4.0 / 1048576.0,
+                    self.of_mem[1] as f64 * 4.0 / 1048576.0,
+                    self.of_mem[4]
+                );
             }
             if !self.orbitopes.is_empty() {
                 eprintln!("MIP: orbitopes {}: fixed {} bounds, pruned {} nodes", self.orbitopes.len(), self.orbitope_fixings, self.orbitope_prunes);
