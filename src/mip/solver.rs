@@ -33,6 +33,10 @@ pub(crate) mod tcutlazy;
 #[path = "rootrecut.rs"]
 pub(crate) mod rootrecut;
 
+/// 試作 `ENOMOTO_MIP_TCUTPROMO` (木の LP で張り付き続けている大域のカットの行を、木の中でいつでも捨てない行に格上げする)
+#[path = "tcutpromo.rs"]
+pub(crate) mod tcutpromo;
+
 /// 証明 `sum a_j x_j` の境界 `lo`/`up` での最小活動量 (有限部分, 無限の項の数) と `max_j |a_j| (u_j - l_j)`
 /// (余裕がこれ以上ならどの境界も締まらない。境界は締まるだけなので以後も上界)。
 fn proof_min_activity(coefs: &[(usize, f64)], lo: &[f64], up: &[f64]) -> (f64, u32, f64) {
@@ -2149,6 +2153,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) tcl: tcutlazy::TcutLazy,
     /// 試作 `ENOMOTO_MIP_ROOTRECUT` ([`rootrecut`]): 根の取り直しの状態と数
     pub(super) rrc: rootrecut::RootRecut,
+    /// 試作 `ENOMOTO_MIP_TCUTPROMO` ([`tcutpromo`]): 張り付きの数えと格上げの状態と数
+    pub(super) tcp: tcutpromo::TcPromo,
     /// LP のカットの行の番号 (追加順に振る、行を消しても変わらない)。`cut_age` と同じ並び。
     pub(super) cut_ids: Vec<u64>,
     pub(super) next_cut_id: u64,
@@ -9776,6 +9782,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         cut_age: Vec::new(),
         tcl: Default::default(),
         rrc: Default::default(),
+        tcp: Default::default(),
         cut_ids: Vec::new(),
         cut_norm: std::collections::HashMap::new(),
         merged_cuts: std::collections::HashSet::new(),
@@ -10115,6 +10122,13 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         if let Some(rows) = prop {
             for (c, r) in rows.iter() {
                 s.add_prop_row(c, *r);
+            }
+        }
+        // 試作 `ENOMOTO_MIP_PROPB` の `t` ([`super::propb`]): 書き換える前の行・符号のそろう組み合わせの行を伝播専用の行として入れる
+        if super::propb::has('t') {
+            let rows = super::propb::rows_for(p);
+            for (c, r) in super::propb::le_rows(&rows) {
+                s.add_prop_row(&c, r);
             }
         }
         s.smat.depdrop_aux = DEPDROP_AUX.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -25454,7 +25468,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             ok = d.propagate(p);
         }
-        // 試作 `ENOMOTO_MIP_OBJCLQ` ([`super::objclq`]): クリークを使う目的の伝播。固定を入れ、覆いの数を再スタートの判定に残す
+        // `ENOMOTO_MIP_OBJCLQ` (2026-12-20 から既定) ([`super::objclq`]): クリークを使う目的の伝播。固定を入れ、覆いの数を再スタートの判定に残す
         // `g`: クリーク表も使う分け方 ([`Self::objclq_part_get`]) で導く
         if ok && super::objclq::has('g') && !self.params.submip {
             let part = self.objclq_part_get();
@@ -39771,7 +39785,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.fixmore_root("restart_check");
         let nint = p.nint;
         let fixed = (0..p.n).filter(|&j| p.is_int[j] && self.dom.global_lo[j] == self.dom.global_up[j]).count();
-        // 試作 `ENOMOTO_MIP_OBJCLQ`: クリークを使う目的の伝播の覆い 1 個を、消された列 (C_i = Σ_Q x) の固定 1 本と数える
+        // `ENOMOTO_MIP_OBJCLQ` (2026-12-20 から既定): クリークを使う目的の伝播の覆い 1 個を、消された列 (C_i = Σ_Q x) の固定 1 本と数える
         let objclq_cover = if super::objclq::on() && !self.params.submip && self.pool_tid == 0 { super::objclq::cover() } else { 0 };
         let newly = fixed.saturating_sub(self.root_fixed0) + objclq_cover;
         if objclq_cover > 0 && self.params.verbose {
@@ -46597,6 +46611,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if rootrecut::on() && !self.params.submip && self.snap.is_none() && self.pool_tid == 0 {
                 self.rrc_report();
+            }
+            if tcutpromo::on() && !self.params.submip {
+                self.tcp_report();
             }
             if env_str!("ENOMOTO_MIP_NODE_CUT_ADAPT").is_some() || self.tree_sep {
                 eprintln!("MIP: adaptive node cuts: rounds {} effective {} skipped {} (rate {:.3}), node cut secs {:.2}, outcomes cutoff/<0.02/<0.1/<0.3/>=0.3 {:?}, cut nnz {:?} (rows mean {:.1})", self.nca_stats[0], self.nca_stats[1], self.nca_stats[2], self.nca_ema, self.node_cut_secs, self.nca_hist, self.sep.nca_cut_nnz, self.p.rows.iter().map(|r| r.len()).sum::<usize>() as f64 / self.p.m.max(1) as f64);

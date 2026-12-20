@@ -1,4 +1,4 @@
-//! 試作 `ENOMOTO_MIP_OBJCLQ` (既定では使わない。analysis/slow_coll_20261219/pigeon.md 4 節の案 B2): クリークを使う目的の伝播。
+//! `ENOMOTO_MIP_OBJCLQ` (2026-12-20 に既定にした (利用者の承認)、analysis/slow_coll_20261219/pigeon.md 5 節。`0`・`off` で前の形。pigeon.md 4 節の案 B2): クリークを使う目的の伝播。
 //!
 //! 打ち切り値 u (最小化形、定数項を除く、`c x <= u`) の下で、目的の行の最小の活動量を、費用が負の 0-1 列をクリーク
 //! (set packing の形の行: 自由な列のどの 2 本も同時に 1 にできない行) に分けて数える。クリーク Q は高々 1 本しか 1 にならないので、
@@ -22,9 +22,9 @@
 //!   行は下限を上げて等式) に締め、固定を入れてから前処理に渡す。
 use super::problem::MipProblem;
 
-/// `ENOMOTO_MIP_OBJCLQ` が入っているか (`0`・`off` で切)
+/// `ENOMOTO_MIP_OBJCLQ` が入っているか。2026-12-20 に既定にした (利用者の承認)、analysis/slow_coll_20261219/pigeon.md 5 節。`0`・`off` で切 (前の形)
 pub(crate) fn on() -> bool {
-    env_str!("ENOMOTO_MIP_OBJCLQ").is_some_and(|v| v != "0" && v != "off")
+    env_def!("ENOMOTO_MIP_OBJCLQ", "1").is_some()
 }
 
 thread_local! {
@@ -250,11 +250,11 @@ pub(crate) fn tighten(p: &MipProblem, cutoff: f64, verbose: bool) -> Option<MipP
     Some(q)
 }
 
-/// `ENOMOTO_MIP_OBJCLQ` の値に文字 `c` が入っているか。`g`: 分け方にクリーク表 (衝突グラフ、補変数の文字を含む) を使う。
+/// `ENOMOTO_MIP_OBJCLQ` の値に文字 `c` が入っているか (試作、既定の `1` には入らない)。`g`: 分け方にクリーク表 (衝突グラフ、補変数の文字を含む) を使う。
 /// `n`: ノードの目的の伝播 (`ENOMOTO_MIP_OBJ_PROP`) でも、局所の境界の下でクリークに分けた最小の活動量を使う。
 /// どちらも入っていなければ (例 `1`) 上の [`deduce`] だけ (行のクリーク、根と再スタート)
 pub(crate) fn has(c: char) -> bool {
-    on() && env_str!("ENOMOTO_MIP_OBJCLQ").is_some_and(|v| v.contains(c))
+    on() && env_def!("ENOMOTO_MIP_OBJCLQ", "1").is_some_and(|v| v.contains(c))
 }
 
 /// 大域で作って持つ、費用つきの 0-1 列の文字のクリークへの分け方 (`g`・`n`)。
