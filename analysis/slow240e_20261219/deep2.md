@@ -177,7 +177,7 @@
 ## 7. 試作 `SPARSIFY_TIE=a` の P58 での確かめ (HEAD5 の 2026-12-19 の依頼「(1) で進めてください」)
 
 - 版: 771f21f0e (src は既定のまま、`TIE=a` は env で立てる)。種 1・600 秒。各問で既定 (D) と `TIE=a` (TA) を同じ台で続けて回した (`runTA.sh`、`analysis/rootlpp_20261209/run.py D,TA`)。
-- 結果: `res_ta_t1.jsonl`・`res_ta_t4.jsonl` (各 116 行、崩れなし)。シフト付き幾何平均は 10 秒のシフト、時間切れは 600 秒で数える。
+- 結果: `res_ta_t1.jsonl`・`res_ta_t4.jsonl` (各 116 行、崩れなし)。台本の手順は `runTA.sh`。シフト付き幾何平均は 10 秒のシフト、時間切れは 600 秒で数える。
 
 | | D 解けた数 | TA 解けた数 | D 幾何平均 | TA 幾何平均 | TA / D |
 |---|---|---|---|---|---|
@@ -197,3 +197,20 @@
   - 4T は既定どうしでも根の界が揺れるので、差は読まない。
   - 1T の時間切れ 9 問の終わりの界は、TA が既定と同じか少し低い (ran14x18-disj-8 3578.0 → 3563.5、supportcase26 1458.5 → 1454.6)。
   - **app1-2 の根の界の大きな上がり方は、P58 では広くは見えない。** P58 の時間は 1T で 1.2% 速く、4T で 0.3% 遅い。どちらも種 1 本の揺れの幅に入る。
+
+### 7.1 誤答の fuzz (`TIE=a`)
+
+- 版: d7bb13a26 (2026-12-20 の新しい既定、OBJRAT 入・LCGBANK_FIX abc・ALNS_ARMS 0) に env `ENOMOTO_MIP_SPARSIFY_TIE=a` を足した。
+- 台本: `fuzz_ta.sh` (`analysis/proprow_20261212/fuzz_all.sh` の写し)。出力: `fuzz_ta_t1.out`・`fuzz_ta_t4.out`・`fuzz_ta_symrestart.out`。
+- 1T・4T とも、全部の本で **bad 0 (誤答なし)**:
+  - fuzzthreads の一式 14 本: tiny 400×2、highs 300、objint 1000×2、slack 1000×2、bigbound 2000、rcbig 1000、clique 500、fixed_charge 500、genlazy 500、symmetric 200、components 200、mcf 200。
+  - domcol 2000。
+  - symrestart 300・symmetric2 300。
+  - tiny の `refbad 1` は参照解き手の側の数で、以前の一式 (`analysis/proprow_20261212/fuzz_e_t1.out`・`fuzz_f_t1.out`) でも同じく 1 出る。
+
+### 7.2 まとめ
+
+- `TIE=a` は誤答を出さない。P58 の時間はほぼ変わらない (1T 0.988、4T 1.003)。
+- 得が見えるのは、app1-2 (根の界) と、turia の根の巡 0 の密なカット (6 節) だけである。
+- turia 自体は `TIE=a` でも解けない (6.2 節)。
+- 既定にするかは利用者が決める。turia の解の見つけ方の差 (`PROPROW=0` と `TIE=a`、HEAD5 の (2)) は、この後で調べる。
