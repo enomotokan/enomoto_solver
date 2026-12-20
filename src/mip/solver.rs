@@ -5735,6 +5735,11 @@ fn of_orbit_cap(l: usize) -> (usize, Option<u64>) {
     (cap.max(256), Some(bytes / 4))
 }
 
+/// 試作 `ENOMOTO_MIP_ORBITOPE_BRANCH_ALL` (既定は切): [`Solver::orbitope_branching_column`] をパッキングでない行にも使う
+fn orbitope_branch_all() -> bool {
+    env_str!("ENOMOTO_MIP_ORBITOPE_BRANCH_ALL").is_some_and(|v| v != "0" && v != "off")
+}
+
 /// ノードでカットプールを伝播するか (既定。`ENOMOTO_MIP_NO_CUTPOOL_PROP` で止める。サブ MIP でも使う。
 /// analysis/cutpool_prop_20261028.md)。
 fn cutpool_prop() -> bool {
@@ -32788,7 +32793,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let Some(&(k, i)) = self.orb_col.get(&col) else { return (col, value) };
         let o = &self.orbitopes[k];
-        if !o.row_packing[i] || o.static_pp {
+        // 試作 `ENOMOTO_MIP_ORBITOPE_BRANCH_ALL` (案 1b、既定は切、analysis/slow_coll_20261219/neos-826650.md): パッキングでない行でも
+        // 最も左の固定されていない列で分枝する (cvs の 3 問で ORBGRP_SPLIT の完全オービトープを使うと、実行不能の葉が 83 → 2181 に増え、
+        // 分枝とオービトープの固定がかみ合っていないとみたため)
+        if (!o.row_packing[i] && !orbitope_branch_all()) || o.static_pp {
             return (col, value);
         }
         for &j in &o.vars[i] {
