@@ -8,7 +8,10 @@ from pathlib import Path
 D = Path(__file__).resolve().parent
 WT = D.parents[2]
 P58 = json.loads((WT / "analysis/lcggain_20261208/p58.json").read_text())
-ARM = {"def": {}, "ab": {"ENOMOTO_MIP_TREEROWS": "ab"}}
+import os
+# 2026-12-20 (2 回目): TR=abc で既定と abc の 2 腕の表 (shards_p58abc.json) を作る (HEAD5 の指示、既定に諮る前の確かめ)
+TR = os.environ.get("TR", "ab")
+ARM = {"def": {}, TR: {"ENOMOTO_MIP_TREEROWS": TR}}
 CFGS = {f"{a}_{t}": v for a, v in ARM.items() for t in ("t1", "t4")}
 arms = list(ARM)
 shs = []
