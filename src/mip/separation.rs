@@ -6358,15 +6358,27 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let key = pool_key(coefs, rhs);
         if let Some(&k) = self.cut_pool_keys.get(&key) {
             // 既にある: 使われたので年齢を戻す
+            if self.tr_pool_on() {
+                self.tr_pool_used(k);
+            }
             self.pool_age[k] = 0;
             return;
         }
         // 試作 `ENOMOTO_MIP_G5POOL` の `d` ([`super::solver::g5pool`]): 上限を見ずに入れる経路 (`pool_nocap`、既定の双対証明の CMIR など) でも、
         // 密なカット (非零が max(2 x 行の平均の非零, 0.1 x 列) を超える。`GAP4` の `c` で伝播に使わないのと同じ基準) は上限を見る
-        let nocap = self.pool_nocap && !(super::solver::g5pool('d') && coefs.len() as f64 > (2.0 * self.p.nnz as f64 / self.p.m.max(1) as f64).max(0.1 * self.p.n as f64));
+        let mut nocap = self.pool_nocap && !(super::solver::g5pool('d') && coefs.len() as f64 > (2.0 * self.p.nnz as f64 / self.p.m.max(1) as f64).max(0.1 * self.p.n as f64));
+        // 試作 `ENOMOTO_MIP_TREEROWS` の b: 木の中では、上限を見ずに入れる経路 (伝播専用の行は除く) も上限を見て、超えたら追い出す
+        let tr_b = self.tr_pool_on();
+        if tr_b && nocap && self.cut_pool_nnz + coefs.len() > nnz_cap {
+            nocap = false;
+            self.tr_stats[10] += 1;
+        }
         if self.cut_pool_nnz + coefs.len() > nnz_cap && !nocap {
-            if env_str!("ENOMOTO_MIP_POOL_EVICT").is_none() {
+            if env_str!("ENOMOTO_MIP_POOL_EVICT").is_none() && !tr_b {
                 return;
+            }
+            if tr_b {
+                self.tr_stats[8] += 1;
             }
             self.evict_pool(nnz_cap);
             if self.cut_pool_nnz + coefs.len() > nnz_cap {
@@ -6448,7 +6460,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 年齢 0 (今のラウンドで加えた・使った) のカットは残す。
     fn evict_pool(&mut self, nnz_cap: usize) {
         let target = (tunable!("ENOMOTO_T_MIP_POOL_EVICT_TO", 0.8, f64) * nnz_cap as f64) as usize;
-        let mut ord: Vec<usize> = (0..self.cut_pool.len()).filter(|&k| self.pool_age[k] > 0).collect();
+        let tr_b = self.tr_pool_on();
+        let mut ord: Vec<usize> = (0..self.cut_pool.len()).filter(|&k| self.pool_age[k] > 0 && !(tr_b && self.tr_pool_keep(k))).collect();
         // 年齢の大きい順、同じなら古い (番号の小さい) 順
         ord.sort_by(|&a, &b| self.pool_age[b].cmp(&self.pool_age[a]).then(a.cmp(&b)));
         let mut drop = vec![false; self.cut_pool.len()];
@@ -6463,6 +6476,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if !drop.iter().any(|&d| d) {
             return;
         }
+        if tr_b {
+            self.tr_stats[9] += drop.iter().filter(|&&d| d).count() as u64;
+        }
+        self.pool_compact(&drop);
+    }
+
+    /// 印 `drop` の付いたカットをプールから外して詰め直す (順は保つ)
+    fn pool_compact(&mut self, drop: &[bool]) {
         // カットの番号が変わるので、カットプールの伝播の差分評価を作り直させる
         self.cpp.valid = false;
         let old = std::mem::take(&mut self.cut_pool);
@@ -6493,6 +6514,124 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             self.pool_start.push(self.pool_idx.len() as u32);
             self.cut_pool.push(c);
+        }
+    }
+
+    /// 試作 `ENOMOTO_MIP_TREEROWS` の b が今効くか (主・従の木の中。部分 MIP では使わない)
+    pub(super) fn tr_pool_on(&self) -> bool {
+        super::solver::treerows_has('b') && !self.params.submip && self.tr_pool_root != usize::MAX
+    }
+
+    /// 試作 `ENOMOTO_MIP_TREEROWS` の b で追い出さないカット (伝播専用の行)。根で作ったカットも年齢で追い出す
+    /// (根のカットの LP の行は残るので外れない。根の始めに守ると、根のカットのループだけでプールが非零の上限に着く k16x240b では何も追い出せない)
+    fn tr_pool_keep(&self, k: usize) -> bool {
+        self.pool_prop[k]
+    }
+
+    /// 試作 `ENOMOTO_MIP_TREEROWS` の b: プールのカット `k` が使われた (年齢を戻す直前に呼ぶ)。使われずにいたラウンドの数の最大を更新する
+    pub(super) fn tr_pool_used(&mut self, k: usize) {
+        let g = self.pool_age[k];
+        if g > self.tr_gmax {
+            self.tr_gmax = g;
+        }
+    }
+
+    /// プールから LP に戻すカット `k` について、試作 `ENOMOTO_MIP_TREEROWS` の a (外した行が戻されたか) と b (使われた) を数える
+    fn tr_pool_returned(&mut self, k: usize) {
+        if self.tr_pool_on() {
+            self.tr_pool_used(k);
+        }
+        if !self.tr_removed_keys.is_empty() && self.tr_removed_keys.remove(&self.pool_hash[k]) {
+            self.tr_ret[1] += 1;
+        }
+    }
+
+    /// 試作 `ENOMOTO_MIP_TREEROWS` の b: 使われずに [`Solver::tr_gmax`] ラウンドを超えたカットを走査した非零を足し、それがプール全体の
+    /// 非零に達したらまとめて追い出す (詰め直すと伝播の差分評価を作り直すので、少しずつは外さない)。プールから戻すラウンドごとに呼ぶ
+    pub(super) fn tr_pool_age_evict(&mut self) {
+        if !self.tr_pool_on() || self.tr_gmax == 0 {
+            return;
+        }
+        let lim = self.tr_gmax;
+        let n = self.cut_pool.len();
+        let drop: Vec<bool> = (0..n).map(|k| self.pool_age[k] > lim && !self.tr_pool_keep(k)).collect();
+        let dead: usize = (0..n).filter(|&k| drop[k]).map(|k| self.cut_pool[k].0.len()).sum();
+        if dead == 0 {
+            return;
+        }
+        self.tr_dead_work += dead as u64;
+        if self.tr_dead_work < self.cut_pool_nnz as u64 {
+            return;
+        }
+        self.tr_dead_work = 0;
+        self.tr_stats[6] += 1;
+        self.tr_stats[7] += drop.iter().filter(|&&d| d).count() as u64;
+        self.pool_compact(&drop);
+    }
+
+    /// 試作 `ENOMOTO_MIP_TREEROWS` の a: 木のカットの行を `nnew` 本足す前に、上限 A (1 + r) (A = 今効いている木のカットの行の数、
+    /// r = 外した行が後でプールから戻された割合) を超える分だけ、緩んだ (論理変数が基底にあり活動が右辺より小さい) 木のカットの行を
+    /// 年齢の高い順に外す。今の LP は解いた直後であること
+    pub(super) fn tr_make_room(&mut self, nnew: usize) {
+        if !super::solver::treerows_has('a') || self.params.submip || self.ts2_id0 == u64::MAX {
+            return;
+        }
+        let m0 = self.p.m;
+        if self.lp.num_rows() <= m0 {
+            return;
+        }
+        self.sync_cut_age();
+        let mut slack: Vec<(u32, usize)> = Vec::new();
+        let (mut ntree, mut act) = (0usize, 0usize);
+        {
+            let b = self.lp.basis_ref();
+            let a = self.lp.row_activities_ref();
+            for k in 0..self.cut_ids.len() {
+                let id = self.cut_ids[k];
+                if id < self.ts2_id0 {
+                    continue;
+                }
+                ntree += 1;
+                let i = m0 + k;
+                let (_, up) = self.lp.row_bounds(i);
+                if b.row[i] == VarStatus::Basic && a[i] < up - 1e-6 * (1.0 + up.abs()) {
+                    if !self.merged_cuts.contains(&id) && !self.prot_aging(id) {
+                        slack.push((self.cut_age[k], k));
+                    }
+                } else {
+                    act += 1;
+                }
+            }
+        }
+        let r = (self.tr_ret[1] + 1) as f64 / (self.tr_ret[0] + 2) as f64;
+        let cap = (act as f64 * (1.0 + r)).ceil() as usize;
+        let st = &mut self.tr_stats;
+        st[0] += 1;
+        st[2] += cap as u64;
+        st[3] = st[3].max(cap as u64);
+        st[4] += act as u64;
+        st[5] += ntree as u64;
+        if ntree + nnew <= cap || slack.is_empty() {
+            return;
+        }
+        let need = (ntree + nnew - cap).min(slack.len());
+        // 年齢の高い順、同じなら古い (行の前の) 順
+        slack.sort_unstable_by(|x, y| y.0.cmp(&x.0).then(x.1.cmp(&y.1)));
+        let mut remove = vec![false; self.lp.num_rows()];
+        for &(_, k) in &slack[..need] {
+            remove[m0 + k] = true;
+            let i = m0 + k;
+            let (_, up) = self.lp.row_bounds(i);
+            let key = pool_key(&self.lp.row(i), up);
+            self.tr_removed_keys.insert(key);
+        }
+        self.tr_ret[0] += need as u64;
+        self.tr_stats[1] += need as u64;
+        self.delete_lp_rows(&remove);
+        // 戻せるのはプールにあるカットだけなので、鍵の集まりがプールより大きくなったらプールにないものを捨てる
+        if self.tr_removed_keys.len() > self.cut_pool.len() {
+            let keys = &self.cut_pool_keys;
+            self.tr_removed_keys.retain(|h| keys.contains_key(h));
         }
     }
 
@@ -6550,6 +6689,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         for c in &chosen {
             if let Some(ks) = by_key.get(&(c.coefs.len(), c.rhs.to_bits())) {
                 if let Some(&k) = ks.iter().find(|&&k| self.cut_pool[k].0[..] == c.coefs[..]) {
+                    self.tr_pool_returned(k);
                     self.pool_age[k] = 0;
                 }
             }
@@ -6558,6 +6698,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.sstat.poolsel_stats[1] += chosen.len() as u64;
         self.sstat.poolsel_stats[2] += viol.len() as u64;
         let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = chosen.into_iter().map(|c| (c.coefs, f64::NEG_INFINITY, c.rhs)).collect();
+        self.tr_make_room(rows.len());
+        self.tr_pool_age_evict();
         self.add_cut_rows(&rows);
         true
     }
@@ -6622,8 +6764,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = viol.iter().map(|&(_, k)| (self.cut_pool[k].0.to_vec(), f64::NEG_INFINITY, self.cut_pool[k].1)).collect();
         self.age_pool();
         for &(_, k) in &viol {
+            self.tr_pool_returned(k);
             self.pool_age[k] = 0;
         }
+        self.tr_make_room(rows.len());
+        self.tr_pool_age_evict();
         self.add_cut_rows(&rows);
         true
     }
@@ -6876,6 +7021,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             self.remove_aged_cuts();
         }
+        self.tr_make_room(rows.len());
         self.add_cut_rows(&rows);
         if sl_on {
             self.sep.sl.bind(self.next_cut_id);
