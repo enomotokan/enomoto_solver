@@ -1306,6 +1306,58 @@ fn pre1t_fj(prob: &MipProblem) {
     }
 }
 
+/// 試作 `ENOMOTO_MIP_PRE1T_INFFIRST` (analysis/pre1tfj_infeas_20261220 の 4 節、既定は切。`1` で入れる): 1 スレッドで、前処理の最初の
+/// LCG の回の前に回す FJ + Local-MIP ([`pre1t_fj`]) を、その回の後に回す。回が実行不能を示せば FJ は回さずに終わる (実行不能で解の
+/// ない小さい問題で、FJ が上限 (手間の時計で 5 秒) まで解を探し続けていた)。示せなければ回の直後に今と同じ FJ を回し、その解は
+/// 次の回と前処理の後に渡る。最初の回は FJ の解 (打ち切り値による伝播) なしで回る
+/// 値 `p` (4 節の続き): 前処理の LCG の回の全部と前処理の残り (HNFPRE など) の後、前処理の後の問題で FJ を回す
+/// ([`pre1t_at_presolve_end`])。前処理のどこかで実行不能が示せれば FJ は回らない。前処理の中の LCG の回・LP による固定は FJ の解なしで回る
+/// 戻り値: 0 = 切、1 = 最初の回の後、2 = 前処理の後 (`p`)
+pub(crate) fn pre1t_inffirst_mode() -> u8 {
+    static V: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *V.get_or_init(|| match env_str!("ENOMOTO_MIP_PRE1T_INFFIRST") {
+        None | Some("0") | Some("off") => 0,
+        Some("p") => 2,
+        Some(_) => 1,
+    })
+}
+
+/// `ENOMOTO_MIP_PRE1T_INFFIRST=p`: 前処理が実行不能を示さずに終わった後 (前処理の後の問題 `prob`) に呼ぶ。1 スレッドの FJ の用意が残っていれば
+/// ここで回す (解は [`take_presolve_solution`] で開始解の候補になる)
+pub(crate) fn pre1t_at_presolve_end(prob: &MipProblem) {
+    if has('L') && pre1t_inffirst_mode() == 2 {
+        pre1t_fj(prob);
+    }
+}
+
+thread_local! {
+    /// [`inffirst_begin`] から [`inffirst_end`] まで (最初の LCG の回の間) 立つ
+    static PRE1T_DEFER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `ENOMOTO_MIP_PRE1T_INFFIRST`: LCG の回の始めに呼ぶ。1 スレッドの FJ がまだ回っていなければ、この回の間は回さない印を立てて `true`
+pub(crate) fn inffirst_begin() -> bool {
+    if !has('L') || pre1t_inffirst_mode() != 1 || LCGX.with(|c| c.borrow().pre1t.is_none()) {
+        return false;
+    }
+    PRE1T_DEFER.with(|c| c.set(true));
+    true
+}
+
+/// `ENOMOTO_MIP_PRE1T_INFFIRST`: [`inffirst_begin`] が `true` だった回の終わりに呼ぶ。回が実行不能を示さなければ、ここで FJ を回す
+/// (回が早く戻って FJ の用意が残っていれば。実行不能なら用意を捨てる)
+pub(crate) fn inffirst_end(prob: &MipProblem, infeasible: bool) {
+    PRE1T_DEFER.with(|c| c.set(false));
+    if infeasible {
+        let v = LCGX.with(|c| c.borrow_mut().pre1t.take()).is_some_and(|p| p.2);
+        if v {
+            eprintln!("MIP: PRE1T_INFFIRST: the first presolve LCG round proved infeasibility; the 1-thread FJ + Local-MIP is skipped");
+        }
+        return;
+    }
+    pre1t_fj(prob);
+}
+
 /// 主のスレッドで前処理の途中の問題 `prob` で実行可能な解 `x` を見つけたら、写さない目的値で [`LcgX::orig_best`] を更新する
 fn note_orig(prob: &MipProblem, x: &[f64]) {
     let z = prob.objective(x);
@@ -1363,7 +1415,10 @@ pub(crate) fn lcg_take_incumbent(prob: &MipProblem) -> Option<Vec<f64>> {
     if !has('L') {
         return None;
     }
-    pre1t_fj(prob);
+    // 試作 `ENOMOTO_MIP_PRE1T_INFFIRST` ([`inffirst_begin`]): 最初の回の間は 1 スレッドの FJ を回さず、回の後に回す
+    if !PRE1T_DEFER.with(|c| c.get()) && pre1t_inffirst_mode() != 2 {
+        pre1t_fj(prob);
+    }
     let (z, y) = pre_best(prob)?;
     LCGX.with(|c| {
         let mut c = c.borrow_mut();
