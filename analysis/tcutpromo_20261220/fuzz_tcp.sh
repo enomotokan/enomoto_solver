@@ -1,14 +1,14 @@
 #!/bin/bash
 # TCUTPROMO (木の LP で張り付き続ける大域のカットの行の格上げ、既定は切) を入れた形の誤答の確かめ (2026-12-20)。rlppearly_20261219/fuzz_def.sh の写しで、
-# ENOMOTO_* を全部外してから ENOMOTO_MIP_TCUTPROMO=1 を付け、本当の 1T・4T で回す。PYTHONPATH はこの作業木の python/。比べ先の highspy は台の 1.16.1。
+# ENOMOTO_* を全部外してから ENOMOTO_MIP_TCUTPROMO=$TCP (既定 1) を付け、本当の 1T・4T で回す。PYTHONPATH はこの作業木の python/。比べ先の highspy は台の 1.16.1。
 # cargo test は push_checked で回す。
 # リポジトリの根から: bash analysis/tcutpromo_20261220/fuzz_tcp.sh。ログは analysis/tcutpromo_20261220/fuzz_logs/ (コミットしない)。
 set -u
 cd "$(dirname "$0")/../.."
 for k in $(env | grep -o '^ENOMOTO_[A-Z0-9_]*'); do unset $k; done
-export PYTHONPATH="$PWD/python" OPENBLAS_NUM_THREADS=1 ENOMOTO_MIP_TCUTPROMO=1
+export PYTHONPATH="$PWD/python" OPENBLAS_NUM_THREADS=1 ENOMOTO_MIP_TCUTPROMO=${TCP:-1}
 
-L=${L:-analysis/tcutpromo_20261220/fuzz_logs}
+L=${L:-analysis/tcutpromo_20261220/fuzz_logs_${TCP:-1}}
 mkdir -p $L
 python3 -c "import highspy, importlib.metadata as m; print('HIGHSPY:', m.version('highspy'))"
 run() { name=$1; shift; echo "== $name: $*"; env "$@" > $L/$name.log 2>&1; echo "rc=$?"; grep -E "^(HIGHSPY|bad|done|BAD|REFBAD|seed)" $L/$name.log | tail -6; }
