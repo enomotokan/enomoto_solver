@@ -453,4 +453,3 @@
   - 成分分解は `SUBCOMP=2` と同じ規則で、外側が成分に分かれていても、その中の根のサブ MIP を分ける (uccase8 の形)。
 - 最初の確かめ (neos-555424、1T・60 秒・種 1): 既定 3110900、SUBOUTER **1301800** (5.3 秒で到達。既定は 600 秒でも 1309300、最適 1286800)。
 - 台本: `subouter/six.py` (6 問、既定と並べる)、`p58_subouter/wide.py` (P58)、`fuzz_subouter/fuzz_subouter.sh` (fuzz 一式)。
-
