@@ -54,7 +54,7 @@ impl CliqueGraph {
     }
 
     /// [`Self::build_with_stop`] で、上限で辺にしきれない行のうち行全体が clique の行を行の形 (`crows`) で持つか (`clqrow`) を
-    /// 呼ぶ側が決める形。試作 `ENOMOTO_MIP_CLQEXT_ROWS` (クリーク行の拡張) が `ENOMOTO_MIP_CLQROW` と別に使う
+    /// 呼ぶ側が決める形。`ENOMOTO_MIP_CLQEXT_ROWS` (既定) (クリーク行の拡張) が `ENOMOTO_MIP_CLQROW` と別に使う
     #[allow(clippy::too_many_arguments)]
     pub fn build_with_stop_rows(n: usize, rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], binary: &[bool], lo: &[f64], up: &[f64], extra: &[(u32, u32)], stop: &dyn Fn() -> bool, clqrow: bool) -> Option<Self> {
         let _fc = super::pretime::fine("clq_build");
@@ -244,6 +244,152 @@ impl CliqueGraph {
         st
     }
 
+    /// 診断 `ENOMOTO_MIP_DEBUG_CLQEXTTAB` (analysis/cliquetable_20261220、求解は変えない): 行の片側ごとの衝突の組を、クリーク表
+    /// (HiGHS の `HighsCliqueTable` の形、行から作るクリークを文字の並びのまま持つ) にしたときの大きさと、今の 1 行の上限
+    /// ([`MAX_ROW_LITS`]・[`MAX_ROW_EDGES`]、tunable を含む) に当たる行を数える。クリーク表の大きさは、重みの大きい順の先頭の
+    /// 「どの 2 つも衝突する」部分 C を 1 つのクリークに、C の外の文字 v ごとに「v + C のうち v と衝突する先頭の部分」を 1 つのクリークにした
+    /// ときの文字の総数 (閾値のグラフの分け方。行から出る組はどれもどれかのクリークに入る)。
+    /// 返す値: JSON の中身 (中かっこなし)
+    pub(crate) fn table_census(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], binary: &[bool], lo: &[f64], up: &[f64]) -> String {
+        let (ml, me) = (max_row_lits(), max_row_edges() as u64);
+        let (mut sides, mut pairs_total, mut tab_lits, mut tab_cliques) = (0u64, 0u64, 0u64, 0u64);
+        let (mut whole, mut whole_lits) = (0u64, 0u64);
+        let (mut cap_lits, mut cap_edges, mut cap_whole, mut cap_pairs_whole, mut cap_lost_partial) = (0u64, 0u64, 0u64, 0u64, 0u64);
+        let mut cap_lens: Vec<usize> = Vec::new();
+        for (i, r) in rows.iter().enumerate() {
+            for (sign, b) in [(1.0, row_up[i]), (-1.0, -row_lo[i])] {
+                if !b.is_finite() {
+                    continue;
+                }
+                let mut minact = 0.0;
+                let mut w: Vec<f64> = Vec::new();
+                let mut ok = true;
+                for &(j, a0) in r {
+                    let a = sign * a0;
+                    let m = if a > 0.0 { a * lo[j] } else { a * up[j] };
+                    if !super::domain::act_fin(m) {
+                        ok = false;
+                        break;
+                    }
+                    minact += m;
+                    if binary[j] && lo[j] < up[j] && a != 0.0 {
+                        w.push(a.abs());
+                    }
+                }
+                if !ok || w.len() < 2 {
+                    continue;
+                }
+                let slack = b - minact;
+                let tol = 1e-9 * (1.0 + b.abs());
+                w.sort_by(|a, b| b.total_cmp(a));
+                if w[0] + w[1] <= slack + tol {
+                    continue;
+                }
+                let k = w.len();
+                // 先頭の「どの 2 つも衝突する」部分の長さ c (w[c-2] + w[c-1] > slack の最大の c)
+                let mut c = 2;
+                while c < k && w[c - 1] + w[c] > slack + tol {
+                    c += 1;
+                }
+                // C の外の文字 v ごとに、C のうち v と衝突する先頭の長さ p_v (v が後ろほど短い)
+                let (mut pairs, mut tl, mut tc) = ((c * (c - 1) / 2) as u64, c as u64, 1u64);
+                let mut p = c;
+                for &wv in &w[c..] {
+                    while p > 0 && w[p - 1] + wv <= slack + tol {
+                        p -= 1;
+                    }
+                    if p == 0 {
+                        break;
+                    }
+                    pairs += p as u64;
+                    tl += p as u64 + 1;
+                    tc += 1;
+                }
+                sides += 1;
+                pairs_total += pairs;
+                tab_lits += tl;
+                tab_cliques += tc;
+                let is_whole = c == k;
+                if is_whole {
+                    whole += 1;
+                    whole_lits += k as u64;
+                }
+                let capped = k > ml || pairs > me;
+                if capped {
+                    if k > ml {
+                        cap_lits += 1;
+                    } else {
+                        cap_edges += 1;
+                    }
+                    cap_lens.push(k);
+                    if is_whole {
+                        cap_whole += 1;
+                        cap_pairs_whole += pairs;
+                    } else {
+                        // 今の作り方で入る組は、文字の上限を超えれば 0、辺の上限なら上限まで
+                        cap_lost_partial += pairs - if k > ml { 0 } else { me };
+                    }
+                }
+            }
+        }
+        cap_lens.sort_unstable_by(|a, b| b.cmp(a));
+        let top: Vec<String> = cap_lens.iter().take(8).map(|l| l.to_string()).collect();
+        format!(
+            "\"sides\":{sides},\"row_pairs\":{pairs_total},\"tab_lits\":{tab_lits},\"tab_cliques\":{tab_cliques},\"whole\":{whole},\"whole_lits\":{whole_lits},\"cap_lits\":{cap_lits},\"cap_edges\":{cap_edges},\"cap_whole\":{cap_whole},\"cap_pairs_whole\":{cap_pairs_whole},\"cap_lost_partial\":{cap_lost_partial},\"cap_len_sum\":{},\"cap_len_top\":[{}]",
+            cap_lens.iter().sum::<usize>(),
+            top.join(",")
+        )
+    }
+
+    /// 診断 `ENOMOTO_MIP_DEBUG_CLQEXTTAB` (HEAD5 の追加の (5)): 衝突グラフの「双子」の数え上げ。隣接が 1 つ以上ある文字を、
+    /// (a) 閉じた隣 (自分 + 隣の文字 + 自分を含む長い行 `crows` の番号) が同じもの (互いに衝突し、外との衝突の相手が同じ。同じクリークの中の
+    /// 入れ替えのきく文字)、(b) 開いた隣 (隣の文字 + 長い行の番号) が同じもの (互いには衝突せず、相手が同じ) に分ける。
+    /// 同じかどうかはハッシュ (64 ビット) で比べる (衝突は無視できるとみる)。返す値: JSON の中身 (中かっこなし)
+    pub(crate) fn twin_census(&self) -> String {
+        use std::collections::HashMap;
+        use std::hash::{Hash, Hasher};
+        let hash = |u: u32, closed: bool| -> u64 {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            let a = &self.adj[u as usize];
+            if closed {
+                // 自分を並びの位置に入れる (昇順を保つ)
+                let k = a.partition_point(|&x| x < u);
+                a[..k].hash(&mut h);
+                u.hash(&mut h);
+                a[k..].hash(&mut h);
+            } else {
+                a.hash(&mut h);
+            }
+            if !self.lit_crows.is_empty() {
+                self.lit_crows[u as usize].hash(&mut h);
+            }
+            h.finish()
+        };
+        let mut out = String::new();
+        for (name, closed) in [("twin_c", true), ("twin_o", false)] {
+            let mut groups: HashMap<u64, u32> = HashMap::new();
+            for u in 0..self.adj.len() as u32 {
+                let deg = self.adj[u as usize].len() + if self.lit_crows.is_empty() { 0 } else { self.lit_crows[u as usize].len() };
+                if deg == 0 {
+                    continue;
+                }
+                *groups.entry(hash(u, closed)).or_insert(0) += 1;
+            }
+            let mut sizes: Vec<u32> = groups.values().copied().filter(|&c| c >= 2).collect();
+            sizes.sort_unstable_by(|a, b| b.cmp(a));
+            let lits: u64 = sizes.iter().map(|&c| c as u64).sum();
+            let top: Vec<String> = sizes.iter().take(5).map(|c| c.to_string()).collect();
+            out.push_str(&format!("\"{name}_groups\":{},\"{name}_lits\":{lits},\"{name}_top\":[{}],", sizes.len(), top.join(",")));
+        }
+        out.pop();
+        out
+    }
+
+    /// 行の形で持つ長い行 (`crows`) の文字の数の和 (診断の表示用)
+    pub(crate) fn long_rows_lits(&self) -> usize {
+        self.crows.iter().map(|r| r.len()).sum()
+    }
+
     /// 辺があるか。
     pub fn num_edges(&self) -> usize {
         self.adj.iter().map(|a| a.len()).sum::<usize>() / 2
@@ -280,7 +426,7 @@ impl CliqueGraph {
         self.adj[u as usize].binary_search(&v).is_ok()
     }
 
-    /// [`Self::adjacent`] に、`ENOMOTO_MIP_CLQROW` の長い行 (`crows`) を共有する組も含めたもの (分離と、試作 `ENOMOTO_MIP_CLQEXT_ROWS` の拡張で使う)
+    /// [`Self::adjacent`] に、`ENOMOTO_MIP_CLQROW` の長い行 (`crows`) を共有する組も含めたもの (分離と、`ENOMOTO_MIP_CLQEXT_ROWS` (既定) の拡張で使う)
     pub(crate) fn adjacent_rows(&self, u: u32, v: u32) -> bool {
         if self.adjacent(u, v) {
             return true;
