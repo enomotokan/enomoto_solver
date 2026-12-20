@@ -22429,6 +22429,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if replay.is_some() {
                     self.rp_log(&node, rp_stage, f64::NAN, f64::NAN, -1, &mut rp_stats);
                 }
+                // 診断 `ENOMOTO_MIP_DIAG_ORBINF` (既定は切、解き方は変えない、analysis/slow_coll_20261219/neos-826650.md): 伝播で実行不能になった葉の
+                // 段・深さと、根からの分枝の経路 (列 u = 下限を上げた (1 側)、d = 上限を下げた (0 側)) を 1 行ずつ出す (外側の木、最初の 20000 葉)
+                if !self.params.submip && env_str!("ENOMOTO_MIP_DIAG_ORBINF").is_some() && self.pc.infeasible_leaves < 20000 {
+                    let path: Vec<String> = node.changes.iter().filter(|c| !c.sym).map(|c| format!("{}{}", c.col, if c.upper { 'd' } else { 'u' })).collect();
+                    eprintln!("ORBINF {} {} {}", if rp_stage.is_empty() { "?" } else { rp_stage }, node.depth, path.join(" "));
+                }
                 self.pc.infeasible_leaves += 1;
                 if node.ffc > 0 {
                     self.ffa[node.ffc as usize][1] += 1;
