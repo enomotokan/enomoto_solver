@@ -14423,3 +14423,12 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
     - P58 と MIPLIB benchmark 240 問では 0 問 (道筋は前と同じ)。
   - 最初の版は目的全体を見ていなかった。そのため neos-1367061 (費用のある連続列 35000 本で、刻みは出ない) で、49 秒の最適が 600 秒の時間切れになった。今の条件で外れる。
 - 同じ狙いの試作 `ENOMOTO_AGG_DUALFREE_INEQ`・`ENOMOTO_MIP_DUAL_TIGHT_INEQ` は既定にしない。DT (P58 1T 0.993・4T 1.053) は不要になったので、消すかは別に判断する。
+- 確かめ (既定にした版):
+  - check_default: 6 問とも基準と一致 (`=0` の前の形でも一致、基準は書き直していない)。
+  - nsrand-ipx は印なしで `DUALEQ_CS=1: 1 rows`、刻み 160 (`dualeqcs/nsrand_newdef_log.txt`)。
+  - fuzz 一式 (`dualeqcs/fuzz_def.sh`、印なしの既定、本当の 1T・4T、highspy 1.16.1): 1T・4T とも 12 本すべて bad 0
+    (tiny の REFBAD 134 は既知の HiGHS 側。`dualeqcs/fuzz_newdef.out`)。
+  - 狙いの fuzz (`dualeqcs/fuzz_dualeqcs.py`、1000 問、印なし): 1T・4T とも bad 0、列シングルトンの行を等式にした問題 261。
+    試作のとき (`=1`) は fuzz 一式・symrestart と、狙いの fuzz 3000 問 (行を等式にしたのは 788 問) がすべて bad 0。
+  - cargo test は push_checked で通した。
+- 戻すとき: `ENOMOTO_MIP_DUALEQ_CS=0` (か `off`)。
