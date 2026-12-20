@@ -196,3 +196,26 @@
 - 555424 sub0 の結果 (強分岐 809・ALNS-CP 76/77・根のカット 228/229・入れ子の RENS 60/61) と重なるのは、入れ子の RENS 60/61。uccase8 sub4 では、強分岐・ALNS-CP・根のカットの番号は要らなかった。
 - 5.6 節の stall_scale は、この組には出てこない。根のカットの差は解には効かず、界だけに効く。
 - 次: 実際の根のサブ MIP が外側から受け取る状態 (`SUBMIP_BASIS`・`SUBMIP_PC`・`SUBMIP_HS_DROP`・`SUBMIP_R0`・`ROOT_SUBMIP_CTL`) の切り分け (FVQq との分担で Gw2y)。
+
+### 5.8 外側から渡す状態の切り分け (FVQq との分担で Gw2y)
+
+- 一時の診断 (コミットしない) `ENOMOTO_MIP_XSUB_DROP=<文字>` を heuristics.rs の `solve_submip_problem` に入れた。文字ごとに、サブ MIP へ渡す次のものを外す。
+  - `b`: `SUBMIP_BASIS`
+  - `p`: `SUBMIP_PC`
+  - `h`: `SUBMIP_HS_DROP` を 0 にする
+  - `r`: `SUBMIP_R0` を偽にする
+  - `c`: `ROOT_SUBMIP_CTL` を立てない
+- uccase8 1T 75 秒、`SUBCOMP=2`・`SUBA_STOP=o`。根の RENS のサブ MIP (自由な列 20961) の結果 (`logs_uc/uccase8_xsub_drop.out`):
+
+  | 外したもの | 根の RENS |
+  |---|---|
+  | なし | 500 ノードで 12164.2 |
+  | `bphrc` (全部) | 同じ |
+  | `b`・`p`・`h`・`r`・`c` のどれか 1 つ | 同じ |
+
+- **外側から渡す状態は、根の RENS の結果に効かない。**
+- 5.4 節の「実際の回 12164 と単独の回 11169 の差」は、版の違いだった。
+  - 今の先端 (88577938a) で sub0 を `DEBUG_AS_SUBMIP`・`SUBCOMP=1`・ノード上限 500 で解くと、3 回とも 11945.4 になる (時間の上限 300 秒が 2 回、14.25 秒が 1 回)。
+  - 11169 は 5.3 節の版 (a3b62ad0f) での値。その後に取り込んだ他の人の変更で、今は再現しない。
+  - 今の先端では、成分分け (SUBCOMP) は uccase8 の根の RENS をあまり良くしない (11913 → 11945〜12164)。
+- 残る差は 5.7 節の 5 か所 (前処理の扱い 133・155、入れ子の RENS 60・61、OBJPROBE 857)。FVQq の試作 (b)「根の RENS・RINS を外側の形で解く」で確かめる。
