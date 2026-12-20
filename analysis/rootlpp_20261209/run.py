@@ -55,6 +55,8 @@ CFGS = {
     "S0": {"ENOMOTO_MIP_PROPROW": "s", "ENOMOTO_MIP_LCGLEAFLEN": "0"},
     # ほとんど平行な行の誤答の直し (analysis/nearpar_20261212) の前の形: 微小係数を右辺を動かさずに捨てる・交差の閾値 1e-9・PRR_TIGHT を成果で止めない
     "NP0": {"ENOMOTO_PRESOLVE_NEARPAR": "0", "ENOMOTO_T_PRESOLVE_CROSS_EPS": "1e-9"},
+    # 試作 DUAL_TIGHT_INEQ (analysis/slow_coll_20261219/nsrand-ipx.md 5 節): 双対の議論で不等式の行を等式に上げる (目的列の代入で刻みが出る)
+    "DT": {"ENOMOTO_MIP_DUAL_TIGHT_INEQ": "1"},
     "NRtwxU": {"ENOMOTO_MIP_PRELCG": "APQJUK", "ENOMOTO_MIP_ROOTLCG": "lo", "ENOMOTO_MIP_ROOTRESTART2": "me", "ENOMOTO_MIP_ROOTLPP": "twx", "ENOMOTO_MIP_RLPPU": "a"},
 }
 sys.path.insert(0, str(D.parent / "cbcimpl_20261029"))
