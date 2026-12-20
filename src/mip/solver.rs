@@ -21570,7 +21570,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 状態は `NodeLimit` で返すが、ノード上限には届いていないので `ENOMOTO_MIP_RENS_MORE_NODES_REAL` ではやり直さない
             // (analysis/submip_nodes_20261101.md。計測のときの名前は `ENOMOTO_T_MIP_SUBMIP_NOSOL_NODES`・`ENOMOTO_MIP_SUBMIP_NOSOL_NODES_ROOT`・
             // `_SERIAL` で、上の試作の調整値と重なったので改名した)
-            if self.params.submip && !self.exact_submip && self.last_improve_node.is_none() {
+            // 試作 `ENOMOTO_MIP_SUBOUTER` の `s`: 外側の形のサブ MIP (`sub_outer`) にも同じ規則で掛ける (成果で止める。hsfast.md の 12.5 節:
+            // 10teams の 4T で、解のない根の SUBFIX RENS が時間の上限まで 8.8 秒回っていた。既定の形は 250 ノードで 0.9 秒)
+            if (self.params.submip || (self.params.sub_outer && super::heuristics::subouter_has('s'))) && !self.exact_submip && self.last_improve_node.is_none() {
                 let k = tunable!("ENOMOTO_T_MIP_SUBMIP_NOSOL_CAP", 250u64, u64);
                 if k > 0
                     && self.nodes >= k
@@ -21816,7 +21818,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                     return self.finish_limit(MipStatus::NodeLimit, Some(&n));
                                 }
                             }
-                            let stall_lim = if self.params.submip && !self.exact_submip { tunable!("ENOMOTO_T_MIP_SUBMIP_STALL", 12u64, u64) } else { 0 };
+                            // 試作 `ENOMOTO_MIP_SUBOUTER` の `s`: `sub_outer` にも掛ける (成果で止める)
+                            let stall_lim = if (self.params.submip || (self.params.sub_outer && super::heuristics::subouter_has('s'))) && !self.exact_submip { tunable!("ENOMOTO_T_MIP_SUBMIP_STALL", 12u64, u64) } else { 0 };
                             // `ENOMOTO_MIP_SUBA_STOP` の `s` ([`suba_stop`]): 暫定解がなくても打ち切り値が有限なら数える (HiGHS)
                             if stall_lim > 0 && (self.incumbent.is_some() || (suba_stop('s') && self.params.cutoff.is_finite())) {
                                 if n.estimate >= self.prune_limit() {
