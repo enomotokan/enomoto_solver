@@ -4279,7 +4279,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     // 空間に戻して外側の答えの候補と打ち切り値にする (下の `tpre_orig`。neos-4532248-waihi 1T: PRECHAIN L の FJ + Local-MIP が 7 秒で 102.2 を
     // 見つけたが、後の前処理で外れて捨てられ、前処理の LCG の 643.2 が開始解になり、600 秒で 628.2 を返していた。analysis/lockfill_20261213 7 節)
     let mut prechain_orig: Option<Vec<f64>> = None;
-    // 試作 `ENOMOTO_MIP_PRE1T_INFFIRST=p` ([`prechain::pre1t_at_presolve_end`]): 1 スレッドの FJ を前処理の後に回す
+    // `ENOMOTO_MIP_PRE1T_INFFIRST=p` (2026-12-20 から既定、[`prechain::pre1t_at_presolve_end`]): 1 スレッドの FJ を前処理の後に回す
     if let Some(Presolved::Reduced { prob, .. }) = &presolved {
         if hnf_subst_map.is_empty() && outer_solve(&params) {
             prechain::pre1t_at_presolve_end(prob);
