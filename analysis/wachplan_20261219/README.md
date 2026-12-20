@@ -231,3 +231,11 @@ P58 種 1、600 秒、build ce58e47ff、腕は `wf` (ROOTRESTART2=mew + TREEEFF=
 - 誤答の確かめ (build 9bf50bc08): fuzz 16 本 (`fuzz_wf.sh`) は 1T・4T とも全部 rc=0 (`fuzz_wf_t1.out`・`fuzz_wf_t4.out`)。
   check_default (analysis/protoscreen_20261124) は既定・wf とも 6 問すべて基準と一致 (wf は 6 問の道筋を変えない)。
 - まとめ: 600 秒でも P58 ではほぼ中立 (4T で 1 問多く解ける)、wachplan 4T は 0/3 → 4/4 (7.2 節)。既定化するかは利用者の判断。
+
+### 7.5 既定化 (2026-12-20、利用者の判断・HEAD5 の依頼)
+
+`ENOMOTO_MIP_ROOTRESTART2` の既定を `me` → `mew`、`ENOMOTO_MIP_TREEEFF` の既定を `rpshg` → `rpshgf` にした (docs/improvement_history.md の同じ日の項)。
+- check_default: 新しい既定で 6 問とも基準と一致 (前の形の `me`・`rpshg` でも一致、基準は書き直していない)。
+- fuzz 一式 (`fuzz_def.sh` = analysis/default3_20261220/fuzz.sh の写し、印なしの既定、本当の 1T・4T): 1T・4T とも 12 本すべて bad 0 (`fuzz_def_t1.out`・`fuzz_def_t4.out`)。
+- cargo test は push_checked で通した。
+- FcsJ (gaula の試作 `TRGCUT`、再スタートを続けたい側) に知らせた。
