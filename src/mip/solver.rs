@@ -2282,6 +2282,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     of_node_fixes: Vec<BoundChange>,
     /// orbital fixing の集計: 固定した境界の数、固定したノードの数、矛盾で刈ったノードの数。
     of_stats: [u64; 3],
+    /// 試作 `ENOMOTO_MIP_SYM_OF_ORBIT_AUTO` の記憶の記録 ([`of_orbit_cap`]): [控え (`of_stab_memo`) の置換の要素の数 (今)、その最大、
+    /// 軌道の上限、作った軌道の点の数の最大、控えを記憶の枠で捨てた回数]
+    of_mem: [u64; 5],
     /// `ENOMOTO_MIP_SYMDYN` (既定 `f`: orbital fixing の後に動的な辞書式の縮小)・試作 `ENOMOTO_MIP_SYMREFL` ([`super::symdyn`])
     symdyn: Option<Rc<super::symdyn::DynSym>>,
     symdyn_stats: super::symdyn::DynStats,
@@ -5644,6 +5647,22 @@ fn prop_fixpoint() -> bool {
 /// Schreier 生成元で作る (分枝した列を全て固定する元を多く残し、軌道が細かくなりにくい)。
 fn of_schreier() -> bool {
     env_str!("ENOMOTO_MIP_NO_SYM_OF_SCHREIER").is_none()
+}
+
+/// 試作 `ENOMOTO_MIP_SYM_OF_ORBIT_AUTO` (既定は切、analysis/slow_coll_20261219/neos-1324574.md): orbital fixing の Schreier 生成元の
+/// 軌道の上限を、決め打ち (`ENOMOTO_T_MIP_SYM_OF_SCHREIER_ORBIT` 256) でなく、置換の長さ `l` (動く列の数) と記憶の枠
+/// `ENOMOTO_T_MIP_SYM_OF_ORBIT_MEM_MB` (既定 256) から決める: max(256, min(l, 枠 / (4 l)))。軌道の写しは点の数 × l × 4 バイト
+/// なので、上限でも写しは枠に収まる。あわせて、控え (`of_stab_memo`) の置換の要素が枠の 4 倍の要素数 (枠のバイト数) を超えたら捨てる。
+/// neos-1324574 (軌道 870、l = 5220) は既定の 256 で固定群が空になり、orbital fixing が 18 ノードでしか働かない。
+/// 戻り値: (軌道の上限, 控えの要素の枠 (切なら `None`))
+fn of_orbit_cap(l: usize) -> (usize, Option<u64>) {
+    if env_str!("ENOMOTO_MIP_SYM_OF_ORBIT_AUTO").is_none_or(|v| v == "0" || v == "off") {
+        return (tunable!("ENOMOTO_T_MIP_SYM_OF_SCHREIER_ORBIT", 256usize, usize), None);
+    }
+    let bytes = (tunable!("ENOMOTO_T_MIP_SYM_OF_ORBIT_MEM_MB", 256usize, usize) as u64) << 20;
+    let l = l.max(1);
+    let cap = (bytes / (4 * l as u64)).min(l as u64) as usize;
+    (cap.max(256), Some(bytes / 4))
 }
 
 /// ノードでカットプールを伝播するか (既定。`ENOMOTO_MIP_NO_CUTPOOL_PROP` で止める。サブ MIP でも使う。
@@ -9719,6 +9738,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         of_stab_memo: std::collections::HashMap::new(),
         of_node_fixes: Vec::new(),
         of_stats: [0; 3],
+        of_mem: [0; 5],
         symdyn: if params.submip || !super::symdyn::symdyn() {
             None
         } else {
@@ -32970,10 +32990,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
             stab.sort_unstable();
             stab.dedup();
             if self.of_cache.0 != stab {
-                if self.of_stab_memo.len() > tunable!("ENOMOTO_T_MIP_SYM_OF_SCHREIER_MEMO", 20000usize, usize) {
+                let (max_orbit, mem_cap) = of_orbit_cap(of.support_len());
+                if self.of_stab_memo.len() > tunable!("ENOMOTO_T_MIP_SYM_OF_SCHREIER_MEMO", 20000usize, usize) || mem_cap.is_some_and(|c| self.of_mem[0] > c) {
+                    if mem_cap.is_some_and(|c| self.of_mem[0] > c) {
+                        self.of_mem[4] += 1;
+                    }
                     self.of_stab_memo.clear();
+                    self.of_mem[0] = 0;
                 }
-                let max_orbit = tunable!("ENOMOTO_T_MIP_SYM_OF_SCHREIER_ORBIT", 256usize, usize);
+                self.of_mem[2] = max_orbit as u64;
                 let max_gens = tunable!("ENOMOTO_T_MIP_SYM_OF_SCHREIER_GENS", 64usize, usize).max(of.gens.len());
                 let mut h: Rc<Vec<Rc<Vec<u32>>>> = self.of_stab_memo.entry(Vec::new()).or_insert_with(|| Rc::new(of.base_perms())).clone();
                 for i in 0..stab.len() {
@@ -32984,7 +33009,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     h = match self.of_stab_memo.get(&key) {
                         Some(g) => g.clone(),
                         None => {
-                            let g = Rc::new(super::symmetry::OrbitalGens::schreier_stabilizer(&h, stab[i], max_orbit, max_gens));
+                            let (g, norb) = super::symmetry::OrbitalGens::schreier_stabilizer_n(&h, stab[i], max_orbit, max_gens);
+                            let g = Rc::new(g);
+                            // 記憶の記録 (共有している置換も数えるので多めの見積もり)
+                            self.of_mem[0] += (g.len() * of.support_len()) as u64;
+                            self.of_mem[1] = self.of_mem[1].max(self.of_mem[0]);
+                            self.of_mem[3] = self.of_mem[3].max(norb as u64);
                             self.of_stab_memo.insert(key, g.clone());
                             g
                         }
@@ -46175,6 +46205,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if (self.symdyn.is_none() || super::symdyn::symdyn_keep_of()) && !self.of_gens.is_empty() {
                 eprintln!("MIP: orbital fixing ({} generators): fixed {} bounds at {} nodes, pruned {} nodes", self.of_gens.gens.len(), self.of_stats[0], self.of_stats[1], self.of_stats[2]);
+                let l = self.of_gens.support_len() as f64;
+                eprintln!(
+                    "MIP: orbital fixing memory (ENOMOTO_MIP_SYM_OF_ORBIT_AUTO {}): orbit cap {}, largest orbit built {} (transversal {:.1} MB), stabilizer memo peak {:.1} MB, memo dropped for memory {} times",
+                    env_str!("ENOMOTO_MIP_SYM_OF_ORBIT_AUTO").unwrap_or("off"),
+                    self.of_mem[2],
+                    self.of_mem[3],
+                    self.of_mem[3] as f64 * l * 4.0 / 1048576.0,
+                    self.of_mem[1] as f64 * 4.0 / 1048576.0,
+                    self.of_mem[4]
+                );
             }
             if !self.orbitopes.is_empty() {
                 eprintln!("MIP: orbitopes {}: fixed {} bounds, pruned {} nodes", self.orbitopes.len(), self.orbitope_fixings, self.orbitope_prunes);
