@@ -1306,23 +1306,27 @@ fn pre1t_fj(prob: &MipProblem) {
     }
 }
 
-/// 試作 `ENOMOTO_MIP_PRE1T_INFFIRST` (analysis/pre1tfj_infeas_20261220 の 4 節、既定は切。`1` で入れる): 1 スレッドで、前処理の最初の
+/// `ENOMOTO_MIP_PRE1T_INFFIRST` (analysis/pre1tfj_infeas_20261220 の 4 節。既定は `p`、`0`・`off` で前の形、`1` で最初の回の後): 1 スレッドで、前処理の最初の
 /// LCG の回の前に回す FJ + Local-MIP ([`pre1t_fj`]) を、その回の後に回す。回が実行不能を示せば FJ は回さずに終わる (実行不能で解の
 /// ない小さい問題で、FJ が上限 (手間の時計で 5 秒) まで解を探し続けていた)。示せなければ回の直後に今と同じ FJ を回し、その解は
 /// 次の回と前処理の後に渡る。最初の回は FJ の解 (打ち切り値による伝播) なしで回る
 /// 値 `p` (4 節の続き): 前処理の LCG の回の全部と前処理の残り (HNFPRE など) の後、前処理の後の問題で FJ を回す
 /// ([`pre1t_at_presolve_end`])。前処理のどこかで実行不能が示せれば FJ は回らない。前処理の中の LCG の回・LP による固定は FJ の解なしで回る
-/// 戻り値: 0 = 切、1 = 最初の回の後、2 = 前処理の後 (`p`)
+/// 2026-12-20 に利用者の判断で `p` を既定化 (HEAD5 の依頼)。根拠 (README 4 節): P58 1T 600 秒 (種 1) で解けた数 49 / 49、シフト付き
+/// 幾何平均 16.95 / 16.96 秒。実行不能の小さい問題の 1T が 1 秒台 → 0.01 秒 (enlight4/9/11・stein9inf、fuzz の実行不能 21 種の平均
+/// 1.87 → 0.52 秒)。副作用: 道筋は 2/3 ほどの問題で変わり、blend2 (0.05 → 1.26 秒)・blp-ar98 (0.72 → 2.16 秒) で最初の暫定解が遅れる
+/// (前処理の後の問題で FJ が解を見つけにくい)。HNFPRE の置き換えがあるとき・前処理を使わないときは FJ を回さない
+/// 戻り値: 0 = 切 (前の形)、1 = 最初の回の後、2 = 前処理の後 (`p`、既定)
 pub(crate) fn pre1t_inffirst_mode() -> u8 {
     static V: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
     *V.get_or_init(|| match env_str!("ENOMOTO_MIP_PRE1T_INFFIRST") {
-        None | Some("0") | Some("off") => 0,
-        Some("p") => 2,
+        Some("0") | Some("off") => 0,
+        None | Some("p") => 2,
         Some(_) => 1,
     })
 }
 
-/// `ENOMOTO_MIP_PRE1T_INFFIRST=p`: 前処理が実行不能を示さずに終わった後 (前処理の後の問題 `prob`) に呼ぶ。1 スレッドの FJ の用意が残っていれば
+/// `ENOMOTO_MIP_PRE1T_INFFIRST=p` (既定): 前処理が実行不能を示さずに終わった後 (前処理の後の問題 `prob`) に呼ぶ。1 スレッドの FJ の用意が残っていれば
 /// ここで回す (解は [`take_presolve_solution`] で開始解の候補になる)
 pub(crate) fn pre1t_at_presolve_end(prob: &MipProblem) {
     if has('L') && pre1t_inffirst_mode() == 2 {
@@ -1415,7 +1419,7 @@ pub(crate) fn lcg_take_incumbent(prob: &MipProblem) -> Option<Vec<f64>> {
     if !has('L') {
         return None;
     }
-    // 試作 `ENOMOTO_MIP_PRE1T_INFFIRST` ([`inffirst_begin`]): 最初の回の間は 1 スレッドの FJ を回さず、回の後に回す
+    // `ENOMOTO_MIP_PRE1T_INFFIRST`: `1` なら最初の回の間は 1 スレッドの FJ を回さず回の後に回す ([`inffirst_begin`])、`p` (既定) ならここでは回さず前処理の後に回す
     if !PRE1T_DEFER.with(|c| c.get()) && pre1t_inffirst_mode() != 2 {
         pre1t_fj(prob);
     }
