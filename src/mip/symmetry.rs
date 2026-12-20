@@ -1932,6 +1932,13 @@ struct ColGroup {
     /// 列に恒等に働く群の元 (Schreier 生成元のうち篩って列の上で恒等になったものの全体の置換。`want_kernel` のときだけ、高々 `KERNEL_MAX` 本)
     kernel: Vec<Vec<usize>>,
     want_kernel: bool,
+    /// 核の元を探した回数 ([`ktry_max`])
+    ktry: usize,
+}
+
+/// 試作 `ENOMOTO_T_MIP_ORBGRP_KTRY`: [`ColGroup::new`] で核の元を探す試みの回数の上限 (既定は上限なし)
+fn ktry_max() -> usize {
+    tunable!("ENOMOTO_T_MIP_ORBGRP_KTRY", usize::MAX, usize)
 }
 
 const KERNEL_MAX: usize = 32;
@@ -2012,7 +2019,7 @@ impl ColGroup {
     }
     /// 生成元 (列の置換、全体の置換) から群を作る。手間が `cap` を越えたら `None`
     fn new(s: usize, gens: Vec<(Vec<u16>, std::rc::Rc<Vec<usize>>)>, cap: u64, want_kernel: bool) -> Option<ColGroup> {
-        let mut g = ColGroup { s, sg: Vec::new(), tr: vec![Vec::new(); s], memo: vec![Vec::new(); s], work: 0, kernel: Vec::new(), want_kernel };
+        let mut g = ColGroup { s, sg: Vec::new(), tr: vec![Vec::new(); s], memo: vec![Vec::new(); s], work: 0, kernel: Vec::new(), want_kernel, ktry: 0 };
         for (c, f) in gens {
             let l = Self::fixlvl(&c);
             if l < s {
@@ -2046,7 +2053,11 @@ impl ColGroup {
                     g.work += 3 * s as u64;
                     let (res, j, path) = g.sift(h, iu + 1);
                     let nontriv = Self::fixlvl(&res) < s;
-                    if !nontriv && g.want_kernel && g.kernel.len() < KERNEL_MAX {
+                    // 試作 `ENOMOTO_T_MIP_ORBGRP_KTRY` (既定は上限なし、analysis/slow_coll_20261219/neos-826650.md): 核の元を探す試みの回数の上限。
+                    // 群が行の外の列に忠実に働くと、恒等に篩えた Schreier 生成元の全体の置換はほとんど恒等で、試みのたびに全体の置換 (列数 n) を
+                    // 作る手間だけがかかる (neos-826650: s 32、n 5024 で手間の上限 5e9 を越えた)
+                    if !nontriv && g.want_kernel && g.kernel.len() < KERNEL_MAX && g.ktry < ktry_max() {
+                        g.ktry += 1;
                         // 列の上で恒等に篩えた Schreier 生成元の全体の置換は、列に恒等に働く群の元 (行の外の列だけを動かしうる)
                         let lp = g.label(iu, p);
                         let lgp = g.label(iu, gp);
@@ -2990,9 +3001,17 @@ impl OrbitalGens {
     /// (HiGHS と同じ、固定群の部分群)。多くても `max_gens` 本 (`q` を動かさない生成元を先に入れる)。どれも固定群の元なので、
     /// 本数を打ち切っても部分群の生成元として正しい。
     pub fn schreier_stabilizer(h: &[std::rc::Rc<Vec<u32>>], q: u32, max_orbit: usize, max_gens: usize) -> Vec<std::rc::Rc<Vec<u32>>> {
+        Self::schreier_stabilizer_n(h, q, max_orbit, max_gens).0
+    }
+
+    /// [`Self::schreier_stabilizer`] と同じで、作った軌道の点の数 (写し `u_x` の数。記憶はおよそ点の数 × 置換の長さ × 4 バイト) と、
+    /// 新しく作った置換の数 (`h` から写して共有するものを除く) も返す (試作 `ENOMOTO_MIP_SYM_OF_ORBIT_AUTO` の記憶の記録)。
+    pub fn schreier_stabilizer_n(h: &[std::rc::Rc<Vec<u32>>], q: u32, max_orbit: usize, max_gens: usize) -> (Vec<std::rc::Rc<Vec<u32>>>, usize, usize) {
         let mut out: Vec<std::rc::Rc<Vec<u32>>> = h.iter().filter(|g| g[q as usize] == q).take(max_gens).cloned().collect();
+        // `h` から写した (共有する) 置換の数。これより後ろが新しく作った置換
+        let shared = out.len();
         if h.iter().all(|g| g[q as usize] == q) || out.len() >= max_gens {
-            return out;
+            return (out, 0, 0);
         }
         let m = h[0].len();
         // 軌道と、各点への写し u_x (q -> x) を幅優先で作る
@@ -3009,7 +3028,7 @@ impl OrbitalGens {
                 let y = g[x as usize];
                 if !u.contains_key(&y) {
                     if u.len() >= max_orbit {
-                        return out;
+                        return (out, u.len(), 0);
                     }
                     // u_y = g ∘ u_x
                     let uy: Vec<u32> = ux.iter().map(|&t| g[t as usize]).collect();
@@ -3041,12 +3060,14 @@ impl OrbitalGens {
                 if seen.insert(g.clone()) {
                     out.push(g);
                     if out.len() >= max_gens {
-                        return out;
+                        let new = out.len() - shared;
+                        return (out, order.len(), new);
                     }
                 }
             }
         }
-        out
+        let new = out.len() - shared;
+        (out, order.len(), new)
     }
 
     /// 位置の上の置換 `perms` の軌道のうち、`keep` を満たす列が 2 本以上あるもの (`keep` の列だけ)。
