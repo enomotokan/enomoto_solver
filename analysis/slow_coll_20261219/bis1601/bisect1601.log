@@ -1,0 +1,34 @@
+git bisect start
+# status: waiting for both good and bad commits
+# good: [74c9e60926ea85666535a5d0e0b5c8157016c9c5] version 0.2.1 (0.2.0 + 幅の小さい列の固定の誤答の直しだけ。誤答の確かめの記録 analysis/release021_20261128/fuzz.md を含む)
+git bisect good 74c9e60926ea85666535a5d0e0b5c8157016c9c5
+# status: waiting for bad commit, 1 good commit known
+# bad: [a95d74d88fbae56449e7cf98c9c205781e7741fb] lpstrong 240 問 分担 8 (Hmfg2) の受け持ち 0〜39 行目を測り終えた (40/40 回)
+git bisect bad a95d74d88fbae56449e7cf98c9c205781e7741fb
+# good: [395d19ddd9518624d2af326e8d171b13c1bfb0a5] Merge remote-tracking branch 'origin/ccr-1beed81b-ex0uhq' into ccr-1beed81b-ex0uhq
+git bisect good 395d19ddd9518624d2af326e8d171b13c1bfb0a5
+# good: [1dde6f0869dc04aacdabcd188f533bdc1611b4c4] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+git bisect good 1dde6f0869dc04aacdabcd188f533bdc1611b4c4
+# good: [07c4a58bd1878ce631ea9a80bdeca08cebdefb17] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+git bisect good 07c4a58bd1878ce631ea9a80bdeca08cebdefb17
+# good: [971e752dddab77c63311994522249e5e4062ae3d] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+git bisect good 971e752dddab77c63311994522249e5e4062ae3d
+# bad: [6550a37a5aa9d0c2d4f3b79e0f6433119f602c85] Merge remote-tracking branch 'origin/ccr-1beed81b-ex0uhq' into ccr-1beed81b-ex0uhq
+git bisect bad 6550a37a5aa9d0c2d4f3b79e0f6433119f602c85
+# good: [01c83ca205ea2bc08cf9ef321895eb083b553232] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+git bisect good 01c83ca205ea2bc08cf9ef321895eb083b553232
+# good: [305361b8153323ba6b90dedc2428b9bbc2b2af2e] supportcase33 1T の退化の調べ: 本質的 (木の処理速度 + LCGBANK の大枠)、直しの案
+git bisect good 305361b8153323ba6b90dedc2428b9bbc2b2af2e
+# good: [ba04eabe620ae9ad836ee77fe54967cca96a7c9b] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+git bisect good ba04eabe620ae9ad836ee77fe54967cca96a7c9b
+# good: [a0a0049c22352ed2620ab6964246a3e3ee6a978c] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+git bisect good a0a0049c22352ed2620ab6964246a3e3ee6a978c
+# good: [5a8111267b569afbd475dd16c2d25b327a7ef1fb] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+git bisect good 5a8111267b569afbd475dd16c2d25b327a7ef1fb
+# good: [c90b09ccb68d261185bb93976691cba8ffee6c52] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+git bisect good c90b09ccb68d261185bb93976691cba8ffee6c52
+# good: [aa29ec968b822a371f7dc750b6726ec9e7185c63] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+git bisect good aa29ec968b822a371f7dc750b6726ec9e7185c63
+# good: [6e13de58ffbe2fdacaa667b3ffbeb7b98540d104] Merge remote-tracking branch 'origin/ccr-1beed81b-ex0uhq' into ccr-1beed81b-ex0uhq
+git bisect good 6e13de58ffbe2fdacaa667b3ffbeb7b98540d104
+# first bad commit: [6550a37a5aa9d0c2d4f3b79e0f6433119f602c85] Merge remote-tracking branch 'origin/ccr-1beed81b-ex0uhq' into ccr-1beed81b-ex0uhq
