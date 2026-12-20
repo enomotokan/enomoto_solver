@@ -14405,6 +14405,34 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - cargo test は push_checked で通した。
 - 戻すとき: `ENOMOTO_MIP_PRE1T_INFFIRST=p` (`=0` でさらに前の形)。
 
+## 2026-12-20: DUALEQ を費用のある連続の列シングルトンに広げ、目的の刻みを出す (`ENOMOTO_MIP_DUALEQ_CS` を既定 `1` に、`=0`・`off` で前の形。利用者の承認・HEAD5 の依頼)
+
+記録: analysis/slow_coll_20261219/nsrand-ipx.md 5・6 節、結果は analysis/slow_coll_20261219/dualeqcs/。`src/mip/mod.rs` の `dual_row_equalities`・`dualeq_cs`。
+- 前処理の最後の DUALEQ (双対の議論による行の等式化) は「1 行にしか出ない列は除く」としていた。その例外として、費用のある連続の列シングルトン `z` の行も等式にする。
+  - 行のほかの列はすべて整数列 (か整数値に固定) に限る。
+  - 等式にした行が残るのは、次の 2 つを満たすときだけ。満たさなければ戻す。
+    1. 費用のある連続列がすべて、かけ直しの列シングルトンの代入で消える。
+    2. 代入した後の目的 `c_k − Σ c_z b_k / a` に、共通の刻みがある。
+  - かけ直しは、2 列の行がなくてもこの行があればかける。`=n` は数えるだけ (ふるい用)。閾値はない。
+- 根拠:
+  - nsrand-ipx (目的が `z ≥ Σ a x`、`a` は 160 の倍数): 刻みが 1 → 160。
+    - 600 秒・種 1 の 4T は、既定が時間切れ 51360、DUALEQ_CS が最適値 51200 (界 51040、閉じるには 51041 が要る)。行ごとに刻みを見ていた最初の版は 575 秒で最適だった。
+    - 1T は 52160 → 51680 (どちらも時間切れ)。
+  - かかる問題 (`=n` のふるい):
+    - coll2017 では 372 問中 2 問 (nsrand-ipx、prod2)。prod2 は 1T 279 → 275 秒、4T 75 → 22 秒 (種 1 つ)。
+    - P58 と MIPLIB benchmark 240 問では 0 問 (道筋は前と同じ)。
+  - 最初の版は目的全体を見ていなかった。そのため neos-1367061 (費用のある連続列 35000 本で、刻みは出ない) で、49 秒の最適が 600 秒の時間切れになった。今の条件で外れる。
+- 同じ狙いの試作 `ENOMOTO_AGG_DUALFREE_INEQ`・`ENOMOTO_MIP_DUAL_TIGHT_INEQ` は既定にしない。DT (P58 1T 0.993・4T 1.053) は不要になったので、消すかは別に判断する。
+- 確かめ (既定にした版):
+  - check_default: 6 問とも基準と一致 (`=0` の前の形でも一致、基準は書き直していない)。
+  - nsrand-ipx は印なしで `DUALEQ_CS=1: 1 rows`、刻み 160 (`dualeqcs/nsrand_newdef_log.txt`)。
+  - fuzz 一式 (`dualeqcs/fuzz_def.sh`、印なしの既定、本当の 1T・4T、highspy 1.16.1): 1T・4T とも 12 本すべて bad 0
+    (tiny の REFBAD 134 は既知の HiGHS 側。`dualeqcs/fuzz_newdef.out`)。
+  - 狙いの fuzz (`dualeqcs/fuzz_dualeqcs.py`、1000 問、印なし): 1T・4T とも bad 0、列シングルトンの行を等式にした問題 261。
+    試作のとき (`=1`) は fuzz 一式・symrestart と、狙いの fuzz 3000 問 (行を等式にしたのは 788 問) がすべて bad 0。
+  - cargo test は push_checked で通した。
+- 戻すとき: `ENOMOTO_MIP_DUALEQ_CS=0` (か `off`)。
+
 ## 2026-12-20: サブ MIP でも連結成分に分けて解く (`ENOMOTO_MIP_SUBCOMP` を既定で入、`=0`・`off` で前の形。利用者の判断・HEAD5 の依頼)
 
 記録: analysis/slow_coll_20261219/hsfast.md 10・11 節。`src/mip/compsplit.rs` の `try_solve`。

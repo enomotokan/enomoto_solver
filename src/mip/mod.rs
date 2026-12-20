@@ -4039,7 +4039,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             // 2 列の行が 1 本もなければかけ直さない (`ENOMOTO_T_MIP_DUALEQ_NEED2=0` で数を見ない)。ns1116954 は 741 行を等式にしても
             // かけ直しが何も減らさず、かけ直し (プロービングを含む約 3 秒) の分だけ遅くなっていた
             let need2 = tunable!("ENOMOTO_T_MIP_DUALEQ_NEED2", 1usize, usize) != 0;
-            // 列シングルトンによる行 (`ENOMOTO_MIP_DUALEQ_CS=1`) は、かけ直しの列シングルトンの代入が列を消すのでかけ直す
+            // 列シングルトンによる行 (`ENOMOTO_MIP_DUALEQ_CS`、既定 `1`) は、かけ直しの列シングルトンの代入が列を消すのでかけ直す
             let kcs_used = if dualeq_cs() == Some("n") { 0 } else { kcs };
             if k == 0 || (need2 && k2 == 0 && kcs_used == 0) {
                 Some(Presolved::Reduced { prob, postsolve, scaling })
@@ -8036,12 +8036,12 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
 /// ほかには `x_k <= 10 y_b` にしか出ない) を等式にして `y_b = 1 - y_a` と代入し、0-1 列 40 本を消す (等式は既定の 2 項等式の
 /// 消去が代入する)。最適解の集合を狭めるだけ (実行可能な点は変えない) なので後処理は要らない。
 ///
-/// 試作 `ENOMOTO_MIP_DUALEQ_CS` (既定は切、analysis/slow_coll_20261219/nsrand-ipx.md 6 節): 上の (4) の例外として、費用のある連続の
+/// `ENOMOTO_MIP_DUALEQ_CS` (2026-12-20 に既定にした (利用者の承認)、analysis/slow_coll_20261219/nsrand-ipx.md 6 節。`=0`・`off` で前の形): 上の (4) の例外として、費用のある連続の
 /// 列シングルトン `j` も使う。`r` のほかの列はすべて整数列 (か整数値に固定) に限る。`r` を等式にすると、かけ直しの列シングルトンの
 /// 代入が `j` を消し、目的に刻みが出る (nsrand-ipx: `z - Σ a_k x_k ≥ 0`、`a_k` は 160 の倍数で刻み 160)。刻みが出るのは、
 /// 費用のある連続列がすべてこうして消え、代入した後の目的 (`c_k - Σ c_j b_k / a_rj`) の係数に共通の刻みがある
 /// ([`MipProblem::step_of`]) ときだけなので、そうでなければ列シングルトンによる行はすべて戻す (neos-1367061 は費用のある連続列が
-/// 35000 本あり、294 行を等式にしても刻みは出ず、49 秒で解けていたのが 600 秒で解けなくなった)。`=1` で使い、`=n` は数えるだけ
+/// 35000 本あり、294 行を等式にしても刻みは出ず、49 秒で解けていたのが 600 秒で解けなくなった)。既定 `1` で使い、`=n` は数えるだけ
 /// (行は変えない。ふるい用)。
 ///
 /// 返すのは (等式にした行の数、そのうち列シングルトンによる行の数 (`=n` では数えただけの行の数で、前の数には入れない))
@@ -8070,7 +8070,7 @@ fn dual_row_equalities(rows: &[Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &
             }
             return (0, 0);
         }
-        // 1 行にしか出ない列は列シングルトンの縮約 (不等式のまま扱う方が強い) に任せる。ただし `ENOMOTO_MIP_DUALEQ_CS` では
+        // 1 行にしか出ない列は列シングルトンの縮約 (不等式のまま扱う方が強い) に任せる。ただし `ENOMOTO_MIP_DUALEQ_CS` (既定) では
         // 費用のある連続の列シングルトンを使う (刻みの条件は行を決めた後で見る)
         let single = cols[j].len() == 1;
         if col_lo[j] >= col_up[j] || cols[j].is_empty() || (single && !(cs.is_some() && !is_int[j] && cost[j] != 0.0)) {
@@ -17679,10 +17679,10 @@ pub(crate) fn dualeq() -> Option<&'static str> {
     env_def!("ENOMOTO_MIP_DUALEQ", "1")
 }
 
-/// 試作 `ENOMOTO_MIP_DUALEQ_CS` の値 (既定は切。`=1` で費用のある連続の列シングルトンの行も等式にする、`=n` は数えるだけ。
-/// [`dual_row_equalities`]、analysis/slow_coll_20261219/nsrand-ipx.md 6 節)
+/// `ENOMOTO_MIP_DUALEQ_CS` の値 (2026-12-20 に既定 `1` にした (利用者の承認)、analysis/slow_coll_20261219/nsrand-ipx.md 6 節。
+/// 費用のある連続の列シングルトンの行も等式にする。`=0`・`off` で前の形 (使わない)、`=n` は数えるだけ。[`dual_row_equalities`])
 fn dualeq_cs() -> Option<&'static str> {
-    env_str!("ENOMOTO_MIP_DUALEQ_CS").filter(|v| *v != "0" && *v != "off")
+    env_def!("ENOMOTO_MIP_DUALEQ_CS", "1")
 }
 
 /// 試作 `ENOMOTO_MIP_SPARSIFY_TIE=a` を使うか ([`sparsify_rows_highs`] の同点の倍率の選び方。既定は切)
