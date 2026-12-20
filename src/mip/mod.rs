@@ -124,6 +124,8 @@ pub(crate) mod adapt;
 pub(crate) mod rlppu;
 pub(crate) mod lcgzero;
 pub(crate) mod proprow;
+// 試作 `ENOMOTO_MIP_PROPB` (既定は切): 書き換える前の行・符号のそろう組み合わせの行を伝播専用の行として木と LCG に足す
+pub(crate) mod propb;
 pub(crate) mod trgain;
 pub(crate) mod cutmix;
 pub(crate) mod mcf;
