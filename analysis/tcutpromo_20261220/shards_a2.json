@@ -1,0 +1,103 @@
+{
+ "build": "8d4ba1b8c",
+ "cfgs": {
+  "def_t1": {},
+  "rrc_t1": {
+   "ENOMOTO_MIP_ROOTRECUT": "1"
+  },
+  "tcp_t1": {
+   "ENOMOTO_MIP_TCUTPROMO": "1"
+  },
+  "both_t1": {
+   "ENOMOTO_MIP_ROOTRECUT": "1",
+   "ENOMOTO_MIP_TCUTPROMO": "1"
+  },
+  "tcp2_t1": {
+   "ENOMOTO_MIP_TCUTPROMO": "2"
+  },
+  "both2_t1": {
+   "ENOMOTO_MIP_ROOTRECUT": "1",
+   "ENOMOTO_MIP_TCUTPROMO": "2"
+  },
+  "def_t4": {},
+  "rrc_t4": {
+   "ENOMOTO_MIP_ROOTRECUT": "1"
+  },
+  "tcp_t4": {
+   "ENOMOTO_MIP_TCUTPROMO": "1"
+  },
+  "both_t4": {
+   "ENOMOTO_MIP_ROOTRECUT": "1",
+   "ENOMOTO_MIP_TCUTPROMO": "1"
+  },
+  "tcp2_t4": {
+   "ENOMOTO_MIP_TCUTPROMO": "2"
+  },
+  "both2_t4": {
+   "ENOMOTO_MIP_ROOTRECUT": "1",
+   "ENOMOTO_MIP_TCUTPROMO": "2"
+  }
+ },
+ "shards": [
+  [
+   [
+    "neos-3530905-gaula",
+    "tcp2_t1",
+    1,
+    600,
+    "four"
+   ],
+   [
+    "neos-3530905-gaula",
+    "both2_t1",
+    1,
+    600,
+    "four"
+   ],
+   [
+    "supportcase20",
+    "both2_t1",
+    1,
+    600,
+    "four"
+   ],
+   [
+    "supportcase20",
+    "tcp2_t1",
+    1,
+    600,
+    "four"
+   ]
+  ],
+  [
+   [
+    "umts",
+    "tcp2_t1",
+    1,
+    600,
+    "four"
+   ],
+   [
+    "umts",
+    "both2_t1",
+    1,
+    600,
+    "four"
+   ],
+   [
+    "k16x240b",
+    "both2_t1",
+    1,
+    600,
+    "four"
+   ],
+   [
+    "k16x240b",
+    "tcp2_t1",
+    1,
+    600,
+    "four"
+   ]
+  ]
+ ]
+}

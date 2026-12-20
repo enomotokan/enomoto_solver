@@ -334,7 +334,8 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
     // `ENOMOTO_MIP_SUBCOMP=2` (試作): 外側の問題そのものが成分に分かれて解かれているとき (uccase8 など) も、その成分の中の
     // サブ MIP を分ける (`1` は成分の求解の中のサブ MIP では分けない)。止めるのは成分の求解そのもの (入れ子の深さが同じ) だけ
     let sub_in_child = sub_ok && env_str!("ENOMOTO_MIP_SUBCOMP").is_some_and(|v| v == "2");
-    let blocked_by_child = if sub_in_child { child_blocks_subcomp2() } else { in_child() };
+    // 試作 `ENOMOTO_MIP_SUBOUTER` (hsfast.md の 12 節): 外側の形で解く根のサブ MIP も、`2` と同じ規則で成分の中でも分ける
+    let blocked_by_child = if sub_in_child || params.sub_outer { child_blocks_subcomp2() } else { in_child() };
     if !on() || blocked_by_child || (params.submip && !sub_ok) || params.restarts > 0 {
         return None;
     }
@@ -393,6 +394,9 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
     // 定数: 元の定数 + 固定された列の費用
     let constant = p.offset + (0..p.n).filter(|&j| !free(j)).map(|j| p.cost[j] * p.col_lo[j]).sum::<f64>();
     // 全体の暫定解の記録 ([`super::record_incumbent`]・`ENOMOTO_MIP_TRACE_INC`): 成分の暫定解の値を全体の値にまとめるための表 (求解には使わない)
+    // サブ MIP の中で分けるとき (`SUBCOMP`・`SUBOUTER`) は外側の成分の表を退避し、終わりに戻す (hsfast.md の 12 節)
+    let sub_split = params.submip || params.sub_outer;
+    let outer_trace = if sub_split { super::trace_inc_comp_take() } else { None };
     super::trace_inc_comp(constant, Some((0..k).map(|c| iso[c].as_ref().map_or(c, |(r, _)| *r)).collect()));
     let cur = super::trace_inc_cur;
     // 解く順: 代表の成分を小さい順 (非零の数、同点は先頭の列の番号)
@@ -633,8 +637,12 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
         }
     }
     // 根の LP・根の下界の記録を全体の値にまとめる (記録だけ。結果のない成分は -inf で、まとめた値が有限でなければ置かない)
-    super::comp_root_finish(&res.iter().map(|r| r.as_ref().map_or(f64::NEG_INFINITY, |r| r.best_bound)).collect::<Vec<_>>());
-    super::trace_inc_comp(0.0, None);
+    if sub_split {
+        super::trace_inc_comp_restore(outer_trace);
+    } else {
+        super::comp_root_finish(&res.iter().map(|r| r.as_ref().map_or(f64::NEG_INFINITY, |r| r.best_bound)).collect::<Vec<_>>());
+        super::trace_inc_comp(0.0, None);
+    }
     Some(combine(p, &comps, res, constant, t0))
 }
 
