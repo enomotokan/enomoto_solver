@@ -1,4 +1,4 @@
-//! 試作 `ENOMOTO_MIP_OBJCLQ` (既定では使わない。analysis/slow_coll_20261219/pigeon.md 4 節の案 B2): クリークを使う目的の伝播。
+//! `ENOMOTO_MIP_OBJCLQ` (2026-12-20 に既定にした (利用者の承認)、analysis/slow_coll_20261219/pigeon.md 5 節。`0`・`off` で前の形。pigeon.md 4 節の案 B2): クリークを使う目的の伝播。
 //!
 //! 打ち切り値 u (最小化形、定数項を除く、`c x <= u`) の下で、目的の行の最小の活動量を、費用が負の 0-1 列をクリーク
 //! (set packing の形の行: 自由な列のどの 2 本も同時に 1 にできない行) に分けて数える。クリーク Q は高々 1 本しか 1 にならないので、
@@ -22,9 +22,9 @@
 //!   行は下限を上げて等式) に締め、固定を入れてから前処理に渡す。
 use super::problem::MipProblem;
 
-/// `ENOMOTO_MIP_OBJCLQ` が入っているか (`0`・`off` で切)
+/// `ENOMOTO_MIP_OBJCLQ` が入っているか。2026-12-20 に既定にした (利用者の承認)、analysis/slow_coll_20261219/pigeon.md 5 節。`0`・`off` で切 (前の形)
 pub(crate) fn on() -> bool {
-    env_str!("ENOMOTO_MIP_OBJCLQ").is_some_and(|v| v != "0" && v != "off")
+    env_def!("ENOMOTO_MIP_OBJCLQ", "1").is_some()
 }
 
 thread_local! {

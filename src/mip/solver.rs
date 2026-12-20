@@ -33,6 +33,10 @@ pub(crate) mod tcutlazy;
 #[path = "rootrecut.rs"]
 pub(crate) mod rootrecut;
 
+/// 試作 `ENOMOTO_MIP_TCUTPROMO` (木の LP で張り付き続けている大域のカットの行を、木の中でいつでも捨てない行に格上げする)
+#[path = "tcutpromo.rs"]
+pub(crate) mod tcutpromo;
+
 /// 証明 `sum a_j x_j` の境界 `lo`/`up` での最小活動量 (有限部分, 無限の項の数) と `max_j |a_j| (u_j - l_j)`
 /// (余裕がこれ以上ならどの境界も締まらない。境界は締まるだけなので以後も上界)。
 fn proof_min_activity(coefs: &[(usize, f64)], lo: &[f64], up: &[f64]) -> (f64, u32, f64) {
@@ -2149,6 +2153,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) tcl: tcutlazy::TcutLazy,
     /// 試作 `ENOMOTO_MIP_ROOTRECUT` ([`rootrecut`]): 根の取り直しの状態と数
     pub(super) rrc: rootrecut::RootRecut,
+    /// 試作 `ENOMOTO_MIP_TCUTPROMO` ([`tcutpromo`]): 張り付きの数えと格上げの状態と数
+    pub(super) tcp: tcutpromo::TcPromo,
     /// LP のカットの行の番号 (追加順に振る、行を消しても変わらない)。`cut_age` と同じ並び。
     pub(super) cut_ids: Vec<u64>,
     pub(super) next_cut_id: u64,
@@ -7955,7 +7961,8 @@ pub fn solve(p: &MipProblem, params: MipParams) -> MipResult {
         let _ = super::heuristics::frag_t0();
     }
     // `ENOMOTO_MIP_ALNS` (既定): 外側の求解の始め (再スタートの後の求解は除く) で、全スレッドで共有する近傍の状態を初めに戻す
-    if !params.submip && params.restarts == 0 {
+    // 試作 `ENOMOTO_MIP_SUBOUTER` の外側の形のサブ MIP (`sub_outer`) では戻さない (外側の求解の途中なので。hsfast.md の 12 節)
+    if !params.submip && !params.sub_outer && params.restarts == 0 {
         super::alns_cp::reset();
         noderole_reset();
     }
@@ -7964,8 +7971,8 @@ pub fn solve(p: &MipProblem, params: MipParams) -> MipResult {
     // LP の実装は傾き・切片二段解法
     let run = || solve_with::<crate::simplex::mip_lp::TwoStageLp>(p, params, None, None);
     // サブ MIP の経過は利用者向けのログに出さない
-    let r = if params.submip { crate::log::suspend(run) } else { run() };
-    if !params.submip && params.restarts == 0 && super::alns_cp::on() && env_str!("ENOMOTO_MIP_LOG").is_some() {
+    let r = if params.submip || params.sub_outer { crate::log::suspend(run) } else { run() };
+    if !params.submip && !params.sub_outer && params.restarts == 0 && super::alns_cp::on() && env_str!("ENOMOTO_MIP_LOG").is_some() {
         super::alns_cp::summary();
     }
     // 試作 `ENOMOTO_MIP_NODEROLE`: 回数と役の統計
@@ -8339,7 +8346,76 @@ pub(super) fn rstrob_band(ratio: f64) -> Option<bool> {
     (ratio >= 1.0 / b && ratio < b).then_some(go)
 }
 
+/// 試作 `ENOMOTO_MIP_SUBOUTER` (analysis/slow_coll_20261219/hsfast.md の 12 節): 外側の形のサブ MIP (`sub_outer`、`submip` が偽) を
+/// 外側の求解と同じスレッドで解く間だけ、外側の求解の途中の状態を持つスレッドごとの欄 (対称性の表・根の基底・再スタートの持ち越し・
+/// 開始解・根の並列の作業の口など) を空にし、終わりに外側の値へ戻す。サブ MIP の側は `submip` で外していた所を通るので、
+/// 戻さないと外側の表をサブ問題の表で上書きする (neos-555424 で、外側の再スタートの後の FJ がサブ問題の `SYM_ORIG` (166 列) で
+/// 解を作り、長さの違う解で落ちた)。サブ MIP に渡す欄 (`SUBMIP_BASIS`・`SUBMIP_PC`・`ROOT_SUBMIP_CTL`) は触らない
+pub(crate) struct SubOuterTls(Vec<Box<dyn FnOnce()>>);
+
+macro_rules! sub_outer_swap {
+    ($v:ident, $($t:path),* $(,)?) => {
+        $(
+            {
+                let old = $t.with(|c| c.borrow_mut().take());
+                $v.push(Box::new(move || $t.with(|c| *c.borrow_mut() = old)));
+            }
+        )*
+    };
+}
+
+impl SubOuterTls {
+    pub(crate) fn enter() -> Self {
+        let mut v: Vec<Box<dyn FnOnce()>> = Vec::new();
+        sub_outer_swap!(
+            v,
+            FIND_OUT,
+            FIND_STOP,
+            PAR4_SH,
+            CUT_JOB,
+            BG_ROOT_BASIS,
+            BG_ROOT_X,
+            BG_ROOT_DSE,
+            DEBUG_SOL,
+            START_SOL,
+            REF_SOL,
+            FJ_HINT,
+            ROOT_BASIS,
+            PROBE_BASIS_INFO,
+            ROOT_DSE,
+            RESTART_BASIS,
+            ROOT_BASIS_ROWS,
+            ROOT_BASIS_SAVED,
+            RESTART_X,
+            ROLE_POOL,
+            super::RESTART_SOL,
+            super::RESTART_LITS,
+            super::RESTART_CUTS,
+            super::RESTART_MCF,
+            super::RESTART_PC,
+            super::ORBITOPES,
+            super::SYM_ORIG,
+            super::SYM_LEX_GENS,
+            super::SYM_SST_CHAIN,
+            super::SYM_OF_GENS,
+            super::SYM_ALL_GENS,
+            super::SYM_CUT_GENS,
+        );
+        SubOuterTls(v)
+    }
+}
+
+impl Drop for SubOuterTls {
+    fn drop(&mut self) {
+        for f in self.0.drain(..).rev() {
+            f();
+        }
+    }
+}
+
 /// 再スタートの回数の上限 (`ENOMOTO_T_MIP_MAX_RESTARTS`、既定 4。[`small1`] の `r` なら `ENOMOTO_T_MIP_SMALL1_RESTARTS`)。
+/// 試作 `ENOMOTO_MIP_SUBOUTER` の外側の形のサブ MIP (`sub_outer`) は再スタートしない (呼ぶ所で `sub_outer ||` を付けている。再スタートの
+/// 持ち越し (`RESTART_SOL` など) はスレッドごとの欄で、外側の求解の途中で使うと混ざる。hsfast.md の 12 節)
 fn max_restarts(p: &MipProblem) -> u32 {
     if small1(p, 'r') {
         return tunable!("ENOMOTO_T_MIP_SMALL1_RESTARTS", 10u32, u32);
@@ -9704,6 +9780,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         cut_age: Vec::new(),
         tcl: Default::default(),
         rrc: Default::default(),
+        tcp: Default::default(),
         cut_ids: Vec::new(),
         cut_norm: std::collections::HashMap::new(),
         merged_cuts: std::collections::HashSet::new(),
@@ -10042,6 +10119,13 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         if let Some(rows) = prop {
             for (c, r) in rows.iter() {
                 s.add_prop_row(c, *r);
+            }
+        }
+        // 試作 `ENOMOTO_MIP_PROPB` の `t` ([`super::propb`]): 書き換える前の行・符号のそろう組み合わせの行を伝播専用の行として入れる
+        if super::propb::has('t') {
+            let rows = super::propb::rows_for(p);
+            for (c, r) in super::propb::le_rows(&rows) {
+                s.add_prop_row(&c, r);
             }
         }
         s.smat.depdrop_aux = DEPDROP_AUX.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -25381,7 +25465,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             ok = d.propagate(p);
         }
-        // 試作 `ENOMOTO_MIP_OBJCLQ` ([`super::objclq`]): クリークを使う目的の伝播。固定を入れ、覆いの数を再スタートの判定に残す
+        // `ENOMOTO_MIP_OBJCLQ` (2026-12-20 から既定) ([`super::objclq`]): クリークを使う目的の伝播。固定を入れ、覆いの数を再スタートの判定に残す
         if ok && super::objclq::on() && !self.params.submip {
             match super::objclq::deduce(p, &d.lo, &d.up, u) {
                 None => ok = false,
@@ -38740,7 +38824,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// [`Self::maybe_restart`] の閾値を越えている (この根の終わりで再スタートが見込まれる) か。閾値の数え方は [`Self::maybe_restart`] と同じ
     pub(super) fn restart_expected(&self, extra: usize) -> bool {
         let p = self.p;
-        if self.params.submip || self.snap.is_some() || self.params.restarts >= max_restarts(p) || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() || p.nint == 0 {
+        if self.params.submip || self.snap.is_some() || (self.params.sub_outer || self.params.restarts >= max_restarts(p)) || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() || p.nint == 0 {
             return false;
         }
         let newly = self.newly_fixed_ints() + extra;
@@ -38796,7 +38880,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.submip || self.snap.is_some() || self.time_up() || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() {
             return false;
         }
-        if self.params.restarts >= max_restarts(self.p) {
+        if self.params.sub_outer || self.params.restarts >= max_restarts(self.p) {
             return false;
         }
         let nint = self.p.nint;
@@ -38919,7 +39003,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.submip || self.snap.is_some() || self.incumbent.is_none() || self.time_up() || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() {
             return None;
         }
-        if self.params.restarts >= max_restarts(self.p) {
+        if self.params.sub_outer || self.params.restarts >= max_restarts(self.p) {
             return None;
         }
         let would = self.redcost_fixable_now()?;
@@ -38959,7 +39043,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.submip || self.snap.is_some() || self.incumbent.is_none() || self.time_up() || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() {
             return None;
         }
-        if self.params.restarts >= max_restarts(self.p) {
+        if self.params.sub_outer || self.params.restarts >= max_restarts(self.p) {
             return None;
         }
         let p = self.p;
@@ -39565,7 +39649,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.restarts == 0 && !self.params.submip {
             RCLOOP_PREV_ROOT_LB.with(|c| c.set(f64::NAN));
         }
-        if self.params.submip || self.params.restarts >= max_restarts(self.p) || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() || self.time_up() {
+        if self.params.submip || (self.params.sub_outer || self.params.restarts >= max_restarts(self.p)) || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() || self.time_up() {
             return None;
         }
         // 診断 `ENOMOTO_MIP_ROOTRESTART_FORCE` (既定では使わない。analysis/worse_dual2_20261212 の 8 節): 最初の根の終わりで、新たな固定の数によらず
@@ -39593,7 +39677,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.fixmore_root("restart_check");
         let nint = p.nint;
         let fixed = (0..p.n).filter(|&j| p.is_int[j] && self.dom.global_lo[j] == self.dom.global_up[j]).count();
-        // 試作 `ENOMOTO_MIP_OBJCLQ`: クリークを使う目的の伝播の覆い 1 個を、消された列 (C_i = Σ_Q x) の固定 1 本と数える
+        // `ENOMOTO_MIP_OBJCLQ` (2026-12-20 から既定): クリークを使う目的の伝播の覆い 1 個を、消された列 (C_i = Σ_Q x) の固定 1 本と数える
         let objclq_cover = if super::objclq::on() && !self.params.submip && self.pool_tid == 0 { super::objclq::cover() } else { 0 };
         let newly = fixed.saturating_sub(self.root_fixed0) + objclq_cover;
         if objclq_cover > 0 && self.params.verbose {
@@ -44463,7 +44547,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return false;
         }
         self.tr_huge = 0;
-        if self.params.restarts >= max_restarts(self.p) || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() || self.time_up() {
+        if (self.params.sub_outer || self.params.restarts >= max_restarts(self.p)) || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() || self.time_up() {
             return false;
         }
         // 新たな固定の数の閾値 (`force` でなければ。従を止める前に確かめる)
@@ -46390,6 +46474,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if rootrecut::on() && !self.params.submip && self.snap.is_none() && self.pool_tid == 0 {
                 self.rrc_report();
+            }
+            if tcutpromo::on() && !self.params.submip {
+                self.tcp_report();
             }
             if env_str!("ENOMOTO_MIP_NODE_CUT_ADAPT").is_some() || self.tree_sep {
                 eprintln!("MIP: adaptive node cuts: rounds {} effective {} skipped {} (rate {:.3}), node cut secs {:.2}, outcomes cutoff/<0.02/<0.1/<0.3/>=0.3 {:?}, cut nnz {:?} (rows mean {:.1})", self.nca_stats[0], self.nca_stats[1], self.nca_stats[2], self.nca_ema, self.node_cut_secs, self.nca_hist, self.sep.nca_cut_nnz, self.p.rows.iter().map(|r| r.len()).sum::<usize>() as f64 / self.p.m.max(1) as f64);
