@@ -14341,3 +14341,18 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - check_default は 6 問とも基準と一致した。枠に届く問題はなく、既定の道筋は変わらない。
   - fuzz の対称性の系統 (tiny・sym1・sym2・sym_infeas・rowcost・symrestart、1T・4T) は bad 0。
   - 記録: `analysis/slow_coll_20261219/neos-826650.md`・`ofmem/`。
+
+## 2026-12-20: 1 スレッドの前処理の FJ を前処理の後に回す (`ENOMOTO_MIP_PRE1T_INFFIRST=p` を既定に、`=0`・`off` で前の形。利用者の判断・HEAD5 の依頼)
+
+記録: analysis/pre1tfj_infeas_20261220/README.md 4 節。`src/mip/prechain.rs` の `pre1t_inffirst_mode` (既定 2)・`pre1t_at_presolve_end`。
+- 1T だけで回る FJ + Local-MIP (前処理の最初の LCG の回の前、上限は手間の時計で min(0.05 × 時間上限, 5 秒)) を、前処理を全部終えた後の問題で回す。前処理が実行不能を示せば回らない。
+  - 根拠: 実行不能の小さい問題で FJ が上限まで解を探していた。enlight4/9/11・stein9inf の 1T が 1.3〜1.6 → 0.01 秒、fuzz の実行不能 21 種の平均 1.87 → 0.52 秒。
+    P58 1T 600 秒 (種 1) で解けた数 49 / 49、シフト付き幾何平均 16.95 / 16.96 秒。
+  - 副作用: 道筋は 2/3 ほどの問題で変わる (37 問で最初の暫定解の値が変わる)。blend2 (0.05 → 1.26 秒)・blp-ar98 (0.72 → 2.16 秒) で最初の暫定解が遅れる
+    (前処理の後の問題で FJ が解を見つけにくい)。前処理の中の LCG の回・LP による固定は FJ の解なしで回る。HNFPRE の置き換えがあるとき・前処理を使わないときは FJ を回さない。
+- 確かめ:
+  - check_default: 6 問とも基準と一致 (基準は書き直していない)。
+  - fuzz 一式 (`analysis/default3_20261220/fuzz.sh`、印なしの既定、本当の 1T・4T、highspy 1.16.1、`fuzz_default_p.out`): 24 本すべて bad 0 (tiny の REFBAD 134 は既知の HiGHS 側)。
+    試作のときの新しい fuzz (`scripts/mip_fuzz_sym_infeas.py`) 600 種も bad 0。
+  - cargo test は push_checked で通した。
+- 戻すとき: `ENOMOTO_MIP_PRE1T_INFFIRST=0`。
