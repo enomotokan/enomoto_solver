@@ -7591,12 +7591,15 @@ fn clqext_cap_on() -> bool {
     env_def!("ENOMOTO_MIP_CLQEXT_CAP", "1").is_some()
 }
 
-/// 試作 `ENOMOTO_MIP_CLQEXT_ROWS` (既定では使わない、analysis/lpstrong_20261218 の 8 節): クリーク行の拡張 ([`extend_clique_rows`]) の衝突グラフで、
+/// `ENOMOTO_MIP_CLQEXT_ROWS` (**2026-12-20 に利用者の判断で既定化**、`=0`・`off` で前の形。analysis/lpstrong_20261218 の 8〜10 節): クリーク行の拡張 ([`extend_clique_rows`]) の衝突グラフで、
 /// 1 行から作る辺の上限 (`clique::MAX_ROW_LITS`・`MAX_ROW_EDGES`) にかかる行のうち行全体が clique の行を、辺にせず行の形で持ち、
 /// 候補の集めと隣接の判定に入れる (HiGHS のクリーク表は行の clique を clique のまま持つ)。既定では上限を越えた分の辺が落ち、
 /// nursesched-sprint02 (336 列の集合分割の行、5.6 万組) では拡張が極大にならず、根の LP が HiGHS の前処理の後の LP より低かった
+/// 既定化の根拠 (README §9・§10): 240 問 × 種 1・600 秒で 1T は解けた数 104 → 104・秒の比 1.002、4T は 120 → 123・0.974、誤答・crash 0。
+/// nursesched の 4 問 (sprint02・medium04・sprint-hidden09・sprint-late03) が 1T で解けるようになる。eil33-2 の遅れは根のカットの
+/// 選び方の比べ (CUTSEL_PROBE) の揺れ (密な表のカット 1 本の当たり外れ) によるもので、拡張の仕組みによるものではない
 fn clqext_rows_on() -> bool {
-    env_str!("ENOMOTO_MIP_CLQEXT_ROWS").is_some_and(|v| v != "0")
+    env_def!("ENOMOTO_MIP_CLQEXT_ROWS", "1").is_some()
 }
 
 fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
@@ -7732,7 +7735,7 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
         // 候補: 隣接の最も少ない文字の隣接から
         // 試作 `ENOMOTO_MIP_ORDINV` の `q` (crate::presolve::ordkey): 同点の文字と候補の順を列番号でなく列の鍵の順にする
         // (候補を番号順に貪欲に足すと、並べ替えで足す文字が変わる: roll3000・ns1116954・physiciansched6-2)
-        // 試作 `ENOMOTO_MIP_CLQEXT_ROWS` ([`clqext_rows_on`]): 隣接に長い行 (行の形で持つ clique) を含める
+        // `ENOMOTO_MIP_CLQEXT_ROWS` (既定) ([`clqext_rows_on`]): 隣接に長い行 (行の形で持つ clique) を含める
         let deg = |x: u32| if ext_rows_on { g.degree_rows(x) } else { g.neighbors(x).len() };
         let adjf = |x: u32, y: u32| if ext_rows_on { g.adjacent_rows(x, y) } else { g.adjacent(x, y) };
         let l0 = match &okeys {
