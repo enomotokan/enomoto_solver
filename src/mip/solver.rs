@@ -2185,6 +2185,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 試作 `ENOMOTO_MIP_TREEROWS` の b: プールのカットが使われずにいた後でまた使われた (LP に戻された・伝播で締めた・同じカットがまた作られた)
     /// ときの、使われずにいたプールのラウンドの数の最大 (0 = まだ見ていない)
     pub(super) tr_gmax: u32,
+    /// 試作 `ENOMOTO_MIP_TREEROWS` の b: プールの年齢を進めた回数 ([`Self::age_pool`]) と、[`Self::tr_gmax`] が最後に伸びたときのその回数 (c で使う)
+    pub(super) tr_rounds: u32,
+    pub(super) tr_g_round: u32,
     /// 試作 `ENOMOTO_MIP_TREEROWS` の b: 前の詰め直しから、使われずにいるカット (年齢が [`Self::tr_gmax`] を超えたもの) の非零を走査した数の和
     pub(super) tr_dead_work: u64,
     /// 試作 `ENOMOTO_MIP_TREEROWS` の b: 木に入った時点のカットプールの本数 (`usize::MAX` = まだ木に入っていない。b は木に入ってから効く)
@@ -2319,6 +2322,10 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 試作 `ENOMOTO_MIP_SYM_OF_ORBIT_AUTO` の記憶の記録 ([`of_orbit_cap`]): [控え (`of_stab_memo`) の置換の要素の数 (今)、その最大、
     /// 軌道の上限、作った軌道の点の数の最大、控えを記憶の枠で捨てた回数]
     of_mem: [u64; 5],
+    /// 診断 `ENOMOTO_MIP_DIAG_ORBINF`: [`Solver::orbitope_propagate`] が最後に矛盾した繰り返し (100 以上は行の伝播で矛盾)
+    orb_fail_iter: i32,
+    /// 試作 `ENOMOTO_MIP_ORBITOPE_PREBRANCH` の集計: [片側に固定した回数、両方とも矛盾して刈った回数、試した回数]
+    orb_pre_stats: [u64; 3],
     /// `ENOMOTO_MIP_SYMDYN` (既定 `f`: orbital fixing の後に動的な辞書式の縮小)・試作 `ENOMOTO_MIP_SYMREFL` ([`super::symdyn`])
     symdyn: Option<Rc<super::symdyn::DynSym>>,
     symdyn_stats: super::symdyn::DynStats,
@@ -5735,6 +5742,16 @@ fn of_orbit_cap(l: usize) -> (usize, Option<u64>) {
     (cap.max(256), Some(bytes / 4))
 }
 
+/// 試作 `ENOMOTO_MIP_ORBITOPE_BRANCH_ALL` (既定は切): [`Solver::orbitope_branching_column`] をパッキングでない行にも使う
+fn orbitope_branch_all() -> bool {
+    env_str!("ENOMOTO_MIP_ORBITOPE_BRANCH_ALL").is_some_and(|v| v != "0" && v != "off")
+}
+
+/// 試作 `ENOMOTO_MIP_ORBITOPE_PREBRANCH` (既定は切): [`Solver::orbitope_prebranch`]
+fn orbitope_prebranch() -> bool {
+    env_str!("ENOMOTO_MIP_ORBITOPE_PREBRANCH").is_some_and(|v| v != "0" && v != "off")
+}
+
 /// ノードでカットプールを伝播するか (既定。`ENOMOTO_MIP_NO_CUTPOOL_PROP` で止める。サブ MIP でも使う。
 /// analysis/cutpool_prop_20261028.md)。
 fn cutpool_prop() -> bool {
@@ -8350,7 +8367,7 @@ pub(super) fn rstrob_band(ratio: f64) -> Option<bool> {
 
 /// 試作 `ENOMOTO_MIP_SUBOUTER` (analysis/slow_coll_20261219/hsfast.md の 12 節): 外側の形のサブ MIP (`sub_outer`、`submip` が偽) を
 /// 外側の求解と同じスレッドで解く間だけ、外側の求解の途中の状態を持つスレッドごとの欄 (対称性の表・根の基底・再スタートの持ち越し・
-/// 開始解・根の並列の作業の口など) を空にし、終わりに外側の値へ戻す。サブ MIP の側は `submip` で外していた所を通るので、
+/// 開始解・根の並列の作業の口・ROOTLPP の状態・厳密な下界の口など) を空にし、終わりに外側の値へ戻す。サブ MIP の側は `submip` で外していた所を通るので、
 /// 戻さないと外側の表をサブ問題の表で上書きする (neos-555424 で、外側の再スタートの後の FJ がサブ問題の `SYM_ORIG` (166 列) で
 /// 解を作り、長さの違う解で落ちた)。サブ MIP に渡す欄 (`SUBMIP_BASIS`・`SUBMIP_PC`・`ROOT_SUBMIP_CTL`) は触らない
 pub(crate) struct SubOuterTls(Vec<Box<dyn FnOnce()>>);
@@ -8390,6 +8407,11 @@ impl SubOuterTls {
             ROOT_BASIS_SAVED,
             RESTART_X,
             ROLE_POOL,
+            RLPP_MAIN,
+            RLPP_SH,
+            super::heuristics::FJ_HAS_INC,
+            super::lbboard::BOARD,
+            super::tpre::GATED,
             super::RESTART_SOL,
             super::RESTART_LITS,
             super::RESTART_CUTS,
@@ -9797,6 +9819,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         tr_ret: [0; 2],
         tr_removed_keys: std::collections::HashSet::new(),
         tr_gmax: 0,
+        tr_rounds: 0,
+        tr_g_round: 0,
         tr_dead_work: 0,
         tr_pool_root: usize::MAX,
         tr_stats: [0; 12],
@@ -9888,6 +9912,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         of_cache: (vec![u32::MAX], Rc::new(Vec::new())),
         of_node_orbits: None,
         of_stab_memo: std::collections::HashMap::new(),
+        orb_fail_iter: -1,
+        orb_pre_stats: [0; 3],
         of_node_fixes: Vec::new(),
         of_stats: [0; 3],
         of_mem: [0; 5],
@@ -21643,7 +21669,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.fjsub_poll();
             }
             self.d2b_tried_now = false;
-            let node = match plunge.take().or(sibling) {
+            let mut node = match plunge.take().or(sibling) {
                 Some(n) if !from_sibling => n,
                 Some(n) => {
                     // 兄弟ノード: 定義域を根から積み直す (下の共通の処理と同じ)
@@ -22413,6 +22439,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.nl_close(node.depth, false);
                 if replay.is_some() {
                     self.rp_log(&node, rp_stage, f64::NAN, f64::NAN, -1, &mut rp_stats);
+                }
+                // 診断 `ENOMOTO_MIP_DIAG_ORBINF` (既定は切、解き方は変えない、analysis/slow_coll_20261219/neos-826650.md): 伝播で実行不能になった葉の
+                // 段・深さと、根からの分枝の経路 (列 u = 下限を上げた (1 側)、d = 上限を下げた (0 側)) を 1 行ずつ出す (外側の木、最初の 20000 葉)
+                if !self.params.submip && env_str!("ENOMOTO_MIP_DIAG_ORBINF").is_some() && self.pc.infeasible_leaves < 20000 {
+                    let path: Vec<String> = node.changes.iter().filter(|c| !c.sym).map(|c| format!("{}{}", c.col, if c.upper { 'd' } else { 'u' })).collect();
+                    eprintln!("ORBINF {} {} it{} {}", if rp_stage.is_empty() { "?" } else { rp_stage }, node.depth, self.orb_fail_iter, path.join(" "));
                 }
                 self.pc.infeasible_leaves += 1;
                 if node.ffc > 0 {
@@ -24512,6 +24544,39 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             _ => (node_obj, frac),
                         };
                         let (col, value) = if rp_force.is_some() { (col, value) } else { self.orbitope_branching_column(col, value) };
+                        // 試作 `ENOMOTO_MIP_ORBITOPE_PREBRANCH` (既定は切、analysis/slow_coll_20261219/neos-826650.md): 分枝する 0-1 列が完全オービトープに
+                        // あれば、分枝の前に両方の子の境界でオービトープの固定と行の伝播を試す ([`Self::orbitope_prebranch`])。矛盾する子は作らず、
+                        // もう一方の向きをこのノードで固定して LP を解き直す。両方とも矛盾すればノードを刈る
+                        if rp_force.is_none() && orbitope_prebranch() {
+                            match self.orbitope_prebranch(&node, col) {
+                                Some(None) => {}
+                                Some(Some(up)) => {
+                                    self.orb_pre_stats[0] += 1;
+                                    // 固定は分枝としてこのノードの経路に足す (動的なオービトープの固定は経路の順に行を並べるので、子孫で
+                                    // 行の順が親の試しと同じになるようにする。経路に足さないと、子孫で別の行の順になり代表が消えうる)
+                                    node.changes.push(BoundChange { col, upper: !up, value: if up { 1.0 } else { 0.0 }, sym: false });
+                                    if up {
+                                        self.dom.tighten_lower(self.p, col, 1.0);
+                                    } else {
+                                        self.dom.tighten_upper(self.p, col, 0.0);
+                                    }
+                                    resolves += 1;
+                                    if self.dom.infeasible || !self.dom.propagate(self.p) {
+                                        self.feat[1] += 1;
+                                        self.nra_leaf(true);
+                                        break None;
+                                    }
+                                    self.sync_lp();
+                                    continue;
+                                }
+                                None => {
+                                    self.orb_pre_stats[1] += 1;
+                                    self.feat[1] += 1;
+                                    self.nra_leaf(true);
+                                    break None;
+                                }
+                            }
+                        }
                         if tree_log() && !self.params.submip {
                             // GAP1 の診断: 候補の数・小数部の距離 (min(f, 1-f)) が 0.1 以上の候補の数・最大の距離
                             let dist = |v: f64| (v - v.floor()).min(v.ceil() - v);
@@ -32783,7 +32848,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let Some(&(k, i)) = self.orb_col.get(&col) else { return (col, value) };
         let o = &self.orbitopes[k];
-        if !o.row_packing[i] || o.static_pp {
+        // 試作 `ENOMOTO_MIP_ORBITOPE_BRANCH_ALL` (案 1b、既定は切、analysis/slow_coll_20261219/neos-826650.md): パッキングでない行でも
+        // 最も左の固定されていない列で分枝する (cvs の 3 問で ORBGRP_SPLIT の完全オービトープを使うと、実行不能の葉が 83 → 2181 に増え、
+        // 分枝とオービトープの固定がかみ合っていないとみたため)
+        if (!o.row_packing[i] && !orbitope_branch_all()) || o.static_pp {
             return (col, value);
         }
         for &j in &o.vars[i] {
@@ -32902,6 +32970,52 @@ impl<'a, L: MipLp> Solver<'a, L> {
         Some(self.cut_arena.len() - 1)
     }
 
+    /// 試作 [`orbitope_prebranch`]: 0-1 列 `col` が完全オービトープにあれば、両方の子 (`col` = 0・1) の境界で行の伝播と
+    /// [`Self::orbitope_propagate`] を試して元に戻す。戻り値: `Some(None)` = 両方とも矛盾しない (普通に分枝する)、
+    /// `Some(Some(up))` = 片方だけ矛盾しない (その向き `up` に固定する)、`None` = 両方とも矛盾する (ノードを刈る)。
+    /// 試しの固定はオービトープの固定の数・刈りの数に数えない
+    fn orbitope_prebranch(&mut self, node: &OpenNode, col: usize) -> Option<Option<bool>> {
+        // 経路を圧縮して持つノード (`inh`) では試さない (固定を経路に足せないため)
+        if self.orbitopes.is_empty() || self.params.submip || node.inh.is_some() {
+            return Some(None);
+        }
+        if self.orb_col.is_empty() {
+            for (k, o) in self.orbitopes.iter().enumerate() {
+                for (i, line) in o.vars.iter().enumerate() {
+                    for &j in line {
+                        self.orb_col.insert(j, (k, i));
+                    }
+                }
+            }
+        }
+        if !self.orb_col.contains_key(&col) || !(self.dom.lo[col] == 0.0 && self.dom.up[col] == 1.0) {
+            return Some(None);
+        }
+        let saved = (self.orbitope_fixings, self.orbitope_prunes);
+        let base: Vec<BoundChange> = full_changes(node).into_owned();
+        let mut ok = [true; 2];
+        for (k, up) in [(0usize, false), (1usize, true)] {
+            let pos = self.dom.stack_len();
+            if up {
+                self.dom.tighten_lower(self.p, col, 1.0);
+            } else {
+                self.dom.tighten_upper(self.p, col, 0.0);
+            }
+            let mut ch = base.clone();
+            ch.push(BoundChange { col, upper: !up, value: if up { 1.0 } else { 0.0 }, sym: false });
+            ok[k] = !self.dom.infeasible && self.dom.propagate(self.p) && self.orbitope_propagate(&ch);
+            self.dom.backtrack_to(self.p, pos);
+        }
+        (self.orbitope_fixings, self.orbitope_prunes) = saved;
+        self.orb_pre_stats[2] += 1;
+        match ok {
+            [true, true] => Some(None),
+            [false, true] => Some(Some(true)),
+            [true, false] => Some(Some(false)),
+            [false, false] => None,
+        }
+    }
+
     /// `changes` はこのノードまでの分枝 (根から順)。動的な固定 (既定) では、分枝した列を含むオービトープの行を
     /// 分枝した順に並べた行列で固定する (HiGHS・Bendotti らの dynamic orbitopal fixing。順は道ごとに決まるので道の上で
     /// 一貫している)。`ENOMOTO_MIP_ORBITOPE_STATIC` なら全ての行を固定の順で使う。
@@ -32976,7 +33090,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_ORBITOPE_STATIC=r` / `ENOMOTO_MIP_ORBITOPE_REASON` ([`orbitope_reason`]): 静的なオービトープ (全ての行を固定の順で使うもの。
         // `ORBITOPE_STATIC` の全部と、動的な既定の中の `ORBPP` の静的なもの) の 0-1 の固定に、衝突解析で遡れる理由の行を付ける
         let with_reason = orbitope_reason() && !self.params.submip;
-        for _ in 0..10 {
+        for it in 0..10 {
+            // 診断 `ENOMOTO_MIP_DIAG_ORBINF` 用: 矛盾した繰り返しの番号 (0 = 行の伝播の前の最初の固定で矛盾)
+            self.orb_fail_iter = it as i32;
             // (列, 下限, 上限, 理由の行の写しの番号)
             let mut fixes: Vec<(usize, f64, f64, Option<usize>)> = Vec::new();
             for o in subs.iter() {
@@ -33029,6 +33145,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.dom.set_external(false);
             }
             if self.dom.infeasible || !self.dom.propagate(self.p) {
+                // 行の伝播で矛盾 (100 + 繰り返しの番号)
+                self.orb_fail_iter = 100 + it as i32;
                 return false;
             }
         }
@@ -46638,6 +46756,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if !self.orbitopes.is_empty() {
                 eprintln!("MIP: orbitopes {}: fixed {} bounds, pruned {} nodes", self.orbitopes.len(), self.orbitope_fixings, self.orbitope_prunes);
+                if orbitope_prebranch() {
+                    eprintln!("MIP: ORBITOPE_PREBRANCH: tried {}, fixed one side {}, both sides infeasible {}", self.orb_pre_stats[2], self.orb_pre_stats[0], self.orb_pre_stats[1]);
+                }
                 if orbitope_reason() {
                     eprintln!("MIP: orbitope reasons: {} rows ({} nonzeros) in the cut arena, found at try {:?}, explained in conflict analysis {} times (all threads)", self.orbitope_reason_rows, self.orbitope_reason_nnz, ORB_REASON_KIND.with(|k| *k.borrow()), super::domain::CUT_REASON_EXPLAINED.load(std::sync::atomic::Ordering::Relaxed));
                 }
@@ -47636,7 +47757,9 @@ fn ln_mix(h: u64, c: &BoundChange) -> u64 {
 /// `b` = 木の中では、上限を見ずにプールに入れる経路 (双対証明の CMIR など) も既定のプールの非零の上限を見て、超えたら年齢の高いカットから追い出す。
 /// プールのカットが使われずにいた後でまた使われた (LP に戻された・伝播で境界を締めた・同じカットがまた作られた) ときの、使われずにいたラウンドの
 /// 数の最大 G を覚え、使われずに G を超えたカットを「もう使われない」とみなす。その走査に費やした非零の和がプール全体の非零に達したら (詰め直しの
-/// 手間と、残して走査し続ける手間が釣り合ったら) まとめて追い出す。伝播専用の行は追い出さない
+/// 手間と、残して走査し続ける手間が釣り合ったら) まとめて追い出す。伝播専用の行は追い出さない。
+/// c (b と組で使う): G は木に入ってから経ったラウンドより長くは測れない (打ち切られた観測) ので、G が最後に伸びてから G を超えるラウンドの
+/// あいだ伸びずにいるまで年齢で追い出さない (fuzz_symrestart の種 44: 序盤の小さい G でプールを削ると、プールでの伝播の効き目が下がって切られる。k16x240b.md 6 節)
 pub(super) fn treerows_has(c: char) -> bool {
     env_str!("ENOMOTO_MIP_TREEROWS").is_some_and(|v| v.contains(c))
 }
