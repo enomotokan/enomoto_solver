@@ -1,7 +1,7 @@
 """LCGBANK_FIX の b (試作) と既定の P58 の時間の比べの分担表: python analysis/wachplan_20261219/plan_b.py [shards_b.json]
 → 回すのは analysis/lcgbank1t_20261210/run.py K 分担表 結果 (PYTHONPATH に試す版の python/ を入れる)。
 - 腕: b (ENOMOTO_MIP_LCGBANK_FIX=acb)、def (今の既定)。
-- 分担 0: P58 1T 種 1、1: P58 4T 種 1 (各 116 回、60 秒、集合 p58)。
+- 分担 0: P58 1T 種 1、1: P58 4T 種 1、2: P58 4T 種 2 (各 116 回、60 秒、集合 p58。分担 2 は 4T の種 1 の差がゆらぎかを見るために後から手で足した)。
 - 同じ (問題, スレッド数, 種) の腕は続けて解く。腕の順は問題ごとに入れ替える。"""
 import json, subprocess, sys
 from pathlib import Path
