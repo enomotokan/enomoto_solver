@@ -6453,6 +6453,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         for a in self.pool_age.iter_mut() {
             *a = a.saturating_add(1);
         }
+        self.tr_rounds = self.tr_rounds.saturating_add(1);
     }
 
     /// プールが上限 `nnz_cap` に達したとき、年齢の大きい (長く使われていない) カットから非零数が上限の
@@ -6460,7 +6461,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 年齢 0 (今のラウンドで加えた・使った) のカットは残す。
     fn evict_pool(&mut self, nnz_cap: usize) {
         let target = (tunable!("ENOMOTO_T_MIP_POOL_EVICT_TO", 0.8, f64) * nnz_cap as f64) as usize;
-        let tr_b = self.tr_pool_on();
+        // 試作 `ENOMOTO_MIP_PROPB` の `t`: 伝播専用の行は追い出さない (LP に入らないので年齢が戻らない)
+        let tr_b = self.tr_pool_on() || super::propb::has('t');
         let mut ord: Vec<usize> = (0..self.cut_pool.len()).filter(|&k| self.pool_age[k] > 0 && !(tr_b && self.tr_pool_keep(k))).collect();
         // 年齢の大きい順、同じなら古い (番号の小さい) 順
         ord.sort_by(|&a, &b| self.pool_age[b].cmp(&self.pool_age[a]).then(a.cmp(&b)));
@@ -6533,6 +6535,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let g = self.pool_age[k];
         if g > self.tr_gmax {
             self.tr_gmax = g;
+            self.tr_g_round = self.tr_rounds;
         }
     }
 
@@ -6550,6 +6553,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 非零に達したらまとめて追い出す (詰め直すと伝播の差分評価を作り直すので、少しずつは外さない)。プールから戻すラウンドごとに呼ぶ
     pub(super) fn tr_pool_age_evict(&mut self) {
         if !self.tr_pool_on() || self.tr_gmax == 0 {
+            return;
+        }
+        // c: G は打ち切られた観測 (木に入ってからのラウンドより長い間あきは見えない) なので、G が最後に伸びてから G を超える
+        // ラウンドのあいだ伸びずにいる (記録が、その記録の長さより長く破られていない) ときだけ年齢で追い出す
+        if super::solver::treerows_has('c') && self.tr_rounds.saturating_sub(self.tr_g_round) <= self.tr_gmax {
             return;
         }
         let lim = self.tr_gmax;
@@ -7305,6 +7313,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.sync_cut_age();
         // 試作 `ENOMOTO_MIP_NRA_ORDER` の `c`・`d`: 締まった回数を数える
         self.nra_tight_update();
+        // 試作 `ENOMOTO_MIP_TCUTPROMO` ([`super::solver::tcutpromo`]): 張り付きを数え、張り付き続ける大域のカットの行を捨てない行に格上げする
+        self.tcp_observe();
         // 試作 `ENOMOTO_MIP_NODEROWS_ADAPT` の `3`: 年齢を進めた回数 (外した行の年齢をこの差で見積もる)
         self.sep.nra_age_tick += 1;
         if self.cut_age.is_empty() {
@@ -11850,7 +11860,7 @@ pub(super) fn retighten_cut(coefs: &mut [(usize, f64)], rhs: &mut f64, is_int: &
 }
 
 /// [`Solver::add_to_pool`] の重複判定のキー (最大係数 1 に揃えて 1e-9 の格子で丸めたもののハッシュ)
-fn pool_key(coefs: &[(usize, f64)], rhs: f64) -> u64 {
+pub(super) fn pool_key(coefs: &[(usize, f64)], rhs: f64) -> u64 {
     use std::hash::{Hash, Hasher};
     let cmax = coefs.iter().fold(0.0f64, |m, &(_, v)| m.max(v.abs())).max(1e-300);
     let mut hs = std::collections::hash_map::DefaultHasher::new();

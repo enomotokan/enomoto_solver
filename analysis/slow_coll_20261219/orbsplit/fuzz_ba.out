@@ -1,0 +1,57 @@
+HIGHSPY: 1.16.1
+== highs_t1: ENOMOTO_MIP_THREADS=1 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_vs_highs.py 300
+rc=0
+HIGHSPY: 1.16.1
+bad 0 of 300 time 4.8
+== tiny_t1: ENOMOTO_MIP_THREADS=1 ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0
+rc=0
+REFBAD 134 highs Infeasible inf ours optimal -28.5900001654
+bad 0 of 400 time 3.0 (strict 29: 値の一致だけの以前の判定) refbad 1
+== sym1_t1: ENOMOTO_MIP_THREADS=1 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_symmetric.py 200 0 1
+rc=0
+HIGHSPY: 1.16.1
+bad 0 of 200 time 2.4
+== sym2_t1: ENOMOTO_MIP_THREADS=1 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_symmetric.py 300 0 2
+rc=0
+HIGHSPY: 1.16.1
+bad 0 of 300 time 56.8
+== syminf_t1: ENOMOTO_MIP_THREADS=1 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_sym_infeas.py 300 0
+rc=0
+HIGHSPY: 1.16.1
+bad 0 of 300 infeasible 160 time 254.7
+== rowcost_t1: ENOMOTO_MIP_THREADS=1 ENOMOTO_MIP_REL_GAP=1e-9 FUZZ_TL=60 FUZZ_ROWCOST=4 python3 scripts/mip_fuzz_symmetric.py 150 100 8
+rc=0
+HIGHSPY: 1.16.1
+seed 134 time limit (ours time_limit )
+seed 140 time limit (ours time_limit )
+bad 0 of 150 time 487.2 time-limit 2
+== symrestart_t1 (種ごと、1 問 300 秒の上限)
+symrestart t1: 種 200、bad 0、上限越え [ ]
+== highs_t4: ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_vs_highs.py 300
+rc=0
+HIGHSPY: 1.16.1
+bad 0 of 300 time 5.3
+== tiny_t4: ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0
+rc=0
+REFBAD 134 highs Infeasible inf ours optimal -28.59
+bad 0 of 400 time 3.4 (strict 29: 値の一致だけの以前の判定) refbad 1
+== sym1_t4: ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_symmetric.py 200 0 1
+rc=0
+HIGHSPY: 1.16.1
+bad 0 of 200 time 5.4
+== sym2_t4: ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_symmetric.py 300 0 2
+rc=0
+HIGHSPY: 1.16.1
+bad 0 of 300 time 7.1
+== syminf_t4: ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 python3 scripts/mip_fuzz_sym_infeas.py 300 0
+rc=0
+HIGHSPY: 1.16.1
+bad 0 of 300 infeasible 160 time 4.4
+== rowcost_t4: ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 FUZZ_TL=60 FUZZ_ROWCOST=4 python3 scripts/mip_fuzz_symmetric.py 150 100 8
+rc=0
+HIGHSPY: 1.16.1
+seed 134 time limit (ours time_limit )
+bad 0 of 150 time 392.0 time-limit 1
+== symrestart_t4 (種ごと、1 問 300 秒の上限)
+symrestart t4: 種 200、bad 0、上限越え [ ]
+all-done

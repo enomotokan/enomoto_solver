@@ -3,6 +3,8 @@ ENOMOTO_MIP_DEBUG_PRETIME=stop の PRETIME 行 (根の前で止める、clq_buil
 設定: ENOMOTO_MIP_CLQEXT_ROWS=1 (試作の既定化の後の形)、1 スレッド、種 1、時間の上限 600 秒 (前処理の予算は普段と同じ)。
 1 問は 300 秒で打ち切る。一覧は problems.json の order (P58 → rel240 → collection の非零 200 万以下)。
 使い方: python census.py [開始 [終わり]]  → census.jsonl に問題ごとに 1 行 (途中から再開できる)。
+環境変数 CENSUS_OUT で書く先 (既定 census.jsonl)、CENSUS_LIST で問題の一覧 (JSON の並び) を変えられる
+(閉じた双子の数え直し 8ee14e09b の hash の不具合を直した後の再測定に使う)。
 取ってきた問題は、rel240・P58 のもの以外は使った後に消す (ディスクの節約)。"""
 import json, os, subprocess, sys, threading, time
 from pathlib import Path
@@ -13,7 +15,10 @@ import run_miplib_benchmark as rb  # noqa: E402
 P = json.loads((D / "problems.json").read_text())
 a = int(sys.argv[1]) if len(sys.argv) > 1 else 0
 b = int(sys.argv[2]) if len(sys.argv) > 2 else len(P["order"])
-out = D / "census.jsonl"
+if os.environ.get("CENSUS_LIST"):
+    P["order"] = json.loads(Path(os.environ["CENSUS_LIST"]).read_text())
+    b = len(P["order"]) if len(sys.argv) <= 2 else b
+out = D / os.environ.get("CENSUS_OUT", "census.jsonl")
 done = {json.loads(l)["problem"] for l in open(out)} if out.exists() else set()
 TL, WALL = 600, 300
 cache = WT / ".miplib_cache"

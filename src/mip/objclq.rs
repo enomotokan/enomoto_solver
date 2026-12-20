@@ -1,4 +1,4 @@
-//! 試作 `ENOMOTO_MIP_OBJCLQ` (既定では使わない。analysis/slow_coll_20261219/pigeon.md 4 節の案 B2): クリークを使う目的の伝播。
+//! `ENOMOTO_MIP_OBJCLQ` (2026-12-20 に既定にした (利用者の承認)、analysis/slow_coll_20261219/pigeon.md 5 節。`0`・`off` で前の形。pigeon.md 4 節の案 B2): クリークを使う目的の伝播。
 //!
 //! 打ち切り値 u (最小化形、定数項を除く、`c x <= u`) の下で、目的の行の最小の活動量を、費用が負の 0-1 列をクリーク
 //! (set packing の形の行: 自由な列のどの 2 本も同時に 1 にできない行) に分けて数える。クリーク Q は高々 1 本しか 1 にならないので、
@@ -22,9 +22,9 @@
 //!   行は下限を上げて等式) に締め、固定を入れてから前処理に渡す。
 use super::problem::MipProblem;
 
-/// `ENOMOTO_MIP_OBJCLQ` が入っているか (`0`・`off` で切)
+/// `ENOMOTO_MIP_OBJCLQ` が入っているか。2026-12-20 に既定にした (利用者の承認)、analysis/slow_coll_20261219/pigeon.md 5 節。`0`・`off` で切 (前の形)
 pub(crate) fn on() -> bool {
-    env_str!("ENOMOTO_MIP_OBJCLQ").is_some_and(|v| v != "0" && v != "off")
+    env_def!("ENOMOTO_MIP_OBJCLQ", "1").is_some()
 }
 
 thread_local! {
@@ -249,3 +249,266 @@ pub(crate) fn tighten(p: &MipProblem, cutoff: f64, verbose: bool) -> Option<MipP
     }
     Some(q)
 }
+
+/// `ENOMOTO_MIP_OBJCLQ` の値に文字 `c` が入っているか (試作、既定の `1` には入らない)。`g`: 分け方にクリーク表 (衝突グラフ、補変数の文字を含む) を使う。
+/// `n`: ノードの目的の伝播 (`ENOMOTO_MIP_OBJ_PROP`) でも、局所の境界の下でクリークに分けた最小の活動量を使う。
+/// どちらも入っていなければ (例 `1`) 上の [`deduce`] だけ (行のクリーク、根と再スタート)
+pub(crate) fn has(c: char) -> bool {
+    on() && env_def!("ENOMOTO_MIP_OBJCLQ", "1").is_some_and(|v| v.contains(c))
+}
+
+/// 大域で作って持つ、費用つきの 0-1 列の文字のクリークへの分け方 (`g`・`n`)。
+/// 文字は `2j` が `x_j`、`2j + 1` が `1 − x_j`。列 j の文字は費用が負の向き (c_j < 0 なら x_j、c_j > 0 なら 1 − x_j。
+/// c_j x_j = c_j + (−c_j)(1 − x_j) なので、文字の費用は w = −|c_j|)。クリークは高々 1 文字しか真にならない
+#[derive(Default)]
+pub(crate) struct Part {
+    /// クリーク (文字の並び、費用の小さい順)
+    pub cl: Vec<Vec<u32>>,
+    /// 行から作ったクリークの行 (クリーク表から作ったものは `usize::MAX`)
+    pub src: Vec<usize>,
+    /// 列 → クリークの番号 (入らない列は `u32::MAX`)
+    pub of: Vec<u32>,
+    /// クリーク表から作ったクリークの数・行から作ったクリークの数・補変数の文字の数 (表示用)
+    pub n_graph: usize,
+    pub n_rows: usize,
+    pub n_neg: usize,
+}
+
+/// 文字の費用 (負)
+fn lit_w(p: &MipProblem, l: u32) -> f64 {
+    -p.cost[(l / 2) as usize].abs()
+}
+
+/// 列 j の費用の向きの文字 (費用 0 なら `None`)
+fn cost_lit(p: &MipProblem, j: usize) -> Option<u32> {
+    let c = p.cost[j];
+    (c != 0.0).then(|| if c < 0.0 { 2 * j as u32 } else { 2 * j as u32 + 1 })
+}
+
+/// 大域の境界 `lo`・`up` の下で分け方を作る。`g` があればクリーク表 `graph` で貪欲に分け (費用の小さい文字から、隣接する
+/// 費用つきの文字を費用の小さい順に、すでに入れた文字すべてと隣接するものだけ足す)、残った費用が負の列を set packing の行で分ける
+pub(crate) fn build_part(p: &MipProblem, lo: &[f64], up: &[f64], graph: Option<&super::clique::CliqueGraph>) -> Part {
+    let n = p.n;
+    let mut part = Part { of: vec![u32::MAX; n], ..Default::default() };
+    let free_bin = |j: usize| p.is_int[j] && lo[j] == 0.0 && up[j] == 1.0;
+    if let Some(g) = graph.filter(|g| g.num_lits() == 2 * n) {
+        let mut lits: Vec<u32> = (0..n).filter(|&j| free_bin(j)).filter_map(|j| cost_lit(p, j)).collect();
+        lits.sort_by(|&a, &b| lit_w(p, a).total_cmp(&lit_w(p, b)).then(a.cmp(&b)));
+        for &l in &lits {
+            if part.of[(l / 2) as usize] != u32::MAX {
+                continue;
+            }
+            let mut cand: Vec<u32> = g
+                .neighbors_rows(l)
+                .into_iter()
+                .filter(|&v| {
+                    let k = (v / 2) as usize;
+                    k != (l / 2) as usize && part.of[k] == u32::MAX && free_bin(k) && cost_lit(p, k) == Some(v)
+                })
+                .collect();
+            if cand.is_empty() {
+                continue;
+            }
+            cand.sort_by(|&a, &b| lit_w(p, a).total_cmp(&lit_w(p, b)).then(a.cmp(&b)));
+            let mut q = vec![l];
+            for v in cand {
+                if q.iter().all(|&x| g.adjacent_rows(x, v)) {
+                    q.push(v);
+                }
+            }
+            if q.len() >= 2 {
+                let id = part.cl.len() as u32;
+                for &x in &q {
+                    part.of[(x / 2) as usize] = id;
+                }
+                part.n_neg += q.iter().filter(|&&x| x & 1 == 1).count();
+                part.cl.push(q);
+                part.src.push(usize::MAX);
+                part.n_graph += 1;
+            }
+        }
+    }
+    // 残った費用が負の列を set packing の行で ([`deduce`] と同じ貪欲。長い行はクリーク表に入らないことがある)
+    let mut neg: Vec<usize> = (0..n).filter(|&j| p.cost[j] < 0.0 && free_bin(j) && part.of[j] == u32::MAX).collect();
+    neg.sort_by(|&a, &b| p.cost[a].total_cmp(&p.cost[b]).then(a.cmp(&b)));
+    let mut row_ok: std::collections::HashMap<usize, bool> = std::collections::HashMap::new();
+    let avail = |part: &Part, k: usize| part.of[k] == u32::MAX && p.cost[k] < 0.0 && free_bin(k);
+    for &j in &neg {
+        if part.of[j] != u32::MAX {
+            continue;
+        }
+        let mut best: Option<(usize, usize)> = None;
+        for &(i, _) in &p.cols[j] {
+            let ok = *row_ok.entry(i).or_insert_with(|| clique_row(p, lo, up, i).is_some());
+            if !ok {
+                continue;
+            }
+            let cnt = p.rows[i].iter().filter(|&&(k, _)| avail(&part, k)).count();
+            if cnt >= 2 && best.is_none_or(|(_, c)| cnt > c) {
+                best = Some((i, cnt));
+            }
+        }
+        if let Some((i, _)) = best {
+            let mut q: Vec<u32> = p.rows[i].iter().map(|&(k, _)| k).filter(|&k| avail(&part, k)).map(|k| 2 * k as u32).collect();
+            q.sort_by(|&a, &b| lit_w(p, a).total_cmp(&lit_w(p, b)).then(a.cmp(&b)));
+            let id = part.cl.len() as u32;
+            for &x in &q {
+                part.of[(x / 2) as usize] = id;
+            }
+            part.cl.push(q);
+            part.src.push(i);
+            part.n_rows += 1;
+        }
+    }
+    part
+}
+
+/// [`deduce_part`] の結果
+#[derive(Default)]
+pub(crate) struct DeduceL {
+    /// 0 に固定する列・1 に固定する列
+    pub fix0: Vec<usize>,
+    pub fix1: Vec<usize>,
+    /// 覆い (どれか 1 文字は真) のクリークの番号 (残る文字が 2 つ以上のもの)
+    pub cover: Vec<usize>,
+}
+
+/// 分け方 `part` と境界 `lo`・`up` (局所でよい) の下で、打ち切り値 `u` (最小化形、定数項を除く) から固定と覆いを導く
+/// ([`deduce`] の文字の形)。クリーク Q の寄与の最小は、Q の文字がすべて偽のときの値 (補変数の文字 1 − x_j が偽なら x_j = 1 で c_j)
+/// に、真に固定された文字の費用の和 (なければ真にできる文字の最小の費用 m_Q、なければ 0) を足したもの。
+/// `None` は打ち切り値より良い解がないこと
+pub(crate) fn deduce_part(p: &MipProblem, part: &Part, lo: &[f64], up: &[f64], u: f64) -> Option<DeduceL> {
+    let mut out = DeduceL::default();
+    if !u.is_finite() || part.cl.is_empty() {
+        return Some(out);
+    }
+    let mut m = 0.0;
+    for j in 0..p.n {
+        let c = p.cost[j];
+        if c == 0.0 || part.of[j] != u32::MAX {
+            continue;
+        }
+        let v = if c > 0.0 { c * lo[j] } else { c * up[j] };
+        if !v.is_finite() {
+            return Some(out);
+        }
+        m += v;
+    }
+    // 文字が真にできるか・偽にできるか
+    let can = |l: u32| {
+        let j = (l / 2) as usize;
+        let (one, zero) = (up[j] > 0.5, lo[j] < 0.5);
+        if l & 1 == 0 {
+            (one, zero)
+        } else {
+            (zero, one)
+        }
+    };
+    // クリークごとに (真に固定された文字があるか, m_Q)
+    let mut qs: Vec<(bool, f64)> = Vec::with_capacity(part.cl.len());
+    for q in &part.cl {
+        let (mut base, mut tsum, mut nt, mut mq) = (0.0, 0.0, 0usize, 0.0f64);
+        for &l in q {
+            let j = (l / 2) as usize;
+            if l & 1 == 1 {
+                base += p.cost[j];
+            }
+            let (t, f) = can(l);
+            if !f {
+                tsum += lit_w(p, l);
+                nt += 1;
+            } else if t {
+                mq = mq.min(lit_w(p, l));
+            }
+        }
+        m += base + if nt > 0 { tsum } else { mq };
+        qs.push((nt > 0, mq));
+    }
+    let tol = 1e-9 * (1.0 + u.abs());
+    if m > u + tol {
+        return None;
+    }
+    let s = u - m;
+    let mut set_lit = |out: &mut DeduceL, l: u32, val: bool| {
+        let j = (l / 2) as usize;
+        if (l & 1 == 0) == val {
+            out.fix1.push(j);
+        } else {
+            out.fix0.push(j);
+        }
+    };
+    for (qi, q) in part.cl.iter().enumerate() {
+        let (fixed_true, mq) = qs[qi];
+        if fixed_true || mq >= 0.0 {
+            continue;
+        }
+        let mut left: Vec<u32> = Vec::new();
+        for &l in q {
+            let (t, f) = can(l);
+            if !(t && f) {
+                continue;
+            }
+            if lit_w(p, l) - mq > s + tol {
+                set_lit(&mut out, l, false);
+            } else {
+                left.push(l);
+            }
+        }
+        if -mq > s + tol {
+            // 覆い: Q のどれか 1 文字は真
+            if left.len() == 1 {
+                set_lit(&mut out, left[0], true);
+            } else if !implied_cover(p, &left, lo, up) {
+                out.cover.push(qi);
+            }
+            // 行から作ったクリーク: 行の Q 以外の自由な列は 0
+            let i = part.src[qi];
+            if i != usize::MAX {
+                for &(k, _) in &p.rows[i] {
+                    if lo[k] < up[k] && part.of[k] != qi as u32 {
+                        out.fix0.push(k);
+                    }
+                }
+            }
+        }
+    }
+    out.fix0.sort_unstable();
+    out.fix0.dedup();
+    out.fix1.sort_unstable();
+    out.fix1.dedup();
+    Some(out)
+}
+
+/// 文字 `left` (どれか 1 つは真) の覆いが、すでにある行から出るか: `left` の最初の列を含む行で、係数が正で同じ a の
+/// 自由な列がすべて `left` の (補変数でない) 文字の列で、固定された列を除いた左辺の下限が a 以上のもの。
+/// 再スタートで等式にして渡した覆いを、次の求解で覆いと数え直さない (数え直すと再スタートが毎回起きる。pigeon で 4 回)
+fn implied_cover(p: &MipProblem, left: &[u32], lo: &[f64], up: &[f64]) -> bool {
+    if left.iter().any(|&l| l & 1 == 1) {
+        return false;
+    }
+    let j0 = (left[0] / 2) as usize;
+    'row: for &(i, a) in &p.cols[j0] {
+        if a <= 0.0 || !p.row_lo[i].is_finite() {
+            continue;
+        }
+        let mut rest = p.row_lo[i];
+        let mut nfree = 0usize;
+        for &(k, b) in &p.rows[i] {
+            if lo[k] == up[k] {
+                rest -= b * lo[k];
+                continue;
+            }
+            if (b - a).abs() > 1e-12 * a || !left.contains(&(2 * k as u32)) {
+                continue 'row;
+            }
+            nfree += 1;
+        }
+        if nfree > 0 && rest >= a - 1e-9 * (1.0 + a) {
+            return true;
+        }
+    }
+    false
+}
+
+/// ノードの伝播の回数・刈ったノード・固定した列の数 (全スレッドの合計、表示用)
+pub(crate) static NODE_STATS: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
