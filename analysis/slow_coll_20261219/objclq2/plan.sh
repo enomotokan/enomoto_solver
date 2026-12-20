@@ -6,7 +6,9 @@
 #   結果は res_<組>.jsonl (p58 の分担は res_p58_<k>.jsonl)。止まったら同じコマンドで続きから (run.py は済んだ行を飛ばす)。600 秒、種 1。
 set -u
 export OPENBLAS_NUM_THREADS=1
-export PYTHONPATH=${HS116:-/root/hs116}
+# 作業木の python を読む (pip -e で入れた別の作業木を読まないように)。作業木で cargo build --release の後、
+# target/release/lib_core.so を python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so に写しておくこと
+export PYTHONPATH=${WT:?WT を作業木に}/python
 for k in $(env | grep -o "^ENOMOTO_[A-Z0-9_]*"); do unset $k; done
 cd "$(dirname "$0")/../../.."
 D=analysis/slow_coll_20261219/objclq2
