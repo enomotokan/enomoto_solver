@@ -129,3 +129,16 @@
   - `ROOT_SUBMIP_CTL` (打ち切り値・成果連動など)
 - 次: これを 1 つずつ切って、11169 に届く形を探す。
 - 確かめ: `fuzz_subcomp.sh` を `SUBCOMP=2` で 1T・4T 回し、15 本ずつ全部誤答 0 (`fuzz_subcomp/fuzz_summary.txt` の末尾。台本に `SUBCOMP=<段>` を足した、ログは `logs2/`)。
+
+### 5.5 supportcase34 の根の RENS (JCST の依頼、`supportcase34.md` の 4 節の続き)
+
+- 1T・80 秒、`ENOMOTO_MIP_SUBCOMP=1`。一時的な表示 (コミットしない) で `compsplit::try_solve` の入口を見た。
+- supportcase34 は外側が成分に分かれていないので、根の SUBFIX RENS のサブ MIP (17879 列中 3430 列が自由) は SUBCOMP=1 で分かれる。
+  - 分かれた先は 3 列の成分と 2924 列の成分。成分の子の中 (深さ 1・2) では分けない。
+  - 大きい成分 (2924 列) が解を出せない。
+    - 既定の止め方では、`SUBMIP_NOSOL_CAP` (250 ノード) で止まる。
+    - `SUBMIP_NOSOL_CAP=0`・`SUBA_STOP=o` にしても、時間の上限 (5.1 秒) で止まる。305 ノードで解なし。
+  - 80 秒の暫定解はどちらの設定も 596 (最適 90)。
+- 同じサブ問題を外側の求解として解くと、2 成分に分かれて 11.5 秒で 106 (JCST)。
+- uccase8 と同じく、効く・効かないを決めているのは成分分けの有無ではない。大きい成分を「サブ MIP の形」で解く力と時間 (FVQq の切り分けの本題、hsfast.md の 11 節)。
+- ログ: `logs_uc/supportcase34_subcomp1_80s.log.gz`・`supportcase34_subcomp1_nocap_80s.log.gz`。
