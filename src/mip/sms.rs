@@ -22,12 +22,12 @@ use std::collections::HashMap;
 
 /// 文字 `c` が `ENOMOTO_MIP_SMS` に含まれるか。既定 (付けない) は `p` だけ (2026-12-03 に既定化、利用者の判断、analysis/rel240b の段階 2)。
 /// `=0`・`off` で使わない
-/// 試作 `ENOMOTO_MIP_SMSRESTART` (既定では使わない。analysis/slow_coll_20261219/pigeon.md): 最初の求解 (再スタート前) で機械が 1 台も
+/// `ENOMOTO_MIP_SMSRESTART` (2026-12-20 に既定にした (利用者の承認)、analysis/slow_coll_20261219/pigeon.md 5 節。`0`・`off` で前の形): 最初の求解 (再スタート前) で機械が 1 台も
 /// 見つからなかったときだけ、根の再スタートの後の問題で位置の行の検出をやり直す。pigeon-10・13 は暫定解の打ち切りで箱を積む列 C_i が
 /// すべて 1 に決まった後の問題にだけ 1 台の機械 (10・13 仕事) が現れ、最初の求解では見つからない (前の求解で足した行を重ねて足す
 /// 不具合 (timtab1) は、最初に 0 台だったときに絞るので起きない)
 pub(crate) fn restart_on() -> bool {
-    env_str!("ENOMOTO_MIP_SMSRESTART").is_some_and(|v| v != "0" && v != "off")
+    env_def!("ENOMOTO_MIP_SMSRESTART", "1").is_some()
 }
 
 thread_local! {

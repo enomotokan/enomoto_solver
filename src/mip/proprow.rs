@@ -178,7 +178,17 @@ pub(crate) fn split(prob: &mut MipProblem, verbose: bool) -> usize {
     let t0 = std::time::Instant::now();
     let nz0 = prob.nnz;
     let mut b: Vec<PropRow> = Vec::new();
-    let k = super::sparsify_rows_highs(&mut prob.rows, &mut prob.row_lo, &mut prob.row_up, &prob.is_int, &prob.col_lo, &prob.col_up, prob.n, None, Some(&mut b));
+    // 試作 `ENOMOTO_MIP_PROPB` の `r` ([`super::propb::record_split`]): 書き換えの手順を書き留める (書き換えそのものは変えない)
+    let rec = super::propb::has('r');
+    let pre = rec.then(|| prob.rows.clone());
+    let mut ops: Vec<(usize, usize, f64)> = Vec::new();
+    let k = super::sparsify_rows_highs(&mut prob.rows, &mut prob.row_lo, &mut prob.row_up, &prob.is_int, &prob.col_lo, &prob.col_up, prob.n, rec.then_some(&mut ops), Some(&mut b));
+    if let Some(pre) = pre {
+        let (ok, skip) = super::propb::record_split(&pre, &ops, &prob.rows, &prob.row_lo, &prob.row_up);
+        if verbose {
+            eprintln!("MIP: PROPB r: recorded {ok} rewritten rows ({skip} rewrites not recorded: several equations or a rewritten equation)");
+        }
+    }
     // 1 列以下に縮んだ行は列の境界にして落とす (前処理の最後の疎化の `PREMARG` の `s` と同じ。プロービングに成果がないとかけ直しが
     // 回らず、行のまま LP に残る: kasai は 462 行)。矛盾が見つかったら落とさない (この後の伝播が見つける)
     let mut dropped = 0usize;
