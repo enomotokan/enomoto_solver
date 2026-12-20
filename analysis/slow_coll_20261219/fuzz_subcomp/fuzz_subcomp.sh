@@ -7,8 +7,10 @@ set -u
 cd "$(dirname "$0")/../../.."
 for k in $(env | grep -o '^ENOMOTO_[A-Z0-9_]*'); do unset $k; done
 export ENOMOTO_MIP_THREADS=${1:?スレッド数}
-export ENOMOTO_MIP_SUBCOMP=1
-L=analysis/slow_coll_20261219/fuzz_subcomp/logs/t$ENOMOTO_MIP_THREADS; mkdir -p $L
+# SUBCOMP=2 で試作の段 2 (外側が成分に分かれていても、その中のサブ MIP を分ける)。ログは logs/t<スレッド数> (段 2 は logs2/)
+SC=${SUBCOMP:-1}
+export ENOMOTO_MIP_SUBCOMP=$SC
+L=analysis/slow_coll_20261219/fuzz_subcomp/logs$([ "$SC" = 1 ] || echo $SC)/t$ENOMOTO_MIP_THREADS; mkdir -p $L
 G="env ENOMOTO_MIP_REL_GAP=1e-9"
 # run 名前 台本 問題数 [残りの引数...]
 run() {
