@@ -1,9 +1,10 @@
 """neos-1324574 の直し (A: ENOMOTO_MIP_DEPDROP=sa、B: ENOMOTO_MIP_SYM_OF_ORBIT_AUTO) が効きうる問題を選ぶ下調べ:
-python analysis/slow_coll_20261219/symfix/screen.py [結果 (既定 screen.jsonl)]
+python analysis/slow_coll_20261219/symfix/screen.py [結果 (既定 screen.jsonl)] [p58]
 - 対象: analysis/orbpp_20261121/scan.jsonl で生成元が 1 本以上あった問題 (collection 248 問) のうち非零 300 万以下。
 - 各問題を既定 (def) と A (DEPDROP=sa) で、対称性の検出の直後に止めて (診断 ENOMOTO_MIP_DEBUG_STOP_AFTER_SYM) 解き、
   DEPDROP が落とした等式の数と、対称性の行 (生成元・軌道・列) を残す。1T、上限 120 秒 (止めるまで)。
 - B が効きうるのは軌道が 256 を超えうるとき (軌道の上の列 - 2 × (軌道 - 1) > 256)。A が効きうるのは DEPDROP が等式を落としたとき。
+- 2 つ目の引数に p58 を渡すと、対象を P58 (analysis/lcggain_20261208/p58.json) にする (P58 の差が A+B によるものかを見る用、screen_p58.jsonl)。
 - 止めても同じコマンドで続きから回る。問題のファイルは scripts/run_miplib_benchmark.py の fetch で取る。"""
 import json, os, re, subprocess, sys, time
 from pathlib import Path
@@ -20,6 +21,8 @@ for r in rows:
         if m and int(m.group(1)) > 0 and (r.get("nnz") or 0) <= 3_000_000:
             probs.append(r["problem"])
             break
+if len(sys.argv) > 2 and sys.argv[2] == "p58":
+    probs = json.loads((WT / "analysis/lcggain_20261208/p58.json").read_text())
 done = set()
 if OUT.exists():
     done = {(json.loads(l)["problem"], json.loads(l)["cfg"]) for l in OUT.read_text().splitlines() if l.strip()}
