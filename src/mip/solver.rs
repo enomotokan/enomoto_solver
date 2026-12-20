@@ -5693,11 +5693,17 @@ fn of_schreier() -> bool {
 /// なので、上限でも写しは枠に収まる。あわせて、控え (`of_stab_memo`) の置換の要素が枠の 4 倍の要素数 (枠のバイト数) を超えたら捨てる。
 /// neos-1324574 (軌道 870、l = 5220) は既定の 256 で固定群が空になり、orbital fixing が 18 ノードでしか働かない。
 /// 戻り値: (軌道の上限, 控えの要素の枠 (切なら `None`))
+///
+/// 控えの記憶の枠は `ENOMOTO_MIP_SYM_OF_ORBIT_AUTO` が切でも使う (2026-12-20 から既定、`ENOMOTO_MIP_SYM_OF_MEMCAP=0`・`off` で前の形:
+/// 個数の上限 `ENOMOTO_T_MIP_SYM_OF_SCHREIER_MEMO` だけ)。枠は同じ `ENOMOTO_T_MIP_SYM_OF_ORBIT_MEM_MB` (スレッドあたり 256 MB)。
+/// neos-826650 を `ENOMOTO_MIP_NO_RESTART=1` で解くと、個数の上限 (2 万個) の前に控えが 4 スレッドで 11 GB に膨らみ、
+/// memory_limit で止まった (analysis/slow_coll_20261219/neos-826650.md)
 fn of_orbit_cap(l: usize) -> (usize, Option<u64>) {
-    if env_str!("ENOMOTO_MIP_SYM_OF_ORBIT_AUTO").is_none_or(|v| v == "0" || v == "off") {
-        return (tunable!("ENOMOTO_T_MIP_SYM_OF_SCHREIER_ORBIT", 256usize, usize), None);
-    }
     let bytes = (tunable!("ENOMOTO_T_MIP_SYM_OF_ORBIT_MEM_MB", 256usize, usize) as u64) << 20;
+    if env_str!("ENOMOTO_MIP_SYM_OF_ORBIT_AUTO").is_none_or(|v| v == "0" || v == "off") {
+        let memcap = env_str!("ENOMOTO_MIP_SYM_OF_MEMCAP").is_none_or(|v| v != "0" && v != "off");
+        return (tunable!("ENOMOTO_T_MIP_SYM_OF_SCHREIER_ORBIT", 256usize, usize), memcap.then_some(bytes / 4));
+    }
     let l = l.max(1);
     let cap = (bytes / (4 * l as u64)).min(l as u64) as usize;
     (cap.max(256), Some(bytes / 4))
