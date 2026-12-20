@@ -901,6 +901,19 @@ pub(crate) fn trace_inc_comp(constant: f64, rep: Option<Vec<usize>>) {
     }
 }
 
+/// サブ MIP の中の成分分解 (`ENOMOTO_MIP_SUBCOMP`・`ENOMOTO_MIP_SUBOUTER`) の間、外側の成分の表を退避する (終わりに
+/// [`trace_inc_comp_restore`] で戻す。退避しないと、外側が成分に分かれている問題 (uccase8) で外側の表を上書きして最後に消す)
+pub(crate) fn trace_inc_comp_take() -> Option<CompTrace> {
+    INC_TRACE.lock().ok().and_then(|mut s| s.comp.take())
+}
+
+/// [`trace_inc_comp_take`] で退避した表を戻す
+pub(crate) fn trace_inc_comp_restore(c: Option<CompTrace>) {
+    if let Ok(mut s) = INC_TRACE.lock() {
+        s.comp = c;
+    }
+}
+
 /// 今解いている成分 ([`trace_inc_comp`] の中。`usize::MAX` で受け取らない)
 pub(crate) fn trace_inc_cur(c: usize) {
     if let Ok(mut s) = INC_TRACE.lock() {
