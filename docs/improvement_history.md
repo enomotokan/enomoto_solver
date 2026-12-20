@@ -14316,3 +14316,53 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - fuzz 一式 (`analysis/default3_20261220/fuzz.sh`、earlyheur の 11 本 + fuzz_objrat、印なしの既定、本当の 1T・4T、highspy 1.16.1): 1T・4T とも 12 本すべて bad 0 (tiny の REFBAD 134 は既知の HiGHS 側)。
   - cargo test は push_checked で通した。
 - 戻すとき: `ENOMOTO_MIP_ALNS_ARMS=cdp`・`ENOMOTO_MIP_LCGBANK_FIX=ac`・`ENOMOTO_MIP_OBJRAT=0` (どれか 1 つだけでも戻せる)。
+
+## 2026-12-20: クリーク行の拡張で長い集合分割の行を行の形で持つ (`ENOMOTO_MIP_CLQEXT_ROWS` を既定に、`=0`・`off` で前の形。利用者の判断・HEAD5 の依頼)
+
+記録: analysis/lpstrong_20261218/README.md の 8〜10 節。
+- `ENOMOTO_MIP_CLQEXT_ROWS` (`src/mip/mod.rs` の `clqext_rows_on`): クリーク行の拡張の衝突グラフで、1 行の辺の上限にかかる clique の行を辺にせず行の形で持ち、候補の集めと隣接の判定に入れる。
+  - 根拠: 240 問 × 種 1・600 秒で 1T は解けた数 104 → 104・秒の比 1.002、4T は 120 → 123・0.974、誤答・crash 0 (§9)。nursesched の 4 問 (sprint02・medium04・sprint-hidden09・sprint-late03) が 1T で解ける (§8)。
+  - eil33-2 の遅れは根のカットの選び方の比べ (CUTSEL_PROBE) の揺れ (密な表のカット 1 本の当たり外れ) によるもので、拡張の仕組みによるものではない (§10)。
+- 確かめ:
+  - check_default: 6 問とも基準と一致。基準は書き直していない。
+  - fuzz 一式 (`analysis/default3_20261220/fuzz.sh`、印なしの既定、本当の 1T・4T、highspy 1.16.1): 1T・4T とも 12 本すべて bad 0 (tiny の REFBAD 134 は既知の HiGHS 側)。
+  - cargo test は push_checked で通した。
+- 戻すとき: `ENOMOTO_MIP_CLQEXT_ROWS=0`。
+
+## 2026-12-20: orbital fixing の固定群の控えに記憶の枠を置く (`ENOMOTO_MIP_SYM_OF_MEMCAP`、既定で入、`=0`・`off` で前の形。不具合の直し、HEAD5 の依頼)
+
+- 不具合: orbital fixing の Schreier の固定群の控え (`of_stab_memo`、スレッドごと) は、上限が個数 (`ENOMOTO_T_MIP_SYM_OF_SCHREIER_MEMO` 2 万個) だけだった。
+  - neos-826650 を `ENOMOTO_MIP_NO_RESTART=1`・4T で解くと、90 秒で RSS が 11 GB になり、memory_limit で止まった。
+  - 生成元 32 本が再スタートで消えずに残り、分枝の組ごとに控えが溜まるため。1 つの控えは最大 64 本 × 動く列 5024 × 4 バイト。
+- 直し: `ENOMOTO_MIP_SYM_OF_ORBIT_AUTO` (Gkoa の試作) の記憶の枠 (`ENOMOTO_T_MIP_SYM_OF_ORBIT_MEM_MB`、スレッドあたり 256 MB) を、既定でも控えに使う。
+  - 枠を越えたら控えを全部捨てる。捨てても作り直すだけなので、固定の正しさは変わらない。
+- 確かめ:
+  - neos-826650 `NO_RESTART=1` 4T 120 秒で、記憶の山は 11 GB (90 秒で止まる) → 1543 MB。控えはスレッドあたり 260 MB で止まり、17 回捨てた。
+  - check_default は 6 問とも基準と一致した。枠に届く問題はなく、既定の道筋は変わらない。
+  - fuzz の対称性の系統 (tiny・sym1・sym2・sym_infeas・rowcost・symrestart、1T・4T) は bad 0。
+  - 記録: `analysis/slow_coll_20261219/neos-826650.md`・`ofmem/`。
+
+## 2026-12-20: 1 スレッドの前処理の FJ を前処理の後に回す (`ENOMOTO_MIP_PRE1T_INFFIRST=p` を既定に、`=0`・`off` で前の形。利用者の判断・HEAD5 の依頼)
+
+記録: analysis/pre1tfj_infeas_20261220/README.md 4 節。`src/mip/prechain.rs` の `pre1t_inffirst_mode` (既定 2)・`pre1t_at_presolve_end`。
+- 1T だけで回る FJ + Local-MIP (前処理の最初の LCG の回の前、上限は手間の時計で min(0.05 × 時間上限, 5 秒)) を、前処理を全部終えた後の問題で回す。前処理が実行不能を示せば回らない。
+  - 根拠: 実行不能の小さい問題で FJ が上限まで解を探していた。enlight4/9/11・stein9inf の 1T が 1.3〜1.6 → 0.01 秒、fuzz の実行不能 21 種の平均 1.87 → 0.52 秒。
+    P58 1T 600 秒 (種 1) で解けた数 49 / 49、シフト付き幾何平均 16.95 / 16.96 秒。
+  - 副作用: 道筋は 2/3 ほどの問題で変わる (37 問で最初の暫定解の値が変わる)。blend2 (0.05 → 1.26 秒)・blp-ar98 (0.72 → 2.16 秒) で最初の暫定解が遅れる
+    (前処理の後の問題で FJ が解を見つけにくい)。前処理の中の LCG の回・LP による固定は FJ の解なしで回る。HNFPRE の置き換えがあるとき・前処理を使わないときは FJ を回さない。
+- 確かめ:
+  - check_default: 6 問とも基準と一致 (基準は書き直していない)。
+  - fuzz 一式 (`analysis/default3_20261220/fuzz.sh`、印なしの既定、本当の 1T・4T、highspy 1.16.1、`fuzz_default_p.out`): 24 本すべて bad 0 (tiny の REFBAD 134 は既知の HiGHS 側)。
+    試作のときの新しい fuzz (`scripts/mip_fuzz_sym_infeas.py`) 600 種も bad 0。
+  - cargo test は push_checked で通した。
+- 戻すとき: `ENOMOTO_MIP_PRE1T_INFFIRST=0`。
+
+## 2026-12-20: 根の再スタートの判定の `w` と木の中の再スタートの守り `f` を既定に (`ENOMOTO_MIP_ROOTRESTART2` を `mew` に、`ENOMOTO_MIP_TREEEFF` を `rpshgf` に。利用者の判断・HEAD5 の依頼)
+
+記録: analysis/wachplan_20261219/README.md 7 節。
+- `ENOMOTO_MIP_ROOTRESTART2` (`src/mip/solver.rs` の `rootrestart2`): 既定 `me` → `mew`。根の下界が伸びないとき (や再スタートの後の子で暫定解がないとき)、木の手間を期限までの残りでなく、これまでの経過秒と見る。
+- `ENOMOTO_MIP_TREEEFF` (`src/mip/solver.rs` の `treeeff`): 既定 `rpshg` → `rpshgf` (12-12 に外した `f` を戻す)。`w` で根の再スタートが止まると、残る木の中の再スタートをこの守りが止めて効く。
+- 根拠 (7.4 節): P58 種 1、600 秒で、新/前の時間比は 1T 0.990 (解けた数 49/49)・4T 1.005 (52 → 53、gen-ip002)。wachplan 4T は 0/3 → 4/4 (`w` だけでは 2/4)。
+- 確かめ: check_default は 6 問とも基準と一致 (前の形でも一致、基準は書き直していない)。fuzz 一式 (`analysis/wachplan_20261219/fuzz_def.sh`、印なしの既定、本当の 1T・4T) は 1T・4T とも 12 本すべて bad 0 (tiny の REFBAD 134 は既知の HiGHS 側、`fuzz_def_t1.out`・`fuzz_def_t4.out`)。cargo test は push_checked で通した。
+- 戻すとき: `ENOMOTO_MIP_ROOTRESTART2=me`・`ENOMOTO_MIP_TREEEFF=rpshg` (どちらか 1 つだけでも戻せる)。
+- FcsJ の試作 `ENOMOTO_MIP_TRGCUT` (neos-3530905-gaula、再スタートを続けたい側) とは向きが逆なので知らせた。
