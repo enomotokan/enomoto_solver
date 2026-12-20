@@ -14366,3 +14366,18 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 確かめ: check_default は 6 問とも基準と一致 (前の形でも一致、基準は書き直していない)。fuzz 一式 (`analysis/wachplan_20261219/fuzz_def.sh`、印なしの既定、本当の 1T・4T) は 1T・4T とも 12 本すべて bad 0 (tiny の REFBAD 134 は既知の HiGHS 側、`fuzz_def_t1.out`・`fuzz_def_t4.out`)。cargo test は push_checked で通した。
 - 戻すとき: `ENOMOTO_MIP_ROOTRESTART2=me`・`ENOMOTO_MIP_TREEEFF=rpshg` (どちらか 1 つだけでも戻せる)。
 - FcsJ の試作 `ENOMOTO_MIP_TRGCUT` (neos-3530905-gaula、再スタートを続けたい側) とは向きが逆なので知らせた。
+
+## 2026-12-20: pigeon の直し (クリークを使う目的の伝播 `ENOMOTO_MIP_OBJCLQ` と再スタートの後の SMS の検出 `ENOMOTO_MIP_SMSRESTART`) を既定に (どちらも `0`・`off` で前の形。利用者の承認・HEAD5 の依頼)
+
+記録: analysis/slow_coll_20261219/pigeon.md 5 節 (試作と測りは FKBv、既定化は Eug)。
+- `ENOMOTO_MIP_OBJCLQ` (`src/mip/objclq.rs` の `on`): 打ち切り値とクリークで目的の伝播をかけ、覆いの数を再スタートの判定に数え、再スタートの後の問題で覆いの行を締める。
+- `ENOMOTO_MIP_SMSRESTART` (`src/mip/sms.rs` の `restart_on`): 最初の求解で機械が 0 台なら、再スタートの後の問題で位置の行の検出をやり直す。
+- 読み方を `env_str!` から既定つきの `env_def!(…, "1")` にした。新しい閾値はない。
+- 効きの確かめ (先端、1T、種 1、60 秒): pigeon-10 は時間切れ (80062 ノード) → 3.2 秒で最適 (2327 ノード)。pigeon-13 は 60 秒ではどちらも時間切れ。
+- 確かめ:
+  - check_default: 6 問とも基準と一致 (`=0` の前の形でも一致、基準は書き直していない)。
+  - fuzz 一式 (`analysis/wachplan_20261219/fuzz_def.sh`、印なしの既定、本当の 1T・4T、highspy 1.16.1): 1T・4T とも 12 本すべて bad 0
+    (tiny の REFBAD 134 は既知の HiGHS 側、`analysis/slow_coll_20261219/pigeon/fuzz_default_def.out`)。
+  - 狙いの fuzz (`scripts/mip_fuzz_objclq.py` 300 問、印なしの既定): 1T・4T とも bad 0 (`fuzz_default_objclq_t1.out`・`_t4.out`)。
+  - cargo test は push_checked で通した。
+- 戻すとき: `ENOMOTO_MIP_OBJCLQ=0`・`ENOMOTO_MIP_SMSRESTART=0` (どちらか 1 つだけでも戻せる)。

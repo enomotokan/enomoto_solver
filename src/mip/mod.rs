@@ -3678,7 +3678,7 @@ fn outer_first(params: &MipParams) -> bool {
 
 fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) -> solver::MipResult {
     wc_mark("before the solve", params.submip);
-    // 試作 `ENOMOTO_MIP_OBJCLQ` ([`objclq`]): 再スタートの後の求解では、打ち切り値でクリークを使う目的の伝播をかけ、覆いの行を
+    // `ENOMOTO_MIP_OBJCLQ` (2026-12-20 から既定) ([`objclq`]): 再スタートの後の求解では、打ち切り値でクリークを使う目的の伝播をかけ、覆いの行を
     // 「1 本以上」に締めて固定を入れてから前処理に渡す
     let objclq_q;
     let p = if objclq::on() && !params.submip && params.restarts > 0 && !compsplit::in_child() {
@@ -4623,7 +4623,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             // `ENOMOTO_MIP_SMS` の `p` (既定、[`sms`]、analysis/deep_murg_20261203): 単一機械スケジューリングの位置の行を足す (検出されなければ何もしない)
             // 根の再スタートの後の求解では足さない: 前の求解で足した行は再スタートの問題に残っていて、再スタートの後の前処理で形が変わる
             // (係数の強化など) ので、同じ行と分からずに重ねて足していた (timtab1)
-            // 試作 `ENOMOTO_MIP_SMSRESTART` ([`sms::restart_on`]): 最初の求解で機械が 0 台なら、再スタートの後の問題で検出をやり直す
+            // `ENOMOTO_MIP_SMSRESTART` (2026-12-20 から既定) ([`sms::restart_on`]): 最初の求解で機械が 0 台なら、再スタートの後の問題で検出をやり直す
             let sms_redo = sms::sms_has('p') && !params.submip && params.restarts > 0 && sms::restart_on() && !compsplit::in_child() && sms::none_found(params.chain_id);
             if sms::sms_has('p') && !params.submip && params.restarts > 0 && !sms_redo && params.verbose {
                 eprintln!("MIP: SMS: skipped after the restart (the position rows of the earlier solve are carried over)");
