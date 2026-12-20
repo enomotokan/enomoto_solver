@@ -1,0 +1,24 @@
+# bad: [749d489623286e72bb922ce539da149497e383bc] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+# good: [74c9e60926ea85666535a5d0e0b5c8157016c9c5] version 0.2.1 (0.2.0 + 幅の小さい列の固定の誤答の直しだけ。誤答の確かめの記録 analysis/release021_20261128/fuzz.md を含む)
+git bisect start '--first-parent' '749d48962' '74c9e6092'
+# bad: [e6687ab21ca0606f543c5954d0370a4789bfbb5f] SYMKEEP: 結論を README に明記し、残り 2 点を docs/backlog.md に記録 (記録で止める、利用者の承認)
+git bisect bad e6687ab21ca0606f543c5954d0370a4789bfbb5f
+# bad: [f212aeb14d66e217d75b6726dca71292b054bc73] memest: supportcase19 の FJ だけの回の出力、木の写しの計測 (run4) の台本
+git bisect bad f212aeb14d66e217d75b6726dca71292b054bc73
+# bad: [d2a70460933dff40840d879441c4d67dc3dab50f] why1t: (a) pg5_34 の def と R の種 4〜10 の結果 (restore の向きは揃わない、2 回目以降の木の中の再スタートが遅い回を分ける)
+git bisect bad d2a70460933dff40840d879441c4d67dc3dab50f
+# bad: [2d0de08ca2c39c4801cc12eb0fe4b9befdbba164] heurfp: 4 スレッドの遅れは揺れ (30n20b8 1.073 [0.932, 1.235]、neos-1171448 0.767、種 1〜8)、まとめての既定化の候補
+git bisect bad 2d0de08ca2c39c4801cc12eb0fe4b9befdbba164
+# good: [fd7824d88b37e5154f033f712d57f94cd7c501ea] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+git bisect good fd7824d88b37e5154f033f712d57f94cd7c501ea
+# good: [98e9ac6c6a449941e1833c10913d25d9b53d9441] OVERRUN240: run_bg.out (計測の進みの出力) を git から外す
+git bisect good 98e9ac6c6a449941e1833c10913d25d9b53d9441
+# bad: [62f70edcc4b01e8d6dfdda7f9b12a95d3ba1fc62] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+git bisect bad 62f70edcc4b01e8d6dfdda7f9b12a95d3ba1fc62
+# bad: [3b3d59732b32d4513904a9598fa0352e7917996d] heurfp: 600 秒の確かめの台本と分担表 (6 問 × 種 3 × 1・4 スレッド、版 55c7060b1)
+git bisect bad 3b3d59732b32d4513904a9598fa0352e7917996d
+# bad: [f281fa7b86022e53d89a3f1a316e4d2fa00ee90c] ENUM_ADAPT=1st と NODEROWS_ADAPT=r0k23p (+ NRA_SHARE=1) を既定にした (analysis/base1_20261128)
+git bisect bad f281fa7b86022e53d89a3f1a316e4d2fa00ee90c
+# good: [4f58a3885cfe8ae45f9568e7e93b4727fe629d4f] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+git bisect good 4f58a3885cfe8ae45f9568e7e93b4727fe629d4f
+# first bad commit: [f281fa7b86022e53d89a3f1a316e4d2fa00ee90c] ENUM_ADAPT=1st と NODEROWS_ADAPT=r0k23p (+ NRA_SHARE=1) を既定にした (analysis/base1_20261128)
