@@ -239,3 +239,28 @@ P58 種 1、600 秒、build ce58e47ff、腕は `wf` (ROOTRESTART2=mew + TREEEFF=
 - fuzz 一式 (`fuzz_def.sh` = analysis/default3_20261220/fuzz.sh の写し、印なしの既定、本当の 1T・4T): 1T・4T とも 12 本すべて bad 0 (`fuzz_def_t1.out`・`fuzz_def_t4.out`)。
 - cargo test は push_checked で通した。
 - FcsJ (gaula の試作 `TRGCUT`、再スタートを続けたい側) に知らせた。
+
+## 8. wachplan 1T の二分探索 (5 節の 4、HEAD5 の依頼)
+
+旧 b50c32e2b (種 1 を 17781 ノード・約 320 秒で解く) と 1f2b738e2 (時間切れ) の間を `git bisect` で探した。1 段 = build + wachplan 1T 種 1 の 600 秒
+(`bisect_step.sh`・`bisect_loop.sh`、結果 `bisect_1t.jsonl`・判定 `bisect_1t_verdicts.txt`・`bisect_1t.log`)。
+- 最初の答え fc3ef261a は浅い clone の切れ目 (親が見えない) の見かけの答えだったので、`git fetch --unshallow` して全履歴でやり直した (済んだ判定は付け直し)。
+- 判定は初め「種 1 か種 3 で解ける」だったが、6b7140062 が種 3 だけ 592.1 秒でかろうじて解けたので、「種 1 が解ける」に改めて付け直した
+  (良い版は 1T が決定的で、種 1 をどれも 17781 ノードで解く)。
+
+**最初の悪い版は 4b367a932「LCGBANK の既定を pieqo6R に」** (2026-12-11、親 ac0a1caaf)。src の変更は `src/mip/hybrid.rs` の既定の文字列
+`pieqo` → `pieqo6R` の 1 行だけ。ac0a1caaf までは種 1 を 17781 ノードで解き、4b367a932 から 23533 ノードで時間切れ。
+
+### 8.1 先端で戻すと (ee9e01135、`tip_lcgbank_1t.jsonl`)
+
+| `ENOMOTO_MIP_LCGBANK` | 種 1 | 種 2 | 種 3 |
+|---|---|---|---|
+| 既定 `pieqo6R` (`runAA_tip1t.jsonl`) | 時間切れ 21800 | 時間切れ 23865 | 時間切れ 22168 |
+| `pieqo` (前の既定) | 時間切れ 28759 | 時間切れ 28484 | 時間切れ 32272 |
+| `pieqo6` | 時間切れ 27332 | | |
+| `pieqoR` | 560.2 秒 29093 | 589.3 秒 27715 | 時間切れ 18545 |
+
+- 先端では `pieqo` に戻しても解けない。4b367a932 は最初のきっかけだが、その後の変更も重なっていて、1 つの文字を戻せば昔の 17781 ノードの道筋に戻るわけではない。
+- `pieqoR` (`6` を抜く) は 2/3 解けるが、どちらも 600 秒の際 (ノードは 28k で昔の 17781 と違う道筋)。偶然の幅を出ない。
+- まとめ: wachplan 1T の遅れは LCGBANK の `6` (2026-12-11 の既定化) から始まった木の道筋の違いで、先端では単独の切り替えで戻せない。
+  `6` を外すかは P58 での副作用を測ってから (利用者の判断)。
