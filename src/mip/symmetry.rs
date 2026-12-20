@@ -1932,6 +1932,13 @@ struct ColGroup {
     /// 列に恒等に働く群の元 (Schreier 生成元のうち篩って列の上で恒等になったものの全体の置換。`want_kernel` のときだけ、高々 `KERNEL_MAX` 本)
     kernel: Vec<Vec<usize>>,
     want_kernel: bool,
+    /// 核の元を探した回数 ([`ktry_max`])
+    ktry: usize,
+}
+
+/// 試作 `ENOMOTO_T_MIP_ORBGRP_KTRY`: [`ColGroup::new`] で核の元を探す試みの回数の上限 (既定は上限なし)
+fn ktry_max() -> usize {
+    tunable!("ENOMOTO_T_MIP_ORBGRP_KTRY", usize::MAX, usize)
 }
 
 const KERNEL_MAX: usize = 32;
@@ -2012,7 +2019,7 @@ impl ColGroup {
     }
     /// 生成元 (列の置換、全体の置換) から群を作る。手間が `cap` を越えたら `None`
     fn new(s: usize, gens: Vec<(Vec<u16>, std::rc::Rc<Vec<usize>>)>, cap: u64, want_kernel: bool) -> Option<ColGroup> {
-        let mut g = ColGroup { s, sg: Vec::new(), tr: vec![Vec::new(); s], memo: vec![Vec::new(); s], work: 0, kernel: Vec::new(), want_kernel };
+        let mut g = ColGroup { s, sg: Vec::new(), tr: vec![Vec::new(); s], memo: vec![Vec::new(); s], work: 0, kernel: Vec::new(), want_kernel, ktry: 0 };
         for (c, f) in gens {
             let l = Self::fixlvl(&c);
             if l < s {
@@ -2046,7 +2053,11 @@ impl ColGroup {
                     g.work += 3 * s as u64;
                     let (res, j, path) = g.sift(h, iu + 1);
                     let nontriv = Self::fixlvl(&res) < s;
-                    if !nontriv && g.want_kernel && g.kernel.len() < KERNEL_MAX {
+                    // 試作 `ENOMOTO_T_MIP_ORBGRP_KTRY` (既定は上限なし、analysis/slow_coll_20261219/neos-826650.md): 核の元を探す試みの回数の上限。
+                    // 群が行の外の列に忠実に働くと、恒等に篩えた Schreier 生成元の全体の置換はほとんど恒等で、試みのたびに全体の置換 (列数 n) を
+                    // 作る手間だけがかかる (neos-826650: s 32、n 5024 で手間の上限 5e9 を越えた)
+                    if !nontriv && g.want_kernel && g.kernel.len() < KERNEL_MAX && g.ktry < ktry_max() {
+                        g.ktry += 1;
                         // 列の上で恒等に篩えた Schreier 生成元の全体の置換は、列に恒等に働く群の元 (行の外の列だけを動かしうる)
                         let lp = g.label(iu, p);
                         let lgp = g.label(iu, gp);

@@ -43,6 +43,8 @@ CFGS = {
     "S": {"ENOMOTO_MIP_PROPROW": "s"},
     # 疎化の同点の倍率の選び方 (analysis/slow240e_20261219 の deep2.md 6 節): 試作 SPARSIFY_TIE=a
     "TA": {"ENOMOTO_MIP_SPARSIFY_TIE": "a"},
+    # 暫定解が良くなるたびに大域の境界で目的の行と行を伝播する (analysis/slow240e_20261219 の deep2.md 9 節、turia で 300 秒内に解けた): 試作 OBJPROP_REDO=g
+    "OG": {"ENOMOTO_MIP_OBJPROP_REDO": "g"},
     # LCGLEAFLEN の後退 (app1-2 の根の LP 130 秒) を避けるときの両腕
     "D0": {"ENOMOTO_MIP_LCGLEAFLEN": "0"},
     "S0": {"ENOMOTO_MIP_PROPROW": "s", "ENOMOTO_MIP_LCGLEAFLEN": "0"},
