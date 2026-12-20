@@ -132,6 +132,7 @@ pub(crate) mod clique;
 pub(crate) mod alldiff;
 pub(crate) mod compsplit;
 pub(crate) mod vbclq;
+pub(crate) mod objclq;
 pub(crate) mod sms;
 pub(crate) mod lscut;
 pub(crate) mod pretime;
@@ -3650,6 +3651,23 @@ fn outer_first(params: &MipParams) -> bool {
 
 fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) -> solver::MipResult {
     wc_mark("before the solve", params.submip);
+    // 試作 `ENOMOTO_MIP_OBJCLQ` ([`objclq`]): 再スタートの後の求解では、打ち切り値でクリークを使う目的の伝播をかけ、覆いの行を
+    // 「1 本以上」に締めて固定を入れてから前処理に渡す
+    let objclq_q;
+    let p = if objclq::on() && !params.submip && params.restarts > 0 && !compsplit::in_child() {
+        match objclq::tighten(p, params.cutoff, params.verbose) {
+            Some(q) => {
+                objclq_q = q;
+                &objclq_q
+            }
+            None => p,
+        }
+    } else {
+        p
+    };
+    if objclq::on() && !params.submip && !compsplit::in_child() {
+        objclq::reset();
+    }
     if outer_first(&params) {
         // 診断用 (`ENOMOTO_MIP_DEBUG_DUMP_INPUT=ファイル`、analysis/components_20261201): 前処理の前の問題を書き出す (列の番号は
         // `ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED` と同じ。前処理は列を消さずに固定するので、前と後の列をそのまま突き合わせられる)
@@ -4578,15 +4596,25 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             // `ENOMOTO_MIP_SMS` の `p` (既定、[`sms`]、analysis/deep_murg_20261203): 単一機械スケジューリングの位置の行を足す (検出されなければ何もしない)
             // 根の再スタートの後の求解では足さない: 前の求解で足した行は再スタートの問題に残っていて、再スタートの後の前処理で形が変わる
             // (係数の強化など) ので、同じ行と分からずに重ねて足していた (timtab1)
-            if sms::sms_has('p') && !params.submip && params.restarts > 0 && params.verbose {
+            // 試作 `ENOMOTO_MIP_SMSRESTART` ([`sms::restart_on`]): 最初の求解で機械が 0 台なら、再スタートの後の問題で検出をやり直す
+            let sms_redo = sms::sms_has('p') && !params.submip && params.restarts > 0 && sms::restart_on() && !compsplit::in_child() && sms::none_found(params.chain_id);
+            if sms::sms_has('p') && !params.submip && params.restarts > 0 && !sms_redo && params.verbose {
                 eprintln!("MIP: SMS: skipped after the restart (the position rows of the earlier solve are carried over)");
             }
-            let prob = if sms::sms_has('p') && !params.submip && params.restarts == 0 {
+            let prob = if sms::sms_has('p') && !params.submip && (params.restarts == 0 || sms_redo) {
                 let mut q = prob;
                 let mc = sms::detect(&q);
                 let k = sms::add_pos_rows(&mut q, &mc);
+                if !compsplit::in_child() {
+                    sms::note_found(params.chain_id, mc.len(), params.restarts == 0);
+                }
                 if params.verbose {
-                    eprintln!("MIP: SMS: {} machines ({} jobs), {k} position rows added", mc.len(), mc.iter().map(|m| m.s.len()).sum::<usize>());
+                    eprintln!(
+                        "MIP: SMS: {} machines ({} jobs), {k} position rows added{}",
+                        mc.len(),
+                        mc.iter().map(|m| m.s.len()).sum::<usize>(),
+                        if sms_redo { format!(" (SMSRESTART: after restart {})", params.restarts) } else { String::new() }
+                    );
                 }
                 q
             } else {
