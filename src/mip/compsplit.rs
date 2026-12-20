@@ -21,7 +21,7 @@ use super::solver::{MipParams, MipResult, MipStatus};
 thread_local! {
     /// 成分の求解の中か (中では分け直さない)
     static IN_CHILD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// 成分の求解に入ったときのサブ MIP の入れ子の深さ (`ENOMOTO_MIP_SUBCOMP=2` が見る、[`child_at_this_depth`])
+    /// 成分の求解に入ったときのサブ MIP の入れ子の深さ (`ENOMOTO_MIP_SUBCOMP=2` が見る、[`child_blocks_subcomp2`])
     static CHILD_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(u32::MAX) };
     /// 成分分解をした外側の求解の期限 ([`try_solve`] の始めの時刻 + 残りの時間)。成分の求解の中では、期限を厳密に守る部品
     /// (`ENOMOTO_MIP_DLSTRICT`) はこちらを見る ([`dl_override`])
@@ -75,10 +75,14 @@ impl Drop for HardScope {
     }
 }
 
-/// 成分の求解の中で、しかもサブ MIP の入れ子の深さが成分の求解に入ったときと同じか (成分の求解そのもの。
-/// その中のサブ MIP なら偽)
-fn child_at_this_depth() -> bool {
-    in_child() && CHILD_DEPTH.with(|d| d.get()) == super::heuristics::SUBMIP_DEPTH.with(|d| d.get())
+/// `ENOMOTO_MIP_SUBCOMP=2` で分けないか: 成分の求解の中で、成分の求解そのもの (サブ MIP の入れ子の深さが成分の求解に入ったときと同じ) か、
+/// サブ MIP の中で分けた成分の子 (入ったときの深さが 1 以上) の中なら分けない。分けてよいのは、外側 (深さ 0) で分けた成分の中の
+/// サブ MIP だけ (成分 → サブ MIP → 成分 → サブ MIP … と重ねず 1 段に限る)
+fn child_blocks_subcomp2() -> bool {
+    in_child() && {
+        let d0 = CHILD_DEPTH.with(|d| d.get());
+        d0 != 0 || d0 == super::heuristics::SUBMIP_DEPTH.with(|d| d.get())
+    }
 }
 
 /// 成分の求解の間だけ [`IN_CHILD`] を立てる (入ったときのサブ MIP の入れ子の深さ [`CHILD_DEPTH`] も覚える)
@@ -330,7 +334,7 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
     // `ENOMOTO_MIP_SUBCOMP=2` (試作): 外側の問題そのものが成分に分かれて解かれているとき (uccase8 など) も、その成分の中の
     // サブ MIP を分ける (`1` は成分の求解の中のサブ MIP では分けない)。止めるのは成分の求解そのもの (入れ子の深さが同じ) だけ
     let sub_in_child = sub_ok && env_str!("ENOMOTO_MIP_SUBCOMP").is_some_and(|v| v == "2");
-    let blocked_by_child = if sub_in_child { child_at_this_depth() } else { in_child() };
+    let blocked_by_child = if sub_in_child { child_blocks_subcomp2() } else { in_child() };
     if !on() || blocked_by_child || (params.submip && !sub_ok) || params.restarts > 0 {
         return None;
     }
