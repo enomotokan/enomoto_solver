@@ -2553,7 +2553,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // サブ MIP の軽くした設定 (強分岐・根のカット・木の中の発見法・LCG など) を使わず、外側の求解と同じ形で解く
         // (neos-555424 の根の RENS のサブ問題は、`params.submip` の読み出しを全部外側の扱いにすると 500 ノードで 1.30e6、サブ MIP の形では
         // 1.63〜1.68e6。効く所は 1 か所に集まらない。11 節)。時間・ノードの上限と成果連動の打ち切り ([`super::solver::ROOT_SUBMIP_CTL`]) は今のまま
-        let params = if subouter_on() && !self.params.submip && self.snap.is_none() && self.nodes <= 1 && (self.heur_label.contains("RENS") || self.heur_label.contains("RINS")) {
+        // 外側の形のサブ MIP の中 (`sub_outer`。成分の子にも引き継ぐ) とサブ MIP の入れ子の中では使わない (使うと中の根の RENS がまた
+        // 外側の形になり、入れ子が止まらない。neos-3118745-obra の種 3 でスタックが溢れた)
+        let params = if subouter_on() && !self.params.submip && !self.params.sub_outer && SUBMIP_DEPTH.with(|d| d.get()) == 0 && self.snap.is_none() && self.nodes <= 1 && (self.heur_label.contains("RENS") || self.heur_label.contains("RINS")) {
             super::solver::MipParams { submip: false, sub_outer: true, ..params }
         } else {
             params
@@ -2638,6 +2640,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 None => h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)),
             }
         } else {
+            // 試作 `ENOMOTO_MIP_SUBOUTER`: 外側の形のサブ MIP の間は、外側の求解の途中の状態を持つスレッドごとの欄を退避する
+            let _so = params.sub_outer.then(super::solver::SubOuterTls::enter);
             super::solve_problem(&sub, params, env_str!("ENOMOTO_MIP_SUBMIP_NO_PRESOLVE").is_none())
         };
         if let Some(prev) = tk_prev {
@@ -5229,6 +5233,6 @@ pub(crate) fn infrins_on() -> bool {
 }
 
 /// 試作 `ENOMOTO_MIP_SUBOUTER` (既定は切): 外側の根の RENS・RINS のサブ MIP を外側の求解と同じ形で解く ([`super::solver::MipParams::sub_outer`])
-pub(super) fn subouter_on() -> bool {
+pub(crate) fn subouter_on() -> bool {
     env_str!("ENOMOTO_MIP_SUBOUTER").is_some_and(|v| v != "0")
 }
