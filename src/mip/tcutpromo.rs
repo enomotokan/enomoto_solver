@@ -21,6 +21,10 @@
 //!   通ったら [`Solver::merged_cuts`] に入れる (年齢・効いていない行の片づけ・NODEROWS_ADAPT・ノードの片づけのどれでも外さない)。
 //! - スレッド: サブ MIP 以外の全ての木のスレッド (各スレッドが自分の LP の行について判定する。プールのカットは大域で正しいので、
 //!   どのスレッドの LP に置いてもよい)。
+//! - `ENOMOTO_MIP_TCUTPROMO=2` (HEAD5 の依頼 2026-12-20): `1` は LP にある間だけを数えるので、NODEROWS_ADAPT・年齢・片づけで外れた
+//!   (その間は効いていない) ノードが分母に入らず、割合が高く見える (gaula で 120 秒に 1591 本を格上げし、ノードの速さが約 3 分の 1 に
+//!   なった)。`2` は数えをプールのカット (鍵) ごとにし、初めて LP で見たノードから後の全てのノードを分母にする (LP から外れていた
+//!   ノードは効かなかったノード)。プールから追い出されたら数えは捨てる。判定 (Wilson の下側信頼限界 > 1/2) と確かめは同じ。
 //! - 数: 詳しい表示のとき、終わりに `MIP: TCUTPROMO stats` の行。
 
 use super::Solver;
@@ -32,9 +36,24 @@ pub(super) fn on() -> bool {
     env_str!("ENOMOTO_MIP_TCUTPROMO").is_some_and(|v| v != "0" && v != "off")
 }
 
+/// `ENOMOTO_MIP_TCUTPROMO=2`: 数えをプールのカット (鍵) ごとにし、LP から外れていた (NODEROWS_ADAPT・年齢・片づけ) ノードも、
+/// プールに残っている間は効かなかったノードとして数える (`1` は LP にある間だけを数えるので、外れた行の分だけ割合が高く見える)
+fn by_pool() -> bool {
+    env_str!("ENOMOTO_MIP_TCUTPROMO").is_some_and(|v| v.contains('2'))
+}
+
 /// 状態と数
 #[derive(Default)]
 pub(crate) struct TcPromo {
+    /// `2`: 数えたノードの数 (ノードごとに 1)、最後に数えたノード
+    node_cnt: u32,
+    last_node: u64,
+    /// `2`: カットの番号 → プールの鍵 (プールにない行は `None`)
+    id_key: std::collections::HashMap<u64, Option<u64>>,
+    /// `2`: プールの鍵 → (初めて LP で見たときの `node_cnt`, 効いていたノードの数, 最後に見たノード, 最後に見たときに効いていたか)
+    kobs: std::collections::HashMap<u64, (u32, u32, u64, bool)>,
+    /// `2`: 確かめを済ませたプールの鍵
+    done_keys: std::collections::HashSet<u64>,
     /// カットの番号 → (見たノードの数, 効いていたノードの数, 最後に見たノード, 最後に見たときに効いていたか)
     obs: std::collections::HashMap<u64, (u32, u32, u64, bool)>,
     /// 確かめを済ませた (格上げした・通らなかった) カットの番号
@@ -70,6 +89,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return;
         }
         let node = self.nodes;
+        if by_pool() {
+            self.tcp_observe_pool(m0, mr, node);
+            self.tcp.stats[6] += t0.elapsed().as_secs_f64();
+            return;
+        }
         let mut cand: Vec<usize> = Vec::new();
         {
             let b = self.lp.basis_ref();
@@ -106,6 +130,90 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.tcp_check(m0 + k, self.cut_ids[k]);
         }
         self.tcp.stats[6] += t0.elapsed().as_secs_f64();
+    }
+
+    /// `ENOMOTO_MIP_TCUTPROMO=2` の数え: プールのカットごとに、初めて LP で見たノードからの全てのノード (LP から外れていたノードを含む) を
+    /// 分母に、LP で効いていたノードを分子にする。プールから追い出されたカットの数えは捨てる (戻ってきたら初めから)
+    fn tcp_observe_pool(&mut self, m0: usize, mr: usize, node: u64) {
+        if self.tcp.last_node != node {
+            self.tcp.last_node = node;
+            self.tcp.node_cnt += 1;
+        }
+        let cnt = self.tcp.node_cnt;
+        let nk = self.cut_ids.len().min(mr - m0);
+        // 初めて見た番号の鍵 (LP の行を `coefs x <= rhs` の形にしてプールの鍵で探す)
+        for k in 0..nk {
+            let id = self.cut_ids[k];
+            if self.tcp.id_key.contains_key(&id) {
+                continue;
+            }
+            let key = if self.local_cut_ids.contains(&id) || self.is_dom_row(m0 + k) {
+                None
+            } else {
+                let (l, u) = self.lp.row_bounds(m0 + k);
+                let mut r = self.lp.row(m0 + k);
+                let rhs = if u.is_finite() {
+                    Some(u)
+                } else if l.is_finite() {
+                    for c in r.iter_mut() {
+                        c.1 = -c.1;
+                    }
+                    Some(-l)
+                } else {
+                    None
+                };
+                rhs.and_then(|rhs| {
+                    let a = crate::mip::separation::pool_key(&r, rhs);
+                    if self.cut_pool_keys.contains_key(&a) {
+                        return Some(a);
+                    }
+                    r.sort_by_key(|&(j, _)| j);
+                    let b = crate::mip::separation::pool_key(&r, rhs);
+                    self.cut_pool_keys.contains_key(&b).then_some(b)
+                })
+            };
+            self.tcp.id_key.insert(id, key);
+        }
+        let mut cand: Vec<(usize, u64)> = Vec::new();
+        {
+            let b = self.lp.basis_ref();
+            if b.row.len() != mr {
+                return;
+            }
+            for k in 0..nk {
+                let id = self.cut_ids[k];
+                let Some(&Some(key)) = self.tcp.id_key.get(&id) else { continue };
+                if self.tcp.done_keys.contains(&key) || self.merged_cuts.contains(&id) {
+                    continue;
+                }
+                let tight = b.row[m0 + k] != VarStatus::Basic;
+                let e = self.tcp.kobs.entry(key).or_insert((cnt, 0, u64::MAX, false));
+                if e.2 == node {
+                    e.1 = e.1 - e.3 as u32 + tight as u32;
+                } else {
+                    e.1 += tight as u32;
+                    e.2 = node;
+                }
+                e.3 = tight;
+                if tight && wilson_lo(e.1, cnt - e.0 + 1) > 0.5 {
+                    cand.push((k, key));
+                }
+            }
+        }
+        // 片づけ: LP にない番号の鍵、プールにない鍵の数えは捨てる
+        if self.tcp.id_key.len() > 4 * mr + 1000 {
+            let live: std::collections::HashSet<u64> = self.cut_ids.iter().copied().collect();
+            self.tcp.id_key.retain(|id, _| live.contains(id));
+        }
+        if self.tcp.kobs.len() > 2 * self.cut_pool.len() + 1000 {
+            let keys = &self.cut_pool_keys;
+            self.tcp.kobs.retain(|k, _| keys.contains_key(k));
+        }
+        for (k, key) in cand {
+            self.tcp.done_keys.insert(key);
+            self.tcp.kobs.remove(&key);
+            self.tcp_check(m0 + k, self.cut_ids[k]);
+        }
     }
 
     /// 候補の行 `i` (番号 `id`) を確かめ、通れば捨てない行にする
