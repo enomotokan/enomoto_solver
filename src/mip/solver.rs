@@ -46940,10 +46940,12 @@ pub(super) struct ObjProbeState {
 ///
 /// **cand1118 (2026-11-16、analysis/treeclose_20261114.md 9.51 節) で既定にした: 値 `rpc`。`0`・`off` で 0.1.7 までの動き (使わない)。**
 pub(crate) fn objprop_redo(c: char) -> bool {
-    // 試作 `ENOMOTO_MIP_OBJPROP_REDO` (既定では使わない、analysis/objprop_20261124): 暫定解が良くなったときのかけ直し。
+    // `ENOMOTO_MIP_OBJPROP_REDO` (2026-12-20 から既定 `g`、利用者の承認。`=0`・`off` で前の既定 (使わない)。analysis/objprop_20261124、
+    // analysis/slow240e_20261219/deep2.md 9・10 節): 暫定解が良くなったときのかけ直し。値を与えるとその文字だけ (`p` だけなら `g` は切。両方は `gp`)。
     // `g`: 根の被約費用の固定のかけ直しと一緒に、大域的な境界で目的の行と行を伝播して整数列を締める ([`Solver::global_obj_prop`]、連続の目的の列は締めない)。
-    // `p`: 木の中で根の定義域に戻ったとき、根の打ち切り値つきプロービングをかけ直す ([`Solver::objprop_redo_tree`])
-    env_str!("ENOMOTO_MIP_OBJPROP_REDO").is_some_and(|v| v.contains(c))
+    //   P58 600 秒・種 1 で 1T 0.972・4T 1.005 (解けた数は同じ)、neos-4413714-turia 4T が種 1〜3 とも解ける (既定は 3 種とも時間切れ)。
+    // `p` (試作、既定では使わない): 木の中で根の定義域に戻ったとき、根の打ち切り値つきプロービングをかけ直す ([`Solver::objprop_redo_tree`])
+    env_def!("ENOMOTO_MIP_OBJPROP_REDO", "g").is_some_and(|v| v.contains(c))
 }
 
 /// 試作 `ENOMOTO_MIP_SB_OBJPROP` (既定では使わない、analysis/objprop_20261124、監査 globalaudit の O3): 強分枝の子の伝播
