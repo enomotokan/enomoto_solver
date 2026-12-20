@@ -922,7 +922,12 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
     if matches!(pj, Some(Round::Changed)) && ST.with(|c| c.borrow().as_ref().is_some_and(|s| s.closed_opt)) {
         return Round::Changed;
     }
+    // 試作 `ENOMOTO_MIP_PRE1T_INFFIRST` ([`super::prechain::inffirst_begin`]): 1 スレッドの FJ を最初の回の後に回す
+    let defer = super::prechain::inffirst_begin();
     let r = round_body(prob, verbose);
+    if defer {
+        super::prechain::inffirst_end(prob, matches!(r, Round::Infeasible));
+    }
     // 流しの形 ([`parlcg_stream`]): 回の終わり (決まった区切り) で、まだ回していなければ裏で始める
     if !matches!(r, Round::Infeasible) && parlcg_stream() {
         par_start(prob, verbose, true);
