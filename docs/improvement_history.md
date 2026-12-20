@@ -14381,3 +14381,15 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - 狙いの fuzz (`scripts/mip_fuzz_objclq.py` 300 問、印なしの既定): 1T・4T とも bad 0 (`fuzz_default_objclq_t1.out`・`_t4.out`)。
   - cargo test は push_checked で通した。
 - 戻すとき: `ENOMOTO_MIP_OBJCLQ=0`・`ENOMOTO_MIP_SMSRESTART=0` (どちらか 1 つだけでも戻せる)。
+
+## 2026-12-20: 前処理の後に回す 1 スレッドの FJ を、前処理の最初の LCG の回の時点の問題で回す (`ENOMOTO_MIP_PRE1T_INFFIRST` の既定を `p` から `po` に、`=p` で前の形。利用者の承認・HEAD5 の依頼)
+
+記録: analysis/pre1tfj_infeas_20261220/README.md 5 節。`src/mip/prechain.rs` の `pre1t_orig_on`。
+- 前処理の最初の LCG の回の時点の問題 (`p` より前の既定で FJ を回していた問題) を写して取っておき、前処理で実行不能と分からなければそれで FJ を回す。解は `take_presolve_solution` で前処理の後の問題に写す。
+  - 根拠: `p` の副作用 (前処理の後の問題で FJ が解を見つけにくい) の直し。P58 1T 600 秒 (種 1) で `p` と比べ、解けた数 49 / 49、シフト付き幾何平均 15.70 / 15.46 秒、最初の暫定解の時刻 0.091 / 0.091 秒。
+    blend2 (0.98 → 0.03 秒)・blp-ar98 (2.33 → 1.49 秒) の最初の暫定解の遅れが直る。flugpl (0.009 → 0.20 秒)・30n20b8 (4.0 → 6.2 秒) などでは逆に遅れる。
+- 確かめ:
+  - check_default (1T): 6 問とも基準と一致 (基準は書き直していない)。
+  - fuzz 一式: 試作の形 (`EXTRA=ENOMOTO_MIP_PRE1T_INFFIRST=po`) で 1T・4T 24 本 bad 0 (`fuzz_inffpo.out`)、既定にした版で 1T 12 本 bad 0 (`fuzz_default_po_t1.out`。4T では 1 スレッドの FJ は回らない)。tiny の REFBAD 134 は既知の HiGHS 側。
+  - cargo test は push_checked で通した。
+- 戻すとき: `ENOMOTO_MIP_PRE1T_INFFIRST=p` (`=0` でさらに前の形)。
