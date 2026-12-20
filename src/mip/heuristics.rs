@@ -5232,7 +5232,15 @@ pub(crate) fn infrins_on() -> bool {
     env_str!("ENOMOTO_MIP_INFRINS").is_some()
 }
 
-/// 試作 `ENOMOTO_MIP_SUBOUTER` (既定は切): 外側の根の RENS・RINS のサブ MIP を外側の求解と同じ形で解く ([`super::solver::MipParams::sub_outer`])
+/// 試作 `ENOMOTO_MIP_SUBOUTER` (既定は切): 外側の根の RENS・RINS のサブ MIP を外側の求解と同じ形で解く ([`super::solver::MipParams::sub_outer`])。
+/// 値は `1` か文字の並び (`0` で切る)
 pub(crate) fn subouter_on() -> bool {
     env_str!("ENOMOTO_MIP_SUBOUTER").is_some_and(|v| v != "0")
+}
+
+/// 試作 `ENOMOTO_MIP_SUBOUTER` の文字:
+/// - `s`: サブ MIP の解なしの打ち切り (`ENOMOTO_T_MIP_SUBMIP_NOSOL_CAP`) と停滞の打ち切り (`ENOMOTO_T_MIP_SUBMIP_STALL`) を外側の形のサブ MIP にも掛ける
+///   (hsfast.md の 12.5 節。10teams 4T は 10.6 → 9.6 秒、uccase8 は 120 秒で 11148 → 11261 と悪くなる)
+pub(crate) fn subouter_has(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_SUBOUTER").is_some_and(|v| v != "0" && v.contains(c))
 }
