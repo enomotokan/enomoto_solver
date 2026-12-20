@@ -57,3 +57,13 @@
   - 1T・4T とも 15 本すべて bad 0 (fuzz_slack・fuzz_slack2 は mismatches 0)。fuzz_tiny・fuzz_tiny2 の refbad 1 は前からの基準側の件。
 - check_default: `python analysis/protoscreen_20261124/check_default.py ENOMOTO_MIP_STALL_SCALE=u` で 6 問とも基準と一致 (6 問は offset が 0 か効かず、道筋が変わらない)。
 - 正しさの面の問題はない。速さは 4 節のとおり 1T 中立・4T は区間が 0 をまたぐ +4.1%。
+
+## 6. 4T で解けなくなった 2 問の種 2・3 (GtBL、res_p58_t4_s23.jsonl)
+
+| 問題 | 種 1 D / U | 種 2 D / U | 種 3 D / U |
+|---|---|---|---|
+| gen-ip002 | 403.9 / 時間切れ | 489.0 / 492.5 | 554.9 / 時間切れ (値は最適、下界 −4804.91) |
+| ran14x18-disj-8 | 593.8 / 時間切れ | 時間切れ / 469.7 | 時間切れ / 531.7 |
+
+- 3 種を合わせると、gen-ip002 は 3 種とも D が速い (種 2 はほぼ同じ)、ran14x18-disj-8 は U が 2 種で速い。種 1 の 2 問の U の時間切れは 600 秒の境の運で、u の害とは言えない。
+- 4T の種 2 全 58 問は Jhri が測っている (res_p58_t4s2.jsonl)。
