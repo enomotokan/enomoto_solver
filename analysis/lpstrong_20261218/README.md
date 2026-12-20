@@ -347,3 +347,28 @@ GcYE たちの比べ (analysis/slow240e_20261219/prbsimple.md、P58+lcgproof 1T/
 - 10 の分担で、それぞれ 96 回 (見積り 10.2 時間)。build は 91af157e4。
 - 回し方: `python analysis/earlyheur_20261213/run.py K analysis/lpstrong_20261218/shards240.json analysis/lpstrong_20261218/res240_sK.jsonl`
 - 集計: `python analysis/earlyheur_20261213/summ.py --arms def,cr analysis/lpstrong_20261218/res240_s*.jsonl`
+
+## 9. CLQEXT_ROWS の 240 問 (2026-12-20)
+
+- 腕: def (既定)、cr (`ENOMOTO_MIP_CLQEXT_ROWS=1`、tags.json)。1T・4T、種 1、600 秒、build 91af157e4。
+- 10 の分担を 15 台で分けて回した。各分担のファイルは `res240_s*.jsonl` (台ごとに分けた `_GtBL`・`_FinV` などを含む)。
+  - `merge240.py` で 1 つにまとめ、分担表と突き合わせた → `res240_all.jsonl` (960 行、重なり 0、不足 0)。
+  - Gw2y の `res240_s7.jsonl` の sorrell3 def_t1 は除いた (対の cr が別の台になったため。Jhri が同じ台で測り直した)。
+  - 版の欄が 91af157e4 でない 44 行 (HJZ2 の分担 0) は、主の作業木の commit を書いたもの。`run.py` が src が 91af157e4 と同じことを確かめてから回している。
+  - def と cr の対が別の台になった組が 3 つある (neos-5104907-jarama 1T、assign1-5-8 4T、uct-subprob 4T)。台の途中の入れ替わりによる。
+- 集計 (`summ.py --arms cr,def`、全文は `agg240.txt`):
+
+| | 組 | 解けた cr / def | 秒の sgm cr/def | 最初の解の秒 cr/def | crash・killed |
+|---|---|---|---|---|---|
+| 1T | 240 | 104 / 104 | 1.002 | 1.006 | 0 |
+| 4T | 240 | 123 / 120 | 0.974 | 0.991 | 0 |
+
+- 誤答: 0。binkar10_1 は 4 回とも 6742.200024 (下界も同じ) で、miplib2017-v37.solu の 6741.38 と違うが、def と cr で同じで、以前の計測 (wrongans_20261105 など) からずっと同じ値。cr による違いではない。
+- 片方だけ解けた組 (4T): cr だけ = neos-1171737 (224 秒)・neos-631710 (35 秒)・ns1952667 (184 秒)・csched007 (596 秒)。def だけ = csched008 (445 秒)。1T では片方だけの組はない。
+- 1.5 倍を超えて速くなった組: cbs-cta 4T (21.0 → 1.4 秒)、rd-rplusc-21 4T (488 → 81)、glass4 4T (146 → 39)、fastxgemm-n2r6s0t2 4T (47.5 → 18.0)、30n20b8 4T、gmu-35-50 4T、neos-3402294-bobin 4T、nursesched-sprint02 1T・4T。
+- 1.5 倍を超えて遅くなった組: eil33-2 1T (39.5 → 81.3)・4T (13.4 → 22.8)、n2seq36q 4T (22.7 → 89.1)、neos-911970 4T (11.6 → 45.1)、rocI-4-11 4T (73.5 → 154.5)、mushroom-best 4T (112 → 228)、app1-1 4T (6.5 → 19.3)、neos-3046615-murg 4T (8.8 → 15.5)、mas76 4T、mc11 4T、supportcase6 1T。
+- 両方時間切れの組の gap (|上界 − 下界| / max(|上界|, |下界|)、差 1e-4 を超えたら良し悪し):
+  - 1T: cr が良い 14、def が良い 11、同じ 111。
+  - 4T: cr が良い 45、def が良い 33、同じ 38。
+  - 差が 2% を超えた組は 1T で 6、4T で 25 (どちらの向きもある)。
+- まとめ: 時間の比は 1T で同じ、4T で 2.6% 速い。解けた数は 4T で +3。遅れる問題もあり (eil33-2 の型)、既定化は利用者の判断。
