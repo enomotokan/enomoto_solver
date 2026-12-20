@@ -1,0 +1,46 @@
+行 232 版 ['d3fa22c52'] 機械 Counter({'Intel(R) Xeon(R) Processor @ 2.30GHz / 16 GB': 174, 'Intel(R) Xeon(R) Processor @ 2.10GHz / 16 GB': 58})
+
+== p58 t1: 組 58、解けた rrc 49 / def 49、crash・killed rrc 0 / def 0
+   秒の sgm (ずらし 1): rrc 16.98 / def 17.21 = 0.987
+   最初の解の秒の sgm (ずらし 1): rrc 0.38 / def 0.38 = 1.007
+   mas76 種 1: rrc optimal 23.3s / def optimal 13.8s (最初の解 0.01 / 0.01)
+   mc11 種 1: rrc optimal 156.7s / def optimal 45.8s (最初の解 0.28 / 0.29)
+   neos-911970 種 1: rrc optimal 18.4s / def optimal 186.7s (最初の解 0.04 / 0.03)
+   noswot 種 1: rrc optimal 11.8s / def optimal 26.0s (最初の解 0.01 / 0.01)
+
+== p58 t4: 組 58、解けた rrc 51 / def 53、crash・killed rrc 0 / def 0
+   秒の sgm (ずらし 1): rrc 11.57 / def 11.02 = 1.049
+   最初の解の秒の sgm (ずらし 1): rrc 0.27 / def 0.30 = 0.902
+   beavma 種 1: rrc optimal 0.3s / def optimal 1.7s (最初の解 0.01 / 0.01)
+   gen-ip002 種 1: rrc time_limit 600.0s / def optimal 384.8s (最初の解 0.00 / 0.00)
+   graph20-20-1rand 種 1: rrc optimal 3.2s / def optimal 1.5s (最初の解 0.10 / 0.09)
+   mas74 種 1: rrc optimal 125.2s / def optimal 200.1s (最初の解 0.00 / 0.00)
+   mas76 種 1: rrc optimal 11.7s / def optimal 8.2s (最初の解 0.00 / 0.00)
+   mik-250-20-75-4 種 1: rrc optimal 6.0s / def optimal 3.4s (最初の解 0.01 / 0.01)
+   noswot 種 1: rrc optimal 10.5s / def optimal 4.4s (最初の解 0.00 / 0.00)
+   rout 種 1: rrc optimal 5.4s / def optimal 7.4s (最初の解 0.02 / 0.02)
+   supportcase26 種 1: rrc time_limit 600.0s / def optimal 497.8s (最初の解 0.01 / 0.01)
+
+EARLYHEUR が解を出した組:
+  ('flugpl', 'p58', 'def_t4', 1) EARLYHEUR: ran [trivial] found trivial objective 1.7463000000e6 ticks 3.198727e4 (solve so far 2.366245e5) secs 0.0043 at 0.005s
+  ('flugpl', 'p58', 'rrc_t4', 1) EARLYHEUR: ran [trivial] found trivial objective 1.7463000000e6 ticks 3.198727e4 (solve so far 2.366245e5) secs 0.0024 at 0.003s
+  ('gen-ip002', 'p58', 'def_t4', 1) EARLYHEUR: ran [trivial] found trivial objective 0.0000000000e0 ticks 3.107833e5 (solve so far 6.380684e5) secs 0.0006 at 0.001s
+  ('gen-ip002', 'p58', 'rrc_t4', 1) EARLYHEUR: ran [trivial] found trivial objective 0.0000000000e0 ticks 3.107833e5 (solve so far 6.380684e5) secs 0.0007 at 0.001s
+  ('graph20-20-1rand', 'p58', 'def_t1', 1) EARLYHEUR: ran [trivial] found trivial objective -4.0000000000e0 ticks 4.159170e4 (solve so far 1.306981e9) secs 0.0008 at 0.042s
+  ('graph20-20-1rand', 'p58', 'rrc_t1', 1) EARLYHEUR: ran [trivial] found trivial objective -4.0000000000e0 ticks 4.159170e4 (solve so far 1.306981e9) secs 0.0005 at 0.027s
+  ('h80x6320d', 'p58', 'def_t4', 1) EARLYHEUR: ran [trivial] found trivial objective 1.6951930266e4 ticks 2.443420e8 (solve so far 6.561074e7) secs 0.2583 at 0.265s
+  ('h80x6320d', 'p58', 'rrc_t4', 1) EARLYHEUR: ran [trivial] found trivial objective 1.6951930266e4 ticks 2.443420e8 (solve so far 6.561074e7) secs 0.2701 at 0.277s
+  ('khb05250', 'p58', 'def_t4', 1) EARLYHEUR: ran [trivial] found trivial objective 1.5588977800e8 ticks 2.096704e6 (solve so far 3.603755e6) secs 0.0299 at 0.035s
+  ('khb05250', 'p58', 'rrc_t4', 1) EARLYHEUR: ran [trivial] found trivial objective 1.5588977800e8 ticks 2.096704e6 (solve so far 3.603755e6) secs 0.0266 at 0.028s
+  ('mas76', 'p58', 'def_t4', 1) EARLYHEUR: ran [trivial] found trivial objective 1.5734461033e5 ticks 2.466670e5 (solve so far 1.233048e6) secs 0.0019 at 0.002s
+  ('mas76', 'p58', 'rrc_t4', 1) EARLYHEUR: ran [trivial] found trivial objective 1.5734461033e5 ticks 2.466164e5 (solve so far 1.233048e6) secs 0.0013 at 0.007s
+  ('mc11', 'p58', 'def_t4', 1) EARLYHEUR: ran [trivial] found trivial objective 3.2864000000e4 ticks 1.924152e7 (solve so far 2.435498e7) secs 0.0232 at 0.025s
+  ('mc11', 'p58', 'rrc_t4', 1) EARLYHEUR: ran [trivial] found trivial objective 3.2864000000e4 ticks 1.924152e7 (solve so far 2.435498e7) secs 0.0185 at 0.020s
+  ('neos-960392', 'p58', 'def_t4', 1) EARLYHEUR: ran [trivial] found trivial objective 0.0000000000e0 ticks 2.239813e5 (solve so far 4.326055e7) secs 0.0033 at 0.008s
+  ('neos-960392', 'p58', 'rrc_t4', 1) EARLYHEUR: ran [trivial] found trivial objective 0.0000000000e0 ticks 2.239813e5 (solve so far 4.326055e7) secs 0.0020 at 0.005s
+  ('pk1', 'p58', 'def_t4', 1) EARLYHEUR: ran [trivial] found trivial objective 7.3100000000e2 ticks 6.059491e5 (solve so far 3.935943e6) secs 0.0033 at 0.004s
+  ('pk1', 'p58', 'rrc_t4', 1) EARLYHEUR: ran [trivial] found trivial objective 7.3100000000e2 ticks 6.059491e5 (solve so far 3.935943e6) secs 0.0020 at 0.002s
+  ('ran14x18-disj-8', 'p58', 'def_t4', 1) EARLYHEUR: ran [trivial] found trivial objective 5.7580000000e3 ticks 8.263383e5 (solve so far 1.583283e7) secs 0.0065 at 0.008s
+  ('ran14x18-disj-8', 'p58', 'rrc_t4', 1) EARLYHEUR: ran [trivial] found trivial objective 5.7580000000e3 ticks 8.263383e5 (solve so far 1.583283e7) secs 0.0108 at 0.012s
+  ('sp150x300d', 'p58', 'def_t4', 1) EARLYHEUR: ran [trivial] found trivial objective 2.3000000000e1 ticks 3.038815e5 (solve so far 5.209195e7) secs 0.0016 at 0.002s
+  ('sp150x300d', 'p58', 'rrc_t4', 1) EARLYHEUR: ran [trivial] found trivial objective 2.3000000000e1 ticks 3.038815e5 (solve so far 5.210092e7) secs 0.0024 at 0.003s
