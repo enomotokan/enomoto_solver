@@ -4630,7 +4630,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             // 探し直す ([`ho6_symrestart_due`])。HiGHS は再スタートのたびに前処理の後の模型で対称性を探す (uccase12: 元の模型には
             // 対称性がなく、根の被約費用などで固定が進んだ再スタートの後の模型で生成元 187〜262 個)。列の番号は再スタートで変わらない
             // (前処理は列を固定するだけ) ので、見つけた生成元・オービトープはそのまま次の段の求解に渡る
-            let sym_restart = !early_sol && !params.submip && params.restarts > 0 && !sym_late && env_str!("ENOMOTO_MIP_NO_SYMMETRY").is_none() && ho6_symrestart_due();
+            let sym_restart = !early_sol && !params.submip && params.restarts > 0 && !sym_late && env_str!("ENOMOTO_MIP_NO_SYMMETRY").is_none() && (ho6_symrestart_due() || ho6_symrestart_lost(&prob, &params));
             // `ENOMOTO_MIP_SUBB_SYM` (試作): サブ MIP も自分の表 ([`subb::SymScope`]) に検出する
             // 診断 `ENOMOTO_MIP_SYMPRE0_DIAG`: 前処理の後の問題で同じ数え方をする
             if env_str!("ENOMOTO_MIP_SYMPRE0_DIAG").is_some() && !params.submip && params.restarts == 0 && !early_sol {
@@ -5773,6 +5773,26 @@ pub(crate) fn sym_of() -> bool {
 }
 
 /// [`sym_of`] で、再スタートの後の問題 `p` で前の求解の生成元を確かめ直し、成り立つものだけを残す。
+/// `ENOMOTO_MIP_HO6_SYMRESTART` の値 `c` (試作、案 C、analysis/slow_coll_20261219/neos-826650.md): 前の段の orbital fixing の生成元のうち、
+/// 再スタートの後の問題 `p` で成り立たなくなったものがあれば探し直す ([`sym_of_reverify`] と同じ確かめを前に回す)。
+/// 前の段のオービトープ・lex-leader の生成元は見ない (それだけのときは探し直さない)
+fn ho6_symrestart_lost(p: &MipProblem, params: &MipParams) -> bool {
+    if !env_str!("ENOMOTO_MIP_HO6_SYMRESTART").is_some_and(|v| v.contains('c')) {
+        return false;
+    }
+    let Some(gens) = SYM_OF_GENS.with(|t| t.borrow().clone()) else { return false };
+    if gens.is_empty() {
+        return false;
+    }
+    let view = solver::depeq_sym_view(p, params);
+    let p = view.as_ref().unwrap_or(p);
+    let kept = symmetry::verify_generators(p, &gens).len();
+    if params.verbose {
+        eprintln!("MIP: symmetry: HO6_SYMRESTART c: {kept} of {} generators hold after the restart{}", gens.len(), if kept < gens.len() { " (detecting again)" } else { "" });
+    }
+    kept < gens.len()
+}
+
 /// `ENOMOTO_MIP_HO6_SYMRESTART` (試作): 再スタートの後に対称性を探し直すか。それまでの段で対称性 (orbital fixing の生成元・
 /// lex-leader の生成元・オービトープ) が 1 つも見つかっていないときだけ
 fn ho6_symrestart_due() -> bool {
@@ -6880,7 +6900,8 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
             &prob,
             &sym,
             &used,
-            tunable!("ENOMOTO_T_MIP_ORBGRP_WORK", 50_000_000u64, u64),
+            // 試作 `ENOMOTO_MIP_ORBGRP_LAZYK` ([`symmetry::orbgrp_lazyk`]): 核の元を探さない形は手間の上限を `ENOMOTO_T_MIP_ORBGRP_WORK_LAZYK` (2e9) にする
+            if symmetry::orbgrp_lazyk() { tunable!("ENOMOTO_T_MIP_ORBGRP_WORK_LAZYK", 2_000_000_000u64, u64) } else { tunable!("ENOMOTO_T_MIP_ORBGRP_WORK", 50_000_000u64, u64) },
             tunable!("ENOMOTO_T_MIP_ORBGRP_MAXS", 256usize, usize),
         );
         for &k in &gused {
