@@ -767,6 +767,8 @@ pub struct Engine {
     eq: super::eqlit::State,
     /// `rows` のうち [`Self::set_rows`] で置いた行 (前に並べる)
     ext_rows: std::sync::Arc<Vec<(Vec<(usize, f64)>, f64, bool)>>,
+    /// 試作 `ENOMOTO_MIP_PROPB` の `l` ([`super::propb`]): 伝播専用の行 (`ext_rows` の前に必ず並べる)
+    propb_rows: std::sync::Arc<Vec<(Vec<(usize, f64)>, f64, bool)>>,
 }
 
 /// `ENOMOTO_MIP_LCGCONT` (analysis/lcgdup_20261208、既定は形 5): 学んだ節の課す文字が連続列で、緩めた否定が定義域を締めないとき、
@@ -1288,6 +1290,7 @@ impl Engine {
             rows_all: false,
             eq: super::eqlit::State::default(),
             ext_rows: std::sync::Arc::new(Vec::new()),
+            propb_rows: std::sync::Arc::new(Vec::new()),
             row_stats: [0; 2],
             obj_stats: [0; 2],
             dep_stats: [0; 3],
@@ -1311,7 +1314,25 @@ impl Engine {
         if e.dup.is_some() {
             e.pool.rm_why = Some(Default::default());
         }
+        // 試作 `ENOMOTO_MIP_PROPB` の `l`: 伝播専用の行を始めから置く
+        e.propb_refresh(p);
         e
+    }
+
+    /// 試作 `ENOMOTO_MIP_PROPB` の `l`: 伝播専用の行を、いまの問題 `p` から作った行に置き直す。前処理の回をまたいで探索役を使い回すと
+    /// (PRELCG の `reset_domain` など) 問題が替わり、前の問題の行は列の意味が変わりうるので、問題を替える所すべてで呼ぶ
+    /// (blend2 の誤答: 前の回の行が残り、最適解を切り落とした。analysis/slow240e_20261219/deep2.md 11 節)
+    fn propb_refresh(&mut self, p: &MipProblem) {
+        if !super::propb::has('l') {
+            return;
+        }
+        let rows = super::propb::rows_for(p);
+        let new: Vec<(Vec<(usize, f64)>, f64, bool)> = super::propb::le_rows(&rows).into_iter().map(|(c, r)| (c, r, false)).collect();
+        if new.is_empty() && self.propb_rows.is_empty() {
+            return;
+        }
+        self.propb_rows = std::sync::Arc::new(new);
+        self.install_rows(p);
     }
 
     /// 診断 `ENOMOTO_MIP_LCGDUP`: これから学ぶ節を数える行 (0 = そのほか、1 = 木と並行の専用スレッド、2 = 前処理)
@@ -1465,6 +1486,7 @@ impl Engine {
         self.lin.dep_mode = dm;
         // 試作 `ENOMOTO_MIP_EQLIT`: 同値の行も捨てる (溜めの節から出たもの。列も変わりうる)
         self.eq_clear(p);
+        self.propb_refresh(p);
         self.prop_pos = 0;
         k
     }
@@ -1489,6 +1511,7 @@ impl Engine {
         self.unknown_leaves = 0;
         // 試作 `ENOMOTO_MIP_EQLIT`: 同値の行も捨てる (前の溜めの節から出たもの)
         self.eq_clear(p);
+        self.propb_refresh(p);
         self.prop_pos = 0;
     }
 
@@ -2257,6 +2280,7 @@ impl Engine {
         self.d = Some(d);
         // 試作 `ENOMOTO_MIP_EQLIT`: 同値の行も捨てる (始めの定義域が替わる)
         self.eq_clear(p);
+        self.propb_refresh(p);
         // 試作 `LCGSYM`: 新しい始めの定義域を変える生成元を外し、外れたら約束に頼る節を捨てる (対称性がなければ何もしない)
         self.recheck_symmetry(p);
     }
@@ -2274,10 +2298,10 @@ impl Engine {
 
     /// `rows` を [`Self::set_rows`] の行と、試作 `ENOMOTO_MIP_EQLIT` の行 (後ろ) を並べたものに置き直す。次の伝播で全部の行を調べる
     fn install_rows(&mut self, p: &MipProblem) {
-        let rows: Vec<(Vec<(usize, f64)>, f64, bool)> = if self.eq.rows.is_empty() {
+        let rows: Vec<(Vec<(usize, f64)>, f64, bool)> = if self.eq.rows.is_empty() && self.propb_rows.is_empty() {
             (*self.ext_rows).clone()
         } else {
-            self.ext_rows.iter().chain(self.eq.rows.iter()).cloned().collect()
+            self.propb_rows.iter().chain(self.ext_rows.iter()).chain(self.eq.rows.iter()).cloned().collect()
         };
         let mut cols: Vec<Vec<u32>> = vec![Vec::new(); p.n];
         for (r, (c, _, _)) in rows.iter().enumerate() {
@@ -2631,6 +2655,7 @@ impl Engine {
         self.d = Some(d);
         // 試作 `ENOMOTO_MIP_EQLIT`: 問題が替わるので同値の行も捨てる
         self.eq_clear(p);
+        self.propb_refresh(p);
         crate::ticks::total() - t0
     }
 

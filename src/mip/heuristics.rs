@@ -2549,6 +2549,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 時間・ノードの上限は上で与えた (土台の値は使わない)
             ..super::solver::MipParams::submip_base(time_limit, 0, self.params.seed)
         };
+        // 試作 `ENOMOTO_MIP_SUBOUTER` (既定は切、analysis/slow_coll_20261219/hsfast.md の 12 節): 外側の根の RENS・RINS のサブ MIP は、
+        // サブ MIP の軽くした設定 (強分岐・根のカット・木の中の発見法・LCG など) を使わず、外側の求解と同じ形で解く
+        // (neos-555424 の根の RENS のサブ問題は、`params.submip` の読み出しを全部外側の扱いにすると 500 ノードで 1.30e6、サブ MIP の形では
+        // 1.63〜1.68e6。効く所は 1 か所に集まらない。11 節)。時間・ノードの上限と成果連動の打ち切り ([`super::solver::ROOT_SUBMIP_CTL`]) は今のまま
+        // 外側の形のサブ MIP の中 (`sub_outer`。成分の子にも引き継ぐ) とサブ MIP の入れ子の中では使わない (使うと中の根の RENS がまた
+        // 外側の形になり、入れ子が止まらない。neos-3118745-obra の種 3 でスタックが溢れた)
+        let params = if subouter_on() && !self.params.submip && !self.params.sub_outer && SUBMIP_DEPTH.with(|d| d.get()) == 0 && self.snap.is_none() && self.nodes <= 1 && (self.heur_label.contains("RENS") || self.heur_label.contains("RINS")) {
+            super::solver::MipParams { submip: false, sub_outer: true, ..params }
+        } else {
+            params
+        };
         // 今の LP の基底 (列の状態) をサブ MIP の根の LP の初めの基底にする (HiGHS の `rootbasis`。`ENOMOTO_MIP_NO_SUBMIP_BASIS` で
         // 使わない)。停滞による打ち切り (`ENOMOTO_T_MIP_SUBMIP_STALL`) と合わせて 93 問 (4 スレッド・60 秒、2 回): 主ギャップの和
         // 13.77 -> 12.99、SGM 38.29 -> 37.66 秒 (analysis/mip_primal_weakness_20261016.md)
@@ -2629,6 +2640,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 None => h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)),
             }
         } else {
+            // 試作 `ENOMOTO_MIP_SUBOUTER`: 外側の形のサブ MIP の間は、外側の求解の途中の状態を持つスレッドごとの欄を退避する
+            let _so = params.sub_outer.then(super::solver::SubOuterTls::enter);
             super::solve_problem(&sub, params, env_str!("ENOMOTO_MIP_SUBMIP_NO_PRESOLVE").is_none())
         };
         if let Some(prev) = tk_prev {
@@ -5217,4 +5230,17 @@ fn viol_narrow(a: f64, lo: f64, up: f64) -> f64 {
 /// 外側の根で Feasibility Pump が解を出さずに終わったら、LP 解にいちばん近かった丸めの点を、暫定解の代わりに根の RINS の相手にする
 pub(crate) fn infrins_on() -> bool {
     env_str!("ENOMOTO_MIP_INFRINS").is_some()
+}
+
+/// 試作 `ENOMOTO_MIP_SUBOUTER` (既定は切): 外側の根の RENS・RINS のサブ MIP を外側の求解と同じ形で解く ([`super::solver::MipParams::sub_outer`])。
+/// 値は `1` か文字の並び (`0` で切る)
+pub(crate) fn subouter_on() -> bool {
+    env_str!("ENOMOTO_MIP_SUBOUTER").is_some_and(|v| v != "0")
+}
+
+/// 試作 `ENOMOTO_MIP_SUBOUTER` の文字:
+/// - `s`: サブ MIP の解なしの打ち切り (`ENOMOTO_T_MIP_SUBMIP_NOSOL_CAP`) と停滞の打ち切り (`ENOMOTO_T_MIP_SUBMIP_STALL`) を外側の形のサブ MIP にも掛ける
+///   (hsfast.md の 12.5 節。10teams 4T は 10.6 → 9.6 秒、uccase8 は 120 秒で 11148 → 11261 と悪くなる)
+pub(crate) fn subouter_has(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_SUBOUTER").is_some_and(|v| v != "0" && v.contains(c))
 }

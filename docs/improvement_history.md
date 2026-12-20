@@ -14316,3 +14316,127 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - fuzz 一式 (`analysis/default3_20261220/fuzz.sh`、earlyheur の 11 本 + fuzz_objrat、印なしの既定、本当の 1T・4T、highspy 1.16.1): 1T・4T とも 12 本すべて bad 0 (tiny の REFBAD 134 は既知の HiGHS 側)。
   - cargo test は push_checked で通した。
 - 戻すとき: `ENOMOTO_MIP_ALNS_ARMS=cdp`・`ENOMOTO_MIP_LCGBANK_FIX=ac`・`ENOMOTO_MIP_OBJRAT=0` (どれか 1 つだけでも戻せる)。
+
+## 2026-12-20: クリーク行の拡張で長い集合分割の行を行の形で持つ (`ENOMOTO_MIP_CLQEXT_ROWS` を既定に、`=0`・`off` で前の形。利用者の判断・HEAD5 の依頼)
+
+記録: analysis/lpstrong_20261218/README.md の 8〜10 節。
+- `ENOMOTO_MIP_CLQEXT_ROWS` (`src/mip/mod.rs` の `clqext_rows_on`): クリーク行の拡張の衝突グラフで、1 行の辺の上限にかかる clique の行を辺にせず行の形で持ち、候補の集めと隣接の判定に入れる。
+  - 根拠: 240 問 × 種 1・600 秒で 1T は解けた数 104 → 104・秒の比 1.002、4T は 120 → 123・0.974、誤答・crash 0 (§9)。nursesched の 4 問 (sprint02・medium04・sprint-hidden09・sprint-late03) が 1T で解ける (§8)。
+  - eil33-2 の遅れは根のカットの選び方の比べ (CUTSEL_PROBE) の揺れ (密な表のカット 1 本の当たり外れ) によるもので、拡張の仕組みによるものではない (§10)。
+- 確かめ:
+  - check_default: 6 問とも基準と一致。基準は書き直していない。
+  - fuzz 一式 (`analysis/default3_20261220/fuzz.sh`、印なしの既定、本当の 1T・4T、highspy 1.16.1): 1T・4T とも 12 本すべて bad 0 (tiny の REFBAD 134 は既知の HiGHS 側)。
+  - cargo test は push_checked で通した。
+- 戻すとき: `ENOMOTO_MIP_CLQEXT_ROWS=0`。
+
+## 2026-12-20: orbital fixing の固定群の控えに記憶の枠を置く (`ENOMOTO_MIP_SYM_OF_MEMCAP`、既定で入、`=0`・`off` で前の形。不具合の直し、HEAD5 の依頼)
+
+- 不具合: orbital fixing の Schreier の固定群の控え (`of_stab_memo`、スレッドごと) は、上限が個数 (`ENOMOTO_T_MIP_SYM_OF_SCHREIER_MEMO` 2 万個) だけだった。
+  - neos-826650 を `ENOMOTO_MIP_NO_RESTART=1`・4T で解くと、90 秒で RSS が 11 GB になり、memory_limit で止まった。
+  - 生成元 32 本が再スタートで消えずに残り、分枝の組ごとに控えが溜まるため。1 つの控えは最大 64 本 × 動く列 5024 × 4 バイト。
+- 直し: `ENOMOTO_MIP_SYM_OF_ORBIT_AUTO` (Gkoa の試作) の記憶の枠 (`ENOMOTO_T_MIP_SYM_OF_ORBIT_MEM_MB`、スレッドあたり 256 MB) を、既定でも控えに使う。
+  - 枠を越えたら控えを全部捨てる。捨てても作り直すだけなので、固定の正しさは変わらない。
+- 確かめ:
+  - neos-826650 `NO_RESTART=1` 4T 120 秒で、記憶の山は 11 GB (90 秒で止まる) → 1543 MB。控えはスレッドあたり 260 MB で止まり、17 回捨てた。
+  - check_default は 6 問とも基準と一致した。枠に届く問題はなく、既定の道筋は変わらない。
+  - fuzz の対称性の系統 (tiny・sym1・sym2・sym_infeas・rowcost・symrestart、1T・4T) は bad 0。
+  - 記録: `analysis/slow_coll_20261219/neos-826650.md`・`ofmem/`。
+
+## 2026-12-20: 1 スレッドの前処理の FJ を前処理の後に回す (`ENOMOTO_MIP_PRE1T_INFFIRST=p` を既定に、`=0`・`off` で前の形。利用者の判断・HEAD5 の依頼)
+
+記録: analysis/pre1tfj_infeas_20261220/README.md 4 節。`src/mip/prechain.rs` の `pre1t_inffirst_mode` (既定 2)・`pre1t_at_presolve_end`。
+- 1T だけで回る FJ + Local-MIP (前処理の最初の LCG の回の前、上限は手間の時計で min(0.05 × 時間上限, 5 秒)) を、前処理を全部終えた後の問題で回す。前処理が実行不能を示せば回らない。
+  - 根拠: 実行不能の小さい問題で FJ が上限まで解を探していた。enlight4/9/11・stein9inf の 1T が 1.3〜1.6 → 0.01 秒、fuzz の実行不能 21 種の平均 1.87 → 0.52 秒。
+    P58 1T 600 秒 (種 1) で解けた数 49 / 49、シフト付き幾何平均 16.95 / 16.96 秒。
+  - 副作用: 道筋は 2/3 ほどの問題で変わる (37 問で最初の暫定解の値が変わる)。blend2 (0.05 → 1.26 秒)・blp-ar98 (0.72 → 2.16 秒) で最初の暫定解が遅れる
+    (前処理の後の問題で FJ が解を見つけにくい)。前処理の中の LCG の回・LP による固定は FJ の解なしで回る。HNFPRE の置き換えがあるとき・前処理を使わないときは FJ を回さない。
+- 確かめ:
+  - check_default: 6 問とも基準と一致 (基準は書き直していない)。
+  - fuzz 一式 (`analysis/default3_20261220/fuzz.sh`、印なしの既定、本当の 1T・4T、highspy 1.16.1、`fuzz_default_p.out`): 24 本すべて bad 0 (tiny の REFBAD 134 は既知の HiGHS 側)。
+    試作のときの新しい fuzz (`scripts/mip_fuzz_sym_infeas.py`) 600 種も bad 0。
+  - cargo test は push_checked で通した。
+- 戻すとき: `ENOMOTO_MIP_PRE1T_INFFIRST=0`。
+
+## 2026-12-20: 根の再スタートの判定の `w` と木の中の再スタートの守り `f` を既定に (`ENOMOTO_MIP_ROOTRESTART2` を `mew` に、`ENOMOTO_MIP_TREEEFF` を `rpshgf` に。利用者の判断・HEAD5 の依頼)
+
+記録: analysis/wachplan_20261219/README.md 7 節。
+- `ENOMOTO_MIP_ROOTRESTART2` (`src/mip/solver.rs` の `rootrestart2`): 既定 `me` → `mew`。根の下界が伸びないとき (や再スタートの後の子で暫定解がないとき)、木の手間を期限までの残りでなく、これまでの経過秒と見る。
+- `ENOMOTO_MIP_TREEEFF` (`src/mip/solver.rs` の `treeeff`): 既定 `rpshg` → `rpshgf` (12-12 に外した `f` を戻す)。`w` で根の再スタートが止まると、残る木の中の再スタートをこの守りが止めて効く。
+- 根拠 (7.4 節): P58 種 1、600 秒で、新/前の時間比は 1T 0.990 (解けた数 49/49)・4T 1.005 (52 → 53、gen-ip002)。wachplan 4T は 0/3 → 4/4 (`w` だけでは 2/4)。
+- 確かめ: check_default は 6 問とも基準と一致 (前の形でも一致、基準は書き直していない)。fuzz 一式 (`analysis/wachplan_20261219/fuzz_def.sh`、印なしの既定、本当の 1T・4T) は 1T・4T とも 12 本すべて bad 0 (tiny の REFBAD 134 は既知の HiGHS 側、`fuzz_def_t1.out`・`fuzz_def_t4.out`)。cargo test は push_checked で通した。
+- 戻すとき: `ENOMOTO_MIP_ROOTRESTART2=me`・`ENOMOTO_MIP_TREEEFF=rpshg` (どちらか 1 つだけでも戻せる)。
+- FcsJ の試作 `ENOMOTO_MIP_TRGCUT` (neos-3530905-gaula、再スタートを続けたい側) とは向きが逆なので知らせた。
+
+## 2026-12-20: pigeon の直し (クリークを使う目的の伝播 `ENOMOTO_MIP_OBJCLQ` と再スタートの後の SMS の検出 `ENOMOTO_MIP_SMSRESTART`) を既定に (どちらも `0`・`off` で前の形。利用者の承認・HEAD5 の依頼)
+
+記録: analysis/slow_coll_20261219/pigeon.md 5 節 (試作と測りは FKBv、既定化は Eug)。
+- `ENOMOTO_MIP_OBJCLQ` (`src/mip/objclq.rs` の `on`): 打ち切り値とクリークで目的の伝播をかけ、覆いの数を再スタートの判定に数え、再スタートの後の問題で覆いの行を締める。
+- `ENOMOTO_MIP_SMSRESTART` (`src/mip/sms.rs` の `restart_on`): 最初の求解で機械が 0 台なら、再スタートの後の問題で位置の行の検出をやり直す。
+- 読み方を `env_str!` から既定つきの `env_def!(…, "1")` にした。新しい閾値はない。
+- 効きの確かめ (先端、1T、種 1、60 秒): pigeon-10 は時間切れ (80062 ノード) → 3.2 秒で最適 (2327 ノード)。pigeon-13 は 60 秒ではどちらも時間切れ。
+- 確かめ:
+  - check_default: 6 問とも基準と一致 (`=0` の前の形でも一致、基準は書き直していない)。
+  - fuzz 一式 (`analysis/wachplan_20261219/fuzz_def.sh`、印なしの既定、本当の 1T・4T、highspy 1.16.1): 1T・4T とも 12 本すべて bad 0
+    (tiny の REFBAD 134 は既知の HiGHS 側、`analysis/slow_coll_20261219/pigeon/fuzz_default_def.out`)。
+  - 狙いの fuzz (`scripts/mip_fuzz_objclq.py` 300 問、印なしの既定): 1T・4T とも bad 0 (`fuzz_default_objclq_t1.out`・`_t4.out`)。
+  - cargo test は push_checked で通した。
+- 戻すとき: `ENOMOTO_MIP_OBJCLQ=0`・`ENOMOTO_MIP_SMSRESTART=0` (どちらか 1 つだけでも戻せる)。
+
+## 2026-12-20: 暫定解が良くなったときの大域の伝播 `g` を既定に (`ENOMOTO_MIP_OBJPROP_REDO` を `g` に。利用者の承認・HEAD5 の依頼)
+
+記録: analysis/slow240e_20261219/deep2.md 9・10 節。
+- `ENOMOTO_MIP_OBJPROP_REDO` (`src/mip/solver.rs` の `objprop_redo`): 既定 切 → `g`。暫定解が良くなるたびに、根の被約費用の固定のかけ直しと一緒に、大域の境界で目的の行と行を伝播して整数列を締める (`global_obj_prop_ex`)。
+  前は、行の伝播で締めた境界は木が根に戻ったときにしか大域に入らなかった (`GLOBALFIX b`)。
+- 根拠 (10 節、版 9ecf08509): P58 600 秒・種 1 で g/前の時間比は 1T 0.972 (0.916–1.031、解けた数 49/49)・4T 1.005 (0.968–1.042、53/53)。
+  neos-4413714-turia 4T は種 1〜3 とも解ける (158.7・226.6・179.8 秒。前の既定は 3 種とも時間切れ)。
+- 確かめ: check_default は 6 問とも基準と一致 (`=0` でも一致、基準は書き直していない)。fuzz 一式 (`analysis/slow240e_20261219/fuzz_def.sh`、印なしの既定、本当の 1T・4T、`fuzz_def.out`) は 1T・4T とも 12 本すべて bad 0 (tiny の REFBAD 134 は既知の HiGHS 側)。
+  試作のときの fuzz (`fuzz_og.sh`、1T・4T・symrestart) もすべて bad 0。cargo test は push_checked で通した。
+- 戻すとき: `ENOMOTO_MIP_OBJPROP_REDO=0` (`p` を与えると `p` だけになる。両方は `gp`)。
+
+## 2026-12-20: 前処理の後に回す 1 スレッドの FJ を、前処理の最初の LCG の回の時点の問題で回す (`ENOMOTO_MIP_PRE1T_INFFIRST` の既定を `p` から `po` に、`=p` で前の形。利用者の承認・HEAD5 の依頼)
+
+記録: analysis/pre1tfj_infeas_20261220/README.md 5 節。`src/mip/prechain.rs` の `pre1t_orig_on`。
+- 前処理の最初の LCG の回の時点の問題 (`p` より前の既定で FJ を回していた問題) を写して取っておき、前処理で実行不能と分からなければそれで FJ を回す。解は `take_presolve_solution` で前処理の後の問題に写す。
+  - 根拠: `p` の副作用 (前処理の後の問題で FJ が解を見つけにくい) の直し。P58 1T 600 秒 (種 1) で `p` と比べ、解けた数 49 / 49、シフト付き幾何平均 15.70 / 15.46 秒、最初の暫定解の時刻 0.091 / 0.091 秒。
+    blend2 (0.98 → 0.03 秒)・blp-ar98 (2.33 → 1.49 秒) の最初の暫定解の遅れが直る。flugpl (0.009 → 0.20 秒)・30n20b8 (4.0 → 6.2 秒) などでは逆に遅れる。
+- 確かめ:
+  - check_default (1T): 6 問とも基準と一致 (基準は書き直していない)。
+  - fuzz 一式: 試作の形 (`EXTRA=ENOMOTO_MIP_PRE1T_INFFIRST=po`) で 1T・4T 24 本 bad 0 (`fuzz_inffpo.out`)、既定にした版で 1T 12 本 bad 0 (`fuzz_default_po_t1.out`。4T では 1 スレッドの FJ は回らない)。tiny の REFBAD 134 は既知の HiGHS 側。
+  - cargo test は push_checked で通した。
+- 戻すとき: `ENOMOTO_MIP_PRE1T_INFFIRST=p` (`=0` でさらに前の形)。
+
+## 2026-12-20: DUALEQ を費用のある連続の列シングルトンに広げ、目的の刻みを出す (`ENOMOTO_MIP_DUALEQ_CS` を既定 `1` に、`=0`・`off` で前の形。利用者の承認・HEAD5 の依頼)
+
+記録: analysis/slow_coll_20261219/nsrand-ipx.md 5・6 節、結果は analysis/slow_coll_20261219/dualeqcs/。`src/mip/mod.rs` の `dual_row_equalities`・`dualeq_cs`。
+- 前処理の最後の DUALEQ (双対の議論による行の等式化) は「1 行にしか出ない列は除く」としていた。その例外として、費用のある連続の列シングルトン `z` の行も等式にする。
+  - 行のほかの列はすべて整数列 (か整数値に固定) に限る。
+  - 等式にした行が残るのは、次の 2 つを満たすときだけ。満たさなければ戻す。
+    1. 費用のある連続列がすべて、かけ直しの列シングルトンの代入で消える。
+    2. 代入した後の目的 `c_k − Σ c_z b_k / a` に、共通の刻みがある。
+  - かけ直しは、2 列の行がなくてもこの行があればかける。`=n` は数えるだけ (ふるい用)。閾値はない。
+- 根拠:
+  - nsrand-ipx (目的が `z ≥ Σ a x`、`a` は 160 の倍数): 刻みが 1 → 160。
+    - 600 秒・種 1 の 4T は、既定が時間切れ 51360、DUALEQ_CS が最適値 51200 (界 51040、閉じるには 51041 が要る)。行ごとに刻みを見ていた最初の版は 575 秒で最適だった。
+    - 1T は 52160 → 51680 (どちらも時間切れ)。
+  - かかる問題 (`=n` のふるい):
+    - coll2017 では 372 問中 2 問 (nsrand-ipx、prod2)。prod2 は 1T 279 → 275 秒、4T 75 → 22 秒 (種 1 つ)。
+    - P58 と MIPLIB benchmark 240 問では 0 問 (道筋は前と同じ)。
+  - 最初の版は目的全体を見ていなかった。そのため neos-1367061 (費用のある連続列 35000 本で、刻みは出ない) で、49 秒の最適が 600 秒の時間切れになった。今の条件で外れる。
+- 同じ狙いの試作 `ENOMOTO_AGG_DUALFREE_INEQ`・`ENOMOTO_MIP_DUAL_TIGHT_INEQ` は既定にしない。DT (P58 1T 0.993・4T 1.053) は不要になったので、消すかは別に判断する。
+- 確かめ (既定にした版):
+  - check_default: 6 問とも基準と一致 (`=0` の前の形でも一致、基準は書き直していない)。
+  - nsrand-ipx は印なしで `DUALEQ_CS=1: 1 rows`、刻み 160 (`dualeqcs/nsrand_newdef_log.txt`)。
+  - fuzz 一式 (`dualeqcs/fuzz_def.sh`、印なしの既定、本当の 1T・4T、highspy 1.16.1): 1T・4T とも 12 本すべて bad 0
+    (tiny の REFBAD 134 は既知の HiGHS 側。`dualeqcs/fuzz_newdef.out`)。
+  - 狙いの fuzz (`dualeqcs/fuzz_dualeqcs.py`、1000 問、印なし): 1T・4T とも bad 0、列シングルトンの行を等式にした問題 261。
+    試作のとき (`=1`) は fuzz 一式・symrestart と、狙いの fuzz 3000 問 (行を等式にしたのは 788 問) がすべて bad 0。
+  - cargo test は push_checked で通した。
+- 戻すとき: `ENOMOTO_MIP_DUALEQ_CS=0` (か `off`)。
+
+## 2026-12-20: サブ MIP でも連結成分に分けて解く (`ENOMOTO_MIP_SUBCOMP` を既定で入、`=0`・`off` で前の形。利用者の判断・HEAD5 の依頼)
+
+記録: analysis/slow_coll_20261219/hsfast.md 10・11 節。`src/mip/compsplit.rs` の `try_solve`。
+- 根の RENS などのサブ問題は、固定で連結成分に分かれることがある (neos-555424 の根の RENS は 7 成分)。外側の求解は成分ごとに解く (COMPSPLIT) が、サブ MIP では分けていなかった。サブ MIP でも分ける。段 `2` (外側が成分に分かれているときの成分の中のサブ MIP も分ける、Gw2y) は既定に含めない。
+- 根拠: neos-3118745-obra は 1T・600 秒で 3 種とも解ける (前の既定は 261 で時間切れ)。neos-555343 は 600 秒で 1792800 → 1520300 (uccase8.md)。P58 (600 秒・種 1) は 1T で解けた数 49/49・秒の sgm 比 1.001、4T で 54/52・0.993。
+- 確かめ: check_default は 6 問とも基準と一致 (基準は書き直していない)。fuzz 一式 (`analysis/slow240e_20261219/fuzz_def.sh`、印なしの既定、1T・4T、`analysis/slow_coll_20261219/fuzz_subcomp/fuzz_def_summary.txt`) は bad 0。試作の形の fuzz (`fuzz_subcomp.sh`、1T・4T 15 本) も bad 0。cargo test は push_checked で通した。
+- 戻すとき: `ENOMOTO_MIP_SUBCOMP=0`。
