@@ -2185,6 +2185,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 試作 `ENOMOTO_MIP_TREEROWS` の b: プールのカットが使われずにいた後でまた使われた (LP に戻された・伝播で締めた・同じカットがまた作られた)
     /// ときの、使われずにいたプールのラウンドの数の最大 (0 = まだ見ていない)
     pub(super) tr_gmax: u32,
+    /// 試作 `ENOMOTO_MIP_TREEROWS` の b: プールの年齢を進めた回数 ([`Self::age_pool`]) と、[`Self::tr_gmax`] が最後に伸びたときのその回数 (c で使う)
+    pub(super) tr_rounds: u32,
+    pub(super) tr_g_round: u32,
     /// 試作 `ENOMOTO_MIP_TREEROWS` の b: 前の詰め直しから、使われずにいるカット (年齢が [`Self::tr_gmax`] を超えたもの) の非零を走査した数の和
     pub(super) tr_dead_work: u64,
     /// 試作 `ENOMOTO_MIP_TREEROWS` の b: 木に入った時点のカットプールの本数 (`usize::MAX` = まだ木に入っていない。b は木に入ってから効く)
@@ -9807,6 +9810,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         tr_ret: [0; 2],
         tr_removed_keys: std::collections::HashSet::new(),
         tr_gmax: 0,
+        tr_rounds: 0,
+        tr_g_round: 0,
         tr_dead_work: 0,
         tr_pool_root: usize::MAX,
         tr_stats: [0; 12],
@@ -47649,7 +47654,9 @@ fn ln_mix(h: u64, c: &BoundChange) -> u64 {
 /// `b` = 木の中では、上限を見ずにプールに入れる経路 (双対証明の CMIR など) も既定のプールの非零の上限を見て、超えたら年齢の高いカットから追い出す。
 /// プールのカットが使われずにいた後でまた使われた (LP に戻された・伝播で境界を締めた・同じカットがまた作られた) ときの、使われずにいたラウンドの
 /// 数の最大 G を覚え、使われずに G を超えたカットを「もう使われない」とみなす。その走査に費やした非零の和がプール全体の非零に達したら (詰め直しの
-/// 手間と、残して走査し続ける手間が釣り合ったら) まとめて追い出す。伝播専用の行は追い出さない
+/// 手間と、残して走査し続ける手間が釣り合ったら) まとめて追い出す。伝播専用の行は追い出さない。
+/// c (b と組で使う): G は木に入ってから経ったラウンドより長くは測れない (打ち切られた観測) ので、G が最後に伸びてから G を超えるラウンドの
+/// あいだ伸びずにいるまで年齢で追い出さない (fuzz_symrestart の種 44: 序盤の小さい G でプールを削ると、プールでの伝播の効き目が下がって切られる。k16x240b.md 6 節)
 pub(super) fn treerows_has(c: char) -> bool {
     env_str!("ENOMOTO_MIP_TREEROWS").is_some_and(|v| v.contains(c))
 }
