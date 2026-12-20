@@ -128,4 +128,4 @@
   - `SUBMIP_BASIS`・`SUBMIP_PC`・`SUBMIP_HS_DROP`・`SUBMIP_R0` (heuristics.rs の `solve_submip_problem`)
   - `ROOT_SUBMIP_CTL` (打ち切り値・成果連動など)
 - 次: これを 1 つずつ切って、11169 に届く形を探す。
-- 確かめ: `fuzz_subcomp.sh` を `SUBCOMP=2` で 1T・4T 回している (台本に `SUBCOMP=<段>` を足した。ログは `logs2/`)。
+- 確かめ: `fuzz_subcomp.sh` を `SUBCOMP=2` で 1T・4T 回し、15 本ずつ全部誤答 0 (`fuzz_subcomp/fuzz_summary.txt` の末尾。台本に `SUBCOMP=<段>` を足した、ログは `logs2/`)。
