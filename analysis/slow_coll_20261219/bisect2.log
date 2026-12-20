@@ -1,0 +1,24 @@
+# bad: [749d489623286e72bb922ce539da149497e383bc] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+# good: [f281fa7b86022e53d89a3f1a316e4d2fa00ee90c] ENUM_ADAPT=1st と NODEROWS_ADAPT=r0k23p (+ NRA_SHARE=1) を既定にした (analysis/base1_20261128)
+git bisect start '--first-parent' '749d48962' 'f281fa7b86'
+# bad: [bb262246d1f08827796dd76386b9df975a3dd9ea] 仕上げの片付けの一本化 (FINCLEAN) とカットの締め直し (GCUTTIGHT) の試作、どちらも既定は切
+git bisect bad bb262246d1f08827796dd76386b9df975a3dd9ea
+# bad: [1c05b0f10be8e0fd3d8864a06f374e9563c38ddf] PRELCG: 切り分けの途中の結果 (計測中)
+git bisect bad 1c05b0f10be8e0fd3d8864a06f374e9563c38ddf
+# bad: [86e7d23778126f20ffdf5230707f9a854f1acd23] candabl: 密な QR のメモリ事前確認をパッチとして保管 (比べの後にビルド・試験してから本体へ入れる)
+git bisect bad 86e7d23778126f20ffdf5230707f9a854f1acd23
+# bad: [248891bd062b52bba6051157b0c2e5fd5ac78f99] 写しの数をメモリの上限に収まる数に抑える ENOMOTO_MIP_MEMGUARD と、遅い LP では毎反復期限を見る ENOMOTO_MIP_DL_SLOW を既定に (bohle・rail02・kasavu の OOM と時間の越え、analysis/hang_20261129 の 8 節)
+git bisect bad 248891bd062b52bba6051157b0c2e5fd5ac78f99
+# good: [cf16eb33b1a9631aa27e70c2b94564d10d3d3cce] Merge remote-tracking branch 'origin/ccr-1beed81b-ex0uhq' into ccr-1beed81b-ex0uhq
+git bisect good cf16eb33b1a9631aa27e70c2b94564d10d3d3cce
+# bad: [fc4cac410101867e6ff26c1bc3c1dfc89ee7b211] heurfp s2: 越えた回の回し直しの途中の結果
+git bisect bad fc4cac410101867e6ff26c1bc3c1dfc89ee7b211
+# bad: [1d8a7746bccf62c63a7438a5d492be6c8e8bec1e] heurfp 240 問の計測: 分担 5 を終える (160/160)
+git bisect bad 1d8a7746bccf62c63a7438a5d492be6c8e8bec1e
+# good: [75c532701a63e561dd80072120456f2e52665328] heurfp 240 問の計測: 分担 5 の途中結果 (93/160)
+git bisect good 75c532701a63e561dd80072120456f2e52665328
+# good: [6e4709f391c0a715df0866809a3bf2f0a1182ec3] heurfp 240 問の計測: 分担 5 の途中結果 (104/160)
+git bisect good 6e4709f391c0a715df0866809a3bf2f0a1182ec3
+# bad: [edffe61c4751e9b477f219f180ed0840962c48fe] Merge remote-tracking branch 'origin/ccr-1beed81b-ex0uhq' into ccr-1beed81b-ex0uhq
+git bisect bad edffe61c4751e9b477f219f180ed0840962c48fe
+# first bad commit: [edffe61c4751e9b477f219f180ed0840962c48fe] Merge remote-tracking branch 'origin/ccr-1beed81b-ex0uhq' into ccr-1beed81b-ex0uhq
