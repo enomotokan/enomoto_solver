@@ -123,6 +123,9 @@ pub struct MipParams {
     pub seed: u64,
     /// 元の問題の空間で暫定解を確かめる鎖の番号 ([`super::origchk`]、0 なら確かめない)。外側の求解で振り、再スタート・スレッドへは写しで渡る
     pub chain_id: u64,
+    /// 試作 `ENOMOTO_MIP_SUBOUTER` (既定は切、analysis/slow_coll_20261219/hsfast.md の 12 節): 外側の根の RENS・RINS のサブ MIP を、
+    /// `submip` を偽にして外側の求解と同じ形で解いているか。成果連動の打ち切り ([`ROOT_SUBMIP_CTL`]) はこの印でも受け取る
+    pub sub_outer: bool,
 }
 
 /// 種の既定値: 環境変数 `ENOMOTO_T_MIP_SEED` (計測の台本用) の値、なければ 0
@@ -151,6 +154,7 @@ impl MipParams {
             tl_base: f64::NAN,
             seed,
             chain_id: 0,
+            sub_outer: false,
         }
     }
 
@@ -466,7 +470,7 @@ fn light_root_heur(name: &str) -> bool {
 
 impl Default for MipParams {
     fn default() -> Self {
-        MipParams { time_limit: f64::INFINITY, node_limit: u64::MAX, rel_gap: 0.0, abs_gap: 0.0, verbose: false, submip: false, cutoff: f64::INFINITY, restarts: 0, skip_heurs: 0, threads: 1, distinguish: false, fc_submip: false, tl_base: f64::NAN, seed: default_seed(), chain_id: 0 }
+        MipParams { time_limit: f64::INFINITY, node_limit: u64::MAX, rel_gap: 0.0, abs_gap: 0.0, verbose: false, submip: false, cutoff: f64::INFINITY, restarts: 0, skip_heurs: 0, threads: 1, distinguish: false, fc_submip: false, tl_base: f64::NAN, seed: default_seed(), chain_id: 0, sub_outer: false }
     }
 }
 
@@ -9448,7 +9452,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         subcap_t1: None,
         subcap_leaves0: None,
         subcap_deferred: std::collections::VecDeque::new(),
-        root_submip: if params.submip { ROOT_SUBMIP_CTL.with(|c| c.borrow_mut().take()) } else { None },
+        root_submip: if params.submip || params.sub_outer { ROOT_SUBMIP_CTL.with(|c| c.borrow_mut().take()) } else { None },
         last_improve_node: None,
         submip_basis: None,
         submip_pc: None,
