@@ -1,0 +1,33 @@
+diff --git a/src/mip/mod.rs b/src/mip/mod.rs
+index 0b3429524..d617a5160 100644
+--- a/src/mip/mod.rs
++++ b/src/mip/mod.rs
+@@ -4575,7 +4575,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
+             if sms::sms_has('p') && !params.submip && params.restarts > 0 && params.verbose {
+                 eprintln!("MIP: SMS: skipped after the restart (the position rows of the earlier solve are carried over)");
+             }
+-            let prob = if sms::sms_has('p') && !params.submip && params.restarts == 0 {
++            let prob = if sms::sms_has('p') && !params.submip && (params.restarts == 0 || std::env::var("PIGSMS").is_ok()) {
+                 let mut q = prob;
+                 let mc = sms::detect(&q);
+                 let k = sms::add_pos_rows(&mut q, &mc);
+@@ -8776,6 +8776,7 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
+         0
+     };
+     let fixed = (0..n).filter(|&j| pre.lb[j] == pre.ub[j]).count();
++    if std::env::var("PIGDBG").is_ok() { for st in pre.postsolve_log.iter().take(3) { let k = match st { crate::presolve::PostsolveStep::Sub(s) => format!("Sub {}", s.var), crate::presolve::PostsolveStep::ParallelCol(s) => format!("Par {}", s.var), crate::presolve::PostsolveStep::Forcing(f) => format!("Forcing {}", f.var), crate::presolve::PostsolveStep::Slack(s) => format!("Slack {}", s.var) }; eprintln!("PIGDBG post {k}"); } }
+     if verbose {
+         let nnz0 = p.nnz;
+         let nnz1: usize = rows.iter().map(|r| r.len()).sum();
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index 6623e5301..5ec173ebd 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -25192,6 +25192,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             }
+         }
+         let mut ok = !d.infeasible && d.propagate(p);
++        if std::env::var("PIGDBG").is_ok() { eprintln!("PIGDBG {tag}: u {u} obj {:?}", obj.iter().map(|&(j,c)| (j,c,p.is_int[j],d.lo[j],d.up[j])).collect::<Vec<_>>()); }
+         let mut obj_tight = 0usize;
+         for _ in 0..tunable!("ENOMOTO_T_MIP_HO2_GOBJ_PASSES", 5usize, usize) {
+             if !ok {
