@@ -2190,6 +2190,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             select_cuts(cands, nmax, p)
         };
         self.sep.tls.probe_clique_rows += chosen.iter().chain(forced_r.iter()).filter(|c| c.src & !sepprof::SRC_FACE == sepprof::SRC_CLIQUE).count();
+        // 診断 `ENOMOTO_MIP_DEBUG_CUTSEL_PROBE` (analysis/lpstrong_20261218 の 10 節): 比べの各ラウンドで選んだカットの出どころ・非零・効き
+        if env_str!("ENOMOTO_MIP_DEBUG_CUTSEL_PROBE").is_some() {
+            let d: Vec<String> = chosen.iter().chain(forced_r.iter()).map(|c| format!("src {} nnz {} eff {:.3e}", c.src, c.coefs.len(), c.efficacy)).collect();
+            eprintln!("MIP: CUTSEL_PROBE_DIAG: pool {pool} round {r}: obj {:.6e} chosen {}: [{}]", self.lp.objective(), d.len(), d.join("; "));
+        }
         let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = chosen.iter().chain(forced_r.iter()).map(|c| (c.coefs.clone(), f64::NEG_INFINITY, c.rhs)).collect();
         if rows.is_empty() {
             run.done = true;
@@ -2223,6 +2228,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return;
         }
         run.gain = self.lp.objective() - run.obj0;
+        if env_str!("ENOMOTO_MIP_DEBUG_CUTSEL_PROBE").is_some() {
+            eprintln!("MIP: CUTSEL_PROBE_DIAG: pool {} round {r}: after LP obj {:.6e} gain {:.4e} iters {}", run.pool, self.lp.objective(), run.gain, self.lp.total_iterations() - run.it_r0);
+        }
         let el = if run.td_c { run.w_side } else if run.tk_c { (crate::ticks::total() - run.tk0) * 1e-9 } else { run.t0.elapsed().as_secs_f64() };
         run.hist.push((run.gain, el));
         run.nadd_hist.push(run.nadd);
@@ -3569,6 +3577,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         eprintln!("DET_DIAG ticks after the cut selection probe: {:?}", crate::ticks::raw());
                     }
                 }
+                // 診断 `ENOMOTO_MIP_DEBUG_CUTSEL_FORCE=pool|default` (analysis/lpstrong_20261218 の 10 節): 比べの結果に代えて選び方を決める (切り分け用)
+                let pick_pool = match env_str!("ENOMOTO_MIP_DEBUG_CUTSEL_FORCE") {
+                    Some("pool") => true,
+                    Some("default") => false,
+                    _ => pick_pool,
+                };
                 CUT_PROBE_CHOICE.store(if pick_pool { 2 } else { 1 }, std::sync::atomic::Ordering::Relaxed);
                 if td_c && self.params.verbose {
                     eprintln!("MIP: TIMEDEP c: probe work {:.3} of budget {:.1} (root LP {} iters)", self.sep.tls.probe_work.1, self.sep.tls.probe_work.2, self.root_lp_iters);
