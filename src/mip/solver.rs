@@ -558,6 +558,26 @@ mod bound_step_tests {
         assert!((h.limit(0.8) - 0.4).abs() < 1e-3);
     }
 
+    /// `ENOMOTO_MIP_OBJRAT` (2026-12-20 から既定): 区間の中で分母の最も小さい有理数 (neos-957143 の係数の丸め)。
+    #[test]
+    fn simplest_rational_cases() {
+        use super::simplest_rational;
+        // 0.0022222222 ± 0.5e-10 → 1/450、0.0066666667 → 1/150、0.0111111111 → 1/90
+        let r = |num: i128, k: u32| {
+            let d = 2 * 10i128.pow(k);
+            simplest_rational(2 * num - 1, d, 2 * num + 1, d).unwrap()
+        };
+        assert_eq!(r(22222222, 10), (1, 450));
+        assert_eq!(r(66666667, 10), (1, 150));
+        assert_eq!(r(111111111, 10), (1, 90));
+        // 整数・ちょうどの 10 進数はそのまま、丸めの粗い 0.3 は 1/3 (区間 [0.25, 0.35])
+        assert_eq!(r(1, 0), (1, 1));
+        assert_eq!(r(7, 0), (7, 1));
+        assert_eq!(r(25, 1), (5, 2));
+        assert_eq!(r(3, 1), (1, 3));
+        assert_eq!(r(125, 3), (1, 8));
+    }
+
     /// `ENOMOTO_MIP_BOUND_STEP`: 下界の格子の点への切り上げ。
     #[test]
     fn round_lb_to_step_cases() {
@@ -4928,6 +4948,34 @@ fn qreprune_on() -> bool {
 /// 目的の係数の刻みが表 (1〜1000 倍) で見つからなければ 10 進表記の形で探す ([`super::problem`] の `step_of_coefs`)
 pub(super) fn objstep_dec() -> bool {
     env_def!("ENOMOTO_MIP_OBJSTEP_DEC", "1").is_some()
+}
+
+/// `ENOMOTO_MIP_OBJRAT` (2026-12-20 に利用者の判断で既定化、`=0`・`off` で前の形。根拠は analysis/slow_coll_20261219/README.md の 5 節。
+/// HEAD5 の依頼・利用者の承認で試作): 目的の係数を丸めた有理数と
+/// その誤差に分けて刻みを取る ([`ObjLat::of_rational`])。`ENOMOTO_MIP_OBJINT` の `c` ([`ObjLat::of`]) の中で使う
+pub(super) fn objrat_on() -> bool {
+    env_def!("ENOMOTO_MIP_OBJRAT", "1").is_some_and(|v| !v.is_empty())
+}
+
+/// 閉区間 `[n1 / d1, n2 / d2]` (正の値、`n1 / d1 <= n2 / d2`) にある、分母の最も小さい有理数 `(分子, 分母)` (連分数の形)。
+/// 桁あふれ・正でない入力は `None`
+pub(super) fn simplest_rational(n1: i128, d1: i128, n2: i128, d2: i128) -> Option<(i128, i128)> {
+    if n1 < 0 || d1 <= 0 || n2 <= 0 || d2 <= 0 {
+        return None;
+    }
+    let f = n1 / d1;
+    let r1 = n1 - f * d1;
+    if r1 == 0 {
+        return Some((f, 1));
+    }
+    // 区間に整数 f + 1 があれば、それ
+    if (f + 1).checked_mul(d2)? <= n2 {
+        return Some((f + 1, 1));
+    }
+    // 両端とも (f, f + 1) にある: x = f + 1 / y、y は [d2 / r2, d1 / r1]
+    let r2 = n2 - f.checked_mul(d2)?;
+    let (p, q) = simplest_rational(d2, r2, d1, r1)?;
+    Some((f.checked_mul(p)?.checked_add(q)?, p))
 }
 
 /// `ENOMOTO_MIP_WAITPRUNE` (2026-12-04 に既定化、`0`・`off` で切る。analysis/deep_triptim1_20261203 の 6 節、candp2_20261203): 木を分け合う主が待つ間に、ほかのスレッドの
@@ -46274,6 +46322,21 @@ pub(super) struct ObjLat {
 impl ObjLat {
     /// 境界 `(lo, up)` での範囲。整数部の費用がない・連続部に無限の境界がある・幅が刻み以上なら `None`
     pub(super) fn of(p: &MipProblem, int_mask: &[bool], lo: &[f64], up: &[f64]) -> Option<ObjLat> {
+        let exact = Self::of_exact(p, int_mask, lo, up);
+        // `ENOMOTO_MIP_OBJRAT` (2026-12-20 から既定) ([`objrat_on`]): 係数を丸めた有理数とその誤差に分けた形 ([`Self::of_rational`]) の刻みが、
+        // 係数そのままの刻みより粗いときだけ置き換える
+        if objrat_on() {
+            if let Some(r) = Self::of_rational(p, int_mask, lo, up) {
+                if exact.is_none_or(|e| r.s > e.s * (1.0 + 1e-9)) {
+                    return Some(r);
+                }
+            }
+        }
+        exact
+    }
+
+    /// [`Self::of`] の係数そのままの形 (`ENOMOTO_MIP_OBJRAT` の前からの形)
+    fn of_exact(p: &MipProblem, int_mask: &[bool], lo: &[f64], up: &[f64]) -> Option<ObjLat> {
         let (mut coefs, mut base, mut m, mut mm) = (Vec::new(), p.offset, 0.0f64, 0.0f64);
         for j in 0..p.n {
             let c = p.cost[j];
@@ -46299,6 +46362,69 @@ impl ObjLat {
         let slack = 1e-9 * (m.abs() + mm.abs() + base.abs() + 1.0);
         let mm = mm + slack;
         (mm - m + slack < s * (1.0 - 1e-6)).then_some(ObjLat { s, base, m, mm })
+    }
+
+    /// `ENOMOTO_MIP_OBJRAT` (2026-12-20 から既定) の形 (analysis/slow_coll_20261219): 整数部の係数 `c_j` を、10 進表記の桁の丸めの内 (小数部 `k` 桁なら
+    /// `|c_j - q_j| <= 0.5 × 10^-k`、桁は 15 桁に丸めて数える) で分母の最も小さい有理数 `q_j` と、誤差 `e_j = c_j - q_j` に分ける。`Σ q_j x_j` は刻み
+    /// `s = gcd(分子) / lcm(分母)` の格子に乗り、`Σ e_j x_j` は列の境界から `[m, mm]` に収まる。neos-957143 の 0.0022222222 は 1/450、
+    /// 0.0066666667 は 3/450、0.0111111111 は 1/90 になり、刻み 1/450、幅は約 1e-9 (係数そのままの刻みは 1e-10)。
+    /// 費用のある連続列 (固定でない) があれば使わない (今の形の刻みのまま)。整数部の列に無限の境界がある・誤差の幅が刻みの半分以上なら `None`。
+    /// 幅を入れた範囲で刈り込み・切り上げるので、誤差を捨ててはいない (書き出す目的値は元の係数で計算したまま)
+    fn of_rational(p: &MipProblem, int_mask: &[bool], lo: &[f64], up: &[f64]) -> Option<ObjLat> {
+        let (mut base, mut m, mut mm) = (p.offset, 0.0f64, 0.0f64);
+        let mut fr: Vec<(i128, i128)> = Vec::new();
+        for j in 0..p.n {
+            let c = p.cost[j];
+            if c == 0.0 {
+                continue;
+            }
+            if lo[j] == up[j] {
+                base += c * lo[j];
+                continue;
+            }
+            if !int_mask[j] || !lo[j].is_finite() || !up[j].is_finite() {
+                return None;
+            }
+            // 桁は f64 の 10 進の有効桁 (`f64::DIGITS` = 15) で丸めた値の最短の 10 進表記で数える (前処理の足し引きで 0.20512820000000002
+            // のように末尾に付く誤差で、桁が 17 になって許される誤差が消えないように)。誤差 e_j は丸める前の c_j で計算する
+            let c15: f64 = format!("{:.*e}", f64::DIGITS as usize - 1, c.abs()).parse().ok()?;
+            let (num, k) = super::problem::decimal_parts(c15)?;
+            // 区間 [(2 num - 1) / (2 10^k), (2 num + 1) / (2 10^k)] で分母の最も小さい有理数
+            let d = 2i128.checked_mul(10i128.checked_pow(k)?)?;
+            let (a, b) = simplest_rational(2 * num - 1, d, 2 * num + 1, d)?;
+            let q = if c < 0.0 { -(a as f64) / b as f64 } else { a as f64 / b as f64 };
+            let e = c - q;
+            let (x, y) = (e * lo[j], e * up[j]);
+            m += x.min(y);
+            mm += x.max(y);
+            fr.push((if c < 0.0 { -a } else { a }, b));
+        }
+        if fr.is_empty() {
+            return None;
+        }
+        let gcd = |mut x: i128, mut y: i128| {
+            (x, y) = (x.abs(), y.abs());
+            while y != 0 {
+                (x, y) = (y, x % y);
+            }
+            x
+        };
+        let mut l: i128 = 1;
+        for &(_, b) in &fr {
+            l = (l / gcd(l, b)).checked_mul(b)?;
+        }
+        let mut g: i128 = 0;
+        for &(a, b) in &fr {
+            g = gcd(g, a.checked_mul(l / b)?);
+        }
+        if g <= 0 {
+            return None;
+        }
+        let s = g as f64 / l as f64;
+        // 余裕は [`Self::of_exact`] と同じ形。幅 (余裕込み) が刻みの半分より小さいときだけ使う
+        let slack = 1e-9 * (m.abs() + mm.abs() + base.abs() + 1.0);
+        let mm = mm + slack;
+        (s.is_finite() && s > 0.0 && mm - m + slack < 0.5 * s).then_some(ObjLat { s, base, m, mm })
     }
 
     /// 刻みだけの格子 `offset + k s` で表せるか (連続部に幅がなく、`base + m` が格子の点)
