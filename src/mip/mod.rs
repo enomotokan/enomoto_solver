@@ -124,6 +124,8 @@ pub(crate) mod adapt;
 pub(crate) mod rlppu;
 pub(crate) mod lcgzero;
 pub(crate) mod proprow;
+// 試作 `ENOMOTO_MIP_PROPB` (既定は切): 書き換える前の行・符号のそろう組み合わせの行を伝播専用の行として木と LCG に足す
+pub(crate) mod propb;
 pub(crate) mod trgain;
 pub(crate) mod cutmix;
 pub(crate) mod mcf;
@@ -763,6 +765,9 @@ pub(crate) fn record_incumbent(z: f64) {
 /// 成分分解の前に作られたものの値は全体の値なので、成分の表を通さずにそのまま記録する。今までは今の成分の値として表に入り、
 /// 全体の値が二重に足されて最適値より良い値が記録された (mzzv42z の 4T、analysis/mzzv42z_inc_20261219)
 pub(crate) fn record_incumbent_from(ctx: u64, z: f64) {
+    if ctx == INC_CTX_SUB {
+        return;
+    }
     let Some(g) = whole_value(ctx, z) else { return };
     let Ok(mut s) = RUN_STATS.lock() else { return };
     let t = s.t0.map_or(0.0, |t0| t0.elapsed().as_secs_f64());
@@ -817,7 +822,21 @@ static COMP_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::ne
 
 /// 暫定解の記録の今の文脈: 成分分解の中ならその表の世代、外なら 0 ([`record_incumbent_from`] に添える)
 pub(crate) fn inc_ctx() -> u64 {
+    // 試作 `ENOMOTO_MIP_SUBOUTER` (analysis/slow_coll_20261219/hsfast.md の 12 節): 外側の形で解くサブ MIP (`submip` が偽) の中の値は
+    // サブ問題の値なので記録しない ([`INC_CTX_SUB`])。中で作られたスレッドも、作られたときのこの文脈で外れる
+    if in_submip() {
+        return INC_CTX_SUB;
+    }
     INC_TRACE.lock().ok().and_then(|s| s.comp.as_ref().map(|c| c.gen)).unwrap_or(0)
+}
+
+/// [`inc_ctx`] の、サブ MIP の中の文脈 ([`record_incumbent_from`] は記録しない)
+const INC_CTX_SUB: u64 = u64::MAX;
+
+/// 試作 `ENOMOTO_MIP_SUBOUTER` が入っていて、サブ MIP の中か ([`record_root_bound`]・[`record_root_lp`]・[`record_root_heur_start`] は
+/// 記録しない。`submip` が偽のサブ MIP も入れ子の深さで外す)。試作が切なら今までどおり (既定の記録は変えない)
+fn in_submip() -> bool {
+    heuristics::subouter_on() && heuristics::SUBMIP_DEPTH.with(|d| d.get()) > 0
 }
 
 pub(crate) static INC_TRACE: std::sync::Mutex<IncTrace> = std::sync::Mutex::new(IncTrace { best: f64::INFINITY, comp: None });
@@ -949,6 +968,9 @@ pub(crate) fn outer_elapsed() -> Option<f64> {
 
 /// 最初の根のヒューリスティクスを始めた時刻を記録する (2 回目以降は何もしない)。
 pub(crate) fn record_root_heur_start() {
+    if in_submip() {
+        return;
+    }
     if let Ok(mut s) = RUN_STATS.lock() {
         if s.root_heur_t.is_none() {
             s.root_heur_t = s.t0.map(|t0| t0.elapsed().as_secs_f64());
@@ -968,6 +990,9 @@ pub(crate) fn root_submip_ref_secs() -> Option<f64> {
 /// min(暫定解の目的値, その LP の値) なので、ここで切り詰める
 /// 最初の根の LP の目的値 `z` と秒 `secs` を記録する ([`RunStats::root_lp`]、最初の 1 回だけ)
 pub(crate) fn record_root_lp(z: f64, secs: f64) {
+    if in_submip() {
+        return;
+    }
     if comp_root_record(|c, k| {
         c.root_lp[k].get_or_insert((z, secs));
     }) {
@@ -981,6 +1006,9 @@ pub(crate) fn record_root_lp(z: f64, secs: f64) {
 }
 
 pub(crate) fn record_root_bound(z: f64) {
+    if in_submip() {
+        return;
+    }
     let cb = comp_best_cur();
     let clamp = env_str!("ENOMOTO_MIP_ROOT_BOUND_CLAMP").is_none_or(|v| v != "0");
     if let Some(best) = cb {
@@ -3171,7 +3199,8 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     // 試作 `HYBRID` の `e` ([`sideflow`]): サブ MIP (前処理の中の VB01 など) の中では、1 スレッドの副の流れの呼び口を止める
     // (サブ MIP の時間の上限を副の流れが食い、VB01 が解に届かなくなる。README 20 節)
     let _ys = params.submip.then(crate::cancel::suspend_yield);
-    let outer = !params.submip && params.restarts == 0;
+    // 試作 `ENOMOTO_MIP_SUBOUTER` の外側の形のサブ MIP (`sub_outer`) も一番外の求解ではない (共有の状態を戻さない。hsfast.md の 12 節)
+    let outer = !params.submip && !params.sub_outer && params.restarts == 0;
     // `ENOMOTO_MIP_SUBB_SYM` (試作、既定では使わない): サブ MIP の求解の間は外側の対称性の表を退避し、サブ MIP が自分で検出した表を使う
     // (終わりに外側の表を戻す。[`subb::SymScope`])
     let _subb_sym = (params.submip && params.restarts == 0 && subb::sym_on()).then(subb::SymScope::enter);
@@ -3641,7 +3670,7 @@ pub(crate) fn rows_fingerprint(rows: &[Vec<(usize, f64)>]) -> u64 {
 /// 受け渡し (PRELCG・SCCEQ) を立てる所は、これで守る。子は別のスレッドで根だけ解いて一時停止したまま戻らないことがあり、立てると
 /// 止める所を通らずに溜まる (analysis/clsimp_20261207 の 6 節、analysis/unify_20261208 の 5 節)
 fn outer_solve(params: &MipParams) -> bool {
-    !params.submip && !compsplit::in_child()
+    !params.submip && !params.sub_outer && !compsplit::in_child()
 }
 
 /// 外側の最初の求解か (再スタートの後の求解でもない)
@@ -3651,7 +3680,7 @@ fn outer_first(params: &MipParams) -> bool {
 
 fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) -> solver::MipResult {
     wc_mark("before the solve", params.submip);
-    // 試作 `ENOMOTO_MIP_OBJCLQ` ([`objclq`]): 再スタートの後の求解では、打ち切り値でクリークを使う目的の伝播をかけ、覆いの行を
+    // `ENOMOTO_MIP_OBJCLQ` (2026-12-20 から既定) ([`objclq`]): 再スタートの後の求解では、打ち切り値でクリークを使う目的の伝播をかけ、覆いの行を
     // 「1 本以上」に締めて固定を入れてから前処理に渡す
     let objclq_q;
     let p = if objclq::on() && !params.submip && params.restarts > 0 && !compsplit::in_child() {
@@ -3665,7 +3694,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     } else {
         p
     };
-    if objclq::on() && !params.submip && !compsplit::in_child() {
+    if objclq::on() && !params.submip && !params.sub_outer && !compsplit::in_child() {
         objclq::reset();
     }
     if outer_first(&params) {
@@ -4279,7 +4308,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     // 空間に戻して外側の答えの候補と打ち切り値にする (下の `tpre_orig`。neos-4532248-waihi 1T: PRECHAIN L の FJ + Local-MIP が 7 秒で 102.2 を
     // 見つけたが、後の前処理で外れて捨てられ、前処理の LCG の 643.2 が開始解になり、600 秒で 628.2 を返していた。analysis/lockfill_20261213 7 節)
     let mut prechain_orig: Option<Vec<f64>> = None;
-    // 試作 `ENOMOTO_MIP_PRE1T_INFFIRST=p` ([`prechain::pre1t_at_presolve_end`]): 1 スレッドの FJ を前処理の後に回す
+    // `ENOMOTO_MIP_PRE1T_INFFIRST=p` (2026-12-20 から既定、[`prechain::pre1t_at_presolve_end`]): 1 スレッドの FJ を前処理の後に回す
     if let Some(Presolved::Reduced { prob, .. }) = &presolved {
         if hnf_subst_map.is_empty() && outer_solve(&params) {
             prechain::pre1t_at_presolve_end(prob);
@@ -4596,7 +4625,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             // `ENOMOTO_MIP_SMS` の `p` (既定、[`sms`]、analysis/deep_murg_20261203): 単一機械スケジューリングの位置の行を足す (検出されなければ何もしない)
             // 根の再スタートの後の求解では足さない: 前の求解で足した行は再スタートの問題に残っていて、再スタートの後の前処理で形が変わる
             // (係数の強化など) ので、同じ行と分からずに重ねて足していた (timtab1)
-            // 試作 `ENOMOTO_MIP_SMSRESTART` ([`sms::restart_on`]): 最初の求解で機械が 0 台なら、再スタートの後の問題で検出をやり直す
+            // `ENOMOTO_MIP_SMSRESTART` (2026-12-20 から既定) ([`sms::restart_on`]): 最初の求解で機械が 0 台なら、再スタートの後の問題で検出をやり直す
             let sms_redo = sms::sms_has('p') && !params.submip && params.restarts > 0 && sms::restart_on() && !compsplit::in_child() && sms::none_found(params.chain_id);
             if sms::sms_has('p') && !params.submip && params.restarts > 0 && !sms_redo && params.verbose {
                 eprintln!("MIP: SMS: skipped after the restart (the position rows of the earlier solve are carried over)");
