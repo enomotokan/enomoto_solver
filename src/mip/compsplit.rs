@@ -21,6 +21,8 @@ use super::solver::{MipParams, MipResult, MipStatus};
 thread_local! {
     /// 成分の求解の中か (中では分け直さない)
     static IN_CHILD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// 成分の求解に入ったときのサブ MIP の入れ子の深さ (`ENOMOTO_MIP_SUBCOMP=2` が見る、[`child_at_this_depth`])
+    static CHILD_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(u32::MAX) };
     /// 成分分解をした外側の求解の期限 ([`try_solve`] の始めの時刻 + 残りの時間)。成分の求解の中では、期限を厳密に守る部品
     /// (`ENOMOTO_MIP_DLSTRICT`) はこちらを見る ([`dl_override`])
     static HARD_DL: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
@@ -73,18 +75,26 @@ impl Drop for HardScope {
     }
 }
 
-/// 成分の求解の間だけ [`IN_CHILD`] を立てる
-struct ChildScope(bool);
+/// 成分の求解の中で、しかもサブ MIP の入れ子の深さが成分の求解に入ったときと同じか (成分の求解そのもの。
+/// その中のサブ MIP なら偽)
+fn child_at_this_depth() -> bool {
+    in_child() && CHILD_DEPTH.with(|d| d.get()) == super::heuristics::SUBMIP_DEPTH.with(|d| d.get())
+}
+
+/// 成分の求解の間だけ [`IN_CHILD`] を立てる (入ったときのサブ MIP の入れ子の深さ [`CHILD_DEPTH`] も覚える)
+struct ChildScope(bool, u32);
 
 impl ChildScope {
     fn enter() -> Self {
-        ChildScope(IN_CHILD.with(|f| f.replace(true)))
+        let depth = super::heuristics::SUBMIP_DEPTH.with(|d| d.get());
+        ChildScope(IN_CHILD.with(|f| f.replace(true)), CHILD_DEPTH.with(|d| d.replace(depth)))
     }
 }
 
 impl Drop for ChildScope {
     fn drop(&mut self) {
         IN_CHILD.with(|f| f.set(self.0));
+        CHILD_DEPTH.with(|d| d.set(self.1));
     }
 }
 
@@ -317,7 +327,11 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
     // 試作 `ENOMOTO_MIP_SUBCOMP` (既定は切、analysis/slow_coll_20261219/hsfast.md の 10 節): サブ MIP でも成分に分けて解く
     // (neos-555424 の根の RENS のサブ問題は固定で 7 成分に分かれ、外側の求解なら成分ごとに 7.6 秒で最適、サブ MIP では 500 ノードで解なし)
     let sub_ok = params.submip && env_str!("ENOMOTO_MIP_SUBCOMP").is_some_and(|v| v != "0");
-    if !on() || in_child() || (params.submip && !sub_ok) || params.restarts > 0 {
+    // `ENOMOTO_MIP_SUBCOMP=2` (試作): 外側の問題そのものが成分に分かれて解かれているとき (uccase8 など) も、その成分の中の
+    // サブ MIP を分ける (`1` は成分の求解の中のサブ MIP では分けない)。止めるのは成分の求解そのもの (入れ子の深さが同じ) だけ
+    let sub_in_child = sub_ok && env_str!("ENOMOTO_MIP_SUBCOMP").is_some_and(|v| v == "2");
+    let blocked_by_child = if sub_in_child { child_at_this_depth() } else { in_child() };
+    if !on() || blocked_by_child || (params.submip && !sub_ok) || params.restarts > 0 {
         return None;
     }
     let t0 = std::time::Instant::now();
