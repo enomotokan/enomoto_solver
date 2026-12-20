@@ -1,0 +1,82 @@
+Running HiGHS 1.16.1 (git hash: ae2dc9e): Copyright (c) 2026 under MIT licence terms
+Includes third-party software components, see THIRD_PARTY_NOTICES.md for full details
+ERROR:   File u34/umts_pre_0.mps not found
+LP has 0 rows; 0 cols; 0 nonzeros
+Model status        : Empty
+HiGHS run time      :          0.00
+Running HiGHS 1.16.1 (git hash: ae2dc9e): Copyright (c) 2026 under MIT licence terms
+Includes third-party software components, see THIRD_PARTY_NOTICES.md for full details
+MIP umts_pre_0 has 1761 rows; 2947 cols; 13431 nonzeros; 2874 integer variables (1516 binary)
+Coefficient ranges:
+  Matrix  [1e+00, 3e+03]
+  Cost    [1e+00, 1e+06]
+  Bound   [1e+00, 3e+03] (continuous)
+  Bound   [1e+00, 3e+02] (non-continuous)
+  RHS     [1e+00, 6e+02]
+WARNING: Problem has some excessively large costs
+WARNING:    Consider scaling the objective by 1e-1, or setting the user_objective_scale option to -1
+WARNING: Problem is badly scaled, which may compromise the speed, accuracy and reliability of solvers in HiGHS
+
+Presolve is switched off
+Objective function is integral with scale 1
+
+Solving MIP model with:
+   1761 rows
+   2947 cols (1516 binary, 66 integer, 0 implied int., 66 continuous, 1299 domain fixed)
+   13431 nonzeros
+   Thread count: 4 available cores, 4 logical processors, using up to 1 workers across 1 threads.
+
+Src: B => Branching; C => Central rounding; F => Feasibility pump; H => Heuristic;
+     I => Shifting; J => Feasibility jump; L => Sub-MIP; P => Empty MIP; R => Randomized rounding;
+     S => Solve LP; T => Evaluate node; U => Unbounded; X => User solution; Y => HiGHS solution;
+     Z => ZI Round; l => Trivial lower; p => Trivial point; u => Trivial upper; z => Trivial zero
+
+        Nodes      |    B&B Tree     |            Objective Bounds              |  Dynamic Constraints |       Work      
+Src  Proc. InQueue |  Leaves   Expl. | BestBound       BestSol              Gap |   Cuts   InLp Confl. | LpIters     Time
+
+         0       0         0   0.00%   1460426         inf                  inf        0      0      0         0     0.1s
+         0       0         0   0.00%   29129565.16134  inf                  inf        0      0      8      1143     0.1s
+ R       0       0         0   0.00%   29991144.93571  37161966          19.30%      718     24     22      1260     0.5s
+ C       0       0         0   0.00%   29991493.95884  36472260          17.77%      855     29     22      1308     0.6s
+ L       0       0         0   0.00%   29997775.52654  32100933           6.55%     1284     68     22      1789     2.0s
+ L       0       0         0   0.00%   29997775.52654  30787231           2.56%     1284     68     22      3343     2.6s
+
+Symmetry detection completed in 0.0s
+No symmetry present
+
+ L       0       0         0   0.00%   29997776.40064  30721665           2.36%     1304     29     22      4944     3.7s
+        85       0         2   0.00%   29997776.40064  30721665           2.36%     1307     29    222     33195     8.7s
+ L     203      49        11   0.00%   29999294.42609  30189559           0.63%     1429     95    617     41325    13.6s
+ L     305     134        18   0.01%   29999294.42609  30186699           0.62%     1278     38    743     48080    14.8s
+ L     439     194        47   0.03%   29999294.42609  30180467           0.60%     1491     63   1135     53566    16.1s
+ L     540     120        77   0.05%   29999294.42609  30139688           0.47%     1615     77   1360     58364    17.2s
+ L     641     137       117   0.05%   29999294.42609  30138932           0.46%     1552     89   2715     62600    18.9s
+       744     153       161   0.06%   29999294.42609  30138932           0.46%     1619     54   4359     68654    20.1s
+
+Solving report
+  Model             umts_pre_0
+  Status            Time limit reached
+  Primal bound      30138932
+  Dual bound        29999295
+  Gap               0.463%
+  P-D integral      1.10
+  Solution status   feasible
+                    30138932 (objective)
+                    6.0729199447e-14 (integrality violation)
+  Timing            20.06
+                    0.72 (Presolve)
+                        MIP    time [calls] = 0.00 [1]
+                        subMIP time [calls] = 0.72 [125]
+                    19.32 (Solve)
+                        MIP    time [calls] = 12.01 [1]
+                        subMIP time [calls] = 7.31 [102]
+                    0.00 (Postsolve)
+                        MIP    time [calls] = 0.00 [1]
+                        subMIP time [calls] = 0.00 [125]
+  Max sub-MIP depth 12
+  Nodes             744
+  Repair LPs        0
+  LP iterations     68654
+                    27330 (strong br.)
+                    1272 (separation)
+                    22560 (heuristics)
