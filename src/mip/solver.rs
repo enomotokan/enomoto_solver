@@ -33009,10 +33009,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     h = match self.of_stab_memo.get(&key) {
                         Some(g) => g.clone(),
                         None => {
-                            let (g, norb) = super::symmetry::OrbitalGens::schreier_stabilizer_n(&h, stab[i], max_orbit, max_gens);
+                            let (g, norb, new) = super::symmetry::OrbitalGens::schreier_stabilizer_n(&h, stab[i], max_orbit, max_gens);
                             let g = Rc::new(g);
-                            // 記憶の記録 (共有している置換も数えるので多めの見積もり)
-                            self.of_mem[0] += (g.len() * of.support_len()) as u64;
+                            // 記憶の記録: 新しく作った置換だけを数える (`h` から写した置換は共有している)。控えを捨てても、
+                            // 先の段の控えが持つ置換は残るので、記憶の上限の目安
+                            self.of_mem[0] += (new * of.support_len()) as u64;
                             self.of_mem[1] = self.of_mem[1].max(self.of_mem[0]);
                             self.of_mem[3] = self.of_mem[3].max(norb as u64);
                             self.of_stab_memo.insert(key, g.clone());

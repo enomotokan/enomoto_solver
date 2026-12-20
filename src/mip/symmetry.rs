@@ -2993,12 +2993,14 @@ impl OrbitalGens {
         Self::schreier_stabilizer_n(h, q, max_orbit, max_gens).0
     }
 
-    /// [`Self::schreier_stabilizer`] と同じで、作った軌道の点の数 (写し `u_x` の数。記憶はおよそ点の数 × 置換の長さ × 4 バイト) も返す
-    /// (試作 `ENOMOTO_MIP_SYM_OF_ORBIT_AUTO` の記憶の記録)。
-    pub fn schreier_stabilizer_n(h: &[std::rc::Rc<Vec<u32>>], q: u32, max_orbit: usize, max_gens: usize) -> (Vec<std::rc::Rc<Vec<u32>>>, usize) {
+    /// [`Self::schreier_stabilizer`] と同じで、作った軌道の点の数 (写し `u_x` の数。記憶はおよそ点の数 × 置換の長さ × 4 バイト) と、
+    /// 新しく作った置換の数 (`h` から写して共有するものを除く) も返す (試作 `ENOMOTO_MIP_SYM_OF_ORBIT_AUTO` の記憶の記録)。
+    pub fn schreier_stabilizer_n(h: &[std::rc::Rc<Vec<u32>>], q: u32, max_orbit: usize, max_gens: usize) -> (Vec<std::rc::Rc<Vec<u32>>>, usize, usize) {
         let mut out: Vec<std::rc::Rc<Vec<u32>>> = h.iter().filter(|g| g[q as usize] == q).take(max_gens).cloned().collect();
+        // `h` から写した (共有する) 置換の数。これより後ろが新しく作った置換
+        let shared = out.len();
         if h.iter().all(|g| g[q as usize] == q) || out.len() >= max_gens {
-            return (out, 0);
+            return (out, 0, 0);
         }
         let m = h[0].len();
         // 軌道と、各点への写し u_x (q -> x) を幅優先で作る
@@ -3015,7 +3017,7 @@ impl OrbitalGens {
                 let y = g[x as usize];
                 if !u.contains_key(&y) {
                     if u.len() >= max_orbit {
-                        return (out, u.len());
+                        return (out, u.len(), 0);
                     }
                     // u_y = g ∘ u_x
                     let uy: Vec<u32> = ux.iter().map(|&t| g[t as usize]).collect();
@@ -3047,12 +3049,14 @@ impl OrbitalGens {
                 if seen.insert(g.clone()) {
                     out.push(g);
                     if out.len() >= max_gens {
-                        return (out, order.len());
+                        let new = out.len() - shared;
+                        return (out, order.len(), new);
                     }
                 }
             }
         }
-        (out, order.len())
+        let new = out.len() - shared;
+        (out, order.len(), new)
     }
 
     /// 位置の上の置換 `perms` の軌道のうち、`keep` を満たす列が 2 本以上あるもの (`keep` の列だけ)。
