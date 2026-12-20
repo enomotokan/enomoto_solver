@@ -132,7 +132,7 @@ impl LbBoard {
 
 thread_local! {
     /// このスレッドの一番外の求解の口 ([`super::solve_problem`] が置く。サブ MIP では読まない)。
-    static BOARD: std::cell::RefCell<Option<Arc<LbBoard>>> = const { std::cell::RefCell::new(None) };
+    pub(crate) static BOARD: std::cell::RefCell<Option<Arc<LbBoard>>> = const { std::cell::RefCell::new(None) };
 }
 
 /// このスレッドの口。

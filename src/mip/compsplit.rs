@@ -394,6 +394,9 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
     // 定数: 元の定数 + 固定された列の費用
     let constant = p.offset + (0..p.n).filter(|&j| !free(j)).map(|j| p.cost[j] * p.col_lo[j]).sum::<f64>();
     // 全体の暫定解の記録 ([`super::record_incumbent`]・`ENOMOTO_MIP_TRACE_INC`): 成分の暫定解の値を全体の値にまとめるための表 (求解には使わない)
+    // サブ MIP の中で分けるとき (`SUBCOMP`・`SUBOUTER`) は外側の成分の表を退避し、終わりに戻す (hsfast.md の 12 節)
+    let sub_split = params.submip || params.sub_outer;
+    let outer_trace = if sub_split { super::trace_inc_comp_take() } else { None };
     super::trace_inc_comp(constant, Some((0..k).map(|c| iso[c].as_ref().map_or(c, |(r, _)| *r)).collect()));
     let cur = super::trace_inc_cur;
     // 解く順: 代表の成分を小さい順 (非零の数、同点は先頭の列の番号)
@@ -634,8 +637,12 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
         }
     }
     // 根の LP・根の下界の記録を全体の値にまとめる (記録だけ。結果のない成分は -inf で、まとめた値が有限でなければ置かない)
-    super::comp_root_finish(&res.iter().map(|r| r.as_ref().map_or(f64::NEG_INFINITY, |r| r.best_bound)).collect::<Vec<_>>());
-    super::trace_inc_comp(0.0, None);
+    if sub_split {
+        super::trace_inc_comp_restore(outer_trace);
+    } else {
+        super::comp_root_finish(&res.iter().map(|r| r.as_ref().map_or(f64::NEG_INFINITY, |r| r.best_bound)).collect::<Vec<_>>());
+        super::trace_inc_comp(0.0, None);
+    }
     Some(combine(p, &comps, res, constant, t0))
 }
 

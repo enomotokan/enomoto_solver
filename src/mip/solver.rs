@@ -2453,6 +2453,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) ibagg_links: Option<std::rc::Rc<Vec<super::ibagg::Link>>>,
     /// 目的関数の非零の係数 (目的関数の伝播用、最初に使うときに作る)
     obj_cols: Option<std::rc::Rc<Vec<(usize, f64)>>>,
+    /// 試作 `ENOMOTO_MIP_OBJCLQ` の `g`・`n` ([`super::objclq::Part`]): 費用つきの 0-1 列の文字のクリークへの分け方 (求解ごとに 1 回作る)
+    objclq_part: Option<std::rc::Rc<super::objclq::Part>>,
     /// 試作 `ENOMOTO_MIP_LCG1` の `o`: 目的の伝播 (理由つき) に使った打ち切り値 (定数項を除いたもの) の最小。解析で目的の行を
     /// 理由として使うのは、今の打ち切り値がこれ以下のとき (どの変更のときの行よりも今の行の方が強いか同じ) だけ
     objprop_umin: f64,
@@ -8348,7 +8350,7 @@ pub(super) fn rstrob_band(ratio: f64) -> Option<bool> {
 
 /// 試作 `ENOMOTO_MIP_SUBOUTER` (analysis/slow_coll_20261219/hsfast.md の 12 節): 外側の形のサブ MIP (`sub_outer`、`submip` が偽) を
 /// 外側の求解と同じスレッドで解く間だけ、外側の求解の途中の状態を持つスレッドごとの欄 (対称性の表・根の基底・再スタートの持ち越し・
-/// 開始解・根の並列の作業の口など) を空にし、終わりに外側の値へ戻す。サブ MIP の側は `submip` で外していた所を通るので、
+/// 開始解・根の並列の作業の口・ROOTLPP の状態・厳密な下界の口など) を空にし、終わりに外側の値へ戻す。サブ MIP の側は `submip` で外していた所を通るので、
 /// 戻さないと外側の表をサブ問題の表で上書きする (neos-555424 で、外側の再スタートの後の FJ がサブ問題の `SYM_ORIG` (166 列) で
 /// 解を作り、長さの違う解で落ちた)。サブ MIP に渡す欄 (`SUBMIP_BASIS`・`SUBMIP_PC`・`ROOT_SUBMIP_CTL`) は触らない
 pub(crate) struct SubOuterTls(Vec<Box<dyn FnOnce()>>);
@@ -8388,6 +8390,11 @@ impl SubOuterTls {
             ROOT_BASIS_SAVED,
             RESTART_X,
             ROLE_POOL,
+            RLPP_MAIN,
+            RLPP_SH,
+            super::heuristics::FJ_HAS_INC,
+            super::lbboard::BOARD,
+            super::tpre::GATED,
             super::RESTART_SOL,
             super::RESTART_LITS,
             super::RESTART_CUTS,
@@ -9987,6 +9994,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         wclock0: crate::ticks::work_clock(),
         ibagg_links: None,
         obj_cols: None,
+        objclq_part: None,
         objprop_umin: f64::INFINITY,
         logic: None,
         rc_expl: std::collections::VecDeque::new(),
@@ -25466,7 +25474,41 @@ impl<'a, L: MipLp> Solver<'a, L> {
             ok = d.propagate(p);
         }
         // `ENOMOTO_MIP_OBJCLQ` (2026-12-20 から既定) ([`super::objclq`]): クリークを使う目的の伝播。固定を入れ、覆いの数を再スタートの判定に残す
-        if ok && super::objclq::on() && !self.params.submip {
+        // `g`: クリーク表も使う分け方 ([`Self::objclq_part_get`]) で導く
+        if ok && super::objclq::has('g') && !self.params.submip {
+            let part = self.objclq_part_get();
+            match super::objclq::deduce_part(p, &part, &d.lo, &d.up, u) {
+                None => ok = false,
+                Some(r) => {
+                    for &j in &r.fix0 {
+                        if d.up[j] > d.lo[j] {
+                            d.tighten_upper(p, j, d.lo[j]);
+                        }
+                    }
+                    for &j in &r.fix1 {
+                        if d.lo[j] < d.up[j] {
+                            d.tighten_lower(p, j, d.up[j]);
+                        }
+                    }
+                    if !(r.fix0.is_empty() && r.fix1.is_empty()) {
+                        ok = !d.infeasible && d.propagate(p);
+                    }
+                    if self.pool_tid == 0 {
+                        super::objclq::note_cover(r.cover.len());
+                    }
+                    if self.params.verbose && !part.cl.is_empty() {
+                        eprintln!(
+                            "MIP: OBJCLQ g {tag}: cutoff {:.10e}, {} cliques, fixed {} to 0 and {} to 1, {} covering cliques",
+                            u + p.offset,
+                            part.cl.len(),
+                            r.fix0.len(),
+                            r.fix1.len(),
+                            r.cover.len()
+                        );
+                    }
+                }
+            }
+        } else if ok && super::objclq::on() && !self.params.submip {
             match super::objclq::deduce(p, &d.lo, &d.up, u) {
                 None => ok = false,
                 Some(r) => {
@@ -36870,7 +36912,78 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if env_def!("ENOMOTO_MIP_OBJ_PROP", "1").is_none() {
             return !self.dom.infeasible;
         }
-        self.propagate_objective_with(true)
+        if !self.propagate_objective_with(true) {
+            return false;
+        }
+        // 試作 `ENOMOTO_MIP_OBJCLQ` の `n` ([`super::objclq::deduce_part`]): 局所の境界の下でクリークに分けた最小の活動量で刈り・固定する
+        if super::objclq::has('n') && !self.params.submip {
+            return self.objclq_node();
+        }
+        true
+    }
+
+    /// 試作 `ENOMOTO_MIP_OBJCLQ` の `g`・`n`: 分け方 (大域の境界で求解ごとに 1 回作る。`g` ならクリーク表も使う)
+    pub(super) fn objclq_part_get(&mut self) -> std::rc::Rc<super::objclq::Part> {
+        if let Some(q) = &self.objclq_part {
+            return q.clone();
+        }
+        let t0 = Instant::now();
+        let g = super::objclq::has('g').then(|| self.clique_graph_get());
+        let p = self.p;
+        let part = std::rc::Rc::new(super::objclq::build_part(p, &self.dom.global_lo, &self.dom.global_up, g.as_deref()));
+        if self.params.verbose && self.pool_tid == 0 {
+            eprintln!(
+                "MIP: OBJCLQ part: {} cliques ({} from the clique table, {} from rows), {} literals ({} complemented) ({:.3}s)",
+                part.cl.len(),
+                part.n_graph,
+                part.n_rows,
+                part.cl.iter().map(|q| q.len()).sum::<usize>(),
+                part.n_neg,
+                t0.elapsed().as_secs_f64()
+            );
+        }
+        self.objclq_part = Some(part.clone());
+        part
+    }
+
+    /// 試作 `ENOMOTO_MIP_OBJCLQ` の `n`: ノードの局所の境界でクリークを使う目的の伝播。固定は外からの変更として入れる。矛盾なら偽
+    fn objclq_node(&mut self) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        let p = self.p;
+        let u = self.prune_limit() - p.offset;
+        if !u.is_finite() || self.dom.infeasible {
+            return !self.dom.infeasible;
+        }
+        let part = self.objclq_part_get();
+        if part.cl.is_empty() {
+            return true;
+        }
+        let st = &super::objclq::NODE_STATS;
+        st[0].fetch_add(1, Relaxed);
+        let Some(r) = super::objclq::deduce_part(p, &part, &self.dom.lo, &self.dom.up, u) else {
+            st[1].fetch_add(1, Relaxed);
+            return false;
+        };
+        if r.fix0.is_empty() && r.fix1.is_empty() {
+            return true;
+        }
+        self.dom.set_external(true);
+        let mut k = 0u64;
+        for &j in &r.fix0 {
+            if !self.dom.infeasible && self.dom.up[j] > self.dom.lo[j] {
+                self.dom.tighten_upper(p, j, self.dom.lo[j]);
+                k += 1;
+            }
+        }
+        for &j in &r.fix1 {
+            if !self.dom.infeasible && self.dom.lo[j] < self.dom.up[j] {
+                self.dom.tighten_lower(p, j, self.dom.up[j]);
+                k += 1;
+            }
+        }
+        self.dom.set_external(false);
+        st[2].fetch_add(k, Relaxed);
+        !self.dom.infeasible
     }
 
     /// 強分枝の子の伝播で使う目的の伝播 ([`sb_objprop`] なら `ENOMOTO_MIP_OBJ_PROP` を見ずに伝播する。`OBJ_PROP` は 2026-11-25 から既定)
@@ -40135,6 +40248,30 @@ impl<'a, L: MipLp> Solver<'a, L> {
             super::scceq::note_pairs(&learned_edges);
             if self.params.verbose {
                 eprintln!("MIP: SCCEQ r: restart {}: {} learned 2-literal clauses on free 0-1 columns passed", self.params.restarts + 1, learned_edges.len());
+            }
+        }
+        // 試作 `ENOMOTO_MIP_OBJCLQ` の `g` ([`super::objclq::deduce_part`]): 再スタートの境界と打ち切り値で覆いになるクリークを
+        // 「ちょうど 1 文字が真」の等式の行にして渡す (Σ_{x_j} x_j − Σ_{1−x_j} x_j = 1 − 補変数の文字の数。クリークなので高々 1 は成り立つ)
+        if super::objclq::has('g') && !self.params.submip {
+            let part = self.objclq_part_get();
+            let u = self.prune_limit().min(self.params.cutoff) - p.offset;
+            if let Some(r) = super::objclq::deduce_part(p, &part, &glo, &gup, u) {
+                for &qi in &r.cover {
+                    let q = &part.cl[qi];
+                    let nneg = q.iter().filter(|&&l| l & 1 == 1).count() as f64;
+                    rows.push(q.iter().map(|&l| ((l / 2) as usize, if l & 1 == 0 { 1.0 } else { -1.0 })).collect());
+                    row_lo.push(1.0 - nneg);
+                    row_up.push(1.0 - nneg);
+                }
+                for &j in &r.fix0 {
+                    gup[j] = glo[j];
+                }
+                for &j in &r.fix1 {
+                    glo[j] = gup[j];
+                }
+                if self.params.verbose {
+                    eprintln!("MIP: OBJCLQ g: restart {}: {} covering cliques passed as equalities, fixed {} to 0 and {} to 1", self.params.restarts + 1, r.cover.len(), r.fix0.len(), r.fix1.len());
+                }
             }
         }
         let mut newp = MipProblem::from_rows(glo, gup, p.cost.clone(), p.offset, p.sense_sign, p.is_int.clone(), rows, row_lo, row_up);
@@ -45959,6 +46096,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.pool_tid, t[0], t[1], self.tr_ret[1], t[2] as f64 / t[0].max(1) as f64, t[3], t[4] as f64 / t[0].max(1) as f64, t[5] as f64 / t[0].max(1) as f64, t[6], t[7], self.tr_gmax, t[8], t[9], t[10], t[11]
                 );
             }
+            if super::objclq::has('n') && !self.params.submip {
+                let st = &super::objclq::NODE_STATS;
+                let ld = |k: usize| st[k].load(std::sync::atomic::Ordering::Relaxed);
+                eprintln!("MIP: OBJCLQ n: node propagation calls {}, pruned {} nodes, fixed {} columns (all threads so far)", ld(0), ld(1), ld(2));
+            }
             if cutpool_prop() {
                 eprintln!("MIP: cut pool propagation: calls {}, pruned {} nodes, tightened {} bounds, {:.2}s, pool {} cuts ({} nonzeros); updated terms {}, candidates {} ({} nonzeros), rebuilds {}", self.cutpool_prop_stats[0], self.cutpool_prop_stats[1], self.cutpool_prop_stats[2], self.cutpool_prop_stats[3] as f64 * 1e-9, self.cut_pool.len(), self.cut_pool_nnz, self.cpp.work[0], self.cpp.work[1], self.cpp.work[2], self.cpp.work[3]);
                 if self.pool_prop.iter().any(|&b| b) {
@@ -46940,10 +47082,12 @@ pub(super) struct ObjProbeState {
 ///
 /// **cand1118 (2026-11-16、analysis/treeclose_20261114.md 9.51 節) で既定にした: 値 `rpc`。`0`・`off` で 0.1.7 までの動き (使わない)。**
 pub(crate) fn objprop_redo(c: char) -> bool {
-    // 試作 `ENOMOTO_MIP_OBJPROP_REDO` (既定では使わない、analysis/objprop_20261124): 暫定解が良くなったときのかけ直し。
+    // `ENOMOTO_MIP_OBJPROP_REDO` (2026-12-20 から既定 `g`、利用者の承認。`=0`・`off` で前の既定 (使わない)。analysis/objprop_20261124、
+    // analysis/slow240e_20261219/deep2.md 9・10 節): 暫定解が良くなったときのかけ直し。値を与えるとその文字だけ (`p` だけなら `g` は切。両方は `gp`)。
     // `g`: 根の被約費用の固定のかけ直しと一緒に、大域的な境界で目的の行と行を伝播して整数列を締める ([`Solver::global_obj_prop`]、連続の目的の列は締めない)。
-    // `p`: 木の中で根の定義域に戻ったとき、根の打ち切り値つきプロービングをかけ直す ([`Solver::objprop_redo_tree`])
-    env_str!("ENOMOTO_MIP_OBJPROP_REDO").is_some_and(|v| v.contains(c))
+    //   P58 600 秒・種 1 で 1T 0.972・4T 1.005 (解けた数は同じ)、neos-4413714-turia 4T が種 1〜3 とも解ける (既定は 3 種とも時間切れ)。
+    // `p` (試作、既定では使わない): 木の中で根の定義域に戻ったとき、根の打ち切り値つきプロービングをかけ直す ([`Solver::objprop_redo_tree`])
+    env_def!("ENOMOTO_MIP_OBJPROP_REDO", "g").is_some_and(|v| v.contains(c))
 }
 
 /// 試作 `ENOMOTO_MIP_SB_OBJPROP` (既定では使わない、analysis/objprop_20261124、監査 globalaudit の O3): 強分枝の子の伝播
