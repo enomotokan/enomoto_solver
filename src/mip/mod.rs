@@ -7487,13 +7487,15 @@ fn rss_mb() -> u64 {
 
 /// 診断 `ENOMOTO_MIP_DEBUG_CLQEXTTAB` (analysis/cliquetable_20261220、求解は変えない): クリーク行の拡張 ([`extend_clique_rows`]) の
 /// 衝突グラフを作った所で、グラフの辺の数・作る時間・RSS の増え、行の形で持った行 (`ENOMOTO_MIP_CLQEXT_ROWS`)、含意の組の数、
-/// 行の片側ごとのクリーク表の大きさと 1 行の上限に当たる行 ([`clique::CliqueGraph::table_census`]) を `CLQEXTTAB {json}` の 1 行で出す
+/// 行の片側ごとのクリーク表の大きさと 1 行の上限に当たる行 ([`clique::CliqueGraph::table_census`])、双子の文字 ([`clique::CliqueGraph::twin_census`]) を
+/// `CLQEXTTAB {json}` の 1 行で出す
 fn clqexttab_report(prob: &MipProblem, binary: &[bool], g: &clique::CliqueGraph, build_s: f64, rss0: u64) {
     let rss1 = rss_mb();
     let t0 = std::time::Instant::now();
     let census = clique::CliqueGraph::table_census(&prob.rows, &prob.row_lo, &prob.row_up, binary, &prob.col_lo, &prob.col_up);
+    let twins = g.twin_census();
     eprintln!(
-        "CLQEXTTAB {{\"m\":{},\"n\":{},\"nnz\":{},\"n_bin\":{},\"edges\":{},\"impl_pairs\":{},\"crows\":{},\"crows_lits\":{},\"build_s\":{build_s:.3},\"rss0_mb\":{rss0},\"rss1_mb\":{rss1},{census},\"census_s\":{:.3}}}",
+        "CLQEXTTAB {{\"m\":{},\"n\":{},\"nnz\":{},\"n_bin\":{},\"edges\":{},\"impl_pairs\":{},\"crows\":{},\"crows_lits\":{},\"build_s\":{build_s:.3},\"rss0_mb\":{rss0},\"rss1_mb\":{rss1},{census},{twins},\"census_s\":{:.3}}}",
         prob.rows.len(),
         prob.n,
         prob.rows.iter().map(|r| r.len()).sum::<usize>(),

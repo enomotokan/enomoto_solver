@@ -341,6 +341,50 @@ impl CliqueGraph {
         )
     }
 
+    /// 診断 `ENOMOTO_MIP_DEBUG_CLQEXTTAB` (HEAD5 の追加の (5)): 衝突グラフの「双子」の数え上げ。隣接が 1 つ以上ある文字を、
+    /// (a) 閉じた隣 (自分 + 隣の文字 + 自分を含む長い行 `crows` の番号) が同じもの (互いに衝突し、外との衝突の相手が同じ。同じクリークの中の
+    /// 入れ替えのきく文字)、(b) 開いた隣 (隣の文字 + 長い行の番号) が同じもの (互いには衝突せず、相手が同じ) に分ける。
+    /// 同じかどうかはハッシュ (64 ビット) で比べる (衝突は無視できるとみる)。返す値: JSON の中身 (中かっこなし)
+    pub(crate) fn twin_census(&self) -> String {
+        use std::collections::HashMap;
+        use std::hash::{Hash, Hasher};
+        let hash = |u: u32, closed: bool| -> u64 {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            let a = &self.adj[u as usize];
+            if closed {
+                // 自分を並びの位置に入れる (昇順を保つ)
+                let k = a.partition_point(|&x| x < u);
+                a[..k].hash(&mut h);
+                u.hash(&mut h);
+                a[k..].hash(&mut h);
+            } else {
+                a.hash(&mut h);
+            }
+            if !self.lit_crows.is_empty() {
+                self.lit_crows[u as usize].hash(&mut h);
+            }
+            h.finish()
+        };
+        let mut out = String::new();
+        for (name, closed) in [("twin_c", true), ("twin_o", false)] {
+            let mut groups: HashMap<u64, u32> = HashMap::new();
+            for u in 0..self.adj.len() as u32 {
+                let deg = self.adj[u as usize].len() + if self.lit_crows.is_empty() { 0 } else { self.lit_crows[u as usize].len() };
+                if deg == 0 {
+                    continue;
+                }
+                *groups.entry(hash(u, closed)).or_insert(0) += 1;
+            }
+            let mut sizes: Vec<u32> = groups.values().copied().filter(|&c| c >= 2).collect();
+            sizes.sort_unstable_by(|a, b| b.cmp(a));
+            let lits: u64 = sizes.iter().map(|&c| c as u64).sum();
+            let top: Vec<String> = sizes.iter().take(5).map(|c| c.to_string()).collect();
+            out.push_str(&format!("\"{name}_groups\":{},\"{name}_lits\":{lits},\"{name}_top\":[{}],", sizes.len(), top.join(",")));
+        }
+        out.pop();
+        out
+    }
+
     /// 行の形で持つ長い行 (`crows`) の文字の数の和 (診断の表示用)
     pub(crate) fn long_rows_lits(&self) -> usize {
         self.crows.iter().map(|r| r.len()).sum()
