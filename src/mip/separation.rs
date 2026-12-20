@@ -6543,6 +6543,35 @@ impl<'a, L: MipLp> Solver<'a, L> {
         true
     }
 
+    /// 試作 `ENOMOTO_MIP_ROOTRECUT` ([`super::solver`] の `rootrecut`): カットプールで根の LP 解 `x` が破るカットを、根のカットの
+    /// 1 ラウンドと同じ選び方 ([`select_cuts`]、本数の上限 `ENOMOTO_T_MIP_ROOT_MAX_CUTS`) で選んだ行 (係数, 下限, 上限)。LP には足さない
+    pub(super) fn rrc_select(&mut self, x: &[f64]) -> Vec<(Vec<(usize, f64)>, f64, f64)> {
+        if self.cut_pool.is_empty() {
+            return Vec::new();
+        }
+        let viol = self.pool_violated(x);
+        if viol.is_empty() {
+            return Vec::new();
+        }
+        let mut by_key: std::collections::HashMap<(usize, u64), Vec<usize>> = std::collections::HashMap::new();
+        let mut cands = Vec::with_capacity(viol.len());
+        for &(eff, k) in &viol {
+            let (c, r, _) = &self.cut_pool[k];
+            by_key.entry((c.len(), r.to_bits())).or_default().push(k);
+            cands.push(Candidate { coefs: c.to_vec(), rhs: *r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
+        }
+        let nmax = tunable!("ENOMOTO_T_MIP_ROOT_MAX_CUTS", 50usize, usize).min(self.p.m.max(50));
+        let chosen = select_cuts(cands, nmax, self.p);
+        for c in &chosen {
+            if let Some(ks) = by_key.get(&(c.coefs.len(), c.rhs.to_bits())) {
+                if let Some(&k) = ks.iter().find(|&&k| self.cut_pool[k].0[..] == c.coefs[..]) {
+                    self.pool_age[k] = 0;
+                }
+            }
+        }
+        chosen.into_iter().map(|c| (c.coefs, f64::NEG_INFINITY, c.rhs)).collect()
+    }
+
     /// カットプールから、LP 解 `x` が違反するカットを効き目の大きい順に最大 `max_cuts` 本 LP に加える
     /// (違反しているので今の LP にはないカット)。LP の行が増えすぎていれば先に効いていないカットを外す。加えたら真。
     pub(super) fn pool_cut_round(&mut self, x: &[f64], max_cuts: usize) -> bool {
@@ -7017,6 +7046,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// LP の行を消す (カットの年齢も合わせて消す)。
     #[track_caller]
     pub(super) fn delete_lp_rows(&mut self, remove: &[bool]) {
+        // 試作 `ENOMOTO_MIP_ROOTRECUT` ([`super::solver`] の `rootrecut`): 根の取り直しで足した行は捨てない大域の行 (外す印を消す)
+        let kept;
+        let remove: &[bool] = if self.rrc.keep.is_empty() {
+            remove
+        } else {
+            kept = self.rrc_filter_remove(remove);
+            if !kept.iter().any(|&b| b) {
+                return;
+            }
+            &kept
+        };
         if rowsrc_on() && !self.params.submip {
             rowsrc_count(std::panic::Location::caller(), false, remove.iter().filter(|&&b| b).count());
         }

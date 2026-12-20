@@ -774,6 +774,27 @@ impl NodeQueue {
         }
     }
 
+    /// 試作 `ENOMOTO_MIP_ROOTRECUT` ([`super::solver`] の `rootrecut`): 下界が `z` 未満のノードの下界を `z` に上げる (根の LP を取り直して
+    /// 上がった界は全ノードの下界)。推定値も `z` 未満なら `z` にする。枠・世代は変えない (潜りの兄弟の (枠, 世代) の控えを保つ)。上げた数を返す
+    pub fn raise_lower_bounds(&mut self, z: f64) -> usize {
+        let ids: Vec<usize> = self.by_lb.range(..(Key(z), 0)).map(|&(_, id)| id).collect();
+        for &id in &ids {
+            let Some(n) = self.nodes[id].as_ref() else { continue };
+            let (lb0, est0, d) = (n.lower_bound, self.est_of(n), -(n.depth as f64));
+            self.by_lb.remove(&(Key(lb0), id));
+            self.by_est.remove(&(Key(est0), Key(d), id));
+            let n = self.nodes[id].as_mut().unwrap();
+            n.lower_bound = z;
+            if n.estimate < z {
+                n.estimate = z;
+            }
+            let est = self.est_of(self.nodes[id].as_ref().unwrap());
+            self.by_lb.insert((Key(z), id));
+            self.by_est.insert((Key(est), Key(d), id));
+        }
+        ids.len()
+    }
+
     /// 試作 `ENOMOTO_MIP_QREPRUNE` ([`super::solver`] の `qreprune_tick`): `dead` が真のノードを外して返す (下界の順)
     pub fn remove_if(&mut self, mut dead: impl FnMut(&OpenNode) -> bool) -> Vec<OpenNode> {
         let ids: Vec<usize> = self.by_lb.iter().map(|&(_, id)| id).filter(|&id| self.nodes[id].as_ref().is_some_and(&mut dead)).collect();
