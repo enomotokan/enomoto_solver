@@ -14404,3 +14404,11 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - fuzz 一式: 試作の形 (`EXTRA=ENOMOTO_MIP_PRE1T_INFFIRST=po`) で 1T・4T 24 本 bad 0 (`fuzz_inffpo.out`)、既定にした版で 1T 12 本 bad 0 (`fuzz_default_po_t1.out`。4T では 1 スレッドの FJ は回らない)。tiny の REFBAD 134 は既知の HiGHS 側。
   - cargo test は push_checked で通した。
 - 戻すとき: `ENOMOTO_MIP_PRE1T_INFFIRST=p` (`=0` でさらに前の形)。
+
+## 2026-12-20: サブ MIP でも連結成分に分けて解く (`ENOMOTO_MIP_SUBCOMP` を既定で入、`=0`・`off` で前の形。利用者の判断・HEAD5 の依頼)
+
+記録: analysis/slow_coll_20261219/hsfast.md 10・11 節。`src/mip/compsplit.rs` の `try_solve`。
+- 根の RENS などのサブ問題は、固定で連結成分に分かれることがある (neos-555424 の根の RENS は 7 成分)。外側の求解は成分ごとに解く (COMPSPLIT) が、サブ MIP では分けていなかった。サブ MIP でも分ける。段 `2` (外側が成分に分かれているときの成分の中のサブ MIP も分ける、Gw2y) は既定に含めない。
+- 根拠: neos-3118745-obra は 1T・600 秒で 3 種とも解ける (前の既定は 261 で時間切れ)。neos-555343 は 600 秒で 1792800 → 1520300 (uccase8.md)。P58 (600 秒・種 1) は 1T で解けた数 49/49・秒の sgm 比 1.001、4T で 54/52・0.993。
+- 確かめ: check_default は 6 問とも基準と一致 (基準は書き直していない)。fuzz 一式 (`analysis/slow240e_20261219/fuzz_def.sh`、印なしの既定、1T・4T、`analysis/slow_coll_20261219/fuzz_subcomp/fuzz_def_summary.txt`) は bad 0。試作の形の fuzz (`fuzz_subcomp.sh`、1T・4T 15 本) も bad 0。cargo test は push_checked で通した。
+- 戻すとき: `ENOMOTO_MIP_SUBCOMP=0`。
