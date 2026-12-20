@@ -352,5 +352,6 @@
 ### 10.3 確かめ (途中)
 
 - cargo test は push_checked で通過。
-- fuzz 一式 (`fuzz_subcomp/fuzz_subcomp.sh`、1T・4T) を回している。
+- fuzz 一式 (`fuzz_subcomp/fuzz_subcomp.sh`、1T・4T): **15 本とも誤答 0** (`fuzz_subcomp/fuzz_summary.txt`)。
+- P58 (600 秒・種 1、既定と並べる、`p58_subcomp/wide.py`): 1T はこの台 (FVQq)、4T は JJTM が回す。
 - 既定は切なので、既定の道筋は変わらない (check_default は不要)。
