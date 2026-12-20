@@ -8350,7 +8350,7 @@ pub(super) fn rstrob_band(ratio: f64) -> Option<bool> {
 
 /// 試作 `ENOMOTO_MIP_SUBOUTER` (analysis/slow_coll_20261219/hsfast.md の 12 節): 外側の形のサブ MIP (`sub_outer`、`submip` が偽) を
 /// 外側の求解と同じスレッドで解く間だけ、外側の求解の途中の状態を持つスレッドごとの欄 (対称性の表・根の基底・再スタートの持ち越し・
-/// 開始解・根の並列の作業の口など) を空にし、終わりに外側の値へ戻す。サブ MIP の側は `submip` で外していた所を通るので、
+/// 開始解・根の並列の作業の口・ROOTLPP の状態・厳密な下界の口など) を空にし、終わりに外側の値へ戻す。サブ MIP の側は `submip` で外していた所を通るので、
 /// 戻さないと外側の表をサブ問題の表で上書きする (neos-555424 で、外側の再スタートの後の FJ がサブ問題の `SYM_ORIG` (166 列) で
 /// 解を作り、長さの違う解で落ちた)。サブ MIP に渡す欄 (`SUBMIP_BASIS`・`SUBMIP_PC`・`ROOT_SUBMIP_CTL`) は触らない
 pub(crate) struct SubOuterTls(Vec<Box<dyn FnOnce()>>);
@@ -8390,6 +8390,11 @@ impl SubOuterTls {
             ROOT_BASIS_SAVED,
             RESTART_X,
             ROLE_POOL,
+            RLPP_MAIN,
+            RLPP_SH,
+            super::heuristics::FJ_HAS_INC,
+            super::lbboard::BOARD,
+            super::tpre::GATED,
             super::RESTART_SOL,
             super::RESTART_LITS,
             super::RESTART_CUTS,
