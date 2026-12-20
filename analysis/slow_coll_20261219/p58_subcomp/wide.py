@@ -1,6 +1,7 @@
 """試作 ENOMOTO_MIP_SUBCOMP (サブ MIP でも連結成分に分ける、hsfast.md の 10 節) を P58 (MIPLIB の 58 問、analysis/cbcimpl_20261029/probs.py) で
 既定と比べ、悪くならないかを見る (analysis/submipbank_20261207/wide.py の写し、HEAD5 の指定で 600 秒・種 1)。
-使い方 (リポジトリの根から): python3 analysis/slow_coll_20261219/p58_subcomp/wide.py [秒 (既定 600)] [スレッド数 (既定 1)]
+使い方 (リポジトリの根から): python3 analysis/slow_coll_20261219/p58_subcomp/wide.py [秒 (既定 600)] [スレッド数 (既定 1)] [範囲 lo:hi (既定は全部)] [出力の接尾辞]
+- 範囲は PROBS の番号 (Python の切り出しと同じ、hi は含まない)。台を分けるときに使う (例: 54:58 を別の台で、接尾辞 _g なら wide_t1_g.jsonl)。
 - 腕は def (既定) と sc (`ENOMOTO_MIP_SUBCOMP=1`)。同じ問題の 2 回は同じ機械で続けて解き、問題ごとに順を入れ替える。
 - 結果は wide_t<スレッド数>.jsonl に 1 行ずつ (同じ (問題, 設定) は飛ばすので、止めても同じコマンドで続きから回る)。
 - ログは logs/ (gzip、コミットしない)。"""
@@ -14,7 +15,8 @@ from probs import PROBS  # noqa: E402
 TL = float(sys.argv[1]) if len(sys.argv) > 1 else 600.0
 TH = int(sys.argv[2]) if len(sys.argv) > 2 else 1
 SEED = 1
-OUT = D / f"wide_t{TH}.jsonl"
+LO, HI = (int(v) for v in sys.argv[3].split(":")) if len(sys.argv) > 3 else (0, None)
+OUT = D / f"wide_t{TH}{sys.argv[4] if len(sys.argv) > 4 else ''}.jsonl"
 CF = ["def", "sc"]
 done = set()
 if OUT.exists():
@@ -25,6 +27,8 @@ if OUT.exists():
 commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=WT, capture_output=True, text=True).stdout.strip()
 host = platform.node()
 for i, p in enumerate(PROBS):
+    if i < LO or (HI is not None and i >= HI):
+        continue
     order = CF if i % 2 == 0 else CF[::-1]
     for lb in order:
         c = f"{lb}_t{TH}"
