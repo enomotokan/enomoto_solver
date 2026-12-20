@@ -922,7 +922,7 @@ pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
     if matches!(pj, Some(Round::Changed)) && ST.with(|c| c.borrow().as_ref().is_some_and(|s| s.closed_opt)) {
         return Round::Changed;
     }
-    // 試作 `ENOMOTO_MIP_PRE1T_INFFIRST` ([`super::prechain::inffirst_begin`]): 1 スレッドの FJ を最初の回の後に回す
+    // `ENOMOTO_MIP_PRE1T_INFFIRST=1` ([`super::prechain::inffirst_begin`]): 1 スレッドの FJ を最初の回の後に回す
     let defer = super::prechain::inffirst_begin();
     let r = round_body(prob, verbose);
     if defer {
