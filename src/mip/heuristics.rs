@@ -2166,7 +2166,78 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let bounds = diag.then(|| (sub.col_lo.clone(), sub.col_up.clone()));
         // 試作 `ENOMOTO_MIP_SUBMIPBANK` ([`super::submipbank`]): 外側の求解の sub-MIP の 1 本ごとに、主ギャップの減りと手間を数える
         self.smb_begin();
+        // 診断 `ENOMOTO_MIP_DIAG_SUBMIPDUMP=<dir>` (既定は切、analysis/slow_coll_20261219/hsfast.md の 7 節、解き方は変えない): 外側の求解の
+        // サブ MIP を、固定を入れた境界のまま `<dir>/sub<番号>.mps` に書き、打ち切り値・上限と結果を `<dir>/sub.jsonl` に 1 行ずつ書く
+        // (同じサブ問題を HiGHS でも解いて、固定の選び方とサブ MIP を解く力を切り分けるため)
+        let dump = (!self.params.submip && self.snap.is_none()).then(|| env_str!("ENOMOTO_MIP_DIAG_SUBMIPDUMP")).flatten().map(|dir| {
+            static K: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let k = K.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let f = format!("{dir}/sub{k}.mps");
+            let _ = sub.write_mps(&f);
+            let nfix = (0..sub.n).filter(|&j| sub.is_int[j] && sub.col_lo[j] >= sub.col_up[j]).count();
+            let nint = sub.is_int.iter().filter(|&&b| b).count();
+            (dir, f, nfix, nint, self.prune_limit(), self.submip_time_limit().0, Instant::now())
+        });
+        // 試作 `ENOMOTO_MIP_SUBFJ` (既定は切、hsfast.md の 8 節): 外側の求解の、元の目的のサブ MIP の前に、固定を入れた境界のまま
+        // FJ・Local-MIP (前処理の 1 スレッドの PRECHAIN L と同じ [`fj_lmip_mix`]) を回し、解を暫定解の候補にする。
+        // サブ MIP の中では前処理の FJ・Local-MIP が回らず、neos-555424 の根の RENS のサブ問題は 500 ノードで解なしだったが、
+        // 同じサブ問題を外側の求解として解くと PRECHAIN L が 0.24 秒で 1339300 を出した。手間の期限はサブ MIP の時間の上限の
+        // `ENOMOTO_T_MIP_SUBFJ_FRAC` (0.5) 倍 (手間の時計で数える、PRECHAIN L と同じ)
+        if env_str!("ENOMOTO_MIP_SUBFJ").is_some_and(|v| v != "0") && !self.params.submip && self.snap.is_none() && cutoff.is_none() && sub.n == self.p.n {
+            let cap = tunable!("ENOMOTO_T_MIP_SUBFJ_FRAC", 0.5, f64) * self.submip_time_limit().0;
+            if cap > 0.0 && !fj_feas_extend(&sub) {
+                static K: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                let salt = K.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let stop = std::sync::atomic::AtomicBool::new(false);
+                let best: std::sync::Mutex<Option<(f64, Vec<f64>)>> = std::sync::Mutex::new(None);
+                let on_sol = |x: &[f64]| {
+                    let z = sub.objective(x);
+                    let mut b = best.lock().unwrap();
+                    if b.as_ref().is_none_or(|(zb, _)| z < *zb) {
+                        *b = Some((z, x.to_vec()));
+                    }
+                };
+                let t = Instant::now();
+                let prev_stall = MIX_STALL.with(|c| c.replace(0.0));
+                let vprev = crate::ticks::vclock();
+                crate::ticks::set_vclock(true);
+                let ret = fj_lmip_mix(&sub, &sub.col_lo, &sub.col_up, cap, self.params.seed ^ 0x2545_F491_4F6C_DD1D ^ salt, &stop, &on_sol);
+                crate::ticks::set_vclock(vprev);
+                MIX_STALL.with(|c| c.set(prev_stall));
+                let mut cands: Vec<Vec<f64>> = best.into_inner().unwrap().map(|(_, x)| x).into_iter().collect();
+                cands.extend(ret);
+                let mut acc = false;
+                let mut zbest = f64::INFINITY;
+                for x in cands {
+                    if sub.is_feasible(&x, 1e-6) {
+                        zbest = zbest.min(sub.objective(&x));
+                        acc |= self.try_incumbent(x);
+                    }
+                }
+                if self.params.verbose {
+                    eprintln!("MIP:   SUBFJ ({}): FJ + Local-MIP on the sub-MIP bounds {:.2}s (cap {cap:.2}s): best {}, accepted {acc}", self.heur_label, t.elapsed().as_secs_f64(), if zbest.is_finite() { format!("{zbest:.10e}") } else { "none".to_string() });
+                }
+            }
+        }
         let r = self.solve_submip_problem_body(sub, node_limit, cutoff);
+        if let Some((dir, f, nfix, nint, pl, tl, t0)) = dump {
+            use std::io::Write;
+            let num = |v: f64| if v.is_finite() { format!("{v:.12e}") } else { "null".to_string() };
+            let line = format!(
+                "{{\"file\": \"{f}\", \"secs\": {:.3}, \"nint\": {nint}, \"nfix\": {nfix}, \"node_limit\": {node_limit}, \"time_limit\": {}, \"prune_limit\": {}, \"own_cutoff\": {}, \"incumbent\": {}, \"status\": \"{}\", \"accepted\": {}, \"solve_secs\": {:.3}}}\n",
+                self.start.elapsed().as_secs_f64(),
+                num(tl),
+                num(pl),
+                cutoff.map_or("null".to_string(), num),
+                self.incumbent.as_ref().map_or("null".to_string(), |(z, _)| num(*z)),
+                r.as_ref().map_or("None".to_string(), |(s, _)| format!("{s:?}")),
+                r.as_ref().is_some_and(|x| x.1),
+                t0.elapsed().as_secs_f64(),
+            );
+            if let Ok(mut fh) = std::fs::OpenOptions::new().create(true).append(true).open(format!("{dir}/sub.jsonl")) {
+                let _ = fh.write_all(line.as_bytes());
+            }
+        }
         self.smb_end();
         if let (Some((lo, up)), Some((st, _))) = (bounds, r.as_ref()) {
             self.subnogood_record(&lo, &up, *st);
