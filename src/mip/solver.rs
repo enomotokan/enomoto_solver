@@ -7351,6 +7351,11 @@ pub(crate) fn better_obj(z: f64, b: f64, scale: f64) -> bool {
 /// - `e`: 根の最後の判定 (`maybe_restart`、木の中の再スタートは今のまま)。W = 期限までの残り (木は解けるまで残りの時間を使う)
 /// - `m`: 根のカットのラウンドの頭でも判定する (被約費用で固定できる列も数える)。W = 残りのラウンドの見込みの秒
 /// - `a`: 根の内点法の丸めの初めに、費用 0 の内点法の双対で固定する (`ENOMOTO_MIP_HO4_ACFIX=d` と同じ。HiGHS の解析的中心による固定に当たる)
+/// - `w` (試作、既定に含めない。HEAD5 の依頼 2026-12-19、analysis/wachplan_20261219 の 7 節): `e` の木の手間の見込みで、暫定解はあるが根のカットのループが
+///   下界を伸ばさなかった ("no root progress") ときに、期限までの残りでなく、外側の求解の始めからの経過秒 (これまでと同じだけ残ると見る) を W にする。
+///   wachplan 4T で、根の LP = 根の下界 (-9)・暫定解 -8 のまま、W = 残り 596 秒 × 縮む割合 1.3% と 1.5 秒の比べで再スタートを 3〜4 回重ねていた
+///   再スタートの後の子で暫定解がない (前処理後の問題で実行可能でなく落ちた。打ち切り値は渡っている) ときも同じく経過秒を W にする
+///   (wachplan 4T 種 3: 木の中の再スタートの後、暫定解なしの W = 残り 550 秒で、固定 2 本・21 本の根の再スタートが通っていた)。最初の根で暫定解がないときは今のまま
 /// `ENOMOTO_MIP_RR2_RESUME` (**既定は入**、2026-12-14 に既定化、利用者の決定。`=0`・`off` で前の形。analysis/cutgap_20261213 の 3.1・6.2〜6.7 節):
 /// [`rootrestart2`] の `m` で根のカットのループを抜けた後、根の終わりの判定 (`e` の式) が再スタートしないと決めるなら、早めの再スタートを
 /// 取り消してカットのループに戻り、本来の止め方で最後まで回す (この根では `m` を止める。根のヒューリスティクスも飛ばさない)。
@@ -25259,6 +25264,37 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             ok = d.propagate(p);
         }
+        // 試作 `ENOMOTO_MIP_OBJCLQ` ([`super::objclq`]): クリークを使う目的の伝播。固定を入れ、覆いの数を再スタートの判定に残す
+        if ok && super::objclq::on() && !self.params.submip {
+            match super::objclq::deduce(p, &d.lo, &d.up, u) {
+                None => ok = false,
+                Some(r) => {
+                    for &j in &r.fix0 {
+                        d.tighten_upper(p, j, d.lo[j]);
+                    }
+                    for &j in &r.fix1 {
+                        d.tighten_lower(p, j, d.up[j]);
+                    }
+                    if !(r.fix0.is_empty() && r.fix1.is_empty()) {
+                        ok = !d.infeasible && d.propagate(p);
+                    }
+                    if self.pool_tid == 0 {
+                        super::objclq::note_cover(r.cover.len());
+                    }
+                    if self.params.verbose && r.nclq > 0 {
+                        eprintln!(
+                            "MIP: OBJCLQ {tag}: cutoff {:.10e}, {} cliques ({} costed columns), fixed {} to 0 and {} to 1, {} covering rows",
+                            u + p.offset,
+                            r.nclq,
+                            r.ncol,
+                            r.fix0.len(),
+                            r.fix1.len(),
+                            r.cover.len()
+                        );
+                    }
+                }
+            }
+        }
         if !ok {
             // 打ち切り値より良い解がない (根の下で矛盾)。ここでは何もしない (木が刈って閉じる)
             if self.params.verbose {
@@ -39279,11 +39315,21 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let t = RR2_CUT_SECS.with(|c| c.get());
         let ub = self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z);
         let (w, why) = if !ub.is_finite() || !lb.is_finite() {
-            (left, "no incumbent")
+            // `w`: 再スタートの後の子 (暫定解は前処理後の問題で実行可能でなく落ちることがある。打ち切り値は渡っている) も、これまでと同じだけ残ると見る
+            if rootrestart2('w') && self.params.restarts > 0 {
+                (rr2_now().unwrap_or(left), "no incumbent after a restart, elapsed")
+            } else {
+                (left, "no incumbent")
+            }
         } else if ub - lb <= 0.0 {
             (0.0, "gap closed")
         } else if !(lp0.is_finite() && t.is_finite() && t > 0.0 && lb - lp0 > 0.0) {
-            (left, "no root progress")
+            // `w`: 下界が伸びないときは、木の手間を、これまでにかかった秒と同じだけ残ると見る
+            if rootrestart2('w') {
+                (rr2_now().unwrap_or(left), "no root progress, elapsed")
+            } else {
+                (left, "no root progress")
+            }
         } else {
             (t * (ub - lb) / (lb - lp0), "root rate")
         };
@@ -39349,7 +39395,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.fixmore_root("restart_check");
         let nint = p.nint;
         let fixed = (0..p.n).filter(|&j| p.is_int[j] && self.dom.global_lo[j] == self.dom.global_up[j]).count();
-        let newly = fixed.saturating_sub(self.root_fixed0);
+        // 試作 `ENOMOTO_MIP_OBJCLQ`: クリークを使う目的の伝播の覆い 1 個を、消された列 (C_i = Σ_Q x) の固定 1 本と数える
+        let objclq_cover = if super::objclq::on() && !self.params.submip && self.pool_tid == 0 { super::objclq::cover() } else { 0 };
+        let newly = fixed.saturating_sub(self.root_fixed0) + objclq_cover;
+        if objclq_cover > 0 && self.params.verbose {
+            eprintln!("MIP: OBJCLQ: {objclq_cover} covering rows counted as newly fixed columns for the restart");
+        }
         // 初回は新たな固定が整数列 (`p.nint`、固定済みの列も含む全部) の `ENOMOTO_T_MIP_RESTART_FIRST_FAC` (既定 0.01、`0` で以前と同じく
         // 1 本でもあれば) 以上、2 回目以降は `ENOMOTO_T_MIP_RESTART_FAC` (0.025) 以上で再スタートする。HiGHS (`evaluateRootNode` の根の最後) は
         // 初回は固定が 1 本でもあれば、2 回目以降は 2.5% 以上だが、その割合 (`percentageInactiveIntegers`) は前処理の後の模型の (自由な)
@@ -39380,7 +39431,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // `ENOMOTO_MIP_TREE_RESTART` (試作): 木の中の再スタートは固定の数をここでは見ない ([`Self::tree_restart_due`] が見る。`force` なら
         // HiGHS と同じく見ない)
         // 試作 `ENOMOTO_MIP_RSTROB` ([`rstrob_band`]): 固定の数が閾値の帯の中なら、数の条件と RSTCRIT の縮みの条件を帯の向きで決める
-        let band = if self.force_restart || nint == 0 { None } else { rstrob_band(newly as f64 / (fac * denom as f64).max(1e-9)) };
+        let band = if self.force_restart || nint == 0 || objclq_cover > 0 { None } else { rstrob_band(newly as f64 / (fac * denom as f64).max(1e-9)) };
         if let Some(go) = band {
             if self.params.verbose {
                 eprintln!("MIP: RSTROB: newly fixed {newly} within the band around the threshold {:.1}: restart {go}", fac * denom as f64);
@@ -39388,7 +39439,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if !go {
                 return None;
             }
-        } else if rootrestart2('e') && !self.force_restart {
+        } else if rootrestart2('e') && !self.force_restart && objclq_cover == 0 {
+            // (`ENOMOTO_MIP_OBJCLQ` の覆いがあれば、ここでなく下の数の条件で決める: 覆いは列の固定でないので縮みの見積もりに出ない)
             // 試作 `ENOMOTO_MIP_ROOTRESTART2` の `e`: 固定の割合の閾値と RSTCRIT の代わりに、次の段 (木: 期限までの残り) の縮む分と再スタートの手間を比べる
             let (_, nnz_new, nnz_free, _, _) = self.restart_shrink();
             let s = nnz_new as f64 / nnz_free.max(1) as f64;
@@ -39403,7 +39455,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             // 試作 `ENOMOTO_MIP_RSTCRIT` ([`Self::rstcrit_gate`]): 縮みの小さい再スタートを見送る
             // `ENOMOTO_MIP_RCLOOP` の `r` で決まったときは縮みの条件 (RSTCRIT) も見ない (下界の上がりで決める)
-            if !self.force_restart && !rc_r && !self.rstcrit_gate(true) {
+            if !self.force_restart && !rc_r && objclq_cover == 0 && !self.rstcrit_gate(true) {
                 return None;
             }
         }
