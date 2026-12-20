@@ -14316,3 +14316,13 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - fuzz 一式 (`analysis/default3_20261220/fuzz.sh`、earlyheur の 11 本 + fuzz_objrat、印なしの既定、本当の 1T・4T、highspy 1.16.1): 1T・4T とも 12 本すべて bad 0 (tiny の REFBAD 134 は既知の HiGHS 側)。
   - cargo test は push_checked で通した。
 - 戻すとき: `ENOMOTO_MIP_ALNS_ARMS=cdp`・`ENOMOTO_MIP_LCGBANK_FIX=ac`・`ENOMOTO_MIP_OBJRAT=0` (どれか 1 つだけでも戻せる)。
+
+## 2026-12-20: 根の再スタートの判定の `w` と木の中の再スタートの守り `f` を既定に (`ENOMOTO_MIP_ROOTRESTART2` を `mew` に、`ENOMOTO_MIP_TREEEFF` を `rpshgf` に。利用者の判断・HEAD5 の依頼)
+
+記録: analysis/wachplan_20261219/README.md 7 節。
+- `ENOMOTO_MIP_ROOTRESTART2` (`src/mip/solver.rs` の `rootrestart2`): 既定 `me` → `mew`。根の下界が伸びないとき (や再スタートの後の子で暫定解がないとき)、木の手間を期限までの残りでなく、これまでの経過秒と見る。
+- `ENOMOTO_MIP_TREEEFF` (`src/mip/solver.rs` の `treeeff`): 既定 `rpshg` → `rpshgf` (12-12 に外した `f` を戻す)。`w` で根の再スタートが止まると、残る木の中の再スタートをこの守りが止めて効く。
+- 根拠 (7.4 節): P58 種 1、600 秒で、新/前の時間比は 1T 0.990 (解けた数 49/49)・4T 1.005 (52 → 53、gen-ip002)。wachplan 4T は 0/3 → 4/4 (`w` だけでは 2/4)。
+- 確かめ: check_default は 6 問とも基準と一致 (前の形でも一致、基準は書き直していない)。fuzz 一式 (`analysis/wachplan_20261219/fuzz_def.sh`、印なしの既定、本当の 1T・4T) は 1T・4T とも 12 本すべて bad 0 (tiny の REFBAD 134 は既知の HiGHS 側、`fuzz_def_t1.out`・`fuzz_def_t4.out`)。cargo test は push_checked で通した。
+- 戻すとき: `ENOMOTO_MIP_ROOTRESTART2=me`・`ENOMOTO_MIP_TREEEFF=rpshg` (どちらか 1 つだけでも戻せる)。
+- FcsJ の試作 `ENOMOTO_MIP_TRGCUT` (neos-3530905-gaula、再スタートを続けたい側) とは向きが逆なので知らせた。
