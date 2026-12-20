@@ -7955,7 +7955,8 @@ pub fn solve(p: &MipProblem, params: MipParams) -> MipResult {
         let _ = super::heuristics::frag_t0();
     }
     // `ENOMOTO_MIP_ALNS` (既定): 外側の求解の始め (再スタートの後の求解は除く) で、全スレッドで共有する近傍の状態を初めに戻す
-    if !params.submip && params.restarts == 0 {
+    // 試作 `ENOMOTO_MIP_SUBOUTER` の外側の形のサブ MIP (`sub_outer`) では戻さない (外側の求解の途中なので。hsfast.md の 12 節)
+    if !params.submip && !params.sub_outer && params.restarts == 0 {
         super::alns_cp::reset();
         noderole_reset();
     }
@@ -7964,8 +7965,8 @@ pub fn solve(p: &MipProblem, params: MipParams) -> MipResult {
     // LP の実装は傾き・切片二段解法
     let run = || solve_with::<crate::simplex::mip_lp::TwoStageLp>(p, params, None, None);
     // サブ MIP の経過は利用者向けのログに出さない
-    let r = if params.submip { crate::log::suspend(run) } else { run() };
-    if !params.submip && params.restarts == 0 && super::alns_cp::on() && env_str!("ENOMOTO_MIP_LOG").is_some() {
+    let r = if params.submip || params.sub_outer { crate::log::suspend(run) } else { run() };
+    if !params.submip && !params.sub_outer && params.restarts == 0 && super::alns_cp::on() && env_str!("ENOMOTO_MIP_LOG").is_some() {
         super::alns_cp::summary();
     }
     // 試作 `ENOMOTO_MIP_NODEROLE`: 回数と役の統計
@@ -8339,7 +8340,76 @@ pub(super) fn rstrob_band(ratio: f64) -> Option<bool> {
     (ratio >= 1.0 / b && ratio < b).then_some(go)
 }
 
+/// 試作 `ENOMOTO_MIP_SUBOUTER` (analysis/slow_coll_20261219/hsfast.md の 12 節): 外側の形のサブ MIP (`sub_outer`、`submip` が偽) を
+/// 外側の求解と同じスレッドで解く間だけ、外側の求解の途中の状態を持つスレッドごとの欄 (対称性の表・根の基底・再スタートの持ち越し・
+/// 開始解・根の並列の作業の口など) を空にし、終わりに外側の値へ戻す。サブ MIP の側は `submip` で外していた所を通るので、
+/// 戻さないと外側の表をサブ問題の表で上書きする (neos-555424 で、外側の再スタートの後の FJ がサブ問題の `SYM_ORIG` (166 列) で
+/// 解を作り、長さの違う解で落ちた)。サブ MIP に渡す欄 (`SUBMIP_BASIS`・`SUBMIP_PC`・`ROOT_SUBMIP_CTL`) は触らない
+pub(crate) struct SubOuterTls(Vec<Box<dyn FnOnce()>>);
+
+macro_rules! sub_outer_swap {
+    ($v:ident, $($t:path),* $(,)?) => {
+        $(
+            {
+                let old = $t.with(|c| c.borrow_mut().take());
+                $v.push(Box::new(move || $t.with(|c| *c.borrow_mut() = old)));
+            }
+        )*
+    };
+}
+
+impl SubOuterTls {
+    pub(crate) fn enter() -> Self {
+        let mut v: Vec<Box<dyn FnOnce()>> = Vec::new();
+        sub_outer_swap!(
+            v,
+            FIND_OUT,
+            FIND_STOP,
+            PAR4_SH,
+            CUT_JOB,
+            BG_ROOT_BASIS,
+            BG_ROOT_X,
+            BG_ROOT_DSE,
+            DEBUG_SOL,
+            START_SOL,
+            REF_SOL,
+            FJ_HINT,
+            ROOT_BASIS,
+            PROBE_BASIS_INFO,
+            ROOT_DSE,
+            RESTART_BASIS,
+            ROOT_BASIS_ROWS,
+            ROOT_BASIS_SAVED,
+            RESTART_X,
+            ROLE_POOL,
+            super::RESTART_SOL,
+            super::RESTART_LITS,
+            super::RESTART_CUTS,
+            super::RESTART_MCF,
+            super::RESTART_PC,
+            super::ORBITOPES,
+            super::SYM_ORIG,
+            super::SYM_LEX_GENS,
+            super::SYM_SST_CHAIN,
+            super::SYM_OF_GENS,
+            super::SYM_ALL_GENS,
+            super::SYM_CUT_GENS,
+        );
+        SubOuterTls(v)
+    }
+}
+
+impl Drop for SubOuterTls {
+    fn drop(&mut self) {
+        for f in self.0.drain(..).rev() {
+            f();
+        }
+    }
+}
+
 /// 再スタートの回数の上限 (`ENOMOTO_T_MIP_MAX_RESTARTS`、既定 4。[`small1`] の `r` なら `ENOMOTO_T_MIP_SMALL1_RESTARTS`)。
+/// 試作 `ENOMOTO_MIP_SUBOUTER` の外側の形のサブ MIP (`sub_outer`) は再スタートしない (呼ぶ所で `sub_outer ||` を付けている。再スタートの
+/// 持ち越し (`RESTART_SOL` など) はスレッドごとの欄で、外側の求解の途中で使うと混ざる。hsfast.md の 12 節)
 fn max_restarts(p: &MipProblem) -> u32 {
     if small1(p, 'r') {
         return tunable!("ENOMOTO_T_MIP_SMALL1_RESTARTS", 10u32, u32);
@@ -38740,7 +38810,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// [`Self::maybe_restart`] の閾値を越えている (この根の終わりで再スタートが見込まれる) か。閾値の数え方は [`Self::maybe_restart`] と同じ
     pub(super) fn restart_expected(&self, extra: usize) -> bool {
         let p = self.p;
-        if self.params.submip || self.snap.is_some() || self.params.restarts >= max_restarts(p) || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() || p.nint == 0 {
+        if self.params.submip || self.snap.is_some() || (self.params.sub_outer || self.params.restarts >= max_restarts(p)) || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() || p.nint == 0 {
             return false;
         }
         let newly = self.newly_fixed_ints() + extra;
@@ -38796,7 +38866,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.submip || self.snap.is_some() || self.time_up() || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() {
             return false;
         }
-        if self.params.restarts >= max_restarts(self.p) {
+        if self.params.sub_outer || self.params.restarts >= max_restarts(self.p) {
             return false;
         }
         let nint = self.p.nint;
@@ -38919,7 +38989,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.submip || self.snap.is_some() || self.incumbent.is_none() || self.time_up() || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() {
             return None;
         }
-        if self.params.restarts >= max_restarts(self.p) {
+        if self.params.sub_outer || self.params.restarts >= max_restarts(self.p) {
             return None;
         }
         let would = self.redcost_fixable_now()?;
@@ -38959,7 +39029,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.submip || self.snap.is_some() || self.incumbent.is_none() || self.time_up() || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() {
             return None;
         }
-        if self.params.restarts >= max_restarts(self.p) {
+        if self.params.sub_outer || self.params.restarts >= max_restarts(self.p) {
             return None;
         }
         let p = self.p;
@@ -39565,7 +39635,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.restarts == 0 && !self.params.submip {
             RCLOOP_PREV_ROOT_LB.with(|c| c.set(f64::NAN));
         }
-        if self.params.submip || self.params.restarts >= max_restarts(self.p) || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() || self.time_up() {
+        if self.params.submip || (self.params.sub_outer || self.params.restarts >= max_restarts(self.p)) || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() || self.time_up() {
             return None;
         }
         // 診断 `ENOMOTO_MIP_ROOTRESTART_FORCE` (既定では使わない。analysis/worse_dual2_20261212 の 8 節): 最初の根の終わりで、新たな固定の数によらず
@@ -44463,7 +44533,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return false;
         }
         self.tr_huge = 0;
-        if self.params.restarts >= max_restarts(self.p) || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() || self.time_up() {
+        if (self.params.sub_outer || self.params.restarts >= max_restarts(self.p)) || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() || self.time_up() {
             return false;
         }
         // 新たな固定の数の閾値 (`force` でなければ。従を止める前に確かめる)
