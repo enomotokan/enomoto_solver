@@ -7,10 +7,10 @@ OUT=${OUT:-$(dirname "$(readlink -f "$0")")/logs}
 mkdir -p $OUT
 PY=python3; [ "$ARM" = v021 ] && PY=$WT/.v021env/bin/python
 tag=$(echo "${ARM:-$(basename $WT)}${PYP:+_pyp} $*" | tr ' =/' '_-_')
-log=$OUT/${P}_s${S}_${tag}.err
+log=$OUT/${P}_s${S}${TH:+_t$TH}_${tag}.err
 cd $WT
-r=$(env -u PYTHONPATH ${PYP:+PYTHONPATH=$PYP} "$@" ENOMOTO_MIP_LOG=1 ENOMOTO_MIP_TRACE_INC=1 ENOMOTO_MIP_THREADS=1 ENOMOTO_T_MIP_SEED=$S OPENBLAS_NUM_THREADS=1 \
-    $PY scripts/run_miplib_benchmark.py --worker-ours .miplib_cache/$P.mps --time-limit $TL --threads 1 2> $log | grep '^{' | tail -1)
+r=$(env -u PYTHONPATH ${PYP:+PYTHONPATH=$PYP} "$@" ENOMOTO_MIP_LOG=1 ENOMOTO_MIP_TRACE_INC=1 ENOMOTO_MIP_THREADS=${TH:-1} ENOMOTO_T_MIP_SEED=$S OPENBLAS_NUM_THREADS=1 \
+    $PY scripts/run_miplib_benchmark.py --worker-ours .miplib_cache/$P.mps --time-limit $TL --threads ${TH:-1} 2> $log | grep '^{' | tail -1)
 cl=$(grep -m1 "cut loop done" $log | sed 's/.*cut loop done: //')
 tr=$(grep -m1 "^TRSTAT: tree start" $log | sed 's/TRSTAT: tree start //')
 inc=$(grep '^MIP-INC ' $log | awk 'NR==1{f=$2" "$3} {l=$2" "$3; n++} END{print "first", f, "last", l, "n", n}')
