@@ -1199,9 +1199,14 @@ fn detect_inner(
 }
 
 /// `ENOMOTO_MIP_SYMFAST` の `p` ([`search_part`]・`sympre::probe`): 分割 `pa` と `pb` が同じ形か (セルの数と、同じ番号のセルの大きさが等しい)。
-/// セルの番号は構造だけで決まるので、同じ形の細分化なら対応するセルが同じ番号になる
+/// セルの番号は構造だけで決まるので、同じ形の細分化なら対応するセルが同じ番号になる。
+/// 2026-12-20 (analysis/stein15inf_crash_20261220): 同じ番号のセルが列か行かも同じかを比べる。大きさだけを比べていたので、
+/// stein15inf (前処理の後は 15 列・37 行) で A のセルは列・B の同じ番号のセルは行という形が通り、[`shortcut_part`] が列を行の頂点 (番号 n 以上) に
+/// 写す置換を作り、[`verify_moved`] が範囲の外を読んで panic した。対称性は列と行を入れ替えないので、種類の違うセルがあれば
+/// A と B は同じ形ではない (この 2 列を写す対称性はない)
 pub(super) fn part_match(pa: &Part, pb: &Part) -> bool {
-    pa.num_cells() == pb.num_cells() && (0..pa.num_cells()).all(|c| pa.cell_len(c) == pb.cell_len(c))
+    pa.num_cells() == pb.num_cells()
+        && (0..pa.num_cells()).all(|c| pa.cell_len(c) == pb.cell_len(c) && (pa.cell_elems(c)[0] < pa.n) == (pb.cell_elems(c)[0] < pb.n))
 }
 
 /// [`shortcut_perm`] の分割の形 (`ENOMOTO_MIP_SYMFAST` の `p`): 列のセルごとに、A と B の両方にある列は動かさず、片側にしかない列どうしを
@@ -3220,6 +3225,25 @@ mod tests {
         assert!(part_match(&pa, &pb));
         // 確かめの後の scratch は 0 に戻っている (次の呼びで使い回すため)
         assert!(sc.0.acc.iter().all(|&v| v == 0) && sc.0.touched.is_empty());
+    }
+
+    /// analysis/stein15inf_crash_20261220: stein15inf (MIPLIB 2017、実行不能) の前処理の後の問題 (15 列・37 行、行は全部係数 1)。
+    /// 探索の A と B の分割で、同じ番号のセルが片側は列・片側は行になる形が大きさだけの比べ ([`part_match`]) を通り、近道
+    /// ([`shortcut_part`]) が列を行の頂点 (番号 15 以上) に写す置換を作って、確かめ ([`verify_moved`]) が範囲の外を読んで panic した
+    #[test]
+    fn stein15inf_presolved_detect_keeps_cols_and_rows_apart() {
+        let rows: Vec<Vec<(usize, f64)>> = [&[2, 3, 5][..], &[3, 4, 6][..], &[0, 4, 7][..], &[0, 1, 8][..], &[1, 2, 9][..], &[1, 4, 5][..], &[0, 2, 6][..], &[1, 3, 7][..], &[2, 4, 8][..], &[0, 3, 9][..], &[7, 8, 10][..], &[8, 9, 11][..], &[5, 9, 12][..], &[5, 6, 13][..], &[6, 7, 14][..], &[6, 9, 10][..], &[5, 7, 11][..], &[6, 8, 12][..], &[7, 9, 13][..], &[5, 8, 14][..], &[0, 12, 13][..], &[1, 13, 14][..], &[2, 10, 14][..], &[3, 10, 11][..], &[4, 11, 12][..], &[0, 11, 14][..], &[1, 10, 12][..], &[2, 11, 13][..], &[3, 12, 14][..], &[4, 10, 13][..], &[0, 5, 10][..], &[1, 6, 11][..], &[2, 7, 12][..], &[3, 8, 13][..], &[4, 9, 14][..], &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14][..], &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14][..]].iter().map(|r| r.iter().map(|&j| (j, 1.0)).collect()).collect();
+        let n = 15;
+        let mut row_lo = vec![1.0; 35];
+        let mut row_up = vec![f64::INFINITY; 35];
+        row_lo.extend([7.0, f64::NEG_INFINITY]);
+        row_up.extend([f64::INFINITY, 8.0]);
+        let p = MipProblem::from_rows(vec![0.0; n], vec![1.0; n], vec![1.0; n], 0.0, 1.0, vec![true; n], rows, row_lo, row_up);
+        let (s, _, _) = detect_seeded(&p, 10.0, 2000, u64::MAX, u64::MAX, &[], None, &[]);
+        for g in s.map(|s| s.generators).unwrap_or_default() {
+            let mut seen = vec![false; n];
+            assert!(g.len() == n && g.iter().all(|&k| k < n && !std::mem::replace(&mut seen[k], true)), "列の置換でない生成元 {g:?}");
+        }
     }
 
     #[test]

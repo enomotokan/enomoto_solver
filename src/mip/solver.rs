@@ -558,7 +558,7 @@ mod bound_step_tests {
         assert!((h.limit(0.8) - 0.4).abs() < 1e-3);
     }
 
-    /// 試作 `ENOMOTO_MIP_OBJRAT`: 区間の中で分母の最も小さい有理数 (neos-957143 の係数の丸め)。
+    /// `ENOMOTO_MIP_OBJRAT` (2026-12-20 から既定): 区間の中で分母の最も小さい有理数 (neos-957143 の係数の丸め)。
     #[test]
     fn simplest_rational_cases() {
         use super::simplest_rational;
@@ -4950,10 +4950,11 @@ pub(super) fn objstep_dec() -> bool {
     env_def!("ENOMOTO_MIP_OBJSTEP_DEC", "1").is_some()
 }
 
-/// 試作 `ENOMOTO_MIP_OBJRAT` (既定は切。analysis/slow_coll_20261219、HEAD5 の依頼・利用者の承認): 目的の係数を丸めた有理数と
+/// `ENOMOTO_MIP_OBJRAT` (2026-12-20 に利用者の判断で既定化、`=0`・`off` で前の形。根拠は analysis/slow_coll_20261219/README.md の 5 節。
+/// HEAD5 の依頼・利用者の承認で試作): 目的の係数を丸めた有理数と
 /// その誤差に分けて刻みを取る ([`ObjLat::of_rational`])。`ENOMOTO_MIP_OBJINT` の `c` ([`ObjLat::of`]) の中で使う
 pub(super) fn objrat_on() -> bool {
-    env_str!("ENOMOTO_MIP_OBJRAT").is_some_and(|v| !v.is_empty() && v != "0" && v != "off")
+    env_def!("ENOMOTO_MIP_OBJRAT", "1").is_some_and(|v| !v.is_empty())
 }
 
 /// 閉区間 `[n1 / d1, n2 / d2]` (正の値、`n1 / d1 <= n2 / d2`) にある、分母の最も小さい有理数 `(分子, 分母)` (連分数の形)。
@@ -7350,6 +7351,11 @@ pub(crate) fn better_obj(z: f64, b: f64, scale: f64) -> bool {
 /// - `e`: 根の最後の判定 (`maybe_restart`、木の中の再スタートは今のまま)。W = 期限までの残り (木は解けるまで残りの時間を使う)
 /// - `m`: 根のカットのラウンドの頭でも判定する (被約費用で固定できる列も数える)。W = 残りのラウンドの見込みの秒
 /// - `a`: 根の内点法の丸めの初めに、費用 0 の内点法の双対で固定する (`ENOMOTO_MIP_HO4_ACFIX=d` と同じ。HiGHS の解析的中心による固定に当たる)
+/// - `w` (試作、既定に含めない。HEAD5 の依頼 2026-12-19、analysis/wachplan_20261219 の 7 節): `e` の木の手間の見込みで、暫定解はあるが根のカットのループが
+///   下界を伸ばさなかった ("no root progress") ときに、期限までの残りでなく、外側の求解の始めからの経過秒 (これまでと同じだけ残ると見る) を W にする。
+///   wachplan 4T で、根の LP = 根の下界 (-9)・暫定解 -8 のまま、W = 残り 596 秒 × 縮む割合 1.3% と 1.5 秒の比べで再スタートを 3〜4 回重ねていた
+///   再スタートの後の子で暫定解がない (前処理後の問題で実行可能でなく落ちた。打ち切り値は渡っている) ときも同じく経過秒を W にする
+///   (wachplan 4T 種 3: 木の中の再スタートの後、暫定解なしの W = 残り 550 秒で、固定 2 本・21 本の根の再スタートが通っていた)。最初の根で暫定解がないときは今のまま
 /// `ENOMOTO_MIP_RR2_RESUME` (**既定は入**、2026-12-14 に既定化、利用者の決定。`=0`・`off` で前の形。analysis/cutgap_20261213 の 3.1・6.2〜6.7 節):
 /// [`rootrestart2`] の `m` で根のカットのループを抜けた後、根の終わりの判定 (`e` の式) が再スタートしないと決めるなら、早めの再スタートを
 /// 取り消してカットのループに戻り、本来の止め方で最後まで回す (この根では `m` を止める。根のヒューリスティクスも飛ばさない)。
@@ -39278,11 +39284,21 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let t = RR2_CUT_SECS.with(|c| c.get());
         let ub = self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z);
         let (w, why) = if !ub.is_finite() || !lb.is_finite() {
-            (left, "no incumbent")
+            // `w`: 再スタートの後の子 (暫定解は前処理後の問題で実行可能でなく落ちることがある。打ち切り値は渡っている) も、これまでと同じだけ残ると見る
+            if rootrestart2('w') && self.params.restarts > 0 {
+                (rr2_now().unwrap_or(left), "no incumbent after a restart, elapsed")
+            } else {
+                (left, "no incumbent")
+            }
         } else if ub - lb <= 0.0 {
             (0.0, "gap closed")
         } else if !(lp0.is_finite() && t.is_finite() && t > 0.0 && lb - lp0 > 0.0) {
-            (left, "no root progress")
+            // `w`: 下界が伸びないときは、木の手間を、これまでにかかった秒と同じだけ残ると見る
+            if rootrestart2('w') {
+                (rr2_now().unwrap_or(left), "no root progress, elapsed")
+            } else {
+                (left, "no root progress")
+            }
         } else {
             (t * (ub - lb) / (lb - lp0), "root rate")
         };
@@ -46322,7 +46338,7 @@ impl ObjLat {
     /// 境界 `(lo, up)` での範囲。整数部の費用がない・連続部に無限の境界がある・幅が刻み以上なら `None`
     pub(super) fn of(p: &MipProblem, int_mask: &[bool], lo: &[f64], up: &[f64]) -> Option<ObjLat> {
         let exact = Self::of_exact(p, int_mask, lo, up);
-        // 試作 `ENOMOTO_MIP_OBJRAT` ([`objrat_on`]): 係数を丸めた有理数とその誤差に分けた形 ([`Self::of_rational`]) の刻みが、
+        // `ENOMOTO_MIP_OBJRAT` (2026-12-20 から既定) ([`objrat_on`]): 係数を丸めた有理数とその誤差に分けた形 ([`Self::of_rational`]) の刻みが、
         // 係数そのままの刻みより粗いときだけ置き換える
         if objrat_on() {
             if let Some(r) = Self::of_rational(p, int_mask, lo, up) {
@@ -46363,7 +46379,7 @@ impl ObjLat {
         (mm - m + slack < s * (1.0 - 1e-6)).then_some(ObjLat { s, base, m, mm })
     }
 
-    /// 試作 `ENOMOTO_MIP_OBJRAT` の形 (analysis/slow_coll_20261219): 整数部の係数 `c_j` を、10 進表記の桁の丸めの内 (小数部 `k` 桁なら
+    /// `ENOMOTO_MIP_OBJRAT` (2026-12-20 から既定) の形 (analysis/slow_coll_20261219): 整数部の係数 `c_j` を、10 進表記の桁の丸めの内 (小数部 `k` 桁なら
     /// `|c_j - q_j| <= 0.5 × 10^-k`、桁は 15 桁に丸めて数える) で分母の最も小さい有理数 `q_j` と、誤差 `e_j = c_j - q_j` に分ける。`Σ q_j x_j` は刻み
     /// `s = gcd(分子) / lcm(分母)` の格子に乗り、`Σ e_j x_j` は列の境界から `[m, mm]` に収まる。neos-957143 の 0.0022222222 は 1/450、
     /// 0.0066666667 は 3/450、0.0111111111 は 1/90 になり、刻み 1/450、幅は約 1e-9 (係数そのままの刻みは 1e-10)。
