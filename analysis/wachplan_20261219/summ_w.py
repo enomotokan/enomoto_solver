@@ -1,5 +1,5 @@
 """P58 の形 A と既定の比べの集計: python analysis/wachplan_20261219/summ_w.py 結果.jsonl A [B=def]
-- 時間の比 A/B の幾何平均 (時間は 1 秒で下を切る、時間切れは 60 秒)、解けた数、目的値の食い違い、1.3 倍を超えて違った問題を出す。"""
+- 時間の比 A/B の幾何平均 (時間は 1 秒で下を切る、時間切れは制限の秒)、解けた数、目的値の食い違い、1.3 倍を超えて違った問題を出す。"""
 import json, math, sys
 fa = sys.argv[2]; fb = sys.argv[3] if len(sys.argv) > 3 else "def"
 d = {}
