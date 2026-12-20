@@ -10114,6 +10114,13 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
                 s.add_prop_row(c, *r);
             }
         }
+        // 試作 `ENOMOTO_MIP_PROPB` の `t` ([`super::propb`]): 書き換える前の行・符号のそろう組み合わせの行を伝播専用の行として入れる
+        if super::propb::has('t') {
+            let rows = super::propb::rows_for(p);
+            for (c, r) in super::propb::le_rows(&rows) {
+                s.add_prop_row(&c, r);
+            }
+        }
         s.smat.depdrop_aux = DEPDROP_AUX.lock().unwrap_or_else(|e| e.into_inner()).clone();
         // `ENOMOTO_MIP_DEPDROP=s`: 前処理の最後に置いた消した等式 ([`depdrop_struct`])
         if let Some(pre) = p.mcf_pre() {

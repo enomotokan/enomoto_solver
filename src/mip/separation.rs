@@ -6460,7 +6460,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 年齢 0 (今のラウンドで加えた・使った) のカットは残す。
     fn evict_pool(&mut self, nnz_cap: usize) {
         let target = (tunable!("ENOMOTO_T_MIP_POOL_EVICT_TO", 0.8, f64) * nnz_cap as f64) as usize;
-        let tr_b = self.tr_pool_on();
+        // 試作 `ENOMOTO_MIP_PROPB` の `t`: 伝播専用の行は追い出さない (LP に入らないので年齢が戻らない)
+        let tr_b = self.tr_pool_on() || super::propb::has('t');
         let mut ord: Vec<usize> = (0..self.cut_pool.len()).filter(|&k| self.pool_age[k] > 0 && !(tr_b && self.tr_pool_keep(k))).collect();
         // 年齢の大きい順、同じなら古い (番号の小さい) 順
         ord.sort_by(|&a, &b| self.pool_age[b].cmp(&self.pool_age[a]).then(a.cmp(&b)));
