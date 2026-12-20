@@ -61,4 +61,9 @@ HEAD5 の見立ての「前処理の前後・列を足す変換で古い置換�
 
 ## 5. 結果
 
-(5 節は fuzz の後に書く)
+- 既存の fuzz 一式 (`fuzz_all.out`、先端+直し、ENOMOTO_ を外した既定): 11 種 × 1T・4T の 22 本とも rc 0・bad 0
+  (tiny の REFBAD 1 は既知の種 134、HiGHS 側の誤り)。symrestart・sym2 も 1T・4T とも bad 0。
+  symrestart 1T は 3467 秒 (前の記録は 737 秒)。同じ時間に push_checked の cargo test とビルドが走っていた。
+- 新しい fuzz (`fuzz_syminfeas.out`): 1T・4T 600 種ずつ bad 0。
+- cargo test: push_checked で 1T 全部・4T mip:: が通った。HEAD5 の 0.3.0 + da6d29486a の版でも 1T 552 本・4T mip:: 237 本が通った。
+- 0.3.1 は 0.3.0 (c004e3c73) にコードの直しのコミット da6d29486a だけを載せる (HEAD5)。
