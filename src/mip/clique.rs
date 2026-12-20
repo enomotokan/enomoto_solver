@@ -353,15 +353,25 @@ impl CliqueGraph {
             let a = &self.adj[u as usize];
             if closed {
                 // 自分を並びの位置に入れる (昇順を保つ)
+                // (slice の hash は長さも混ぜるので、要素を 1 つずつ入れる)
                 let k = a.partition_point(|&x| x < u);
-                a[..k].hash(&mut h);
+                for &x in &a[..k] {
+                    x.hash(&mut h);
+                }
                 u.hash(&mut h);
-                a[k..].hash(&mut h);
+                for &x in &a[k..] {
+                    x.hash(&mut h);
+                }
             } else {
-                a.hash(&mut h);
+                for &x in a {
+                    x.hash(&mut h);
+                }
             }
             if !self.lit_crows.is_empty() {
-                self.lit_crows[u as usize].hash(&mut h);
+                u32::MAX.hash(&mut h);
+                for &x in &self.lit_crows[u as usize] {
+                    x.hash(&mut h);
+                }
             }
             h.finish()
         };
