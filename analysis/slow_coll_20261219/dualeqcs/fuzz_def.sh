@@ -4,7 +4,7 @@
 # ENOMOTO_* を全部外した既定で、本当の 1T・4T で回す。比べ先の highspy は台の 1.16.1 (/root/hs116 があれば前に置く)。
 # cargo test は push_checked.sh で回す。ログは L (既定は analysis/slow_coll_20261219/dualeqcs/fuzz_logs_def/、コミットしない)。
 set -u
-cd "$(dirname "$0")/../.."
+cd "$(dirname "$0")/../../.."
 for k in $(env | grep -o '^ENOMOTO_[A-Z0-9_]*'); do unset $k; done
 [ -d /root/hs116 ] && export PYTHONPATH=/root/hs116${PYTHONPATH:+:$PYTHONPATH}
 L=${L:-analysis/slow_coll_20261219/dualeqcs/fuzz_logs_def}
