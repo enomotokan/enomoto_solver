@@ -314,7 +314,10 @@ fn same_rows(a: &MipProblem, b: &MipProblem, map: &[usize]) -> bool {
 /// 前処理の後の問題 `p` を連結成分に分けて解く。分けない (成分が 1 つ、成分に入らない行が破れているなど) なら `None`。
 /// 返す結果は `p` の空間 (列の数 `p.n`、目的値・下界は `p` の最小化形で定数込み)。
 pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> {
-    if !on() || in_child() || params.submip || params.restarts > 0 {
+    // 試作 `ENOMOTO_MIP_SUBCOMP` (既定は切、analysis/slow_coll_20261219/hsfast.md の 10 節): サブ MIP でも成分に分けて解く
+    // (neos-555424 の根の RENS のサブ問題は固定で 7 成分に分かれ、外側の求解なら成分ごとに 7.6 秒で最適、サブ MIP では 500 ノードで解なし)
+    let sub_ok = params.submip && env_str!("ENOMOTO_MIP_SUBCOMP").is_some_and(|v| v != "0");
+    if !on() || in_child() || (params.submip && !sub_ok) || params.restarts > 0 {
         return None;
     }
     let t0 = std::time::Instant::now();
