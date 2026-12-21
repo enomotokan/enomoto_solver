@@ -18,6 +18,11 @@ ARMS = {"ours": {}, "fjlcg": {"ENOMOTO_MIP_FJLCG1T": "gp"},
         "plunge": {"ENOMOTO_T_MIP_HGS_PLUNGE_NODES": "10000", "ENOMOTO_T_MIP_PLUNGE_DEPTH_MAX": "10000"}}
 if len(sys.argv) > 2 and sys.argv[2] == "fjlcg":
     JOBS = [("fjlcg", 1, 1)]
+# 診断の腕 subv (HEAD5 の依頼、2026-12-21、コードは変えない): ENOMOTO_MIP_SUBMIP_VERBOSE=1 でサブ MIP の経過の行も出し、
+# 根のサブ MIP の潜りが葉に届くか (ノード数・open・葉) を読む。python3 run.py 問題,... subv で 1T 種 1
+ARMS["subv"] = {"ENOMOTO_MIP_SUBMIP_VERBOSE": "1"}
+if len(sys.argv) > 2 and sys.argv[2] == "subv":
+    JOBS = [("subv", 1, 1)]
 if len(sys.argv) > 2 and sys.argv[2] == "plunge":
     JOBS = [("plunge", 1, 1), ("plunge", 1, 2), ("plunge", 1, 3)]
 LOGS = D / "logs"; LOGS.mkdir(exist_ok=True)
