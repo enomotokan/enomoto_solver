@@ -14499,3 +14499,38 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - 試作の形の fuzz (abc、1T・4T 15 項目、`treerows/fuzz_abc.out`) も bad 0。
   - cargo test は push_checked で通した。
 - 戻すとき: `ENOMOTO_MIP_TREEROWS=0`。
+
+## 2026-12-21: 衝突グラフを行ごとのクリークの表で持つ (`ENOMOTO_MIP_CLQTAB` を既定で入、`=0`・`off` で前の形。利用者の承認・HEAD5 の依頼)
+
+記録: analysis/clqtab_20261220/README.md (下調べは analysis/cliquetable_20261220/README.md)。`src/mip/clique.rs` の `clqtab_on`・`CliqueGraph::build_impl`。
+
+- **持ち方:** 衝突グラフ (`CliqueGraph`) を作るすべての所で、行の衝突を HiGHS の `HighsCliqueTable` と同じクリークの表で持つ。
+  - 行の片側ごとに増分の大きい順に並べる。先頭の「どの 2 つも衝突する」部分を 1 つのクリークにし、残りの文字ごとに「その文字 + 衝突する先頭の部分」をクリークにする (`extractCliques` と同じ)。
+  - 1 行の上限 (`MAX_ROW_LITS` 2000・`MAX_ROW_EDGES` 2 万) は使わず、行の衝突を落とさない。
+  - 2 文字のクリークと含意の組は、今までの組の表に入れる。
+- **問い合わせ:**
+  - `adjacent`: 組か共通のクリーク。
+  - 拡張 (`neighbors_rows`・`adjacent_rows`) と根のクリークの分離 (`separate`): 表をそのまま使う。
+  - `neighbors` (互換): 旧来の上限の内側の行から来たクリークだけを展開し、文字ごとに取っておく。
+    - 上限を越える行まで展開すると、VBCLQ の pseudoobj などで集合分割の問題のメモリが 13GB を越えたため。
+    - `neighbors` を使う側 (VBCLQ・DOMCOL・vb01_order・extend_clique_cuts・clique_sig_score) を表のままに直すのは次の段。
+- **根拠:**
+  - 衝突グラフを作る時間は、長さ 400 前後の丸ごとのクリーク行が数百本ある問題でほぼ消える。nursesched-medium-hint03 は 5.2 → 0.12 秒・最大 RSS 980 → 398MB、gmut-75-50 は 5.0 → 0.35 秒、ds は 1.15 → 0.19 秒。
+  - 600 秒・種 1 の解く測定 (7 台):
+    - P58 は 1T で解けた数 48 → 48・時間の比 1.000、4T で 53 → 53・0.966。
+    - 取りこぼしていた対が入る 22 問は、解けた数が 3 → 3。時間切れの問題の根の下界は、4T で上がる 9・同じ 10・下がる 3。
+    - 答えの食い違い・crash は 0。
+- **既知の損:**
+  - proteindesign は表が 2600 万文字と大きく、作る時間が 0.6〜0.8 → 2.1〜2.7 秒、メモリが約 300MB 増える。
+  - P58 4T では 30n20b8 (40 → 90 秒)・supportcase26 (200 → 384 秒) が遅かった (4T は 1 回ごとの揺れが大きい)。
+  - nursesched-medium-hint03 の 1T の 600 秒の暫定解が 363 → 718 と悪かった。
+- **vouga の 4T の下界 (5697 → 11638) の確かめ:**
+  - MIPLIB の最良値 13216.6 の解は、許容の幅を使っていて丸めると実行不能。厳密な解 525053.6 は越えない。
+  - def を 3600 秒回した下界 55758 より下。
+  - 表のクリークを元の行から検算する診断 `ENOMOTO_MIP_DEBUG_CLQTAB_CHECK` (既定では切) で、延べ 495 万組を検算して誤り 0。
+- **確かめ:**
+  - check_default: 既定 (入) でも `ENOMOTO_MIP_CLQTAB=0` でも 6 問とも基準と一致し、基準は書き直していない (`analysis/clqtab_20261220/check_default_def.out`・`check_default_off.out`)。
+  - fuzz 一式 (`analysis/clqtab_20261220/fuzz_def.sh`、既定、1T・4T、`fuzz_def.out`): analysis/slow240e_20261219/fuzz_def.sh の 12 項目にクリークの 5 項目 (clique 2 本・objclq・binpack・components) を足したもので、bad 0。
+    - tiny の refbad 1 は、比べ先の HiGHS の食い違い (前から同じ)。
+  - cargo test は 556 件が通った。push_checked でも回す。
+- **戻すとき:** `ENOMOTO_MIP_CLQTAB=0`。
