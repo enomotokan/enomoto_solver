@@ -1,9 +1,9 @@
 """分担表 shards.json を作る: python analysis/clqtab_20261220/plan.py <build> <分担の数>
 (analysis/nodelpts_20261211/plan.py の型)
 - 仕事 (3): 取りこぼしていた対が入る問題・作る時間の目立つ問題 (analysis/cliquetable_20261220 §3・§4) の 1T・4T・種 1・600 秒 (set は clq)。
-- 仕事 (4): P58 (analysis/cbcimpl_20261029/probs.py) の 1T・4T・種 1〜3・60 秒。腕は def (既定) と tab (ENOMOTO_MIP_CLQTAB=1)。
-- 同じ問題の仕事は全部 1 つの分担にまとめる。見積りは lpstrong_20261218 の res240_all の def_t1 の時間 (4T は 1T の半分とみる、上限で頭打ち) + 3 秒、
-  なければ上限 + 3 秒。重い順に軽い分担へ (LPT)。"""
+- 仕事 (4): P58 (analysis/cbcimpl_20261029/probs.py) の 1T・4T・種 1・600 秒 (HEAD5 の指示)。腕は def (既定) と tab (ENOMOTO_MIP_CLQTAB=1)。
+- 同じ問題の仕事は全部 1 つの分担にまとめる。見積りは lpstrong_20261218 の res240_all の def_t1 と alnsarm_recheck_20261219 の def_t1・def_t4 の時間
+  (4T がなければ 1T の半分、上限で頭打ち) + 3 秒、なければ上限 + 3 秒。重い順に軽い分担へ (LPT)。"""
 import json, sys
 from collections import defaultdict
 from pathlib import Path
@@ -15,17 +15,22 @@ CLQ = ["s100", "proteindesign121hz512p9", "proteindesign122trx11p8", "proteindes
        "nw04", "square41", "square47", "eilA101-2", "supportcase6", "ds", "nursesched-medium-hint03", "nursesched-medium04", "gmut-76-50", "gmut-75-50"]
 build, n = sys.argv[1], int(sys.argv[2])
 ARMS = ["def", "tab"]
-t1 = {}
-for l in open(D.parent / "lpstrong_20261218" / "res240_all.jsonl"):
-    r = json.loads(l)
-    if r.get("cfg") == "def_t1":
-        res = r["result"]
-        t1[r["problem"]] = res.get("time") if res.get("status") in ("optimal", "infeasible") else r["tl"]
+est = {}
+srcs = [(D.parent / "lpstrong_20261218" / "res240_all.jsonl", {"def_t1": 1}),
+        (D.parent / "alnsarm_recheck_20261219" / "res_t1.jsonl", {"def_t1": 1}), (D.parent / "alnsarm_recheck_20261219" / "res_t4.jsonl", {"def_t4": 4})]
+for f, cfgs in srcs:
+    for l in open(f):
+        r = json.loads(l)
+        if r.get("cfg") in cfgs:
+            res = r["result"]
+            est[(r["problem"], cfgs[r["cfg"]])] = res.get("time") if res.get("status") in ("optimal", "infeasible") else r["tl"]
 
 
 def cost(j):
-    e = t1.get(j["problem"])
-    e = j["tl"] if e is None else min(e if j["th"] == 1 else e / 2, j["tl"])
+    e = est.get((j["problem"], j["th"]))
+    if e is None and j["th"] == 4 and (j["problem"], 1) in est:
+        e = est[(j["problem"], 1)] / 2
+    e = j["tl"] if e is None else min(e, j["tl"])
     return (e + 3) * len(j["seeds"]) * len(j["arms"])
 
 
@@ -34,7 +39,7 @@ for th in (1, 4):
     for p in CLQ:
         groups[p].append({"problem": p, "set": "clq", "th": th, "tl": 600, "seeds": [1], "arms": ARMS})
     for p in _p58.PROBS:
-        groups[p].append({"problem": p, "set": "p58", "th": th, "tl": 60, "seeds": [1, 2, 3], "arms": ARMS})
+        groups[p].append({"problem": p, "set": "p58", "th": th, "tl": 600, "seeds": [1], "arms": ARMS})
 gc = {p: sum(cost(j) for j in js) for p, js in groups.items()}
 sh = [[] for _ in range(n)]; load = [0.0] * n
 for p in sorted(gc, key=lambda p: -gc[p]):
