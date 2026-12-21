@@ -15,7 +15,7 @@ judge() {  # $1 = 版 → good / bad
   python3 - "$1" "$J" <<'EOF'
 import json, sys
 c, j = sys.argv[1], sys.argv[2]
-t = [json.loads(l)["result"]["time"] for l in open(j) if json.loads(l)["commit"] == c and json.loads(l)["tag"] == ""]
+t = [json.loads(l)["result"]["time"] for l in open(j) if json.loads(l)["commit"] == c and json.loads(l)["tag"] == "" and json.loads(l)["problem"] == "30n20b8" and not json.loads(l).get("patch")]
 assert len(t) == 2, (c, t)
 print("good" if sum(t) < 225 else "bad")
 EOF
