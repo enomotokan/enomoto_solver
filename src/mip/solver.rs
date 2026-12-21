@@ -2184,6 +2184,23 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) tr_ret: [u64; 2],
     /// 試作 `ENOMOTO_MIP_TREEROWS` の a: 外した木のカットの行のプールの鍵 ([`super::separation`] の `pool_key`)。戻されたら消す
     pub(super) tr_removed_keys: std::collections::HashSet<u64>,
+    /// 試作 `ENOMOTO_MIP_TREEROWS` の f (a と組で使う): 外した木のカットの行がプールから戻された回数 (プールの鍵ごと)。
+    /// n 回戻された行は、年齢が 2^n - 1 に届くまで a で外さない (外しては戻すことを繰り返す行ほど長く残す)
+    pub(super) tr_back: std::collections::HashMap<u64, u32>,
+    /// 試作 `ENOMOTO_MIP_TREEROWS` の f: [戻された回数があるので外さずにおいた緩んだ行の数 (呼ぶたびに足す), 2 回以上戻された行への戻し]
+    pub(super) tr_fstats: [u64; 2],
+    /// 試作 `ENOMOTO_MIP_TREEROWS` の g (a と組で使う): a を入れる区間と切る区間を交互に置き、区間ごとの
+    /// [下界の伸びの和, 手間 (ticks) の和, ノード数] (今の区間) を数える ([`Solver::tr_g_obs`])
+    pub(super) tr_g_acc: [f64; 3],
+    /// g: [a を入れた直近の区間の効き (伸び / 手間), 切った直近の区間の効き] (まだなければ NaN)
+    pub(super) tr_g_eff: [f64; 2],
+    /// g: 今の区間で a を入れているか・今の区間の残りのノード数・勝っている側の区間の長さ・[入れた区間, 切った区間] の数
+    pub(super) tr_g_on: bool,
+    pub(super) tr_g_left: u64,
+    pub(super) tr_g_len: u64,
+    pub(super) tr_g_phases: [u64; 2],
+    /// g: 今の区間が試し直し (負けている側、またはまだ測っていない側) か
+    pub(super) tr_g_probe: bool,
     /// 試作 `ENOMOTO_MIP_TREEROWS` の b: プールのカットが使われずにいた後でまた使われた (LP に戻された・伝播で締めた・同じカットがまた作られた)
     /// ときの、使われずにいたプールのラウンドの数の最大 (0 = まだ見ていない)
     pub(super) tr_gmax: u32,
@@ -7660,6 +7677,14 @@ pub(crate) fn submip_halt() -> bool {
     env_def!("ENOMOTO_MIP_SUBMIP_HALT", "1").is_some_and(|v| !v.is_empty())
 }
 
+/// `ENOMOTO_MIP_BGHALT_PROVED` (2026-12-21 から既定、`0`・`off` で前の形): 裏のカットのラウンドが打ち切り値に届いた (根で差が閉じた、
+/// [`Solver::bg_proved`]) なら、回っているラウンドの LP の終わりを待たずに止める ([`erwait`] の `b`・`k` と同じ止め方)。
+/// neos-1367061 の 4T では、届いた後に止めの合図を出しても回っているラウンドの LP が合図を見ず、主が 11.4 秒待った
+/// (analysis/v031cmp_20261221/neos-1367061.md、HEAD5 の依頼)
+pub(crate) fn bghalt_proved() -> bool {
+    env_def!("ENOMOTO_MIP_BGHALT_PROVED", "1").is_some()
+}
+
 pub(crate) fn erwait_diag() -> bool {
     env_str!("ENOMOTO_MIP_ERWAIT_DIAG").is_some_and(|v| v != "0")
 }
@@ -9845,6 +9870,15 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         ts2_id0: u64::MAX,
         tr_ret: [0; 2],
         tr_removed_keys: std::collections::HashSet::new(),
+        tr_back: std::collections::HashMap::new(),
+        tr_fstats: [0; 2],
+        tr_g_acc: [0.0; 3],
+        tr_g_eff: [f64::NAN; 2],
+        tr_g_on: true,
+        tr_g_left: TR_G_LEN0,
+        tr_g_len: TR_G_LEN0,
+        tr_g_phases: [0; 2],
+        tr_g_probe: false,
         tr_gmax: 0,
         tr_rounds: 0,
         tr_g_round: 0,
@@ -20139,11 +20173,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     eprintln!("MIP: ERWAIT: waited {w:.2}s for the background cuts before halting ({why}, {} rounds)", bg.job.prog.lock().unwrap().len());
                 }
             }
-            let er_halt = self.early_restart && erwait('b') && !self.params.submip && bg.handle.as_ref().is_some_and(|h| !h.is_finished());
+            // `ENOMOTO_MIP_BGHALT_PROVED` ([`bghalt_proved`]): 裏のカットのラウンドが打ち切り値に届いた (差が閉じた) なら、回っているラウンドを
+            // 待たずに `ERWAIT` の `b`・`k` と同じに止める (最後に終わったラウンド = 届いたラウンドの行と基底で置き換える)
+            let bg_closed = bg_proof && bghalt_proved() && er_keep;
+            let er_halt = ((self.early_restart && erwait('b')) || bg_closed) && !self.params.submip && bg.handle.as_ref().is_some_and(|h| !h.is_finished());
             if er_halt {
                 bg.job.halt.store(true, std::sync::atomic::Ordering::Relaxed);
                 bg.job.stop.store(true, std::sync::atomic::Ordering::Relaxed);
-                if self.params.verbose {
+                if self.params.verbose && bg_closed && !self.early_restart {
+                    eprintln!("MIP: BGHALT_PROVED: halting the background cuts that reached the prune limit ({} rounds done, {:.2}s)", bg.job.prog.lock().unwrap().len(), self.start.elapsed().as_secs_f64());
+                } else if self.params.verbose {
                     eprintln!("MIP: ERWAIT: halting the background cuts after the early restart ({} rounds done, {:.2}s)", bg.job.prog.lock().unwrap().len(), self.start.elapsed().as_secs_f64());
                 }
             }
@@ -23079,6 +23118,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                 self.pc_stats[3] += crate::ticks::total() - tk0;
                             }
                         }
+                        // `TREEROWS` の g: LP で切れたノードの伸びは打ち切り値まで
+                        if resolves == 0 && node.lower_bound.is_finite() {
+                            let lim = self.prune_limit();
+                            if lim.is_finite() {
+                                self.tr_g_obs((lim - node.lower_bound).max(0.0), crate::ticks::total() - nra_t_tk0);
+                            }
+                        }
                         if let Some(rm) = nra_x_grp.take().filter(|_| resolves == 0) {
                             let lim = self.prune_limit();
                             // `v`: 伸びの代わりに、閉じたノードの重み 0.5^深さ (未処理の重みの減り = 刈った木の割合 q の伸び) を数える
@@ -23164,6 +23210,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 if let Some(o0) = pcg_pending.take() {
                     self.pc_gain_add((node_obj - o0).max(0.0));
+                }
+                if resolves == 0 && node.lower_bound.is_finite() && node_obj.is_finite() {
+                    self.tr_g_obs((node_obj - node.lower_bound).max(0.0), crate::ticks::total() - nra_t_tk0);
                 }
                 if let Some(rm) = nra_x_grp.take().filter(|_| resolves == 0) {
                     if nra_has('v') {
@@ -46239,6 +46288,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     "MIP: TREEROWS (tid {}): a calls {} rows removed {} (returned from the pool {}) cap mean {:.1} max {} tight tree rows mean {:.1} tree rows mean {:.1}; b aged evictions {} ({} cuts, idle limit {}), cap evictions {} ({} cuts), uncapped paths capped {}, used by propagation {}",
                     self.pool_tid, t[0], t[1], self.tr_ret[1], t[2] as f64 / t[0].max(1) as f64, t[3], t[4] as f64 / t[0].max(1) as f64, t[5] as f64 / t[0].max(1) as f64, t[6], t[7], self.tr_gmax, t[8], t[9], t[10], t[11]
                 );
+                if treerows_has('g') {
+                    eprintln!("MIP: TREEROWS g (tid {}): phases with a {} without a {}, last efficiency with a {:.4e} without a {:.4e}, now {}", self.pool_tid, self.tr_g_phases[0], self.tr_g_phases[1], self.tr_g_eff[0], self.tr_g_eff[1], if self.tr_g_on { "with a" } else { "without a" });
+                }
+                if treerows_has('f') {
+                    eprintln!("MIP: TREEROWS f (tid {}): rows kept for their returns {} (per call), returns of rows returned before {}, rows with returns {}", self.pool_tid, self.tr_fstats[0], self.tr_fstats[1], self.tr_back.len());
+                }
             }
             if super::objclq::has('n') && !self.params.submip {
                 let st = &super::objclq::NODE_STATS;
@@ -47781,6 +47836,51 @@ fn ln_mix(h: u64, c: &BoundChange) -> u64 {
     z ^ (z >> 31)
 }
 
+/// 試作 `ENOMOTO_MIP_TREEROWS` の g: 最初の区間の長さ (ノード)
+const TR_G_LEN0: u64 = 64;
+
+impl<'a, L: MipLp> Solver<'a, L> {
+    /// 試作 `ENOMOTO_MIP_TREEROWS` の g: a を今入れているか (g がなければいつも入れる)
+    pub(super) fn tr_g_allows_a(&self) -> bool {
+        !treerows_has('g') || self.tr_g_on
+    }
+
+    /// 試作 `ENOMOTO_MIP_TREEROWS` の g: ノードの最初の LP の下界の伸び `gain` (LP の値 − 取り出したときの下界) と、そこまでの手間 `w` を今の区間に足す。
+    /// 区間が終わったら効き (伸びの和 / 手間の和) を覚え、a を入れた側と切った側の直近の効きを比べる。勝った側の区間の長さを倍にし、
+    /// 負けた側を最初の長さだけ試し直す (負けた側が勝てば長さを最初に戻して入れ替える)。LP の大きさで線を引く値は置かない
+    pub(super) fn tr_g_obs(&mut self, gain: f64, w: f64) {
+        if !treerows_has('g') || !treerows_has('a') || self.params.submip || self.ts2_id0 == u64::MAX {
+            return;
+        }
+        self.tr_g_acc[0] += gain;
+        self.tr_g_acc[1] += w.max(0.0);
+        self.tr_g_acc[2] += 1.0;
+        self.tr_g_left = self.tr_g_left.saturating_sub(1);
+        if self.tr_g_left > 0 {
+            return;
+        }
+        let side = usize::from(!self.tr_g_on);
+        self.tr_g_eff[side] = if self.tr_g_acc[1] > 0.0 { self.tr_g_acc[0] / self.tr_g_acc[1] } else { 0.0 };
+        self.tr_g_phases[side] += 1;
+        self.tr_g_acc = [0.0; 3];
+        let other = 1 - side;
+        if self.tr_g_eff[other].is_nan() || !self.tr_g_probe {
+            // もう一方をまだ測っていない、または勝っている側の区間が終わった: もう一方を最初の長さだけ試す
+            self.tr_g_on = !self.tr_g_on;
+            self.tr_g_probe = true;
+            self.tr_g_left = TR_G_LEN0;
+            return;
+        }
+        // 試した区間が終わった: 直近の効きの良い側を続ける (同じなら a を入れる)。試した側が負けたら勝っている側の区間を倍に、
+        // 勝ったら最初の長さに戻す
+        let win_on = self.tr_g_eff[0] >= self.tr_g_eff[1];
+        self.tr_g_len = if win_on == self.tr_g_on { TR_G_LEN0 } else { self.tr_g_len.saturating_mul(2) };
+        self.tr_g_on = win_on;
+        self.tr_g_probe = false;
+        self.tr_g_left = self.tr_g_len;
+    }
+}
+
 /// `ENOMOTO_MIP_TREEROWS` (2026-12-21 に既定を `abc` にした (利用者の承認)、analysis/slow_coll_20261219/k16x240b.md 6 節。
 /// `0`・`off` で前の形 (使わない)、ほかの文字の組も指定できる) の形の文字 `c` を含むか。行の膨らむ問題 (k16x240b・bienst2) で効き、
 /// P58 全体では既定とほぼ同じ。既知の損: 小さい問題 (fuzz_symrestart の種 44、240 列・38 行) では a が子のノードで効く行を外して界が弱くなり、
@@ -47792,6 +47892,11 @@ fn ln_mix(h: u64, c: &BoundChange) -> u64 {
 /// プールのカットが使われずにいた後でまた使われた (LP に戻された・伝播で境界を締めた・同じカットがまた作られた) ときの、使われずにいたラウンドの
 /// 数の最大 G を覚え、使われずに G を超えたカットを「もう使われない」とみなす。その走査に費やした非零の和がプール全体の非零に達したら (詰め直しの
 /// 手間と、残して走査し続ける手間が釣り合ったら) まとめて追い出す。伝播専用の行は追い出さない。
+/// `g` (a と組で使う、試作): a を入れる区間と切る区間をノードの数で交互に置き、区間ごとの「ノードの最初の LP の下界の伸びの和 / 手間の和」で
+/// 良い側を続ける (勝ち続ける側の区間を倍々にし、負けた側を時々試し直す。[`Solver::tr_g_obs`])。a で外した分の LP の手間の節約と、
+/// 外したために弱くなる LP の下界を同じ物差しで比べる (neos-911970: 節約が小さく下界が弱る。k16x240b: 節約が大きい)。
+/// `f` (a と組で使う、試作): 外した行がプールから戻された回数 n を行 (プールの鍵) ごとに覚え、n 回戻された行は年齢が 2^n - 1 に届くまで外さない
+/// (neos-911970: a で外した行の 7 割強が戻され、外しては戻すことを繰り返して下界が上がらない。analysis/v031cmp_20261221/neos-911970.md)。
 /// c (b と組で使う): G は木に入ってから経ったラウンドより長くは測れない (打ち切られた観測) ので、G が最後に伸びてから G を超えるラウンドの
 /// あいだ伸びずにいるまで年齢で追い出さない (fuzz_symrestart の種 44: 序盤の小さい G でプールを削ると、プールでの伝播の効き目が下がって切られる。k16x240b.md 6 節)
 pub(super) fn treerows_has(c: char) -> bool {
