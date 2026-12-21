@@ -720,6 +720,17 @@ fn no_race<T>(f: impl FnOnce() -> T) -> T {
 /// 主の求解の終わりのまとめの行 ([`Summary`]) で出して 0 に戻す
 static MSTAT: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
 
+/// 試作 `ENOMOTO_MIP_SUBROOT` の `l` (analysis/subroot_20261221): 外側の求解の前処理の最初の LCG の回の予算 (ticks) と、その時の問題の非零の数。
+/// 根のサブ MIP の前処理の前に回す LCG の予算を、この手間を非零の数の比で縮めて決める ([`first_round_budget`])。記録だけで道筋は変えない
+static FIRST_ROUND: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
+/// [`FIRST_ROUND`] から、非零が `nnz` 本の問題での同じ程度の予算 (ticks)。記録がなければ `None`
+pub(crate) fn first_round_budget(nnz: usize) -> Option<f64> {
+    let t = f64::from_bits(FIRST_ROUND[0].load(std::sync::atomic::Ordering::Relaxed));
+    let n = FIRST_ROUND[1].load(std::sync::atomic::Ordering::Relaxed);
+    (t > 0.0 && n > 0).then(|| t * (nnz as f64 / n as f64).min(1.0))
+}
+
 /// `M` (既定は切、probefuse の (ii)「lpprobe の後の LP の手」、analysis/lpmove_20261209): 回ごとの途中の段の LP の置き場と数え。
 /// LP は LP による固定の最初の LP の基底 (行と列の数が今の問題と合うとき) から、問題の全部の行で作る (その回だけ。回の間で問題が変わるので持ち越さない)。
 /// 呼ぶかは成果 ÷ 手間で決める (新しい閾値なし): LP の手の (証明の数 + 1) / LP の手間 が、探索の手の (矛盾の数 + 1) / 探索の手間 以上の間。
@@ -1138,7 +1149,12 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
         }
     }
     let mut budget = match &stx {
-        None => now - t0,
+        None => {
+            // 試作 `ENOMOTO_MIP_SUBROOT` の `l` の物差し (この回の予算と問題の非零の数を覚える)
+            FIRST_ROUND[0].store((now - t0).to_bits(), std::sync::atomic::Ordering::Relaxed);
+            FIRST_ROUND[1].store(prob.nnz as u64, std::sync::atomic::Ordering::Relaxed);
+            now - t0
+        }
         Some(s) if has('V') && s.n == prob.n && !s.st.infeasible && !s.closed_opt && !s.eng.closed() && v_budget(s) > 0.0 => v_budget(s),
         Some(_) if has('V') => {
             let pend = stx.as_mut().map_or(0, |s| std::mem::take(&mut s.pending_rc));
