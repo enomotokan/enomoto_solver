@@ -10,6 +10,7 @@ D = Path(__file__).resolve().parent
 sys.path.insert(0, str(D.parent / "gapsplit_20261221"))
 from parse import ROW  # noqa: E402
 INC = re.compile(r"^MIP-INC ([0-9.]+) (\S+)")
+DFS = re.compile(r"^MIP: DFSBB: kind (\d+), W (\d+) .*plunges (\d+), ended by the work limit (\d+), ended at a leaf or by pruning (\d+)")
 NEW = re.compile(r"^MIP: new incumbent (\S+) at node (\d+) \(([0-9.]+)s\) \[(.*)\]")
 G = {x["problem"]: x for x in json.load(open(D.parent / "gapsplit_20261221" / "summ.json"))}
 
@@ -24,6 +25,8 @@ def ours(path, opt):
     except OSError: return o
     want = None
     for i, l in enumerate(lines):
+        m = DFS.match(l)
+        if m: o["dfsbb"] = {"plunges": int(m[3]), "cut": int(m[4]), "leaf": int(m[5])}
         m = INC.match(l)
         if m:
             t, v = float(m[1]), float(m[2])
@@ -73,7 +76,7 @@ def main():
                 res = R.get((p, s, sv))
                 if res is None: continue
                 a = fn(D / "logs" / f"{p}_s{s}_{sv}.log.gz", opt)
-                e[sv] = {"status": res.get("status"), "time": res.get("time"), "nodes": res.get("nodes"), "find": a["find"], "trace": a["trace"][-40:]}
+                e[sv] = {"status": res.get("status"), "time": res.get("time"), "nodes": res.get("nodes"), "find": a["find"], "dfsbb": a.get("dfsbb"), "trace": a["trace"][-40:]}
             out.append(e)
     json.dump(out, open(D / "find.json", "w"))
     # 表: 問題ごとに種 1〜3 の (当方の時刻/ノード/手段 | HiGHS の時刻/ノード/手段)
