@@ -1,6 +1,6 @@
 ## まとめ
 
-問題 18、根の sub-MIP のうち、呼んだ時点で当方がまだ最適値を持っていなかったもの 58 本 (表の (済) は除く)。最適値を出した本数 (出した問題の数):
+問題 21、根の sub-MIP のうち、呼んだ時点で当方がまだ最適値を持っていなかったもの 70 本 (表の (済) は除く)。最適値を出した本数 (出した問題の数):
 
 | 解き方 | 本数 | 問題の数 |
 |---|---|---|
@@ -11,6 +11,7 @@
 
 | 問題 | 最適値の前の根の sub-MIP | osub | hsub | hfull | oout |
 |---|---|---|---|---|---|
+| bab2 | 4 | 0 | 0 | 0 | 0 |
 | dano3_3 | 0 | 0 | 0 | 0 | 0 |
 | dano3_5 | 4 | 0 | 0 | 0 | 0 |
 | exp-1-500-5-5 | 0 | 0 | 0 | 0 | 0 |
@@ -25,14 +26,27 @@
 | neos-933966 | 5 | 0 | 1 | 1 | 0 |
 | neos17 | 4 | 0 | 0 | 0 | 0 |
 | neos5 | 2 | 0 | 0 | 0 | 0 |
+| nursesched-medium-hint03 | 6 | 0 | 0 | 0 | 0 |
 | p200x1188c | 0 | 0 | 0 | 0 | 0 |
 | physiciansched6-2 | 1 | 0 | 0 | 0 | 0 |
 | qnet1 | 5 | 0 | 1 | 1 | 1 |
 | satellites2-60-fs | 5 | 0 | 0 | 0 | 0 |
+| uccase9 | 2 | 0 | 0 | 0 | 0 |
 
 ## 問題ごと
 
 osub = 当方の sub-MIP の形 (元の回の再現)、hsub = HiGHS の solveSubMip の設定、hfull = HiGHS の既定 (30 秒)、oout = 当方を外側の求解として (30 秒)。
+
+### bab2 (最適 -356575.08609999996、gapsplit: 当方 600+ 秒 / HiGHS 600 秒)
+
+HiGHS が最適値に届いた時刻: 既定 395.6s L@0、RENS 切 届かず、root reduced cost 切 届かず
+
+| # | 時刻 s | 固定/整数 | 上限 ノード/秒 | 当方の状態 | osub | hsub (ノード, 秒) | hfull | oout | sub-MIP の行 |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | 166.4 | 75047/147912 | 500/63.6 | TimeLimit | - | inf (0, 30.1) | inf | - |  72865 free columns of 147912, status TimeLimit, nodes 0, objective None, bound  |
+| 1 | 168.1 | 68192/147912 | 500/63.6 | Infeasible | - | inf (0, 6.5) | inf | - |  79720 free columns of 147912, status Infeasible, nodes 0, objective None, bound |
+| 2 | 205.5 | 119081/147912 | 500/63.6 | NodeLimit | - | inf (1, 14.2) | inf | - |  28831 free columns of 147912, status NodeLimit, nodes 250, objective None, boun |
+| 3 | 205.9 | 147545/147912 | 500/63.6 | Infeasible | - | inf (0, 0.4) | inf | - |  367 free columns of 147912, status Infeasible, nodes 0, objective None, bound i |
 
 ### dano3_3 (最適 576.3446330306424、gapsplit: 当方 103 秒 / HiGHS 67 秒)
 
@@ -191,6 +205,19 @@ HiGHS が最適値に届いた時刻: 既定 0.4s L@0、RENS 切 0.2s L@0、root
 | 0 | 0.7 | 35/53 | 500/599.7 | NodeLimit | 15.5+ | 15.5+ (200, 0.2) | 15.5+ | 15.5+ |  28 free columns of 63, status NodeLimit, nodes 52, objective Some(15.5), bound  |
 | 1 | 0.7 | 49/53 | 500/599.3 | Infeasible | - | 49 (0, 0.0) | 49 | - |  14 free columns of 63, status Infeasible, nodes 0, objective None, bound inf, 0 |
 
+### nursesched-medium-hint03 (最適 177.0、gapsplit: 当方 600+ 秒 / HiGHS 600 秒)
+
+HiGHS が最適値に届いた時刻: 既定 309.1s L@0、RENS 切 届かず、root reduced cost 切 届かず
+
+| # | 時刻 s | 固定/整数 | 上限 ノード/秒 | 当方の状態 | osub | hsub (ノード, 秒) | hfull | oout | sub-MIP の行 |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | 177.1 | 17267/34248 | 500/49.8 | TimeLimit | - | 1063 (0, 30.0) | 1063 | 472+ |  16981 free columns of 34248, status TimeLimit, nodes 0, objective None, bound - |
+| 1 | 177.6 | 29167/34248 | 500/49.8 | Infeasible | - | inf (0, 0.6) | inf | - |  5081 free columns of 34248, status Infeasible, nodes 0, objective None, bound i |
+| 2 | 184.6 | 20682/34248 | 500/49.8 | TimeLimit | 526+ | 135+ (0, 30.0) | 135+ | 611+ |  13566 free columns of 34248, status TimeLimit, nodes 0, objective Some(526.0),  |
+| 3 | 186.3 | 22361/34248 | 500/49.8 | Optimal | 10155 | 10155 (1, 2.4) | 10155 | - |  11887 free columns of 34248, status Optimal, nodes 0, objective Some(10155.0),  |
+| 4 | 186.6 | 28194/34248 | 500/49.8 | Infeasible | - | inf (0, 0.2) | inf | - |  6054 free columns of 34248, status Infeasible, nodes 0, objective None, bound i |
+| 5 | 187.1 | 32510/34248 | 500/49.8 | Optimal | 413+ | 413+ (1, 0.3) | 413+ | 413+ |  1738 free columns of 34248, status Optimal, nodes 0, objective Some(413.0), bou |
+
 ### p200x1188c (最適 15078.0、gapsplit: 当方 3 秒 / HiGHS 1 秒)
 
 HiGHS が最適値に届いた時刻: 既定 0.3s L@0、RENS 切 0.3s L@0、root reduced cost 切 0.2s L@0
@@ -237,4 +264,13 @@ HiGHS が最適値に届いた時刻: 既定 197.6s L@0、RENS 切 208.9s L@0、
 | 2 | 107.0 | 24582/34324 | 500/24.5 | Optimal | 18+ | 18+ (1, 14.7) | 18+ | 18+ |  10505 free columns of 35378, status Optimal, nodes 5, objective Some(18.0), bou |
 | 3 | 107.1 | 31982/34324 | 500/24.5 | Infeasible | - | inf (0, 0.0) | inf | - |  3105 free columns of 35378, status Infeasible, nodes 0, objective None, bound i |
 | 4 | 107.3 | 31961/34324 | 500/24.5 | Infeasible | - | 18 (1, 0.1) | 18 | - |  3126 free columns of 35378, status Infeasible, nodes 0, objective None, bound i |
+
+### uccase9 (最適 11103.07306317、gapsplit: 当方 600+ 秒 / HiGHS 600 秒)
+
+HiGHS が最適値に届いた時刻: 既定 310.1s L@0、RENS 切 届かず、root reduced cost 切 届かず
+
+| # | 時刻 s | 固定/整数 | 上限 ノード/秒 | 当方の状態 | osub | hsub (ノード, 秒) | hfull | oout | sub-MIP の行 |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | 172.4 | 4480/7428 | 500/24.5 | TimeLimit | -3.78508e+06+ | -3.7903e+06+ (0, 30.0) | -3.7903e+06+ | -3.78455e+06+ |  18230 free columns of 22712, status TimeLimit, nodes 93, objective Some(-377873 |
+| 1 | 186.4 | 6477/7428 | 500/24.5 | NodeLimit | -3.7902e+06+ | -3.79033e+06+ (50, 15.6) | -3.79033e+06+ | -3.79033e+06+ |  16233 free columns of 22712, status NodeLimit, nodes 119, objective Some(-37901 |
 
