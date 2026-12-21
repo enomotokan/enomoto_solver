@@ -476,9 +476,15 @@ fn tu_dump(nrows: usize, cols: &[Vec<(usize, f64)>], new_cols: usize, n_dump: &m
 impl MipFold {
     /// 畳んだ問題の解 y を元の問題の解に戻す (整数の組があれば繊維の LP を解く)。戻せなければ `None`。
     pub fn lift(&self, p: &MipProblem, y: &[f64]) -> Option<Vec<f64>> {
-        let f = &self.fold;
+        lift_fold(&self.fold, self.int_groups, p, y)
+    }
+}
+
+/// [`MipFold::lift`] の本体 (畳み方 `f` と整数の組の有無 `int_groups` だけで戻す。安全網の控え ([`solve_folded_mf`]) が別のスレッドから呼ぶ)
+fn lift_fold(f: &Fold, int_groups: bool, p: &MipProblem, y: &[f64]) -> Option<Vec<f64>> {
+    {
         let mut x = f.unfold(y);
-        if self.int_groups {
+        if int_groups {
             // 繊維: 1 列だけの整数列は値に固定、整数の組は和 Σ λ_w x_w = y_q + Σ λ_w δ_w を固定、連続列は自由
             let mut lo = p.col_lo.clone();
             let mut up = p.col_up.clone();
@@ -693,38 +699,29 @@ fn solve_folded_inner(p: &MipProblem, time_limit: f64, verbose: bool, solve: &dy
 /// [`solve_folded`] の本体 (畳んだ `mf` を受け取る)。
 fn solve_folded_mf(p: &MipProblem, mf: MipFold, time_limit: f64, verbose: bool, solve: &dyn Fn(&MipProblem, f64) -> MipResult) -> MipResult {
     let t0 = std::time::Instant::now();
-    // 整数の組で畳んだ問題は元の問題の緩和になりうる: 木が途中で受け取った暫定解を畳んだ問題の点で控え ([`super::origchk::capture_begin`])、
-    // 最後の解を戻すと値が悪くなるときに、途中の解から戻して一番良いものを選べるようにする。畳んだ値は元の値ではないので、
-    // 診断 `MIP-INC` には出さず ([`super::FOLD_RELAX`])、終わりに戻した値で出し直す
+    // 整数の組で畳んだ問題は元の問題の緩和になりうる: 木が暫定解を受け取るたびに元の問題へ戻して確かめ、戻して一番良いものを持つ
+    // ([`super::origchk::capture_begin`])。最後の解を戻すと値が悪くなるときに、途中の解の方が良ければそれを使う。畳んだ値は元の値では
+    // ないので診断 `MIP-INC` には出さず ([`super::FOLD_RELAX`])、戻した値を出す
     let relax = mf.int_groups;
     if relax {
         super::FOLD_RELAX.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
-    let cap = relax.then(|| super::origchk::capture_begin(&mf.q));
+    let cap = relax.then(|| {
+        let (fold, pa) = (mf.fold.clone(), std::sync::Arc::new(p.clone()));
+        let lift: super::origchk::Lifter = std::sync::Arc::new(move |y: &[f64]| lift_fold(&fold, true, &pa, y).map(|x| (pa.objective(&x), x)));
+        super::origchk::capture_begin(&mf.q, lift)
+    });
     let mut r = solve(&mf.q, (time_limit - mf.secs).max(0.0));
-    let caps = cap.map(super::origchk::capture_end).unwrap_or_default();
+    let best_cap = cap.and_then(super::origchk::capture_end);
     if relax {
         super::FOLD_RELAX.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
     }
-    // 控えた解を戻す (元の問題で実行可能なものだけ、(秒, 値, 点))。要るとき (`MIP-INC` の出し直し・戻した値が悪いとき) に 1 回だけ
-    let lifted_caps = std::cell::OnceCell::new();
-    let lift_caps = || {
-        lifted_caps.get_or_init(|| {
-            let tl = std::time::Instant::now();
-            let v: Vec<(f64, f64, Vec<f64>)> = caps.iter().filter_map(|(t, y)| mf.lift(p, y).filter(|x| p.is_feasible(x, 1e-6)).map(|x| (*t, p.objective(&x), x))).collect();
-            if verbose || env_str!("ENOMOTO_MIP_LOG").is_some() {
-                eprintln!("MIP_FOLD: lifted {} of {} solutions kept from the folded tree ({:.3}s)", v.len(), caps.len(), tl.elapsed().as_secs_f64());
-            }
-            v
-        })
-    };
-    if relax && super::trace_inc_on() {
-        for (t, z, _) in lift_caps().iter() {
-            super::trace_inc_at(*t, *z);
+    if verbose || env_str!("ENOMOTO_MIP_LOG").is_some() {
+        if let Some((z, _)) = &best_cap {
+            eprintln!("MIP_FOLD: the best solution from the folded tree lifts to {}", p.sense_sign * z);
         }
     }
-    // 控えた解から戻して一番良いもの
-    let best_cap = || lift_caps().iter().min_by(|a, b| a.1.total_cmp(&b.1)).map(|(_, z, x)| (*z, x.clone()));
+    let best_cap = || best_cap.clone();
     let left = || (time_limit - mf.secs - t0.elapsed().as_secs_f64()).max(0.0);
     // 元の問題を解き直す。解き直しに解がない・`keep` より悪いとき (残りの時間がない) は、`keep` (元の問題で実行可能) を残す。
     // 残さなかった版では、畳んだ問題の木が締め切りの間際に畳んだ値の小さい解 (LCG のスレッドの解) を受け取って「最適」で終わると、
