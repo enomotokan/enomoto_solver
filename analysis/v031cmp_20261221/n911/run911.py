@@ -2,7 +2,7 @@
     python3 analysis/v031cmp_20261221/n911/run911.py
 - 先端の作業木 (../es_tip、v031cmp の setup.sh で作る) で、12-20〜21 に既定にしたものを 1 つずつ前の値に戻して解く。
 - 1T・4T、600 秒、種 1〜3。解き方・環境は v031cmp の run.py と同じ (ハーネス --worker-ours、ENOMOTO_ を外して種・スレッドだけ置く) に、腕の変数を足す。
-- 結果は同じ置き場の res911.jsonl。止めても同じコマンドで続きから回る。計測中の印を置く。"""
+- 結果は同じ置き場の res911.jsonl。--tr で TREEROWS=a・b・bc・ab の 4 腕を 1T 種 1〜3 で解き res911tr.jsonl に書く。止めても同じコマンドで続きから回る。計測中の印を置く。"""
 import json, os, sys, time, subprocess, tempfile
 from pathlib import Path
 D = Path(__file__).resolve().parent
@@ -11,6 +11,8 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import run_miplib_benchmark as rb  # noqa: E402
 WT = Path(os.environ.get("WT_TIP") or ROOT.parent / "es_tip")
 TIP = "de6edc1eb6"
+import sys as _s
+TR = "--tr" in _s.argv
 ARMS = {
     "base": {},
     "treerows0": {"ENOMOTO_MIP_TREEROWS": "0"},
@@ -22,7 +24,9 @@ ARMS = {
     "inffirst_p": {"ENOMOTO_MIP_PRE1T_INFFIRST": "p"},
 }
 P = "neos-911970"; TL = 600
-OUT = D / "res911.jsonl"
+if TR:  # HEAD5 の追加 (2026-12-21): TREEROWS の文字ごとの切り分け。1T だけ
+    ARMS = {f"tr_{v}": {"ENOMOTO_MIP_TREEROWS": v} for v in ("a", "b", "bc", "ab")}
+OUT = D / ("res911tr.jsonl" if TR else "res911.jsonl")
 h = subprocess.run(["git", "-C", str(WT), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
 assert h.startswith(TIP), h
 
@@ -47,7 +51,7 @@ M.write_text(f"pid {os.getpid()}\nwhat n911 → {OUT.name}\n")
 mps = rb.fetch(P, ROOT / ".miplib_cache")
 try:
     for seed in (1, 2, 3):
-        for th in (1, 4):
+        for th in ((1,) if TR else (1, 4)):
             for arm in ARMS:
                 if (arm, th, seed) in done: continue
                 t0 = time.time()
