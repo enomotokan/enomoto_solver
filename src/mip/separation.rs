@@ -2481,7 +2481,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             .then(|| super::sepalloc::StopRule::new(first_obj, self.root_lp_ticks))
             .flatten();
         // 試作 `ENOMOTO_MIP_RBAL` の `c` ([`super::rbal::CutBal`]): 外側の主の根だけ
-        let mut rbal_cut = (super::rbal::on('c') && !self.params.submip && self.snap.is_none() && self.sep.cut_cont.is_none()).then(super::rbal::CutBal::new);
+        let mut rbal_cut = (super::rbal::on('c') && !self.params.submip && self.snap.is_none() && self.sep.cut_cont.is_none() && !super::solver::in_submip_thread()).then(super::rbal::CutBal::new);
         let mut sa_continue = false;
         if cs_gap.is_some() && self.params.restarts == 0 && self.snap.is_none() && self.sep.cut_cont.is_none() && first_obj.is_finite() {
             CUTSTALL_BASE.store((first_obj + p.offset).to_bits(), std::sync::atomic::Ordering::Relaxed);
@@ -5812,6 +5812,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         if self.params.verbose {
                             let (r, a, sw, gw) = rbal_cut.as_ref().map_or((0.0, 0.0, 0.0, 0.0), |b| b.last);
                             eprintln!("MIP: cut round {round}: RBAL c: gap closed {r:.3e} < work added {a:.3e}, work of such rounds {sw:.3e} > work before them {gw:.3e}; stop (obj {:.10e})", obj + p.offset);
+                        }
+                        // 4 版: 根の発見法の前なら中断の印 (発見法の後にもう一度回す)
+                        if super::rbal::cut_stopped() && self.params.verbose {
+                            eprintln!("MIP: cut round {round}: RBAL c: paused before the root heuristics; the cut loop resumes after them");
                         }
                         cutstop = "rbal_stop";
                         break;

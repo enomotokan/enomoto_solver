@@ -14,6 +14,8 @@
 //!   その手間の和が続き始める前の手間の合計を越えたら止める (損益分岐)。暫定解がない間は何もしない (今までの止め方に任せる)。
 //!   1・2 版の「伸び ÷ 手間をカットの累計の平均と比べる」形は、逓減するカットを数ラウンドで切り、根の界を捨てすぎた
 //!   (h80x6320d: 6302 → 5946・6029、32 → 187・108 秒。mc11: 81 → 205 秒。analysis/roottime_20261221 の 6 節)
+//!   4 版: 根の発見法の前に止めたときは中断とし、発見法の後に (良くなった暫定解のギャップで) カットのループをもう一度回す。
+//!   カットは発見法の前に回るので、そのときの暫定解は自明な解のことが多く、ギャップが過大で早く止まっていた (h80x6320d: 暫定解 16952 対 下界 5505)
 use std::cell::Cell;
 
 /// `ENOMOTO_MIP_RBAL` に文字 `c` が入っているか (`1` は全部)
@@ -28,18 +30,78 @@ thread_local! {
     static BOUND_T0: Cell<f64> = const { Cell::new(f64::NAN) };
     /// `h`: 発見法が使った手間の累計 (払い戻しの後)
     static HEUR_W: Cell<f64> = const { Cell::new(0.0) };
+    /// `c` (4 版): この根の段で根の発見法を始めたか
+    static HEUR_BEGUN: Cell<bool> = const { Cell::new(false) };
+    /// `c` (4 版): この根の段で、発見法の前にカットのループを止めたか (発見法の後にもう一度回す印)
+    static PAUSED: Cell<bool> = const { Cell::new(false) };
 }
 
 /// 外側の求解の始め (再スタートの前) で累計を 0 に戻す
 pub(crate) fn reset() {
+    // サブ MIP を解いているスレッドの中 (入れ子の深さ > 0) では外側の状態を触らない (根の発見法の中のサブ MIP・成分の求解が
+    // 同じスレッドで外側の求解の形で回り、中断の印を消していた)
+    if super::solver::in_submip_thread() {
+        return;
+    }
     BOUND_W.with(|c| c.set(0.0));
     // 最初の根の段は、このスレッドの始め (前処理を含む) から数える (根の LP の軽い問題で枠が小さくなりすぎた。h80x6320d・exp-1-500-5-5)
     BOUND_T0.with(|c| c.set(0.0));
     HEUR_W.with(|c| c.set(0.0));
 }
 
+/// 根の段 (最初の根・再スタートの後の根) の始め (根の LP の前) で呼ぶ
+pub(crate) fn phase_start() {
+    // サブ MIP を解いているスレッドの中 (入れ子の深さ > 0) では外側の状態を触らない (根の発見法の中のサブ MIP・成分の求解が
+    // 同じスレッドで外側の求解の形で回り、中断の印を消していた)
+    if super::solver::in_submip_thread() {
+        return;
+    }
+    HEUR_BEGUN.with(|c| c.set(false));
+    if PAUSED.with(|c| c.replace(false)) && env_str!("ENOMOTO_MIP_RBAL_DEBUG").is_some() {
+        eprintln!("RBAL_DEBUG: phase_start cleared the pause ({:?})", std::thread::current().id());
+    }
+}
+
+/// 根の発見法を始める所で呼ぶ
+pub(crate) fn heur_begin() {
+    // サブ MIP を解いているスレッドの中 (入れ子の深さ > 0) では外側の状態を触らない (根の発見法の中のサブ MIP・成分の求解が
+    // 同じスレッドで外側の求解の形で回り、中断の印を消していた)
+    if super::solver::in_submip_thread() {
+        return;
+    }
+    HEUR_BEGUN.with(|c| c.set(true));
+}
+
+/// `c` (4 版): カットのループを止めた。発見法の前なら中断の印を立て、真を返す (発見法の後にもう一度回す)
+pub(crate) fn cut_stopped() -> bool {
+    if super::solver::in_submip_thread() {
+        return false;
+    }
+    let pause = !HEUR_BEGUN.with(|c| c.get());
+    if env_str!("ENOMOTO_MIP_RBAL_DEBUG").is_some() {
+        eprintln!("RBAL_DEBUG: cut_stopped pause {pause} ({:?})", std::thread::current().id());
+    }
+    if pause {
+        PAUSED.with(|c| c.set(true));
+    }
+    pause
+}
+
+/// `c` (4 版): 中断の印を取る (立っていれば発見法の後にカットのループをもう一度回す)
+pub(crate) fn take_paused() -> bool {
+    if env_str!("ENOMOTO_MIP_RBAL_DEBUG").is_some() {
+        eprintln!("RBAL_DEBUG: take_paused {} ({:?})", PAUSED.with(|c| c.get()), std::thread::current().id());
+    }
+    PAUSED.with(|c| c.replace(false))
+}
+
 /// `h`: 根の LP を始める所で呼ぶ (界の手間の測り始め)
 pub(crate) fn bound_start() {
+    // サブ MIP を解いているスレッドの中 (入れ子の深さ > 0) では外側の状態を触らない (根の発見法の中のサブ MIP・成分の求解が
+    // 同じスレッドで外側の求解の形で回り、中断の印を消していた)
+    if super::solver::in_submip_thread() {
+        return;
+    }
     if BOUND_T0.with(|c| c.get()).is_nan() {
         BOUND_T0.with(|c| c.set(crate::ticks::total()));
     }

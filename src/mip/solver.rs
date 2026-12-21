@@ -18142,6 +18142,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if super::rbal::on('h') {
                 super::rbal::bound_start();
             }
+            super::rbal::phase_start();
         }
         if self.params.verbose && self.snap.is_none() && !self.params.submip {
             eprintln!("MIP: solving the root LP ({:.2}s)", self.start.elapsed().as_secs_f64());
@@ -19427,6 +19428,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     super::record_root_heur_start();
                 }
                 // 試作 `ENOMOTO_MIP_RBAL` の `h` ([`super::rbal`]): 界の手間 (根の LP の始めからここまで) を足す
+                if !self.params.submip && self.snap.is_none() {
+                    super::rbal::heur_begin();
+                }
                 let rbal_h = super::rbal::on('h') && !self.params.submip && self.snap.is_none();
                 if rbal_h {
                     let (bw, hw) = super::rbal::bound_end();
@@ -20202,6 +20206,31 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("MIP: FJKEEP: stopping the FJ thread after the root heuristics ({:.2}s)", self.start.elapsed().as_secs_f64());
             }
             self.join_fj_thread();
+        }
+        // 試作 `ENOMOTO_MIP_RBAL` の `c` (4 版): 根の発見法の前に止めたカットのループを、発見法の後に (良くなった暫定解のギャップで) もう一度回す
+        // 印を取るのは外側の求解だけ (根の発見法の中のサブ MIP も同じ所を通り、印を取って消していた)
+        let rbal_paused = !self.params.submip && self.snap.is_none() && !in_submip_thread() && super::rbal::take_paused();
+        if rbal_paused && self.params.verbose {
+            eprintln!("MIP: RBAL c: resume check: early restart {}, time up {}", self.early_restart, self.time_up());
+        }
+        if rbal_paused && !self.params.submip && self.snap.is_none() && !self.early_restart && !self.time_up() {
+            let t2 = Instant::now();
+            let o1 = self.lp.objective() + self.p.offset;
+            let ok = self.root_cut_loop(root_iters);
+            if !ok {
+                if self.root_gap_closed() {
+                    self.join_fj_thread();
+                    return self.finish_root_gap("root bound after the cut loop", self.root_bound_now(root_obj));
+                }
+                self.join_fj_thread();
+                let st = if self.time_up() { MipStatus::TimeLimit } else { MipStatus::NotSolved };
+                return self.finish(st, root_obj);
+            }
+            let o2 = self.lp.objective() + self.p.offset;
+            if self.params.verbose {
+                eprintln!("MIP: RBAL c: resumed the cut loop after the root heuristics: obj {o1:.10e} -> {o2:.10e} ({:.2}s, {:.2}s)", t2.elapsed().as_secs_f64(), self.start.elapsed().as_secs_f64());
+            }
+            root_obj = root_obj.max(o2);
         }
         self.er_diag("before the background cuts");
         super::fj::root_release("bgcuts");
