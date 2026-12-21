@@ -20,7 +20,7 @@ ARMS = {
 
 
 def run(arm, p):
-    g = r.G[p]; mps = r.rb.fetch(p, r.WT / ".miplib_cache")
+    g = r.G.get(p, {"To": 300.0}); mps = r.rb.fetch(p, r.WT / ".miplib_cache")
     env = dict(r.env0, ENOMOTO_MIP_LOG="1", ENOMOTO_MIP_DEBUG_PRETIME="1", **ARMS[arm])
     cap = min(600.0, g["To"] * 1.5) + 30.0
     t0 = time.time()
