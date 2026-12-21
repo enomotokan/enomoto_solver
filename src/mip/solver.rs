@@ -7660,6 +7660,14 @@ pub(crate) fn submip_halt() -> bool {
     env_def!("ENOMOTO_MIP_SUBMIP_HALT", "1").is_some_and(|v| !v.is_empty())
 }
 
+/// `ENOMOTO_MIP_BGHALT_PROVED` (2026-12-21 から既定、`0`・`off` で前の形): 裏のカットのラウンドが打ち切り値に届いた (根で差が閉じた、
+/// [`Solver::bg_proved`]) なら、回っているラウンドの LP の終わりを待たずに止める ([`erwait`] の `b`・`k` と同じ止め方)。
+/// neos-1367061 の 4T では、届いた後に止めの合図を出しても回っているラウンドの LP が合図を見ず、主が 11.4 秒待った
+/// (analysis/v031cmp_20261221/neos-1367061.md、HEAD5 の依頼)
+pub(crate) fn bghalt_proved() -> bool {
+    env_def!("ENOMOTO_MIP_BGHALT_PROVED", "1").is_some()
+}
+
 pub(crate) fn erwait_diag() -> bool {
     env_str!("ENOMOTO_MIP_ERWAIT_DIAG").is_some_and(|v| v != "0")
 }
@@ -20139,11 +20147,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     eprintln!("MIP: ERWAIT: waited {w:.2}s for the background cuts before halting ({why}, {} rounds)", bg.job.prog.lock().unwrap().len());
                 }
             }
-            let er_halt = self.early_restart && erwait('b') && !self.params.submip && bg.handle.as_ref().is_some_and(|h| !h.is_finished());
+            // `ENOMOTO_MIP_BGHALT_PROVED` ([`bghalt_proved`]): 裏のカットのラウンドが打ち切り値に届いた (差が閉じた) なら、回っているラウンドを
+            // 待たずに `ERWAIT` の `b`・`k` と同じに止める (最後に終わったラウンド = 届いたラウンドの行と基底で置き換える)
+            let bg_closed = bg_proof && bghalt_proved() && er_keep;
+            let er_halt = ((self.early_restart && erwait('b')) || bg_closed) && !self.params.submip && bg.handle.as_ref().is_some_and(|h| !h.is_finished());
             if er_halt {
                 bg.job.halt.store(true, std::sync::atomic::Ordering::Relaxed);
                 bg.job.stop.store(true, std::sync::atomic::Ordering::Relaxed);
-                if self.params.verbose {
+                if self.params.verbose && bg_closed && !self.early_restart {
+                    eprintln!("MIP: BGHALT_PROVED: halting the background cuts that reached the prune limit ({} rounds done, {:.2}s)", bg.job.prog.lock().unwrap().len(), self.start.elapsed().as_secs_f64());
+                } else if self.params.verbose {
                     eprintln!("MIP: ERWAIT: halting the background cuts after the early restart ({} rounds done, {:.2}s)", bg.job.prog.lock().unwrap().len(), self.start.elapsed().as_secs_f64());
                 }
             }
