@@ -2627,6 +2627,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 2026-12-20 (HEAD5 の指示、12.6 節): まず既定の形で解いて手間 `E_d` (ticks) を測り、続けて外側の形で、手間の期限 `E_d` と
         // 打ち切り値 (既定の形の解) で改善だけを探す。外側の形が改善を出すたびに期限を今 + `E_d` まで延ばす (成果が出ている間だけ続ける。
         // 新しい閾値は置かない)。並列 (別スレッド) のサブ MIP では使わない。同じスレッドで解くため、一時停止できる RENS (`RENS_RESUME`) も使わない
+        // 試作 `ENOMOTO_MIP_SUBROOT` (analysis/subroot_20261221): 外側の根のサブ MIP は、根の処理 (前処理・根のカット・根の LP) を本体と同じ強さにする
+        // (木・上限・発見法の手間はサブ MIP のまま。別スレッドで解く並列のサブ MIP も同じ)
+        let params = if super::subroot_on() && !self.params.submip && !self.params.sub_outer && SUBMIP_DEPTH.with(|d| d.get()) == 0 && self.snap.is_none() && self.nodes <= 1 {
+            super::solver::MipParams { sub_root: true, ..params }
+        } else {
+            params
+        };
         let so_cand = subouter_on() && !self.params.submip && !self.params.sub_outer && SUBMIP_DEPTH.with(|d| d.get()) == 0 && self.snap.is_none() && self.nodes <= 1 && !self.parallel_submips && (self.heur_label.contains("RENS") || self.heur_label.contains("RINS"));
         // 今の LP の基底 (列の状態) をサブ MIP の根の LP の初めの基底にする (HiGHS の `rootbasis`。`ENOMOTO_MIP_NO_SUBMIP_BASIS` で
         // 使わない)。停滞による打ち切り (`ENOMOTO_T_MIP_SUBMIP_STALL`) と合わせて 93 問 (4 スレッド・60 秒、2 回): 主ギャップの和

@@ -134,6 +134,9 @@ pub struct MipParams {
     /// 試作 `ENOMOTO_MIP_SUBOUTER` (既定は切、analysis/slow_coll_20261219/hsfast.md の 12 節): 外側の根の RENS・RINS のサブ MIP を、
     /// `submip` を偽にして外側の求解と同じ形で解いているか。成果連動の打ち切り ([`ROOT_SUBMIP_CTL`]) はこの印でも受け取る
     pub sub_outer: bool,
+    /// 試作 `ENOMOTO_MIP_SUBROOT` (既定は切、analysis/subroot_20261221): 外側の根のサブ MIP で、根の処理 (前処理・根のカットのループ・根の LP) を
+    /// 本体の既定と同じ強さにするか (木・上限・発見法の手間はサブ MIP のまま)。[`MipParams::light_root`] を見る所だけが変わる
+    pub sub_root: bool,
 }
 
 /// 種の既定値: 環境変数 `ENOMOTO_T_MIP_SEED` (計測の台本用) の値、なければ 0
@@ -163,7 +166,14 @@ impl MipParams {
             seed,
             chain_id: 0,
             sub_outer: false,
+            sub_root: false,
         }
+    }
+
+    /// 根の処理 (前処理・根のカットのループ・根の LP) をサブ MIP の軽い形にするか (`submip` で、試作 `ENOMOTO_MIP_SUBROOT` の印がない)。
+    /// 木・発見法の側は今までどおり `submip` を見る
+    pub fn light_root(&self) -> bool {
+        self.submip && !self.sub_root
     }
 
     /// 割合で決める量 (時間の上限の x 倍) の基準。`ENOMOTO_MIP_TIMEDEP` の `b` (既定、analysis/timedep_20261114.md・det1t_20261120) なら外側の求解では
@@ -478,7 +488,7 @@ fn light_root_heur(name: &str) -> bool {
 
 impl Default for MipParams {
     fn default() -> Self {
-        MipParams { time_limit: f64::INFINITY, node_limit: u64::MAX, rel_gap: 0.0, abs_gap: 0.0, verbose: false, submip: false, cutoff: f64::INFINITY, restarts: 0, skip_heurs: 0, threads: 1, distinguish: false, fc_submip: false, tl_base: f64::NAN, seed: default_seed(), chain_id: 0, sub_outer: false }
+        MipParams { time_limit: f64::INFINITY, node_limit: u64::MAX, rel_gap: 0.0, abs_gap: 0.0, verbose: false, submip: false, cutoff: f64::INFINITY, restarts: 0, skip_heurs: 0, threads: 1, distinguish: false, fc_submip: false, tl_base: f64::NAN, seed: default_seed(), chain_id: 0, sub_outer: false, sub_root: false }
     }
 }
 
@@ -11725,6 +11735,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         true
     }
 
+    /// 根の処理 (根のカットのループ・根の LP) をサブ MIP の軽い形にするか: `submip` で、試作 `ENOMOTO_MIP_SUBROOT` の印 (`sub_root`) があって
+    /// 根 (ノード 1 以下) にいるのでないとき。木の中のノードの分離はサブ MIP の形のまま (analysis/subroot_20261221)
+    pub(super) fn root_light(&self) -> bool {
+        self.params.submip && !(self.params.sub_root && self.nodes <= 1)
+    }
+
     pub(super) fn time_up(&self) -> bool {
         // `ENOMOTO_MIP_LCGTCLK` ([`super::lcgthread::tclk`]): 木のスレッドが自分の手間を、この求解の専用スレッドの受け渡し箱に書く
         // (サブ MIP・写しの外、複数スレッドのとき。主は自分の持つ箱、従は待ち行列に主が置いた箱)
@@ -18198,7 +18214,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // `ENOMOTO_MIP_ROOTLP_SCALE` (既定で使う。`=0` で使わない、analysis/momentum1_rootlp_20261106.md・analysis/rootlp_scale_20261106.md):
         // 主の根の LP (最初・再スタートの後) を、基底があっても行と列の尺度を調整した写しで解く (行が 1 万以上・係数の幅が 1e4 以上のときだけ。
         // LP の経路は尺度を調整して解くが、MIP の根の LP は調整しない。momentum1 は前処理の LP による固定の基底から尺度なしの二段解法で 600 秒解けなかった)
-        if matches!(root_kind, Some(3) | Some(4)) && env_def!("ENOMOTO_MIP_ROOTLP_SCALE", "1").is_some() {
+        // 試作 `ENOMOTO_MIP_SUBROOT`: 根の処理を本体と同じにするサブ MIP (種類 0) でも尺度を調整する
+        if (matches!(root_kind, Some(3) | Some(4)) || (root_kind == Some(0) && !self.root_light())) && env_def!("ENOMOTO_MIP_ROOTLP_SCALE", "1").is_some() {
             self.lp.request_scale_once();
         }
         // 試作 `h`・`H` (改良 11-08): 列だけの基底からの根の LP の間だけ、特異な基底列をスラックに替える修復を有効にする
@@ -18225,7 +18242,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // `ENOMOTO_MIP_ROOTLP_SAFEBD` (既定、[`crate::simplex::mip_lp::rootlp_safebd_on`]): 時間切れで止まった根の LP の双対から下界を作る
         // (4T の同時実行で別スレッドが解く写しの下界も拾う)
-        let safebd = crate::simplex::mip_lp::rootlp_safebd_on() && !self.params.submip;
+        let safebd = crate::simplex::mip_lp::rootlp_safebd_on() && !self.root_light();
         if safebd {
             crate::simplex::mip_lp::safebd_begin();
         }
@@ -19290,7 +19307,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 根の被約費用の早めの記録 (既定で使う。`ENOMOTO_MIP_NO_EARLY_REDCOST` で使わない): 根の被約費用を、根のヒューリスティクスの前 (LP が根のカットの後の最適な状態のうち) に
             // 記録して固定する。既定では根のヒューリスティクスと裏のカットの後にしか記録しないので、根の途中で見つかった解
             // (FJ・Local-MIP・ヒューリスティクス) で被約費用による固定が進まない (根の終わりに 1 回だけ)。カットの後の LP も緩和なので固定は正しい
-            if super::early_redcost_on() && !self.params.submip && self.snap.is_none() {
+            if super::early_redcost_on() && !self.root_light() && self.snap.is_none() {
                 self.store_root_redcost(root_obj);
                 // 診断 `ENOMOTO_MIP_DIAG_OBJAGG` (src/mip/objagg.rs、振る舞いは変えない): 目的関数の行から作るカットが固定を増やすか
                 if super::objagg::on() {
@@ -20858,7 +20875,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // `ENOMOTO_MIP_ROOT_OBJ_PROBE_SUBMIP`: サブ MIP (RENS・RINS など) の根でも行う。サブ MIP では渡された打ち切り値
         // (元の問題の暫定解) も使う
-        let probe_sub = env_str!("ENOMOTO_MIP_ROOT_OBJ_PROBE_SUBMIP").is_some();
+        // 試作 `ENOMOTO_MIP_SUBROOT` の印のあるサブ MIP でも行う (根の処理を本体と同じにする)
+        let probe_sub = env_str!("ENOMOTO_MIP_ROOT_OBJ_PROBE_SUBMIP").is_some() || !self.root_light();
         // 試作 `ENOMOTO_MIP_ROOT_OBJPROP_GLOBAL=1` (既定では使わない、analysis/objprobehull_20261124): 根の打ち切り値つきプロービングの前に、
         // 根の定義域で目的の伝播 (打ち切り値) をかけ、整数列の境界を大域的に締める ([`Self::root_objprop_global`])
         if env_str!("ENOMOTO_MIP_ROOT_OBJPROP_GLOBAL").is_some() && self.snap.is_none() && !self.params.submip && self.has_cutoff_value() && !self.dom.infeasible {
@@ -34820,7 +34838,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
 }
 
 /// 学ぶ節の長さの上限 (整数列の数 `nint` から。[`Solver::conflict_max_len_multi`]、副の流れの LCG の探索役も使う)
-pub(super) fn conflict_max_len_of(nint: usize) -> usize {
+pub(crate) fn conflict_max_len_of(nint: usize) -> usize {
     (tunable!("ENOMOTO_T_MIP_CONFLICT_LEN_INT", 0.3, f64).mul_add(nint as f64, tunable!("ENOMOTO_T_MIP_CONFLICT_LEN_BASE", 100.0, f64)) as usize).max(1)
 }
 
