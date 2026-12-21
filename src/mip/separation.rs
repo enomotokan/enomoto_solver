@@ -5804,13 +5804,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     break;
                 }
                 let reldiff = if rs == Some(super::rootstop::Rate::Continue) { 1.0 } else { reldiff };
-                // 試作 `ENOMOTO_MIP_RBAL` の `c`: このラウンドの伸び ÷ 手間が累計の平均以上なら停滞と数えず、平均を下回る手間の和が
-                // 直前の平均以上のラウンドの手間を越えたら止める
-                let reldiff = match rbal_cut.as_mut().map(|b| b.record(obj - prev_obj, 1e-9 * obj.abs().max(1.0))) {
+                // 試作 `ENOMOTO_MIP_RBAL` の `c`: このラウンドで閉じたギャップの割合が手間を増やした割合以上なら停滞と数えず、
+                // 下回るラウンドの手間の和がそれまでの手間の合計を越えたら止める
+                let rbal_gap = self.prune_limit() - (prev_obj + p.offset);
+                let reldiff = match rbal_cut.as_mut().map(|b| b.record(obj - prev_obj, rbal_gap, 1e-9 * obj.abs().max(1.0))) {
                     Some(super::rbal::Cut::Stop) => {
                         if self.params.verbose {
                             let (r, a, sw, gw) = rbal_cut.as_ref().map_or((0.0, 0.0, 0.0, 0.0), |b| b.last);
-                            eprintln!("MIP: cut round {round}: RBAL c: rate {r:.3e} < average {a:.3e}, below-average work {sw:.3e} > last good round {gw:.3e}; stop (obj {:.10e})", obj + p.offset);
+                            eprintln!("MIP: cut round {round}: RBAL c: gap closed {r:.3e} < work added {a:.3e}, work of such rounds {sw:.3e} > work before them {gw:.3e}; stop (obj {:.10e})", obj + p.offset);
                         }
                         cutstop = "rbal_stop";
                         break;
