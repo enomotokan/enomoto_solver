@@ -1,0 +1,50 @@
+"""noinc の計測: python3 run.py 問題,... → res.jsonl (続きから)。600 秒で暫定解のない問題を、HiGHS 1.16.1 (highspy) 1T 1 回と、
+当方 (印なしの既定) 1T 種 1〜3・4T 種 1 で、問題ごとに同じ台で続けて回す。OPENBLAS_NUM_THREADS=1。drop_caches はしない。
+当方は ENOMOTO_MIP_LOG=1 の標準エラー全体、HiGHS はログ全体を logs/<問題>_<解き手>_t<スレッド>_s<種>.log.gz に残す (解探しの呼び出しを追うため)。
+計測中の印 <git dir>/measuring を置く (build_checked・push_checked が見る)。"""
+import atexit, gzip, json, os, signal, subprocess, sys, time
+from pathlib import Path
+D = Path(__file__).resolve().parent; WT = D.parents[1]
+sys.path.insert(0, str(WT / "scripts"))
+import run_miplib_benchmark as rb  # noqa: E402
+PROBS = sys.argv[1].split(","); OUT = D / "res.jsonl"; TL = 600
+JOBS = [("highs", 1, 1), ("ours", 1, 1), ("ours", 1, 2), ("ours", 1, 3), ("ours", 4, 1)]
+LOGS = D / "logs"; LOGS.mkdir(exist_ok=True)
+done = {(r["problem"], r["solver"], r["threads"], r["seed"]) for r in map(json.loads, open(OUT))} if OUT.exists() else set()
+SRC = subprocess.run(["git", "-C", str(WT), "rev-parse", "--short=9", "HEAD"], capture_output=True, text=True).stdout.strip()
+GITDIR = Path(subprocess.run(["git", "-C", str(WT), "rev-parse", "--absolute-git-dir"], capture_output=True, text=True).stdout.strip())
+MARK = GITDIR / "measuring"
+MARK.write_text(f"pid {os.getpid()}\nwhat noinc 計測\nstart {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
+def _unmark(*_):
+    try:
+        if MARK.exists() and MARK.read_text().startswith(f"pid {os.getpid()}\n"): MARK.unlink()
+    except OSError: pass
+atexit.register(_unmark); signal.signal(signal.SIGTERM, lambda *a: sys.exit(143))
+env0 = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
+env0["OPENBLAS_NUM_THREADS"] = "1"
+for p in PROBS:
+    mps = rb.fetch(p, WT / ".miplib_cache")
+    for solver, th, seed in JOBS:
+        if (p, solver, th, seed) in done: continue
+        env = dict(env0)
+        if solver == "ours":
+            env["ENOMOTO_MIP_LOG"] = "1"; env["ENOMOTO_T_MIP_SEED"] = str(seed)
+        else:
+            env["ENOMOTO_BENCH_HIGHS_LOG"] = "1"
+        t0 = time.time()
+        try:
+            pr = subprocess.run([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), f"--worker-{solver}", str(mps), "--time-limit", str(TL), "--threads", str(th)],
+                                env=env, capture_output=True, text=True, timeout=TL + 600)
+            out, errs, rc = pr.stdout, pr.stderr, pr.returncode
+        except subprocess.TimeoutExpired as e:
+            out = e.stdout.decode() if isinstance(e.stdout, bytes) else (e.stdout or ""); errs = e.stderr.decode() if isinstance(e.stderr, bytes) else (e.stderr or ""); rc = "timeout"
+        res = None
+        for l in reversed(out.strip().splitlines()):
+            if l.startswith("{"):
+                try: res = json.loads(l); break
+                except Exception: pass  # noqa: BLE001
+        if res is None: res = {"status": "crash", "rc": rc}
+        with gzip.open(LOGS / f"{p}_{solver}_t{th}_s{seed}.log.gz", "wt") as f: f.write(out + "\n" + errs)
+        with open(OUT, "a") as f:
+            f.write(json.dumps({"problem": p, "solver": solver, "threads": th, "seed": seed, "tl": TL, "src": SRC, "result": res, "wall": round(time.time() - t0, 1), "at": time.strftime("%m-%d %H:%M:%S")}) + "\n")
+        print(p, solver, th, seed, res.get("status"), res.get("objective"), res.get("time"), flush=True)
