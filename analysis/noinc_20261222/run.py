@@ -9,6 +9,11 @@ sys.path.insert(0, str(WT / "scripts"))
 import run_miplib_benchmark as rb  # noqa: E402
 PROBS = sys.argv[1].split(","); OUT = D / "res.jsonl"; TL = 600
 JOBS = [("highs", 1, 1), ("ours", 1, 1), ("ours", 1, 2), ("ours", 1, 3), ("ours", 4, 1)]
+# 診断の腕 (HEAD5 の参考、2026-12-21): 試作 ENOMOTO_MIP_FJLCG1T=gp (GZRx、analysis/structheur_20261218) を入れた当方 1T 種 1。
+# python3 run.py 問題,... fjlcg で、この腕だけを回す
+ARMS = {"ours": {}, "fjlcg": {"ENOMOTO_MIP_FJLCG1T": "gp"}}
+if len(sys.argv) > 2 and sys.argv[2] == "fjlcg":
+    JOBS = [("fjlcg", 1, 1)]
 LOGS = D / "logs"; LOGS.mkdir(exist_ok=True)
 done = {(r["problem"], r["solver"], r["threads"], r["seed"]) for r in map(json.loads, open(OUT))} if OUT.exists() else set()
 SRC = subprocess.run(["git", "-C", str(WT), "rev-parse", "--short=9", "HEAD"], capture_output=True, text=True).stdout.strip()
@@ -27,13 +32,13 @@ for p in PROBS:
     for solver, th, seed in JOBS:
         if (p, solver, th, seed) in done: continue
         env = dict(env0)
-        if solver == "ours":
-            env["ENOMOTO_MIP_LOG"] = "1"; env["ENOMOTO_T_MIP_SEED"] = str(seed)
+        if solver in ARMS:
+            env["ENOMOTO_MIP_LOG"] = "1"; env["ENOMOTO_T_MIP_SEED"] = str(seed); env.update(ARMS[solver])
         else:
             env["ENOMOTO_BENCH_HIGHS_LOG"] = "1"
         t0 = time.time()
         try:
-            pr = subprocess.run([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), f"--worker-{solver}", str(mps), "--time-limit", str(TL), "--threads", str(th)],
+            pr = subprocess.run([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), f"--worker-{'highs' if solver == 'highs' else 'ours'}", str(mps), "--time-limit", str(TL), "--threads", str(th)],
                                 env=env, capture_output=True, text=True, timeout=TL + 600)
             out, errs, rc = pr.stdout, pr.stderr, pr.returncode
         except subprocess.TimeoutExpired as e:
