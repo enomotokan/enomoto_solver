@@ -8625,6 +8625,29 @@ pub(super) fn depeq_sym_view(p: &MipProblem, params: &MipParams) -> Option<MipPr
     Some(q)
 }
 
+/// 試作 `ENOMOTO_MIP_SYM_UNION` (既定は切、analysis/slow_coll_20261219/neos-1324574.md の続き): 2 回目の対称性の検出に渡す、
+/// 従属な等式 ([`dependent_equalities`]、DEPDROP が消すのと同じ判定) を除いた写し。消す行が無ければ `None`。
+/// 消した行は残りの等式の一次結合なので、写しと `p` の実行可能集合は同じ (列も同じ番号)。写しで見つけた置換は `p` の対称性でもある。
+/// 含意 (`conflict_edges`・`implied_bounds`) は検出が使わないので写さない
+pub(super) fn depdrop_sym_view(p: &MipProblem, params: &MipParams) -> Option<MipProblem> {
+    let dep = dependent_equalities(p, params)?;
+    let keep: Vec<usize> = (0..p.m).filter(|&i| !dep[i]).collect();
+    if keep.len() == p.m {
+        return None;
+    }
+    Some(MipProblem::from_rows(
+        p.col_lo.clone(),
+        p.col_up.clone(),
+        p.cost.clone(),
+        p.offset,
+        p.sense_sign,
+        p.is_int.clone(),
+        keep.iter().map(|&i| p.rows[i].clone()).collect(),
+        keep.iter().map(|&i| p.row_lo[i]).collect(),
+        keep.iter().map(|&i| p.row_up[i]).collect(),
+    ))
+}
+
 /// `p` の等式のうち、ほかの等式の一次結合 (右辺も含めて) になっている行の印 (従属が無ければ `None`)。判定は LP の前処理と同じ
 /// ([`crate::presolve::redundancy::independent_equality_rows`])。等式の組 (添字・係数・右辺) の指紋ごとに 1 回だけ判定し、結果を使い回す
 /// (木のスレッド、等式の変わらない再スタート)。手間は [`crate::ticks::PRE`] に足す。[`depeq_lp_free_rows`]・[`depdrop`] が使う
