@@ -8,9 +8,11 @@ D = Path(__file__).resolve().parent; WT = D.parents[1]
 sys.path.insert(0, str(WT / "scripts"))
 import run_miplib_benchmark as rb  # noqa: E402
 K = int(sys.argv[1]); SH = json.load(open(D / "shards.json"))[K]; OUT = D / f"res_s{K}.jsonl"
+# run.py K S: 分担 K の S 番目から後ろを別の台で引き取る → res_sK_fromS.jsonl
+if len(sys.argv) > 2: S0 = int(sys.argv[2]); SH = SH[S0:]; OUT = D / f"res_s{K}_from{S0}.jsonl"
 LOGS = D / "logs"; LOGS.mkdir(exist_ok=True)
 done = {(r["problem"], r["solver"]) for r in map(json.loads, open(OUT))} if OUT.exists() else set()
-SRC = subprocess.run(["git", "-C", str(WT), "rev-parse", "--short=9", "HEAD"], capture_output=True, text=True).stdout.strip()
+SRC = os.environ.get("GAPSPLIT_SRC") or subprocess.run(["git", "-C", str(WT), "rev-parse", "--short=9", "HEAD"], capture_output=True, text=True).stdout.strip()
 GITDIR = Path(subprocess.run(["git", "-C", str(WT), "rev-parse", "--absolute-git-dir"], capture_output=True, text=True).stdout.strip())
 MARK = GITDIR / "measuring"
 MARK.write_text(f"pid {os.getpid()}\nwhat gapsplit 分担 {K}\nstart {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
