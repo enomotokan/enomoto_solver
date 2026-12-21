@@ -4683,9 +4683,10 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             if env_str!("ENOMOTO_MIP_SYMPRE0_DIAG").is_some() && !params.submip && params.restarts == 0 && !early_sol {
                 sympre0::diag(&prob, "after");
             }
-            // `ENOMOTO_MIP_DEPDROP=s` (2026-12-03 から既定、analysis/nodewarm_20261129 の 14 節): 対称性の検出の前に、消す前の行から構造
+            // `ENOMOTO_MIP_DEPDROP=s` (2026-12-03 から 2026-12-20 まで既定、analysis/nodewarm_20261129 の 14 節。今の既定は `sa`): 対称性の検出の前に、消す前の行から構造
             // (多品種フローの網) を探し、従属な等式を消す ([`solver::depdrop_struct`])。順は ROWCLEAN → 構造の検出 → 従属な等式を消す →
-            // 対称性の検出 (利用者の判断: nu25-pr12 では消した後の検出で生成元 13 個、消す前は 1 個)。`sa` は比べ用で、対称性の検出の後に消す
+            // 対称性の検出 (利用者の判断: nu25-pr12 では消した後の検出で生成元 13 個、消す前は 1 個)。`sa` (2026-12-21 から既定) は対称性の検出の後に消す (nu25-pr12 の生成元は 1 個に戻るが、P58 の時間は変わらない。
+            // DEPDROP が群を壊して解けなかった neos-1324574・neos-1330346 が解ける。analysis/slow_coll_20261219/neos-1324574.md)
             let dds = solver::depdrop_struct_mode().filter(|_| !early_sol && !params.submip);
             // 前処理の最後に作り、全スレッドで共有する構造 ([`problem::PreStruct`]、[`build_prestruct`])。ROWCLEAN の後・対称性の検出の前に、
             // 対称性の行を足す前の行から作る ([`add_symmetry_rows`] は引き継ぐ)。サブ MIP は通らない
@@ -4773,7 +4774,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             if !params.submip && params.restarts > 0 && !sym_restart {
                 sym_of_reverify(&prob, &params);
             }
-            // 試作 `ENOMOTO_MIP_DEPDROP=sa` (比べ用): 対称性の検出の後に消す (対称性の生成元は列の置換なので、含意される行を消しても使える)
+            // `ENOMOTO_MIP_DEPDROP=sa` (2026-12-21 に既定にした (利用者の承認)、analysis/slow_coll_20261219/neos-1324574.md。`=s` で前の既定): 対称性の検出の後に消す (対称性の生成元は列の置換なので、含意される行を消しても使える)
             let prob = if dds.is_some_and(|m| m.contains('a')) { solver::depdrop_struct(prob, &params) } else { prob };
             // 試作 `ENOMOTO_MIP_FINCLEAN` (既定は切、[`finclean`]): 対称性の行・同値の行などを足した後に、伝播・固定列の畳み出し・冗長な行の削除・
             // 係数の締めをまとめてかけ直す (初回・再スタートの後・成分の子の求解。サブ MIP では使わない)

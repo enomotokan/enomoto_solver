@@ -14441,6 +14441,45 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 確かめ: check_default は 6 問とも基準と一致 (基準は書き直していない)。fuzz 一式 (`analysis/slow240e_20261219/fuzz_def.sh`、印なしの既定、1T・4T、`analysis/slow_coll_20261219/fuzz_subcomp/fuzz_def_summary.txt`) は bad 0。試作の形の fuzz (`fuzz_subcomp.sh`、1T・4T 15 本) も bad 0。cargo test は push_checked で通した。
 - 戻すとき: `ENOMOTO_MIP_SUBCOMP=0`。
 
+## 2026-12-21: DEPDROP が対称性を壊す問題の直し (`ENOMOTO_MIP_DEPDROP` の既定を `s` → `sa`、`ENOMOTO_MIP_SYM_OF_ORBIT_AUTO` を既定で入。利用者の承認・HEAD5 の依頼)
+
+記録: analysis/slow_coll_20261219/neos-1324574.md の「続き (2026-12-20)」節と追記。データは analysis/slow_coll_20261219/symfix/。
+- A: `ENOMOTO_MIP_DEPDROP=sa` (`src/mip/mod.rs` の depdrop_struct の呼び出し位置)。
+  - 従属な等式を消すのを、対称性の検出の後に回す。生成元は列の置換なので、行を消した後の問題でもそのまま使える。
+  - 前の既定 `s` は、検出の前に等式を消していた。どの等式を消すかが対称でないため、群が壊れていた。
+    - neos-1324574: 8 生成元・軌道 6 (大きさ 870) → 11 生成元・軌道の大きさ 2。
+    - neos-1330346: 8 → 0 生成元。
+    - neos-1396125・shiftreg・nu4-pr9 など、対称性の 124 問のうち 12 問で、生成元が 0 になっていた。
+- B: `ENOMOTO_MIP_SYM_OF_ORBIT_AUTO` (`src/mip/solver.rs` の `of_orbit_cap`)。
+  - orbital fixing の Schreier の軌道の上限を、256 の決め打ちから max(256, min(列数, 枠 / (4 × 置換の長さ))) にする。
+    枠は `ENOMOTO_T_MIP_SYM_OF_ORBIT_MEM_MB`、既定 256 MB。
+  - 上限が 256 のままだと、neos-1324574 では最初の分枝で固定群が空になる。
+  - 使った記憶は「MIP: orbital fixing memory」の行に出る。
+- A と B は片方だけでは効かない。
+- 根拠 (試作の版 a6fa15e69、種 1。数字は「既定 → A+B」):
+  - neos-1324574 (600 秒): 1T・4T とも時間切れ → 1T 162.5 秒、4T 86.7 秒 (rss 933 MB)。
+  - neos-1330346 (600 秒): 時間切れ → 1T 28.1 秒、4T 21.2 秒。
+  - 対称性の問題 (300 秒):
+    - A で群が変わる 31 問: 解けた数 1T 6 → 9、4T 8 → 10。時間比 0.83。
+    - B だけが効きうる 16 問 (4T): 4 → 5。時間比 0.83。
+    - 既定だけが解ける問題はなかった。
+  - P58 (600 秒): 解けた数 1T 50/50、4T 54/54。時間比 1T 0.994、4T 0.962。
+    - 4T で遅くなった supportcase26 と physiciansched6-2、1T で解けなくなった gen-ip054 は、種 2・3 で向きがそろわなかった。
+      3 問とも群も DEPDROP も変わらないので、ゆらぎと見た。
+- 前の判断との関係: 2026-12-03 に `s` を選んだ根拠の 1 つは、nu25-pr12 で消した後の検出が生成元 13 個 (`sa` では 1 個) になることだった。
+  今回の P58 では、nu25-pr12 の時間は変わらない。
+- 確かめ (既定にした版):
+  - check_default: qnet1 のノード数が 6 → 7 (目的値は同じ、2 回解いて同じ) に変わったので、基準を書き直した。
+    - 変えたのは DEPDROP の `sa` だけ。qnet1 は対称性がなく、等式 24 本を消す位置が移った。
+    - `ENOMOTO_MIP_DEPDROP=s ENOMOTO_MIP_SYM_OF_ORBIT_AUTO=0` を渡すと、前の基準と全部一致する。
+  - fuzz 一式: `symfix/fuzz_def.sh` を使い、印なしの既定、本当の 1T・4T、fuzz_symmetric・fuzz_sym_infeas を含む 16 本。
+    1T・4T とも 16 本すべて bad 0 (`symfix/fuzz_def_t1.out`・`fuzz_def_t4.out`)。試作のとき (A+B を印で入れたとき) もすべて bad 0。
+  - cargo test は push_checked で通した。
+- 残り: neos-933562・neos-826650 は、群を戻してもオービトープを組めず、解けない。オービトープを組む側の試作 (Hmfg2) で扱う。
+- 戻すとき:
+  - `ENOMOTO_MIP_DEPDROP=s` で前の既定。`=0` なら DEPDROP をしない。
+  - `ENOMOTO_MIP_SYM_OF_ORBIT_AUTO=0` (か `off`)。
+
 ## 2026-12-21: 木のカットの行とカットプールを抑える (`ENOMOTO_MIP_TREEROWS` の既定を `abc` に、`=0`・`off` で前の形。利用者の承認・HEAD5 の依頼)
 
 記録: analysis/slow_coll_20261219/k16x240b.md 6 節。`src/mip/separation.rs` の `tr_make_room`・`tr_pool_age_evict`、`src/mip/solver.rs` の `treerows_has`。

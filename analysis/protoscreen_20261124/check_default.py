@@ -165,6 +165,11 @@ HEAD5 の依頼・利用者の決定、analysis/alnsarm_20261213 の 4 節) で 
 (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。ほかの 5 問は一致。別々に戻すと ALNS_ARMS だけ `0` で 5893、
 LCGBANK_FIX の `b` だけで 8765、OBJRAT はこの 6 問の道筋を変えない。`ENOMOTO_MIP_ALNS_ARMS=cdp ENOMOTO_MIP_LCGBANK_FIX=ac` を引数で渡すと
 前の基準と全部一致する。
+2026-12-21 (A+B、利用者の承認・HEAD5 の依頼、analysis/slow_coll_20261219/neos-1324574.md): `ENOMOTO_MIP_DEPDROP` の既定を `s` → `sa`
+(従属な等式を対称性の検出の後に消す)、`ENOMOTO_MIP_SYM_OF_ORBIT_AUTO` を既定で入にした。qnet1 のノード数が 6 → 7 に変わった (目的値は同じ。
+2 回解いて同じ) ので、`ref_default.json` を書き直した。ほかの 5 問は一致。変えたのは DEPDROP の `sa` だけ (qnet1 は対称性がなく、従属な等式 24 本を
+消す位置が ROWDOM・成分分けの後ろに移る。SYM_OF_ORBIT_AUTO=0 だけでは 7 のまま、DEPDROP=s だけで 6 に戻る)。
+`ENOMOTO_MIP_DEPDROP=s ENOMOTO_MIP_SYM_OF_ORBIT_AUTO=0` を引数で渡すと前の基準と全部一致する。
 2026-12-21 (TREEROWS、利用者の承認・HEAD5 の依頼、analysis/slow_coll_20261219/k16x240b.md 6 節): `ENOMOTO_MIP_TREEROWS` の既定を `abc` に
 した (木のカットの行の上限、プールの上限と年齢)。mik-250-20-75-4 のノード数が 6101 → 7341 に変わった (目的値は同じ。2 回解いて同じ) ので、
 `ref_default.json` を書き直した。ほかの 5 問は一致。木の LP の行を変える形なので、木に入る問題の道筋は変わる。`ENOMOTO_MIP_TREEROWS=0` を
