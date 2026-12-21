@@ -13,7 +13,7 @@ pub struct CliqueGraph {
     crows: Vec<Vec<u32>>,
     /// 文字ごとに、その文字を含む `crows` の番号 (昇順)。`ENOMOTO_MIP_CLQROW` でなければ空
     lit_crows: Vec<Vec<u32>>,
-    /// 試作 `ENOMOTO_MIP_CLQTAB` ([`clqtab_on`]) で作ったか。行の衝突はすべてクリークの表 (`crows`、3 文字以上) と 2 文字の組 (`adj`) で持つ
+    /// `ENOMOTO_MIP_CLQTAB` (既定) ([`clqtab_on`]) で作ったか。行の衝突はすべてクリークの表 (`crows`、3 文字以上) と 2 文字の組 (`adj`) で持つ
     tab: bool,
     /// `tab` のとき、文字ごとの隣接を初めて聞かれたときに展開して取っておく ([`Self::neighbors`]、互換のため)
     exp: Vec<std::sync::OnceLock<Vec<u32>>>,
@@ -23,13 +23,16 @@ pub struct CliqueGraph {
     ccompat: Vec<bool>,
 }
 
-/// 試作 `ENOMOTO_MIP_CLQTAB` (既定では使わない、analysis/cliquetable_20261220): 衝突グラフを HiGHS の `HighsCliqueTable` と同じ
+/// `ENOMOTO_MIP_CLQTAB` (2026-12-21 に既定にした (利用者の承認)、analysis/clqtab_20261220/README.md。`=0`・`off` で前の形に戻す。
+/// 下調べは analysis/cliquetable_20261220): 衝突グラフを HiGHS の `HighsCliqueTable` と同じ
 /// 行ごとのクリークの表で持つ。行の片側ごとに重みを大きい順に並べ、先頭の「どの 2 つも衝突する」部分を 1 つのクリーク、
 /// 残りの文字ごとに「その文字 + 衝突する先頭の部分」をクリークにする (`extractCliques` と同じ)。1 行の上限 ([`MAX_ROW_LITS`]・
 /// [`MAX_ROW_EDGES`]) は使わず、行の衝突を落とさない。隣接の問い合わせ ([`CliqueGraph::adjacent`]) は 2 文字の組か共通のクリーク、
-/// 隣接の並び ([`CliqueGraph::neighbors`]) は互換のため文字ごとに展開する
+/// 隣接の並び ([`CliqueGraph::neighbors`]) は互換のため文字ごとに展開する (旧来の上限の内側の行から来たクリークだけ)。
+/// 既定化の根拠: 答えの食い違い・crash 0 (fuzz 一式 1T・4T、check_default、600 秒の解く測定)、作る時間は長いクリーク行の多い問題で
+/// ほぼ消え (nursesched 5.2 → 0.12 秒)、P58 の 600 秒・種 1 は 1T で解けた数 48 → 48・時間の比 1.000、4T で 53 → 53・0.966
 pub fn clqtab_on() -> bool {
-    env_str!("ENOMOTO_MIP_CLQTAB").is_some_and(|v| v != "0")
+    env_def!("ENOMOTO_MIP_CLQTAB", "1").is_some()
 }
 
 /// 試作 `ENOMOTO_MIP_CLQROW` (既定では使わない、analysis/cutrobust_20261124): 長い行の clique を行の形のまま持ち、clique カットの分離で
