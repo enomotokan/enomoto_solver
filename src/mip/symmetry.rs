@@ -907,6 +907,112 @@ pub fn twin_classes(p: &MipProblem) -> Vec<Vec<usize>> {
     out
 }
 
+/// 試作 `ENOMOTO_MIP_SYM_UNION` (既定は切、analysis/slow_coll_20261219/neos-1324574.md の続き): 1 回目の検出の生成元 `base` に、
+/// 2 回目の検出 (従属な等式を消した写し) の生成元 `extra` を足す。どちらの置換も同じ実行可能集合を保つので、合わせた群も対称性。
+/// `extra` のうち恒等・重複 (`base` や先に足したものと同じ) と、今の群に入るもの (冗長) は落とす。
+/// 冗長の判定は Schreier の固定群を使ったふるい ([`in_group`]): 確かめが期限 `deadline` か記憶の枠 `mem_elems` (置換の要素の数)、
+/// 固定群の生成元の数の上限 `max_gens` に当たったら、その生成元は落とさずに足す (冗長な生成元は手間を増やすだけで、正しさは変わらない)。
+/// 戻り値: (合わせた生成元, [足した数, 恒等・重複で落とした数, 冗長で落とした数, 確かめきれずに足した数])
+pub fn union_generators(base: Vec<Vec<usize>>, extra: &[Vec<usize>], deadline: std::time::Instant, mem_elems: u64, max_gens: usize) -> (Vec<Vec<usize>>, [usize; 4]) {
+    let mut out = base;
+    let mut st = [0usize; 4];
+    let mut seen: std::collections::HashSet<Vec<usize>> = out.iter().cloned().collect();
+    for g in extra {
+        if g.iter().enumerate().all(|(i, &t)| i == t) || !seen.insert(g.clone()) {
+            st[1] += 1;
+            continue;
+        }
+        let h: Vec<Vec<u32>> = out.iter().map(|x| x.iter().map(|&t| t as u32).collect()).collect();
+        let gu: Vec<u32> = g.iter().map(|&t| t as u32).collect();
+        match in_group(&gu, &h, 64, deadline, mem_elems, max_gens) {
+            Some(true) => st[2] += 1,
+            Some(false) => {
+                st[0] += 1;
+                out.push(g.clone());
+            }
+            None => {
+                st[3] += 1;
+                out.push(g.clone());
+            }
+        }
+    }
+    (out, st)
+}
+
+/// 置換 `g` が `h` の生成する群に入るか (Schreier の固定群でふるう)。`Some(true)` は入る (ふるいで恒等に届いた、確か)、
+/// `Some(false)` は入らない (固定群の生成元を全部作れた段で軌道の外に出た、確か)、`None` は確かめきれない
+/// (期限・記憶の枠・生成元の数の上限・段の数 `depth`)。合成の向きは [`OrbitalGens::schreier_stabilizer_n`] と同じ (`u_y = g ∘ u_x`)
+fn in_group(g: &[u32], h: &[Vec<u32>], depth: usize, deadline: std::time::Instant, mem_elems: u64, max_gens: usize) -> Option<bool> {
+    let n = g.len();
+    let Some(b) = (0..n).find(|&i| g[i] as usize != i) else { return Some(true) };
+    let b = b as u32;
+    if h.is_empty() {
+        return Some(false);
+    }
+    if depth == 0 || std::time::Instant::now() >= deadline {
+        return None;
+    }
+    // b の軌道と写し u_x (b -> x)
+    let mut u: std::collections::HashMap<u32, Vec<u32>> = std::collections::HashMap::new();
+    u.insert(b, (0..n as u32).collect());
+    let mut order = vec![b];
+    let mut head = 0;
+    while head < order.len() {
+        let x = order[head];
+        head += 1;
+        for s in h {
+            let y = s[x as usize];
+            if !u.contains_key(&y) {
+                if (u.len() as u64 + 1) * n as u64 > mem_elems || std::time::Instant::now() >= deadline {
+                    return None;
+                }
+                let uy: Vec<u32> = u[&x].iter().map(|&t| s[t as usize]).collect();
+                u.insert(y, uy);
+                order.push(y);
+            }
+        }
+    }
+    let t = g[b as usize];
+    let Some(ut) = u.get(&t) else { return Some(false) };
+    let mut inv = vec![0u32; n];
+    for (i, &v) in ut.iter().enumerate() {
+        inv[v as usize] = i as u32;
+    }
+    // g2 = u_t^{-1} ∘ g (b を動かさない)
+    let g2: Vec<u32> = g.iter().map(|&v| inv[v as usize]).collect();
+    // b の固定群の Schreier 生成元 u_y^{-1} ∘ s ∘ u_x
+    let mut stab: Vec<Vec<u32>> = Vec::new();
+    let mut sset: std::collections::HashSet<Vec<u32>> = std::collections::HashSet::new();
+    let mut capped = false;
+    'outer: for &x in &order {
+        for s in h {
+            let y = s[x as usize];
+            for (i, &v) in u[&y].iter().enumerate() {
+                inv[v as usize] = i as u32;
+            }
+            let sg: Vec<u32> = u[&x].iter().map(|&v| inv[s[v as usize] as usize]).collect();
+            if sg.iter().enumerate().all(|(i, &v)| i as u32 == v) {
+                continue;
+            }
+            if sset.insert(sg.clone()) {
+                stab.push(sg);
+                if stab.len() >= max_gens {
+                    capped = true;
+                    break 'outer;
+                }
+            }
+            if std::time::Instant::now() >= deadline {
+                return None;
+            }
+        }
+    }
+    drop(u);
+    match in_group(&g2, &stab, depth - 1, deadline, mem_elems, max_gens) {
+        Some(false) if capped => None,
+        r => r,
+    }
+}
+
 impl Symmetry {
     /// 生成元から軌道を作る (2 列以上の軌道だけ番号を付ける)。生成元がなければ `None`。
     pub fn from_generators(n: usize, generators: Vec<Vec<usize>>) -> Option<Symmetry> {
@@ -3234,6 +3340,20 @@ mod tests {
 
     fn inf() -> f64 {
         f64::INFINITY
+    }
+
+    /// 試作 `ENOMOTO_MIP_SYM_UNION` の生成元の合わせ: 群に入る置換 (S3 の互換 (0 2)) と重複・恒等は落とし、入らないもの ((3 4)) は足す
+    #[test]
+    fn union_generators_drops_redundant() {
+        let p = |v: &[usize]| v.to_vec();
+        let base = vec![p(&[1, 0, 2, 3, 4]), p(&[1, 2, 0, 3, 4])];
+        let extra = vec![p(&[2, 1, 0, 3, 4]), p(&[1, 0, 2, 3, 4]), p(&[0, 1, 2, 3, 4]), p(&[0, 1, 2, 4, 3]), p(&[1, 0, 2, 4, 3])];
+        let dl = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let (g, st) = union_generators(base, &extra, dl, 1 << 20, 64);
+        // (0 2) は冗長、(0 1) は重複、恒等は落とす、(3 4) は足す、(0 1)(3 4) は (0 1) と (3 4) で作れるので冗長
+        assert_eq!(st, [1, 2, 2, 0]);
+        assert_eq!(g.len(), 3);
+        assert_eq!(g[2], p(&[0, 1, 2, 4, 3]));
     }
 
     #[test]
