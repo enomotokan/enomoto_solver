@@ -14499,3 +14499,21 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - 試作の形の fuzz (abc、1T・4T 15 項目、`treerows/fuzz_abc.out`) も bad 0。
   - cargo test は push_checked で通した。
 - 戻すとき: `ENOMOTO_MIP_TREEROWS=0`。
+
+## 2026-12-21: 補助スレッドの LP が止めの合図を見るように (`ENOMOTO_MIP_LCGHALT`・`ENOMOTO_MIP_BGHALT_PROVED` を既定に、`=0`・`off` で前の形。HEAD5 の依頼)
+
+記録: analysis/v031cmp_20261221/neos-1367061.md。`src/mip/lcgthread.rs` の `lcghalt`・`Shared::halt`、`src/cancel.rs` の `install_halt`、`src/mip/solver.rs` の `bghalt_proved`。
+- 不具合: 最適値を見つけて差が閉じた後も、補助スレッドの LP が止めの合図を見ずに回り、主がその終わりを待っていた。
+  - LCGHALT: LCG の専用のスレッドの葉の LP (`solve_leaf`) は `SolveLimits` の期限しか見ない。neos-1367061 の 4T では 10 万行の葉の LP (1 本約 117 秒) を解き終えるまで、主が最大 460 秒待った。
+    木の側の止める合図 (`Handle::stop_join`) で `Shared::halt` も立て、専用のスレッドの頭でスレッドの止める合図に置く (`cancel::install_halt`、内点法なども止まる `set_halt_cancels` つき)。LP の反復は 32 回ごとにこれを見て、期限に達したのと同じに抜ける。
+  - BGHALT_PROVED: 裏のカットのラウンドが打ち切り値に届いた (`bg_proved`) 後も、回っているラウンドの LP の終わりを待っていた (neos-1367061 の種 3 で 11.4 秒)。
+    この場合も `ERWAIT` の `b`・`k` と同じに止め、最後に終わったラウンド (届いたラウンド) の行と基底で置き換える。
+- ほかの補助スレッドの洗い出し: 木の従のスレッド・裏のカット (ERWAIT の `b`)・サブ MIP (SUBMIP_HALT)・前処理の FJ の連鎖・e-shave は、すでに止める合図を LP に渡している。sideflow は LP を解かない。t1primal の Local-MIP の LP は短い区切りの期限で解く。
+- 前後 (neos-1367061、4T・600 秒、種 1 / 2 / 3、最適値を見つけた秒 → 終わった秒):
+  - 前 (de6edc1eb6): 62.8 → 65.3 / 63.3 → 149.2 / 124.0 → 207.1 (別の回では 137.4 → 597.7、そのうち LCG スレッドの待ち 460 秒)。
+  - 後: 63.8 → 63.9 / 62.2 → 62.3 / 127.2 → 127.4。3 つとも「waited ... for the thread to stop」は出ない。最適値を見つけるまでの秒は種の運で、変わらない (LCGHALT だけの回では種 2 が 485.6 → 485.7)。
+- 確かめ:
+  - check_default: 6 問すべて基準と一致 (基準は書き直していない)。
+  - fuzz 一式 (`analysis/wachplan_20261219/fuzz_def.sh`、既定、本当の 1T・4T、12 本ずつ): すべて bad 0 (`analysis/v031cmp_20261221/n1367fix/fuzz_def.out`。tiny の REFBAD 134 は HiGHS 側の既知の件)。
+  - cargo test は push_checked で通した。
+- 戻すとき: `ENOMOTO_MIP_LCGHALT=0`・`ENOMOTO_MIP_BGHALT_PROVED=0`。
