@@ -721,7 +721,23 @@ fn solve_folded_mf(p: &MipProblem, mf: MipFold, time_limit: f64, verbose: bool, 
                 if z > zr + 1e-6 * (1.0 + zr.abs()) {
                     // 整数の組で戻した解が畳んだ問題の値より悪い: 最適の証明にならない
                     if r.status == MipStatus::Optimal {
-                        return fallback("the lifted solution is worse than the folded optimum");
+                        let mut f = fallback("the lifted solution is worse than the folded optimum");
+                        // 元の問題を解き直しても解がない・戻した解より悪いとき (残りの時間がない) は、戻した解 (元の問題で実行可能なら) を残す。
+                        // 残さなかった版では、畳んだ問題の木が締め切りの間際に畳んだ値の小さい解 (LCG のスレッドの解) を受け取って
+                        // 「最適」で終わると、残り 0 秒の解き直しが解なしで返り、ノード 0・暫定解なし・下界 -inf の結果になった
+                        // (neos-3083784-nive の 4T、analysis/slow_coll_20261219/neos-1324574.md の末尾)
+                        let fz = f.x.as_ref().map(|y| p.objective(y));
+                        if fz.is_none_or(|fz| fz > z) && p.is_feasible(&x, 1e-6) {
+                            eprintln!("MIP_FOLD: safety net: keeping the lifted solution {} (the re-solve of the original gave {:?})", p.sense_sign * z, fz.map(|v| p.sense_sign * v));
+                            if f.x.is_none() {
+                                f.status = MipStatus::TimeLimit;
+                            }
+                            f.objective = Some(z);
+                            f.x = Some(x);
+                            f.nodes += r.nodes;
+                            f.lp_iterations += r.lp_iterations;
+                        }
+                        return f;
                     }
                 }
                 r.objective = Some(z);
