@@ -1,0 +1,37 @@
+試作 ENOMOTO_MIP_SUBROOT=rl の fuzz 一式 (fuzz_subroot.sh、版 fa381eb447、HsTC の台、2026-12-21)。各本の最後の行 (bad・mismatches)。
+
+## 1T (15 本、rc=0 15 本)
+fuzz_tiny rc=0 bad 0 of 400 time 3.3 (strict 29: 値の一致だけの以前の判定) refbad 1
+fuzz_highs rc=0 bad 0 of 300 time 5.2
+fuzz_objint rc=0 bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 163 new step 104 new step and nodes>0 3 c range with width 23 c and nodes>0 0 time 47.3
+fuzz_slack rc=0 done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+fuzz_tiny2 rc=0 bad 0 of 400 time 3.6 (strict 30: 値の一致だけの以前の判定) refbad 1
+fuzz_objint2 rc=0 bad 0 of 1000 status {'optimal': 971, 'infeasible': 29} with nodes>0 191 new step 97 new step and nodes>0 3 c range with width 21 c and nodes>0 0 time 52.6
+fuzz_slack2 rc=0 done 1000 (seeds 5000..5999): mismatches 0, HiGHS statuses {'Infeasible': 655, 'Unbounded': 3, 'Primal infeasible or unbounded': 102, 'Optimal': 240}
+fuzz_bigbound rc=0 bad 0 of 2000 (problems with a 9.2e17 bound 1748 ) time 26.1
+fuzz_rcbig rc=0 bad 0 of 1000 time 12.0
+fuzz_clique rc=0 bad 0 of 500 time 14.3
+fuzz_fixed_charge rc=0 bad 0 of 500 {'optimal': 363, 'infeasible': 137} time 7.7
+fuzz_genlazy rc=0 bad 0 of 500 time 20.7
+fuzz_symmetric rc=0 bad 0 of 200 time 2.7
+fuzz_components rc=0 bad 0 of 200 statuses {'optimal': 150, 'infeasible': 50} time 6.7
+fuzz_mcf rc=0 bad 0 of 200 {'optimal': 189, 'infeasible': 11} time 16.9
+
+## 4T (15 本、rc=0 15 本)
+fuzz_tiny rc=0 bad 0 of 400 time 3.6 (strict 29: 値の一致だけの以前の判定) refbad 1
+fuzz_highs rc=0 bad 0 of 300 time 5.0
+fuzz_objint rc=0 bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 66 new step 102 new step and nodes>0 0 c range with width 23 c and nodes>0 0 time 53.9
+fuzz_slack rc=0 done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+fuzz_tiny2 rc=0 bad 0 of 400 time 4.2 (strict 30: 値の一致だけの以前の判定) refbad 1
+fuzz_objint2 rc=0 bad 0 of 1000 status {'optimal': 971, 'infeasible': 29} with nodes>0 59 new step 96 new step and nodes>0 1 c range with width 21 c and nodes>0 0 time 50.3
+fuzz_slack2 rc=0 done 1000 (seeds 5000..5999): mismatches 0, HiGHS statuses {'Infeasible': 655, 'Unbounded': 3, 'Primal infeasible or unbounded': 102, 'Optimal': 240}
+fuzz_bigbound rc=0 bad 0 of 2000 (problems with a 9.2e17 bound 1748 ) time 30.4
+fuzz_rcbig rc=0 bad 0 of 1000 time 12.7
+fuzz_clique rc=0 bad 0 of 500 time 16.1
+fuzz_fixed_charge rc=0 bad 0 of 500 {'optimal': 363, 'infeasible': 137} time 8.2
+fuzz_genlazy rc=0 bad 0 of 500 time 28.4
+fuzz_symmetric rc=0 bad 0 of 200 time 5.8
+fuzz_components rc=0 bad 0 of 200 statuses {'optimal': 150, 'infeasible': 50} time 8.4
+fuzz_mcf rc=0 bad 0 of 200 {'optimal': 189, 'infeasible': 11} time 15.8
+
+まとめ: 1T・4T とも 15 本すべて rc=0、bad 0・mismatches 0。tiny の refbad 1 は種 134、tiny2 の refbad 1 は種 1103 で、どちらも HiGHS が実行不能と答え ours は最適 (-28.59・-30.38)。tiny2 の refbad 1 は前の既定の fuzz 一式 (analysis/lcgbank1t_20261210/fuzz_def_t1.out) でも出ていた既知の HiGHS 側の件。

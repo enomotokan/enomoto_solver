@@ -12,6 +12,9 @@ ARMS = {
     "enum_m": {"ENOMOTO_MIP_PRBENUM": "m"},                 # 列挙を PRELCG の仕事量の上限から外し、行の数 400・空振り 6 の上限 (HiGHS と同じ) で止める
     "enum_old": {"ENOMOTO_MIP_PRBENUM": "0", "ENOMOTO_MIP_ENUM_ADAPT": "0", "ENOMOTO_MIP_ENUM_PRESOLVE": "all"},  # PRELCG の中の列挙を切り、旧来の前処理の列挙を上限なしで
     "enum_loop": {"ENOMOTO_MIP_PRBENUM": "0", "ENOMOTO_MIP_ENUM_ADAPT": "0", "ENOMOTO_MIP_ENUM_PRESOLVE": "all", "ENOMOTO_MIP_ENUM_WHERE": "loop"},  # 同じく、プロービングと列挙を成果が出なくなるまで繰り返す
+    "rbal_h": {"ENOMOTO_MIP_RBAL": "h"},   # 試作 RBAL の ① (根の発見法の枠を界の手間と釣り合わせる)
+    "rbal_c": {"ENOMOTO_MIP_RBAL": "c"},   # 試作 RBAL の ② (根のカットを伸び ÷ 手間の釣り合いで止める)
+    "rbal_1": {"ENOMOTO_MIP_RBAL": "1"},   # 両方
     "enum_all": {"ENOMOTO_MIP_ENUM_PRESOLVE": "all", "ENOMOTO_MIP_PRBENUM": "m"},  # 列挙の上限を全部外す
 }
 
@@ -19,7 +22,7 @@ ARMS = {
 def run(arm, p):
     g = r.G[p]; mps = r.rb.fetch(p, r.WT / ".miplib_cache")
     env = dict(r.env0, ENOMOTO_MIP_LOG="1", ENOMOTO_MIP_DEBUG_PRETIME="1", **ARMS[arm])
-    cap = min(600.0, g["To"]) + 30.0
+    cap = min(600.0, g["To"] * 1.5) + 30.0
     t0 = time.time()
     try:
         pr = subprocess.run([sys.executable, str(r.WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(mps), "--time-limit", "600", "--threads", "1"],
