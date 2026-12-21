@@ -14528,5 +14528,9 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - MIPLIB の最良値 13216.6 の解は、許容の幅を使っていて丸めると実行不能。厳密な解 525053.6 は越えない。
   - def を 3600 秒回した下界 55758 より下。
   - 表のクリークを元の行から検算する診断 `ENOMOTO_MIP_DEBUG_CLQTAB_CHECK` (既定では切) で、延べ 495 万組を検算して誤り 0。
-- **確かめ:** (check_default・fuzz 一式・cargo test は下に書き足す)
+- **確かめ:**
+  - check_default: 既定 (入) でも `ENOMOTO_MIP_CLQTAB=0` でも 6 問とも基準と一致し、基準は書き直していない (`analysis/clqtab_20261220/check_default_def.out`・`check_default_off.out`)。
+  - fuzz 一式 (`analysis/clqtab_20261220/fuzz_def.sh`、既定、1T・4T、`fuzz_def.out`): analysis/slow240e_20261219/fuzz_def.sh の 12 項目にクリークの 5 項目 (clique 2 本・objclq・binpack・components) を足したもので、bad 0。
+    - tiny の refbad 1 は、比べ先の HiGHS の食い違い (前から同じ)。
+  - cargo test は 556 件が通った。push_checked でも回す。
 - **戻すとき:** `ENOMOTO_MIP_CLQTAB=0`。
