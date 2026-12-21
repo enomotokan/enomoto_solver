@@ -6588,7 +6588,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// r = 外した行が後でプールから戻された割合) を超える分だけ、緩んだ (論理変数が基底にあり活動が右辺より小さい) 木のカットの行を
     /// 年齢の高い順に外す。今の LP は解いた直後であること
     pub(super) fn tr_make_room(&mut self, nnew: usize) {
-        if !super::solver::treerows_has('a') || self.params.submip || self.ts2_id0 == u64::MAX {
+        if !super::solver::treerows_has('a') || self.params.submip || self.ts2_id0 == u64::MAX || !self.tr_g_allows_a() {
             return;
         }
         let m0 = self.p.m;
