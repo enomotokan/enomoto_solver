@@ -15,6 +15,7 @@ ARMS = {
     "rbal_h": {"ENOMOTO_MIP_RBAL": "h"},   # 試作 RBAL の ① (根の発見法の枠を界の手間と釣り合わせる)
     "rbal_c": {"ENOMOTO_MIP_RBAL": "c"},   # 試作 RBAL の ② (根のカットを伸び ÷ 手間の釣り合いで止める)
     "rbal_1": {"ENOMOTO_MIP_RBAL": "1"},   # 両方
+    "prbgain": {"ENOMOTO_MIP_PRBGAIN": "1"},   # 試作 PRBGAIN (③: PRELCG P の上限を得で延ばす)
     "enum_all": {"ENOMOTO_MIP_ENUM_PRESOLVE": "all", "ENOMOTO_MIP_PRBENUM": "m"},  # 列挙の上限を全部外す
 }
 
