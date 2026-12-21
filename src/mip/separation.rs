@@ -2480,6 +2480,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut sa_stop = (super::sepalloc::on('s') && !self.params.submip && self.snap.is_none() && self.sep.cut_cont.is_none() && rate_stop.is_none())
             .then(|| super::sepalloc::StopRule::new(first_obj, self.root_lp_ticks))
             .flatten();
+        // 試作 `ENOMOTO_MIP_RBAL` の `c` ([`super::rbal::CutBal`]): 外側の主の根だけ
+        let mut rbal_cut = (super::rbal::on('c') && !self.params.submip && self.snap.is_none() && self.sep.cut_cont.is_none()).then(super::rbal::CutBal::new);
         let mut sa_continue = false;
         if cs_gap.is_some() && self.params.restarts == 0 && self.snap.is_none() && self.sep.cut_cont.is_none() && first_obj.is_finite() {
             CUTSTALL_BASE.store((first_obj + p.offset).to_bits(), std::sync::atomic::Ordering::Relaxed);
@@ -5802,6 +5804,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     break;
                 }
                 let reldiff = if rs == Some(super::rootstop::Rate::Continue) { 1.0 } else { reldiff };
+                // 試作 `ENOMOTO_MIP_RBAL` の `c`: このラウンドの伸び ÷ 手間が累計の平均以上なら停滞と数えず、平均を下回る手間の和が
+                // 直前の平均以上のラウンドの手間を越えたら止める
+                let reldiff = match rbal_cut.as_mut().map(|b| b.record(obj - prev_obj, 1e-9 * obj.abs().max(1.0))) {
+                    Some(super::rbal::Cut::Stop) => {
+                        if self.params.verbose {
+                            let (r, a, sw, gw) = rbal_cut.as_ref().map_or((0.0, 0.0, 0.0, 0.0), |b| b.last);
+                            eprintln!("MIP: cut round {round}: RBAL c: rate {r:.3e} < average {a:.3e}, below-average work {sw:.3e} > last good round {gw:.3e}; stop (obj {:.10e})", obj + p.offset);
+                        }
+                        cutstop = "rbal_stop";
+                        break;
+                    }
+                    Some(super::rbal::Cut::Good) => 1.0,
+                    _ => reldiff,
+                };
                 // `ENOMOTO_MIP_LASSOAGG=s`: lasso の集約を足したラウンドの後。今の停滞の規則 (目的値の相対変化 1e-4 以下) で伸びていなければ止め、
                 // 伸びていれば停滞を数え直して続ける
                 if lasso_left > 0 {
