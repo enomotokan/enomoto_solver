@@ -86,10 +86,10 @@ def one(p, ro, rh, groups):
         e["dT"] = To - Th
         e["w"] = math.log(To / max(Th, 0.01))   # 重み = 時間の比の対数 (当方が解けなければ 600 秒での下限)
         d_root = root_o - root_h
-        if pn_h is not None and nh > 0:
+        if pn_h is not None and nh > 1:
             d_nodes = (no - nh) * pn_h; d_pn = no * (pn_o - pn_h) if pn_o is not None else 0.0
         else:
-            # HiGHS が根で解いた: 当方の木の時間は全部ノードの数の項
+            # HiGHS が根で解いた (ノード 1 以下): 当方の木の時間は全部ノードの数の項
             d_nodes = tr_o - tr_h; d_pn = 0.0
         e.update(d_root=d_root, d_nodes=d_nodes, d_pn=d_pn)
         # 根の界: 最適値からの距離
