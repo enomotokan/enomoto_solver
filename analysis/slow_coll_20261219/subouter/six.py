@@ -1,6 +1,8 @@
 """試作 ENOMOTO_MIP_SUBOUTER (hsfast.md の 12 節) を、根のサブ MIP の弱さが出た 6 問で既定と比べる (1T・600 秒・種 1、同じ台で並べる)。
-使い方 (リポジトリの根から): python3 analysis/slow_coll_20261219/subouter/six.py [秒 (既定 600)] [スレッド数 (既定 1)] [種 (既定 1)]
-結果は six_t<スレッド>_s<種>.jsonl (同じ (問題, 腕) は飛ばすので、止めても同じコマンドで続きから回る)。ログは logs/ (gzip、コミットしない)。"""
+使い方 (リポジトリの根から): python3 analysis/slow_coll_20261219/subouter/six.py [秒 (既定 600)] [スレッド数 (既定 1)] [種 (既定 1)] [組 (six・slow・all、既定 six)] [出力の接尾辞]
+- 組 `slow` は P58 で SUBOUTER が遅かった・速かった 7 問 (12.6 節、HEAD5 の指定)、`all` は 6 問と 7 問の 13 問。
+結果は six_t<スレッド>_s<種><接尾辞>.jsonl (組が six 以外なら six の代わりに組の名前。同じ (問題, 腕) は飛ばすので、止めても同じコマンドで続きから回る)。
+ログは logs/ (gzip、コミットしない)。"""
 import gzip, json, os, platform, subprocess, sys, time
 from pathlib import Path
 D = Path(__file__).resolve().parent
@@ -9,9 +11,13 @@ WT = D.parents[2]
 TL = float(sys.argv[1]) if len(sys.argv) > 1 else 600.0
 TH = int(sys.argv[2]) if len(sys.argv) > 2 else 1
 SEED = int(sys.argv[3]) if len(sys.argv) > 3 else 1
-PROBS = ["neos-555424", "neos-3118745-obra", "neos-4805882-barwon", "uccase8", "supportcase34", "neos-555343"]
+SIX = ["neos-555424", "neos-3118745-obra", "neos-4805882-barwon", "uccase8", "supportcase34", "neos-555343"]
+SLOW = ["10teams", "misc07", "noswot", "timtab1", "neos-911970", "supportcase26", "mas74"]
+SET = sys.argv[4] if len(sys.argv) > 4 else "six"
+SUF = sys.argv[5] if len(sys.argv) > 5 else ""
+PROBS = {"six": SIX, "slow": SLOW, "all": SIX + SLOW}[SET]
 ARMS = {"def": {}, "so": {"ENOMOTO_MIP_SUBOUTER": "1"}}
-OUT = D / f"six_t{TH}_s{SEED}.jsonl"
+OUT = D / f"{SET}_t{TH}_s{SEED}{SUF}.jsonl"
 done = set()
 if OUT.exists():
     for l in OUT.read_text().splitlines():

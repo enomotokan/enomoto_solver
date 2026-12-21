@@ -4025,18 +4025,23 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             let free_cols = |q: &MipProblem| (0..q.n).filter(|&j| q.col_lo[j] < q.col_up[j]).count();
             let MipProblem { col_lo, col_up, cost, offset, sense_sign, is_int, rows, mut row_lo, mut row_up, cols, .. } = prob.clone();
             let t0 = std::time::Instant::now();
-            let k = dual_row_equalities(&rows, &mut row_lo, &mut row_up, &cols, &cost, &is_int, &col_lo, &col_up);
+            let (k, kcs) = dual_row_equalities(&rows, &mut row_lo, &mut row_up, &cols, &cost, &is_int, &col_lo, &col_up);
             // 等式にした行のうち、固定でない列が 2 本の行 (2 項等式の消去が列を代入で消せる行) の数
             let k2 = (0..rows.len())
                 .filter(|&i| row_lo[i] == row_up[i] && prob.row_lo[i] != prob.row_up[i] && rows[i].iter().filter(|e| col_lo[e.0] < col_up[e.0]).count() == 2)
                 .count();
             if params.verbose {
                 eprintln!("MIP: presolve: DUALEQ made {k} rows equations ({k2} with two columns) (late, {:.2}s)", t0.elapsed().as_secs_f64());
+                if let Some(v) = dualeq_cs() {
+                    eprintln!("MIP: presolve: DUALEQ_CS={v}: {kcs} rows by costed continuous column singletons{}", if v == "n" { " (counted only)" } else { "" });
+                }
             }
             // 2 列の行が 1 本もなければかけ直さない (`ENOMOTO_T_MIP_DUALEQ_NEED2=0` で数を見ない)。ns1116954 は 741 行を等式にしても
             // かけ直しが何も減らさず、かけ直し (プロービングを含む約 3 秒) の分だけ遅くなっていた
             let need2 = tunable!("ENOMOTO_T_MIP_DUALEQ_NEED2", 1usize, usize) != 0;
-            if k == 0 || (need2 && k2 == 0) {
+            // 列シングルトンによる行 (`ENOMOTO_MIP_DUALEQ_CS`、既定 `1`) は、かけ直しの列シングルトンの代入が列を消すのでかけ直す
+            let kcs_used = if dualeq_cs() == Some("n") { 0 } else { kcs };
+            if k == 0 || (need2 && k2 == 0 && kcs_used == 0) {
                 Some(Presolved::Reduced { prob, postsolve, scaling })
             } else {
                 let q = MipProblem::from_rows(col_lo, col_up, cost, offset, sense_sign, is_int, rows, row_lo, row_up);
@@ -4678,9 +4683,10 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             if env_str!("ENOMOTO_MIP_SYMPRE0_DIAG").is_some() && !params.submip && params.restarts == 0 && !early_sol {
                 sympre0::diag(&prob, "after");
             }
-            // `ENOMOTO_MIP_DEPDROP=s` (2026-12-03 から既定、analysis/nodewarm_20261129 の 14 節): 対称性の検出の前に、消す前の行から構造
+            // `ENOMOTO_MIP_DEPDROP=s` (2026-12-03 から 2026-12-20 まで既定、analysis/nodewarm_20261129 の 14 節。今の既定は `sa`): 対称性の検出の前に、消す前の行から構造
             // (多品種フローの網) を探し、従属な等式を消す ([`solver::depdrop_struct`])。順は ROWCLEAN → 構造の検出 → 従属な等式を消す →
-            // 対称性の検出 (利用者の判断: nu25-pr12 では消した後の検出で生成元 13 個、消す前は 1 個)。`sa` は比べ用で、対称性の検出の後に消す
+            // 対称性の検出 (利用者の判断: nu25-pr12 では消した後の検出で生成元 13 個、消す前は 1 個)。`sa` (2026-12-21 から既定) は対称性の検出の後に消す (nu25-pr12 の生成元は 1 個に戻るが、P58 の時間は変わらない。
+            // DEPDROP が群を壊して解けなかった neos-1324574・neos-1330346 が解ける。analysis/slow_coll_20261219/neos-1324574.md)
             let dds = solver::depdrop_struct_mode().filter(|_| !early_sol && !params.submip);
             // 前処理の最後に作り、全スレッドで共有する構造 ([`problem::PreStruct`]、[`build_prestruct`])。ROWCLEAN の後・対称性の検出の前に、
             // 対称性の行を足す前の行から作る ([`add_symmetry_rows`] は引き継ぐ)。サブ MIP は通らない
@@ -4768,7 +4774,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             if !params.submip && params.restarts > 0 && !sym_restart {
                 sym_of_reverify(&prob, &params);
             }
-            // 試作 `ENOMOTO_MIP_DEPDROP=sa` (比べ用): 対称性の検出の後に消す (対称性の生成元は列の置換なので、含意される行を消しても使える)
+            // `ENOMOTO_MIP_DEPDROP=sa` (2026-12-21 に既定にした (利用者の承認)、analysis/slow_coll_20261219/neos-1324574.md。`=s` で前の既定): 対称性の検出の後に消す (対称性の生成元は列の置換なので、含意される行を消しても使える)
             let prob = if dds.is_some_and(|m| m.contains('a')) { solver::depdrop_struct(prob, &params) } else { prob };
             // 試作 `ENOMOTO_MIP_FINCLEAN` (既定は切、[`finclean`]): 対称性の行・同値の行などを足した後に、伝播・固定列の畳み出し・冗長な行の削除・
             // 係数の締めをまとめてかけ直す (初回・再スタートの後・成分の子の求解。サブ MIP では使わない)
@@ -6603,6 +6609,11 @@ fn sym_amo_fix(sym: Option<symmetry::Symmetry>, mut prob: MipProblem, verbose: b
     (symmetry::Symmetry::from_generators(n, gens), prob)
 }
 
+/// 試作 `ENOMOTO_MIP_SYM_UNION` (既定は切): 対称性の検出を、従属な等式を消す前と消した後の両方で行い、生成元を合わせる ([`add_symmetry_rows`])
+fn sym_union() -> bool {
+    env_str!("ENOMOTO_MIP_SYM_UNION").is_some_and(|v| v != "0" && v != "off")
+}
+
 fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<crate::presolve::PostsolveStep>, restart: bool) -> MipProblem {
     let verbose = params.verbose;
     let _pt = pretime::guard("sym");
@@ -6651,7 +6662,6 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
     // 向きが行ごとにばらばらで (fastxgemm-n2r6s0t2 では -2 <= -a-b-c+d <= 2 が 1151 本、-2 <= -a+b+c+d <= 2 が 385 本)、
     // 行を -1 倍して写す対称性が見えない (生成元 1 個、HiGHS は 39 個)
     let symnorm = env_def!("ENOMOTO_MIP_HO3_SYMNORM", "1").is_some();
-    let (mut sym_caps, mut sym_time) = ((work_cap, log_cap), time_cap);
     // `ENOMOTO_MIP_SYMSIGN` (2026-11-06 から既定、`=0` で止める。analysis/symsign_20261106.md・symsign_default_20261106.md): 同点の行
     // (-1 倍しても形が同じ行) を -1 倍でも写せるようにする写し ([`symmetry::detection_copy`]。向きのそろえも含む)。
     // `ENOMOTO_MIP_SYMSCALE` (試作、既定では使わない): 行を正の倍率でそろえる。
@@ -6663,6 +6673,9 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
     // 試作 `ENOMOTO_MIP_PRESOLVE_DEPEQ` の `y` ([`solver::depeq_sym_view`]): 検出に渡す問題だけ、従属な等式を除いた写しにする
     let view = solver::depeq_sym_view(&prob, params);
     let det: &MipProblem = view.as_ref().unwrap_or(&prob);
+    // 検出に渡す写し (向きのそろえなど) と、その写しに合わせた手間・時間の上限。試作 `ENOMOTO_MIP_SYM_UNION` の 2 回目の検出も同じ形で作る
+    let mk_normed = |det: &MipProblem| -> (Option<MipProblem>, (u64, u64), f64) {
+    let (mut sym_caps, mut sym_time) = ((work_cap, log_cap), time_cap);
     let normed = if symsign || symscale || symzero {
         let (q, [flipped, scaled, ties]) = symmetry::detection_copy(det, symscale, symsign);
         // 同点の行を二重にした分だけ確かめ ([`symmetry::detect`] の verify) の手間が増え、手間の上限に早く届いて試す組が減る
@@ -6718,6 +6731,9 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
     } else {
         None
     };
+    (normed, sym_caps, sym_time)
+    };
+    let (normed, sym_caps, sym_time) = mk_normed(det);
     symmetry::prof_mark("detection_copy", t0.elapsed().as_secs_f64());
     // 試作 `ENOMOTO_MIP_PRELCG` の `F` ([`prelcg::front_seed`]): 主の求解の最初の検出では、前処理の一番前の検出の生成元 (`C` なら列の色も) を引き継ぐ
     let mut seed = (!in_sub && !restart && outer_first(&params)).then(prelcg::front_seed).flatten();
@@ -6744,6 +6760,47 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
             (sym, w)
         }
         None => sympre::detect(normed.as_ref().unwrap_or(det), sym_time, tunable!("ENOMOTO_T_MIP_SYM_TRIES", 2000usize, usize), sym_caps.0, sym_caps.1, &twins, verbose),
+    };
+    // 試作 `ENOMOTO_MIP_SYM_UNION` (既定は切、analysis/slow_coll_20261219/neos-1324574.md の続き): 従属な等式を消した写し
+    // ([`solver::depdrop_sym_view`]) でもう 1 回検出し、両方の生成元を合わせた群を使う ([`symmetry::union_generators`])。
+    // `ENOMOTO_MIP_DEPDROP=sa` (既定) は消す前の問題で検出し、前の既定 `s` は消した後の問題で検出していた。どちらでしか見つからない
+    // 対称性もある (neos-1324574 は消す前で 8 生成元・軌道 870、消した後は軌道 2。nu25-pr12 は消す前 1 個、消した後 13 個)。
+    // 消した行は残りの等式の一次結合なので実行可能集合は同じで、列の番号も同じ。2 回目も 1 回目と同じ形の写し・同じ上限で検出する。
+    // 最初の検出 (主の求解の 1 回目) だけ。再スタート・サブ MIP・成分の子では使わない
+    let (sym, sym_work) = if sym_union() && !in_sub && !restart && !compsplit::in_child() {
+        match solver::depdrop_sym_view(&prob, params) {
+            Some(v2) => {
+                let t2 = std::time::Instant::now();
+                let (normed2, caps2, time2) = mk_normed(&v2);
+                let (sym2, w2) = sympre::detect(normed2.as_ref().unwrap_or(&v2), time2, tunable!("ENOMOTO_T_MIP_SYM_TRIES", 2000usize, usize), caps2.0, caps2.1, &twins, verbose);
+                drop(normed2);
+                let g1: Vec<Vec<usize>> = sym.map(|s| s.generators).unwrap_or_default();
+                let g2: Vec<Vec<usize>> = sym2.map(|s| s.generators).unwrap_or_default();
+                let (n1, n2) = (g1.len(), g2.len());
+                // 冗長の確かめは 2 回目の検出と同じ時間の上限、記憶は orbital fixing の軌道の枠 (`ENOMOTO_T_MIP_SYM_OF_ORBIT_MEM_MB`)、
+                // 固定群の生成元の数は orbital fixing と同じ上限 (`ENOMOTO_T_MIP_SYM_OF_SCHREIER_GENS`) で打ち切る (打ち切ったら落とさずに足す)
+                let mem = (tunable!("ENOMOTO_T_MIP_SYM_OF_ORBIT_MEM_MB", 256usize, usize) as u64) << 18;
+                let (gens, st) = symmetry::union_generators(g1, &g2, std::time::Instant::now() + std::time::Duration::from_secs_f64(time2.min(1e6)), mem, tunable!("ENOMOTO_T_MIP_SYM_OF_SCHREIER_GENS", 64usize, usize));
+                let merged = symmetry::Symmetry::from_generators(prob.n, gens);
+                if verbose {
+                    eprintln!(
+                        "MIP: symmetry: SYM_UNION: {n1} generators before dropping, {n2} after dropping {} dependent equations; added {}, dropped {} identical, {} redundant, {} added unchecked -> {} generators, {} orbits ({:.2}s)",
+                        prob.m - v2.m,
+                        st[0],
+                        st[1],
+                        st[2],
+                        st[3],
+                        merged.as_ref().map_or(0, |s| s.generators.len()),
+                        merged.as_ref().map_or(0, |s| s.num_orbits),
+                        t2.elapsed().as_secs_f64()
+                    );
+                }
+                (merged, sym_work + w2)
+            }
+            None => (sym, sym_work),
+        }
+    } else {
+        (sym, sym_work)
     };
     // 診断用 (`ENOMOTO_MIP_DEBUG_DUMP_SYMGRAPH=ファイル`、analysis/sassy_20261110.md): 最初の検出に渡した問題と生成元を書き出す
     if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_DUMP_SYMGRAPH").filter(|_| !in_sub && !restart) {
@@ -8029,9 +8086,19 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
 /// このとき `r` を等式にしても最適解が 1 つは残る。1 回の呼び出しで複数の組 (j, r) を選ぶときは、選んだ列はほかの選んだ行に
 /// 現れないようにする (動かす順によらず等号が保たれる)。HiGHS はこの形で neos859080 の `y_a + y_b <= 1` (y_b は費用 0 で、
 /// ほかには `x_k <= 10 y_b` にしか出ない) を等式にして `y_b = 1 - y_a` と代入し、0-1 列 40 本を消す (等式は既定の 2 項等式の
-/// 消去が代入する)。等式にした行の数を返す。最適解の集合を狭めるだけ (実行可能な点は変えない) なので後処理は要らない
+/// 消去が代入する)。最適解の集合を狭めるだけ (実行可能な点は変えない) なので後処理は要らない。
+///
+/// `ENOMOTO_MIP_DUALEQ_CS` (2026-12-20 に既定にした (利用者の承認)、analysis/slow_coll_20261219/nsrand-ipx.md 6 節。`=0`・`off` で前の形): 上の (4) の例外として、費用のある連続の
+/// 列シングルトン `j` も使う。`r` のほかの列はすべて整数列 (か整数値に固定) に限る。`r` を等式にすると、かけ直しの列シングルトンの
+/// 代入が `j` を消し、目的に刻みが出る (nsrand-ipx: `z - Σ a_k x_k ≥ 0`、`a_k` は 160 の倍数で刻み 160)。刻みが出るのは、
+/// 費用のある連続列がすべてこうして消え、代入した後の目的 (`c_k - Σ c_j b_k / a_rj`) の係数に共通の刻みがある
+/// ([`MipProblem::step_of`]) ときだけなので、そうでなければ列シングルトンによる行はすべて戻す (neos-1367061 は費用のある連続列が
+/// 35000 本あり、294 行を等式にしても刻みは出ず、49 秒で解けていたのが 600 秒で解けなくなった)。既定 `1` で使い、`=n` は数えるだけ
+/// (行は変えない。ふるい用)。
+///
+/// 返すのは (等式にした行の数、そのうち列シングルトンによる行の数 (`=n` では数えただけの行の数で、前の数には入れない))
 #[allow(clippy::too_many_arguments)]
-fn dual_row_equalities(rows: &[Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &mut [f64], cols: &[Vec<(usize, f64)>], cost: &[f64], is_int: &[bool], col_lo: &[f64], col_up: &[f64]) -> usize {
+fn dual_row_equalities(rows: &[Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &mut [f64], cols: &[Vec<(usize, f64)>], cost: &[f64], is_int: &[bool], col_lo: &[f64], col_up: &[f64]) -> (usize, usize) {
     let m = rows.len();
     let n = cols.len().min(cost.len());
     let integral = |v: f64| (v - v.round()).abs() <= 1e-9 * v.abs().max(1.0);
@@ -8039,6 +8106,12 @@ fn dual_row_equalities(rows: &[Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &
     let mut used_row = vec![false; m];
     let mut blocked_row = vec![false; m];
     let mut count = 0usize;
+    let mut count_cs = 0usize;
+    // 列シングルトンによる行 (行、元の両辺、列、係数) と、費用のある連続列 (固定でない) の数
+    let mut cs_rows: Vec<(usize, f64, f64, usize, f64)> = Vec::new();
+    let costed_cont = (0..n).filter(|&j| cost[j] != 0.0 && !is_int[j] && col_lo[j] < col_up[j]).count();
+    // 費用のある連続列がすべて列シングルトンでなければ、どう選んでも刻みは出ないので使わない
+    let cs = dualeq_cs().filter(|_| costed_cont > 0 && (0..n).all(|j| cost[j] == 0.0 || is_int[j] || col_lo[j] >= col_up[j] || cols[j].len() == 1));
     // 等式にした行の元の両辺 (前処理の期限・止めの合図で止めたら戻し、変化なしにする。analysis/hybrid_20261202 35 節)
     let mut undo: Vec<(usize, f64, f64)> = Vec::new();
     for j in 0..n {
@@ -8047,10 +8120,12 @@ fn dual_row_equalities(rows: &[Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &
                 row_lo[r] = l;
                 row_up[r] = u;
             }
-            return 0;
+            return (0, 0);
         }
-        // 1 行にしか出ない列は列シングルトンの縮約 (不等式のまま扱う方が強い) に任せる
-        if col_lo[j] >= col_up[j] || cols[j].len() < 2 {
+        // 1 行にしか出ない列は列シングルトンの縮約 (不等式のまま扱う方が強い) に任せる。ただし `ENOMOTO_MIP_DUALEQ_CS` (既定) では
+        // 費用のある連続の列シングルトンを使う (刻みの条件は行を決めた後で見る)
+        let single = cols[j].len() == 1;
+        if col_lo[j] >= col_up[j] || cols[j].is_empty() || (single && !(cs.is_some() && !is_int[j] && cost[j] != 0.0)) {
             continue;
         }
         for dir in [1.0f64, -1.0] {
@@ -8114,6 +8189,10 @@ fn dual_row_equalities(rows: &[Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &
             if is_int[j] && (!int_ok || !integral(rhs / a)) {
                 continue;
             }
+            // 列シングルトン: 代入で j を消した後の目的に r のほかの列が整数列 (か整数値に固定) としてだけ入るときだけ (刻みは最後に見る)
+            if single && !rows[r].iter().all(|&(k, b)| k == j || b == 0.0 || (k < n && (is_int[k] || (col_lo[k] == col_up[k] && integral(col_lo[k]))))) {
+                continue;
+            }
             // 等号にしたときの x_j = (rhs - S) / a の、dir の向きの端が x_j の境界を越えない
             let bound = if dir > 0.0 { col_up[j] } else { col_lo[j] };
             if bound.is_finite() {
@@ -8134,6 +8213,14 @@ fn dual_row_equalities(rows: &[Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &
                     continue;
                 }
             }
+            if single {
+                count_cs += 1;
+                cs_rows.push((r, row_lo[r], row_up[r], j, a));
+                // `=n` は数えるだけ (行は変えない)
+                if cs == Some("n") {
+                    break;
+                }
+            }
             undo.push((r, row_lo[r], row_up[r]));
             if upper {
                 row_lo[r] = row_up[r];
@@ -8150,7 +8237,31 @@ fn dual_row_equalities(rows: &[Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &
             break;
         }
     }
-    count
+    // 列シングルトンによる行: 費用のある連続列がすべて消え、代入した後の目的に刻みがあるときだけ残す。そうでなければ戻す
+    // (戻した行を除いても、残りの等式化はそれぞれの列の議論のまま成り立つ)
+    if !cs_rows.is_empty() {
+        let mut c2: Vec<f64> = (0..n).map(|k| if col_lo[k] < col_up[k] && !(cs_rows.iter().any(|e| e.3 == k)) { cost[k] } else { 0.0 }).collect();
+        for &(r, _, _, j, a) in &cs_rows {
+            for &(k, b) in &rows[r] {
+                if k != j && k < n && col_lo[k] < col_up[k] {
+                    c2[k] -= cost[j] * b / a;
+                }
+            }
+        }
+        let all_int = (0..n).all(|k| c2[k] == 0.0 || is_int[k]);
+        let coefs: Vec<f64> = c2.iter().filter(|v| **v != 0.0).map(|v| v.abs()).collect();
+        if cs_rows.len() < costed_cont || !all_int || MipProblem::step_of(&coefs).is_none() {
+            if cs != Some("n") {
+                for &(r, l, u, _, _) in &cs_rows {
+                    row_lo[r] = l;
+                    row_up[r] = u;
+                }
+                count -= cs_rows.len();
+            }
+            count_cs = 0;
+        }
+    }
+    (count, count_cs)
 }
 
 /// [`tree2_forceq_rows`]・[`forceq_int_rows`] で、列 `j` (係数 `a`、境界 `[lo, up]`) の項の幅 `|a| (up - lo)` が一致の許容 `tol` 以下か
@@ -8752,7 +8863,7 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
     // ([`dual_row_equalities`])。元の行で錠を数えるので、前処理で消える冗長な行も錠に数えてしまう (gt2)。ふつうは `=1` (前処理の最後)
     if dualeq() == Some("early") && !submip {
         let t0 = std::time::Instant::now();
-        let k = dual_row_equalities(&p.rows, &mut p_row_lo, &mut p_row_up, &p.cols, &p.cost, &p.is_int, &col_lo, &col_up);
+        let (k, _) = dual_row_equalities(&p.rows, &mut p_row_lo, &mut p_row_up, &p.cols, &p.cost, &p.is_int, &col_lo, &col_up);
         if verbose {
             eprintln!("MIP: presolve: DUALEQ made {k} rows equations ({:.2}s)", t0.elapsed().as_secs_f64());
         }
@@ -17618,6 +17729,12 @@ impl Drop for DebugSolScope {
 /// `=0`・`off` で使わない (前の既定)、`=early` は前処理の前にかける試作)。analysis/dualeq2_20261127
 pub(crate) fn dualeq() -> Option<&'static str> {
     env_def!("ENOMOTO_MIP_DUALEQ", "1")
+}
+
+/// `ENOMOTO_MIP_DUALEQ_CS` の値 (2026-12-20 に既定 `1` にした (利用者の承認)、analysis/slow_coll_20261219/nsrand-ipx.md 6 節。
+/// 費用のある連続の列シングルトンの行も等式にする。`=0`・`off` で前の形 (使わない)、`=n` は数えるだけ。[`dual_row_equalities`])
+fn dualeq_cs() -> Option<&'static str> {
+    env_def!("ENOMOTO_MIP_DUALEQ_CS", "1")
 }
 
 /// 試作 `ENOMOTO_MIP_SPARSIFY_TIE=a` を使うか ([`sparsify_rows_highs`] の同点の倍率の選び方。既定は切)

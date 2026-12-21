@@ -1,0 +1,52 @@
+# bad: [1f2b738e267f119c52cc230e8ff2ae7abac92b3b] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+# good: [b50c32e2b2d1f9d51cad8e2a53ad3f48b50576be] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+git bisect start '1f2b738e2' 'b50c32e2b'
+# good: [735f4e97454806c18d9eeed3decd070fcd1069a9] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+git bisect good 735f4e97454806c18d9eeed3decd070fcd1069a9
+# good: [507605cd858d7f2f40560c463d701c0abcbd8f37] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+git bisect good 507605cd858d7f2f40560c463d701c0abcbd8f37
+# bad: [06a32866cefe410a27e1b9fd920fc5835c2de15f] 型 Q: カットを LP に足して伸びを測る道具 (typeq/tools/cuteval.py) と上限を広げた回の結果
+git bisect bad 06a32866cefe410a27e1b9fd920fc5835c2de15f
+# bad: [5ba0fa60f4280b46b02a7cdf87eb02c7cfc3b281] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+git bisect bad 5ba0fa60f4280b46b02a7cdf87eb02c7cfc3b281
+# bad: [3833b30ed282beb33974054f87f1e333344589f2] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into HEAD
+git bisect bad 3833b30ed282beb33974054f87f1e333344589f2
+# bad: [2f88f487e0b58d5149fca6e6f914910ef87bf717] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+git bisect bad 2f88f487e0b58d5149fca6e6f914910ef87bf717
+# bad: [ff4fda5a65685a10dfc0c4fab1f04bcecdea569c] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+git bisect bad ff4fda5a65685a10dfc0c4fab1f04bcecdea569c
+# bad: [4ebe1e4a55d9b13b02754b5560d713fb0420cc2d] 既定の組み合わせ案 (PRBPAR・PARHOLD=prc・PRGROW) と既定の比べの分担表・台本
+git bisect bad 4ebe1e4a55d9b13b02754b5560d713fb0420cc2d
+# bad: [3422e03e9afc855a4c5654cbf59a6502a2fce798] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+git bisect bad 3422e03e9afc855a4c5654cbf59a6502a2fce798
+# bad: [d88b5469d3db44e8d6417bf6f1355b71b231fcf4] PARLCG の流しの形 (u・v、既定では切) と PARHOLD の c の比べ
+git bisect bad d88b5469d3db44e8d6417bf6f1355b71b231fcf4
+# bad: [14ba81ad4a2fd00cb48c564aa6f4827007acf7be] Merge remote-tracking branch 'origin/ccr-1beed81b-ex0uhq' into ccr-1beed81b-ex0uhq
+git bisect bad 14ba81ad4a2fd00cb48c564aa6f4827007acf7be
+# bad: [6424a29ee2b52ac742dcfcbbe702e320e0231335] plan7 分担 0 の途中経過
+git bisect bad 6424a29ee2b52ac742dcfcbbe702e320e0231335
+# bad: [fc3ef261af47813b993c6247055bde0494530ded] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+git bisect bad fc3ef261af47813b993c6247055bde0494530ded
+# bad: [50a3166ce40f4ff4795063e85105df9bec66e0e7] rel240d: README に分担 12 の持ち主側の終わりを書く
+git bisect bad 50a3166ce40f4ff4795063e85105df9bec66e0e7
+# bad: [58bd0da902a1f846c3c0c008fec2cffa294901e1] rel240d 分担 4 の途中結果 (66 行)
+git bisect bad 58bd0da902a1f846c3c0c008fec2cffa294901e1
+# bad: [1e135f5ce0f0894263f0e0945137863332aff874] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+git bisect bad 1e135f5ce0f0894263f0e0945137863332aff874
+# bad: [6b71400622b1d22239efc1180f37700f418619e7] rel240d: 分担 13 を Fd1i に割り当て (README 6 節)
+git bisect bad 6b71400622b1d22239efc1180f37700f418619e7
+# good: [9c8fdcb241f640b5b91cabc5dbd4e1c656e63998] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+git bisect good 9c8fdcb241f640b5b91cabc5dbd4e1c656e63998
+# bad: [a47df806d560c4f5264d2ea64d1ce204deafeb43] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+git bisect bad a47df806d560c4f5264d2ea64d1ce204deafeb43
+# bad: [8f31411be5c2f495a8f1bd0e0be1a3c8bfcd8fa2] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+git bisect bad 8f31411be5c2f495a8f1bd0e0be1a3c8bfcd8fa2
+# bad: [9468c942a9f112a974a5f8e9e51ca53d26381784] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+git bisect bad 9468c942a9f112a974a5f8e9e51ca53d26381784
+# good: [d62dfe83642ab1bee80b89dd9cd60a44374f45a7] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+git bisect good d62dfe83642ab1bee80b89dd9cd60a44374f45a7
+# good: [28341eed40dcd15a5d2e452be03796a9395d1436] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+git bisect good 28341eed40dcd15a5d2e452be03796a9395d1436
+# bad: [4b367a932925b68dc8b188955ae7a01c5582fddf] LCGBANK の既定を pieqo6R に (r3 + LCG 由来の印のノード単位の手柄と、窓の効率で戻す倍々の試し直し。=pieqo で前の形。親の依頼・利用者の判断)
+git bisect bad 4b367a932925b68dc8b188955ae7a01c5582fddf
+# first bad commit: [4b367a932925b68dc8b188955ae7a01c5582fddf] LCGBANK の既定を pieqo6R に (r3 + LCG 由来の印のノード単位の手柄と、窓の効率で戻す倍々の試し直し。=pieqo で前の形。親の依頼・利用者の判断)

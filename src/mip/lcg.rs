@@ -1315,14 +1315,24 @@ impl Engine {
             e.pool.rm_why = Some(Default::default());
         }
         // 試作 `ENOMOTO_MIP_PROPB` の `l`: 伝播専用の行を始めから置く
-        if super::propb::has('l') {
-            let rows = super::propb::rows_for(p);
-            if !rows.is_empty() {
-                e.propb_rows = std::sync::Arc::new(super::propb::le_rows(&rows).into_iter().map(|(c, r)| (c, r, false)).collect());
-                e.install_rows(p);
-            }
-        }
+        e.propb_refresh(p);
         e
+    }
+
+    /// 試作 `ENOMOTO_MIP_PROPB` の `l`: 伝播専用の行を、いまの問題 `p` から作った行に置き直す。前処理の回をまたいで探索役を使い回すと
+    /// (PRELCG の `reset_domain` など) 問題が替わり、前の問題の行は列の意味が変わりうるので、問題を替える所すべてで呼ぶ
+    /// (blend2 の誤答: 前の回の行が残り、最適解を切り落とした。analysis/slow240e_20261219/deep2.md 11 節)
+    fn propb_refresh(&mut self, p: &MipProblem) {
+        if !super::propb::has('l') {
+            return;
+        }
+        let rows = super::propb::rows_for(p);
+        let new: Vec<(Vec<(usize, f64)>, f64, bool)> = super::propb::le_rows(&rows).into_iter().map(|(c, r)| (c, r, false)).collect();
+        if new.is_empty() && self.propb_rows.is_empty() {
+            return;
+        }
+        self.propb_rows = std::sync::Arc::new(new);
+        self.install_rows(p);
     }
 
     /// 診断 `ENOMOTO_MIP_LCGDUP`: これから学ぶ節を数える行 (0 = そのほか、1 = 木と並行の専用スレッド、2 = 前処理)
@@ -1476,6 +1486,7 @@ impl Engine {
         self.lin.dep_mode = dm;
         // 試作 `ENOMOTO_MIP_EQLIT`: 同値の行も捨てる (溜めの節から出たもの。列も変わりうる)
         self.eq_clear(p);
+        self.propb_refresh(p);
         self.prop_pos = 0;
         k
     }
@@ -1500,6 +1511,7 @@ impl Engine {
         self.unknown_leaves = 0;
         // 試作 `ENOMOTO_MIP_EQLIT`: 同値の行も捨てる (前の溜めの節から出たもの)
         self.eq_clear(p);
+        self.propb_refresh(p);
         self.prop_pos = 0;
     }
 
@@ -2268,6 +2280,7 @@ impl Engine {
         self.d = Some(d);
         // 試作 `ENOMOTO_MIP_EQLIT`: 同値の行も捨てる (始めの定義域が替わる)
         self.eq_clear(p);
+        self.propb_refresh(p);
         // 試作 `LCGSYM`: 新しい始めの定義域を変える生成元を外し、外れたら約束に頼る節を捨てる (対称性がなければ何もしない)
         self.recheck_symmetry(p);
     }
@@ -2642,6 +2655,7 @@ impl Engine {
         self.d = Some(d);
         // 試作 `ENOMOTO_MIP_EQLIT`: 問題が替わるので同値の行も捨てる
         self.eq_clear(p);
+        self.propb_refresh(p);
         crate::ticks::total() - t0
     }
 

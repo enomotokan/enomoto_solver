@@ -13,6 +13,23 @@ pub struct CliqueGraph {
     crows: Vec<Vec<u32>>,
     /// 文字ごとに、その文字を含む `crows` の番号 (昇順)。`ENOMOTO_MIP_CLQROW` でなければ空
     lit_crows: Vec<Vec<u32>>,
+    /// 試作 `ENOMOTO_MIP_CLQTAB` ([`clqtab_on`]) で作ったか。行の衝突はすべてクリークの表 (`crows`、3 文字以上) と 2 文字の組 (`adj`) で持つ
+    tab: bool,
+    /// `tab` のとき、文字ごとの隣接を初めて聞かれたときに展開して取っておく ([`Self::neighbors`]、互換のため)
+    exp: Vec<std::sync::OnceLock<Vec<u32>>>,
+    /// `tab` のとき、`crows` のクリークごとに、旧来の 1 行の上限 ([`MAX_ROW_LITS`]・[`MAX_ROW_EDGES`]) の内側の行から来たか。
+    /// [`Self::neighbors`] (互換の展開) はこのクリークだけを展開する (旧来のグラフより大きくしない。上限を越える行まで展開して取っておくと、
+    /// 隣接を全部たどる使う側 (VBCLQ の pseudoobj など) で集合分割の問題 (nw04・square47・s100) のメモリが 13GB を越えた)
+    ccompat: Vec<bool>,
+}
+
+/// 試作 `ENOMOTO_MIP_CLQTAB` (既定では使わない、analysis/cliquetable_20261220): 衝突グラフを HiGHS の `HighsCliqueTable` と同じ
+/// 行ごとのクリークの表で持つ。行の片側ごとに重みを大きい順に並べ、先頭の「どの 2 つも衝突する」部分を 1 つのクリーク、
+/// 残りの文字ごとに「その文字 + 衝突する先頭の部分」をクリークにする (`extractCliques` と同じ)。1 行の上限 ([`MAX_ROW_LITS`]・
+/// [`MAX_ROW_EDGES`]) は使わず、行の衝突を落とさない。隣接の問い合わせ ([`CliqueGraph::adjacent`]) は 2 文字の組か共通のクリーク、
+/// 隣接の並び ([`CliqueGraph::neighbors`]) は互換のため文字ごとに展開する
+pub fn clqtab_on() -> bool {
+    env_str!("ENOMOTO_MIP_CLQTAB").is_some_and(|v| v != "0")
 }
 
 /// 試作 `ENOMOTO_MIP_CLQROW` (既定では使わない、analysis/cutrobust_20261124): 長い行の clique を行の形のまま持ち、clique カットの分離で
@@ -57,6 +74,12 @@ impl CliqueGraph {
     /// 呼ぶ側が決める形。`ENOMOTO_MIP_CLQEXT_ROWS` (既定) (クリーク行の拡張) が `ENOMOTO_MIP_CLQROW` と別に使う
     #[allow(clippy::too_many_arguments)]
     pub fn build_with_stop_rows(n: usize, rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], binary: &[bool], lo: &[f64], up: &[f64], extra: &[(u32, u32)], stop: &dyn Fn() -> bool, clqrow: bool) -> Option<Self> {
+        Self::build_impl(n, rows, row_lo, row_up, binary, lo, up, extra, stop, clqrow, clqtab_on())
+    }
+
+    /// [`Self::build_with_stop_rows`] で、クリークの表で持つか (`tab`、`ENOMOTO_MIP_CLQTAB`) を呼ぶ側が決める形 (確かめの単体テスト用)
+    #[allow(clippy::too_many_arguments)]
+    fn build_impl(n: usize, rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], binary: &[bool], lo: &[f64], up: &[f64], extra: &[(u32, u32)], stop: &dyn Fn() -> bool, clqrow: bool, tab: bool) -> Option<Self> {
         let _fc = super::pretime::fine("clq_build");
         // `ENOMOTO_MIP_EFFFIX` の `c`: 隣接を Vec に積み、最後に並べ替えて重複を除く (出力は昇順・重複なしで、HashSet の形と同じ)。
         // 確かめ (`ENOMOTO_MIP_EFFFIX_CHECK`) では両方に積んで比べる
@@ -75,6 +98,20 @@ impl CliqueGraph {
             }
         };
         let mut crows: Vec<Vec<u32>> = Vec::new();
+        // `ENOMOTO_MIP_CLQTAB`: 文字の並びをクリークとして持つ (同じ列の文字は 1 つだけ残す。3 文字以上は表、2 文字は組)
+        let mut ccompat: Vec<bool> = Vec::new();
+        fn push_clique(l: &mut Vec<u32>, compat: bool, crows: &mut Vec<Vec<u32>>, ccompat: &mut Vec<bool>, ins: &mut dyn FnMut(u32, u32)) {
+            l.sort_unstable();
+            l.dedup_by(|a, b| *a / 2 == *b / 2);
+            match l.len() {
+                0 | 1 => {}
+                2 => ins(l[0], l[1]),
+                _ => {
+                    crows.push(std::mem::take(l));
+                    ccompat.push(compat);
+                }
+            }
+        }
         for (k, &(a, b)) in extra.iter().enumerate() {
             if k % 65536 == 0 && stop() {
                 return None;
@@ -125,6 +162,27 @@ impl CliqueGraph {
                     continue;
                 }
                 let k = lits.len();
+                if tab {
+                    let compat = k <= max_row_lits() && k * (k - 1) / 2 <= max_row_edges();
+                    // 先頭の「どの 2 つも衝突する」部分 (増分の大きい順なので、末尾の 2 つが衝突すれば全部の組が衝突する)
+                    let mut c = 2;
+                    while c < k && lits[c].0 + lits[c - 1].0 > slack + tol {
+                        c += 1;
+                    }
+                    let mut l: Vec<u32> = lits[..c].iter().map(|t| t.1).collect();
+                    push_clique(&mut l, compat, &mut crows, &mut ccompat, &mut ins);
+                    // 残りの文字 v ごとに、v と衝突する先頭の部分 (増分の大きい順の前から、c を越えない) と v のクリーク
+                    for t in &lits[c..] {
+                        let p = lits[..c].partition_point(|u| u.0 + t.0 > slack + tol);
+                        if p == 0 {
+                            break;
+                        }
+                        let mut l: Vec<u32> = lits[..p].iter().map(|u| u.1).collect();
+                        l.push(t.1);
+                        push_clique(&mut l, compat, &mut crows, &mut ccompat, &mut ins);
+                    }
+                    continue;
+                }
                 // 上限で辺にしきれない行: `ENOMOTO_MIP_CLQROW` なら、行全体が clique (増分の小さい 2 つでも行を破る) のときだけ行の形で持つ
                 let whole = lits[k - 1].0 + lits[k - 2].0 > slack + tol;
                 let capped = k > max_row_lits() || k * (k - 1) / 2 > max_row_edges();
@@ -184,7 +242,8 @@ impl CliqueGraph {
                 lit_crows[u as usize].push(r as u32);
             }
         }
-        Some(CliqueGraph { adj, crows, lit_crows })
+        let exp = if tab { (0..adj.len()).map(|_| std::sync::OnceLock::new()).collect() } else { Vec::new() };
+        Some(CliqueGraph { adj, crows, lit_crows, tab, exp, ccompat })
     }
 
     /// 診断 (CLQPRB の続き、クリーク表の持ち方の数え上げ): [`Self::build_with`] の行の上限 ([`MAX_ROW_LITS`]・[`MAX_ROW_EDGES`]) で
@@ -400,9 +459,14 @@ impl CliqueGraph {
         self.crows.iter().map(|r| r.len()).sum()
     }
 
-    /// 辺があるか。
+    /// 辺の数。`ENOMOTO_MIP_CLQTAB` では 2 文字の組とクリークの表の組の数の和 (クリークどうしの重なりも数えるので上からの見積もり)
     pub fn num_edges(&self) -> usize {
-        self.adj.iter().map(|a| a.len()).sum::<usize>() / 2
+        let pairs = self.adj.iter().map(|a| a.len()).sum::<usize>() / 2;
+        if self.tab {
+            pairs + self.crows.iter().map(|r| r.len() * (r.len() - 1) / 2).sum::<usize>()
+        } else {
+            pairs
+        }
     }
 
     /// このグラフに衝突の組 `extra` (文字の組) を足したグラフ (`ENOMOTO_MIP_CLQROW` の長い行はそのまま持つ)。
@@ -419,7 +483,8 @@ impl CliqueGraph {
             a.sort_unstable();
             a.dedup();
         }
-        CliqueGraph { adj, crows: self.crows.clone(), lit_crows: self.lit_crows.clone() }
+        let exp = if self.tab { (0..adj.len()).map(|_| std::sync::OnceLock::new()).collect() } else { Vec::new() };
+        CliqueGraph { adj, crows: self.crows.clone(), lit_crows: self.lit_crows.clone(), tab: self.tab, exp, ccompat: self.ccompat.clone() }
     }
 
     /// 文字の数 (2 × 列の数)。
@@ -427,24 +492,40 @@ impl CliqueGraph {
         self.adj.len()
     }
 
-    /// 文字 `u` に隣接する文字 (昇順)。
+    /// 文字 `u` に隣接する文字 (昇順)。`ENOMOTO_MIP_CLQTAB` では 2 文字の組と、旧来の 1 行の上限の内側の行から来たクリーク (`ccompat`) を
+    /// 展開したもの (初めて聞かれたときに作って取っておく)。上限を越える行の衝突は [`Self::adjacent`]・[`Self::neighbors_rows`] だけで見える
     pub fn neighbors(&self, u: u32) -> &[u32] {
+        if self.tab {
+            return self.exp[u as usize].get_or_init(|| self.expand(u, true));
+        }
         &self.adj[u as usize]
     }
 
+    /// 2 文字の組 (`adj`) で隣接か。`ENOMOTO_MIP_CLQTAB` では共通のクリークも見る ([`Self::adjacent_rows`])
     pub fn adjacent(&self, u: u32, v: u32) -> bool {
+        if self.tab {
+            return self.adjacent_rows(u, v);
+        }
         self.adj[u as usize].binary_search(&v).is_ok()
     }
 
     /// [`Self::adjacent`] に、`ENOMOTO_MIP_CLQROW` の長い行 (`crows`) を共有する組も含めたもの (分離と、`ENOMOTO_MIP_CLQEXT_ROWS` (既定) の拡張で使う)
     pub(crate) fn adjacent_rows(&self, u: u32, v: u32) -> bool {
-        if self.adjacent(u, v) {
+        if self.adj[u as usize].binary_search(&v).is_ok() {
             return true;
         }
         if self.lit_crows.is_empty() || u / 2 == v / 2 {
             return false;
         }
         let (a, b) = (&self.lit_crows[u as usize], &self.lit_crows[v as usize]);
+        // 短い方を走り、長い方を二分探索 (クリークの表では 1 文字が数千のクリークに入ることがある)
+        let (a, b) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+        if a.is_empty() {
+            return false;
+        }
+        if b.len() > 16 * a.len() {
+            return a.iter().any(|r| b.binary_search(r).is_ok());
+        }
         let (mut i, mut k) = (0, 0);
         while i < a.len() && k < b.len() {
             match a[i].cmp(&b[k]) {
@@ -458,9 +539,17 @@ impl CliqueGraph {
 
     /// 文字 `u` に隣接する文字 (昇順、重複なし)。辺のほかに、`u` を含む長い行 (`crows`) の文字も含める (同じ列の文字は除く)
     pub(crate) fn neighbors_rows(&self, u: u32) -> Vec<u32> {
+        self.expand(u, false)
+    }
+
+    /// 2 文字の組と、`u` を含む `crows` の文字 (`compat_only` なら `ccompat` のクリークだけ)
+    fn expand(&self, u: u32, compat_only: bool) -> Vec<u32> {
         let mut v: Vec<u32> = self.adj[u as usize].clone();
         if !self.lit_crows.is_empty() {
             for &r in &self.lit_crows[u as usize] {
+                if compat_only && !self.ccompat[r as usize] {
+                    continue;
+                }
                 v.extend(self.crows[r as usize].iter().copied().filter(|&w| w / 2 != u / 2));
             }
             v.sort_unstable();
@@ -488,7 +577,9 @@ impl CliqueGraph {
         };
         // 診断用の手間 ([`crate::ticks::diag_add`]、既定の手間・期限には入れない): 文字の数 + 始点ごとの隣接の長さ x clique の大きさ
         crate::ticks::diag_add(2 * n as u64);
-        let mut starts: Vec<u32> = (0..2 * n as u32).filter(|&l| !self.adj[l as usize].is_empty() && val(l) > 1e-6 && val(l) < 1.0 - 1e-6).collect();
+        let mut starts: Vec<u32> = (0..2 * n as u32)
+            .filter(|&l| (!self.adj[l as usize].is_empty() || self.tab && !self.lit_crows.is_empty() && !self.lit_crows[l as usize].is_empty()) && val(l) > 1e-6 && val(l) < 1.0 - 1e-6)
+            .collect();
         starts.sort_by(|&a, &b| val(b).total_cmp(&val(a)));
         let mut cuts: Vec<RawCut> = Vec::new();
         let mut seen: HashSet<Vec<u32>> = HashSet::new();
@@ -594,6 +685,89 @@ mod tests {
         assert_eq!(cuts.len(), 1);
         assert_eq!(cuts[0].coefs.len(), 3);
         assert!((cuts[0].rhs - 1.0).abs() < 1e-12);
+    }
+
+    /// `ENOMOTO_MIP_CLQTAB` のクリークの表は、1 行の上限の内側では旧来の衝突グラフと同じ隣接になる (乱数の行で、2 値と連続の列、
+    /// 正負の係数、両側の行、含意の組を混ぜる)。分離のカットも、作ったクリークが旧来の隣接で本当にクリークであることを確かめる
+    #[test]
+    fn table_matches_pairs() {
+        let mut seed = 12345u64;
+        let mut rnd = |m: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % m
+        };
+        for _case in 0..200 {
+            let n = 3 + rnd(12) as usize;
+            let binary: Vec<bool> = (0..n).map(|_| rnd(5) != 0).collect();
+            let lo = vec![0.0; n];
+            let up: Vec<f64> = (0..n).map(|j| if binary[j] { 1.0 } else { 1.0 + rnd(3) as f64 }).collect();
+            let m = 1 + rnd(8) as usize;
+            let mut rows = Vec::new();
+            let (mut rlo, mut rup) = (Vec::new(), Vec::new());
+            for _ in 0..m {
+                let mut r: Vec<(usize, f64)> = Vec::new();
+                for j in 0..n {
+                    if rnd(2) == 0 {
+                        let a = (1 + rnd(6)) as f64 * if rnd(3) == 0 { -1.0 } else { 1.0 };
+                        r.push((j, a));
+                    }
+                }
+                let b = rnd(8) as f64;
+                rows.push(r);
+                match rnd(3) {
+                    0 => {
+                        rlo.push(f64::NEG_INFINITY);
+                        rup.push(b);
+                    }
+                    1 => {
+                        rlo.push(b - 3.0);
+                        rup.push(f64::INFINITY);
+                    }
+                    _ => {
+                        rlo.push(b - 4.0);
+                        rup.push(b + 1.0);
+                    }
+                }
+            }
+            let extra: Vec<(u32, u32)> = (0..rnd(4)).map(|_| (rnd(2 * n as u64) as u32, rnd(2 * n as u64) as u32)).collect();
+            let old = CliqueGraph::build_impl(n, &rows, &rlo, &rup, &binary, &lo, &up, &extra, &|| false, false, false).unwrap();
+            let tab = CliqueGraph::build_impl(n, &rows, &rlo, &rup, &binary, &lo, &up, &extra, &|| false, false, true).unwrap();
+            for u in 0..2 * n as u32 {
+                assert_eq!(old.neighbors(u), tab.neighbors(u), "u {u} rows {rows:?} lo {rlo:?} up {rup:?}");
+                assert_eq!(tab.neighbors_rows(u), old.neighbors_rows(u));
+                for v in 0..2 * n as u32 {
+                    assert_eq!(old.adjacent(u, v), tab.adjacent(u, v));
+                }
+            }
+            let x: Vec<f64> = (0..n).map(|_| rnd(5) as f64 / 4.0).collect();
+            for c in tab.separate(&x, 20) {
+                let lits: Vec<u32> = c.coefs.iter().map(|&(j, a)| if a > 0.0 { 2 * j as u32 } else { 2 * j as u32 + 1 }).collect();
+                for (i, &a) in lits.iter().enumerate() {
+                    for &b in &lits[i + 1..] {
+                        assert!(old.adjacent(a, b));
+                    }
+                }
+            }
+        }
+    }
+
+    /// 1 行の上限を越える行: 旧来は落とし (`clqrow` でなければ)、クリークの表は持つ
+    #[test]
+    fn table_keeps_long_rows() {
+        let n = 2100;
+        let rows = vec![(0..n).map(|j| (j, 1.0)).collect::<Vec<_>>()];
+        let binary = vec![true; n];
+        let (lo, up) = (vec![0.0; n], vec![1.0; n]);
+        let old = CliqueGraph::build_impl(n, &rows, &[f64::NEG_INFINITY], &[1.0], &binary, &lo, &up, &[], &|| false, false, false).unwrap();
+        let tab = CliqueGraph::build_impl(n, &rows, &[f64::NEG_INFINITY], &[1.0], &binary, &lo, &up, &[], &|| false, false, true).unwrap();
+        assert!(!old.adjacent(0, 2 * 2099));
+        assert!(tab.adjacent(0, 2 * 2099));
+        // 互換の展開 (neighbors) は旧来と同じく上限を越える行を入れず、拡張の展開 (neighbors_rows) は入れる
+        assert!(tab.neighbors(0).is_empty());
+        assert_eq!(tab.neighbors_rows(0).len(), n - 1);
+        assert_eq!(tab.num_edges(), n * (n - 1) / 2);
     }
 
     #[test]
