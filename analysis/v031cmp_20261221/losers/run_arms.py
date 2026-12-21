@@ -47,9 +47,10 @@ M = Path(subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--absolute-git-di
 M.write_text(f"pid {os.getpid()}\nwhat n911 → {OUT.name}\n")
 mps = rb.fetch(P, ROOT / ".miplib_cache")
 try:
-    for seed in (1,):
+    # 種・腕は環境変数 LOS_SEEDS (既定 "1")・LOS_ARMS (既定は全部) で絞れる
+    for seed in [int(x) for x in os.environ.get("LOS_SEEDS", "1").split(",")]:
         for th in (1,):
-            for arm in ARMS:
+            for arm in [a for a in ARMS if not os.environ.get("LOS_ARMS") or a in os.environ["LOS_ARMS"].split(",")]:
                 if (arm, th, seed) in done: continue
                 t0 = time.time()
                 with tempfile.TemporaryFile("w+") as ef:
