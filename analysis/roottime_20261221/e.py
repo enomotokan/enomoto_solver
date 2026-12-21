@@ -16,6 +16,7 @@ ARMS = {
     "rbal_c": {"ENOMOTO_MIP_RBAL": "c"},   # 試作 RBAL の ② (根のカットを伸び ÷ 手間の釣り合いで止める)
     "rbal_1": {"ENOMOTO_MIP_RBAL": "1"},   # 両方
     "prbgain": {"ENOMOTO_MIP_PRBGAIN": "1"},   # 試作 PRBGAIN (③: PRELCG P の上限を得で延ばす)
+    "prbext": {"ENOMOTO_MIP_PRBEXT": "1"},     # 上の改名 (旧名 PRBGAIN は prelcg.rs の古い試作と同名で、prbgain の腕は二つの試作が同時に入っていた)
     "enum_all": {"ENOMOTO_MIP_ENUM_PRESOLVE": "all", "ENOMOTO_MIP_PRBENUM": "m"},  # 列挙の上限を全部外す
 }
 

@@ -1,5 +1,5 @@
 #!/bin/bash
-# ENOMOTO_MIP_RBAL=c (4 版) の確かめ: check_default (既定・RBAL=c)、fuzz 一式 1T・4T (RBAL=c)。腕は RBAL_E、出力の名前は RBAL_TAG で変えられる (例: RBAL_E=ENOMOTO_MIP_PRBGAIN=1 RBAL_TAG=pg)。
+# ENOMOTO_MIP_RBAL=c (4 版) の確かめ: check_default (既定・RBAL=c)、fuzz 一式 1T・4T (RBAL=c)。腕は RBAL_E、出力の名前は RBAL_TAG で変えられる (例: RBAL_E=ENOMOTO_MIP_PRBEXT=1 RBAL_TAG=px)。
 # リポジトリの根から: bash analysis/roottime_20261221/run_check.sh。結果まで出た段は飛ばす。1 本ずつ (並べない)。
 cd "$(dirname "$0")/../.."
 D=analysis/roottime_20261221

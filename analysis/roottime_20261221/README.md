@@ -293,3 +293,15 @@
 - fuzz 1T・4T (`fuzz_pg_t1.out`、`fuzz_pg_t4.out`): 13 組とも bad 0。
   - refbad 1 は基準側の既知のもので、RBAL c の回と同じ。
 - check_default (`check_default_pg.out`): 「全部一致」。PRBGAIN を入れても、基準の道筋は変わらない (この組の問題では列挙・プロービングの上限に届かない)。
+
+### 8.2 名前のぶつかり (訂正、2026-12-21)
+
+- `ENOMOTO_MIP_PRBGAIN` は `src/mip/prelcg.rs` の古い試作 (analysis/lockfill_20261213: P の巡を 256 列の塊で進め、成果 0 なら止める) と同じ名前だった。
+  - 8 節の 10 問、8.1 の fuzz・check_default、P58 の pg の腕 (`p58/wide_t{1,4}_pg*.jsonl`) は、どれも二つの試作が同時に入った測りになる。
+  - 例: neos-860300 は古い試作で P が 256 列で止まり (既定は 2448 列)、根の下界が 3076 → 2535 に下がって、ノードが 69 → 535 に増えた。
+- この試作は `ENOMOTO_MIP_PRBEXT` に改名した (関数は `prbext_on`)。
+  - 腕の名前: e.py は `prbext`、wide_pg.py は `px`、run_check.sh は `RBAL_E=ENOMOTO_MIP_PRBEXT=1 RBAL_TAG=px`。
+  - 測り直す。
+- 改名前の P58 で見えた延長そのものの損: mzzv42z (1T 26.5 → 37.0 秒)。
+  - P が 4 巡・14.9 秒に延びた (既定は 2 巡・6.3 秒)。固定は 3168 → 3653 に増えたが、後で元が取れない。
+  - 延長を続けさせたのは 4 巡目の同値な組 (固定は増えていない)。

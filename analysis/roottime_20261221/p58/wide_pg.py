@@ -1,8 +1,8 @@
-"""試作 ENOMOTO_MIP_PRBGAIN=1 (PRELCG P の上限を得で延ばす、analysis/roottime_20261221 の 8 節) を P58 (MIPLIB の 58 問、analysis/cbcimpl_20261029/probs.py) で
+"""試作 ENOMOTO_MIP_PRBEXT=1 (PRELCG P の上限を得で延ばす、analysis/roottime_20261221 の 8 節。旧名 PRBGAIN は prelcg.rs の古い試作と同名だったので改名) を P58 (MIPLIB の 58 問、analysis/cbcimpl_20261029/probs.py) で
 既定と比べ、悪くならないかを見る (slow_coll_20261219/p58_subouter/wide.py の写し、600 秒・種 1)。
 使い方 (リポジトリの根から): python3 analysis/roottime_20261221/p58/wide_pg.py [秒 (既定 600)] [スレッド数 (既定 1)] [範囲 lo:hi (既定は全部)] [出力の接尾辞]
 - 範囲は PROBS の番号 (Python の切り出しと同じ、hi は含まない)。台を分けるときに使う (例: 54:58 を別の台で、接尾辞 _g なら wide_t1_g.jsonl)。
-- 腕は def (既定) と pg (`ENOMOTO_MIP_PRBGAIN=1`)。同じ問題の 2 回は同じ機械で続けて解き、問題ごとに順を入れ替える。
+- 腕は def (既定) と px (`ENOMOTO_MIP_PRBEXT=1`)。同じ問題の 2 回は同じ機械で続けて解き、問題ごとに順を入れ替える。旧名の腕 pg の結果 (wide_t*_pg*.jsonl) は古い試作も入った測り。
 - 結果は wide_t<スレッド数>.jsonl に 1 行ずつ (同じ (問題, 設定) は飛ばすので、止めても同じコマンドで続きから回る)。
 - ログは logs/ (gzip、コミットしない)。"""
 import gzip, json, os, platform, subprocess, sys, time
@@ -17,7 +17,7 @@ TH = int(sys.argv[2]) if len(sys.argv) > 2 else 1
 SEED = 1
 LO, HI = (int(v) for v in sys.argv[3].split(":")) if len(sys.argv) > 3 else (0, None)
 OUT = D / f"wide_t{TH}{sys.argv[4] if len(sys.argv) > 4 else ''}.jsonl"
-CF = ["def", "pg"]
+CF = ["def", "px"]
 done = set()
 if OUT.exists():
     for l in OUT.read_text().splitlines():
@@ -36,8 +36,8 @@ for i, p in enumerate(PROBS):
             continue
         env = {kk: v for kk, v in os.environ.items() if not kk.startswith("ENOMOTO_")}
         env.update(ENOMOTO_MIP_THREADS=str(TH), ENOMOTO_T_MIP_SEED=str(SEED), OPENBLAS_NUM_THREADS="1")
-        if lb == "pg":
-            env["ENOMOTO_MIP_PRBGAIN"] = "1"
+        if lb == "px":
+            env["ENOMOTO_MIP_PRBEXT"] = "1"
         log = D / "logs" / f"w_{p}_{c}.log"
         t0 = time.time()
         try:
