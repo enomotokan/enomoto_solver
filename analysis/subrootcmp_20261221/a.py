@@ -1,7 +1,7 @@
 """subrootcmp の段 A: 根の sub-MIP を当方と HiGHS で並べる。  python3 a.py 問題 [問題 ...] → res_a_<SUBROOT_HOST>.jsonl (続きから。SUBROOT_SRC に入っているビルドの印)・logs/
 問題ごとに:
- 1. 当方 (印なしの既定、1T・種 1) を `ENOMOTO_MIP_LOG=1`・`ENOMOTO_MIP_DIAG_SUBMIPDUMP` で、根の終わり + 20 秒まで回す
-    (時間の上限 = gapsplit の根の秒 + 20、600 まで)。ログ全体を logs/<問題>_ours.err.gz に残す。
+ 1. 当方 (印なしの既定、1T・種 1) を `ENOMOTO_MIP_LOG=1`・`ENOMOTO_MIP_DIAG_SUBMIPDUMP` で、時間の上限 600 秒のまま回し、
+    gapsplit の根の秒 + 30 秒で外から止める (根の発見法の枠は時間の上限で決まるので、上限は変えない)。ログ全体を logs/<問題>_ours.err.gz に残す。
  2. 根の sub-MIP (書き出しの secs が 木の始めの solve 以下) の書き出しを、最初から 12 本まで、4 通りで解く:
     - hsub: HiGHS を HiGHS の solveSubMip と同じ設定で (presolve on・mip_heuristic_effort 0.8・mip_max_nodes 200・mip_max_leaves 500・
       mip_max_stall_nodes 12・mip_pscost_minreliable 0・mip_detect_symmetry false・objective_bound = 当方の打ち切り値)、30 秒まで
@@ -66,9 +66,10 @@ def one(p):
     dd = DUMP / p
     if (p, "ours", None) not in done:
         shutil.rmtree(dd, ignore_errors=True); dd.mkdir(parents=True)
-        tl = min(600.0, g["root_o"] + 20.0)
+        # 時間の上限は 600 秒のまま (根の発見法の枠 ROOTCAP などが時間の上限で決まるので、gapsplit の回とそろえる)。根の終わり + 30 秒で外から止める
+        tl = 600.0
         env = dict(env0, ENOMOTO_MIP_LOG="1", ENOMOTO_MIP_TRACE_INC="1", ENOMOTO_MIP_DIAG_SUBMIPDUMP=str(dd))
-        res, out, err, w = worker("ours", mps, tl, env, tl + 400)
+        res, out, err, w = worker("ours", mps, tl, env, min(g["root_o"] + 30.0, 700.0))
         with gzip.open(LOGS / f"{p}_ours.err.gz", "wt") as f: f.write(err)
         shutil.copy(dd / "sub.jsonl", LOGS / f"{p}_sub.jsonl") if (dd / "sub.jsonl").exists() else None
         rec(p, "ours", res, tl=tl, wall=round(w, 1))
