@@ -873,6 +873,8 @@ pub struct ProbeCap {
     pub probed: usize,
     pub gained: bool,
     pub stopped: bool,
+    /// 試作 `ENOMOTO_MIP_PRBGAIN` ([`super::prbgain_on`]): 最後に得が出た時点の手間 (上限を max(上限, 2 × これ) にする)
+    pub last_gain_pw: f64,
     /// 始めの数え (行の走査, 活動の更新, 境界の変更, 含意の数)
     pub start: (u64, u64, u64, usize),
     /// 組の本数の上限 (成果 0 の間, 成果の後)。[`Self::with_edge_cap`]
@@ -1060,7 +1062,7 @@ fn clq_normal(st: &mut u64, mean: f64, sd: f64) -> f64 {
 impl ProbeCap {
     pub fn new(cands: usize) -> Self {
         let (w, cap0, cap1, mult, _) = super::probe_cap_values();
-        ProbeCap { w, cap0, cap1, contingent: mult * cands as f64, probed: 0, gained: false, stopped: false, start: (u64::MAX, 0, 0, 0), edge_cap: (usize::MAX, usize::MAX), spp_of: None, clq_gain: 0, clq_win: None, spp_len: Vec::new(), spp_cnt: Vec::new(), spp_hit: Vec::new(), spp_seen: Default::default(), spp_rows: Default::default(), lp_x: None, spp_x: Default::default(), viol_base: (0.0, 0.0), clq_bal_at: None, clq_acc0: ClqAcc::default(), clq_accw: ClqAcc::default(), clq_rng: super::solver::default_seed() ^ 0x9e37_79b9_7f4a_7c15, clq_sample: 0, pre_eff: None, clq_bal: None }
+        ProbeCap { w, cap0, cap1, contingent: mult * cands as f64, probed: 0, gained: false, stopped: false, last_gain_pw: 0.0, start: (u64::MAX, 0, 0, 0), edge_cap: (usize::MAX, usize::MAX), spp_of: None, clq_gain: 0, clq_win: None, spp_len: Vec::new(), spp_cnt: Vec::new(), spp_hit: Vec::new(), spp_seen: Default::default(), spp_rows: Default::default(), lp_x: None, spp_x: Default::default(), viol_base: (0.0, 0.0), clq_bal_at: None, clq_acc0: ClqAcc::default(), clq_accw: ClqAcc::default(), clq_rng: super::solver::default_seed() ^ 0x9e37_79b9_7f4a_7c15, clq_sample: 0, pre_eff: None, clq_bal: None }
     }
 
     /// 組の本数の上限 (普通のプロービングと同じ: 成果が出るまでは含意を使わない形の `ENOMOTO_T_MIP_PROBE_EDGE_CAP_MULT` · 非零数 + 1 万、
@@ -1080,6 +1082,7 @@ impl ProbeCap {
     /// 幅 `cap0` の窓を足し、直前の窓の成果 ÷ 手間が基準 (最初に上限を越えたときの成果 ÷ 手間) を下回ったら止める (決め打ちの上限なし)
     fn over_cap(&mut self, pw: f64, n_impl: usize) -> bool {
         let base = if self.gained { self.cap1 } else { self.cap0 };
+        let base = if super::prbgain_on() { base.max(2.0 * self.last_gain_pw) } else { base };
         let gain = self.clq_gain as f64;
         let edges = n_impl.saturating_sub(self.start.3);
         match self.clq_win {
@@ -1825,6 +1828,9 @@ impl Engine {
                     c.start = (d.debug_work(), super::domain::act_work(), super::domain::chg_count(), self.impl_edges.len());
                 }
                 let base = if c.gained { c.cap1 } else { c.cap0 };
+                // `ENOMOTO_MIP_PRBGAIN`: 列挙の上限も max(上限, 2 × 最後に得が出た時点の手間) にする (列挙の中で得が出れば列挙が延ばす)
+                let base = if super::prbgain_on() { base.max(2.0 * c.last_gain_pw) } else { base };
+                super::ENUM_LAST_GAIN_PW.with(|g| g.set(if super::prbgain_on() { c.last_gain_pw } else { 0.0 }));
                 let lim = base - c.w[3] * self.impl_edges.len().saturating_sub(c.start.3) as f64;
                 (!c.stopped && c.pwork(&d, self.impl_edges.len()) < base).then_some(([c.w[0], c.w[1], c.w[2]], (c.start.0, c.start.1, c.start.2), lim))
             })
@@ -1841,6 +1847,13 @@ impl Engine {
             let res = super::enumerate_rows(p, &mut d2, &bin0, Some(&mut eq), Some(&mut ed), ec.as_ref());
             super::ENUM_TICK_REF.with(|c| c.set(None));
             super::ENUM_PCAP.with(|c| c.set(None));
+            // `ENOMOTO_MIP_PRBGAIN`: 列挙で最後に得が出た時点の手間を、列の探りの上限に引き継ぐ
+            if super::prbgain_on() {
+                let g = super::ENUM_LAST_GAIN_PW.with(|g| g.get());
+                if let Some(c) = self.probe_cap.as_mut() {
+                    c.last_gain_pw = c.last_gain_pw.max(g);
+                }
+            }
             drop(d2);
             let ok = match res {
                 None => false,
@@ -2189,6 +2202,10 @@ impl Engine {
                 let g = units.len() + conts.len();
                 c.contingent += g as f64;
                 c.gained |= g > 0;
+                // `ENOMOTO_MIP_PRBGAIN`: 得が出た時点の手間を覚える
+                if g > 0 && super::prbgain_on() {
+                    c.last_gain_pw = c.pwork(&d, self.impl_edges.len());
+                }
             }
             if !units.is_empty() || !conts.is_empty() {
                 // 長さ 1 の衝突を足し、始めの固定点で締める
