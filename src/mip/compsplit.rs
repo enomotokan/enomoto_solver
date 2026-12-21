@@ -328,9 +328,12 @@ fn same_rows(a: &MipProblem, b: &MipProblem, map: &[usize]) -> bool {
 /// 前処理の後の問題 `p` を連結成分に分けて解く。分けない (成分が 1 つ、成分に入らない行が破れているなど) なら `None`。
 /// 返す結果は `p` の空間 (列の数 `p.n`、目的値・下界は `p` の最小化形で定数込み)。
 pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> {
-    // 試作 `ENOMOTO_MIP_SUBCOMP` (既定は切、analysis/slow_coll_20261219/hsfast.md の 10 節): サブ MIP でも成分に分けて解く
-    // (neos-555424 の根の RENS のサブ問題は固定で 7 成分に分かれ、外側の求解なら成分ごとに 7.6 秒で最適、サブ MIP では 500 ノードで解なし)
-    let sub_ok = params.submip && env_str!("ENOMOTO_MIP_SUBCOMP").is_some_and(|v| v != "0");
+    // `ENOMOTO_MIP_SUBCOMP` (2026-12-20 に利用者の判断で既定化、`=0`・`off` で切る。analysis/slow_coll_20261219/hsfast.md の 10・11 節):
+    // サブ MIP でも成分に分けて解く (neos-555424 の根の RENS のサブ問題は固定で 7 成分に分かれ、外側の求解なら成分ごとに 7.6 秒で最適、
+    // サブ MIP では 500 ノードで解なし)。既定化の根拠 (hsfast.md 10.2・10.4): neos-3118745-obra が 3 種とも解ける (既定は 600 秒で 261)、
+    // neos-555343 は 600 秒で 1792800 → 1520300 (Gw2y、uccase8.md)。P58 (600 秒・種 1) は 1T で解けた数 49 / 49・秒の sgm 比 1.001、
+    // 4T で 54 / 52・0.993。fuzz 1T・4T 誤答 0。段 `2` (成分の中のサブ MIP も分ける) は既定に含めない
+    let sub_ok = params.submip && env_def!("ENOMOTO_MIP_SUBCOMP", "1").is_some();
     // `ENOMOTO_MIP_SUBCOMP=2` (試作): 外側の問題そのものが成分に分かれて解かれているとき (uccase8 など) も、その成分の中の
     // サブ MIP を分ける (`1` は成分の求解の中のサブ MIP では分けない)。止めるのは成分の求解そのもの (入れ子の深さが同じ) だけ
     let sub_in_child = sub_ok && env_str!("ENOMOTO_MIP_SUBCOMP").is_some_and(|v| v == "2");

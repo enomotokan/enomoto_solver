@@ -1,4 +1,4 @@
-"""coll2017 の全問で、ENOMOTO_MIP_DUALEQ_CS=n (数えるだけ、行は変えない) の DUALEQ の行を拾うふるい。
+"""coll2017 (や P58・benchmark 240 問) の全問で、ENOMOTO_MIP_DUALEQ_CS=n (数えるだけ、行は変えない) の DUALEQ の行を拾うふるい。
 1T・ENOMOTO_MIP_LOG=1 で解き始め、前処理の最後の DUALEQ の行 (か前処理の終わり) が出たら止める。上限 300 秒。
 出力 sieve.jsonl: problem, kcs (費用のある連続の列シングルトンの行), k (DUALEQ が等式にした行), late (DUALEQ の行が出たか), secs。"""
 import json, os, re, subprocess, sys, time
@@ -7,8 +7,14 @@ WT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(WT / "scripts"))
 import run_miplib_benchmark as rb  # noqa: E402
 D = Path(__file__).parent
-OUT = D / "sieve.jsonl"
-probs = json.load(open(WT / "analysis/coll2017_20261219/problems.json"))["all"]
+# 引数なし: coll2017 (sieve.jsonl)。`p58`: P58 (sieve_p58.jsonl)。`b240`: MIPLIB benchmark 240 問 (sieve_b240.jsonl)
+SET = sys.argv[1] if len(sys.argv) > 1 else "coll2017"
+if SET == "p58":
+    sys.path.insert(0, str(WT / "analysis/cbcimpl_20261029")); import probs as _pp; probs = list(_pp.PROBS); OUT = D / "sieve_p58.jsonl"  # noqa: E401,E702
+elif SET == "b240":
+    probs = json.load(open(WT / "analysis/rel240e_prep_20261214/problems.json"))["all"]; OUT = D / "sieve_b240.jsonl"  # noqa: E702
+else:
+    probs = json.load(open(WT / "analysis/coll2017_20261219/problems.json"))["all"]; OUT = D / "sieve.jsonl"  # noqa: E702
 done = {json.loads(l)["problem"] for l in open(OUT)} if OUT.exists() else set()
 env = dict(os.environ, OPENBLAS_NUM_THREADS="1", ENOMOTO_MIP_LOG="1", ENOMOTO_MIP_DUALEQ_CS="n")
 for p in probs:

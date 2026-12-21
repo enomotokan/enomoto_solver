@@ -1647,6 +1647,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) force_fix_cap: bool,
     /// 並列モードで、サブ MIP を別スレッドで解くか (根のヒューリスティクスの間だけ真)。
     pub(super) parallel_submips: bool,
+    /// 試作 `ENOMOTO_MIP_SUBOUTER` の 2 段で、外側の形の段に渡す基底と pseudocost (既定の形の段で使った写し)
+    pub(super) subouter_carry: Option<(Option<Vec<super::lp::VarStatus>>, Option<Pseudocost>)>,
     /// 別スレッドで解いているサブ MIP (出した順)。
     /// 並列モードで別スレッドに出したサブ MIP と、それが根の RENS のものか ([`Self::submip_is_rens`] を出すときに写す)。
     /// 8 番目は一時停止できるサブ MIP ([`rens_resume_on`]) の受け渡し。
@@ -9558,6 +9560,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         resume_hook: if (params.submip || super::compsplit::in_child()) && snap.is_none() && pool.is_none() { RESUME_HOOK.with(|s| s.borrow_mut().take()) } else { None },
         force_fix_cap: false,
         parallel_submips: false,
+        subouter_carry: None,
         pending_submips: std::collections::VecDeque::new(),
         proof_cmir_x: None,
         proof_cmir_stats: [0; 3],
@@ -12816,6 +12819,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if good {
                 self.last_improve_node = Some(self.nodes);
+                // 試作 `ENOMOTO_MIP_SUBOUTER` の外側の形の段: 成果が出たので手間の期限を延ばす (hsfast.md の 12.6 節)
+                if self.params.sub_outer {
+                    super::heuristics::subouter_extend();
+                }
             }
             if self.slp1 {
                 self.slp1_st[7] += 1.0;
