@@ -142,6 +142,8 @@ pub(crate) mod tpre;
 pub(crate) mod plsb;
 pub(crate) mod prechain;
 pub(crate) mod rootstop;
+/// 試作 `ENOMOTO_MIP_RBAL` (既定は切): 根の発見法の枠とカットの止め方を手間の釣り合いで決める (analysis/roottime_20261221)
+pub(crate) mod rbal;
 mod propagg;
 pub(crate) mod rcstrong;
 pub(crate) mod fixmore;

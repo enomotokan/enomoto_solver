@@ -18118,6 +18118,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.snap.is_none() && !self.params.submip {
             super::phase_inc("presolve_end", None);
         }
+        // 試作 `ENOMOTO_MIP_RBAL` ([`super::rbal`]): 外側の求解の始めで累計を 0 に戻し、`h` は界の手間 (根の LP・カット) の測り始め
+        if self.snap.is_none() && !self.params.submip && (super::rbal::on('h') || super::rbal::on('c')) {
+            if self.params.restarts == 0 {
+                super::rbal::reset();
+            }
+            if super::rbal::on('h') {
+                super::rbal::bound_start();
+            }
+        }
         if self.params.verbose && self.snap.is_none() && !self.params.submip {
             eprintln!("MIP: solving the root LP ({:.2}s)", self.start.elapsed().as_secs_f64());
         }
@@ -19400,6 +19409,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if !self.params.submip && self.params.restarts == 0 {
                     super::record_root_heur_start();
                 }
+                // 試作 `ENOMOTO_MIP_RBAL` の `h` ([`super::rbal`]): 界の手間 (根の LP の始めからここまで) を足す
+                let rbal_h = super::rbal::on('h') && !self.params.submip && self.snap.is_none();
+                if rbal_h {
+                    let (bw, hw) = super::rbal::bound_end();
+                    if self.params.verbose {
+                        eprintln!("MIP: RBAL h: bound work {bw:.3e}, heuristics work {hw:.3e} (restarts {}, {:.2}s)", self.params.restarts, self.start.elapsed().as_secs_f64());
+                    }
+                }
                 // 試作 `ENOMOTO_MIP_ROOTCAP` の `h` ([`rootcap`]): 根のヒューリスティクスの期限と 1 本の上限を根の LP の重さから決める
                 self.rootcap_until = None;
                 // `k` だけ (`h` を書かない) なら、T の項 (`ENOMOTO_T_MIP_ROOTCAP_EACH` x T) が時間の上限の項 (`ENOMOTO_T_MIP_ROOTCAP_EACH_TL` x 時間の上限)
@@ -19416,7 +19433,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 重み w = a / (a + b) (a: 根の LP の重さの項、b: 時間の上限の項。`k` の判定 a > b は w > 1/2 と同じ)。上限は w で割る
                 // (w → 1 で今の上限、w → 0 で上限なし)。w = 0 (根の LP の手間 0 など) なら上限をかけない
                 let rc_w = if smooth { if rc_a + rc_b > 0.0 { rc_a / (rc_a + rc_b) } else { 0.0 } } else { 1.0 };
-                if rootcap('h') && !self.params.submip && self.snap.is_none() && (if smooth { rc_w > 0.0 } else { !(rc_k_only && !rc_heavy) }) {
+                if rootcap('h') && !rbal_h && !self.params.submip && self.snap.is_none() && (if smooth { rc_w > 0.0 } else { !(rc_k_only && !rc_heavy) }) {
                     let t_lp = rc_t_lp;
                     let tl = rc_tl;
                     let each = tunable!("ENOMOTO_T_MIP_ROOTCAP_EACH_MIN", 1.0, f64)
@@ -19506,6 +19523,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             if self.params.verbose {
                                 eprintln!("MIP: root heuristic {}: skipped (ROOTCAP budget)", $name);
                             }
+                        } else if rbal_h && !light_root_heur($name) && !super::rbal::heur_allowed() {
+                            if self.params.verbose {
+                                let (bw, hw) = super::rbal::heur_state();
+                                eprintln!("MIP: root heuristic {}: skipped (RBAL h: heuristics work {hw:.3e} > bound work {bw:.3e})", $name);
+                            }
                         } else if !light_root_heur($name) && self.stage_h_over() {
                             if self.params.verbose {
                                 eprintln!("MIP: root heuristic {}: skipped (STAGEEFF h)", $name);
@@ -19581,7 +19603,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                 let d = Instant::now() + std::time::Duration::from_secs_f64(l.min(1e6));
                                 self.heur_stop = Some(self.heur_stop.map_or(d, |h| h.min(d)));
                             }
+                            let rbal_t0 = if rbal_h && !light_root_heur($name) { crate::ticks::total() } else { f64::NAN };
                             let found = $e;
+                            // 試作 `ENOMOTO_MIP_RBAL` の `h`: 発見法の手間を数える (暫定解を良くしたら払い戻す)
+                            if rbal_t0.is_finite() {
+                                let improved = self.incumbent.as_ref().map(|(z, _)| *z) != z_before;
+                                super::rbal::heur_done(crate::ticks::total() - rbal_t0, improved);
+                            }
                             // 試作 `ENOMOTO_MIP_HYBRID` の `h` ([`super::hybrid`]): 根のヒューリスティクスの 1 本ごとに `t` の呼び口にする (hook 3)。
                             // 根のヒューリスティクスの間は呼び口がなく、木の最初のノードまで数十秒選ばれないことがあった
                             // (chromaticindex512 1T: 根のカットの最後の呼び口 19 秒から木の最初の呼び口 99 秒まで、analysis/lcg_20261202 22 節)
