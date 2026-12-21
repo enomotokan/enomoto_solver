@@ -268,6 +268,24 @@ pub(super) fn lcgbank_fix(c: char) -> bool {
     env_def!("ENOMOTO_MIP_LCGBANK_FIX", "abc").is_some_and(|v| v.contains(c))
 }
 
+/// 試作 `ENOMOTO_MIP_LCGBANK_FIXB` (既定 `wrd` で今の `b` と同じ動き。HEAD5 の依頼・利用者の承認 2026-12-22、analysis/lcgbankb_20261222): [`lcgbank_fix`] の
+/// `b` の中身を文字で選ぶ (`b` が入っているときだけ効く)。`0`・`off` で中身をすべて外す (`b` なしと同じ動き)。値の文字:
+/// - `w`: `b` の (1)。1 回の LCG の秒を、直前の木の窓の秒までにする。
+/// - `r`: `b` の (2)。取り分に LCG の当たりの率の事後の平均 (当たり + 1) / (回数 + 2) を掛ける。
+/// - `d`: `b` の (3)。外れた回の後は、使わずに残った貯えを捨てる。
+///
+/// 30n20b8 1T では (1) と (2)・(3) が重なると遅くなる (analysis/v031cmp_20261221/slow7.md の 6.1 節)
+pub(super) fn lcgbank_fixb(c: char) -> bool {
+    lcgbank_fix('b') && env_def!("ENOMOTO_MIP_LCGBANK_FIXB", "wrd").is_some_and(|v| v.contains(c))
+}
+
+/// 診断 `ENOMOTO_MIP_DIAG_LCGB` (既定は切。解き方は変えない、analysis/lcgbankb_20261222): [`lcgbank`] の LCG の 1 回ごとに
+/// `LCGB {...}` の 1 行 (根の後からの秒・配った秒・使った秒・当たり・取り分・使った秒の累計・回数・当たりの数) を標準エラーに出す
+pub(super) fn diag_lcgb() -> bool {
+    static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *F.get_or_init(|| env_str!("ENOMOTO_MIP_DIAG_LCGB").is_some_and(|v| v != "0"))
+}
+
 /// 試作 `ENOMOTO_MIP_LCGSHARE` (既定オフ、親の依頼・利用者の承認、analysis/lcg_20261202 の 29 節): 全体の LCG の探索役 (`hybrid_lcg_run` の
 /// [`super::lcg::Engine`]) と木で学んだことを双方向に共有する (今は LCG → 木の節だけ)。LCG を呼ぶたびに、呼ぶ前に木から渡す。値の文字:
 /// - `c`: 木の衝突のプールの節 (大域的に正しいもの) のうち、前回から増えた分を LCG の学んだ節のプールに足す ([`super::lcg::Engine::import_clauses`])
