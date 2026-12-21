@@ -3,7 +3,7 @@
 - 分担表 shards.json の 分担名 の [問題, スレッド, 腕] を順に解き、res_<分担名>.jsonl に 1 行ずつ足す。
   止めても同じコマンドで続きから回る (同じ (問題, スレッド, 腕) の行があれば飛ばす。crash・取得失敗の行は次の回にやり直す)。
 - 腕 v031・tip は、それぞれの作業木 (環境変数 WT_V031・WT_TIP、既定 ../es_v031・../es_tip。setup.sh で作る) の python/ を
-  PYTHONPATH の先頭に置いて読む。計測のハーネス scripts/run_miplib_benchmark.py --worker-ours はこのチェックアウトのもの
+  PYTHONPATH の先頭に足して読む (もとの PYTHONPATH は後ろに残す)。計測のハーネス scripts/run_miplib_benchmark.py --worker-ours はこのチェックアウトのもの
   (c515cc5d5a と同じ中身。始めに確かめる)。問題の .mps はこのチェックアウトの .miplib_cache。
 - 環境: ENOMOTO_ で始まる変数を全部外し、ENOMOTO_T_MIP_SEED=1 (種 1)、ENOMOTO_MIP_THREADS=スレッド数 (ハーネスの
   run_worker と同じ。1 スレッドでは付けない)、OPENBLAS_NUM_THREADS=1 だけを置く。印・ログの変数は付けない (既定のまま)。
@@ -33,7 +33,9 @@ PATHS = ["--", "src", "python", "Cargo.toml", "Cargo.lock", "pyproject.toml"]
 
 def env_for(arm, th, seed=1):
     env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
-    env["PYTHONPATH"] = str(WT[arm] / "python")
+    # 作業木の python/ を先頭に足す (置き換えない。PYTHONPATH で highspy 1.16.1 を読ませている台があるため。HJZ2 の知らせ 2026-12-21)。
+    # 先頭なので enomoto_solver は作業木のものを読む (始めに import の道を確かめる)
+    env["PYTHONPATH"] = str(WT[arm] / "python") + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
     env["OPENBLAS_NUM_THREADS"] = "1"
     env["ENOMOTO_T_MIP_SEED"] = str(seed)
     if th > 1:
@@ -58,6 +60,9 @@ for arm in cfg.ARMS:
     if not p.startswith(str(w / "python") + "/"):
         sys.exit(f"{arm} が作業木 {w} の python/ を読んでいない ({p!r})")
     VER[arm] = f"{arm}-{HASH[arm][:10]} {p}"
+    # ハーネスの --worker-ours は enomoto_solver.benchmark_highs を読み、それが highspy を import する
+    if subprocess.run([sys.executable, "-c", "import enomoto_solver.benchmark_highs"], capture_output=True, env=env_for(arm, 1), cwd="/").returncode != 0:
+        sys.exit(f"{arm} の環境で enomoto_solver.benchmark_highs (highspy) を import できない (pip install highspy==1.16.1 か、PYTHONPATH に highspy の置き場を足す)")
 if subprocess.run(["git", "-C", str(ROOT), "diff", "--quiet", cfg.V031, "--", "scripts/run_miplib_benchmark.py"]).returncode != 0:
     sys.exit("このチェックアウトの scripts/run_miplib_benchmark.py が c515cc5d5a と違う")
 print("版:", VER, flush=True)
