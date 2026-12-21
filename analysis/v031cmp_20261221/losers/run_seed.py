@@ -28,8 +28,9 @@ import cfg  # noqa: E402
 NO_PREFLIGHT = "--no-preflight" in sys.argv
 argv = [x for x in sys.argv if x != "--no-preflight"]
 NAME = "losers"
-LOSERS = ["comp08-2idx", "drayage-25-27", "ci-s4"]
-SEEDS = [2, 3]
+# 問題・種は環境変数 LOS_PROBS・LOS_SEEDS (コンマ区切り) で替えられる
+LOSERS = os.environ.get("LOS_PROBS", "comp08-2idx,drayage-25-27,ci-s4").split(",")
+SEEDS = [int(x) for x in os.environ.get("LOS_SEEDS", "2,3").split(",")]
 mine = [(p, 1, arm, 600, sd) for sd in SEEDS for p in LOSERS for arm in cfg.ARMS]
 OUT = D / "losers/res_seeds.jsonl"
 WT = {"v031": Path(os.environ.get("WT_V031") or ROOT.parent / "es_v031"), "tip": Path(os.environ.get("WT_TIP") or ROOT.parent / "es_tip")}
