@@ -36,3 +36,19 @@ rc=0
 bad 0 of 1000 time 13.8
 == fuzz_clique (t1): scripts/mip_fuzz_clique.py 500 0
 THREADS-SEEN {1: 2}
+rc=0
+bad 0 of 500 time 17.6
+== fuzz_fixed_charge (t1): scripts/mip_fuzz_fixed_charge.py 500 0
+THREADS-SEEN {1: 2}
+rc=0
+bad 0 of 500 {'optimal': 363, 'infeasible': 137} time 9.7
+== fuzz_genlazy (t1): scripts/mip_fuzz_genlazy.py 500 0
+THREADS-SEEN {1: 2}
+rc=0
+bad 0 of 500 time 26.8
+== fuzz_symmetric (t1): scripts/mip_fuzz_symmetric.py 200 0
+THREADS-SEEN {1: 2}
+rc=0
+bad 0 of 200 time 3.6
+== fuzz_components (t1): scripts/mip_fuzz_components.py 200 0
+THREADS-SEEN {1: 2}
