@@ -134,6 +134,9 @@ pub struct MipParams {
     /// 試作 `ENOMOTO_MIP_SUBOUTER` (既定は切、analysis/slow_coll_20261219/hsfast.md の 12 節): 外側の根の RENS・RINS のサブ MIP を、
     /// `submip` を偽にして外側の求解と同じ形で解いているか。成果連動の打ち切り ([`ROOT_SUBMIP_CTL`]) はこの印でも受け取る
     pub sub_outer: bool,
+    /// 試作 `ENOMOTO_MIP_SUBROOT` (既定は切、analysis/subroot_20261221): 外側の根のサブ MIP で、根の処理 (前処理・根のカットのループ・根の LP) を
+    /// 本体の既定と同じ強さにするか (木・上限・発見法の手間はサブ MIP のまま)。[`MipParams::light_root`] を見る所だけが変わる
+    pub sub_root: bool,
 }
 
 /// 種の既定値: 環境変数 `ENOMOTO_T_MIP_SEED` (計測の台本用) の値、なければ 0
@@ -163,7 +166,14 @@ impl MipParams {
             seed,
             chain_id: 0,
             sub_outer: false,
+            sub_root: false,
         }
+    }
+
+    /// 根の処理 (前処理・根のカットのループ・根の LP) をサブ MIP の軽い形にするか (`submip` で、試作 `ENOMOTO_MIP_SUBROOT` の印がない)。
+    /// 木・発見法の側は今までどおり `submip` を見る
+    pub fn light_root(&self) -> bool {
+        self.submip && !self.sub_root
     }
 
     /// 割合で決める量 (時間の上限の x 倍) の基準。`ENOMOTO_MIP_TIMEDEP` の `b` (既定、analysis/timedep_20261114.md・det1t_20261120) なら外側の求解では
@@ -478,7 +488,7 @@ fn light_root_heur(name: &str) -> bool {
 
 impl Default for MipParams {
     fn default() -> Self {
-        MipParams { time_limit: f64::INFINITY, node_limit: u64::MAX, rel_gap: 0.0, abs_gap: 0.0, verbose: false, submip: false, cutoff: f64::INFINITY, restarts: 0, skip_heurs: 0, threads: 1, distinguish: false, fc_submip: false, tl_base: f64::NAN, seed: default_seed(), chain_id: 0, sub_outer: false }
+        MipParams { time_limit: f64::INFINITY, node_limit: u64::MAX, rel_gap: 0.0, abs_gap: 0.0, verbose: false, submip: false, cutoff: f64::INFINITY, restarts: 0, skip_heurs: 0, threads: 1, distinguish: false, fc_submip: false, tl_base: f64::NAN, seed: default_seed(), chain_id: 0, sub_outer: false, sub_root: false }
     }
 }
 
@@ -2184,6 +2194,23 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) tr_ret: [u64; 2],
     /// 試作 `ENOMOTO_MIP_TREEROWS` の a: 外した木のカットの行のプールの鍵 ([`super::separation`] の `pool_key`)。戻されたら消す
     pub(super) tr_removed_keys: std::collections::HashSet<u64>,
+    /// 試作 `ENOMOTO_MIP_TREEROWS` の f (a と組で使う): 外した木のカットの行がプールから戻された回数 (プールの鍵ごと)。
+    /// n 回戻された行は、年齢が 2^n - 1 に届くまで a で外さない (外しては戻すことを繰り返す行ほど長く残す)
+    pub(super) tr_back: std::collections::HashMap<u64, u32>,
+    /// 試作 `ENOMOTO_MIP_TREEROWS` の f: [戻された回数があるので外さずにおいた緩んだ行の数 (呼ぶたびに足す), 2 回以上戻された行への戻し]
+    pub(super) tr_fstats: [u64; 2],
+    /// 試作 `ENOMOTO_MIP_TREEROWS` の g (a と組で使う): a を入れる区間と切る区間を交互に置き、区間ごとの
+    /// [下界の伸びの和, 手間 (ticks) の和, ノード数] (今の区間) を数える ([`Solver::tr_g_obs`])
+    pub(super) tr_g_acc: [f64; 3],
+    /// g: [a を入れた直近の区間の効き (伸び / 手間), 切った直近の区間の効き] (まだなければ NaN)
+    pub(super) tr_g_eff: [f64; 2],
+    /// g: 今の区間で a を入れているか・今の区間の残りのノード数・勝っている側の区間の長さ・[入れた区間, 切った区間] の数
+    pub(super) tr_g_on: bool,
+    pub(super) tr_g_left: u64,
+    pub(super) tr_g_len: u64,
+    pub(super) tr_g_phases: [u64; 2],
+    /// g: 今の区間が試し直し (負けている側、またはまだ測っていない側) か
+    pub(super) tr_g_probe: bool,
     /// 試作 `ENOMOTO_MIP_TREEROWS` の b: プールのカットが使われずにいた後でまた使われた (LP に戻された・伝播で締めた・同じカットがまた作られた)
     /// ときの、使われずにいたプールのラウンドの数の最大 (0 = まだ見ていない)
     pub(super) tr_gmax: u32,
@@ -9853,6 +9880,15 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         ts2_id0: u64::MAX,
         tr_ret: [0; 2],
         tr_removed_keys: std::collections::HashSet::new(),
+        tr_back: std::collections::HashMap::new(),
+        tr_fstats: [0; 2],
+        tr_g_acc: [0.0; 3],
+        tr_g_eff: [f64::NAN; 2],
+        tr_g_on: true,
+        tr_g_left: TR_G_LEN0,
+        tr_g_len: TR_G_LEN0,
+        tr_g_phases: [0; 2],
+        tr_g_probe: false,
         tr_gmax: 0,
         tr_rounds: 0,
         tr_g_round: 0,
@@ -11697,6 +11733,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         MEMCAP_STOPPED.store(true, std::sync::atomic::Ordering::Relaxed);
         true
+    }
+
+    /// 根の処理 (根のカットのループ・根の LP) をサブ MIP の軽い形にするか: `submip` で、試作 `ENOMOTO_MIP_SUBROOT` の印 (`sub_root`) があって
+    /// 根 (ノード 1 以下) にいるのでないとき。木の中のノードの分離はサブ MIP の形のまま (analysis/subroot_20261221)
+    pub(super) fn root_light(&self) -> bool {
+        self.params.submip && !(self.params.sub_root && self.nodes <= 1)
     }
 
     pub(super) fn time_up(&self) -> bool {
@@ -18172,7 +18214,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // `ENOMOTO_MIP_ROOTLP_SCALE` (既定で使う。`=0` で使わない、analysis/momentum1_rootlp_20261106.md・analysis/rootlp_scale_20261106.md):
         // 主の根の LP (最初・再スタートの後) を、基底があっても行と列の尺度を調整した写しで解く (行が 1 万以上・係数の幅が 1e4 以上のときだけ。
         // LP の経路は尺度を調整して解くが、MIP の根の LP は調整しない。momentum1 は前処理の LP による固定の基底から尺度なしの二段解法で 600 秒解けなかった)
-        if matches!(root_kind, Some(3) | Some(4)) && env_def!("ENOMOTO_MIP_ROOTLP_SCALE", "1").is_some() {
+        // 試作 `ENOMOTO_MIP_SUBROOT`: 根の処理を本体と同じにするサブ MIP (種類 0) でも尺度を調整する
+        if (matches!(root_kind, Some(3) | Some(4)) || (root_kind == Some(0) && !self.root_light())) && env_def!("ENOMOTO_MIP_ROOTLP_SCALE", "1").is_some() {
             self.lp.request_scale_once();
         }
         // 試作 `h`・`H` (改良 11-08): 列だけの基底からの根の LP の間だけ、特異な基底列をスラックに替える修復を有効にする
@@ -18199,7 +18242,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // `ENOMOTO_MIP_ROOTLP_SAFEBD` (既定、[`crate::simplex::mip_lp::rootlp_safebd_on`]): 時間切れで止まった根の LP の双対から下界を作る
         // (4T の同時実行で別スレッドが解く写しの下界も拾う)
-        let safebd = crate::simplex::mip_lp::rootlp_safebd_on() && !self.params.submip;
+        let safebd = crate::simplex::mip_lp::rootlp_safebd_on() && !self.root_light();
         if safebd {
             crate::simplex::mip_lp::safebd_begin();
         }
@@ -19264,7 +19307,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 根の被約費用の早めの記録 (既定で使う。`ENOMOTO_MIP_NO_EARLY_REDCOST` で使わない): 根の被約費用を、根のヒューリスティクスの前 (LP が根のカットの後の最適な状態のうち) に
             // 記録して固定する。既定では根のヒューリスティクスと裏のカットの後にしか記録しないので、根の途中で見つかった解
             // (FJ・Local-MIP・ヒューリスティクス) で被約費用による固定が進まない (根の終わりに 1 回だけ)。カットの後の LP も緩和なので固定は正しい
-            if super::early_redcost_on() && !self.params.submip && self.snap.is_none() {
+            if super::early_redcost_on() && !self.root_light() && self.snap.is_none() {
                 self.store_root_redcost(root_obj);
                 // 診断 `ENOMOTO_MIP_DIAG_OBJAGG` (src/mip/objagg.rs、振る舞いは変えない): 目的関数の行から作るカットが固定を増やすか
                 if super::objagg::on() {
@@ -20832,7 +20875,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // `ENOMOTO_MIP_ROOT_OBJ_PROBE_SUBMIP`: サブ MIP (RENS・RINS など) の根でも行う。サブ MIP では渡された打ち切り値
         // (元の問題の暫定解) も使う
-        let probe_sub = env_str!("ENOMOTO_MIP_ROOT_OBJ_PROBE_SUBMIP").is_some();
+        // 試作 `ENOMOTO_MIP_SUBROOT` の印のあるサブ MIP でも行う (根の処理を本体と同じにする)
+        let probe_sub = env_str!("ENOMOTO_MIP_ROOT_OBJ_PROBE_SUBMIP").is_some() || !self.root_light();
         // 試作 `ENOMOTO_MIP_ROOT_OBJPROP_GLOBAL=1` (既定では使わない、analysis/objprobehull_20261124): 根の打ち切り値つきプロービングの前に、
         // 根の定義域で目的の伝播 (打ち切り値) をかけ、整数列の境界を大域的に締める ([`Self::root_objprop_global`])
         if env_str!("ENOMOTO_MIP_ROOT_OBJPROP_GLOBAL").is_some() && self.snap.is_none() && !self.params.submip && self.has_cutoff_value() && !self.dom.infeasible {
@@ -23092,6 +23136,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                 self.pc_stats[3] += crate::ticks::total() - tk0;
                             }
                         }
+                        // `TREEROWS` の g: LP で切れたノードの伸びは打ち切り値まで
+                        if resolves == 0 && node.lower_bound.is_finite() {
+                            let lim = self.prune_limit();
+                            if lim.is_finite() {
+                                self.tr_g_obs((lim - node.lower_bound).max(0.0), crate::ticks::total() - nra_t_tk0);
+                            }
+                        }
                         if let Some(rm) = nra_x_grp.take().filter(|_| resolves == 0) {
                             let lim = self.prune_limit();
                             // `v`: 伸びの代わりに、閉じたノードの重み 0.5^深さ (未処理の重みの減り = 刈った木の割合 q の伸び) を数える
@@ -23177,6 +23228,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 if let Some(o0) = pcg_pending.take() {
                     self.pc_gain_add((node_obj - o0).max(0.0));
+                }
+                if resolves == 0 && node.lower_bound.is_finite() && node_obj.is_finite() {
+                    self.tr_g_obs((node_obj - node.lower_bound).max(0.0), crate::ticks::total() - nra_t_tk0);
                 }
                 if let Some(rm) = nra_x_grp.take().filter(|_| resolves == 0) {
                     if nra_has('v') {
@@ -34784,7 +34838,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
 }
 
 /// 学ぶ節の長さの上限 (整数列の数 `nint` から。[`Solver::conflict_max_len_multi`]、副の流れの LCG の探索役も使う)
-pub(super) fn conflict_max_len_of(nint: usize) -> usize {
+pub(crate) fn conflict_max_len_of(nint: usize) -> usize {
     (tunable!("ENOMOTO_T_MIP_CONFLICT_LEN_INT", 0.3, f64).mul_add(nint as f64, tunable!("ENOMOTO_T_MIP_CONFLICT_LEN_BASE", 100.0, f64)) as usize).max(1)
 }
 
@@ -46252,6 +46306,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     "MIP: TREEROWS (tid {}): a calls {} rows removed {} (returned from the pool {}) cap mean {:.1} max {} tight tree rows mean {:.1} tree rows mean {:.1}; b aged evictions {} ({} cuts, idle limit {}), cap evictions {} ({} cuts), uncapped paths capped {}, used by propagation {}",
                     self.pool_tid, t[0], t[1], self.tr_ret[1], t[2] as f64 / t[0].max(1) as f64, t[3], t[4] as f64 / t[0].max(1) as f64, t[5] as f64 / t[0].max(1) as f64, t[6], t[7], self.tr_gmax, t[8], t[9], t[10], t[11]
                 );
+                if treerows_has('g') {
+                    eprintln!("MIP: TREEROWS g (tid {}): phases with a {} without a {}, last efficiency with a {:.4e} without a {:.4e}, now {}", self.pool_tid, self.tr_g_phases[0], self.tr_g_phases[1], self.tr_g_eff[0], self.tr_g_eff[1], if self.tr_g_on { "with a" } else { "without a" });
+                }
+                if treerows_has('f') {
+                    eprintln!("MIP: TREEROWS f (tid {}): rows kept for their returns {} (per call), returns of rows returned before {}, rows with returns {}", self.pool_tid, self.tr_fstats[0], self.tr_fstats[1], self.tr_back.len());
+                }
             }
             if super::objclq::has('n') && !self.params.submip {
                 let st = &super::objclq::NODE_STATS;
@@ -47794,6 +47854,51 @@ fn ln_mix(h: u64, c: &BoundChange) -> u64 {
     z ^ (z >> 31)
 }
 
+/// 試作 `ENOMOTO_MIP_TREEROWS` の g: 最初の区間の長さ (ノード)
+const TR_G_LEN0: u64 = 64;
+
+impl<'a, L: MipLp> Solver<'a, L> {
+    /// 試作 `ENOMOTO_MIP_TREEROWS` の g: a を今入れているか (g がなければいつも入れる)
+    pub(super) fn tr_g_allows_a(&self) -> bool {
+        !treerows_has('g') || self.tr_g_on
+    }
+
+    /// 試作 `ENOMOTO_MIP_TREEROWS` の g: ノードの最初の LP の下界の伸び `gain` (LP の値 − 取り出したときの下界) と、そこまでの手間 `w` を今の区間に足す。
+    /// 区間が終わったら効き (伸びの和 / 手間の和) を覚え、a を入れた側と切った側の直近の効きを比べる。勝った側の区間の長さを倍にし、
+    /// 負けた側を最初の長さだけ試し直す (負けた側が勝てば長さを最初に戻して入れ替える)。LP の大きさで線を引く値は置かない
+    pub(super) fn tr_g_obs(&mut self, gain: f64, w: f64) {
+        if !treerows_has('g') || !treerows_has('a') || self.params.submip || self.ts2_id0 == u64::MAX {
+            return;
+        }
+        self.tr_g_acc[0] += gain;
+        self.tr_g_acc[1] += w.max(0.0);
+        self.tr_g_acc[2] += 1.0;
+        self.tr_g_left = self.tr_g_left.saturating_sub(1);
+        if self.tr_g_left > 0 {
+            return;
+        }
+        let side = usize::from(!self.tr_g_on);
+        self.tr_g_eff[side] = if self.tr_g_acc[1] > 0.0 { self.tr_g_acc[0] / self.tr_g_acc[1] } else { 0.0 };
+        self.tr_g_phases[side] += 1;
+        self.tr_g_acc = [0.0; 3];
+        let other = 1 - side;
+        if self.tr_g_eff[other].is_nan() || !self.tr_g_probe {
+            // もう一方をまだ測っていない、または勝っている側の区間が終わった: もう一方を最初の長さだけ試す
+            self.tr_g_on = !self.tr_g_on;
+            self.tr_g_probe = true;
+            self.tr_g_left = TR_G_LEN0;
+            return;
+        }
+        // 試した区間が終わった: 直近の効きの良い側を続ける (同じなら a を入れる)。試した側が負けたら勝っている側の区間を倍に、
+        // 勝ったら最初の長さに戻す
+        let win_on = self.tr_g_eff[0] >= self.tr_g_eff[1];
+        self.tr_g_len = if win_on == self.tr_g_on { TR_G_LEN0 } else { self.tr_g_len.saturating_mul(2) };
+        self.tr_g_on = win_on;
+        self.tr_g_probe = false;
+        self.tr_g_left = self.tr_g_len;
+    }
+}
+
 /// `ENOMOTO_MIP_TREEROWS` (2026-12-21 に既定を `abc` にした (利用者の承認)、analysis/slow_coll_20261219/k16x240b.md 6 節。
 /// `0`・`off` で前の形 (使わない)、ほかの文字の組も指定できる) の形の文字 `c` を含むか。行の膨らむ問題 (k16x240b・bienst2) で効き、
 /// P58 全体では既定とほぼ同じ。既知の損: 小さい問題 (fuzz_symrestart の種 44、240 列・38 行) では a が子のノードで効く行を外して界が弱くなり、
@@ -47805,6 +47910,11 @@ fn ln_mix(h: u64, c: &BoundChange) -> u64 {
 /// プールのカットが使われずにいた後でまた使われた (LP に戻された・伝播で境界を締めた・同じカットがまた作られた) ときの、使われずにいたラウンドの
 /// 数の最大 G を覚え、使われずに G を超えたカットを「もう使われない」とみなす。その走査に費やした非零の和がプール全体の非零に達したら (詰め直しの
 /// 手間と、残して走査し続ける手間が釣り合ったら) まとめて追い出す。伝播専用の行は追い出さない。
+/// `g` (a と組で使う、試作): a を入れる区間と切る区間をノードの数で交互に置き、区間ごとの「ノードの最初の LP の下界の伸びの和 / 手間の和」で
+/// 良い側を続ける (勝ち続ける側の区間を倍々にし、負けた側を時々試し直す。[`Solver::tr_g_obs`])。a で外した分の LP の手間の節約と、
+/// 外したために弱くなる LP の下界を同じ物差しで比べる (neos-911970: 節約が小さく下界が弱る。k16x240b: 節約が大きい)。
+/// `f` (a と組で使う、試作): 外した行がプールから戻された回数 n を行 (プールの鍵) ごとに覚え、n 回戻された行は年齢が 2^n - 1 に届くまで外さない
+/// (neos-911970: a で外した行の 7 割強が戻され、外しては戻すことを繰り返して下界が上がらない。analysis/v031cmp_20261221/neos-911970.md)。
 /// c (b と組で使う): G は木に入ってから経ったラウンドより長くは測れない (打ち切られた観測) ので、G が最後に伸びてから G を超えるラウンドの
 /// あいだ伸びずにいるまで年齢で追い出さない (fuzz_symrestart の種 44: 序盤の小さい G でプールを削ると、プールでの伝播の効き目が下がって切られる。k16x240b.md 6 節)
 pub(super) fn treerows_has(c: char) -> bool {
