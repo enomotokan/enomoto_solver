@@ -6546,6 +6546,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         if !self.tr_removed_keys.is_empty() && self.tr_removed_keys.remove(&self.pool_hash[k]) {
             self.tr_ret[1] += 1;
+            if super::solver::treerows_has('f') {
+                let n = self.tr_back.entry(self.pool_hash[k]).or_insert(0);
+                if *n > 0 {
+                    self.tr_fstats[1] += 1;
+                }
+                *n += 1;
+            }
         }
     }
 
@@ -6589,6 +6596,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return;
         }
         self.sync_cut_age();
+        let fon = super::solver::treerows_has('f') && !self.tr_back.is_empty();
+        let mut fkept = 0u64;
         let mut slack: Vec<(u32, usize)> = Vec::new();
         let (mut ntree, mut act) = (0usize, 0usize);
         {
@@ -6604,6 +6613,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let (_, up) = self.lp.row_bounds(i);
                 if b.row[i] == VarStatus::Basic && a[i] < up - 1e-6 * (1.0 + up.abs()) {
                     if !self.merged_cuts.contains(&id) && !self.prot_aging(id) {
+                        // f: n 回戻された行は年齢 2^n - 1 まで外さない
+                        if fon {
+                            if let Some(&n) = self.tr_back.get(&pool_key(&self.lp.row(i), up)) {
+                                if (self.cut_age[k] as u64) < (1u64 << n.min(31)) - 1 {
+                                    fkept += 1;
+                                    continue;
+                                }
+                            }
+                        }
                         slack.push((self.cut_age[k], k));
                     }
                 } else {
@@ -6611,6 +6629,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
         }
+        self.tr_fstats[0] += fkept;
         let r = (self.tr_ret[1] + 1) as f64 / (self.tr_ret[0] + 2) as f64;
         let cap = (act as f64 * (1.0 + r)).ceil() as usize;
         let st = &mut self.tr_stats;
@@ -6640,6 +6659,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.tr_removed_keys.len() > self.cut_pool.len() {
             let keys = &self.cut_pool_keys;
             self.tr_removed_keys.retain(|h| keys.contains_key(h));
+        }
+        if self.tr_back.len() > self.cut_pool.len() {
+            let keys = &self.cut_pool_keys;
+            self.tr_back.retain(|h, _| keys.contains_key(h));
         }
     }
 

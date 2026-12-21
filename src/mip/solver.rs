@@ -2184,6 +2184,11 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) tr_ret: [u64; 2],
     /// 試作 `ENOMOTO_MIP_TREEROWS` の a: 外した木のカットの行のプールの鍵 ([`super::separation`] の `pool_key`)。戻されたら消す
     pub(super) tr_removed_keys: std::collections::HashSet<u64>,
+    /// 試作 `ENOMOTO_MIP_TREEROWS` の f (a と組で使う): 外した木のカットの行がプールから戻された回数 (プールの鍵ごと)。
+    /// n 回戻された行は、年齢が 2^n - 1 に届くまで a で外さない (外しては戻すことを繰り返す行ほど長く残す)
+    pub(super) tr_back: std::collections::HashMap<u64, u32>,
+    /// 試作 `ENOMOTO_MIP_TREEROWS` の f: [戻された回数があるので外さずにおいた緩んだ行の数 (呼ぶたびに足す), 2 回以上戻された行への戻し]
+    pub(super) tr_fstats: [u64; 2],
     /// 試作 `ENOMOTO_MIP_TREEROWS` の b: プールのカットが使われずにいた後でまた使われた (LP に戻された・伝播で締めた・同じカットがまた作られた)
     /// ときの、使われずにいたプールのラウンドの数の最大 (0 = まだ見ていない)
     pub(super) tr_gmax: u32,
@@ -9853,6 +9858,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         ts2_id0: u64::MAX,
         tr_ret: [0; 2],
         tr_removed_keys: std::collections::HashSet::new(),
+        tr_back: std::collections::HashMap::new(),
+        tr_fstats: [0; 2],
         tr_gmax: 0,
         tr_rounds: 0,
         tr_g_round: 0,
@@ -46252,6 +46259,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     "MIP: TREEROWS (tid {}): a calls {} rows removed {} (returned from the pool {}) cap mean {:.1} max {} tight tree rows mean {:.1} tree rows mean {:.1}; b aged evictions {} ({} cuts, idle limit {}), cap evictions {} ({} cuts), uncapped paths capped {}, used by propagation {}",
                     self.pool_tid, t[0], t[1], self.tr_ret[1], t[2] as f64 / t[0].max(1) as f64, t[3], t[4] as f64 / t[0].max(1) as f64, t[5] as f64 / t[0].max(1) as f64, t[6], t[7], self.tr_gmax, t[8], t[9], t[10], t[11]
                 );
+                if treerows_has('f') {
+                    eprintln!("MIP: TREEROWS f (tid {}): rows kept for their returns {} (per call), returns of rows returned before {}, rows with returns {}", self.pool_tid, self.tr_fstats[0], self.tr_fstats[1], self.tr_back.len());
+                }
             }
             if super::objclq::has('n') && !self.params.submip {
                 let st = &super::objclq::NODE_STATS;
@@ -47805,6 +47815,8 @@ fn ln_mix(h: u64, c: &BoundChange) -> u64 {
 /// プールのカットが使われずにいた後でまた使われた (LP に戻された・伝播で境界を締めた・同じカットがまた作られた) ときの、使われずにいたラウンドの
 /// 数の最大 G を覚え、使われずに G を超えたカットを「もう使われない」とみなす。その走査に費やした非零の和がプール全体の非零に達したら (詰め直しの
 /// 手間と、残して走査し続ける手間が釣り合ったら) まとめて追い出す。伝播専用の行は追い出さない。
+/// `f` (a と組で使う、試作): 外した行がプールから戻された回数 n を行 (プールの鍵) ごとに覚え、n 回戻された行は年齢が 2^n - 1 に届くまで外さない
+/// (neos-911970: a で外した行の 7 割強が戻され、外しては戻すことを繰り返して下界が上がらない。analysis/v031cmp_20261221/neos-911970.md)。
 /// c (b と組で使う): G は木に入ってから経ったラウンドより長くは測れない (打ち切られた観測) ので、G が最後に伸びてから G を超えるラウンドの
 /// あいだ伸びずにいるまで年齢で追い出さない (fuzz_symrestart の種 44: 序盤の小さい G でプールを削ると、プールでの伝播の効き目が下がって切られる。k16x240b.md 6 節)
 pub(super) fn treerows_has(c: char) -> bool {
