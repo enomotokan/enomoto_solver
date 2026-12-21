@@ -165,6 +165,10 @@ HEAD5 の依頼・利用者の決定、analysis/alnsarm_20261213 の 4 節) で 
 (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。ほかの 5 問は一致。別々に戻すと ALNS_ARMS だけ `0` で 5893、
 LCGBANK_FIX の `b` だけで 8765、OBJRAT はこの 6 問の道筋を変えない。`ENOMOTO_MIP_ALNS_ARMS=cdp ENOMOTO_MIP_LCGBANK_FIX=ac` を引数で渡すと
 前の基準と全部一致する。
+2026-12-21 (TREEROWS、利用者の承認・HEAD5 の依頼、analysis/slow_coll_20261219/k16x240b.md 6 節): `ENOMOTO_MIP_TREEROWS` の既定を `abc` に
+した (木のカットの行の上限、プールの上限と年齢)。mik-250-20-75-4 のノード数が 6101 → 7341 に変わった (目的値は同じ。2 回解いて同じ) ので、
+`ref_default.json` を書き直した。ほかの 5 問は一致。木の LP の行を変える形なので、木に入る問題の道筋は変わる。`ENOMOTO_MIP_TREEROWS=0` を
+引数で渡すと前の基準と全部一致する。
 """
 import json, os, subprocess, sys
 from pathlib import Path
