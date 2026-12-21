@@ -948,13 +948,13 @@ pub(crate) fn run_elapsed() -> f64 {
 }
 
 /// 整数の組で畳んだ問題 (元の問題の緩和になりうる) を解いている深さ ([`fold`] が上げ下げする)。0 でない間は、暫定解の値
-/// (畳んだ問題の値で、元の問題の値ではない) を診断 `MIP-INC` ([`trace_inc_on`]) に出さない。畳み込みの終わりに、戻した値を
-/// [`trace_inc_at`] で出し直す (以前は畳んだ値をそのまま出し、neos-3083784-nive の `MIP-INC` の最後が 0 になった)。
+/// (畳んだ問題の値で、元の問題の値ではない) を診断 `MIP-INC` ([`trace_inc_on`]) に出さない。代わりに、受け取った解を元の問題へ戻した値を
+/// [`trace_inc_at`] で出す ([`origchk::capture_begin`])。以前は畳んだ値をそのまま出し、neos-3083784-nive の `MIP-INC` の最後が 0 になった。
 /// [`RUN_STATS`] の記録 (求解の道筋が読む) は今までどおり
 pub(crate) static FOLD_RELAX: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// 診断 `MIP-INC` に、外側の求解の時計の `t` 秒に元の問題の値 `g` (最小化形・定数項込み) の暫定解を見つけたとして出す
-/// ([`FOLD_RELAX`] の間に出さなかった値の出し直し。時刻の順に呼ぶ)
+/// ([`FOLD_RELAX`] の間に、受け取った解を元の問題へ戻した値)
 pub(crate) fn trace_inc_at(t: f64, g: f64) {
     if trace_inc_on() {
         trace_inc(t, g);
