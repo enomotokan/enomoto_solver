@@ -5722,20 +5722,20 @@ fn of_schreier() -> bool {
     env_str!("ENOMOTO_MIP_NO_SYM_OF_SCHREIER").is_none()
 }
 
-/// 試作 `ENOMOTO_MIP_SYM_OF_ORBIT_AUTO` (既定は切、analysis/slow_coll_20261219/neos-1324574.md): orbital fixing の Schreier 生成元の
+/// `ENOMOTO_MIP_SYM_OF_ORBIT_AUTO` (2026-12-21 に既定にした (利用者の承認)、analysis/slow_coll_20261219/neos-1324574.md。`=0`・`off` で前の形): orbital fixing の Schreier 生成元の
 /// 軌道の上限を、決め打ち (`ENOMOTO_T_MIP_SYM_OF_SCHREIER_ORBIT` 256) でなく、置換の長さ `l` (動く列の数) と記憶の枠
 /// `ENOMOTO_T_MIP_SYM_OF_ORBIT_MEM_MB` (既定 256) から決める: max(256, min(l, 枠 / (4 l)))。軌道の写しは点の数 × l × 4 バイト
 /// なので、上限でも写しは枠に収まる。あわせて、控え (`of_stab_memo`) の置換の要素が枠の 4 倍の要素数 (枠のバイト数) を超えたら捨てる。
 /// neos-1324574 (軌道 870、l = 5220) は既定の 256 で固定群が空になり、orbital fixing が 18 ノードでしか働かない。
 /// 戻り値: (軌道の上限, 控えの要素の枠 (切なら `None`))
 ///
-/// 控えの記憶の枠は `ENOMOTO_MIP_SYM_OF_ORBIT_AUTO` が切でも使う (2026-12-20 から既定、`ENOMOTO_MIP_SYM_OF_MEMCAP=0`・`off` で前の形:
+/// 控えの記憶の枠は `ENOMOTO_MIP_SYM_OF_ORBIT_AUTO=0` (切) でも使う (2026-12-20 から既定、`ENOMOTO_MIP_SYM_OF_MEMCAP=0`・`off` で前の形:
 /// 個数の上限 `ENOMOTO_T_MIP_SYM_OF_SCHREIER_MEMO` だけ)。枠は同じ `ENOMOTO_T_MIP_SYM_OF_ORBIT_MEM_MB` (スレッドあたり 256 MB)。
 /// neos-826650 を `ENOMOTO_MIP_NO_RESTART=1` で解くと、個数の上限 (2 万個) の前に控えが 4 スレッドで 11 GB に膨らみ、
 /// memory_limit で止まった (analysis/slow_coll_20261219/neos-826650.md)
 fn of_orbit_cap(l: usize) -> (usize, Option<u64>) {
     let bytes = (tunable!("ENOMOTO_T_MIP_SYM_OF_ORBIT_MEM_MB", 256usize, usize) as u64) << 20;
-    if env_str!("ENOMOTO_MIP_SYM_OF_ORBIT_AUTO").is_none_or(|v| v == "0" || v == "off") {
+    if env_str!("ENOMOTO_MIP_SYM_OF_ORBIT_AUTO").is_some_and(|v| v == "0" || v == "off") {
         let memcap = env_str!("ENOMOTO_MIP_SYM_OF_MEMCAP").is_none_or(|v| v != "0" && v != "off");
         return (tunable!("ENOMOTO_T_MIP_SYM_OF_SCHREIER_ORBIT", 256usize, usize), memcap.then_some(bytes / 4));
     }
@@ -8861,14 +8861,14 @@ fn dependent_equalities(p: &MipProblem, params: &MipParams) -> Option<Vec<bool>>
     c.1.iter().any(|&b| b).then(|| c.1.clone())
 }
 
-/// `ENOMOTO_MIP_DEPDROP` (2026-12-03 から既定 `s`、`0`・`off` で前の形。analysis/nodewarm_20261129 の 12 節・candabl_20261202): 従属な等式 ([`dependent_equalities`]) を MIP の行から消した
+/// `ENOMOTO_MIP_DEPDROP` (2026-12-03 から既定 `s`、2026-12-21 から既定 `sa` (利用者の承認、analysis/slow_coll_20261219/neos-1324574.md。`=s` で前の既定)、`0`・`off` で前の形。analysis/nodewarm_20261129 の 12 節・candabl_20261202): 従属な等式 ([`dependent_equalities`]) を MIP の行から消した
 /// 写しの問題を返す (列は同じなので、写しの解はそのまま `p` の解。消した行はほかの等式の一次結合なので、残りの等式を満たせば成り立つ)。
 /// 値の文字: `p` なら消した行を伝播専用の行 (カットプールに印つきで入れ、LP には入れない。[`DEPDROP_PROP`]) にする。
 /// `c` なら消した行をカットの集約の材料 ([`DEPDROP_AUX`]、多品種フローの網の検出と cut-set の集約) にだけ残す (案イ、13 節)。
 /// それ以外 (`1` など) は消すだけ。サブ MIP ではしない。
 fn depdrop(p: &MipProblem, params: &MipParams) -> Option<MipProblem> {
     static ON: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    let mode = ON.get_or_init(|| env_def!("ENOMOTO_MIP_DEPDROP", "s").map(|v| v.to_string()));
+    let mode = ON.get_or_init(|| env_def!("ENOMOTO_MIP_DEPDROP", "sa").map(|v| v.to_string()));
     let mode = mode.as_ref()?;
     // `s` は前処理の最後 ([`depdrop_struct`]) で消し終えている
     if params.submip || mode.contains('s') {
@@ -8910,10 +8910,11 @@ fn depdrop(p: &MipProblem, params: &MipParams) -> Option<MipProblem> {
     Some(q)
 }
 
-/// `ENOMOTO_MIP_DEPDROP=s` (既定) を使うか (値に `s`。`sa` は対称性の検出の後に消す比べ用、analysis/nodewarm_20261129 の 14 節)
+/// `ENOMOTO_MIP_DEPDROP=s` を使うか (値に `s`。analysis/nodewarm_20261129 の 14 節)。`sa` は対称性の検出の後に消す形で、
+/// 2026-12-21 に既定にした (利用者の承認)、analysis/slow_coll_20261219/neos-1324574.md。`=s` で前の既定 (対称性の検出の前に消す) に戻る
 pub(super) fn depdrop_struct_mode() -> Option<&'static str> {
     static ON: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    ON.get_or_init(|| env_def!("ENOMOTO_MIP_DEPDROP", "s").filter(|v| v.contains('s')).map(|v| v.to_string())).as_deref()
+    ON.get_or_init(|| env_def!("ENOMOTO_MIP_DEPDROP", "sa").filter(|v| v.contains('s')).map(|v| v.to_string())).as_deref()
 }
 
 /// `ENOMOTO_MIP_DEPDROP=s` (2026-12-03 から既定。analysis/nodewarm_20261129 の 14 節): 前処理の最後 (構造の検出 [`super::build_prestruct`] の後、
@@ -46753,7 +46754,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let l = self.of_gens.support_len() as f64;
                 eprintln!(
                     "MIP: orbital fixing memory (ENOMOTO_MIP_SYM_OF_ORBIT_AUTO {}): orbit cap {}, largest orbit built {} (transversal {:.1} MB), stabilizer memo peak {:.1} MB, memo dropped for memory {} times",
-                    env_str!("ENOMOTO_MIP_SYM_OF_ORBIT_AUTO").unwrap_or("off"),
+                    env_str!("ENOMOTO_MIP_SYM_OF_ORBIT_AUTO").unwrap_or("on (default)"),
                     self.of_mem[2],
                     self.of_mem[3],
                     self.of_mem[3] as f64 * l * 4.0 / 1048576.0,
