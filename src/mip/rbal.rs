@@ -8,12 +8,12 @@
 //!   HiGHS は発見法の LP 反復を全体の 5% + 1 万反復までにする (`moreHeuristicsAllowed`) が、割合を決め打ちせず、界に使った手間と
 //!   同じだけ (ski-rental の釣り合い: 発見法の手間が界の手間を越えたら、その先は界の側に回す) を枠にする。
 //!   `h` の間は ROOTCAP の時間の枠 (`ENOMOTO_MIP_ROOTCAP` の `h`) を置かない。
-//! - `c` (②): 根のカットのラウンドごとの「下界の伸び ÷ 手間」を、累計の伸び ÷ 累計の手間 (根の LP の手間を含む) と比べる。平均以上の
-//!   ラウンドは停滞と数えない。平均を下回るラウンドが続き、その手間の和が、それまでに投じた手間の合計 (根の LP とカットの累計) を
-//!   越えたら止める (損益分岐)。累計は再スタートの後のループにも引き継ぐ。
-//!   (最初の版は「直前の平均以上のラウンドの手間」を越えたら止めていたが、逓減するカットを数ラウンドで切り、h80x6320d の根の界が
-//!   6302 → 5946 と弱くなり 32 → 187 秒になった。analysis/roottime_20261221 の 6 節)
-//!   下界がまだ一度も伸びていない間は何もしない (今までの止め方に任せる)。固定が進んだときの再スタートの判断は今のまま。
+//! - `c` (②、2026-12-21 の 3 版): 根のカットのラウンドごとに、閉じたギャップの割合 (伸び ÷ ラウンドの前のギャップ。ギャップは
+//!   打ち切り値 − 下界) と、手間を増やした割合 (ラウンドの手間 ÷ それまでの手間の合計。合計はこのスレッドの始めから、前処理を含む) を比べる。
+//!   閉じた割合が増やした割合以上のラウンドは停滞と数えない (手間を x% 増やすならギャップを x% 以上閉じる、の釣り合い)。下回るラウンドが続き、
+//!   その手間の和が続き始める前の手間の合計を越えたら止める (損益分岐)。暫定解がない間は何もしない (今までの止め方に任せる)。
+//!   1・2 版の「伸び ÷ 手間をカットの累計の平均と比べる」形は、逓減するカットを数ラウンドで切り、根の界を捨てすぎた
+//!   (h80x6320d: 6302 → 5946・6029、32 → 187・108 秒。mc11: 81 → 205 秒。analysis/roottime_20261221 の 6 節)
 use std::cell::Cell;
 
 /// `ENOMOTO_MIP_RBAL` に文字 `c` が入っているか (`1` は全部)
@@ -28,9 +28,6 @@ thread_local! {
     static BOUND_T0: Cell<f64> = const { Cell::new(f64::NAN) };
     /// `h`: 発見法が使った手間の累計 (払い戻しの後)
     static HEUR_W: Cell<f64> = const { Cell::new(0.0) };
-    /// `c`: カットの累計の伸びと手間
-    static CUT_G: Cell<f64> = const { Cell::new(0.0) };
-    static CUT_W: Cell<f64> = const { Cell::new(0.0) };
 }
 
 /// 外側の求解の始め (再スタートの前) で累計を 0 に戻す
@@ -39,8 +36,6 @@ pub(crate) fn reset() {
     // 最初の根の段は、このスレッドの始め (前処理を含む) から数える (根の LP の軽い問題で枠が小さくなりすぎた。h80x6320d・exp-1-500-5-5)
     BOUND_T0.with(|c| c.set(0.0));
     HEUR_W.with(|c| c.set(0.0));
-    CUT_G.with(|c| c.set(0.0));
-    CUT_W.with(|c| c.set(0.0));
 }
 
 /// `h`: 根の LP を始める所で呼ぶ (界の手間の測り始め)
@@ -80,11 +75,11 @@ pub(crate) fn heur_state() -> (f64, f64) {
 /// [`CutBal::record`] の答え
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Cut {
-    /// 下界がまだ伸びていない: 今までの判定に任せる
+    /// 暫定解がなくギャップが測れない: 今までの判定に任せる
     Undecided,
-    /// このラウンドは平均以上: 停滞と数えない
+    /// このラウンドは釣り合う: 停滞と数えない
     Good,
-    /// 平均を下回ったが、損益分岐にはまだ届かない: 今までの判定に任せる
+    /// 釣り合わないが、損益分岐にはまだ届かない: 今までの判定に任せる
     Below,
     /// 損益分岐を越えた: ループを止める
     Stop,
@@ -93,52 +88,47 @@ pub(crate) enum Cut {
 /// `c` の判定の状態 (根のカットのループ 1 回分)
 pub(crate) struct CutBal {
     t_last: f64,
-    /// 平均を下回ったラウンドが始まる前に投じた手間の合計 (根の LP を含む累計)
+    /// よくないラウンドが続き始める前の手間の合計 (このスレッドの始めから)
     invested: f64,
-    /// 直前の平均以上のラウンドの手間 (まだなければ NaN)
-    good_w: f64,
-    /// 平均を下回ったラウンドが続いた手間の和
+    /// よくないラウンドが続いた手間の和
     streak_w: f64,
-    /// ログ用: (このラウンドの伸び ÷ 手間, 平均, 平均を下回った手間の和, それまでに投じた手間)
+    /// ログ用: (閉じたギャップの割合, 手間を増やした割合, よくないラウンドの手間の和, 続き始める前の手間の合計)
     pub(crate) last: (f64, f64, f64, f64),
 }
 
 impl CutBal {
-    /// ループの始め (根の LP の後) で作る。`root_lp_w` はこの段の根の LP の手間 (平均の分母に足す。伸びの起点は根の LP の値)
-    pub(crate) fn new(root_lp_w: f64) -> Self {
-        CUT_W.with(|c| c.set(c.get() + root_lp_w.max(0.0)));
-        CutBal { t_last: crate::ticks::total(), invested: 0.0, good_w: f64::NAN, streak_w: 0.0, last: (f64::NAN, f64::NAN, 0.0, f64::NAN) }
+    /// ループの始め (根の LP の後) で作る
+    pub(crate) fn new() -> Self {
+        CutBal { t_last: crate::ticks::total(), invested: 0.0, streak_w: 0.0, last: (f64::NAN, f64::NAN, 0.0, f64::NAN) }
     }
 
-    /// 1 ラウンドの後に呼ぶ: このラウンドの下界の伸び (最小化形、負なら 0)
-    pub(crate) fn record(&mut self, gain: f64, tiny: f64) -> Cut {
+    /// 1 ラウンドの後に呼ぶ: このラウンドの下界の伸び (最小化形、負なら 0) と、このラウンドの前のギャップ (打ち切り値 − 下界。
+    /// 暫定解がなければ +inf)
+    pub(crate) fn record(&mut self, gain: f64, gap: f64, tiny: f64) -> Cut {
         let t = crate::ticks::total();
         let w = (t - self.t_last).max(1.0);
         self.t_last = t;
-        let g = gain.max(0.0);
-        let (gs, ws) = (CUT_G.with(|c| c.get()), CUT_W.with(|c| c.get()));
-        CUT_G.with(|c| c.set(gs + g));
-        CUT_W.with(|c| c.set(ws + w));
-        let avg = if ws > 0.0 { gs / ws } else { 0.0 };
-        let rate = g / w;
-        let good = g > tiny && rate >= avg;
-        self.last = (rate, avg, self.streak_w, self.good_w);
-        if gs + g <= tiny {
+        // このラウンドの前までの手間の合計 (このスレッドの始めから: 前処理・根の LP・それまでのカット・発見法)
+        let wb = (t - w).max(1.0);
+        if !(gap.is_finite() && gap > tiny) {
             return Cut::Undecided;
         }
-        if good {
-            self.good_w = w;
+        let g = gain.max(0.0);
+        let (rg, rw) = (g / gap, w / wb);
+        self.last = (rg, rw, self.streak_w, self.invested);
+        // 手間を rw の割合で増やして、ギャップを rg の割合で閉じた: rg >= rw なら釣り合う (手間を x% 増やすならギャップを x% 以上閉じる)
+        if g > tiny && rg >= rw {
             self.streak_w = 0.0;
             return Cut::Good;
         }
         if self.streak_w == 0.0 {
-            self.invested = ws;
+            self.invested = wb;
         }
         self.streak_w += w;
         self.last.2 = self.streak_w;
         self.last.3 = self.invested;
-        // 損益分岐: 平均を下回るラウンドに、それまでに投じた手間 (根の LP とカットの累計) と同じだけ払ったら止める
-        if self.good_w.is_finite() && self.streak_w > self.invested {
+        // 損益分岐: よくないラウンドに、それまでの手間の合計と同じだけ払ったら止める
+        if self.streak_w > self.invested {
             Cut::Stop
         } else {
             Cut::Below
