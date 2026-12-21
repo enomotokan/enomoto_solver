@@ -49,7 +49,7 @@ for p in SH:
                 try: res = json.loads(l); break
                 except Exception: pass
         if res is None: res = {"status": "crash", "rc": rc}
-        res.pop("trace", None)
+        # trace (暫定解の履歴 [時刻, 値]) は残す (解探しの分類に使う)
         if solver == "ours":
             log = "\n".join(l for l in errs.splitlines() if KEEP.match(l))
         else:
