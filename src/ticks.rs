@@ -525,6 +525,16 @@ pub fn pop_budget(prev: f64) {
     DEADLINE.with(|d| d.set(prev));
 }
 
+/// このスレッドの手間の期限 (重み付きの合計。期限がなければ無限大)。
+pub fn deadline() -> f64 {
+    DEADLINE.with(|d| d.get())
+}
+
+/// このスレッドの手間の期限を `to` まで上げる (今の期限より遅いときだけ。試作 `ENOMOTO_MIP_SUBOUTER` の、成果が出ている間だけ続ける形)。
+pub fn raise_deadline(to: f64) {
+    DEADLINE.with(|d| d.set(d.get().max(to)));
+}
+
 /// このスレッドに手間の期限があるか。
 pub fn has_budget() -> bool {
     DEADLINE.with(|d| d.get()).is_finite()
