@@ -11,9 +11,15 @@ PROBS = sys.argv[1].split(","); OUT = D / "res.jsonl"; TL = 600
 JOBS = [("highs", 1, 1), ("ours", 1, 1), ("ours", 1, 2), ("ours", 1, 3), ("ours", 4, 1)]
 # 診断の腕 (HEAD5 の参考、2026-12-21): 試作 ENOMOTO_MIP_FJLCG1T=gp (GZRx、analysis/structheur_20261218) を入れた当方 1T 種 1。
 # python3 run.py 問題,... fjlcg で、この腕だけを回す
-ARMS = {"ours": {}, "fjlcg": {"ENOMOTO_MIP_FJLCG1T": "gp"}}
+# 診断の腕 plunge (HEAD5 の依頼、2026-12-21、コードは変えない): 1 回の潜りのノード数の上限と潜りの深さの通算の上限を大きくし、
+# 潜りが葉まで届くかを見る。HGS_PLUNGE_NODES は兄弟へ戻る判断 (solver.rs 21781) にも効くので、HiGHS の形 (潜りは葉まで、100 は兄弟へ戻る判断だけ) とは違う。
+# python3 run.py 問題,... plunge で 1T 種 1〜3 を回す
+ARMS = {"ours": {}, "fjlcg": {"ENOMOTO_MIP_FJLCG1T": "gp"},
+        "plunge": {"ENOMOTO_T_MIP_HGS_PLUNGE_NODES": "10000", "ENOMOTO_T_MIP_PLUNGE_DEPTH_MAX": "10000"}}
 if len(sys.argv) > 2 and sys.argv[2] == "fjlcg":
     JOBS = [("fjlcg", 1, 1)]
+if len(sys.argv) > 2 and sys.argv[2] == "plunge":
+    JOBS = [("plunge", 1, 1), ("plunge", 1, 2), ("plunge", 1, 3)]
 LOGS = D / "logs"; LOGS.mkdir(exist_ok=True)
 done = {(r["problem"], r["solver"], r["threads"], r["seed"]) for r in map(json.loads, open(OUT))} if OUT.exists() else set()
 SRC = subprocess.run(["git", "-C", str(WT), "rev-parse", "--short=9", "HEAD"], capture_output=True, text=True).stdout.strip()
