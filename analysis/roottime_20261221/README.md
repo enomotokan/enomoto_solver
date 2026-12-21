@@ -350,3 +350,9 @@
 - 古い試作を外した後も、ex9・ex10 は大きく縮む。ex10 は前処理の秒が同じで、後の解き方が速い。
 - neos-860300 の根の下界の低下 (8.2) は消えた。ノードは 69 で既定と同じ。
 - nursesched-sprint02 は 11% 遅い。うち前処理が 1.5 秒延びた。
+
+### 8.4 PRBEXT の fuzz・check_default (H7if)
+
+`RBAL_E=ENOMOTO_MIP_PRBEXT=1 RBAL_TAG=px bash analysis/roottime_20261221/run_check.sh`
+- fuzz 1T・4T (`fuzz_px_t1.out`、`fuzz_px_t4.out`): 13 組とも bad 0。refbad 1 は基準側の既知のもの。
+- check_default (`check_default_px.out`): 「全部一致」。
