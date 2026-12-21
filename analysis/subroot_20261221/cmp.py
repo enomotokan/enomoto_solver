@@ -1,5 +1,5 @@
 """試作 ENOMOTO_MIP_SUBROOT (根の sub-MIP の根の処理を本体と同じ強さにする、README.md) を既定と並べる (600 秒・種 1、同じ台で 3 腕を続けて解く)。
-使い方 (リポジトリの根から): python3 analysis/subroot_20261221/cmp.py <組> [秒 (既定 600)] [スレッド数 (既定 1)] [範囲 lo:hi] [出力の接尾辞]
+使い方 (リポジトリの根から): python3 analysis/subroot_20261221/cmp.py <組> [秒 (既定 600)] [スレッド数 (既定 1)] [範囲 lo:hi] [出力の接尾辞] [腕 (既定 def,r,rl)]
 - 組: `gap` (gapsplit で HiGHS が根の sub-MIP で最適値を見つけ、解き切った 27 問)、`slow` (前の SUBOUTER で遅かった 5 問)、`all` (両方の 32 問)、
   `p58` (analysis/cbcimpl_20261029/probs.py の 58 問)。
 - 腕は def (既定)・r (`ENOMOTO_MIP_SUBROOT=r`)・rl (`ENOMOTO_MIP_SUBROOT=rl`)。問題ごとに順を回す。
@@ -27,6 +27,8 @@ LO, HI = (int(v) for v in sys.argv[4].split(":")) if len(sys.argv) > 4 else (0, 
 SUF = sys.argv[5] if len(sys.argv) > 5 else ""
 SEED = 1
 ARMS = {"def": {}, "r": {"ENOMOTO_MIP_SUBROOT": "r"}, "rl": {"ENOMOTO_MIP_SUBROOT": "rl"}}
+if len(sys.argv) > 6:  # 腕を絞る (例: def,r)
+    ARMS = {a: ARMS[a] for a in sys.argv[6].split(",")}
 OUT = D / f"res_{SET}_t{TH}{SUF}.jsonl"
 done = set()
 if OUT.exists():
@@ -39,7 +41,8 @@ for i, p in enumerate(PROBS):
     if i < LO or i >= HI:
         continue
     names = list(ARMS)
-    order = names[i % 3:] + names[:i % 3]
+    k = i % len(names)
+    order = names[k:] + names[:k]
     mps = rb.fetch(p, WT / ".miplib_cache")
     for a in order:
         if (p, a) in done:
