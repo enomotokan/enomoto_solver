@@ -2481,7 +2481,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             .then(|| super::sepalloc::StopRule::new(first_obj, self.root_lp_ticks))
             .flatten();
         // 試作 `ENOMOTO_MIP_RBAL` の `c` ([`super::rbal::CutBal`]): 外側の主の根だけ
-        let mut rbal_cut = (super::rbal::on('c') && !self.params.submip && self.snap.is_none() && self.sep.cut_cont.is_none()).then(super::rbal::CutBal::new);
+        let mut rbal_cut = (super::rbal::on('c') && !self.params.submip && self.snap.is_none() && self.sep.cut_cont.is_none()).then(|| super::rbal::CutBal::new(self.root_lp_ticks));
         let mut sa_continue = false;
         if cs_gap.is_some() && self.params.restarts == 0 && self.snap.is_none() && self.sep.cut_cont.is_none() && first_obj.is_finite() {
             CUTSTALL_BASE.store((first_obj + p.offset).to_bits(), std::sync::atomic::Ordering::Relaxed);
@@ -5810,7 +5810,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     Some(super::rbal::Cut::Stop) => {
                         if self.params.verbose {
                             let (r, a, sw, gw) = rbal_cut.as_ref().map_or((0.0, 0.0, 0.0, 0.0), |b| b.last);
-                            eprintln!("MIP: cut round {round}: RBAL c: rate {r:.3e} < average {a:.3e}, below-average work {sw:.3e} > last good round {gw:.3e}; stop (obj {:.10e})", obj + p.offset);
+                            eprintln!("MIP: cut round {round}: RBAL c: rate {r:.3e} < average {a:.3e}, below-average work {sw:.3e} > invested {gw:.3e}; stop (obj {:.10e})", obj + p.offset);
                         }
                         cutstop = "rbal_stop";
                         break;

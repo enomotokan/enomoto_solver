@@ -51,6 +51,48 @@ fn chains() -> &'static Mutex<HashMap<u64, Vec<Link>>> {
 /// [4] 写しが確かでなく確かめなかった解, [5] 確かめにかかった時間 (ナノ秒)
 pub(crate) static STATS: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
 
+/// 畳み込みの安全網の控え ([`capture_begin`]): 外側の問題の大きさ (列, 行) と、受け取った暫定解を外側の問題の点に戻したもの (秒, 点)
+struct Capture {
+    n: usize,
+    m: usize,
+    sols: Vec<(f64, Vec<f64>)>,
+}
+static CAPTURE: Mutex<Option<Capture>> = Mutex::new(None);
+/// 控える解の数の上限 (古いものから捨てる)
+const CAPTURE_MAX: usize = 256;
+
+/// 畳み込み (`super::fold`) の安全網の控えを始める: これから外側の問題 `q` を解く求解が暫定解として受け取る解を、
+/// [`check`] が `q` の点に戻したときに控える (`q` と大きさの合う点だけ)。整数の組で畳んだ問題は元の問題の緩和になりうるので、
+/// 最後の暫定解を戻すと値が悪くなることがある。途中の解も戻せるようにする (neos-3083784-nive、analysis/slow_coll_20261219/neos-3083784-nive.md)。
+/// 戻り値を [`capture_end`] に渡すと控えを受け取り、前の控え (入れ子) を戻す
+pub(crate) fn capture_begin(q: &MipProblem) -> CaptureToken {
+    let prev = CAPTURE.lock().unwrap().replace(Capture { n: q.n, m: q.m, sols: Vec::new() });
+    CaptureToken(prev)
+}
+
+/// [`capture_begin`] の戻り値 (前の控え)
+pub(crate) struct CaptureToken(Option<Capture>);
+
+/// 控えを終えて、控えた (秒, 点) を受け取った順に返す
+pub(crate) fn capture_end(tok: CaptureToken) -> Vec<(f64, Vec<f64>)> {
+    let mut g = CAPTURE.lock().unwrap();
+    let cur = std::mem::replace(&mut *g, tok.0);
+    cur.map(|c| c.sols).unwrap_or_default()
+}
+
+/// 元の問題の点 `xo` (問題 `op`) を控える (控えていなければ・大きさが合わなければ何もしない)
+fn capture_push(op: &MipProblem, xo: &[f64]) {
+    let mut g = CAPTURE.lock().unwrap();
+    if let Some(c) = g.as_mut() {
+        if c.n == op.n && c.m == op.m && xo.len() == op.n {
+            if c.sols.len() >= CAPTURE_MAX {
+                c.sols.remove(0);
+            }
+            c.sols.push((super::run_elapsed(), xo.to_vec()));
+        }
+    }
+}
+
 pub(crate) fn on() -> bool {
     tunable!("ENOMOTO_T_MIP_ORIGCHK", 1usize, usize) != 0
 }
@@ -213,6 +255,7 @@ fn check_inner(id: u64, tp: &MipProblem, x: &[f64], z: f64) -> Check {
         STATS[4].fetch_add(1, Ordering::Relaxed);
         return Check::Ok;
     };
+    capture_push(&op, &xo);
     let zo = op.objective(&xo);
     // 写しの確かめ: 元の問題での目的値が木の問題の値と丸めの内で合わなければ、写しが確かでないとみて確かめない
     let mag = op.offset.abs() + (0..op.n).map(|j| (op.cost[j] * xo[j]).abs()).sum::<f64>();
