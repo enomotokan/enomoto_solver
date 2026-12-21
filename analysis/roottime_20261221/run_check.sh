@@ -1,9 +1,9 @@
 #!/bin/bash
-# ENOMOTO_MIP_RBAL=1 の確かめ: check_default (既定・RBAL=1)、fuzz 一式 1T・4T (RBAL=1)。
+# ENOMOTO_MIP_RBAL=c (4 版) の確かめ: check_default (既定・RBAL=c)、fuzz 一式 1T・4T (RBAL=c)。腕は RBAL_E で変えられる。
 # リポジトリの根から: bash analysis/roottime_20261221/run_check.sh。結果まで出た段は飛ばす。1 本ずつ (並べない)。
 cd "$(dirname "$0")/../.."
 D=analysis/roottime_20261221
-E="ENOMOTO_MIP_RBAL=1"
+E="${RBAL_E:-ENOMOTO_MIP_RBAL=c}"
 export OPENBLAS_NUM_THREADS=1
 for a in def rb; do
   O=$D/check_default_$a.out
