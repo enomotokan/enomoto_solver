@@ -52,6 +52,102 @@ fn max_row_edges() -> usize {
     tunable!("ENOMOTO_T_MIP_CLQ_MAX_ROW_EDGES", MAX_ROW_EDGES, usize)
 }
 
+/// 診断 `ENOMOTO_MIP_DEBUG_CLQTAB_CHECK` ([`CliqueGraph::build_impl`]): クリーク `chk` の組 (短いクリークは全部、長いものは無作為に `pairs` 組) を、
+/// 元の行から検算する。2 文字の両方が真 (文字 2j は x_j = 1、2j + 1 は x_j = 0) で、ほかの列を行の活動が最も小さくなる値に置いたとき、
+/// 両方の文字の列を含むどれかの行のどちらかの側を破れば衝突。結果を `CLQTAB-CHECK` の行で標準エラーに出す (誤りは最初の 5 組を詳しく)
+#[allow(clippy::too_many_arguments)]
+fn check_cliques(n: usize, rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], lo: &[f64], up: &[f64], chk: &[(bool, Vec<u32>)], pairs: usize) {
+    let mut col: Vec<Vec<(usize, f64)>> = vec![Vec::new(); n];
+    for (i, r) in rows.iter().enumerate() {
+        for &(j, a) in r {
+            col[j].push((i, a));
+        }
+    }
+    // 行 i の活動の最小 (符号 sg で `sg * row <= sg * 右辺` の形)。無限なら None
+    let minact = |i: usize, sg: f64| -> Option<f64> {
+        let mut m = 0.0;
+        for &(j, a0) in &rows[i] {
+            let a = sg * a0;
+            let v = if a > 0.0 { a * lo[j] } else { a * up[j] };
+            if !v.is_finite() {
+                return None;
+            }
+            m += v;
+        }
+        Some(m)
+    };
+    let conflict = |u: u32, v: u32| -> bool {
+        let (ju, jv) = ((u / 2) as usize, (v / 2) as usize);
+        let (xu, xv) = (if u % 2 == 0 { 1.0 } else { 0.0 }, if v % 2 == 0 { 1.0 } else { 0.0 });
+        for &(i, au) in &col[ju] {
+            let Some(&(_, av)) = col[jv].iter().find(|t| t.0 == i) else { continue };
+            for (sg, b) in [(1.0, row_up[i]), (-1.0, -row_lo[i])] {
+                if !b.is_finite() {
+                    continue;
+                }
+                let Some(m) = minact(i, sg) else { continue };
+                let (a, c) = (sg * au, sg * av);
+                let mu = if a > 0.0 { a * lo[ju] } else { a * up[ju] };
+                let mv = if c > 0.0 { c * lo[jv] } else { c * up[jv] };
+                let act = m - mu - mv + a * xu + c * xv;
+                if act > b + 1e-9 * (1.0 + b.abs()) {
+                    return true;
+                }
+            }
+        }
+        false
+    };
+    let mut rng = 0x2545f4914f6cdd1du64;
+    let mut next = |m: usize| -> usize {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        (rng % m as u64) as usize
+    };
+    let (mut np, mut bad) = ([0usize; 2], [0usize; 2]);
+    let mut shown = 0;
+    for (compat, l) in chk {
+        let k = l.len();
+        let mut todo: Vec<(usize, usize)> = Vec::new();
+        if k * (k - 1) / 2 <= pairs {
+            for a in 0..k {
+                for b in a + 1..k {
+                    todo.push((a, b));
+                }
+            }
+        } else {
+            for _ in 0..pairs {
+                let a = next(k);
+                let b = next(k - 1);
+                todo.push((a, if b >= a { b + 1 } else { b }));
+            }
+        }
+        for (a, b) in todo {
+            let (u, v) = (l[a], l[b]);
+            if u / 2 == v / 2 {
+                continue;
+            }
+            np[*compat as usize] += 1;
+            if !conflict(u, v) {
+                bad[*compat as usize] += 1;
+                if shown < 5 {
+                    shown += 1;
+                    eprintln!("CLQTAB-CHECK bad pair {u} {v} in a clique of {k} literals (compat {compat})");
+                }
+            }
+        }
+    }
+    eprintln!(
+        "CLQTAB-CHECK cliques {} (over the row caps {}) pairs over-cap {} bad {} / within-cap {} bad {}",
+        chk.len(),
+        chk.iter().filter(|c| !c.0).count(),
+        np[0],
+        bad[0],
+        np[1],
+        bad[1]
+    );
+}
+
 impl CliqueGraph {
     /// 行 `row_lo <= sum a_j x_j <= row_up` から作る。`binary[j]` は 2 値列か、`lo`/`up` は列の境界 (大域的)。
     pub fn build(n: usize, rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], binary: &[bool], lo: &[f64], up: &[f64]) -> Self {
@@ -100,6 +196,28 @@ impl CliqueGraph {
         let mut crows: Vec<Vec<u32>> = Vec::new();
         // `ENOMOTO_MIP_CLQTAB`: 文字の並びをクリークとして持つ (同じ列の文字は 1 つだけ残す。3 文字以上は表、2 文字は組)
         let mut ccompat: Vec<bool> = Vec::new();
+        // 診断 `ENOMOTO_MIP_DEBUG_CLQTAB_CHECK=<組の数>` ([`check_cliques`]): 表のクリークを無作為に (上限を越える行から 2000 本、内側から 200 本)
+        // 取っておき、作った後に元の行から組ごとに衝突を検算する (クリークの取り出しと別の書き方で)
+        let chk_pairs: usize = if tab { env_str!("ENOMOTO_MIP_DEBUG_CLQTAB_CHECK").and_then(|v| v.parse().ok()).unwrap_or(0) } else { 0 };
+        let mut chk: Vec<(bool, Vec<u32>)> = Vec::new();
+        let (mut chk_seen, mut chk_rng) = ([0u64; 2], 0x9e3779b97f4a7c15u64);
+        let mut chk_take = |compat: bool, l: &Vec<u32>, chk: &mut Vec<(bool, Vec<u32>)>| {
+            let cap = if compat { 200 } else { 2000 };
+            let ci = compat as usize;
+            chk_seen[ci] += 1;
+            let have: Vec<usize> = chk.iter().enumerate().filter(|(_, c)| c.0 == compat).map(|(i, _)| i).collect();
+            if have.len() < cap {
+                chk.push((compat, l.clone()));
+            } else {
+                chk_rng ^= chk_rng << 13;
+                chk_rng ^= chk_rng >> 7;
+                chk_rng ^= chk_rng << 17;
+                let r = (chk_rng % chk_seen[ci]) as usize;
+                if r < cap {
+                    chk[have[r]] = (compat, l.clone());
+                }
+            }
+        };
         fn push_clique(l: &mut Vec<u32>, compat: bool, crows: &mut Vec<Vec<u32>>, ccompat: &mut Vec<bool>, ins: &mut dyn FnMut(u32, u32)) {
             l.sort_unstable();
             l.dedup_by(|a, b| *a / 2 == *b / 2);
@@ -170,6 +288,9 @@ impl CliqueGraph {
                         c += 1;
                     }
                     let mut l: Vec<u32> = lits[..c].iter().map(|t| t.1).collect();
+                    if chk_pairs > 0 {
+                        chk_take(compat, &l, &mut chk);
+                    }
                     push_clique(&mut l, compat, &mut crows, &mut ccompat, &mut ins);
                     // 残りの文字 v ごとに、v と衝突する先頭の部分 (増分の大きい順の前から、c を越えない) と v のクリーク
                     for t in &lits[c..] {
@@ -179,6 +300,9 @@ impl CliqueGraph {
                         }
                         let mut l: Vec<u32> = lits[..p].iter().map(|u| u.1).collect();
                         l.push(t.1);
+                        if chk_pairs > 0 {
+                            chk_take(compat, &l, &mut chk);
+                        }
                         push_clique(&mut l, compat, &mut crows, &mut ccompat, &mut ins);
                     }
                     continue;
@@ -241,6 +365,9 @@ impl CliqueGraph {
             for &u in l {
                 lit_crows[u as usize].push(r as u32);
             }
+        }
+        if chk_pairs > 0 {
+            check_cliques(n, rows, row_lo, row_up, lo, up, &chk, chk_pairs);
         }
         let exp = if tab { (0..adj.len()).map(|_| std::sync::OnceLock::new()).collect() } else { Vec::new() };
         Some(CliqueGraph { adj, crows, lit_crows, tab, exp, ccompat })
