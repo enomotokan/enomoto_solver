@@ -15033,6 +15033,25 @@ fn enum_row_key(prob: &MipProblem, dom: &domain::Domain, i: usize) -> u64 {
     h.finish()
 }
 
+/// 試作 `ENOMOTO_MIP_PRBGAIN` (既定は切、analysis/roottime_20261221 の 8 節): PRELCG `P` の列の探りと列挙の手間の上限を、得で延ばす。
+/// 最後に得 (固定・締め・同値な組) が出た時点の手間を w_g として、上限を max(今の上限, 2 w_g) にする (損益分岐: 得のない手間が、
+/// 得の出るまでに使った手間を越えたら止める。決め打ちの上限は置かない)。得が出るたびに w_g が進むので、得の分だけ予算が延びる。
+/// 得の出ない問題は今の上限のまま止まる。ex9・ex10 は上限で 1 巡 2000 行中 100 行ほどで止まり、同値な組の置き換えが効く前に終わっていた
+pub(crate) fn prbgain_on() -> bool {
+    env_str!("ENOMOTO_MIP_PRBGAIN").is_some_and(|v| v != "0" && v != "off")
+}
+
+thread_local! {
+    /// [`prbgain_on`]: [`enumerate_rows`] で最後に得が出た時点の手間 ([`ENUM_PCAP`] の物差し)。列の探りの上限に引き継ぐ
+    pub(super) static ENUM_LAST_GAIN_PW: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+}
+
+/// [`ENUM_PCAP`] の物差しでの今の手間
+fn enum_pcap_pw(pc: &([f64; 3], (u64, u64, u64), f64), dom: &domain::Domain, sel: u64) -> f64 {
+    let (w, s, _) = pc;
+    w[0] * (dom.debug_work().saturating_sub(s.0) + sel) as f64 + w[1] * domain::act_work().saturating_sub(s.1) as f64 + w[2] * domain::chg_count().saturating_sub(s.2) as f64
+}
+
 /// [`ENUM_PCAP`] の上限を越えたか (`sel` は行の重なりの比べで見た列の延べ本数。行の走査の重み w0 で数える)
 fn enum_pcap_over(pc: &([f64; 3], (u64, u64, u64), f64), dom: &domain::Domain, sel: u64) -> bool {
     let (w, s, lim) = pc;
@@ -15428,7 +15447,13 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
             break;
         }
         if let Some(pc) = pcap.as_ref() {
-            if done > 0 && done % 16 == 0 && enum_pcap_over(pc, dom, sel_work) {
+            // `ENOMOTO_MIP_PRBGAIN` ([`prbgain_on`]): 上限を max(上限, 2 × 最後に得が出た時点の手間) にする
+            let over = if prbgain_on() {
+                enum_pcap_pw(pc, dom, sel_work) > pc.2.max(2.0 * ENUM_LAST_GAIN_PW.with(|c| c.get()))
+            } else {
+                enum_pcap_over(pc, dom, sel_work)
+            };
+            if done > 0 && done % 16 == 0 && over {
                 if env_str!("ENOMOTO_MIP_LOG").is_some() {
                     eprintln!("MIP: PRBENUM b: stopped the enumeration at the probing work cap after {done} of {} rows: gain {gain_k}", keep.len());
                 }
@@ -15497,6 +15522,13 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
                         gain_k += 1;
                     }
                 }
+            }
+        }
+        // `ENOMOTO_MIP_PRBGAIN`: この行で得 (締め・同値な組) が出たら、その時点の手間を覚える
+        if found > 0 && prbgain_on() {
+            if let Some(pc) = pcap.as_ref() {
+                let pw = enum_pcap_pw(pc, dom, sel_work);
+                ENUM_LAST_GAIN_PW.with(|c| c.set(pw));
             }
         }
         // どの解にも現れない文字の組 (x_a = va かつ x_b = vb) は衝突の組 (HiGHS は列挙で行がクリークになると分かればクリーク表に入れる)。
