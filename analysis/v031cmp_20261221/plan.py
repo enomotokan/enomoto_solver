@@ -1,7 +1,8 @@
 """v031cmp の分担表 shards.json を作る。リポジトリの根から: python3 analysis/v031cmp_20261221/plan.py [coll の選び方 A|B|C]
 - P58 (analysis/rowsymh_20261210/p58.txt): 1T・4T それぞれ前半 [0:29]・後半 [29:58]。分担 p58_t1_a・p58_t1_b・p58_t4_a・p58_t4_b。
 - coll2017 (analysis/coll2017_20261219 の結果、0.3.0 相当の既定 def・HiGHS 1.16.1・0.2.1 の 600 秒・種 1) から、スレッド数ごとに選ぶ。
-  分担 coll_t1・coll_t4。選び方 (引数。省けば coll の分担は作らない):
+  分担は coll_t1_0〜2・coll_t4_0〜2 (スレッドごとに 3 台。見積り (def の時間、解けなければ 600 秒) が近くなるように、
+  重い問題から順に、いちばん軽い分担へ入れる)。選び方 (引数。省けば coll の分担は作らない):
   - A: def が解けない (最適・実行不能の確定でない) ∪ HiGHS が def より速い。
   - B: def が解けず HiGHS か 0.2.1 は解けた ∪ HiGHS が (秒+10) で def の 1.5 倍以上速い。
   - C: def が解けない ∪ HiGHS が (秒+10) で def の 1.5 倍以上速い。
@@ -31,7 +32,12 @@ if rule:
         fast15 = {p for p in fast if (summ.t(d(p)) + 10) / (summ.t(h(p)) + 10) >= 1.5}
         s = {"A": uns | fast, "B": {p for p in uns if summ.solved(h(p)) or summ.solved(v(p))} | fast15, "C": uns | fast15}[rule]
         sel[th] = sorted(s)
-        shards[f"coll_t{th}"] = rows(sel[th], th)
+        load, parts = [0.0] * 3, [[], [], []]
+        for p in sorted(s, key=lambda p: (-summ.t(d(p)), p)):
+            i = load.index(min(load)); parts[i].append(p); load[i] += summ.t(d(p)) * 2 / 3600
+        for i in range(3):
+            shards[f"coll_t{th}_{i}"] = rows(sorted(parts[i]), th)
+            print(f"  coll_t{th}_{i}: {len(parts[i])} 問、見積り {load[i]:.1f} 時間")
         est = sum(summ.t(d(p)) for p in s) * 2 / 3600
         print(f"coll t{th}: 選び方 {rule} で {len(s)} 問、見積り {est:.1f} 時間 (0.3.0 相当の時間 × 2 腕)")
 for k, v in shards.items():
