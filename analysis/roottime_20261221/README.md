@@ -286,3 +286,10 @@
   - ほかの 8 問は ±4% で、前処理が重くなるだけの損は出ていない。
   - neos-860300 は前処理が 6.3 → 2.4 秒に縮んだが、全体は同じ。
 - 残る差: 1 巡目が重い (ex9 で 27 秒、HiGHS は前処理の全体で 3.4 秒)。1 行の列挙・プロービングの手間は、HEAD5 の指示で後に回す。
+
+### 8.1 fuzz・check_default (H7if、60f0704ab)
+
+`RBAL_E=ENOMOTO_MIP_PRBGAIN=1 RBAL_TAG=pg bash analysis/roottime_20261221/run_check.sh`
+- fuzz 1T・4T (`fuzz_pg_t1.out`、`fuzz_pg_t4.out`): 13 組とも bad 0。
+  - refbad 1 は基準側の既知のもので、RBAL c の回と同じ。
+- check_default (`check_default_pg.out`): 「全部一致」。PRBGAIN を入れても、基準の道筋は変わらない (この組の問題では列挙・プロービングの上限に届かない)。
