@@ -4683,9 +4683,10 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             if env_str!("ENOMOTO_MIP_SYMPRE0_DIAG").is_some() && !params.submip && params.restarts == 0 && !early_sol {
                 sympre0::diag(&prob, "after");
             }
-            // `ENOMOTO_MIP_DEPDROP=s` (2026-12-03 から既定、analysis/nodewarm_20261129 の 14 節): 対称性の検出の前に、消す前の行から構造
+            // `ENOMOTO_MIP_DEPDROP=s` (2026-12-03 から 2026-12-20 まで既定、analysis/nodewarm_20261129 の 14 節。今の既定は `sa`): 対称性の検出の前に、消す前の行から構造
             // (多品種フローの網) を探し、従属な等式を消す ([`solver::depdrop_struct`])。順は ROWCLEAN → 構造の検出 → 従属な等式を消す →
-            // 対称性の検出 (利用者の判断: nu25-pr12 では消した後の検出で生成元 13 個、消す前は 1 個)。`sa` は比べ用で、対称性の検出の後に消す
+            // 対称性の検出 (利用者の判断: nu25-pr12 では消した後の検出で生成元 13 個、消す前は 1 個)。`sa` (2026-12-21 から既定) は対称性の検出の後に消す (nu25-pr12 の生成元は 1 個に戻るが、P58 の時間は変わらない。
+            // DEPDROP が群を壊して解けなかった neos-1324574・neos-1330346 が解ける。analysis/slow_coll_20261219/neos-1324574.md)
             let dds = solver::depdrop_struct_mode().filter(|_| !early_sol && !params.submip);
             // 前処理の最後に作り、全スレッドで共有する構造 ([`problem::PreStruct`]、[`build_prestruct`])。ROWCLEAN の後・対称性の検出の前に、
             // 対称性の行を足す前の行から作る ([`add_symmetry_rows`] は引き継ぐ)。サブ MIP は通らない
@@ -4773,7 +4774,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             if !params.submip && params.restarts > 0 && !sym_restart {
                 sym_of_reverify(&prob, &params);
             }
-            // 試作 `ENOMOTO_MIP_DEPDROP=sa` (比べ用): 対称性の検出の後に消す (対称性の生成元は列の置換なので、含意される行を消しても使える)
+            // `ENOMOTO_MIP_DEPDROP=sa` (2026-12-21 に既定にした (利用者の承認)、analysis/slow_coll_20261219/neos-1324574.md。`=s` で前の既定): 対称性の検出の後に消す (対称性の生成元は列の置換なので、含意される行を消しても使える)
             let prob = if dds.is_some_and(|m| m.contains('a')) { solver::depdrop_struct(prob, &params) } else { prob };
             // 試作 `ENOMOTO_MIP_FINCLEAN` (既定は切、[`finclean`]): 対称性の行・同値の行などを足した後に、伝播・固定列の畳み出し・冗長な行の削除・
             // 係数の締めをまとめてかけ直す (初回・再スタートの後・成分の子の求解。サブ MIP では使わない)
@@ -6608,6 +6609,11 @@ fn sym_amo_fix(sym: Option<symmetry::Symmetry>, mut prob: MipProblem, verbose: b
     (symmetry::Symmetry::from_generators(n, gens), prob)
 }
 
+/// 試作 `ENOMOTO_MIP_SYM_UNION` (既定は切): 対称性の検出を、従属な等式を消す前と消した後の両方で行い、生成元を合わせる ([`add_symmetry_rows`])
+fn sym_union() -> bool {
+    env_str!("ENOMOTO_MIP_SYM_UNION").is_some_and(|v| v != "0" && v != "off")
+}
+
 fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<crate::presolve::PostsolveStep>, restart: bool) -> MipProblem {
     let verbose = params.verbose;
     let _pt = pretime::guard("sym");
@@ -6656,7 +6662,6 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
     // 向きが行ごとにばらばらで (fastxgemm-n2r6s0t2 では -2 <= -a-b-c+d <= 2 が 1151 本、-2 <= -a+b+c+d <= 2 が 385 本)、
     // 行を -1 倍して写す対称性が見えない (生成元 1 個、HiGHS は 39 個)
     let symnorm = env_def!("ENOMOTO_MIP_HO3_SYMNORM", "1").is_some();
-    let (mut sym_caps, mut sym_time) = ((work_cap, log_cap), time_cap);
     // `ENOMOTO_MIP_SYMSIGN` (2026-11-06 から既定、`=0` で止める。analysis/symsign_20261106.md・symsign_default_20261106.md): 同点の行
     // (-1 倍しても形が同じ行) を -1 倍でも写せるようにする写し ([`symmetry::detection_copy`]。向きのそろえも含む)。
     // `ENOMOTO_MIP_SYMSCALE` (試作、既定では使わない): 行を正の倍率でそろえる。
@@ -6668,6 +6673,9 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
     // 試作 `ENOMOTO_MIP_PRESOLVE_DEPEQ` の `y` ([`solver::depeq_sym_view`]): 検出に渡す問題だけ、従属な等式を除いた写しにする
     let view = solver::depeq_sym_view(&prob, params);
     let det: &MipProblem = view.as_ref().unwrap_or(&prob);
+    // 検出に渡す写し (向きのそろえなど) と、その写しに合わせた手間・時間の上限。試作 `ENOMOTO_MIP_SYM_UNION` の 2 回目の検出も同じ形で作る
+    let mk_normed = |det: &MipProblem| -> (Option<MipProblem>, (u64, u64), f64) {
+    let (mut sym_caps, mut sym_time) = ((work_cap, log_cap), time_cap);
     let normed = if symsign || symscale || symzero {
         let (q, [flipped, scaled, ties]) = symmetry::detection_copy(det, symscale, symsign);
         // 同点の行を二重にした分だけ確かめ ([`symmetry::detect`] の verify) の手間が増え、手間の上限に早く届いて試す組が減る
@@ -6723,6 +6731,9 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
     } else {
         None
     };
+    (normed, sym_caps, sym_time)
+    };
+    let (normed, sym_caps, sym_time) = mk_normed(det);
     symmetry::prof_mark("detection_copy", t0.elapsed().as_secs_f64());
     // 試作 `ENOMOTO_MIP_PRELCG` の `F` ([`prelcg::front_seed`]): 主の求解の最初の検出では、前処理の一番前の検出の生成元 (`C` なら列の色も) を引き継ぐ
     let mut seed = (!in_sub && !restart && outer_first(&params)).then(prelcg::front_seed).flatten();
@@ -6749,6 +6760,47 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
             (sym, w)
         }
         None => sympre::detect(normed.as_ref().unwrap_or(det), sym_time, tunable!("ENOMOTO_T_MIP_SYM_TRIES", 2000usize, usize), sym_caps.0, sym_caps.1, &twins, verbose),
+    };
+    // 試作 `ENOMOTO_MIP_SYM_UNION` (既定は切、analysis/slow_coll_20261219/neos-1324574.md の続き): 従属な等式を消した写し
+    // ([`solver::depdrop_sym_view`]) でもう 1 回検出し、両方の生成元を合わせた群を使う ([`symmetry::union_generators`])。
+    // `ENOMOTO_MIP_DEPDROP=sa` (既定) は消す前の問題で検出し、前の既定 `s` は消した後の問題で検出していた。どちらでしか見つからない
+    // 対称性もある (neos-1324574 は消す前で 8 生成元・軌道 870、消した後は軌道 2。nu25-pr12 は消す前 1 個、消した後 13 個)。
+    // 消した行は残りの等式の一次結合なので実行可能集合は同じで、列の番号も同じ。2 回目も 1 回目と同じ形の写し・同じ上限で検出する。
+    // 最初の検出 (主の求解の 1 回目) だけ。再スタート・サブ MIP・成分の子では使わない
+    let (sym, sym_work) = if sym_union() && !in_sub && !restart && !compsplit::in_child() {
+        match solver::depdrop_sym_view(&prob, params) {
+            Some(v2) => {
+                let t2 = std::time::Instant::now();
+                let (normed2, caps2, time2) = mk_normed(&v2);
+                let (sym2, w2) = sympre::detect(normed2.as_ref().unwrap_or(&v2), time2, tunable!("ENOMOTO_T_MIP_SYM_TRIES", 2000usize, usize), caps2.0, caps2.1, &twins, verbose);
+                drop(normed2);
+                let g1: Vec<Vec<usize>> = sym.map(|s| s.generators).unwrap_or_default();
+                let g2: Vec<Vec<usize>> = sym2.map(|s| s.generators).unwrap_or_default();
+                let (n1, n2) = (g1.len(), g2.len());
+                // 冗長の確かめは 2 回目の検出と同じ時間の上限、記憶は orbital fixing の軌道の枠 (`ENOMOTO_T_MIP_SYM_OF_ORBIT_MEM_MB`)、
+                // 固定群の生成元の数は orbital fixing と同じ上限 (`ENOMOTO_T_MIP_SYM_OF_SCHREIER_GENS`) で打ち切る (打ち切ったら落とさずに足す)
+                let mem = (tunable!("ENOMOTO_T_MIP_SYM_OF_ORBIT_MEM_MB", 256usize, usize) as u64) << 18;
+                let (gens, st) = symmetry::union_generators(g1, &g2, std::time::Instant::now() + std::time::Duration::from_secs_f64(time2.min(1e6)), mem, tunable!("ENOMOTO_T_MIP_SYM_OF_SCHREIER_GENS", 64usize, usize));
+                let merged = symmetry::Symmetry::from_generators(prob.n, gens);
+                if verbose {
+                    eprintln!(
+                        "MIP: symmetry: SYM_UNION: {n1} generators before dropping, {n2} after dropping {} dependent equations; added {}, dropped {} identical, {} redundant, {} added unchecked -> {} generators, {} orbits ({:.2}s)",
+                        prob.m - v2.m,
+                        st[0],
+                        st[1],
+                        st[2],
+                        st[3],
+                        merged.as_ref().map_or(0, |s| s.generators.len()),
+                        merged.as_ref().map_or(0, |s| s.num_orbits),
+                        t2.elapsed().as_secs_f64()
+                    );
+                }
+                (merged, sym_work + w2)
+            }
+            None => (sym, sym_work),
+        }
+    } else {
+        (sym, sym_work)
     };
     // 診断用 (`ENOMOTO_MIP_DEBUG_DUMP_SYMGRAPH=ファイル`、analysis/sassy_20261110.md): 最初の検出に渡した問題と生成元を書き出す
     if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_DUMP_SYMGRAPH").filter(|_| !in_sub && !restart) {
