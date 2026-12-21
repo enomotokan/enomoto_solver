@@ -1,0 +1,93 @@
+== t1 (analysis/slow_coll_20261219/treerows/res_p58abc_s0.jsonl) 58 問、既定 と abc
+  def: {'optimal': 49, 'time_limit': 9} sgm10 33.0
+  abc: {'optimal': 49, 'time_limit': 9} sgm10 33.0
+  両方最適 49 目的値ずれ []
+  速さ (両方最適、10 秒超): 腕/def 比 <0.8: 1  >1.25: 2
+   30n20b8                def opti  224.5 界 302 / abc opti  245.7 界 302 比 1.09
+   assign1-5-8            def time  600.0 界 200 / abc time  600.0 界 201 
+   binkar10_1             def opti   12.0 界 6742.2 / abc opti   15.5 界 6742.2 比 1.29
+   blp-ar98               def time  600.0 界 6164.82 / abc time  600.0 界 6161.76 
+   bppc4-08               def time  600.0 界 52 / abc time  600.0 界 52 
+   cvs16r128-89           def time  600.0 界 -117 / abc time  600.0 界 -116 
+   eil33-2                def opti   61.9 界 934.008 / abc opti   67.2 界 934.008 比 1.09
+   gen-ip002              def time  600.0 界 -4816.68 / abc time  600.0 界 -4815.81 
+   gen-ip054              def time  600.0 界 6789.2 / abc time  600.0 界 6789.2 
+   graph20-20-1rand       def opti    9.5 界 -9 / abc opti   10.3 界 -9 比 1.08
+   h80x6320d              def opti   43.1 界 6382.1 / abc opti   47.2 界 6382.1 比 1.10
+   mas74                  def opti  405.3 界 11801.2 / abc opti  362.2 界 11801.2 比 0.89
+   mas76                  def opti   15.5 界 40005.1 / abc opti   18.6 界 40005.1 比 1.20
+   mc11                   def opti   49.8 界 11689 / abc opti   44.5 界 11689 比 0.89
+   misc07                 def opti   34.7 界 2810 / abc opti   33.5 界 2810 比 0.97
+   mzzv42z                def opti   28.7 界 -20540 / abc opti   26.7 界 -20540 比 0.93
+   neos-1456979           def time  600.0 界 167 / abc time  600.0 界 170 
+   neos-860300            def opti   30.0 界 3201 / abc opti   30.2 界 3201 比 1.01
+   neos-911970            def opti  179.3 界 54.76 / abc opti  156.3 界 54.76 比 0.87
+   neos17                 def opti    8.9 界 0.150003 / abc opti   10.6 界 0.150003 比 1.19
+   neos5                  def opti  138.2 界 15 / abc opti  169.7 界 15 比 1.23
+   noswot                 def opti   31.6 界 -41 / abc opti   11.1 界 -41 比 0.35
+   ns1116954              def opti   14.1 界 0 / abc opti   13.1 界 0 比 0.93
+   nw04                   def opti   64.5 界 16862 / abc opti   59.5 界 16862 比 0.92
+   physiciansched6-2      def opti   31.2 界 49324 / abc opti   33.6 界 49324 比 1.07
+   pk1                    def opti   77.2 界 11 / abc opti   90.0 界 11 比 1.17
+   qiu                    def opti   52.9 界 -132.873 / abc opti   52.9 界 -132.873 比 1.00
+   ran14x18-disj-8        def time  600.0 界 3581.9 / abc time  600.0 界 3586.18 
+   roll3000               def opti   65.4 界 12890 / abc opti   55.0 界 12890 比 0.84
+   rout                   def opti    9.4 界 1077.56 / abc opti   10.8 界 1077.56 比 1.16
+   supportcase26          def time  600.0 界 1456.59 / abc time  600.0 界 1491.1 
+   swath1                 def opti   44.0 界 379.071 / abc opti   44.1 界 379.071 比 1.00
+   timtab1                def opti   61.4 界 764772 / abc opti   81.8 界 764772 比 1.33
+  カット頼り: 根の界・終わりの界 (def → abc)
+   neos-911970        根 50.2294 → 51.7655  終 opti 54.76 179.3s → opti 54.76 156.3s
+   mik-250-20-75-4    根 -53793.5 → -54327.5  終 opti -52301 9.5s → opti -52301 8.4s
+   noswot             根 -43 → -43  終 opti -41 31.6s → opti -41 11.1s
+   timtab1            根 589171 → 589171  終 opti 764772 61.4s → opti 764772 81.8s
+   pk1                根 0 → 0  終 opti 11 77.2s → opti 11 90.0s
+   neos5              根 13.4265 → 13.4265  終 opti 15 138.2s → opti 15 169.7s
+   neos-860300        根 3092.9 → 3092.9  終 opti 3201 30.0s → opti 3201 30.2s
+   nw04               根 16849.9 → 16849.9  終 opti 16862 64.5s → opti 16862 59.5s
+   misc07             根 1425 → 1425  終 opti 2810 34.7s → opti 2810 33.5s
+   binkar10_1         根 6716.81 → 6716.81  終 opti 6742.2 12.0s → opti 6742.2 15.5s
+== t4 (analysis/slow_coll_20261219/treerows/res_p58abc_s1.jsonl) 58 問、既定 と abc
+  def: {'optimal': 54, 'time_limit': 4} sgm10 19.5
+  abc: {'optimal': 53, 'time_limit': 5} sgm10 20.1
+  両方最適 53 目的値ずれ []
+  速さ (両方最適、10 秒超): 腕/def 比 <0.8: 5  >1.25: 3
+   30n20b8                def opti   25.2 界 302 / abc opti   36.0 界 302 比 1.43
+   assign1-5-8            def time  600.0 界 206 / abc time  600.0 界 207 
+   binkar10_1             def opti   10.4 界 6742.2 / abc opti    6.9 界 6742.2 比 0.67
+   blp-ar98               def time  600.0 界 6166.27 / abc time  600.0 界 6168.32 
+   bppc4-08               def time  600.0 界 52 / abc time  600.0 界 52 
+   cvs16r128-89           def time  600.0 界 -114 / abc time  600.0 界 -113 
+   eil33-2                def opti   20.8 界 934.008 / abc opti   19.0 界 934.008 比 0.91
+   gen-ip002              def opti  487.7 界 -4783.73 / abc time  600.0 界 -4805.12 
+   gen-ip054              def opti  163.6 界 6840.97 / abc opti  134.3 界 6840.97 比 0.82
+   h80x6320d              def opti   38.4 界 6382.1 / abc opti   39.3 界 6382.1 比 1.03
+   mas74                  def opti  120.0 界 11801.2 / abc opti  111.4 界 11801.2 比 0.93
+   mas76                  def opti   18.8 界 40005.1 / abc opti   15.1 界 40005.1 比 0.81
+   mc11                   def opti   18.9 界 11689 / abc opti   22.9 界 11689 比 1.21
+   mzzv42z                def opti   28.8 界 -20540 / abc opti   19.3 界 -20540 比 0.67
+   neos-1456979           def opti  289.7 界 176 / abc opti  351.5 界 176 比 1.21
+   neos-860300            def opti   13.4 界 3201 / abc opti   13.8 界 3201 比 1.03
+   neos-911970            def opti   22.5 界 54.76 / abc opti  237.9 界 54.76 比 10.58
+   neos5                  def opti   34.1 界 15 / abc opti   26.6 界 15 比 0.78
+   noswot                 def opti   14.2 界 -41 / abc opti    4.2 界 -41 比 0.30
+   nw04                   def opti   20.8 界 16862 / abc opti   20.7 界 16862 比 1.00
+   physiciansched6-2      def opti   15.2 界 49324 / abc opti   14.5 界 49324 比 0.96
+   pk1                    def opti   18.7 界 11 / abc opti   16.2 界 11 比 0.87
+   qiu                    def opti   15.6 界 -132.873 / abc opti   13.7 界 -132.873 比 0.88
+   ran14x18-disj-8        def opti  447.9 界 3712 / abc opti  433.7 界 3712 比 0.97
+   roll3000               def opti   30.5 界 12890 / abc opti   36.1 界 12890 比 1.19
+   supportcase26          def opti  329.2 界 1745.12 / abc opti  194.5 界 1745.12 比 0.59
+   swath1                 def opti   24.3 界 379.071 / abc opti   24.8 界 379.071 比 1.02
+   timtab1                def opti   17.8 界 764772 / abc opti   34.8 界 764772 比 1.95
+  カット頼り: 根の界・終わりの界 (def → abc)
+   neos-911970        根 52.0447 → 50.9478  終 opti 54.76 22.5s → opti 54.76 237.9s
+   mik-250-20-75-4    根 -53739 → -53572.8  終 opti -52301 7.3s → opti -52301 4.5s
+   noswot             根 -43 → -43  終 opti -41 14.2s → opti -41 4.2s
+   timtab1            根 611635 → 595154  終 opti 764772 17.8s → opti 764772 34.8s
+   pk1                根 0 → 0  終 opti 11 18.7s → opti 11 16.2s
+   neos5              根 13.4962 → 13.4962  終 opti 15 34.1s → opti 15 26.6s
+   neos-860300        根 3098.74 → 3098.74  終 opti 3201 13.4s → opti 3201 13.8s
+   nw04               根 16862 → 16862  終 opti 16862 20.8s → opti 16862 20.7s
+   misc07             根 1450 → 1450  終 opti 2810 4.8s → opti 2810 5.7s
+   binkar10_1         根 6718.11 → 6715.67  終 opti 6742.2 10.4s → opti 6742.2 6.9s
