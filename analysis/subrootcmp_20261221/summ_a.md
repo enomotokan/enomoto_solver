@@ -1,6 +1,6 @@
 ## まとめ
 
-問題 15、根の sub-MIP のうち、呼んだ時点で当方がまだ最適値を持っていなかったもの 45 本 (表の (済) は除く)。最適値を出した本数 (出した問題の数):
+問題 18、根の sub-MIP のうち、呼んだ時点で当方がまだ最適値を持っていなかったもの 58 本 (表の (済) は除く)。最適値を出した本数 (出した問題の数):
 
 | 解き方 | 本数 | 問題の数 |
 |---|---|---|
@@ -12,6 +12,7 @@
 | 問題 | 最適値の前の根の sub-MIP | osub | hsub | hfull | oout |
 |---|---|---|---|---|---|
 | dano3_3 | 0 | 0 | 0 | 0 | 0 |
+| dano3_5 | 4 | 0 | 0 | 0 | 0 |
 | exp-1-500-5-5 | 0 | 0 | 0 | 0 | 0 |
 | h80x6320d | 7 | 0 | 1 | 1 | 1 |
 | mushroom-best | 6 | 0 | 1 | 1 | 1 |
@@ -19,6 +20,7 @@
 | neos-2978193-inde | 0 | 0 | 0 | 0 | 0 |
 | neos-3381206-awhea | 0 | 0 | 0 | 0 | 0 |
 | neos-4413714-turia | 12 | 0 | 5 | 5 | 0 |
+| neos-848589 | 4 | 0 | 0 | 0 | 0 |
 | neos-860300 | 0 | 0 | 0 | 0 | 0 |
 | neos-933966 | 5 | 0 | 1 | 1 | 0 |
 | neos17 | 4 | 0 | 0 | 0 | 0 |
@@ -26,6 +28,7 @@
 | p200x1188c | 0 | 0 | 0 | 0 | 0 |
 | physiciansched6-2 | 1 | 0 | 0 | 0 | 0 |
 | qnet1 | 5 | 0 | 1 | 1 | 1 |
+| satellites2-60-fs | 5 | 0 | 0 | 0 | 0 |
 
 ## 問題ごと
 
@@ -37,6 +40,17 @@ HiGHS が最適値に届いた時刻: 既定 53.5s L@0、RENS 切 63.3s L@0、ro
 
 | # | 時刻 s | 固定/整数 | 上限 ノード/秒 | 当方の状態 | osub | hsub (ノード, 秒) | hfull | oout | sub-MIP の行 |
 |---|---|---|---|---|---|---|---|---|---|
+
+### dano3_5 (最適 576.9249159565579、gapsplit: 当方 567 秒 / HiGHS 261 秒)
+
+HiGHS が最適値に届いた時刻: 既定 179.9s L@0、RENS 切 177.9s L@0、root reduced cost 切 264.0s T@141
+
+| # | 時刻 s | 固定/整数 | 上限 ノード/秒 | 当方の状態 | osub | hsub (ノード, 秒) | hfull | oout | sub-MIP の行 |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | 82.0 | 59/115 | 500/24.3 | Infeasible | - | inf (1, 0.3) | inf | - |  2195 free columns of 13873, status Infeasible, nodes 0, objective None, bound i |
+| 1 | 88.1 | 79/115 | 500/24.3 | TimeLimit | 578.136 | 578.648 (0, 30.6) | 578.648 | - |  13758 free columns of 13873, status TimeLimit, nodes 0, objective None, bound - |
+| 2 | 94.2 | 79/115 | 500/23.7 | TimeLimit | 578.07 | 578.648 (0, 30.0) | 578.648 | - |  13758 free columns of 13873, status TimeLimit, nodes 0, objective None, bound - |
+| 3 | 100.6 | 79/115 | 500/23.7 | TimeLimit | 578.136 | 578.648 (0, 30.1) | 578.648 | - |  13758 free columns of 13873, status TimeLimit, nodes 0, objective None, bound - |
 
 ### exp-1-500-5-5 (最適 65887.0、gapsplit: 当方 4 秒 / HiGHS 3 秒)
 
@@ -121,6 +135,17 @@ HiGHS が最適値に届いた時刻: 既定 25.7s L@0、RENS 切 30.6s L@0、ro
 | 10 | 37.7 | 184659/190201 | 500/6.0 | TimeLimit | - | 45.3702* (1, 8.3) | 45.3702* | 56.5051+ |  5543 free columns of 190402, status TimeLimit, nodes 50, objective Some(49.7296 |
 | 11 | 4.9 | 187916/190201 | 500/6.0 | Infeasible | - | inf (0, 0.1) | inf | - |  2286 free columns of 190402, status Infeasible, nodes 0, objective None, bound  |
 
+### neos-848589 (最適 2372.4073000000317、gapsplit: 当方 600+ 秒 / HiGHS 600 秒)
+
+HiGHS が最適値に届いた時刻: 既定 294.8s L@0、RENS 切 届かず、root reduced cost 切 届かず
+
+| # | 時刻 s | 固定/整数 | 上限 ノード/秒 | 当方の状態 | osub | hsub (ノード, 秒) | hfull | oout | sub-MIP の行 |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | 101.9 | 464/747 | 500/494.4 | TimeLimit | 3056.23+ | 2454.99+ (0, 30.2) | 2454.99+ | - |  550075 free columns of 550539, status TimeLimit, nodes 0, objective Some(584983 |
+| 1 | 109.4 | 552/747 | 500/487.4 | TimeLimit | 2934.71+ | 2500.94+ (139, 28.2) | 2672.96+ | - |  549987 free columns of 550539, status TimeLimit, nodes 13, objective Some(6174. |
+| 2 | 112.7 | 747/747 | 500/479.8 | Optimal | 1.11017e+07 | 1.11017e+07 (0, 1.1) | 1.11017e+07 | - |  549792 free columns of 550539, status Optimal, nodes 0, objective Some(11101747 |
+| 3 | 119.4 | 498/747 | 500/476.6 | TimeLimit | 2589.39+ | 2449.42+ (16, 30.1) | 2506.07+ | - |  550041 free columns of 550539, status TimeLimit, nodes 0, objective None, bound |
+
 ### neos-860300 (最適 3201.0、gapsplit: 当方 26 秒 / HiGHS 16 秒)
 
 HiGHS が最適値に届いた時刻: 既定 10.5s L@0、RENS 切 11.2s L@0、root reduced cost 切 9.5s L@0
@@ -200,4 +225,16 @@ HiGHS が最適値に届いた時刻: 既定 0.6s L@0、RENS 切 0.8s L@0、root
 | 2 | 3.7 | 814/1417 | 500/596.8 | NodeLimit | 16170+ | 16126.4+ (1, 0.3) | 16126.4+ | 16126.4+ |  603 free columns of 1541, status NodeLimit, nodes 72, objective Some(16315.2570 |
 | 3 | 3.7 | 974/1417 | 500/596.3 | Optimal | 25399.2 | 25399.2 (1, 0.0) | 25399.2 | - |  443 free columns of 1541, status Optimal, nodes 0, objective Some(25399.2481800 |
 | 4 | 3.8 | 1306/1417 | 500/596.2 | Optimal | 16307.3+ | 16307.3+ (1, 0.0) | 16307.3+ | 16307.3+ |  111 free columns of 1541, status Optimal, nodes 17, objective Some(16307.274773 |
+
+### satellites2-60-fs (最適 -19.00000000001132、gapsplit: 当方 600+ 秒 / HiGHS 227 秒)
+
+HiGHS が最適値に届いた時刻: 既定 197.6s L@0、RENS 切 208.9s L@0、root reduced cost 切 199.6s L@0
+
+| # | 時刻 s | 固定/整数 | 上限 ノード/秒 | 当方の状態 | osub | hsub (ノード, 秒) | hfull | oout | sub-MIP の行 |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | 104.7 | 21811/34324 | 500/24.5 | TimeLimit | - | -11+ (1, 9.2) | -11+ | 71+ |  13276 free columns of 35378, status TimeLimit, nodes 0, objective None, bound - |
+| 1 | 104.8 | 32082/34324 | 500/24.5 | Infeasible | - | inf (0, 0.1) | inf | - |  3005 free columns of 35378, status Infeasible, nodes 0, objective None, bound i |
+| 2 | 107.0 | 24582/34324 | 500/24.5 | Optimal | 18+ | 18+ (1, 14.7) | 18+ | 18+ |  10505 free columns of 35378, status Optimal, nodes 5, objective Some(18.0), bou |
+| 3 | 107.1 | 31982/34324 | 500/24.5 | Infeasible | - | inf (0, 0.0) | inf | - |  3105 free columns of 35378, status Infeasible, nodes 0, objective None, bound i |
+| 4 | 107.3 | 31961/34324 | 500/24.5 | Infeasible | - | 18 (1, 0.1) | 18 | - |  3126 free columns of 35378, status Infeasible, nodes 0, objective None, bound i |
 
