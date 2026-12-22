@@ -15,6 +15,9 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import run_miplib_benchmark as rb  # noqa: E402
 WT = {"v031": Path(os.environ.get("WT_V031") or ROOT.parent / "es_v031"), "tip": Path(os.environ.get("WT_TIP") or ROOT.parent / "es_tip")}
 VER = {"v031": "c515cc5d5a", "tip": "938a27741c"}
+if sys.argv[1] == "diag":  # 使い道の切り分け (診断 ENOMOTO_MIP_DIAG_CLQTAB_USE、7c76a0406) は ../es_diag だけで解く
+    WT = {"diag": Path(os.environ.get("WT_DIAG") or ROOT.parent / "es_diag")}
+    VER = {"diag": "7c76a0406"}
 TL = 600
 # 手順 1 の問題とスレッド数 (v031cmp の種 1 で (秒+10) の比が 1.15 を超えた未調査のもの)
 P1 = ["swath2", "pk1", "eil33-2", "qiu", "mine-90-10"]
@@ -63,8 +66,25 @@ elif MODE == "arms":
         ARMS = {k: v for k, v in ARMS.items() if k not in EXTRA}
     SEEDS = tuple(int(s) for s in os.environ.get("SEEDS", "1,2").split(","))
     OUT = D / "res_arms.jsonl"
+elif MODE == "diag":
+    # python3 run.py diag 問題:T ...  (ARMS で腕を選ぶ。既定は DIAG の全部、SEEDS の既定は 1,2,3,4,5) → res_diag.jsonl
+    PROBS = [(a.split(":")[0], int(a.split(":")[1])) for a in sys.argv[2:]]
+    assert PROBS
+    X0 = {"ENOMOTO_MIP_CLQEXT_ROWS": "0"}
+    U = "ENOMOTO_MIP_DIAG_CLQTAB_USE"
+    DIAG = {"base": {}, "x0": X0, "x0_t0": {**X0, "ENOMOTO_MIP_CLQTAB": "0"},
+            # CLQEXT_ROWS=0 で、表を 1 つの使い道だけに入れる / 1 つの使い道だけ外す
+            **{f"x0_{u}": {**X0, U: u} for u in "abcd"},
+            **{f"x0_no{u}": {**X0, U: "".join(c for c in "abcd" if c != u)} for u in "abcd"},
+            # CLQEXT_ROWS は既定のまま
+            **{f"{u}": {U: u} for u in "abcd"}, **{f"no{u}": {U: "".join(c for c in "abcd" if c != u)} for u in "abcd"},
+            "t0": {"ENOMOTO_MIP_CLQTAB": "0"}, "chk_all": {U: "abcd"}, "chk_none": {U: ""}}
+    ARMS = {k: ("diag", v) for k, v in DIAG.items()}
+    ARMS = {k: ARMS[k] for k in os.environ["ARMS"].split(",")} if os.environ.get("ARMS") else ARMS
+    SEEDS = tuple(int(s) for s in os.environ.get("SEEDS", "1,2,3,4,5").split(","))
+    OUT = D / "res_diag.jsonl"
 else:
-    sys.exit("ab か arms")
+    sys.exit("ab か arms か diag")
 H = {}
 for k, w in WT.items():
     H[k] = subprocess.run(["git", "-C", str(w), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
