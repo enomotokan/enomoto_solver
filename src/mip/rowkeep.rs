@@ -39,6 +39,13 @@ pub(crate) fn on() -> bool {
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_ROWKEEP").is_some_and(|v| v != "0" && v != "off"))
 }
 
+/// 診断 `ENOMOTO_MIP_ROWKEEP_DIAG=1` (道筋は変えない): 試作を入れない腕でも、木の LP の行の数 (平均・最大) と、木の中で外したカットの行の数
+/// (どの仕組みで外したかを問わない) を数え、終わりに `MIP: ROWKEEP stats` の行を出す (比べのため)
+pub(crate) fn diag() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_ROWKEEP_DIAG").is_some_and(|v| v != "0" && v != "off"))
+}
+
 /// 状態と数
 #[derive(Default)]
 pub(crate) struct RowKeep {
@@ -59,8 +66,9 @@ pub(crate) struct RowKeep {
     tree: [f64; 3],
     /// 木のプールのラウンド: 手間の和、下界の伸びの和、戻した行の数、回
     round: [f64; 4],
-    /// [外した行, そのうちプールにない行, 外した回 (呼び出し), H を数えた回, LP の行の和, LP の行の最大, 戻った (分離でまた加わった), 外した時点別 (年齢・取り出し・足す前)]
-    pub(super) stats: [f64; 10],
+    /// [外した行, そのうちプールにない行, 外した回 (呼び出し), H を数えた回, LP の行の和, LP の行の最大, 戻った (分離でまた加わった),
+    /// 外した時点別 (年齢・取り出し・足す前), 木の中で外したカットの行 (どの仕組みでも)]
+    pub(super) stats: [f64; 11],
 }
 
 impl<L: MipLp> Solver<'_, L> {
@@ -186,17 +194,20 @@ impl<L: MipLp> Solver<'_, L> {
 
     /// ノードの LP の後 ([`Solver::age_cuts`] から): 緩んでいるカットの行の H に、前に数えたときからの手間の非零の割合の分を足す
     pub(crate) fn rk_observe(&mut self) {
-        if !on() || self.params.submip || self.nodes == 0 {
+        if !(on() || diag()) || self.params.submip || self.nodes == 0 {
+            return;
+        }
+        let mr = self.lp.num_rows();
+        self.rk.stats[3] += 1.0;
+        self.rk.stats[4] += mr as f64;
+        self.rk.stats[5] = self.rk.stats[5].max(mr as f64);
+        if !on() {
             return;
         }
         let tk = crate::ticks::total();
         let w = self.rk.last_tk.map_or(0.0, |t| (tk - t).max(0.0));
         self.rk.last_tk = Some(tk);
         let m0 = self.p.m;
-        let mr = self.lp.num_rows();
-        self.rk.stats[3] += 1.0;
-        self.rk.stats[4] += mr as f64;
-        self.rk.stats[5] = self.rk.stats[5].max(mr as f64);
         if mr <= m0 {
             return;
         }
@@ -312,14 +323,21 @@ impl<L: MipLp> Solver<'_, L> {
         self.rk.last_tk = None;
     }
 
+    /// [`Solver::delete_lp_rows`] から: 木の中で外すカットの行を数える (`on` か `diag` のとき)
+    pub(crate) fn rk_count_deleted(&mut self, n: usize) {
+        if (on() || diag()) && !self.params.submip && self.nodes > 0 {
+            self.rk.stats[10] += n as f64;
+        }
+    }
+
     pub(super) fn rk_report(&self) {
         let s = self.rk.stats;
         let (pbar, cbar) = self.rk_thresholds();
         let [wr, gr, kr, nr] = self.rk.round;
         let [gt, wt, nt] = self.rk.tree;
         eprintln!(
-            "MIP: ROWKEEP stats: removed {} (not in the pool {}; at aging {} cleanup {} before adding {}) calls {} | returned {} (re-separated {}) not returned {} out {} checks {} pbar {:.3} | cbar {:.4e} rounds {} rows back {} round work {:.4e} round gain {:.4e} | tree nodes {} gain {:.4e} work {:.4e} | LP rows mean {:.1} max {} observes {}",
-            s[0], s[1], s[7], s[8], s[9], s[2], self.rk.ret, s[6], self.rk.gone, self.rk.out.len(), self.rk.checks, pbar, cbar, nr, kr, wr, gr, nt, gt, wt,
+            "MIP: ROWKEEP stats: tree cut rows deleted (any cause) {} | removed {} (not in the pool {}; at aging {} cleanup {} before adding {}) calls {} | returned {} (re-separated {}) not returned {} out {} checks {} pbar {:.3} | cbar {:.4e} rounds {} rows back {} round work {:.4e} round gain {:.4e} | tree nodes {} gain {:.4e} work {:.4e} | LP rows mean {:.1} max {} observes {}",
+            s[10], s[0], s[1], s[7], s[8], s[9], s[2], self.rk.ret, s[6], self.rk.gone, self.rk.out.len(), self.rk.checks, pbar, cbar, nr, kr, wr, gr, nt, gt, wt,
             if s[3] > 0.0 { s[4] / s[3] } else { 0.0 }, s[5], s[3]
         );
     }
