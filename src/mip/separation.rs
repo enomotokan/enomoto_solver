@@ -7293,6 +7293,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             rowsrc_count(std::panic::Location::caller(), false, remove.iter().filter(|&&b| b).count());
         }
         self.sync_cut_age();
+        // 試作 `ENOMOTO_MIP_ROWKEEP` (とその診断): 木の中で外すカットの行を数える
+        self.rk_count_deleted(remove.iter().skip(self.p.m).filter(|&&b| b).count());
         self.d2b_store_deleted(remove);
         let m0 = self.p.m;
         let mut k = m0;
