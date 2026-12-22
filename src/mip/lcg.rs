@@ -1689,7 +1689,10 @@ impl Engine {
         let sweep_t0 = std::time::Instant::now();
         let fix_inner = |d: &mut Domain, pool: &mut LitConflictPool, logic: &mut Option<&mut LogicView>, from: usize, side: bool| -> Option<bool> {
             let mut pos = from;
-            let mut halt = || crate::ticks::total() - t0 > budget_ticks;
+            // 予算が無限 (置き換え `P` の道) なら手間の時計を読まない。読んでも決して真にならず、行を 1 本取り出すたびの
+            // `ticks::total` (スレッド局所の数えの和) が ex9 の `P` の命令の 22% を占めていた (analysis/prepass1_20261222 の 2.3 節)
+            let finite = budget_ticks.is_finite();
+            let mut halt = || finite && crate::ticks::total() - t0 > budget_ticks;
             let mut fine = false;
             // 2 段目の手間 (行の走査) は 1 段目の手間まで (2 段目を足しても各側の手間は高々 2 倍)
             let w_start = d.debug_work();
