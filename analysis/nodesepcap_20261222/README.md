@@ -143,3 +143,13 @@ src/mip/separation.rs の `nodesepcap`。文字は次のとおり。
 - 正式の check_default。
 - 計測: pg・nexp・n5-3・beasleyC3・unitcal_7・sct2・csched008・seymour1・neos-911970・k16x240b・mas76。1T、種 1〜3、既定と腕 1・2。
 - P58 で上限に当たっている問題: FMjE の数えをもらって足す。
+
+## 6. fuzz 一式と正式の check_default (Gw2y、HEAD5 の依頼 2026-12-22、366348f623 で build、highspy 1.16.1)
+
+- fuzz: `bash analysis/nodesepcap_20261222/fuzz_nsc.sh <1|4>` (`ENOMOTO_MIP_NODESEPCAP=u`、15 本。STALL_SCALE の fuzz_ss.sh の写し)。
+  - 1T・4T とも 15 本すべて bad 0 (fuzz_slack と fuzz_slack2 は mismatches 0)。
+  - 渡ったスレッド数は THREADS-SEEN で 1T は {1}、4T は {4} だった。
+  - fuzz_tiny の `refbad 1` は、HiGHS の側の外れで、既定でも出ているもの。
+- 正式の check_default (`analysis/protoscreen_20261124/check_default.py`)。
+  - 既定 (環境変数なし): 6 問すべて基準と一致。
+  - `ENOMOTO_MIP_NODESEPCAP=u`: 6 問すべて基準と一致 (状態・ノード数・目的値)。6 問は木の分離が上限に届かないか、木がほぼないので、道筋が変わらない。
