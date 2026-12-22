@@ -7,7 +7,7 @@ ARMS = ["base", "def", "leaf", "nbr", "all", "base_px", "prbext", "px_leaf", "px
 last = {}
 for l in open(D / "res_p.jsonl"):
     r = json.loads(l)
-    if not r.get("spy") and r["arm"] in ARMS and str(r.get("src", "")).startswith(("43878d30e", "43878d30e+")) or (r["arm"] in ARMS and "+wip" in str(r.get("src", ""))):
+    if not r.get("spy") and r["arm"] in ARMS and r.get("nodes") is not None:  # (問題, 腕) の最後の行を使う
         last[(r["problem"], r["arm"])] = r
 def stats(p, a):
     f = D / "logs" / f"{p}_{a}.log.gz"

@@ -10,7 +10,7 @@ import run_miplib_benchmark as rb  # noqa: E402
 LOGS = D / "logs"; OUT = D / "res_p.jsonl"
 env0 = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
 env0["OPENBLAS_NUM_THREADS"] = "1"
-BASE = {"PYTHONPATH": "/home/user/es_base/python"}  # 試作の前の版 (43878d30e) の作業木。腕の名前が base で始まるもの
+BASE = {"PYTHONPATH": "/home/user/es_base/python"}  # 試作の前の版の作業木 (7.1 節は 43878d30e、7.6 節は先端に合わせた後の試作を除いた版)。腕の名前が base で始まるもの
 L, N, X = {"ENOMOTO_MIP_ENUMLEAF": "1"}, {"ENOMOTO_MIP_REPRBNBR": "1"}, {"ENOMOTO_MIP_PRBEXT": "1"}
 ARMS = {"def": {}, "prbext": X, "base": BASE, "base_px": {**BASE, **X},
         "leaf": L, "nbr": N, "all": {**L, **N}, "px_leaf": {**X, **L}, "px_nbr": {**X, **N}, "px_all": {**X, **L, **N}}
@@ -42,7 +42,7 @@ def run(arm, p, spy, cap):
     with open(OUT, "a") as f:
         f.write(json.dumps({"problem": p, "arm": arm, "spy": spy, "stopped": stopped, "status": (res or {}).get("status"), "time": (res or {}).get("time"), "nodes": (res or {}).get("nodes"), "objective": (res or {}).get("objective"),
                             "presolve": float(pt[1]) if pt else None, "wall": round(time.time() - t0, 1),
-                            "src": "43878d30e" if arm.startswith("base") else subprocess.run(["git", "-C", str(WT), "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip() + "+wip",
+                            "src": subprocess.run(["git", "-C", "/home/user/es_base", "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip() if arm.startswith("base") else subprocess.run(["git", "-C", str(WT), "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip() + "+wip",
                             "at": time.strftime("%m-%d %H:%M:%S")}, ensure_ascii=False) + "\n")
     print(tag, "stopped" if stopped else (res or {}).get("status"), (res or {}).get("time"), "presolve", pt[1] if pt else None, flush=True)
 
