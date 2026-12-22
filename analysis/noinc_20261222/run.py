@@ -39,6 +39,13 @@ if len(sys.argv) > 2 and sys.argv[2] == "crnd":
 if len(sys.argv) > 2 and sys.argv[2] == "dump":
     JOBS = [("dump", 1, 1)]
     ARMS["dump"] = {}
+# 診断の腕 subcut・subcutrs (コードは変えない): 既定の ENOMOTO_MIP_SUBMIP_HIGHS (-s) から c を外し (-sc)、サブ MIP の根のカットを
+# 親と同じ 25 ラウンド・停滞 10 回から、サブ MIP 用の上限 (ENOMOTO_T_MIP_SUBMIP_CUT_ROUNDS 5) に戻す。HiGHS 1.16.1 はサブ MIP の根のカットを
+# 5 ラウンドまで (HighsMipSolverData.cpp 2204、停滞 3 回)。subcutrs はさらに T1ROOTSUB=1 (根のサブ MIP の期限を延ばす) を重ねる。1T 種 1
+ARMS["subcut"] = {"ENOMOTO_MIP_SUBMIP_HIGHS": "-sc"}
+ARMS["subcutrs"] = {"ENOMOTO_MIP_SUBMIP_HIGHS": "-sc", "ENOMOTO_MIP_T1ROOTSUB": "1"}
+if len(sys.argv) > 2 and sys.argv[2] in ("subcut", "subcutrs"):
+    JOBS = [(sys.argv[2], 1, 1)]
 if len(sys.argv) > 2 and sys.argv[2] == "plunge":
     JOBS = [("plunge", 1, 1), ("plunge", 1, 2), ("plunge", 1, 3)]
 LOGS = D / "logs"; LOGS.mkdir(exist_ok=True)
