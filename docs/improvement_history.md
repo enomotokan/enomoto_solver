@@ -14619,3 +14619,12 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   (analysis/rowkeep_20261222/README.md の mas76 の節)。
 - 確かめ: 3 件を入れた形で、下の 2026-12-22 (3 件の確かめ) の節。
 - 戻すとき: `ENOMOTO_MIP_DET1T=onilkWP`。
+
+## 2026-12-22: LCG と木のあいだで渡す節を長さの群ごとの成果と手間で選ぶ (`ENOMOTO_MIP_CLAUSELEN` を 1 スレッドだけ既定で `lt` に、`=0`・`off` で前の形。利用者の承認・HEAD5 の依頼)
+
+- 中身: `src/mip/clauselen.rs` の `has`。旗を付けていなければ、1 スレッド (`mip_threads() == 1`) のときだけ `l`・`t` を入れる。2 スレッド以上では切。
+  値を付ければスレッド数によらずその値 (4T で試すときは `lt`)。
+- 根拠: analysis/clauselen_20261211/README.md。P58 1T (60 秒、種 1〜3、348 本) で lt / def 0.995 (+10 秒)、解けた数 116 / 116。
+  1T noswot は種 1〜10 のすべてで速い (0.716)、bnatt500 0.820。4T は noswot・mik-250-20-75-4 の遅れが揺れか損かを言い切れないので切のまま。
+- 確かめ: 3 件を入れた形で、下の 2026-12-22 (3 件の確かめ) の節。
+- 戻すとき: `ENOMOTO_MIP_CLAUSELEN=0`。
