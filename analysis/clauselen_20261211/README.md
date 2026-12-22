@@ -107,6 +107,54 @@ HEAD5 の依頼 (利用者の承認)。LCGGIVE (analysis/lcggive_20261211) の�
   (neos-911970 種 2 は lt だけ 59.4 秒、timtab1 種 2 は def だけ 53.1 秒)。比が 1.5 倍を超える問題はなく、noswot は 0.65。
   解けた数が 12/11 の版の 126 / 122 より少ないのは、版の違いと機械の違いによる (腕の比べには関わらない)。
 
+### 先端 5d83b84a5 での確かめ (12/22、FVbj、HEAD5 の依頼)
+
+- 利用者の判断 (1T だけで既定に、または 1T・4T とも) を待つあいだの、どちらにも要る確かめ。es_ta を 5d83b84a5 で build して回した。
+- check_default (6 問、1T 種 1): 既定 (`check_tip_def.out`) も `ENOMOTO_MIP_CLAUSELEN=lt` (`check_tip_lt.out`) も、6 問とも基準と一致した
+  (状態・ノード数・目的値。この 6 問では LCG がほとんど動かず、lt でも道筋が変わらない)。
+- fuzz 一式 (`lt`、`fuzz_tip.sh`): 1T・4T とも 20/20 が rc=0、bad 0 (`fuzz_tip_t1.out`・`fuzz_tip_t4.out`)。THREADS-SEEN は 1T で {1}、4T で {4}。
+  `fuzz_tip.sh` は `fuzz.sh` と同じ一式で、symrestart を 100 本ずつ 3 つに分けたもの (前回 1T で 3500 秒を超えたため)。今回は 1T の 3 つの和で 2410 秒。
+- P58 4T (60 秒、種 1〜3、`res_p4n.jsonl`、348 本、`summ_p4n.txt`): 解けた def / lt 140 / 140、lt / def 0.989 (+1 秒)・0.991 (+10 秒)。
+  種ごとでは 0.956・1.017・0.993 (+1 秒)。食い違いなし、solu 照合でずれなし、片方だけ解けた本もない。
+  比が 1.5 倍を超えたのは 10teams 0.64 (種 3 で def 31.9 → lt 7.2 秒) と noswot 1.60 (def 24.5・6.0・6.6 秒、lt 9.7・23.5・20.2 秒)。
+  4T の noswot は lp4 と同じく揺れが大きく、lt が遅い側に出ることが多い。
+- 1T だけで効かせる既定の下書き (`draft_1t.patch`、コミットは利用者の返事の後): `src/mip/clauselen.rs` の `has` だけを変える。
+  旗を付けなければ `mip_threads() == 1` のときだけ `l`・`t` を入れる。`0`・`off` でスレッド数によらず切、値を付ければスレッド数によらずその値。
+  4T の木・LCG のスレッドでは `mip_threads()` が 4 なので通らない。cargo check は通った (cargo test・計測はまだ)。
+
+### 1T だけの既定の下書きの確かめ (12/22、FVbj、HEAD5 の依頼) — `draft1t/`
+
+- 別の作業木 ../es_cl (8989c815e + `draft_1t.patch`) で build した。branch の src には入れていない。基準は ../es_tip (8989c815e、下書きなし)。
+  台本は `draft1t/runCL3.sh`・`cmp_cl.py`・`fuzz_short.sh` (作業木の絶対パスで書いてある)。
+- cargo test (`push_checked.sh` と同じ形): 1T は 556 passed・0 failed、4T の `mip::` は 241 passed・0 failed (`cargo_test_t1.txt`・`cargo_test_t4_mip.txt`)。
+- check_default (6 問、種 1): 旗なしの 1T (`check_none.out`、下書きでは lt が入る) も `=0` (`check_0.out`) も 6 問とも基準と一致。
+  4T (`check_t4.out`、ENOMOTO_MIP_THREADS=4) は状態・目的値が 6 問とも一致し、ノード数は qnet1・mik-250-20-75-4 で違う (基準は 1T の値。4T の道筋は決まらない)。
+- fuzz の短い版 (旗なし = 下書きの既定、`fuzz_short.sh`: 各本の数を 1/4、symrestart は 50 本): 1T・4T とも 18/18 が rc=0、bad 0
+  (`fuzz_short_t1.out`・`fuzz_short_t4.out`)。THREADS-SEEN は 1T で {1}、4T で {4}。
+- 道筋 (`cmp.jsonl`、120 秒、種 1・2。cl = 下書き、tip = 基準):
+  - 1T (noswot・mas76・mik-250-20-75-4・markshare_4_0・pk1・neos5): 時間内に解けた回では、cl の旗なしは tip の `lt` と、cl の `=0`・`off` は tip の旗なしと、
+    状態・ノード数・目的値まで同じ。CLAUSELEN の行も cl の旗なしで出て、`=0`・`off` で出ない。
+    合わないのは時間の上限 (120 秒) で止まった回だけ (neos5 の 4 腕すべてと、pk1 種 2 の tip の旗なし: 119〜120 秒で止まり、ノード数が時計で変わる)。
+    tip の旗なしと `lt` が違う道筋になる問題 (noswot・pk1・mas76 種 2・neos5) で見分けがつく。
+  - 4T (noswot・mas76・mik-250-20-75-4): cl の旗なしと `=0` では CLAUSELEN の行が出ず (tip の旗なしと同じく切)、cl の `lt` を付けると出る。
+    目的値はどの腕も同じ。4T のノード数は回ごとに変わるので比べない。
+- `mip_threads()` の食い違いの見立て (コードを読んだ):
+  - 値の決まり方: スレッドごとの `MIP_THREADS_TL` (0 でなければ) → `ENOMOTO_MIP_THREADS` → `MIP_THREADS_DEFAULT`。
+    `MIP_THREADS_DEFAULT` は `solve_mip_inner` (外側の求解だけ、`Model.solve` から) が `params.threads` に置き、終わりに戻す。
+    サブ MIP は `solve_problem` を直に呼ぶので触らない。
+  - `ENOMOTO_MIP_THREADS` を付けた回 (計測・fuzz) は、どのスレッドでも同じ値。
+  - Python の `threads=` は、求解の間ずっと全スレッドで同じ値。旗なしの `Model.solve()` の既定は `default_threads()` (CPU の数 + 1 の半分) なので、
+    多芯の台では 1T にならず、下書きでは CLAUSELEN が切。入るのは `threads=1` を付けたときだけ。
+  - `MIP_THREADS_TL` を置くのは PERMRACE (既定は切、2 スレッド以上) だけ。元の問題と並べ替えた写しを t0 = ⌈T/2⌉・t1 = T − t0 スレッドで並べ、
+    それぞれの求解のスレッドに TL を置く。T = 2・3 では 1 スレッドの側の求解で CLAUSELEN が入る。その求解の中で `has` を呼ぶのは求解のスレッド
+    (1T の LCG は同じスレッドで回る) だけなので、1 つの求解の中では食い違わない。中から起こす手伝いのスレッドは TL が 0 で T を見るが、
+    そこでは `has` を呼ばない (呼ぶ所は下の通り)。
+  - `has` を呼ぶ所: solver.rs の 1T の LCG の道 (13843・13855、`!submip`)・heur の口 (28338、`!submip`)・`l` の選び直し (38337、`!submip`)・
+    `t` の送り (38498、`!submip`)・4T の LCG のスレッドとの写し (28648・28657) と lcgthread.rs (1190・1322、4T の LCG のスレッド)。
+    サブ MIP はどれも `!submip` か 4T の道なので、スレッド数によらず CLAUSELEN は入らない (今の旗の動きと同じ)。
+  - 4T の求解の中で 1 スレッドの求解が走るのは、サブ MIP (上の通り切) と PERMRACE だけ。1T の求解の中で多スレッドの求解が走る所はない。
+- 切り戻し: `ENOMOTO_MIP_CLAUSELEN=0`・`off` で、1T の道筋が基準の旗なしと同じになる (上の通り)。
+
 ## 4. 読み
 
 - 正しさ: P58 (60 秒) と lcgproof (300 秒) の 1T・4T で、答えの食い違いも solu との誤答もない。fuzz も 1T・4T とも bad 0。
