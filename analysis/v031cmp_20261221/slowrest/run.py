@@ -31,6 +31,9 @@ ARMS9 = {
     "objclq0_sms0": {"ENOMOTO_MIP_OBJCLQ": "0", "ENOMOTO_MIP_SMSRESTART": "0"},
     "inffirst_p": {"ENOMOTO_MIP_PRE1T_INFFIRST": "p"},
     "lcgb_ac": {"ENOMOTO_MIP_LCGBANK_FIX": "ac"},
+    # 先端 938a27741c は cfg.TIP de6edc1eb6 より後に次の 2 つも既定にしたので、それも戻す腕を足す
+    "clqtab0": {"ENOMOTO_MIP_CLQTAB": "0"},
+    "halt0": {"ENOMOTO_MIP_LCGHALT": "0", "ENOMOTO_MIP_BGHALT_PROVED": "0"},
 }
 MODE = sys.argv[1]
 if MODE == "ab":
