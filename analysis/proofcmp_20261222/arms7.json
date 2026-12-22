@@ -1,0 +1,21 @@
+{
+ "o_basediag": {
+  "solver": "ours",
+  "lat": true,
+  "env": {
+   "ENOMOTO_MIP_GFIX_LOG": "1",
+   "ENOMOTO_MIP_TREE_LOG": "1"
+  }
+ },
+ "o_tsdiag": {
+  "solver": "ours",
+  "lat": true,
+  "env": {
+   "ENOMOTO_T_MIP_TREE_SEP_RATE": "0",
+   "ENOMOTO_T_MIP_TREE_SEP_TIME_FRAC": "0.3",
+   "ENOMOTO_T_MIP_TREE_SEP_LP_FRAC": "1",
+   "ENOMOTO_MIP_GFIX_LOG": "1",
+   "ENOMOTO_MIP_TREE_LOG": "1"
+  }
+ }
+}
