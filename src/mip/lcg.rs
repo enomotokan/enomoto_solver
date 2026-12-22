@@ -1963,7 +1963,23 @@ impl Engine {
             // `probe_cap`: 普通のプロービングと同じ上限で止める (普通と同じく 16 列ごとに見る)
             if let Some(c) = self.probe_cap.as_mut() {
                 if env_str!("ENOMOTO_MIP_PRBCMP_CAPDBG").is_some() && c.probed % 16 == 0 {
-                    eprintln!("MIP: PRBCMP capdbg probed {} pwork {:.3e} contingent {} ticks {:.3e}", c.probed, c.pwork(&d, self.impl_edges.len()), c.contingent, crate::ticks::total() - t0);
+                    // PRBEXT の延長の様子 (analysis/det1tfg_20261222 の 9.2 節): 最後に得が出た時点の手間 `lg`・基準の上限 `base`・得の累計
+                    // (この呼び出しの固定・連続の締め・同値・組) と前処理の期限までの残りの秒
+                    eprintln!(
+                        "MIP: PRBCMP capdbg probed {} pwork {:.3e} contingent {} ticks {:.3e} lg {:.3e} base {:.3e} gained {} units {} cont {} equiv {} edges {} left {:.1}",
+                        c.probed,
+                        c.pwork(&d, self.impl_edges.len()),
+                        c.contingent,
+                        crate::ticks::total() - t0,
+                        c.last_gain_pw,
+                        if c.gained { c.cap1 } else { c.cap0 },
+                        c.gained,
+                        out.units.len(),
+                        out.cont.len(),
+                        out.equiv.len(),
+                        out.edges.len(),
+                        super::presolve_deadline().map_or(f64::INFINITY, |dl| dl.saturating_duration_since(std::time::Instant::now()).as_secs_f64())
+                    );
                 }
                 // 試作 `=2v` ([`prbclq_viol`]): 窓を始める所 (基準の上限を越え、クリークの成果がある所) で LP の点を得て、基準の段の組を
                 // 同じ物差し (破れの増え) で数え直す。LP の手間も窓の手間 (釣り合いの止め) に数える
