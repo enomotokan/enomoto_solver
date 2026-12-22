@@ -1,0 +1,49 @@
+{
+ "o_rstn": {
+  "solver": "ours",
+  "lat": true,
+  "env": {
+   "ENOMOTO_MIP_TREE_RESTART_GUARD": "n"
+  }
+ },
+ "o_rst0": {
+  "solver": "ours",
+  "lat": true,
+  "env": {
+   "ENOMOTO_MIP_TREE_RESTART": "0"
+  }
+ },
+ "o_nsep": {
+  "solver": "ours",
+  "lat": true,
+  "env": {
+   "ENOMOTO_MIP_NO_TREE_SEP": "1"
+  }
+ },
+ "o_tr0": {
+  "solver": "ours",
+  "lat": true,
+  "env": {
+   "ENOMOTO_MIP_TREEROWS": "0"
+  }
+ },
+ "o_trbc": {
+  "solver": "ours",
+  "lat": true,
+  "env": {
+   "ENOMOTO_MIP_TREEROWS": "bc"
+  }
+ },
+ "h_nors": {
+  "solver": "highs",
+  "hopt": "mip_allow_restart=false"
+ },
+ "h_nsep": {
+  "solver": "highs",
+  "hopt": "mip_allow_cut_separation_at_nodes=false"
+ },
+ "h_nsym": {
+  "solver": "highs",
+  "hopt": "mip_detect_symmetry=false"
+ }
+}
