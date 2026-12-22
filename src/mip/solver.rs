@@ -606,6 +606,44 @@ mod bound_step_tests {
         assert_eq!(r(125, 3), (1, 8));
     }
 
+    /// 終わりの守り (`ENOMOTO_MIP_RAWCHK`): 同じ解でも、スレッドの漏れの見積りで目的値が違う場合 (ran14x18-disj-8 4T: 従の 3712.00000004、
+    /// 主の 3712.0000123、どちらも c^T x は 3712) を人工的に作る。見積りのない値どうしなら食い違いと見ない。本当に良い解は今と同じく見つける
+    #[test]
+    fn shared_missed_leak() {
+        use super::{shared_missed, Portfolio};
+        // 前の形: 見積りの入った値どうしでは「届いていない良い解がある」になる
+        assert!(shared_missed(false, (3712.00000004107, 3712.0), (3712.0000123, 3712.0), 0.0, 0.0));
+        // 見積りのない値どうし: 同じ解なので食い違いではない
+        assert!(!shared_missed(true, (3712.00000004107, 3712.0), (3712.0000123, 3712.0), 0.0, 0.0));
+        // 本当に良い解 (c^T x が 1 小さい) は今と同じく見つける。許容 1e-9 |z| は今のまま
+        assert!(shared_missed(true, (3711.0000002, 3711.0), (3712.0000123, 3712.0), 0.0, 0.0));
+        assert!(shared_missed(true, (3712.0, 3712.0 - 1e-5), (3712.0000123, 3712.0), 0.0, 0.0));
+        assert!(!shared_missed(true, (3712.0, 3712.0 - 1e-6), (3712.0000123, 3712.0), 0.0, 0.0));
+        // 共有の最良値: 値と c^T x は同じ解の組で入れ替わる (並列に知らせても組が混ざらない)
+        let s = std::sync::Arc::new(Portfolio::new());
+        let hs: Vec<_> = (0..8)
+            .map(|t| {
+                let s = s.clone();
+                std::thread::spawn(move || {
+                    for k in 0..2000 {
+                        let z = 1e4 - (k * 8 + t) as f64;
+                        s.publish_raw(z, z - 0.5);
+                        let (b, r) = (s.best(), s.best_raw());
+                        assert!(r <= b, "best {b} raw {r}");
+                    }
+                })
+            })
+            .collect();
+        for h in hs {
+            h.join().unwrap();
+        }
+        assert_eq!(s.best(), 1e4 - (1999 * 8 + 7) as f64);
+        assert_eq!(s.best_raw(), s.best() - 0.5);
+        // 拒まれた解の値を戻すときも組で戻す
+        s.retract(s.best(), 1e4, 1e4 - 0.25);
+        assert_eq!((s.best(), s.best_raw()), (1e4, 1e4 - 0.25));
+    }
+
     /// 刈りの上限: 刻みが数値の誤差の大きさ (drayage-25-27 の 1e-14) でも、刻みのないときの上限 `z − 1e-9 |z|` より厳しくしない。
     /// 刻みが大きい (整数目的など) ときは、前の式 `z − step + min(1e-6 |z|, step/2)` と 1 ビットも変わらない (analysis/closedgap_20261222)
     #[test]
@@ -2772,6 +2810,11 @@ const POOL1_BUCKETS: [f64; 6] = [1e-6, 0.01, 0.1, 0.3, 1.0, 3.0];
 /// 目的値 (最小化形、定数項込み。全てのスレッドで同じ空間) と、止める合図。
 pub(crate) struct Portfolio {
     best: std::sync::atomic::AtomicU64,
+    /// `best` と同じ解の (目的値, 見積りのない目的値 c^T x)。`best` を書くのは必ずこのロックの中 ([`Self::publish_raw`]・[`Self::retract`])
+    /// なので、ロックの中で読めば 2 つの値は同じ解のもの。POLISH_WARM の `e` の形では、暫定解の目的値にそのスレッドの LP の双対値から出した
+    /// 漏れの見積りを足すので、同じ解でもスレッドで目的値が違いうる。終わりの守り (共有の最良値の解が主に届いていないか) は、
+    /// 見積りのない値どうしで比べる ([`Self::best_raw`]、analysis/closedgap_20261222 の 5 節)
+    best_pair: std::sync::Mutex<(f64, f64)>,
     pub(crate) stop: std::sync::atomic::AtomicBool,
     /// 木の探索をしているスレッドの下界 (の最大)。目的値の二分探索のスレッドが目標値を決めるのに使う。
     lb: std::sync::atomic::AtomicU64,
@@ -7079,6 +7122,7 @@ impl Portfolio {
     pub(crate) fn new() -> Self {
         Portfolio {
             best: std::sync::atomic::AtomicU64::new(f64::INFINITY.to_bits()),
+            best_pair: std::sync::Mutex::new((f64::INFINITY, f64::INFINITY)),
             stop: std::sync::atomic::AtomicBool::new(false),
             lb: std::sync::atomic::AtomicU64::new(f64::NEG_INFINITY.to_bits()),
             proven: std::sync::atomic::AtomicU64::new(f64::NEG_INFINITY.to_bits()),
@@ -7153,30 +7197,38 @@ impl Portfolio {
     /// 拒まれた解の値 `z` が共有の最良値のままなら、それを `keep` (受け付けた側の暫定解の値、なければ +inf) に戻す。`z` より良い値が
     /// 後から入っていれば何もしない (その値には解がある)。戻すまでの間にその値で刈った分は戻せない (`take_inbox` の警告が残る)。
     /// LCG のスレッドに知らせた値 (`note_incumbent`) も戻せない (LCG の側は自分の札 u で節に印を付けるので、大域の札は付かない)
-    pub(crate) fn retract(&self, z: f64, keep: f64) {
+    /// `keep_raw` は `keep` の解の見積りのない目的値 ([`Self::best_raw`])
+    pub(crate) fn retract(&self, z: f64, keep: f64, keep_raw: f64) {
         use std::sync::atomic::Ordering;
+        let mut pair = self.best_pair.lock().unwrap();
         // 従と主で目的値の計算が丸めでずれることがあるので、`z` の相対 1e-9 の幅で同じ値と見る
-        let cur = self.best.load(Ordering::Acquire);
-        let b = f64::from_bits(cur);
+        let b = f64::from_bits(self.best.load(Ordering::Acquire));
         if b < keep && (b - z).abs() <= 1e-9 * z.abs().max(1.0) {
-            let _ = self.best.compare_exchange(cur, keep.to_bits(), Ordering::AcqRel, Ordering::Relaxed);
+            self.best.store(keep.to_bits(), Ordering::Release);
+            *pair = (keep, keep_raw);
         }
     }
+    /// 目的値 `z` の解を見つけたことを知らせる ([`Self::publish_raw`] で、見積りのない値も `z` とする。目的値に見積りを足さない呼び手用)
     pub(crate) fn publish(&self, z: f64) {
+        self.publish_raw(z, z);
+    }
+    /// 目的値 `z` (刈りに使う値、漏れの見積りが入りうる) と、同じ解の見積りのない目的値 `raw` (c^T x) を知らせる
+    pub(crate) fn publish_raw(&self, z: f64, raw: f64) {
         use std::sync::atomic::Ordering;
-        let mut cur = self.best.load(Ordering::Relaxed);
-        while z < f64::from_bits(cur) {
-            match self.best.compare_exchange_weak(cur, z.to_bits(), Ordering::AcqRel, Ordering::Relaxed) {
-                Ok(_) => {
-                    self.generation.fetch_add(1, Ordering::Relaxed);
-                    if let Some(sh) = self.lcgt.lock().unwrap().as_ref() {
-                        sh.note_incumbent(z);
-                    }
-                    break;
-                }
-                Err(c) => cur = c,
+        let mut pair = self.best_pair.lock().unwrap();
+        if z < f64::from_bits(self.best.load(Ordering::Acquire)) {
+            self.best.store(z.to_bits(), Ordering::Release);
+            *pair = (z, raw);
+            drop(pair);
+            self.generation.fetch_add(1, Ordering::Relaxed);
+            if let Some(sh) = self.lcgt.lock().unwrap().as_ref() {
+                sh.note_incumbent(z);
             }
         }
+    }
+    /// 共有の最良値の解の見積りのない目的値 (c^T x)。解がなければ +inf
+    pub(crate) fn best_raw(&self) -> f64 {
+        self.best_pair.lock().unwrap().1
     }
 }
 
@@ -12885,11 +12937,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 s.inbox.lock().unwrap().push((snap.serial, x.clone(), self.heur_label, self.in_heur_role));
                 s.inbox_n.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
                 // 木を分け合う従のスレッドは、解を主に渡した後で最良値も知らせる (主は終わる前に必ず受け取る)
+                // 見積りのない目的値 c^T x も同じ解の値として並べて置く ([`Portfolio::best_pair`])
                 if self.pool.is_some() {
-                    s.publish(z);
+                    s.publish_raw(z, self.p.objective(&x));
                 }
             } else if let Some(s) = &self.shared {
-                s.publish(z);
+                s.publish_raw(z, self.p.objective(&x));
             }
             // `ENOMOTO_MIP_LCGTHREAD` の `z`: 0 番のスレッドは共有の最良値がなくても、その場で LCG に打ち切り値を書く
             if let Some(h) = self.lcgt.as_ref() {
@@ -25338,6 +25391,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let lim = self.prune_limit();
             let z = self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z).min(self.orig_best.as_ref().map_or(f64::INFINITY, |(z, _)| *z));
             let sb = self.shared.as_ref().map_or(f64::INFINITY, |s| s.best());
+            // 届いていない解があるかの比べは、見積りのない目的値どうしで行う ([`Portfolio::best_pair`]。同じ解でもスレッドで見積りが違う)。
+            // `ENOMOTO_MIP_RAWCHK=0` で前の形 (見積りの入った値どうし)
+            let (z_cmp, sb_cmp) = if rawchk_on() {
+                let zr = self.incumbent.as_ref().map_or(f64::INFINITY, |(_, x)| self.p.objective(x)).min(self.orig_best.as_ref().map_or(f64::INFINITY, |(z, _)| *z));
+                (zr, self.shared.as_ref().map_or(f64::INFINITY, |s| s.best_raw()))
+            } else {
+                (z, sb)
+            };
             if tree_diag() {
                 eprintln!("MIP_TREE_DIAG: end of tree search: incumbent {z:.10e} shared best {sb:.10e} prune limit {lim:.10e} workers/pool bound {wlb:.10e} unresolved {}", self.unresolved);
             }
@@ -25346,14 +25407,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // `POLISH_FINAL` (`e` の形): 従は暫定解を研磨せずに最良値に置くので、同じ解でも許容の中の違反の分だけ低い値が届き、主はそれを
             // 「良くない」として受け取らないことがある (qiu の 4 スレッド、1.7e-7。README 5.12 節)。ここでは決めず、求解の終わりの最後の研磨の確かめで、
             // 刈りに使った値 (研磨の前の値と共有の最良値の小さい方) から上がった幅が許容 (刈りの余裕・W_mip) の中かで決める
-            let defer = better_obj(sb, z, z) && super::polish_warm_mode() == 3 && polish_final('g') && !self.params.submip;
+            let defer = better_obj(sb_cmp, z_cmp, z) && super::polish_warm_mode() == 3 && polish_final('g') && !self.params.submip;
             if defer {
                 if self.params.verbose {
                     eprintln!("MIP: POLISH_FINAL: the shared best value {sb:.10e} is better than the main thread's incumbent {z:.10e} at the end of the tree search; deciding at the final polish");
                 }
                 self.rph_sb = Some(sb);
-            } else if better_obj(sb, z, z) {
-                eprintln!("MIP: WARNING: the shared best value {sb:.10e} is better than the main thread's incumbent {z:.10e} at the end of the tree search; not reporting optimality");
+            } else if better_obj(sb_cmp, z_cmp, z) {
+                eprintln!("MIP: WARNING: the shared best value {sb:.10e} (c^T x {sb_cmp:.10e}) is better than the main thread's incumbent {z:.10e} (c^T x {z_cmp:.10e}) at the end of the tree search; not reporting optimality");
                 if !self.unresolved && env_str!("ENOMOTO_MIP_TREE_NO_END_CHECK").is_none() {
                     return self.finish(MipStatus::NotSolved, wlb.min(lim));
                 }
@@ -42822,8 +42883,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 届いた解を受け付けられなかった (従で実行可能と判定した解が主で通らない)。従が知らせた最良値が共有の最良値のまま
                 // なら、主の暫定解の値に戻す (解のない値で刈り続けない、analysis/globalshare_20261213 の 2 節)
                 let keep = self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z);
+                let keep_raw = self.incumbent.as_ref().map_or(f64::INFINITY, |(_, x)| self.p.objective(x));
                 if let Some(s) = &self.shared {
-                    s.retract(zx, keep);
+                    s.retract(zx, keep, keep_raw);
                 }
                 eprintln!("MIP: WARNING: a solution from another thread was rejected (objective {zx:.10e}, len {}); the shared best value was restored to {keep:.10e} if unchanged", self.p.n);
             }
@@ -43900,8 +43962,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             Some(s) => s.clone(),
             None => {
                 let s = std::sync::Arc::new(Portfolio::with_board(self.board.clone()));
-                if let Some((z, _)) = &self.incumbent {
-                    s.publish(*z);
+                if let Some((z, x)) = &self.incumbent {
+                    s.publish_raw(*z, self.p.objective(x));
                 }
                 self.shared = Some(s.clone());
                 s
@@ -45979,6 +46041,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     fn finish(&mut self, status: MipStatus, best_bound: f64) -> MipResult {
+        // 終わりの守りで使う、返す前の研磨の前の暫定解の見積りのない目的値 (c^T x)
+        let raw_pre = self.incumbent.as_ref().map_or(f64::INFINITY, |(_, x)| self.p.objective(x));
         // 試作 `ENOMOTO_MIP_GSHARE` の `s` ([`gshare`]): 木を分け合う従は、終わる前に自分の大域的な境界を共有の境界に書く
         if gshare('s') && self.snap.is_some() && self.pool.is_some() && !self.dom.infeasible {
             self.sync_global_bounds();
@@ -47344,20 +47408,27 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 下界はその値にする。`ENOMOTO_MIP_NO_FINAL_SHARED_CHECK` で使わない (診断用)。`ENOMOTO_MIP_POLISH_WARM` の最後の研磨が
         // 目的値を上げたときは、その幅 (`warm_raise`) を引いて比べる (上の研磨の前の値で共有しているため。qiu の 4 スレッドで
         // 研磨が 3e-6 上げ、最適を NotSolved と報告した: analysis/polishp_20261125)
+        // 届いていない解があるかの比べ (`ENOMOTO_MIP_RAWCHK`、既定): 共有の最良値の解の c^T x と、返す解の c^T x (研磨の前と後の小さい方) を
+        // 今の許容のまま比べる。見積りの入った値どうしで比べると、同じ解でもスレッドで見積りが違って食い違いに見える
+        // (ran14x18-disj-8 の 4T で、同じ 3712 の解の 3712.00000004 と 3712.0000123 を比べて NotSolved を返した。analysis/closedgap_20261222)
+        let raw_ret = x.as_ref().map_or(f64::INFINITY, |x| self.p.objective(x)).min(raw_pre);
+        let sb_raw = self.shared.as_ref().map_or(f64::INFINITY, |s| s.best_raw());
+        let tol_w = rph_f_raise.map_or(0.0, |(_, _, (_, w))| w);
+        let missed = |sb: f64, z: f64| shared_missed(rawchk_on(), (sb, sb_raw), (z, raw_ret), warm_raise, tol_w);
         let (status, best_bound) = match (status, objective, self.shared.as_ref().map(|s| s.best())) {
             // `POLISH_FINAL` (`e` の形): 従は暫定解を研磨せずに共有の最良値に置くので、最良値は許容の中の違反の分だけ低く見えうる (W_mip の水準。
             // 最適の定義と同じ)。その分は食い違いと見ない (qiu の 4 スレッドで、従の未研磨の値が研磨して返す値より 1e-7 低く、最適を NotSolved と
             // 返した。README 5.12 節)
             (MipStatus::Optimal, Some(z), Some(sb))
-                if sb < z - warm_raise - (1e-9 * z.abs().max(1.0)).max(rph_f_raise.map_or(0.0, |(_, _, (_, w))| w)) && self.snap.is_none() && env_str!("ENOMOTO_MIP_NO_FINAL_SHARED_CHECK").is_none() =>
+                if missed(sb, z) && self.snap.is_none() && env_str!("ENOMOTO_MIP_NO_FINAL_SHARED_CHECK").is_none() =>
             {
-                eprintln!("MIP: WARNING: the shared best value {sb:.10e} is better than the returned solution {z:.10e} at the end; not reporting optimality");
+                eprintln!("MIP: WARNING: the shared best value {sb:.10e} (c^T x {sb_raw:.10e}) is better than the returned solution {z:.10e} (c^T x {raw_ret:.10e}) at the end; not reporting optimality");
                 (MipStatus::NotSolved, sb)
             }
             // 見張り (道筋は変えない。analysis/notsolved4t_20261212 の 2 節、HEAD5 の依頼): 最適でない終わり方 (時間切れ・木の終わりの確かめの
             // not_solved など) でも、従が知らせた最良値より悪い解を返すなら 1 行出す (rel240d の ran14x18 4T で、主が従の解を受け取れないまま
             // 古い解を返した。標準エラーを残すベンチの台本で拾う)
-            (s, Some(z), Some(sb)) if s != MipStatus::Optimal && sb < z - warm_raise - (1e-9 * z.abs().max(1.0)).max(rph_f_raise.map_or(0.0, |(_, _, (_, w))| w)) && self.snap.is_none() => {
+            (s, Some(z), Some(sb)) if s != MipStatus::Optimal && missed(sb, z) && self.snap.is_none() => {
                 eprintln!("MIP: WARNING: returning a solution {z:.10e} worse than the shared best value {sb:.10e} reported by the threads (status {s:?})");
                 (s, best_bound)
             }
@@ -47607,6 +47678,24 @@ impl ObjLat {
 /// `ENOMOTO_MIP_TINYSTEP` (2026-12-22 から既定、`=0`・`off` で前の形 (刻みの大きさを見ない)) で切れる
 pub(super) fn obj_step_usable(step: f64, z: f64) -> bool {
     !tinystep_on() || step >= 2e-9 * z.abs().max(1.0)
+}
+
+/// 終わりの守り: 共有の最良値 (目的値 `sb.0`、見積りのない c^T x `sb.1`) の解が、返す解 (`z.0`、c^T x `z.1`) より良いか
+/// (= 主に届いていない良い解がある)。`raw` なら c^T x どうし、そうでなければ見積りの入った値どうしを、今の許容
+/// max(1e-9 |z|, `tol_w`) で比べる (`warm_raise` は見積りの入った値の側の、返す前の研磨で上がった幅)
+pub(super) fn shared_missed(raw: bool, sb: (f64, f64), z: (f64, f64), warm_raise: f64, tol_w: f64) -> bool {
+    let tol = (1e-9 * z.0.abs().max(1.0)).max(tol_w);
+    if raw {
+        sb.1 < z.1 - tol
+    } else {
+        sb.0 < z.0 - warm_raise - tol
+    }
+}
+
+/// `ENOMOTO_MIP_RAWCHK` (2026-12-22 から既定、`=0`・`off` で前の形): 終わりの守り (共有の最良値の解が主に届いていないか) を、
+/// 見積りのない目的値 c^T x どうしで比べる ([`Portfolio::best_pair`]、analysis/closedgap_20261222 の 5 節)
+pub(super) fn rawchk_on() -> bool {
+    env_def!("ENOMOTO_MIP_RAWCHK", "1").is_some()
 }
 
 /// `ENOMOTO_MIP_TINYSTEP` ([`obj_step_usable`]): 数値の誤差の大きさの目的値の刻みを、刈りの上限・発見法で使わない

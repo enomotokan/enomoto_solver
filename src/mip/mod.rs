@@ -2847,8 +2847,10 @@ fn solve_permrace(p: &MipProblem, params: MipParams) -> solver::MipResult {
         (Some(b), Some(_)) => {
             let z = b.objective.unwrap();
             let sb = shared.best();
-            if solver::better_obj(sb, z, z) {
-                eprintln!("MIP: WARNING: PERMRACE: the shared best value {sb:.10e} is better than the best returned solution {z:.10e}; not reporting optimality");
+            // 見積りのない目的値どうしで比べる (`ENOMOTO_MIP_RAWCHK`、[`solver::rawchk_on`])
+            let (zc, sbc) = if solver::rawchk_on() { (b.x.as_ref().map_or(z, |x| p.objective(x)), shared.best_raw()) } else { (z, sb) };
+            if solver::better_obj(sbc, zc, z) {
+                eprintln!("MIP: WARNING: PERMRACE: the shared best value {sb:.10e} (c^T x {sbc:.10e}) is better than the best returned solution {z:.10e} (c^T x {zc:.10e}); not reporting optimality");
                 return solver::MipResult { status: MipStatus::NotSolved, x: b.x.clone(), objective: Some(z), best_bound: tree_bound.min(z), nodes, lp_iterations };
             }
             solver::MipResult { status: MipStatus::Optimal, x: b.x.clone(), objective: Some(z), best_bound: z, nodes, lp_iterations }
@@ -2960,8 +2962,10 @@ fn solve_portfolio(p: &MipProblem, params: MipParams) -> solver::MipResult {
             let z = b.objective.unwrap();
             // 共有の最良値の解がどのスレッドの結果にもない (届かなかった) なら、この解を最適とは言えない
             let sb = shared.best();
-            if solver::better_obj(sb, z, z) && env_str!("ENOMOTO_MIP_NO_FINAL_SHARED_CHECK").is_none() {
-                eprintln!("MIP: WARNING: the shared best value {sb:.10e} is better than the best returned solution {z:.10e}; not reporting optimality");
+            // 見積りのない目的値どうしで比べる (`ENOMOTO_MIP_RAWCHK`、[`solver::rawchk_on`])
+            let (zc, sbc) = if solver::rawchk_on() { (b.x.as_ref().map_or(z, |x| p.objective(x)), shared.best_raw()) } else { (z, sb) };
+            if solver::better_obj(sbc, zc, z) && env_str!("ENOMOTO_MIP_NO_FINAL_SHARED_CHECK").is_none() {
+                eprintln!("MIP: WARNING: the shared best value {sb:.10e} (c^T x {sbc:.10e}) is better than the best returned solution {z:.10e} (c^T x {zc:.10e}); not reporting optimality");
                 return solver::MipResult { status: MipStatus::NotSolved, x: b.x.clone(), objective: Some(z), best_bound: sb, nodes, lp_iterations };
             }
             solver::MipResult { status: MipStatus::Optimal, x: b.x.clone(), objective: Some(z), best_bound: z, nodes, lp_iterations }
