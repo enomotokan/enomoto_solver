@@ -6777,6 +6777,8 @@ fn sym_amo_fix(sym: Option<symmetry::Symmetry>, mut prob: MipProblem, verbose: b
 }
 
 /// 試作 `ENOMOTO_MIP_SYM_UNION` (既定は切): 対称性の検出を、従属な等式を消す前と消した後の両方で行い、生成元を合わせる ([`add_symmetry_rows`])
+/// `=2` は、ふるいで確かめきれず軌道も変えない生成元を落とす (`=1` は足す)。`=3` はふるわず、軌道をつなぐ生成元だけを足す
+/// (時刻によらず決まる。analysis/slow_coll_20261219/symfix/README.md)
 fn sym_union() -> bool {
     env_str!("ENOMOTO_MIP_SYM_UNION").is_some_and(|v| v != "0" && v != "off")
 }
@@ -6947,16 +6949,17 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
                 // 冗長の確かめは 2 回目の検出と同じ時間の上限、記憶は orbital fixing の軌道の枠 (`ENOMOTO_T_MIP_SYM_OF_ORBIT_MEM_MB`)、
                 // 固定群の生成元の数は orbital fixing と同じ上限 (`ENOMOTO_T_MIP_SYM_OF_SCHREIER_GENS`) で打ち切る (打ち切ったら落とさずに足す)
                 let mem = (tunable!("ENOMOTO_T_MIP_SYM_OF_ORBIT_MEM_MB", 256usize, usize) as u64) << 18;
-                let (gens, st) = symmetry::union_generators(g1, &g2, std::time::Instant::now() + std::time::Duration::from_secs_f64(time2.min(1e6)), mem, tunable!("ENOMOTO_T_MIP_SYM_OF_SCHREIER_GENS", 64usize, usize));
+                let (gens, st) = symmetry::union_generators(g1, &g2, if env_str!("ENOMOTO_MIP_SYM_UNION").is_some_and(|v| v == "3") { std::time::Instant::now() } else { std::time::Instant::now() + std::time::Duration::from_secs_f64(time2.min(1e6)) }, mem, tunable!("ENOMOTO_T_MIP_SYM_OF_SCHREIER_GENS", 64usize, usize), env_str!("ENOMOTO_MIP_SYM_UNION").is_none_or(|v| v != "2" && v != "3"));
                 let merged = symmetry::Symmetry::from_generators(prob.n, gens);
                 if verbose {
                     eprintln!(
-                        "MIP: symmetry: SYM_UNION: {n1} generators before dropping, {n2} after dropping {} dependent equations; added {}, dropped {} identical, {} redundant, {} added unchecked -> {} generators, {} orbits ({:.2}s)",
+                        "MIP: symmetry: SYM_UNION: {n1} generators before dropping, {n2} after dropping {} dependent equations; added {}, dropped {} identical, {} redundant, {} added unchecked, {} dropped unchecked -> {} generators, {} orbits ({:.2}s)",
                         prob.m - v2.m,
                         st[0],
                         st[1],
                         st[2],
                         st[3],
+                        st[4],
                         merged.as_ref().map_or(0, |s| s.generators.len()),
                         merged.as_ref().map_or(0, |s| s.num_orbits),
                         t2.elapsed().as_secs_f64()
