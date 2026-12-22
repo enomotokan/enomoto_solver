@@ -1,4 +1,4 @@
-"""noinc の P58 の比べ (nestwide、HEAD5 の依頼 2026-12-22)。analysis/rootbound_20261222/run.py の写しで、ログを logs_p58/ に出す: python3 run_p58.py jobs.json res.jsonl 作業木
+"""noinc の P58 の比べ (追加の環境変数に THREADS を書けばそのスレッド数で回す) (nestwide、HEAD5 の依頼 2026-12-22)。analysis/rootbound_20261222/run.py の写しで、ログを logs_p58/ に出す: python3 run_p58.py jobs.json res.jsonl 作業木
 jobs.json は [[問題, ソルバー (ours|highs), 種, 秒, 札, {追加の環境変数}], ...]。続きから回る (札・問題・種・ソルバーで重複を見る)。
 - 当方: 作業木 (既定 ../../../es_rb) の python/ を PYTHONPATH で読み、ENOMOTO_MIP_LOG=1・ENOMOTO_T_MIP_SEED=種。stderr 全体を
   logs/<札>_<問題>_s<種>_ours.log.gz に残す。
@@ -34,10 +34,11 @@ for p, solver, seed, tl, tag, extra in JOBS:
     else:
         env["ENOMOTO_BENCH_HIGHS_LOG"] = "1"
         env["ENOMOTO_BENCH_HIGHS_OPT"] = ",".join(filter(None, [f"random_seed={seed}", extra.pop("HIGHS_OPT", "")]))
+    extra = dict(extra); th = str(extra.pop("THREADS", 1))  # 追加の環境変数の THREADS はスレッド数 (既定 1。記録の env からは抜くので、札を変えて分ける)
     env.update(extra)
     t0 = time.time()
     try:
-        pr = subprocess.run([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), f"--worker-{solver}", str(mps), "--time-limit", str(tl), "--threads", "1"],
+        pr = subprocess.run([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), f"--worker-{solver}", str(mps), "--time-limit", str(tl), "--threads", th],
                             env=env, capture_output=True, text=True, timeout=tl * 1.5 + 120, cwd="/")
         out, errs, rc = pr.stdout, pr.stderr, pr.returncode
     except subprocess.TimeoutExpired as e:
