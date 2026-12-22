@@ -32,6 +32,9 @@ pub(crate) mod tcutlazy;
 /// 試作 `ENOMOTO_MIP_ROOTRECUT` (木が進んだら、カットプールで根の LP を取り直して根の界・大域の固定・捨てない行にする)
 #[path = "rootrecut.rs"]
 pub(crate) mod rootrecut;
+/// 診断 `ENOMOTO_MIP_DIAG_RECUTDUMP`・`ENOMOTO_MIP_DIAG_RECUTEVAL` (下界の停滞時のカットの作り直しの見込み、analysis/recut_20261222)
+#[path = "recutdiag.rs"]
+pub(crate) mod recutdiag;
 
 /// 試作 `ENOMOTO_MIP_TCUTPROMO` (木の LP で張り付き続けている大域のカットの行を、木の中でいつでも捨てない行に格上げする)
 #[path = "tcutpromo.rs"]
@@ -2168,6 +2171,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) tcl: tcutlazy::TcutLazy,
     /// 試作 `ENOMOTO_MIP_ROOTRECUT` ([`rootrecut`]): 根の取り直しの状態と数
     pub(super) rrc: rootrecut::RootRecut,
+    /// 診断 `ENOMOTO_MIP_DIAG_RECUTDUMP` ([`recutdiag`]) の書き出しの状態
+    pub(super) recut_dump: recutdiag::RecutDump,
     /// 試作 `ENOMOTO_MIP_TCUTPROMO` ([`tcutpromo`]): 張り付きの数えと格上げの状態と数
     pub(super) tcp: tcutpromo::TcPromo,
     /// 試作 `ENOMOTO_MIP_ROWKEEP` ([`rowkeep`]): 効いていない行を外す判定を 1 つの物差しにまとめる
@@ -9873,6 +9878,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         cut_age: Vec::new(),
         tcl: Default::default(),
         rrc: Default::default(),
+        recut_dump: Default::default(),
         tcp: Default::default(),
         rk: Default::default(),
         cut_ids: Vec::new(),
@@ -22080,6 +22086,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             }
                             self.dom.reset_to_root(self.p);
                         }
+                        // 診断 `ENOMOTO_MIP_DIAG_RECUTDUMP`・`ENOMOTO_MIP_DIAG_RECUTEVAL` ([`recutdiag`]、analysis/recut_20261222)
+                        self.recut_dump_tick();
+                        self.recut_eval_tick();
                         // 試作 `ENOMOTO_MIP_ROOTRECUT` ([`rootrecut`]): 根に戻った所で、成果で配った間隔ごとにカットプールで根の LP を取り直す。
                         // 上がった根の界は取り出したノードの下界の床にもする
                         if rootrecut::on() && self.pool_tid == 0 && self.snap.is_none() && !self.params.submip {
