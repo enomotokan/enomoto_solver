@@ -29,6 +29,16 @@ if len(sys.argv) > 2 and sys.argv[2] == "subv":
 ARMS["rootsub"] = {"ENOMOTO_MIP_T1ROOTSUB": "1"}
 if len(sys.argv) > 2 and sys.argv[2] == "rootsub":
     JOBS = [("rootsub", 1, 1)]
+# 診断の腕 crnd (コードは変えない): centralrnd_20261212 の B の組 (内点からの丸めの門を外し、費用 0 の内点、丸めの猶予)。
+# irish-electricity の根で HiGHS の central rounding (C) に当たる手が回るか。python3 run.py 問題,... crnd で 1T 種 1
+ARMS["crnd"] = {"ENOMOTO_MIP_CENTRALRND": "gl", "ENOMOTO_MIP_IPMRND_GRACE": "1", "ENOMOTO_T_MIP_IPM_MODE": "1"}
+if len(sys.argv) > 2 and sys.argv[2] == "crnd":
+    JOBS = [("crnd", 1, 1)]
+# 診断の腕 dump (コードは変えない): ENOMOTO_MIP_DIAG_SUBMIPDUMP で外側の求解のサブ MIP を固定を入れた境界のまま dump/<問題>/sub<番号>.mps に書く。
+# 同じ部分問題を HiGHS と当方の外側の求解で解き比べ、固定の選び方とサブ MIP を解く力を分ける (hsfast.md 8 節と同じ)。1T 種 1
+if len(sys.argv) > 2 and sys.argv[2] == "dump":
+    JOBS = [("dump", 1, 1)]
+    ARMS["dump"] = {}
 if len(sys.argv) > 2 and sys.argv[2] == "plunge":
     JOBS = [("plunge", 1, 1), ("plunge", 1, 2), ("plunge", 1, 3)]
 LOGS = D / "logs"; LOGS.mkdir(exist_ok=True)
@@ -51,6 +61,8 @@ for p in PROBS:
         env = dict(env0)
         if solver in ARMS:
             env["ENOMOTO_MIP_LOG"] = "1"; env["ENOMOTO_T_MIP_SEED"] = str(seed); env.update(ARMS[solver])
+            if solver == "dump":
+                (D / "dump" / p).mkdir(parents=True, exist_ok=True); env["ENOMOTO_MIP_DIAG_SUBMIPDUMP"] = str(D / "dump" / p)
         else:
             env["ENOMOTO_BENCH_HIGHS_LOG"] = "1"
         t0 = time.time()
