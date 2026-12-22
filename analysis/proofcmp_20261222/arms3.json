@@ -1,0 +1,34 @@
+{
+ "o_mr10": {
+  "solver": "ours",
+  "lat": true,
+  "env": {
+   "ENOMOTO_T_MIP_MAX_RESTARTS": "10",
+   "ENOMOTO_MIP_TREE_RESTART_GUARD": "n"
+  }
+ },
+ "o_nca": {
+  "solver": "ours",
+  "lat": true,
+  "env": {
+   "ENOMOTO_T_MIP_NODE_CUT_TIME_FRAC": "0.2"
+  }
+ },
+ "o_mr10nca": {
+  "solver": "ours",
+  "lat": true,
+  "env": {
+   "ENOMOTO_T_MIP_MAX_RESTARTS": "10",
+   "ENOMOTO_MIP_TREE_RESTART_GUARD": "n",
+   "ENOMOTO_T_MIP_NODE_CUT_TIME_FRAC": "0.2"
+  }
+ },
+ "o_ncatr0": {
+  "solver": "ours",
+  "lat": true,
+  "env": {
+   "ENOMOTO_T_MIP_NODE_CUT_TIME_FRAC": "0.2",
+   "ENOMOTO_MIP_TREEROWS": "0"
+  }
+ }
+}
