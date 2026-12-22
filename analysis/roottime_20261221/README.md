@@ -356,3 +356,23 @@
 `RBAL_E=ENOMOTO_MIP_PRBEXT=1 RBAL_TAG=px bash analysis/roottime_20261221/run_check.sh`
 - fuzz 1T・4T (`fuzz_px_t1.out`、`fuzz_px_t4.out`): 13 組とも bad 0。refbad 1 は基準側の既知のもの。
 - check_default (`check_default_px.out`): 「全部一致」。
+
+### 8.5 PRBEXT の P58 (600 秒・種 1、版 b72c3ee89、同じ (問題, 種) の 2 腕は同じ台)
+
+- 1T: GtTw 0:29 (`p58/wide_t1_pxa.jsonl`)、JCST 29:58 (`_pxb`)。
+- 4T: GU3W 0:29 (`p58/wide_t4_pxa.jsonl`)、Ewwj 29:58 (`_pxb`)。
+- 時間切れは 600 秒で数える。
+
+| | 問題 | 解けた数 def / px | px/def (秒+10) | (秒+1) | 両方解けてノードが同じ |
+|---|---|---|---|---|---|
+| 1T | 58 | 50 / 49 | 1.001 | 1.003 | 49 / 49 |
+| 4T | 58 | 54 / 54 | 1.017 | 1.028 | 22 / 54 (4T は毎回道筋が変わる) |
+
+- 目的値の食い違いはない。
+- 1T:
+  - 両方で解けた 49 問はノードがすべて同じ。P58 では PRBEXT は探索を変えていない (上限まで得が続く問題がない)。
+  - 1T で落ちた 1 問は neos-1456979 (def 486.9 秒、px は時間切れ)。RBAL c の回 (6.6) でも 600 秒の際にあった問題で、台の揺れと見る。
+- 4T: 1.3 倍を超えた 6 問は向きがまちまち。
+  - px が速い: gen-ip054 156 → 99、mas76 11 → 6、neos-1456979 110 → 81。
+  - px が遅い: mas74 89 → 126、neos-911970 48 → 83、supportcase26 228 → 305。
+- まとめ: P58 で中立、10 問 (8.3) では ex9・ex10 で大きく縮む。fuzz・check_default も問題なし (8.4)。
