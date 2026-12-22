@@ -46583,7 +46583,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let tr: Vec<String> = self.sstat.nsc_trace.iter().map(|t| format!("{}:{} {:.2}/{} {:.2}", t.0, t.1, t.2, t.3, t.4)).collect();
                 eprintln!(
                     "MIP: NODESEPCAP (thread {}): orig rows {} cap {} max rows {} final rows {} removed by the arm {}; LP secs {:.2} iters {} sep secs {:.2}; trace (nodes:rows LPsecs/iters sepsecs) [{}]",
-                    self.pool_tid, self.p.m, if super::separation::nodesepcap('u') { "none".to_string() } else { self.node_max_rows().to_string() },
+                    self.pool_tid, self.p.m, if super::separation::nodesepcap('u') || super::separation::nodesepcap('c') { "none".to_string() } else { self.node_max_rows().to_string() },
                     self.sstat.nsc_max_rows, self.lp.num_rows(), self.sstat.nsc_removed, self.node_lp_secs, self.node_iters, self.node_cut_secs, tr.join(", ")
                 );
             }
