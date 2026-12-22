@@ -79,6 +79,12 @@ ARMS["nw_noM"] = {k: v for k, v in _W.items() if k != "ENOMOTO_T_MIP_SUBMIP_RENS
 if len(sys.argv) > 2 and sys.argv[2] in ("nestv", "nestwide", "nestwide0", "nw_noN", "nw_noF", "nw_noM"):
     seeds = [int(x) for x in sys.argv[3].split(",")] if len(sys.argv) > 3 else [1]
     JOBS = [(sys.argv[2], 1, s) for s in seeds]
+# nestcmp (別の台で分けて回す): 既定 (ours)・nestwide0・nestwide を 1T 種 1〜3 で同じ台に並べる
+# nestabl (同): cmflsp50 種 1 で、既定・nestwide と、枠を 1 つずつ既定に戻す nw_noN・nw_noF・nw_noM を同じ台に並べる
+if len(sys.argv) > 2 and sys.argv[2] == "nestcmp":
+    JOBS = [(a, 1, s) for s in (1, 2, 3) for a in ("ours", "nestwide0", "nestwide")]
+if len(sys.argv) > 2 and sys.argv[2] == "nestabl":
+    JOBS = [(a, 1, 1) for a in ("ours", "nestwide", "nw_noN", "nw_noF", "nw_noM")]
 if len(sys.argv) > 2 and sys.argv[2] == "plunge":
     JOBS = [("plunge", 1, 1), ("plunge", 1, 2), ("plunge", 1, 3)]
 LOGS = D / os.environ.get("NOINC_LOGS", "logs"); LOGS.mkdir(parents=True, exist_ok=True)
