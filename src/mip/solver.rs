@@ -9388,6 +9388,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
                 && env_str!("ENOMOTO_MIP_TREE_SEP_NO_FC").is_none()
                 && (nodecnt('p') || nodecnt('h'))
                 && !super::separation::fixed_charge_network_for_nodes(p),
+        ibyld: Default::default(),
         nc_root_fp: std::collections::HashMap::new(),
         confcut_fp: std::collections::HashMap::new(),
         localcut_gfp: std::collections::HashSet::new(),
