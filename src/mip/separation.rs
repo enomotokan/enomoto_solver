@@ -7136,9 +7136,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// ノードの分離で LP の行を足してよい上限: 元の行 + max(2 × 元の行, `ENOMOTO_T_MIP_NODE_ROWS_MIN` (既定 500))
-    /// 試作 `ENOMOTO_MIP_NODESEPCAP` の `u` ([`nodesepcap`]) では上限を置かない (`usize::MAX`。LP の大きさは年齢で外すことに任せる)
+    /// 試作 `ENOMOTO_MIP_NODESEPCAP` の `u`・`c` ([`nodesepcap`]) では上限を置かない (`usize::MAX`。LP の大きさは年齢で外すことに任せる)
     pub(super) fn node_max_rows(&self) -> usize {
-        if nodesepcap('u') {
+        if nodesepcap('u') || nodesepcap('c') {
             return usize::MAX;
         }
         self.p.m + (2 * self.p.m).max(tunable!("ENOMOTO_T_MIP_NODE_ROWS_MIN", 500usize, usize))
@@ -8083,12 +8083,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // [8] = 境界から離れた連続変数の数、[9] = 連続変数の数 (analysis/aggrsel_20261121)
         let pdiag = env_str!("ENOMOTO_MIP_GAP4_PATHDIAG").is_some();
         let mut pd = [0u64; 10];
+        // [生のカット (generate_cuts が返した数), 仕上げを通った数]
+        let mut pd_gen = [0u64; 2];
         pd[8] = cont.iter().filter(|&&c| c).count() as u64;
         pd[9] = (0..n).filter(|&j| !vars.is_int[j]).count() as u64;
-        let pd_out = |pd: &[u64; 10], m: usize| {
+        let submip = self.params.submip;
+        let nfrac = (0..n).filter(|&j| vars.is_int[j] && (vars.x[j] - vars.x[j].round()).abs() > 1e-6).count();
+        let pd_out = |pd: &[u64; 10], pg: &[u64; 2], m: usize| {
             eprintln!(
-                "GAP4 PATHDIAG: rows {m} starts {} orientations {} attempts {} success {} stop_nocol {} stop_norow {} stop_len {} nocol_nocont {} cont_off_bound {} of {}",
-                pd[0], pd[1], pd[2], pd[3], pd[4], pd[5], pd[6], pd[7], pd[8], pd[9]
+                "GAP4 PATHDIAG: light {} submip {} frac {} rows {m} starts {} orientations {} attempts {} success {} stop_nocol {} stop_norow {} stop_len {} nocol_nocont {} cont_off_bound {} of {} raw {} finished {}",
+                u8::from(PATHDIAG_LIGHT.with(|c| c.get())), u8::from(submip), nfrac, pd[0], pd[1], pd[2], pd[3], pd[4], pd[5], pd[6], pd[7], pd[8], pd[9], pg[0], pg[1]
             );
         };
         // `ENOMOTO_MIP_SCIPAGG`: 始点の行を点数の高い順に試す (SCIP と同じ。同点は行の番号の小さい方)
@@ -8103,7 +8107,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         for (si, &start) in order.iter().enumerate() {
             if si % 64 == 0 && self.time_up() {
                 if pdiag {
-                    pd_out(&pd, m);
+                    pd_out(&pd, &pd_gen, m);
                 }
                 return;
             }
@@ -8216,9 +8220,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     } else {
                         for b in [&base, &neg] {
                             let n0 = cands.len();
-                            for r in generate_cuts(vars, b, 0.0, use_flow_cover(), false) {
+                            let rs = generate_cuts(vars, b, 0.0, use_flow_cover(), false);
+                            pd_gen[0] += rs.len() as u64;
+                            for r in rs {
                                 push(Some(r), cands, self);
                             }
+                            pd_gen[1] += (cands.len() - n0) as u64;
                             keep_best(cands, n0, self.p, self.cost_norm_k());
                         }
                     }
@@ -8310,7 +8317,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         if pdiag {
-            pd_out(&pd, m);
+            pd_out(&pd, &pd_gen, m);
         }
     }
 
@@ -9601,6 +9608,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     fn separate(&mut self, x: &[f64], light: bool) -> Vec<Candidate> {
+        PATHDIAG_LIGHT.with(|c| c.set(light));
         let mut lap = std::time::Instant::now();
         // 試作 `ENOMOTO_MIP_HNFCUT`: 合同式の表を分離の間だけ置く ([`super::hnfcut`])
         let _hnfcut = if super::hnfcut::on() { super::hnfcut::Guard::new(super::hnfcut::state_for(self.dom.cong.clone(), 'a')) } else { super::hnfcut::Guard::none() };
@@ -11980,6 +11988,11 @@ pub(super) static GAP4_CUT_SHORTENED: std::sync::atomic::AtomicU64 = std::sync::
 pub(super) const PATH_AGG_MAX_LEN: usize = 6;
 pub(super) const PATH_AGG_MAX_ROW_LEN: usize = 500;
 
+thread_local! {
+    /// 診断 `ENOMOTO_MIP_GAP4_PATHDIAG`: 今の分離がノードの軽い分離か ([`Solver::separate`] の `light`)
+    static PATHDIAG_LIGHT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 fn finish_cut(
     mut raw: RawCut,
     n: usize,
@@ -13432,6 +13445,8 @@ pub(super) fn localcut_on() -> bool {
 /// 元の行 + max(2 × 元の行, 500)) の扱い。上限に当たると分離の前に抜け、その先の年齢の片づけにも届かない (pg は 306 回すべて)。
 /// HiGHS 1.16.1 のノードの分離にはこの上限がなく、LP の大きさは年齢で外すことで保つ。文字:
 /// - `u` (腕 1、`=1` も同じ): 上限を置かない。木の大域の分離は加えないで抜けるラウンドでも年齢の片づけを通す
+/// - `c` (腕 3): 上限を置かないだけ (`u` と違い、加えないで抜けるラウンドに年齢の片づけを足さない)。上限に当たらない問題の道筋は変わらない
+///   (上限まで 20 本を切るほど近づいた問題では、1 ラウンドの本数の上限 `min(残り, 20)` が変わる分だけ違いうる)
 /// - `a` (腕 2、切り分け用、`=2` も同じ): 上限は残し、上限で抜けるときも年齢の片づけだけは通す
 /// - `t`: 診断。木の LP の行数の推移と分離・LP の手間を求解の終わりに 1 行出す (`u`・`a` なしなら既定の動きのまま)
 /// どれかの文字があれば、上限で抜けたラウンドは `sep rounds` などのラウンドの数えに入れない
