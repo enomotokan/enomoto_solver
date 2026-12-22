@@ -4481,6 +4481,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let max_cuts = if self.rch_part('N') { tunable!("ENOMOTO_T_MIP_ROOT_CUT_HIGHS_MAX_CUTS", if self.pool_part('N') { 1000usize } else { 500 }, usize) } else { tunable!("ENOMOTO_T_MIP_ROOT_MAX_CUTS", 50usize, usize) }.min(p.m.max(50));
             let max_cuts = if adapt_max_cuts > 0 { adapt_max_cuts } else { max_cuts };
             let max_cuts = max_cuts.min(lp_cap_cuts);
+            if !self.params.submip {
+                super::dyncount::inc(super::dyncount::ROOTCUT_ROUND);
+                if cands.len() > max_cuts {
+                    super::dyncount::inc(super::dyncount::ROOTCUT_OVER_MAX);
+                }
+            }
             let (forced, cands): (Vec<Candidate>, Vec<Candidate>) = cands.into_iter().partition(|c| c.forced);
             // 試作 `ENOMOTO_MIP_CLQROW=2` (analysis/cutrobust_20261124): clique の候補は別に選んで足す (本数の上限は同じ)。clique のカットは非零が
             // 少なく効き目が大きく出るので、同じ枠で選ぶと非零の多い単体表のカット (nw04 では 1 本 6〜8 万) を最良の半分の閾値で押し出す

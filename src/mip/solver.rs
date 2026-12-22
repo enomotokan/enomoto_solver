@@ -12162,14 +12162,30 @@ impl<'a, L: MipLp> Solver<'a, L> {
             tunable!("ENOMOTO_T_MIP_TREE_SEP_RATE", 0.2, f64)
         };
         if depth_rule || self.nca_ema >= rate {
+            if !self.params.submip {
+                super::dyncount::inc(super::dyncount::TSEP_PASS);
+            }
             return true;
         }
         self.nca_stats[2] += 1;
-        self.nca_stats[2] % tunable!("ENOMOTO_T_MIP_TREE_SEP_PROBE", 10u64, u64).max(1) == 0
+        let probe = self.nca_stats[2] % tunable!("ENOMOTO_T_MIP_TREE_SEP_PROBE", 10u64, u64).max(1) == 0;
+        if !self.params.submip {
+            super::dyncount::inc(if probe { super::dyncount::TSEP_PROBE } else { super::dyncount::TSEP_SKIP });
+        }
+        probe
     }
 
     /// [`Self::tree_sep_start`] の時間の予算 (2 ラウンド目以降もこれを見る)
     fn tree_sep_budget_ok(&self) -> bool {
+        let ok = self.tree_sep_budget_ok_raw();
+        if !ok && !self.params.submip {
+            super::dyncount::inc(super::dyncount::TSEP_BUDGET_STOP);
+        }
+        ok
+    }
+
+    /// [`Self::tree_sep_budget_ok`] の中身 (診断 `ENOMOTO_MIP_DYNCOUNT` の数えを外した判定)
+    fn tree_sep_budget_ok_raw(&self) -> bool {
         let f = tunable!("ENOMOTO_T_MIP_TREE_SEP_LP_FRAC", 0.25, f64);
         // 試作 `ENOMOTO_MIP_TIMEDEP` の `t` (analysis/timedep_20261114.md): 秒の代わりに手間で比べる (経過 → この求解の LP の反復 + ヒューリスティクスの
         // 反復、ノードの LP の秒 → ノードの LP の反復)
@@ -23205,6 +23221,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 診断 (`ENOMOTO_MIP_HO4_DIAG`、analysis/highs_only_20261105/G4.md): ノードの LP 1 回ごとの反復・秒・状態と、
                 // 反復・時間の上限、全論理変数基底からの解き直しの有無を出す (解き方は変えない)
                 let ho4_d = (!self.params.submip && ho4_diag()).then(|| (self.lp.total_iterations() - it0, t_lp.elapsed().as_secs_f64(), st));
+                if !self.params.submip && super::dyncount::on() {
+                    super::dyncount::inc(super::dyncount::NODELP);
+                    if st == LpStatus::TimeLimit && !self.time_up() {
+                        super::dyncount::inc(super::dyncount::NODELP_CAP);
+                    }
+                }
                 if st == LpStatus::TimeLimit && !self.time_up() {
                     st = LpStatus::IterationLimit;
                 }
@@ -31579,6 +31601,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let pc_top = cands.first().map(|c| c.0);
         // 診断 (`ENOMOTO_MIP_LOG`): 根のノードの強分枝の秒
         let sb_t0 = Instant::now();
+        // 診断 `ENOMOTO_MIP_DYNCOUNT`: このノードで強分枝の止まり方を数えたか (止めた後も残りの候補はこの下の枝を通るので、1 ノード 1 回にする)
+        let mut dc_sb_stopped = false;
         while ci < cands.len() {
             let (j, v, pscore) = cands[ci];
             ci += 1;
@@ -31589,6 +31613,21 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 Some(pn) => s.plsb_lookahead_stop(pn, no_improve, lookahead as f64, node_obj),
             };
             if is_reliable || !allow_sb || tried >= max_tried || la_stop(self, &mut plsb) || self.time_up() || (self.sb_iters as f64) > maxsb {
+                // 診断 `ENOMOTO_MIP_DYNCOUNT`: 止めた理由 (上の判定と同じ順に、副作用のない読みだけで分ける)
+                if !self.params.submip && !dc_sb_stopped && super::dyncount::on() {
+                    dc_sb_stopped = true;
+                    super::dyncount::inc(if is_reliable {
+                        super::dyncount::SB_STOP_RELIABLE
+                    } else if allow_sb && tried >= max_tried {
+                        super::dyncount::SB_STOP_MAXCAND
+                    } else if allow_sb && plsb.is_none() && no_improve >= lookahead as f64 {
+                        super::dyncount::SB_STOP_LOOKAHEAD
+                    } else if allow_sb && (self.sb_iters as f64) > maxsb {
+                        super::dyncount::SB_STOP_BUDGET
+                    } else {
+                        super::dyncount::SB_STOP_OTHER
+                    });
+                }
                 // `q`: 信頼できない候補で強分枝をやめたなら (この後は強分枝しない)、作業のスレッドを止める
                 if !is_reliable {
                     drop(parsb_pipe.take());
@@ -32031,6 +32070,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 let it0 = self.lp.total_iterations();
                 let st = self.lp.solve(&self.limits_k(sb_iter_limit, 1));
+                if !self.params.submip {
+                    super::dyncount::inc(super::dyncount::SB_CHILD);
+                    if st == LpStatus::IterationLimit {
+                        super::dyncount::inc(super::dyncount::SB_CHILD_ITERLIM);
+                    }
+                }
                 // 試作 `ENOMOTO_MIP_PARSB` の `v`: 逐次の結果と先に解いた結果のビットの一致を数える
                 if let Some((r, true)) = &parsb_hit {
                     let st_ok = st == r.st || (r.st == LpStatus::Error && r.obj.is_nan() && st == LpStatus::Infeasible);
@@ -35257,6 +35302,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let frac = tunable!("ENOMOTO_T_MIP_CONFLICT_TIME_FRAC", 0.1, f64);
         // `ENOMOTO_MIP_CONFLICT_REST_WALL=1` で前の形 (1 スレッドでも壁時計の秒で比べる)
         let rest = if rr2_det() && env_str!("ENOMOTO_MIP_CONFLICT_REST_WALL").is_none_or(|v| v == "0") { self.multi_ticks > frac * (crate::ticks::work_clock() - self.wclock0) + 0.05e9 } else { self.multi_secs > frac * self.start.elapsed().as_secs_f64() + 0.05 };
+        if !self.params.submip {
+            super::dyncount::inc(if rest { super::dyncount::CONF_REST } else { super::dyncount::CONF_RUN });
+        }
         if rest {
             self.multi_stats[0] += 1;
             return 1;

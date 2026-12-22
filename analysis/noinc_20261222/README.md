@@ -303,3 +303,4 @@ bab2・irish は、ここまでの腕ではどれも解が出ない。germanrr�
 
 ### P58 def / d_fm (FKBv、HEAD5 依頼)
 jobs_p58dfm.json (札 p58f_def / p58f_dfm。nestwide の p58_def のログを上書きしないよう札を分ける。58 問 × def / d_fm、1T 種 1、300 s、ec7f03d69)。d_fm = SUBMIP_HIGHS_DEEP=-c + RENS_NODES_MULT=1 + TIME_FRAC=1 + TIME_MAX=1e9。結果は res_p58dfm_FKBv.jsonl。neos-1456979 の 4T で nodes が 3/3 になった件は揺れの大きい問題なので参考の記録にとどめる。
+- 結果 (HEAD5 の指示で途中止め、99 件 = 49 組 + blp-ar98 の def だけ): 解けた数 def 44 / d_fm 45、時間比 (t+1 の幾何平均) d_fm/def 0.986。大きく動いたのは neos-911970 (def 時間切れ → d_fm 90.8 s) だけ。Gkoa の結果で cmflsp50 が d_fm で 2/5 しか解けず本命から外れたため、ここで打ち切り。
