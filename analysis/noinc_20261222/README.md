@@ -229,4 +229,4 @@ bab2・irish は、ここまでの腕ではどれも解が出ない。germanrr�
 - neos-1456979 4T: def 84/×/256、nodes 178/187/132 (3/3 解決)、nestsc 196/×/213、nestscn 259/216/×。
 
 ### P58 def / d_fm (FKBv、HEAD5 依頼)
-jobs_p58dfm.json (58 問 × def / d_fm、1T 種 1、300 s、ec7f03d69)。d_fm = SUBMIP_HIGHS_DEEP=-c + RENS_NODES_MULT=1 + TIME_FRAC=1 + TIME_MAX=1e9。結果は res_p58dfm_FKBv.jsonl。neos-1456979 の 4T で nodes が 3/3 になった件は揺れの大きい問題なので参考の記録にとどめる。
+jobs_p58dfm.json (札 p58f_def / p58f_dfm。nestwide の p58_def のログを上書きしないよう札を分ける。58 問 × def / d_fm、1T 種 1、300 s、ec7f03d69)。d_fm = SUBMIP_HIGHS_DEEP=-c + RENS_NODES_MULT=1 + TIME_FRAC=1 + TIME_MAX=1e9。結果は res_p58dfm_FKBv.jsonl。neos-1456979 の 4T で nodes が 3/3 になった件は揺れの大きい問題なので参考の記録にとどめる。
