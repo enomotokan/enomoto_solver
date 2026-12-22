@@ -2178,6 +2178,22 @@ pub(crate) fn baton_give(secs: f64) -> f64 {
     t.elapsed().as_secs_f64()
 }
 
+/// `FJLCG1T`: 連鎖のスレッドの最良の解を、根の問題の空間で返す (版が根より古ければ根の問題へ写す。根に入る前・写せないときは `None`)。
+/// 主が受け取り口に来られない間 (根の LP の後・連鎖を止めるとき) に、主が直接受け取る ([`super::solver`] の `take_chain_now`)
+pub(crate) fn chain_best_root() -> Option<Vec<f64>> {
+    CUR.with(|c| {
+        let c = c.borrow();
+        let sh = &c.as_ref()?.sh;
+        let (ver, _, x) = sh.best.lock().unwrap().clone()?;
+        let rv = sh.root_ver.load(Ordering::Acquire);
+        if ver == rv {
+            return Some(x.to_vec());
+        }
+        let (ev, q) = sh.epoch();
+        if ev == rv { map_to(&q, &x) } else { None }
+    })
+}
+
 /// `FJLCG1T`: 連鎖のスレッドの最良の目的値 (成果を数える。版の問題の空間)
 pub(crate) fn chain_best_z() -> Option<f64> {
     CUR.with(|c| c.borrow().as_ref().and_then(|c| c.sh.best.lock().unwrap().as_ref().map(|(_, z, _)| *z)))
