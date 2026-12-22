@@ -7,7 +7,7 @@ from pathlib import Path
 D = Path(__file__).resolve().parent; WT = D.parents[1]
 sys.path.insert(0, str(WT / "scripts"))
 import run_miplib_benchmark as rb  # noqa: E402
-PROBS = sys.argv[1].split(","); OUT = D / "res.jsonl"; TL = 600
+PROBS = sys.argv[1].split(","); OUT = D / os.environ.get("NOINC_RES", "res.jsonl"); TL = 600
 JOBS = [("highs", 1, 1), ("ours", 1, 1), ("ours", 1, 2), ("ours", 1, 3), ("ours", 4, 1)]
 # 診断の腕 (HEAD5 の参考、2026-12-21): 試作 ENOMOTO_MIP_FJLCG1T=gp (GZRx、analysis/structheur_20261218) を入れた当方 1T 種 1。
 # python3 run.py 問題,... fjlcg で、この腕だけを回す
@@ -39,9 +39,31 @@ if len(sys.argv) > 2 and sys.argv[2] == "crnd":
 if len(sys.argv) > 2 and sys.argv[2] == "dump":
     JOBS = [("dump", 1, 1)]
     ARMS["dump"] = {}
+# 診断の腕 subcut・subcutrs (コードは変えない): 既定の ENOMOTO_MIP_SUBMIP_HIGHS (-s) から c を外し (-sc)、サブ MIP の根のカットを
+# 親と同じ 25 ラウンド・停滞 10 回から、サブ MIP 用の上限 (ENOMOTO_T_MIP_SUBMIP_CUT_ROUNDS 5) に戻す。HiGHS 1.16.1 はサブ MIP の根のカットを
+# 5 ラウンドまで (HighsMipSolverData.cpp 2204、停滞 3 回)。subcutrs はさらに T1ROOTSUB=1 (根のサブ MIP の期限を延ばす) を重ねる。1T 種 1
+ARMS["subcut"] = {"ENOMOTO_MIP_SUBMIP_HIGHS": "-sc"}
+ARMS["subcutrs"] = {"ENOMOTO_MIP_SUBMIP_HIGHS": "-sc", "ENOMOTO_MIP_T1ROOTSUB": "1"}
+if len(sys.argv) > 2 and sys.argv[2] in ("subcut", "subcutrs"):
+    JOBS = [(sys.argv[2], 1, 1)]
+# 比べ subcmp (HEAD5 の依頼): サブ MIP が効く問題で subcut が弱くならないか。既定 (ours) と subcut を 1T 種 1〜3 で同じ台に並べる
+if len(sys.argv) > 2 and sys.argv[2] == "subcmp":
+    JOBS = [(a, 1, s) for s in (1, 2, 3) for a in ("ours", "subcut")]
+# 診断の腕 subfj (コードは変えない): 既存の試作 ENOMOTO_MIP_SUBFJ=1 (外側の求解のサブ MIP の前に、固定した境界のまま FJ + Local-MIP を回す、
+# slow_coll_20261219/hsfast.md 8.3 節)。germanrr の根の被約費用のサブ問題は、外側の求解の PRECHAIN L (FJ + Local-MIP) だけが解を出していた。1T 種 1〜3
+ARMS["subfj"] = {"ENOMOTO_MIP_SUBFJ": "1"}
+if len(sys.argv) > 2 and sys.argv[2] == "subfj":
+    JOBS = [("subfj", 1, s) for s in (1, 2, 3)]
+# subfjcmp (HEAD5 の依頼): hsfast 8.3 で SUBFJ が悪くした問題で、既定 (ours) と subfj を 1T 種 1〜3 で同じ台に並べる。
+# subfjcut: SUBFJ と subcut (-sc) を両方入れた腕 (A1 と A2 が重なる問題向け)。1T 種 1〜3
+ARMS["subfjcut"] = {"ENOMOTO_MIP_SUBFJ": "1", "ENOMOTO_MIP_SUBMIP_HIGHS": "-sc"}
+if len(sys.argv) > 2 and sys.argv[2] == "subfjcmp":
+    JOBS = [(a, 1, s) for s in (1, 2, 3) for a in ("ours", "subfj")]
+if len(sys.argv) > 2 and sys.argv[2] == "subfjcut":
+    JOBS = [("subfjcut", 1, s) for s in (1, 2, 3)]
 if len(sys.argv) > 2 and sys.argv[2] == "plunge":
     JOBS = [("plunge", 1, 1), ("plunge", 1, 2), ("plunge", 1, 3)]
-LOGS = D / "logs"; LOGS.mkdir(exist_ok=True)
+LOGS = D / os.environ.get("NOINC_LOGS", "logs"); LOGS.mkdir(parents=True, exist_ok=True)
 done = {(r["problem"], r["solver"], r["threads"], r["seed"]) for r in map(json.loads, open(OUT))} if OUT.exists() else set()
 SRC = subprocess.run(["git", "-C", str(WT), "rev-parse", "--short=9", "HEAD"], capture_output=True, text=True).stdout.strip()
 GITDIR = Path(subprocess.run(["git", "-C", str(WT), "rev-parse", "--absolute-git-dir"], capture_output=True, text=True).stdout.strip())
