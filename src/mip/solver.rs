@@ -32,10 +32,16 @@ pub(crate) mod tcutlazy;
 /// 試作 `ENOMOTO_MIP_ROOTRECUT` (木が進んだら、カットプールで根の LP を取り直して根の界・大域の固定・捨てない行にする)
 #[path = "rootrecut.rs"]
 pub(crate) mod rootrecut;
+/// 診断 `ENOMOTO_MIP_DIAG_RECUTDUMP`・`ENOMOTO_MIP_DIAG_RECUTEVAL` (下界の停滞時のカットの作り直しの見込み、analysis/recut_20261222)
+#[path = "recutdiag.rs"]
+pub(crate) mod recutdiag;
 
 /// 試作 `ENOMOTO_MIP_TCUTPROMO` (木の LP で張り付き続けている大域のカットの行を、木の中でいつでも捨てない行に格上げする)
 #[path = "tcutpromo.rs"]
 pub(crate) mod tcutpromo;
+/// 試作 `ENOMOTO_MIP_ROWKEEP` (木の中で効いていない行を外す 3 つの仕組みを、行ごとの ski-rental の 1 つの物差しにまとめる)
+#[path = "rowkeep.rs"]
+pub(crate) mod rowkeep;
 
 /// 証明 `sum a_j x_j` の境界 `lo`/`up` での最小活動量 (有限部分, 無限の項の数) と `max_j |a_j| (u_j - l_j)`
 /// (余裕がこれ以上ならどの境界も締まらない。境界は締まるだけなので以後も上界)。
@@ -2165,8 +2171,12 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) tcl: tcutlazy::TcutLazy,
     /// 試作 `ENOMOTO_MIP_ROOTRECUT` ([`rootrecut`]): 根の取り直しの状態と数
     pub(super) rrc: rootrecut::RootRecut,
+    /// 診断 `ENOMOTO_MIP_DIAG_RECUTDUMP` ([`recutdiag`]) の書き出しの状態
+    pub(super) recut_dump: recutdiag::RecutDump,
     /// 試作 `ENOMOTO_MIP_TCUTPROMO` ([`tcutpromo`]): 張り付きの数えと格上げの状態と数
     pub(super) tcp: tcutpromo::TcPromo,
+    /// 試作 `ENOMOTO_MIP_ROWKEEP` ([`rowkeep`]): 効いていない行を外す判定を 1 つの物差しにまとめる
+    pub(super) rk: rowkeep::RowKeep,
     /// LP のカットの行の番号 (追加順に振る、行を消しても変わらない)。`cut_age` と同じ並び。
     pub(super) cut_ids: Vec<u64>,
     pub(super) next_cut_id: u64,
@@ -2371,6 +2381,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// ここから戻る。LU キャッシュは兄弟の始点の基底 (親の最適基底) の分解を省くのに使う
     /// ([`MipLp::adopt_lu_snapshot`]、`ENOMOTO_MIP_NO_SIBLING_LU` で持たない)。
     dive_stack: Vec<(usize, u64, Option<crate::simplex::mip_lp::LuSnapshot>)>,
+    /// 試作 `ENOMOTO_MIP_PLUNGEDEEP` ([`super::plunge`]): 潜り方の腕と 1 回ごとの数え (DFSBB=2 の外側の木。ログを出す回は付けなくても数えだけ)
+    pd: Option<Box<super::plunge::Plunge>>,
     sibling_backtracks: u64,
     /// 元の問題では実行可能で、オービトープの列の並べ替えで使えるようにした解の数と、それでも使えなかった数。
     sym_canon: (u64, u64),
@@ -9866,7 +9878,9 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         cut_age: Vec::new(),
         tcl: Default::default(),
         rrc: Default::default(),
+        recut_dump: Default::default(),
         tcp: Default::default(),
+        rk: Default::default(),
         cut_ids: Vec::new(),
         cut_norm: std::collections::HashMap::new(),
         merged_cuts: std::collections::HashSet::new(),
@@ -10009,6 +10023,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         orb_col: std::collections::HashMap::new(),
         orb_others: None,
         dive_stack: Vec::new(),
+        pd: None,
         sibling_backtracks: 0,
         orbitope_prunes: 0,
         row_log: Vec::new(),
@@ -10777,6 +10792,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if lb.is_finite() {
                 self.dbg_lost(&format!("queue prune (node lower bound {lb}, limit {lim})"), true);
             }
+        }
+        // 試作 `ENOMOTO_MIP_PLUNGEDEEP` の `t` ([`super::plunge`]): 打ち切り値が下がったときだけ、刈った待ち行列の重みの割合を 1 回の成果に足す
+        if self.pd.as_ref().is_some_and(|p| p.active() && lim < p.last_lim) {
+            let before = self.queue.weight_exact([]);
+            self.queue.prune(lim);
+            let after = self.queue.weight_exact([]);
+            let pd = self.pd.as_mut().unwrap();
+            pd.last_lim = lim;
+            pd.on_prune(before, after);
+            return;
         }
         self.queue.prune(lim);
     }
@@ -16290,14 +16315,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let m0 = self.p.m;
         let mr = self.lp.num_rows();
         let id0 = self.ncl_tree_id0;
-        if mr <= m0 || self.cut_ids.iter().all(|&id| id < id0) {
+        // 試作 `ENOMOTO_MIP_ROWKEEP` ([`rowkeep`]): 外す割合 f の代わりに、行ごとの H ≥ B で外す (根のカットの行も同じ物差し)
+        let rk = rowkeep::on() && nra_on() && !ncl_on();
+        if mr <= m0 || (!rk && self.cut_ids.iter().all(|&id| id < id0)) {
             return;
         }
         let prot = self.prot_aging_on();
         let mut remove = vec![false; mr];
         let (mut cnt, mut kept) = (0u64, 0u64);
         // `ENOMOTO_MIP_NODEROWS_ADAPT` ([`Self::nra_f`]) では、外せる行のうち年齢の高い順に割合 f だけ外す
-        let frac = if nra_on() && !ncl_on() { Some(if nra_has('u') { self.nra_u_f() } else { self.nra_f() } * self.nra_g_factor()) } else { None };
+        let frac = if rk { Some(1.0) } else if nra_on() && !ncl_on() { Some(if nra_has('u') { self.nra_u_f() } else { self.nra_f() } * self.nra_g_factor()) } else { None };
+        let rkp = if rk { Some(self.rk_prep()) } else { None };
         let mut cand: Vec<(u32, usize)> = Vec::new();
         {
             let b = self.lp.basis_ref();
@@ -16306,10 +16334,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             for k in 0..self.cut_ids.len().min(mr - m0) {
                 let id = self.cut_ids[k];
-                if id < id0 || self.merged_cuts.contains(&id) || (prot && self.queue.is_protected(id)) {
+                if (!rk && id < id0) || self.merged_cuts.contains(&id) || (prot && self.queue.is_protected(id)) {
                     continue;
                 }
                 if b.row[m0 + k] == VarStatus::Basic {
+                    if let Some((pbar, cbar, local)) = &rkp {
+                        if !self.rk_cleanup_due(k, *pbar, *cbar, local) {
+                            kept += 1;
+                            continue;
+                        }
+                    }
                     cand.push((self.cut_age.get(k).copied().unwrap_or(0), k));
                 } else {
                     kept += 1;
@@ -16317,6 +16351,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         let take = match frac {
+            Some(_) if rk => cand.len(),
             Some(f) => {
                 match nra_order() {
                     'a' => cand.sort_by(|x, y| y.0.cmp(&x.0).then(x.1.cmp(&y.1))),
@@ -16371,6 +16406,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         for &(age, k) in &cand[..take] {
             remove[m0 + k] = true;
             cnt += 1;
+            if rk {
+                self.rk_cleanup_mark(m0 + k);
+            }
             // `u`: 外した行を覚えておく (後で LP に戻ったら [`Self::nra_u_returned`] で数える)
             if recu {
                 let (_, up) = self.lp.row_bounds(m0 + k);
@@ -21104,6 +21142,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         let mut plunge_start = 0u64;
+        // 試作 `ENOMOTO_MIP_PLUNGEDEEP` ([`super::plunge`]): DFSBB=2 の木でだけ。再スタートの後も数えは続ける (途中の 1 回は捨てる)
+        if self.dfsbb_kind() == 2 {
+            if self.pd.is_none() {
+                let seed = self.params.seed ^ u64::from(self.pool_tid).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+                self.pd = match super::plunge::mode() {
+                    Some((m, fr)) => Some(Box::new(super::plunge::Plunge::new(m, fr, seed))),
+                    None if self.params.verbose => Some(Box::new(super::plunge::Plunge::new('-', false, seed))),
+                    None => None,
+                };
+            }
+            if let Some(pd) = self.pd.as_mut() {
+                pd.cur = None;
+            }
+        }
         // 診断用 (`ENOMOTO_MIP_BRANCH_REPLAY`): HiGHS の木の分枝をなぞる ([`super::replay`])
         let replay = super::replay::get().filter(|_| !self.params.submip && !parallel_tree && self.snap.is_none());
         if replay.is_some() {
@@ -21231,6 +21283,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 試作 `ENOMOTO_MIP_TCUTPIN`: 再スタートせずに、効いているカットの行を外さない行に固めて続ける
                 self.tcutpin();
             } else if tr_due {
+                // 試作 `ENOMOTO_MIP_ROWKEEP`: 行ごとの数えを捨てる
+                self.rk_restart();
                 if self.params.verbose {
                     eprintln!("MIP: TREE restart: {} newly fixed integer columns at node {} ({:.2}s)", self.newly_fixed_ints(), self.nodes, self.start.elapsed().as_secs_f64());
                 }
@@ -21753,6 +21807,24 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.queue.push(n);
                 }
             }
+            // 試作 `ENOMOTO_MIP_PLUNGEDEEP` ([`super::plunge`]): 潜りが終わった場面で 1 回の成果を記し、`l`・`t`・`r` なら兄弟へ戻るかを決める
+            // (`pd_go`、`None` なら今までの判断)。`pd_chosen` は条件を満たす兄弟があって選んだ回
+            let pd_dec = plunge.is_none() && !first && !force3 && replay.is_none() && self.pd.is_some();
+            let (pd_go, pd_chosen) = if pd_dec {
+                let (inf, obj) = (self.pc.infeasible_leaves, self.pc.objlim_leaves);
+                let cutoff = self.prune_limit();
+                let glb = self.queue.best_lower_bound();
+                let lim = if cutoff.is_finite() { (glb + self.nb_sibling_quot() * (cutoff - glb)).min(cutoff) } else { f64::INFINITY };
+                let sib_ok = self.dive_stack.iter().any(|&(id, g, _)| self.queue.lb_of(id, g).is_some_and(|lb| lb <= lim));
+                let pn = self.nodes - plunge_start;
+                let hn = tunable!("ENOMOTO_T_MIP_HGS_PLUNGE_NODES", 100u64, u64);
+                let q = &self.queue;
+                let pd = self.pd.as_mut().unwrap();
+                pd.close(|id, g| q.holds(id, g), inf, obj);
+                if pd.active() { (Some(pd.decide(sib_ok, pn, hn)), sib_ok && pd.mode != 'l') } else { (None, false) }
+            } else {
+                (None, false)
+            };
             let sibling = if force3 {
                 None
             } else if replay.is_some() && plunge.is_none() && !first {
@@ -21775,10 +21847,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 分離は待ち行列から取り出したノードでしか行わないので、潜りが 1000 ノード続くと分離がほとんど起きない
                 // (neos-911970: 14000 ノード中、待ち行列からの取り出しは 70 回)
                 // `ENOMOTO_MIP_MEM2` の `d` (試作): 持ち物が上限の 1/2 を超えていたら、潜りのノード数の上限を外す (深さ優先に寄せる)
-                && (self.nodes - plunge_start < if self.highs_cutmgmt() { tunable!("ENOMOTO_T_MIP_HCM_PLUNGE_NODES", 100u64, u64) } else { self.nb_plunge_nodes_cap() }
-                    || (self.mem2_press && mem2('d'))
-                    || memcap_level() >= 2)
-                && self.dfsbb_budget_ok(self.nodes - plunge_start)
+                && match pd_go {
+                    Some(g) => g,
+                    None => {
+                        (self.nodes - plunge_start < if self.highs_cutmgmt() { tunable!("ENOMOTO_T_MIP_HCM_PLUNGE_NODES", 100u64, u64) } else { self.nb_plunge_nodes_cap() }
+                            || (self.mem2_press && mem2('d'))
+                            || memcap_level() >= 2)
+                            && self.dfsbb_budget_ok(self.nodes - plunge_start)
+                    }
+                }
             {
                 let cutoff = self.prune_limit();
                 let glb = self.queue.best_lower_bound();
@@ -21799,6 +21876,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
             };
             let from_sibling = sibling.is_some();
             let from_plunge = plunge.is_some();
+            if pd_dec {
+                let (inf, obj, nodes, open) = (self.pc.infeasible_leaves, self.pc.objlim_leaves, self.nodes, self.queue.len());
+                if let Some(pd) = self.pd.as_mut() {
+                    pd.begin(if from_sibling { 0 } else { 1 }, pd_chosen, nodes, inf, obj, open);
+                }
+            }
             // `NODEROWS_ADAPT` の `y`: 潜りの続き (子) でなければ、外したかの組を置き直す (片づけがあれば [`Self::node_cleanup_rows`] で決まる)
             if !from_plunge {
                 self.nra_x_cur = None;
@@ -22003,6 +22086,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             }
                             self.dom.reset_to_root(self.p);
                         }
+                        // 診断 `ENOMOTO_MIP_DIAG_RECUTDUMP`・`ENOMOTO_MIP_DIAG_RECUTEVAL` ([`recutdiag`]、analysis/recut_20261222)
+                        self.recut_dump_tick();
+                        self.recut_eval_tick();
                         // 試作 `ENOMOTO_MIP_ROOTRECUT` ([`rootrecut`]): 根に戻った所で、成果で配った間隔ごとにカットプールで根の LP を取り直す。
                         // 上がった根の界は取り出したノードの下界の床にもする
                         if rootrecut::on() && self.pool_tid == 0 && self.snap.is_none() && !self.params.submip {
@@ -22049,6 +22135,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             };
             xp("m_pop");
+            if let Some(pd) = self.pd.as_mut() {
+                pd.on_node(node.depth);
+            }
             if lbnode_diag() {
                 let k = if from_plunge {
                     0
@@ -22642,6 +22731,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let mut pc_lb = f64::NEG_INFINITY;
             let mut pc_tk0: Option<f64> = None;
             let mut pcg_pending: Option<f64> = None;
+            // 試作 `ENOMOTO_MIP_ROWKEEP`: プールのラウンドの前の目的値・手間・最初の行の番号 (戻した 1 本あたりの損 c̄ を測る)
+            let mut rk_pending: Option<(f64, f64, u64)> = None;
             // `NODEROWS_ADAPT` の `r`: 選び直しのラウンドの前の目的値 (解き直しで伸びたかを数える)
             let mut nra_pending: Option<f64> = None;
             // `NODEROWS_ADAPT` の `t`: 選び直しのラウンドの前の目的値と手間 (ticks)、ノードの処理の始めの手間 ([`Self::nra_t_ratio`])
@@ -23198,7 +23289,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             let lim = self.prune_limit();
                             if lim.is_finite() {
                                 self.tr_g_obs((lim - node.lower_bound).max(0.0), crate::ticks::total() - nra_t_tk0);
+                                self.rk_tree_obs((lim - node.lower_bound).max(0.0), crate::ticks::total() - nra_t_tk0);
                             }
+                        }
+                        // 試作 `ENOMOTO_MIP_ROWKEEP`: プールのラウンドの後に LP で切れた: 伸びは打ち切り値まで
+                        if let Some((o0, tk0, id0)) = rk_pending.take() {
+                            let lim = self.prune_limit();
+                            let g = if lim.is_finite() { (lim - o0).max(0.0) } else { 0.0 };
+                            self.rk_round_obs(g, crate::ticks::total() - tk0, self.next_cut_id.saturating_sub(id0));
                         }
                         if let Some(rm) = nra_x_grp.take().filter(|_| resolves == 0) {
                             let lim = self.prune_limit();
@@ -23288,6 +23386,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 if resolves == 0 && node.lower_bound.is_finite() && node_obj.is_finite() {
                     self.tr_g_obs((node_obj - node.lower_bound).max(0.0), crate::ticks::total() - nra_t_tk0);
+                    self.rk_tree_obs((node_obj - node.lower_bound).max(0.0), crate::ticks::total() - nra_t_tk0);
+                }
+                // 試作 `ENOMOTO_MIP_ROWKEEP`: プールのラウンドの解き直しの伸びと手間
+                if let Some((o0, tk0, id0)) = rk_pending.take() {
+                    self.rk_round_obs((node_obj - o0).max(0.0), crate::ticks::total() - tk0, self.next_cut_id.saturating_sub(id0));
                 }
                 if let Some(rm) = nra_x_grp.take().filter(|_| resolves == 0) {
                     if nra_has('v') {
@@ -24401,6 +24504,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     if added && pool_gain_on() && !nra_pool && !poolsel_on() && !self.params.submip {
                         pcg_pending = Some(obj_pre);
                     }
+                    if added && rowkeep::on() && !self.params.submip {
+                        rk_pending = Some((obj_pre, tk_pre, id_pre));
+                    }
                     if added && nra_pool && nra_has('e') && !poolsel_on() {
                         nra_e_pending = Some((obj_pre, id_pre));
                     }
@@ -25005,7 +25111,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if replay.is_some() {
                 sec.estimate = rp_prio(second_c);
             }
+            let sec_depth = sec.depth;
             let sib = self.queue.push(sec);
+            if let Some(pd) = self.pd.as_mut() {
+                pd.on_push(sib.0, sib.1, sec_depth);
+            }
             // 兄弟へ戻ったときのために親の LP の LU を一緒に持つ (共有なので写さない)
             // `ENOMOTO_MIP_MEMCAP` の段階 2 からは持たない
             let sib_lu = if env_str!("ENOMOTO_MIP_NO_SIBLING_LU").is_none() && mcl < 2 { self.lp.lu_snapshot() } else { None };
@@ -25057,7 +25167,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
             };
             // 1 回の潜りの深さの上限 `ENOMOTO_T_MIP_PLUNGE_DEPTH_MAX` (既定 200)。`plunge_depth` は待ち行列から取り出したときだけ 0 に戻る
             // (兄弟へ戻っても戻らない) ので、通算で上限を越えると潜らなくなり、子は 2 つとも待ち行列に積まれる (treeclose 9.3 節)
-            let dfsbb_ok = self.dfsbb_budget_ok(self.nodes - plunge_start);
+            // 試作 `ENOMOTO_MIP_PLUNGEDEEP` ([`super::plunge`]): 潜りの途中ではノード数・深さで止めない (1 回の上限は HiGHS の 1 スレッドの
+            // nodeLim と同じ `ENOMOTO_T_MIP_HGS_DIVE_NODES` (10000) だけ)
+            let pd_deep = self.pd.as_ref().is_some_and(|p| p.active());
+            let dfsbb_ok = if pd_deep {
+                self.pd.as_ref().unwrap().dive_nodes(self.nodes) < tunable!("ENOMOTO_T_MIP_HGS_DIVE_NODES", 10000u64, u64)
+            } else {
+                self.dfsbb_budget_ok(self.nodes - plunge_start)
+            };
+            let depth_ok = pd_deep || plunge_depth <= tunable!("ENOMOTO_T_MIP_PLUNGE_DEPTH_MAX", 200usize, usize);
             // 試作 `ENOMOTO_MIP_FJSUB`: 潜りを上限 (L・W) で打ち切ったとき (と `w` なら手間ごと) に、このノードを部分問題の候補として置く
             if self.fjsub.is_some() {
                 let work = self.node_iters + self.sb_iters;
@@ -25069,7 +25187,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.fjsub_offer(node_obj);
                 }
             }
-            if plunge_depth <= tunable!("ENOMOTO_T_MIP_PLUNGE_DEPTH_MAX", 200usize, usize) && plunge_ok && dfsbb_ok {
+            if depth_ok && plunge_ok && dfsbb_ok {
                 // 潜る: 定義域に分枝を積む (LP は今の基底から続ける)
                 if first_c.upper {
                     self.dom.tighten_upper(self.p, first_c.col, first_c.value);
@@ -25078,7 +25196,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 plunge = Some(child);
             } else {
-                self.queue.push(child);
+                let cd = child.depth;
+                let (id, g) = self.queue.push(child);
+                if let Some(pd) = self.pd.as_mut() {
+                    pd.on_push(id, g, cd);
+                    pd.on_cut(if !dfsbb_ok { 1 } else if !depth_ok { 2 } else { 3 });
+                }
             }
             xp("m_child");
             if self.queue.len() > 200_000 {
@@ -46469,6 +46592,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let s = self.dfsbb_stats;
                     eprintln!("MIP: DFSBB: kind {}, W {} (root LP iterations {}), plunges {}, ended by the work limit {}, ended at a leaf or by pruning {}", self.dfsbb_kind(), self.dfsbb_w(), self.root_lp_iters, s[0], s[1], s[2]);
                 }
+                if let Some(pd) = &self.pd {
+                    pd.report();
+                }
                 if let Some(b) = &self.nb {
                     eprintln!("MIP: NODESEL_BANDIT: version {}, pulls {:?}, discounted mean reward [{:.4}, {:.4}], sequence {}", if b.v5.is_some() { 5 } else if b.v4 { 4 } else if b.v3 { 3 } else if b.v2 { 2 } else { 1 }, b.pulls, b.sum[0] / b.cnt[0].max(1e-9), b.sum[1] / b.cnt[1].max(1e-9), b.seq);
                 }
@@ -46897,6 +47023,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if rootrecut::on() && !self.params.submip && self.snap.is_none() && self.pool_tid == 0 {
                 self.rrc_report();
+            }
+            if (rowkeep::on() || rowkeep::diag()) && !self.params.submip {
+                self.rk_report();
             }
             if tcutpromo::on() && !self.params.submip {
                 self.tcp_report();
