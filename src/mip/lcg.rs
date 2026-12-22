@@ -873,7 +873,7 @@ pub struct ProbeCap {
     pub probed: usize,
     pub gained: bool,
     pub stopped: bool,
-    /// 試作 `ENOMOTO_MIP_PRBEXT` ([`super::prbext_on`]): 最後に得が出た時点の手間 (上限を max(上限, 2 × これ) にする)
+    /// `ENOMOTO_MIP_PRBEXT` ([`super::prbext_on`]、既定で入): 最後に得が出た時点の手間 (上限を max(上限, 2 × これ) にする)
     pub last_gain_pw: f64,
     /// 始めの数え (行の走査, 活動の更新, 境界の変更, 含意の数)
     pub start: (u64, u64, u64, usize),
