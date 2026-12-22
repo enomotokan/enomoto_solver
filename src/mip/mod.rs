@@ -84,6 +84,7 @@ pub(crate) mod gapalloc;
 mod subb;
 mod alns_cp;
 mod hstree;
+mod dyncount;
 mod lcgnbr;
 mod vblift;
 mod lazyprobe;
@@ -1687,6 +1688,10 @@ fn solve_mip_inner(
     // 大きな問題 (元の問題と、その写し) の解放を返す道から外し、別のスレッドで落とす。関数の終わりで落とすと、square47 (非零 2733 万) の
     // 1T・60 秒で解放に 0.1〜0.2 秒かかり、時間の上限を越えていた (analysis/hybrid_20261202 31 節)
     drop_off_thread((p, canon, vub, bigm));
+    // 診断 `ENOMOTO_MIP_DYNCOUNT` (analysis/dynparam_20261223): 上限・閾値に当たった回数の 1 行
+    if let Some(l) = dyncount::line() {
+        eprintln!("{l}");
+    }
     if params.verbose {
         eprintln!("MIP: solve_mip ends {:.2}s after its entry", t_entry.elapsed().as_secs_f64());
     }
