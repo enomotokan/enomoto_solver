@@ -147,3 +147,13 @@ bab2・irish は、ここまでの腕ではどれも解が出ない。germanrr�
 - Gkoa: nestabl (cmflsp50 種 1 で枠を 1 つずつ外す) と nestcmp (germanrr・bab2 × 種 1〜3)。
 - GGo5・Gzxc: 根の解が弱い 6 問の種 2・3。
 - この台: subfjcmp の残り (neos-595904・barwon)、FJLCG1T=gp (5 問)。
+
+## P58 1T の比べ (nestwide、HEAD5 の依頼 2026-12-22、FKBv)
+
+- 版 ec7f03d696、1T・300 秒・種 1、P58 全 58 問。作業表は jobs_p58nw.json、台本は run_p58.py、結果は res_p58nw_FKBv.jsonl、ログは logs_p58/。
+- 腕: p58_def (既定) と p58_nestwide。p58_nestwide の環境変数は次の 4 つ (HNG2 に確かめた。SUBMIP_VERBOSE は解き方を変えないので外した)。
+  - ENOMOTO_MIP_SUBMIP_HIGHS=-sc
+  - ENOMOTO_T_MIP_SUBMIP_RENS_NODES_MULT=1
+  - ENOMOTO_T_MIP_SUBMIP_RENS_TIME_FRAC=1
+  - ENOMOTO_T_MIP_SUBMIP_RENS_TIME_MAX=1e9
+- これらの値は診断用で、直し方の案そのもの (HiGHS と同じ上限を起点にして、残りの手間を成果で配る形) ではない。
