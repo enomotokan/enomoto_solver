@@ -7,7 +7,7 @@ from pathlib import Path
 D = Path(__file__).resolve().parent; WT = D.parents[1]
 sys.path.insert(0, str(WT / "scripts"))
 import run_miplib_benchmark as rb  # noqa: E402
-PROBS = sys.argv[1].split(","); OUT = D / "res.jsonl"; TL = 600
+PROBS = sys.argv[1].split(","); OUT = D / os.environ.get("NOINC_RES", "res.jsonl"); TL = 600
 JOBS = [("highs", 1, 1), ("ours", 1, 1), ("ours", 1, 2), ("ours", 1, 3), ("ours", 4, 1)]
 # 診断の腕 (HEAD5 の参考、2026-12-21): 試作 ENOMOTO_MIP_FJLCG1T=gp (GZRx、analysis/structheur_20261218) を入れた当方 1T 種 1。
 # python3 run.py 問題,... fjlcg で、この腕だけを回す
@@ -39,9 +39,19 @@ if len(sys.argv) > 2 and sys.argv[2] == "crnd":
 if len(sys.argv) > 2 and sys.argv[2] == "dump":
     JOBS = [("dump", 1, 1)]
     ARMS["dump"] = {}
+# 診断の腕 subcut・subcutrs (コードは変えない): 既定の ENOMOTO_MIP_SUBMIP_HIGHS (-s) から c を外し (-sc)、サブ MIP の根のカットを
+# 親と同じ 25 ラウンド・停滞 10 回から、サブ MIP 用の上限 (ENOMOTO_T_MIP_SUBMIP_CUT_ROUNDS 5) に戻す。HiGHS 1.16.1 はサブ MIP の根のカットを
+# 5 ラウンドまで (HighsMipSolverData.cpp 2204、停滞 3 回)。subcutrs はさらに T1ROOTSUB=1 (根のサブ MIP の期限を延ばす) を重ねる。1T 種 1
+ARMS["subcut"] = {"ENOMOTO_MIP_SUBMIP_HIGHS": "-sc"}
+ARMS["subcutrs"] = {"ENOMOTO_MIP_SUBMIP_HIGHS": "-sc", "ENOMOTO_MIP_T1ROOTSUB": "1"}
+if len(sys.argv) > 2 and sys.argv[2] in ("subcut", "subcutrs"):
+    JOBS = [(sys.argv[2], 1, 1)]
+# 比べ subcmp (HEAD5 の依頼): サブ MIP が効く問題で subcut が弱くならないか。既定 (ours) と subcut を 1T 種 1〜3 で同じ台に並べる
+if len(sys.argv) > 2 and sys.argv[2] == "subcmp":
+    JOBS = [(a, 1, s) for s in (1, 2, 3) for a in ("ours", "subcut")]
 if len(sys.argv) > 2 and sys.argv[2] == "plunge":
     JOBS = [("plunge", 1, 1), ("plunge", 1, 2), ("plunge", 1, 3)]
-LOGS = D / "logs"; LOGS.mkdir(exist_ok=True)
+LOGS = D / os.environ.get("NOINC_LOGS", "logs"); LOGS.mkdir(parents=True, exist_ok=True)
 done = {(r["problem"], r["solver"], r["threads"], r["seed"]) for r in map(json.loads, open(OUT))} if OUT.exists() else set()
 SRC = subprocess.run(["git", "-C", str(WT), "rev-parse", "--short=9", "HEAD"], capture_output=True, text=True).stdout.strip()
 GITDIR = Path(subprocess.run(["git", "-C", str(WT), "rev-parse", "--absolute-git-dir"], capture_output=True, text=True).stdout.strip())
