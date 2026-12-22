@@ -29,6 +29,11 @@ if len(sys.argv) > 2 and sys.argv[2] == "subv":
 ARMS["rootsub"] = {"ENOMOTO_MIP_T1ROOTSUB": "1"}
 if len(sys.argv) > 2 and sys.argv[2] == "rootsub":
     JOBS = [("rootsub", 1, 1)]
+# 診断の腕 crnd (コードは変えない): centralrnd_20261212 の B の組 (内点からの丸めの門を外し、費用 0 の内点、丸めの猶予)。
+# irish-electricity の根で HiGHS の central rounding (C) に当たる手が回るか。python3 run.py 問題,... crnd で 1T 種 1
+ARMS["crnd"] = {"ENOMOTO_MIP_CENTRALRND": "gl", "ENOMOTO_MIP_IPMRND_GRACE": "1", "ENOMOTO_T_MIP_IPM_MODE": "1"}
+if len(sys.argv) > 2 and sys.argv[2] == "crnd":
+    JOBS = [("crnd", 1, 1)]
 if len(sys.argv) > 2 and sys.argv[2] == "plunge":
     JOBS = [("plunge", 1, 1), ("plunge", 1, 2), ("plunge", 1, 3)]
 LOGS = D / "logs"; LOGS.mkdir(exist_ok=True)
