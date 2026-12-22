@@ -10839,8 +10839,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         // 試作 `ENOMOTO_MIP_PLUNGEDEEP` の `t` ([`super::plunge`]): 打ち切り値が下がったときだけ、刈った待ち行列の重みの割合を 1 回の成果に足す
-        if self.pd.as_ref().is_some_and(|p| p.active() && lim < p.last_lim) {
+        // Φ の段 1 (数えるだけの `-` でも): 刈る前の待ち行列で、打ち切り値の低下による Φ の減りを数える
+        if self.pd.as_ref().is_some_and(|p| lim < p.last_lim) {
             let before = self.queue.weight_exact([]);
+            let old = self.pd.as_ref().unwrap().last_lim;
+            let q = &self.queue;
+            self.pd.as_mut().unwrap().on_udrop(old, lim, q.iter().map(|n| (n.depth, n.lower_bound)));
             self.queue.prune(lim);
             let after = self.queue.weight_exact([]);
             let pd = self.pd.as_mut().unwrap();
@@ -21898,7 +21902,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let hn = tunable!("ENOMOTO_T_MIP_HGS_PLUNGE_NODES", 100u64, u64);
                 let q = &self.queue;
                 let pd = self.pd.as_mut().unwrap();
-                pd.close(|id, g| q.holds(id, g), inf, obj, cutoff, glb);
+                pd.close(|id, g| q.lb_of(id, g), inf, obj, cutoff, glb);
                 if pd.active() { (Some(pd.decide(sib_ok, pn, hn)), sib_ok && pd.mode != 'l') } else { (None, false) }
             } else {
                 (None, false)
@@ -25208,8 +25212,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             let sec_depth = sec.depth;
             let sib = self.queue.push(sec);
+            let sib_lb = self.queue.lb_of(sib.0, sib.1).unwrap_or(f64::NEG_INFINITY);
             if let Some(pd) = self.pd.as_mut() {
-                pd.on_push(sib.0, sib.1, sec_depth);
+                pd.on_push(sib.0, sib.1, sec_depth, sib_lb);
             }
             // 兄弟へ戻ったときのために親の LP の LU を一緒に持つ (共有なので写さない)
             // `ENOMOTO_MIP_MEMCAP` の段階 2 からは持たない
@@ -25293,8 +25298,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             } else {
                 let cd = child.depth;
                 let (id, g) = self.queue.push(child);
+                let clb = self.queue.lb_of(id, g).unwrap_or(f64::NEG_INFINITY);
                 if let Some(pd) = self.pd.as_mut() {
-                    pd.on_push(id, g, cd);
+                    pd.on_push(id, g, cd, clb);
                     pd.on_cut(if !dfsbb_ok { 1 } else if !depth_ok { 2 } else { 3 });
                 }
             }
@@ -46719,7 +46725,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let s = self.dfsbb_stats;
                     eprintln!("MIP: DFSBB: kind {}, W {} (root LP iterations {}), plunges {}, ended by the work limit {}, ended at a leaf or by pruning {}", self.dfsbb_kind(), self.dfsbb_w(), self.root_lp_iters, s[0], s[1], s[2]);
                 }
-                if let Some(pd) = &self.pd {
+                if let Some(pd) = self.pd.as_mut() {
                     pd.report();
                 }
                 if let Some(b) = &self.nb {
