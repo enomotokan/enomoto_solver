@@ -1,6 +1,7 @@
 """プロービングで連続列への含意を残す腕の P58 1T (HEAD5 の依頼 2026-12-22、README 5.8 の続き)。
 
-使い方: python3 run_p58.py <版の作業木> [出力 jsonl] [--hand <名>] [--threads N] [--seed S] [--arms def,fn]
+使い方: python3 run_p58.py <版の作業木> [出力 jsonl] [--hand <名>] [--threads N] [--seed S] [--arms def,fn] [--probs i:j]
+- --probs i:j は probs.PROBS の並びの i 番から j-1 番だけを回す (2026-12-22 HEAD5: 4T 種 1 は 0:29 を HEQ1、29:58 を HsTC)。
 - --threads (既定 1)・--seed (既定 1)・--arms (既定 def,fn,fnvb) は 2026-12-22 HEAD5 の続きの依頼 (4T 種 1、1T 種 2) で足した。
   既定のままなら最初の 1T 種 1 の走りと同じ。4T では --threads と ENOMOTO_MIP_THREADS を N にする (rowkeep・noinc の run_t4.py と同じ)。
   1T 種 1 以外では出力 jsonl を必ず与える。handoff_p58prb.json は 1T 種 1 の走りにだけ効く。
@@ -21,6 +22,7 @@ def _opt(name, default):
         i = sys.argv.index(name); v = sys.argv[i + 1]; del sys.argv[i:i + 2]; return v
     return default
 HAND = _opt("--hand", None); TH = int(_opt("--threads", "1")); SEED = int(_opt("--seed", "1")); ARMSEL = _opt("--arms", "def,fn,fnvb").split(",")
+PSL = slice(*map(int, _opt("--probs", "0:999").split(":")))
 assert (TH, SEED) == (1, 1) or len(sys.argv) > 2, "1T 種 1 以外は出力 jsonl を与える"
 WT = Path(sys.argv[1]).resolve()
 OUT = Path(sys.argv[2]) if len(sys.argv) > 2 else D / "res_p58prb.jsonl"
@@ -29,7 +31,7 @@ sys.path.insert(0, str(WT / "scripts")); sys.path.insert(0, str(MAIN / "analysis
 import run_miplib_benchmark as rb  # noqa: E402
 import probs  # noqa: E402
 _HO = json.load(open(D / "handoff_p58prb.json")) if (TH, SEED) == (1, 1) and (D / "handoff_p58prb.json").exists() else {}
-PROBS = list(_HO[HAND]) if HAND else [p for p in probs.PROBS if not any(p in v for v in _HO.values())]
+PROBS = list(_HO[HAND]) if HAND else [p for p in probs.PROBS[PSL] if not any(p in v for v in _HO.values())]
 ARMS = {"def": {}, "fn": {"ENOMOTO_MIP_PRBSIMPLE": "fn"}, "fnvb": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_VB_IMPL": "1"}}
 assert all(a in ARMS for a in ARMSEL), ARMSEL
 ARMS = {a: ARMS[a] for a in ARMSEL}
