@@ -1,0 +1,70 @@
+--- /tmp/claude-0/s/122448525751/scratchpad/orig.cpp	2026-12-22 15:59:51.985019854 +0000
++++ highs/mip/HighsPrimalHeuristics.cpp	2026-12-22 15:54:18.909141070 +0000
+@@ -960,10 +960,12 @@
+   worker.getHeurLpIterations() += heur.getLocalLpIterations();
+ }
+ 
++static bool crdiag() { static int v = getenv("HIGHS_CRDIAG") != nullptr; return v; }
+ bool HighsPrimalHeuristics::tryRoundedPoint(HighsMipWorker& worker,
+                                             const std::vector<double>& point,
+                                             const int solution_source) {
+   HighsDomain localdom = worker.getGlobalDomain();
++  const bool dg = crdiag() && solution_source == kSolutionSourceCentralRounding;
+   bool integerFeasible = true;
+ 
+   HighsInt numintcols = intcols.size();
+@@ -984,6 +986,7 @@
+ 
+     localdom.fixCol(col, intval, HighsDomain::Reason::branching());
+     if (localdom.infeasible()) {
++      if (dg) fprintf(stderr, "CRDIAG try: fix infeasible at int %d of %d\n", (int)i, (int)numintcols);
+       localdom.conflictAnalysis(worker.getConflictPool(),
+                                 worker.getGlobalDomain(),
+                                 worker.getPseudocost());
+@@ -991,6 +994,7 @@
+     }
+     localdom.propagate();
+     if (localdom.infeasible()) {
++      if (dg) fprintf(stderr, "CRDIAG try: propagation infeasible at int %d of %d\n", (int)i, (int)numintcols);
+       localdom.conflictAnalysis(worker.getConflictPool(),
+                                 worker.getGlobalDomain(),
+                                 worker.getPseudocost());
+@@ -1021,6 +1025,7 @@
+                                      "HighsPrimalHeuristics::tryRoundedPoint");
+ 
+     HighsLpRelaxation::Status st = lprelax.resolveLp();
++    if (dg) fprintf(stderr, "CRDIAG try: all ints fixed (integral %d), LP status %d, iters %lld, t %.2f\n", (int)integerFeasible, (int)st, (long long)lprelax.getNumLpIterations(), mipsolver.timer_.read());
+ 
+     if (st == HighsLpRelaxation::Status::kInfeasible) {
+       std::vector<HighsInt> inds;
+@@ -1059,6 +1064,8 @@
+   roundedpoint.resize(mipsolver.numCol());
+ 
+   double alpha = 0.0;
++  int npts = 0;
++  const bool dg = crdiag() && solution_source == kSolutionSourceCentralRounding;
+   assert(int(mipsolver.mipdata_->uplocks.size()) == mipsolver.numCol());
+   assert(int(point1.size()) == mipsolver.numCol());
+   assert(int(point2.size()) == mipsolver.numCol());
+@@ -1096,9 +1103,11 @@
+       if (tmpalpha < nextalpha && tmpalpha > alpha + 1e-2) nextalpha = tmpalpha;
+     }
+ 
+-    if (tryRoundedPoint(worker, roundedpoint, solution_source)) return true;
++    ++npts;
++    if (dg) fprintf(stderr, "CRDIAG line: point %d alpha %.4f t %.2f\n", npts, alpha, mipsolver.timer_.read());
++    if (tryRoundedPoint(worker, roundedpoint, solution_source)) { if (dg) fprintf(stderr, "CRDIAG line: found at point %d\n", npts); return true; }
+ 
+-    if (reachedpoint2) return false;
++    if (reachedpoint2) { if (dg) fprintf(stderr, "CRDIAG line: reached point2 after %d points\n", npts); return false; }
+ 
+     alpha = nextalpha;
+   }
+@@ -1687,6 +1696,7 @@
+ }
+ 
+ void HighsPrimalHeuristics::centralRounding(HighsMipWorker& worker) {
++  if (crdiag()) fprintf(stderr, "CRDIAG central: ac size %d of %d, status %d, firstlpsol %d, rootlpsol %d, t %.2f\n", (int)mipsolver.mipdata_->analyticCenter.size(), (int)mipsolver.numCol(), (int)mipsolver.mipdata_->analyticCenterStatus, (int)!mipsolver.mipdata_->firstlpsol.empty(), (int)!mipsolver.mipdata_->rootlpsol.empty(), mipsolver.timer_.read());
+   if (mipsolver.mipdata_->analyticCenter.size() !=
+       static_cast<size_t>(mipsolver.numCol()))
+     return;
