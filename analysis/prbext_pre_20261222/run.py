@@ -23,6 +23,8 @@ SEED = 1
 ARMS = {"def": {}, "p0": {"ENOMOTO_MIP_PRBEXT": "0"}}
 ALL = json.loads((WT / "analysis/coll2017_20261219/problems.json").read_text())["all"]
 PROBS = [p for p in ALL if p not in set(P58)]
+# 分担 (HEAD5 の 12-22 の指示で後ろ半分を Ei45 に渡した): PRB_FROM・PRB_TO で PROBS[from:to] だけを回す (腕の順は元の添字で決める)
+LO, HI = int(os.environ.get("PRB_FROM", "0")), int(os.environ.get("PRB_TO", str(len(PROBS))))
 OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else D / "res_Jhri.jsonl"
 CACHE = Path(os.environ.get("PRB_CACHE", str(WT / ".miplib_cache")))
 
@@ -32,7 +34,7 @@ if not _cur.startswith(str(WT)):
 if subprocess.run(["git", "-C", str(WT), "diff", "--quiet", "HEAD", "--", "src", "Cargo.toml", "Cargo.lock"]).returncode != 0:
     sys.exit("src にコミットしていない変更がある")
 SRC = subprocess.run(["git", "-C", str(WT), "rev-parse", "--short=10", "HEAD"], capture_output=True, text=True).stdout.strip()
-print("版:", SRC, _cur, "問題", len(PROBS), flush=True)
+print("版:", SRC, _cur, "問題", len(PROBS), "範囲", LO, HI, flush=True)
 
 done = set()
 if OUT.exists():
@@ -77,6 +79,7 @@ M = Path(subprocess.run(["git", "-C", "/home/user/enomoto_solver", "rev-parse", 
 M.write_text(f"pid {os.getpid()}\nwhat prbext_pre → {OUT}\nstart {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
 try:
     for i, p in enumerate(PROBS):
+        if not LO <= i < HI: continue
         arms = ["def", "p0"] if i % 2 == 0 else ["p0", "def"]
         if all((p, a) in done for a in arms): continue
         try: mps = rb.fetch(p, CACHE)

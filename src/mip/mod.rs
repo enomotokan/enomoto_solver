@@ -546,6 +546,58 @@ pub(crate) fn gr_restart_ff_for(p: &MipProblem) -> bool {
 }
 
 /// 再スタート前の暫定解を参照解として残すか ([`gr_restart_for`] の (1)。全体で使う試作 `ENOMOTO_MIP_RESTART_REF` は 2026-11-18 に削除)
+/// 試作 `ENOMOTO_MIP_RSTINC` (既定は切、analysis/restartinc_20261222): 再スタートの後の求解で、前の暫定解が前処理の後の問題で実行不能に
+/// なったとき (前処理の双対の簡約で使っている列が境界に固定されるなど)、その点から FJ で直し、目的値が前の暫定解以下なら開始解にする。
+/// 今は捨てていて、再スタートの後の求解は暫定解なしで進む (打ち切り値は渡るので枝刈りは同じ。暫定解のあるなしで決まる解探しが変わる)。`0` で切
+pub(crate) fn rstinc_on() -> bool {
+    env_str!("ENOMOTO_MIP_RSTINC").is_some_and(|v| v != "0")
+}
+
+/// 診断 `ENOMOTO_MIP_RSTINC_DIAG` (analysis/restartinc_20261222): 再スタート前の暫定解 `x` (前処理の後の空間に写したもの) が前処理の
+/// 後の問題 `q` のどこで外れたかを出す。境界の外の列 (固定された列とそれ以外)・整数でない整数列・外れた行の数と、最大の外れ、
+/// 目的値と打ち切り値
+pub(crate) fn rstinc_diag(q: &MipProblem, x: &[f64], cutoff: f64, at: &str) {
+    let tol = 1e-6;
+    let (mut nb_fixed, mut nb_free, mut nint, mut nrow) = (0usize, 0usize, 0usize, 0usize);
+    let (mut mb, mut mr) = (0.0f64, 0.0f64);
+    let mut ex: Vec<String> = Vec::new();
+    for j in 0..q.n {
+        let v = x[j];
+        let d = (q.col_lo[j] - v).max(v - q.col_up[j]);
+        if d > tol + 1e-9 * q.col_lo[j].abs().max(q.col_up[j].abs()).min(1e30) {
+            if q.col_lo[j] == q.col_up[j] {
+                nb_fixed += 1;
+            } else {
+                nb_free += 1;
+            }
+            mb = mb.max(d);
+            if ex.len() < 5 {
+                ex.push(format!("col {j} x {v:.6} in [{:.6}, {:.6}] int {}", q.col_lo[j], q.col_up[j], q.is_int[j]));
+            }
+        }
+        if q.is_int[j] && (v - v.round()).abs() > tol {
+            nint += 1;
+        }
+    }
+    for i in 0..q.m {
+        let act: f64 = q.rows[i].iter().map(|&(j, a)| a * x[j]).sum();
+        let d = (q.row_lo[i] - act).max(act - q.row_up[i]);
+        if d > tol + 1e-9 * q.row_lo[i].abs().max(q.row_up[i].abs()).min(1e30) {
+            nrow += 1;
+            mr = mr.max(d);
+            if ex.len() < 8 {
+                ex.push(format!("row {i} act {act:.6} in [{:.6}, {:.6}] len {}", q.row_lo[i], q.row_up[i], q.rows[i].len()));
+            }
+        }
+    }
+    eprintln!(
+        "MIP: RSTINC_DIAG {at}: objective {:.10e} cutoff {cutoff:.10e}; out of bounds: fixed columns {nb_fixed}, other columns {nb_free} (max {mb:.3e}); non-integral {nint}; violated rows {nrow} of {} (max {mr:.3e}); {}",
+        q.objective(x),
+        q.m,
+        ex.join("; ")
+    );
+}
+
 pub(crate) fn restart_ref_for(p: &MipProblem) -> bool {
     gr_restart_for(p)
 }
@@ -4437,6 +4489,25 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 let fixed = if env_str!("ENOMOTO_MIP_TPRE_NOREPAIR").is_some() { None } else { fj::fj2_search_from(prob, &prob.col_lo, &prob.col_up, Some(&xr), safety, 0x7E1E_5EED, None).filter(|y| prob.is_feasible(y, 1e-6)) };
                 eprintln!("MIP: TPRE: the start solution is not feasible in the presolved problem; FJ from it in the presolved problem {}", match &fixed { Some(y) => format!("found {:.10e}", prob.objective(y)), None => "found nothing".into() });
                 fixed.unwrap_or(xr)
+            } else if params.restarts > 0 && !params.submip && rstinc_on() && !prob.is_feasible(&xr, 1e-6) {
+                // 試作 `ENOMOTO_MIP_RSTINC` ([`rstinc_on`]): 再スタートの後の求解で、前の暫定解が前処理の後の問題で外れたら (前処理の双対の
+                // 簡約が使っている列を境界に固定するなど)、TPRE と同じくその点から前処理後の問題で FJ を 1 回回して直す。目的値が前の暫定解の
+                // 値 (この空間の目的値) 以下の点だけを開始解にする (悪い点は持ち込まない)。直せなければ今までどおり捨てる
+                let z0 = prob.objective(&xr);
+                let safety = if params.time_limit.is_finite() { 0.05 * params.time_limit } else { 10.0 };
+                let t = std::time::Instant::now();
+                let fixed = fj::fj2_search_from(prob, &prob.col_lo, &prob.col_up, Some(&xr), safety, 0x7E1E_5EED, None).filter(|y| prob.is_feasible(y, 1e-6));
+                let ok = fixed.as_ref().is_some_and(|y| prob.objective(y) <= z0 + 1e-9 * z0.abs().max(1.0));
+                if params.verbose {
+                    eprintln!(
+                        "MIP: RSTINC: the start solution from before restart {} is not feasible in the presolved problem; FJ from it {} ({:.3}s): {}",
+                        params.restarts,
+                        match &fixed { Some(y) => format!("found {:.10e} (start {z0:.10e})", prob.objective(y)), None => "found nothing".into() },
+                        t.elapsed().as_secs_f64(),
+                        if ok { "used as the start solution" } else { "dropped" }
+                    );
+                }
+                if ok { fixed.unwrap() } else { xr }
             } else {
                 xr
             };
@@ -4448,6 +4519,10 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 // `ENOMOTO_MIP_RESTART_REF` (試作、既定では使わない): 再スタート前の暫定解が再スタート後の問題で実行不能
                 // (打ち切り値による固定で外れる) なら、暫定解にはせず RINS の参照解として渡す
                 let as_ref = params.restarts > 0 && restart_ref_for(p);
+                // 診断 `ENOMOTO_MIP_RSTINC_DIAG` (analysis/restartinc_20261222): 前処理の後の問題のどこで外れたか (境界・整数性・行) を出す
+                if env_str!("ENOMOTO_MIP_RSTINC_DIAG").is_some() {
+                    rstinc_diag(prob, &xr, params.cutoff, "presolved");
+                }
                 if as_ref {
                     solver::REF_SOL.with(|s| *s.borrow_mut() = Some(xr));
                 }
