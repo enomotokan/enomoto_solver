@@ -1575,7 +1575,10 @@ fn solve_mip_inner(
                 let same = (0..p.n).all(|j| p.is_int[j] || x[j] == x0[j]);
                 // `ENOMOTO_MIP_RAWOBJ` (既定入、`=0`・`off` で前の形): 返す目的値は返す解 x の元の問題の目的値 c^T x (上の `polish_solution` の
                 // 誤差補償つきの和、最小化形。最大化は下の `s` で戻す) のままにし、漏れの見積りを足さない (返す x と値をそろえる。
-                // 下界は下の `min(z)` で c^T x を越えない。analysis/closedgap_20261222 の 5・7 節)
+                // 下界は下の `min(z)` で c^T x を越えない。analysis/closedgap_20261222 の 5・7 節)。
+                // 最適と返すときの証明は c^T x に対しても成り立つ: 木は見積りの入った値 z' (>= c^T x、見積りは 0 以上) で刈ったので、
+                // 刈りの上限 lim(z') >= lim(c^T x)。刈った枝 (下界 >= lim(z')) は lim(c^T x) でも刈られる枝なので、c^T x より許容を越えて
+                // 良い解はどの枝にもない
                 if same && leak > 0.0 && !rawobj_on() {
                     z += leak;
                 }
