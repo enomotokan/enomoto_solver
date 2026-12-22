@@ -593,8 +593,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let p = self.p;
         let z = self.lp.objective() + p.offset;
         // 目的値の刻みがあれば切り上げ、打ち切り値は刻みの半分の上。なければ相対 1e-6 の上
+        // 刻みが数値の誤差の大きさなら使わない ([`super::solver::obj_step_usable`]、打ち切り値の余裕が 0 になる)
         let (zbar, cut) = match self.obj_step {
-            Some(s) if s > 0.0 => {
+            Some(s) if s > 0.0 && super::solver::obj_step_usable(s, z) => {
                 let zb = p.offset + ((z - p.offset) / s - 1e-6).ceil() * s;
                 (zb, zb + 0.5 * s)
             }
