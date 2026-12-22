@@ -298,3 +298,15 @@ timtab1 も、長く回すと上限に当たる問題に入る (7 節の数え�
     抜けるラウンドが道筋を変えていない (8.1 節の 60 秒の回で見た違いはこの版では出ない)。
   - 4T は木の分け方で毎回道が違い、秒は 2 勝 1 敗 (計 70.9 → 69.0 秒)、ノード数は 1 勝 2 敗。差は 4T の揺れの範囲。
 - 計測の結果は採否の材料として HEAD5・Gm3w に渡した。
+
+## 11. 既定化 (2026-12-22、利用者の判断・HEAD5 の依頼、HwBw)
+
+- `ENOMOTO_MIP_NODESEPCAP` の既定を `c` にした (`src/mip/separation.rs` の `nodesepcap`)。`=0`・`off` で前の形 (上限あり)。
+  - 診断 `t` を既定に足すなら `ct`。`t` だけだと、上限ありの前の形に診断を足したものになる。
+- 片付けの対象: 腕 `u` (加えないラウンドにも年齢の片づけを通す) と `a` (上限は残して片づけだけ通す、切り分け用) は次の片付けで消す。診断 `t` は残す。
+- 既定にした版の確かめ (LCGBANK `ac` の入った先端に merge した版、HwBw):
+  - check_default (`check_default_newdef.out`): 全部一致。基準は変わらない。
+  - fuzz の短い組 (`ORBGRP_ENV="" TAG=nscdef bash analysis/orbgrp_20261209/fuzz_default_og.sh <1|4>`、環境変数なしの既定、15 本。
+    `fuzz_newdef_t1.out`・`fuzz_newdef_t4.out`): 1T・4T とも 15 本すべて bad 0・rc 0。THREADS-SEEN は 1T {1}・4T {4}。
+    refbad は既知の fuzz_tiny の種 134 と fuzz_tiny2 の種 1103 だけ。
+  - cargo test は push_checked で通した。
