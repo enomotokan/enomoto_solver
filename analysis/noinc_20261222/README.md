@@ -227,3 +227,6 @@ bab2・irish は、ここまでの腕ではどれも解が出ない。germanrr�
 - 4 問の比 (def 比、(t+1) の幾何平均、12 組): nodes 1.000、nestsc 0.992、nestscn 1.007、d_fm 0.963 (roll3000 種1 40.5 vs 52.8、30n20b8 種2 88 vs 99 が効く。種 2 の roll3000 は 60.7 vs 50.0 で悪化)。差はどれも雑音の幅。
 - neos-1456979 1T: 全腕 時間切れ。目的値 def 195/176/203、d_fm 199/200/205 (最適 176)。
 - neos-1456979 4T: def 84/×/256、nodes 178/187/132 (3/3 解決)、nestsc 196/×/213、nestscn 259/216/×。
+
+### P58 def / d_fm (FKBv、HEAD5 依頼)
+jobs_p58dfm.json (58 問 × def / d_fm、1T 種 1、300 s、ec7f03d69)。d_fm = SUBMIP_HIGHS_DEEP=-c + RENS_NODES_MULT=1 + TIME_FRAC=1 + TIME_MAX=1e9。結果は res_p58dfm_FKBv.jsonl。neos-1456979 の 4T で nodes が 3/3 になった件は揺れの大きい問題なので参考の記録にとどめる。
