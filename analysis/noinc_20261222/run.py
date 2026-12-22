@@ -111,6 +111,8 @@ if len(sys.argv) > 2 and sys.argv[2] == "plunge":
 LOGS = D / os.environ.get("NOINC_LOGS", "logs"); LOGS.mkdir(parents=True, exist_ok=True)
 done = {(r["problem"], r["solver"], r["threads"], r["seed"]) for r in map(json.loads, open(OUT))} if OUT.exists() else set()
 SRC = subprocess.run(["git", "-C", str(WT), "rev-parse", "--short=9", "HEAD"], capture_output=True, text=True).stdout.strip()
+# NOINC_SRC: 拡張を前の版のまま使うとき (先端を取り込んだ後にビルドし直していないとき) の版の記録
+SRC = os.environ.get("NOINC_SRC", SRC)
 GITDIR = Path(subprocess.run(["git", "-C", str(WT), "rev-parse", "--absolute-git-dir"], capture_output=True, text=True).stdout.strip())
 MARK = GITDIR / "measuring"
 MARK.write_text(f"pid {os.getpid()}\nwhat noinc 計測\nstart {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
