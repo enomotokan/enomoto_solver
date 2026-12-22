@@ -1000,6 +1000,10 @@ pub(super) struct SepStats {
     pub(super) tc_pool_add: [u64; 4],
     /// `ENOMOTO_MIP_LOCALCUT` の診断: (局所の分離のラウンド, 局所の候補, 大域の候補と同じで捨てた候補, 加えた局所カット, 外した局所カット)
     pub(super) localcut_stats: [u64; 5],
+    /// 木の大域の分離 ([`Solver::node_cut_round_global`]) の段ごとの数え: [呼ばれた, LP の行数の上限で飛ばした, 分離した,
+    /// 候補が 0 本, 選んで 0 本, 加えた]、と出どころ (`src & 0xF`) ごとの [候補, 長さで落ちた, 選ばれた]
+    pub(super) nsep_stage: [u64; 6],
+    pub(super) nsep_src: [[u64; 3]; 16],
     /// `ENOMOTO_MIP_HL2_D2` の計数: [一括削除で守った, D2a の上限で外した, D2b で取っておいた行, D2b で足し直した復元, 足し直した行,
     /// 取っておいた行がなく足し直せなかった, 効いていたカットの番号と保存した基底の数が合わない, 足し直した後も基底の数が合わない]
     pub(super) d2_stats: [u64; 8],
@@ -6925,7 +6929,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// LCG の葉・被約費用の説明) を作らない。新しい閾値はない
     fn local_cut_round(&mut self, x: &[f64]) -> bool {
         let p = self.p;
-        let max_rows = p.m + (2 * p.m).max(500);
+        let max_rows = self.node_max_rows();
         if self.lp.num_rows() >= max_rows {
             return false;
         }
@@ -7004,7 +7008,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return false;
         }
         let p = self.p;
-        let max_rows = p.m + (2 * p.m).max(500);
+        let max_rows = self.node_max_rows();
         if self.lp.num_rows() >= max_rows {
             return false;
         }
@@ -7021,12 +7025,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
         true
     }
 
+    /// ノードの分離で LP の行を足してよい上限: 元の行 + max(2 × 元の行, `ENOMOTO_T_MIP_NODE_ROWS_MIN` (既定 500))
+    pub(super) fn node_max_rows(&self) -> usize {
+        self.p.m + (2 * self.p.m).max(tunable!("ENOMOTO_T_MIP_NODE_ROWS_MIN", 500usize, usize))
+    }
+
     fn node_cut_round_global(&mut self, x: &[f64]) -> bool {
         let p = self.p;
-        let max_rows = p.m + (2 * p.m).max(500);
+        let max_rows = self.node_max_rows();
+        self.sstat.nsep_stage[0] += 1;
         if self.lp.num_rows() >= max_rows {
+            self.sstat.nsep_stage[1] += 1;
             return false;
         }
+        self.sstat.nsep_stage[2] += 1;
         // ノードでは軽い分離 (経路集約の始点・tableau 行を減らす) で、追加するカットも少なくする
         // `ENOMOTO_MIP_NODE_FACE_SEP`: ノードでも最適面の頂点で分離する ([`Self::separate_face`])
         // 40 問: 使わない 18 問 27.20、使う 18 問 27.36 (neos5 時間切れ -> 59.7 秒、neos-860300 54.2 秒 -> 時間切れ。木での分離の
@@ -7036,7 +7048,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.sep.sl.begin_call(true);
         }
         let mut cands = if env_str!("ENOMOTO_MIP_NODE_FACE_SEP").is_some() { self.separate_face(x, true) } else { self.separate(x, true) };
+        for c in &cands {
+            let k = (c.src & 0xF) as usize;
+            self.sstat.nsep_src[k][0] += 1;
+            self.sstat.nsep_src[k][1] += 1;
+        }
         self.node_cut_maxlen(&mut cands);
+        // 長さで落ちた数 = 候補 − 残り
+        for c in &cands {
+            self.sstat.nsep_src[(c.src & 0xF) as usize][1] -= 1;
+        }
         // `ENOMOTO_MIP_LOCALCUT`: 局所の分離で同じ候補を捨てるため、大域の候補の指紋を控える
         if localcut_on() && !self.params.submip {
             self.sep.localcut_gfp = cands.iter().map(|c| cut_fingerprint(&c.coefs, c.rhs)).collect();
@@ -7047,12 +7068,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.sl_after_separate(&[&cands]);
         }
         if cands.is_empty() {
+            self.sstat.nsep_stage[3] += 1;
             if sl_on {
                 self.sep.sl.end_call_without_add();
             }
             return false;
         }
         let chosen = select_cuts(cands, max_node, p);
+        for c in &chosen {
+            self.sstat.nsep_src[(c.src & 0xF) as usize][2] += 1;
+        }
         // 試作 `ENOMOTO_MIP_NODECNT` の `p`・`h`: ノードで採った経路集約のカットを数え、`g` なら採られないときにやめる
         if self.sep.nc_path_forced && self.smat.tree_sep_fc {
             let np = chosen.iter().filter(|c| matches!(c.src & 0xF, sepprof::SRC_PATH | sepprof::SRC_PATHH)).count() as u64;
@@ -7069,11 +7094,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         if chosen.is_empty() {
+            self.sstat.nsep_stage[4] += 1;
             if sl_on {
                 self.sep.sl.end_call_without_add();
             }
             return false;
         }
+        self.sstat.nsep_stage[5] += 1;
         if sl_on {
             self.sl_prepare(&chosen, x);
         }
@@ -7107,7 +7134,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 外してから加える。加えたら真 (呼び出し側が LP を解き直す)。LP の行数の上限を超えていれば何もしない。
     pub(super) fn hcm_node_sep_round(&mut self, x: &[f64], fresh: bool) -> bool {
         let p = self.p;
-        let max_rows = p.m + (2 * p.m).max(500);
+        let max_rows = self.node_max_rows();
         if self.lp.num_rows() >= max_rows {
             return false;
         }
@@ -7171,7 +7198,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 長さで絞り ([`Self::node_cut_maxlen`])、[`select_cuts`] で `ENOMOTO_T_MIP_NODE_MAX_CUTS` 本まで選び、プールに入れて年齢で行を外してから加える
     pub(super) fn node_conf_round(&mut self, x: &[f64]) -> bool {
         let p = self.p;
-        let max_rows = p.m + (2 * p.m).max(500);
+        let max_rows = self.node_max_rows();
         if self.lp.num_rows() >= max_rows {
             return false;
         }

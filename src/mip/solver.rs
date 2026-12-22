@@ -47073,6 +47073,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("MIP: node cleanup (NODE_CLEANUP): nodes {} rows removed {} kept (nonbasic) {}", self.ncl_stats[0], self.ncl_stats[1], self.ncl_stats[2]);
             }
             eprintln!("MIP: node diag: nodes {} node LPs {} mean rows {:.1} iters {} ({:.1}/LP) LP secs {:.2} sep rounds {} added {} node cut secs {:.2} final rows {}", self.nodes, self.node_lps, self.node_lp_rows as f64 / self.node_lps.max(1) as f64, self.node_iters, self.node_iters as f64 / self.node_lps.max(1) as f64, self.node_lp_secs, self.node_sep_stats[0], self.node_sep_stats[1], self.node_cut_secs, self.lp.num_rows());
+            {
+                // 木の大域の分離の段ごとの数え (行数の上限で飛ばした回を分けて出す)
+                let st = self.sstat.nsep_stage;
+                let src: Vec<String> = self.sstat.nsep_src.iter().enumerate().filter(|(_, a)| a[0] > 0).map(|(k, a)| format!("{} {}/{}/{}", super::separation::sepprof::SRC_NAMES.get(k).copied().unwrap_or("?"), a[0], a[1], a[2])).collect();
+                eprintln!(
+                    "MIP: NODESEP stages: calls {}, skipped by the LP row cap {} (cap {}), separated {}, no candidates {}, none chosen {}, added {}; by source (candidates/dropped by length/chosen): [{}]",
+                    st[0], st[1], self.node_max_rows(), st[2], st[3], st[4], st[5], src.join(", ")
+                );
+            }
             if super::separation::localcut_on() {
                 let ls = self.sstat.localcut_stats;
                 eprintln!("MIP: LOCALCUT: rounds {} candidates {} same as global {} added {} removed {}; gate {} passed {}, gain {:.6e} secs {:.3}", ls[0], ls[1], ls[2], ls[3], ls[4], self.lc_gate_stats[0], self.lc_gate_stats[1], self.lc_gain, self.lc_secs);
