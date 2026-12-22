@@ -781,7 +781,7 @@ pub(crate) fn record_incumbent_from(ctx: u64, z: f64) {
         s.last_sol = Some(t);
     }
     drop(s);
-    if trace_inc_on() {
+    if trace_inc_on() && FOLD_RELAX.load(std::sync::atomic::Ordering::Relaxed) == 0 {
         trace_inc(t, g);
     }
 }
@@ -939,6 +939,25 @@ fn trace_inc_final(z: Option<f64>) {
             s.best = z;
             eprintln!("MIP-INC {t:.4} {z:.15e}");
         }
+    }
+}
+
+/// 外側の求解の時計の今の秒 (始まっていなければ 0)
+pub(crate) fn run_elapsed() -> f64 {
+    RUN_STATS.lock().ok().and_then(|s| s.t0).map_or(0.0, |t0| t0.elapsed().as_secs_f64())
+}
+
+/// 整数の組で畳んだ問題 (元の問題の緩和になりうる) を解いている深さ ([`fold`] が上げ下げする)。0 でない間は、暫定解の値
+/// (畳んだ問題の値で、元の問題の値ではない) を診断 `MIP-INC` ([`trace_inc_on`]) に出さない。代わりに、受け取った解を元の問題へ戻した値を
+/// [`trace_inc_at`] で出す ([`origchk::capture_begin`])。以前は畳んだ値をそのまま出し、neos-3083784-nive の `MIP-INC` の最後が 0 になった。
+/// [`RUN_STATS`] の記録 (求解の道筋が読む) は今までどおり
+pub(crate) static FOLD_RELAX: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// 診断 `MIP-INC` に、外側の求解の時計の `t` 秒に元の問題の値 `g` (最小化形・定数項込み) の暫定解を見つけたとして出す
+/// ([`FOLD_RELAX`] の間に、受け取った解を元の問題へ戻した値)
+pub(crate) fn trace_inc_at(t: f64, g: f64) {
+    if trace_inc_on() {
+        trace_inc(t, g);
     }
 }
 
@@ -6758,6 +6777,8 @@ fn sym_amo_fix(sym: Option<symmetry::Symmetry>, mut prob: MipProblem, verbose: b
 }
 
 /// 試作 `ENOMOTO_MIP_SYM_UNION` (既定は切): 対称性の検出を、従属な等式を消す前と消した後の両方で行い、生成元を合わせる ([`add_symmetry_rows`])
+/// `=2` は、ふるいで確かめきれず軌道も変えない生成元を落とす (`=1` は足す)。`=3` はふるわず、軌道をつなぐ生成元だけを足す
+/// (時刻によらず決まる。analysis/slow_coll_20261219/symfix/README.md)
 fn sym_union() -> bool {
     env_str!("ENOMOTO_MIP_SYM_UNION").is_some_and(|v| v != "0" && v != "off")
 }
@@ -6928,16 +6949,17 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
                 // 冗長の確かめは 2 回目の検出と同じ時間の上限、記憶は orbital fixing の軌道の枠 (`ENOMOTO_T_MIP_SYM_OF_ORBIT_MEM_MB`)、
                 // 固定群の生成元の数は orbital fixing と同じ上限 (`ENOMOTO_T_MIP_SYM_OF_SCHREIER_GENS`) で打ち切る (打ち切ったら落とさずに足す)
                 let mem = (tunable!("ENOMOTO_T_MIP_SYM_OF_ORBIT_MEM_MB", 256usize, usize) as u64) << 18;
-                let (gens, st) = symmetry::union_generators(g1, &g2, std::time::Instant::now() + std::time::Duration::from_secs_f64(time2.min(1e6)), mem, tunable!("ENOMOTO_T_MIP_SYM_OF_SCHREIER_GENS", 64usize, usize));
+                let (gens, st) = symmetry::union_generators(g1, &g2, if env_str!("ENOMOTO_MIP_SYM_UNION").is_some_and(|v| v == "3") { std::time::Instant::now() } else { std::time::Instant::now() + std::time::Duration::from_secs_f64(time2.min(1e6)) }, mem, tunable!("ENOMOTO_T_MIP_SYM_OF_SCHREIER_GENS", 64usize, usize), env_str!("ENOMOTO_MIP_SYM_UNION").is_none_or(|v| v != "2" && v != "3"));
                 let merged = symmetry::Symmetry::from_generators(prob.n, gens);
                 if verbose {
                     eprintln!(
-                        "MIP: symmetry: SYM_UNION: {n1} generators before dropping, {n2} after dropping {} dependent equations; added {}, dropped {} identical, {} redundant, {} added unchecked -> {} generators, {} orbits ({:.2}s)",
+                        "MIP: symmetry: SYM_UNION: {n1} generators before dropping, {n2} after dropping {} dependent equations; added {}, dropped {} identical, {} redundant, {} added unchecked, {} dropped unchecked -> {} generators, {} orbits ({:.2}s)",
                         prob.m - v2.m,
                         st[0],
                         st[1],
                         st[2],
                         st[3],
+                        st[4],
                         merged.as_ref().map_or(0, |s| s.generators.len()),
                         merged.as_ref().map_or(0, |s| s.num_orbits),
                         t2.elapsed().as_secs_f64()
@@ -15014,6 +15036,25 @@ fn enum_row_key(prob: &MipProblem, dom: &domain::Domain, i: usize) -> u64 {
     h.finish()
 }
 
+/// 試作 `ENOMOTO_MIP_PRBEXT` (既定は切、analysis/roottime_20261221 の 8 節): PRELCG `P` の列の探りと列挙の手間の上限を、得で延ばす。
+/// 最後に得 (固定・締め・同値な組) が出た時点の手間を w_g として、上限を max(今の上限, 2 w_g) にする (損益分岐: 得のない手間が、
+/// 得の出るまでに使った手間を越えたら止める。決め打ちの上限は置かない)。得が出るたびに w_g が進むので、得の分だけ予算が延びる。
+/// 得の出ない問題は今の上限のまま止まる。ex9・ex10 は上限で 1 巡 2000 行中 100 行ほどで止まり、同値な組の置き換えが効く前に終わっていた
+pub(crate) fn prbext_on() -> bool {
+    env_str!("ENOMOTO_MIP_PRBEXT").is_some_and(|v| v != "0" && v != "off")
+}
+
+thread_local! {
+    /// [`prbext_on`]: [`enumerate_rows`] で最後に得が出た時点の手間 ([`ENUM_PCAP`] の物差し)。列の探りの上限に引き継ぐ
+    pub(super) static ENUM_LAST_GAIN_PW: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+}
+
+/// [`ENUM_PCAP`] の物差しでの今の手間
+fn enum_pcap_pw(pc: &([f64; 3], (u64, u64, u64), f64), dom: &domain::Domain, sel: u64) -> f64 {
+    let (w, s, _) = pc;
+    w[0] * (dom.debug_work().saturating_sub(s.0) + sel) as f64 + w[1] * domain::act_work().saturating_sub(s.1) as f64 + w[2] * domain::chg_count().saturating_sub(s.2) as f64
+}
+
 /// [`ENUM_PCAP`] の上限を越えたか (`sel` は行の重なりの比べで見た列の延べ本数。行の走査の重み w0 で数える)
 fn enum_pcap_over(pc: &([f64; 3], (u64, u64, u64), f64), dom: &domain::Domain, sel: u64) -> bool {
     let (w, s, lim) = pc;
@@ -15409,7 +15450,13 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
             break;
         }
         if let Some(pc) = pcap.as_ref() {
-            if done > 0 && done % 16 == 0 && enum_pcap_over(pc, dom, sel_work) {
+            // `ENOMOTO_MIP_PRBEXT` ([`prbext_on`]): 上限を max(上限, 2 × 最後に得が出た時点の手間) にする
+            let over = if prbext_on() {
+                enum_pcap_pw(pc, dom, sel_work) > pc.2.max(2.0 * ENUM_LAST_GAIN_PW.with(|c| c.get()))
+            } else {
+                enum_pcap_over(pc, dom, sel_work)
+            };
+            if done > 0 && done % 16 == 0 && over {
                 if env_str!("ENOMOTO_MIP_LOG").is_some() {
                     eprintln!("MIP: PRBENUM b: stopped the enumeration at the probing work cap after {done} of {} rows: gain {gain_k}", keep.len());
                 }
@@ -15478,6 +15525,13 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
                         gain_k += 1;
                     }
                 }
+            }
+        }
+        // `ENOMOTO_MIP_PRBEXT`: この行で得 (締め・同値な組) が出たら、その時点の手間を覚える
+        if found > 0 && prbext_on() {
+            if let Some(pc) = pcap.as_ref() {
+                let pw = enum_pcap_pw(pc, dom, sel_work);
+                ENUM_LAST_GAIN_PW.with(|c| c.set(pw));
             }
         }
         // どの解にも現れない文字の組 (x_a = va かつ x_b = vb) は衝突の組 (HiGHS は列挙で行がクリークになると分かればクリーク表に入れる)。

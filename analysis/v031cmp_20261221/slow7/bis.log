@@ -1,0 +1,18 @@
+# bad: [de6edc1eb6672c47bd389c0ac7cd56ac5abb8940] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+# good: [81a4496e24594c2dd870be7886111d704121801f] version 0.3.0 (0.2.1 の後の改良一式。誤答の確かめの記録 analysis/release030_20261219/fuzz.md を含む)
+git bisect start 'de6edc1eb6' '81a4496e24594c2dd870be7886111d704121801f' '--' 'src' 'Cargo.toml'
+# bad: [e5a990a71f98571ff665fa203bd9b0aef779ac1f] orbital fixing の固定群の控えに記憶の枠を置く (ENOMOTO_MIP_SYM_OF_MEMCAP 既定で入、スレッドあたり 256 MB)
+git bisect bad e5a990a71f98571ff665fa203bd9b0aef779ac1f
+# bad: [feb7cab8cac3ec75c628bce1e7fa59b609bbe17f] Merge remote-tracking branch 'origin/ccr-1beed81b-ex0uhq' into ccr-1beed81b-ex0uhq
+git bisect bad feb7cab8cac3ec75c628bce1e7fa59b609bbe17f
+# good: [a798a6a348585a90b72e44b85737f3eafa5039de] Merge commit '9f4ba67b7' into HEAD
+git bisect good a798a6a348585a90b72e44b85737f3eafa5039de
+# bad: [2815a815a09ccecbfbb56a790d7874f6ef21c518] ENOMOTO_MIP_OBJRAT を既定で入に (2026-12-20、利用者の判断・HEAD5 の依頼)
+git bisect bad 2815a815a09ccecbfbb56a790d7874f6ef21c518
+# good: [61a88a22ba92be4d3d801cab151924e580c111d0] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+git bisect good 61a88a22ba92be4d3d801cab151924e580c111d0
+# good: [01cfbc08dd8fd16c58c819cf2fb371fa0807730f] ENOMOTO_MIP_ALNS_ARMS の既定を cdp から 0 (腕なし) に (2026-12-20、利用者の判断・HEAD5 の依頼)
+git bisect good 01cfbc08dd8fd16c58c819cf2fb371fa0807730f
+# bad: [3e1b323b0a6c7088a45288f113ee42f77873ef8b] ENOMOTO_MIP_LCGBANK_FIX の b を既定に (既定 ac → abc、2026-12-20、利用者の判断・HEAD5 の依頼)
+git bisect bad 3e1b323b0a6c7088a45288f113ee42f77873ef8b
+# first bad commit: [3e1b323b0a6c7088a45288f113ee42f77873ef8b] ENOMOTO_MIP_LCGBANK_FIX の b を既定に (既定 ac → abc、2026-12-20、利用者の判断・HEAD5 の依頼)

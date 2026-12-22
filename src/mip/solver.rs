@@ -18142,6 +18142,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if super::rbal::on('h') {
                 super::rbal::bound_start();
             }
+            super::rbal::phase_start();
         }
         if self.params.verbose && self.snap.is_none() && !self.params.submip {
             eprintln!("MIP: solving the root LP ({:.2}s)", self.start.elapsed().as_secs_f64());
@@ -19427,6 +19428,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     super::record_root_heur_start();
                 }
                 // 試作 `ENOMOTO_MIP_RBAL` の `h` ([`super::rbal`]): 界の手間 (根の LP の始めからここまで) を足す
+                if !self.params.submip && self.snap.is_none() {
+                    super::rbal::heur_begin();
+                }
                 let rbal_h = super::rbal::on('h') && !self.params.submip && self.snap.is_none();
                 if rbal_h {
                     let (bw, hw) = super::rbal::bound_end();
@@ -20202,6 +20206,31 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("MIP: FJKEEP: stopping the FJ thread after the root heuristics ({:.2}s)", self.start.elapsed().as_secs_f64());
             }
             self.join_fj_thread();
+        }
+        // 試作 `ENOMOTO_MIP_RBAL` の `c` (4 版): 根の発見法の前に止めたカットのループを、発見法の後に (良くなった暫定解のギャップで) もう一度回す
+        // 印を取るのは外側の求解だけ (根の発見法の中のサブ MIP も同じ所を通り、印を取って消していた)
+        let rbal_paused = !self.params.submip && self.snap.is_none() && !in_submip_thread() && super::rbal::take_paused();
+        if rbal_paused && self.params.verbose {
+            eprintln!("MIP: RBAL c: resume check: early restart {}, time up {}", self.early_restart, self.time_up());
+        }
+        if rbal_paused && !self.params.submip && self.snap.is_none() && !self.early_restart && !self.time_up() {
+            let t2 = Instant::now();
+            let o1 = self.lp.objective() + self.p.offset;
+            let ok = self.root_cut_loop(root_iters);
+            if !ok {
+                if self.root_gap_closed() {
+                    self.join_fj_thread();
+                    return self.finish_root_gap("root bound after the cut loop", self.root_bound_now(root_obj));
+                }
+                self.join_fj_thread();
+                let st = if self.time_up() { MipStatus::TimeLimit } else { MipStatus::NotSolved };
+                return self.finish(st, root_obj);
+            }
+            let o2 = self.lp.objective() + self.p.offset;
+            if self.params.verbose {
+                eprintln!("MIP: RBAL c: resumed the cut loop after the root heuristics: obj {o1:.10e} -> {o2:.10e} ({:.2}s, {:.2}s)", t2.elapsed().as_secs_f64(), self.start.elapsed().as_secs_f64());
+            }
+            root_obj = root_obj.max(o2);
         }
         self.er_diag("before the background cuts");
         super::fj::root_release("bgcuts");
@@ -29471,8 +29500,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let fix_c = lcgbank_fix('c');
         // `w`・`t`: 守りの試作 (既定に含めない、33 節)
         let (fix_w, fix_t) = (lcgbank_fix('w'), lcgbank_fix('t'));
-        // `b`: 1 回の上限・外れで取り分を下げる・外れの後の貯えを捨てる (試作、既定に含めない)
-        let fix_b = lcgbank_fix('b');
+        // `b`: 1 回の上限・外れで取り分を下げる・外れの後の貯えを捨てる (2026-12-20 に既定化)。中身は試作 `ENOMOTO_MIP_LCGBANK_FIXB` の文字で選ぶ
+        let (fix_bw, fix_br, fix_bd) = (super::hybrid::lcgbank_fixb('w'), super::hybrid::lcgbank_fixb('r'), super::hybrid::lcgbank_fixb('d'));
         // `LCGBANK` の `e` (試作、35 節): 成果で配る
         let eff = lcgbank('e');
         let w_open = if fix_c || fix_w || eff { self.lcg_open_weight(depth) } else { 0.0 };
@@ -29591,8 +29620,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let b = self.lcgb.as_ref().unwrap();
         // `e`: 効率の比 (事前は `q` なら q、なければ 1/2)
         let share = if eff { b.eff_share(prior) } else { share };
-        // `b` の (2): LCG の当たりの率の事後の平均を掛ける (外れが続くほど下がる)
-        let share = if fix_b { share * (b.lcg.hits + 1.0) / (b.lcg.n + 2.0) } else { share };
+        // `b` の (2) (`LCGBANK_FIXB` の `r`): LCG の当たりの率の事後の平均を掛ける (外れが続くほど下がる)
+        let share = if fix_br { share * (b.lcg.hits + 1.0) / (b.lcg.n + 2.0) } else { share };
         // `d` (試作、analysis/lcgbank1t_20261210。LCGTHREAD の e の試し直しと同じ仕組み): 取り分が 0 か 1 に張り付いた (成果 0 の腕が
         // 締め出された) とき、締め出した時刻 (根の後からの秒) を覚え、そこからの経過がその時刻を越えるか暫定解が変わったら (待ちは倍々に伸びる)、
         // 締め出された腕を 1 区切り試し直す。LCG なら最初の 1 回 (自然な単位) と同じ秒だけ回し、木なら前の LCG の 1 回と同じ秒だけ LCG を止める
@@ -29675,8 +29704,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             Some(u1) if fix_t => secs.min(u1 + b.hit_secs),
             _ => secs,
         };
-        // `b` の (1): 直前の木の窓の秒まで
-        let secs = if fix_b { secs.min(now - b.win_t) } else { secs };
+        // `b` の (1) (`LCGBANK_FIXB` の `w`): 直前の木の窓の秒まで
+        let secs = if fix_bw { secs.min(now - b.win_t) } else { secs };
         if secs <= 0.0 {
             return false;
         }
@@ -29757,14 +29786,21 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else if hit {
             b.hit_secs += used;
         }
-        // `b` の (3): 外れた回の後は、使わずに残った貯えを捨てる (使った秒を、今の取り分 × 経過まで進める)
-        if fix_b && !hit && force_l.is_none() {
+        // `b` の (3) (`LCGBANK_FIXB` の `d`): 外れた回の後は、使わずに残った貯えを捨てる (使った秒を、今の取り分 × 経過まで進める)
+        if fix_bd && !hit && force_l.is_none() {
             b.spent = b.spent.max(share * (t_end - b.t0));
         }
         b.win_z = z2;
         b.win_lb = lb2;
         b.win_sig = sig1;
         b.win_lcgc = self.lit_conflicts.lcg_stats[0] + self.lit_conflicts.lcg_stats[1];
+        // 診断 `ENOMOTO_MIP_DIAG_LCGB` (解き方は変えない)
+        if super::hybrid::diag_lcgb() {
+            eprintln!(
+                "LCGB {{\"t\":{:.3},\"secs\":{:.4},\"used\":{:.4},\"hit\":{},\"tree_hit\":{},\"share\":{:.5},\"spent\":{:.3},\"n\":{},\"hits\":{},\"tree_secs\":{:.4}}}",
+                t_end - b.t0, secs, used, hit, tree_hit, share, b.spent, b.lcg.n, b.lcg.hits, tree_secs
+            );
+        }
         let _ = b;
         if fix_c || fix_w || eff {
             let w1 = self.lcg_open_weight(depth);
@@ -47930,7 +47966,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
 /// `ENOMOTO_MIP_TREEROWS` (2026-12-21 に既定を `abc` にした (利用者の承認)、analysis/slow_coll_20261219/k16x240b.md 6 節。
 /// `0`・`off` で前の形 (使わない)、ほかの文字の組も指定できる) の形の文字 `c` を含むか。行の膨らむ問題 (k16x240b・bienst2) で効き、
 /// P58 全体では既定とほぼ同じ。既知の損: 小さい問題 (fuzz_symrestart の種 44、240 列・38 行) では a が子のノードで効く行を外して界が弱くなり、
-/// 閉じるのが遅くなる (k16x240b.md 6.8・6.9)。文字は組み合わせる:
+/// 閉じるのが遅くなる (k16x240b.md 6.8・6.9)。neos-911970 1T も同じ形の既知の損 (279 秒、a なしなら 21 秒。利用者の判断で既定は abc のまま、6.15)。文字は組み合わせる:
 /// `a` = 木で LP に足すカット (根の後に入ったもの、番号が [`Solver::ts2_id0`] 以上) の行の上限を、今効いている (緩みのない) 木のカットの行の数 A と、
 /// 外した行が後でプールから戻された割合 r (外した数・戻された数から (戻された + 1) / (外した + 2)) から A (1 + r) にし、足す前に超える分だけ
 /// 緩んだ木のカットの行を年齢の高い順に外す (根のカットの行は外さない)。戻される行が多いほど余裕を持ち、戻されないなら効いている行だけを残す。

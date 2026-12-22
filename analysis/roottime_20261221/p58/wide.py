@@ -1,6 +1,6 @@
 """試作 ENOMOTO_MIP_RBAL=1 (根の発見法の枠 h とカットの止め方 c、analysis/roottime_20261221) を P58 (MIPLIB の 58 問、analysis/cbcimpl_20261029/probs.py) で
 既定と比べ、悪くならないかを見る (slow_coll_20261219/p58_subouter/wide.py の写し、600 秒・種 1)。
-使い方 (リポジトリの根から): python3 analysis/roottime_20261221/p58/wide.py [秒 (既定 600)] [スレッド数 (既定 1)] [範囲 lo:hi (既定は全部)] [出力の接尾辞]
+使い方 (リポジトリの根から): python3 analysis/roottime_20261221/p58/wide.py [秒 (既定 600)] [スレッド数 (既定 1)] [範囲 lo:hi (既定は全部)] [出力の接尾辞] [RBAL の値 (既定 1)]
 - 範囲は PROBS の番号 (Python の切り出しと同じ、hi は含まない)。台を分けるときに使う (例: 54:58 を別の台で、接尾辞 _g なら wide_t1_g.jsonl)。
 - 腕は def (既定) と rb (`ENOMOTO_MIP_RBAL=1`)。同じ問題の 2 回は同じ機械で続けて解き、問題ごとに順を入れ替える。
 - 結果は wide_t<スレッド数>.jsonl に 1 行ずつ (同じ (問題, 設定) は飛ばすので、止めても同じコマンドで続きから回る)。
@@ -17,7 +17,9 @@ TH = int(sys.argv[2]) if len(sys.argv) > 2 else 1
 SEED = 1
 LO, HI = (int(v) for v in sys.argv[3].split(":")) if len(sys.argv) > 3 else (0, None)
 OUT = D / f"wide_t{TH}{sys.argv[4] if len(sys.argv) > 4 else ''}.jsonl"
-CF = ["def", "rb"]
+# 6 番目の引数: ENOMOTO_MIP_RBAL の値 (既定 1)。1 以外なら腕の名前を rb<値> にする (例 h なら rbh)
+RB = sys.argv[5] if len(sys.argv) > 5 else "1"
+CF = ["def", "rb" if RB == "1" else f"rb{RB}"]
 done = set()
 if OUT.exists():
     for l in OUT.read_text().splitlines():
@@ -36,8 +38,8 @@ for i, p in enumerate(PROBS):
             continue
         env = {kk: v for kk, v in os.environ.items() if not kk.startswith("ENOMOTO_")}
         env.update(ENOMOTO_MIP_THREADS=str(TH), ENOMOTO_T_MIP_SEED=str(SEED), OPENBLAS_NUM_THREADS="1")
-        if lb == "rb":
-            env["ENOMOTO_MIP_RBAL"] = "1"
+        if lb.startswith("rb"):
+            env["ENOMOTO_MIP_RBAL"] = RB
         log = D / "logs" / f"w_{p}_{c}.log"
         t0 = time.time()
         try:

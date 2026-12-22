@@ -15,12 +15,14 @@ ARMS = {
     "rbal_h": {"ENOMOTO_MIP_RBAL": "h"},   # 試作 RBAL の ① (根の発見法の枠を界の手間と釣り合わせる)
     "rbal_c": {"ENOMOTO_MIP_RBAL": "c"},   # 試作 RBAL の ② (根のカットを伸び ÷ 手間の釣り合いで止める)
     "rbal_1": {"ENOMOTO_MIP_RBAL": "1"},   # 両方
+    "prbgain": {"ENOMOTO_MIP_PRBGAIN": "1"},   # 試作 PRBGAIN (③: PRELCG P の上限を得で延ばす)
+    "prbext": {"ENOMOTO_MIP_PRBEXT": "1"},     # 上の改名 (旧名 PRBGAIN は prelcg.rs の古い試作と同名で、prbgain の腕は二つの試作が同時に入っていた)
     "enum_all": {"ENOMOTO_MIP_ENUM_PRESOLVE": "all", "ENOMOTO_MIP_PRBENUM": "m"},  # 列挙の上限を全部外す
 }
 
 
 def run(arm, p):
-    g = r.G[p]; mps = r.rb.fetch(p, r.WT / ".miplib_cache")
+    g = r.G.get(p, {"To": 300.0}); mps = r.rb.fetch(p, r.WT / ".miplib_cache")
     env = dict(r.env0, ENOMOTO_MIP_LOG="1", ENOMOTO_MIP_DEBUG_PRETIME="1", **ARMS[arm])
     cap = min(600.0, g["To"] * 1.5) + 30.0
     t0 = time.time()
