@@ -27,8 +27,6 @@ import sys
 import time
 from pathlib import Path
 
-import highspy
-
 from . import _core
 
 
@@ -53,7 +51,11 @@ def _cached_mps(name: str, cache_dir: Path) -> Path | None:
 
 def _load_lp(mps_path: Path):
     """`mps_path` を HiGHS で読み込み `(highs_instance, lp)` を返す。`highs_instance` は
-    HiGHS 側の計測にそのまま使うので、両ソルバーは同じ読み込み結果を解く。"""
+    HiGHS 側の計測にそのまま使うので、両ソルバーは同じ読み込み結果を解く。
+    `highspy` はここで読み込む (このクレートの側だけを解く worker は自前の MPS 読み込み `_read_our_model` を使い、
+    `highspy` を要らない。highspy のない台でも動くように、モジュールの冒頭では読み込まない)。"""
+    import highspy
+
     h = highspy.Highs()
     h.setOptionValue("output_flag", False)
     status = h.readModel(str(mps_path))
