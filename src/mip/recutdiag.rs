@@ -1,7 +1,7 @@
 //! 診断 (既定では使わない。analysis/recut_20261222、利用者の発案・HEAD5 の依頼 2026-12-22): 探索中に下界が伸びないとき、固定の増えた問題で
 //! 大域的なカットを作り直す見込みを調べるための書き出しと、書き出した問題での深いノードの LP の値の測り。
 //!
-//! - `ENOMOTO_MIP_DIAG_RECUTDUMP=<接頭辞>`: 木に入ってから `ENOMOTO_T_MIP_DIAG_RECUTDUMP_AT` (既定 `60,200,400`、秒、`,` 区切り) の各時刻を
+//! - `ENOMOTO_MIP_DIAG_RECUTDUMP=<接頭辞>`: 初めて木に入ってから (木の中の再スタートをまたいで数える) `ENOMOTO_T_MIP_DIAG_RECUTDUMP_AT` (既定 `60,200,400`、秒、`,` 区切り) の各時刻を
 //!   初めて過ぎた所 (主の木のループで根まで戻した所、大域の締めが置かれた後) で、次を書く (主のスレッドだけ、サブ MIP・写しでは書かない)。
 //!   - `<接頭辞>_t<秒>_base.mps`: 木が解いている問題 (前処理の後) を、その問題の元の境界で。
 //!   - `<接頭辞>_t<秒>_fix.mps`: 同じ問題を、その時点の大域の境界 (固定・締め) で。
@@ -19,12 +19,11 @@ use crate::mip::lp::LpStatus;
 use crate::mip::lp_api::MipLp;
 use crate::mip::MipProblem;
 
-/// 書き出しの状態
-#[derive(Default)]
-pub(crate) struct RecutDump {
-    /// 書き出した時刻の番号の数 (時刻の並びの前から)
-    done: usize,
-}
+/// 書き出した時刻の数 (時刻の並びの前から)。木の中の再スタートで求解を作り直しても数え直さないよう、プロセス全体で持つ
+/// (初めは求解ごとに持っていて、再スタートの後の木で同じ時刻をもう一度書き、前のものを上書きしていた)
+static DONE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// 初めて木に入った時刻 (主の求解の木のループで初めて根まで戻った所。時刻はここから数える)
+static T0: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 
 fn times() -> Vec<f64> {
     let s = env_str!("ENOMOTO_T_MIP_DIAG_RECUTDUMP_AT").unwrap_or("60,200,400");
@@ -125,18 +124,18 @@ impl<L: MipLp> Solver<'_, L> {
             return;
         }
         let ts = times();
-        if self.recut_dump.done >= ts.len() {
+        use std::sync::atomic::Ordering;
+        let tree_t = T0.get_or_init(std::time::Instant::now).elapsed().as_secs_f64();
+        let mut done = DONE.load(Ordering::Relaxed);
+        if done >= ts.len() || tree_t < ts[done] {
             return;
         }
-        let tree_t = self.start.elapsed().as_secs_f64() - self.tprof.tree_start_s;
-        if tree_t < ts[self.recut_dump.done] {
-            return;
-        }
-        let t = ts[self.recut_dump.done];
+        let t = ts[done];
         // 飛ばした時刻 (まとめて過ぎた) は今の一回で済ませる
-        while self.recut_dump.done < ts.len() && tree_t >= ts[self.recut_dump.done] {
-            self.recut_dump.done += 1;
+        while done < ts.len() && tree_t >= ts[done] {
+            done += 1;
         }
+        DONE.store(done, Ordering::Relaxed);
         let p = self.p;
         let c0 = std::time::Instant::now();
         let tag = format!("{pre}_t{}", t as u64);

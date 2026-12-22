@@ -42,12 +42,12 @@
 
 use super::hybrid::ArmStats;
 
-/// `ENOMOTO_MIP_PLUNGEDEEP` の型 (`l`・`t`・`r`) と、`f` (成果を割合の形に) があるか。なければ `None`
+/// `ENOMOTO_MIP_PLUNGEDEEP` の型 (`l`・`t`・`r`・`n` = 必要の見込みを掛けた `t`) と、`f` (成果を割合の形に) があるか。なければ `None`
 pub(crate) fn mode() -> Option<(char, bool)> {
     static V: std::sync::OnceLock<Option<(char, bool)>> = std::sync::OnceLock::new();
     *V.get_or_init(|| {
         let v = env_str!("ENOMOTO_MIP_PLUNGEDEEP")?.to_ascii_lowercase();
-        v.chars().find(|c| matches!(c, 'l' | 't' | 'r')).map(|m| (m, v.contains('f')))
+        v.chars().find(|c| matches!(c, 'l' | 't' | 'r' | 'n')).map(|m| (m, v.contains('f')))
     })
 }
 
@@ -63,6 +63,9 @@ pub(crate) struct ArmAcc {
     pub w: f64,
     /// 始めのノードの深さの和
     pub depth: f64,
+    /// 必要の見込み (`n`) の和と、暫定解がなかった回
+    pub need: f64,
+    pub noinc: f64,
 }
 
 /// 1 回の潜りの途中の状態
@@ -84,6 +87,8 @@ pub(crate) struct Ep {
     cut: u8,
     inf0: u64,
     obj0: u64,
+    /// 始めのノードの下界
+    lb: f64,
 }
 
 /// 始めの深さの区切り (偏りの表)。深さ 8 ずつ、最後は 120 以上
@@ -150,7 +155,10 @@ impl Plunge {
     }
 
     /// 1 回の潜りが終わった: 成果を記す。`held(id, gen)` は積んだ子がまだ待ち行列にあるか。`inf`・`obj` は実行不能・目的の上限で閉じた葉の数え
-    pub(crate) fn close(&mut self, held: impl Fn(usize, u64) -> bool, inf: u64, obj: u64) {
+    /// `cutoff` は打ち切り値 (暫定解がなければ無限)、`glb` は大域の下界。
+    /// 必要の見込み = (打ち切り値 − 始めのノードの下界) ÷ (打ち切り値 − 大域の下界) を [0, 1] に収めたもの。暫定解がない間は 1。
+    /// `n` では閉じた重みにこれを掛ける (刈り込みの重みは暫定解の値打ちなので掛けない)
+    pub(crate) fn close(&mut self, held: impl Fn(usize, u64) -> bool, inf: u64, obj: u64, cutoff: f64, glb: f64) {
         let Some(e) = self.cur.take() else { return };
         let w = (crate::ticks::total() - e.t0).max(0.0);
         let (c, raw, d) = match e.depth {
@@ -164,7 +172,14 @@ impl Plunge {
             // 始めのノードを LP の前に閉じた (定義域を積み直して矛盾など)。深さが分からないので生の重みは数えない
             None => (1.0, 0.0, 0),
         };
-        let (r_raw, r_frac) = (raw + e.pruned_raw, c + e.pruned_frac);
+        let need = if cutoff.is_finite() && e.lb.is_finite() {
+            let den = cutoff - glb;
+            if den > 1e-9 * cutoff.abs().max(1.0) { ((cutoff - e.lb) / den).clamp(0.0, 1.0) } else { 1.0 }
+        } else {
+            1.0
+        };
+        let m = if self.mode == 'n' { need } else { 1.0 };
+        let (r_raw, r_frac) = (m * raw + e.pruned_raw, m * c + e.pruned_frac);
         let k = match e.cut {
             1 => 0,
             2 => 1,
@@ -181,6 +196,8 @@ impl Plunge {
         acc.frac += r_frac;
         acc.w += w;
         acc.depth += d as f64;
+        acc.need += need;
+        acc.noinc += f64::from(u8::from(!cutoff.is_finite()));
         let b = &mut self.by_depth[(d / DW).min(DB - 1)][a];
         b.0 += 1.0;
         b.1 += r_raw;
@@ -210,7 +227,7 @@ impl Plunge {
         }
         match self.mode {
             'r' => self.next_u64() >> 63 == 0,
-            't' => {
+            't' | 'n' => {
                 let mut st = self.next_u64();
                 super::hybrid::thompson_pick(&self.hits, &mut st) == 0
             }
@@ -226,14 +243,15 @@ impl Plunge {
             self.forced += 1;
         }
         self.open_max = self.open_max.max(open);
-        self.cur = Some(Ep { arm, t0: crate::ticks::total(), nodes0: nodes, depth: None, last: 0, pushed: Vec::new(), pruned_raw: 0.0, pruned_frac: 0.0, cut: 0, inf0: inf, obj0: obj });
+        self.cur = Some(Ep { arm, t0: crate::ticks::total(), nodes0: nodes, depth: None, last: 0, pushed: Vec::new(), pruned_raw: 0.0, pruned_frac: 0.0, cut: 0, inf0: inf, obj0: obj, lb: f64::NEG_INFINITY });
     }
 
     /// 処理するノードの深さ (1 回の最初のノードなら始めの深さにもする)
-    pub(crate) fn on_node(&mut self, depth: usize) {
+    pub(crate) fn on_node(&mut self, depth: usize, lb: f64) {
         if let Some(e) = self.cur.as_mut() {
             if e.depth.is_none() {
                 e.depth = Some(depth);
+                e.lb = lb;
             }
             e.last = depth;
         }
@@ -274,7 +292,7 @@ impl Plunge {
         let dives: u64 = self.ends.iter().sum();
         let r = |x: f64, w: f64| if w > 0.0 { x / w } else { 0.0 };
         let f = |a: &ArmAcc, h: &ArmStats| {
-            format!("n {} raw/ticks {:.3e} frac/ticks {:.3e} mean depth {:.1} hits {}/{}", a.n, r(a.raw, a.w), r(a.frac, a.w), r(a.depth, a.n), h.hits, h.n)
+            format!("n {} raw/ticks {:.3e} frac/ticks {:.3e} mean depth {:.1} hits {}/{} need {:.3} noinc {}", a.n, r(a.raw, a.w), r(a.frac, a.w), r(a.depth, a.n), h.hits, h.n, r(a.need, a.n), a.noinc)
         };
         eprintln!(
             "MIP: PLUNGEDEEP: mode {}, dives {}, ended by nodes {} depth {} bound {} infeasible leaf {} pruned {} other {}; chosen sibling {} queue {}, no sibling {}; open max {}",

@@ -2711,6 +2711,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let t_loop0 = super::cap_clock();
         // 試作 `ENOMOTO_MIP_CUTHARD` ([`super::solver::cuthard`]): 時計 (`cap_clock`、既定では手間) と壁時計の比を取るための、ループの始めの壁時計
         let t_loop0w = std::time::Instant::now();
+        // 試作 `ENOMOTO_MIP_DET1T` の `F` ([`super::solver::det1t_cutflat`]): CUTFLAT の速さの秒を 1 スレッドで手間の秒で数える
+        let cf_det = super::solver::det1t_cutflat();
+        let cf_loop = super::solver::LapClock::start(cf_det);
         // 試作 `ENOMOTO_MIP_CUTLEN` (下の説明): 外側の根の主のループだけ (サブ MIP・裏のカット・続きのループでは使わない)
         let cutlen_on = env_str!("ENOMOTO_MIP_CUTLEN").is_some_and(|v| v != "0") && !self.params.submip && job.is_none() && cont_p2 == 0 && self.snap.is_none();
         let cutlen_at = tunable!("ENOMOTO_T_MIP_CUTLEN_AT", 8usize, usize);
@@ -3924,6 +3927,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             let t_sep = std::time::Instant::now();
             let t_round0 = t_sep;
+            let cf_round = super::solver::LapClock::start(cf_det);
             // `ENOMOTO_T_MIP_FACE_MAX_CUTS` = k (> 0): 面の頂点からのカットは別枠で最大 k 本選ぶ (今の頂点のカットとは
             // 競わせない)。0 なら同じ枠で選ぶ。40 問: 0 (既定) 19 問 27.70、10 は 17 問 28.14、25 は 17 問 27.83 (rout・neos5 が
             // 時間切れ、mik-250 47.9 -> 33-40 秒)。既定では使わない
@@ -5771,8 +5775,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 前処理・根の LP を含む) にする。`f`: 速さが平均を下回っても、今の判定 (目的値の相対変化 1e-4) で停滞のときだけ停滞と数える
                 // (今より早くは止めず、延ばす方向にだけ効く)。d は 1T の P58 で止めるのが早すぎた (README 20 節)
                 let reldiff = if cs_outer && (cutflat('d') || cutflat('e') || cutflat('f')) {
-                    let dt = t_round0.elapsed().as_secs_f64().max(1e-6);
-                    let tot = if cutflat('e') { self.start.elapsed().as_secs_f64() } else { t_loop0w.elapsed().as_secs_f64() + self.root_lp_secs }.max(1e-6);
+                    // `DET1T` の `F` (`cf_det`): 秒をこのスレッドの手間の秒で数える (根の LP は `root_lp_ticks`、`e` の解き始めは `ticks0` から)
+                    let dt = cf_round.secs().max(1e-6);
+                    let tot = if cutflat('e') {
+                        if cf_det { (crate::ticks::total() - self.ticks0) * 1e-9 } else { self.start.elapsed().as_secs_f64() }
+                    } else {
+                        cf_loop.secs() + if cf_det { self.root_lp_ticks * 1e-9 } else { self.root_lp_secs }
+                    }
+                    .max(1e-6);
                     let tiny = 1e-9 * obj.abs().max(1.0);
                     let (rate, avg) = ((obj - prev_obj) / dt, (obj - first_obj) / tot);
                     let fast = obj - prev_obj > tiny && rate >= avg;
