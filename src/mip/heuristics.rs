@@ -3449,14 +3449,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// [`Self::rens_dive_with`] の本体。`inc` が暫定解なら RINS の形 (LP 解が整数値で暫定解と同じ値の列を目標の固定率まで段ごとに固定し、
     /// なくなったら丸めると暫定解の値になる分数の列を固定する。これを使うダイビング式の RINS の試作 `ENOMOTO_MIP_RINS_DIVE` は
     /// 2026-11-18 に削除したので、今の呼び出しはどれも `None`)。
-    fn dive_neighbourhood(&mut self, target_fixed: Option<f64>, inc: Option<&[f64]>) -> (bool, f64) {
+    /// [`Self::dive_neighbourhood`] の前半: 今の定義域から段ごとに固定して潜り、固定した後の (下限, 上限, 固定率, 目標, 戻った回数, 止まった理由) を返す
+    /// (定義域・LP は呼ぶ前に戻す)。サブ MIP は解かない。近傍を作れなければ `None`
+    pub(super) fn dive_fix(&mut self, target_fixed: Option<f64>, inc: Option<&[f64]>) -> Option<(Vec<f64>, Vec<f64>, f64, f64, usize, &'static str)> {
         let p = self.p;
         if self.params.submip && !self.nested_rens_ok() && !self.submip_rens_cutoff() {
-            return (false, 0.0);
+            return None;
         }
         let ints: Vec<usize> = (0..p.n).filter(|&j| p.is_int[j] && self.dom.lo[j] < self.dom.up[j]).collect();
         if ints.is_empty() {
-            return (false, 0.0);
+            return None;
         }
         let target = target_fixed.unwrap_or_else(|| self.target_fix_rate());
         let saved = self.lp.save_state();
@@ -3503,12 +3505,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
             idx.sort_by(|&a, &b| sc[b].total_cmp(&sc[a]));
             order = idx.into_iter().map(|k| order[k]).collect();
         }
+        // 止まった理由 (診断の印字用): target・backtracks・budget (LP の反復の上限か時間)・nocand (固定する列がない)・lpinf・lpfail
+        let mut why = "";
         loop {
             if self.time_up() || self.lp.total_iterations() - it_start > budget {
+                why = "budget";
                 break;
             }
             let fr = rate(self);
             if fr >= target || backtracks >= 10 {
+                why = if fr >= target { "target" } else { "backtracks" };
                 break;
             }
             let x = self.lp.col_values();
@@ -3590,6 +3596,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
             if branched == 0 {
+                why = "nocand";
                 break;
             }
             let mut ok = !conflict;
@@ -3611,6 +3618,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.dom.backtrack_to(p, sp);
                 self.sync_lp();
                 if backtracks > retry_max || self.time_up() {
+                    why = "lpinf";
                     break;
                 }
                 // `ENOMOTO_MIP_RENS_RETRY`: 戻った段の LP を解き直し、順を混ぜ直して幅を半分にしてやり直す
@@ -3619,6 +3627,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let st = self.lp.solve(&self.limits_k(lim, 2));
                 self.heur_iters += self.lp.total_iterations() - it0;
                 if st != LpStatus::Optimal {
+                    why = "lpfail";
                     break;
                 }
                 step *= 0.5;
@@ -3633,6 +3642,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.dom.backtrack_to(p, pos);
         self.sync_lp();
         self.lp.restore_state(&saved);
+        Some((lo, up, fr, target, backtracks, why))
+    }
+
+    fn dive_neighbourhood(&mut self, target_fixed: Option<f64>, inc: Option<&[f64]>) -> (bool, f64) {
+        let p = self.p;
+        let Some((lo, up, fr, target, backtracks, _)) = self.dive_fix(target_fixed, inc) else {
+            return (false, 0.0);
+        };
         if self.params.verbose && self.nodes <= 1 {
             eprintln!("MIP:   {}: fixing rate {fr:.2} (target {target:.2}, {backtracks} backtracks)", if inc.is_some() { "RINS (dive)" } else { "RENS" });
         }
@@ -4361,7 +4378,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let k = super::alns_cp::pick_with(self.lcgnbr_ok());
                 let z0 = self.incumbent.as_ref().map(|(z, _)| *z).unwrap();
                 self.heur_label = super::alns_cp::TREE_LABELS[k];
-                let ok = if split {
+                let ok = if k == super::alns_cp::HS {
+                    // 試作 `ENOMOTO_MIP_HSTREE` ([`super::hstree`]): HiGHS の形の RINS (1 回の手間の期限は付けない)
+                    self.hs_tree_run()
+                } else if split {
                     let _g = crate::ticks::budget_guard(piece.min(crate::ticks::left()));
                     self.alns_cp_run(k, x)
                 } else {
