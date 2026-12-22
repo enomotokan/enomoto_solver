@@ -379,3 +379,15 @@ HiGHS が最適値を木の中で見つけた 22 問 (Src `T` 19・木の中の 
   HiGHS が見つけた場面 (sct2 の RENS / RINS 1〜2 秒、fast0507 の RENS 4 秒) は、当方の木では再現しなかった。
 - ax も nexp で悪くなる (呼び出しが 1/20 に減る) ので、「1 回の上限を広げるだけ」で済む見込みも薄い。
 - 残り 8 問へは広げない。次の手 ((1) HSTREE を ALNS-CP の財布と別枠、HiGHS の手間の式 5% で回す、(2) この方向を閉じる) は HEAD5 の判断待ち。
+
+### 11.5 判断: 不採用 (HEAD5、2026-12-22)
+
+- HSTREE は採らない。HiGHS の手間の式 (5%) で ALNS-CP と別枠にする案も試さない。
+  - 理由: HSTREE が暫定解を良くしたのは 36 本中 10 回だけで、狙った場面 (sct2・fast0507 で HiGHS が木の中のサブ MIP で見つけた所) も当方の木では再現しなかった。
+    枠を足しても、木の時間を削るだけになる見込みが高い。
+- 記録として残すこと: nexp では、小さい近傍を数多く回す今の ALNS-CP の形 (h0: 141〜200 回、400〜580 秒まで改善が続く) が、
+  大きなサブ MIP を少し回す形 (hs・ax・hsnw: 5〜9 回、75〜210 秒より後は改善なし) に勝った。
+  「HiGHS は 1 回が大きい」(§9.4) を写すだけでは良くならない。
+- 次の片付けで消すもの: 印 `ENOMOTO_MIP_HSTREE`、`src/mip/hstree.rs`、ALNS-CP の腕 `hsrins` (`alns_cp::HS`・`NAMES[13]`・`record`・
+  `pick_root` と `pick_ok2` の tree_ok の分け)、`solver.rs` の `treerens_tick` の HSTREE の枝、`fuzz/fuzz_hstree.sh`。
+  `heuristics.rs` の `dive_fix` の切り出し (`dive_neighbourhood` から) は残してよい。
