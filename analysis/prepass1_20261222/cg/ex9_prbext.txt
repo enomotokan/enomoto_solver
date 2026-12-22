@@ -1,0 +1,110 @@
+# callgrind_annotate ex9_px.cg (自分の分の上位 40、含む分の上位 60)
+236,707,066,254 (100.0%)  PROGRAM TOTALS
+--------------------------------------------------------------------------------
+Ir                       file:function
+--------------------------------------------------------------------------------
+83,315,398,778 (35.20%)  ???:<_core::mip::domain::Domain>::propagate_impl
+68,156,392,998 (28.79%)  ???:<_core::mip::domain::Domain>::update_activity_mark
+21,464,386,301 ( 9.07%)  ???:<_core::mip::domain::Domain>::propose_lower
+13,740,431,583 ( 5.80%)  ???:<_core::mip::fj::Fj>::do_move
+ 5,587,214,538 ( 2.36%)  ???:ceil
+ 3,754,076,423 ( 1.59%)  ???:<_core::mip::domain::Domain>::propose_upper
+ 3,701,735,715 ( 1.56%)  ???:<_core::mip::fj::Fj>::select_variable
+ 2,713,102,948 ( 1.15%)  ???:<core::hash::sip::Hasher<core::hash::sip::Sip13Rounds> as core::hash::Hasher>::write
+ 1,988,009,884 ( 0.84%)  ???:<std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&usize>
+ 1,384,873,815 ( 0.59%)  ???:<std::thread::local::LocalKey<[core::cell::Cell<u64>; 15]>>::with::<_core::ticks::total::{closure#1}, f64>
+ 1,384,169,768 ( 0.58%)  ???:_core::ticks::total
+ 1,298,135,976 ( 0.55%)  ???:floor
+   982,643,684 ( 0.42%)  ???:<_core::mip::fj::Fj>::reset_moves
+   906,261,742 ( 0.38%)  ???:<_core::mip::symmetry::Part>::refine
+   800,440,084 ( 0.34%)  ???:_core::mip::enumerate_rows
+   793,349,505 ( 0.34%)  ???:<_core::mip::localmip::St>::score2
+   775,893,485 ( 0.33%)  ???:_core::mip::tu::tu_shape
+   762,559,101 ( 0.32%)  ???:<_core::mip::domain::Domain>::set_bound
+   715,403,086 ( 0.30%)  ./elf/../sysdeps/x86_64/tls_get_addr.S:__tls_get_addr [/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2]
+   648,941,309 ( 0.27%)  ???:<_core::simplex::lp_fold::Fold>::build
+   630,593,818 ( 0.27%)  ???:_core::presolve::propagate::propagate_split::<_core::presolve::propagate::PassLimit>
+   622,319,356 ( 0.26%)  ???:<core::iter::adapters::map::Map<core::slice::iter::Iter<(usize, f64)>, _core::mip::fold::try_fold_with::{closure#12}::{closure#0}> as core::iter::traits::iterator::Iterator>::fold::<(), core:
+   578,843,392 ( 0.24%)  ???:_core::mip::localmip::chain_move_fast::<_core::mip::localmip::St>::{closure#2}
+   548,376,211 ( 0.23%)  ???:<std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&(usize, bool)>
+   540,163,445 ( 0.23%)  ???:<alloc::raw_vec::RawVecInner>::finish_grow
+   511,194,392 ( 0.22%)  ???:<_core::mip::linlearn::Work>::change_at
+   475,309,807 ( 0.20%)  ./string/../sysdeps/x86_64/multiarch/memmove-vec-unaligned-erms.S:__memcpy_avx_unaligned_erms [/usr/lib/x86_64-linux-gnu/libc.so.6]
+   420,059,426 ( 0.18%)  ???:<hashbrown::raw::RawTable<(usize, usize)>>::reserve_rehash::<hashbrown::map::make_hasher<usize, usize, std::hash::random::RandomState>::{closure#0}>
+   402,634,326 ( 0.17%)  ???:<core::str::iter::Split<core::str::IsWhitespace> as core::iter::traits::iterator::Iterator>::try_fold::<(), core::iter::traits::iterator::Iterator::find::check<&str, &mut core::str::IsNotEmpt
+   400,879,909 ( 0.17%)  ???:core::slice::sort::shared::smallsort::swap_if_less::<usize, <[usize]>::sort_unstable_by_key<(usize, u64, usize), <_core::mip::symmetry::Part>::refine::{closure#1}>::{closure#0}>
+   392,438,715 ( 0.17%)  ???:mi_free
+   385,829,993 ( 0.16%)  ???:_core::mip::tu::tu_cols_f64
+   383,966,012 ( 0.16%)  ???:<_core::mip::domain::Domain>::mark_changed
+   369,117,338 ( 0.16%)  ???:<_core::mip::linlearn::LinPool>::analyze
+   361,764,978 ( 0.15%)  ???:<_core::mip::linlearn::Work>::acc_slack
+   346,535,041 ( 0.15%)  ???:_core::mip::localmip::chain_move_fast::<_core::mip::localmip::St>::{closure#3}
+   326,626,456 ( 0.14%)  ???:mi_theap_malloc_aligned
+   320,996,508 ( 0.14%)  ???:core::slice::sort::shared::smallsort::insert_tail::<usize, <[usize]>::sort_unstable_by_key<(usize, u64, usize), <_core::mip::symmetry::Part>::refine::{closure#1}>::{closure#0}>
+   297,880,011 ( 0.13%)  ???:<_core::mip::domain::Domain>::backtrack_to
+   275,318,721 ( 0.12%)  ???:_core::mip::symmetry::row_hash
+
+236,707,066,254 (100.0%)  PROGRAM TOTALS
+--------------------------------------------------------------------------------
+Ir                        file:function
+--------------------------------------------------------------------------------
+378,706,050,916 (160.0%)  ???:_core::mip::presolve_mip_depth'2
+234,555,841,040 (99.09%)  ./nptl/./nptl/pthread_create.c:start_thread [/usr/lib/x86_64-linux-gnu/libc.so.6]
+234,555,839,894 (99.09%)  ???:<std::sys::thread::unix::Thread>::new::thread_start
+234,555,829,854 (99.09%)  ???:<std::thread::lifecycle::spawn_unchecked<<rayon_core::registry::DefaultSpawn as rayon_core::registry::ThreadSpawn>::spawn::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::
+234,555,829,150 (99.09%)  ???:std::sys::backtrace::__rust_begin_short_backtrace::<<rayon_core::registry::DefaultSpawn as rayon_core::registry::ThreadSpawn>::spawn::{closure#0}, ()>
+234,555,829,133 (99.09%)  ???:<rayon_core::registry::ThreadBuilder>::run
+234,555,754,648 (99.09%)  ???:<rayon_core::registry::WorkerThread>::wait_until_cold
+234,555,748,527 (99.09%)  ???:<rayon_core::job::StackJob<rayon_core::latch::LatchRef<rayon_core::latch::LockLatch>, <rayon_core::registry::Registry>::in_worker_cold<<rayon_core::thread_pool::ThreadPool>::install<<_core::
+234,555,748,489 (99.09%)  ???:_core::log::with_sink::<_core::types::SolveResult, <_core::model::PyModel>::solve::{closure#1}::{closure#0}::{closure#0}>
+234,555,747,883 (99.09%)  ???:_core::mip::solve_mip
+234,555,746,039 (99.09%)  ???:_core::mip::solve_mip_inner
+229,973,825,289 (97.16%)  ???:_core::mip::enumerate_rows::rec'2
+224,641,413,891 (94.90%)  ???:_core::mip::solve_mip_inner::{closure#12}
+224,641,406,752 (94.90%)  ???:_core::mip::solve_problem
+224,641,169,429 (94.90%)  ???:_core::mip::solve_problem_inner
+223,825,655,693 (94.56%)  ???:_PyEval_EvalFrameDefault'2 [/usr/local/bin/python3.13]
+216,289,995,077 (91.37%)  ???:_PyEval_EvalFrameDefault.warm'2 [???]
+200,296,063,091 (84.62%)  ???:_core::mip::presolve_mip
+200,295,918,561 (84.62%)  ???:_core::mip::presolve_mip_depth
+177,866,894,757 (75.14%)  ???:_core::mip::probe
+177,542,642,583 (75.01%)  ???:_core::mip::prelcg::probe_replace
+177,330,569,964 (74.92%)  ???:_core::mip::prelcg::lcg_probe
+177,187,304,184 (74.86%)  ???:<_core::mip::lcg::Engine>::probe_sweep
+153,363,781,764 (64.79%)  ???:<_core::mip::domain::Domain>::propagate_impl
+150,666,804,167 (63.65%)  ???:_core::mip::enumerate_rows
+149,693,414,437 (63.24%)  ???:_core::mip::enumerate_rows::rec
+ 68,348,458,839 (28.87%)  ???:<_core::mip::domain::Domain>::update_activity_mark
+ 59,745,553,006 (25.24%)  ???:deduce_unreachable.warm'2 [???]
+ 37,502,867,821 (15.84%)  ???:<_core::mip::domain::Domain>::set_bound
+ 37,169,371,055 (15.70%)  ???:<_core::mip::domain::Domain>::propose_upper
+ 32,296,056,536 (13.64%)  ???:<_core::mip::domain::Domain>::backtrack_to
+ 27,191,236,524 (11.49%)  ???:<_core::mip::domain::Domain>::propose_lower
+ 21,910,931,266 ( 9.26%)  ???:_core::mip::prechain::pre1t_at_presolve_end
+ 21,909,306,220 ( 9.26%)  ???:_core::mip::prechain::pre1t_fj
+ 21,909,294,652 ( 9.26%)  ???:_core::mip::heuristics::fj_lmip_mix
+ 20,332,525,714 ( 8.59%)  ???:<_core::mip::lcg::Engine>::probe_sweep::{closure#2}
+ 18,700,799,142 ( 7.90%)  ???:_core::mip::fj::fj2_search_from
+ 14,838,728,597 ( 6.27%)  ???:<_core::mip::fj::Fj>::do_move
+  9,789,010,829 ( 4.14%)  ???:_core::mip::fold::solve_folded_any
+  9,789,008,763 ( 4.14%)  ???:_core::mip::fold::solve_folded
+  9,789,008,653 ( 4.14%)  ???:_core::mip::fold::try_fold_with
+  7,681,727,401 ( 3.25%)  ???:_core::mip::pre_staged::<core::option::Option<usize>, _core::mip::presolve_mip_depth::{closure#42}>
+  6,563,510,645 ( 2.77%)  ???:_core::mip::presolve_vbclq_e
+  6,563,504,136 ( 2.77%)  ???:_core::mip::heur_scip::vbounds01_on_problem
+  5,587,214,538 ( 2.36%)  ???:ceil
+  5,245,844,004 ( 2.22%)  ???:_core::mip::heur_scip::vb01_fix_dom
+  4,184,460,724 ( 1.77%)  ???:PyImport_ImportModuleLevelObject'2 [/usr/local/bin/python3.13]
+  3,707,883,108 ( 1.57%)  ???:<_core::mip::fj::Fj>::select_variable
+  3,610,786,091 ( 1.53%)  ???:<alloc::vec::Vec<alloc::vec::Vec<(usize, f64)>> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<alloc::vec::Vec<(usize, f64)>, core::iter::adapters::map::Map<core::slice::iter::Iter
+  3,606,746,060 ( 1.52%)  ???:<alloc::vec::Vec<(usize, f64)> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<(usize, f64), core::iter::adapters::map::Map<core::slice::iter::Iter<(usize, f64)>, _core::mip::fold::
+  3,582,811,793 ( 1.51%)  ???:<core::iter::adapters::map::Map<core::slice::iter::Iter<(usize, f64)>, _core::mip::fold::try_fold_with::{closure#12}::{closure#0}> as core::iter::traits::iterator::Iterator>::fold::<(), core
+  3,414,505,586 ( 1.44%)  ???:_core::mip::prelcg::round
+  3,414,499,273 ( 1.44%)  ???:_core::mip::prelcg::round_inner
+  3,282,527,948 ( 1.39%)  ???:<std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&usize>
+  3,194,755,311 ( 1.35%)  ???:<_core::mip::localmip::LocalMip>::run_secs
+  3,194,754,893 ( 1.35%)  ???:<_core::mip::localmip::LocalMip>::run_to_net
+  3,126,314,476 ( 1.32%)  ???:_core::ticks::total
+  3,033,424,086 ( 1.28%)  ???:_core::presolve::run_extended_mip
+  3,033,352,150 ( 1.28%)  ???:_core::presolve::run_extended
+  2,987,832,217 ( 1.26%)  ???:_core::mip::tu::tu_cols_f64
