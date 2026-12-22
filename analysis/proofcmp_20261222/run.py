@@ -20,6 +20,7 @@ K = int(sys.argv[1]); HOST = sys.argv[2]; TAB = sys.argv[3] if len(sys.argv) > 3
 SH = json.load(open(D / f"shards{TAB}.json"))[K]
 ARMS = json.load(open(D / f"arms{TAB}.json")) if (D / f"arms{TAB}.json").exists() else {"ours": {"solver": "ours"}, "highs": {"solver": "highs"}}
 CUT = {r["problem"]: r["opt"] for r in json.load(open(D / "probs.json"))}
+LAT = {r["problem"]: r.get("lat_step") for r in json.load(open(D / "probs.json"))}
 sys.path.insert(0, str(D))
 import sol as solmod  # noqa: E402
 SOLD = Path(os.environ.get("PROOFCMP_SOLDIR", "/tmp/proofcmp_sol")); SOLD.mkdir(exist_ok=True)
@@ -55,7 +56,13 @@ for p, seed in SH:
             sf.write_text("".join(f"{float(round(float(v)) if integ[j] else float(v))!r}\n" for j, v in enumerate(x)))
         env = dict(env0); env.update(a.get("env", {}))
         if solver == "ours":
-            env.update(ENOMOTO_MIP_LOG="1", ENOMOTO_T_MIP_SEED=str(seed), ENOMOTO_MIP_START_FILE=str(sf), ENOMOTO_MIP_CUTOFF=repr(cut + 1e-6 * max(1.0, abs(cut))))
+            ocut = cut + 1e-6 * max(1.0, abs(cut))
+            if a.get("lat") and LAT.get(p):
+                # 腕 ours_lat (表 _lat): 目的値に刻み s がある問題 (当方のログの OBJINT l の格子) では、最適解を持つときの刈り込みの上限
+                # (prune_limit_of: 最適値より厳密に小さい最大の格子の点 + 小さな幅) を打ち切り値として与える。当方は打ち切り値には格子の丸めを
+                # 掛けないので、解を捨てた・失った間は HiGHS (最適解を持ち、目的値の整数性で刈る) より刈りが弱くなるのをそろえる
+                stp = LAT[p]; ocut = cut - stp + min(1e-6 * max(1.0, abs(cut)), 0.5 * stp)
+            env.update(ENOMOTO_MIP_LOG="1", ENOMOTO_T_MIP_SEED=str(seed), ENOMOTO_MIP_START_FILE=str(sf), ENOMOTO_MIP_CUTOFF=repr(ocut))
             cmd = [sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(mps), "--time-limit", "600", "--threads", "1"]
         else:
             opt = f"random_seed={seed}" + ("," + a["hopt"] if a.get("hopt") else "")
