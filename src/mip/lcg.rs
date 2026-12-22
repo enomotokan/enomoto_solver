@@ -1668,6 +1668,24 @@ impl Engine {
         env_def!("ENOMOTO_MIP_PRBENUM", "bm").is_some_and(|v| v.contains(c))
     }
 
+    /// 試作 `ENOMOTO_MIP_PRBIMPL=1` (既定では使わない。analysis/nodesep_20261222 の 5.20 節、HEAD5 の依頼): `PRBSIMPLE` の `c`
+    /// (既定) のままでも、0-1 列を固定して伝播したあとの連続列の上下界の変化を片側の含意 (`out.implied`) としてだけ残す。
+    /// 理由はたどらず、変化を読むだけ。両側に共通の連続列の境界 (`out.cont`、前処理の縮約) は `c` のとおり出さない。
+    /// (列, 0-1 列, 向き) ごとに最も締まった 1 本だけ持ち、今の境界より弱いものを捨てるのは後段 (`prelcg.rs` の `best`) が既にする。
+    /// 全体の上限は [`prbimpl_cap`]。`c` が止めていたのは記録だけで、伝播の手間 (`f` が止める 2 段目を含む) は変わらない
+    pub fn prbimpl() -> bool {
+        env_str!("ENOMOTO_MIP_PRBIMPL").is_some_and(|v| v == "1")
+    }
+}
+
+/// [`Engine::prbimpl`] の含意の数の上限: HiGHS 1.16.1 の可変上下界の上限
+/// `HighsImplications::calcMaxVarBounds` (highs/mip/HighsImplications.h、`5000000 + 10 * numcol`、`tooManyVarBounds` で足すのを止める) と同じ値
+pub(super) fn prbimpl_cap(ncols: usize) -> usize {
+    5_000_000 + 10 * ncols
+}
+
+impl Engine {
+
     pub fn probe_sweep(&mut self, p: &MipProblem, mut logic: Option<&mut LogicView>, cols: &[usize], budget_ticks: f64, out: &mut ProbeOut) -> usize {
         if self.closed || self.d.is_none() {
             return 0;
@@ -1938,6 +1956,8 @@ impl Engine {
         let mut marks: Vec<u32> = vec![0; p.n];
         let mut side_b: Vec<(f64, f64)> = vec![(0.0, 0.0); p.n];
         let mut stamp = 0u32;
+        // 片側の含意の数の上限 ([`prbimpl_cap`]、HiGHS と同じ値。普通のプロービングで最も多い unitcal_7 の 50 万本より大きい)
+        let imp_cap = prbimpl_cap(p.n);
         if let Some(c) = self.probe_cap.as_mut() {
             if c.start.0 == u64::MAX {
                 c.start = (d.debug_work(), super::domain::act_work(), super::domain::chg_count(), self.impl_edges.len());
@@ -2082,7 +2102,8 @@ impl Engine {
                     Some(true) => {
                         // 変わった列を 1 回ずつ (印の配列で重複を除く。普通のプロービングの密な配列と同じ形)
                         stamp += 1;
-                        let full = self.probe_full && !Self::probe_simple('c');
+                        // 試作 `PRBIMPL` ([`Self::prbimpl`]): `c` のままでも連続列の変化を集める (片側の含意にだけ使う)
+                        let full = self.probe_full && (!Self::probe_simple('c') || Self::prbimpl());
                         let mut ch: Vec<(usize, f64, f64)> = Vec::new();
                         for (k, _, _) in d.changes_since(mark) {
                             if k != j && (full || p.is_int[k]) && marks[k] != stamp {
@@ -2135,6 +2156,10 @@ impl Engine {
                             let (lo, up) = (l0.min(l1), u0.max(u1));
                             // 連続列 (`probe_full` のときだけ記録される): 両側に共通の境界は前処理の縮約として返す
                             if !p.is_int[k] {
+                                // 試作 `PRBIMPL`: `c` のときは両側に共通の境界を出さない (前の既定と同じ前処理にする)
+                                if Self::probe_simple('c') {
+                                    continue;
+                                }
                                 let tol = |x: f64| 1e-9 * (1.0 + x.abs());
                                 let nlo = if lo > d.lo[k] + tol(d.lo[k]) { lo } else { d.lo[k] };
                                 let nup = if up < d.up[k] - tol(d.up[k]) { up } else { d.up[k] };
@@ -2178,7 +2203,7 @@ impl Engine {
                                 if self.probe_full && self.impl_seen.insert((lj.min(lk), lj.max(lk))) {
                                     new_pairs.push((lj.min(lk), lj.max(lk)));
                                 }
-                            } else if self.probe_full && !(p.is_int[k] && d.lo[k] == 0.0 && d.up[k] == 1.0) {
+                            } else if self.probe_full && !(p.is_int[k] && d.lo[k] == 0.0 && d.up[k] == 1.0) && out.implied.len() < imp_cap {
                                 // 相手が一般整数・連続列の片側の含意 (x_j = v なら k の境界が締まる)
                                 let tol = |x: f64| 1e-6 * (1.0 + x.abs());
                                 if u < d.up[k] - tol(d.up[k]) {
