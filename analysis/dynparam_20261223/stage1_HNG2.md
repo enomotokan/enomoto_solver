@@ -5,8 +5,9 @@
 - 載せた行: A (solver.rs) 85 行、B (前処理系) 78 行、C (解探し系) 68 行。候補表の外で見つけた裸の数・const も足してある。
 - 種類ごとの行数: A は eff 40・th 27・stall 12・w 5・safe 1、B は eff 36・th 13・stall 11・w 4・safe 13・tol 1、C は eff 43・th 14・stall 8・w 3。
 - 判定で効いた点 (既定の道で値が置き換わるもの):
-  - 外側の最初の根のサブ MIP は、既定の `SUBMIP_HIGHS=-s` の `t` で時間の上限が「残り時間 × 1」になり、`SUBMIP_TIME_FRAC`・`_MAX` を置き換える。
-    外側の根で実際に止めるのはノード上限 500。`SUBMIP_TIME_FRAC` 系が効くのは木の中・再スタート後の根・サブ MIP の中。
+  - 外側の最初の根のサブ MIP は、既定の `SUBMIP_HIGHS=-s` の `t` で壁時計の上限が「残り時間 × 1」になる。ただし 1T では TICKS の `u` (既定) の手間の期限
+    min(`SUBMIP_TIME_FRAC` 0.07 × 残り, `SUBMIP_TIME_MAX` 6) が先に効く (heuristics.rs 2501-2507。段 2 で確かめ: 解の難しい問題の根のサブ MIP の TimeLimit 42 本が
+    全部 6.0 手間秒で止まっていた)。4T の並列のサブ MIP は手間の期限を使わず残り時間で回る。1T と 4T で効く上限が違う (段 2 で訂正、2026-12-23)。
   - RSTLOOSE の `t` (既定) で、`RESTART_FAC`・`EARLY_RESTART_FRAC` は `RESTART_FIRST_FAC` (0.01) に置き換わる。
   - PRELCG `APQJUK` (既定) で PRECHAIN は `ebLib` になり、ROOTFJ `k` と合わせて `FJ_NOSOL_FRAC` は使われない。
   - `HEUR_ROLE_TRIGGER` 既定 `mu` で `HEUR_TRIG_*` は判断に使われない。
