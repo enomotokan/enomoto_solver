@@ -1,4 +1,4 @@
-//! 試作 `ENOMOTO_MIP_CLAUSELEN` (既定は切、analysis/clauselen_20261211。HEAD5 の依頼・利用者の案): LCG と木のあいだで渡す節を、
+//! `ENOMOTO_MIP_CLAUSELEN` (既定は `lt` (2026-12-22 に既定化、1 スレッド・4 スレッドとも、利用者の承認)、analysis/clauselen_20261211。HEAD5 の依頼・利用者の案): LCG と木のあいだで渡す節を、
 //! 長さの群ごとの成果と手間で自動で選ぶ (決め打ちの長さで切らない)。
 //! - 群: (出どころ, 長さの区切り)。長さの区切りは 2 の冪 ([`class`]: 1 → 0、2 → 1、3〜4 → 2、5〜8 → 3、…)。閾値は置かない。
 //!   出どころは [`ORG_OWN`] (受け手の溜めが自分で学んだ節、物差し)・[`ORG_LCG`] (LCG → 木)・[`ORG_TREE`] (木 → LCG)・[`ORG_HEUR`] (ヒューリスティクスの中の LCG)。
@@ -27,8 +27,16 @@ pub(crate) const NCLS: usize = 16;
 /// 群の数
 pub(crate) const NGRP: usize = NORG * NCLS;
 
+/// 旗 `ENOMOTO_MIP_CLAUSELEN` の文字 `c` が入っているか。
+/// 既定 (2026-12-22 に既定化、利用者の承認。analysis/clauselen_20261211 の 3・4 節): 旗を付けていなければ、スレッド数によらず `lt`
+/// (はじめ 1 スレッドだけで入れたが、同じ日に利用者の判断で 4 スレッドでも既定にした)。`0`・`off` で切。値を付ければその値。
+/// サブ MIP では呼び手の側で使わない (今までと同じ)。
 pub(crate) fn has(c: char) -> bool {
-    env_str!("ENOMOTO_MIP_CLAUSELEN").is_some_and(|v| v.contains(c))
+    match env_str!("ENOMOTO_MIP_CLAUSELEN") {
+        Some("0") | Some("off") => false,
+        Some(v) => v.contains(c),
+        None => matches!(c, 'l' | 't'),
+    }
 }
 
 /// 長さの区切り: ceil(log2(長さ))

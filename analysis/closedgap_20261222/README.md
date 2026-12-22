@@ -162,3 +162,59 @@ HEAD5 の方針: 許容は広げない。返す解の目的値を、漏れの見
 - 下界 ≤ 返す目的値 の関係は保つ必要がある。返す目的値を c^T x に下げると、下界 (sb など、見積りの入った値の側) が返す値を上回りうる。
   なので下界は min(下界, c^T x) で抑える。今の `r.best_bound.min(z)` と同じ形で、z を c^T x にする。
 - 影響: 返す目的値が 1e-7〜1e-5 ほど変わる問題が出る。基準の値と比べる台本 (check_default の目的値の一致、fuzz の HiGHS との比べ) の許容を確かめてから入れる。
+
+## 6. 2 の件の直し (a): 終わりの守りを c^T x どうしで比べる (47d9fb8c2、`ENOMOTO_MIP_RAWCHK`、既定入・`=0` で前の形)
+
+- 共有の最良値 (`Portfolio`) に、値と同じ解の c^T x の組 `best_pair` を持たせた。
+  - `best` を書くのは必ずこのロックの中 (`publish_raw`・`retract`) にした。前は比べて入れ替える形 (ロックなし) だった。
+    なので、ロックの中で読めば 2 つの値は同じ解のもの。
+- 解を知らせる所 (`try_incumbent`・木のスレッドを始める所) は `publish_raw(z, c^T x)`。拒まれた解の値を戻す `retract` も、主の暫定解の c^T x を組で戻す。
+- c^T x どうしで比べるようにした所:
+  - 木の終わりの確かめ (`defer` の判定と、そのあとの NotSolved)。
+  - `finish` の最後の守りと、最適でない終わり方の見張り。
+    - 返す解の c^T x は、返す前の研磨の前と後の小さい方。
+    - 許容は今のまま max(1e-9 |z|, W)。前の `warm_raise` (見積りの入った値の側の研磨の上がり) は、研磨の前の c^T x を使うので要らない。
+  - mod.rs の並列のまとめ 2 か所 (PERMRACE とポートフォリオ)。
+- 回帰テスト `mip::solver::bound_step_tests::shared_missed_leak`。
+  - 比べを関数 `shared_missed` に出し、ran14x18 の数 (従 3712.00000004107・主 3712.0000123、どちらも c^T x 3712) を人工的に与える。
+    前の形では「届いていない」、今は「食い違いではない」。c^T x が 1・1e-5 良い解は今と同じく見つけ、1e-6 は許容の内。
+  - 8 スレッドから組を並列に知らせても、組が混ざらず最後の最良の組が残ること、`retract` が組で戻すことも確かめる。
+- 確かめ (作業木 ../es_raw = 47d9fb8c2):
+  - check_default: 既定・RAWCHK=0 とも全部一致 (`check_default_raw.out`・`check_default_raw0.out`)。
+  - fuzz 1T・4T: 15 本すべて rc=0・bad 0・mismatches 0 (`fuzz_raw_t1.out`・`fuzz_raw_t4.out`)。
+  - cargo test は push_checked が回す。
+- ran14x18 の not_solved は再現しないので、直ったことは実際の回では確かめていない (回帰テストでの確かめだけ)。
+- **WARNING の行を残す件:** `scripts/run_miplib_benchmark.py` の `--worker-ours` が、求解の間だけ fd 2 を一時ファイルに向けて標準エラーを拾う。
+  - `MIP: WARNING` を含む行を、結果の JSON の `warn` に残す (40 行・1 行 400 字まで)。
+  - 拾った標準エラーは、終わってから元の標準エラーにそのまま書き戻す。
+  - この worker を通す台本 (slowrest/run.py・rel240d の run.py など) は、何も変えずに `result.warn` が付く。
+  - (直し、HEAD5 の依頼) 最初の形は、求解の後にまとめて書き戻すものだった。それだと、殺された回のログが全部失われる。
+    そこで、fd 2 を管につなぎ、読み手のスレッドが流れてくる分をそのまま元の標準エラーへ書き出しながら (tee)、WARNING の行だけ残す形にした。
+    - 求解の間は Rust の側が GIL を離している (model.rs の `allow_threads`) ので、読み手は止まらない。
+    - 確かめ: 偽の求解 (WARNING 4 行と、改行なしで終わる 1 行を含む 20000 行) で、全行がそのまま流れ、`warn` に 5 行が残る。
+    - 確かめ: mas74 1T を 8 秒で SIGKILL しても、それまでの 814 行が残る。
+    - 速さ: eil33-2 1T 種 1 (ENOMOTO_MIP_LOG=1、標準エラー 85 KB) で、前の台本 82.2・79.6 秒、tee 87.7・72.4 秒。ノード数は 4 回とも 14598 で、差は揺れの内。
+    - 速さ: 別のプロセスから 143 MB を流すと、tee 0.63 秒・直に書くと 0.2 秒 (約 230 MB/s)。ソルバーのログの量 (MB の桁) では効かない。
+      同じプロセスの Python のスレッドから書くと 15 秒かかるが、それは書き手と読み手が GIL を取り合うためで、Rust が書く本番には当たらない。
+
+## 7. 2 の件の直し (b): 返す目的値を c^T x にする (`ENOMOTO_MIP_RAWOBJ`、既定入・`=0` で前の形。HEAD5 の判断で push: 5af8665c9・27088ebf1)
+
+- 最適と返すときの証明が c^T x に対しても成り立つ理由を、mod.rs の直しの所に注として残した。
+  木は見積りの入った値 z' (>= c^T x) で刈ったので lim(z') >= lim(c^T x)。刈った枝は lim(c^T x) でも刈られる。
+
+- 中身 (`rawobj.patch`、mod.rs だけ):
+  - 一番外の求解の終わりで、返す解を研磨したあと `polish_solution` が返す目的値に、漏れの見積り `WARM_LEAK` を足していた (`z += leak`)。これを足さないようにする。
+  - `polish_solution` の値は、元の問題 (前処理の前の列、`MipProblem` の最小化形) で、返す解 x の c^T x を誤差補償つきの和で計算したもの (`exact_objective`)。
+  - 最大化の問題は、そのあとの `s = p.sense_sign` で符号を戻す (今と同じ所)。
+  - 下界は、そのあとの今の処理 (最適なら z、そうでなければ `best_bound.min(z)`) で c^T x を越えない。
+  - ログの `final leak estimate … (added)` は、足さないときは `not added: RAWOBJ` と出す。
+- 確かめ (作業木 ../es_rawobj = 7e463379b):
+  - check_default: 全部一致 (`check_default_ro.out`)。6 問の目的値は、基準と 1 ビットも違わない。
+  - Python 側のテスト (`tests/`、pytest): RAWOBJ 既定・`=0` とも 80 passed (`pytest_ro.out`・`pytest_ro0.out`)。
+  - fuzz 1T・4T: 15 本すべて rc=0・bad 0・mismatches 0 (`fuzz_ro_t1.out`・`fuzz_ro_t4.out`)。
+  - P58 1T・30 秒・種 1 を、既定と RAWOBJ=0 で比べた (`res_ro.jsonl`)。
+    - 同じ道筋で終わった 36 問は、返す目的値がすべて 1 ビットも同じ。
+    - 残り 21 問は時間切れで、止まった所が時刻で違う (ノード数が違う)。比べの対象にならない。
+    - 1T では、返す解の連続部が研磨で変わらない (見積りが足される) 終わり方はほとんど起きない。
+      変わるのは、4T で木の中の見積りが残ったまま返す回 (ran14x18 の 3712.0000123 のような回) になる。
+- `warn` (6 節): res_ro.jsonl の 116 行すべてに `warn` が付き、警告は 0 件だった。

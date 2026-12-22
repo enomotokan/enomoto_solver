@@ -14592,3 +14592,63 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 確かめ: 腕 c で fuzz 1T・4T 全部 bad 0、check_default 全部一致 (README の 10 節)。既定にした版でも cargo test・check_default・fuzz 1T・4T を通した (11 節)。
 - 戻すとき: `ENOMOTO_MIP_NODESEPCAP=0`。診断 `t` を既定に足すときは `ct` (`t` だけだと上限ありの前の形に診断を足したもの)。
 - 片付け: 腕 `u`・`a` は次の片付けで消す対象 (診断 `t` は残す)。
+
+## 2026-12-22: 木の中の行の外しを 1 つの物差しにまとめる (`ENOMOTO_MIP_ROWKEEP` を既定で入 (形 t、再スタートの持ち込み `3` を ROWKEEP の記録につなぐ形)、`=0`・`off` で前の形。利用者の承認・HEAD5 の依頼)
+
+- 中身: `src/mip/rowkeep.rs`。木の中で効いていないカットの行を外す 3 つの仕組み (年齢の上限 `remove_aged_cuts`、NODEROWS_ADAPT の取り出したときの片づけ
+  `node_cleanup_rows` の割合、TREEROWS の a `tr_make_room` の上限) を、行ごとの持ちの手間 H と戻しの損 B = p × c̄ の比べ (H ≥ B で外す) に置き換える。
+  外す時点は今の 3 か所のまま。手間は決定的な手間の単位で数える。部分 MIP では使わない。
+  - 形 t: 戻した行は、次の LP で張り付いた (基底の外) ときだけ「戻った」と数える。
+  - 再スタートの持ち込み (`NODEROWS_ADAPT` の `3`): ROWKEEP が年齢の時点・足す前に外した行も、外したときの年齢を記録する (`nra_rec_removed_age`)。
+  - `ENOMOTO_MIP_TREEROWS` は、付けていなければ ROWKEEP が入っているとき `bc` (a は ROWKEEP が置き換える)、`ENOMOTO_MIP_ROWKEEP=0` のとき前の `abc`。
+  - ROWKEEP では、NODEROWS_ADAPT の割合だけが使うプールの伸びの測り (`pool_gain_on`) と `u` の記帳を通らない。
+- 根拠: analysis/rowkeep_20261222/README.md。P58 (300 秒、再スタートのある 15 問はつなぐ形で測り直し) で 1T 種 1〜3: 解けた数 141 → 144、
+  (秒+10) の比 0.966、ノードの比 0.958。4T 種 1〜3: 153 → 154、0.991。neos-911970 は 1T の 3 種とも ROWKEEP だけが解く。
+- 損: mas74 は打ち切りの下界が 3 種とも下がる。physiciansched6-2 4T は 1.4〜1.9 倍遅い。neos5・mas76 1T も遅い種がある。
+- 確かめ: 3 件 (ROWKEEP・DET1T の F・G・CLAUSELEN=lt) を入れた形で、下の 2026-12-22 (3 件の確かめ) の節。
+- 戻すとき: `ENOMOTO_MIP_ROWKEEP=0` (TREEROWS も前の `abc` に戻る)。
+- 片付け: TREEROWS の a の本体と試作 `f`・`g`、NODEROWS_ADAPT の割合 (φ・`p`・`u`・NRA_SHARE・試作の文字) は次の片付けで消す対象 (README の「片付けられる古い仕組み」)。
+
+## 2026-12-22: 1T の根のカットのループの止め方と木の中の再スタートのガードを手間で数える (`ENOMOTO_MIP_DET1T` の既定を `onilkWP` から `onilkWPFG` に、`=onilkWP` で前の形。利用者の承認・HEAD5 の依頼)
+
+- 中身: `src/mip/solver.rs` の `det1t` の既定に `F`・`G` を足した (どちらも 1 スレッドのときだけ効く)。
+  - `F` (`det1t_cutflat`): 根のカットのループの止め方 CUTFLAT の速さの秒 (ラウンドの秒・ループの秒・根の LP の秒) を手間の秒で数える。
+  - `G` (`det1t_guard`): 木の中の再スタートのガード KR の木の秒・根のやり直しの見込みを手間の秒で数える。
+- 根拠: analysis/det1tfg_20261222/README.md。sp98ir 1T 種 1 はログ・負荷の有無で 9171 / 19946 ノードに分かれていたのが、F+G で全部 8589 にそろう。
+  P58 1T (600 秒、種 1・2) で def との差は ±1% (FG / def 0.999・0.998)。mas76 1T 種 1 も負荷の有無で 58367 / 121849 に分かれていたのが F でそろう
+  (analysis/rowkeep_20261222/README.md の mas76 の節)。
+- 確かめ: 3 件を入れた形で、下の 2026-12-22 (3 件の確かめ) の節。
+- 戻すとき: `ENOMOTO_MIP_DET1T=onilkWP`。
+
+## 2026-12-22: LCG と木のあいだで渡す節を長さの群ごとの成果と手間で選ぶ (`ENOMOTO_MIP_CLAUSELEN` を 1 スレッドだけ既定で `lt` に、`=0`・`off` で前の形。利用者の承認・HEAD5 の依頼)
+
+- 中身: `src/mip/clauselen.rs` の `has`。旗を付けていなければ、1 スレッド (`mip_threads() == 1`) のときだけ `l`・`t` を入れる。2 スレッド以上では切。
+  値を付ければスレッド数によらずその値 (4T で試すときは `lt`)。
+- 根拠: analysis/clauselen_20261211/README.md。P58 1T (60 秒、種 1〜3、348 本) で lt / def 0.995 (+10 秒)、解けた数 116 / 116。
+  1T noswot は種 1〜10 のすべてで速い (0.716)、bnatt500 0.820。4T は noswot・mik-250-20-75-4 の遅れが揺れか損かを言い切れないので切のまま。
+- 確かめ: 3 件を入れた形で、下の 2026-12-22 (3 件の確かめ) の節。
+- 戻すとき: `ENOMOTO_MIP_CLAUSELEN=0`。
+
+## 2026-12-22 (3 件の確かめ): ROWKEEP・DET1T の F・G・CLAUSELEN=lt を入れた形の確かめ (FcsJ、HEAD5 の依頼)
+
+- cargo test (push_checked と同じ形): 1T 558 通過・0 失敗 (20 ignored)、4T の `mip::` 243 通過・0 失敗 (3 ignored)。
+- check_default: mik-250-20-75-4 のノード数が 7341 → 6757 (目的値は同じ) に変わったので、`ref_default.json` を書き直した。ほかの 5 問は一致。
+  内訳は ROWKEEP だけで 5667、ROWKEEP + CLAUSELEN で 6757。DET1T の `F`・`G` はこの 6 問の道筋を変えない。
+  3 つを全部戻す (`ENOMOTO_MIP_ROWKEEP=0 ENOMOTO_MIP_DET1T=onilkWP ENOMOTO_MIP_CLAUSELEN=0`) と前の基準と 6 問とも一致し、ROWKEEP だけ戻しても一致する。
+- fuzz 一式 (`bash analysis/rowkeep_20261222/fuzz_env.sh <1|4> def3`、環境変数なしの既定、15 本): 1T・4T とも 15 本すべて bad 0・rc 0
+  (fuzz_slack・fuzz_slack2 は mismatches 0)。THREADS-SEEN は 1T {1}・4T {4}。refbad は既知の fuzz_tiny の種 134 と fuzz_tiny2 の種 1103 だけ。
+- 1T の再現性 (種 1、負荷なし・ログなしと、4 本の空回しの負荷あり・ログあり): mas76 93303 / 93303、sp98ir 9975 / 9975、neos-911970 10195 / 10195、
+  neos-3627168-kasai 34480 / 34480 で、どれもノード数・目的値がそろった (mas76 は前の既定では負荷で 58367 / 121849 に分かれていた)。
+
+## 2026-12-22: CLAUSELEN を 4 スレッドでも既定にする (`ENOMOTO_MIP_CLAUSELEN` は旗なしならスレッド数によらず `lt`、`=0`・`off` で切。利用者の承認・HEAD5 の依頼)
+
+- 中身: `src/mip/clauselen.rs` の `has` から「1 スレッドのときだけ」の条件 (`mip_threads() == 1`) を外した。上の節 (1T だけで既定に) の続きで、
+  利用者の判断で 1T・4T とも既定にした。サブ MIP では今までと同じく呼び手の側で使わない。
+- 根拠: analysis/clauselen_20261211/README.md。P58 4T (60 秒、種 1〜3、348 本) で lt / def 0.991 (+10 秒)、解けた数 140 / 140、食い違いなし。
+- 確かめ (4T の分。1T の道筋は変わらない):
+  - check_default 4T (`ENOMOTO_MIP_THREADS=4`): 状態・目的値は 6 問とも一致。ノード数は qnet1・mik-250-20-75-4 で 1T の基準と違う (4T の道筋は決まらない)。
+  - 4T のログ (noswot、`ENOMOTO_MIP_LOG=1`): 既定で `MIP: CLAUSELEN` の行が 3 行出る (`=0` で 0 行)。
+  - fuzz 一式 4T (`bash analysis/rowkeep_20261222/fuzz_env.sh 4 cl4`、既定): 15 本すべて bad 0・rc 0。THREADS-SEEN {4}。refbad は既知の 2 件だけ。
+  - 1T の道筋: check_default 1T は 6 問とも基準と一致、mas76 93303・neos-911970 10195 (種 1) で 2dcb52acbb と同じ。
+  - cargo test (push_checked、1T 全部・4T の `mip::`)。
+- 戻すとき: `ENOMOTO_MIP_CLAUSELEN=0` (1T・4T とも切)。1T だけに戻すには、4T で `=0` を付ける。
