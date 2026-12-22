@@ -1,6 +1,10 @@
 """プロービングで連続列への含意を残す腕の P58 1T (HEAD5 の依頼 2026-12-22、README 5.8 の続き)。
 
-使い方: python3 run_p58.py <版の作業木> [出力 jsonl] [--hand <名>]
+使い方: python3 run_p58.py <版の作業木> [出力 jsonl] [--hand <名>] [--threads N] [--seed S] [--arms def,fn] [--range lo:hi]
+- --range lo:hi (2026-12-22、HwBw が 1T 種 2 の後ろ 29 問を引き取るときに足した): P58 の並び (probs.PROBS) の添字で切り出す (Python の切り出しと同じ、hi は含まない)。
+- --threads (既定 1)・--seed (既定 1)・--arms (既定 def,fn,fnvb) は 2026-12-22 HEAD5 の続きの依頼 (4T 種 1、1T 種 2) で足した。
+  既定のままなら最初の 1T 種 1 の走りと同じ。4T では --threads と ENOMOTO_MIP_THREADS を N にする (rowkeep・noinc の run_t4.py と同じ)。
+  1T 種 1 以外では出力 jsonl を必ず与える。handoff_p58prb.json は 1T 種 1 の走りにだけ効く。
 - handoff_p58prb.json ({名: [問題, ...]}) に載った問題は既定の走りから外す。--hand <名> を付けるとその名の問題だけを回す
   (2026-12-22 HEAD5 の依頼で、後ろの未着手 5 問を Ewwj に渡した。Ewwj は res_p58prb_Ewwj.jsonl に書く)。
 - 版の作業木 (例 /home/user/es_ns、ec7f03d696) の python/ と scripts/ で解く。出力の既定は res_p58prb.jsonl、ログは logs_p58prb/ に gz。
@@ -13,19 +17,27 @@
 import atexit, gzip, json, os, re, signal, subprocess, sys, time
 from pathlib import Path
 D = Path(__file__).resolve().parent; MAIN = D.parents[1]
-HAND = None
-if "--hand" in sys.argv:
-    i = sys.argv.index("--hand"); HAND = sys.argv[i + 1]; del sys.argv[i:i + 2]
+def _opt(name, default):
+    if name in sys.argv:
+        i = sys.argv.index(name); v = sys.argv[i + 1]; del sys.argv[i:i + 2]; return v
+    return default
+RANGE = _opt("--range", None); HAND = _opt("--hand", None); TH = int(_opt("--threads", "1")); SEED = int(_opt("--seed", "1")); ARMSEL = _opt("--arms", "def,fn,fnvb").split(",")
+assert (TH, SEED) == (1, 1) or len(sys.argv) > 2, "1T 種 1 以外は出力 jsonl を与える"
 WT = Path(sys.argv[1]).resolve()
 OUT = Path(sys.argv[2]) if len(sys.argv) > 2 else D / "res_p58prb.jsonl"
 LOGS = D / "logs_p58prb"; LOGS.mkdir(exist_ok=True)
 sys.path.insert(0, str(WT / "scripts")); sys.path.insert(0, str(MAIN / "analysis/cbcimpl_20261029"))
 import run_miplib_benchmark as rb  # noqa: E402
 import probs  # noqa: E402
-_HO = json.load(open(D / "handoff_p58prb.json")) if (D / "handoff_p58prb.json").exists() else {}
+_HO = json.load(open(D / "handoff_p58prb.json")) if (TH, SEED) == (1, 1) and (D / "handoff_p58prb.json").exists() else {}
 PROBS = list(_HO[HAND]) if HAND else [p for p in probs.PROBS if not any(p in v for v in _HO.values())]
+if RANGE:
+    _lo, _hi = (int(x) if x else None for x in RANGE.split(":"))
+    PROBS = [p for p in list(probs.PROBS)[_lo:_hi] if p in PROBS]
 ARMS = {"def": {}, "fn": {"ENOMOTO_MIP_PRBSIMPLE": "fn"}, "fnvb": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_VB_IMPL": "1"}}
-SEED, TL = 1, 300
+assert all(a in ARMS for a in ARMSEL), ARMSEL
+ARMS = {a: ARMS[a] for a in ARMSEL}
+TL = 300
 CACHE = MAIN / ".miplib_cache"
 commit = subprocess.run(["git", "-C", str(WT), "rev-parse", "--short=10", "HEAD"], capture_output=True, text=True).stdout.strip()
 dirty = subprocess.run(["git", "-C", str(WT), "status", "--porcelain", "--", "src", "python", "Cargo.toml", "Cargo.lock"], capture_output=True, text=True).stdout.strip()
@@ -33,7 +45,7 @@ assert not dirty, f"版の作業木に未コミットの変更: {dirty}"
 GITDIR = Path(subprocess.run(["git", "-C", str(MAIN), "rev-parse", "--absolute-git-dir"], capture_output=True, text=True).stdout.strip())
 MARKS = {GITDIR / "measuring", Path(subprocess.run(["git", "-C", str(WT), "rev-parse", "--absolute-git-dir"], capture_output=True, text=True).stdout.strip()) / "measuring"}
 for m in MARKS:
-    m.write_text(f"pid {os.getpid()}\nwhat nodesep p58prb\nstart {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
+    m.write_text(f"pid {os.getpid()}\nwhat nodesep p58prb t{TH} s{SEED}\nstart {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
 
 
 def _unmark(*_):
@@ -59,11 +71,12 @@ for p in PROBS:
         env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
         env.update(PYTHONPATH=str(WT / "python"), OPENBLAS_NUM_THREADS="1", ENOMOTO_T_MIP_SEED=str(SEED), ENOMOTO_MIP_LOG="1",
                    ENOMOTO_MIP_DEBUG_SEPPROF="1", **ARMS[arm])
+        if TH > 1: env["ENOMOTO_MIP_THREADS"] = str(TH)
         t0 = time.time()
-        pr = subprocess.Popen([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(mps), "--time-limit", str(TL), "--threads", "1"],
+        pr = subprocess.Popen([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(mps), "--time-limit", str(TL), "--threads", str(TH)],
                               cwd="/", env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         pre = None; impl = []; vb = []; spr = []; tag = None; rounds = None
-        with gzip.open(LOGS / f"{p}_s{SEED}_t1_{arm}.log.gz", "wt") as f:
+        with gzip.open(LOGS / f"{p}_s{SEED}_t{TH}_{arm}.log.gz", "wt") as f:
             for l in pr.stderr:
                 el = time.time() - t0
                 f.write(f"[{el:8.2f}] {l}")
@@ -81,7 +94,7 @@ for p in PROBS:
         js = [l for l in out.splitlines() if l.startswith("{")]
         res = json.loads(js[-1]) if js else {"status": "crash", "rc": pr.returncode}
         res.pop("x", None); res.pop("trace", None)
-        row = {"problem": p, "arm": arm, "seed": SEED, "threads": 1, "tl": TL, "commit": commit, "cpu": CPU, "result": res, "presolve_s": pre,
+        row = {"problem": p, "arm": arm, "seed": SEED, "threads": TH, "tl": TL, "commit": commit, "cpu": CPU, "result": res, "presolve_s": pre,
                "implied": impl, "vb_impl": vb, "sepprof": spr, "wall": round(time.time() - t0, 1), "at": time.strftime("%m-%d %H:%M:%S")}
         with open(OUT, "a") as fo:
             fo.write(json.dumps(row) + "\n")
