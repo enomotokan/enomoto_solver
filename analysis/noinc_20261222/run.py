@@ -68,8 +68,12 @@ if len(sys.argv) > 2 and sys.argv[2] == "subfjcut":
 ARMS["nestv"] = {"ENOMOTO_MIP_SUBMIP_HIGHS": "-sc", "ENOMOTO_MIP_SUBMIP_VERBOSE": "1"}
 ARMS["nestwide"] = {"ENOMOTO_MIP_SUBMIP_HIGHS": "-sc", "ENOMOTO_MIP_SUBMIP_VERBOSE": "1", "ENOMOTO_T_MIP_SUBMIP_RENS_NODES_MULT": "1",
                     "ENOMOTO_T_MIP_SUBMIP_RENS_TIME_FRAC": "1", "ENOMOTO_T_MIP_SUBMIP_RENS_TIME_MAX": "1e9"}
-if len(sys.argv) > 2 and sys.argv[2] in ("nestv", "nestwide"):
-    JOBS = [(sys.argv[2], 1, 1)]
+# nestwide0: nestwide から -sc (subcut) を外したもの (入れ子の RENS の枠だけで効くか)
+ARMS["nestwide0"] = {"ENOMOTO_MIP_SUBMIP_VERBOSE": "1", "ENOMOTO_T_MIP_SUBMIP_RENS_NODES_MULT": "1",
+                     "ENOMOTO_T_MIP_SUBMIP_RENS_TIME_FRAC": "1", "ENOMOTO_T_MIP_SUBMIP_RENS_TIME_MAX": "1e9"}
+if len(sys.argv) > 2 and sys.argv[2] in ("nestv", "nestwide", "nestwide0"):
+    seeds = [int(x) for x in sys.argv[3].split(",")] if len(sys.argv) > 3 else [1]
+    JOBS = [(sys.argv[2], 1, s) for s in seeds]
 if len(sys.argv) > 2 and sys.argv[2] == "plunge":
     JOBS = [("plunge", 1, 1), ("plunge", 1, 2), ("plunge", 1, 3)]
 LOGS = D / os.environ.get("NOINC_LOGS", "logs"); LOGS.mkdir(parents=True, exist_ok=True)
