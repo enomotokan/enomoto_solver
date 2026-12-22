@@ -956,6 +956,9 @@ pub(super) struct SepState {
 pub(super) struct SepMats {
     /// clique カット用の 2 値列の衝突グラフ (根で作る)。
     pub(super) clique_graph: Option<std::sync::Arc<super::clique::CliqueGraph>>,
+    /// 診断 `ENOMOTO_MIP_DIAG_CLQTAB_USE` ([`super::clique::clqtab_use`]、[`Separator::clique_graph_use`]): `clique_graph` と表の入り切りが違う
+    /// 使い道のためのグラフ (元にした `clique_graph` の Arc のアドレス, 表で持つか, グラフ)。元が作り直されたら作り直す
+    pub(super) clique_graph_alt: Option<(usize, bool, std::sync::Arc<super::clique::CliqueGraph>)>,
     /// `ENOMOTO_MIP_CUT_CLIQUE_EXTEND`: 根のカットのループで LP に入れた集合詰め込みの形のカットの文字の組 (衝突グラフに足す辺。文字 -> 隣の文字)
     pub(super) cut_clique_adj: std::collections::HashMap<u32, Vec<u32>>,
     /// 試作 `ENOMOTO_MIP_LCGCLQ` ([`super::lcgclq`]): 元のクリークのグラフ ∪ 大域の学んだ組 で作ったグラフと、そのときの大域の学んだ組の数
@@ -1424,7 +1427,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if !any_sp || (min_frac > 0.0 && (any_sp_n as f64) < min_frac * chosen.len() as f64) {
             return;
         }
-        let g = self.clique_graph_get();
+        let g = self.clique_graph_use('c');
         let max_add = tunable!("ENOMOTO_T_MIP_CUT_CLIQUE_EXTEND_MAX", 1000usize, usize);
         let is_bin = |j: usize| p.is_int[j] && self.dom.global_lo[j] == 0.0 && self.dom.global_up[j] == 1.0;
         let val = |l: u32| -> f64 {
@@ -1582,6 +1585,36 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.smat.clique_graph.clone().unwrap()
     }
 
+    /// 使い道 `u` (`c`: カットのクリーク拡張、`d`: クリークのカットの分離など) のグラフ。診断 `ENOMOTO_MIP_DIAG_CLQTAB_USE`
+    /// ([`super::clique::clqtab_use`]) が付いていないか、`u` の表の入り切りが元のグラフ (`b`) と同じなら [`Self::clique_graph_get`] と同じ。
+    /// 違うときは、その時の大域の境界と `conflict_edges` で表の入り切りだけ変えて作ったグラフを返す (元が作り直されるまで使い回す)
+    pub(super) fn clique_graph_use(&mut self, u: char) -> std::sync::Arc<super::clique::CliqueGraph> {
+        let base = self.clique_graph_get();
+        if !super::clique::clqtab_use_diag() {
+            return base;
+        }
+        let tab = super::clique::clqtab_use(u);
+        if tab == super::clique::clqtab_use('b') {
+            return base;
+        }
+        let key = std::sync::Arc::as_ptr(&base) as usize;
+        if let Some((k, t, g)) = &self.smat.clique_graph_alt {
+            if *k == key && *t == tab {
+                return g.clone();
+            }
+        }
+        let p = self.p;
+        let binary: Vec<bool> = (0..p.n).map(|j| p.is_int[j] && self.dom.global_lo[j] >= 0.0 && self.dom.global_up[j] <= 1.0).collect();
+        let g = super::clique::CliqueGraph::build_with_stop_rows_tab(p.n, &p.rows, &p.row_lo, &p.row_up, &binary, &self.dom.global_lo, &self.dom.global_up, &p.conflict_edges, &|| false, super::clique::clqrow_on(), tab)
+            .expect("止めの合図を見ないので作り切る");
+        if self.params.verbose {
+            eprintln!("MIP: DIAG_CLQTAB_USE: graph for use '{u}' rebuilt with the clique table {tab}: {} edges (base {} edges)", g.num_edges(), base.num_edges());
+        }
+        let g = std::sync::Arc::new(g);
+        self.smat.clique_graph_alt = Some((key, tab, g.clone()));
+        g
+    }
+
     /// 試作 `ENOMOTO_MIP_LCGCLQ` ([`super::lcgclq`]): 元のクリークのグラフ ∪ 大域の学んだ長さ 2 の節 (印が無限) で LP 解 `x` を切るクリークを探し、
     /// 元のグラフにない組を含む 3 文字以上のものを返す
     pub(super) fn lcgclq_separate(&mut self, x: &[f64]) -> Vec<RawCut> {
@@ -1672,7 +1705,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// [`Self::clique_trial_lp`] に上限 (反復, 秒) と効き目の下限をつけたもの (`ENOMOTO_MIP_CLQFB_CAP`)。効き目の下限で試さないときは
     /// 入れた後の目的値を入れる前と同じにして返す (使わない側に倒れる)
     fn clique_trial_lp_cap(&mut self, root_iters: u64, cap: Option<(u64, f64)>, min_eff: f64) -> Option<(f64, f64, usize, usize, usize)> {
-        let g = self.clique_graph_get();
+        let g = self.clique_graph_use('d');
         let x = self.lp.col_values();
         let cuts = g.separate(&x, tunable!("ENOMOTO_T_MIP_CLIQUE_MAX", 100usize, usize));
         if cuts.is_empty() {
@@ -1764,7 +1797,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 初めて要るときに、その時の大域的な境界で作る。比べで早く作ると拡張が変わり道筋が変わる。neos859080 は `probe_s` で破れなしの判定なのに
         // 根の下界が 1.87 -> 2 に変わった)
         let graph_was = self.smat.clique_graph.is_some();
-        if skip && self.clique_graph_get().separate(&self.lp.col_values(), 1).is_empty() {
+        if skip && self.clique_graph_use('d').separate(&self.lp.col_values(), 1).is_empty() {
             self.smat.clique_auto = Some(false);
             if rest && !graph_was {
                 self.smat.clique_graph = None;
@@ -1892,7 +1925,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         let sp = nsp as f64 / p.m.max(1) as f64;
-        let g = self.clique_graph_get();
+        let g = self.clique_graph_use('d');
         let ed = ((1.0 + g.num_edges() as f64 / nbin.max(1) as f64).ln() / 101f64.ln()).min(1.0);
         let x = self.lp.col_values();
         let fracs: Vec<usize> = self.fractional(&x).into_iter().map(|(j, _)| j).filter(|&j| binary[j]).collect();
@@ -10012,7 +10045,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             && env_str!("ENOMOTO_MIP_SEP_SEQ").is_none();
         let mut par_parts: Option<SepParts> = None;
         if par_sep {
-            let g = if clique_on { Some(self.clique_graph_get()) } else { None };
+            let g = if clique_on { Some(self.clique_graph_use('d')) } else { None };
             let inc = self.incumbent.as_ref().map(|(_, v)| v.as_slice());
             let parts = sep_parallel_parts(
                 &SepParCtx { vars: &vars, p, lp_rows, cut_int: &self.smat.cut_int, glo: &sglo, gup: &sgup, x, inc, deadline: self.deadline, cn: self.cost_norm_k() },
@@ -10236,7 +10269,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             cands.append(&mut pp.clique);
         } else if clique_on {
-            let g = self.clique_graph_get();
+            let g = self.clique_graph_use('d');
             for raw in g.separate(x, self.clique_sig_max().unwrap_or_else(|| tunable!("ENOMOTO_T_MIP_CLIQUE_MAX", 100usize, usize))) {
                 push(Some(raw), &mut cands, self);
             }
@@ -10322,7 +10355,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // (traininstance6 の根: 違反した 1484 本が一般整数の 15 列に集まり、y ごとに 1 本ずつ入って LP の行が 2346 -> 3545。analysis/regress_20261205/traininstance6.md)
             let mut merged: Vec<(f64, RawCut)> = Vec::new();
             if clq_on && !viol.is_empty() && ent.len() >= 2 {
-                let g = self.clique_graph_get();
+                let g = self.clique_graph_use('d');
                 let nl = (2 * p.n) as u32;
                 // 列・向きごとに、文字ごとの最大の d だけ残し、d × 文字の値の大きい順に並べる
                 ent.sort_by(|a, b| (a.0, a.1, a.2).cmp(&(b.0, b.1, b.2)).then(b.3.total_cmp(&a.3)));

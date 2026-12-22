@@ -7896,7 +7896,8 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
     let tab_diag = env_str!("ENOMOTO_MIP_DEBUG_CLQEXTTAB").is_some();
     let tab_t0 = std::time::Instant::now();
     let tab_rss0 = if tab_diag { rss_mb() } else { 0 };
-    let Some(g) = clique::CliqueGraph::build_with_stop_rows(n, &prob.rows, &prob.row_lo, &prob.row_up, &binary, &prob.col_lo, &prob.col_up, &prob.conflict_edges, &presolve_stop, ext_rows_on || clique::clqrow_on()) else {
+    // 診断 `ENOMOTO_MIP_DIAG_CLQTAB_USE` の `a` ([`clique::clqtab_use`]): 付けなければ `ENOMOTO_MIP_CLQTAB` と同じ
+    let Some(g) = clique::CliqueGraph::build_with_stop_rows_tab(n, &prob.rows, &prob.row_lo, &prob.row_up, &binary, &prob.col_lo, &prob.col_up, &prob.conflict_edges, &presolve_stop, ext_rows_on || clique::clqrow_on(), clique::clqtab_use('a')) else {
         if verbose {
             eprintln!("MIP: clique extension: stopped while building the conflict graph (time limit or stop signal, {:.2}s); not used", t0.elapsed().as_secs_f64());
         }
