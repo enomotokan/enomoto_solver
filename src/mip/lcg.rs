@@ -767,6 +767,8 @@ pub struct Engine {
     eq: super::eqlit::State,
     /// `rows` のうち [`Self::set_rows`] で置いた行 (前に並べる)
     ext_rows: std::sync::Arc<Vec<(Vec<(usize, f64)>, f64, bool)>>,
+    /// 試作 `ENOMOTO_MIP_PROPB` の `l` ([`super::propb`]): 伝播専用の行 (`ext_rows` の前に必ず並べる)
+    propb_rows: std::sync::Arc<Vec<(Vec<(usize, f64)>, f64, bool)>>,
 }
 
 /// `ENOMOTO_MIP_LCGCONT` (analysis/lcgdup_20261208、既定は形 5): 学んだ節の課す文字が連続列で、緩めた否定が定義域を締めないとき、
@@ -871,6 +873,8 @@ pub struct ProbeCap {
     pub probed: usize,
     pub gained: bool,
     pub stopped: bool,
+    /// 試作 `ENOMOTO_MIP_PRBEXT` ([`super::prbext_on`]): 最後に得が出た時点の手間 (上限を max(上限, 2 × これ) にする)
+    pub last_gain_pw: f64,
     /// 始めの数え (行の走査, 活動の更新, 境界の変更, 含意の数)
     pub start: (u64, u64, u64, usize),
     /// 組の本数の上限 (成果 0 の間, 成果の後)。[`Self::with_edge_cap`]
@@ -1058,7 +1062,7 @@ fn clq_normal(st: &mut u64, mean: f64, sd: f64) -> f64 {
 impl ProbeCap {
     pub fn new(cands: usize) -> Self {
         let (w, cap0, cap1, mult, _) = super::probe_cap_values();
-        ProbeCap { w, cap0, cap1, contingent: mult * cands as f64, probed: 0, gained: false, stopped: false, start: (u64::MAX, 0, 0, 0), edge_cap: (usize::MAX, usize::MAX), spp_of: None, clq_gain: 0, clq_win: None, spp_len: Vec::new(), spp_cnt: Vec::new(), spp_hit: Vec::new(), spp_seen: Default::default(), spp_rows: Default::default(), lp_x: None, spp_x: Default::default(), viol_base: (0.0, 0.0), clq_bal_at: None, clq_acc0: ClqAcc::default(), clq_accw: ClqAcc::default(), clq_rng: super::solver::default_seed() ^ 0x9e37_79b9_7f4a_7c15, clq_sample: 0, pre_eff: None, clq_bal: None }
+        ProbeCap { w, cap0, cap1, contingent: mult * cands as f64, probed: 0, gained: false, stopped: false, last_gain_pw: 0.0, start: (u64::MAX, 0, 0, 0), edge_cap: (usize::MAX, usize::MAX), spp_of: None, clq_gain: 0, clq_win: None, spp_len: Vec::new(), spp_cnt: Vec::new(), spp_hit: Vec::new(), spp_seen: Default::default(), spp_rows: Default::default(), lp_x: None, spp_x: Default::default(), viol_base: (0.0, 0.0), clq_bal_at: None, clq_acc0: ClqAcc::default(), clq_accw: ClqAcc::default(), clq_rng: super::solver::default_seed() ^ 0x9e37_79b9_7f4a_7c15, clq_sample: 0, pre_eff: None, clq_bal: None }
     }
 
     /// 組の本数の上限 (普通のプロービングと同じ: 成果が出るまでは含意を使わない形の `ENOMOTO_T_MIP_PROBE_EDGE_CAP_MULT` · 非零数 + 1 万、
@@ -1078,6 +1082,7 @@ impl ProbeCap {
     /// 幅 `cap0` の窓を足し、直前の窓の成果 ÷ 手間が基準 (最初に上限を越えたときの成果 ÷ 手間) を下回ったら止める (決め打ちの上限なし)
     fn over_cap(&mut self, pw: f64, n_impl: usize) -> bool {
         let base = if self.gained { self.cap1 } else { self.cap0 };
+        let base = if super::prbext_on() { base.max(2.0 * self.last_gain_pw) } else { base };
         let gain = self.clq_gain as f64;
         let edges = n_impl.saturating_sub(self.start.3);
         match self.clq_win {
@@ -1288,6 +1293,7 @@ impl Engine {
             rows_all: false,
             eq: super::eqlit::State::default(),
             ext_rows: std::sync::Arc::new(Vec::new()),
+            propb_rows: std::sync::Arc::new(Vec::new()),
             row_stats: [0; 2],
             obj_stats: [0; 2],
             dep_stats: [0; 3],
@@ -1311,7 +1317,25 @@ impl Engine {
         if e.dup.is_some() {
             e.pool.rm_why = Some(Default::default());
         }
+        // 試作 `ENOMOTO_MIP_PROPB` の `l`: 伝播専用の行を始めから置く
+        e.propb_refresh(p);
         e
+    }
+
+    /// 試作 `ENOMOTO_MIP_PROPB` の `l`: 伝播専用の行を、いまの問題 `p` から作った行に置き直す。前処理の回をまたいで探索役を使い回すと
+    /// (PRELCG の `reset_domain` など) 問題が替わり、前の問題の行は列の意味が変わりうるので、問題を替える所すべてで呼ぶ
+    /// (blend2 の誤答: 前の回の行が残り、最適解を切り落とした。analysis/slow240e_20261219/deep2.md 11 節)
+    fn propb_refresh(&mut self, p: &MipProblem) {
+        if !super::propb::has('l') {
+            return;
+        }
+        let rows = super::propb::rows_for(p);
+        let new: Vec<(Vec<(usize, f64)>, f64, bool)> = super::propb::le_rows(&rows).into_iter().map(|(c, r)| (c, r, false)).collect();
+        if new.is_empty() && self.propb_rows.is_empty() {
+            return;
+        }
+        self.propb_rows = std::sync::Arc::new(new);
+        self.install_rows(p);
     }
 
     /// 診断 `ENOMOTO_MIP_LCGDUP`: これから学ぶ節を数える行 (0 = そのほか、1 = 木と並行の専用スレッド、2 = 前処理)
@@ -1465,6 +1489,7 @@ impl Engine {
         self.lin.dep_mode = dm;
         // 試作 `ENOMOTO_MIP_EQLIT`: 同値の行も捨てる (溜めの節から出たもの。列も変わりうる)
         self.eq_clear(p);
+        self.propb_refresh(p);
         self.prop_pos = 0;
         k
     }
@@ -1489,6 +1514,7 @@ impl Engine {
         self.unknown_leaves = 0;
         // 試作 `ENOMOTO_MIP_EQLIT`: 同値の行も捨てる (前の溜めの節から出たもの)
         self.eq_clear(p);
+        self.propb_refresh(p);
         self.prop_pos = 0;
     }
 
@@ -1802,6 +1828,9 @@ impl Engine {
                     c.start = (d.debug_work(), super::domain::act_work(), super::domain::chg_count(), self.impl_edges.len());
                 }
                 let base = if c.gained { c.cap1 } else { c.cap0 };
+                // `ENOMOTO_MIP_PRBEXT`: 列挙の上限も max(上限, 2 × 最後に得が出た時点の手間) にする (列挙の中で得が出れば列挙が延ばす)
+                let base = if super::prbext_on() { base.max(2.0 * c.last_gain_pw) } else { base };
+                super::ENUM_LAST_GAIN_PW.with(|g| g.set(if super::prbext_on() { c.last_gain_pw } else { 0.0 }));
                 let lim = base - c.w[3] * self.impl_edges.len().saturating_sub(c.start.3) as f64;
                 (!c.stopped && c.pwork(&d, self.impl_edges.len()) < base).then_some(([c.w[0], c.w[1], c.w[2]], (c.start.0, c.start.1, c.start.2), lim))
             })
@@ -1818,6 +1847,13 @@ impl Engine {
             let res = super::enumerate_rows(p, &mut d2, &bin0, Some(&mut eq), Some(&mut ed), ec.as_ref());
             super::ENUM_TICK_REF.with(|c| c.set(None));
             super::ENUM_PCAP.with(|c| c.set(None));
+            // `ENOMOTO_MIP_PRBEXT`: 列挙で最後に得が出た時点の手間を、列の探りの上限に引き継ぐ
+            if super::prbext_on() {
+                let g = super::ENUM_LAST_GAIN_PW.with(|g| g.get());
+                if let Some(c) = self.probe_cap.as_mut() {
+                    c.last_gain_pw = c.last_gain_pw.max(g);
+                }
+            }
             drop(d2);
             let ok = match res {
                 None => false,
@@ -2166,6 +2202,10 @@ impl Engine {
                 let g = units.len() + conts.len();
                 c.contingent += g as f64;
                 c.gained |= g > 0;
+                // `ENOMOTO_MIP_PRBEXT`: 得が出た時点の手間を覚える
+                if g > 0 && super::prbext_on() {
+                    c.last_gain_pw = c.pwork(&d, self.impl_edges.len());
+                }
             }
             if !units.is_empty() || !conts.is_empty() {
                 // 長さ 1 の衝突を足し、始めの固定点で締める
@@ -2257,6 +2297,7 @@ impl Engine {
         self.d = Some(d);
         // 試作 `ENOMOTO_MIP_EQLIT`: 同値の行も捨てる (始めの定義域が替わる)
         self.eq_clear(p);
+        self.propb_refresh(p);
         // 試作 `LCGSYM`: 新しい始めの定義域を変える生成元を外し、外れたら約束に頼る節を捨てる (対称性がなければ何もしない)
         self.recheck_symmetry(p);
     }
@@ -2274,10 +2315,10 @@ impl Engine {
 
     /// `rows` を [`Self::set_rows`] の行と、試作 `ENOMOTO_MIP_EQLIT` の行 (後ろ) を並べたものに置き直す。次の伝播で全部の行を調べる
     fn install_rows(&mut self, p: &MipProblem) {
-        let rows: Vec<(Vec<(usize, f64)>, f64, bool)> = if self.eq.rows.is_empty() {
+        let rows: Vec<(Vec<(usize, f64)>, f64, bool)> = if self.eq.rows.is_empty() && self.propb_rows.is_empty() {
             (*self.ext_rows).clone()
         } else {
-            self.ext_rows.iter().chain(self.eq.rows.iter()).cloned().collect()
+            self.propb_rows.iter().chain(self.ext_rows.iter()).chain(self.eq.rows.iter()).cloned().collect()
         };
         let mut cols: Vec<Vec<u32>> = vec![Vec::new(); p.n];
         for (r, (c, _, _)) in rows.iter().enumerate() {
@@ -2631,6 +2672,7 @@ impl Engine {
         self.d = Some(d);
         // 試作 `ENOMOTO_MIP_EQLIT`: 問題が替わるので同値の行も捨てる
         self.eq_clear(p);
+        self.propb_refresh(p);
         crate::ticks::total() - t0
     }
 

@@ -410,6 +410,13 @@ pub fn with_halt<R>(flag: Option<Arc<AtomicBool>>, f: impl FnOnce() -> R) -> R {
     r
 }
 
+/// `flag` をこのスレッドの止める合図に置いたままにし、内点法・クロスオーバーなども止める合図で止まるようにする ([`set_halt_cancels`])。
+/// 戻さないので、終わりまでその仕事だけをするスレッドの頭で使う (LCG の専用のスレッド、`ENOMOTO_MIP_LCGHALT`)
+pub fn install_halt(flag: Arc<AtomicBool>) {
+    HALT.with(|h| *h.borrow_mut() = Some(flag));
+    HALT_CANCELS.with(|h| h.set(true));
+}
+
 /// このスレッドの求解が打ち切りを求められているか (トークンが立った、または期限を過ぎた)。
 #[inline]
 pub fn is_cancelled() -> bool {

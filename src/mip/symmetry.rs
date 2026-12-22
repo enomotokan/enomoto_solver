@@ -907,6 +907,142 @@ pub fn twin_classes(p: &MipProblem) -> Vec<Vec<usize>> {
     out
 }
 
+/// 試作 `ENOMOTO_MIP_SYM_UNION` (既定は切、analysis/slow_coll_20261219/neos-1324574.md の続き): 1 回目の検出の生成元 `base` に、
+/// 2 回目の検出 (従属な等式を消した写し) の生成元 `extra` を足す。どちらの置換も同じ実行可能集合を保つので、合わせた群も対称性。
+/// `extra` のうち恒等・重複 (`base` や先に足したものと同じ) と、今の群に入るもの (冗長) は落とす。
+/// 冗長の判定は Schreier の固定群を使ったふるい ([`in_group`]): 確かめが期限 `deadline` か記憶の枠 `mem_elems` (置換の要素の数)、
+/// 固定群の生成元の数の上限 `max_gens` に当たったら、その生成元は落とさずに足す (冗長な生成元は手間を増やすだけで、正しさは変わらない)。
+/// 戻り値: (合わせた生成元, [足した数, 恒等・重複で落とした数, 冗長で落とした数, 確かめきれずに足した数])
+pub fn union_generators(base: Vec<Vec<usize>>, extra: &[Vec<usize>], deadline: std::time::Instant, mem_elems: u64, max_gens: usize, keep_unchecked: bool) -> (Vec<Vec<usize>>, [usize; 5]) {
+    let mut out = base;
+    let mut st = [0usize; 5];
+    let mut seen: std::collections::HashSet<Vec<usize>> = out.iter().cloned().collect();
+    // いまの群の軌道 (union-find)。軌道をつなぐ置換は群に入らないことが確かなので、ふるわずに足す
+    let n = out.first().or(extra.first()).map_or(0, |g| g.len());
+    let mut par: Vec<usize> = (0..n).collect();
+    fn find(par: &mut [usize], mut x: usize) -> usize {
+        while par[x] != x {
+            par[x] = par[par[x]];
+            x = par[x];
+        }
+        x
+    }
+    fn join(par: &mut [usize], g: &[usize]) {
+        for (i, &t) in g.iter().enumerate() {
+            let (a, b) = (find(par, i), find(par, t));
+            if a != b {
+                par[a] = b;
+            }
+        }
+    }
+    for g in &out {
+        join(&mut par, g);
+    }
+    for g in extra {
+        if g.iter().enumerate().all(|(i, &t)| i == t) || !seen.insert(g.clone()) {
+            st[1] += 1;
+            continue;
+        }
+        if g.iter().enumerate().any(|(i, &t)| find(&mut par, i) != find(&mut par, t)) {
+            st[0] += 1;
+            join(&mut par, g);
+            out.push(g.clone());
+            continue;
+        }
+        let h: Vec<Vec<u32>> = out.iter().map(|x| x.iter().map(|&t| t as u32).collect()).collect();
+        let gu: Vec<u32> = g.iter().map(|&t| t as u32).collect();
+        match in_group(&gu, &h, 64, deadline, mem_elems, max_gens) {
+            Some(true) => st[2] += 1,
+            Some(false) => {
+                st[0] += 1;
+                out.push(g.clone());
+            }
+            // 確かめきれず軌道も変えない置換: `keep_unchecked` なら足す (群が大きくなっているかもしれない)、そうでなければ落とす
+            // (足しても軌道は同じで、余分な生成元は orbital fixing の固定群の作り方・探索の道筋を変えるだけのことがある。neos-1324574)
+            None if keep_unchecked => {
+                st[3] += 1;
+                out.push(g.clone());
+            }
+            None => st[4] += 1,
+        }
+    }
+    (out, st)
+}
+
+/// 置換 `g` が `h` の生成する群に入るか (Schreier の固定群でふるう)。`Some(true)` は入る (ふるいで恒等に届いた、確か)、
+/// `Some(false)` は入らない (固定群の生成元を全部作れた段で軌道の外に出た、確か)、`None` は確かめきれない
+/// (期限・記憶の枠・生成元の数の上限・段の数 `depth`)。合成の向きは [`OrbitalGens::schreier_stabilizer_n`] と同じ (`u_y = g ∘ u_x`)
+fn in_group(g: &[u32], h: &[Vec<u32>], depth: usize, deadline: std::time::Instant, mem_elems: u64, max_gens: usize) -> Option<bool> {
+    let n = g.len();
+    let Some(b) = (0..n).find(|&i| g[i] as usize != i) else { return Some(true) };
+    let b = b as u32;
+    if h.is_empty() {
+        return Some(false);
+    }
+    if depth == 0 || std::time::Instant::now() >= deadline {
+        return None;
+    }
+    // b の軌道と写し u_x (b -> x)
+    let mut u: std::collections::HashMap<u32, Vec<u32>> = std::collections::HashMap::new();
+    u.insert(b, (0..n as u32).collect());
+    let mut order = vec![b];
+    let mut head = 0;
+    while head < order.len() {
+        let x = order[head];
+        head += 1;
+        for s in h {
+            let y = s[x as usize];
+            if !u.contains_key(&y) {
+                if (u.len() as u64 + 1) * n as u64 > mem_elems || std::time::Instant::now() >= deadline {
+                    return None;
+                }
+                let uy: Vec<u32> = u[&x].iter().map(|&t| s[t as usize]).collect();
+                u.insert(y, uy);
+                order.push(y);
+            }
+        }
+    }
+    let t = g[b as usize];
+    let Some(ut) = u.get(&t) else { return Some(false) };
+    let mut inv = vec![0u32; n];
+    for (i, &v) in ut.iter().enumerate() {
+        inv[v as usize] = i as u32;
+    }
+    // g2 = u_t^{-1} ∘ g (b を動かさない)
+    let g2: Vec<u32> = g.iter().map(|&v| inv[v as usize]).collect();
+    // b の固定群の Schreier 生成元 u_y^{-1} ∘ s ∘ u_x
+    let mut stab: Vec<Vec<u32>> = Vec::new();
+    let mut sset: std::collections::HashSet<Vec<u32>> = std::collections::HashSet::new();
+    let mut capped = false;
+    'outer: for &x in &order {
+        for s in h {
+            let y = s[x as usize];
+            for (i, &v) in u[&y].iter().enumerate() {
+                inv[v as usize] = i as u32;
+            }
+            let sg: Vec<u32> = u[&x].iter().map(|&v| inv[s[v as usize] as usize]).collect();
+            if sg.iter().enumerate().all(|(i, &v)| i as u32 == v) {
+                continue;
+            }
+            if sset.insert(sg.clone()) {
+                stab.push(sg);
+                if stab.len() >= max_gens {
+                    capped = true;
+                    break 'outer;
+                }
+            }
+            if std::time::Instant::now() >= deadline {
+                return None;
+            }
+        }
+    }
+    drop(u);
+    match in_group(&g2, &stab, depth - 1, deadline, mem_elems, max_gens) {
+        Some(false) if capped => None,
+        r => r,
+    }
+}
+
 impl Symmetry {
     /// 生成元から軌道を作る (2 列以上の軌道だけ番号を付ける)。生成元がなければ `None`。
     pub fn from_generators(n: usize, generators: Vec<Vec<usize>>) -> Option<Symmetry> {
@@ -1199,9 +1335,14 @@ fn detect_inner(
 }
 
 /// `ENOMOTO_MIP_SYMFAST` の `p` ([`search_part`]・`sympre::probe`): 分割 `pa` と `pb` が同じ形か (セルの数と、同じ番号のセルの大きさが等しい)。
-/// セルの番号は構造だけで決まるので、同じ形の細分化なら対応するセルが同じ番号になる
+/// セルの番号は構造だけで決まるので、同じ形の細分化なら対応するセルが同じ番号になる。
+/// 2026-12-20 (analysis/stein15inf_crash_20261220): 同じ番号のセルが列か行かも同じかを比べる。大きさだけを比べていたので、
+/// stein15inf (前処理の後は 15 列・37 行) で A のセルは列・B の同じ番号のセルは行という形が通り、[`shortcut_part`] が列を行の頂点 (番号 n 以上) に
+/// 写す置換を作り、[`verify_moved`] が範囲の外を読んで panic した。対称性は列と行を入れ替えないので、種類の違うセルがあれば
+/// A と B は同じ形ではない (この 2 列を写す対称性はない)
 pub(super) fn part_match(pa: &Part, pb: &Part) -> bool {
-    pa.num_cells() == pb.num_cells() && (0..pa.num_cells()).all(|c| pa.cell_len(c) == pb.cell_len(c))
+    pa.num_cells() == pb.num_cells()
+        && (0..pa.num_cells()).all(|c| pa.cell_len(c) == pb.cell_len(c) && (pa.cell_elems(c)[0] < pa.n) == (pb.cell_elems(c)[0] < pb.n))
 }
 
 /// [`shortcut_perm`] の分割の形 (`ENOMOTO_MIP_SYMFAST` の `p`): 列のセルごとに、A と B の両方にある列は動かさず、片側にしかない列どうしを
@@ -1927,6 +2068,13 @@ struct ColGroup {
     /// 列に恒等に働く群の元 (Schreier 生成元のうち篩って列の上で恒等になったものの全体の置換。`want_kernel` のときだけ、高々 `KERNEL_MAX` 本)
     kernel: Vec<Vec<usize>>,
     want_kernel: bool,
+    /// 核の元を探した回数 ([`ktry_max`])
+    ktry: usize,
+}
+
+/// 試作 `ENOMOTO_T_MIP_ORBGRP_KTRY`: [`ColGroup::new`] で核の元を探す試みの回数の上限 (既定は上限なし)
+fn ktry_max() -> usize {
+    tunable!("ENOMOTO_T_MIP_ORBGRP_KTRY", usize::MAX, usize)
 }
 
 const KERNEL_MAX: usize = 32;
@@ -2007,7 +2155,7 @@ impl ColGroup {
     }
     /// 生成元 (列の置換、全体の置換) から群を作る。手間が `cap` を越えたら `None`
     fn new(s: usize, gens: Vec<(Vec<u16>, std::rc::Rc<Vec<usize>>)>, cap: u64, want_kernel: bool) -> Option<ColGroup> {
-        let mut g = ColGroup { s, sg: Vec::new(), tr: vec![Vec::new(); s], memo: vec![Vec::new(); s], work: 0, kernel: Vec::new(), want_kernel };
+        let mut g = ColGroup { s, sg: Vec::new(), tr: vec![Vec::new(); s], memo: vec![Vec::new(); s], work: 0, kernel: Vec::new(), want_kernel, ktry: 0 };
         for (c, f) in gens {
             let l = Self::fixlvl(&c);
             if l < s {
@@ -2041,7 +2189,11 @@ impl ColGroup {
                     g.work += 3 * s as u64;
                     let (res, j, path) = g.sift(h, iu + 1);
                     let nontriv = Self::fixlvl(&res) < s;
-                    if !nontriv && g.want_kernel && g.kernel.len() < KERNEL_MAX {
+                    // 試作 `ENOMOTO_T_MIP_ORBGRP_KTRY` (既定は上限なし、analysis/slow_coll_20261219/neos-826650.md): 核の元を探す試みの回数の上限。
+                    // 群が行の外の列に忠実に働くと、恒等に篩えた Schreier 生成元の全体の置換はほとんど恒等で、試みのたびに全体の置換 (列数 n) を
+                    // 作る手間だけがかかる (neos-826650: s 32、n 5024 で手間の上限 5e9 を越えた)
+                    if !nontriv && g.want_kernel && g.kernel.len() < KERNEL_MAX && g.ktry < ktry_max() {
+                        g.ktry += 1;
                         // 列の上で恒等に篩えた Schreier 生成元の全体の置換は、列に恒等に働く群の元 (行の外の列だけを動かしうる)
                         let lp = g.label(iu, p);
                         let lgp = g.label(iu, gp);
@@ -2107,6 +2259,71 @@ impl ColGroup {
         }
         f
     }
+}
+
+/// 試作 `ENOMOTO_MIP_ORBGRP_SPLIT` (案 A、既定は切): [`find_orbitopes_grp`] で、入れ替えが動かす行の外の列を長さ s の行に分ける
+fn orbgrp_split() -> bool {
+    env_str!("ENOMOTO_MIP_ORBGRP_SPLIT").is_some_and(|v| v != "0" && v != "off")
+}
+
+/// 試作 `ENOMOTO_MIP_ORBGRP_LAZYK` (案 B、既定は切): [`find_orbitopes_grp`] で核の元を最初は探さず、要るときだけ群を作り直して探す。
+/// 核の元を探す試みのたびに問題全体の置換 (列数 n) を作るので、s 32・n 5024 (neos-826650) では手間の大半がここにかかっていた。
+/// 核を探さない形の手間の上限は `ENOMOTO_T_MIP_ORBGRP_WORK_LAZYK` (既定 2e9。neos-826650 で 1.6 秒ほど)
+pub(crate) fn orbgrp_lazyk() -> bool {
+    env_str!("ENOMOTO_MIP_ORBGRP_LAZYK").is_some_and(|v| v != "0" && v != "off")
+}
+
+/// [`orbgrp_split`]: 入れ替え `fs[c]` (列 c と c+1) が動かす `outside` の列を、長さ s の行 (行の上で `fs[c]` が位置 c と c+1 だけを入れ替える) に分ける。
+/// 動く列の全部を分けられれば行を返す (動かない列は行にしない)。分けられない列があれば `None`
+fn split_outside(fs: &[Vec<usize>], outside: &[usize], s: usize, work: &mut u64) -> Option<Vec<Vec<usize>>> {
+    let out: std::collections::HashSet<usize> = outside.iter().copied().collect();
+    let mut done: std::collections::HashSet<usize> = std::collections::HashSet::new();
+    let mut lines = Vec::new();
+    for &x in outside {
+        if done.contains(&x) || fs.iter().all(|f| f[x] == x) {
+            continue;
+        }
+        // 入れ替えの作用での x の軌道
+        let mut orb = vec![x];
+        let mut seen: std::collections::HashSet<usize> = std::collections::HashSet::from([x]);
+        let mut i = 0;
+        while i < orb.len() {
+            let y = orb[i];
+            i += 1;
+            for f in fs {
+                *work += 1;
+                if seen.insert(f[y]) {
+                    if !out.contains(&f[y]) || orb.len() >= s {
+                        return None;
+                    }
+                    orb.push(f[y]);
+                }
+            }
+        }
+        if orb.len() != s {
+            return None;
+        }
+        // 位置 0: fs[0] だけが動かす列
+        let p0 = orb.iter().copied().find(|&y| fs[0][y] != y && fs.iter().skip(1).all(|f| f[y] == y))?;
+        let mut line = vec![p0];
+        for f in fs {
+            let y = f[*line.last().unwrap()];
+            line.push(y);
+        }
+        line.truncate(s);
+        // 行の上で fs[c] が位置 c と c+1 だけを入れ替えるか
+        for (c, f) in fs.iter().enumerate() {
+            for d in 0..s {
+                *work += 1;
+                if f[line[d]] != line[if d == c { c + 1 } else if d == c + 1 { c } else { d }] {
+                    return None;
+                }
+            }
+        }
+        done.extend(line.iter().copied());
+        lines.push(line);
+    }
+    Some(lines)
 }
 
 /// `f` に、`kernel` の生む群の元 k を後ろから掛けた f∘k で、`outside` の列を全て動かさないものを探す (行の外の列への働きだけで幅優先、高々 4096 通り)。
@@ -2316,7 +2533,7 @@ pub fn find_orbitopes_grp(p: &MipProblem, sym: &Symmetry, used: &[bool], work_ca
                 (o0.iter().map(|&j| pos0[&g[j]] as u16).collect(), std::rc::Rc::new(g.clone()))
             })
             .collect();
-        let Some(mut cg) = ColGroup::new(s, cgens, work_cap.saturating_sub(work), !outside.is_empty()) else {
+        let Some(mut cg) = ColGroup::new(s, cgens, work_cap.saturating_sub(work), !outside.is_empty() && !orbgrp_lazyk()) else {
             if dbg {
                 eprintln!("SYM ORBGRP reject: {} gens, s {s}: Schreier-Sims over the work cap", gens.len());
             }
@@ -2331,7 +2548,8 @@ pub fn find_orbitopes_grp(p: &MipProblem, sym: &Symmetry, used: &[bool], work_ca
             }
             continue;
         }
-        let mut swaps = Vec::with_capacity(s - 1);
+        // 隣の列の入れ替えを実現する全体の置換を先に全部作る (試作 `ENOMOTO_MIP_ORBGRP_SPLIT` で行の外の列を行に分けるため)
+        let mut fs: Vec<Vec<usize>> = Vec::with_capacity(s - 1);
         for c in 0..s - 1 {
             let mut t: Vec<u16> = (0..s as u16).collect();
             t.swap(c, c + 1);
@@ -2344,6 +2562,44 @@ pub fn find_orbitopes_grp(p: &MipProblem, sym: &Symmetry, used: &[bool], work_ca
                 }
                 continue 'comp;
             }
+            fs.push(f);
+        }
+        // 試作 `ENOMOTO_MIP_ORBGRP_SPLIT` (案 A、既定は切、analysis/slow_coll_20261219/neos-826650.md): 入れ替えが行の外の整数列を動かすとき、
+        // 動く列を入れ替えの作用で長さ s の行に分けられれば (各行の上で入れ替え c がちょうど列 c と c+1 を入れ替える)、その行を行列に足す
+        // (neos-826650: 大きさ 64 の軌道が 32 ずつの 2 行に分かれる)。分けられなければ前の形 (核の元で動きを消す・捨てる) に戻る
+        if orbgrp_split() && outside.iter().any(|&j| fs.iter().any(|f| f[j] != j)) {
+            if let Some(lines) = split_outside(&fs, &outside, s, &mut work) {
+                if dbg {
+                    eprintln!("SYM ORBGRP split: {} columns outside the matrix into {} rows of {s}", lines.len() * s, lines.len());
+                }
+                let inl: std::collections::HashSet<usize> = lines.iter().flatten().copied().collect();
+                outside.retain(|j| !inl.contains(j));
+                mat.extend(lines);
+            } else if dbg {
+                eprintln!("SYM ORBGRP split: failed ({}x{s})", mat.len());
+            }
+        }
+        // 試作 `ENOMOTO_MIP_ORBGRP_LAZYK` (案 B): 核の元は、入れ替えが行の外の列を動かすときだけ、群を作り直して探す
+        if !cg.want_kernel && outside.iter().any(|&j| fs.iter().any(|f| f[j] != j)) {
+            let cgens: Vec<(Vec<u16>, std::rc::Rc<Vec<usize>>)> = gens
+                .iter()
+                .map(|&k| {
+                    let g = &sym.generators[k];
+                    (o0.iter().map(|&j| pos0[&g[j]] as u16).collect(), std::rc::Rc::new(g.clone()))
+                })
+                .collect();
+            let Some(cg2) = ColGroup::new(s, cgens, work_cap.saturating_sub(work), true) else {
+                if dbg {
+                    eprintln!("SYM ORBGRP reject: {} gens, s {s}: Schreier-Sims with the kernel over the work cap", gens.len());
+                }
+                work = work_cap + 1;
+                continue;
+            };
+            work += cg2.work;
+            cg = cg2;
+        }
+        let mut swaps = Vec::with_capacity(s - 1);
+        for (c, f) in fs.into_iter().enumerate() {
             // 行の外の整数列は動かさない (動かすと、それへの分枝で道の領域が列の入れ替えで閉じない)。動かすなら、列に恒等に働く元
             // (`cg.kernel` の生む群) を後ろから掛けて、行の外の動きを消せるか幅優先で探す (行の上の働きは変わらない)
             let f = if outside.iter().any(|&j| f[j] != j) { fix_outside(f, &cg.kernel, &outside, &mut work).unwrap_or_default() } else { f };
@@ -2985,9 +3241,17 @@ impl OrbitalGens {
     /// (HiGHS と同じ、固定群の部分群)。多くても `max_gens` 本 (`q` を動かさない生成元を先に入れる)。どれも固定群の元なので、
     /// 本数を打ち切っても部分群の生成元として正しい。
     pub fn schreier_stabilizer(h: &[std::rc::Rc<Vec<u32>>], q: u32, max_orbit: usize, max_gens: usize) -> Vec<std::rc::Rc<Vec<u32>>> {
+        Self::schreier_stabilizer_n(h, q, max_orbit, max_gens).0
+    }
+
+    /// [`Self::schreier_stabilizer`] と同じで、作った軌道の点の数 (写し `u_x` の数。記憶はおよそ点の数 × 置換の長さ × 4 バイト) と、
+    /// 新しく作った置換の数 (`h` から写して共有するものを除く) も返す (試作 `ENOMOTO_MIP_SYM_OF_ORBIT_AUTO` の記憶の記録)。
+    pub fn schreier_stabilizer_n(h: &[std::rc::Rc<Vec<u32>>], q: u32, max_orbit: usize, max_gens: usize) -> (Vec<std::rc::Rc<Vec<u32>>>, usize, usize) {
         let mut out: Vec<std::rc::Rc<Vec<u32>>> = h.iter().filter(|g| g[q as usize] == q).take(max_gens).cloned().collect();
+        // `h` から写した (共有する) 置換の数。これより後ろが新しく作った置換
+        let shared = out.len();
         if h.iter().all(|g| g[q as usize] == q) || out.len() >= max_gens {
-            return out;
+            return (out, 0, 0);
         }
         let m = h[0].len();
         // 軌道と、各点への写し u_x (q -> x) を幅優先で作る
@@ -3004,7 +3268,7 @@ impl OrbitalGens {
                 let y = g[x as usize];
                 if !u.contains_key(&y) {
                     if u.len() >= max_orbit {
-                        return out;
+                        return (out, u.len(), 0);
                     }
                     // u_y = g ∘ u_x
                     let uy: Vec<u32> = ux.iter().map(|&t| g[t as usize]).collect();
@@ -3036,12 +3300,14 @@ impl OrbitalGens {
                 if seen.insert(g.clone()) {
                     out.push(g);
                     if out.len() >= max_gens {
-                        return out;
+                        let new = out.len() - shared;
+                        return (out, order.len(), new);
                     }
                 }
             }
         }
-        out
+        let new = out.len() - shared;
+        (out, order.len(), new)
     }
 
     /// 位置の上の置換 `perms` の軌道のうち、`keep` を満たす列が 2 本以上あるもの (`keep` の列だけ)。
@@ -3104,6 +3370,28 @@ mod tests {
 
     fn inf() -> f64 {
         f64::INFINITY
+    }
+
+    /// 試作 `ENOMOTO_MIP_SYM_UNION` の生成元の合わせ: 群に入る置換 (S3 の互換 (0 2)) と重複・恒等は落とし、入らないもの ((3 4)) は足す
+    #[test]
+    fn union_generators_drops_redundant() {
+        let p = |v: &[usize]| v.to_vec();
+        let base = vec![p(&[1, 0, 2, 3, 4]), p(&[1, 2, 0, 3, 4])];
+        let extra = vec![p(&[2, 1, 0, 3, 4]), p(&[1, 0, 2, 3, 4]), p(&[0, 1, 2, 3, 4]), p(&[0, 1, 2, 4, 3]), p(&[1, 0, 2, 4, 3])];
+        let dl = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        for keep in [true, false] {
+            let (g, st) = union_generators(base.clone(), &extra, dl, 1 << 20, 64, keep);
+            // (0 2) は冗長、(0 1) は重複、恒等は落とす、(3 4) は軌道をつなぐので足す、(0 1)(3 4) は (0 1) と (3 4) で作れるので冗長
+            assert_eq!(st, [1, 2, 2, 0, 0]);
+            assert_eq!(g.len(), 3);
+            assert_eq!(g[2], p(&[0, 1, 2, 4, 3]));
+        }
+        // 期限切れでふるえないとき: 軌道をつなぐ (3 4) は足し、軌道を変えない (0 2)・(0 1)(3 4) は keep_unchecked のときだけ足す
+        let past = std::time::Instant::now();
+        let (g, st) = union_generators(base.clone(), &extra, past, 1 << 20, 64, false);
+        assert_eq!((st, g.len()), ([1, 2, 0, 0, 2], 3));
+        let (g, st) = union_generators(base, &extra, past, 1 << 20, 64, true);
+        assert_eq!((st, g.len()), ([1, 2, 0, 2, 0], 5));
     }
 
     #[test]
@@ -3220,6 +3508,25 @@ mod tests {
         assert!(part_match(&pa, &pb));
         // 確かめの後の scratch は 0 に戻っている (次の呼びで使い回すため)
         assert!(sc.0.acc.iter().all(|&v| v == 0) && sc.0.touched.is_empty());
+    }
+
+    /// analysis/stein15inf_crash_20261220: stein15inf (MIPLIB 2017、実行不能) の前処理の後の問題 (15 列・37 行、行は全部係数 1)。
+    /// 探索の A と B の分割で、同じ番号のセルが片側は列・片側は行になる形が大きさだけの比べ ([`part_match`]) を通り、近道
+    /// ([`shortcut_part`]) が列を行の頂点 (番号 15 以上) に写す置換を作って、確かめ ([`verify_moved`]) が範囲の外を読んで panic した
+    #[test]
+    fn stein15inf_presolved_detect_keeps_cols_and_rows_apart() {
+        let rows: Vec<Vec<(usize, f64)>> = [&[2, 3, 5][..], &[3, 4, 6][..], &[0, 4, 7][..], &[0, 1, 8][..], &[1, 2, 9][..], &[1, 4, 5][..], &[0, 2, 6][..], &[1, 3, 7][..], &[2, 4, 8][..], &[0, 3, 9][..], &[7, 8, 10][..], &[8, 9, 11][..], &[5, 9, 12][..], &[5, 6, 13][..], &[6, 7, 14][..], &[6, 9, 10][..], &[5, 7, 11][..], &[6, 8, 12][..], &[7, 9, 13][..], &[5, 8, 14][..], &[0, 12, 13][..], &[1, 13, 14][..], &[2, 10, 14][..], &[3, 10, 11][..], &[4, 11, 12][..], &[0, 11, 14][..], &[1, 10, 12][..], &[2, 11, 13][..], &[3, 12, 14][..], &[4, 10, 13][..], &[0, 5, 10][..], &[1, 6, 11][..], &[2, 7, 12][..], &[3, 8, 13][..], &[4, 9, 14][..], &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14][..], &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14][..]].iter().map(|r| r.iter().map(|&j| (j, 1.0)).collect()).collect();
+        let n = 15;
+        let mut row_lo = vec![1.0; 35];
+        let mut row_up = vec![f64::INFINITY; 35];
+        row_lo.extend([7.0, f64::NEG_INFINITY]);
+        row_up.extend([f64::INFINITY, 8.0]);
+        let p = MipProblem::from_rows(vec![0.0; n], vec![1.0; n], vec![1.0; n], 0.0, 1.0, vec![true; n], rows, row_lo, row_up);
+        let (s, _, _) = detect_seeded(&p, 10.0, 2000, u64::MAX, u64::MAX, &[], None, &[]);
+        for g in s.map(|s| s.generators).unwrap_or_default() {
+            let mut seen = vec![false; n];
+            assert!(g.len() == n && g.iter().all(|&k| k < n && !std::mem::replace(&mut seen[k], true)), "列の置換でない生成元 {g:?}");
+        }
     }
 
     #[test]

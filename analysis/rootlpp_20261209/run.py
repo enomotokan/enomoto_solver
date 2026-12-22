@@ -41,11 +41,22 @@ CFGS = {
     "CW": {"ENOMOTO_MIP_CONFLICT_REST_WALL": "1"},
     # 試作 PROPROW s (analysis/worse_dual_20261211 の 12 節): プロービングの前に疎化を 2 つに分ける
     "S": {"ENOMOTO_MIP_PROPROW": "s"},
+    # 疎化の同点の倍率の選び方 (analysis/slow240e_20261219 の deep2.md 6 節): 試作 SPARSIFY_TIE=a
+    "TA": {"ENOMOTO_MIP_SPARSIFY_TIE": "a"},
+    # 暫定解が良くなるたびに大域の境界で目的の行と行を伝播する (analysis/slow240e_20261219 の deep2.md 9 節、turia で 300 秒内に解けた): 試作 OBJPROP_REDO=g
+    "OG": {"ENOMOTO_MIP_OBJPROP_REDO": "g"},
+    "B": {"ENOMOTO_MIP_PROPB": "rctl"},
+    "OGB": {"ENOMOTO_MIP_OBJPROP_REDO": "g", "ENOMOTO_MIP_PROPB": "rctl"},
+    # 2026-12-20 に g が既定になった後の比べ: G0 = 前の既定 (g なし)、BG0 = B で g なし
+    "G0": {"ENOMOTO_MIP_OBJPROP_REDO": "0"},
+    "BG0": {"ENOMOTO_MIP_OBJPROP_REDO": "0", "ENOMOTO_MIP_PROPB": "rctl"},
     # LCGLEAFLEN の後退 (app1-2 の根の LP 130 秒) を避けるときの両腕
     "D0": {"ENOMOTO_MIP_LCGLEAFLEN": "0"},
     "S0": {"ENOMOTO_MIP_PROPROW": "s", "ENOMOTO_MIP_LCGLEAFLEN": "0"},
     # ほとんど平行な行の誤答の直し (analysis/nearpar_20261212) の前の形: 微小係数を右辺を動かさずに捨てる・交差の閾値 1e-9・PRR_TIGHT を成果で止めない
     "NP0": {"ENOMOTO_PRESOLVE_NEARPAR": "0", "ENOMOTO_T_PRESOLVE_CROSS_EPS": "1e-9"},
+    # 試作 DUAL_TIGHT_INEQ (analysis/slow_coll_20261219/nsrand-ipx.md 5 節): 双対の議論で不等式の行を等式に上げる (目的列の代入で刻みが出る)
+    "DT": {"ENOMOTO_MIP_DUAL_TIGHT_INEQ": "1"},
     "NRtwxU": {"ENOMOTO_MIP_PRELCG": "APQJUK", "ENOMOTO_MIP_ROOTLCG": "lo", "ENOMOTO_MIP_ROOTRESTART2": "me", "ENOMOTO_MIP_ROOTLPP": "twx", "ENOMOTO_MIP_RLPPU": "a"},
 }
 sys.path.insert(0, str(D.parent / "cbcimpl_20261029"))

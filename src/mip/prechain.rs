@@ -78,6 +78,8 @@ struct Epoch {
 
 /// スレッドの間で分け合う状態
 pub(crate) struct Shared {
+    /// 作ったときの暫定解の記録の文脈 ([`super::inc_ctx`])。作業スレッドは成分分解の後も動き続け、出す値は作ったときの問題の値
+    inc_ctx: u64,
     stop: Arc<AtomicBool>,
     /// 番号がこれ以上のスレッドは次の区切りで抜ける (根に入ったら減らす)
     active: AtomicUsize,
@@ -429,8 +431,9 @@ impl Shared {
         self.n_found.fetch_add(1, Ordering::Relaxed);
         self.first_at.lock().unwrap().get_or_insert(self.t0.elapsed().as_secs_f64());
         super::phase_inc("chain_first", Some(z));
-        // 全体の暫定解の記録にもその時点で入れる (前処理の終わりまで遅れて見えた、analysis/lockfill_20261213。記録だけで道筋は変えない)
-        super::record_incumbent(z);
+        // 全体の暫定解の記録にもその時点で入れる (前処理の終わりまで遅れて見えた、analysis/lockfill_20261213。記録だけで道筋は変えない)。
+        // 作ったときの文脈で入れる (成分分解の後に全体の値を成分の値として入れていた、analysis/mzzv42z_inc_20261219)
+        super::record_incumbent_from(self.inc_ctx, z);
         if ver == self.root_ver.load(Ordering::Acquire) {
             self.mailbox.lock().unwrap().push(x.to_vec());
         }
@@ -601,7 +604,9 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
         };
         let is_root = ver == sh.root_ver.load(Ordering::Acquire);
         // 根の問題: 番号 0 のスレッドが FJ_P3 の問題を作る (止める合図・求解の期限で打ち切る)
-        if is_root && fj_p3 && id == 0 && sh.p3.lock().unwrap().as_ref().is_none_or(|(v, _)| *v != ver) {
+        // `FJLCG1T` の `p` ([`super::fjlcg1t::skip_p3`]): 交互の連鎖では FJ_P3 の問題を作らず、根の問題のまま探す (作るのに air03 で 2.3 秒、
+        // 渡した秒を越えて使われ、易しい問題の上乗せの元になった)
+        if is_root && fj_p3 && id == 0 && !(sh.baton.is_some() && super::fjlcg1t::skip_p3()) && sh.p3.lock().unwrap().as_ref().is_none_or(|(v, _)| *v != ver) {
             let dl = Some(sh.deadline());
             // 止める合図 (主の根のカットのループの終わり) と求解の期限で打ち切る (今の根の FJ のスレッドと同じ)
             let r = crate::cancel::with_halt(Some(sh.wstop[id].clone()), || super::with_presolve_deadline(dl, || super::fj_p3_problem(&q)));
@@ -1210,6 +1215,8 @@ impl Drop for Chain {
 struct LcgX {
     /// 1 スレッド: 最初の LCG の回の前に回す FJ の用意 (時間上限, 始めの時刻, ログ, 種)
     pre1t: Option<(f64, Instant, bool, u64)>,
+    /// 試作 `ENOMOTO_MIP_PRE1T_INFFIRST` の `o` ([`pre1t_at_presolve_end`]): 前処理の最初の LCG の回の時点の問題 (前の既定で FJ を回していた問題)
+    pre1t_prob: Option<MipProblem>,
     /// 前処理の中で知った最良の解 (前処理の途中の問題の列。列の番号は前処理で変わらない)
     best: Option<Vec<f64>>,
     /// 主のスレッドが前処理の中で見つけた解のうち、見つけた問題での目的値 (写さない値) が一番良いもの ([`take_orig_best`])
@@ -1284,6 +1291,7 @@ fn pre1t_fj(prob: &MipProblem) {
     super::heuristics::MIX_STALL.with(|c| c.set(prev_stall));
     let x = found.into_inner().unwrap().filter(|x| prob.is_feasible(x, 1e-6));
     LCGX.with(|c| c.borrow_mut().y_used += t.elapsed().as_secs_f64());
+    PRE1T_SECS.with(|c| c.set(t.elapsed().as_secs_f64()));
     if verbose {
         eprintln!(
             "MIP: PRECHAIN L: 1-thread FJ + Local-MIP before the first presolve LCG round {:.2}s (cap {cap:.2}s): {} ({:.2}s)",
@@ -1298,6 +1306,80 @@ fn pre1t_fj(prob: &MipProblem) {
         note_orig(prob, &x);
         LCGX.with(|c| c.borrow_mut().best = Some(x));
     }
+}
+
+/// `ENOMOTO_MIP_PRE1T_INFFIRST` (analysis/pre1tfj_infeas_20261220 の 4 節・5 節。既定は `po` (2026-12-20 から、その前は `p`)、`p` で `o` なし、`0`・`off` で前の形、`1` で最初の回の後): 1 スレッドで、前処理の最初の
+/// LCG の回の前に回す FJ + Local-MIP ([`pre1t_fj`]) を、その回の後に回す。回が実行不能を示せば FJ は回さずに終わる (実行不能で解の
+/// ない小さい問題で、FJ が上限 (手間の時計で 5 秒) まで解を探し続けていた)。示せなければ回の直後に今と同じ FJ を回し、その解は
+/// 次の回と前処理の後に渡る。最初の回は FJ の解 (打ち切り値による伝播) なしで回る
+/// 値 `p` (4 節の続き): 前処理の LCG の回の全部と前処理の残り (HNFPRE など) の後、前処理の後の問題で FJ を回す
+/// ([`pre1t_at_presolve_end`])。前処理のどこかで実行不能が示せれば FJ は回らない。前処理の中の LCG の回・LP による固定は FJ の解なしで回る
+/// 2026-12-20 に利用者の判断で `p` を既定化 (HEAD5 の依頼)。根拠 (README 4 節): P58 1T 600 秒 (種 1) で解けた数 49 / 49、シフト付き
+/// 幾何平均 16.95 / 16.96 秒。実行不能の小さい問題の 1T が 1 秒台 → 0.01 秒 (enlight4/9/11・stein9inf、fuzz の実行不能 21 種の平均
+/// 1.87 → 0.52 秒)。副作用: 道筋は 2/3 ほどの問題で変わり、blend2 (0.05 → 1.26 秒)・blp-ar98 (0.72 → 2.16 秒) で最初の暫定解が遅れる
+/// (前処理の後の問題で FJ が解を見つけにくい)。HNFPRE の置き換えがあるとき・前処理を使わないときは FJ を回さない
+/// 戻り値: 0 = 切 (前の形)、1 = 最初の回の後、2 = 前処理の後 (`p`・`po`、既定は `po` ([`pre1t_orig_on`]))
+pub(crate) fn pre1t_inffirst_mode() -> u8 {
+    static V: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *V.get_or_init(|| match env_str!("ENOMOTO_MIP_PRE1T_INFFIRST") {
+        Some("0") | Some("off") => 0,
+        None => 2,
+        Some(v) if v.contains('p') => 2,
+        Some(_) => 1,
+    })
+}
+
+/// `ENOMOTO_MIP_PRE1T_INFFIRST` の `o` (`po` のように `p` と合わせる。既定は `po`、`=p` で `o` なし、analysis/pre1tfj_infeas_20261220 の 5 節): 前処理の後に
+/// 回す FJ を、前処理の後の問題ではなく、前処理の最初の LCG の回の時点の問題 (前の既定 (`0`) で FJ を回していた問題) を写して取っておいたもので
+/// 回す。前処理の後の問題は FJ に解きにくいことがあった (blend2 1T: 元の形では 0.02 秒で解、前処理の後では上限 0.10 秒で解なし。最初の暫定解が
+/// 0.05 → 1.26 秒に遅れた)。解は前処理で列の番号が変わらないので、[`take_presolve_solution`] で前処理の後の問題に写す (固定の列をそろえ、
+/// 実行可能なら開始解、そうでなければ元の問題の答えの候補)。前処理の中の LCG の回・LP による固定が FJ の解なしで回るのは `p` と同じ
+/// 2026-12-20 に既定にした (利用者の承認)、analysis/pre1tfj_infeas_20261220/README.md 5 節。P58 1T 600 秒 (種 1) で `p` と比べ、解けた数 49 / 49、
+/// シフト付き幾何平均 15.70 / 15.46 秒、最初の暫定解の時刻の幾何平均 0.091 / 0.091 秒。blend2・blp-ar98 の最初の暫定解の遅れが直り、flugpl・30n20b8
+/// などでは逆に遅れる (どちらの問題が FJ に解きやすいかは問題による)
+fn pre1t_orig_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| pre1t_inffirst_mode() == 2 && env_str!("ENOMOTO_MIP_PRE1T_INFFIRST").is_none_or(|v| v.contains('o')))
+}
+
+/// `ENOMOTO_MIP_PRE1T_INFFIRST=p`・`po` (既定は `po`): 前処理が実行不能を示さずに終わった後 (前処理の後の問題 `prob`) に呼ぶ。1 スレッドの FJ の用意が残っていれば
+/// ここで回す (解は [`take_presolve_solution`] で開始解の候補になる)
+pub(crate) fn pre1t_at_presolve_end(prob: &MipProblem) {
+    if has('L') && pre1t_inffirst_mode() == 2 {
+        // `o`: 最初の LCG の回の時点の問題を取っておいたなら、それで回す
+        match LCGX.with(|c| c.borrow_mut().pre1t_prob.take()) {
+            Some(q) => pre1t_fj(&q),
+            None => pre1t_fj(prob),
+        }
+    }
+}
+
+thread_local! {
+    /// [`inffirst_begin`] から [`inffirst_end`] まで (最初の LCG の回の間) 立つ
+    static PRE1T_DEFER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `ENOMOTO_MIP_PRE1T_INFFIRST`: LCG の回の始めに呼ぶ。1 スレッドの FJ がまだ回っていなければ、この回の間は回さない印を立てて `true`
+pub(crate) fn inffirst_begin() -> bool {
+    if !has('L') || pre1t_inffirst_mode() != 1 || LCGX.with(|c| c.borrow().pre1t.is_none()) {
+        return false;
+    }
+    PRE1T_DEFER.with(|c| c.set(true));
+    true
+}
+
+/// `ENOMOTO_MIP_PRE1T_INFFIRST`: [`inffirst_begin`] が `true` だった回の終わりに呼ぶ。回が実行不能を示さなければ、ここで FJ を回す
+/// (回が早く戻って FJ の用意が残っていれば。実行不能なら用意を捨てる)
+pub(crate) fn inffirst_end(prob: &MipProblem, infeasible: bool) {
+    PRE1T_DEFER.with(|c| c.set(false));
+    if infeasible {
+        let v = LCGX.with(|c| c.borrow_mut().pre1t.take()).is_some_and(|p| p.2);
+        if v {
+            eprintln!("MIP: PRE1T_INFFIRST: the first presolve LCG round proved infeasibility; the 1-thread FJ + Local-MIP is skipped");
+        }
+        return;
+    }
+    pre1t_fj(prob);
 }
 
 /// 主のスレッドで前処理の途中の問題 `prob` で実行可能な解 `x` を見つけたら、写さない目的値で [`LcgX::orig_best`] を更新する
@@ -1357,7 +1439,19 @@ pub(crate) fn lcg_take_incumbent(prob: &MipProblem) -> Option<Vec<f64>> {
     if !has('L') {
         return None;
     }
-    pre1t_fj(prob);
+    // `ENOMOTO_MIP_PRE1T_INFFIRST`: `1` なら最初の回の間は 1 スレッドの FJ を回さず回の後に回す ([`inffirst_begin`])、`p` (既定) ならここでは回さず前処理の後に回す
+    if !PRE1T_DEFER.with(|c| c.get()) && pre1t_inffirst_mode() != 2 {
+        pre1t_fj(prob);
+    }
+    // `o` (既定、[`pre1t_orig_on`]): FJ の用意が残っている最初の回で、その時点の問題を写して取っておく (前処理の後に回す)
+    if pre1t_inffirst_mode() == 2 && pre1t_orig_on() {
+        LCGX.with(|c| {
+            let mut c = c.borrow_mut();
+            if c.pre1t.is_some() && c.pre1t_prob.is_none() {
+                c.pre1t_prob = Some(prob.clone());
+            }
+        });
+    }
     let (z, y) = pre_best(prob)?;
     LCGX.with(|c| {
         let mut c = c.borrow_mut();
@@ -1795,6 +1889,7 @@ pub(crate) fn disarm() {
     LCGX.with(|c| {
         let mut c = c.borrow_mut();
         c.pre1t = None;
+        c.pre1t_prob = None;
         // `Y` の 1 スレッドの一切れは最初の求解の前処理の間だけ (手間の合計 `y_ticks` は残す。前処理の LCG の時計が戻らないように)
         c.y1t = None;
         if c.verbose && (c.n_take > 0 || c.n_give_sol > 0 || c.n_give_units > 0 || c.lpp_calls > 0 || c.lcg_obj_conflicts > 0) {
@@ -1814,6 +1909,8 @@ pub(crate) fn disarm() {
         }
         c.verbose = false;
     });
+    // `FJLCG1T`: 根の終わりで止めなかった (根の途中で時間切れ) なら、ここで記録を出す
+    super::fjlcg1t::end();
     if let Some(c) = CUR.with(|c| c.borrow_mut().take()) {
         c.finish();
     }
@@ -1829,6 +1926,7 @@ pub(crate) fn prepar_share(threads: usize) -> Option<usize> {
 #[allow(clippy::too_many_arguments)]
 fn spawn(q: Arc<MipProblem>, k: usize, deadline: (Instant, Instant), t0: Instant, verbose: bool, salt: u64, root: bool, seed: u64) -> (Arc<Shared>, Vec<std::thread::JoinHandle<()>>) {
     let sh = Arc::new(Shared {
+        inc_ctx: super::inc_ctx(),
         stop: Arc::new(AtomicBool::new(false)),
         active: AtomicUsize::new(k),
         running: AtomicUsize::new(k),
@@ -2083,4 +2181,15 @@ pub(crate) fn baton_give(secs: f64) -> f64 {
 /// `FJLCG1T`: 連鎖のスレッドの最良の目的値 (成果を数える。版の問題の空間)
 pub(crate) fn chain_best_z() -> Option<f64> {
     CUR.with(|c| c.borrow().as_ref().and_then(|c| c.sh.best.lock().unwrap().as_ref().map(|(_, z, _)| *z)))
+}
+
+thread_local! {
+    /// 試作 `ENOMOTO_MIP_FJLCG1T` の `u` ([`super::fjlcg1t`]): 前処理の 1 スレッドの FJ・Local-MIP の窓 ([`pre1t_fj`]) が使った秒
+    /// (worker が版を替えて探し始める用意の秒の見積もり。用意 + 探しなので多めに出る。回っていなければ 0)
+    static PRE1T_SECS: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+}
+
+/// `FJLCG1T` の `u`: [`PRE1T_SECS`] の値
+pub(crate) fn pre1t_secs() -> f64 {
+    PRE1T_SECS.with(|c| c.get())
 }

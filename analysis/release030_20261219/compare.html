@@ -1,0 +1,40 @@
+<!doctype html><html lang="ja"><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700;900&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0f172a;--card:#111c33;--ink:#e2e8f0;--mute:#94a3b8;--old:#64748b;--new:#38bdf8;--good:#34d399;--line:#1e293b}
+*{box-sizing:border-box;margin:0;padding:0}
+body{width:1200px;height:675px;background:var(--bg);color:var(--ink);font-family:'Noto Sans JP','WenQuanYi Zen Hei',sans-serif;padding:44px 56px}
+h1{font-size:44px;font-weight:900;letter-spacing:.5px}
+h1 .v{color:var(--new)} h1 .o{color:var(--old)}
+.sub{color:var(--mute);font-size:19px;margin-top:6px}
+table{width:100%;border-collapse:collapse;margin-top:28px;font-size:23px}
+th{color:var(--mute);font-weight:500;font-size:17px;text-align:center;padding:0 0 10px}
+th.l{text-align:left}
+td{padding:13px 0;border-top:1px solid var(--line);text-align:center;font-variant-numeric:tabular-nums}
+td.l{text-align:left;font-weight:500}
+td.l small{display:block;color:var(--mute);font-size:14px;font-weight:400}
+.o{color:var(--old)} .n{color:var(--new);font-weight:700}
+.d{color:var(--good);font-weight:700;font-size:19px;margin-left:8px}
+.ar{color:var(--mute);margin:0 8px}
+.grp{border-left:1px solid var(--line)}
+.foot{position:absolute;left:56px;right:56px;bottom:30px;color:var(--mute);font-size:14px;line-height:1.6}
+</style></head><body>
+<h1>ENOMOTO Solver <span class="v">0.3.0</span> <span class="o">vs 0.2.1</span></h1>
+<div class="sub">MIPLIB 2017 ベンチマーク 240 問 ・ 制限 600 秒 ・ 1 スレッド / 4 スレッド</div>
+<table>
+<tr><th class="l"></th><th>1 スレッド</th><th class="grp">4 スレッド</th></tr>
+<tr><td class="l">解けた問題の数<small>最適解を証明 (または実行不能を証明)</small></td>
+<td><span class="o">87</span><span class="ar">→</span><span class="n">102</span><span class="d">+15</span></td>
+<td class="grp"><span class="o">114</span><span class="ar">→</span><span class="n">124</span><span class="d">+10</span></td></tr>
+<tr><td class="l">平均の解く時間<small>シフト幾何平均 (10 秒)、未解決は 600 秒</small></td>
+<td><span class="o">238 s</span><span class="ar">→</span><span class="n">201 s</span><span class="d">−15%</span></td>
+<td class="grp"><span class="o">181 s</span><span class="ar">→</span><span class="n">157 s</span><span class="d">−13%</span></td></tr>
+<tr><td class="l">解が 1 つも見つからない問題<small>600 秒以内に実行可能解なし</small></td>
+<td><span class="o">32</span><span class="ar">→</span><span class="n">20</span></td>
+<td class="grp"><span class="o">24</span><span class="ar">→</span><span class="n">13</span></td></tr>
+<tr><td class="l">時間切れの問題の解の質<small>主ギャップの平均 (小さいほど良い)</small></td>
+<td><span class="o">0.317</span><span class="ar">→</span><span class="n">0.249</span></td>
+<td class="grp"><span class="o">0.258</span><span class="ar">→</span><span class="n">0.187</span></td></tr>
+</table>
+<div class="foot">同じ機械で両版を交互に計測 (Intel Xeon 2.1–2.3 GHz)、種 1。誤答 0 件。pip install enomoto-solver</div>
+</body></html>

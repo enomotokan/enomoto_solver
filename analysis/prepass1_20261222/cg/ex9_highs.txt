@@ -1,0 +1,110 @@
+# callgrind_annotate ex9_highs.cg (自分の分の上位 40、含む分の上位 60)
+27,987,760,871 (100.0%)  PROGRAM TOTALS
+--------------------------------------------------------------------------------
+Ir                      file:function
+--------------------------------------------------------------------------------
+3,487,444,929 (12.46%)  mip/HighsDomain.cpp:HighsDomain::updateActivityUbChange(int, double, double)
+3,449,303,698 (12.32%)  util/HighsCDouble.h:computeDelta(double, double, double, double, int&)
+1,798,877,194 ( 6.43%)  util/HighsCDouble.h:HighsDomain::updateActivityUbChange(int, double, double)
+1,637,798,020 ( 5.85%)  util/HighsCDouble.h:HighsLinearSumBounds::update(int&, HighsCDouble&, int, double, double) const
+  977,360,581 ( 3.49%)  util/HighsHash.h:HighsHashHelpers::sparse_combine(unsigned long&, int, unsigned long)
+  962,772,118 ( 3.44%)  util/HighsCDouble.h:HighsDomain::propagateRowUpper(int const*, double const*, int, double, HighsCDouble const&, int, HighsDomainChange*) const
+  914,483,902 ( 3.27%)  util/HighsCDouble.h:HighsDomain::markPropagate(int)
+  888,765,437 ( 3.18%)  mip/HighsDomain.cpp:HighsDomain::markPropagate(int)
+  848,085,364 ( 3.03%)  /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:HighsDomain::updateActivityUbChange(int, double, double)
+  719,016,502 ( 2.57%)  ./string/../sysdeps/x86_64/multiarch/memchr-avx2.S:__memchr_avx2 [/usr/lib/x86_64-linux-gnu/libc.so.6]
+  449,909,178 ( 1.61%)  mip/HighsDomain.cpp:computeDelta(double, double, double, double, int&)
+  431,735,912 ( 1.54%)  util/HighsCDouble.h:presolve::HPresolve::strengthenInequalities(presolve::HighsPostsolveStack&, int&)
+  406,908,902 ( 1.45%)  util/HighsLinearSumBounds.cpp:HighsLinearSumBounds::add(int, int, double)
+  370,486,996 ( 1.32%)  /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/stl_vector.h:HighsDomain::markPropagate(int)
+  320,592,404 ( 1.15%)  ???:std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >::find_first_not_of(char const*, unsigned long, unsigned long) const [/usr/lib/x86_64-linux-gnu/libstdc++.so.6.0.
+  285,432,257 ( 1.02%)  mip/HighsDomain.h:HighsDomain::markPropagate(int)
+  252,483,588 ( 0.90%)  util/HighsCDouble.h:activityContributionMin(double, double const&, double const&)
+  227,346,466 ( 0.81%)  ???:std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >::find_first_of(char const*, unsigned long, unsigned long) const [/usr/lib/x86_64-linux-gnu/libstdc++.so.6.0.33]
+  214,083,170 ( 0.76%)  util/HighsCDouble.h:HighsDomain::adjustedLb(int, HighsCDouble, bool&) const
+  195,130,321 ( 0.70%)  util/HighsLinearSumBounds.cpp:HighsLinearSumBounds::remove(int, int, double)
+  190,828,485 ( 0.68%)  mip/HighsDomain.h:HighsDomain::updateActivityUbChange(int, double, double)
+  181,504,517 ( 0.65%)  ./string/../sysdeps/x86_64/multiarch/strlen-avx2.S:__strlen_avx2 [/usr/lib/x86_64-linux-gnu/libc.so.6]
+  177,854,158 ( 0.64%)  /usr/bin/../lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:bool std::operator==<char, std::char_traits<char>, std::allocator<char> >(std::__cxx11::basic_string<char, st
+  154,204,558 ( 0.55%)  presolve/HPresolveEnumeration.cpp:presolve::HPresolve::enumerateSolutions(presolve::HighsPostsolveStack&)
+  153,505,124 ( 0.55%)  mip/HighsDomain.cpp:HighsDomain::propagate()
+  152,606,089 ( 0.55%)  mip/HighsDomain.cpp:HighsDomain::propagateRowUpper(int const*, double const*, int, double, HighsCDouble const&, int, HighsDomainChange*) const
+  143,544,812 ( 0.51%)  util/HighsLinearSumBounds.cpp:HighsLinearSumBounds::update(int&, HighsCDouble&, int, double, double) const
+  135,753,184 ( 0.49%)  mip/HighsMipSolver.h:HighsDomain::markPropagate(int)
+  135,279,163 ( 0.48%)  util/HighsCDouble.h:HighsIntegers::integralScale(double const*, int, double, double)
+  129,641,375 ( 0.46%)  ./stdlib/./stdlib/strtod_l.c:____strtod_l_internal [/usr/lib/x86_64-linux-gnu/libc.so.6]
+  123,903,998 ( 0.44%)  util/HighsCDouble.h:presolve::HPresolve::computeColBounds(int, int, double, int, double*, double*, double*, double*)::$_2::operator()(presolve::HPresolve::computeColBounds(int, int, double, int, d
+  121,631,286 ( 0.43%)  ./string/../sysdeps/x86_64/multiarch/memmove-vec-unaligned-erms.S:__memcpy_avx_unaligned_erms [/usr/lib/x86_64-linux-gnu/libc.so.6]
+  115,784,068 ( 0.41%)  mip/HighsDomain.cpp:HighsDomain::adjustedLb(int, HighsCDouble, bool&) const
+  111,815,686 ( 0.40%)  mip/HighsMipSolver.h:HighsDomain::updateActivityUbChange(int, double, double)
+  110,734,485 ( 0.40%)  ./string/../sysdeps/x86_64/multiarch/memcmp-avx2-movbe.S:__memcmp_avx2_movbe [/usr/lib/x86_64-linux-gnu/libc.so.6]
+  107,710,231 ( 0.38%)  io/HMpsFF.cpp:free_format_parser::HMpsFF::checkFirstWord(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&, unsigned long&, unsigned long&, std::__cxx11::basic_strin
+  106,183,462 ( 0.38%)  util/HighsCDouble.h:HighsDomain::propagateRowLower(int const*, double const*, int, double, HighsCDouble const&, int, HighsDomainChange*) const
+  100,052,928 ( 0.36%)  presolve/HPresolveParallelRowsAndCols.cpp:presolve::HPresolve::detectParallelRowsAndCols(presolve::HighsPostsolveStack&)
+   99,845,697 ( 0.36%)  util/HighsLinearSumBounds.cpp:HighsLinearSumBounds::implBndsValidAfterCoefChange(int, int, double, double)
+   93,206,152 ( 0.33%)  util/HighsCDouble.h:presolve::HPresolve::rowPresolve(presolve::HighsPostsolveStack&, int)
+
+27,987,760,871 (100.0%)  PROGRAM TOTALS
+--------------------------------------------------------------------------------
+Ir                       file:function
+--------------------------------------------------------------------------------
+27,987,760,871 (100.0%)  ???:0x000000000001f530 [/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2]
+27,985,600,356 (99.99%)  ???:(below main)
+27,985,600,344 (99.99%)  ./csu/../csu/libc-start.c:__libc_start_main@@GLIBC_2.34 [/usr/lib/x86_64-linux-gnu/libc.so.6]
+27,984,460,870 (99.99%)  ./csu/../sysdeps/nptl/libc_start_call_main.h:(below main) [/usr/lib/x86_64-linux-gnu/libc.so.6]
+27,983,921,295 (99.99%)  /tmp/claude-0/s/215172974992/scratchpad/hsrc/x/highspy-1.16.1/app/drv.cpp:main
+24,535,333,193 (87.66%)  lp_data/Highs.cpp:Highs::run()
+24,447,963,315 (87.35%)  lp_data/Highs.cpp:Highs::optimizeModel()
+24,447,895,735 (87.35%)  lp_data/Highs.cpp:Highs::optimizeModelTryCatch()
+24,447,895,687 (87.35%)  lp_data/Highs.cpp:Highs::calledOptimizeModel(Highs::OptimizeModelContext&)
+24,446,755,147 (87.35%)  lp_data/Highs.cpp:Highs::optimizeModelMip(Highs::OptimizeModelContext&)
+24,446,754,838 (87.35%)  lp_data/Highs.cpp:Highs::callSolveMip(HighsLp&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&)
+24,446,753,943 (87.35%)  lp_data/HighsSolve.cpp:solveMip(HighsMipSolverObject&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&)
+24,408,100,189 (87.21%)  mip/HighsMipSolver.cpp:HighsMipSolver::run()
+24,366,845,966 (87.06%)  mip/HighsMipSolverData.cpp:HighsMipSolverData::runMipPresolve(int)
+24,362,663,088 (87.05%)  presolve/HPresolve.cpp:presolve::HPresolve::run(presolve::HighsPostsolveStack&)
+24,362,641,849 (87.05%)  presolve/HPresolve.cpp:presolve::HPresolve::presolve(presolve::HighsPostsolveStack&)
+18,089,663,116 (64.63%)  presolve/HPresolveEnumeration.cpp:presolve::HPresolve::enumerateSolutions(presolve::HighsPostsolveStack&)
+13,234,506,808 (47.29%)  mip/HighsDomain.cpp:HighsDomain::doChangeBound(HighsDomainChange const&)
+13,076,261,953 (46.72%)  mip/HighsDomain.cpp:HighsDomain::updateActivityUbChange(int, double, double)
+ 9,780,230,768 (34.94%)  mip/HighsDomain.cpp:HighsDomain::propagate()
+ 8,380,097,200 (29.94%)  mip/HighsDomain.cpp:HighsDomain::changeBound(HighsDomainChange, HighsDomain::Reason)
+ 5,179,991,905 (18.51%)  mip/HighsDomain.cpp:HighsDomain::backtrack()
+ 3,899,212,876 (13.93%)  mip/HighsDomain.cpp:computeDelta(double, double, double, double, int&)
+ 3,449,303,698 (12.32%)  util/HighsCDouble.h:computeDelta(double, double, double, double, int&)
+ 3,447,811,120 (12.32%)  lp_data/Highs.cpp:Highs::readModel(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&)
+ 3,374,701,371 (12.06%)  io/FilereaderMps.cpp:FilereaderMps::readModelFromFile(HighsOptions const&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, HighsModel&)
+ 3,363,893,881 (12.02%)  io/HMpsFF.cpp:free_format_parser::HMpsFF::loadProblem(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, HighsModel&)
+ 3,346,577,232 (11.96%)  io/HMpsFF.cpp:free_format_parser::HMpsFF::parse(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&)
+ 2,910,795,151 (10.40%)  io/HMpsFF.cpp:free_format_parser::HMpsFF::parseCols(std::istream&)
+ 2,789,151,122 ( 9.97%)  mip/HighsDomain.cpp:HighsDomain::changeBound(HighsDomainChange, HighsDomain::Reason)'2
+ 2,774,197,702 ( 9.91%)  presolve/HPresolve.cpp:presolve::HPresolve::rowPresolve(presolve::HighsPostsolveStack&, int)
+ 2,633,512,129 ( 9.41%)  mip/HighsDomain.cpp:HighsDomain::markPropagate(int)
+ 1,973,004,978 ( 7.05%)  presolve/HPresolve.cpp:presolve::HPresolve::initialRowAndColPresolve(presolve::HighsPostsolveStack&)
+ 1,954,198,737 ( 6.98%)  mip/HighsCliqueTable.cpp:HighsCliqueTable::addImplications(HighsDomain&, int, int)
+ 1,896,846,096 ( 6.78%)  util/HighsHashTree.h:HighsCliqueTable::addImplications(HighsDomain&, int, int)
+ 1,891,186,243 ( 6.76%)  mip/HighsCliqueTable.cpp:HighsCliqueTable::addImplications(HighsDomain&, int, int)::$_0::operator()(int) const
+ 1,849,535,765 ( 6.61%)  mip/HighsDomain.h:HighsCliqueTable::addImplications(HighsDomain&, int, int)::$_0::operator()(int) const
+ 1,810,479,848 ( 6.47%)  mip/HighsDomain.cpp:HighsDomain::propagateRowUpper(int const*, double const*, int, double, HighsCDouble const&, int, HighsDomainChange*) const
+ 1,806,198,152 ( 6.45%)  util/HighsLinearSumBounds.cpp:HighsLinearSumBounds::update(int&, HighsCDouble&, int, double, double) const
+ 1,798,877,194 ( 6.43%)  util/HighsCDouble.h:HighsDomain::updateActivityUbChange(int, double, double)
+ 1,790,398,000 ( 6.40%)  util/HighsHashTree.h:_ZN13HighsHashTreeIiiE16for_each_recurseIbRZN16HighsCliqueTable15addImplicationsER11HighsDomainiiE3$_0TnNSt9enable_ifIXntsr3std7is_voidIT_EE5valueEiE4typeELi0EEES8_NS0_7NodeP
+ 1,777,710,099 ( 6.35%)  util/HighsHash.h:_ZN13HighsHashTreeIiiE16for_each_recurseIbRZN16HighsCliqueTable15addImplicationsER11HighsDomainiiE3$_0TnNSt9enable_ifIXntsr3std7is_voidIT_EE5valueEiE4typeELi0EEES8_NS0_7NodePtrEO
+ 1,654,011,156 ( 5.91%)  presolve/HPresolve.cpp:presolve::HPresolve::matrixNonZeroChanged(int, int, double, double, bool, bool)
+ 1,637,798,020 ( 5.85%)  util/HighsCDouble.h:HighsLinearSumBounds::update(int&, HighsCDouble&, int, double, double) const
+ 1,566,754,034 ( 5.60%)  util/HighsLinearSumBounds.cpp:HighsLinearSumBounds::add(int, int, double)
+ 1,498,195,091 ( 5.35%)  presolve/HPresolve.cpp:presolve::HPresolve::fastPresolveLoop(presolve::HighsPostsolveStack&)
+ 1,487,314,027 ( 5.31%)  util/HighsLinearSumBounds.cpp:HighsLinearSumBounds::implBndsValidAfterCoefChange(int, int, double, double)
+ 1,485,699,672 ( 5.31%)  presolve/HPresolveParallelRowsAndCols.cpp:presolve::HPresolve::detectParallelRowsAndCols(presolve::HighsPostsolveStack&)
+ 1,479,523,453 ( 5.29%)  presolve/HPresolve.cpp:presolve::HPresolve::rowPresolve(presolve::HighsPostsolveStack&, int)::$_9::operator()(int, HighsCDouble, HighsCDouble, double, bool) const
+ 1,422,872,091 ( 5.08%)  presolve/HPresolve.cpp:presolve::HPresolve::addToMatrix(int, int, double)
+ 1,346,358,866 ( 4.81%)  presolve/HPresolveProbingUtil.cpp:presolve::HPresolve::prepareProbing(presolve::HighsPostsolveStack&, bool&)
+ 1,190,818,659 ( 4.25%)  presolve/HPresolve.cpp:presolve::HPresolve::okFromCSC(std::vector<double, std::allocator<double> > const&, std::vector<int, std::allocator<int> > const&, std::vector<int, std::allocator<int> > co
+   981,203,455 ( 3.51%)  io/HMpsFF.cpp:free_format_parser::HMpsFF::checkFirstWord(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >&, unsigned long&, unsigned long&, std::__cxx11::basic_stri
+   977,360,581 ( 3.49%)  util/HighsHash.h:HighsHashHelpers::sparse_combine(unsigned long&, int, unsigned long)
+   973,634,646 ( 3.48%)  presolve/HPresolve.cpp:presolve::HPresolve::presolveChangedRows(presolve::HighsPostsolveStack&)
+   966,130,618 ( 3.45%)  mip/HighsCliqueTable.cpp:HighsCliqueTable::addImplications(HighsDomain&, int, int)'2
+   962,772,118 ( 3.44%)  util/HighsCDouble.h:HighsDomain::propagateRowUpper(int const*, double const*, int, double, HighsCDouble const&, int, HighsDomainChange*) const
+   955,700,068 ( 3.41%)  util/HighsHashTree.h:HighsCliqueTable::addImplications(HighsDomain&, int, int)'2
+   922,148,681 ( 3.29%)  mip/HighsCliqueTable.cpp:HighsCliqueTable::addImplications(HighsDomain&, int, int)::$_0::operator()(int) const'2
+   915,947,441 ( 3.27%)  mip/HighsDomain.h:HighsCliqueTable::addImplications(HighsDomain&, int, int)::$_0::operator()(int) const'2

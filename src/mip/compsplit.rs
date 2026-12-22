@@ -21,6 +21,8 @@ use super::solver::{MipParams, MipResult, MipStatus};
 thread_local! {
     /// 成分の求解の中か (中では分け直さない)
     static IN_CHILD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// 成分の求解に入ったときのサブ MIP の入れ子の深さ (`ENOMOTO_MIP_SUBCOMP=2` が見る、[`child_blocks_subcomp2`])
+    static CHILD_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(u32::MAX) };
     /// 成分分解をした外側の求解の期限 ([`try_solve`] の始めの時刻 + 残りの時間)。成分の求解の中では、期限を厳密に守る部品
     /// (`ENOMOTO_MIP_DLSTRICT`) はこちらを見る ([`dl_override`])
     static HARD_DL: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
@@ -73,18 +75,30 @@ impl Drop for HardScope {
     }
 }
 
-/// 成分の求解の間だけ [`IN_CHILD`] を立てる
-struct ChildScope(bool);
+/// `ENOMOTO_MIP_SUBCOMP=2` で分けないか: 成分の求解の中で、成分の求解そのもの (サブ MIP の入れ子の深さが成分の求解に入ったときと同じ) か、
+/// サブ MIP の中で分けた成分の子 (入ったときの深さが 1 以上) の中なら分けない。分けてよいのは、外側 (深さ 0) で分けた成分の中の
+/// サブ MIP だけ (成分 → サブ MIP → 成分 → サブ MIP … と重ねず 1 段に限る)
+fn child_blocks_subcomp2() -> bool {
+    in_child() && {
+        let d0 = CHILD_DEPTH.with(|d| d.get());
+        d0 != 0 || d0 == super::heuristics::SUBMIP_DEPTH.with(|d| d.get())
+    }
+}
+
+/// 成分の求解の間だけ [`IN_CHILD`] を立てる (入ったときのサブ MIP の入れ子の深さ [`CHILD_DEPTH`] も覚える)
+struct ChildScope(bool, u32);
 
 impl ChildScope {
     fn enter() -> Self {
-        ChildScope(IN_CHILD.with(|f| f.replace(true)))
+        let depth = super::heuristics::SUBMIP_DEPTH.with(|d| d.get());
+        ChildScope(IN_CHILD.with(|f| f.replace(true)), CHILD_DEPTH.with(|d| d.replace(depth)))
     }
 }
 
 impl Drop for ChildScope {
     fn drop(&mut self) {
         IN_CHILD.with(|f| f.set(self.0));
+        CHILD_DEPTH.with(|d| d.set(self.1));
     }
 }
 
@@ -314,7 +328,18 @@ fn same_rows(a: &MipProblem, b: &MipProblem, map: &[usize]) -> bool {
 /// 前処理の後の問題 `p` を連結成分に分けて解く。分けない (成分が 1 つ、成分に入らない行が破れているなど) なら `None`。
 /// 返す結果は `p` の空間 (列の数 `p.n`、目的値・下界は `p` の最小化形で定数込み)。
 pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> {
-    if !on() || in_child() || params.submip || params.restarts > 0 {
+    // `ENOMOTO_MIP_SUBCOMP` (2026-12-20 に利用者の判断で既定化、`=0`・`off` で切る。analysis/slow_coll_20261219/hsfast.md の 10・11 節):
+    // サブ MIP でも成分に分けて解く (neos-555424 の根の RENS のサブ問題は固定で 7 成分に分かれ、外側の求解なら成分ごとに 7.6 秒で最適、
+    // サブ MIP では 500 ノードで解なし)。既定化の根拠 (hsfast.md 10.2・10.4): neos-3118745-obra が 3 種とも解ける (既定は 600 秒で 261)、
+    // neos-555343 は 600 秒で 1792800 → 1520300 (Gw2y、uccase8.md)。P58 (600 秒・種 1) は 1T で解けた数 49 / 49・秒の sgm 比 1.001、
+    // 4T で 54 / 52・0.993。fuzz 1T・4T 誤答 0。段 `2` (成分の中のサブ MIP も分ける) は既定に含めない
+    let sub_ok = params.submip && env_def!("ENOMOTO_MIP_SUBCOMP", "1").is_some();
+    // `ENOMOTO_MIP_SUBCOMP=2` (試作): 外側の問題そのものが成分に分かれて解かれているとき (uccase8 など) も、その成分の中の
+    // サブ MIP を分ける (`1` は成分の求解の中のサブ MIP では分けない)。止めるのは成分の求解そのもの (入れ子の深さが同じ) だけ
+    let sub_in_child = sub_ok && env_str!("ENOMOTO_MIP_SUBCOMP").is_some_and(|v| v == "2");
+    // 試作 `ENOMOTO_MIP_SUBOUTER` (hsfast.md の 12 節): 外側の形で解く根のサブ MIP も、`2` と同じ規則で成分の中でも分ける
+    let blocked_by_child = if sub_in_child || params.sub_outer { child_blocks_subcomp2() } else { in_child() };
+    if !on() || blocked_by_child || (params.submip && !sub_ok) || params.restarts > 0 {
         return None;
     }
     let t0 = std::time::Instant::now();
@@ -372,6 +397,9 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
     // 定数: 元の定数 + 固定された列の費用
     let constant = p.offset + (0..p.n).filter(|&j| !free(j)).map(|j| p.cost[j] * p.col_lo[j]).sum::<f64>();
     // 全体の暫定解の記録 ([`super::record_incumbent`]・`ENOMOTO_MIP_TRACE_INC`): 成分の暫定解の値を全体の値にまとめるための表 (求解には使わない)
+    // サブ MIP の中で分けるとき (`SUBCOMP`・`SUBOUTER`) は外側の成分の表を退避し、終わりに戻す (hsfast.md の 12 節)
+    let sub_split = params.submip || params.sub_outer;
+    let outer_trace = if sub_split { super::trace_inc_comp_take() } else { None };
     super::trace_inc_comp(constant, Some((0..k).map(|c| iso[c].as_ref().map_or(c, |(r, _)| *r)).collect()));
     let cur = super::trace_inc_cur;
     // 解く順: 代表の成分を小さい順 (非零の数、同点は先頭の列の番号)
@@ -612,8 +640,12 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
         }
     }
     // 根の LP・根の下界の記録を全体の値にまとめる (記録だけ。結果のない成分は -inf で、まとめた値が有限でなければ置かない)
-    super::comp_root_finish(&res.iter().map(|r| r.as_ref().map_or(f64::NEG_INFINITY, |r| r.best_bound)).collect::<Vec<_>>());
-    super::trace_inc_comp(0.0, None);
+    if sub_split {
+        super::trace_inc_comp_restore(outer_trace);
+    } else {
+        super::comp_root_finish(&res.iter().map(|r| r.as_ref().map_or(f64::NEG_INFINITY, |r| r.best_bound)).collect::<Vec<_>>());
+        super::trace_inc_comp(0.0, None);
+    }
     Some(combine(p, &comps, res, constant, t0))
 }
 

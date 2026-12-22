@@ -476,9 +476,15 @@ fn tu_dump(nrows: usize, cols: &[Vec<(usize, f64)>], new_cols: usize, n_dump: &m
 impl MipFold {
     /// 畳んだ問題の解 y を元の問題の解に戻す (整数の組があれば繊維の LP を解く)。戻せなければ `None`。
     pub fn lift(&self, p: &MipProblem, y: &[f64]) -> Option<Vec<f64>> {
-        let f = &self.fold;
+        lift_fold(&self.fold, self.int_groups, p, y)
+    }
+}
+
+/// [`MipFold::lift`] の本体 (畳み方 `f` と整数の組の有無 `int_groups` だけで戻す。安全網の控え ([`solve_folded_mf`]) が別のスレッドから呼ぶ)
+fn lift_fold(f: &Fold, int_groups: bool, p: &MipProblem, y: &[f64]) -> Option<Vec<f64>> {
+    {
         let mut x = f.unfold(y);
-        if self.int_groups {
+        if int_groups {
             // 繊維: 1 列だけの整数列は値に固定、整数の組は和 Σ λ_w x_w = y_q + Σ λ_w δ_w を固定、連続列は自由
             let mut lo = p.col_lo.clone();
             let mut up = p.col_up.clone();
@@ -693,16 +699,56 @@ fn solve_folded_inner(p: &MipProblem, time_limit: f64, verbose: bool, solve: &dy
 /// [`solve_folded`] の本体 (畳んだ `mf` を受け取る)。
 fn solve_folded_mf(p: &MipProblem, mf: MipFold, time_limit: f64, verbose: bool, solve: &dyn Fn(&MipProblem, f64) -> MipResult) -> MipResult {
     let t0 = std::time::Instant::now();
+    // 整数の組で畳んだ問題は元の問題の緩和になりうる: 木が暫定解を受け取るたびに元の問題へ戻して確かめ、戻して一番良いものを持つ
+    // ([`super::origchk::capture_begin`])。最後の解を戻すと値が悪くなるときに、途中の解の方が良ければそれを使う。畳んだ値は元の値では
+    // ないので診断 `MIP-INC` には出さず ([`super::FOLD_RELAX`])、戻した値を出す
+    let relax = mf.int_groups;
+    if relax {
+        super::FOLD_RELAX.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    let cap = relax.then(|| {
+        let (fold, pa) = (mf.fold.clone(), std::sync::Arc::new(p.clone()));
+        let lift: super::origchk::Lifter = std::sync::Arc::new(move |y: &[f64]| lift_fold(&fold, true, &pa, y).map(|x| (pa.objective(&x), x)));
+        super::origchk::capture_begin(&mf.q, lift)
+    });
     let mut r = solve(&mf.q, (time_limit - mf.secs).max(0.0));
+    let best_cap = cap.and_then(super::origchk::capture_end);
+    if relax {
+        super::FOLD_RELAX.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    if verbose || env_str!("ENOMOTO_MIP_LOG").is_some() {
+        if let Some((z, _)) = &best_cap {
+            eprintln!("MIP_FOLD: the best solution from the folded tree lifts to {}", p.sense_sign * z);
+        }
+    }
+    let best_cap = || best_cap.clone();
     let left = || (time_limit - mf.secs - t0.elapsed().as_secs_f64()).max(0.0);
-    let fallback = |why: &str| {
+    // 元の問題を解き直す。解き直しに解がない・`keep` より悪いとき (残りの時間がない) は、`keep` (元の問題で実行可能) を残す。
+    // 残さなかった版では、畳んだ問題の木が締め切りの間際に畳んだ値の小さい解 (LCG のスレッドの解) を受け取って「最適」で終わると、
+    // 残り 0 秒の解き直しが解なしで返り、ノード 0・暫定解なし・下界 -inf の結果になった (neos-3083784-nive の 4T、
+    // analysis/slow_coll_20261219/neos-3083784-nive.md)
+    let fallback = |why: &str, keep: Option<(f64, Vec<f64>)>, r: &MipResult| {
         eprintln!("MIP_FOLD: safety net: {why}; solving the original ({:.2}s left)", left());
-        solve(p, left())
+        let mut f = solve(p, left());
+        if let Some((z, x)) = keep {
+            let fz = f.x.as_ref().map(|y| p.objective(y));
+            if fz.is_none_or(|fz| fz > z) {
+                eprintln!("MIP_FOLD: safety net: keeping the lifted solution {} (the re-solve of the original gave {:?})", p.sense_sign * z, fz.map(|v| p.sense_sign * v));
+                if f.x.is_none() {
+                    f.status = MipStatus::TimeLimit;
+                }
+                f.objective = Some(z);
+                f.x = Some(x);
+                f.nodes += r.nodes;
+                f.lp_iterations += r.lp_iterations;
+            }
+        }
+        f
     };
     match r.status {
         MipStatus::Infeasible => return r,
         MipStatus::Unbounded | MipStatus::InfeasibleOrUnbounded if !mf.int_groups => return r,
-        MipStatus::Unbounded | MipStatus::InfeasibleOrUnbounded | MipStatus::NotSolved if r.x.is_none() => return fallback("the folded problem gave no solution"),
+        MipStatus::Unbounded | MipStatus::InfeasibleOrUnbounded | MipStatus::NotSolved if r.x.is_none() => return fallback("the folded problem gave no solution", best_cap(), &r),
         _ => {}
     }
     if let Some(y) = r.x.take() {
@@ -713,21 +759,27 @@ fn solve_folded_mf(p: &MipProblem, mf: MipFold, time_limit: f64, verbose: bool, 
             eprintln!("MIP_FOLD: lift {:.3}s", tl.elapsed().as_secs_f64());
         }
         match lifted {
-            Some(x) => {
-                let z = p.objective(&x);
+            Some(mut x) => {
+                let mut z = p.objective(&x);
                 if verbose || !flags().is_some_and(|f| f.contains('q')) {
                     eprintln!("MIP_FOLD: lifted solution objective {} (folded {}), status {:?}", p.sense_sign * z, p.sense_sign * zr, r.status);
                 }
                 if z > zr + 1e-6 * (1.0 + zr.abs()) {
-                    // 整数の組で戻した解が畳んだ問題の値より悪い: 最適の証明にならない
+                    // 整数の組で戻した解が畳んだ問題の値より悪い: 途中の解から戻したものの方が良ければそちらにする
+                    if let Some((zc, xc)) = best_cap().filter(|(zc, _)| *zc < z) {
+                        eprintln!("MIP_FOLD: a solution kept from the folded tree lifts to {} (better than the last one)", p.sense_sign * zc);
+                        (z, x) = (zc, xc);
+                    }
+                    // 最適の証明にならない
                     if r.status == MipStatus::Optimal {
-                        return fallback("the lifted solution is worse than the folded optimum");
+                        let keep = p.is_feasible(&x, 1e-6).then_some((z, x));
+                        return fallback("the lifted solution is worse than the folded optimum", keep, &r);
                     }
                 }
                 r.objective = Some(z);
                 r.x = Some(x);
             }
-            None => return fallback("the lifted solution is not feasible"),
+            None => return fallback("the lifted solution is not feasible", best_cap(), &r),
         }
     }
     r

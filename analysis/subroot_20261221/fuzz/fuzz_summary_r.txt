@@ -1,0 +1,35 @@
+SUBROOT 腕 r (SR=r) の fuzz 一式 (Eug、版 fa381eb447、ENOMOTO_* は台本で全部外す)。1T・4T とも 15 本すべて bad 0 (fuzz_slack は mismatches 0)。tiny の refbad 1 は HiGHS 側の既知の件 (種 134)。
+
+## t1 (analysis/subroot_20261221/fuzz/fuzz_t1_r.out)
+fuzz_tiny: bad 0 of 400 time 5.2 (strict 29: 値の一致だけの以前の判定) refbad 1
+fuzz_highs: bad 0 of 300 time 8.6
+fuzz_objint: bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 163 new step 104 new step and nodes>0 3 c range with width 23 c and nodes>0 0 time 80.8
+fuzz_slack: done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+fuzz_tiny2: bad 0 of 400 time 5.4 (strict 30: 値の一致だけの以前の判定) refbad 1
+fuzz_objint2: bad 0 of 1000 status {'optimal': 971, 'infeasible': 29} with nodes>0 191 new step 98 new step and nodes>0 4 c range with width 21 c and nodes>0 0 time 80.1
+fuzz_slack2: done 1000 (seeds 5000..5999): mismatches 0, HiGHS statuses {'Infeasible': 655, 'Unbounded': 3, 'Primal infeasible or unbounded': 102, 'Optimal': 240}
+fuzz_bigbound: bad 0 of 2000 (problems with a 9.2e17 bound 1748 ) time 37.4
+fuzz_rcbig: bad 0 of 1000 time 16.7
+fuzz_clique: bad 0 of 500 time 20.2
+fuzz_fixed_charge: bad 0 of 500 {'optimal': 363, 'infeasible': 137} time 10.7
+fuzz_genlazy: bad 0 of 500 time 31.3
+fuzz_symmetric: bad 0 of 200 time 4.4
+fuzz_components: bad 0 of 200 statuses {'optimal': 150, 'infeasible': 50} time 10.9
+fuzz_mcf: bad 0 of 200 {'optimal': 189, 'infeasible': 11} time 27.0
+
+## t4 (analysis/subroot_20261221/fuzz/fuzz_t4_r.out)
+fuzz_tiny: bad 0 of 400 time 4.8 (strict 29: 値の一致だけの以前の判定) refbad 1
+fuzz_highs: bad 0 of 300 time 6.4
+fuzz_objint: bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 70 new step 102 new step and nodes>0 0 c range with width 23 c and nodes>0 0 time 77.0
+fuzz_slack: done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+fuzz_tiny2: bad 0 of 400 time 5.2 (strict 30: 値の一致だけの以前の判定) refbad 1
+fuzz_objint2: bad 0 of 1000 status {'optimal': 971, 'infeasible': 29} with nodes>0 75 new step 97 new step and nodes>0 1 c range with width 21 c and nodes>0 0 time 68.9
+fuzz_slack2: done 1000 (seeds 5000..5999): mismatches 0, HiGHS statuses {'Infeasible': 655, 'Unbounded': 3, 'Primal infeasible or unbounded': 102, 'Optimal': 240}
+fuzz_bigbound: bad 0 of 2000 (problems with a 9.2e17 bound 1748 ) time 38.2
+fuzz_rcbig: bad 0 of 1000 time 16.8
+fuzz_clique: bad 0 of 500 time 21.7
+fuzz_fixed_charge: bad 0 of 500 {'optimal': 363, 'infeasible': 137} time 10.1
+fuzz_genlazy: bad 0 of 500 time 42.2
+fuzz_symmetric: bad 0 of 200 time 10.2
+fuzz_components: bad 0 of 200 statuses {'optimal': 150, 'infeasible': 50} time 13.7
+fuzz_mcf: bad 0 of 200 {'optimal': 189, 'infeasible': 11} time 24.7

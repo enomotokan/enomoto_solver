@@ -100,6 +100,15 @@ pub(crate) fn on() -> bool {
 }
 
 /// 値に文字 `c` があるか
+/// `ENOMOTO_MIP_LCGHALT` (2026-12-21 から既定、`0`・`off` で前の形): 専用のスレッドの中の LP (葉の LP の [`solve_leaf`] など) も、
+/// 木の側の止める合図 ([`Handle::stop_join`]) で反復の途中から抜ける。前は LP が `SolveLimits` の期限しか見ず、neos-1367061 の 4T では
+/// 10 万行の葉の LP (1 本約 117 秒) を解き終えるまで主が最大 460 秒待った (最適値を見つけた後に止まれない。
+/// analysis/v031cmp_20261221/neos-1367061.md、HEAD5 の依頼)
+pub(crate) fn lcghalt() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_def!("ENOMOTO_MIP_LCGHALT", "1").is_some())
+}
+
 pub(crate) fn has(c: char) -> bool {
     on() && val().contains(c)
 }
@@ -260,6 +269,9 @@ pub(crate) struct Shared {
     pub(crate) tclk: Tclk,
     /// 木の側が立てる: 止める
     pub stop: AtomicBool,
+    /// [`lcghalt`]: `stop` と同時に立てる印。専用のスレッドの止める合図 ([`crate::cancel::install_halt`]) に置き、葉の LP などの
+    /// LP の反復が見て抜ける (`stop` は LCG の探索しか見ない)
+    pub halt: Arc<AtomicBool>,
     /// 診断: 専用のスレッドが今いる段 (0 = 区切りの外、1 = 区切りの頭、2 = CUBE の解き、3 = LCGPRIMAL の FJ の腕、4 = 壊して直す腕、
     /// 5 = 区切りの LCG の解き)。止める合図の後に待った秒が長いとき [`Handle::stop_join`] が出す
     pub(crate) step: AtomicU8,
@@ -872,6 +884,7 @@ fn report(sh: &Shared) {
 impl Handle {
     pub(crate) fn stop_join(&mut self) {
         self.sh.stop.store(true, Ordering::Relaxed);
+        self.sh.halt.store(true, Ordering::Relaxed);
         self.sh.cube_kick.store(true, Ordering::Relaxed);
         self.sh.tclk.stop.store(true, Ordering::Relaxed);
         if let Some(t) = self.th.take() {
@@ -882,6 +895,10 @@ impl Handle {
             // 診断: 止める合図から 1 秒より長く待ったら、そのときの段を出す (savsched1 の 4T で求解の終わりが約 110 秒遅れた件、
             // analysis/rowsymh_20261210 の 11 節。どこで合図・期限を見ていないかを突き止めるため)
             let w = t0.elapsed().as_secs_f64();
+            // 診断 ([`super::overrun`]): 長く待ったら上限の超過の印にも置く
+            if w > 1.0 {
+                super::overrun::mark(&format!("LCG thread joined {w:.2}s after the stop (step {step})"));
+            }
             if w > 1.0 && env_str!("ENOMOTO_MIP_LOG").is_some() {
                 eprintln!("MIP: LCGTHREAD: waited {w:.2}s for the thread to stop (step {step} at the stop signal)");
             }
@@ -1184,6 +1201,10 @@ pub(crate) fn spawn(
     let th = std::thread::Builder::new()
         .name("lcg".into())
         .spawn(move || crate::cancel::with_deadline(dl_l, move || {
+            // [`lcghalt`]: 木の側の止める合図をこのスレッドの止める合図にする (このスレッドはこの仕事だけをして終わるので戻さない)
+            if lcghalt() {
+                crate::cancel::install_halt(sh2.halt.clone());
+            }
             let p = &*p;
             let sh = &*sh2;
             let obj: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect();

@@ -1,4 +1,4 @@
-"""FJLCG1T の比べ (analysis/structheur_20261218 の 9 節、HEAD5 経由の利用者の依頼): python analysis/structheur_20261218/run.py K [秒]
+"""FJLCG1T の比べ (analysis/structheur_20261218 の 9 節、HEAD5 経由の利用者の依頼): python analysis/structheur_20261218/run.py K [秒] [種] [腕,腕]
 f1t_shards.json の分担 K の問題を、腕 def (既定) と f1t (ENOMOTO_MIP_FJLCG1T=1) の 1T・種 1 で、同じ問題の 2 本を続けて (同じ台で) 解き、
 res_f1t_sK.jsonl に足す (止めても同じコマンドで続きから回る)。秒は既定 600。
 - 始めに scripts/preflight.sh を回し、NG なら止まる。計測の間は計測中の印 `<git dir>/measuring` を置く (push_checked・build_checked が見る)。
@@ -12,10 +12,15 @@ sys.path.insert(0, str(WT / "scripts"))
 sys.path.insert(0, str(D))
 import run_miplib_benchmark as rb  # noqa: E402
 import atexit, signal, socket
-CFGS = {"def_t1": {}, "f1t_t1": {"ENOMOTO_MIP_FJLCG1T": "1"}}
+CFGS = {"def_t1": {}, "f1t_t1": {"ENOMOTO_MIP_FJLCG1T": "1"}, "gp_t1": {"ENOMOTO_MIP_FJLCG1T": "gp"}}
 K = int(sys.argv[1])
 TL = float(sys.argv[2]) if len(sys.argv) > 2 else 600.0
-NAME, cfgs, seeds = f"f1t_s{K}", ["def_t1", "f1t_t1"], [1]
+# 種 (既定 1)。種 2 以降は res_f1t_s{K}_seed{種}.jsonl に書く (種 1 の名前はそのまま)
+SEED = int(sys.argv[3]) if len(sys.argv) > 3 else 1
+# 腕 (既定 def_t1,f1t_t1)。gp の比べ (README 13.4) は def_t1,gp_t1 を渡し、res_gp_s{K}... に書く
+ARMS = sys.argv[4].split(",") if len(sys.argv) > 4 else ["def_t1", "f1t_t1"]
+PFX = "f1t" if ARMS == ["def_t1", "f1t_t1"] else "_".join(a.removesuffix("_t1") for a in ARMS if a != "def_t1")
+NAME, cfgs, seeds = (f"{PFX}_s{K}" if SEED == 1 else f"{PFX}_s{K}_seed{SEED}"), ARMS, [SEED]
 probs = json.loads((D / "f1t_shards.json").read_text())["shards"][K]
 pf = subprocess.run(["bash", str(WT / "scripts/preflight.sh")], cwd=WT, capture_output=True, text=True)
 print(pf.stdout[-1500:], flush=True)
@@ -23,7 +28,7 @@ if "preflight: OK" not in pf.stdout:
     sys.exit("preflight が NG なので回さない (上の NG の行を直す)")
 GITDIR = Path(subprocess.run(["git", "-C", str(WT), "rev-parse", "--absolute-git-dir"], capture_output=True, text=True).stdout.strip())
 MARK = GITDIR / "measuring"
-MARK.write_text(f"pid {os.getpid()}\nwhat structheur FJLCG1T 分担 {K}\nstart {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
+MARK.write_text(f"pid {os.getpid()}\nwhat structheur FJLCG1T 分担 {K} 種 {SEED}\nstart {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
 def _unmark(*_):
     try:
         if MARK.exists() and MARK.read_text().startswith(f"pid {os.getpid()}\n"): MARK.unlink()

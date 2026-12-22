@@ -1,9 +1,12 @@
-//! 試作 (既定は切、analysis/structheur_20261218 の優先順 8。HEAD5 経由の利用者の依頼): ビンパッキングの形 (品目の分割行と箱の容量行) を
+//! 既定 (2026-12-18 に利用者の判断で既定にした。根の `ENOMOTO_MIP_BINPACK=0`、ALNS の `ENOMOTO_MIP_ALNS_ARMS=cd`、FJLCG の `ENOMOTO_MIP_FJLCG=c` で
+//! それぞれ前の形。analysis/structheur_20261218 の優先順 8。HEAD5 経由の利用者の依頼): ビンパッキングの形 (品目の分割行と箱の容量行) を
 //! 見つけ、大きい順に詰める手 (FFD・BFD) と、箱ごとの部分和の動的計画法 (DP) で解を作り、直す。
 //!
 //! 置き場 (HEAD5 経由の利用者の判断):
-//! - 作る方: 根のヒューリスティクスの並びの `binpack` (`ENOMOTO_MIP_BINPACK=1`、[`Solver::binpack_heur`])。暫定解があれば、続けて直す方も回す。
-//! - 直す方: ALNS-CP の近傍 17 番 `packdp` (`ENOMOTO_MIP_ALNS_ARMS` の文字 `p`、[`Solver::binpack_direct`])。サブ MIP を使わず、DP で直した
+//! - 作る方: 根のヒューリスティクスの並びの `binpack` (`ENOMOTO_MIP_BINPACK`、既定は入、[`Solver::binpack_heur`])。暫定解があれば、続けて直す方も回す。
+//! - 直す方: ALNS-CP の近傍 17 番 `packdp` (`ENOMOTO_MIP_ALNS_ARMS` の文字 `p`、[`Solver::binpack_direct`])。
+//!   2026-12-20 に利用者の判断で `ENOMOTO_MIP_ALNS_ARMS` の既定が `0` (腕なし) になったので、既定では使わない
+//!   (`ENOMOTO_MIP_ALNS_ARMS=cdp` で使う。analysis/alnsarm_recheck_20261219/README.md)。サブ MIP を使わず、DP で直した
 //!   解をそのまま渡す。成果 ÷ 手間は ALNS-CP の UCB が他の近傍と同じに数える。
 //! - FJLCG の腕 6 `BINPACK` (`ENOMOTO_MIP_FJLCG` の文字 `f`、[`xarm`]): GZRx の口 ([`super::fjlcg::XArm`]) で、FJLCG のスレッドの
 //!   成果 ÷ 秒の Thompson 抽出に入る。暫定解がなくても選ばれ、初めの 1 回は作る方、その後はスレッドの最良の解からの直し。
@@ -31,9 +34,10 @@ use super::solver::Solver;
 use std::sync::Arc;
 use std::time::Instant;
 
-/// `ENOMOTO_MIP_BINPACK` (根のヒューリスティクス、既定は切。`0`・`off` も切)
+/// `ENOMOTO_MIP_BINPACK` (根のヒューリスティクス、既定は入。`0`・`off` で切。2026-12-18 に利用者の判断で既定にした、
+/// analysis/structheur_20261218/binpack.md)
 pub(crate) fn root_on() -> bool {
-    env_str!("ENOMOTO_MIP_BINPACK").is_some_and(|v| v != "0" && v != "off")
+    env_str!("ENOMOTO_MIP_BINPACK").is_none_or(|v| v != "0" && v != "off")
 }
 
 /// 部分和の DP の手間の上限 (容量 + 1 と品目の数の積)。これを超える箱は DP を使わない
