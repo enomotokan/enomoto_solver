@@ -14628,3 +14628,14 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   1T noswot は種 1〜10 のすべてで速い (0.716)、bnatt500 0.820。4T は noswot・mik-250-20-75-4 の遅れが揺れか損かを言い切れないので切のまま。
 - 確かめ: 3 件を入れた形で、下の 2026-12-22 (3 件の確かめ) の節。
 - 戻すとき: `ENOMOTO_MIP_CLAUSELEN=0`。
+
+## 2026-12-22 (3 件の確かめ): ROWKEEP・DET1T の F・G・CLAUSELEN=lt を入れた形の確かめ (FcsJ、HEAD5 の依頼)
+
+- cargo test (push_checked と同じ形): 1T 558 通過・0 失敗 (20 ignored)、4T の `mip::` 243 通過・0 失敗 (3 ignored)。
+- check_default: mik-250-20-75-4 のノード数が 7341 → 6757 (目的値は同じ) に変わったので、`ref_default.json` を書き直した。ほかの 5 問は一致。
+  内訳は ROWKEEP だけで 5667、ROWKEEP + CLAUSELEN で 6757。DET1T の `F`・`G` はこの 6 問の道筋を変えない。
+  3 つを全部戻す (`ENOMOTO_MIP_ROWKEEP=0 ENOMOTO_MIP_DET1T=onilkWP ENOMOTO_MIP_CLAUSELEN=0`) と前の基準と 6 問とも一致し、ROWKEEP だけ戻しても一致する。
+- fuzz 一式 (`bash analysis/rowkeep_20261222/fuzz_env.sh <1|4> def3`、環境変数なしの既定、15 本): 1T・4T とも 15 本すべて bad 0・rc 0
+  (fuzz_slack・fuzz_slack2 は mismatches 0)。THREADS-SEEN は 1T {1}・4T {4}。refbad は既知の fuzz_tiny の種 134 と fuzz_tiny2 の種 1103 だけ。
+- 1T の再現性 (種 1、負荷なし・ログなしと、4 本の空回しの負荷あり・ログあり): mas76 93303 / 93303、sp98ir 9975 / 9975、neos-911970 10195 / 10195、
+  neos-3627168-kasai 34480 / 34480 で、どれもノード数・目的値がそろった (mas76 は前の既定では負荷で 58367 / 121849 に分かれていた)。
