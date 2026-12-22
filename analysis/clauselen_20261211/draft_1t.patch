@@ -1,0 +1,28 @@
+--- src/mip/clauselen.rs	2026-12-22 15:30:20.238101636 +0000
++++ src/mip/clauselen.rs	2026-12-22 15:30:20.256024872 +0000
+@@ -1,4 +1,4 @@
+-//! 試作 `ENOMOTO_MIP_CLAUSELEN` (既定は切、analysis/clauselen_20261211。HEAD5 の依頼・利用者の案): LCG と木のあいだで渡す節を、
++//! `ENOMOTO_MIP_CLAUSELEN` (既定は 1 スレッドだけ `lt` (下書き)、analysis/clauselen_20261211。HEAD5 の依頼・利用者の案): LCG と木のあいだで渡す節を、
+ //! 長さの群ごとの成果と手間で自動で選ぶ (決め打ちの長さで切らない)。
+ //! - 群: (出どころ, 長さの区切り)。長さの区切りは 2 の冪 ([`class`]: 1 → 0、2 → 1、3〜4 → 2、5〜8 → 3、…)。閾値は置かない。
+ //!   出どころは [`ORG_OWN`] (受け手の溜めが自分で学んだ節、物差し)・[`ORG_LCG`] (LCG → 木)・[`ORG_TREE`] (木 → LCG)・[`ORG_HEUR`] (ヒューリスティクスの中の LCG)。
+@@ -27,8 +27,18 @@
+ /// 群の数
+ pub(crate) const NGRP: usize = NORG * NCLS;
+ 
++/// 旗 `ENOMOTO_MIP_CLAUSELEN` の文字 `c` が入っているか。
++/// 既定 (下書き、利用者の判断待ち。analysis/clauselen_20261211 の 3・4 節): 旗を付けていなければ、1 スレッドのとき
++/// ([`super::solver::mip_threads`] が 1) だけ `lt`。2 スレッド以上では切 (4T の lcgproof の noswot・mik-250-20-75-4 の遅れが運か
++/// どうかをまだ言い切れないため)。`0`・`off` でスレッド数によらず切。値を付ければスレッド数によらずその値 (4T で試すときは `lt` を付ける)。
++/// スレッド数は呼んだスレッドの [`super::solver::mip_threads`] で見る (4T の木・LCG のスレッドは 4、1T の主スレッドは 1。
++/// 同じ求解の中でスレッドごとに食い違うのは、PERMRACE で 1 スレッドを受け持つ側の外へ出たスレッドだけ)。
+ pub(crate) fn has(c: char) -> bool {
+-    env_str!("ENOMOTO_MIP_CLAUSELEN").is_some_and(|v| v.contains(c))
++    match env_str!("ENOMOTO_MIP_CLAUSELEN") {
++        Some("0") | Some("off") => false,
++        Some(v) => v.contains(c),
++        None => matches!(c, 'l' | 't') && super::solver::mip_threads() == 1,
++    }
+ }
+ 
+ /// 長さの区切り: ceil(log2(長さ))
