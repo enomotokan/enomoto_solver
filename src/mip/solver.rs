@@ -41065,6 +41065,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             None => super::solve_problem(q, params, true),
         };
+        // 診断 `ENOMOTO_MIP_RSTINC_DIAG` (analysis/restartinc_20261222): 再スタートの問題 (前処理の前) で今の暫定解が外れているか
+        if env_str!("ENOMOTO_MIP_RSTINC_DIAG").is_some() {
+            if let Some((_, x)) = self.incumbent.as_ref().filter(|(_, x)| x.len() == newp.n) {
+                super::rstinc_diag(&newp, x, params.cutoff, "restart problem");
+            }
+        }
         let mut r = solve_child(&newp, params);
         // `ENOMOTO_MIP_RESTART_LPFAIL_NOCUTS` (既定): 再スタートの後の根の LP が解けずに諦めたら、持ち込んだカットの行を除いて解き直す
         if r.status == MipStatus::NotSolved && super::RESTART_ROOT_LP_FAILED.with(|f| f.replace(false)) {
