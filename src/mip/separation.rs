@@ -8089,10 +8089,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
         pd[9] = (0..n).filter(|&j| !vars.is_int[j]).count() as u64;
         let submip = self.params.submip;
         let nfrac = (0..n).filter(|&j| vars.is_int[j] && (vars.x[j] - vars.x[j].round()).abs() > 1e-6).count();
+        // 行の活動量 (n + i の値) と Σ a·x の食い違いの最大と、1e-6 を超える行の数
+        let (act_err, act_bad) = if pdiag {
+            lp_rows.iter().enumerate().fold((0.0f64, 0usize), |(mx, nb), (i, r)| {
+                let a: f64 = r.iter().map(|&(j, c)| c * vars.x[j]).sum();
+                let e = (a - vars.x[n + i]).abs() / (1.0 + a.abs());
+                (mx.max(e), nb + usize::from(e > 1e-6))
+            })
+        } else {
+            (0.0, 0)
+        };
         let pd_out = |pd: &[u64; 10], pg: &[u64; 2], m: usize| {
             eprintln!(
-                "GAP4 PATHDIAG: light {} submip {} var {} frac {} rows {m} starts {} orientations {} attempts {} success {} stop_nocol {} stop_norow {} stop_len {} nocol_nocont {} cont_off_bound {} of {} raw {} finished {}",
-                u8::from(PATHDIAG_LIGHT.with(|c| c.get())), u8::from(submip), PATHDIAG_VAR.with(|c| c.get()), nfrac, pd[0], pd[1], pd[2], pd[3], pd[4], pd[5], pd[6], pd[7], pd[8], pd[9], pg[0], pg[1]
+                "GAP4 PATHDIAG: light {} submip {} var {} frac {} act_err {:.3e} act_bad {} rows {m} starts {} orientations {} attempts {} success {} stop_nocol {} stop_norow {} stop_len {} nocol_nocont {} cont_off_bound {} of {} raw {} finished {}",
+                u8::from(PATHDIAG_LIGHT.with(|c| c.get())), u8::from(submip), PATHDIAG_VAR.with(|c| c.get()), nfrac, act_err, act_bad, pd[0], pd[1], pd[2], pd[3], pd[4], pd[5], pd[6], pd[7], pd[8], pd[9], pg[0], pg[1]
             );
         };
         // `ENOMOTO_MIP_SCIPAGG`: 始点の行を点数の高い順に試す (SCIP と同じ。同点は行の番号の小さい方)
