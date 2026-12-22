@@ -7455,6 +7455,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.sync_cut_age();
         // 試作 `ENOMOTO_MIP_ROWKEEP` (とその診断): 木の中で外すカットの行を数える
         self.rk_count_deleted(remove.iter().skip(self.p.m).filter(|&&b| b).count());
+        self.rk_trace_drop(remove, std::panic::Location::caller());
         self.d2b_store_deleted(remove);
         let m0 = self.p.m;
         let mut k = m0;
@@ -7482,10 +7483,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// カットの年齢の長さを LP のカットの行の数に合わせる (足りなければ 0 で埋める)。
+    #[track_caller]
     pub(super) fn sync_cut_age(&mut self) {
         let want = self.lp.num_rows().saturating_sub(self.p.m);
         self.cut_age.resize(want, 0);
         if self.cut_ids.len() > want {
+            // 診断 `ENOMOTO_MIP_ROWKEEP_TRACE`: 戻した行が LP の外で消えて切り詰められたら、呼んだ場所とともに出す
+            if super::solver::rowkeep::trace() {
+                let mut rm = vec![false; self.p.m + self.cut_ids.len()];
+                for r in rm.iter_mut().skip(self.p.m + want) {
+                    *r = true;
+                }
+                self.rk_trace_drop(&rm, std::panic::Location::caller());
+            }
             self.cut_ids.truncate(want);
         }
         while self.cut_ids.len() < want {

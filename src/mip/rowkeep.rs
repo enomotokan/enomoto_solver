@@ -46,6 +46,29 @@ pub(crate) fn diag() -> bool {
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_ROWKEEP_DIAG").is_some_and(|v| v != "0" && v != "off"))
 }
 
+/// `ENOMOTO_MIP_ROWKEEP` の文字 (試す形、HEAD5 の指摘 2026-12-22): `e` = 年齢の削除の時点 (20 ノードごと) を毎ノードにする。
+/// `m` = 解き直しの下界の伸び Δ を、そのラウンドで戻した行の数で割らず、ラウンドごとに 1 本分の損とする (1 本だけが効いた場合に、その行の損を小さく見ない)
+/// `b` = H に積む手間を β 倍する (β = ノードの最初の LP の手間を LP の行数に回帰した ln-ln の傾き。LP の手間が行数に比例以上で増えるなら、
+/// 1 行を外して減る手間は平均の持ち分より大きい。HEAD5 の指摘 2026-12-22)
+/// `t` = 「戻った」を、プールの確かめで破られた・分離でまた加わったときではなく、戻して次の LP で張り付いた (基底の外) ときに数える。
+/// 次の LP で緩んでいれば「戻らず」に数える (HEAD5 の指摘 2026-12-22: 破られただけでは効いた割合の倍ほどに数える)
+/// `q` = 待ち行列のノードが保存した基底で効いている行 (`queue.is_protected`) は外さない (外してもそのノードへ移るときに d2b で足し直される。
+/// mas76 では戻りの半分がこの足し直しだった)
+pub(crate) fn has(c: char) -> bool {
+    on() && env_str!("ENOMOTO_MIP_ROWKEEP").is_some_and(|v| v.contains(c))
+}
+
+/// 診断 `ENOMOTO_MIP_ROWKEEP_TRACE=1`: 外した・戻った行を 1 本ずつ時間の順に `RKT` の行で出す (HEAD5 の依頼 2026-12-22、
+/// 行ごとに外した回数・戻った回数と、外した時点の H・B を突き合わせるため)
+pub(crate) fn trace() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_ROWKEEP_TRACE").is_some_and(|v| v != "0" && v != "off"))
+}
+
+/// 診断の表の段の数: 外した時点の H / B (1〜2、2〜4、4〜8、8 以上) と、外した時点のノードの数 (log2 の段)
+const HB_BINS: usize = 4;
+const ND_BINS: usize = 24;
+
 /// 状態と数
 #[derive(Default)]
 pub(crate) struct RowKeep {
@@ -53,8 +76,25 @@ pub(crate) struct RowKeep {
     last_tk: Option<f64>,
     /// カットの番号 → 緩んでいる間に積んだ持ち続ける手間 H
     h: HashMap<u64, f64>,
-    /// 外した行 (プールの鍵) → 外したときのプールの確かめの番号
-    out: HashMap<u64, u64>,
+    /// 外した行 (プールの鍵) → (外したときのプールの確かめの番号, H / B の段, ノードの数の段)
+    out: HashMap<u64, (u64, u8, u8)>,
+    /// 診断の表: H / B の段ごとの [外した, 戻った]、ノードの数の段ごとの [外した, 戻った]
+    tab_hb: [[u64; 2]; HB_BINS],
+    tab_nd: [[u64; 2]; ND_BINS],
+    /// H と LP の手間の関係の確かめ: ln(前の観測からの手間) を ln(LP の非零) に回帰する [数, Σx, Σy, Σxx, Σxy]
+    reg: [f64; 5],
+    /// 行 1 本あたりの限界の手間の確かめ: ln(ノードの最初の LP の手間) を ln(LP の行数) に回帰する [数, Σx, Σy, Σxx, Σxy]
+    reg_t: [f64; 5],
+    /// プールの確かめで戻ったとした行の鍵 (LP に加わるまで)
+    pend: HashMap<u64, (u8, u8)>,
+    /// 戻して LP に加えた行のカットの番号 (次の LP で張り付いたかを見るまで)
+    probe: HashMap<u64, (u64, u8, u8)>,
+    /// 戻した後: [次の LP を見た行, そのうち張り付いた (基底の外), 次の LP の前に外れた]
+    eff: [u64; 3],
+    /// 戻して次の LP が刈られた (目的の上限・実行不能) 行: [見た, そのうち証明に使われた (双対値・Farkas の重みが 0 でない)]
+    effp: [u64; 2],
+    /// LP の行がノードの分離の行数の上限 (元の行 + max(2 × 元の行, 500)) 以上だった観測の回
+    capped: u64,
     /// プールの鍵 → 戻った回数
     back: HashMap<u64, u32>,
     /// プールの確かめの回数
@@ -75,7 +115,7 @@ impl<L: MipLp> Solver<'_, L> {
     /// (p̄, c̄): 外した行がまた要るようになる見込み (全体) と、戻す 1 本あたりの損
     fn rk_thresholds(&self) -> (f64, f64) {
         let rk = &self.rk;
-        let exposed_out = rk.out.values().filter(|&&c0| c0 < rk.checks).count() as f64;
+        let exposed_out = rk.out.values().filter(|v| v.0 < rk.checks).count() as f64;
         let nret = rk.gone as f64 + exposed_out;
         let pbar = (rk.ret as f64 + 1.0) / (rk.ret as f64 + nret + 2.0);
         let [wr, gr, kr, nr] = rk.round;
@@ -84,8 +124,14 @@ impl<L: MipLp> Solver<'_, L> {
         let (gp, wp) = if nr > 0.0 { (gr / nr, wr / nr) } else { (0.0, 0.0) };
         let g = if wt + wp > 0.0 { (gt + gp) / (wt + wp) } else { 0.0 };
         let weak = if g > 0.0 { gr / g } else { 0.0 };
-        let cbar = (wr + weak + wbar) / (kr + 1.0);
+        let cbar = if has('m') { (wr + wbar) / (kr + 1.0) + if nr > 0.0 { weak / nr } else { 0.0 } } else { (wr + weak + wbar) / (kr + 1.0) };
         (pbar, cbar)
+    }
+
+    /// 回帰の傾き ([数, Σx, Σy, Σxx, Σxy] から。点が 3 つ未満か x が動かなければ NaN)
+    fn rk_slope(r: [f64; 5]) -> f64 {
+        let den = r[0] * r[3] - r[1] * r[1];
+        if r[0] > 2.0 && den.abs() > 1e-12 { (r[0] * r[4] - r[1] * r[2]) / den } else { f64::NAN }
     }
 
     /// LP の行 `i` のプールの鍵 (並べたままの鍵、なければ列の順に並べた鍵。どちらもプールになければ `None`)
@@ -117,13 +163,24 @@ impl<L: MipLp> Solver<'_, L> {
         h >= (n + pbar) / (n + 1.0) * cbar
     }
 
-    /// LP の行 `i` を外す前に呼ぶ: プールにあれば外した行として覚える
-    fn rk_mark_removed(&mut self, i: usize) {
+    /// LP の行 `i` を外す前に呼ぶ: プールにあれば外した行として覚える (診断の表に、外した時点の H / B とノードの数の段を付ける)
+    fn rk_mark_removed(&mut self, i: usize, pbar: f64, cbar: f64) {
         self.rk.stats[0] += 1.0;
         match self.rk_row_key(i) {
             Some(k) => {
+                let h = self.cut_ids.get(i - self.p.m).and_then(|id| self.rk.h.get(id)).copied().unwrap_or(0.0);
+                let n = self.rk.back.get(&k).copied().unwrap_or(0) as f64;
+                let b = (n + pbar) / (n + 1.0) * cbar;
+                let hb = if b > 0.0 { (h / b).max(1.0).log2().floor() as usize } else { HB_BINS - 1 };
+                let hb = hb.min(HB_BINS - 1);
+                let nd = ((self.nodes.max(1) as f64).log2().floor() as usize).min(ND_BINS - 1);
+                self.rk.tab_hb[hb][0] += 1;
+                self.rk.tab_nd[nd][0] += 1;
                 let c = self.rk.checks;
-                self.rk.out.insert(k, c);
+                self.rk.out.insert(k, (c, hb as u8, nd as u8));
+                if trace() {
+                    eprintln!("RKT rm {} {:016x} h {:.4e} b {:.4e} n {} pbar {:.4} cbar {:.4e} rows {}", self.nodes, k, h, b, n, pbar, cbar, self.lp.num_rows());
+                }
             }
             None => self.rk.stats[1] += 1.0,
         }
@@ -131,7 +188,7 @@ impl<L: MipLp> Solver<'_, L> {
 
     /// 外さない行 (merged_cuts・局所カット・待ち行列の保護) か
     fn rk_exempt(&self, id: u64, local: &HashSet<u64>) -> bool {
-        self.merged_cuts.contains(&id) || local.contains(&id) || (self.prot_aging_on() && self.queue.is_protected(id))
+        self.merged_cuts.contains(&id) || local.contains(&id) || ((self.prot_aging_on() || has('q')) && self.queue.is_protected(id))
     }
 
     /// 取り出したときの片づけ ([`Solver::node_cleanup_rows`]) 用: カットの位置 `k` の行を外す候補にするか
@@ -147,8 +204,8 @@ impl<L: MipLp> Solver<'_, L> {
     }
 
     /// 取り出したときの片づけで外す行を覚える (外す前に呼ぶ)
-    pub(super) fn rk_cleanup_mark(&mut self, i: usize) {
-        self.rk_mark_removed(i);
+    pub(super) fn rk_cleanup_mark(&mut self, i: usize, pbar: f64, cbar: f64) {
+        self.rk_mark_removed(i, pbar, cbar);
         self.rk.stats[8] += 1.0;
     }
 
@@ -183,7 +240,7 @@ impl<L: MipLp> Solver<'_, L> {
         }
         for i in m0..mr {
             if remove[i] {
-                self.rk_mark_removed(i);
+                self.rk_mark_removed(i, pbar, cbar);
             }
         }
         self.rk.stats[2] += 1.0;
@@ -201,6 +258,9 @@ impl<L: MipLp> Solver<'_, L> {
         self.rk.stats[3] += 1.0;
         self.rk.stats[4] += mr as f64;
         self.rk.stats[5] = self.rk.stats[5].max(mr as f64);
+        if mr >= self.p.m + (2 * self.p.m).max(500) {
+            self.rk.capped += 1;
+        }
         if !on() {
             return;
         }
@@ -215,21 +275,120 @@ impl<L: MipLp> Solver<'_, L> {
         if nnz == 0 {
             return;
         }
+        if w > 0.0 {
+            let (x, y) = ((nnz as f64).ln(), w.ln());
+            let r = &mut self.rk.reg;
+            r[0] += 1.0;
+            r[1] += x;
+            r[2] += y;
+            r[3] += x * x;
+            r[4] += x * y;
+        }
+        // 'b': 1 行を外して減る手間は平均の持ち分の β 倍 (β = 行数に対する LP の手間の伸びの実測の傾き、測れるまでは 1)
+        let w = if has('b') {
+            let beta = Self::rk_slope(self.rk.reg_t);
+            if beta.is_finite() { w * beta.max(0.0) } else { w }
+        } else {
+            w
+        };
         let b = self.lp.basis_ref();
         let act = self.lp.row_activities_ref();
+        let probing = !self.rk.probe.is_empty();
+        let mut done: Vec<(u64, u8, u8, bool)> = Vec::new();
         for k in 0..self.cut_ids.len().min(mr - m0) {
             let i = m0 + k;
             let id = self.cut_ids[k];
             let (_, up) = self.lp.row_bounds(i);
-            if b.row[i] == VarStatus::Basic && act[i] < up - 1e-6 * (1.0 + up.abs()) {
+            let slack = b.row[i] == VarStatus::Basic && act[i] < up - 1e-6 * (1.0 + up.abs());
+            if probing {
+                if let Some((key, hb, nd)) = self.rk.probe.remove(&id) {
+                    self.rk.eff[0] += 1;
+                    let tight = b.row[i] != VarStatus::Basic;
+                    if tight {
+                        self.rk.eff[1] += 1;
+                    }
+                    done.push((key, hb, nd, tight));
+                }
+            }
+            if slack {
                 *self.rk.h.entry(id).or_insert(0.0) += w * self.lp.row_ref(i).len() as f64 / nnz as f64;
             } else {
                 self.rk.h.remove(&id);
             }
         }
+        drop(b);
+        drop(act);
+        for (key, hb, nd, tight) in done {
+            self.rk_probe_done(key, hb, nd, tight, "next");
+        }
+        if probing && !self.rk.probe.is_empty() {
+            // 次の LP の前に外れた行
+            if trace() {
+                let live: HashSet<u64> = self.cut_ids.iter().copied().collect();
+                for (id, (key, _, _)) in &self.rk.probe {
+                    eprintln!(
+                        "RKT miss {} {:016x} id {} next_id {} in_cut_ids {} cut_ids {} lp_cut_rows {}",
+                        self.nodes, key, id, self.next_cut_id, live.contains(id), self.cut_ids.len(), mr - m0
+                    );
+                }
+            }
+            self.rk.eff[2] += self.rk.probe.len() as u64;
+            self.rk.probe.clear();
+        }
         if self.rk.h.len() > 2 * mr + 1000 {
             let live: HashSet<u64> = self.cut_ids.iter().copied().collect();
             self.rk.h.retain(|id, _| live.contains(id));
+        }
+    }
+
+    /// 加えた行のカットの番号を書き換える所 (保存した基底の行の足し直し) から: 戻した行として見ている番号 `from` を `to` に付け替える
+    pub(super) fn rk_rekey(&mut self, from: u64, to: u64) {
+        if let Some(v) = self.rk.probe.remove(&from) {
+            self.rk.probe.insert(to, v);
+        }
+    }
+
+    /// 戻した行の次の LP の結果: 't' なら張り付いた (刈られた LP では証明に使われた) とき「戻った」、そうでなければ「戻らず」に数える
+    fn rk_probe_done(&mut self, key: u64, hb: u8, nd: u8, tight: bool, at: &str) {
+        if has('t') {
+            if tight {
+                self.rk.ret += 1;
+                self.rk.tab_hb[hb as usize][1] += 1;
+                self.rk.tab_nd[nd as usize][1] += 1;
+                *self.rk.back.entry(key).or_insert(0) += 1;
+            } else {
+                self.rk.gone += 1;
+            }
+        }
+        if trace() {
+            eprintln!("RKT {at} {} {:016x} {}", self.nodes, key, if tight { "tight" } else { "slack" });
+        }
+    }
+
+    /// LP で刈られたノード (目的の上限 `ObjectiveBound`・実行不能 `infeasible`) の後: 戻した行のうち LP にあるものを、
+    /// 証明に使われたか (目的の上限なら行の双対値、実行不能なら Farkas の重みが 0 でない) で張り付きと同じに数える (HEAD5 の指摘 2026-12-22)
+    pub(super) fn rk_observe_pruned(&mut self, infeasible: bool) {
+        if !on() || self.params.submip || self.rk.probe.is_empty() {
+            return;
+        }
+        let m0 = self.p.m;
+        let mr = self.lp.num_rows();
+        if mr <= m0 {
+            return;
+        }
+        let w = if infeasible { self.lp.farkas_ray().unwrap_or_else(|| self.lp.row_duals()) } else { self.lp.row_duals() };
+        let scale = w.iter().take(mr).fold(0.0f64, |a, v| a.max(v.abs()));
+        let tol = 1e-9 * scale.max(1e-300);
+        for k in 0..self.cut_ids.len().min(mr - m0) {
+            let id = self.cut_ids[k];
+            if let Some((key, hb, nd)) = self.rk.probe.remove(&id) {
+                let used = w.get(m0 + k).is_some_and(|v| v.abs() > tol);
+                self.rk.effp[0] += 1;
+                if used {
+                    self.rk.effp[1] += 1;
+                }
+                self.rk_probe_done(key, hb, nd, used, if infeasible { "pruned-infeas" } else { "pruned-bound" });
+            }
         }
     }
 
@@ -241,18 +400,26 @@ impl<L: MipLp> Solver<'_, L> {
         if !self.rk.out.is_empty() {
             for &(_, k) in viol {
                 let key = self.pool_hash[k];
-                if self.rk.out.remove(&key).is_some() {
-                    self.rk.ret += 1;
-                    *self.rk.back.entry(key).or_insert(0) += 1;
+                if let Some((_, hb, nd)) = self.rk.out.remove(&key) {
+                    if !has('t') {
+                        self.rk.ret += 1;
+                        self.rk.tab_hb[hb as usize][1] += 1;
+                        self.rk.tab_nd[nd as usize][1] += 1;
+                        *self.rk.back.entry(key).or_insert(0) += 1;
+                    }
+                    self.rk.pend.insert(key, (hb, nd));
+                    if trace() {
+                        eprintln!("RKT back {} {:016x} pool", self.nodes, key);
+                    }
                 }
             }
             // プールから消えた行はもう戻らない: 確かめを経ていれば「戻らず」に数えて捨てる
             if self.rk.out.len() > self.cut_pool.len() {
                 let (keys, c) = (&self.cut_pool_keys, self.rk.checks);
                 let mut gone = 0u64;
-                self.rk.out.retain(|key, c0| {
+                self.rk.out.retain(|key, v| {
                     let keep = keys.contains_key(key);
-                    if !keep && *c0 < c {
+                    if !keep && v.0 < c {
                         gone += 1;
                     }
                     keep
@@ -268,24 +435,44 @@ impl<L: MipLp> Solver<'_, L> {
     }
 
     /// LP に加える行 ([`Solver::add_cut_rows`] から): 外した行が (分離で) また加わったら戻ったに数える
+    #[track_caller]
     pub(crate) fn rk_readd(&mut self, rows: &[(Vec<(usize, f64)>, f64, f64)]) {
-        if self.rk.out.is_empty() {
+        if self.rk.out.is_empty() && self.rk.pend.is_empty() {
             return;
         }
-        for (c, _, up) in rows {
+        // 加える行の番号は next_cut_id から順に付く。先に LP とカットの番号の長さを合わせておく
+        // ([`Solver::add_cut_rows`] の中の sync_cut_age が、ほかの道で加わった行に先に番号を振ると、見込んだ番号がずれる)
+        self.sync_cut_age();
+        for (j, (c, _, up)) in rows.iter().enumerate() {
             if !up.is_finite() {
                 continue;
             }
+            let id = self.next_cut_id + j as u64;
             let mut key = crate::mip::separation::pool_key(c, *up);
-            if !self.rk.out.contains_key(&key) {
+            if !self.rk.out.contains_key(&key) && !self.rk.pend.contains_key(&key) {
                 let mut s = c.clone();
                 s.sort_by_key(|&(j, _)| j);
                 key = crate::mip::separation::pool_key(&s, *up);
             }
-            if self.rk.out.remove(&key).is_some() {
-                self.rk.ret += 1;
+            if let Some((hb, nd)) = self.rk.pend.remove(&key) {
+                if trace() {
+                    eprintln!("RKT add {} {:016x} id {} cut_ids {} lp_cut_rows {} at {}", self.nodes, key, id, self.cut_ids.len(), self.lp.num_rows() - self.p.m, std::panic::Location::caller());
+                }
+                self.rk.probe.insert(id, (key, hb, nd));
+                continue;
+            }
+            if let Some((_, hb, nd)) = self.rk.out.remove(&key) {
+                self.rk.probe.insert(id, (key, hb, nd));
                 self.rk.stats[6] += 1.0;
-                *self.rk.back.entry(key).or_insert(0) += 1;
+                if !has('t') {
+                    self.rk.ret += 1;
+                    self.rk.tab_hb[hb as usize][1] += 1;
+                    self.rk.tab_nd[nd as usize][1] += 1;
+                    *self.rk.back.entry(key).or_insert(0) += 1;
+                }
+                if trace() {
+                    eprintln!("RKT back {} {:016x} sep {}", self.nodes, key, std::panic::Location::caller());
+                }
             }
         }
     }
@@ -296,6 +483,16 @@ impl<L: MipLp> Solver<'_, L> {
             self.rk.tree[0] += gain.max(0.0);
             self.rk.tree[1] += w.max(0.0);
             self.rk.tree[2] += 1.0;
+            let mr = self.lp.num_rows();
+            if w > 0.0 && mr > 0 {
+                let (x, y) = ((mr as f64).ln(), w.ln());
+                let r = &mut self.rk.reg_t;
+                r[0] += 1.0;
+                r[1] += x;
+                r[2] += y;
+                r[3] += x * x;
+                r[4] += x * y;
+            }
         }
     }
 
@@ -316,11 +513,28 @@ impl<L: MipLp> Solver<'_, L> {
             return;
         }
         let c = self.rk.checks;
-        self.rk.gone += self.rk.out.values().filter(|&&c0| c0 < c).count() as u64;
+        self.rk.gone += self.rk.out.values().filter(|v| v.0 < c).count() as u64;
         self.rk.out.clear();
         self.rk.back.clear();
+        self.rk.pend.clear();
+        self.rk.probe.clear();
         self.rk.h.clear();
         self.rk.last_tk = None;
+    }
+
+    /// [`Solver::delete_lp_rows`] から (`trace` のとき): 戻して次の LP を見る前に消える行を、消した場所とともに出す
+    pub(crate) fn rk_trace_drop(&mut self, remove: &[bool], loc: &std::panic::Location<'_>) {
+        if !trace() || self.rk.probe.is_empty() {
+            return;
+        }
+        let m0 = self.p.m;
+        for (k, &id) in self.cut_ids.iter().enumerate() {
+            if remove.get(m0 + k).copied().unwrap_or(false) {
+                if let Some((key, _, _)) = self.rk.probe.get(&id) {
+                    eprintln!("RKT drop {} {:016x} {}:{}", self.nodes, key, loc.file(), loc.line());
+                }
+            }
+        }
     }
 
     /// [`Solver::delete_lp_rows`] から: 木の中で外すカットの行を数える (`on` か `diag` のとき)
@@ -336,9 +550,22 @@ impl<L: MipLp> Solver<'_, L> {
         let [wr, gr, kr, nr] = self.rk.round;
         let [gt, wt, nt] = self.rk.tree;
         eprintln!(
-            "MIP: ROWKEEP stats: tree cut rows deleted (any cause) {} | removed {} (not in the pool {}; at aging {} cleanup {} before adding {}) calls {} | returned {} (re-separated {}) not returned {} out {} checks {} pbar {:.3} | cbar {:.4e} rounds {} rows back {} round work {:.4e} round gain {:.4e} | tree nodes {} gain {:.4e} work {:.4e} | LP rows mean {:.1} max {} observes {}",
+            "MIP: ROWKEEP stats: tree cut rows deleted (any cause) {} | removed {} (not in the pool {}; at aging {} cleanup {} before adding {}) calls {} | returned {} (re-separated {}) not returned {} out {} checks {} pbar {:.3} | cbar {:.4e} rounds {} rows back {} round work {:.4e} round gain {:.4e} | tree nodes {} gain {:.4e} work {:.4e} | LP rows mean {:.1} max {} observes {} at the node separation row cap {}",
             s[10], s[0], s[1], s[7], s[8], s[9], s[2], self.rk.ret, s[6], self.rk.gone, self.rk.out.len(), self.rk.checks, pbar, cbar, nr, kr, wr, gr, nt, gt, wt,
-            if s[3] > 0.0 { s[4] / s[3] } else { 0.0 }, s[5], s[3]
+            if s[3] > 0.0 { s[4] / s[3] } else { 0.0 }, s[5], s[3], self.rk.capped
         );
+        if on() {
+            // 診断: 外した時点の H / B の段 (1〜2、2〜4、4〜8、8 以上) とノードの数の段 (2^k〜) ごとの 外した/戻った、
+            // ln(手間) を ln(LP の非零) に回帰した傾き β (手間 ∝ 非零^β なら H の按分の当てはまり)
+            let hb: Vec<String> = self.rk.tab_hb.iter().map(|v| format!("{}/{}", v[0], v[1])).collect();
+            let nd: Vec<String> = self.rk.tab_nd.iter().enumerate().filter(|(_, v)| v[0] > 0).map(|(k, v)| format!("2^{k}:{}/{}", v[0], v[1])).collect();
+            let beta = Self::rk_slope(self.rk.reg);
+            let beta_t = Self::rk_slope(self.rk.reg_t);
+            let e = self.rk.eff;
+            eprintln!(
+                "MIP: ROWKEEP table: removed/returned by H/B [1,2) [2,4) [4,8) [8,inf) {} | by nodes {} | work-vs-nnz slope {:.3} (n {}) | node-LP-work-vs-rows slope {:.3} (n {}) | returned rows seen at next LP {} tight {} dropped before {} pending {} | at a pruned LP {} used in the proof {}",
+                hb.join(" "), nd.join(" "), beta, self.rk.reg[0], beta_t, self.rk.reg_t[0], e[0], e[1], e[2], self.rk.pend.len(), self.rk.effp[0], self.rk.effp[1]
+            );
+        }
     }
 }
