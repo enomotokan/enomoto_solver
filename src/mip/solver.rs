@@ -2989,6 +2989,14 @@ pub(crate) fn cuthard() -> bool {
     env_str!("ENOMOTO_MIP_CUTHARD").is_some_and(|v| v != "0")
 }
 
+/// 試作 `ENOMOTO_MIP_RSTNOFJ` (既定は切、analysis/restartredo_20261222 の 2.4 節・5 節の案 0): 再スタートの後の回 (根の再スタートも
+/// 木の中の再スタートも) で暫定解があれば、根の LP の前の FJ を回さない。gs・P58 の再スタートした回 54 回で FJ の得は 0 回、
+/// 空いた秒は turia で 1 回約 5 秒。HiGHS も FJ は木の再スタートの後にしか回さない (HighsMipSolver.cpp:221-258)。
+/// 暫定解がなければ今のまま回す。`0` で切
+pub(crate) fn rstnofj_on() -> bool {
+    env_str!("ENOMOTO_MIP_RSTNOFJ").is_some_and(|v| v != "0")
+}
+
 /// `ENOMOTO_MIP_ROOTFJ` (analysis/nosol_20261205 の候補 1。2026-12-06 に `k` を既定化、`=0`・`off` で前の形 (どちらも使わない)。
 /// ほかの値を渡すと既定の `k` に代わるので、`p` を足すときは `kp` と書く) の文字 `c` を含むか (`1` は `kp`):
 /// - `k`: 2 スレッド以上で、根の FJ のスレッド (FJ と Local-MIP の交互) を、ほかから暫定解が出ない間は時間の上限の 0.25 倍で止めず、
@@ -17608,6 +17616,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if self.snap.is_some() || env_str!("ENOMOTO_MIP_DEBUG_NO_FJ").is_some() {
                 // 木の写しから解く: 解探しはしない (`ENOMOTO_MIP_DEBUG_NO_FJ` は診断用に FJ を使わない)
+            } else if self.rstnofj_skip() {
+                // 試作 `ENOMOTO_MIP_RSTNOFJ` ([`rstnofj_on`]): 再スタートの後の回で暫定解があれば、根の LP の前の FJ (1 スレッドの同期の FJ・
+                // 並列の FJ のスレッド・PRECHAIN の付け替えのどれも) を回さない。1 スレッドの道では元の FJ ([`Self::feasibility_jump`]) が
+                // 乱数を 1 回進めるので、ここでも 1 回進めて、後の乱数の並びを変えない (手間の時計は FJ の分だけ進まない)
+                if !proof_only() && mip_threads() <= 1 {
+                    self.rand();
+                }
+                if self.params.verbose {
+                    eprintln!("MIP: RSTNOFJ: feasibility jump skipped after restart {} (incumbent {:.10e})", self.params.restarts, self.incumbent.as_ref().map_or(f64::NAN, |(z, _)| *z));
+                }
             } else if !self.params.submip && !proof_only() && mip_threads() > 1 && (self.params.restarts == 0 || super::prechain::has('r')) && super::prechain::on() && self.attach_prechain(cap) {
                 // 試作 `ENOMOTO_MIP_PRECHAIN`: 前処理の間に立てた FJ・Local-MIP のスレッドを根の FJ のスレッドとして続ける ([`Self::attach_prechain`])
             } else if !self.params.submip && !proof_only() && mip_threads() > 1 {
@@ -42324,6 +42342,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.start.elapsed().as_secs_f64()
             );
         }
+    }
+
+    /// 試作 `ENOMOTO_MIP_RSTNOFJ` ([`rstnofj_on`]) の判定: サブ MIP でなく、再スタートの後の回で、暫定解を持っている
+    fn rstnofj_skip(&self) -> bool {
+        !self.params.submip && self.params.restarts > 0 && self.incumbent.is_some() && rstnofj_on()
     }
 
     /// 試作 `ENOMOTO_MIP_ROOTFJ` の `p` ([`rootfj`]、既定では使わない、analysis/nosol_20261205 の候補 1): 1 スレッドで、根の LP の前の FJ
