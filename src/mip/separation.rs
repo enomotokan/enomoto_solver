@@ -2263,6 +2263,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let x = self.lp.col_values();
         // `ENOMOTO_MIP_CUTSEL_PROBE_ALT`: POOL の側は挙げた部品 (S: 点数、N: 本数、P: プールから戻す) だけ使う ([`Self::pool_part`])
         let nmax = if pool && alt_has('N') { 1000usize } else { tunable!("ENOMOTO_T_MIP_ROOT_MAX_CUTS", 50usize, usize) }.min(p.m.max(50));
+        // 診断 `ENOMOTO_MIP_DEBUG_CUTSEL_PROBE` の値に `c` (analysis/v031cmp_20261221/slowrest.md、HEAD5 2026-12-22): 選ぶ前の候補の出どころごとの本数と、
+        // 効きの大きい順の上位 8 本 (出どころ・非零・効き) も出す (選ばれなかった強いカットが候補にあったかを見るため。道筋は変えない)
+        if env_str!("ENOMOTO_MIP_DEBUG_CUTSEL_PROBE").is_some_and(|v| v.contains('c')) {
+            let nm = |sr: u8| sepprof::SRC_NAMES.get((sr & !sepprof::SRC_FACE) as usize).copied().unwrap_or("?");
+            let mut cnt: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
+            for c in &cands {
+                *cnt.entry(nm(c.src)).or_insert(0) += 1;
+            }
+            let mut top: Vec<&Candidate> = cands.iter().collect();
+            top.sort_by(|a, b| b.efficacy.total_cmp(&a.efficacy));
+            let t: Vec<String> = top.iter().take(8).map(|c| format!("{} nnz {} eff {:.3e}", nm(c.src), c.coefs.len(), c.efficacy)).collect();
+            eprintln!("MIP: CUTSEL_PROBE_DIAG: pool {pool} round {r}: candidates {} by source {:?}, forced {}; top by efficacy [{}]", cands.len(), cnt, forced_r.len(), t.join("; "));
+        }
         let chosen = if pool && alt_has('S') {
             self.select_cuts_highs(cands, nmax, &x, tunable!("ENOMOTO_T_CUTSEL_HIGHS_MAXPAR", 0.5, f64))
         } else {
