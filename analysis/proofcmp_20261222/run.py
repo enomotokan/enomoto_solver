@@ -20,6 +20,7 @@ K = int(sys.argv[1]); HOST = sys.argv[2]; TAB = sys.argv[3] if len(sys.argv) > 3
 SH = json.load(open(D / f"shards{TAB}.json"))[K]
 ARMS = json.load(open(D / f"arms{TAB}.json")) if (D / f"arms{TAB}.json").exists() else {"ours": {"solver": "ours"}, "highs": {"solver": "highs"}}
 CUT = {r["problem"]: r["opt"] for r in json.load(open(D / "probs.json"))}
+CUT.update({r["problem"]: r["opt"] for r in json.load(open(D / "probs_nat.json"))} if (D / "probs_nat.json").exists() else {})
 LAT = {r["problem"]: r.get("lat_step") for r in json.load(open(D / "probs.json"))}
 sys.path.insert(0, str(D))
 import sol as solmod  # noqa: E402
@@ -48,7 +49,7 @@ for p, seed in SH:
         mps = rb.fetch(p, WT / ".miplib_cache")
         solver = a["solver"]; cut = CUT[p]
         sf = SOLD / f"{p}.txt"
-        if not sf.exists():
+        if not sf.exists() and not a.get("nat"):
             import highspy
             x = solmod.dense(p)[0]
             h = highspy.Highs(); h.setOptionValue("output_flag", False); h.readModel(str(mps)); lp = h.getLp()
@@ -62,7 +63,11 @@ for p, seed in SH:
                 # (prune_limit_of: 最適値より厳密に小さい最大の格子の点 + 小さな幅) を打ち切り値として与える。当方は打ち切り値には格子の丸めを
                 # 掛けないので、解を捨てた・失った間は HiGHS (最適解を持ち、目的値の整数性で刈る) より刈りが弱くなるのをそろえる
                 stp = LAT[p]; ocut = cut - stp + min(1e-6 * max(1.0, abs(cut)), 0.5 * stp)
-            env.update(ENOMOTO_MIP_LOG="1", ENOMOTO_T_MIP_SEED=str(seed), ENOMOTO_MIP_START_FILE=str(sf), ENOMOTO_MIP_CUTOFF=repr(ocut))
+            if a.get("nat"):
+                # 腕の "nat" (表 _nat、HEAD5 の 2026-12-22 の依頼): 打ち切り値も開始解も渡さない普通の解き方
+                env.update(ENOMOTO_MIP_LOG="1", ENOMOTO_T_MIP_SEED=str(seed))
+            else:
+                env.update(ENOMOTO_MIP_LOG="1", ENOMOTO_T_MIP_SEED=str(seed), ENOMOTO_MIP_START_FILE=str(sf), ENOMOTO_MIP_CUTOFF=repr(ocut))
             cmd = [sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(mps), "--time-limit", "600", "--threads", "1"]
         else:
             opt = f"random_seed={seed}" + ("," + a["hopt"] if a.get("hopt") else "")
