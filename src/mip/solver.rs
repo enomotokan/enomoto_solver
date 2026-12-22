@@ -32,6 +32,9 @@ pub(crate) mod tcutlazy;
 /// 試作 `ENOMOTO_MIP_ROOTRECUT` (木が進んだら、カットプールで根の LP を取り直して根の界・大域の固定・捨てない行にする)
 #[path = "rootrecut.rs"]
 pub(crate) mod rootrecut;
+/// 試作 `ENOMOTO_MIP_CUTNOCAP` の `b` (根のカットのループを分枝の 1 段目の速さと比べて止める、analysis/rootbound_20261222)
+#[path = "cutnocap.rs"]
+pub(crate) mod cutnocap;
 /// 診断 `ENOMOTO_MIP_DIAG_RECUTDUMP`・`ENOMOTO_MIP_DIAG_RECUTEVAL` (下界の停滞時のカットの作り直しの見込み、analysis/recut_20261222)
 #[path = "recutdiag.rs"]
 pub(crate) mod recutdiag;
@@ -20300,6 +20303,29 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_RBAL` の `c` (4 版): 根の発見法の前に止めたカットのループを、発見法の後に (良くなった暫定解のギャップで) もう一度回す
         // 印を取るのは外側の求解だけ (根の発見法の中のサブ MIP も同じ所を通り、印を取って消していた)
         let rbal_paused = !self.params.submip && self.snap.is_none() && !in_submip_thread() && super::rbal::take_paused();
+        // 試作 `ENOMOTO_MIP_CUTNOCAP` の `b` ([`cutnocap`]): 上限で止まった最初のループを、発見法の後に上限なしで再開する
+        let cnc_paused = !self.params.submip && self.snap.is_none() && !in_submip_thread() && self.params.restarts == 0 && cutnocap::take_paused();
+        if cnc_paused && !self.early_restart && !self.time_up() {
+            let t2 = Instant::now();
+            let o1 = self.lp.objective() + self.p.offset;
+            cutnocap::set_resumed(true);
+            let ok = self.root_cut_loop(root_iters);
+            cutnocap::set_resumed(false);
+            if !ok {
+                if self.root_gap_closed() {
+                    self.join_fj_thread();
+                    return self.finish_root_gap("root bound after the cut loop", self.root_bound_now(root_obj));
+                }
+                self.join_fj_thread();
+                let st = if self.time_up() { MipStatus::TimeLimit } else { MipStatus::NotSolved };
+                return self.finish(st, root_obj);
+            }
+            let o2 = self.lp.objective() + self.p.offset;
+            if self.params.verbose {
+                eprintln!("MIP: CUTNOCAP b: resumed the cut loop after the root heuristics: obj {o1:.10e} -> {o2:.10e} ({:.2}s, {:.2}s)", t2.elapsed().as_secs_f64(), self.start.elapsed().as_secs_f64());
+            }
+            root_obj = root_obj.max(o2);
+        }
         if rbal_paused && self.params.verbose {
             eprintln!("MIP: RBAL c: resume check: early restart {}, time up {}", self.early_restart, self.time_up());
         }
@@ -23529,6 +23555,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 if !self.params.submip && env_str!("ENOMOTO_MIP_NO_CUT_AGING").is_none() {
                     self.age_cuts();
+                    // 試作 `ENOMOTO_MIP_NODESEPCAP` の `t`: 木の LP の行数の推移を控える
+                    self.nsc_observe(self.node_lp_secs, self.node_iters as u64);
                     // 診断 `ENOMOTO_MIP_TREEDEPTH_DIAG`: 木の分離で加えたカットが張っているか・まだ LP にあるか
                     if self.sstat.tdd.is_some() {
                         let m0 = self.p.m;
@@ -24732,13 +24760,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         self.mark_tree_sep_cuts(id0);
                         self.sstat.tsd[0] += self.next_cut_id - id0;
                     }
-                    if let Some(t) = self.sstat.tdd.as_mut() {
+                    // 試作 `ENOMOTO_MIP_NODESEPCAP`: LP の行数の上限で分離の前に抜けた回はラウンドと数えない
+                    let nsc_skip = super::separation::nodesepcap('*') && self.sstat.nsc_capped;
+                    if let Some(t) = self.sstat.tdd.as_mut().filter(|_| !nsc_skip) {
                         let ids = if added { id0..self.next_cut_id } else { id0..id0 };
                         t.round(ts_rounds == 0, node_obj, ids, crate::ticks::total() - tk_nc, t_nc.elapsed().as_secs_f64());
                     }
-                    self.sstat.tsd[3] += 1;
-                    self.sstat.tsd[4] += added as u64;
-                    if self.slp1 {
+                    if !nsc_skip {
+                        self.sstat.tsd[3] += 1;
+                        self.sstat.tsd[4] += added as u64;
+                    }
+                    if self.slp1 && !nsc_skip {
                         self.slp1_st[1] += 1.0;
                         self.slp1_st[2] += (plunge_depth > 0) as u8 as f64;
                         self.slp1_st[3] += if added { (self.next_cut_id - id0) as f64 } else { 0.0 };
@@ -24747,8 +24779,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.node_cut_secs += t_nc.elapsed().as_secs_f64();
                     self.node_cut_ticks += crate::ticks::total() - tk_nc;
                     self.node_cut_work += self.lp.total_iterations().saturating_sub(it_nc) as f64 + tunable!("ENOMOTO_T_MIP_TIMEDEP_SEP_COST", 0.5, f64) * self.avg_node_iters() as f64;
-                    self.node_sep_stats[0] += 1;
-                    self.node_sep_stats[1] += added as u64;
+                    if !nsc_skip {
+                        self.node_sep_stats[0] += 1;
+                        self.node_sep_stats[1] += added as u64;
+                    }
                     ts_rounds = if added { ts_rounds + 1 } else { usize::MAX };
                     if added {
                         self.nca_pending = Some(node_obj);
@@ -24777,8 +24811,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.node_cut_secs += t_nc.elapsed().as_secs_f64();
                     self.node_cut_ticks += crate::ticks::total() - tk_nc;
                     self.node_cut_work += self.lp.total_iterations().saturating_sub(it_nc) as f64 + tunable!("ENOMOTO_T_MIP_TIMEDEP_SEP_COST", 0.5, f64) * self.avg_node_iters() as f64;
-                    self.node_sep_stats[0] += 1;
-                    self.node_sep_stats[1] += added as u64;
+                    // 試作 `ENOMOTO_MIP_NODESEPCAP`: LP の行数の上限で分離の前に抜けた回はラウンドと数えない
+                    if !(super::separation::nodesepcap('*') && self.sstat.nsc_capped) {
+                        self.node_sep_stats[0] += 1;
+                        self.node_sep_stats[1] += added as u64;
+                    }
                     if added {
                         self.nca_pending = Some(node_obj);
                         resolves += 1;
@@ -24795,8 +24832,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.node_cut_secs += t_nc.elapsed().as_secs_f64();
                     self.node_cut_ticks += crate::ticks::total() - tk_nc;
                     self.node_cut_work += self.lp.total_iterations().saturating_sub(it_nc) as f64 + tunable!("ENOMOTO_T_MIP_TIMEDEP_SEP_COST", 0.5, f64) * self.avg_node_iters() as f64;
-                    self.node_sep_stats[0] += 1;
-                    self.node_sep_stats[1] += added as u64;
+                    // 試作 `ENOMOTO_MIP_NODESEPCAP`: LP の行数の上限で分離の前に抜けた回はラウンドと数えない
+                    if !(super::separation::nodesepcap('*') && self.sstat.nsc_capped) {
+                        self.node_sep_stats[0] += 1;
+                        self.node_sep_stats[1] += added as u64;
+                    }
                     if added {
                         resolves += 1;
                         // 解き直しの時間もノードの分離の時間に数える
@@ -46557,6 +46597,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if !self.params.submip {
             if let Some(l) = super::pseudocost::hydiag_line() {
                 eprintln!("MIP: {l} (tid {})", self.pool_tid);
+            }
+            // 試作 `ENOMOTO_MIP_NODESEPCAP` の `t`: 木の LP の行数の推移 (ノード数: 行数 LP 秒/反復 分離秒) と、腕の片づけで外した行の数
+            if super::separation::nodesepcap('t') {
+                let tr: Vec<String> = self.sstat.nsc_trace.iter().map(|t| format!("{}:{} {:.2}/{} {:.2}", t.0, t.1, t.2, t.3, t.4)).collect();
+                eprintln!(
+                    "MIP: NODESEPCAP (thread {}): orig rows {} cap {} max rows {} final rows {} removed by the arm {}; LP secs {:.2} iters {} sep secs {:.2}; trace (nodes:rows LPsecs/iters sepsecs) [{}]",
+                    self.pool_tid, self.p.m, if super::separation::nodesepcap('u') { "none".to_string() } else { self.node_max_rows().to_string() },
+                    self.sstat.nsc_max_rows, self.lp.num_rows(), self.sstat.nsc_removed, self.node_lp_secs, self.node_iters, self.node_cut_secs, tr.join(", ")
+                );
             }
         }
         if self.params.verbose {
