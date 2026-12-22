@@ -90,7 +90,7 @@ def main():
                 md.append(f"| {c['tag']} | {c['node']} | {c['t']:.1f} | | {c['fixrate']:.2f} | | | 根で実行不能 | ≤1 | | |"); continue
             md.append(f"| {c['tag']} | {c['node']} | {c['t']:.1f} | {c['dt']:.2f} | {c['fixrate']:.2f} | {c['fixedint']}/{c['nint']} | {c['maxnodes']} | {c['status']} | {c['subnodes']} | {c['sublpit']} | {c['improved']} |")
         md.append("")
-    (D / "submip_highs.md").write_text("\n".join(md) + "\n")
+    (D / "submip_highs.md").write_text("\n".join(md).rstrip("\n") + "\n")
     print("\n".join(md[:22]))
 
 
