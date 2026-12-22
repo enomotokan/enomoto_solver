@@ -32,6 +32,11 @@ if len(sys.argv) > 2 and sys.argv[2] == "rootsub":
 # 診断の腕 crnd (コードは変えない): centralrnd_20261212 の B の組 (内点からの丸めの門を外し、費用 0 の内点、丸めの猶予)。
 # irish-electricity の根で HiGHS の central rounding (C) に当たる手が回るか。python3 run.py 問題,... crnd で 1T 種 1
 ARMS["crnd"] = {"ENOMOTO_MIP_CENTRALRND": "gl", "ENOMOTO_MIP_IPMRND_GRACE": "1", "ENOMOTO_T_MIP_IPM_MODE": "1"}
+# crnd2 (HEAD5 の依頼 irish の調べ、コードは変えない): crnd に、内点からの丸めの予算の割合 ENOMOTO_T_MIP_IPM_TIME_FRAC を 0.05 → 0.2 に広げたもの
+# (内点法が 30 s の手間の予算を使い切り、丸めが 2 点で止まっているかを見る。値は診断用)
+ARMS["crnd2"] = dict(ARMS["crnd"], ENOMOTO_T_MIP_IPM_TIME_FRAC="0.2")
+if len(sys.argv) > 2 and sys.argv[2] == "crnd2":
+    JOBS = [("crnd2", 1, 1)]
 if len(sys.argv) > 2 and sys.argv[2] == "crnd":
     JOBS = [("crnd", 1, 1)]
 # 診断の腕 dump (コードは変えない): ENOMOTO_MIP_DIAG_SUBMIPDUMP で外側の求解のサブ MIP を固定を入れた境界のまま dump/<問題>/sub<番号>.mps に書く。
@@ -85,6 +90,13 @@ if len(sys.argv) > 2 and sys.argv[2] == "nestcmp":
     JOBS = [(a, 1, s) for s in (1, 2, 3) for a in ("ours", "nestwide0", "nestwide")]
 if len(sys.argv) > 2 and sys.argv[2] == "nestabl":
     JOBS = [(a, 1, 1) for a in ("ours", "nestwide", "nw_noN", "nw_noF", "nw_noM")]
+# nestmin (HEAD5 の依頼、2026-12-22): いちばん小さい直しの形。nestabl で効いていたのは入れ子の RENS のノード上限の倍率だけだったので、
+# -sc とノード上限の倍率 1 だけを入れ、時間の 2 つの枠 (TIME_FRAC・TIME_MAX) は既定のまま。VERBOSE は付けない。
+# python3 run.py 問題,... nestmin 種,... で、既定 (ours)・nestmin・nestwide (参考) を 1T で同じ台に並べる
+ARMS["nestmin"] = {"ENOMOTO_MIP_SUBMIP_HIGHS": "-sc", "ENOMOTO_T_MIP_SUBMIP_RENS_NODES_MULT": "1"}
+if len(sys.argv) > 2 and sys.argv[2] == "nestmin":
+    seeds = [int(x) for x in sys.argv[3].split(",")] if len(sys.argv) > 3 else [1]
+    JOBS = [(a, 1, s) for s in seeds for a in ("ours", "nestmin", "nestwide")]
 if len(sys.argv) > 2 and sys.argv[2] == "plunge":
     JOBS = [("plunge", 1, 1), ("plunge", 1, 2), ("plunge", 1, 3)]
 LOGS = D / os.environ.get("NOINC_LOGS", "logs"); LOGS.mkdir(parents=True, exist_ok=True)
