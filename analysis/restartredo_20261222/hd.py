@@ -10,7 +10,8 @@ HiGHS: analysis/gapsplit_20261221/logs/<問題>_highs.log.gz (同じ 1T・600 �
 - (t) HiGHS の最初の再スタートが木の中 (処理したノード > 0): 根の判定の比べではない。
 - (c) HiGHS の再スタート後の列が、当方の前処理の後の自由な列以上: HiGHS は再スタートで当方の前処理に追い付いているだけ。
 - (a) 当方の根の終わりの暫定解のギャップが、HiGHS の再スタート時のギャップの 2 倍を越える (暫定解なしを含む): 良い暫定解がなく固定が進まない。
-- (b) 残り: 暫定解は同程度なのに、当方の判断 (固定の閾値か ROOTRESTART2 の釣り合い) で見送った。
+- (b1) 残りのうち、新たな固定が閾値以上なのに ROOTRESTART2 の釣り合い (w·s < C) で見送った。
+- (b2) 残りのうち、新たな固定が閾値に届かない (HiGHS は根の中のプロービング・clique 表の代入も inactive に数える)。
   ここで「2 倍」は分類のための線で、提案の中の値ではない。
 """
 import gzip, json, re
@@ -88,17 +89,27 @@ for o in json.load(open(D / "count_gapsplit.json")):
     if a.get("restarted"): cls = "r"  # 今の版では当方も再スタートする
     elif at.get("nodes", 0) > 0: cls = "t"
     elif h.get("after") is not None and a.get("free") is not None and h["after"] >= a["free"]: cls = "c"
-    elif g_o > 2 * g_h: cls = "a"
-    else: cls = "b"
+    elif g_o > 2 * g_h or (g_o == float("inf") and g_h != g_h): cls = "a"
+    elif a.get("newly") is not None and a.get("thr") is not None and a["newly"] >= a["thr"]: cls = "b1"
+    else: cls = "b2"
     rows[p] = dict(cls=cls, ours=a, highs=h, gap_ours=g_o, gap_highs=g_h)
+# gapsplit の実時間 (同じ 1T・600 秒、当方は gapsplit のときの版)
+G = {}
+for f in sorted((D.parent / "gapsplit_20261221").glob("res_s*.jsonl")):
+    for l in open(f):
+        r = json.loads(l); G.setdefault(r["problem"], {})[r["solver"]] = r["result"]
+for p, r in rows.items():
+    g = G.get(p, {})
+    r["time_ours"] = (g.get("ours") or {}).get("time"); r["time_highs"] = (g.get("highs") or {}).get("time")
+    r["st_ours"] = (g.get("ours") or {}).get("status"); r["st_highs"] = (g.get("highs") or {}).get("status")
 json.dump(rows, open(D / "hd.json", "w"), ensure_ascii=False, indent=0)
 f = lambda v, k=".3g": "-" if v is None else (("∞" if v == float("inf") else format(v, k)) if isinstance(v, float) else str(v))
-print("| 問題 | 分類 | 当方: 前処理後の自由な列 | 新たな固定 / 閾値 | 木の手間 w (理由) | w·s 対 C (判定) | 暫定解のギャップ | HiGHS: 前処理後の列 → 再スタート後 | inactive | HiGHS のギャップ (秒、ノード) |")
-print("|---|---|---|---|---|---|---|---|---|---|")
+print("| 問題 | 分類 | 当方: 前処理後の自由な列 | 新たな固定 / 閾値 | 木の手間 w (理由) | w·s 対 C (判定) | 暫定解のギャップ | HiGHS: 前処理後の列 → 再スタート後 | inactive | HiGHS のギャップ (秒、ノード) | gapsplit の秒 当方 / HiGHS |")
+print("|---|---|---|---|---|---|---|---|---|---|---|")
 for p, r in sorted(rows.items(), key=lambda x: (x[1]["cls"], x[0])):
     a = r["ours"] or {}; h = r["highs"] or {}; at = h.get("at") or {}
     ws = None if a.get("rr_w") is None else a["rr_w"] * a["rr_s"]
-    print(f"| {p} | {r['cls']} | {f(a.get('free'))} | {f(a.get('newly'))} / {f(a.get('thr'))} | {f(a.get('w'))} ({a.get('why', '-')}) | {f(ws)} 対 {f(a.get('rr_c'))} ({a.get('rr_go', '-')}) | {f(r.get('gap_ours'))} | {f(h.get('cols'))} → {f(h.get('after'))} | {f(h.get('pct'))}% | {f(r.get('gap_highs'))} ({f(at.get('t'))} 秒、{f(at.get('nodes'))}) |")
+    print(f"| {p} | {r['cls']} | {f(a.get('free'))} | {f(a.get('newly'))} / {f(a.get('thr'))} | {f(a.get('w'))} ({a.get('why', '-')}) | {f(ws)} 対 {f(a.get('rr_c'))} ({a.get('rr_go', '-')}) | {f(r.get('gap_ours'))} | {f(h.get('cols'))} → {f(h.get('after'))} | {f(h.get('pct'))}% | {f(r.get('gap_highs'))} ({f(at.get('t'))} 秒、{f(at.get('nodes'))}) | {f(r.get('time_ours'), '.1f')} / {f(r.get('time_highs'), '.1f')} |")
 from collections import Counter
 print()
 print(dict(Counter(r["cls"] for r in rows.values())))
