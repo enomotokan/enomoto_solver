@@ -61,6 +61,30 @@ if len(sys.argv) > 2 and sys.argv[2] == "subfjcmp":
     JOBS = [(a, 1, s) for s in (1, 2, 3) for a in ("ours", "subfj")]
 if len(sys.argv) > 2 and sys.argv[2] == "subfjcut":
     JOBS = [("subfjcut", 1, s) for s in (1, 2, 3)]
+# 診断の腕 nestv・nestwide (HEAD5 の依頼「入れ子のサブ MIP の枠」、コードは変えない。1T 種 1)
+# nestv: subcut (-sc) に SUBMIP_VERBOSE を足し、サブ MIP の中の RENS (入れ子) の枠と終わり方を見る
+# nestwide: nestv に、入れ子の RENS の枠を既存のつまみで広げたもの (ノード上限の倍率 0.1 → 1、時間は残りの 15%・最大 3 秒 → 残り全部)。
+# 値は診断のためだけのもの (直し方の案ではない)
+ARMS["nestv"] = {"ENOMOTO_MIP_SUBMIP_HIGHS": "-sc", "ENOMOTO_MIP_SUBMIP_VERBOSE": "1"}
+ARMS["nestwide"] = {"ENOMOTO_MIP_SUBMIP_HIGHS": "-sc", "ENOMOTO_MIP_SUBMIP_VERBOSE": "1", "ENOMOTO_T_MIP_SUBMIP_RENS_NODES_MULT": "1",
+                    "ENOMOTO_T_MIP_SUBMIP_RENS_TIME_FRAC": "1", "ENOMOTO_T_MIP_SUBMIP_RENS_TIME_MAX": "1e9"}
+# nestwide0: nestwide から -sc (subcut) を外したもの (入れ子の RENS の枠だけで効くか)
+ARMS["nestwide0"] = {"ENOMOTO_MIP_SUBMIP_VERBOSE": "1", "ENOMOTO_T_MIP_SUBMIP_RENS_NODES_MULT": "1",
+                     "ENOMOTO_T_MIP_SUBMIP_RENS_TIME_FRAC": "1", "ENOMOTO_T_MIP_SUBMIP_RENS_TIME_MAX": "1e9"}
+# nw_noN・nw_noF・nw_noM (HEAD5 の依頼): nestwide から枠を 1 つずつ既定に戻し、3 つの枠 (ノード 0.1・時間 0.15・最大 3 s) のどれが効いているかを分ける
+_W = ARMS["nestwide"]
+ARMS["nw_noN"] = {k: v for k, v in _W.items() if k != "ENOMOTO_T_MIP_SUBMIP_RENS_NODES_MULT"}
+ARMS["nw_noF"] = {k: v for k, v in _W.items() if k != "ENOMOTO_T_MIP_SUBMIP_RENS_TIME_FRAC"}
+ARMS["nw_noM"] = {k: v for k, v in _W.items() if k != "ENOMOTO_T_MIP_SUBMIP_RENS_TIME_MAX"}
+if len(sys.argv) > 2 and sys.argv[2] in ("nestv", "nestwide", "nestwide0", "nw_noN", "nw_noF", "nw_noM"):
+    seeds = [int(x) for x in sys.argv[3].split(",")] if len(sys.argv) > 3 else [1]
+    JOBS = [(sys.argv[2], 1, s) for s in seeds]
+# nestcmp (別の台で分けて回す): 既定 (ours)・nestwide0・nestwide を 1T 種 1〜3 で同じ台に並べる
+# nestabl (同): cmflsp50 種 1 で、既定・nestwide と、枠を 1 つずつ既定に戻す nw_noN・nw_noF・nw_noM を同じ台に並べる
+if len(sys.argv) > 2 and sys.argv[2] == "nestcmp":
+    JOBS = [(a, 1, s) for s in (1, 2, 3) for a in ("ours", "nestwide0", "nestwide")]
+if len(sys.argv) > 2 and sys.argv[2] == "nestabl":
+    JOBS = [(a, 1, 1) for a in ("ours", "nestwide", "nw_noN", "nw_noF", "nw_noM")]
 if len(sys.argv) > 2 and sys.argv[2] == "plunge":
     JOBS = [("plunge", 1, 1), ("plunge", 1, 2), ("plunge", 1, 3)]
 LOGS = D / os.environ.get("NOINC_LOGS", "logs"); LOGS.mkdir(parents=True, exist_ok=True)

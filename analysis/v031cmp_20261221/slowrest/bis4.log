@@ -1,0 +1,20 @@
+# bad: [938a27741c86ba46f77bea2a78ff1a3bb6f32aee] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+# good: [81a4496e24594c2dd870be7886111d704121801f] version 0.3.0 (0.2.1 の後の改良一式。誤答の確かめの記録 analysis/release030_20261219/fuzz.md を含む)
+git bisect start '938a27741c' '81a4496e24594c2dd870be7886111d704121801f' '--' 'src' 'Cargo.toml'
+# bad: [ee9e01135d43369b20a6e2becad0aeabbae5b683] Merge remote-tracking branch 'origin/ccr-1beed81b-ex0uhq' into ccr-1beed81b-ex0uhq
+git bisect bad ee9e01135d43369b20a6e2becad0aeabbae5b683
+# good: [e6df8ddde9f97142c04a5c2a74094617d62cc9f6] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into pig_proto
+git bisect good e6df8ddde9f97142c04a5c2a74094617d62cc9f6
+# good: [5eb7181fbfd073f4e2e9e41d4ecd4fcd80e771fc] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into HEAD
+git bisect good 5eb7181fbfd073f4e2e9e41d4ecd4fcd80e771fc
+# bad: [10a95d47b70fd4baae075c112aecd3ffb8425dad] Merge branch 'ccr-1beed81b-ex0uhq' (改善履歴の衝突を両方残して解消)
+git bisect bad 10a95d47b70fd4baae075c112aecd3ffb8425dad
+# good: [53f4bdd66d95b440a8c6ad52bf825df697bab3c6] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+git bisect good 53f4bdd66d95b440a8c6ad52bf825df697bab3c6
+# bad: [89226d6605fb1f999340a85ffe48908a3bc83ce4] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+git bisect bad 89226d6605fb1f999340a85ffe48908a3bc83ce4
+# bad: [36004010927ec7ee5095e4d6f85587d8f65a1b72] lpstrong: 診断 DEBUG_CUTSEL_PROBE に x (比べの判定の後で終える) と、比べを集める probescan.py (既定は切、途中)
+git bisect bad 36004010927ec7ee5095e4d6f85587d8f65a1b72
+# bad: [5c71ae0f1affb80298144ed45db0fffa48995bbd] CLQEXT_ROWS を既定に (=0・off で前の形。利用者の判断、240 問 1T 1.002・4T 0.974 で解けた数 +3、check_default 一致、fuzz 1T・4T bad 0)
+git bisect bad 5c71ae0f1affb80298144ed45db0fffa48995bbd
+# first bad commit: [5c71ae0f1affb80298144ed45db0fffa48995bbd] CLQEXT_ROWS を既定に (=0・off で前の形。利用者の判断、240 問 1T 1.002・4T 0.974 で解けた数 +3、check_default 一致、fuzz 1T・4T bad 0)
