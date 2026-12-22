@@ -54,6 +54,7 @@ pub(crate) fn diag() -> bool {
 /// 次の LP で緩んでいれば「戻らず」に数える (HEAD5 の指摘 2026-12-22: 破られただけでは効いた割合の倍ほどに数える)
 /// `q` = 待ち行列のノードが保存した基底で効いている行 (`queue.is_protected`) は外さない (外してもそのノードへ移るときに d2b で足し直される。
 /// mas76 では戻りの半分がこの足し直しだった)
+/// `l` = 診断 (道筋は変えない): 外れている行が LP の解で破られていた観測の回と手間を数え、戻して張り付いたかで分けて出す (損の項の机上の数え)
 /// `t` は既定の形 (`=1` でも入る。HEAD5 の依頼 2026-12-22)。`o` を付けると t を切り、破られた・また加わったときに「戻った」と数える前の形になる
 pub(crate) fn has(c: char) -> bool {
     on() && env_str!("ENOMOTO_MIP_ROWKEEP").is_some_and(|v| if c == 't' { !v.contains('o') } else { v.contains(c) })
@@ -94,6 +95,10 @@ pub(crate) struct RowKeep {
     eff: [u64; 3],
     /// 戻して次の LP が刈られた (目的の上限・実行不能) 行: [見た, そのうち証明に使われた (双対値・Farkas の重みが 0 でない)]
     effp: [u64; 2],
+    /// 診断 `l` (損の項の机上の数え、HEAD5 の依頼 2026-12-22): 外れている行 (鍵) → (LP の解で破られていた観測の回, その観測までの手間の和)
+    lossacc: HashMap<u64, (u32, f64)>,
+    /// [戻して張り付いた行の数, その破られていた観測の回の和, 手間の和, 張り付かなかった行の数, その回の和, 手間の和]
+    loss: [f64; 6],
     /// LP の行がノードの分離の行数の上限 (元の行 + max(2 × 元の行, 500)) 以上だった観測の回
     capped: u64,
     /// プールの鍵 → 戻った回数
@@ -285,6 +290,29 @@ impl<L: MipLp> Solver<'_, L> {
             r[3] += x * x;
             r[4] += x * y;
         }
+        // 診断 'l': 外れている行が今の LP の解で破られていれば、その行に観測の回と手間 (前の観測からの手間) を積む
+        if has('l') && !self.rk.out.is_empty() {
+            let x = self.lp.col_values();
+            let keys: Vec<u64> = self.rk.out.keys().copied().collect();
+            for key in keys {
+                let Some(&k) = self.cut_pool_keys.get(&key) else { continue };
+                if k >= self.cut_pool.len() || k + 1 >= self.pool_start.len() {
+                    continue;
+                }
+                let (s0, e0) = (self.pool_start[k] as usize, self.pool_start[k + 1] as usize);
+                let mut act = 0.0;
+                for t in s0..e0 {
+                    act += self.pool_val[t] * x[self.pool_idx[t] as usize];
+                }
+                let r = self.cut_pool[k].1;
+                let eff = (act - r) / self.cut_pool[k].2.max(1e-12);
+                if eff > 1e-4 && act - r > 1e-6 * (1.0 + r.abs()) {
+                    let e = self.rk.lossacc.entry(key).or_insert((0, 0.0));
+                    e.0 += 1;
+                    e.1 += w;
+                }
+            }
+        }
         // 'b': 1 行を外して減る手間は平均の持ち分の β 倍 (β = 行数に対する LP の手間の伸びの実測の傾き、測れるまでは 1)
         let w = if has('b') {
             let beta = Self::rk_slope(self.rk.reg_t);
@@ -351,6 +379,12 @@ impl<L: MipLp> Solver<'_, L> {
 
     /// 戻した行の次の LP の結果: 't' なら張り付いた (刈られた LP では証明に使われた) とき「戻った」、そうでなければ「戻らず」に数える
     fn rk_probe_done(&mut self, key: u64, hb: u8, nd: u8, tight: bool, at: &str) {
+        if let Some((n, w)) = self.rk.lossacc.remove(&key) {
+            let o = if tight { 0 } else { 3 };
+            self.rk.loss[o] += 1.0;
+            self.rk.loss[o + 1] += n as f64;
+            self.rk.loss[o + 2] += w;
+        }
         if has('t') {
             if tight {
                 self.rk.ret += 1;
@@ -519,6 +553,7 @@ impl<L: MipLp> Solver<'_, L> {
         self.rk.back.clear();
         self.rk.pend.clear();
         self.rk.probe.clear();
+        self.rk.lossacc.clear();
         self.rk.h.clear();
         self.rk.last_tk = None;
     }
@@ -567,6 +602,16 @@ impl<L: MipLp> Solver<'_, L> {
                 "MIP: ROWKEEP table: removed/returned by H/B [1,2) [2,4) [4,8) [8,inf) {} | by nodes {} | work-vs-nnz slope {:.3} (n {}) | node-LP-work-vs-rows slope {:.3} (n {}) | returned rows seen at next LP {} tight {} dropped before {} pending {} | at a pruned LP {} used in the proof {}",
                 hb.join(" "), nd.join(" "), beta, self.rk.reg[0], beta_t, self.rk.reg_t[0], e[0], e[1], e[2], self.rk.pend.len(), self.rk.effp[0], self.rk.effp[1]
             );
+            if has('l') {
+                // 診断 'l': 戻して張り付いた行が、外れている間に LP の解で破られていた観測の回と手間 (前の観測からの手間) の和。
+                // 1 本あたりの手間を c̄ (戻す 1 本あたりの損) と比べる。戻ったノードの観測 (プールのラウンドの前) も 1 回入る
+                let l = self.rk.loss;
+                let per = |w: f64, n: f64| if n > 0.0 { w / n } else { 0.0 };
+                eprintln!(
+                    "MIP: ROWKEEP loss: tight returns {} violated observes {} work {:.4e} (per row {:.4e}) | slack returns {} violated observes {} work {:.4e} (per row {:.4e}) | cbar {:.4e} | rows still out with violations {}",
+                    l[0], l[1], l[2], per(l[2], l[0]), l[3], l[4], l[5], per(l[5], l[3]), cbar, self.rk.lossacc.len()
+                );
+            }
         }
     }
 }
