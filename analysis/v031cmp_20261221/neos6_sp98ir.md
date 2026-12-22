@@ -104,3 +104,63 @@ slow7.md の続き。1T・600 秒、`OPENBLAS_NUM_THREADS=1`、同じ台 (vm, Xe
   8 種ともノード数が一致)。際どい種だけが、ログの重さや負荷で転ぶ。
 - 前の決定性の確かめ (analysis/det1t_20261210、P58 1T で解けた 41 問が一致) の後に、CUTFLAT `f` が既定に入っている。
 
+
+## 5. 1T の判断に壁時計の秒が残っている所 (既定、コードを読んだ一覧。2026-12-22)
+
+読むだけの調べ (src/mip、既定の環境変数で効く所)。1 位の KR のガードは手で確かめた。ログを出すだけの所と、全体の時間切れそのものは除いた。
+CUTFLAT `f` は 4 節で、`DET1T` の `F` で直した (6 節)。行番号は 2026-12-22 の先端 (da41b9bcb の後に `F` を足した作業の版) のもの。
+
+| 場所 | 機能 | 壁時計の量 | 何を決めるか | 手間の枝 |
+|---|---|---|---|---|
+| solver.rs `tree_restart_guard_ok` (45157 行〜)、起点 21225 行 | 木の中の再スタートのガード KR (TREEEFF `r`)、`R`・`f` | 木の秒 `tree_t = start.elapsed() − tr_t0`、根の費用 `tr_t0` (解き始めから木に入るまでの秒) | 再スタートするか (`est_left < root_cost + rr·tree_t/q` と止まりの持ち越し) | TIMEDEP `e` (LP の反復) だけで既定ではない。手間の起点 `tr_tk0` は 21227 行で記録しているが使っていない |
+| solver.rs `tree_restart_due` | `ENOMOTO_T_MIP_TREE_RESTART_MIN_LEFT` | 期限までの残り | 残りが 0.1·frac_tl 以上のときだけ再スタート | なし (終わり際だけ効く) |
+| solver.rs ROOTCAP `h` (既定の `k` に入る) | 根のヒューリスティクスの期限 | `secs_left()` で上限、`rootcap_until`・`heur_stop` は `Instant` | 重い根のヒューリスティクスを飛ばすか、FP・潜り・局所探索をどこで止めるか | 重み `rc_w` だけ手間 |
+| heuristics.rs `fp_stage3_cap` | FP_STAGE3 `m` + FP_STAGE3_LS `a` | `min(0.1·secs_left(), 10)` | FJ2・Local-MIP の手間の予算の大きさ | SUBMIP_TICKS `f` だけ (既定ではない) |
+| heur_scip.rs repair | 暫定解がないときの修理のサブ MIP | `min(0.07·secs_left(), 6)` | サブ MIP の壁時計の上限 (手間の予算なし) | なし |
+| solver.rs OBJPROBE `p` (既定 `rpc`) | 根のカットの各ラウンドの目的のプロービング | 使った秒と 0.1·tl、1 回の `tmax` | プロービングするか・どこで止めるか (固定) | DET1T `o` は `r` の部分だけ |
+| solver.rs `root_obj_probe` | 根の目的のプロービング | `tmax = 0.2·TL` | どこで止めるか | なし (まず効かない) |
+| separation.rs カットの LP の上限、GR_AUTO の 4 倍の試し直し | 根のカットの LP | `deadline_in(cap)` | LP が時間切れでカットを捨てる・試し直す | 反復の上限が主で、壁時計は安全網 |
+| separation.rs CUTSEL_PROBE の LP 1 回の期限 | カット選びの比べ | `now + cap` | 比べの LP の状態 | 予算・速さは手間、期限は安全網 |
+| solver.rs RCROW (既定 `re`) | 1T の被約費用の行の門 | 作った秒 (µs) と経過秒の割合 | LCG に被約費用の行を渡すか | なし |
+| solver.rs LCG の 1 回の網 | LCG | `max(10·s, min(1, secs_left()))` | 手間が延びたときの壁時計の止め | 安全網 |
+| mod.rs ROWDOM、solver.rs DEPEQ | 前処理の段 | 手間 × 1 手間あたりの壁時計の秒 と前処理の残りの秒 | 段を飛ばす・止める | なし (大きい問題だけ) |
+
+手間で数えている所 (1T で決定的): `rr2_value`・`rr2_tree_work`・`rr2_root_done` (RR2_CUT_SECS も手間)、`rr2_cut_restart_due`、`maybe_restart`、
+`lcg_bank_tick` (DET1T `k`)、木の LNS の予算、サブ MIP の上限、ノードのカットの予算、CUTSEL_PROBE の門と予算、ROOTSTOP・SEPALLOC、
+根のカットのループの時間の上限 (`cap_clock`、TICKS `w`)、局所探索の上限。
+
+1T の道筋を走りごとに分けやすい順 (よく呼ばれ、しきい値と比べるもの):
+1. 木の中の再スタートのガード KR (`R`): 毎回の `tree_restart_due` の後に、木の秒と根の秒の比をしきい値と比べ、再スタートするかを決める。
+   sp98ir も木の中で再スタートしている (種 5 の既定で 78 秒に restart 1)。
+2. FP 第 3 段の予算: 根の FP が失敗したとき、手間の予算を壁時計の残りから決め、解がなければ使い切る。その後の手間の時計が全部ずれる。
+3. ROOTCAP の根のヒューリスティクスの期限 (壁時計の `Instant`)。
+4. 修理のサブ MIP (暫定解がないとき)。
+5. OBJPROBE `p` (根のカットの各ラウンド)。
+
+## 6. 直し: `ENOMOTO_MIP_DET1T` の `F` (試作、既定は切。HEAD5 の依頼 2026-12-22)
+
+- 変えたこと:
+  - src/mip/solver.rs に `det1t_cutflat()` (DET1T に `F`、かつ 1 スレッド) と、共有の部品 `LapClock` を足した。`LapClock` は区間の時計で、
+    `det` なら手間の秒 (`ticks::total()` × 1e-9)、そうでなければ壁時計の秒を返す。
+  - src/mip/separation.rs の CUTFLAT の塊は、ラウンドの秒 `dt` とループの秒を `LapClock` で数え、根の LP は `root_lp_ticks` × 1e-9、
+    `e` の解き始めからの秒は `ticks0` から数える。
+  - 換算の決め打ちの値は足していない (速さの比べは、同じ単位の秒どうしの比)。`F` がなければ前と同じ。
+- 確かめ (sp98ir 1T・種 1・600 秒、主のチェックアウトの版 da41b9bcb + この直し。`ns/detF/res_detF.txt`・`ns/detF/vf.sh`、
+  ログ `ns/detF/logs_detF.tar.gz`。負荷は別の 3 コアで Python の空回し):
+
+| 走り | DET1T | ログ | 負荷 | ノード | 秒 | CUTFLAT の判定の並び |
+|---|---|---|---|---|---|---|
+| F_nolog | onilkWPF | なし | なし | 8589 | 127.6 | — |
+| F_log | onilkWPF | あり | なし | 8589 | 127.6 | 14 回、同じ |
+| F_log_load | onilkWPF | あり | あり | 8589 | 137.4 | 14 回、同じ |
+| F_nolog_load | onilkWPF | なし | あり | 8589 | 127.5 | — |
+| def_log | 既定 | あり | なし | 19946 | 298.0 | 36 回 |
+| def_log_load | 既定 | あり | あり | 19946 | 289.7 | 36 回、**def_log と並びが違う** |
+| (参考) es_tip a / b | 既定 | あり | なし | 9171 / 19946 | 172 / 320 | 4 節 |
+
+  - `F` の 4 本は、ログの有無・負荷の有無によらず、ノード数・再スタートの回数・CUTFLAT の判定がそろった。ログで違うのは、
+    壁時計の間隔で出す途中経過の行だけ。
+  - 既定の 2 本は、最終のノード数は同じだったが、CUTFLAT の判定の並びは違っていた (転んでも結果に効かなかった回)。es_tip では転んで
+    ノード数が 2 倍違った (4 節)。
+- 既定の道筋が変わる (sp98ir 種 1 で 19946 → 8589 ノード) ので、既定にするかは P58 1T などで速さを比べてから決める。
+- 次に直す候補は 5 節の 1 位、木の中の再スタートのガード KR (`R`) の壁時計 (記録済みの `tr_tk0` を使えば手間にできる)。
