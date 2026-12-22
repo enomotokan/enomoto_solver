@@ -913,13 +913,40 @@ pub fn twin_classes(p: &MipProblem) -> Vec<Vec<usize>> {
 /// 冗長の判定は Schreier の固定群を使ったふるい ([`in_group`]): 確かめが期限 `deadline` か記憶の枠 `mem_elems` (置換の要素の数)、
 /// 固定群の生成元の数の上限 `max_gens` に当たったら、その生成元は落とさずに足す (冗長な生成元は手間を増やすだけで、正しさは変わらない)。
 /// 戻り値: (合わせた生成元, [足した数, 恒等・重複で落とした数, 冗長で落とした数, 確かめきれずに足した数])
-pub fn union_generators(base: Vec<Vec<usize>>, extra: &[Vec<usize>], deadline: std::time::Instant, mem_elems: u64, max_gens: usize) -> (Vec<Vec<usize>>, [usize; 4]) {
+pub fn union_generators(base: Vec<Vec<usize>>, extra: &[Vec<usize>], deadline: std::time::Instant, mem_elems: u64, max_gens: usize, keep_unchecked: bool) -> (Vec<Vec<usize>>, [usize; 5]) {
     let mut out = base;
-    let mut st = [0usize; 4];
+    let mut st = [0usize; 5];
     let mut seen: std::collections::HashSet<Vec<usize>> = out.iter().cloned().collect();
+    // いまの群の軌道 (union-find)。軌道をつなぐ置換は群に入らないことが確かなので、ふるわずに足す
+    let n = out.first().or(extra.first()).map_or(0, |g| g.len());
+    let mut par: Vec<usize> = (0..n).collect();
+    fn find(par: &mut [usize], mut x: usize) -> usize {
+        while par[x] != x {
+            par[x] = par[par[x]];
+            x = par[x];
+        }
+        x
+    }
+    fn join(par: &mut [usize], g: &[usize]) {
+        for (i, &t) in g.iter().enumerate() {
+            let (a, b) = (find(par, i), find(par, t));
+            if a != b {
+                par[a] = b;
+            }
+        }
+    }
+    for g in &out {
+        join(&mut par, g);
+    }
     for g in extra {
         if g.iter().enumerate().all(|(i, &t)| i == t) || !seen.insert(g.clone()) {
             st[1] += 1;
+            continue;
+        }
+        if g.iter().enumerate().any(|(i, &t)| find(&mut par, i) != find(&mut par, t)) {
+            st[0] += 1;
+            join(&mut par, g);
+            out.push(g.clone());
             continue;
         }
         let h: Vec<Vec<u32>> = out.iter().map(|x| x.iter().map(|&t| t as u32).collect()).collect();
@@ -930,10 +957,13 @@ pub fn union_generators(base: Vec<Vec<usize>>, extra: &[Vec<usize>], deadline: s
                 st[0] += 1;
                 out.push(g.clone());
             }
-            None => {
+            // 確かめきれず軌道も変えない置換: `keep_unchecked` なら足す (群が大きくなっているかもしれない)、そうでなければ落とす
+            // (足しても軌道は同じで、余分な生成元は orbital fixing の固定群の作り方・探索の道筋を変えるだけのことがある。neos-1324574)
+            None if keep_unchecked => {
                 st[3] += 1;
                 out.push(g.clone());
             }
+            None => st[4] += 1,
         }
     }
     (out, st)
@@ -3349,11 +3379,19 @@ mod tests {
         let base = vec![p(&[1, 0, 2, 3, 4]), p(&[1, 2, 0, 3, 4])];
         let extra = vec![p(&[2, 1, 0, 3, 4]), p(&[1, 0, 2, 3, 4]), p(&[0, 1, 2, 3, 4]), p(&[0, 1, 2, 4, 3]), p(&[1, 0, 2, 4, 3])];
         let dl = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        let (g, st) = union_generators(base, &extra, dl, 1 << 20, 64);
-        // (0 2) は冗長、(0 1) は重複、恒等は落とす、(3 4) は足す、(0 1)(3 4) は (0 1) と (3 4) で作れるので冗長
-        assert_eq!(st, [1, 2, 2, 0]);
-        assert_eq!(g.len(), 3);
-        assert_eq!(g[2], p(&[0, 1, 2, 4, 3]));
+        for keep in [true, false] {
+            let (g, st) = union_generators(base.clone(), &extra, dl, 1 << 20, 64, keep);
+            // (0 2) は冗長、(0 1) は重複、恒等は落とす、(3 4) は軌道をつなぐので足す、(0 1)(3 4) は (0 1) と (3 4) で作れるので冗長
+            assert_eq!(st, [1, 2, 2, 0, 0]);
+            assert_eq!(g.len(), 3);
+            assert_eq!(g[2], p(&[0, 1, 2, 4, 3]));
+        }
+        // 期限切れでふるえないとき: 軌道をつなぐ (3 4) は足し、軌道を変えない (0 2)・(0 1)(3 4) は keep_unchecked のときだけ足す
+        let past = std::time::Instant::now();
+        let (g, st) = union_generators(base.clone(), &extra, past, 1 << 20, 64, false);
+        assert_eq!((st, g.len()), ([1, 2, 0, 0, 2], 3));
+        let (g, st) = union_generators(base, &extra, past, 1 << 20, 64, true);
+        assert_eq!((st, g.len()), ([1, 2, 0, 2, 0], 5));
     }
 
     #[test]
