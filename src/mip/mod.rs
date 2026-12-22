@@ -77,6 +77,7 @@ mod heuristics;
 pub(crate) mod origchk;
 mod t1primal;
 mod hybrid;
+mod plunge;
 mod sideflow;
 pub(crate) mod fjlcg;
 pub(crate) mod gapalloc;
@@ -6777,6 +6778,8 @@ fn sym_amo_fix(sym: Option<symmetry::Symmetry>, mut prob: MipProblem, verbose: b
 }
 
 /// 試作 `ENOMOTO_MIP_SYM_UNION` (既定は切): 対称性の検出を、従属な等式を消す前と消した後の両方で行い、生成元を合わせる ([`add_symmetry_rows`])
+/// `=2` は、ふるいで確かめきれず軌道も変えない生成元を落とす (`=1` は足す)。`=3` はふるわず、軌道をつなぐ生成元だけを足す
+/// (時刻によらず決まる。analysis/slow_coll_20261219/symfix/README.md)
 fn sym_union() -> bool {
     env_str!("ENOMOTO_MIP_SYM_UNION").is_some_and(|v| v != "0" && v != "off")
 }
@@ -6947,16 +6950,17 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
                 // 冗長の確かめは 2 回目の検出と同じ時間の上限、記憶は orbital fixing の軌道の枠 (`ENOMOTO_T_MIP_SYM_OF_ORBIT_MEM_MB`)、
                 // 固定群の生成元の数は orbital fixing と同じ上限 (`ENOMOTO_T_MIP_SYM_OF_SCHREIER_GENS`) で打ち切る (打ち切ったら落とさずに足す)
                 let mem = (tunable!("ENOMOTO_T_MIP_SYM_OF_ORBIT_MEM_MB", 256usize, usize) as u64) << 18;
-                let (gens, st) = symmetry::union_generators(g1, &g2, std::time::Instant::now() + std::time::Duration::from_secs_f64(time2.min(1e6)), mem, tunable!("ENOMOTO_T_MIP_SYM_OF_SCHREIER_GENS", 64usize, usize));
+                let (gens, st) = symmetry::union_generators(g1, &g2, if env_str!("ENOMOTO_MIP_SYM_UNION").is_some_and(|v| v == "3") { std::time::Instant::now() } else { std::time::Instant::now() + std::time::Duration::from_secs_f64(time2.min(1e6)) }, mem, tunable!("ENOMOTO_T_MIP_SYM_OF_SCHREIER_GENS", 64usize, usize), env_str!("ENOMOTO_MIP_SYM_UNION").is_none_or(|v| v != "2" && v != "3"));
                 let merged = symmetry::Symmetry::from_generators(prob.n, gens);
                 if verbose {
                     eprintln!(
-                        "MIP: symmetry: SYM_UNION: {n1} generators before dropping, {n2} after dropping {} dependent equations; added {}, dropped {} identical, {} redundant, {} added unchecked -> {} generators, {} orbits ({:.2}s)",
+                        "MIP: symmetry: SYM_UNION: {n1} generators before dropping, {n2} after dropping {} dependent equations; added {}, dropped {} identical, {} redundant, {} added unchecked, {} dropped unchecked -> {} generators, {} orbits ({:.2}s)",
                         prob.m - v2.m,
                         st[0],
                         st[1],
                         st[2],
                         st[3],
+                        st[4],
                         merged.as_ref().map_or(0, |s| s.generators.len()),
                         merged.as_ref().map_or(0, |s| s.num_orbits),
                         t2.elapsed().as_secs_f64()
@@ -15033,12 +15037,15 @@ fn enum_row_key(prob: &MipProblem, dom: &domain::Domain, i: usize) -> u64 {
     h.finish()
 }
 
-/// 試作 `ENOMOTO_MIP_PRBEXT` (既定は切、analysis/roottime_20261221 の 8 節): PRELCG `P` の列の探りと列挙の手間の上限を、得で延ばす。
+/// `ENOMOTO_MIP_PRBEXT` (2026-12-22 から既定で入、`=0`・`off` で前の形。analysis/roottime_20261221 の 8 節): PRELCG `P` の列の探りと列挙の手間の上限を、得で延ばす。
 /// 最後に得 (固定・締め・同値な組) が出た時点の手間を w_g として、上限を max(今の上限, 2 w_g) にする (損益分岐: 得のない手間が、
 /// 得の出るまでに使った手間を越えたら止める。決め打ちの上限は置かない)。得が出るたびに w_g が進むので、得の分だけ予算が延びる。
-/// 得の出ない問題は今の上限のまま止まる。ex9・ex10 は上限で 1 巡 2000 行中 100 行ほどで止まり、同値な組の置き換えが効く前に終わっていた
+/// 得の出ない問題は今の上限のまま止まる。ex9・ex10 は上限で 1 巡 2000 行中 100 行ほどで止まり、同値な組の置き換えが効く前に終わっていた。
+/// 根拠: ex9 65 → 39 秒・ex10 261 → 102 秒 (1T)、P58 は 1T 1.001・4T 1.017 (秒+10 の幾何平均、1T は両方解けた 49 問でノードがすべて同じ)。
+/// 損: mzzv42z 1T 24.5 → 31.8 秒 (P が 2 巡 → 4 巡に延び、4 巡目は固定が増えず同値な組だけで延びた)、nursesched-sprint02 +11%。
+/// 旧名は PRBGAIN だったが、prelcg.rs の古い試作 `ENOMOTO_MIP_PRBGAIN` (別物) と同名だったので改名した
 pub(crate) fn prbext_on() -> bool {
-    env_str!("ENOMOTO_MIP_PRBEXT").is_some_and(|v| v != "0" && v != "off")
+    !env_str!("ENOMOTO_MIP_PRBEXT").is_some_and(|v| v == "0" || v == "off")
 }
 
 thread_local! {
