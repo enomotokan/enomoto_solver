@@ -2669,7 +2669,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 伸びの 0.1% 以下なら停滞。3 回続けて停滞したら止める (目的値が動かなくても LP 解が動いている間は続ける)。
         // 40 問では 19 問 27.87 -> 17 問 28.49 (最大 100 ラウンドにすると 16 問 29.77): 根の下界は上がる (neos-1456979
         // 154 -> 163) が、こちらの 1 ラウンドは HiGHS の数倍重く、根に時間がかかる問題 (qnet1・10teams・misc07) が遅くなる
-        let highs_stall = (env_str!("ENOMOTO_MIP_CUT_STALL_HIGHS").is_some() || (cutnocap('h') && self.snap.is_none() && self.params.restarts == 0)) && !self.params.submip;
+        let highs_stall = (env_str!("ENOMOTO_MIP_CUT_STALL_HIGHS").is_some() || (cutnocap('h') && self.snap.is_none() && self.params.restarts == 0)) && !self.params.submip
+            // 試作 `ENOMOTO_MIP_SUBCUTW` の `w` ([`super::subcutw`]): サブ MIP にも HiGHS の停滞の判定 (3 回) を重ねる
+            || (self.params.submip && super::subcutw('w'));
         let first_x = self.lp.col_values();
         let mut avgdir = vec![0.0f64; n];
         let mut smooth = 0.0f64;
@@ -3240,6 +3242,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 重ねても周は縮まず、写しと道筋の違いの分だけ損。analysis/cutpipe_20261213 の h80x6320d)
         let mut pipe_sl = (f64::INFINITY, 0.0f64);
         let mut pipe_r_round = false;
+        // 試作 `ENOMOTO_MIP_SUBCUTW` の `w` ([`super::subcutw`]、analysis/noinc_20261222/README.md の 5.2.3 節): サブ MIP の根のカットは、ラウンドの
+        // 終わりごとに `R - w_r >= N_left * w_node` のときだけ次へ進む (R = 期限の残り、w_r = 直前のラウンドの手間、w_node = このループの LP の
+        // 解き直し (温めた基底から) の手間の平均、N_left = ノード上限の残り)。ラウンドの上限 (5・25) は外す。時計はそろえる: このスレッドに
+        // 手間の期限があれば手間の秒 (1T)、なければ壁時計の秒 (4T の別スレッドのサブ MIP は時間の上限だけで止まる)
+        let scw = self.params.submip && super::subcutw('w') && job.is_none();
+        let scw_tk = crate::ticks::has_budget();
+        let scw_t0 = std::time::Instant::now();
+        let scw_clk = || if scw_tk { crate::ticks::total() * 1e-9 } else { scw_t0.elapsed().as_secs_f64() };
+        let scw_left = |dl: Option<std::time::Instant>| if scw_tk { crate::ticks::left() * 1e-9 } else { dl.map_or(f64::INFINITY, |d| d.saturating_duration_since(std::time::Instant::now()).as_secs_f64()) };
+        // (直前のラウンドの始まりの時計, 直前のラウンドの手間, LP の解き直しの手間の和, その回数, 止めたときの R)
+        let (mut scw_rt, mut scw_wr, mut scw_lp, mut scw_nlp, mut scw_r) = (if scw { scw_clk() } else { 0.0 }, 0.0f64, 0.0f64, 0usize, f64::NAN);
+        if scw {
+            max_rounds = usize::MAX / 4;
+        }
         loop {
             self.poll_fj_thread();
             if self.root_gap_closed() {
@@ -3283,6 +3299,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     cutstop = "early_restart";
                     break;
                 }
+            }
+            if scw {
+                let c = scw_clk();
+                if round_ctr >= 1 {
+                    scw_wr = c - scw_rt;
+                    scw_r = scw_left(self.deadline);
+                    let n_left = self.params.node_limit.saturating_sub(self.nodes) as f64;
+                    let w_node = if scw_nlp > 0 { scw_lp / scw_nlp as f64 } else { 0.0 };
+                    if scw_r - scw_wr < n_left * w_node {
+                        cutstop = "subcutw";
+                        break;
+                    }
+                }
+                scw_rt = c;
             }
             if round_ctr >= max_rounds && cont_p2 > 0 {
                 cutstop = "round_limit";
@@ -5107,8 +5137,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 st
             } else {
                 let t = std::time::Instant::now();
+                let c0 = if scw { scw_clk() } else { 0.0 };
                 let st = self.lp.solve(&SolveLimits { iteration_limit: solve_lim, cutoff: cut_cutoff, deadline: lp_deadline });
                 pipe_sl.1 = t.elapsed().as_secs_f64();
+                if scw {
+                    scw_lp += scw_clk() - c0;
+                    scw_nlp += 1;
+                }
                 st
             };
             // 試作 `ENOMOTO_MIP_HO5_CUTLP_GAIN` ([`ho5_cutlp_gain`]): 上限 (進みの判定) で止まったカットの LP が、出発の目的値から
@@ -6313,6 +6348,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         if !self.params.submip && job.is_none() && self.snap.is_none() {
             RSTLOOP_PREV_ROUNDS.with(|c| c.set(round_ctr));
+        }
+        if scw {
+            if scw_r.is_nan() {
+                scw_r = scw_left(self.deadline);
+            }
+            let w_node = if scw_nlp > 0 { scw_lp / scw_nlp as f64 } else { 0.0 };
+            eprintln!(
+                "SUBCUTW cut: depth {} reason {cutstop} rounds {round_ctr} clock {} R {scw_r:.4} w_r {scw_wr:.4} w_node {w_node:.5} N_left {} need {:.4} obj {:.10e}",
+                super::heuristics::SUBMIP_DEPTH.with(|d| d.get()),
+                if scw_tk { "ticks" } else { "wall" },
+                self.params.node_limit.saturating_sub(self.nodes),
+                self.params.node_limit.saturating_sub(self.nodes) as f64 * w_node,
+                self.lp.objective() + p.offset
+            );
         }
         self.cutstop_log(cutstop, round_ctr, max_rounds, phase2, stall, intobj_stall, first_obj, t_loop_wall, job.is_some(), Some(st == LpStatus::Optimal));
         user_log!(
