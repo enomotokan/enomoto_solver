@@ -13,7 +13,6 @@ use super::solver::Solver;
 
 /// 試作 `ENOMOTO_MIP_CUTSTOP_PERCUT` (既定は切): 根のカットのループを、ラウンドの 1 本あたりの伸びがそれまでの平均を下回ったら止める
 /// 試作 `ENOMOTO_MIP_CUTNOCAP=<文字>` (既定は切、analysis/rootbound_20261222): 外側の最初の根のカットのループの止め方。
-/// `b` は `r` に加えて、カットの伸びの速さが分枝の 1 段目の速さ ([`super::solver::cutnocap`]) を下回ったら止める。
 /// `r` は第 1 段のラウンドの上限 (`ENOMOTO_T_MIP_CUT_ROUNDS`、既定 25) と、上限に当たったときの第 2 段・延長をなくし、止めるのを
 /// 停滞・時間の上限 (`ENOMOTO_T_MIP_CUT_TIME_FRAC`)・ほかの既存の止め方に任せる。`m` は停滞の数え方に「LP の解が動いているか」
 /// (HiGHS の evaluateRootNode と同じ進み具合: 最初の LP の解からの差の向きと、その平均の向きの内積を 1/3 で平滑した値) を足し、
@@ -2754,12 +2753,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 試作 `ENOMOTO_MIP_CUTNOCAP` ([`cutnocap`]): 外側の最初の根のループだけ (サブ MIP・裏のカット・主が続けるループ・再スタートの後の根は今まで通り)
         let nocap = !self.params.submip && job.is_none() && self.snap.is_none() && self.params.restarts == 0 && cont_p2 == 0;
-        // `b` ([`super::solver::cutnocap`]): 最初のループは今まで通り (上限で止まったら中断の印を立てる)。根の発見法の後に
-        // 再開したループ (`resumed`) は上限をなくし、木の見積もりとの比べで止める
-        let nocap_b = nocap && cutnocap('b') && super::solver::cutnocap::resumed();
-        let nocap_r = nocap && (cutnocap('r') || nocap_b);
-        let mut bcmp = super::solver::cutnocap::BranchCmp { z_last: self.lp.objective(), ..Default::default() };
-        let tk_b0 = crate::ticks::total();
+        let nocap_r = nocap && cutnocap('r');
         let nocap_m = nocap && cutnocap('m');
         if nocap_r {
             max_rounds = usize::MAX / 4;
@@ -5695,38 +5689,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     break;
                 }
             }
-            // `ENOMOTO_MIP_CUTNOCAP` の `b` (再開したループ): ループの手間 (測りを除く) が前に測ったときの 2 倍を越えたら、
-            // 分枝の 1 段目の上がり δ と子の LP の手間 w を測り、木の見積もり T(Γ) = w·2^(Γ/δ) (Γ = 打ち切り値 − 界) が、
-            // 前の測りからのカットの伸び g で縮む分 T(Γ)·(1 − 2^(−g/δ)) を、その間のカットの手間と比べる。縮む分が下回れば止める
-            if nocap_b {
-                let wl = crate::ticks::total() - tk_b0 - bcmp.probe_work;
-                if bcmp.probes == 0 && bcmp.next == 0.0 {
-                    bcmp.next = wl;
-                }
-                if wl >= bcmp.next {
-                    let t0 = crate::ticks::total();
-                    let r = self.cnc_branch_rate();
-                    bcmp.probe_work += crate::ticks::total() - t0;
-                    bcmp.probes += 1;
-                    let g = obj - bcmp.z_last;
-                    let wc = wl - bcmp.w_last;
-                    let gap = self.prune_limit() - (obj + p.offset);
-                    let saved = r.and_then(|(_, d, w, _)| (d > 0.0 && gap.is_finite()).then(|| w * (gap / d).exp2() * (1.0 - (-g.max(0.0) / d).exp2())));
-                    let stop = saved.is_some_and(|sv| sv < wc);
-                    if self.params.verbose {
-                        if let Some((_, d, w, k)) = r {
-                            eprintln!("MIP: CUTNOCAP b: round {round}: cut gain {g:.6e} in {wc:.4e} ticks; gap {gap:.6e}, branching delta {d:.6e}, child LP {w:.4e} ticks ({k} LPs, probe {:.4e} ticks); tree work saved {:?} -> {}", crate::ticks::total() - t0, saved.map(|v| format!("{v:.4e}")), if stop { "stop" } else { "continue" });
-                        }
-                    }
-                    if stop {
-                        cutstop = "branch_rate";
-                        break;
-                    }
-                    bcmp.z_last = obj;
-                    bcmp.w_last = wl;
-                    bcmp.next = 2.0 * wl;
-                }
-            }
             // `ENOMOTO_MIP_CUTNOCAP` の `m`: LP の解が動いているか (HiGHS の進み具合が前のラウンドより伸びたか)
             let moved = nocap_m && !highs_stall && {
                 hrounds += 1;
@@ -6273,10 +6235,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
             RSTLOOP_PREV_ROUNDS.with(|c| c.set(round_ctr));
         }
         self.cutstop_log(cutstop, round_ctr, max_rounds, phase2, stall, intobj_stall, first_obj, t_loop_wall, job.is_some(), Some(st == LpStatus::Optimal));
-        // `ENOMOTO_MIP_CUTNOCAP` の `b`: 最初のループが上限で止まったら、根の発見法の後に再開する印を立てる
-        if nocap && cutnocap('b') && !super::solver::cutnocap::resumed() && cutstop == "round_limit" {
-            super::solver::cutnocap::set_paused();
-        }
         user_log!(
             "Root cuts: objective {:.10e} -> {:.10e}, {} cuts in the LP ({:.2}s)",
             p.sense_sign * (first_obj + p.offset),
