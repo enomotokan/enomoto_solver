@@ -1,0 +1,54 @@
+diff --git a/highs/mip/HighsSearch.cpp b/highs/mip/HighsSearch.cpp
+index 62a783c..38a7547 100644
+--- a/highs/mip/HighsSearch.cpp
++++ b/highs/mip/HighsSearch.cpp
+@@ -1,3 +1,6 @@
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+ /*                                                                       */
+ /*    This file is part of the HiGHS linear optimization suite           */
+@@ -880,6 +883,8 @@ void HighsSearch::installNode(HighsNodeQueue::OpenNode&& node) {
+ }
+ 
+ HighsSearch::NodeResult HighsSearch::evaluateNode() {
++  static thread_local int nlp_depth = 0;
++  struct NlpGuard { int& d; NlpGuard(int& x) : d(x) { ++d; } ~NlpGuard() { --d; } } nlp_guard(nlp_depth);
+   assert(!nodestack.empty());
+   NodeData& currnode = nodestack.back();
+   const NodeData* parent = getParentNodeData();
+@@ -942,8 +947,33 @@ HighsSearch::NodeResult HighsSearch::evaluateNode() {
+     }
+ #endif
+     int64_t oldnumiters = lp->getNumLpIterations();
++    static const bool nlp_on = std::getenv("HIGHS_NODELP") != nullptr;
++    auto nlp_t0 = std::chrono::steady_clock::now();
++    // lpiter (2026-12-22): 解く前の中身。直前の LP の解 (親の解) が今の局所の境界を破る列の数と量、局所の境界の変更の数、固定の列の数
++    int nlp_pinf_n = 0, nlp_fix = 0;
++    double nlp_pinf_sum = 0.0;
++    if (nlp_on) {
++      const auto& sol = lp->getSolution().col_value;
++      const HighsInt nc = mipsolver.numCol();
++      for (HighsInt i = 0; i < nc; ++i) {
++        double lo = localdom.col_lower_[i], up = localdom.col_upper_[i];
++        if (lo == up) ++nlp_fix;
++        if ((HighsInt)sol.size() == nc) {
++          double v = sol[i];
++          double d = v < lo ? lo - v : (v > up ? v - up : 0.0);
++          if (d > 1e-6) { ++nlp_pinf_n; nlp_pinf_sum += d; }
++        }
++      }
++    }
++    const int nlp_nchg = (int)localdom.getDomainChangeStack().size();
+     HighsLpRelaxation::Status status = lp->resolveLp(&localdom);
+     lpiterations += lp->getNumLpIterations() - oldnumiters;
++    if (nlp_on) {
++      double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - nlp_t0).count();
++      fprintf(stderr, "NLP d %d it %lld rows %d mrows %d secs %.6f st %d sub %d heur %d rec %d pinf %d pinfsum %.6e chg %d fix %d ncol %d\n", (int)nodestack.size(),
++              (long long)(lp->getNumLpIterations() - oldnumiters), (int)lp->numRows(), (int)mipsolver.numRow(), secs,
++              (int)status, (int)(mipsolver.submip ? 1 : 0), (int)inheuristic, nlp_depth - 1, nlp_pinf_n, nlp_pinf_sum, nlp_nchg, nlp_fix, (int)mipsolver.numCol());
++    }
+ 
+     currnode.lower_bound =
+         std::max(localdom.getObjectiveLowerBound(), currnode.lower_bound);

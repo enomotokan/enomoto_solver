@@ -1,0 +1,15 @@
+HNFPRE: round 0 eq 12271 int_eq 12260 rat_skip 0 comps 1 done 1 gave_up 0 cols 31758 rank 11672 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.043s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: ROWDOM: 0 dominated sides of 14648 rows (0 rows dropped, 0 ranged rows lose one side), 10422 pairs compared (0.002s)
+EARLYHEUR: ran [trivial] found trivial objective 8.0000000000e1 ticks 3.711304e8 (solve so far 5.429894e9) secs 0.2069 at 0.654s
+MIP: RLPPU ROOTLPP: rounds 1, objective propagation would fix 0 (tightened 0), reduced costs of the current LP would fix 0, applied: fixed 0 (LP re-solves 0), cutoff -1.9999989990e0, thread 0
+MIP: MEMCAP: tid 0 limit 12779 MB peak rss 566 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP: nodelp tid 0 dive: n 110 iters 2529.1/LP ms 1737.870/LP rows 14083.0 cutrows 24.0 warm 110 prim_inf 139.8 dual_shift 0.00 refactor 9.38 dse unit/inh/exact 1/109/0 stageA 0 (0.0 it) opt/inf/cut/other 67/22/18/3 perturb 12 | total iters 278203 secs 191.17 | inf col/row/cut 45.4/94.3/0.1
+MIP: nodelp tid 0 queue: n 3 iters 8827.7/LP ms 6756.473/LP rows 14076.3 cutrows 17.3 warm 3 prim_inf 280.0 dual_shift 0.00 refactor 31.33 dse unit/inh/exact 0/3/0 stageA 0 (0.0 it) opt/inf/cut/other 3/0/0/0 perturb 0 | total iters 26483 secs 20.27 | inf col/row/cut 270.7/9.0/0.3
+MIP: nodelp tid 0 resolve: n 8 iters 2433.0/LP ms 1761.826/LP rows 14086.2 cutrows 27.2 warm 8 prim_inf 4.9 dual_shift 0.00 refactor 9.62 dse unit/inh/exact 0/8/0 stageA 0 (0.0 it) opt/inf/cut/other 8/0/0/0 perturb 0 | total iters 19464 secs 14.09 | inf col/row/cut 0.0/0.0/4.9
+MIP: nodelp tid 0 sibling: n 66 iters 2681.5/LP ms 1817.806/LP rows 14084.6 cutrows 25.6 warm 66 prim_inf 203.9 dual_shift 0.00 refactor 10.21 dse unit/inh/exact 1/65/0 stageA 0 (0.0 it) opt/inf/cut/other 52/7/7/0 perturb 2 | total iters 176976 secs 119.98 | inf col/row/cut 32.7/171.1/0.1
+MIP: dse-exact n 157 secs 3.922 ms/call 24.981 rows/call 6231 max_rel_diff 0.000e0 result_density 0.023 hyper_frac 0.955 fill_calls 1 fill_rows 1
+MIP: nodelp-bg tid 0 heavy 1 kind dive def n 0 ema 0.0000e0 sum 0.0000e0 gz n 0 ema 0.0000e0 sum 0.0000e0
+MIP: nodelp-bg tid 0 heavy 1 kind restored def n 0 ema 0.0000e0 sum 0.0000e0 gz n 0 ema 0.0000e0 sum 0.0000e0
+MIP: RCSTRONG: knapsack row (all threads, cumulative): calls 434, pruned 0, tightened 0, built 2 (mean length 27.0)
+LINLEARN_EXT: added 3 dup 0 conflicts 0 tightened 2749 retargets 4 live 3 checked 0 bad 0
