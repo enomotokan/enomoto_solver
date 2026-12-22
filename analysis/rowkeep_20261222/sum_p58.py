@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""P58 の集計: def と t (ENOMOTO_MIP_ROWKEEP=1、形 t) を 1T (種 1〜3) と 4T (種 1・2) で並べる (300 秒、版 ec7f03d696)。
+"""P58 の集計: def と t (`--rkd` で、再スタートのある 15 問を def / rkd (下書き、0926b0a8ac、res_p58r・res_p58r4*_Gm3w) に差し替えた表)。もとの説明:
+P58 の集計: def と t (ENOMOTO_MIP_ROWKEEP=1、形 t) を 1T (種 1〜3) と 4T (種 1・2) で並べる (300 秒、版 ec7f03d696)。
 
 - 1T: res_p58_Jhri (種 1)・res_p58_s2_H7if (種 2)・res_p58_s3_J2UA (種 3)、腕は cfg の def_t1 / rkt_t1。
 - 4T: res_p58rk4_s0 (FMc3)・res_p58rk4_s1 (Gw2y)、腕は tag の p58rk4_def / p58rk4_rkt。
@@ -16,12 +17,16 @@ for l in open(D.parents[1] / "scripts/miplib2017-v31.solu"):
     a = l.split()
     if len(a) >= 3 and a[0] in ("=opt=", "=best="):
         SOLU[a[1]] = (a[0], float(a[2]))
-FILES = {"1T": ["res_p58_Jhri.jsonl", "res_p58_s2_H7if.jsonl", "res_p58_s3_J2UA.jsonl"], "4T": ["res_p58rk4_s0.jsonl", "res_p58rk4_s1.jsonl"]}
+import sys
+FILES = {"1T": ["res_p58_Jhri.jsonl", "res_p58_s2_H7if.jsonl", "res_p58_s3_J2UA.jsonl"], "4T": ["res_p58rk4_s0.jsonl", "res_p58rk4_s1.jsonl", "res_p58rk4_s3_Gzxc.jsonl"]}
+RKD = {"1T": ["res_p58r.jsonl"], "4T": ["res_p58r4_Gm3w.jsonl", "res_p58r4s3_Gm3w.jsonl"]}
+R15 = {"30n20b8", "binkar10_1", "blend2", "blp-ar98", "drayage-25-23", "eil33-2", "mas74", "mas76", "mc11", "mik-250-20-75-4", "neos-911970", "roll3000", "supportcase26", "swath1", "timtab1"}
+USE_RKD = "--rkd" in sys.argv
 
 
 def arm(r):
     c = r.get("cfg") or r.get("tag", "")
-    return "def" if "def" in c else ("t" if "rkt" in c else None)
+    return "def" if "def" in c else ("t" if ("rkt" in c or "rkd" in c) else None)
 
 
 for th, fs in FILES.items():
@@ -30,8 +35,15 @@ for th, fs in FILES.items():
         for l in open(D / f):
             r = json.loads(l)
             a = arm(r)
-            if a:
+            if a and not (USE_RKD and r["problem"] in R15):
                 d[(r["problem"], int(r["seed"]), a)] = r["result"]
+    if USE_RKD:
+        for f in RKD[th]:
+            for l in open(D / f):
+                r = json.loads(l)
+                a = arm(r)
+                if a and r["problem"] in R15:
+                    d[(r["problem"], int(r["seed"]), a)] = r["result"]
     keys = sorted({(p, s) for p, s, _ in d})
     keys = [k for k in keys if (k[0], k[1], "def") in d and (k[0], k[1], "t") in d]
     bad = []
@@ -71,7 +83,7 @@ for th, fs in FILES.items():
                 better_t = (bb < ba) if mx else (bb > ba)
                 (lbt if better_t else lbd).append(f"{p} 種{s} {ba:.6g}→{bb:.6g}")
     n = len(keys)
-    print(f"== {th}: 組 {n}、解けた数 def {solved['def']} / t {solved['t']}、誤答の候補 {bad if bad else 'なし'}")
+    print(f"== {th}{' (15 問は rkd)' if USE_RKD else ''}: 組 {n}、解けた数 def {solved['def']} / t {solved['t']}、誤答の候補 {bad if bad else 'なし'}")
     print(f"  (秒 + 10) の比の幾何平均 t/def {math.exp(sum(lt) / n):.3f} (全 {n} 組)、両方解けた {len(ln)} 組のノードの比 {math.exp(sum(ln) / len(ln)):.3f}")
     print(f"  t だけが解いた: {onlyt}")
     print(f"  def だけが解いた: {onlyd}")
