@@ -70,3 +70,10 @@
   (LCGBANK など) にとどまらない。
 - HashMap・HashSet は src の 74 ファイル・474 か所で使われている。全部を目で確かめるのでなく、走りごとに揺れる問題が見つかるたびに、
   この記録の突き合わせで最初の違いを探すのがよい。
+
+## 7. `ENOMOTO_MIP_DETORDER` の `e` を既定にした (親 HEAD5 の判断)
+
+- 並べる順が変わるだけで、前も走りごとにどれかの順を引いていたので、速さの偏りはない (P58 の計測は要らないとの判断)。
+  `ENOMOTO_MIP_DETORDER=0` (または `off`) で前の形 (HashMap の順) に戻せる。
+- check_default (`check_default_Edef.out`、既定そのもの): 6 問とも基準と一致。
+- fuzz (`fuzz_E_t1.out`・`fuzz_E_t4.out`、analysis/orbgrp_20261209/fuzz_default_og.sh の既定そのもの): 1T・4T とも 13 本すべて bad 0。
