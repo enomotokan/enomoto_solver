@@ -1,0 +1,81 @@
+"""PRBSIMPLE=fn と既定 (def) を P58 の外で比べる (HEAD5 の依頼 2026-12-22、JCST)。使い方: python3 run_x240_hand.py <版の作業木> <分担 A|B> [出力 jsonl] [--hand <名>]
+(HEQ1 の写し: JCST が send_message で貼った --hand 付きの run_x240.py をそのまま置いた。JCST の push 版とぶつからないよう、名前と分担の表の名前
+ (handoff_x240.json → handoff_x240_HEQ1.json) だけを変えた。A の後ろ 12 問 (添字 37..48) を --hand HEQ1 で回す)"""
+import atexit, gzip, json, os, re, signal, subprocess, sys, time
+from pathlib import Path
+D = Path(__file__).resolve().parent; MAIN = D.parents[1]
+HAND = None
+if "--hand" in sys.argv:
+    i = sys.argv.index("--hand"); HAND = sys.argv[i + 1]; del sys.argv[i:i + 2]
+WT = Path(sys.argv[1]).resolve()
+PART = sys.argv[2]
+OUT = Path(sys.argv[3]) if len(sys.argv) > 3 else D / f"res_x240_{PART}_JCST.jsonl"
+LOGS = D / "logs_x240"; LOGS.mkdir(exist_ok=True)
+sys.path.insert(0, str(WT / "scripts")); sys.path.insert(0, str(MAIN / "analysis/cbcimpl_20261029"))
+import run_miplib_benchmark as rb  # noqa: E402
+import probs  # noqa: E402
+_HO = json.load(open(D / "handoff_x240_HEQ1.json")) if (D / "handoff_x240_HEQ1.json").exists() else {}
+PROBS = list(_HO[HAND]) if HAND else [p for p in json.load(open(D / "x240_probs.json"))[PART] if not any(p in v for v in _HO.values())]
+ARMS = {"def": {}, "fn": {"ENOMOTO_MIP_PRBSIMPLE": "fn"}}
+SEED, TL = 1, 600
+CACHE = MAIN / ".miplib_cache"
+commit = subprocess.run(["git", "-C", str(WT), "rev-parse", "--short=10", "HEAD"], capture_output=True, text=True).stdout.strip()
+dirty = subprocess.run(["git", "-C", str(WT), "status", "--porcelain", "--", "src", "python", "Cargo.toml", "Cargo.lock"], capture_output=True, text=True).stdout.strip()
+assert not dirty, f"版の作業木に未コミットの変更: {dirty}"
+GITDIR = Path(subprocess.run(["git", "-C", str(MAIN), "rev-parse", "--absolute-git-dir"], capture_output=True, text=True).stdout.strip())
+MARKS = {GITDIR / "measuring", Path(subprocess.run(["git", "-C", str(WT), "rev-parse", "--absolute-git-dir"], capture_output=True, text=True).stdout.strip()) / "measuring"}
+for m in MARKS:
+    m.write_text(f"pid {os.getpid()}\nwhat nodesep x240 {PART} (JCST)\nstart {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
+
+
+def _unmark(*_):
+    for m in MARKS:
+        try:
+            if m.exists() and m.read_text().startswith(f"pid {os.getpid()}\n"): m.unlink()
+        except OSError: pass
+atexit.register(_unmark); signal.signal(signal.SIGTERM, lambda *a: sys.exit(143))
+CPU = next((l.split(":", 1)[1].strip() for l in open("/proc/cpuinfo") if l.startswith("model name")), "?")
+done = {(r["problem"], r["arm"]) for r in map(json.loads, open(OUT)) if r["result"].get("status") != "crash"} if OUT.exists() else set()
+print("版", commit, "作業木", WT, "残り", sum((p, a) not in done for p in PROBS for a in ARMS), flush=True)
+RE_T = re.compile(r"^\[\s*([0-9.]+)\] ")
+RE_IMPL = re.compile(r"PRELCG P: probing by the LCG engine: .*?, (\d+) implied bounds")
+RE_VB = re.compile(r"MIP: VB_IMPL: (\d+) variable bounds from (\d+) probing implications")
+RE_SPR = re.compile(r"SEPPROF (.+?) rounds (\d+) \(ms/round\)")
+RE_IB = re.compile(r" implbd ([0-9.]+)/([0-9.]+) \(face ([0-9.]+)/([0-9.]+)")
+
+for p in PROBS:
+    for arm in ARMS:
+        if (p, arm) in done:
+            continue
+        mps = rb.fetch(p, CACHE)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
+        env.update(PYTHONPATH=str(WT / "python"), OPENBLAS_NUM_THREADS="1", ENOMOTO_T_MIP_SEED=str(SEED), ENOMOTO_MIP_LOG="1",
+                   ENOMOTO_MIP_DEBUG_SEPPROF="1", **ARMS[arm])
+        t0 = time.time()
+        pr = subprocess.Popen([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(mps), "--time-limit", str(TL), "--threads", "1"],
+                              cwd="/", env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        pre = None; impl = []; vb = []; spr = []; tag = None; rounds = None
+        with gzip.open(LOGS / f"{p}_s{SEED}_t1_{arm}.log.gz", "wt") as f:
+            for l in pr.stderr:
+                el = time.time() - t0
+                f.write(f"[{el:8.2f}] {l}")
+                if pre is None and l.startswith("MIP: solving the root LP"): pre = round(el, 2)
+                m = RE_IMPL.search(l)
+                if m: impl.append(int(m.group(1)))
+                m = RE_VB.search(l)
+                if m: vb.append([int(m.group(1)), int(m.group(2))])
+                m = RE_SPR.match(l)
+                if m: tag, rounds = m.group(1), int(m.group(2))
+                if "cands/chosen per round:" in l and l.startswith("SEPPROF"):
+                    m = RE_IB.search(l)
+                    spr.append({"tag": tag, "rounds": rounds, "implbd": [float(x) for x in m.groups()] if m else None})
+        out = pr.stdout.read(); pr.wait()
+        js = [l for l in out.splitlines() if l.startswith("{")]
+        res = json.loads(js[-1]) if js else {"status": "crash", "rc": pr.returncode}
+        res.pop("x", None); res.pop("trace", None)
+        row = {"problem": p, "arm": arm, "seed": SEED, "threads": 1, "tl": TL, "commit": commit, "cpu": CPU, "result": res, "presolve_s": pre,
+               "implied": impl, "vb_impl": vb, "sepprof": spr, "wall": round(time.time() - t0, 1), "at": time.strftime("%m-%d %H:%M:%S")}
+        with open(OUT, "a") as fo:
+            fo.write(json.dumps(row) + "\n")
+        print(p, arm, res.get("status"), res.get("time"), res.get("nodes"), res.get("root_bound"), pre, impl[-1:] if impl else None, vb, flush=True)
+print("all-done")
