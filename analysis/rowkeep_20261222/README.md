@@ -280,3 +280,17 @@ neos-911970・roll3000・supportcase26・swath1・timtab1)。1T 種 1〜3 は Fc
 - fuzz 一式 (`PYTHONPATH=/home/user/es_draft/python bash analysis/rowkeep_20261222/fuzz_env.sh <1|4> rkd`): 1T・4T とも 15 本すべて bad 0・rc 0
   (fuzz_slack・fuzz_slack2 は mismatches 0)。THREADS-SEEN は 1T {1}・4T {4}。refbad は既知の種 134・1103 だけ。
 - check_default (既定そのもの = rkd): mik-250-20-75-4 だけノード数が 7341 → 5667 (目的値は同じ)、ほかの 5 問は一致。既定にするなら `ref_default.json` を書き直す。
+
+### 先端に合わせた既定化の下書き (`default_tip.patch`、29e8fb6e44 に当てる。src にはまだ入れていない)
+
+- `default_draft.patch` は先端 (29e8fb6e44、TINYSTEP 331c8294c などを含む) にそのまま当たった (食い違いなし)。作業木は /home/user/es_tip2。
+- 足したこと:
+  - `TREEROWS` の既定を、付けていなければ ROWKEEP が入っているとき `bc`、`ENOMOTO_MIP_ROWKEEP=0` のとき前の `abc` にした (`treerows_has`)。
+    a を使うのは a 自身の仕組み (`tr_make_room` の上限・`f`・`g`) だけで、ROWKEEP では通らないので、`=0` だけで今までの形に戻る。
+  - コメントの「下書き」を外し、rowkeep.rs の頭の説明を既定化の形に直した。
+  - `ref_default.json` の mik-250-20-75-4 を 7341 → 5667、`check_default.py` の説明に既定化の記録を足した。
+- 確かめ (es_tip2 で build):
+  - check_default (既定そのもの): mik-250-20-75-4 だけ 5667 (書き直した基準と一致)、ほかの 5 問は一致。
+  - check_default `ENOMOTO_MIP_ROWKEEP=0`: 前の基準と 6 問とも一致 (今の形に戻る)。
+  - cargo test (push_checked と同じ形): 1T 558 通過・0 失敗 (20 ignored)、4T `mip::` 243 通過・0 失敗 (3 ignored)。
+- 古いコード (TREEROWS の a 本体、NODEROWS_ADAPT の割合など) の削除は次の片付けで。
