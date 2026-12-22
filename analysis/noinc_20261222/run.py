@@ -103,6 +103,11 @@ if len(sys.argv) > 2 and sys.argv[2] == "nestmin":
 _N = {"ENOMOTO_T_MIP_SUBMIP_RENS_NODES_MULT": "1"}; _F = {"ENOMOTO_T_MIP_SUBMIP_RENS_TIME_FRAC": "1"}; _M = {"ENOMOTO_T_MIP_SUBMIP_RENS_TIME_MAX": "1e9"}
 _DC = {"ENOMOTO_MIP_SUBMIP_HIGHS_DEEP": "-c"}
 ARMS["d_f"] = {**_DC, **_N, **_F}; ARMS["d_m"] = {**_DC, **_N, **_M}; ARMS["d_fm"] = {**_DC, **_N, **_F, **_M}; ARMS["n_fm"] = {**_N, **_F, **_M}
+# nw_q: nestwide から VERBOSE だけを外したもの (nestdeep の d_fm・n_fm がどちらも 2/5 で nestwide の 5/5 に届かなかったので、外側の -sc が要るのか、
+# VERBOSE が道筋を変えているのかを分ける)。python3 run.py 問題 nw_q 種,...
+ARMS["nw_q"] = {"ENOMOTO_MIP_SUBMIP_HIGHS": "-sc", **_N, **_F, **_M}
+if len(sys.argv) > 2 and sys.argv[2] == "nw_q":
+    JOBS = [("nw_q", 1, int(x)) for x in sys.argv[3].split(",")]
 if len(sys.argv) > 2 and sys.argv[2] == "nestdeep":
     seeds = [int(x) for x in sys.argv[3].split(",")] if len(sys.argv) > 3 else [1]
     JOBS = [(a, 1, s) for s in seeds for a in ("d_f", "d_m", "d_fm", "n_fm")]
