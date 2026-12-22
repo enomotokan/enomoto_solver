@@ -14,7 +14,7 @@ from pathlib import Path
 D = Path(__file__).resolve().parent; WT = D.parents[1]
 sys.path.insert(0, str(WT / "scripts"))
 import run_miplib_benchmark as rb  # noqa: E402
-ARMS = {"def": {}, "c0": {}, "p1k": {"ENOMOTO_T_MIP_HGS_PLUNGE_NODES": "1000"}, "p10k": {"ENOMOTO_T_MIP_HGS_PLUNGE_NODES": "10000"},
+ARMS = {"def": {}, "c0": {}, "h0": {}, "p1k": {"ENOMOTO_T_MIP_HGS_PLUNGE_NODES": "1000"}, "p10k": {"ENOMOTO_T_MIP_HGS_PLUNGE_NODES": "10000"},
         "rens": {"ENOMOTO_MIP_TREERENS": "1"}, "cut": {"ENOMOTO_T_MIP_CUT_ROUNDS": "500", "ENOMOTO_T_MIP_CUT_PHASE2_ROUNDS": "500"}}
 K = int(sys.argv[1]); HOST = sys.argv[2]
 NAMES = sys.argv[3].split(",") if len(sys.argv) > 3 else ["def", "p1k", "p10k", "rens", "cut"]

@@ -83,6 +83,7 @@ pub(crate) mod fjlcg;
 pub(crate) mod gapalloc;
 mod subb;
 mod alns_cp;
+mod hstree;
 mod lcgnbr;
 mod vblift;
 mod lazyprobe;
