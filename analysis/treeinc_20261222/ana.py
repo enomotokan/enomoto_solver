@@ -8,7 +8,8 @@ import glob, gzip, json, math, re, statistics, sys
 from pathlib import Path
 D = Path(__file__).resolve().parent
 sys.path.insert(0, str(D.parent / "gapsplit_20261221"))
-from parse import ROW  # noqa: E402
+# 表の行。LpIters は 1050k のような k・m つきもある (gapsplit の parse.ROW は数字だけ)
+ROW = re.compile(r"^ ?([A-Za-z]?)\s+(\d+)\s+(\d+)\s+(\d+)\s+([0-9.]+)%\s+(\S+)\s+(\S+)\s+(\S+)\s+(\d+)\s+(\d+)\s+(\d+)\s+([0-9.]+[km]?)\s+([0-9.]+)s\s*$")
 INC = re.compile(r"^MIP-INC ([0-9.]+) (\S+)")
 DFS = re.compile(r"^MIP: DFSBB: kind (\d+), W (\d+) .*plunges (\d+), ended by the work limit (\d+), ended at a leaf or by pruning (\d+)")
 NEW = re.compile(r"^MIP: new incumbent (\S+) at node (\d+) \(([0-9.]+)s\) \[(.*)\]")
@@ -33,6 +34,13 @@ def ours(path, opt):
             o["trace"].append((t, v))
             if o["find"] is None and opt is not None and (close(v, opt) or close(-v, opt)):
                 o["find"] = {"t": t}; want = i
+    news = [(float(m[1]), int(m[2]), float(m[3]), m[4]) for m in map(NEW.match, lines) if m]
+    if want is not None and news and o["find"]["t"] >= o["trace"][-1][0] - 1e-9 and len(o["trace"]) <= 2:
+        # 畳み込み (MIP_FOLD) などで途中の MIP-INC が出ない: 最後の (= 返した) 内部値を最初に持った new incumbent の行 (解き始めからの秒は近似 ~)
+        best = news[-1][0]
+        v, n, t, how = next(x for x in news if close(x[0], best))
+        o["find"] = {"t": t, "node": n, "how": how + " ~"}
+        return o
     if want is not None:
         for l in lines[want:want + 40]:
             m = NEW.match(l)
