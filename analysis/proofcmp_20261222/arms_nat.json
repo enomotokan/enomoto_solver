@@ -3,13 +3,6 @@
   "solver": "ours",
   "nat": true
  },
- "n_ts": {
-  "solver": "ours",
-  "nat": true,
-  "env": {
-   "ENOMOTO_T_MIP_TREE_SEP_RATE": "0"
-  }
- },
  "n_rk": {
   "solver": "ours",
   "nat": true,
@@ -17,11 +10,30 @@
    "ENOMOTO_MIP_ROWKEEP": "1"
   }
  },
- "n_tsrk": {
+ "n_tsu": {
   "solver": "ours",
   "nat": true,
   "env": {
    "ENOMOTO_T_MIP_TREE_SEP_RATE": "0",
+   "ENOMOTO_T_MIP_TREE_SEP_TIME_FRAC": "1e9",
+   "ENOMOTO_T_MIP_TREE_SEP_LP_FRAC": "0",
+   "ENOMOTO_T_MIP_TREE_SEP_ROUNDS": "1000000",
+   "ENOMOTO_T_MIP_NODE_CUT_ADAPT_DENSITY": "0",
+   "ENOMOTO_T_MIP_HCM_NODE_SEP_FRAC": "1e9",
+   "ENOMOTO_T_MIP_HCM_NODE_SEP_ROUNDS": "1000000"
+  }
+ },
+ "n_tsurk": {
+  "solver": "ours",
+  "nat": true,
+  "env": {
+   "ENOMOTO_T_MIP_TREE_SEP_RATE": "0",
+   "ENOMOTO_T_MIP_TREE_SEP_TIME_FRAC": "1e9",
+   "ENOMOTO_T_MIP_TREE_SEP_LP_FRAC": "0",
+   "ENOMOTO_T_MIP_TREE_SEP_ROUNDS": "1000000",
+   "ENOMOTO_T_MIP_NODE_CUT_ADAPT_DENSITY": "0",
+   "ENOMOTO_T_MIP_HCM_NODE_SEP_FRAC": "1e9",
+   "ENOMOTO_T_MIP_HCM_NODE_SEP_ROUNDS": "1000000",
    "ENOMOTO_MIP_ROWKEEP": "1"
   }
  }
