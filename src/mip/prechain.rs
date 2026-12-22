@@ -2157,6 +2157,13 @@ pub(crate) fn baton_on() -> bool {
     BATON_MODE.load(Ordering::Relaxed) && CUR.with(|c| c.borrow().as_ref().is_some_and(|c| c.sh.baton.is_some() && !c.all_done()))
 }
 
+/// `FJLCG1T`: 交互の連鎖が付いているか (worker が期限で先に終わっていても真)。主が連鎖を止めて残りの解を受け取る判定に使う
+/// ([`baton_on`] は worker が終わると偽になり、根の LP の時間切れと worker の期限が重なると受け渡し箱を読まずに返していた。
+/// neos-873061、analysis/structheur_20261218 の 14.5 節)
+pub(crate) fn baton_attached() -> bool {
+    BATON_MODE.load(Ordering::Relaxed) && CUR.with(|c| c.borrow().as_ref().is_some_and(|c| c.sh.baton.is_some()))
+}
+
 /// `FJLCG1T`: worker に `secs` 秒渡し、休みに入るまで待つ (主はその間動かない)。使った秒を返す (連鎖がなければ 0)
 pub(crate) fn baton_give(secs: f64) -> f64 {
     let Some(sh) = CUR.with(|c| c.borrow().as_ref().filter(|c| !c.all_done()).map(|c| c.sh.clone())) else { return 0.0 };
@@ -2176,6 +2183,22 @@ pub(crate) fn baton_give(secs: f64) -> f64 {
     }
     g.until = None;
     t.elapsed().as_secs_f64()
+}
+
+/// `FJLCG1T`: 連鎖のスレッドの最良の解を、根の問題の空間で返す (版が根より古ければ根の問題へ写す。根に入る前・写せないときは `None`)。
+/// 主が受け取り口に来られない間 (根の LP の後・連鎖を止めるとき) に、主が直接受け取る ([`super::solver`] の `take_chain_now`)
+pub(crate) fn chain_best_root() -> Option<Vec<f64>> {
+    CUR.with(|c| {
+        let c = c.borrow();
+        let sh = &c.as_ref()?.sh;
+        let (ver, _, x) = sh.best.lock().unwrap().clone()?;
+        let rv = sh.root_ver.load(Ordering::Acquire);
+        if ver == rv {
+            return Some(x.to_vec());
+        }
+        let (ev, q) = sh.epoch();
+        if ev == rv { map_to(&q, &x) } else { None }
+    })
 }
 
 /// `FJLCG1T`: 連鎖のスレッドの最良の目的値 (成果を数える。版の問題の空間)
