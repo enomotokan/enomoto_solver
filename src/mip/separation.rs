@@ -2851,7 +2851,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let t_loop0 = super::cap_clock();
         // 試作 `ENOMOTO_MIP_CUTHARD` ([`super::solver::cuthard`]): 時計 (`cap_clock`、既定では手間) と壁時計の比を取るための、ループの始めの壁時計
         let t_loop0w = std::time::Instant::now();
-        // 試作 `ENOMOTO_MIP_DET1T` の `F` ([`super::solver::det1t_cutflat`]): CUTFLAT の速さの秒を 1 スレッドで手間の秒で数える
+        // `ENOMOTO_MIP_DET1T` の `F` ([`super::solver::det1t_cutflat`]): CUTFLAT の速さの秒を 1 スレッドで手間の秒で数える
         let cf_det = super::solver::det1t_cutflat();
         let cf_loop = super::solver::LapClock::start(cf_det);
         // 試作 `ENOMOTO_MIP_CUTLEN` (下の説明): 外側の根の主のループだけ (サブ MIP・裏のカット・続きのループでは使わない)
@@ -7448,7 +7448,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.rk_readd(rows);
         }
         // 試作 `ENOMOTO_MIP_NODEROWS_ADAPT` の `u`: nra が外した行が戻ったかを数える
-        if !self.params.submip && super::solver::nra_on() && super::solver::nra_has('u') {
+        if !self.params.submip && super::solver::nra_on() && super::solver::nra_has('u') && !super::solver::rowkeep::on() {
             self.nra_u_returned(rows);
         }
         // 試作 `ENOMOTO_MIP_CONFCUT`: 衝突・証明のカット (分離の候補にしたものの指紋) が入った数を数える

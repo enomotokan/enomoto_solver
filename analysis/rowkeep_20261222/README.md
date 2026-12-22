@@ -240,3 +240,57 @@ mas76 1T 種 1、版 0926b0a8ac。負荷は 4 本の空回し (multiprocessing) 
 
 - def でも負荷で分かれ、分かれるのは根のカットのループ (`cut loop done` が 14 本 → 18 本)。根のカットのループの止め方 CUTFLAT の壁時計の秒
   (analysis/det1tfg_20261222 の `F`) で、ROWKEEP が持ち込んだものではない。`F` を入れると負荷があってもそろう。
+
+## 下書き (rkd、持ち込み `3` をつなぐ形) の P58 (HEAD5 の依頼 2026-12-22)
+
+### 再スタートのある 15 問の測り直し (def / rkd、版 0926b0a8ac、300 秒)
+
+15 問は種 1 の rkt で restarts ≥ 1 のもの (30n20b8・binkar10_1・blend2・blp-ar98・drayage-25-23・eil33-2・mas74・mas76・mc11・mik-250-20-75-4・
+neos-911970・roll3000・supportcase26・swath1・timtab1)。1T 種 1〜3 は FcsJ (`shards_p58r.json` → `res_p58r.jsonl`)、4T 種 1〜3 は Gm3w
+(`res_p58r4_Gm3w.jsonl`・`res_p58r4s3_Gm3w.jsonl`)。同じ (問題, 種) の 2 腕は続けて解く。誤答なし。
+
+15 問 × 3 種 = 45 組だけの比べ (P58 の rkt / def と、測り直しの rkd / def):
+
+| | 解けた数 def / t | (秒 + 10) の比 | ノードの比 (両方解けた組) |
+|---|---|---|---|
+| 1T rkt (P58、ec7f03d696) | 33 / 36 | 0.867 | 0.853 (33) |
+| 1T rkd (0926b0a8ac) | 33 / 36 | 0.899 | 0.899 (33) |
+| 4T rkt (P58) | 38 / 39 | 0.906 | 0.844 (38) |
+| 4T rkd | 40 / 42 | 0.898 | 0.886 (40) |
+
+### P58 の表 (15 問を rkd に差し替え、残り 43 問は P58 の rkt。`python3 analysis/rowkeep_20261222/sum_p58.py --rkd`)
+
+4T は Gzxc の種 3 (`res_p58rk4_s3_Gzxc.jsonl`) を足して種 1〜3。
+
+| | 組 | 解けた数 def / t | (秒 + 10) の比 t / def | ノードの比 (両方解けた組) |
+|---|---|---|---|---|
+| 1T (15 問は rkd) | 174 | 141 / 144 | 0.966 | 0.958 (141) |
+| 4T (15 問は rkd) | 174 | 153 / 154 | 0.991 | 1.026 (152) |
+| 参考: 1T (全部 rkt) | 174 | 141 / 144 | 0.957 | 0.946 |
+| 参考: 4T (全部 rkt、種 1〜3) | 174 | 151 / 151 | 0.993 | 1.016 |
+
+- 1T: t だけが解いたのは neos-911970 の 3 種、def だけはなし。1.3 倍以上速い 6 組 (mc11 種 1、mik-250 種 2・3、noswot 種 3、rout 種 1・2)、
+  遅い 5 組 (eil33-2 種 2、mas76 種 1、neos5 種 3、roll3000 種 3、timtab1 種 2)。打ち切りの下界は t が良い 17 組・def が良い 6 組 (mas74 は 3 種とも def)。
+- 4T: t だけが解いたのは neos-911970 種 2・supportcase26 種 2、def だけは gen-ip054 種 2。1.3 倍以上速い 2 組、遅い 7 組
+  (physiciansched6-2 の 3 種、mas74 種 1、mzzv42z 種 2、neos5 種 3、10teams 種 3)。打ち切りの下界は t が良い 6 組・def が良い 5 組。
+- 4T のノードの比が 1 を超えるのは種 3 (Gzxc) を足してから (種 1・2 だけなら 0.935)。
+
+### 下書きの fuzz・check_default (版 0926b0a8ac + `default_draft.patch`、環境変数なし)
+
+- fuzz 一式 (`PYTHONPATH=/home/user/es_draft/python bash analysis/rowkeep_20261222/fuzz_env.sh <1|4> rkd`): 1T・4T とも 15 本すべて bad 0・rc 0
+  (fuzz_slack・fuzz_slack2 は mismatches 0)。THREADS-SEEN は 1T {1}・4T {4}。refbad は既知の種 134・1103 だけ。
+- check_default (既定そのもの = rkd): mik-250-20-75-4 だけノード数が 7341 → 5667 (目的値は同じ)、ほかの 5 問は一致。既定にするなら `ref_default.json` を書き直す。
+
+### 先端に合わせた既定化の下書き (`default_tip.patch`、29e8fb6e44 に当てる。src にはまだ入れていない)
+
+- `default_draft.patch` は先端 (29e8fb6e44、TINYSTEP 331c8294c などを含む) にそのまま当たった (食い違いなし)。作業木は /home/user/es_tip2。
+- 足したこと:
+  - `TREEROWS` の既定を、付けていなければ ROWKEEP が入っているとき `bc`、`ENOMOTO_MIP_ROWKEEP=0` のとき前の `abc` にした (`treerows_has`)。
+    a を使うのは a 自身の仕組み (`tr_make_room` の上限・`f`・`g`) だけで、ROWKEEP では通らないので、`=0` だけで今までの形に戻る。
+  - コメントの「下書き」を外し、rowkeep.rs の頭の説明を既定化の形に直した。
+  - `ref_default.json` の mik-250-20-75-4 を 7341 → 5667、`check_default.py` の説明に既定化の記録を足した。
+- 確かめ (es_tip2 で build):
+  - check_default (既定そのもの): mik-250-20-75-4 だけ 5667 (書き直した基準と一致)、ほかの 5 問は一致。
+  - check_default `ENOMOTO_MIP_ROWKEEP=0`: 前の基準と 6 問とも一致 (今の形に戻る)。
+  - cargo test (push_checked と同じ形): 1T 558 通過・0 失敗 (20 ignored)、4T `mip::` 243 通過・0 失敗 (3 ignored)。
+- 古いコード (TREEROWS の a 本体、NODEROWS_ADAPT の割合など) の削除は次の片付けで。

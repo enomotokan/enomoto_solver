@@ -55,5 +55,5 @@ for p, solver, seed, tl, tag, extra in JOBS:
     if res is None: res = {"status": "crash", "rc": rc}
     with gzip.open(LOGS / f"{tag}_{p}_s{seed}_{solver}.log.gz", "wt") as f: f.write(out + "\n" + errs)
     with open(OUT, "a") as f:
-        f.write(json.dumps({"tag": tag, "problem": p, "solver": solver, "seed": seed, "tl": tl, "env": extra, "src": jsrc, "result": res, "wall": round(time.time() - t0, 1), "at": time.strftime("%m-%d %H:%M:%S")}) + "\n")
+        f.write(json.dumps({"tag": tag, "problem": p, "solver": solver, "seed": seed, "tl": tl, "env": extra, "src": jsrc, "result": res, "wall": round(time.time() - t0, 1), "load": [round(x, 2) for x in os.getloadavg()], "at": time.strftime("%m-%d %H:%M:%S")}) + "\n")
     print(tag, p, seed, solver, res.get("status"), res.get("time"), res.get("bound"), flush=True)
