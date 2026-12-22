@@ -162,3 +162,31 @@ HEAD5 の方針: 許容は広げない。返す解の目的値を、漏れの見
 - 下界 ≤ 返す目的値 の関係は保つ必要がある。返す目的値を c^T x に下げると、下界 (sb など、見積りの入った値の側) が返す値を上回りうる。
   なので下界は min(下界, c^T x) で抑える。今の `r.best_bound.min(z)` と同じ形で、z を c^T x にする。
 - 影響: 返す目的値が 1e-7〜1e-5 ほど変わる問題が出る。基準の値と比べる台本 (check_default の目的値の一致、fuzz の HiGHS との比べ) の許容を確かめてから入れる。
+
+## 6. 2 の件の直し (a): 終わりの守りを c^T x どうしで比べる (47d9fb8c2、`ENOMOTO_MIP_RAWCHK`、既定入・`=0` で前の形)
+
+- 共有の最良値 (`Portfolio`) に、値と同じ解の c^T x の組 `best_pair` を持たせた。
+  - `best` を書くのは必ずこのロックの中 (`publish_raw`・`retract`) にした。前は比べて入れ替える形 (ロックなし) だった。
+    なので、ロックの中で読めば 2 つの値は同じ解のもの。
+- 解を知らせる所 (`try_incumbent`・木のスレッドを始める所) は `publish_raw(z, c^T x)`。拒まれた解の値を戻す `retract` も、主の暫定解の c^T x を組で戻す。
+- c^T x どうしで比べるようにした所:
+  - 木の終わりの確かめ (`defer` の判定と、そのあとの NotSolved)。
+  - `finish` の最後の守りと、最適でない終わり方の見張り。
+    - 返す解の c^T x は、返す前の研磨の前と後の小さい方。
+    - 許容は今のまま max(1e-9 |z|, W)。前の `warm_raise` (見積りの入った値の側の研磨の上がり) は、研磨の前の c^T x を使うので要らない。
+  - mod.rs の並列のまとめ 2 か所 (PERMRACE とポートフォリオ)。
+- 回帰テスト `mip::solver::bound_step_tests::shared_missed_leak`。
+  - 比べを関数 `shared_missed` に出し、ran14x18 の数 (従 3712.00000004107・主 3712.0000123、どちらも c^T x 3712) を人工的に与える。
+    前の形では「届いていない」、今は「食い違いではない」。c^T x が 1・1e-5 良い解は今と同じく見つけ、1e-6 は許容の内。
+  - 8 スレッドから組を並列に知らせても、組が混ざらず最後の最良の組が残ること、`retract` が組で戻すことも確かめる。
+- 確かめ (作業木 ../es_raw = 47d9fb8c2):
+  - check_default: 既定・RAWCHK=0 とも全部一致 (`check_default_raw.out`・`check_default_raw0.out`)。
+  - fuzz 1T・4T: 15 本すべて rc=0・bad 0・mismatches 0 (`fuzz_raw_t1.out`・`fuzz_raw_t4.out`)。
+  - cargo test は push_checked が回す。
+- ran14x18 の not_solved は再現しないので、直ったことは実際の回では確かめていない (回帰テストでの確かめだけ)。
+- **WARNING の行を残す件:** `scripts/run_miplib_benchmark.py` の `--worker-ours` が、求解の間だけ fd 2 を一時ファイルに向けて標準エラーを拾う。
+  - `MIP: WARNING` を含む行を、結果の JSON の `warn` に残す (40 行・1 行 400 字まで)。
+  - 拾った標準エラーは、終わってから元の標準エラーにそのまま書き戻す。
+  - この worker を通す台本 (slowrest/run.py・rel240d の run.py など) は、何も変えずに `result.warn` が付く。
+  - 注意 1: 標準エラーは求解が終わってからまとめて出る (逐次には出ない)。
+  - 注意 2: worker が時間切れで殺されると、その回の標準エラーは失われる。
