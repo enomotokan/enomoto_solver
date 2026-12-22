@@ -1,0 +1,28 @@
+{
+ "n_def": {
+  "solver": "ours",
+  "nat": true
+ },
+ "n_ts": {
+  "solver": "ours",
+  "nat": true,
+  "env": {
+   "ENOMOTO_T_MIP_TREE_SEP_RATE": "0"
+  }
+ },
+ "n_rk": {
+  "solver": "ours",
+  "nat": true,
+  "env": {
+   "ENOMOTO_MIP_ROWKEEP": "1"
+  }
+ },
+ "n_tsrk": {
+  "solver": "ours",
+  "nat": true,
+  "env": {
+   "ENOMOTO_T_MIP_TREE_SEP_RATE": "0",
+   "ENOMOTO_MIP_ROWKEEP": "1"
+  }
+ }
+}

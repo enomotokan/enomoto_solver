@@ -1,5 +1,6 @@
 """NODESEPCAP の計測 (HEAD5 の依頼 2026-12-22、GtTw の台)。リポジトリの根から:
     python3 analysis/nodesepcap_20261222/run_gttw.py 1   # 11 問 × 種 1〜3 × 2 腕、1T・600 秒、診断 t つき → res1_GtTw.jsonl
+    NSC_PROBS=seymour1,mas76 NSC_HOST=Jhri python3 ... 1  # 問題を絞り、結果を res1_Jhri.jsonl に (台を分けるとき)
     python3 analysis/nodesepcap_20261222/run_gttw.py 2   # P58 × 種 1〜3 × 2 腕、1T・60 秒、診断なし → res2_GtTw.jsonl
 - 腕は def (既定) と u (`ENOMOTO_MIP_NODESEPCAP=u`)。段 1 では診断の t を両腕に付ける (def は `t`、u は `ut`)。
   段 1 の最初の (pg, 種 1) だけ、env なしの腕 def0 も解き、t を付けても道筋 (ノード数・目的値) が変わらないことを見る。
@@ -26,7 +27,9 @@ else:
     PROBS = list(P58)
     TL = 60
     ARMS = {"def": {}, "u": {"ENOMOTO_MIP_NODESEPCAP": "u"}}
-OUT = D / f"res{STAGE}_GtTw.jsonl"
+HOST = os.environ.get("NSC_HOST", "GtTw")
+if os.environ.get("NSC_PROBS"): PROBS = [p for p in PROBS if p in os.environ["NSC_PROBS"].split(",")]  # 台を分けるとき (例: NSC_PROBS=seymour1,mas76)
+OUT = D / f"res{STAGE}_{HOST}.jsonl"
 SRC = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--short=10", "HEAD"], capture_output=True, text=True).stdout.strip()
 
 
@@ -68,7 +71,7 @@ try:
                     js = [l for l in out.splitlines() if l.startswith("{")]
                     res = json.loads(js[-1]) if js else {"status": "crash", "returncode": pr.returncode}
                 row = {"problem": prob, "arm": arm, "seed": seed, "env": aenv, "tl": TL, "result": res, "diag": diag,
-                       "wall": round(time.time() - t0, 1), "src": SRC, "host": "GtTw"}
+                       "wall": round(time.time() - t0, 1), "src": SRC, "host": HOST}
                 with open(OUT, "a") as f: f.write(json.dumps(row) + "\n")
                 print(prob, seed, arm, res.get("status"), round(res.get("time") or 0, 1), res.get("nodes"), flush=True)
 finally:

@@ -234,8 +234,59 @@ fn weights() -> &'static [f64; NK] {
 /// 部分 `k` の手間を `n` 足す。
 /// 足すのは部分ごとの数だけ (重み付きの合計は読むときに計算する。数えの負荷を小さくするため)。
 #[inline]
+#[track_caller]
 pub fn add(k: usize, n: u64) {
     RAW.with(|r| r[k].set(r[k].get().wrapping_add(n)));
+    if k == PROP && proptrace_on() {
+        proptrace(std::panic::Location::caller(), n);
+    }
+}
+
+/// 診断 `ENOMOTO_MIP_PROPTRACE` (既定は切、analysis/det1tfg_20261222 の 6 節): 値のファイル名に、伝播の手間 (`PROP`) を足すたびに
+/// 「呼び出し元の場所 足した量 足した後の合計」を 1 行ずつ書く (スレッドごとに `.<スレッド名>` を付けた別のファイル)。
+/// 同じ設定の 2 本を突き合わせ、手間の数えが最初に分かれる呼び出しを探すためのもの
+#[inline]
+fn proptrace_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("ENOMOTO_MIP_PROPTRACE").is_ok_and(|v| !v.is_empty() && v != "0"))
+}
+
+#[cold]
+fn proptrace(loc: &std::panic::Location<'static>, n: u64) {
+    use std::io::Write;
+    thread_local! {
+        static W: std::cell::RefCell<Option<std::io::BufWriter<std::fs::File>>> = const { std::cell::RefCell::new(None) };
+    }
+    let tot = RAW.with(|r| r[PROP].get());
+    // `ENOMOTO_MIP_PROPTRACE_AT` = 行番号 (1 から) の並び (コンマ区切り): その行を書くときに呼び出しの道筋も標準エラーに出す
+    thread_local! {
+        static CNT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    }
+    static AT: std::sync::OnceLock<Vec<u64>> = std::sync::OnceLock::new();
+    let at = AT.get_or_init(|| std::env::var("ENOMOTO_MIP_PROPTRACE_AT").unwrap_or_default().split(',').filter_map(|x| x.trim().parse().ok()).collect());
+    let c = CNT.with(|c| {
+        c.set(c.get() + 1);
+        c.get()
+    });
+    if at.contains(&c) {
+        eprintln!("PROPTRACE_AT {c} {}:{} {n} {tot}\n{}", loc.file(), loc.line(), std::backtrace::Backtrace::force_capture());
+    }
+    W.with(|w| {
+        let mut w = w.borrow_mut();
+        if w.is_none() {
+            let base = std::env::var("ENOMOTO_MIP_PROPTRACE").unwrap_or_default();
+            let th = std::thread::current().name().unwrap_or("main").replace(['/', ' '], "_");
+            let id = format!("{:?}", std::thread::current().id()).replace(|c: char| !c.is_ascii_alphanumeric(), "");
+            *w = std::fs::File::create(format!("{base}.{th}.{id}")).ok().map(std::io::BufWriter::new);
+        }
+        if let Some(f) = w.as_mut() {
+            let _ = writeln!(f, "{}:{} {n} {tot}", loc.file(), loc.line());
+            // 終わりに書き残さないよう、ある程度たまったら書き出す (プロセスの終わりでスレッドの後始末が走らないことがある)
+            if f.buffer().len() > 1 << 16 {
+                let _ = f.flush();
+            }
+        }
+    });
 }
 
 /// 試作 `ENOMOTO_MIP_SUBMIP_TICKS` の文字 `c` (analysis/workcount_20261125、既定では使わない)。`1` は全部の文字。
