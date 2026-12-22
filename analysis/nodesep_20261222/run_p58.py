@@ -1,6 +1,8 @@
 """プロービングで連続列への含意を残す腕の P58 1T (HEAD5 の依頼 2026-12-22、README 5.8 の続き)。
 
-使い方: python3 run_p58.py <版の作業木> [出力 jsonl]
+使い方: python3 run_p58.py <版の作業木> [出力 jsonl] [--hand <名>]
+- handoff_p58prb.json ({名: [問題, ...]}) に載った問題は既定の走りから外す。--hand <名> を付けるとその名の問題だけを回す
+  (2026-12-22 HEAD5 の依頼で、後ろの未着手 5 問を Ewwj に渡した。Ewwj は res_p58prb_Ewwj.jsonl に書く)。
 - 版の作業木 (例 /home/user/es_ns、ec7f03d696) の python/ と scripts/ で解く。出力の既定は res_p58prb.jsonl、ログは logs_p58prb/ に gz。
 - 腕 (つまみは Eug に確かめた): def (既定、PRBSIMPLE=fcn) / fn (ENOMOTO_MIP_PRBSIMPLE=fn、c を外して連続列の変化を記録)
   / fnvb (fn + ENOMOTO_MIP_VB_IMPL=1、含意を可変上下界として根と木の分離に使う)。
@@ -11,12 +13,17 @@
 import atexit, gzip, json, os, re, signal, subprocess, sys, time
 from pathlib import Path
 D = Path(__file__).resolve().parent; MAIN = D.parents[1]
+HAND = None
+if "--hand" in sys.argv:
+    i = sys.argv.index("--hand"); HAND = sys.argv[i + 1]; del sys.argv[i:i + 2]
 WT = Path(sys.argv[1]).resolve()
 OUT = Path(sys.argv[2]) if len(sys.argv) > 2 else D / "res_p58prb.jsonl"
 LOGS = D / "logs_p58prb"; LOGS.mkdir(exist_ok=True)
 sys.path.insert(0, str(WT / "scripts")); sys.path.insert(0, str(MAIN / "analysis/cbcimpl_20261029"))
 import run_miplib_benchmark as rb  # noqa: E402
 import probs  # noqa: E402
+_HO = json.load(open(D / "handoff_p58prb.json")) if (D / "handoff_p58prb.json").exists() else {}
+PROBS = list(_HO[HAND]) if HAND else [p for p in probs.PROBS if not any(p in v for v in _HO.values())]
 ARMS = {"def": {}, "fn": {"ENOMOTO_MIP_PRBSIMPLE": "fn"}, "fnvb": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_VB_IMPL": "1"}}
 SEED, TL = 1, 300
 CACHE = MAIN / ".miplib_cache"
@@ -37,14 +44,14 @@ def _unmark(*_):
 atexit.register(_unmark); signal.signal(signal.SIGTERM, lambda *a: sys.exit(143))
 CPU = next((l.split(":", 1)[1].strip() for l in open("/proc/cpuinfo") if l.startswith("model name")), "?")
 done = {(r["problem"], r["arm"]) for r in map(json.loads, open(OUT)) if r["result"].get("status") != "crash"} if OUT.exists() else set()
-print("版", commit, "作業木", WT, "残り", 3 * len(probs.PROBS) - len(done), flush=True)
+print("版", commit, "作業木", WT, "残り", sum((p, a) not in done for p in PROBS for a in ARMS), flush=True)
 RE_T = re.compile(r"^\[\s*([0-9.]+)\] ")
 RE_IMPL = re.compile(r"PRELCG P: probing by the LCG engine: .*?, (\d+) implied bounds")
 RE_VB = re.compile(r"MIP: VB_IMPL: (\d+) variable bounds from (\d+) probing implications")
 RE_SPR = re.compile(r"SEPPROF (.+?) rounds (\d+) \(ms/round\)")
 RE_IB = re.compile(r" implbd ([0-9.]+)/([0-9.]+) \(face ([0-9.]+)/([0-9.]+)")
 
-for p in probs.PROBS:
+for p in PROBS:
     for arm in ARMS:
         if (p, arm) in done:
             continue
