@@ -10388,6 +10388,13 @@ pub(crate) fn det1t_cutflat() -> bool {
     det1t('F') && mip_threads() == 1
 }
 
+/// 試作 `ENOMOTO_MIP_DET1T` の `G` (既定は切、analysis/v031cmp_20261221/neos6_sp98ir.md の 5 節の 1 位): 1 スレッドで、木の中の再スタートの
+/// ガード (`ENOMOTO_MIP_TREE_RESTART_GUARD`、既定の `KR`、[`Solver::tree_restart_guard_ok`]) の木の秒と根のやり直しの見込みの秒を、壁時計の秒でなく
+/// 手間の秒で数える。壁時計だと、木の秒と根の秒の比で決まる再スタートの有無が、台の速さ・ログの有無で転びうる
+pub(crate) fn det1t_guard() -> bool {
+    det1t('G') && mip_threads() == 1
+}
+
 /// 区間の時計 (共有の部品): 始めからの秒を、`det` なら手間の秒 ([`crate::ticks::total`] × 1e-9、このスレッドの手間)、そうでなければ壁時計の秒で返す。
 /// 判定に使う秒を 1 スレッドで決定的にするときに、[`std::time::Instant`] の代わりに置く ([`det1t_cutflat`] の CUTFLAT の速さ)
 pub(crate) struct LapClock {
@@ -45162,7 +45169,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_TIMEDEP` の `e` (analysis/timedep_20261114.md): 木の「秒」と根のやり直しの見込みを、木のノード・強分枝の LP の反復と
         // 木に入るまでの LP の反復 (主の LP + ヒューリスティクス) で数える (`R`・`c`・`C` の比べ。`l` は残りの秒と比べるので使わない)
         let td_e = super::timedep('e');
-        let tree_t = if td_e { ((self.node_iters + self.sb_iters).saturating_sub(self.tr_w0.1) as f64).max(1.0) } else { (solve_t - self.tr_t0).max(1e-3) };
+        // 試作 `ENOMOTO_MIP_DET1T` の `G` ([`det1t_guard`]): 木の秒と根のやり直しの見込みを、1 スレッドで手間の秒 (木に入った時点の手間
+        // `tr_tk0` から、根はこの求解の始めの手間 `ticks0` から `tr_tk0` まで) で数える (`TIMEDEP` の `e` があればそちら)
+        let tg = !td_e && det1t_guard();
+        let tree_t = if td_e {
+            ((self.node_iters + self.sb_iters).saturating_sub(self.tr_w0.1) as f64).max(1.0)
+        } else if tg {
+            ((crate::ticks::total() - self.tr_tk0) * 1e-9).max(1e-3)
+        } else {
+            (solve_t - self.tr_t0).max(1e-3)
+        };
         let done = self.nodes + self.pool.as_ref().map_or(0, |pool| pool.slots.iter().map(|sl| sl.nodes.load(Ordering::Relaxed)).sum::<u64>());
         let wt = |d: usize| crate::mip::half_pow(d.min(2000) as i32);
         // `ENOMOTO_MIP_QWEIGHT_EXACT` (既定) ([`super::queue::ExactWeight`])
@@ -45184,8 +45200,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let lb = self.global_lower_bound().min(plunge.map_or(f64::INFINITY, |n| n.lower_bound));
         let ub = self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z);
         let gap = if ub.is_finite() && lb.is_finite() { (ub - lb).max(0.0) / ub.abs().max(1.0) } else { f64::INFINITY };
-        let left = self.secs_left();
-        let root_cost = if td_e { self.tr_w0.0 } else { self.tr_t0 } * tunable!("ENOMOTO_T_MIP_TREE_RESTART_GUARD_ROOT", 1.0, f64);
+        let left = if tg { det1t_left().unwrap_or_else(|| self.secs_left()) } else { self.secs_left() };
+        let root_cost = if td_e {
+            self.tr_w0.0
+        } else if tg {
+            ((self.tr_tk0 - self.ticks0) * 1e-9).max(0.0)
+        } else {
+            self.tr_t0
+        } * tunable!("ENOMOTO_T_MIP_TREE_RESTART_GUARD_ROOT", 1.0, f64);
         // 木の残りの秒の見込み: 刈った重み q の木に入ってからの進みから (残り = 木の秒 × (1 − q) / q)。HiGHS 式の見積もり
         // ([`Self::tree_restart_due`] のノード数) からの値は記帳だけ (q が止まると見積もりが桁外れに大きくなる。eil33-2 で 1e9 秒)
         let est_left = if q > 0.0 { tree_t * (1.0 - q) / q } else { f64::INFINITY };
@@ -45351,7 +45373,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             eprintln!(
                 "TRSTAT: {why} outer {:.2} solve {solve_t:.2} root {:.2} tree {tree_t:.2} restarts {} nodes {done} open {open} q {q:.4} est {:.0} est_left {est_left:.2} est_left_h {est_left_h:.1} lb {lb:.10e} root_lb {:.10e} ub {ub:.10e} gap {gap:.3e} newly {newly}/{free0} ({:.4}) cuts {cuts}/{} tcuts {tcuts} (nra {tcuts_nra}, pool {}, rec {}) rowdrop {rowdrop} est_r {est_r:.2} left {left:.1} guard {}",
                 super::outer_elapsed().unwrap_or(f64::NAN),
-                self.tr_t0,
+                // `DET1T` の `G` では判定と同じ手間の秒を出す
+                if tg { ((self.tr_tk0 - self.ticks0) * 1e-9).max(0.0) } else { self.tr_t0 },
                 self.params.restarts,
                 self.tr_est,
                 self.tr_root_lb,
@@ -47848,6 +47871,7 @@ pub(super) fn inf_all() -> bool {
 /// これがないと、1 スレッド・同じ種でも P の 58 問のうち 6 問で道筋が分かれた
 /// `W` (2026-12-09 に既定化、利用者の承認): `w` を求解のスレッド数が 1 のときだけ効かせる ([`det1t_lin_work`])。
 /// `F` (試作、既定は切): 根のカットのループの止め方 CUTFLAT の速さの秒を 1 スレッドで手間の秒で数える ([`det1t_cutflat`])。
+/// `G` (試作、既定は切): 木の中の再スタートのガード KR の木の秒・根の秒を 1 スレッドで手間の秒で数える ([`det1t_guard`])。
 /// `w` (試作、既定から外した。analysis/det1t_20261208 の 6 版目): `ENOMOTO_MIP_LINLEARN` の門と溜めの判定の時間 (`us[0..3]`) を、壁時計のマイクロ秒でなく
 /// 手間の時計 ([`crate::ticks::work_clock`]) で数える ([`super::linlearn::LinClock`])。これがないと graph20-20-1rand が 1 スレッドで分かれた。
 /// 今の形では節の解析の手間がほぼ 0 に数えられ、LINLEARN の線形の解析がほぼ止まる (misc07 4T で 1514 → 1 回、H7if の知らせ)
