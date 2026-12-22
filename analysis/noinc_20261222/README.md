@@ -219,3 +219,11 @@ bab2・irish は、ここまでの腕ではどれも解が出ない。germanrr�
 - 変更 (HEAD5、2026-12-22): cmflsp50 は Gkoa の計測 (nestmin 1/5・nestwide 5/5 で、得には入れ子の RENS の時間の枠が要る) に任せて表から外した。
   1T の 5 問 × 種 1〜3 に、腕 d_fm (SUBMIP_HIGHS_DEEP=-c + RENS_NODES_MULT=1 + RENS_TIME_FRAC=1 + RENS_TIME_MAX=1e9) を足した。
   表を変えたのは 31 件目の後。それより前の (問題, 種) では、d_fm だけが他の腕と続けて並んでいない。
+
+### nestsc 比べの結果 (FKBv、ec7f03d69、300 s、87 件済み)
+1T、種 1〜3 の時間 (秒、10teams/rout/30n20b8/roll3000 はすべて最適):
+- 10teams: def 3.3/4.9/3.8、nestsc 3.4/4.3/3.4、d_fm 3.6/4.5/3.4。入れ子だけ -sc にすれば 10teams の損 (外側 -sc で 8〜137 s) は消える。
+- rout: def 10.2/13.3/19.5、nestsc 10.9/11.1/20.8、d_fm 11.5/9.9/19.9。外側 -sc の得 (7〜14 s) は残らない。rout の得は外側の根のサブ MIP の -sc から来ていた。
+- 4 問の比 (def 比、(t+1) の幾何平均、12 組): nodes 1.000、nestsc 0.992、nestscn 1.007、d_fm 0.963 (roll3000 種1 40.5 vs 52.8、30n20b8 種2 88 vs 99 が効く。種 2 の roll3000 は 60.7 vs 50.0 で悪化)。差はどれも雑音の幅。
+- neos-1456979 1T: 全腕 時間切れ。目的値 def 195/176/203、d_fm 199/200/205 (最適 176)。
+- neos-1456979 4T: def 84/×/256、nodes 178/187/132 (3/3 解決)、nestsc 196/×/213、nestscn 259/216/×。
