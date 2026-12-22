@@ -15,7 +15,10 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import run_miplib_benchmark as rb  # noqa: E402
 WT = {"v031": Path(os.environ.get("WT_V031") or ROOT.parent / "es_v031"), "tip": Path(os.environ.get("WT_TIP") or ROOT.parent / "es_tip")}
 VER = {"v031": "c515cc5d5a", "tip": "938a27741c"}
-if sys.argv[1] == "diag":  # 使い道の切り分け (診断 ENOMOTO_MIP_DIAG_CLQTAB_USE、7c76a0406) は ../es_diag だけで解く
+if sys.argv[1] == "cg":  # analysis/closedgap_20261222: 刻みの直し (331c8294c) を ../es_cg で、既定 (直し入) と ENOMOTO_MIP_TINYSTEP=0 (前の形) で比べる
+    WT = {"cg": Path(os.environ.get("WT_CG") or ROOT.parent / "es_cg")}
+    VER = {"cg": "331c8294c"}
+elif sys.argv[1] == "diag":  # 使い道の切り分け (診断 ENOMOTO_MIP_DIAG_CLQTAB_USE、7c76a0406) は ../es_diag だけで解く
     WT = {"diag": Path(os.environ.get("WT_DIAG") or ROOT.parent / "es_diag")}
     VER = {"diag": "7c76a0406"}
 TL = 600
@@ -83,8 +86,16 @@ elif MODE == "diag":
     ARMS = {k: ARMS[k] for k in os.environ["ARMS"].split(",")} if os.environ.get("ARMS") else ARMS
     SEEDS = tuple(int(s) for s in os.environ.get("SEEDS", "1,2,3,4,5").split(","))
     OUT = D / "res_diag.jsonl"
+elif MODE == "cg":
+    # python3 run.py cg 問題:T ...  (SEEDS の既定は 1,2,3) → analysis/closedgap_20261222/res_cg.jsonl
+    PROBS = [(a.split(":")[0], int(a.split(":")[1])) for a in sys.argv[2:]]
+    assert PROBS
+    ARMS = {"fix": ("cg", {}), "ts0": ("cg", {"ENOMOTO_MIP_TINYSTEP": "0"})}
+    ARMS = {k: ARMS[k] for k in os.environ["ARMS"].split(",")} if os.environ.get("ARMS") else ARMS
+    SEEDS = tuple(int(s) for s in os.environ.get("SEEDS", "1,2,3").split(","))
+    OUT = ROOT / "analysis/closedgap_20261222/res_cg.jsonl"
 else:
-    sys.exit("ab か arms か diag")
+    sys.exit("ab か arms か diag か cg")
 H = {}
 for k, w in WT.items():
     H[k] = subprocess.run(["git", "-C", str(w), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
