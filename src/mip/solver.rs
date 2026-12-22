@@ -2171,8 +2171,6 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) tcl: tcutlazy::TcutLazy,
     /// 試作 `ENOMOTO_MIP_ROOTRECUT` ([`rootrecut`]): 根の取り直しの状態と数
     pub(super) rrc: rootrecut::RootRecut,
-    /// 診断 `ENOMOTO_MIP_DIAG_RECUTDUMP` ([`recutdiag`]) の書き出しの状態
-    pub(super) recut_dump: recutdiag::RecutDump,
     /// 試作 `ENOMOTO_MIP_TCUTPROMO` ([`tcutpromo`]): 張り付きの数えと格上げの状態と数
     pub(super) tcp: tcutpromo::TcPromo,
     /// 試作 `ENOMOTO_MIP_ROWKEEP` ([`rowkeep`]): 効いていない行を外す判定を 1 つの物差しにまとめる
@@ -9878,7 +9876,6 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         cut_age: Vec::new(),
         tcl: Default::default(),
         rrc: Default::default(),
-        recut_dump: Default::default(),
         tcp: Default::default(),
         rk: Default::default(),
         cut_ids: Vec::new(),
