@@ -41,7 +41,7 @@ print("版", commit, "作業木", WT, "残り", 3 * len(probs.PROBS) - len(done)
 RE_T = re.compile(r"^\[\s*([0-9.]+)\] ")
 RE_IMPL = re.compile(r"PRELCG P: probing by the LCG engine: .*?, (\d+) implied bounds")
 RE_VB = re.compile(r"MIP: VB_IMPL: (\d+) variable bounds from (\d+) probing implications")
-RE_SPR = re.compile(r"SEPPROF (\S+) rounds (\d+)")
+RE_SPR = re.compile(r"SEPPROF (.+?) rounds (\d+) \(ms/round\)")
 RE_IB = re.compile(r" implbd ([0-9.]+)/([0-9.]+) \(face ([0-9.]+)/([0-9.]+)")
 
 for p in probs.PROBS:
