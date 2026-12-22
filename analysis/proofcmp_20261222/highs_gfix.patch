@@ -1,0 +1,309 @@
+diff --git a/highs/mip/HighsCliqueTable.cpp b/highs/mip/HighsCliqueTable.cpp
+index c139ff5..8093bf9 100644
+--- a/highs/mip/HighsCliqueTable.cpp
++++ b/highs/mip/HighsCliqueTable.cpp
+@@ -641,7 +641,9 @@ HighsInt HighsCliqueTable::shrinkToNeighbourhood(
+ bool HighsCliqueTable::fixCol(HighsDomain& globaldom, CliqueVar v,
+                               bool doProcessInfeasibleVertices) {
+   bool wasfixed = globaldom.isFixed(v.col);
++  { GfixTag gtag_("cliquetable");
+   globaldom.fixCol(v.col, static_cast<double>(1 - v.val));
++  }
+   if (globaldom.infeasible()) return false;
+   if (!wasfixed) {
+     ++nfixings;
+@@ -1296,14 +1298,18 @@ void HighsCliqueTable::extractCliquesFromCut(const HighsMipSolver& mipsolver,
+     if (vals[i] > 0) {
+       const double boundVal = std::floor(static_cast<double>(
+           impliedBound + globaldom.col_lower_[inds[i]] + boundTol));
++      { GfixTag gtag_("cliquetable");
+       globaldom.changeBound(HighsBoundType::kUpper, inds[i], boundVal,
+                             HighsDomain::Reason::unspecified());
++      }
+       if (globaldom.infeasible()) return;
+     } else {
+       const double boundVal = std::ceil(static_cast<double>(
+           impliedBound + globaldom.col_upper_[inds[i]] - boundTol));
++      { GfixTag gtag_("cliquetable");
+       globaldom.changeBound(HighsBoundType::kLower, inds[i], boundVal,
+                             HighsDomain::Reason::unspecified());
++      }
+       if (globaldom.infeasible()) return;
+     }
+   }
+@@ -1688,7 +1694,9 @@ void HighsCliqueTable::processInfeasibleVertices(HighsDomain& globaldom) {
+ 
+     resolveSubstitution(v);
+     bool wasfixed = globaldom.isFixed(v.col);
++    { GfixTag gtag_("cliquetable");
+     globaldom.fixCol(v.col, static_cast<double>(v.val));
++    }
+     if (globaldom.infeasible()) return;
+     if (!wasfixed) ++nfixings;
+     if (colDeleted[v.col]) continue;
+@@ -1821,7 +1829,9 @@ void HighsCliqueTable::propagateAndCleanup(HighsDomain& globaldom) {
+ void HighsCliqueTable::vertexInfeasible(HighsDomain& globaldom, HighsInt col,
+                                         HighsInt val) {
+   bool wasfixed = globaldom.isFixed(col);
++  { GfixTag gtag_("cliquetable");
+   globaldom.fixCol(col, static_cast<double>(1 - val));
++  }
+   if (globaldom.infeasible()) return;
+   if (!wasfixed) ++nfixings;
+   infeasvertexstack.emplace_back(col, val);
+@@ -2093,7 +2103,9 @@ void HighsCliqueTable::fixSubstitutedCols(HighsDomain& globaldom) {
+       if (globaldom.isFixedToVal(otherCol, otherVal)) continue;
+       // fixes the other column, or detects the infeasibility if it is fixed to
+       // the other value
++      { GfixTag gtag_("cliquetable");
+       globaldom.fixCol(otherCol, static_cast<double>(otherVal));
++      }
+       if (globaldom.infeasible()) return;
+       newFixing = true;
+     }
+diff --git a/highs/mip/HighsDomain.cpp b/highs/mip/HighsDomain.cpp
+index 1390eb2..f5c2872 100644
+--- a/highs/mip/HighsDomain.cpp
++++ b/highs/mip/HighsDomain.cpp
+@@ -6,6 +6,23 @@
+ /*                                                                       */
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+ #include "mip/HighsDomain.h"
++#include <cstdio>
++#include <map>
++#include <mutex>
++#include <string>
++thread_local const char* gfix_src = nullptr;
++thread_local int gfix_off = 0;
++static std::mutex gfix_mu;
++static std::map<std::string, long> gfix_map;
++void gfix_count(const char* key, bool tree) {
++  std::lock_guard<std::mutex> g(gfix_mu);
++  gfix_map[std::string(key)]++;
++}
++void gfix_print() {
++  std::lock_guard<std::mutex> g(gfix_mu);
++  for (auto& kv : gfix_map) fprintf(stderr, "GFIXH %s %ld\n", kv.first.c_str(), kv.second);
++  gfix_map.clear();
++}
+ 
+ #include <algorithm>
+ #include <cassert>
+@@ -2336,6 +2353,27 @@ void HighsDomain::changeBound(HighsDomainChange boundchg, Reason reason) {
+   bool binary = isBinary(boundchg.column);
+ 
+   double oldbound = doChangeBound(boundchg);
++  if (gfix_off == 0 && !mipsolver->submip && mipsolver->mipdata_ && this == &mipsolver->mipdata_->getDomain() &&
++      mipsolver->isColIntegral(boundchg.column) && reason.type != Reason::kBranching &&
++      col_lower_[boundchg.column] == col_upper_[boundchg.column]) {
++    const char* key = gfix_src;
++    if (!key) {
++      switch (reason.type) {
++        case Reason::kUnknown: key = "unknown"; break;
++        case Reason::kModelRowUpper: case Reason::kModelRowLower: key = "prop:model-row"; break;
++        case Reason::kCliqueTable: key = "prop:clique"; break;
++        case Reason::kObjective: key = "prop:objective"; break;
++        case Reason::kConflictingBounds: key = "conflicting"; break;
++        default: key = reason.type < static_cast<HighsInt>(cutpoolpropagation.size()) ? "prop:cutpool" : "prop:conflictpool";
++      }
++    }
++    {
++      const auto* md = mipsolver->mipdata_.get();
++      const char* ph = md->num_nodes > md->num_nodes_before_run ? "tree" : (md->numRestarts > 0 ? "rroot" : "root");
++      std::string k = std::string(ph) + "|" + key;
++      gfix_count(k.c_str(), false);
++    }
++  }
+ 
+   prevboundval_.emplace_back(oldbound, prevPos);
+   domchgstack_.push_back(boundchg);
+diff --git a/highs/mip/HighsDomain.h b/highs/mip/HighsDomain.h
+index 80fc63e..d1aafd3 100644
+--- a/highs/mip/HighsDomain.h
++++ b/highs/mip/HighsDomain.h
+@@ -895,4 +895,12 @@ class HighsDomain {
+   bool getDualFixProbingActive() const { return dualFixProbingActive_; }
+ };
+ 
++
++// proofcmp の計測 (GU3W、2026-12-22): 主の求解の大域の定義域で整数列が固まった数を、呼び出し元の印か理由の種類ごとに数える
++extern thread_local const char* gfix_src;
++extern thread_local int gfix_off;
++struct GfixOff { GfixOff() { ++gfix_off; } ~GfixOff() { --gfix_off; } };
++struct GfixTag { const char* old; explicit GfixTag(const char* s) : old(gfix_src) { gfix_src = s; } ~GfixTag() { gfix_src = old; } };
++void gfix_count(const char* key, bool tree);
++void gfix_print();
+ #endif
+diff --git a/highs/mip/HighsImplications.cpp b/highs/mip/HighsImplications.cpp
+index 20c3a00..91feb05 100644
+--- a/highs/mip/HighsImplications.cpp
++++ b/highs/mip/HighsImplications.cpp
+@@ -13,6 +13,7 @@
+ #include "mip/MipTimer.h"
+ 
+ bool HighsImplications::computeImplications(HighsInt col, bool val) {
++  GfixOff gfix_off_guard_;  // 仮の固定 (プロービング) は数えない
+   HighsDomain& globaldomain = mipsolver.mipdata_->getDomain();
+   HighsCliqueTable& cliquetable = mipsolver.mipdata_->cliquetable;
+   globaldomain.propagate();
+@@ -35,9 +36,13 @@ bool HighsImplications::computeImplications(HighsInt col, bool val) {
+   HighsInt stackimplicstart = domchgstack.size() + 1;
+   HighsInt numImplications = -stackimplicstart;
+   if (val)
++    { GfixTag gtag_("probe");
+     globaldomain.changeBound(HighsBoundType::kLower, col, 1);
++    }
+   else
++    { GfixTag gtag_("implications");
+     globaldomain.changeBound(HighsBoundType::kUpper, col, 0);
++    }
+ 
+   auto storeLiftingOpportunities = [&](HighsInt col, bool val) {
+     // use callback to store lifting opportunities
+@@ -470,15 +475,19 @@ bool HighsImplications::runProbing(HighsInt col, HighsInt& numReductions) {
+           double ub = std::max(ubDown, ubUp);
+ 
+           if (lb > globaldomain.col_lower_[implcol]) {
++            { GfixTag gtag_("implications");
+             globaldomain.changeBound(HighsBoundType::kLower, implcol, lb,
+                                      HighsDomain::Reason::unspecified());
++            }
+             ++numReductions;
+             if (globaldomain.infeasible()) return true;
+           }
+ 
+           if (ub < globaldomain.col_upper_[implcol]) {
++            { GfixTag gtag_("implications");
+             globaldomain.changeBound(HighsBoundType::kUpper, implcol, ub,
+                                      HighsDomain::Reason::unspecified());
++            }
+             ++numReductions;
+             if (globaldomain.infeasible()) return true;
+           }
+@@ -999,9 +1008,11 @@ void HighsImplications::cleanupVlb(HighsInt col, HighsInt vlbCol,
+                                                vlb.constant);
+   } else if (allowBoundChanges &&
+              vlb.minValue() > lb + mipsolver.mipdata_->epsilon) {
++    { GfixTag gtag_("implications");
+     mipsolver.mipdata_->getDomain().changeBound(
+         HighsBoundType::kLower, col, vlb.minValue(),
+         HighsDomain::Reason::unspecified());
++    }
+     infeasible = mipsolver.mipdata_->getDomain().infeasible();
+   }
+ }
+@@ -1031,9 +1042,11 @@ void HighsImplications::cleanupVub(HighsInt col, HighsInt vubCol,
+                                                vub.constant);
+   } else if (allowBoundChanges &&
+              vub.maxValue() < ub - mipsolver.mipdata_->epsilon) {
++    { GfixTag gtag_("implications");
+     mipsolver.mipdata_->getDomain().changeBound(
+         HighsBoundType::kUpper, col, vub.maxValue(),
+         HighsDomain::Reason::unspecified());
++    }
+     infeasible = mipsolver.mipdata_->getDomain().infeasible();
+   }
+ }
+diff --git a/highs/mip/HighsMipSolver.cpp b/highs/mip/HighsMipSolver.cpp
+index 353788f..1323f28 100644
+--- a/highs/mip/HighsMipSolver.cpp
++++ b/highs/mip/HighsMipSolver.cpp
+@@ -411,8 +411,10 @@ restart:
+             (domchg.boundtype == HighsBoundType::kUpper &&
+              domchg.boundval <
+                  mipdata_->getDomain().col_upper_[domchg.column])) {
++          { GfixTag gtag_("mipsolver");
+           mipdata_->getDomain().changeBound(domchg,
+                                             HighsDomain::Reason::unspecified());
++          }
+         }
+       }
+     }
+@@ -1204,6 +1206,7 @@ restart:
+ }
+ 
+ void HighsMipSolver::cleanupSolve() {
++  if (!submip) gfix_print();
+   for (HighsMipWorker& worker : mipdata_->workers) {
+     assert(worker.solutions_.empty());
+   }
+diff --git a/highs/mip/HighsMipSolverData.cpp b/highs/mip/HighsMipSolverData.cpp
+index 5757596..f0dd71f 100644
+--- a/highs/mip/HighsMipSolverData.cpp
++++ b/highs/mip/HighsMipSolverData.cpp
+@@ -518,17 +518,21 @@ void HighsMipSolverData::finishAnalyticCenterComputation(
+           (mipsolver.mipdata_->feastol / 10) * std::min(boundRange, 1.0);
+ 
+       if (analyticCenter[i] <= mipsolver.model_->col_lower_[i] + tolerance) {
++        { GfixTag gtag_("mipdata");
+         mipsolver.mipdata_->getDomain().changeBound(
+             HighsBoundType::kUpper, i, mipsolver.model_->col_lower_[i],
+             HighsDomain::Reason::unspecified());
++        }
+         if (mipsolver.mipdata_->getDomain().infeasible()) return;
+         ++nfixed;
+         if (mipsolver.isColInteger(i)) ++nintfixed;
+       } else if (analyticCenter[i] >=
+                  mipsolver.model_->col_upper_[i] - tolerance) {
++        { GfixTag gtag_("mipdata");
+         mipsolver.mipdata_->getDomain().changeBound(
+             HighsBoundType::kLower, i, mipsolver.model_->col_upper_[i],
+             HighsDomain::Reason::unspecified());
++        }
+         if (mipsolver.mipdata_->getDomain().infeasible()) return;
+         ++nfixed;
+         if (mipsolver.isColInteger(i)) ++nintfixed;
+diff --git a/highs/mip/HighsNodeQueue.cpp b/highs/mip/HighsNodeQueue.cpp
+index dbc0f96..6634fa8 100644
+--- a/highs/mip/HighsNodeQueue.cpp
++++ b/highs/mip/HighsNodeQueue.cpp
+@@ -286,8 +286,10 @@ double HighsNodeQueue::pruneInfeasibleNodes(HighsDomain& globaldomain,
+       if (colLowerNodes[i].size() == numopennodes) {
+         double globallb = colLowerNodes[i].begin()->first;
+         if (globallb > globaldomain.col_lower_[i]) {
++          { GfixTag gtag_("nodequeue");
+           globaldomain.changeBound(HighsBoundType::kLower, i, globallb,
+                                    HighsDomain::Reason::unspecified());
++          }
+           if (globaldomain.infeasible()) break;
+         }
+       }
+@@ -295,8 +297,10 @@ double HighsNodeQueue::pruneInfeasibleNodes(HighsDomain& globaldomain,
+       if (colUpperNodes[i].size() == numopennodes) {
+         double globalub = colUpperNodes[i].rbegin()->first;
+         if (globalub < globaldomain.col_upper_[i]) {
++          { GfixTag gtag_("nodequeue");
+           globaldomain.changeBound(HighsBoundType::kUpper, i, globalub,
+                                    HighsDomain::Reason::unspecified());
++          }
+           if (globaldomain.infeasible()) break;
+         }
+       }
+diff --git a/highs/mip/HighsRedcostFixing.cpp b/highs/mip/HighsRedcostFixing.cpp
+index 2c7e7db..ec08cab 100644
+--- a/highs/mip/HighsRedcostFixing.cpp
++++ b/highs/mip/HighsRedcostFixing.cpp
+@@ -49,9 +49,11 @@ void HighsRedcostFixing::propagateRootRedcost(const HighsMipSolver& mipsolver) {
+              lurkingColLower[col].lower_bound(mipsolver.mipdata_->upper_limit);
+          it != lurkingColLower[col].end(); ++it) {
+       if (it->second > mipsolver.mipdata_->getDomain().col_lower_[col]) {
++        { GfixTag gtag_("redcost-root");
+         mipsolver.mipdata_->getDomain().changeBound(
+             HighsBoundType::kLower, col, (double)it->second,
+             HighsDomain::Reason::unspecified());
++        }
+         if (mipsolver.mipdata_->getDomain().infeasible()) return;
+       }
+     }
+@@ -60,9 +62,11 @@ void HighsRedcostFixing::propagateRootRedcost(const HighsMipSolver& mipsolver) {
+              lurkingColUpper[col].lower_bound(mipsolver.mipdata_->upper_limit);
+          it != lurkingColUpper[col].end(); ++it) {
+       if (it->second < mipsolver.mipdata_->getDomain().col_upper_[col]) {
++        { GfixTag gtag_("redcost-root");
+         mipsolver.mipdata_->getDomain().changeBound(
+             HighsBoundType::kUpper, col, (double)it->second,
+             HighsDomain::Reason::unspecified());
++        }
+         if (mipsolver.mipdata_->getDomain().infeasible()) return;
+       }
+     }

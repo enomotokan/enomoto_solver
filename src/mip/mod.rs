@@ -84,6 +84,7 @@ pub(crate) mod gapalloc;
 mod subb;
 mod alns_cp;
 mod hstree;
+mod dyncount;
 mod lcgnbr;
 mod vblift;
 mod lazyprobe;
@@ -1681,6 +1682,10 @@ fn solve_mip_inner(
     // 大きな問題 (元の問題と、その写し) の解放を返す道から外し、別のスレッドで落とす。関数の終わりで落とすと、square47 (非零 2733 万) の
     // 1T・60 秒で解放に 0.1〜0.2 秒かかり、時間の上限を越えていた (analysis/hybrid_20261202 31 節)
     drop_off_thread((p, canon, vub, bigm));
+    // 診断 `ENOMOTO_MIP_DYNCOUNT` (analysis/dynparam_20261223): 上限・閾値に当たった回数の 1 行
+    if let Some(l) = dyncount::line() {
+        eprintln!("{l}");
+    }
     if params.verbose {
         eprintln!("MIP: solve_mip ends {:.2}s after its entry", t_entry.elapsed().as_secs_f64());
     }
@@ -2847,8 +2852,10 @@ fn solve_permrace(p: &MipProblem, params: MipParams) -> solver::MipResult {
         (Some(b), Some(_)) => {
             let z = b.objective.unwrap();
             let sb = shared.best();
-            if solver::better_obj(sb, z, z) {
-                eprintln!("MIP: WARNING: PERMRACE: the shared best value {sb:.10e} is better than the best returned solution {z:.10e}; not reporting optimality");
+            // 見積りのない目的値どうしで比べる (`ENOMOTO_MIP_RAWCHK`、[`solver::rawchk_on`])
+            let (zc, sbc) = if solver::rawchk_on() { (b.x.as_ref().map_or(z, |x| p.objective(x)), shared.best_raw()) } else { (z, sb) };
+            if solver::better_obj(sbc, zc, z) {
+                eprintln!("MIP: WARNING: PERMRACE: the shared best value {sb:.10e} (c^T x {sbc:.10e}) is better than the best returned solution {z:.10e} (c^T x {zc:.10e}); not reporting optimality");
                 return solver::MipResult { status: MipStatus::NotSolved, x: b.x.clone(), objective: Some(z), best_bound: tree_bound.min(z), nodes, lp_iterations };
             }
             solver::MipResult { status: MipStatus::Optimal, x: b.x.clone(), objective: Some(z), best_bound: z, nodes, lp_iterations }
@@ -2960,8 +2967,10 @@ fn solve_portfolio(p: &MipProblem, params: MipParams) -> solver::MipResult {
             let z = b.objective.unwrap();
             // 共有の最良値の解がどのスレッドの結果にもない (届かなかった) なら、この解を最適とは言えない
             let sb = shared.best();
-            if solver::better_obj(sb, z, z) && env_str!("ENOMOTO_MIP_NO_FINAL_SHARED_CHECK").is_none() {
-                eprintln!("MIP: WARNING: the shared best value {sb:.10e} is better than the best returned solution {z:.10e}; not reporting optimality");
+            // 見積りのない目的値どうしで比べる (`ENOMOTO_MIP_RAWCHK`、[`solver::rawchk_on`])
+            let (zc, sbc) = if solver::rawchk_on() { (b.x.as_ref().map_or(z, |x| p.objective(x)), shared.best_raw()) } else { (z, sb) };
+            if solver::better_obj(sbc, zc, z) && env_str!("ENOMOTO_MIP_NO_FINAL_SHARED_CHECK").is_none() {
+                eprintln!("MIP: WARNING: the shared best value {sb:.10e} (c^T x {sbc:.10e}) is better than the best returned solution {z:.10e} (c^T x {zc:.10e}); not reporting optimality");
                 return solver::MipResult { status: MipStatus::NotSolved, x: b.x.clone(), objective: Some(z), best_bound: sb, nodes, lp_iterations };
             }
             solver::MipResult { status: MipStatus::Optimal, x: b.x.clone(), objective: Some(z), best_bound: z, nodes, lp_iterations }

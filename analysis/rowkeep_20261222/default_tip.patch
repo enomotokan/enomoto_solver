@@ -1,0 +1,179 @@
+diff --git a/analysis/protoscreen_20261124/check_default.py b/analysis/protoscreen_20261124/check_default.py
+index adc9e681ea..b4e37d01f0 100644
+--- a/analysis/protoscreen_20261124/check_default.py
++++ b/analysis/protoscreen_20261124/check_default.py
+@@ -174,6 +174,10 @@ LCGBANK_FIX の `b` だけで 8765、OBJRAT はこの 6 問の道筋を変えな
+ した (木のカットの行の上限、プールの上限と年齢)。mik-250-20-75-4 のノード数が 6101 → 7341 に変わった (目的値は同じ。2 回解いて同じ) ので、
+ `ref_default.json` を書き直した。ほかの 5 問は一致。木の LP の行を変える形なので、木に入る問題の道筋は変わる。`ENOMOTO_MIP_TREEROWS=0` を
+ 引数で渡すと前の基準と全部一致する。
++2026-12-22 (ROWKEEP、利用者の承認・HEAD5 の依頼、analysis/rowkeep_20261222/README.md): `ENOMOTO_MIP_ROWKEEP` を既定で入 (形 t、再スタートの持ち込み `3` を
++ROWKEEP の記録につなぐ形) にし、付けていないときの `ENOMOTO_MIP_TREEROWS` を `bc` にした (a は ROWKEEP が置き換える)。mik-250-20-75-4 のノード数が
++7341 → 5667 に変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。ほかの 5 問は一致。`ENOMOTO_MIP_ROWKEEP=0` を引数で渡すと
++前の基準と全部一致する (TREEROWS も前の `abc` に戻る)。
+ """
+ import json, os, subprocess, sys
+ from pathlib import Path
+diff --git a/analysis/protoscreen_20261124/ref_default.json b/analysis/protoscreen_20261124/ref_default.json
+index 9951531f32..5d056553ca 100644
+--- a/analysis/protoscreen_20261124/ref_default.json
++++ b/analysis/protoscreen_20261124/ref_default.json
+@@ -23,7 +23,7 @@
+   },
+   "mik-250-20-75-4": {
+    "status": "optimal",
+-   "nodes": 7341,
++   "nodes": 5667,
+    "objective": -52300.99999999998
+   },
+   "markshare_4_0": {
+diff --git a/src/mip/rowkeep.rs b/src/mip/rowkeep.rs
+index 52064d11e1..b27ccad765 100644
+--- a/src/mip/rowkeep.rs
++++ b/src/mip/rowkeep.rs
+@@ -1,4 +1,4 @@
+-//! 試作 `ENOMOTO_MIP_ROWKEEP` (既定では使わない。analysis/rowkeep_20261222、利用者の承認済みの HEAD5 の依頼 2026-12-22):
++//! `ENOMOTO_MIP_ROWKEEP` (2026-12-22 に既定化、`=0`・`off` で前の 3 つの仕組みに戻る。analysis/rowkeep_20261222、利用者の承認済みの HEAD5 の依頼 2026-12-22):
+ //! 木の中で効いていないカットの行を外す 3 つの仕組み (年齢の上限 [`Solver::remove_aged_cuts`] の 0.5 × 元の行・30〜300、
+ //! `NODEROWS_ADAPT` の取り出したときの片づけ [`Solver::node_cleanup_rows`] の σ(16.9 (φ − 0.49))、`TREEROWS` の a
+ //! [`Solver::tr_make_room`] の上限 A (1 + r)) を、行ごとの 1 つの物差し (ski-rental) に置き換える。外す時点は今の 3 か所のままで、
+@@ -33,10 +33,15 @@ use crate::mip::lp::VarStatus;
+ use crate::mip::lp_api::MipLp;
+ use std::collections::{HashMap, HashSet};
+ 
+-/// 試作を使うか (`ENOMOTO_MIP_ROWKEEP`、"0" か "off" なら使わない)
++/// 使うか (`ENOMOTO_MIP_ROWKEEP`、既定は `1` (形 t)。"0" か "off" なら使わず、前の 3 つの仕組み (年齢の上限・NODEROWS_ADAPT の割合・TREEROWS の a) に戻る。
++/// 2026-12-22 に既定化 (持ち込み `3` をつなぐ形、analysis/rowkeep_20261222/README.md))
+ pub(crate) fn on() -> bool {
+-    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+-    *V.get_or_init(|| env_str!("ENOMOTO_MIP_ROWKEEP").is_some_and(|v| v != "0" && v != "off"))
++    val().is_some()
++}
++
++/// `ENOMOTO_MIP_ROWKEEP` の値 (付けていなければ既定の `1`、`0`・`off` なら `None`)
++fn val() -> Option<&'static str> {
++    env_def!("ENOMOTO_MIP_ROWKEEP", "1")
+ }
+ 
+ /// 診断 `ENOMOTO_MIP_ROWKEEP_DIAG=1` (道筋は変えない): 試作を入れない腕でも、木の LP の行の数 (平均・最大) と、木の中で外したカットの行の数
+@@ -57,7 +62,7 @@ pub(crate) fn diag() -> bool {
+ /// `l` = 診断 (道筋は変えない): 外れている行が LP の解で破られていた観測の回と手間を数え、戻して張り付いたかで分けて出す (損の項の机上の数え)
+ /// `t` は既定の形 (`=1` でも入る。HEAD5 の依頼 2026-12-22)。`o` を付けると t を切り、破られた・また加わったときに「戻った」と数える前の形になる
+ pub(crate) fn has(c: char) -> bool {
+-    on() && env_str!("ENOMOTO_MIP_ROWKEEP").is_some_and(|v| if c == 't' { !v.contains('o') } else { v.contains(c) })
++    val().is_some_and(|v| if c == 't' { !v.contains('o') } else { v.contains(c) })
+ }
+ 
+ /// 診断 `ENOMOTO_MIP_ROWKEEP_TRACE=1`: 外した・戻った行を 1 本ずつ時間の順に `RKT` の行で出す (HEAD5 の依頼 2026-12-22、
+@@ -285,9 +290,17 @@ impl<L: MipLp> Solver<'_, L> {
+         if cnt == 0 {
+             return 0;
+         }
++        // `NODEROWS_ADAPT` の `3` (再スタートの持ち込みを、既定の年齢の上限に届いていない外した行に絞る): ROWKEEP が年齢の時点 (7)・
++        // 足す前 (9) で外した行も、取り出したときの片づけ ([`Solver::node_cleanup_rows`]) と同じく外したときの年齢を記録する
++        // (記録しないと、片づけで外した行しか持ち込まれない)
++        let rec3 = super::nra_on() && super::nra_has('3');
+         for i in m0..mr {
+             if remove[i] {
+                 self.rk_mark_removed(i, pbar, cbar);
++                if rec3 {
++                    let age = self.cut_age.get(i - m0).copied().unwrap_or(0);
++                    self.nra_rec_removed_age(i, age);
++                }
+             }
+         }
+         self.rk.stats[2] += 1.0;
+diff --git a/src/mip/separation.rs b/src/mip/separation.rs
+index 82ef91d392..d8b114c49c 100644
+--- a/src/mip/separation.rs
++++ b/src/mip/separation.rs
+@@ -7448,7 +7448,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             self.rk_readd(rows);
+         }
+         // 試作 `ENOMOTO_MIP_NODEROWS_ADAPT` の `u`: nra が外した行が戻ったかを数える
+-        if !self.params.submip && super::solver::nra_on() && super::solver::nra_has('u') {
++        if !self.params.submip && super::solver::nra_on() && super::solver::nra_has('u') && !super::solver::rowkeep::on() {
+             self.nra_u_returned(rows);
+         }
+         // 試作 `ENOMOTO_MIP_CONFCUT`: 衝突・証明のカット (分離の候補にしたものの指紋) が入った数を数える
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index 4bf3dc65a7..1f1817b00a 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -10613,7 +10613,8 @@ pub(super) fn polish_final(c: char) -> bool {
+ 
+ /// プールから戻すラウンドの伸びを測るか (`POOL_CLOSE` か、`NODEROWS_ADAPT` の `p`)
+ pub(super) fn pool_gain_on() -> bool {
+-    pool_close_on() || (nra_on() && (nra_has('p') || nra_has('g')))
++    // ROWKEEP では NODEROWS_ADAPT の割合 (`p`・`g` が使う伸び) を使わないので測らない
++    pool_close_on() || (nra_on() && !rowkeep::on() && (nra_has('p') || nra_has('g')))
+ }
+ 
+ /// 試作 `ENOMOTO_MIP_NRA_ORDER` = `a`・`b`・`c`・`d` (既定 `a`、analysis/comboharm_20261124/README.md 11 節): NODEROWS_ADAPT の外す行の並べ方
+@@ -16529,7 +16530,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         };
+         kept += (cand.len() - take) as u64;
+         let rec3 = frac.is_some() && nra_has('3');
+-        let recu = frac.is_some() && nra_has('u');
++        // ROWKEEP では `u` の割合 (`nra_u_f`) を使わないので、外した行を記帳しない
++        let recu = frac.is_some() && nra_has('u') && !rk;
+         for &(age, k) in &cand[..take] {
+             remove[m0 + k] = true;
+             cnt += 1;
+@@ -16552,12 +16554,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             }
+             // `3`: 外した行の年齢を覚えておく (再スタートで持ち込むかを、既定の年齢の上限で決める)
+             if rec3 {
+-                let (_, up) = self.lp.row_bounds(m0 + k);
+-                if up.is_finite() {
+-                    let mut c = self.lp.row(m0 + k);
+-                    c.sort_by_key(|&(j, _)| j);
+-                    self.nra_rm_age.insert(super::separation::cut_fingerprint(&c, up), (age, self.sep.nra_age_tick));
+-                }
++                self.nra_rec_removed_age(m0 + k, age);
+             }
+         }
+         if rec3 && self.nra_rm_age.len() > 2 * self.lp.num_rows() + 1000 {
+@@ -16744,6 +16741,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
+     /// 外したときの年齢 + 外してから年齢を進めた回数 が既定の年齢の上限 ([`Self::aged_cut_limit`]、`remove_aged_cuts` と同じ) に届いていないか。
+     /// 既定なら (nra が外さなければ) まだ LP に残っていたはずの行に当たる。外した後に締まった (年齢が 0 に戻った) かは見ないので、年齢は多めに見積もる
+     /// (持ち込みは少なめになる)。新しい閾値はない
++    /// `3`: LP の行 `i` (カットの行) を外す前に、その指紋と外すときの年齢 `age` を [`Self::nra_rm_age`] に記録する
++    pub(super) fn nra_rec_removed_age(&mut self, i: usize, age: u32) {
++        let (_, up) = self.lp.row_bounds(i);
++        if up.is_finite() {
++            let mut c = self.lp.row(i);
++            c.sort_by_key(|&(j, _)| j);
++            self.nra_rm_age.insert(super::separation::cut_fingerprint(&c, up), (age, self.sep.nra_age_tick));
++        }
++    }
++
+     fn nra_k3_young(&self, fp: u64) -> bool {
+         let lim = self.aged_cut_limit() as u64;
+         self.nra_rm_age.get(&fp).is_some_and(|&(a, t0)| (a as u64).saturating_add(self.sep.nra_age_tick - t0) < lim)
+@@ -48417,7 +48424,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+     }
+ }
+ 
+-/// `ENOMOTO_MIP_TREEROWS` (2026-12-21 に既定を `abc` にした (利用者の承認)、analysis/slow_coll_20261219/k16x240b.md 6 節。
++/// `ENOMOTO_MIP_TREEROWS` (2026-12-22: ROWKEEP の既定化で、付けていなければ ROWKEEP が入っているとき `bc`、`ENOMOTO_MIP_ROWKEEP=0` のとき前の `abc`。
++/// a は ROWKEEP が置き換える。analysis/rowkeep_20261222/README.md)。
++/// 2026-12-21 に既定を `abc` にした (利用者の承認)、analysis/slow_coll_20261219/k16x240b.md 6 節。
+ /// `0`・`off` で前の形 (使わない)、ほかの文字の組も指定できる) の形の文字 `c` を含むか。行の膨らむ問題 (k16x240b・bienst2) で効き、
+ /// P58 全体では既定とほぼ同じ。既知の損: 小さい問題 (fuzz_symrestart の種 44、240 列・38 行) では a が子のノードで効く行を外して界が弱くなり、
+ /// 閉じるのが遅くなる (k16x240b.md 6.8・6.9)。neos-911970 1T も同じ形の既知の損 (279 秒、a なしなら 21 秒。利用者の判断で既定は abc のまま、6.15)。文字は組み合わせる:
+@@ -48436,5 +48445,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
+ /// c (b と組で使う): G は木に入ってから経ったラウンドより長くは測れない (打ち切られた観測) ので、G が最後に伸びてから G を超えるラウンドの
+ /// あいだ伸びずにいるまで年齢で追い出さない (fuzz_symrestart の種 44: 序盤の小さい G でプールを削ると、プールでの伝播の効き目が下がって切られる。k16x240b.md 6 節)
+ pub(super) fn treerows_has(c: char) -> bool {
+-    env_def!("ENOMOTO_MIP_TREEROWS", "abc").is_some_and(|v| v.contains(c))
++    // 付けていなければ、ROWKEEP ([`rowkeep::on`]) が入っていれば `bc`、切っていれば (`ENOMOTO_MIP_ROWKEEP=0`) 前の既定の `abc`
++    // (a は ROWKEEP が置き換える。`ENOMOTO_MIP_ROWKEEP=0` だけで今までの形に戻る)
++    static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
++    V.get_or_init(|| match env_str!("ENOMOTO_MIP_TREEROWS") {
++        Some(v) if v == "0" || v == "off" => None,
++        Some(v) => Some(v.to_string()),
++        None => Some(if rowkeep::on() { "bc" } else { "abc" }.to_string()),
++    })
++    .as_deref()
++    .is_some_and(|v| v.contains(c))
+ }
