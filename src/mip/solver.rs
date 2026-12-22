@@ -32,9 +32,6 @@ pub(crate) mod tcutlazy;
 /// 試作 `ENOMOTO_MIP_ROOTRECUT` (木が進んだら、カットプールで根の LP を取り直して根の界・大域の固定・捨てない行にする)
 #[path = "rootrecut.rs"]
 pub(crate) mod rootrecut;
-/// 試作 `ENOMOTO_MIP_CUTNOCAP` の `b` (根のカットのループを分枝の 1 段目の速さと比べて止める、analysis/rootbound_20261222)
-#[path = "cutnocap.rs"]
-pub(crate) mod cutnocap;
 /// 診断 `ENOMOTO_MIP_DIAG_RECUTDUMP`・`ENOMOTO_MIP_DIAG_RECUTEVAL` (下界の停滞時のカットの作り直しの見込み、analysis/recut_20261222)
 #[path = "recutdiag.rs"]
 pub(crate) mod recutdiag;
@@ -10839,8 +10836,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         // 試作 `ENOMOTO_MIP_PLUNGEDEEP` の `t` ([`super::plunge`]): 打ち切り値が下がったときだけ、刈った待ち行列の重みの割合を 1 回の成果に足す
-        if self.pd.as_ref().is_some_and(|p| p.active() && lim < p.last_lim) {
+        // Φ の段 1 (数えるだけの `-` でも): 刈る前の待ち行列で、打ち切り値の低下による Φ の減りを数える
+        if self.pd.as_ref().is_some_and(|p| lim < p.last_lim) {
             let before = self.queue.weight_exact([]);
+            let old = self.pd.as_ref().unwrap().last_lim;
+            let q = &self.queue;
+            self.pd.as_mut().unwrap().on_udrop(old, lim, q.iter().map(|n| (n.depth, n.lower_bound)));
             self.queue.prune(lim);
             let after = self.queue.weight_exact([]);
             let pd = self.pd.as_mut().unwrap();
@@ -20303,29 +20304,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_RBAL` の `c` (4 版): 根の発見法の前に止めたカットのループを、発見法の後に (良くなった暫定解のギャップで) もう一度回す
         // 印を取るのは外側の求解だけ (根の発見法の中のサブ MIP も同じ所を通り、印を取って消していた)
         let rbal_paused = !self.params.submip && self.snap.is_none() && !in_submip_thread() && super::rbal::take_paused();
-        // 試作 `ENOMOTO_MIP_CUTNOCAP` の `b` ([`cutnocap`]): 上限で止まった最初のループを、発見法の後に上限なしで再開する
-        let cnc_paused = !self.params.submip && self.snap.is_none() && !in_submip_thread() && self.params.restarts == 0 && cutnocap::take_paused();
-        if cnc_paused && !self.early_restart && !self.time_up() {
-            let t2 = Instant::now();
-            let o1 = self.lp.objective() + self.p.offset;
-            cutnocap::set_resumed(true);
-            let ok = self.root_cut_loop(root_iters);
-            cutnocap::set_resumed(false);
-            if !ok {
-                if self.root_gap_closed() {
-                    self.join_fj_thread();
-                    return self.finish_root_gap("root bound after the cut loop", self.root_bound_now(root_obj));
-                }
-                self.join_fj_thread();
-                let st = if self.time_up() { MipStatus::TimeLimit } else { MipStatus::NotSolved };
-                return self.finish(st, root_obj);
-            }
-            let o2 = self.lp.objective() + self.p.offset;
-            if self.params.verbose {
-                eprintln!("MIP: CUTNOCAP b: resumed the cut loop after the root heuristics: obj {o1:.10e} -> {o2:.10e} ({:.2}s, {:.2}s)", t2.elapsed().as_secs_f64(), self.start.elapsed().as_secs_f64());
-            }
-            root_obj = root_obj.max(o2);
-        }
         if rbal_paused && self.params.verbose {
             eprintln!("MIP: RBAL c: resume check: early restart {}, time up {}", self.early_restart, self.time_up());
         }
@@ -21898,7 +21876,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let hn = tunable!("ENOMOTO_T_MIP_HGS_PLUNGE_NODES", 100u64, u64);
                 let q = &self.queue;
                 let pd = self.pd.as_mut().unwrap();
-                pd.close(|id, g| q.holds(id, g), inf, obj, cutoff, glb);
+                pd.close(|id, g| q.lb_of(id, g), inf, obj, cutoff, glb);
                 if pd.active() { (Some(pd.decide(sib_ok, pn, hn)), sib_ok && pd.mode != 'l') } else { (None, false) }
             } else {
                 (None, false)
@@ -25208,8 +25186,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             let sec_depth = sec.depth;
             let sib = self.queue.push(sec);
+            let sib_lb = self.queue.lb_of(sib.0, sib.1).unwrap_or(f64::NEG_INFINITY);
             if let Some(pd) = self.pd.as_mut() {
-                pd.on_push(sib.0, sib.1, sec_depth);
+                pd.on_push(sib.0, sib.1, sec_depth, sib_lb);
             }
             // 兄弟へ戻ったときのために親の LP の LU を一緒に持つ (共有なので写さない)
             // `ENOMOTO_MIP_MEMCAP` の段階 2 からは持たない
@@ -25293,8 +25272,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             } else {
                 let cd = child.depth;
                 let (id, g) = self.queue.push(child);
+                let clb = self.queue.lb_of(id, g).unwrap_or(f64::NEG_INFINITY);
                 if let Some(pd) = self.pd.as_mut() {
-                    pd.on_push(id, g, cd);
+                    pd.on_push(id, g, cd, clb);
                     pd.on_cut(if !dfsbb_ok { 1 } else if !depth_ok { 2 } else { 3 });
                 }
             }
@@ -46719,7 +46699,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let s = self.dfsbb_stats;
                     eprintln!("MIP: DFSBB: kind {}, W {} (root LP iterations {}), plunges {}, ended by the work limit {}, ended at a leaf or by pruning {}", self.dfsbb_kind(), self.dfsbb_w(), self.root_lp_iters, s[0], s[1], s[2]);
                 }
-                if let Some(pd) = &self.pd {
+                if let Some(pd) = self.pd.as_mut() {
                     pd.report();
                 }
                 if let Some(b) = &self.nb {
