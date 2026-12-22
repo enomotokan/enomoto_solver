@@ -23934,7 +23934,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         self.robust_tstall_tick(&x);
                     }
                     // 試作 `ENOMOTO_MIP_TREERENS` ([`treerens_on`]): 暫定解のない間は木の中でも RENS (取り分は大近傍探索と同じ割合 `frac`)
-                    if heur_ok && node.depth > 0 && plunge_depth == 0 && self.incumbent.is_none() && !self.params.submip && treerens_on() {
+                    // 試作 `ENOMOTO_MIP_HSTREE` ([`super::hstree`]) も同じ呼び口で、暫定解のない間は HiGHS の形の RENS を回す
+                    if heur_ok && node.depth > 0 && plunge_depth == 0 && self.incumbent.is_none() && !self.params.submip && (treerens_on() || super::hstree::on()) {
                         self.treerens_tick(frac, lns_freq);
                     }
                     // 試作 `ENOMOTO_MIP_SUBMIPBANK` の `t` ([`super::submipbank`]): 貯えが前の 1 回分たまっていれば、このノードの LP の解との RINS
@@ -26204,6 +26205,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let bank = bank + frac * (now - t_prev).max(0.0);
         self.trens.bank = Some((now, bank));
         let avail = bank - self.trens.ticks;
+        // 試作 `ENOMOTO_MIP_HSTREE` ([`super::hstree`]): 貯えが正なら HiGHS の形の RENS を 1 回 (固定率は HiGHS の目標の写し、
+        // サブ MIP はノード数で止める。TREERENS の二分の固定率と 1 回の手間の上限は使わない)
+        if super::hstree::on() {
+            if avail <= 0.0 || self.nodes < self.trens.last_node + freq.max(1) || self.time_up() {
+                return;
+            }
+            self.trens.last_node = self.nodes;
+            let lab = std::mem::replace(&mut self.heur_label, "tree HSTREE RENS");
+            let tk0 = crate::ticks::total();
+            let ok = self.hs_tree_run();
+            self.heur_label = lab;
+            self.trens.ticks += crate::ticks::total() - tk0;
+            self.trens.calls += 1;
+            self.trens.found += ok as u32;
+            return;
+        }
         if avail <= 0.0 || 2.0 * avail < self.trens.need || self.nodes < self.trens.last_node + freq.max(1) || self.time_up() {
             return;
         }
