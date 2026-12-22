@@ -7448,7 +7448,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.rk_readd(rows);
         }
         // 試作 `ENOMOTO_MIP_NODEROWS_ADAPT` の `u`: nra が外した行が戻ったかを数える
-        if !self.params.submip && super::solver::nra_on() && super::solver::nra_has('u') {
+        if !self.params.submip && super::solver::nra_on() && super::solver::nra_has('u') && !super::solver::rowkeep::on() {
             self.nra_u_returned(rows);
         }
         // 試作 `ENOMOTO_MIP_CONFCUT`: 衝突・証明のカット (分離の候補にしたものの指紋) が入った数を数える

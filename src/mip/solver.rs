@@ -10613,7 +10613,8 @@ pub(super) fn polish_final(c: char) -> bool {
 
 /// プールから戻すラウンドの伸びを測るか (`POOL_CLOSE` か、`NODEROWS_ADAPT` の `p`)
 pub(super) fn pool_gain_on() -> bool {
-    pool_close_on() || (nra_on() && (nra_has('p') || nra_has('g')))
+    // ROWKEEP では NODEROWS_ADAPT の割合 (`p`・`g` が使う伸び) を使わないので測らない
+    pool_close_on() || (nra_on() && !rowkeep::on() && (nra_has('p') || nra_has('g')))
 }
 
 /// 試作 `ENOMOTO_MIP_NRA_ORDER` = `a`・`b`・`c`・`d` (既定 `a`、analysis/comboharm_20261124/README.md 11 節): NODEROWS_ADAPT の外す行の並べ方
@@ -16529,7 +16530,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         };
         kept += (cand.len() - take) as u64;
         let rec3 = frac.is_some() && nra_has('3');
-        let recu = frac.is_some() && nra_has('u');
+        // ROWKEEP では `u` の割合 (`nra_u_f`) を使わないので、外した行を記帳しない
+        let recu = frac.is_some() && nra_has('u') && !rk;
         for &(age, k) in &cand[..take] {
             remove[m0 + k] = true;
             cnt += 1;
@@ -16552,12 +16554,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             // `3`: 外した行の年齢を覚えておく (再スタートで持ち込むかを、既定の年齢の上限で決める)
             if rec3 {
-                let (_, up) = self.lp.row_bounds(m0 + k);
-                if up.is_finite() {
-                    let mut c = self.lp.row(m0 + k);
-                    c.sort_by_key(|&(j, _)| j);
-                    self.nra_rm_age.insert(super::separation::cut_fingerprint(&c, up), (age, self.sep.nra_age_tick));
-                }
+                self.nra_rec_removed_age(m0 + k, age);
             }
         }
         if rec3 && self.nra_rm_age.len() > 2 * self.lp.num_rows() + 1000 {
@@ -16744,6 +16741,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 外したときの年齢 + 外してから年齢を進めた回数 が既定の年齢の上限 ([`Self::aged_cut_limit`]、`remove_aged_cuts` と同じ) に届いていないか。
     /// 既定なら (nra が外さなければ) まだ LP に残っていたはずの行に当たる。外した後に締まった (年齢が 0 に戻った) かは見ないので、年齢は多めに見積もる
     /// (持ち込みは少なめになる)。新しい閾値はない
+    /// `3`: LP の行 `i` (カットの行) を外す前に、その指紋と外すときの年齢 `age` を [`Self::nra_rm_age`] に記録する
+    pub(super) fn nra_rec_removed_age(&mut self, i: usize, age: u32) {
+        let (_, up) = self.lp.row_bounds(i);
+        if up.is_finite() {
+            let mut c = self.lp.row(i);
+            c.sort_by_key(|&(j, _)| j);
+            self.nra_rm_age.insert(super::separation::cut_fingerprint(&c, up), (age, self.sep.nra_age_tick));
+        }
+    }
+
     fn nra_k3_young(&self, fp: u64) -> bool {
         let lim = self.aged_cut_limit() as u64;
         self.nra_rm_age.get(&fp).is_some_and(|&(a, t0)| (a as u64).saturating_add(self.sep.nra_age_tick - t0) < lim)
@@ -48417,7 +48424,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 }
 
-/// `ENOMOTO_MIP_TREEROWS` (2026-12-21 に既定を `abc` にした (利用者の承認)、analysis/slow_coll_20261219/k16x240b.md 6 節。
+/// `ENOMOTO_MIP_TREEROWS` (2026-12-22: ROWKEEP の既定化で、付けていなければ ROWKEEP が入っているとき `bc`、`ENOMOTO_MIP_ROWKEEP=0` のとき前の `abc`。
+/// a は ROWKEEP が置き換える。analysis/rowkeep_20261222/README.md)。
+/// 2026-12-21 に既定を `abc` にした (利用者の承認)、analysis/slow_coll_20261219/k16x240b.md 6 節。
 /// `0`・`off` で前の形 (使わない)、ほかの文字の組も指定できる) の形の文字 `c` を含むか。行の膨らむ問題 (k16x240b・bienst2) で効き、
 /// P58 全体では既定とほぼ同じ。既知の損: 小さい問題 (fuzz_symrestart の種 44、240 列・38 行) では a が子のノードで効く行を外して界が弱くなり、
 /// 閉じるのが遅くなる (k16x240b.md 6.8・6.9)。neos-911970 1T も同じ形の既知の損 (279 秒、a なしなら 21 秒。利用者の判断で既定は abc のまま、6.15)。文字は組み合わせる:
@@ -48436,5 +48445,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
 /// c (b と組で使う): G は木に入ってから経ったラウンドより長くは測れない (打ち切られた観測) ので、G が最後に伸びてから G を超えるラウンドの
 /// あいだ伸びずにいるまで年齢で追い出さない (fuzz_symrestart の種 44: 序盤の小さい G でプールを削ると、プールでの伝播の効き目が下がって切られる。k16x240b.md 6 節)
 pub(super) fn treerows_has(c: char) -> bool {
-    env_def!("ENOMOTO_MIP_TREEROWS", "abc").is_some_and(|v| v.contains(c))
+    // 付けていなければ、ROWKEEP ([`rowkeep::on`]) が入っていれば `bc`、切っていれば (`ENOMOTO_MIP_ROWKEEP=0`) 前の既定の `abc`
+    // (a は ROWKEEP が置き換える。`ENOMOTO_MIP_ROWKEEP=0` だけで今までの形に戻る)
+    static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    V.get_or_init(|| match env_str!("ENOMOTO_MIP_TREEROWS") {
+        Some(v) if v == "0" || v == "off" => None,
+        Some(v) => Some(v.to_string()),
+        None => Some(if rowkeep::on() { "bc" } else { "abc" }.to_string()),
+    })
+    .as_deref()
+    .is_some_and(|v| v.contains(c))
 }

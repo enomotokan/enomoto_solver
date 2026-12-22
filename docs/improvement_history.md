@@ -14592,3 +14592,19 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 確かめ: 腕 c で fuzz 1T・4T 全部 bad 0、check_default 全部一致 (README の 10 節)。既定にした版でも cargo test・check_default・fuzz 1T・4T を通した (11 節)。
 - 戻すとき: `ENOMOTO_MIP_NODESEPCAP=0`。診断 `t` を既定に足すときは `ct` (`t` だけだと上限ありの前の形に診断を足したもの)。
 - 片付け: 腕 `u`・`a` は次の片付けで消す対象 (診断 `t` は残す)。
+
+## 2026-12-22: 木の中の行の外しを 1 つの物差しにまとめる (`ENOMOTO_MIP_ROWKEEP` を既定で入 (形 t、再スタートの持ち込み `3` を ROWKEEP の記録につなぐ形)、`=0`・`off` で前の形。利用者の承認・HEAD5 の依頼)
+
+- 中身: `src/mip/rowkeep.rs`。木の中で効いていないカットの行を外す 3 つの仕組み (年齢の上限 `remove_aged_cuts`、NODEROWS_ADAPT の取り出したときの片づけ
+  `node_cleanup_rows` の割合、TREEROWS の a `tr_make_room` の上限) を、行ごとの持ちの手間 H と戻しの損 B = p × c̄ の比べ (H ≥ B で外す) に置き換える。
+  外す時点は今の 3 か所のまま。手間は決定的な手間の単位で数える。部分 MIP では使わない。
+  - 形 t: 戻した行は、次の LP で張り付いた (基底の外) ときだけ「戻った」と数える。
+  - 再スタートの持ち込み (`NODEROWS_ADAPT` の `3`): ROWKEEP が年齢の時点・足す前に外した行も、外したときの年齢を記録する (`nra_rec_removed_age`)。
+  - `ENOMOTO_MIP_TREEROWS` は、付けていなければ ROWKEEP が入っているとき `bc` (a は ROWKEEP が置き換える)、`ENOMOTO_MIP_ROWKEEP=0` のとき前の `abc`。
+  - ROWKEEP では、NODEROWS_ADAPT の割合だけが使うプールの伸びの測り (`pool_gain_on`) と `u` の記帳を通らない。
+- 根拠: analysis/rowkeep_20261222/README.md。P58 (300 秒、再スタートのある 15 問はつなぐ形で測り直し) で 1T 種 1〜3: 解けた数 141 → 144、
+  (秒+10) の比 0.966、ノードの比 0.958。4T 種 1〜3: 153 → 154、0.991。neos-911970 は 1T の 3 種とも ROWKEEP だけが解く。
+- 損: mas74 は打ち切りの下界が 3 種とも下がる。physiciansched6-2 4T は 1.4〜1.9 倍遅い。neos5・mas76 1T も遅い種がある。
+- 確かめ: 3 件 (ROWKEEP・DET1T の F・G・CLAUSELEN=lt) を入れた形で、下の 2026-12-22 (3 件の確かめ) の節。
+- 戻すとき: `ENOMOTO_MIP_ROWKEEP=0` (TREEROWS も前の `abc` に戻る)。
+- 片付け: TREEROWS の a の本体と試作 `f`・`g`、NODEROWS_ADAPT の割合 (φ・`p`・`u`・NRA_SHARE・試作の文字) は次の片付けで消す対象 (README の「片付けられる古い仕組み」)。
