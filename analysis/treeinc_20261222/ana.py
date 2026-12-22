@@ -8,8 +8,10 @@ import glob, gzip, json, math, re, statistics, sys
 from pathlib import Path
 D = Path(__file__).resolve().parent
 sys.path.insert(0, str(D.parent / "gapsplit_20261221"))
-from parse import ROW  # noqa: E402
+# 表の行。LpIters は 1050k のような k・m つきもある (gapsplit の parse.ROW は数字だけ)
+ROW = re.compile(r"^ ?([A-Za-z]?)\s+(\d+)\s+(\d+)\s+(\d+)\s+([0-9.]+)%\s+(\S+)\s+(\S+)\s+(\S+)\s+(\d+)\s+(\d+)\s+(\d+)\s+([0-9.]+[km]?)\s+([0-9.]+)s\s*$")
 INC = re.compile(r"^MIP-INC ([0-9.]+) (\S+)")
+DFS = re.compile(r"^MIP: DFSBB: kind (\d+), W (\d+) .*plunges (\d+), ended by the work limit (\d+), ended at a leaf or by pruning (\d+)")
 NEW = re.compile(r"^MIP: new incumbent (\S+) at node (\d+) \(([0-9.]+)s\) \[(.*)\]")
 G = {x["problem"]: x for x in json.load(open(D.parent / "gapsplit_20261221" / "summ.json"))}
 
@@ -24,12 +26,21 @@ def ours(path, opt):
     except OSError: return o
     want = None
     for i, l in enumerate(lines):
+        m = DFS.match(l)
+        if m: o["dfsbb"] = {"plunges": int(m[3]), "cut": int(m[4]), "leaf": int(m[5])}
         m = INC.match(l)
         if m:
             t, v = float(m[1]), float(m[2])
             o["trace"].append((t, v))
             if o["find"] is None and opt is not None and (close(v, opt) or close(-v, opt)):
                 o["find"] = {"t": t}; want = i
+    news = [(float(m[1]), int(m[2]), float(m[3]), m[4]) for m in map(NEW.match, lines) if m]
+    if want is not None and news and o["find"]["t"] >= o["trace"][-1][0] - 1e-9 and len(o["trace"]) <= 2:
+        # 畳み込み (MIP_FOLD) などで途中の MIP-INC が出ない: 最後の (= 返した) 内部値を最初に持った new incumbent の行 (解き始めからの秒は近似 ~)
+        best = news[-1][0]
+        v, n, t, how = next(x for x in news if close(x[0], best))
+        o["find"] = {"t": t, "node": n, "how": how + " ~"}
+        return o
     if want is not None:
         for l in lines[want:want + 40]:
             m = NEW.match(l)
@@ -73,7 +84,7 @@ def main():
                 res = R.get((p, s, sv))
                 if res is None: continue
                 a = fn(D / "logs" / f"{p}_s{s}_{sv}.log.gz", opt)
-                e[sv] = {"status": res.get("status"), "time": res.get("time"), "nodes": res.get("nodes"), "find": a["find"], "trace": a["trace"][-40:]}
+                e[sv] = {"status": res.get("status"), "time": res.get("time"), "nodes": res.get("nodes"), "find": a["find"], "dfsbb": a.get("dfsbb"), "trace": a["trace"][-40:]}
             out.append(e)
     json.dump(out, open(D / "find.json", "w"))
     # 表: 問題ごとに種 1〜3 の (当方の時刻/ノード/手段 | HiGHS の時刻/ノード/手段)
