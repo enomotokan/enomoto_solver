@@ -27,28 +27,30 @@ def parse(err):
             d[f"root_{name}"] = [round(float(c) * rounds), round(float(h) * rounds)]
     ib = re.findall(r"(\d+) implied bounds kept", err) or re.findall(r"(\d+) implied bounds \(", err)
     d["implied"] = int(ib[0]) if ib else None
+    pre = re.findall(r"MIP: solving the root LP \(([\d.]+)s\)", err)
+    d["pre_secs"] = float(pre[0]) if pre else None
     vb = re.findall(r"VB_IMPL: (\d+) variable bounds", err)
     d["vb_impl"] = int(vb[0]) if vb else None
     return d
 
 
 rows = [json.loads(l) for l in open(RES)]
-ARMS = ["def", "np", "npvb", "fn", "fnvb"]
+ARMS = ["def", "np", "npvb", "fn", "fnvb", "pi", "pivb"]
 by = defaultdict(dict)
 for r in rows:
     lg = D / "logs" / "arm" / f"{r['problem']}_{r['arm']}_s{r['seed']}.log.gz"
     r["diag"] = parse(gzip.open(lg, "rt", errors="replace").read()) if lg.exists() else r["diag"]
     by[r["problem"]][(r["arm"], r["seed"])] = r
 
-print("| 問題 | 腕 | 種 | 状態 | 秒 | 節点 | 目的値 | 下界 | 根下界 | 根回数 | 含意 | VB_IMPL | 根 implbd 候補/採 |")
-print("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+print("| 問題 | 腕 | 種 | 状態 | 秒 | 節点 | 目的値 | 下界 | 根下界 | 根回数 | 含意 | VB_IMPL | 根 implbd 候補/採 | 前処理秒 |")
+print("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
 for p, dd in by.items():
     for a in ARMS:
-        for s in (1, 2):
+        for s in (1, 2, 3, 4):
             r = dd.get((a, s))
             if not r:
                 continue
             x, g = r["result"], r["diag"]
             ib = g.get("root_implbd")
             print(f"| {p} | {a} | {s} | {x['status']} | {x['time']:.1f} | {x['nodes']} | {x.get('objective')} | {x.get('bound'):.6g} | "
-                  f"{x.get('root_bound'):.6g} | {g.get('root_rounds')} | {g.get('implied')} | {g.get('vb_impl')} | {'%d/%d' % tuple(ib) if ib else '-'} |")
+                  f"{x.get('root_bound'):.6g} | {g.get('root_rounds')} | {g.get('implied')} | {g.get('vb_impl')} | {'%d/%d' % tuple(ib) if ib else '-'} | {g.get('pre_secs')} |")
