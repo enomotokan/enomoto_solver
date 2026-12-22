@@ -12,7 +12,9 @@ sys.path.insert(0, str(WT / "scripts"))
 sys.path.insert(0, str(D))
 import run_miplib_benchmark as rb  # noqa: E402
 import atexit, signal, socket
-CFGS = {"def_t1": {}, "f1t_t1": {"ENOMOTO_MIP_FJLCG1T": "1"}, "gp_t1": {"ENOMOTO_MIP_FJLCG1T": "gp"}}
+CFGS = {"def_t1": {}, "f1t_t1": {"ENOMOTO_MIP_FJLCG1T": "1"}, "gp_t1": {"ENOMOTO_MIP_FJLCG1T": "gp"}, "defnx_t1": {"ENOMOTO_MIP_PRBEXT": "0"}, "gpnx_t1": {"ENOMOTO_MIP_FJLCG1T": "gp", "ENOMOTO_MIP_PRBEXT": "0"}}
+# defnx・gpnx は def・gp に ENOMOTO_MIP_PRBEXT=0 を付けた腕 (907eee7c2 で PRBEXT が既定になり、ns1760995 で前処理が時間切れを越えて根に届かなくなったため、
+# gp の直し (README 14.5) の確かめは PRBEXT を切って測る。HEAD5 の依頼 2026-12-22)
 K = int(sys.argv[1])
 TL = float(sys.argv[2]) if len(sys.argv) > 2 else 600.0
 # 種 (既定 1)。種 2 以降は res_f1t_s{K}_seed{種}.jsonl に書く (種 1 の名前はそのまま)
