@@ -122,3 +122,28 @@
 `MIP: node diag` の `sep rounds` / ノード (段 1、種 1): tr12-30 757 / 12.7 万、kasai 466 / 6.6 万、sct2 231 / 3.0 万、csched008 290 / 4.3 万、
 seymour1 16 / 6028、pg 303 / 1.1 万 (加えたのは 0)。既定は待ち行列から取り出したノードのうち、深さ 10 の倍数か効いた割合 (指数移動平均) が 0.2 以上のときと、
 10 回に 1 回の試しだけ。1 回の潜りが最大 100 ノードなので、取り出すノードそのものが全体の 1.5% ほどしかない (o_ts でも sct2 は 380 ラウンド)。
+
+## 3. HiGHS 1.16.1 のソースで確かめたこと (v1.16.1 の `highs/mip/`)
+
+### 3.1 ノードの分離はいつするか
+- `HighsMipSolver.cpp` の `processNodes`: 待ち行列から取り出したノードを `installNode` → `evaluateNode` し、刈られなければ
+  `separateAndStoreBasis` で **条件なしに毎回** `HighsSeparation::separate(局所の定義域)` を呼ぶ (止めるのは `mip_allow_cut_separation_at_nodes` だけ)。
+  その後の潜り (`dive`) と兄弟への戻り (`backtrackPlunge`) の途中のノードでは分離しない。1 回の取り出しから潜る上限は 100 ノード
+  (`processNodes(..., 100, ...)`) で、当方 (`ENOMOTO_T_MIP_HGS_PLUNGE_NODES` 100) と同じ。
+- `HighsSeparation::separate`: LP の値が根の LP の値からの伸びの 1.01 倍を超えて伸びる間、ラウンドを続ける (回数の上限なし)。
+  カットが 0 本か、LP が最適でないか、分数の整数列がなければ止める。
+- 当方 (既定 `TREE_SEP`、`tree_sep_start`): 取り出したノードのうち、(1) 深さが `ENOMOTO_T_MIP_NODE_CUT_FREQ` (10) の倍数、
+  (2) 効いた割合の指数移動平均 `nca_ema` が `ENOMOTO_T_MIP_TREE_SEP_RATE` (0.2) 以上、(3) それ以外は `ENOMOTO_T_MIP_TREE_SEP_PROBE` (10) 回に 1 回の試し、
+  のときだけ分離する。加えて時間の予算 (分離の秒が経過の `_TIME_FRAC` 0.1 倍・ノードの LP の秒の `_LP_FRAC` 0.25 倍まで)、密なカットなら
+  深さの規則だけ、ラウンドは `ENOMOTO_T_MIP_TREE_SEP_ROUNDS` (5) まで (伸びの規則は 1.01 倍で HiGHS と同じ)。
+- 当方の条件の由来: 1ca64a4b89 (2026-10-20、`TREE_SEP` を既定に)。根拠は 40 問 + 16 問・**4T・60 秒**。一律に毎回分離する形
+  (`ENOMOTO_T_MIP_NODE_CUT_TIME_FRAC`=0.1) は neos5・neos-860300 が時間切れ、misc07 13.7 → 22.7 秒、mik-250 34.9 → 48.6 秒と遅くなったので
+  採らず、効いた割合で頻度を決める形にした (solver.rs の `node_cuts_due` の注)。長い証明の段を見た計測ではない。
+
+### 3.2 再スタートの回数の扱い
+- HiGHS は根の再スタート (`numRestartsRoot`、「x% inactive integer columns, restarting」) と木の中の再スタートを分けて数え、
+  木の中の判定 (`checkRestart`) の要る連続回数を `activeIntegerRatio² × (10 + 葉の数/1000) × 1.5^(木の中の再スタートの回数)` にする。
+  **回数の上限はない** (止めるのは `mip_allow_restart` だけ)。根の再スタートは `numRestarts == 0` のときの判定が主。
+- 当方は根と木の再スタートを同じ `params.restarts` で数え、上限 `ENOMOTO_T_MIP_MAX_RESTARTS` (4) で両方を止める。上限で止めたことは
+  ログに残らない (Fnaw: `maybe_restart` の先頭で抜ける)。木の中の要る連続回数は HiGHS と同じ形 (`r (10 + 0.0005 done) 1.5^restarts`) だが、
+  指数に根の再スタートの回数も入る。sct2 は最適解を持つ形では根で 4 回使い切り、木の中の判定に入らない。
