@@ -43,6 +43,10 @@ def parse(err):
             pd["arms"] = l.split(": ", 2)[-1] if l.count(": ") >= 2 else l
         elif l.startswith("MIP: PLUNGEDEEP by start depth"):
             pd["by_depth"] = l.split(":", 2)[2].strip()
+        elif l.startswith("MIP: PLUNGEDEEP phi by start depth"):
+            pd["phi_by_depth"] = l.split(":", 2)[2].strip()
+        elif l.startswith("MIP: PLUNGEDEEP phi:"):
+            pd["phi"] = l.split(": ", 2)[-1]
     inc = [(float(a), float(b)) for _, a, b in (l.split() for l in err.splitlines() if l.startswith("MIP-INC ") and len(l.split()) == 3)]
     return pd, inc
 
@@ -61,6 +65,10 @@ for item in PS:
                        ENOMOTO_MIP_TRACE_INC="1", ENOMOTO_MIP_LOG="1")
             if a != "def":
                 env["ENOMOTO_MIP_PLUNGEDEEP"] = a
+            # Φ の段 1: PD_TRACE があれば 1 回ごとの行を logs/ に書き (終わったら gz にする)
+            tr = D / "logs" / f"{p}_{a}_s{s}_t{TH}.trace"
+            if os.environ.get("PD_TRACE"):
+                env["ENOMOTO_MIP_PLUNGEDEEP_TRACE"] = str(tr)
             t0 = time.time()
             pr = subprocess.run([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(mps), "--time-limit", str(int(TL)), "--threads", str(TH)],
                                 cwd="/", env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -68,6 +76,10 @@ for item in PS:
             res = json.loads(js[-1]) if js else {"status": "crash", "returncode": pr.returncode, "err": pr.stderr[-400:]}
             res.pop("x", None); res.pop("trace", None)
             pd, inc = parse(pr.stderr)
+            if tr.exists():
+                with open(tr, "rb") as fi, gzip.open(str(tr) + ".gz", "wb") as fo:
+                    fo.write(fi.read())
+                tr.unlink()
             with gzip.open(D / "logs" / f"{p}_{a}_s{s}_t{TH}.err.gz", "wt") as f:
                 f.write(pr.stderr)
             rec = {"problem": p, "arm": a, "seed": s, "threads": TH, "tl": TL, "result": res, "pd": pd,
