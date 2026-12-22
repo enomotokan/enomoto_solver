@@ -97,6 +97,15 @@ ARMS["nestmin"] = {"ENOMOTO_MIP_SUBMIP_HIGHS": "-sc", "ENOMOTO_T_MIP_SUBMIP_RENS
 if len(sys.argv) > 2 and sys.argv[2] == "nestmin":
     seeds = [int(x) for x in sys.argv[3].split(",")] if len(sys.argv) > 3 else [1]
     JOBS = [(a, 1, s) for s in seeds for a in ("ours", "nestmin", "nestwide")]
+# nestdeep (HEAD5 の依頼、2026-12-22): nestmin では cmflsp50 が解けなかった (時間の枠も要る)。10teams の損と rout の得は外側の -sc から来る (FKBv) ので、
+# -sc を入れ子だけに限り (SUBMIP_HIGHS_DEEP=-c)、時間の枠を片方ずつ・両方広げる。n_fm は -sc なしで枠だけ広げたもの。VERBOSE は付けない。
+# python3 run.py 問題 nestdeep 種,... で d_f・d_m・d_fm・n_fm を 1T で同じ台に並べる
+_N = {"ENOMOTO_T_MIP_SUBMIP_RENS_NODES_MULT": "1"}; _F = {"ENOMOTO_T_MIP_SUBMIP_RENS_TIME_FRAC": "1"}; _M = {"ENOMOTO_T_MIP_SUBMIP_RENS_TIME_MAX": "1e9"}
+_DC = {"ENOMOTO_MIP_SUBMIP_HIGHS_DEEP": "-c"}
+ARMS["d_f"] = {**_DC, **_N, **_F}; ARMS["d_m"] = {**_DC, **_N, **_M}; ARMS["d_fm"] = {**_DC, **_N, **_F, **_M}; ARMS["n_fm"] = {**_N, **_F, **_M}
+if len(sys.argv) > 2 and sys.argv[2] == "nestdeep":
+    seeds = [int(x) for x in sys.argv[3].split(",")] if len(sys.argv) > 3 else [1]
+    JOBS = [(a, 1, s) for s in seeds for a in ("d_f", "d_m", "d_fm", "n_fm")]
 if len(sys.argv) > 2 and sys.argv[2] == "plunge":
     JOBS = [("plunge", 1, 1), ("plunge", 1, 2), ("plunge", 1, 3)]
 LOGS = D / os.environ.get("NOINC_LOGS", "logs"); LOGS.mkdir(parents=True, exist_ok=True)
