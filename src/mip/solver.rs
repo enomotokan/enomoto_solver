@@ -29707,7 +29707,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let fix_c = lcgbank_fix('c');
         // `w`・`t`: 守りの試作 (既定に含めない、33 節)
         let (fix_w, fix_t) = (lcgbank_fix('w'), lcgbank_fix('t'));
-        // `b`: 1 回の上限・外れで取り分を下げる・外れの後の貯えを捨てる (2026-12-20 に既定化)。中身は試作 `ENOMOTO_MIP_LCGBANK_FIXB` の文字で選ぶ
+        // `b`: 1 回の上限・外れで取り分を下げる・外れの後の貯えを捨てる (2026-12-20 に既定化、2026-12-22 に既定から外した)。中身は試作 `ENOMOTO_MIP_LCGBANK_FIXB` の文字で選ぶ
         let (fix_bw, fix_br, fix_bd) = (super::hybrid::lcgbank_fixb('w'), super::hybrid::lcgbank_fixb('r'), super::hybrid::lcgbank_fixb('d'));
         // `LCGBANK` の `e` (試作、35 節): 成果で配る
         let eff = lcgbank('e');

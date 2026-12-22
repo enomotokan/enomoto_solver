@@ -83,3 +83,13 @@ d は ac とほぼ同じ道を通るので、中身が少ない `ac` (b を外�
   - refbad は fuzz_tiny の種 134 と fuzz_tiny2 の種 1103 の 1 件ずつ (HiGHS が実行不能と答え、当方の解は元の問題で成り立つ。前の確かめ
     (analysis/roottime_20261221 の fuzz_px) でも同じ 2 本に 1 件ずつ出ている既知のもの)。
 - 既定の変更は利用者の返事待ち。
+
+## 既定の変更 (2026-12-22、利用者の判断・HEAD5 の依頼)
+
+- `ENOMOTO_MIP_LCGBANK_FIX` の既定を `abc` から `ac` にした (`src/mip/hybrid.rs`)。`=abc` で前の形。
+- 片付けの対象: `b` の中身を選ぶ試作 `ENOMOTO_MIP_LCGBANK_FIXB` (`w`・`r`・`d`) と `b` そのもの (`lcgbank_fix('b')` の道) は既定の道で効かなくなった。
+  次の片付けで消す (消す前に `=abc` での比べが要るかを HEAD5 に聞く)。
+- 既定の版の確かめ (既定を `ac` にした版、HwBw):
+  - check_default (`check_default_newdef.out`): 全部一致。基準は変わらない (この組の問題では LCG の貯えの道が効かない)。
+  - fuzz 1T・4T (`analysis/rowsymh_20261210/fuzz_def.sh`、30 本): 全部 bad 0。REFBAD は既知の fuzz_tiny の種 134 だけ。
+  - cargo test は push_checked で通した。
