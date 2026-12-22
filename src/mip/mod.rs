@@ -546,6 +546,58 @@ pub(crate) fn gr_restart_ff_for(p: &MipProblem) -> bool {
 }
 
 /// 再スタート前の暫定解を参照解として残すか ([`gr_restart_for`] の (1)。全体で使う試作 `ENOMOTO_MIP_RESTART_REF` は 2026-11-18 に削除)
+/// 試作 `ENOMOTO_MIP_RSTINC` (既定は切、analysis/restartinc_20261222): 再スタートの後の求解で、前の暫定解が前処理の後の問題で実行不能に
+/// なったとき (前処理の双対の簡約で使っている列が境界に固定されるなど)、その点から FJ で直し、目的値が前の暫定解以下なら開始解にする。
+/// 今は捨てていて、再スタートの後の求解は暫定解なしで進む (打ち切り値は渡るので枝刈りは同じ。暫定解のあるなしで決まる解探しが変わる)。`0` で切
+pub(crate) fn rstinc_on() -> bool {
+    env_str!("ENOMOTO_MIP_RSTINC").is_some_and(|v| v != "0")
+}
+
+/// 診断 `ENOMOTO_MIP_RSTINC_DIAG` (analysis/restartinc_20261222): 再スタート前の暫定解 `x` (前処理の後の空間に写したもの) が前処理の
+/// 後の問題 `q` のどこで外れたかを出す。境界の外の列 (固定された列とそれ以外)・整数でない整数列・外れた行の数と、最大の外れ、
+/// 目的値と打ち切り値
+pub(crate) fn rstinc_diag(q: &MipProblem, x: &[f64], cutoff: f64, at: &str) {
+    let tol = 1e-6;
+    let (mut nb_fixed, mut nb_free, mut nint, mut nrow) = (0usize, 0usize, 0usize, 0usize);
+    let (mut mb, mut mr) = (0.0f64, 0.0f64);
+    let mut ex: Vec<String> = Vec::new();
+    for j in 0..q.n {
+        let v = x[j];
+        let d = (q.col_lo[j] - v).max(v - q.col_up[j]);
+        if d > tol + 1e-9 * q.col_lo[j].abs().max(q.col_up[j].abs()).min(1e30) {
+            if q.col_lo[j] == q.col_up[j] {
+                nb_fixed += 1;
+            } else {
+                nb_free += 1;
+            }
+            mb = mb.max(d);
+            if ex.len() < 5 {
+                ex.push(format!("col {j} x {v:.6} in [{:.6}, {:.6}] int {}", q.col_lo[j], q.col_up[j], q.is_int[j]));
+            }
+        }
+        if q.is_int[j] && (v - v.round()).abs() > tol {
+            nint += 1;
+        }
+    }
+    for i in 0..q.m {
+        let act: f64 = q.rows[i].iter().map(|&(j, a)| a * x[j]).sum();
+        let d = (q.row_lo[i] - act).max(act - q.row_up[i]);
+        if d > tol + 1e-9 * q.row_lo[i].abs().max(q.row_up[i].abs()).min(1e30) {
+            nrow += 1;
+            mr = mr.max(d);
+            if ex.len() < 8 {
+                ex.push(format!("row {i} act {act:.6} in [{:.6}, {:.6}] len {}", q.row_lo[i], q.row_up[i], q.rows[i].len()));
+            }
+        }
+    }
+    eprintln!(
+        "MIP: RSTINC_DIAG {at}: objective {:.10e} cutoff {cutoff:.10e}; out of bounds: fixed columns {nb_fixed}, other columns {nb_free} (max {mb:.3e}); non-integral {nint}; violated rows {nrow} of {} (max {mr:.3e}); {}",
+        q.objective(x),
+        q.m,
+        ex.join("; ")
+    );
+}
+
 pub(crate) fn restart_ref_for(p: &MipProblem) -> bool {
     gr_restart_for(p)
 }
@@ -4437,6 +4489,25 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 let fixed = if env_str!("ENOMOTO_MIP_TPRE_NOREPAIR").is_some() { None } else { fj::fj2_search_from(prob, &prob.col_lo, &prob.col_up, Some(&xr), safety, 0x7E1E_5EED, None).filter(|y| prob.is_feasible(y, 1e-6)) };
                 eprintln!("MIP: TPRE: the start solution is not feasible in the presolved problem; FJ from it in the presolved problem {}", match &fixed { Some(y) => format!("found {:.10e}", prob.objective(y)), None => "found nothing".into() });
                 fixed.unwrap_or(xr)
+            } else if params.restarts > 0 && !params.submip && rstinc_on() && !prob.is_feasible(&xr, 1e-6) {
+                // 試作 `ENOMOTO_MIP_RSTINC` ([`rstinc_on`]): 再スタートの後の求解で、前の暫定解が前処理の後の問題で外れたら (前処理の双対の
+                // 簡約が使っている列を境界に固定するなど)、TPRE と同じくその点から前処理後の問題で FJ を 1 回回して直す。目的値が前の暫定解の
+                // 値 (この空間の目的値) 以下の点だけを開始解にする (悪い点は持ち込まない)。直せなければ今までどおり捨てる
+                let z0 = prob.objective(&xr);
+                let safety = if params.time_limit.is_finite() { 0.05 * params.time_limit } else { 10.0 };
+                let t = std::time::Instant::now();
+                let fixed = fj::fj2_search_from(prob, &prob.col_lo, &prob.col_up, Some(&xr), safety, 0x7E1E_5EED, None).filter(|y| prob.is_feasible(y, 1e-6));
+                let ok = fixed.as_ref().is_some_and(|y| prob.objective(y) <= z0 + 1e-9 * z0.abs().max(1.0));
+                if params.verbose {
+                    eprintln!(
+                        "MIP: RSTINC: the start solution from before restart {} is not feasible in the presolved problem; FJ from it {} ({:.3}s): {}",
+                        params.restarts,
+                        match &fixed { Some(y) => format!("found {:.10e} (start {z0:.10e})", prob.objective(y)), None => "found nothing".into() },
+                        t.elapsed().as_secs_f64(),
+                        if ok { "used as the start solution" } else { "dropped" }
+                    );
+                }
+                if ok { fixed.unwrap() } else { xr }
             } else {
                 xr
             };
@@ -4448,6 +4519,10 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 // `ENOMOTO_MIP_RESTART_REF` (試作、既定では使わない): 再スタート前の暫定解が再スタート後の問題で実行不能
                 // (打ち切り値による固定で外れる) なら、暫定解にはせず RINS の参照解として渡す
                 let as_ref = params.restarts > 0 && restart_ref_for(p);
+                // 診断 `ENOMOTO_MIP_RSTINC_DIAG` (analysis/restartinc_20261222): 前処理の後の問題のどこで外れたか (境界・整数性・行) を出す
+                if env_str!("ENOMOTO_MIP_RSTINC_DIAG").is_some() {
+                    rstinc_diag(prob, &xr, params.cutoff, "presolved");
+                }
                 if as_ref {
                     solver::REF_SOL.with(|s| *s.borrow_mut() = Some(xr));
                 }
@@ -15053,6 +15128,45 @@ pub(crate) fn prbext_on() -> bool {
 thread_local! {
     /// [`prbext_on`]: [`enumerate_rows`] で最後に得が出た時点の手間 ([`ENUM_PCAP`] の物差し)。列の探りの上限に引き継ぐ
     pub(super) static ENUM_LAST_GAIN_PW: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+    /// [`prbext2`] の `a`: この探り (`ProbeCap` の数えの始め) の時計の始め ([`prbext_clock`] の秒)。[`enumerate_rows`] の延長の見込みに使う
+    pub(super) static ENUM_EXT_T0: std::cell::Cell<f64> = const { std::cell::Cell::new(f64::NAN) };
+}
+
+/// 試作 `ENOMOTO_MIP_PRBEXT2` (既定は切、analysis/det1tfg_20261222 の 9.3 節、親 HEAD5 の判断で A+B): PRBEXT の延長の歯止め。文字で選ぶ。`1` は全部
+/// - `a`: 延長 (上限を 2 × 最後に得が出た時点の手間まで延ばすこと) は、その 2 倍の所までに要る秒の見込み (この探りのここまでの秒 ÷ 手間の速さ) が、
+///   前処理の期限までの残りの秒に収まるときだけにする。収まらなければ基準の上限で止める。1 スレッドの手間の時計 ([`solver::det1t_left`]) が
+///   あればそれで数える (決定的)。新しい割合・閾値はない (ns1760995 1T は PRBEXT で前処理が 556 秒・時間の上限を越えた)
+/// - `b`: 1 行・1 列の平均の手間が上限の 1/16 を越える重い問題では、上限を 16 行・16 列ごとでなく毎回見る (1/16 は今の 16 ごとの判定から来る数。
+///   ns1760995 は 1 行 3e8 で、16 行ごとの判定の間に上限の 5 倍を越えた)
+/// - `w`: `a` の見込みを、1 スレッドでも手間の時計でなく壁時計で数える ([`prbext_clock`])
+pub(crate) fn prbext2(c: char) -> bool {
+    env_def!("ENOMOTO_MIP_PRBEXT2", "").is_some_and(|v| v.contains(c) || v.contains('1'))
+}
+
+/// [`prbext2`] の時計: (今の秒, 前処理の期限までの残りの秒)。1 スレッドの手間の時計なら手間の秒、そうでなければ壁時計。
+/// `w` ([`prbext2`]) なら 1 スレッドでも壁時計 (手間の秒は問題によって壁時計よりずっと遅く進む: ns1760995 1T の P の pass 1 は壁時計 473 秒に
+/// 手間 128 秒で、手間の時計では残りが多く見えて延長が止まらなかった。README 9.3 節)
+pub(crate) fn prbext_clock() -> (f64, Option<f64>) {
+    if !prbext2('w') {
+        if let Some(left) = solver::det1t_left() {
+            return (crate::ticks::total() * 1e-9, Some(left));
+        }
+    }
+    static T0: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let now = std::time::Instant::now();
+    let t = now.duration_since(*T0.get_or_init(|| now)).as_secs_f64();
+    (t, presolve_deadline().map(|dl| dl.saturating_duration_since(now).as_secs_f64()))
+}
+
+/// [`prbext2`] の `a`: 始め (時計 `t0`・手間 0) から今の手間 `pw` までの速さで、延長の先 `target` まで回る秒の見込みが残りに収まるか
+pub(crate) fn prbext_room(t0: f64, pw: f64, target: f64) -> bool {
+    if !prbext2('a') || !t0.is_finite() || target <= pw {
+        return true;
+    }
+    let (now, left) = prbext_clock();
+    let Some(left) = left else { return true };
+    let rate = (now - t0).max(0.0) / pw.max(1.0);
+    (target - pw) * rate <= left
 }
 
 /// [`ENUM_PCAP`] の物差しでの今の手間
@@ -15440,6 +15554,8 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
     }
     let mut out: Vec<(usize, bool, f64)> = Vec::new();
     let (mut fails, mut done, mut nsol) = (0usize, 0usize, 0usize);
+    // `ENOMOTO_MIP_PRBEXT2` の `b`: 行を選んだ後 (最初の行の前) の手間
+    let mut enum_pw_row0 = 0.0f64;
     for (i, _) in &keep {
         if done % 16 == 0 && presolve_stop() {
             break;
@@ -15456,13 +15572,33 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
             break;
         }
         if let Some(pc) = pcap.as_ref() {
+            // 診断 `ENOMOTO_MIP_PRBCMP_CAPDBG` (analysis/det1tfg_20261222 の 9.2 節): 列挙の 16 行ごとの手間・得・最後に得が出た時点の手間
+            if done % 16 == 0 && env_str!("ENOMOTO_MIP_PRBCMP_CAPDBG").is_some() {
+                eprintln!(
+                    "MIP: PRBCMP enumdbg rows {done} of {} pw {:.3e} cap {:.3e} lg {:.3e} gain {gain_k} out {}",
+                    keep.len(),
+                    enum_pcap_pw(pc, dom, sel_work),
+                    pc.2,
+                    ENUM_LAST_GAIN_PW.with(|c| c.get()),
+                    out.len()
+                );
+            }
             // `ENOMOTO_MIP_PRBEXT` ([`prbext_on`]): 上限を max(上限, 2 × 最後に得が出た時点の手間) にする
             let over = if prbext_on() {
-                enum_pcap_pw(pc, dom, sel_work) > pc.2.max(2.0 * ENUM_LAST_GAIN_PW.with(|c| c.get()))
+                let pw = enum_pcap_pw(pc, dom, sel_work);
+                let ext = 2.0 * ENUM_LAST_GAIN_PW.with(|c| c.get());
+                // `ENOMOTO_MIP_PRBEXT2` の `a` ([`prbext2`]): 延長の先までの見込みの秒が残りに収まらなければ延ばさない
+                let ext = if ext > pc.2 && pw > pc.2 && !prbext_room(ENUM_EXT_T0.with(|c| c.get()), pw, ext) { pc.2 } else { ext };
+                pw > pc.2.max(ext)
             } else {
                 enum_pcap_over(pc, dom, sel_work)
             };
-            if done > 0 && done % 16 == 0 && over {
+            // `b` ([`prbext2`]): 1 行の平均の手間 (行を選んだ後から) が上限の 1/16 を越えるなら、16 行ごとでなく毎行見る
+            if done == 0 {
+                enum_pw_row0 = enum_pcap_pw(pc, dom, sel_work);
+            }
+            let heavy = prbext2('b') && done > 0 && 16.0 * (enum_pcap_pw(pc, dom, sel_work) - enum_pw_row0) / done as f64 > pc.2;
+            if done > 0 && (done % 16 == 0 || heavy) && over {
                 if env_str!("ENOMOTO_MIP_LOG").is_some() {
                     eprintln!("MIP: PRBENUM b: stopped the enumeration at the probing work cap after {done} of {} rows: gain {gain_k}", keep.len());
                 }
