@@ -8091,8 +8091,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let nfrac = (0..n).filter(|&j| vars.is_int[j] && (vars.x[j] - vars.x[j].round()).abs() > 1e-6).count();
         let pd_out = |pd: &[u64; 10], pg: &[u64; 2], m: usize| {
             eprintln!(
-                "GAP4 PATHDIAG: light {} submip {} frac {} rows {m} starts {} orientations {} attempts {} success {} stop_nocol {} stop_norow {} stop_len {} nocol_nocont {} cont_off_bound {} of {} raw {} finished {}",
-                u8::from(PATHDIAG_LIGHT.with(|c| c.get())), u8::from(submip), nfrac, pd[0], pd[1], pd[2], pd[3], pd[4], pd[5], pd[6], pd[7], pd[8], pd[9], pg[0], pg[1]
+                "GAP4 PATHDIAG: light {} submip {} var {} frac {} rows {m} starts {} orientations {} attempts {} success {} stop_nocol {} stop_norow {} stop_len {} nocol_nocont {} cont_off_bound {} of {} raw {} finished {}",
+                u8::from(PATHDIAG_LIGHT.with(|c| c.get())), u8::from(submip), PATHDIAG_VAR.with(|c| c.get()), nfrac, pd[0], pd[1], pd[2], pd[3], pd[4], pd[5], pd[6], pd[7], pd[8], pd[9], pg[0], pg[1]
             );
         };
         // `ENOMOTO_MIP_SCIPAGG`: 始点の行を点数の高い順に試す (SCIP と同じ。同点は行の番号の小さい方)
@@ -9677,6 +9677,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 up[j] = (up[j] + FEASTOL).floor();
             }
         }
+        if !light && !self.params.submip && self.snap.is_none() && env_str!("ENOMOTO_MIP_PATHVAR").is_some() {
+            PATHDIAG_ROOT_GB.with(|c| *c.borrow_mut() = Some((lo[..n].to_vec(), up[..n].to_vec())));
+        }
         // 試作 `ENOMOTO_MIP_SEP_ROUND_IMPLINT=1` (既定では使わない。analysis/slowm_20261119 の 7.1 節): 分離器に渡す大域の境界も、暗黙の整数列だけ
         // 同じく丸めたものにする。正しさに要るのは `finish_cut` の係数の締めだけで、それは `ENOMOTO_MIP_TIGHTEN_INTBOUND` (既定) が受け持つ
         // (ゼロ半分は整数でない境界の列を自分で外す。ほかはどんな正しい境界でも妥当)。丸めはカットを変えるだけで、P で約 2% 遅かった
@@ -10511,6 +10514,42 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if !lasso_rep && !old_only && alloc_run(sepprof::SRC_PATHH) && self.sep_src_on(sepprof::SRC_PATHH, light) {
                 self.path_aggregation_highs(&vars, lp_rows, &mut cands, &mut push);
+                // 診断 `ENOMOTO_MIP_PATHVAR` (analysis/nodesep_20261222 の 5 節、既定では回さない): ノードの分離で、同じ点に対して経路の集約を
+                // 条件を 1 つずつ変えて回し直し、作れた段の数を `GAP4 PATHDIAG` の行 (`var` 1〜4) に出す。候補は捨てる (乱数は進む)。
+                // 1 = LP の元の行だけ (カットの行を集約に使わない)、2 = 可変上下界を使わない、3 = 根の最後の分離のときの大域の上下界、4 = 今のノードの上下界、
+                // 5 = すき間のある行を使わない
+                if light && !self.params.submip && env_str!("ENOMOTO_MIP_PATHVAR").is_some() {
+                    let mut tmp = Vec::new();
+                    PATHDIAG_VAR.with(|c| c.set(1));
+                    self.path_aggregation_highs(&vars, &lp_rows[..p.m.min(lp_rows.len())], &mut tmp, &mut push);
+                    tmp.clear();
+                    PATHDIAG_VAR.with(|c| c.set(2));
+                    let v2 = CutVars { vb: None, ..vars };
+                    self.path_aggregation_highs(&v2, lp_rows, &mut tmp, &mut push);
+                    tmp.clear();
+                    if let Some((rl, ru)) = PATHDIAG_ROOT_GB.with(|c| c.borrow().clone()) {
+                        let (mut lo3, mut up3) = (lo.clone(), up.clone());
+                        lo3[..n].copy_from_slice(&rl);
+                        up3[..n].copy_from_slice(&ru);
+                        PATHDIAG_VAR.with(|c| c.set(3));
+                        let v3 = CutVars { lo: &lo3, up: &up3, ..vars };
+                        self.path_aggregation_highs(&v3, lp_rows, &mut tmp, &mut push);
+                        tmp.clear();
+                    }
+                    let (mut lo4, mut up4) = (lo.clone(), up.clone());
+                    for j in 0..n {
+                        lo4[j] = if is_int[j] { (self.dom.lo[j] - FEASTOL).ceil() } else { self.dom.lo[j] };
+                        up4[j] = if is_int[j] { (self.dom.up[j] + FEASTOL).floor() } else { self.dom.up[j] };
+                    }
+                    PATHDIAG_VAR.with(|c| c.set(4));
+                    let v4 = CutVars { lo: &lo4, up: &up4, ..vars };
+                    self.path_aggregation_highs(&v4, lp_rows, &mut tmp, &mut push);
+                    tmp.clear();
+                    // 5 = すき間のある行を経路に使わない (`ENOMOTO_MIP_PATHH_SLACK=0` と同じ、HiGHS と同じ)
+                    PATHDIAG_VAR.with(|c| c.set(5));
+                    self.path_aggregation_highs(&vars, lp_rows, &mut tmp, &mut push);
+                    PATHDIAG_VAR.with(|c| c.set(0));
+                }
             }
             tag(&mut cands[nsrc0..], sepprof::SRC_PATHH);
             nsrc0 = cands.len();
@@ -11823,7 +11862,9 @@ fn pathh_row_types(vars: &CutVars, lp_rows: &[Vec<(usize, f64)>], n: usize) -> (
         let us = if u.is_finite() { u - r } else { f64::INFINITY };
         // `ENOMOTO_MIP_PATHH_SLACK` ([`pathh_slack`]、2026-11-27 から既定): すき間のある行も、近い側の不等式として経路に使う (SCIP の sepa_aggregation と同じく、
         // すき間は cMIR の中で連続変数として扱う)。`=0` では使わない (型 0)
-        rtype[i] = if ls > feastol && us > feastol && !(pathh_slack() && (ls.is_finite() || us.is_finite())) {
+        // 診断 `ENOMOTO_MIP_PATHVAR` の 5: すき間のある行を使わない (HiGHS と同じ) 回し直し
+        let use_slack = pathh_slack() && PATHDIAG_VAR.with(|c| c.get()) != 5;
+        rtype[i] = if ls > feastol && us > feastol && !(use_slack && (ls.is_finite() || us.is_finite())) {
             0
         } else if ls < us {
             -1
@@ -11991,6 +12032,9 @@ pub(super) const PATH_AGG_MAX_ROW_LEN: usize = 500;
 thread_local! {
     /// 診断 `ENOMOTO_MIP_GAP4_PATHDIAG`: 今の分離がノードの軽い分離か ([`Solver::separate`] の `light`)
     static PATHDIAG_LIGHT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// 診断 `ENOMOTO_MIP_PATHVAR`: 回し直しの条件 (0 = 普通)、根の最後の分離のときの大域の上下界 (構造変数)
+    static PATHDIAG_VAR: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+    static PATHDIAG_ROOT_GB: std::cell::RefCell<Option<(Vec<f64>, Vec<f64>)>> = const { std::cell::RefCell::new(None) };
 }
 
 fn finish_cut(
