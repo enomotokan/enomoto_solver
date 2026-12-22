@@ -26,6 +26,31 @@ pub(super) fn cutstop_percut_on() -> bool {
     env_str!("ENOMOTO_MIP_CUTSTOP_PERCUT").is_some_and(|v| v != "0")
 }
 
+/// 試作 `ENOMOTO_MIP_CUTSEL_ADAPT` (既定は切、analysis/rootbound_20261222 の 7 節、HEAD5 の「HiGHS と同じ形」): 外側の求解の根のカットの
+/// ループで、既定の選び方 ([`select_cuts_hybrid_anchor`]) の質の足切り「最良の `ENOMOTO_T_CUTSEL_MIN_REL` (0.5) 倍」を、HiGHS の
+/// `HighsCutPool::separate` と同じ適応の足切りに替える。点数は既定のまま ([`cut_score`])。足切り = 係数 × これまでの最良 (ラウンドを
+/// またいで覚える)。係数の初めは 0.9。越えた候補が候補の 1/20 以下なら上位半分まで採り、係数をその最下位の点数 ÷ 最良に下げる。全部が
+/// 越えたら、係数を最下位の点数 ÷ 最良に下げる (HiGHS の 5%・半分・0.9 をそのまま写す)。本数の上限・平行度は既定のまま
+pub(super) fn cutsel_adapt_on() -> bool {
+    env_str!("ENOMOTO_MIP_CUTSEL_ADAPT").is_some_and(|v| v != "0" && v != "off")
+}
+
+thread_local! {
+    /// `ENOMOTO_MIP_CUTSEL_ADAPT`: 外側の根のカットのループの中か (この間だけ適応の足切りを使う)・これまでの最良の点数・係数
+    static CSA_ON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static CSA_BEST: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+    static CSA_FACTOR: std::cell::Cell<f64> = const { std::cell::Cell::new(0.9) };
+}
+
+/// `ENOMOTO_MIP_CUTSEL_ADAPT`: ループを抜けるときに適応の足切りを切る
+struct CsaGuard;
+impl Drop for CsaGuard {
+    fn drop(&mut self) {
+        CSA_ON.with(|c| c.set(false));
+    }
+}
+
+
 /// 試作 `ENOMOTO_MIP_ZH_ADAPT` (既定は切): zero-half を成果 ÷ 手間で回すかどうか決める ([`Solver::zh_adapt_keep`])
 pub(super) fn zh_adapt_on() -> bool {
     env_str!("ENOMOTO_MIP_ZH_ADAPT").is_some_and(|v| v != "0")
@@ -2534,6 +2559,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 診断 `ENOMOTO_MIP_CUTSTOP_LOG` (振る舞いは変えない、analysis/disj_20261119.md): ループを抜けた理由 (break の直前で入れる)
         #[allow(unused_assignments)]
         let mut cutstop: &'static str = "none";
+        // 試作 `ENOMOTO_MIP_CUTSEL_ADAPT` ([`cutsel_adapt_on`]): 外側の求解の根のループの間だけ使う。最初の根 (再スタートの前) の 1 回目のループで覚えを初めに戻す
+        let _csa_guard = (cutsel_adapt_on() && !self.params.submip && !super::solver::in_submip_thread()).then(|| {
+            if self.params.restarts == 0 && !CLIQUE_FB_SECOND.with(|c| c.get()) {
+                CSA_BEST.with(|c| c.set(0.0));
+                CSA_FACTOR.with(|c| c.set(0.9));
+            }
+            CSA_ON.with(|c| c.set(true));
+            CsaGuard
+        });
         // 試作 `ENOMOTO_MIP_CUTMARG` の記録 (前の回りの始めの (下界, 手間, 暫定解) と、それまでの (得の合計, 手間の合計))
         let mut cutmarg = CutMarg::default();
         // 整数値に固定された連続列を整数列と扱って目的値が整数刻みか (`ENOMOTO_MIP_CUT_INTOBJ_STALL` の判定に使う)
@@ -12867,6 +12901,30 @@ fn select_cuts_hybrid_anchor(cands: Vec<Candidate>, max_cuts: usize, p: &MipProb
     // h80x6320d 7202 -> 3378)。40 問 2 回: sgeomean 27.84 -> 26.72、28.10 -> 26.81 (misc07 36 -> 11 秒、mik-250 33 -> 25 秒)。
     // 0.3 は 27.13。0 なら以前と同じ (上限 50 本まで全部)
     let min_score = min_rel * best_score;
+    // 試作 `ENOMOTO_MIP_CUTSEL_ADAPT` ([`cutsel_adapt_on`]): HiGHS と同じ適応の足切り (点数は既定のまま)
+    let min_score = if CSA_ON.with(|c| c.get()) && anchor.is_none() {
+        let best = CSA_BEST.with(|c| c.get()).max(scored[0].0);
+        CSA_BEST.with(|c| c.set(best));
+        let f = CSA_FACTOR.with(|c| c.get());
+        let n = scored.len();
+        let num = scored.partition_point(|s| s.0 >= f * best);
+        let ms = if num <= n / 20 {
+            let k = (n / 2).max(1);
+            CSA_FACTOR.with(|c| c.set(scored[k - 1].0 / best));
+            scored[k - 1].0
+        } else {
+            if num > n - 1 {
+                CSA_FACTOR.with(|c| c.set(scored[n - 1].0 / best));
+            }
+            f * best
+        };
+        if env_str!("ENOMOTO_MIP_DEBUG_CUTSEL").is_some() {
+            eprintln!("CUTSEL_ADAPT: {n} cands, best {best:.4e}, factor {f:.4} -> {:.4}, passing {num}, min score {ms:.4e}", CSA_FACTOR.with(|c| c.get()));
+        }
+        ms
+    } else {
+        min_score
+    };
     // `ENOMOTO_T_CUTSEL_FILL_FRAC` = f (> 0): 相対閾値で採ったカットが max_cuts·f 本未満なら、閾値を下げて
     // (候補の上位半分まで) max_cuts·f 本になるまで足す (HiGHS の `HighsCutPool::separate` の「少なすぎれば上位半分」)。
     // p0201 は候補 130-480 本から 1-4 本しか採らず、25 ラウンドかけても根の下界が伸び切らなかった
