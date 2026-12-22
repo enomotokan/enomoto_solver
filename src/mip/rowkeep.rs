@@ -54,6 +54,7 @@ pub(crate) fn diag() -> bool {
 /// 次の LP で緩んでいれば「戻らず」に数える (HEAD5 の指摘 2026-12-22: 破られただけでは効いた割合の倍ほどに数える)
 /// `q` = 待ち行列のノードが保存した基底で効いている行 (`queue.is_protected`) は外さない (外してもそのノードへ移るときに d2b で足し直される。
 /// mas76 では戻りの半分がこの足し直しだった)
+/// `l` = 診断 (道筋は変えない): 外れている行が LP の解で破られていた観測の回と手間を数え、戻して張り付いたかで分けて出す (損の項の机上の数え)
 /// `t` は既定の形 (`=1` でも入る。HEAD5 の依頼 2026-12-22)。`o` を付けると t を切り、破られた・また加わったときに「戻った」と数える前の形になる
 pub(crate) fn has(c: char) -> bool {
     on() && env_str!("ENOMOTO_MIP_ROWKEEP").is_some_and(|v| if c == 't' { !v.contains('o') } else { v.contains(c) })
@@ -64,6 +65,43 @@ pub(crate) fn has(c: char) -> bool {
 pub(crate) fn trace() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_ROWKEEP_TRACE").is_some_and(|v| v != "0" && v != "off"))
+}
+
+/// 診断 `ENOMOTO_MIP_ROWKEEP_TIME=1` (道筋は変えない。HEAD5 の依頼 2026-12-22: 毎ノードの数えの手間が全体の何割か): `rk_*` の数えにかかった
+/// 時間を関数ごとに測り、終わりに `MIP: ROWKEEP time` の行を出す (スレッドごと)
+pub(crate) fn time_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_ROWKEEP_TIME").is_some_and(|v| v != "0" && v != "off"))
+}
+
+/// [`time_on`] の段: 観測 (H を積む)・外す・プールの確かめ・また加わった・刈られた LP・番号の付け替え・ラウンドと木の観測・取り出したときの片づけ
+const TM_NAMES: [&str; 8] = ["observe", "remove", "check", "readd", "pruned", "rekey", "round/tree", "cleanup"];
+
+thread_local! {
+    /// [`time_on`] の段ごとの [秒, 回]
+    static TM: std::cell::Cell<[[f64; 2]; 8]> = const { std::cell::Cell::new([[0.0; 2]; 8]) };
+}
+
+/// [`time_on`] の測り: 落ちるときに段 `.0` に経った時間を足す
+pub(crate) struct TmGuard(usize, Option<std::time::Instant>);
+
+impl Drop for TmGuard {
+    fn drop(&mut self) {
+        if let Some(t) = self.1 {
+            let k = self.0;
+            TM.with(|c| {
+                let mut a = c.get();
+                a[k][0] += t.elapsed().as_secs_f64();
+                a[k][1] += 1.0;
+                c.set(a);
+            });
+        }
+    }
+}
+
+/// [`time_on`] のとき段 `k` の測りを始める
+pub(crate) fn tm(k: usize) -> TmGuard {
+    TmGuard(k, if time_on() { Some(std::time::Instant::now()) } else { None })
 }
 
 /// 診断の表の段の数: 外した時点の H / B (1〜2、2〜4、4〜8、8 以上) と、外した時点のノードの数 (log2 の段)
@@ -94,6 +132,10 @@ pub(crate) struct RowKeep {
     eff: [u64; 3],
     /// 戻して次の LP が刈られた (目的の上限・実行不能) 行: [見た, そのうち証明に使われた (双対値・Farkas の重みが 0 でない)]
     effp: [u64; 2],
+    /// 診断 `l` (損の項の机上の数え、HEAD5 の依頼 2026-12-22): 外れている行 (鍵) → (LP の解で破られていた観測の回, その観測までの手間の和)
+    lossacc: HashMap<u64, (u32, f64)>,
+    /// [戻して張り付いた行の数, その破られていた観測の回の和, 手間の和, 張り付かなかった行の数, その回の和, 手間の和]
+    loss: [f64; 6],
     /// LP の行がノードの分離の行数の上限 (元の行 + max(2 × 元の行, 500)) 以上だった観測の回
     capped: u64,
     /// プールの鍵 → 戻った回数
@@ -194,24 +236,28 @@ impl<L: MipLp> Solver<'_, L> {
 
     /// 取り出したときの片づけ ([`Solver::node_cleanup_rows`]) 用: カットの位置 `k` の行を外す候補にするか
     pub(super) fn rk_cleanup_due(&self, k: usize, pbar: f64, cbar: f64, local: &HashSet<u64>) -> bool {
+        let _tm = tm(7);
         let id = self.cut_ids[k];
         !self.rk_exempt(id, local) && self.rk_due(self.p.m + k, id, pbar, cbar)
     }
 
     /// 片づけ用の準備: (p̄, c̄, 局所カットの番号)
     pub(super) fn rk_prep(&self) -> (f64, f64, HashSet<u64>) {
+        let _tm = tm(7);
         let (p, c) = self.rk_thresholds();
         (p, c, self.local_cut_ids.iter().copied().collect())
     }
 
     /// 取り出したときの片づけで外す行を覚える (外す前に呼ぶ)
     pub(super) fn rk_cleanup_mark(&mut self, i: usize, pbar: f64, cbar: f64) {
+        let _tm = tm(7);
         self.rk_mark_removed(i, pbar, cbar);
         self.rk.stats[8] += 1.0;
     }
 
     /// 年齢の削除・行を足す前の時点で、H ≥ B の基底の行を外す (`at` = 7: 年齢の削除の時点、9: 足す前)。外した数
     pub(crate) fn rk_remove(&mut self, at: usize) -> usize {
+        let _tm = tm(1);
         if self.params.submip {
             return 0;
         }
@@ -252,6 +298,7 @@ impl<L: MipLp> Solver<'_, L> {
 
     /// ノードの LP の後 ([`Solver::age_cuts`] から): 緩んでいるカットの行の H に、前に数えたときからの手間の非零の割合の分を足す
     pub(crate) fn rk_observe(&mut self) {
+        let _tm = tm(0);
         if !(on() || diag()) || self.params.submip || self.nodes == 0 {
             return;
         }
@@ -284,6 +331,29 @@ impl<L: MipLp> Solver<'_, L> {
             r[2] += y;
             r[3] += x * x;
             r[4] += x * y;
+        }
+        // 診断 'l': 外れている行が今の LP の解で破られていれば、その行に観測の回と手間 (前の観測からの手間) を積む
+        if has('l') && !self.rk.out.is_empty() {
+            let x = self.lp.col_values();
+            let keys: Vec<u64> = self.rk.out.keys().copied().collect();
+            for key in keys {
+                let Some(&k) = self.cut_pool_keys.get(&key) else { continue };
+                if k >= self.cut_pool.len() || k + 1 >= self.pool_start.len() {
+                    continue;
+                }
+                let (s0, e0) = (self.pool_start[k] as usize, self.pool_start[k + 1] as usize);
+                let mut act = 0.0;
+                for t in s0..e0 {
+                    act += self.pool_val[t] * x[self.pool_idx[t] as usize];
+                }
+                let r = self.cut_pool[k].1;
+                let eff = (act - r) / self.cut_pool[k].2.max(1e-12);
+                if eff > 1e-4 && act - r > 1e-6 * (1.0 + r.abs()) {
+                    let e = self.rk.lossacc.entry(key).or_insert((0, 0.0));
+                    e.0 += 1;
+                    e.1 += w;
+                }
+            }
         }
         // 'b': 1 行を外して減る手間は平均の持ち分の β 倍 (β = 行数に対する LP の手間の伸びの実測の傾き、測れるまでは 1)
         let w = if has('b') {
@@ -344,6 +414,7 @@ impl<L: MipLp> Solver<'_, L> {
 
     /// 加えた行のカットの番号を書き換える所 (保存した基底の行の足し直し) から: 戻した行として見ている番号 `from` を `to` に付け替える
     pub(super) fn rk_rekey(&mut self, from: u64, to: u64) {
+        let _tm = tm(5);
         if let Some(v) = self.rk.probe.remove(&from) {
             self.rk.probe.insert(to, v);
         }
@@ -351,6 +422,12 @@ impl<L: MipLp> Solver<'_, L> {
 
     /// 戻した行の次の LP の結果: 't' なら張り付いた (刈られた LP では証明に使われた) とき「戻った」、そうでなければ「戻らず」に数える
     fn rk_probe_done(&mut self, key: u64, hb: u8, nd: u8, tight: bool, at: &str) {
+        if let Some((n, w)) = self.rk.lossacc.remove(&key) {
+            let o = if tight { 0 } else { 3 };
+            self.rk.loss[o] += 1.0;
+            self.rk.loss[o + 1] += n as f64;
+            self.rk.loss[o + 2] += w;
+        }
         if has('t') {
             if tight {
                 self.rk.ret += 1;
@@ -369,6 +446,7 @@ impl<L: MipLp> Solver<'_, L> {
     /// LP で刈られたノード (目的の上限 `ObjectiveBound`・実行不能 `infeasible`) の後: 戻した行のうち LP にあるものを、
     /// 証明に使われたか (目的の上限なら行の双対値、実行不能なら Farkas の重みが 0 でない) で張り付きと同じに数える (HEAD5 の指摘 2026-12-22)
     pub(super) fn rk_observe_pruned(&mut self, infeasible: bool) {
+        let _tm = tm(4);
         if !on() || self.params.submip || self.rk.probe.is_empty() {
             return;
         }
@@ -395,6 +473,7 @@ impl<L: MipLp> Solver<'_, L> {
 
     /// 木のプールのラウンドの確かめ (プールの破られたカット `viol` = (効き目, 番号)): 外した行が破られていれば戻ったに数える
     pub(crate) fn rk_check(&mut self, viol: &[(f64, usize)]) {
+        let _tm = tm(2);
         if !on() || self.params.submip || self.nodes == 0 {
             return;
         }
@@ -438,6 +517,7 @@ impl<L: MipLp> Solver<'_, L> {
     /// LP に加える行 ([`Solver::add_cut_rows`] から): 外した行が (分離で) また加わったら戻ったに数える
     #[track_caller]
     pub(crate) fn rk_readd(&mut self, rows: &[(Vec<(usize, f64)>, f64, f64)]) {
+        let _tm = tm(3);
         if self.rk.out.is_empty() && self.rk.pend.is_empty() {
             return;
         }
@@ -480,6 +560,7 @@ impl<L: MipLp> Solver<'_, L> {
 
     /// 普通のノードの最初の LP: 下界の伸び `gain` とそこまでの手間 `w` (木の交換比 g)
     pub(super) fn rk_tree_obs(&mut self, gain: f64, w: f64) {
+        let _tm = tm(6);
         if on() && !self.params.submip {
             self.rk.tree[0] += gain.max(0.0);
             self.rk.tree[1] += w.max(0.0);
@@ -499,6 +580,7 @@ impl<L: MipLp> Solver<'_, L> {
 
     /// 木のプールのラウンドの結果: 戻した行の数 `k`、解き直しの下界の伸び `gain`、手間 `w`
     pub(super) fn rk_round_obs(&mut self, gain: f64, w: f64, k: u64) {
+        let _tm = tm(6);
         if k == 0 {
             return;
         }
@@ -519,6 +601,7 @@ impl<L: MipLp> Solver<'_, L> {
         self.rk.back.clear();
         self.rk.pend.clear();
         self.rk.probe.clear();
+        self.rk.lossacc.clear();
         self.rk.h.clear();
         self.rk.last_tk = None;
     }
@@ -546,6 +629,13 @@ impl<L: MipLp> Solver<'_, L> {
     }
 
     pub(super) fn rk_report(&self) {
+        if time_on() {
+            let a = TM.with(|c| c.get());
+            let tot: f64 = a.iter().map(|v| v[0]).sum();
+            let el = self.start.elapsed().as_secs_f64();
+            let parts: Vec<String> = a.iter().zip(TM_NAMES).map(|(v, n)| format!("{n} {:.3}s/{}", v[0], v[1] as u64)).collect();
+            eprintln!("MIP: ROWKEEP time: total {:.3}s of {:.3}s ({:.2}%) nodes {} | {}", tot, el, 100.0 * tot / el.max(1e-9), self.nodes, parts.join(" "));
+        }
         let s = self.rk.stats;
         let (pbar, cbar) = self.rk_thresholds();
         let [wr, gr, kr, nr] = self.rk.round;
@@ -567,6 +657,16 @@ impl<L: MipLp> Solver<'_, L> {
                 "MIP: ROWKEEP table: removed/returned by H/B [1,2) [2,4) [4,8) [8,inf) {} | by nodes {} | work-vs-nnz slope {:.3} (n {}) | node-LP-work-vs-rows slope {:.3} (n {}) | returned rows seen at next LP {} tight {} dropped before {} pending {} | at a pruned LP {} used in the proof {}",
                 hb.join(" "), nd.join(" "), beta, self.rk.reg[0], beta_t, self.rk.reg_t[0], e[0], e[1], e[2], self.rk.pend.len(), self.rk.effp[0], self.rk.effp[1]
             );
+            if has('l') {
+                // 診断 'l': 戻して張り付いた行が、外れている間に LP の解で破られていた観測の回と手間 (前の観測からの手間) の和。
+                // 1 本あたりの手間を c̄ (戻す 1 本あたりの損) と比べる。戻ったノードの観測 (プールのラウンドの前) も 1 回入る
+                let l = self.rk.loss;
+                let per = |w: f64, n: f64| if n > 0.0 { w / n } else { 0.0 };
+                eprintln!(
+                    "MIP: ROWKEEP loss: tight returns {} violated observes {} work {:.4e} (per row {:.4e}) | slack returns {} violated observes {} work {:.4e} (per row {:.4e}) | cbar {:.4e} | rows still out with violations {}",
+                    l[0], l[1], l[2], per(l[2], l[0]), l[3], l[4], l[5], per(l[5], l[3]), cbar, self.rk.lossacc.len()
+                );
+            }
         }
     }
 }

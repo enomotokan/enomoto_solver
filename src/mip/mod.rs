@@ -7897,7 +7897,8 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
     let tab_diag = env_str!("ENOMOTO_MIP_DEBUG_CLQEXTTAB").is_some();
     let tab_t0 = std::time::Instant::now();
     let tab_rss0 = if tab_diag { rss_mb() } else { 0 };
-    let Some(g) = clique::CliqueGraph::build_with_stop_rows(n, &prob.rows, &prob.row_lo, &prob.row_up, &binary, &prob.col_lo, &prob.col_up, &prob.conflict_edges, &presolve_stop, ext_rows_on || clique::clqrow_on()) else {
+    // 診断 `ENOMOTO_MIP_DIAG_CLQTAB_USE` の `a` ([`clique::clqtab_use`]): 付けなければ `ENOMOTO_MIP_CLQTAB` と同じ
+    let Some(g) = clique::CliqueGraph::build_with_stop_rows_tab(n, &prob.rows, &prob.row_lo, &prob.row_up, &binary, &prob.col_lo, &prob.col_up, &prob.conflict_edges, &presolve_stop, ext_rows_on || clique::clqrow_on(), clique::clqtab_use('a')) else {
         if verbose {
             eprintln!("MIP: clique extension: stopped while building the conflict graph (time limit or stop signal, {:.2}s); not used", t0.elapsed().as_secs_f64());
         }
@@ -15501,6 +15502,11 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
                 tight.push((k, upper, v));
             }
         }
+        // `ENOMOTO_MIP_DETORDER` の `e` (既定、[`detorder`]): `wc` は HashMap で回す順が走りごとに変わる (種がプロセスごと) ので、締めを列の番号の順にする。
+        // 締めの順で伝播の待ち行列の順と手間が変わり、同じ設定でも道筋が分かれていた (30n20b8 1T 種 2、analysis/det1tfg_20261222 の 6 節)
+        if detorder('e') {
+            tight.sort_unstable_by_key(|&(k, upper, _)| (k, upper));
+        }
         for &(k, upper, v) in &tight {
             if upper {
                 dom.tighten_upper(prob, k, v);
@@ -17948,4 +17954,12 @@ fn dualeq_cs() -> Option<&'static str> {
 fn sparsify_tie_asc() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_SPARSIFY_TIE").is_some_and(|v| v.contains('a')))
+}
+
+/// `ENOMOTO_MIP_DETORDER` (既定 `e`、`0`・`off` で使わない。analysis/det1tfg_20261222 の 6・7 節): 順序の決まらない集まり (HashMap・HashSet。
+/// 鍵のハッシュの種がプロセスごとに変わる) を回す所を、決まった順にする。文字で選ぶ。`1` は全部
+/// - `e` (既定): 行の列挙 (PRBENUM、[`enumerate_rows`]) の締めを列の番号の順に当てる。並べる順が変わるだけで、前も走りごとにどれかの順を
+///   引いていたので、既定にした (親 HEAD5 の判断。check_default 一致)
+pub(crate) fn detorder(c: char) -> bool {
+    env_def!("ENOMOTO_MIP_DETORDER", "e").is_some_and(|v| v.contains(c) || v.contains('1'))
 }

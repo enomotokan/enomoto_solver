@@ -9310,6 +9310,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
     // (`p`・`params`・`snap` だけを読むので、構造体の前で作っても値は変わらない)
     let smat = super::separation::SepMats {
         clique_graph: None,
+        clique_graph_alt: None,
         cut_clique_adj: std::collections::HashMap::new(),
         lcgclq_graph: None,
         vbounds: None,
@@ -22200,6 +22201,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if let Some(pd) = self.pd.as_mut() {
                 pd.on_node(node.depth, node.lower_bound);
             }
+            super::separation::pathdiag_set_depth(node.depth);
             if lbnode_diag() {
                 let k = if from_plunge {
                     0
