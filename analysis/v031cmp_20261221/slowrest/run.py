@@ -40,8 +40,11 @@ ARMS9 = {
     "objclq0": {"ENOMOTO_MIP_OBJCLQ": "0"},
     "sms0": {"ENOMOTO_MIP_SMSRESTART": "0"},
     "clqtab0_objclq0_sms0": {"ENOMOTO_MIP_CLQTAB": "0", "ENOMOTO_MIP_OBJCLQ": "0", "ENOMOTO_MIP_SMSRESTART": "0"},
+    # eil33-2 4T の二分探索 (bisloop4.sh) が指した 5c71ae0f1 (CLQEXT_ROWS の既定化、12-20) を戻す腕
+    "clqext0": {"ENOMOTO_MIP_CLQEXT_ROWS": "0"},
+    "clqext0_clqtab0": {"ENOMOTO_MIP_CLQEXT_ROWS": "0", "ENOMOTO_MIP_CLQTAB": "0"},
 }
-EXTRA = ("depdrop_s", "orb0", "objclq0", "sms0", "clqtab0_objclq0_sms0")
+EXTRA = ("depdrop_s", "orb0", "objclq0", "sms0", "clqtab0_objclq0_sms0", "clqext0", "clqext0_clqtab0")
 MODE = sys.argv[1]
 if MODE == "ab":
     PROBS = [(p, 1) for p in P1] + [(p, 4) for p in P4]
