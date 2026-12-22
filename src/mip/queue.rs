@@ -631,6 +631,14 @@ impl NodeQueue {
         id < self.nodes.len() && self.gen[id] == gen && self.nodes[id].is_some()
     }
 
+    /// (枠, 世代) のノードがまだあれば、その下界 (試作 `ENOMOTO_MIP_PLUNGEDEEP` の兄弟の有無の確かめ)
+    pub fn lb_of(&self, id: usize, gen: u64) -> Option<f64> {
+        if id >= self.nodes.len() || self.gen[id] != gen {
+            return None;
+        }
+        self.nodes[id].as_ref().map(|n| n.lower_bound)
+    }
+
     pub fn take(&mut self, id: usize, gen: u64, limit: f64) -> Option<OpenNode> {
         if id >= self.nodes.len() || self.gen[id] != gen {
             return None;
