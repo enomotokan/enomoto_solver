@@ -62,10 +62,10 @@ index c139ff5..8093bf9 100644
        newFixing = true;
      }
 diff --git a/highs/mip/HighsDomain.cpp b/highs/mip/HighsDomain.cpp
-index 1390eb2..bb6569a 100644
+index 1390eb2..f5c2872 100644
 --- a/highs/mip/HighsDomain.cpp
 +++ b/highs/mip/HighsDomain.cpp
-@@ -6,6 +6,22 @@
+@@ -6,6 +6,23 @@
  /*                                                                       */
  /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
  #include "mip/HighsDomain.h"
@@ -74,11 +74,12 @@ index 1390eb2..bb6569a 100644
 +#include <mutex>
 +#include <string>
 +thread_local const char* gfix_src = nullptr;
++thread_local int gfix_off = 0;
 +static std::mutex gfix_mu;
 +static std::map<std::string, long> gfix_map;
 +void gfix_count(const char* key, bool tree) {
 +  std::lock_guard<std::mutex> g(gfix_mu);
-+  gfix_map[std::string(tree ? "tree " : "root ") + key]++;
++  gfix_map[std::string(key)]++;
 +}
 +void gfix_print() {
 +  std::lock_guard<std::mutex> g(gfix_mu);
@@ -88,11 +89,11 @@ index 1390eb2..bb6569a 100644
  
  #include <algorithm>
  #include <cassert>
-@@ -2336,6 +2352,22 @@ void HighsDomain::changeBound(HighsDomainChange boundchg, Reason reason) {
+@@ -2336,6 +2353,27 @@ void HighsDomain::changeBound(HighsDomainChange boundchg, Reason reason) {
    bool binary = isBinary(boundchg.column);
  
    double oldbound = doChangeBound(boundchg);
-+  if (!mipsolver->submip && mipsolver->mipdata_ && this == &mipsolver->mipdata_->getDomain() &&
++  if (gfix_off == 0 && !mipsolver->submip && mipsolver->mipdata_ && this == &mipsolver->mipdata_->getDomain() &&
 +      mipsolver->isColIntegral(boundchg.column) && reason.type != Reason::kBranching &&
 +      col_lower_[boundchg.column] == col_upper_[boundchg.column]) {
 +    const char* key = gfix_src;
@@ -106,35 +107,50 @@ index 1390eb2..bb6569a 100644
 +        default: key = reason.type < static_cast<HighsInt>(cutpoolpropagation.size()) ? "prop:cutpool" : "prop:conflictpool";
 +      }
 +    }
-+    gfix_count(key, mipsolver->mipdata_->num_nodes > 0);
++    {
++      const auto* md = mipsolver->mipdata_.get();
++      const char* ph = md->num_nodes > md->num_nodes_before_run ? "tree" : (md->numRestarts > 0 ? "rroot" : "root");
++      std::string k = std::string(ph) + "|" + key;
++      gfix_count(k.c_str(), false);
++    }
 +  }
  
    prevboundval_.emplace_back(oldbound, prevPos);
    domchgstack_.push_back(boundchg);
 diff --git a/highs/mip/HighsDomain.h b/highs/mip/HighsDomain.h
-index 80fc63e..8e58b0d 100644
+index 80fc63e..d1aafd3 100644
 --- a/highs/mip/HighsDomain.h
 +++ b/highs/mip/HighsDomain.h
-@@ -895,4 +895,10 @@ class HighsDomain {
+@@ -895,4 +895,12 @@ class HighsDomain {
    bool getDualFixProbingActive() const { return dualFixProbingActive_; }
  };
  
 +
 +// proofcmp の計測 (GU3W、2026-12-22): 主の求解の大域の定義域で整数列が固まった数を、呼び出し元の印か理由の種類ごとに数える
 +extern thread_local const char* gfix_src;
++extern thread_local int gfix_off;
++struct GfixOff { GfixOff() { ++gfix_off; } ~GfixOff() { --gfix_off; } };
 +struct GfixTag { const char* old; explicit GfixTag(const char* s) : old(gfix_src) { gfix_src = s; } ~GfixTag() { gfix_src = old; } };
 +void gfix_count(const char* key, bool tree);
 +void gfix_print();
  #endif
 diff --git a/highs/mip/HighsImplications.cpp b/highs/mip/HighsImplications.cpp
-index 20c3a00..f4e733a 100644
+index 20c3a00..91feb05 100644
 --- a/highs/mip/HighsImplications.cpp
 +++ b/highs/mip/HighsImplications.cpp
-@@ -35,9 +35,13 @@ bool HighsImplications::computeImplications(HighsInt col, bool val) {
+@@ -13,6 +13,7 @@
+ #include "mip/MipTimer.h"
+ 
+ bool HighsImplications::computeImplications(HighsInt col, bool val) {
++  GfixOff gfix_off_guard_;  // 仮の固定 (プロービング) は数えない
+   HighsDomain& globaldomain = mipsolver.mipdata_->getDomain();
+   HighsCliqueTable& cliquetable = mipsolver.mipdata_->cliquetable;
+   globaldomain.propagate();
+@@ -35,9 +36,13 @@ bool HighsImplications::computeImplications(HighsInt col, bool val) {
    HighsInt stackimplicstart = domchgstack.size() + 1;
    HighsInt numImplications = -stackimplicstart;
    if (val)
-+    { GfixTag gtag_("implications");
++    { GfixTag gtag_("probe");
      globaldomain.changeBound(HighsBoundType::kLower, col, 1);
 +    }
    else
@@ -144,7 +160,7 @@ index 20c3a00..f4e733a 100644
  
    auto storeLiftingOpportunities = [&](HighsInt col, bool val) {
      // use callback to store lifting opportunities
-@@ -470,15 +474,19 @@ bool HighsImplications::runProbing(HighsInt col, HighsInt& numReductions) {
+@@ -470,15 +475,19 @@ bool HighsImplications::runProbing(HighsInt col, HighsInt& numReductions) {
            double ub = std::max(ubDown, ubUp);
  
            if (lb > globaldomain.col_lower_[implcol]) {
@@ -164,7 +180,7 @@ index 20c3a00..f4e733a 100644
              ++numReductions;
              if (globaldomain.infeasible()) return true;
            }
-@@ -999,9 +1007,11 @@ void HighsImplications::cleanupVlb(HighsInt col, HighsInt vlbCol,
+@@ -999,9 +1008,11 @@ void HighsImplications::cleanupVlb(HighsInt col, HighsInt vlbCol,
                                                 vlb.constant);
    } else if (allowBoundChanges &&
               vlb.minValue() > lb + mipsolver.mipdata_->epsilon) {
@@ -176,7 +192,7 @@ index 20c3a00..f4e733a 100644
      infeasible = mipsolver.mipdata_->getDomain().infeasible();
    }
  }
-@@ -1031,9 +1041,11 @@ void HighsImplications::cleanupVub(HighsInt col, HighsInt vubCol,
+@@ -1031,9 +1042,11 @@ void HighsImplications::cleanupVub(HighsInt col, HighsInt vubCol,
                                                 vub.constant);
    } else if (allowBoundChanges &&
               vub.maxValue() < ub - mipsolver.mipdata_->epsilon) {
