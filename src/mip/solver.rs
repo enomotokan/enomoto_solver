@@ -18424,7 +18424,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_FJLCG1T`: 根の LP の間に交互の連鎖が見つけた解を、根の LP の後すぐに受け取る (最初の受け取り口
         // (カットのラウンド) まで待つと、根の LP の後の重い段の間ずっと主に入らず、根の LP が時間切れなら返す解にも入らなかった。
         // neos-873061、analysis/structheur_20261218 の 14.4 節)
-        if self.fj_thread.is_none() && self.prechain.is_some() && super::prechain::baton_on() {
+        if self.fj_thread.is_none() && self.prechain.is_some() && super::prechain::baton_attached() {
             self.take_chain_now("after the root LP");
         }
         let safebd_lb = if safebd { crate::simplex::mip_lp::safebd_end().filter(|&(m, _)| m == self.lp.num_rows()).map(|(_, v)| v) } else { None };
@@ -42668,7 +42668,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     fn join_fj_thread(&mut self) {
         self.fj_gbox = None;
         // 試作 `ENOMOTO_MIP_FJLCG1T`: 1 スレッドの交互の連鎖 (FJ のスレッドとしては付けていない) をここで止め、残った解を受け取る
-        if self.fj_thread.is_none() && self.prechain.is_some() && super::prechain::baton_on() {
+        if self.fj_thread.is_none() && self.prechain.is_some() && super::prechain::baton_attached() {
             // 止める前に、連鎖の最良の解 (根の問題へ写したもの) と受け渡し箱の解を受け取る (時間切れで返すときも入れる)
             self.take_chain_now("stopping the chain");
             super::prechain::stop_current();

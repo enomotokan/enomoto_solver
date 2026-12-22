@@ -2157,6 +2157,13 @@ pub(crate) fn baton_on() -> bool {
     BATON_MODE.load(Ordering::Relaxed) && CUR.with(|c| c.borrow().as_ref().is_some_and(|c| c.sh.baton.is_some() && !c.all_done()))
 }
 
+/// `FJLCG1T`: 交互の連鎖が付いているか (worker が期限で先に終わっていても真)。主が連鎖を止めて残りの解を受け取る判定に使う
+/// ([`baton_on`] は worker が終わると偽になり、根の LP の時間切れと worker の期限が重なると受け渡し箱を読まずに返していた。
+/// neos-873061、analysis/structheur_20261218 の 14.5 節)
+pub(crate) fn baton_attached() -> bool {
+    BATON_MODE.load(Ordering::Relaxed) && CUR.with(|c| c.borrow().as_ref().is_some_and(|c| c.sh.baton.is_some()))
+}
+
 /// `FJLCG1T`: worker に `secs` 秒渡し、休みに入るまで待つ (主はその間動かない)。使った秒を返す (連鎖がなければ 0)
 pub(crate) fn baton_give(secs: f64) -> f64 {
     let Some(sh) = CUR.with(|c| c.borrow().as_ref().filter(|c| !c.all_done()).map(|c| c.sh.clone())) else { return 0.0 };
