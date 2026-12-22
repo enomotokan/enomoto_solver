@@ -4287,9 +4287,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let p = self.p;
         // 元の目的値の改善の幅: 目的値が整数刻みならその刻み、そうでなければ相対 1e-4
+        // 刻みが数値の誤差の大きさなら使わない ([`super::solver::obj_step_usable`])
         let theta = match self.obj_step {
-            Some(step) => step,
-            None => 1e-4 * z.abs().max(1.0),
+            Some(step) if super::solver::obj_step_usable(step, z) => step,
+            _ => 1e-4 * z.abs().max(1.0),
         };
         let mut cost = vec![0.0; p.n];
         for &(j, c) in &row {
