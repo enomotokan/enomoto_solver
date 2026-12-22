@@ -1,7 +1,7 @@
 """v031cmp で tip が遅くなった未調査の問題 (slowrest.md) の切り分け (HEAD5 2026-12-22)。リポジトリの根から:
     python3 analysis/v031cmp_20261221/slowrest/run.py ab                 # 手順 1: v031 と tip を種 1〜5 で → res_ab.jsonl
     python3 analysis/v031cmp_20261221/slowrest/run.py arms 問題:T [...]  # 手順 2: tip の 9 腕 (slow7 の 8 腕 + LCGBANK_FIX=ac) → res_arms.jsonl
-      (種は環境変数 SEEDS=1,2,3 で変える。既定は 1,2)
+      (種は環境変数 SEEDS=1,2,3 で変える。既定は 1,2。ab は PROBS=問題:T,... で問題を絞れる)
 - 作業木: ../es_v031 = c515cc5d5a (0.3.1、main)、../es_tip = 938a27741c (2026-12-22 の先端)。どちらも cargo build --release の .so を
   python/enomoto_solver/ に写したもの (setup.sh と同じ形、pip install -e はしない)。PYTHONPATH=<作業木>/python で読む。
 - 解き方・環境は slow7/run7.py と同じ (ハーネス --worker-ours、ENOMOTO_ を外して種・スレッドだけ置き、腕の変数を足す)。600 秒、OPENBLAS_NUM_THREADS=1。
@@ -35,6 +35,8 @@ ARMS9 = {
 MODE = sys.argv[1]
 if MODE == "ab":
     PROBS = [(p, 1) for p in P1] + [(p, 4) for p in P4]
+    if os.environ.get("PROBS"):  # 例 PROBS=opt1217:4,mkc1:4 (種を足して運かどうか見直すとき)
+        PROBS = [(a.split(":")[0], int(a.split(":")[1])) for a in os.environ["PROBS"].split(",")]
     ARMS = {"v031": ("v031", {}), "tip": ("tip", {})}
     SEEDS = tuple(int(s) for s in os.environ.get("SEEDS", "1,2,3,4,5").split(","))
     OUT = D / "res_ab.jsonl"
