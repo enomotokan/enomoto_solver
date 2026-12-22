@@ -21,6 +21,8 @@ import run_miplib_benchmark as rb  # noqa: E402
 PROBS = ["pg5_34", "net12"]
 ARMS = {"def": {}, "fn": {"ENOMOTO_MIP_PRBSIMPLE": "fn"}, "pi": {"ENOMOTO_MIP_PRBIMPL": "1"}}
 SEEDS, TL = [1, 2, 3], 600
+# 腕 pi は種 1 だけ (HEAD5 2026-12-22: pi は fn とほぼ同じ動きと分かったため)
+ARM_SEEDS = {"pi": [1]}
 CACHE = MAIN / ".miplib_cache"
 commit = subprocess.run(["git", "-C", str(WT), "rev-parse", "--short=10", "HEAD"], capture_output=True, text=True).stdout.strip()
 dirty = subprocess.run(["git", "-C", str(WT), "status", "--porcelain", "--", "src", "python", "Cargo.toml", "Cargo.lock"], capture_output=True, text=True).stdout.strip()
@@ -39,7 +41,7 @@ def _unmark(*_):
 atexit.register(_unmark); signal.signal(signal.SIGTERM, lambda *a: sys.exit(143))
 CPU = next((l.split(":", 1)[1].strip() for l in open("/proc/cpuinfo") if l.startswith("model name")), "?")
 done = {(r["problem"], r["seed"], r["arm"]) for r in map(json.loads, open(OUT)) if r["result"].get("status") != "crash"} if OUT.exists() else set()
-print("版", commit, "作業木", WT, "残り", sum((p, sd, a) not in done for p in PROBS for sd in SEEDS for a in ARMS), flush=True)
+print("版", commit, "作業木", WT, "残り", sum((p, sd, a) not in done for p in PROBS for sd in SEEDS for a in ARMS if sd in ARM_SEEDS.get(a, SEEDS)), flush=True)
 RE_IMPL = re.compile(r"PRELCG P: probing by the LCG engine: .*?, (\d+) implied bounds")
 RE_VB = re.compile(r"MIP: VB_IMPL: (\d+) variable bounds from (\d+) probing implications")
 RE_SPR = re.compile(r"SEPPROF (.+?) rounds (\d+) \(ms/round\)")
@@ -47,7 +49,7 @@ RE_IB = re.compile(r" implbd ([0-9.]+)/([0-9.]+) \(face ([0-9.]+)/([0-9.]+)")
 
 for p, SEED in [(p, sd) for p in PROBS for sd in SEEDS]:
     for arm in ARMS:
-        if (p, SEED, arm) in done:
+        if (p, SEED, arm) in done or SEED not in ARM_SEEDS.get(arm, SEEDS):
             continue
         mps = rb.fetch(p, CACHE)
         env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
