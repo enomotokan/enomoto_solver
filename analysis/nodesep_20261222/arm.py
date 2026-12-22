@@ -37,8 +37,8 @@ ENV = {"def": {}, "np": {"ENOMOTO_MIP_PRELCG": "AQJUK"}, "npvb": {"ENOMOTO_MIP_P
 
 def parse(err):
     d = {}
-    m = re.findall(r"SEPPROF (\S+) rounds (\d+) \(ms/round\)", err)
-    cc = re.findall(r"SEPPROF \S+   cands/chosen per round:(.*)", err)
+    m = re.findall(r"SEPPROF restarts (\d+) rounds (\d+) \(ms/round\)", err)
+    cc = re.findall(r"SEPPROF restarts \d+   cands/chosen per round:(.*)", err)
     # 最初の SEPPROF の塊 (外側の根) を使う
     if m and cc:
         rounds = int(m[0][1])
