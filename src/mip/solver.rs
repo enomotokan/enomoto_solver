@@ -24984,6 +24984,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let lp_obj = node_obj;
             // `POOL_CLOSE`: 戻して解き直したときの値 (刈れなかったが伸びた分) も子の下界にする
             let node_obj = node_obj.max(node.lower_bound).max(pc_lb);
+            if let Some(pd) = self.pd.as_mut() {
+                pd.on_gain(lp_obj - node.lower_bound);
+            }
             // `ENOMOTO_MIP_POOL2_DIAG` + `ENOMOTO_T_MIP_POOL2_DIAG_REF` = r (一時の診断): 下界が r のノードを分けたとき、LP の値も r のままか
             if pool2_diag() {
                 let r = tunable!("ENOMOTO_T_MIP_POOL2_DIAG_REF", f64::NAN, f64);
