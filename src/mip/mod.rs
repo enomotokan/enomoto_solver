@@ -77,6 +77,7 @@ mod heuristics;
 pub(crate) mod origchk;
 mod t1primal;
 mod hybrid;
+mod plunge;
 mod sideflow;
 pub(crate) mod fjlcg;
 pub(crate) mod gapalloc;
