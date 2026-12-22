@@ -2,7 +2,7 @@
   python3 s1.py 種 問題 [問題 ...] → res_s1.jsonl・logs/
 
 1. 書き出しの求解 (既定、1T、種、600 秒、`ENOMOTO_MIP_DIAG_RECUTDUMP`): 木に入って `AT` 秒 (既定 60,200,400) に、問題 (元の境界 base・
-   大域の境界 fix・fix にプールのカットを足した pool) と深いノード 40 個を書き出す (src/mip/recutdiag.rs)。MPS は作業用の置き場 (W) に置き、
+   大域の境界 fix・fix にプールのカットを足した pool) と深いノード 40 個を書き出す (時点は HEAD5 の指示で 60・400 秒に減らした。200 秒は差が出た問題だけ) (src/mip/recutdiag.rs)。MPS は作業用の置き場 (W) に置き、
    コミットしない。
 2. 書き出した各時刻で、次の腕を解く (1T・種 1・`ENOMOTO_MIP_FOLD=0`・打ち切り値は書き出した時点の刈りの上限)。
    `ENOMOTO_MIP_DIAG_RECUTEVAL` で、根の後に初めて根まで戻った所の根の界と、深いノードの境界を当てた LP の値を取って終える。
@@ -12,6 +12,8 @@
    - e: pool を前処理なし・再スタートなしで (プールのカットも持ったまま、固定を入れて新しく分離)
    - dp: fix を前処理あり・再スタートありで (実際の作り直しに近い。列が変わるのでノードは測らない)
    - c500・d500: c・d に `ENOMOTO_T_MIP_CUT_ROUNDS=500`・`ENOMOTO_T_MIP_CUT_PHASE2_ROUNDS=500` (根のカットのラウンドの上限を外した腕、GcYE の試作)
+   大域の固定・締めが 0 の時点では d・dp・d500 を省く (fix = base)。
+   `RECUT_MODE=dump` で書き出しだけ (固定の数を先に数える)、`=eval` で書き出し済みの問題を測るだけ。
    (a) 元の根の界は書き出しの求解の root_bound。
 """
 import gzip, hashlib, json, os, re, subprocess, sys, time
@@ -21,7 +23,8 @@ sys.path.insert(0, str(WT / "scripts"))
 import run_miplib_benchmark as rb  # noqa: E402
 OUT = D / "res_s1.jsonl"; LOGS = D / "logs"; LOGS.mkdir(exist_ok=True)
 W = Path(os.environ.get("RECUT_W", "/tmp/recut_w")); W.mkdir(parents=True, exist_ok=True)
-AT = os.environ.get("RECUT_AT", "60,200,400")
+AT = os.environ.get("RECUT_AT", "60,400")
+MODE = os.environ.get("RECUT_MODE", "all")  # dump: 書き出しだけ (固定の数を数える)、eval: 書き出し済みの問題を測るだけ、all: 両方
 ARMS_ONLY = os.environ.get("RECUT_ARMS")
 env0 = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
 env0["OPENBLAS_NUM_THREADS"] = "1"
@@ -83,6 +86,8 @@ def evaluate(p, seed, tag, arm, seen_c):
     mps = Path(f"{tag}_{f}.mps")
     info = json.load(open(f"{tag}_info.json"))
     t = re.search(r"_t(\d+)$", tag)[1]
+    if arm in ("d", "dp", "d500") and not (info["fixed_int"] + info["fixed_cont"] + info["tight_int"] + info["tight_cont"]):
+        return  # 大域の固定・締めがなければ fix は base と同じ ((d) は (c) と同じ)
     if arm in ("c", "c500"):
         h = hashlib.sha1(mps.read_bytes()).hexdigest()
         if (arm, h) in seen_c:
@@ -106,7 +111,12 @@ if __name__ == "__main__":
     try:
         seed = int(sys.argv[1])
         for p in sys.argv[2:]:
-            tags = dump(p, seed)
+            if MODE == "eval":
+                tags = sorted({str(x)[:-len("_info.json")] for x in W.glob(f"{p}_s{seed}_t*_info.json")}, key=lambda x: int(x.rsplit("_t", 1)[1]))
+            else:
+                tags = dump(p, seed)
+            if MODE == "dump":
+                continue
             seen_c = set()
             for tag in tags:
                 for arm in EV_ARMS:
