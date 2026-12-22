@@ -32,9 +32,6 @@ pub(crate) mod tcutlazy;
 /// 試作 `ENOMOTO_MIP_ROOTRECUT` (木が進んだら、カットプールで根の LP を取り直して根の界・大域の固定・捨てない行にする)
 #[path = "rootrecut.rs"]
 pub(crate) mod rootrecut;
-/// 試作 `ENOMOTO_MIP_CUTNOCAP` の `b` (根のカットのループを分枝の 1 段目の速さと比べて止める、analysis/rootbound_20261222)
-#[path = "cutnocap.rs"]
-pub(crate) mod cutnocap;
 /// 診断 `ENOMOTO_MIP_DIAG_RECUTDUMP`・`ENOMOTO_MIP_DIAG_RECUTEVAL` (下界の停滞時のカットの作り直しの見込み、analysis/recut_20261222)
 #[path = "recutdiag.rs"]
 pub(crate) mod recutdiag;
@@ -18428,6 +18425,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if let Some(p) = rootpert_prev {
             crate::simplex::set_root_perturb_mult(p);
         }
+        // 試作 `ENOMOTO_MIP_FJLCG1T`: 根の LP の間に交互の連鎖が見つけた解を、根の LP の後すぐに受け取る (最初の受け取り口
+        // (カットのラウンド) まで待つと、根の LP の後の重い段の間ずっと主に入らず、根の LP が時間切れなら返す解にも入らなかった。
+        // neos-873061、analysis/structheur_20261218 の 14.4 節)
+        if self.fj_thread.is_none() && self.prechain.is_some() && super::prechain::baton_attached() {
+            self.take_chain_now("after the root LP");
+        }
         let safebd_lb = if safebd { crate::simplex::mip_lp::safebd_end().filter(|&(m, _)| m == self.lp.num_rows()).map(|(_, v)| v) } else { None };
         self.rootlp3_after(root_kind, rootlp3, root_st, self.lp.total_iterations() - root_it0, t_root_lp);
         let race_d = if xolazy_log || ipmrc_u { crate::simplex::mip_lp::take_race_diag() } else { None };
@@ -20307,29 +20310,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_RBAL` の `c` (4 版): 根の発見法の前に止めたカットのループを、発見法の後に (良くなった暫定解のギャップで) もう一度回す
         // 印を取るのは外側の求解だけ (根の発見法の中のサブ MIP も同じ所を通り、印を取って消していた)
         let rbal_paused = !self.params.submip && self.snap.is_none() && !in_submip_thread() && super::rbal::take_paused();
-        // 試作 `ENOMOTO_MIP_CUTNOCAP` の `b` ([`cutnocap`]): 上限で止まった最初のループを、発見法の後に上限なしで再開する
-        let cnc_paused = !self.params.submip && self.snap.is_none() && !in_submip_thread() && self.params.restarts == 0 && cutnocap::take_paused();
-        if cnc_paused && !self.early_restart && !self.time_up() {
-            let t2 = Instant::now();
-            let o1 = self.lp.objective() + self.p.offset;
-            cutnocap::set_resumed(true);
-            let ok = self.root_cut_loop(root_iters);
-            cutnocap::set_resumed(false);
-            if !ok {
-                if self.root_gap_closed() {
-                    self.join_fj_thread();
-                    return self.finish_root_gap("root bound after the cut loop", self.root_bound_now(root_obj));
-                }
-                self.join_fj_thread();
-                let st = if self.time_up() { MipStatus::TimeLimit } else { MipStatus::NotSolved };
-                return self.finish(st, root_obj);
-            }
-            let o2 = self.lp.objective() + self.p.offset;
-            if self.params.verbose {
-                eprintln!("MIP: CUTNOCAP b: resumed the cut loop after the root heuristics: obj {o1:.10e} -> {o2:.10e} ({:.2}s, {:.2}s)", t2.elapsed().as_secs_f64(), self.start.elapsed().as_secs_f64());
-            }
-            root_obj = root_obj.max(o2);
-        }
         if rbal_paused && self.params.verbose {
             eprintln!("MIP: RBAL c: resume check: early restart {}, time up {}", self.early_restart, self.time_up());
         }
@@ -42669,10 +42649,42 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.lcgt = None;
     }
 
+    /// 試作 `ENOMOTO_MIP_FJLCG1T`: 交互の連鎖 (受け渡し箱だけで付けた連鎖) の解を今すぐ受け取る (根の LP の後・連鎖を止めるとき)。
+    /// 受け渡し箱の解 (新しい順) と、連鎖の最良の解 (根の問題へ写したもの、[`super::prechain::chain_best_root`]) のうち、主の暫定解より
+    /// 良いものを良い順に試し、受け付けられたらそこで止める。断られたら理由を出す (今の問題で実行不能か、元の問題でも実行不能か)
+    fn take_chain_now(&mut self, at: &str) {
+        let mut got: Vec<Vec<f64>> = self.lmip_mailbox.as_ref().map(|mb| std::mem::take(&mut *mb.lock().unwrap())).unwrap_or_default();
+        if let Some(x) = super::prechain::chain_best_root() {
+            got.push(x);
+        }
+        let inc = self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z);
+        let mut cand: Vec<(f64, Vec<f64>)> = got.into_iter().filter(|x| x.len() == self.p.n).map(|x| (self.p.objective(&x), x)).filter(|(z, _)| !inc.is_finite() || better_obj(*z, inc, inc)).collect();
+        cand.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (z, x) in cand {
+            let feas = self.p.is_feasible(&x, FEASTOL);
+            let feas_orig = self.orig.as_ref().is_some_and(|o| o.is_feasible(&x, FEASTOL));
+            self.heur_label = "Local-MIP";
+            let ok = self.try_incumbent(x);
+            self.heur_label = "";
+            if self.params.verbose {
+                eprintln!(
+                    "MIP: FJLCG1T: took the chain solution {z:.10e} {at}: accepted {ok}{} ({:.2}s)",
+                    if ok { String::new() } else { format!(" (feasible in the current problem {feas}, in the problem before the symmetry rows {feas_orig})") },
+                    self.start.elapsed().as_secs_f64()
+                );
+            }
+            if ok {
+                break;
+            }
+        }
+    }
+
     fn join_fj_thread(&mut self) {
         self.fj_gbox = None;
         // 試作 `ENOMOTO_MIP_FJLCG1T`: 1 スレッドの交互の連鎖 (FJ のスレッドとしては付けていない) をここで止め、残った解を受け取る
-        if self.fj_thread.is_none() && self.prechain.is_some() && super::prechain::baton_on() {
+        if self.fj_thread.is_none() && self.prechain.is_some() && super::prechain::baton_attached() {
+            // 止める前に、連鎖の最良の解 (根の問題へ写したもの) と受け渡し箱の解を受け取る (時間切れで返すときも入れる)
+            self.take_chain_now("stopping the chain");
             super::prechain::stop_current();
             self.prechain = None;
             self.poll_lmip_thread();
@@ -46612,7 +46624,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let tr: Vec<String> = self.sstat.nsc_trace.iter().map(|t| format!("{}:{} {:.2}/{} {:.2}", t.0, t.1, t.2, t.3, t.4)).collect();
                 eprintln!(
                     "MIP: NODESEPCAP (thread {}): orig rows {} cap {} max rows {} final rows {} removed by the arm {}; LP secs {:.2} iters {} sep secs {:.2}; trace (nodes:rows LPsecs/iters sepsecs) [{}]",
-                    self.pool_tid, self.p.m, if super::separation::nodesepcap('u') { "none".to_string() } else { self.node_max_rows().to_string() },
+                    self.pool_tid, self.p.m, if super::separation::nodesepcap('u') || super::separation::nodesepcap('c') { "none".to_string() } else { self.node_max_rows().to_string() },
                     self.sstat.nsc_max_rows, self.lp.num_rows(), self.sstat.nsc_removed, self.node_lp_secs, self.node_iters, self.node_cut_secs, tr.join(", ")
                 );
             }
