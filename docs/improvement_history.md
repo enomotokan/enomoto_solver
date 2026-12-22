@@ -14552,3 +14552,25 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - fuzz 一式 (`analysis/wachplan_20261219/fuzz_def.sh`、既定、本当の 1T・4T、12 本ずつ): すべて bad 0 (`analysis/v031cmp_20261221/n1367fix/fuzz_def.out`。tiny の REFBAD 134 は HiGHS 側の既知の件)。
   - cargo test は push_checked で通した。
 - 戻すとき: `ENOMOTO_MIP_LCGHALT=0`・`ENOMOTO_MIP_BGHALT_PROVED=0`。
+
+## 2026-12-22: PRELCG `P` の手間の上限を得で延ばす (`ENOMOTO_MIP_PRBEXT` を既定に、`=0`・`off` で前の形。HEAD5 の依頼、利用者の承認)
+
+記録: analysis/roottime_20261221/README.md の 7・8 節。`src/mip/mod.rs` の `prbext_on`・`enumerate_rows`、`src/mip/lcg.rs` の `ProbeCap::over_cap`・`last_gain_pw`。
+- 中身:
+  - 前処理の LCG のプロービング (`P`) と、その中の 1 行の列挙の手間の上限を、max(今の上限, 2 × 最後に得が出た時点の手間) にする。
+  - 得は、列の探りでは固定と締め、列挙では締めと同値な組。
+  - 損益分岐の形で、決め打ちの上限は置かない。得の出ない問題は今の上限のまま止まる。
+- 根拠:
+  - ex9・ex10 は上限で 1 巡目が 2000 行中 100 行ほどで止まり、同値な組の置き換えが効く前に終わっていた。上限を外すと ex9 は空、ex10 は 5 行まで縮む。
+  - 1T・種 1: ex9 65 → 39 秒、ex10 261 → 102 秒。ほかの 8 問 (air03・neos8・qnet1・app1-1・air05・neos-860300・nursesched-sprint02・mc11) は中立。
+  - P58 (600 秒・種 1、4 台): 1T 1.001・4T 1.017 (秒+10 の幾何平均)。
+    - 1T は両方解けた 49 問でノードがすべて同じ。
+    - 目的値の食い違いはない。
+- 損:
+  - mzzv42z 1T 24.5 → 31.8 秒。P が 2 巡 → 4 巡に延び、4 巡目は固定が増えず同値な組だけで延びた。
+  - nursesched-sprint02 は +11% (前処理が 1.5 秒延びた)。
+- 確かめ:
+  - check_default は 6 問とも基準と一致し、基準は書き直していない。
+  - fuzz 一式 (`analysis/clqtab_20261220/fuzz_def.sh`、既定、1T・4T) と cargo test は、既定化の後に回した (analysis/roottime_20261221 の 8.6)。
+- 測りの訂正: 初めの名前 PRBGAIN は `src/mip/prelcg.rs` の古い試作 `ENOMOTO_MIP_PRBGAIN` (analysis/lockfill_20261213、別物) と同名で、初めの測りには二つが同時に入っていた。上の数はすべて改名後の測り。
+- 戻すとき: `ENOMOTO_MIP_PRBEXT=0`。
