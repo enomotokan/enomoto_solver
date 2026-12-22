@@ -21847,7 +21847,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let hn = tunable!("ENOMOTO_T_MIP_HGS_PLUNGE_NODES", 100u64, u64);
                 let q = &self.queue;
                 let pd = self.pd.as_mut().unwrap();
-                pd.close(|id, g| q.holds(id, g), inf, obj);
+                pd.close(|id, g| q.holds(id, g), inf, obj, cutoff, glb);
                 if pd.active() { (Some(pd.decide(sib_ok, pn, hn)), sib_ok && pd.mode != 'l') } else { (None, false) }
             } else {
                 (None, false)
@@ -22163,7 +22163,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             };
             xp("m_pop");
             if let Some(pd) = self.pd.as_mut() {
-                pd.on_node(node.depth);
+                pd.on_node(node.depth, node.lower_bound);
             }
             if lbnode_diag() {
                 let k = if from_plunge {
