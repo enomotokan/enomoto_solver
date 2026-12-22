@@ -7897,7 +7897,8 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
     let tab_diag = env_str!("ENOMOTO_MIP_DEBUG_CLQEXTTAB").is_some();
     let tab_t0 = std::time::Instant::now();
     let tab_rss0 = if tab_diag { rss_mb() } else { 0 };
-    let Some(g) = clique::CliqueGraph::build_with_stop_rows(n, &prob.rows, &prob.row_lo, &prob.row_up, &binary, &prob.col_lo, &prob.col_up, &prob.conflict_edges, &presolve_stop, ext_rows_on || clique::clqrow_on()) else {
+    // 診断 `ENOMOTO_MIP_DIAG_CLQTAB_USE` の `a` ([`clique::clqtab_use`]): 付けなければ `ENOMOTO_MIP_CLQTAB` と同じ
+    let Some(g) = clique::CliqueGraph::build_with_stop_rows_tab(n, &prob.rows, &prob.row_lo, &prob.row_up, &binary, &prob.col_lo, &prob.col_up, &prob.conflict_edges, &presolve_stop, ext_rows_on || clique::clqrow_on(), clique::clqtab_use('a')) else {
         if verbose {
             eprintln!("MIP: clique extension: stopped while building the conflict graph (time limit or stop signal, {:.2}s); not used", t0.elapsed().as_secs_f64());
         }
@@ -15455,6 +15456,17 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
             break;
         }
         if let Some(pc) = pcap.as_ref() {
+            // 診断 `ENOMOTO_MIP_PRBCMP_CAPDBG` (analysis/det1tfg_20261222 の 9.2 節): 列挙の 16 行ごとの手間・得・最後に得が出た時点の手間
+            if done % 16 == 0 && env_str!("ENOMOTO_MIP_PRBCMP_CAPDBG").is_some() {
+                eprintln!(
+                    "MIP: PRBCMP enumdbg rows {done} of {} pw {:.3e} cap {:.3e} lg {:.3e} gain {gain_k} out {}",
+                    keep.len(),
+                    enum_pcap_pw(pc, dom, sel_work),
+                    pc.2,
+                    ENUM_LAST_GAIN_PW.with(|c| c.get()),
+                    out.len()
+                );
+            }
             // `ENOMOTO_MIP_PRBEXT` ([`prbext_on`]): 上限を max(上限, 2 × 最後に得が出た時点の手間) にする
             let over = if prbext_on() {
                 enum_pcap_pw(pc, dom, sel_work) > pc.2.max(2.0 * ENUM_LAST_GAIN_PW.with(|c| c.get()))
