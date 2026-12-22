@@ -25,8 +25,9 @@ atexit.register(_unmark); signal.signal(signal.SIGTERM, lambda *a: sys.exit(143)
 env0 = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
 env0["OPENBLAS_NUM_THREADS"] = "1"; env0["PYTHONPATH"] = str(WT / "python")
 for p, solver, seed, tl, tag, extra in JOBS:
-    if (tag, p, seed, solver) in done: continue
-    mps = rb.fetch(p, MAIN / ".miplib_cache")
+    if (tag, Path(p).stem if p.endswith(".mps") else p, seed, solver) in done: continue
+    mps = Path(p) if p.endswith(".mps") else rb.fetch(p, MAIN / ".miplib_cache")
+    if p.endswith(".mps"): p = Path(p).stem
     env = dict(env0)
     if solver == "ours":
         env["ENOMOTO_MIP_LOG"] = "1"; env["ENOMOTO_T_MIP_SEED"] = str(seed)
