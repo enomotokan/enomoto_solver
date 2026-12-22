@@ -107,6 +107,21 @@ HEAD5 の依頼 (利用者の承認)。LCGGIVE (analysis/lcggive_20261211) の�
   (neos-911970 種 2 は lt だけ 59.4 秒、timtab1 種 2 は def だけ 53.1 秒)。比が 1.5 倍を超える問題はなく、noswot は 0.65。
   解けた数が 12/11 の版の 126 / 122 より少ないのは、版の違いと機械の違いによる (腕の比べには関わらない)。
 
+### 先端 5d83b84a5 での確かめ (12/22、FVbj、HEAD5 の依頼)
+
+- 利用者の判断 (1T だけで既定に、または 1T・4T とも) を待つあいだの、どちらにも要る確かめ。es_ta を 5d83b84a5 で build して回した。
+- check_default (6 問、1T 種 1): 既定 (`check_tip_def.out`) も `ENOMOTO_MIP_CLAUSELEN=lt` (`check_tip_lt.out`) も、6 問とも基準と一致した
+  (状態・ノード数・目的値。この 6 問では LCG がほとんど動かず、lt でも道筋が変わらない)。
+- fuzz 一式 (`lt`、`fuzz_tip.sh`): 1T・4T とも 20/20 が rc=0、bad 0 (`fuzz_tip_t1.out`・`fuzz_tip_t4.out`)。THREADS-SEEN は 1T で {1}、4T で {4}。
+  `fuzz_tip.sh` は `fuzz.sh` と同じ一式で、symrestart を 100 本ずつ 3 つに分けたもの (前回 1T で 3500 秒を超えたため)。今回は 1T の 3 つの和で 2410 秒。
+- P58 4T (60 秒、種 1〜3、`res_p4n.jsonl`、348 本、`summ_p4n.txt`): 解けた def / lt 140 / 140、lt / def 0.989 (+1 秒)・0.991 (+10 秒)。
+  種ごとでは 0.956・1.017・0.993 (+1 秒)。食い違いなし、solu 照合でずれなし、片方だけ解けた本もない。
+  比が 1.5 倍を超えたのは 10teams 0.64 (種 3 で def 31.9 → lt 7.2 秒) と noswot 1.60 (def 24.5・6.0・6.6 秒、lt 9.7・23.5・20.2 秒)。
+  4T の noswot は lp4 と同じく揺れが大きく、lt が遅い側に出ることが多い。
+- 1T だけで効かせる既定の下書き (`draft_1t.patch`、コミットは利用者の返事の後): `src/mip/clauselen.rs` の `has` だけを変える。
+  旗を付けなければ `mip_threads() == 1` のときだけ `l`・`t` を入れる。`0`・`off` でスレッド数によらず切、値を付ければスレッド数によらずその値。
+  4T の木・LCG のスレッドでは `mip_threads()` が 4 なので通らない。cargo check は通った (cargo test・計測はまだ)。
+
 ## 4. 読み
 
 - 正しさ: P58 (60 秒) と lcgproof (300 秒) の 1T・4T で、答えの食い違いも solu との誤答もない。fuzz も 1T・4T とも bad 0。
