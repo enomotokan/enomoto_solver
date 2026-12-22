@@ -16455,8 +16455,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         for &(age, k) in &cand[..take] {
             remove[m0 + k] = true;
             cnt += 1;
-            if rk {
-                self.rk_cleanup_mark(m0 + k);
+            if let Some((pbar, cbar, _)) = &rkp {
+                self.rk_cleanup_mark(m0 + k, *pbar, *cbar);
             }
             // `u`: 外した行を覚えておく (後で LP に戻ったら [`Self::nra_u_returned`] で数える)
             if recu {
@@ -23353,6 +23353,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         }
                         self.feat[if st == LpStatus::Infeasible { 1 } else { 0 }] += 1;
                         self.nra_leaf(st == LpStatus::Infeasible);
+                        // 試作 `ENOMOTO_MIP_ROWKEEP`: 戻した行が刈りの証明に使われたか
+                        self.rk_observe_pruned(st == LpStatus::Infeasible);
                         // `POOL_CLOSE`: 戻したラウンド・既定のプールのラウンドの後に LP で切れた: 伸びは打ち切り値まで
                         if pool_gain_on() && !self.params.submip {
                             let lim = self.prune_limit();
@@ -23581,7 +23583,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         self.sstat.tdd.as_mut().unwrap().after_lp(&self.cut_ids, |k| st[k]);
                     }
                     // 年齢の上限を超えたカットを外す (行の削除は LP を作り直すので、ある程度まとめて)
-                    if self.nodes % tunable!("ENOMOTO_T_MIP_CUT_AGING_EVERY", 20u64, u64) == 0 {
+                    // 試作 `ENOMOTO_MIP_ROWKEEP` の `e`: 毎ノード
+                    if self.nodes % tunable!("ENOMOTO_T_MIP_CUT_AGING_EVERY", 20u64, u64) == 0 || rowkeep::has('e') {
                         self.remove_aged_cuts();
                     }
                     // 試作 `ENOMOTO_MIP_TCUTLAZY` ([`tcutlazy`]): 働いていないカットの行を閾値なしで外して控える
@@ -32886,6 +32889,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.add_cut_rows(&rows);
             let n = self.cut_ids.len();
             for (t, &id) in add_ids.iter().enumerate() {
+                // 試作 `ENOMOTO_MIP_ROWKEEP`: 戻した行として見ている番号を、書き戻す前の番号に付け替える
+                self.rk_rekey(self.cut_ids[n - add_ids.len() + t], id);
                 self.cut_ids[n - add_ids.len() + t] = id;
                 if super::separation::hl2_d2('r') {
                     self.d2b_readd_ids.insert(id);
