@@ -1000,6 +1000,17 @@ pub(super) struct SepStats {
     pub(super) tc_pool_add: [u64; 4],
     /// `ENOMOTO_MIP_LOCALCUT` の診断: (局所の分離のラウンド, 局所の候補, 大域の候補と同じで捨てた候補, 加えた局所カット, 外した局所カット)
     pub(super) localcut_stats: [u64; 5],
+    /// 木の大域の分離 ([`Solver::node_cut_round_global`]) の段ごとの数え: [呼ばれた, LP の行数の上限で飛ばした, 分離した,
+    /// 候補が 0 本, 選んで 0 本, 加えた]、と出どころ (`src & 0xF`) ごとの [候補, 長さで落ちた, 選ばれた]
+    pub(super) nsep_stage: [u64; 6],
+    pub(super) nsep_src: [[u64; 3]; 16],
+    /// 試作 `ENOMOTO_MIP_NODESEPCAP` ([`nodesepcap`]): 今のラウンドが LP の行数の上限で分離の前に抜けたか (呼び手がラウンドと数えないため)
+    pub(super) nsc_capped: bool,
+    /// 試作 `ENOMOTO_MIP_NODESEPCAP` の `t`: 木の LP の行数の推移。ノード数が前に控えたときの 2 倍以上になったときの
+    /// (ノード数, LP の行数, ノードの LP の秒, ノードの LP の反復, ノードの分離の秒)、と見た行数の最大、腕の片づけで外した行の数
+    pub(super) nsc_trace: Vec<(u64, usize, f64, u64, f64)>,
+    pub(super) nsc_max_rows: usize,
+    pub(super) nsc_removed: u64,
     /// `ENOMOTO_MIP_HL2_D2` の計数: [一括削除で守った, D2a の上限で外した, D2b で取っておいた行, D2b で足し直した復元, 足し直した行,
     /// 取っておいた行がなく足し直せなかった, 効いていたカットの番号と保存した基底の数が合わない, 足し直した後も基底の数が合わない]
     pub(super) d2_stats: [u64; 8],
@@ -6925,7 +6936,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// LCG の葉・被約費用の説明) を作らない。新しい閾値はない
     fn local_cut_round(&mut self, x: &[f64]) -> bool {
         let p = self.p;
-        let max_rows = p.m + (2 * p.m).max(500);
+        let max_rows = self.node_max_rows();
         if self.lp.num_rows() >= max_rows {
             return false;
         }
@@ -7004,7 +7015,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return false;
         }
         let p = self.p;
-        let max_rows = p.m + (2 * p.m).max(500);
+        let max_rows = self.node_max_rows();
         if self.lp.num_rows() >= max_rows {
             return false;
         }
@@ -7021,12 +7032,53 @@ impl<'a, L: MipLp> Solver<'a, L> {
         true
     }
 
+    /// 試作 `ENOMOTO_MIP_NODESEPCAP` の `u`: 木の大域の分離がカットを加えずに抜けるラウンドでも、年齢の片づけ ([`Self::remove_aged_cuts`]) を通す
+    /// (加えるラウンドは今のまま、加える前に通る)。外すのは年齢の上限を超えた行だけで、解き直さずに分枝へ進むのは 20 ノードごとの片づけと同じ
+    fn nsc_age_without_add(&mut self) {
+        if nodesepcap('u') && env_str!("ENOMOTO_MIP_NODE_CUTS_KEEP").is_none() {
+            self.sstat.nsc_removed += self.remove_aged_cuts() as u64;
+        }
+    }
+
+    /// 試作 `ENOMOTO_MIP_NODESEPCAP` の `t`: 木の LP の行数の推移を控える (ノードの LP の後、年齢を進めるところで呼ぶ)。
+    /// ノード数が前に控えたときの 2 倍以上になったときだけ控える。`lp_secs`・`lp_iters` はノードの LP の秒と反復の累計
+    pub(super) fn nsc_observe(&mut self, lp_secs: f64, lp_iters: u64) {
+        if !nodesepcap('t') {
+            return;
+        }
+        let rows = self.lp.num_rows();
+        self.sstat.nsc_max_rows = self.sstat.nsc_max_rows.max(rows);
+        let n = self.nodes;
+        if n > 0 && self.sstat.nsc_trace.last().is_none_or(|t| n >= 2 * t.0) {
+            self.sstat.nsc_trace.push((n, rows, lp_secs, lp_iters, self.node_cut_secs));
+        }
+    }
+
+    /// ノードの分離で LP の行を足してよい上限: 元の行 + max(2 × 元の行, `ENOMOTO_T_MIP_NODE_ROWS_MIN` (既定 500))
+    /// 試作 `ENOMOTO_MIP_NODESEPCAP` の `u` ([`nodesepcap`]) では上限を置かない (`usize::MAX`。LP の大きさは年齢で外すことに任せる)
+    pub(super) fn node_max_rows(&self) -> usize {
+        if nodesepcap('u') {
+            return usize::MAX;
+        }
+        self.p.m + (2 * self.p.m).max(tunable!("ENOMOTO_T_MIP_NODE_ROWS_MIN", 500usize, usize))
+    }
+
     fn node_cut_round_global(&mut self, x: &[f64]) -> bool {
         let p = self.p;
-        let max_rows = p.m + (2 * p.m).max(500);
+        let max_rows = self.node_max_rows();
+        self.sstat.nsep_stage[0] += 1;
+        self.sstat.nsc_capped = false;
         if self.lp.num_rows() >= max_rows {
+            self.sstat.nsep_stage[1] += 1;
+            self.sstat.nsc_capped = true;
+            // 試作 `ENOMOTO_MIP_NODESEPCAP` の `a`: 上限で抜けるときも年齢の片づけだけは通す (分離はしない。外すのは年齢の上限を超えた行だけで、
+            // 解き直さずに分枝へ進むのは 20 ノードごとの片づけと同じ)
+            if nodesepcap('a') && env_str!("ENOMOTO_MIP_NODE_CUTS_KEEP").is_none() {
+                self.sstat.nsc_removed += self.remove_aged_cuts() as u64;
+            }
             return false;
         }
+        self.sstat.nsep_stage[2] += 1;
         // ノードでは軽い分離 (経路集約の始点・tableau 行を減らす) で、追加するカットも少なくする
         // `ENOMOTO_MIP_NODE_FACE_SEP`: ノードでも最適面の頂点で分離する ([`Self::separate_face`])
         // 40 問: 使わない 18 問 27.20、使う 18 問 27.36 (neos5 時間切れ -> 59.7 秒、neos-860300 54.2 秒 -> 時間切れ。木での分離の
@@ -7036,7 +7088,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.sep.sl.begin_call(true);
         }
         let mut cands = if env_str!("ENOMOTO_MIP_NODE_FACE_SEP").is_some() { self.separate_face(x, true) } else { self.separate(x, true) };
+        for c in &cands {
+            let k = (c.src & 0xF) as usize;
+            self.sstat.nsep_src[k][0] += 1;
+            self.sstat.nsep_src[k][1] += 1;
+        }
         self.node_cut_maxlen(&mut cands);
+        // 長さで落ちた数 = 候補 − 残り
+        for c in &cands {
+            self.sstat.nsep_src[(c.src & 0xF) as usize][1] -= 1;
+        }
         // `ENOMOTO_MIP_LOCALCUT`: 局所の分離で同じ候補を捨てるため、大域の候補の指紋を控える
         if localcut_on() && !self.params.submip {
             self.sep.localcut_gfp = cands.iter().map(|c| cut_fingerprint(&c.coefs, c.rhs)).collect();
@@ -7047,12 +7108,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.sl_after_separate(&[&cands]);
         }
         if cands.is_empty() {
+            self.sstat.nsep_stage[3] += 1;
             if sl_on {
                 self.sep.sl.end_call_without_add();
             }
+            self.nsc_age_without_add();
             return false;
         }
         let chosen = select_cuts(cands, max_node, p);
+        for c in &chosen {
+            self.sstat.nsep_src[(c.src & 0xF) as usize][2] += 1;
+        }
         // 試作 `ENOMOTO_MIP_NODECNT` の `p`・`h`: ノードで採った経路集約のカットを数え、`g` なら採られないときにやめる
         if self.sep.nc_path_forced && self.smat.tree_sep_fc {
             let np = chosen.iter().filter(|c| matches!(c.src & 0xF, sepprof::SRC_PATH | sepprof::SRC_PATHH)).count() as u64;
@@ -7069,11 +7135,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         if chosen.is_empty() {
+            self.sstat.nsep_stage[4] += 1;
             if sl_on {
                 self.sep.sl.end_call_without_add();
             }
+            self.nsc_age_without_add();
             return false;
         }
+        self.sstat.nsep_stage[5] += 1;
         if sl_on {
             self.sl_prepare(&chosen, x);
         }
@@ -7107,7 +7176,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 外してから加える。加えたら真 (呼び出し側が LP を解き直す)。LP の行数の上限を超えていれば何もしない。
     pub(super) fn hcm_node_sep_round(&mut self, x: &[f64], fresh: bool) -> bool {
         let p = self.p;
-        let max_rows = p.m + (2 * p.m).max(500);
+        let max_rows = self.node_max_rows();
         if self.lp.num_rows() >= max_rows {
             return false;
         }
@@ -7171,7 +7240,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 長さで絞り ([`Self::node_cut_maxlen`])、[`select_cuts`] で `ENOMOTO_T_MIP_NODE_MAX_CUTS` 本まで選び、プールに入れて年齢で行を外してから加える
     pub(super) fn node_conf_round(&mut self, x: &[f64]) -> bool {
         let p = self.p;
-        let max_rows = p.m + (2 * p.m).max(500);
+        let max_rows = self.node_max_rows();
         if self.lp.num_rows() >= max_rows {
             return false;
         }
@@ -13235,6 +13304,25 @@ pub(super) fn localcut_on() -> bool {
 
 /// `ENOMOTO_MIP_LOCALCUT` の形: `1` (ほかの値も) はノードの分離のたびに局所の分離もする、`a` は限界の効率で比べる
 /// ([`Solver::localcut_gate`])、`b` は木の行き詰まりの割合を確率にする。`0`・`off` で使わない
+/// 試作 `ENOMOTO_MIP_NODESEPCAP` (既定では使わない、analysis/nodesep_20261222): ノードの分離の LP の行数の上限 ([`Solver::node_max_rows`]、
+/// 元の行 + max(2 × 元の行, 500)) の扱い。上限に当たると分離の前に抜け、その先の年齢の片づけにも届かない (pg は 306 回すべて)。
+/// HiGHS 1.16.1 のノードの分離にはこの上限がなく、LP の大きさは年齢で外すことで保つ。文字:
+/// - `u` (腕 1、`=1` も同じ): 上限を置かない。木の大域の分離は加えないで抜けるラウンドでも年齢の片づけを通す
+/// - `a` (腕 2、切り分け用、`=2` も同じ): 上限は残し、上限で抜けるときも年齢の片づけだけは通す
+/// - `t`: 診断。木の LP の行数の推移と分離・LP の手間を求解の終わりに 1 行出す (`u`・`a` なしなら既定の動きのまま)
+/// どれかの文字があれば、上限で抜けたラウンドは `sep rounds` などのラウンドの数えに入れない
+pub(super) fn nodesepcap(c: char) -> bool {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let v = V.get_or_init(|| match env_str!("ENOMOTO_MIP_NODESEPCAP") {
+        None => String::new(),
+        Some(v) if v == "0" || v == "off" => String::new(),
+        Some(v) if v == "1" => "u".to_string(),
+        Some(v) if v == "2" => "a".to_string(),
+        Some(v) => v.to_string(),
+    });
+    if c == '*' { !v.is_empty() } else { v.contains(c) }
+}
+
 pub(super) fn localcut_mode() -> Option<char> {
     match env_str!("ENOMOTO_MIP_LOCALCUT") {
         None => None,
