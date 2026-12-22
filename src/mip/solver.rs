@@ -47015,7 +47015,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if rootrecut::on() && !self.params.submip && self.snap.is_none() && self.pool_tid == 0 {
                 self.rrc_report();
             }
-            if rowkeep::on() && !self.params.submip {
+            if (rowkeep::on() || rowkeep::diag()) && !self.params.submip {
                 self.rk_report();
             }
             if tcutpromo::on() && !self.params.submip {
