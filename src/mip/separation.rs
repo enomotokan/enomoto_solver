@@ -12,6 +12,16 @@ use super::lp::{LpStatus, SolveLimits, VarStatus};
 use super::solver::Solver;
 
 /// 試作 `ENOMOTO_MIP_CUTSTOP_PERCUT` (既定は切): 根のカットのループを、ラウンドの 1 本あたりの伸びがそれまでの平均を下回ったら止める
+/// 試作 `ENOMOTO_MIP_CUTNOCAP=<文字>` (既定は切、analysis/rootbound_20261222): 外側の最初の根のカットのループの止め方。
+/// `r` は第 1 段のラウンドの上限 (`ENOMOTO_T_MIP_CUT_ROUNDS`、既定 25) と、上限に当たったときの第 2 段・延長をなくし、止めるのを
+/// 停滞・時間の上限 (`ENOMOTO_T_MIP_CUT_TIME_FRAC`)・ほかの既存の止め方に任せる。`m` は停滞の数え方に「LP の解が動いているか」
+/// (HiGHS の evaluateRootNode と同じ進み具合: 最初の LP の解からの差の向きと、その平均の向きの内積を 1/3 で平滑した値) を足し、
+/// 進み具合が前のラウンドより伸びていれば (係数なしで、ただ伸びていれば) 目的値が平らでも停滞と数えない。`h` は比べる腕で、
+/// HiGHS と同じ形 (上限 2·sqrt(Σ ceil(log2(min(1024, 幅 + 1)))) と、既存の `ENOMOTO_MIP_CUT_STALL_HIGHS` の停滞 3 回)
+pub(super) fn cutnocap(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_CUTNOCAP").is_some_and(|v| v != "0" && v != "off" && v.contains(c))
+}
+
 pub(super) fn cutstop_percut_on() -> bool {
     env_str!("ENOMOTO_MIP_CUTSTOP_PERCUT").is_some_and(|v| v != "0")
 }
@@ -2554,7 +2564,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 伸びの 0.1% 以下なら停滞。3 回続けて停滞したら止める (目的値が動かなくても LP 解が動いている間は続ける)。
         // 40 問では 19 問 27.87 -> 17 問 28.49 (最大 100 ラウンドにすると 16 問 29.77): 根の下界は上がる (neos-1456979
         // 154 -> 163) が、こちらの 1 ラウンドは HiGHS の数倍重く、根に時間がかかる問題 (qnet1・10teams・misc07) が遅くなる
-        let highs_stall = env_str!("ENOMOTO_MIP_CUT_STALL_HIGHS").is_some() && !self.params.submip;
+        let highs_stall = (env_str!("ENOMOTO_MIP_CUT_STALL_HIGHS").is_some() || (cutnocap('h') && self.snap.is_none() && self.params.restarts == 0)) && !self.params.submip;
         let first_x = self.lp.col_values();
         let mut avgdir = vec![0.0f64; n];
         let mut smooth = 0.0f64;
@@ -2715,6 +2725,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                 }
             }
+        }
+        // 試作 `ENOMOTO_MIP_CUTNOCAP` ([`cutnocap`]): 外側の最初の根のループだけ (サブ MIP・裏のカット・主が続けるループ・再スタートの後の根は今まで通り)
+        let nocap = !self.params.submip && job.is_none() && self.snap.is_none() && self.params.restarts == 0 && cont_p2 == 0;
+        let nocap_r = nocap && cutnocap('r');
+        let nocap_m = nocap && cutnocap('m');
+        if nocap_r {
+            max_rounds = usize::MAX / 4;
+        } else if nocap && cutnocap('h') {
+            // HiGHS の maxSepaRounds (最初の根): 2·sqrt(整数列の幅の log2 の和)
+            let s: f64 = (0..n).filter(|&j| p.is_int[j] && self.dom.global_up[j] > self.dom.global_lo[j]).map(|j| (1.0 + self.dom.global_up[j] - self.dom.global_lo[j]).min(1024.0).log2().ceil()).sum();
+            max_rounds = ((2.0 * s.sqrt()) as usize).max(1);
+        }
+        if nocap && self.params.verbose && env_str!("ENOMOTO_MIP_CUTNOCAP").is_some() {
+            eprintln!("MIP: CUTNOCAP: round limit {}", if nocap_r { "none".to_string() } else { max_rounds.to_string() });
         }
         // 第 2 段階の時間の上限 (第 1 段階に使った時間の `ENOMOTO_T_MIP_CUT_PHASE2_TIME_MULT` 倍。qnet1 では再スタート後の
         // 第 2 段階が 88 ラウンド回って根が 6 秒伸び、9.2 秒 -> 17.2 秒になった)
@@ -3122,7 +3146,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 1 スレッドの決定的な時計 ([`super::solver::rr2_det`]) なら手間の秒
                 let el = if super::solver::rr2_det() { (crate::ticks::total() - tk_rr2) * 1e-9 } else { t_rr2.elapsed().as_secs_f64() };
                 let per = el / round_ctr as f64;
-                let w = per * max_rounds.saturating_sub(round_ctr) as f64;
+                // `ENOMOTO_MIP_CUTNOCAP` の `r`: 上限がないので、残りは「ここまでと同じだけ」と見込む
+                let w = if nocap_r { per * round_ctr as f64 } else { per * max_rounds.saturating_sub(round_ctr) as f64 };
                 if let Some(nw) = self.rr2_cut_restart_due(w) {
                     self.early_restart = true;
                     self.er_at.get_or_insert_with(std::time::Instant::now);
@@ -5639,6 +5664,33 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     break;
                 }
             }
+            // `ENOMOTO_MIP_CUTNOCAP` の `m`: LP の解が動いているか (HiGHS の進み具合が前のラウンドより伸びたか)
+            let moved = nocap_m && !highs_stall && {
+                hrounds += 1;
+                let xs = self.lp.col_values();
+                let cur: Vec<f64> = (0..n).map(|j| first_x[j] - xs[j]).collect();
+                let nrm = cur.iter().map(|v| v * v).sum::<f64>().sqrt();
+                let scale = if nrm > 0.0 { 1.0 / nrm } else { 0.0 };
+                let (mut sq, mut dot) = (0.0, 0.0);
+                for j in 0..n {
+                    avgdir[j] = (scale * cur[j] - avgdir[j]) / hrounds as f64;
+                    sq += avgdir[j] * avgdir[j];
+                    dot += avgdir[j] * cur[j];
+                }
+                let progress = if sq > 0.0 { dot / sq.sqrt() } else { 0.0 };
+                if hrounds == 1 {
+                    smooth = progress;
+                    false
+                } else {
+                    let next = (2.0 / 3.0) * smooth + progress / 3.0;
+                    let mv = next > smooth;
+                    smooth = next;
+                    mv
+                }
+            };
+            if moved && self.params.verbose && env_str!("ENOMOTO_MIP_CUTSTOP_LOG").is_some_and(|v| v != "0") {
+                eprintln!("MIP: CUTNOCAP m: round {round}: the LP solution moved (progress {smooth:.6e}); not a stall");
+            }
             if highs_stall {
                 hrounds += 1;
                 let xs = self.lp.col_values();
@@ -5865,8 +5917,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                     stall = 0;
                 } else if phase2 {
-                    // 第 2 段階: 目的値だけで停滞を数える
-                    if reldiff <= 1e-4 {
+                    // 第 2 段階: 目的値だけで停滞を数える (`ENOMOTO_MIP_CUTNOCAP` の `m`: LP の解が動いていれば数えない)
+                    if reldiff <= 1e-4 && !moved {
                         stall += 1;
                         if stall >= tunable!("ENOMOTO_T_MIP_CUT_PHASE2_STALL", 10usize, usize) {
                             if lasso_s {
@@ -5896,7 +5948,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         && !self.params.submip
                         && obj - first_obj > 1e-6 * obj.abs().max(1.0)
                         && (obj - prev_obj).abs() <= 1e-9 * obj.abs().max(1.0)
-                        && env_def!("ENOMOTO_MIP_CUT_INTOBJ_STALL", "1").is_some();
+                        && env_def!("ENOMOTO_MIP_CUT_INTOBJ_STALL", "1").is_some()
+                        && !moved;
                     if intobj_flat {
                         intobj_stall += 1;
                         if intobj_stall >= gap2_flat.unwrap_or_else(|| tunable!("ENOMOTO_T_MIP_CUT_INTOBJ_STALL", 5usize, usize)) {
@@ -5949,6 +6002,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         }
                     } else if win_dec == Some(false) {
                         // `w`: 窓で見て停滞でない
+                        stall = 0;
+                    } else if moved && win_dec.is_none() {
+                        // `ENOMOTO_MIP_CUTNOCAP` の `m`: LP の解が動いている
                         stall = 0;
                     } else if win_dec == Some(true) || reldiff <= 1e-4 && sf_stall(sf_mode, fsum, sf_min, stall) && (fc_only_obj || sf_mode.is_some_and(|m| m.contains('s')) || nfrac as f64 >= (0.9 - 0.1 * stall as f64) * prev_nfrac as f64) && !fc_frac_ok && !saturated && !widen_now {
                         let cr_one = cutrnd_main && cutrnd('f') && super::cap_clock() - t_loop0 < cr_budget;
