@@ -23,6 +23,12 @@ if len(sys.argv) > 2 and sys.argv[2] == "fjlcg":
 ARMS["subv"] = {"ENOMOTO_MIP_SUBMIP_VERBOSE": "1"}
 if len(sys.argv) > 2 and sys.argv[2] == "subv":
     JOBS = [("subv", 1, 1)]
+# 診断の腕 rootsub (コードは変えない): 既存の試作 ENOMOTO_MIP_T1ROOTSUB=1 (1T の外側の根のサブ MIP の手間の期限を (元の上限 - 経過) まで延ばす。
+# 根のヒューリスティクスの 1 本の上限 ROOTCAP h があればそこまで)。根のサブ MIP が 6 秒の期限で 0 ノードのまま止まる型 (worse_primal_20261211 の型 A) か
+# を見る。python3 run.py 問題,... rootsub で 1T 種 1
+ARMS["rootsub"] = {"ENOMOTO_MIP_T1ROOTSUB": "1"}
+if len(sys.argv) > 2 and sys.argv[2] == "rootsub":
+    JOBS = [("rootsub", 1, 1)]
 if len(sys.argv) > 2 and sys.argv[2] == "plunge":
     JOBS = [("plunge", 1, 1), ("plunge", 1, 2), ("plunge", 1, 3)]
 LOGS = D / "logs"; LOGS.mkdir(exist_ok=True)
