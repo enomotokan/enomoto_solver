@@ -873,7 +873,7 @@ pub struct ProbeCap {
     pub probed: usize,
     pub gained: bool,
     pub stopped: bool,
-    /// 試作 `ENOMOTO_MIP_PRBEXT` ([`super::prbext_on`]): 最後に得が出た時点の手間 (上限を max(上限, 2 × これ) にする)
+    /// `ENOMOTO_MIP_PRBEXT` ([`super::prbext_on`]、既定で入): 最後に得が出た時点の手間 (上限を max(上限, 2 × これ) にする)
     pub last_gain_pw: f64,
     /// 始めの数え (行の走査, 活動の更新, 境界の変更, 含意の数)
     pub start: (u64, u64, u64, usize),
@@ -1689,7 +1689,10 @@ impl Engine {
         let sweep_t0 = std::time::Instant::now();
         let fix_inner = |d: &mut Domain, pool: &mut LitConflictPool, logic: &mut Option<&mut LogicView>, from: usize, side: bool| -> Option<bool> {
             let mut pos = from;
-            let mut halt = || crate::ticks::total() - t0 > budget_ticks;
+            // 予算が無限 (置き換え `P` の道) なら手間の時計を読まない。読んでも決して真にならず、行を 1 本取り出すたびの
+            // `ticks::total` (スレッド局所の数えの和) が ex9 の `P` の命令の 22% を占めていた (analysis/prepass1_20261222 の 2.3 節)
+            let finite = budget_ticks.is_finite();
+            let mut halt = || finite && crate::ticks::total() - t0 > budget_ticks;
             let mut fine = false;
             // 2 段目の手間 (行の走査) は 1 段目の手間まで (2 段目を足しても各側の手間は高々 2 倍)
             let w_start = d.debug_work();
