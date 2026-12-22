@@ -1,8 +1,8 @@
 diff --git a/highs/mip/HighsCutPool.cpp b/highs/mip/HighsCutPool.cpp
-index 2ca8ca3..a5be814 100644
+index 2ca8ca3..aa94526 100644
 --- a/highs/mip/HighsCutPool.cpp
 +++ b/highs/mip/HighsCutPool.cpp
-@@ -8,6 +8,34 @@
+@@ -8,6 +8,41 @@
  
  #include "mip/HighsCutPool.h"
  
@@ -26,6 +26,13 @@ index 2ca8ca3..a5be814 100644
 +      fprintf(stderr, "\n");
 +    }
 +    extern long long g_pathdbg[2][8];
++    extern long long g_depdbg[11][2];
++    extern double g_depdbg_fix[11];
++    extern long long g_sepdbg_calls[2];
++    fprintf(stderr, "SEPDBG calls root %lld node %lld\n", g_sepdbg_calls[0], g_sepdbg_calls[1]);
++    for (int b = 0; b < 11; ++b)
++      if (g_depdbg[b][0])
++        fprintf(stderr, "DEPDBG depth %d- rounds %lld path_success %lld fixfrac %.3f\n", b * 10, g_depdbg[b][0], g_depdbg[b][1], g_depdbg_fix[b] / g_depdbg[b][0]);
 +    for (int n = 0; n < 2; ++n) {
 +      const long long* q = g_pathdbg[n];
 +      fprintf(stderr, "PATHDBG %s calls %lld rows %lld starts %lld steps %lld success %lld stop_nocol %lld stop_norow %lld calls_with_cut %lld\n", n ? "node" : "root", q[0], q[1], q[2], q[3], q[4], q[5], q[6], q[7]);
@@ -37,7 +44,7 @@ index 2ca8ca3..a5be814 100644
  #include <cassert>
  #include <numeric>
  
-@@ -430,6 +458,10 @@ void HighsCutPool::separate(const std::vector<double>& sol,
+@@ -430,6 +465,10 @@ void HighsCutPool::separate(const std::vector<double>& sol,
        ages_[p.second] = -1;
      }
      cutset.cutindices.push_back(p.second);
@@ -48,7 +55,7 @@ index 2ca8ca3..a5be814 100644
      cutset.cutpools.push_back(index_);
      selectednnz += matrix_.getRowEnd(p.second) - matrix_.getRowStart(p.second);
    }
-@@ -534,10 +566,14 @@ HighsInt HighsCutPool::addCut(const HighsMipSolver& mipsolver, HighsInt* Rindex,
+@@ -534,10 +573,14 @@ HighsInt HighsCutPool::addCut(const HighsMipSolver& mipsolver, HighsInt* Rindex,
    if (this != &mipsolver.mipdata_->getCutPool()) {
      if (mipsolver.mipdata_->getCutPool().isDuplicate(h, normalization, Rindex,
                                                       Rvalue, Rlen, rhs)) {
@@ -64,7 +71,7 @@ index 2ca8ca3..a5be814 100644
  
    // if (Rlen > 0.15 * matrix_.numCols())
    //   printf("cut with len %d not propagated\n", Rlen);
-@@ -597,6 +633,8 @@ HighsInt HighsCutPool::addCut(const HighsMipSolver& mipsolver, HighsInt* Rindex,
+@@ -597,6 +640,8 @@ HighsInt HighsCutPool::addCut(const HighsMipSolver& mipsolver, HighsInt* Rindex,
    // if no such cut exists we append the new cut
    HighsInt rowindex = matrix_.addRow(Rindex, Rvalue, Rlen, propagate);
    hashToCutMap.emplace(h, rowindex);
@@ -74,13 +81,15 @@ index 2ca8ca3..a5be814 100644
    if (rowindex == int(rhs_.size())) {
      rhs_.resize(rowindex + 1);
 diff --git a/highs/mip/HighsPathSeparator.cpp b/highs/mip/HighsPathSeparator.cpp
-index bc6f01f..ef6a913 100644
+index bc6f01f..679c18b 100644
 --- a/highs/mip/HighsPathSeparator.cpp
 +++ b/highs/mip/HighsPathSeparator.cpp
-@@ -23,6 +23,11 @@ enum class RowType : int8_t {
+@@ -23,6 +23,13 @@ enum class RowType : int8_t {
    kLeq = 1,
  };
  
++#include <cstdlib>
++#include <cstdio>
 +extern int g_sepdbg_cur;
 +extern int g_sepdbg_node;
 +// SEPDBG: 経路の集約の中の数え [根/ノード][呼び出し, LP の行, 始点, 段 (カットを作ろうとした), 成功した段, 連続変数なしで止まる, 相手の行なしで止まる, 成功した呼び出し]
@@ -89,11 +98,52 @@ index bc6f01f..ef6a913 100644
  void HighsPathSeparator::separateLpSolution(HighsLpRelaxation& lpRelaxation,
                                              HighsLpAggregator& lpAggregator,
                                              HighsTransformedLp& transLp,
-@@ -31,6 +36,11 @@ void HighsPathSeparator::separateLpSolution(HighsLpRelaxation& lpRelaxation,
+@@ -31,6 +38,52 @@ void HighsPathSeparator::separateLpSolution(HighsLpRelaxation& lpRelaxation,
    const HighsLp& lp = lpRelaxation.getLp();
    const HighsSolution& lpSolution = lpRelaxation.getSolution();
  
 +  const bool pdbg = g_sepdbg_cur >= 0;
++  // SEPDBG: `HIGHS_CUT_DUMP=ファイル` と `HIGHS_CUT_DUMP_NODECALL=k` で、主の MIP のノードの k 回目の呼び出しの LP・集約行・結果を書き出す
++  // (当方の `cargo test highs_cut_dump` の形式。k = 0 なら根の 1 回目)
++  static long long dumpNodeCalls = 0;
++  FILE* dumpf = nullptr;
++  if (pdbg && getenv("HIGHS_CUT_DUMP")) {
++    long long k = atoll(getenv("HIGHS_CUT_DUMP_NODECALL") ? getenv("HIGHS_CUT_DUMP_NODECALL") : "0");
++    bool hit = false;
++    if (g_sepdbg_node) { ++dumpNodeCalls; hit = (k > 0 && dumpNodeCalls == k); }
++    else hit = (k == 0 && g_pathdbg[0][0] == 1);
++    if (hit) {
++      dumpf = fopen(getenv("HIGHS_CUT_DUMP"), "w");
++      const HighsDomain& gd = transLp.getGlobaldom();
++      fprintf(dumpf, "N %d %d\n", (int)lp.num_col_, (int)lp.num_row_);
++      for (HighsInt j = 0; j < lp.num_col_; ++j)
++        fprintf(dumpf, "C %.17g %.17g %d %.17g\n", gd.col_lower_[j], gd.col_upper_[j], (int)lpRelaxation.isColIntegral(j), lpSolution.col_value[j]);
++      for (HighsInt i = 0; i < lp.num_row_; ++i) {
++        HighsInt len; const HighsInt* ri; const double* rv;
++        lpRelaxation.getRow(i, len, ri, rv);
++        fprintf(dumpf, "R %.17g %.17g %.17g %d", lp.row_lower_[i], lp.row_upper_[i], lpSolution.row_value[i], (int)len);
++        for (HighsInt q = 0; q < len; ++q) fprintf(dumpf, " %d %.17g", (int)ri[q], rv[q]);
++        fprintf(dumpf, " I %d\n", (int)lpRelaxation.isRowIntegral(i));
++      }
++      for (HighsInt i = 0; i < lp.num_row_; ++i)
++        fprintf(dumpf, "S %d %.17g %.17g\n", (int)i, lpRelaxation.slackLower(i, gd), lpRelaxation.slackUpper(i, gd));
++      transLp.dumpVbs(dumpf);
++    }
++  }
++  struct DumpClose { FILE*& f; ~DumpClose() { if (f) fclose(f); } } dump_close{dumpf};
++  auto dumpBase = [&](const std::vector<HighsInt>& bi, const std::vector<double>& bv) {
++    if (!dumpf) return;
++    fprintf(dumpf, "B %d", (int)bi.size());
++    for (size_t q = 0; q < bi.size(); ++q) fprintf(dumpf, " %d %.17g", (int)bi[q], bv[q]);
++    fprintf(dumpf, "\n");
++  };
++  auto dumpRes = [&](bool ok, const std::vector<HighsInt>& ci, const std::vector<double>& cv, double crhs) {
++    if (!dumpf) return;
++    if (!ok) { fprintf(dumpf, "X 0\n"); return; }
++    fprintf(dumpf, "X 1 %.17g %d", crhs, (int)ci.size());
++    for (size_t q = 0; q < ci.size(); ++q) fprintf(dumpf, " %d %.17g", (int)ci[q], cv[q]);
++    fprintf(dumpf, "\n");
++  };
 +  long long* pd = g_pathdbg[g_sepdbg_node];
 +  long long pd_succ0 = pd[4];
 +  if (pdbg) { ++pd[0]; pd[1] += lp.num_row_; }
@@ -101,7 +151,7 @@ index bc6f01f..ef6a913 100644
    std::vector<RowType> rowtype;
    rowtype.resize(lp.num_row_);
    for (HighsInt i = 0; i != lp.num_row_; ++i) {
-@@ -198,6 +208,7 @@ void HighsPathSeparator::separateLpSolution(HighsLpRelaxation& lpRelaxation,
+@@ -198,6 +251,7 @@ void HighsPathSeparator::separateLpSolution(HighsLpRelaxation& lpRelaxation,
      }
  
      bool success = false;
@@ -109,9 +159,27 @@ index bc6f01f..ef6a913 100644
  
      for (HighsInt s = 0; s != 2; ++s) {
        assert(lpAggregator.isEmpty());
-@@ -361,6 +372,11 @@ void HighsPathSeparator::separateLpSolution(HighsLpRelaxation& lpRelaxation,
+@@ -350,7 +404,9 @@ void HighsPathSeparator::separateLpSolution(HighsLpRelaxation& lpRelaxation,
+ 
+         // generate cut
+         double rhs = 0;
++        dumpBase(baseRowInds, baseRowVals);
+         success = cutGen.generateCut(transLp, baseRowInds, baseRowVals, rhs);
++        dumpRes(success, baseRowInds, baseRowVals, rhs);
+ 
+         lpAggregator.getCurrentAggregation(baseRowInds, baseRowVals, true);
+         if (!aggregatedPath.empty() || bestOutArcCol != -1 ||
+@@ -359,8 +415,18 @@ void HighsPathSeparator::separateLpSolution(HighsLpRelaxation& lpRelaxation,
+ 
+         // generate reverse cut
          rhs = 0;
-         success |= cutGen.generateCut(transLp, baseRowInds, baseRowVals, rhs);
+-        success |= cutGen.generateCut(transLp, baseRowInds, baseRowVals, rhs);
++        dumpBase(baseRowInds, baseRowVals);
++        {
++          bool ok2 = cutGen.generateCut(transLp, baseRowInds, baseRowVals, rhs);
++          dumpRes(ok2, baseRowInds, baseRowVals, rhs);
++          success |= ok2;
++        }
  
 +        if (pdbg) {
 +          ++pd[3];
@@ -121,7 +189,7 @@ index bc6f01f..ef6a913 100644
          if (success || (bestOutArcCol == -1 && bestInArcCol == -1)) break;
  
          // we prefer to use an out edge if the bound distances are equal in
-@@ -374,16 +390,22 @@ void HighsPathSeparator::separateLpSolution(HighsLpRelaxation& lpRelaxation,
+@@ -374,16 +440,22 @@ void HighsPathSeparator::separateLpSolution(HighsLpRelaxation& lpRelaxation,
               outArcColBoundDist >= inArcColBoundDist - mip.mipdata_->feastol)) {
            if (!findRow(bestOutArcCol, outArcColVal, colInArcs, inArcRows, row,
                         weight)) {
@@ -147,7 +215,7 @@ index bc6f01f..ef6a913 100644
          }
  
          currentPath[currPathLen] = row;
-@@ -531,9 +553,14 @@ void HighsPathSeparator::separateLpSolution(HighsLpRelaxation& lpRelaxation,
+@@ -531,9 +603,14 @@ void HighsPathSeparator::separateLpSolution(HighsLpRelaxation& lpRelaxation,
                  cutVals.resize(numInds);
                  inds.resize(numInds);
  
@@ -164,10 +232,10 @@ index bc6f01f..ef6a913 100644
                  // printf("cut is violated for k = %d\n", k);
                  break;
 diff --git a/highs/mip/HighsSeparation.cpp b/highs/mip/HighsSeparation.cpp
-index 87e72b6..3b13a74 100644
+index 87e72b6..a39ce5f 100644
 --- a/highs/mip/HighsSeparation.cpp
 +++ b/highs/mip/HighsSeparation.cpp
-@@ -23,6 +23,11 @@
+@@ -23,6 +23,17 @@
  #include "mip/HighsTableauSeparator.h"
  #include "mip/HighsTransformedLp.h"
  
@@ -175,11 +243,17 @@ index 87e72b6..3b13a74 100644
 +extern int g_sepdbg_node;
 +extern bool g_sepdbg_skip;
 +extern long long g_sepdbg_rounds[2];
++extern long long g_pathdbg[2][8];
++// SEPDBG (d): ノードの分離のラウンドを深さの帯 (10 ずつ、100 以上は 1 つ) ごとに [ラウンド, 経路の集約で作れた段, 局所で固定された整数列の割合の和]
++long long g_depdbg[11][2] = {};
++double g_depdbg_fix[11] = {};
++// SEPDBG (e): ノードの separate() の呼び出しの数 (ラウンド / 呼び出し = 同じノードで続けたラウンドの平均)
++long long g_sepdbg_calls[2] = {};
 +
  HighsSeparation::HighsSeparation(HighsMipWorker& mipworker)
      : mipworker_(mipworker) {
    /*
-@@ -47,6 +52,12 @@ HighsInt HighsSeparation::separationRound(HighsDomain& propdomain,
+@@ -47,6 +58,27 @@ HighsInt HighsSeparation::separationRound(HighsDomain& propdomain,
    const HighsSolution& sol = lp->getLpSolver().getSolution();
  
    HighsMipSolverData& mipdata = *lp->getMipSolver().mipdata_;
@@ -189,10 +263,25 @@ index 87e72b6..3b13a74 100644
 +  g_sepdbg_skip = !sepdbg_main;
 +  if (sepdbg_main) ++g_sepdbg_rounds[g_sepdbg_node];
 +  struct SepDbgReset { ~SepDbgReset() { g_sepdbg_cur = -1; g_sepdbg_skip = false; } } sepdbg_reset;
++  int dep_band = -1;
++  long long dep_succ0 = g_pathdbg[1][4];
++  if (sepdbg_main && g_sepdbg_node) {
++    const HighsDomain& gd = mipworker_.getGlobalDomain();
++    HighsInt nfree = 0, nfix = 0;
++    for (HighsInt j : mipdata.integral_cols) {
++      if (gd.col_lower_[j] == gd.col_upper_[j]) continue;
++      ++nfree;
++      if (propdomain.col_lower_[j] == propdomain.col_upper_[j]) ++nfix;
++    }
++    dep_band = std::min<int>(10, propdomain.getBranchDepth() / 10);
++    ++g_depdbg[dep_band][0];
++    g_depdbg_fix[dep_band] += nfree ? double(nfix) / nfree : 0.0;
++  }
++  struct DepEnd { int b; long long s0; ~DepEnd() { if (b >= 0) g_depdbg[b][1] += g_pathdbg[1][4] - s0; } } dep_end{dep_band, dep_succ0};
  
    auto propagateAndResolve = [&]() {
      if (propdomain.infeasible() || mipworker_.getGlobalDomain().infeasible()) {
-@@ -93,6 +104,7 @@ HighsInt HighsSeparation::separationRound(HighsDomain& propdomain,
+@@ -93,6 +125,7 @@ HighsInt HighsSeparation::separationRound(HighsDomain& propdomain,
  
    if (!mipdata.parallelLockActive())
      lp->getMipSolver().profiling_->start(implBoundClock);
@@ -200,7 +289,7 @@ index 87e72b6..3b13a74 100644
    mipdata.implications.separateImpliedBounds(
        *lp, lp->getSolution().col_value, mipworker_.getCutPool(),
        mipdata.feastol, mipworker_.getGlobalDomain(),
-@@ -100,6 +112,7 @@ HighsInt HighsSeparation::separationRound(HighsDomain& propdomain,
+@@ -100,6 +133,7 @@ HighsInt HighsSeparation::separationRound(HighsDomain& propdomain,
    if (!mipdata.parallelLockActive())
      lp->getMipSolver().profiling_->stop(implBoundClock);
  
@@ -208,7 +297,7 @@ index 87e72b6..3b13a74 100644
    HighsInt ncuts = 0;
    HighsInt numboundchgs = propagateAndResolve();
    if (numboundchgs == -1)
-@@ -109,6 +122,7 @@ HighsInt HighsSeparation::separationRound(HighsDomain& propdomain,
+@@ -109,6 +143,7 @@ HighsInt HighsSeparation::separationRound(HighsDomain& propdomain,
  
    if (!mipdata.parallelLockActive())
      lp->getMipSolver().profiling_->start(cliqueClock);
@@ -216,7 +305,7 @@ index 87e72b6..3b13a74 100644
    mipdata.cliquetable.separateCliques(
        lp->getMipSolver(), sol.col_value, mipworker_.getCutPool(),
        mipdata.feastol,
-@@ -120,6 +134,7 @@ HighsInt HighsSeparation::separationRound(HighsDomain& propdomain,
+@@ -120,6 +155,7 @@ HighsInt HighsSeparation::separationRound(HighsDomain& propdomain,
    if (!mipdata.parallelLockActive())
      lp->getMipSolver().profiling_->stop(cliqueClock);
  
@@ -224,7 +313,7 @@ index 87e72b6..3b13a74 100644
    numboundchgs = propagateAndResolve();
    if (numboundchgs == -1)
      return 0;
-@@ -139,7 +154,10 @@ HighsInt HighsSeparation::separationRound(HighsDomain& propdomain,
+@@ -139,7 +175,10 @@ HighsInt HighsSeparation::separationRound(HighsDomain& propdomain,
    }
    HighsLpAggregator lpAggregator(*lp);
  
@@ -235,7 +324,7 @@ index 87e72b6..3b13a74 100644
      separator->run(*lp, lpAggregator, transLp, mipworker_.getCutPool());
      if (mipworker_.getGlobalDomain().infeasible()) {
        status = HighsLpRelaxation::Status::kInfeasible;
-@@ -147,6 +165,7 @@ HighsInt HighsSeparation::separationRound(HighsDomain& propdomain,
+@@ -147,6 +186,7 @@ HighsInt HighsSeparation::separationRound(HighsDomain& propdomain,
      }
    }
  
@@ -243,3 +332,35 @@ index 87e72b6..3b13a74 100644
    numboundchgs = propagateAndResolve();
    if (numboundchgs == -1)
      return 0;
+@@ -183,6 +223,8 @@ HighsInt HighsSeparation::separationRound(HighsDomain& propdomain,
+ void HighsSeparation::separate(HighsDomain& propdomain) {
+   HighsLpRelaxation::Status status = lp->getStatus();
+   const HighsMipSolver& mipsolver = lp->getMipSolver();
++  if (!mipsolver.submip)
++    ++g_sepdbg_calls[(&propdomain != &mipworker_.getGlobalDomain()) ? 1 : 0];
+ 
+   if (lp->scaledOptimal(status) && !lp->getFractionalIntegers().empty()) {
+     // double firstobj = lp->getObjective();
+diff --git a/highs/mip/HighsTransformedLp.h b/highs/mip/HighsTransformedLp.h
+index 5b3053a..3c14991 100644
+--- a/highs/mip/HighsTransformedLp.h
++++ b/highs/mip/HighsTransformedLp.h
+@@ -1,3 +1,4 @@
++#include <cstdio>
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+ /*                                                                       */
+ /*    This file is part of the HiGHS linear optimization suite           */
+@@ -68,6 +69,13 @@ class HighsTransformedLp {
+   void initMultiRowTransform() {
+     boundTypes.assign(boundTypes.size(), BoundType::kUnused);
+   }
++  // SEPDBG: 最良の可変上下界を書き出す
++  void dumpVbs(FILE* f) const {
++    for (size_t c = 0; c < bestVub.size(); ++c) {
++      if (bestVub[c].first != -1) fprintf(f, "VUB %d %d %.17g %.17g\n", (int)c, (int)bestVub[c].first, bestVub[c].second.coef, bestVub[c].second.constant);
++      if (bestVlb[c].first != -1) fprintf(f, "VLB %d %d %.17g %.17g\n", (int)c, (int)bestVlb[c].first, bestVlb[c].second.coef, bestVlb[c].second.constant);
++    }
++  }
+ };
+ 
+ #endif
