@@ -5,7 +5,8 @@
 - 腕: def (既定) / np (ENOMOTO_MIP_PRELCG=AQJUK: P を外し、プロービングを前の形に。含意が戻る) /
   npvb (np + ENOMOTO_MIP_VB_IMPL=1: 含意を連続列の可変上下界にも使う) /
   fn (ENOMOTO_MIP_PRBSIMPLE=fn: P のまま、LCG のプロービングで連続列の変化を記録する。既定の fcn から c を外す) / fnvb (fn + VB_IMPL=1) /
-  pi (ENOMOTO_MIP_PRBIMPL=1: 既定の fcn のまま、連続列の変化を片側の含意にだけ残す試作) / pivb (pi + VB_IMPL=1)。
+  pi (ENOMOTO_MIP_PRBIMPL=1: 既定の fcn のまま、連続列の変化を片側の含意にだけ残す試作) / pivb (pi + VB_IMPL=1) /
+  fnsel (fn + ENOMOTO_MIP_IMPLBD_SELECT=1: implied bound カットも選びを通す)。
 - どの腕も診断 ENOMOTO_MIP_DEBUG_SEPPROF (根の分離器ごとの候補・採った数) と ENOMOTO_MIP_DEBUG_PROBE_IMPLIED (含意の数) を付ける
   (出すだけ。SEPPROF は時刻を読むので秒にわずかに効く。3 腕とも同じ)。
 - 1T、ENOMOTO_MIP_LOG=1、開始解・打ち切り値なし。ログ全体を logs/arm/ に gz で残す。
@@ -34,7 +35,7 @@ commit = subprocess.run(["git", "-C", str(WT), "rev-parse", "--short=10", "HEAD"
 done = {(r["problem"], r["arm"], r["seed"]) for r in map(json.loads, open(OUT))} if OUT.exists() else set()
 ENV = {"def": {}, "np": {"ENOMOTO_MIP_PRELCG": "AQJUK"}, "npvb": {"ENOMOTO_MIP_PRELCG": "AQJUK", "ENOMOTO_MIP_VB_IMPL": "1"},
        "fn": {"ENOMOTO_MIP_PRBSIMPLE": "fn"}, "fnvb": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_VB_IMPL": "1"},
-       "pi": {"ENOMOTO_MIP_PRBIMPL": "1"}, "pivb": {"ENOMOTO_MIP_PRBIMPL": "1", "ENOMOTO_MIP_VB_IMPL": "1"}}
+       "pi": {"ENOMOTO_MIP_PRBIMPL": "1"}, "fnsel": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_IMPLBD_SELECT": "1"}, "pivb": {"ENOMOTO_MIP_PRBIMPL": "1", "ENOMOTO_MIP_VB_IMPL": "1"}}
 
 
 def parse(err):
