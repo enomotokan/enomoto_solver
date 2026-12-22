@@ -1,0 +1,114 @@
+diff --git a/src/mip/separation.rs b/src/mip/separation.rs
+index 9468596d19..4b4f71c3de 100644
+--- a/src/mip/separation.rs
++++ b/src/mip/separation.rs
+@@ -8005,6 +8005,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         let feastol = PATHH_FEASTOL;
+         let bound_dist = |j: usize| -> f64 { pathh_bound_dist(vars, j) };
+         let (rtype, cont, col_rows, subst) = pathh_row_types(vars, lp_rows, n);
++        let m0 = self.p.m;
++        let mo_s = env_str!("ENOMOTO_MIP_PATHH_MODELONLY").as_deref() == Some("s");
++        let mo_p = env_str!("ENOMOTO_MIP_PATHH_MODELONLY").as_deref() == Some("p");
++        let mo_n = env_str!("ENOMOTO_MIP_PATHH_MODELONLY").as_deref() == Some("n");
++        thread_local! { static PATHH_PREV_MAX: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
++        let prev_max = PATHH_PREV_MAX.with(|c| c.get());
++        if mo_n {
++            self.sync_cut_age();
++            let cur = self.cut_ids.iter().copied().max().unwrap_or(0);
++            PATHH_PREV_MAX.with(|c| c.set(cur));
++        }
+         // 試作 `ENOMOTO_MIP_AGGRSEL` (既定では使わない。analysis/aggrsel_20261121): 消す連続変数の相手の行を、乱数の位置から最初に
+         // 使えるものでなく、SCIP の sepa_aggregation.c の行の点数 (|双対値| × 分数の活動量 / 行のノルム) が最も高いものにする。
+         // 分数の活動量 = Σ |a_ij| × min(f_j, 1 − f_j) (整数列)、連続列は効いている変数上界・下界の相手の整数列の分数 × 係数 (SCIP と同じ)。
+@@ -8097,6 +8108,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 }
+                 return;
+             }
++            if mo_s && start >= m0 {
++                continue;
++            }
++            // `n`: カットの行は、前の呼び出しの後に足したもの (番号が前の最大より大きい) だけを始点にする
++            if mo_n && start >= m0 && self.cut_ids.get(start - m0).is_none_or(|&id| id <= prev_max) {
++                continue;
++            }
+             let scales: [f64; 2] = match rtype[start] {
+                 0 => continue,
+                 1 | 2 => [1.0, -1.0],
+@@ -8262,7 +8280,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                         for t in 0..arcs.len() {
+                             let (r, a) = arcs[(k0 + t) % arcs.len()];
+                             let w = -v / a;
+-                            if !in_path(r, path) && w.abs() <= 1.0 / feastol && w.abs() >= feastol {
++                            if !in_path(r, path) && w.abs() <= 1.0 / feastol && w.abs() >= feastol && !(mo_p && r >= m0) {
+                                 let _ = j;
+                                 return Some((r, w));
+                             }
+@@ -10492,7 +10510,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 }
+             }
+             if !lasso_rep && !old_only && alloc_run(sepprof::SRC_PATHH) && self.sep_src_on(sepprof::SRC_PATHH, light) {
+-                self.path_aggregation_highs(&vars, lp_rows, &mut cands, &mut push);
++                // 調べ用 `ENOMOTO_MIP_PATHH_MODELONLY` (h80x6320d の調べ、作業木だけ): 経路の集約の元をモデルの行だけにする (カットの行を使わない)
++                // 値 `1`: 始点・相手とも。`s`: 始点だけモデルの行。`p`: 相手だけモデルの行
++                let pr: &[Vec<(usize, f64)>] = if env_str!("ENOMOTO_MIP_PATHH_MODELONLY").as_deref() == Some("1") { &lp_rows[..self.p.m.min(lp_rows.len())] } else { lp_rows };
++                self.path_aggregation_highs(&vars, pr, &mut cands, &mut push);
+             }
+             tag(&mut cands[nsrc0..], sepprof::SRC_PATHH);
+             nsrc0 = cands.len();
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index 33c01c8077..3ff6e86d2f 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -31273,6 +31273,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         let sb_highs = !self.params.submip && env_str!("ENOMOTO_MIP_SB_BUDGET_HIGHS").is_some();
+         let quot = if sb_highs { tunable!("ENOMOTO_T_MIP_SB_HIGHS_QUOT", 0.5, f64) } else { tunable!("ENOMOTO_T_MIP_SB_QUOT", 0.125, f64) } * self.node_iters as f64;
+         let maxsb = quot + if sb_highs { tunable!("ENOMOTO_T_MIP_SB_HIGHS_BASE", 100_000.0, f64) } else { 25_000.0 };
++        // 調べ用 `ENOMOTO_MIP_SBWORK` (h80x6320d の調べ、作業木だけ): 予算を「元の問題の非零 / 今の LP の非零」倍にする
++        // (反復の数でなく、1 反復の手間 (LP の非零に比例すると見る) を掛けた量で数えるのと同じ)
++        let maxsb = if env_str!("ENOMOTO_MIP_SBWORK").is_some() && !self.params.submip {
++            let p = self.p;
++            let m_nnz: usize = p.rows.iter().take(p.m).map(|r| r.len()).sum();
++            let lp_nnz: usize = (0..self.lp.num_rows()).map(|i| self.lp.row(i).len()).sum();
++            let f = m_nnz as f64 / (lp_nnz.max(1) as f64);
++            if depth == 0 && self.params.verbose {
++                eprintln!("MIP: SBWORK: model nnz {m_nnz}, LP nnz {lp_nnz}, budget {maxsb:.0} x {f:.3} -> {:.0}", maxsb * f);
++            }
++            maxsb * f.min(1.0)
++        } else {
++            maxsb
++        };
+         // 試作 `ENOMOTO_MIP_SB_ADAPT` ([`sb_adapt_on`]): 強さ f_A ([`Self::sbad_f`]) で、予算を既定から HiGHS の大きさまで連続に寄せる
+         let sbad = (sb_adapt_on() && !self.params.submip).then(|| self.sbad_f());
+         let (quot, maxsb) = match sbad {
+@@ -40303,6 +40317,31 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             // 試作 `ENOMOTO_MIP_ROOTRESTART2` の `e`: 固定の割合の閾値と RSTCRIT の代わりに、次の段 (木: 期限までの残り) の縮む分と再スタートの手間を比べる
+             let (_, nnz_new, nnz_free, _, _) = self.restart_shrink();
+             let s = nnz_new as f64 / nnz_free.max(1) as f64;
++            // 調べ用 `ENOMOTO_MIP_RR2_SHRINKDIAG` (作業木だけ): 0 に固定した整数列との 2 列の行 (変数上界 a y + b x <= 0 か >= 0) で 0 に縛られる
++            // 連続列 (下限 0) も消えると見たときの縮み s' を出す (判定は変えない)
++            if env_str!("ENOMOTO_MIP_RR2_SHRINKDIAG").is_some() && self.params.verbose {
++                let p = self.p;
++                let (mut extra, mut ecols) = (0usize, 0usize);
++                for j in 0..p.n {
++                    if p.is_int[j] || !(p.col_lo[j] < p.col_up[j]) || self.dom.global_lo[j] == self.dom.global_up[j] || self.dom.global_lo[j] != 0.0 {
++                        continue;
++                    }
++                    let tied = p.cols[j].iter().filter(|&&(i, _)| i < p.m).any(|&(i, a)| {
++                        let r = &p.rows[i];
++                        if r.len() != 2 {
++                            return false;
++                        }
++                        let Some(&(k, _)) = r.iter().find(|&&(k, _)| k != j) else { return false };
++                        let (lo, up) = (p.row_lo[i], p.row_up[i]);
++                        p.is_int[k] && self.dom.global_lo[k] == 0.0 && self.dom.global_up[k] == 0.0 && ((a > 0.0 && up == 0.0) || (a < 0.0 && lo == 0.0))
++                    });
++                    if tied {
++                        ecols += 1;
++                        extra += p.cols[j].iter().filter(|&&(i, _)| i < p.m).count();
++                    }
++                }
++                eprintln!("MIP: RR2_SHRINKDIAG: shrink {s:.4} -> {:.4} with {ecols} continuous columns tied to 0 by fixed integer columns", (nnz_new + extra) as f64 / nnz_free.max(1) as f64);
++            }
+             if nint == 0 || newly == 0 || !self.rr2_value(self.rr2_tree_work(), s, "end") {
+                 return None;
+             }
