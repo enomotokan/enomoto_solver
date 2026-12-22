@@ -190,3 +190,22 @@ HEAD5 の方針: 許容は広げない。返す解の目的値を、漏れの見
   - この worker を通す台本 (slowrest/run.py・rel240d の run.py など) は、何も変えずに `result.warn` が付く。
   - 注意 1: 標準エラーは求解が終わってからまとめて出る (逐次には出ない)。
   - 注意 2: worker が時間切れで殺されると、その回の標準エラーは失われる。
+
+## 7. 2 の件の直し (b): 返す目的値を c^T x にする (試し 7e463379b、`ENOMOTO_MIP_RAWOBJ`。まだ push していない)
+
+- 中身 (`rawobj.patch`、mod.rs だけ):
+  - 一番外の求解の終わりで、返す解を研磨したあと `polish_solution` が返す目的値に、漏れの見積り `WARM_LEAK` を足していた (`z += leak`)。これを足さないようにする。
+  - `polish_solution` の値は、元の問題 (前処理の前の列、`MipProblem` の最小化形) で、返す解 x の c^T x を誤差補償つきの和で計算したもの (`exact_objective`)。
+  - 最大化の問題は、そのあとの `s = p.sense_sign` で符号を戻す (今と同じ所)。
+  - 下界は、そのあとの今の処理 (最適なら z、そうでなければ `best_bound.min(z)`) で c^T x を越えない。
+  - ログの `final leak estimate … (added)` は、足さないときは `not added: RAWOBJ` と出す。
+- 確かめ (作業木 ../es_rawobj = 7e463379b):
+  - check_default: 全部一致 (`check_default_ro.out`)。6 問の目的値は、基準と 1 ビットも違わない。
+  - Python 側のテスト (`tests/`、pytest): RAWOBJ 既定・`=0` とも 80 passed (`pytest_ro.out`・`pytest_ro0.out`)。
+  - fuzz 1T・4T: 15 本すべて rc=0・bad 0・mismatches 0 (`fuzz_ro_t1.out`・`fuzz_ro_t4.out`)。
+  - P58 1T・30 秒・種 1 を、既定と RAWOBJ=0 で比べた (`res_ro.jsonl`)。
+    - 同じ道筋で終わった 36 問は、返す目的値がすべて 1 ビットも同じ。
+    - 残り 21 問は時間切れで、止まった所が時刻で違う (ノード数が違う)。比べの対象にならない。
+    - 1T では、返す解の連続部が研磨で変わらない (見積りが足される) 終わり方はほとんど起きない。
+      変わるのは、4T で木の中の見積りが残ったまま返す回 (ran14x18 の 3712.0000123 のような回) になる。
+- `warn` (6 節): res_ro.jsonl の 116 行すべてに `warn` が付き、警告は 0 件だった。
