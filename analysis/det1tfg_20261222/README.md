@@ -77,3 +77,39 @@
   `ENOMOTO_MIP_DETORDER=0` (または `off`) で前の形 (HashMap の順) に戻せる。
 - check_default (`check_default_Edef.out`、既定そのもの): 6 問とも基準と一致。
 - fuzz (`fuzz_E_t1.out`・`fuzz_E_t4.out`、analysis/orbgrp_20261209/fuzz_default_og.sh の既定そのもの): 1T・4T とも 13 本すべて bad 0。
+
+## 8. HashMap・HashSet の種を固定した型への一括の差し替え (親 HEAD5 の依頼。入れる方向、時機は HEAD5 が知らせる。まだ src には入れていない)
+
+- 部品 (`fixhash/`):
+  - `fixhash.rs`: `src/fixhash.rs` に置く。`crate::fixhash::HashMap<K, V>`・`HashSet<T>` は、種を固定した SipHash (`DefaultHasher::new()`、std の
+    `RandomState` と同じハッシュ関数) の `DetState` を BuildHasher に持つ std の型の別名。`ENOMOTO_MIP_FIXHASH=0` (または `off`) で種を
+    プロセスごとの乱数に戻せる (比べ用)。既存の `ENOMOTO_MIP_DETHASH` (既定で入、一部の走査を鍵の順に並べる) とは別。
+  - `apply_fixhash.py`: リポジトリの根で実行すると、`src/fixhash.rs` と `tests/no_std_hash.rs` を置き、`src/lib.rs` に `pub mod fixhash;` を足し、
+    src の std の型を差し替える (完全名 565・use 行・`::new()` 282 → `::default()`・`with_capacity` 12 → `with_capacity_and_hasher`・
+    `HashSet::from` 2 → `from_iter`)。自前のハッシュ (IdentityU64Hasher) の 5 か所と、BuildHasher を型の引数で受ける `hm_entries` は std の型のまま。
+    何度かけても同じ。e300a8c6f の先では 81 ファイル・530 行の増減で、そのまま build が通った (残りのエラーは 0)。
+  - `no_std_hash.rs`: `tests/` に置く cargo test。src に std の HashMap・HashSet が戻ったら落ちる。
+- 確かめ (worktree で、db7404fe3 の先にかけたもの):
+  - check_default (固定の種): 6 問ともノード数が基準と一致。
+  - 30n20b8・mas76・swath1、1T・種 2・600 秒、固定の種と `FIXHASH=0` を 3 本ずつ:
+    - 既定 (F・G なし): ノード数は 6 本ともそろった (1811 / 72699 / 2302)。ログの違いは、壁時計の CUTFLAT `f` の stall / progress と、
+      時刻で出す進み具合の行だけ。
+    - FG: ノード数は 6 本ともそろった (1811 / 72699 / 3077)。進み具合の行を除いたログは 6 本とも同じで、サブ MIP の手間の内訳
+      (lp・prop・sep) の並びも同じ。
+    - つまり `e` を既定にした後のこの 3 問では、ハッシュの順の揺れは固定でも乱数でも表に出ない。固定にする利点は、まだ残っているかも
+      しれない揺れを元からまとめて消すこと。
+  - 時間 (1T、固定 / 乱数、3 本ずつ): 30n20b8 (FG) 107〜122 / 113〜119 秒、mas76 22〜26 / 22〜27 秒、swath1 37〜39 / 38〜39 秒で重なる。
+    足したのは表を作るたびの OnceLock の読み 1 回だけ。
+- 入れるときは、その時点の先端に `apply_fixhash.py` をかけ、build の残りのエラーを直し、check_default・fuzz 1T/4T・cargo test を通して push する。
+
+## 9. PRBEXT の回帰 (ns1760995 1T で前処理が時間の上限を越える。GZRx が発見、HEAD5 の依頼)
+
+### 9.1 直し 1: 列の探りで前処理の期限を列ごとに見る (不具合の直し、既定)
+
+- 症状 (この台で再現、1T・種 1・600 秒、`prbext/ns1760995_s1_base.log.gz`): 653.6 秒で返り、根の LP を作れない。
+  PRELCG `P` の 1 回目の pass 1 が 473 秒 (17822 列のうち 1600 列、固定 842・組 1900 万本・同値 571)、前処理の 2 回目の pass 1 が 150 秒。
+- 原因: 列の探り (`lcg.rs` の `probe_sweep`) は、前処理の止めの合図 (`presolve_stop`、期限はこの求解の時間の上限) を見ていない。
+  呼び手 (`prelcg.rs` の `lcg_probe`) は 256 列の塊ごとにしか見ない。この問題は 1 列 0.3 秒ほどなので、塊 1 つで約 90 秒越えていた。
+- 直し: `probe_sweep` の列の回りで、列ごとに `presolve_stop()` を見て抜ける (手間の予算で抜けるのと同じ所)。
+- 確かめ (`prbext/ns1760995_s1_fix1.log.gz`): 601.4 秒で返る。2 回目の pass 1 は期限で止まり、深さ 2 の前処理は始めない。
+  根の LP を作れないのは同じ (直し 2 で扱う)。check_default (`prbext/check_default_fix1.out`): 6 問とも一致。
