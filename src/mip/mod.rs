@@ -111,6 +111,7 @@ pub(crate) mod hnf;
 pub(crate) mod hnflat;
 pub(crate) mod latk;
 mod ibagg;
+mod ibyld;
 pub(crate) mod hnfcut;
 pub(crate) mod cutclq;
 pub(crate) mod lcgclq;
@@ -1574,7 +1575,13 @@ fn solve_mip_inner(
                 let leak = f64::from_bits(WARM_LEAK.load(Ordering::Relaxed));
                 // 研磨が整数の丸めだけ (連続列が変わらない) なら、漏れは残っている
                 let same = (0..p.n).all(|j| p.is_int[j] || x[j] == x0[j]);
-                if same && leak > 0.0 {
+                // `ENOMOTO_MIP_RAWOBJ` (既定入、`=0`・`off` で前の形): 返す目的値は返す解 x の元の問題の目的値 c^T x (上の `polish_solution` の
+                // 誤差補償つきの和、最小化形。最大化は下の `s` で戻す) のままにし、漏れの見積りを足さない (返す x と値をそろえる。
+                // 下界は下の `min(z)` で c^T x を越えない。analysis/closedgap_20261222 の 5・7 節)。
+                // 最適と返すときの証明は c^T x に対しても成り立つ: 木は見積りの入った値 z' (>= c^T x、見積りは 0 以上) で刈ったので、
+                // 刈りの上限 lim(z') >= lim(c^T x)。刈った枝 (下界 >= lim(z')) は lim(c^T x) でも刈られる枝なので、c^T x より許容を越えて
+                // 良い解はどの枝にもない
+                if same && leak > 0.0 && !rawobj_on() {
                     z += leak;
                 }
                 if solver::end_diag() || params.verbose || env_str!("ENOMOTO_MIP_POLISH_STATS").is_some() {
@@ -1591,7 +1598,7 @@ fn solve_mip_inner(
                         WARM_POLISH[8].load(Ordering::Relaxed),
                         WARM_POLISH[9].load(Ordering::Relaxed),
                         WARM_POLISH[10].load(Ordering::Relaxed) as f64 / 1e9,
-                        if same { "added" } else { "not added: polished" }
+                        if same && !rawobj_on() { "added" } else if same { "not added: RAWOBJ" } else { "not added: polished" }
                     );
                 }
             }
@@ -3526,6 +3533,11 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
         final_check(p, &mut r);
     }
     r
+}
+
+/// `ENOMOTO_MIP_RAWOBJ` (2026-12-22 から既定、`=0`・`off` で前の形): 返す目的値に漏れの見積り ([`WARM_LEAK`]) を足さず、返す解の c^T x にする
+fn rawobj_on() -> bool {
+    env_def!("ENOMOTO_MIP_RAWOBJ", "1").is_some()
 }
 
 /// 安全網 `ENOMOTO_MIP_FINALCHECK` を使うか (既定で使う。`0`・`off` で使わない)

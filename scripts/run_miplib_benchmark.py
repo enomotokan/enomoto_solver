@@ -172,30 +172,47 @@ def worker_ours(mps: str, time_limit: float, threads: int) -> None:
     from enomoto_solver import benchmark_highs as bh
 
     m, _, _, _ = _read_our_model_compat(bh, Path(mps))
-    # ソルバーの警告 (`MIP: WARNING`) は標準エラーにしか出ないので、求解の間だけ fd 2 を一時ファイルに向けて拾い、
-    # 結果の `warn` に残す (40 行・1 行 400 字まで)。拾った標準エラーは終わってから元の標準エラーにそのまま書き戻す
-    # (--worker-ours を直に呼ぶ台本でも残るように。analysis/closedgap_20261222)
-    import tempfile
+    # ソルバーの警告 (`MIP: WARNING`) は標準エラーにしか出ないので、求解の間だけ fd 2 を管につなぎ、読み手のスレッドが流れてくる分を
+    # そのまま元の標準エラーへ書き出しながら (tee)、`WARNING` を含む行だけ結果の `warn` に残す (40 行・1 行 400 字まで)。
+    # 書き出しは逐次なので、時間切れで殺された回のログも消えない。求解の間は Rust の側が GIL を離している (model.rs の allow_threads)
+    # ので、読み手は止まらない (--worker-ours を直に呼ぶ台本でも残るように。analysis/closedgap_20261222)
+    import threading
     sys.stderr.flush()
     saved = os.dup(2)
-    with tempfile.TemporaryFile() as tf:
-        os.dup2(tf.fileno(), 2)
-        try:
-            t = time.perf_counter()
-            r = m.solve(None, False, time_limit, None, None, threads)
-            t = time.perf_counter() - t
-        finally:
-            sys.stderr.flush()
-            os.dup2(saved, 2)
-            os.close(saved)
-        tf.seek(0)
-        err = tf.read()
+    rfd, wfd = os.pipe()
+    os.dup2(wfd, 2)
+    os.close(wfd)
+    warn: list = []
+
+    def _tee() -> None:
+        buf = b""
+        while True:
+            chunk = os.read(rfd, 1 << 16)
+            if not chunk:
+                break
+            mv = memoryview(chunk)
+            while mv:
+                mv = mv[os.write(saved, mv):]
+            buf += chunk
+            *lines, buf = buf.split(b"\n")
+            for ln in lines:
+                if len(warn) < 40 and b"WARNING" in ln:
+                    warn.append(ln.decode("utf-8", "replace")[:400])
+        if buf and len(warn) < 40 and b"WARNING" in buf:
+            warn.append(buf.decode("utf-8", "replace")[:400])
+
+    th = threading.Thread(target=_tee, daemon=True)
+    th.start()
     try:
-        sys.stderr.buffer.write(err)
+        t = time.perf_counter()
+        r = m.solve(None, False, time_limit, None, None, threads)
+        t = time.perf_counter() - t
+    finally:
         sys.stderr.flush()
-    except Exception:  # noqa: BLE001
-        pass
-    warn = [ln[:400] for ln in err.decode("utf-8", "replace").splitlines() if "WARNING" in ln][:40]
+        os.dup2(saved, 2)  # 管の書き口 (fd 2) を閉じるので、読み手は残りを書き出して終わる
+        th.join()
+        os.close(rfd)
+        os.close(saved)
     print(json.dumps({
         "status": r["status"],
         "objective": r["objective"],
