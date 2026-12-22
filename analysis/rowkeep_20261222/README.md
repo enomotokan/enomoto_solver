@@ -135,3 +135,29 @@ ROWKEEP は主の木 (部分 MIP を除く) の 3 か所の判定だけを替え
   秒の比は台の違い (種 1・2 は def と t が別の台) から来ている見込み。
 - 軽くするなら「外す」(`rk_remove`、H と B を行ごとに比べる。neos5 で 2.5 秒) と「観測」(`rk_observe`、行ごとの HashMap の出し入れ) が先。
   どちらも全体の 1〜2% で、今は手を入れる理由が弱い。
+
+### 既定にする場合の変更の下書き (`default_draft.patch`、版 0926b0a8ac に当てる。コミットしていない。`cargo check` は通る)
+
+- ROWKEEP を既定に: `rowkeep::on()` を `env_def!("ENOMOTO_MIP_ROWKEEP", "1")` に (`=0`・`off` で前の 3 つの仕組みに戻る)。文字 (`has`) も同じ値を読む。
+- `TREEROWS` の既定を `abc` → `bc` (a は ROWKEEP が置き換える。ROWKEEP を切るときは `ENOMOTO_MIP_TREEROWS=abc` を付ける)。
+- NODEROWS_ADAPT の要らない部分を ROWKEEP では通らない: プールの伸びの測り (`pool_gain_on`、`p`・`g` だけが使う)、`u` の記帳 (外した行・戻った行)。
+  閉じた葉の数 (`nra_leaf`) は診断 (`FEAT`・`CONFCUT_DIAG`) も使うので残す。古いコードの削除は次の片付けで。
+- 再スタートの持ち込み `3` は **ROWKEEP の記録につなぐ** (`nra_rec_removed_age` に切り出し、`rk_remove` の年齢の時点 (7) と足す前 (9) でも外したときの年齢を記録する)。
+
+`3` の扱いの判断 (analysis/comboharm_20261124/README.md 10.9 節の記録から):
+- `3` は `k2` (プールの締まったカットの持ち込み) を「既定なら LP に残っていたはずの行」(外したときの年齢 + 経った回 < 年齢の上限) に絞るもの。
+  `3` なしの `k2` は mc11 で 109 秒 (既定 47 秒) と害があり、`3` を足して 43 秒に戻した (mc11 はプールからの持ち込みが 1899 本 → 0 本)。
+  neos-631710 は `k2` の得 (既定 160 秒 → 87〜92 秒) が `3` でも残った (プールからの持ち込み 603 本 → 56〜58 本でも根の固定の連鎖が起きる)。
+- **外す形** (`3` だけを外す) は `r0k2` に戻ることで、mc11 の害が戻る。`2` も外すと neos-631710 の得を失う見込み。
+- **つなぐ形** は、ROWKEEP が外した行にも同じ年齢の絞りを掛けるので、`3` の役目 (持ち込みを若い行に絞る) をそのまま保つ。今の ROWKEEP
+  (片づけで外した行だけが記録される) は、年齢の時点・足す前で外した行を持ち込まないので、持ち込みは少なめになっている。
+- 段 b の問題では、プールからの持ち込みはもともと 0〜4 本 (mas76・neos-911970・kasai・k16x240b・binkar10_1 の `k2: N tight`) で、どちらの形でもほぼ変わらない。
+  決めるには 10.9 節の 6 問 (mc11・neos-631710・fhnw-binpack4-4・roll3000・beasleyC3・mik-250-20-75-4) を、今の ROWKEEP とつなぐ形で比べる必要がある。
+
+### もう 1 つの候補 `ENOMOTO_T_CUTSEL_MIN_REL=0` (根のカット選びの相対の足切りなし) とその ROWKEEP との組の確かめ (版 0926b0a8ac)
+
+- fuzz 一式 (`bash analysis/rowkeep_20261222/fuzz_env.sh <1|4> <札> ENOMOTO_…=値 ...`、15 本):
+  - `cs` (`ENOMOTO_T_CUTSEL_MIN_REL=0`): 1T・4T とも 15 本すべて bad 0・rc 0 (fuzz_slack・fuzz_slack2 は mismatches 0)。THREADS-SEEN は 1T {1}・4T {4}。
+  - `csrk` (`ENOMOTO_T_CUTSEL_MIN_REL=0 ENOMOTO_MIP_ROWKEEP=1`): 同じく 1T・4T とも 15 本すべて bad 0・rc 0。
+  - refbad はどれも既知の fuzz_tiny の種 134 と fuzz_tiny2 の種 1103 だけ。
+- 正式の check_default (`ENOMOTO_T_CUTSEL_MIN_REL=0`): qnet1 (7 → 6 ノード)・mik-250-20-75-4 (7341 → 17405) が違い (目的値は同じ)、ほかの 4 問は一致。
