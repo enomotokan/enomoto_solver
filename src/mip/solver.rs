@@ -32,10 +32,16 @@ pub(crate) mod tcutlazy;
 /// 試作 `ENOMOTO_MIP_ROOTRECUT` (木が進んだら、カットプールで根の LP を取り直して根の界・大域の固定・捨てない行にする)
 #[path = "rootrecut.rs"]
 pub(crate) mod rootrecut;
+/// 診断 `ENOMOTO_MIP_DIAG_RECUTDUMP`・`ENOMOTO_MIP_DIAG_RECUTEVAL` (下界の停滞時のカットの作り直しの見込み、analysis/recut_20261222)
+#[path = "recutdiag.rs"]
+pub(crate) mod recutdiag;
 
 /// 試作 `ENOMOTO_MIP_TCUTPROMO` (木の LP で張り付き続けている大域のカットの行を、木の中でいつでも捨てない行に格上げする)
 #[path = "tcutpromo.rs"]
 pub(crate) mod tcutpromo;
+/// 試作 `ENOMOTO_MIP_ROWKEEP` (木の中で効いていない行を外す 3 つの仕組みを、行ごとの ski-rental の 1 つの物差しにまとめる)
+#[path = "rowkeep.rs"]
+pub(crate) mod rowkeep;
 
 /// 証明 `sum a_j x_j` の境界 `lo`/`up` での最小活動量 (有限部分, 無限の項の数) と `max_j |a_j| (u_j - l_j)`
 /// (余裕がこれ以上ならどの境界も締まらない。境界は締まるだけなので以後も上界)。
@@ -2167,6 +2173,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) rrc: rootrecut::RootRecut,
     /// 試作 `ENOMOTO_MIP_TCUTPROMO` ([`tcutpromo`]): 張り付きの数えと格上げの状態と数
     pub(super) tcp: tcutpromo::TcPromo,
+    /// 試作 `ENOMOTO_MIP_ROWKEEP` ([`rowkeep`]): 効いていない行を外す判定を 1 つの物差しにまとめる
+    pub(super) rk: rowkeep::RowKeep,
     /// LP のカットの行の番号 (追加順に振る、行を消しても変わらない)。`cut_age` と同じ並び。
     pub(super) cut_ids: Vec<u64>,
     pub(super) next_cut_id: u64,
@@ -9869,6 +9877,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         tcl: Default::default(),
         rrc: Default::default(),
         tcp: Default::default(),
+        rk: Default::default(),
         cut_ids: Vec::new(),
         cut_norm: std::collections::HashMap::new(),
         merged_cuts: std::collections::HashSet::new(),
@@ -10369,6 +10378,36 @@ thread_local! {
 /// (P58 1T の p200x1188c・swath1、根の周りの既定化の決定性の確かめ、analysis/rootdef_20261210)
 pub(super) fn rr2_det() -> bool {
     det1t('k') && mip_threads() == 1
+}
+
+/// 試作 `ENOMOTO_MIP_DET1T` の `F` (既定は切、analysis/v031cmp_20261221/neos6_sp98ir.md の 4 節): 1 スレッドで、根のカットのループの止め方
+/// CUTFLAT (`ENOMOTO_MIP_CUTFLAT` の `d`・`e`・`f`、既定は `f`) の速さの秒を、壁時計の秒でなく手間の秒 ([`crate::ticks::total`] × 1e-9) で数える。
+/// 壁時計だと、sp98ir 1T・同じ種でも、再スタートの後の根のカットの 10 回目の判定 (stall / progress) がログの有無・台の負荷で転び、
+/// 9171 / 19946 ノードに分かれた
+pub(crate) fn det1t_cutflat() -> bool {
+    det1t('F') && mip_threads() == 1
+}
+
+/// 区間の時計 (共有の部品): 始めからの秒を、`det` なら手間の秒 ([`crate::ticks::total`] × 1e-9、このスレッドの手間)、そうでなければ壁時計の秒で返す。
+/// 判定に使う秒を 1 スレッドで決定的にするときに、[`std::time::Instant`] の代わりに置く ([`det1t_cutflat`] の CUTFLAT の速さ)
+pub(crate) struct LapClock {
+    wall: std::time::Instant,
+    tk: f64,
+    det: bool,
+}
+
+impl LapClock {
+    pub(crate) fn start(det: bool) -> Self {
+        LapClock { wall: std::time::Instant::now(), tk: if det { crate::ticks::total() } else { 0.0 }, det }
+    }
+
+    pub(crate) fn secs(&self) -> f64 {
+        if self.det {
+            ((crate::ticks::total() - self.tk) * 1e-9).max(0.0)
+        } else {
+            self.wall.elapsed().as_secs_f64()
+        }
+    }
 }
 
 /// 外側の最初の求解の始めに呼ぶ ([`super::solve_problem_inner`]): [`rr2_det`] の時計の起点と時間の上限を置く
@@ -16303,14 +16342,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let m0 = self.p.m;
         let mr = self.lp.num_rows();
         let id0 = self.ncl_tree_id0;
-        if mr <= m0 || self.cut_ids.iter().all(|&id| id < id0) {
+        // 試作 `ENOMOTO_MIP_ROWKEEP` ([`rowkeep`]): 外す割合 f の代わりに、行ごとの H ≥ B で外す (根のカットの行も同じ物差し)
+        let rk = rowkeep::on() && nra_on() && !ncl_on();
+        if mr <= m0 || (!rk && self.cut_ids.iter().all(|&id| id < id0)) {
             return;
         }
         let prot = self.prot_aging_on();
         let mut remove = vec![false; mr];
         let (mut cnt, mut kept) = (0u64, 0u64);
         // `ENOMOTO_MIP_NODEROWS_ADAPT` ([`Self::nra_f`]) では、外せる行のうち年齢の高い順に割合 f だけ外す
-        let frac = if nra_on() && !ncl_on() { Some(if nra_has('u') { self.nra_u_f() } else { self.nra_f() } * self.nra_g_factor()) } else { None };
+        let frac = if rk { Some(1.0) } else if nra_on() && !ncl_on() { Some(if nra_has('u') { self.nra_u_f() } else { self.nra_f() } * self.nra_g_factor()) } else { None };
+        let rkp = if rk { Some(self.rk_prep()) } else { None };
         let mut cand: Vec<(u32, usize)> = Vec::new();
         {
             let b = self.lp.basis_ref();
@@ -16319,10 +16361,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             for k in 0..self.cut_ids.len().min(mr - m0) {
                 let id = self.cut_ids[k];
-                if id < id0 || self.merged_cuts.contains(&id) || (prot && self.queue.is_protected(id)) {
+                if (!rk && id < id0) || self.merged_cuts.contains(&id) || (prot && self.queue.is_protected(id)) {
                     continue;
                 }
                 if b.row[m0 + k] == VarStatus::Basic {
+                    if let Some((pbar, cbar, local)) = &rkp {
+                        if !self.rk_cleanup_due(k, *pbar, *cbar, local) {
+                            kept += 1;
+                            continue;
+                        }
+                    }
                     cand.push((self.cut_age.get(k).copied().unwrap_or(0), k));
                 } else {
                     kept += 1;
@@ -16330,6 +16378,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         let take = match frac {
+            Some(_) if rk => cand.len(),
             Some(f) => {
                 match nra_order() {
                     'a' => cand.sort_by(|x, y| y.0.cmp(&x.0).then(x.1.cmp(&y.1))),
@@ -16384,6 +16433,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         for &(age, k) in &cand[..take] {
             remove[m0 + k] = true;
             cnt += 1;
+            if rk {
+                self.rk_cleanup_mark(m0 + k);
+            }
             // `u`: 外した行を覚えておく (後で LP に戻ったら [`Self::nra_u_returned`] で数える)
             if recu {
                 let (_, up) = self.lp.row_bounds(m0 + k);
@@ -21258,6 +21310,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 試作 `ENOMOTO_MIP_TCUTPIN`: 再スタートせずに、効いているカットの行を外さない行に固めて続ける
                 self.tcutpin();
             } else if tr_due {
+                // 試作 `ENOMOTO_MIP_ROWKEEP`: 行ごとの数えを捨てる
+                self.rk_restart();
                 if self.params.verbose {
                     eprintln!("MIP: TREE restart: {} newly fixed integer columns at node {} ({:.2}s)", self.newly_fixed_ints(), self.nodes, self.start.elapsed().as_secs_f64());
                 }
@@ -22059,6 +22113,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             }
                             self.dom.reset_to_root(self.p);
                         }
+                        // 診断 `ENOMOTO_MIP_DIAG_RECUTDUMP`・`ENOMOTO_MIP_DIAG_RECUTEVAL` ([`recutdiag`]、analysis/recut_20261222)
+                        self.recut_dump_tick();
+                        self.recut_eval_tick();
                         // 試作 `ENOMOTO_MIP_ROOTRECUT` ([`rootrecut`]): 根に戻った所で、成果で配った間隔ごとにカットプールで根の LP を取り直す。
                         // 上がった根の界は取り出したノードの下界の床にもする
                         if rootrecut::on() && self.pool_tid == 0 && self.snap.is_none() && !self.params.submip {
@@ -22701,6 +22758,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let mut pc_lb = f64::NEG_INFINITY;
             let mut pc_tk0: Option<f64> = None;
             let mut pcg_pending: Option<f64> = None;
+            // 試作 `ENOMOTO_MIP_ROWKEEP`: プールのラウンドの前の目的値・手間・最初の行の番号 (戻した 1 本あたりの損 c̄ を測る)
+            let mut rk_pending: Option<(f64, f64, u64)> = None;
             // `NODEROWS_ADAPT` の `r`: 選び直しのラウンドの前の目的値 (解き直しで伸びたかを数える)
             let mut nra_pending: Option<f64> = None;
             // `NODEROWS_ADAPT` の `t`: 選び直しのラウンドの前の目的値と手間 (ticks)、ノードの処理の始めの手間 ([`Self::nra_t_ratio`])
@@ -23257,7 +23316,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             let lim = self.prune_limit();
                             if lim.is_finite() {
                                 self.tr_g_obs((lim - node.lower_bound).max(0.0), crate::ticks::total() - nra_t_tk0);
+                                self.rk_tree_obs((lim - node.lower_bound).max(0.0), crate::ticks::total() - nra_t_tk0);
                             }
+                        }
+                        // 試作 `ENOMOTO_MIP_ROWKEEP`: プールのラウンドの後に LP で切れた: 伸びは打ち切り値まで
+                        if let Some((o0, tk0, id0)) = rk_pending.take() {
+                            let lim = self.prune_limit();
+                            let g = if lim.is_finite() { (lim - o0).max(0.0) } else { 0.0 };
+                            self.rk_round_obs(g, crate::ticks::total() - tk0, self.next_cut_id.saturating_sub(id0));
                         }
                         if let Some(rm) = nra_x_grp.take().filter(|_| resolves == 0) {
                             let lim = self.prune_limit();
@@ -23347,6 +23413,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 if resolves == 0 && node.lower_bound.is_finite() && node_obj.is_finite() {
                     self.tr_g_obs((node_obj - node.lower_bound).max(0.0), crate::ticks::total() - nra_t_tk0);
+                    self.rk_tree_obs((node_obj - node.lower_bound).max(0.0), crate::ticks::total() - nra_t_tk0);
+                }
+                // 試作 `ENOMOTO_MIP_ROWKEEP`: プールのラウンドの解き直しの伸びと手間
+                if let Some((o0, tk0, id0)) = rk_pending.take() {
+                    self.rk_round_obs((node_obj - o0).max(0.0), crate::ticks::total() - tk0, self.next_cut_id.saturating_sub(id0));
                 }
                 if let Some(rm) = nra_x_grp.take().filter(|_| resolves == 0) {
                     if nra_has('v') {
@@ -24459,6 +24530,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let added = if poolsel_on() || nra_pool { self.pool_select_round(&x) } else { self.pool_cut_round(&x, max_cuts) };
                     if added && pool_gain_on() && !nra_pool && !poolsel_on() && !self.params.submip {
                         pcg_pending = Some(obj_pre);
+                    }
+                    if added && rowkeep::on() && !self.params.submip {
+                        rk_pending = Some((obj_pre, tk_pre, id_pre));
                     }
                     if added && nra_pool && nra_has('e') && !poolsel_on() {
                         nra_e_pending = Some((obj_pre, id_pre));
@@ -46977,6 +47051,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if rootrecut::on() && !self.params.submip && self.snap.is_none() && self.pool_tid == 0 {
                 self.rrc_report();
             }
+            if (rowkeep::on() || rowkeep::diag()) && !self.params.submip {
+                self.rk_report();
+            }
             if tcutpromo::on() && !self.params.submip {
                 self.tcp_report();
             }
@@ -47770,6 +47847,7 @@ pub(super) fn inf_all() -> bool {
 /// LCG の中のふだん数えない手間は、LCG の間だけ [`crate::ticks::lcg_count`] で数える (重みは LCG の 1 回の壁時計の秒に当てはめた値)。
 /// これがないと、1 スレッド・同じ種でも P の 58 問のうち 6 問で道筋が分かれた
 /// `W` (2026-12-09 に既定化、利用者の承認): `w` を求解のスレッド数が 1 のときだけ効かせる ([`det1t_lin_work`])。
+/// `F` (試作、既定は切): 根のカットのループの止め方 CUTFLAT の速さの秒を 1 スレッドで手間の秒で数える ([`det1t_cutflat`])。
 /// `w` (試作、既定から外した。analysis/det1t_20261208 の 6 版目): `ENOMOTO_MIP_LINLEARN` の門と溜めの判定の時間 (`us[0..3]`) を、壁時計のマイクロ秒でなく
 /// 手間の時計 ([`crate::ticks::work_clock`]) で数える ([`super::linlearn::LinClock`])。これがないと graph20-20-1rand が 1 スレッドで分かれた。
 /// 今の形では節の解析の手間がほぼ 0 に数えられ、LINLEARN の線形の解析がほぼ止まる (misc07 4T で 1514 → 1 回、H7if の知らせ)
