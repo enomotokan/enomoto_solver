@@ -1,0 +1,20 @@
+{
+ "o_mr16": {
+  "solver": "ours",
+  "lat": true,
+  "env": {
+   "ENOMOTO_T_MIP_MINREL": "16"
+  }
+ },
+ "o_la": {
+  "solver": "ours",
+  "lat": true,
+  "env": {
+   "ENOMOTO_T_MIP_SB_LOOKAHEAD": "1000"
+  }
+ },
+ "h_mr0": {
+  "solver": "highs",
+  "hopt": "mip_pscost_minreliable=0"
+ }
+}
