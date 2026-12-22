@@ -15037,12 +15037,15 @@ fn enum_row_key(prob: &MipProblem, dom: &domain::Domain, i: usize) -> u64 {
     h.finish()
 }
 
-/// 試作 `ENOMOTO_MIP_PRBEXT` (既定は切、analysis/roottime_20261221 の 8 節): PRELCG `P` の列の探りと列挙の手間の上限を、得で延ばす。
+/// `ENOMOTO_MIP_PRBEXT` (2026-12-22 から既定で入、`=0`・`off` で前の形。analysis/roottime_20261221 の 8 節): PRELCG `P` の列の探りと列挙の手間の上限を、得で延ばす。
 /// 最後に得 (固定・締め・同値な組) が出た時点の手間を w_g として、上限を max(今の上限, 2 w_g) にする (損益分岐: 得のない手間が、
 /// 得の出るまでに使った手間を越えたら止める。決め打ちの上限は置かない)。得が出るたびに w_g が進むので、得の分だけ予算が延びる。
-/// 得の出ない問題は今の上限のまま止まる。ex9・ex10 は上限で 1 巡 2000 行中 100 行ほどで止まり、同値な組の置き換えが効く前に終わっていた
+/// 得の出ない問題は今の上限のまま止まる。ex9・ex10 は上限で 1 巡 2000 行中 100 行ほどで止まり、同値な組の置き換えが効く前に終わっていた。
+/// 根拠: ex9 65 → 39 秒・ex10 261 → 102 秒 (1T)、P58 は 1T 1.001・4T 1.017 (秒+10 の幾何平均、1T は両方解けた 49 問でノードがすべて同じ)。
+/// 損: mzzv42z 1T 24.5 → 31.8 秒 (P が 2 巡 → 4 巡に延び、4 巡目は固定が増えず同値な組だけで延びた)、nursesched-sprint02 +11%。
+/// 旧名は PRBGAIN だったが、prelcg.rs の古い試作 `ENOMOTO_MIP_PRBGAIN` (別物) と同名だったので改名した
 pub(crate) fn prbext_on() -> bool {
-    env_str!("ENOMOTO_MIP_PRBEXT").is_some_and(|v| v != "0" && v != "off")
+    !env_str!("ENOMOTO_MIP_PRBEXT").is_some_and(|v| v == "0" || v == "off")
 }
 
 thread_local! {
