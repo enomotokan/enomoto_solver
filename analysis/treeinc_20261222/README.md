@@ -182,7 +182,7 @@ HiGHS が最適値を木の中で見つけた 22 問 (Src `T` 19・木の中の 
 
 ### 7.2 潜り (PLUNGE_NODES・l・t) で打ち切りの多かった組は見つけるようになるか (HEAD5 の問い)
 
-- 打ち切り割合 0.9 以上の組は 11 組あった (doon 3・nexp 3・neos-1456979 s2・s3・fast0507 s3・csched008 s2 ほか)。
+- 打ち切り割合 0.9 以上の組は 10 組あった (doon 3・nexp 3・neos-1456979 s2・s3・fast0507 s3・csched008 s2)。
   - p1k・p10k・l・t で、割合はほぼ 0 になった。
   - それでも最適を見つけたのは、csched008 (p10k で s2・s1、t で s1・s3、l で s2) と、fast0507 s3 (t、470 秒) だけだった。
   - doon・nexp・neos-1456979 s2・s3 は、どの腕でも見つけない。
@@ -219,7 +219,7 @@ HiGHS が最適値を木の中で見つけた 22 問 (Src `T` 19・木の中の 
 
 | 理由 | 問題 (HiGHS との差、秒) | 差の和 | 既存の腕で戻った秒 | 残り |
 |---|---|---|---|---|
-| 根のカット (round_limit で止まる) | pg 362・unitcal_7 959・beasleyC3 84・n5-3 36 | 1441 | cut で +919 (pg・unitcal_7・beasleyC3) | 約 500 (unitcal_7 の残り) |
+| 根のカット (round_limit で止まる) | pg 362・unitcal_7 959・beasleyC3 84・n5-3 36 | 1441 | cut で +938 (pg・unitcal_7・beasleyC3) | 約 500 (unitcal_7 の残り) |
 | 潜り | csched008 1460・supportcase7 340・air05 138 | 1938 | p10k で +575 (csched008)、t で +81 (supportcase7) | 約 1300 |
 | 木の中のサブ MIP (HiGHS の L) | sct2 532・nexp 508・doon 452・fast0507 466 | 1958 | 0 (rens は +36) | 約 1950 |
 | 根の界 (カットの上限以外) | neos-1456979 1075 | 1075 | 0 | 1075 |
