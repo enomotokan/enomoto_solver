@@ -26,8 +26,8 @@ pub(crate) fn on() -> bool {
 
 impl<'a, L: MipLp> Solver<'a, L> {
     /// 大域の定義域に戻し、今のノードの LP 解を起点に [`Self::dive_fix`] で潜って固定する (定義域と LP はノードの状態に戻す)。
-    /// 戻り値は固定した後の (下限, 上限, 固定率)
-    fn hs_fix(&mut self, inc: Option<&[f64]>) -> Option<(Vec<f64>, Vec<f64>, f64)> {
+    /// 戻り値は固定した後の (下限, 上限, 固定率, 目標, 潜りの止まった理由)
+    fn hs_fix(&mut self, inc: Option<&[f64]>) -> Option<(Vec<f64>, Vec<f64>, f64, f64, &'static str)> {
         let p = self.p;
         let saved_lp = self.lp.save_state();
         let saved_dom = self.dom.clone();
@@ -40,7 +40,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let r = self.dive_fix(None, inc);
         self.dom = saved_dom;
         self.lp.restore_state(&saved_lp);
-        r.map(|(lo, up, fr, _, _)| (lo, up, fr))
+        r.map(|(lo, up, fr, target, _, why)| (lo, up, fr, target, why))
     }
 
     /// 1 回分: 暫定解があれば RINS、なければ RENS の形で近傍を作り、サブ MIP を解く。暫定解が良くなれば真。
@@ -55,9 +55,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let fix = self.hs_fix(inc.as_deref());
         let mut status = None;
         let mut fr = 0.0;
+        let mut target = 0.0;
+        let mut why = "none";
         let mut subn = 0u64;
-        if let Some((lo, up, f)) = fix {
+        if let Some((lo, up, f, t, w)) = fix {
             fr = f;
+            target = t;
+            why = w;
             if f >= 0.1 {
                 let mut sub = self.p.clone();
                 sub.col_lo = lo;
@@ -90,7 +94,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         if self.params.verbose {
             eprintln!(
-                "MIP:   HSTREE {} node {} fixing rate {fr:.3} status {:?} sub-nodes {subn} improved {improved} z {:?} -> {:?} dtick {dt:.3}",
+                "MIP:   HSTREE {} node {} fixing rate {fr:.3} (target {target:.3}, dive stop {why}) status {:?} sub-nodes {subn} improved {improved} z {:?} -> {:?} dtick {dt:.3}",
                 if inc.is_some() { "RINS" } else { "RENS" },
                 self.nodes,
                 status.map(|s| s.0),
