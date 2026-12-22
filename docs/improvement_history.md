@@ -14608,3 +14608,14 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 確かめ: 3 件 (ROWKEEP・DET1T の F・G・CLAUSELEN=lt) を入れた形で、下の 2026-12-22 (3 件の確かめ) の節。
 - 戻すとき: `ENOMOTO_MIP_ROWKEEP=0` (TREEROWS も前の `abc` に戻る)。
 - 片付け: TREEROWS の a の本体と試作 `f`・`g`、NODEROWS_ADAPT の割合 (φ・`p`・`u`・NRA_SHARE・試作の文字) は次の片付けで消す対象 (README の「片付けられる古い仕組み」)。
+
+## 2026-12-22: 1T の根のカットのループの止め方と木の中の再スタートのガードを手間で数える (`ENOMOTO_MIP_DET1T` の既定を `onilkWP` から `onilkWPFG` に、`=onilkWP` で前の形。利用者の承認・HEAD5 の依頼)
+
+- 中身: `src/mip/solver.rs` の `det1t` の既定に `F`・`G` を足した (どちらも 1 スレッドのときだけ効く)。
+  - `F` (`det1t_cutflat`): 根のカットのループの止め方 CUTFLAT の速さの秒 (ラウンドの秒・ループの秒・根の LP の秒) を手間の秒で数える。
+  - `G` (`det1t_guard`): 木の中の再スタートのガード KR の木の秒・根のやり直しの見込みを手間の秒で数える。
+- 根拠: analysis/det1tfg_20261222/README.md。sp98ir 1T 種 1 はログ・負荷の有無で 9171 / 19946 ノードに分かれていたのが、F+G で全部 8589 にそろう。
+  P58 1T (600 秒、種 1・2) で def との差は ±1% (FG / def 0.999・0.998)。mas76 1T 種 1 も負荷の有無で 58367 / 121849 に分かれていたのが F でそろう
+  (analysis/rowkeep_20261222/README.md の mas76 の節)。
+- 確かめ: 3 件を入れた形で、下の 2026-12-22 (3 件の確かめ) の節。
+- 戻すとき: `ENOMOTO_MIP_DET1T=onilkWP`。

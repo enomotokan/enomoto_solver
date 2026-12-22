@@ -10468,7 +10468,7 @@ pub(super) fn rr2_det() -> bool {
     det1t('k') && mip_threads() == 1
 }
 
-/// 試作 `ENOMOTO_MIP_DET1T` の `F` (既定は切、analysis/v031cmp_20261221/neos6_sp98ir.md の 4 節): 1 スレッドで、根のカットのループの止め方
+/// `ENOMOTO_MIP_DET1T` の `F` (2026-12-22 に既定化、analysis/det1tfg_20261222、analysis/v031cmp_20261221/neos6_sp98ir.md の 4 節): 1 スレッドで、根のカットのループの止め方
 /// CUTFLAT (`ENOMOTO_MIP_CUTFLAT` の `d`・`e`・`f`、既定は `f`) の速さの秒を、壁時計の秒でなく手間の秒 ([`crate::ticks::total`] × 1e-9) で数える。
 /// 壁時計だと、sp98ir 1T・同じ種でも、再スタートの後の根のカットの 10 回目の判定 (stall / progress) がログの有無・台の負荷で転び、
 /// 9171 / 19946 ノードに分かれた
@@ -10476,7 +10476,7 @@ pub(crate) fn det1t_cutflat() -> bool {
     det1t('F') && mip_threads() == 1
 }
 
-/// 試作 `ENOMOTO_MIP_DET1T` の `G` (既定は切、analysis/v031cmp_20261221/neos6_sp98ir.md の 5 節の 1 位): 1 スレッドで、木の中の再スタートの
+/// `ENOMOTO_MIP_DET1T` の `G` (2026-12-22 に既定化、analysis/det1tfg_20261222、analysis/v031cmp_20261221/neos6_sp98ir.md の 5 節の 1 位): 1 スレッドで、木の中の再スタートの
 /// ガード (`ENOMOTO_MIP_TREE_RESTART_GUARD`、既定の `KR`、[`Solver::tree_restart_guard_ok`]) の木の秒と根のやり直しの見込みの秒を、壁時計の秒でなく
 /// 手間の秒で数える。壁時計だと、木の秒と根の秒の比で決まる再スタートの有無が、台の速さ・ログの有無で転びうる
 pub(crate) fn det1t_guard() -> bool {
@@ -45379,7 +45379,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_TIMEDEP` の `e` (analysis/timedep_20261114.md): 木の「秒」と根のやり直しの見込みを、木のノード・強分枝の LP の反復と
         // 木に入るまでの LP の反復 (主の LP + ヒューリスティクス) で数える (`R`・`c`・`C` の比べ。`l` は残りの秒と比べるので使わない)
         let td_e = super::timedep('e');
-        // 試作 `ENOMOTO_MIP_DET1T` の `G` ([`det1t_guard`]): 木の秒と根のやり直しの見込みを、1 スレッドで手間の秒 (木に入った時点の手間
+        // `ENOMOTO_MIP_DET1T` の `G` ([`det1t_guard`]): 木の秒と根のやり直しの見込みを、1 スレッドで手間の秒 (木に入った時点の手間
         // `tr_tk0` から、根はこの求解の始めの手間 `ticks0` から `tr_tk0` まで) で数える (`TIMEDEP` の `e` があればそちら)
         let tg = !td_e && det1t_guard();
         let tree_t = if td_e {
@@ -48135,8 +48135,8 @@ pub(super) fn inf_all() -> bool {
 }
 
 /// `ENOMOTO_MIP_DET1T` の文字 (analysis/det1t_20261120): 1 スレッドで同じ種の結果を再現させるため、時間で決めている所を手間で決める。
-/// 既定 `onilkWP` (`P` は 2026-12-13 に既定化 (決定性の直し、HEAD5 経由)、`onil` は 2026-11-21 に既定化、`k` は 2026-12-08 に既定化 (親の依頼・利用者の承認)、`W` は 2026-12-09 に既定化 (利用者の承認))。
-/// `=onil` で `k` の前の形、`=onilk` で `W` の前の形、`=0` で以前の形。
+/// 既定 `onilkWPFG` (`F`・`G` は 2026-12-22 に既定化 (利用者の承認、analysis/det1tfg_20261222)、`P` は 2026-12-13 に既定化 (決定性の直し、HEAD5 経由)、`onil` は 2026-11-21 に既定化、`k` は 2026-12-08 に既定化 (親の依頼・利用者の承認)、`W` は 2026-12-09 に既定化 (利用者の承認))。
+/// `=onil` で `k` の前の形、`=onilk` で `W` の前の形、`=onilkWP` で `F`・`G` の前の形、`=0` で以前の形。
 /// `w` は 2026-12-09 に既定に入れたが、既定の LINLEARN の門を止めてしまった (節の側の手間がほぼ 0 に数えられた) ので既定から外し、
 /// 区間ごとの重さを掛ける直しの後も 4T で約 3% 遅かった (線形の解析を絞りすぎる。重さが問題ごとにずれる。analysis/det1t_20261208 の 7 版目の追い調べ) ので、
 /// 1 スレッドのときだけ効かせる `W` を既定にした (`=onilkw` で全スレッド数に入る)。
@@ -48150,13 +48150,13 @@ pub(super) fn inf_all() -> bool {
 /// LCG の中のふだん数えない手間は、LCG の間だけ [`crate::ticks::lcg_count`] で数える (重みは LCG の 1 回の壁時計の秒に当てはめた値)。
 /// これがないと、1 スレッド・同じ種でも P の 58 問のうち 6 問で道筋が分かれた
 /// `W` (2026-12-09 に既定化、利用者の承認): `w` を求解のスレッド数が 1 のときだけ効かせる ([`det1t_lin_work`])。
-/// `F` (試作、既定は切): 根のカットのループの止め方 CUTFLAT の速さの秒を 1 スレッドで手間の秒で数える ([`det1t_cutflat`])。
-/// `G` (試作、既定は切): 木の中の再スタートのガード KR の木の秒・根の秒を 1 スレッドで手間の秒で数える ([`det1t_guard`])。
+/// `F` (2026-12-22 に既定化): 根のカットのループの止め方 CUTFLAT の速さの秒を 1 スレッドで手間の秒で数える ([`det1t_cutflat`])。
+/// `G` (2026-12-22 に既定化): 木の中の再スタートのガード KR の木の秒・根の秒を 1 スレッドで手間の秒で数える ([`det1t_guard`])。
 /// `w` (試作、既定から外した。analysis/det1t_20261208 の 6 版目): `ENOMOTO_MIP_LINLEARN` の門と溜めの判定の時間 (`us[0..3]`) を、壁時計のマイクロ秒でなく
 /// 手間の時計 ([`crate::ticks::work_clock`]) で数える ([`super::linlearn::LinClock`])。これがないと graph20-20-1rand が 1 スレッドで分かれた。
 /// 今の形では節の解析の手間がほぼ 0 に数えられ、LINLEARN の線形の解析がほぼ止まる (misc07 4T で 1514 → 1 回、H7if の知らせ)
 pub(super) fn det1t(c: char) -> bool {
-    env_def!("ENOMOTO_MIP_DET1T", "onilkWP").is_some_and(|v| v.contains(c))
+    env_def!("ENOMOTO_MIP_DET1T", "onilkWPFG").is_some_and(|v| v.contains(c))
 }
 
 /// 試作 (`ENOMOTO_MIP_LCGBANK` の `H`・`K`・`3`、analysis/lcgbank1t_20261210。HEAD5 の依頼・利用者の案): ノード単位で、閉じたノードの重み 0.5^深さ を
