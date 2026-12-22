@@ -216,3 +216,6 @@ bab2・irish は、ここまでの腕ではどれも解が出ない。germanrr�
   - nestscn: nestsc と nodes の両方
 - 条件: 版 ec7f03d69、300 秒、種 1〜3。問題は 10teams・rout・30n20b8・roll3000・neos-1456979 (1T)、neos-1456979 (4T、札 *_t4)、cmflsp50-24-8-8 (1T、Gkoa の記録と重なる腕は外す)。
 - 作業表は jobs_nestsc.json、結果は res_nestsc_FKBv.jsonl、台本は run_p58.py (追加の環境変数の THREADS でスレッド数を指定)。
+- 変更 (HEAD5、2026-12-22): cmflsp50 は Gkoa の計測 (nestmin 1/5・nestwide 5/5 で、得には入れ子の RENS の時間の枠が要る) に任せて表から外した。
+  1T の 5 問 × 種 1〜3 に、腕 d_fm (SUBMIP_HIGHS_DEEP=-c + RENS_NODES_MULT=1 + RENS_TIME_FRAC=1 + RENS_TIME_MAX=1e9) を足した。
+  表を変えたのは 31 件目の後。それより前の (問題, 種) では、d_fm だけが他の腕と続けて並んでいない。
