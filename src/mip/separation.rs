@@ -933,6 +933,8 @@ pub(super) struct SepState {
     pub(super) nc_rdec: u8,
     /// 試作 `ENOMOTO_MIP_NODECNT` の `p`・`h` で [`Self::tree_sep_fc`] を立てたか (固定費用ネットワーク型の判定には当たらない)
     pub(super) nc_path_forced: bool,
+    /// 試作 `ENOMOTO_MIP_IBYLD` ([`super::ibyld`]): 根のカットのループで族ごとに数えた成果と implbd の採り方
+    pub(super) ibyld: super::ibyld::IbYield,
     /// 同 `r`: 根のカットのループで採ったカットの指紋 (係数と右辺のハッシュ) → 経路集約から来たか
     pub(super) nc_root_fp: std::collections::HashMap<u64, bool>,
     /// 試作 `ENOMOTO_MIP_CONFCUT`: 分離の候補にした衝突・証明のカットの指紋 (真なら証明)
@@ -2512,6 +2514,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if alloc {
             super::sepalloc::activate(true);
             let ok = self.root_cut_loop_tdd(root_iters);
+            self.ibyld_end();
             if self.params.verbose {
                 if let Some(m) = super::sepalloc::summary() {
                     eprintln!("{m}");
@@ -2520,7 +2523,23 @@ impl<'a, L: MipLp> Solver<'a, L> {
             super::sepalloc::activate(false);
             return ok;
         }
-        self.root_cut_loop_tdd(root_iters)
+        let ok = self.root_cut_loop_tdd(root_iters);
+        self.ibyld_end();
+        ok
+    }
+
+    /// 試作 `ENOMOTO_MIP_IBYLD` ([`super::ibyld`]): 根のカットのループの終わり (最後のラウンドの数え・`r` の外し・表示)
+    fn ibyld_end(&mut self) {
+        if !super::ibyld::on() || self.params.submip {
+            return;
+        }
+        self.ibyld_observe();
+        if super::ibyld::has('r') {
+            self.ibyld_remove_slack();
+        }
+        if self.params.verbose {
+            eprintln!("{}", self.sep.ibyld.summary());
+        }
     }
 
     fn root_cut_loop_tdd(&mut self, root_iters: u64) -> bool {
@@ -2851,7 +2870,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let t_loop0 = super::cap_clock();
         // 試作 `ENOMOTO_MIP_CUTHARD` ([`super::solver::cuthard`]): 時計 (`cap_clock`、既定では手間) と壁時計の比を取るための、ループの始めの壁時計
         let t_loop0w = std::time::Instant::now();
-        // 試作 `ENOMOTO_MIP_DET1T` の `F` ([`super::solver::det1t_cutflat`]): CUTFLAT の速さの秒を 1 スレッドで手間の秒で数える
+        // `ENOMOTO_MIP_DET1T` の `F` ([`super::solver::det1t_cutflat`]): CUTFLAT の速さの秒を 1 スレッドで手間の秒で数える
         let cf_det = super::solver::det1t_cutflat();
         let cf_loop = super::solver::LapClock::start(cf_det);
         // 試作 `ENOMOTO_MIP_CUTLEN` (下の説明): 外側の根の主のループだけ (サブ MIP・裏のカット・続きのループでは使わない)
@@ -4066,6 +4085,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 cutstop = "lp_integral";
                 break;
             }
+            // 試作 `ENOMOTO_MIP_IBYLD` ([`super::ibyld`]): 前のラウンドで足した行が今の LP で張り付いているかを数える (分離の前。`s` の判定もここで更新)
+            if super::ibyld::on() && !self.params.submip {
+                self.ibyld_observe();
+            }
             let t_sep = std::time::Instant::now();
             let t_round0 = t_sep;
             let cf_round = super::solver::LapClock::start(cf_det);
@@ -4458,6 +4481,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let max_cuts = if self.rch_part('N') { tunable!("ENOMOTO_T_MIP_ROOT_CUT_HIGHS_MAX_CUTS", if self.pool_part('N') { 1000usize } else { 500 }, usize) } else { tunable!("ENOMOTO_T_MIP_ROOT_MAX_CUTS", 50usize, usize) }.min(p.m.max(50));
             let max_cuts = if adapt_max_cuts > 0 { adapt_max_cuts } else { max_cuts };
             let max_cuts = max_cuts.min(lp_cap_cuts);
+            if !self.params.submip {
+                super::dyncount::inc(super::dyncount::ROOTCUT_ROUND);
+                if cands.len() > max_cuts {
+                    super::dyncount::inc(super::dyncount::ROOTCUT_OVER_MAX);
+                }
+            }
             let (forced, cands): (Vec<Candidate>, Vec<Candidate>) = cands.into_iter().partition(|c| c.forced);
             // 試作 `ENOMOTO_MIP_CLQROW=2` (analysis/cutrobust_20261124): clique の候補は別に選んで足す (本数の上限は同じ)。clique のカットは非零が
             // 少なく効き目が大きく出るので、同じ枠で選ぶと非零の多い単体表のカット (nw04 では 1 本 6〜8 万) を最良の半分の閾値で押し出す
@@ -4797,6 +4826,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.sl_prepare(&chosen, &x);
             }
             let row_effs: Vec<f64> = if cl_a { chosen.iter().map(|c| c.efficacy).collect() } else { Vec::new() };
+            // 試作 `ENOMOTO_MIP_IBYLD` ([`super::ibyld`]): 足す行の族 (足した後に番号と合わせて覚える)
+            let ib_fams: Option<Vec<u8>> = (super::ibyld::on() && !self.params.submip).then(|| chosen.iter().map(|c| super::ibyld::family(c.src)).collect());
             let mut rows: Vec<(Vec<(usize, f64)>, f64, f64)> = chosen.into_iter().map(|c| (c.coefs, f64::NEG_INFINITY, c.rhs)).collect();
             total_added += rows.len();
             // `x` (共有の置き場がないとき): 負けた写しから足したカットのうち選ばれた数を数える
@@ -4920,6 +4951,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let dse_check = env_str!("ENOMOTO_MIP_DEBUG_DSE_CHECK").is_some() && !self.params.submip;
             if dse_check {
                 self.lp.debug_dse_check(&format!("round {round} before add_rows"));
+            }
+            // 試作 `ENOMOTO_MIP_IBYLD`: 足す行の番号・族と、足す前の LP の値を覚える (行は `add_cut_rows` で `next_cut_id` から順に番号が付く)
+            if let Some(f) = ib_fams {
+                let obj = self.lp.objective();
+                let id0 = self.next_cut_id;
+                self.sep.ibyld.before_add(f, obj, id0);
             }
             self.add_cut_rows(&rows);
             if sl_on {
@@ -7438,6 +7475,51 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// LP にカットの行を加える (年齢 0)。
     #[track_caller]
+    /// 試作 `ENOMOTO_MIP_IBYLD` ([`super::ibyld`]): 前のラウンドで足した行が今の LP で張り付いているか (論理変数が非基底) を数える
+    fn ibyld_observe(&mut self) {
+        let m0 = self.p.m;
+        let mr = self.lp.num_rows();
+        let b = self.lp.basis_ref();
+        let pos: std::collections::HashMap<u64, usize> = self.cut_ids.iter().enumerate().map(|(k, &id)| (id, m0 + k)).collect();
+        let obj = self.lp.objective();
+        let tight = |id: u64| pos.get(&id).filter(|&&i| i < mr).map(|&i| b.row[i] != VarStatus::Basic);
+        let mut st = std::mem::take(&mut self.sep.ibyld);
+        st.observe(obj, tight);
+        self.sep.ibyld = st;
+    }
+
+    /// 試作 `ENOMOTO_MIP_IBYLD` の `r` ([`super::ibyld`]): 根のカットのループの終わりに、implbd から足した行のうち今の LP で
+    /// 張り付いていないもの (論理変数が基底で活動が右辺より小さい) を外す ([`Self::inactive_cut_mask`] と同じ判定、まとめたカットの行は外さない)
+    fn ibyld_remove_slack(&mut self) {
+        let m0 = self.p.m;
+        let mr = self.lp.num_rows();
+        if mr <= m0 || self.sep.ibyld.implbd_ids.is_empty() {
+            return;
+        }
+        let b = self.lp.basis_ref();
+        let act = self.lp.row_activities_ref();
+        let mut remove = vec![false; mr];
+        let mut n = 0usize;
+        for i in m0..mr {
+            let id = self.cut_ids[i - m0];
+            if b.row[i] == VarStatus::Basic && self.sep.ibyld.implbd_ids.contains(&id) && !self.merged_cuts.contains(&id) {
+                let (_, up) = self.lp.row_bounds(i);
+                if act[i] < up - 1e-6 * (1.0 + up.abs()) {
+                    remove[i] = true;
+                    n += 1;
+                }
+            }
+        }
+        drop(b);
+        drop(act);
+        if self.params.verbose {
+            eprintln!("MIP: IBYLD r: removed {n} slack implied bound cut rows of {} LP rows at the end of the root cut loop", mr);
+        }
+        if n > 0 {
+            self.delete_lp_rows(&remove);
+        }
+    }
+
     pub(super) fn add_cut_rows(&mut self, rows: &[(Vec<(usize, f64)>, f64, f64)]) {
         if rowsrc_on() && !self.params.submip {
             rowsrc_count(std::panic::Location::caller(), true, rows.len());
@@ -7448,7 +7530,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.rk_readd(rows);
         }
         // 試作 `ENOMOTO_MIP_NODEROWS_ADAPT` の `u`: nra が外した行が戻ったかを数える
-        if !self.params.submip && super::solver::nra_on() && super::solver::nra_has('u') {
+        if !self.params.submip && super::solver::nra_on() && super::solver::nra_has('u') && !super::solver::rowkeep::on() {
             self.nra_u_returned(rows);
         }
         // 試作 `ENOMOTO_MIP_CONFCUT`: 衝突・証明のカット (分離の候補にしたものの指紋) が入った数を数える
@@ -10503,7 +10585,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             // 2 非零で 1 本ずつ別の (y, x) の組を締めるので、根では選択 (質の閾値・平行度) を通さずに全部入れる (HiGHS も
             // implied bound カットはプールに直接入れる)。pg: 選択を通すと根 -9027、通さなければ -8680 (HiGHS -8680) で 60 秒で解けない -> 7.9 秒
-            if env_str!("ENOMOTO_MIP_IMPLBD_SELECT").is_none() {
+            // 試作 `ENOMOTO_MIP_IBYLD` の `s` ([`super::ibyld`]): implbd の張り付いた割合が他の族を下回る間は選びを通す
+            if env_str!("ENOMOTO_MIP_IMPLBD_SELECT").is_none() && !(super::ibyld::has('s') && !self.params.submip && self.sep.ibyld.unforced) {
                 for c in &mut cands[n0..] {
                     c.forced = true;
                 }
