@@ -1951,6 +1951,12 @@ impl Engine {
             if crate::ticks::total() - t0 > budget_ticks {
                 break;
             }
+            // 前処理の止めの合図 (期限・取り消し、[`super::presolve_stop`]) を列ごとに見る。呼び手 (`lcg_probe`) は 256 列の塊ごとにしか
+            // 見ないので、1 列が重い問題では期限を大きく越えていた (ns1760995 1T: 1 列 0.35 秒、塊 1 つで約 90 秒。600 秒の上限で 670 秒で返った、
+            // analysis/det1tfg_20261222 の 9 節)
+            if super::presolve_stop() {
+                break;
+            }
             if j >= p.n || !p.is_int[j] || !(d.lo[j] == 0.0 && d.up[j] == 1.0) {
                 continue;
             }
