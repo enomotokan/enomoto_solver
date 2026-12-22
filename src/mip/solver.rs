@@ -29500,8 +29500,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let fix_c = lcgbank_fix('c');
         // `w`・`t`: 守りの試作 (既定に含めない、33 節)
         let (fix_w, fix_t) = (lcgbank_fix('w'), lcgbank_fix('t'));
-        // `b`: 1 回の上限・外れで取り分を下げる・外れの後の貯えを捨てる (試作、既定に含めない)
-        let fix_b = lcgbank_fix('b');
+        // `b`: 1 回の上限・外れで取り分を下げる・外れの後の貯えを捨てる (2026-12-20 に既定化)。中身は試作 `ENOMOTO_MIP_LCGBANK_FIXB` の文字で選ぶ
+        let (fix_bw, fix_br, fix_bd) = (super::hybrid::lcgbank_fixb('w'), super::hybrid::lcgbank_fixb('r'), super::hybrid::lcgbank_fixb('d'));
         // `LCGBANK` の `e` (試作、35 節): 成果で配る
         let eff = lcgbank('e');
         let w_open = if fix_c || fix_w || eff { self.lcg_open_weight(depth) } else { 0.0 };
@@ -29620,8 +29620,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let b = self.lcgb.as_ref().unwrap();
         // `e`: 効率の比 (事前は `q` なら q、なければ 1/2)
         let share = if eff { b.eff_share(prior) } else { share };
-        // `b` の (2): LCG の当たりの率の事後の平均を掛ける (外れが続くほど下がる)
-        let share = if fix_b { share * (b.lcg.hits + 1.0) / (b.lcg.n + 2.0) } else { share };
+        // `b` の (2) (`LCGBANK_FIXB` の `r`): LCG の当たりの率の事後の平均を掛ける (外れが続くほど下がる)
+        let share = if fix_br { share * (b.lcg.hits + 1.0) / (b.lcg.n + 2.0) } else { share };
         // `d` (試作、analysis/lcgbank1t_20261210。LCGTHREAD の e の試し直しと同じ仕組み): 取り分が 0 か 1 に張り付いた (成果 0 の腕が
         // 締め出された) とき、締め出した時刻 (根の後からの秒) を覚え、そこからの経過がその時刻を越えるか暫定解が変わったら (待ちは倍々に伸びる)、
         // 締め出された腕を 1 区切り試し直す。LCG なら最初の 1 回 (自然な単位) と同じ秒だけ回し、木なら前の LCG の 1 回と同じ秒だけ LCG を止める
@@ -29704,8 +29704,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             Some(u1) if fix_t => secs.min(u1 + b.hit_secs),
             _ => secs,
         };
-        // `b` の (1): 直前の木の窓の秒まで
-        let secs = if fix_b { secs.min(now - b.win_t) } else { secs };
+        // `b` の (1) (`LCGBANK_FIXB` の `w`): 直前の木の窓の秒まで
+        let secs = if fix_bw { secs.min(now - b.win_t) } else { secs };
         if secs <= 0.0 {
             return false;
         }
@@ -29786,14 +29786,21 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else if hit {
             b.hit_secs += used;
         }
-        // `b` の (3): 外れた回の後は、使わずに残った貯えを捨てる (使った秒を、今の取り分 × 経過まで進める)
-        if fix_b && !hit && force_l.is_none() {
+        // `b` の (3) (`LCGBANK_FIXB` の `d`): 外れた回の後は、使わずに残った貯えを捨てる (使った秒を、今の取り分 × 経過まで進める)
+        if fix_bd && !hit && force_l.is_none() {
             b.spent = b.spent.max(share * (t_end - b.t0));
         }
         b.win_z = z2;
         b.win_lb = lb2;
         b.win_sig = sig1;
         b.win_lcgc = self.lit_conflicts.lcg_stats[0] + self.lit_conflicts.lcg_stats[1];
+        // 診断 `ENOMOTO_MIP_DIAG_LCGB` (解き方は変えない)
+        if super::hybrid::diag_lcgb() {
+            eprintln!(
+                "LCGB {{\"t\":{:.3},\"secs\":{:.4},\"used\":{:.4},\"hit\":{},\"tree_hit\":{},\"share\":{:.5},\"spent\":{:.3},\"n\":{},\"hits\":{},\"tree_secs\":{:.4}}}",
+                t_end - b.t0, secs, used, hit, tree_hit, share, b.spent, b.lcg.n, b.lcg.hits, tree_secs
+            );
+        }
         let _ = b;
         if fix_c || fix_w || eff {
             let w1 = self.lcg_open_weight(depth);
