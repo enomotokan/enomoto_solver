@@ -5,7 +5,7 @@
 
 ## 0. 測り方 (段 1)
 
-- 版: e931370a5c (src)。1T・600 秒・種 1〜3、OPENBLAS_NUM_THREADS=1、highspy 1.16.1。同じ (問題, 種) の 2 本は同じ台で続けて回す。
+- 版: d5db94f1af (src)。1T・600 秒・種 1〜3、OPENBLAS_NUM_THREADS=1、highspy 1.16.1。同じ (問題, 種) の 2 本は同じ台で続けて回す。
 - 解探しの差を除く与え方: **両方に最適解そのものを開始解として与える** (`run.py`)。
   - 解は MIPLIB の解のファイル (`sol/<問題>.sol.gz`)。`sol.py` で 13 問とも目的値が最適値と一致し、行・整数・境界の違反が 1e-6 未満と確かめた。
   - HiGHS: `hworker.py` で `setSolution`。**打ち切り値 (objective_bound) の形は使えない**: 1.16.1 は MIP で
