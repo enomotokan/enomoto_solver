@@ -22200,6 +22200,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if let Some(pd) = self.pd.as_mut() {
                 pd.on_node(node.depth, node.lower_bound);
             }
+            super::separation::pathdiag_set_depth(node.depth);
             if lbnode_diag() {
                 let k = if from_plunge {
                     0
