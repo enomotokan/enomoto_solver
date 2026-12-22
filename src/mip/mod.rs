@@ -15053,6 +15053,45 @@ pub(crate) fn prbext_on() -> bool {
 thread_local! {
     /// [`prbext_on`]: [`enumerate_rows`] で最後に得が出た時点の手間 ([`ENUM_PCAP`] の物差し)。列の探りの上限に引き継ぐ
     pub(super) static ENUM_LAST_GAIN_PW: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+    /// [`prbext2`] の `a`: この探り (`ProbeCap` の数えの始め) の時計の始め ([`prbext_clock`] の秒)。[`enumerate_rows`] の延長の見込みに使う
+    pub(super) static ENUM_EXT_T0: std::cell::Cell<f64> = const { std::cell::Cell::new(f64::NAN) };
+}
+
+/// 試作 `ENOMOTO_MIP_PRBEXT2` (既定は切、analysis/det1tfg_20261222 の 9.3 節、親 HEAD5 の判断で A+B): PRBEXT の延長の歯止め。文字で選ぶ。`1` は全部
+/// - `a`: 延長 (上限を 2 × 最後に得が出た時点の手間まで延ばすこと) は、その 2 倍の所までに要る秒の見込み (この探りのここまでの秒 ÷ 手間の速さ) が、
+///   前処理の期限までの残りの秒に収まるときだけにする。収まらなければ基準の上限で止める。1 スレッドの手間の時計 ([`solver::det1t_left`]) が
+///   あればそれで数える (決定的)。新しい割合・閾値はない (ns1760995 1T は PRBEXT で前処理が 556 秒・時間の上限を越えた)
+/// - `b`: 1 行・1 列の平均の手間が上限の 1/16 を越える重い問題では、上限を 16 行・16 列ごとでなく毎回見る (1/16 は今の 16 ごとの判定から来る数。
+///   ns1760995 は 1 行 3e8 で、16 行ごとの判定の間に上限の 5 倍を越えた)
+/// - `w`: `a` の見込みを、1 スレッドでも手間の時計でなく壁時計で数える ([`prbext_clock`])
+pub(crate) fn prbext2(c: char) -> bool {
+    env_def!("ENOMOTO_MIP_PRBEXT2", "").is_some_and(|v| v.contains(c) || v.contains('1'))
+}
+
+/// [`prbext2`] の時計: (今の秒, 前処理の期限までの残りの秒)。1 スレッドの手間の時計なら手間の秒、そうでなければ壁時計。
+/// `w` ([`prbext2`]) なら 1 スレッドでも壁時計 (手間の秒は問題によって壁時計よりずっと遅く進む: ns1760995 1T の P の pass 1 は壁時計 473 秒に
+/// 手間 128 秒で、手間の時計では残りが多く見えて延長が止まらなかった。README 9.3 節)
+pub(crate) fn prbext_clock() -> (f64, Option<f64>) {
+    if !prbext2('w') {
+        if let Some(left) = solver::det1t_left() {
+            return (crate::ticks::total() * 1e-9, Some(left));
+        }
+    }
+    static T0: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let now = std::time::Instant::now();
+    let t = now.duration_since(*T0.get_or_init(|| now)).as_secs_f64();
+    (t, presolve_deadline().map(|dl| dl.saturating_duration_since(now).as_secs_f64()))
+}
+
+/// [`prbext2`] の `a`: 始め (時計 `t0`・手間 0) から今の手間 `pw` までの速さで、延長の先 `target` まで回る秒の見込みが残りに収まるか
+pub(crate) fn prbext_room(t0: f64, pw: f64, target: f64) -> bool {
+    if !prbext2('a') || !t0.is_finite() || target <= pw {
+        return true;
+    }
+    let (now, left) = prbext_clock();
+    let Some(left) = left else { return true };
+    let rate = (now - t0).max(0.0) / pw.max(1.0);
+    (target - pw) * rate <= left
 }
 
 /// [`ENUM_PCAP`] の物差しでの今の手間
@@ -15440,6 +15479,8 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
     }
     let mut out: Vec<(usize, bool, f64)> = Vec::new();
     let (mut fails, mut done, mut nsol) = (0usize, 0usize, 0usize);
+    // `ENOMOTO_MIP_PRBEXT2` の `b`: 行を選んだ後 (最初の行の前) の手間
+    let mut enum_pw_row0 = 0.0f64;
     for (i, _) in &keep {
         if done % 16 == 0 && presolve_stop() {
             break;
@@ -15469,11 +15510,20 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
             }
             // `ENOMOTO_MIP_PRBEXT` ([`prbext_on`]): 上限を max(上限, 2 × 最後に得が出た時点の手間) にする
             let over = if prbext_on() {
-                enum_pcap_pw(pc, dom, sel_work) > pc.2.max(2.0 * ENUM_LAST_GAIN_PW.with(|c| c.get()))
+                let pw = enum_pcap_pw(pc, dom, sel_work);
+                let ext = 2.0 * ENUM_LAST_GAIN_PW.with(|c| c.get());
+                // `ENOMOTO_MIP_PRBEXT2` の `a` ([`prbext2`]): 延長の先までの見込みの秒が残りに収まらなければ延ばさない
+                let ext = if ext > pc.2 && pw > pc.2 && !prbext_room(ENUM_EXT_T0.with(|c| c.get()), pw, ext) { pc.2 } else { ext };
+                pw > pc.2.max(ext)
             } else {
                 enum_pcap_over(pc, dom, sel_work)
             };
-            if done > 0 && done % 16 == 0 && over {
+            // `b` ([`prbext2`]): 1 行の平均の手間 (行を選んだ後から) が上限の 1/16 を越えるなら、16 行ごとでなく毎行見る
+            if done == 0 {
+                enum_pw_row0 = enum_pcap_pw(pc, dom, sel_work);
+            }
+            let heavy = prbext2('b') && done > 0 && 16.0 * (enum_pcap_pw(pc, dom, sel_work) - enum_pw_row0) / done as f64 > pc.2;
+            if done > 0 && (done % 16 == 0 || heavy) && over {
                 if env_str!("ENOMOTO_MIP_LOG").is_some() {
                     eprintln!("MIP: PRBENUM b: stopped the enumeration at the probing work cap after {done} of {} rows: gain {gain_k}", keep.len());
                 }
