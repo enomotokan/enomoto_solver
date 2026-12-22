@@ -85,6 +85,13 @@ if len(sys.argv) > 2 and sys.argv[2] == "nestcmp":
     JOBS = [(a, 1, s) for s in (1, 2, 3) for a in ("ours", "nestwide0", "nestwide")]
 if len(sys.argv) > 2 and sys.argv[2] == "nestabl":
     JOBS = [(a, 1, 1) for a in ("ours", "nestwide", "nw_noN", "nw_noF", "nw_noM")]
+# nestmin (HEAD5 の依頼、2026-12-22): いちばん小さい直しの形。nestabl で効いていたのは入れ子の RENS のノード上限の倍率だけだったので、
+# -sc とノード上限の倍率 1 だけを入れ、時間の 2 つの枠 (TIME_FRAC・TIME_MAX) は既定のまま。VERBOSE は付けない。
+# python3 run.py 問題,... nestmin 種,... で、既定 (ours)・nestmin・nestwide (参考) を 1T で同じ台に並べる
+ARMS["nestmin"] = {"ENOMOTO_MIP_SUBMIP_HIGHS": "-sc", "ENOMOTO_T_MIP_SUBMIP_RENS_NODES_MULT": "1"}
+if len(sys.argv) > 2 and sys.argv[2] == "nestmin":
+    seeds = [int(x) for x in sys.argv[3].split(",")] if len(sys.argv) > 3 else [1]
+    JOBS = [(a, 1, s) for s in seeds for a in ("ours", "nestmin", "nestwide")]
 if len(sys.argv) > 2 and sys.argv[2] == "plunge":
     JOBS = [("plunge", 1, 1), ("plunge", 1, 2), ("plunge", 1, 3)]
 LOGS = D / os.environ.get("NOINC_LOGS", "logs"); LOGS.mkdir(parents=True, exist_ok=True)
