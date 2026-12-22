@@ -61,6 +61,15 @@ if len(sys.argv) > 2 and sys.argv[2] == "subfjcmp":
     JOBS = [(a, 1, s) for s in (1, 2, 3) for a in ("ours", "subfj")]
 if len(sys.argv) > 2 and sys.argv[2] == "subfjcut":
     JOBS = [("subfjcut", 1, s) for s in (1, 2, 3)]
+# 診断の腕 nestv・nestwide (HEAD5 の依頼「入れ子のサブ MIP の枠」、コードは変えない。1T 種 1)
+# nestv: subcut (-sc) に SUBMIP_VERBOSE を足し、サブ MIP の中の RENS (入れ子) の枠と終わり方を見る
+# nestwide: nestv に、入れ子の RENS の枠を既存のつまみで広げたもの (ノード上限の倍率 0.1 → 1、時間は残りの 15%・最大 3 秒 → 残り全部)。
+# 値は診断のためだけのもの (直し方の案ではない)
+ARMS["nestv"] = {"ENOMOTO_MIP_SUBMIP_HIGHS": "-sc", "ENOMOTO_MIP_SUBMIP_VERBOSE": "1"}
+ARMS["nestwide"] = {"ENOMOTO_MIP_SUBMIP_HIGHS": "-sc", "ENOMOTO_MIP_SUBMIP_VERBOSE": "1", "ENOMOTO_T_MIP_SUBMIP_RENS_NODES_MULT": "1",
+                    "ENOMOTO_T_MIP_SUBMIP_RENS_TIME_FRAC": "1", "ENOMOTO_T_MIP_SUBMIP_RENS_TIME_MAX": "1e9"}
+if len(sys.argv) > 2 and sys.argv[2] in ("nestv", "nestwide"):
+    JOBS = [(sys.argv[2], 1, 1)]
 if len(sys.argv) > 2 and sys.argv[2] == "plunge":
     JOBS = [("plunge", 1, 1), ("plunge", 1, 2), ("plunge", 1, 3)]
 LOGS = D / os.environ.get("NOINC_LOGS", "logs"); LOGS.mkdir(parents=True, exist_ok=True)
