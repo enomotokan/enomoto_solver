@@ -1,6 +1,7 @@
 """PRBSIMPLE=fn と既定 (def) を P58 の外で比べる (HEAD5 の依頼 2026-12-22、JCST)。run_p58_s2.py の写し。
 (H7if の写し: JCST が send_message で貼ったものをそのまま置いた。JCST の手元の版から --hand・handoff の行と元の長い説明を除いたもので、動きは同じ)
-使い方: python3 run_x240.py <版の作業木> <分担 A|B> [出力 jsonl (既定 res_x240_<分担>_JCST.jsonl)]
+使い方: python3 run_x240.py <版の作業木> <分担 A|B> [出力 jsonl (既定 res_x240_<分担>_JCST.jsonl)] [--range lo:hi]
+- --range lo:hi (2026-12-22、HwBw が B の後ろ 11 問を H7if から引き取るときに足した): 分担の並びの添字で切り出す (Python の切り出しと同じ)。
 - 問題は x240_probs.json の A / B (240 問の 12-09 の版 (rel240d) と 12-18 の版 (rel240e) の def_t1・種 1 の記録のうち、P58 に入っておらず、
   どちらかで 600 秒以内に解けた (optimal か infeasible) 72 問を選り分けずに全部。並びは名前順で、見込みの秒で半分に分けた)。
 - 腕は def / fn (ENOMOTO_MIP_PRBSIMPLE=fn)、1T・600 秒・種 1。同じ問題の 2 腕を続けて回す。ログは logs_x240/<問題>_s1_t1_<腕>.log.gz。
@@ -8,6 +9,9 @@
 import atexit, gzip, json, os, re, signal, subprocess, sys, time
 from pathlib import Path
 D = Path(__file__).resolve().parent; MAIN = D.parents[1]
+RANGE = None
+if "--range" in sys.argv:
+    _i = sys.argv.index("--range"); RANGE = sys.argv[_i + 1]; del sys.argv[_i:_i + 2]
 WT = Path(sys.argv[1]).resolve()
 PART = sys.argv[2]
 OUT = Path(sys.argv[3]) if len(sys.argv) > 3 else D / f"res_x240_{PART}_JCST.jsonl"
@@ -15,6 +19,9 @@ LOGS = D / "logs_x240"; LOGS.mkdir(exist_ok=True)
 sys.path.insert(0, str(WT / "scripts")); sys.path.insert(0, str(MAIN / "analysis/cbcimpl_20261029"))
 import run_miplib_benchmark as rb  # noqa: E402
 PROBS = list(json.load(open(D / "x240_probs.json"))[PART])
+if RANGE:
+    _lo, _hi = (int(x) if x else None for x in RANGE.split(":"))
+    PROBS = PROBS[_lo:_hi]
 ARMS = {"def": {}, "fn": {"ENOMOTO_MIP_PRBSIMPLE": "fn"}}
 SEED, TL = 1, 600
 CACHE = MAIN / ".miplib_cache"
