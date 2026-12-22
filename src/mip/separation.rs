@@ -8083,12 +8083,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // [8] = 境界から離れた連続変数の数、[9] = 連続変数の数 (analysis/aggrsel_20261121)
         let pdiag = env_str!("ENOMOTO_MIP_GAP4_PATHDIAG").is_some();
         let mut pd = [0u64; 10];
+        // [生のカット (generate_cuts が返した数), 仕上げを通った数]
+        let mut pd_gen = [0u64; 2];
         pd[8] = cont.iter().filter(|&&c| c).count() as u64;
         pd[9] = (0..n).filter(|&j| !vars.is_int[j]).count() as u64;
-        let pd_out = |pd: &[u64; 10], m: usize| {
+        let submip = self.params.submip;
+        let nfrac = (0..n).filter(|&j| vars.is_int[j] && (vars.x[j] - vars.x[j].round()).abs() > 1e-6).count();
+        let pd_out = |pd: &[u64; 10], pg: &[u64; 2], m: usize| {
             eprintln!(
-                "GAP4 PATHDIAG: rows {m} starts {} orientations {} attempts {} success {} stop_nocol {} stop_norow {} stop_len {} nocol_nocont {} cont_off_bound {} of {}",
-                pd[0], pd[1], pd[2], pd[3], pd[4], pd[5], pd[6], pd[7], pd[8], pd[9]
+                "GAP4 PATHDIAG: light {} submip {} frac {} rows {m} starts {} orientations {} attempts {} success {} stop_nocol {} stop_norow {} stop_len {} nocol_nocont {} cont_off_bound {} of {} raw {} finished {}",
+                u8::from(PATHDIAG_LIGHT.with(|c| c.get())), u8::from(submip), nfrac, pd[0], pd[1], pd[2], pd[3], pd[4], pd[5], pd[6], pd[7], pd[8], pd[9], pg[0], pg[1]
             );
         };
         // `ENOMOTO_MIP_SCIPAGG`: 始点の行を点数の高い順に試す (SCIP と同じ。同点は行の番号の小さい方)
@@ -8103,7 +8107,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         for (si, &start) in order.iter().enumerate() {
             if si % 64 == 0 && self.time_up() {
                 if pdiag {
-                    pd_out(&pd, m);
+                    pd_out(&pd, &pd_gen, m);
                 }
                 return;
             }
@@ -8216,9 +8220,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     } else {
                         for b in [&base, &neg] {
                             let n0 = cands.len();
-                            for r in generate_cuts(vars, b, 0.0, use_flow_cover(), false) {
+                            let rs = generate_cuts(vars, b, 0.0, use_flow_cover(), false);
+                            pd_gen[0] += rs.len() as u64;
+                            for r in rs {
                                 push(Some(r), cands, self);
                             }
+                            pd_gen[1] += (cands.len() - n0) as u64;
                             keep_best(cands, n0, self.p, self.cost_norm_k());
                         }
                     }
@@ -8310,7 +8317,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         if pdiag {
-            pd_out(&pd, m);
+            pd_out(&pd, &pd_gen, m);
         }
     }
 
@@ -9601,6 +9608,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     fn separate(&mut self, x: &[f64], light: bool) -> Vec<Candidate> {
+        PATHDIAG_LIGHT.with(|c| c.set(light));
         let mut lap = std::time::Instant::now();
         // 試作 `ENOMOTO_MIP_HNFCUT`: 合同式の表を分離の間だけ置く ([`super::hnfcut`])
         let _hnfcut = if super::hnfcut::on() { super::hnfcut::Guard::new(super::hnfcut::state_for(self.dom.cong.clone(), 'a')) } else { super::hnfcut::Guard::none() };
@@ -11979,6 +11987,11 @@ pub(super) static GAP4_CUT_SHORTENED: std::sync::atomic::AtomicU64 = std::sync::
 /// 経路集約 ([`Solver::path_aggregation`]) の段の数の上限と、集約に使う行の非零の上限 (伝播向けの集約 [`super::propagg`] も同じ値を使う)
 pub(super) const PATH_AGG_MAX_LEN: usize = 6;
 pub(super) const PATH_AGG_MAX_ROW_LEN: usize = 500;
+
+thread_local! {
+    /// 診断 `ENOMOTO_MIP_GAP4_PATHDIAG`: 今の分離がノードの軽い分離か ([`Solver::separate`] の `light`)
+    static PATHDIAG_LIGHT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 fn finish_cut(
     mut raw: RawCut,
