@@ -180,7 +180,7 @@ LP が最適でなければ分離せず、年齢だけ進める。
   (c) 可変上下界の置き換え (HiGHS は `HighsTransformedLp` が含意の可変上下界を LP の点で選ぶ) を切り替えて、作れる段の数を比べる。
 - それでも分からなければ、当方のノードの LP の点を書き出し、HiGHS の分離器に同じ点を渡して比べる。
 
-### 5.11 P を外して含意を戻した腕 (HEAD5 の依頼、`arm.py` → `res_arm.jsonl`、表は `ana_arm.py` → `arm_table.md`)
+### 5.12 P を外して含意を戻した腕 (HEAD5 の依頼、`arm.py` → `res_arm.jsonl`、表は `ana_arm.py` → `arm_table.md`)
 
 1T・300 秒・種 1・2。腕は def (既定、PRELCG=APQJUK・PRBSIMPLE=fcn) / np (PRELCG=AQJUK: 普通のプロービングに戻す。含意が戻る) /
 npvb (np + VB_IMPL=1)。P を外すと前処理そのもの (プロービングの手順・固定) も変わるので、含意だけの効き目ではない。

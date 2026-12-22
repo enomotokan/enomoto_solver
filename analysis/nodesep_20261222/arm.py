@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PRELCG の P を外して含意を戻した腕の効き目 (nodesep 5.11 節、HEAD5 の依頼)。
+"""PRELCG の P を外して含意を戻した腕の効き目 (nodesep 5.12 節、HEAD5 の依頼)。
 
 使い方: python3 arm.py out.jsonl 問題,... 腕,... 種,... 秒
 - 腕: def (既定) / np (ENOMOTO_MIP_PRELCG=AQJUK: P を外し、プロービングを前の形に。含意が戻る) /

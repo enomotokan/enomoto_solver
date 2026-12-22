@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""res_arm.jsonl と logs/arm/ のログから腕ごとの表を作る (5.11 節)。
+"""res_arm.jsonl と logs/arm/ のログから腕ごとの表を作る (5.12 節)。
 
 arm.py の最初の版は SEPPROF の行を読む正規表現が誤っていた (`SEPPROF restarts N rounds M` を読めず、根の分離器の数が空)。
 ここではログから読み直す。根 = 最初の SEPPROF の塊 (restarts 0)。
