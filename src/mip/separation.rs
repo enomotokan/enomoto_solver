@@ -8089,6 +8089,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
         pd[9] = (0..n).filter(|&j| !vars.is_int[j]).count() as u64;
         let submip = self.params.submip;
         let nfrac = (0..n).filter(|&j| vars.is_int[j] && (vars.x[j] - vars.x[j].round()).abs() > 1e-6).count();
+        // ノードの深さ、局所で固定された整数列の割合 (大域で固定でない整数列のうち)
+        let depth = PATHDIAG_DEPTH.with(|c| c.get());
+        let (nfree, nfix) = if pdiag {
+            (0..n).filter(|&j| self.p.is_int[j] && self.dom.global_lo[j] < self.dom.global_up[j]).fold((0usize, 0usize), |(a, b), j| (a + 1, b + usize::from(self.dom.lo[j] >= self.dom.up[j])))
+        } else {
+            (0, 0)
+        };
+        let fixfrac = if nfree > 0 { nfix as f64 / nfree as f64 } else { 0.0 };
+        let node_no = self.nodes;
         // 行の活動量 (n + i の値) と Σ a·x の食い違いの最大と、1e-6 を超える行の数
         let (act_err, act_bad) = if pdiag {
             lp_rows.iter().enumerate().fold((0.0f64, 0usize), |(mx, nb), (i, r)| {
@@ -8101,8 +8110,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         };
         let pd_out = |pd: &[u64; 10], pg: &[u64; 2], m: usize| {
             eprintln!(
-                "GAP4 PATHDIAG: light {} submip {} var {} frac {} act_err {:.3e} act_bad {} rows {m} starts {} orientations {} attempts {} success {} stop_nocol {} stop_norow {} stop_len {} nocol_nocont {} cont_off_bound {} of {} raw {} finished {}",
-                u8::from(PATHDIAG_LIGHT.with(|c| c.get())), u8::from(submip), PATHDIAG_VAR.with(|c| c.get()), nfrac, act_err, act_bad, pd[0], pd[1], pd[2], pd[3], pd[4], pd[5], pd[6], pd[7], pd[8], pd[9], pg[0], pg[1]
+                "GAP4 PATHDIAG: light {} submip {} var {} node {} depth {} fixfrac {:.3} frac {} act_err {:.3e} act_bad {} rows {m} starts {} orientations {} attempts {} success {} stop_nocol {} stop_norow {} stop_len {} nocol_nocont {} cont_off_bound {} of {} raw {} finished {}",
+                u8::from(PATHDIAG_LIGHT.with(|c| c.get())), u8::from(submip), PATHDIAG_VAR.with(|c| c.get()), node_no, depth, fixfrac, nfrac, act_err, act_bad, pd[0], pd[1], pd[2], pd[3], pd[4], pd[5], pd[6], pd[7], pd[8], pd[9], pg[0], pg[1]
             );
         };
         // `ENOMOTO_MIP_SCIPAGG`: 始点の行を点数の高い順に試す (SCIP と同じ。同点は行の番号の小さい方)
@@ -12044,7 +12053,14 @@ thread_local! {
     static PATHDIAG_LIGHT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// 診断 `ENOMOTO_MIP_PATHVAR`: 回し直しの条件 (0 = 普通)、根の最後の分離のときの大域の上下界 (構造変数)
     static PATHDIAG_VAR: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+    /// 診断 `ENOMOTO_MIP_GAP4_PATHDIAG`: 今のノードの深さ ([`pathdiag_set_depth`])
+    static PATHDIAG_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static PATHDIAG_ROOT_GB: std::cell::RefCell<Option<(Vec<f64>, Vec<f64>)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// 診断 `ENOMOTO_MIP_GAP4_PATHDIAG`: 処理するノードの深さを控える (分離の行に出す)
+pub(super) fn pathdiag_set_depth(d: usize) {
+    PATHDIAG_DEPTH.with(|c| c.set(d));
 }
 
 fn finish_cut(
