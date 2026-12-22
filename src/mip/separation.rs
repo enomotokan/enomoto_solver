@@ -707,6 +707,13 @@ pub(super) mod sepprof {
         /// tableau 行の並列の形 (主のスレッド): BTRAN・集約・作業のスレッドへ渡す待ち・残りを受け取る待ち (秒)、行の数
         pub tab_par: [f64; 4],
         pub tab_rows: usize,
+        /// 選び方 ([`super::select_cuts_hybrid_anchor`]) で落ちた理由 [分離器][質が最良の min_rel 倍未満, 平行, 本数の上限, 採った]
+        /// と、質が足りずに落ちた候補の「質 ÷ 最良」の和・非零の和 (診断 `ENOMOTO_MIP_DEBUG_SEPPROF`、analysis/rootbound_20261222)
+        pub rej: [[usize; 4]; NSRC],
+        pub rej_rel: [f64; NSRC],
+        pub rej_nnz: [usize; NSRC],
+        pub chosen_eff: [f64; NSRC],
+        pub rej_eff: [f64; NSRC],
     }
     thread_local! {
         pub static PROF: RefCell<Prof> = RefCell::new(Prof::default());
@@ -771,6 +778,24 @@ pub(super) mod sepprof {
                     c1 as f64 / r,
                     h1 as f64 / r,
                     (p.chosen_nnz[0][i] + p.chosen_nnz[1][i]) as f64 / (h0 + h1).max(1) as f64
+                );
+            }
+        }
+        s += &format!("\nSEPPROF {tag}   selection per round [below min_rel x best / parallel / count cap / chosen] (rejected for quality: mean score/best, mean nnz, mean efficacy; chosen mean efficacy):");
+        for i in 0..NSRC {
+            let r = p.rej[i];
+            if r.iter().sum::<usize>() > 0 {
+                s += &format!(
+                    " {} [{:.1}/{:.1}/{:.1}/{:.1}] ({:.3}, {:.0}, {:.2e}; {:.2e})",
+                    SRC_NAMES[i],
+                    r[0] as f64 / p.rounds.max(1) as f64,
+                    r[1] as f64 / p.rounds.max(1) as f64,
+                    r[2] as f64 / p.rounds.max(1) as f64,
+                    r[3] as f64 / p.rounds.max(1) as f64,
+                    p.rej_rel[i] / r[0].max(1) as f64,
+                    p.rej_nnz[i] as f64 / r[0].max(1) as f64,
+                    p.rej_eff[i] / r[0].max(1) as f64,
+                    p.chosen_eff[i] / r[3].max(1) as f64
                 );
             }
         }
@@ -12709,6 +12734,39 @@ fn select_cuts_hybrid_anchor(cands: Vec<Candidate>, max_cuts: usize, p: &MipProb
     let fill = (tunable!("ENOMOTO_T_CUTSEL_FILL_FRAC", 0.0, f64) * max_cuts as f64).round() as usize;
     let half = scored.len().div_ceil(2);
     let dbg = env_str!("ENOMOTO_MIP_DEBUG_CUTSEL").is_some();
+    // 診断 `ENOMOTO_MIP_DEBUG_SEPPROF`: 落ちた理由を分離器ごとに数える (選ぶ中身は変えない)
+    if sepprof::on() {
+        sepprof::PROF.with(|pr| {
+            let mut pr = pr.borrow_mut();
+            let mut nch = 0usize;
+            let mut acc: Vec<(f64, usize)> = Vec::new();
+            for (score, nc, c) in scored.iter() {
+                let i = (c.src % sepprof::SRC_FACE) as usize;
+                if i >= sepprof::NSRC {
+                    continue;
+                }
+                if score < &min_score {
+                    pr.rej[i][0] += 1;
+                    pr.rej_rel[i] += score / best_score.max(1e-300);
+                    pr.rej_nnz[i] += c.coefs.len();
+                    pr.rej_eff[i] += c.efficacy;
+                } else if nch >= max_cuts {
+                    pr.rej[i][2] += 1;
+                } else {
+                    let limit = if *score >= good { goodmaxpar } else { maxpar };
+                    if acc.iter().any(|&(nd, k)| sparse_dot(&c.coefs, &scored[k].2.coefs).abs() > limit * nc * nd) {
+                        pr.rej[i][1] += 1;
+                    } else {
+                        let k = scored.iter().position(|s| std::ptr::eq(&s.2, c)).unwrap();
+                        acc.push((*nc, k));
+                        nch += 1;
+                        pr.rej[i][3] += 1;
+                        pr.chosen_eff[i] += c.efficacy;
+                    }
+                }
+            }
+        });
+    }
     let mut n_par = 0usize;
     let mut chosen: Vec<(f64, Candidate)> = Vec::new();
     let mut rest: Vec<(f64, f64, Candidate)> = Vec::new();
