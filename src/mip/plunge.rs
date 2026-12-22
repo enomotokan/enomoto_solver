@@ -42,12 +42,12 @@
 
 use super::hybrid::ArmStats;
 
-/// `ENOMOTO_MIP_PLUNGEDEEP` の型 (`l`・`t`・`r`) と、`f` (成果を割合の形に) があるか。なければ `None`
+/// `ENOMOTO_MIP_PLUNGEDEEP` の型 (`l`・`t`・`r`・`n` = 必要の見込みを掛けた `t`) と、`f` (成果を割合の形に) があるか。なければ `None`
 pub(crate) fn mode() -> Option<(char, bool)> {
     static V: std::sync::OnceLock<Option<(char, bool)>> = std::sync::OnceLock::new();
     *V.get_or_init(|| {
         let v = env_str!("ENOMOTO_MIP_PLUNGEDEEP")?.to_ascii_lowercase();
-        v.chars().find(|c| matches!(c, 'l' | 't' | 'r')).map(|m| (m, v.contains('f')))
+        v.chars().find(|c| matches!(c, 'l' | 't' | 'r' | 'n')).map(|m| (m, v.contains('f')))
     })
 }
 
@@ -63,6 +63,9 @@ pub(crate) struct ArmAcc {
     pub w: f64,
     /// 始めのノードの深さの和
     pub depth: f64,
+    /// 必要の見込み (`n`) の和と、暫定解がなかった回
+    pub need: f64,
+    pub noinc: f64,
 }
 
 /// 1 回の潜りの途中の状態
@@ -84,6 +87,14 @@ pub(crate) struct Ep {
     cut: u8,
     inf0: u64,
     obj0: u64,
+    /// 始めのノードの下界
+    lb: f64,
+    /// Φ の数え: 始めの打ち切り値 (無限なら Φ が決まらない回)、1 回の中の打ち切り値の低下で減った Φ (0.5^深さ と 1 の 2 つの重み)、
+    /// 積んだ子の (積んだときの打ち切り値, 積んだときの下界) (`pushed` と同じ並び)
+    lim0: f64,
+    phi_u: f64,
+    phi_u1: f64,
+    pushed_at: Vec<(f64, f64)>,
 }
 
 /// 始めの深さの区切り (偏りの表)。深さ 8 ずつ、最後は 120 以上
@@ -112,6 +123,13 @@ pub(crate) struct Plunge {
     pub choices: [u64; 2],
     pub forced: u64,
     pub open_max: usize,
+    /// Φ の段 1 の数え: 始めの深さの帯ごと・腕ごとの [回, 減り, 閉じた, 下界の伸び, 打ち切り値の低下, 手間, 減り (重み 1), 低下のあった回]
+    pub phi: [[[f64; 8]; 2]; DB],
+    /// Φ が決まらず数えなかった回 (始めに暫定解がない)、打ち切り値の低下の回数
+    pub phi_skip: u64,
+    pub phi_udrops: u64,
+    /// `ENOMOTO_MIP_PLUNGEDEEP_TRACE` があれば 1 回ごとの行をそのファイルに書く
+    trace: Option<std::io::BufWriter<std::fs::File>>,
 }
 
 impl Plunge {
@@ -132,6 +150,10 @@ impl Plunge {
             choices: [0; 2],
             forced: 0,
             open_max: 0,
+            phi: [[[0.0; 8]; 2]; DB],
+            phi_skip: 0,
+            phi_udrops: 0,
+            trace: env_str!("ENOMOTO_MIP_PLUNGEDEEP_TRACE").and_then(|f| std::fs::File::create(f).ok()).map(std::io::BufWriter::new),
         }
     }
 
@@ -150,9 +172,14 @@ impl Plunge {
     }
 
     /// 1 回の潜りが終わった: 成果を記す。`held(id, gen)` は積んだ子がまだ待ち行列にあるか。`inf`・`obj` は実行不能・目的の上限で閉じた葉の数え
-    pub(crate) fn close(&mut self, held: impl Fn(usize, u64) -> bool, inf: u64, obj: u64) {
+    /// `cutoff` は打ち切り値 (暫定解がなければ無限)、`glb` は大域の下界。
+    /// 必要の見込み = (打ち切り値 − 始めのノードの下界) ÷ (打ち切り値 − 大域の下界) を [0, 1] に収めたもの。暫定解がない間は 1。
+    /// `n` では閉じた重みにこれを掛ける (刈り込みの重みは暫定解の値打ちなので掛けない)
+    pub(crate) fn close(&mut self, lbq: impl Fn(usize, u64) -> Option<f64>, inf: u64, obj: u64, cutoff: f64, glb: f64) {
+        let held = |id: usize, g: u64| lbq(id, g).is_some();
         let Some(e) = self.cur.take() else { return };
         let w = (crate::ticks::total() - e.t0).max(0.0);
+        self.phi_close(&e, &lbq, cutoff, glb, w);
         let (c, raw, d) = match e.depth {
             Some(d) => {
                 let rel = |x: usize| super::half_pow(x.saturating_sub(d).min(2000) as i32);
@@ -164,7 +191,14 @@ impl Plunge {
             // 始めのノードを LP の前に閉じた (定義域を積み直して矛盾など)。深さが分からないので生の重みは数えない
             None => (1.0, 0.0, 0),
         };
-        let (r_raw, r_frac) = (raw + e.pruned_raw, c + e.pruned_frac);
+        let need = if cutoff.is_finite() && e.lb.is_finite() {
+            let den = cutoff - glb;
+            if den > 1e-9 * cutoff.abs().max(1.0) { ((cutoff - e.lb) / den).clamp(0.0, 1.0) } else { 1.0 }
+        } else {
+            1.0
+        };
+        let m = if self.mode == 'n' { need } else { 1.0 };
+        let (r_raw, r_frac) = (m * raw + e.pruned_raw, m * c + e.pruned_frac);
         let k = match e.cut {
             1 => 0,
             2 => 1,
@@ -181,6 +215,8 @@ impl Plunge {
         acc.frac += r_frac;
         acc.w += w;
         acc.depth += d as f64;
+        acc.need += need;
+        acc.noinc += f64::from(u8::from(!cutoff.is_finite()));
         let b = &mut self.by_depth[(d / DW).min(DB - 1)][a];
         b.0 += 1.0;
         b.1 += r_raw;
@@ -202,6 +238,58 @@ impl Plunge {
         }
     }
 
+    /// Φ の段 1 (数えるだけ): 1 回の Φ = Σ_開いたノード 0.5^深さ × max(0, U − 下界) の減りを、回の中の変化の足し引きで出す。
+    /// - 閉じた: 始めのノードの重みのうち、積んで残っている子の重みを除いた分 × 始めの隔たり (U は回の終わりの打ち切り値)。
+    /// - 下界の伸び: 積んで残っている子の重み × (始めの隔たり − 子の今の隔たり)。
+    /// - 打ち切り値の低下: [`Self::on_udrop`] で足した分から、1 回の中で積んだ子の分を引く (回の前からあったノードと始めのノードの分)。
+    /// 重み 1 (ノードの数) でも同じ形で出す (部分木の大きさの見積もりがないので、深さで割り引かない対照)。始めに暫定解がない回は数えない
+    fn phi_close(&mut self, e: &Ep, lbq: &impl Fn(usize, u64) -> Option<f64>, cutoff: f64, glb: f64, w: f64) {
+        let Some(d) = e.depth else { return };
+        if !e.lim0.is_finite() || !cutoff.is_finite() {
+            self.phi_skip += 1;
+            return;
+        }
+        let gap = |u: f64, lb: f64| (u - lb).max(0.0);
+        let g0 = gap(cutoff, e.lb);
+        let (mut hw, mut hr, mut corr, mut corr1) = (0.0, 0.0, 0.0, 0.0);
+        for (k, &(id, g, cd)) in e.pushed.iter().enumerate() {
+            let rel = super::half_pow(cd.saturating_sub(d).min(2000) as i32);
+            if let Some(lb) = lbq(id, g) {
+                let gi = gap(cutoff, lb);
+                hw += rel;
+                hr += rel * (g0 - gi);
+            }
+            let (l0, lb0) = e.pushed_at[k];
+            if l0.is_finite() {
+                let x = gap(l0, lb0) - gap(cutoff, lb0);
+                corr += super::half_pow(cd.min(2000) as i32) * x;
+                corr1 += x;
+            }
+        }
+        let w0 = super::half_pow(d.min(2000) as i32);
+        let closed = w0 * g0 * (1.0 - hw).max(0.0);
+        let rise = w0 * hr;
+        let ud = (e.phi_u - corr).max(0.0);
+        // 重み 1: 始めのノード 1 つが、残っている子 (それぞれ重み 1) に置き換わった
+        let held1: f64 = e.pushed.iter().filter_map(|&(id, g, _)| lbq(id, g)).map(|lb| gap(cutoff, lb)).sum();
+        let red1 = g0 - held1 + (e.phi_u1 - corr1).max(0.0);
+        let red = closed + rise + ud;
+        let a = e.arm as usize;
+        let b = &mut self.phi[(d / DW).min(DB - 1)][a];
+        b[0] += 1.0;
+        b[1] += red;
+        b[2] += closed;
+        b[3] += rise;
+        b[4] += ud;
+        b[5] += w;
+        b[6] += red1;
+        b[7] += f64::from(u8::from(ud > 0.0));
+        if let Some(t) = self.trace.as_mut() {
+            use std::io::Write;
+            let _ = writeln!(t, "{:.0} {} {} {:.0} {:.6e} {:.6e} {:.6e} {:.6e} {:.6e} {:.9e} {:.9e}", crate::ticks::total(), a, d, w, red, closed, rise, ud, red1, cutoff, glb);
+        }
+    }
+
     /// 潜りの終わりの選ぶ場面: 兄弟へ戻るなら真。`sib_ok` は条件を満たす兄弟があるか、`plunge_nodes` は待ち行列から取ってからのノード数、
     /// `hgs_nodes` は `ENOMOTO_T_MIP_HGS_PLUNGE_NODES`
     pub(crate) fn decide(&mut self, sib_ok: bool, plunge_nodes: u64, hgs_nodes: u64) -> bool {
@@ -210,7 +298,7 @@ impl Plunge {
         }
         match self.mode {
             'r' => self.next_u64() >> 63 == 0,
-            't' => {
+            't' | 'n' => {
                 let mut st = self.next_u64();
                 super::hybrid::thompson_pick(&self.hits, &mut st) == 0
             }
@@ -226,24 +314,53 @@ impl Plunge {
             self.forced += 1;
         }
         self.open_max = self.open_max.max(open);
-        self.cur = Some(Ep { arm, t0: crate::ticks::total(), nodes0: nodes, depth: None, last: 0, pushed: Vec::new(), pruned_raw: 0.0, pruned_frac: 0.0, cut: 0, inf0: inf, obj0: obj });
+        self.cur = Some(Ep { arm, t0: crate::ticks::total(), nodes0: nodes, depth: None, last: 0, pushed: Vec::new(), pruned_raw: 0.0, pruned_frac: 0.0, cut: 0, inf0: inf, obj0: obj, lb: f64::NEG_INFINITY, lim0: self.last_lim, phi_u: 0.0, phi_u1: 0.0, pushed_at: Vec::new() });
     }
 
     /// 処理するノードの深さ (1 回の最初のノードなら始めの深さにもする)
-    pub(crate) fn on_node(&mut self, depth: usize) {
+    pub(crate) fn on_node(&mut self, depth: usize, lb: f64) {
         if let Some(e) = self.cur.as_mut() {
             if e.depth.is_none() {
                 e.depth = Some(depth);
+                e.lb = lb;
             }
             e.last = depth;
         }
     }
 
     /// 1 回の中で子を待ち行列に積んだ
-    pub(crate) fn on_push(&mut self, id: usize, gen: u64, depth: usize) {
+    pub(crate) fn on_push(&mut self, id: usize, gen: u64, depth: usize, lb: f64) {
+        let lim = self.last_lim;
         if let Some(e) = self.cur.as_mut() {
             e.pushed.push((id, gen, depth));
+            e.pushed_at.push((lim, lb));
         }
+    }
+
+    /// Φ の段 1: 打ち切り値が `old` から `new` に下がった。`queue` は刈る前の待ち行列の (深さ, 下界)。
+    /// 1 回の中で積んだ子も含めて足し、回の終わりにその分を引く (積んだときの打ち切り値と下界で)。始めのノードの分も足す
+    pub(crate) fn on_udrop(&mut self, old: f64, new: f64, queue: impl Iterator<Item = (usize, f64)>) {
+        if !old.is_finite() {
+            return;
+        }
+        let Some(e) = self.cur.as_mut() else { return };
+        let gap = |u: f64, lb: f64| (u - lb).max(0.0);
+        let (mut a, mut a1) = (0.0, 0.0);
+        for (d, lb) in queue {
+            let x = gap(old, lb) - gap(new, lb);
+            if x > 0.0 {
+                a += super::half_pow(d.min(2000) as i32) * x;
+                a1 += x;
+            }
+        }
+        if let Some(d) = e.depth {
+            let x = gap(old, e.lb) - gap(new, e.lb);
+            a += super::half_pow(d.min(2000) as i32) * x;
+            a1 += x;
+        }
+        e.phi_u += a;
+        e.phi_u1 += a1;
+        self.phi_udrops += 1;
     }
 
     /// 子に潜らなかった理由 (1 = ノード数、2 = 深さ、3 = 子の下界)
@@ -270,11 +387,15 @@ impl Plunge {
     }
 
     /// 終わりの診断の行
-    pub(crate) fn report(&self) {
+    pub(crate) fn report(&mut self) {
+        if let Some(t) = self.trace.as_mut() {
+            use std::io::Write;
+            let _ = t.flush();
+        }
         let dives: u64 = self.ends.iter().sum();
         let r = |x: f64, w: f64| if w > 0.0 { x / w } else { 0.0 };
         let f = |a: &ArmAcc, h: &ArmStats| {
-            format!("n {} raw/ticks {:.3e} frac/ticks {:.3e} mean depth {:.1} hits {}/{}", a.n, r(a.raw, a.w), r(a.frac, a.w), r(a.depth, a.n), h.hits, h.n)
+            format!("n {} raw/ticks {:.3e} frac/ticks {:.3e} mean depth {:.1} hits {}/{} need {:.3} noinc {}", a.n, r(a.raw, a.w), r(a.frac, a.w), r(a.depth, a.n), h.hits, h.n, r(a.need, a.n), a.noinc)
         };
         eprintln!(
             "MIP: PLUNGEDEEP: mode {}, dives {}, ended by nodes {} depth {} bound {} infeasible leaf {} pruned {} other {}; chosen sibling {} queue {}, no sibling {}; open max {}",
@@ -290,5 +411,31 @@ impl Plunge {
             s += &format!(" [{}+: sib {} | q {}]", i * DW, g(&b[0]), g(&b[1]));
         }
         eprintln!("MIP: PLUNGEDEEP by start depth (n, raw/ticks, frac/ticks):{s}");
+        // Φ の段 1: 腕ごとの合計と、始めの深さの帯ごと
+        let tot = |a: usize| {
+            let mut t = [0.0; 8];
+            for b in &self.phi {
+                for k in 0..8 {
+                    t[k] += b[a][k];
+                }
+            }
+            t
+        };
+        let fa = |t: [f64; 8]| {
+            format!(
+                "n {} dPhi/ticks {:.3e} (closed {:.3e} rise {:.3e} udrop {:.3e}) dPhi1/ticks {:.3e} udrop dives {} udrop sum {:.3e}",
+                t[0], r(t[1], t[5]), r(t[2], t[5]), r(t[3], t[5]), r(t[4], t[5]), r(t[6], t[5]), t[7], t[4]
+            )
+        };
+        eprintln!("MIP: PLUNGEDEEP phi: skipped (no incumbent) {}, cutoff drops {}; sibling [{}] queue [{}]", self.phi_skip, self.phi_udrops, fa(tot(0)), fa(tot(1)));
+        let mut s = String::new();
+        for (i, b) in self.phi.iter().enumerate() {
+            if b[0][0] + b[1][0] == 0.0 {
+                continue;
+            }
+            let g = |x: &[f64; 8]| if x[5] > 0.0 { format!("{} {:.2e} {:.2e}", x[0], x[1] / x[5], x[6] / x[5]) } else { format!("{} - -", x[0]) };
+            s += &format!(" [{}+: sib {} | q {}]", i * DW, g(&b[0]), g(&b[1]));
+        }
+        eprintln!("MIP: PLUNGEDEEP phi by start depth (n, dPhi/ticks, dPhi1/ticks):{s}");
     }
 }
