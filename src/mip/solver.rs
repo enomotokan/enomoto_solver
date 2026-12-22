@@ -606,6 +606,33 @@ mod bound_step_tests {
         assert_eq!(r(125, 3), (1, 8));
     }
 
+    /// 刈りの上限: 刻みが数値の誤差の大きさ (drayage-25-27 の 1e-14) でも、刻みのないときの上限 `z − 1e-9 |z|` より厳しくしない。
+    /// 刻みが大きい (整数目的など) ときは、前の式 `z − step + min(1e-6 |z|, step/2)` と 1 ビットも変わらない (analysis/closedgap_20261222)
+    #[test]
+    fn prune_limit_tiny_step() {
+        use super::{obj_step_lattice, obj_step_usable, prune_limit_of};
+        let inf = f64::INFINITY;
+        let z = 102183.50532531737;
+        let none = prune_limit_of(Some(z), inf, None, None, 0.0, 0.0, 0.0, inf);
+        assert_eq!(none, z - 1e-9 * z.abs());
+        // 極小の刻み: 前は z − 5e-15 (下界が z − 1e-11 のノードを刈れない)。今は刻みのないときと同じ
+        if std::env::var("ENOMOTO_MIP_TINYSTEP").is_err() {
+            assert_eq!(prune_limit_of(Some(z), inf, Some(1e-14), None, 0.0, 0.0, 0.0, inf), none);
+            assert_eq!(prune_limit_of(Some(z), inf, Some(2e-13), None, 0.0, 0.0, 0.0, inf), none);
+            assert!(z - 1e-11 >= prune_limit_of(Some(z), inf, Some(1e-14), None, 0.0, 0.0, 0.0, inf));
+        }
+        // 大きい刻み: 前の式 (格子の点で取る形 `obj_step_lattice` と、z − step の形のどちらか、既定の OBJINT では前者) と同じ値
+        for &(z, step) in &[(3712.0, 1.0), (3712.0000123, 1.0), (54.76, 0.01), (-132.5, 0.5), (1.0e7, 1.0), (0.0, 1.0)] {
+            let tol = (1e-6 * f64::max(f64::abs(z), 1.0)).min(0.5 * step);
+            // 最後に `gap` (rel_gap・abs_gap が 0 なら z) と小さい方を取る
+            let old = (if obj_step_lattice() { ((z / step - 1e-6).ceil() - 1.0) * step + tol } else { z - step + tol }).min(z);
+            assert_eq!(prune_limit_of(Some(z), inf, Some(step), None, 0.0, 0.0, 0.0, inf).to_bits(), old.to_bits(), "z {z} step {step}");
+        }
+        assert!(obj_step_usable(1.0, 3712.0) && !obj_step_usable(1e-14, z) && !obj_step_usable(2e-13, z) || std::env::var("ENOMOTO_MIP_TINYSTEP").is_ok());
+        // 格子の点のわずかに上の暫定解 (3712.0000123) では、上限は z のまま (z − 1e-9 |z| まで締めない。格子の点 3712 の解を探す)
+        assert_eq!(prune_limit_of(Some(3712.0000123), inf, Some(1.0), None, 0.0, 0.0, 0.0, inf), 3712.0000123);
+    }
+
     /// `ENOMOTO_MIP_BOUND_STEP`: 下界の格子の点への切り上げ。
     #[test]
     fn round_lb_to_step_cases() {
@@ -47568,6 +47595,19 @@ impl ObjLat {
     }
 }
 
+/// 目的値の刻み `step` が、値 `z` の大きさに比べて意味のある大きさか (刈りの上限 [`prune_limit_of`] で格子が効く大きさ、2e-9 |z| 以上)。
+/// 係数の小数から作った刻みが数値の誤差の大きさ (drayage-25-27 で 1e-14) になったとき、発見法の改善幅・打ち切り値に使わないため
+/// (analysis/closedgap_20261222)
+/// `ENOMOTO_MIP_TINYSTEP` (2026-12-22 から既定、`=0`・`off` で前の形 (刻みの大きさを見ない)) で切れる
+pub(super) fn obj_step_usable(step: f64, z: f64) -> bool {
+    !tinystep_on() || step >= 2e-9 * z.abs().max(1.0)
+}
+
+/// `ENOMOTO_MIP_TINYSTEP` ([`obj_step_usable`]): 数値の誤差の大きさの目的値の刻みを、刈りの上限・発見法で使わない
+fn tinystep_on() -> bool {
+    env_def!("ENOMOTO_MIP_TINYSTEP", "1").is_some()
+}
+
 /// 目的値が `offset + k * step` (k は整数) しか取らないとき、下界 `lb` を最も近い上の格子の点に切り上げる (最小化の向き)。
 /// 下界の数値誤差で格子の点をわずかに越えた値を次の点へ上げないよう、許容 `min(1e-6 * max(|lb|, 1), step / 2)` を引いてから
 /// 切り上げる (刈り込みの上限 [`Solver::prune_limit`] と同じ許容)。有限でない値・刻みが正でないときはそのまま返す
@@ -47795,6 +47835,18 @@ pub(super) fn prune_limit_of(eff: Option<f64>, outer: f64, obj_step: Option<f64>
                 None => z - 1e-9 * z.abs().max(1.0),
                 },
             };
+            // 刻みが数値の誤差の大きさ ([`obj_step_usable`] でない、2e-9 |z| 未満) なら格子を使わず、格子のないときの上限 `z − 1e-9 |z|` にする
+            // (刈るのは下界 >= 上限のときなので、こちらの方がよく刈る)。係数の小数から作った刻みが 1e-14 (drayage-25-27) になると、
+            // 格子の上限が z − 5e-15 になり、下界が z と 1e-11 しか違わないノードを刈れずに 600 秒回っていた (analysis/closedgap_20261222)。
+            // 単純に小さい方を取る形にはしない: 整数目的で z が格子の点のわずかに上 (漏れの見積りで 3712.0000123 など) のとき、格子の上限
+            // (3712.0037、下の `gap` で z に抑える) は z − 1e-9 |z| より大きく、z より良い格子の点 3712 の解を探すために緩めている。
+            // 小さい方を取ると、この場合の上限が z − 3.7e-6 に変わる。刻みが 2e-9 |z| 以上なら値は変わらない
+            let coarse = match (lat, obj_step) {
+                (Some(l), _) => obj_step_usable(l.s, *z),
+                (None, Some(step)) => obj_step_usable(step, *z),
+                (None, None) => true,
+            };
+            let strict = if coarse { strict } else { z - 1e-9 * z.abs().max(1.0) };
             let gap = z - (rel_gap * z.abs().max(1.0)).max(abs_gap);
             strict.min(gap).min(cutoff)
         }
