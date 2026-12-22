@@ -54,6 +54,13 @@ if len(sys.argv) > 2 and sys.argv[2] == "subcmp":
 ARMS["subfj"] = {"ENOMOTO_MIP_SUBFJ": "1"}
 if len(sys.argv) > 2 and sys.argv[2] == "subfj":
     JOBS = [("subfj", 1, s) for s in (1, 2, 3)]
+# subfjcmp (HEAD5 の依頼): hsfast 8.3 で SUBFJ が悪くした問題で、既定 (ours) と subfj を 1T 種 1〜3 で同じ台に並べる。
+# subfjcut: SUBFJ と subcut (-sc) を両方入れた腕 (A1 と A2 が重なる問題向け)。1T 種 1〜3
+ARMS["subfjcut"] = {"ENOMOTO_MIP_SUBFJ": "1", "ENOMOTO_MIP_SUBMIP_HIGHS": "-sc"}
+if len(sys.argv) > 2 and sys.argv[2] == "subfjcmp":
+    JOBS = [(a, 1, s) for s in (1, 2, 3) for a in ("ours", "subfj")]
+if len(sys.argv) > 2 and sys.argv[2] == "subfjcut":
+    JOBS = [("subfjcut", 1, s) for s in (1, 2, 3)]
 if len(sys.argv) > 2 and sys.argv[2] == "plunge":
     JOBS = [("plunge", 1, 1), ("plunge", 1, 2), ("plunge", 1, 3)]
 LOGS = D / os.environ.get("NOINC_LOGS", "logs"); LOGS.mkdir(parents=True, exist_ok=True)
