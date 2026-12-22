@@ -37,7 +37,11 @@ def load(p, s):
         v = l.split()
         if len(v) < 18:
             continue
-        out.append([float(x) for x in v])
+        try:
+            out.append([float(x) for x in v])
+        except ValueError:
+            # 時間切れで途中まで書かれた最後の行
+            continue
     return out
 
 
