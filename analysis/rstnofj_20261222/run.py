@@ -1,5 +1,7 @@
 """rstnofj の計測: 試作 ENOMOTO_MIP_RSTNOFJ (再スタートの後の回で暫定解があれば根の LP の前の FJ を回さない) を既定と並べる。
 python3 run.py <分担 K> <分担の数 N> <台の名> [t1|t4|same] → res_<K>_<台>.jsonl・logs/<問題>_s<種>_t<スレッド>_<腕>.log.gz (行頭に始めからの秒)。
+python3 run.py hand <台の名> → handoff.json でその台に渡した (問題, 種, スレッド) だけを回す → res_hand_<台>.jsonl。
+handoff.json ({"問題|種|スレッド": "台の名"}) にほかの台の名で載っている組は、分担 K の台では回さない (回す前に毎回読み直す)。
 
 - 問題: restartredo_20261222 で再スタートした問題 (gapsplit の 21 問と P58 の 13 問、重なりを除いて 29 問)。種 1〜3、1T と 4T、600 秒。
   同じ (問題, 種, スレッド) の 2 本 (def → rsnf) は同じ台で続けて回す。仕事は (問題, 種, スレッド) の組を K, K+N, ... と分ける。
@@ -11,8 +13,18 @@ from pathlib import Path
 D = Path(__file__).resolve().parent; WT = D.parents[1]
 sys.path.insert(0, str(WT / "scripts"))
 import run_miplib_benchmark as rb  # noqa: E402
-K, N, HOST = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
-WHICH = sys.argv[4] if len(sys.argv) > 4 else "all"
+HAND = sys.argv[1] == "hand"
+if HAND:
+    K, N, HOST, WHICH = "hand", 1, sys.argv[2], "all"
+else:
+    K, N, HOST = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
+    WHICH = sys.argv[4] if len(sys.argv) > 4 else "all"
+HF = Path(__file__).resolve().parent / "handoff.json"
+
+
+def owner(p, seed, t):
+    try: return json.load(open(HF)).get(f"{p}|{seed}|{t}")
+    except (OSError, ValueError): return None
 RR = WT / "analysis/restartredo_20261222"
 gs = [o["problem"] for o in json.load(open(RR / "count_gapsplit.json")) if o["shrink_max"] > 0]
 p58 = sorted({p for p, o in json.load(open(RR / "parse_p58.json")).items() if len(o["passes"]) > 1})
@@ -28,7 +40,7 @@ if WHICH in ("all", "t1", "t4"):
 if WHICH in ("all", "same"):
     for p in SAME:
         tasks.append((p, 1, 1, True))
-tasks = tasks[K::N]
+tasks = [x for x in tasks if owner(x[0], x[1], x[2]) == HOST] if HAND else tasks[K::N]
 OUT = D / f"res_{K}_{HOST}.jsonl"; LOGS = D / "logs"; LOGS.mkdir(parents=True, exist_ok=True)
 done = {(r["problem"], r["seed"], r["threads"], r["arm"]) for r in map(json.loads, open(OUT)) if r["result"].get("status") != "crash"} if OUT.exists() else set()
 SRC = subprocess.run(["git", "-C", str(WT), "rev-parse", "--short=9", "HEAD"], capture_output=True, text=True).stdout.strip()
@@ -76,6 +88,8 @@ def put(p, seed, t, arm, res, nrst, nskip, wall):
 
 
 for p, seed, t, same in tasks:
+    if not HAND and owner(p, seed, t) not in (None, HOST):
+        continue
     nrst_def = None
     for arm in ("def", "rsnf"):
         if (p, seed, t, arm) in done:
