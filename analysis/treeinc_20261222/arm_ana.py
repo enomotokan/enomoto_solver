@@ -101,18 +101,20 @@ def main():
             cells.append(f"{fmt(x['find'])} ({fmt(x['cutratio'], 2)})" if x["find"] is not None else f"— ({fmt(x['cutratio'], 2)})")
         hf = next(iter(v.values()))["highs_find"]
         out.append(f"| {p} | {s} | {fmt(hf)} | " + " | ".join(cells) + " |")
-    out += ["", "## 腕ごとのまとめ (def と同じ組だけで比べる)", "",
-            "| 腕 | 組 | 見つけた組 (def) | 両方見つけた組の見つけた秒の比の幾何平均 (腕/def) | 速くなった/遅くなった (1.2 倍以上) |",
-            "|---|---|---|---|---|"]
-    for a in arms:
-        if a == "def": continue
-        pairs = [(v["def"], v[a]) for v in by.values() if "def" in v and a in v]
-        both = [(d, x) for d, x in pairs if d["find"] and x["find"]]
-        r = [max(x["find"], 0.1) / max(d["find"], 0.1) for d, x in both]
-        g = statistics.geometric_mean(r) if r else None
-        fast = sum(1 for d, x in pairs if x["find"] and (not d["find"] or x["find"] * 1.2 < d["find"]))
-        slow = sum(1 for d, x in pairs if d["find"] and (not x["find"] or x["find"] > d["find"] * 1.2))
-        out.append(f"| {a} | {len(pairs)} | {sum(1 for _, x in pairs if x['find'])} ({sum(1 for d, _ in pairs if d['find'])}) | {fmt(g, 2)} | {fast}/{slow} |")
+    # d2 は新しい版 (PLUNGEDEEP 入り) の既定。l・t は版を揃えて d2 とも比べる
+    for base, cand in (("def", [a for a in arms if a != "def"]), ("d2", [a for a in ("l", "t") if a in arms])):
+        if not cand: continue
+        out += ["", f"## 腕ごとのまとめ ({base} と同じ組だけで比べる)", "",
+                f"| 腕 | 組 | 見つけた組 ({base}) | 両方見つけた組の見つけた秒の比の幾何平均 (腕/{base}) | 速くなった/遅くなった (1.2 倍以上) |",
+                "|---|---|---|---|---|"]
+        for a in cand:
+            pairs = [(v[base], v[a]) for v in by.values() if base in v and a in v]
+            both = [(d, x) for d, x in pairs if d["find"] and x["find"]]
+            r = [max(x["find"], 0.1) / max(d["find"], 0.1) for d, x in both]
+            g = statistics.geometric_mean(r) if r else None
+            fast = sum(1 for d, x in pairs if x["find"] and (not d["find"] or x["find"] * 1.2 < d["find"]))
+            slow = sum(1 for d, x in pairs if d["find"] and (not x["find"] or x["find"] > d["find"] * 1.2))
+            out.append(f"| {a} | {len(pairs)} | {sum(1 for _, x in pairs if x['find'])} ({sum(1 for d, _ in pairs if d['find'])}) | {fmt(g, 2)} | {fast}/{slow} |")
     out += ["", "## 根のカット: def と cut の止まり方と根の下界の閉じた割合", "",
             "| 問題 | 種 | def 止まり方 (回) | def 閉じ | cut 止まり方 (回) | cut 閉じ | def 見つけ | cut 見つけ |",
             "|---|---|---|---|---|---|---|---|"]
