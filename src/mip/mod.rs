@@ -15501,6 +15501,11 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
                 tight.push((k, upper, v));
             }
         }
+        // `ENOMOTO_MIP_DETORDER` の `e` ([`detorder`]): `wc` は HashMap で回す順が走りごとに変わる (種がプロセスごと) ので、締めを列の番号の順にする。
+        // 締めの順で伝播の待ち行列の順と手間が変わり、同じ設定でも道筋が分かれていた (30n20b8 1T 種 2、analysis/det1tfg_20261222 の 6 節)
+        if detorder('e') {
+            tight.sort_unstable_by_key(|&(k, upper, _)| (k, upper));
+        }
         for &(k, upper, v) in &tight {
             if upper {
                 dom.tighten_upper(prob, k, v);
@@ -17948,4 +17953,11 @@ fn dualeq_cs() -> Option<&'static str> {
 fn sparsify_tie_asc() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_SPARSIFY_TIE").is_some_and(|v| v.contains('a')))
+}
+
+/// 試作 `ENOMOTO_MIP_DETORDER` (既定は切、analysis/det1tfg_20261222 の 6 節): 順序の決まらない集まり (HashMap・HashSet。鍵のハッシュの種が
+/// プロセスごとに変わる) を回す所を、決まった順にする。文字で選ぶ。`1` は全部
+/// - `e`: 行の列挙 (PRBENUM、[`enumerate_rows`]) の締めを列の番号の順に当てる
+pub(crate) fn detorder(c: char) -> bool {
+    env_def!("ENOMOTO_MIP_DETORDER", "").is_some_and(|v| v.contains(c) || v.contains('1'))
 }
