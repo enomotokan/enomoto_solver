@@ -172,9 +172,30 @@ def worker_ours(mps: str, time_limit: float, threads: int) -> None:
     from enomoto_solver import benchmark_highs as bh
 
     m, _, _, _ = _read_our_model_compat(bh, Path(mps))
-    t = time.perf_counter()
-    r = m.solve(None, False, time_limit, None, None, threads)
-    t = time.perf_counter() - t
+    # ソルバーの警告 (`MIP: WARNING`) は標準エラーにしか出ないので、求解の間だけ fd 2 を一時ファイルに向けて拾い、
+    # 結果の `warn` に残す (40 行・1 行 400 字まで)。拾った標準エラーは終わってから元の標準エラーにそのまま書き戻す
+    # (--worker-ours を直に呼ぶ台本でも残るように。analysis/closedgap_20261222)
+    import tempfile
+    sys.stderr.flush()
+    saved = os.dup(2)
+    with tempfile.TemporaryFile() as tf:
+        os.dup2(tf.fileno(), 2)
+        try:
+            t = time.perf_counter()
+            r = m.solve(None, False, time_limit, None, None, threads)
+            t = time.perf_counter() - t
+        finally:
+            sys.stderr.flush()
+            os.dup2(saved, 2)
+            os.close(saved)
+        tf.seek(0)
+        err = tf.read()
+    try:
+        sys.stderr.buffer.write(err)
+        sys.stderr.flush()
+    except Exception:  # noqa: BLE001
+        pass
+    warn = [ln[:400] for ln in err.decode("utf-8", "replace").splitlines() if "WARNING" in ln][:40]
     print(json.dumps({
         "status": r["status"],
         "objective": r["objective"],
@@ -186,6 +207,7 @@ def worker_ours(mps: str, time_limit: float, threads: int) -> None:
         "root_lp_time": r.get("root_lp_time"),
         "first_solution_time": r.get("first_solution_time"),
         "first_solution_objective": r.get("first_solution_objective"),
+        "warn": warn,
     }))
 
 
