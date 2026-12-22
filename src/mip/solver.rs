@@ -22201,6 +22201,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if let Some(pd) = self.pd.as_mut() {
                 pd.on_node(node.depth, node.lower_bound);
             }
+            super::separation::pathdiag_set_depth(node.depth);
             if lbnode_diag() {
                 let k = if from_plunge {
                     0
@@ -23935,7 +23936,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         self.robust_tstall_tick(&x);
                     }
                     // 試作 `ENOMOTO_MIP_TREERENS` ([`treerens_on`]): 暫定解のない間は木の中でも RENS (取り分は大近傍探索と同じ割合 `frac`)
-                    if heur_ok && node.depth > 0 && plunge_depth == 0 && self.incumbent.is_none() && !self.params.submip && treerens_on() {
+                    // 試作 `ENOMOTO_MIP_HSTREE` ([`super::hstree`]) も同じ呼び口で、暫定解のない間は HiGHS の形の RENS を回す
+                    if heur_ok && node.depth > 0 && plunge_depth == 0 && self.incumbent.is_none() && !self.params.submip && (treerens_on() || super::hstree::on()) {
                         self.treerens_tick(frac, lns_freq);
                     }
                     // 試作 `ENOMOTO_MIP_SUBMIPBANK` の `t` ([`super::submipbank`]): 貯えが前の 1 回分たまっていれば、このノードの LP の解との RINS
@@ -24985,6 +24987,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let lp_obj = node_obj;
             // `POOL_CLOSE`: 戻して解き直したときの値 (刈れなかったが伸びた分) も子の下界にする
             let node_obj = node_obj.max(node.lower_bound).max(pc_lb);
+            if let Some(pd) = self.pd.as_mut() {
+                pd.on_gain(lp_obj - node.lower_bound);
+            }
             // `ENOMOTO_MIP_POOL2_DIAG` + `ENOMOTO_T_MIP_POOL2_DIAG_REF` = r (一時の診断): 下界が r のノードを分けたとき、LP の値も r のままか
             if pool2_diag() {
                 let r = tunable!("ENOMOTO_T_MIP_POOL2_DIAG_REF", f64::NAN, f64);
@@ -26205,6 +26210,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let bank = bank + frac * (now - t_prev).max(0.0);
         self.trens.bank = Some((now, bank));
         let avail = bank - self.trens.ticks;
+        // 試作 `ENOMOTO_MIP_HSTREE` ([`super::hstree`]): 貯えが正なら HiGHS の形の RENS を 1 回 (固定率は HiGHS の目標の写し、
+        // サブ MIP はノード数で止める。TREERENS の二分の固定率と 1 回の手間の上限は使わない)
+        if super::hstree::on() {
+            if avail <= 0.0 || self.nodes < self.trens.last_node + freq.max(1) || self.time_up() {
+                return;
+            }
+            self.trens.last_node = self.nodes;
+            let lab = std::mem::replace(&mut self.heur_label, "tree HSTREE RENS");
+            let tk0 = crate::ticks::total();
+            let ok = self.hs_tree_run();
+            self.heur_label = lab;
+            self.trens.ticks += crate::ticks::total() - tk0;
+            self.trens.calls += 1;
+            self.trens.found += ok as u32;
+            return;
+        }
         if avail <= 0.0 || 2.0 * avail < self.trens.need || self.nodes < self.trens.last_node + freq.max(1) || self.time_up() {
             return;
         }
@@ -29705,7 +29726,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let fix_c = lcgbank_fix('c');
         // `w`・`t`: 守りの試作 (既定に含めない、33 節)
         let (fix_w, fix_t) = (lcgbank_fix('w'), lcgbank_fix('t'));
-        // `b`: 1 回の上限・外れで取り分を下げる・外れの後の貯えを捨てる (2026-12-20 に既定化)。中身は試作 `ENOMOTO_MIP_LCGBANK_FIXB` の文字で選ぶ
+        // `b`: 1 回の上限・外れで取り分を下げる・外れの後の貯えを捨てる (2026-12-20 に既定化、2026-12-22 に既定から外した)。中身は試作 `ENOMOTO_MIP_LCGBANK_FIXB` の文字で選ぶ
         let (fix_bw, fix_br, fix_bd) = (super::hybrid::lcgbank_fixb('w'), super::hybrid::lcgbank_fixb('r'), super::hybrid::lcgbank_fixb('d'));
         // `LCGBANK` の `e` (試作、35 節): 成果で配る
         let eff = lcgbank('e');
