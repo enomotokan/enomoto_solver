@@ -113,7 +113,44 @@ HiGHS が最適値を木の中で見つけた 22 問 (Src `T` 19・木の中の 
 | 発見法の手間 | LP 反復の 1.875〜5% (mip_heuristic_effort 0.05) | ダイビング 0.05×(成功+1)/(回数+1)×ノード反復、ALNS-CP は ticks の貯え |
 | 種が効く所 | randomized rounding のしきい値、RINS/RENS の固定率 (と LP の乱数) | ALNS-CP の近傍・サブ MIP・LCG |
 
-## 6. この先 (依頼 2・5・6)
+## 6. (c) 根の界と、根のカットの上限 (HEAD5 経由、GcYE の rootbound_20261222)
+
+当方のログの `MIP: cut round N` の最後の N+1 を、外側の根のカットのラウンド数とした (上限は `ENOMOTO_T_MIP_CUT_ROUNDS` 25、
+第 2 段に入れば +`CUT_PHASE2_ROUNDS` 60 で 85)。根の界の遠さは |最適値 − 根の界| / max(1, |最適値|) の種 1〜3 の中央値
+(当方は結果の root_bound、HiGHS は最初の再スタートより前の Proc. 0 の最後の行の BestBound)。今のログには止まった理由の行
+(`ENOMOTO_MIP_CUTSTOP_LOG`) がないので、ラウンド数が上限 (25・85) ちょうどのものを「上限で止まった」とみなした (手順 5 の測りでは理由も取る)。
+
+| 問題 | 根のラウンド (種 1/2/3) | 根の界の遠さ 当 | HiGHS | 比 当/H |
+|---|---|---|---|---|
+| nexp-150-20-8-5 | 85 / 85 / 83 | 0.192 | 0.034 | **5.6** |
+| neos-911970 | 25 / 25 / 25 | 0.090 | 0.048 | **1.9** |
+| neos-1456979 | 25 / 15 / 25 | 0.063 | 0.039 | **1.6** |
+| beasleyC3 | 85 / 25 / 25 | 0.032 | 0.020 | **1.6** |
+| netdiversion | 18 / 9 / 15 | 0.033 | 0.020 | **1.7** |
+| neos-2746589-doon | 6 / 6 / 6 | 0.0100 | 0.0066 | **1.5** |
+| unitcal_7 | 25 / 25 / 25 | 0.0023 | 0.0016 | **1.4** |
+| n5-3 | 85 / 85 / 85 | 0.053 | 0.038 | **1.4** |
+| supportcase33 | 8 / 8 / 8 | 0.29 | 0.24 | 1.2 |
+| tr12-30 | 25 / 25 / 25 | 0.0029 | 0.0027 | 1.1 |
+| air05・app1-1・csched008・fast0507・neos-1582420・kasai・pg・sct2・seymour1・supportcase7・swath3・traininstance6 | (上限は pg・swath3・seymour1 の一部・kasai・app1-1 の一部) | | | 0.3〜1.1 |
+
+- 上限 (25 か 85) ちょうどで止まった問題は 22 問のうち 12 問 (app1-1・beasleyC3・n5-3・neos-1456979・neos-911970・nexp・pg・
+  seymour1 (種 2)・swath3・tr12-30・unitcal_7・kasai)。
+- 根の界が HiGHS より 1.4 倍以上遠い 8 問のうち 6 問 (nexp・neos-911970・neos-1456979・beasleyC3・unitcal_7・n5-3) は上限で止まっている。
+  このうち nexp・neos-1456979・unitcal_7 は見つけるのも大きく遅れる (600 秒で見つけない種がある)。
+- 一方で、根の界が HiGHS と同程度なのに見つけるのが遅れる問題が 11 問ある (air05・csched008・fast0507・pg・sct2・seymour1・supportcase7・
+  swath3・tr12-30・neos-1582420・app1-1)。これらは (c) では説明できず、(a)(b) の側。
+- 手順 5 で上限を上げる腕 (`cut`: CUT_ROUNDS・CUT_PHASE2_ROUNDS = 500) を入れ、根の界と見つける時刻の両方を見る。
+
+## 7. 手順 5 の測り (`arm.py`、当方だけ)
+
+- 12 問 × 種 1〜3: 潜りの打ち切りが多い 7 問 (csched008・fast0507・neos-1456979・nexp・unitcal_7・sct2・doon) と、打ち切りが少ないのに
+  遅れる 5 問 (air05・beasleyC3・n5-3・supportcase7・pg)。
+- 腕: def・p1k (`ENOMOTO_T_MIP_HGS_PLUNGE_NODES=1000`)・p10k (`=10000`)・rens (`ENOMOTO_MIP_TREERENS=1`)・cut (`CUT_ROUNDS`・`CUT_PHASE2_ROUNDS` = 500)。
+  Eug の潜りの試作 (底まで潜る l・トンプソン t) が push されたら同じ組に足す。
+- 台: HsTC (分担 0)・FKBv (1)・Hmfg2 (2)・FVQq (3)。分担は `arm_shards.json`。
+
+## 8. この先 (依頼 2・5・6)
 
 - (a)(b) を既存の印で 1 つずつ変え、最適値に届く時刻が縮むかを数問で見る: `ENOMOTO_T_MIP_HGS_PLUNGE_NODES` 1000・10000、
   暫定解がないあいだ木の中で RENS を回す腕 (TREERENS・NOINC_HEUR)、ALNS-CP の頻度 (LNS_FREQ) ほか。
