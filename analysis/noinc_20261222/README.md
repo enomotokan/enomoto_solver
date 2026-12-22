@@ -186,3 +186,8 @@ bab2・irish は、ここまでの腕ではどれも解が出ない。germanrr�
 - 種で分ける追試 (HEAD5 の依頼): 動いた 8 問 (roll3000・10teams・mas76・neos5・mik-250-20-75-4・neos8・qiu・rout) で、
   p58_def・p58_nestwide・p58_nestmin を種 2〜5 で回す。種 1 は p58_nestmin だけを足す。作業表は jobs_p58nw_seed.json で、結果は同じ res_p58nw_FKBv.jsonl に足す。
   - p58_nestmin は ENOMOTO_MIP_SUBMIP_HIGHS=-sc と ENOMOTO_T_MIP_SUBMIP_RENS_NODES_MULT=1 だけを入れる、候補の最小の形。
+- 切り分け (HEAD5 の依頼): 10teams・rout × 種 1〜5 で、4 つの腕を同じ台に並べる。作業表は jobs_p58nw_split.json。
+  - p58_def2: 既定 (並べ直し)
+  - p58_subcut: -sc だけ
+  - p58_nodes: SUBMIP_RENS_NODES_MULT=1 だけ (入れ子の RENS のノード上限 500)
+  - p58_nodes04: NODES_MULT=0.4 だけ (上限 200。HiGHS の 200 + 親のノード数/20 に近い)
