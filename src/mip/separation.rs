@@ -3272,6 +3272,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let scw_left = |dl: Option<std::time::Instant>| if scw_tk { crate::ticks::left() * 1e-9 } else { dl.map_or(f64::INFINITY, |d| d.saturating_duration_since(std::time::Instant::now()).as_secs_f64()) };
         // (直前のラウンドの始まりの時計, 直前のラウンドの手間, LP の解き直しの手間の和, その回数, 止めたときの R)
         let (mut scw_rt, mut scw_wr, mut scw_lp, mut scw_nlp, mut scw_r) = (if scw { scw_clk() } else { 0.0 }, 0.0f64, 0.0f64, 0usize, f64::NAN);
+        // (ループの始まりの時計, ここまでのカットの手間 W_cut)
+        let (scw_c0, mut scw_cut) = (scw_rt, 0.0f64);
         if scw {
             max_rounds = usize::MAX / 4;
         }
@@ -3326,8 +3328,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     scw_r = scw_left(self.deadline);
                     let n_left = self.params.node_limit.saturating_sub(self.nodes) as f64;
                     let w_node = if scw_nlp > 0 { scw_lp / scw_nlp as f64 } else { 0.0 };
-                    if scw_r - scw_wr < n_left * w_node {
-                        cutstop = "subcutw";
+                    // ノード上限が先に効く (R >= N_left * w_node) なら上の式。手間・時間の期限が先に効くならノード数の式は使わず、カットの
+                    // 累計 W_cut と次の 1 ラウンドを、木に残る分 (R - 次の 1 ラウンド) までに抑える (前段の支出を後段の残りまでにする 1:1、HNG2 の案 1)
+                    let need = n_left * w_node;
+                    scw_cut = c - scw_c0;
+                    let go = if scw_r >= need { scw_r - scw_wr >= need } else { scw_cut + scw_wr <= scw_r - scw_wr };
+                    if !go {
+                        cutstop = if scw_r >= need { "subcutw_nodes" } else { "subcutw_half" };
                         break;
                     }
                 }
@@ -6392,7 +6399,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             let w_node = if scw_nlp > 0 { scw_lp / scw_nlp as f64 } else { 0.0 };
             eprintln!(
-                "SUBCUTW cut: depth {} reason {cutstop} rounds {round_ctr} clock {} R {scw_r:.4} w_r {scw_wr:.4} w_node {w_node:.5} N_left {} need {:.4} obj {:.10e}",
+                "SUBCUTW cut: depth {} reason {cutstop} rounds {round_ctr} clock {} R {scw_r:.4} W_cut {scw_cut:.4} w_r {scw_wr:.4} w_node {w_node:.5} N_left {} need {:.4} obj {:.10e}",
                 super::heuristics::SUBMIP_DEPTH.with(|d| d.get()),
                 if scw_tk { "ticks" } else { "wall" },
                 self.params.node_limit.saturating_sub(self.nodes),
