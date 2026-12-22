@@ -9,6 +9,7 @@ from pathlib import Path
 D = Path(__file__).resolve().parent
 TAB = sys.argv[1] if len(sys.argv) > 1 else ""
 OPT = {r["problem"]: r["opt"] for r in json.load(open(D / "probs.json"))}
+if (D / "probs_nat.json").exists(): OPT.update({r["problem"]: r["opt"] for r in json.load(open(D / "probs_nat.json"))})
 T_AT = (60, 150, 300, 600)
 RO = re.compile(r"^MIP: +([0-9.]+)s nodes +(\d+) open +(\d+) lb (\S+) ub (\S+)")
 RH = re.compile(r"^ *([A-Z]?) +(\d+) +(\d+) +(\d+) +([0-9.]+)% +(\S+) +(\S+) +(\S+)% .* ([0-9.]+)s *$")
@@ -53,7 +54,7 @@ rows = defaultdict(dict)
 for f in glob.glob(str(D / f"res{TAB}_s*_*.jsonl")):
     for l in open(f):
         r = json.loads(l); rows[(r["problem"], r["seed"])][r["arm"]] = r
-order = [r["problem"] for r in json.load(open(D / "probs.json"))]
+order = [r["problem"] for r in json.load(open(D / "probs.json"))] + [r["problem"] for r in json.load(open(D / "probs_nat.json"))]
 print(f"{'問題':22s} 種 腕     状態        秒   ノード  ms/節  根の界との差  " + "  ".join(f"{t}s 差/開" for t in T_AT))
 for (p, s) in sorted(rows, key=lambda k: (order.index(k[0]), k[1])):
     for arm, r in sorted(rows[(p, s)].items()):
