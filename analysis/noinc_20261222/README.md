@@ -205,3 +205,14 @@ bab2・irish は、ここまでの腕ではどれも解が出ない。germanrr�
       外側は木の中で 924 を探すことになり、13〜36430 ノードかかる (種 5 で 137〜150 秒)。
     - つまり遅れは入れ子の RENS ではなく、外側の根のサブ MIP の中のカットの回数とノード上限の組み合わせから来る。
       HiGHS の形の上限 (200 + 親のノード数/20) を入れ子に入れても戻らない (nodes04 は既定と同じ)。
+
+## -sc を入れ子のサブ MIP だけに限る形 (HEAD5 の依頼 2026-12-22、FKBv)
+
+- 新しいつまみは足さない。既存の試作 `ENOMOTO_MIP_SUBMIP_HIGHS_DEEP=-c` (深さ 2 以上のサブ MIP では `c` を抜く) で、外側のサブ MIP は根のカットを 25 ラウンド回したまま、入れ子だけ 5 ラウンドに戻せる。
+- 腕 (札 ns_*):
+  - def: 既定
+  - nodes: SUBMIP_RENS_NODES_MULT=0.4 (入れ子の RENS の上限 200。HiGHS の 200 + 親のノード数/20 に近い)
+  - nestsc: SUBMIP_HIGHS_DEEP=-c
+  - nestscn: nestsc と nodes の両方
+- 条件: 版 ec7f03d69、300 秒、種 1〜3。問題は 10teams・rout・30n20b8・roll3000・neos-1456979 (1T)、neos-1456979 (4T、札 *_t4)、cmflsp50-24-8-8 (1T、Gkoa の記録と重なる腕は外す)。
+- 作業表は jobs_nestsc.json、結果は res_nestsc_FKBv.jsonl、台本は run_p58.py (追加の環境変数の THREADS でスレッド数を指定)。
