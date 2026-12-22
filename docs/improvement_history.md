@@ -14583,3 +14583,12 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 確かめ: check_default、fuzz 1T・4T、cargo test (下の push の前に通した。結果は analysis/lcgbankb_20261222/README.md の末尾)。
 - 戻すとき: `ENOMOTO_MIP_LCGBANK_FIX=abc`。
 - 片付け: `b` の中身を選ぶ試作 `ENOMOTO_MIP_LCGBANK_FIXB` は既定の道で効かなくなったので、次の片付けで `b` ごと消す対象。
+
+## 2026-12-22: ノードの分離の LP の行数の上限を外す (`ENOMOTO_MIP_NODESEPCAP` を既定 `c` に、`=0`・`off` で前の形 (上限あり)。利用者の判断・HEAD5 の依頼)
+
+- 中身: `src/mip/separation.rs` の `nodesepcap` の既定を `c` にした。ノードの分離の LP の行数の上限 (`Solver::node_max_rows`、元の行 + max(2 × 元の行, 500)) を
+  置かない。上限に当たると分離の前に抜け、その先の年齢の片づけにも届かなかった (pg は 306 回すべて)。HiGHS 1.16.1 にはこの上限がなく、LP の大きさは年齢で外すことで保つ。
+- 根拠: analysis/nodesepcap_20261222/README.md。pg 1T 種 1〜3 で 91/217/112 → 91/83/59 秒。上限に当たらない問題は道筋が同じ (check_default、timtab1 1T 種 1〜3 でノード数まで同じ)。
+- 確かめ: 腕 c で fuzz 1T・4T 全部 bad 0、check_default 全部一致 (README の 10 節)。既定にした版でも cargo test・check_default・fuzz 1T・4T を通した (11 節)。
+- 戻すとき: `ENOMOTO_MIP_NODESEPCAP=0`。診断 `t` を既定に足すときは `ct` (`t` だけだと上限ありの前の形に診断を足したもの)。
+- 片付け: 腕 `u`・`a` は次の片付けで消す対象 (診断 `t` は残す)。

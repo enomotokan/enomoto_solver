@@ -1,0 +1,57 @@
+diff --git a/src/mip/separation.rs b/src/mip/separation.rs
+index 9468596d19..4b4f71c3de 100644
+--- a/src/mip/separation.rs
++++ b/src/mip/separation.rs
+@@ -8005,6 +8005,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         let feastol = PATHH_FEASTOL;
+         let bound_dist = |j: usize| -> f64 { pathh_bound_dist(vars, j) };
+         let (rtype, cont, col_rows, subst) = pathh_row_types(vars, lp_rows, n);
++        let m0 = self.p.m;
++        let mo_s = env_str!("ENOMOTO_MIP_PATHH_MODELONLY").as_deref() == Some("s");
++        let mo_p = env_str!("ENOMOTO_MIP_PATHH_MODELONLY").as_deref() == Some("p");
++        let mo_n = env_str!("ENOMOTO_MIP_PATHH_MODELONLY").as_deref() == Some("n");
++        thread_local! { static PATHH_PREV_MAX: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
++        let prev_max = PATHH_PREV_MAX.with(|c| c.get());
++        if mo_n {
++            self.sync_cut_age();
++            let cur = self.cut_ids.iter().copied().max().unwrap_or(0);
++            PATHH_PREV_MAX.with(|c| c.set(cur));
++        }
+         // 試作 `ENOMOTO_MIP_AGGRSEL` (既定では使わない。analysis/aggrsel_20261121): 消す連続変数の相手の行を、乱数の位置から最初に
+         // 使えるものでなく、SCIP の sepa_aggregation.c の行の点数 (|双対値| × 分数の活動量 / 行のノルム) が最も高いものにする。
+         // 分数の活動量 = Σ |a_ij| × min(f_j, 1 − f_j) (整数列)、連続列は効いている変数上界・下界の相手の整数列の分数 × 係数 (SCIP と同じ)。
+@@ -8097,6 +8108,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 }
+                 return;
+             }
++            if mo_s && start >= m0 {
++                continue;
++            }
++            // `n`: カットの行は、前の呼び出しの後に足したもの (番号が前の最大より大きい) だけを始点にする
++            if mo_n && start >= m0 && self.cut_ids.get(start - m0).is_none_or(|&id| id <= prev_max) {
++                continue;
++            }
+             let scales: [f64; 2] = match rtype[start] {
+                 0 => continue,
+                 1 | 2 => [1.0, -1.0],
+@@ -8262,7 +8280,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                         for t in 0..arcs.len() {
+                             let (r, a) = arcs[(k0 + t) % arcs.len()];
+                             let w = -v / a;
+-                            if !in_path(r, path) && w.abs() <= 1.0 / feastol && w.abs() >= feastol {
++                            if !in_path(r, path) && w.abs() <= 1.0 / feastol && w.abs() >= feastol && !(mo_p && r >= m0) {
+                                 let _ = j;
+                                 return Some((r, w));
+                             }
+@@ -10492,7 +10510,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 }
+             }
+             if !lasso_rep && !old_only && alloc_run(sepprof::SRC_PATHH) && self.sep_src_on(sepprof::SRC_PATHH, light) {
+-                self.path_aggregation_highs(&vars, lp_rows, &mut cands, &mut push);
++                // 調べ用 `ENOMOTO_MIP_PATHH_MODELONLY` (h80x6320d の調べ、作業木だけ): 経路の集約の元をモデルの行だけにする (カットの行を使わない)
++                // 値 `1`: 始点・相手とも。`s`: 始点だけモデルの行。`p`: 相手だけモデルの行
++                let pr: &[Vec<(usize, f64)>] = if env_str!("ENOMOTO_MIP_PATHH_MODELONLY").as_deref() == Some("1") { &lp_rows[..self.p.m.min(lp_rows.len())] } else { lp_rows };
++                self.path_aggregation_highs(&vars, pr, &mut cands, &mut push);
+             }
+             tag(&mut cands[nsrc0..], sepprof::SRC_PATHH);
+             nsrc0 = cands.len();
