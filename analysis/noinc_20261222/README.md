@@ -186,3 +186,33 @@ bab2・irish は、ここまでの腕ではどれも解が出ない。germanrr�
 - 種で分ける追試 (HEAD5 の依頼): 動いた 8 問 (roll3000・10teams・mas76・neos5・mik-250-20-75-4・neos8・qiu・rout) で、
   p58_def・p58_nestwide・p58_nestmin を種 2〜5 で回す。種 1 は p58_nestmin だけを足す。作業表は jobs_p58nw_seed.json で、結果は同じ res_p58nw_FKBv.jsonl に足す。
   - p58_nestmin は ENOMOTO_MIP_SUBMIP_HIGHS=-sc と ENOMOTO_T_MIP_SUBMIP_RENS_NODES_MULT=1 だけを入れる、候補の最小の形。
+- 切り分け (HEAD5 の依頼): 10teams・rout × 種 1〜5 で、4 つの腕を同じ台に並べる。作業表は jobs_p58nw_split.json。
+  - p58_def2: 既定 (並べ直し)
+  - p58_subcut: -sc だけ
+  - p58_nodes: SUBMIP_RENS_NODES_MULT=1 だけ (入れ子の RENS のノード上限 500)
+  - p58_nodes04: NODES_MULT=0.4 だけ (上限 200。HiGHS の 200 + 親のノード数/20 に近い)
+  - 結果 (秒、種 1〜5。res_p58nw_FKBv.jsonl):
+
+    | 問題 | def | def2 | subcut | nodes | nodes04 | nestmin |
+    |---|---|---|---|---|---|---|
+    | 10teams | 3.8 4.1 4.4 3.9 4.0 | 3.5 3.8 3.5 3.6 4.9 | 8.4 16.9 8.3 10.0 137 | 3.3 3.5 3.8 4.1 3.7 | 3.3 3.4 3.4 4.0 3.5 | 10.2 15.8 11.0 10.6 139 |
+    | rout | 15 13 27 20 37 | 10 11 22 22 35 | 7.1 9.2 10.2 12.8 13.6 | 10 14 21 20 31 | 13 12 21 23 33 |  9 11 13 11 16 |
+
+  - 10teams の損と rout の得は、どちらも -sc (サブ MIP の根のカットを 5 ラウンドに戻す) から来る。入れ子の RENS のノード上限 (NODES_MULT 1・0.4) は、どちらの問題も動かさない。
+  - 10teams で起きていること (ログ):
+    - 既定では、外側の根の解探し root reduced cost のサブ MIP (1065 列が自由) が 239 ノードで 924 (最適値) を出し、外側は 0 ノードで閉じる。種 1〜5 とも同じ。
+    - -sc では、同じサブ MIP が根のカットが弱いまま 250 ノードの上限に届き、解なしで終わる (NodeLimit)。
+      外側は木の中で 924 を探すことになり、13〜36430 ノードかかる (種 5 で 137〜150 秒)。
+    - つまり遅れは入れ子の RENS ではなく、外側の根のサブ MIP の中のカットの回数とノード上限の組み合わせから来る。
+      HiGHS の形の上限 (200 + 親のノード数/20) を入れ子に入れても戻らない (nodes04 は既定と同じ)。
+
+## -sc を入れ子のサブ MIP だけに限る形 (HEAD5 の依頼 2026-12-22、FKBv)
+
+- 新しいつまみは足さない。既存の試作 `ENOMOTO_MIP_SUBMIP_HIGHS_DEEP=-c` (深さ 2 以上のサブ MIP では `c` を抜く) で、外側のサブ MIP は根のカットを 25 ラウンド回したまま、入れ子だけ 5 ラウンドに戻せる。
+- 腕 (札 ns_*):
+  - def: 既定
+  - nodes: SUBMIP_RENS_NODES_MULT=0.4 (入れ子の RENS の上限 200。HiGHS の 200 + 親のノード数/20 に近い)
+  - nestsc: SUBMIP_HIGHS_DEEP=-c
+  - nestscn: nestsc と nodes の両方
+- 条件: 版 ec7f03d69、300 秒、種 1〜3。問題は 10teams・rout・30n20b8・roll3000・neos-1456979 (1T)、neos-1456979 (4T、札 *_t4)、cmflsp50-24-8-8 (1T、Gkoa の記録と重なる腕は外す)。
+- 作業表は jobs_nestsc.json、結果は res_nestsc_FKBv.jsonl、台本は run_p58.py (追加の環境変数の THREADS でスレッド数を指定)。
