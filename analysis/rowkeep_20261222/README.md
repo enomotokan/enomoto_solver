@@ -79,3 +79,85 @@ FcsJ (段 b の後) は 1.27 倍速い (pk1 101.6 → 74.1 秒)、J2UA は 0.92 
 勧め (FcsJ): 全体では t が勝ち (解けた数 +4、両方解けた組のノードの比 0.84、秒の比 0.91〜0.97)。大勝ちは neos-911970・kasai・neos6・bienst2、
 負けは neos5・mas76・pg・binkar10_1・misc07 で 1〜4 割。打ち切りの問題は csched008 の上界が 3 種とも t が良く、ほかは引き分けか種で入れ替わる。
 既定の候補として P58 (`plan_p58.py`) で見るに値する。
+
+## 既定にする場合の確かめ (HEAD5 の依頼 2026-12-22、版 24231837d5)
+
+### 片付けられる古い仕組み (机上)
+
+ROWKEEP は主の木 (部分 MIP を除く) の 3 か所の判定だけを替える。呼び出しの場所は残る。
+
+| 仕組み | ROWKEEP で使われなくなる部分 | 残る部分 (理由) |
+|---|---|---|
+| `TREEROWS` の a (既定 `abc`) | `tr_make_room` の上限 A (1 + r) の本体、a と組の試作 `f` (`tr_back`・戻った回数) と `g` (`tr_g_obs`・`tr_g_allows_a` の区間の交互) とその数え (`tr_stats` の a の分)。既定を `bc` にできる | `tr_make_room` の呼び出し (ROWKEEP の外す時点 9)。b・c (プールの追い出し) は ROWKEEP と別の働きなので残す |
+| `NODEROWS_ADAPT` (既定 `r0k23pu`) の外す割合 | `nra_f` (φ の σ(16.9 (φ − 0.49)))、φ を数える `nra_leaf` の葉の数と `p` (実行不能の葉を下界側に数え直す)、`NRA_SHARE` の葉と伸びの共有、`u` (`nra_u_f`・`nra_u_out`・`nra_u_returned`。ROWKEEP でも記帳だけ走っている)、プールの伸びの測り (`pool_gain_on`、`p`・`g` だけが使う)。試作の文字 `a`・`x`・`g`・`t`・`e`・`w`・`i`・`r` と `NRA_ORDER` (ROWKEEP では外せる行を全部外すので並べ方は効かない) | `node_cleanup_rows` の呼び出し (`nra_on()` が条件。ROWKEEP の外す時点 8)。再スタートの持ち込み `k`・`2`・`3` (`nra_rm_age`、`nra_k3_young`)。`0` (選び直しのラウンドを持たない) は `nra_pool_due` ごと消せる |
+| 年齢の規則 (`remove_aged_cuts` の `aged_cut_limit`、0.5 × 元の行・30〜300) | 主の木の年齢での外し (`remove_cuts_older_than(aged_cut_limit)`) | 部分 MIP (ROWKEEP は使わない) の年齢での外し、`3` の持ち込みの判定 (`aged_cut_limit`)、`CUT_AGE_PER_ROW`・`CUT_AGE_MIN` の調整値。年齢そのもの (`age_cuts`) は ROWKEEP の観測の場所で、保護 (`prot_aging`) も使う |
+
+気づいた点: 再スタートの持ち込みの `3` は、`node_cleanup_rows` で外した行の年齢 (`nra_rm_age`) だけを見る。ROWKEEP が年齢の時点 (7) と
+足す前 (9) で外した行は記録されないので、持ち込まれない (今の段 b の数字はこの形のもの)。片付けるなら `3` を ROWKEEP の外した行の記録に
+つなぎ替えるか、`3` を外すかを決める必要がある。
+
+### fuzz 一式・check_default
+
+- fuzz 一式 (`bash analysis/rowkeep_20261222/fuzz_rk.sh <1|4>`、`ENOMOTO_MIP_ROWKEEP=1`、15 本。nodesepcap の `fuzz_nsc.sh` の写し、highspy 1.16.1):
+  1T・4T とも 15 本すべて bad 0・rc 0 (fuzz_slack と fuzz_slack2 は mismatches 0)。THREADS-SEEN は 1T {1}・4T {4}。
+  refbad は既知の fuzz_tiny の種 134 と fuzz_tiny2 の種 1103 だけ (HiGHS の側の外れ)。
+- 正式の check_default (`analysis/protoscreen_20261124/check_default.py`): 既定は 6 問とも基準と一致。`ENOMOTO_MIP_ROWKEEP=1` では
+  mik-250-20-75-4 だけノード数が 7341 → 5667 (目的値は同じ)、ほかの 5 問 (air03・neos8・exp-1-500-5-5・qnet1・markshare_4_0) は一致。
+  既定にするなら `ref_default.json` の mik-250-20-75-4 を書き直す (`ENOMOTO_MIP_ROWKEEP=0` で前の基準と一致)。
+
+### 決定性 (1T・種 1・`ENOMOTO_MIP_ROWKEEP=1`、ログなし / ログあり (`ENOMOTO_MIP_LOG=1`・`_DIAG=1`・`_TIME=1`))
+
+| 問題 | ログなし | ログあり |
+|---|---|---|
+| neos-3627168-kasai | 38137 ノード | 38137 |
+| neos-911970 | 9923 | 9923 |
+| mas76 | 92767 (2 回) | 135999 (1 回目)、92767 (2 回目) |
+
+- mas76 のログありの 1 回目だけ道筋が違ったが、分かれたのは根のカットのループの中 (`cut loop done` の行で 18 本 / 14 本、木に入る前。
+  ROWKEEP は木の中 (ノード数 > 0) でしか働かない)。その回は台が遅い時間で (mas76 55.8 秒、ふだん 25〜34 秒。kasai のログありも 219 秒 / ログなし 164 秒)、
+  根のカットのループの壁時計の上限 (LP の期限など) で分かれたもの。同じ設定の 2 回目と、`LOG`・`DIAG`・`TIME` を 1 つずつ足した回はすべて 92767。
+- ROWKEEP の判断は手間 (ticks) だけを使うので、1T・同じ種なら木の中の道筋は決まる (上の 3 問で、木の中で分かれた例はない)。
+
+### 毎ノードの数えの手間 (`ENOMOTO_MIP_ROWKEEP_TIME=1`、`rk_*` を関数ごとに壁時計で測る)
+
+| 問題 | 数えの時間 / 全体 | 割合 | 内訳 (秒): 観測 (H を積む)・外す・取り出しの片づけ・ほか |
+|---|---|---|---|
+| neos5 | 5.52 / 185.7 秒 | 3.0% | 1.57・2.48・1.09・0.38 |
+| mas76 (135999 ノードの回) | 1.26 / 55.8 | 2.3% | 0.50・0.51・0.13・0.12 |
+| neos-3627168-kasai | 4.43 / 218.6 | 2.0% | 2.02・1.26・0.97・0.19 |
+| pk1 | 1.48 / 108.1 | 1.4% | 0.39・0.60・0.37・0.12 |
+| neos-911970 | 0.42 / 46.0 | 0.9% | 0.22・0.15・0.03・0.02 |
+| binkar10_1 | 0.14 / 20.9 | 0.7% | 0.08・0.05・0.01・0.01 |
+| markshare_4_0 | 0 | 0% | 格子の前処理 (HNFPRE_LAT) で解け、木に入らない |
+
+- 取り出しの片づけは行ごとに測る (kasai で 590 万回) ので、測り自体の分 (1 回 40 ns ほど) が乗っている。実際はもう少し小さい。
+- binkar10_1 の秒の比 1.14 は、数え (全体の 0.7%) では説明できない。台が同じ種 3 (J2UA) では def 22.7 秒・t 21.0 秒、ノードの比は 0.95 で、
+  秒の比は台の違い (種 1・2 は def と t が別の台) から来ている見込み。
+- 軽くするなら「外す」(`rk_remove`、H と B を行ごとに比べる。neos5 で 2.5 秒) と「観測」(`rk_observe`、行ごとの HashMap の出し入れ) が先。
+  どちらも全体の 1〜2% で、今は手を入れる理由が弱い。
+
+### 既定にする場合の変更の下書き (`default_draft.patch`、版 0926b0a8ac に当てる。コミットしていない。`cargo check` は通る)
+
+- ROWKEEP を既定に: `rowkeep::on()` を `env_def!("ENOMOTO_MIP_ROWKEEP", "1")` に (`=0`・`off` で前の 3 つの仕組みに戻る)。文字 (`has`) も同じ値を読む。
+- `TREEROWS` の既定を `abc` → `bc` (a は ROWKEEP が置き換える。ROWKEEP を切るときは `ENOMOTO_MIP_TREEROWS=abc` を付ける)。
+- NODEROWS_ADAPT の要らない部分を ROWKEEP では通らない: プールの伸びの測り (`pool_gain_on`、`p`・`g` だけが使う)、`u` の記帳 (外した行・戻った行)。
+  閉じた葉の数 (`nra_leaf`) は診断 (`FEAT`・`CONFCUT_DIAG`) も使うので残す。古いコードの削除は次の片付けで。
+- 再スタートの持ち込み `3` は **ROWKEEP の記録につなぐ** (`nra_rec_removed_age` に切り出し、`rk_remove` の年齢の時点 (7) と足す前 (9) でも外したときの年齢を記録する)。
+
+`3` の扱いの判断 (analysis/comboharm_20261124/README.md 10.9 節の記録から):
+- `3` は `k2` (プールの締まったカットの持ち込み) を「既定なら LP に残っていたはずの行」(外したときの年齢 + 経った回 < 年齢の上限) に絞るもの。
+  `3` なしの `k2` は mc11 で 109 秒 (既定 47 秒) と害があり、`3` を足して 43 秒に戻した (mc11 はプールからの持ち込みが 1899 本 → 0 本)。
+  neos-631710 は `k2` の得 (既定 160 秒 → 87〜92 秒) が `3` でも残った (プールからの持ち込み 603 本 → 56〜58 本でも根の固定の連鎖が起きる)。
+- **外す形** (`3` だけを外す) は `r0k2` に戻ることで、mc11 の害が戻る。`2` も外すと neos-631710 の得を失う見込み。
+- **つなぐ形** は、ROWKEEP が外した行にも同じ年齢の絞りを掛けるので、`3` の役目 (持ち込みを若い行に絞る) をそのまま保つ。今の ROWKEEP
+  (片づけで外した行だけが記録される) は、年齢の時点・足す前で外した行を持ち込まないので、持ち込みは少なめになっている。
+- 段 b の問題では、プールからの持ち込みはもともと 0〜4 本 (mas76・neos-911970・kasai・k16x240b・binkar10_1 の `k2: N tight`) で、どちらの形でもほぼ変わらない。
+  決めるには 10.9 節の 6 問 (mc11・neos-631710・fhnw-binpack4-4・roll3000・beasleyC3・mik-250-20-75-4) を、今の ROWKEEP とつなぐ形で比べる必要がある。
+
+### もう 1 つの候補 `ENOMOTO_T_CUTSEL_MIN_REL=0` (根のカット選びの相対の足切りなし) とその ROWKEEP との組の確かめ (版 0926b0a8ac)
+
+- fuzz 一式 (`bash analysis/rowkeep_20261222/fuzz_env.sh <1|4> <札> ENOMOTO_…=値 ...`、15 本):
+  - `cs` (`ENOMOTO_T_CUTSEL_MIN_REL=0`): 1T・4T とも 15 本すべて bad 0・rc 0 (fuzz_slack・fuzz_slack2 は mismatches 0)。THREADS-SEEN は 1T {1}・4T {4}。
+  - `csrk` (`ENOMOTO_T_CUTSEL_MIN_REL=0 ENOMOTO_MIP_ROWKEEP=1`): 同じく 1T・4T とも 15 本すべて bad 0・rc 0。
+  - refbad はどれも既知の fuzz_tiny の種 134 と fuzz_tiny2 の種 1103 だけ。
+- 正式の check_default (`ENOMOTO_T_CUTSEL_MIN_REL=0`): qnet1 (7 → 6 ノード)・mik-250-20-75-4 (7341 → 17405) が違い (目的値は同じ)、ほかの 4 問は一致。
