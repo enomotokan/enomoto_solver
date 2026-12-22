@@ -31,7 +31,20 @@ ARMS9 = {
     "objclq0_sms0": {"ENOMOTO_MIP_OBJCLQ": "0", "ENOMOTO_MIP_SMSRESTART": "0"},
     "inffirst_p": {"ENOMOTO_MIP_PRE1T_INFFIRST": "p"},
     "lcgb_ac": {"ENOMOTO_MIP_LCGBANK_FIX": "ac"},
+    # 先端 938a27741c は cfg.TIP de6edc1eb6 より後に次の 2 つも既定にしたので、それも戻す腕を足す
+    "clqtab0": {"ENOMOTO_MIP_CLQTAB": "0"},
+    "halt0": {"ENOMOTO_MIP_LCGHALT": "0", "ENOMOTO_MIP_BGHALT_PROVED": "0"},
+    # 2 つを組にした腕を分けるための腕 (ARMS=... で選ぶ。ARMS を付けないときの 11 腕には入れない)
+    "depdrop_s": {"ENOMOTO_MIP_DEPDROP": "s"},
+    "orb0": {"ENOMOTO_MIP_SYM_OF_ORBIT_AUTO": "0"},
+    "objclq0": {"ENOMOTO_MIP_OBJCLQ": "0"},
+    "sms0": {"ENOMOTO_MIP_SMSRESTART": "0"},
+    "clqtab0_objclq0_sms0": {"ENOMOTO_MIP_CLQTAB": "0", "ENOMOTO_MIP_OBJCLQ": "0", "ENOMOTO_MIP_SMSRESTART": "0"},
+    # eil33-2 4T の二分探索 (bisloop4.sh) が指した 5c71ae0f1 (CLQEXT_ROWS の既定化、12-20) を戻す腕
+    "clqext0": {"ENOMOTO_MIP_CLQEXT_ROWS": "0"},
+    "clqext0_clqtab0": {"ENOMOTO_MIP_CLQEXT_ROWS": "0", "ENOMOTO_MIP_CLQTAB": "0"},
 }
+EXTRA = ("depdrop_s", "orb0", "objclq0", "sms0", "clqtab0_objclq0_sms0", "clqext0", "clqext0_clqtab0")
 MODE = sys.argv[1]
 if MODE == "ab":
     PROBS = [(p, 1) for p in P1] + [(p, 4) for p in P4]
@@ -46,6 +59,8 @@ elif MODE == "arms":
     ARMS = {k: ("tip", v) for k, v in ARMS9.items()}
     if os.environ.get("ARMS"):
         ARMS = {k: ARMS[k] for k in os.environ["ARMS"].split(",")}
+    else:
+        ARMS = {k: v for k, v in ARMS.items() if k not in EXTRA}
     SEEDS = tuple(int(s) for s in os.environ.get("SEEDS", "1,2").split(","))
     OUT = D / "res_arms.jsonl"
 else:
