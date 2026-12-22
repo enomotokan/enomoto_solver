@@ -15456,6 +15456,17 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
             break;
         }
         if let Some(pc) = pcap.as_ref() {
+            // 診断 `ENOMOTO_MIP_PRBCMP_CAPDBG` (analysis/det1tfg_20261222 の 9.2 節): 列挙の 16 行ごとの手間・得・最後に得が出た時点の手間
+            if done % 16 == 0 && env_str!("ENOMOTO_MIP_PRBCMP_CAPDBG").is_some() {
+                eprintln!(
+                    "MIP: PRBCMP enumdbg rows {done} of {} pw {:.3e} cap {:.3e} lg {:.3e} gain {gain_k} out {}",
+                    keep.len(),
+                    enum_pcap_pw(pc, dom, sel_work),
+                    pc.2,
+                    ENUM_LAST_GAIN_PW.with(|c| c.get()),
+                    out.len()
+                );
+            }
             // `ENOMOTO_MIP_PRBEXT` ([`prbext_on`]): 上限を max(上限, 2 × 最後に得が出た時点の手間) にする
             let over = if prbext_on() {
                 enum_pcap_pw(pc, dom, sel_work) > pc.2.max(2.0 * ENUM_LAST_GAIN_PW.with(|c| c.get()))
