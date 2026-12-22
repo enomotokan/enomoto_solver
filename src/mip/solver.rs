@@ -10380,6 +10380,36 @@ pub(super) fn rr2_det() -> bool {
     det1t('k') && mip_threads() == 1
 }
 
+/// 試作 `ENOMOTO_MIP_DET1T` の `F` (既定は切、analysis/v031cmp_20261221/neos6_sp98ir.md の 4 節): 1 スレッドで、根のカットのループの止め方
+/// CUTFLAT (`ENOMOTO_MIP_CUTFLAT` の `d`・`e`・`f`、既定は `f`) の速さの秒を、壁時計の秒でなく手間の秒 ([`crate::ticks::total`] × 1e-9) で数える。
+/// 壁時計だと、sp98ir 1T・同じ種でも、再スタートの後の根のカットの 10 回目の判定 (stall / progress) がログの有無・台の負荷で転び、
+/// 9171 / 19946 ノードに分かれた
+pub(crate) fn det1t_cutflat() -> bool {
+    det1t('F') && mip_threads() == 1
+}
+
+/// 区間の時計 (共有の部品): 始めからの秒を、`det` なら手間の秒 ([`crate::ticks::total`] × 1e-9、このスレッドの手間)、そうでなければ壁時計の秒で返す。
+/// 判定に使う秒を 1 スレッドで決定的にするときに、[`std::time::Instant`] の代わりに置く ([`det1t_cutflat`] の CUTFLAT の速さ)
+pub(crate) struct LapClock {
+    wall: std::time::Instant,
+    tk: f64,
+    det: bool,
+}
+
+impl LapClock {
+    pub(crate) fn start(det: bool) -> Self {
+        LapClock { wall: std::time::Instant::now(), tk: if det { crate::ticks::total() } else { 0.0 }, det }
+    }
+
+    pub(crate) fn secs(&self) -> f64 {
+        if self.det {
+            ((crate::ticks::total() - self.tk) * 1e-9).max(0.0)
+        } else {
+            self.wall.elapsed().as_secs_f64()
+        }
+    }
+}
+
 /// 外側の最初の求解の始めに呼ぶ ([`super::solve_problem_inner`]): [`rr2_det`] の時計の起点と時間の上限を置く
 pub(crate) fn rr2_arm(time_limit: f64) {
     RR2_TK0.with(|c| c.set((crate::ticks::total(), if time_limit.is_finite() && time_limit > 0.0 { time_limit } else { f64::INFINITY })));
@@ -47817,6 +47847,7 @@ pub(super) fn inf_all() -> bool {
 /// LCG の中のふだん数えない手間は、LCG の間だけ [`crate::ticks::lcg_count`] で数える (重みは LCG の 1 回の壁時計の秒に当てはめた値)。
 /// これがないと、1 スレッド・同じ種でも P の 58 問のうち 6 問で道筋が分かれた
 /// `W` (2026-12-09 に既定化、利用者の承認): `w` を求解のスレッド数が 1 のときだけ効かせる ([`det1t_lin_work`])。
+/// `F` (試作、既定は切): 根のカットのループの止め方 CUTFLAT の速さの秒を 1 スレッドで手間の秒で数える ([`det1t_cutflat`])。
 /// `w` (試作、既定から外した。analysis/det1t_20261208 の 6 版目): `ENOMOTO_MIP_LINLEARN` の門と溜めの判定の時間 (`us[0..3]`) を、壁時計のマイクロ秒でなく
 /// 手間の時計 ([`crate::ticks::work_clock`]) で数える ([`super::linlearn::LinClock`])。これがないと graph20-20-1rand が 1 スレッドで分かれた。
 /// 今の形では節の解析の手間がほぼ 0 に数えられ、LINLEARN の線形の解析がほぼ止まる (misc07 4T で 1514 → 1 回、H7if の知らせ)
