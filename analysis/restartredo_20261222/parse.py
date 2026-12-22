@@ -53,6 +53,9 @@ for f in sorted((D / "logs" / SET).glob("*.log.gz")):
             cur.update(t_cut=t, lp_obj=num(mm.group(1)), root_lb=num(mm.group(2))); continue
         if (mm := re.match(r"MIP: after root heuristics: incumbent (\S+)", s)) and "t_heur" not in cur:
             cur.update(t_heur=t, inc1=num(mm.group(1))); continue
+        if (mm := re.match(r"MIP: new incumbent (\S+) at node 0 .*\[(.*)\]$", s)) and "t_lp" in cur and "t_heur" not in cur:
+            if mm.group(2) != "tree": cur.setdefault("root_finds", []).append(mm.group(2))
+            continue
         if (mm := re.match(r"TRSTAT: tree start .* lb (\S+) ub (\S+)", s)) and "t_tree" not in cur:
             cur.update(t_tree=t, tree_lb0=num(mm.group(1))); continue
         if (mm := re.match(r"TRSTAT: .* lb (\S+) ", s)) and "t_tree" in cur:
@@ -74,6 +77,36 @@ for f in sorted((D / "logs" / SET).glob("*.log.gz")):
         seg["tree"] = round(q["t_end"] - q["t_tree"], 2) if "t_tree" in q else 0.0
         q["seg"] = seg
     out[p] = dict(result={k: RES.get(p, {}).get("result", {}).get(k) for k in ("status", "objective", "bound", "time", "nodes")}, passes=passes)
+# 得のない根のやり直し: 回 k≥1 で、根の界が回の始めまでの最良の界を越えず、根で暫定解も良くならなかった回
+def summarize(out):
+    tot = dict(problems=0, passes=0, redo_root=0.0, redo_pre=0.0, redo_cut=0.0, redo_heur=0.0, nogain_passes=0, nogain_root=0.0,
+               nobound_root=0.0, nobound_cut=0.0, noinc_heur=0.0, total_time=0.0)
+    rows = []
+    for p, o in out.items():
+        ps = o["passes"]
+        if len(ps) < 2: continue
+        tot["problems"] += 1; tot["total_time"] += o["result"]["time"] or 0
+        best = None
+        for q in ps:
+            s = q["seg"]
+            if q["k"] >= 1:
+                tot["passes"] += 1
+                for a, b in (("redo_root", "root"), ("redo_pre", "pre"), ("redo_cut", "cut"), ("redo_heur", "heur")):
+                    tot[a] += s[b] or 0
+                lb = q.get("root_lb")
+                bound_gain = lb is not None and best is not None and lb > best + 1e-9 * max(1, abs(best))
+                i0, i1 = q.get("inc0"), q.get("inc1")
+                inc_gain = i1 is not None and (i0 is None or abs(i1 - i0) > 1e-9 * max(1, abs(i0)))
+                q["bound_gain"], q["inc_gain"] = bound_gain, inc_gain
+                if not bound_gain: tot["nobound_root"] += s["root"]; tot["nobound_cut"] += s["cut"] or 0
+                if not inc_gain: tot["noinc_heur"] += s["heur"] or 0
+                if not bound_gain and not inc_gain:
+                    tot["nogain_passes"] += 1; tot["nogain_root"] += s["root"]
+                rows.append((p, q["k"], s["root"], bound_gain, inc_gain, q.get("root_finds", [])))
+            cand = [x for x in (q.get("root_lb"), q.get("tree_lb")) if x is not None]
+            if cand: best = max(cand) if best is None else max([best] + cand)
+    return tot, rows
+TOT, ROWS = summarize(out)
 json.dump(out, open(D / f"parse_{SET}.json", "w"), ensure_ascii=False, indent=0)
 # 表
 print("| 問題 | 状態 | 秒 | 回 | 木/根 | 新たな固定 | 前処理 | 根の LP | カット | 発見法 | 残り | 根の計 | 木 | 根の界 (前 → 回) | 暫定解 (始め → 根の終わり) |")
@@ -89,3 +122,10 @@ for p, o in out.items():
         print(f"| {p} | {r['status']} | {f(r['time'])} | {q['k']} | {kind} | {q.get('newly', '-')} | {f(s['pre'])} | {f(s['lp'])} | {f(s['cut'])} | {f(s['heur'])} | {f(s['rest'])} | {f(s['root'])} | {f(s['tree'])} | {f(prev_lb)} → {f(q.get('root_lb'))} | {f(q.get('inc0'))} → {f(q.get('inc1'))} |")
         cand = [x for x in (q.get("root_lb"), q.get("tree_lb")) if x is not None]
         if cand: prev_lb = max(cand) if prev_lb is None else max([prev_lb] + cand)
+print()
+print("| 問題 | 回 | 根の秒 | 界の得 | 解の得 | 根で解を見つけた発見法 |")
+print("|---|---|---|---|---|---|")
+for p, k, r, b, i, fs in ROWS:
+    print(f"| {p} | {k} | {r:.2f} | {'有' if b else '無'} | {'有' if i else '無'} | {', '.join(fs) or '-'} |")
+print()
+print(json.dumps({k: round(v, 2) for k, v in TOT.items()}, ensure_ascii=False))
