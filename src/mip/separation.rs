@@ -2711,6 +2711,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let t_loop0 = super::cap_clock();
         // 試作 `ENOMOTO_MIP_CUTHARD` ([`super::solver::cuthard`]): 時計 (`cap_clock`、既定では手間) と壁時計の比を取るための、ループの始めの壁時計
         let t_loop0w = std::time::Instant::now();
+        // 試作 `ENOMOTO_MIP_DET1T` の `F` ([`super::solver::det1t_cutflat`]): CUTFLAT の速さの秒を 1 スレッドで手間の秒で数える
+        let cf_det = super::solver::det1t_cutflat();
+        let cf_loop = super::solver::LapClock::start(cf_det);
         // 試作 `ENOMOTO_MIP_CUTLEN` (下の説明): 外側の根の主のループだけ (サブ MIP・裏のカット・続きのループでは使わない)
         let cutlen_on = env_str!("ENOMOTO_MIP_CUTLEN").is_some_and(|v| v != "0") && !self.params.submip && job.is_none() && cont_p2 == 0 && self.snap.is_none();
         let cutlen_at = tunable!("ENOMOTO_T_MIP_CUTLEN_AT", 8usize, usize);
@@ -3924,6 +3927,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             let t_sep = std::time::Instant::now();
             let t_round0 = t_sep;
+            let cf_round = super::solver::LapClock::start(cf_det);
             // `ENOMOTO_T_MIP_FACE_MAX_CUTS` = k (> 0): 面の頂点からのカットは別枠で最大 k 本選ぶ (今の頂点のカットとは
             // 競わせない)。0 なら同じ枠で選ぶ。40 問: 0 (既定) 19 問 27.70、10 は 17 問 28.14、25 は 17 問 27.83 (rout・neos5 が
             // 時間切れ、mik-250 47.9 -> 33-40 秒)。既定では使わない
@@ -5771,8 +5775,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 前処理・根の LP を含む) にする。`f`: 速さが平均を下回っても、今の判定 (目的値の相対変化 1e-4) で停滞のときだけ停滞と数える
                 // (今より早くは止めず、延ばす方向にだけ効く)。d は 1T の P58 で止めるのが早すぎた (README 20 節)
                 let reldiff = if cs_outer && (cutflat('d') || cutflat('e') || cutflat('f')) {
-                    let dt = t_round0.elapsed().as_secs_f64().max(1e-6);
-                    let tot = if cutflat('e') { self.start.elapsed().as_secs_f64() } else { t_loop0w.elapsed().as_secs_f64() + self.root_lp_secs }.max(1e-6);
+                    // `DET1T` の `F` (`cf_det`): 秒をこのスレッドの手間の秒で数える (根の LP は `root_lp_ticks`、`e` の解き始めは `ticks0` から)
+                    let dt = cf_round.secs().max(1e-6);
+                    let tot = if cutflat('e') {
+                        if cf_det { (crate::ticks::total() - self.ticks0) * 1e-9 } else { self.start.elapsed().as_secs_f64() }
+                    } else {
+                        cf_loop.secs() + if cf_det { self.root_lp_ticks * 1e-9 } else { self.root_lp_secs }
+                    }
+                    .max(1e-6);
                     let tiny = 1e-9 * obj.abs().max(1.0);
                     let (rate, avg) = ((obj - prev_obj) / dt, (obj - first_obj) / tot);
                     let fast = obj - prev_obj > tiny && rate >= avg;
@@ -6609,6 +6619,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// r = 外した行が後でプールから戻された割合) を超える分だけ、緩んだ (論理変数が基底にあり活動が右辺より小さい) 木のカットの行を
     /// 年齢の高い順に外す。今の LP は解いた直後であること
     pub(super) fn tr_make_room(&mut self, nnew: usize) {
+        // 試作 `ENOMOTO_MIP_ROWKEEP` ([`super::solver::rowkeep`]): 上限 A (1 + r) の代わりに、行ごとの H ≥ B で外す
+        if super::solver::rowkeep::on() {
+            if !self.params.submip && self.ts2_id0 != u64::MAX {
+                self.rk_remove(9);
+            }
+            return;
+        }
         if !super::solver::treerows_has('a') || self.params.submip || self.ts2_id0 == u64::MAX || !self.tr_g_allows_a() {
             return;
         }
@@ -6719,6 +6736,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return false;
         }
         let viol = self.pool_violated(x);
+        // 試作 `ENOMOTO_MIP_ROWKEEP`: 外した行が破られているか (戻るはずか) を数える
+        self.rk_check(&viol);
         if viol.is_empty() {
             return false;
         }
@@ -6792,6 +6811,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return false;
         }
         let mut viol = self.pool_violated(x);
+        // 試作 `ENOMOTO_MIP_ROWKEEP`: 外した行が破られているか (戻るはずか) を数える (本数で絞る前に)
+        self.rk_check(&viol);
         if viol.is_empty() {
             return false;
         }
@@ -7192,6 +7213,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             rowsrc_count(std::panic::Location::caller(), true, rows.len());
         }
         self.debug_check_cut_rows(rows);
+        // 試作 `ENOMOTO_MIP_ROWKEEP`: 外した行が分離でまた加わったかを数える
+        if !self.params.submip && super::solver::rowkeep::on() {
+            self.rk_readd(rows);
+        }
         // 試作 `ENOMOTO_MIP_NODEROWS_ADAPT` の `u`: nra が外した行が戻ったかを数える
         if !self.params.submip && super::solver::nra_on() && super::solver::nra_has('u') {
             self.nra_u_returned(rows);
@@ -7278,6 +7303,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             rowsrc_count(std::panic::Location::caller(), false, remove.iter().filter(|&&b| b).count());
         }
         self.sync_cut_age();
+        // 試作 `ENOMOTO_MIP_ROWKEEP` (とその診断): 木の中で外すカットの行を数える
+        self.rk_count_deleted(remove.iter().skip(self.p.m).filter(|&&b| b).count());
         self.d2b_store_deleted(remove);
         let m0 = self.p.m;
         let mut k = m0;
@@ -7359,6 +7386,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.nra_tight_update();
         // 試作 `ENOMOTO_MIP_TCUTPROMO` ([`super::solver::tcutpromo`]): 張り付きを数え、張り付き続ける大域のカットの行を捨てない行に格上げする
         self.tcp_observe();
+        // 試作 `ENOMOTO_MIP_ROWKEEP` ([`super::solver::rowkeep`]): 緩んでいる行の持ち続ける手間 H を積む
+        self.rk_observe();
         // 試作 `ENOMOTO_MIP_NODEROWS_ADAPT` の `3`: 年齢を進めた回数 (外した行の年齢をこの差で見積もる)
         self.sep.nra_age_tick += 1;
         if self.cut_age.is_empty() {
@@ -7460,8 +7489,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// (行の少ない問題ではカットが LP を何倍にもする: markshare_4_0 は 4 行で、上限 300 だと遅くなった)。
     /// `ENOMOTO_T_MIP_CUT_ROWS_CAP` = r (> 0): カットの行が max(r × 元の行の数, 200) を超えたら、年齢の高い順に外して収める。
     pub(super) fn remove_aged_cuts(&mut self) -> usize {
-        let limit = self.aged_cut_limit();
-        let removed = self.remove_cuts_older_than(limit);
+        // 試作 `ENOMOTO_MIP_ROWKEEP` ([`super::solver::rowkeep`]): 年齢の上限の代わりに、行ごとの H ≥ B で外す
+        let removed = if super::solver::rowkeep::on() && !self.params.submip {
+            self.rk_remove(7)
+        } else {
+            let limit = self.aged_cut_limit();
+            self.remove_cuts_older_than(limit)
+        };
         self.remove_aged_cuts_rest(removed)
     }
 
