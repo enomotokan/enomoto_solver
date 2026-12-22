@@ -91,8 +91,10 @@ neos-1456979 種 2 4T (264 秒 → TL、省 0)、neos-3627168-kasai 種 1 4T (10
 
 - check_default: 既定は 6 問全部一致。RSTNOFJ=1 では mik-250-20-75-4 だけノード数が違う (7341 → 7743、目的値は同じ)。この問題は
   暫定解を持って再スタートするので、§1.1 の手間の時計のずれで道筋が変わるのは見込みどおり。ほかの 5 問は一致。
-- fuzz 1T (RSTNOFJ=1): fuzz_tiny bad 0/400、fuzz_highs bad 0/300、ほか: (§4 の追記を見る)
-- fuzz 4T (RSTNOFJ=1): (§4 の追記を見る)
+- fuzz 1T・4T (RSTNOFJ=1、fuzz_default_og.sh の 15 種): どちらも全部 bad 0 (fuzz_tiny 0/400・0/400、fuzz_highs 0/300、fuzz_objint 0/1000・0/1000、
+  fuzz_slack mismatches 0・0、fuzz_bigbound 0/2000、fuzz_rcbig 0/1000、fuzz_clique 0/500、fuzz_fixed_charge 0/500、fuzz_genlazy 0/500、
+  fuzz_symmetric 0/200、fuzz_components 0/200、fuzz_mcf 0/200)。fuzz_tiny の refbad 1 は基準の側の 1 件で、今までと同じ。
+  記録は fuzz_rsnf_t1.out・fuzz_rsnf_t4.out。
 
 ## 5. まとめ
 
