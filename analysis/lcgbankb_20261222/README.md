@@ -71,4 +71,15 @@ wachplan (Jhri、種 1〜3、600 秒、`res_wach_Jhri.jsonl`): 最適を示せ�
 
 P58 では 3 腕の差は測りのばらつきの中に入る。b を残す得は小さな問題に限られる (neos17 の数秒と neos-1456979 種 1)。外す得 (30n20b8 で 2 倍前後、supportcase33 で時間切れ 1 つが消える) のほうがはっきりしている。
 
-d は ac とほぼ同じ道を通るので、中身が少ない `ac` (b を外す) を勧める。fuzz 1T と check_default (ノード数の変化も) はまだ回していない。
+d は ac とほぼ同じ道を通るので、中身が少ない `ac` (b を外す) を勧める。fuzz 1T・4T と check_default は下の節 (通った)。
+
+## ac の確かめ (fuzz 1T・4T・check_default、HwBw、2026-12-22、HEAD5 の依頼。コード変更なし)
+
+- 版: 247be12b78 (枝の先端)。台 HwBw。`bash analysis/lcgbankb_20261222/run_check.sh` (`ENOMOTO_MIP_LCGBANK_FIX=ac`、既定は `abc`)。
+- check_default (`check_default_def.out`・`check_default_lbac.out`): 既定・ac とも「全部一致」。ac でも基準の 5 問のノード数は変わらない
+  (air03 0・neos8 0・exp-1-500-5-5 1・qnet1 7・mik-250-20-75-4 7341)。この組の問題では LCG の貯えの道が効かない。
+- fuzz 一式 (`analysis/orbgrp_20261209/fuzz_default_og.sh`、15 本、本当のスレッド数。`fuzz_lbac_t1.out`・`fuzz_lbac_t4.out`):
+  1T・4T とも 15 本全部 bad 0、rc 0、THREADS-SEEN は 1・4 のとおり。
+  - refbad は fuzz_tiny の種 134 と fuzz_tiny2 の種 1103 の 1 件ずつ (HiGHS が実行不能と答え、当方の解は元の問題で成り立つ。前の確かめ
+    (analysis/roottime_20261221 の fuzz_px) でも同じ 2 本に 1 件ずつ出ている既知のもの)。
+- 既定の変更は利用者の返事待ち。
