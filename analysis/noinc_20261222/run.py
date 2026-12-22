@@ -46,6 +46,9 @@ ARMS["subcut"] = {"ENOMOTO_MIP_SUBMIP_HIGHS": "-sc"}
 ARMS["subcutrs"] = {"ENOMOTO_MIP_SUBMIP_HIGHS": "-sc", "ENOMOTO_MIP_T1ROOTSUB": "1"}
 if len(sys.argv) > 2 and sys.argv[2] in ("subcut", "subcutrs"):
     JOBS = [(sys.argv[2], 1, 1)]
+# 比べ subcmp (HEAD5 の依頼): サブ MIP が効く問題で subcut が弱くならないか。既定 (ours) と subcut を 1T 種 1〜3 で同じ台に並べる
+if len(sys.argv) > 2 and sys.argv[2] == "subcmp":
+    JOBS = [(a, 1, s) for s in (1, 2, 3) for a in ("ours", "subcut")]
 if len(sys.argv) > 2 and sys.argv[2] == "plunge":
     JOBS = [("plunge", 1, 1), ("plunge", 1, 2), ("plunge", 1, 3)]
 LOGS = D / "logs"; LOGS.mkdir(exist_ok=True)
