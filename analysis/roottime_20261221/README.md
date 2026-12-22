@@ -380,6 +380,6 @@
 ### 8.6 既定化 (2026-12-22、利用者の承認、HEAD5 の依頼)
 
 - `ENOMOTO_MIP_PRBEXT` を既定で入にした (`=0`・`off` で前の形)。根拠と損は docs/improvement_history.md と `prbext_on` のコメントに書いた。
-- check_default: 8.4 の `check_default_px.out` (PRBEXT=1) で 6 問とも基準と一致していたので、基準 `ref_default.json` は書き直さない。既定化の後にも回す (`check_default_def2.out`)。
-- fuzz 一式 (`analysis/clqtab_20261220/fuzz_def.sh`、既定、1T・4T): `fuzz_def2.out`。
+- check_default: 8.4 の `check_default_px.out` (PRBEXT=1) で 6 問とも基準と一致していたので、基準 `ref_default.json` は書き直さない。既定化の後にも回した (`check_default_def2.out`): 6 問とも基準と一致 (全部一致)、基準は書き直していない。
+- fuzz 一式 (`analysis/clqtab_20261220/fuzz_def.sh`、既定、1T・4T): `fuzz_def2.out`。全 suite で bad 0 (refbad 1 は既知の基準側の誤り)。
 - 古い試作 `ENOMOTO_MIP_PRBGAIN` (`src/mip/prelcg.rs`、analysis/lockfill_20261213): 既定で切、採用の記録はない。片付けの対象。
