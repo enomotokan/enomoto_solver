@@ -124,6 +124,9 @@ thread_local! {
     pub(super) static SUBMIP_CHILD: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// このスレッドで解いているサブ MIP の入れ子の深さ (元の問題は 0。[`Solver::solve_submip_problem`] で 1 つ増やす)。
     pub(super) static SUBMIP_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// 試作 `ENOMOTO_MIP_SUBCUTW` の `r` ([`super::subcutw`]): 次に作るサブ MIP は入れ子の RENS で、ノード上限を HiGHS と同じ
+    /// 200 + 親のノード数 / 20 にする印 (ノード上限を決めるときに読んで消す)
+    pub(super) static NEST_RENS_HS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// 試作 `ENOMOTO_MIP_SUBOUTER` (hsfast.md の 12.6 節): 外側の形の段の (既定の形が同じサブ問題に使った手間 `E_d`, 段に入る前の手間の期限)。
     /// 外側の形の段が暫定解を良くするたびに、手間の期限を今 + `E_d` まで延ばす ([`subouter_extend`])。段の外では (0, ∞)
     static SUBOUTER_EXT: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((0.0, f64::INFINITY)) };
@@ -2590,7 +2593,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 } else {
                     tunable!("ENOMOTO_T_MIP_SUBMIP_NODES_MULT_TREE", 1.0, f64)
                 }) as u64;
-                if super::solver::subcap('n') && !self.params.submip && self.snap.is_none() && self.nodes <= 1 {
+                if NEST_RENS_HS.with(|c| c.replace(false)) {
+                    tunable!("ENOMOTO_T_MIP_SUBCAP_NODES", 200u64, u64) + self.nodes / 20
+                } else if super::solver::subcap('n') && !self.params.submip && self.snap.is_none() && self.nodes <= 1 {
                     nl.min(tunable!("ENOMOTO_T_MIP_SUBCAP_NODES", 200u64, u64) + self.nodes / 20)
                 } else {
                     nl
@@ -2734,6 +2739,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if let Some((id, prev)) = &trace {
             SUBMIP_TAG.with(|t| *t.borrow_mut() = prev.clone());
             eprintln!("MIP: SMT end id={id} status={:?} nodes={} objective={:?} secs={:.3} T={:.3}{}", r.status, r.nodes, r.objective, t_sub.elapsed().as_secs_f64(), submip_trace_secs(), if paused.is_some() { " paused=1" } else { "" });
+        }
+        if super::subcutw('w') || super::subcutw('r') {
+            eprintln!("SUBCUTW sub: depth {} label {} node_limit {node_limit} status {:?} nodes {} solution {} secs {:.3}", depth + 1, self.heur_label, r.status, r.nodes, r.x.is_some(), t_sub.elapsed().as_secs_f64());
         }
         self.submip_full_nodes = r.nodes >= node_limit;
         self.last_submip_nodes = r.nodes;
@@ -3251,6 +3259,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.submip_node_mult *= tunable!("ENOMOTO_T_MIP_SUBMIP_RENS_NODES_MULT", 0.1, f64);
                 self.submip_time_frac = tunable!("ENOMOTO_T_MIP_SUBMIP_RENS_TIME_FRAC", 0.15, f64);
                 self.submip_time_max = tunable!("ENOMOTO_T_MIP_SUBMIP_RENS_TIME_MAX", 3.0, f64);
+                // 試作 `ENOMOTO_MIP_SUBCUTW` の `r`: 時間の上限は親の残り (ノード上限は下の [`NEST_RENS_HS`] で HiGHS の形)
+                if super::subcutw('r') {
+                    self.submip_time_frac = 1.0;
+                    self.submip_time_max = f64::INFINITY;
+                }
             }
             // 試作 `ENOMOTO_MIP_TREERENS` ([`super::solver::treerens_on`]): 2 回目以降の目標を 1 回目の結果から二分で決め ([`Self::trens_update`])、
             // 範囲を木の中の RENS に引き継ぐ。やり直しは 2 回まで (`ENOMOTO_T_MIP_NOINC_RENS_TRIES` を付ければその回数)
@@ -3267,7 +3280,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.submip_time_frac = tunable!("ENOMOTO_T_MIP_NOINC_SUBMIP_FRAC2", 0.25, f64);
                 }
                 let z_par = trens.then(|| p.objective(&self.lp.col_values()));
+                NEST_RENS_HS.with(|c| c.set(nested && super::subcutw('r')));
                 let (ok, fr) = self.rens_dive_with(Some(target));
+                NEST_RENS_HS.with(|c| c.set(false));
                 let outcome = z_par.map(|z| self.trens_update(ok, fr, z, false));
                 if self.params.verbose || (nested && env_str!("ENOMOTO_MIP_DEBUG_NOINC").is_some()) {
                     let depth = SUBMIP_DEPTH.with(|d| d.get());
