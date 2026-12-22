@@ -35,6 +35,24 @@ pub fn clqtab_on() -> bool {
     env_def!("ENOMOTO_MIP_CLQTAB", "1").is_some()
 }
 
+/// 診断 `ENOMOTO_MIP_DIAG_CLQTAB_USE=<文字>` (付けなければ既定の動きと同じ。analysis/v031cmp_20261221/slowrest.md、HEAD5 2026-12-22):
+/// `ENOMOTO_MIP_CLQTAB` の表を使い道ごとに入れ切りする。値に入っている文字の使い道だけ表で持ち、ほかは前の形 (1 行の上限つきの辺) で作る。
+/// - `a`: 前処理のクリーク行の拡張 (`extend_clique_rows`)
+/// - `b`: それ以外で作るグラフ (前処理の最後の表 `PreStruct::clique`・プロービング・VB01・支配など、分離の元のグラフもこれ)
+/// - `c`: 根のカットのクリーク拡張 (分離器の `extend_cuts_clique`)
+/// - `d`: クリークのカットの分離など、分離器でグラフを使うほかの所
+///
+/// `c`・`d` で `b` と入り切りが違うときは、分離器が `b` のグラフと別に、その時の大域の境界・`conflict_edges` で作り直したグラフを使う
+/// (`ENOMOTO_MIP_DEPDROP` の前の行で作る `b` のグラフと、使う行が少し違う)。CLQTAB が切なら何もしない
+pub fn clqtab_use(c: char) -> bool {
+    clqtab_on() && env_str!("ENOMOTO_MIP_DIAG_CLQTAB_USE").map_or(true, |v| v.contains(c))
+}
+
+/// 診断 `ENOMOTO_MIP_DIAG_CLQTAB_USE` が付いているか ([`clqtab_use`])
+pub fn clqtab_use_diag() -> bool {
+    env_str!("ENOMOTO_MIP_DIAG_CLQTAB_USE").is_some()
+}
+
 /// 試作 `ENOMOTO_MIP_CLQROW` (既定では使わない、analysis/cutrobust_20261124): 長い行の clique を行の形のまま持ち、clique カットの分離で
 /// 「同じ長い行に入っている 2 文字は隣接」とみなす (nw04 は長い集合分割の行の衝突が全部落ちていて、clique のカットの候補が 0 本だった)
 pub fn clqrow_on() -> bool {
@@ -173,7 +191,13 @@ impl CliqueGraph {
     /// 呼ぶ側が決める形。`ENOMOTO_MIP_CLQEXT_ROWS` (既定) (クリーク行の拡張) が `ENOMOTO_MIP_CLQROW` と別に使う
     #[allow(clippy::too_many_arguments)]
     pub fn build_with_stop_rows(n: usize, rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], binary: &[bool], lo: &[f64], up: &[f64], extra: &[(u32, u32)], stop: &dyn Fn() -> bool, clqrow: bool) -> Option<Self> {
-        Self::build_impl(n, rows, row_lo, row_up, binary, lo, up, extra, stop, clqrow, clqtab_on())
+        Self::build_impl(n, rows, row_lo, row_up, binary, lo, up, extra, stop, clqrow, clqtab_use('b'))
+    }
+
+    /// [`Self::build_with_stop_rows`] で、クリークの表で持つか (`tab`) も呼ぶ側が決める形 (診断 [`clqtab_use`] の使い道ごとの入り切り)
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn build_with_stop_rows_tab(n: usize, rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], binary: &[bool], lo: &[f64], up: &[f64], extra: &[(u32, u32)], stop: &dyn Fn() -> bool, clqrow: bool, tab: bool) -> Option<Self> {
+        Self::build_impl(n, rows, row_lo, row_up, binary, lo, up, extra, stop, clqrow, tab)
     }
 
     /// [`Self::build_with_stop_rows`] で、クリークの表で持つか (`tab`、`ENOMOTO_MIP_CLQTAB`) を呼ぶ側が決める形 (確かめの単体テスト用)
