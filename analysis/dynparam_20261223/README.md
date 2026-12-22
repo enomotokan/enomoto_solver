@@ -58,6 +58,8 @@
 担当 (HEAD5、2026-12-23): A 衝突の節の長さ GtSC・B 衝突解析の手間の割合と池 HwBw・C 木の分離の入り切り HsTC・D 強分枝の LOOKAHEAD/MAXCAND Ewwj・
 E 池の行の伝播 Gkoa・F 根の 1 ラウンドの本数と平行度 FVbj・G 根のダイビングと FP の予算 GZRx・H 強分枝の反復の上限 FinV
 (E〜H は同時に動かせる台の上限で初めの割り振りから替わった、HEAD5)。
+HNG2 の段 2 から: I ALNS-CP の 1 回の上限 FMjE・J OBJPROBE の門と見切り Gm3w・K サブ MIP にするかの門 HNG2。
+プロービングの後のかけ直し (`PRR_MIN_ROW_FRAC`) は台が空いたら次 (HEAD5)。
 ほかに ROOTRESTART2 GcYE、implbd の選び Eug、サブ MIP の根のカット FKBv。
 
 - 当たる頻度を先に見る: `ENOMOTO_MIP_DYNCOUNT=1` (src/mip/dyncount.rs、既定は切、主の木だけ) の P58 × 種 1 の数え (`res_dc_FVQq.jsonl`、§5) で、
