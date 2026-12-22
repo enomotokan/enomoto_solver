@@ -5,8 +5,9 @@
 - 載せた行: A (solver.rs) 85 行、B (前処理系) 78 行、C (解探し系) 68 行。候補表の外で見つけた裸の数・const も足してある。
 - 種類ごとの行数: A は eff 40・th 27・stall 12・w 5・safe 1、B は eff 36・th 13・stall 11・w 4・safe 13・tol 1、C は eff 43・th 14・stall 8・w 3。
 - 判定で効いた点 (既定の道で値が置き換わるもの):
-  - 外側の最初の根のサブ MIP は、既定の `SUBMIP_HIGHS=-s` の `t` で時間の上限が「残り時間 × 1」になり、`SUBMIP_TIME_FRAC`・`_MAX` を置き換える。
-    外側の根で実際に止めるのはノード上限 500。`SUBMIP_TIME_FRAC` 系が効くのは木の中・再スタート後の根・サブ MIP の中。
+  - 外側の最初の根のサブ MIP は、既定の `SUBMIP_HIGHS=-s` の `t` で壁時計の上限が「残り時間 × 1」になる。ただし 1T では TICKS の `u` (既定) の手間の期限
+    min(`SUBMIP_TIME_FRAC` 0.07 × 残り, `SUBMIP_TIME_MAX` 6) が先に効く (heuristics.rs 2501-2507。段 2 で確かめ: 解の難しい問題の根のサブ MIP の TimeLimit 42 本が
+    全部 6.0 手間秒で止まっていた)。4T の並列のサブ MIP は手間の期限を使わず残り時間で回る。1T と 4T で効く上限が違う (段 2 で訂正、2026-12-23)。
   - RSTLOOSE の `t` (既定) で、`RESTART_FAC`・`EARLY_RESTART_FRAC` は `RESTART_FIRST_FAC` (0.01) に置き換わる。
   - PRELCG `APQJUK` (既定) で PRECHAIN は `ebLib` になり、ROOTFJ `k` と合わせて `FJ_NOSOL_FRAC` は使われない。
   - `HEUR_ROLE_TRIGGER` 既定 `mu` で `HEUR_TRIG_*` は判断に使われない。
@@ -186,21 +187,21 @@
 | ENOMOTO_T_MIP_PROBE_PASSES | src/mip/mod.rs:13669・11600 | 10 | プロービングの巡の上限 | H (HiGHS は前処理のループで繰り返す、注) | stall | ○ | 次の巡に入る条件は裸の数 probe:0.01 (下の行) |
 | probe:0.01 | src/mip/mod.rs:14243 | 0.01 | 1 巡の固定が候補のこの割合以上なら次の巡へ | N | th | ○ | |
 | ENOMOTO_T_MIP_PRESOLVE_WORK_SAFE | src/mip/mod.rs:11605 | 10 | 手間で打ち切るときの時間の上限の安全網の倍率 | N | safe | × | |
-| ENOMOTO_T_MIP_CLQPRB_G_MIN | src/mip/mod.rs:13448 | 1 | CLQPRB の `g` (既定): 含意なしの試しの成果がこの数以上のときだけ含意ありでやり直す | N | th | ○ | |
-| ENOMOTO_T_MIP_CLQPRB_S_RHO | src/mip/mod.rs:13492 | 2.0 | CLQPRB の `s` (既定): 含意ありと含意なしの成果の比がこれ未満なら含意なしに戻す | M (puriri ρ 1.77、mod.rs:13483 の注; analysis/gate2_20261117/clqprb_s) | th | ○ | |
-| ENOMOTO_T_MIP_PREPAR_BLOCKS | src/mip/mod.rs:13736・14316 | 4 | プロービングの先読みの窓の塊の数 | N | eff | ○ | PREPAR (`ple`、既定) の窓。par_threads >= 1 なので 1T でも窓を作る形 (要確認)。結果はスレッドの速さによらない |
-| ENOMOTO_T_MIP_PREPAR_BSZ | src/mip/mod.rs:13738 | 8 | 窓の塊の大きさの初期値 | N | eff | ○ | 同上。下限は裸の数 2 |
-| ENOMOTO_T_MIP_PREPAR_BSZ_MAX | src/mip/mod.rs:13737 | 32 | 窓の塊の大きさの上限 | N | eff | ○ | 同上 |
-| ENOMOTO_T_MIP_PREPAR_CLONE_MULT | src/mip/mod.rs:13746・13891 | 0.25 | 塊の手間を定義域の写しの手間の何倍以上にするか | M (neos-4722843-widden、注) | eff | ○ | 同じ式に裸の数 `16` (写し 1 要素の手間の重み、w) |
-| ENOMOTO_T_MIP_PREPAR_BSZ_WORK_MAX | src/mip/mod.rs:13891 | 64 | 手間から決める塊の大きさの上限 | N | eff | ○ | 同上 |
-| probe:32 | src/mip/mod.rs:13744・13872・13877 | 32 (倍々で 1024 まで) | 固定が続くときに逐次に試す候補の数 | N | eff | ○ | PREPAR の窓の中 |
-| ENOMOTO_T_MIP_PREPAR_EQ_BSZ | src/mip/mod.rs:14316 | 32 | 同値な組の巡 (PREPAR の `e`、既定) の塊の大きさ | N | eff | ○ | サブ MIP のスレッドでは使わない |
+| ENOMOTO_T_MIP_CLQPRB_G_MIN | src/mip/mod.rs:13448 | 1 | CLQPRB の `g` (既定): 含意なしの試しの成果がこの数以上のときだけ含意ありでやり直す | N | th | × | 段 2 で訂正: 主の求解では PRELCG `P` が置き換え、サブ MIP では切れる (既定の道を通らない) |
+| ENOMOTO_T_MIP_CLQPRB_S_RHO | src/mip/mod.rs:13492 | 2.0 | CLQPRB の `s` (既定): 含意ありと含意なしの成果の比がこれ未満なら含意なしに戻す | M (puriri ρ 1.77、mod.rs:13483 の注; analysis/gate2_20261117/clqprb_s) | th | × | 段 2 で訂正: 主の求解では PRELCG `P` が置き換え、サブ MIP では切れる (既定の道を通らない) |
+| ENOMOTO_T_MIP_PREPAR_BLOCKS | src/mip/mod.rs:13736・14316 | 4 | プロービングの先読みの窓の塊の数 | N | eff | × | PREPAR (`ple`、既定) の窓。par_threads >= 1 なので 1T でも窓を作る形 (要確認)。結果はスレッドの速さによらない。段 2 で訂正: 主の求解では PRELCG `P` が置き換え、サブ MIP では切れる (既定の道を通らない) |
+| ENOMOTO_T_MIP_PREPAR_BSZ | src/mip/mod.rs:13738 | 8 | 窓の塊の大きさの初期値 | N | eff | × | 同上。下限は裸の数 2。段 2 で訂正: 主の求解では PRELCG `P` が置き換え、サブ MIP では切れる (既定の道を通らない) |
+| ENOMOTO_T_MIP_PREPAR_BSZ_MAX | src/mip/mod.rs:13737 | 32 | 窓の塊の大きさの上限 | N | eff | × | 同上。段 2 で訂正: 主の求解では PRELCG `P` が置き換え、サブ MIP では切れる (既定の道を通らない) |
+| ENOMOTO_T_MIP_PREPAR_CLONE_MULT | src/mip/mod.rs:13746・13891 | 0.25 | 塊の手間を定義域の写しの手間の何倍以上にするか | M (neos-4722843-widden、注) | eff | × | 同じ式に裸の数 `16` (写し 1 要素の手間の重み、w)。段 2 で訂正: 主の求解では PRELCG `P` が置き換え、サブ MIP では切れる (既定の道を通らない) |
+| ENOMOTO_T_MIP_PREPAR_BSZ_WORK_MAX | src/mip/mod.rs:13891 | 64 | 手間から決める塊の大きさの上限 | N | eff | × | 同上。段 2 で訂正: 主の求解では PRELCG `P` が置き換え、サブ MIP では切れる (既定の道を通らない) |
+| probe:32 | src/mip/mod.rs:13744・13872・13877 | 32 (倍々で 1024 まで) | 固定が続くときに逐次に試す候補の数 | N | eff | × | PREPAR の窓の中。段 2 で訂正: 主の求解では PRELCG `P` が置き換え、サブ MIP では切れる (既定の道を通らない) |
+| ENOMOTO_T_MIP_PREPAR_EQ_BSZ | src/mip/mod.rs:14316 | 32 | 同値な組の巡 (PREPAR の `e`、既定) の塊の大きさ | N | eff | × | サブ MIP のスレッドでは使わない。段 2 で訂正: 主の求解では PRELCG `P` が置き換え、サブ MIP では切れる (既定の道を通らない) |
 | ENOMOTO_T_MIP_PROBE_EQUIV2_TIME | src/mip/mod.rs:14292 | 0.5 秒 | 同値な組の巡の時間の上限 | M (nw04・air03・neos-960392、注) | safe | × | ×SAFE |
 | ENOMOTO_T_MIP_PROBE_EQUIV2_GIVEUP_TIME | src/mip/mod.rs:14293 | 0.1 秒 | 1 組も見つからなければやめる時間 | 同上 | safe | × | ×SAFE |
-| ENOMOTO_T_MIP_PRESOLVE_WORK_EQUIV2 | src/mip/mod.rs:14296 | 5.0e7 | 同値な組の巡の手間 (行の走査) の上限 | N | eff | ○ | 諦める手間は裸の数 `w / 5` |
-| ENOMOTO_T_MIP_EQUIV2_PWORK_CAP | src/mip/mod.rs:14306 | 5.0e8 | 同値な組の巡の手間 (pwork の重み) の上限 | M (analysis/equiv2pw_20261119: mzzv42z) | eff | ○ | |
-| ENOMOTO_T_MIP_EQUIV2_PWORK_GIVEUP | src/mip/mod.rs:14306 | 1.0e8 | 1 組も見つからなければやめる手間 | M (同上) | stall | ○ | |
-| ENOMOTO_T_MIP_PROBE_EQUIV2_MIN_FRAC | src/mip/mod.rs:14404 | 0.05 | 見つけた組を使う下限 (候補の割合) | M (計測 23 で既定化、mod.rs:13673) | th | ○ | atlanta-ip は 5% 未満で捨てていた (CP-SAT は全部使う、mod.rs:14400 の注) |
+| ENOMOTO_T_MIP_PRESOLVE_WORK_EQUIV2 | src/mip/mod.rs:14296 | 5.0e7 | 同値な組の巡の手間 (行の走査) の上限 | N | eff | × | 諦める手間は裸の数 `w / 5`。段 2 で訂正: 主の求解では PRELCG `P` が置き換え、サブ MIP では切れる (既定の道を通らない) |
+| ENOMOTO_T_MIP_EQUIV2_PWORK_CAP | src/mip/mod.rs:14306 | 5.0e8 | 同値な組の巡の手間 (pwork の重み) の上限 | M (analysis/equiv2pw_20261119: mzzv42z) | eff | × | 段 2 で訂正: 主の求解では PRELCG `P` が置き換え、サブ MIP では切れる (既定の道を通らない) |
+| ENOMOTO_T_MIP_EQUIV2_PWORK_GIVEUP | src/mip/mod.rs:14306 | 1.0e8 | 1 組も見つからなければやめる手間 | M (同上) | stall | × | 段 2 で訂正: 主の求解では PRELCG `P` が置き換え、サブ MIP では切れる (既定の道を通らない) |
+| ENOMOTO_T_MIP_PROBE_EQUIV2_MIN_FRAC | src/mip/mod.rs:14404 | 0.05 | 見つけた組を使う下限 (候補の割合) | M (計測 23 で既定化、mod.rs:13673) | th | × | atlanta-ip は 5% 未満で捨てていた (CP-SAT は全部使う、mod.rs:14400 の注)。段 2 で訂正: 主の求解では PRELCG `P` が置き換え、サブ MIP では切れる (既定の道を通らない) |
 | ENOMOTO_T_MIP_PROBE_EARLY_CANDS | src/mip/mod.rs:14830 | 64 | 早めの短いプロービングで試す 0-1 列の数 | N | eff | ○ | サブ MIP では使わない |
 | ENOMOTO_T_MIP_PROBE_EARLY_FRAC | src/mip/mod.rs:14901 | 0.1 | 早めのプロービングの固定を採ってかけ直す下限 (自由な列の割合) | N | th | ○ | |
 | ENOMOTO_T_FOLD_MAX_RATIO | src/simplex/lp_fold.rs:1370 (src/mip/fold.rs:106 から) | 0.95 | 畳み (FOLD、既定 `rinq`) を使う縮みの割合の上限 | N | th | ○ | |
@@ -323,15 +324,15 @@
 |---|---|---|---|---|---|---|---|
 | ENOMOTO_T_MIP_GR_AUTO_MIN_FRAC | src/mip/mod.rs:398 (使う所: mod.rs:529 gr_restart_for、separation.rs:5305・9444・10380) | 0.01 | 一般整数の列が自由な列のこの割合以上ある問題だけで、G・R (一般整数の implied bound カットなど) と GR_RESTART (再スタートの参照解・裏のカットの後の RINS) を働かせる | M (注: nursesched-sprint02、mzzv42z 2.0%、mod.rs:389-391) | th | ? | カット (FVQq) と再スタート (HNG2) で使う閾値。どちらの分担にするかは FVQq と決める |
 | ENOMOTO_T_MIP_PRESOLVE_WORK_LP_SECS | src/mip/mod.rs:4042 | 30.0 秒 (時間上限の半分まで) | 前処理の LP による固定の時間の安全網 | N | safe | × | PRESOLVE_WORK (既定) で打ち切りは手間で決まる。LP_PROBE_TIME_FRAC (0.05) はこの値に置き換わる |
-| ENOMOTO_T_MIP_PRESOLVE_WORK_LP | src/mip/mod.rs:11014 | 1.25e9 | LP による固定の最初の LP の手間の上限 (反復 × (行 + 列 + 非零)) | N (注: 60 秒の時間上限での 3 秒に当たる値) | eff | ○ | |
-| ENOMOTO_T_MIP_LP_PROBE_ITER_MULT | src/mip/mod.rs:11173 | 2.0 (+ 5000) | 列を試す LP の反復の総予算 = 根の LP の反復 × 2 + 5000 | N | eff | ○ | + 5000 は裸の数 |
+| ENOMOTO_T_MIP_PRESOLVE_WORK_LP | src/mip/mod.rs:11014 | 1.25e9 | LP による固定の最初の LP の手間の上限 (反復 × (行 + 列 + 非零)) | N (注: 60 秒の時間上限での 3 秒に当たる値) | eff | × | 段 2 で訂正: ROOTLPP 既定 `twx` の `x` で呼ばれない (既定の道を通らない) |
+| ENOMOTO_T_MIP_LP_PROBE_ITER_MULT | src/mip/mod.rs:11173 | 2.0 (+ 5000) | 列を試す LP の反復の総予算 = 根の LP の反復 × 2 + 5000 | N | eff | × | + 5000 は裸の数。段 2 で訂正: ROOTLPP 既定 `twx` の `x` で呼ばれない (既定の道を通らない) |
 | lp_probe:200〜2000 | src/mip/mod.rs:11174 | 根の LP の反復 / 4 を [200, 2000] に収める | 子の LP 1 本の反復の上限 | N | eff | ○ | 裸の数。LPPROBE_FIX `c` (試作) のときだけ効き目で縮める |
-| ENOMOTO_T_MIP_LP_PROBE_PASSES | src/mip/mod.rs:11175 | 3 | 列を試す巡の回数の上限 | N | stall | ○ | |
-| ENOMOTO_T_MIP_PRESOLVE_WORK_LP_GIVEUP_COLS | src/mip/mod.rs:11182 | 8 列 | 固定が 0 のままこの列数を試したらやめる | M (注: drayage-100-23・roll3000・cvs16r128-89) | stall | ○ | LP_PROBE_GIVEUP (20) は min を取るので隠れていて効かない |
-| ENOMOTO_T_MIP_LP_PROBE_GIVEUP_TIME_MULT | src/mip/mod.rs:11197・11206 | 1.0 | 固定が 0 のまま、最初の LP の反復・手間のこの倍を使ったらやめる | M (注: cvs16r128-89) | stall | ○ | 11185 の秒で決める形は、WORK で無限大に置き換わる |
-| ENOMOTO_T_MIP_PRESOLVE_WORK_LP_GIVEUP | src/mip/mod.rs:11197 | 2.0e7 | あきらめの手間に足す分 (÷ (行 + 列) で反復に直す) | N (注: 0.1 秒に当たる値) | stall | ○ | |
-| ENOMOTO_T_MIP_PREPAR_LP_BSZ_MAX | src/mip/mod.rs:11284 | 16 | PREPAR `l` (既定) で、塊の大きさを倍にしていく上限 | N | eff | ○ | PREPAR_BLOCKS は stage1 にある。サブ MIP のスレッドでは使わない |
-| ENOMOTO_T_MIP_PRESOLVE_WORK_LP_BASIS | src/mip/mod.rs:11506 | 1.5e8 | 最初の LP を「遅い」(基底の渡し方を変える) とみなす手間 | N (注: 1 秒に当たる値) | th | ○ | LP_PROBE_BASIS_SECS (1.0) は WORK で置き換わる |
+| ENOMOTO_T_MIP_LP_PROBE_PASSES | src/mip/mod.rs:11175 | 3 | 列を試す巡の回数の上限 | N | stall | × | 段 2 で訂正: ROOTLPP 既定 `twx` の `x` で呼ばれない (既定の道を通らない) |
+| ENOMOTO_T_MIP_PRESOLVE_WORK_LP_GIVEUP_COLS | src/mip/mod.rs:11182 | 8 列 | 固定が 0 のままこの列数を試したらやめる | M (注: drayage-100-23・roll3000・cvs16r128-89) | stall | × | LP_PROBE_GIVEUP (20) は min を取るので隠れていて効かない。段 2 で訂正: ROOTLPP 既定 `twx` の `x` で呼ばれない (既定の道を通らない) |
+| ENOMOTO_T_MIP_LP_PROBE_GIVEUP_TIME_MULT | src/mip/mod.rs:11197・11206 | 1.0 | 固定が 0 のまま、最初の LP の反復・手間のこの倍を使ったらやめる | M (注: cvs16r128-89) | stall | × | 11185 の秒で決める形は、WORK で無限大に置き換わる。段 2 で訂正: ROOTLPP 既定 `twx` の `x` で呼ばれない (既定の道を通らない) |
+| ENOMOTO_T_MIP_PRESOLVE_WORK_LP_GIVEUP | src/mip/mod.rs:11197 | 2.0e7 | あきらめの手間に足す分 (÷ (行 + 列) で反復に直す) | N (注: 0.1 秒に当たる値) | stall | × | 段 2 で訂正: ROOTLPP 既定 `twx` の `x` で呼ばれない (既定の道を通らない) |
+| ENOMOTO_T_MIP_PREPAR_LP_BSZ_MAX | src/mip/mod.rs:11284 | 16 | PREPAR `l` (既定) で、塊の大きさを倍にしていく上限 | N | eff | × | PREPAR_BLOCKS は stage1 にある。サブ MIP のスレッドでは使わない。段 2 で訂正: ROOTLPP 既定 `twx` の `x` で呼ばれない (既定の道を通らない) |
+| ENOMOTO_T_MIP_PRESOLVE_WORK_LP_BASIS | src/mip/mod.rs:11506 | 1.5e8 | 最初の LP を「遅い」(基底の渡し方を変える) とみなす手間 | N (注: 1 秒に当たる値) | th | × | LP_PROBE_BASIS_SECS (1.0) は WORK で置き換わる。段 2 で訂正: ROOTLPP 既定 `twx` の `x` で呼ばれない (既定の道を通らない) |
 | ENOMOTO_T_MIP_ORBGRP_WORK | src/mip/mod.rs:7254 | 5e7 | 群の構造からオービトープを作る探索の手間の上限 | N | eff | ○ | ORBGRP 既定 `m`。ORBGRP_WORK_LAZYK (2e9) は試作 |
 | ENOMOTO_T_MIP_ORBGRP_MAXS | src/mip/mod.rs:7255 | 256 | 同じ探索で扱うオービトープの大きさ s の上限 | N | safe | ? | 上限の意味が手間か記憶かは読み切れていない (ORBGRP_MEM は stage1 で safe) |
 | ENOMOTO_T_MIP_ORBPP_MIN_ROWS | src/mip/mod.rs:7449・7507 | 3 | 静的に扱う (根で固定する) 0-1 オービトープの行数の下限 | S (orbitope_pp の形、注) | th | ○ | ORBPP 既定 `cond` |
