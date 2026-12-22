@@ -54,8 +54,9 @@ pub(crate) fn diag() -> bool {
 /// 次の LP で緩んでいれば「戻らず」に数える (HEAD5 の指摘 2026-12-22: 破られただけでは効いた割合の倍ほどに数える)
 /// `q` = 待ち行列のノードが保存した基底で効いている行 (`queue.is_protected`) は外さない (外してもそのノードへ移るときに d2b で足し直される。
 /// mas76 では戻りの半分がこの足し直しだった)
+/// `t` は既定の形 (`=1` でも入る。HEAD5 の依頼 2026-12-22)。`o` を付けると t を切り、破られた・また加わったときに「戻った」と数える前の形になる
 pub(crate) fn has(c: char) -> bool {
-    on() && env_str!("ENOMOTO_MIP_ROWKEEP").is_some_and(|v| v.contains(c))
+    on() && env_str!("ENOMOTO_MIP_ROWKEEP").is_some_and(|v| if c == 't' { !v.contains('o') } else { v.contains(c) })
 }
 
 /// 診断 `ENOMOTO_MIP_ROWKEEP_TRACE=1`: 外した・戻った行を 1 本ずつ時間の順に `RKT` の行で出す (HEAD5 の依頼 2026-12-22、
