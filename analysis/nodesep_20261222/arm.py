@@ -46,7 +46,14 @@ ENV = {"def": {}, "np": {"ENOMOTO_MIP_PRELCG": "AQJUK"}, "npvb": {"ENOMOTO_MIP_P
        "pi": {"ENOMOTO_MIP_PRBIMPL": "1"}, "fnsel": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_IMPLBD_SELECT": "1"},
        "fn2": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_IBYLD": "s"}, "fn3": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_IBYLD": "r"},
        "fn23": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_IBYLD": "sr"},
-       "fnq": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_IBYLD": "q"}, "fnh": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_IBYLD": "h"}, "fnhc": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_IBYLD": "hc"}, "pihc": {"ENOMOTO_MIP_PRBIMPL": "1", "ENOMOTO_MIP_IBYLD": "hc"}, "fnqr": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_IBYLD": "qr"}, "pivb": {"ENOMOTO_MIP_PRBIMPL": "1", "ENOMOTO_MIP_VB_IMPL": "1"}}
+       "fnq": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_IBYLD": "q"}, "fnh": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_IBYLD": "h"}, "fnhc": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_IBYLD": "hc"}, "pihc": {"ENOMOTO_MIP_PRBIMPL": "1", "ENOMOTO_MIP_IBYLD": "hc"},
+       # 2026-12-23 の fnhc の既定化の後 (既定 = fnhc): old = 前の既定 (PRBSIMPLE=fcn・IBYLD=0)、*5 = FMjE の ENOMOTO_T_DUAL_RANGE_CHECK=5 を足す
+       "old": {"ENOMOTO_MIP_PRBSIMPLE": "fcn", "ENOMOTO_MIP_IBYLD": "0"}, "def5": {"ENOMOTO_T_DUAL_RANGE_CHECK": "5"},
+       "old5": {"ENOMOTO_MIP_PRBSIMPLE": "fcn", "ENOMOTO_MIP_IBYLD": "0", "ENOMOTO_T_DUAL_RANGE_CHECK": "5"},
+       # 診断 (roll3000): subfcn = サブ MIP の前処理だけ PRBSIMPLE=fcn、submemo = サブ MIP の前処理は列挙の記憶を別に持つ
+       "subfcn": {"ENOMOTO_MIP_PRBSIMPLE_SUB": "fcn"}, "submemo": {"ENOMOTO_MIP_SUBMEMO": "sep"},
+       # 分枝の値の天井の候補 4 (SWEEP-BRANCH から引き取り、HEAD5 の依頼 2026-12-23): 衝突の重みの立ち上がりの真ん中 CW_RAMP_MID 0.69 の半分・2 倍
+       "cwh": {"ENOMOTO_T_MIP_CW_RAMP_MID": "0.345"}, "cwd": {"ENOMOTO_T_MIP_CW_RAMP_MID": "1.38"}, "fnqr": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_IBYLD": "qr"}, "pivb": {"ENOMOTO_MIP_PRBIMPL": "1", "ENOMOTO_MIP_VB_IMPL": "1"}}
 
 
 def parse(err):

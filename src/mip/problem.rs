@@ -682,6 +682,72 @@ fn feas_tol(tol: f64, b: f64) -> f64 {
 mod tests {
     use super::*;
 
+    /// 試作 `ENOMOTO_T_DUAL_TOL_NOISE` の目的値の格子 ([`crate::simplex::mip_lp::TwoStageLp::set_objective_grid`]): MIP の Solver が LP に渡す
+    /// 刻み (刈りの刻み `obj_step`、[`MipProblem::objective_step_mask`] に整数値に固定された列を足したもの) は、目的の定数項 (前処理の
+    /// 定数、サブ MIP で消した列の寄与) を含まない c·x の格子で、原点は 0。目的の倍率 (費用 2.5 倍など) は刻みに入る。
+    /// 小さな乱数の問題で、(a) 整数の点の c·x が刻みの倍数 (定数項によらない)、(b) LP の gap を置いたとき objective ≤ objective_node ≤
+    /// 整数の最適値 (列挙) を確かめる。サブ MIP・再スタート・4T の従も、それぞれの Solver が自分の問題の費用と刻みから同じ道で LP に渡す
+    #[test]
+    fn objective_grid_origin_and_scale() {
+        use crate::mip::lp::SolveLimits;
+        use crate::simplex::mip_lp::TwoStageLp;
+        let mut seed = 12345u64;
+        let mut rnd = |k: u64| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) % k
+        };
+        let mut checked = 0;
+        for _ in 0..300 {
+            let n = 4;
+            let scale = [1.0, 2.5, 0.5, 3.0][rnd(4) as usize];
+            let offset = [0.0, 0.25, -7.3, 1e3 + 0.1][rnd(4) as usize];
+            let cost: Vec<f64> = (0..n).map(|_| (rnd(7) as f64 - 3.0) * scale).collect();
+            // 列 3 は連続列。整数値に固定するか (刻みに入る)、固定しないか (費用があれば刻みなし)
+            let fix3 = rnd(2) == 0;
+            let (lo, up): (Vec<f64>, Vec<f64>) = (0..n).map(|j| if j == 3 && fix3 { (1.0, 1.0) } else { (0.0, 2.0) }).unzip();
+            let is_int = vec![true, true, true, false];
+            let row: Vec<(usize, f64)> = (0..n).map(|j| (j, rnd(5) as f64 - 2.0)).collect();
+            let rhs = rnd(4) as f64;
+            let p = MipProblem::from_rows(lo.clone(), up.clone(), cost.clone(), offset, 1.0, is_int.clone(), vec![row.clone()], vec![f64::NEG_INFINITY], vec![rhs]);
+            let Some(step) = p.objective_step_mask(&p.is_int, Some((&lo, &up))) else { continue };
+            // 整数の点 (列 3 は固定値) を列挙: c·x は刻みの倍数 (定数項は入らない)、最適値も求める
+            let mut best = f64::INFINITY;
+            for a in 0..3 {
+                for b in 0..3 {
+                    for c in 0..3 {
+                        let x = [a as f64, b as f64, c as f64, if fix3 { 1.0 } else { 0.0 }];
+                        let cx: f64 = (0..n).map(|j| cost[j] * x[j]).sum();
+                        let w = cx / step;
+                        assert!((w - w.round()).abs() <= 1e-9, "c·x {cx} は刻み {step} の倍数でない (offset {offset})");
+                        let act: f64 = row.iter().map(|&(j, v)| v * x[j]).sum();
+                        if act <= rhs + 1e-9 {
+                            best = best.min(cx);
+                        }
+                    }
+                }
+            }
+            // LP: 列 3 を固定しないときは連続 [0, 2] (費用 0 のときだけここに来る)
+            let mut lp = TwoStageLp::new(&lo, &up, &p.cost, &p.rows, &p.row_lo, &p.row_up);
+            lp.set_objective_grid(Some(step));
+            if lp.solve(&SolveLimits::default()) != crate::mip::lp::LpStatus::Optimal || !best.is_finite() {
+                continue;
+            }
+            for &g in &[1e-9, 1e-7 * step, 0.3 * step, 1.7 * step] {
+                lp.set_polish_gap_for_test(g);
+                let (l, r) = (lp.objective(), lp.objective_node());
+                assert!(l <= r, "objective {l} > objective_node {r}");
+                assert!(r <= best + 1e-9 * best.abs().max(1.0), "objective_node {r} が整数の最適値 {best} を越える (step {step}, gap {g})");
+                // c·x が格子の点で gap が刻みより小さければ c·x そのもの (gap のない求解と同じ値)
+                let cx = l + g;
+                if g < step && ((cx / step) - (cx / step).round()).abs() <= 1e-12 {
+                    assert!((r - cx).abs() <= 1e-12 * cx.abs().max(1.0), "step {step} gap {g}: {r} vs c·x {cx}");
+                }
+            }
+            checked += 1;
+        }
+        assert!(checked >= 50, "checked {checked}");
+    }
+
     #[test]
     fn implied_integers_chain_through_equalities() {
         // x0, x1 整数。s2: 2 x0 + 3 x1 + s2 = 7 → s2 は暗黙の整数。

@@ -13,6 +13,9 @@ pub trait MipLp: Clone + Send + 'static {
     fn total_iterations(&self) -> u64;
     /// 反復の累計を書き戻す (予算の数え方に入れたくない求解の分を戻す)。
     fn set_total_iterations(&mut self, v: u64);
+    /// 診断用: 今の基底の LU の演算量の数え (影の計算の前後で [`Self::restore_lu_ticks`] と組で使う)
+    fn lu_ticks(&self) -> [Option<u64>; 2];
+    fn restore_lu_ticks(&self, t: [Option<u64>; 2]);
     fn col_bounds(&self, j: usize) -> (f64, f64);
     fn row_bounds(&self, i: usize) -> (f64, f64);
     fn row(&self, i: usize) -> Vec<(usize, f64)>;
@@ -181,6 +184,12 @@ pub trait MipLp: Clone + Send + 'static {
     }
     /// 試作 `ENOMOTO_MIP_LU_EXTEND`: 木の探索に入ったことを知らせる ([`TwoStageLp::set_lu_extend_tree`])。対応しない実装は何もしない。
     fn set_lu_extend_tree(&mut self, _on: bool) {}
+    /// 試作 `ENOMOTO_T_DUAL_TOL_NOISE`: 目的値の格子の刻み ([`TwoStageLp::set_objective_grid`])。対応しない実装は何もしない。
+    fn set_objective_grid(&mut self, _step: Option<f64>) {}
+    /// 節点の下界に使う目的値 ([`TwoStageLp::objective_node`])。対応しない実装は [`Self::objective`]
+    fn objective_node(&self) -> f64 {
+        self.objective()
+    }
 }
 
 macro_rules! forward_impl {
@@ -194,6 +203,8 @@ macro_rules! forward_impl {
             fn num_rows(&self) -> usize { <$t>::num_rows(self) }
             fn total_iterations(&self) -> u64 { <$t>::total_iterations(self) }
             fn set_total_iterations(&mut self, v: u64) { <$t>::set_total_iterations(self, v) }
+            fn lu_ticks(&self) -> [Option<u64>; 2] { <$t>::lu_ticks(self) }
+            fn restore_lu_ticks(&self, t: [Option<u64>; 2]) { <$t>::restore_lu_ticks(self, t) }
             fn col_bounds(&self, j: usize) -> (f64, f64) { <$t>::col_bounds(self, j) }
             fn row_bounds(&self, i: usize) -> (f64, f64) { <$t>::row_bounds(self, i) }
             fn row(&self, i: usize) -> Vec<(usize, f64)> { <$t>::row(self, i) }
@@ -228,6 +239,12 @@ macro_rules! forward_impl {
 forward_impl!(
     TwoStageLp,
     TwoStageState,
+    fn set_objective_grid(&mut self, step: Option<f64>) {
+        TwoStageLp::set_objective_grid(self, step)
+    },
+    fn objective_node(&self) -> f64 {
+        TwoStageLp::objective_node(self)
+    },
     fn basis_inverse_row_sparse(&mut self, s: usize) -> Vec<(usize, f64)> {
         TwoStageLp::basis_inverse_row_sparse(self, s)
     },

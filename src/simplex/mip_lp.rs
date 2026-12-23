@@ -12,6 +12,7 @@
 
 use super::slope_intercept_dual::{self as sid, ExtControl, ExtStop};
 use super::{freeze_std_matrices, StdForm};
+use crate::mip::dyncount_lp as dcl;
 use crate::mip::lp::{Basis, LpStatus, SolveLimits, VarStatus};
 use crate::types::{LpOptions, Status};
 use std::cell::OnceCell;
@@ -142,6 +143,11 @@ pub struct TwoStageLp {
     /// 試作 `ENOMOTO_T_DUAL_TOL_NOISE`: 直近の求解の仕上げが緩めた許容で最適と受け入れたときの、c·x と安全なラグランジュの下界の差の上限
     /// ([`sid::take_polish_gap`])。[`Self::objective`] はこれを引いた値を返す (受け入れのない求解では 0 で、前と同じ)
     polish_gap: f64,
+    /// 目的値の格子 ([`Self::set_objective_grid`]): 費用がこの写しと同じあいだ、整数解の c·x は刻み `.0` の倍数。
+    /// [`Self::objective`] が c·x − gap を格子の点に切り上げるのに使う (gap が 0 なら使わない)
+    obj_grid: Option<(f64, Arc<[f64]>)>,
+    /// 今の費用が `obj_grid` の写しと同じか ([`Self::set_costs`] で付け直す)
+    obj_grid_on: bool,
     /// 直近に分解した基底の LU (tableau 行用、基底が変わったら捨てる)。`lu_cache` の LU と共有することがある。
     lu: Option<Arc<super::lu::FtLu>>,
     /// 直近の最適基底とその LU (次の warm start で分解を省く)。
@@ -729,6 +735,15 @@ fn lagrange_std_c(std: &StdForm, n: usize, y: &[f64], zero_cost: bool) -> Option
 }
 
 fn ipm_crossover_run(std: &StdForm, sc: Option<&IpmScale>) -> Option<super::SimplexResult> {
+    // 診断 `ENOMOTO_MIP_DYNCOUNT`
+    let t0 = dcl::now();
+    let r = ipm_crossover_run_inner(std, sc);
+    dcl::add(dcl::SEQ + 7, 1);
+    dcl::add_us(dcl::SEQ + 9, t0);
+    r
+}
+
+fn ipm_crossover_run_inner(std: &StdForm, sc: Option<&IpmScale>) -> Option<super::SimplexResult> {
     crate::memguard::trace("race IPM side start");
     let Some(s) = sc else {
         return super::crossover::solve_ipm_crossover(std);
@@ -1170,6 +1185,8 @@ impl TwoStageLp {
             y: vec![0.0; m],
             status: None,
             polish_gap: 0.0,
+            obj_grid: None,
+            obj_grid_on: false,
             lu: None,
             lu_cache: None,
             lu_ext: None,
@@ -1308,6 +1325,21 @@ impl TwoStageLp {
         self.iters = v;
     }
 
+    /// 診断用: 今の基底の LU (tableau 行用と最適基底のもの) の演算量の数え。LU は写しの間でも共有され、この数えを次の双対単体法の再分解の判断が
+    /// 読むので、道筋を変えない影の計算の前後で [`Self::restore_lu_ticks`] と組で使う
+    pub fn lu_ticks(&self) -> [Option<u64>; 2] {
+        [self.lu.as_ref().map(|l| l.synth_tick()), self.lu_cache.as_ref().map(|c| c.lu.synth_tick())]
+    }
+
+    pub fn restore_lu_ticks(&self, t: [Option<u64>; 2]) {
+        if let (Some(l), Some(v)) = (&self.lu, t[0]) {
+            l.restore_synth_tick(v);
+        }
+        if let (Some(c), Some(v)) = (&self.lu_cache, t[1]) {
+            c.lu.restore_synth_tick(v);
+        }
+    }
+
     pub fn col_bounds(&self, j: usize) -> (f64, f64) {
         (self.lo[j], self.up[j])
     }
@@ -1441,6 +1473,7 @@ impl TwoStageLp {
 
     pub fn set_costs(&mut self, c: &[f64]) {
         self.cost.copy_from_slice(c);
+        self.obj_grid_on = self.obj_grid.as_ref().is_some_and(|(_, c0)| c0[..] == c[..]);
         self.std.c[..self.n].copy_from_slice(c);
         self.status = None;
         self.clear_state_memo();
@@ -2352,8 +2385,20 @@ impl TwoStageLp {
             if same1 || SEQ_IPM.with(|c| c.get()) {
                 let nnz: usize = self.rows.iter().map(|r| r.len()).sum();
                 let size = self.std.n_total + nnz;
+                // 診断 `ENOMOTO_MIP_DYNCOUNT` ([`crate::mip::dyncount_lp`])
+                dcl::add(dcl::SEQ, 1);
+                dcl::add(dcl::SEQ + 1 + [25_000, 50_000, 100_000].iter().filter(|&&b| size >= b).count(), 1);
                 if size as f64 >= tunable!("ENOMOTO_T_MIP_G5SEQ_SIZE", 50000.0, f64) {
-                    return self.solve_seq_ipm(lim);
+                    let (it0, t0) = (self.iters, dcl::now());
+                    let st = self.solve_seq_ipm(lim);
+                    if dcl::on() {
+                        let l = (tunable!("ENOMOTO_T_MIP_G5SEQ_C", 0.5, f64) * (self.rows.len() + self.n) as f64).max(100.0) as u64;
+                        let its = self.iters - it0;
+                        dcl::add_us(dcl::SEQ + 8, t0);
+                        dcl::add(dcl::SEQ + 5, (its >= l) as u64);
+                        dcl::add(dcl::SEQ + 6, (2 * its >= l && its < l) as u64);
+                    }
+                    return st;
                 }
             }
         }
@@ -2389,6 +2434,7 @@ impl TwoStageLp {
             eprintln!("MEMGUARD: race copy not held; sequential fallback (G5SEQ order, rows {}, columns {})", self.rows.len(), self.n);
         }
         let l = (tunable!("ENOMOTO_T_MIP_G5SEQ_C", 0.5, f64) * (self.rows.len() + self.n) as f64).max(100.0) as u64;
+        let it_dc = self.total_iterations();
         let cap = SolveLimits { iteration_limit: lim.iteration_limit.min(l), ..*lim };
         let t0 = std::time::Instant::now();
         let nnz: usize = self.rows.iter().map(|r| r.len()).sum();
@@ -2412,6 +2458,9 @@ impl TwoStageLp {
             self.solve_once(&cap)
         };
         let conclusive = matches!(st, LpStatus::Optimal | LpStatus::Infeasible | LpStatus::Unbounded | LpStatus::ObjectiveBound | LpStatus::TimeLimit);
+        if cap.iteration_limit < lim.iteration_limit {
+            crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::G5SEQ_C, if conclusive { (self.total_iterations() - it_dc) as f64 } else { l as f64 }, l as f64);
+        }
         if conclusive || cap.iteration_limit >= lim.iteration_limit {
             if debug {
                 eprintln!("MIP G5SEQ: simplex concluded within the cap {l} ({st:?}, {:.3}s)", t0.elapsed().as_secs_f64());
@@ -2493,6 +2542,13 @@ impl TwoStageLp {
             let warm = matches!(&self.basis, Some(b) if b.len() == self.rows.len());
             eprintln!("ROOTLP_SCALE: rows {} cols {} range {:.3e} warm {warm} applies {}", self.rows.len(), self.n, coef_range(&self.rows), self.scale_once_applies());
         }
+        if dcl::on() && self.tw.is_none() && (scale_once || !matches!(&self.basis, Some(b) if b.len() == self.rows.len())) {
+            let m = self.rows.len();
+            dcl::add(dcl::SCL, 1);
+            dcl::add(dcl::SCL + 1, (5_000..10_000).contains(&m) as u64);
+            dcl::add(dcl::SCL + 2, (10_000..20_000).contains(&m) as u64);
+            dcl::add(dcl::SCL + 3, (m >= 20_000) as u64);
+        }
         let st = if self.tw.is_some() {
             self.solve_tw(lim)
         } else if (scale_once && self.scale_once_applies())
@@ -2501,6 +2557,7 @@ impl TwoStageLp {
                 && self.rows.len() >= tunable!("ENOMOTO_T_SIMPLEX_SCALE_MIN_M", 10000usize, usize)
                 && self.cold_scale_wanted())
         {
+            dcl::add(dcl::SCL + 4, 1);
             self.solve_scaled(lim)
         } else {
             self.solve_inner(lim)
@@ -4560,8 +4617,50 @@ impl TwoStageLp {
         h
     }
 
+    /// LP の目的値の安全な下界 (c·x − gap、[`Self::polish_gap`])。被約費用の固定・双対の証明など、下界に項を足し引きして
+    /// 証明に使う所はこちら (格子に切り上げた [`Self::objective_node`] は LP の下界でなく整数解の下界なので、証明に使えない)
     pub fn objective(&self) -> f64 {
         (0..self.n).map(|j| self.cost[j] * self.x[j]).sum::<f64>() - self.polish_gap
+    }
+
+    /// 節点の下界 (刈り・子の下界・節点の選び・擬似費用) に使う目的値: 整数解の c·x の下界。gap が 0 なら c·x ([`Self::objective`] と同じ)。
+    /// gap があり目的値の格子があれば (MIP の木の LP、[`Self::set_objective_grid`])、整数解の c·x は格子に乗って l = c·x − gap 以上なので、
+    /// l 以上の最小の格子の点 r も整数解の下界。min(c·x, r) を返す (c·x が格子の点ちょうどなら c·x そのもので、受け入れのない求解と
+    /// 同じ値。そうでなければ c·x か r で、どちらも r 以下)。格子がなければ l。
+    /// 10teams (P58 1T 種 1、analysis/shiftreg_20261223 の 10 節): サブ MIP の節点の下界が 904 でなく 904 − 5e-7 になり、
+    /// 節点の選び方が変わって根の RENS が解を見つけず、2.3 秒 → 46.9 秒
+    pub fn objective_node(&self) -> f64 {
+        let cx = (0..self.n).map(|j| self.cost[j] * self.x[j]).sum::<f64>();
+        let g = self.polish_gap;
+        if g == 0.0 {
+            return cx;
+        }
+        let l = cx - g;
+        if env_str!("ENOMOTO_DEBUG_OBJ_GRID").is_some() {
+            eprintln!("OBJ_GRID: cx {cx:.10e} gap {g:.3e} grid {:?} on {}", self.obj_grid.as_ref().map(|v| v.0), self.obj_grid_on);
+        }
+        if self.obj_grid_on {
+            if let Some((s, _)) = self.obj_grid.as_ref() {
+                let r = (l / s).ceil() * s;
+                if r >= l {
+                    return r.min(cx);
+                }
+            }
+        }
+        l
+    }
+
+    /// テスト用: 仕上げの gap を直接置く ([`Self::objective`]・[`Self::objective_node`] の確かめ)
+    #[cfg(test)]
+    pub(crate) fn set_polish_gap_for_test(&mut self, g: f64) {
+        self.polish_gap = g;
+    }
+
+    /// 目的値の格子を与える: 今の費用 c で、整数解 (MIP の木が探す解) の c·x がいつも `step` の倍数になるとき `Some(step)`
+    /// (MIP の刈りの刻み `obj_step`、目的の定数は c·x に入らない)。費用を変えると ([`Self::set_costs`]) 同じ費用に戻すまで使わない
+    pub fn set_objective_grid(&mut self, step: Option<f64>) {
+        self.obj_grid = step.filter(|s| *s > 0.0 && s.is_finite()).map(|s| (s, Arc::from(&self.cost[..])));
+        self.obj_grid_on = self.obj_grid.is_some();
     }
 
     /// 今の基底 (基底列の番号、長さ m。構造列 j < n、スラック n + i)。`None` なら全スラック基底。
@@ -5349,6 +5448,45 @@ mod tests {
         // 費用 0: 実行可能領域の中心付近
         let ac = lp.interior_point(true, false, far).expect("analytic center");
         assert!(ac.x[0] + ac.x[1] < 4.0 - 1e-3 && ac.x.iter().all(|&v| v > 1e-3 && v < 3.0 - 1e-3), "{:?}", ac.x);
+    }
+
+    /// 試作 `ENOMOTO_T_DUAL_TOL_NOISE` の gap と目的値の格子 ([`TwoStageLp::set_objective_grid`]): c·x − gap を格子の点に切り上げ、
+    /// c·x を越えない。格子がない・費用を変えたときは c·x − gap のまま。gap が 0 なら c·x
+    #[test]
+    fn objective_grid_rounds_polished_bound() {
+        // min -x - y  s.t. x + 2y <= 4, 3x + y <= 6: 最適値 -2.8 (格子 1 の点でない)。費用を整数にした問題で確かめる
+        let mut lp = TwoStageLp::new(&[0.0, 0.0], &[3.0, 3.0], &[-1.0, -1.0], &[vec![(0, 1.0), (1, 1.0)]], &[f64::NEG_INFINITY], &[4.0]);
+        assert_eq!(lp.solve(&SolveLimits::default()), LpStatus::Optimal);
+        assert_eq!(lp.objective_node(), -4.0);
+        // 格子なし: c·x − gap (objective と objective_node で同じ)
+        lp.polish_gap = 5e-7;
+        assert_eq!(lp.objective_node(), -4.0 - 5e-7);
+        assert_eq!(lp.objective(), -4.0 - 5e-7);
+        // 格子 1: c·x が格子の点ちょうどなら c·x
+        lp.set_objective_grid(Some(1.0));
+        assert_eq!(lp.objective_node(), -4.0);
+        // 証明に使う objective は格子があっても切り上げない
+        assert_eq!(lp.objective(), -4.0 - 5e-7);
+        // 格子 3: −4 − 5e-7 以上の最小の点は −3 で c·x を越えるので c·x
+        lp.set_objective_grid(Some(3.0));
+        assert_eq!(lp.objective_node(), -4.0);
+        // gap が格子の点を跨ぐ (c·x = −4、l = −4.6、格子 0.5): −4.5
+        lp.polish_gap = 0.6;
+        lp.set_objective_grid(Some(0.5));
+        assert_eq!(lp.objective_node(), -4.5);
+        // 費用を変えると使わない。元の費用に戻すとまた使う
+        let c0 = lp.costs();
+        lp.set_costs(&[-1.0, -2.0]);
+        lp.x = vec![1.0, 3.0];
+        lp.polish_gap = 0.6;
+        assert!((lp.objective_node() - (-7.6)).abs() < 1e-12, "{}", lp.objective_node());
+        lp.set_costs(&c0);
+        lp.x = vec![1.0, 3.0];
+        lp.polish_gap = 0.6;
+        assert_eq!(lp.objective_node(), -4.5);
+        // gap 0 なら c·x
+        lp.polish_gap = 0.0;
+        assert_eq!(lp.objective_node(), -4.0);
     }
 
     #[test]
