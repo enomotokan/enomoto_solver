@@ -244,7 +244,7 @@ co (プロービングを外した形、§7 で既定) を土台に、残る 2 �
   - check_default: qnet1 (7 → 19)・mik-250-20-75-4 (6757 → 8933) のノード数が変わった (目的値は同じ。2 回解いて同じ。8 節の走査の cog のノード数と同じ)。
     `ref_default.json` を書き直した。`ENOMOTO_MIP_OBJPROBE_GATE=1` を渡すと前の基準 (7・6757) と一致する。
   - cargo test: 557 通過。
-  - fuzz 一式 1T・4T: Gm3w には highspy がなく、15 本とも import で止まる。Fnaw に頼んだ (結果が来るまで、この既定化は仮)。
+  - fuzz 一式 1T・4T (Fnaw が 8b2b7c486 を highspy 1.16.1 で、環境変数なし): 15 本ずつすべて bad 0・食い違い 0 (slack・slack2 の mismatches 0、tiny・tiny2 の refbad 1 は前の記録と同じ基準側の 1 問)。THREADS-SEEN は渡したスレッド数と一致。出力は `analysis/rowkeep_20261222/fuzz_objgate_t1_Fnaw.out`・`fuzz_objgate_t4_Fnaw.out`。Gm3w には highspy がないので Fnaw に頼んだ。
   - 先端での向き (eil33-2・nw04 × 1T・4T × 種 1、新しい既定と `GATE=1`、`jobs_objprobe_gatedef.json` → `res_objprobe_gatedef_Gm3w.jsonl`)。
     比は (既定 + 10) / (GATE=1 + 10)。
     - eil33-2 1T: 91.7 (8668) / 93.2 (14923) = 0.99。ノード数は 8 節の cog・co の種 1 と同じで、道筋は計測した版と同じ (秒の差は台の揺れ)。
