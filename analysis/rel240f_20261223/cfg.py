@@ -2,7 +2,7 @@
 analysis/rel240e_20261218/cfg.py の写しで、腕を def だけにした。名前が _t1 で終われば 1 スレッド、_t4 なら 4 スレッド。
 BUILD: def を回すコミット。**回す前にその時の先端に書き換えてコミットする**。run.py が確かめる。
 - def: BUILD の既定 (環境変数なし)。この作業木を build_checked.sh (cargo build --release と pip install -e .) で入れたもの。"""
-BUILD = "PLACEHOLDER"  # GZRx の RHDIVE rhd0 の既定化の後の先端に決める
+BUILD = "6e171bfd53bb9e2ed4d9605283ca4ce1d142aa4f"  # 2026-12-23 RHDIVE rhd0 を既定にした先端 (HEAD5 の知らせ)
 PREV_BUILD = "PLACEHOLDER"  # 前の版の腕は使わない (run.py の読み込みのために置くだけ)
 PREV_WT = "PLACEHOLDER"
 CFGS = {}
