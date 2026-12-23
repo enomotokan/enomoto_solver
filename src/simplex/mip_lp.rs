@@ -4251,7 +4251,13 @@ impl TwoStageLp {
                 match self.lu_cache.take() {
                     // Forrest-Tomlin の更新が積み重なった LU は FTRAN/BTRAN が遅いので、分解し直させる
                     // (主ループの上限 3m に任せると、再分解は減るがノードの処理数はかえって減った)
-                    Some(c) if c.basis == b && c.lu.update_count() < tunable!("ENOMOTO_T_MIP_LU_MAX_UPD", 64usize, usize) => {
+                    // 試作 `ENOMOTO_MIP_LUWARM=1` ([`super::basis_kernel::luwarm_on`]): 上限を外し、分解し直すかは求解の中の釣り合いに任せる
+                    Some(c) if c.basis == b && (super::basis_kernel::luwarm_on() || c.lu.update_count() < tunable!("ENOMOTO_T_MIP_LU_MAX_UPD", 64usize, usize)) => {
+                        // 診断 `ENOMOTO_MIP_DYNCOUNT` (候補 U): 渡した数と、更新が 32〜63 の数 (数えるだけ)
+                        crate::mip::dyncount::inc(crate::mip::dyncount::LU_WARM);
+                        if c.lu.update_count() >= 32 {
+                            crate::mip::dyncount::inc(crate::mip::dyncount::LU_UPD_32_63);
+                        }
                         if env_str!("ENOMOTO_MIP_DEBUG_LP2").is_some() {
                             eprintln!("TSLP2 warm lu upd {}", c.lu.update_count());
                         }
@@ -4269,6 +4275,11 @@ impl TwoStageLp {
                     }
                     Some(c) if c.basis == b => {
                         sid::xcount("n_upd64");
+                        // 診断 `ENOMOTO_MIP_DYNCOUNT` (候補 U): 更新が上限以上で渡さなかった数と、そのうち 64〜127 の数
+                        crate::mip::dyncount::inc(crate::mip::dyncount::LU_UPD_CAP);
+                        if c.lu.update_count() < 128 {
+                            crate::mip::dyncount::inc(crate::mip::dyncount::LU_UPD_64_127);
+                        }
                         sid::set_warm_lu(None)
                     }
                     Some(_) => {
