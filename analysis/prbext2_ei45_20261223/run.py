@@ -2,12 +2,12 @@
     OPENBLAS_NUM_THREADS=1 python3 analysis/prbext2_ei45_20261223/run.py 段
 段:
 - `a`: triptim7・timtab1CUTS (prbext_pre の後ろ半分で def が前処理を終えない・p0 だけ解けた問題) を def・ef・p0 × 種 1〜3、600 秒。
-  3 腕とも版 d1e8e4149 (res_ef.jsonl と同じ。行の列挙の毎行の期限は前処理の期限を過ぎた後だけ効く)。出力 res_a.jsonl
+  3 腕とも版 d1e8e4149 (段 `a2` で efg を足す。res_ef.jsonl と同じ。行の列挙の毎行の期限は前処理の期限を過ぎた後だけ効く)。出力 res_a.jsonl
 - `d`: P58 1T の洗い出し。版 d1e8e4149 の既定・種 1・30 秒・ログあり。ef で変わる延長 (列の探りの延長 `the column sweep runs past`、
   最初でない P の行の列挙の延長 `the enumeration runs past ... first P false`) の行が出た問題を「道筋が違う」とする
   (p58_detect.py と同じ判定)。出力 res_detect.jsonl
 - `p`: `d` で道筋が違った問題 (sweep か enum_later が 1 以上) を def (変更前の版 0c634b81b) と ef (d1e8e4149、ENOMOTO_MIP_PRBEXT2=ef) で
-  P_TL 秒 (既定 300)・種 1。同じ問題の 2 腕は続けて回す。出力 analysis/det1tfg_20261222/prbext/res_p58_t1_ef_Ei45.jsonl (HJZ2 の指定)
+  P_TL 秒 (既定 300)・種 1。efg (版 0ac84d078、ENOMOTO_MIP_PRBEXT2=efg) も足し、efg は enum_first だけの問題でも回す (HJZ2)。同じ問題の腕は続けて回す。出力 analysis/det1tfg_20261222/prbext/res_p58_t1_ef_Ei45.jsonl (HJZ2 の指定)
 作業木: ES_EF (既定 /home/user/es_ef、d1e8e4149 をビルド) と ES_D0 (既定 /home/user/es_d0、0c634b81b をビルド)。
 どの腕にも ENOMOTO_MIP_LOG=1 (道筋は変えない) を付け、ログは logs/ に gzip で残す。止めても同じコマンドで続きから回る (crash・killed は回し直す)。"""
 import gzip, json, os, re, subprocess, sys, tempfile, time
@@ -18,14 +18,16 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import run_miplib_benchmark as rb  # noqa: E402
 ES_EF = Path(os.environ.get("ES_EF", "/home/user/es_ef"))
 ES_D0 = Path(os.environ.get("ES_D0", "/home/user/es_d0"))
+ES_EFG = Path(os.environ.get("ES_EFG", "/home/user/es_efg"))
 CACHE = ROOT / ".miplib_cache"
 P58 = json.load(open(ROOT / "analysis/actc2_20261210/shards.json"))["P58"]
 STAGE = sys.argv[1]
 # 腕 → (作業木, 環境変数)
-ARMS = {"def": (ES_EF, {}), "ef": (ES_EF, {"ENOMOTO_MIP_PRBEXT2": "ef"}), "p0": (ES_EF, {"ENOMOTO_MIP_PRBEXT": "0"})}
+ARMS = {"def": (ES_EF, {}), "ef": (ES_EF, {"ENOMOTO_MIP_PRBEXT2": "ef"}), "p0": (ES_EF, {"ENOMOTO_MIP_PRBEXT": "0"}),
+        "efg": (ES_EFG, {"ENOMOTO_MIP_PRBEXT2": "efg"})}
 if STAGE == "p":
     ARMS["def"] = (ES_D0, {})  # 段 p の def は変更前の版 (HEAD5 の指示)
-for wt, want in ((ES_EF, "d1e8e41496"), (ES_D0, "0c634b81b1")):
+for wt, want in ((ES_EF, "d1e8e41496"), (ES_D0, "0c634b81b1"), (ES_EFG, "0ac84d0785")):
     h = subprocess.run(["git", "-C", str(wt), "rev-parse", "--short=10", "HEAD"], capture_output=True, text=True).stdout.strip()
     if h != want:
         sys.exit(f"{wt} の版が {h} で {want} でない")
@@ -40,6 +42,9 @@ if STAGE == "a":
             arms = ["def", "ef", "p0"]
             k = (s - 1) % 3
             JOBS += [(p, s, 600, a) for a in arms[k:] + arms[:k]]  # 腕の順は種ごとに回す
+elif STAGE == "a2":
+    OUT = D / "res_a.jsonl"  # 段 a の続き: efg (版 0ac84d078、HJZ2 の依頼) を同じ 2 問 × 種 1〜3、600 秒
+    JOBS = [(p, s, 600, "efg") for p in ("triptim7", "timtab1CUTS") for s in (1, 2, 3)]
 elif STAGE == "d":
     OUT = D / "res_detect.jsonl"
     JOBS = [(p, 1, 30, "def") for p in P58]
@@ -48,9 +53,12 @@ elif STAGE == "p":
     TL_P = int(os.environ.get("P_TL", "300"))
     det = [json.loads(l) for l in open(D / "res_detect.jsonl")]
     moved = [r["problem"] for r in det if r["sweep"] or r["enum_later"]]
+    efgc = [r["problem"] for r in det if r["sweep"] or r["enum_later"] or r["enum_first"]]  # efg は first P の延長でも変わりうる (HJZ2)
     JOBS = []
-    for i, p in enumerate(moved):
-        JOBS += [(p, 1, TL_P, a) for a in (["def", "ef"] if i % 2 == 0 else ["ef", "def"])]
+    for i, p in enumerate(efgc):
+        arms = (["def", "ef", "efg"] if p in moved else ["ef", "efg"])
+        k = i % len(arms)
+        JOBS += [(p, 1, TL_P, a) for a in arms[k:] + arms[:k]]
 else:
     sys.exit("段は a・d・p")
 
@@ -103,7 +111,7 @@ try:
         sweep = [l for l in lines if "PRBEXT: the column sweep runs past" in l]
         enum = [l for l in lines if "PRBEXT: the enumeration runs past" in l]
         row = {"problem": p, "seed": s, "tl": tl, "arm": a, "result": res,
-               "src": "0c634b81b1" if wt == ES_D0 else "d1e8e41496", "pre": first(RE_PRE, lines), "lp_in": first(RE_IN, lines), "lp_out": first(RE_OUT, lines),
+               "src": {ES_D0: "0c634b81b1", ES_EF: "d1e8e41496", ES_EFG: "0ac84d0785"}[wt], "pre": first(RE_PRE, lines), "lp_in": first(RE_IN, lines), "lp_out": first(RE_OUT, lines),
                "sweep": len(sweep), "enum_first": sum("first P true" in l for l in enum), "enum_later": sum("first P false" in l for l in enum),
                "ext": [l[:300] for l in sweep + enum][:4], "wall": round(time.time() - t0, 1), "at": time.strftime("%m-%d %H:%M:%S")}
         (D / "logs").mkdir(exist_ok=True)
