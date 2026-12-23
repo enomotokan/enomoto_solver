@@ -31799,9 +31799,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let sbproto = super::sblpp::proto_on() && !self.params.submip;
         let sbproto_x = sbproto.then(|| self.lp.col_values());
         let mut sbproto_placed = 0usize;
+        // 試作 `ENOMOTO_MIP_SBLPP=2`: 両側が最適まで解けた候補の (列, 値, 子の被約費用の締め) (輪の後のやり直し用)
+        #[allow(clippy::type_complexity)]
+        let mut sbproto_store: Vec<(usize, f64, Vec<(usize, f64, f64)>, Vec<(usize, f64, f64)>)> = Vec::new();
         while ci < cands.len() {
             let (j, v, pscore) = cands[ci];
             ci += 1;
+            // 試作 `ENOMOTO_MIP_SBLPP`: 前の候補の共通の固定と伝播で固定された候補は飛ばす
+            if sbproto && self.dom.lo[j] >= self.dom.up[j] {
+                super::sblpp::proto_add(7, 1);
+                continue;
+            }
             // 試作 `ENOMOTO_MIP_PCL` の `c`: 観測の数が足りなくても、ばらつきの信頼区間が `ENOMOTO_T_MIP_PCL_CI` (既定 0.3) × 平均以内なら信頼する
             let is_reliable = (self.pc.min_observations(j) as f64) >= thr_of(self, j) || (pcl_c && self.pc.ci_reliable(j, pcl_ci));
             let la_stop = |s: &mut Self, pl: &mut Option<super::plsb::PlsbNode>| match pl {
@@ -32666,51 +32674,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             }
                         }
                     }
-                    // 試作 `ENOMOTO_MIP_SBLPP`: 両側とも最適まで解けたら、子ごとに (分けた境界 + 被約費用の締め) から伝播し、共通の締めをノードに置く
+                    // 試作 `ENOMOTO_MIP_SBLPP`: 両側とも最適まで解けたら、子ごとに (分けた境界 + 被約費用の締め) から伝播し、共通の締めをノードに置き、
+                    // ノード全体で伝播する ([`Self::sbproto_apply`])。矛盾なら刈り、ノードの LP 解が切れたら強分枝をやめて解き直す
                     if sbproto {
-                        if let [Some(r0), Some(r1)] = &sbproto_rc {
-                            super::sblpp::proto_add(0, 1);
-                            let (lo_j, up_j) = (self.dom.lo[j], self.dom.up[j]);
-                            let (fl, ce) = (self.bfl(j, v), self.bce(j, v));
-                            let s0 = super::sblpp::rp_side(&mut self.dom, self.p, j, lo_j, fl, r0);
-                            let s1 = super::sblpp::rp_side(&mut self.dom, self.p, j, ce, up_j, r1);
-                            match (&s0, &s1) {
-                                (None, None) => {
-                                    super::sblpp::proto_add(4, 1);
-                                    return BranchAction::Prune;
-                                }
-                                (None, Some(_)) | (Some(_), None) => {
-                                    // 閉じた側でない方に分けた列を締める (強分枝で片側が打ち切られたときと同じ置き方。解き直しは後で LP 解を見て決める)
-                                    super::sblpp::proto_add(3, 1);
-                                    self.dom.set_external_tag(2);
-                                    if s0.is_none() {
-                                        self.dom.tighten_lower(self.p, j, self.bce(j, v));
-                                    } else {
-                                        self.dom.tighten_upper(self.p, j, self.bfl(j, v));
-                                    }
-                                    self.dom.set_external(false);
-                                    sbproto_placed += 1;
-                                }
-                                (Some(a), Some(b)) => {
-                                    let h = super::sblpp::hull(a, b, &self.dom.lo, &self.dom.up);
-                                    if !h.is_empty() {
-                                        super::sblpp::proto_add(1, 1);
-                                    }
-                                    for (c, l, u) in h {
-                                        if self.dom.infeasible {
-                                            break;
-                                        }
-                                        self.dom.set_external_tag(2);
-                                        if l > self.dom.lo[c] && self.dom.tighten_lower(self.p, c, l) {
-                                            sbproto_placed += 1;
-                                        }
-                                        if u < self.dom.up[c] && self.dom.tighten_upper(self.p, c, u) {
-                                            sbproto_placed += 1;
-                                        }
-                                        self.dom.set_external(false);
-                                    }
-                                }
+                        if let [Some(r0), Some(r1)] = std::mem::take(&mut sbproto_rc) {
+                            match self.sbproto_apply(j, v, &r0, &r1, sbproto_x.as_deref()) {
+                                Ok(n) => sbproto_placed += n,
+                                Err(act) => return act,
                             }
+                            sbproto_store.push((j, v, r0, r1));
                         }
                     }
                     // `ENOMOTO_MIP_SB_TIGHTEN` (試作、既定では使わない): 一般整数列で、子の LP 値から凸性で境界を締める
@@ -32900,18 +32872,32 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if bound_changes > 0 {
             return BranchAction::Resolve;
         }
-        // 試作 `ENOMOTO_MIP_SBLPP`: 置いた境界からノードの LP 解が外れたときだけ解き直す (外れなければ、締まった定義域を子が受け継ぐ)
-        if sbproto_placed > 0 {
-            super::sblpp::proto_add(2, sbproto_placed as u64);
-            super::sblpp::proto_add(6, 1);
-            if self.dom.infeasible {
-                return BranchAction::Prune;
-            }
-            if let Some(x) = &sbproto_x {
-                if (0..self.p.n).any(|k| x[k] < self.dom.lo[k] - FEASTOL || x[k] > self.dom.up[k] + FEASTOL) {
-                    super::sblpp::proto_add(5, 1);
-                    return BranchAction::Resolve;
+        // 試作 `ENOMOTO_MIP_SBLPP`: `=2` なら、締まった定義域で、取っておいた子の被約費用の締めから前の候補をやり直す (固定が増えなくなるまで。
+        // LP は解かない)。置いた境界の数を数える (解き直し・刈りは [`Self::sbproto_apply`] の中で決まる)
+        if sbproto {
+            if super::sblpp::proto_mode() == '2' && sbproto_placed > 0 {
+                loop {
+                    super::sblpp::proto_add(8, 1);
+                    let mut more = 0usize;
+                    for (j, v, r0, r1) in &sbproto_store {
+                        if self.dom.lo[*j] >= self.dom.up[*j] {
+                            continue;
+                        }
+                        match self.sbproto_apply(*j, *v, r0, r1, sbproto_x.as_deref()) {
+                            Ok(n) => more += n,
+                            Err(act) => return act,
+                        }
+                    }
+                    super::sblpp::proto_add(9, more as u64);
+                    sbproto_placed += more;
+                    if more == 0 {
+                        break;
+                    }
                 }
+            }
+            if sbproto_placed > 0 {
+                super::sblpp::proto_add(2, sbproto_placed as u64);
+                super::sblpp::proto_add(6, 1);
             }
         }
         // 診断 `ENOMOTO_MIP_SBLPP_DIAG`: 分枝する列が決まったので、候補ごとの共通の締めを数える (ここに来ずに刈り・解き直しで終わったノードは
@@ -32926,6 +32912,75 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             None => BranchAction::Prune,
         }
+    }
+
+    /// 試作 `ENOMOTO_MIP_SBLPP` ([`super::sblpp::proto_on`]): 強分枝の候補 `j` (値 `v`) の両側の子の被約費用の締め `r0`・`r1` から、子ごとに
+    /// (分けた境界 + 締め) で伝播して戻し、共通の締めをノードの定義域に置く。伝播で片側が閉じたら `j` をもう片方に締め、両側とも閉じたら刈る。
+    /// 1 本でも置いたらノード全体 (行・目的・文字) で伝播し、矛盾なら刈る (`Err(Prune)`)。ノードの LP 解 `x` が締まった境界から外れたら
+    /// 強分枝をやめて解き直す (`Err(Resolve)`)。置いた境界の数を返す
+    fn sbproto_apply(&mut self, j: usize, v: f64, r0: &[(usize, f64, f64)], r1: &[(usize, f64, f64)], x: Option<&[f64]>) -> Result<usize, BranchAction> {
+        super::sblpp::proto_add(0, 1);
+        let (lo_j, up_j) = (self.dom.lo[j], self.dom.up[j]);
+        let (fl, ce) = (self.bfl(j, v), self.bce(j, v));
+        let s0 = super::sblpp::rp_side(&mut self.dom, self.p, j, lo_j, fl.min(up_j), &r0.to_vec());
+        let s1 = super::sblpp::rp_side(&mut self.dom, self.p, j, ce.max(lo_j), up_j, &r1.to_vec());
+        let pos = self.dom.stack_len();
+        let mut placed = 0usize;
+        match (&s0, &s1) {
+            (None, None) => {
+                super::sblpp::proto_add(4, 1);
+                return Err(BranchAction::Prune);
+            }
+            (None, Some(_)) | (Some(_), None) => {
+                // 閉じた側でない方に分けた列を締める (強分枝で片側が打ち切られたときと同じ置き方)
+                super::sblpp::proto_add(3, 1);
+                self.dom.set_external_tag(2);
+                let c = if s0.is_none() { self.dom.tighten_lower(self.p, j, ce) } else { self.dom.tighten_upper(self.p, j, fl) };
+                self.dom.set_external(false);
+                placed += c as usize;
+            }
+            (Some(a), Some(b)) => {
+                let h = super::sblpp::hull(a, b, &self.dom.lo, &self.dom.up);
+                if !h.is_empty() {
+                    super::sblpp::proto_add(1, 1);
+                }
+                for (c, l, u) in h {
+                    if self.dom.infeasible {
+                        break;
+                    }
+                    self.dom.set_external_tag(2);
+                    if l > self.dom.lo[c] && self.dom.tighten_lower(self.p, c, l) {
+                        placed += 1;
+                    }
+                    if u < self.dom.up[c] && self.dom.tighten_upper(self.p, c, u) {
+                        placed += 1;
+                    }
+                    self.dom.set_external(false);
+                }
+            }
+        }
+        if placed == 0 {
+            return Ok(0);
+        }
+        // ノード全体の伝播 (`SB_PROBEBD=2` と同じ範囲: 行・含意・目的・文字)
+        let n0 = self.dom.stack_len();
+        let ok = !self.dom.infeasible && self.dom.propagate(self.p) && self.propagate_objective_sb() && self.lit_prop(pos).is_ok();
+        if !ok {
+            if self.dom.conflict.is_some() {
+                self.add_conflict();
+            }
+            super::sblpp::proto_add(10, 1);
+            return Err(BranchAction::Prune);
+        }
+        super::sblpp::proto_add(11, (self.dom.stack_len() - n0) as u64);
+        if let Some(x) = x {
+            if (0..self.p.n).any(|k| x[k] < self.dom.lo[k] - FEASTOL || x[k] > self.dom.up[k] + FEASTOL) {
+                super::sblpp::proto_add(2, placed as u64);
+                super::sblpp::proto_add(5, 1);
+                return Err(BranchAction::Resolve);
+            }
+        }
+        Ok(placed)
     }
 
     fn select_branch_old(&mut self, frac: &[(usize, f64)], node_obj: f64) -> BranchAction {
