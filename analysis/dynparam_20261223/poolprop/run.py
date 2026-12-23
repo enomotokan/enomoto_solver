@@ -1,6 +1,7 @@
 """試作 E (カットプールの伝播の止め方、HEAD5 の依頼 2026-12-23) の計測: python3 run.py 問題,... スレッド,... → res.jsonl (続きから)。
 腕: def (既定)、r05・r2 (ENOMOTO_T_MIP_CUTPOOL_PROP_MIN_RATE を半分・2 倍)、t05・t2 (ENOMOTO_T_MIP_CUTPOOL_PROP_TRIAL を半分・2 倍)、
-be (ENOMOTO_MIP_CUTPOOL_PROP_BE=b、手間の損益分岐)。種 1・2、300 秒。OPENBLAS_NUM_THREADS=1。drop_caches はしない。
+be (ENOMOTO_MIP_CUTPOOL_PROP_BE=b、手間の損益分岐)、off (伝播を切る、PP_ARMS=off で選んだときだけ)。
+種は PP_SEEDS (既定 1)、300 秒、全腕に ENOMOTO_MIP_DET1T=onilkWPF。OPENBLAS_NUM_THREADS=1。drop_caches はしない。
 ログ (標準エラー全体、ENOMOTO_MIP_LOG=1・CUTPOOL_PROP_BE に d を足す) は logs/<問題>_<腕>_t<スレッド>_s<種>.log.gz。
 計測中の印 <git dir>/measuring を置く (build_checked・push_checked が見る)。"""
 import atexit, gzip, json, os, signal, subprocess, sys, time
@@ -12,9 +13,10 @@ PROBS = sys.argv[1].split(","); THS = [int(x) for x in sys.argv[2].split(",")]
 OUT = D / os.environ.get("PP_RES", "res.jsonl"); TL = int(os.environ.get("PP_TL", "300"))
 ARMS = {"def": {}, "r05": {"ENOMOTO_T_MIP_CUTPOOL_PROP_MIN_RATE": "0.005"}, "r2": {"ENOMOTO_T_MIP_CUTPOOL_PROP_MIN_RATE": "0.02"},
         "t05": {"ENOMOTO_T_MIP_CUTPOOL_PROP_TRIAL": "500"}, "t2": {"ENOMOTO_T_MIP_CUTPOOL_PROP_TRIAL": "2000"},
-        "be": {"ENOMOTO_MIP_CUTPOOL_PROP_BE": "bd"}}
-SEL = os.environ.get("PP_ARMS", ",".join(ARMS)).split(",")
-SEEDS = [int(x) for x in os.environ.get("PP_SEEDS", "1,2").split(",")]
+        "be": {"ENOMOTO_MIP_CUTPOOL_PROP_BE": "bd"}, "off": {"ENOMOTO_MIP_NO_CUTPOOL_PROP": "1"}}
+# 全腕に ENOMOTO_MIP_DET1T=onilkWPF (dynparam README §4 の共通の決まり、FVQq 2026-12-23)
+SEL = os.environ.get("PP_ARMS", "def,r05,r2,t05,t2,be").split(",")
+SEEDS = [int(x) for x in os.environ.get("PP_SEEDS", "1").split(",")]
 LOGS = D / "logs"; LOGS.mkdir(exist_ok=True)
 done = {(r["problem"], r["arm"], r["threads"], r["seed"]) for r in map(json.loads, open(OUT))} if OUT.exists() else set()
 SRC = subprocess.run(["git", "-C", str(WT), "rev-parse", "--short=9", "HEAD"], capture_output=True, text=True).stdout.strip()
@@ -36,6 +38,7 @@ for th in THS:
                 if (p, arm, th, seed) in done: continue
                 env = dict(env0); env.update(ARMS[arm])
                 env["ENOMOTO_MIP_LOG"] = "1"; env["ENOMOTO_T_MIP_SEED"] = str(seed); env["ENOMOTO_MIP_THREADS"] = str(th)
+                env["ENOMOTO_MIP_DET1T"] = "onilkWPF"
                 env["ENOMOTO_MIP_CUTPOOL_PROP_BE"] = env.get("ENOMOTO_MIP_CUTPOOL_PROP_BE", "") + "d"
                 t0 = time.time()
                 try:
