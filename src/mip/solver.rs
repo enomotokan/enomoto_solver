@@ -8211,6 +8211,7 @@ pub fn solve(p: &MipProblem, params: MipParams) -> MipResult {
     // 試作 `ENOMOTO_MIP_DEPDROP`: 従属な等式を消した写しを解く (列は同じ)
     let q = depdrop(p, &params);
     let p = q.as_ref().unwrap_or(p);
+    super::rowidxchk::at_solve(p);
     if !params.submip {
         let _ = super::heuristics::frag_t0();
     }
@@ -9196,6 +9197,7 @@ pub(super) fn drop_rows(mut p: MipProblem, drop: &[bool], to_aux: bool) -> MipPr
     if nd == 0 {
         return p;
     }
+    let full = super::rowidxchk::on().then(|| p.clone());
     let m = p.m;
     let mq = m - nd;
     let aux_old = p.mcf_pre().map_or(0, |s| s.aux.len());
@@ -9256,6 +9258,9 @@ pub(super) fn drop_rows(mut p: MipProblem, drop: &[bool], to_aux: bool) -> MipPr
         }
         let mcf = std::sync::Arc::new(super::mcf::McfPre { nets, aux: std::sync::Arc::new(aux), base_m: mq });
         q.update_pre(|s| s.mcf = Some(mcf));
+    }
+    if let Some(full) = full {
+        super::rowidxchk::after_drop(if to_aux { "DEPDROP" } else { "drop_rows" }, &full, &q);
     }
     q
 }
@@ -9344,6 +9349,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         }
         None => L::new(&dom.lo, &dom.up, &p.cost, &p.rows, &p.row_lo, &p.row_up),
     };
+    let mut lp = lp;
     let pool_tid = pool.as_ref().map_or(0, |p| p.next_tid.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
     // racing ramp-up の競争中に始めた従か (主は start_workers で決める)
     let racing0 = pool.as_ref().is_some_and(|pl| pl.racing.load(std::sync::atomic::Ordering::Relaxed));
@@ -9455,6 +9461,9 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
     } else {
         (None, None, obj_step)
     };
+    // 試作 `ENOMOTO_T_DUAL_TOL_NOISE` で LP の目的値から gap を引くとき、刈りの刻みの格子の点に切り上げる ([`TwoStageLp::objective`])。
+    // gap が 0 なら (既定) 値は変わらない
+    lp.set_objective_grid(obj_step);
     // 診断用 `ENOMOTO_MIP_GAP4_RSS`: 生きている `Solver` を (外側・サブ MIP に分けて) 数える
     let gap4_sub = gap4_rss_secs().map(|_| params.submip);
     if let Some(b) = gap4_sub {
@@ -23297,6 +23306,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             xp("m_sync");
             // ノードの LP を解く (強分岐で境界が締まったら解き直す)。
             let mut node_obj;
+            // 切り上げ前の安全な下界 (下の `node_obj = ...` で一緒に決める。被約費用の固定などの証明用)
+            let mut node_obj_lb = f64::INFINITY;
             let mut resolves = 0;
             // 試作 `ENOMOTO_MIP_NODE_ROWSCOPE`: このノードで LP に加えたカットは、この番号以降
             let rs_id0 = self.next_cut_id;
@@ -24009,7 +24020,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 xp("m_lpstat");
                 self.node_lp_opt = true;
-                node_obj = self.lp.objective() + self.p.offset;
+                // 試作 `ENOMOTO_T_DUAL_TOL_NOISE` の gap があるとき: 節点の下界は格子に切り上げた値 ([`TwoStageLp::objective_node`])、
+                // 被約費用の固定などの証明には切り上げ前の安全な下界 `node_obj_lb` (どちらも gap が 0 なら c·x で同じ)
+                node_obj = self.lp.objective_node() + self.p.offset;
+                node_obj_lb = self.lp.objective() + self.p.offset;
                 // 試作 `ENOMOTO_T_DUAL_RANGE_CHECK=4` (案 a、nodesep 5.21): 仕上げで反転しなかった列の利得の合計を下界から引く (刈りにだけ使う)
                 if crate::simplex::slope_intercept_dual::range_slack_mode() && !self.params.submip {
                     let sl = crate::simplex::slope_intercept_dual::take_range_slack();
@@ -24019,6 +24033,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             crate::simplex::slope_intercept_dual::rangechk_note_unpruned();
                         }
                         node_obj -= sl;
+                        node_obj_lb -= sl;
                     }
                 }
                 if rs_tree {
@@ -24367,7 +24382,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 xp("m_frac");
                 // 被約費用による局所的な固定。LP 解が新しい境界から外れたら解き直す。
                 let deg_cnt0 = self.hy_deg_cnt;
-                let rc_fixed = self.has_cutoff_value() && self.local_redcost_fixing(node_obj);
+                let rc_fixed = self.has_cutoff_value() && self.local_redcost_fixing(node_obj_lb.min(node_obj));
                 self.hy_obj_used |= rc_fixed;
                 // 試作 `LCGGAP` の指標: 被約費用の固定の輪が回らなかったノード (打ち切り値がまだない) では、ここで数える
                 if self.hy_deg_cnt == deg_cnt0 && self.hy_metrics_on() {
@@ -24376,7 +24391,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 // 試作 `ENOMOTO_MIP_NODECNT`: 基底にあって境界に張り付いた整数列の被約費用による固定 ([`Self::degen_dual_fixing`])
                 let t_dd = std::time::Instant::now();
-                let dd_fixed = nodecnt_on() && !self.dom.infeasible && self.degen_dual_fixing(node_obj);
+                let dd_fixed = nodecnt_on() && !self.dom.infeasible && self.degen_dual_fixing(node_obj_lb.min(node_obj));
                 self.tc_e_secs += t_dd.elapsed().as_secs_f64();
                 if rc_fixed || dd_fixed {
                     if dn && !self.dbg_contains() {

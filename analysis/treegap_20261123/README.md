@@ -4,6 +4,7 @@
 材料は losses_20261123/README.md 6.4 節・presym_20261123/README.md 10 節・treegap_20261121/README.md (swath1・misc07 の前回の切り分け)。
 
 - 道具は treegap_20261121 の `tg.py`・`show.py` の写しに HiGHS (`highs`、highspy、`objective_bound` に打ち切り値) を足したもの。
+  **注意 (2026-12-23 追記)**: highspy が 1.16.1 だったなら、HiGHS は単独の MIP で `objective_bound` を無限大に戻すので、「HiGHS 打ち切り値つき」の列には打ち切り値が効いていない (1.15.1 なら効く)。使った版の記録がなく、どちらかは分からない。
   当方の回で `ENOMOTO_MIP_LOG` を渡すと標準エラーを `logs/PROB_sSEED_TAG.ourslog` に残す (logs/ は .gitignore。SCIP の統計 `.stats` も同じ所)。
 - 条件: 1 スレッド・上限 600 秒・種 1。打ち切り値は最適値 + 1e-6·max(1, |最適値|) を全ソルバーに渡す (解探しと証明を分ける)。
 - ビルド: 1〜6 節は 9845e3366 の editable (.so 11/23 13:16)。7 節 (試作) は 0be8cba12 の editable (.so 11/24 00:22)、基準も同じビルドで回し直した (`cut_b2`)。
