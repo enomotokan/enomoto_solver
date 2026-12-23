@@ -51,7 +51,9 @@ ENV = {"def": {}, "np": {"ENOMOTO_MIP_PRELCG": "AQJUK"}, "npvb": {"ENOMOTO_MIP_P
        "old": {"ENOMOTO_MIP_PRBSIMPLE": "fcn", "ENOMOTO_MIP_IBYLD": "0"}, "def5": {"ENOMOTO_T_DUAL_RANGE_CHECK": "5"},
        "old5": {"ENOMOTO_MIP_PRBSIMPLE": "fcn", "ENOMOTO_MIP_IBYLD": "0", "ENOMOTO_T_DUAL_RANGE_CHECK": "5"},
        # 診断 (roll3000): subfcn = サブ MIP の前処理だけ PRBSIMPLE=fcn、submemo = サブ MIP の前処理は列挙の記憶を別に持つ
-       "subfcn": {"ENOMOTO_MIP_PRBSIMPLE_SUB": "fcn"}, "submemo": {"ENOMOTO_MIP_SUBMEMO": "sep"}, "fnqr": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_IBYLD": "qr"}, "pivb": {"ENOMOTO_MIP_PRBIMPL": "1", "ENOMOTO_MIP_VB_IMPL": "1"}}
+       "subfcn": {"ENOMOTO_MIP_PRBSIMPLE_SUB": "fcn"}, "submemo": {"ENOMOTO_MIP_SUBMEMO": "sep"},
+       # 分枝の値の天井の候補 4 (SWEEP-BRANCH から引き取り、HEAD5 の依頼 2026-12-23): 衝突の重みの立ち上がりの真ん中 CW_RAMP_MID 0.69 の半分・2 倍
+       "cwh": {"ENOMOTO_T_MIP_CW_RAMP_MID": "0.345"}, "cwd": {"ENOMOTO_T_MIP_CW_RAMP_MID": "1.38"}, "fnqr": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_IBYLD": "qr"}, "pivb": {"ENOMOTO_MIP_PRBIMPL": "1", "ENOMOTO_MIP_VB_IMPL": "1"}}
 
 
 def parse(err):
