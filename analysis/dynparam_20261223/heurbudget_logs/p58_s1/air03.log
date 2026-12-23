@@ -1,0 +1,27 @@
+commit 186a52bf4d997c1b63d3e79352f18718dcf79848
+MIP-INC 0.4013 4.558260000000000e5
+MIP-INC 0.4274 4.529540000000000e5
+MIP-INC 3.6704 3.708480000000000e5
+CUTMIX clique edges total 41270841 rows 40615572 implonly 655269 implpairs 655270 bin 8342
+MIP: clique extension: 47 rows extended, 12805 nonzeros added, 0 columns fixed, 0 duplicate and 27 dominated rows removed (41270841 edges, 1.35s) (net -9079 nonzeros against the cap 64527)
+MIP: new incumbent 3.7084800000e5 at node 0 (0.05s) [tree]
+MIP: SHRINK presolve end: restart 0, t 0.284s, incumbent 3.7084800000e5, fixed integer columns 2416, free columns 8341 of 10757, root reduced-cost fixings 0
+MIP: SHRINK root LP end: restart 0, t 0.533s, incumbent 3.7084800000e5, fixed integer columns 2416, free columns 8341 of 10757, root reduced-cost fixings 0
+MIP: LMBOOST: not used (Local-MIP improvements 0, last at 0.00s, incumbent only from the FJ thread false, gap 0.083, 0.53s)
+MIP: ROOTLCG: after the root heuristics: closed false (0.00s in this call, 0.53s)
+MIP: OBJCLQ OBJPROP_REDO g: cutoff 3.7084637231e5, 26 cliques (6097 costed columns), fixed 0 to 0 and 0 to 1, 0 covering rows
+MIP-INC 6.4457 3.401600000000000e5
+MIP: OBJCLQ OBJPROP_REDO g: cutoff 3.4015834163e5, 26 cliques (6097 costed columns), fixed 0 to 0 and 0 to 1, 0 covering rows
+MIP: new incumbent 3.4016000000e5 at node 0 (0.58s) [tree]
+MIP: the root LP bound after cuts and heuristics 3.4016000000e5 closed the gap to the prune limit 3.4015834163e5 (incumbent Some(340160.0), 0.58s)
+MIP:     0.58s nodes        0 open       0 lb inf ub 3.40160000e5 lp_iters 296 sb_iters 0 sb_lps 0 sb_secs 0.00 node_iters 0 (first 0, lps 0) heur_iters 0 dive_iters 0 lp_rows 81 node_cut_secs 0.00
+MIP: DFSBB4: d 0.0 (frac), L 10, root fractional 0, integers 10757, mean depth of dive bottoms 0.0 (0 dives)
+MIP: PAR4ROLE: helpers a 0 b 0, helper solutions 0, accepted as incumbent 0, s heuristics while waiting 0 found 0
+MIP: leaves with all integer columns fixed and no LP result (all threads, cumulative): 0; closed by a fresh LP: infeasible 0 at the prune limit 0 new incumbent 0; left unresolved 0
+MIP: PRECHAIN L summary: incumbents to the LCG 0 (first at -), LCG under the cutoff: 80 conflicts, 0 learned (0 units), LCG solutions to Local-MIP 0, cutoff-based LCG bounds to FJ 0, LP probing with a cutoff 0 (children cut by the cutoff 0, reduced-cost fixings 0)
+MIP: SUBFIX summary: dives 0 sub-MIPs 0 accepted 0 root-infeasible retries 0 below 0.1 0; success 0 (mean rate NaN), infeasible 0 (mean rate NaN)
+MIP: FP_STATS calls 0 found 0 passes 0 conflicts 0 caps 0 fixed_not_found 0 | ends integral_lp 0 rounding 0 cycle 0 budget 0 lp_stop 0 passes100 0 | conflict_pos_permille_avg 0
+MIP: solve returned Optimal after 6.46s (time limit 120.00s; 6.47s from the entry of solve_mip)
+MIP: POLISH_STRICT=2: incumbent polishes 0 (replaced 0), 0.000s; polished on acceptance (POLISH_NEED) 0
+MIP: ORIGCHK: checked 2 incumbents in the original problem, 0 violated it beyond rounding, 0 polished there (value replaced), 0 rejected, 0 not mappable, 0.002s; integral node LPs branched instead of closed 0
+{"status": "optimal", "objective": 340160.0, "bound": 340160.0, "nodes": 0, "time": 6.467040631992859, "root_bound": 340160.0, "root_lp_value": 340160.0, "root_lp_time": 0.05857253, "first_solution_time": 0.401333366, "first_solution_objective": 455826.0, "warn": []}
