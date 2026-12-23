@@ -17,7 +17,9 @@ ARMS = {
     "dbl": {"ENOMOTO_MIP_S4_RINSRATE": "1.0", "ENOMOTO_T_MIP_RRC_MIN_RATE": "0.6", "ENOMOTO_T_MIP_LPFACE_RATE": "0.6"},
     "sg": {"ENOMOTO_MIP_SUBGATE": "1"},
 }
-JOBS = [(a, th, s) for th in (1, 4) for s in (1, 2) for a in ARMS]
+# SG_SEEDS=1 で種 1 だけ (HEAD5 の依頼 2026-12-23: 種 1 を 1T・4T とも終えてから、門の半分・2 倍で差がなければ種 2 は回さない)
+SEEDS = [int(x) for x in os.environ.get("SG_SEEDS", "1,2").split(",")]
+JOBS = [(a, th, s) for th in (1, 4) for s in SEEDS for a in ARMS]
 LOGS = D / os.environ.get("SG_LOGS", "logs"); LOGS.mkdir(parents=True, exist_ok=True)
 done = {(r["problem"], r["arm"], r["threads"], r["seed"]) for r in map(json.loads, open(OUT))} if OUT.exists() else set()
 SRC = subprocess.run(["git", "-C", str(WT), "rev-parse", "--short=9", "HEAD"], capture_output=True, text=True).stdout.strip()
