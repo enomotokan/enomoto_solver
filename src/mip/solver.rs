@@ -23258,6 +23258,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let mut pcg_pending: Option<f64> = None;
             // 試作 `ENOMOTO_MIP_ROWKEEP`: プールのラウンドの前の目的値・手間・最初の行の番号 (戻した 1 本あたりの損 c̄ を測る)
             let mut rk_pending: Option<(f64, f64, u64)> = None;
+            // 診断 [`super::poolcount`]: このノードでプールから戻したラウンドの数
+            let mut pool_rounds = 0usize;
             // `NODEROWS_ADAPT` の `r`: 選び直しのラウンドの前の目的値 (解き直しで伸びたかを数える)
             let mut nra_pending: Option<f64> = None;
             // `NODEROWS_ADAPT` の `t`: 選び直しのラウンドの前の目的値と手間 (ticks)、ノードの処理の始めの手間 ([`Self::nra_t_ratio`])
@@ -23862,6 +23864,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                 self.rk_tree_obs((lim - node.lower_bound).max(0.0), crate::ticks::total() - nra_t_tk0);
                             }
                         }
+                        if super::dyncount::on() && !self.params.submip {
+                            super::poolcount::pruned(crate::ticks::total());
+                        }
                         // 試作 `ENOMOTO_MIP_ROWKEEP`: プールのラウンドの後に LP で切れた: 伸びは打ち切り値まで
                         if let Some((o0, tk0, id0)) = rk_pending.take() {
                             let lim = self.prune_limit();
@@ -23968,6 +23973,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if resolves == 0 && node.lower_bound.is_finite() && node_obj.is_finite() {
                     self.tr_g_obs((node_obj - node.lower_bound).max(0.0), crate::ticks::total() - nra_t_tk0);
                     self.rk_tree_obs((node_obj - node.lower_bound).max(0.0), crate::ticks::total() - nra_t_tk0);
+                }
+                if super::dyncount::on() && !self.params.submip && super::poolcount::pending() {
+                    let x = self.lp.col_values();
+                    let (m0, mr) = (self.p.m, self.lp.num_rows());
+                    let tight: Vec<(u64, bool)> = {
+                        let b = self.lp.basis_ref();
+                        (0..self.cut_ids.len().min(mr.saturating_sub(m0))).map(|k| (self.cut_ids[k], b.row[m0 + k] != VarStatus::Basic)).collect()
+                    };
+                    let next = self.pool_violated(&x).len();
+                    super::poolcount::observe(&x, node_obj, self.prune_limit(), crate::ticks::total(), &tight, next);
                 }
                 // 試作 `ENOMOTO_MIP_ROWKEEP`: プールのラウンドの解き直しの伸びと手間
                 if let Some((o0, tk0, id0)) = rk_pending.take() {
@@ -25093,6 +25108,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                     if added && pool_gain_on() && !nra_pool && !poolsel_on() && !self.params.submip {
                         pcg_pending = Some(obj_pre);
+                    }
+                    if added && super::dyncount::on() && !poolsel_on() && !nra_pool && max_cuts != usize::MAX && !self.params.submip {
+                        super::poolcount::begin(pool_rounds, obj_pre, tk_pre, id_pre);
+                        pool_rounds += 1;
                     }
                     if added && rowkeep::on() && !self.params.submip {
                         rk_pending = Some((obj_pre, tk_pre, id_pre));
@@ -47905,6 +47924,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if super::cutconf::mode().is_some() {
                 let c = super::cutconf::stats();
                 eprintln!("MIP: cutconf (ENOMOTO_MIP_CUTCONF): calls {}, no start {}, steps plain {} reduced {} (by remembered external rows {}), stop fail {} (general integer {}, continuous {}) decision {} uip {} budget {}, no step {}, dropped {}, out {} (non-binary {}, mean length {:.1}), used: pruned {} tightened {}, {:.2}s", c[0], c[1], c[2], c[3], c[13], c[4], c[14], c[15], c[5], c[6], c[7], c[11], c[10], c[8], c[12], c[9] as f64 / c[8].max(1) as f64, c[16], c[17], super::cutconf::total_secs());
+            }
+            if super::dyncount::on() && !self.params.submip {
+                super::poolcount::report(self.nodes as u64);
             }
             if super::conflict_pool::agediag() && !self.params.submip {
                 for l in super::conflict_pool::agediag_report() {
