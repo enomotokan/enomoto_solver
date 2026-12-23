@@ -1122,6 +1122,8 @@ pub(crate) fn rangechk_summary() {
         "RANGECHK: dual simplex iterations {} (polish calls {}, polish iterations {}); range-check flips: polish calls with flips {}, columns flipped {}, polish iterations after a flip {}, of those calls ended by a limit {}",
         v[0], v[1], v[2], v[3], v[4], v[5], v[6]
     );
+    let z: Vec<u64> = RANGECHK_SLACK.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
+    eprintln!("RANGECHK slack: node LPs with a subtracted bound {}, nodes not pruned because of the subtraction {}, max subtracted over TOL*max(1,|obj|) {:.3e}", z[0], z[1], f64::from_bits(z[2]));
     let w: Vec<u64> = RANGECHK_MISSED.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
     eprintln!(
         "RANGECHK missed: checks {}, with a missed gain > 0 {}, sum over TOL*max(1,|obj|) > 1 {}, max ratio {:.3e}",
@@ -1149,7 +1151,21 @@ pub(crate) fn take_range_slack() -> f64 {
 
 /// `ENOMOTO_T_DUAL_RANGE_CHECK=4` か
 pub(crate) fn range_slack_mode() -> bool {
-    tunable!("ENOMOTO_T_DUAL_RANGE_CHECK", 1usize, usize) == 4
+    matches!(tunable!("ENOMOTO_T_DUAL_RANGE_CHECK", 1usize, usize), 4 | 5)
+}
+
+/// 診断 (`RANGECHK slack` の行、`=5`): [引いた LP の数, 引いたせいで刈れなくなったノードの数 (引く前なら刈りの値以上), 目安に対する倍率の最大 (f64 のビット)]
+pub(crate) static RANGECHK_SLACK: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+
+fn rangechk_note_slack(ratio: f64) {
+    use std::sync::atomic::Ordering::Relaxed;
+    RANGECHK_SLACK[0].fetch_add(1, Relaxed);
+    RANGECHK_SLACK[2].fetch_max(ratio.max(0.0).to_bits(), Relaxed);
+}
+
+/// `=4`・`=5`: 引いたせいでノードが刈れなくなった (分枝限定法が呼ぶ)
+pub(crate) fn rangechk_note_unpruned() {
+    RANGECHK_SLACK[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// 打ち切り条件を設定する (`None` で解除)。打ち切りの理由を消す。
@@ -9097,6 +9113,11 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
     // 解として使う LP) では今の形 (`=1`、絶対の `TOL` で反転) のまま
     let range_slack_only = range_check_mode == 4 && RANGE_SLACK_ACTIVE.with(|c| c.get());
     let range_rel = range_rel && !(range_check_mode == 4 && !range_slack_only);
+    // `=5` (試作、nodesep 5.21、HEAD5): `=4` を「その LP で `=1` なら反転していた場合だけ」に絞る。ノードの LP では、`=1` が反転する列
+    // (利得 > `TOL`) を反転せずに、その利得の合計だけを下界から引く。反転の要らない LP では `=1` とまったく同じ (引かない・反転しない)。
+    // ほかの LP は `=1` のまま
+    let range_slack_flips = range_check_mode == 5 && RANGE_SLACK_ACTIVE.with(|c| c.get());
+    let range_rel = range_rel && range_check_mode != 5;
     let mut range_rounds = 0usize;
     rcd_add(1, 1);
 
@@ -9363,7 +9384,14 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
                     let sl: f64 = (0..n_total).map(|j| range_gain(j)).sum();
                     RANGE_SLACK.with(|c| c.set(c.get() + sl));
                 }
-                let range_flips: Vec<usize> = if range_slack_only {
+                if range_slack_flips {
+                    let sl: f64 = (0..n_total).map(|j| range_gain(j)).filter(|&g| g > gain_tol).sum();
+                    if sl > 0.0 {
+                        RANGE_SLACK.with(|c| c.set(c.get() + sl));
+                        rangechk_note_slack(sl / (TOL * obj_abs.max(1.0)));
+                    }
+                }
+                let range_flips: Vec<usize> = if range_slack_only || range_slack_flips {
                     Vec::new()
                 } else if range_sum {
                     // 利得の大きい順 (同じなら列の番号の順) に、残りの合計が目安以下になるまで
@@ -9518,7 +9546,57 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
             // `ENOMOTO_HANDOFF_INCREMENTAL` (S4、既定オン、`0` で無効): `run_phase` の代わりに
             // `x_B`/`d` 増分維持版の主単体ループを使う(経路は変わりうる)。
             // 主単体法のピボットでも DSE 重みを更新する (以前は主ループの出口の重みをそのまま引き継いでいた)
-            let status = if tunable!("ENOMOTO_HANDOFF_INCREMENTAL", 1u8, u8) != 0 {
+            // 試作 `ENOMOTO_T_PRIMAL_BOUND_PERTURB=<倍率>` (既定 0 で切、analysis/shiftreg_20261223): 引き継ぎの主単体法を、上下限を HiGHS
+            // (`HEkk::initialiseBound`) と同じ式で外へ広げた写しの上で回す ([`super::bound_perturbed_copy`])。写しの中だけに閉じ、戻った後は
+            // 下の今までの手順 (非基底を真の境界に置き直して `x_B` を作り直し、主実行不能なら真の費用の双対ループで直す) がそのまま摂動を外す。
+            // 最適性の判定は真の境界・真の費用のまま。ほぼ最適 (双対実行不能が 1000 列未満で最大 1e-3 未満) なら掛けない (HiGHS と同じ)。
+            // 写しで最適以外 (非有界など) が出たら、摂動なしで同じ引き継ぎをやり直す
+            let bp_mult = tunable!("ENOMOTO_T_PRIMAL_BOUND_PERTURB", 0.0f64, f64);
+            let bp_on = bp_mult > 0.0 && tunable!("ENOMOTO_HANDOFF_INCREMENTAL", 1u8, u8) != 0 && {
+                let (mut nb, mut mx) = (0usize, 0.0f64);
+                for j in 0..n_total {
+                    if is_dual_bad(j) {
+                        nb += 1;
+                        mx = mx.max(true_d[j].abs());
+                    }
+                }
+                !(nb < 1000 && mx < 1e-3)
+            };
+            let mut bp_status: Option<Status> = None;
+            if bp_on {
+                let sp = super::bound_perturbed_copy(std, &t.nb_status, bp_mult);
+                let mut tp = super::Tableau { std: &sp, basis: t.basis.clone(), basis_pos: t.basis_pos.clone(), nb_status: t.nb_status.clone(), x: t.x.clone() };
+                for j in 0..n_total {
+                    match tp.nb_status[j] {
+                        Some(NbStatus::Lower) => tp.x[j] = sp.lb[j],
+                        Some(NbStatus::Upper) => tp.x[j] = sp.ub[j],
+                        _ => {}
+                    }
+                }
+                let mut lu_p = lu.clone();
+                let r = super::run_phase2_incremental(&sp, &mut tp, &mut lu_p, &mut stall, dse.as_deref_mut());
+                bp_count(r == Some(Status::Optimal));
+                if env_str!("ENOMOTO_DEBUG_EXT_ITERS").is_some() {
+                    eprintln!("DEBUG_EXT: bound-perturbed primal handoff: {r:?} ({:.3}s)", handoff_t0.elapsed().as_secs_f64());
+                }
+                match r {
+                    Some(Status::Optimal) => {
+                        t.basis = tp.basis;
+                        t.basis_pos = tp.basis_pos;
+                        t.nb_status = tp.nb_status;
+                        t.x = tp.x;
+                        lu = lu_p;
+                        bp_status = Some(Status::Optimal);
+                    }
+                    // 時間・反復の上限などの打ち切りは摂動なしと同じく伝播する
+                    None => return None,
+                    // 非有界などは摂動なしでやり直す (写しの点を返さない)
+                    Some(_) => stall = super::PrimalStallState::new(),
+                }
+            }
+            let status = if let Some(st) = bp_status {
+                Some(st)
+            } else if tunable!("ENOMOTO_HANDOFF_INCREMENTAL", 1u8, u8) != 0 {
                 super::run_phase2_incremental(std, &mut t, &mut lu, &mut stall, dse.as_deref_mut())
             } else {
                 let mut expand = super::ExpandState::new();
@@ -9528,6 +9606,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
             if profile_phases_polish {
                 eprintln!("PROF_HANDOFF run_phase={:.3}ms ok={}", handoff_t0.elapsed().as_secs_f64() * 1e3, status.is_some());
             }
+            handoff_count(handoff_t0.elapsed().as_secs_f64(), super::prof_phases::RUN_PHASE_ITERS.load(std::sync::atomic::Ordering::Relaxed).wrapping_sub(handoff_iters0) as u64);
             let status = status?;
             if env_str!("ENOMOTO_DEBUG_EXT_ITERS").is_some() {
                 let n_bad = (0..n_total).filter(|&j| is_dual_bad(j)).count();
@@ -10350,4 +10429,39 @@ mod tests {
         assert!((xb_row_mismatch(&rho, Some(&[0, 2]), &rhs, 5.7) - 0.1).abs() < 1e-12);
         assert!((xb_row_mismatch(&[0.0, 0.0, 0.0], None, &rhs, 0.5) - 0.5).abs() < 1e-12);
     }
+}
+
+
+/// 診断 (道筋は変えない): 双対単体法の仕上げから主単体法への引き継ぎの回数・時間 (マイクロ秒)・反復と、試作
+/// `ENOMOTO_T_PRIMAL_BOUND_PERTURB` の上下限の摂動を掛けた回数・写しで最適に終わった回数 (プロセス全体、全スレッドの和)。
+/// [`handoff_report`] で 1 行に出す (MIP の終わりのログ、analysis/shiftreg_20261223)
+static HANDOFF_STATS: [std::sync::atomic::AtomicU64; 5] = [const { std::sync::atomic::AtomicU64::new(0) }; 5];
+
+fn handoff_count(secs: f64, iters: u64) {
+    use std::sync::atomic::Ordering::Relaxed;
+    HANDOFF_STATS[0].fetch_add(1, Relaxed);
+    HANDOFF_STATS[1].fetch_add((secs * 1e6) as u64, Relaxed);
+    HANDOFF_STATS[2].fetch_add(iters, Relaxed);
+}
+
+fn bp_count(optimal: bool) {
+    use std::sync::atomic::Ordering::Relaxed;
+    HANDOFF_STATS[3].fetch_add(1, Relaxed);
+    if optimal {
+        HANDOFF_STATS[4].fetch_add(1, Relaxed);
+    }
+}
+
+/// [`HANDOFF_STATS`] の 1 行
+pub(crate) fn handoff_report() -> String {
+    use std::sync::atomic::Ordering::Relaxed;
+    let v: Vec<u64> = HANDOFF_STATS.iter().map(|a| a.load(Relaxed)).collect();
+    format!(
+        "HANDOFF: primal handoffs {} ({:.3}s, {} iters); bound-perturbed {} (optimal in the copy {})",
+        v[0],
+        v[1] as f64 * 1e-6,
+        v[2],
+        v[3],
+        v[4]
+    )
 }
