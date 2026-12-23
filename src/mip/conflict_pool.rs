@@ -1262,7 +1262,9 @@ impl LitConflictPool {
         if self.live_lits == 0 {
             return Ok(0);
         }
-        if deep_on() {
+        // 見張りの形の池 (LCG の探索役) は数えない (2026-12-23 に直した: 前は診断を入れると LCG の池まで列の索引の形で伝播し、道筋が変わっていた。
+        // analysis/dynparam_20261223/conflevels.md)
+        if deep_on() && !self.wmode {
             self.calls += 1;
             let t0 = std::time::Instant::now();
             let ex0 = self.stats[0][0] + self.stats[1][0];
