@@ -4,14 +4,14 @@
 ファイルは src/mip/pseudocost.rs・queue.rs・plunge.rs・rcstrong.rs・nodeprof.rs・replay.rs と、src/mip/solver.rs の該当部分。
 既定の道は `ENOMOTO_MIP_DFSBB=2` (HiGHS 型)・`ENOMOTO_MIP_GAP1=uw`・`ENOMOTO_MIP_DEGEN_BRANCH=l`・`ENOMOTO_MIP_CONFLICT_WEIGHT_RAMP=0.1`・
 `ENOMOTO_MIP_GAP1_FFADAPT=e`・`ENOMOTO_MIP_RCSTRONG=k`・`ENOMOTO_MIP_PARSB=1q` で見た。nodeprof.rs・replay.rs は診断 (`ENOMOTO_MIP_BRANCH_REPLAY` などの `env_str!`) だけで載せる値はない。
-plunge.rs (`PLUNGEDEEP`)・`NODESEL_BANDIT`・`DFSPQ`・`SB_ADAPT`・`SBDEGEN`・`SB_AGREE`・`ROOTSB`・`PLSB`・`HYNORM`・`CWM`・`TREE_RACING`・`POOL2_TAKE` は `env_str!` の試作で既定は切なので除いた (過去の動的化の記録として備考に引く)。
+plunge.rs (`PLUNGEDEEP`)・`NODESEL_BANDIT`・`DFSPQ`・`SB_ADAPT`・`SBDEGEN`・`SB_AGREE`・`ROOTSB`・`HYNORM`・`CWM`・`TREE_RACING`・`POOL2_TAKE` は `env_str!` の試作で既定は切なので除いた (過去の動的化の記録として備考に引く)。
 
 | 名前 | 場所 | 値 | 役割 | 出どころ | 種類 | 対象 | 備考 |
 |---|---|---|---|---|---|---|---|
 | `ENOMOTO_T_MIP_SB_QUOT` | src/mip/solver.rs:31399 | 0.125 | 強分枝の木の予算の傾き (強分枝以外のノード LP の反復の 0.125 倍) | N (analysis/relps_20261127/scip_compare.md 3 節: SCIP 10.0.2 は 0.5、当方は根の強分枝も予算に入る) | eff | ○ | 動的化の失敗の記録: `SBDEGEN` (予算を効き目のシグモイドで内分、1T 中立・4T 3% 遅く既定にせず、analysis/sbdegen_20261126 5 節)・`SB_ADAPT` (analysis/sbadapt_20261124 6 節、不採用) |
 | `select_branch_inner:25000` | src/mip/solver.rs:31400 | 25000 | 強分枝の木の予算の切片 (反復) | N (同上。SCIP は 100000、試作 `SB_BUDGET_HIGHS` は切) | eff | ○ | 上の傾きと同じ仕組み。h80x6320d の主スレッドは 100 ノードほどで予算に当たる (コメント) |
 | `select_branch_inner:base_thr` | src/mip/solver.rs:31456-31460 | 1.0〜5.0 | 信頼度の閾値 (観測の回数)。予算の残り prio で 1〜5 を内分 | S (relps の minreliable 1・maxreliable 5、scip_compare.md 1 節) | th | ○ | 既に予算の残りで動く。`ENOMOTO_T_MIP_MINREL` はここに効かない (scip_compare.md 6 節の注意) |
-| `ENOMOTO_T_MIP_SB_LOOKAHEAD` | src/mip/solver.rs:31481・31508 | 9 | 最良が更新されない候補がこの数 × (1 + 信頼できない割合) 続いたら強分枝をやめる | S (relps lookahead 9、scip_compare.md 4 節) | stall | ○ | 試作 `PLSB` (確率的な打ち切り、analysis/plsb_20261110.md) は切。根の `ROOTSB` の `l` も切 |
+| `ENOMOTO_T_MIP_SB_LOOKAHEAD` | src/mip/solver.rs:31481・31508 | 9 | 最良が更新されない候補がこの数 × (1 + 信頼できない割合) 続いたら強分枝をやめる | S (relps lookahead 9、scip_compare.md 4 節) | stall | ○ | 試作 `PLSB` (確率的な打ち切り、analysis/plsb_20261110.md) は切。根の `ROOTSB` の `l` も切。**訂正 (2026-12-23、Ewwj)**: 既定の打ち切りは PLSB (`ENOMOTO_MIP_PLSB` 未設定で `gxu`、0.1.7 から既定、src/mip/plsb.rs `plsb_cfg`) で、lookahead は PLSB が判定できない (暫定解なし・標本不足) ときの控えと、判定を始める 0.6 × lookahead に効く。lookahead 4.5 で 1T の 11 問中 5 問の道筋が変わる |
 | `select_branch_inner:0.5` (先読みの同点) | src/mip/solver.rs:32489 | 0.5 | 最良と同点の候補を先読みに 0.5 回と数える | S (relps:2133-2155) | w | ? | LOOKAHEAD と同じ仕組み |
 | `ENOMOTO_T_MIP_SB_MAXCAND` | src/mip/solver.rs:31482・31509 | 100 | 1 ノードで強分枝する候補の上限 | S (relps initcand 100) | eff | ○ | `PARSB` の投機もこの数の内まで |
 | `ENOMOTO_T_MIP_SB_ITERMULT` | src/mip/solver.rs:31477・31507 | 4 | 強分枝の子 LP の反復上限 = ノード LP の平均反復の 4 倍 | M (analysis/mip_opt_eval_20261011.md: 2 → 4 で 40 問 SGM −1.7%。SCIP は 2) | eff | ○ | 試作 `SBRESTART` (再スタート前は 1/4) は切 |
@@ -70,7 +70,7 @@ plunge.rs (`PLUNGEDEEP`)・`NODESEL_BANDIT`・`DFSPQ`・`SB_ADAPT`・`SBDEGEN`�
 
 - `ENOMOTO_T_MIP_SB_LOOKAHEAD` (9)・`ENOMOTO_T_MIP_SB_MAXCAND` (100): 成果は同じノードの中ですぐ出る (候補を何本目で最良が更新されたか、
   更新が強分枝の反復の何割の時点か)。「最良の更新の位置の分布 / 1 候補あたりの子 LP の反復」で、先読みの本数の限界効用を手間の時計で直接測れ、
-  帰属もそのノードの選びに閉じる。PLSB (確率的な打ち切り) の試作はあるが既定では使っておらず、失敗の記録はない。
+  帰属もそのノードの選びに閉じる。PLSB (確率的な打ち切り) は 0.1.7 から既定 (`gxu`) で、lookahead を置き換えている (2026-12-23 に訂正、Ewwj。初めは「既定では使っておらず」と誤って書いた)。
 - `ENOMOTO_T_MIP_SB_ITERMULT` (4) と上限 10〜500: 上限で止まった子の割合と、止まった子が選びを変えたか (止まらずに解けば順位が変わったか) を
   反復で割って測れる。成果が遅れず、1T で決定的に数えられる。M 問題 (dano3_5 など) で子の LP を解き切ると下界が大きく上がる記録 (analysis/disj_20261119.md 9 節) があり、
   良い値が問題ごとに違いそう。

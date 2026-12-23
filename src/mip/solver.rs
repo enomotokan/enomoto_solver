@@ -15973,6 +15973,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if super::separation::rowsrc_on() && !self.params.submip && self.pool_tid == 0 {
             super::separation::rowsrc_print(self.start.elapsed().as_secs_f64(), self.nodes, self.lp.num_rows(), self.params.restarts);
         }
+        // 診断 `ENOMOTO_MIP_DIAG_ROOTCUTS` ([`super::rootcutdiag`]): いま LP にある根のカットの数を数えて 1 行
+        if super::rootcutdiag::on() && !self.params.submip && self.pool_tid == 0 {
+            let m0 = self.p.m;
+            let in_lp = (m0..self.lp.num_rows()).filter(|&i| { let (lo, up) = self.lp.row_bounds(i); super::rootcutdiag::is_root(super::rootcutdiag::fp(&self.lp.row(i), lo, up)) }).count();
+            super::rootcutdiag::print(self.start.elapsed().as_secs_f64(), self.nodes, self.lp.num_rows(), in_lp);
+        }
         eprintln!(
             "MIP: {:8.2}s nodes {:8} open {:7} lb {:.8e} ub {:.8e} lp_iters {} sb_iters {} sb_lps {} sb_secs {:.2} node_iters {} (first {}, lps {}) heur_iters {} dive_iters {} lp_rows {} node_cut_secs {:.2}{}",
             self.start.elapsed().as_secs_f64(),
@@ -23011,6 +23017,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.sync_cut_age();
                 self.ts2_id0 = self.next_cut_id;
                 self.tr_pool_root = self.cut_pool.len();
+                // 診断 `ENOMOTO_MIP_DIAG_ROOTCUTS` ([`super::rootcutdiag`]): いま LP にあるカットの行を根のカットとして覚える
+                if super::rootcutdiag::on() && !self.params.submip && self.pool_tid == 0 {
+                    let m0 = self.p.m;
+                    let fps: Vec<u64> = (m0..self.lp.num_rows()).map(|i| { let (lo, up) = self.lp.row_bounds(i); super::rootcutdiag::fp(&self.lp.row(i), lo, up) }).collect();
+                    let pfps: Vec<u64> = self.cut_pool.iter().map(|(c, r, _)| super::separation::cut_fingerprint(c, *r)).collect();
+                    super::rootcutdiag::start(fps, pfps, self.params.restarts);
+                }
             }
             let mut ts_first = f64::NEG_INFINITY;
             let mut ts_last = f64::NEG_INFINITY;
