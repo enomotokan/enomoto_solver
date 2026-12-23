@@ -81,7 +81,7 @@ pub fn diag(p: &MipProblem, label: &str) -> Vec<Vec<usize>> {
         BEFORE.with(|b| *b.borrow_mut() = Some(rep));
     } else if let Some(br) = BEFORE.with(|b| b.borrow_mut().take()).filter(|br| br.len() == n) {
         let free = |j: usize| p.col_lo[j] < p.col_up[j];
-        let mut nfree = std::collections::HashMap::new();
+        let mut nfree = crate::fixhash::HashMap::default();
         for j in 0..n {
             if br[j] != usize::MAX && free(j) {
                 *nfree.entry(br[j]).or_insert(0usize) += 1;

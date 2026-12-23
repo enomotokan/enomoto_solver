@@ -49,19 +49,19 @@ pub(crate) struct TcPromo {
     node_cnt: u32,
     last_node: u64,
     /// `2`: カットの番号 → プールの鍵 (プールにない行は `None`)
-    id_key: std::collections::HashMap<u64, Option<u64>>,
+    id_key: crate::fixhash::HashMap<u64, Option<u64>>,
     /// `2`: プールの鍵 → (初めて LP で見たときの `node_cnt`, 効いていたノードの数, 最後に見たノード, 最後に見たときに効いていたか)
-    kobs: std::collections::HashMap<u64, (u32, u32, u64, bool)>,
+    kobs: crate::fixhash::HashMap<u64, (u32, u32, u64, bool)>,
     /// `2`: 確かめを済ませたプールの鍵
-    done_keys: std::collections::HashSet<u64>,
+    done_keys: crate::fixhash::HashSet<u64>,
     /// カットの番号 → (見たノードの数, 効いていたノードの数, 最後に見たノード, 最後に見たときに効いていたか)
-    obs: std::collections::HashMap<u64, (u32, u32, u64, bool)>,
+    obs: crate::fixhash::HashMap<u64, (u32, u32, u64, bool)>,
     /// 確かめを済ませた (格上げした・通らなかった) カットの番号
-    done: std::collections::HashSet<u64>,
+    done: crate::fixhash::HashSet<u64>,
     /// 格上げしたカットの番号 → 印 (プールのカットの `pool_u`)
-    pub(super) u: std::collections::HashMap<u64, f64>,
+    pub(super) u: crate::fixhash::HashMap<u64, f64>,
     /// プールの鍵を並べ替えた係数で作り直した表 (LP の行の並びがプールと違うとき用) と、作ったときのプールの (本数, 非零)
-    sorted_keys: Option<(std::collections::HashMap<u64, usize>, (usize, usize))>,
+    sorted_keys: Option<(crate::fixhash::HashMap<u64, usize>, (usize, usize))>,
     /// [候補, 格上げ, プールにない, 印が刈りの上限より小さい, 解のプールの解を破る, 係数の比, 秒, 鍵を作り直した回数]
     pub(super) stats: [f64; 8],
 }
@@ -123,7 +123,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // LP にない行の数えは捨てる (番号は振り直さないので、外れた行はもう戻らない)
         if self.tcp.obs.len() > 4 * mr + 1000 {
-            let live: std::collections::HashSet<u64> = self.cut_ids.iter().copied().collect();
+            let live: crate::fixhash::HashSet<u64> = self.cut_ids.iter().copied().collect();
             self.tcp.obs.retain(|id, _| live.contains(id));
         }
         for k in cand {
@@ -202,7 +202,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 片づけ: LP にない番号の鍵、プールにない鍵の数えは捨てる
         if self.tcp.id_key.len() > 4 * mr + 1000 {
-            let live: std::collections::HashSet<u64> = self.cut_ids.iter().copied().collect();
+            let live: crate::fixhash::HashSet<u64> = self.cut_ids.iter().copied().collect();
             self.tcp.id_key.retain(|id, _| live.contains(id));
         }
         if self.tcp.kobs.len() > 2 * self.cut_pool.len() + 1000 {
@@ -253,7 +253,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if k.is_none() {
                 let sig = (self.cut_pool.len(), self.cut_pool_nnz);
                 if self.tcp.sorted_keys.as_ref().is_none_or(|(_, s)| *s != sig) {
-                    let mut m = std::collections::HashMap::with_capacity(self.cut_pool.len());
+                    let mut m = crate::fixhash::HashMap::with_capacity_and_hasher(self.cut_pool.len(), Default::default());
                     for q in 0..self.cut_pool.len() {
                         let mut c = self.cut_pool[q].0.to_vec();
                         c.sort_by_key(|&(j, _)| j);

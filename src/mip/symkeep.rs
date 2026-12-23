@@ -232,7 +232,7 @@ pub(crate) fn stage(what: &str, p: &MipProblem) {
     let n = p.n;
     let rows_ok = super::symmetry::verify_generators(p, &g0);
     let key = |g: &Vec<usize>| g.iter().take(64).copied().collect::<Vec<usize>>();
-    let rows_ok_keys: std::collections::HashSet<Vec<usize>> = rows_ok.iter().map(key).collect();
+    let rows_ok_keys: crate::fixhash::HashSet<Vec<usize>> = rows_ok.iter().map(key).collect();
     let bnd = |g: &Vec<usize>| (0..n).all(|j| p.col_lo[g[j]] == p.col_lo[j] && p.col_up[g[j]] == p.col_up[j] && p.is_int[g[j]] == p.is_int[j]);
     let (mut ok, mut only_bounds, mut only_rows, mut both) = (0usize, 0usize, 0usize, 0usize);
     let mut valid: Vec<Vec<usize>> = Vec::new();
