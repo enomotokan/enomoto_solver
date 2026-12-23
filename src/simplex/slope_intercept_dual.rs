@@ -1123,7 +1123,10 @@ pub(crate) fn rangechk_summary() {
         v[0], v[1], v[2], v[3], v[4], v[5], v[6]
     );
     let z: Vec<u64> = RANGECHK_SLACK.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
-    eprintln!("RANGECHK slack: node LPs with a subtracted bound {}, nodes not pruned because of the subtraction {}, max subtracted over TOL*max(1,|obj|) {:.3e}", z[0], z[1], f64::from_bits(z[2]));
+    eprintln!(
+        "RANGECHK slack: node LPs with a subtracted bound {}, nodes not pruned because of the subtraction {}, max subtracted over TOL*max(1,|obj|) {:.3e}, =6 reverted after a flip {}",
+        z[0], z[1], f64::from_bits(z[2]), RANGECHK_SLACK6.load(std::sync::atomic::Ordering::Relaxed)
+    );
     let w: Vec<u64> = RANGECHK_MISSED.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
     eprintln!(
         "RANGECHK missed: checks {}, with a missed gain > 0 {}, sum over TOL*max(1,|obj|) > 1 {}, max ratio {:.3e}",
@@ -1137,6 +1140,8 @@ thread_local! {
     static RANGE_SLACK: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
     /// `=4` で下界から引く形を使う間 (分枝限定法のノードの LP)
     static RANGE_SLACK_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// `=6`: この双対単体法の求解を始めた時の手間の時計 ([`crate::ticks::total`])。仕上げで反転するまでの手間を測るのに使う
+    static DUAL_T0: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
 }
 
 /// `=4`: ノードの LP の間だけ立てる
@@ -1151,11 +1156,13 @@ pub(crate) fn take_range_slack() -> f64 {
 
 /// `ENOMOTO_T_DUAL_RANGE_CHECK=4` か
 pub(crate) fn range_slack_mode() -> bool {
-    matches!(tunable!("ENOMOTO_T_DUAL_RANGE_CHECK", 1usize, usize), 4 | 5)
+    matches!(tunable!("ENOMOTO_T_DUAL_RANGE_CHECK", 1usize, usize), 4 | 5 | 6)
 }
 
 /// 診断 (`RANGECHK slack` の行、`=5`): [引いた LP の数, 引いたせいで刈れなくなったノードの数 (引く前なら刈りの値以上), 目安に対する倍率の最大 (f64 のビット)]
 pub(crate) static RANGECHK_SLACK: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+/// 診断 (`=6`): 反転の後の仕上げが枠を越えて、反転の前に戻した回数
+pub(crate) static RANGECHK_SLACK6: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn rangechk_note_slack(ratio: f64) {
     use std::sync::atomic::Ordering::Relaxed;
@@ -4907,6 +4914,10 @@ pub(crate) fn set_price_key(key: Option<u64>) {
 
 /// [`solve_slope_intercept_dual_with`] の本体。`BIG` は新しい疎経路 (stormG2 報告 §4 の策) を使うか。
 fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate::types::LpOptions, safe_pivot: bool) -> Option<SimplexResult> {
+    // `ENOMOTO_T_DUAL_RANGE_CHECK=6` ([`polish_with_true_bounds`]): 反転するまでの手間を測る起点
+    if tunable!("ENOMOTO_T_DUAL_RANGE_CHECK", 1usize, usize) == 6 {
+        DUAL_T0.with(|c| c.set(crate::ticks::total()));
+    }
     // 試し分解がピボットを特異として却下したら、この求解の残りは安全モードにする(下の
     // `pivot_makes_singular` 参照)。
     let mut safe_pivot = safe_pivot;
@@ -9118,6 +9129,13 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
     // ほかの LP は `=1` のまま
     let range_slack_flips = range_check_mode == 5 && RANGE_SLACK_ACTIVE.with(|c| c.get());
     let range_rel = range_rel && range_check_mode != 5;
+    // `=6` (試作、nodesep 5.21、HEAD5): `=1` のとおり反転して仕上げ、反転の後の仕上げの手間 (手間の時計) が、この求解で反転するまでに
+    // 使った手間を越えたら (係数 1 の損益分岐)、反転の前の基底・境界の側に戻し、反転した列の利得の合計を下界から引く (`=5` の形) で終える。
+    // 分枝限定法のノードの LP だけ (ほかの LP は `=1` のまま)。反転の前の基底・非基底の側・基底の値を写して持つ (行と列の数に比例)
+    let range_try6 = range_check_mode == 6 && RANGE_SLACK_ACTIVE.with(|c| c.get());
+    let range_rel = range_rel && range_check_mode != 6;
+    // `=6`: 反転の前の (基底, 基底の位置, 非基底の側, 反転した列の利得の合計, 反転した時の手間, 戻すまでの手間の枠)
+    let mut range6_snap: Option<(Vec<usize>, Vec<Option<usize>>, Vec<Option<NbStatus>>, f64, f64, f64)> = None;
     let mut range_rounds = 0usize;
     rcd_add(1, 1);
 
@@ -9213,6 +9231,36 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
         }
         EXT_POLISH_ITERS.with(|x| x.set(x.get() + 1));
         rcd_add(2, 1);
+        // `=6`: 反転の後の仕上げが反転するまでの手間を越えたら、反転の前に戻して引く形で終える
+        if range6_snap.as_ref().is_some_and(|s| crate::ticks::total() - s.4 > s.5) {
+            let (b0, bp0, nb0, sl, _, _) = range6_snap.take().unwrap();
+            basis.copy_from_slice(&b0);
+            basis_pos.copy_from_slice(&bp0);
+            nb_status.copy_from_slice(&nb0);
+            lu = refactorize(std, basis_pos, Some(&lu))?;
+            pivot_log.clear();
+            pivot_flips.clear();
+            dse_invalidate(&mut dse);
+            lu.solve_into(&compute_rhs_plain(std, nb_status), &mut lu_scratch, &mut x_b);
+            let c_b: Vec<f64> = basis.iter().map(|&bv| std.c[bv]).collect();
+            let mut y = vec![0.0f64; m];
+            lu.solve_transpose_into(&c_b, &mut lu_scratch, &mut y);
+            for j in 0..n_total {
+                let mut dj = std.c[j];
+                for &(i, v) in std.cols.col(j) {
+                    dj -= v * y[i];
+                }
+                d[j] = dj;
+            }
+            noise_feasible.fill(false);
+            infeasible_rows.rebuild(m, |i| row_infeasible_plain(std, basis, &x_b, &noise_feasible, i, tol_floor));
+            range_rounds = HANDOFF_MAX_ROUNDS;
+            stall_count = 0;
+            RANGE_SLACK.with(|c| c.set(c.get() + sl));
+            rangechk_note_slack(0.0);
+            RANGECHK_SLACK6.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            continue;
+        }
         if range_rounds > 0 {
             rcd_add(5, 1);
         }
@@ -9312,12 +9360,54 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
             // `r = c_B - B^T y` の最大を丸めの雑音の大きさとし、双対の許容を max(TOL, k max|r|) にする (雑音のない問題では TOL のまま)。
             // 費用の尺度の大きい問題 (shiftreg2-7 の罰則 1e6) で、雑音の列を双対実行不能と数えて主単体法への引き継ぎを繰り返すのを防ぐ
             let noise_k = tunable!("ENOMOTO_T_DUAL_TOL_NOISE", 0.0f64, f64);
-            let noise_tol = if noise_k > 0.0 {
+            let mut noise_tol = if noise_k > 0.0 {
                 let r = basis.iter().fold(0.0f64, |a, &bv| a.max(true_d[bv].abs()));
                 noise_k * r
             } else {
                 0.0
             };
+            // 緩めた許容でだけ最適と受け入れる点 (緩める前の許容では双対実行不能な列がある) は、c·x と真の LP の値の差の上限
+            // ([`noise_accept_gap`]: 乗数 y からのラグランジュの下界との差。無限の境界の列は行からの含意の上下限、乗数を (1 - θ) 倍した値も試す)
+            // が有限で TOL max(1, |c·x|) 以下のときだけ受け入れる。そうでなければ緩めるのをやめて今までの道 (緩める前の許容) に戻す
+            if noise_tol > 0.0 {
+                let strict = |j: usize| polish_dual_tol.max(round_k * d_mag[j]);
+                let bad_at = |j: usize, tol: f64| -> bool {
+                    if tunable!("ENOMOTO_POLISH_DUAL_KEEP_FIXED", 0u8, u8) == 0 && std.lb[j] == std.ub[j] {
+                        return false;
+                    }
+                    match nb_status[j] {
+                        None => false,
+                        Some(NbStatus::Lower) => true_d[j] < -tol,
+                        Some(NbStatus::Upper) => true_d[j] > tol,
+                        Some(NbStatus::Zero) => true_d[j].abs() > tol,
+                    }
+                };
+                let loosened_ok = !(0..n_total).any(|j| bad_at(j, strict(j).max(noise_tol)));
+                let nb_strict = (0..n_total).filter(|&j| bad_at(j, strict(j))).count() as u64;
+                if loosened_ok && nb_strict > 0 {
+                    let obj: f64 = (0..n_total).map(|j| std.c[j] * x[j]).sum();
+                    let (gap, theta) = noise_accept_gap(std, &x, &polish_y, &true_d);
+                    let ok = gap <= TOL * obj.abs().max(1.0);
+                    noise_accept_count(nb_strict, gap, obj, ok);
+                    if env_str!("ENOMOTO_DEBUG_DUAL_TOL_NOISE").is_some() {
+                        eprintln!("DUAL_TOL_NOISE: gap check: {nb_strict} columns dual infeasible at the strict tol, gap bound {gap:.3e} (objective {obj:.6e}) -> {}", if ok { "accept" } else { "fall back to the strict tol" });
+                    }
+                    if !ok {
+                        noise_tol = 0.0;
+                    } else {
+                        // 受け入れた: 呼び出し側 (MIP の LP、[`take_polish_gap`]) が下界に c·x でなく c·x − gap を使うよう記録する。
+                        // gap は乗数 (1 − θ) y についての値なので、記録する双対 (MIP の被約費用の固定・双対の証明・RCROW などが使う) も
+                        // (1 − θ) y にして、c·x − gap と被約費用が同じ乗数のラグランジュの下界の形にそろうようにする
+                        POLISH_GAP.with(|c| c.set(c.get().max(gap)));
+                        if theta > 0.0 {
+                            for v in polish_y.iter_mut() {
+                                *v *= 1.0 - theta;
+                            }
+                        }
+                    }
+                }
+            }
+            let noise_tol = noise_tol;
             let dual_tol = |j: usize| polish_dual_tol.max(round_k * d_mag[j]).max(noise_tol);
             let exclude_fixed = tunable!("ENOMOTO_POLISH_DUAL_KEEP_FIXED", 0u8, u8) == 0;
             let is_dual_bad = |j: usize| -> bool {
@@ -9356,10 +9446,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
                         ratios.push(true_d[j].abs() / rmax.max(1e-300));
                     }
                 }
-                if nb > 0 {
-                    let obj: f64 = (0..n_total).map(|j| std.c[j] * x[j]).sum();
-                    noise_accept_count(nb, gap, obj);
-                }
+                let _ = nb;
                 if env_str!("ENOMOTO_DEBUG_EXT_ITERS").is_some() || env_str!("ENOMOTO_DEBUG_DUAL_TOL_NOISE").is_some() {
                     ratios.sort_by(|a, b| a.partial_cmp(b).unwrap());
                     let q = |f: f64| ratios.get(((ratios.len() as f64 - 1.0) * f).round() as usize).copied().unwrap_or(0.0);
@@ -9488,6 +9575,12 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
                 if !range_flips.is_empty() {
                     if range_rounds == 0 {
                         rcd_add(3, 1);
+                    }
+                    if range_try6 && range6_snap.is_none() {
+                        let sl: f64 = range_flips.iter().map(|&j| range_gain(j)).sum();
+                        let now = crate::ticks::total();
+                        let budget = (now - DUAL_T0.with(|c| c.get())).max(0.0);
+                        range6_snap = Some((basis.to_vec(), basis_pos.to_vec(), nb_status.to_vec(), sl, now, budget));
                     }
                     rcd_add(4, range_flips.len() as u64);
                     if env_str!("ENOMOTO_DEBUG_EXT_ITERS").is_some() {
@@ -10464,16 +10557,111 @@ fn handoff_count(secs: f64, iters: u64) {
 
 /// `gap`: 緩めた許容で受け入れた点の c·x と、本当の許容で双対実行不能な列の分を引いたラグランジュの下界の差の上限 (Σ |d_j| × 幅)。
 /// 有限なら最大 (と相対 gap / max(1, |c·x|) の最大) を、無限 (上限のない列に掛かる) なら回数を数える
-fn noise_accept_count(cols: u64, gap: f64, obj: f64) {
+fn noise_accept_count(cols: u64, gap: f64, obj: f64, ok: bool) {
     use std::sync::atomic::Ordering::Relaxed;
-    HANDOFF_STATS[3].fetch_add(1, Relaxed);
-    HANDOFF_STATS[4].fetch_add(cols, Relaxed);
-    if gap.is_finite() {
+    if ok {
+        HANDOFF_STATS[3].fetch_add(1, Relaxed);
+        HANDOFF_STATS[4].fetch_add(cols, Relaxed);
         HANDOFF_STATS[5].fetch_max(gap.max(0.0).to_bits(), Relaxed);
         HANDOFF_STATS[7].fetch_max((gap.max(0.0) / obj.abs().max(1.0)).to_bits(), Relaxed);
-    } else {
+    } else if gap.is_finite() {
         HANDOFF_STATS[6].fetch_add(1, Relaxed);
+    } else {
+        HANDOFF_STATS[2 + 4].fetch_add(1 << 32, Relaxed);
     }
+}
+
+/// 試作 `ENOMOTO_T_DUAL_TOL_NOISE` の受け入れの確かめ: 主の点 `x` (A x = b の上) と乗数 `y` (被約費用 `d = c - A^T y`) について、
+/// c·x と、乗数 (1 - θ) y からのラグランジュの下界 L = b·y' + Σ_j min_{l_j <= x_j <= u_j} d'_j x_j の差の上限
+/// Σ_j (d'_j x_j - min d'_j x_j) + Σ_i |y'_i| |(A x - b)_i| (d' = (1 - θ) d + θ c、θ = 0, 1e-12, 1e-10, 1e-8, 1e-6 の最小)。
+/// 無限の境界の向きに d' が掛かる列は、行 (A x = b) とほかの列の有限の上下限からの含意の上下限 (相対・絶対 1e-9 で外へ広げる) を使い、
+/// それもなければその θ は無限。和には丸めの分 (項の数 + 2) ε Σ|項| を足す。真の LP の値は c·x − (返す値) 以上。
+/// 返す値は (差の上限, それを与えた θ)
+fn noise_accept_gap(std: &super::StdForm, x: &[f64], y: &[f64], d: &[f64]) -> (f64, f64) {
+    let n = std.n_total;
+    let m = std.n_rows;
+    let eps = f64::EPSILON;
+    // A x - b
+    let mut res = vec![0.0f64; m];
+    for i in 0..m {
+        let mut a = -std.b[i];
+        for &(j, v) in std.rows.row(i) {
+            a += v * x[j];
+        }
+        res[i] = a;
+    }
+    // 列ごとの含意の上下限 (要る列だけ作る)
+    let mut implied: Vec<Option<(f64, f64)>> = vec![None; n];
+    let mut implied_of = |j: usize| -> (f64, f64) {
+        *implied[j].get_or_insert_with(|| {
+            let widen = |v: f64, up: bool| if up { v + 1e-9 * v.abs() + 1e-9 } else { v - 1e-9 * v.abs() - 1e-9 };
+            let (mut lo, mut hi) = (f64::NEG_INFINITY, f64::INFINITY);
+            for &(i, a) in std.cols.col(j) {
+                if a == 0.0 {
+                    continue;
+                }
+                let (mut omin, mut omax, mut sabs) = (0.0f64, 0.0f64, std.b[i].abs());
+                for &(k, v) in std.rows.row(i) {
+                    if k == j {
+                        continue;
+                    }
+                    let (p, q) = if v > 0.0 { (v * std.lb[k], v * std.ub[k]) } else { (v * std.ub[k], v * std.lb[k]) };
+                    omin += p;
+                    omax += q;
+                    sabs += p.abs().min(f64::MAX) + q.abs().min(f64::MAX);
+                }
+                let margin = 1e-9 * sabs + 1e-9;
+                // a x_j = b_i - (ほかの列) ∈ [b_i - omax, b_i - omin]
+                let (r1, r2) = ((std.b[i] - omax - margin) / a, (std.b[i] - omin + margin) / a);
+                let (l1, u1) = if a > 0.0 { (r1, r2) } else { (r2, r1) };
+                if l1.is_finite() {
+                    lo = lo.max(widen(l1, false));
+                }
+                if u1.is_finite() {
+                    hi = hi.min(widen(u1, true));
+                }
+            }
+            (lo, hi)
+        })
+    };
+    let ymax_res: f64 = (0..m).map(|i| y[i].abs() * res[i].abs()).sum();
+    let mut best = (f64::INFINITY, 0.0f64);
+    for th in [0.0, 1e-12, 1e-10, 1e-8, 1e-6] {
+        let (mut gap, mut mag, mut terms) = (0.0f64, 0.0f64, 0usize);
+        let mut finite = true;
+        for j in 0..n {
+            let dj = (1.0 - th) * d[j] + th * std.c[j];
+            if dj == 0.0 {
+                continue;
+            }
+            let (mut l, mut u) = (std.lb[j], std.ub[j]);
+            if (dj > 0.0 && !l.is_finite()) || (dj < 0.0 && !u.is_finite()) {
+                let (il, iu) = implied_of(j);
+                if !l.is_finite() {
+                    l = il;
+                }
+                if !u.is_finite() {
+                    u = iu;
+                }
+            }
+            let t = if dj > 0.0 { dj * (x[j] - l) } else { dj * (x[j] - u) };
+            if !t.is_finite() {
+                finite = false;
+                break;
+            }
+            gap += t.max(0.0);
+            mag += t.abs();
+            terms += 1;
+        }
+        if !finite {
+            continue;
+        }
+        let g = gap + (1.0 - th) * ymax_res + (terms as f64 + 2.0) * eps * mag;
+        if g < best.0 {
+            best = (g, th);
+        }
+    }
+    best
 }
 
 /// [`HANDOFF_STATS`] の 1 行
@@ -10481,7 +10669,7 @@ pub(crate) fn handoff_report() -> String {
     use std::sync::atomic::Ordering::Relaxed;
     let v: Vec<u64> = HANDOFF_STATS.iter().map(|a| a.load(Relaxed)).collect();
     format!(
-        "HANDOFF: primal handoffs {} ({:.3}s, {} iters); DUAL_TOL_NOISE: loosened acceptances {} (columns dual infeasible at TOL {}; objective gap bound max {:.3e}, relative max {:.3e}, infinite {})",
+        "HANDOFF: primal handoffs {} ({:.3}s, {} iters); DUAL_TOL_NOISE: loosened acceptances {} (columns dual infeasible at TOL {}; objective gap bound max {:.3e}, relative max {:.3e}); fell back to the strict tol: gap over TOL max(1,|obj|) {}, gap infinite {}",
         v[0],
         v[1] as f64 * 1e-6,
         v[2],
@@ -10489,6 +10677,18 @@ pub(crate) fn handoff_report() -> String {
         v[4],
         f64::from_bits(v[5]),
         f64::from_bits(v[7]),
-        v[6]
+        v[6] & 0xFFFF_FFFF,
+        v[6] >> 32
     )
+}
+
+
+thread_local! {
+    /// 試作 `ENOMOTO_T_DUAL_TOL_NOISE`: このスレッドの直近の求解の仕上げが緩めた許容で受け入れたときの差の上限 ([`noise_accept_gap`])
+    static POLISH_GAP: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+}
+
+/// [`POLISH_GAP`] を読んで 0 に戻す
+pub(crate) fn take_polish_gap() -> f64 {
+    POLISH_GAP.with(|c| c.replace(0.0))
 }
