@@ -164,6 +164,9 @@ impl Shadow {
     /// ノードの証明の評価の始めの境界で、影の溜めごとに刈るか・締めるかを求める。`obj_lim` は目的の証明の右辺の元 (打ち切り値 − 定数項)。
     /// 今の大きさの溜めが刈るかを返す
     pub(crate) fn eval(&mut self, lo: &[f64], up: &[f64], is_int: &[bool], obj_lim: f64, tol: impl Fn(f64) -> f64) -> bool {
+        if self.n == 0 {
+            return false; // まだ 1 本も足していない
+        }
         self.calls += 1;
         for s in 0..NS {
             self.live[s] += (self.fifo[s][0].len() + self.fifo[s][1].len()) as u64;
