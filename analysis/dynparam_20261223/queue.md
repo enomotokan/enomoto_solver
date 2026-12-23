@@ -43,6 +43,7 @@ pre+root+heur で数えていないもの: 4T だけの 17 個、run:2.0、hnf_p
 
 SWEEP-CUTS (2026-12-23、版 50d897195、sweep_cuts.md) のふるいから 11〜15 を足した (既定で通る 53 個を P58 1T 120 秒・種 1、4T だけの値は 4T 60 秒で数えた。試作・腕の比べなし)。次点: `CLIQUE_EXTEND_MIN_FRAC`・`MCF_CLUSTERS`。`STALL_NFRAC` 0.9 は候補 M の判定の中の値、`POOL_ROUNDS` 2 は候補 AD へ。
 unhandled.tsv の直し (SWEEP-CUTS): 既定で通らない `CUTSEL_FC_MIN_REL`/`MAXPAR`・zerohalf の `MIN_VIOL`・`CUT_AGE_*`・`HCM_AGE_LIMIT`・`BG_CUTS_STALL`・`BG_CUTS_WAIT_WIN`/`EPS`。行き先が決まっている `CUT_PHASE2_*`・`CUT_WIDE_*`・`CLIQUE_SIG_*`・`TREE_SEP_PROBE`/`LP_FRAC`/`ROUNDS`・続ける伸び 1.01。
+共通の形 (SWEEP-CUTS、698063859): `sweep_cuts/keys_1t.jsonl`・`keys_4t.jsonl` は問題ごとに 1 行、鍵 `c_<値>_<root|node>_j`/`_h`/`_d` (判定した回・半分で変わる回・2 倍で変わる回)。分枝の領域の `b_<名>_j`/`_h`/`_d` と同じ並び。影で数えた値の `_h`/`_d` は「変わりうる回 × 影で実際に変わった割合」の見積もりで小数、変わりうる回そのものは `_mh`/`_md`。判定しなかった問題には鍵がない (0 とみなす)。ソルバーの DYNCOUNT の行でなく、ログから変換したもの。
 注意 (SWEEP-CUTS): 診断の `ticks::snap`/`restore` は DIAG (TICKFILL の d で手間の合計に入る) を戻しておらず、check_default の 6 問は一致したのに noswot・neos-3083819-nubu で道筋が変わっていた (restore は直して push 済み)。影を使う数えは check_default に加えて P58 の早く解ける問題でも DYNCOUNT=0 と比べること。
 
 割り当て済み (2026-12-23 17:05、HEAD5) で外したもの: `PROOF_POOL` → AC (PROOFPOOL)、`POOL_CUTS_PER_NODE` → AD (CONFLEVELS)。
