@@ -1703,6 +1703,9 @@ fn solve_mip_inner(
     if let Some(l) = sblpp::line() {
         eprintln!("{l}");
     }
+    if let Some(l) = sblpp::proto_line() {
+        eprintln!("{l}");
+    }
     if params.verbose {
         eprintln!("MIP: solve_mip ends {:.2}s after its entry", t_entry.elapsed().as_secs_f64());
     }

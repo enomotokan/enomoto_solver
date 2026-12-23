@@ -324,3 +324,63 @@ pub(crate) fn line() -> Option<String> {
     }
     Some(format!("SBLPP {{{}}}", parts.join(",")))
 }
+
+/// 試作 `ENOMOTO_MIP_SBLPP=1` (既定は切、analysis/sblpp_20261223 の 4 節): 強分枝で両側が最適まで解けた候補ごとに、子の被約費用の締め → 伝播 (RP) の
+/// 共通の締めをノードの定義域に置く (順に積み上げ、次の候補の子にも効く)。伝播で片側の子が閉じたら分けた列をもう片方に固定し、両側とも閉じたら刈る。
+/// 候補を回し終えたら、ノードの LP 解が新しい境界から外れたときだけ解き直す。子の LP・点数は変えない
+pub(crate) fn proto_on() -> bool {
+    env_str!("ENOMOTO_MIP_SBLPP").is_some_and(|v| !v.is_empty() && v != "0")
+}
+
+/// 試作の数え: [候補, 共通の締めを置いた候補, 置いた境界, 片側が閉じて分けた列を固定, 両側が閉じて刈った, 解き直し (LP 解が外れた), 置いた強分枝のノード]
+static P: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7];
+
+pub(crate) fn proto_add(k: usize, v: u64) {
+    P[k].fetch_add(v, Relaxed);
+}
+
+/// 子の RP: 定義域 `dom` に `j` の分枝の境界と `r` を置いて伝播し、`pos` から後に締まった整数列 (`j` を除く) を返して戻す。閉じたら None
+pub(crate) fn rp_side(dom: &mut Domain, p: &MipProblem, j: usize, jlo: f64, jup: f64, r: &Bd) -> Option<Bd> {
+    let (lo0, up0) = (dom.lo.clone(), dom.up.clone());
+    let pos = dom.stack_len();
+    dom.tighten_lower(p, j, jlo);
+    dom.tighten_upper(p, j, jup);
+    for &(k, l, u) in r {
+        dom.tighten_lower(p, k, l);
+        dom.tighten_upper(p, k, u);
+    }
+    let ok = !dom.infeasible && dom.propagate(p);
+    let out = ok.then(|| {
+        let mut cs: Vec<usize> = dom.changes_since(pos).map(|(c, _, _)| c).filter(|&c| c != j && p.is_int[c]).collect();
+        cs.sort_unstable();
+        cs.dedup();
+        cs.into_iter().filter(|&c| dom.lo[c] > lo0[c] || dom.up[c] < up0[c]).map(|c| (c, dom.lo[c], dom.up[c])).collect()
+    });
+    dom.backtrack_to(p, pos);
+    out
+}
+
+/// 両側の共通の締め (どちらの側にも出る列だけ、境界の和集合が `lo`・`up` より締まるもの)
+pub(crate) fn hull(a: &Bd, b: &Bd, lo: &[f64], up: &[f64]) -> Bd {
+    let mb = to_map(b);
+    let mut out: Bd = a
+        .iter()
+        .filter_map(|&(k, la, ua)| {
+            let &(lb, ub) = mb.get(&k)?;
+            let (l, u) = (la.min(lb), ua.max(ub));
+            (l > lo[k] || u < up[k]).then_some((k, l, u))
+        })
+        .collect();
+    out.sort_unstable_by_key(|e| e.0);
+    out
+}
+
+/// 試作の `solve_mip` の終わりの 1 行 (切なら None)
+pub(crate) fn proto_line() -> Option<String> {
+    if !proto_on() {
+        return None;
+    }
+    let k = ["cands", "cands_placed", "bounds_placed", "fixed_by_closed_side", "pruned_both_closed", "resolves", "sb_nodes_placed"];
+    let body: Vec<String> = k.iter().enumerate().map(|(i, n)| format!("\"{n}\":{}", P[i].swap(0, Relaxed))).collect();
+    Some(format!("SBLPP_PROTO {{{}}}", body.join(",")))
+}
