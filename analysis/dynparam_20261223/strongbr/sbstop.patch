@@ -1,0 +1,295 @@
+From b550679b52e59a169f11bdcd71240bdb0422da40 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 01:41:59 +0000
+Subject: [PATCH] =?UTF-8?q?=E8=A9=A6=E4=BD=9C=20SBSTOP=20(=E6=97=A2?=
+ =?UTF-8?q?=E5=AE=9A=E3=81=AF=E5=88=87):=20=E5=BC=B7=E5=88=86=E6=9E=9D?=
+ =?UTF-8?q?=E3=81=AE=E6=89=93=E3=81=A1=E5=88=87=E3=82=8A=E3=82=92=E3=80=81?=
+ =?UTF-8?q?=E6=97=A2=E5=AE=9A=E3=81=AE=20PLSB=20=E3=81=AE=E6=9C=A8?=
+ =?UTF-8?q?=E3=81=AE=E6=A8=A1=E5=9E=8B=E3=81=AE=E4=BB=A3=E3=82=8F=E3=82=8A?=
+ =?UTF-8?q?=E3=81=AB=E3=80=81=E3=81=9D=E3=81=AE=E5=A0=B4=E3=81=AE=E6=88=90?=
+ =?UTF-8?q?=E6=9E=9C=20=C3=B7=20=E6=89=8B=E9=96=93=20(=E9=99=90=E7=95=8C?=
+ =?UTF-8?q?=E3=81=AE=E7=8E=87=E3=81=A8=E5=B9=B3=E5=9D=87=E3=81=AE=E7=8E=87?=
+ =?UTF-8?q?=E3=81=AE=E6=AF=94=E3=81=B9)=20=E3=81=A7=E6=B1=BA=E3=82=81?=
+ =?UTF-8?q?=E3=82=8B?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- 成果は、このノードの最良の点数の伸び ln(新しい最良 / 前の最良)。手間は手間の時計の差 (1T の決定性を保つ)。
+- 状態 r (最後に伸びてから点数の付いた候補の数) 以上の限界の率が、求解全体の平均の率 (成果の和 ÷ 求解の始めからの手間) を上回るときだけ、次の候補を試す。
+- 深い状態の標本の少なさは、強分枝の全体の率を 1 候補分の重みで足して補う。成果がまだない間は従来の lookahead。
+- 外側の枠 (SB_MAXCAND・予算・時間) と、信頼できる候補の扱いは変えない。
+- ENOMOTO_MIP_SBSTOP=n は数えるだけ (道筋は変えない)。サブ MIP の中も含め、従来の lookahead で止めた数を出す。
+- 切と n で check_default は 6 問とも一致。analysis/dynparam_20261223/strongbr.md
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01HrNYnEwwjYx4TtUzy8nTYj
+---
+ src/mip/mod.rs    |   1 +
+ src/mip/sbstop.rs | 137 ++++++++++++++++++++++++++++++++++++++++++++++
+ src/mip/solver.rs |  49 +++++++++++++++--
+ 3 files changed, 183 insertions(+), 4 deletions(-)
+ create mode 100644 src/mip/sbstop.rs
+
+diff --git a/src/mip/mod.rs b/src/mip/mod.rs
+index 7c4f9075b3..6a34f76bdc 100644
+--- a/src/mip/mod.rs
++++ b/src/mip/mod.rs
+@@ -144,6 +144,7 @@ pub(crate) mod lscut;
+ pub(crate) mod pretime;
+ pub(crate) mod tpre;
+ pub(crate) mod plsb;
++pub(crate) mod sbstop;
+ pub(crate) mod prechain;
+ pub(crate) mod rootstop;
+ /// 試作 `ENOMOTO_MIP_RBAL` (既定は切): 根の発見法の枠とカットの止め方を手間の釣り合いで決める (analysis/roottime_20261221)
+diff --git a/src/mip/sbstop.rs b/src/mip/sbstop.rs
+new file mode 100644
+index 0000000000..7cfe3e4856
+--- /dev/null
++++ b/src/mip/sbstop.rs
+@@ -0,0 +1,137 @@
++//! 試作 `ENOMOTO_MIP_SBSTOP` (既定は切、analysis/dynparam_20261223/strongbr.md): 1 ノードの強分枝の候補の繰り返しを、
++//! 既定の `PLSB` (ノード数の木の模型、暫定解がなければ決め打ちの `ENOMOTO_T_MIP_SB_LOOKAHEAD` = 改善のない候補が 9 × (1 + 信頼できない割合)
++//! 本続いたら止める) でなく、その場の成果 ÷ 手間で止める。`n` を含む値は数えるだけ (判定は従来のまま)。
++//!
++//! - 成果: 強分枝した候補の点数で、このノードの最良が伸びた分 ln(新しい最良 / 前の最良)。伸びなければ 0。
++//!   ノードの最初に点数の付いた候補は比べる相手がないので数えない。
++//! - 手間: 手間の時計 ([`crate::ticks::work_clock`]) の差。前に点数の付いた候補の後から、この候補の点数が付くまで
++//!   (子が切れて点数の付かなかった候補の手間も、次に点数の付いた候補に入る)。
++//! - 状態 r: このノードで、最良が最後に伸びてから点数の付いた候補の数 (0 から)。
++//! - 限界の率 m(r): このスレッドの求解で、状態 r 以上で試した候補の成果の和 ÷ 手間の和 (成果の向きは r とともに下がるとみて、
++//!   後ろの裾をまとめて使う)。事前として、強分枝の全体の率 (成果の和 ÷ 強分枝の手間の和) を 1 候補分の平均の手間の重みで足す
++//!   (標本のない深い状態では全体の率になり、0 の標本 1 つで止め続けない。標本が増えればその状態の率に寄る)。
++//! - 平均の率 R: このスレッドの求解の成果の和 ÷ 求解の始めからの手間 (強分枝の外の、ノードの LP などの手間も入る)。
++//! - 判定 (限界値定理の形): 次の候補を試すのは m(r) > R のときだけ。新しい閾値は置かない。
++//! - 成果がまだない間 (成果の和が 0、または標本が 1 つもない) は、従来の lookahead で決める。
++//! - 外側の枠: `ENOMOTO_T_MIP_SB_MAXCAND`・予算 (`SB_QUOT`)・時間・信頼できる候補の扱いは変えない。
++//! - サブ MIP と、試作の強めた強分枝 (`ENOMOTO_MIP_ROOTSB`) のときは使わない。入っているノードでは、既定の `ENOMOTO_MIP_PLSB` (`gxu`、
++//!   木全体の利得の分布と 2^d の木の模型) の代わりにこの判定を使う。
++
++/// 試作の印が付いているか (`ENOMOTO_MIP_SBSTOP` が空・`0` 以外)。`n` を含むなら数えるだけ (判定は従来のまま)
++pub(crate) fn set() -> bool {
++    env_str!("ENOMOTO_MIP_SBSTOP").is_some_and(|v| !v.is_empty() && v != "0")
++}
++
++/// 試作の判定を使うか (印があり `n` を含まない)
++pub(crate) fn on() -> bool {
++    set() && !env_str!("ENOMOTO_MIP_SBSTOP").is_some_and(|v| v.contains('n'))
++}
++
++/// 診断: 従来の lookahead で止めた数 (主の木, サブ MIP)。印があるときだけ数える
++pub(crate) static LA_STOPS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
++
++/// 従来の lookahead で止めたことを数える
++pub(crate) fn count_la(submip: bool) {
++    if set() {
++        LA_STOPS[submip as usize].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++    }
++}
++
++/// このスレッドの求解の、状態ごとの成果と手間
++#[derive(Default)]
++pub(crate) struct SbStop {
++    /// 状態 r ごとの (候補の数, 成果の和, 手間の和)
++    by_r: Vec<(u64, f64, f64)>,
++    /// 成果の和 (全ての状態)
++    gain: f64,
++    /// 判定の数: 従来の lookahead で決めた (成果なし)・続けた・止めた・従来なら止めたのに続けた・従来なら続けたのに止めた
++    pub(crate) stats: [u64; 5],
++}
++
++/// 1 ノードの中の状態
++pub(crate) struct SbStopNode {
++    /// このノードの最良の点数 (まだなければ None)
++    best: Option<f64>,
++    /// 最良が最後に伸びてから点数の付いた候補の数
++    r: usize,
++    /// 前に点数の付いた候補の後の手間の時計 (このノードで最初の強分枝の前から)
++    w0: Option<f64>,
++}
++
++impl SbStopNode {
++    pub(crate) fn new() -> Self {
++        SbStopNode { best: None, r: 0, w0: None }
++    }
++
++    /// 強分枝の候補を試し始める (このノードで最初なら手間の時計を覚える)
++    pub(crate) fn begin(&mut self) {
++        if self.w0.is_none() {
++            self.w0 = Some(crate::ticks::work_clock());
++        }
++    }
++}
++
++impl SbStop {
++    /// 候補に点数が付いた: 成果と手間を状態 r に足し、状態を進める
++    pub(crate) fn record(&mut self, nd: &mut SbStopNode, score: f64) {
++        let w = crate::ticks::work_clock();
++        let cost = (w - nd.w0.unwrap_or(w)).max(0.0);
++        nd.w0 = Some(w);
++        match nd.best {
++            None => {
++                nd.best = Some(score);
++                nd.r = 0;
++            }
++            Some(b) => {
++                let g = if b > 0.0 && score > b { (score / b).ln() } else { 0.0 };
++                if self.by_r.len() <= nd.r {
++                    self.by_r.resize(nd.r + 1, (0, 0.0, 0.0));
++                }
++                let e = &mut self.by_r[nd.r];
++                e.0 += 1;
++                e.1 += g;
++                e.2 += cost;
++                self.gain += g;
++                if score > b {
++                    nd.best = Some(score);
++                    nd.r = 0;
++                } else {
++                    nd.r += 1;
++                }
++            }
++        }
++    }
++
++    /// 次の候補を試すか。`None` なら成果がまだなく、従来の lookahead で決める。`tree_work` は求解の始めからの手間
++    pub(crate) fn cont(&self, nd: &SbStopNode, tree_work: f64) -> Option<bool> {
++        if nd.best.is_none() || self.gain <= 0.0 || self.by_r.is_empty() || tree_work <= 0.0 {
++            return None;
++        }
++        // 強分枝の全体の率 (成果の和 ÷ 強分枝の手間の和) と、1 候補の平均の手間
++        let (n_all, c_all) = self.by_r.iter().fold((0u64, 0.0), |(n, c), e| (n + e.0, c + e.2));
++        if n_all == 0 || c_all <= 0.0 {
++            return None;
++        }
++        let rate_sb = self.gain / c_all;
++        let c_mean = c_all / n_all as f64;
++        // 状態 r 以上の標本に、強分枝の全体の率を 1 候補分の重みで足す (標本が少ない深い状態は全体の率に寄り、0 の標本 1 つで
++        // 止め続けないようにする。標本が増えればその状態の率に寄る)
++        let (mut g, mut c) = (rate_sb * c_mean, c_mean);
++        for e in self.by_r.iter().skip(nd.r) {
++            g += e.1;
++            c += e.2;
++        }
++        Some(g / c > self.gain / tree_work)
++    }
++
++    /// 求解の終わりの 1 行の中身
++    pub(crate) fn summary(&self) -> String {
++        let s = &self.stats;
++        let rs: Vec<String> = self.by_r.iter().take(12).enumerate().map(|(r, e)| format!("{r}:{}/{:.3}", e.0, if e.2 > 0.0 { e.1 / e.2 * 1e9 } else { 0.0 })).collect();
++        format!(
++            "fallback {} continue {} stop {} continued past lookahead {} stopped before lookahead {}; gain {:.3}; by r (n/gain per 1e9 work) [{}]; lookahead stops (all threads so far) main {} sub-MIP {}",
++            s[0], s[1], s[2], s[3], s[4], self.gain, rs.join(" "),
++            LA_STOPS[0].load(std::sync::atomic::Ordering::Relaxed), LA_STOPS[1].load(std::sync::atomic::Ordering::Relaxed)
++        )
++    }
++}
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index d0ad2c4f75..afd7412ace 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -1386,6 +1386,8 @@ pub(super) struct Solver<'a, L: MipLp> {
+     /// `ENOMOTO_MIP_PLSB` の判定の数: 判定できない・続ける・止める・従来より長く続けた・従来より早く止めた・
+     /// 判定できない理由 (標本が足りない・暫定解がないなど・深さ 50 以上)
+     pub(super) plsb_stats: [u64; 8],
++    /// 試作 `ENOMOTO_MIP_SBSTOP` ([`super::sbstop`]): このスレッドの求解の強分枝の成果と手間
++    pub(super) sbstop: super::sbstop::SbStop,
+     /// `ENOMOTO_MIP_SB_AGREE` (試作): 直近の強分岐で、擬似費用の 1 位が強分岐の 1 位と (ほぼ) 一致したか ([`Solver::sb_agree_learned`])
+     sb_agree: std::collections::VecDeque<bool>,
+     /// `ENOMOTO_MIP_SB_AGREE`: 学べたと判断して強分岐を省いたノードの数 (間隔 `ENOMOTO_T_MIP_SB_AGREE_PROBE` ごとに強分岐を続ける)
+@@ -9538,6 +9540,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
+         cw_ramp_sig: 0.0,
+         plsb_tree: super::plsb::GainStats::new(),
+         plsb_stats: [0; 8],
++        sbstop: Default::default(),
+         sb_agree: std::collections::VecDeque::new(),
+         sb_agree_tick: 0,
+         sb_agree_stats: [0; 3],
+@@ -31562,7 +31565,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         let mut tried = 0usize;
+         let mut bound_changes = 0usize;
+         // `ENOMOTO_MIP_PLSB` (試作、既定では使わない): lookahead の打ち切りを確率的な判定に替える (src/mip/plsb.rs)
+-        let mut plsb = self.plsb_begin();
++        // 試作 `ENOMOTO_MIP_SBSTOP` ([`super::sbstop`]): 打ち切り (既定の `PLSB` の木の模型、それがなければ lookahead) を、その場の
++        // 成果 ÷ 手間 (限界の率と平均の率の比べ) に替える。入っているノードでは `PLSB` を使わない (成果がまだない間は従来の lookahead)
++        let sbs = super::sbstop::on() && !self.params.submip && rsb.is_none();
++        let mut plsb = if sbs { None } else { self.plsb_begin() };
++        let mut sbs_nd = super::sbstop::SbStopNode::new();
+         // 強分岐の前の LP の状態 (最初に強分岐する候補で 1 回だけ保存する)。各候補の子の LP は解いた後でこの状態に戻し、
+         // 候補の間では LP に触れない (境界の締め付けは定義域だけ) ので、候補ごとに保存し直しても同じ状態になる
+         let mut sb_saved: Option<L::State> = None;
+@@ -31608,11 +31615,36 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             ci += 1;
+             // 試作 `ENOMOTO_MIP_PCL` の `c`: 観測の数が足りなくても、ばらつきの信頼区間が `ENOMOTO_T_MIP_PCL_CI` (既定 0.3) × 平均以内なら信頼する
+             let is_reliable = (self.pc.min_observations(j) as f64) >= thr_of(self, j) || (pcl_c && self.pc.ci_reliable(j, pcl_ci));
+-            let la_stop = |s: &mut Self, pl: &mut Option<super::plsb::PlsbNode>| match pl {
+-                None => no_improve >= lookahead as f64,
++            let la_stop = |s: &mut Self, pl: &mut Option<super::plsb::PlsbNode>, nd: &super::sbstop::SbStopNode| match pl {
++                None if sbs => {
++                    let old = no_improve >= lookahead as f64;
++                    match s.sbstop.cont(nd, crate::ticks::work_clock() - s.wclock0) {
++                        None => {
++                            s.sbstop.stats[0] += 1;
++                            old
++                        }
++                        Some(c) => {
++                            s.sbstop.stats[if c { 1 } else { 2 }] += 1;
++                            if c && old {
++                                s.sbstop.stats[3] += 1;
++                            }
++                            if !c && !old {
++                                s.sbstop.stats[4] += 1;
++                            }
++                            !c
++                        }
++                    }
++                }
++                None => {
++                    let st = no_improve >= lookahead as f64;
++                    if st {
++                        super::sbstop::count_la(s.params.submip);
++                    }
++                    st
++                }
+                 Some(pn) => s.plsb_lookahead_stop(pn, no_improve, lookahead as f64, node_obj),
+             };
+-            if is_reliable || !allow_sb || tried >= max_tried || la_stop(self, &mut plsb) || self.time_up() || (self.sb_iters as f64) > maxsb {
++            if is_reliable || !allow_sb || tried >= max_tried || la_stop(self, &mut plsb, &sbs_nd) || self.time_up() || (self.sb_iters as f64) > maxsb {
+                 // 診断 `ENOMOTO_MIP_DYNCOUNT`: 止めた理由 (上の判定と同じ順に、副作用のない読みだけで分ける)
+                 if !self.params.submip && !dc_sb_stopped && super::dyncount::on() {
+                     dc_sb_stopped = true;
+@@ -31648,6 +31680,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 continue;
+             }
+             tried += 1;
++            if sbs {
++                sbs_nd.begin();
++            }
+             // 根の解発見スレッドが動いている間は、強分岐の候補ごとにその解を受け取る (既定で使う。`ENOMOTO_MIP_NO_FIND_POLL_SB` で使わない)。
+             // neos-950242 では解発見スレッドの局所探索が 12.5 秒に 4 (= 根の LP の値) を出すが、主は最初のノードの強分岐
+             // (約 13 秒) の間受け取らず、25.5 秒まで暫定解が 19 のままだった。暫定解でこのノードが刈れるなら強分岐をやめる
+@@ -32528,6 +32563,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             }
+             let score = if hybrid { self.pc.hybrid_score_with_gains(j, gains[0], gains[1]) } else { super::pseudocost::gain_prod(gains[0].max(1e-6), gains[1].max(1e-6)) };
+             sb_eval.push((pscore, score));
++            if sbs {
++                self.sbstop.record(&mut sbs_nd, score);
++            }
+             if let Some(pn) = plsb.as_mut() {
+                 self.plsb_record(pn, gains[0], gains[1]);
+             }
+@@ -47179,6 +47217,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 let c = &self.plsb_stats;
+                 eprintln!("MIP: PLSB (tid {}): undecided {} (few samples {}, no gap {}, depth>=50 {}), continue {}, stop {}, continued past lookahead {}, stopped before lookahead {}; tree gains n {} zero {}", self.pool_tid, c[0], c[5], c[6], c[7], c[1], c[2], c[3], c[4], self.plsb_tree.n, self.plsb_tree.nzero);
+             }
++            if super::sbstop::set() {
++                eprintln!("MIP: SBSTOP (tid {}): {}", self.pool_tid, self.sbstop.summary());
++            }
+             if sb_agree_on() {
+                 eprintln!("MIP: branching: strong branching vs pseudocost: {} of {} agreed, {} nodes without strong branching", self.sb_agree_stats[1], self.sb_agree_stats[0], self.sb_agree_stats[2]);
+             }
+-- 
+2.43.0
+
