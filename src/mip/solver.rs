@@ -29963,6 +29963,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // (木は、同じ秒だけ LCG を止める)。待ちは初め 1 区切りで、前の測り直しからの窓でその腕の効率がもう一方以上なら 1 に戻し、下なら 2 倍
         if eff && lcgbank('R') && self.lcgb.as_ref().is_some_and(|b| b.e_n > 0.0) {
             let b = self.lcgb.as_mut().unwrap();
+            // 試作 `ENOMOTO_MIP_LCGBANK_RESET` ([`super::hybrid::lcgbank_reset`]): 暫定解が良くなったら LCG の待ちを初めに戻す
+            if super::hybrid::lcgbank_reset() && z != b.r_reset_z {
+                b.r_reset_z = z;
+                if b.r_le != 0 || b.r_lforced {
+                    b.r_le = 0;
+                    b.r_lforced = false;
+                    b.r_resets += 1;
+                    if self.params.verbose {
+                        eprintln!("MIP: LCGBANK_RESET: incumbent {z:?}: the LCG retry wait is back to 2^0 ({} resets, {now:.2}s)", b.r_resets);
+                    }
+                }
+            }
             if now < b.d_hold {
                 return false;
             }
