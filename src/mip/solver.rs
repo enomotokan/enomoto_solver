@@ -1388,7 +1388,7 @@ pub(super) struct Solver<'a, L: MipLp> {
     sb_agree_stats: [u64; 3],
     /// 試作 `ENOMOTO_MIP_SBDEGEN` ([`sbdegen_on`]): [強分枝をしたノードの数, そのうち強分枝で選んだ列が擬似費用だけの 1 位と違った数]
     sbdg_stats: [u64; 2],
-    /// 試作 `ENOMOTO_MIP_SBCAPLB` ([`sbcaplb_on`]): [反復の上限で止まった子 (刈れなかった), 下界で刈れた子, 下界がノードの値より上だった子]
+    /// `ENOMOTO_MIP_SBCAPLB` ([`sbcaplb_on`]、既定): [反復の上限で止まった子 (刈れなかった), 下界で刈れた子, 下界がノードの値より上だった子]
     sbcaplb_stats: [u64; 3],
     /// 直前の分枝の選択で、選んだ列の強分岐の子の LP 値 (列, 下の子, 上の子)。最適まで解けなかった側は -inf。
     pub(super) last_sb: Option<(usize, f64, f64)>,
@@ -4366,7 +4366,7 @@ fn parsb_solve_one<L: MipLp>(base: &L, it: &ParsbItem, offset: f64, n: usize, sb
         lpc.set_col_bounds(c, l, u);
     }
     let it0 = lpc.total_iterations();
-    // 試作 `ENOMOTO_MIP_SBCAPLB`: 反復の上限で止まったら、止めた時点の双対からの下界を子の値にする (逐次と同じ)
+    // `ENOMOTO_MIP_SBCAPLB` (既定): 反復の上限で止まったら、止めた時点の双対からの下界を子の値にする (逐次と同じ)
     let (mut st, caplb) = sb_solve_caplb(&mut lpc, lim, caplb);
     let iters = lpc.total_iterations() - it0;
     let mut obj = caplb.unwrap_or_else(|| lpc.objective()) + offset;
@@ -4386,7 +4386,7 @@ fn parsb_solve_one<L: MipLp>(base: &L, it: &ParsbItem, offset: f64, n: usize, sb
 
 /// 試作 `ENOMOTO_MIP_PARSB` の `q`: [`ParsbPipe`] の作業のスレッド `t` の繰り返し。止める合図、木の中で手を返すとき (待っている木の
 /// スレッドの数が `t` 以下)、`ENOMOTO_MIP_DLSTRICT` の `p` で次の子の期限が過ぎたときは、子を取らずに抜ける
-/// 強分枝の子の LP を解く。試作 `ENOMOTO_MIP_SBCAPLB` ([`sbcaplb_on`]、`caplb`) なら、反復の上限で止まったときの止めた時点の双対からの
+/// 強分枝の子の LP を解く。`ENOMOTO_MIP_SBCAPLB` (既定) ([`sbcaplb_on`]、`caplb`) なら、反復の上限で止まったときの止めた時点の双対からの
 /// ラグランジュの下界 (LP の座標) も返す (止まらなければ None。`objective` は c·x で、上限で止まると親の値のまま)
 fn sb_solve_caplb<L: MipLp>(lpc: &mut L, lim: &SolveLimits, caplb: bool) -> (LpStatus, Option<f64>) {
     let prev = caplb.then(crate::simplex::mip_lp::safebd_push);
@@ -10740,11 +10740,12 @@ fn sberr_on() -> bool {
     env_str!("ENOMOTO_MIP_SBERR").is_some_and(|v| !v.is_empty() && v != "0")
 }
 
-/// 試作 `ENOMOTO_MIP_SBCAPLB` (既定は切、analysis/dynparam_20261223/sbiter.md の 3 節 (a)): 強分枝の子の LP (逐次) が反復の上限で止まったとき、
-/// 途中の値 (`objective` は c·x で、x は最後まで解いたときしか書かれないので親の値のまま) の代わりに、止めた時点の双対からの
-/// ラグランジュの下界 (`ENOMOTO_MIP_ROOTLP_SAFEBD` と同じ安全側の丸め) を子の値にする。打ち切り値に届けば、その子は刈れる (反対側に固定)
+/// `ENOMOTO_MIP_SBCAPLB` (2026-12-23 から既定、`=0`・`off` で前の形。analysis/dynparam_20261223/sbiter.md の 3〜5 節、利用者の判断):
+/// 強分枝の子の LP (逐次・並列) が反復の上限で止まったとき、途中の値 (`objective` は c·x で、x は最後まで解いたときしか書かれないので
+/// 親の値のまま) の代わりに、止めた時点の双対からのラグランジュの下界 (`ENOMOTO_MIP_ROOTLP_SAFEBD` と同じ安全側の丸め) を子の値にする。
+/// 打ち切り値に届けば、その子は刈れる (反対側に固定)
 fn sbcaplb_on() -> bool {
-    env_str!("ENOMOTO_MIP_SBCAPLB").is_some_and(|v| !v.is_empty() && v != "0")
+    env_def!("ENOMOTO_MIP_SBCAPLB", "1").is_some_and(|v| !v.is_empty())
 }
 
 /// 診断 `ENOMOTO_MIP_PCLOG` ([`Solver::pclog_emit`])
@@ -31806,7 +31807,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                 self.sb_child_proof_y(j, is_up, v, r.st == LpStatus::Infeasible, y);
                             }
                         }
-                        // 試作 `ENOMOTO_MIP_SBCAPLB`: 反復の上限で止まった子の双対からの下界が打ち切り値に届いたら、その子は刈れる
+                        // `ENOMOTO_MIP_SBCAPLB` (既定): 反復の上限で止まった子の双対からの下界が打ち切り値に届いたら、その子は刈れる
                         LpStatus::IterationLimit if sbcaplb_on() && !self.params.submip && r.obj >= self.prune_limit() => {
                             cut[side] = true;
                             self.pc.add_cutoff(j, is_up);
@@ -31972,7 +31973,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                 self.sb_child_proof_y(j, is_up, v, r.st == LpStatus::Infeasible, y);
                             }
                         }
-                        // 試作 `ENOMOTO_MIP_SBCAPLB`: 同上 (先に解いた結果)
+                        // `ENOMOTO_MIP_SBCAPLB` (既定): 同上 (先に解いた結果)
                         LpStatus::IterationLimit if sbcaplb_on() && !self.params.submip && r.obj >= self.prune_limit() => {
                             cut[side] = true;
                             self.pc.add_cutoff(j, is_up);
@@ -32015,7 +32016,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                 }
                 let it0 = self.lp.total_iterations();
-                // 試作 `ENOMOTO_MIP_SBCAPLB`・診断 `ENOMOTO_MIP_SBERR`: 反復の上限で止まったときの双対からの下界を記録する
+                // `ENOMOTO_MIP_SBCAPLB` (既定)・診断 `ENOMOTO_MIP_SBERR`: 反復の上限で止まったときの双対からの下界を記録する
                 let caplb_prev = ((sbcaplb_on() || sberr_on()) && !self.params.submip).then(crate::simplex::mip_lp::safebd_push);
                 let sblpp_t0 = (sblpp || sbproto).then(Instant::now);
                 let st = self.lp.solve(&self.limits_k(sb_iter_limit, 1));
@@ -32258,7 +32259,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         }
                         self.sb_child_proof(j, is_up, v, st == LpStatus::Infeasible);
                     }
-                    // 試作 `ENOMOTO_MIP_SBCAPLB`: 反復の上限で止まった子の双対からの下界が打ち切り値に届いたら、その子は刈れる
+                    // `ENOMOTO_MIP_SBCAPLB` (既定): 反復の上限で止まった子の双対からの下界が打ち切り値に届いたら、その子は刈れる
                     _ if sbcaplb_on() && caplb.is_some_and(|z| z >= self.prune_limit()) => {
                         cut[side] = true;
                         self.pc.add_cutoff(j, is_up);
