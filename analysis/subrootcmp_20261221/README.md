@@ -36,7 +36,10 @@
 - 当方: 印なしの既定 (ビルド 833915b64。GU3W は src が同じ 3ccbe7a63a、Ei45 は同じ de6edc1eb)、1T・種 1。
   - 時間の上限は 600 秒のまま。根の発見法の枠 (ROOTCAP) が時間の上限で決まるので、gapsplit とそろえる。
   - 最初の版は時間の上限を「根の秒 + 20」にしていて、根の sub-MIP の時間の枠が変わってしまった。その版の結果は捨てて回し直した。
-- HiGHS 1.16.1 (highspy)、1T。HiGHS のソース (v1.16.1 の `HighsPrimalHeuristics.cpp`・`HighsMipSolverData.cpp`) を読んで仕組みを確かめた。
+- HiGHS 1.16.1 (highspy)、1T。
+  - **注意 (2026-12-23 追記、submipdiff_20261224)**: highspy 1.16.1 は単独の MIP の求解で `objective_bound` を無限大に戻す (1.15.1 のソースにはこの処理がない)。
+    だから hsub・hfull・段 C の HiGHS には打ち切り値が効いていない。hsub は `submip` の印も立たないので、中身は「設定を軽くした外側の求解」。結論の向きは submipdiff の打ち切り値つきの測り直しと同じ。
+  - HiGHS のソース (v1.16.1 の `HighsPrimalHeuristics.cpp`・`HighsMipSolverData.cpp`) を読んで仕組みを確かめた。
 - 台: H7if (12 問)・GGo5 (neos-933966・turia・dano3_3)・GU3W (dano3_5・satellites2・neos-848589)・Ei45 (nursesched・uccase9・bab2)。
 
 ### 段 A (`a.py`、`res_a_<台>.jsonl`、`logs/`、集計 `summ_a.py` → `summ_a.md`)
