@@ -1,0 +1,157 @@
+diff --git a/src/mip/alns_cp.rs b/src/mip/alns_cp.rs
+index 33ba3feb7..33283d6a0 100644
+--- a/src/mip/alns_cp.rs
++++ b/src/mip/alns_cp.rs
+@@ -42,6 +42,34 @@ pub(crate) fn split_on() -> bool {
+     !val().is_some_and(|v| v.contains('w'))
+ }
+ 
++/// `ENOMOTO_MIP_LNSCALL` (試作、既定は切。analysis/dynparam_20261223/lnscall.md): 1 回の呼び出しを分けた 1 切れの手間の上限 (今は
++/// `ENOMOTO_T_MIP_LNS_CALL_MIN` で決め打ち) を近傍ごとに持つ。値の文字で選ぶ。
++/// - `a`: 1 切れが上限いっぱいで時間の上限で止まり、サブ MIP のノードが 0 (根の LP も終わらない) なら、その切れは近傍の大きさについて
++///   何も分からなかった回とみなす。難しさ d を下げず (今は下げて近傍を縮め続ける、analysis/treeinc_20261222 §9.3)、その近傍の 1 切れの
++///   上限を倍にする (払った手間と同じだけ足して測り直す ski-rental の形。新しい数はない)。根が終われば以後は倍にしない。
++///   上限が `LNS_CALL_MIN` を超えた近傍がある間は、1 回の期限 (2 × 予算の残り) が上限の最も小さい近傍の分に届くまで呼ばずに貯める
++///   (期限の床 `LNS_CALL_MIN` で予算を前借りすると、大きな 1 切れが呼ぶ回数を減らす: treeinc §11.3 の ax が nexp で 1/20)。
++///   1 切れが期限で切り詰められた (上限いっぱいでない) 回は倍にしない。手間は手間の時計だけで数える
++pub(crate) fn lnscall(c: char) -> bool {
++    env_str!("ENOMOTO_MIP_LNSCALL").is_some_and(|v| v.contains(c))
++}
++
++thread_local! {
++    /// `ENOMOTO_MIP_LNSCALL` ([`lnscall`]): 今の 1 切れが近傍の上限いっぱいで与えられたか ([`Solver::alns`] の分けたループが立て、[`Solver::alns_cp_run`] が読む)
++    pub(crate) static LNSCALL_FULL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
++}
++
++/// `ENOMOTO_MIP_LNSCALL` ([`lnscall`]): 近傍 `k` の 1 切れの上限 (手間)。`p0` は `ENOMOTO_T_MIP_LNS_CALL_MIN` の手間
++pub(crate) fn lnscall_need(k: usize, p0: f64) -> f64 {
++    state().need[k].max(p0)
++}
++
++/// `ENOMOTO_MIP_LNSCALL` ([`lnscall`]): 使う近傍の 1 切れの上限の最小 (手間)
++pub(crate) fn lnscall_need_min(p0: f64) -> f64 {
++    let s = state();
++    (0..NARM).filter(|&k| arm_on(k) && (k == 0 || !s.off[k])).map(|k| s.need[k].max(p0)).fold(f64::INFINITY, f64::min)
++}
++
+ /// `ENOMOTO_MIP_ALNS_XO` (試作、既定では使わない。analysis/cuopt_20261202/README.md 5 節): cuOpt の解の集団と交叉 (diversity/) から取った 3 つ。
+ /// 値の文字で選ぶ (例 `cgp`)。どれも新しい閾値を置かない。
+ /// - `c`: 近傍 `xo` (交叉) を足す。暫定解と解のプールの 1 解 (暫定解と整数部が違う解から乱数で 1 つ) で値の違う整数列を先に外し、
+@@ -286,6 +314,10 @@ pub(crate) fn summary() {
+             eprintln!("MIP: LCGNBR: activity looked up {} times: 1T engine none {} tainted {} no conflicts {}, 4T copy none {}, usable {}", w.iter().sum::<u64>(), w[0], w[1], w[2], w[3], w[4]);
+         }
+     }
++    if lnscall('a') {
++        let p0 = tunable!("ENOMOTO_T_MIP_LNS_CALL_MIN", 0.3, f64) * 1e9;
++        eprintln!("ALNS-CP lnscall need (tick s) {}", fmt(s.need[..n].iter().map(|v| format!("{:.3}", v.max(p0) * 1e-9)).collect()));
++    }
+     if hint_on() {
+         let h: Vec<u64> = HINT_STATS.iter().map(|c| c.load(std::sync::atomic::Ordering::Relaxed)).collect();
+         eprintln!("ALNS-CP hint: FJ from the incumbent in the sub-MIP {} times, accepted {}", h[0], h[1]);
+@@ -320,11 +352,13 @@ pub(crate) struct AlnsCp {
+     pub off: [bool; NARM],
+     /// 腕の重み (型の割合。初めは 1、構造の近傍 (`bigm`) は最初に作った時に型の割合を置く): UCB の値に掛け、試しの段の巡回は 回数 ÷ 重み で選ぶ
+     pub w: [f64; NARM],
++    /// `ENOMOTO_MIP_LNSCALL` ([`lnscall`]): 近傍ごとの 1 切れの上限 (手間。0 なら `ENOMOTO_T_MIP_LNS_CALL_MIN`)
++    pub need: [f64; NARM],
+ }
+ 
+ impl AlnsCp {
+     pub const fn new() -> Self {
+-        AlnsCp { d: [Adaptive::new(); NARM], calls: [0; NARM], avg: [0.0; NARM], solved: [0; NARM], improved: [0; NARM], work: [0.0; NARM], off: [false; NARM], w: [1.0; NARM] }
++        AlnsCp { d: [Adaptive::new(); NARM], calls: [0; NARM], avg: [0.0; NARM], solved: [0; NARM], improved: [0; NARM], work: [0.0; NARM], off: [false; NARM], w: [1.0; NARM], need: [0.0; NARM] }
+     }
+     /// CP-SAT の `GetUCBScore`
+     pub fn ucb(&self, k: usize, total: u64) -> f64 {
+@@ -795,16 +829,26 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         } else if hint_on() {
+             super::SUBMIP_HINT.with(|s| *s.borrow_mut() = Some(inc.clone()));
+         }
++        // `ENOMOTO_MIP_LNSCALL` の `a` ([`lnscall`]): 1 切れが上限いっぱいで与えられたか (呼ぶ側が立てる。読んだら消す)
++        let full = LNSCALL_FULL.with(|c| c.replace(false));
++        if full {
++            self.last_submip_nodes = u64::MAX;
++        }
+         let r = self.solve_submip_problem(sub, 500, None);
+         super::SUBMIP_HINT.with(|s| *s.borrow_mut() = None);
+         let dt = (crate::ticks::total() - t0) / 1e9;
+         let z1 = self.incumbent.as_ref().map_or(z0, |(z, _)| *z);
+         let Some((st, acc)) = r else { return false };
+         let solved = matches!(st, MipStatus::Optimal | MipStatus::Infeasible);
++        // 上限いっぱいの 1 切れで時間の上限に当たり、サブ MIP の根も終わらなかった: d は動かさず、その近傍の 1 切れの上限を倍にする
++        let root_unfinished = full && lnscall('a') && st == MipStatus::TimeLimit && self.last_submip_nodes == 0 && z1 >= z0;
+         let mut s = state();
+         if solved {
+             s.d[k].increase();
+             s.solved[k] += 1;
++        } else if root_unfinished {
++            let p0 = tunable!("ENOMOTO_T_MIP_LNS_CALL_MIN", 0.3, f64) * 1e9;
++            s.need[k] = 2.0 * s.need[k].max(p0);
+         } else {
+             s.d[k].decrease();
+         }
+@@ -817,7 +861,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         let s = s.clone();
+         if self.params.verbose {
+             eprintln!(
+-                "MIP:   ALNS-CP tid {} {} d {d:.3} -> {:.3} relaxed {}/{} {st:?} improved {acc} z {z0:.6e} -> {z1:.6e} dtick {dt:.3} ({:.2}s) calls {:?} solved {:?} improved {:?}",
++                "MIP:   ALNS-CP tid {} {} d {d:.3} -> {:.3} relaxed {}/{} {st:?} improved {acc} z {z0:.6e} -> {z1:.6e} dtick {dt:.3} ({:.2}s) calls {:?} solved {:?} improved {:?}{}",
+                 self.pool_tid,
+                 NAMES[k],
+                 s.d[k].value,
+@@ -826,7 +870,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 w0.elapsed().as_secs_f64(),
+                 s.calls,
+                 s.solved,
+-                s.improved
++                s.improved,
++                if lnscall('a') { format!(" lnscall full {full} nodes {} need {:.3}{}", self.last_submip_nodes, s.need[k].max(tunable!("ENOMOTO_T_MIP_LNS_CALL_MIN", 0.3, f64) * 1e9) * 1e-9, if root_unfinished { " doubled" } else { "" }) } else { String::new() }
+             );
+         }
+         acc && z1 < z0
+diff --git a/src/mip/heuristics.rs b/src/mip/heuristics.rs
+index 1e7207b19..82ba8637d 100644
+--- a/src/mip/heuristics.rs
++++ b/src/mip/heuristics.rs
+@@ -4398,8 +4398,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                     // 試作 `ENOMOTO_MIP_HSTREE` ([`super::hstree`]): HiGHS の形の RINS (1 回の手間の期限は付けない)
+                     self.hs_tree_run()
+                 } else if split {
+-                    let _g = crate::ticks::budget_guard(piece.min(crate::ticks::left()));
+-                    self.alns_cp_run(k, x)
++                    // 試作 `ENOMOTO_MIP_LNSCALL` の `a` ([`super::alns_cp::lnscall`]): 1 切れの上限を近傍ごとの値にする
++                    // (上限いっぱいで与えたかを [`Solver::alns_cp_run`] に渡す。期限で切り詰めた切れは倍にしない)
++                    let lc = super::alns_cp::lnscall('a');
++                    let need = if lc { super::alns_cp::lnscall_need(k, piece) } else { piece };
++                    let left = crate::ticks::left();
++                    if lc {
++                        super::alns_cp::LNSCALL_FULL.with(|c| c.set(need <= left));
++                    }
++                    let _g = crate::ticks::budget_guard(need.min(left));
++                    let ok = self.alns_cp_run(k, x);
++                    if lc {
++                        super::alns_cp::LNSCALL_FULL.with(|c| c.set(false));
++                    }
++                    ok
+                 } else {
+                     self.alns_cp_run(k, x)
+                 };
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index d0ad2c4f7..cfb7e908a 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -24031,6 +24031,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                             Some(m) => tunable!("ENOMOTO_T_MIP_LNS_CALL_MULT", 2.0, f64) * lns_avail >= m,
+                             None => true,
+                         };
++                    // 試作 `ENOMOTO_MIP_LNSCALL` の `a` ([`super::alns_cp::lnscall`]): 近傍の 1 切れの上限が `LNS_CALL_MIN` を超えた後は、
++                    // 1 回の期限 (2 × 予算の残り) がその最小に届くまで呼ばずに貯める (床で前借りして呼ぶ回数を減らさない)
++                    let lns_ok = lns_ok
++                        && !(tk_n && super::alns_cp::lnscall('a') && super::alns_cp::on() && {
++                            let p0 = tunable!("ENOMOTO_T_MIP_LNS_CALL_MIN", 0.3, f64) * 1e9;
++                            let m = super::alns_cp::lnscall_need_min(p0);
++                            m > p0 && 2.0 * lns_avail_tk < m
++                        });
+                     let lns_freq = if lns_time { tunable!("ENOMOTO_T_MIP_LNS_FREQ", 50u64, u64) } else { 100 };
+                     let lns_freq = if stalled { lns_freq.min(tunable!("ENOMOTO_T_MIP_ROBUST_LNSFREQ_NODES", 10u64, u64).max(1)) } else { lns_freq };
+                     // 木を分け合うときは一部のスレッドだけが大近傍探索・ダイビングを回す ([`Solver::tree_heur_allowed`])
