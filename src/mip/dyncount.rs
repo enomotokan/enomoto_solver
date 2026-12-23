@@ -5,7 +5,7 @@
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 /// 数える物の名前 (出力の鍵。並びは [`C`] の添字)
-const NAMES: [&str; 51] = [
+const NAMES: [&str; 59] = [
     // 木の中の分離 (`ENOMOTO_T_MIP_TREE_SEP_RATE`): 効いた割合が閾値以上で分離 / 閾値未満で試しの分離 / 閾値未満で分離しない / 時間の予算で止めた
     "tsep_pass", "tsep_probe", "tsep_skip", "tsep_budget_stop",
     // 強分枝の止まり方 (1 ノードの強分枝の候補の繰り返しを止めた理由): 信頼できる候補に来た / `SB_MAXCAND` / `SB_LOOKAHEAD` / 予算 (`SB_QUOT`) / その他 (時間・強分枝なし)
@@ -43,9 +43,14 @@ const NAMES: [&str; 51] = [
     "sbq_node", "sbq_chg", "sbq_top", "sbq_ln_e6",
     // 選びの中の強分枝の反復 / ノードの LP の反復 / 半分・2 倍の違いのうち、しきい値だけによるノード (予算の判定は同じ) / 選びの始めの信頼度のしきい値の和 × 1e3
     "sbq_iter", "sbq_nodeiter", "sbq_half_thr", "sbq_dbl_thr", "sbq_thr_e3",
+    // 既定の予算 (0.125 × ノードの反復 + 25000) なら始めから予算切れだったのに強分枝をしたノード (予算を増やした腕で > 0) の、
+    // 数 / 選んだ列が 1 位と違った数 / ln の和 × 1e6 / 節約の割合 (`SBEARN` の模型) の和 × 1e6 / 切れた子 / 反復
+    "sbq_x_node", "sbq_x_chg", "sbq_x_ln_e6", "sbq_x_frac_e6", "sbq_x_cut", "sbq_x_iter",
+    // 強分枝をしたノード全部の節約の割合の和 × 1e6 / 切れた子
+    "sbq_frac_e6", "sbq_cut",
 ];
 
-static C: [AtomicU64; 51] = [const { AtomicU64::new(0) }; 51];
+static C: [AtomicU64; 59] = [const { AtomicU64::new(0) }; 59];
 
 pub(crate) const TSEP_PASS: usize = 0;
 pub(crate) const TSEP_PROBE: usize = 1;
@@ -99,6 +104,14 @@ pub(crate) const SBQ_NODEITER: usize = 47;
 pub(crate) const SBQ_HALF_THR: usize = 48;
 pub(crate) const SBQ_DBL_THR: usize = 49;
 pub(crate) const SBQ_THR: usize = 50;
+pub(crate) const SBQ_X_NODE: usize = 51;
+pub(crate) const SBQ_X_CHG: usize = 52;
+pub(crate) const SBQ_X_LN: usize = 53;
+pub(crate) const SBQ_X_FRAC: usize = 54;
+pub(crate) const SBQ_X_CUT: usize = 55;
+pub(crate) const SBQ_X_ITER: usize = 56;
+pub(crate) const SBQ_FRAC: usize = 57;
+pub(crate) const SBQ_CUT: usize = 58;
 
 /// 数えるか (`ENOMOTO_MIP_DYNCOUNT` が空・`0` 以外)
 pub(crate) fn on() -> bool {
