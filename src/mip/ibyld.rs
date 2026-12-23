@@ -10,6 +10,12 @@
 //!   次のラウンドから implbd を `forced` にせず、他の族と同じ選び (質の閾値・平行度・本数の上限) で競らせる。上回れば `forced` に戻す。
 //!   比べる相手は他の族なので、新しい決め打ちの値はない。最初のラウンド (まだ数えがない) と、implbd か他の族のどちらかがまだ
 //!   1 本も足されていない間は、今の既定のとおり `forced` で始める。
+//! - `q` (HEAD5 の依頼 2026-12-23、`s` では pg5_34 で 2442 → 2181 本しか減らなかったため): implbd を `forced` のまま、本数に枠を付ける。
+//!   次のラウンドの枠 = 前のラウンドで足した implbd のうち、LP を解き直した後に張り付いていた本数。前のラウンドで足した implbd が
+//!   全部張り付いていれば枠を外す (実績で広げる)。違反の大きい順に枠まで採る。最初のラウンドは成果がないので枠なし (今のとおり)。
+//!   決め打ちの値はない。`s` と一緒に使うと、`s` の判定で選びに通すときも同じ枠を掛ける。
+//! - 詳しい表示のとき、ラウンドごとに `MIP: IBYLD round` の行 (LP の行の数、前のラウンドで足した implbd と他の族の本数・張り付いた本数・
+//!   次の LP までに LP から外れた本数、次の枠)。
 //! - `r` (設計の 3): 根のカットのループの終わりに、implbd から足した行のうち今の LP で張り付いていない (論理変数が基底で活動が右辺より小さい)
 //!   ものを LP から外す (木に持ち込まない。外し方は [`super::Solver::remove_inactive_cuts`] と同じ形で、まとめたカットの行は外さない)。
 //! - サブ MIP では使わない。手間は手間の時計で数えるので、1 スレッドで同じ種なら結果は決まる。
@@ -27,7 +33,7 @@ pub(super) fn has(c: char) -> bool {
 
 /// 試作を使うか (どれかの文字があれば数える)
 pub(super) fn on() -> bool {
-    has('s') || has('r')
+    has('s') || has('r') || has('q')
 }
 
 /// 根のカットのループの間の数え ([`super::separation::SepState`] に置く)
@@ -49,6 +55,13 @@ pub(super) struct IbYield {
     pub(super) unforced: bool,
     /// `s`: forced をやめた回数・戻した回数
     switches: [u32; 2],
+    /// 表示するか・今の LP の行の数 (表示用。[`Self::observe`] の前に入れる)
+    pub(super) verbose: bool,
+    pub(super) lp_rows: usize,
+    /// `q`: 次のラウンドの implbd の本数の枠 (`None` は枠なし)
+    pub(super) quota: Option<usize>,
+    /// 数えたラウンドの数
+    rounds: u32,
 }
 
 /// 族の番号 (面の頂点の印を除く)
@@ -78,19 +91,40 @@ impl IbYield {
         let dg = if obj.is_finite() && self.last_obj.is_finite() { (obj - self.last_obj).max(0.0) } else { 0.0 };
         let dw = (crate::ticks::total() - self.last_ticks).max(0.0);
         let share = 1.0 / self.last.len() as f64;
+        // このラウンドの数え: [implbd, 他の族] × [足した, 張り付いた, 外れた]
+        let mut rd = [[0usize; 3]; 2];
         for &(id, f) in &self.last {
             let f = f as usize;
             if f >= NSRC {
                 continue;
             }
+            let g = (f != SRC_IMPLBD as usize) as usize;
+            rd[g][0] += 1;
             self.added[f] += 1;
-            if tight_of(id) == Some(true) {
-                self.tight[f] += 1;
+            match tight_of(id) {
+                Some(true) => {
+                    self.tight[f] += 1;
+                    rd[g][1] += 1;
+                }
+                Some(false) => {}
+                None => rd[g][2] += 1,
             }
             self.gain[f] += dg * share;
             self.work[f] += dw * share;
         }
         self.last.clear();
+        self.rounds += 1;
+        if has('q') && rd[0][0] > 0 {
+            // 足した implbd が全部張り付いていれば枠を外す。そうでなければ張り付いた本数を次の枠にする
+            self.quota = if rd[0][1] >= rd[0][0] { None } else { Some(rd[0][1]) };
+        }
+        if self.verbose {
+            eprintln!(
+                "MIP: IBYLD round {}: lp rows {}, implbd added {} tight {} gone {}, others added {} tight {} gone {}, gain {:.4e}, work {:.3e}, next quota {}",
+                self.rounds, self.lp_rows, rd[0][0], rd[0][1], rd[0][2], rd[1][0], rd[1][1], rd[1][2], dg, dw,
+                self.quota.map_or("none".to_string(), |q| q.to_string())
+            );
+        }
         if has('s') {
             let ib = SRC_IMPLBD as usize;
             let (ot, oa) = (0..NSRC).filter(|&f| f != ib).fold((0u64, 0u64), |(t, a), f| (t + self.tight[f], a + self.added[f]));
@@ -118,8 +152,8 @@ impl IbYield {
             }
         }
         format!(
-            "MIP: IBYLD: tight/added by family:{s}; implbd forced {} (unforced {} times, back {} times)",
-            !self.unforced, self.switches[0], self.switches[1]
+            "MIP: IBYLD: tight/added by family:{s}; implbd forced {} (unforced {} times, back {} times), last quota {}",
+            !self.unforced, self.switches[0], self.switches[1], self.quota.map_or("none".to_string(), |q| q.to_string())
         )
     }
 }

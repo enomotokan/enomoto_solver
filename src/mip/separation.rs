@@ -7484,6 +7484,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let obj = self.lp.objective();
         let tight = |id: u64| pos.get(&id).filter(|&&i| i < mr).map(|&i| b.row[i] != VarStatus::Basic);
         let mut st = std::mem::take(&mut self.sep.ibyld);
+        st.verbose = self.params.verbose;
+        st.lp_rows = mr;
         st.observe(obj, tight);
         self.sep.ibyld = st;
     }
@@ -10580,6 +10582,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             viol.append(&mut merged);
             viol.sort_by(|a, b| b.0.total_cmp(&a.0));
             let n0 = cands.len();
+            // 試作 `ENOMOTO_MIP_IBYLD` の `q` ([`super::ibyld`]): 根では、前のラウンドで張り付いた implbd の本数を枠にする (違反の大きい順)
+            let max_ib = match self.sep.ibyld.quota {
+                Some(q) if super::ibyld::has('q') && !light && !self.params.submip => max_ib.min(q),
+                _ => max_ib,
+            };
             for (_, raw) in viol.into_iter().take(max_ib) {
                 push(Some(raw), &mut cands, self);
             }
