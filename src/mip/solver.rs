@@ -2502,6 +2502,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     proof_state: std::collections::VecDeque<ProofState>,
     /// 生きている証明の通し番号を古い順に、[自前, 取り込み] ごとに (上限を分けて古いものから捨てるため)。
     proof_fifo: [std::collections::VecDeque<u64>; 3],
+    /// 診断 `ENOMOTO_MIP_PROOFSHADOW` ([`super::proofshadow`]、既定は切): 大きさを変えた影の溜め (外側の求解だけ)
+    proof_shadow: Option<Box<super::proofshadow::Shadow>>,
     /// 捨てた (中身を空にした) が、まだ `dual_proofs` に残っている証明の数。
     proof_dead: usize,
     /// 証明ごとの、前に捨てる候補になってから刈り込み・締め付けに使われたかの印 (木を分け合うとき、`ENOMOTO_MIP_PROOF_NO_AGING` でなければ: 捨てるときに
@@ -10223,6 +10225,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         proof_pending_cuts: None,
         proof_state: std::collections::VecDeque::new(),
         proof_fifo: [std::collections::VecDeque::new(), std::collections::VecDeque::new(), std::collections::VecDeque::new()],
+        proof_shadow: (!params.submip && super::proofshadow::on()).then(Default::default),
         proof_dead: 0,
         proof_ref: std::collections::VecDeque::new(),
         proof_col_index: [Vec::new(), Vec::new()],
@@ -23171,6 +23174,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
             } else {
                 prop_ok
             };
+            // 診断 `ENOMOTO_MIP_DIAG_S3SHADOW` ([`super::s3shadow`]): 連続列の小さな締めも採っていたら何が起きたか (境界は変えない)
+            let mut s3_shadow = (prop_ok && node.depth > 0 && !self.params.submip && super::s3shadow::on()).then(|| {
+                let r = self.dom.s3_shadow(self.p);
+                super::s3shadow::note(&r);
+                r
+            });
             self.nl_after_prop();
             if !prop_ok {
                 // `4`: 伝播で閉じたノードは、そのノードで LCG の節の締めがあれば数える。`5`・`6`: 矛盾の行で使った境界に LCG 由来の印があれば数える
@@ -23509,7 +23518,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let _ = crate::simplex::slope_intercept_dual::take_range_slack();
                     crate::simplex::slope_intercept_dual::set_range_slack_active(true);
                 }
+                let s3_k0 = s3_shadow.is_some().then(crate::ticks::work_clock);
                 let mut st = { let _g = det_l_guard(); self.lp.solve(&capped(self, iter_limit)) };
+                if let (Some(r), Some(k0)) = (s3_shadow.take(), s3_k0) {
+                    let w = crate::ticks::work_clock() - k0;
+                    let opt = st == LpStatus::Optimal;
+                    let pruned = matches!(st, LpStatus::Infeasible | LpStatus::ObjectiveBound) || (opt && self.lp.objective() + self.p.offset >= self.prune_limit());
+                    let x = (opt && !pruned).then(|| self.lp.col_values());
+                    super::s3shadow::note_lp(&r, pruned, x.as_deref(), w);
+                }
                 if rs_mode {
                     crate::simplex::slope_intercept_dual::set_range_slack_active(false);
                 }
@@ -35515,6 +35532,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 super::dyncount::inc(super::dyncount::PROOF_CAP_EVICT);
             }
         }
+        if let Some(sh) = self.proof_shadow.as_mut() {
+            sh.add(p.n, &coefs, &keys, konst, obj, (cat == 1) as usize, cap, nnz_cap);
+        }
         while self.proof_fifo[cat].len() >= cap {
             self.proof_evict(cat);
         }
@@ -36190,6 +36210,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 既定ではリテラルの衝突プールに入れる (行にして証明のプールに入れると、数が多いので双対証明を追い出す)
         let rows = env_str!("ENOMOTO_MIP_MULTI_CONFLICT_ROWS").is_some();
         let metas: Vec<super::conflict_pool::DeepMeta> = if super::conflict_pool::confdeep_diag() {
+            super::conflict_pool::conflev_work(&super::domain::CONF_LEVW.with(|m| std::mem::take(&mut *m.borrow_mut())));
             super::domain::CONF_META.with(|m| std::mem::take(&mut *m.borrow_mut()))
         } else {
             Vec::new()
@@ -39672,6 +39693,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 双対証明と衝突制約で今の定義域を調べる: どれかが破れていれば偽 (枝刈り)。そうでなければ整数列の
     /// 境界を締め、締めたら伝播し直す (その結果矛盾すれば偽)。
     pub(super) fn apply_dual_proofs(&mut self) -> bool {
+        // 診断 `ENOMOTO_MIP_PROOFSHADOW`: 始めの境界で影の溜めを評価する (道筋は変えない)
+        let Some(mut sh) = self.proof_shadow.take() else { return self.apply_dual_proofs_body() };
+        xp("p_enter");
+        let obj_lim = self.prune_limit() - self.p.offset;
+        let d = sh.eval(&self.dom.lo, &self.dom.up, &self.p.is_int, obj_lim, gap1_proof_tol);
+        self.proof_shadow = Some(sh);
+        xp("p_shadow");
+        let ok = self.apply_dual_proofs_body();
+        if let Some(sh) = self.proof_shadow.as_mut() {
+            sh.compare(d, !ok);
+        }
+        ok
+    }
+
+    /// [`Self::apply_dual_proofs`] の本体
+    fn apply_dual_proofs_body(&mut self) -> bool {
         // 区間計時 (`ENOMOTO_MIP_XPROF`): 呼ぶ前の時間を切る (木のノードの外 (伝播のやり直し) からも呼ばれる)
         xp("p_enter");
         if self.dual_proofs.is_empty() {
@@ -47868,6 +47905,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if super::conflict_pool::confdeep_diag() && !self.params.submip {
                 for l in super::conflict_pool::DEEP.lock().unwrap().report() {
+                    eprintln!("{l}");
+                }
+                for l in super::conflict_pool::conflev_report() {
                     eprintln!("{l}");
                 }
             }
