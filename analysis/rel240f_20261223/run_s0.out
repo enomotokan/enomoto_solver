@@ -90,3 +90,69 @@ neos-4413714-turia def_t1 1 optimal 318.15753598800075 1799
 supportcase26 def_t1 1 time_limit 600.0104797530003 145
 fast0507 def_t1 1 time_limit 600.0437476250008 874
 gmu-35-40 def_t1 1 time_limit 600.0381011409991 305
+版: {'cur': '0.3.0 /home/user/es_rel240f/python/enomoto_solver/__init__.py'} cur-6e171bfd5
+== 1. git の版・作業木
+  作業木 /home/user/es_rel240f
+  版 32d787f11be647162c698f0d97ab19927e22e1cb (2026-12-23 11:45:20 +0000)
+  ok: src・python・Cargo.*・pyproject.toml に未コミットの変更なし
+== 2. 読み込むソルバー
+  import enomoto_solver -> /home/user/es_rel240f/python/enomoto_solver/__init__.py (版 0.3.0)
+  ok: この作業木の python/ を読む
+  ok: .so (/home/user/es_rel240f/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so) は target/release/lib_core.so と同じ
+  ok: lib_core.so は src より新しい
+== 3. highspy
+  pip show highspy: 1.16.1、import した版: 1.16.1 (PYTHONPATH=/home/user/es_rel240f/python)
+  ok: import する highspy は 1.16.1
+== 4. ディスクの空き
+  /dev/vda        252G   31G   39G  45% /
+  ok: 空き 5 GB 以上
+== 5. 台の表示
+  ホスト名 vm
+  CPU(s):                                  4
+  Model name:                              Intel(R) Xeon(R) Processor @ 2.30GHz
+  Thread(s) per core:                      1
+  Core(s) per socket:                      4
+  Socket(s):                               1
+  /proc/cpuinfo: cpu MHz		: 2300.000
+  nproc 4
+  メモリ 15 GB (使用 0 GB、空き 14 GB)
+== 6. ほかの計測・ビルド
+  ok: 走っている計測・ビルドなし
+  ok: 計測中の印なし
+== 7. drop_caches
+  ok: 計測で動く台本に drop_caches への書き込みなし
+  注: 計測では使わない台本に drop_caches への書き込みがある (使わないこと): scripts/auto_bench/mitt_full.py
+
+preflight: OK
+
+rd-rplusc-21 def_t1 1 time_limit 600.0455866739976 320
+supportcase33 def_t1 1 optimal 500.7686494139998 458
+CMS750_4 def_t1 1 time_limit 600.0701104140026 512
+rocI-4-11 def_t1 1 optimal 478.03423519400167 109
+neos-933966 def_t1 1 time_limit 600.024727111002 344
+ex10 def_t1 1 optimal 61.29945891999887 459
+neos-1171448 def_t1 1 optimal 105.06139763799729 224
+neos-3402294-bobin def_t1 1 optimal 101.09722168200096 829
+fiball def_t1 1 optimal 70.09521743000005 771
+neos-3627168-kasai def_t1 1 optimal 122.45648566100135 147
+30n20b8 def_t1 1 optimal 24.947937474000355 322
+net12 def_t1 1 optimal 598.2800158790014 233
+pk1 def_t1 1 optimal 65.3865217240018 76
+h80x6320d def_t1 1 optimal 30.561951568997756 208
+n5-3 def_t1 1 optimal 22.701407076001487 82
+neos-1445765 def_t1 1 optimal 28.29796311500104 175
+fhnw-binpack4-4 def_t1 1 infeasible 4.847028352996858 47
+physiciansched6-2 def_t1 1 optimal 19.09673605500211 519
+cbs-cta def_t1 1 optimal 3.481483773997752 146
+mas76 def_t1 1 optimal 27.070501412999874 73
+ns1116954 def_t1 1 optimal 10.288313323002512 260
+neos-957323 def_t1 1 optimal 17.25373652900089 275
+neos-3381206-awhea def_t1 1 optimal 4.98686266599907 145
+markshare2 def_t1 1 optimal 2.7930209349979123 38
+chromaticindex512-7 def_t1 1 optimal 5.509807652000745 191
+decomp2 def_t1 1 optimal 0.5078961919971334 91
+markshare_4_0 def_t1 1 optimal 0.005950927999947453 0
+s100 def_t4 1 time_limit 600.8531405779977 7237
+supportcase12 def_t4 1 time_limit 600.4897157090018 8007
+ns1760995 def_t4 1 time_limit 600.3785013470006 8427
+savsched1 def_t4 1 time_limit 600.5239319149987 7924

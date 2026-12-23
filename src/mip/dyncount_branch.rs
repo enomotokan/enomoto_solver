@@ -54,7 +54,8 @@ const NAMES: [&str; N] = [
 
 static C: [[AtomicU64; 3]; N] = [const { [const { AtomicU64::new(0) }; 3] }; N];
 /// 数えの確かめ: [付け直した選び (強分枝なし), そのうち付け直した 1 位が本当に選んだ列と違う, 同じ (強分枝あり), 違う]
-static CHECK: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+/// 5 つ目からは強分枝ありの違いの内訳: [測った時の点数・選びの始めの擬似費用の点数で並べ直せば選んだ列が 1 位, それでも 1 位は測っていない候補, そのほか]
+static CHECK: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7];
 
 /// `k` の判定を 1 回足す (半分・2 倍で判断が変わるか)。呼ぶ側で [`on`] と主の木かを見る
 #[inline]
@@ -100,7 +101,7 @@ impl Counts {
                 out.push(format!("\"b_{n}_{s}\":{}", x.swap(0, Relaxed)));
             }
         }
-        for (n, c) in ["b_chk_nosb", "b_chk_nosb_diff", "b_chk_sb", "b_chk_sb_diff"].iter().zip(CHECK.iter()) {
+        for (n, c) in ["b_chk_nosb", "b_chk_nosb_diff", "b_chk_sb", "b_chk_sb_diff", "b_chk_sb_time", "b_chk_sb_unmeas", "b_chk_sb_other"].iter().zip(CHECK.iter()) {
             out.push(format!("\"{n}\":{}", c.swap(0, Relaxed)));
         }
     }
@@ -204,10 +205,10 @@ pub(crate) fn row_effect(row: &[(usize, f64)], rhs: f64, is_int: &[bool], lo: &[
 }
 
 impl<'a, L: MipLp> Solver<'a, L> {
-    /// 選びの終わりに、値を半分・2 倍にしたら選ぶ列が変わるかを数える。`ev` は強分枝で測った候補の (列, 両側の伸び)、`actual` は選んだ列。
+    /// 選びの終わりに、値を半分・2 倍にしたら選ぶ列が変わるかを数える。`ev` は強分枝で測った候補の (列, 両側の伸び, 測った時の点数)、`actual` は選んだ列。
     /// 測った候補は測った伸びで、ほかは擬似費用で点数を付け直し、最も高い列を取る (同じ値なら既定の並びの前のもの)。
     /// 強分枝をした回では、測った候補の集まりは既定のまま (測る順・数の違いは見ない)
-    pub(super) fn dcb_select(&mut self, cands: &[(usize, f64, f64)], ev: &[(usize, [f64; 2])], actual: Option<usize>) {
+    pub(super) fn dcb_select(&mut self, cands: &[(usize, f64, f64)], ev: &[(usize, [f64; 2], f64)], actual: Option<usize>) {
         let Some(actual) = actual else { return };
         let sh = self.dcb_ramp.get_or_insert_with(Default::default);
         sh.sel += 1;
@@ -233,6 +234,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let q = if ev.is_empty() { 0 } else { 2 };
         CHECK[q].fetch_add(1, Relaxed);
         CHECK[q + 1].fetch_add((base != actual) as u64, Relaxed);
+        if q == 2 && base != actual {
+            let mut b = (usize::MAX, f64::MIN, false);
+            for c in cands {
+                let e = ev.iter().find(|e| e.0 == c.0);
+                let s = e.map_or(c.2, |e| e.2);
+                if s > b.1 {
+                    b = (c.0, s, e.is_some());
+                }
+            }
+            CHECK[if b.0 == actual { 4 } else if !b.2 { 5 } else { 6 }].fetch_add(1, Relaxed);
+        }
         if cands.len() < 2 {
             for k in 0..=K::DegSlope as usize {
                 C[k][0].fetch_add(1, Relaxed);
