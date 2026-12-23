@@ -296,6 +296,8 @@ pub struct BoundImpl {
 thread_local! {
     /// 診断 `ENOMOTO_MIP_CONFDEEP_DIAG` ([`super::conflict_pool::confdeep_diag`]): [`Domain::analyze_multi_bumps`] が返した衝突ごとの形
     /// (返した順)。呼ぶ側が取り出す
+    /// 同じ診断: 直前の解析の、段ごとの [段, 必要な段の上限 need, 説明に読んだ項, ナノ秒] ([`super::conflict_pool::conflev_work`])
+    pub static CONF_LEVW: std::cell::RefCell<Vec<[u64; 4]>> = const { std::cell::RefCell::new(Vec::new()) };
     pub static CONF_META: std::cell::RefCell<Vec<super::conflict_pool::DeepMeta>> = const { std::cell::RefCell::new(Vec::new()) };
     static DEBUG_WORK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// 境界を変える・戻すときに更新した行の活動の数 (列の長さの合計、スレッドごと)。`ENOMOTO_MIP_PRESOLVE_WORK` のプロービングの
@@ -782,6 +784,45 @@ impl Domain {
         }
     }
 
+    /// 診断 `ENOMOTO_MIP_DIAG_S3SHADOW` ([`super::s3shadow`]): 写しの上で、連続列の締めの幅の下限を緩めながら全部の行を伝播する。手間の数は元に戻す
+    pub(super) fn s3_shadow(&self, p: &MipProblem) -> [super::s3shadow::Step; 4] {
+        let snap = crate::ticks::snap();
+        let (a0, c0, d0, w0) = (act_work(), chg_count(), DEBUG_WORK.with(|w| w.get()), work_cuts());
+        let mut d = self.clone();
+        let mut out: [super::s3shadow::Step; 4] = Default::default();
+        for (s, &f) in out.iter_mut().zip(&super::s3shadow::FRACS) {
+            let (k0, t0, cut0) = (d.stack.len(), crate::ticks::work_clock(), work_cuts());
+            // 先頭の段は定義域の今の決まり (既定 0.3) のまま
+            if f < super::s3shadow::FRACS[0] {
+                d.cont_frac = Some(f);
+            }
+            for i in 0..p.m {
+                d.mark_row(i);
+            }
+            s.ran = true;
+            s.inf = !d.propagate(p);
+            s.cap = work_cuts() > cut0;
+            s.work = crate::ticks::work_clock() - t0;
+            for c in &d.stack[k0..] {
+                if p.is_int[c.col] {
+                    s.ints.push((c.col, c.upper, c.new));
+                    s.n_fix += (d.lo[c.col] == d.up[c.col]) as usize;
+                } else {
+                    s.n_cont += 1;
+                }
+            }
+            if s.inf {
+                break;
+            }
+        }
+        ACT_WORK.with(|w| w.set(a0));
+        CHG_COUNT.with(|w| w.set(c0));
+        DEBUG_WORK.with(|w| w.set(d0));
+        WORK_CUTS.with(|w| w.set(w0));
+        crate::ticks::restore(&snap);
+        out
+    }
+
     fn mark_row(&mut self, i: usize) {
         if !self.in_queue[i] {
             self.in_queue[i] = true;
@@ -1122,7 +1163,9 @@ impl Domain {
         debug_assert!(self.stack.is_empty());
         let rounds = tunable!("ENOMOTO_T_MIP_FIXMORE_ROUNDS", 50usize, usize);
         let mut ok = true;
+        let mut used = 0usize;
         for _ in 0..rounds {
+            used += 1;
             if !self.propagate(p) {
                 ok = false;
                 break;
@@ -1131,6 +1174,7 @@ impl Domain {
                 break;
             }
         }
+        super::dyncount_branch::rec_main(super::dyncount_branch::K::FixmoreRounds, used > rounds / 2, ok && self.has_pending());
         GF_STATS[0].fetch_add(1, Relaxed);
         if !ok {
             self.backtrack_to(p, 0);
@@ -1309,6 +1353,7 @@ impl Domain {
                                 eprintln!("MIP_DEBUG_SOL: implication x{j} = {} => x{k} = {w} is violated by the debug solution (x{j} {}, x{k} {})", self.lo[j], x[j], x[k]);
                             }
                         }
+                        let h0 = self.impl_hits[0];
                         if c % 2 == 0 {
                             if self.up[k] > 0.0 {
                                 self.impl_hits[0] += 1;
@@ -1317,6 +1362,13 @@ impl Domain {
                         } else if self.lo[k] < 1.0 {
                             self.impl_hits[0] += 1;
                             self.set_bound(p, k, false, 1.0, true);
+                        }
+                        // 診断 `ENOMOTO_MIP_DYNCOUNT` (試作 T): 主の求解の含意の表の伝播の数え (道筋は変えない)
+                        if self.impl_hits[0] != h0 && super::dyncount::on() && super::heuristics::SUBMIP_DEPTH.with(|d| d.get()) == 0 {
+                            super::dyncount::inc(super::dyncount::EDGE_FIX);
+                            if self.infeasible {
+                                super::dyncount::inc(super::dyncount::EDGE_CONF);
+                            }
                         }
                         if self.infeasible {
                             self.impl_hits[1] += 1;
@@ -1985,12 +2037,19 @@ impl Domain {
             if ok.contains(&k) {
                 return true;
             }
+            // 数え: 予算の半分を越えたか (既定で取れる分のうち)・使い切って断ったか (解析 1 回に 1 度、判定は 1 つ目の理由で数える)
             if (ok.len() as u64) < self.cut_reason_budget {
                 ok.insert(k);
+                if ok.len() as u64 == self.cut_reason_budget / 2 + 1 {
+                    super::dyncount_branch::rec_main(super::dyncount_branch::K::LitBudget, true, false);
+                } else if ok.len() == 1 {
+                    super::dyncount_branch::rec_main(super::dyncount_branch::K::LitBudget, false, false);
+                }
                 CUT_BUDGET[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 return true;
             }
             if !cut_refused.replace(true) {
+                super::dyncount_branch::rec_main(super::dyncount_branch::K::LitBudget, false, self.cut_reason_budget > 0);
                 CUT_BUDGET[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             }
             false
@@ -2598,6 +2657,7 @@ impl Domain {
                     break;
                 }
             }
+            super::dyncount_branch::rec_main(super::dyncount_branch::K::RecMin, visits > vcap / 2, visits > vcap);
             REC_MIN[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             REC_MIN[1].fetch_add(set.len() as u64, std::sync::atomic::Ordering::Relaxed);
             out
@@ -2628,8 +2688,14 @@ impl Domain {
         let mut meta: Vec<super::conflict_pool::DeepMeta> = Vec::new();
         let mut lev = dec.len();
         let mut done = 0usize;
+        // 診断 `ENOMOTO_MIP_CONFDEEP_DIAG`: 段ごとの手間と、必要な段の上限 (それより前で新しい衝突が出なかった最後の段 + 1)
+        let mut need = 1u32;
+        let mut levw: Vec<[u64; 4]> = Vec::new();
+        let mut lev_mark = if deep { Some((budget.get(), std::time::Instant::now())) } else { None };
         let ld = conflict_lev_diag();
         let mut stop_k = 6usize;
+        // 数え: 解析の途中の組の大きさの最大
+        let mut dcb_set = 0usize;
         'outer: while lev >= 1 {
             let lo = dec[lev - 1];
             let hi = if lev < dec.len() { dec[lev] } else { end };
@@ -2641,6 +2707,7 @@ impl Domain {
                 cnt > 1 || (self.int_uip && done == 0 && cnt == 1 && set.range(lo..hi).next().is_some_and(|&k| !p.is_int[self.stack[k].col]))
             };
             while more(&set, cnt) {
+                dcb_set = dcb_set.max(set.len());
                 if set.len() > cap {
                     stop_k = 2;
                     break 'outer;
@@ -2706,7 +2773,7 @@ impl Domain {
                 if !lits.is_empty() && lits.len() <= max_len {
                     out.push(lits);
                     if deep {
-                        meta.push([done as u32, 0, nres[0], nres[1], nres[2]]);
+                        meta.push([done as u32, 0, nres[0], nres[1], nres[2], need]);
                     }
                 }
                 stop_k = 1;
@@ -2733,7 +2800,7 @@ impl Domain {
             if resolved > 0 && !lits.is_empty() && lits.len() <= max_len {
                 out.push(lits);
                 if deep {
-                    meta.push([done as u32, 1, nres[0], nres[1], nres[2]]);
+                    meta.push([done as u32, 1, nres[0], nres[1], nres[2], need]);
                 }
             } else if ld && resolved > 0 && lits.len() > max_len {
                 CONFLICT_STOP[7].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -2744,6 +2811,7 @@ impl Domain {
                 let mut r: std::collections::BTreeSet<usize> = std::iter::once(u).collect();
                 let mut ok = true;
                 loop {
+                    dcb_set = dcb_set.max(r.len());
                     if r.len() > cap {
                         ok = false;
                         break;
@@ -2777,12 +2845,19 @@ impl Domain {
                     if lits.len() <= max_len {
                         out.push(lits);
                         if deep {
-                            meta.push([done as u32, 2, nres[0], nres[1], nres[2]]);
+                            meta.push([done as u32, 2, nres[0], nres[1], nres[2], need]);
                         }
                     }
                 }
             }
             let new_here = out.len() - before;
+            if let Some((b0, t0)) = lev_mark {
+                levw.push([done as u64, u64::from(need), b0.saturating_sub(budget.get()) as u64, t0.elapsed().as_nanos() as u64]);
+                lev_mark = Some((budget.get(), std::time::Instant::now()));
+                if new_here == 0 {
+                    need = done as u32 + 1;
+                }
+            }
             // HiGHS と同じ打ち切り: 最初の段で衝突が出なければ止める。5 段以上調べて新しい衝突がなければ止める
             // (段の数は試作 `ENOMOTO_T_MIP_CONFLICT_LEVELS`、既定 5。p2inf_20261119 の bnatt400 の切り分け用)
             if out.is_empty() || (done >= conflict_levels() && new_here == 0) {
@@ -2794,6 +2869,7 @@ impl Domain {
             }
             lev -= 1;
         }
+        super::dyncount_branch::rec_main(super::dyncount_branch::K::ConfSet, dcb_set > cap / 2, dcb_set > cap);
         // 診断 `ENOMOTO_MIP_LIFTEXPL_DIAG`: 返した衝突の長さと LBD (文字が成り立った段の種類の数。成り立っていない文字 (UIP の否定) は 1 段と数える)
         if liftexpl_diag() {
             use std::sync::atomic::Ordering::Relaxed;
@@ -2837,7 +2913,12 @@ impl Domain {
             CONFLICT_STOP[9].fetch_add(done as u64, Relaxed);
         }
         if deep {
+            // 途中で止めた段 (組が大きすぎる・説明できない・最初の段の組そのもの) の手間
+            if let Some((b0, t0)) = lev_mark.filter(|x| x.0 > budget.get() || stop_k <= 3) {
+                levw.push([done as u64 + u64::from(stop_k == 2 || stop_k == 3), u64::from(need), b0.saturating_sub(budget.get()) as u64, t0.elapsed().as_nanos() as u64]);
+            }
             CONF_META.with(|m| *m.borrow_mut() = meta);
+            CONF_LEVW.with(|m| *m.borrow_mut() = levw);
         }
         if let Some(x) = &self.dbg_sol {
             for (n, c) in out.iter().enumerate() {

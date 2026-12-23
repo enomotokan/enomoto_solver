@@ -1131,6 +1131,8 @@ fn detect_inner(
         work_end = (work_end.0.saturating_add(work() - w0), work_end.1.saturating_add(log_work() - l0));
         t0 += tp.elapsed();
     }
+    // ログ用 (道筋は変えない、analysis/dynparam_20261223/symcap.md): 深い探索の始めの手間・時刻・生成元の数と、止めた理由
+    let (dw0, dl0, dt0, dg0, mut stop_why) = (work(), log_work(), t0.elapsed().as_secs_f64(), generators.len(), "end");
     'cells: for cell in &cells {
         let a = cell[0];
         for &b in &cell[1..] {
@@ -1138,6 +1140,15 @@ fn detect_inner(
                 time_cap = ext;
             }
             if tries >= max_tries || t0.elapsed().as_secs_f64() > time_cap || over(work_end) {
+                stop_why = if tries >= max_tries {
+                    "tries"
+                } else if work() > work_end.0 {
+                    "work"
+                } else if log_work() > work_end.1 {
+                    "logwork"
+                } else {
+                    "time"
+                };
                 break 'cells;
             }
             // 前処理の期限・止めの合図で止めたら「対称性なし」(変化なし)
@@ -1169,6 +1180,18 @@ fn detect_inner(
                 }
             }
         }
+    }
+    if env_str!("ENOMOTO_MIP_LOG").is_some() {
+        eprintln!(
+            "MIP: symmetry: deep search: stopped by {stop_why}, {} cells, {tries} tries, {} generators after {dg0} of the probe, work {} (left {}), log work {} (left {}), {:.3}s",
+            cells.len(),
+            generators.len() - dg0,
+            work() - dw0,
+            work_end.0.saturating_sub(work()),
+            log_work() - dl0,
+            work_end.1.saturating_sub(log_work()),
+            t0.elapsed().as_secs_f64() - dt0
+        );
     }
     if generators.is_empty() {
         return None;
@@ -2322,6 +2345,8 @@ pub fn find_orbitopes_grp(p: &MipProblem, sym: &Symmetry, used: &[bool], work_ca
         // 全体の置換の控えは段ごとに高々 s 本 (列 n 本ずつ) なので、s * s * n で記憶を抑える
         let mem_ok = (s as u64) * (s as u64) * (n as u64) <= tunable!("ENOMOTO_T_MIP_ORBGRP_MEM", 10_000_000u64, u64);
         // 2 列 (群 S_2 = 生成元 1 本の対合) は [`find_orbitopes`] と同じく `ENOMOTO_MIP_NO_ORBITOPE_TWO_COL=0` のときだけ (0.1.7 から既定で止めている形)
+        crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::ORBGRP_MAXS, s as f64, max_s as f64 + 0.5);
+        crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::ORBGRP_MEM, s as f64 * s as f64 * n as f64, tunable!("ENOMOTO_T_MIP_ORBGRP_MEM", 10_000_000u64, u64) as f64 + 0.5);
         if s < 2 || (s == 2 && !orbitope_two_col()) || s > max_s || !mem_ok || rows.iter().chain(irows.iter()).any(|r| r.len() != s) {
             if dbg {
                 eprintln!("SYM ORBGRP reject: {} gens, row sizes {:?}", gens.len(), rows.iter().chain(irows.iter()).map(|r| r.len()).collect::<std::collections::BTreeSet<_>>());

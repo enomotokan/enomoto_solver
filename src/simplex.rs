@@ -838,27 +838,10 @@ fn cost_perturb_base(std: &StdForm) -> f64 {
     COST_PERTURB_BASE * max_abs_cost
 }
 
-/// 試作 `ENOMOTO_T_PRIMAL_BOUND_PERTURB` ([`slope_intercept_dual`] の主単体法への引き継ぎ): 上下限を外へ広げた写し。
-/// HiGHS `HEkk::initialiseBound` と同じ式: 基準 `base = 5e-7 × mult`、列ごとの乱数 `r = perturb_random(j)` (列番号のハッシュなので
-/// スレッド・種によらず決まる) で、下限 `l` は `|l| < 1` なら `l - r base`、それ以外は `l - r base |l|` (上限は向きを逆に)。
-/// 非基底の固定列 (`lb == ub`) は触らない。無限の境界はそのまま
-fn bound_perturbed_copy(std: &StdForm, nb_status: &[Option<NbStatus>], mult: f64) -> StdForm {
-    let mut sp = std.clone();
-    let base = mult * 5e-7;
-    for j in 0..std.n_total {
-        let (lo, hi) = (std.lb[j], std.ub[j]);
-        if lo == hi && nb_status[j].is_some() {
-            continue;
-        }
-        let r = perturb_random(j);
-        if lo.is_finite() {
-            sp.lb[j] = if lo.abs() < 1.0 { lo - r * base } else { lo - r * base * lo.abs() };
-        }
-        if hi.is_finite() {
-            sp.ub[j] = if hi.abs() < 1.0 { hi + r * base } else { hi + r * base * hi.abs() };
-        }
-    }
-    sp
+thread_local! {
+    /// 試作 `ENOMOTO_T_DUAL_TOL_NOISE` ([`slope_intercept_dual`] の仕上げ): 主単体法への引き継ぎ ([`run_phase2_incremental`]) の入る列の許容の下限。
+    /// 引き継ぎの間だけ、仕上げが基底の列の被約費用の残差 (丸めの雑音) から決めた値を置く (ほかのときは 0 = `TOL` のまま)
+    pub(crate) static PRIMAL_PRICE_TOL_NOISE: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
 }
 
 /// 列番号 `j` の splitmix64 風ハッシュから作る [0, 1) の擬似乱数 (費用摂動・費用シフトの列ごとの揺らぎ)。
@@ -910,6 +893,7 @@ pub(crate) fn set_full_cost_perturbation(on: bool) {
 /// 固定列・自由列はそのまま、片側有限列は欠けている上下限から遠ざかる向き、
 /// 箱型列は元の費用の符号の向き。摂動後の費用ベクトルを返す。
 fn perturb_costs(std: &StdForm) -> Vec<f64> {
+    crate::mip::dyncount_lp::add(crate::mip::dyncount_lp::PERT, 1);
     let n = std.n_total;
     let base = cost_perturb_base(std); // 摂動の基準の大きさ
     // 試験用の縮小係数 (下のループ参照)。解き直しでは使わない。
@@ -1373,12 +1357,16 @@ fn run_phase2_incremental(std: &StdForm, t: &mut Tableau, lu: &mut sparse_lu::Ft
     use std::sync::atomic::Ordering::Relaxed;
     let m = std.n_rows;
     let n = std.n_total;
+    // 診断 `ENOMOTO_MIP_DYNCOUNT` ([`crate::mip::dyncount_lp`])
+    use crate::mip::dyncount_lp as dcl;
+    let mut lc = dcl::LpCnt::new(dcl::PRIM, None);
     let stall_limit = (PRIMAL_STALL_LIMIT_PER_ROW * m).max(PRIMAL_STALL_LIMIT_MIN);
     let floor = tunable!("ENOMOTO_T_STEEPEST_EDGE_FLOOR", STEEPEST_EDGE_FLOOR, f64);
     let min_pivot = tunable!("ENOMOTO_T_FT_MIN_PIVOT", FT_MIN_PIVOT, f64);
     let harris = tunable!("ENOMOTO_T_PRIMAL_HARRIS_TOL", PRIMAL_HARRIS_TOL, f64);
-    // 試作 `ENOMOTO_T_PRIMAL_PRICE_TOL` (調べ用、既定は `TOL` で前と同じ。analysis/shiftreg_20261223): 入る列を選ぶ被約費用の許容
-    let price_tol = tunable!("ENOMOTO_T_PRIMAL_PRICE_TOL", TOL, f64);
+    // 試作 `ENOMOTO_T_PRIMAL_PRICE_TOL` (調べ用、既定は `TOL` で前と同じ。analysis/shiftreg_20261223): 入る列を選ぶ被約費用の許容。
+    // 試作 `ENOMOTO_T_DUAL_TOL_NOISE` のとき、呼び出し側 ([`slope_intercept_dual`] の仕上げ) が測った雑音からの許容 ([`PRIMAL_PRICE_TOL_NOISE`]) と大きい方
+    let price_tol = tunable!("ENOMOTO_T_PRIMAL_PRICE_TOL", TOL, f64).max(PRIMAL_PRICE_TOL_NOISE.with(|c| c.get()));
     // FTRAN・BTRAN・FT 更新・再分解トリガ (双対単体法と共有する部品)。
     let mut kernel = basis_kernel::BasisKernel::new(m, FT_MAX_UPDATES);
     let use_devex = tunable!("ENOMOTO_HANDOFF_INC_DEVEX", 1u8, u8) != 0;
@@ -1465,10 +1453,13 @@ fn run_phase2_incremental(std: &StdForm, t: &mut Tableau, lu: &mut sparse_lu::Ft
             eprintln!("PROGRESS primal iter={_iter} t={:.1}s obj={obj:.10e} dual_infeas={ndi} bland={}", progress_t0.elapsed().as_secs_f64(), stall.bland_mode);
         }
         prof_phases::RUN_PHASE_ITERS.fetch_add(1, Relaxed);
+        lc.add(dcl::PRIM + 1, 1);
         let fresh_now = need_fresh; // この反復の x_B/d が作り直したばかりの値か
         if need_fresh {
             need_fresh = false;
             let rhs = t.recompute_basics(lu);
+            lc.add(dcl::PRIM + 4, 1);
+            lc.add_if(dcl::PRIM + 5, kernel.fill_too_big(lu));
             if kernel.fill_too_big(lu) || t.basis_residual_norm(&rhs) > FT_RESIDUAL_TOL {
                 *lu = try_refactorize_repair(std, t, Some(&*lu), &mut repairs)?;
             if repairs > 0 {
@@ -1496,8 +1487,12 @@ fn run_phase2_incremental(std: &StdForm, t: &mut Tableau, lu: &mut sparse_lu::Ft
                     best = (obj, _iter);
                 } else if obj > best.0 + 1e-4 * best.0.abs().max(1.0) && !primal::in_primal() {
                     rises += 1;
+                    lc.add(dcl::PRIM + 8, 1);
                 }
                 let no_improve = _iter - best.1 >= no_improve_iters;
+                lc.add_if(dcl::PRIM + 6, repairs > 0 && 2 * (_iter - frozen.1) >= frozen_iters);
+                lc.add_if(dcl::PRIM + 7, 2 * (_iter - best.1) >= no_improve_iters);
+                lc.add_if(dcl::PRIM + 9, blown || repairs > repair_limit || stuck || rises >= rise_limit || no_improve);
                 if blown || repairs > repair_limit || stuck || rises >= rise_limit || no_improve {
                     if env_str!("ENOMOTO_DEBUG_EXT_ITERS").is_some() {
                         eprintln!("DEBUG_EXT: primal cleanup broke down at iter={_iter} (obj {obj:.3e}, best {:.3e} at iter {}, rises {rises}, max|x_B| {xmax:.3e} vs scale {x0:.3e}, repairs {repairs}, obj unchanged for {} iters) -> restart",
@@ -1637,6 +1632,8 @@ fn run_phase2_incremental(std: &StdForm, t: &mut Tableau, lu: &mut sparse_lu::Ft
 
         if (theta * dj_enter).abs() < STALL_PROGRESS_EPS {
             stall.stall_count += 1;
+            lc.add_if(dcl::PRIM + 2, stall.stall_count == stall_limit / 2 + 1);
+            lc.add_if(dcl::PRIM + 3, stall.stall_count == stall_limit + 1);
             if stall.stall_count > stall_limit {
                 stall.bland_mode = true;
             }

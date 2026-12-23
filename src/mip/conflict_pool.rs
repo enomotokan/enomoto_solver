@@ -19,8 +19,76 @@ pub fn confdeep_diag() -> bool {
 }
 
 /// 同じ診断の、衝突を作ったときの形 [段 (解析で何段目の衝突か、0 はほかの経路), 作り方 (0 最初の段の組そのもの, 1 UIP, 2 再収束, 3 ほかの経路),
-/// それまでに遡った変更の数: 行, 双対証明, 写しの表 (カット・リテラルの衝突)]
-pub type DeepMeta = [u32; 5];
+/// それまでに遡った変更の数: 行, 双対証明, 写しの表 (カット・リテラルの衝突), 必要な段の上限 ([`conflev_work`] の need、0 はほかの経路)]
+pub type DeepMeta = [u32; 6];
+
+/// 同じ診断の、段ごとの成果と手間 (analysis/dynparam_20261223/conflevels.md、解き方は変えない)。
+/// 時期 (木の衝突解析の回数の 2 の冪の区切り。使われた回数・調べた手間は節を作った時期に付ける) × 軸 (0 段、1 必要な段の上限 need) × 区切り ([`conflev_bin`]) で
+/// [調べた段, 説明に読んだ項, 解析のナノ秒, 池に入れた節, 池で調べた回数, 池で見た文字, 矛盾, 締め]。
+/// need = それより前で新しい衝突が出なかった最後の段 + 1 (なければ 1)。`CONFLICT_LEVELS` = L のとき、この段まで届くのは need <= L の段だけなので、
+/// 上限を外した 1 回の走で、どの上限ならどの節と手間が残るかを分けられる
+type LevC = [[[[std::sync::atomic::AtomicU64; 8]; LEV_NB]; 2]; LEV_NE];
+const LEV_NB: usize = 10;
+const LEV_NE: usize = 26;
+static CONFLEV_C: LevC = [const { [const { [const { [const { std::sync::atomic::AtomicU64::new(0) }; 8] }; LEV_NB] }; 2] }; LEV_NE];
+static CONFLEV_N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// 段・need の区切り: 0 ほかの経路, 1〜5 はそのまま, 6 = 6〜10, 7 = 11〜20, 8 = 21〜50, 9 = 51 以上
+fn conflev_bin(v: u32) -> u8 {
+    match v {
+        0..=5 => v as u8,
+        6..=10 => 6,
+        11..=20 => 7,
+        21..=50 => 8,
+        _ => 9,
+    }
+}
+
+fn conflev_add(tag: [u8; 3], f: usize, v: u64) {
+    let t = &CONFLEV_C[tag[0] as usize];
+    t[0][tag[1] as usize][f].fetch_add(v, std::sync::atomic::Ordering::Relaxed);
+    t[1][tag[2] as usize][f].fetch_add(v, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn conflev_epoch() -> u8 {
+    let n = CONFLEV_N.load(std::sync::atomic::Ordering::Relaxed);
+    ((64 - n.leading_zeros()) as usize).min(LEV_NE - 1) as u8
+}
+
+/// 木の衝突解析 1 回の、段ごとの [段, need, 説明に読んだ項, ナノ秒] を足す
+pub fn conflev_work(w: &[[u64; 4]]) {
+    if !deep_on() {
+        return;
+    }
+    CONFLEV_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let e = conflev_epoch();
+    for &[d, need, terms, ns] in w {
+        let tag = [e, conflev_bin(d as u32), conflev_bin(need as u32)];
+        conflev_add(tag, 0, 1);
+        conflev_add(tag, 1, terms);
+        conflev_add(tag, 2, ns);
+    }
+}
+
+/// [`conflev_work`] の表 (時期・軸ごとに 1 行、`CONFLEV <時期> <軸> {区切り: [8 つの数]}`)
+pub fn conflev_report() -> Vec<String> {
+    let mut out = Vec::new();
+    for (e, t) in CONFLEV_C.iter().enumerate() {
+        for (ax, b) in t.iter().enumerate() {
+            let cols: Vec<String> = b
+                .iter()
+                .enumerate()
+                .map(|(k, r)| (k, r.iter().map(|x| x.load(std::sync::atomic::Ordering::Relaxed)).collect::<Vec<u64>>()))
+                .filter(|(_, r)| r.iter().any(|&x| x > 0))
+                .map(|(k, r)| format!("\"{k}\": {r:?}"))
+                .collect();
+            if !cols.is_empty() {
+                out.push(format!("CONFLEV {e} {ax} {{{}}}", cols.join(", ")));
+            }
+        }
+    }
+    out
+}
 
 /// 同じ診断の集計の軸と欄。軸: 0 長さ (1, 2, 3-4, 5-8, 9-16, 17-32, 33-64, 65-)、1 段 (ほか, 1, 2, 3, 4, 5, 6-10, 11-)、
 /// 2 作り方 (最初の段, UIP, 再収束, ほか)、3 遡った理由 (行だけ, 双対証明あり, 写しの表あり, 両方)。
@@ -172,6 +240,8 @@ fn len_bin(n: usize) -> usize {
 #[derive(Clone, Copy, Default)]
 struct SlotDeep {
     bins: [u8; 4],
+    /// [`conflev_work`] の [時期, 段の区切り, need の区切り]
+    lev: [u8; 3],
     used: bool,
     born: u64,
 }
@@ -831,6 +901,7 @@ impl LitConflictPool {
         let d = &mut self.deep[s];
         let mut g = DEEP.lock().unwrap();
         g.add(&d.bins, if prune { 3 } else { 2 }, 1);
+        conflev_add(d.lev, if prune { 6 } else { 7 }, 1);
         if !d.used {
             d.used = true;
             g.add(&d.bins, 1, 1);
@@ -937,6 +1008,10 @@ impl LitConflictPool {
         }
         // 試作 `ENOMOTO_MIP_TPOOL`: 部分ごとの上限に届いたら、その部分だけ順位で半分捨てる (上書きしない)
         let part = u8::from(self.mark_lcg);
+        if self.lbdmode && !self.part_mode {
+            let live = self.slots.len() - self.free.len();
+            super::dyncount_branch::rec_main(super::dyncount_branch::K::PoolCap, live >= self.cap / 2, live >= self.cap);
+        }
         if self.part_mode {
             if self.part_n[part as usize] >= self.cap {
                 self.reduce_part(part);
@@ -971,7 +1046,7 @@ impl LitConflictPool {
         };
         let meta = self.pending_meta.take();
         if deep_on() {
-            let m = meta.unwrap_or([0, 3, 0, 0, 0]);
+            let m = meta.unwrap_or([0, 3, 0, 0, 0, 0]);
             let lev = match m[0] {
                 0..=5 => m[0] as u8,
                 6..=10 => 6,
@@ -982,7 +1057,9 @@ impl LitConflictPool {
             if self.deep.len() < self.slots.len() {
                 self.deep.resize(self.slots.len(), SlotDeep::default());
             }
-            self.deep[slot] = SlotDeep { bins, used: false, born: self.calls };
+            let tag = [conflev_epoch(), conflev_bin(m[0]), conflev_bin(m[5])];
+            conflev_add(tag, 3, 1);
+            self.deep[slot] = SlotDeep { bins, lev: tag, used: false, born: self.calls };
             let mut g = DEEP.lock().unwrap();
             g.add(&bins, 0, 1);
             if let Some(u) = g.removed_keys.as_mut().and_then(|m| m.remove(&key)) {
@@ -1189,7 +1266,9 @@ impl LitConflictPool {
         if self.live_lits == 0 {
             return Ok(0);
         }
-        if deep_on() {
+        // 見張りの形の池 (LCG の探索役) は数えない (2026-12-23 に直した: 前は診断を入れると LCG の池まで列の索引の形で伝播し、道筋が変わっていた。
+        // analysis/dynparam_20261223/conflevels.md)
+        if deep_on() && !self.wmode {
             self.calls += 1;
             let t0 = std::time::Instant::now();
             let ex0 = self.stats[0][0] + self.stats[1][0];
@@ -1572,6 +1651,12 @@ impl LitConflictPool {
                         x[1] += (nlit - nlit0) as f64;
                         if nopen == 0 || (nopen == 1 && open.is_some()) {
                             x[2] += 1.0;
+                        }
+                    }
+                    if deep_on() {
+                        if let Some(d) = self.deep.get(s) {
+                            conflev_add(d.lev, 4, 1);
+                            conflev_add(d.lev, 5, nlit - nlit0);
                         }
                     }
                     if agediag() && !super::solver::in_submip_thread() {
