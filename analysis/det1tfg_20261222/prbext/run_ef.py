@@ -6,12 +6,18 @@ from pathlib import Path
 D = Path(__file__).resolve().parent
 WT = D.parents[2]
 OUT = D / os.environ.get("EF_OUT", "res_ef.jsonl")
-ARMS = {"def": {}, "ef": {"ENOMOTO_MIP_PRBEXT2": "ef"}, "efb": {"ENOMOTO_MIP_PRBEXT2": "efb"}, "p0": {"ENOMOTO_MIP_PRBEXT": "0"}}
+ARMS = {"def": {}, "ef": {"ENOMOTO_MIP_PRBEXT2": "ef"}, "efb": {"ENOMOTO_MIP_PRBEXT2": "efb"}, "efg": {"ENOMOTO_MIP_PRBEXT2": "efg"}, "p0": {"ENOMOTO_MIP_PRBEXT": "0"}}
 NEW = os.environ.get("EF_NEW", "efb")
 STAGE = os.environ.get("EF_STAGE", "1")
 if STAGE == "1":
     # b を残すかを ns1760995 種 1 で決める
     JOBS = [("ns1760995", 1, 600, a) for a in ("ef", "efb")]
+elif STAGE == "4":
+    # 同じ台で p0 と並べる (README 13 節): 台が遅くなったので、efg で根の LP が終わらなかった 2 問を p0 でも回す
+    JOBS = [(p, 1, 600, "p0") for p in ["neos-5273874-yomtsa", "triptim7"]]
+elif STAGE == "3":
+    # g の確かめ (README 13 節): efg を種 1 で
+    JOBS = [(p, 1, 600, "efg") for p in ["neos-5273874-yomtsa", "ex9", "ex10", "mzzv42z", "nursesched-sprint02", "air05", "neos-578379", "triptim7", "ns1760995"]]
 else:
     PS = ["ex9", "ex10", "mzzv42z", "nursesched-sprint02", "air05", "neos-860300"]
     JOBS = [(p, s, 600, a) for s in (1, 2, 3) for p in PS for a in ("def", NEW, "p0")]
@@ -37,7 +43,7 @@ try:
             res = json.loads(pr.stdout.strip().splitlines()[-1]); err = pr.stderr
         except Exception as e:
             res = {"status": "crash", "msg": str(e)[:200]}; err = ""
-        if p == "ns1760995" and err:
+        if p in ("ns1760995", "neos-5273874-yomtsa", "neos-578379", "triptim7") and err:
             (D / "logs").mkdir(exist_ok=True)
             with gzip.open(D / "logs" / f"{p}_s{s}_t{tl}_{a}.log.gz", "wt") as f:
                 f.write(err)

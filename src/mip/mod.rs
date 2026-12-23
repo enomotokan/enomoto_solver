@@ -15196,6 +15196,9 @@ pub(crate) fn prbext_on() -> bool {
 }
 
 thread_local! {
+    /// [`enumerate_rows`] の 1 行の列挙 (`rec`) の呼び出しの数と、途中で前処理の止めの合図を見て列挙をやめたか
+    static ENUM_REC_CALLS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static ENUM_REC_STOP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// [`prbext_on`]: [`enumerate_rows`] で最後に得が出た時点の手間 ([`ENUM_PCAP`] の物差し)。列の探りの上限に引き継ぐ
     pub(super) static ENUM_LAST_GAIN_PW: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
     /// [`prbext2`] の `f`: この求解で PRELCG `P` の探り (`lcg_probe`) をもう回したか (最初の `P` だけ延ばす)。求解の始めに偽に戻し、戻るときに前の値に戻す
@@ -15209,6 +15212,8 @@ thread_local! {
 /// - `e`: 延長は行の列挙 ([`enumerate_rows`]) だけにし、列の探り (`lcg.rs` の `probe_sweep`) は基準の上限で止める
 ///   (ex9・ex10 の得はほぼ全部が行の列挙。ns1760995 は列の探りの延長が 1 回目の P で 360〜500 秒)
 /// - `f`: 延長はこの求解の最初の `P` (`prelcg.rs` の `lcg_probe` の最初の呼び出し) だけにする (ns1760995 は前処理のかけ直しの後の `P` が 150〜190 秒)
+/// - `g`: 行の列挙の延長に数える得を、固定した列と実際に消える同値の列だけにする (境界を締めただけでは数えない。neos-5273874-yomtsa 1T は
+///   0-1 でない整数列の締めが 16 行ごとに 1700〜3400 本出続け、`ef` でも延長が止まらなかった。README 13 節)
 pub(crate) fn prbext2(c: char) -> bool {
     env_def!("ENOMOTO_MIP_PRBEXT2", "").is_some_and(|v| v.contains(c) || v.contains('1'))
 }
@@ -15555,6 +15560,20 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
     drop(fs);
     // 列挙 (深さ優先、割り当てるたびに伝播)
     fn rec(prob: &MipProblem, dom: &mut domain::Domain, vars: &[usize], idx: usize, pos0: usize, sols: &mut Vec<u32>, wc: &mut Option<std::collections::HashMap<(usize, bool), f64>>, conf: Option<&EnumClauses>) {
+        // 1 行の列挙の途中でも、前処理の止めの合図 (期限・取り消し) を 4096 回の呼び出しごとに見る。止めの後はこの行の列挙をやめる
+        // (呼び手が [`ENUM_REC_STOP`] を見て、この行の解を捨てる)。止めの合図は期限の後にしか立たないので、期限の前の道筋は変わらない
+        // (analysis/det1tfg_20261222 の 13 節: 1 行の列挙には手間の上限も期限の確かめもなく、1 行だけで期限を越えうる)
+        if ENUM_REC_STOP.with(|c| c.get()) {
+            return;
+        }
+        let calls = ENUM_REC_CALLS.with(|c| {
+            c.set(c.get().wrapping_add(1));
+            c.get()
+        });
+        if calls % 4096 == 0 && presolve_stop() {
+            ENUM_REC_STOP.with(|c| c.set(true));
+            return;
+        }
         let mut i = idx;
         while i < vars.len() && dom.lo[vars[i]] == dom.up[vars[i]] {
             i += 1;
@@ -15577,6 +15596,11 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
             for (k, upper, v) in dom.changes_since(pos0) {
                 let e = cur.entry((k, upper)).or_insert(v);
                 *e = if upper { e.min(v) } else { e.max(v) };
+            }
+            // `ENOMOTO_MIP_TICKFILL` の `e` (既定に入れない、analysis/det1tfg_20261222 の 10・13 節): 葉ごとの表の仕事 (境界の変化を集める `cur` と、
+            // 前の解との突き合わせの `wc`) を伝播の手間に足す。数えていないと、行の列挙の手間の秒が壁時計の 1/2.4 しか進まなかった (neos-578379 1T)
+            if crate::ticks::tickfill('e') {
+                crate::ticks::add(crate::ticks::PROP, (dom.stack_len().saturating_sub(pos0) + wc.as_ref().map_or(0, |w| w.len())) as u64 + 1);
             }
             match wc {
                 None => *wc = Some(cur),
@@ -15610,6 +15634,15 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
     let (mut fails, mut done, mut nsol) = (0usize, 0usize, 0usize);
     // ログで、PRBEXT の延長で基準の上限を越えたことを出したか (1 回だけ出す)
     let mut enum_ext_logged = false;
+    // `ENOMOTO_MIP_PRBEXT2` の `g`: この呼び出しで見つけた同値の列のまとまり (素集合。使うときだけ作る)
+    let mut eq_dsu: Option<Vec<usize>> = None;
+    fn dsu_find(d: &mut [usize], mut x: usize) -> usize {
+        while d[x] != x {
+            d[x] = d[d[x]];
+            x = d[x];
+        }
+        x
+    }
     for (i, _) in &keep {
         // 前処理の止めの合図 (期限・取り消し) は、行が重いとき (手間の上限の物差しで 1 行が上限の 1/16 を越えるとき) は毎行見る。16 行ごとだと、
         // 1 行 1 秒前後の ns1760995 1T で期限を 14 秒越えた (analysis/det1tfg_20261222 の 9.4 節)。軽い行は今までどおり 16 行ごと
@@ -15679,8 +15712,13 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
         let mut sols: Vec<u32> = Vec::new();
         let mut wc: Option<std::collections::HashMap<(usize, bool), f64>> = None;
         let fr = pretime::fine("enum_rec");
+        ENUM_REC_STOP.with(|c| c.set(false));
         rec(prob, dom, &vars, 0, pos0, &mut sols, &mut wc, conf);
         drop(fr);
+        // 1 行の列挙の途中で前処理の止めの合図が立ったら、この行の解は不完全なので捨てて、列挙をやめる (定義域は `rec` の戻しで元の点に戻っている)
+        if ENUM_REC_STOP.with(|c| c.replace(false)) {
+            break;
+        }
         if sols.is_empty() {
             return None;
         }
@@ -15709,7 +15747,9 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
             return None;
         }
         found += tight.len();
-        gain_mid += if enum_adapt_z() { tight.iter().filter(|&&(k, _, _)| dom.lo[k] == dom.up[k]).count() } else { tight.len() };
+        // `ENOMOTO_MIP_PRBEXT2` の `g` ([`prbext2`]): PRBEXT の延長に数える得は、固定した列 (下限 = 上限になった列) と、実際に消える同値の列だけ
+        let mut found_g = tight.iter().filter(|&&(k, _, _)| dom.lo[k] == dom.up[k]).count();
+        gain_mid += if enum_adapt_z() { found_g } else { tight.len() };
         gain_k += tight.len();
         out.extend(tight);
         if let Some(eq) = equiv.as_deref_mut() {
@@ -15725,12 +15765,22 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
                         found += 1;
                         gain_mid += (!enum_adapt_z()) as usize;
                         gain_k += 1;
+                        // `g`: 同値は、まだつながっていない 2 つのまとまりをつないだときだけ 1 列と数える (連鎖した同値・同じ組の数え直しを除く)
+                        if prbext2('g') {
+                            let dsu = eq_dsu.get_or_insert_with(|| (0..prob.n).collect());
+                            let (ra, rb) = (dsu_find(dsu, vars[a]), dsu_find(dsu, vars[b]));
+                            if ra != rb {
+                                dsu[ra] = rb;
+                                found_g += 1;
+                            }
+                        }
                     }
                 }
             }
         }
-        // `ENOMOTO_MIP_PRBEXT`: この行で得 (締め・同値な組) が出たら、その時点の手間を覚える
-        if found > 0 && prbext_on() {
+        // `ENOMOTO_MIP_PRBEXT`: この行で得 (締め・同値な組) が出たら、その時点の手間を覚える。`ENOMOTO_MIP_PRBEXT2` の `g` なら、得は固定した列と
+        // 実際に消える同値の列だけ (境界を締めただけでは数えない。neos-5273874-yomtsa は 0-1 でない整数列の締めが行ごとに出続け、延長が止まらなかった)
+        if (if prbext2('g') { found_g > 0 } else { found > 0 }) && prbext_on() {
             if let Some(pc) = pcap.as_ref() {
                 let pw = enum_pcap_pw(pc, dom, sel_work);
                 ENUM_LAST_GAIN_PW.with(|c| c.set(pw));
