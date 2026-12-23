@@ -1,4 +1,4 @@
-//! 試作 `ENOMOTO_MIP_ROWKEEP` (既定では使わない。analysis/rowkeep_20261222、利用者の承認済みの HEAD5 の依頼 2026-12-22):
+//! `ENOMOTO_MIP_ROWKEEP` (2026-12-22 に既定化、`=0`・`off` で前の 3 つの仕組みに戻る。analysis/rowkeep_20261222、利用者の承認済みの HEAD5 の依頼 2026-12-22):
 //! 木の中で効いていないカットの行を外す 3 つの仕組み (年齢の上限 [`Solver::remove_aged_cuts`] の 0.5 × 元の行・30〜300、
 //! `NODEROWS_ADAPT` の取り出したときの片づけ [`Solver::node_cleanup_rows`] の σ(16.9 (φ − 0.49))、`TREEROWS` の a
 //! [`Solver::tr_make_room`] の上限 A (1 + r)) を、行ごとの 1 つの物差し (ski-rental) に置き換える。外す時点は今の 3 か所のままで、
@@ -33,10 +33,15 @@ use crate::mip::lp::VarStatus;
 use crate::mip::lp_api::MipLp;
 use std::collections::{HashMap, HashSet};
 
-/// 試作を使うか (`ENOMOTO_MIP_ROWKEEP`、"0" か "off" なら使わない)
+/// 使うか (`ENOMOTO_MIP_ROWKEEP`、既定は `1` (形 t)。"0" か "off" なら使わず、前の 3 つの仕組み (年齢の上限・NODEROWS_ADAPT の割合・TREEROWS の a) に戻る。
+/// 2026-12-22 に既定化 (持ち込み `3` をつなぐ形、analysis/rowkeep_20261222/README.md))
 pub(crate) fn on() -> bool {
-    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| env_str!("ENOMOTO_MIP_ROWKEEP").is_some_and(|v| v != "0" && v != "off"))
+    val().is_some()
+}
+
+/// `ENOMOTO_MIP_ROWKEEP` の値 (付けていなければ既定の `1`、`0`・`off` なら `None`)
+fn val() -> Option<&'static str> {
+    env_def!("ENOMOTO_MIP_ROWKEEP", "1")
 }
 
 /// 診断 `ENOMOTO_MIP_ROWKEEP_DIAG=1` (道筋は変えない): 試作を入れない腕でも、木の LP の行の数 (平均・最大) と、木の中で外したカットの行の数
@@ -57,7 +62,7 @@ pub(crate) fn diag() -> bool {
 /// `l` = 診断 (道筋は変えない): 外れている行が LP の解で破られていた観測の回と手間を数え、戻して張り付いたかで分けて出す (損の項の机上の数え)
 /// `t` は既定の形 (`=1` でも入る。HEAD5 の依頼 2026-12-22)。`o` を付けると t を切り、破られた・また加わったときに「戻った」と数える前の形になる
 pub(crate) fn has(c: char) -> bool {
-    on() && env_str!("ENOMOTO_MIP_ROWKEEP").is_some_and(|v| if c == 't' { !v.contains('o') } else { v.contains(c) })
+    val().is_some_and(|v| if c == 't' { !v.contains('o') } else { v.contains(c) })
 }
 
 /// 診断 `ENOMOTO_MIP_ROWKEEP_TRACE=1`: 外した・戻った行を 1 本ずつ時間の順に `RKT` の行で出す (HEAD5 の依頼 2026-12-22、
@@ -285,9 +290,17 @@ impl<L: MipLp> Solver<'_, L> {
         if cnt == 0 {
             return 0;
         }
+        // `NODEROWS_ADAPT` の `3` (再スタートの持ち込みを、既定の年齢の上限に届いていない外した行に絞る): ROWKEEP が年齢の時点 (7)・
+        // 足す前 (9) で外した行も、取り出したときの片づけ ([`Solver::node_cleanup_rows`]) と同じく外したときの年齢を記録する
+        // (記録しないと、片づけで外した行しか持ち込まれない)
+        let rec3 = super::nra_on() && super::nra_has('3');
         for i in m0..mr {
             if remove[i] {
                 self.rk_mark_removed(i, pbar, cbar);
+                if rec3 {
+                    let age = self.cut_age.get(i - m0).copied().unwrap_or(0);
+                    self.nra_rec_removed_age(i, age);
+                }
             }
         }
         self.rk.stats[2] += 1.0;
@@ -576,6 +589,12 @@ impl<L: MipLp> Solver<'_, L> {
                 r[4] += x * y;
             }
         }
+    }
+
+    /// 木の交換比 g (下界の伸びの和 ÷ 手間の和)。観測がない (ROWKEEP が切・まだノードがない) なら None
+    /// (試作 `ENOMOTO_MIP_TSBE` が分離の速さと比べる)
+    pub(super) fn rk_tree_rate(&self) -> Option<f64> {
+        (self.rk.tree[2] > 0.0 && self.rk.tree[1] > 0.0).then(|| self.rk.tree[0] / self.rk.tree[1])
     }
 
     /// 木のプールのラウンドの結果: 戻した行の数 `k`、解き直しの下界の伸び `gain`、手間 `w`

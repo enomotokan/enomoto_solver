@@ -1,5 +1,5 @@
 {
- "note": "FJLCG1T の比べ (def と FJLCG1T=1、1T、600 秒、種 1)。tgt = rel240d の 1T で主ギャップを負けた問題と、ENOMOTO だけが解なしの問題 (fails.py)、p58 = P58 (tgt と重なる分を除く)。見積もりの時間 (tgt 1200 s、p58 120 s) で 4 台に分けた。分担 4 は P58 の 55 問だけ (今の版での上乗せの確かめ、2026-12-19)。分担 5〜7 は種 2 の測り直し (61db1664e、def_t1・gp_t1、GZRx・GtSC・FinV の 3 台、目標 84 問を先に、続けて P58)。分担 8〜10 は種 3 の 6 問 (README 14 節の大きく良い・悪い問題と germanrr) (2026-12-22)。分担 11 は gp の取りこぼしの直し (README 14.5) の後の測り直し: 種 1 で根の LP が終わらず worker の最良を返せなかった 2 問を、直した版で種 1・2 (neos-873061 は種 3 も) 測る (res_gp_s11*.jsonl、2026-12-22)。分担 12 は ns1760995 だけ (直した版で defnx_t1・gpnx_t1 = PRBEXT=0、種 1。res_defnx_gpnx_s12.jsonl)",
+ "note": "FJLCG1T の比べ (def と FJLCG1T=1、1T、600 秒、種 1)。tgt = rel240d の 1T で主ギャップを負けた問題と、ENOMOTO だけが解なしの問題 (fails.py)、p58 = P58 (tgt と重なる分を除く)。見積もりの時間 (tgt 1200 s、p58 120 s) で 4 台に分けた。分担 4 は P58 の 55 問だけ (今の版での上乗せの確かめ、2026-12-19)。分担 5〜7 は種 2 の測り直し (61db1664e、def_t1・gp_t1、GZRx・GtSC・FinV の 3 台、目標 84 問を先に、続けて P58)。分担 8〜10 は種 3 の 6 問 (README 14 節の大きく良い・悪い問題と germanrr) (2026-12-22)。分担 11 は gp の取りこぼしの直し (README 14.5) の後の測り直し: 種 1 で根の LP が終わらず worker の最良を返せなかった 2 問を、直した版で種 1・2 (neos-873061 は種 3 も) 測る (res_gp_s11*.jsonl、2026-12-22)。分担 12 は ns1760995 だけ (直した版で defnx_t1・gpnx_t1 = PRBEXT=0、種 1。res_defnx_gpnx_s12.jsonl)。分担 5 の 35 番目 (gen-ip002) から後ろの 13 問は FinV が引き取った (HEAD5 の手配、res_gp_s5_seed2_FinV.jsonl、2026-12-22)。分担 13 (短い 9 問) と 14 (得の大きい目標 6 問) は gp の上乗せを減らす手直し (文字 a・u・s) の比べ (先端の版、README 15 節、2026-12-23)",
  "tgt": [
   "CMS750_4",
   "academictimetablesmall",
@@ -382,20 +382,7 @@
    "binkar10_1",
    "blp-ar98",
    "drayage-100-23",
-   "drayage-25-23",
-   "gen-ip002",
-   "gr4x6",
-   "hypothyroid-k1",
-   "neos-3083819-nubu",
-   "neos-827175",
-   "neos-860300",
-   "neos17",
-   "neos5",
-   "noswot",
-   "p200x1188c",
-   "qiu",
-   "qnet1",
-   "roll3000"
+   "drayage-25-23"
   ],
   [
    "academictimetablesmall",
@@ -511,6 +498,25 @@
   ],
   [
    "ns1760995"
+  ],
+  [
+   "exp-1-500-5-5",
+   "neos-960392",
+   "p200x1188c",
+   "qnet1",
+   "neos-827175",
+   "neos17",
+   "qiu",
+   "timtab1",
+   "roll3000"
+  ],
+  [
+   "neos-5107597-kakapo",
+   "germanrr",
+   "trento1",
+   "brazil3",
+   "map10",
+   "CMS750_4"
   ]
  ]
 }
