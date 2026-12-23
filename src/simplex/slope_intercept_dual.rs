@@ -1227,6 +1227,32 @@ thread_local! {
     static EXT_PROG_STOPPED: std::cell::Cell<Option<(usize, f64, f64)>> = const { std::cell::Cell::new(None) };
 }
 
+/// 数え `ENOMOTO_MIP_DYNCOUNT` (analysis/dynparam_20261223/sweep_cuts.md): 根のカットの LP の下界を、反復 `from` から `step` おきに記録したもの
+/// (値が `-inf` は段階 A か下界の求まらない基底)。打ち切りの窓・割合を変えたら止まる所が変わるかを後で計算するため
+pub(crate) struct ProgSer {
+    pub from: usize,
+    pub step: usize,
+    pub start: f64,
+    pub pts: Vec<(usize, f64)>,
+}
+
+thread_local! {
+    static PROG_SER_ON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static PROG_SER: std::cell::RefCell<Option<ProgSer>> = const { std::cell::RefCell::new(None) };
+}
+
+/// 次の求解から [`ProgSer`] を記録する
+pub(crate) fn prog_ser_begin(from: usize, step: usize) {
+    PROG_SER_ON.with(|x| x.set(true));
+    PROG_SER.with(|x| *x.borrow_mut() = Some(ProgSer { from, step: step.max(1), start: f64::NAN, pts: Vec::new() }));
+}
+
+/// 記録をやめて取り出す
+pub(crate) fn prog_ser_take() -> Option<ProgSer> {
+    PROG_SER_ON.with(|x| x.set(false));
+    PROG_SER.with(|x| x.borrow_mut().take())
+}
+
 /// [`ExtProgress`] を設定する (`None` で解除)。打ち切りの記録を消す。
 pub(crate) fn set_ext_progress(p: Option<ExtProgress>) {
     EXT_PROG.with(|x| x.set(p.map(|p| (p, None))));
@@ -1344,6 +1370,18 @@ fn ext_check(iter_idx: usize, stage_b: bool, bound: impl FnOnce() -> f64) -> boo
     }
     let mut bound = Some(bound);
     let mut bval: Option<f64> = None;
+    // 数え `ENOMOTO_MIP_DYNCOUNT` ([`ProgSer`]): 打ち切りの窓より細かい間隔で下界を記録する (判定には使わない)
+    let mut pre: Option<f64> = None;
+    if PROG_SER_ON.with(|x| x.get()) {
+        PROG_SER.with(|x| {
+            if let Some(s) = x.borrow_mut().as_mut().filter(|s| iter_idx >= s.from && (iter_idx - s.from) % s.step == 0 && s.pts.len() < 2000) {
+                let b = (bound.take().unwrap())();
+                pre = Some(b);
+                s.start = EXT_PROG.with(|x| x.get()).map_or(f64::NAN, |p| p.0.start);
+                s.pts.push((iter_idx, if stage_b { b } else { f64::NEG_INFINITY }));
+            }
+        });
+    }
     if let Some((pr, last)) = EXT_PROG.with(|x| x.get()) {
         if iter_idx >= pr.from && (iter_idx - pr.from) % pr.window.max(1) == 0 {
             // 段階 B でなければ双対の目的値が下界にならないので、そこで打ち切る (今までの反復の上限と同じ)。
@@ -1356,7 +1394,7 @@ fn ext_check(iter_idx: usize, stage_b: bool, bound: impl FnOnce() -> f64) -> boo
                 EXT_PROG_STOPPED.with(|x| x.set(Some((iter_idx, f64::NAN, f64::NAN))));
                 return true;
             }
-            let b = (bound.take().unwrap())();
+            let b = pre.unwrap_or_else(|| (bound.take().unwrap())());
             bval = Some(b);
             // 下界が求まらない (双対実行可能でない基底などで -inf) ときは、この回は見送る (前の値も残す)
             if !b.is_finite() {
@@ -1417,7 +1455,7 @@ fn ext_check(iter_idx: usize, stage_b: bool, bound: impl FnOnce() -> f64) -> boo
     let shadow = stage_b && due && nc.is_some_and(|r| r.shadow < c.cutoff && r.shadow_hit.is_none());
     if main || shadow {
         let lc_t0 = if main { dcl::now() } else { None };
-        let b = match (bval, bound.take()) {
+        let b = match (bval.or(pre), bound.take()) {
             (Some(b), _) => b,
             (None, Some(f)) => f(),
             (None, None) => f64::NEG_INFINITY,
@@ -5994,6 +6032,8 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         cost_eq_cache.set(Some(v));
         v
     };
+    let lc_lag = dcl::lag_on();
+    let mut lc_lag_hit = false;
     for iter_idx in 0..max_iters {
         // 手間の単位 ([`crate::ticks`]): 1 反復 = 行の数 + 前の反復の BTRAN の非零 + 価格付けで触った数
         crate::ticks::add(crate::ticks::LP, (m + last_rho_nnz + last_price_entries) as u64);
@@ -6015,7 +6055,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 kernel.density_col().expected()
             );
         }
-        if ext_check(iter_idx, phase == Phase::B, || {
+        let ext_bound = || {
             // 近道 (真の費用、双対実行可能な基底、M 側の列なし) では今の基底解の目的値が双対目的値 (下界) に
             // 等しいので、まずそれで比べる。超えたときだけ厳密な L(y) を計算し直す (双対証明用の y も残る)。
             if fast_reopt && warm_started && cost_is_true(&active_cost) {
@@ -6040,7 +6080,20 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 }
             }
             lower_bound_from_basis(std, &basis, &lu)
-        }) {
+        };
+        // 診断 `ENOMOTO_MIP_DYNCOUNT=lag` ([`dcl::LAG`]): 検査の無い反復でも下界を計る。手間の時計・LU の時計は元に戻す
+        if lc_lag && !lc_lag_hit && phase == Phase::B && ext_cutoff().is_finite() && iter_idx % tunable!("ENOMOTO_T_EXT_CUTOFF_EVERY", 8usize, usize).max(1) != 0 {
+            let (tk, st) = (crate::ticks::snap(), lu.synth_tick());
+            let b = ext_bound();
+            crate::ticks::restore(&tk);
+            lu.restore_synth_tick(st);
+            lc.add(dcl::LAG + 2, 1);
+            if b > ext_cutoff() {
+                lc_lag_hit = true;
+                lc.add(dcl::LAG, 1);
+            }
+        }
+        if ext_check(iter_idx, phase == Phase::B, ext_bound) {
             xprof("main_ext");
             if profile_phases {
                 prof_phases::report(wall_t0.elapsed().as_nanos() as usize);
@@ -6063,6 +6116,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             }
         }
         lc.add(dcl::SOLVE + 1, 1);
+        lc.add(dcl::LAG + 1, lc_lag_hit as u64);
         lc.add(lc_mb, 1);
         lc.add(lc_nb, 1);
         // 前反復終了時点で候補短縮リストが有効だったか(この反復では一旦無効にする)。

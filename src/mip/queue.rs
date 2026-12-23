@@ -717,7 +717,9 @@ impl NodeQueue {
         if self.prio_only {
             n.estimate
         } else {
-            0.5 * n.lower_bound + 0.5 * n.estimate
+            // 推定値の重み (HiGHS は 0.5)。天井の比べ用のつまみ (analysis/dynparam_20261223/sweep_branch_ceil.md)
+            let w = tunable!("ENOMOTO_T_MIP_EST_W", 0.5, f64);
+            (1.0 - w) * n.lower_bound + w * n.estimate
         }
     }
 
