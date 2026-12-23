@@ -12,7 +12,10 @@ D = Path(__file__).resolve().parent; WT = D.parents[1]
 sys.path.insert(0, str(WT / "scripts"))
 import run_miplib_benchmark as rb  # noqa: E402
 HAND = sys.argv[1] == "hand"
-if HAND:
+ONLY = sys.argv[1] == "only"  # python3 run.py only <札> <台> <問題> [<種>...]: その問題だけ (既定は種 1〜3) → res_only_<札>_<台>.jsonl・logs_<札>/
+if ONLY:
+    K, N, HOST, WHICH = f"only_{sys.argv[2]}", 1, sys.argv[3], "all"
+elif HAND:
     K, N, HOST, WHICH = "hand", 1, sys.argv[2], "all"
 else:
     K, N, HOST = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
@@ -26,8 +29,8 @@ def owner(p, seed, t):
 PROBS = ["tr12-30", "neos-4954672-berkel", "drayage-25-23", "rococoC10-001000", "sct2", "csched008", "neos-4413714-turia", "ic97_potential"]
 ARMS = {"def": {}, "rinc": {"ENOMOTO_MIP_RSTINC": "1"}}
 tasks = [(p, seed, 1, False) for seed in (1, 2, 3) for p in PROBS]
-tasks = [x for x in tasks if owner(x[0], x[1], x[2]) == HOST] if HAND else tasks[K::N]
-OUT = D / f"res_{K}_{HOST}.jsonl"; LOGS = D / "logs"; LOGS.mkdir(parents=True, exist_ok=True)
+tasks = [(sys.argv[4], int(sd), 1, False) for sd in (sys.argv[5:] or ["1", "2", "3"])] if ONLY else [x for x in tasks if owner(x[0], x[1], x[2]) == HOST] if HAND else tasks[K::N]
+OUT = D / f"res_{K}_{HOST}.jsonl"; LOGS = D / (f"logs_{sys.argv[2]}" if ONLY else "logs"); LOGS.mkdir(parents=True, exist_ok=True)
 done = {(r["problem"], r["seed"], r["threads"], r["arm"]) for r in map(json.loads, open(OUT)) if r["result"].get("status") != "crash"} if OUT.exists() else set()
 SRC = subprocess.run(["git", "-C", str(WT), "rev-parse", "--short=9", "HEAD"], capture_output=True, text=True).stdout.strip()
 GITDIR = Path(subprocess.run(["git", "-C", str(WT), "rev-parse", "--absolute-git-dir"], capture_output=True, text=True).stdout.strip())
@@ -76,7 +79,7 @@ def put(p, seed, t, arm, res, nrst, cnt, wall):
 
 
 for p, seed, t, same in tasks:
-    if not HAND and owner(p, seed, t) not in (None, HOST):
+    if not HAND and not ONLY and owner(p, seed, t) not in (None, HOST):
         continue
     for arm in ("def", "rinc"):
         if (p, seed, t, arm) in done:
