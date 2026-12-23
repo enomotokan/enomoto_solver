@@ -1702,6 +1702,7 @@ fn solve_mip_inner(
         eprintln!("{l}");
     }
     if params.verbose {
+        crate::simplex::slope_intercept_dual::rangechk_summary();
         eprintln!("MIP: solve_mip ends {:.2}s after its entry", t_entry.elapsed().as_secs_f64());
     }
     SolveResult { status, objective: objective_value, x: if unbounded { None } else { r.x }, node_limit_hit: r.status == MipStatus::NodeLimit, mip: Some(summary) }
@@ -10474,11 +10475,14 @@ fn prr_early_return(prob: MipProblem, postsolve: Vec<crate::presolve::PostsolveS
     Some(Presolved::Reduced { prob, postsolve, scaling })
 }
 
-/// 試作 `ENOMOTO_MIP_PRR_SMALLER=1` (既定は切、analysis/dynparam_20261223/prrepeat.md の 5 節): かけ直した前処理の結果を、行が
+/// `ENOMOTO_MIP_PRR_SMALLER` (2026-12-23 に既定で入、`=0`・`off` で前の形 (行が `PRR_MIN_ROW_FRAC` の割合より減らなければ捨てる)。
+/// 利用者の承認・HEAD5 の依頼、analysis/dynparam_20261223/prrepeat.md の 5 節): かけ直した前処理の結果を、行が
 /// `PRR_MIN_ROW_FRAC` の割合より減ったかでなく、問題が小さくなったか (行・列・非零のどれも増えず、どれかが減った) で採る。
-/// かけ直しの手間はもう払った後なので、小さくなった問題を捨てる理由は道筋の害 (prr_harm_20261106 の drayage-25-23) だけだった
+/// かけ直しの手間はもう払った後なので、小さくなった問題を捨てる理由は道筋の害 (prr_harm_20261106 の drayage-25-23) だけだった。
+/// 捨てると、かけ直しの中のプロービングが得た固定・締め・含意も捨てる (30n20b8 で LCG が閉じるまでの矛盾が 6.5 倍、5.5 節)。
+/// 8 問 × 種 1〜3: 1T 0.853・4T 0.909、P58 に直して 1T 0.978・4T 0.987
 fn prr_smaller() -> bool {
-    env_str!("ENOMOTO_MIP_PRR_SMALLER").is_some_and(|v| !v.is_empty() && v != "0")
+    !matches!(env_str!("ENOMOTO_MIP_PRR_SMALLER"), Some("0") | Some("off"))
 }
 
 /// かけ直した結果 `p2` を捨てるか (元の問題 `p`)。既定は行の減りが `min_frac` の割合未満なら捨てる。[`prr_smaller`] なら小さくなっていなければ捨てる

@@ -1,5 +1,6 @@
 """new (2dcb52acbb) で遅かった問題で、既定 3 件のどれが効いているかを切り分ける (HEAD5 の依頼 2026-12-23、JCST)。
-使い方: python3 run_abl.py <new の作業木> <種> <問題> [問題 ...]
+使い方: python3 run_abl.py <new の作業木> <種> <問題> [問題 ...] [--arms new,xCL]
+- --arms で回す腕を絞る (2026-12-23 HEAD5 の依頼で、qiu の new・xCL を種 3〜5 で足した)。
 - 腕: new (旗なし)、xRK (ENOMOTO_MIP_ROWKEEP=0)、xDET (ENOMOTO_MIP_DET1T=onilkWP)、xCL (ENOMOTO_MIP_CLAUSELEN=0)。new から 1 つずつ外す。
 - 1T・300 秒、同じ問題の 4 腕を続けて回す。出力は res_abl_s<種>_JCST.jsonl、ログは logs_abl/<問題>_s<種>_t1_<腕>.log.gz。
 - ほかは run_vers.py と同じ (ENOMOTO_MIP_LOG=1、計測中の印、drop_caches はしない)。"""
@@ -8,6 +9,9 @@ from pathlib import Path
 D = Path(__file__).resolve().parent; MAIN = D.parents[1]
 WT = Path(sys.argv[1]).resolve()
 SEED = int(sys.argv[2])
+ARMSEL = None
+if "--arms" in sys.argv:
+    i = sys.argv.index("--arms"); ARMSEL = sys.argv[i + 1].split(","); del sys.argv[i:i + 2]
 PROBS_ARG = sys.argv[3:]
 VERS = {"new": WT}
 OUT = D / f"res_abl_s{SEED}_JCST.jsonl"
@@ -19,6 +23,7 @@ import probs  # noqa: E402
 PROBS = PROBS_ARG
 assert PROBS and all(p in probs.PROBS for p in PROBS), PROBS
 ARMS = {"new": {}, "xRK": {"ENOMOTO_MIP_ROWKEEP": "0"}, "xDET": {"ENOMOTO_MIP_DET1T": "onilkWP"}, "xCL": {"ENOMOTO_MIP_CLAUSELEN": "0"}}
+if ARMSEL: ARMS = {a: ARMS[a] for a in ARMSEL}
 TL = 300
 CACHE = MAIN / ".miplib_cache"
 COMMITS = {}

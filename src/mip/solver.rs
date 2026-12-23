@@ -3022,8 +3022,34 @@ pub(crate) static BASIS_NB_ROOT: [std::sync::atomic::AtomicU64; 15] = [const { s
 static D2B_ADAPT_ON: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub(crate) static BASIS_NB_TREE: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
 
+/// 診断 `ENOMOTO_MIP_DIAG_CUTPROP` (既定は切、analysis/datalayout_20261223/cutprop.md): カットプールの伝播 ([`Solver::propagate_cut_pool`]) の
+/// 秒と回数を数え、求解の終わりのまとめ ([`print_basis_nb_diag`] の後) で出す。perf がない台で、伝播が時間のどれだけを占めるかを見るためのもの
+pub(crate) fn diag_cutprop() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var("ENOMOTO_MIP_DIAG_CUTPROP").is_ok_and(|v| !v.is_empty() && v != "0"))
+}
+
+/// [`diag_cutprop`] の数え (全スレッドの和): [伝播のナノ秒, 伝播の回数, カット 1 本のナノ秒, カットの本数, カットの項の数,
+/// 1 段目で飛ばした本数 (無限の項が 2 つ以上), 2 段目 (締め) に入った本数, `cpp_sync` のナノ秒, `cpp_apply_changes` のナノ秒]
+pub(crate) static CUTPROP_DIAG: [std::sync::atomic::AtomicU64; 9] = [const { std::sync::atomic::AtomicU64::new(0) }; 9];
+
 fn print_basis_nb_diag() {
     use std::sync::atomic::Ordering::Relaxed;
+    if diag_cutprop() {
+        let d: Vec<u64> = CUTPROP_DIAG.iter().map(|a| a.load(Relaxed)).collect();
+        eprintln!(
+            "MIP: DIAG_CUTPROP: cut pool propagation {:.3}s in {} calls; cuts {:.3}s for {} cuts ({} terms), skipped in pass 1 {}, entered pass 2 {}; sync {:.3}s, apply changes {:.3}s",
+            d[0] as f64 * 1e-9,
+            d[1],
+            d[2] as f64 * 1e-9,
+            d[3],
+            d[4],
+            d[5],
+            d[6],
+            d[7] as f64 * 1e-9,
+            d[8] as f64 * 1e-9
+        );
+    }
     let r: Vec<u64> = BASIS_NB_ROOT.iter().map(|a| a.load(Relaxed)).collect();
     let t: Vec<u64> = BASIS_NB_TREE.iter().map(|a| a.load(Relaxed)).collect();
     let s: Vec<u64> = crate::simplex::mip_lp::BASIS_NB_STATS.iter().map(|a| a.load(Relaxed)).collect();
@@ -6420,6 +6446,16 @@ pub(crate) fn rootlpp(c: char) -> bool {
 /// (analysis/dynparam_20261223/objprobe.md の 6 節。今の既定は試さない = `ENOMOTO_T_MIP_OBJPROBE_GIVEUP=0` と同じ)
 pub(crate) fn objprobe_p_on() -> bool {
     env_str!("ENOMOTO_MIP_OBJPROBE_P").is_some_and(|v| v != "0")
+}
+
+/// `ENOMOTO_MIP_OBJPROBE_GATE=1`: カットのループの中の OBJPROBE (被約費用の固定と、[`objprobe_p_on`] ならプロービング) に、
+/// 前の門 (暫定解と LP の相対ギャップが `ENOMOTO_T_MIP_OBJPROBE_GAP` 0.1 以下) と見切り (固定の出ない回が `ENOMOTO_T_MIP_OBJPROBE_P_STREAK` 3 回
+/// 続いたら止める) をかけ直す (2026-12-23 の朝までの既定)。**2026-12-23 から既定は門なし・見切りなしで毎ラウンド回す** (利用者の了承、HEAD5 の依頼。
+/// analysis/dynparam_20261223/objprobe.md の 8 節: 門のある形と道筋の変わる P58 の 18 問で、58 問に直した比 1T 1.003 [0.990, 1.016]・4T 0.998 [0.968, 1.025]。
+/// 増える手間は被約費用の固定 (LP を解き直さない O(n)) と、固定が出たときの伝播と LP の解き直しだけ)。
+/// `ENOMOTO_MIP_OBJPROBE_P=1` (プロービングも戻す) でも門と見切りは戻る (プロービングの手間のための門だったので、前の形をまとめて戻す)
+pub(crate) fn objprobe_gate_on() -> bool {
+    env_str!("ENOMOTO_MIP_OBJPROBE_GATE").is_some_and(|v| v != "0") || objprobe_p_on()
 }
 
 /// 試作 `ENOMOTO_MIP_RSTNB` (既定は切、analysis/rowdeg_20261223 の 5 節): 再スタートで元の行にするカットを、論理変数が非基底の行に絞る
@@ -36995,7 +37031,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     ///   乱択丸めの時間の合計は時間上限の `ENOMOTO_T_MIP_OBJPROBE_RR_TIME_FRAC` (既定 0.02) 倍まで、ラウンド `ENOMOTO_T_MIP_OBJPROBE_RR_ROUNDS`
     ///   (既定 10) 回目まで。
     /// - `h`: `r` の一般化。軽いヒューリスティクスの束 ([`Self::objprobe_heur_bundle`]) を回す (`r` と一緒なら乱択丸めは束の中だけ)。
-    /// - `p` (C1): 打ち切り値があり、LP とのギャップが `ENOMOTO_T_MIP_OBJPROBE_GAP` (既定 0.1) 以下なら、LP で分数値の 0-1 列のうち
+    /// - `p` (C1): 打ち切り値があれば (2026-12-23 から門なし。`ENOMOTO_MIP_OBJPROBE_GATE=1` で LP とのギャップが `ENOMOTO_T_MIP_OBJPROBE_GAP` 0.1 以下のときだけ、[`objprobe_gate_on`])、LP で分数値の 0-1 列のうち
     ///   今の打ち切り値でまだ試していないものを目的の伝播つきでプロービングする ([`Self::obj_probe_core`]、HiGHS の
     ///   `separateImpliedBounds` と同じく 1 列 1 回、打ち切り値が良くなったら試し直す)。1 回に `ENOMOTO_T_MIP_OBJPROBE_MAX_COLS` 列
     ///   (既定 1000) まで、1 回の時間は `ENOMOTO_T_MIP_OBJPROBE_CALL_SECS` 秒 (既定 5) まで、合計は時間上限の
@@ -37144,15 +37180,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let gap = rel_gap(self);
         // `ENOMOTO_MIP_OBJPROBE_J` ([`objprobe_j`]): 門と見切りの代わりに、下の [`Self::objprobe_j_over`] で決める
         let jg = objprobe_j();
-        if !jg && !(gap <= tunable!("ENOMOTO_T_MIP_OBJPROBE_GAP", 0.1, f64)) {
-            return;
-        }
-        // 固定が出ないラウンドが `ENOMOTO_T_MIP_OBJPROBE_P_STREAK` (既定 3) 回続いたら、以後このループでは p を止める
-        // (kasai のようにプロービングが効かない問題では、毎ラウンドの試しが根のカットのループの時間を食い、根のカットが減って
-        // 下界が弱くなる。gap が下がって試し直しが起きたら数え直す)
-        let streak_max = tunable!("ENOMOTO_T_MIP_OBJPROBE_P_STREAK", 3usize, usize);
-        if !jg && streak_max > 0 && self.objp.p_zero_streak >= streak_max {
-            return;
+        // 門と見切りは `ENOMOTO_MIP_OBJPROBE_GATE=1` ([`objprobe_gate_on`]) のときだけ (2026-12-23 から既定は毎ラウンド回す)
+        if objprobe_gate_on() && !jg {
+            if !(gap <= tunable!("ENOMOTO_T_MIP_OBJPROBE_GAP", 0.1, f64)) {
+                return;
+            }
+            // 固定が出ないラウンドが `ENOMOTO_T_MIP_OBJPROBE_P_STREAK` (3) 回続いたら、以後このループでは p を止める
+            // (kasai のようにプロービングが効かない問題では、毎ラウンドの試しが根のカットのループの時間を食い、根のカットが減って
+            // 下界が弱くなる。gap が下がって試し直しが起きたら数え直す)
+            let streak_max = tunable!("ENOMOTO_T_MIP_OBJPROBE_P_STREAK", 3usize, usize);
+            if streak_max > 0 && self.objp.p_zero_streak >= streak_max {
+                return;
+            }
         }
         let lim = self.prune_limit();
         // 大域的に固定された整数列の数 (試し直しの判定に使う)
@@ -37192,7 +37231,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             tmax: tunable!("ENOMOTO_T_MIP_OBJPROBE_CALL_SECS", 5.0, f64).min(budget - self.objp.secs),
             // 2026-12-23 から既定でループの中のプロービングの列を試さない (見切りの本数 0 = `ENOMOTO_T_MIP_OBJPROBE_GIVEUP=0` と同じ動き。
             // 利用者の承認・HEAD5 の依頼)。同じ段の被約費用の固定 (`objprobe_rc_fix`)、固定が出たときの伝播と LP の解き直し、
-            // 門 `OBJPROBE_GAP`・`P_STREAK` は残る。根拠は analysis/dynparam_20261223/objprobe.md の 6 節: P58 の 58 問に直した比
+            // 門 `OBJPROBE_GAP`・`P_STREAK` は 2026-12-23 に外した ([`objprobe_gate_on`])。根拠は analysis/dynparam_20261223/objprobe.md の 6 節: P58 の 58 問に直した比
             // ((秒+10) の相乗平均、外す形 / 前の既定) で 1T 0.995 [0.989, 1.000] (種 1・2)・4T 1.002 [0.988, 1.017] (種 1)。
             // `ENOMOTO_MIP_OBJPROBE_P=1` で前の形 (見切り 400 本、`ENOMOTO_T_MIP_OBJPROBE_GIVEUP` で変えられる)。
             // `obj_probe_core` は呼んだまま見切り 0 で抜けるので、試した印 (`objp.tried`) の扱いも GIVEUP=0 と同じになる
@@ -38071,6 +38110,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 挟んで最大 `ENOMOTO_T_MIP_CUTPOOL_PROP_PASSES` (既定 2) 回まで繰り返す。矛盾ならそのカットから衝突を作って偽。
     /// timtab1 はカットが短く (非零 2-4) 一般整数 (0-5) を含み、HiGHS は 7k ノードで証明するがこちらは 5 万ノードでも閉じない
     fn propagate_cut_pool(&mut self) -> bool {
+        // 診断 `ENOMOTO_MIP_DIAG_CUTPROP` (既定は切、analysis/datalayout_20261223/cutprop.md): カットプールの伝播にかけた秒と呼んだ回数を数える
+        let diag_t = diag_cutprop().then(std::time::Instant::now);
+        let r = self.propagate_cut_pool_timed();
+        if let Some(t) = diag_t {
+            CUTPROP_DIAG[0].fetch_add(t.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+            CUTPROP_DIAG[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        r
+    }
+
+    fn propagate_cut_pool_timed(&mut self) -> bool {
         self.dom.set_external_tag(7);
         let r = if env_str!("ENOMOTO_MIP_CUTPOOL_PROP_FULL").is_some() { self.propagate_cut_pool_inner() } else { self.propagate_cut_pool_incr() };
         self.dom.set_external(false);
@@ -38185,11 +38235,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let passes = tunable!("ENOMOTO_T_MIP_CUTPOOL_PROP_PASSES", 2usize, usize);
         let cont_frac = tunable!("ENOMOTO_T_MIP_CUTPOOL_PROP_CONT", 0.1, f64);
         let refresh = tunable!("ENOMOTO_T_MIP_CUTPOOL_PROP_REFRESH", 512u64, u64);
+        let diag_t = diag_cutprop().then(std::time::Instant::now);
         self.cpp_sync(cont_frac, refresh);
+        if let Some(t) = diag_t {
+            CUTPROP_DIAG[7].fetch_add(t.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+        }
         let mut cand: Vec<u32> = Vec::new();
         let mut ok = true;
         for _ in 0..passes {
+            let diag_t = diag_cutprop().then(std::time::Instant::now);
             self.cpp_apply_changes();
+            if let Some(t) = diag_t {
+                CUTPROP_DIAG[8].fetch_add(t.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+            }
             cand.clear();
             {
                 let st = &mut self.cpp;
@@ -38587,7 +38645,21 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let (idx, val) = (&self.pool_idx[s0..e0], &self.pool_val[s0..e0]);
         let row = idx.iter().zip(val).map(|(&j, &c)| (j as usize, c));
         let prop = self.pool_prop[k];
-        let n = match self.dom.tighten_le_row(p, row, rhs, cont_frac, false, |_| {}) {
+        // 診断 `ENOMOTO_MIP_DIAG_CUTPROP`: カット 1 本の伝播の秒・本数・項の数と、1 段目で飛ばした本数・2 段目 (締め) に入った本数
+        let diag_t = diag_cutprop().then(std::time::Instant::now);
+        let res = self.dom.tighten_le_row(p, row, rhs, cont_frac, false, |_| {});
+        if let Some(t) = diag_t {
+            use std::sync::atomic::Ordering::Relaxed;
+            CUTPROP_DIAG[2].fetch_add(t.elapsed().as_nanos() as u64, Relaxed);
+            CUTPROP_DIAG[3].fetch_add(1, Relaxed);
+            CUTPROP_DIAG[4].fetch_add((e0 - s0) as u64, Relaxed);
+            match res {
+                super::domain::LeRowTighten::Skip => CUTPROP_DIAG[5].fetch_add(1, Relaxed),
+                super::domain::LeRowTighten::Done(_) => CUTPROP_DIAG[6].fetch_add(1, Relaxed),
+                super::domain::LeRowTighten::Infeasible => 0,
+            };
+        }
+        let n = match res {
             super::domain::LeRowTighten::Skip => return Ok(false),
             super::domain::LeRowTighten::Infeasible => {
                 if prop {
@@ -47364,6 +47436,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if super::cutconf::mode().is_some() {
                 let c = super::cutconf::stats();
                 eprintln!("MIP: cutconf (ENOMOTO_MIP_CUTCONF): calls {}, no start {}, steps plain {} reduced {} (by remembered external rows {}), stop fail {} (general integer {}, continuous {}) decision {} uip {} budget {}, no step {}, dropped {}, out {} (non-binary {}, mean length {:.1}), used: pruned {} tightened {}, {:.2}s", c[0], c[1], c[2], c[3], c[13], c[4], c[14], c[15], c[5], c[6], c[7], c[11], c[10], c[8], c[12], c[9] as f64 / c[8].max(1) as f64, c[16], c[17], super::cutconf::total_secs());
+            }
+            if super::conflict_pool::agediag() && !self.params.submip {
+                for l in super::conflict_pool::agediag_report() {
+                    eprintln!("{l}");
+                }
             }
             if super::conflict_pool::confdeep_diag() && !self.params.submip {
                 for l in super::conflict_pool::DEEP.lock().unwrap().report() {
