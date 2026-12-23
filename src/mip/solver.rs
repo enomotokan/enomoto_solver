@@ -31605,7 +31605,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let r = self.degen_hist.0 / self.degen_hist.1 as f64;
             // 診断 `ENOMOTO_MIP_DEGEN_BRANCH=m`: 測るだけで重みは使わない (測ることによる道筋の違いの切り分け)
             if !degen_branch_measure_only() {
-                self.pc.degen_w = 1.0 / (1.0 + 10f64.powf(-10.0 * (r - 0.8)));
+                // 真ん中は `ENOMOTO_T_MIP_DEGEN_MID` (既定 0.8、分枝の値の天井の計測用、analysis/brceil_20261223)
+                let mid = tunable!("ENOMOTO_T_MIP_DEGEN_MID", 0.8, f64);
+                self.pc.degen_w = 1.0 / (1.0 + 10f64.powf(-10.0 * (r - mid)));
                 // `=l` (利用者の案、線形に混ぜる形、[`super::pseudocost::Pseudocost::degen_lin`])
                 self.pc.degen_lin = degen_branch_lin();
             }
