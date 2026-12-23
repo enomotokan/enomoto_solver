@@ -36201,6 +36201,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 既定ではリテラルの衝突プールに入れる (行にして証明のプールに入れると、数が多いので双対証明を追い出す)
         let rows = env_str!("ENOMOTO_MIP_MULTI_CONFLICT_ROWS").is_some();
         let metas: Vec<super::conflict_pool::DeepMeta> = if super::conflict_pool::confdeep_diag() {
+            super::conflict_pool::conflev_work(&super::domain::CONF_LEVW.with(|m| std::mem::take(&mut *m.borrow_mut())));
             super::domain::CONF_META.with(|m| std::mem::take(&mut *m.borrow_mut()))
         } else {
             Vec::new()
@@ -47879,6 +47880,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if super::conflict_pool::confdeep_diag() && !self.params.submip {
                 for l in super::conflict_pool::DEEP.lock().unwrap().report() {
+                    eprintln!("{l}");
+                }
+                for l in super::conflict_pool::conflev_report() {
                     eprintln!("{l}");
                 }
             }
