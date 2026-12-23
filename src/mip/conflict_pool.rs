@@ -71,7 +71,82 @@ pub fn agediag_report() -> Vec<String> {
         }
         out.push(format!("MIP: AGEDIAG len class {k}: {}", v.iter().map(|b| format!("{}/{}/{}/{}", b[0], b[1], b[2], b[3])).collect::<Vec<_>>().join(" ")));
     }
+    if agefit() {
+        let l: Vec<String> = AGEFIT_LIM.iter().map(|x| x.load(std::sync::atomic::Ordering::Relaxed)).map(|x| if x == u32::MAX { "-".to_string() } else { x.to_string() }).collect();
+        out.push(format!("MIP: AGEFIT last limits by len class: {}", l.join(" ")));
+    }
     out
+}
+
+/// 試作 `ENOMOTO_MIP_AGEFIT` (既定は切、analysis/dynparam_20261223/confbudget.md の 5 節): 木の衝突の池の年齢の上限を、節の長さの区切りごとに
+/// 「調べ 1 回の見込みの得 ÷ 調べ 1 回の手間」で決める (上限は今の `ENOMOTO_T_MIP_LIT_CONFLICT_AGE` を外枠にして、それより長くはしない)。
+/// 池ごとに、長さの区切り × 調べた時の年齢の区切り ([`agediag`] と同じ) で [調べた回数, 見た文字の数, 使われた回数 (矛盾 + 締め)] を数え、
+/// 伝播を呼ぶたびに区切りごとの上限を決め直す。手間は決定的な数え (手間の単位 [`crate::ticks`]):
+/// - 調べ 1 回の手間 = 伝播の手間の重み × (1 + 見た文字の数) (列の索引の 1 つ分と、文字 1 つの比べを、行の伝播の非零 1 つと同じ手間とみる)。
+/// - 1 回の使われの得 = 池の伝播を 1 回呼ぶ間の、池の外の手間 (呼んだ時の手間の合計の増え − 上の池の手間)。使われ 1 回でノード 1 つ分ほどが浮くとみる見積もり。
+/// 年齢の区切り b (1 以上) を若い方から見て、区切りの手間の合計が得 1 回分に届かないうち (数えが足りないうち) は決めず、そこで打ち切る
+/// (外枠のまま)。届いた区切りで「使われ × 得 < 手間」なら、その区切りの下端の年齢を上限にする
+pub fn agefit() -> bool {
+    static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *F.get_or_init(|| env_str!("ENOMOTO_MIP_AGEFIT").is_some_and(|v| !matches!(v, "" | "0" | "off")))
+}
+
+/// [`agefit`] の最後に決めた上限 (主の求解の木の池、[`agediag`] の行と一緒に出す)
+static AGEFIT_LIM: [std::sync::atomic::AtomicU32; super::clauselen::NCLS] = [const { std::sync::atomic::AtomicU32::new(u32::MAX) }; super::clauselen::NCLS];
+
+/// [`agefit`] の数え (池ごと)
+#[derive(Clone)]
+struct AgeFit {
+    cnt: Box<[[[f64; 3]; AGE_NB]; super::clauselen::NCLS]>,
+    lim: [u32; super::clauselen::NCLS],
+    /// 前に伝播を呼んだ時の手間の合計 (まだなら負)
+    t_prev: f64,
+    /// 呼ぶ間の手間の合計の増えの和と、その回数
+    all: f64,
+    calls: u64,
+}
+
+impl AgeFit {
+    fn new(max_age: u32) -> Self {
+        AgeFit { cnt: Box::new([[[0.0; 3]; AGE_NB]; super::clauselen::NCLS]), lim: [max_age; super::clauselen::NCLS], t_prev: -1.0, all: 0.0, calls: 0 }
+    }
+
+    /// 伝播を呼ぶ始めに: 手間を数え、区切りごとの上限を決め直す
+    fn refit(&mut self, max_age: u32, report: bool) {
+        let now = crate::ticks::total();
+        if self.t_prev >= 0.0 {
+            self.all += now - self.t_prev;
+            self.calls += 1;
+        }
+        self.t_prev = now;
+        if self.calls == 0 {
+            return;
+        }
+        let w = crate::ticks::weight(crate::ticks::PROP);
+        let pool: f64 = self.cnt.iter().flat_map(|r| r.iter()).map(|x| w * (x[0] + x[1])).sum();
+        let gain = (self.all - pool) / self.calls as f64;
+        if gain <= 0.0 {
+            return;
+        }
+        for k in 0..super::clauselen::NCLS {
+            let mut lim = max_age;
+            for b in 1..AGE_NB {
+                let [n, l, u] = self.cnt[k][b];
+                let cost = w * (n + l);
+                if n == 0.0 || cost < gain {
+                    break;
+                }
+                if u * gain < cost {
+                    lim = lim.min(1u32 << (b - 1));
+                    break;
+                }
+            }
+            if report {
+                AGEFIT_LIM[k].store(lim, std::sync::atomic::Ordering::Relaxed);
+            }
+            self.lim[k] = lim;
+        }
+    }
 }
 
 pub static DEEP: std::sync::Mutex<DeepAgg> = std::sync::Mutex::new(DeepAgg { t: [[[0; 10]; 8]; 4], age_hist: [0; 12], relearn: [0; 2], prop: [0; 4], removed_keys: None });
@@ -250,6 +325,8 @@ pub struct LitConflictPool {
     /// 衝突ごとの年齢 (伝播・矛盾に使われずに調べられた回数。上限を超えたら消す: HiGHS の conflict aging)
     ages: Vec<u32>,
     max_age: u32,
+    /// 試作 [`agefit`] の数え (切なら `None`)
+    agefit: Option<AgeFit>,
     pub removed: u64,
     /// 年齢で消して空いた枠
     free: Vec<usize>,
@@ -388,6 +465,7 @@ impl LitConflictPool {
             dirty: false,
             ages: Vec::new(),
             max_age: tunable!("ENOMOTO_T_MIP_LIT_CONFLICT_AGE", 1000u32, u32),
+            agefit: agefit().then(|| AgeFit::new(tunable!("ENOMOTO_T_MIP_LIT_CONFLICT_AGE", 1000u32, u32))),
             removed: 0,
             free: Vec::new(),
             imported: Vec::new(),
@@ -586,6 +664,7 @@ impl LitConflictPool {
     /// 診断 `ENOMOTO_MIP_LCGWASTE`: 年齢の上限を置き直す (`u32::MAX` で年齢では消さない)
     pub fn set_max_age(&mut self, a: u32) {
         self.max_age = a;
+        self.agefit = None;
     }
 
     pub fn new_with(n: usize, cap: usize, wmode: bool, lbdmode: bool) -> Self {
@@ -1385,6 +1464,9 @@ impl LitConflictPool {
     }
 
     fn propagate_inner(&mut self, p: &MipProblem, dom: &mut Domain, start: usize, mut tagger: Option<&mut dyn FnMut(&[Lit], &mut Domain)>) -> Result<usize, ()> {
+        if let Some(af) = self.agefit.as_mut() {
+            af.refit(self.max_age, agediag() && !super::solver::in_submip_thread());
+        }
         let mut pos = start;
         let mut tightened = 0usize;
         for _ in 0..10 {
@@ -1484,6 +1566,14 @@ impl LitConflictPool {
                             }
                         }
                     }
+                    if let Some(af) = self.agefit.as_mut() {
+                        let x = &mut af.cnt[super::clauselen::class(c.len())][age_bucket(self.ages[s])];
+                        x[0] += 1.0;
+                        x[1] += (nlit - nlit0) as f64;
+                        if nopen == 0 || (nopen == 1 && open.is_some()) {
+                            x[2] += 1.0;
+                        }
+                    }
                     if agediag() && !super::solver::in_submip_thread() {
                         let (len, a) = (c.len(), self.ages[s]);
                         agediag_add(len, a, 0, 1);
@@ -1525,7 +1615,8 @@ impl LitConflictPool {
                         }
                         _ => {
                             self.ages[s] += 1;
-                            if self.ages[s] > self.max_age {
+                            let lim = self.agefit.as_ref().map_or(self.max_age, |af| af.lim[super::clauselen::class(c.len())]);
+                            if self.ages[s] > lim {
                                 if let Some(old) = self.slots[s].take() {
                                     self.live_lits -= old.len();
                                     if let Some(m) = self.rm_why.as_mut() { m.insert(self.slot_key[s], 5); }
