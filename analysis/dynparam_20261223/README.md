@@ -89,18 +89,18 @@ HNG2 の段 2 から: I ALNS-CP の 1 回の上限 FMjE・J OBJPROBE の門と�
 
 | 記号 | 候補 | 担当 | 当たる頻度 (P58 種 1、dc.md) | 今 |
 |---|---|---|---|---|
-| A | 衝突の節の長さ `conflict_max_len_of` | GtSC | 11/56 (eil33-2・bppc4-08 が主) | half・def・dbl を P58 1T 60 秒で選び中 |
+| A | 衝突の節の長さ `conflict_max_len_of` | GtSC | 11/56 (eil33-2・bppc4-08 が主) | P58 1T 60 秒の選びで half/def 1.041・dbl/def 1.009、良い値は問題で分かれた。§4 の形で 12 問 + 対照 3 問を回し中 |
 | B | 衝突解析の手間の割合・池 | HwBw | `CONFLICT_TIME_FRAC` は 0/51 | 当たる問題が外になければ閉じる候補 |
 | C | 木の分離の入り切り・予算 | HsTC | 8/28・21/28 | — |
 | D | 強分枝の `SB_LOOKAHEAD`・`MAXCAND` | Ewwj | LOOKAHEAD 0/34・MAXCAND 7/34 | P58 の外 7 問を数え、lookahead 4.5 で道筋が変わらなければ閉じる |
 | E | カット池の行の伝播 `CUTPOOL_PROP_TRIAL`・`MIN_RATE` | Gkoa | 12/58 (止めるのは効き目ほぼ 0 の問題だけ) | 試作 b (換算 `CUTPOOL_PROP_BE_TW` を決め打ちとして明記、0・0.5・2 の感度) を 11 問で |
 | F | 根の 1 ラウンドの本数・平行度 | FVbj | 上限 50 に届くのは 4 問、縛るのは点数の足切りと平行度 | 15 問 × 5 腕 (本数 25・100、平行度 0.15・0.6) |
-| G | 根のダイビング・FP の予算 | GZRx | (DYNCOUNT では数えていない) | — |
+| G | 根のダイビング・FP の予算 | GZRx | (DYNCOUNT では数えていない) | 段 0 で閉じた (heurbudget.md: ダイビングは予算切れ 429/559 回で解 0、FP は P58 のサブ MIP で予算で止まったのは 46 回中 1 回、P58 では外側の根のダイビング・FP は呼ばれない。学べる信号がない) |
 | H | 強分枝の子の LP の反復の上限 | FinV | 28/42 | 上限で止まった子は伸び 0 (途中の値がノードの値のまま) と分かり、直し方を HEAD5 に諮り中 |
 | I | ALNS-CP の 1 回の上限 `LNS_CALL_MIN` | FMjE | 4151 回の 22% (HNG2) | 10 問 × 種 1・2 で half・def・dbl |
 | J | OBJPROBE の門と見切り | Gm3w | 根の回は P58 で 0 回、効くのはループの中の `OBJPROBE_GAP` 0.1・`P_STREAK` 3 | 10 問 × 種 1・2 × 1T・4T、対照 3 問と種 3 を足す |
-| K | サブ MIP にするかの門 | HNG2 | — | 閉じる提案 (submipgate.md §3〜5: 試作が判断を変えたのは 3 回、1T 試作 1.004)。stage2_HNG2 の束を △ に下げた |
+| K | サブ MIP にするかの門 | HNG2 | — | 閉じる提案 (HEAD5 の判断待ち) (submipgate.md §3〜5: 試作が判断を変えたのは 3 回、1T 試作 1.004)。stage2_HNG2 の束を △ に下げた |
 | L | プロービングの後のかけ直し `PRR_MIN_ROW_FRAC` | GU3W | 58 問中 8 問 (HNG2) | — |
 
 - `ENOMOTO_MIP_DET1T=onilkWPF` の誤った指定 (§4 の初めの版) で回した計測: FVbj (2 本、捨てて回し直し)・Gkoa (済む前に止めて捨てた)。
-  付けていない: FMjE・Gm3w・HNG2・GtSC・Ewwj・GZRx。返事待ち: HwBw・HsTC・FinV・GU3W。
+  付けていない: FMjE・Gm3w・HNG2・GtSC・Ewwj・GZRx・HsTC。返事待ち: HwBw・FinV・GU3W。
