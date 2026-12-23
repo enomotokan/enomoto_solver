@@ -10553,6 +10553,46 @@ pub(crate) fn rr2fix(c: char) -> bool {
     env_str!("ENOMOTO_MIP_RR2FIX").is_some_and(|v| v != "0" && v != "off" && (v.contains(c) || (c == 's' && v.contains('S'))))
 }
 
+/// 試作 `ENOMOTO_MIP_RSTPREV=<文字>` (既定は切、analysis/rr2_20261223 の 6 節、HEAD5 の依頼・利用者の承認、名前は仮): 根 k (k ≥ 1) が根の再スタートで
+/// できていて、根 k でも根の再スタートを通しそうなとき ([`Solver::rr2_value`] が真)、前の根の再スタートの成果を見て通さない
+/// ([`Solver::rstprev_block`])。swath1 は s ([`rr2fix`]) で根の再スタートを 2〜4 回重ね、そのたびに根の LP の非零が増え (31489 → 63243)、
+/// 根の下界はほとんど伸びなかった (+0.0〜0.5、ギャップは約 38)。
+/// - `n`: 根 k の LP の非零 (固定でない列の、行の非零。`root LP size` の行と同じ数え方) が根 k−1 以上なら通さない (再スタートで LP が縮んでいない)
+/// - `b`: 根 k の下界 − 根 k−1 で再スタートを決めたときの下界が、そのときのギャップ (暫定解 − 下界) の 1% 未満なら通さない (決め打ちの 1%)
+/// - `r`: `b` の 1% を使わない形。前の再スタートで上がった下界 ÷ そのためにかかった秒 (根 k−1 で決めてから今まで) が、根 k−1 の判定で
+///   木に見込んだ速さ (そのときのギャップ ÷ 木の手間の見込み w、[`Solver::rr2_tree_work`]) に届かなければ通さない
+/// `1` は `nb`。時計は [`rr2_now`] (1 スレッドは手間の秒)
+pub(crate) fn rstprev(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_RSTPREV").is_some_and(|v| v != "0" && v != "off" && (v.contains(c) || (v == "1" && (c == 'n' || c == 'b'))))
+}
+
+fn rstprev_any() -> bool {
+    rstprev('n') || rstprev('b') || rstprev('r')
+}
+
+/// [`rstprev`]: 根で再スタートを決めたときの記録
+#[derive(Clone, Copy)]
+struct RstPrevRec {
+    /// 決めたときの根の下界 ([`Solver::root_lb_now`])
+    lb: f64,
+    /// 決めたときのギャップ (暫定解 − 下界。暫定解がなければ NaN)
+    gap: f64,
+    /// 決めたときの木の手間の見込み (秒)
+    w: f64,
+    /// 決めた時刻 ([`rr2_now`])
+    t: f64,
+    /// その根の LP の非零
+    nnz: f64,
+    /// その根の再スタートの回数 (`restarts`)
+    r: u32,
+}
+
+thread_local! {
+    /// [`rstprev`]: (前の根 k−1 で再スタートを決めたときの記録, 今の根で再スタートを決めたときの記録 (次の根の LP が解けたら前の根に移す),
+    /// 今の根の LP の非零)。外側の主の求解のスレッドだけ、最初の根で消す
+    static RSTPREV: std::cell::Cell<(Option<RstPrevRec>, Option<RstPrevRec>, f64)> = const { std::cell::Cell::new((None, None, f64::NAN)) };
+}
+
 fn rr2_now() -> Option<f64> {
     if rr2_det() {
         Some((crate::ticks::total() - RR2_TK0.with(|c| c.get().0)) * 1e-9)
@@ -23101,7 +23141,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     .then(crate::simplex::slope_intercept_dual::BfrtGroupScope::new);
                 // 区間計時: LP を解く直前までの準備 (摂動・重み・書き出しなど)
                 xp("nl_pre");
+                let rs_mode = crate::simplex::slope_intercept_dual::range_slack_mode() && !self.params.submip;
+                if rs_mode {
+                    let _ = crate::simplex::slope_intercept_dual::take_range_slack();
+                    crate::simplex::slope_intercept_dual::set_range_slack_active(true);
+                }
                 let mut st = { let _g = det_l_guard(); self.lp.solve(&capped(self, iter_limit)) };
+                if rs_mode {
+                    crate::simplex::slope_intercept_dual::set_range_slack_active(false);
+                }
                 drop(_nl_sr);
                 drop(_nl_bg);
                 if let Some((kind, arm, k0)) = self.nbg_c_arm.take() {
@@ -23504,6 +23552,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 xp("m_lpstat");
                 self.node_lp_opt = true;
                 node_obj = self.lp.objective() + self.p.offset;
+                // 試作 `ENOMOTO_T_DUAL_RANGE_CHECK=4` (案 a、nodesep 5.21): 仕上げで反転しなかった列の利得の合計を下界から引く (刈りにだけ使う)
+                if crate::simplex::slope_intercept_dual::range_slack_mode() && !self.params.submip {
+                    node_obj -= crate::simplex::slope_intercept_dual::take_range_slack();
+                }
                 if rs_tree {
                     rs_obj = node_obj;
                     if rs_viol.is_none() {
@@ -31519,6 +31571,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_SBLPP=2`: 両側が最適まで解けた候補の (列, 値, 子の被約費用の締め) (輪の後のやり直し用)
         #[allow(clippy::type_complexity)]
         let mut sbproto_store: Vec<(usize, f64, Vec<(usize, f64, f64)>, Vec<(usize, f64, f64)>)> = Vec::new();
+        // 子の RP を掛ける定義域の写し (と写したときのノードの定義域の積みの長さ)。本物の定義域で締めて戻すと、何も置かなくても
+        // 戻しの副作用 (`low_water`・変更の印・待ち行列・活動量の差し引き) で経路が変わるので、写しの上で掛ける。ノードの定義域が伸びたら写し直す
+        let mut sbproto_cl: Option<(super::domain::Domain, usize)> = None;
         while ci < cands.len() {
             let (j, v, pscore) = cands[ci];
             ci += 1;
@@ -32016,6 +32071,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // `ENOMOTO_MIP_SBCAPLB` (既定)・診断 `ENOMOTO_MIP_SBERR`: 反復の上限で止まったときの双対からの下界を記録する
                 let caplb_prev = ((sbcaplb_on() || sberr_on()) && !self.params.submip).then(crate::simplex::mip_lp::safebd_push);
                 let sblpp_t0 = (sblpp || sbproto).then(Instant::now);
+                if sbproto {
+                    crate::simplex::mip_lp::take_stop_rc();
+                }
                 let st = self.lp.solve(&self.limits_k(sb_iter_limit, 1));
                 // 診断 `ENOMOTO_MIP_SBLPP_DIAG`: 最適まで解けた子の被約費用で締まる境界を置く (打ち切り値を越えた子は置かない)
                 if let Some(t0) = sblpp_t0 {
@@ -32040,6 +32098,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         if sblpp {
                             let (jlo, jup) = self.lp.col_bounds(j);
                             super::sblpp::child(self.p, j, is_up as usize, jlo, jup, list);
+                        }
+                    } else if sbproto && st == LpStatus::IterationLimit && sbcaplb_on() {
+                        // 試作: 反復の上限で止まった子も、止めた時点の y のラグランジュの下界とその y の被約費用で締める (SBCAPLB の安全な下界の上に載せる)
+                        if let Some((m, z, d)) = crate::simplex::mip_lp::take_stop_rc().filter(|r| r.0 == self.lp.num_rows()) {
+                            let _ = m;
+                            let gap = self.prune_limit() - (z + self.p.offset);
+                            if gap >= 0.0 {
+                                let t1 = Instant::now();
+                                let lp = &self.lp;
+                                let list = super::sblpp::rc_bounds_lag(&self.p.is_int, &|k| lp.col_bounds(k).0, &|k| lp.col_bounds(k).1, &d, gap);
+                                super::sblpp::proto_add(13, t1.elapsed().as_nanos() as u64);
+                                super::sblpp::proto_add(17, 1);
+                                sbproto_rc[is_up as usize] = Some(list);
+                            }
                         }
                     }
                 }
@@ -32399,7 +32471,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // ノード全体で伝播する ([`Self::sbproto_apply`])。矛盾なら刈り、ノードの LP 解が切れたら強分枝をやめて解き直す
                     if sbproto {
                         if let [Some(r0), Some(r1)] = std::mem::take(&mut sbproto_rc) {
-                            match self.sbproto_apply(j, v, &r0, &r1, sbproto_x.as_deref()) {
+                            match self.sbproto_apply(j, v, &r0, &r1, sbproto_x.as_deref(), &mut sbproto_cl) {
                                 Ok(n) => sbproto_placed += n,
                                 Err(act) => return act,
                             }
@@ -32604,7 +32676,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         if self.dom.lo[*j] >= self.dom.up[*j] {
                             continue;
                         }
-                        match self.sbproto_apply(*j, *v, r0, r1, sbproto_x.as_deref()) {
+                        match self.sbproto_apply(*j, *v, r0, r1, sbproto_x.as_deref(), &mut sbproto_cl) {
                             Ok(n) => more += n,
                             Err(act) => return act,
                         }
@@ -32639,14 +32711,46 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// (分けた境界 + 締め) で伝播して戻し、共通の締めをノードの定義域に置く。伝播で片側が閉じたら `j` をもう片方に締め、両側とも閉じたら刈る。
     /// 1 本でも置いたらノード全体 (行・目的・文字) で伝播し、矛盾なら刈る (`Err(Prune)`)。ノードの LP 解 `x` が締まった境界から外れたら
     /// 強分枝をやめて解き直す (`Err(Resolve)`)。置いた境界の数を返す
-    fn sbproto_apply(&mut self, j: usize, v: f64, r0: &[(usize, f64, f64)], r1: &[(usize, f64, f64)], x: Option<&[f64]>) -> Result<usize, BranchAction> {
+    fn sbproto_apply(
+        &mut self,
+        j: usize,
+        v: f64,
+        r0: &[(usize, f64, f64)],
+        r1: &[(usize, f64, f64)],
+        x: Option<&[f64]>,
+        cl: &mut Option<(super::domain::Domain, usize)>,
+    ) -> Result<usize, BranchAction> {
         super::sblpp::proto_add(0, 1);
         let (lo_j, up_j) = (self.dom.lo[j], self.dom.up[j]);
         let (fl, ce) = (self.bfl(j, v), self.bce(j, v));
+        // 子の RP は写しの上で掛け、その伝播の手間 (ticks) も差し戻す (何も置かないなら経路は既定と同じ)
+        let sl = self.dom.stack_len();
+        if cl.as_ref().is_none_or(|c| c.1 != sl) {
+            let t0 = Instant::now();
+            *cl = Some((self.dom.clone(), sl));
+            super::sblpp::proto_add(16, t0.elapsed().as_nanos() as u64);
+        }
+        let d = &mut cl.as_mut().unwrap().0;
         let t0 = Instant::now();
-        let s0 = super::sblpp::rp_side(&mut self.dom, self.p, j, lo_j, fl.min(up_j), &r0.to_vec());
-        let s1 = super::sblpp::rp_side(&mut self.dom, self.p, j, ce.max(lo_j), up_j, &r1.to_vec());
+        let p = self.p;
+        let (s0, s1) = super::sblpp::no_ticks(|| {
+            (super::sblpp::rp_side(d, p, j, lo_j, fl.min(up_j), &r0.to_vec()), super::sblpp::rp_side(d, p, j, ce.max(lo_j), up_j, &r1.to_vec()))
+        });
         super::sblpp::proto_add(14, t0.elapsed().as_nanos() as u64);
+        // `=n` (確かめ用): 子の RP と共通の締めは数えるが、ノードには何も置かない (既定とノード数が一致するはず)
+        if super::sblpp::proto_mode() == 'n' {
+            match (&s0, &s1) {
+                (None, None) => super::sblpp::proto_add(4, 1),
+                (None, Some(_)) | (Some(_), None) => super::sblpp::proto_add(3, 1),
+                (Some(a), Some(b)) => {
+                    let h = super::sblpp::hull(a, b, &self.dom.lo, &self.dom.up);
+                    if !h.is_empty() {
+                        super::sblpp::proto_add(1, 1);
+                    }
+                }
+            }
+            return Ok(0);
+        }
         let pos = self.dom.stack_len();
         let mut placed = 0usize;
         match (&s0, &s1) {
@@ -40503,7 +40607,53 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.verbose {
             eprintln!("MIP: ROOTRESTART2 {tag}: next stage {w:.2}s x shrink {s:.4} vs restart cost {c:.2}s{} (cut loop {cut:.2}s): sigmoid {sig:.3} -> restart {}", if last.is_finite() { " (measured)" } else { " (estimated)" }, sig >= 0.5);
         }
+        // 試作 `ENOMOTO_MIP_RSTPREV` ([`rstprev`]): 前の根の再スタートが成果を出していなければ通さない。通すなら今の根の記録を残す
+        if sig >= 0.5 && !self.params.submip && self.snap.is_none() && rstprev_any() {
+            if self.rstprev_block(tag) {
+                return false;
+            }
+            self.rstprev_note(w);
+        }
         sig >= 0.5
+    }
+
+    /// [`rstprev`]: 根 k (k ≥ 1、前の根 k−1 で再スタートを決めた記録があるとき) の判定で、前の再スタートの成果が `n`・`b`・`r` のどれかに当たれば真
+    fn rstprev_block(&self, tag: &str) -> bool {
+        let (prev, _, nnz) = RSTPREV.with(|c| c.get());
+        let Some(pv) = prev.filter(|pv| self.params.restarts >= 1 && pv.r + 1 == self.params.restarts) else { return false };
+        let lb = self.root_lb_now();
+        let gain = lb - pv.lb;
+        let dt = rr2_now().map_or(f64::NAN, |t| t - pv.t);
+        let n = rstprev('n') && nnz.is_finite() && pv.nnz.is_finite() && nnz >= pv.nnz;
+        let b = rstprev('b') && pv.gap.is_finite() && pv.gap > 0.0 && gain < 0.01 * pv.gap;
+        // `r`: 前の再スタートの下界の伸びの速さ (伸び ÷ 秒) と、前の判定で木に見込んだ速さ (ギャップ ÷ w)
+        let (rate, tree_rate) = (gain / dt, pv.gap / pv.w);
+        let r = rstprev('r') && dt.is_finite() && dt > 0.0 && tree_rate.is_finite() && tree_rate > 0.0 && rate < tree_rate;
+        if self.params.verbose {
+            eprintln!(
+                "MIP: RSTPREV {tag}: root {} nonzeros {nnz:.0} vs previous {:.0}, root bound {lb:.6e} vs previous {:.6e} (gain {gain:.3e}, previous gap {:.3e}), \
+                 gain rate {rate:.3e}/s over {dt:.2}s vs tree rate {tree_rate:.3e}/s -> block n {n} b {b} r {r}",
+                self.params.restarts, pv.nnz, pv.lb, pv.gap
+            );
+        }
+        n || b || r
+    }
+
+    /// [`rstprev`]: 今の根で再スタートを決めた記録を残す (次の根の LP が解けたら [`Self::rr2_root_done`] が前の根の記録に移す)
+    fn rstprev_note(&self, w: f64) {
+        let lb = self.root_lb_now();
+        let gap = self.incumbent.as_ref().map_or(f64::NAN, |(z, _)| *z - lb);
+        let t = rr2_now().unwrap_or(f64::NAN);
+        RSTPREV.with(|c| {
+            let (prev, _, nnz) = c.get();
+            c.set((prev, Some(RstPrevRec { lb, gap, w, t, nnz, r: self.params.restarts }), nnz));
+        });
+    }
+
+    /// [`rstprev`]: 根の LP の非零 (固定でない列の、行の非零。`root LP size` と同じ数え方)
+    fn rstprev_root_nnz(&self) -> f64 {
+        let p = self.p;
+        p.rows.iter().map(|r| r.iter().filter(|e| p.col_lo[e.0] < p.col_up[e.0]).count()).sum::<usize>() as f64
     }
 
     /// [`rootrestart2`] の `e`: 根の最後の判定の次の段 (木) の手間の見込み (秒)。根のカットのループが下界を伸ばした速さ
@@ -40556,6 +40706,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// [`rootrestart2`]: 再スタートの後の根の LP が解けたら、再スタートにかかった秒を記録する
     pub(super) fn rr2_root_done(&self) {
+        // 試作 `ENOMOTO_MIP_RSTPREV` ([`rstprev`]): 最初の根で記録を消し、再スタートの後の根では今の根の記録を前の根の記録に移す
+        if !self.params.submip && self.snap.is_none() && rstprev_any() {
+            let nnz = self.rstprev_root_nnz();
+            RSTPREV.with(|c| {
+                let (_, pend, _) = c.get();
+                c.set(if self.params.restarts == 0 { (None, None, nnz) } else { (pend, None, nnz) });
+            });
+        }
         if self.params.submip || self.params.restarts == 0 {
             if !self.params.submip {
                 RR2_STATE.with(|c| c.set((f64::NAN, f64::NAN)));
