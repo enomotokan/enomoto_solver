@@ -1318,6 +1318,21 @@ impl TwoStageLp {
         self.iters = v;
     }
 
+    /// 診断用: 今の基底の LU (tableau 行用と最適基底のもの) の演算量の数え。LU は写しの間でも共有され、この数えを次の双対単体法の再分解の判断が
+    /// 読むので、道筋を変えない影の計算の前後で [`Self::restore_lu_ticks`] と組で使う
+    pub fn lu_ticks(&self) -> [Option<u64>; 2] {
+        [self.lu.as_ref().map(|l| l.synth_tick()), self.lu_cache.as_ref().map(|c| c.lu.synth_tick())]
+    }
+
+    pub fn restore_lu_ticks(&self, t: [Option<u64>; 2]) {
+        if let (Some(l), Some(v)) = (&self.lu, t[0]) {
+            l.restore_synth_tick(v);
+        }
+        if let (Some(c), Some(v)) = (&self.lu_cache, t[1]) {
+            c.lu.restore_synth_tick(v);
+        }
+    }
+
     pub fn col_bounds(&self, j: usize) -> (f64, f64) {
         (self.lo[j], self.up[j])
     }
@@ -2411,6 +2426,7 @@ impl TwoStageLp {
             eprintln!("MEMGUARD: race copy not held; sequential fallback (G5SEQ order, rows {}, columns {})", self.rows.len(), self.n);
         }
         let l = (tunable!("ENOMOTO_T_MIP_G5SEQ_C", 0.5, f64) * (self.rows.len() + self.n) as f64).max(100.0) as u64;
+        let it_dc = self.total_iterations();
         let cap = SolveLimits { iteration_limit: lim.iteration_limit.min(l), ..*lim };
         let t0 = std::time::Instant::now();
         let nnz: usize = self.rows.iter().map(|r| r.len()).sum();
@@ -2434,6 +2450,9 @@ impl TwoStageLp {
             self.solve_once(&cap)
         };
         let conclusive = matches!(st, LpStatus::Optimal | LpStatus::Infeasible | LpStatus::Unbounded | LpStatus::ObjectiveBound | LpStatus::TimeLimit);
+        if cap.iteration_limit < lim.iteration_limit {
+            crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::G5SEQ_C, if conclusive { (self.total_iterations() - it_dc) as f64 } else { l as f64 }, l as f64);
+        }
         if conclusive || cap.iteration_limit >= lim.iteration_limit {
             if debug {
                 eprintln!("MIP G5SEQ: simplex concluded within the cap {l} ({st:?}, {:.3}s)", t0.elapsed().as_secs_f64());

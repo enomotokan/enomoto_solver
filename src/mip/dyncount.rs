@@ -159,9 +159,9 @@ pub(crate) const PRE_US: usize = 83;
 pub(crate) const EDGE_FIX: usize = 84;
 pub(crate) const EDGE_CONF: usize = 85;
 
-/// 数えるか (`ENOMOTO_MIP_DYNCOUNT` が空・`0` 以外)
+/// 数えるか (`ENOMOTO_MIP_DYNCOUNT` が空・`0` 以外)。カットの値の影 ([`super::dyncount_cuts`]) を回している間は数えない
 pub(crate) fn on() -> bool {
-    env_str!("ENOMOTO_MIP_DYNCOUNT").is_some_and(|v| !v.is_empty() && v != "0")
+    env_str!("ENOMOTO_MIP_DYNCOUNT").is_some_and(|v| !v.is_empty() && v != "0") && !super::dyncount_cuts::in_shadow()
 }
 
 /// `k` 番を 1 つ足す (切なら何もしない)
@@ -206,7 +206,6 @@ pub(crate) fn line() -> Option<String> {
     super::dyncount_cuts::T.take(&mut body);
     super::dyncount_lp::T.take(&mut body);
     super::dyncount_branch::T.take(&mut body);
-    super::dyncount_pre::T.take(&mut body);
     Some(format!("DYNCOUNT {{{}}}", body.join(",")))
 }
 
