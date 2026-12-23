@@ -33,6 +33,10 @@ pub(crate) fn on() -> bool {
 /// - `u`: 最初の 1 回は、貯えが worker の用意の秒の見積もり (前処理の 1 スレッドの FJ・Local-MIP の窓が使った秒、
 ///   [`super::prechain::pre1t_secs`]) 以上になってから渡す (rent-or-buy: 用意は 1 回きりの買いの費用)。最初の 1 回は版を替えて探し
 ///   始める用意 (FJ_P3 の問題・Local-MIP を作る) を含み、渡した秒を越えて使われた (air03 1T で 2.3 秒、nw04 で 3.7 秒)。
+/// - `a`: 当たりを 0/1 でなく、縮めたギャップの割合で数える: (主の暫定解 − 新しい連鎖の最良) ÷ (主の暫定解 − 全体の下界)、0〜1。
+///   主の暫定解がない、または下界が見えていない (根の LP の合間で受け取り口をまだ通っていない) ときは 1。主より良くならない回は 0 (今と同じ)。
+///   易しい問題 (exp-1-500-5-5 は当たり 7 回なのに時間もノードも得なし) で、小さな改善が当たり 1 と数えられて取り分が高いままになるのを抑える。
+///   (13 節の始めの「改善の量 (相対)」は、前の連鎖の最良に対する目的値の相対の差で、ギャップの割合ではなかった)
 /// `p`: 交互の連鎖の worker は FJ_P3 の問題を作らず、根の問題のまま探す (作る秒が最初の 1 回を渡した秒より長くした。air03 1T で 2.26 秒)
 pub(crate) fn skip_p3() -> bool {
     has('p')
@@ -119,10 +123,17 @@ pub(crate) fn tick(in_lp: bool, sig: Option<(Option<f64>, f64)>) {
     // 取り分が下がり続けた (ns1760995 1T: 9 回で成果の和 0.8、取り分 0.25)。主の側の当たりの率と比べる形ではないので、当たりの率にする
     // 当たりは主の暫定解 (最後に受け取り口で見た値) より良くなった時だけ (連鎖が自分の系統を磨いて主より悪いまま良くなった回は数えない。
     // qnet1 1T: 主より悪い改善を当たりに数えて、取り分が 0.66 のまま 5 回渡していた)
-    let zm = ST.with(|s| s.borrow().as_ref().and_then(|s| s.last_sig.and_then(|(z, _)| z)));
+    let (zm, lbm) = ST.with(|s| s.borrow().as_ref().and_then(|s| s.last_sig).map_or((None, None), |(z, lb)| (z, Some(lb))));
+    let hit = |b: f64| -> f64 {
+        // `a`: 縮めたギャップの割合 (主の暫定解か下界が見えていなければ 1)
+        match (has('a'), zm, lbm) {
+            (true, Some(m), Some(lb)) if lb.is_finite() && m - lb > 0.0 => ((m - b) / (m - lb)).clamp(0.0, 1.0),
+            _ => 1.0,
+        }
+    };
     let r: f64 = match (z0, z1) {
-        (None, Some(b)) if zm.is_none_or(|m| b < m) => 1.0,
-        (Some(a), Some(b)) if b < a && zm.is_none_or(|m| b < m) => 1.0,
+        (None, Some(b)) if zm.is_none_or(|m| b < m) => hit(b),
+        (Some(a), Some(b)) if b < a && zm.is_none_or(|m| b < m) => hit(b),
         _ => 0.0,
     };
     ST.with(|s| {
