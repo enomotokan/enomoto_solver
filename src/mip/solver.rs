@@ -10553,6 +10553,46 @@ pub(crate) fn rr2fix(c: char) -> bool {
     env_str!("ENOMOTO_MIP_RR2FIX").is_some_and(|v| v != "0" && v != "off" && (v.contains(c) || (c == 's' && v.contains('S'))))
 }
 
+/// 試作 `ENOMOTO_MIP_RSTPREV=<文字>` (既定は切、analysis/rr2_20261223 の 6 節、HEAD5 の依頼・利用者の承認、名前は仮): 根 k (k ≥ 1) が根の再スタートで
+/// できていて、根 k でも根の再スタートを通しそうなとき ([`Solver::rr2_value`] が真)、前の根の再スタートの成果を見て通さない
+/// ([`Solver::rstprev_block`])。swath1 は s ([`rr2fix`]) で根の再スタートを 2〜4 回重ね、そのたびに根の LP の非零が増え (31489 → 63243)、
+/// 根の下界はほとんど伸びなかった (+0.0〜0.5、ギャップは約 38)。
+/// - `n`: 根 k の LP の非零 (固定でない列の、行の非零。`root LP size` の行と同じ数え方) が根 k−1 以上なら通さない (再スタートで LP が縮んでいない)
+/// - `b`: 根 k の下界 − 根 k−1 で再スタートを決めたときの下界が、そのときのギャップ (暫定解 − 下界) の 1% 未満なら通さない (決め打ちの 1%)
+/// - `r`: `b` の 1% を使わない形。前の再スタートで上がった下界 ÷ そのためにかかった秒 (根 k−1 で決めてから今まで) が、根 k−1 の判定で
+///   木に見込んだ速さ (そのときのギャップ ÷ 木の手間の見込み w、[`Solver::rr2_tree_work`]) に届かなければ通さない
+/// `1` は `nb`。時計は [`rr2_now`] (1 スレッドは手間の秒)
+pub(crate) fn rstprev(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_RSTPREV").is_some_and(|v| v != "0" && v != "off" && (v.contains(c) || (v == "1" && (c == 'n' || c == 'b'))))
+}
+
+fn rstprev_any() -> bool {
+    rstprev('n') || rstprev('b') || rstprev('r')
+}
+
+/// [`rstprev`]: 根で再スタートを決めたときの記録
+#[derive(Clone, Copy)]
+struct RstPrevRec {
+    /// 決めたときの根の下界 ([`Solver::root_lb_now`])
+    lb: f64,
+    /// 決めたときのギャップ (暫定解 − 下界。暫定解がなければ NaN)
+    gap: f64,
+    /// 決めたときの木の手間の見込み (秒)
+    w: f64,
+    /// 決めた時刻 ([`rr2_now`])
+    t: f64,
+    /// その根の LP の非零
+    nnz: f64,
+    /// その根の再スタートの回数 (`restarts`)
+    r: u32,
+}
+
+thread_local! {
+    /// [`rstprev`]: (前の根 k−1 で再スタートを決めたときの記録, 今の根で再スタートを決めたときの記録 (次の根の LP が解けたら前の根に移す),
+    /// 今の根の LP の非零)。外側の主の求解のスレッドだけ、最初の根で消す
+    static RSTPREV: std::cell::Cell<(Option<RstPrevRec>, Option<RstPrevRec>, f64)> = const { std::cell::Cell::new((None, None, f64::NAN)) };
+}
+
 fn rr2_now() -> Option<f64> {
     if rr2_det() {
         Some((crate::ticks::total() - RR2_TK0.with(|c| c.get().0)) * 1e-9)
@@ -40503,7 +40543,53 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.verbose {
             eprintln!("MIP: ROOTRESTART2 {tag}: next stage {w:.2}s x shrink {s:.4} vs restart cost {c:.2}s{} (cut loop {cut:.2}s): sigmoid {sig:.3} -> restart {}", if last.is_finite() { " (measured)" } else { " (estimated)" }, sig >= 0.5);
         }
+        // 試作 `ENOMOTO_MIP_RSTPREV` ([`rstprev`]): 前の根の再スタートが成果を出していなければ通さない。通すなら今の根の記録を残す
+        if sig >= 0.5 && !self.params.submip && self.snap.is_none() && rstprev_any() {
+            if self.rstprev_block(tag) {
+                return false;
+            }
+            self.rstprev_note(w);
+        }
         sig >= 0.5
+    }
+
+    /// [`rstprev`]: 根 k (k ≥ 1、前の根 k−1 で再スタートを決めた記録があるとき) の判定で、前の再スタートの成果が `n`・`b`・`r` のどれかに当たれば真
+    fn rstprev_block(&self, tag: &str) -> bool {
+        let (prev, _, nnz) = RSTPREV.with(|c| c.get());
+        let Some(pv) = prev.filter(|pv| self.params.restarts >= 1 && pv.r + 1 == self.params.restarts) else { return false };
+        let lb = self.root_lb_now();
+        let gain = lb - pv.lb;
+        let dt = rr2_now().map_or(f64::NAN, |t| t - pv.t);
+        let n = rstprev('n') && nnz.is_finite() && pv.nnz.is_finite() && nnz >= pv.nnz;
+        let b = rstprev('b') && pv.gap.is_finite() && pv.gap > 0.0 && gain < 0.01 * pv.gap;
+        // `r`: 前の再スタートの下界の伸びの速さ (伸び ÷ 秒) と、前の判定で木に見込んだ速さ (ギャップ ÷ w)
+        let (rate, tree_rate) = (gain / dt, pv.gap / pv.w);
+        let r = rstprev('r') && dt.is_finite() && dt > 0.0 && tree_rate.is_finite() && tree_rate > 0.0 && rate < tree_rate;
+        if self.params.verbose {
+            eprintln!(
+                "MIP: RSTPREV {tag}: root {} nonzeros {nnz:.0} vs previous {:.0}, root bound {lb:.6e} vs previous {:.6e} (gain {gain:.3e}, previous gap {:.3e}), \
+                 gain rate {rate:.3e}/s over {dt:.2}s vs tree rate {tree_rate:.3e}/s -> block n {n} b {b} r {r}",
+                self.params.restarts, pv.nnz, pv.lb, pv.gap
+            );
+        }
+        n || b || r
+    }
+
+    /// [`rstprev`]: 今の根で再スタートを決めた記録を残す (次の根の LP が解けたら [`Self::rr2_root_done`] が前の根の記録に移す)
+    fn rstprev_note(&self, w: f64) {
+        let lb = self.root_lb_now();
+        let gap = self.incumbent.as_ref().map_or(f64::NAN, |(z, _)| *z - lb);
+        let t = rr2_now().unwrap_or(f64::NAN);
+        RSTPREV.with(|c| {
+            let (prev, _, nnz) = c.get();
+            c.set((prev, Some(RstPrevRec { lb, gap, w, t, nnz, r: self.params.restarts }), nnz));
+        });
+    }
+
+    /// [`rstprev`]: 根の LP の非零 (固定でない列の、行の非零。`root LP size` と同じ数え方)
+    fn rstprev_root_nnz(&self) -> f64 {
+        let p = self.p;
+        p.rows.iter().map(|r| r.iter().filter(|e| p.col_lo[e.0] < p.col_up[e.0]).count()).sum::<usize>() as f64
     }
 
     /// [`rootrestart2`] の `e`: 根の最後の判定の次の段 (木) の手間の見込み (秒)。根のカットのループが下界を伸ばした速さ
@@ -40556,6 +40642,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// [`rootrestart2`]: 再スタートの後の根の LP が解けたら、再スタートにかかった秒を記録する
     pub(super) fn rr2_root_done(&self) {
+        // 試作 `ENOMOTO_MIP_RSTPREV` ([`rstprev`]): 最初の根で記録を消し、再スタートの後の根では今の根の記録を前の根の記録に移す
+        if !self.params.submip && self.snap.is_none() && rstprev_any() {
+            let nnz = self.rstprev_root_nnz();
+            RSTPREV.with(|c| {
+                let (_, pend, _) = c.get();
+                c.set(if self.params.restarts == 0 { (None, None, nnz) } else { (pend, None, nnz) });
+            });
+        }
         if self.params.submip || self.params.restarts == 0 {
             if !self.params.submip {
                 RR2_STATE.with(|c| c.set((f64::NAN, f64::NAN)));
