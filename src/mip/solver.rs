@@ -8211,6 +8211,7 @@ pub fn solve(p: &MipProblem, params: MipParams) -> MipResult {
     // 試作 `ENOMOTO_MIP_DEPDROP`: 従属な等式を消した写しを解く (列は同じ)
     let q = depdrop(p, &params);
     let p = q.as_ref().unwrap_or(p);
+    super::rowidxchk::at_solve(p);
     if !params.submip {
         let _ = super::heuristics::frag_t0();
     }
@@ -9196,6 +9197,7 @@ pub(super) fn drop_rows(mut p: MipProblem, drop: &[bool], to_aux: bool) -> MipPr
     if nd == 0 {
         return p;
     }
+    let full = super::rowidxchk::on().then(|| p.clone());
     let m = p.m;
     let mq = m - nd;
     let aux_old = p.mcf_pre().map_or(0, |s| s.aux.len());
@@ -9256,6 +9258,9 @@ pub(super) fn drop_rows(mut p: MipProblem, drop: &[bool], to_aux: bool) -> MipPr
         }
         let mcf = std::sync::Arc::new(super::mcf::McfPre { nets, aux: std::sync::Arc::new(aux), base_m: mq });
         q.update_pre(|s| s.mcf = Some(mcf));
+    }
+    if let Some(full) = full {
+        super::rowidxchk::after_drop(if to_aux { "DEPDROP" } else { "drop_rows" }, &full, &q);
     }
     q
 }
