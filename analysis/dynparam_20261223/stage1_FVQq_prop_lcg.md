@@ -7,7 +7,7 @@
 |---|---|---|---|---|---|---|---|
 | `ENOMOTO_T_DOMAIN_PROP_WORK_MULT` | src/mip/domain.rs:1269 | 20 (上限 = 20 × (行 + 列) + 100_000) | ノードの行の伝播 1 回で調べる非零の上限 (超えたらそこまでの締めで止める) | N (analysis/probefuse_20261207 は止まり方の記述だけ) | eff | ○ | 木・LCG・根の伝播すべてで同じ式 |
 | `propagate_impl:100_000` | src/mip/domain.rs:1269 | 100_000 | 上の上限の下駄 (小さい問題でも最低これだけ回す) | N | eff | ○ | 上の行と一緒に扱う |
-| `ENOMOTO_T_MIP_S3PROP_CONT_FRAC` (`cont_step_frac`) | src/mip/domain.rs:3158 (使い 1593・1616) | 0.3 | 連続列の境界の締めを採る最小の幅 (今の幅に対する割合) | H (HiGHS v1.12.0 の `HighsDomain::adjustedUb`・`adjustedLb` が同じ 0.3。2026-12-23 訂正、TABROWS の指摘。analysis/rootbound_20261126 で SCIP の boundstreps 0.05 との違いを記録) | th | ○ | 0 にすると murg・glass4 が悪く、supportcase33・kakapo が良い (analysis/bigm_20261209 の 4 節)。PRELCG も同じ関数を読む |
+| `ENOMOTO_T_MIP_S3PROP_CONT_FRAC` (`cont_step_frac`) | src/mip/domain.rs:3158 (使い 1593・1616) | 0.3 | 連続列の境界の締めを採る最小の幅 (今の幅に対する割合) | H (HiGHS v1.12.0 の `HighsDomain::adjustedUb`・`adjustedLb` が同じ 0.3。2026-12-23 訂正、TABROWS の指摘。analysis/rootbound_20261126 で SCIP の boundstreps 0.05 との違いを記録) | th | ○ | 0 にすると murg・glass4 が悪く、supportcase33 が良い (kakapo は解・下界が同じでノードの速さが 0.50 倍に落ちただけ、2026-12-23 訂正、TABROWS の指摘、bigm_20261209 4 節) (analysis/bigm_20261209 の 4 節)。PRELCG も同じ関数を読む |
 | `propose_upper:1e-3` (無限 → 有限の締め) | src/mip/domain.rs:1593・1616 | 1e-3 × (1 + \|v\|) | 幅が無限の連続列の境界を有限にするときの最小の締め | N | tol | × | |
 | `reset_to_root:64` | src/mip/domain.rs:1110 | 64 | 根に戻る 64 回ごとに行の活動量を計算し直す (誤差のたまりを消す) | N | safe | × | |
 | `HUGE_ACT`・`ACT_CANCEL_TOL`・`bound_tol`・`row_tol` | src/mip/domain.rs:3170・3183・2969・2993 | 1e15・1e-3 × FEASTOL・FEASTOL × min(1+\|v\|, 1e3)・FEASTOL × min(…, 1e6) | 伝播の大きい値の扱いと許容 | S (HUGE_ACT は SCIP の numerics/hugeval) / N | tol | × | |
@@ -67,4 +67,4 @@
 - `ENOMOTO_T_MIP_LIT_CONFLICT_POOL` (5000)・`_LIT_CONFLICT_AGE` (1000): 木の衝突池は古い順の上書きと年齢だけで、使われた回数・LBD の情報を持っているのに使っていない。LCG の溜めと同じ順位 ((使われた + 1) / LBD) で半分を捨てる形にすれば本数の決め打ちが要らなくなる見込み。成果 (使われた数) はすぐ出て、節ごとに帰属できる。LCG の節が上書きで消える損は analysis/lcgwaste_20261207 で数えてある。
 - `conflict_max_len_of` (0.3 × 整数列 + 100): 学ぶ長さと渡す長さの両方を決め、LCG と木の両方に効く。長さの群ごとの成果 / 手間で選ぶ CLAUSELEN の仕組みが既にあり、成功の記録もあるので、それを学ぶ側の上限にも広げる道がある。
 - `ENOMOTO_T_MIP_CUTPOOL_PROP_TRIAL` (1000)・`_MIN_RATE` (0.01): 既に効き目で止める形だが、一度止めたら戻らず、木の始めは効かず後で効く問題 (neos5) を取りこぼす (TC の記録)。効き目 (締め・刈り) と手間 (`cpp.work`) が既に数えてあり、試し直しの間隔を効率で伸び縮みさせる形にしやすい。
-- `ENOMOTO_T_MIP_S3PROP_CONT_FRAC` (0.3): 0 にすると良くなる問題 (supportcase33・kakapo) と悪くなる問題 (murg・glass4) があり (analysis/bigm_20261209 の 4 節)、問題ごとに良い値が違う見込みが高い。締めた本数と伝播の手間は数えられるが、成果 (LP の下界・ノード数) は遅れて出るので帰属は難しく、段 2 の (b) で確かめが要る。
+- `ENOMOTO_T_MIP_S3PROP_CONT_FRAC` (0.3): 0 にすると良くなる問題 (supportcase33 (kakapo は解・下界が同じでノードの速さが 0.50 倍に落ちただけ。2026-12-23 訂正、TABROWS の指摘、bigm_20261209 4 節。原典で下界がはっきり良くなったのは supportcase33 の −∞ → −425 だけ)) と悪くなる問題 (murg・glass4) があり (analysis/bigm_20261209 の 4 節)、問題ごとに良い値が違う見込みが高い。締めた本数と伝播の手間は数えられるが、成果 (LP の下界・ノード数) は遅れて出るので帰属は難しく、段 2 の (b) で確かめが要る。
