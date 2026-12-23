@@ -1,0 +1,46 @@
+版: {'cur': '0.3.0 /home/user/enomoto_solver/python/enomoto_solver/__init__.py'} cur-6e171bfd5
+== 1. git の版・作業木
+  作業木 /home/user/enomoto_solver
+  版 32d787f11be647162c698f0d97ab19927e22e1cb (2026-12-23 11:45:20 +0000)
+  ok: src・python・Cargo.*・pyproject.toml に未コミットの変更なし
+== 2. 読み込むソルバー
+  import enomoto_solver -> /home/user/enomoto_solver/python/enomoto_solver/__init__.py (版 0.3.0)
+  ok: この作業木の python/ を読む
+  ok: .so (/home/user/enomoto_solver/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so) は target/release/lib_core.so と同じ
+  ok: lib_core.so は src より新しい
+== 3. highspy
+  pip show highspy: 1.16.1、import した版: 1.16.1 (PYTHONPATH=/home/user/enomoto_solver/python)
+  ok: import する highspy は 1.16.1
+== 4. ディスクの空き
+  /dev/vda        252G   27G   43G  39% /
+  ok: 空き 5 GB 以上
+== 5. 台の表示
+  ホスト名 vm
+  CPU(s):                                  4
+  Model name:                              Intel(R) Xeon(R) Processor @ 2.30GHz
+  Thread(s) per core:                      1
+  Core(s) per socket:                      4
+  Socket(s):                               1
+  /proc/cpuinfo: cpu MHz		: 2300.000
+  nproc 4
+  メモリ 15 GB (使用 0 GB、空き 15 GB)
+== 6. ほかの計測・ビルド
+  ok: 走っている計測・ビルドなし
+  ok: 計測中の印なし
+== 7. drop_caches
+  ok: 計測で動く台本に drop_caches への書き込みなし
+  注: 計測では使わない台本に drop_caches への書き込みがある (使わないこと): scripts/auto_bench/mitt_full.py
+
+preflight: OK
+
+s100 def_t1 1 time_limit 600.8270856350002 1842
+supportcase12 def_t1 1 time_limit 600.3580777720003 2535
+ns1760995 def_t1 1 time_limit 600.083757802 1566
+savsched1 def_t1 1 time_limit 600.2166935700002 2009
+map10 def_t1 1 time_limit 600.0678156570002 568
+co-100 def_t1 1 time_limit 600.1599794090007 1190
+proteindesign122trx11p8 def_t1 1 time_limit 600.133850919 2082
+radiationm40-10-02 def_t1 1 time_limit 600.0602945519995 1185
+neos-4532248-waihi def_t1 1 time_limit 600.0399439989997 785
+supportcase10 def_t1 1 time_limit 600.0399850269996 717
+cryptanalysiskb128n5obj14 def_t1 1 time_limit 600.0314656670007 672

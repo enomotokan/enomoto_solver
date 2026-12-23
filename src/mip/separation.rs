@@ -4770,6 +4770,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let ib_fams: Option<Vec<u8>> = (super::ibyld::on() && !self.params.submip).then(|| chosen.iter().map(|c| super::ibyld::family(c.src)).collect());
             // 診断 `ENOMOTO_MIP_DEBUG_ROWDEG` ([`super::rowdeg`]): 足す行の族 (足した後に番号と合わせて覚える)
             let rd_fams: Option<Vec<u8>> = (super::rowdeg::on() && !self.params.submip && job.is_none()).then(|| chosen.iter().map(|c| super::ibyld::family(c.src)).collect());
+            // 数え `ENOMOTO_MIP_DYNCOUNT`: 足す tableau のカットがどの行の区切りから来たか (0 は tableau でない)
+            let dc_segs: Option<Vec<u8>> =
+                (super::dyncount::on() && !self.params.submip && job.is_none()).then(|| chosen.iter().map(|c| if c.src % sepprof::SRC_FACE == sepprof::SRC_TAB { c.sub } else { 0 }).collect());
             let mut rows: Vec<(Vec<(usize, f64)>, f64, f64)> = chosen.into_iter().map(|c| (c.coefs, f64::NEG_INFINITY, c.rhs)).collect();
             total_added += rows.len();
             // `x` (共有の置き場がないとき): 負けた写しから足したカットのうち選ばれた数を数える
@@ -4899,6 +4902,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let obj = self.lp.objective();
                 let id0 = self.next_cut_id;
                 self.sep.ibyld.before_add(f, obj, id0);
+            }
+            if let Some(f) = dc_segs {
+                super::dyncount::tab_added(round as usize, self.next_cut_id, &f);
             }
             let rd_id0 = self.next_cut_id;
             self.add_cut_rows(&rows);
@@ -7420,6 +7426,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let pos: crate::fixhash::HashMap<u64, usize> = self.cut_ids.iter().enumerate().map(|(k, &id)| (id, m0 + k)).collect();
         let obj = self.lp.objective();
         let tight = |id: u64| pos.get(&id).filter(|&&i| i < mr).map(|&i| b.row[i] != VarStatus::Basic);
+        super::dyncount::tab_tight(obj, tight);
         let mut st = std::mem::take(&mut self.sep.ibyld);
         st.verbose = self.params.verbose;
         st.lp_rows = mr;
@@ -11001,6 +11008,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let tab_memcap = tunable!("ENOMOTO_T_MIP_TAB_MEMCAP", 100_000_000i64, i64);
         let mut tab_mem_left: i64 = if tab_memcap > 0 { tab_memcap } else { i64::MAX };
         let mut tab_mem_hit = false;
+        // 数え `ENOMOTO_MIP_DYNCOUNT` ([`super::dyncount::TabRows`]): 根の分離で、上限で切る前の行の数と、行の区切りごとの成果 (道筋は変えない)
+        let mut dc_tab = (!light && !self.params.submip && super::dyncount::on()).then(|| super::dyncount::TabRows::new(self.sep.sep_pass, basics.len(), limit));
         if !tab_rules {
             basics.truncate(if nnz_budget.is_finite() { 3 * limit } else { limit });
         }
@@ -11369,7 +11378,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     break;
                 }
                 if tab_cbc_left.is_some_and(|left| left <= 0) {
+                    if let Some(d) = dc_tab.as_mut() {
+                        d.budget_stop = true;
+                    }
                     break;
+                }
+                if let Some(d) = dc_tab.as_mut() {
+                    d.row_start(bi);
                 }
                 if tab_mem_left <= 0 {
                     tab_mem_hit = true;
@@ -11524,6 +11539,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         *left -= cands[n_before..].iter().map(|c| (c.coefs.len() as i64).min(tab_cut_cap)).sum::<i64>();
                     }
                     tab_mem_left -= cands[n_before..].iter().map(|c| c.coefs.len() as i64).sum::<i64>();
+                    if let Some(d) = dc_tab.as_mut() {
+                        let sg = d.row_end(base.len(), cands.len() - n_before);
+                        for c in &mut cands[n_before..] {
+                            c.sub = sg;
+                        }
+                    }
                     if dbg_sep {
                         t_gen += t0.elapsed().as_secs_f64();
                     }
@@ -11547,6 +11568,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     push(lifted_flow_cover(&vars, &neg, 0.0), &mut cands, self);
                 }
             }
+        }
+        if let Some(d) = &dc_tab {
+            d.emit(n_rows_used);
         }
         if tab_sig_measure && n_rows_used > 0 {
             let w = base_nnz_total as f64 / (lp_nnz + n).max(1) as f64;
