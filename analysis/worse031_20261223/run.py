@@ -2,7 +2,8 @@
     python3 analysis/worse031_20261223/run.py main            # 0.3.1 と先端、種 1〜3、1 本ずつ (秒の比べ)。res_main.jsonl
     python3 analysis/worse031_20261223/run.py abl --jobs 問題:スレッド:種[,...] --arms 名前[=K=V[+K=V...]] ... [--par N] [--out res_abl.jsonl] [--tl 秒]
     python3 analysis/worse031_20261223/run.py slow7           # P58 1T で 0.3.1 より遅かった 7 問 × 種 1〜5、1 本ずつ (7 節)。res_slow7.jsonl
-      先端の版は slow7_tip.txt (setup_slow7.sh が作業木 ../es_tip7 に作って build する)。腕の順は種の奇偶で入れ替える
+      先端の版は slow7_tip.txt (setup_slow7.sh が作業木 ../es_tip7 に作って build する)。先端の腕には ENOMOTO_MIP_RSTPREV=nr を足す。
+      腕の順は種の奇偶で入れ替える
 - 版は VER の 2 つ (作業木 ../es_v031・../es_wtip。cargo build --release の .so を python/enomoto_solver/ に写したもの)。
   腕 v031・tip は印なし、ほかの腕は先端に環境変数を足す。ハーネスは両方とも v031 の作業木のもの (v031cmp と同じ)。
 - 環境: ENOMOTO_ を全部外し、ENOMOTO_T_MIP_SEED・ENOMOTO_MIP_THREADS (2 以上のとき)・ENOMOTO_MIP_LOG=1・OPENBLAS_NUM_THREADS=1 だけ。
@@ -30,7 +31,7 @@ if MODE == "main":
     jobs = [(p, t, s, a) for p, t in MAIN for s in (1, 2, 3) for a in arms]
     PAR, OUT = 1, D / "res_main.jsonl"
 elif MODE == "slow7":
-    arms = {"v031": {}, "tip": {}}
+    arms = {"v031": {}, "tip": {"ENOMOTO_MIP_RSTPREV": "nr"}}  # 先端で既定になる見込みの RSTPREV=nr を足す (HEAD5)
     P7 = ("30n20b8", "mas74", "timtab1", "qiu", "eil33-2", "mas76", "pk1")
     jobs = [(p, 1, s, a) for s in (1, 2, 3, 4, 5) for p in P7 for a in (("v031", "tip") if s % 2 else ("tip", "v031"))]
     PAR, OUT = 1, D / "res_slow7.jsonl"
