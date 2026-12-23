@@ -312,6 +312,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 break;
             }
         }
+        crate::mip::dyncount_pre::cap(if self.objp.work_mult > 0 { crate::mip::dyncount_pre::K::WC_ROUND_OBJP } else { crate::mip::dyncount_pre::K::WC_ROUND }, (self.dom.debug_work() - work0) as f64, work_cap as f64);
         let mut found = false;
         if ok {
             if p.is_int.iter().all(|&b| b) {
@@ -352,7 +353,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// なくなったら残りの整数列を今の値に固定する。行き詰まったら直前の固定の次の候補に戻る (上限あり)。
     /// 全部固定できたら連続部分を LP で解いて試す。定義域と LP は戻す。
     pub(super) fn shift_and_propagate(&mut self) -> bool {
-        self.hs_run("shift_and_propagate", |s| s.shift_and_propagate_hs())
+        let tk = crate::ticks::total() as f64;
+        let r = self.hs_run("shift_and_propagate", |s| s.shift_and_propagate_hs());
+        crate::mip::dyncount_pre::res(crate::mip::dyncount_pre::K::SHIFTPROP_RES, r, tk, 0);
+        r
     }
 
     fn shift_and_propagate_hs(&mut self) -> bool {
@@ -500,6 +504,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let nviol = (0..p.m).filter(|&i| viol(i, act[i]) > 0).count();
             eprintln!("MIP:   shift-and-propagate: {} ({} decisions, {backtracks} backtracks, {nviol} rows violated before the LP)", if ok { "all integer columns fixed" } else { "gave up" }, decisions.len());
         }
+        crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::SHIFTPROP_BT, backtracks as f64, max_bt as f64);
+        crate::mip::dyncount_pre::raw(crate::mip::dyncount_pre::K::SHIFTPROP_FILL, [ok as u64, self.dom.debug_work() - work0, backtracks as u64], backtracks as u64);
+        crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::WC_SHIFTPROP, (self.dom.debug_work() - work0) as f64, work_cap as f64);
         let target: Vec<f64> = (0..n).map(|j| if self.dom.is_fixed(j) { self.dom.lo[j] } else { x[j] }).collect();
         self.dom.backtrack_to(p, pos);
         if !ok {
@@ -523,6 +530,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             fa.total_cmp(&fb)
         });
         let tries = tunable!("ENOMOTO_T_MIP_RR_TRIES", tries, usize);
+        let k_dc = if self.objp.work_mult > 0 { crate::mip::dyncount_pre::K::RR_TRIES_OBJP } else { crate::mip::dyncount_pre::K::RR_TRIES };
         for t in 0..tries {
             let t0 = std::time::Instant::now();
             let mut target = x.to_vec();
@@ -535,12 +543,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("RR try {t}: {:.3}s found {found} prop_work {}", t0.elapsed().as_secs_f64(), self.dom.debug_work());
             }
             if found {
+                crate::mip::dyncount_pre::cap(k_dc, t as f64, tries as f64);
                 return true;
             }
             if self.time_up() {
                 break;
             }
         }
+        crate::mip::dyncount_pre::cap(k_dc, tries as f64, tries as f64);
         false
     }
 
@@ -2729,6 +2739,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             eprintln!("MIP: SMT end id={id} status={:?} nodes={} objective={:?} secs={:.3} T={:.3}{}", r.status, r.nodes, r.objective, t_sub.elapsed().as_secs_f64(), submip_trace_secs(), if paused.is_some() { " paused=1" } else { "" });
         }
         self.submip_full_nodes = r.nodes >= node_limit;
+        crate::mip::dyncount_pre::cap(if self.nodes <= 1 { crate::mip::dyncount_pre::K::SUBMIP_NODES_ROOT } else { crate::mip::dyncount_pre::K::SUBMIP_NODES_TREE }, r.nodes as f64, node_limit as f64);
         self.last_submip_nodes = r.nodes;
         self.last_submip_bound = r.best_bound;
         super::solver::ROOT_SUBMIP_CTL.with(|s| *s.borrow_mut() = None);
@@ -2971,6 +2982,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.dom.backtrack_to(p, before);
             }
         }
+        crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::WC_FIX, (self.dom.debug_work() - work0) as f64, work_cap as f64);
         let (lo, up) = (self.dom.lo.clone(), self.dom.up.clone());
         self.dom.backtrack_to(p, pos);
         (lo, up, applied)
@@ -3271,6 +3283,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     break;
                 }
                 target = if trens { self.trens.rate } else { 0.5 * if fr > 0.0 { fr } else { target } };
+                if t + 1 < tries {
+                    crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::NOINC_RENS_LOW, target, 0.1);
+                }
                 if target < 0.1 || self.time_up() {
                     break;
                 }
@@ -3803,6 +3818,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.dom.backtrack_to(p, before);
             }
         }
+        crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::WC_CAPFIX, (self.dom.debug_work() - work0) as f64, work_cap as f64);
         fr = rate(self);
         let (lo, up) = (self.dom.lo.clone(), self.dom.up.clone());
         self.dom.backtrack_to(p, pos);
@@ -3844,6 +3860,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 up[j] = up[j].min(v.ceil());
             }
         }
+        crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::RENS_OLD_FILL, nfix as f64, 0.5 * nint as f64);
         if nint == 0 || (nfix as f64) < 0.5 * nint as f64 {
             return false;
         }
@@ -4025,6 +4042,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let fill = env_str!("ENOMOTO_MIP_RINS_NO_FILL").is_none() && (self.nodes <= 1 || env_str!("ENOMOTO_MIP_RINS_FILL_TREE").is_some());
         if (fixes.len() as f64) < 0.5 * nint as f64 {
+            crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::RINS_FILL_MIN, fixes.len() as f64, tunable!("ENOMOTO_T_MIP_RINS_FILL_MIN", 0.2, f64) * nint as f64);
             if !fill || (fixes.len() as f64) < tunable!("ENOMOTO_T_MIP_RINS_FILL_MIN", 0.2, f64) * nint as f64 {
                 return false;
             }
@@ -4578,6 +4596,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         // HiGHS は lurking bound が整数列の 1 割未満なら使わない
+        crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::RRC_LURK, 10.0 * lurking.len() as f64, ints.len() as f64);
         if 10 * lurking.len() < ints.len() {
             return false;
         }
@@ -4607,6 +4626,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         let fr = rate(self);
+        crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::RRC_RATE, fr, max_rate);
+        crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::WC_RRC, (self.dom.debug_work() - work0) as f64, work_cap as f64);
         let (lo, up) = (self.dom.lo.clone(), self.dom.up.clone());
         self.dom.backtrack_to(p, pos);
         // 伝播の後に自由に残る列 (整数・連続とも) の割合 (`ENOMOTO_MIP_P2RRC` の判定と、その洗い出しのログ用)
@@ -4634,7 +4655,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if super::heur_subfix::on('c') && !self.params.submip {
             self.submip_fix_rate = Some(fr);
         }
+        let tk = crate::ticks::total() as f64;
         let r = self.solve_submip(lo, up, 500);
+        crate::mip::dyncount_pre::res(crate::mip::dyncount_pre::K::RRC_RES, r, tk, (1000.0 * fr) as u64);
         self.submip_time_frac = keep;
         // 試作 `ENOMOTO_MIP_FJLCG` の `r` ([`Self::rrc_polish`]): サブ MIP が解を出したら、その解から FJLCG の LCG と Local-MIP で磨く
         if r && super::fjlcg::has('r') {
