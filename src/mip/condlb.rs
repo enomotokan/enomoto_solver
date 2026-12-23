@@ -11,7 +11,8 @@
 //!   木の衝突の溜めの数え (KNOWSCOPE の `cond_lb`) に任せる。
 //! - 再スタートでは捨てる (Solver を作り直す。固定は大域の境界として前処理に入る)。
 use super::conflict_pool::Lit;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::BinaryHeap;
+use crate::fixhash::HashMap;
 
 /// 出どころ
 #[derive(Clone, Copy, Debug)]

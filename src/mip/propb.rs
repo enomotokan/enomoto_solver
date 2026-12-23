@@ -22,7 +22,7 @@
 //! 正しさ: どの行も問題の行と等式の一次結合なので大域で正しい (鍵の取り違えがあっても正しさは崩れない)。数値は安全側に作る
 //! ([`combine_mu`])。作った行は問題の中身の鍵ごとに 1 回だけ作って使い回す ([`rows_for`])。
 use super::problem::MipProblem;
-use std::collections::HashMap;
+use crate::fixhash::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -53,7 +53,7 @@ static REC: Mutex<Vec<(u64, u64, f64, usize)>> = Mutex::new(Vec::new());
 /// [`super::proprow::split`] から: 書き換える前の行 (`pre`)・書き換えの手順 `ops` (行, 等式, 倍率)・書き換えた後の行 (`rows` など) を受け取り、
 /// 1 本の等式だけで書き換え、等式そのものは書き換わっていない行の鍵を書き留める。(書き留めた数, 書き留めなかった数) を返す
 pub(crate) fn record_split(pre: &[Vec<(usize, f64)>], ops: &[(usize, usize, f64)], rows: &[Vec<(usize, f64)>], lo: &[f64], up: &[f64]) -> (usize, usize) {
-    let mut cnt: HashMap<usize, usize> = HashMap::new();
+    let mut cnt: HashMap<usize, usize> = HashMap::default();
     for &(r, _, _) in ops {
         *cnt.entry(r).or_default() += 1;
     }
@@ -64,7 +64,7 @@ pub(crate) fn record_split(pre: &[Vec<(usize, f64)>], ops: &[(usize, usize, f64)
             skip += 1;
             continue;
         }
-        let sr: std::collections::HashSet<usize> = rows[r].iter().map(|x| x.0).collect();
+        let sr: crate::fixhash::HashSet<usize> = rows[r].iter().map(|x| x.0).collect();
         let d = rows[e].iter().filter(|&&(j, _)| !sr.contains(&j)).count();
         rec.push((row_key(&rows[r], lo[r], up[r]), row_key(&rows[e], lo[e], up[e]), s, d));
         ok += 1;
@@ -140,11 +140,11 @@ pub(crate) fn derive(p: &MipProblem) -> (Vec<PropRow>, Stats) {
         let rec = REC.lock().unwrap_or_else(|e| e.into_inner()).clone();
         st.rec = rec.len();
         if !rec.is_empty() {
-            let mut by_key: HashMap<u64, Vec<usize>> = HashMap::new();
+            let mut by_key: HashMap<u64, Vec<usize>> = HashMap::default();
             for i in 0..p.m {
                 by_key.entry(row_key(&p.rows[i], p.row_lo[i], p.row_up[i])).or_default().push(i);
             }
-            let mut seen: std::collections::HashSet<(usize, usize, u64)> = std::collections::HashSet::new();
+            let mut seen: crate::fixhash::HashSet<(usize, usize, u64)> = crate::fixhash::HashSet::default();
             for (k, &(kr, ke, s, d)) in rec.iter().enumerate() {
                 let (Some(rs), Some(es)) = (by_key.get(&kr), by_key.get(&ke)) else { continue };
                 for &e in es {
@@ -160,7 +160,7 @@ pub(crate) fn derive(p: &MipProblem) -> (Vec<PropRow>, Stats) {
                         if i == e || mark[i] != k {
                             continue;
                         }
-                        let si: std::collections::HashSet<usize> = p.rows[i].iter().map(|x| x.0).collect();
+                        let si: crate::fixhash::HashSet<usize> = p.rows[i].iter().map(|x| x.0).collect();
                         let di = p.rows[e].iter().filter(|&&(j, _)| !si.contains(&j)).count();
                         if di != d || !seen.insert((i, e, (-s).to_bits())) {
                             continue;

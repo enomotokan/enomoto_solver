@@ -14565,7 +14565,7 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - ex9・ex10 の得は残る。P58 1T で道筋が動くのは mzzv42z だけ (efg/def 0.794)、58 問の比は 0.996。P58 4T (ef) は 0.970・解けた数 52/52。
   - 先端での比べ (1T・種 1): mzzv42z 23.4 → 21.0 秒。yomtsa・triptim7 は `=0` で 120 秒の中で前処理を抜けず、既定では根の LP に入る。
 - 確かめ: check_default・fuzz 一式 1T・4T・cargo test (README の 14 節)。
-- 残る心配: reblock420 の 4T で、efg の 300 秒の下界が 3 つの種すべてで def より悪い (ノードは 2〜3 割少ない)。切り分けはまだ。
+- 残る心配: reblock420 の 4T で、efg の 300 秒の下界が 3 つの種すべてで def より悪い。`e` で列の探りの延長を止めたため 0-1 の固定を取り逃す (1T 90 列・4T 23 列、analysis/prbext2_ei45_20261223/README.md の 7 節)。固定が出る間だけ延ばす形は閉じた。
 - 戻すとき: `ENOMOTO_MIP_PRBEXT2=0`。
 
 ## 2026-12-22: PRELCG `P` の手間の上限を得で延ばす (`ENOMOTO_MIP_PRBEXT` を既定に、`=0`・`off` で前の形。HEAD5 の依頼、利用者の承認)
@@ -14741,3 +14741,21 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - fuzz 一式 1T・4T: 15 本ずつすべて bad 0・食い違い 0・rc 0。THREADS-SEEN は渡したスレッド数と一致。refbad は既知の 1 件ずつ。
   - cargo test (push_checked)。
 - 戻すとき: `ENOMOTO_MIP_SBCAPLB=0` (か `off`)。
+
+## 2026-12-23: 外側の求解の根で 3 つのダイビングを回さない (`ENOMOTO_MIP_RHDIVE` を既定 `o` に、`=0`・`off` で前の形。利用者の了承「既定化」・HEAD5 の依頼)
+
+- 中身: `src/mip/solver.rs` の根の解探しの、暫定解のないときに回す 3 つのダイビング (fractional・vector length・coefficient) を、外側の求解の根では回さない。
+  サブ MIP の根では今までどおり回す (`s` でサブ MIP の中も切る形は試作のまま)。Feasibility Pump は残す (解は全部その第 3 段の FJ2・Local-MIP から出ていて、
+  ns1116954 では第 3 段が最初の解 = 最適を出している)。
+- 根拠 (`analysis/dynparam_20261223/heurbudget.md` の 3・4 節、試作 G):
+  - 既定の腕のログ 548 本で、外側の根のダイビングは 111 回 (予算切れ 99) で解 0。古いログ 217 本の 559 回で解は 1 回 (timtab1 の試作の腕、0.94 秒後に木が上書き)。
+  - ダイビングは既定では衝突も擬費用も残さない (後の処理に渡る情報は減らない)。
+  - P58 では外側の根でダイビングが回らない (暫定解が先にある) ので、道筋は変わらない (対照の 10teams・timtab1・neos17 でノード数まで同じ)。
+  - 難問では 1〜62 秒を浮かせる (古いログで irish-electricity 62 秒・bab2 31 秒)。600 秒の種 1〜3 でも解・下界は変わらない (簡素化として採る)。
+- 確かめ (先端 b5b5ab0b89 の上、`analysis/dynparam_20261223/rhdive_default/`):
+  - check_default: 6 問とも基準と一致 (`=0` でも一致。6 問とも外側の根でダイビングが回らない)。基準は変えていない。
+  - fuzz 一式 1T・4T: 15 本ずつすべて rc 0、bad 0・食い違い 0。THREADS-SEEN は渡したスレッド数と一致。refbad は既知の 1 件ずつ。
+  - irish-electricity 1T 種 1・300 秒: 既定ではダイビングの行 (`RHBUDGET: <種> diving cap`) が出ない。`=0` では 3 本とも出るが、先端では ROOTCAP の枠で 3 本とも飛ばされている
+    (`skipped (ROOTCAP budget)`。古いログの 62 秒はこの枠の前の版)。120 秒では根の LP (66〜81 秒) の後の解探しまで届かず、どちらもダイビングの行がない。
+  - cargo test (push_checked)。
+- 戻すとき: `ENOMOTO_MIP_RHDIVE=0` (か `off`)。試作のときは `=0` が今の既定 `o` の意味だった (res_heurbudget.jsonl・res_rhd0_600.jsonl の rhd0 の腕)。

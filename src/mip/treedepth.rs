@@ -18,7 +18,7 @@
 //! 部分木の判定は、根からの分枝の変更の列 (`OpenNode::changes`) の前の部分が一致するか (前の部分ごとのハッシュで比べる)。
 //! 4 スレッドでは部分木の一部が他のスレッドで解かれ、その分は数えない。
 
-use std::collections::HashMap;
+use crate::fixhash::HashMap;
 
 use super::queue::BoundChange;
 
