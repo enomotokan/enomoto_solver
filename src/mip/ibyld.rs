@@ -1,4 +1,5 @@
-//! 試作 `ENOMOTO_MIP_IBYLD=文字` (既定では使わない。analysis/nodesep_20261222 の 5.20 節の設計、利用者の承認済みの HEAD5 の依頼 2026-12-22):
+//! `ENOMOTO_MIP_IBYLD=文字` (既定は `hc`、2026-12-23 に利用者の了承・HEAD5 の依頼で既定化。`=0`・`off` で使わない。analysis/nodesep_20261222 の 5.20 節の設計、
+//! 利用者の承認済みの HEAD5 の依頼 2026-12-22。`ENOMOTO_MIP_PRBSIMPLE` の既定 `fn` と組で既定。前の形は `ENOMOTO_MIP_PRBSIMPLE=fcn ENOMOTO_MIP_IBYLD=0`):
 //! 含意から作る implied bound カット (implbd) の採り方を、根のカットのループで測った成果で決める。含意の側は
 //! `ENOMOTO_MIP_PRBSIMPLE=fn` か `ENOMOTO_MIP_PRBIMPL=1` と組で使う (既定の含意は連続列への含意を残さないので implbd がほとんど出ない)。
 //!
@@ -21,12 +22,9 @@
 
 use super::separation::sepprof::{NSRC, SRC_FACE, SRC_IMPLBD};
 
-/// `ENOMOTO_MIP_IBYLD` に文字 `c` が含まれるか (未設定・`0`・`off` なら使わない)
+/// `ENOMOTO_MIP_IBYLD` に文字 `c` が含まれるか (未設定なら既定の `hc`、`0`・`off` なら使わない)
 pub(super) fn has(c: char) -> bool {
-    static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    V.get_or_init(|| env_str!("ENOMOTO_MIP_IBYLD").filter(|v| *v != "0" && *v != "off").map(|v| v.to_string()))
-        .as_deref()
-        .is_some_and(|v| v.contains(c))
+    env_def!("ENOMOTO_MIP_IBYLD", "hc").is_some_and(|v| v.contains(c))
 }
 
 /// 試作を使うか (どれかの文字があれば数える)
