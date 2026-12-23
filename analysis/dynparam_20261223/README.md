@@ -110,7 +110,7 @@ HNG2 の段 2 から: I ALNS-CP の 1 回の上限 FMjE・J OBJPROBE の門と�
 | P | ノード LP の手間の上限 | Ewwj | 止めたノードの LP は 100 万回に 2〜3 回 | **閉じた** (型 (d)、nodelpcap.md、3d58cff7f6): 止まった LP は全論理変数基底から解き直し、途中の値は下界に使わないので失う下界は 0 |
 | Q | 根の再スタートの閾値 | GcYE | 早めの再スタートの関門が閾値で止めた回 0/58 (P58 1T 30 秒、heur resume check へ進んだのは 20 回)・4T の ROOTSTOP b で閾値の近く 8/69 回 | **閉じた** (HEAD5、型 (d)、rstq.md、cbb9c817e1): 根の終わりは ROOTRESTART2 が決め閾値を見ない。0.025 の 2 つは RSTLOOSE t で 0.01 に置き換わり効いていない。(i) 早めの再スタートの関門の閾値は判断を変えた回 0 で計測なしで閉じ、試作 `ENOMOTO_MIP_RSTQ=h` (3c5c971f16) は片付けの一覧 (cleanup_20261223 3 節) へ。(ii) 4T だけの `restart_expected` は ROOTRESTART2 の式 (rr2_e_now) で値なしに置き換えられるが、頻度が小さく 4T の揺れに埋もれる見込みで作らない。`GR_AUTO_MIN_FRAC` は型 (d) で閉じた (HEAD5) |
 | R | `DOMCOL_MIN_FRAC` | J2UA | — | 割り当て (同上) |
-| S | `PRESOLVE_WORK_PROBE0` | Gzxc | — | 割り当て (同上) |
+| S | LCG プロービングの成果 0 の間の上限 `PRESOLVE_WORK_PROBE0` 1.15e9 | Gzxc | P58 で 5/58 問 (stage2_HNG2_pre の束 1、ex9・ex10・irp も足した) | 閉じる提案 (型 (b)、probe0.md、3f3c18f373): 8 問 × 上限 half〜x8 × 1T 60 秒 × 種 1。列の探りで当たる 5 問は 8 倍でも固定がほぼ 0 で時間が増えるだけ。行の列挙で成果の出る ex9・ex10・mzzv42z は PRBEXT が既に延ばしていて固定の数は腕で同じ。half が 5 問で一番速く、定数の直しの候補として記録だけ残す |
 | T | `PROBE_EDGE_CAP_MULT` | Gw2y | — | 割り当て (同上) |
 | U | 木の LP の再分解の値 | H7if | — | `SYNTH_CLOCK_FACTOR` は既定で通らない (`LU_REFAC_BAL=k` が成果型)。残り 3 つを数え中 |
 | K2 | 木の再スタートのガード `RSTFRAC` | Ei45 (4T の診断 HJZ2) | — | 割り当て (同上。K のサブ MIP の門とは別) |
