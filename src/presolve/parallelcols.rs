@@ -240,6 +240,8 @@ pub fn merge_parallel_columns_if_any(n: usize, a: &FaerCsr, real_rows: &[Vec<(us
     let all_kept = std::env::var_os("ENOMOTO_PRESOLVE_PARALLEL_NO_ALL_KEPT").is_none();
     let cost_range = tunable!("ENOMOTO_T_PARALLELCOLS_COST_RANGE", 1usize, usize) != 0;
     let kept_tries = if all_kept { std::env::var("ENOMOTO_T_PRESOLVE_PARALLEL_KEPT_TRIES").ok().and_then(|v| v.parse().ok()).unwrap_or(64usize) } else { 1 };
+    // 診断 `ENOMOTO_MIP_DYNCOUNT` 用: 1 つの群で併合先を選び直した回数の最大
+    let mut max_tries_used = 0usize;
     for members in groups_by_first {
         if members.len() < 2 {
             continue;
@@ -262,6 +264,7 @@ pub fn merge_parallel_columns_if_any(n: usize, a: &FaerCsr, real_rows: &[Vec<(us
             if tries >= kept_tries {
                 break;
             }
+            max_tries_used = max_tries_used.max(tries + 1);
             tries += 1;
             // kept_lead: 併合先の先頭係数 / cur_lb, cur_ub: 併合を重ねた時点での z の範囲
             let kept_lead = columns.col(kept)[0].1;
@@ -319,6 +322,9 @@ pub fn merge_parallel_columns_if_any(n: usize, a: &FaerCsr, real_rows: &[Vec<(us
         }
     }
 
+    if all_kept {
+        crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::PARALLEL_KEPT_TRIES, max_tries_used as f64, kept_tries as f64);
+    }
     if eliminated.is_empty() {
         return None;
     }

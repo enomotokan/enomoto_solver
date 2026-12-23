@@ -57,6 +57,7 @@ use super::basis_kernel::{ft_max_updates, FtranFuse, RefactorDue, SparsePaths, S
 use crate::sparse::sparse_axpy_dense;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
+use crate::mip::dyncount_lp as dcl;
 use crate::params::simplex::{FT_CHECK_INTERVAL, FT_MIN_PIVOT, FT_RESIDUAL_TOL, HARRIS_RATIO_TOL, MAX_ITERS_FLOOR, PRIMAL_FEAS_TOL, RESIDUAL_CHECK_MULTIPLIER, STALL_PROGRESS_EPS, STEEPEST_EDGE_FLOOR, TOL};
 use crate::params::slope_intercept_dual::{CHUZC1_TOPK, CHUZC1_TOPK_MIN_CANDS, FLIP_TRACK_MIN_M, CHUZC1_FAST_PROBE, SYNTH_CLOCK_MID_TAU_FRACTION, PREFETCH_DIST, PREFETCH_MIN_COLS, PRICE_DENSE_RESULT_RATIO, SYNTH_CLOCK_DENSE_FRACTION, D_DRIFT_TOL, FT_BUMP_LU_RATIO, PLATEAU_OBJ_REL, PARTIAL_TAU_MIN_M, PIVOT_ESCALATION_STEP, SLOPE_TOL, STUCK_ROW_MIN_PIVOT, XB_CHECK_CADENCE, XB_CHECK_CADENCE_LARGE, XB_CHECK_CADENCE_LARGE_DIV, XB_CHECK_CADENCE_LARGE_M, X_B_SLOPE_NOISE, Z_SLOPE_TOL};
 use crate::params::slope_intercept_dual::{
@@ -1123,7 +1124,10 @@ pub(crate) fn rangechk_summary() {
         v[0], v[1], v[2], v[3], v[4], v[5], v[6]
     );
     let z: Vec<u64> = RANGECHK_SLACK.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
-    eprintln!("RANGECHK slack: node LPs with a subtracted bound {}, nodes not pruned because of the subtraction {}, max subtracted over TOL*max(1,|obj|) {:.3e}", z[0], z[1], f64::from_bits(z[2]));
+    eprintln!(
+        "RANGECHK slack: node LPs with a subtracted bound {}, nodes not pruned because of the subtraction {}, max subtracted over TOL*max(1,|obj|) {:.3e}, =6 reverted after a flip {}",
+        z[0], z[1], f64::from_bits(z[2]), RANGECHK_SLACK6.load(std::sync::atomic::Ordering::Relaxed)
+    );
     let w: Vec<u64> = RANGECHK_MISSED.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
     eprintln!(
         "RANGECHK missed: checks {}, with a missed gain > 0 {}, sum over TOL*max(1,|obj|) > 1 {}, max ratio {:.3e}",
@@ -1137,6 +1141,8 @@ thread_local! {
     static RANGE_SLACK: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
     /// `=4` で下界から引く形を使う間 (分枝限定法のノードの LP)
     static RANGE_SLACK_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// `=6`: この双対単体法の求解を始めた時の手間の時計 ([`crate::ticks::total`])。仕上げで反転するまでの手間を測るのに使う
+    static DUAL_T0: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
 }
 
 /// `=4`: ノードの LP の間だけ立てる
@@ -1151,11 +1157,13 @@ pub(crate) fn take_range_slack() -> f64 {
 
 /// `ENOMOTO_T_DUAL_RANGE_CHECK=4` か
 pub(crate) fn range_slack_mode() -> bool {
-    matches!(tunable!("ENOMOTO_T_DUAL_RANGE_CHECK", 1usize, usize), 4 | 5)
+    matches!(tunable!("ENOMOTO_T_DUAL_RANGE_CHECK", 1usize, usize), 4 | 5 | 6)
 }
 
 /// 診断 (`RANGECHK slack` の行、`=5`): [引いた LP の数, 引いたせいで刈れなくなったノードの数 (引く前なら刈りの値以上), 目安に対する倍率の最大 (f64 のビット)]
 pub(crate) static RANGECHK_SLACK: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+/// 診断 (`=6`): 反転の後の仕上げが枠を越えて、反転の前に戻した回数
+pub(crate) static RANGECHK_SLACK6: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn rangechk_note_slack(ratio: f64) {
     use std::sync::atomic::Ordering::Relaxed;
@@ -1408,6 +1416,7 @@ fn ext_check(iter_idx: usize, stage_b: bool, bound: impl FnOnce() -> f64) -> boo
     // 診断: 読み直した値 (下げていない) を下界が越えた最初の反復を見積もる
     let shadow = stage_b && due && nc.is_some_and(|r| r.shadow < c.cutoff && r.shadow_hit.is_none());
     if main || shadow {
+        let lc_t0 = if main { dcl::now() } else { None };
         let b = match (bval, bound.take()) {
             (Some(b), _) => b,
             (None, Some(f)) => f(),
@@ -1428,6 +1437,11 @@ fn ext_check(iter_idx: usize, stage_b: bool, bound: impl FnOnce() -> f64) -> boo
                 r.shadow_hit = Some(iter_idx);
             }
             EXT_NC.with(|x| x.set(r));
+        }
+        if main && dcl::on() {
+            dcl::add_us(dcl::CUTOFF + 2, lc_t0);
+            dcl::add(dcl::CUTOFF, 1);
+            dcl::add(dcl::CUTOFF + 1, (b > c.cutoff) as u64);
         }
         if main && b > c.cutoff {
             EXT_STOP.with(|x| x.set(ExtStop::ObjectiveBound));
@@ -4907,6 +4921,10 @@ pub(crate) fn set_price_key(key: Option<u64>) {
 
 /// [`solve_slope_intercept_dual_with`] の本体。`BIG` は新しい疎経路 (stormG2 報告 §4 の策) を使うか。
 fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate::types::LpOptions, safe_pivot: bool) -> Option<SimplexResult> {
+    // `ENOMOTO_T_DUAL_RANGE_CHECK=6` ([`polish_with_true_bounds`]): 反転するまでの手間を測る起点
+    if tunable!("ENOMOTO_T_DUAL_RANGE_CHECK", 1usize, usize) == 6 {
+        DUAL_T0.with(|c| c.set(crate::ticks::total()));
+    }
     // 試し分解がピボットを特異として却下したら、この求解の残りは安全モードにする(下の
     // `pivot_makes_singular` 参照)。
     let mut safe_pivot = safe_pivot;
@@ -5076,6 +5094,10 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
     // square41 報告の策3: 前反復の PRICE 要素数 (密結果モードの判定用)。
     let mut last_price_entries = 0usize;
     // 密結果モードに入る PRICE 要素数の閾値 (`n_total` に対する比、`ENOMOTO_T_PRICE_DENSE_RESULT`、0 = 無効)。
+    // 診断 `ENOMOTO_MIP_DYNCOUNT` ([`crate::mip::dyncount_lp`]): この求解の数え (道筋は変えない)
+    let mut lc = dcl::LpCnt::new(dcl::SOLVE, Some(dcl::SOLVE + 2));
+    let lc_mb = dcl::MB + [150, 300, 600, 5000, 10000, 20000].iter().filter(|&&b| m >= b).count();
+    let lc_nb = dcl::NB + [50_000, 100_000, 200_000].iter().filter(|&&b| n_total >= b).count();
     let price_dense_ratio = tunable!("ENOMOTO_T_PRICE_DENSE_RESULT", PRICE_DENSE_RESULT_RATIO, f64);
     // 列添字でランダムに引く PRICE・chuzc1・`d` 更新のループでソフトウェアプリフェッチを使うか
     // (`BIG` かつ `n_total >= PREFETCH_MIN_COLS`。`a_p`・`d` がキャッシュに収まらない列数の多い問題用。
@@ -5275,6 +5297,8 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
     // 作業 #8 対処 3 (費用シフト、[`DEGEN_SHIFT_RUN`]): 連続した厳密な退化ピボットの数、シフトする連続回数 (0 = 無効)、
     // シフトの基準の大きさ (摂動と同じ `super::cost_perturb_base`)。診断: 退化ピボットの総数・最長の連続・シフトの回数と列数。
     let mut degen_run = 0usize;
+    // 数え ([`dcl::DEGEN`]): 費用シフトで 0 に戻さない連続の数
+    let mut lc_degen = 0usize;
     let degen_shift_run: usize = tunable!("ENOMOTO_T_DEGEN_SHIFT_RUN", DEGEN_SHIFT_RUN, usize);
     let degen_shift_base = if degen_shift_run > 0 { super::cost_perturb_base(std) } else { 0.0 };
     let degen_dj_tol: f64 = tunable!("ENOMOTO_T_DEGEN_DJ_TOL", DEGEN_DJ_TOL, f64);
@@ -6038,6 +6062,9 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 sb.raise(lower_bound_from_basis(std, &basis, &lu));
             }
         }
+        lc.add(dcl::SOLVE + 1, 1);
+        lc.add(lc_mb, 1);
+        lc.add(lc_nb, 1);
         // 前反復終了時点で候補短縮リストが有効だったか(この反復では一旦無効にする)。
         let shortlist_was_valid = shortlist_valid;
         shortlist_valid = false;
@@ -6050,7 +6077,9 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         if BIG && chuzr_heap_adaptive && !chuzr_scan_now {
             let pool = infeasible_rows.rows.len();
             let heap_cost = chuzr_heap_ratio * (chuzr_prev_list_len.saturating_add(1)) as f64 * (pool.max(2) as f64).log2();
+            lc.gate(dcl::HEAP, heap_cost, pool as f64);
             if (pool as f64) < heap_cost {
+                lc.add(dcl::HEAP + 3, 1);
                 chuzr_scan_now = true;
             }
         }
@@ -6300,6 +6329,12 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         // 「最大改善」chuzr エスカレーション(`GREATEST_IMPROVEMENT_TOP_K` 参照): DSE による選択が
         // しばらく停滞したときだけ、DSE 上位の候補行を試行 PRICE による目的関数改善量の推定で
         // 並べ直す。
+        if lc.on() && !bland_mode && infeasible_rows.rows.len() > 1 {
+            let t = greatest_improvement_stall_threshold;
+            lc.add_if(dcl::GI, stall_count > t / 2 && stall_count <= t);
+            lc.add_if(dcl::GI + 1, stall_count > t);
+            lc.add_if(dcl::GI + 2, stall_count > t && stall_count <= 2 * t);
+        }
         if greatest_improvement_enabled && !bland_mode && stall_count > greatest_improvement_stall_threshold && infeasible_rows.rows.len() > 1 {
             timed!(profile_phases, prof_phases::CHUZR, {
                 // スコア降順の上位 `GREATEST_IMPROVEMENT_TOP_K` 件を安定挿入で保つ(同点は先に来た行が前)。
@@ -6350,6 +6385,11 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                             best_gain.unwrap().base,
                             best_gain.unwrap().slope
                         );
+                    }
+                    if lc.on() {
+                        lc.add_if(dcl::GI + 3, best.map(|(i, ..)| i) != Some(chosen.0));
+                        let rank = greatest_improvement_cands.iter().position(|c| c.0 == chosen.0).unwrap_or(0);
+                        lc.add_if(dcl::GI + 4, rank >= GREATEST_IMPROVEMENT_TOP_K / 2);
                     }
                     best = Some(chosen);
                 }
@@ -6616,6 +6656,10 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         // (`-0.0 + x` は `+0.0 + x` と同じ値。`-0.0` を読むのは chuzc1 (`|alpha_j| <= TOL` で落ちる) と
         // `d` 更新 (`+ 0.0` で戻す) だけ)。このモードでは `touched` は立てない (消去で `false` を書くのは無害)。
         let price_dense_now = BIG && !price_by_col_now && price_dense_ratio > 0.0 && last_price_entries as f64 > price_dense_ratio * n_total as f64;
+        if BIG && !price_by_col_now && price_dense_ratio > 0.0 {
+            lc.gate(dcl::PDENSE, last_price_entries as f64, price_dense_ratio * n_total as f64);
+            lc.add_if(dcl::PDENSE + 3, price_dense_now);
+        }
         // この反復の PRICE 要素数。
         let mut n_entries = 0usize;
         timed!(profile_phases, prof_phases::PRICE, {
@@ -6647,6 +6691,9 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                         }
                     }
                 }};
+            }
+            if lc.on() && !price_by_col_now && !(BIG && kernel.btran_nonzero_rows().is_some()) {
+                lc.gate(dcl::PLIST, last_rho_nnz as f64, tunable!("ENOMOTO_T_PRICE_LIST_DENSITY", PRICE_LIST_DENSITY, f64) * m as f64);
             }
             if price_by_col_now {
                 n_priced = rho_count_for_col;
@@ -6885,8 +6932,10 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             // 不変で、ヒープの元になる候補数だけが減る(HiGHS `choosePossible` と同じ考え)。
             // 策7 を検討する反復か (上位候補の選択を使う反復)。
             let fast_eligible = chuzc1_fast_allowed && chuzc1_topk > 0 && !ban_active && !bland_mode && k > chuzc1_topk;
+            let lc_fast0 = chuzc1_fast_on;
             if fast_eligible {
                 chuzc1_fast_probe += 1;
+                lc.add(dcl::FASTP, 1);
             }
             if fast_eligible && chuzc1_fast_on && chuzc1_fast_probe % CHUZC1_FAST_PROBE != 0 {
                 // 策7 (`chuzc1_fast`、幅無限の列が少ない問題のみ): 下の策8 (上位候補の選択) を使う場合に、停止候補
@@ -6904,6 +6953,8 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 if fast_eligible {
                     // 策7 の測定: 刈り込みで半分より多く残ったら、次の測定まで刈り込みを省く。
                     chuzc1_fast_on = 2 * candidates.len() > k;
+                    lc.add_if(dcl::FASTP + 1, lc_fast0);
+                    lc.add_if(dcl::FASTP + 2, lc_fast0 != chuzc1_fast_on);
                 }
             }
         });
@@ -7020,6 +7071,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         let n_candidates = candidates.len() + fast_n.unwrap_or(0);
         sorted_prefix.clear();
         let mut k_star: Option<usize> = None;
+        let lc_topk_n = fast_n.unwrap_or(candidates.len());
         // BFRT の `M` 付きへの一般化: 累積フリップ容量 `cum` は `Affine1` の累積和で、`w_r` と辞書式に
         // 比較する。幅が真の無限 (`None`) の候補に来たら即座に止まる。`k_star == None` の
         // 診断出力でも読むので分岐の外で宣言する。
@@ -7162,7 +7214,27 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         // 候補の緩めた比 `ratio + Td / |alpha|` (`Td` = `ENOMOTO_T_SIMPLEX_H2_TD`、既定 1e-8。1e-7・1e-9 では supportcase42 の仕上げが時間切れ) の最小 `theta_max` までの候補から
         // |alpha| 最大の候補を入れる列にする (`kc` の位置に置く。前の候補はこれまでどおりフリップ)。飛ばした候補の被約費用の
         // 符号の誤り (高々 `Td` 程度) は、双対の更新の後で費用をずらして 0 に戻す (`harris2_skip`)
+        if lc.on() && BIG && chuzc1_topk > 0 && !bland_mode {
+            // 候補を使い切った求解 (`candidates` は上で空にする) では止まった位置だけ数える
+            if lc_topk_n >= chuzc1_topk_min_cands || fast_n.is_some() {
+                lc.add(dcl::TOPK, 1);
+                let ks = k_star.unwrap_or(sorted_prefix.len());
+                lc.add_if(dcl::TOPK + 1, ks >= 64);
+                lc.add_if(dcl::TOPK + 2, ks >= 128);
+                lc.add_if(dcl::TOPK + 3, ks >= 256);
+            }
+            if fast_n.is_none() {
+                lc.add_if(dcl::TOPK + 4, lc_topk_n * 2 >= chuzc1_topk_min_cands && lc_topk_n < chuzc1_topk_min_cands);
+                lc.add_if(dcl::TOPK + 5, lc_topk_n >= chuzc1_topk_min_cands && lc_topk_n < 2 * chuzc1_topk_min_cands);
+            }
+        }
         harris2_skip.clear();
+        if lc.on() && harris2_any && harris2_trouble_only && !safe_pivot {
+            lc.add(dcl::H2, 1);
+            lc.add_if(dcl::H2 + 1, 2 * numeric_trouble_count >= h2_trouble && numeric_trouble_count < h2_trouble);
+            lc.add_if(dcl::H2 + 2, numeric_trouble_count >= h2_trouble && numeric_trouble_count < 2 * h2_trouble);
+            lc.add_if(dcl::H2 + 3, numeric_trouble_count >= h2_trouble);
+        }
         let harris2_on = harris2_any
             && if harris2_trouble_only { safe_pivot || numeric_trouble_count >= h2_trouble } else { !harris2_safe_only || safe_pivot };
         if harris2_on && zero_pick.is_none() && !bland_mode && harris2_k > 0 {
@@ -7645,6 +7717,9 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         // C5: `tau` の結果密度がこの値未満なら `U` 段を超疎で解く(`ENOMOTO_FTRAN_U_HYPER_TAU`、0 でオフ)。
         let u_hyper_tau_gate = tunable!("ENOMOTO_FTRAN_U_HYPER_TAU", FTRAN_U_HYPER_TAU_DENSITY, f64);
         rho_steps.set_u_hyper(u_hyper_tau_gate > 0.0 && density_tau.expected() < u_hyper_tau_gate);
+        lc.gate(dcl::UHT, density_tau.expected(), u_hyper_tau_gate);
+        lc.gate(dcl::UHC, kernel.density_col().expected(), tunable!("ENOMOTO_FTRAN_U_HYPER", FTRAN_U_HYPER_DENSITY, f64));
+        lc.gate(dcl::DRHS, kernel.density_col().expected(), crate::params::lu::EXPECTED_DENSE_FRACTION);
         // 部分 `tau` は DSE 重み更新が入る列の非ゼロ行だけを読む場合(フリップ結果の併合なし)に限る。
         kernel.ftran_track().partial_tau = partial_tau && !combined_pending;
         timed!(profile_phases, prof_phases::FTRAN, {
@@ -7847,6 +7922,9 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 }
             }
             discards_since_pivot += 1;
+            lc.add(dcl::DISC, 1);
+            lc.add_if(dcl::DISC + 1, 2 * discards_since_pivot == discard_cycle_limit);
+            lc.add_if(dcl::DISC + 2, discards_since_pivot == discard_cycle_limit);
             discards_since_pivot_max = discards_since_pivot_max.max(discards_since_pivot);
             if discard_cycle_limit > 0 && discards_since_pivot >= discard_cycle_limit {
                 RESTART_BAILOUT.with(|f| f.set(true));
@@ -7991,6 +8069,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         }
         let xb_list_len: Option<usize> = {
             let est = alpha_nnz + if combined_pending { combined_nnz } else { 0 };
+            lc.gate(dcl::XBL, est as f64, tunable!("ENOMOTO_T_XB_LIST_DENSITY", XB_LIST_DENSITY, f64) * m as f64);
             if (est as f64) <= tunable!("ENOMOTO_T_XB_LIST_DENSITY", XB_LIST_DENSITY, f64) * m as f64 {
                 // 策13 の一部: フリップ結果と入る列の結果の非ゼロ位置がすべて記録されていれば、その和集合から
                 // 非ゼロ行を昇順に集める (`compact_rows` と同じ行の集合・順序)。
@@ -8248,6 +8327,8 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         // `stall_limit` を超えたら `bland_mode` に入る。
         if contribution_slope == 0.0 && contribution_base.abs() < STALL_PROGRESS_EPS {
             stall_count += 1;
+            lc.add_if(dcl::STALL, stall_count == stall_limit / 2 + 1);
+            lc.add_if(dcl::STALL + 1, stall_count == stall_limit + 1);
             if stall_count > stall_limit {
                 bland_mode = true;
             }
@@ -8279,11 +8360,18 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         plateau_obj_total += contribution_base.abs();
         plateau_obj_acc += contribution_base.abs();
         let made_obj_progress = plateau_obj_rel > 0.0 && (contribution_slope != 0.0 || plateau_obj_acc > plateau_obj_rel * plateau_obj_total.max(1.0));
+        if lc.on() && infeasible_plateau_count > infeasible_plateau_limit / 2 && !(made_infeasible_progress || made_m_side_progress) && contribution_slope == 0.0 {
+            let t = plateau_obj_rel * plateau_obj_total.max(1.0);
+            lc.add_if(dcl::PLREL, plateau_obj_acc > 0.5 * t && plateau_obj_acc <= t);
+            lc.add_if(dcl::PLREL + 1, plateau_obj_acc > t && plateau_obj_acc <= 2.0 * t);
+        }
         if made_infeasible_progress || made_m_side_progress || made_obj_progress {
             plateau_obj_acc = 0.0;
             infeasible_plateau_count = 0;
         } else {
             infeasible_plateau_count += 1;
+            lc.add_if(dcl::PLAT, infeasible_plateau_count == infeasible_plateau_limit / 2 + 1);
+            lc.add_if(dcl::PLAT + 1, infeasible_plateau_count == infeasible_plateau_limit + 1);
             if infeasible_plateau_count > infeasible_plateau_limit {
                 bland_mode = true;
             }
@@ -8407,10 +8495,17 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         let q_was_zero = old_status_q == NbStatus::Zero;
         if dj_q.abs() <= degen_dj_tol && !q_was_zero {
             degen_run += 1;
+            lc_degen += 1;
+            if degen_shift_run > 0 {
+                lc.add_if(dcl::DEGEN, lc_degen == (degen_shift_run / 2).max(1));
+                lc.add_if(dcl::DEGEN + 1, lc_degen == degen_shift_run);
+                lc.add_if(dcl::DEGEN + 2, lc_degen == 2 * degen_shift_run);
+            }
             diag_degen += 1;
             diag_degen_max_run = diag_degen_max_run.max(degen_run);
         } else {
             degen_run = 0;
+            lc_degen = 0;
         }
         if debug_d_drift_ext && theta_d.abs() > 1e3 {
             eprintln!(
@@ -8467,7 +8562,9 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             degen_run = 0;
             diag_shift_events += 1;
             cost_eq_cache.set(None);
-            diag_shift_cols += shift_degenerate_costs(std, &nb_status, degen_shift_base, &mut active_cost, &mut d);
+            let shifted = shift_degenerate_costs(std, &nb_status, degen_shift_base, &mut active_cost, &mut d);
+            lc.add(dcl::DEGEN + 3, shifted as u64);
+            diag_shift_cols += shifted;
         }
 
         // Forrest-Tomlin 増分更新と再分解トリガ (`kernel.update_and_check_with`): (2) FT 更新がピボットを拒否、
@@ -8522,6 +8619,9 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             // `x_B(M)` の残差ドリフト検査(`XB_CHECK_INTERVAL` ごと。古典法のように
             // `RESIDUAL_CHECK_MULTIPLIER` でさらに間引かない)。`rhs_incremental` なら増分維持した
             // 右辺、そうでなければ新たに計算した右辺と比較する。
+            let lc_t0 = lc.now();
+            lc.add(dcl::XB, 1);
+            lc.add_if(dcl::XB + 3, m >= 10_000);
             let fresh;
             let (check_rhs_base, check_rhs_slope): (&[f64], &[f64]) = if rhs_incremental {
                 (&rhs_inc_base, &rhs_inc_slope)
@@ -8579,6 +8679,8 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             // `d` 自身の独立なドリフト検査(`D_DRIFT_TOL` 参照): `x_B(M)` 検査が再分解を
             // 決めていない場合だけ、`since_d_drift_check` の粗い周期で行う。固定列
             // (`lb == ub`、PRICE が `d` を更新しない)は残差から除外する。
+            lc.add_ns(dcl::XB + 2, lc_t0);
+            lc.add_if(dcl::XB + 1, need_refactor);
             if !need_refactor {
                 since_d_drift_check += 1;
             }
@@ -8586,6 +8688,8 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             // 再同期を再分解時の `fresh_d_into` だけに任せる。
             if !need_refactor && since_d_drift_check >= RESIDUAL_CHECK_MULTIPLIER && tunable!("ENOMOTO_D_DRIFT_REFACTOR_ONLY", 0u8, u8) == 0 {
                 since_d_drift_check = 0;
+                let lc_t0 = lc.now();
+                lc.add(dcl::DD, 1);
                 fresh_d_into(std, &lu, &basis, &basis_pos, &active_cost, &mut fresh_d_cb, &mut lu_scratch, &mut fresh_d_y, &mut fresh_d_buf);
                 let mut resid_sq = 0.0f64;
                 let mut scale_sq = 0.0f64;
@@ -8602,8 +8706,10 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 if env_str!("ENOMOTO_DEBUG_D_DRIFT_EXT").is_some() {
                     eprintln!("DEBUG_D_DRIFT: iter={iter_idx} resid_d={resid_d:.3e} scale_d={scale_d:.3e} rel={:.3e}", resid_d / scale_d);
                 }
+                lc.add_ns(dcl::DD + 2, lc_t0);
                 if resid_d > D_DRIFT_TOL * scale_d {
                     need_refactor = true;
+                    lc.add(dcl::DD + 1, 1);
                     note_numeric_trouble!();
                     if profile_phases {
                         prof_phases::REFACTOR_CAUSE_D_DRIFT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -9118,6 +9224,17 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
     // ほかの LP は `=1` のまま
     let range_slack_flips = range_check_mode == 5 && RANGE_SLACK_ACTIVE.with(|c| c.get());
     let range_rel = range_rel && range_check_mode != 5;
+    // `=6` (試作、nodesep 5.21、HEAD5): `=1` のとおり反転して仕上げ、反転の後の仕上げがこの LP の反復の上限に当たったら、反転の前の
+    // 基底・境界の側に戻し、反転した列の利得の合計を下界から引く (`=5` の形) で終える。上限に当たらない反転 (軽い反転) の道筋は `=1` と同じ。
+    // (初めの形は「反転の後の手間 (手間の時計) が、この求解で反転するまでの手間を越えたら戻す」だったが、温め始動のノードの LP は反転までの
+    // 手間が小さく、neos-911970 で効いている軽い反転まで戻して遅くなった: 1T 種 2 で 20.4 → 44.4 秒。analysis/nodesep_20261222/rangechk 10 節)
+    // 分枝限定法のノードの LP だけ (ほかの LP は `=1` のまま)。反転の前の基底・非基底の側・基底の値を写して持つ (行と列の数に比例)
+    let range_try6 = range_check_mode == 6 && RANGE_SLACK_ACTIVE.with(|c| c.get());
+    let range_rel = range_rel && range_check_mode != 6;
+    // `=6`: 反転の前の (基底, 基底の位置, 非基底の側, 反転した列の利得の合計, 反転した時の手間, 戻すまでの手間の枠)
+    let mut range6_snap: Option<(Vec<usize>, Vec<Option<usize>>, Vec<Option<NbStatus>>, f64, f64, f64)> = None;
+    // `=6`: 反転の前に戻した (以後は打ち切りを見ない)
+    let mut range6_back = false;
     let mut range_rounds = 0usize;
     rcd_add(1, 1);
 
@@ -9213,10 +9330,45 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
         }
         EXT_POLISH_ITERS.with(|x| x.set(x.get() + 1));
         rcd_add(2, 1);
+        // `=6`: 反転の後の仕上げがこの LP の反復の上限 (分枝限定法が渡す既存の上限、[`ExtControl::iteration_limit`]) に当たったら、
+        // 反転の前に戻して引く形で終える (払った手間は戻らないが、上限で止まった LP の全論理変数からの解き直し・Error を避ける)。
+        // 戻した後は打ち切りを見ずに、戻した点 (主実行可能・真の費用で許容の内) を最適として返す
+        let ext_stop_now = !range6_back && ext_check(iter_idx, false, || f64::NEG_INFINITY);
+        if ext_stop_now && range6_snap.is_some() && EXT_STOP.with(|x| x.get()) == ExtStop::IterationLimit {
+            EXT_STOP.with(|x| x.set(ExtStop::None));
+            range6_back = true;
+            let (b0, bp0, nb0, sl, _, _) = range6_snap.take().unwrap();
+            basis.copy_from_slice(&b0);
+            basis_pos.copy_from_slice(&bp0);
+            nb_status.copy_from_slice(&nb0);
+            lu = refactorize(std, basis_pos, Some(&lu))?;
+            pivot_log.clear();
+            pivot_flips.clear();
+            dse_invalidate(&mut dse);
+            lu.solve_into(&compute_rhs_plain(std, nb_status), &mut lu_scratch, &mut x_b);
+            let c_b: Vec<f64> = basis.iter().map(|&bv| std.c[bv]).collect();
+            let mut y = vec![0.0f64; m];
+            lu.solve_transpose_into(&c_b, &mut lu_scratch, &mut y);
+            for j in 0..n_total {
+                let mut dj = std.c[j];
+                for &(i, v) in std.cols.col(j) {
+                    dj -= v * y[i];
+                }
+                d[j] = dj;
+            }
+            noise_feasible.fill(false);
+            infeasible_rows.rebuild(m, |i| row_infeasible_plain(std, basis, &x_b, &noise_feasible, i, tol_floor));
+            range_rounds = HANDOFF_MAX_ROUNDS;
+            stall_count = 0;
+            RANGE_SLACK.with(|c| c.set(c.get() + sl));
+            rangechk_note_slack(0.0);
+            RANGECHK_SLACK6.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            continue;
+        }
         if range_rounds > 0 {
             rcd_add(5, 1);
         }
-        if ext_check(iter_idx, false, || f64::NEG_INFINITY) {
+        if ext_stop_now {
             if range_rounds > 0 {
                 rcd_add(6, 1);
             }
@@ -9527,6 +9679,12 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
                 if !range_flips.is_empty() {
                     if range_rounds == 0 {
                         rcd_add(3, 1);
+                    }
+                    if range_try6 && range6_snap.is_none() {
+                        let sl: f64 = range_flips.iter().map(|&j| range_gain(j)).sum();
+                        let now = crate::ticks::total();
+                        let budget = (now - DUAL_T0.with(|c| c.get())).max(0.0);
+                        range6_snap = Some((basis.to_vec(), basis_pos.to_vec(), nb_status.to_vec(), sl, now, budget));
                     }
                     rcd_add(4, range_flips.len() as u64);
                     if env_str!("ENOMOTO_DEBUG_EXT_ITERS").is_some() {

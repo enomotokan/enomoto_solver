@@ -3149,8 +3149,22 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
             if out.infeasible || cut || seen.len() + seen_eq.len() + seen_c.len() == u0 {
                 break;
             }
+            if capped {
+                crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::PROBE_PASSES, passes as f64, max_pass as f64);
+                crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::PROBE_PASS_FRAC, (seen.len() - f0) as f64, 0.01 * cols.len() as f64);
+            }
             if capped && (eng.probe_cap.as_ref().is_some_and(|c| c.stopped) || par_stopped || passes as usize >= max_pass || ((seen.len() - f0) as f64) < 0.01 * cols.len() as f64) {
                 break;
+            }
+        }
+        // 診断 `ENOMOTO_MIP_DYNCOUNT` (試作 T、analysis/dynparam_20261223/edgecap.md): 組の本数の上限 (`PROBE_EDGE_CAP_MULT`・`CLQPRB_EDGE_MULT`) に
+        // 届いて記録しなかった組の数。主の求解の前処理だけ (サブ MIP の中は出さない)。数えて出すだけで道筋・手間の時計は変えない
+        if super::dyncount::on() && !super::PRESOLVE_IN_SUBMIP.with(|f| f.get()) {
+            if let Some(c) = eng.probe_cap.as_ref() {
+                eprintln!(
+                    "PRBEDGE nnz={} cap0={} cap1={} gained={} pairs={} drop0={} drop1={} passes={} probed={}",
+                    p0.nnz, c.edge_cap.0, c.edge_cap.1, c.gained, eng.probe_cap_used().1, c.edge_drop.0, c.edge_drop.1, passes, c.probed
+                );
             }
         }
     } else {

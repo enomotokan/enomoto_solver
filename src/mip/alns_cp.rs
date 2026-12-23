@@ -332,6 +332,8 @@ impl AlnsCp {
     }
     pub fn add_gain(&mut self, k: usize, gain: f64) {
         self.calls[k] += 1;
+        crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::ALNS_CALLS10, self.calls[k] as f64, 11.0);
+        crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::ALNS_CALLS100, self.calls[k] as f64, 101.0);
         if self.calls[k] <= 100 {
             self.avg[k] += (gain - self.avg[k]) / self.calls[k] as f64;
         } else {

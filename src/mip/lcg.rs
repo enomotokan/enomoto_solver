@@ -683,6 +683,8 @@ pub struct Engine {
     /// 決定の列の山 ([`VarHeap`])
     heap: VarHeap,
     inc: f64,
+    /// 数え `ENOMOTO_MIP_DYNCOUNT` ([`super::dyncount_branch`]): 減衰 0.95 を 0.975・0.9 にした活動度の影 (増分, 活動度) と決定の番号
+    dcb_act: Option<Box<([(f64, Vec<f64>); 2], u64)>>,
     phase: Vec<f64>,
     has_cont: bool,
     prop_pos: usize,
@@ -881,6 +883,9 @@ pub struct ProbeCap {
     pub start: (u64, u64, u64, usize),
     /// 組の本数の上限 (成果 0 の間, 成果の後)。[`Self::with_edge_cap`]
     pub edge_cap: (usize, usize),
+    /// 診断 `ENOMOTO_MIP_DYNCOUNT` (analysis/dynparam_20261223/edgecap.md): 組の上限 [`Self::edge_room`] で記録しなかった組の数 (成果 0 の間, 成果の後)。
+    /// 数えるだけで道筋は変えない
+    pub edge_drop: (u64, u64),
     /// 試作 `ENOMOTO_MIP_PRBCLQ` ([`prbclq_on`]): 列ごとの集合詰めの行 (Σ x ≤ 1、係数が同じ 0-1 の行) の番号 (昇順)。探りの始めに作る
     spp_of: Option<Vec<Vec<u32>>>,
     /// 同: 集合詰めの行ごとの列の数・数えの作業用 (行ごとの当たりの数, 当たった行)
@@ -1064,7 +1069,7 @@ fn clq_normal(st: &mut u64, mean: f64, sd: f64) -> f64 {
 impl ProbeCap {
     pub fn new(cands: usize) -> Self {
         let (w, cap0, cap1, mult, _) = super::probe_cap_values();
-        ProbeCap { w, cap0, cap1, contingent: mult * cands as f64, probed: 0, gained: false, stopped: false, last_gain_pw: 0.0, ext_logged: false, start: (u64::MAX, 0, 0, 0), edge_cap: (usize::MAX, usize::MAX), spp_of: None, clq_gain: 0, clq_win: None, spp_len: Vec::new(), spp_cnt: Vec::new(), spp_hit: Vec::new(), spp_seen: Default::default(), spp_rows: Default::default(), lp_x: None, spp_x: Default::default(), viol_base: (0.0, 0.0), clq_bal_at: None, clq_acc0: ClqAcc::default(), clq_accw: ClqAcc::default(), clq_rng: super::solver::default_seed() ^ 0x9e37_79b9_7f4a_7c15, clq_sample: 0, pre_eff: None, clq_bal: None }
+        ProbeCap { w, cap0, cap1, contingent: mult * cands as f64, probed: 0, gained: false, stopped: false, last_gain_pw: 0.0, ext_logged: false, start: (u64::MAX, 0, 0, 0), edge_cap: (usize::MAX, usize::MAX), edge_drop: (0, 0), spp_of: None, clq_gain: 0, clq_win: None, spp_len: Vec::new(), spp_cnt: Vec::new(), spp_hit: Vec::new(), spp_seen: Default::default(), spp_rows: Default::default(), lp_x: None, spp_x: Default::default(), viol_base: (0.0, 0.0), clq_bal_at: None, clq_acc0: ClqAcc::default(), clq_accw: ClqAcc::default(), clq_rng: super::solver::default_seed() ^ 0x9e37_79b9_7f4a_7c15, clq_sample: 0, pre_eff: None, clq_bal: None }
     }
 
     /// 組の本数の上限 (普通のプロービングと同じ: 成果が出るまでは含意を使わない形の `ENOMOTO_T_MIP_PROBE_EDGE_CAP_MULT` · 非零数 + 1 万、
@@ -1282,6 +1287,7 @@ impl Engine {
             act: vec![0.0; n],
             heap: VarHeap::new(p, &vec![0.0; n]),
             inc: 1.0,
+            dcb_act: super::dyncount_branch::main_on().then(|| Box::new(([(1.0, vec![0.0; n]), (1.0, vec![0.0; n])], 0))),
             phase,
             has_cont,
             prop_pos: base,
@@ -2189,6 +2195,13 @@ impl Engine {
                                 }
                                 // `probe_cap` の組の上限に届いたら記録しない (普通のプロービングと同じ)
                                 if self.probe_cap.as_ref().is_some_and(|c| !c.edge_room(self.impl_edges.len() + new_pairs.len())) {
+                                    if let Some(c) = self.probe_cap.as_mut() {
+                                        if c.gained {
+                                            c.edge_drop.1 += 1;
+                                        } else {
+                                            c.edge_drop.0 += 1;
+                                        }
+                                    }
                                     continue;
                                 }
                                 out.edges.push((lj.min(lk), lj.max(lk)));
@@ -3335,6 +3348,19 @@ impl Engine {
                 } else {
                     None
                 };
+                if let Some(sh) = self.dcb_act.as_mut() {
+                    for ((si, sa), g) in sh.0.iter_mut().zip([0.975, 0.9]) {
+                        sa.resize(p.n, 0.0);
+                        for (j, _) in bumps.iter() {
+                            sa[*j] += *si;
+                        }
+                        *si /= g;
+                        if *si > 1e100 {
+                            sa.iter_mut().for_each(|a| *a *= 1e-100);
+                            *si *= 1e-100;
+                        }
+                    }
+                }
                 for (j, _) in bumps {
                     act[j] += inc;
                     if act[j] > 1e100 {
@@ -3580,6 +3606,7 @@ impl Engine {
                         wall_net.set(wall_net.get().map(|w| w + kw.elapsed()));
                         eprintln!("MIP: KNUTH restart conflicts {} ticks {:.4e} log2R {:.3} mean depth {:.2} dead {:.3} dive ticks {:.3e}", out.conflicts, used(), lr, md, dead, kt);
                     }
+                    super::dyncount_branch::rec_main(super::dyncount_branch::K::Luby, true, true);
                     restart_i += 1;
                     next_restart = out.conflicts + self.restart_unit * luby(restart_i);
                     out.restarts += 1;
@@ -3823,6 +3850,19 @@ impl Engine {
                             Some(_) => heap.pop(&act),
                         }
                     };
+                }
+            }
+            // 数え: 減衰を変えた影の活動度で選ぶ列が変わるか (走査するので 16 回に 1 回)
+            if let (Some(sh), Some(b), true) = (self.dcb_act.as_mut(), best, bin.is_empty()) {
+                sh.1 += 1;
+                if sh.1 % 16 == 0 {
+                    let mut df = [false; 2];
+                    for (x, (_, sa)) in df.iter_mut().zip(sh.0.iter_mut()) {
+                        sa.resize(p.n, 0.0);
+                        // 既定で選んだ列より高い (同じなら番号の小さい) 自由な整数列があるか
+                        *x = (0..p.n).any(|j| p.is_int[j] && d.lo[j] < d.up[j] && (sa[j] > sa[b] || (sa[j] == sa[b] && j < b)));
+                    }
+                    super::dyncount_branch::rec_main(super::dyncount_branch::K::Vsids, df[0], df[1]);
                 }
             }
             // `E`: 試行の最初の決定は、まだ最初に試していない列から (活動度の順。脇に置いた列は山に戻す)
@@ -4122,6 +4162,10 @@ impl Engine {
             for c in out.learned.drain(..).chain(out.learned_img.drain(..)) {
                 self.held.push((issued, c));
             }
+        }
+        if out.conflicts > c0 {
+            // 区切りの終わりで、次の再スタートまでの衝突の半分を過ぎていた (半分の単位なら再スタートしていた)
+            super::dyncount_branch::rec_main(super::dyncount_branch::K::Luby, 2 * (next_restart - out.conflicts.min(next_restart)) <= self.restart_unit * luby(restart_i), false);
         }
         self.restart_i = restart_i;
         self.next_restart = next_restart;
