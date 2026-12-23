@@ -26,7 +26,8 @@ for it in items:
     c = []
     for a in ("Hs", "Hb", "Os", "Osc", "Of"):
         r = next((r for r in R if r["item"] == it and r["arm"] == a), None)
-        q = r["result"] if r else {}
+        if not r: c.append("未計測"); continue
+        q = r["result"]
         v = q.get("objective"); t = tlast(it, a) if r else None
         c.append(f"{'—' if v is None else format(v, '.8g')} ({'—' if t is None else format(t, '.1f')}) n{q.get('nodes')} {q.get('time') or 0:.1f}s {q.get('status')}")
-    print(f"{it} {x['kind']} | {r['cutoff']} | {x['obj']:.8g} n{x['nodes']} {x['used']:.1f}s | " + " | ".join(c))
+    print(f"{it} {x['kind']} | {next(q['cutoff'] for q in R if q['item'] == it)} | {x['obj']:.8g} n{x['nodes']} {x['used']:.1f}s | " + " | ".join(c))
