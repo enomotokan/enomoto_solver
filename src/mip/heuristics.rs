@@ -4476,10 +4476,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let k = super::alns_cp::pick_with(self.lcgnbr_ok());
                 let z0 = self.incumbent.as_ref().map(|(z, _)| *z).unwrap();
                 self.heur_label = super::alns_cp::TREE_LABELS[k];
-                let ok = if k == super::alns_cp::HS {
-                    // 試作 `ENOMOTO_MIP_HSTREE` ([`super::hstree`]): HiGHS の形の RINS (1 回の手間の期限は付けない)
-                    self.hs_tree_run()
-                } else if split {
+                let ok = if split {
                     let _g = crate::ticks::budget_guard(piece.min(crate::ticks::left()));
                     self.alns_cp_run(k, x)
                 } else {

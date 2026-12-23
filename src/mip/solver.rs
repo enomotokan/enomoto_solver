@@ -2607,9 +2607,6 @@ pub(super) struct Solver<'a, L: MipLp> {
     nl: NodeLcg,
     /// カットプールの伝播 ([`Self::propagate_cut_pool`]): 呼び出し回数、枝刈りしたノード数、締めた境界の数、時間 (ナノ秒)。
     cutpool_prop_stats: [u64; 4],
-    /// 試作 `ENOMOTO_MIP_CUTPOOL_PROP_BE` ([`cpbe`]): カットプールの伝播に使った手間の合計 (手間の時計の増え + 伝播の中の数え (更新した項 +
-    /// 候補のカットの非零) × 伝播の重み)
-    cpbe_cost: f64,
     /// 試作 `ENOMOTO_MIP_OPTFACE_PARCUTS` の `z`: カットプールにだけ入れる他の写しのカット ([`Self::optface_merge`] が置き、呼び出し側が入れる)
     optface_pool_rows: std::cell::RefCell<Vec<(Vec<(usize, f64)>, f64)>>,
     /// 試作 `ENOMOTO_MIP_ROOTRACE` ([`rootrace_on`]): 主の根のカットのループのラウンドごとの (LP の反復の合計, 目的値 (offset 込み))
@@ -5907,17 +5904,6 @@ fn cutpool_prop() -> bool {
     env_str!("ENOMOTO_MIP_NO_CUTPOOL_PROP").is_none()
 }
 
-/// 試作 `ENOMOTO_MIP_CUTPOOL_PROP_BE` の文字 (既定では使わない。analysis/dynparam_20261223/poolprop.md): カットプールの伝播を止めるかの判定
-/// ([`Solver::propagate_cut_pool_incr`] の `ENOMOTO_T_MIP_CUTPOOL_PROP_TRIAL` 回ごと) を、効き目の割合 (`_MIN_RATE` 0.01) から手間の損益分岐に替える。
-/// - `d`: 診断だけ (道筋は変えない)。判定の区切りごとに、伝播に使った手間・締めた境界・刈ったノード・ノードの LP 1 回の平均の手間を 1 行出す。
-/// - `b`: 区切りで、見込みの得 c × (締めた境界 + 刈ったノード + ½) × n/(n+1) が使った手間を下回れば止める (`_MIN_RATE` は使わない)。
-///   c はこの求解のノードの LP 1 回の平均の手間、n は区切りまでの呼び出しの数。刈り 1 回をノードの LP 1 回分、締め 1 本を
-///   `ENOMOTO_T_MIP_CUTPOOL_PROP_BE_TW` (既定 1、決め打ちの換算) 回分と数え (式の「締めた境界」はこの重みを掛けたもの)、
-///   効いた数 0 の間は Jeffreys の事後平均 ½/(n+1) を当てる (ROOTLPP_EARLY と同じ置き方)。
-fn cpbe(c: char) -> bool {
-    env_str!("ENOMOTO_MIP_CUTPOOL_PROP_BE").is_some_and(|v| v.contains(c))
-}
-
 /// カットプールの伝播 ([`Solver::propagate_cut_pool`]) の差分評価の状態 (HiGHS の `CutpoolPropagation` の
 /// `activitycuts_`・`capacityThreshold_`・`propagatecutinds_` に当たる)。`valid` が偽なら次の呼び出しで作り直す
 /// (プールの追い出し [`Solver::evict_pool`] で番号が変わったとき)。
@@ -8805,29 +8791,6 @@ pub(super) fn depeq_sym_view(p: &MipProblem, params: &MipParams) -> Option<MipPr
     Some(q)
 }
 
-/// 試作 `ENOMOTO_MIP_SYM_UNION` (既定は切、analysis/slow_coll_20261219/neos-1324574.md の続き): 2 回目の対称性の検出に渡す、
-/// 従属な等式 ([`dependent_equalities`]、DEPDROP が消すのと同じ判定) を除いた写し。消す行が無ければ `None`。
-/// 消した行は残りの等式の一次結合なので、写しと `p` の実行可能集合は同じ (列も同じ番号)。写しで見つけた置換は `p` の対称性でもある。
-/// 含意 (`conflict_edges`・`implied_bounds`) は検出が使わないので写さない
-pub(super) fn depdrop_sym_view(p: &MipProblem, params: &MipParams) -> Option<MipProblem> {
-    let dep = dependent_equalities(p, params)?;
-    let keep: Vec<usize> = (0..p.m).filter(|&i| !dep[i]).collect();
-    if keep.len() == p.m {
-        return None;
-    }
-    Some(MipProblem::from_rows(
-        p.col_lo.clone(),
-        p.col_up.clone(),
-        p.cost.clone(),
-        p.offset,
-        p.sense_sign,
-        p.is_int.clone(),
-        keep.iter().map(|&i| p.rows[i].clone()).collect(),
-        keep.iter().map(|&i| p.row_lo[i]).collect(),
-        keep.iter().map(|&i| p.row_up[i]).collect(),
-    ))
-}
-
 /// `p` の等式のうち、ほかの等式の一次結合 (右辺も含めて) になっている行の印 (従属が無ければ `None`)。判定は LP の前処理と同じ
 /// ([`crate::presolve::redundancy::independent_equality_rows`])。等式の組 (添字・係数・右辺) の指紋ごとに 1 回だけ判定し、結果を使い回す
 /// (木のスレッド、等式の変わらない再スタート)。手間は [`crate::ticks::PRE`] に足す。[`depeq_lp_free_rows`]・[`depdrop`] が使う
@@ -10252,7 +10215,6 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         ffa: [[0; 2]; 4],
         nl: NodeLcg::default(),
         cutpool_prop_stats: [0; 4],
-        cpbe_cost: 0.0,
         optface_pool_rows: std::cell::RefCell::new(Vec::new()),
         rr_hist: None,
         rr_signal: None,
@@ -24172,8 +24134,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         self.robust_tstall_tick(&x);
                     }
                     // 試作 `ENOMOTO_MIP_TREERENS` ([`treerens_on`]): 暫定解のない間は木の中でも RENS (取り分は大近傍探索と同じ割合 `frac`)
-                    // 試作 `ENOMOTO_MIP_HSTREE` ([`super::hstree`]) も同じ呼び口で、暫定解のない間は HiGHS の形の RENS を回す
-                    if heur_ok && node.depth > 0 && plunge_depth == 0 && self.incumbent.is_none() && !self.params.submip && (treerens_on() || super::hstree::on()) {
+                    if heur_ok && node.depth > 0 && plunge_depth == 0 && self.incumbent.is_none() && !self.params.submip && treerens_on() {
                         self.treerens_tick(frac, lns_freq);
                     }
                     // 試作 `ENOMOTO_MIP_SUBMIPBANK` の `t` ([`super::submipbank`]): 貯えが前の 1 回分たまっていれば、このノードの LP の解との RINS
@@ -26473,22 +26434,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let bank = bank + frac * (now - t_prev).max(0.0);
         self.trens.bank = Some((now, bank));
         let avail = bank - self.trens.ticks;
-        // 試作 `ENOMOTO_MIP_HSTREE` ([`super::hstree`]): 貯えが正なら HiGHS の形の RENS を 1 回 (固定率は HiGHS の目標の写し、
-        // サブ MIP はノード数で止める。TREERENS の二分の固定率と 1 回の手間の上限は使わない)
-        if super::hstree::on() {
-            if avail <= 0.0 || self.nodes < self.trens.last_node + freq.max(1) || self.time_up() {
-                return;
-            }
-            self.trens.last_node = self.nodes;
-            let lab = std::mem::replace(&mut self.heur_label, "tree HSTREE RENS");
-            let tk0 = crate::ticks::total();
-            let ok = self.hs_tree_run();
-            self.heur_label = lab;
-            self.trens.ticks += crate::ticks::total() - tk0;
-            self.trens.calls += 1;
-            self.trens.found += ok as u32;
-            return;
-        }
         if avail <= 0.0 || 2.0 * avail < self.trens.need || self.nodes < self.trens.last_node + freq.max(1) || self.time_up() {
             return;
         }
@@ -38042,14 +37987,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// timtab1 はカットが短く (非零 2-4) 一般整数 (0-5) を含み、HiGHS は 7k ノードで証明するがこちらは 5 万ノードでも閉じない
     fn propagate_cut_pool(&mut self) -> bool {
         self.dom.set_external_tag(7);
-        let be = cpbe('d') || cpbe('b');
-        let (tk0, w0) = if be { (crate::ticks::total(), self.cpp.work[0] + self.cpp.work[2]) } else { (0.0, 0) };
         let r = if env_str!("ENOMOTO_MIP_CUTPOOL_PROP_FULL").is_some() { self.propagate_cut_pool_inner() } else { self.propagate_cut_pool_incr() };
-        if be {
-            // 伝播の中の数え (`cpp.work`) は手間の時計に足していないので、伝播の重みで足す
-            let dw = (self.cpp.work[0] + self.cpp.work[2]).saturating_sub(w0);
-            self.cpbe_cost += crate::ticks::total() - tk0 + crate::ticks::weight(crate::ticks::PROP) * dw as f64;
-        }
         self.dom.set_external(false);
         r
     }
@@ -38148,30 +38086,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let calls = self.cutpool_prop_stats[0] - base[0];
         if !tc_on('w') && !tc_on('v') && calls >= trial && calls % trial == 0 {
             let useful = (self.cutpool_prop_stats[2] - base[2]) + 10 * (self.cutpool_prop_stats[1] - base[1]);
-            if cpbe('d') {
-                let cnode = self.node_lp_ticks / self.node_lps.max(1) as f64;
-                eprintln!(
-                    "MIP: CPBE d: calls {calls} tightened {} pruned {} cost {:.4e} ticks node LP {:.4e} ticks (node LPs {}) rate-stop {} submip {}",
-                    self.cutpool_prop_stats[2] - base[2],
-                    self.cutpool_prop_stats[1] - base[1],
-                    self.cpbe_cost,
-                    cnode,
-                    self.node_lps,
-                    (useful as f64) < tunable!("ENOMOTO_T_MIP_CUTPOOL_PROP_MIN_RATE", 0.01, f64) * calls as f64,
-                    self.params.submip
-                );
-            }
-            let stop = if cpbe('b') {
-                let cnode = self.node_lp_ticks / self.node_lps.max(1) as f64;
-                // 締め 1 本の換算 `ENOMOTO_T_MIP_CUTPOOL_PROP_BE_TW` (既定 1 = ノードの LP 1 回分) は決め打ちの値 (確かめで 0・0.5・2 も見る)。
-                // 刈り 1 回はノードの LP 1 回分 (同じ単位で数えられる)
-                let tw = tunable!("ENOMOTO_T_MIP_CUTPOOL_PROP_BE_TW", 1.0, f64);
-                let hits = tw * (self.cutpool_prop_stats[2] - base[2]) as f64 + (self.cutpool_prop_stats[1] - base[1]) as f64;
-                cnode * (hits + 0.5) * (calls as f64 / (calls + 1) as f64) < self.cpbe_cost
-            } else {
-                (useful as f64) < tunable!("ENOMOTO_T_MIP_CUTPOOL_PROP_MIN_RATE", 0.01, f64) * calls as f64
-            };
-            if stop {
+            if (useful as f64) < tunable!("ENOMOTO_T_MIP_CUTPOOL_PROP_MIN_RATE", 0.01, f64) * calls as f64 {
                 self.cpp.off = true;
                 self.tc_c.1 = if self.tc_c.1 == 0 { 2 * self.cutpool_prop_stats[0] } else { 2 * self.tc_c.1 };
                 if self.params.verbose {
