@@ -5881,6 +5881,9 @@ fn cutpool_prop() -> bool {
 /// 試作 `ENOMOTO_MIP_CUTPOOL_PROP_BE` の文字 (既定では使わない。analysis/dynparam_20261223/poolprop.md): カットプールの伝播を止めるかの判定
 /// ([`Solver::propagate_cut_pool_incr`] の `ENOMOTO_T_MIP_CUTPOOL_PROP_TRIAL` 回ごと) を、効き目の割合 (`_MIN_RATE` 0.01) から手間の損益分岐に替える。
 /// - `d`: 診断だけ (道筋は変えない)。判定の区切りごとに、伝播に使った手間・締めた境界・刈ったノード・ノードの LP 1 回の平均の手間を 1 行出す。
+/// - `b`: 区切りで、見込みの得 c × (締めた境界 + 刈ったノード + ½) × n/(n+1) が使った手間を下回れば止める (`_MIN_RATE` は使わない)。
+///   c はこの求解のノードの LP 1 回の平均の手間、n は区切りまでの呼び出しの数。効いた 1 件 (境界 1 本の締めか刈り 1 回) をノードの LP 1 回分と数え、
+///   効いた数 0 の間は Jeffreys の事後平均 ½/(n+1) を当てる (ROOTLPP_EARLY と同じ置き方)。
 fn cpbe(c: char) -> bool {
     env_str!("ENOMOTO_MIP_CUTPOOL_PROP_BE").is_some_and(|v| v.contains(c))
 }
@@ -37777,7 +37780,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// timtab1 はカットが短く (非零 2-4) 一般整数 (0-5) を含み、HiGHS は 7k ノードで証明するがこちらは 5 万ノードでも閉じない
     fn propagate_cut_pool(&mut self) -> bool {
         self.dom.set_external_tag(7);
-        let be = cpbe('d');
+        let be = cpbe('d') || cpbe('b');
         let (tk0, w0) = if be { (crate::ticks::total(), self.cpp.work[0] + self.cpp.work[2]) } else { (0.0, 0) };
         let r = if env_str!("ENOMOTO_MIP_CUTPOOL_PROP_FULL").is_some() { self.propagate_cut_pool_inner() } else { self.propagate_cut_pool_incr() };
         if be {
@@ -37896,7 +37899,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.params.submip
                 );
             }
-            if (useful as f64) < tunable!("ENOMOTO_T_MIP_CUTPOOL_PROP_MIN_RATE", 0.01, f64) * calls as f64 {
+            let stop = if cpbe('b') {
+                let cnode = self.node_lp_ticks / self.node_lps.max(1) as f64;
+                let hits = (self.cutpool_prop_stats[2] - base[2]) + (self.cutpool_prop_stats[1] - base[1]);
+                cnode * (hits as f64 + 0.5) * (calls as f64 / (calls + 1) as f64) < self.cpbe_cost
+            } else {
+                (useful as f64) < tunable!("ENOMOTO_T_MIP_CUTPOOL_PROP_MIN_RATE", 0.01, f64) * calls as f64
+            };
+            if stop {
                 self.cpp.off = true;
                 self.tc_c.1 = if self.tc_c.1 == 0 { 2 * self.cutpool_prop_stats[0] } else { 2 * self.tc_c.1 };
                 if self.params.verbose {
