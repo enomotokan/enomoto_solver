@@ -143,6 +143,11 @@ pub struct TwoStageLp {
     /// 試作 `ENOMOTO_T_DUAL_TOL_NOISE`: 直近の求解の仕上げが緩めた許容で最適と受け入れたときの、c·x と安全なラグランジュの下界の差の上限
     /// ([`sid::take_polish_gap`])。[`Self::objective`] はこれを引いた値を返す (受け入れのない求解では 0 で、前と同じ)
     polish_gap: f64,
+    /// 目的値の格子 ([`Self::set_objective_grid`]): 費用がこの写しと同じあいだ、整数解の c·x は刻み `.0` の倍数。
+    /// [`Self::objective`] が c·x − gap を格子の点に切り上げるのに使う (gap が 0 なら使わない)
+    obj_grid: Option<(f64, Arc<[f64]>)>,
+    /// 今の費用が `obj_grid` の写しと同じか ([`Self::set_costs`] で付け直す)
+    obj_grid_on: bool,
     /// 直近に分解した基底の LU (tableau 行用、基底が変わったら捨てる)。`lu_cache` の LU と共有することがある。
     lu: Option<Arc<super::lu::FtLu>>,
     /// 直近の最適基底とその LU (次の warm start で分解を省く)。
@@ -1180,6 +1185,8 @@ impl TwoStageLp {
             y: vec![0.0; m],
             status: None,
             polish_gap: 0.0,
+            obj_grid: None,
+            obj_grid_on: false,
             lu: None,
             lu_cache: None,
             lu_ext: None,
@@ -1466,6 +1473,7 @@ impl TwoStageLp {
 
     pub fn set_costs(&mut self, c: &[f64]) {
         self.cost.copy_from_slice(c);
+        self.obj_grid_on = self.obj_grid.as_ref().is_some_and(|(_, c0)| c0[..] == c[..]);
         self.std.c[..self.n].copy_from_slice(c);
         self.status = None;
         self.clear_state_memo();
@@ -4609,8 +4617,50 @@ impl TwoStageLp {
         h
     }
 
+    /// LP の目的値の安全な下界 (c·x − gap、[`Self::polish_gap`])。被約費用の固定・双対の証明など、下界に項を足し引きして
+    /// 証明に使う所はこちら (格子に切り上げた [`Self::objective_node`] は LP の下界でなく整数解の下界なので、証明に使えない)
     pub fn objective(&self) -> f64 {
         (0..self.n).map(|j| self.cost[j] * self.x[j]).sum::<f64>() - self.polish_gap
+    }
+
+    /// 節点の下界 (刈り・子の下界・節点の選び・擬似費用) に使う目的値: 整数解の c·x の下界。gap が 0 なら c·x ([`Self::objective`] と同じ)。
+    /// gap があり目的値の格子があれば (MIP の木の LP、[`Self::set_objective_grid`])、整数解の c·x は格子に乗って l = c·x − gap 以上なので、
+    /// l 以上の最小の格子の点 r も整数解の下界。min(c·x, r) を返す (c·x が格子の点ちょうどなら c·x そのもので、受け入れのない求解と
+    /// 同じ値。そうでなければ c·x か r で、どちらも r 以下)。格子がなければ l。
+    /// 10teams (P58 1T 種 1、analysis/shiftreg_20261223 の 10 節): サブ MIP の節点の下界が 904 でなく 904 − 5e-7 になり、
+    /// 節点の選び方が変わって根の RENS が解を見つけず、2.3 秒 → 46.9 秒
+    pub fn objective_node(&self) -> f64 {
+        let cx = (0..self.n).map(|j| self.cost[j] * self.x[j]).sum::<f64>();
+        let g = self.polish_gap;
+        if g == 0.0 {
+            return cx;
+        }
+        let l = cx - g;
+        if env_str!("ENOMOTO_DEBUG_OBJ_GRID").is_some() {
+            eprintln!("OBJ_GRID: cx {cx:.10e} gap {g:.3e} grid {:?} on {}", self.obj_grid.as_ref().map(|v| v.0), self.obj_grid_on);
+        }
+        if self.obj_grid_on {
+            if let Some((s, _)) = self.obj_grid.as_ref() {
+                let r = (l / s).ceil() * s;
+                if r >= l {
+                    return r.min(cx);
+                }
+            }
+        }
+        l
+    }
+
+    /// テスト用: 仕上げの gap を直接置く ([`Self::objective`]・[`Self::objective_node`] の確かめ)
+    #[cfg(test)]
+    pub(crate) fn set_polish_gap_for_test(&mut self, g: f64) {
+        self.polish_gap = g;
+    }
+
+    /// 目的値の格子を与える: 今の費用 c で、整数解 (MIP の木が探す解) の c·x がいつも `step` の倍数になるとき `Some(step)`
+    /// (MIP の刈りの刻み `obj_step`、目的の定数は c·x に入らない)。費用を変えると ([`Self::set_costs`]) 同じ費用に戻すまで使わない
+    pub fn set_objective_grid(&mut self, step: Option<f64>) {
+        self.obj_grid = step.filter(|s| *s > 0.0 && s.is_finite()).map(|s| (s, Arc::from(&self.cost[..])));
+        self.obj_grid_on = self.obj_grid.is_some();
     }
 
     /// 今の基底 (基底列の番号、長さ m。構造列 j < n、スラック n + i)。`None` なら全スラック基底。
@@ -5398,6 +5448,45 @@ mod tests {
         // 費用 0: 実行可能領域の中心付近
         let ac = lp.interior_point(true, false, far).expect("analytic center");
         assert!(ac.x[0] + ac.x[1] < 4.0 - 1e-3 && ac.x.iter().all(|&v| v > 1e-3 && v < 3.0 - 1e-3), "{:?}", ac.x);
+    }
+
+    /// 試作 `ENOMOTO_T_DUAL_TOL_NOISE` の gap と目的値の格子 ([`TwoStageLp::set_objective_grid`]): c·x − gap を格子の点に切り上げ、
+    /// c·x を越えない。格子がない・費用を変えたときは c·x − gap のまま。gap が 0 なら c·x
+    #[test]
+    fn objective_grid_rounds_polished_bound() {
+        // min -x - y  s.t. x + 2y <= 4, 3x + y <= 6: 最適値 -2.8 (格子 1 の点でない)。費用を整数にした問題で確かめる
+        let mut lp = TwoStageLp::new(&[0.0, 0.0], &[3.0, 3.0], &[-1.0, -1.0], &[vec![(0, 1.0), (1, 1.0)]], &[f64::NEG_INFINITY], &[4.0]);
+        assert_eq!(lp.solve(&SolveLimits::default()), LpStatus::Optimal);
+        assert_eq!(lp.objective_node(), -4.0);
+        // 格子なし: c·x − gap (objective と objective_node で同じ)
+        lp.polish_gap = 5e-7;
+        assert_eq!(lp.objective_node(), -4.0 - 5e-7);
+        assert_eq!(lp.objective(), -4.0 - 5e-7);
+        // 格子 1: c·x が格子の点ちょうどなら c·x
+        lp.set_objective_grid(Some(1.0));
+        assert_eq!(lp.objective_node(), -4.0);
+        // 証明に使う objective は格子があっても切り上げない
+        assert_eq!(lp.objective(), -4.0 - 5e-7);
+        // 格子 3: −4 − 5e-7 以上の最小の点は −3 で c·x を越えるので c·x
+        lp.set_objective_grid(Some(3.0));
+        assert_eq!(lp.objective_node(), -4.0);
+        // gap が格子の点を跨ぐ (c·x = −4、l = −4.6、格子 0.5): −4.5
+        lp.polish_gap = 0.6;
+        lp.set_objective_grid(Some(0.5));
+        assert_eq!(lp.objective_node(), -4.5);
+        // 費用を変えると使わない。元の費用に戻すとまた使う
+        let c0 = lp.costs();
+        lp.set_costs(&[-1.0, -2.0]);
+        lp.x = vec![1.0, 3.0];
+        lp.polish_gap = 0.6;
+        assert!((lp.objective_node() - (-7.6)).abs() < 1e-12, "{}", lp.objective_node());
+        lp.set_costs(&c0);
+        lp.x = vec![1.0, 3.0];
+        lp.polish_gap = 0.6;
+        assert_eq!(lp.objective_node(), -4.5);
+        // gap 0 なら c·x
+        lp.polish_gap = 0.0;
+        assert_eq!(lp.objective_node(), -4.0);
     }
 
     #[test]
