@@ -296,6 +296,8 @@ pub struct BoundImpl {
 thread_local! {
     /// 診断 `ENOMOTO_MIP_CONFDEEP_DIAG` ([`super::conflict_pool::confdeep_diag`]): [`Domain::analyze_multi_bumps`] が返した衝突ごとの形
     /// (返した順)。呼ぶ側が取り出す
+    /// 同じ診断: 直前の解析の、段ごとの [段, 必要な段の上限 need, 説明に読んだ項, ナノ秒] ([`super::conflict_pool::conflev_work`])
+    pub static CONF_LEVW: std::cell::RefCell<Vec<[u64; 4]>> = const { std::cell::RefCell::new(Vec::new()) };
     pub static CONF_META: std::cell::RefCell<Vec<super::conflict_pool::DeepMeta>> = const { std::cell::RefCell::new(Vec::new()) };
     static DEBUG_WORK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// 境界を変える・戻すときに更新した行の活動の数 (列の長さの合計、スレッドごと)。`ENOMOTO_MIP_PRESOLVE_WORK` のプロービングの
@@ -780,6 +782,45 @@ impl Domain {
                 self.mark_row(i);
             }
         }
+    }
+
+    /// 診断 `ENOMOTO_MIP_DIAG_S3SHADOW` ([`super::s3shadow`]): 写しの上で、連続列の締めの幅の下限を緩めながら全部の行を伝播する。手間の数は元に戻す
+    pub(super) fn s3_shadow(&self, p: &MipProblem) -> [super::s3shadow::Step; 4] {
+        let snap = crate::ticks::snap();
+        let (a0, c0, d0, w0) = (act_work(), chg_count(), DEBUG_WORK.with(|w| w.get()), work_cuts());
+        let mut d = self.clone();
+        let mut out: [super::s3shadow::Step; 4] = Default::default();
+        for (s, &f) in out.iter_mut().zip(&super::s3shadow::FRACS) {
+            let (k0, t0, cut0) = (d.stack.len(), crate::ticks::work_clock(), work_cuts());
+            // 先頭の段は定義域の今の決まり (既定 0.3) のまま
+            if f < super::s3shadow::FRACS[0] {
+                d.cont_frac = Some(f);
+            }
+            for i in 0..p.m {
+                d.mark_row(i);
+            }
+            s.ran = true;
+            s.inf = !d.propagate(p);
+            s.cap = work_cuts() > cut0;
+            s.work = crate::ticks::work_clock() - t0;
+            for c in &d.stack[k0..] {
+                if p.is_int[c.col] {
+                    s.ints.push((c.col, c.upper, c.new));
+                    s.n_fix += (d.lo[c.col] == d.up[c.col]) as usize;
+                } else {
+                    s.n_cont += 1;
+                }
+            }
+            if s.inf {
+                break;
+            }
+        }
+        ACT_WORK.with(|w| w.set(a0));
+        CHG_COUNT.with(|w| w.set(c0));
+        DEBUG_WORK.with(|w| w.set(d0));
+        WORK_CUTS.with(|w| w.set(w0));
+        crate::ticks::restore(&snap);
+        out
     }
 
     fn mark_row(&mut self, i: usize) {
@@ -2628,6 +2669,10 @@ impl Domain {
         let mut meta: Vec<super::conflict_pool::DeepMeta> = Vec::new();
         let mut lev = dec.len();
         let mut done = 0usize;
+        // 診断 `ENOMOTO_MIP_CONFDEEP_DIAG`: 段ごとの手間と、必要な段の上限 (それより前で新しい衝突が出なかった最後の段 + 1)
+        let mut need = 1u32;
+        let mut levw: Vec<[u64; 4]> = Vec::new();
+        let mut lev_mark = if deep { Some((budget.get(), std::time::Instant::now())) } else { None };
         let ld = conflict_lev_diag();
         let mut stop_k = 6usize;
         'outer: while lev >= 1 {
@@ -2706,7 +2751,7 @@ impl Domain {
                 if !lits.is_empty() && lits.len() <= max_len {
                     out.push(lits);
                     if deep {
-                        meta.push([done as u32, 0, nres[0], nres[1], nres[2]]);
+                        meta.push([done as u32, 0, nres[0], nres[1], nres[2], need]);
                     }
                 }
                 stop_k = 1;
@@ -2733,7 +2778,7 @@ impl Domain {
             if resolved > 0 && !lits.is_empty() && lits.len() <= max_len {
                 out.push(lits);
                 if deep {
-                    meta.push([done as u32, 1, nres[0], nres[1], nres[2]]);
+                    meta.push([done as u32, 1, nres[0], nres[1], nres[2], need]);
                 }
             } else if ld && resolved > 0 && lits.len() > max_len {
                 CONFLICT_STOP[7].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -2777,12 +2822,19 @@ impl Domain {
                     if lits.len() <= max_len {
                         out.push(lits);
                         if deep {
-                            meta.push([done as u32, 2, nres[0], nres[1], nres[2]]);
+                            meta.push([done as u32, 2, nres[0], nres[1], nres[2], need]);
                         }
                     }
                 }
             }
             let new_here = out.len() - before;
+            if let Some((b0, t0)) = lev_mark {
+                levw.push([done as u64, u64::from(need), b0.saturating_sub(budget.get()) as u64, t0.elapsed().as_nanos() as u64]);
+                lev_mark = Some((budget.get(), std::time::Instant::now()));
+                if new_here == 0 {
+                    need = done as u32 + 1;
+                }
+            }
             // HiGHS と同じ打ち切り: 最初の段で衝突が出なければ止める。5 段以上調べて新しい衝突がなければ止める
             // (段の数は試作 `ENOMOTO_T_MIP_CONFLICT_LEVELS`、既定 5。p2inf_20261119 の bnatt400 の切り分け用)
             if out.is_empty() || (done >= conflict_levels() && new_here == 0) {
@@ -2837,7 +2889,12 @@ impl Domain {
             CONFLICT_STOP[9].fetch_add(done as u64, Relaxed);
         }
         if deep {
+            // 途中で止めた段 (組が大きすぎる・説明できない・最初の段の組そのもの) の手間
+            if let Some((b0, t0)) = lev_mark.filter(|x| x.0 > budget.get() || stop_k <= 3) {
+                levw.push([done as u64 + u64::from(stop_k == 2 || stop_k == 3), u64::from(need), b0.saturating_sub(budget.get()) as u64, t0.elapsed().as_nanos() as u64]);
+            }
             CONF_META.with(|m| *m.borrow_mut() = meta);
+            CONF_LEVW.with(|m| *m.borrow_mut() = levw);
         }
         if let Some(x) = &self.dbg_sol {
             for (n, c) in out.iter().enumerate() {
