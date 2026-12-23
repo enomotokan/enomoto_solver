@@ -141,3 +141,19 @@ P58・rel240 の結果で、根の LP の値がなく 0 ノードで時間切れ
 
 退化で止まる (見張りの打ち切り `broke down`) のは shiftreg2-7 だけだった。案 A がはっきり効くのは今のところ shiftreg2-7 (と過去の momentum1 の
 かけ直しの後の根の LP) で、ほかは引き継ぎがあっても短い。
+
+## 8. 案 A の試作と、見立ての改め (2026-12-23)
+
+- 試作 `ENOMOTO_T_PRIMAL_BOUND_PERTURB=<倍率>` (既定 0 で切、`src/simplex.rs` の `bound_perturbed_copy`、`slope_intercept_dual.rs` の引き継ぎ):
+  HiGHS `HEkk::initialiseBound` の式 (基準 5e-7 × 倍率、乱数 `perturb_random(j)`、|b| < 1 は r·base、それ以外は r·base·|b|、非基底の固定列は触らない)
+  で上下限を外へ広げた写しの上で引き継ぎの主単体法を回す。写しで最適なら基底を戻して今までの snap → 真の費用の双対ループで外す。
+  **shiftreg2-7 では効かない** (=1 でも毎回 2 万反復の見張りで打ち切り、`shift_bp1.log`)。
+- 主単体法の 1 反復ずつ (`ENOMOTO_DEBUG_PRIMAL_TRACE`、`shift_ptrace.log` は大きいので入れない): 約 6000 反復で目的値は最適 (−51999880.943、定数を足して
+  206.733) に届き、その後は入る列の被約費用が中央値 5e-8、θ ≈ 1e-8 の一歩を目的値を動かさずに続ける (θ = 0 の退化ピボットは 0)。
+  **原因は退化でなく、費用の尺度 (罰則 1e6) に対して被約費用の許容が絶対 1e-9 のままなこと** (y = B^-T c_B の丸めの雑音が 1e-8〜1e-7)。
+- 調べ用のノブ `ENOMOTO_T_PRIMAL_PRICE_TOL` (引き継ぎの主単体法の入る列の許容、既定 `TOL` = 1e-9 で前と同じ):
+  - `=1e-7`: 引き継ぎは 5941 反復・1.2 秒で終わるが、polish の確かめ (1e-9) で雑音の 206 列が残り Error (`shift_pt7.log`)。
+  - `=1e-7` + `ENOMOTO_POLISH_DUAL_TOL=1e-7`: MIP の根の LP が解ける (206.73305199、94057 反復・28 秒、`shift_pt7d.log`)。
+- 次の案 A' (HEAD5 に諮り中): 主単体法の価格付けと polish の確かめの双対の許容を tol = max(TOL, κ·max|c_B|) (κ ≈ 1e-13) にする。
+- 診断 `MIP: HANDOFF: ...` (`MIP_LOG` のとき MIP の終わりに 1 行): 引き継ぎの回数・時間・反復と、上下限の摂動の回数。
+- check_default: この 3 つ (どれも既定では切・前と同じ) を入れた形で 6 問一致。
