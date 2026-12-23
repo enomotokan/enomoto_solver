@@ -62,4 +62,9 @@
 
 ### 3.2 道筋の確かめ
 
-(P58 1T・check_default・fuzz 1T/4T は回している途中)
+- P58 1T・種 1・300 秒 (`prebreak/p58_t1.jsonl`、B = 試作なし・N = 試作): 解けた 50 問は status・ノード数・ticks・lp_iters・目的値がすべて一致。
+  時間切れの 8 問 (gen-ip002・gen-ip054・assign1-5-8・blp-ar98・ran14x18-disj-8・supportcase26・bppc4-08・cvs16r128-89) は
+  少ない方のノード数の 8 割をノードの上限にして解き直し (`ab_nodelimit.py` → `prebreak/p58_t1_nodelimit.jsonl`)、8 問とも ticks・lp_iters・目的値が一致。
+- check_default: 6/6 一致 (`prebreak/check_default.out`)。
+- 既定の fuzz 一式 1T・4T: すべて bad 0 (`prebreak/fuzz_t1.out`・`fuzz_t4.out`、台本は `prebreak/verify.sh`)。
+- 前処理の手間 (ticks) と各段の数は 3.1 の比べの全回で一致 (道筋を変えない)。ENOMOTO_MIP_ENUMSEL=0 で行の選びは元の総当たりに戻る。
