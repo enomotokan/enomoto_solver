@@ -27806,7 +27806,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         xp("r_d");
         // 診断 `ENOMOTO_MIP_DIAG_CLIQACT` ([`super::cliqact`]、解き方は変えない): 標本のノードで、行と被約費用をクリークで分けて数える
         // (木は 1T でも写し (`snap`) の側で回るので、写しも数える。数えはスレッドごと)
-        if super::cliqact::on() && !self.params.submip && super::cliqact::sample_node() {
+        let ca_apply = super::cliqact::apply_on() && !self.params.submip;
+        if ca_apply {
+            super::cliqact::collect_begin();
+        }
+        if (super::cliqact::on() && !self.params.submip && super::cliqact::sample_node()) || ca_apply {
             let nb = |j: usize| match b.col[j] {
                 VarStatus::Lower => Some((true, d[j])),
                 VarStatus::Upper => Some((false, d[j])),
@@ -27814,10 +27818,25 @@ impl<'a, L: MipLp> Solver<'a, L> {
             };
             super::cliqact::count_rows(self.p, &self.dom.global_lo, &self.dom.global_up, &self.dom.lo, &self.dom.up, 1);
             super::cliqact::count_rc(self.p, &self.dom.global_lo, &self.dom.global_up, &self.dom.lo, &self.dom.up, &nb, gap, 1);
-            super::cliqact::report(&format!("t {:.2} node {}", self.start.elapsed().as_secs_f64(), self.nodes));
+            if !ca_apply || self.nodes % 500 == 0 {
+                super::cliqact::report(&format!("t {:.2} node {}", self.start.elapsed().as_secs_f64(), self.nodes));
+            }
+        }
+        // 試作 `ENOMOTO_MIP_CLIQACT_APPLY` ([`super::cliqact::apply_on`]): 見つけた固定・締めをノードの定義域に入れる (理由は被約費用の固定と同じ葉)
+        let mut ca_changed = false;
+        if ca_apply {
+            for (j, upper, v) in super::cliqact::collect_take() {
+                self.dom.set_external_tag(1);
+                let c = if upper { self.dom.tighten_upper(self.p, j, v) } else { self.dom.tighten_lower(self.p, j, v) };
+                self.dom.set_external(false);
+                ca_changed |= c;
+                if self.dom.infeasible {
+                    break;
+                }
+            }
         }
         let cont_frac = tunable!("ENOMOTO_T_MIP_REDCOST_CONT_FRAC", 0.1, f64);
-        let mut changed = false;
+        let mut changed = ca_changed;
         // 診断用 `ENOMOTO_MIP_TC` の `d` (固定は変えない)
         if tc_on('d') {
             let mut st = [1.0, gap, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
