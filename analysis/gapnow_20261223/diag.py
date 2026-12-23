@@ -16,6 +16,11 @@ JOBS = [("neos-807639", 600, {"def": {}, "prgrow0": {"ENOMOTO_MIP_PRGROW": "0"}}
         ("maritime-jg3d9", 600, {"def": {}, "prbext0": {"ENOMOTO_MIP_PRBEXT": "0"}})]
 JOBS += [(p, 120, {**CUT, "dep": DEP} if p in ("neos-595904", "neos-633273") else CUT) for p in ("neos-595904", "neos-633273", "berlin", "brasil", "neos2", "neos-5051588-culgoa", "comp08-2idx")]
 JOBS += [(p, tl, {"def": {}, "dep": DEP}) for p, tl in (("neos-738098", 240), ("neos-555424", 120), ("neos-3118745-obra", 120), ("neos6", 150), ("uccase8", 120), ("nursesched-sprint-late03", 150))]
+# 分離器ごとの候補の数 (界の足りない問題で、どの種類のカットが枯れるか)
+JOBS += [(p, 40, {"sep": {"ENOMOTO_MIP_SEPSTAT": "1"}, "sepzh": {"ENOMOTO_MIP_SEPSTAT": "1", **Z}}) for p in ("neos-595904", "neos-633273", "berlin", "brasil")]
+# カットの選び方の見比べ (cut selection probe): 予算を時間の上限の 5% → 1% に (pf1)、勝った側の続きから始める (resume)
+JOBS += [(p, 600, {"def2": {}, "pf1": {"ENOMOTO_T_MIP_CUTSEL_PROBE_TIME_FRAC": "0.01"}, "resume": {"ENOMOTO_MIP_CUTSEL_PROBE_RESUME": "1"}})
+         for p in ("nursesched-sprint-hidden09", "nursesched-sprint-late03", "neos-820879", "neos-4359986-taipa", "nursesched-medium04")]
 OUT = D / "res_diag.jsonl"  # 名前は summ.py の読み込みから外す
 LOGS = D / "logs"; LOGS.mkdir(exist_ok=True); FULL = ROOT.parent / "gapnow_diag"; FULL.mkdir(exist_ok=True)
 LIMIT = float(os.environ.get("LIMIT", "5000")); T0 = time.time()
@@ -36,7 +41,7 @@ def _unmark(*_):
     if MARK.exists() and MARK.read_text().startswith(f"pid {os.getpid()}\n"): MARK.unlink()
 atexit.register(_unmark); signal.signal(signal.SIGTERM, lambda *a: sys.exit(143))
 CPU = next(l.split(":", 1)[1].strip() for l in open("/proc/cpuinfo") if l.startswith("model name")); BOOT = open("/proc/sys/kernel/random/boot_id").read().strip()[:8]
-KEEP = re.compile(r"^(TRSTAT|MIP: +[0-9.]+s nodes|MIP: node diag|MIP: branching:|MIP: SHRINK|MIP: root|MIP: solve returned|MIP: restart|MIP: early restart|MIP: tree|MIP: pseudocost|MIP: reliab|MIP: dual proofs|MIP: adaptive node cuts|MIP: basis nb diag|MIP: presolve: rows|Presolve:|MIP: objective step|MIP: new incumbent|MIP: incumbent|MIP: dive|MIP: cut|MIP: CUT|CUTMIX|MIP: separation|MIP: finish|MIP: time|TIME|SUBFIX|MIP: WARNING)")
+KEEP = re.compile(r"^(TRSTAT|MIP: +[0-9.]+s nodes|MIP: node diag|MIP: branching:|MIP: SHRINK|MIP: root|MIP: solve returned|MIP: restart|MIP: early restart|MIP: tree|MIP: pseudocost|MIP: reliab|MIP: dual proofs|MIP: adaptive node cuts|MIP: basis nb diag|MIP: presolve: rows|Presolve:|MIP: objective step|MIP: new incumbent|MIP: incumbent|MIP: dive|MIP: cut|MIP: CUT|CUTMIX|SEPSTAT|MIP: SEPSTAT|MIP: separation|MIP: finish|MIP: time|TIME|SUBFIX|MIP: WARNING)")
 done = {(r["problem"], r["arm"]) for r in map(json.loads, open(OUT)) if r["result"].get("status") != "crash"} if OUT.exists() else set()
 for p, tl, arms in JOBS:
     if all((p, a) in done for a in arms): continue
