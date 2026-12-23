@@ -120,3 +120,13 @@
   - 悪い側は timtab1 種 1 (75.0 → 105.6 秒) だけ。種 2・3 は 49.9 → 50.1・131.8 → 122.7 秒。
 - 4T (H7if、`res_v5_t4_H7if.jsonl`): 24 組で =5/=1 = 0.938 (0.816〜1.079)、解けた 21 → 23。rocI-4-11・supportcase26 の刈れなくなったノードは 0。
 - fuzz の一式 (Fnaw、`fuzz_v5_Fnaw.md`): 1T の smallcoef の BAD は v4 の既定と種の集まりまで同じ (124)、4T は数が同じ (126) で違う 2 種は回ごとに揺れる not_solved の型。ほかは bad 0。
+
+## 8. P58 で =1・=5・=5 + A' (fba57dfc5、fnhc の既定化と JJTM の A' を含む、作業木 /home/user/es_a5)
+
+- P58 61 問 × 種 1、1T、60 秒 (`chain_a5.sh`、`res_a5_FMjE.jsonl`、`ana_a5.py` → `ana_a5.md`)。A' は `ENOMOTO_T_DUAL_TOL_NOISE=16` (JJTM、analysis/shiftreg_20261223)。
+- この版の既定 (PRBSIMPLE=fn・IBYLD=hc) で =1 の反転が起きたのは 5 問 (blend2・drayage-25-23・neos-911970・roll3000・supportcase26)。
+- =5/=1: 61 問で 1.0023、解けた 46 → 46、動いた 15 問 (解けて動いたのは neos-911970 38.3 → 45.9 秒・roll3000 37.3 → 36.1 秒で、どちらも =1 で反転の起きる問題。残りは時間切れの揺れ)。
+- (=5 + A')/=1: 61 問で 1.0033、解けた 46 → 46、動いた 20 問。解けて動いたのは 30n20b8 37.8 → 31.4・binkar10_1 9.9 → 9.7・
+  neos-3083819-nubu 3.9 → 3.9・neos-911970 38.3 → 59.4・noswot 9.3 → 8.5・roll3000 37.3 → 35.5 秒。
+  A' は引き継ぎの許容を広げるので、反転のない問題でも道筋が変わる (`MIP: HANDOFF` の行、緩めた受け入れの目的値の差の上限は最大 1.4e-8)。
+- neos-911970 は =5 でも =5 + A' でも遅い側 (1T の道筋が揺れやすい問題として前から知られている。analysis/stage2c_history.md の FJLCG の項)。
