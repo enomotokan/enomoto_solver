@@ -21,6 +21,30 @@ pub(crate) fn on() -> bool {
     env_str!("ENOMOTO_MIP_DIAG_CLIQACT").is_some_and(|v| v != "0")
 }
 
+/// 試作 `ENOMOTO_MIP_CLIQACT_APPLY` (既定は切、HEAD5 2026-12-23 の上限の得の見積もり): 木のノードごとに、この遅い数え方のまま見つけた
+/// 0-1 の固定・ほかの列の締め・被約費用の押し出しの固定をノードの定義域に入れる (秒でなくノード数を既定と比べる用)
+pub(crate) fn apply_on() -> bool {
+    env_str!("ENOMOTO_MIP_CLIQACT_APPLY").is_some_and(|v| v != "0")
+}
+
+/// [`apply_on`]: 集め始める
+pub(crate) fn collect_begin() {
+    OUT.with(|o| *o.borrow_mut() = Some(Vec::new()));
+}
+
+/// [`apply_on`]: 集めたものを受け取って止める
+pub(crate) fn collect_take() -> Vec<(usize, bool, f64)> {
+    OUT.with(|o| o.borrow_mut().take().unwrap_or_default())
+}
+
+fn emit(j: usize, upper: bool, v: f64) {
+    OUT.with(|o| {
+        if let Some(v0) = o.borrow_mut().as_mut() {
+            v0.push((j, upper, v));
+        }
+    });
+}
+
 /// 数えの合計 (根と木で別に持つ)
 #[derive(Default, Clone, Copy)]
 pub(crate) struct Counts {
@@ -57,6 +81,8 @@ thread_local! {
     static GRAPH: std::cell::RefCell<Option<Arc<CliqueGraph>>> = const { std::cell::RefCell::new(None) };
     static ACC: std::cell::RefCell<[Counts; 2]> = const { std::cell::RefCell::new([Counts { calls: 0, sides: 0, tighter: 0, infeas: 0, fix01: 0, tighten: 0, skipped: 0, work_std: 0, work_clq: 0, rc_cand: 0, rc_std: 0, rc_new: 0, rc_work: 0, rc_skipped: 0 }; 2]) };
     static SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// 試作 `ENOMOTO_MIP_CLIQACT_APPLY` ([`apply_on`]): 見つけた (列, 上限か, 値) を集める置き場 (`Some` の間だけ集める)
+    static OUT: std::cell::RefCell<Option<Vec<(usize, bool, f64)>>> = const { std::cell::RefCell::new(None) };
     /// 根で新しく出た 0-1 列の固定 (列, 値, 出どころ 0 = 行・1 = 被約費用)。この求解の間だけ持つ
     static ROOT_FIX: std::cell::RefCell<std::collections::BTreeMap<(usize, u8), u8>> = const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
 }
@@ -246,6 +272,11 @@ fn side(p: &MipProblem, g: &CliqueGraph, lo: &[f64], up: &[f64], i: usize, sign:
         if clq_fix && !std_fix {
             c.fix01 += 1;
             // 文字 u は 1 でなければならない: u = x_j なら x_j = 1、u = 1 − x_j なら x_j = 0
+            if u % 2 == 0 {
+                emit((u / 2) as usize, false, 1.0);
+            } else {
+                emit((u / 2) as usize, true, 0.0);
+            }
             if root {
                 note_root_fix((u / 2) as usize, (u % 2 == 0) as u8, 0);
             }
@@ -269,6 +300,8 @@ fn side(p: &MipProblem, g: &CliqueGraph, lo: &[f64], up: &[f64], i: usize, sign:
         };
         if gain {
             c.tighten += 1;
+            let v = if p.is_int[j] { if a > 0.0 { (vc - 1e-6).ceil() } else { (vc + 1e-6).floor() } } else { vc };
+            emit(j, a < 0.0, v);
         }
     }
 }
@@ -349,6 +382,7 @@ pub(crate) fn count_rc(p: &MipProblem, glo: &[f64], gup: &[f64], lo: &[f64], up:
         }
         if dj + push > gap * (1.0 + 1e-9) + 1e-9 {
             nf += 1;
+            emit(j, at_lower, if at_lower { 0.0 } else { 1.0 });
             // 動かせないので今の境界に固定: 下限にいれば 0、上限にいれば 1
             if acc == 0 {
                 note_root_fix(j, (!at_lower) as u8, 1);

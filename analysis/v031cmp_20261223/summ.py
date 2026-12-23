@@ -13,13 +13,20 @@ from pathlib import Path
 D = Path(__file__).resolve().parent
 ROOT = D.parents[1]
 SH = 10
-SOLU = json.loads((ROOT / "analysis/coll2017_20261219/solu.json").read_text())
-# 乱数の組 (rand) の問題は coll2017 の選びの外もあるので、MIPLIB の正解の一覧 (miplib2017-v38.solu、coll2017 の raw の写し) からも足す
-for l in (ROOT / "analysis/coll2017_20261219/raw/miplib2017-v38.solu").read_text().splitlines():
-    a = l.split()
-    if len(a) >= 2 and a[1] not in SOLU:
-        if a[0] == "=opt=" and len(a) > 2: SOLU[a[1]] = {"kind": "opt", "value": float(a[2])}
-        elif a[0] == "=inf=": SOLU[a[1]] = {"kind": "inf"}
+# 正解の値: MIPLIB の solu の v31 (scripts/miplib2017-v31.solu) の =opt=・=inf= を先に使い、v31 で =opt=・=inf= でない問題だけ v38
+# (coll2017 の raw の写し) の =opt=・=inf= を使う (HEAD5 の判断 2026-12-23。v38 の binkar10_1 の 6741.38 は許容の内の違反で目的値が下がった解で、
+# 解のページの Exact の欄は 6742.2。v31 と v38 がどちらも =opt= で値の違う問題は README の「見かけの食い違い」)
+def _solu(path):
+    out = {}
+    for l in path.read_text().splitlines():
+        a = l.split()
+        if len(a) >= 2:
+            if a[0] == "=opt=" and len(a) > 2: out[a[1]] = {"kind": "opt", "value": float(a[2])}
+            elif a[0] == "=inf=": out[a[1]] = {"kind": "inf"}
+    return out
+SOLU = _solu(ROOT / "scripts/miplib2017-v31.solu")
+for k, v in _solu(ROOT / "analysis/coll2017_20261219/raw/miplib2017-v38.solu").items():
+    SOLU.setdefault(k, v)
 R = {}
 for f in sorted(glob.glob(str(D / "res_*.jsonl"))):
     for l in open(f, encoding="utf-8"):
