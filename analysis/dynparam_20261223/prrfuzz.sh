@@ -7,7 +7,7 @@ set -u
 cd "${ROOT:-/home/user/es_prr}"; export PYTHONPATH="$PWD/python"
 for k in $(env | grep -o '^ENOMOTO_[A-Z0-9_]*'); do unset $k; done
 export ENOMOTO_MIP_THREADS=${1:?スレッド数}
-export ENOMOTO_MIP_PRR_SMALLER=1
+export ENOMOTO_MIP_PRR_SMALLER=${PRR:-1}
 L=/home/user/enomoto_solver/analysis/dynparam_20261223/logs_prrfuzz/t$ENOMOTO_MIP_THREADS; mkdir -p $L
 G="env ENOMOTO_MIP_REL_GAP=1e-9"
 # run 名前 台本 問題数 [残りの引数...]
