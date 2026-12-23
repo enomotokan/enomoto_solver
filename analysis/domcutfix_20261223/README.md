@@ -202,3 +202,5 @@ fuzz は `domfuzz.sh`。等式が従属で、組の中の機械が入れ替え�
 | `=0` と変更前の版 (同じ 4 問、種 1・2) | ノード数・目的値とも全部同じ (`res_det_before.jsonl`) |
 
 この 4 問で道筋が変わったのは misc07 だけ (ノード 2978 → 1966、3530 → 2030)。
+
+枝の先端 (`ENOMOTO_MIP_CUTOFF_PRED` の試作、既定は切) を取り込んだ版でも、check_default は既定・`=0` とも全部一致 (`check_default_merged_{on,off}.txt`)。
