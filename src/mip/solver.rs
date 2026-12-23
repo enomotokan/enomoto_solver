@@ -23100,7 +23100,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     .then(crate::simplex::slope_intercept_dual::BfrtGroupScope::new);
                 // 区間計時: LP を解く直前までの準備 (摂動・重み・書き出しなど)
                 xp("nl_pre");
+                let rs_mode = crate::simplex::slope_intercept_dual::range_slack_mode() && !self.params.submip;
+                if rs_mode {
+                    let _ = crate::simplex::slope_intercept_dual::take_range_slack();
+                    crate::simplex::slope_intercept_dual::set_range_slack_active(true);
+                }
                 let mut st = { let _g = det_l_guard(); self.lp.solve(&capped(self, iter_limit)) };
+                if rs_mode {
+                    crate::simplex::slope_intercept_dual::set_range_slack_active(false);
+                }
                 drop(_nl_sr);
                 drop(_nl_bg);
                 if let Some((kind, arm, k0)) = self.nbg_c_arm.take() {
@@ -23503,6 +23511,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 xp("m_lpstat");
                 self.node_lp_opt = true;
                 node_obj = self.lp.objective() + self.p.offset;
+                // 試作 `ENOMOTO_T_DUAL_RANGE_CHECK=4` (案 a、nodesep 5.21): 仕上げで反転しなかった列の利得の合計を下界から引く (刈りにだけ使う)
+                if crate::simplex::slope_intercept_dual::range_slack_mode() && !self.params.submip {
+                    node_obj -= crate::simplex::slope_intercept_dual::take_range_slack();
+                }
                 if rs_tree {
                     rs_obj = node_obj;
                     if rs_viol.is_none() {
