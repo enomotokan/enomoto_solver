@@ -7,14 +7,18 @@
 import glob, gzip, json, re, statistics as st
 from pathlib import Path
 D = Path(__file__).resolve().parent
-rows = [json.loads(l) for f in sorted(glob.glob(str(D / "res_*.jsonl"))) for l in open(f)]
+# res_only_tip_*.jsonl (drayage-25-23 を TINYSTEP 入りの先端で回し直した組) があれば、その問題の行をそれで置き換える (ログは logs_tip/)
+rows = [json.loads(l) for f in sorted(glob.glob(str(D / "res_*.jsonl"))) if "/res_only_" not in f for l in open(f)]
+TIP = [json.loads(l) for f in sorted(glob.glob(str(D / "res_only_tip_*.jsonl"))) for l in open(f)]
+TIPP = {r["problem"] for r in TIP}
+rows = [r for r in rows if r["problem"] not in TIPP] + [dict(r, _logs="logs_tip") for r in TIP]
 rows = [r for r in rows if isinstance(r.get("result"), dict) and "time" in r["result"]]
 TL = 600.0
 RX_T = re.compile(r"^\[\s*([0-9.]+)\]")
 
 
 def logstat(r):
-    f = D / "logs" / f"{r['problem']}_s{r['seed']}_t{r['threads']}_{r['arm']}.log.gz"
+    f = D / r.get("_logs", "logs") / f"{r['problem']}_s{r['seed']}_t{r['threads']}_{r['arm']}.log.gz"
     inc = []; heur = None; alns = 0; subs = 0; fj = 0.0; fjn = 0
     for l in gzip.open(f, "rt", errors="replace"):
         m = RX_T.match(l)
@@ -62,13 +66,14 @@ for r in rows:
 json.dump(out, open(D / "parse.json", "w"), indent=1, ensure_ascii=False)
 by = {(o["problem"], o["seed"], o["arm"]): o for o in out}
 pairs = sorted({(o["problem"], o["seed"]) for o in out if (o["problem"], o["seed"], "def") in by and (o["problem"], o["seed"], "rinc") in by})
-L = ["| 問題 | 種 | 台 | 状態 def / rinc | 秒 def / rinc | 最後の解 def / rinc | PI def / rinc | 節 def / rinc | heur ticks def / rinc | ALNS def / rinc | sub-MIP def / rinc | 捨て def | 直した / 直せず (FJ 秒) |",
-     "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+L = ["| 問題 | 種 | 台 | 状態 def / rinc | 秒 def / rinc | 最後の解 def / rinc | PI def / rinc | 節 def / rinc | heur ticks def / rinc | ALNS def / rinc | sub-MIP def / rinc | 捨て def | 直した / 直せず (FJ 秒) | 試作 |",
+     "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+cat = lambda b: "働いた" if (b["rinc_used"] or 0) > 0 else ("捨てただけ" if (b["rinc_dropped"] or 0) > 0 else "出番なし")
 f = lambda x, n=1: "-" if x is None else (f"{x:.{n}f}" if isinstance(x, float) else str(x))
 g = lambda x: "-" if x is None else f"{x:.10g}"
 for p, s in pairs:
     a, b = by[(p, s, "def")], by[(p, s, "rinc")]
-    L.append(f"| {p} | {s} | {a['host']} | {a['status']} / {b['status']} | {f(a['time'])} / {f(b['time'])} | {g(a['obj'])} / {g(b['obj'])} | {f(a['pi'],2)} / {f(b['pi'],2)} | {a['nodes']} / {b['nodes']} | {f(a['heur'])} / {f(b['heur'])} | {a['alns']} / {b['alns']} | {a['subs']} / {b['subs']} | {a['drops']} | {b['rinc_used']} / {b['rinc_dropped']} ({b['fj_s']:.3f}) |")
+    L.append(f"| {p} | {s} | {a['host']} | {a['status']} / {b['status']} | {f(a['time'])} / {f(b['time'])} | {g(a['obj'])} / {g(b['obj'])} | {f(a['pi'],2)} / {f(b['pi'],2)} | {a['nodes']} / {b['nodes']} | {f(a['heur'])} / {f(b['heur'])} | {a['alns']} / {b['alns']} | {a['subs']} / {b['subs']} | {a['drops']} | {b['rinc_used']} / {b['rinc_dropped']} ({b['fj_s']:.3f}) | {cat(b)} |")
 # まとめ
 solved = {arm: sum(by[(p, s, arm)]["status"] == "optimal" for p, s in pairs) for arm in ("def", "rinc")}
 both = [(p, s) for p, s in pairs if by[(p, s, "def")]["status"] == by[(p, s, "rinc")]["status"] == "optimal"]
@@ -84,3 +89,24 @@ S = [f"- 組 {len(pairs)}。解けた数 def {solved['def']} / rinc {solved['rin
      f"- 解探しの手間の和 (全組): heur ticks def {sum(by[(p,s,'def')]['heur'] or 0 for p,s in pairs)} / rinc {sum(by[(p,s,'rinc')]['heur'] or 0 for p,s in pairs)}、ALNS-CP の呼び出し def {sum(by[(p,s,'def')]['alns'] for p,s in pairs)} / rinc {sum(by[(p,s,'rinc')]['alns'] for p,s in pairs)}、sub-MIP def {sum(by[(p,s,'def')]['subs'] for p,s in pairs)} / rinc {sum(by[(p,s,'rinc')]['subs'] for p,s in pairs)}、RSTINC の FJ の秒の和 {sum(by[(p,s,'rinc')]['fj_s'] for p,s in pairs):.3f} ({sum(by[(p,s,'rinc')]['fj_n'] for p,s in pairs)} 回)。"]
 open(D / "parse.md", "w").write("\n".join(S) + "\n\n" + "\n".join(L) + "\n")
 print("\n".join(S)); print("\n".join(L))
+
+# 時間の比 (rinc/def): (時間+1) の幾何平均 (時間切れは 600 秒)。区間は組を引き直すブートストラップの 95% (2 万回、種 0)。
+# 問題ごとの表: 種 1〜3 の (def → rinc) の秒・最後の解。
+import math, random
+lr = [math.log((min(by[(p, s, "rinc")]["time"], TL) + 1) / (min(by[(p, s, "def")]["time"], TL) + 1)) for p, s in pairs]
+rng = random.Random(0)
+bs = sorted(math.exp(sum(rng.choice(lr) for _ in lr) / len(lr)) for _ in range(20000))
+def ratio(P):
+    l = [math.log((min(by[(p, s, "rinc")]["time"], TL) + 1) / (min(by[(p, s, "def")]["time"], TL) + 1)) for p, s in P]
+    r = random.Random(0); b = sorted(math.exp(sum(r.choice(l) for _ in l) / len(l)) for _ in range(20000))
+    return f"{math.exp(sum(l)/len(l)):.3f} [{b[500]:.3f}, {b[19499]:.3f}]"
+C = {c: [(p, s) for p, s in pairs if cat(by[(p, s, "rinc")]) == c] for c in ("働いた", "捨てただけ", "出番なし")}
+R = ["- 試作の働き (rinc の腕): " + "、".join(f"{c} {len(v)} 組" for c, v in C.items()) + f"。働いた組だけの時間の比 {ratio(C['働いた'])}、働かなかった組 (捨てただけ・出番なし) {ratio(C['捨てただけ'] + C['出番なし'])}。"
+     + (f" ({', '.join(sorted(TIPP))} は TINYSTEP 入りの先端で回し直した行)" if TIPP else "")]
+R += [f"- 時間の比 (rinc/def、(時間+1) の幾何平均、時間切れは 600 秒): {len(pairs)} 組で {math.exp(sum(lr)/len(lr)):.3f} [{bs[500]:.3f}, {bs[19499]:.3f}] (組を引き直すブートストラップの 95%)。",
+     "", "| 問題 | 種 1 def → rinc | 種 2 def → rinc | 種 3 def → rinc |", "|---|---|---|---|"]
+cell = lambda o: f"{'opt' if o['status']=='optimal' else 'TL'} {o['time']:.1f}s {g(o['obj'])}" + (f" [{cat(o)}]" if o["arm"] == "rinc" else "")
+for p in sorted({p for p, _ in pairs}):
+    R.append(f"| {p} | " + " | ".join(f"{cell(by[(p,s,'def')])} → {cell(by[(p,s,'rinc')])}" if (p, s) in pairs else "-" for s in (1, 2, 3)) + " |")
+open(D / "parse.md", "a").write("\n" + "\n".join(R) + "\n")
+print("\n".join(R))
