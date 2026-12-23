@@ -7,7 +7,8 @@ set -u
 cd "${ROOT:-/home/user/es_dom}"; export PYTHONPATH="$PWD/python"
 for k in $(env | grep -o '^ENOMOTO_[A-Z0-9_]*'); do unset $k; done
 export ENOMOTO_MIP_THREADS=${1:?スレッド数}
-[ "${DRM:-1}" = 1 ] && export ENOMOTO_MIP_DOMROWMAP=1 ENOMOTO_MIP_DOMROWMAP_CHECK=1
+# DRM=def (既定化の後): DOMROWMAP は渡さず検査だけ入れる
+case "${DRM:-1}" in 1) export ENOMOTO_MIP_DOMROWMAP=1 ENOMOTO_MIP_DOMROWMAP_CHECK=1;; def) export ENOMOTO_MIP_DOMROWMAP_CHECK=1;; *) export ENOMOTO_MIP_DOMROWMAP=0;; esac
 # 行の番号の照合 (rowidxchk、8 節)。RIC=0 で切。破れたら終了コード 98。ログを出さなくても 1 行ずつ出る
 [ "${RIC:-1}" = 1 ] && export ENOMOTO_MIP_ROWIDX_CHECK=1
 L=/home/user/enomoto_solver/analysis/domcutfix_20261223/logs_fuzz/${TAG:-}t$ENOMOTO_MIP_THREADS; mkdir -p $L
