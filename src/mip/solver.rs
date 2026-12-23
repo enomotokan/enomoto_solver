@@ -10598,8 +10598,10 @@ pub(super) fn det1t_left() -> Option<f64> {
 ///   (探索の広さの割合。HiGHS の percentageInactiveIntegers と同じ物差し、根のカットのループの中の判定と同じ形) にする。今の非零の割合は、
 ///   残る列が密だと小さく出る (mushroom-best: 列の 97% が固まるのに 0.045)。
 /// 時計は [`rr2_now`] と同じ: 1 スレッドの決定的な時計 ([`rr2_det`]) なら手間の秒、ほか (4T) なら今までと同じ外側の経過秒。新しく壁時計は持ち込まない
+/// - `W` (案 1 の絞り): `w` の下限を、最初の根 (再スタートの前、`restarts` が 0) の判定だけに掛ける。2 回目以降の根は今の見積もりのまま
+///   (`w` は h80x6320d・neos-1456979 で 2 回目以降の再スタートを重ねて遅くした)。`S` は `s` と同じ (`WS` と書けるように)
 pub(crate) fn rr2fix(c: char) -> bool {
-    env_str!("ENOMOTO_MIP_RR2FIX").is_some_and(|v| v != "0" && v != "off" && v.contains(c))
+    env_str!("ENOMOTO_MIP_RR2FIX").is_some_and(|v| v != "0" && v != "off" && (v.contains(c) || (c == 's' && v.contains('S'))))
 }
 
 fn rr2_now() -> Option<f64> {
@@ -27806,7 +27808,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         xp("r_d");
         // 診断 `ENOMOTO_MIP_DIAG_CLIQACT` ([`super::cliqact`]、解き方は変えない): 標本のノードで、行と被約費用をクリークで分けて数える
         // (木は 1T でも写し (`snap`) の側で回るので、写しも数える。数えはスレッドごと)
-        if super::cliqact::on() && !self.params.submip && super::cliqact::sample_node() {
+        let ca_apply = super::cliqact::apply_on() && !self.params.submip;
+        if ca_apply {
+            super::cliqact::collect_begin();
+        }
+        if (super::cliqact::on() && !self.params.submip && super::cliqact::sample_node()) || ca_apply {
             let nb = |j: usize| match b.col[j] {
                 VarStatus::Lower => Some((true, d[j])),
                 VarStatus::Upper => Some((false, d[j])),
@@ -27814,10 +27820,25 @@ impl<'a, L: MipLp> Solver<'a, L> {
             };
             super::cliqact::count_rows(self.p, &self.dom.global_lo, &self.dom.global_up, &self.dom.lo, &self.dom.up, 1);
             super::cliqact::count_rc(self.p, &self.dom.global_lo, &self.dom.global_up, &self.dom.lo, &self.dom.up, &nb, gap, 1);
-            super::cliqact::report(&format!("t {:.2} node {}", self.start.elapsed().as_secs_f64(), self.nodes));
+            if !ca_apply || self.nodes % 500 == 0 {
+                super::cliqact::report(&format!("t {:.2} node {}", self.start.elapsed().as_secs_f64(), self.nodes));
+            }
+        }
+        // 試作 `ENOMOTO_MIP_CLIQACT_APPLY` ([`super::cliqact::apply_on`]): 見つけた固定・締めをノードの定義域に入れる (理由は被約費用の固定と同じ葉)
+        let mut ca_changed = false;
+        if ca_apply {
+            for (j, upper, v) in super::cliqact::collect_take() {
+                self.dom.set_external_tag(1);
+                let c = if upper { self.dom.tighten_upper(self.p, j, v) } else { self.dom.tighten_lower(self.p, j, v) };
+                self.dom.set_external(false);
+                ca_changed |= c;
+                if self.dom.infeasible {
+                    break;
+                }
+            }
         }
         let cont_frac = tunable!("ENOMOTO_T_MIP_REDCOST_CONT_FRAC", 0.1, f64);
-        let mut changed = false;
+        let mut changed = ca_changed;
         // 診断用 `ENOMOTO_MIP_TC` の `d` (固定は変えない)
         if tc_on('d') {
             let mut st = [1.0, gap, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
@@ -40852,7 +40873,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             (t * (ub - lb) / (lb - lp0), "root rate")
         };
         // 試作 `ENOMOTO_MIP_RR2FIX` の `w` ([`rr2fix`]): 下限をこれまでにかかった手間にする
-        let (w, why) = match rr2_now().filter(|_| rr2fix('w')) {
+        // `W` は最初の根の判定だけ
+        let (w, why) = match rr2_now().filter(|_| rr2fix('w') || (rr2fix('W') && self.params.restarts == 0)) {
             Some(el) if el > w => (el, "RR2FIX w: elapsed so far"),
             _ => (w, why),
         };
