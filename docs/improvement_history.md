@@ -14722,3 +14722,22 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - fuzz 一式 1T・4T (先端の版 7210cbb709、`analysis/dynparam_20261223/prrfuzz_default_summary.txt`): 15 本ずつすべて bad 0・食い違い 0・rc 0。THREADS-SEEN は渡したスレッド数と一致。refbad は既知の 1 件ずつ (つまみなしの既定でも同じ数)。
   - cargo test (push_checked)。
 - 戻すとき: `ENOMOTO_MIP_PRR_SMALLER=0` (か `off`)。
+
+## 2026-12-23: 反復の上限で止まった強分枝の子の値を、止めた時点の双対からの安全な下界にする (`ENOMOTO_MIP_SBCAPLB` を既定で入、`=0`・`off` で前の形。利用者の了承・HEAD5 の依頼)
+
+- 誤り: 強分枝の子の LP が反復の上限 (`SB_ITERMULT` 4・10〜500) で止まると、途中の値として `objective()` (c·x) を読んでいた。x は最後まで解けたときしか
+  書かれないので、値は親のノードの値のまま (伸び 0)。コメントの「途中の目的値 (双対単体法なので下界)」は成り立っていなかった。
+  当たる 9 問・689 本の全部で伸び 0 (診断 `ENOMOTO_MIP_SBERR`、analysis/dynparam_20261223/sbiter.md の 2 節)。並列の強分枝 (`PARSB`) も同じ。
+- 中身: `src/mip/solver.rs` の `sb_solve_caplb` と逐次の強分枝で、止まったときだけ `ROOTLP_SAFEBD` と同じ形の下界
+  (止めた時点の双対 y からのラグランジュの下界、`std_lower_bound_safe` の安全側の丸め) を子の値にする。下界が打ち切り値に届いた子は刈れる扱い。
+  置き場は `src/simplex/mip_lp.rs` の `safebd_push`・`safebd_pop` (根の LP の記録を壊さない)。擬似費用には入れない (前と同じ)。
+- 根拠 (sbiter.md の 3〜5 節): 止めた時点の下界は、中央値で本当の伸びの 8〜10 割まで来ている。上限に当たる P58 の 28 問 × 種 1・2・300 秒、
+  (秒+10) の相乗平均の比 (新 / 前): 1T 動いた組 0.970 [0.915, 1.013]・58 問に直して 0.987 [0.960, 1.006]、
+  4T 動いた組 0.975 [0.890, 1.057]・58 問に直して 0.991 [0.959, 1.019]。qiu 1T は 2 種とも 0.55、4T の neos-1456979 種 2 は時間切れ → 76 秒。
+  損は supportcase26 の 4T (5 種中 4 種で遅い、5.1 節)。
+- 確かめ (先端 8baf5b401 の上、`analysis/dynparam_20261223/sbcaplb_default/`):
+  - qiu 1T 種 1: 既定 5639 ノード、`=0` 15811 ノード (計測した版と同じ)。
+  - check_default: mik-250-20-75-4 のノード数が 8933 → 7039 (目的値は同じ。2 回解いて同じ) なので `ref_default.json` を書き直した。ほかの 5 問は一致。`=0` で前の基準と全部一致。
+  - fuzz 一式 1T・4T: 15 本ずつすべて bad 0・食い違い 0・rc 0。THREADS-SEEN は渡したスレッド数と一致。refbad は既知の 1 件ずつ。
+  - cargo test (push_checked)。
+- 戻すとき: `ENOMOTO_MIP_SBCAPLB=0` (か `off`)。
