@@ -1,13 +1,17 @@
 //! 診断 `ENOMOTO_MIP_PROOFSHADOW=1` (既定は切、analysis/dynparam_20261223/proofpool.md): 双対証明の溜めの大きさを変えたら、使われる証明が
 //! どれだけ増減したかを、走らせ直さずに数える。溜めと同じ入れ方・捨て方 (分類ごとの FIFO + clock 法の年齢、非零の上限) の影の溜めを、
-//! 上限の 1/4・1/2・1・2・4 倍の 5 つ持ち、ノードごとの証明の評価 (`apply_dual_proofs`) の始めの境界で、それぞれが刈るか・締めるかを
+//! 上限の 1/4・1/2・1・2・4 倍の 5 つと、下の貸し借りの規則の 3 つ持ち、ノードごとの証明の評価 (`apply_dual_proofs`) の始めの境界で、それぞれが刈るか・締めるかを
 //! 自分の写しだけで求める。道筋・手間の時計は変えない (境界も溜めも読むだけ)。外側の求解だけ。[`Shadow`] を捨てるときに `PROOFSHADOW {...}` を 1 行出す。
 
 use std::collections::VecDeque;
 
 /// 影の溜めの数と、上限に掛ける倍率 (分子は 4 分の 1 単位)
-const NS: usize = 5;
-const Q: [usize; NS] = [1, 2, 4, 8, 16];
+const NS: usize = 8;
+const Q: [usize; NS] = [1, 2, 4, 8, 16, 4, 16, 4];
+/// 今の決まり (上限だけ) の溜めの数。[`NR`] 以降は、上限に加えて貸し借り (ski-rental) の規則で捨てる: 最後に使われてから持った手間
+/// (差分の更新でたどった項 + 呼び出しごとの 1 回の調べ) が、作った手間 (その証明を生んだ LP と解析の手間の時計) を超えたら捨てる。
+/// 5 = 上限 1 倍、6 = 上限 4 倍、7 = 上限 1 倍で「使われた」を刈りだけにしたもの
+const NR: usize = 5;
 /// 今の大きさの番号
 const DEF: usize = 2;
 /// 使われた間隔の区切り (足した本数 ÷ 上限): 1/16・1/8・1/4・1/2・1・2・4 以下、それより上
@@ -22,6 +26,8 @@ struct Row {
     keys: Vec<f64>,
     konst: f64,
     obj: bool,
+    /// 取り込んだもの
+    imp: bool,
     /// どの影の溜めにあるか・使われた印 (溜めごとの 1 ビット)
     mask: u8,
     refs: u8,
@@ -32,6 +38,9 @@ struct Row {
     last: u64,
     /// 今の大きさの溜めで使われた回数
     uses: u32,
+    /// 作った手間・規則の溜めごとの、最後に使われてから持った手間 (手間の時計の単位)
+    build: f64,
+    hold: [f64; NS - NR],
 }
 
 #[derive(Default)]
@@ -40,6 +49,13 @@ pub(crate) struct Shadow {
     dead: usize,
     fifo: [[VecDeque<usize>; 2]; NS],
     nnz: [usize; NS],
+    /// 溜めの分類ごとの本数 (`fifo` には規則で捨てたものが残る)
+    cnt: [[usize; 2]; NS],
+    /// 前の区切り (評価の終わり・足した所) の手間の時計
+    mark: f64,
+    /// 規則で捨てた本数・作った手間の和
+    evict_rule: [u64; NS],
+    build_sum: f64,
     idx: [Vec<Vec<(usize, f64)>>; 2],
     lo: Vec<f64>,
     up: Vec<f64>,
@@ -92,12 +108,12 @@ impl Shadow {
         self.adds += 1;
         for s in 0..NS {
             let (cp, nc) = ((cap * Q[s] / 4).max(1), nnz_cap / 4 * Q[s]);
-            while self.fifo[s][cat].len() >= cp {
+            while self.cnt[s][cat] >= cp {
                 self.evict(s, cat);
                 self.evict_cap[s] += 1;
             }
             while self.nnz[s] + coefs.len() > nc {
-                let c = if !self.fifo[s][1].is_empty() { 1 } else if !self.fifo[s][0].is_empty() { 0 } else { break };
+                let c = if self.cnt[s][1] > 0 { 1 } else if self.cnt[s][0] > 0 { 0 } else { break };
                 self.evict(s, c);
                 self.evict_nnz[s] += 1;
             }
@@ -112,36 +128,57 @@ impl Shadow {
         let (act, ninf) = if self.lo.is_empty() { (0.0, 0) } else { min_act(coefs, &self.lo, &self.up) };
         for s in 0..NS {
             self.fifo[s][cat].push_back(id);
+            self.cnt[s][cat] += 1;
             self.nnz[s] += coefs.len();
         }
-        self.rows.push(Row { c: coefs.to_vec(), keys: keys.to_vec(), konst, obj, mask: (1 << NS) - 1, refs: 0, act, ninf, last: self.adds, uses: 0 });
+        let now = crate::ticks::work_clock();
+        let build = now - self.mark;
+        self.mark = now;
+        self.build_sum += build;
+        self.rows.push(Row { build, hold: [0.0; NS - NR], c: coefs.to_vec(), keys: keys.to_vec(), konst, obj, imp: cat == 1, mask: u8::MAX, refs: 0, act, ninf, last: self.adds, uses: 0 });
     }
 
     fn evict(&mut self, s: usize, cat: usize) {
         let mut turns = self.fifo[s][cat].len();
         while let Some(id) = self.fifo[s][cat].pop_front() {
             let r = &mut self.rows[id];
+            if r.mask >> s & 1 == 0 {
+                turns = turns.saturating_sub(1);
+                continue; // 規則で捨て済み
+            }
             if turns > 0 && r.refs >> s & 1 == 1 {
                 r.refs &= !(1 << s);
                 self.fifo[s][cat].push_back(id);
                 turns -= 1;
                 continue;
             }
-            r.mask &= !(1 << s);
-            self.nnz[s] -= r.c.len();
-            if s == DEF && r.uses == 0 {
-                self.evict_unused += 1;
-            }
-            if r.mask == 0 {
-                r.c = Vec::new();
-                r.keys = Vec::new();
-                self.dead += 1;
-            }
+            self.kill(id, s, cat);
             return;
         }
     }
 
+    fn kill(&mut self, id: usize, s: usize, cat: usize) {
+        let r = &mut self.rows[id];
+        r.mask &= !(1 << s);
+        self.nnz[s] -= r.c.len();
+        self.cnt[s][cat] -= 1;
+        if s == DEF && r.uses == 0 {
+            self.evict_unused += 1;
+        }
+        if r.mask == 0 {
+            r.c = Vec::new();
+            r.keys = Vec::new();
+            self.dead += 1;
+        }
+    }
+
     fn compact(&mut self) {
+        for s in NR..NS {
+            for cat in 0..2 {
+                let rows = &self.rows;
+                self.fifo[s][cat].retain(|&i| rows[i].mask >> s & 1 == 1);
+            }
+        }
         let mut map = vec![usize::MAX; self.rows.len()];
         let mut k = 0;
         for (i, r) in self.rows.iter().enumerate() {
@@ -165,11 +202,12 @@ impl Shadow {
     /// 今の大きさの溜めが刈るかを返す
     pub(crate) fn eval(&mut self, lo: &[f64], up: &[f64], is_int: &[bool], obj_lim: f64, tol: impl Fn(f64) -> f64) -> bool {
         if self.n == 0 {
+            self.mark = crate::ticks::work_clock();
             return false; // まだ 1 本も足していない
         }
         self.calls += 1;
         for s in 0..NS {
-            self.live[s] += (self.fifo[s][0].len() + self.fifo[s][1].len()) as u64;
+            self.live[s] += (self.cnt[s][0] + self.cnt[s][1]) as u64;
             self.live_nnz[s] += self.nnz[s] as u64;
         }
         if self.lo.len() != lo.len() || self.calls % 1024 == 0 {
@@ -194,6 +232,7 @@ impl Shadow {
                         for s in 0..NS {
                             self.work[s] += (r.mask >> s & 1) as u64;
                         }
+                        r.hold.iter_mut().for_each(|h| *h += 1.0);
                         let (old, new) = (a * old_v, a * new_v);
                         if old.is_finite() { r.act -= old } else { r.ninf -= 1 }
                         if new.is_finite() { r.act += new } else { r.ninf += 1 }
@@ -201,6 +240,7 @@ impl Shadow {
                 }
             }
         }
+        let w = crate::ticks::prop_weight();
         let rhs = |r: &Row| if r.obj { obj_lim - r.konst } else { r.konst };
         // 始めの境界で刈るか、締められる列のある証明だけを残す (同じ輪の中の締めは幅を狭めるだけなので、ほかの証明が新しく締めることはない)
         let mut act0: Vec<usize> = Vec::new();
@@ -263,10 +303,13 @@ impl Shadow {
                     if used {
                         let r = &mut self.rows[i];
                         r.refs |= 1 << s;
+                        if s >= NR && (s != NS - 1 || prune) {
+                            r.hold[s - NR] = 0.0;
+                        }
                         if s == DEF {
                             r.uses += 1;
                         }
-                        if s == NS - 1 {
+                        if s == NR - 1 {
                             let x = (self.adds - r.last) as f64 / self.cap.max(1) as f64;
                             let b = (0..NB - 1).find(|&b| x <= 0.0625 * (1u32 << b) as f64).unwrap_or(NB - 1);
                             self.age[!prune as usize][b] += 1;
@@ -313,6 +356,22 @@ impl Shadow {
                 self.dd[i] = (0.0, 0, false);
             }
         }
+        // 貸し借りの規則: 持った手間が作った手間を超えたものを捨てる
+        for i in 0..self.rows.len() {
+            for s in NR..NS {
+                let r = &mut self.rows[i];
+                if r.mask >> s & 1 == 0 {
+                    continue;
+                }
+                r.hold[s - NR] += 1.0;
+                if r.hold[s - NR] * w > r.build {
+                    let cat = r.imp as usize;
+                    self.kill(i, s, cat);
+                    self.evict_rule[s] += 1;
+                }
+            }
+        }
+        self.mark = crate::ticks::work_clock();
         let d = res[DEF];
         for s in 0..NS {
             self.pruned[s] += res[s].0 as u64;
@@ -339,8 +398,8 @@ impl Drop for Shadow {
             return;
         }
         eprintln!(
-            "PROOFSHADOW {{\"n\":{},\"cap\":{},\"adds\":{},\"calls\":{},\"evict_cap\":{:?},\"evict_nnz\":{:?},\"evict_unused\":{},\"pruned\":{:?},\"gain\":{:?},\"loss\":{:?},\"tight\":{:?},\"tmore\":{:?},\"tless\":{:?},\"work\":{:?},\"live\":{:?},\"live_nnz\":{:?},\"age_prune\":{:?},\"age_tight\":{:?},\"agree\":{:?}}}",
-            self.n, self.cap, self.adds, self.calls, self.evict_cap, self.evict_nnz, self.evict_unused, self.pruned, self.gain, self.loss, self.tight, self.tmore, self.tless, self.work, self.live, self.live_nnz, self.age[0], self.age[1], self.agree
+            "PROOFSHADOW {{\"n\":{},\"cap\":{},\"adds\":{},\"calls\":{},\"evict_cap\":{:?},\"evict_nnz\":{:?},\"evict_unused\":{},\"pruned\":{:?},\"gain\":{:?},\"loss\":{:?},\"tight\":{:?},\"tmore\":{:?},\"tless\":{:?},\"work\":{:?},\"live\":{:?},\"live_nnz\":{:?},\"age_prune\":{:?},\"age_tight\":{:?},\"agree\":{:?},\"evict_rule\":{:?},\"build_sum\":{:.0}}}",
+            self.n, self.cap, self.adds, self.calls, self.evict_cap, self.evict_nnz, self.evict_unused, self.pruned, self.gain, self.loss, self.tight, self.tmore, self.tless, self.work, self.live, self.live_nnz, self.age[0], self.age[1], self.agree, self.evict_rule, self.build_sum
         );
     }
 }
