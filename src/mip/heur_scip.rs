@@ -719,12 +719,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let nnz: u64 = p.rows.iter().map(|r| r.len() as u64).sum();
         let seed = self.rng ^ 0xD1B5_4A32_D192_ED03;
         self.rand();
+        let t_dc = std::time::Instant::now();
         super::heuristics::LS_MAX_WORK.with(|c| c.set(self.ls_max_work()));
         let (feas, inf) = match self.orig.clone() {
             Some(o) => super::heuristics::local_search(&o, &o.col_lo, &o.col_up, cap, (200 * nnz).clamp(200_000, 100_000_000), seed),
             None => super::heuristics::local_search(p, &self.dom.lo, &self.dom.up, cap, (200 * nnz).clamp(200_000, 100_000_000), seed),
         };
         super::heuristics::LS_MAX_WORK.with(|c| c.set(u64::MAX));
+        if crate::mip::dyncount_pre::on() {
+            let (st, _, bt) = super::heuristics::LS_LAST.with(|c| c.get());
+            crate::mip::dyncount_pre::rec(crate::mip::dyncount_pre::K::LS_TIME, bt, bt || t_dc.elapsed().as_secs_f64() >= 0.5 * cap, bt, bt);
+            crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::LS_STEPS, st as f64, (200 * nnz).clamp(200_000, 100_000_000) as f64);
+        }
         if self.params.verbose && self.nodes <= 1 {
             let (st, w, bt) = super::heuristics::LS_LAST.with(|c| c.get());
             eprintln!("MIP:   local search: {st} steps, work {w} ({:.1} x nnz {nnz}), stopped by time {bt}, cap {cap:.2}s", w as f64 / nnz.max(1) as f64);
@@ -1059,6 +1065,7 @@ pub(super) fn vb01_fix_dom(p: &MipProblem, dom: &mut Domain, order: &[u32], tigh
             break;
         }
     }
+    crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::WC_VB01, (dom.debug_work() - work0) as f64, work_cap as f64);
     let nfree = ints.iter().filter(|&&j| dom.lo[j] < dom.up[j]).count();
     let fr = 1.0 - nfree as f64 / ints.len().max(1) as f64;
     // 全列の固定率は定義域で固定された列で数える (SCIP はサブ問題の前処理の後で数える)。連続列の多い問題 (neos-5188808-nattai) で、

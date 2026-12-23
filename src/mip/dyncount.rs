@@ -206,7 +206,6 @@ pub(crate) fn line() -> Option<String> {
     super::dyncount_cuts::T.take(&mut body);
     super::dyncount_lp::T.take(&mut body);
     super::dyncount_branch::T.take(&mut body);
-    super::dyncount_pre::T.take(&mut body);
     Some(format!("DYNCOUNT {{{}}}", body.join(",")))
 }
 
