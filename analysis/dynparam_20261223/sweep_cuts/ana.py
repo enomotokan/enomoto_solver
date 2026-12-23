@@ -8,6 +8,10 @@ DET = sys.argv[sys.argv.index("--detail") + 1] if "--detail" in sys.argv else No
 R = defaultdict(dict)      # (値, 根/木) -> 問題 -> dict
 def put(k, w, p, n, h, d, sh=None): R[(k, w)][p] = {"n": n, "h": h, "d": d, "s": sh}
 
+def add(k, p, h, d):
+    """1 問で何度も判定する値 (再スタート・サブ MIP ごと) を足し上げる"""
+    x = R[(k, "root")].setdefault(p, {"n": 0, "h": 0, "d": 0, "s": None}); x["n"] += 1; x["h"] += h; x["d"] += d
+
 def sim(L, frm, w, frac=0.01):
     """打ち切りの模型: 反復 frm から w おきに見て、伸びが出発からの伸びの frac 倍未満なら止まる。止まる反復か None (実際に解いた反復まで止まらない)"""
     pts, w, last, k = L["pts"], max(int(w), 1), None, 0
@@ -37,7 +41,7 @@ def lp(p, Ls):
                 if key.startswith("BG") and not L["bg"]: continue
                 c[key][s] += int(l2) != lim and ch(l2, W(l2))
             c["ROBUST_WIN"][s] += ch(lim, W(lim, 0.25 * m)); c["ROBUST_FRAC"][s] += ch(lim, W(lim), 0.01 * m)
-    for k, (h, d) in c.items(): put(k, "root", p, n, h, d)
+    for k, (h, d) in c.items(): put(k, "root", p, sum(L["bg"] for L in Ls) if k.startswith("BG") else n, h, d)
     f = [L for L in Ls if L["st1"] in FAIL]
     if f: put("CUTLPCAP_AMIN", "root", p, len(f), sum(L["st"] in FAIL and L["kept"] // 2 >= 2 for L in f), sum(L["ncut"] >= 10 and L["kept"] < 10 for L in f))
     lp.chk[0] += ok; lp.chk[1] += n
@@ -78,7 +82,7 @@ for r in F:
         elif m := re.search(r"fixed-charge check: vb rows (\d+) of (\d+), continuous with vb (\d+) of (\d+)", l):
             a, b, c, d = map(int, m.groups()); fr, fc = a / max(b, 1), c / max(d, 1)
             for k, f in (("FC_ROW_FRAC", lambda t: fr >= .7 * t and fc >= .9), ("FC_COL_FRAC", lambda t: fr >= .7 and fc >= min(.9 * t, 1)), ("FC_NODE_ROW_FRAC", lambda t: fr >= .5 * t and fc >= .9)):
-                put(k, "root", p, 1, int(d > 0 and f(.5) != f(1)), int(d > 0 and (f(min(2, 1 / .7)) if "NODE" not in k else f(2)) != f(1)))
+                add(k, p, int(d > 0 and f(.5) != f(1)), int(d > 0 and (f(min(2, 1 / .7)) if "NODE" not in k else f(2)) != f(1)))
         elif m := re.search(r"NODECNT root gate.*root chosen (\d+) \(path (\d+)\)", l):
             v = int(m[2]); put("NODECNT_ROOT_PATH", "root", p, 1, int((v >= 2) != (v >= 5)), int((v >= 10) != (v >= 5)))
     lp(p, Ls)

@@ -950,6 +950,7 @@ struct DccSave {
     sstat: SepStats,
     rng: u64,
     iters: u64,
+    lu: [Option<u64>; 2],
     full: Option<(SepMats, crate::ticks::Snap, [u64; 10])>,
 }
 
@@ -1347,6 +1348,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             sstat: self.sstat.clone(),
             rng: self.rng,
             iters: self.lp.total_iterations(),
+            lu: self.lp.lu_ticks(),
             full: full.then(|| (self.smat.clone(), crate::ticks::snap(), super::cmirdelta::counters().map(|c| c.load(std::sync::atomic::Ordering::Relaxed)))),
         })
     }
@@ -1356,6 +1358,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.sstat = s.sstat.clone();
         self.rng = s.rng;
         self.lp.set_total_iterations(s.iters);
+        self.lp.restore_lu_ticks(s.lu);
         if let Some((smat, tk, cd)) = &s.full {
             self.smat = smat.clone();
             crate::ticks::restore(tk);
@@ -4386,6 +4389,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let fe = faceeff_on() && !self.params.submip && !self.sep.face_off_loop;
             let (fe_tk0, fe_face0) = (crate::ticks::total(), self.sstat.face_ticks);
             // 数え `ENOMOTO_MIP_DYNCOUNT` のカットの値の部 ([`super::dyncount_cuts`]): 分離の前の状態を写しておく
+            super::dyncount_cuts::tk("begin");
             let dcc_st = if job.is_none() && pipe_spec.is_none() { self.dcc_begin(false, round) } else { None };
             let (mut cands, mut fcands) = match pipe_spec.take() {
                 Some((c1, c2)) => {
@@ -4409,9 +4413,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 None => self.separate_face_split(&x, false),
             };
+            super::dyncount_cuts::tk("sep");
             let fe_face_tk = self.sstat.face_ticks - fe_face0;
             let fe_cur_tk = (crate::ticks::total() - fe_tk0 - fe_face_tk).max(0.0);
             let mut dcc_res = dcc_st.map(|s| self.dcc_sep(s, &x, round, &[&cands, &fcands]));
+            super::dyncount_cuts::tk("sep_end");
             // 面の頂点の候補の鍵 (右辺と係数のビット列から。選ばれたカットのうち面の頂点からのものを数える)
             let fe_key = |c: &Candidate| -> u64 {
                 use std::hash::{Hash, Hasher};
@@ -4999,6 +5005,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if !dcc_mp.is_empty() {
                 self.dcc_mp_pick(dcc_mp, dcc_mp_base, &mp_extra_pool, &chosen, &x);
             }
+            super::dyncount_cuts::tk("picked");
             if mp_quota && !mp_extra_pool.is_empty() {
                 // 別枠: 選んだカットと同じもの・平行度が `ENOMOTO_T_MIP_MPSEP_MAXPAR` (既定 0.3) を超えるものを除き、全部の点での効き目の順に
                 let q = tunable!("ENOMOTO_T_MIP_MPSEP_EXTRA", 5usize, usize);
@@ -5429,6 +5436,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if super::dyncount::on() && !self.params.submip {
                     crate::simplex::slope_intercept_dual::prog_ser_begin(lim as usize / 2, w / 2);
                 }
+            super::dyncount_cuts::tk("lp0");
                 ((tunable!("ENOMOTO_T_MIP_CUT_LP_CAP_ROBUST_HARD", 10.0, f64) * lim as f64) as u64).max(lim)
             } else {
                 lim
@@ -5650,6 +5658,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     eprintln!("MIP: cut round {round}: LP hit the time cap; continued for up to {:.2}s more: {st:?}", retry * cap);
                 }
             }
+            super::dyncount_cuts::tk("lp1");
             let dcc_lp = crate::simplex::slope_intercept_dual::prog_ser_take().map(|s| (s, st, self.lp.total_iterations() - it0, rows.len()));
             // 試作 `ENOMOTO_MIP_CUTLPCAP` の `a`: 上限に当たったら、効き目の大きい半分を残して加える前の状態から解き直す
             if let Some(ss) = cl_saved.as_ref().filter(|_| matches!(st, LpStatus::IterationLimit | LpStatus::TimeLimit)) {

@@ -251,3 +251,11 @@ pub(crate) fn line() -> Option<String> {
 
 /// `DYNCOUNT {...}` の 1 行に並べる表 (領域の受け口)。この領域は影の結果を別の行 (`DYNCUTS`、[`line`]) に出すので空
 pub(crate) static T: super::dyncount::Table<0> = super::dyncount::Table::new([]);
+
+/// 確かめ用 `ENOMOTO_MIP_DYNCUTS_TK=1`: 場所の名前と手間の種類ごとの生の数を `DYNTK` の行で出す (数えなし・ありの両方で出し、影の手間の漏れを探す)
+pub(crate) fn tk(at: &str) {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *V.get_or_init(|| env_str!("ENOMOTO_MIP_DYNCUTS_TK").is_some_and(|v| v != "0")) {
+        eprintln!("DYNTK {at} {:?} {:?} {:?} {}", crate::ticks::raw_parts(), crate::ticks::lcg_raw(), crate::ticks::lcg_raw_all(), crate::ticks::total());
+    }
+}
