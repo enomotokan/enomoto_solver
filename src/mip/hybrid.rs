@@ -256,6 +256,14 @@ pub(super) fn lcgbank_reset() -> bool {
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGBANK_RESET").is_some_and(|v| !(v.is_empty() || v == "0" || v == "off")))
 }
 
+/// [`lcgbank_reset`] の `2` (`ENOMOTO_MIP_LCGBANK_RESET=2`、HEAD5 の案 2026-12-23): 戻すのは、初めの 1 回と、前に戻してから LCG の区切りが
+/// 成果を出していたとき (LCGBANK の `e` が LCG の成果として数える `e_pl` が、前に戻したときより増えた) だけ。成果がなければ戻さず、今の待ちを続ける。
+/// `1` (改善のたびに戻す) は、暫定解がよく良くなる問題 (qiu・rout) で LCG に区切りが回り続けて遅くなった (analysis/net12_t1t4_20261223.md の 4.2 節)
+pub(super) fn lcgbank_reset_gain() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGBANK_RESET").is_some_and(|v| v == "2"))
+}
+
 /// `ENOMOTO_MIP_LCGBANK_FIX` (2026-12-05 から既定 `ac`、2026-12-20 に利用者の判断で `b` も既定化して既定 `abc` (根拠は
 /// analysis/wachplan_20261219/README.md の 6 節・6.5 節)、2026-12-22 に利用者の判断で `b` を外して既定 `ac` に戻した (根拠は
 /// analysis/lcgbankb_20261222/README.md: P58 1T で `abc` との差は 0.5% でばらつきの中、30n20b8 で 2 倍前後・supportcase33 で時間切れ 1 つが消える)。
@@ -443,6 +451,8 @@ pub(super) struct LcgBank {
     pub(super) r_reset_z: Option<f64>,
     /// [`lcgbank_reset`]: 待ちを戻した回数 (診断)
     pub(super) r_resets: u32,
+    /// [`lcgbank_reset`] の `2`: 前に待ちを戻したときの LCG の成果の累計 (`e_pl`)。戻していなければ `None`
+    pub(super) r_reset_pl: Option<f64>,
     pub(super) r_nl: u32,
     pub(super) r_nt: u32,
     /// 前の LCG の 1 回の後の実質の残り (開いた重み − 閉じたと分かる重み)
