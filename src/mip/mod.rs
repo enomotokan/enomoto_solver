@@ -1696,6 +1696,9 @@ fn solve_mip_inner(
     if let Some(l) = dyncount::line() {
         eprintln!("{l}");
     }
+    if let Some(l) = dyncount_cuts::line() {
+        eprintln!("{l}");
+    }
     // 診断 `ENOMOTO_MIP_DIAG_S3SHADOW` ([`s3shadow`]): 連続列の締めの幅の下限が捨てている締めの影の伝播の数え
     if let Some(l) = s3shadow::line() {
         eprintln!("{l}");

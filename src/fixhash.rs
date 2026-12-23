@@ -33,3 +33,34 @@ impl BuildHasher for DetState {
 
 pub type HashMap<K, V> = std::collections::HashMap<K, V, DetState>;
 pub type HashSet<T> = std::collections::HashSet<T, DetState>;
+
+/// `u64` の鍵 1 つだけを持つ集合 ([`U64Set`]) 用のハッシャ。SipHash の代わりに splitmix64 の仕上げ (掛け算とずらしの混ぜ) を 1 回かける。
+/// 種はないので、同じ挿入の並びなら同じ表になり、回す順も走りごとに変わらない (決定的)。挿入と問い合わせだけに使う所向け
+/// (LCG のプロービングの含意の組の重複の印 `impl_seen`: doon の前処理の 26% が SipHash の計算だった、analysis/dynparam_20261223/tickleak.md)
+#[derive(Clone, Copy, Default, Debug)]
+pub struct MixU64Hasher(u64);
+
+impl std::hash::Hasher for MixU64Hasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        let mut z = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+    #[inline]
+    fn write_u64(&mut self, x: u64) {
+        self.0 = x;
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        // `u64` 以外の鍵は想定しない (念のため 8 バイトずつ混ぜる)
+        for c in bytes.chunks(8) {
+            let mut b = [0u8; 8];
+            b[..c.len()].copy_from_slice(c);
+            self.0 = self.0.rotate_left(29) ^ u64::from_le_bytes(b);
+        }
+    }
+}
+
+/// [`MixU64Hasher`] を使う `u64` の集合 (挿入と問い合わせ用。種を持たず決定的)
+pub type U64Set = std::collections::HashSet<u64, std::hash::BuildHasherDefault<MixU64Hasher>>;
