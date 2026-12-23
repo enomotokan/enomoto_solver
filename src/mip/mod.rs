@@ -1702,6 +1702,7 @@ fn solve_mip_inner(
         eprintln!("{l}");
     }
     if params.verbose {
+        crate::simplex::slope_intercept_dual::rangechk_summary();
         eprintln!("MIP: solve_mip ends {:.2}s after its entry", t_entry.elapsed().as_secs_f64());
     }
     SolveResult { status, objective: objective_value, x: if unbounded { None } else { r.x }, node_limit_hit: r.status == MipStatus::NodeLimit, mip: Some(summary) }
