@@ -5,7 +5,7 @@
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 /// 数える物の名前 (出力の鍵。並びは [`C`] の添字)
-const NAMES: [&str; 17] = [
+const NAMES: [&str; 28] = [
     // 木の中の分離 (`ENOMOTO_T_MIP_TREE_SEP_RATE`): 効いた割合が閾値以上で分離 / 閾値未満で試しの分離 / 閾値未満で分離しない / 時間の予算で止めた
     "tsep_pass", "tsep_probe", "tsep_skip", "tsep_budget_stop",
     // 強分枝の止まり方 (1 ノードの強分枝の候補の繰り返しを止めた理由): 信頼できる候補に来た / `SB_MAXCAND` / `SB_LOOKAHEAD` / 予算 (`SB_QUOT`) / その他 (時間・強分枝なし)
@@ -18,9 +18,18 @@ const NAMES: [&str; 17] = [
     "nodelp", "nodelp_cap",
     // 根のカットのラウンド: ラウンドの数 / 候補 (強制のものを含む) が本数の上限 (`ROOT_MAX_CUTS` など) を超えたラウンドの数
     "rootcut_round", "rootcut_over_max",
+    // 候補 U (木の中の LP の速さ、analysis/dynparam_20261223/lpspeed.md)。ノードの LP (主の木・深さ 1 以上) の、そのスレッドのノードの LP の
+    // 平均の反復 (`avg_node_iters`) の帯 (`NODELP_HEAVY` 100 の半分・2 倍の境で分ける) / 重いの印 (`nbg_heavy`) が立った LP の数 /
+    // ノードの LP の回数が `NODELP_BG_MIN` 16 の半分〜2 倍 (8〜31) で平均が 100 以上の LP の数 (BG_MIN を変えると印の立つ時期が変わる所)
+    "nl_avg_lt50", "nl_avg_50_100", "nl_avg_100_200", "nl_avg_ge200", "nl_heavy_on", "nl_bgmin_win",
+    // 同じ基底の手元の LU を次の LP に渡すか (`MIP_LU_MAX_UPD` 64、全ての `TwoStageLp` の LP で数える。主の木だけでない):
+    // 渡した / 更新が上限以上で渡さなかった / 渡したうち更新が 32〜63 (半分なら渡さない) / 渡さなかったうち更新が 64〜127 (2 倍なら渡す)
+    "lu_warm", "lu_upd_cap", "lu_upd_32_63", "lu_upd_64_127",
+    // 再分解の契機 (`ENOMOTO_LU_REFAC_BAL` の釣り合いで決めた回数。`SYNTH_CLOCK_FACTOR` は釣り合いが既定 `k` の間は使われない)
+    "refac_bal",
 ];
 
-static C: [AtomicU64; 17] = [const { AtomicU64::new(0) }; 17];
+static C: [AtomicU64; 28] = [const { AtomicU64::new(0) }; 28];
 
 pub(crate) const TSEP_PASS: usize = 0;
 pub(crate) const TSEP_PROBE: usize = 1;
@@ -39,6 +48,14 @@ pub(crate) const NODELP: usize = 13;
 pub(crate) const NODELP_CAP: usize = 14;
 pub(crate) const ROOTCUT_ROUND: usize = 15;
 pub(crate) const ROOTCUT_OVER_MAX: usize = 16;
+pub(crate) const NL_AVG_LT50: usize = 17;
+pub(crate) const NL_HEAVY_ON: usize = 21;
+pub(crate) const NL_BGMIN_WIN: usize = 22;
+pub(crate) const LU_WARM: usize = 23;
+pub(crate) const LU_UPD_CAP: usize = 24;
+pub(crate) const LU_UPD_32_63: usize = 25;
+pub(crate) const LU_UPD_64_127: usize = 26;
+pub(crate) const REFAC_BAL: usize = 27;
 
 /// 数えるか (`ENOMOTO_MIP_DYNCOUNT` が空・`0` 以外)
 pub(crate) fn on() -> bool {

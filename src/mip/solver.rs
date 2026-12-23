@@ -23399,6 +23399,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.nbg_heavy = true;
                 }
                 let mut nbg_h = self.nbg_heavy && node.depth > 0 && !self.params.submip;
+                // 診断 `ENOMOTO_MIP_DYNCOUNT` (候補 U): 平均の反復の帯・重いの印・BG_MIN の窓 (数えるだけ)
+                if node.depth > 0 && !self.params.submip && super::dyncount::on() {
+                    let a = self.avg_node_iters();
+                    super::dyncount::inc(super::dyncount::NL_AVG_LT50 + if a < 50 { 0 } else if a < 100 { 1 } else if a < 200 { 2 } else { 3 });
+                    if nbg_h {
+                        super::dyncount::inc(super::dyncount::NL_HEAVY_ON);
+                    }
+                    if (8..32).contains(&self.node_lps) && a >= 100 {
+                        super::dyncount::inc(super::dyncount::NL_BGMIN_WIN);
+                    }
+                }
                 // 試作 `ENOMOTO_MIP_NODELP_BFRT_GROUP=c`: 腕を手間の移動平均で選ぶ
                 if nodelp_bfrt_group_adapt() && node.depth > 0 && !self.params.submip {
                     // 試しの分は回数でなく手間で抑える: 劣る腕に使った手間の合計が、この種類の両腕の手間の合計の 1/EXPLORE 以下のときだけ試す
