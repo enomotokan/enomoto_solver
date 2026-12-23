@@ -563,7 +563,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             lo[j] = fixv;
             up[j] = fixv;
         }
-        if nint == 0 || (nfix as f64) < tunable!("ENOMOTO_T_MIP_LPFACE_RATE", 0.3, f64) * nint as f64 {
+        // 試作 `ENOMOTO_MIP_SUBGATE` ([`Self::subgate`]): これまでのサブ MIP の結果で門の判断を上書きする
+        let below = (nfix as f64) < tunable!("ENOMOTO_T_MIP_LPFACE_RATE", 0.3, f64) * nint as f64;
+        if nint == 0 || (if super::submipgate::any() { self.subgate(&lo, &up, below, "LP face").map_or(below, |v| !v) } else { below }) {
             if self.params.verbose && self.nodes <= 1 {
                 eprintln!("MIP:   LP face: only {nfix} of {nint} integer columns fixed");
             }

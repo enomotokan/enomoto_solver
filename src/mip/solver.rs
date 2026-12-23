@@ -10714,6 +10714,13 @@ fn pcl_groups(p: &MipProblem) -> (Vec<u32>, Vec<Vec<u32>>) {
     (gid, mem)
 }
 
+/// 診断 `ENOMOTO_MIP_SBERR` (既定は切、analysis/dynparam_20261223/sbiter.md): 強分枝の子の LP (逐次) が反復の上限 (`SB_ITERMULT`・10〜500)
+/// で止まったら、LP の写しを反復の上限なしで解き直し、途中の値と最後まで解いた値・足りなかった反復を 1 行 (`SBERR ...`) 出す。
+/// 写しの解き直しは手間の時計を進めるので、道筋は既定と変わる (誤差の分布を見るための診断)。主の木だけ (サブ MIP の中は数えない)
+fn sberr_on() -> bool {
+    env_str!("ENOMOTO_MIP_SBERR").is_some_and(|v| !v.is_empty() && v != "0")
+}
+
 /// 診断 `ENOMOTO_MIP_PCLOG` ([`Solver::pclog_emit`])
 fn pclog_on() -> bool {
     env_str!("ENOMOTO_MIP_PCLOG").is_some_and(|v| v != "0")
@@ -32317,6 +32324,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         // 反復上限: 途中の目的値 (双対単体法なので下界) を弱い観測として使う
                         gains[side] = (self.lp.objective() + self.p.offset - node_obj).max(0.0);
                         sb_capped = true;
+                        if sberr_on() && !self.params.submip {
+                            let mut c = self.lp.clone();
+                            let i0 = c.total_iterations();
+                            let st2 = c.solve(&self.limits(u64::MAX));
+                            eprintln!(
+                                "SBERR node {} depth {depth} col {j} up {} limit {sb_iter_limit} avg_it {} node {:.12e} est {:.12e} true {:.12e} st {:?} extra {} cutoff {:.12e}",
+                                self.nodes, is_up as u8, self.avg_node_iters(), node_obj, node_obj + gains[side], c.objective() + self.p.offset, st2, c.total_iterations() - i0, self.prune_limit()
+                            );
+                        }
                         // 試作 `ENOMOTO_MIP_RELPS` の `c`: SCIP と同じく、途中の値でも観測に数える
                         if relps_has('c') && !self.params.submip {
                             let delta = self.hnfbr_delta(j, v, is_up);
