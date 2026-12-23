@@ -369,9 +369,20 @@ pub fn escalate_pivot_threshold() -> bool {
 /// ([`PIVOT_SEARCH_LIMIT`]、環境変数 `ENOMOTO_PIVOT_SEARCH_LIMIT` で上書き可、
 /// `0` で無制限)。分解ごとに 1 回 (`MarkowitzState::new`) だけ読む。
 fn pivot_search_limit() -> usize {
+    // 計測用 (`lu_limit_bench`): `env_str!` は最初の値を覚えるので、1 つのプロセスで上限を替えるときはこちらで渡す
+    #[cfg(test)]
+    if let Some(v) = SEARCH_LIMIT_OVERRIDE.with(|c| c.get()) {
+        return v;
+    }
     env_str!("ENOMOTO_PIVOT_SEARCH_LIMIT")
         .and_then(|v| v.parse::<usize>().ok())
         .unwrap_or(PIVOT_SEARCH_LIMIT)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// [`pivot_search_limit`] の差し替え (`lu_limit_bench` だけが使う)
+    static SEARCH_LIMIT_OVERRIDE: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
 
 // ---- プロファイル用カウンタ (診断出力でのみ読まれる) ----
@@ -2259,6 +2270,7 @@ pub fn factorize_reusing(m: usize, rows_in: &[Vec<(usize, f64)>], prev: Option<&
             let mut ft = FtLu::new(lu);
             PROF_REBUILD_ACCEPTED_NNZ.fetch_add(ft.fill_baseline, Ordering::Relaxed);
             dcl::add(dcl::REU + 1, 1);
+            dcl::add(dcl::LUNNZ + 2, ft.fill_baseline as u64);
             dcl::add(dcl::REU + 2, (ft.fill_baseline as f64 > (1.0 + 0.5 * (reuse_fill_limit() - 1.0)) * prev.fill_baseline as f64 + m as f64) as u64);
             // 基準 fill は最後の *通常* 分解のものを引き継ぐ
             // (再利用の連鎖で上限が少しずつ上がらないように)。
@@ -2274,6 +2286,8 @@ pub fn factorize_reusing(m: usize, rows_in: &[Vec<(usize, f64)>], prev: Option<&
         dcl::add_us(dcl::REUUS + 1, lc_t0);
         dcl::add(dcl::REU + 4, (eligible && prev.reuse_skips_left > 0) as u64);
         dcl::add(dcl::REU + 5, 1);
+        dcl::add(dcl::LUNNZ, rows_in.iter().map(|r| r.len() as u64).sum());
+        dcl::add(dcl::LUNNZ + 1, ft.fill_baseline as u64);
         dcl::add(dcl::ROUTE, dense as u64);
         dcl::add(dcl::ROUTE + 1, (!dense && border_wanted(m, border.len())) as u64);
         let (mm, pr) = (DENSE_SWITCH_AUTO_MIN_M, DENSE_SWITCH_AUTO_LU_PER_ROW);
@@ -2700,6 +2714,10 @@ pub fn factorize(m: usize, rows_in: &[Vec<(usize, f64)>]) -> Option<LuFactors> {
 fn factorize_routed(m: usize, rows_in: &[Vec<(usize, f64)>], border: &[usize], dense: bool, dense_switch: f64) -> Option<LuFactors> {
     if env_str!("ENOMOTO_DEBUG_BLOCK_SIZES").is_some() {
         debug_print_block_sizes(m, rows_in);
+    }
+    // 解析専用: 縁付き・稠密の経路に行く分も含めて入力を書き出す (`ENOMOTO_DUMP_LU_DIR` は通常の経路の分だけ)
+    if let Some(dir) = env_str!("ENOMOTO_DUMP_LU_DIR_ALL") {
+        dump_lu_input(std::path::Path::new(dir), m, rows_in);
     }
     // 境界付き分解は `is_dense_input` より *前に* 試す (境界列だけで全体密度の
     // 判定を超える入力でも、その範囲では境界付きが稠密 LU より速いため)。
@@ -8626,6 +8644,86 @@ mod lu_dump_bench {
             );
         }
         println!("LU_BENCH total={total:.3}s");
+    }
+
+    /// 軸の探しの上限 (`PIVOT_SEARCH_LIMIT`) の比べ (analysis/dynparam_20261223/pivlimit.md)。`ENOMOTO_LU_BENCH_FILE` の入力から等間隔に
+    /// `ENOMOTO_LU_BENCH_MAX` (既定 200) 件を取り、同じ行列を `ENOMOTO_LU_BENCH_LIMITS` (既定 `64,32,16,8`) の各上限で `ENOMOTO_LU_BENCH_REPS` (既定 5) 回
+    /// 分解する (行列ごとに上限を続けて回し、回ごとに順を入れ替える)。上限ごとに、分解・密な右辺の FTRAN・BTRAN の最小の秒の和、`L` + `U` の非零の和、
+    /// 先頭の上限と因子の非零か軸の順が違う行列の数を出す。
+    #[test]
+    #[ignore]
+    fn lu_limit_bench() {
+        let Ok(path) = std::env::var("ENOMOTO_LU_BENCH_FILE") else { return };
+        let num = |k: &str, d: usize| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+        let (max, reps) = (num("ENOMOTO_LU_BENCH_MAX", 200), num("ENOMOTO_LU_BENCH_REPS", 5));
+        let limits: Vec<usize> =
+            std::env::var("ENOMOTO_LU_BENCH_LIMITS").unwrap_or_else(|_| "64,32,16,8".into()).split(',').map(|v| v.trim().parse().expect("limit")).collect();
+        let entries = read_dump(&path);
+        let step = entries.len().div_ceil(max.max(1)).max(1);
+        let n = limits.len();
+        // 上限ごとの [分解, FTRAN, BTRAN] の秒の和・非零の和・先頭と違う行列の数・特異の数
+        let mut sum = vec![[0.0f64; 3]; n];
+        let (mut nnz, mut diff, mut fail) = (vec![0usize; n], vec![0usize; n], vec![0usize; n]);
+        let (mut used, mut nnz_in) = (0usize, 0usize);
+        for (m, rows) in entries.iter().step_by(step) {
+            let m = *m;
+            used += 1;
+            nnz_in += rows.iter().map(|r| r.len()).sum::<usize>();
+            let rhs: Vec<f64> = (0..m).map(|i| 1.0 + (i % 7) as f64).collect();
+            let (mut scratch, mut out) = (vec![0.0; m], vec![0.0; m]);
+            let mut best = vec![[f64::INFINITY; 3]; n];
+            let mut shape: Vec<Option<(Vec<usize>, Vec<usize>, usize)>> = vec![None; n];
+            for rep in 0..reps {
+                for t in 0..n {
+                    let li = (t + rep) % n;
+                    SEARCH_LIMIT_OVERRIDE.with(|c| c.set(Some(limits[li])));
+                    let t0 = std::time::Instant::now();
+                    let lu = factorize(m, rows);
+                    let dt = t0.elapsed().as_secs_f64();
+                    let Some(lu) = lu else { continue };
+                    let perm = (rep == 0).then(|| (lu.row_perm.clone(), lu.col_perm.clone()));
+                    let ft = FtLu::new(lu);
+                    let t1 = std::time::Instant::now();
+                    ft.solve_into(&rhs, &mut scratch, &mut out);
+                    let t2 = std::time::Instant::now();
+                    ft.solve_transpose_into(&rhs, &mut scratch, &mut out);
+                    let t3 = std::time::Instant::now();
+                    for (b, v) in best[li].iter_mut().zip([dt, (t2 - t1).as_secs_f64(), (t3 - t2).as_secs_f64()]) {
+                        *b = b.min(v);
+                    }
+                    if let Some((r, c)) = perm {
+                        shape[li] = Some((r, c, ft.fill_baseline));
+                    }
+                }
+            }
+            SEARCH_LIMIT_OVERRIDE.with(|c| c.set(None));
+            // どれかの上限で特異になった行列は秒と非零の和に入れない
+            for li in 0..n {
+                fail[li] += shape[li].is_none() as usize;
+                diff[li] += (shape[li] != shape[0]) as usize;
+            }
+            if shape.iter().all(|s| s.is_some()) {
+                for li in 0..n {
+                    for k in 0..3 {
+                        sum[li][k] += best[li][k];
+                    }
+                    nnz[li] += shape[li].as_ref().map_or(0, |s| s.2);
+                }
+            }
+        }
+        for li in 0..n {
+            println!(
+                "LU_LIMIT limit={} mats={used}/{} nnz_in={nnz_in} factor_ms={:.3} ftran_ms={:.3} btran_ms={:.3} nnz_lu={} differ={} singular={}",
+                limits[li],
+                entries.len(),
+                sum[li][0] * 1e3,
+                sum[li][1] * 1e3,
+                sum[li][2] * 1e3,
+                nnz[li],
+                diff[li],
+                fail[li]
+            );
+        }
     }
 }
 
