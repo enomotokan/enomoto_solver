@@ -147,15 +147,34 @@ use self::lu as sparse_lu;
 struct PriceDrop {
     /// 環境変数の値 (0 = 切)。
     mode: f64,
-    /// 行ごとの係数の絶対値の最大 (使うときに求める。負 = まだ)。
+    /// 行ごとの係数の絶対値の最大 (使うときに求める。負 = まだ)。1 回の求解の間だけの値で、`std` はその間変わらないので、カットの追加や
+    /// 行の移動・スケールの掛け直しをまたいで古い値が残ることはない (`ENOMOTO_DEBUG_PRICE_DROP_CHECK` で毎回求め直して照合する)。
     row_max: Vec<f64>,
+    /// 診断: 印がなければ飛ばしていた行を残した回 ([`PRICE_DROP_DIAG`] へ `Drop` で足す)。
+    kept: u64,
+}
+
+/// 診断 (道筋は変えない): [軸の照合に落ちて捨てた回 (双対の本体), 同じく仕上げ, 双対の本体の求解のうち 1 回以上捨てたもの, `PriceDrop` で残した行の延べ数,
+/// 行の最大係数の照合の回]。`ENOMOTO_MIP_LOG` の `PRICEDROP:` の行に出す。
+pub(crate) static PRICE_DROP_DIAG: [std::sync::atomic::AtomicU64; 5] = [const { std::sync::atomic::AtomicU64::new(0) }; 5];
+
+fn price_drop_note(k: usize, v: u64) {
+    PRICE_DROP_DIAG[k].fetch_add(v, std::sync::atomic::Ordering::Relaxed);
+}
+
+impl Drop for PriceDrop {
+    fn drop(&mut self) {
+        if self.kept > 0 {
+            price_drop_note(3, self.kept);
+        }
+    }
 }
 
 impl PriceDrop {
     /// `m` 行の問題の判定を用意する (切なら何も確保しない)。
     fn new(m: usize) -> Self {
         let mode = tunable!("ENOMOTO_T_PRICE_DROP", 0.0, f64);
-        PriceDrop { mode, row_max: if mode == 1.0 { vec![-1.0; m] } else { Vec::new() } }
+        PriceDrop { mode, row_max: if mode == 1.0 { vec![-1.0; m] } else { Vec::new() }, kept: 0 }
     }
 
     /// `|rho_i| <= TOL` の行 `i` を、それでも PRICE に入れるか。
@@ -164,13 +183,20 @@ impl PriceDrop {
         if self.mode == 0.0 || rv == 0.0 {
             return false;
         }
-        if self.mode != 1.0 {
-            return rv.abs() > self.mode;
-        }
-        if self.row_max[i] < 0.0 {
-            self.row_max[i] = std.rows.row(i).iter().map(|e| e.1.abs()).fold(0.0, f64::max);
-        }
-        rv.abs() * self.row_max[i] > TOL
+        let keep = if self.mode != 1.0 {
+            rv.abs() > self.mode
+        } else {
+            let row_max = || std.rows.row(i).iter().map(|e| e.1.abs()).fold(0.0, f64::max);
+            if self.row_max[i] < 0.0 {
+                self.row_max[i] = row_max();
+            } else if env_str!("ENOMOTO_DEBUG_PRICE_DROP_CHECK").is_some() {
+                assert!(self.row_max[i] == row_max(), "PriceDrop: 行 {i} の最大係数が古い ({} と {})", self.row_max[i], row_max());
+                price_drop_note(4, 1);
+            }
+            rv.abs() * self.row_max[i] > TOL
+        };
+        self.kept += keep as u64;
+        keep
     }
 }
 

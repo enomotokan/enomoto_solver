@@ -1133,6 +1133,8 @@ pub(crate) fn rangechk_summary() {
         "RANGECHK missed: checks {}, with a missed gain > 0 {}, sum over TOL*max(1,|obj|) > 1 {}, max ratio {:.3e}",
         w[0], w[1], w[2], f64::from_bits(w[3])
     );
+    let p: Vec<u64> = super::PRICE_DROP_DIAG.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
+    eprintln!("PRICEDROP: pivot check failures {} (polish {}), dual solves with a failure {}, small rho rows kept {}, row max checks {}", p[0], p[1], p[2], p[3], p[4]);
 }
 
 thread_local! {
@@ -5211,6 +5213,8 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
     // (フラグオフなら単に行末)。
     xprof("s_alloc");
     let mut price_drop = super::PriceDrop::new(m);
+    // 診断: この求解で軸の照合に落ちたことがあるか
+    let mut any_discard = false;
     let price_nonbasic_only = env_str!("ENOMOTO_PRICE_NONBASIC_ONLY").map_or(true, |v| v != "0");
     // PRICE 専用の `A` の行優先コピー ([`PriceMat`])。分枝限定法の LP が行列の識別子を渡していれば
     // ([`set_price_key`])、前回の求解の終わりの行列を受け取り、価格付けする列の集合が変わった列だけ入れ替える
@@ -7983,6 +7987,10 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 }
             }
             discards_since_pivot += 1;
+            super::price_drop_note(0, 1);
+            if !std::mem::replace(&mut any_discard, true) {
+                super::price_drop_note(2, 1);
+            }
             lc.add(dcl::DISC, 1);
             lc.add_if(dcl::DISC + 1, 2 * discards_since_pivot == discard_cycle_limit);
             lc.add_if(dcl::DISC + 2, discards_since_pivot == discard_cycle_limit);
@@ -10169,6 +10177,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
         // updateVerify: PRICE の値 `alpha_q` と FTRAN の値 `alpha_full[r]` を照合し、
         // 不一致なら再分解・再同期してこの反復をやり直す。
         if !update_verify_disabled && super::basis_kernel::pivot_values_disagree(&lu, alpha_q, alpha_full[r]) {
+            super::price_drop_note(1, 1);
             lu = polish_refactor!();
             lu.solve_into(&compute_rhs_plain(std, nb_status), &mut lu_scratch, &mut x_b);
             infeasible_rows.rebuild(m, |i| row_infeasible_plain(std, basis, &x_b, &noise_feasible, i, tol_floor));
@@ -10645,14 +10654,14 @@ mod tests {
     fn price_drop_keeps_small_rho_only_on_rows_with_large_coefficients() {
         let inf = f64::INFINITY;
         let std = std_form(&[vec![(0, 1.0), (1, 4e5)], vec![(0, 1.0), (1, 0.5)]], vec![1.0, 1.0], vec![1.0, 1.0], vec![0.0; 2], vec![inf; 2]);
-        let mut on = super::super::PriceDrop { mode: 1.0, row_max: vec![-1.0; 2] };
+        let mut on = super::super::PriceDrop { mode: 1.0, row_max: vec![-1.0; 2], kept: 0 };
         assert!(on.keep(&std, 0, 9e-10));
         assert!(!on.keep(&std, 0, 1e-15));
         assert!(!on.keep(&std, 1, 9e-10));
         assert!(!on.keep(&std, 0, 0.0));
-        let mut off = super::super::PriceDrop { mode: 0.0, row_max: Vec::new() };
+        let mut off = super::super::PriceDrop { mode: 0.0, row_max: Vec::new(), kept: 0 };
         assert!(!off.keep(&std, 0, 9e-10));
-        let mut abs = super::super::PriceDrop { mode: 1e-14, row_max: Vec::new() };
+        let mut abs = super::super::PriceDrop { mode: 1e-14, row_max: Vec::new(), kept: 0 };
         assert!(abs.keep(&std, 1, 9e-10) && !abs.keep(&std, 1, 1e-15));
     }
 
