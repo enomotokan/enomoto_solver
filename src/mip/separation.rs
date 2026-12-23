@@ -2522,15 +2522,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         ok
     }
 
-    /// 試作 `ENOMOTO_MIP_IBYLD` ([`super::ibyld`]): 根のカットのループの終わり (最後のラウンドの数え・`r` の外し・表示)
+    /// 試作 `ENOMOTO_MIP_IBYLD` ([`super::ibyld`]): 根のカットのループの終わり (最後のラウンドの数え・表示)
     fn ibyld_end(&mut self) {
         if !super::ibyld::on() || self.params.submip {
             return;
         }
         self.ibyld_observe();
-        if super::ibyld::has('r') {
-            self.ibyld_remove_slack();
-        }
         if self.params.verbose {
             eprintln!("{}", self.sep.ibyld.summary());
         }
@@ -4062,7 +4059,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 cutstop = "lp_integral";
                 break;
             }
-            // 試作 `ENOMOTO_MIP_IBYLD` ([`super::ibyld`]): 前のラウンドで足した行が今の LP で張り付いているかを数える (分離の前。`s` の判定もここで更新)
+            // 試作 `ENOMOTO_MIP_IBYLD` ([`super::ibyld`]): 前のラウンドで足した行が今の LP で張り付いているかを数える (分離の前)
             if super::ibyld::on() && !self.params.submip {
                 self.ibyld_observe();
             }
@@ -7146,14 +7143,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
         true
     }
 
-    /// 試作 `ENOMOTO_MIP_NODESEPCAP` の `u`: 木の大域の分離がカットを加えずに抜けるラウンドでも、年齢の片づけ ([`Self::remove_aged_cuts`]) を通す
-    /// (加えるラウンドは今のまま、加える前に通る)。外すのは年齢の上限を超えた行だけで、解き直さずに分枝へ進むのは 20 ノードごとの片づけと同じ
-    fn nsc_age_without_add(&mut self) {
-        if nodesepcap('u') && env_str!("ENOMOTO_MIP_NODE_CUTS_KEEP").is_none() {
-            self.sstat.nsc_removed += self.remove_aged_cuts() as u64;
-        }
-    }
-
     /// 試作 `ENOMOTO_MIP_NODESEPCAP` の `t`: 木の LP の行数の推移を控える (ノードの LP の後、年齢を進めるところで呼ぶ)。
     /// ノード数が前に控えたときの 2 倍以上になったときだけ控える。`lp_secs`・`lp_iters` はノードの LP の秒と反復の累計
     pub(super) fn nsc_observe(&mut self, lp_secs: f64, lp_iters: u64) {
@@ -7169,9 +7158,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// ノードの分離で LP の行を足してよい上限: 元の行 + max(2 × 元の行, `ENOMOTO_T_MIP_NODE_ROWS_MIN` (既定 500))
-    /// 試作 `ENOMOTO_MIP_NODESEPCAP` の `u`・`c` ([`nodesepcap`]) では上限を置かない (`usize::MAX`。LP の大きさは年齢で外すことに任せる)
+    /// `ENOMOTO_MIP_NODESEPCAP` の `c` (既定、[`nodesepcap`]) では上限を置かない (`usize::MAX`。LP の大きさは年齢で外すことに任せる)
     pub(super) fn node_max_rows(&self) -> usize {
-        if nodesepcap('u') || nodesepcap('c') {
+        if nodesepcap('c') {
             return usize::MAX;
         }
         self.p.m + (2 * self.p.m).max(tunable!("ENOMOTO_T_MIP_NODE_ROWS_MIN", 500usize, usize))
@@ -7185,11 +7174,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.lp.num_rows() >= max_rows {
             self.sstat.nsep_stage[1] += 1;
             self.sstat.nsc_capped = true;
-            // 試作 `ENOMOTO_MIP_NODESEPCAP` の `a`: 上限で抜けるときも年齢の片づけだけは通す (分離はしない。外すのは年齢の上限を超えた行だけで、
-            // 解き直さずに分枝へ進むのは 20 ノードごとの片づけと同じ)
-            if nodesepcap('a') && env_str!("ENOMOTO_MIP_NODE_CUTS_KEEP").is_none() {
-                self.sstat.nsc_removed += self.remove_aged_cuts() as u64;
-            }
             return false;
         }
         self.sstat.nsep_stage[2] += 1;
@@ -7226,7 +7210,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if sl_on {
                 self.sep.sl.end_call_without_add();
             }
-            self.nsc_age_without_add();
             return false;
         }
         let chosen = select_cuts(cands, max_node, p);
@@ -7253,7 +7236,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if sl_on {
                 self.sep.sl.end_call_without_add();
             }
-            self.nsc_age_without_add();
             return false;
         }
         self.sstat.nsep_stage[5] += 1;
@@ -7477,38 +7459,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
         st.lp_rows = mr;
         st.observe(obj, tight);
         self.sep.ibyld = st;
-    }
-
-    /// 試作 `ENOMOTO_MIP_IBYLD` の `r` ([`super::ibyld`]): 根のカットのループの終わりに、implbd から足した行のうち今の LP で
-    /// 張り付いていないもの (論理変数が基底で活動が右辺より小さい) を外す ([`Self::inactive_cut_mask`] と同じ判定、まとめたカットの行は外さない)
-    fn ibyld_remove_slack(&mut self) {
-        let m0 = self.p.m;
-        let mr = self.lp.num_rows();
-        if mr <= m0 || self.sep.ibyld.implbd_ids.is_empty() {
-            return;
-        }
-        let b = self.lp.basis_ref();
-        let act = self.lp.row_activities_ref();
-        let mut remove = vec![false; mr];
-        let mut n = 0usize;
-        for i in m0..mr {
-            let id = self.cut_ids[i - m0];
-            if b.row[i] == VarStatus::Basic && self.sep.ibyld.implbd_ids.contains(&id) && !self.merged_cuts.contains(&id) {
-                let (_, up) = self.lp.row_bounds(i);
-                if act[i] < up - 1e-6 * (1.0 + up.abs()) {
-                    remove[i] = true;
-                    n += 1;
-                }
-            }
-        }
-        drop(b);
-        drop(act);
-        if self.params.verbose {
-            eprintln!("MIP: IBYLD r: removed {n} slack implied bound cut rows of {} LP rows at the end of the root cut loop", mr);
-        }
-        if n > 0 {
-            self.delete_lp_rows(&remove);
-        }
     }
 
     pub(super) fn add_cut_rows(&mut self, rows: &[(Vec<(usize, f64)>, f64, f64)]) {
@@ -10580,11 +10530,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
             viol.append(&mut merged);
             viol.sort_by(|a, b| b.0.total_cmp(&a.0));
             let n0 = cands.len();
-            // 試作 `ENOMOTO_MIP_IBYLD` の `q` ([`super::ibyld`]): 根では、前のラウンドで張り付いた implbd の本数を枠にする (違反の大きい順)
-            let max_ib = match self.sep.ibyld.quota {
-                Some(q) if super::ibyld::has('q') && !light && !self.params.submip => max_ib.min(q),
-                _ => max_ib,
-            };
             for (_, raw) in viol.into_iter().take(max_ib) {
                 push(Some(raw), &mut cands, self);
             }
@@ -10620,7 +10565,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             // 2 非零で 1 本ずつ別の (y, x) の組を締めるので、根では選択 (質の閾値・平行度) を通さずに全部入れる (HiGHS も
             // implied bound カットはプールに直接入れる)。pg: 選択を通すと根 -9027、通さなければ -8680 (HiGHS -8680) で 60 秒で解けない -> 7.9 秒
-            // 試作 `ENOMOTO_MIP_IBYLD` の `s` ([`super::ibyld`]): implbd の張り付いた割合が他の族を下回る間は選びを通す
             // 試作 `ENOMOTO_MIP_IBYLD` の `h` ([`super::ibyld`]): 根では implbd の候補を HiGHS 流の選びで implbd の中だけで絞る (状態は implbd 用)
             if super::ibyld::has('h') && !light && !self.params.submip && cands.len() > n0 {
                 let ib: Vec<Candidate> = cands.split_off(n0);
@@ -10631,7 +10575,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 (self.sep.cutsel_best, self.sep.cutsel_factor) = saved;
                 cands.extend(kept);
             }
-            if env_str!("ENOMOTO_MIP_IMPLBD_SELECT").is_none() && !(super::ibyld::has('s') && !self.params.submip && self.sep.ibyld.unforced) {
+            if env_str!("ENOMOTO_MIP_IMPLBD_SELECT").is_none() {
                 for c in &mut cands[n0..] {
                     c.forced = true;
                 }
@@ -13745,14 +13689,13 @@ pub(super) fn localcut_on() -> bool {
 /// ([`Solver::localcut_gate`])、`b` は木の行き詰まりの割合を確率にする。`0`・`off` で使わない
 /// `ENOMOTO_MIP_NODESEPCAP` (2026-12-22 に利用者の判断で既定 `c`。`0`・`off` で前の形 (上限あり)。根拠は analysis/nodesepcap_20261222/README.md:
 /// pg 1T 種 1〜3 で 91/217/112 → 91/83/59 秒、上限に当たらない問題は道筋が同じ (check_default・timtab1 1T)、HiGHS 1.16.1 に上限がない。
-/// 腕 `u`・`a` は次の片付けで消す対象。analysis/nodesep_20261222): ノードの分離の LP の行数の上限 ([`Solver::node_max_rows`]、
+/// 腕 `u` (上限なし + 加えないラウンドでも年齢の片づけ)・`a` (上限あり + 上限で抜けるときも年齢の片づけ) は 2026-12-23 にコードを消した
+/// (analysis/cleanup_20261223)。analysis/nodesep_20261222): ノードの分離の LP の行数の上限 ([`Solver::node_max_rows`]、
 /// 元の行 + max(2 × 元の行, 500)) の扱い。上限に当たると分離の前に抜け、その先の年齢の片づけにも届かない (pg は 306 回すべて)。
 /// HiGHS 1.16.1 のノードの分離にはこの上限がなく、LP の大きさは年齢で外すことで保つ。文字:
-/// - `u` (腕 1、`=1` も同じ): 上限を置かない。木の大域の分離は加えないで抜けるラウンドでも年齢の片づけを通す
-/// - `c` (腕 3): 上限を置かないだけ (`u` と違い、加えないで抜けるラウンドに年齢の片づけを足さない)。上限に当たらない問題の道筋は変わらない
+/// - `c` (既定): 上限を置かないだけ。上限に当たらない問題の道筋は変わらない
 ///   (上限まで 20 本を切るほど近づいた問題では、1 ラウンドの本数の上限 `min(残り, 20)` が変わる分だけ違いうる)
-/// - `a` (腕 2、切り分け用、`=2` も同じ): 上限は残し、上限で抜けるときも年齢の片づけだけは通す
-/// - `t`: 診断。木の LP の行数の推移と分離・LP の手間を求解の終わりに 1 行出す (`u`・`a` なしなら上限の扱いは変えない。既定 `c` に診断を足すなら `ct`、
+/// - `t`: 診断。木の LP の行数の推移と分離・LP の手間を求解の終わりに 1 行出す (上限の扱いは変えない。既定 `c` に診断を足すなら `ct`、
 ///   `t` だけなら上限ありの前の形に診断を足したもの)
 /// どれかの文字があれば、上限で抜けたラウンドは `sep rounds` などのラウンドの数えに入れない
 pub(super) fn nodesepcap(c: char) -> bool {
@@ -13760,8 +13703,6 @@ pub(super) fn nodesepcap(c: char) -> bool {
     let v = V.get_or_init(|| match env_str!("ENOMOTO_MIP_NODESEPCAP") {
         None => "c".to_string(),
         Some(v) if v == "0" || v == "off" => String::new(),
-        Some(v) if v == "1" => "u".to_string(),
-        Some(v) if v == "2" => "a".to_string(),
         Some(v) => v.to_string(),
     });
     if c == '*' { !v.is_empty() } else { v.contains(c) }
