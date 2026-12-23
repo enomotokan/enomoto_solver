@@ -63,4 +63,7 @@
   特異・解き直しを直に数える行はログにない (要るなら数えを足す)。
 - 同じ道筋の揺れ: nw04 は 4 腕とも同じ道筋 (ノード 0、根のカットまで同じ) なのに、dyn だけ 15.3 → 25.3 秒 (分離の秒まで一様に 1.5 倍)。台の揺れで、LU とは関係ない。
 
-(種 2 HJZ2・種 3 Ei45 は計測中。fuzz 1T・4T も回している)
+- fuzz (`analysis/orbgrp_20261209/fuzz_default_og.sh` に `ENOMOTO_MIP_LUWARM=1`、bff9b2d1d): 1T・4T とも 15 本すべて bad 0
+  (`fuzz_luwarm_t1.out`・`fuzz_luwarm_t4.out`)。
+
+(種 2 HJZ2・種 3 Ei45 は計測中)
