@@ -1690,7 +1690,13 @@ fn solve_mip_inner(
     // 1T・60 秒で解放に 0.1〜0.2 秒かかり、時間の上限を越えていた (analysis/hybrid_20261202 31 節)
     drop_off_thread((p, canon, vub, bigm));
     // 診断 `ENOMOTO_MIP_DYNCOUNT` (analysis/dynparam_20261223): 上限・閾値に当たった回数の 1 行
+    if let Some(l) = dyncount_pre::line() {
+        eprintln!("{l}");
+    }
     if let Some(l) = dyncount::line() {
+        eprintln!("{l}");
+    }
+    if let Some(l) = dyncount_cuts::line() {
         eprintln!("{l}");
     }
     // 診断 `ENOMOTO_MIP_DIAG_S3SHADOW` ([`s3shadow`]): 連続列の締めの幅の下限が捨てている締めの影の伝播の数え
@@ -7278,6 +7284,10 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
             let binary = o.vars.iter().flatten().all(|&j| prob.is_int[j] && prob.col_lo[j] >= 0.0 && prob.col_up[j] <= 1.0);
             // パッキング・分割の行に含まれる行だけのオービトープ (行の部分集合でも列の入れ替えは対称性。`ORBITOPE_STATIC` と同じく過半のときだけ)
             let rows: Vec<usize> = (0..o.vars.len()).filter(|&i| o.row_packing[i]).collect();
+            if !o.local && 2 * rows.len() >= o.vars.len() && binary {
+                crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::ORBPP_MIN_ROWS, rows.len() as f64, min_rows as f64);
+                crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::ORBPP_MIN_COLS, o.vars[0].len() as f64, min_cols as f64);
+            }
             if o.local || 2 * rows.len() < o.vars.len() || rows.len() < min_rows || o.vars[0].len() < min_cols || !binary {
                 continue;
             }
@@ -7961,6 +7971,7 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
                 add.push(c);
             }
         }
+        crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::CLIQUE_EXTEND_MAX, add.len() as f64, max_add as f64);
         if !eq {
             let mut all: Vec<u32> = lits.iter().chain(&add).copied().collect();
             all.sort_unstable();
@@ -8359,6 +8370,9 @@ fn tree2_forceq_rows(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64],
     let mut out = Vec::new();
     let mut seen: crate::fixhash::HashSet<(usize, usize)> = crate::fixhash::HashSet::default();
     for (i, r) in rows.iter().enumerate() {
+        if row_lo[i] == row_up[i] && row_lo[i].is_finite() {
+            crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::FORCEQ_MAXLEN, r.len() as f64, maxlen as f64 + 0.5);
+        }
         if row_lo[i] != row_up[i] || !row_lo[i].is_finite() || r.len() < 2 || r.len() > maxlen {
             continue;
         }
@@ -8701,6 +8715,9 @@ fn clqprb_shadow_locks(p: &MipProblem, params: MipParams, pre_submip: bool, lp_p
     let work0 = dom.debug_work();
     for (k, &(_, j)) in order.iter().enumerate() {
         if k % 64 == 0 && dom.debug_work() - work0 > work_cap {
+            crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::WC_LOCKFILL, (dom.debug_work() - work0) as f64, work_cap as f64);
+        }
+        if k % 64 == 0 && dom.debug_work() - work0 > work_cap {
             break;
         }
         let (dl, ul) = locks[j];
@@ -8719,6 +8736,9 @@ fn clqprb_shadow_locks(p: &MipProblem, params: MipParams, pre_submip: bool, lp_p
         if !dom.propagate(&q) {
             dom.backtrack_to(&q, before);
             continue;
+        }
+        if k + 1 == order.len() {
+            crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::WC_LOCKFILL, (dom.debug_work() - work0) as f64, work_cap as f64);
         }
         if k % 16 == 0 && rate(&dom) >= stop_rate {
             break;
@@ -9276,8 +9296,10 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
         if let Some((threads, cap)) = FEAS_FJ_EARLY.with(|c| c.take()) {
             pretime::mark("fj_early_start");
             let pt_fj = pretime::guard("fj_early");
+            let t_dc = std::time::Instant::now();
             let r = if feas_fj_early_lmip() { feas_fj_lmip_early(&prob, threads, cap, verbose) } else { feas_fj_early(&prob, threads, cap, verbose) };
             drop(pt_fj);
+            crate::mip::dyncount_pre::rec(crate::mip::dyncount_pre::K::FEAS_FJ_EARLY, r.is_none(), r.is_none() || t_dc.elapsed().as_secs_f64() >= 0.5 * cap, r.is_none(), r.is_none());
             pretime::mark("fj_early_end");
             if let Some(x) = r {
                 FEAS_FJ_SOL.with(|s| *s.borrow_mut() = Some(x));
@@ -9665,6 +9687,13 @@ fn orbpp_reprobe(prob: &mut MipProblem, orbs: &[symmetry::Orbitope]) -> [usize; 
         for j in 0..prob.n {
             prob.col_lo[j] = prob.col_lo[j].max(dom.lo[j]);
             prob.col_up[j] = prob.col_up[j].min(dom.up[j]);
+        }
+        if crate::mip::dyncount_pre::on() {
+            let conv = count_fixed(&dom, prob) == before;
+            if conv || st[0] == max_rounds {
+                crate::mip::dyncount_pre::rec(crate::mip::dyncount_pre::K::REPROBE_ROUNDS, !conv, 2 * st[0] > max_rounds, !conv, !conv);
+                crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::REPROBE_WORK, (dom.debug_work() - w0) as f64, work_cap as f64);
+            }
         }
         if count_fixed(&dom, prob) == before || dom.debug_work() - w0 > work_cap {
             break;
@@ -10339,6 +10368,9 @@ fn substitute_probe_equiv(prob: &MipProblem, mut postsolve: Vec<crate::presolve:
     let depth = PROBE_EQUIV_DEPTH.with(|d| d.get());
     // 時間の上限・止めの合図 ([`presolve_stop`]) を過ぎていれば、代入せずに (前処理をかけ直さずに) 返す (代入しない問題も正しい)。
     // FJ のスレッドの FJ_P3 の前処理が期限の後にかけ直しを 1 回 (遅い機械で 0.5〜1 秒) 回していた (analysis/overrun_crypt_20261101.md)
+    if !equiv.is_empty() {
+        crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::PROBE_EQUIV_ROUNDS, depth as f64, tunable!("ENOMOTO_T_MIP_PROBE_EQUIV_ROUNDS", 2usize, usize) as f64);
+    }
     if !equiv.is_empty() && depth < tunable!("ENOMOTO_T_MIP_PROBE_EQUIV_ROUNDS", 2usize, usize) && !presolve_stop() {
         // `ENOMOTO_MIP_EQUIV_EXTEND_FIRST` (試作、既定では使わない): 組の等式を足す前に、プロービングの含意を含む衝突グラフで
         // クリーク行の拡張 ([`extend_clique_rows`]) をかける (HiGHS の探りは延長 (持ち上げ) を先に入れてから同値の列を代入する)。
@@ -10444,15 +10476,24 @@ fn prr_tight_gain(prev: &(Vec<f64>, Vec<f64>, usize, usize), p: &MipProblem) -> 
     if lo0.len() != p.n {
         return 1;
     }
-    let rt = tunable!("ENOMOTO_T_FIXPOINT_RELTOL", crate::params::presolve::FIXPOINT_RELTOL, f64);
-    let sig = |old: f64, new: f64, int: bool| !old.is_finite() || int || (old - new).abs() > rt * (1.0 + old.abs());
-    let mut g = m0.saturating_sub(p.m) + nnz0.saturating_sub(p.nnz);
-    for j in 0..p.n {
-        let (l, u) = (p.col_lo[j], p.col_up[j]);
-        let newly_fixed = l == u && lo0[j] < up0[j];
-        if newly_fixed || (l > lo0[j] && sig(lo0[j], l, p.is_int[j])) || (u < up0[j] && sig(up0[j], u, p.is_int[j])) {
-            g += 1;
+    let rt0 = tunable!("ENOMOTO_T_FIXPOINT_RELTOL", crate::params::presolve::FIXPOINT_RELTOL, f64);
+    let count = |rt: f64| {
+        let sig = |old: f64, new: f64, int: bool| !old.is_finite() || int || (old - new).abs() > rt * (1.0 + old.abs());
+        let mut g = m0.saturating_sub(p.m) + nnz0.saturating_sub(p.nnz);
+        for j in 0..p.n {
+            let (l, u) = (p.col_lo[j], p.col_up[j]);
+            let newly_fixed = l == u && lo0[j] < up0[j];
+            if newly_fixed || (l > lo0[j] && sig(lo0[j], l, p.is_int[j])) || (u < up0[j] && sig(up0[j], u, p.is_int[j])) {
+                g += 1;
+            }
         }
+        g
+    };
+    let g = count(rt0);
+    // 診断 `ENOMOTO_MIP_DYNCOUNT`: 成果が 0 か否かが、許容の半分・2 倍・0 で変わるか
+    if dyncount_pre::on() {
+        let z = |rt: f64| (count(rt) == 0) != (g == 0);
+        dyncount_pre::rec(dyncount_pre::K::FIXPOINT_RELTOL_PRR, g == 0, z(0.5 * rt0), z(2.0 * rt0), z(0.0));
     }
     g
 }
@@ -14112,9 +14153,15 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
             q.note(prob, pj, fixed + tightened - f0);
         }
         // もう一巡するのは、この巡で候補の 1% 以上を固定したときだけ
+        crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::PROBE_PASS_FRAC, (fixed - fixed_pass0) as f64, 0.01 * cands.len() as f64);
         if ((fixed - fixed_pass0) as f64) < 0.01 * cands.len() as f64 {
             break;
         }
+    }
+    if submip {
+        crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::PROBE_WORK_SUB, (dom.debug_work() - work0 + spec_w.get().0) as f64, work_cap as f64);
+        crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::PRESOLVE_WORK_PROBE_SUB, pwork(&dom, probed, edges.len()) as f64, if fixed + tightened > 0 { wcap1 } else { wcap0 } as f64);
+        crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::PROBE_TIME_SUB, cap_clock() - c0, if fixed + tightened > 0 { time_cap_found } else { time_cap });
     }
     if prbdual && verbose {
         eprintln!("MIP: probing: PRBDUAL: {} dual fixings in branches, {} branches infeasible by them, {} bounds tightened by the hull", prbdual_n.0, prbdual_n.1, prbdual_n.2);
@@ -14700,6 +14747,7 @@ fn quick_probe_fixings(prob: &mut MipProblem, verbose: bool, submip: bool) -> Op
     let mut cands: Vec<usize> = (0..n).filter(|&j| prob.is_int[j] && dom.lo[j] == 0.0 && dom.up[j] == 1.0).collect();
     cands.sort_by_key(|&j| std::cmp::Reverse(prob.cols[j].len()));
     let max_cands = tunable!("ENOMOTO_T_MIP_PROBE_EARLY_CANDS", 64usize, usize);
+    crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::PROBE_EARLY_CANDS, cands.len() as f64, max_cands as f64 + 0.5);
     let mut probed = 0usize;
     for &j in &cands {
         if probed >= max_cands {
@@ -14770,6 +14818,9 @@ fn quick_probe_fixings(prob: &mut MipProblem, verbose: bool, submip: bool) -> Op
         }
     }
     let newly = (0..n).filter(|&j| prob.col_lo[j] < prob.col_up[j] && dom.lo[j] == dom.up[j]).count();
+    if newly > 0 {
+        crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::PROBE_EARLY_FRAC, newly as f64, tunable!("ENOMOTO_T_MIP_PROBE_EARLY_FRAC", 0.1, f64) * free0 as f64);
+    }
     let use_it = newly > 0 && newly as f64 >= tunable!("ENOMOTO_T_MIP_PROBE_EARLY_FRAC", 0.1, f64) * free0 as f64;
     if verbose {
         eprintln!("MIP: early probing: {probed} probed, {newly} of {free0} free columns fixed ({:.2}s){}", t0.elapsed().as_secs_f64(), if use_it { ", presolve again" } else { ", not used" });
@@ -15309,6 +15360,9 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
         rows.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
     }
     // `ENOMOTO_MIP_ENUM_ADAPT`: 繰り返しの 2 周目からは、前の周で決めた割合 f の行 (並べた順の先頭から) だけを列挙する
+    if let Some(f) = ENUM_ADAPT_ROWS.with(|r| r.get()) {
+        crate::mip::dyncount_pre::rec(crate::mip::dyncount_pre::K::ENUM_ADAPT_ROWS, pcap.is_none() && f < 1.0, false, false, false);
+    }
     let max_rows = match ENUM_ADAPT_ROWS.with(|r| r.get()).filter(|_| pcap.is_none()) {
         Some(f) => max_rows.min(((f * rows.len() as f64).ceil() as usize).max(1)),
         None => max_rows,
@@ -15462,6 +15516,9 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
             let (a, b) = (tunable!("ENOMOTO_T_MIP_ENUM_ADAPT_A", 8.0, f64), tunable!("ENOMOTO_T_MIP_ENUM_ADAPT_B", -0.09, f64));
             gain_mid == 0 || 1.0 / (1.0 + (-(a * ((gain_mid as f64 / zwork.max(1) as f64).log10() - b)).clamp(-50.0, 50.0)).exp()) < 0.5
         };
+        if mid && done > 0 && done % 16 == 0 {
+            crate::mip::dyncount_pre::rec(crate::mip::dyncount_pre::K::ENUM_ADAPT_MID, false, false, false, false);
+        }
         if mid && done > 0 && done % 16 == 0 && if enum_adapt_z() { zstop() } else { enum_adapt_midstop(gain_mid, prob.n, enum_since(&te0), el0) } {
             if env_str!("ENOMOTO_MIP_LOG").is_some() {
                 eprintln!("MIP: ENUM_ADAPT s: stopped the enumeration after {done} of {} rows: gain {gain_mid} in {:.2}s ({el0:.2}s elapsed at the start)", keep.len(), te0.0.elapsed().as_secs_f64());
@@ -16739,6 +16796,9 @@ fn dominated_binary_fixings_b(prob: &MipProblem, clo: &[f64], cup: &[f64], pred:
                 }
             }
         }
+        crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::DOMCOL_PAIRS, pairs as f64, max_pairs as f64);
+        crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::DOMCOL_PRED, pred_pairs as f64, max_pred_pairs as f64);
+        crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::DOMCOL_REV, rev_pairs as f64, max_rev as f64);
         if env_str!("ENOMOTO_MIP_DOMCOL_DIAG").is_some() {
             eprintln!("DOMCOL_DIAG: pairs {pairs}/{max_pairs} pred {pred_pairs}/{max_pred_pairs} rev {rev_pairs}/{max_rev} fixed {}", out.len());
         }
