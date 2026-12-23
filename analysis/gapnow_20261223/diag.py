@@ -18,6 +18,9 @@ JOBS += [(p, 120, {**CUT, "dep": DEP} if p in ("neos-595904", "neos-633273") els
 JOBS += [(p, tl, {"def": {}, "dep": DEP}) for p, tl in (("neos-738098", 240), ("neos-555424", 120), ("neos-3118745-obra", 120), ("neos6", 150), ("uccase8", 120), ("nursesched-sprint-late03", 150))]
 # 分離器ごとの候補の数 (界の足りない問題で、どの種類のカットが枯れるか)
 JOBS += [(p, 40, {"sep": {"ENOMOTO_MIP_SEPSTAT": "1"}, "sepzh": {"ENOMOTO_MIP_SEPSTAT": "1", **Z}}) for p in ("neos-595904", "neos-633273", "berlin", "brasil")]
+# カットの選び方の見比べ (cut selection probe): 予算を時間の上限の 5% → 1% に (pf1)、勝った側の続きから始める (resume)
+JOBS += [(p, 600, {"def2": {}, "pf1": {"ENOMOTO_T_MIP_CUTSEL_PROBE_TIME_FRAC": "0.01"}, "resume": {"ENOMOTO_MIP_CUTSEL_PROBE_RESUME": "1"}})
+         for p in ("nursesched-sprint-hidden09", "nursesched-sprint-late03", "neos-820879", "neos-4359986-taipa", "nursesched-medium04")]
 OUT = D / "res_diag.jsonl"  # 名前は summ.py の読み込みから外す
 LOGS = D / "logs"; LOGS.mkdir(exist_ok=True); FULL = ROOT.parent / "gapnow_diag"; FULL.mkdir(exist_ok=True)
 LIMIT = float(os.environ.get("LIMIT", "5000")); T0 = time.time()
