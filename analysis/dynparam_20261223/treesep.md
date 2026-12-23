@@ -180,3 +180,20 @@ README §4 の測り方 (種 1〜3、run_dc.py) が届く前に始めた下見�
     半分・2 倍を腕にすると、その倍率が新しい決め打ちになる。
   - 気がかり: 区間の効きが、区間の中で分離した行が後の区間の LP に残ることで次の区間に漏れる (ROWKEEP が外すまで)。
     交互に置くと、得 (下界の伸び) は後の区間に、費用 (重い LP) も後の区間に付く。
+
+## 4. 片付けの一覧 (`ENOMOTO_MIP_TSBE`、次の片付けで Gkoa がまとめて消す。HEAD5 の判断 2026-12-23)
+
+道筋に触れるのは `tsbe::on()` が真のときだけ (既定は切) なので、消しても既定の道筋は変わらない。
+
+- 消す印: 環境変数 `ENOMOTO_MIP_TSBE` (文字 `t`)。
+- 消すファイル: `src/mip/tsbe.rs` (全体。`on`・`has`・`tsbe_ok`・`tsbe_frame_ok`・`tsbe_start`・`tsbe_obs`・`tsbe_report`)。
+- `src/mip/solver.rs`:
+  - モジュールの宣言 `#[path = "tsbe.rs"] pub(crate) mod tsbe;` (rowkeep の宣言の後)。
+  - `Solver` の欄 `tsbe: [f64; 5]`・`tsbe_pending: Option<(f64, f64)>` と、その初期化 (`nca_stats` の後)。
+  - `tree_sep_start` の始めの `if tsbe::on() && !self.params.submip { return self.tsbe_start(depth_rule); }`。
+  - `tree_sep_budget_ok_raw` の始めの `if tsbe::on() && !self.params.submip { return self.tsbe_frame_ok() && self.tsbe_ok(); }`。
+  - ノードの LP の後、`if let Some(o0) = self.nca_pending.take()` の前の `if let Some((o0, tk0)) = self.tsbe_pending.take() { ... }` の塊。
+  - 木の分離のラウンドの後 (`ts_rounds = if added { ... }` の次) の `if tsbe::on() && !self.params.submip && !nsc_skip { ... }` の塊。
+  - 終わりの数えの `if tsbe::on() && !self.params.submip { self.tsbe_report(); }`。
+- `src/mip/rowkeep.rs`: `rk_tree_rate` (TSBE だけが使う)。
+- 消した後の確かめ: check_default (全部一致のはず)・cargo test。
