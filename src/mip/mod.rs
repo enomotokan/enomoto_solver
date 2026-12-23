@@ -87,6 +87,7 @@ pub(crate) mod gapalloc;
 mod subb;
 mod alns_cp;
 pub(crate) mod dyncount;
+pub(crate) mod dyncount_lp;
 pub(crate) mod poolcount;
 mod s3shadow;
 mod sblpp;

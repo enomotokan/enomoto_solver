@@ -202,7 +202,7 @@ pub(crate) fn line() -> Option<String> {
         return None;
     }
     let body: Vec<String> = NAMES.iter().zip(C.iter()).map(|(n, c)| format!("\"{n}\":{}", c.swap(0, Relaxed))).collect();
-    Some(format!("DYNCOUNT {{{}}}", body.join(",")))
+    Some(format!("DYNCOUNT {{{}{}}}", body.join(","), super::dyncount_lp::body()))
 }
 
 /// 根の tableau の行の数の上限 (`ENOMOTO_T_MIP_TAB_ROWS_BASE`・`_FRAC`) の数え (候補 Z、analysis/dynparam_20261223/tabrows.md)。
