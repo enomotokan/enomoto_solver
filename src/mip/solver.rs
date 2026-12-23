@@ -6431,6 +6431,12 @@ pub(crate) fn rootlpp(c: char) -> bool {
 /// 対数の減り (下界の上がり・暫定解の改善・固定が同じ単位に入る)。段の成果がまだ 0 なら事前 1/2 (段の前と同じ秒まで。LCGBANK の
 /// 「最初の 1 回は相手の腕の秒まで」と同じ)、成果が出たら取り分 e_S / (e_S + e_T) で、段の秒が取り分 × (段の秒 + 前の秒) を越えたら止める
 /// ([`StageEff::over`])。閾値は置かない。既存の上限 (GAP1 の時間の割合、ROOTCAP) はそのまま外側に残す
+/// `ENOMOTO_MIP_OBJPROBE_P=1`: カットのループの中の OBJPROBE で、プロービングの列を試す前の形 (2026-12-22 までの既定) に戻す
+/// (analysis/dynparam_20261223/objprobe.md の 6 節。今の既定は試さない = `ENOMOTO_T_MIP_OBJPROBE_GIVEUP=0` と同じ)
+pub(crate) fn objprobe_p_on() -> bool {
+    env_str!("ENOMOTO_MIP_OBJPROBE_P").is_some_and(|v| v != "0")
+}
+
 /// 試作 `ENOMOTO_MIP_RSTNB` (既定は切、analysis/rowdeg_20261223 の 5 節): 再スタートで元の行にするカットを、論理変数が非基底の行に絞る
 pub(crate) fn rstnb_on() -> bool {
     env_str!("ENOMOTO_MIP_RSTNB").is_some_and(|v| v != "0")
@@ -37151,7 +37157,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let j_w0 = if jg { self.stage_w(self.lp.objective() + p.offset, 0) } else { 0.0 };
         let o = ObjProbeOpts {
             tmax: tunable!("ENOMOTO_T_MIP_OBJPROBE_CALL_SECS", 5.0, f64).min(budget - self.objp.secs),
-            giveup: tunable!("ENOMOTO_T_MIP_OBJPROBE_GIVEUP", 400usize, usize),
+            // 2026-12-23 から既定でループの中のプロービングの列を試さない (見切りの本数 0 = `ENOMOTO_T_MIP_OBJPROBE_GIVEUP=0` と同じ動き。
+            // 利用者の承認・HEAD5 の依頼)。同じ段の被約費用の固定 (`objprobe_rc_fix`)、固定が出たときの伝播と LP の解き直し、
+            // 門 `OBJPROBE_GAP`・`P_STREAK` は残る。根拠は analysis/dynparam_20261223/objprobe.md の 6 節: P58 の 58 問に直した比
+            // ((秒+10) の相乗平均、外す形 / 前の既定) で 1T 0.995 [0.989, 1.000] (種 1・2)・4T 1.002 [0.988, 1.017] (種 1)。
+            // `ENOMOTO_MIP_OBJPROBE_P=1` で前の形 (見切り 400 本、`ENOMOTO_T_MIP_OBJPROBE_GIVEUP` で変えられる)。
+            // `obj_probe_core` は呼んだまま見切り 0 で抜けるので、試した印 (`objp.tried`) の扱いも GIVEUP=0 と同じになる
+            giveup: if objprobe_p_on() { tunable!("ENOMOTO_T_MIP_OBJPROBE_GIVEUP", 400usize, usize) } else { 0 },
             max_gap: f64::INFINITY,
             min_cands: 1,
             passes: 1,
