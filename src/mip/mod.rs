@@ -11,6 +11,8 @@
 pub(crate) mod lp;
 pub(crate) mod idxset;
 pub(crate) mod rootcpu;
+// 診断 `ENOMOTO_MIP_DIAG_ROOTCUTS` (analysis/proofcmp_20261222 の 8.4 節、道筋は変えない)
+pub(crate) mod rootcutdiag;
 // 試作 `ENOMOTO_MIP_FACTOR` (既定オフ、analysis/factor_20261202): 共通部分のくくり出し
 pub(crate) mod factor;
 // 前処理の限界の効率の記録 (くくり出しの打ち切りの比べ先、analysis/factor_20261202・analysis/longpre_20261202 と共有)
@@ -10669,6 +10671,22 @@ fn prr_early_return(prob: MipProblem, postsolve: Vec<crate::presolve::PostsolveS
     Some(Presolved::Reduced { prob, postsolve, scaling })
 }
 
+/// 試作 `ENOMOTO_MIP_PRR_SMALLER=1` (既定は切、analysis/dynparam_20261223/prrepeat.md の 5 節): かけ直した前処理の結果を、行が
+/// `PRR_MIN_ROW_FRAC` の割合より減ったかでなく、問題が小さくなったか (行・列・非零のどれも増えず、どれかが減った) で採る。
+/// かけ直しの手間はもう払った後なので、小さくなった問題を捨てる理由は道筋の害 (prr_harm_20261106 の drayage-25-23) だけだった
+fn prr_smaller() -> bool {
+    env_str!("ENOMOTO_MIP_PRR_SMALLER").is_some_and(|v| !v.is_empty() && v != "0")
+}
+
+/// かけ直した結果 `p2` を捨てるか (元の問題 `p`)。既定は行の減りが `min_frac` の割合未満なら捨てる。[`prr_smaller`] なら小さくなっていなければ捨てる
+fn prr_discard(p: &MipProblem, p2: &MipProblem, min_frac: f64) -> bool {
+    if prr_smaller() {
+        !(p2.m <= p.m && p2.n <= p.n && p2.nnz <= p.nnz && (p2.m < p.m || p2.n < p.n || p2.nnz < p.nnz))
+    } else {
+        (p.m as f64 - p2.m as f64) < min_frac * p.m as f64
+    }
+}
+
 /// プロービングの後の前処理のかけ直し (試作、`ENOMOTO_MIP_PROBE_REPRESOLVE` で使う。既定では使わない): プロービングが
 /// 境界を締めた (固定した) とき、締めた境界で前処理をもう一度かける (`ENOMOTO_T_MIP_PROBE_REPRESOLVE_MAX` 回まで、既定 2)。
 /// プロービングは連続列の境界も締める (drayage-25-23 では時刻の列の境界) が、その境界で冗長になった行・強められる係数は
@@ -10783,8 +10801,23 @@ fn represolve_after_probe(prob: MipProblem, mut postsolve: Vec<crate::presolve::
     let prev_pc = PRR_PRECHECK.with(|c| c.replace(precheck.then_some((depth + 1, prob.m, min_frac))));
     let pm_m0 = premarg::now();
     PM_REPRESOLVE.with(|c| c.borrow_mut().push(pm_m0));
+    let prr_t0 = (dyncount::on() && !submip).then(std::time::Instant::now);
     let r = presolve_mip_depth(&prob, verbose, submip, None, depth + 1);
     PM_REPRESOLVE.with(|c| c.borrow_mut().pop());
+    // 診断 `ENOMOTO_MIP_DYNCOUNT=1` (試作 L、analysis/dynparam_20261223/prrepeat.md): かけ直し 1 回の行・列・非零の減りと手間・秒、
+    // 結果を採ったか (行の減りが `min_frac` 以上か) を 1 行出す。数えて出すだけで道筋・手間の時計は変えない
+    if let Some(t0) = prr_t0 {
+        let (m2, n2, z2, st) = match &r {
+            Some(Presolved::Reduced { prob: p2, .. }) => (p2.m, p2.n, p2.nnz, if prr_discard(&prob, p2, min_frac) { "discard" } else { "use" }),
+            Some(Presolved::Infeasible) => (0, 0, 0, "infeasible"),
+            None => (prob.m, prob.n, prob.nnz, "none"),
+        };
+        eprintln!(
+            "PRRDIAG depth={} m={}->{} n={}->{} nnz={}->{} frac={:.4} ticks={:.4e} secs={:.3} total_ticks={:.4e} min_frac={} {}",
+            depth + 1, prob.m, m2, prob.n, n2, prob.nnz, z2, if prob.m > 0 { (prob.m as f64 - m2 as f64) / prob.m as f64 } else { 0.0 },
+            premarg_cost(pm_m0), t0.elapsed().as_secs_f64(), crate::ticks::total(), min_frac, st
+        );
+    }
     if premarg::is_on() {
         let nz2 = match &r {
             Some(Presolved::Reduced { prob: prob2, .. }) => prob2.nnz,
@@ -10794,9 +10827,13 @@ fn represolve_after_probe(prob: MipProblem, mut postsolve: Vec<crate::presolve::
     }
     PRR_PRECHECK.with(|c| c.set(prev_pc));
     if let (Some((eq, force)), Some(Presolved::Reduced { prob: prob2, .. })) = (&saved_equiv, &r) {
-        if (prob.m as f64 - prob2.m as f64) < min_frac * prob.m as f64 {
+        if prr_discard(&prob, prob2, min_frac) {
             if verbose {
-                eprintln!("MIP: presolve again after probing: rows {} -> {} (less than {:.0}% fewer), the result is not used", prob.m, prob2.m, 100.0 * min_frac);
+                if prr_smaller() {
+                    eprintln!("MIP: presolve again after probing: rows {} -> {}, columns {} -> {}, nonzeros {} -> {} (not smaller), the result is not used (ENOMOTO_MIP_PRR_SMALLER)", prob.m, prob2.m, prob.n, prob2.n, prob.nnz, prob2.nnz);
+                } else {
+                    eprintln!("MIP: presolve again after probing: rows {} -> {} (less than {:.0}% fewer), the result is not used", prob.m, prob2.m, 100.0 * min_frac);
+                }
             }
             PROBE_EQUIV.with(|e| *e.borrow_mut() = eq.clone());
             PROBE_EQUIV_FORCE.with(|f| f.set(*force));
@@ -15159,6 +15196,9 @@ pub(crate) fn prbext_on() -> bool {
 }
 
 thread_local! {
+    /// [`enumerate_rows`] の 1 行の列挙 (`rec`) の呼び出しの数と、途中で前処理の止めの合図を見て列挙をやめたか
+    static ENUM_REC_CALLS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static ENUM_REC_STOP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// [`prbext_on`]: [`enumerate_rows`] で最後に得が出た時点の手間 ([`ENUM_PCAP`] の物差し)。列の探りの上限に引き継ぐ
     pub(super) static ENUM_LAST_GAIN_PW: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
     /// [`prbext2`] の `f`: この求解で PRELCG `P` の探り (`lcg_probe`) をもう回したか (最初の `P` だけ延ばす)。求解の始めに偽に戻し、戻るときに前の値に戻す
@@ -15172,6 +15212,8 @@ thread_local! {
 /// - `e`: 延長は行の列挙 ([`enumerate_rows`]) だけにし、列の探り (`lcg.rs` の `probe_sweep`) は基準の上限で止める
 ///   (ex9・ex10 の得はほぼ全部が行の列挙。ns1760995 は列の探りの延長が 1 回目の P で 360〜500 秒)
 /// - `f`: 延長はこの求解の最初の `P` (`prelcg.rs` の `lcg_probe` の最初の呼び出し) だけにする (ns1760995 は前処理のかけ直しの後の `P` が 150〜190 秒)
+/// - `g`: 行の列挙の延長に数える得を、固定した列と実際に消える同値の列だけにする (境界を締めただけでは数えない。neos-5273874-yomtsa 1T は
+///   0-1 でない整数列の締めが 16 行ごとに 1700〜3400 本出続け、`ef` でも延長が止まらなかった。README 13 節)
 pub(crate) fn prbext2(c: char) -> bool {
     env_def!("ENOMOTO_MIP_PRBEXT2", "").is_some_and(|v| v.contains(c) || v.contains('1'))
 }
@@ -15518,6 +15560,20 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
     drop(fs);
     // 列挙 (深さ優先、割り当てるたびに伝播)
     fn rec(prob: &MipProblem, dom: &mut domain::Domain, vars: &[usize], idx: usize, pos0: usize, sols: &mut Vec<u32>, wc: &mut Option<std::collections::HashMap<(usize, bool), f64>>, conf: Option<&EnumClauses>) {
+        // 1 行の列挙の途中でも、前処理の止めの合図 (期限・取り消し) を 4096 回の呼び出しごとに見る。止めの後はこの行の列挙をやめる
+        // (呼び手が [`ENUM_REC_STOP`] を見て、この行の解を捨てる)。止めの合図は期限の後にしか立たないので、期限の前の道筋は変わらない
+        // (analysis/det1tfg_20261222 の 13 節: 1 行の列挙には手間の上限も期限の確かめもなく、1 行だけで期限を越えうる)
+        if ENUM_REC_STOP.with(|c| c.get()) {
+            return;
+        }
+        let calls = ENUM_REC_CALLS.with(|c| {
+            c.set(c.get().wrapping_add(1));
+            c.get()
+        });
+        if calls % 4096 == 0 && presolve_stop() {
+            ENUM_REC_STOP.with(|c| c.set(true));
+            return;
+        }
         let mut i = idx;
         while i < vars.len() && dom.lo[vars[i]] == dom.up[vars[i]] {
             i += 1;
@@ -15540,6 +15596,11 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
             for (k, upper, v) in dom.changes_since(pos0) {
                 let e = cur.entry((k, upper)).or_insert(v);
                 *e = if upper { e.min(v) } else { e.max(v) };
+            }
+            // `ENOMOTO_MIP_TICKFILL` の `e` (既定に入れない、analysis/det1tfg_20261222 の 10・13 節): 葉ごとの表の仕事 (境界の変化を集める `cur` と、
+            // 前の解との突き合わせの `wc`) を伝播の手間に足す。数えていないと、行の列挙の手間の秒が壁時計の 1/2.4 しか進まなかった (neos-578379 1T)
+            if crate::ticks::tickfill('e') {
+                crate::ticks::add(crate::ticks::PROP, (dom.stack_len().saturating_sub(pos0) + wc.as_ref().map_or(0, |w| w.len())) as u64 + 1);
             }
             match wc {
                 None => *wc = Some(cur),
@@ -15573,6 +15634,15 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
     let (mut fails, mut done, mut nsol) = (0usize, 0usize, 0usize);
     // ログで、PRBEXT の延長で基準の上限を越えたことを出したか (1 回だけ出す)
     let mut enum_ext_logged = false;
+    // `ENOMOTO_MIP_PRBEXT2` の `g`: この呼び出しで見つけた同値の列のまとまり (素集合。使うときだけ作る)
+    let mut eq_dsu: Option<Vec<usize>> = None;
+    fn dsu_find(d: &mut [usize], mut x: usize) -> usize {
+        while d[x] != x {
+            d[x] = d[d[x]];
+            x = d[x];
+        }
+        x
+    }
     for (i, _) in &keep {
         // 前処理の止めの合図 (期限・取り消し) は、行が重いとき (手間の上限の物差しで 1 行が上限の 1/16 を越えるとき) は毎行見る。16 行ごとだと、
         // 1 行 1 秒前後の ns1760995 1T で期限を 14 秒越えた (analysis/det1tfg_20261222 の 9.4 節)。軽い行は今までどおり 16 行ごと
@@ -15642,8 +15712,13 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
         let mut sols: Vec<u32> = Vec::new();
         let mut wc: Option<std::collections::HashMap<(usize, bool), f64>> = None;
         let fr = pretime::fine("enum_rec");
+        ENUM_REC_STOP.with(|c| c.set(false));
         rec(prob, dom, &vars, 0, pos0, &mut sols, &mut wc, conf);
         drop(fr);
+        // 1 行の列挙の途中で前処理の止めの合図が立ったら、この行の解は不完全なので捨てて、列挙をやめる (定義域は `rec` の戻しで元の点に戻っている)
+        if ENUM_REC_STOP.with(|c| c.replace(false)) {
+            break;
+        }
         if sols.is_empty() {
             return None;
         }
@@ -15672,7 +15747,9 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
             return None;
         }
         found += tight.len();
-        gain_mid += if enum_adapt_z() { tight.iter().filter(|&&(k, _, _)| dom.lo[k] == dom.up[k]).count() } else { tight.len() };
+        // `ENOMOTO_MIP_PRBEXT2` の `g` ([`prbext2`]): PRBEXT の延長に数える得は、固定した列 (下限 = 上限になった列) と、実際に消える同値の列だけ
+        let mut found_g = tight.iter().filter(|&&(k, _, _)| dom.lo[k] == dom.up[k]).count();
+        gain_mid += if enum_adapt_z() { found_g } else { tight.len() };
         gain_k += tight.len();
         out.extend(tight);
         if let Some(eq) = equiv.as_deref_mut() {
@@ -15688,12 +15765,22 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
                         found += 1;
                         gain_mid += (!enum_adapt_z()) as usize;
                         gain_k += 1;
+                        // `g`: 同値は、まだつながっていない 2 つのまとまりをつないだときだけ 1 列と数える (連鎖した同値・同じ組の数え直しを除く)
+                        if prbext2('g') {
+                            let dsu = eq_dsu.get_or_insert_with(|| (0..prob.n).collect());
+                            let (ra, rb) = (dsu_find(dsu, vars[a]), dsu_find(dsu, vars[b]));
+                            if ra != rb {
+                                dsu[ra] = rb;
+                                found_g += 1;
+                            }
+                        }
                     }
                 }
             }
         }
-        // `ENOMOTO_MIP_PRBEXT`: この行で得 (締め・同値な組) が出たら、その時点の手間を覚える
-        if found > 0 && prbext_on() {
+        // `ENOMOTO_MIP_PRBEXT`: この行で得 (締め・同値な組) が出たら、その時点の手間を覚える。`ENOMOTO_MIP_PRBEXT2` の `g` なら、得は固定した列と
+        // 実際に消える同値の列だけ (境界を締めただけでは数えない。neos-5273874-yomtsa は 0-1 でない整数列の締めが行ごとに出続け、延長が止まらなかった)
+        if (if prbext2('g') { found_g > 0 } else { found > 0 }) && prbext_on() {
             if let Some(pc) = pcap.as_ref() {
                 let pw = enum_pcap_pw(pc, dom, sel_work);
                 ENUM_LAST_GAIN_PW.with(|c| c.set(pw));

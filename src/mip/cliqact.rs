@@ -10,6 +10,7 @@
 //!
 //! 数えるのは、外側の求解 (サブ MIP・写しでない) の根の被約費用の固定の時と、木のノードの被約費用の固定の時 (`ENOMOTO_T_MIP_DIAG_CLIQACT_EVERY`
 //! (既定 50) 回ごとの標本、最大 `ENOMOTO_T_MIP_DIAG_CLIQACT_MAX` (既定 400) 回)。クリークの表は数え専用に作る (求解の表は使わない・作らない)。
+//! 根で新しく出た 0-1 の固定は (列, 値) で重ねずに覚え、求解の終わりに大域の境界と突き合わせる ([`end`]、`CLIQACT end` の行)。
 //! 行は `ENOMOTO_T_MIP_DIAG_CLIQACT_ROWLEN` (既定 5000) より長い 0-1 の文字の並びは飛ばして数を出す。
 use super::clique::CliqueGraph;
 use super::problem::MipProblem;
@@ -48,12 +49,54 @@ pub(crate) struct Counts {
     pub rc_new: u64,
     /// 被約費用の押し出しの手間 (隣接の文字の数)
     pub rc_work: u64,
+    /// 隣接が多すぎて飛ばした列
+    pub rc_skipped: u64,
 }
 
 thread_local! {
     static GRAPH: std::cell::RefCell<Option<Arc<CliqueGraph>>> = const { std::cell::RefCell::new(None) };
-    static ACC: std::cell::RefCell<[Counts; 2]> = const { std::cell::RefCell::new([Counts { calls: 0, sides: 0, tighter: 0, infeas: 0, fix01: 0, tighten: 0, skipped: 0, work_std: 0, work_clq: 0, rc_cand: 0, rc_std: 0, rc_new: 0, rc_work: 0 }; 2]) };
+    static ACC: std::cell::RefCell<[Counts; 2]> = const { std::cell::RefCell::new([Counts { calls: 0, sides: 0, tighter: 0, infeas: 0, fix01: 0, tighten: 0, skipped: 0, work_std: 0, work_clq: 0, rc_cand: 0, rc_std: 0, rc_new: 0, rc_work: 0, rc_skipped: 0 }; 2]) };
     static SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// 根で新しく出た 0-1 列の固定 (列, 値, 出どころ 0 = 行・1 = 被約費用)。この求解の間だけ持つ
+    static ROOT_FIX: std::cell::RefCell<std::collections::BTreeMap<(usize, u8), u8>> = const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
+}
+
+/// 求解の始め: 数え専用の表と根の固定の記録を捨てる (再スタートの後は列の並びが違う)
+pub(crate) fn begin() {
+    GRAPH.with(|g| *g.borrow_mut() = None);
+    ROOT_FIX.with(|r| r.borrow_mut().clear());
+}
+
+/// 求解の終わり: 根で新しく出た固定 (重ねずに数える) を、終わりの大域の境界と突き合わせる。
+/// 「後で同じ値に固定」なら得は早く分かる分だけ、「最後まで自由」なら既存の処理では出ない固定
+pub(crate) fn end(glo: &[f64], gup: &[f64], restarts: u32, inc: Option<&[f64]>) {
+    ROOT_FIX.with(|r| {
+        let r = r.borrow();
+        if r.is_empty() {
+            return;
+        }
+        let mut st = [[0u64; 3]; 2];
+        // 行からの固定はどの実行可能解も満たすはず (破る暫定解があれば数え方の誤り)。被約費用の固定は打ち切り値より良い解だけに効く
+        let mut bad = [0u64; 2];
+        for (&(j, v), &src) in r.iter() {
+            let v = v as f64;
+            if inc.is_some_and(|x| (x[j] - v).abs() > 0.5) {
+                bad[src as usize] += 1;
+            }
+            let k = if glo[j] == gup[j] && glo[j] == v { 0 } else if glo[j] == gup[j] { 1 } else { 2 };
+            st[src as usize][k] += 1;
+        }
+        eprintln!(
+            "CLIQACT end: restarts {restarts} root new 0-1 fixings distinct: rows {} (later fixed same {}, opposite {}, still free {}), reduced cost {} (same {}, opposite {}, free {}); differ from the final incumbent: rows {}, reduced cost {}",
+            st[0].iter().sum::<u64>(), st[0][0], st[0][1], st[0][2], st[1].iter().sum::<u64>(), st[1][0], st[1][1], st[1][2], bad[0], bad[1]
+        );
+    });
+}
+
+fn note_root_fix(j: usize, v: u8, src: u8) {
+    ROOT_FIX.with(|r| {
+        r.borrow_mut().entry((j, v)).or_insert(src);
+    });
 }
 
 /// 木のノードの標本にするか (呼ばれるたびに数え、`EVERY` 回ごとに真、最大 `MAX` 回)
@@ -139,7 +182,7 @@ fn partition(g: &CliqueGraph, lits: &[(u32, f64)], q: &mut u64) -> (Vec<usize>, 
 
 /// 行 `i` の 1 つの側 (`sign` = 1 なら `a x >= rhs`、-1 なら `-a x >= -rhs`) を数える
 #[allow(clippy::too_many_arguments)]
-fn side(p: &MipProblem, g: &CliqueGraph, lo: &[f64], up: &[f64], i: usize, sign: f64, rhs: f64, c: &mut Counts) {
+fn side(p: &MipProblem, g: &CliqueGraph, lo: &[f64], up: &[f64], i: usize, sign: f64, rhs: f64, c: &mut Counts, root: bool) {
     let row = &p.rows[i];
     let maxlen = tunable!("ENOMOTO_T_MIP_DIAG_CLIQACT_ROWLEN", 5000usize, usize);
     // 最大の活動量: 自由な 0-1 列は文字 (係数 >= 0) に直す。ほかの列は境界の端
@@ -195,13 +238,17 @@ fn side(p: &MipProblem, g: &CliqueGraph, lo: &[f64], up: &[f64], i: usize, sign:
         return;
     }
     // 0-1 の文字 u (係数 a) を 0 にすると、最大は組の最大が 2 番目 (u が最大なら) に下がる分だけ減る
-    for (k, &(_, a)) in lits.iter().enumerate() {
+    for (k, &(u, a)) in lits.iter().enumerate() {
         let b = best[of[k]];
         let drop = if a >= b.0 { b.0 - b.1 } else { 0.0 };
         let clq_fix = m_clq - drop < rhs - tol;
         let std_fix = m_std - a < rhs - tol;
         if clq_fix && !std_fix {
             c.fix01 += 1;
+            // 文字 u は 1 でなければならない: u = x_j なら x_j = 1、u = 1 − x_j なら x_j = 0
+            if root {
+                note_root_fix((u / 2) as usize, (u % 2 == 0) as u8, 0);
+            }
         }
     }
     // ほかの列 x_j (係数 a): a x_j >= rhs - (最大 - a の端)
@@ -232,10 +279,10 @@ pub(crate) fn count_rows(p: &MipProblem, glo: &[f64], gup: &[f64], lo: &[f64], u
     let mut c = Counts::default();
     for i in 0..p.m {
         if p.row_lo[i].is_finite() {
-            side(p, &g, lo, up, i, 1.0, p.row_lo[i], &mut c);
+            side(p, &g, lo, up, i, 1.0, p.row_lo[i], &mut c, acc == 0);
         }
         if p.row_up[i].is_finite() {
-            side(p, &g, lo, up, i, -1.0, -p.row_up[i], &mut c);
+            side(p, &g, lo, up, i, -1.0, -p.row_up[i], &mut c, acc == 0);
         }
     }
     ACC.with(|a| {
@@ -258,7 +305,7 @@ pub(crate) fn count_rc(p: &MipProblem, glo: &[f64], gup: &[f64], lo: &[f64], up:
         return;
     }
     let g = graph(p, glo, gup);
-    let (mut cand, mut sf, mut nf, mut w) = (0u64, 0u64, 0u64, 0u64);
+    let (mut cand, mut sf, mut nf, mut w, mut sk) = (0u64, 0u64, 0u64, 0u64, 0u64);
     for j in 0..p.n {
         if lo[j] == up[j] || !is_bin(p, lo, up, j) {
             continue;
@@ -276,6 +323,11 @@ pub(crate) fn count_rc(p: &MipProblem, glo: &[f64], gup: &[f64], lo: &[f64], up:
         }
         // x_j を動かした後に成り立つ文字: 下限 (0) から 1 へなら x_j、上限から 0 へなら 1 − x_j
         let u = 2 * j as u32 + if at_lower { 0 } else { 1 };
+        // 隣接の見積もりが `ENOMOTO_T_MIP_DIAG_CLIQACT_RCDEG` (既定 20000) を越える列は飛ばす (nw04 は長い集合分割の行で 3.6e9 文字をたどって時間切れになった)
+        if g.degree_rows(u) > tunable!("ENOMOTO_T_MIP_DIAG_CLIQACT_RCDEG", 20000usize, usize) {
+            sk += 1;
+            continue;
+        }
         let nbrs = g.neighbors_rows(u);
         w += nbrs.len() as u64;
         let mut push = 0.0;
@@ -297,6 +349,10 @@ pub(crate) fn count_rc(p: &MipProblem, glo: &[f64], gup: &[f64], lo: &[f64], up:
         }
         if dj + push > gap * (1.0 + 1e-9) + 1e-9 {
             nf += 1;
+            // 動かせないので今の境界に固定: 下限にいれば 0、上限にいれば 1
+            if acc == 0 {
+                note_root_fix(j, (!at_lower) as u8, 1);
+            }
         }
     }
     ACC.with(|a| {
@@ -305,6 +361,7 @@ pub(crate) fn count_rc(p: &MipProblem, glo: &[f64], gup: &[f64], lo: &[f64], up:
         a.rc_std += sf;
         a.rc_new += nf;
         a.rc_work += w;
+        a.rc_skipped += sk;
     });
 }
 
@@ -317,7 +374,7 @@ pub(crate) fn report(tag: &str) {
                 continue;
             }
             eprintln!(
-                "CLIQACT {tag} {}: calls {} sides {} tighter {} infeas {} fix01 {} tighten {} skipped {} work_std {} work_clq {} ratio {:.2} | rc cand {} std {} new {} work {}",
+                "CLIQACT {tag} {}: calls {} sides {} tighter {} infeas {} fix01 {} tighten {} skipped {} work_std {} work_clq {} ratio {:.2} | rc cand {} std {} new {} work {} skipped {}",
                 if k == 0 { "root" } else { "tree" },
                 c.calls,
                 c.sides,
@@ -332,7 +389,8 @@ pub(crate) fn report(tag: &str) {
                 c.rc_cand,
                 c.rc_std,
                 c.rc_new,
-                c.rc_work
+                c.rc_work,
+                c.rc_skipped
             );
         }
     });
