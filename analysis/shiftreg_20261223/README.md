@@ -231,3 +231,49 @@ P58 1T 種 1・60 秒 (反転の線をそろえた形、gap の確かめの前�
 P58 × 300 秒 × 既定と k=16 を 4 分担 (`jobs_noise_p58_t1s1.json`・`t1s2`・`t4s1`・`t4s2`、各 116 本)。
 回し方: `cd analysis/dynparam_20261223 && python3 run_dc.py ../shiftreg_20261223/jobs_noise_p58_t1s1.json ../shiftreg_20261223/res_noise_p58_t1s1_<名>.jsonl <作業木>`
 (作業木は下の sha をビルドして lib_core.so を python/enomoto_solver/_core<EXT_SUFFIX> に写したもの)。
+
+## 10. P58 1T 種 1 の結果と、10teams (整数目的で根で閉じなくなった) の直し
+
+### 10.1 P58 1T 種 1 (fe6615601、300 秒、`res_noise_p58_t1s1_JJTM.jsonl`)
+
+- (秒+10) の比 k=16/既定: 1.032、95% 区間 [0.987, 1.100]。節点数と目的値が同じ組を 1 と数えた比 1.029 (同じ組 58 中 50)。
+- 解けた数: 既定 49、k=16 48 (mas74 が 266.0 秒 → 時間切れ)。目的値の食い違いはない。
+- 速くなった: mzzv42z 0.72、roll3000 0.76、qiu 0.86、h80x6320d 0.91、physiciansched6-2 0.93、neos5 0.93。
+- 遅くなった: 10teams 4.64 (2.3 → 46.9 秒、節点 0 → 16501)、mc11 1.31、pk1 1.26、timtab1 1.24、eil33-2 1.16、neos-911970 1.14、mas74 1.12。
+  10teams を除くと比はおよそ 1.005。
+
+### 10.2 10teams の原因
+
+- 根の LP 値・最適値は既定と同じ (924)。分かれ目は根の最初のサブ MIP (root reduced cost、1065 列) で、既定は 239 節点で 924 を見つけ、
+  k=16 は 250 節点 (上限) で解なし。その後は木に入って 16501 節点。
+- そのサブ MIP の中で、節点の LP を 1 回だけ緩めた許容で受け入れていた (247 列、gap 5.0e-7、c·x 904)。節点の下界が 904 でなく
+  904 − 5e-7 になる。サブ MIP にはまだ暫定解がないので刈りの判定は変わらないが、下界の同点が崩れて節点の選び方・擬似費用が変わる。
+- 診断の knob `ENOMOTO_DEBUG_NOISE_NOGAP` (`g` で gap を記録しない、`t` で双対を (1 − θ) に縮めない。調べる用で、正しくない下界になりうる)
+  で確かめた: `g`・`gt` は 0 節点・2.1 秒に戻り、`t` は 16501 節点のまま。gap を引くことそのものが原因。
+- 格子の点への切り上げは、報告の下界 (`step_lb`)・閉じる判定 (`step_complete`)・刈りの上限 (`prune_limit_of`、暫定解の側) にだけあり、
+  節点の LP の下界には掛かっていなかった。引く順 (先に切り上げてから引く) の誤りはない。既定では c·x そのものが格子の点なので、
+  切り上げが要らなかっただけ。
+
+### 10.3 直し (HEAD5 の判断: 証明に使う所は切り上げ前の安全な下界のまま)
+
+- `TwoStageLp` に目的値の格子を持たせる (`set_objective_grid(Some(obj_step))`)。Solver が自分の LP を作った直後 (`solve_with`、
+  主・サブ MIP・再スタート・4T の従で同じ道) に、刈りの刻み `obj_step` を渡す。格子は c·x (目的の定数項を含まない) の上で原点 0。
+  費用を変えると (`set_costs`) 元の費用に戻すまで使わない。
+- 口を 2 つに分けた。
+  - `objective()`: 安全な下界 l = c·x − gap (直す前と同じ値)。証明に使う所はすべてこちら。
+  - `objective_node()`: 整数解の下界 min(c·x, r)。r は l 以上の最小の格子の点。整数解の c·x は格子に乗り l 以上なので r 以上で、
+    min(c·x, r) ≤ r は整数解の下界として安全。c·x が格子の点ちょうどなら c·x そのもの (gap のない求解と同じ値)。格子がなければ l。
+    gap が 0 (既定) なら c·x で、値は 1 ビットも変わらない。
+- 使い分け (HEAD5 の依頼は「証明に使う所を切り上げ前の口に替える」。見落としが危険側に残らないよう向きを逆にした):
+  `lp.objective()` を読む所 (solver.rs の 122 箇所とほかのファイル) は全部そのまま l。`objective_node()` を使うのは、
+  節点の LP の下界を決める 1 箇所 (`node_obj`、solver.rs の節点の LP を解いた直後) だけ。`node_obj` の使い先のうち証明に使う
+  被約費用の固定 (`local_redcost_fixing`) と退化した双対による固定 (`degen_dual_fixing`) には、切り上げ前の `node_obj_lb` を渡す。
+  `node_obj` のほかの使い先は刈り (`node_obj >= prune_limit`)・子の下界・擬似費用の観測・推定・分枝の選び・統計で、
+  どれも整数解の下界であればよい。根の固定の記録、Lagrange・双対の証明行、衝突の行、節の右辺、強分岐の子の値は `objective()` (l) のまま。
+- 単体テスト: `objective_grid_rounds_polished_bound` (mip_lp.rs: 切り上げ、c·x を越えない、費用を変えたら使わない、`objective` は切り上げない)、
+  `objective_grid_origin_and_scale` (problem.rs: 乱数の小さな問題 300 個で、定数項 0・0.25・−7.3・1000.1 と費用の倍率 1・2.5・0.5・3 のとき、
+  Solver が渡す刻みの格子は c·x の上で原点 0、整数の点の c·x が刻みの倍数、gap を置いたとき objective ≤ objective_node ≤ 整数の最適値)。
+- 10teams k=16 (1T 種 1): 0 節点、2.2 秒、根の下界 924.0 (既定 2.3 秒)。
+- 診断 `ENOMOTO_DEBUG_OBJ_GRID=1`: gap のある求解で `objective_node` を読むたびに c·x・gap・格子を印字する。
+- 確かめ (73715c76a の上): check_default 既定・k=16 とも全部一致 (`noise/check_default_grid_*.txt`)。fuzz 一式 (`fuzz_suite_noise.sh`、k=16) は
+  1T・4T とも 15 本すべて rc 0・bad 0 (`noise/fuzz_grid_t1.txt`・`fuzz_grid_t4.txt`)。10teams 種 1 は k=0・k=16 とも 0 節点 (`noise/tenteams_grid.txt`)。
