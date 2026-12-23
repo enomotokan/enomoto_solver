@@ -18,12 +18,14 @@ def submip_secs(p):
         m = re.match(r"MIP:   sub-MIP: \d+ free columns.*?, ([\d.]+)s,", s)
         if m: tot_l += float(m.group(1))
     return tot_v if verbose else tot_l
-rows = [json.loads(l) for l in open(D / "res_gkoa_min.jsonl")]
+import os
+RES = os.environ.get("RES", "res_gkoa_min.jsonl"); LOGS = os.environ.get("LOGS", "logs_gkoa_min")
+rows = [json.loads(l) for l in open(D / RES)]
 print("問題 腕 種 | 最初の解の秒 最初の値 | 最後の値 | 限界値 | ノード | サブMIP秒 割合")
 agg = {}
 for r in rows:
     x = r["result"]; p, a, s = r["problem"], r["solver"], r["seed"]
-    sec = submip_secs(D / "logs_gkoa_min" / f"{p}_{a}_t1_s{s}.log.gz"); t = x["time"]
+    sec = submip_secs(D / LOGS / f"{p}_{a}_t1_s{s}.log.gz"); t = x["time"]
     ft = x["first_solution_time"]; fo = x["first_solution_objective"]; ob = x["objective"]
     print(f"{p} {a} {s} | {ft and round(ft,1)} {fo and round(fo,1)} | {ob and round(ob,1)} | {round(x['bound'],1)} | {x['nodes']} | {sec:.1f} {sec/t:.3f}")
     g = agg.setdefault((p, a), [0, 0, []]); g[0] += 1; g[1] += ob is not None; g[2].append(sec / t)
