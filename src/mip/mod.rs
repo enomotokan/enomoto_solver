@@ -15380,14 +15380,23 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
     let memo_on = lcg::Engine::prbenum('m');
     let memo: crate::fixhash::HashSet<u64> = if memo_on { ENUM_MEMO.with(|m| m.borrow().clone()) } else { Default::default() };
     let mut n_memo_skip = 0usize;
+    // 診断 `ENOMOTO_MIP_DEBUG_MEMOCHK=1` (道筋は変わる。数えるだけ): 記憶で飛ばす行も列挙し、その行で得が出たかを数える
+    // (外側の再スタート・サブ MIP で、前に成果のなかった行が今の境界では得を出す割合。HEAD5 の依頼 2026-12-23)
+    let memo_chk = memo_on && env_str!("ENOMOTO_MIP_DEBUG_MEMOCHK").is_some();
+    let mut memo_rows: crate::fixhash::HashSet<usize> = Default::default();
     let mut rows: Vec<(f64, usize, Vec<usize>)> = (0..prob.m)
         .filter(|&i| {
             let skip = memo_on && !memo.is_empty() && memo.contains(&enum_row_key(prob, dom, i));
             n_memo_skip += skip as usize;
+            if skip && memo_chk {
+                memo_rows.insert(i);
+                return true;
+            }
             !skip
         })
         .filter_map(|i| row_vars(dom, i).map(|v| (v.iter().map(|&j| prob.cols[j].len() as f64).sum::<f64>() / v.len() as f64, i, v)))
         .collect();
+    let mut memo_chk_n = [0usize; 2];
     if n_memo_skip > 0 && env_str!("ENOMOTO_MIP_LOG").is_some() {
         eprintln!("MIP: PRBENUM m: skipped {n_memo_skip} unchanged rows without gain in an earlier enumeration ({} candidate rows left)", rows.len());
     }
@@ -15718,6 +15727,10 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
             if gain_k == g0 {
                 ENUM_MEMO.with(|m| m.borrow_mut().insert(key));
             }
+            // 診断 `DEBUG_MEMOCHK`: 記憶で飛ばすはずだった行の列挙の結果
+            if memo_chk && memo_rows.contains(i) {
+                memo_chk_n[(gain_k > g0) as usize] += 1;
+            }
         }
         if found == 0 {
             fails += 1;
@@ -15727,6 +15740,9 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
         } else {
             fails = 0;
         }
+    }
+    if memo_chk {
+        eprintln!("MIP: MEMOCHK: {} rows the memo would skip: enumerated {}, with gain {}, without gain {}", memo_rows.len(), memo_chk_n[0] + memo_chk_n[1], memo_chk_n[1], memo_chk_n[0]);
     }
     Some((out, done, nsol))
 }
