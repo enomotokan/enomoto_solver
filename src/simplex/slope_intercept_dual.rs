@@ -6032,6 +6032,8 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         cost_eq_cache.set(Some(v));
         v
     };
+    let lc_lag = dcl::lag_on();
+    let mut lc_lag_hit = false;
     for iter_idx in 0..max_iters {
         // 手間の単位 ([`crate::ticks`]): 1 反復 = 行の数 + 前の反復の BTRAN の非零 + 価格付けで触った数
         crate::ticks::add(crate::ticks::LP, (m + last_rho_nnz + last_price_entries) as u64);
@@ -6053,7 +6055,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 kernel.density_col().expected()
             );
         }
-        if ext_check(iter_idx, phase == Phase::B, || {
+        let ext_bound = || {
             // 近道 (真の費用、双対実行可能な基底、M 側の列なし) では今の基底解の目的値が双対目的値 (下界) に
             // 等しいので、まずそれで比べる。超えたときだけ厳密な L(y) を計算し直す (双対証明用の y も残る)。
             if fast_reopt && warm_started && cost_is_true(&active_cost) {
@@ -6078,7 +6080,20 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 }
             }
             lower_bound_from_basis(std, &basis, &lu)
-        }) {
+        };
+        // 診断 `ENOMOTO_MIP_DYNCOUNT=lag` ([`dcl::LAG`]): 検査の無い反復でも下界を計る。手間の時計・LU の時計は元に戻す
+        if lc_lag && !lc_lag_hit && phase == Phase::B && ext_cutoff().is_finite() && iter_idx % tunable!("ENOMOTO_T_EXT_CUTOFF_EVERY", 8usize, usize).max(1) != 0 {
+            let (tk, st) = (crate::ticks::snap(), lu.synth_tick());
+            let b = ext_bound();
+            crate::ticks::restore(&tk);
+            lu.restore_synth_tick(st);
+            lc.add(dcl::LAG + 2, 1);
+            if b > ext_cutoff() {
+                lc_lag_hit = true;
+                lc.add(dcl::LAG, 1);
+            }
+        }
+        if ext_check(iter_idx, phase == Phase::B, ext_bound) {
             xprof("main_ext");
             if profile_phases {
                 prof_phases::report(wall_t0.elapsed().as_nanos() as usize);
@@ -6101,6 +6116,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             }
         }
         lc.add(dcl::SOLVE + 1, 1);
+        lc.add(dcl::LAG + 1, lc_lag_hit as u64);
         lc.add(lc_mb, 1);
         lc.add(lc_nb, 1);
         // 前反復終了時点で候補短縮リストが有効だったか(この反復では一旦無効にする)。
