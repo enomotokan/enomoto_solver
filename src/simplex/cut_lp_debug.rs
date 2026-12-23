@@ -6,16 +6,16 @@
 
 use super::mip_lp::TwoStageLp;
 use crate::mip::lp::SolveLimits;
-use std::collections::HashMap;
+use crate::fixhash::HashMap;
 
 /// [`crate::mip::problem::MipProblem::write_mps`] が書く自由 MPS を読む (最小化形)。
 /// 返り値: (lo, up, cost, rows, row_lo, row_up)。
 pub(crate) fn read_mps(path: &str) -> (Vec<f64>, Vec<f64>, Vec<f64>, Vec<Vec<(usize, f64)>>, Vec<f64>, Vec<f64>) {
     let s = std::fs::read_to_string(path).unwrap();
     let mut sec = "";
-    let mut row_id: HashMap<String, usize> = HashMap::new();
+    let mut row_id: HashMap<String, usize> = HashMap::default();
     let mut row_kind: Vec<char> = Vec::new();
-    let mut col_id: HashMap<String, usize> = HashMap::new();
+    let mut col_id: HashMap<String, usize> = HashMap::default();
     let (mut lo, mut up, mut cost): (Vec<f64>, Vec<f64>, Vec<f64>) = (Vec::new(), Vec::new(), Vec::new());
     let mut rows: Vec<Vec<(usize, f64)>> = Vec::new();
     let mut rhs: Vec<f64> = Vec::new();

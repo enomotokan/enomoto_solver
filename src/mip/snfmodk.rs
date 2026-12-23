@@ -413,7 +413,7 @@ pub(crate) fn group_elements(gr: &Group, rhs: &[i128], max_elems: usize, max_den
         })
         .collect();
     let mut out: Vec<Elem> = Vec::new();
-    let mut seen: std::collections::HashSet<Vec<(usize, i128)>> = std::collections::HashSet::new();
+    let mut seen: crate::fixhash::HashSet<Vec<(usize, i128)>> = crate::fixhash::HashSet::default();
     let mut add = |el: Option<Elem>, out: &mut Vec<Elem>| {
         if let Some(el) = el {
             if el.chi != 0 && seen.insert(el.w.clone()) {

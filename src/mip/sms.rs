@@ -18,7 +18,7 @@
 
 use super::cuts::RawCut;
 use super::problem::MipProblem;
-use std::collections::HashMap;
+use crate::fixhash::HashMap;
 
 /// 文字 `c` が `ENOMOTO_MIP_SMS` に含まれるか。既定 (付けない) は `p` だけ (2026-12-03 に既定化、利用者の判断、analysis/rel240b の段階 2)。
 /// `=0`・`off` で使わない
@@ -71,9 +71,9 @@ pub(crate) struct Machine {
 pub(crate) fn detect(p: &MipProblem) -> Vec<Machine> {
     let is_bin = |j: usize| p.is_int[j] && p.col_lo[j] == 0.0 && p.col_up[j] == 1.0;
     // 弧: (v, u) → (条件の列, 値, 隙間)。同じ弧が何本もあれば隙間の大きい方
-    let mut arcs: HashMap<(usize, usize), (usize, bool, f64)> = HashMap::new();
+    let mut arcs: HashMap<(usize, usize), (usize, bool, f64)> = HashMap::default();
     // 2 項の 0-1 の行から、(b1, b2, 値) で「b1 = 値 か b2 = 値」が常に成り立つ組
-    let mut or2: std::collections::HashSet<(usize, usize, bool)> = std::collections::HashSet::new();
+    let mut or2: crate::fixhash::HashSet<(usize, usize, bool)> = crate::fixhash::HashSet::default();
     for i in 0..p.m {
         let r = &p.rows[i];
         let (rl, ru) = (p.row_lo[i], p.row_up[i]);
@@ -121,7 +121,7 @@ pub(crate) fn detect(p: &MipProblem) -> Vec<Machine> {
         }
     }
     // 対: 両向きの弧があり、条件のどちらかが必ず真
-    let mut adj: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut adj: HashMap<usize, Vec<usize>> = HashMap::default();
     for (&(v, u), &(b1, v1, _)) in &arcs {
         if v >= u {
             continue;
@@ -136,7 +136,7 @@ pub(crate) fn detect(p: &MipProblem) -> Vec<Machine> {
     // 貪欲なクリーク (次数の大きい列から。使った列は外す)
     let mut verts: Vec<usize> = adj.keys().copied().collect();
     verts.sort_by_key(|&j| (std::cmp::Reverse(adj[&j].len()), j));
-    let mut used = std::collections::HashSet::new();
+    let mut used = crate::fixhash::HashSet::default();
     let mut out = Vec::new();
     for &start in &verts {
         if used.contains(&start) {
@@ -156,7 +156,7 @@ pub(crate) fn detect(p: &MipProblem) -> Vec<Machine> {
         cl.sort_unstable();
         let k = cl.len();
         let mut pj = vec![f64::INFINITY; k];
-        let mut lit = HashMap::new();
+        let mut lit = HashMap::default();
         for a in 0..k {
             for b in 0..k {
                 if a != b {
@@ -185,7 +185,7 @@ pub(crate) fn add_pos_rows(p: &mut MipProblem, machines: &[Machine]) -> usize {
         }
         for i in 0..k {
             // s_i − Σ_j p_j ℓ_{j→i} ≥ rmin。ℓ が b = 0 のとき 1 − b なので − p_j (1 − b) = − p_j + p_j b
-            let mut row: HashMap<usize, f64> = HashMap::new();
+            let mut row: HashMap<usize, f64> = HashMap::default();
             *row.entry(mc.s[i]).or_insert(0.0) += 1.0;
             let mut rhs = rmin;
             for j in 0..k {
@@ -297,7 +297,7 @@ pub(crate) fn triangle_cuts(machines: &[Machine], x: &[f64]) -> Vec<RawCut> {
                     if v <= 2.0 + 1e-6 {
                         continue;
                     }
-                    let mut co: HashMap<usize, f64> = HashMap::new();
+                    let mut co: HashMap<usize, f64> = HashMap::default();
                     let mut rhs = 2.0;
                     for &(col, val) in &tri {
                         if val {
