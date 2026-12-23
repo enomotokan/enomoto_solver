@@ -1,0 +1,125 @@
+//! 試作 `ENOMOTO_MIP_IBYLD=文字` (既定では使わない。analysis/nodesep_20261222 の 5.20 節の設計、利用者の承認済みの HEAD5 の依頼 2026-12-22):
+//! 含意から作る implied bound カット (implbd) の採り方を、根のカットのループで測った成果で決める。含意の側は
+//! `ENOMOTO_MIP_PRBSIMPLE=fn` か `ENOMOTO_MIP_PRBIMPL=1` と組で使う (既定の含意は連続列への含意を残さないので implbd がほとんど出ない)。
+//!
+//! - 数え (どの文字でも): 根のラウンドで足したカットを族 ([`super::separation::sepprof`] の分離器の番号) ごとに覚え、次のラウンドの
+//!   分離の前 (LP を解き直した後) に、その行が張り付いている (論理変数が非基底) かを数える。次の LP の前に外された行は張り付いていないと数える。
+//!   あわせて、足してから次の分離までの LP の値の伸びと手間 (手間の時計 [`crate::ticks::total`]) を、そのラウンドで足した本数の割合で族に分ける。
+//!   詳しい表示のとき、根の終わりに `MIP: IBYLD` の行で族ごとに出す。
+//! - `s` (設計の 2): implbd の張り付いた割合 (それまでの根のラウンドの合計) が、他の族を合わせた張り付いた割合を下回ったら、
+//!   次のラウンドから implbd を `forced` にせず、他の族と同じ選び (質の閾値・平行度・本数の上限) で競らせる。上回れば `forced` に戻す。
+//!   比べる相手は他の族なので、新しい決め打ちの値はない。最初のラウンド (まだ数えがない) と、implbd か他の族のどちらかがまだ
+//!   1 本も足されていない間は、今の既定のとおり `forced` で始める。
+//! - `r` (設計の 3): 根のカットのループの終わりに、implbd から足した行のうち今の LP で張り付いていない (論理変数が基底で活動が右辺より小さい)
+//!   ものを LP から外す (木に持ち込まない。外し方は [`super::Solver::remove_inactive_cuts`] と同じ形で、まとめたカットの行は外さない)。
+//! - サブ MIP では使わない。手間は手間の時計で数えるので、1 スレッドで同じ種なら結果は決まる。
+
+use super::separation::sepprof::{NSRC, SRC_FACE, SRC_IMPLBD};
+use std::collections::HashSet;
+
+/// `ENOMOTO_MIP_IBYLD` に文字 `c` が含まれるか (未設定・`0`・`off` なら使わない)
+pub(super) fn has(c: char) -> bool {
+    static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    V.get_or_init(|| env_str!("ENOMOTO_MIP_IBYLD").filter(|v| *v != "0" && *v != "off").map(|v| v.to_string()))
+        .as_deref()
+        .is_some_and(|v| v.contains(c))
+}
+
+/// 試作を使うか (どれかの文字があれば数える)
+pub(super) fn on() -> bool {
+    has('s') || has('r')
+}
+
+/// 根のカットのループの間の数え ([`super::separation::SepState`] に置く)
+#[derive(Clone, Default)]
+pub(super) struct IbYield {
+    /// 前のラウンドで足したカットの番号と族
+    last: Vec<(u64, u8)>,
+    /// 前のラウンドで足す直前の LP の値と手間の時計
+    last_obj: f64,
+    last_ticks: f64,
+    /// 族ごとの、足した本数・次の LP で張り付いていた本数・伸びの按分・手間の按分
+    added: [u64; NSRC],
+    tight: [u64; NSRC],
+    gain: [f64; NSRC],
+    work: [f64; NSRC],
+    /// implbd から足したカットの番号 (`r` で外す対象)
+    pub(super) implbd_ids: HashSet<u64>,
+    /// `s`: 今 implbd を選びに通しているか
+    pub(super) unforced: bool,
+    /// `s`: forced をやめた回数・戻した回数
+    switches: [u32; 2],
+}
+
+/// 族の番号 (面の頂点の印を除く)
+pub(super) fn family(src: u8) -> u8 {
+    src % SRC_FACE
+}
+
+impl IbYield {
+    /// 足す直前に呼ぶ: 足す行の族と、今の LP の値・手間の時計を覚える
+    pub(super) fn before_add(&mut self, fams: Vec<u8>, obj: f64, first_id: u64) {
+        self.last = fams.into_iter().enumerate().map(|(k, f)| (first_id + k as u64, f)).collect();
+        for &(id, f) in &self.last {
+            if f == SRC_IMPLBD {
+                self.implbd_ids.insert(id);
+            }
+        }
+        self.last_obj = obj;
+        self.last_ticks = crate::ticks::total();
+    }
+
+    /// 次の分離の前に呼ぶ: 前のラウンドで足した行が張り付いているかを数え、`s` の判定を更新する。
+    /// `tight_of(id)` は、その番号の行が LP にあって張り付いていれば `Some(true)`、緩んでいれば `Some(false)`、もうなければ `None`
+    pub(super) fn observe(&mut self, obj: f64, tight_of: impl Fn(u64) -> Option<bool>) {
+        if self.last.is_empty() {
+            return;
+        }
+        let dg = if obj.is_finite() && self.last_obj.is_finite() { (obj - self.last_obj).max(0.0) } else { 0.0 };
+        let dw = (crate::ticks::total() - self.last_ticks).max(0.0);
+        let share = 1.0 / self.last.len() as f64;
+        for &(id, f) in &self.last {
+            let f = f as usize;
+            if f >= NSRC {
+                continue;
+            }
+            self.added[f] += 1;
+            if tight_of(id) == Some(true) {
+                self.tight[f] += 1;
+            }
+            self.gain[f] += dg * share;
+            self.work[f] += dw * share;
+        }
+        self.last.clear();
+        if has('s') {
+            let ib = SRC_IMPLBD as usize;
+            let (ot, oa) = (0..NSRC).filter(|&f| f != ib).fold((0u64, 0u64), |(t, a), f| (t + self.tight[f], a + self.added[f]));
+            if self.added[ib] > 0 && oa > 0 {
+                // 張り付いた割合の比べ: tight_ib / added_ib < ot / oa (掛け算で比べる)
+                let unf = (self.tight[ib] as u128) * (oa as u128) < (ot as u128) * (self.added[ib] as u128);
+                if unf != self.unforced {
+                    self.switches[unf as usize ^ 1] += 1;
+                    self.unforced = unf;
+                }
+            }
+        }
+    }
+
+    /// 詳しい表示の行 (根の終わり)
+    pub(super) fn summary(&self) -> String {
+        let names = super::separation::sepprof::SRC_NAMES;
+        let mut s = String::new();
+        for f in 0..NSRC {
+            if self.added[f] > 0 {
+                s.push_str(&format!(
+                    " {} {}/{} gain {:.4e} work {:.3e}",
+                    names[f], self.tight[f], self.added[f], self.gain[f], self.work[f]
+                ));
+            }
+        }
+        format!(
+            "MIP: IBYLD: tight/added by family:{s}; implbd forced {} (unforced {} times, back {} times)",
+            !self.unforced, self.switches[0], self.switches[1]
+        )
+    }
+}

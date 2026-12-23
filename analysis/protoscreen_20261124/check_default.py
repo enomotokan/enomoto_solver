@@ -174,6 +174,12 @@ LCGBANK_FIX の `b` だけで 8765、OBJRAT はこの 6 問の道筋を変えな
 した (木のカットの行の上限、プールの上限と年齢)。mik-250-20-75-4 のノード数が 6101 → 7341 に変わった (目的値は同じ。2 回解いて同じ) ので、
 `ref_default.json` を書き直した。ほかの 5 問は一致。木の LP の行を変える形なので、木に入る問題の道筋は変わる。`ENOMOTO_MIP_TREEROWS=0` を
 引数で渡すと前の基準と全部一致する。
+2026-12-22 (3 件、利用者の承認・HEAD5 の依頼): `ENOMOTO_MIP_ROWKEEP` を既定で入 (analysis/rowkeep_20261222、付けていないときの `ENOMOTO_MIP_TREEROWS` は
+`bc`)、`ENOMOTO_MIP_DET1T` の既定を `onilkWP` → `onilkWPFG` (analysis/det1tfg_20261222)、`ENOMOTO_MIP_CLAUSELEN` を 1 スレッドだけ既定で `lt`
+(analysis/clauselen_20261211) にした。mik-250-20-75-4 のノード数が 7341 → 6757 に変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を
+書き直した。ほかの 5 問は一致。内訳: ROWKEEP だけで 5667、ROWKEEP + CLAUSELEN で 6757、DET1T の `F`・`G` はこの 6 問の道筋を変えない
+(`ENOMOTO_MIP_ROWKEEP=0` だけ渡すと 7341、`ENOMOTO_MIP_DET1T=onilkWP` だけ渡すと 6757、`ENOMOTO_MIP_CLAUSELEN=0` だけ渡すと 5667)。
+`ENOMOTO_MIP_ROWKEEP=0 ENOMOTO_MIP_DET1T=onilkWP ENOMOTO_MIP_CLAUSELEN=0` を引数で渡すと前の基準と全部一致する。
 """
 import json, os, subprocess, sys
 from pathlib import Path
