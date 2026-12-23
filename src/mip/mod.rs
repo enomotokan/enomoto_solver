@@ -11,6 +11,8 @@
 pub(crate) mod lp;
 pub(crate) mod idxset;
 pub(crate) mod rootcpu;
+// 診断 `ENOMOTO_MIP_DIAG_ROOTCUTS` (analysis/proofcmp_20261222 の 8.4 節、道筋は変えない)
+pub(crate) mod rootcutdiag;
 // 試作 `ENOMOTO_MIP_FACTOR` (既定オフ、analysis/factor_20261202): 共通部分のくくり出し
 pub(crate) mod factor;
 // 前処理の限界の効率の記録 (くくり出しの打ち切りの比べ先、analysis/factor_20261202・analysis/longpre_20261202 と共有)
@@ -141,6 +143,7 @@ pub(crate) mod alldiff;
 pub(crate) mod compsplit;
 pub(crate) mod vbclq;
 pub(crate) mod objclq;
+pub(crate) mod cliqact;
 pub(crate) mod sms;
 pub(crate) mod lscut;
 pub(crate) mod pretime;
@@ -16049,6 +16052,8 @@ pub(super) fn submip_highs(c: char) -> bool {
 
 /// 試作 `ENOMOTO_MIP_SUBCUTW` (既定は切、analysis/noinc_20261222/README.md の 5.2.3 節): サブ MIP の根のカットを残りの手間で止める形の文字。
 /// `e` ラウンドの終わりごとに、カットに使った手間の累計が期限までの残りを越えたら止める (ラウンドの上限を外し、HiGHS の停滞の判定を重ねる)、
+/// `m` `e` に重ねて、残りで回せる木のノード数 (期限の残り - 直前のラウンド) / (同じ深さ・種類の前のサブ MIP の木の 1 ノードの手間) が、それらで解が出たノード数の
+/// 最大を下回るなら止める (前の記録が無ければ `e` だけ)、
 /// `r` 入れ子の RENS のノード上限を HiGHS と同じ 200 + 親のノード数 / 20、時間の上限を
 /// 親の残りにする。止め方とサブ MIP の結果を `SUBCUTW` の行に出す
 pub(super) fn subcutw(c: char) -> bool {
