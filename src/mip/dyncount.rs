@@ -56,7 +56,7 @@ const NAMES: [&str; N] = [
     // 選びの中の強分枝の反復 / ノードの LP の反復 / 半分・2 倍の違いのうち、しきい値だけによるノード (予算の判定は同じ) / 選びの始めの信頼度のしきい値の和 × 1e3
     "sbq_iter", "sbq_nodeiter", "sbq_half_thr", "sbq_dbl_thr", "sbq_thr_e3",
     // 既定の予算 (0.125 × ノードの反復 + 25000) なら始めから予算切れだったのに強分枝をしたノード (予算を増やした腕で > 0) の、
-    // 数 / 選んだ列が 1 位と違った数 / ln の和 × 1e6 / 節約の割合 (`SBEARN` の模型) の和 × 1e6 / 切れた子 / 反復
+    // 数 / 選んだ列が 1 位と違った数 / ln の和 × 1e6 / 節約の割合 (sbquot.md 4 節の模型) の和 × 1e6 / 切れた子 / 反復
     "sbq_x_node", "sbq_x_chg", "sbq_x_ln_e6", "sbq_x_frac_e6", "sbq_x_cut", "sbq_x_iter",
     // 強分枝をしたノード全部の節約の割合の和 × 1e6 / 切れた子
     "sbq_frac_e6", "sbq_cut",
@@ -159,9 +159,9 @@ pub(crate) const PRE_US: usize = 83;
 pub(crate) const EDGE_FIX: usize = 84;
 pub(crate) const EDGE_CONF: usize = 85;
 
-/// 数えるか (`ENOMOTO_MIP_DYNCOUNT` が空・`0` 以外)
+/// 数えるか (`ENOMOTO_MIP_DYNCOUNT` が空・`0` 以外)。カットの値の影 ([`super::dyncount_cuts`]) を回している間は数えない
 pub(crate) fn on() -> bool {
-    env_str!("ENOMOTO_MIP_DYNCOUNT").is_some_and(|v| !v.is_empty() && v != "0")
+    env_str!("ENOMOTO_MIP_DYNCOUNT").is_some_and(|v| !v.is_empty() && v != "0") && !super::dyncount_cuts::in_shadow()
 }
 
 /// `k` 番を 1 つ足す (切なら何もしない)
@@ -206,7 +206,6 @@ pub(crate) fn line() -> Option<String> {
     super::dyncount_cuts::T.take(&mut body);
     super::dyncount_lp::T.take(&mut body);
     super::dyncount_branch::T.take(&mut body);
-    super::dyncount_pre::T.take(&mut body);
     Some(format!("DYNCOUNT {{{}}}", body.join(",")))
 }
 
