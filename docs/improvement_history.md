@@ -14811,3 +14811,15 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - fuzz 一式 1T・4T (`analysis/rr2_20261223/fuzz_env.sh`、出力は `default/fuzz_t{1,4}.txt`): 15 本ずつすべて rc 0・bad 0・食い違い 0。THREADS-SEEN は渡したスレッド数と一致。refbad は既知の 1 件ずつ。
   - cargo test (push_checked)。
 - 戻すとき: `ENOMOTO_MIP_RR2FIX=0` (か `off`)。試作のときは、未設定が前の形だった (`res_fx_*`・`res_p58_*` の def の腕)。
+
+## 2026-12-23: サブ MIP の根でもダイビングを回さない (`ENOMOTO_MIP_RHDIVE` の既定を `o` → `s` に、`o` で外側だけ・`=0`・`off` で前の形。利用者の了承「既定化」・HEAD5 の依頼)
+
+- 中身: 同じ日の `o` (外側の求解の根の 3 つのダイビングを回さない) に加え、サブ MIP の根でも 3 つのダイビングを回さない。Feasibility Pump は残す。
+- 根拠 (`analysis/dynparam_20261223/heurbudget.md` の 4・5 節): P58 1T 300 秒・種 1 で 0.998 [0.973, 1.029]、4T で 1.000 [0.973, 1.026] (どちらも解けた数は同じ、食い違い 0)。
+  サブ MIP の中が変わるので道筋は変わるが、1T・4T とも中立で手間だけ減る (簡素化として採る)。道筋の変わった問題: 1T timtab1 0.672 (種 2・3 は 85.1 → 75.2・91.1 → 92.5 秒) と
+  roll3000 1.871 (種 2・3 はノード数が同じ、種 1 の運)、4T neos-1456979 0.631・physiciansched6-2 1.456 など。
+- 確かめ (先端 42e3e839b0、`analysis/dynparam_20261223/rhdive_default/` の `*_s*`):
+  - check_default: 6 問とも基準と一致 (`=o` でも一致)。基準は変えていない。
+  - fuzz 一式 1T・4T: 15 本ずつすべて rc 0、bad 0・食い違い 0。THREADS-SEEN は渡したスレッド数と一致。
+  - cargo test (push_checked)。
+- 戻すとき: 外側だけ切る形は `ENOMOTO_MIP_RHDIVE=o`、前の形 (どこでも回す) は `=0` (か `off`)。
