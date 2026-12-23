@@ -558,7 +558,7 @@ fn analyze_inner(p: &MipProblem, int_ok: &[bool], with_obj: bool) -> HnfResult {
             }
         }
     }
-    let mut comp_rows: std::collections::HashMap<usize, Vec<usize>> = std::collections::HashMap::new();
+    let mut comp_rows: crate::fixhash::HashMap<usize, Vec<usize>> = crate::fixhash::HashMap::default();
     for (k, (r, _)) in erows.iter().enumerate() {
         let c = find(&mut parent, r[0].0);
         comp_rows.entry(c).or_default().push(k);

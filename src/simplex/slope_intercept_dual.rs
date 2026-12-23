@@ -2046,7 +2046,7 @@ fn dse_sample_deviation(lu: &sparse_lu::FtLu, cur: &[f64], cand: &[usize], k: us
             z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
             z ^ (z >> 31)
         };
-        let mut seen = std::collections::HashSet::with_capacity(2 * k);
+        let mut seen = crate::fixhash::HashSet::with_capacity_and_hasher(2 * k, Default::default());
         let mut v = Vec::with_capacity(k);
         while v.len() < k {
             let i = cand[(next() % c as u64) as usize];

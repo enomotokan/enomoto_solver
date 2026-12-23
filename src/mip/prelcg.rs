@@ -17,7 +17,7 @@ use super::domain::Domain;
 use super::lcg::{Engine, End, Host, Leaf, Params, ProbeOut, Under};
 use super::problem::MipProblem;
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use crate::fixhash::HashSet;
 
 /// `ENOMOTO_MIP_PRELCG` (既定は切)。値の文字:
 /// - `p`: プロービングの手を使わない (衝突から学ぶ探索だけ。比べ用)
@@ -861,7 +861,7 @@ pub(crate) fn stash_for_restart(p: &MipProblem, main: bool) {
             return None;
         }
         let newfix = |j: usize| (s.lo.get(j).is_some_and(|&l| l < s.up[j]) && p.col_lo[j] >= p.col_up[j]) || s.gone.get(j).copied().unwrap_or(false);
-        let mut seen: HashSet<u64> = HashSet::new();
+        let mut seen: HashSet<u64> = HashSet::default();
         let cl: Vec<Vec<Lit>> = s.valid.iter().filter(|c| c.iter().all(|&(j, _, _)| j < p.n && !newfix(j)) && seen.insert(key(c))).cloned().collect();
         Some(Carry { n: p.n, lo: p.col_lo.clone(), up: p.col_up.clone(), cl, eff: s.st.gain / s.st.ticks.max(1.0) })
     });
@@ -1257,11 +1257,11 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
                 solid_prev: 0,
                 other0: None,
                 tried: vec![false; prob.n],
-                units: HashSet::new(),
-                edges: HashSet::new(),
-                long_keys: HashSet::new(),
+                units: HashSet::default(),
+                edges: HashSet::default(),
+                long_keys: HashSet::default(),
                 e_arms: Vec::new(),
-                e_keys: HashSet::new(),
+                e_keys: HashSet::default(),
                 restart_eff: None,
                 last_used: 0.0,
                 grow_space: 0.0,
@@ -1285,7 +1285,7 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
                 obj_dep: false,
                 linpre_acc: Vec::new(),
                 linpre_n: 0,
-                linpre_keys: HashSet::new(),
+                linpre_keys: HashSet::default(),
                 closed_opt: false,
                 gp: 0.0,
                 gc: 0.0,
@@ -1297,7 +1297,7 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
                 node: NodeSlot::default(),
                 first_basis: None,
                 helpers: Vec::new(),
-                n_keys: HashSet::new(),
+                n_keys: HashSet::default(),
                 n_st: [0; 10],
             }
         }
@@ -2146,7 +2146,7 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
     }
     s.feas_equiv.extend(equiv.iter().copied());
     if !has('e') && !no_return {
-        let mut seen: HashSet<(usize, usize)> = HashSet::new();
+        let mut seen: HashSet<(usize, usize)> = HashSet::default();
         for (j, k, neg) in equiv {
             let (a, b) = (j.min(k), j.max(k));
             if a == b || !bin(prob, a) || !bin(prob, b) || !seen.insert((a, b)) {
@@ -2305,12 +2305,12 @@ pub(crate) fn take_for_solver(p: &MipProblem, dom: &Domain, verbose: bool) -> Op
     let mut s = s;
     let newfix = |j: usize| (s.lo.get(j).is_some_and(|&l| l < s.up[j]) && p.col_lo[j] >= p.col_up[j]) || s.gone.get(j).copied().unwrap_or(false);
     let keep = |c: &[Lit]| c.iter().all(|&(j, _, _)| j < p.n && !newfix(j));
-    let mut seen: HashSet<u64> = HashSet::new();
+    let mut seen: HashSet<u64> = HashSet::default();
     let mut cl: Vec<Vec<Lit>> = s.valid.iter().filter(|c| keep(c) && seen.insert(key(c))).cloned().collect();
     let any_new = (0..p.n).any(newfix);
     // `S`: 探索役の中でよく使われた節・LBD の小さい節から並べる (木に選んで渡す順。溜めにない節は 1 / 長さ)
     if has('S') {
-        let rank: std::collections::HashMap<u64, f64> = s.eng.clause_ranks().iter().map(|(c, r)| (key(c), *r)).collect();
+        let rank: crate::fixhash::HashMap<u64, f64> = s.eng.clause_ranks().iter().map(|(c, r)| (key(c), *r)).collect();
         let r = |c: &Vec<Lit>| rank.get(&key(c)).copied().unwrap_or(1.0 / c.len().max(1) as f64);
         cl.sort_by(|a, b| r(b).total_cmp(&r(a)));
     }
@@ -2503,7 +2503,7 @@ pub(crate) fn after_detect(mut prob: MipProblem, gens: &[Vec<usize>], main: bool
         let gens: Vec<&Vec<usize>> = gens.iter().filter(|g| g.len() == n).collect();
         let free = |j: usize| j < n && prob.col_lo[j] < prob.col_up[j];
         // 固定: 軌道で閉じる
-        let mut seen: HashSet<(usize, bool, u64)> = HashSet::new();
+        let mut seen: HashSet<(usize, bool, u64)> = HashSet::default();
         let mut q: Vec<Lit> = Vec::new();
         for &(j, up, v) in &s.feas_units {
             if free(j) && seen.insert((j, up, v.to_bits())) {
@@ -2538,7 +2538,7 @@ pub(crate) fn after_detect(mut prob: MipProblem, gens: &[Vec<usize>], main: bool
         // 同値: 軌道で閉じる (組は (小さい番号, 大きい番号, 否定か))
         let key = |a: usize, b: usize, neg: bool| (a.min(b), a.max(b), neg);
         let bin = |j: usize| j < n && prob.is_int[j] && prob.col_lo[j] == 0.0 && prob.col_up[j] == 1.0;
-        let mut eseen: HashSet<(usize, usize, bool)> = HashSet::new();
+        let mut eseen: HashSet<(usize, usize, bool)> = HashSet::default();
         let mut eq: Vec<(usize, usize, bool)> = Vec::new();
         for &(a, b, neg) in &s.feas_equiv {
             if a != b && bin(a) && bin(b) && eseen.insert(key(a, b, neg)) {
@@ -2820,7 +2820,7 @@ pub(crate) fn probe_replace(prob: &mut MipProblem, verbose: bool) -> (Option<boo
     eq.sort_unstable();
     eq.dedup();
     // 片側の含意: 今までの含意と LCG の含意を合わせ、(j, v, k, 上限か) ごとに強い方。前提の列・相手の列が固定のもの、相手の今の境界より弱いものは除く
-    let mut best: std::collections::HashMap<(u32, bool, u32, bool), f64> = std::collections::HashMap::new();
+    let mut best: crate::fixhash::HashMap<(u32, bool, u32, bool), f64> = crate::fixhash::HashMap::default();
     for &(j, v, k, upper, val) in prob.implied_bounds.iter().chain(out.implied.iter()) {
         let (ju, ku) = (j as usize, k as usize);
         if !free(ju) || !free(ku) || (upper && val >= up[ku] - tol(up[ku])) || (!upper && val <= lo[ku] + tol(lo[ku])) {
@@ -3074,9 +3074,9 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
             }
             eng.probe_cap = Some(c);
         }
-        let mut seen: HashSet<(usize, bool, u64)> = HashSet::new();
-        let mut seen_eq: HashSet<(usize, usize, bool)> = HashSet::new();
-        let mut seen_c: HashSet<(usize, u64, u64)> = HashSet::new();
+        let mut seen: HashSet<(usize, bool, u64)> = HashSet::default();
+        let mut seen_eq: HashSet<(usize, usize, bool)> = HashSet::default();
+        let mut seen_c: HashSet<(usize, u64, u64)> = HashSet::default();
         // 試作 `ENOMOTO_MIP_PRBPAR`: 写しの塊ごとの上限の数え (巡をまたいで続ける) と、どれかが上限で止まったか
         let mut par_caps: Vec<ParCap> = Vec::new();
         let mut par_stopped = false;
@@ -3171,7 +3171,7 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
         PRB_LAST.with(|c| *c.borrow_mut() = if gain { None } else { Some((n, p0.is_int.clone(), p0.col_lo.clone(), p0.col_up.clone(), out.clone())) });
     }
     {
-        let mut s: HashSet<(usize, bool, u64)> = HashSet::new();
+        let mut s: HashSet<(usize, bool, u64)> = HashSet::default();
         out.units.retain(|&(j, up, v)| s.insert((j, up, v.to_bits())));
     }
     // 境界: LCG の長さ 1 の衝突から境界を作る ({x <= v} なら x >= v + 1、{x >= v} なら x <= v − 1)。根の伝播の締めも入れる
@@ -3304,7 +3304,7 @@ pub(crate) fn probe_compare(p0: &MipProblem, p1: &MipProblem, equiv: &[(usize, u
     let mut ib = [0usize; 3];
     let mut ib_bin_by_edge = 0usize;
     // LCG の片側の含意 (段 2 の形): (j, v, k, 上限か) ごとに最も強い値
-    let mut lim: std::collections::HashMap<(u32, bool, u32, bool), f64> = std::collections::HashMap::new();
+    let mut lim: crate::fixhash::HashMap<(u32, bool, u32, bool), f64> = crate::fixhash::HashMap::default();
     for &(j, v, k, upper, val) in &out.implied {
         let e = lim.entry((j, v, k, upper)).or_insert(val);
         *e = if upper { e.min(val) } else { e.max(val) };
@@ -3848,7 +3848,7 @@ fn par_apply(prob: &mut MipProblem, res: ParRes, lo: &[f64], up: &[f64], verbose
         }
         // 節: 打ち切り値に頼らない長さ 1 は境界に (衝突 {x <= v} なら x >= v + 1、{x >= v} なら x <= v − 1)。全部を主の探索役と持ち越しの溜めに
         let mut kept: Vec<Vec<Lit>> = Vec::new();
-        let mut seen: HashSet<u64> = HashSet::new();
+        let mut seen: HashSet<u64> = HashSet::default();
         let mut dep_any = false;
         let mut changed = 0usize;
         for (c, dep) in &res.cls {

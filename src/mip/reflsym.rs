@@ -133,7 +133,7 @@ fn summarize(n: usize, gens: &[Vec<usize>], neg: Option<&[usize]>) -> (usize, us
             with_refl += 1;
         }
     }
-    let mut size = std::collections::HashMap::new();
+    let mut size = crate::fixhash::HashMap::default();
     for j in 0..n {
         *size.entry(symmetry::find(&mut uf, j)).or_insert(0usize) += 1;
     }
