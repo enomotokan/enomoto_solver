@@ -14786,3 +14786,6 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 確かめ (先端 5ce8b9853b の上、`analysis/rr2_20261223/default/`):
   - check_default: mik-250-20-75-4 のノード数が 7039 → 10283 (目的値は同じ。2 回解いて同じ。P58 1T の WS の腕と同じ) なので、`ref_default.json` を書き直した。
     ほかの 5 問は一致。`=0` で前の基準と全部一致。
+  - fuzz 一式 1T・4T (`analysis/rr2_20261223/fuzz_env.sh`、出力は `default/fuzz_t{1,4}.txt`): 15 本ずつすべて rc 0・bad 0・食い違い 0。THREADS-SEEN は渡したスレッド数と一致。refbad は既知の 1 件ずつ。
+  - cargo test (push_checked)。
+- 戻すとき: `ENOMOTO_MIP_RR2FIX=0` (か `off`)。試作のときは、未設定が前の形だった (`res_fx_*`・`res_p58_*` の def の腕)。
