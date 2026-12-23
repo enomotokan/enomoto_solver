@@ -23859,7 +23859,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 node_obj = self.lp.objective() + self.p.offset;
                 // 試作 `ENOMOTO_T_DUAL_RANGE_CHECK=4` (案 a、nodesep 5.21): 仕上げで反転しなかった列の利得の合計を下界から引く (刈りにだけ使う)
                 if crate::simplex::slope_intercept_dual::range_slack_mode() && !self.params.submip {
-                    node_obj -= crate::simplex::slope_intercept_dual::take_range_slack();
+                    let sl = crate::simplex::slope_intercept_dual::take_range_slack();
+                    if sl > 0.0 {
+                        let lim = self.prune_limit();
+                        if node_obj >= lim && node_obj - sl < lim {
+                            crate::simplex::slope_intercept_dual::rangechk_note_unpruned();
+                        }
+                        node_obj -= sl;
+                    }
                 }
                 if rs_tree {
                     rs_obj = node_obj;
