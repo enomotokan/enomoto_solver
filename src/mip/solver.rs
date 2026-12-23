@@ -6431,6 +6431,16 @@ pub(crate) fn objprobe_p_on() -> bool {
     env_str!("ENOMOTO_MIP_OBJPROBE_P").is_some_and(|v| v != "0")
 }
 
+/// `ENOMOTO_MIP_OBJPROBE_GATE=1`: カットのループの中の OBJPROBE (被約費用の固定と、[`objprobe_p_on`] ならプロービング) に、
+/// 前の門 (暫定解と LP の相対ギャップが `ENOMOTO_T_MIP_OBJPROBE_GAP` 0.1 以下) と見切り (固定の出ない回が `ENOMOTO_T_MIP_OBJPROBE_P_STREAK` 3 回
+/// 続いたら止める) をかけ直す (2026-12-23 の朝までの既定)。**2026-12-23 から既定は門なし・見切りなしで毎ラウンド回す** (利用者の了承、HEAD5 の依頼。
+/// analysis/dynparam_20261223/objprobe.md の 8 節: 門のある形と道筋の変わる P58 の 18 問で、58 問に直した比 1T 1.003 [0.990, 1.016]・4T 0.998 [0.968, 1.025]。
+/// 増える手間は被約費用の固定 (LP を解き直さない O(n)) と、固定が出たときの伝播と LP の解き直しだけ)。
+/// `ENOMOTO_MIP_OBJPROBE_P=1` (プロービングも戻す) でも門と見切りは戻る (プロービングの手間のための門だったので、前の形をまとめて戻す)
+pub(crate) fn objprobe_gate_on() -> bool {
+    env_str!("ENOMOTO_MIP_OBJPROBE_GATE").is_some_and(|v| v != "0") || objprobe_p_on()
+}
+
 pub(crate) fn stageeff(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| match env_str!("ENOMOTO_MIP_STAGEEFF") {
@@ -36860,7 +36870,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     ///   乱択丸めの時間の合計は時間上限の `ENOMOTO_T_MIP_OBJPROBE_RR_TIME_FRAC` (既定 0.02) 倍まで、ラウンド `ENOMOTO_T_MIP_OBJPROBE_RR_ROUNDS`
     ///   (既定 10) 回目まで。
     /// - `h`: `r` の一般化。軽いヒューリスティクスの束 ([`Self::objprobe_heur_bundle`]) を回す (`r` と一緒なら乱択丸めは束の中だけ)。
-    /// - `p` (C1): 打ち切り値があり、LP とのギャップが `ENOMOTO_T_MIP_OBJPROBE_GAP` (既定 0.1) 以下なら、LP で分数値の 0-1 列のうち
+    /// - `p` (C1): 打ち切り値があれば (2026-12-23 から門なし。`ENOMOTO_MIP_OBJPROBE_GATE=1` で LP とのギャップが `ENOMOTO_T_MIP_OBJPROBE_GAP` 0.1 以下のときだけ、[`objprobe_gate_on`])、LP で分数値の 0-1 列のうち
     ///   今の打ち切り値でまだ試していないものを目的の伝播つきでプロービングする ([`Self::obj_probe_core`]、HiGHS の
     ///   `separateImpliedBounds` と同じく 1 列 1 回、打ち切り値が良くなったら試し直す)。1 回に `ENOMOTO_T_MIP_OBJPROBE_MAX_COLS` 列
     ///   (既定 1000) まで、1 回の時間は `ENOMOTO_T_MIP_OBJPROBE_CALL_SECS` 秒 (既定 5) まで、合計は時間上限の
@@ -36968,15 +36978,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return;
         }
         let gap = rel_gap(self);
-        if !(gap <= tunable!("ENOMOTO_T_MIP_OBJPROBE_GAP", 0.1, f64)) {
-            return;
-        }
-        // 固定が出ないラウンドが `ENOMOTO_T_MIP_OBJPROBE_P_STREAK` (既定 3) 回続いたら、以後このループでは p を止める
-        // (kasai のようにプロービングが効かない問題では、毎ラウンドの試しが根のカットのループの時間を食い、根のカットが減って
-        // 下界が弱くなる。gap が下がって試し直しが起きたら数え直す)
-        let streak_max = tunable!("ENOMOTO_T_MIP_OBJPROBE_P_STREAK", 3usize, usize);
-        if streak_max > 0 && self.objp.p_zero_streak >= streak_max {
-            return;
+        // 門と見切りは `ENOMOTO_MIP_OBJPROBE_GATE=1` ([`objprobe_gate_on`]) のときだけ (2026-12-23 から既定は毎ラウンド回す)
+        if objprobe_gate_on() {
+            if !(gap <= tunable!("ENOMOTO_T_MIP_OBJPROBE_GAP", 0.1, f64)) {
+                return;
+            }
+            // 固定が出ないラウンドが `ENOMOTO_T_MIP_OBJPROBE_P_STREAK` (3) 回続いたら、以後このループでは p を止める
+            // (kasai のようにプロービングが効かない問題では、毎ラウンドの試しが根のカットのループの時間を食い、根のカットが減って
+            // 下界が弱くなる。gap が下がって試し直しが起きたら数え直す)
+            let streak_max = tunable!("ENOMOTO_T_MIP_OBJPROBE_P_STREAK", 3usize, usize);
+            if streak_max > 0 && self.objp.p_zero_streak >= streak_max {
+                return;
+            }
         }
         let lim = self.prune_limit();
         // 大域的に固定された整数列の数 (試し直しの判定に使う)
@@ -37002,7 +37015,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             tmax: tunable!("ENOMOTO_T_MIP_OBJPROBE_CALL_SECS", 5.0, f64).min(budget - self.objp.secs),
             // 2026-12-23 から既定でループの中のプロービングの列を試さない (見切りの本数 0 = `ENOMOTO_T_MIP_OBJPROBE_GIVEUP=0` と同じ動き。
             // 利用者の承認・HEAD5 の依頼)。同じ段の被約費用の固定 (`objprobe_rc_fix`)、固定が出たときの伝播と LP の解き直し、
-            // 門 `OBJPROBE_GAP`・`P_STREAK` は残る。根拠は analysis/dynparam_20261223/objprobe.md の 6 節: P58 の 58 問に直した比
+            // 門 `OBJPROBE_GAP`・`P_STREAK` は 2026-12-23 に外した ([`objprobe_gate_on`])。根拠は analysis/dynparam_20261223/objprobe.md の 6 節: P58 の 58 問に直した比
             // ((秒+10) の相乗平均、外す形 / 前の既定) で 1T 0.995 [0.989, 1.000] (種 1・2)・4T 1.002 [0.988, 1.017] (種 1)。
             // `ENOMOTO_MIP_OBJPROBE_P=1` で前の形 (見切り 400 本、`ENOMOTO_T_MIP_OBJPROBE_GIVEUP` で変えられる)。
             // `obj_probe_core` は呼んだまま見切り 0 で抜けるので、試した印 (`objp.tried`) の扱いも GIVEUP=0 と同じになる
