@@ -57,6 +57,7 @@ pub(crate) mod proprepair;
 pub(crate) mod clauselen;
 pub(crate) mod lcgwaste;
 pub(crate) mod submipbank;
+pub(crate) mod submipgate;
 // 知識の有効の範囲の印と数え (段 0・段 0b、analysis/knowstore_20261208)
 pub(crate) mod knowscope;
 pub(crate) mod cutconf;
@@ -3335,6 +3336,7 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     if outer {
         subb::reset();
         heur_subfix::reset();
+        submipgate::reset();
         // 試作 `ENOMOTO_MIP_OBJSHAVE`: 下界の専任が示した下界の持ち越しを戻す
         solver::OBJSHAVE_CARRY.with(|c| c.set(f64::NEG_INFINITY));
         condrev::decide(p, params.verbose);
@@ -16052,8 +16054,8 @@ pub(super) fn submip_highs(c: char) -> bool {
 }
 
 /// 試作 `ENOMOTO_MIP_SUBCUTW` (既定は切、analysis/noinc_20261222/README.md の 5.2.3 節): サブ MIP の根のカットを残りの手間で止める形の文字。
-/// `w` ラウンドの終わりごとに、期限の残りから直前のラウンドの手間を引いてもノード上限の残り × ノード 1 つの手間が残るときだけ次へ進む
-/// (ラウンドの上限を外し、HiGHS の停滞の判定を重ねる)、`r` 入れ子の RENS のノード上限を HiGHS と同じ 200 + 親のノード数 / 20、時間の上限を
+/// `e` ラウンドの終わりごとに、カットに使った手間の累計が期限までの残りを越えたら止める (ラウンドの上限を外し、HiGHS の停滞の判定を重ねる)、
+/// `r` 入れ子の RENS のノード上限を HiGHS と同じ 200 + 親のノード数 / 20、時間の上限を
 /// 親の残りにする。止め方とサブ MIP の結果を `SUBCUTW` の行に出す
 pub(super) fn subcutw(c: char) -> bool {
     env_str!("ENOMOTO_MIP_SUBCUTW").is_some_and(|v| v.contains(c))

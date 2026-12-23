@@ -1,0 +1,509 @@
+commit 186a52bf4d997c1b63d3e79352f18718dcf79848
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+MIP-INC 0.0129 2.460000000000000e2
+CUTMIX clique edges total 520 rows 260 implonly 260 implpairs 260 bin 130
+MIP: clique extension: 0 rows extended, 0 nonzeros added, 0 columns fixed, 0 duplicate and 0 dominated rows removed (520 edges, 0.00s) (net 0 nonzeros against the cap 2195)
+MIP: new incumbent 2.4600000000e2 at node 0 (0.00s) [tree]
+MIP: SHRINK presolve end: restart 0, t 0.011s, incumbent 2.4600000000e2, fixed integer columns 0, free columns 156 of 156, root reduced-cost fixings 0
+MIP: SHRINK root LP end: restart 0, t 0.020s, incumbent 2.4600000000e2, fixed integer columns 0, free columns 156 of 156, root reduced-cost fixings 0
+MIP: clique sigmoid: f 0.4854, clique cuts per root round 49
+MIP: OBJPROBE r: round 0: randomized rounding none (incumbent Some(246.0) -> Some(246.0), 0.01s, 0.08s)
+MIP: OBJPROBE r: round 1: randomized rounding none (incumbent Some(246.0) -> Some(246.0), 0.01s, 0.11s)
+MIP-INC 0.1861 2.360000000000000e2
+MIP: new incumbent 2.3600000000e2 at node 0 (0.13s) [tree]
+MIP: OBJPROBE r: round 2: randomized rounding found a solution (incumbent Some(246.0) -> Some(236.0), 0.01s, 0.13s)
+MIP-INC 0.2069 2.240000000000000e2
+MIP: new incumbent 2.2400000000e2 at node 0 (0.15s) [tree]
+MIP: OBJPROBE r: round 3: randomized rounding found a solution (incumbent Some(236.0) -> Some(224.0), 0.00s, 0.15s)
+MIP: OBJPROBE r: round 4: randomized rounding none (incumbent Some(224.0) -> Some(224.0), 0.01s, 0.18s)
+MIP: OBJPROBE r: round 5: randomized rounding none (incumbent Some(224.0) -> Some(224.0), 0.00s, 0.21s)
+MIP: OBJPROBE r: round 6: randomized rounding none (incumbent Some(224.0) -> Some(224.0), 0.00s, 0.23s)
+MIP: OBJPROBE r: round 7: randomized rounding none (incumbent Some(224.0) -> Some(224.0), 0.01s, 0.26s)
+MIP: OBJPROBE r: round 8: randomized rounding none (incumbent Some(224.0) -> Some(224.0), 0.01s, 0.28s)
+MIP: OBJPROBE r: round 9: randomized rounding none (incumbent Some(224.0) -> Some(224.0), 0.01s, 0.29s)
+MIP: LMBOOST: not used (Local-MIP improvements 0, last at 0.00s, incumbent only from the FJ thread false, gap 0.140, 0.47s)
+MIP: ROOTLCG: after the root heuristics: closed false (0.00s in this call, 0.47s)
+MIP: ROOTCAP h: root heuristics budget 1556.21s, 622.48s each (root LP 0.01s in ticks, weight 0.004, remaining 119.48s, 0.47s)
+MIP: root heuristic simple rounding: none (0.00s)
+MIP: root heuristic ZI round: none (0.00s)
+MIP: root heuristic rounding: none (0.00s)
+MIP: root heuristic shifting: none (0.00s)
+MIP: root heuristic int shifting: none (0.00s)
+MIP: root heuristic binpack: none (0.00s)
+MIP: root heuristic randomized rounding: none (0.01s)
+MIP: root heuristic interior rounding: none (0.03s)
+MIP: root heuristic root reduced cost: none (0.00s)
+MIP: root heuristic LP face: none (0.00s)
+CUTMIX clique edges total 30 rows 15 implonly 15 implpairs 15 bin 33
+CUTMIX clique edges total 24 rows 12 implonly 12 implpairs 12 bin 30
+MIP-INC 0.9325 2.130000000000000e2
+MIP: new incumbent 2.1300000000e2 at node 0 (0.88s) [RENS]
+MIP:   SUBFIX RENS try 1: target 0.60, fixing rate 0.61, depth 74, 0 backtracks, 51 free integer columns of 130, status Some(NodeLimit), nodes 50, accepted true, 0.36s (dive+sub 0.37s)
+MIP: root heuristic RENS: found (0.37s)
+MIP:   locks: fixing rate 0.91
+CUTMIX clique edges total 15 rows 15 implonly 0 implpairs 0 bin 6
+MIP: root heuristic locks: none (0.00s)
+MIP:   clique: fixing rate 1.00
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+MIP: root heuristic clique: none (0.00s)
+MIP: root heuristic vbounds (loose): none (0.00s)
+MIP: root heuristic vbounds (tight): none (0.00s)
+MIP: root heuristic RINS: none (0.00s)
+MIP: after root heuristics: incumbent Some(213.0) (0.88s)
+MIP: root objective probing: skipped (gap 9.558e-2 (LP 1.9264146080e2, incumbent 2.1300000000e2), 80 fractional binaries)
+MIP:     2.05s nodes        4 open       3 lb 1.92641461e2 ub 2.13000000e2 lp_iters 30025 sb_iters 25045 sb_lps 292 sb_secs 1.15 node_iters 218 (first 218, lps 3) heur_iters 4790 dive_iters 0 lp_rows 184 node_cut_secs 0.00
+CUTMIX clique edges total 114 rows 57 implonly 57 implpairs 57 bin 51
+CUTMIX clique edges total 30 rows 15 implonly 15 implpairs 15 bin 28
+MIP-INC 2.5749 2.120000000000000e2
+MIP: new incumbent 2.1200000000e2 at node 101 (2.52s) [tree ALNS-CP rins]
+CUTMIX clique edges total 42 rows 24 implonly 18 implpairs 18 bin 19
+CUTMIX clique edges total 181 rows 115 implonly 66 implpairs 66 bin 41
+CUTMIX clique edges total 21 rows 12 implonly 9 implpairs 9 bin 15
+CUTMIX clique edges total 30 rows 15 implonly 15 implpairs 15 bin 18
+CUTMIX clique edges total 230 rows 115 implonly 115 implpairs 115 bin 75
+CUTMIX clique edges total 72 rows 36 implonly 36 implpairs 36 bin 42
+MIP:     4.05s nodes     1465 open     302 lb 1.92797203e2 ub 2.12000000e2 lp_iters 54113 sb_iters 27586 sb_lps 452 sb_secs 1.26 node_iters 20564 (first 19589, lps 1496) heur_iters 18897 dive_iters 1103 lp_rows 170 node_cut_secs 0.01
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 1
+CUTMIX clique edges total 84 rows 42 implonly 42 implpairs 42 bin 43
+CUTMIX clique edges total 18 rows 9 implonly 9 implpairs 9 bin 24
+MIP:     6.05s nodes     3028 open     587 lb 1.93074877e2 ub 2.12000000e2 lp_iters 76012 sb_iters 29130 sb_lps 550 sb_secs 1.35 node_iters 40888 (first 38889, lps 3146) heur_iters 25606 dive_iters 1134 lp_rows 173 node_cut_secs 0.02
+CUTMIX clique edges total 132 rows 80 implonly 52 implpairs 52 bin 40
+CUTMIX clique edges total 60 rows 33 implonly 27 implpairs 27 bin 28
+CUTMIX clique edges total 24 rows 12 implonly 12 implpairs 12 bin 20
+CUTMIX clique edges total 21 rows 12 implonly 9 implpairs 9 bin 17
+CUTMIX clique edges total 36 rows 18 implonly 18 implpairs 18 bin 23
+CUTMIX clique edges total 12 rows 6 implonly 6 implpairs 6 bin 14
+CUTMIX clique edges total 42 rows 30 implonly 12 implpairs 12 bin 14
+CUTMIX clique edges total 3 rows 3 implonly 0 implpairs 0 bin 3
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+CUTMIX clique edges total 6 rows 3 implonly 3 implpairs 3 bin 3
+CUTMIX clique edges total 63 rows 21 implonly 42 implpairs 42 bin 12
+CUTMIX clique edges total 48 rows 24 implonly 24 implpairs 24 bin 27
+CUTMIX clique edges total 12 rows 6 implonly 6 implpairs 6 bin 16
+MIP:     8.05s nodes     5403 open     960 lb 1.93338090e2 ub 2.12000000e2 lp_iters 104236 sb_iters 29168 sb_lps 554 sb_secs 1.38 node_iters 69020 (first 65973, lps 5597) heur_iters 29840 dive_iters 1188 lp_rows 169 node_cut_secs 0.04
+CUTMIX clique edges total 18 rows 9 implonly 9 implpairs 9 bin 14
+CUTMIX clique edges total 104 rows 52 implonly 52 implpairs 52 bin 23
+CUTMIX clique edges total 23 rows 15 implonly 8 implpairs 8 bin 11
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+CUTMIX clique edges total 30 rows 15 implonly 15 implpairs 15 bin 11
+CUTMIX clique edges total 109 rows 44 implonly 65 implpairs 65 bin 16
+CUTMIX clique edges total 256 rows 128 implonly 128 implpairs 128 bin 67
+CUTMIX clique edges total 86 rows 43 implonly 43 implpairs 43 bin 38
+MIP:    10.05s nodes     7686 open    1353 lb 1.93418086e2 ub 2.12000000e2 lp_iters 129352 sb_iters 29464 sb_lps 592 sb_secs 1.41 node_iters 93812 (first 89874, lps 7907) heur_iters 35653 dive_iters 1216 lp_rows 172 node_cut_secs 0.06
+CUTMIX clique edges total 78 rows 39 implonly 39 implpairs 39 bin 38
+CUTMIX clique edges total 48 rows 24 implonly 24 implpairs 24 bin 30
+CUTMIX clique edges total 124 rows 62 implonly 62 implpairs 62 bin 40
+CUTMIX clique edges total 54 rows 30 implonly 24 implpairs 24 bin 25
+CUTMIX clique edges total 66 rows 33 implonly 33 implpairs 33 bin 13
+CUTMIX clique edges total 100 rows 43 implonly 57 implpairs 57 bin 21
+CUTMIX clique edges total 39 rows 19 implonly 20 implpairs 20 bin 11
+CUTMIX clique edges total 66 rows 24 implonly 42 implpairs 42 bin 10
+CUTMIX clique edges total 368 rows 184 implonly 184 implpairs 184 bin 62
+CUTMIX clique edges total 98 rows 49 implonly 49 implpairs 49 bin 31
+MIP:    12.05s nodes     9784 open    1687 lb 1.93497386e2 ub 2.12000000e2 lp_iters 155493 sb_iters 31417 sb_lps 734 sb_secs 1.49 node_iters 117976 (first 112976, lps 10091) heur_iters 39590 dive_iters 1240 lp_rows 175 node_cut_secs 0.07
+CUTMIX clique edges total 54 rows 27 implonly 27 implpairs 27 bin 36
+CUTMIX clique edges total 18 rows 9 implonly 9 implpairs 9 bin 24
+CUTMIX clique edges total 118 rows 59 implonly 59 implpairs 59 bin 44
+CUTMIX clique edges total 48 rows 24 implonly 24 implpairs 24 bin 28
+MIP:    14.25s nodes    11750 open    1953 lb 1.93543797e2 ub 2.12000000e2 lp_iters 175968 sb_iters 31569 sb_lps 750 sb_secs 1.53 node_iters 138291 (first 132846, lps 12038) heur_iters 43975 dive_iters 1248 lp_rows 172 node_cut_secs 0.09
+MIP:    16.25s nodes    13668 open    2229 lb 1.93558750e2 ub 2.12000000e2 lp_iters 199926 sb_iters 31623 sb_lps 752 sb_secs 1.56 node_iters 162171 (first 156195, lps 13960) heur_iters 44023 dive_iters 1272 lp_rows 170 node_cut_secs 0.11
+CUTMIX clique edges total 96 rows 48 implonly 48 implpairs 48 bin 40
+CUTMIX clique edges total 30 rows 15 implonly 15 implpairs 15 bin 22
+CUTMIX clique edges total 12 rows 6 implonly 6 implpairs 6 bin 10
+CUTMIX clique edges total 97 rows 33 implonly 64 implpairs 64 bin 18
+CUTMIX clique edges total 48 rows 24 implonly 24 implpairs 24 bin 17
+CUTMIX clique edges total 54 rows 27 implonly 27 implpairs 27 bin 33
+CUTMIX clique edges total 18 rows 9 implonly 9 implpairs 9 bin 22
+CUTMIX clique edges total 128 rows 64 implonly 64 implpairs 64 bin 34
+CUTMIX clique edges total 47 rows 25 implonly 22 implpairs 22 bin 20
+CUTMIX clique edges total 112 rows 56 implonly 56 implpairs 56 bin 36
+MIP:    18.25s nodes    15084 open    2437 lb 1.93591958e2 ub 2.12000000e2 lp_iters 215874 sb_iters 31623 sb_lps 752 sb_secs 1.59 node_iters 178093 (first 171537, lps 15404) heur_iters 47880 dive_iters 1298 lp_rows 169 node_cut_secs 0.12
+CUTMIX clique edges total 30 rows 15 implonly 15 implpairs 15 bin 15
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+CUTMIX clique edges total 200 rows 100 implonly 100 implpairs 100 bin 25
+CUTMIX clique edges total 66 rows 33 implonly 33 implpairs 33 bin 36
+CUTMIX clique edges total 30 rows 15 implonly 15 implpairs 15 bin 24
+CUTMIX clique edges total 118 rows 59 implonly 59 implpairs 59 bin 30
+CUTMIX clique edges total 24 rows 12 implonly 12 implpairs 12 bin 15
+CUTMIX clique edges total 30 rows 15 implonly 15 implpairs 15 bin 17
+CUTMIX clique edges total 74 rows 34 implonly 40 implpairs 40 bin 22
+CUTMIX clique edges total 33 rows 21 implonly 12 implpairs 12 bin 11
+CUTMIX clique edges total 102 rows 51 implonly 51 implpairs 51 bin 25
+CUTMIX clique edges total 414 rows 207 implonly 207 implpairs 207 bin 54
+CUTMIX clique edges total 60 rows 30 implonly 30 implpairs 30 bin 26
+MIP:    20.65s nodes    16741 open    2706 lb 1.93754486e2 ub 2.12000000e2 lp_iters 236690 sb_iters 33142 sb_lps 836 sb_secs 1.68 node_iters 197376 (first 190223, lps 17093) heur_iters 51082 dive_iters 1312 lp_rows 170 node_cut_secs 0.14
+MIP:    22.65s nodes    18724 open    3031 lb 1.93807936e2 ub 2.12000000e2 lp_iters 259821 sb_iters 33829 sb_lps 876 sb_secs 1.75 node_iters 219814 (first 211991, lps 19107) heur_iters 51094 dive_iters 1318 lp_rows 171 node_cut_secs 0.16
+CUTMIX clique edges total 60 rows 30 implonly 30 implpairs 30 bin 36
+CUTMIX clique edges total 36 rows 18 implonly 18 implpairs 18 bin 30
+CUTMIX clique edges total 155 rows 49 implonly 106 implpairs 106 bin 31
+CUTMIX clique edges total 33 rows 18 implonly 15 implpairs 15 bin 14
+CUTMIX clique edges total 84 rows 42 implonly 42 implpairs 42 bin 32
+CUTMIX clique edges total 21 rows 12 implonly 9 implpairs 9 bin 14
+CUTMIX clique edges total 30 rows 15 implonly 15 implpairs 15 bin 23
+MIP:    24.65s nodes    20089 open    3214 lb 1.93827243e2 ub 2.12000000e2 lp_iters 275850 sb_iters 33829 sb_lps 876 sb_secs 1.77 node_iters 235832 (first 227449, lps 20509) heur_iters 55131 dive_iters 1329 lp_rows 171 node_cut_secs 0.19
+CUTMIX clique edges total 56 rows 28 implonly 28 implpairs 28 bin 16
+CUTMIX clique edges total 36 rows 18 implonly 18 implpairs 18 bin 9
+CUTMIX clique edges total 36 rows 12 implonly 24 implpairs 24 bin 12
+CUTMIX clique edges total 90 rows 45 implonly 45 implpairs 45 bin 23
+CUTMIX clique edges total 142 rows 71 implonly 71 implpairs 71 bin 31
+CUTMIX clique edges total 86 rows 43 implonly 43 implpairs 43 bin 25
+CUTMIX clique edges total 18 rows 9 implonly 9 implpairs 9 bin 21
+CUTMIX clique edges total 15 rows 9 implonly 6 implpairs 6 bin 16
+CUTMIX clique edges total 208 rows 104 implonly 104 implpairs 104 bin 42
+CUTMIX clique edges total 56 rows 28 implonly 28 implpairs 28 bin 22
+CUTMIX clique edges total 160 rows 80 implonly 80 implpairs 80 bin 25
+CUTMIX clique edges total 24 rows 12 implonly 12 implpairs 12 bin 10
+CUTMIX clique edges total 66 rows 33 implonly 33 implpairs 33 bin 30
+MIP:    26.92s nodes    21965 open    3458 lb 1.93867023e2 ub 2.12000000e2 lp_iters 297623 sb_iters 33829 sb_lps 876 sb_secs 1.80 node_iters 257583 (first 248568, lps 22408) heur_iters 59405 dive_iters 1351 lp_rows 173 node_cut_secs 0.21
+MIP:    28.92s nodes    24573 open    3780 lb 1.94109799e2 ub 2.12000000e2 lp_iters 328196 sb_iters 34811 sb_lps 948 sb_secs 1.85 node_iters 287144 (first 276923, lps 25087) heur_iters 59465 dive_iters 1381 lp_rows 180 node_cut_secs 0.25
+CUTMIX clique edges total 16 rows 6 implonly 10 implpairs 10 bin 14
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 10
+CUTMIX clique edges total 102 rows 18 implonly 84 implpairs 84 bin 18
+CUTMIX clique edges total 48 rows 24 implonly 24 implpairs 24 bin 19
+CUTMIX clique edges total 16 rows 9 implonly 7 implpairs 7 bin 14
+CUTMIX clique edges total 80 rows 40 implonly 40 implpairs 40 bin 23
+CUTMIX clique edges total 79 rows 34 implonly 45 implpairs 45 bin 32
+CUTMIX clique edges total 110 rows 55 implonly 55 implpairs 55 bin 32
+CUTMIX clique edges total 124 rows 62 implonly 62 implpairs 62 bin 33
+CUTMIX clique edges total 44 rows 22 implonly 22 implpairs 22 bin 18
+CUTMIX clique edges total 92 rows 46 implonly 46 implpairs 46 bin 47
+CUTMIX clique edges total 48 rows 24 implonly 24 implpairs 24 bin 35
+MIP:    30.92s nodes    26123 open    3956 lb 1.94146682e2 ub 2.12000000e2 lp_iters 347630 sb_iters 35750 sb_lps 1000 sb_secs 1.91 node_iters 305637 (first 294749, lps 26681) heur_iters 63481 dive_iters 1383 lp_rows 171 node_cut_secs 0.28
+CUTMIX clique edges total 194 rows 97 implonly 97 implpairs 97 bin 49
+CUTMIX clique edges total 84 rows 42 implonly 42 implpairs 42 bin 37
+CUTMIX clique edges total 278 rows 139 implonly 139 implpairs 139 bin 40
+CUTMIX clique edges total 46 rows 24 implonly 22 implpairs 22 bin 18
+CUTMIX clique edges total 144 rows 72 implonly 72 implpairs 72 bin 31
+CUTMIX clique edges total 27 rows 15 implonly 12 implpairs 12 bin 16
+MIP:    32.92s nodes    27763 open    4142 lb 1.94225492e2 ub 2.12000000e2 lp_iters 368220 sb_iters 35750 sb_lps 1000 sb_secs 1.93 node_iters 326202 (first 314383, lps 28364) heur_iters 67699 dive_iters 1408 lp_rows 172 node_cut_secs 0.32
+CUTMIX clique edges total 36 rows 18 implonly 18 implpairs 18 bin 24
+CUTMIX clique edges total 12 rows 6 implonly 6 implpairs 6 bin 17
+CUTMIX clique edges total 116 rows 58 implonly 58 implpairs 58 bin 25
+CUTMIX clique edges total 84 rows 42 implonly 42 implpairs 42 bin 25
+CUTMIX clique edges total 60 rows 30 implonly 30 implpairs 30 bin 22
+CUTMIX clique edges total 55 rows 24 implonly 31 implpairs 31 bin 12
+CUTMIX clique edges total 488 rows 244 implonly 244 implpairs 244 bin 58
+CUTMIX clique edges total 72 rows 38 implonly 34 implpairs 34 bin 24
+CUTMIX clique edges total 147 rows 66 implonly 81 implpairs 81 bin 31
+CUTMIX clique edges total 27 rows 15 implonly 12 implpairs 12 bin 16
+MIP:    35.46s nodes    29872 open    4375 lb 1.94326987e2 ub 2.12000000e2 lp_iters 393989 sb_iters 35750 sb_lps 1000 sb_secs 1.96 node_iters 351942 (first 339035, lps 30526) heur_iters 71474 dive_iters 1437 lp_rows 173 node_cut_secs 0.36
+MIP:    37.46s nodes    31908 open    4657 lb 1.94336699e2 ub 2.12000000e2 lp_iters 418393 sb_iters 35750 sb_lps 1000 sb_secs 1.99 node_iters 376346 (first 362466, lps 32634) heur_iters 71474 dive_iters 1437 lp_rows 177 node_cut_secs 0.41
+CUTMIX clique edges total 104 rows 52 implonly 52 implpairs 52 bin 25
+CUTMIX clique edges total 21 rows 12 implonly 9 implpairs 9 bin 12
+CUTMIX clique edges total 18 rows 9 implonly 9 implpairs 9 bin 10
+CUTMIX clique edges total 75 rows 27 implonly 48 implpairs 48 bin 20
+CUTMIX clique edges total 54 rows 27 implonly 27 implpairs 27 bin 19
+CUTMIX clique edges total 36 rows 18 implonly 18 implpairs 18 bin 30
+CUTMIX clique edges total 12 rows 9 implonly 3 implpairs 3 bin 14
+CUTMIX clique edges total 98 rows 49 implonly 49 implpairs 49 bin 31
+CUTMIX clique edges total 27 rows 15 implonly 12 implpairs 12 bin 17
+CUTMIX clique edges total 60 rows 30 implonly 30 implpairs 30 bin 23
+CUTMIX clique edges total 78 rows 24 implonly 54 implpairs 54 bin 24
+CUTMIX clique edges total 36 rows 24 implonly 12 implpairs 12 bin 15
+CUTMIX clique edges total 132 rows 63 implonly 69 implpairs 69 bin 25
+CUTMIX clique edges total 394 rows 197 implonly 197 implpairs 197 bin 47
+CUTMIX clique edges total 124 rows 62 implonly 62 implpairs 62 bin 29
+MIP:    39.46s nodes    33123 open    4798 lb 1.94362867e2 ub 2.12000000e2 lp_iters 433382 sb_iters 35750 sb_lps 1000 sb_secs 2.01 node_iters 391322 (first 376846, lps 33881) heur_iters 75646 dive_iters 1450 lp_rows 171 node_cut_secs 0.44
+MIP:    41.46s nodes    34974 open    4969 lb 1.94418412e2 ub 2.12000000e2 lp_iters 455451 sb_iters 35750 sb_lps 1000 sb_secs 2.04 node_iters 413382 (first 398001, lps 35790) heur_iters 75664 dive_iters 1459 lp_rows 175 node_cut_secs 0.48
+CUTMIX clique edges total 84 rows 42 implonly 42 implpairs 42 bin 31
+CUTMIX clique edges total 18 rows 9 implonly 9 implpairs 9 bin 18
+CUTMIX clique edges total 54 rows 27 implonly 27 implpairs 27 bin 27
+CUTMIX clique edges total 21 rows 12 implonly 9 implpairs 9 bin 15
+CUTMIX clique edges total 16 rows 6 implonly 10 implpairs 10 bin 14
+CUTMIX clique edges total 6 rows 3 implonly 3 implpairs 3 bin 12
+CUTMIX clique edges total 84 rows 42 implonly 42 implpairs 42 bin 21
+CUTMIX clique edges total 71 rows 28 implonly 43 implpairs 43 bin 15
+CUTMIX clique edges total 110 rows 55 implonly 55 implpairs 55 bin 21
+CUTMIX clique edges total 48 rows 24 implonly 24 implpairs 24 bin 27
+CUTMIX clique edges total 18 rows 9 implonly 9 implpairs 9 bin 19
+CUTMIX clique edges total 164 rows 82 implonly 82 implpairs 82 bin 38
+MIP:    43.46s nodes    36260 open    5143 lb 1.94578374e2 ub 2.12000000e2 lp_iters 470919 sb_iters 35750 sb_lps 1000 sb_secs 2.06 node_iters 428839 (first 412873, lps 37121) heur_iters 79259 dive_iters 1470 lp_rows 176 node_cut_secs 0.52
+CUTMIX clique edges total 124 rows 62 implonly 62 implpairs 62 bin 47
+CUTMIX clique edges total 39 rows 21 implonly 18 implpairs 18 bin 24
+CUTMIX clique edges total 30 rows 15 implonly 15 implpairs 15 bin 22
+CUTMIX clique edges total 6 rows 3 implonly 3 implpairs 3 bin 12
+CUTMIX clique edges total 229 rows 69 implonly 160 implpairs 160 bin 22
+CUTMIX clique edges total 114 rows 57 implonly 57 implpairs 57 bin 26
+CUTMIX clique edges total 7 rows 6 implonly 1 implpairs 1 bin 5
+CUTMIX clique edges total 54 rows 27 implonly 27 implpairs 27 bin 33
+CUTMIX clique edges total 30 rows 15 implonly 15 implpairs 15 bin 23
+CUTMIX clique edges total 152 rows 76 implonly 76 implpairs 76 bin 36
+MIP:    45.76s nodes    37784 open    5287 lb 1.94598969e2 ub 2.12000000e2 lp_iters 489576 sb_iters 35750 sb_lps 1000 sb_secs 2.09 node_iters 447494 (first 430811, lps 38691) heur_iters 83508 dive_iters 1472 lp_rows 179 node_cut_secs 0.56
+MIP:    47.76s nodes    39605 open    5440 lb 1.94614838e2 ub 2.12000000e2 lp_iters 511623 sb_iters 35750 sb_lps 1000 sb_secs 2.12 node_iters 469518 (first 451546, lps 40614) heur_iters 83554 dive_iters 1495 lp_rows 178 node_cut_secs 0.62
+CUTMIX clique edges total 128 rows 64 implonly 64 implpairs 64 bin 22
+CUTMIX clique edges total 56 rows 28 implonly 28 implpairs 28 bin 21
+CUTMIX clique edges total 24 rows 12 implonly 12 implpairs 12 bin 14
+CUTMIX clique edges total 60 rows 30 implonly 30 implpairs 30 bin 26
+CUTMIX clique edges total 266 rows 133 implonly 133 implpairs 133 bin 50
+CUTMIX clique edges total 54 rows 27 implonly 27 implpairs 27 bin 24
+CUTMIX clique edges total 46 rows 21 implonly 25 implpairs 25 bin 19
+MIP:    49.77s nodes    40859 open    5546 lb 1.94669127e2 ub 2.12000000e2 lp_iters 528442 sb_iters 35750 sb_lps 1000 sb_secs 2.14 node_iters 486325 (first 467571, lps 41923) heur_iters 89388 dive_iters 1507 lp_rows 175 node_cut_secs 0.65
+MIP:    51.77s nodes    42778 open    5755 lb 1.94683271e2 ub 2.12000000e2 lp_iters 550246 sb_iters 35750 sb_lps 1000 sb_secs 2.16 node_iters 508110 (first 488497, lps 43884) heur_iters 89426 dive_iters 1526 lp_rows 172 node_cut_secs 0.70
+CUTMIX clique edges total 92 rows 46 implonly 46 implpairs 46 bin 37
+CUTMIX clique edges total 42 rows 21 implonly 21 implpairs 21 bin 25
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 11
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 11
+CUTMIX clique edges total 12 rows 6 implonly 6 implpairs 6 bin 5
+CUTMIX clique edges total 20 rows 10 implonly 10 implpairs 10 bin 9
+CUTMIX clique edges total 206 rows 103 implonly 103 implpairs 103 bin 44
+CUTMIX clique edges total 66 rows 33 implonly 33 implpairs 33 bin 27
+CUTMIX clique edges total 38 rows 19 implonly 19 implpairs 19 bin 14
+CUTMIX clique edges total 140 rows 70 implonly 70 implpairs 70 bin 28
+CUTMIX clique edges total 37 rows 22 implonly 15 implpairs 15 bin 12
+CUTMIX clique edges total 48 rows 24 implonly 24 implpairs 24 bin 21
+CUTMIX clique edges total 24 rows 12 implonly 12 implpairs 12 bin 18
+CUTMIX clique edges total 190 rows 95 implonly 95 implpairs 95 bin 42
+MIP:    53.77s nodes    43993 open    5870 lb 1.94707728e2 ub 2.12000000e2 lp_iters 565497 sb_iters 35750 sb_lps 1000 sb_secs 2.18 node_iters 523361 (first 503094, lps 45135) heur_iters 93672 dive_iters 1526 lp_rows 183 node_cut_secs 0.74
+CUTMIX clique edges total 188 rows 94 implonly 94 implpairs 94 bin 51
+CUTMIX clique edges total 74 rows 37 implonly 37 implpairs 37 bin 32
+CUTMIX clique edges total 30 rows 15 implonly 15 implpairs 15 bin 24
+CUTMIX clique edges total 18 rows 9 implonly 9 implpairs 9 bin 20
+CUTMIX clique edges total 148 rows 74 implonly 74 implpairs 74 bin 28
+CUTMIX clique edges total 10 rows 6 implonly 4 implpairs 4 bin 12
+CUTMIX clique edges total 60 rows 30 implonly 30 implpairs 30 bin 30
+CUTMIX clique edges total 6 rows 3 implonly 3 implpairs 3 bin 13
+CUTMIX clique edges total 76 rows 30 implonly 46 implpairs 46 bin 14
+CUTMIX clique edges total 188 rows 94 implonly 94 implpairs 94 bin 46
+MIP:    56.26s nodes    45683 open    6028 lb 1.94758357e2 ub 2.12000000e2 lp_iters 586964 sb_iters 35750 sb_lps 1000 sb_secs 2.21 node_iters 544814 (first 523566, lps 46877) heur_iters 97537 dive_iters 1540 lp_rows 183 node_cut_secs 0.78
+MIP:    58.26s nodes    47577 open    6242 lb 1.94773063e2 ub 2.12000000e2 lp_iters 608885 sb_iters 35750 sb_lps 1000 sb_secs 2.24 node_iters 566732 (first 544654, lps 48802) heur_iters 97543 dive_iters 1543 lp_rows 178 node_cut_secs 0.83
+CUTMIX clique edges total 156 rows 78 implonly 78 implpairs 78 bin 35
+CUTMIX clique edges total 69 rows 36 implonly 33 implpairs 33 bin 25
+CUTMIX clique edges total 56 rows 28 implonly 28 implpairs 28 bin 23
+CUTMIX clique edges total 188 rows 94 implonly 94 implpairs 94 bin 37
+CUTMIX clique edges total 19 rows 12 implonly 7 implpairs 7 bin 13
+CUTMIX clique edges total 218 rows 109 implonly 109 implpairs 109 bin 40
+CUTMIX clique edges total 54 rows 27 implonly 27 implpairs 27 bin 23
+CUTMIX clique edges total 48 rows 24 implonly 24 implpairs 24 bin 29
+CUTMIX clique edges total 30 rows 18 implonly 12 implpairs 12 bin 20
+MIP:    60.26s nodes    48751 open    6328 lb 1.94790644e2 ub 2.12000000e2 lp_iters 625457 sb_iters 36593 sb_lps 1064 sb_secs 2.29 node_iters 582449 (first 559768, lps 50012) heur_iters 101511 dive_iters 1555 lp_rows 183 node_cut_secs 0.86
+MIP:    62.26s nodes    50603 open    6530 lb 1.94875365e2 ub 2.12000000e2 lp_iters 648648 sb_iters 37035 sb_lps 1088 sb_secs 2.33 node_iters 605166 (first 581555, lps 51934) heur_iters 101575 dive_iters 1587 lp_rows 175 node_cut_secs 0.90
+CUTMIX clique edges total 54 rows 27 implonly 27 implpairs 27 bin 30
+CUTMIX clique edges total 18 rows 9 implonly 9 implpairs 9 bin 19
+CUTMIX clique edges total 102 rows 51 implonly 51 implpairs 51 bin 25
+CUTMIX clique edges total 31 rows 21 implonly 10 implpairs 10 bin 11
+CUTMIX clique edges total 54 rows 27 implonly 27 implpairs 27 bin 34
+CUTMIX clique edges total 30 rows 15 implonly 15 implpairs 15 bin 27
+CUTMIX clique edges total 53 rows 24 implonly 29 implpairs 29 bin 12
+CUTMIX clique edges total 80 rows 40 implonly 40 implpairs 40 bin 23
+CUTMIX clique edges total 18 rows 9 implonly 9 implpairs 9 bin 13
+MIP:    64.26s nodes    51870 open    6661 lb 1.94907173e2 ub 2.12000000e2 lp_iters 664700 sb_iters 37068 sb_lps 1090 sb_secs 2.35 node_iters 621185 (first 596669, lps 53278) heur_iters 106775 dive_iters 1587 lp_rows 176 node_cut_secs 0.95
+CUTMIX clique edges total 30 rows 15 implonly 15 implpairs 15 bin 15
+CUTMIX clique edges total 27 rows 18 implonly 9 implpairs 9 bin 13
+CUTMIX clique edges total 118 rows 59 implonly 59 implpairs 59 bin 22
+CUTMIX clique edges total 218 rows 109 implonly 109 implpairs 109 bin 39
+CUTMIX clique edges total 72 rows 36 implonly 36 implpairs 36 bin 22
+CUTMIX clique edges total 30 rows 15 implonly 15 implpairs 15 bin 18
+CUTMIX clique edges total 144 rows 72 implonly 72 implpairs 72 bin 34
+CUTMIX clique edges total 50 rows 25 implonly 25 implpairs 25 bin 21
+CUTMIX clique edges total 2 rows 2 implonly 0 implpairs 2 bin 12
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 10
+CUTMIX clique edges total 42 rows 21 implonly 21 implpairs 21 bin 25
+CUTMIX clique edges total 24 rows 15 implonly 9 implpairs 9 bin 15
+CUTMIX clique edges total 102 rows 51 implonly 51 implpairs 51 bin 31
+CUTMIX clique edges total 48 rows 24 implonly 24 implpairs 24 bin 19
+CUTMIX clique edges total 50 rows 25 implonly 25 implpairs 25 bin 26
+MIP:    66.86s nodes    53655 open    6816 lb 1.94936347e2 ub 2.12000000e2 lp_iters 687281 sb_iters 37068 sb_lps 1090 sb_secs 2.38 node_iters 643766 (first 618273, lps 55127) heur_iters 110928 dive_iters 1587 lp_rows 180 node_cut_secs 1.00
+MIP:    68.86s nodes    55486 open    7025 lb 1.95030708e2 ub 2.12000000e2 lp_iters 710463 sb_iters 37068 sb_lps 1090 sb_secs 2.41 node_iters 666937 (first 640193, lps 57033) heur_iters 110950 dive_iters 1598 lp_rows 180 node_cut_secs 1.05
+CUTMIX clique edges total 36 rows 18 implonly 18 implpairs 18 bin 21
+CUTMIX clique edges total 108 rows 54 implonly 54 implpairs 54 bin 28
+CUTMIX clique edges total 42 rows 21 implonly 21 implpairs 21 bin 17
+CUTMIX clique edges total 48 rows 24 implonly 24 implpairs 24 bin 23
+CUTMIX clique edges total 6 rows 3 implonly 3 implpairs 3 bin 12
+CUTMIX clique edges total 116 rows 58 implonly 58 implpairs 58 bin 45
+CUTMIX clique edges total 60 rows 30 implonly 30 implpairs 30 bin 32
+CUTMIX clique edges total 36 rows 18 implonly 18 implpairs 18 bin 14
+CUTMIX clique edges total 40 rows 18 implonly 22 implpairs 22 bin 21
+CUTMIX clique edges total 6 rows 3 implonly 3 implpairs 3 bin 10
+CUTMIX clique edges total 94 rows 47 implonly 47 implpairs 47 bin 28
+CUTMIX clique edges total 282 rows 141 implonly 141 implpairs 141 bin 39
+MIP:    70.86s nodes    56654 open    7167 lb 1.95068893e2 ub 2.12000000e2 lp_iters 726447 sb_iters 37923 sb_lps 1134 sb_secs 2.45 node_iters 682059 (first 654517, lps 58247) heur_iters 115588 dive_iters 1605 lp_rows 184 node_cut_secs 1.09
+MIP:    72.86s nodes    58495 open    7376 lb 1.95138796e2 ub 2.12000000e2 lp_iters 749150 sb_iters 38746 sb_lps 1192 sb_secs 2.51 node_iters 703925 (first 675419, lps 60137) heur_iters 115616 dive_iters 1619 lp_rows 179 node_cut_secs 1.15
+CUTMIX clique edges total 24 rows 12 implonly 12 implpairs 12 bin 25
+CUTMIX clique edges total 18 rows 9 implonly 9 implpairs 9 bin 22
+CUTMIX clique edges total 130 rows 65 implonly 65 implpairs 65 bin 45
+CUTMIX clique edges total 60 rows 33 implonly 27 implpairs 27 bin 28
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 11
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 11
+CUTMIX clique edges total 64 rows 25 implonly 39 implpairs 39 bin 14
+CUTMIX clique edges total 165 rows 69 implonly 96 implpairs 96 bin 29
+CUTMIX clique edges total 34 rows 18 implonly 16 implpairs 16 bin 16
+MIP:    74.86s nodes    59746 open    7535 lb 1.95183328e2 ub 2.12000000e2 lp_iters 764183 sb_iters 38746 sb_lps 1192 sb_secs 2.53 node_iters 718958 (first 689752, lps 61423) heur_iters 119073 dive_iters 1619 lp_rows 177 node_cut_secs 1.19
+MIP:    76.86s nodes    61556 open    7715 lb 1.95229986e2 ub 2.12000000e2 lp_iters 786823 sb_iters 38746 sb_lps 1192 sb_secs 2.56 node_iters 741587 (first 711320, lps 63298) heur_iters 119095 dive_iters 1630 lp_rows 180 node_cut_secs 1.25
+CUTMIX clique edges total 72 rows 36 implonly 36 implpairs 36 bin 29
+CUTMIX clique edges total 16 rows 9 implonly 7 implpairs 7 bin 13
+CUTMIX clique edges total 101 rows 28 implonly 73 implpairs 73 bin 21
+CUTMIX clique edges total 12 rows 6 implonly 6 implpairs 6 bin 9
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+CUTMIX clique edges total 12 rows 6 implonly 6 implpairs 6 bin 9
+CUTMIX clique edges total 96 rows 48 implonly 48 implpairs 48 bin 33
+CUTMIX clique edges total 18 rows 9 implonly 9 implpairs 9 bin 15
+CUTMIX clique edges total 116 rows 58 implonly 58 implpairs 58 bin 25
+CUTMIX clique edges total 4 rows 3 implonly 1 implpairs 1 bin 8
+CUTMIX clique edges total 68 rows 34 implonly 34 implpairs 34 bin 29
+CUTMIX clique edges total 30 rows 15 implonly 15 implpairs 15 bin 19
+CUTMIX clique edges total 30 rows 15 implonly 15 implpairs 15 bin 15
+CUTMIX clique edges total 48 rows 24 implonly 24 implpairs 24 bin 12
+CUTMIX clique edges total 22 rows 9 implonly 13 implpairs 13 bin 16
+CUTMIX clique edges total 54 rows 27 implonly 27 implpairs 27 bin 15
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 9
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 6
+CUTMIX clique edges total 30 rows 15 implonly 15 implpairs 15 bin 26
+CUTMIX clique edges total 12 rows 6 implonly 6 implpairs 6 bin 19
+MIP:    78.86s nodes    62723 open    7842 lb 1.95237182e2 ub 2.12000000e2 lp_iters 801580 sb_iters 38746 sb_lps 1192 sb_secs 2.58 node_iters 756325 (first 725353, lps 64528) heur_iters 123493 dive_iters 1649 lp_rows 177 node_cut_secs 1.28
+MIP:    80.86s nodes    64494 open    7991 lb 1.95265189e2 ub 2.12000000e2 lp_iters 824618 sb_iters 39132 sb_lps 1228 sb_secs 2.63 node_iters 778977 (first 746780, lps 66386) heur_iters 123493 dive_iters 1649 lp_rows 183 node_cut_secs 1.34
+CUTMIX clique edges total 68 rows 34 implonly 34 implpairs 34 bin 24
+CUTMIX clique edges total 24 rows 12 implonly 12 implpairs 12 bin 14
+CUTMIX clique edges total 116 rows 58 implonly 58 implpairs 58 bin 21
+CUTMIX clique edges total 30 rows 15 implonly 15 implpairs 15 bin 24
+CUTMIX clique edges total 18 rows 9 implonly 9 implpairs 9 bin 18
+CUTMIX clique edges total 122 rows 61 implonly 61 implpairs 61 bin 49
+CUTMIX clique edges total 84 rows 42 implonly 42 implpairs 42 bin 41
+CUTMIX clique edges total 124 rows 62 implonly 62 implpairs 62 bin 39
+MIP:    82.86s nodes    65656 open    8107 lb 1.95291310e2 ub 2.12000000e2 lp_iters 839452 sb_iters 39751 sb_lps 1266 sb_secs 2.67 node_iters 793183 (first 760222, lps 67592) heur_iters 127886 dive_iters 1658 lp_rows 193 node_cut_secs 1.38
+MIP:    84.86s nodes    67444 open    8277 lb 1.95336317e2 ub 2.12000000e2 lp_iters 862389 sb_iters 39944 sb_lps 1280 sb_secs 2.70 node_iters 815915 (first 781929, lps 69449) heur_iters 127910 dive_iters 1670 lp_rows 181 node_cut_secs 1.43
+CUTMIX clique edges total 44 rows 18 implonly 26 implpairs 26 bin 8
+CUTMIX clique edges total 27 rows 12 implonly 15 implpairs 15 bin 7
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 10
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 10
+CUTMIX clique edges total 54 rows 24 implonly 30 implpairs 30 bin 19
+CUTMIX clique edges total 16 rows 9 implonly 7 implpairs 7 bin 12
+CUTMIX clique edges total 168 rows 84 implonly 84 implpairs 84 bin 40
+CUTMIX clique edges total 28 rows 15 implonly 13 implpairs 13 bin 19
+CUTMIX clique edges total 18 rows 9 implonly 9 implpairs 9 bin 14
+CUTMIX clique edges total 9 rows 6 implonly 3 implpairs 3 bin 9
+CUTMIX clique edges total 60 rows 30 implonly 30 implpairs 30 bin 30
+CUTMIX clique edges total 6 rows 3 implonly 3 implpairs 3 bin 15
+CUTMIX clique edges total 136 rows 68 implonly 68 implpairs 68 bin 25
+CUTMIX clique edges total 31 rows 18 implonly 13 implpairs 13 bin 14
+CUTMIX clique edges total 156 rows 78 implonly 78 implpairs 78 bin 36
+MIP:    86.86s nodes    68665 open    8406 lb 1.95342544e2 ub 2.12000000e2 lp_iters 878212 sb_iters 39982 sb_lps 1282 sb_secs 2.73 node_iters 831700 (first 796785, lps 70738) heur_iters 132328 dive_iters 1670 lp_rows 187 node_cut_secs 1.47
+CUTMIX clique edges total 60 rows 30 implonly 30 implpairs 30 bin 22
+CUTMIX clique edges total 48 rows 24 implonly 24 implpairs 24 bin 22
+CUTMIX clique edges total 12 rows 6 implonly 6 implpairs 6 bin 13
+CUTMIX clique edges total 216 rows 91 implonly 125 implpairs 125 bin 25
+CUTMIX clique edges total 69 rows 24 implonly 45 implpairs 45 bin 27
+CUTMIX clique edges total 18 rows 9 implonly 9 implpairs 9 bin 17
+CUTMIX clique edges total 80 rows 40 implonly 40 implpairs 40 bin 20
+CUTMIX clique edges total 190 rows 95 implonly 95 implpairs 95 bin 35
+CUTMIX clique edges total 60 rows 30 implonly 30 implpairs 30 bin 23
+CUTMIX clique edges total 18 rows 9 implonly 9 implpairs 9 bin 22
+CUTMIX clique edges total 12 rows 6 implonly 6 implpairs 6 bin 20
+MIP:    89.32s nodes    70221 open    8526 lb 1.95401485e2 ub 2.12000000e2 lp_iters 897776 sb_iters 39982 sb_lps 1282 sb_secs 2.75 node_iters 851242 (first 815490, lps 72352) heur_iters 135987 dive_iters 1692 lp_rows 178 node_cut_secs 1.53
+MIP:    91.32s nodes    71987 open    8704 lb 1.95432151e2 ub 2.12000000e2 lp_iters 920021 sb_iters 39982 sb_lps 1282 sb_secs 2.78 node_iters 873487 (first 836784, lps 74182) heur_iters 135987 dive_iters 1692 lp_rows 180 node_cut_secs 1.60
+CUTMIX clique edges total 110 rows 55 implonly 55 implpairs 55 bin 27
+CUTMIX clique edges total 48 rows 24 implonly 24 implpairs 24 bin 18
+CUTMIX clique edges total 30 rows 15 implonly 15 implpairs 15 bin 13
+CUTMIX clique edges total 48 rows 24 implonly 24 implpairs 24 bin 25
+CUTMIX clique edges total 16 rows 9 implonly 7 implpairs 7 bin 14
+CUTMIX clique edges total 116 rows 58 implonly 58 implpairs 58 bin 33
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 7
+CUTMIX clique edges total 24 rows 12 implonly 12 implpairs 12 bin 15
+CUTMIX clique edges total 118 rows 59 implonly 59 implpairs 59 bin 47
+CUTMIX clique edges total 50 rows 25 implonly 25 implpairs 25 bin 28
+CUTMIX clique edges total 24 rows 12 implonly 12 implpairs 12 bin 9
+CUTMIX clique edges total 24 rows 12 implonly 12 implpairs 12 bin 18
+CUTMIX clique edges total 78 rows 39 implonly 39 implpairs 39 bin 24
+CUTMIX clique edges total 220 rows 110 implonly 110 implpairs 110 bin 38
+CUTMIX clique edges total 34 rows 18 implonly 16 implpairs 16 bin 15
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+CUTMIX clique edges total 39 rows 18 implonly 21 implpairs 21 bin 15
+MIP:    93.38s nodes    73147 open    8796 lb 1.95436365e2 ub 2.12000000e2 lp_iters 935351 sb_iters 40486 sb_lps 1312 sb_secs 2.81 node_iters 888295 (first 850848, lps 75399) heur_iters 140534 dive_iters 1710 lp_rows 183 node_cut_secs 1.64
+MIP:    95.38s nodes    74862 open    8939 lb 1.95482584e2 ub 2.12000000e2 lp_iters 957354 sb_iters 41158 sb_lps 1364 sb_secs 2.86 node_iters 909626 (first 871253, lps 77186) heur_iters 140534 dive_iters 1710 lp_rows 184 node_cut_secs 1.71
+CUTMIX clique edges total 18 rows 9 implonly 9 implpairs 9 bin 18
+CUTMIX clique edges total 126 rows 63 implonly 63 implpairs 63 bin 34
+CUTMIX clique edges total 49 rows 28 implonly 21 implpairs 21 bin 19
+CUTMIX clique edges total 48 rows 24 implonly 24 implpairs 24 bin 14
+CUTMIX clique edges total 24 rows 12 implonly 12 implpairs 12 bin 22
+CUTMIX clique edges total 3 rows 3 implonly 0 implpairs 0 bin 13
+CUTMIX clique edges total 134 rows 67 implonly 67 implpairs 67 bin 33
+CUTMIX clique edges total 33 rows 18 implonly 15 implpairs 15 bin 13
+CUTMIX clique edges total 196 rows 98 implonly 98 implpairs 98 bin 43
+CUTMIX clique edges total 36 rows 18 implonly 18 implpairs 18 bin 22
+CUTMIX clique edges total 72 rows 36 implonly 36 implpairs 36 bin 21
+CUTMIX clique edges total 156 rows 78 implonly 78 implpairs 78 bin 30
+CUTMIX clique edges total 32 rows 19 implonly 13 implpairs 13 bin 13
+CUTMIX clique edges total 186 rows 48 implonly 138 implpairs 138 bin 21
+CUTMIX clique edges total 30 rows 15 implonly 15 implpairs 15 bin 27
+MIP:    97.50s nodes    76132 open    9049 lb 1.95496834e2 ub 2.12000000e2 lp_iters 972906 sb_iters 41200 sb_lps 1366 sb_secs 2.88 node_iters 925106 (first 886015, lps 78511) heur_iters 145056 dive_iters 1740 lp_rows 184 node_cut_secs 1.75
+MIP:    99.50s nodes    77856 open    9203 lb 1.95586965e2 ub 2.12000000e2 lp_iters 996165 sb_iters 41234 sb_lps 1368 sb_secs 2.91 node_iters 948331 (first 908104, lps 80321) heur_iters 145056 dive_iters 1740 lp_rows 189 node_cut_secs 1.80
+CUTMIX clique edges total 114 rows 57 implonly 57 implpairs 57 bin 30
+CUTMIX clique edges total 48 rows 24 implonly 24 implpairs 24 bin 20
+CUTMIX clique edges total 36 rows 18 implonly 18 implpairs 18 bin 20
+CUTMIX clique edges total 63 rows 27 implonly 36 implpairs 36 bin 23
+CUTMIX clique edges total 42 rows 21 implonly 21 implpairs 21 bin 26
+CUTMIX clique edges total 21 rows 12 implonly 9 implpairs 9 bin 16
+CUTMIX clique edges total 48 rows 24 implonly 24 implpairs 24 bin 28
+CUTMIX clique edges total 15 rows 9 implonly 6 implpairs 6 bin 16
+CUTMIX clique edges total 56 rows 28 implonly 28 implpairs 28 bin 30
+CUTMIX clique edges total 32 rows 16 implonly 16 implpairs 16 bin 22
+MIP:   101.71s nodes    79181 open    9290 lb 1.95670106e2 ub 2.12000000e2 lp_iters 1013423 sb_iters 41234 sb_lps 1368 sb_secs 2.93 node_iters 965589 (first 924696, lps 81685) heur_iters 148205 dive_iters 1740 lp_rows 182 node_cut_secs 1.84
+MIP:   103.71s nodes    80960 open    9421 lb 1.95679671e2 ub 2.12000000e2 lp_iters 1036814 sb_iters 41234 sb_lps 1368 sb_secs 2.96 node_iters 988978 (first 946604, lps 83597) heur_iters 148209 dive_iters 1742 lp_rows 178 node_cut_secs 1.90
+CUTMIX clique edges total 96 rows 48 implonly 48 implpairs 48 bin 41
+CUTMIX clique edges total 64 rows 40 implonly 24 implpairs 24 bin 23
+CUTMIX clique edges total 54 rows 27 implonly 27 implpairs 27 bin 25
+CUTMIX clique edges total 54 rows 27 implonly 27 implpairs 27 bin 22
+CUTMIX clique edges total 9 rows 6 implonly 3 implpairs 3 bin 15
+CUTMIX clique edges total 82 rows 31 implonly 51 implpairs 51 bin 15
+CUTMIX clique edges total 146 rows 73 implonly 73 implpairs 73 bin 34
+CUTMIX clique edges total 24 rows 12 implonly 12 implpairs 12 bin 17
+CUTMIX clique edges total 42 rows 21 implonly 21 implpairs 21 bin 11
+CUTMIX clique edges total 80 rows 40 implonly 40 implpairs 40 bin 35
+MIP:   105.83s nodes    82229 open    9570 lb 1.95710948e2 ub 2.12000000e2 lp_iters 1053766 sb_iters 41886 sb_lps 1432 sb_secs 3.00 node_iters 1005267 (first 962053, lps 84942) heur_iters 152041 dive_iters 1753 lp_rows 184 node_cut_secs 1.94
+MIP:   107.83s nodes    83949 open    9768 lb 1.95743998e2 ub 2.12000000e2 lp_iters 1076195 sb_iters 42627 sb_lps 1474 sb_secs 3.06 node_iters 1026943 (first 982560, lps 86752) heur_iters 152065 dive_iters 1765 lp_rows 181 node_cut_secs 2.00
+CUTMIX clique edges total 200 rows 100 implonly 100 implpairs 100 bin 36
+CUTMIX clique edges total 56 rows 28 implonly 28 implpairs 28 bin 17
+CUTMIX clique edges total 137 rows 45 implonly 92 implpairs 92 bin 28
+CUTMIX clique edges total 40 rows 18 implonly 22 implpairs 22 bin 17
+CUTMIX clique edges total 72 rows 33 implonly 39 implpairs 39 bin 24
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 11
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 7
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 5
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 5
+CUTMIX clique edges total 110 rows 55 implonly 55 implpairs 55 bin 33
+CUTMIX clique edges total 66 rows 33 implonly 33 implpairs 33 bin 24
+CUTMIX clique edges total 20 rows 12 implonly 8 implpairs 14 bin 7
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+CUTMIX clique edges total 6 rows 3 implonly 3 implpairs 3 bin 4
+CUTMIX clique edges total 192 rows 96 implonly 96 implpairs 96 bin 44
+CUTMIX clique edges total 54 rows 27 implonly 27 implpairs 27 bin 28
+CUTMIX clique edges total 150 rows 75 implonly 75 implpairs 75 bin 50
+MIP:   109.92s nodes    85186 open    9829 lb 1.95763144e2 ub 2.12000000e2 lp_iters 1092994 sb_iters 42627 sb_lps 1474 sb_secs 3.08 node_iters 1043742 (first 998566, lps 88048) heur_iters 156047 dive_iters 1765 lp_rows 187 node_cut_secs 2.06
+MIP:   111.92s nodes    86911 open    9960 lb 1.95844860e2 ub 2.12000000e2 lp_iters 1115915 sb_iters 42627 sb_lps 1474 sb_secs 3.11 node_iters 1066660 (first 1020394, lps 89840) heur_iters 156053 dive_iters 1768 lp_rows 178 node_cut_secs 2.11
+CUTMIX clique edges total 36 rows 18 implonly 18 implpairs 18 bin 29
+CUTMIX clique edges total 24 rows 12 implonly 12 implpairs 12 bin 25
+CUTMIX clique edges total 72 rows 36 implonly 36 implpairs 36 bin 35
+CUTMIX clique edges total 42 rows 21 implonly 21 implpairs 21 bin 28
+CUTMIX clique edges total 154 rows 45 implonly 109 implpairs 109 bin 22
+CUTMIX clique edges total 36 rows 18 implonly 18 implpairs 18 bin 26
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 15
+MIP:   113.92s nodes    88325 open   10084 lb 1.95870946e2 ub 2.12000000e2 lp_iters 1133817 sb_iters 42627 sb_lps 1474 sb_secs 3.13 node_iters 1084547 (first 1037558, lps 91314) heur_iters 159425 dive_iters 1783 lp_rows 192 node_cut_secs 2.16
+MIP:   115.92s nodes    90140 open   10219 lb 1.95873349e2 ub 2.12000000e2 lp_iters 1156824 sb_iters 42627 sb_lps 1474 sb_secs 3.15 node_iters 1107554 (first 1059369, lps 93216) heur_iters 159425 dive_iters 1783 lp_rows 186 node_cut_secs 2.21
+CUTMIX clique edges total 146 rows 58 implonly 88 implpairs 88 bin 20
+CUTMIX clique edges total 84 rows 42 implonly 42 implpairs 42 bin 35
+CUTMIX clique edges total 57 rows 27 implonly 30 implpairs 30 bin 15
+CUTMIX clique edges total 48 rows 24 implonly 24 implpairs 24 bin 26
+CUTMIX clique edges total 162 rows 81 implonly 81 implpairs 81 bin 43
+CUTMIX clique edges total 42 rows 21 implonly 21 implpairs 21 bin 22
+CUTMIX clique edges total 149 rows 42 implonly 107 implpairs 107 bin 22
+CUTMIX clique edges total 180 rows 90 implonly 90 implpairs 90 bin 44
+CUTMIX clique edges total 78 rows 39 implonly 39 implpairs 39 bin 28
+CUTMIX clique edges total 24 rows 12 implonly 12 implpairs 12 bin 21
+CUTMIX clique edges total 12 rows 6 implonly 6 implpairs 6 bin 16
+CUTMIX clique edges total 60 rows 30 implonly 30 implpairs 30 bin 30
+MIP:   117.94s nodes    91307 open   10308 lb 1.95918406e2 ub 2.12000000e2 lp_iters 1172783 sb_iters 43192 sb_lps 1514 sb_secs 3.19 node_iters 1122946 (first 1073917, lps 94449) heur_iters 163252 dive_iters 1785 lp_rows 184 node_cut_secs 2.25
+MIP:   119.94s nodes    93003 open   10464 lb 1.96035626e2 ub 2.12000000e2 lp_iters 1197107 sb_iters 43610 sb_lps 1550 sb_secs 3.23 node_iters 1146845 (first 1096699, lps 96238) heur_iters 163266 dive_iters 1792 lp_rows 189 node_cut_secs 2.30
+MIP:   119.95s nodes    93011 open   10470 lb 1.96035626e2 ub 2.12000000e2 lp_iters 1197173 sb_iters 43610 sb_lps 1550 sb_secs 3.23 node_iters 1146911 (first 1096765, lps 96247) heur_iters 163266 dive_iters 1792 lp_rows 189 node_cut_secs 2.30
+MIP: DFSBB4: d 80.0 (frac), L 240, root fractional 80, integers 130, mean depth of dive bottoms 32.0 (40823 dives)
+MIP: PLUNGEDEEP: mode -, dives 41681, ended by nodes 413 depth 0 bound 0 infeasible leaf 3462 pruned 36945 other 861; chosen sibling 0 queue 0, no sibling 1084; open max 10470
+MIP: PLUNGEDEEP phi: skipped (no incumbent) 0, cutoff drops 1; sibling [n 40597 dPhi/ticks 6.165e-12 (closed 3.383e-12 rise 2.781e-12 udrop 0.000e0) dPhi1/ticks 2.478e-7 udrop dives 0 udrop sum 0.000e0] queue [n 1084 dPhi/ticks 3.905e-10 (closed 6.770e-11 rise 2.789e-10 udrop 4.392e-11) dPhi1/ticks -3.475e-6 udrop dives 1 udrop sum 9.978e-1]
+MIP: PAR4ROLE: helpers a 0 b 0, helper solutions 0, accepted as incumbent 0, s heuristics while waiting 0 found 0
+MIP: leaves with all integer columns fixed and no LP result (all threads, cumulative): 0; closed by a fresh LP: infeasible 0 at the prune limit 0 new incumbent 0; left unresolved 0
+MIP: SUBFIX summary: dives 1 sub-MIPs 1 accepted 1 root-infeasible retries 0 below 0.1 0; success 1 (mean rate 0.61), infeasible 0 (mean rate NaN)
+MIP: FP_STATS calls 28 found 28 passes 85 conflicts 0 caps 0 fixed_not_found 57 | ends integral_lp 0 rounding 28 cycle 0 budget 0 lp_stop 0 passes100 0 | conflict_pos_permille_avg 0
+MIP: solve returned TimeLimit after 120.01s (time limit 120.00s; 120.01s from the entry of solve_mip)
+MIP: POLISH_STRICT=2: incumbent polishes 0 (replaced 0), 0.000s; polished on acceptance (POLISH_NEED) 206
+MIP: ORIGCHK: checked 5 incumbents in the original problem, 0 violated it beyond rounding, 0 polished there (value replaced), 0 rejected, 0 not mappable, 0.000s; integral node LPs branched instead of closed 0
+{"status": "time_limit", "objective": 212.00000000000003, "bound": 197.0, "nodes": 93011, "time": 120.00879573999555, "root_bound": 192.64146080137718, "root_lp_value": 183.36255497382194, "root_lp_time": 0.009356641, "first_solution_time": 0.012866461, "first_solution_objective": 246.0, "warn": []}
