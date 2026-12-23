@@ -92,6 +92,12 @@ pub(crate) struct Shared {
     wstop: Vec<Arc<AtomicBool>>,
     /// 打ち切りの時刻 (根に入るまでは求解の時間の上限、根に入ったら今の FJ のスレッドと同じ秒数)
     deadline: Mutex<(Instant, Instant)>,
+    /// 求解の期限 ([`start`] の時点の時間の上限。[`SOLVE_DL`])。止めて待つ ([`Chain::stop_join`]) ときにこれを過ぎていれば `late` を立てる
+    solve_dl: Option<Instant>,
+    /// 求解の期限の後に止めた印。worker はこれを止める合図 ([`crate::cancel::with_halt`]) にして走り、Local-MIP は毎手これを見る
+    /// ([`super::localmip::HALT_STEP`])。期限の前に止めるとき (根のカットのループの終わりなど) は立てないので、道筋は前と同じ
+    /// (neos-848589 4T・60 秒で、止めの合図の後も Local-MIP の 16 手ごとの確かめの間に掃引と LP の磨きが続き 3 秒越えた。analysis/tlover_20261222)
+    late: Arc<AtomicBool>,
     epoch: Mutex<Epoch>,
     epoch_ver: AtomicU64,
     /// 根の問題の版 (根に入るまでは `u64::MAX`)
@@ -1172,6 +1178,9 @@ impl Chain {
     /// 止めの合図を出し、スレッドが終わるのを待つ (2 回目からは何もしない)
     fn stop_join(&mut self) {
         self.sh.ls_end();
+        if self.sh.solve_dl.is_some_and(|d| Instant::now() >= d) {
+            self.sh.late.store(true, Ordering::Relaxed);
+        }
         self.sh.stop.store(true, Ordering::Relaxed);
         for w in &self.sh.wstop {
             w.store(true, Ordering::Relaxed);
@@ -1933,6 +1942,8 @@ fn spawn(q: Arc<MipProblem>, k: usize, deadline: (Instant, Instant), t0: Instant
         lent: AtomicUsize::new(0),
         wstop: (0..k).map(|_| Arc::new(AtomicBool::new(false))).collect(),
         deadline: Mutex::new(deadline),
+        solve_dl: SOLVE_DL.lock().ok().and_then(|g| *g),
+        late: Arc::new(AtomicBool::new(false)),
         epoch: Mutex::new(Epoch { ver: 0, prob: q.clone() }),
         epoch_ver: AtomicU64::new(0),
         root_ver: AtomicU64::new(if root { 0 } else { u64::MAX }),
@@ -1969,13 +1980,20 @@ fn spawn(q: Arc<MipProblem>, k: usize, deadline: (Instant, Instant), t0: Instant
         .map(|id| {
             let sh = sh.clone();
             let seed = base.wrapping_add((id as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
-            std::thread::spawn(move || worker(sh, id, seed))
+            std::thread::spawn(move || {
+                let late = sh.late.clone();
+                super::localmip::HALT_STEP.with(|c| c.set(true));
+                crate::cancel::with_halt(Some(late), || worker(sh, id, seed))
+            })
         })
         .collect();
     (sh, handles)
 }
 
 /// 前処理の途中 (軽い縮約の後、重い前処理の前) で呼ぶ: 立っていれば FJ・Local-MIP のスレッドを立てる。戻り値はプロービングに回すスレッドの数
+/// 外側の求解の期限 ([`start`] が置く。再スタートの後に立て直す連鎖 ([`spawn`]) も同じものを使う)
+static SOLVE_DL: Mutex<Option<Instant>> = Mutex::new(None);
+
 pub(crate) fn start(prob: &MipProblem) -> Option<usize> {
     let (threads, tl, t0, verbose, seed) = PENDING.with(|p| p.take())?;
     if super::heuristics::fj_feas_extend(prob) || prob.n == 0 {
@@ -1984,6 +2002,9 @@ pub(crate) fn start(prob: &MipProblem) -> Option<usize> {
     let par = prepar_share(threads);
     let k = threads.saturating_sub(par.unwrap_or(1)).max(1);
     let far = if tl.is_finite() { t0 + Duration::from_secs_f64(tl.max(0.0)) } else { t0 + Duration::from_secs(1 << 30) };
+    if let Ok(mut g) = SOLVE_DL.lock() {
+        *g = tl.is_finite().then_some(far);
+    }
     let (sh, handles) = spawn(Arc::new(prob.clone()), k, (far, far), t0, verbose, 0, false, seed);
     // `C`: 主の時計を出し始める (連鎖のスレッドは立ってから自分で出す。どちらも 0 から)
     if let Some(ls) = &sh.ls {
