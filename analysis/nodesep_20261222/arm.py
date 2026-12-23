@@ -9,7 +9,9 @@
   fnsel (fn + ENOMOTO_MIP_IMPLBD_SELECT=1: implied bound カットも選びを通す) /
   fn2・fn3・fn23 (fn + 試作 ENOMOTO_MIP_IBYLD=s・r・sr: implbd の採り方を成果で決める、5.20 節の設計の 2・3) /
   fnq・fnqr (fn + IBYLD=q・qr: implbd に前のラウンドで張り付いた本数の枠を付ける) /
-  fnh (fn + IBYLD=h: implbd を HiGHS 流の選び (平行度 0.1) で implbd の中だけで絞る)。
+  fnh (fn + IBYLD=h: implbd を HiGHS 流の選び (平行度 0.1) で implbd の中だけで絞る) /
+  fnhc (fn + IBYLD=hc: h の選びを相手が連続列の implbd だけに掛ける) /
+  pihc (PRBIMPL=1 + IBYLD=hc: 前処理は既定のまま、連続列への含意だけ足して hc で選ぶ)。
 - どの腕も診断 ENOMOTO_MIP_DEBUG_SEPPROF (根の分離器ごとの候補・採った数) と ENOMOTO_MIP_DEBUG_PROBE_IMPLIED (含意の数) を付ける
   (出すだけ。SEPPROF は時刻を読むので秒にわずかに効く。3 腕とも同じ)。
 - 1T、ENOMOTO_MIP_LOG=1、開始解・打ち切り値なし。ログ全体を logs/arm/ に gz で残す。
@@ -44,7 +46,7 @@ ENV = {"def": {}, "np": {"ENOMOTO_MIP_PRELCG": "AQJUK"}, "npvb": {"ENOMOTO_MIP_P
        "pi": {"ENOMOTO_MIP_PRBIMPL": "1"}, "fnsel": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_IMPLBD_SELECT": "1"},
        "fn2": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_IBYLD": "s"}, "fn3": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_IBYLD": "r"},
        "fn23": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_IBYLD": "sr"},
-       "fnq": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_IBYLD": "q"}, "fnh": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_IBYLD": "h"}, "fnqr": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_IBYLD": "qr"}, "pivb": {"ENOMOTO_MIP_PRBIMPL": "1", "ENOMOTO_MIP_VB_IMPL": "1"}}
+       "fnq": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_IBYLD": "q"}, "fnh": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_IBYLD": "h"}, "fnhc": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_IBYLD": "hc"}, "pihc": {"ENOMOTO_MIP_PRBIMPL": "1", "ENOMOTO_MIP_IBYLD": "hc"}, "fnqr": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_IBYLD": "qr"}, "pivb": {"ENOMOTO_MIP_PRBIMPL": "1", "ENOMOTO_MIP_VB_IMPL": "1"}}
 
 
 def parse(err):
@@ -63,6 +65,8 @@ def parse(err):
     d["pre_secs"] = float(pre[0]) if pre else None
     yl = re.findall(r"MIP: IBYLD: tight/added by family:(.*)", err)
     d["ibyld"] = yl[-1].strip() if yl else None
+    hs = re.findall(r"MIP: IBYLD h: selected (\d+) of (\d+) implied bound candidates \([^)]*\), kept (\d+) others", err)
+    d["ibyld_h"] = [sum(int(t[0]) for t in hs), sum(int(t[1]) for t in hs), sum(int(t[2]) for t in hs)] if hs else None
     vb = re.findall(r"VB_IMPL: (\d+) variable bounds", err)
     d["vb_impl"] = int(vb[0]) if vb else None
     return d

@@ -50,3 +50,44 @@
 
 | 印 | 消したコミット | check_default | cargo test |
 |---|---|---|---|
+| CUTPOOL_PROP_BE (d・b・BE_TW) | 3f0391962 (片付け 1) | 全部一致 (`check_default_b1.out`) | 557 通過 |
+| SYM_UNION (=1・=2・=3) | 3f0391962 | 同上 | 同上 |
+| HSTREE | 3f0391962 (dive_fix の切り出しは残す) | 同上 | 同上 |
+| CUTNOCAP (r・m・h) | 3f0391962 | 同上 | 同上 |
+| SUBGATE | 547d66953 (片付け 2) | 全部一致 (`check_default_b2.out`) | 557 通過 |
+| SUBCUTW (w・e・m・r) | 547d66953 | 同上 | 同上 |
+| RBAL (h ①・c ②) | 547d66953 | 同上 | 同上 |
+| SUBROOT | 547d66953 | 同上 | 同上 |
+| ROOTRECUT | 547d66953 (診断 RECUTDUMP・RECUTEVAL は残す) | 同上 | 同上 |
+| 古い PRBGAIN (prelcg.rs) | 547d66953 | 同上 | 同上 |
+| LCGBANK_FIX の b・LCGBANK_FIXB | 49aab50dd (片付け 3) | 全部一致 (`check_default_b3.out`) | 557 通過 |
+| NODESEPCAP の u・a | 49aab50dd (既定 c・診断 t は残す) | 同上 | 同上 |
+| IBYLD の s・q・r | 49aab50dd (h と数えは残す) | 同上 | 同上 |
+| CUTSEL_ADAPT | 955108adc (片付け 4) | 全部一致 (`check_default_b4.out`) | 557 通過 |
+| PLUNGEDEEP の t・r・n | 955108adc (腕 l と数えは plunge_20261222 の 8 節のとおり残す) | 同上 | 同上 |
+
+### 2.1 消すコードがなかったもの
+
+- ENUMLEAF・REPRBNBR: src に入っていない (prepass1_20261222 §7.2・7.3 で入れずに捨てた)。
+- PRBEXT2 の a・w・b: 今の src には e・f・g しかない (b は det1tfg_20261222 の 9.4 節の時点で外してあった)。
+- CUTSEL の MIN_REL=0: 既存のつまみ `ENOMOTO_T_CUTSEL_MIN_REL` の値なので消すコードがない。
+- CUTSEL の「B」: rootbound_20261222 の 9 節の「強分枝の予算を手間で数える形 (B)」と読んだ。強分枝 (FinV・FVQq) と重なるので後回し。
+- nestmin・nestwide と外側の -sc: 環境変数の組 (`ENOMOTO_MIP_SUBMIP_HIGHS=-sc` と RENS のつまみ) で、試作のコードはない。
+| FJLCG1T | 993fe5a91 (片付け 5): fjlcg1t.rs、prechain.rs の Baton・BATON_MODE・baton_on・baton_attached・baton_give・chain_best_root・chain_best_z・PRE1T_SECS、solver.rs の根の LP の合間・受け取り口・attach_prechain の交互の連鎖の枝・take_chain_now、StructType::class_share (FJLCG1T の事前にだけ使っていた) | 全部一致 (`check_default_b5.out`) | 557 通過、4T の mip:: 242 通過 |
+| RSTINC | c7023c073 (片付け 6) mod.rs の再スタートの後の開始解を FJ で直す枝と rstinc_on。診断 RSTINC_DIAG は残す。HNG2 の了承 (RSTNB と同じ maybe_restart の近く) | 全部一致 (`check_default_b6.out`) | 557 通過、4T の mip:: 242 通過 |
+| RSTNOFJ | c7023c073 (片付け 6) rstnofj_on・rstnofj_skip と根の LP の前の FJ を飛ばす枝 | 同上 | 同上 |
+| OBJPROBE_J (g・c) | c7023c073 (片付け 6) objprobe_j・objprobe_j_c・objprobe_j_over と ObjProbeState の j_* の欄 | 同上 | 同上 |
+| GAP1 の r | c7023c073 (片付け 6) 子の選び方 (根の LP 解からの距離の重み) と GAP1_ROOT_X。u・w は既定なので残す。`=uwr` の r はほかの知らない文字と同じく無視される | 同上 | 同上 |
+| TSBE | c7023c073 (片付け 6) tsbe.rs、solver.rs の欄・判定・数え、rowkeep.rs の rk_tree_rate (HsTC の treesep.md 4 節の一覧のとおり。rk_tree_obs は残す) | 同上 | 同上 |
+| CLIQACT (APPLY と診断 DIAG_CLIQACT) | c7023c073 (片付け 6) cliqact.rs、clique.rs の lit_cliques、solver.rs の根と木の呼び出し・cliqact_root・begin/end (FKBv の cliqact.md の最後の節) | 同上 | 同上 |
+| RSTNB | c7023c073 (片付け 6) rstnb_on と maybe_restart の行の走査の 1 行 (HNG2 の依頼、rowdeg_20261223 §5)。診断 DEBUG_ROWDEG は残す | 同上 | 同上 |
+
+### 2.2 残したもの (持ち主・HEAD5 の判断)
+
+- PLUNGEDEEP の l (HEAD5)、GAP1 の u・w (既定)、CUTSEL の B = 前からある `ENOMOTO_MIP_CUTSEL_HIGHS` (HEAD5: 試作ではない)。
+- PRR_SMALLER は 2026-12-23 に既定になった (GU3W)。除外の一覧から外した。=0 の道は残す。
+
+### 2.3 fuzz (片付け 1〜5 の後、`fuzz_def.sh`、出力 `fuzz_def.out`)
+
+1T・4T とも 15 種すべて bad 0 (tiny・highs・objint・objint2・slack・domcol・eqlit・fc・bigbound・bigm・sym1・sym2・rcbig・symrestart (種 200)・rowcost)。
+slack の行の「bad 0 of 0」は台本の数え方の違いで、ログの最後の行は「1000 問、食い違い 0」。
