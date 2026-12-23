@@ -121,5 +121,5 @@
 - 1T・4T とも、58 問に直した比は 1 を切る (0.978・0.987)。ただし、得は 30n20b8 の 1 問だけから来ている。その 1 問は 1T・4T × 種 3 つの 6 回すべてで 2.6〜5.2 倍速い。根の LP の大きさの差ではなく、LCG の側で効いていると見ている (5.3、推測を含む)。
 - 残りの 7 問は 1 付近で、うち 2 問は 1T と 4T で向きが逆。
 - 値が 1 つ減り、理屈も素直になる (払った後の手間で小さくなった問題を捨てない)。決め打ちの値を減らす候補として HEAD5 に判断を任せる。
-- 確かめ: cargo test は通った (push_checked)。fuzz 一式 (`prrfuzz.sh`、submipgate の 15 本と同じ、`ENOMOTO_MIP_PRR_SMALLER=1`、es_prr 49214bf378 の build) は、1T・4T とも 15 本すべて bad 0・食い違い 0・rc 0 (`prrfuzz_summary.txt`。fuzz_tiny の refbad 1 は参照側の数で、ほかの試作の記録と同じ)。
+- 確かめ: cargo test は通った (push_checked)。fuzz 一式 (`prrfuzz.sh`、submipgate の 15 本と同じ、`ENOMOTO_MIP_PRR_SMALLER=1`、es_prr 49214bf378 の build) は、1T・4T とも 15 本すべて bad 0・食い違い 0・rc 0 (`prrfuzz_summary.txt`。fuzz_tiny の refbad 1・strict 29 は、つまみなしの既定で回しても同じ数)。
 - 既定化するなら決めること: 30n20b8 の効き (LCG の側、5.3) を確かめるか。neos-860300・drayage-25-23 の 1T と 4T の向きの違いを揺れと見てよいか。
