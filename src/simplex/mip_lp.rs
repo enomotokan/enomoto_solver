@@ -5028,7 +5028,7 @@ impl TwoStageLp {
             z[v] = xb[p];
         }
         st.moved_cols = (0..n).filter(|&j| (z[j] - x_start[j]).abs() > 1e-7 * (1.0 + x_start[j].abs())).count();
-        let b0: std::collections::HashSet<usize> = self.basis.as_ref().unwrap().iter().copied().collect();
+        let b0: crate::fixhash::HashSet<usize> = self.basis.as_ref().unwrap().iter().copied().collect();
         st.basis_diff = basis.iter().filter(|v| !b0.contains(v)).count();
         st.secs_move = t0.elapsed().as_secs_f64();
         if st.pivots + st.flips == 0 {

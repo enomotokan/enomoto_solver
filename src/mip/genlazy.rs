@@ -348,7 +348,7 @@ impl<L: MipLp> Solver<'_, L> {
             if let Some((keep, share)) = gate_keep("GEN", frac, out.len()) {
                 let mut ord: Vec<usize> = (0..out.len()).collect();
                 ord.sort_by(|&a, &b| keys[a].total_cmp(&keys[b]).then(a.cmp(&b)));
-                let set: std::collections::HashSet<u32> = ord[..keep].iter().map(|&k| out.rows[k]).collect();
+                let set: crate::fixhash::HashSet<u32> = ord[..keep].iter().map(|&k| out.rows[k]).collect();
                 if diag.is_some() || (self.params.verbose && self.pool_tid == 0) {
                     eprintln!("GEN_LAZY gate: nonzero share {frac:.4} -> share {share:.3}, keep {keep} of {} rows", out.len());
                 }

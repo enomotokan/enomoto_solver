@@ -13,7 +13,7 @@ use super::domain::{Domain, FEASTOL};
 use super::lp::{Basis, VarStatus};
 use super::problem::MipProblem;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use crate::fixhash::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 /// 数えるか
@@ -122,7 +122,7 @@ pub(crate) fn begin(p: &MipProblem, root: bool, dom: &Domain, x: Vec<f64>) {
     let (lo, up) = (dom.lo.clone(), dom.up.clone());
     let is01 = (0..lo.len()).map(|k| is_int[k] && lo[k] == 0.0 && up[k] == 1.0).collect();
     N[(!root) as usize * 4].fetch_add(1, Relaxed);
-    NODE.with(|n| *n.borrow_mut() = Some(Node { root, lo, up, x, is01, dom: d2, sides: HashMap::new(), order: Vec::new() }));
+    NODE.with(|n| *n.borrow_mut() = Some(Node { root, lo, up, x, is01, dom: d2, sides: HashMap::default(), order: Vec::new() }));
 }
 
 /// 写しの定義域で `pos` から後に締まった整数列 (`j` を除く、ノードの境界より締まったもの)
