@@ -31,7 +31,6 @@ pub(crate) mod clrsym;
 // 試作 `ENOMOTO_MIP_ROWFOLD` (行だけの色分けで畳んで対称な形の解を作る、analysis/rowfold_20261211)
 pub(crate) mod rowfold;
 pub(crate) mod structype;
-pub(crate) mod fjlcg1t;
 pub(crate) mod carry;
 pub(crate) mod rcrow;
 pub(crate) mod regprobe;
@@ -142,7 +141,6 @@ pub(crate) mod alldiff;
 pub(crate) mod compsplit;
 pub(crate) mod vbclq;
 pub(crate) mod objclq;
-pub(crate) mod cliqact;
 pub(crate) mod sms;
 pub(crate) mod lscut;
 pub(crate) mod pretime;
@@ -550,12 +548,6 @@ pub(crate) fn gr_restart_ff_for(p: &MipProblem) -> bool {
 }
 
 /// 再スタート前の暫定解を参照解として残すか ([`gr_restart_for`] の (1)。全体で使う試作 `ENOMOTO_MIP_RESTART_REF` は 2026-11-18 に削除)
-/// 試作 `ENOMOTO_MIP_RSTINC` (既定は切、analysis/restartinc_20261222): 再スタートの後の求解で、前の暫定解が前処理の後の問題で実行不能に
-/// なったとき (前処理の双対の簡約で使っている列が境界に固定されるなど)、その点から FJ で直し、目的値が前の暫定解以下なら開始解にする。
-/// 今は捨てていて、再スタートの後の求解は暫定解なしで進む (打ち切り値は渡るので枝刈りは同じ。暫定解のあるなしで決まる解探しが変わる)。`0` で切
-pub(crate) fn rstinc_on() -> bool {
-    env_str!("ENOMOTO_MIP_RSTINC").is_some_and(|v| v != "0")
-}
 
 /// 診断 `ENOMOTO_MIP_RSTINC_DIAG` (analysis/restartinc_20261222): 再スタート前の暫定解 `x` (前処理の後の空間に写したもの) が前処理の
 /// 後の問題 `q` のどこで外れたかを出す。境界の外の列 (固定された列とそれ以外)・整数でない整数列・外れた行の数と、最大の外れ、
@@ -4382,25 +4374,6 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 let fixed = if env_str!("ENOMOTO_MIP_TPRE_NOREPAIR").is_some() { None } else { fj::fj2_search_from(prob, &prob.col_lo, &prob.col_up, Some(&xr), safety, 0x7E1E_5EED, None).filter(|y| prob.is_feasible(y, 1e-6)) };
                 eprintln!("MIP: TPRE: the start solution is not feasible in the presolved problem; FJ from it in the presolved problem {}", match &fixed { Some(y) => format!("found {:.10e}", prob.objective(y)), None => "found nothing".into() });
                 fixed.unwrap_or(xr)
-            } else if params.restarts > 0 && !params.submip && rstinc_on() && !prob.is_feasible(&xr, 1e-6) {
-                // 試作 `ENOMOTO_MIP_RSTINC` ([`rstinc_on`]): 再スタートの後の求解で、前の暫定解が前処理の後の問題で外れたら (前処理の双対の
-                // 簡約が使っている列を境界に固定するなど)、TPRE と同じくその点から前処理後の問題で FJ を 1 回回して直す。目的値が前の暫定解の
-                // 値 (この空間の目的値) 以下の点だけを開始解にする (悪い点は持ち込まない)。直せなければ今までどおり捨てる
-                let z0 = prob.objective(&xr);
-                let safety = if params.time_limit.is_finite() { 0.05 * params.time_limit } else { 10.0 };
-                let t = std::time::Instant::now();
-                let fixed = fj::fj2_search_from(prob, &prob.col_lo, &prob.col_up, Some(&xr), safety, 0x7E1E_5EED, None).filter(|y| prob.is_feasible(y, 1e-6));
-                let ok = fixed.as_ref().is_some_and(|y| prob.objective(y) <= z0 + 1e-9 * z0.abs().max(1.0));
-                if params.verbose {
-                    eprintln!(
-                        "MIP: RSTINC: the start solution from before restart {} is not feasible in the presolved problem; FJ from it {} ({:.3}s): {}",
-                        params.restarts,
-                        match &fixed { Some(y) => format!("found {:.10e} (start {z0:.10e})", prob.objective(y)), None => "found nothing".into() },
-                        t.elapsed().as_secs_f64(),
-                        if ok { "used as the start solution" } else { "dropped" }
-                    );
-                }
-                if ok { fixed.unwrap() } else { xr }
             } else {
                 xr
             };
@@ -10475,11 +10448,14 @@ fn prr_early_return(prob: MipProblem, postsolve: Vec<crate::presolve::PostsolveS
     Some(Presolved::Reduced { prob, postsolve, scaling })
 }
 
-/// 試作 `ENOMOTO_MIP_PRR_SMALLER=1` (既定は切、analysis/dynparam_20261223/prrepeat.md の 5 節): かけ直した前処理の結果を、行が
+/// `ENOMOTO_MIP_PRR_SMALLER` (2026-12-23 に既定で入、`=0`・`off` で前の形 (行が `PRR_MIN_ROW_FRAC` の割合より減らなければ捨てる)。
+/// 利用者の承認・HEAD5 の依頼、analysis/dynparam_20261223/prrepeat.md の 5 節): かけ直した前処理の結果を、行が
 /// `PRR_MIN_ROW_FRAC` の割合より減ったかでなく、問題が小さくなったか (行・列・非零のどれも増えず、どれかが減った) で採る。
-/// かけ直しの手間はもう払った後なので、小さくなった問題を捨てる理由は道筋の害 (prr_harm_20261106 の drayage-25-23) だけだった
+/// かけ直しの手間はもう払った後なので、小さくなった問題を捨てる理由は道筋の害 (prr_harm_20261106 の drayage-25-23) だけだった。
+/// 捨てると、かけ直しの中のプロービングが得た固定・締め・含意も捨てる (30n20b8 で LCG が閉じるまでの矛盾が 6.5 倍、5.5 節)。
+/// 8 問 × 種 1〜3: 1T 0.853・4T 0.909、P58 に直して 1T 0.978・4T 0.987
 fn prr_smaller() -> bool {
-    env_str!("ENOMOTO_MIP_PRR_SMALLER").is_some_and(|v| !v.is_empty() && v != "0")
+    !matches!(env_str!("ENOMOTO_MIP_PRR_SMALLER"), Some("0") | Some("off"))
 }
 
 /// かけ直した結果 `p2` を捨てるか (元の問題 `p`)。既定は行の減りが `min_frac` の割合未満なら捨てる。[`prr_smaller`] なら小さくなっていなければ捨てる
@@ -15011,7 +14987,8 @@ thread_local! {
     pub(super) static PRBEXT_P_FIRST: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
 }
 
-/// 試作 `ENOMOTO_MIP_PRBEXT2` (既定は切、analysis/det1tfg_20261222 の 9.4 節、親 HEAD5 の判断で 3+4。重い行・列で毎回上限を見る `b` は ns1760995 で効かなかったので外した): PRBEXT の延長の歯止め。文字で選ぶ。`1` は全部。
+/// `ENOMOTO_MIP_PRBEXT2` (**2026-12-23 に `efg` で既定にした** (利用者の承認、親 HEAD5 の依頼)。`=0`・`off` で前の形 (PRBEXT の延長をそのまま使う)。
+/// analysis/det1tfg_20261222 の 9.4・13・14 節。親 HEAD5 の判断で 3+4 と `g`。重い行・列で毎回上限を見る `b` は ns1760995 で効かなかったので外した): PRBEXT の延長の歯止め。文字で選ぶ。`1` は全部。
 /// 値は足さない (延長の規則は PRBEXT のまま、延ばす所を絞るだけ)。ns1760995 1T は PRBEXT で前処理が 556 秒・時間の上限を越えた
 /// - `e`: 延長は行の列挙 ([`enumerate_rows`]) だけにし、列の探り (`lcg.rs` の `probe_sweep`) は基準の上限で止める
 ///   (ex9・ex10 の得はほぼ全部が行の列挙。ns1760995 は列の探りの延長が 1 回目の P で 360〜500 秒)
@@ -15019,7 +14996,7 @@ thread_local! {
 /// - `g`: 行の列挙の延長に数える得を、固定した列と実際に消える同値の列だけにする (境界を締めただけでは数えない。neos-5273874-yomtsa 1T は
 ///   0-1 でない整数列の締めが 16 行ごとに 1700〜3400 本出続け、`ef` でも延長が止まらなかった。README 13 節)
 pub(crate) fn prbext2(c: char) -> bool {
-    env_def!("ENOMOTO_MIP_PRBEXT2", "").is_some_and(|v| v.contains(c) || v.contains('1'))
+    env_def!("ENOMOTO_MIP_PRBEXT2", "efg").is_some_and(|v| v.contains(c) || v.contains('1'))
 }
 
 /// 行の列挙の延長 (PRBEXT) を使うか ([`prbext_on`] と、[`prbext2`] の `f` の最初の `P` か)
