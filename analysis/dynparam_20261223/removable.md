@@ -489,24 +489,26 @@ P58 1T・4T × 種 1〜3 で (秒 + 10) の相乗平均の比 (README §4: 区�
 
 ## 8. 試作に回す順
 
+担当の割り当て (HEAD5、2026-12-24): A1・A2 のカット以外は SBQUOT、カットの分 (A のカットと B6) は SWEEP-CUTS、B5 は SWEEP-BRANCH、B1〜B4・B9 は A が入った後に空いた 5.6 の子へ。`CUT_AGE_*` → ROWKEEP は推論なので B6 の中で確かめる。`D2B_AGE` は GGo5 のまとめを待つ。済んだら担当の欄を更新する。
+
 確かめ: A は check_default・P58 の早く解ける問題のノード数の一致・fuzz 1T/4T。B は印つきで P58 1T・4T × 種 1〜3、1.00 付近以下 (README §4)、遅ければ半分に割る。
 成果型は README §4 の段 3 の形 (half・def・dbl と試作の腕、問題ごとの天井)。どれも HEAD5 の返事の後で、ここでは実行しない。カットの値の束 (B6 と (2) のカットの行) は SWEEP-CUTS が別に作る。
 
-| 順 | 束・群 | 中身 | 型 | 確かめ | 見込みの手間 |
-|--:|---|---|---|---|---|
-| 1 | A1 (カット以外) | 既定で通らない LP・前処理・分枝の値 38 行 (枝ごと消す) | A | check_default・P58 早く解ける 34〜41 問のノード数一致・fuzz | 小 (削り + 計測 1 回) |
-| 2 | A2 (カット以外) | 一度も効かない・隠れる 23 行 (`LIFTSPP_GROW`・`PARALLEL_KEPT_TRIES`・`CONFLICT_TIME_FRAC`・`PLUNGE_DEPTH_MAX` ほか) | A | 同 + P58 外の重い問題 数問の 1T ノード数一致 | 小 |
-| 3 | B9 前半 | `FIXPOINT_RELTOL`→1e-9、木のランダム丸め (外側は回さない・サブ MIP は予算なし)・`RR_TRIES` | B | P58 1T・4T 種 1〜3 | 中 |
-| 4 | B1 LP | `FT_MAX_UPDATES`・ノードの LP の 2 つの上限・`CHUZC1_*`・行数の境など 9 | B | 同 | 中 |
-| 5 | B2 伝播・衝突 | `DOMAIN_PROP_WORK_MULT`・`CONFLICT_WORK`・`CUTPOOL_PROP_*`・`RCSTRONG_*`・LCG `POOL_CAP` など 10 | B | 同 | 中 |
-| 6 | B3 前処理 | STRIKES の 3 つ (1T 種 1 で 1.000 済み)・`CLQ_ROW_*`・`FORCEQ_MAXLEN`・`PRR_MIN_ROW_FRAC` など 11 | B | 同 | 中 |
-| 7 | B4 解探し | `S3GAP`・`WC_*`・`RENS_*`・`SUBFIX_*`・FP など 11 | B | 同 + noinc の暫定解の出にくい 9 問 | 中 |
-| 8 | B9 後半 | `SHIFTPROP_BACKTRACKS`→手間の上限、`scip_heur_ok`→暫定解なしのときだけ、`DENSE_DENSITY`→疎、`restart_expected`→ROOTRESTART2 の式 (4T) | B | 同 | 中 |
-| 9 | B5 分枝の定数 | `CW_RAMP_MID` と ramp の 4 つ・衝突の増し・`MINREL`・床・`HY_*_W`・SB_ADAPT の値・`GR_AUTO_MIN_FRAC` など 14 | B | 同 (変わる回が数 % あるので B の最後) | 中〜大 |
-| 10 | G1 (P1) | LP の道の切り替え (道筋が同じで秒だけ) | 成果型 | 半分・2 倍の秒を直列で測って天井。LP の 1〜2% に届かなければ (c) で閉じる。check_default でビット一致 | 中 (天井は速い) |
-| 11 | G4 (P2) | `DEGEN_BRANCH` 0.8・`est_of` 0.5・`HY_DYNW_MULT`・LCG の減衰・`LIT_EXPLAIN_BUDGET` (予算なしを先に) | 成果型 | brceil_20261223 の天井の後 | 大 |
-| 12 | G2 (P2) | `EXT_CUTOFF_EVERY` (推定と正しい検査の食い違いを先に数える)・`PIVOT_SEARCH_LIMIT`・`REBUILD_FILL_LIMIT` (REUSE の後退に含める) | 成果型 | sweep_lp.md 6 節の見立て → 試作 | 大 |
-| 13 | G5 (P2) | `RRC_RATE` (`subfix_target`)・`PROBE_PASS_FRAC`・`GAP1_PROBE_ITERMULT`・`OBJPROBE_RR_*`・`SUBMIP_NODES_*` (OUTCOME)・`PRE1T_FJ` (STAGEEFF) | 成果型 | 半分・2 倍の腕で分かれるかを先に (型 (c) なら閉じる) | 大 |
-| 14 | §6 | 根拠のない 30 行を数える (4T だけの値は 4T 60 秒) | 数え | DYNCOUNT の印、check_default と P58 の `=0` との比べ | 中 |
-| 15 | G6 (P2) | 4T の同期・共有の間隔、Luby | 成果型 | 4T だけ。方針 (1T と 4T で揺れる設定は既定にしない) により最後 | 大 |
-| (別) | カットの束 | A1・A2 のカットの行、B6 (20 行)、(2) のカットの行 (`D2B_AGE`・`CUT_AGE_*`・`CUT_MIN_ROUNDS`・`CUT_TIME_FRAC`・`CUT_LP_WORK` 群)、G3 | A・B・成果型 | SWEEP-CUTS が束を作る | — |
+| 順 | 束・群 | 中身 | 型 | 確かめ | 見込みの手間 | 担当 (HEAD5、2026-12-24) |
+|--:|---|---|---|---|---|---|
+| 1 | A1 (カット以外) | 既定で通らない LP・前処理・分枝の値 38 行 (枝ごと消す) | A | check_default・P58 早く解ける 34〜41 問のノード数一致・fuzz | 小 (削り + 計測 1 回) | SBQUOT |
+| 2 | A2 (カット以外) | 一度も効かない・隠れる 23 行 (`LIFTSPP_GROW`・`PARALLEL_KEPT_TRIES`・`CONFLICT_TIME_FRAC`・`PLUNGE_DEPTH_MAX` ほか) | A | 同 + P58 外の重い問題 数問の 1T ノード数一致 | 小 | SBQUOT |
+| 3 | B9 前半 | `FIXPOINT_RELTOL`→1e-9、木のランダム丸め (外側は回さない・サブ MIP は予算なし)・`RR_TRIES` | B | P58 1T・4T 種 1〜3 | 中 | A の後に空いた子 (5.6) |
+| 4 | B1 LP | `FT_MAX_UPDATES`・ノードの LP の 2 つの上限・`CHUZC1_*`・行数の境など 9 | B | 同 | 中 | 同 |
+| 5 | B2 伝播・衝突 | `DOMAIN_PROP_WORK_MULT`・`CONFLICT_WORK`・`CUTPOOL_PROP_*`・`RCSTRONG_*`・LCG `POOL_CAP` など 10 | B | 同 | 中 | 同 |
+| 6 | B3 前処理 | STRIKES の 3 つ (1T 種 1 で 1.000 済み)・`CLQ_ROW_*`・`FORCEQ_MAXLEN`・`PRR_MIN_ROW_FRAC` など 11 | B | 同 | 中 | 同 |
+| 7 | B4 解探し | `S3GAP`・`WC_*`・`RENS_*`・`SUBFIX_*`・FP など 11 | B | 同 + noinc の暫定解の出にくい 9 問 | 中 | 同 |
+| 8 | B9 後半 | `SHIFTPROP_BACKTRACKS`→手間の上限、`scip_heur_ok`→暫定解なしのときだけ、`DENSE_DENSITY`→疎、`restart_expected`→ROOTRESTART2 の式 (4T) | B | 同 | 中 | 同 |
+| 9 | B5 分枝の定数 | `CW_RAMP_MID` と ramp の 4 つ・衝突の増し・`MINREL`・床・`HY_*_W`・SB_ADAPT の値・`GR_AUTO_MIN_FRAC` など 14 | B | 同 (変わる回が数 % あるので B の最後) | 中〜大 | SWEEP-BRANCH |
+| 10 | G1 (P1) | LP の道の切り替え (道筋が同じで秒だけ) | 成果型 | 半分・2 倍の秒を直列で測って天井。LP の 1〜2% に届かなければ (c) で閉じる。check_default でビット一致 | 中 (天井は速い) | 未定 |
+| 11 | G4 (P2) | `DEGEN_BRANCH` 0.8・`est_of` 0.5・`HY_DYNW_MULT`・LCG の減衰・`LIT_EXPLAIN_BUDGET` (予算なしを先に) | 成果型 | brceil_20261223 の天井の後 | 大 | Ei45 (brceil、天井を計測中) |
+| 12 | G2 (P2) | `EXT_CUTOFF_EVERY` (推定と正しい検査の食い違いを先に数える)・`PIVOT_SEARCH_LIMIT`・`REBUILD_FILL_LIMIT` (REUSE の後退に含める) | 成果型 | sweep_lp.md 6 節の見立て → 試作 | 大 | 未定 |
+| 13 | G5 (P2) | `RRC_RATE` (`subfix_target`)・`PROBE_PASS_FRAC`・`GAP1_PROBE_ITERMULT`・`OBJPROBE_RR_*`・`SUBMIP_NODES_*` (OUTCOME)・`PRE1T_FJ` (STAGEEFF) | 成果型 | 半分・2 倍の腕で分かれるかを先に (型 (c) なら閉じる) | 大 | 未定 |
+| 14 | §6 | 根拠のない 30 行を数える (4T だけの値は 4T 60 秒) | 数え | DYNCOUNT の印、check_default と P58 の `=0` との比べ | 中 | 未定 |
+| 15 | G6 (P2) | 4T の同期・共有の間隔、Luby | 成果型 | 4T だけ。方針 (1T と 4T で揺れる設定は既定にしない) により最後 | 大 | 未定 |
+| (別) | カットの束 | A1・A2 のカットの行、B6 (20 行)、(2) のカットの行 (`D2B_AGE`・`CUT_AGE_*`・`CUT_MIN_ROUNDS`・`CUT_TIME_FRAC`・`CUT_LP_WORK` 群)、G3 | A・B・成果型 | SWEEP-CUTS が束を作る | — | SWEEP-CUTS |
