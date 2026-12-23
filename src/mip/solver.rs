@@ -31741,6 +31741,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let sb_t0 = Instant::now();
         // 診断 `ENOMOTO_MIP_DYNCOUNT`: このノードで強分枝の止まり方を数えたか (止めた後も残りの候補はこの下の枝を通るので、1 ノード 1 回にする)
         let mut dc_sb_stopped = false;
+        // 診断 `ENOMOTO_MIP_SBLPP_DIAG` ([`super::sblpp`]、道筋は変えない): ノードの LP の被約費用で締まる境界と LP 解を置く
+        let sblpp = super::sblpp::on() && !self.params.submip;
+        if sblpp {
+            let t0 = Instant::now();
+            let gap = self.prune_limit() - node_obj;
+            let rc = {
+                let b = self.lp.basis_ref();
+                let d = self.lp.reduced_costs_ref();
+                let (lo, up) = (&self.dom.lo, &self.dom.up);
+                super::sblpp::rc_bounds(&self.p.is_int, &|k| lo[k], &|k| up[k], &b, &d, gap)
+            };
+            super::sblpp::begin(depth == 0, &self.dom.lo, &self.dom.up, &self.p.is_int, self.lp.col_values(), rc);
+            super::sblpp::add_diag_time(depth == 0, t0.elapsed().as_nanos() as u64);
+        }
         while ci < cands.len() {
             let (j, v, pscore) = cands[ci];
             ci += 1;
@@ -32230,7 +32244,24 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let it0 = self.lp.total_iterations();
                 // 試作 `ENOMOTO_MIP_SBCAPLB`・診断 `ENOMOTO_MIP_SBERR`: 反復の上限で止まったときの双対からの下界を記録する
                 let caplb_prev = ((sbcaplb_on() || sberr_on()) && !self.params.submip).then(crate::simplex::mip_lp::safebd_push);
+                let sblpp_t0 = sblpp.then(Instant::now);
                 let st = self.lp.solve(&self.limits_k(sb_iter_limit, 1));
+                // 診断 `ENOMOTO_MIP_SBLPP_DIAG`: 最適まで解けた子の被約費用で締まる境界を置く (打ち切り値を越えた子は置かない)
+                if let Some(t0) = sblpp_t0 {
+                    super::sblpp::add_lp_time(depth == 0, t0.elapsed().as_nanos() as u64);
+                    let gap = self.prune_limit() - (self.lp.objective() + self.p.offset);
+                    if st == LpStatus::Optimal && gap >= 0.0 {
+                        let t1 = Instant::now();
+                        let list = {
+                            let b = self.lp.basis_ref();
+                            let d = self.lp.reduced_costs_ref();
+                            let lp = &self.lp;
+                            super::sblpp::rc_bounds(&self.p.is_int, &|k| lp.col_bounds(k).0, &|k| lp.col_bounds(k).1, &b, &d, gap)
+                        };
+                        super::sblpp::child(j, is_up as usize, list);
+                        super::sblpp::add_diag_time(depth == 0, t1.elapsed().as_nanos() as u64);
+                    }
+                }
                 let caplb = caplb_prev
                     .and_then(crate::simplex::mip_lp::safebd_pop)
                     .filter(|&(m, lb)| m == self.lp.num_rows() && lb.is_finite() && st == LpStatus::IterationLimit)
@@ -32769,6 +32800,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         if bound_changes > 0 {
             return BranchAction::Resolve;
+        }
+        // 診断 `ENOMOTO_MIP_SBLPP_DIAG`: 分枝する列が決まったので、候補ごとの共通の締めを数える (ここに来ずに刈り・解き直しで終わったノードは
+        // 次の強分枝の始めか求解の終わりに「分枝せずに終わった」として数える)
+        if sblpp {
+            super::sblpp::finish(best.map(|b| b.0));
         }
         match best {
             Some((col, value, _)) => {
