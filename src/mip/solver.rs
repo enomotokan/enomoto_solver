@@ -6260,6 +6260,18 @@ pub(crate) fn heur1t(c: char) -> bool {
     env_str!("ENOMOTO_MIP_HEUR1T").is_some_and(|v| v.contains(c))
 }
 
+/// 試作 `ENOMOTO_MIP_TREERR` (既定は切、analysis/dynparam_20261223/sweep_pre2.md): 木のランダム丸めの予算 (LP の反復 / 20 + 10000) をなくす。
+/// `o` = 外側の木では回さない、`s` = サブ MIP では予算なしで回す
+fn treerr(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_TREERR").is_some_and(|v| v.contains(c))
+}
+
+/// 試作 `ENOMOTO_MIP_SCIPGATE` (既定は切、同上): 根の locks・clique・vbounds を暫定解がないときだけ回す (根の LP との差 1% の門を使わない)。
+/// `o` = 外側の根、`s` = サブ MIP の根
+fn scipgate(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_SCIPGATE").is_some_and(|v| v.contains(c))
+}
+
 /// 試作 `ENOMOTO_MIP_HEUR_ADAPT=1` (既定では使わない。analysis/heuradapt_20261124/README.md): 1 スレッドの解探しの試作
 /// (`ENOMOTO_MIP_HEUR1T=fl` と `ENOMOTO_MIP_FP_STAGE3`・`POOR_NOINC`・`P2RIT=a`・`FJSYNC_LABEL` の組) を、使う・使わないの 2 択でなく、
 /// 解いている途中で測る大きさによらない比からシグモイドで決める割合 f で連続に効かせる (前例は `ENOMOTO_MIP_CLIQUE_CUTS=sigmoid`)。
@@ -20566,18 +20578,25 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     if let Some((z, _)) = s.incumbent.as_ref() {
                         crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::SCIP_HEUR_GAP, *z - root_obj, 0.01 * root_obj.abs().max(1.0));
                     }
-                    s.incumbent.as_ref().is_none_or(|(z, _)| *z - root_obj > 0.01 * root_obj.abs().max(1.0))
+                    s.incumbent.as_ref().is_none_or(|(z, _)| !scipgate(if s.params.submip { 's' } else { 'o' }) && *z - root_obj > 0.01 * root_obj.abs().max(1.0))
+                };
+                // 診断 `ENOMOTO_MIP_DYNCOUNT`: 暫定解がないとき・あるときに分けて成果を数える
+                let scip_res = |s: &mut Self, kn: crate::mip::dyncount_pre::K, ki: crate::mip::dyncount_pre::K, f: &mut dyn FnMut(&mut Self) -> bool| {
+                    let (k, tk) = (if s.incumbent.is_none() { kn } else { ki }, crate::ticks::total() as f64);
+                    let r = f(s);
+                    crate::mip::dyncount_pre::res(k, r, tk, 0);
+                    r
                 };
                 if !early_scip && scip_heur_ok(self) && env_str!("ENOMOTO_MIP_NO_LOCKS_HEUR").is_none() {
-                    heur!("locks", self.locks_heur());
+                    heur!("locks", scip_res(self, crate::mip::dyncount_pre::K::LOCKS_N, crate::mip::dyncount_pre::K::LOCKS_I, &mut |s| s.locks_heur()));
                 }
                 if !early_scip && scip_heur_ok(self) && env_str!("ENOMOTO_MIP_NO_CLIQUE_HEUR").is_none() {
-                    heur!("clique", self.clique_heur(&x));
+                    heur!("clique", scip_res(self, crate::mip::dyncount_pre::K::CLIQUE_N, crate::mip::dyncount_pre::K::CLIQUE_I, &mut |s| s.clique_heur(&x)));
                 }
                 if !early_scip && scip_heur_ok(self) && env_str!("ENOMOTO_MIP_NO_VBOUNDS_HEUR").is_none() {
-                    heur!("vbounds (loose)", self.vbounds_heur(true));
+                    heur!("vbounds (loose)", scip_res(self, crate::mip::dyncount_pre::K::VBOUNDS_N, crate::mip::dyncount_pre::K::VBOUNDS_I, &mut |s| s.vbounds_heur(true)));
                     if scip_heur_ok(self) {
-                        heur!("vbounds (tight)", self.vbounds_heur(false));
+                        heur!("vbounds (tight)", scip_res(self, crate::mip::dyncount_pre::K::VBOUNDS_N, crate::mip::dyncount_pre::K::VBOUNDS_I, &mut |s| s.vbounds_heur(false)));
                     }
                 }
                 // 並列モード: 別スレッドのサブ MIP の結果を出した順に受け取る
@@ -24668,7 +24687,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         let t_b = Instant::now();
                         self.objective_bisection(lb);
                         self.bisect_secs += t_b.elapsed().as_secs_f64();
-                    } else if node.depth > 0 && plunge_depth == 0 && self.heur_iters - self.heur_iters_root < budget {
+                    } else if node.depth > 0
+                        && plunge_depth == 0
+                        && if self.params.submip { treerr('s') || self.heur_iters - self.heur_iters_root < budget } else { !treerr('o') && self.heur_iters - self.heur_iters_root < budget }
+                    {
                         self.heur_label = "tree randomized rounding";
                         let (it_dc, tk_dc) = (self.heur_iters, crate::ticks::total());
                         let found_dc = self.randomized_rounding(&x, 1);

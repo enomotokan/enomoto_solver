@@ -33,6 +33,8 @@ keys! {
     IPM_TIME, IPM_LPGATE, IPM_ALPHAS, SHIFTPROP_BT, RR_TRIES, RR_TRIES_OBJP, LS_TIME, LS_STEPS,
     TWOOPT_CANDS, TWOOPT_PASSES, WC_TWOOPT, WC_ROUND, WC_ROUND_OBJP, WC_FIX, WC_CAPFIX, WC_RRC, WC_SHIFTPROP, WC_VB01,
     OUTCOME_LOST, TREE_RR_COST, FIXPOINT_1E9,
+    // 成果の数え ([`raw`]、sweep_pre2.md): [呼び出し, 成功, 手間 (マイクロ秒相当), 値ごとの数, 手間の最大]。_N は暫定解がないとき、_I はあるとき
+    RRC_RES, SHIFTPROP_RES, SHIFTPROP_FILL, LOCKS_N, LOCKS_I, CLIQUE_N, CLIQUE_I, VBOUNDS_N, VBOUNDS_I,
     FJ_TOTAL, FJ_SINCE, PRE1T_FJ, LOCALMIP_RESTART, ALNS_CALLS10, ALNS_CALLS100,
 }
 
@@ -83,6 +85,14 @@ pub(crate) fn raw(k: K, v: [u64; 3], m: u64) {
             c[i + 1].fetch_add(x, Relaxed);
         }
         c[4].fetch_max(m, Relaxed);
+    }
+}
+
+/// 解探し 1 回の成果を [`raw`] で数える (`tk` は始めの手間、`extra` は値ごとの数)
+pub(crate) fn res(k: K, found: bool, tk: f64, extra: u64) {
+    if on() {
+        let us = ((crate::ticks::total() as f64 - tk) * 1e-3) as u64;
+        raw(k, [found as u64, us, extra], us);
     }
 }
 
