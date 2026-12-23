@@ -12440,6 +12440,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let ncols = if s3 == Some("floor") { nfree } else { self.p.n };
         let floor = if self.tree_sep { tunable!("ENOMOTO_T_MIP_TREE_SEP_DENSITY_COLS", 0.05, f64) * ncols as f64 } else { 0.0 };
         let dense0 = self.sep.nca_cut_nnz.is_some_and(|d| d > (r * avg).max(floor));
+        if let (Some(d), false) = (self.sep.nca_cut_nnz, self.params.submip) {
+            let at = |a: f64, b: f64| d > (a * r * avg).max(b * floor);
+            super::dyncount_cuts::tally(super::dyncount_cuts::NCA_DENSITY, true, at(0.5, 1.0) != dense0, at(2.0, 1.0) != dense0);
+            if self.tree_sep {
+                super::dyncount_cuts::tally(super::dyncount_cuts::TS_DENSITY_COLS, true, at(1.0, 0.5) != dense0, at(1.0, 2.0) != dense0);
+            }
+        }
         let frac = match s3 {
             Some("floor") | None => f64::INFINITY,
             Some(v) => v.parse::<f64>().ok().filter(|f| *f > 0.0 && *f < 1.0).unwrap_or_else(|| tunable!("ENOMOTO_T_MIP_S3_TSDENSE_FRAC", 0.2, f64)),
@@ -25156,7 +25163,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 40 問 (同時測定) 1 回目: 既定 10 本 18 問 27.75 に対し 100 本 18 問 26.86、2 回目: 19 問 27.19 に対し 18 問 27.63
                 // (neos-860300 が 58.7 秒 -> 時間切れ、nw04 17.7 -> 36.1 秒 (経路の揺れ)、misc07 11.3 -> 14.5 秒。mik-250・binkar10_1 は
                 // 2 回とも速い)。2 回の合計で解けた数が 37 -> 36 と減るので既定は 10 本のまま
-                } else if resolves < 2 && node.depth > 0 && (plunge_depth == 0 || self.slp1s || (self.ncl_removed_now && (ncl_has('a') || rowscope_has('a'))) || poolsel_on() || nra_pool) && !(poolsel_has('e') && (node.nopool || pse_nopool)) && env_str!("ENOMOTO_MIP_NO_POOL_CUTS").is_none() && {
+                } else if {
+                    // 数え: プールのラウンドの上限 (2) に届いた後、上限が 4 ならまだ戻すカットがあったか
+                    if resolves == 2 && node.depth > 0 && plunge_depth == 0 && super::dyncount::on() && !self.params.submip {
+                        super::dyncount_cuts::tally(super::dyncount_cuts::POOL_ROUNDS, true, false, !self.pool_violated(&x).is_empty());
+                    }
+                    resolves < 2
+                } && node.depth > 0 && (plunge_depth == 0 || self.slp1s || (self.ncl_removed_now && (ncl_has('a') || rowscope_has('a'))) || poolsel_on() || nra_pool) && !(poolsel_has('e') && (node.nopool || pse_nopool)) && env_str!("ENOMOTO_MIP_NO_POOL_CUTS").is_none() && {
                     let r0 = self.lp.num_rows();
                     // 試作 `ENOMOTO_MIP_NODE_CLEANUP` の `a`: このノードへ移るときに行を外したなら、破られたカットを本数の制限なしに戻す
                     // 試作 `ENOMOTO_MIP_STRONGLP1`: 強い LP の木の作業者は、潜りの子でも毎ノード、破られたカットを本数の制限なしに戻す
@@ -25171,6 +25184,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         if self.lp.num_rows() >= rows_pre + max_cuts {
                             super::dyncount::inc(super::dyncount::POOLNODE_CAP);
                         }
+                    }
+                    if !self.params.submip {
+                        super::dyncount_cuts::tally(super::dyncount_cuts::POOL_ROUNDS, true, added && resolves == 1, false);
                     }
                     if added && pool_gain_on() && !nra_pool && !poolsel_on() && !self.params.submip {
                         pcg_pending = Some(obj_pre);
