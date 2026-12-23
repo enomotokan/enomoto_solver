@@ -245,6 +245,17 @@ pub(super) fn lcgbank(c: char) -> bool {
     .is_some_and(|v| c == '*' || v.contains(c))
 }
 
+/// 試作 `ENOMOTO_MIP_LCGBANK_RESET` (既定では切。`1` で入。HEAD5 の依頼・利用者の了承 2026-12-23、analysis/net12_t1t4_20261223.md):
+/// [`lcgbank`] の `R` (倍々の試し直し) の LCG の待ちの指数を、暫定解が良くなった (打ち切り値が変わった) ら初め (指数 0・まだ測り直していない) に戻す。
+/// 打ち切り値が変わると LCG の解く問題 (打ち切り値より良い解があるか) が変わるので、前の打ち切り値での外れは次を予測しない
+/// (FJLCG が新しい暫定解で統計を事前に戻すのと同じ考え)。新しい値は足さない。木の待ちには触らない。
+/// net12 1T では、214 の暫定解が出た 58 秒の後に待ちが 2^7 → 2^9 と伸び続け、LCG に回ったのは 0.19 秒を 2 回だけで、4T の LCG のスレッドが
+/// 証明に使った 2.15 秒に届かなかった。LCG の探索役 (`hy_lcg` の [`super::lcg::Engine`]) は切れをまたいで持ち越すので、短い切れでも積み重なる
+pub(super) fn lcgbank_reset() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGBANK_RESET").is_some_and(|v| !(v.is_empty() || v == "0" || v == "off")))
+}
+
 /// `ENOMOTO_MIP_LCGBANK_FIX` (2026-12-05 から既定 `ac`、2026-12-20 に利用者の判断で `b` も既定化して既定 `abc` (根拠は
 /// analysis/wachplan_20261219/README.md の 6 節・6.5 節)、2026-12-22 に利用者の判断で `b` を外して既定 `ac` に戻した (根拠は
 /// analysis/lcgbankb_20261222/README.md: P58 1T で `abc` との差は 0.5% でばらつきの中、30n20b8 で 2 倍前後・supportcase33 で時間切れ 1 つが消える)。
@@ -428,6 +439,10 @@ pub(super) struct LcgBank {
     pub(super) r_lforced: bool,
     pub(super) r_tforced: bool,
     pub(super) r_tspent: f64,
+    /// 試作 `ENOMOTO_MIP_LCGBANK_RESET` ([`lcgbank_reset`]): 前に LCG の待ちを戻したときの暫定解の値 (初めは `None` = 暫定解なし)
+    pub(super) r_reset_z: Option<f64>,
+    /// [`lcgbank_reset`]: 待ちを戻した回数 (診断)
+    pub(super) r_resets: u32,
     pub(super) r_nl: u32,
     pub(super) r_nt: u32,
     /// 前の LCG の 1 回の後の実質の残り (開いた重み − 閉じたと分かる重み)
