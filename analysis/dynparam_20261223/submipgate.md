@@ -42,7 +42,8 @@ HEAD5 の依頼 (2026-12-23、利用者の「成果版試作は複数セッシ�
   - cargo test: 通過 (558 通過・0 失敗、4T 243 通過)。
   - check_default (`protoscreen_20261124/check_default.py`): 6 問とも基準と一致 (`submipgate/check_default.txt`)。
   - 試しの 1T 120 秒: neos17 で `u` が効いた。RINS は固定率 0.42 で、門なら飛ばす。大きさ 372 の RINS を、先に大きさ 412 の RENS が解を出していたので回した。
-  - fuzz (`submipgate/fuzz_sg.sh`、submipbank の一式と同じ 15 本、`SUBGATE=1`、1T・4T): 回している (§5 に書く)。
+  - fuzz (`submipgate/fuzz_sg.sh`、submipbank の一式と同じ 15 本、`SUBGATE=1`、1T・4T、版 a3d4b29021 の build): 1T・4T とも 15 本すべて bad 0・食い違い 0・rc 0。
+    THREADS-SEEN は渡したスレッド数と一致。refbad は既知の 1 件ずつ (fuzz_tiny・fuzz_tiny2)。出力は `submipgate/fuzz_sg_t1.out`・`fuzz_sg_t4.out`。
 
 ## 2. 既存のログでの見積もり (コードを入れる前、`submipgate/sim_dominance.py`・`sim_flip.py`)
 
@@ -152,4 +153,7 @@ sg の 34 本のログの `SUBGATE` の行は、計 3 回だった。どれも 1
 - 動的にする余地の見立て: 門が良くも悪くも効くのは、「解を出すサブ MIP が、ほかの手でも同じ解に届くか」による。
   この量は 1 回の求解の中の成果 (解の受け入れ・止まり方) では測れない。門の値は今のまま (由来の cod105・10teams を守る値) がよい。
   段 2 の見立て (高) は、「判断が変わる回が多い」ことは正しかった。ただし判断が変わっても全体の秒はほとんど動かない (当たる 10 問で、1T の比は 1.07 から 1.00 まで)。
-- コードは試作のまま残す (既定は切)。`ENOMOTO_MIP_SUBGATE`。
+- HEAD5 の判断 (2026-12-23): 閉じる。
+- 次の片付けで消すもの: 印 `ENOMOTO_MIP_SUBGATE`、`src/mip/submipgate.rs`、`mod.rs` の `mod submipgate` と `submipgate::reset()`、
+  heuristics.rs の `has_x` と記録の呼び出し (`solve_submip_problem_body` の終わり)、`Solver::subgate`、
+  RINS・根の被約費用 (heuristics.rs)・LP face (heur_scip.rs) の門の 3 か所の `subgate` の分岐 (前の形に戻す)。
