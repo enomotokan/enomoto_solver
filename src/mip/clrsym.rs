@@ -20,7 +20,7 @@
 //! 扱いと矛盾しない。P' の固定は実行可能解の全部では成り立たないので、知識の倉庫には sym の札を付ける ([`applied`])。
 use super::problem::MipProblem;
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+use crate::fixhash::{HashMap, HashSet};
 
 /// `ENOMOTO_MIP_CLRSYM` (既定で入。`0`・`off` で切)
 pub(crate) fn on() -> bool {
@@ -105,7 +105,7 @@ pub(crate) fn detect(p: &MipProblem) -> Option<Classes> {
         let r = &p.rows[i];
         r.len() >= 3 && (p.row_lo[i] - 1.0).abs() < 1e-12 && (p.row_up[i] - 1.0).abs() < 1e-12 && r.iter().all(|&(j, a)| a == 1.0 && binary(p, j))
     };
-    let mut by_len: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut by_len: HashMap<usize, Vec<usize>> = HashMap::default();
     for i in 0..p.m {
         if is_part(i) {
             by_len.entry(p.rows[i].len()).or_default().push(i);
@@ -157,7 +157,7 @@ pub(crate) fn detect(p: &MipProblem) -> Option<Classes> {
         used_rows.push(i);
     }
     // 組の番号は最初の分割の行の列の順
-    let mut cls: HashMap<usize, usize> = HashMap::new();
+    let mut cls: HashMap<usize, usize> = HashMap::default();
     for (c, &(j, _)) in p.rows[prows[0]].iter().enumerate() {
         if cls.insert(find(&mut uf, j), c).is_some() {
             return None;
@@ -207,7 +207,7 @@ pub(crate) fn detect(p: &MipProblem) -> Option<Classes> {
     }
     // 4. 衝突: まとめに使った行で、分割の行の列の係数が全て正で、分割の行の外の列の最小の寄与を引いた右辺が、係数の最小の 2 倍に届かない
     //    (同時に 1 になれるのは高々 1 列) もの。その行に出る分割の行どうしが衝突する
-    let mut adj: Vec<HashSet<usize>> = vec![HashSet::new(); prows.len()];
+    let mut adj: Vec<HashSet<usize>> = vec![HashSet::default(); prows.len()];
     let mut best_row: Option<Vec<usize>> = None;
     for &i in &used_rows {
         if !p.row_up[i].is_finite() {

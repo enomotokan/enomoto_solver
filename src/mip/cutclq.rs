@@ -158,7 +158,7 @@ pub(crate) fn tighten_with(g: &CliqueGraph, coefs: &mut Vec<(usize, f64)>, rhs: 
     // 重みの大きい順にクリークに分ける (文字ごとに、隣の文字が入っているクリークの数を数え、全員と隣のクリークの最初に入れる)
     lits.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
     let nl = lits.len();
-    let mut pos: std::collections::HashMap<u32, usize> = std::collections::HashMap::with_capacity(nl);
+    let mut pos: crate::fixhash::HashMap<u32, usize> = crate::fixhash::HashMap::with_capacity_and_hasher(nl, Default::default());
     for (i, &(l, _, _)) in lits.iter().enumerate() {
         pos.insert(l, i);
     }
@@ -411,7 +411,7 @@ pub(crate) fn diag_note(marked: bool, coefs: &[(usize, f64)], eff: f64, lp_rows:
             }
             *c = (key.0, key.1, key.2, cols, norms);
         }
-        let mut dot: std::collections::HashMap<u32, f64> = std::collections::HashMap::new();
+        let mut dot: crate::fixhash::HashMap<u32, f64> = crate::fixhash::HashMap::default();
         let mut cn = 0.0;
         for &(j, a) in coefs {
             cn += a * a;

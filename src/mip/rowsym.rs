@@ -856,7 +856,7 @@ fn attachments(n: usize, o: &Orbitope) -> Option<Vec<Vec<usize>>> {
     let pis: Vec<Vec<usize>> = (1..s).map(|c| o.transposition(0, c)).collect::<Option<Vec<_>>>()?;
     let out = |pi: &Vec<usize>| -> Vec<usize> { (0..n).filter(|&j| !inmat[j] && pi[j] != j).collect() };
     let a0: Vec<usize> = if s >= 3 {
-        let o2: std::collections::HashSet<usize> = out(&pis[1]).into_iter().collect();
+        let o2: crate::fixhash::HashSet<usize> = out(&pis[1]).into_iter().collect();
         out(&pis[0]).into_iter().filter(|j| o2.contains(j)).collect()
     } else {
         out(&pis[0]).into_iter().filter(|&j| j < pis[0][j]).collect()

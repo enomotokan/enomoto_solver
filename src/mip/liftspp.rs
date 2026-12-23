@@ -184,7 +184,7 @@ fn compute(p: &MipProblem, verbose: bool) -> (Vec<(usize, Vec<(usize, f64)>)>, V
     let mut new_rows: Vec<(usize, Vec<(usize, f64)>)> = Vec::new();
     // 持ち上げてそろった行 (同じ列・係数・右辺・向き) は最初の 1 本だけ残し、他は消す (非零の枠は消した後の正味で数える。
     // toguru では i ごとの 231 本がそろい、そのまま足すと非零が 1200 万になる)
-    let mut seen: std::collections::HashMap<(Vec<(usize, u64)>, u64), usize> = std::collections::HashMap::new();
+    let mut seen: crate::fixhash::HashMap<(Vec<(usize, u64)>, u64), usize> = crate::fixhash::HashMap::default();
     let mut drop_row = vec![false; m];
     for i in 0..m {
         if is_spp[i] || added_net >= budget {
