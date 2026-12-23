@@ -40,28 +40,6 @@ fn fp_stat(k: usize, v: u64) {
     FP_STATS[k].fetch_add(v, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// 試作 `ENOMOTO_MIP_SUBCUTW` の `m` (analysis/noinc_20261222/README.md の 5.2.3 節): 解いている 1 本のサブ MIP の記録。
-/// `key` は (深さ, 種類)、`root_end` は根の段 (前処理・根の LP・カット) を終えたときの (手間の秒, 壁時計, 手間で数えるか)、
-/// `first_node` は最初に暫定解を受け入れたノード
-#[derive(Clone)]
-pub(super) struct ScwFrame {
-    pub(super) key: (u32, &'static str),
-    pub(super) root_end: Option<(f64, Instant, bool)>,
-    pub(super) first_node: Option<u64>,
-}
-
-/// `m` の、同じ求解でこれまでに解いたサブ MIP の (深さ, 種類) ごとの (木の部分の手間の和, ノード数の和, 解が出たノード数の最大とその元の通し番号, 本数)
-#[allow(clippy::type_complexity)]
-pub(super) static SCW_HIST: std::sync::Mutex<Option<std::collections::HashMap<(u32, &'static str), (f64, u64, Option<(u64, u64)>, u64)>>> = std::sync::Mutex::new(None);
-
-/// `m`: (深さ, 種類) の記録から (木の 1 ノードあたりの手間, 解が出たノード数の最大)。どちらかが無ければ `None`
-pub(super) fn scw_hist_get(key: (u32, &'static str)) -> Option<(f64, u64)> {
-    let g = SCW_HIST.lock().unwrap();
-    let &(w, n, sol, _) = g.as_ref()?.get(&key)?;
-    let (ns, _) = sol?;
-    (n > 0 && w > 0.0).then(|| (w / n as f64, ns))
-}
-
 thread_local! {
     /// 最後の [`Solver::propagate_rounding_from`] の終わり方 (0 = 全部固定, 1 = 矛盾, 2 = 手間・時間) と、矛盾した列の位置 (千分率)
     static PR_LAST: std::cell::Cell<(u8, u64)> = const { std::cell::Cell::new((0, 0)) };
@@ -146,11 +124,6 @@ thread_local! {
     pub(super) static SUBMIP_CHILD: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// このスレッドで解いているサブ MIP の入れ子の深さ (元の問題は 0。[`Solver::solve_submip_problem`] で 1 つ増やす)。
     pub(super) static SUBMIP_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-    /// 試作 `ENOMOTO_MIP_SUBCUTW` の `r` ([`super::subcutw`]): 次に作るサブ MIP は入れ子の RENS で、ノード上限を HiGHS と同じ
-    /// 200 + 親のノード数 / 20 にする印 (ノード上限を決めるときに読んで消す)
-    pub(super) static NEST_RENS_HS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// 試作 `ENOMOTO_MIP_SUBCUTW` の `m` ([`ScwFrame`]): このスレッドで解いているサブ MIP の記録 (入れ子の分だけ積む)
-    pub(super) static SCW_STACK: std::cell::RefCell<Vec<ScwFrame>> = const { std::cell::RefCell::new(Vec::new()) };
     /// 試作 `ENOMOTO_MIP_SUBOUTER` (hsfast.md の 12.6 節): 外側の形の段の (既定の形が同じサブ問題に使った手間 `E_d`, 段に入る前の手間の期限)。
     /// 外側の形の段が暫定解を良くするたびに、手間の期限を今 + `E_d` まで延ばす ([`subouter_extend`])。段の外では (0, ∞)
     static SUBOUTER_EXT: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((0.0, f64::INFINITY)) };
@@ -2617,9 +2590,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 } else {
                     tunable!("ENOMOTO_T_MIP_SUBMIP_NODES_MULT_TREE", 1.0, f64)
                 }) as u64;
-                if NEST_RENS_HS.with(|c| c.replace(false)) {
-                    tunable!("ENOMOTO_T_MIP_SUBCAP_NODES", 200u64, u64) + self.nodes / 20
-                } else if super::solver::subcap('n') && !self.params.submip && self.snap.is_none() && self.nodes <= 1 {
+                if super::solver::subcap('n') && !self.params.submip && self.snap.is_none() && self.nodes <= 1 {
                     nl.min(tunable!("ENOMOTO_T_MIP_SUBCAP_NODES", 200u64, u64) + self.nodes / 20)
                 } else {
                     nl
@@ -2656,13 +2627,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 2026-12-20 (HEAD5 の指示、12.6 節): まず既定の形で解いて手間 `E_d` (ticks) を測り、続けて外側の形で、手間の期限 `E_d` と
         // 打ち切り値 (既定の形の解) で改善だけを探す。外側の形が改善を出すたびに期限を今 + `E_d` まで延ばす (成果が出ている間だけ続ける。
         // 新しい閾値は置かない)。並列 (別スレッド) のサブ MIP では使わない。同じスレッドで解くため、一時停止できる RENS (`RENS_RESUME`) も使わない
-        // 試作 `ENOMOTO_MIP_SUBROOT` (analysis/subroot_20261221): 外側の根のサブ MIP は、根の処理 (前処理・根のカット・根の LP) を本体と同じ強さにする
-        // (木・上限・発見法の手間はサブ MIP のまま。別スレッドで解く並列のサブ MIP も同じ)
-        let params = if super::subroot_on() && !self.params.submip && !self.params.sub_outer && SUBMIP_DEPTH.with(|d| d.get()) == 0 && self.snap.is_none() && self.nodes <= 1 {
-            super::solver::MipParams { sub_root: true, ..params }
-        } else {
-            params
-        };
         let so_cand = subouter_on() && !self.params.submip && !self.params.sub_outer && SUBMIP_DEPTH.with(|d| d.get()) == 0 && self.snap.is_none() && self.nodes <= 1 && !self.parallel_submips && (self.heur_label.contains("RENS") || self.heur_label.contains("RINS"));
         // 今の LP の基底 (列の状態) をサブ MIP の根の LP の初めの基底にする (HiGHS の `rootbasis`。`ENOMOTO_MIP_NO_SUBMIP_BASIS` で
         // 使わない)。停滞による打ち切り (`ENOMOTO_T_MIP_SUBMIP_STALL`) と合わせて 93 問 (4 スレッド・60 秒、2 回): 主ギャップの和
@@ -2685,9 +2649,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let fix_rate = self.submip_fix_rate.take();
         let depth = SUBMIP_DEPTH.with(|d| d.get());
         SUBMIP_DEPTH.with(|d| d.set(depth + 1));
-        if super::subcutw('m') {
-            SCW_STACK.with(|v| v.borrow_mut().push(ScwFrame { key: (depth + 1, self.heur_label), root_end: None, first_node: None }));
-        }
         let hs_drop_prev = SUBMIP_HS_DROP.with(|f| f.replace(hs_drop));
         let r0_prev = SUBMIP_R0.with(|f| f.replace(r0));
         // 試作 `ENOMOTO_MIP_SUBOUTER` の 2 段では、外側の形の段にも同じ基底と pseudocost を渡す ([`Self::subouter_two_stage`])
@@ -2767,29 +2728,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
             SUBMIP_TAG.with(|t| *t.borrow_mut() = prev.clone());
             eprintln!("MIP: SMT end id={id} status={:?} nodes={} objective={:?} secs={:.3} T={:.3}{}", r.status, r.nodes, r.objective, t_sub.elapsed().as_secs_f64(), submip_trace_secs(), if paused.is_some() { " paused=1" } else { "" });
         }
-        // `m`: このサブ MIP の木の部分の手間 (根の段を引く) とノード数、解の出たノードを (深さ, 種類) ごとに足す
-        let scw_m = if super::subcutw('m') { SCW_STACK.with(|v| v.borrow_mut().pop()) } else { None };
-        let scw_m = scw_m.map(|f| {
-            static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let tw = f.root_end.map_or(0.0, |(tk, t, on)| if on { crate::ticks::total() * 1e-9 - tk } else { t.elapsed().as_secs_f64() });
-            let mut g = SCW_HIST.lock().unwrap();
-            let e = g.get_or_insert_with(Default::default).entry(f.key).or_insert((0.0, 0, None, 0));
-            if f.root_end.is_some() && r.nodes > 0 {
-                e.0 += tw.max(0.0);
-                e.1 += r.nodes;
-            }
-            if let Some(nd) = f.first_node {
-                if e.2.is_none_or(|(m, _)| nd > m) {
-                    e.2 = Some((nd, seq));
-                }
-            }
-            e.3 += 1;
-            format!(" seq {seq} tree_work {tw:.4} first_node {:?} | hist nodes {} w_node {:.5} n_sol {:?} count {}", f.first_node, e.1, if e.1 > 0 { e.0 / e.1 as f64 } else { 0.0 }, e.2, e.3)
-        });
-        if super::subcutw('e') || super::subcutw('m') || super::subcutw('r') {
-            eprintln!("SUBCUTW sub: depth {} label {} node_limit {node_limit} status {:?} nodes {} solution {} secs {:.3}{}", depth + 1, self.heur_label, r.status, r.nodes, r.x.is_some(), t_sub.elapsed().as_secs_f64(), scw_m.unwrap_or_default());
-        }
         self.submip_full_nodes = r.nodes >= node_limit;
         self.last_submip_nodes = r.nodes;
         self.last_submip_bound = r.best_bound;
@@ -2828,7 +2766,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let hdiag_obj = r.objective;
         self.submip_nosol_timeout = r.status == super::solver::MipStatus::TimeLimit && r.x.is_none();
         self.heur_iters += r.lp_iterations;
-        let has_x = r.x.is_some();
         let acc = match r.x {
             Some(x) => {
                 let child = SUBMIP_CHILD.with(|c| c.replace(trace.as_ref().map_or(0, |t| t.0)));
@@ -2852,11 +2789,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.note_fix_rate(fr, r.status == super::solver::MipStatus::Infeasible, acc);
         }
         self.subb_note(r.status, acc);
-        // 試作 `ENOMOTO_MIP_SUBGATE` ([`super::submipgate`]): 外側の根の段のサブ MIP の大きさと結果を、門の判断の証拠に記録する
-        if super::submipgate::any() && !self.params.submip && self.snap.is_none() && depth == 0 && self.nodes <= 1 {
-            let budget = tk_u_budget.map_or(time_limit, |b| b * 1e-9);
-            super::submipgate::note(nfree_all, budget, super::cap_clock() - cpu0, r.status, has_x, acc);
-        }
         if paused.is_some() {
             self.rens_paused = paused;
         }
@@ -3312,11 +3244,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.submip_node_mult *= tunable!("ENOMOTO_T_MIP_SUBMIP_RENS_NODES_MULT", 0.1, f64);
                 self.submip_time_frac = tunable!("ENOMOTO_T_MIP_SUBMIP_RENS_TIME_FRAC", 0.15, f64);
                 self.submip_time_max = tunable!("ENOMOTO_T_MIP_SUBMIP_RENS_TIME_MAX", 3.0, f64);
-                // 試作 `ENOMOTO_MIP_SUBCUTW` の `r`: 時間の上限は親の残り (ノード上限は下の [`NEST_RENS_HS`] で HiGHS の形)
-                if super::subcutw('r') {
-                    self.submip_time_frac = 1.0;
-                    self.submip_time_max = f64::INFINITY;
-                }
             }
             // 試作 `ENOMOTO_MIP_TREERENS` ([`super::solver::treerens_on`]): 2 回目以降の目標を 1 回目の結果から二分で決め ([`Self::trens_update`])、
             // 範囲を木の中の RENS に引き継ぐ。やり直しは 2 回まで (`ENOMOTO_T_MIP_NOINC_RENS_TRIES` を付ければその回数)
@@ -3333,9 +3260,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.submip_time_frac = tunable!("ENOMOTO_T_MIP_NOINC_SUBMIP_FRAC2", 0.25, f64);
                 }
                 let z_par = trens.then(|| p.objective(&self.lp.col_values()));
-                NEST_RENS_HS.with(|c| c.set(nested && super::subcutw('r')));
                 let (ok, fr) = self.rens_dive_with(Some(target));
-                NEST_RENS_HS.with(|c| c.set(false));
                 let outcome = z_par.map(|z| self.trens_update(ok, fr, z, false));
                 if self.params.verbose || (nested && env_str!("ENOMOTO_MIP_DEBUG_NOINC").is_some()) {
                     let depth = SUBMIP_DEPTH.with(|d| d.get());
@@ -3803,29 +3728,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.poll_submips();
         self.incumbent.is_some()
     }
-    /// 試作 `ENOMOTO_MIP_SUBGATE` ([`super::submipgate`]): 外側の根のサブ MIP の門 (`below` = 既定の門で飛ばすはずか) を、これまでのサブ MIP の
-    /// 結果で上書きするか。`lo`・`up` は固定の後の境界 (自由な列の数を大きさにする)。手間の期限は、今解くとしたときの TICKS の `u` の期限
-    /// (なければ時間の上限)。`Some(true)` = 回す、`Some(false)` = 飛ばす、`None` = 既定のまま
-    pub(super) fn subgate(&self, lo: &[f64], up: &[f64], below: bool, label: &str) -> Option<bool> {
-        if !super::submipgate::any() || self.params.submip || self.snap.is_some() || self.nodes > 1 {
-            return None;
-        }
-        let size = lo.iter().zip(up).filter(|(a, b)| a < b).count();
-        let budget = if super::ticks_on('u') && !self.parallel_submips && !crate::ticks::has_budget() {
-            let el = (crate::ticks::total() - self.ticks0) * 1e-9;
-            (self.submip_time_frac * (self.params.frac_tl() - el)).min(self.submip_time_max).max(0.05)
-        } else {
-            self.submip_time_limit().0
-        };
-        let (d, why) = super::submipgate::decide(size, budget, below);
-        if let Some(v) = d {
-            if self.params.verbose {
-                eprintln!("MIP:   SUBGATE {label}: {} ({size} free columns, budget {budget:.2}s): {why}", if v { "solve below the gate" } else { "skip above the gate" });
-            }
-        }
-        d
-    }
-
 
     /// サブ MIP の近傍の目標の固定率 (HiGHS の `determineTargetFixingRate`): 初期 0.6。サブ MIP が実行不能だった
     /// 固定率の平均の 0.9 倍を上の端に、解が見つかった固定率の平均の 0.9〜1.1 倍を含むように範囲を広げ、その中から乱数で選ぶ。
@@ -4260,15 +4162,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if let Some(r) = env_def!("ENOMOTO_MIP_S4_RINSRATE", "0.5").map(|v| v.parse::<f64>().unwrap_or(0.5)) {
             // 試作 `ENOMOTO_MIP_SUBMIPBANK` の `h`: 門を外す (sub-MIP の回数は貯えで抑える)
             if !self.params.submip && self.nodes <= 1 && fr < r && !super::submipbank::on('h') {
-                // 試作 `ENOMOTO_MIP_SUBGATE` の `u`: これまでのサブ MIP の結果で、門の下でも回す
-                if self.subgate(&lo, &up, true, "RINS") != Some(true) {
-                    if self.params.verbose {
-                        eprintln!("MIP:   RINS skipped: fixing rate {fr:.2} below {r:.2} (S4_RINSRATE)");
-                    }
-                    return false;
+                if self.params.verbose {
+                    eprintln!("MIP:   RINS skipped: fixing rate {fr:.2} below {r:.2} (S4_RINSRATE)");
                 }
-            } else if self.subgate(&lo, &up, false, "RINS") == Some(false) {
-                // 試作 `ENOMOTO_MIP_SUBGATE` の `k`: これまでのサブ MIP の結果で、門の上でも飛ばす
                 return false;
             }
         }
@@ -4718,9 +4614,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.verbose && self.nodes <= 1 {
             eprintln!("MIP:   root reduced cost: {} lurking bounds, fixing rate {fr:.2}, free columns {free:.4}", lurking.len());
         }
-        // 試作 `ENOMOTO_MIP_SUBGATE` ([`Self::subgate`]): これまでのサブ MIP の結果で門の判断を上書きする
-        let below = fr < tunable!("ENOMOTO_T_MIP_RRC_MIN_RATE", 0.3, f64);
-        if self.subgate(&lo, &up, below, "root reduced cost").map_or(below, |v| !v) {
+        if fr < tunable!("ENOMOTO_T_MIP_RRC_MIN_RATE", 0.3, f64) {
             return false;
         }
         // `ENOMOTO_MIP_P2RRC=<割合>` (既定 0.9、=0 で以前の振る舞い、analysis/par4slow_20261119/README.md): 伝播の後に自由に残る列の割合が <割合> 以上なら、
