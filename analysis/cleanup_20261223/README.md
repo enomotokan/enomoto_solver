@@ -74,13 +74,13 @@
 - CUTSEL の「B」: rootbound_20261222 の 9 節の「強分枝の予算を手間で数える形 (B)」と読んだ。強分枝 (FinV・FVQq) と重なるので後回し。
 - nestmin・nestwide と外側の -sc: 環境変数の組 (`ENOMOTO_MIP_SUBMIP_HIGHS=-sc` と RENS のつまみ) で、試作のコードはない。
 | FJLCG1T | 993fe5a91 (片付け 5): fjlcg1t.rs、prechain.rs の Baton・BATON_MODE・baton_on・baton_attached・baton_give・chain_best_root・chain_best_z・PRE1T_SECS、solver.rs の根の LP の合間・受け取り口・attach_prechain の交互の連鎖の枝・take_chain_now、StructType::class_share (FJLCG1T の事前にだけ使っていた) | 全部一致 (`check_default_b5.out`) | 557 通過、4T の mip:: 242 通過 |
-| RSTINC | (片付け 6) mod.rs の再スタートの後の開始解を FJ で直す枝と rstinc_on。診断 RSTINC_DIAG は残す。HNG2 の了承 (RSTNB と同じ maybe_restart の近く) | 全部一致 (`check_default_b6.out`) | 557 通過、4T の mip:: 242 通過 |
-| RSTNOFJ | (片付け 6) rstnofj_on・rstnofj_skip と根の LP の前の FJ を飛ばす枝 | 同上 | 同上 |
-| OBJPROBE_J (g・c) | (片付け 6) objprobe_j・objprobe_j_c・objprobe_j_over と ObjProbeState の j_* の欄 | 同上 | 同上 |
-| GAP1 の r | (片付け 6) 子の選び方 (根の LP 解からの距離の重み) と GAP1_ROOT_X。u・w は既定なので残す。`=uwr` の r はほかの知らない文字と同じく無視される | 同上 | 同上 |
-| TSBE | (片付け 6) tsbe.rs、solver.rs の欄・判定・数え、rowkeep.rs の rk_tree_rate (HsTC の treesep.md 4 節の一覧のとおり。rk_tree_obs は残す) | 同上 | 同上 |
-| CLIQACT (APPLY と診断 DIAG_CLIQACT) | (片付け 6) cliqact.rs、clique.rs の lit_cliques、solver.rs の根と木の呼び出し・cliqact_root・begin/end (FKBv の cliqact.md の最後の節) | 同上 | 同上 |
-| RSTNB | (片付け 6) rstnb_on と maybe_restart の行の走査の 1 行 (HNG2 の依頼、rowdeg_20261223 §5)。診断 DEBUG_ROWDEG は残す | 同上 | 同上 |
+| RSTINC | c7023c073 (片付け 6) mod.rs の再スタートの後の開始解を FJ で直す枝と rstinc_on。診断 RSTINC_DIAG は残す。HNG2 の了承 (RSTNB と同じ maybe_restart の近く) | 全部一致 (`check_default_b6.out`) | 557 通過、4T の mip:: 242 通過 |
+| RSTNOFJ | c7023c073 (片付け 6) rstnofj_on・rstnofj_skip と根の LP の前の FJ を飛ばす枝 | 同上 | 同上 |
+| OBJPROBE_J (g・c) | c7023c073 (片付け 6) objprobe_j・objprobe_j_c・objprobe_j_over と ObjProbeState の j_* の欄 | 同上 | 同上 |
+| GAP1 の r | c7023c073 (片付け 6) 子の選び方 (根の LP 解からの距離の重み) と GAP1_ROOT_X。u・w は既定なので残す。`=uwr` の r はほかの知らない文字と同じく無視される | 同上 | 同上 |
+| TSBE | c7023c073 (片付け 6) tsbe.rs、solver.rs の欄・判定・数え、rowkeep.rs の rk_tree_rate (HsTC の treesep.md 4 節の一覧のとおり。rk_tree_obs は残す) | 同上 | 同上 |
+| CLIQACT (APPLY と診断 DIAG_CLIQACT) | c7023c073 (片付け 6) cliqact.rs、clique.rs の lit_cliques、solver.rs の根と木の呼び出し・cliqact_root・begin/end (FKBv の cliqact.md の最後の節) | 同上 | 同上 |
+| RSTNB | c7023c073 (片付け 6) rstnb_on と maybe_restart の行の走査の 1 行 (HNG2 の依頼、rowdeg_20261223 §5)。診断 DEBUG_ROWDEG は残す | 同上 | 同上 |
 
 ### 2.2 残したもの (持ち主・HEAD5 の判断)
 
