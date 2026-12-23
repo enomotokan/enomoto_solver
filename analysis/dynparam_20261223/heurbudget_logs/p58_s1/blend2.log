@@ -1,0 +1,98 @@
+commit 186a52bf4d997c1b63d3e79352f18718dcf79848
+MIP-INC 0.0604 1.081550760000000e2
+CUTMIX clique edges total 392 rows 102 implonly 290 implpairs 392 bin 225
+MIP: clique extension: 0 rows extended, 0 nonzeros added, 0 columns fixed, 0 duplicate and 0 dominated rows removed (392 edges, 0.00s) (net 0 nonzeros against the cap 1372)
+MIP: new incumbent 1.0815507600e2 at node 0 (0.00s) [tree]
+MIP: SHRINK presolve end: restart 0, t 0.008s, incumbent 1.0815507600e2, fixed integer columns 20, free columns 267 of 353, root reduced-cost fixings 0
+MIP: SHRINK root LP end: restart 0, t 0.015s, incumbent 1.0815507600e2, fixed integer columns 20, free columns 267 of 353, root reduced-cost fixings 0
+MIP: clique sigmoid: f 0.4537, clique cuts per root round 45
+MIP: cut round 0: clique extension of cuts: 2 set packing cuts, 0 extended by 0 literals (0 literals with cut edges)
+MIP-INC 0.0950 8.103921000000000e0
+MIP: new incumbent 8.1039210000e0 at node 0 (0.03s) [tree]
+MIP: OBJPROBE r: round 0: randomized rounding found a solution (incumbent Some(108.15507600000001) -> Some(8.103921), 0.00s, 0.03s)
+MIP: cut round 1: clique extension of cuts: 2 set packing cuts, 0 extended by 0 literals (0 literals with cut edges)
+MIP: OBJPROBE r: round 1: randomized rounding none (incumbent Some(8.103921) -> Some(8.103921), 0.00s, 0.05s)
+MIP: LMBOOST: not used (Local-MIP improvements 0, last at 0.00s, incumbent only from the FJ thread false, gap 0.131, 0.05s)
+MIP: ROOTLCG: after the root heuristics: closed false (0.00s in this call, 0.05s)
+MIP: ROOTCAP h: root heuristics budget 4391.80s, 1756.72s each (root LP 0.00s in ticks, weight 0.001, remaining 119.89s, 0.05s)
+MIP: root heuristic simple rounding: none (0.00s)
+MIP: root heuristic ZI round: none (0.00s)
+MIP: root heuristic rounding: none (0.00s)
+MIP: root heuristic shifting: none (0.00s)
+MIP: root heuristic int shifting: none (0.00s)
+MIP: root heuristic binpack: none (0.00s)
+MIP: root heuristic randomized rounding: none (0.00s)
+MIP: root heuristic interior rounding: none (0.01s)
+CUTMIX clique edges total 35 rows 27 implonly 8 implpairs 35 bin 60
+CUTMIX clique edges total 6 rows 5 implonly 1 implpairs 6 bin 12
+MIP: root heuristic root reduced cost: none (0.03s)
+CUTMIX clique edges total 6 rows 5 implonly 1 implpairs 6 bin 16
+MIP: root heuristic LP face: none (0.00s)
+CUTMIX clique edges total 16 rows 15 implonly 1 implpairs 11 bin 24
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+CUTMIX clique edges total 12 rows 8 implonly 4 implpairs 12 bin 20
+MIP:   SUBFIX RENS try 1: target 0.60, fixing rate 0.61, depth 80, 0 backtracks, 59 free integer columns of 150, status Some(Optimal), nodes 9, accepted false, 0.03s (dive+sub 0.03s)
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+MIP: root heuristic RENS: none (0.03s)
+MIP:   locks: fixing rate 0.65
+MIP: root heuristic locks: none (0.00s)
+MIP: root heuristic clique: none (0.00s)
+MIP:   vbounds (loose): fixing rate 0.11
+MIP: root heuristic vbounds (loose): none (0.00s)
+MIP:   vbounds (tight): fixing rate 0.32
+MIP: root heuristic vbounds (tight): none (0.00s)
+CUTMIX clique edges total 5 rows 5 implonly 0 implpairs 5 bin 10
+MIP: root heuristic RINS: none (0.00s)
+MIP: after root heuristics: incumbent Some(8.103921) (0.13s)
+MIP: root objective probing: skipped (gap 1.308e-1 (LP 7.0440067716e0, incumbent 8.1039210000e0), 12 fractional binaries)
+MIP: ROOTRESTART2 tree work: 119.83s (root rate; root LP 7.043999e0, root bound 7.044007e0, incumbent 8.103921e0, cut loop 0.01s, left 119.83s)
+CUTMIX clique edges total 157 rows 65 implonly 92 implpairs 157 bin 145
+MIP: clique extension: 0 rows extended, 0 nonzeros added, 0 columns fixed, 0 duplicate and 0 dominated rows removed (157 edges, 0.00s) (net 0 nonzeros against the cap 944)
+MIP: new incumbent 8.1039210000e0 at node 0 (0.00s) [tree]
+MIP: VBCLQ: pseudo-objective with cliques: 0 objective columns substituted, 0 fixed in 1 passes, slack 8.103921e0, free integers now 150, cutoff 8.1039205005e0 (0.00s)
+MIP: SHRINK presolve end: restart 1, t 0.006s, incumbent 8.1039210000e0, fixed integer columns 114, free columns 167 of 353, root reduced-cost fixings 34
+MIP: SHRINK root LP end: restart 1, t 0.011s, incumbent 8.1039210000e0, fixed integer columns 114, free columns 167 of 353, root reduced-cost fixings 34
+MIP: clique sigmoid: f 0.4537, clique cuts per root round 45
+MIP: OBJPROBE r: round 0: randomized rounding none (incumbent Some(8.103921) -> Some(8.103921), 0.00s, 0.01s)
+MIP: cut round 1: clique extension of cuts: 1 set packing cuts, 0 extended by 0 literals (0 literals with cut edges)
+MIP: OBJPROBE r: round 1: randomized rounding none (incumbent Some(8.103921) -> Some(8.103921), 0.00s, 0.01s)
+MIP: ROOTLCG: after the root heuristics: closed false (0.00s in this call, 0.02s)
+MIP: ROOTCAP h: root heuristics budget 7579.78s, 3031.91s each (root LP 0.00s in ticks, weight 0.001, remaining 119.78s, 0.02s)
+MIP: root heuristic simple rounding: none (0.00s)
+MIP: root heuristic ZI round: none (0.00s)
+MIP: root heuristic rounding: skipped (no solution before the restart)
+MIP: root heuristic shifting: skipped (no solution before the restart)
+MIP: root heuristic int shifting: skipped (no solution before the restart)
+MIP: root heuristic binpack: none (0.00s)
+MIP: root heuristic randomized rounding: none (0.00s)
+MIP: root heuristic interior rounding: skipped (no solution before the restart)
+MIP: root heuristic root reduced cost: skipped (no solution before the restart)
+MIP: root heuristic LP face: skipped (no solution before the restart)
+MIP: root heuristic RENS: skipped (no solution before the restart)
+MIP: root heuristic locks: skipped (no solution before the restart)
+MIP: root heuristic clique: skipped (no solution before the restart)
+MIP: root heuristic vbounds (loose): skipped (no solution before the restart)
+MIP: root heuristic vbounds (tight): skipped (no solution before the restart)
+MIP: root heuristic RINS: none (0.01s)
+MIP: after root heuristics: incumbent Some(8.103921) (0.02s)
+MIP: root objective probing: skipped (gap 1.286e-1 (LP 7.0616622688e0, incumbent 8.1039210000e0), 13 fractional binaries)
+MIP: ROOTRESTART2 tree work: 0.13s (root rate; root LP 7.044007e0, root bound 7.061662e0, incumbent 8.103921e0, cut loop 0.00s, left 119.81s)
+MIP-INC 0.3065 7.923410000000000e0
+MIP: new incumbent 7.9234100000e0 at node 59 (0.11s) [tree]
+CUTMIX clique edges total 23 rows 23 implonly 0 implpairs 23 bin 44
+CUTMIX clique edges total 9 rows 9 implonly 0 implpairs 8 bin 15
+MIP-INC 0.4116 7.598985000000000e0
+MIP: new incumbent 7.5989850000e0 at node 101 (0.21s) [tree ALNS-CP rins]
+MIP:     0.38s nodes      285 open       0 lb inf ub 7.59898500e0 lp_iters 6684 sb_iters 4028 sb_lps 834 sb_secs 0.12 node_iters 1474 (first 1138, lps 263) heur_iters 3039 dive_iters 1004 lp_rows 102 node_cut_secs 0.02
+MIP: DFSBB4: d 15.0 (frac), L 45, root fractional 15, integers 264, mean depth of dive bottoms 17.7 (138 dives)
+MIP: PLUNGEDEEP: mode -, dives 138, ended by nodes 1 depth 0 bound 0 infeasible leaf 101 pruned 25 other 11; chosen sibling 0 queue 0, no sibling 14; open max 33
+MIP: PLUNGEDEEP phi: skipped (no incumbent) 0, cutoff drops 2; sibling [n 125 dPhi/ticks 5.650e-9 (closed 2.403e-9 rise 8.002e-10 udrop 2.447e-9) dPhi1/ticks 1.883e-7 udrop dives 1 udrop sum 1.805e-1] queue [n 13 dPhi/ticks 4.408e-9 (closed 8.236e-11 rise 4.804e-10 udrop 3.845e-9) dPhi1/ticks -5.747e-9 udrop dives 1 udrop sum 3.242e-1]
+MIP: PAR4ROLE: helpers a 0 b 0, helper solutions 0, accepted as incumbent 0, s heuristics while waiting 0 found 0
+MIP: leaves with all integer columns fixed and no LP result (all threads, cumulative): 0; closed by a fresh LP: infeasible 0 at the prune limit 0 new incumbent 0; left unresolved 0
+MIP: SUBFIX summary: dives 1 sub-MIPs 1 accepted 0 root-infeasible retries 0 below 0.1 0; success 0 (mean rate NaN), infeasible 0 (mean rate NaN)
+MIP: FP_STATS calls 2 found 2 passes 4 conflicts 1 caps 0 fixed_not_found 1 | ends integral_lp 0 rounding 2 cycle 0 budget 0 lp_stop 0 passes100 0 | conflict_pos_permille_avg 954
+MIP: solve returned Optimal after 0.58s (time limit 120.00s; 0.58s from the entry of solve_mip)
+MIP: POLISH_STRICT=2: incumbent polishes 0 (replaced 0), 0.000s; polished on acceptance (POLISH_NEED) 5
+MIP: ORIGCHK: checked 5 incumbents in the original problem, 0 violated it beyond rounding, 0 polished there (value replaced), 0 rejected, 0 not mappable, 0.000s; integral node LPs branched instead of closed 0
+{"status": "optimal", "objective": 7.598985, "bound": 7.598985, "nodes": 285, "time": 0.5847919899970293, "root_bound": 7.061662268789895, "root_lp_value": 7.043999070402351, "root_lp_time": 0.004172463, "first_solution_time": 0.060382872, "first_solution_objective": 108.155076, "warn": []}
