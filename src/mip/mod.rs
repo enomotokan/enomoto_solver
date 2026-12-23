@@ -85,7 +85,7 @@ pub(crate) mod fjlcg;
 pub(crate) mod gapalloc;
 mod subb;
 mod alns_cp;
-mod dyncount;
+pub(crate) mod dyncount;
 mod sblpp;
 mod lcgnbr;
 mod vblift;
