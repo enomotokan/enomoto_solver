@@ -14639,3 +14639,16 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   (fuzz_slack・fuzz_slack2 は mismatches 0)。THREADS-SEEN は 1T {1}・4T {4}。refbad は既知の fuzz_tiny の種 134 と fuzz_tiny2 の種 1103 だけ。
 - 1T の再現性 (種 1、負荷なし・ログなしと、4 本の空回しの負荷あり・ログあり): mas76 93303 / 93303、sp98ir 9975 / 9975、neos-911970 10195 / 10195、
   neos-3627168-kasai 34480 / 34480 で、どれもノード数・目的値がそろった (mas76 は前の既定では負荷で 58367 / 121849 に分かれていた)。
+
+## 2026-12-22: CLAUSELEN を 4 スレッドでも既定にする (`ENOMOTO_MIP_CLAUSELEN` は旗なしならスレッド数によらず `lt`、`=0`・`off` で切。利用者の承認・HEAD5 の依頼)
+
+- 中身: `src/mip/clauselen.rs` の `has` から「1 スレッドのときだけ」の条件 (`mip_threads() == 1`) を外した。上の節 (1T だけで既定に) の続きで、
+  利用者の判断で 1T・4T とも既定にした。サブ MIP では今までと同じく呼び手の側で使わない。
+- 根拠: analysis/clauselen_20261211/README.md。P58 4T (60 秒、種 1〜3、348 本) で lt / def 0.991 (+10 秒)、解けた数 140 / 140、食い違いなし。
+- 確かめ (4T の分。1T の道筋は変わらない):
+  - check_default 4T (`ENOMOTO_MIP_THREADS=4`): 状態・目的値は 6 問とも一致。ノード数は qnet1・mik-250-20-75-4 で 1T の基準と違う (4T の道筋は決まらない)。
+  - 4T のログ (noswot、`ENOMOTO_MIP_LOG=1`): 既定で `MIP: CLAUSELEN` の行が 3 行出る (`=0` で 0 行)。
+  - fuzz 一式 4T (`bash analysis/rowkeep_20261222/fuzz_env.sh 4 cl4`、既定): 15 本すべて bad 0・rc 0。THREADS-SEEN {4}。refbad は既知の 2 件だけ。
+  - 1T の道筋: check_default 1T は 6 問とも基準と一致、mas76 93303・neos-911970 10195 (種 1) で 2dcb52acbb と同じ。
+  - cargo test (push_checked、1T 全部・4T の `mip::`)。
+- 戻すとき: `ENOMOTO_MIP_CLAUSELEN=0` (1T・4T とも切)。1T だけに戻すには、4T で `=0` を付ける。
