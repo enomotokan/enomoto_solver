@@ -140,14 +140,14 @@ pub(crate) fn lag_on() -> bool {
 /// 数えるか ([`super::dyncount::on`])
 #[inline]
 pub(crate) fn on() -> bool {
-    super::dyncount::on()
+    super::dyncount::any_on()
 }
 
 /// `k` 番に `v` を足す (切なら何もしない)
 #[inline]
 pub(crate) fn add(k: usize, v: u64) {
     if on() {
-        T.add(k, v);
+        T.add_always(k, v);
     }
 }
 
@@ -155,11 +155,11 @@ pub(crate) fn add(k: usize, v: u64) {
 #[inline]
 pub(crate) fn gate(k: usize, v: f64, gate: f64) {
     if on() {
-        T.add(k, 1);
+        T.add_always(k, 1);
         if v > 0.5 * gate && v <= gate {
-            T.add(k + 1, 1);
+            T.add_always(k + 1, 1);
         } else if v > gate && v <= 2.0 * gate {
-            T.add(k + 2, 1);
+            T.add_always(k + 2, 1);
         }
     }
 }
@@ -174,7 +174,7 @@ pub(crate) fn now() -> Option<Instant> {
 #[inline]
 pub(crate) fn add_us(k: usize, t0: Option<Instant>) {
     if let (true, Some(t)) = (on(), t0) {
-        T.add(k, t.elapsed().as_micros() as u64);
+        T.add_always(k, t.elapsed().as_micros() as u64);
     }
 }
 
@@ -244,11 +244,11 @@ impl Drop for LpCnt {
         if let Some(c) = &self.c {
             for (k, &v) in c.iter().enumerate() {
                 if v != 0 {
-                    T.add(k, if NS.contains(&k) { (v + 500) / 1000 } else { v });
+                    T.add_always(k, if NS.contains(&k) { (v + 500) / 1000 } else { v });
                 }
             }
             if let Some(t) = self.t0 {
-                T.add(self.us, t.elapsed().as_micros() as u64);
+                T.add_always(self.us, t.elapsed().as_micros() as u64);
             }
         }
     }
