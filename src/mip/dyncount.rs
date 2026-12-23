@@ -61,3 +61,86 @@ pub(crate) fn line() -> Option<String> {
     let body: Vec<String> = NAMES.iter().zip(C.iter()).map(|(n, c)| format!("\"{n}\":{}", c.swap(0, Relaxed))).collect();
     Some(format!("DYNCOUNT {{{}}}", body.join(",")))
 }
+
+/// 根の tableau の行の数の上限 (`ENOMOTO_T_MIP_TAB_ROWS_BASE`・`_FRAC`) の数え (候補 Z、analysis/dynparam_20261223/tabrows.md)。
+/// 主の木の根の分離 1 回ごとに `TABROWS {...}`、足したカットのラウンドごとに `TABADD {...}`、次の LP で張り付いた数に `TABTIGHT {...}` を出す。
+/// 行は点の順の位置で上限を [`TAB_SEG`] 等分した区切りに分ける。区切りごとの数えは逐次の道 (1 スレッド) だけ (並列の道では行の数だけ)
+pub(crate) struct TabRows {
+    pass: usize,
+    /// 上限で切る前の行の数・上限
+    avail: usize,
+    limit: usize,
+    /// カットの非零の予算 (`ENOMOTO_MIP_TAB_NNZ_CBC`) で止まったか
+    pub(crate) budget_stop: bool,
+    pos: usize,
+    t0: f64,
+    /// 区切りごとの [使った行・集約行の非零・作った候補・手間]
+    seg: [[f64; 4]; TAB_SEG],
+}
+
+/// 区切りの数
+pub(crate) const TAB_SEG: usize = 8;
+
+thread_local! {
+    /// 前のラウンドで足したカットの (番号, 区切り + 1、tableau でなければ 0) 
+    static TAB_LAST: std::cell::RefCell<Vec<(u64, u8)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+impl TabRows {
+    pub(crate) fn new(pass: usize, avail: usize, limit: usize) -> Self {
+        TabRows { pass, avail, limit, budget_stop: false, pos: 0, t0: 0.0, seg: [[0.0; 4]; TAB_SEG] }
+    }
+
+    /// 並べた順で `pos` 番の行を始める
+    pub(crate) fn row_start(&mut self, pos: usize) {
+        self.pos = pos;
+        self.t0 = crate::ticks::work_clock();
+    }
+
+    /// 行を終える。候補に付ける印 (区切り + 1) を返す
+    pub(crate) fn row_end(&mut self, nnz: usize, made: usize) -> u8 {
+        let k = (TAB_SEG * self.pos / self.limit.max(1)).min(TAB_SEG - 1);
+        let s = &mut self.seg[k];
+        s[0] += 1.0;
+        s[1] += nnz as f64;
+        s[2] += made as f64;
+        s[3] += crate::ticks::work_clock() - self.t0;
+        k as u8 + 1
+    }
+
+    pub(crate) fn emit(&self, used: usize) {
+        let col = |c: usize| self.seg.iter().map(|s| format!("{:.0}", s[c])).collect::<Vec<_>>().join(",");
+        eprintln!(
+            "TABROWS {{\"pass\":{},\"avail\":{},\"limit\":{},\"used\":{used},\"budget\":{},\"rows\":[{}],\"nnz\":[{}],\"made\":[{}],\"work\":[{}],\"clock\":{:.0}}}",
+            self.pass, self.avail, self.limit, self.budget_stop as u8, col(0), col(1), col(2), col(3), crate::ticks::work_clock()
+        );
+    }
+}
+
+/// 区切りの印ごとの数 (先頭は tableau でないもの)
+fn tab_hist(it: impl Iterator<Item = u8>) -> String {
+    let mut h = [0usize; TAB_SEG + 1];
+    for k in it {
+        h[(k as usize).min(TAB_SEG)] += 1;
+    }
+    h.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(",")
+}
+
+/// ラウンド `round` で足す行の印 (番号は `id0` から順)
+pub(crate) fn tab_added(round: usize, id0: u64, marks: &[u8]) {
+    eprintln!("TABADD {{\"round\":{round},\"n\":[{}]}}", tab_hist(marks.iter().copied()));
+    TAB_LAST.with(|l| *l.borrow_mut() = marks.iter().enumerate().map(|(k, &m)| (id0 + k as u64, m)).collect());
+}
+
+/// 次の LP の後: 前のラウンドで足した行のうち張り付いている数
+pub(crate) fn tab_tight(obj: f64, tight_of: impl Fn(u64) -> Option<bool>) {
+    if !on() {
+        return;
+    }
+    TAB_LAST.with(|l| {
+        let l = std::mem::take(&mut *l.borrow_mut());
+        if !l.is_empty() {
+            eprintln!("TABTIGHT {{\"obj\":{obj:.10e},\"n\":[{}]}}", tab_hist(l.iter().filter(|e| tight_of(e.0) == Some(true)).map(|e| e.1)));
+        }
+    });
+}
