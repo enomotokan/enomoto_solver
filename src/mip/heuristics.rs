@@ -40,6 +40,28 @@ fn fp_stat(k: usize, v: u64) {
     FP_STATS[k].fetch_add(v, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// 試作 `ENOMOTO_MIP_SUBCUTW` の `m` (analysis/noinc_20261222/README.md の 5.2.3 節): 解いている 1 本のサブ MIP の記録。
+/// `key` は (深さ, 種類)、`root_end` は根の段 (前処理・根の LP・カット) を終えたときの (手間の秒, 壁時計, 手間で数えるか)、
+/// `first_node` は最初に暫定解を受け入れたノード
+#[derive(Clone)]
+pub(super) struct ScwFrame {
+    pub(super) key: (u32, &'static str),
+    pub(super) root_end: Option<(f64, Instant, bool)>,
+    pub(super) first_node: Option<u64>,
+}
+
+/// `m` の、同じ求解でこれまでに解いたサブ MIP の (深さ, 種類) ごとの (木の部分の手間の和, ノード数の和, 解が出たノード数の最大とその元の通し番号, 本数)
+#[allow(clippy::type_complexity)]
+pub(super) static SCW_HIST: std::sync::Mutex<Option<std::collections::HashMap<(u32, &'static str), (f64, u64, Option<(u64, u64)>, u64)>>> = std::sync::Mutex::new(None);
+
+/// `m`: (深さ, 種類) の記録から (木の 1 ノードあたりの手間, 解が出たノード数の最大)。どちらかが無ければ `None`
+pub(super) fn scw_hist_get(key: (u32, &'static str)) -> Option<(f64, u64)> {
+    let g = SCW_HIST.lock().unwrap();
+    let &(w, n, sol, _) = g.as_ref()?.get(&key)?;
+    let (ns, _) = sol?;
+    (n > 0 && w > 0.0).then(|| (w / n as f64, ns))
+}
+
 thread_local! {
     /// 最後の [`Solver::propagate_rounding_from`] の終わり方 (0 = 全部固定, 1 = 矛盾, 2 = 手間・時間) と、矛盾した列の位置 (千分率)
     static PR_LAST: std::cell::Cell<(u8, u64)> = const { std::cell::Cell::new((0, 0)) };
@@ -127,6 +149,8 @@ thread_local! {
     /// 試作 `ENOMOTO_MIP_SUBCUTW` の `r` ([`super::subcutw`]): 次に作るサブ MIP は入れ子の RENS で、ノード上限を HiGHS と同じ
     /// 200 + 親のノード数 / 20 にする印 (ノード上限を決めるときに読んで消す)
     pub(super) static NEST_RENS_HS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// 試作 `ENOMOTO_MIP_SUBCUTW` の `m` ([`ScwFrame`]): このスレッドで解いているサブ MIP の記録 (入れ子の分だけ積む)
+    pub(super) static SCW_STACK: std::cell::RefCell<Vec<ScwFrame>> = const { std::cell::RefCell::new(Vec::new()) };
     /// 試作 `ENOMOTO_MIP_SUBOUTER` (hsfast.md の 12.6 節): 外側の形の段の (既定の形が同じサブ問題に使った手間 `E_d`, 段に入る前の手間の期限)。
     /// 外側の形の段が暫定解を良くするたびに、手間の期限を今 + `E_d` まで延ばす ([`subouter_extend`])。段の外では (0, ∞)
     static SUBOUTER_EXT: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((0.0, f64::INFINITY)) };
@@ -2661,6 +2685,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let fix_rate = self.submip_fix_rate.take();
         let depth = SUBMIP_DEPTH.with(|d| d.get());
         SUBMIP_DEPTH.with(|d| d.set(depth + 1));
+        if super::subcutw('m') {
+            SCW_STACK.with(|v| v.borrow_mut().push(ScwFrame { key: (depth + 1, self.heur_label), root_end: None, first_node: None }));
+        }
         let hs_drop_prev = SUBMIP_HS_DROP.with(|f| f.replace(hs_drop));
         let r0_prev = SUBMIP_R0.with(|f| f.replace(r0));
         // 試作 `ENOMOTO_MIP_SUBOUTER` の 2 段では、外側の形の段にも同じ基底と pseudocost を渡す ([`Self::subouter_two_stage`])
@@ -2740,8 +2767,28 @@ impl<'a, L: MipLp> Solver<'a, L> {
             SUBMIP_TAG.with(|t| *t.borrow_mut() = prev.clone());
             eprintln!("MIP: SMT end id={id} status={:?} nodes={} objective={:?} secs={:.3} T={:.3}{}", r.status, r.nodes, r.objective, t_sub.elapsed().as_secs_f64(), submip_trace_secs(), if paused.is_some() { " paused=1" } else { "" });
         }
-        if super::subcutw('e') || super::subcutw('r') {
-            eprintln!("SUBCUTW sub: depth {} label {} node_limit {node_limit} status {:?} nodes {} solution {} secs {:.3}", depth + 1, self.heur_label, r.status, r.nodes, r.x.is_some(), t_sub.elapsed().as_secs_f64());
+        // `m`: このサブ MIP の木の部分の手間 (根の段を引く) とノード数、解の出たノードを (深さ, 種類) ごとに足す
+        let scw_m = if super::subcutw('m') { SCW_STACK.with(|v| v.borrow_mut().pop()) } else { None };
+        let scw_m = scw_m.map(|f| {
+            static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let tw = f.root_end.map_or(0.0, |(tk, t, on)| if on { crate::ticks::total() * 1e-9 - tk } else { t.elapsed().as_secs_f64() });
+            let mut g = SCW_HIST.lock().unwrap();
+            let e = g.get_or_insert_with(Default::default).entry(f.key).or_insert((0.0, 0, None, 0));
+            if f.root_end.is_some() && r.nodes > 0 {
+                e.0 += tw.max(0.0);
+                e.1 += r.nodes;
+            }
+            if let Some(nd) = f.first_node {
+                if e.2.is_none_or(|(m, _)| nd > m) {
+                    e.2 = Some((nd, seq));
+                }
+            }
+            e.3 += 1;
+            format!(" seq {seq} tree_work {tw:.4} first_node {:?} | hist nodes {} w_node {:.5} n_sol {:?} count {}", f.first_node, e.1, if e.1 > 0 { e.0 / e.1 as f64 } else { 0.0 }, e.2, e.3)
+        });
+        if super::subcutw('e') || super::subcutw('m') || super::subcutw('r') {
+            eprintln!("SUBCUTW sub: depth {} label {} node_limit {node_limit} status {:?} nodes {} solution {} secs {:.3}{}", depth + 1, self.heur_label, r.status, r.nodes, r.x.is_some(), t_sub.elapsed().as_secs_f64(), scw_m.unwrap_or_default());
         }
         self.submip_full_nodes = r.nodes >= node_limit;
         self.last_submip_nodes = r.nodes;
