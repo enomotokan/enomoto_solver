@@ -10536,9 +10536,10 @@ fn noise_accept_gap(std: &super::StdForm, x: &[f64], y: &[f64], d: &[f64]) -> (f
         }
         res[i] = a;
     }
-    let mut implied: std::collections::HashMap<usize, (f64, f64)> = std::collections::HashMap::new();
+    // 列ごとの含意の上下限 (要る列だけ作る)
+    let mut implied: Vec<Option<(f64, f64)>> = vec![None; n];
     let mut implied_of = |j: usize| -> (f64, f64) {
-        *implied.entry(j).or_insert_with(|| {
+        *implied[j].get_or_insert_with(|| {
             let widen = |v: f64, up: bool| if up { v + 1e-9 * v.abs() + 1e-9 } else { v - 1e-9 * v.abs() - 1e-9 };
             let (mut lo, mut hi) = (f64::NEG_INFINITY, f64::INFINITY);
             for &(i, a) in std.cols.col(j) {
