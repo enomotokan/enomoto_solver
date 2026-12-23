@@ -1755,6 +1755,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) submip_fix_rate: Option<f64>,
     /// いま走らせているヒューリスティクスの名前 (ログで暫定解の出どころを示すため)
     pub(super) heur_label: &'static str,
+    /// 診断 `ENOMOTO_MIP_DIAG_CLIQACT` の根で数えた回数 ([`super::cliqact`])
+    pub(super) cliqact_root: u32,
     /// 試作 `ENOMOTO_MIP_HEURCL` ([`heurcl`]): 解探しの伝播に使う学んだ節の溜め (木の溜めから選んだ写し) と、作ったときの
     /// (木の溜めの通し番号, 選んだ本数, Global だけか)
     pub(super) hc_pool: Option<super::conflict_pool::LitConflictPool>,
@@ -9739,6 +9741,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         proof_cmir_x: None,
         proof_cmir_stats: [0; 3],
         heur_label: "",
+        cliqact_root: 0,
         hc_pool: None,
         hc_at: None,
         hc_lm: None,
@@ -25966,6 +25969,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 診断 `MIP: SHRINK` ([`Self::shrink_note`]): この呼び出しで固定になった列を数える (状態は変えない)
         let note = self.params.verbose && !self.params.submip && self.snap.is_none() && self.pool_tid == 0;
         let open0: Vec<usize> = if note { list.iter().map(|e| e.0).filter(|&j| self.dom.global_lo[j] < self.dom.global_up[j]).collect() } else { Vec::new() };
+        // 診断 `ENOMOTO_MIP_DIAG_CLIQACT` ([`super::cliqact`]、解き方は変えない): 根の境界で (この回の固定の前)、行と被約費用をクリークで分けて数える (最初の 20 回)
+        if super::cliqact::on() && !self.params.submip && self.snap.is_none() && self.cliqact_root < 20 {
+            self.cliqact_root += 1;
+            let mut nbm: std::collections::HashMap<usize, (bool, f64)> = std::collections::HashMap::new();
+            for &(j, at_lower, d, _) in &list {
+                nbm.insert(j, (at_lower, d));
+            }
+            let (glo, gup) = (&self.dom.global_lo, &self.dom.global_up);
+            super::cliqact::count_rows(self.p, glo, gup, glo, gup, 0);
+            super::cliqact::count_rc(self.p, glo, gup, glo, gup, &|j| nbm.get(&j).copied(), gap, 0);
+            super::cliqact::report(&format!("t {:.2}", self.start.elapsed().as_secs_f64()));
+        }
         if gap.is_finite() && gap >= 0.0 {
             // `ENOMOTO_MIP_RCSTRONG_KROOT`: 連続列はこの 1 回だけ (下の `kroot_done`)
             let kroot_first = super::rcstrong::kroot_all() && !self.rcs.kroot_done;
@@ -27721,6 +27736,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
         xp("r_basis");
         let d = self.lp.reduced_costs_ref();
         xp("r_d");
+        // 診断 `ENOMOTO_MIP_DIAG_CLIQACT` ([`super::cliqact`]、解き方は変えない): 標本のノードで、行と被約費用をクリークで分けて数える
+        if super::cliqact::on() && !self.params.submip && self.snap.is_none() && super::cliqact::sample_node() {
+            let nb = |j: usize| match b.col[j] {
+                VarStatus::Lower => Some((true, d[j])),
+                VarStatus::Upper => Some((false, d[j])),
+                _ => None,
+            };
+            super::cliqact::count_rows(self.p, &self.dom.global_lo, &self.dom.global_up, &self.dom.lo, &self.dom.up, 1);
+            super::cliqact::count_rc(self.p, &self.dom.global_lo, &self.dom.global_up, &self.dom.lo, &self.dom.up, &nb, gap, 1);
+            super::cliqact::report(&format!("t {:.2} node {}", self.start.elapsed().as_secs_f64(), self.nodes));
+        }
         let cont_frac = tunable!("ENOMOTO_T_MIP_REDCOST_CONT_FRAC", 0.1, f64);
         let mut changed = false;
         // 診断用 `ENOMOTO_MIP_TC` の `d` (固定は変えない)
