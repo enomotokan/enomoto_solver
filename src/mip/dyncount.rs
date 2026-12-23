@@ -5,7 +5,7 @@
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 /// 数える物の数
-const N: usize = 79;
+const N: usize = 84;
 
 /// 数える物の名前 (出力の鍵。並びは [`C`] の添字)
 const NAMES: [&str; N] = [
@@ -65,6 +65,9 @@ const NAMES: [&str; N] = [
     "nodecut_round", "nodecut_cand_over", "nodecut_over_half", "nodecut_at_max", "nodecut_bound", "nodecut_sum", "nodecut_sum_nolim",
     // HiGHS 流のカット管理でのノードの分離 (`ENOMOTO_T_MIP_HCM_NODE_MAX_CUTS`): 選んだラウンド / 採った本数が上限に届いた
     "hcmcut_round", "hcmcut_at_max",
+    // MIP の前処理 (`presolve_mip_depth`、サブ MIP でないもの、かけ直しを含む) の呼び出し / 消した行・自由な列・非零の和 / 入口から要約までの微秒の和
+    // (queue.md の前処理の止めを外した腕の比べ用、FVQq)
+    "pre_mip_calls", "pre_rows_del", "pre_cols_del", "pre_nnz_del", "pre_us",
 ];
 
 static C: [AtomicU64; N] = [const { AtomicU64::new(0) }; N];
@@ -145,6 +148,11 @@ pub(crate) const NODECUT_SUM: usize = 75;
 pub(crate) const NODECUT_SUM_NOLIM: usize = 76;
 pub(crate) const HCMCUT_ROUND: usize = 77;
 pub(crate) const HCMCUT_AT_MAX: usize = 78;
+pub(crate) const PRE_MIP_CALLS: usize = 79;
+pub(crate) const PRE_ROWS_DEL: usize = 80;
+pub(crate) const PRE_COLS_DEL: usize = 81;
+pub(crate) const PRE_NNZ_DEL: usize = 82;
+pub(crate) const PRE_US: usize = 83;
 
 /// 数えるか (`ENOMOTO_MIP_DYNCOUNT` が空・`0` 以外)
 pub(crate) fn on() -> bool {
@@ -168,6 +176,14 @@ pub(crate) fn add(k: usize, v: u64) {
 }
 
 /// [`inc`] と同じだが、サブ MIP のスレッド ([`super::solver::in_submip_thread`]) では数えない (定義域・前処理のように、主の木かを知らない場所から呼ぶ)
+#[inline]
+pub(crate) fn add_main(k: usize, v: u64) {
+    if on() && !super::solver::in_submip_thread() {
+        C[k].fetch_add(v, Relaxed);
+    }
+}
+
+/// [`add_main`] の 1 を足す形
 #[inline]
 pub(crate) fn inc_main(k: usize) {
     if on() && !super::solver::in_submip_thread() {
