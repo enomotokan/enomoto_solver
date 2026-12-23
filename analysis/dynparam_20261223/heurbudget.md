@@ -5,7 +5,7 @@
 
 ## 1. 数え
 
-**既存のログ 217 本** (`RHBUDGET:` の行がある analysis/ のログ、2026-11-20〜12-21 の 20 の調べ。台本 `scratchpad` の数え: `RHBUDGET: <種> cap` の後の `dive ran out of budget` と `root heuristic <種>: found/none`)
+**既存のログ 217 本** (`RHBUDGET:` の行がある analysis/ のログ、2026-11-20〜12-21 の 20 の調べ。台本 `heurbudget_count.py`: `RHBUDGET: <種> cap` の後の `dive ran out of budget` と `root heuristic <種>: found/none`)
 
 | | 回 | 予算切れ | 予算切れで解 | 予算の前に終わって解 |
 |---|---|---|---|---|
