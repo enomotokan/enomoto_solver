@@ -34,7 +34,9 @@ PROBS = list(_HO[HAND]) if HAND else [p for p in probs.PROBS if not any(p in v f
 if RANGE:
     _lo, _hi = (int(x) if x else None for x in RANGE.split(":"))
     PROBS = [p for p in list(probs.PROBS)[_lo:_hi] if p in PROBS]
-ARMS = {"def": {}, "fn": {"ENOMOTO_MIP_PRBSIMPLE": "fn"}, "fnvb": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_VB_IMPL": "1"}}
+# fnh (2026-12-23、Eug が足した): fn + 試作 ENOMOTO_MIP_IBYLD=h (根で implied bound カットを HiGHS 流の選びで絞る。README 5.20)
+ARMS = {"def": {}, "fn": {"ENOMOTO_MIP_PRBSIMPLE": "fn"}, "fnvb": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_VB_IMPL": "1"},
+        "fnh": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_IBYLD": "h"}}
 assert all(a in ARMS for a in ARMSEL), ARMSEL
 ARMS = {a: ARMS[a] for a in ARMSEL}
 TL = 300
