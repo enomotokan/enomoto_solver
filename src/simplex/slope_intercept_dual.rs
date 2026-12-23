@@ -1123,7 +1123,10 @@ pub(crate) fn rangechk_summary() {
         v[0], v[1], v[2], v[3], v[4], v[5], v[6]
     );
     let z: Vec<u64> = RANGECHK_SLACK.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
-    eprintln!("RANGECHK slack: node LPs with a subtracted bound {}, nodes not pruned because of the subtraction {}, max subtracted over TOL*max(1,|obj|) {:.3e}", z[0], z[1], f64::from_bits(z[2]));
+    eprintln!(
+        "RANGECHK slack: node LPs with a subtracted bound {}, nodes not pruned because of the subtraction {}, max subtracted over TOL*max(1,|obj|) {:.3e}, =6 reverted after a flip {}",
+        z[0], z[1], f64::from_bits(z[2]), RANGECHK_SLACK6.load(std::sync::atomic::Ordering::Relaxed)
+    );
     let w: Vec<u64> = RANGECHK_MISSED.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
     eprintln!(
         "RANGECHK missed: checks {}, with a missed gain > 0 {}, sum over TOL*max(1,|obj|) > 1 {}, max ratio {:.3e}",
@@ -1137,6 +1140,8 @@ thread_local! {
     static RANGE_SLACK: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
     /// `=4` で下界から引く形を使う間 (分枝限定法のノードの LP)
     static RANGE_SLACK_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// `=6`: この双対単体法の求解を始めた時の手間の時計 ([`crate::ticks::total`])。仕上げで反転するまでの手間を測るのに使う
+    static DUAL_T0: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
 }
 
 /// `=4`: ノードの LP の間だけ立てる
@@ -1151,11 +1156,13 @@ pub(crate) fn take_range_slack() -> f64 {
 
 /// `ENOMOTO_T_DUAL_RANGE_CHECK=4` か
 pub(crate) fn range_slack_mode() -> bool {
-    matches!(tunable!("ENOMOTO_T_DUAL_RANGE_CHECK", 1usize, usize), 4 | 5)
+    matches!(tunable!("ENOMOTO_T_DUAL_RANGE_CHECK", 1usize, usize), 4 | 5 | 6)
 }
 
 /// 診断 (`RANGECHK slack` の行、`=5`): [引いた LP の数, 引いたせいで刈れなくなったノードの数 (引く前なら刈りの値以上), 目安に対する倍率の最大 (f64 のビット)]
 pub(crate) static RANGECHK_SLACK: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+/// 診断 (`=6`): 反転の後の仕上げが枠を越えて、反転の前に戻した回数
+pub(crate) static RANGECHK_SLACK6: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn rangechk_note_slack(ratio: f64) {
     use std::sync::atomic::Ordering::Relaxed;
@@ -4907,6 +4914,10 @@ pub(crate) fn set_price_key(key: Option<u64>) {
 
 /// [`solve_slope_intercept_dual_with`] の本体。`BIG` は新しい疎経路 (stormG2 報告 §4 の策) を使うか。
 fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate::types::LpOptions, safe_pivot: bool) -> Option<SimplexResult> {
+    // `ENOMOTO_T_DUAL_RANGE_CHECK=6` ([`polish_with_true_bounds`]): 反転するまでの手間を測る起点
+    if tunable!("ENOMOTO_T_DUAL_RANGE_CHECK", 1usize, usize) == 6 {
+        DUAL_T0.with(|c| c.set(crate::ticks::total()));
+    }
     // 試し分解がピボットを特異として却下したら、この求解の残りは安全モードにする(下の
     // `pivot_makes_singular` 参照)。
     let mut safe_pivot = safe_pivot;
@@ -9118,6 +9129,17 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
     // ほかの LP は `=1` のまま
     let range_slack_flips = range_check_mode == 5 && RANGE_SLACK_ACTIVE.with(|c| c.get());
     let range_rel = range_rel && range_check_mode != 5;
+    // `=6` (試作、nodesep 5.21、HEAD5): `=1` のとおり反転して仕上げ、反転の後の仕上げがこの LP の反復の上限に当たったら、反転の前の
+    // 基底・境界の側に戻し、反転した列の利得の合計を下界から引く (`=5` の形) で終える。上限に当たらない反転 (軽い反転) の道筋は `=1` と同じ。
+    // (初めの形は「反転の後の手間 (手間の時計) が、この求解で反転するまでの手間を越えたら戻す」だったが、温め始動のノードの LP は反転までの
+    // 手間が小さく、neos-911970 で効いている軽い反転まで戻して遅くなった: 1T 種 2 で 20.4 → 44.4 秒。analysis/nodesep_20261222/rangechk 10 節)
+    // 分枝限定法のノードの LP だけ (ほかの LP は `=1` のまま)。反転の前の基底・非基底の側・基底の値を写して持つ (行と列の数に比例)
+    let range_try6 = range_check_mode == 6 && RANGE_SLACK_ACTIVE.with(|c| c.get());
+    let range_rel = range_rel && range_check_mode != 6;
+    // `=6`: 反転の前の (基底, 基底の位置, 非基底の側, 反転した列の利得の合計, 反転した時の手間, 戻すまでの手間の枠)
+    let mut range6_snap: Option<(Vec<usize>, Vec<Option<usize>>, Vec<Option<NbStatus>>, f64, f64, f64)> = None;
+    // `=6`: 反転の前に戻した (以後は打ち切りを見ない)
+    let mut range6_back = false;
     let mut range_rounds = 0usize;
     rcd_add(1, 1);
 
@@ -9213,10 +9235,45 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
         }
         EXT_POLISH_ITERS.with(|x| x.set(x.get() + 1));
         rcd_add(2, 1);
+        // `=6`: 反転の後の仕上げがこの LP の反復の上限 (分枝限定法が渡す既存の上限、[`ExtControl::iteration_limit`]) に当たったら、
+        // 反転の前に戻して引く形で終える (払った手間は戻らないが、上限で止まった LP の全論理変数からの解き直し・Error を避ける)。
+        // 戻した後は打ち切りを見ずに、戻した点 (主実行可能・真の費用で許容の内) を最適として返す
+        let ext_stop_now = !range6_back && ext_check(iter_idx, false, || f64::NEG_INFINITY);
+        if ext_stop_now && range6_snap.is_some() && EXT_STOP.with(|x| x.get()) == ExtStop::IterationLimit {
+            EXT_STOP.with(|x| x.set(ExtStop::None));
+            range6_back = true;
+            let (b0, bp0, nb0, sl, _, _) = range6_snap.take().unwrap();
+            basis.copy_from_slice(&b0);
+            basis_pos.copy_from_slice(&bp0);
+            nb_status.copy_from_slice(&nb0);
+            lu = refactorize(std, basis_pos, Some(&lu))?;
+            pivot_log.clear();
+            pivot_flips.clear();
+            dse_invalidate(&mut dse);
+            lu.solve_into(&compute_rhs_plain(std, nb_status), &mut lu_scratch, &mut x_b);
+            let c_b: Vec<f64> = basis.iter().map(|&bv| std.c[bv]).collect();
+            let mut y = vec![0.0f64; m];
+            lu.solve_transpose_into(&c_b, &mut lu_scratch, &mut y);
+            for j in 0..n_total {
+                let mut dj = std.c[j];
+                for &(i, v) in std.cols.col(j) {
+                    dj -= v * y[i];
+                }
+                d[j] = dj;
+            }
+            noise_feasible.fill(false);
+            infeasible_rows.rebuild(m, |i| row_infeasible_plain(std, basis, &x_b, &noise_feasible, i, tol_floor));
+            range_rounds = HANDOFF_MAX_ROUNDS;
+            stall_count = 0;
+            RANGE_SLACK.with(|c| c.set(c.get() + sl));
+            rangechk_note_slack(0.0);
+            RANGECHK_SLACK6.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            continue;
+        }
         if range_rounds > 0 {
             rcd_add(5, 1);
         }
-        if ext_check(iter_idx, false, || f64::NEG_INFINITY) {
+        if ext_stop_now {
             if range_rounds > 0 {
                 rcd_add(6, 1);
             }
@@ -9527,6 +9584,12 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
                 if !range_flips.is_empty() {
                     if range_rounds == 0 {
                         rcd_add(3, 1);
+                    }
+                    if range_try6 && range6_snap.is_none() {
+                        let sl: f64 = range_flips.iter().map(|&j| range_gain(j)).sum();
+                        let now = crate::ticks::total();
+                        let budget = (now - DUAL_T0.with(|c| c.get())).max(0.0);
+                        range6_snap = Some((basis.to_vec(), basis_pos.to_vec(), nb_status.to_vec(), sl, now, budget));
                     }
                     rcd_add(4, range_flips.len() as u64);
                     if env_str!("ENOMOTO_DEBUG_EXT_ITERS").is_some() {
