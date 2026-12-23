@@ -548,6 +548,10 @@ impl BasisKernel {
         };
         if clock {
             luclock_count(0);
+            if refac_bal_on() {
+                // 診断 `ENOMOTO_MIP_DYNCOUNT` (候補 U): 釣り合いで再分解した回数 (数えるだけ)
+                crate::mip::dyncount::inc(crate::mip::dyncount::REFAC_BAL);
+            }
             return RefactorDue::Clock;
         }
         if self.since_check >= self.check_interval {
@@ -1007,10 +1011,28 @@ pub(super) fn refac_bal_ticks_est() -> bool {
     *V.get_or_init(|| refac_bal_mode().is_some_and(|v| v.contains('r')))
 }
 
+/// 試作 `ENOMOTO_MIP_LUWARM=1` (既定は切、analysis/dynparam_20261223/lpspeed.md の候補 U): 再分解の釣り合い ([`refac_bal_due`]) の記録を
+/// 求解の器 (`BasisKernel`) でなく因子 ([`sparse_lu::FtLu::bal_hist`]) に持たせ、ノードの LP をまたいで LU を渡しても釣り合いの判断を続ける。
+/// あわせて木の中で LU を次の LP に渡すときの更新の回数の上限 (`ENOMOTO_T_MIP_LU_MAX_UPD` 64) を外す (`mip_lp.rs`)。
+/// HiGHS は分解をノードの LP をまたいで持ち越し、合成の時計 (分解の手間に達したら) だけで分解し直す
+pub(crate) fn luwarm_on() -> bool {
+    static V: OnceLock<bool> = OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_LUWARM").is_some_and(|v| v == "1"))
+}
+
 fn refac_bal_due(lu: &sparse_lu::FtLu, hist: &mut Vec<u64>) -> bool {
     if refac_bal_secs() {
         return refac_bal_due_secs(lu, hist);
     }
+    if luwarm_on() && !refac_bal_secs() {
+        // 記録は因子の中のものを使う (器の `hist` は使わない)
+        let mut g = lu.bal_hist.0.lock().unwrap_or_else(|e| e.into_inner());
+        return refac_bal_due_hist(lu, &mut g);
+    }
+    refac_bal_due_hist(lu, hist)
+}
+
+fn refac_bal_due_hist(lu: &sparse_lu::FtLu, hist: &mut Vec<u64>) -> bool {
     let k = lu.update_count();
     if k == 0 {
         hist.clear();

@@ -5116,6 +5116,19 @@ pub struct FtLu {
     btran_l_scatter: f64,
     /// [`u_zero_skip_enabled`] の値 (再分解ごとに 1 回取得、[`Self::u_solve_into`] 参照)。
     u_zero_skip: bool,
+    /// 試作 `ENOMOTO_MIP_LUWARM` ([`super::basis_kernel`] の `refac_bal_due`): 再分解の釣り合いの記録 (分解してから i+1 回目の更新の後の
+    /// `synth_tick`)。因子と一緒に持つので、ノードの LP をまたいで次の求解に渡しても記録が途切れない (切のときは使わず空のまま)
+    pub(crate) bal_hist: BalHist,
+}
+
+/// [`FtLu::bal_hist`] の入れ物 (`&FtLu` から書くので中を鍵で守る。複製では中身を写す)
+#[derive(Default)]
+pub(crate) struct BalHist(pub(crate) std::sync::Mutex<Vec<u64>>);
+
+impl Clone for BalHist {
+    fn clone(&self) -> Self {
+        BalHist(std::sync::Mutex::new(self.0.lock().map(|v| v.clone()).unwrap_or_default()))
+    }
 }
 
 impl FtLu {
@@ -5311,6 +5324,7 @@ impl FtLu {
             reuse_skips_left: 0,
             btran_l_scatter: btran_l_scatter_gate(),
             u_zero_skip: u_zero_skip_enabled(),
+            bal_hist: BalHist::default(),
         }
     }
 
