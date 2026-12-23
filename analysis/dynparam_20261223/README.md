@@ -98,7 +98,7 @@ HNG2 の段 2 から: I ALNS-CP の 1 回の上限 FMjE・J OBJPROBE の門と�
 | D | 強分枝の打ち切り (PLSB・`SB_LOOKAHEAD`)・`MAXCAND` | Ewwj | MAXCAND 7/34。LOOKAHEAD の 0/34 は数えの誤り (既定は PLSB、dc.md の訂正) | 閉じる提案 (strongbr.md): 既定は PLSB `gxu` (動的)。PLSB=0・lookahead の半分・2 倍・試作 SBSTOP とも揺れの中 (13 問 × 種 1・2、1T lah 1.040・lad 1.052・pl0 1.007・sbs 1.011、4T 0.944・0.994・0.935・0.995)。1T と 4T で向きがそろわず型 (c) 。続き: PLSB の既定を gxu → 0 にした (利用者の了承、57ce057c5d、strongbr.md 5・6 節) |
 | E | カット池の行の伝播 `CUTPOOL_PROP_TRIAL`・`MIN_RATE` | Gkoa | 12/58 (止めるのは効き目ほぼ 0 の問題だけ) | 閉じた (poolprop.md): 11 問 × 6 腕 × 種 1 × 1T・4T。1T で MIN_RATE の半分・2 倍で道筋が変わったのは mas76 だけ、TRIAL は効き目 0 の問題の道筋が少し分かれるが良い値の向きはそろわない。4T は揺れが腕の差より大きい。試作 b (換算を決め打ちとして明記) も mas76 以外は既定と同じ道筋 |
 | F | 根の 1 ラウンドの本数・平行度 | FVbj | 上限 50 に届くのは 4 問、縛るのは点数の足切りと平行度 | 閉じた (cutcount.md): ROOT_MAX_CUTS は型 (d) (上限まで採るのは 4 問、2 倍で道筋が変わるのは 15 問中 4 問)。CUTSEL_MAXPAR は良い値が問題で分かれず全体の比 0.997〜1.046、得損の向きは種で入れ替わる。道筋が同じ 57 組でも 1T の比が 0.74〜1.27 に散った (§4 の 4) |
-| G | 根のダイビング・FP の予算 | GZRx | (DYNCOUNT では数えていない) | 段 0 で閉じた (heurbudget.md: ダイビングは予算切れ 429/559 回で解 0、FP は P58 のサブ MIP で予算で止まったのは 46 回中 1 回、P58 では外側の根のダイビング・FP は呼ばれない。学べる信号がない) |
+| G | 根のダイビング・FP の予算 | GZRx | (DYNCOUNT では数えていない) | 段 0 で閉じた (heurbudget.md: ダイビングは予算切れ 429/559 回で解 0、FP は P58 のサブ MIP で予算で止まったのは 46 回中 1 回、P58 では外側の根のダイビング・FP は呼ばれない。学べる信号がない) 。続き: 根のダイビングは `RHDIVE=s` として既定化した (heurbudget.md 5 節) |
 | H | 強分枝の子の LP の反復の上限 | FinV | 28/42 | sbiter.md: 上限で止まった子の値が親の値のまま (伸び 0、`TwoStageLp::objective` が c·x で x が最後まで解けたときしか書かれない)。直し `ENOMOTO_MIP_SBCAPLB` (止めた時点の双対からのラグランジュの下界) で本当の伸びの 8〜10 割、qiu 1T 種 1 85.6 → 35.5 秒。**既定にした** (2026-12-23、4caeb88eb、逐次・PARSB とも、=0 で前の形。sbiter.md 6 節、check_default の基準 mik-250-20-75-4 8933 → 7039)。上限の値そのものの動的化は扱わない |
 | I | ALNS-CP の 1 回の上限 `LNS_CALL_MIN` | FMjE | 4151 回の 22% (HNG2) | 閉じた (HEAD5、型 (c)、lnscall.md): 1T 種 1 は最良の腕が分かれた (半分 4 問・2 倍 2 問、既定が単独で最良は 0) が、種 2 で同じ腕が最良なのは 2 問 (neos17・nexp) だけで、3 腕で偶然そろう期待 (2 問) と同じ。試作 LNSCALL=a (0 ノードで止まった切れは d を下げず上限を倍に) は計測せず lnscall_a.patch に残した |
 | J | OBJPROBE の門と見切り | Gm3w | 根の回は P58 で 0 回、効くのはループの中の `OBJPROBE_GAP` 0.1・`P_STREAK` 3 | **閉じた** (HEAD5、2026-12-23)。門の半分・2 倍は全体で 1 付近 (1T 0.999/0.986・4T 1.026/1.012)、分かれるのは mas76・mik-250 の 2 問だけ。結論: p の 1 回の手間がごく小さく (ticks で約 1e-5 秒)、損得は根のカットの道筋の変化で決まるので、成果 ÷ 手間では測れない (試作 `OBJPROBE_J` は毎回回す形に落ち着く)。残りは「`c` だけ」腕の確かめ (objprobe.md) |
@@ -106,15 +106,18 @@ HNG2 の段 2 から: I ALNS-CP の 1 回の上限 FMjE・J OBJPROBE の門と�
 | L | プロービングの後のかけ直し `PRR_MIN_ROW_FRAC` | GU3W | 58 問中 8 問 (HNG2) | 58 問中 3 問で判断が変わる。閉じる提案 (prrepeat.md、型 (d)、残る 1 問は (c)): 判断が変わるのは drayage-25-23・beavma・physiciansched6-2、払ってから捨てる手間は P58 全体で 3.3 秒、3 問の種 1〜3 の half/def 0.996・1.000・0.975、dbl/def 0.996・1.005・0.848 (physiciansched6-2 の 0.848 は最適解を見つける発見法が替わった道筋の差) |
 | M | 根のカットの止め方 `CUT_STALL`・`CUT_ROUNDS` | GGo5 | 根の止まり方の 43%・29% | 閉じる提案 (HEAD5 の判断待ち、型 (a)、cutloop.md、77321c3d05): もう 1 ラウンドの得は回さなかったときの木と比べないと分からない。cutstop_20261122 で事後の答えを入れた見積りでも得・損を分けず (roll3000 は下界が上がっても木が大きく、neos17 は 1 ノードの手間の増えが非零から読めず、swath1 は小さな伸びで木が 1/6、と向きが逆)。計測なし |
 | N | `SB_ITERMULT` | FinV | — | 割り当て (同上) |
-| O | サブ MIP 1 本の上限と入れ子 RENS の枠 | GZRx | — | 割り当て (同上) |
+| O | サブ MIP 1 本の上限 (`SUBMIP_TIME_MAX` 6・`TIME_FRAC` 0.07・`NOSOL_CAP` 250) | GZRx | — | 計測中 (submipcap.md、腕 O_half・O_def・O_dbl、res_O_<台>.jsonl)。入れ子の RENS の枠は FKBv の形で置き換わる見込みなので外した |
 | P | ノード LP の手間の上限 | Ewwj | 止めたノードの LP は 100 万回に 2〜3 回 | **閉じた** (型 (d)、nodelpcap.md、3d58cff7f6): 止まった LP は全論理変数基底から解き直し、途中の値は下界に使わないので失う下界は 0 |
 | Q | 根の再スタートの閾値 | GcYE | 根の終わりで閾値の近く 6/68 回 (1T)・ROOTSTOP b で 8/69 回 (4T) | rstq.md: 根の終わりは既定で 0.01 を見ず ROOTRESTART2 の e が決める (閾値に届かない 11 回はどれも ROOTRESTART2 も false)。0.025 の 2 つは RSTLOOSE t で 0.01 に置き換わり効いていない。`GR_AUTO_MIN_FRAC` で判断が変わるのは 30n20b8・nu25-pr12 の 2 問で型 (d) で閉じた。型 (d) に近いと見て HEAD5 の返事待ち (進めるなら早めの再スタートの関門を外す簡素化を測る) |
 | R | `DOMCOL_MIN_FRAC` | J2UA | — | 割り当て (同上) |
 | S | `PRESOLVE_WORK_PROBE0` | Gzxc | — | 割り当て (同上) |
 | T | `PROBE_EDGE_CAP_MULT` | Gw2y | — | 割り当て (同上) |
-| U | 木の LP の再分解の値 | H7if | — | 割り当て (同上) |
+| U | 木の LP の再分解の値 | H7if | — | `SYNTH_CLOCK_FACTOR` は既定で通らない (`LU_REFAC_BAL=k` が成果型)。残り 3 つを数え中 |
 | K2 | 木の再スタートのガード `RSTFRAC` | Ei45 (4T の診断 HJZ2) | — | 割り当て (同上。K のサブ MIP の門とは別) |
 | W | 対称性の検出の手間と試行の上限 (stage2_HNG2_pre 6 節) | SYMCAP | — | 割り当て (HEAD5、2026-12-23 14:36) |
+| X | 強分枝の木の予算 `SB_QUOT` と切片 25000 (queue.md の前の 1 位) | SBQUOT | 予算で止めたノードのある問題 19/34 (dc.md) | 始動 (HEAD5、2026-12-23 14:42) |
+| Y | ノードの 1 ラウンドの本数 `NODE_MAX_CUTS` (同 4 位) | NODECUTS | — | 割り当て (台の空き待ち) |
+| Z | 根の tableau 行の上限 `TAB_ROWS_BASE`・`FRAC` (同 5 位) | TABROWS | — | 割り当て (台の空き待ち) |
 | V | `ROOTCAP` (根の発見法の枠) | Fnaw | 枠に届いた回 0/58 | **閉じた** (rootcap.md): P58 は型 (d)、難の問題は型 (a)・(b) |
 
 - `ENOMOTO_MIP_DET1T=onilkWPF` の誤った指定 (§4 の初めの版) で回した計測: FVbj (2 本、捨てて回し直し)・Gkoa (済む前に止めて捨てた)。
