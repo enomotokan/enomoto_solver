@@ -1,0 +1,880 @@
+MIP: VUBAGG 0 columns x = y from variable upper bound rows (0.01s)
+MIP_FOLD: integer groups: 5062 accepted, 56954 rejected (V_R rows 0; rejected for V_R 0, non-±1 0, TU 56954; net true accepted by net 4 work 2390310 over 46221, panics 0, cert fails 0)
+MIP_FOLD: no fold (n 320404 m 92568) in 2.264s (reason line 526, ratio 0.954)
+MIP: CLRSYM: no color classes (0.005s)
+MIP: symmetry: refinement 0.32s, work 10458981 (ENOMOTO_MIP_HO6_SYMWORK: not counted in the caps)
+MIP: symmetry: SYMPRE probe: 79142 cells, 455 done as orbits, 7 probes, 7 generators (0.067s, stopped by the caps, SYMFAST p)
+MIP: PRELCG F: symmetry detected at the front of the presolve: 13 generators, 96761 column colors
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 257040 doubleton equalities from forcing rows on a 0-1 column (0.05s)
+MIP: presolve: tightened 1088 coefficients (skipped 0 in rows redundant within tolerance), normalized 0 integer rows
+MIP: presolve: VBLIFT l: dropped 60 terms in 60 rows using 228894 implications x <= y
+MIP: presolve: VBLIFT m: merged variable lower bound rows into 0 rows (0 rows emptied)
+MIP: presolve: VBLIFT g: reverted 60 rows (merged rows 0)
+MIP: presolve: merged 9142 parallel rows (0 new equations)
+MIP: presolve: rows 92568 -> 36568, free columns 320404 -> 44899, nonzeros 1562168 -> 385828, postsolve steps 260342 (parallel columns merged: 0 integer, 0 continuous)
+MIP: early probing: 64 probed, 0 of 44899 free columns fixed (0.02s), not used
+MIP:   VB01 (loose, best): 838 fixings, 3 backtracks, infeasible, fixing rate 0.18 (all columns 0.89)
+MIP:   VB01 (loose, worst): 640 fixings, 2 backtracks, infeasible, fixing rate 0.08 (all columns 0.87)
+MIP:   VB01 (tight): 65 fixings, 7 backtracks, infeasible, fixing rate 0.24 (all columns 0.89)
+MIP:   VB01 (tight, best): 56 fixings, 11 backtracks, fixing rate 0.04 (all columns 0.87)
+MIP:   VB01 (tight, worst): 57 fixings, 11 backtracks, fixing rate 0.21 (all columns 0.89)
+MIP: VB01 on the presolved problem: none (0.12s)
+MIP: VBCLQ e: before the LP probing: no solution (0.13s)
+MIP: PRELCG round 1: budget 1.001e9 ticks (probing share 0.000), used 1.003e9 (probing 0.000e0, conflict learning 1.003e9); probing moves 0 columns (0 units, 0 pairs, 0 equivalences), conflict learning 148 conflicts in 1 calls (learned 0 units, 0 pairs, 148 longer); applied: bounds 0 (0-1 fixed 0), new pairs 0 (known to the row graph 0), equivalence rows 0; gain 0.0000 (probing 0.0000, conflict learning 0.0000); stage 1
+MIP: PRELCG round 2: budget 2.006e9 ticks (probing share 0.000), used 2.007e9 (probing 0.000e0, conflict learning 2.007e9); probing moves 0 columns (0 units, 0 pairs, 0 equivalences), conflict learning 377 conflicts in 1 calls (learned 0 units, 0 pairs, 377 longer); applied: bounds 0 (0-1 fixed 0), new pairs 0 (known to the row graph 0), equivalence rows 0; gain 0.0179 (probing 0.0000, conflict learning 0.0179); stage 1
+MIP: PROPROW s: (a) rewrote 5904 rows (nonzeros 385828 -> 204627, 171 rows of at most one column made bounds), (b) 0 propagation rows (0 nonzeros) (0.074s)
+MIP: PRELCG P engine built (0.027s)
+MIP: PRBENUM b: stopped choosing the rows at the probing work cap after 2464 of 31912 candidate rows
+MIP: PRBEXT: the enumeration runs past the base cap 1.150e9 (work 1.165e9, extended cap 2.330e9, row 16 of 2464, first P true)
+MIP: PRELCG P pass 1: probed 43265 of 44687 (3.165s, pwork 2.912e9; so far: propagation 1.327s + fine 0.000s, enumeration 0.512s, sweeps 3.062s): units 7471, edges 5000188, equiv 38589
+MIP: PRBENUM m: skipped 598 unchanged rows without gain in an earlier enumeration (21482 candidate rows left)
+MIP: PRBEXT: the enumeration runs past the base cap 5.169e9 (work 5.171e9, extended cap 1.030e10, row 6144 of 12666, first P true)
+MIP: PRELCG P pass 2: probed 15 of 44687 (2.730s, pwork 4.863e9; so far: propagation 1.377s + fine 0.000s, enumeration 2.988s, sweeps 5.680s): units 7471, edges 5081286, equiv 48348
+MIP: PRELCG P: probing by the LCG engine: 43280 of 44687 binaries probed (2 passes), 7548 fixed, 0 bounds tightened, 2789755 pairs, 24839 equivalences, 1826 implied bounds (5.97s, ticks 2.711e9)
+MIP: LIFTSPP: lifted 0 rows with 0 new nonzeros in the kept rows, 0 lifted rows equal to a kept one dropped (set packing rows 9577, nonzeros 204627, net added 0, budget 204627, 0.01s)
+MIP: presolve again after probing (round 1)
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: tightened 925 coefficients (skipped 0 in rows redundant within tolerance), normalized 0 integer rows
+MIP: presolve: VBLIFT l: dropped 58 terms in 58 rows using 63364 implications x <= y
+MIP: presolve: VBLIFT m: merged variable lower bound rows into 0 rows (0 rows emptied)
+MIP: presolve: VBLIFT g: reverted 58 rows (merged rows 0)
+MIP: presolve: merged 138 parallel rows (0 new equations)
+MIP: presolve: rows 36397 -> 20008, free columns 37351 -> 31372, nonzeros 204627 -> 150270, postsolve steps 5979 (parallel columns merged: 0 integer, 0 continuous)
+MIP: PRGROW: round 3: slice 3.309e9 ticks, 259 conflicts, learned len med 0 lbd med 0, space 0.0000e0 (0.0000e0 per tick) vs before 0.0000e0 per tick (0.000e0 ticks); extend 0.000e0 ticks
+MIP: PRELCG round 3: budget 3.307e9 ticks (probing share 0.000), used 3.310e9 (probing 0.000e0, conflict learning 3.310e9); probing moves 0 columns (0 units, 0 pairs, 0 equivalences), conflict learning 711 conflicts in 88 calls (learned 0 units, 17 pairs, 435 longer); applied: bounds 0 (0-1 fixed 0), new pairs 17 (known to the row graph 0), equivalence rows 0; gain 8.7218 (probing 0.0000, conflict learning 8.7218), solution 2.7976000000e4 (searching below it); stage 1
+MIP: PROPROW s: (a) rewrote 2967 rows (nonzeros 150270 -> 138258, 0 rows of at most one column made bounds), (b) 0 propagation rows (0 nonzeros) (0.028s)
+MIP: PRELCG P engine built (0.029s)
+MIP: PRBENUM m: skipped 2712 unchanged rows without gain in an earlier enumeration (13170 candidate rows left)
+MIP: PRBENUM b: stopped the enumeration at the probing work cap after 3520 of 10554 rows: gain 796
+MIP: PRELCG P pass 1: probed 25392 of 31161 (1.458s, pwork 1.150e9; so far: propagation 0.350s + fine 0.000s, enumeration 0.606s, sweeps 1.407s): units 0, edges 2212228, equiv 2675
+MIP: PRELCG P: probing by the LCG engine: 25392 of 31161 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 1392597 pairs, 1729 equivalences, 737 implied bounds (1.50s, ticks 3.609e8)
+MIP: LIFTSPP: lifted 0 rows with 0 new nonzeros in the kept rows, 0 lifted rows equal to a kept one dropped (set packing rows 13551, nonzeros 138258, net added 0, budget 138258, 0.01s)
+MIP: presolve: 740 dominated binaries fixed (0.13s)
+MIP: presolve: the dominated binary fixings dropped (740 < 0.1 x 31372 free columns)
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: VBLIFT l: dropped 58 terms in 58 rows using 60114 implications x <= y
+MIP: presolve: VBLIFT m: merged variable lower bound rows into 0 rows (0 rows emptied)
+MIP: presolve: VBLIFT g: reverted 58 rows (merged rows 0)
+MIP: presolve: rows 21737 -> 18164, free columns 31372 -> 29794, nonzeros 141716 -> 134330, postsolve steps 1578 (parallel columns merged: 0 integer, 0 continuous)
+MIP: PRECHAIN L: incumbent 2.7976000000e4 to the presolve LCG
+MIP: PRGROW: round 4: slice 5.553e8 ticks, 42 conflicts, learned len med 27 lbd med 14, space 1.9651e-2 (3.5390e-11 per tick) vs before 5.0855e-12 per tick (3.309e9 ticks); extend 0.000e0 ticks
+MIP: PRELCG round 4: budget 5.553e8 ticks (probing share 0.000), used 5.553e8 (probing 0.000e0, conflict learning 5.553e8); probing moves 0 columns (0 units, 0 pairs, 0 equivalences), conflict learning 42 conflicts in 1 calls (learned 0 units, 0 pairs, 0 longer); applied: bounds 0 (0-1 fixed 0), new pairs 0 (known to the row graph 0), equivalence rows 0; gain 0.0197 (probing 0.0000, conflict learning 0.0197), solution 2.7976000000e4 (searching below it); stage 1
+MIP: PROPROW s: (a) rewrote 120 rows (nonzeros 134330 -> 134210, 0 rows of at most one column made bounds), (b) 0 propagation rows (0 nonzeros) (0.023s)
+MIP: PRELCG P engine built (0.027s)
+MIP: PRBENUM m: skipped 5120 unchanged rows without gain in an earlier enumeration (8918 candidate rows left)
+MIP: PRELCG P pass 1: probed 25328 of 29583 (1.251s, pwork 1.150e9; so far: propagation 0.324s + fine 0.000s, enumeration 0.470s, sweeps 1.200s): units 0, edges 2168456, equiv 5
+MIP: PRELCG P: probing by the LCG engine: 25328 of 29583 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 1352100 pairs, 5 equivalences, 861 implied bounds (1.29s, ticks 3.657e8)
+MIP: LIFTSPP: lifted 0 rows with 0 new nonzeros in the kept rows, 0 lifted rows equal to a kept one dropped (set packing rows 10955, nonzeros 134210, net added 0, budget 134210, 0.01s)
+MIP: presolve: dominated binary fixings skipped (PREMARG d: the last one fixed nothing and only rows and narrower bounds changed since)
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: VBLIFT l: dropped 58 terms in 58 rows using 60114 implications x <= y
+MIP: presolve: VBLIFT m: merged variable lower bound rows into 0 rows (0 rows emptied)
+MIP: presolve: VBLIFT g: reverted 58 rows (merged rows 0)
+MIP: presolve: rows 18169 -> 18164, free columns 29794 -> 29789, nonzeros 134220 -> 134210, postsolve steps 5 (parallel columns merged: 0 integer, 0 continuous)
+MIP: PROPROW s: (a) rewrote 10 rows (nonzeros 134210 -> 134150, 0 rows of at most one column made bounds), (b) 0 propagation rows (0 nonzeros) (0.021s)
+MIP: PRELCG P engine built (0.022s)
+MIP: PRBENUM m: skipped 13828 unchanged rows without gain in an earlier enumeration (210 candidate rows left)
+MIP: PRELCG P pass 1: probed 29578 of 29578 (0.970s, pwork 9.098e8; so far: propagation 0.392s + fine 0.000s, enumeration 0.029s, sweeps 0.917s): units 0, edges 2159706, equiv 40
+MIP: PRELCG P: probing by the LCG engine: 29578 of 29578 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 1351500 pairs, 20 equivalences, 861 implied bounds (1.01s, ticks 2.687e8)
+MIP: LIFTSPP: lifted 0 rows with 0 new nonzeros in the kept rows, 0 lifted rows equal to a kept one dropped (set packing rows 10955, nonzeros 134150, net added 0, budget 134150, 0.01s)
+MIP: presolve: dominated binary fixings skipped (PREMARG d: the last one fixed nothing and only rows and narrower bounds changed since)
+MIP: presolve: DUALEQ made 0 rows equations (0 with two columns) (late, 0.02s)
+MIP: presolve: DUALEQ_CS=1: 0 rows by costed continuous column singletons
+HNFPRE: round 0 eq 9059 int_eq 9059 rat_skip 0 comps 1 done 1 gave_up 0 cols 29790 rank 8440 fixes 0 congs 37 (gen 37, tighten 0, max_mod 2) infeasible false (0.056s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: PRELCG: the solution found in the presolve is feasible (the start solution) in the presolved problem
+MIP: PRECHAIN L: 1-thread FJ + Local-MIP before the first presolve LCG round 1.79s (cap 5.00s): no solution (18.88s)
+MIP: PRECHAIN L: the best solution found in the presolve (2.7976000000e4 where found) is feasible in the original problem
+CUTMIX clique edges total 2354477 rows 1008478 implonly 1345999 implpairs 1351500 bin 29578
+MIP: clique extension: 6103 rows extended, 41241 nonzeros added, 0 columns fixed, 0 duplicate and 1374 dominated rows removed (2354477 edges, 0.13s) (net 37233 nonzeros against the cap 134150)
+MIP: ROWCLEAN: dropped 0 of 16790 rows implied by the column bounds (0.001s)
+MIP: SMS: 0 machines (0 jobs), 0 position rows added
+MIP: ROWDOM: 70 dominated sides of 16790 rows (70 rows dropped, 0 ranged rows lose one side), 37278 pairs compared (0.010s)
+MIP: symmetry: SYMSIGN true SYMSCALE false: flipped 4873, scaled 0, tie rows doubled 1786 of 16720 rows for the detection
+MIP: symmetry: refinement 0.06s, work 1323209 (ENOMOTO_MIP_HO6_SYMWORK: not counted in the caps)
+MIP: symmetry: SYMPRE probe: 6826 cells, 910 done as orbits, 26 probes, 26 generators (0.158s, stopped by the caps, SYMFAST p)
+MIP: symmetry: refinement 0.05s, work 1283478 (ENOMOTO_MIP_HO6_SYMWORK: not counted in the caps)
+MIP: symmetry: SYMPRE probe: 6996 cells, 945 done as orbits, 27 probes, 27 generators (0.159s, stopped by the caps, SYMFAST p)
+MIP: ROWSYMH G_row for the heuristic: 44 generators (0.739s)
+MIP: symmetry: refinements stopped by the iteration cap 0 of 3 (ENOMOTO_MIP_HO6_SYMREFINE true)
+MIP: PRELCG after the symmetry detection (42 generators): fixings 0 -> 0 by the orbits (0 bounds changed), equivalences 0 -> 0 by the orbits (rows added after the symmetry handling), pairs 2 -> 2 by the orbits (ORBEDGE)
+MIP: symmetry: ORBGRP: 0 orbitopes (0 rows) from 0 generators (0.03s)
+MIP: symmetry: PPLEX: 9 of 37 components upgraded, 9 packing orbisacks (294 rows) from 9 generators and 2 new involutions (0.09s)
+MIP: symmetry: orbital fixing with 29 of 42 generators
+MIP: symmetry: ORBPP 9 of 11 orbitopes static (packing, >= 3 rows, >= 10 columns), fixed 9 columns to 0
+MIP: symmetry: packing orbitopes fixed 9 columns to 0
+MIP: symmetry: ORBPP_REPROBE: 2 rounds, fixed by propagation 0, by the orbitopes 0, by probing 33, free binaries 29569 -> 29536, redundant rows dropped 0 (1.38s)
+MIP: symmetry: 11 full orbitopes (35x3, 35x3, 35x2 packing, 35x2 packing, 35x2 packing, 35x2 packing, 35x2 packing, 35x2 packing, 35x2 packing, 35x2 packing, 14x2 packing)
+MIP: symmetry: 42 generators, 1281 orbits on 2702 columns, 0 lex-leader rows (2.83s, work 41608749, search 21146664, verify 60897303, detect 1.15s, refine 0.19s, log work 84684520)
+MIP: DEPEQ: equations 9059 (nonzeros 94366), independent 8439, freed in the LP 620 (0.042s, work 261942), rows [2940, 2949, 2956, 2965, 2968, 2971, 2972, 2973], gain bound 9.437e4 nnz, limit Some(8.303143395286437e-6)
+MIP: DEPDROP s: dropped 620 dependent equations (16720 -> 16100 rows), 0 MCF networks keep them as aggregation material (0.051s)
+HNFPRE: final table: 37 congruences (0.053s)
+MIP: objective step with implied integers: Some(1.0) (without: Some(1.0)); costed non-integer columns 0 (e.g. [])
+MIP: OBJINT l: lattice Some((0.0, 1.0)) (solved here)
+MIP: OBJINT c: lattice Some(ObjLat { s: 1.0, base: 0.0, m: 0.0, mm: 1e-9 }) (offset 0.0000000000e0), step Some(1.0)
+MIP: oneopt improved 2.7976000000e4 -> 2.6761000000e4
+MIP: twoopt improved 2.6761000000e4 -> 1.6760000000e3
+MIP:   global fixed integers 290657 of 320404 (newly 290657 since the root LP)
+MIP: new incumbent 1.6760000000e3 at node 0 (0.18s) [tree]
+MIP: start solution from before the restart: accepted true
+MIP: root LP basis from the presolve LP probing: none
+MIP: PRELCG: carried to the solver: 972 learned conflicts, the search engine carried; presolve rounds 4, ticks 6.876e9, probed 0, 0-1 fixed 0, other bounds 0, equivalences 0, pairs 17, conflicts 1278, gain 8.7594; leaves 0 (pending 0), LP phase 0, reduced cost fixings 0; F: front generators 13 (holding in the last round 2), probes skipped by the orbit representatives 0, fixings 0 -> 0 and equivalences 0 -> 0 by the orbits
+MIP: SHRINK presolve end: restart 0, t 0.574s, incumbent 1.6760000000e3, fixed integer columns 290657, free columns 29747 of 320404, root reduced-cost fixings 0
+MIP: LCGBANK: q 0.2500 (f 0.5000 d - c 0.5000 p0 1.000) w 1.000 -> LCG for 0.32s (bank 0.32s), hit false; LCG hits/n 0/1 tree 0/1; LCG 0.3s of 1.3s (1.26s)
+MIP: LCGBANK eff: share 0.2500 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in 0.3s, tree 0.0000e0 in 1.3s, open 1.0000e0, retry L 0 (wait 2^0) T 0 (wait 2^0)
+MIP: ROOTLCG: before the root LP: closed false (0.25s in this call, 0.82s)
+MIP: solving the root LP (0.82s)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: initial fresh_d skipped (c_B = 0)
+DEBUG_EXT: DSE weights: unit (warm_started=false, passed=none, warm_dse_on=true, once=false)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=3940 lu_nnz=16100 fill=0 upd=0 col_aq=0.0000
+PROGRESS main iter=1000 t=0.0s phase=B infeasible_rows=3582 lu_nnz=28751 fill=8181 upd=113 col_aq=0.0095
+PROGRESS main iter=2000 t=0.2s phase=B infeasible_rows=4036 lu_nnz=25376 fill=10272 upd=179 col_aq=0.0331
+PROGRESS main iter=3000 t=0.6s phase=B infeasible_rows=3401 lu_nnz=36533 fill=16856 upd=62 col_aq=0.1474
+PROGRESS main iter=4000 t=0.9s phase=B infeasible_rows=3830 lu_nnz=36989 fill=23737 upd=162 col_aq=0.1736
+PROGRESS main iter=5000 t=1.4s phase=B infeasible_rows=3892 lu_nnz=44028 fill=22333 upd=18 col_aq=0.2689
+PROGRESS main iter=6000 t=1.8s phase=B infeasible_rows=4125 lu_nnz=48783 fill=25607 upd=8 col_aq=0.2724
+PROGRESS main iter=7000 t=2.5s phase=B infeasible_rows=3961 lu_nnz=54159 fill=32269 upd=64 col_aq=0.3515
+PROGRESS main iter=8000 t=3.4s phase=B infeasible_rows=5118 lu_nnz=63660 fill=43974 upd=126 col_aq=0.4285
+PROGRESS main iter=9000 t=4.1s phase=B infeasible_rows=5853 lu_nnz=73259 fill=42872 upd=32 col_aq=0.5266
+PROGRESS main iter=10000 t=5.0s phase=B infeasible_rows=5649 lu_nnz=81485 fill=76215 upd=191 col_aq=0.5561
+PROGRESS main iter=11000 t=6.1s phase=B infeasible_rows=6046 lu_nnz=90388 fill=57686 upd=61 col_aq=0.5536
+PROGRESS main iter=12000 t=7.1s phase=B infeasible_rows=6425 lu_nnz=95680 fill=77319 upd=163 col_aq=0.5763
+PROGRESS main iter=13000 t=8.3s phase=B infeasible_rows=6315 lu_nnz=100836 fill=57379 upd=28 col_aq=0.5859
+PROGRESS main iter=14000 t=9.5s phase=B infeasible_rows=5749 lu_nnz=104325 fill=81376 upd=120 col_aq=0.5861
+PROGRESS main iter=15000 t=10.6s phase=B infeasible_rows=5024 lu_nnz=102683 fill=84596 upd=147 col_aq=0.5773
+PROGRESS main iter=16000 t=11.8s phase=B infeasible_rows=5842 lu_nnz=110479 fill=116240 upd=273 col_aq=0.6088
+PROGRESS main iter=17000 t=13.2s phase=B infeasible_rows=5891 lu_nnz=112829 fill=83803 upd=114 col_aq=0.5925
+PROGRESS main iter=18000 t=14.2s phase=B infeasible_rows=4875 lu_nnz=116065 fill=105883 upd=181 col_aq=0.5872
+PROGRESS main iter=19000 t=15.5s phase=B infeasible_rows=6030 lu_nnz=114523 fill=116642 upd=217 col_aq=0.6034
+PROGRESS main iter=20000 t=17.0s phase=B infeasible_rows=6056 lu_nnz=116320 fill=69624 upd=35 col_aq=0.5935
+PROGRESS main iter=21000 t=18.4s phase=B infeasible_rows=5583 lu_nnz=119025 fill=133132 upd=232 col_aq=0.6094
+PROGRESS main iter=22000 t=19.8s phase=B infeasible_rows=5488 lu_nnz=115692 fill=109084 upd=186 col_aq=0.6002
+PROGRESS main iter=23000 t=21.2s phase=B infeasible_rows=4712 lu_nnz=120587 fill=94611 upd=122 col_aq=0.5920
+PROGRESS main iter=24000 t=22.4s phase=B infeasible_rows=4461 lu_nnz=121860 fill=87923 upd=68 col_aq=0.6097
+PROGRESS main iter=25000 t=23.9s phase=B infeasible_rows=6207 lu_nnz=119227 fill=114183 upd=198 col_aq=0.6250
+PROGRESS main iter=26000 t=25.4s phase=B infeasible_rows=5971 lu_nnz=119392 fill=87062 upd=91 col_aq=0.6010
+PROGRESS main iter=27000 t=26.6s phase=B infeasible_rows=6262 lu_nnz=124410 fill=73354 upd=21 col_aq=0.6136
+PROGRESS main iter=28000 t=28.1s phase=B infeasible_rows=6055 lu_nnz=124178 fill=119970 upd=210 col_aq=0.6193
+PROGRESS main iter=29000 t=29.9s phase=B infeasible_rows=4997 lu_nnz=127193 fill=122995 upd=148 col_aq=0.6283
+PROGRESS main iter=30000 t=31.6s phase=B infeasible_rows=6336 lu_nnz=131841 fill=114876 upd=120 col_aq=0.6345
+PROGRESS main iter=31000 t=32.9s phase=B infeasible_rows=5695 lu_nnz=129428 fill=88773 upd=73 col_aq=0.6113
+PROGRESS main iter=32000 t=34.7s phase=B infeasible_rows=6460 lu_nnz=133344 fill=109278 upd=116 col_aq=0.6331
+PROGRESS main iter=33000 t=36.5s phase=B infeasible_rows=4356 lu_nnz=128622 fill=118333 upd=155 col_aq=0.6115
+PROGRESS main iter=34000 t=37.8s phase=B infeasible_rows=5099 lu_nnz=127078 fill=116002 upd=136 col_aq=0.6267
+PROGRESS main iter=35000 t=39.6s phase=B infeasible_rows=5755 lu_nnz=123612 fill=104927 upd=122 col_aq=0.6209
+PROGRESS main iter=36000 t=41.5s phase=B infeasible_rows=5632 lu_nnz=127610 fill=155099 upd=224 col_aq=0.6239
+PROGRESS main iter=37000 t=42.8s phase=B infeasible_rows=4849 lu_nnz=129318 fill=95328 upd=69 col_aq=0.6214
+PROGRESS main iter=38000 t=44.7s phase=B infeasible_rows=3252 lu_nnz=127879 fill=88143 upd=66 col_aq=0.6098
+PROGRESS main iter=39000 t=46.6s phase=B infeasible_rows=5755 lu_nnz=124122 fill=97815 upd=99 col_aq=0.6200
+PROGRESS main iter=40000 t=47.9s phase=B infeasible_rows=4821 lu_nnz=125689 fill=122012 upd=160 col_aq=0.6173
+PROGRESS main iter=41000 t=49.8s phase=B infeasible_rows=2678 lu_nnz=120902 fill=142094 upd=232 col_aq=0.6138
+PROGRESS main iter=42000 t=51.7s phase=B infeasible_rows=1445 lu_nnz=120662 fill=76669 upd=28 col_aq=0.6068
+PROGRESS main iter=43000 t=53.0s phase=B infeasible_rows=631 lu_nnz=119885 fill=86554 upd=62 col_aq=0.6047
+DEBUG_EXT: main_loop_iters=43409 bland_mode=false
+DEBUG_EXT: degenerate_pivots=1 max_run=1 cost_shifts=0 shifted_cols=0 harris2_shifts=0 xb_mismatch=2.929e-15@26724
+DEBUG_EXT: noise max_pick_sqrt_w=2.041e3 noise_rows=0 noise_pivot_iters=0 noise_pivot_cands=0 noise_taboo=0 infeas_guard=0 rollbacks=0
+DEBUG_EXT: z=(0.00000000000012523315717771766,0) z0_base=0.00000000000012523315717771766
+DEBUG_EXT: cleanup_pivots=0 cleanup_parked=0 cleanup_parked_zero=0
+DEBUG_EXT: polish_start_dual_infeasible_cols=0
+DEBUG_EXT: polish_start_primal_infeasible_rows=0 max=0.000e0 sum=0.000e0 tol_floor=1.000e-9
+DEBUG_EXT: polish_iters=0 bland_mode=false obj=0.00000000000012523315717771766
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 0)
+DEBUG_EXT: stage A skipped (S empty)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=0 lu_nnz=115236 fill=65310 upd=0 col_aq=0.0000
+DEBUG_EXT: main_loop_iters=0 bland_mode=false
+DEBUG_EXT: degenerate_pivots=0 max_run=0 cost_shifts=0 shifted_cols=0 harris2_shifts=0 xb_mismatch=0.000e0@0
+DEBUG_EXT: noise max_pick_sqrt_w=0.000e0 noise_rows=0 noise_pivot_iters=0 noise_pivot_cands=0 noise_taboo=0 infeas_guard=0 rollbacks=0
+MIP: ROOTLCG l: in the root LP: 31 LCG runs, 20.26s, closed false, solutions 0, learned 6264; LCG hits/n 0/32 (55.85s)
+MIP: root LP 2.2204460493e-16 (43412 iters, 55.86s)
+MIP: root LP size: rows 16100, free columns 29747, nonzeros 163025
+MIP: root LP work: 60.765800 tick-s (43412 iters, 55.036s)
+MIP: LCGGAP: root LP dual degeneracy d 0.9583 (basic + zero reduced cost / rows 1.7902)
+MIP: SHRINK root LP end: restart 0, t 55.861s, incumbent 1.6760000000e3, fixed integer columns 290657, free columns 29747 of 320404, root reduced-cost fixings 0
+MIP: ROOTLCG: after the root LP: closed false (0.00s in this call, 55.86s)
+CUTMIX types restarts 0 m 16100 n 29747 vbrow 0.000 vbcol 0.000 fc 0 fcnode 0 cont 0.000 genint 0.007 knap 0.011 knaptight 1.000 knapgub 1.000 knapgubcol 0.647 mixknap 0.032 setp 0.965 introw 1.000 intsmall 0.978 flow 0.522
+CLQSIG s 0.5240 sp 0.3852 ed 0.4808 fr 1.0000 vi 0.2300 (rows 16100 bin 320193 edges 2624352 frac 3929) a 1.8 b 0.41 f 0.5511
+MIP: clique sigmoid: f 0.5511, clique cuts per root round 55
+MIP: CUTSEL_PROBE_FIT p: cut selection probe skipped (root LP 60.77s > half the budget)
+MIP: robust cut LP cap: size false, double false, progress true
+MIP: IBAGG: 0 links
+MCF detect: rows 16100 cols 320404 | flow cands 15582 flow rows 2665 commodities 1 cap cands 11598 arcs 2639 nodes 2665 incons 53.00 undirected | fail 'inconsistent' | networks [] fc_network false | repaired 0 (base fail '') | hidden 0 nets 0 nodes, incons dropped 0 | 0.029s
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 50)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16150 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=50 lu_nnz=117804 fill=66438 upd=0 col_aq=0.0000
+PROGRESS main iter=1000 t=1.3s phase=B infeasible_rows=4566 lu_nnz=128852 fill=96441 upd=75 col_aq=0.6556
+PROGRESS main iter=2000 t=2.7s phase=B infeasible_rows=6457 lu_nnz=132932 fill=127148 upd=145 col_aq=0.6634
+PROGRESS main iter=3000 t=4.2s phase=B infeasible_rows=5073 lu_nnz=130793 fill=129887 upd=159 col_aq=0.6744
+PROGRESS main iter=4000 t=5.6s phase=B infeasible_rows=2529 lu_nnz=133304 fill=150035 upd=191 col_aq=0.6714
+PROGRESS main iter=5000 t=7.0s phase=B infeasible_rows=3720 lu_nnz=128435 fill=77777 upd=18 col_aq=0.6575
+PROGRESS main iter=6000 t=8.3s phase=B infeasible_rows=356 lu_nnz=126425 fill=146910 upd=230 col_aq=0.6746
+DEBUG_EXT: main_loop_iters=6221 bland_mode=false
+DEBUG_EXT: degenerate_pivots=12 max_run=10 cost_shifts=1 shifted_cols=21697 harris2_shifts=0 xb_mismatch=8.882e-16@2608
+DEBUG_EXT: noise max_pick_sqrt_w=6.439e2 noise_rows=0 noise_pivot_iters=0 noise_pivot_cands=0 noise_taboo=0 infeas_guard=0 rollbacks=0
+DEBUG_EXT: z=(-0.0000000000006976443714881663,0) z0_base=-0.0000000000006976443714881663
+DEBUG_EXT: cleanup_pivots=0 cleanup_parked=0 cleanup_parked_zero=0
+DEBUG_EXT: polish_start_dual_infeasible_cols=7527
+DEBUG_EXT: polish_start_primal_infeasible_rows=0 max=0.000e0 sum=0.000e0 tol_floor=1.000e-9
+DEBUG_EXT: polish_iters=0 bland_mode=false obj=-0.0000000000006976443714881664
+MIP: LCGBANK: q 0.1021 (f 0.2131 d 0.9583 c 0.5000 p0 1.000) w 1.000 -> LCG for 1.00s (bank 0.99s), hit false; LCG hits/n 0/33 tree 1/33; LCG 21.3s of 77.5s (77.47s)
+MIP: LCGBANK eff: share 0.1021 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in 1.3s, tree 0.0000e0 in 16.7s, open 1.0000e0, retry L 1 (wait 2^0) T 1 (wait 2^0)
+MIP: ROOTLCG: cut round 0: closed false (0.42s in this call, 73.63s)
+MIP: cut round 0: 50 cuts did not move the objective; up to 100 cuts per round from now
+MIP: cut round 0: 50 cuts (of 3338, sep 8.70s, LP 6223 iters), LP rows 16150 (cut rows mean nnz 12), obj -6.9764437149e-13 (73.63s)
+MIP: OBJPROBE r: round 0: randomized rounding none (incumbent Some(1676.0) -> Some(1676.0), 0.00s, 73.68s)
+MIP: OBJPROBE p: round 0: gap 1.000e0, 0 probed, 0 fixed, 0 fixed by reduced costs, LP -6.9764437149e-13 -> -6.9764437149e-13 (None), cutoff 1.6750016760e3 (0.00s, total 0.00s, 73.68s)
+MIP: cut round 0: CUTFLAT rate: rate -4.329e-14/s (16.12s) vs average -9.077e-15/s (76.88s) -> stall (reldiff -6.98e-13)
+MIP: cut round 1: root cut time cap check: clock 16.119s of cap 15.00s (min rounds 8)
+MIP: cut round 1: CUTFLAT a: root cut time cap reached (16.119s of 15.00s) and the last round did not move the objective -> stop
+MIP: mpsep: 0 rounds with extra points, 0 points, 0 extra candidates, chosen 0 cuts (0 do not cut x*), 0.000s
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 0)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16150 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=0 lu_nnz=123468 fill=69620 upd=0 col_aq=0.0000
+DEBUG_EXT: main_loop_iters=0 bland_mode=false
+DEBUG_EXT: degenerate_pivots=0 max_run=0 cost_shifts=0 shifted_cols=0 harris2_shifts=0 xb_mismatch=0.000e0@0
+DEBUG_EXT: noise max_pick_sqrt_w=0.000e0 noise_rows=0 noise_pivot_iters=0 noise_pivot_cands=0 noise_taboo=0 infeas_guard=0 rollbacks=0
+SEP cmirdelta: calls 3512 with_new 0 new_deltas 0 wins 0 (g 0 c 0 l 0, no_old 0) mean_gain 1.000 cands_new 0 chosen 0/50 eff_new 0.0000 eff_all 0.2449 time 0.083s
+MIP: cut loop done: 50 cuts added, 50 in LP, pool 64 cuts (673 nonzeros), obj 2.2204460493e-16 -> -5.1241062675e-16
+MIP: LMBOOST: not used (Local-MIP improvements 0, last at 0.00s, incumbent only from the FJ thread false, gap 1.000, 73.76s)
+MIP: ROOTLCG: after the root heuristics: closed false (0.00s in this call, 73.76s)
+MIP: OBJCLQ OBJPROP_REDO g: cutoff 1.6750016760e3, 10 cliques (60 costed columns), fixed 0 to 0 and 0 to 1, 0 covering rows
+MIP: early root reduced costs stored (0 newly fixed integer columns, 73.77s)
+MIP: ROOTCAP h: root heuristics budget 8.16s, 8.16s each (root LP 60.77s in ticks, weight 0.953, remaining 51.83s, 73.77s)
+MIP: root heuristic simple rounding: none (0.00s)
+MIP: root heuristic ZI round: none (0.00s)
+MIP: root heuristic rounding: none (0.00s)
+MIP: root heuristic shifting: none (0.00s)
+MIP: root heuristic int shifting: none (0.00s)
+MIP: BINPACK: 1974 items, 3321 bins, share 0.036 (structype knap 0.011, assign 0.177)
+MIP: root heuristic binpack: none (0.02s)
+MIP: root heuristic randomized rounding: none (0.04s)
+MIP:   interior rounding: skipped (root LP 60.77s > budget 7.50s)
+MIP: root heuristic interior rounding: none (0.00s)
+MIP: root heuristic root reduced cost: none (0.00s)
+MIP:   LP face: only 925 of 29747 integer columns fixed
+MIP: root heuristic LP face: none (0.00s)
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 0)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16150 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=0 lu_nnz=123468 fill=69620 upd=0 col_aq=0.0000
+DEBUG_EXT: main_loop_iters=0 bland_mode=false
+DEBUG_EXT: degenerate_pivots=0 max_run=0 cost_shifts=0 shifted_cols=0 harris2_shifts=0 xb_mismatch=0.000e0@0
+DEBUG_EXT: noise max_pick_sqrt_w=0.000e0 noise_rows=0 noise_pivot_iters=0 noise_pivot_cands=0 noise_taboo=0 infeas_guard=0 rollbacks=0
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 0)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16150 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=0 lu_nnz=123468 fill=69620 upd=0 col_aq=0.0000
+DEBUG_EXT: main_loop_iters=0 bland_mode=false
+DEBUG_EXT: degenerate_pivots=0 max_run=0 cost_shifts=0 shifted_cols=0 harris2_shifts=0 xb_mismatch=0.000e0@0
+DEBUG_EXT: noise max_pick_sqrt_w=0.000e0 noise_rows=0 noise_pivot_iters=0 noise_pivot_cands=0 noise_taboo=0 infeas_guard=0 rollbacks=0
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 0)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16150 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=0 lu_nnz=123468 fill=69620 upd=0 col_aq=0.0000
+DEBUG_EXT: main_loop_iters=0 bland_mode=false
+DEBUG_EXT: degenerate_pivots=0 max_run=0 cost_shifts=0 shifted_cols=0 harris2_shifts=0 xb_mismatch=0.000e0@0
+DEBUG_EXT: noise max_pick_sqrt_w=0.000e0 noise_rows=0 noise_pivot_iters=0 noise_pivot_cands=0 noise_taboo=0 infeas_guard=0 rollbacks=0
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 0)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16150 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=0 lu_nnz=123468 fill=69620 upd=0 col_aq=0.0000
+DEBUG_EXT: main_loop_iters=0 bland_mode=false
+DEBUG_EXT: degenerate_pivots=0 max_run=0 cost_shifts=0 shifted_cols=0 harris2_shifts=0 xb_mismatch=0.000e0@0
+DEBUG_EXT: noise max_pick_sqrt_w=0.000e0 noise_rows=0 noise_pivot_iters=0 noise_pivot_cands=0 noise_taboo=0 infeas_guard=0 rollbacks=0
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 0)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16150 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=0 lu_nnz=123468 fill=69620 upd=0 col_aq=0.0000
+DEBUG_EXT: main_loop_iters=0 bland_mode=false
+DEBUG_EXT: degenerate_pivots=0 max_run=0 cost_shifts=0 shifted_cols=0 harris2_shifts=0 xb_mismatch=0.000e0@0
+DEBUG_EXT: noise max_pick_sqrt_w=0.000e0 noise_rows=0 noise_pivot_iters=0 noise_pivot_cands=0 noise_taboo=0 infeas_guard=0 rollbacks=0
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 0)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16150 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=0 lu_nnz=123468 fill=69620 upd=0 col_aq=0.0000
+DEBUG_EXT: main_loop_iters=0 bland_mode=false
+DEBUG_EXT: degenerate_pivots=0 max_run=0 cost_shifts=0 shifted_cols=0 harris2_shifts=0 xb_mismatch=0.000e0@0
+DEBUG_EXT: noise max_pick_sqrt_w=0.000e0 noise_rows=0 noise_pivot_iters=0 noise_pivot_cands=0 noise_taboo=0 infeas_guard=0 rollbacks=0
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 0)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16150 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=0 lu_nnz=123468 fill=69620 upd=0 col_aq=0.0000
+DEBUG_EXT: main_loop_iters=0 bland_mode=false
+DEBUG_EXT: degenerate_pivots=0 max_run=0 cost_shifts=0 shifted_cols=0 harris2_shifts=0 xb_mismatch=0.000e0@0
+DEBUG_EXT: noise max_pick_sqrt_w=0.000e0 noise_rows=0 noise_pivot_iters=0 noise_pivot_cands=0 noise_taboo=0 infeas_guard=0 rollbacks=0
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 0)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16150 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=0 lu_nnz=123468 fill=69620 upd=0 col_aq=0.0000
+DEBUG_EXT: main_loop_iters=0 bland_mode=false
+DEBUG_EXT: degenerate_pivots=0 max_run=0 cost_shifts=0 shifted_cols=0 harris2_shifts=0 xb_mismatch=0.000e0@0
+DEBUG_EXT: noise max_pick_sqrt_w=0.000e0 noise_rows=0 noise_pivot_iters=0 noise_pivot_cands=0 noise_taboo=0 infeas_guard=0 rollbacks=0
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 0)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16150 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=0 lu_nnz=123468 fill=69620 upd=0 col_aq=0.0000
+DEBUG_EXT: main_loop_iters=0 bland_mode=false
+DEBUG_EXT: degenerate_pivots=0 max_run=0 cost_shifts=0 shifted_cols=0 harris2_shifts=0 xb_mismatch=0.000e0@0
+DEBUG_EXT: noise max_pick_sqrt_w=0.000e0 noise_rows=0 noise_pivot_iters=0 noise_pivot_cands=0 noise_taboo=0 infeas_guard=0 rollbacks=0
+MIP: PRBENUM m: skipped 1727 unchanged rows without gain in an earlier enumeration (6057 candidate rows left)
+MIP: PRBENUM m: skipped 3841 unchanged rows without gain in an earlier enumeration (3350 candidate rows left)
+CUTMIX clique edges total 357734 rows 57911 implonly 299823 implpairs 303076 bin 8662
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+CUTMIX clique edges total 200177 rows 59427 implonly 140750 implpairs 141849 bin 6856
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: initial fresh_d skipped (c_B = 0)
+DEBUG_EXT: DSE weights: unit (warm_started=false, passed=none, warm_dse_on=true, once=false)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1736 lu_nnz=5522 fill=0 upd=0 col_aq=0.0000
+PROGRESS main iter=1000 t=0.0s phase=B infeasible_rows=1542 lu_nnz=9573 fill=4204 upd=44 col_aq=0.0108
+PROGRESS main iter=2000 t=0.1s phase=B infeasible_rows=2116 lu_nnz=21123 fill=23571 upd=116 col_aq=0.5055
+PROGRESS main iter=3000 t=0.3s phase=B infeasible_rows=2913 lu_nnz=23620 fill=21676 upd=83 col_aq=0.6939
+PROGRESS main iter=4000 t=0.7s phase=B infeasible_rows=2776 lu_nnz=32041 fill=16663 upd=8 col_aq=0.7178
+PROGRESS main iter=5000 t=1.0s phase=B infeasible_rows=3184 lu_nnz=36353 fill=45441 upd=131 col_aq=0.7725
+PROGRESS main iter=6000 t=1.5s phase=B infeasible_rows=2625 lu_nnz=40182 fill=42043 upd=103 col_aq=0.7683
+PROGRESS main iter=7000 t=1.9s phase=B infeasible_rows=2039 lu_nnz=41217 fill=28095 upd=43 col_aq=0.7565
+PROGRESS main iter=8000 t=2.3s phase=B infeasible_rows=1655 lu_nnz=42279 fill=26113 upd=27 col_aq=0.7605
+PROGRESS main iter=9000 t=2.8s phase=B infeasible_rows=2157 lu_nnz=40660 fill=28080 upd=44 col_aq=0.7861
+PROGRESS main iter=10000 t=3.2s phase=B infeasible_rows=899 lu_nnz=41768 fill=51389 upd=125 col_aq=0.7717
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: initial fresh_d skipped (c_B = 0)
+DEBUG_EXT: DSE weights: unit (warm_started=false, passed=none, warm_dse_on=true, once=false)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=2426 lu_nnz=8907 fill=0 upd=0 col_aq=0.0000
+MIP:   sub-MIP: 11897 free columns of 320404, status TimeLimit, nodes 0, objective None, bound -inf, 5.44s, 10306 LP iterations, TICKS cpu 5.010 lp 114151049 prop 78731429 sep 0 pre 5321877 heur 29508968 node 0 lpit 10306 lu 1176193277 lum 314677940
+MIP:   SUBFIX RENS try 1: target 0.60, fixing rate 0.60, depth 9616, 0 backtracks, 11897 free integer columns of 29747, status Some(TimeLimit), nodes 0, accepted false, 5.45s (dive+sub 5.72s)
+MIP:   SUBFIX RENS found nothing; running the default RENS as well
+MIP:   sub-MIP: 4215 free columns of 320404, status Infeasible, nodes 0, objective None, bound inf, 0.09s, 0 LP iterations, TICKS cpu 0.000 lp 0 prop 0 sep 0 pre 0 heur 0 node 0 lpit 0 lu 0 lum 0
+MIP: root heuristic RENS: none (5.83s)
+MIP:   locks: fixing rate 0.65
+MIP:   sub-MIP: 10405 free columns of 320404, status Infeasible, nodes 0, objective None, bound inf, 0.16s, 0 LP iterations, TICKS cpu 0.000 lp 0 prop 0 sep 0 pre 0 heur 0 node 0 lpit 0 lu 0 lum 0
+MIP: root heuristic locks: none (0.22s)
+MIP:   clique: fixing rate 0.79
+MIP:   sub-MIP: 6253 free columns of 320404, status Infeasible, nodes 0, objective None, bound inf, 0.35s, 0 LP iterations, TICKS cpu 0.506 lp 0 prop 10196 sep 0 pre 6028550 heur 0 node 0 lpit 0 lu 0 lum 0
+MIP: root heuristic clique: none (0.38s)
+MIP: root heuristic vbounds (loose): none (0.00s)
+MIP: root heuristic vbounds (tight): none (0.00s)
+MIP:   RINS (HiGHS fill): fixing rate 0.81 from agreeing columns, 0.81 after fill (29747 free integer columns)
+CUTMIX clique edges total 193 rows 54 implonly 139 implpairs 187 bin 28
+MIP: symmetry: refinement 0.00s, work 46 (ENOMOTO_MIP_HO6_SYMWORK: not counted in the caps)
+MIP: symmetry: SYMPRE probe: 3 cells, 3 done as orbits, 1 probes, 1 generators (0.000s, SYMFAST p)
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 0
+MIP:   sub-MIP: 5737 free columns of 320404, status Optimal, nodes 0, objective Some(1666.0), bound 1.666000e3, 0.78s, 0 LP iterations, TICKS cpu 1.138 lp 0 prop 49972 sep 0 pre 10772066 heur 14001265 node 0 lpit 0 lu 0 lum 0
+MIP: OBJCLQ OBJPROP_REDO g: cutoff 1.6650016660e3, 10 cliques (60 costed columns), fixed 0 to 0 and 0 to 1, 0 covering rows
+MIP:   global fixed integers 290657 of 320404 (newly 0 since the root LP)
+MIP: new incumbent 1.6660000000e3 at node 0 (81.12s) [RINS]
+MIP: root heuristic RINS: found (0.84s)
+MIP: after root heuristics: incumbent Some(1666.0) (81.12s)
+MIP: OBJCLQ OBJPROP_REDO g: cutoff 1.6650016660e3, 10 cliques (60 costed columns), fixed 0 to 0 and 0 to 1, 0 covering rows
+MIP: root objective probing: skipped (gap 1.000e0 (LP -5.1241062675e-16, incumbent 1.6660000000e3), 4215 fractional binaries)
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 0)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16150 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=0 lu_nnz=123468 fill=69620 upd=0 col_aq=0.0000
+DEBUG_EXT: main_loop_iters=0 bland_mode=false
+DEBUG_EXT: degenerate_pivots=0 max_run=0 cost_shifts=0 shifted_cols=0 harris2_shifts=0 xb_mismatch=0.000e0@0
+DEBUG_EXT: noise max_pick_sqrt_w=0.000e0 noise_rows=0 noise_pivot_iters=0 noise_pivot_cands=0 noise_taboo=0 infeas_guard=0 rollbacks=0
+MIP: OBJCLQ RLPPU: cutoff 1.6650016660e3, 10 cliques (60 costed columns), fixed 0 to 0 and 0 to 1, 0 covering rows
+MIP: OBJCLQ OBJPROP_REDO g: cutoff 1.6650016660e3, 10 cliques (60 costed columns), fixed 0 to 0 and 0 to 1, 0 covering rows
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16150 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=123468 fill=69620 upd=0 col_aq=0.0000
+PROGRESS main iter=1000 t=1.5s phase=B infeasible_rows=3429 lu_nnz=132172 fill=73255 upd=1 col_aq=0.6723
+DEBUG_EXT: main_loop_iters=1814 bland_mode=false
+DEBUG_EXT: degenerate_pivots=11 max_run=10 cost_shifts=1 shifted_cols=21500 harris2_shifts=0 xb_mismatch=2.609e-16@1555
+DEBUG_EXT: noise max_pick_sqrt_w=8.368e2 noise_rows=0 noise_pivot_iters=0 noise_pivot_cands=0 noise_taboo=0 infeas_guard=0 rollbacks=0
+DEBUG_EXT: z=(-0.000000000004134978165641598,0) z0_base=-0.000000000004134978165641598
+DEBUG_EXT: cleanup_pivots=0 cleanup_parked=0 cleanup_parked_zero=0
+DEBUG_EXT: polish_start_dual_infeasible_cols=7664
+DEBUG_EXT: polish_start_primal_infeasible_rows=0 max=0.000e0 sum=0.000e0 tol_floor=1.000e-9
+DEBUG_EXT: polish_iters=0 bland_mode=false obj=-0.000000000004134978165641595
+MIP: STAGEEFF r: stop after 2.18s (stage progress 0.0000 from W 9.284e-2 to 9.284e-2; before the stage 2.3769 in 85.19s; 83.90s)
+MIP: RLPPU ROOTLPP: rounds 1, objective propagation would fix 0 (tightened 211), reduced costs of the current LP would fix 0, applied: fixed 0 (LP re-solves 0), cutoff 1.6650016660e3, thread 0
+MIP: ROOTLPP: LP probing 1 rounds, 1 columns probed (1 LPs, 0 at the iteration limit 8682), 0 fixed, LP -5.1241062675e-16 -> 9.8639045649e-16, infeasible false (2.76s); child LPs optimal/infeasible/cutoff/other [1, 0, 0, 0], max rise 0.000e0, cutoff 1.6650016660e3
+MIP: ROOTLPP: probed 1 columns (1 LPs), fixed by the probing 0; integer columns fixed globally 0 (fractional in the root LP 0); root bound -5.1241062675e-16 -> 9.8639045649e-16; pseudocost observations (0, 0) -> (0, 0); 2.766s (restarts 0)
+MIP: restart check: newly fixed 0, integer columns 320404, free at the root 29747, threshold 3204.0, root LP 55.04s
+MIP: TREE0DROP: 26 of 50 cut rows never active at the root removed before the tree (LP rows 16150 -> 16124)
+TRSTAT: tree start outer 108.27 solve 83.91 restarts 0 lb -5.1241062675e-16 ub 1.6660000000e3
+MIP:    83.91s nodes        1 open       0 lb inf ub 1.66600000e3 lp_iters 49646 sb_iters 0 sb_lps 0 sb_secs 0.00 node_iters 0 (first 0, lps 0) heur_iters 10315 dive_iters 0 lp_rows 16124 node_cut_secs 0.00
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 0)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=0 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: main_loop_iters=0 bland_mode=false
+DEBUG_EXT: degenerate_pivots=0 max_run=0 cost_shifts=0 shifted_cols=0 harris2_shifts=0 xb_mismatch=0.000e0@0
+DEBUG_EXT: noise max_pick_sqrt_w=0.000e0 noise_rows=0 noise_pivot_iters=0 noise_pivot_cands=0 noise_taboo=0 infeas_guard=0 rollbacks=0
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+MIP: root node strong branching: 37 candidates, 15.857s
+MIP: GLOBALFIX a: root node (restart 0): 211 integer bounds made global, newly fixed integers 0 -> 0 (99.87s)
+MIP:    99.87s nodes        2 open       1 lb 7.77156117e-15 ub 1.66600000e3 lp_iters 62153 sb_iters 12506 sb_lps 74 sb_secs 15.86 node_iters 1 (first 1, lps 1) heur_iters 10315 dive_iters 0 lp_rows 16124 node_cut_secs 0.00
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 2)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=2 lu_nnz=125914 fill=70722 upd=0 col_aq=0.0000
+PROGRESS main iter=1000 t=1.4s phase=B infeasible_rows=358 lu_nnz=128057 fill=130077 upd=200 col_aq=0.6726
+DEBUG_EXT: main_loop_iters=1217 bland_mode=false
+DEBUG_EXT: degenerate_pivots=10 max_run=10 cost_shifts=1 shifted_cols=21499 harris2_shifts=0 xb_mismatch=2.037e-16@800
+DEBUG_EXT: noise max_pick_sqrt_w=1.860e3 noise_rows=0 noise_pivot_iters=0 noise_pivot_cands=0 noise_taboo=0 infeas_guard=0 rollbacks=0
+DEBUG_EXT: z=(0.0000000000000007154466056521711,0) z0_base=0.0000000000000007154466056521711
+DEBUG_EXT: cleanup_pivots=0 cleanup_parked=0 cleanup_parked_zero=0
+DEBUG_EXT: polish_start_dual_infeasible_cols=7652
+DEBUG_EXT: polish_start_primal_infeasible_rows=0 max=0.000e0 sum=0.000e0 tol_floor=1.000e-9
+DEBUG_EXT: polish_iters=0 bland_mode=false obj=0.0000000000000007154466056521679
+MIP: LCGBANK: q 0.0137 (f 0.0286 d 0.9580 c 0.5000 p0 1.000) w 0.500 -> LCG for 1.00s (bank 1.00s), hit false; LCG hits/n 0/34 tree 2/34; LCG 22.3s of 99.7s (99.71s)
+MIP: LCGBANK eff: share 0.0137 LCG progress 0.0000e0 (a 0.0000e0 b 0.0000e0) in 2.3s, tree 0.0000e0 in 37.9s, open 1.0000e0, retry L 2 (wait 2^1) T 1 (wait 2^0)
+MIP:   102.34s nodes        3 open       2 lb 7.77156117e-15 ub 1.66600000e3 lp_iters 63372 sb_iters 12506 sb_lps 74 sb_secs 15.86 node_iters 1220 (first 1220, lps 2) heur_iters 10315 dive_iters 0 lp_rows 16124 node_cut_secs 0.00
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: node perturbation: 1 infeasible rows, 7570 columns shifted back
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=127302 fill=70727 upd=0 col_aq=0.0000
+DEBUG_EXT: main_loop_iters=181 bland_mode=false
+DEBUG_EXT: degenerate_pivots=10 max_run=10 cost_shifts=1 shifted_cols=11143 harris2_shifts=0 xb_mismatch=4.156e-16@0
+DEBUG_EXT: noise max_pick_sqrt_w=1.004e4 noise_rows=0 noise_pivot_iters=0 noise_pivot_cands=0 noise_taboo=0 infeas_guard=0 rollbacks=0
+DEBUG_EXT: z=(-0.000000000000018671899224709796,0) z0_base=-0.000000000000018671899224709796
+DEBUG_EXT: cleanup_pivots=0 cleanup_parked=0 cleanup_parked_zero=0
+DEBUG_EXT: polish_start_dual_infeasible_cols=8293
+DEBUG_EXT: polish_start_primal_infeasible_rows=0 max=0.000e0 sum=0.000e0 tol_floor=1.000e-9
+DEBUG_EXT: polish_iters=0 bland_mode=false obj=-0.000000000000018671899224710225
+DEBUG_EXT: warm start from a given basis (cost shifts 0, hint agree 320386 differ 18 unknown 0, primal infeasible basics 1)
+DEBUG_EXT: stage A skipped (S empty)
+DEBUG_EXT: node perturbation: 1 infeasible rows, 8318 columns shifted back
+DEBUG_EXT: DSE weights: inherited (16124 rows, 0 unknown, age exact)
+PROGRESS main iter=0 t=0.0s phase=B infeasible_rows=1 lu_nnz=127968 fill=70897 upd=0 col_aq=0.0000
+DEBUG_EXT: main_loop_iters=272 bland_mode=false
+DEBUG_EXT: degenerate_pivots=10 max_run=10 cost_shifts=1 shifted_cols=12801 harris2_shifts=0 xb_mismatch=3.129e-16@0
+DEBUG_EXT: noise max_pick_sqrt_w=4.386e3 noise_rows=0 noise_pivot_iters=0 noise_pivot_cands=0 noise_taboo=0 infeas_guard=0 rollbacks=0
+DEBUG_EXT: z=(0.0000000000064275379464134825,0) z0_base=0.0000000000064275379464134825
+DEBUG_EXT: cleanup_pivots=0 cleanup_parked=0 cleanup_parked_zero=0
+DEBUG_EXT: polish_start_dual_infeasible_cols=7915
+DEBUG_EXT: polish_start_primal_infeasible_rows=0 max=0.000e0 sum=0.000e0 tol_floor=1.000e-9
+DEBUG_EXT: polish_iters=0 bland_mode=false obj=0.0000000000064275379464134825
+DEBUG_EXT: polish range-check flips=34 round=0 at polish_iter=0
+DEBUG_EXT:   flip j=301776 (rows 16124, n_total 336528) Some(Lower) d=-6.869e-12 lb=0.000e0 ub=8.740e2 gain=6.003e-9 mag=6.869e-12 c=0.000e0 nnz=3 col=[3032:2.000e0 9438:-1.000e0 9439:-1.000e0]
+DEBUG_EXT:   flip j=301778 (rows 16124, n_total 336528) Some(Lower) d=-1.088e-11 lb=0.000e0 ub=8.740e2 gain=9.505e-9 mag=1.088e-11 c=0.000e0 nnz=3 col=[3032:2.000e0 9442:-1.000e0 9443:-1.000e0]
+DEBUG_EXT:   flip j=301779 (rows 16124, n_total 336528) Some(Lower) d=-6.869e-12 lb=0.000e0 ub=8.740e2 gain=6.003e-9 mag=6.869e-12 c=0.000e0 nnz=3 col=[3032:2.000e0 9444:-1.000e0 9445:-1.000e0]
+DEBUG_EXT:   flip j=301780 (rows 16124, n_total 336528) Some(Lower) d=-6.869e-12 lb=0.000e0 ub=8.740e2 gain=6.003e-9 mag=6.869e-12 c=0.000e0 nnz=3 col=[3032:2.000e0 9446:-1.000e0 9447:-1.000e0]
+DEBUG_EXT:   flip j=301798 (rows 16124, n_total 336528) Some(Lower) d=-1.891e-12 lb=0.000e0 ub=8.740e2 gain=1.652e-9 mag=1.999e-12 c=0.000e0 nnz=4 col=[3036:2.000e0 9482:-1.000e0 9483:-1.000e0 16107:-2.500e-1]
+DEBUG_EXT:   flip j=301809 (rows 16124, n_total 336528) Some(Lower) d=-5.368e-12 lb=0.000e0 ub=8.740e2 gain=4.691e-9 mag=5.368e-12 c=0.000e0 nnz=3 col=[3038:2.000e0 9504:-1.000e0 9505:-1.000e0]
+DEBUG_EXT:   flip j=301821 (rows 16124, n_total 336528) Some(Lower) d=-1.665e-11 lb=0.000e0 ub=8.740e2 gain=1.455e-8 mag=1.665e-11 c=0.000e0 nnz=3 col=[3041:2.000e0 9528:-1.000e0 9529:-1.000e0]
+DEBUG_EXT:   flip j=301822 (rows 16124, n_total 336528) Some(Lower) d=-1.665e-11 lb=0.000e0 ub=8.740e2 gain=1.455e-8 mag=1.665e-11 c=0.000e0 nnz=3 col=[3041:2.000e0 9530:-1.000e0 9531:-1.000e0]
+DEBUG_EXT:   after the flips: infeasible rows 6337 sum 2.025e7
+MIP: LCGGAP metrics final: g 1.0000 d0 0.9583 dt 0.9580 (LPs 4) c - (leaves 0, nodes 4)
+MIP: LCGBANK leaves: infeasible 0 objlim 0; this thread infeasible 0 with objective reasoning used 0 / failed by it 0
+MIP: LCGBANK node: mode Some('6') closed 0 weight 0.0000e0 to LCG 0.0000e0; k hist [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]; depth/8 (n, mean k) [(0, 0.0), (0, 0.0), (0, 0.0), (0, 0.0), (0, 0.0), (0, 0.0), (0, 0.0), (0, 0.0)]; r3 checks 4 effective 0 in 0.005s; mark work 0; LP-closed (n, w) (a) r3 (0, 0.0) (b) expl (0, 0.0) (c) none (0, 0.0) (d) no analysis (0, 0.0) (e) no LCG tightening (0, 0.0)
+MIP: PRELCG tree: clauses passed 0 skipped 0 left in the queue 0; with the carry mark in the tree pool: added 0 used 0
+MIP: finish start TimeLimit (125.61s)
+MIP: MEMCAP: tid 0 limit 13164 MB peak rss 2053 MB level-reads 0/0/0 first-at 0.0/0.0/0.0 s; strips 0 local dse 0 basis 0 pool dse 0 basis 0 siblu 0
+MIP:   125.61s nodes        4 open       3 lb 7.77156117e-15 ub 1.66600000e3 lp_iters 70043 sb_iters 12506 sb_lps 74 sb_secs 15.87 node_iters 7891 (first 7891, lps 4) heur_iters 10315 dive_iters 0 lp_rows 16124 node_cut_secs 0.00
+MIP: TICKS cpu 130.527 total 130526652776 lp 3481931522 prop 1236628370 sep 222345625 pre 45004841 heur 421112972 node 1346016 lpit 75945 lu 24791912380 lum 6268354632
+MIP: dual proofs and conflicts 0 (conflicts added 0 (from proofs 0), Farkas 0, pruned 0 nodes, tightened 0 bounds, rejected as numerically unreliable 0)
+MIP: propagation conflicts: analysed 4, no 1-UIP 0, 1-UIP not a row 0, no decision set 0, decision set not a row 0; not a row because continuous 0, general integer 0, both sides 0
+MIP: TREEROWS (tid 0): a calls 0 rows removed 0 (returned from the pool 0) cap mean 0.0 max 0 tight tree rows mean 0.0 tree rows mean 0.0; b aged evictions 0 (0 cuts, idle limit 0), cap evictions 0 (0 cuts), uncapped paths capped 0, used by propagation 0
+MIP: cut pool propagation: calls 8, pruned 0 nodes, tightened 2 bounds, 0.00s, pool 64 cuts (673 nonzeros); updated terms 3, candidates 65 (664 nonzeros), rebuilds 1
+MIP: TC r: reduced-cost fixings passed to children 0; child change lists: mean length 2.0 (mean depth 2.0), max 3, open nodes now 3
+MIP: DFSBB4: d 4215.0 (frac), L 12645, root fractional 4215, integers 320404, mean depth of dive bottoms 0.0 (0 dives)
+MIP: DFSBB: kind 2, W 217060 (root LP iterations 43412), plunges 0, ended by the work limit 0, ended at a leaf or by pruning 0
+MIP: PLUNGEDEEP: mode -, dives 0, ended by nodes 0 depth 0 bound 0 infeasible leaf 0 pruned 0 other 0; chosen sibling 0 queue 0, no sibling 0; open max 0
+MIP: PLUNGEDEEP arms (raw): sibling [n 0 raw/ticks 0.000e0 frac/ticks 0.000e0 mean depth 0.0 hits 0/0 need 0.000 noinc 0] queue [n 0 raw/ticks 0.000e0 frac/ticks 0.000e0 mean depth 0.0 hits 0/0 need 0.000 noinc 0]
+MIP: PLUNGEDEEP by start depth (n, raw/ticks, frac/ticks):
+MIP: PLUNGEDEEP phi: skipped (no incumbent) 0, cutoff drops 0; sibling [n 0 dPhi/ticks 0.000e0 (closed 0.000e0 rise 0.000e0 udrop 0.000e0) dPhi1/ticks 0.000e0 udrop dives 0 udrop sum 0.000e0] queue [n 0 dPhi/ticks 0.000e0 (closed 0.000e0 rise 0.000e0 udrop 0.000e0) dPhi1/ticks 0.000e0 udrop dives 0 udrop sum 0.000e0]
+MIP: PLUNGEDEEP phi by start depth (n, dPhi/ticks, dPhi1/ticks):
+MIP: GAP1 FF (mode Some("e")): children processed / closed infeasible: first fail reordered the ties 1 / 0, unchanged 0 / 0, reordered but not used 2 / 0
+MIP: GAP1 uw: child selection down 0 up 0; branching selections 3, with ties 3 (candidates in ties 1431), changed by the queue counts 1; objective proofs not violated beyond the tolerance 0
+MIP: objective propagation: pruned 0 nodes, tightened 37 bounds; strong branching children infeasible by propagation 0, propagated bounds passed to child LPs 0, node bounds from both children 0 (ENOMOTO_MIP_SB_PROBEBD), chained by node propagation 0, nodes pruned 0 (=2), child gains kept out of the pseudocosts 0, re-entered 0 (same as with propagation 0), re-solves 0.000s 0 iters (ENOMOTO_MIP_SB_PROP_PSKIP)
+MIP: OBJPROP_REDO: p: probing runs 0, fixed 0, proved 0 (0.00s incl. the root runs); g: calls 4, integer bounds tightened 0, fixed 0
+MIP: literal conflicts: added 208, in pool 208 (aged out 0), pruned 0 nodes, tightened 0 bounds
+MIP: literal conflict pool: live 208 len avg 37.8 lbd [0, 4, 2, 178, 1, 23] uses [208, 0, 0, 0] part_n [0, 0] part_reduced [0, 0] aged_out 0 overwritten 0 chk [0, 0, 0, 0] watch_mode false
+MIP: CLAUSELEN lcg->tree: cap_now 1 decisions 7 caps [0:4 1:1 3:1 15:1] class(pass/skip; recv added lits visits uses | own added visits uses) [1:4/0;4 8 0 0|0 0 0 2:2/0;2 6 0 0|0 0 0 3:178/4;178 1254 109 0|0 0 0 4:1/543;1 10 0 0|0 0 0 5:0/1298;0 0 0 0|1 0 0 6:0/1100;0 0 0 0|0 0 0 7:0/2068;0 0 0 0|0 0 0 8:0/1448;0 0 0 0|1 0 0 9:21/312;21 6392 21 0|0 0 0 10:0/3;0 0 0 0|0 0 0] hist [0.8:15 0.8:3 73.6:0 102.3:1]
+MIP: CLAUSELEN tree->lcg: cap_now 7 decisions 4 caps [7:1 15:3] class(pass/skip; recv added lits visits uses | own added visits uses) [1:0/0;0 0 0 0|4 292 49 2:0/0;0 0 0 0|2 242 17 3:0/0;0 0 0 0|178 54456 1444 4:0/0;0 0 0 0|520 51334 1555 5:1/0;1 27 0 0|1237 73600 3032 6:0/0;0 0 0 0|1044 67260 1687 7:0/0;0 0 0 0|2001 136050 2348 8:1/0;1 171 0 0|1406 107801 879 9:0/0;0 0 0 0|327 20071 150 10:0/0;0 0 0 0|3 201 0] hist [0.6:15 101.7:7]
+MIP: CLAUSELEN tree->lcg send: candidates 2 global 2 check 0.005s sent 2 added_1T 2
+MIP: proof CMIR cuts: tried 0, added 0, entered the cut pool 0
+MIP: conflict analysis (HiGHS style): calls 4, conflicts 8, added 2, mean length 99.0, max length 96221, 0.01s (0.008 tick-s)
+MIP: conflict score diag: analyses 4, bumped columns per analysis 33.00, analyses without conflict 0.000, lit reasons asked per analysis 0.00 (max 0), used 0.00, analyses cut by the budget 0.000
+MIP: CONFBUMP diag (tid 0): analyses with bumps 4, mean length 33.00, without conflict 0 (bumps 0), longer than max length 0 96221; hist [0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0]; mass share [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]; mass share without conflict 0.0000, longer than max length 0.0000
+MIP: cw ramp diag: scored 3, weight > 0 0, mean weight 0.00e0, top changed 0, r_bar -1.000
+MIP: lit explain budget (all threads): resolved 0, analyses cut by the budget 0, arena rows 63, per analysis (0,1,2,3-4,5-8,9-16,17-32,33-64,65-) [4, 0, 0, 0, 0, 0, 0, 0, 0]
+MIP: conflict analysis failures (all calls): no decision 0, too long midway 0, reason row lacks column 0, empty 0, too long at the end 0 (total length 0), max length 50
+MIP: NODECNT root gate (tid 0): decision 0 (root chosen cuts 50, path 0)
+MIP: NODECNT node path aggregation (tid 0): rounds 0, rounds with path cuts 0, path cuts 0 of 0 chosen, still on true
+MIP: branching: 3 selections, 2 without strong branching for dual degeneracy; sb LPs 74 iters 12506
+MIP: DEGEN_BRANCH (tid 0): node LPs measured 3, mean dual degeneracy 0.9578, weight 9.743e-1
+MIP: PAR4ROLE: helpers a 0 b 0, helper solutions 0, accepted as incumbent 0, s heuristics while waiting 0 found 0
+MIP: SBCAPLB: capped children 74 (bound above the node value 0), pruned by the bound 0
+MIP: inference: branchings counted 3, mean bound changes after a branching 0.00 (ENOMOTO_MIP_INF_ALL false)
+MIP: conflict weight FLAT (tid 0): hybrid scores 0, with the flat condition 0; positive gains 0 of 2 observations
+MIP: PLSB (tid 0): undecided 4215 (few samples 4215, no gap 0, depth>=50 0), continue 0, stop 0, continued past lookahead 0, stopped before lookahead 0; tree gains n 0 zero 37
+MIP: marginal LP infeasibility (all threads, cumulative): checked with a fresh LP 0 no conclusion 0 strong branching children unknown 0 root and LP probing 0 fresh LP feasible 0
+MIP: leaves with all integer columns fixed and no LP result (all threads, cumulative): 0; closed by a fresh LP: infeasible 0 at the prune limit 0 new incumbent 0; left unresolved 0
+MIP: integral-looking node LP solutions outside the domain (LP bounds behind the domain), re-solved: 0
+MIP: LP infeasibility certificates, minimum uniform violation (log10 bins <-12 .. >=-4, other): [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+MIP: sibling backtracks 0; basis restores 0 (basic count mismatch 0), first LP iterations after a restore 0
+MIP: RESTORE_MAP: mapped by cut id 0 times (0 rows), kept the current basis 0 times, used the mapped basis 0 times; not mapped: no ids 0, no row log 0, count mismatch 0
+MIP: HL2_D2: protected inactive cuts kept 0 (dropped by the D2a limits 0); D2b: rows stored 0, restores with re-added rows 0 (0 rows), failed for missing rows 0, protection count mismatch 0, still mismatched 0
+MIP: D2BADAPT: threads switched on 0 (all); this thread: on false, queue restores 0 (0.0it), mismatched 0 (0.0it), skipped by the row cap 0 (cut rows at the switch 0), re-added rows removed by r 0
+MIP: mem1 sibling LU (all threads): held at most 1, pushed 3, dropped 2, adopted 0
+MIP: cut small-coefficient floor (all threads): coefficients absorbed only by the floor 0, in cuts 0, cuts emptied 0, cuts dropped (infinite bound) 0
+MIP: cut cancellation check (all threads): residual coefficients 28099, in cuts 2899, of which not absorbed by the small-coefficient rule 0, cuts changed 0, cuts emptied 0
+MIP: CMIRGEN high f0 (> 0.995) CMIR cuts (all threads): made 6 (f0 <= 0.999 6, <= 0.9999 0, above 0), finished 6, kept 6, dropped by the coefficient range 0, dropped otherwise 0; kept coefficient range <= 1e2 0, <= 1e4 6, <= 1e6 0
+MIP: GAP4 c: dense cuts kept out of the cut pool propagation (all threads, counted per rebuild): 0
+MIP: memc (all threads): packed nodes 0, changes 0 (0 bytes packed, 0 unpacked), bases 0 (0 bytes packed, 0 unpacked)
+MIP: basis nb diag: tree first LPs restored 0 iters 0 (0.0/LP), others 4 iters 7891 (1972.8/LP); root LPs: submip 34 lps 10306 iters (303.1/LP) 3.35s, bgcopy 0 lps 0 iters (0.0/LP) 0.00s, find 0 lps 0 iters (0.0/LP) 0.00s, restart 0 lps 0 iters (0.0/LP) 0.00s, main 1 lps 43412 iters (43412.0/LP) 55.03s; nb hints applied 0 solves, 0 given, 0 changed
+MIP: node rows adapt (NODEROWS_ADAPT): leaves infeasible 0 bound 0 (share 0.5000, f now 0.5421, mean f 0.0000); cleanups 0 rows removed 0 kept 0; pool selection rounds 0 (bound raised 0 of 0)
+MIP: NODEROWS_ADAPT u (tid 0): rows removed 0 returned 0 (share 0.0000), f_u 0.5421 (f_phi 0.5421)
+MIP: node diag: nodes 4 node LPs 4 mean rows 16124.0 iters 7891 (1972.8/LP) LP secs 25.11 sep rounds 0 added 0 node cut secs 0.00 final rows 16124
+MIP: NODESEP stages: calls 0, skipped by the LP row cap 0 (cap 18446744073709551615), separated 0, no candidates 0, none chosen 0, added 0; by source (candidates/dropped by length/chosen): []
+MIP: ROWKEEP stats: tree cut rows deleted (any cause) 0 | removed 0 (not in the pool 0; at aging 0 cleanup 0 before adding 0) calls 0 | returned 0 (re-separated 0) not returned 0 out 0 checks 0 pbar 0.500 | cbar 5.5200e8 rounds 0 rows back 0 round work 0.0000e0 round gain 0.0000e0 | tree nodes 3 gain 8.2840e-15 work 1.6560e9 | LP rows mean 16124.0 max 16124 observes 3 at the node separation row cap 0
+MIP: ROWKEEP table: removed/returned by H/B [1,2) [2,4) [4,8) [8,inf) 0/0 0/0 0/0 0/0 | by nodes  | work-vs-nnz slope NaN (n 2) | node-LP-work-vs-rows slope NaN (n 3) | returned rows seen at next LP 0 tight 0 dropped before 0 pending 0 | at a pruned LP 0 used in the proof 0
+MIP: adaptive node cuts: rounds 0 effective 0 skipped 0 (rate 1.000), node cut secs 0.00, outcomes cutoff/<0.02/<0.1/<0.3/>=0.3 [0, 0, 0, 0, 0], cut nnz None (rows mean 10.1)
+MIP: orbital fixing (29 generators): fixed 0 bounds at 0 nodes, pruned 0 nodes
+MIP: orbital fixing memory (ENOMOTO_MIP_SYM_OF_ORBIT_AUTO on (default)): orbit cap 1904, largest orbit built 0 (transversal 0.0 MB), stabilizer memo peak 0.0 MB, memo dropped for memory 0 times
+MIP: orbitopes 11: fixed 0 bounds, pruned 0 nodes
+MIP: symmetry: 2 heuristic solutions mapped to the symmetry-reduced problem, 0 could not be
+MIP: finish done (125.61s)
+MIP: RCSTRONG: knapsack row (all threads, cumulative): calls 8, pruned 0, tightened 0, built 1 (mean length 740.0)
+LINLEARN_EXT: added 1 dup 1 conflicts 0 tightened 0 retargets 1 live 1 checked 0 bad 0
+ALNS-CP summary: calls [0, 0, 0] solved [0, 0, 0] improved [0, 0, 0] d [0.500, 0.500, 0.500] avg gain [0.00e0, 0.00e0, 0.00e0]
+ALNS-CP arms (calls/improved/work): rins 0/0/0.00, random 0/0/0.00, graph 0/0/0.00
+MIP: ROWSYMH dom: solvers usable 0 not usable 1; rounds 0 cuts 0 taus tried 0; nodes with cuts closed without branching 0 branched 0; separation 0.000s
+MIP: PRELCG summary: secs 3.422 rounds 4 closed - front_secs 0.539
+MIP: PRELCG Q: implied-bound propagations 396 (direction) + 31893 (contrapositive), explained in conflicts 816 (unexplained 0), implication-table explanations 650495
+MIP: PRECHAIN L summary: incumbents to the LCG 1 (first at 13.87s), LCG under the cutoff: 301 conflicts, 42 learned (0 units), LCG solutions to Local-MIP 0, cutoff-based LCG bounds to FJ 0, LP probing with a cutoff 0 (children cut by the cutoff 0, reduced-cost fixings 0)
+MIP: SUBFIX summary: dives 1 sub-MIPs 1 accepted 0 root-infeasible retries 0 below 0.1 0; success 0 (mean rate NaN), infeasible 0 (mean rate NaN)
+MIP: solve returned TimeLimit after 150.01s (time limit 150.00s; 150.05s from the entry of solve_mip)
+MIP: POLISH_WARM: LPs 0 (replaced 0, not solved 0), leak estimates 0, 0.000s, 0 iters; uncertain estimates in the tree 0; uncertain at the end 0 (returned the verified solution 0, polished without the deadline 0 in 0.000s); final leak estimate 0.000e0 (not added: RAWOBJ)
+MIP: polished the solution (150.01s)
+MIP: POLISH_STRICT=2: incumbent polishes 0 (replaced 0), 0.000s; polished on acceptance (POLISH_NEED) 0
+MIP: ORIGCHK: checked 2 incumbents in the original problem, 0 violated it beyond rounding, 0 polished there (value replaced), 0 rejected, 0 not mappable, 0.025s; integral node LPs branched instead of closed 0
+RANGECHK: dual simplex iterations 82165 (polish calls 6, polish iterations 6220); range-check flips: polish calls with flips 1, columns flipped 34, polish iterations after a flip 6214, of those calls ended by a limit 1
+RANGECHK missed: checks 6, with a missed gain > 0 5, sum over TOL*max(1,|obj|) > 1 4, max ratio 2.699e2
+MIP: solve_mip ends 150.05s after its entry
