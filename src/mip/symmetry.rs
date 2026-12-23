@@ -1131,6 +1131,8 @@ fn detect_inner(
         work_end = (work_end.0.saturating_add(work() - w0), work_end.1.saturating_add(log_work() - l0));
         t0 += tp.elapsed();
     }
+    // ログ用 (道筋は変えない、analysis/dynparam_20261223/symcap.md): 深い探索の始めの手間・時刻・生成元の数と、止めた理由
+    let (dw0, dl0, dt0, dg0, mut stop_why) = (work(), log_work(), t0.elapsed().as_secs_f64(), generators.len(), "end");
     'cells: for cell in &cells {
         let a = cell[0];
         for &b in &cell[1..] {
@@ -1138,6 +1140,15 @@ fn detect_inner(
                 time_cap = ext;
             }
             if tries >= max_tries || t0.elapsed().as_secs_f64() > time_cap || over(work_end) {
+                stop_why = if tries >= max_tries {
+                    "tries"
+                } else if work() > work_end.0 {
+                    "work"
+                } else if log_work() > work_end.1 {
+                    "logwork"
+                } else {
+                    "time"
+                };
                 break 'cells;
             }
             // 前処理の期限・止めの合図で止めたら「対称性なし」(変化なし)
@@ -1169,6 +1180,18 @@ fn detect_inner(
                 }
             }
         }
+    }
+    if env_str!("ENOMOTO_MIP_LOG").is_some() {
+        eprintln!(
+            "MIP: symmetry: deep search: stopped by {stop_why}, {} cells, {tries} tries, {} generators after {dg0} of the probe, work {} (left {}), log work {} (left {}), {:.3}s",
+            cells.len(),
+            generators.len() - dg0,
+            work() - dw0,
+            work_end.0.saturating_sub(work()),
+            log_work() - dl0,
+            work_end.1.saturating_sub(log_work()),
+            t0.elapsed().as_secs_f64() - dt0
+        );
     }
     if generators.is_empty() {
         return None;
