@@ -13056,6 +13056,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 g.0 += 1;
                 g.1 = x.clone();
             }
+            // 試作 `ENOMOTO_MIP_SUBCUTW` の `m`: サブ MIP が最初に暫定解を受け入れたノード
+            if self.params.submip && super::subcutw('m') {
+                super::heuristics::SCW_STACK.with(|v| {
+                    if let Some(f) = v.borrow_mut().last_mut() {
+                        f.first_node.get_or_insert(self.nodes);
+                    }
+                });
+            }
             self.incumbent = Some((z, x));
             // 試作 `ENOMOTO_MIP_FJLCG` の `p` ([`Solver::fjlcg_polish_due`]): 出どころを問わず、次の受け取る点で磨く
             if (super::fjlcg::has('p') || super::fjlcg::polish_select()) && !self.params.submip && self.snap.is_none() {

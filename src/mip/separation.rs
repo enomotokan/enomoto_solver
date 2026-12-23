@@ -2690,7 +2690,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 154 -> 163) が、こちらの 1 ラウンドは HiGHS の数倍重く、根に時間がかかる問題 (qnet1・10teams・misc07) が遅くなる
         let highs_stall = (env_str!("ENOMOTO_MIP_CUT_STALL_HIGHS").is_some() || (cutnocap('h') && self.snap.is_none() && self.params.restarts == 0)) && !self.params.submip
             // 試作 `ENOMOTO_MIP_SUBCUTW` の `e` ([`super::subcutw`]): サブ MIP にも HiGHS の停滞の判定 (3 回) を重ねる
-            || (self.params.submip && super::subcutw('e'));
+            || (self.params.submip && (super::subcutw('e') || super::subcutw('m')));
         let first_x = self.lp.col_values();
         let mut avgdir = vec![0.0f64; n];
         let mut smooth = 0.0f64;
@@ -3264,7 +3264,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_SUBCUTW` の `e` ([`super::subcutw`]、analysis/noinc_20261222/README.md の 5.2.3 節): サブ MIP の根のカットは、ラウンドの
         // 終わりごとに、カットに使った手間の累計 W_cut が期限までの残り R を越えたら止める。ラウンドの上限 (5・25) は外す。時計はそろえる: このスレッドに
         // 手間の期限があれば手間の秒 (1T)、なければ壁時計の秒 (4T の別スレッドのサブ MIP は時間の上限だけで止まる)
-        let scw = self.params.submip && super::subcutw('e') && job.is_none();
+        let scw = self.params.submip && (super::subcutw('e') || super::subcutw('m')) && job.is_none();
+        // `m`: (深さ, 種類) の記録から (木の 1 ノードあたりの手間, これまで解が出たノード数の最大)。記録が無ければ `e` だけ
+        let scw_m = if scw && super::subcutw('m') { super::heuristics::SCW_STACK.with(|v| v.borrow().last().map(|f| f.key)).and_then(super::heuristics::scw_hist_get) } else { None };
         let scw_tk = crate::ticks::has_budget();
         let scw_t0 = std::time::Instant::now();
         let scw_clk = || if scw_tk { crate::ticks::total() * 1e-9 } else { scw_t0.elapsed().as_secs_f64() };
@@ -3331,6 +3333,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     if scw_cut > scw_r {
                         cutstop = "subcutw_half";
                         break;
+                    }
+                    // `m` (HEAD5・HNG2): 残りで回せる木のノード数 (R - w_r) / w_node が、同じ深さ・種類のサブ MIP で解が出たノード数の最大を下回るなら止める
+                    if let Some((w_node, n_sol)) = scw_m {
+                        if (scw_r - scw_wr) / w_node < n_sol as f64 {
+                            cutstop = "subcutw_m";
+                            break;
+                        }
                     }
                 }
                 scw_rt = c;
@@ -6387,8 +6396,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if scw_r.is_nan() {
                 scw_r = scw_left(self.deadline);
             }
+            // `m`: 根の段の終わりを記録する (木の部分の手間を測る起点)
+            super::heuristics::SCW_STACK.with(|v| {
+                if let Some(f) = v.borrow_mut().last_mut() {
+                    f.root_end.get_or_insert((crate::ticks::total() * 1e-9, std::time::Instant::now(), scw_tk));
+                }
+            });
             eprintln!(
-                "SUBCUTW cut: depth {} reason {cutstop} rounds {round_ctr} clock {} R {scw_r:.4} W_cut {scw_cut:.4} w_r {scw_wr:.4} obj {:.10e}",
+                "SUBCUTW cut: depth {} reason {cutstop} rounds {round_ctr} clock {} R {scw_r:.4} W_cut {scw_cut:.4} w_r {scw_wr:.4} m {scw_m:?} obj {:.10e}",
                 super::heuristics::SUBMIP_DEPTH.with(|d| d.get()),
                 if scw_tk { "ticks" } else { "wall" },
                 self.lp.objective() + p.offset
