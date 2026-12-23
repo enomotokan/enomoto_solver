@@ -2502,6 +2502,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     proof_state: std::collections::VecDeque<ProofState>,
     /// 生きている証明の通し番号を古い順に、[自前, 取り込み] ごとに (上限を分けて古いものから捨てるため)。
     proof_fifo: [std::collections::VecDeque<u64>; 3],
+    /// 診断 `ENOMOTO_MIP_PROOFSHADOW` ([`super::proofshadow`]、既定は切): 大きさを変えた影の溜め (外側の求解だけ)
+    proof_shadow: Option<Box<super::proofshadow::Shadow>>,
     /// 捨てた (中身を空にした) が、まだ `dual_proofs` に残っている証明の数。
     proof_dead: usize,
     /// 証明ごとの、前に捨てる候補になってから刈り込み・締め付けに使われたかの印 (木を分け合うとき、`ENOMOTO_MIP_PROOF_NO_AGING` でなければ: 捨てるときに
@@ -9171,6 +9173,8 @@ pub(super) fn depdrop_struct(p: MipProblem, params: &MipParams) -> MipProblem {
     let (m0, nets) = (p.m, p.mcf_pre().map_or(0, |s| s.nets.len()));
     // 試作 `h` (既定オフ、analysis/candabl_20261202 9 節): 消した行を、局所探索に渡す問題のために覚える ([`MipProblem::with_dep_rows`])
     let keep_rows: Option<Vec<(Vec<(usize, f64)>, f64)>> = depdrop_struct_mode().is_some_and(|m| m.contains('h')).then(|| (0..p.m).filter(|&i| dep[i]).map(|i| (p.rows[i].clone(), p.row_lo[i])).collect());
+    // 支配のカット (`ENOMOTO_MIP_ROWSYMH` の `g`) の確かめ用に、消す行を控える ([`super::rowsym::base_ok_dropped`])
+    super::rowsym::note_dependent(&p, &dep);
     let mut q = drop_rows(p, &dep, true);
     if let Some(r) = keep_rows {
         q.update_pre(|s| s.dep_rows = Some(std::sync::Arc::new(r)));
@@ -10223,6 +10227,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         proof_pending_cuts: None,
         proof_state: std::collections::VecDeque::new(),
         proof_fifo: [std::collections::VecDeque::new(), std::collections::VecDeque::new(), std::collections::VecDeque::new()],
+        proof_shadow: (!params.submip && super::proofshadow::on()).then(Default::default),
         proof_dead: 0,
         proof_ref: std::collections::VecDeque::new(),
         proof_col_index: [Vec::new(), Vec::new()],
@@ -12732,7 +12737,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 元の問題では実行可能だが、対称性の行・固定に反し、並べ替えても直らなかった解 (`ENOMOTO_MIP_SYM_ORIG_INC`)
         let mut orig_only = false;
-        if !self.p.is_feasible(&x, FEASTOL) {
+        let feas = self.p.is_feasible(&x, FEASTOL);
+        if feas {
+            super::rowsym::rowmap_check(&self.p, &x, FEASTOL);
+        }
+        if !feas {
             // 対称性の行・固定だけに反する解: 元の問題で実行可能なら、オービトープの列を辞書式の順に並べ替える
             // (対称性で写すので実行可能性と目的値は変わらない)
             let Some(orig) = self.orig.clone() else { return false };
@@ -23171,6 +23180,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
             } else {
                 prop_ok
             };
+            // 診断 `ENOMOTO_MIP_DIAG_S3SHADOW` ([`super::s3shadow`]): 連続列の小さな締めも採っていたら何が起きたか (境界は変えない)
+            let mut s3_shadow = (prop_ok && node.depth > 0 && !self.params.submip && super::s3shadow::on()).then(|| {
+                let r = self.dom.s3_shadow(self.p);
+                super::s3shadow::note(&r);
+                r
+            });
             self.nl_after_prop();
             if !prop_ok {
                 // `4`: 伝播で閉じたノードは、そのノードで LCG の節の締めがあれば数える。`5`・`6`: 矛盾の行で使った境界に LCG 由来の印があれば数える
@@ -23243,6 +23258,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let mut pcg_pending: Option<f64> = None;
             // 試作 `ENOMOTO_MIP_ROWKEEP`: プールのラウンドの前の目的値・手間・最初の行の番号 (戻した 1 本あたりの損 c̄ を測る)
             let mut rk_pending: Option<(f64, f64, u64)> = None;
+            // 診断 [`super::poolcount`]: このノードでプールから戻したラウンドの数
+            let mut pool_rounds = 0usize;
             // `NODEROWS_ADAPT` の `r`: 選び直しのラウンドの前の目的値 (解き直しで伸びたかを数える)
             let mut nra_pending: Option<f64> = None;
             // `NODEROWS_ADAPT` の `t`: 選び直しのラウンドの前の目的値と手間 (ticks)、ノードの処理の始めの手間 ([`Self::nra_t_ratio`])
@@ -23509,7 +23526,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let _ = crate::simplex::slope_intercept_dual::take_range_slack();
                     crate::simplex::slope_intercept_dual::set_range_slack_active(true);
                 }
+                let s3_k0 = s3_shadow.is_some().then(crate::ticks::work_clock);
                 let mut st = { let _g = det_l_guard(); self.lp.solve(&capped(self, iter_limit)) };
+                if let (Some(r), Some(k0)) = (s3_shadow.take(), s3_k0) {
+                    let w = crate::ticks::work_clock() - k0;
+                    let opt = st == LpStatus::Optimal;
+                    let pruned = matches!(st, LpStatus::Infeasible | LpStatus::ObjectiveBound) || (opt && self.lp.objective() + self.p.offset >= self.prune_limit());
+                    let x = (opt && !pruned).then(|| self.lp.col_values());
+                    super::s3shadow::note_lp(&r, pruned, x.as_deref(), w);
+                }
                 if rs_mode {
                     crate::simplex::slope_intercept_dual::set_range_slack_active(false);
                 }
@@ -23839,6 +23864,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                 self.rk_tree_obs((lim - node.lower_bound).max(0.0), crate::ticks::total() - nra_t_tk0);
                             }
                         }
+                        if super::dyncount::on() && !self.params.submip {
+                            super::poolcount::pruned(crate::ticks::total());
+                        }
                         // 試作 `ENOMOTO_MIP_ROWKEEP`: プールのラウンドの後に LP で切れた: 伸びは打ち切り値まで
                         if let Some((o0, tk0, id0)) = rk_pending.take() {
                             let lim = self.prune_limit();
@@ -23945,6 +23973,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if resolves == 0 && node.lower_bound.is_finite() && node_obj.is_finite() {
                     self.tr_g_obs((node_obj - node.lower_bound).max(0.0), crate::ticks::total() - nra_t_tk0);
                     self.rk_tree_obs((node_obj - node.lower_bound).max(0.0), crate::ticks::total() - nra_t_tk0);
+                }
+                if super::dyncount::on() && !self.params.submip && super::poolcount::pending() {
+                    let x = self.lp.col_values();
+                    let (m0, mr) = (self.p.m, self.lp.num_rows());
+                    let tight: Vec<(u64, bool)> = {
+                        let b = self.lp.basis_ref();
+                        (0..self.cut_ids.len().min(mr.saturating_sub(m0))).map(|k| (self.cut_ids[k], b.row[m0 + k] != VarStatus::Basic)).collect()
+                    };
+                    let next = self.pool_violated(&x).len();
+                    super::poolcount::observe(&x, node_obj, self.prune_limit(), crate::ticks::total(), &tight, next);
                 }
                 // 試作 `ENOMOTO_MIP_ROWKEEP`: プールのラウンドの解き直しの伸びと手間
                 if let Some((o0, tk0, id0)) = rk_pending.take() {
@@ -25070,6 +25108,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                     if added && pool_gain_on() && !nra_pool && !poolsel_on() && !self.params.submip {
                         pcg_pending = Some(obj_pre);
+                    }
+                    if added && super::dyncount::on() && !poolsel_on() && !nra_pool && max_cuts != usize::MAX && !self.params.submip {
+                        super::poolcount::begin(pool_rounds, obj_pre, tk_pre, id_pre);
+                        pool_rounds += 1;
                     }
                     if added && rowkeep::on() && !self.params.submip {
                         rk_pending = Some((obj_pre, tk_pre, id_pre));
@@ -30338,7 +30380,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 試作 `ENOMOTO_MIP_LCGBANK_RESET` ([`super::hybrid::lcgbank_reset`]): 暫定解が良くなったら LCG の待ちを初めに戻す
             if super::hybrid::lcgbank_reset() && z != b.r_reset_z {
                 b.r_reset_z = z;
-                if b.r_le != 0 || b.r_lforced {
+                // `2`: 初めの 1 回と、前に戻してから LCG が成果を出していたときだけ
+                let gain_ok = !super::hybrid::lcgbank_reset_gain() || b.r_reset_pl.is_none_or(|pl| b.e_pl > pl);
+                if gain_ok && (b.r_le != 0 || b.r_lforced) {
+                    b.r_reset_pl = Some(b.e_pl);
                     b.r_le = 0;
                     b.r_lforced = false;
                     b.r_resets += 1;
@@ -35500,9 +35545,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 木を分け合うとき、`ENOMOTO_T_MIP_PROOF_POOL_PER_COL` = c (> 0、既定 4): 上限を max(200, c * 列数) 以下にする (小さい問題で証明のプールが問題より
         // ずっと大きくなり、ノードごとの伝播が重くなるのを避ける)
         let per_col = tunable!("ENOMOTO_T_MIP_PROOF_POOL_PER_COL", 4usize, usize);
+        // 列数による上限の下限 (比べの腕用、analysis/dynparam_20261223/proofpool.md)
+        let floor = tunable!("ENOMOTO_T_MIP_PROOF_POOL_FLOOR", 200usize, usize);
         // `ENOMOTO_MIP_PROOFCOST` の `p` ([`proofcost`]、既定): 1 スレッドでも同じ上限にする
         // (サブ MIP には使わない。`aging` と同じ)
-        let cap = if per_col > 0 && (self.pool.is_some() || (proofcost('p') && !self.params.submip && self.params.threads <= 1)) { cap.min((per_col * self.p.n).max(200)) } else { cap };
+        let cap = if per_col > 0 && (self.pool.is_some() || (proofcost('p') && !self.params.submip && self.params.threads <= 1)) { cap.min((per_col * self.p.n).max(floor)) } else { cap };
         if cap == 0 {
             return;
         }
@@ -35511,6 +35558,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if self.proof_fifo[cat].len() >= cap {
                 super::dyncount::inc(super::dyncount::PROOF_CAP_EVICT);
             }
+        }
+        if let Some(sh) = self.proof_shadow.as_mut() {
+            sh.add(p.n, &coefs, &keys, konst, obj, (cat == 1) as usize, cap, nnz_cap);
         }
         while self.proof_fifo[cat].len() >= cap {
             self.proof_evict(cat);
@@ -39670,6 +39720,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 双対証明と衝突制約で今の定義域を調べる: どれかが破れていれば偽 (枝刈り)。そうでなければ整数列の
     /// 境界を締め、締めたら伝播し直す (その結果矛盾すれば偽)。
     pub(super) fn apply_dual_proofs(&mut self) -> bool {
+        // 診断 `ENOMOTO_MIP_PROOFSHADOW`: 始めの境界で影の溜めを評価する (道筋は変えない)
+        let Some(mut sh) = self.proof_shadow.take() else { return self.apply_dual_proofs_body() };
+        xp("p_enter");
+        let obj_lim = self.prune_limit() - self.p.offset;
+        let d = sh.eval(&self.dom.lo, &self.dom.up, &self.p.is_int, obj_lim, gap1_proof_tol);
+        self.proof_shadow = Some(sh);
+        xp("p_shadow");
+        let ok = self.apply_dual_proofs_body();
+        if let Some(sh) = self.proof_shadow.as_mut() {
+            sh.compare(d, !ok);
+        }
+        ok
+    }
+
+    /// [`Self::apply_dual_proofs`] の本体
+    fn apply_dual_proofs_body(&mut self) -> bool {
         // 区間計時 (`ENOMOTO_MIP_XPROF`): 呼ぶ前の時間を切る (木のノードの外 (伝播のやり直し) からも呼ばれる)
         xp("p_enter");
         if self.dual_proofs.is_empty() {
@@ -47858,6 +47924,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if super::cutconf::mode().is_some() {
                 let c = super::cutconf::stats();
                 eprintln!("MIP: cutconf (ENOMOTO_MIP_CUTCONF): calls {}, no start {}, steps plain {} reduced {} (by remembered external rows {}), stop fail {} (general integer {}, continuous {}) decision {} uip {} budget {}, no step {}, dropped {}, out {} (non-binary {}, mean length {:.1}), used: pruned {} tightened {}, {:.2}s", c[0], c[1], c[2], c[3], c[13], c[4], c[14], c[15], c[5], c[6], c[7], c[11], c[10], c[8], c[12], c[9] as f64 / c[8].max(1) as f64, c[16], c[17], super::cutconf::total_secs());
+            }
+            if super::dyncount::on() && !self.params.submip {
+                super::poolcount::report(self.nodes as u64);
             }
             if super::conflict_pool::agediag() && !self.params.submip {
                 for l in super::conflict_pool::agediag_report() {
