@@ -3,8 +3,8 @@
 - 分担表 shards.json の 分担名 の [問題, スレッド, 腕] を順に解き、res_<分担名>.jsonl に 1 行ずつ足す。
   止めても同じコマンドで続きから回る (同じ (問題, スレッド, 腕) の行があれば飛ばす。crash・取得失敗の行は次の回にやり直す)。
 - 腕 v031・tip は、それぞれの作業木 (環境変数 WT_V031・WT_TIP、既定 ../es_v031・../es_tip23。setup.sh で作る) の python/ を
-  PYTHONPATH の先頭に足して読む (もとの PYTHONPATH は後ろに残す)。計測のハーネス scripts/run_miplib_benchmark.py --worker-ours はこのチェックアウトのもの
-  (c515cc5d5a と同じ中身。始めに確かめる)。問題の .mps はこのチェックアウトの .miplib_cache。
+  PYTHONPATH の先頭に足して読む (もとの PYTHONPATH は後ろに残す)。計測のハーネス scripts/run_miplib_benchmark.py --worker-ours は、両腕とも
+  v031 の作業木のもの (c515cc5d5a の中身。12-23 の時点で枝のハーネスは WARNING の取り込みなどで変わっているので、12-21 と同じハーネスにそろえる)。問題の .mps はこのチェックアウトの .miplib_cache。
 - 環境: ENOMOTO_ で始まる変数を全部外し、ENOMOTO_T_MIP_SEED=1 (種 1)、ENOMOTO_MIP_THREADS=スレッド数 (ハーネスの
   run_worker と同じ。1 スレッドでは付けない)、OPENBLAS_NUM_THREADS=1 だけを置く。印・ログの変数は付けない (既定のまま)。
 - 600 秒 (分担表の tl)。上限 + 300 秒を過ぎたら打ち切って killed。ソルバーは同時に 1 つ。
@@ -63,8 +63,9 @@ for arm in cfg.ARMS:
     # ハーネスの --worker-ours は enomoto_solver.benchmark_highs を読み、それが highspy を import する
     if subprocess.run([sys.executable, "-c", "import enomoto_solver.benchmark_highs"], capture_output=True, env=env_for(arm, 1), cwd="/").returncode != 0:
         sys.exit(f"{arm} の環境で enomoto_solver.benchmark_highs (highspy) を import できない (pip install highspy==1.16.1 か、PYTHONPATH に highspy の置き場を足す)")
-if subprocess.run(["git", "-C", str(ROOT), "diff", "--quiet", cfg.V031, "--", "scripts/run_miplib_benchmark.py"]).returncode != 0:
-    sys.exit("このチェックアウトの scripts/run_miplib_benchmark.py が c515cc5d5a と違う")
+HARN = WT["v031"] / "scripts/run_miplib_benchmark.py"
+if subprocess.run(["git", "-C", str(WT["v031"]), "diff", "--quiet", cfg.V031, "--", "scripts/run_miplib_benchmark.py"]).returncode != 0:
+    sys.exit(f"{HARN} が c515cc5d5a と違う")
 print("版:", VER, flush=True)
 # scripts/preflight.sh はこのチェックアウトの python/ を読むことを見るので使わない (2 つの版は作業木から読む)。
 # その 6・4 節にあたる確かめ: ほかの計測・ビルドが走っていないか、計測中の印、ディスクの空き
@@ -136,7 +137,7 @@ def rss_mb(pid):
 def run(arm, th, mps, tl):
     t0 = time.time(); peak = 0.0; killed = False
     with tempfile.TemporaryFile("w+") as ef:
-        pr = subprocess.Popen([sys.executable, str(ROOT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(mps), "--time-limit", str(tl), "--threads", str(th)],
+        pr = subprocess.Popen([sys.executable, str(HARN), "--worker-ours", str(mps), "--time-limit", str(tl), "--threads", str(th)],
                               cwd="/", env=env_for(arm, th), stdout=subprocess.PIPE, stderr=ef, text=True)
         while pr.poll() is None:
             peak = max(peak, rss_mb(pr.pid)); time.sleep(0.5)
