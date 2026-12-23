@@ -8,7 +8,8 @@
   pi (ENOMOTO_MIP_PRBIMPL=1: 既定の fcn のまま、連続列の変化を片側の含意にだけ残す試作) / pivb (pi + VB_IMPL=1) /
   fnsel (fn + ENOMOTO_MIP_IMPLBD_SELECT=1: implied bound カットも選びを通す) /
   fn2・fn3・fn23 (fn + 試作 ENOMOTO_MIP_IBYLD=s・r・sr: implbd の採り方を成果で決める、5.20 節の設計の 2・3) /
-  fnq・fnqr (fn + IBYLD=q・qr: implbd に前のラウンドで張り付いた本数の枠を付ける)。
+  fnq・fnqr (fn + IBYLD=q・qr: implbd に前のラウンドで張り付いた本数の枠を付ける) /
+  fnh (fn + IBYLD=h: implbd を HiGHS 流の選び (平行度 0.1) で implbd の中だけで絞る)。
 - どの腕も診断 ENOMOTO_MIP_DEBUG_SEPPROF (根の分離器ごとの候補・採った数) と ENOMOTO_MIP_DEBUG_PROBE_IMPLIED (含意の数) を付ける
   (出すだけ。SEPPROF は時刻を読むので秒にわずかに効く。3 腕とも同じ)。
 - 1T、ENOMOTO_MIP_LOG=1、開始解・打ち切り値なし。ログ全体を logs/arm/ に gz で残す。
@@ -43,7 +44,7 @@ ENV = {"def": {}, "np": {"ENOMOTO_MIP_PRELCG": "AQJUK"}, "npvb": {"ENOMOTO_MIP_P
        "pi": {"ENOMOTO_MIP_PRBIMPL": "1"}, "fnsel": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_IMPLBD_SELECT": "1"},
        "fn2": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_IBYLD": "s"}, "fn3": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_IBYLD": "r"},
        "fn23": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_IBYLD": "sr"},
-       "fnq": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_IBYLD": "q"}, "fnqr": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_IBYLD": "qr"}, "pivb": {"ENOMOTO_MIP_PRBIMPL": "1", "ENOMOTO_MIP_VB_IMPL": "1"}}
+       "fnq": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_IBYLD": "q"}, "fnh": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_IBYLD": "h"}, "fnqr": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_IBYLD": "qr"}, "pivb": {"ENOMOTO_MIP_PRBIMPL": "1", "ENOMOTO_MIP_VB_IMPL": "1"}}
 
 
 def parse(err):

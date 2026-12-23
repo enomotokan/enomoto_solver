@@ -10590,9 +10590,49 @@ impl<'a, L: MipLp> Solver<'a, L> {
             for (_, raw) in viol.into_iter().take(max_ib) {
                 push(Some(raw), &mut cands, self);
             }
+            // 診断 `ENOMOTO_MIP_DEBUG_IMPLBD_HSEL=1` (道筋は変えない。nodesep 5.20 節、HEAD5 の依頼): このラウンドの implbd の候補に、HiGHS 流の選び
+            // ([`Self::select_cuts_highs`]、点数 = 違反 / (動いている非零 × ノルム) の最良 × 係数以上、平行度 0.1 以下) を implbd だけで当てたら何本残るか、
+            // 平行度を見ない (1.0) ときは何本か、と、係数の大きさの比 (2 非零のカットの |係数| の大 / 小) の分布を出す。選びの状態は戻す
+            if env_str!("ENOMOTO_MIP_DEBUG_IMPLBD_HSEL").is_some() && !self.params.submip && cands.len() > n0 {
+                let saved = (self.sep.cutsel_best, self.sep.cutsel_factor);
+                let ib: Vec<Candidate> = cands[n0..].to_vec();
+                let n_par = self.select_cuts_highs(ib.clone(), usize::MAX, x, 0.1).len();
+                self.sep.cutsel_best = saved.0;
+                self.sep.cutsel_factor = saved.1;
+                let n_nopar = self.select_cuts_highs(ib.clone(), usize::MAX, x, 1.0).len();
+                (self.sep.cutsel_best, self.sep.cutsel_factor) = saved;
+                // 新しい選びの状態 (最良 0、係数 0.9。HiGHS のプールの始めと同じ) から当てたとき
+                (self.sep.cutsel_best, self.sep.cutsel_factor) = (0.0, 0.9);
+                let n_fresh = self.select_cuts_highs(ib.clone(), usize::MAX, x, 0.1).len();
+                (self.sep.cutsel_best, self.sep.cutsel_factor) = saved;
+                let mut ratios: Vec<f64> = ib
+                    .iter()
+                    .map(|c| {
+                        let (mx, mn) = c.coefs.iter().fold((0.0f64, f64::INFINITY), |(mx, mn), &(_, a)| (mx.max(a.abs()), mn.min(a.abs())));
+                        if mn > 0.0 { mx / mn } else { f64::INFINITY }
+                    })
+                    .collect();
+                ratios.sort_by(|a, b| a.total_cmp(b));
+                let q = |f: f64| ratios[((ratios.len() - 1) as f64 * f) as usize];
+                let big = |t: f64| ratios.iter().filter(|&&r| r > t).count();
+                eprintln!(
+                    "MIP: IMPLBD_HSEL: {} implied bound candidates; HiGHS-style selection keeps {n_par} (no parallelism filter {n_nopar}, fresh selection state {n_fresh}); coefficient ratio median {:.3e} p90 {:.3e} max {:.3e}, > 1e4: {}, > 1e6: {}",
+                    ib.len(), q(0.5), q(0.9), q(1.0), big(1e4), big(1e6)
+                );
+            }
             // 2 非零で 1 本ずつ別の (y, x) の組を締めるので、根では選択 (質の閾値・平行度) を通さずに全部入れる (HiGHS も
             // implied bound カットはプールに直接入れる)。pg: 選択を通すと根 -9027、通さなければ -8680 (HiGHS -8680) で 60 秒で解けない -> 7.9 秒
             // 試作 `ENOMOTO_MIP_IBYLD` の `s` ([`super::ibyld`]): implbd の張り付いた割合が他の族を下回る間は選びを通す
+            // 試作 `ENOMOTO_MIP_IBYLD` の `h` ([`super::ibyld`]): 根では implbd の候補を HiGHS 流の選びで implbd の中だけで絞る (状態は implbd 用)
+            if super::ibyld::has('h') && !light && !self.params.submip && cands.len() > n0 {
+                let ib: Vec<Candidate> = cands.split_off(n0);
+                let saved = (self.sep.cutsel_best, self.sep.cutsel_factor);
+                (self.sep.cutsel_best, self.sep.cutsel_factor) = self.sep.ibyld.hsel.unwrap_or((0.0, 0.9));
+                let kept = self.select_cuts_highs(ib, usize::MAX, x, 0.1);
+                self.sep.ibyld.hsel = Some((self.sep.cutsel_best, self.sep.cutsel_factor));
+                (self.sep.cutsel_best, self.sep.cutsel_factor) = saved;
+                cands.extend(kept);
+            }
             if env_str!("ENOMOTO_MIP_IMPLBD_SELECT").is_none() && !(super::ibyld::has('s') && !self.params.submip && self.sep.ibyld.unforced) {
                 for c in &mut cands[n0..] {
                     c.forced = true;
