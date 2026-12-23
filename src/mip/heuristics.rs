@@ -2740,7 +2740,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             SUBMIP_TAG.with(|t| *t.borrow_mut() = prev.clone());
             eprintln!("MIP: SMT end id={id} status={:?} nodes={} objective={:?} secs={:.3} T={:.3}{}", r.status, r.nodes, r.objective, t_sub.elapsed().as_secs_f64(), submip_trace_secs(), if paused.is_some() { " paused=1" } else { "" });
         }
-        if super::subcutw('w') || super::subcutw('r') {
+        if super::subcutw('e') || super::subcutw('r') {
             eprintln!("SUBCUTW sub: depth {} label {} node_limit {node_limit} status {:?} nodes {} solution {} secs {:.3}", depth + 1, self.heur_label, r.status, r.nodes, r.x.is_some(), t_sub.elapsed().as_secs_f64());
         }
         self.submip_full_nodes = r.nodes >= node_limit;
