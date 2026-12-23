@@ -838,27 +838,10 @@ fn cost_perturb_base(std: &StdForm) -> f64 {
     COST_PERTURB_BASE * max_abs_cost
 }
 
-/// 試作 `ENOMOTO_T_PRIMAL_BOUND_PERTURB` ([`slope_intercept_dual`] の主単体法への引き継ぎ): 上下限を外へ広げた写し。
-/// HiGHS `HEkk::initialiseBound` と同じ式: 基準 `base = 5e-7 × mult`、列ごとの乱数 `r = perturb_random(j)` (列番号のハッシュなので
-/// スレッド・種によらず決まる) で、下限 `l` は `|l| < 1` なら `l - r base`、それ以外は `l - r base |l|` (上限は向きを逆に)。
-/// 非基底の固定列 (`lb == ub`) は触らない。無限の境界はそのまま
-fn bound_perturbed_copy(std: &StdForm, nb_status: &[Option<NbStatus>], mult: f64) -> StdForm {
-    let mut sp = std.clone();
-    let base = mult * 5e-7;
-    for j in 0..std.n_total {
-        let (lo, hi) = (std.lb[j], std.ub[j]);
-        if lo == hi && nb_status[j].is_some() {
-            continue;
-        }
-        let r = perturb_random(j);
-        if lo.is_finite() {
-            sp.lb[j] = if lo.abs() < 1.0 { lo - r * base } else { lo - r * base * lo.abs() };
-        }
-        if hi.is_finite() {
-            sp.ub[j] = if hi.abs() < 1.0 { hi + r * base } else { hi + r * base * hi.abs() };
-        }
-    }
-    sp
+thread_local! {
+    /// 試作 `ENOMOTO_T_DUAL_TOL_NOISE` ([`slope_intercept_dual`] の仕上げ): 主単体法への引き継ぎ ([`run_phase2_incremental`]) の入る列の許容の下限。
+    /// 引き継ぎの間だけ、仕上げが基底の列の被約費用の残差 (丸めの雑音) から決めた値を置く (ほかのときは 0 = `TOL` のまま)
+    pub(crate) static PRIMAL_PRICE_TOL_NOISE: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
 }
 
 /// 列番号 `j` の splitmix64 風ハッシュから作る [0, 1) の擬似乱数 (費用摂動・費用シフトの列ごとの揺らぎ)。
@@ -1377,8 +1360,9 @@ fn run_phase2_incremental(std: &StdForm, t: &mut Tableau, lu: &mut sparse_lu::Ft
     let floor = tunable!("ENOMOTO_T_STEEPEST_EDGE_FLOOR", STEEPEST_EDGE_FLOOR, f64);
     let min_pivot = tunable!("ENOMOTO_T_FT_MIN_PIVOT", FT_MIN_PIVOT, f64);
     let harris = tunable!("ENOMOTO_T_PRIMAL_HARRIS_TOL", PRIMAL_HARRIS_TOL, f64);
-    // 試作 `ENOMOTO_T_PRIMAL_PRICE_TOL` (調べ用、既定は `TOL` で前と同じ。analysis/shiftreg_20261223): 入る列を選ぶ被約費用の許容
-    let price_tol = tunable!("ENOMOTO_T_PRIMAL_PRICE_TOL", TOL, f64);
+    // 試作 `ENOMOTO_T_PRIMAL_PRICE_TOL` (調べ用、既定は `TOL` で前と同じ。analysis/shiftreg_20261223): 入る列を選ぶ被約費用の許容。
+    // 試作 `ENOMOTO_T_DUAL_TOL_NOISE` のとき、呼び出し側 ([`slope_intercept_dual`] の仕上げ) が測った雑音からの許容 ([`PRIMAL_PRICE_TOL_NOISE`]) と大きい方
+    let price_tol = tunable!("ENOMOTO_T_PRIMAL_PRICE_TOL", TOL, f64).max(PRIMAL_PRICE_TOL_NOISE.with(|c| c.get()));
     // FTRAN・BTRAN・FT 更新・再分解トリガ (双対単体法と共有する部品)。
     let mut kernel = basis_kernel::BasisKernel::new(m, FT_MAX_UPDATES);
     let use_devex = tunable!("ENOMOTO_HANDOFF_INC_DEVEX", 1u8, u8) != 0;

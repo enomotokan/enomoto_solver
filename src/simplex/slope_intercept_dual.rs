@@ -9308,7 +9308,17 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
             // `NotSolved` になっていた (費用が 7e4 程度より小さい列では従来と同じ `TOL`)
             let polish_dual_tol = tunable!("ENOMOTO_POLISH_DUAL_TOL", TOL, f64);
             let round_k = tunable!("ENOMOTO_T_POLISH_DUAL_ROUND_K", 64.0, f64) * f64::EPSILON;
-            let dual_tol = |j: usize| polish_dual_tol.max(round_k * d_mag[j]);
+            // 試作 `ENOMOTO_T_DUAL_TOL_NOISE=<倍数 k>` (既定 0 で切、analysis/shiftreg_20261223): 基底の列の被約費用 (真の値は 0) の残差
+            // `r = c_B - B^T y` の最大を丸めの雑音の大きさとし、双対の許容を max(TOL, k max|r|) にする (雑音のない問題では TOL のまま)。
+            // 費用の尺度の大きい問題 (shiftreg2-7 の罰則 1e6) で、雑音の列を双対実行不能と数えて主単体法への引き継ぎを繰り返すのを防ぐ
+            let noise_k = tunable!("ENOMOTO_T_DUAL_TOL_NOISE", 0.0f64, f64);
+            let noise_tol = if noise_k > 0.0 {
+                let r = basis.iter().fold(0.0f64, |a, &bv| a.max(true_d[bv].abs()));
+                noise_k * r
+            } else {
+                0.0
+            };
+            let dual_tol = |j: usize| polish_dual_tol.max(round_k * d_mag[j]).max(noise_tol);
             let exclude_fixed = tunable!("ENOMOTO_POLISH_DUAL_KEEP_FIXED", 0u8, u8) == 0;
             let is_dual_bad = |j: usize| -> bool {
                 if exclude_fixed && std.lb[j] == std.ub[j] {
@@ -9322,6 +9332,58 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
                 }
             };
             let true_dual_feasible = !(0..n_total).any(is_dual_bad);
+            // `ENOMOTO_T_DUAL_TOL_NOISE` で緩めた許容で受け入れるとき: 緩める前の許容で双対実行不能な列の数・最大・それによる目的値の
+            // 食い違いの上限 (Σ |d_j| × 幅。ラグランジュの下界 L(y) と c·x の差) を数え、診断に出す
+            if noise_k > 0.0 && true_dual_feasible {
+                let strict_tol = |j: usize| polish_dual_tol.max(round_k * d_mag[j]);
+                let (mut nb, mut mx, mut gap) = (0u64, 0.0f64, 0.0f64);
+                let mut ratios: Vec<f64> = Vec::new();
+                let rmax = basis.iter().fold(0.0f64, |a, &bv| a.max(true_d[bv].abs()));
+                for j in 0..n_total {
+                    if exclude_fixed && std.lb[j] == std.ub[j] {
+                        continue;
+                    }
+                    let bad = match nb_status[j] {
+                        None => false,
+                        Some(NbStatus::Lower) => true_d[j] < -strict_tol(j),
+                        Some(NbStatus::Upper) => true_d[j] > strict_tol(j),
+                        Some(NbStatus::Zero) => true_d[j].abs() > strict_tol(j),
+                    };
+                    if bad {
+                        nb += 1;
+                        mx = mx.max(true_d[j].abs());
+                        gap += true_d[j].abs() * (std.ub[j] - std.lb[j]);
+                        ratios.push(true_d[j].abs() / rmax.max(1e-300));
+                    }
+                }
+                if nb > 0 {
+                    noise_accept_count(nb);
+                }
+                if env_str!("ENOMOTO_DEBUG_EXT_ITERS").is_some() || env_str!("ENOMOTO_DEBUG_DUAL_TOL_NOISE").is_some() {
+                    ratios.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                    let q = |f: f64| ratios.get(((ratios.len() as f64 - 1.0) * f).round() as usize).copied().unwrap_or(0.0);
+                    eprintln!(
+                        "DUAL_TOL_NOISE: basic residual max {rmax:.3e}, loosened tol {noise_tol:.3e}; accepted with {nb} columns dual infeasible at the strict tol (max |d| {mx:.3e}, |d|/max|r| median {:.3} p90 {:.3} max {:.3}), objective gap bound {gap:.3e}",
+                        q(0.5),
+                        q(0.9),
+                        q(1.0)
+                    );
+                }
+            } else if noise_k > 0.0 && env_str!("ENOMOTO_DEBUG_DUAL_TOL_NOISE").is_some() {
+                let rmax = basis.iter().fold(0.0f64, |a, &bv| a.max(true_d[bv].abs()));
+                let mut ratios: Vec<f64> = (0..n_total).filter(|&j| is_dual_bad(j)).map(|j| true_d[j].abs() / rmax.max(1e-300)).collect();
+                ratios.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                let q = |f: f64| ratios.get(((ratios.len() as f64 - 1.0) * f).round() as usize).copied().unwrap_or(0.0);
+                eprintln!(
+                    "DUAL_TOL_NOISE: basic residual max {rmax:.3e}, loosened tol {noise_tol:.3e}; still {} columns dual infeasible (|d|/max|r| min {:.3} p10 {:.3} median {:.3} p90 {:.3} max {:.3})",
+                    ratios.len(),
+                    q(0.0),
+                    q(0.1),
+                    q(0.5),
+                    q(0.9),
+                    q(1.0)
+                );
+            }
             if !true_dual_feasible && env_str!("ENOMOTO_DEBUG_EXT_ITERS").is_some() {
                 // 真の費用での双対実行不能の大きさ (絶対値と、丸めの目安 `|c_j| + Σ|a_ij y_i|` に対する比) の分布 (診断)
                 let (mut amax, mut rmax) = (0.0f64, 0.0f64);
@@ -9373,7 +9435,8 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
                     if !(lo.is_finite() && hi.is_finite()) || lo == hi {
                         return 0.0;
                     }
-                    let noise = round_k * d_mag[j];
+                    // `ENOMOTO_T_DUAL_TOL_NOISE` が入なら、雑音の線も同じ雑音の許容 (`noise_tol`) で下から抑える (雑音の列を反転しない)
+                    let noise = (round_k * d_mag[j]).max(noise_tol);
                     match nb_status[j] {
                         Some(NbStatus::Lower) if true_d[j] < -noise => -true_d[j] * (hi - lo),
                         Some(NbStatus::Upper) if true_d[j] > noise => true_d[j] * (hi - lo),
@@ -9546,58 +9609,12 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
             // `ENOMOTO_HANDOFF_INCREMENTAL` (S4、既定オン、`0` で無効): `run_phase` の代わりに
             // `x_B`/`d` 増分維持版の主単体ループを使う(経路は変わりうる)。
             // 主単体法のピボットでも DSE 重みを更新する (以前は主ループの出口の重みをそのまま引き継いでいた)
-            // 試作 `ENOMOTO_T_PRIMAL_BOUND_PERTURB=<倍率>` (既定 0 で切、analysis/shiftreg_20261223): 引き継ぎの主単体法を、上下限を HiGHS
-            // (`HEkk::initialiseBound`) と同じ式で外へ広げた写しの上で回す ([`super::bound_perturbed_copy`])。写しの中だけに閉じ、戻った後は
-            // 下の今までの手順 (非基底を真の境界に置き直して `x_B` を作り直し、主実行不能なら真の費用の双対ループで直す) がそのまま摂動を外す。
-            // 最適性の判定は真の境界・真の費用のまま。ほぼ最適 (双対実行不能が 1000 列未満で最大 1e-3 未満) なら掛けない (HiGHS と同じ)。
-            // 写しで最適以外 (非有界など) が出たら、摂動なしで同じ引き継ぎをやり直す
-            let bp_mult = tunable!("ENOMOTO_T_PRIMAL_BOUND_PERTURB", 0.0f64, f64);
-            let bp_on = bp_mult > 0.0 && tunable!("ENOMOTO_HANDOFF_INCREMENTAL", 1u8, u8) != 0 && {
-                let (mut nb, mut mx) = (0usize, 0.0f64);
-                for j in 0..n_total {
-                    if is_dual_bad(j) {
-                        nb += 1;
-                        mx = mx.max(true_d[j].abs());
-                    }
-                }
-                !(nb < 1000 && mx < 1e-3)
-            };
-            let mut bp_status: Option<Status> = None;
-            if bp_on {
-                let sp = super::bound_perturbed_copy(std, &t.nb_status, bp_mult);
-                let mut tp = super::Tableau { std: &sp, basis: t.basis.clone(), basis_pos: t.basis_pos.clone(), nb_status: t.nb_status.clone(), x: t.x.clone() };
-                for j in 0..n_total {
-                    match tp.nb_status[j] {
-                        Some(NbStatus::Lower) => tp.x[j] = sp.lb[j],
-                        Some(NbStatus::Upper) => tp.x[j] = sp.ub[j],
-                        _ => {}
-                    }
-                }
-                let mut lu_p = lu.clone();
-                let r = super::run_phase2_incremental(&sp, &mut tp, &mut lu_p, &mut stall, dse.as_deref_mut());
-                bp_count(r == Some(Status::Optimal));
-                if env_str!("ENOMOTO_DEBUG_EXT_ITERS").is_some() {
-                    eprintln!("DEBUG_EXT: bound-perturbed primal handoff: {r:?} ({:.3}s)", handoff_t0.elapsed().as_secs_f64());
-                }
-                match r {
-                    Some(Status::Optimal) => {
-                        t.basis = tp.basis;
-                        t.basis_pos = tp.basis_pos;
-                        t.nb_status = tp.nb_status;
-                        t.x = tp.x;
-                        lu = lu_p;
-                        bp_status = Some(Status::Optimal);
-                    }
-                    // 時間・反復の上限などの打ち切りは摂動なしと同じく伝播する
-                    None => return None,
-                    // 非有界などは摂動なしでやり直す (写しの点を返さない)
-                    Some(_) => stall = super::PrimalStallState::new(),
-                }
-            }
-            let status = if let Some(st) = bp_status {
-                Some(st)
-            } else if tunable!("ENOMOTO_HANDOFF_INCREMENTAL", 1u8, u8) != 0 {
-                super::run_phase2_incremental(std, &mut t, &mut lu, &mut stall, dse.as_deref_mut())
+            let status = if tunable!("ENOMOTO_HANDOFF_INCREMENTAL", 1u8, u8) != 0 {
+                // `ENOMOTO_T_DUAL_TOL_NOISE`: 引き継ぎの主単体法の入る列の許容も同じ雑音の許容で下から抑える (引き継ぎの間だけ)
+                let prev = super::PRIMAL_PRICE_TOL_NOISE.with(|c| c.replace(noise_tol));
+                let r = super::run_phase2_incremental(std, &mut t, &mut lu, &mut stall, dse.as_deref_mut());
+                super::PRIMAL_PRICE_TOL_NOISE.with(|c| c.set(prev));
+                r
             } else {
                 let mut expand = super::ExpandState::new();
                 let mut se = super::SteepestEdgeState::new(std);
@@ -10433,7 +10450,7 @@ mod tests {
 
 
 /// 診断 (道筋は変えない): 双対単体法の仕上げから主単体法への引き継ぎの回数・時間 (マイクロ秒)・反復と、試作
-/// `ENOMOTO_T_PRIMAL_BOUND_PERTURB` の上下限の摂動を掛けた回数・写しで最適に終わった回数 (プロセス全体、全スレッドの和)。
+/// `ENOMOTO_T_DUAL_TOL_NOISE` で許容を緩めて最適とした回数・そのとき真の許容 `TOL` で双対実行不能だった列の数 (プロセス全体、全スレッドの和)。
 /// [`handoff_report`] で 1 行に出す (MIP の終わりのログ、analysis/shiftreg_20261223)
 static HANDOFF_STATS: [std::sync::atomic::AtomicU64; 5] = [const { std::sync::atomic::AtomicU64::new(0) }; 5];
 
@@ -10444,12 +10461,10 @@ fn handoff_count(secs: f64, iters: u64) {
     HANDOFF_STATS[2].fetch_add(iters, Relaxed);
 }
 
-fn bp_count(optimal: bool) {
+fn noise_accept_count(cols: u64) {
     use std::sync::atomic::Ordering::Relaxed;
     HANDOFF_STATS[3].fetch_add(1, Relaxed);
-    if optimal {
-        HANDOFF_STATS[4].fetch_add(1, Relaxed);
-    }
+    HANDOFF_STATS[4].fetch_add(cols, Relaxed);
 }
 
 /// [`HANDOFF_STATS`] の 1 行
@@ -10457,7 +10472,7 @@ pub(crate) fn handoff_report() -> String {
     use std::sync::atomic::Ordering::Relaxed;
     let v: Vec<u64> = HANDOFF_STATS.iter().map(|a| a.load(Relaxed)).collect();
     format!(
-        "HANDOFF: primal handoffs {} ({:.3}s, {} iters); bound-perturbed {} (optimal in the copy {})",
+        "HANDOFF: primal handoffs {} ({:.3}s, {} iters); DUAL_TOL_NOISE: loosened acceptances {} (columns dual infeasible at TOL {})",
         v[0],
         v[1] as f64 * 1e-6,
         v[2],
