@@ -107,6 +107,7 @@ pub fn zerohalf_cuts(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64],
     }
     // 試作 `ENOMOTO_MIP_ZH_PRUNE` (既定は切): 分数の列を奇数の係数で含まず、置き換えた右辺が偶数の行の側を落とす
     // (mod 2 で 0 の行。組み合わせても列にも右辺の奇偶にも効かず、余裕を足すだけ)
+    let min_viol = super::dyncount_cuts::val(super::dyncount_cuts::ZH_VIOL, MIN_VIOL);
     let prune = env_str!("ENOMOTO_MIP_ZH_PRUNE").is_some_and(|v| v != "0" && v != "off");
     let mut pruned = 0usize;
     // 対象の行の向き (元の行番号、符号 +1 は <= 側、-1 は >= 側を反転したもの、向きをそろえた右辺)
@@ -123,7 +124,7 @@ pub fn zerohalf_cuts(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64],
                 continue;
             }
             let (bs, slack) = (sg * b, sg * (b - act));
-            if slack < 1.0 - 2.0 * MIN_VIOL {
+            if slack < 1.0 - 2.0 * min_viol {
                 if prune {
                     let mut beta = bs;
                     let mut odd_frac = false;
@@ -144,6 +145,7 @@ pub fn zerohalf_cuts(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64],
     if sides.is_empty() {
         return Vec::new();
     }
+    super::dyncount_cuts::mark(super::dyncount_cuts::ZH_VIOL, true, true);
     let nc = cols.len();
     let ns = sides.len();
     let (wc, ws) = (nc.div_ceil(64).max(1), ns.div_ceil(64).max(1));
@@ -219,13 +221,13 @@ pub fn zerohalf_cuts(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64],
             seen_cols += 1;
             if bit(&r.cols, c) {
                 val += xbar[j];
-                if val >= 1.0 - 2.0 * MIN_VIOL {
+                if val >= 1.0 - 2.0 * min_viol {
                     break;
                 }
             }
         }
         crate::ticks::diag_add(seen_cols);
-        if val < 1.0 - 2.0 * MIN_VIOL {
+        if val < 1.0 - 2.0 * min_viol {
             cands.push((val, r.combo.clone()));
         }
     }

@@ -6260,6 +6260,18 @@ pub(crate) fn heur1t(c: char) -> bool {
     env_str!("ENOMOTO_MIP_HEUR1T").is_some_and(|v| v.contains(c))
 }
 
+/// 試作 `ENOMOTO_MIP_TREERR` (既定は切、analysis/dynparam_20261223/sweep_pre2.md): 木のランダム丸めの予算 (LP の反復 / 20 + 10000) をなくす。
+/// `o` = 外側の木では回さない、`s` = サブ MIP では予算なしで回す
+fn treerr(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_TREERR").is_some_and(|v| v.contains(c))
+}
+
+/// 試作 `ENOMOTO_MIP_SCIPGATE` (既定は切、同上): 根の locks・clique・vbounds を暫定解がないときだけ回す (根の LP との差 1% の門を使わない)。
+/// `o` = 外側の根、`s` = サブ MIP の根
+fn scipgate(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_SCIPGATE").is_some_and(|v| v.contains(c))
+}
+
 /// 試作 `ENOMOTO_MIP_HEUR_ADAPT=1` (既定では使わない。analysis/heuradapt_20261124/README.md): 1 スレッドの解探しの試作
 /// (`ENOMOTO_MIP_HEUR1T=fl` と `ENOMOTO_MIP_FP_STAGE3`・`POOR_NOINC`・`P2RIT=a`・`FJSYNC_LABEL` の組) を、使う・使わないの 2 択でなく、
 /// 解いている途中で測る大きさによらない比からシグモイドで決める割合 f で連続に効かせる (前例は `ENOMOTO_MIP_CLIQUE_CUTS=sigmoid`)。
@@ -12428,6 +12440,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let ncols = if s3 == Some("floor") { nfree } else { self.p.n };
         let floor = if self.tree_sep { tunable!("ENOMOTO_T_MIP_TREE_SEP_DENSITY_COLS", 0.05, f64) * ncols as f64 } else { 0.0 };
         let dense0 = self.sep.nca_cut_nnz.is_some_and(|d| d > (r * avg).max(floor));
+        if let (Some(d), false) = (self.sep.nca_cut_nnz, self.params.submip) {
+            let at = |a: f64, b: f64| d > (a * r * avg).max(b * floor);
+            super::dyncount_cuts::tally(super::dyncount_cuts::NCA_DENSITY, true, at(0.5, 1.0) != dense0, at(2.0, 1.0) != dense0);
+            if self.tree_sep {
+                super::dyncount_cuts::tally(super::dyncount_cuts::TS_DENSITY_COLS, true, at(1.0, 0.5) != dense0, at(1.0, 2.0) != dense0);
+            }
+        }
         let frac = match s3 {
             Some("floor") | None => f64::INFINITY,
             Some(v) => v.parse::<f64>().ok().filter(|f| *f > 0.0 && *f < 1.0).unwrap_or_else(|| tunable!("ENOMOTO_T_MIP_S3_TSDENSE_FRAC", 0.2, f64)),
@@ -20566,18 +20585,25 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     if let Some((z, _)) = s.incumbent.as_ref() {
                         crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::SCIP_HEUR_GAP, *z - root_obj, 0.01 * root_obj.abs().max(1.0));
                     }
-                    s.incumbent.as_ref().is_none_or(|(z, _)| *z - root_obj > 0.01 * root_obj.abs().max(1.0))
+                    s.incumbent.as_ref().is_none_or(|(z, _)| !scipgate(if s.params.submip { 's' } else { 'o' }) && *z - root_obj > 0.01 * root_obj.abs().max(1.0))
+                };
+                // 診断 `ENOMOTO_MIP_DYNCOUNT`: 暫定解がないとき・あるときに分けて成果を数える
+                let scip_res = |s: &mut Self, kn: crate::mip::dyncount_pre::K, ki: crate::mip::dyncount_pre::K, f: &mut dyn FnMut(&mut Self) -> bool| {
+                    let (k, tk) = (if s.incumbent.is_none() { kn } else { ki }, crate::ticks::total() as f64);
+                    let r = f(s);
+                    crate::mip::dyncount_pre::res(k, r, tk, 0);
+                    r
                 };
                 if !early_scip && scip_heur_ok(self) && env_str!("ENOMOTO_MIP_NO_LOCKS_HEUR").is_none() {
-                    heur!("locks", self.locks_heur());
+                    heur!("locks", scip_res(self, crate::mip::dyncount_pre::K::LOCKS_N, crate::mip::dyncount_pre::K::LOCKS_I, &mut |s| s.locks_heur()));
                 }
                 if !early_scip && scip_heur_ok(self) && env_str!("ENOMOTO_MIP_NO_CLIQUE_HEUR").is_none() {
-                    heur!("clique", self.clique_heur(&x));
+                    heur!("clique", scip_res(self, crate::mip::dyncount_pre::K::CLIQUE_N, crate::mip::dyncount_pre::K::CLIQUE_I, &mut |s| s.clique_heur(&x)));
                 }
                 if !early_scip && scip_heur_ok(self) && env_str!("ENOMOTO_MIP_NO_VBOUNDS_HEUR").is_none() {
-                    heur!("vbounds (loose)", self.vbounds_heur(true));
+                    heur!("vbounds (loose)", scip_res(self, crate::mip::dyncount_pre::K::VBOUNDS_N, crate::mip::dyncount_pre::K::VBOUNDS_I, &mut |s| s.vbounds_heur(true)));
                     if scip_heur_ok(self) {
-                        heur!("vbounds (tight)", self.vbounds_heur(false));
+                        heur!("vbounds (tight)", scip_res(self, crate::mip::dyncount_pre::K::VBOUNDS_N, crate::mip::dyncount_pre::K::VBOUNDS_I, &mut |s| s.vbounds_heur(false)));
                     }
                 }
                 // 並列モード: 別スレッドのサブ MIP の結果を出した順に受け取る
@@ -24668,7 +24694,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         let t_b = Instant::now();
                         self.objective_bisection(lb);
                         self.bisect_secs += t_b.elapsed().as_secs_f64();
-                    } else if node.depth > 0 && plunge_depth == 0 && self.heur_iters - self.heur_iters_root < budget {
+                    } else if node.depth > 0
+                        && plunge_depth == 0
+                        && if self.params.submip { treerr('s') || self.heur_iters - self.heur_iters_root < budget } else { !treerr('o') && self.heur_iters - self.heur_iters_root < budget }
+                    {
                         self.heur_label = "tree randomized rounding";
                         let (it_dc, tk_dc) = (self.heur_iters, crate::ticks::total());
                         let found_dc = self.randomized_rounding(&x, 1);
@@ -25134,7 +25163,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 40 問 (同時測定) 1 回目: 既定 10 本 18 問 27.75 に対し 100 本 18 問 26.86、2 回目: 19 問 27.19 に対し 18 問 27.63
                 // (neos-860300 が 58.7 秒 -> 時間切れ、nw04 17.7 -> 36.1 秒 (経路の揺れ)、misc07 11.3 -> 14.5 秒。mik-250・binkar10_1 は
                 // 2 回とも速い)。2 回の合計で解けた数が 37 -> 36 と減るので既定は 10 本のまま
-                } else if resolves < 2 && node.depth > 0 && (plunge_depth == 0 || self.slp1s || (self.ncl_removed_now && (ncl_has('a') || rowscope_has('a'))) || poolsel_on() || nra_pool) && !(poolsel_has('e') && (node.nopool || pse_nopool)) && env_str!("ENOMOTO_MIP_NO_POOL_CUTS").is_none() && {
+                } else if {
+                    // 数え: プールのラウンドの上限 (2) に届いた後、上限が 4 ならまだ戻すカットがあったか
+                    if resolves == 2 && node.depth > 0 && plunge_depth == 0 && super::dyncount::on() && !self.params.submip {
+                        super::dyncount_cuts::tally(super::dyncount_cuts::POOL_ROUNDS, true, false, !self.pool_violated(&x).is_empty());
+                    }
+                    resolves < 2
+                } && node.depth > 0 && (plunge_depth == 0 || self.slp1s || (self.ncl_removed_now && (ncl_has('a') || rowscope_has('a'))) || poolsel_on() || nra_pool) && !(poolsel_has('e') && (node.nopool || pse_nopool)) && env_str!("ENOMOTO_MIP_NO_POOL_CUTS").is_none() && {
                     let r0 = self.lp.num_rows();
                     // 試作 `ENOMOTO_MIP_NODE_CLEANUP` の `a`: このノードへ移るときに行を外したなら、破られたカットを本数の制限なしに戻す
                     // 試作 `ENOMOTO_MIP_STRONGLP1`: 強い LP の木の作業者は、潜りの子でも毎ノード、破られたカットを本数の制限なしに戻す
@@ -25149,6 +25184,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         if self.lp.num_rows() >= rows_pre + max_cuts {
                             super::dyncount::inc(super::dyncount::POOLNODE_CAP);
                         }
+                    }
+                    if !self.params.submip {
+                        super::dyncount_cuts::tally(super::dyncount_cuts::POOL_ROUNDS, true, added && resolves == 1, false);
                     }
                     if added && pool_gain_on() && !nra_pool && !poolsel_on() && !self.params.submip {
                         pcg_pending = Some(obj_pre);
@@ -31567,7 +31605,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let r = self.degen_hist.0 / self.degen_hist.1 as f64;
             // 診断 `ENOMOTO_MIP_DEGEN_BRANCH=m`: 測るだけで重みは使わない (測ることによる道筋の違いの切り分け)
             if !degen_branch_measure_only() {
-                self.pc.degen_w = 1.0 / (1.0 + 10f64.powf(-10.0 * (r - 0.8)));
+                self.pc.degen_w = 1.0 / (1.0 + 10f64.powf(-10.0 * (r - tunable!("ENOMOTO_T_MIP_DEGEN_MID", 0.8, f64))));
                 // `=l` (利用者の案、線形に混ぜる形、[`super::pseudocost::Pseudocost::degen_lin`])
                 self.pc.degen_lin = degen_branch_lin();
             }
@@ -32088,7 +32126,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut dcq_f = [false; 7];
         let mut dcq_top: Option<f64> = None;
         // 数え ([`super::dyncount_branch`]): 強分枝で測った候補の伸び、境界の変更が 2 個たまった時点で試していた数
-        let mut dcb_ev: Vec<(usize, [f64; 2])> = Vec::new();
+        let mut dcb_ev: Vec<(usize, [f64; 2], f64)> = Vec::new();
         let mut dcb_bd: Option<usize> = None;
         let mut dcq_best = f64::MIN;
         let dcq_it0 = self.sb_iters;
@@ -33183,7 +33221,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let score = if hybrid { self.pc.hybrid_score_with_gains(j, gains[0], gains[1]) } else { super::pseudocost::gain_prod(gains[0].max(1e-6), gains[1].max(1e-6)) };
             sb_eval.push((pscore, score));
             if dcq {
-                dcb_ev.push((j, gains));
+                dcb_ev.push((j, gains, score));
                 dcq_g.push((j, super::pseudocost::gain_prod(gains[0].max(1e-6), gains[1].max(1e-6)).sqrt()));
             }
             if dcq {
@@ -36454,7 +36492,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if let Some(lits) = self.dom.analyze_proof_conflict(self.p, coefs, max_len, false) {
             ok = self.add_conflict_lits(&lits);
         } else if super::dyncount_branch::main_on() && !self.params.submip {
-            let more = super::sblpp::no_ticks(|| self.dom.analyze_proof_conflict(self.p, coefs, 2 * max_len, false)).is_some();
+            // 手間は LCG・診断の分も戻す
+            let tk = crate::ticks::snap();
+            let more = self.dom.analyze_proof_conflict(self.p, coefs, 2 * max_len, false).is_some();
+            crate::ticks::restore(&tk);
             super::dyncount_branch::rec(super::dyncount_branch::K::ConfMaxLen, false, more);
         }
         if !ok && env_str!("ENOMOTO_MIP_NO_DECISION_CONFLICTS").is_none() {
