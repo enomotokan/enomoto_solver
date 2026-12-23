@@ -56,7 +56,7 @@ const NAMES: [&str; N] = [
     // 選びの中の強分枝の反復 / ノードの LP の反復 / 半分・2 倍の違いのうち、しきい値だけによるノード (予算の判定は同じ) / 選びの始めの信頼度のしきい値の和 × 1e3
     "sbq_iter", "sbq_nodeiter", "sbq_half_thr", "sbq_dbl_thr", "sbq_thr_e3",
     // 既定の予算 (0.125 × ノードの反復 + 25000) なら始めから予算切れだったのに強分枝をしたノード (予算を増やした腕で > 0) の、
-    // 数 / 選んだ列が 1 位と違った数 / ln の和 × 1e6 / 節約の割合 (`SBEARN` の模型) の和 × 1e6 / 切れた子 / 反復
+    // 数 / 選んだ列が 1 位と違った数 / ln の和 × 1e6 / 節約の割合 (sbquot.md 4 節の模型) の和 × 1e6 / 切れた子 / 反復
     "sbq_x_node", "sbq_x_chg", "sbq_x_ln_e6", "sbq_x_frac_e6", "sbq_x_cut", "sbq_x_iter",
     // 強分枝をしたノード全部の節約の割合の和 × 1e6 / 切れた子
     "sbq_frac_e6", "sbq_cut",
@@ -201,8 +201,59 @@ pub(crate) fn line() -> Option<String> {
     if !on() {
         return None;
     }
-    let body: Vec<String> = NAMES.iter().zip(C.iter()).map(|(n, c)| format!("\"{n}\":{}", c.swap(0, Relaxed))).collect();
+    let mut body: Vec<String> = NAMES.iter().zip(C.iter()).map(|(n, c)| format!("\"{n}\":{}", c.swap(0, Relaxed))).collect();
+    // 領域ごとの表 (dyncount_*.rs、2026-12-23 の一括のふるい。衝突を避けるため、各領域は自分のファイルの表だけに足す)
+    super::dyncount_cuts::T.take(&mut body);
+    super::dyncount_lp::T.take(&mut body);
+    super::dyncount_branch::T.take(&mut body);
+    super::dyncount_pre::T.take(&mut body);
     Some(format!("DYNCOUNT {{{}}}", body.join(",")))
+}
+
+/// 領域ごとの数えの表 (`dyncount_cuts.rs` などに `static T: Table<K>` を 1 つ置く)。名前は出力の鍵で、
+/// 終わりの 1 行 ([`line`]) にこのファイルの表の後ろへ並ぶ。数えは [`on`] のときだけ (切なら何もしない)
+pub(crate) struct Table<const K: usize> {
+    names: [&'static str; K],
+    c: [AtomicU64; K],
+}
+
+impl<const K: usize> Table<K> {
+    pub(crate) const fn new(names: [&'static str; K]) -> Self {
+        Self { names, c: [const { AtomicU64::new(0) }; K] }
+    }
+
+    /// `k` 番に `v` を足す
+    #[inline]
+    pub(crate) fn add(&self, k: usize, v: u64) {
+        if on() {
+            self.c[k].fetch_add(v, Relaxed);
+        }
+    }
+
+    /// `k` 番を 1 つ足す
+    #[inline]
+    pub(crate) fn inc(&self, k: usize) {
+        self.add(k, 1);
+    }
+
+    /// [`Self::add`] と同じだが、サブ MIP のスレッドでは数えない
+    #[inline]
+    pub(crate) fn add_main(&self, k: usize, v: u64) {
+        if on() && !super::solver::in_submip_thread() {
+            self.c[k].fetch_add(v, Relaxed);
+        }
+    }
+
+    /// [`Self::add_main`] の 1 を足す形
+    #[inline]
+    pub(crate) fn inc_main(&self, k: usize) {
+        self.add_main(k, 1);
+    }
+
+    /// 出力の項を足し、0 に戻す
+    fn take(&self, out: &mut Vec<String>) {
+        out.extend(self.names.iter().zip(self.c.iter()).map(|(n, c)| format!("\"{n}\":{}", c.swap(0, Relaxed))));
+    }
 }
 
 /// 根の tableau の行の数の上限 (`ENOMOTO_T_MIP_TAB_ROWS_BASE`・`_FRAC`) の数え (候補 Z、analysis/dynparam_20261223/tabrows.md)。
