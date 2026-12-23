@@ -1,7 +1,7 @@
 """段 2: 書き出したサブ MIP を双方の解き手に 1T で解かせる。python3 cross.py 項目,... (項目 = <highs|ours>/<問題>/<番号>:<打ち切り値か ->)
-解き手: Hs = 計測用 HiGHS の単独 (打ち切り値あり、ノード 200、60 秒)、Os = 当方をサブ MIP の設定で (ENOMOTO_MIP_DEBUG_AS_SUBMIP=1、60 秒)、
+解き手: Hs = 計測用 HiGHS の単独 (打ち切り値あり、ノード 200、60 秒)、Os = 当方をサブ MIP の設定で (ENOMOTO_MIP_DEBUG_AS_SUBMIP=1、ノード 500、60 秒)、
 Of = 当方の外側の求解 (60 秒)。打ち切り値は ENOMOTO_MIP_CUTOFF・objective_bound。結果 res2.jsonl、ログ logs2/ (続きから)。
-注: Os は外側から出したときだけの打ち切り (6 手間秒の期限・ノード 500・成果連動) は入らない。実際の結果は段 1 のログにある。"""
+注: Os は外側から出したときだけの打ち切り (6 手間秒の期限・成果連動) は入らない。実際の結果は段 1 のログにある。"""
 import atexit, gzip, json, os, re, subprocess, sys, time
 from pathlib import Path
 D = Path(__file__).resolve().parent; ROOT = D.parents[1]; W = Path(os.environ["SUBMIPDIFF_WORK"]); WT = Path("/home/user/es_x")
@@ -23,7 +23,7 @@ for spec in sys.argv[1].split(","):
         else:
             env.update(PYTHONPATH=str(WT / "python"), ENOMOTO_MIP_LOG="1", ENOMOTO_T_MIP_SEED="1", ENOMOTO_MIP_THREADS="1")
             if cut != "-": env["ENOMOTO_MIP_CUTOFF"] = cut
-            if a == "Os": env["ENOMOTO_MIP_DEBUG_AS_SUBMIP"] = "1"
+            if a == "Os": env.update(ENOMOTO_MIP_DEBUG_AS_SUBMIP="1", ENOMOTO_MIP_NODE_LIMIT="500")
             pr = subprocess.run([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(mps), "--time-limit", str(TL), "--threads", "1"], env=env, capture_output=True, text=True, cwd="/", timeout=TL * 3 + 60)
             L = [l for l in pr.stdout.splitlines() if l.startswith("{")]; res = json.loads(L[-1]) if L else {"status": "crash"}
         with gzip.open(LOGS / f"{it.replace('/', '_')}_{a}.log.gz", "wt") as f: f.write(pr.stdout + "\n" + pr.stderr)
