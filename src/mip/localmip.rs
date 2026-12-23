@@ -23,6 +23,12 @@
 
 use std::time::Instant;
 
+thread_local! {
+    /// 真なら、探索の手ごとに止める合図 ([`crate::cancel::halted`]) を見て止まる (16 手ごとの確かめを待たない)。PRECHAIN の worker だけが立てる
+    /// ([`super::prechain`]。合図は求解の期限の後に止めるときだけ立つ)。ほかの場所の Local-MIP は今までどおり
+    pub(super) static HALT_STEP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 use super::problem::MipProblem;
 use super::lsboost;
 
@@ -891,9 +897,13 @@ impl<'a> LocalMip<'a> {
                 *t0 = now;
             }
         };
+        let halt_step = HALT_STEP.with(|c| c.get());
         loop {
             lap(&mut tm, &mut tmark, 0);
             step += 1;
+            if halt_step && crate::cancel::halted() {
+                break;
+            }
             // 止める合図と時間は 16 手ごとに見る (連鎖の手は 1 手が重く、256 手ごとでは mzzv42z で 2 秒ほど遅れて時間の上限を超えた)
             if step % 16 == 0 {
                 // 手間の単位 ([`crate::ticks`]): 1 手 = (行の平均の長さ + 列の平均の長さ) x 見る列の数 (の見当)

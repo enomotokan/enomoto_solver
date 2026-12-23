@@ -75,6 +75,28 @@ def ours(lp, upb):
     return s.status, s.objective, ([x.value for x in xs] if s.status == "optimal" else None)
 
 
+def highs_fixed(lp):
+    """HiGHS で解き、その解の整数列を丸めて固定した LP を HiGHS で解き直した値 (HiGHS の値が整数の許容 (1e-8 程度のずれ) を使って
+    低く出たときの、厳密に整数な点での値。analysis/widecheck_20261222 の 1 節、種 33291)。解けなければ None"""
+    import highspy
+    lo, up, c, it, rows, rlo, rup = lp
+    K = highspy.kHighsInf
+    def build(fix):
+        h = highspy.Highs(); h.setOptionValue("output_flag", False); h.setOptionValue("mip_rel_gap", 1e-9)
+        for j in range(len(lo)):
+            l, u = (fix[j], fix[j]) if fix is not None and it[j] else (lo[j], up[j])
+            h.addVar(l if l > -INF else -K, u if u < INF else K); h.changeColCost(j, c[j])
+            if fix is None and it[j]: h.changeColIntegrality(j, highspy.HighsVarType.kInteger)
+        for r, l, u in zip(rows, rlo, rup): h.addRow(l if l > -INF else -K, u if u < INF else K, len(r), [a for a, _ in r], [b for _, b in r])
+        h.run(); return h
+    h = build(None)
+    if h.modelStatusToString(h.getModelStatus()) != "Optimal":
+        return None
+    x = list(h.getSolution().col_value)
+    h2 = build([float(round(v)) for v in x])
+    return h2.getInfo().objective_function_value if h2.modelStatusToString(h2.getModelStatus()) == "Optimal" else None
+
+
 def violation(lp, upb, x):
     lo, up, c, it, rows, rlo, rup = lp
     v = max(max(lo[j] - x[j], x[j] - upb[j]) for j in range(len(lo)))
@@ -97,6 +119,15 @@ if __name__ == "__main__":
         if ok and x is not None:
             v, vi = violation(lp, upb, x)
             ok = v <= 1e-6 and vi <= 1e-6
+        # HiGHS の値と合わないとき: HiGHS の解の整数を丸めて固定した LP の値 hf とも比べる。HiGHS は整数の許容の内のずれで低い値を
+        # 出すことがある (種 33291)。こちらの値が [HiGHS の値, hf] (許容つき) に入り、解が実行可能なら正しいと見る
+        if not ok and hs == "Optimal" and st == "optimal" and x is not None:
+            hf = highs_fixed(lp)
+            tol = 1e-6 * max(1, abs(hv))
+            v, vi = violation(lp, upb, x)
+            if hf is not None and hv - tol <= ov <= max(hv, hf) + tol and v <= 1e-6 and vi <= 1e-6:
+                ok = True
+                print("seed", s, kind, "highs", hv, "highs with its integers rounded and fixed", hf, "ours", ov, "-> ok (HiGHS used the integrality tolerance)", flush=True)
         if not ok:
             bad += 1
             print("seed", s, kind, "highs (bounds infinite)", hs, hv, "ours (bounds 9.2e17)", st, ov, flush=True)
