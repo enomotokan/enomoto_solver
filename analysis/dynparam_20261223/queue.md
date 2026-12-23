@@ -17,6 +17,7 @@ dc2 の数 (2026-12-23、FVQq、P58 × 種 1 × 1T・120 秒、DYNCOUNT の 19 �
 - `CONFLICT_WORK`: 手間の上限に当たった解析は 8/57 問・0.69% (2471 / 35.9 万) で、その 9 割が eil33-2 (解析の 39%)。
 - `PRESOLVE_WORK_BUDGET`: 予算で止めた前処理は 0/58 (不動点の形の呼び出し 229 回)。
 
+dc2 の「`CONFLICT_LEVELS` で止めた解析 69.2%」は、5 段目以降で節の出ない段に来た割合で、捨てた節の割合ではない (CONFLEVELS の訂正、conflevels.md)。
 割り当て済み (2026-12-23 15:49、HEAD5) で外したもの: `CONFLICT_LEVELS` → AA (CONFLEVELS)、`S3PROP_CONT_FRAC` → AB (TABROWS)。
 割り当て済み (2026-12-23 14:42、HEAD5) でここから外したもの: 前の 1 位 `SB_QUOT` → 候補 X (SBQUOT)、4 位 `NODE_MAX_CUTS` → 候補 Y (NODECUTS)、5 位 `TAB_ROWS_BASE`・`FRAC` → 候補 Z (TABROWS)。
 前の 12 位 `CUT_AGE_LIMIT`・`_PER_ROW`・`_MIN` は外した: ROWKEEP (既定、2026-12-22) の本体の木では `remove_aged_cuts` が `rk_remove` を通り年齢の上限は使わない (src/mip/separation.rs 7729〜7737)。上限を使うのはサブ MIP と ROWKEEP=0 の形・診断だけ。
