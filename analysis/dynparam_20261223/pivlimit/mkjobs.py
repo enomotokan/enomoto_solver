@@ -10,5 +10,5 @@ for s in (1, 2, 3):
     for i, p in enumerate(P):
         for t in range(3):
             a, v = L[(i + s + t) % 3]
-            J.append([p, "ours", s, 300, "LP5_" + a, {"ENOMOTO_PIVOT_SEARCH_LIMIT": str(v), "ENOMOTO_MIP_DYNCOUNT": "1"}])
+            J.append([p, "ours", s, 300, "LP5_" + a, {"ENOMOTO_PIVOT_SEARCH_LIMIT": str(v), "ENOMOTO_MIP_DYNCOUNT": "lp"}])
     json.dump(J, open(f"jobs_s{s}.json", "w"), indent=0)

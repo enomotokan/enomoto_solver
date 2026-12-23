@@ -6,7 +6,7 @@
 use super::dyncount::Table;
 use std::time::Instant;
 
-const N: usize = 153;
+const N: usize = 164;
 
 /// この領域の数えの表 ([`super::dyncount::line`] が共通の表の後ろに並べる)
 pub(crate) static T: Table<N> = Table::new([
@@ -50,6 +50,8 @@ pub(crate) static T: Table<N> = Table::new([
     "avg0_calls",
     "lag_lps", "lag_iters", "lag_eval",
     "btran_us", "ftran_us", "tau_us", "full_nnz_in", "full_nnz_lu", "reu_nnz_lu",
+    "cp_it_true", "cp_it_shift", "cp_inf_true", "cp_inf_shift", "cp_nopred",
+    "cp_first", "cp_first_stop", "cp_early", "cp_hit", "cp_every", "cp_every_stop",
 ]);
 
 /// 双対の主ループ (段階 A/B の二段解法 1 回) の呼び出し / 反復 / 主ループの微秒
@@ -137,6 +139,11 @@ pub(crate) const LUNNZ: usize = 150;
 /// 止まるまで (ほかの理由の終わりも含む) に回した反復 / このために下界を計った回
 pub(crate) const LAG: usize = 144;
 
+/// 検査の時の予測 (`ENOMOTO_MIP_CUTOFF_PRED`)。はじめの 5 つは `lag` のときだけ: 打ち切り値のある段階 B の反復 (真の費用 / 摂動・シフトした
+/// 費用) / そのうち検査の無い反復で計った下界が -inf (同じ 2 つ) / 予測できず間隔待ちの反復。続く 6 つは検査の回 (外れ・当たり):
+/// 初回 / 予測が越えた (外れ = 早すぎ) / 予測できず間隔どおり。遅すぎた分は [`LAG`]
+pub(crate) const CPRED: usize = 153;
+
 /// 検査の無い反復でも下界を計って遅れを数えるか ([`LAG`])。反復ごとに BTRAN と被約費用を足すので遅いが、道筋と手間の時計は変えない
 pub(crate) fn lag_on() -> bool {
     env_str!("ENOMOTO_MIP_DYNCOUNT") == Some("lag")
@@ -145,14 +152,14 @@ pub(crate) fn lag_on() -> bool {
 /// 数えるか ([`super::dyncount::on`])
 #[inline]
 pub(crate) fn on() -> bool {
-    super::dyncount::on()
+    super::dyncount::any_on()
 }
 
 /// `k` 番に `v` を足す (切なら何もしない)
 #[inline]
 pub(crate) fn add(k: usize, v: u64) {
     if on() {
-        T.add(k, v);
+        T.add_always(k, v);
     }
 }
 
@@ -160,11 +167,11 @@ pub(crate) fn add(k: usize, v: u64) {
 #[inline]
 pub(crate) fn gate(k: usize, v: f64, gate: f64) {
     if on() {
-        T.add(k, 1);
+        T.add_always(k, 1);
         if v > 0.5 * gate && v <= gate {
-            T.add(k + 1, 1);
+            T.add_always(k + 1, 1);
         } else if v > gate && v <= 2.0 * gate {
-            T.add(k + 2, 1);
+            T.add_always(k + 2, 1);
         }
     }
 }
@@ -179,7 +186,7 @@ pub(crate) fn now() -> Option<Instant> {
 #[inline]
 pub(crate) fn add_us(k: usize, t0: Option<Instant>) {
     if let (true, Some(t)) = (on(), t0) {
-        T.add(k, t.elapsed().as_micros() as u64);
+        T.add_always(k, t.elapsed().as_micros() as u64);
     }
 }
 
@@ -249,11 +256,11 @@ impl Drop for LpCnt {
         if let Some(c) = &self.c {
             for (k, &v) in c.iter().enumerate() {
                 if v != 0 {
-                    T.add(k, if NS.contains(&k) { (v + 500) / 1000 } else { v });
+                    T.add_always(k, if NS.contains(&k) { (v + 500) / 1000 } else { v });
                 }
             }
             if let Some(t) = self.t0 {
-                T.add(self.us, t.elapsed().as_micros() as u64);
+                T.add_always(self.us, t.elapsed().as_micros() as u64);
             }
         }
     }

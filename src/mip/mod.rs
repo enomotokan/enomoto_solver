@@ -26,6 +26,7 @@ pub(crate) mod liftspp;
 pub(crate) mod scceq;
 pub(crate) mod eqlit;
 pub(crate) mod symkeep;
+mod rowidxchk;
 pub(crate) mod rowsym;
 pub(crate) mod clrsym;
 // 試作 `ENOMOTO_MIP_ROWFOLD` (行だけの色分けで畳んで対称な形の解を作る、analysis/rowfold_20261211)
@@ -6164,6 +6165,7 @@ fn build_prestruct(mut p: MipProblem, _params: &MipParams) -> MipProblem {
     if s.vb.is_some() || s.mcf.is_some() || s.clique.is_some() {
         p.pre = Some(std::sync::Arc::new(s));
     }
+    rowidxchk::note_built(&p);
     p
 }
 
