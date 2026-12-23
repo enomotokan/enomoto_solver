@@ -10598,8 +10598,10 @@ pub(super) fn det1t_left() -> Option<f64> {
 ///   (探索の広さの割合。HiGHS の percentageInactiveIntegers と同じ物差し、根のカットのループの中の判定と同じ形) にする。今の非零の割合は、
 ///   残る列が密だと小さく出る (mushroom-best: 列の 97% が固まるのに 0.045)。
 /// 時計は [`rr2_now`] と同じ: 1 スレッドの決定的な時計 ([`rr2_det`]) なら手間の秒、ほか (4T) なら今までと同じ外側の経過秒。新しく壁時計は持ち込まない
+/// - `W` (案 1 の絞り): `w` の下限を、最初の根 (再スタートの前、`restarts` が 0) の判定だけに掛ける。2 回目以降の根は今の見積もりのまま
+///   (`w` は h80x6320d・neos-1456979 で 2 回目以降の再スタートを重ねて遅くした)。`S` は `s` と同じ (`WS` と書けるように)
 pub(crate) fn rr2fix(c: char) -> bool {
-    env_str!("ENOMOTO_MIP_RR2FIX").is_some_and(|v| v != "0" && v != "off" && v.contains(c))
+    env_str!("ENOMOTO_MIP_RR2FIX").is_some_and(|v| v != "0" && v != "off" && (v.contains(c) || (c == 's' && v.contains('S'))))
 }
 
 fn rr2_now() -> Option<f64> {
@@ -40816,7 +40818,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             (t * (ub - lb) / (lb - lp0), "root rate")
         };
         // 試作 `ENOMOTO_MIP_RR2FIX` の `w` ([`rr2fix`]): 下限をこれまでにかかった手間にする
-        let (w, why) = match rr2_now().filter(|_| rr2fix('w')) {
+        // `W` は最初の根の判定だけ
+        let (w, why) = match rr2_now().filter(|_| rr2fix('w') || (rr2fix('W') && self.params.restarts == 0)) {
             Some(el) if el > w => (el, "RR2FIX w: elapsed so far"),
             _ => (w, why),
         };
