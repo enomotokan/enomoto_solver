@@ -1,0 +1,56 @@
+標本 28
+ 21.4%  propagate_row <- propagate_impl <- propagate
+ 14.3%  comp_add <- update_activity_mark <- backtrack_to
+ 14.3%  comp_add <- update_activity_mark <- update_activity
+ 10.7%  update_activity_mark <- update_activity <- set_bound
+  7.1%  row_sides <- propagate_impl <- propagate
+  3.6%  Global, f64> <- Global, f64> <- Global>
+  3.6%  Global, usize> <- Global, usize> <- Global>
+  3.6%  is_finite <- propose_upper <- propagate_row
+  3.6%  RandomState, &(usize, bool)> <- RandomState> <- RandomState>
+  3.6%  act_fin <- propagate_row <- propagate_impl
+  3.6%  Sip13Rounds> <- finish <- finish
+  3.6%  update_activity_mark <- backtrack_to <- rec
+  3.6%  Sip13Rounds> <- write <- write
+  3.6%  rec <- rec <- rec
+--- 関数ごと (含む)
+100.0%  main_loop
+100.0%  run
+100.0%  probe_sweep
+100.0%  {closure#0}
+100.0%  {closure_env#0},
+100.0%  wait_until_out_of_work
+100.0%  solve_mip_inner
+100.0%  presolve_mip_depth
+100.0%  presolve_mip
+100.0%  SolveResult>>>>
+100.0%  {closure_env#0}>
+100.0%  {closure_env#62}>
+100.0%  probe
+100.0%  lcg_probe
+100.0%  solve_problem
+100.0%  OnceLatch>
+100.0%  {closure#12}
+100.0%  execute
+100.0%  SolveResult>>
+100.0%  SolveResult>
+100.0%  solve_mip
+100.0%  enumerate_rows
+100.0%  {closure#62}
+100.0%  probe_replace
+100.0%  SolveResult>>>
+100.0%  solve_problem_inner
+100.0%  wait_until_cold
+ 92.9%  rec
+ 89.3%  call_once<(),
+ 89.3%  thread_start
+ 85.7%  clone3
+ 85.7%  start_thread
+ 64.3%  propagate_impl
+ 64.3%  propagate
+ 57.1%  propagate_row
+ 50.0%  update_activity_mark
+ 28.6%  comp_add
+ 28.6%  update_activity
+ 28.6%  set_bound
+ 21.4%  backtrack_to

@@ -304,3 +304,35 @@ bab2・irish は、ここまでの腕ではどれも解が出ない。germanrr�
 ### P58 def / d_fm (FKBv、HEAD5 依頼)
 jobs_p58dfm.json (札 p58f_def / p58f_dfm。nestwide の p58_def のログを上書きしないよう札を分ける。58 問 × def / d_fm、1T 種 1、300 s、ec7f03d69)。d_fm = SUBMIP_HIGHS_DEEP=-c + RENS_NODES_MULT=1 + TIME_FRAC=1 + TIME_MAX=1e9。結果は res_p58dfm_FKBv.jsonl。neos-1456979 の 4T で nodes が 3/3 になった件は揺れの大きい問題なので参考の記録にとどめる。
 - 結果 (HEAD5 の指示で途中止め、99 件 = 49 組 + blp-ar98 の def だけ): 解けた数 def 44 / d_fm 45、時間比 (t+1 の幾何平均) d_fm/def 0.986。大きく動いたのは neos-911970 (def 時間切れ → d_fm 90.8 s) だけ。Gkoa の結果で cmflsp50 が d_fm で 2/5 しか解けず本命から外れたため、ここで打ち切り。
+
+## SUBCUTW (サブ MIP の根のカットを残りの手間で止める、5.2.3 節の試作、FKBv、2026-12-23)
+
+- 試作 `ENOMOTO_MIP_SUBCUTW` (既定は切): `e` カットの手間の累計 W_cut が期限までの残り R を越えたら止める (半々の形)。`m` は e に重ねて、
+  (R − w_r) ÷ w_node が、同じ深さ・種類の前のサブ MIP で解が出たノード数の最大を下回るなら止める (w_node は前のサブ MIP の木の部分の手間 ÷ ノード数)。
+  `r` は入れ子の RENS の枠を 200 + 親のノード数/20・親の残り時間にする。ラウンドの上限は外し、HiGHS の停滞 (3 回) を重ねる。ログは `SUBCUTW cut` / `SUBCUTW sub` の行。
+- 最初の形 `w` (R − w_r ≥ N_left × w_node のときだけ進む) は消した: 10teams 1T 種 1 で深さ 1 の root reduced cost が 1 ラウンドで止まり (R 5.91 < 500 × 0.0162)、
+  250 ノードで解なし、全体 13.8 s (既定 3.3 s)。w_node (カットの LP の解き直しの平均) は木の 1 ノードの実際の手間の約 3 倍だった。
+- 1T の結果 (手元、種ごとに 1 回):
+
+  | 形 | 10teams 種 1 / 2 (秒) | cmflsp50 600 s 種 1 / 2 |
+  |---|---|---|
+  | w + HNG2 の案 1 | 3.3 / — | 解なし / — |
+  | e | 4.56 / 4.73 | 解なし / 57526028 (初解 123 s) |
+  | e + 枠 (NODES_MULT=1・TIME_FRAC=1・TIME_MAX=1e9) | — | 解なし / 57636080 |
+  | m | 3.84 / 4.11 | 解なし / 57510656 |
+  | m + 枠 | — | 解なし / 56117467 |
+
+- 10teams の門 (約 4 s) は e・m とも通るが、cmflsp50 の種 1 はどの形でも解が出ない (nw_q、すなわち外側の -sc + 枠では 5/5、Gkoa)。
+  根のカットの時間の割合の上限 (time_cap) で止まったのは各回 1 本 (深さ 0 の表示、並列でない別の求解) だけで、止め方は subcutw_half が主。
+- 4T の並列のサブ MIP は別スレッドで始まる (spawn_submip) ので、m の記録には入らない (4T では e だけ)。
+- 結論: HEAD5 の門 (10teams が既定並み、かつ cmflsp50 で解が出る) を通る形はなかった。サブ MIP の根のカットの止め方だけでは両立しない。
+- 結論 (HEAD5、2026-12-23、閉じる): 外側の -sc を外す形 (nw_q = -sc + NODES_MULT=1 + TIME_FRAC=1 + TIME_MAX=1e9) は cmflsp50 が 5/5 だが、
+  止め方を賢くする形 (SUBCUTW の e・m、枠ありもなしも) はどれも種 1 で解なし。10teams とは両立しない。
+- src から消すもの (次の片付けでほかの不採用の試作とまとめて消す。今は残す):
+  - 印 `ENOMOTO_MIP_SUBCUTW` と関数 `subcutw` (src/mip/mod.rs)。
+  - src/mip/separation.rs の `root_cut_loop_inner`: `highs_stall` の `|| (self.params.submip && (subcutw('e') || subcutw('m')))`、
+    `scw`・`scw_m`・`scw_tk`・`scw_t0`・`scw_clk`・`scw_left`・`scw_rt`・`scw_wr`・`scw_r`・`scw_c0`・`scw_cut` とその判定 (`subcutw_half`・`subcutw_m`)、
+    ループの後の `SUBCUTW cut` の行と `SCW_STACK` の `root_end` の記録。
+  - src/mip/heuristics.rs: `NEST_RENS_HS`・`SCW_STACK`・`ScwFrame`・`SCW_HIST`・`scw_hist_get`、ノード上限の `NEST_RENS_HS` の分岐、
+    入れ子の RENS の `subcutw('r')` の時間の枠と `NEST_RENS_HS` の印、サブ MIP の始めの `SCW_STACK` の push、終わりの記録と `SUBCUTW sub` の行。
+  - src/mip/solver.rs `try_incumbent` の `SCW_STACK` の `first_node` の記録。
