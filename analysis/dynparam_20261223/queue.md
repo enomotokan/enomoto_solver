@@ -21,9 +21,9 @@
 | 13 | `D2B_AGE` 5 | sweep_cuts.md 3 節 | 5 | 同 | ROWKEEP の物差しに含めるだけで済むかもしれない | 成果は未測定 |
 | 14 | `CUTSEL_HIGHS_MAXPAR` 0.5 | sweep_cuts.md 3 節 | 0.5 | 同 | 同 | 型 (c) の恐れ (F の CUTSEL_MAXPAR と同じ形) |
 | 15 | MPSEP の `P0` 8・`NV` 1 | sweep_cuts.md 3 節 | 8・1 | 同 (通るのは 11 問だけ) | 同 | 当たる問題が少ない |
-| 16 | `DEGEN_BRANCH=l` の真ん中 0.8 (branch+prop) | sweep_branch.md | 0.8 | SWEEP-BRANCH の数え (P58 1T 120 秒・種 1、32 問 4T 120 秒) | 鍵 `b_<名>_j`/`_h`/`_d` | 既に成果で動く仕組みの中の定数 (前に「成果で動く」として外したが、真ん中の値は判断を変えていた) |
+| 16 | `DEGEN_BRANCH=l` の真ん中 0.8 (branch+prop) | sweep_branch.md | 0.8 | SWEEP-BRANCH の数え (P58 1T 120 秒・種 1、32 問 4T 120 秒) | 鍵 `b_<名>_j`/`_h`/`_d` | 既に成果で動く仕組みの中の定数 (前に「成果で動く」として外したが、真ん中の値は判断を変えていた) (Ei45 が天井を計測中: 判断がよく変わる 15 問 × 種 1〜3 × 1T 300 秒、analysis/brceil_20261223/) |
 | 17 | 次ノードの見積もり `est_of` の重み 0.5 | sweep_branch.md | 0.5 | 同 | 同 | 成果は未測定 |
-| 18 | `HY_DYNW_MULT` 1 | sweep_branch.md | 1 | 同 | 同 | 成果は未測定 |
+| 18 | `HY_DYNW_MULT` 1 | sweep_branch.md | 1 | 同 | 同 | 成果は未測定 (Ei45 が天井を計測中: 判断がよく変わる 15 問 × 種 1〜3 × 1T 300 秒、analysis/brceil_20261223/) |
 | 19 | `CW_RAMP_MID` 0.69 (σ ≥ 0.5 の切り替え `b_ramphcs_*` は既定で `CONFLICT_WEIGHT_RAMP_HCS` が入り判断を変えないので外した、SWEEP-BRANCH の訂正) | sweep_branch.md | 0.69 | 同 | 同 | 既に成果で動く仕組みの中の定数 |
 | 20 | LCG の活動度の減衰 0.95 | sweep_branch.md | 0.95 | 同 | 同 | 成果は未測定 |
 | 21 | `ENOMOTO_T_MIP_OBJPROBE_RR_GAP`・`_RR_ROUNDS`・`_RR_TIME_FRAC` (根のカットのループの乱択丸め) | src/mip/solver.rs:37393・37394・37395・37541 (一覧では 36780-36782) | 0.02・10 ラウンド・時間上限 × 0.02 | 既存のログの数 (stage2_HNG2_root の要約): P58 で `OBJPROBE r` は 531 ラウンド・解 26 (5%)。門が判断を変えた問題の数は未数 | ラウンドごとの解の数・暫定解の改善 ÷ 手間 (DET1T `o` で手間)。門 (ギャップ 0.02) で止めた回と、その後に別の発見法が出した改善 | J (OBJPROBE の `p` の門) と同じ OBJPROBE の中にあり近い (こちらは `r`)。1 回の手間が小さく型 (c) の恐れ (J の閉じた理由と同じ)。得が「暫定解が早く出る」だけになりやすい (HEAD5: 当面渡さない、後ろへ回した) |
@@ -31,6 +31,7 @@
 
 dc2 の数 (2026-12-23、FVQq、P58 × 種 1 × 1T・120 秒、DYNCOUNT の 19 個の数え、`res_dc2_FVQq.jsonl`、check_default は既定・DYNCOUNT=1 とも一致) で外したもの (型 (d)):
 - `DOMAIN_PROP_WORK_MULT` と下駄 100000: 上限で打ち切った伝播は 8/57 問・呼び出しの 0.04% (4689 / 1298 万、eil33-2 2747・supportcase26 1015・swath1 456 ほか)。
+- (訂正、CONFLEVELS) dc2 の `POOLNODE_CAP` の「上限に届いた 6.3%」は数え落とし (LP の行数の増えで判定していて、先に古い行を外すと増え方が足りない)。直接の数えでは 23/30 問・ラウンドの 35%。
 - `CONFLICT_WORK`: 手間の上限に当たった解析は 8/57 問・0.69% (2471 / 35.9 万) で、その 9 割が eil33-2 (解析の 39%)。
 - `PRESOLVE_WORK_BUDGET`: 予算で止めた前処理は 0/58 (不動点の形の呼び出し 229 回)。
 
