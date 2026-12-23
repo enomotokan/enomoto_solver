@@ -9133,6 +9133,8 @@ pub(super) fn depdrop_struct(p: MipProblem, params: &MipParams) -> MipProblem {
     let (m0, nets) = (p.m, p.mcf_pre().map_or(0, |s| s.nets.len()));
     // 試作 `h` (既定オフ、analysis/candabl_20261202 9 節): 消した行を、局所探索に渡す問題のために覚える ([`MipProblem::with_dep_rows`])
     let keep_rows: Option<Vec<(Vec<(usize, f64)>, f64)>> = depdrop_struct_mode().is_some_and(|m| m.contains('h')).then(|| (0..p.m).filter(|&i| dep[i]).map(|i| (p.rows[i].clone(), p.row_lo[i])).collect());
+    // 支配のカット (`ENOMOTO_MIP_ROWSYMH` の `g`) の確かめ用に、消す行を控える ([`super::rowsym::base_ok_dropped`])
+    super::rowsym::note_dependent(&p, &dep);
     let mut q = drop_rows(p, &dep, true);
     if let Some(r) = keep_rows {
         q.update_pre(|s| s.dep_rows = Some(std::sync::Arc::new(r)));
@@ -12693,7 +12695,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 元の問題では実行可能だが、対称性の行・固定に反し、並べ替えても直らなかった解 (`ENOMOTO_MIP_SYM_ORIG_INC`)
         let mut orig_only = false;
-        if !self.p.is_feasible(&x, FEASTOL) {
+        let feas = self.p.is_feasible(&x, FEASTOL);
+        if feas {
+            super::rowsym::rowmap_check(&self.p, &x, FEASTOL);
+        }
+        if !feas {
             // 対称性の行・固定だけに反する解: 元の問題で実行可能なら、オービトープの列を辞書式の順に並べ替える
             // (対称性で写すので実行可能性と目的値は変わらない)
             let Some(orig) = self.orig.clone() else { return false };

@@ -105,6 +105,9 @@ fn heur_set(p: &MipProblem, gens: &[Vec<usize>]) {
     for c in &HEUR_N {
         c.store(0, std::sync::atomic::Ordering::Relaxed);
     }
+    if let Ok(mut d) = DEP_ROWS.write() {
+        d.clear();
+    }
     if let Ok(mut w) = HEUR.write() {
         *w = h.map(std::sync::Arc::new);
     }
@@ -351,9 +354,172 @@ pub(crate) fn dom_count(k: usize, v: u64) {
 /// `g`: 木の問題 `p` が、G_row を検出した問題 (`base`) の部分か (列の数・目的・整数性が同じ、列の境界と最初の `base.m` 行の境界が
 /// 同じか締まっていて、その行の中身が同じ)。そうでなければカットを作らない (列の意味が変わった恐れ)
 pub(crate) fn dom_base_ok(p: &MipProblem) -> bool {
-    let ok = HEUR.read().ok().and_then(|h| h.clone()).is_some_and(|h| base_ok_in(&h, p));
+    let h = HEUR.read().ok().and_then(|h| h.clone());
+    let mut ok = h.as_ref().is_some_and(|h| base_ok_in(h, p));
+    let mut why = String::new();
+    if !ok && (domrowmap() || env_str!("ENOMOTO_MIP_LOG").is_some()) {
+        let r = h.as_ref().ok_or("no generators".to_string()).and_then(|h| base_ok_dropped(h, p, &DEP_ROWS.read().map(|d| d.clone()).unwrap_or_default()));
+        ok = domrowmap() && r.is_ok();
+        why = r.map_or_else(|e| e, |r| r.0);
+    }
+    if !why.is_empty() && env_str!("ENOMOTO_MIP_LOG").is_some() {
+        eprintln!("MIP: ROWSYMH dom base: row numbers differ or not a part; {why} (ENOMOTO_MIP_DOMROWMAP {}): {}", domrowmap(), if ok { "usable" } else { "not usable" });
+    }
     dom_count(if ok { 0 } else { 1 }, 1);
     ok
+}
+
+/// 試作 `ENOMOTO_MIP_DOMROWMAP` (既定は切、`1` で入。analysis/domcutfix_20261223): G_row の検出の後で行が外れて番号がずれた木の問題でも、
+/// 外れた行が残りから出ると確かめられれば支配のカットを使う ([`base_ok_dropped`])
+fn domrowmap() -> bool {
+    env_str!("ENOMOTO_MIP_DOMROWMAP").is_some_and(|v| v != "0" && v != "off")
+}
+
+/// 行 (係数・左の辺・右の辺)
+type DepRow = (Vec<(usize, f64)>, f64, f64);
+
+/// G_row の検出の後に従属な等式として消した行 ([`note_dependent`])。検出のたびに空にする ([`heur_set`])。
+/// 1 件 = `depdrop_struct` の 1 回分の (消した行, そのとき残した等式の全部)
+static DEP_ROWS: std::sync::RwLock<Vec<(Vec<DepRow>, Vec<DepRow>)>> = std::sync::RwLock::new(Vec::new());
+
+/// `DEPDROP=sa` ([`super::solver::depdrop_struct`]) が問題 `p` から消す行 (`drop[i]`) と、残す等式を控える (消す行は右辺も含めて残す等式の一次結合)。
+/// G_row を検出した問題と列の数・目的・整数性が同じときだけ (別の問題の行を取り違えない)
+pub(crate) fn note_dependent(p: &MipProblem, drop: &[bool]) {
+    if !dom_cuts() || !(domrowmap() || env_str!("ENOMOTO_MIP_LOG").is_some()) {
+        return;
+    }
+    let same = HEUR.read().ok().and_then(|h| h.clone()).and_then(|h| h.base.clone()).is_some_and(|b| b.n == p.n && b.cost == p.cost && b.is_int == p.is_int);
+    if let (true, Ok(mut d)) = (same, DEP_ROWS.write()) {
+        let take = |f: &dyn Fn(usize) -> bool| (0..p.m).filter(|&i| f(i)).map(|i| (p.rows[i].clone(), p.row_lo[i], p.row_up[i])).collect::<Vec<_>>();
+        d.push((take(&|i| drop[i]), take(&|i| !drop[i] && p.row_lo[i] == p.row_up[i])));
+    }
+}
+
+/// 行の中身 (列・係数のビット列) から番号を引く表
+struct RowIndex(std::collections::HashMap<u64, Vec<usize>>);
+
+impl RowIndex {
+    fn key(r: &[(usize, f64)]) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for &(j, v) in r {
+            (j, v.to_bits()).hash(&mut h);
+        }
+        h.finish()
+    }
+    fn new<'a>(rows: impl Iterator<Item = &'a [(usize, f64)]>) -> Self {
+        let mut m: std::collections::HashMap<u64, Vec<usize>> = std::collections::HashMap::new();
+        for (i, r) in rows.enumerate() {
+            m.entry(Self::key(r)).or_default().push(i);
+        }
+        RowIndex(m)
+    }
+    fn get(&self, r: &[(usize, f64)]) -> &[usize] {
+        self.0.get(&Self::key(r)).map_or(&[], |v| v.as_slice())
+    }
+}
+
+/// `ENOMOTO_MIP_DOMROWMAP`: 木の問題 `p` の実行可能な点が全部、G_row を検出した問題 (`base`) でも実行可能か。列の境界と整数性は直に比べ、
+/// `base` の行ごとに次のどれかを求める (行の番号・順は見ない)。どれでもなければ使わない。
+/// 1. 同じ中身で、両辺が同じか締まった行が `p` にある。
+/// 2. `p` の列の境界だけで成り立つ ([`row_by_bounds`]、`orbpp_reprobe` が外す行)。
+/// 3. 従属な等式として消したと控えてあり (`dep`)、そのとき残した等式の全部が 1・2、またはそれより後の控えの 3 で成り立つ。
+///    控えは後のものから順に確かめ、相手には後の控えだけを使うので、消えた行どうしが互いを根拠にすることはない。
+/// 正しさ (analysis/rowsymh_20261210 の 9.3 節、analysis/domcutfix_20261223 の 2 節): 支配の不等式は `base` の最適解の全部で成り立つ。`p` が
+/// `base` の部分で、`base` の最適解を 1 つ以上含む (対称性の固定などが今までどおり保つ) ので、木の最適値は変わらない。
+/// 戻り値は、使えるなら (内訳, `p` に残っていない `base` の行)、使えないなら理由
+fn base_ok_dropped(h: &Heur, p: &MipProblem, dep: &[(Vec<DepRow>, Vec<DepRow>)]) -> Result<(String, Vec<usize>), String> {
+    let Some(b) = h.base.as_ref() else { return Err("no generators".into()) };
+    if p.n != b.n || p.cost != b.cost || p.is_int != b.is_int {
+        return Err("columns or objective changed".into());
+    }
+    if (0..p.n).any(|j| !(p.col_lo[j] >= b.col_lo[j] && p.col_up[j] <= b.col_up[j])) {
+        return Err("a column bound is wider".into());
+    }
+    if !h.perm_ok.iter().chain(&h.orb_ok).any(|&o| o) {
+        return Err("no verified permutation".into());
+    }
+    let pi = RowIndex::new(p.rows.iter().map(|r| r.as_slice()));
+    let in_p = |r: &[(usize, f64)], lo: f64, up: f64| pi.get(r).iter().any(|&k| p.rows[k] == r && p.row_lo[k] >= lo && p.row_up[k] <= up);
+    // 控えた従属な行のうち、残した等式が全部成り立つもの (後の控えから)
+    let mut dep_ok: Vec<&DepRow> = Vec::new();
+    for (gone, kept) in dep.iter().rev() {
+        let di = RowIndex::new(dep_ok.iter().map(|d| d.0.as_slice()));
+        if kept.iter().all(|(r, lo, up)| in_p(r, *lo, *up) || row_by_bounds(p, r, *lo, *up) || di.get(r).iter().any(|&k| dep_ok[k].0 == *r && dep_ok[k].1 >= *lo && dep_ok[k].2 <= *up)) {
+            dep_ok.extend(gone);
+        }
+    }
+    let di = RowIndex::new(dep_ok.iter().map(|d| d.0.as_slice()));
+    let (mut by_bounds, mut by_dep, mut changed) = (0usize, 0usize, 0usize);
+    let mut gone = Vec::new();
+    for i in 0..b.m {
+        let (r, lo, up) = (&b.rows[i], b.row_lo[i], b.row_up[i]);
+        if in_p(r, lo, up) {
+            continue;
+        }
+        gone.push(i);
+        if row_by_bounds(p, r, lo, up) {
+            by_bounds += 1;
+        } else if di.get(r).iter().any(|&k| dep_ok[k].0 == *r && dep_ok[k].1 >= lo && dep_ok[k].2 <= up) {
+            by_dep += 1;
+        } else {
+            changed += 1;
+        }
+    }
+    let text = format!("{} rows detected, {} in the tree problem: dropped by the bounds {by_bounds}, dependent {by_dep}, changed {changed}", b.m, p.m);
+    if changed > 0 {
+        return Err(text);
+    }
+    Ok((format!("{text}; permutations {}, orbitopes {}", h.perm_ok.iter().filter(|&&o| o).count(), h.orb_ok.iter().filter(|&&o| o).count()), gone))
+}
+
+/// 行が `p` の列の境界だけで成り立つか。許容は置かず、活動量の丸めの誤差の上限を外側に足して厳しい側で判定する
+/// (積と和の誤差は `mul_add` と 2 項の和の誤差の式で求めるので、整数のデータのように誤差のない計算では、ちょうど等しい行も通る)
+fn row_by_bounds(p: &MipProblem, row: &[(usize, f64)], rlo: f64, rup: f64) -> bool {
+    // Σ a_j·(境界) と、その誤差の絶対値の上限
+    let act = |upper: bool| {
+        let (mut s, mut e) = (0.0f64, 0.0f64);
+        for &(j, a) in row {
+            let b = if (a > 0.0) == upper { p.col_up[j] } else { p.col_lo[j] };
+            let t = a * b;
+            let n = s + t;
+            let bb = n - s;
+            e += a.mul_add(b, -t).abs() + ((s - (n - bb)) + (t - bb)).abs();
+            s = n;
+        }
+        (s, e * (1.0 + 1e-6))
+    };
+    let side = |upper: bool, rhs: f64| {
+        let (s, e) = act(upper);
+        let d = if upper { rhs - s } else { s - rhs };
+        // e = 0 なら s は正確。そうでなければ d の計算の丸めも足す
+        (s + e).is_finite() && if e == 0.0 { d >= 0.0 } else { d >= e + f64::EPSILON * (s.abs() + rhs.abs()) }
+    };
+    (rup == f64::INFINITY || side(true, rup)) && (rlo == f64::NEG_INFINITY || side(false, rlo))
+}
+
+/// 診断 `ENOMOTO_MIP_DOMROWMAP_CHECK=1` (fuzz 用): 木の問題 `p` で実行可能と受け取った解 `x` が、G_row を検出した問題の行のうち `p` に残っていない行も
+/// 満たすかを確かめる。破れていれば印字して終了コード 97 で終わる。カットを使える ([`base_ok_dropped`]) 問題だけで見る
+pub(crate) fn rowmap_check(p: &MipProblem, x: &[f64], tol: f64) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| domrowmap() && env_str!("ENOMOTO_MIP_DOMROWMAP_CHECK").is_some()) {
+        return;
+    }
+    let Some(h) = HEUR.read().ok().and_then(|h| h.clone()) else { return };
+    let Ok((text, gone)) = base_ok_dropped(&h, p, &DEP_ROWS.read().map(|d| d.clone()).unwrap_or_default()) else { return };
+    let (Some(b), false) = (h.base.as_ref(), gone.is_empty()) else { return };
+    let mut worst = 0.0f64;
+    for &i in &gone {
+        let act: f64 = b.rows[i].iter().map(|&(j, a)| a * x[j]).sum();
+        // 従属な等式は残した等式の一次結合なので、許容は行の大きさに合わせる
+        let sc = 1.0 + b.rows[i].iter().map(|&(j, a)| (a * x[j]).abs()).sum::<f64>();
+        worst = worst.max((b.row_lo[i] - act).max(act - b.row_up[i]) / sc);
+    }
+    eprintln!("DOMROWMAP CHECK: {} missing rows, worst relative violation {worst:.1e} ({text})", gone.len());
+    if worst > 10.0 * tol {
+        eprintln!("DOMROWMAP CHECK: VIOLATED");
+        std::process::exit(97);
+    }
 }
 
 fn base_ok_in(h: &Heur, p: &MipProblem) -> bool {
@@ -1079,6 +1245,64 @@ mod tests {
         let g = vec![vec![1, 0, 2]];
         assert_eq!(closure_added(&lo0, &up0, &lo, &up, &g), 1);
         assert_eq!(closure_added(&lo0, &up0, &lo, &up, &[]), 0);
+    }
+
+    /// `ENOMOTO_MIP_DOMROWMAP` ([`base_ok_dropped`]): 境界で成り立つ行・控えた従属な行だけが外れた問題は使え、理由なく消えた行・中身の変わった行・
+    /// 広がった境界があれば使わない。後ろに足された行は許す
+    #[test]
+    fn dropped_rows_need_a_reason() {
+        // x0 + x1 = 1, x2 + x3 = 1, x0 + x1 + x2 + x3 = 2 (従属), x0 + x2 <= 1, x1 + x3 <= 1
+        let rows = vec![vec![(0, 1.0), (1, 1.0)], vec![(2, 1.0), (3, 1.0)], vec![(0, 1.0), (1, 1.0), (2, 1.0), (3, 1.0)], vec![(0, 1.0), (2, 1.0)], vec![(1, 1.0), (3, 1.0)]];
+        let (lo, up) = (vec![1.0, 1.0, 2.0, f64::NEG_INFINITY, f64::NEG_INFINITY], vec![1.0, 1.0, 2.0, 1.0, 1.0]);
+        let mk = |ids: &[usize], cu: Vec<f64>, extra: Option<Vec<(usize, f64)>>| {
+            let mut r: Vec<_> = ids.iter().map(|&i| rows[i].clone()).collect();
+            let mut l: Vec<f64> = ids.iter().map(|&i| lo[i]).collect();
+            let mut u: Vec<f64> = ids.iter().map(|&i| up[i]).collect();
+            if let Some(e) = extra {
+                r.push(e);
+                l.push(f64::NEG_INFINITY);
+                u.push(1.0);
+            }
+            MipProblem::from_rows(vec![0.0; 4], cu, vec![1.0, 2.0, 1.0, 3.0], 0.0, 1.0, vec![true; 4], r, l, u)
+        };
+        let b = mk(&[0, 1, 2, 3, 4], vec![1.0; 4], None);
+        let h = heur_build(&b, &[vec![1, 0, 3, 2]], true).expect("generator");
+        let eqs = vec![(rows[0].clone(), 1.0, 1.0), (rows[1].clone(), 1.0, 1.0)];
+        let dep = vec![(vec![(rows[2].clone(), 2.0, 2.0)], eqs.clone())];
+        // x3 = 0 なら行 4 (x1 + x3 <= 1) は境界で成り立つ
+        let fixed = vec![1.0, 1.0, 1.0, 0.0];
+        assert!(base_ok_dropped(&h, &mk(&[0, 1, 2, 3], fixed.clone(), None), &[]).is_ok());
+        assert!(base_ok_dropped(&h, &mk(&[0, 1, 3], fixed.clone(), None), &dep).is_ok());
+        assert!(base_ok_dropped(&h, &mk(&[0, 1, 3], fixed, Some(vec![(0, 1.0), (3, -1.0)])), &dep).is_ok());
+        // 理由のない行の消え方 (控えなしの従属な行、境界では成り立たない行)
+        assert!(base_ok_dropped(&h, &mk(&[0, 1, 3, 4], vec![1.0; 4], None), &[]).is_err());
+        assert!(base_ok_dropped(&h, &mk(&[0, 1, 2, 3], vec![1.0; 4], None), &dep).is_err());
+        // 従属の相手の行 0 が消えたら、控えがあっても使わない。境界で成り立って消えた (x0 = 0, x1 = 1) なら使える。互いを根拠にする控えも使わない
+        assert!(base_ok_dropped(&h, &mk(&[1, 3, 4], vec![1.0; 4], None), &dep).is_err());
+        let mut q = mk(&[1, 3, 4], vec![0.0, 1.0, 1.0, 1.0], None);
+        q.col_lo[1] = 1.0;
+        assert!(base_ok_dropped(&h, &q, &dep).is_ok());
+        let ring = vec![(vec![(rows[2].clone(), 2.0, 2.0)], eqs), (vec![(rows[0].clone(), 1.0, 1.0)], vec![(rows[2].clone(), 2.0, 2.0)])];
+        assert!(base_ok_dropped(&h, &mk(&[1, 3, 4], vec![1.0; 4], None), &ring).is_err());
+        // 右辺だけ違う控え
+        assert!(base_ok_dropped(&h, &mk(&[0, 1, 3, 4], vec![1.0; 4], None), &[(vec![(rows[2].clone(), 3.0, 3.0)], vec![])]).is_err());
+        // 行 4 の中身が変わった (x1 + 2 x3 <= 1)、列の境界が広がった
+        assert!(base_ok_dropped(&h, &mk(&[0, 1, 2, 3], vec![1.0; 4], Some(vec![(1, 1.0), (3, 2.0)])), &dep).is_err());
+        assert!(base_ok_dropped(&h, &mk(&[0, 1, 2, 3, 4], vec![2.0; 4], None), &dep).is_err());
+    }
+
+    /// [`row_by_bounds`]: 整数のデータでちょうど等しい行は通り、許容より小さい破れでも通さない。丸めの出る和は厳しい側に倒す
+    #[test]
+    fn row_by_bounds_is_strict() {
+        let mk = |cu: Vec<f64>| MipProblem::from_rows(vec![0.0; 3], cu, vec![0.0; 3], 0.0, 1.0, vec![false; 3], vec![], vec![], vec![]);
+        let (r, inf) = (vec![(0, 1.0), (1, 1.0), (2, 1.0)], f64::INFINITY);
+        assert!(row_by_bounds(&mk(vec![1.0; 3]), &r, 0.0, 3.0));
+        assert!(!row_by_bounds(&mk(vec![1.0; 3]), &r, 0.0, 3.0 - 1e-12));
+        assert!(!row_by_bounds(&mk(vec![1.0; 3]), &r, 1e-12, inf));
+        assert!(!row_by_bounds(&mk(vec![0.1, 0.2, 0.3]), &r, -inf, 0.6));
+        assert!(row_by_bounds(&mk(vec![0.1, 0.2, 0.3]), &r, -inf, 0.61));
+        assert!(!row_by_bounds(&mk(vec![1.0, inf, 1.0]), &r, 0.0, 3.0));
+        assert!(row_by_bounds(&mk(vec![1.0, inf, 1.0]), &r, 0.0, inf));
     }
 
     /// `h`: [`improve_point`] が、機械の入れ替えの生成元から仕事を安い機械へ寄せた解を返し、良くならない解には `None` を返す
