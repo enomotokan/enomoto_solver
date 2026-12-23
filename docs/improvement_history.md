@@ -14828,5 +14828,6 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - check_default: qnet1 (19 → 15)・mik-250-20-75-4 のノード数が変わった (目的値は同じ。2 回解いて同じ)。先端 51a7472c5a の上では 7039 → 5483、
     同じ日の RR2FIX=WS の既定化と合わせた後は 10283 → 11023。`ref_default.json` を書き直した。ほかの 4 問は一致。`ENOMOTO_MIP_PLSB=gxu` を渡すと前の基準と全部一致する。
   - fuzz 一式 1T・4T: 15 本ずつすべて rc 0、bad 0・食い違い 0。THREADS-SEEN は渡したスレッド数と一致。refbad は既知の 1 件ずつ。
+    RR2FIX=WS の既定化と合わせた後にも回し直して同じ (`fuzz_merged_t1.txt`・`fuzz_merged_t4.txt`)。
   - cargo test (push_checked)。
 - 戻すとき: `ENOMOTO_MIP_PLSB=gxu`。
