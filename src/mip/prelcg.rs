@@ -720,17 +720,6 @@ fn no_race<T>(f: impl FnOnce() -> T) -> T {
 /// 主の求解の終わりのまとめの行 ([`Summary`]) で出して 0 に戻す
 static MSTAT: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
 
-/// 試作 `ENOMOTO_MIP_SUBROOT` の `l` (analysis/subroot_20261221): 外側の求解の前処理の最初の LCG の回の予算 (ticks) と、その時の問題の非零の数。
-/// 根のサブ MIP の前処理の前に回す LCG の予算を、この手間を非零の数の比で縮めて決める ([`first_round_budget`])。記録だけで道筋は変えない
-static FIRST_ROUND: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
-
-/// [`FIRST_ROUND`] から、非零が `nnz` 本の問題での同じ程度の予算 (ticks)。記録がなければ `None`
-pub(crate) fn first_round_budget(nnz: usize) -> Option<f64> {
-    let t = f64::from_bits(FIRST_ROUND[0].load(std::sync::atomic::Ordering::Relaxed));
-    let n = FIRST_ROUND[1].load(std::sync::atomic::Ordering::Relaxed);
-    (t > 0.0 && n > 0).then(|| t * (nnz as f64 / n as f64).min(1.0))
-}
-
 /// `M` (既定は切、probefuse の (ii)「lpprobe の後の LP の手」、analysis/lpmove_20261209): 回ごとの途中の段の LP の置き場と数え。
 /// LP は LP による固定の最初の LP の基底 (行と列の数が今の問題と合うとき) から、問題の全部の行で作る (その回だけ。回の間で問題が変わるので持ち越さない)。
 /// 呼ぶかは成果 ÷ 手間で決める (新しい閾値なし): LP の手の (証明の数 + 1) / LP の手間 が、探索の手の (矛盾の数 + 1) / 探索の手間 以上の間。
@@ -1149,12 +1138,7 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
         }
     }
     let mut budget = match &stx {
-        None => {
-            // 試作 `ENOMOTO_MIP_SUBROOT` の `l` の物差し (この回の予算と問題の非零の数を覚える)
-            FIRST_ROUND[0].store((now - t0).to_bits(), std::sync::atomic::Ordering::Relaxed);
-            FIRST_ROUND[1].store(prob.nnz as u64, std::sync::atomic::Ordering::Relaxed);
-            now - t0
-        }
+        None => now - t0,
         Some(s) if has('V') && s.n == prob.n && !s.st.infeasible && !s.closed_opt && !s.eng.closed() && v_budget(s) > 0.0 => v_budget(s),
         Some(_) if has('V') => {
             let pend = stx.as_mut().map_or(0, |s| std::mem::take(&mut s.pending_rc));
@@ -3111,11 +3095,8 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
             eng.probe_enum = eng.probe_full && enum_on && !pa_after && !(super::lcg::Engine::prbenum('c') && passes > 0);
             eng.enum_ref = pk.then(|| PRB_SWEEP_EFF.with(|c| c.get()).unwrap_or(0.0));
             let acc0 = eng.sweep_acc;
-            // 試作 `ENOMOTO_MIP_PRBGAIN` ([`prbgain`]): 置き換え (`P`) の巡で、塊の数が 2 の冪になるたびにそれまでの成果を見て、0 なら止める
-            let pg = time_cut.is_none() && prbgain();
-            let mut pg_st = PrbGain::new(p0, &out);
             // 試作 `ENOMOTO_MIP_PRBPAR` ([`prbpar`]): 巡の列を写しの探索役で並べて調べる
-            let par_k = if time_cut.is_none() && capped && !pg && prbpar() { super::solver::mip_threads().min(cols.len().div_ceil(256)) } else { 1 };
+            let par_k = if time_cut.is_none() && capped && prbpar() { super::solver::mip_threads().min(cols.len().div_ceil(256)) } else { 1 };
             if par_k > 1 {
                 // 列挙は主の探索役で先に回す (空の列で呼ぶと列挙だけ)
                 if eng.probe_enum {
@@ -3129,24 +3110,13 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
                 }
                 par_stopped = par_caps.iter().any(|c| c.stopped);
             } else {
-            for (ci, ch) in cols.chunks(256).enumerate() {
+            for ch in cols.chunks(256) {
                 k += eng.probe_sweep(pa, None, ch, f64::INFINITY, &mut out);
                 if out.infeasible || time_cut.is_some_and(|t| t0.elapsed().as_secs_f64() > t) || (time_cut.is_none() && super::presolve_stop()) {
                     cut = !out.infeasible;
                     break;
                 }
-                if pg && (ci + 1).is_power_of_two() && ci + 1 < cols.len().div_ceil(256) && pg_st.gain(p0, &out) == 0 {
-                    pg_st.stopped = true;
-                    if verbose {
-                        eprintln!("MIP: {tag} PRBGAIN: no gain after {} of {} columns (units, equivalences, continuous bounds, implied bounds and pairs outside a single row all 0); stopped the pass", k, cols.len());
-                    }
-                    break;
-                }
             }
-            }
-            if pg_st.stopped {
-                passes += 1;
-                break;
             }
             if pk && eng.sweep_acc.1 > acc0.1 {
                 PRB_SWEEP_EFF.with(|c| c.set(Some((eng.sweep_acc.0 - acc0.0) / (eng.sweep_acc.1 - acc0.1))));
@@ -3268,63 +3238,6 @@ fn prgrow_diag() -> bool {
 pub(crate) fn prgrow() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| env_def!("ENOMOTO_MIP_PRGROW", "1").is_some())
-}
-
-/// 試作 `ENOMOTO_MIP_PRBGAIN` (既定は切、analysis/lockfill_20261213、親 HEAD5 の依頼): LCG のプロービング (`P`) の巡を 256 列の塊で進め、
-/// 塊の数が 1, 2, 4, 8, … になるたびに、それまでの成果 ([`PrbGain::gain`]) を見る。0 なら巡を止める (次の巡も回さない)。閾値は置かず、
-/// 成果 0 のまま試す長さは、それまでに試した長さと同じだけ (倍々)。chromaticindex1024-7 で、34448 列を 4.2 秒かけて調べて固定 0・
-/// 同値 0 だった (組は全部 1 本の行から出るもの)
-pub(crate) fn prbgain() -> bool {
-    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| env_str!("ENOMOTO_MIP_PRBGAIN").is_some_and(|v| v != "0" && v != "off"))
-}
-
-/// [`prbgain`] の成果の数え
-struct PrbGain {
-    /// 巡の始めの (長さ 1 の衝突, 同値, 連続列の締め, 片側の含意, 組) の数
-    base: [usize; 5],
-    /// 組のうち、1 本の行から出ないもの (両方の列を含む行がない) の数 (調べ終えた組まで)
-    pairs_new: usize,
-    /// 調べ終えた組の数
-    pairs_seen: usize,
-    /// 列の行の印 (組の確かめ用)
-    mark: Vec<u32>,
-    stamp: u32,
-    stopped: bool,
-}
-
-impl PrbGain {
-    fn new(p: &MipProblem, out: &ProbeOut) -> Self {
-        let b = [out.units.len(), out.equiv.len(), out.cont.len(), out.implied.len(), out.edges.len()];
-        PrbGain { base: b, pairs_new: 0, pairs_seen: b[4], mark: vec![0; p.m], stamp: 0, stopped: false }
-    }
-
-    /// 巡の始めからの成果: 長さ 1 の衝突・同値・連続列の締め・片側の含意の増えと、1 本の行から出ない組の増え
-    fn gain(&mut self, p: &MipProblem, out: &ProbeOut) -> usize {
-        for &(a, b) in &out.edges[self.pairs_seen.min(out.edges.len())..] {
-            let (ja, jb) = ((a / 2) as usize, (b / 2) as usize);
-            if ja == jb || ja >= p.n || jb >= p.n {
-                continue;
-            }
-            self.stamp = self.stamp.wrapping_add(1);
-            if self.stamp == 0 {
-                self.mark.iter_mut().for_each(|m| *m = 0);
-                self.stamp = 1;
-            }
-            for &(i, _) in &p.cols[ja] {
-                self.mark[i] = self.stamp;
-            }
-            if !p.cols[jb].iter().any(|&(i, _)| self.mark[i] == self.stamp) {
-                self.pairs_new += 1;
-            }
-        }
-        self.pairs_seen = out.edges.len();
-        out.units.len().saturating_sub(self.base[0])
-            + out.equiv.len().saturating_sub(self.base[1])
-            + out.cont.len().saturating_sub(self.base[2])
-            + out.implied.len().saturating_sub(self.base[3])
-            + self.pairs_new
-    }
 }
 
 /// 診断 `ENOMOTO_MIP_PRBCMP=1` (親の依頼 2026-12-07、普通のプロービングと LCG のプロービングの手の融合の段 1): 普通のプロービング
