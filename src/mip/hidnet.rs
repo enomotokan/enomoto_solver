@@ -175,7 +175,7 @@ pub(super) fn incidence(p: &MipProblem) -> Inc {
     let mut comp_of = vec![usize::MAX; m];
     let mut comps: Vec<Vec<usize>> = Vec::new();
     {
-        let mut root_id: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+        let mut root_id: crate::fixhash::HashMap<usize, usize> = crate::fixhash::HashMap::default();
         for &r in &a_rows {
             let (rt, _) = uf.find(r);
             let id = *root_id.entry(rt).or_insert_with(|| {
@@ -196,7 +196,7 @@ pub(super) fn incidence(p: &MipProblem) -> Inc {
 /// 1 節点の cut-set の集約が出うる) を数える。(N)・(T) は数えない
 pub(super) fn strict_line(p: &MipProblem, nets: &[McfNetwork], mcf_fail: &str, t_mcf: f64) -> String {
     let t0 = std::time::Instant::now();
-    let used: std::collections::HashSet<usize> = nets.iter().flat_map(|g| g.rows()).collect();
+    let used: crate::fixhash::HashSet<usize> = nets.iter().flat_map(|g| g.rows()).collect();
     let hid = networks(p, &used);
     let (mut dem_nets, mut dem_cap, mut local, mut local_nodes, mut local_largest) = (0usize, 0usize, 0usize, 0usize, 0usize);
     let (mut nodes, mut capped) = (0usize, 0usize);
@@ -228,7 +228,7 @@ pub(super) fn count_line(p: &MipProblem, nets: &[McfNetwork], mcf_fail: &str, t_
     let (n, m) = (p.n, p.m);
     let Inc { cand, cnt, in_a, a_rows, comp_of, comps, .. } = incidence(p);
     let ncand = cand.len();
-    let mcf_rows: std::collections::HashSet<usize> = nets.iter().flat_map(|g| g.node_row_ids()).collect();
+    let mcf_rows: crate::fixhash::HashSet<usize> = nets.iter().flat_map(|g| g.node_row_ids()).collect();
     let mcf_in_a = mcf_rows.iter().filter(|&&r| r < m && in_a[r]).count();
     // 大きい成分 (行が MIN_NODES 本以上)
     let (mut big, mut big_rows, mut big_arcs2, mut big_arcs1, mut big_int_arcs) = (0usize, 0usize, 0usize, 0usize, 0usize);
@@ -272,7 +272,7 @@ pub(super) fn count_line(p: &MipProblem, nets: &[McfNetwork], mcf_fail: &str, t_
         new_largest = new_largest.max(rows.len());
         // 容量の行: 成分の外の行で、成分の弧の列と、弧でない整数の列を持つもの
         let mut caprows: Vec<usize> = Vec::new();
-        let mut capped: std::collections::HashSet<usize> = std::collections::HashSet::new();
+        let mut capped: crate::fixhash::HashSet<usize> = crate::fixhash::HashSet::default();
         for r in 0..m {
             if comp_of[r] == id {
                 continue;
@@ -355,7 +355,7 @@ pub(super) fn count_line(p: &MipProblem, nets: &[McfNetwork], mcf_fail: &str, t_
 /// 容量の行は段階 1 と同じ判定 (成分の外の行で、成分の弧の係数が同じ符号、どの (A) の行にもない整数の列を逆の符号で持ち、要る側が有限)。
 /// 弧ごとに、成分の弧の数が少ない容量の行 (同数なら番号の小さい方) を選ぶ。節点・弧の下限は今の検出と同じ (MINNODES・MINARCS)。
 /// 容量の行のつく弧がない成分は集約が出ないので使わない。大きさの閾値は置かない (節点の多い順に並べ、集約の本数の上限は今のまま)
-pub(super) fn networks(p: &MipProblem, used: &std::collections::HashSet<usize>) -> Vec<McfNetwork> {
+pub(super) fn networks(p: &MipProblem, used: &crate::fixhash::HashSet<usize>) -> Vec<McfNetwork> {
     let (n, m) = (p.n, p.m);
     let inc = incidence(p);
     let mut out: Vec<McfNetwork> = Vec::new();
@@ -427,7 +427,7 @@ pub(super) fn networks(p: &MipProblem, used: &std::collections::HashSet<usize>) 
             why[3] += 1;
             continue;
         }
-        let mut best: std::collections::HashMap<usize, (usize, usize, f64)> = std::collections::HashMap::new();
+        let mut best: crate::fixhash::HashMap<usize, (usize, usize, f64)> = crate::fixhash::HashMap::default();
         for &(r, s, na) in &caps {
             for &(j, _) in &p.rows[r] {
                 if arc_mark[j] != id {

@@ -4,7 +4,7 @@ python3 run_lc_t4.py jobs.json res.jsonl [作業木]。jobs.json は [[問題, o
 スレッド以外 (OPENBLAS_NUM_THREADS=1・drop_caches はしない・計測中の印 <git dir>/measuring を置くのは元と同じ)。"""
 import atexit, gzip, json, os, signal, subprocess, sys, time
 from pathlib import Path
-D = Path(__file__).resolve().parent; MAIN = D.parents[1]
+D = Path(__file__).resolve().parent; MAIN = D.parents[2]  # rangechk/ は analysis/nodesep_20261222/ の下なので 2 つ上がリポジトリの根
 JOBS = json.load(open(sys.argv[1])); OUT = Path(sys.argv[2])
 WT = Path(sys.argv[3]) if len(sys.argv) > 3 else MAIN
 sys.path.insert(0, str(WT / "scripts"))

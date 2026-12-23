@@ -12,7 +12,7 @@ use super::lp::{LpStatus, SolveLimits};
 use super::problem::MipProblem;
 use super::solver::Solver;
 use super::lp_api::MipLp;
-use std::collections::HashSet;
+use crate::fixhash::HashSet;
 use std::time::{Duration, Instant};
 
 /// 診断 `ENOMOTO_MIP_FP_STATS` (analysis/fpsym_20261119/): Feasibility Pump の回数 (外側の求解ごと、全スレッドの和)。
@@ -1172,7 +1172,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut end = 11usize;
         let budget = self.fp_iter_cap.map_or(1000 + 5 * root_iters, |c| c.min(1000 + 5 * root_iters));
         let it_start = self.lp.total_iterations();
-        let mut seen: HashSet<Vec<i64>> = HashSet::new();
+        let mut seen: HashSet<Vec<i64>> = HashSet::default();
         let ints: Vec<usize> = (0..n).filter(|&j| p.is_int[j]).collect();
         let mut found = false;
         // Objective Feasibility Pump: 距離関数に元の目的関数を重み alpha で混ぜ、反復ごとに減衰させる。
@@ -4553,7 +4553,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_HEUR1T` の `r`: 根のカットの各回の LP からためた候補を足す (同じ列・向きは大きい方)
         if super::solver::heur1t('r') && self.heur1t_lurk.len() == p.n && self.nodes <= 1 {
             let z = self.lp.objective();
-            let mut best: std::collections::HashMap<(usize, bool), usize> = std::collections::HashMap::new();
+            let mut best: crate::fixhash::HashMap<(usize, bool), usize> = crate::fixhash::HashMap::default();
             for (k, t) in lurking.iter().enumerate() {
                 best.insert((t.1, t.2), k);
             }

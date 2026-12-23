@@ -119,7 +119,7 @@ pub(crate) fn deduce(p: &MipProblem, lo: &[f64], up: &[f64], u: f64) -> Option<D
     neg.sort_by(|&a, &b| p.cost[a].total_cmp(&p.cost[b]).then(a.cmp(&b)));
     let mut part = vec![usize::MAX; n]; // 列 → クリークの番号
     let mut cliques: Vec<(usize, Vec<usize>)> = Vec::new(); // (行, 列)
-    let mut row_ok: std::collections::HashMap<usize, bool> = std::collections::HashMap::new();
+    let mut row_ok: crate::fixhash::HashMap<usize, bool> = crate::fixhash::HashMap::default();
     for &j in &neg {
         if part[j] != usize::MAX {
             continue;
@@ -331,7 +331,7 @@ pub(crate) fn build_part(p: &MipProblem, lo: &[f64], up: &[f64], graph: Option<&
     // 残った費用が負の列を set packing の行で ([`deduce`] と同じ貪欲。長い行はクリーク表に入らないことがある)
     let mut neg: Vec<usize> = (0..n).filter(|&j| p.cost[j] < 0.0 && free_bin(j) && part.of[j] == u32::MAX).collect();
     neg.sort_by(|&a, &b| p.cost[a].total_cmp(&p.cost[b]).then(a.cmp(&b)));
-    let mut row_ok: std::collections::HashMap<usize, bool> = std::collections::HashMap::new();
+    let mut row_ok: crate::fixhash::HashMap<usize, bool> = crate::fixhash::HashMap::default();
     let avail = |part: &Part, k: usize| part.of[k] == u32::MAX && p.cost[k] < 0.0 && free_bin(k);
     for &j in &neg {
         if part.of[j] != u32::MAX {

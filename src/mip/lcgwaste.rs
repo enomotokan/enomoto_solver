@@ -16,7 +16,7 @@ use super::conflict_pool::{Lit, LitConflictPool};
 use super::domain::Domain;
 use super::problem::MipProblem;
 use super::queue::BoundChange;
-use std::collections::HashMap;
+use crate::fixhash::HashMap;
 
 /// 診断を使うか
 pub(crate) fn on() -> bool {
@@ -61,7 +61,7 @@ impl Waste {
     pub(crate) fn new(p: &MipProblem) -> Self {
         let mut pool = LitConflictPool::new_with(p.n, usize::MAX >> 4, true, false);
         pool.set_max_age(u32::MAX);
-        Waste { pool, learn_t: HashMap::new(), dom: None, recs: Vec::new(), cur: None, hist_lits: 0, prop_secs: 0.0, prop_calls: 0, last_lim: f64::INFINITY, t_inc: 0.0 }
+        Waste { pool, learn_t: HashMap::default(), dom: None, recs: Vec::new(), cur: None, hist_lits: 0, prop_secs: 0.0, prop_calls: 0, last_lim: f64::INFINITY, t_inc: 0.0 }
     }
 
     fn dom_mut(&mut self, p: &MipProblem, glo: &[f64], gup: &[f64]) -> &mut Domain {

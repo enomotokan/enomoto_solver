@@ -142,7 +142,7 @@ pub(crate) fn reset() {
 #[derive(Default)]
 pub(crate) struct DivState {
     /// 指紋 → (見た回数, 最後の結果が解き切り (最適・実行不能) か)
-    pub(crate) seen: std::collections::HashMap<u64, (u32, bool)>,
+    pub(crate) seen: crate::fixhash::HashMap<u64, (u32, bool)>,
     /// 今解いているサブ MIP の指紋 (結果を覚えるため)
     pub(crate) pending: Option<u64>,
     /// 改善のない回の連続

@@ -3,7 +3,7 @@
 //! 文字 (literal) は `2j` が `x_j`、`2j + 1` が `1 - x_j`。
 
 use super::cuts::RawCut;
-use std::collections::HashSet;
+use crate::fixhash::HashSet;
 
 /// 衝突グラフ (文字ごとに隣接する文字、昇順)。
 pub struct CliqueGraph {
@@ -208,7 +208,7 @@ impl CliqueGraph {
         // 確かめ (`ENOMOTO_MIP_EFFFIX_CHECK`) では両方に積んで比べる
         let fast = super::efffix('c');
         let check = fast && super::efffix_check();
-        let mut adj: Vec<HashSet<u32>> = if !fast || check { vec![HashSet::new(); 2 * n] } else { Vec::new() };
+        let mut adj: Vec<HashSet<u32>> = if !fast || check { vec![HashSet::default(); 2 * n] } else { Vec::new() };
         let mut adjv: Vec<Vec<u32>> = if fast { vec![Vec::new(); 2 * n] } else { Vec::new() };
         let mut ins = |a: u32, b: u32| {
             if fast {
@@ -559,7 +559,7 @@ impl CliqueGraph {
     /// 入れ替えのきく文字)、(b) 開いた隣 (隣の文字 + 長い行の番号) が同じもの (互いには衝突せず、相手が同じ) に分ける。
     /// 同じかどうかはハッシュ (64 ビット) で比べる (衝突は無視できるとみる)。返す値: JSON の中身 (中かっこなし)
     pub(crate) fn twin_census(&self) -> String {
-        use std::collections::HashMap;
+        use crate::fixhash::HashMap;
         use std::hash::{Hash, Hasher};
         let hash = |u: u32, closed: bool| -> u64 {
             let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -590,7 +590,7 @@ impl CliqueGraph {
         };
         let mut out = String::new();
         for (name, closed) in [("twin_c", true), ("twin_o", false)] {
-            let mut groups: HashMap<u64, u32> = HashMap::new();
+            let mut groups: HashMap<u64, u32> = HashMap::default();
             for u in 0..self.adj.len() as u32 {
                 let deg = self.adj[u as usize].len() + if self.lit_crows.is_empty() { 0 } else { self.lit_crows[u as usize].len() };
                 if deg == 0 {
@@ -736,7 +736,7 @@ impl CliqueGraph {
             .collect();
         starts.sort_by(|&a, &b| val(b).total_cmp(&val(a)));
         let mut cuts: Vec<RawCut> = Vec::new();
-        let mut seen: HashSet<Vec<u32>> = HashSet::new();
+        let mut seen: HashSet<Vec<u32>> = HashSet::default();
         // `ENOMOTO_MIP_CLQROW`: 長い行ごとに、値が正の文字 (行の形で持つので、始点ごとに行を全部たどらないよう先にまとめる)
         let rows_on = !self.lit_crows.is_empty();
         let mut row_pos: Vec<Vec<u32>> = Vec::new();
