@@ -6,7 +6,7 @@
 use super::dyncount::Table;
 use std::time::Instant;
 
-const N: usize = 144;
+const N: usize = 147;
 
 /// この領域の数えの表 ([`super::dyncount::line`] が共通の表の後ろに並べる)
 pub(crate) static T: Table<N> = Table::new([
@@ -48,6 +48,7 @@ pub(crate) static T: Table<N> = Table::new([
     "nl_iter_judge", "nl_iter_half", "nl_iter_fire",
     "sbcl_judge", "sbcl_lo_half", "sbcl_lo_2x", "sbcl_hi_half", "sbcl_hi_2x",
     "avg0_calls",
+    "lag_lps", "lag_iters", "lag_eval",
 ]);
 
 /// 双対の主ループ (段階 A/B の二段解法 1 回) の呼び出し / 反復 / 主ループの微秒
@@ -126,6 +127,15 @@ pub(crate) const NLIT: usize = 135;
 pub(crate) const SBCL: usize = 138;
 /// ノードの LP がまだ無く、平均の反復に仮の値 1000 を返した回
 pub(crate) const AVG0: usize = 143;
+
+/// 打ち切りの遅れ (`ENOMOTO_MIP_DYNCOUNT=lag` のときだけ): 検査の無い反復で下界が打ち切り値を越えた LP / 越えてから
+/// 止まるまで (ほかの理由の終わりも含む) に回した反復 / このために下界を計った回
+pub(crate) const LAG: usize = 144;
+
+/// 検査の無い反復でも下界を計って遅れを数えるか ([`LAG`])。反復ごとに BTRAN と被約費用を足すので遅いが、道筋と手間の時計は変えない
+pub(crate) fn lag_on() -> bool {
+    env_str!("ENOMOTO_MIP_DYNCOUNT") == Some("lag")
+}
 
 /// 数えるか ([`super::dyncount::on`])
 #[inline]

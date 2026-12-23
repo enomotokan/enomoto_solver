@@ -3934,6 +3934,8 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     if !params.submip && params.restarts == 0 {
         enum_adapt_reset(t_pre);
     }
+    // 診断 `ENOMOTO_MIP_SUBMEMO=sep`・`ENOMOTO_MIP_PRBSIMPLE_SUB` ([`SubPreGuard`]、既定では使わない。analysis/nodesep_20261222 の 5.20 節、roll3000)
+    let _subpre = SubPreGuard::new(params.submip);
     // 時間上限は前処理・対称性の検出の時間も含める (分枝限定法の時計は `solver::solve` の開始から測るので、渡す前に引く)
     let remaining = |params: MipParams| MipParams { time_limit: (params.time_limit - t_pre.elapsed().as_secs_f64()).max(0.0), ..params };
     // 前処理の LP による固定 ([`lp_probe`]) は最初の求解だけ (サブ MIP・再スタートの後は使わない)
@@ -14898,6 +14900,50 @@ fn enum_since(c: &(std::time::Instant, f64)) -> f64 {
     if enum_det() { (crate::ticks::total() - c.1) * 1e-9 } else { c.0.elapsed().as_secs_f64() }
 }
 
+/// 診断 (既定では使わない。analysis/nodesep_20261222 の 5.20 節、HEAD5 の依頼 2026-12-23): サブ MIP の前処理の間だけ効く 2 つのつまみ。
+/// - `ENOMOTO_MIP_SUBMEMO=sep`: サブ MIP の前処理は、列挙の記憶 ([`ENUM_MEMO`]、`PRBENUM` の `m`) を空で始め、終わったら外側の記憶に戻す
+///   (外側の記憶を読まず、サブ MIP の記録も外側に残さない)。今の形は、外側の求解の始めにしか空にせず、サブ MIP と外側で同じ記憶を読み書きする。
+/// - `ENOMOTO_MIP_PRBSIMPLE_SUB=文字`: サブ MIP の前処理の間だけ、LCG のプロービングの簡素な形 ([`lcg::Engine::probe_simple`]) をこの値にする
+///   (`0`・`off` で全部回す)。外側の前処理は `ENOMOTO_MIP_PRBSIMPLE` のまま
+pub(super) struct SubPreGuard {
+    memo: Option<crate::fixhash::HashSet<u64>>,
+    sub: Option<bool>,
+}
+
+impl SubPreGuard {
+    fn new(submip: bool) -> Self {
+        let memo = (submip && env_str!("ENOMOTO_MIP_SUBMEMO") == Some("sep")).then(|| ENUM_MEMO.with(|m| std::mem::take(&mut *m.borrow_mut())));
+        let sub = (submip && env_str!("ENOMOTO_MIP_PRBSIMPLE_SUB").is_some()).then(|| SUBPRE.with(|c| c.replace(true)));
+        SubPreGuard { memo, sub }
+    }
+}
+
+impl Drop for SubPreGuard {
+    fn drop(&mut self) {
+        if let Some(m) = self.memo.take() {
+            ENUM_MEMO.with(|x| *x.borrow_mut() = m);
+        }
+        if let Some(prev) = self.sub {
+            SUBPRE.with(|c| c.set(prev));
+        }
+    }
+}
+
+thread_local! {
+    /// [`SubPreGuard`]: サブ MIP の前処理の間 (`ENOMOTO_MIP_PRBSIMPLE_SUB` があるときだけ立てる)
+    static SUBPRE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// [`SubPreGuard`] の `ENOMOTO_MIP_PRBSIMPLE_SUB`: サブ MIP の前処理の間なら、その値 (`0`・`off` なら `Some(None)`)
+pub(crate) fn prbsimple_sub() -> Option<Option<&'static str>> {
+    if !SUBPRE.with(|c| c.get()) {
+        return None;
+    }
+    static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let v = V.get_or_init(|| env_str!("ENOMOTO_MIP_PRBSIMPLE_SUB").map(|s| s.to_string()));
+    v.as_deref().map(|s| (s != "0" && s != "off").then_some(s))
+}
+
 /// 求解の始め ([`solve_problem_inner`]、サブ MIP でない最初の求解) に、[`enum_adapt_on`] の時計と列挙の記録を置き直す
 pub(super) fn enum_adapt_reset(t0: std::time::Instant) {
     ENUM_T0.with(|c| c.set(Some(t0)));
@@ -15337,14 +15383,23 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
     let memo_on = lcg::Engine::prbenum('m');
     let memo: crate::fixhash::HashSet<u64> = if memo_on { ENUM_MEMO.with(|m| m.borrow().clone()) } else { Default::default() };
     let mut n_memo_skip = 0usize;
+    // 診断 `ENOMOTO_MIP_DEBUG_MEMOCHK=1` (道筋は変わる。数えるだけ): 記憶で飛ばす行も列挙し、その行で得が出たかを数える
+    // (外側の再スタート・サブ MIP で、前に成果のなかった行が今の境界では得を出す割合。HEAD5 の依頼 2026-12-23)
+    let memo_chk = memo_on && env_str!("ENOMOTO_MIP_DEBUG_MEMOCHK").is_some();
+    let mut memo_rows: crate::fixhash::HashSet<usize> = Default::default();
     let mut rows: Vec<(f64, usize, Vec<usize>)> = (0..prob.m)
         .filter(|&i| {
             let skip = memo_on && !memo.is_empty() && memo.contains(&enum_row_key(prob, dom, i));
             n_memo_skip += skip as usize;
+            if skip && memo_chk {
+                memo_rows.insert(i);
+                return true;
+            }
             !skip
         })
         .filter_map(|i| row_vars(dom, i).map(|v| (v.iter().map(|&j| prob.cols[j].len() as f64).sum::<f64>() / v.len() as f64, i, v)))
         .collect();
+    let mut memo_chk_n = [0usize; 2];
     if n_memo_skip > 0 && env_str!("ENOMOTO_MIP_LOG").is_some() {
         eprintln!("MIP: PRBENUM m: skipped {n_memo_skip} unchanged rows without gain in an earlier enumeration ({} candidate rows left)", rows.len());
     }
@@ -15675,6 +15730,10 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
             if gain_k == g0 {
                 ENUM_MEMO.with(|m| m.borrow_mut().insert(key));
             }
+            // 診断 `DEBUG_MEMOCHK`: 記憶で飛ばすはずだった行の列挙の結果
+            if memo_chk && memo_rows.contains(i) {
+                memo_chk_n[(gain_k > g0) as usize] += 1;
+            }
         }
         if found == 0 {
             fails += 1;
@@ -15684,6 +15743,9 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
         } else {
             fails = 0;
         }
+    }
+    if memo_chk {
+        eprintln!("MIP: MEMOCHK: {} rows the memo would skip: enumerated {}, with gain {}, without gain {}", memo_rows.len(), memo_chk_n[0] + memo_chk_n[1], memo_chk_n[1], memo_chk_n[0]);
     }
     Some((out, done, nsol))
 }
