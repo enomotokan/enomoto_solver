@@ -106,7 +106,7 @@ HNG2 の段 2 から: I ALNS-CP の 1 回の上限 FMjE・J OBJPROBE の門と�
 | L | プロービングの後のかけ直し `PRR_MIN_ROW_FRAC` | GU3W | 58 問中 8 問 (HNG2) | 58 問中 3 問で判断が変わる。閉じる提案 (prrepeat.md、型 (d)、残る 1 問は (c)): 判断が変わるのは drayage-25-23・beavma・physiciansched6-2、払ってから捨てる手間は P58 全体で 3.3 秒、3 問の種 1〜3 の half/def 0.996・1.000・0.975、dbl/def 0.996・1.005・0.848 (physiciansched6-2 の 0.848 は最適解を見つける発見法が替わった道筋の差) |
 | M | 根のカットの止め方 `CUT_STALL`・`CUT_ROUNDS` | GGo5 | 根の止まり方の 43%・29% | 閉じる提案 (HEAD5 の判断待ち、型 (a)、cutloop.md、77321c3d05): もう 1 ラウンドの得は回さなかったときの木と比べないと分からない。cutstop_20261122 で事後の答えを入れた見積りでも得・損を分けず (roll3000 は下界が上がっても木が大きく、neos17 は 1 ノードの手間の増えが非零から読めず、swath1 は小さな伸びで木が 1/6、と向きが逆)。計測なし |
 | N | `SB_ITERMULT` | FinV | — | 割り当て (同上) |
-| O | サブ MIP 1 本の上限と入れ子 RENS の枠 | GZRx | — | 割り当て (同上) |
+| O | サブ MIP 1 本の上限と入れ子 RENS の枠 | GZRx | — | 種 1 済・O1/O2 とも閉じる案 (submipcap.md) |
 | P | ノード LP の手間の上限 | Ewwj | 止めたノードの LP は 100 万回に 2〜3 回 | **閉じた** (型 (d)、nodelpcap.md、3d58cff7f6): 止まった LP は全論理変数基底から解き直し、途中の値は下界に使わないので失う下界は 0 |
 | Q | 根の再スタートの閾値 | GcYE | 根の終わりで閾値の近く 6/68 回 (1T)・ROOTSTOP b で 8/69 回 (4T) | rstq.md: 根の終わりは既定で 0.01 を見ず ROOTRESTART2 の e が決める (閾値に届かない 11 回はどれも ROOTRESTART2 も false)。0.025 の 2 つは RSTLOOSE t で 0.01 に置き換わり効いていない。`GR_AUTO_MIN_FRAC` で判断が変わるのは 30n20b8・nu25-pr12 の 2 問で型 (d) で閉じた。型 (d) に近いと見て HEAD5 の返事待ち (進めるなら早めの再スタートの関門を外す簡素化を測る) |
 | R | `DOMCOL_MIN_FRAC` | J2UA | — | 割り当て (同上) |
