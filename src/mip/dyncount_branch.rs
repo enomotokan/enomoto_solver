@@ -87,15 +87,22 @@ pub(crate) fn main_on() -> bool {
     on() && !super::solver::in_submip_thread()
 }
 
-/// `DYNCOUNT` の行に足す項 (0 に戻す)
-pub(crate) fn fields(out: &mut Vec<String>) {
-    for (n, c) in NAMES.iter().zip(C.iter()) {
-        for (s, x) in ["j", "h", "d"].iter().zip(c.iter()) {
-            out.push(format!("\"b_{n}_{s}\":{}", x.swap(0, Relaxed)));
+/// 受け口 ([`super::dyncount::line`]) から呼ばれる、この領域の数え ([`C`]・[`CHECK`])。1 値に 3 つの数を持つので [`super::dyncount::Table`] と同じ口だけ合わせる
+pub(crate) struct Counts;
+
+pub(crate) static T: Counts = Counts;
+
+impl Counts {
+    /// 出力の項を足し、0 に戻す
+    pub(crate) fn take(&self, out: &mut Vec<String>) {
+        for (n, c) in NAMES.iter().zip(C.iter()) {
+            for (s, x) in ["j", "h", "d"].iter().zip(c.iter()) {
+                out.push(format!("\"b_{n}_{s}\":{}", x.swap(0, Relaxed)));
+            }
         }
-    }
-    for (n, c) in ["b_chk_nosb", "b_chk_nosb_diff", "b_chk_sb", "b_chk_sb_diff"].iter().zip(CHECK.iter()) {
-        out.push(format!("\"{n}\":{}", c.swap(0, Relaxed)));
+        for (n, c) in ["b_chk_nosb", "b_chk_nosb_diff", "b_chk_sb", "b_chk_sb_diff"].iter().zip(CHECK.iter()) {
+            out.push(format!("\"{n}\":{}", c.swap(0, Relaxed)));
+        }
     }
 }
 
