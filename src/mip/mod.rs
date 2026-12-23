@@ -146,6 +146,7 @@ mod hidnet;
 pub(crate) mod clique;
 pub(crate) mod alldiff;
 pub(crate) mod compsplit;
+pub(crate) mod subcompact;
 pub(crate) mod vbclq;
 pub(crate) mod objclq;
 pub(crate) mod sms;
@@ -1524,7 +1525,7 @@ fn solve_mip_inner(
     crate::simplex::mip_lp::set_seq_ipm(prev_seq);
     solver::MIP_THREADS_DEFAULT.store(prev_mt, std::sync::atomic::Ordering::Relaxed);
     // (サブ MIP の終わりでは出さない: 同じスレッドの外側の計時の途中の値になる。analysis/proofprop_20261123)
-    if env_str!("ENOMOTO_MIP_XPROF").is_some() && !params.submip {
+    if env_str!("ENOMOTO_MIP_XPROF").is_some() && (!params.submip || env_str!("ENOMOTO_MIP_DEBUG_AS_SUBMIP").is_some()) {
         crate::simplex::slope_intercept_dual::xprof("tail");
         // どのスレッドの計時か (スレッドごとに貯めるので、同じスレッドで 2 回出れば後の方が全部を含む)
         eprintln!("XPROFBLOCK {:?}", std::thread::current().id());
@@ -3319,6 +3320,12 @@ fn patch_user_cutoff(mut r: solver::MipResult, cutoff: f64, verbose: bool) -> so
 }
 
 pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: bool) -> solver::MipResult {
+    // 試作 `ENOMOTO_MIP_SUBCOMPACT` ([`subcompact`]): サブ MIP は固定された列を落とした問題にして解く (詰めた問題でもう一度ここに入る)
+    if params.submip && params.restarts == 0 && subcompact::on() {
+        if let Some(r) = subcompact::solve(p, &params, use_presolve) {
+            return r;
+        }
+    }
     // 試作 `HYBRID` の `e` ([`sideflow`]): サブ MIP (前処理の中の VB01 など) の中では、1 スレッドの副の流れの呼び口を止める
     // (サブ MIP の時間の上限を副の流れが食い、VB01 が解に届かなくなる。README 20 節)
     let _ys = params.submip.then(crate::cancel::suspend_yield);
@@ -12875,11 +12882,14 @@ fn premarg_restricts(n: usize, cost: Option<&[f64]>, is_int: &[bool], lo: &[f64]
     p.n == n && cost.is_none_or(|c| p.cost == c) && p.is_int == is_int && (0..n).all(|j| p.col_lo[j] >= lo[j] && p.col_up[j] <= up[j])
 }
 
+/// [`PREMARG_DOM`] の列の状態 (n, 目的, 整数の印, 下限, 上限)
+type PremargDom = (usize, Vec<f64>, Vec<bool>, Vec<f64>, Vec<f64>);
+
 thread_local! {
     /// [`premarg`] の `g`: 走っているプロービングの後のかけ直しの始め ([`premarg::now`])。入れ子の順
     static PM_REPRESOLVE: std::cell::RefCell<Vec<(f64, f64)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// [`premarg`] の `d`: この求解の前処理で、最後の支配の固定が 0 (捨てたものを含む) だったなら、そのときの列の状態 (n, 目的, 整数の印, 下限, 上限)
-    static PREMARG_DOM: std::cell::RefCell<Option<(usize, Vec<f64>, Vec<bool>, Vec<f64>, Vec<f64>)>> = const { std::cell::RefCell::new(None) };
+    static PREMARG_DOM: std::cell::RefCell<Option<PremargDom>> = const { std::cell::RefCell::new(None) };
 }
 
 /// [`probrep_on`]: 成果 0 だったプロービングに渡した問題の列の状態と、その回の含意・含意による境界
@@ -15075,6 +15085,24 @@ thread_local! {
 fn enum_row_key(prob: &MipProblem, dom: &domain::Domain, i: usize) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
+    // 試作 `ENOMOTO_MIP_SUBCOMPACT` ([`subcompact`]): 固定された列を落としたサブ MIP でも外側と同じ鍵になるように、列は外側の番号で、
+    // 両辺は固定された列の分を引いた値 (足し引きの順の丸めの差を消すため単精度) で作る
+    if subcompact::on() {
+        let km = subcompact::key_map(prob.n);
+        km.as_ref().map_or(prob.n, |m| m.0).hash(&mut h);
+        let mut fixed = 0.0f64;
+        for &(j, a) in &prob.rows[i] {
+            if dom.lo[j] == dom.up[j] {
+                fixed += a * dom.lo[j];
+            } else {
+                (km.as_ref().map_or(j, |m| m.1[j]), a.to_bits()).hash(&mut h);
+            }
+        }
+        for b in [prob.row_lo[i], prob.row_up[i]] {
+            ((b - fixed) as f32 + 0.0).to_bits().hash(&mut h);
+        }
+        return h.finish();
+    }
     prob.n.hash(&mut h);
     let mut fixed = 0.0f64;
     for &(j, a) in &prob.rows[i] {
