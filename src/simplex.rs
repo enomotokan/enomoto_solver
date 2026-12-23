@@ -838,6 +838,29 @@ fn cost_perturb_base(std: &StdForm) -> f64 {
     COST_PERTURB_BASE * max_abs_cost
 }
 
+/// 試作 `ENOMOTO_T_PRIMAL_BOUND_PERTURB` ([`slope_intercept_dual`] の主単体法への引き継ぎ): 上下限を外へ広げた写し。
+/// HiGHS `HEkk::initialiseBound` と同じ式: 基準 `base = 5e-7 × mult`、列ごとの乱数 `r = perturb_random(j)` (列番号のハッシュなので
+/// スレッド・種によらず決まる) で、下限 `l` は `|l| < 1` なら `l - r base`、それ以外は `l - r base |l|` (上限は向きを逆に)。
+/// 非基底の固定列 (`lb == ub`) は触らない。無限の境界はそのまま
+fn bound_perturbed_copy(std: &StdForm, nb_status: &[Option<NbStatus>], mult: f64) -> StdForm {
+    let mut sp = std.clone();
+    let base = mult * 5e-7;
+    for j in 0..std.n_total {
+        let (lo, hi) = (std.lb[j], std.ub[j]);
+        if lo == hi && nb_status[j].is_some() {
+            continue;
+        }
+        let r = perturb_random(j);
+        if lo.is_finite() {
+            sp.lb[j] = if lo.abs() < 1.0 { lo - r * base } else { lo - r * base * lo.abs() };
+        }
+        if hi.is_finite() {
+            sp.ub[j] = if hi.abs() < 1.0 { hi + r * base } else { hi + r * base * hi.abs() };
+        }
+    }
+    sp
+}
+
 /// 列番号 `j` の splitmix64 風ハッシュから作る [0, 1) の擬似乱数 (費用摂動・費用シフトの列ごとの揺らぎ)。
 fn perturb_random(j: usize) -> f64 {
     let mut h = (j as u64).wrapping_add(0x9E37_79B9_7F4A_7C15);
@@ -1354,6 +1377,8 @@ fn run_phase2_incremental(std: &StdForm, t: &mut Tableau, lu: &mut sparse_lu::Ft
     let floor = tunable!("ENOMOTO_T_STEEPEST_EDGE_FLOOR", STEEPEST_EDGE_FLOOR, f64);
     let min_pivot = tunable!("ENOMOTO_T_FT_MIN_PIVOT", FT_MIN_PIVOT, f64);
     let harris = tunable!("ENOMOTO_T_PRIMAL_HARRIS_TOL", PRIMAL_HARRIS_TOL, f64);
+    // 試作 `ENOMOTO_T_PRIMAL_PRICE_TOL` (調べ用、既定は `TOL` で前と同じ。analysis/shiftreg_20261223): 入る列を選ぶ被約費用の許容
+    let price_tol = tunable!("ENOMOTO_T_PRIMAL_PRICE_TOL", TOL, f64);
     // FTRAN・BTRAN・FT 更新・再分解トリガ (双対単体法と共有する部品)。
     let mut kernel = basis_kernel::BasisKernel::new(m, FT_MAX_UPDATES);
     let use_devex = tunable!("ENOMOTO_HANDOFF_INC_DEVEX", 1u8, u8) != 0;
@@ -1510,11 +1535,11 @@ fn run_phase2_incremental(std: &StdForm, t: &mut Tableau, lu: &mut sparse_lu::Ft
             }
             let dj = d[j];
             let (eligible, dir) = match st {
-                NbStatus::Lower => (dj < -TOL, 1.0),
-                NbStatus::Upper => (dj > TOL, -1.0),
+                NbStatus::Lower => (dj < -price_tol, 1.0),
+                NbStatus::Upper => (dj > price_tol, -1.0),
                 NbStatus::Zero => (true, if dj < 0.0 { 1.0 } else { -1.0 }),
             };
-            if !(eligible && dj.abs() > TOL) {
+            if !(eligible && dj.abs() > price_tol) {
                 continue;
             }
             if stall.bland_mode {

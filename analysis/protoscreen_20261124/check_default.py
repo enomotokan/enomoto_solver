@@ -188,6 +188,9 @@ LCGBANK_FIX の `b` だけで 8765、OBJRAT はこの 6 問の道筋を変えな
 強分枝の子の値を、止めた時点の双対からの安全な下界にする)。mik-250-20-75-4 (8933 → 7039) のノード数が変わった (目的値は同じ。2 回解いて同じ。
 この問題は強分枝の子が上限に当たる 28 問の 1 つ) ので、`ref_default.json` を書き直した。ほかの 5 問は一致。
 `ENOMOTO_MIP_SBCAPLB=0` を引数で渡すと前の基準 (8933) と全部一致する。
+2026-12-23 (3 回目、利用者の了承・HEAD5 の依頼、analysis/rr2_20261223 の 7 節): `ENOMOTO_MIP_RR2FIX` を既定 `WS` にした (ROOTRESTART2 の根の判定の直し)。
+mik-250-20-75-4 (7039 → 10283) のノード数が変わった (目的値は同じ。2 回解いて同じ。P58 1T の WS の腕と同じノード数) ので、`ref_default.json` を書き直した。
+ほかの 5 問は一致。`ENOMOTO_MIP_RR2FIX=0` を引数で渡すと前の基準 (7039) と全部一致する。
 """
 import json, os, subprocess, sys
 from pathlib import Path
