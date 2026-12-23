@@ -1086,6 +1086,49 @@ thread_local! {
     static EXT_POLISH_ITERS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
+/// 診断 (道筋は変えない、analysis/nodesep_20261222 5.21、HEAD5 の依頼): 双対単体法の反復と、仕上げの範囲の確かめ (A2、`ENOMOTO_T_DUAL_RANGE_CHECK`) の数え。
+/// [全反復, 仕上げに入った回, 仕上げの反復, 反転した回 (仕上げ 1 回につき 1 回まで数える), 反転した列, 反転の後の仕上げの反復, 反転の後に反復の上限・打ち切りで終わった回]
+pub(crate) static RANGECHK_DIAG: [std::sync::atomic::AtomicU64; 7] = [const { std::sync::atomic::AtomicU64::new(0) }; 7];
+/// 診断 [`RANGECHK_DIAG`] の続き: 範囲の確かめで反転しなかった列の |d| × 幅の合計 ÷ (`TOL` · max(1, |目的|)) の
+/// [確かめた回, 0 より大きい回, 1 を越えた回, 最大の倍率 (f64 のビット)]。数えるのは `ENOMOTO_MIP_LOG` のときだけ (目的値を計算するので)
+pub(crate) static RANGECHK_MISSED: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
+
+fn rangechk_diag_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_LOG").is_some())
+}
+
+fn rangechk_note_missed(ratio: f64) {
+    use std::sync::atomic::Ordering::Relaxed;
+    RANGECHK_MISSED[0].fetch_add(1, Relaxed);
+    if ratio > 0.0 {
+        RANGECHK_MISSED[1].fetch_add(1, Relaxed);
+    }
+    if ratio > 1.0 {
+        RANGECHK_MISSED[2].fetch_add(1, Relaxed);
+    }
+    // 正の f64 はビットの並びと大小が同じ
+    RANGECHK_MISSED[3].fetch_max(ratio.max(0.0).to_bits(), Relaxed);
+}
+
+fn rcd_add(k: usize, v: u64) {
+    RANGECHK_DIAG[k].fetch_add(v, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// [`RANGECHK_DIAG`] を 1 行で出す (`ENOMOTO_MIP_LOG`、外側の求解の終わり)
+pub(crate) fn rangechk_summary() {
+    let v: Vec<u64> = RANGECHK_DIAG.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
+    eprintln!(
+        "RANGECHK: dual simplex iterations {} (polish calls {}, polish iterations {}); range-check flips: polish calls with flips {}, columns flipped {}, polish iterations after a flip {}, of those calls ended by a limit {}",
+        v[0], v[1], v[2], v[3], v[4], v[5], v[6]
+    );
+    let w: Vec<u64> = RANGECHK_MISSED.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
+    eprintln!(
+        "RANGECHK missed: checks {}, with a missed gain > 0 {}, sum over TOL*max(1,|obj|) > 1 {}, max ratio {:.3e}",
+        w[0], w[1], w[2], f64::from_bits(w[3])
+    );
+}
+
 /// 打ち切り条件を設定する (`None` で解除)。打ち切りの理由を消す。
 pub(crate) fn set_ext_control(c: Option<ExtControl>) {
     EXT_CTRL.with(|x| x.set(c));
@@ -1222,6 +1265,7 @@ fn dl_slow_on() -> bool {
 
 fn ext_check(iter_idx: usize, stage_b: bool, bound: impl FnOnce() -> f64) -> bool {
     EXT_ITERS.with(|x| x.set(x.get() + 1));
+    rcd_add(0, 1);
     let Some(mut c) = EXT_CTRL.with(|x| x.get()) else { return false };
     // `ENOMOTO_MIP_NODECUT_LIVE`・`ENOMOTO_MIP_NODECUT_STAT` ([`ExtLive`]): 既定では `EXT_LIVE_ON` が偽で何もしない
     let mut nc: Option<NcRec> = None;
@@ -9012,8 +9056,15 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
     // あっても「最適」になる (fuzz_smallcoef 種 1404: 費用 −1e-6・係数 71240 の列が d'_j ≈ 1e-11 で動かない)。幅の有限な非基底の列で、
     // 被約費用に幅を掛けた目的の改善の上限 |d'_j| (ub'_j − lb'_j) (尺度によらず元の問題と同じ値) が `TOL` を越えるものを反対側の境界へ
     // 反転して、このループ (真の被約費用) を続ける。反転は `HANDOFF_MAX_ROUNDS` 回まで (越えたら前の形のとおり今の点を返す)
-    let range_check = tunable!("ENOMOTO_T_DUAL_RANGE_CHECK", 1usize, usize) != 0;
+    let range_check_mode = tunable!("ENOMOTO_T_DUAL_RANGE_CHECK", 1usize, usize);
+    let range_check = range_check_mode != 0;
+    // `=2` (試作、analysis/nodesep_20261222 5.21): 反転の利得 |d| × 幅を、絶対の `TOL` でなく、その点の目的値の大きさに対する
+    // 丸めの目安 `TOL` · max(1, |目的|) と比べる (smallcoef 4.1 節の案 A2 の元の形「1e-9 (1 + |目的|)」。新しい数はない)。
+    // net12 の木では、許容の内の d (2e-10〜1e-9、行の双対の雑音) に幅 2〜6 を掛けた 1e-9〜6e-9 (目的 132 に対して相対 1e-11) で反転し、
+    // 主の実行不能行 400〜1500 本を仕上げの Dantzig の規則で直すのに 1 本 2000〜57000 反復かかっていた
+    let range_rel = range_check_mode == 2;
     let mut range_rounds = 0usize;
+    rcd_add(1, 1);
 
     // 作業 #5 M2 (主ループの `infeas_check!` と同じ考え): 実行不能を結論する直前に、(1) 更新済みの分解なら
     // 再分解してやり直し、(2) Farkas の証明([`infeasibility_certified`]、真の境界)が成り立たなければ LU の閾値を
@@ -9106,7 +9157,14 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
             return None; // 同時実行の相手が先に結論を出した
         }
         EXT_POLISH_ITERS.with(|x| x.set(x.get() + 1));
+        rcd_add(2, 1);
+        if range_rounds > 0 {
+            rcd_add(5, 1);
+        }
         if ext_check(iter_idx, false, || f64::NEG_INFINITY) {
+            if range_rounds > 0 {
+                rcd_add(6, 1);
+            }
             xprof("main_ext");
             return None; // 外部の打ち切り条件 (分枝限定法の LP)
         }
@@ -9231,23 +9289,62 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
             }
             // A2 (`range_check`、上の宣言を参照): 許容 (`dual_tol`) の内でも、幅いっぱいに動かすと目的が `TOL` を越えて良くなる列
             if true_dual_feasible && range_check && range_rounds < HANDOFF_MAX_ROUNDS {
-                let range_flips: Vec<usize> = (0..n_total)
-                    .filter(|&j| {
-                        let (lo, hi) = (std.lb[j], std.ub[j]);
-                        if !(lo.is_finite() && hi.is_finite()) || lo == hi {
-                            return false;
+                // `=2` の目安: 今の点の目的値 (標準形の費用で。尺度をかけても利得と同じ倍率で動く)
+                // 診断 `RANGECHK` (`ENOMOTO_MIP_LOG`、道筋は変えない): 反転しなかった列の |d| × 幅の合計 (見逃した量) を、`=2` の目安に対する倍率で数える
+                let rc_diag = rangechk_diag_on();
+                let obj_abs = if range_rel || rc_diag {
+                    let mut obj = 0.0f64;
+                    for j in 0..n_total {
+                        let xj = match basis_pos[j] {
+                            Some(pos) => x_b[pos],
+                            None => match nb_status[j] {
+                                Some(NbStatus::Lower) => std.lb[j],
+                                Some(NbStatus::Upper) => std.ub[j],
+                                _ => 0.0,
+                            },
+                        };
+                        if std.c[j] != 0.0 && xj.is_finite() {
+                            obj += std.c[j] * xj;
                         }
-                        let noise = round_k * d_mag[j];
-                        match nb_status[j] {
-                            Some(NbStatus::Lower) => true_d[j] < -noise && -true_d[j] * (hi - lo) > TOL,
-                            Some(NbStatus::Upper) => true_d[j] > noise && true_d[j] * (hi - lo) > TOL,
-                            _ => false,
-                        }
-                    })
-                    .collect();
+                    }
+                    obj.abs()
+                } else {
+                    0.0
+                };
+                let gain_tol = if range_rel { TOL * obj_abs.max(1.0) } else { TOL };
+                // 列 `j` の、向きの誤った被約費用で幅いっぱいに動かしたときの目的の改善の上限 (雑音を越えないなら 0)
+                let range_gain = |j: usize| -> f64 {
+                    let (lo, hi) = (std.lb[j], std.ub[j]);
+                    if !(lo.is_finite() && hi.is_finite()) || lo == hi {
+                        return 0.0;
+                    }
+                    let noise = round_k * d_mag[j];
+                    match nb_status[j] {
+                        Some(NbStatus::Lower) if true_d[j] < -noise => -true_d[j] * (hi - lo),
+                        Some(NbStatus::Upper) if true_d[j] > noise => true_d[j] * (hi - lo),
+                        _ => 0.0,
+                    }
+                };
+                if rc_diag {
+                    let missed: f64 = (0..n_total).map(|j| range_gain(j)).filter(|&g| g <= gain_tol).sum();
+                    rangechk_note_missed(missed / (TOL * obj_abs.max(1.0)));
+                }
+                let range_flips: Vec<usize> = (0..n_total).filter(|&j| range_gain(j) > gain_tol).collect();
                 if !range_flips.is_empty() {
+                    if range_rounds == 0 {
+                        rcd_add(3, 1);
+                    }
+                    rcd_add(4, range_flips.len() as u64);
                     if env_str!("ENOMOTO_DEBUG_EXT_ITERS").is_some() {
                         eprintln!("DEBUG_EXT: polish range-check flips={} round={range_rounds} at polish_iter={iter_idx}", range_flips.len());
+                        // 診断 (道筋は変えない): 反転する列の被約費用・幅・丸めの目安・列の非零 (net12 の調べ、nodesep 5.21)
+                        for &j in range_flips.iter().take(8) {
+                            let col: Vec<String> = std.cols.col(j).iter().take(6).map(|&(i, v)| format!("{i}:{v:.3e}")).collect();
+                            eprintln!(
+                                "DEBUG_EXT:   flip j={j} (rows {m}, n_total {n_total}) {:?} d={:.3e} lb={:.3e} ub={:.3e} gain={:.3e} mag={:.3e} c={:.3e} nnz={} col=[{}]",
+                                nb_status[j], true_d[j], std.lb[j], std.ub[j], true_d[j].abs() * (std.ub[j] - std.lb[j]), d_mag[j], std.c[j], std.cols.col(j).len(), col.join(" ")
+                            );
+                        }
                     }
                     for &j in &range_flips {
                         nb_status[j] = Some(match nb_status[j] {
@@ -9262,6 +9359,10 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
                     lu.solve_into(&compute_rhs_plain(std, nb_status), &mut lu_scratch, &mut x_b);
                     noise_feasible.fill(false);
                     infeasible_rows.rebuild(m, |i| row_infeasible_plain(std, basis, &x_b, &noise_feasible, i, tol_floor));
+                    if env_str!("ENOMOTO_DEBUG_EXT_ITERS").is_some() {
+                        let s: f64 = infeasible_rows.rows.iter().filter_map(|&i| row_deviation_plain(std, basis, &x_b, &noise_feasible, i, tol_floor).map(|(_, mag)| mag)).sum();
+                        eprintln!("DEBUG_EXT:   after the flips: infeasible rows {} sum {s:.3e}", infeasible_rows.rows.len());
+                    }
                     stall_count = 0;
                     continue;
                 }

@@ -180,6 +180,14 @@ LCGBANK_FIX の `b` だけで 8765、OBJRAT はこの 6 問の道筋を変えな
 書き直した。ほかの 5 問は一致。内訳: ROWKEEP だけで 5667、ROWKEEP + CLAUSELEN で 6757、DET1T の `F`・`G` はこの 6 問の道筋を変えない
 (`ENOMOTO_MIP_ROWKEEP=0` だけ渡すと 7341、`ENOMOTO_MIP_DET1T=onilkWP` だけ渡すと 6757、`ENOMOTO_MIP_CLAUSELEN=0` だけ渡すと 5667)。
 `ENOMOTO_MIP_ROWKEEP=0 ENOMOTO_MIP_DET1T=onilkWP ENOMOTO_MIP_CLAUSELEN=0` を引数で渡すと前の基準と全部一致する。
+2026-12-23 (利用者の了承・HEAD5 の依頼、analysis/dynparam_20261223/objprobe.md の 8・9 節): カットのループの中の OBJPROBE (被約費用の固定) の門
+`ENOMOTO_T_MIP_OBJPROBE_GAP` 0.1 と見切り `ENOMOTO_T_MIP_OBJPROBE_P_STREAK` 3 を既定の道から外した (毎ラウンド回す)。qnet1 (7 → 19)・mik-250-20-75-4
+(6757 → 8933) のノード数が変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。ほかの 4 問は一致。
+`ENOMOTO_MIP_OBJPROBE_GATE=1` を引数で渡すと前の基準 (7・6757) と全部一致する。
+2026-12-23 (2 回目、利用者の了承・HEAD5 の依頼、analysis/dynparam_20261223/sbiter.md の 6 節): `ENOMOTO_MIP_SBCAPLB` を既定で入にした (反復の上限で止まった
+強分枝の子の値を、止めた時点の双対からの安全な下界にする)。mik-250-20-75-4 (8933 → 7039) のノード数が変わった (目的値は同じ。2 回解いて同じ。
+この問題は強分枝の子が上限に当たる 28 問の 1 つ) ので、`ref_default.json` を書き直した。ほかの 5 問は一致。
+`ENOMOTO_MIP_SBCAPLB=0` を引数で渡すと前の基準 (8933) と全部一致する。
 """
 import json, os, subprocess, sys
 from pathlib import Path

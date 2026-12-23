@@ -591,12 +591,6 @@ impl<L: MipLp> Solver<'_, L> {
         }
     }
 
-    /// 木の交換比 g (下界の伸びの和 ÷ 手間の和)。観測がない (ROWKEEP が切・まだノードがない) なら None
-    /// (試作 `ENOMOTO_MIP_TSBE` が分離の速さと比べる)
-    pub(super) fn rk_tree_rate(&self) -> Option<f64> {
-        (self.rk.tree[2] > 0.0 && self.rk.tree[1] > 0.0).then(|| self.rk.tree[0] / self.rk.tree[1])
-    }
-
     /// 木のプールのラウンドの結果: 戻した行の数 `k`、解き直しの下界の伸び `gain`、手間 `w`
     pub(super) fn rk_round_obs(&mut self, gain: f64, w: f64, k: u64) {
         let _tm = tm(6);
