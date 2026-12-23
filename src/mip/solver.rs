@@ -10564,10 +10564,14 @@ pub(crate) fn rr2fix(c: char) -> bool {
 /// できていて、根 k でも根の再スタートを通しそうなとき ([`Solver::rr2_value`] が真)、前の根の再スタートの成果を見て通さない
 /// ([`Solver::rstprev_block`])。swath1 は s ([`rr2fix`]) で根の再スタートを 2〜4 回重ね、そのたびに根の LP の非零が増え (31489 → 63243)、
 /// 根の下界はほとんど伸びなかった (+0.0〜0.5、ギャップは約 38)。
-/// - `n`: 根 k の LP の非零 (固定でない列の、行の非零。`root LP size` の行と同じ数え方) が根 k−1 以上なら通さない (再スタートで LP が縮んでいない)
-/// - `b`: 根 k の下界 − 根 k−1 で再スタートを決めたときの下界が、そのときのギャップ (暫定解 − 下界) の 1% 未満なら通さない (決め打ちの 1%)
-/// - `r`: `b` の 1% を使わない形。前の再スタートで上がった下界 ÷ そのためにかかった秒 (根 k−1 で決めてから今まで) が、根 k−1 の判定で
-///   木に見込んだ速さ (そのときのギャップ ÷ 木の手間の見込み w、[`Solver::rr2_tree_work`]) に届かなければ通さない
+/// 条件は 2 つの組に分かれ、文字のある組の条件がすべて当たったときだけ通さない (組の中は「または」、組どうしは「かつ」)。
+/// - LP の組 `n`: 根 k の LP の非零 (固定でない列の、行の非零。`root LP size` の行と同じ数え方) が根 k−1 以上 (再スタートで LP が縮んでいない)
+/// - 下界の組 `b`・`r` (どちらかが当たれば当たり):
+///   - `b`: 根 k の下界 − 根 k−1 で再スタートを決めたときの下界が、そのときのギャップ (暫定解 − 下界) の 1% 未満 (決め打ちの 1%)
+///   - `r`: `b` の 1% を使わない形。前の再スタートで上がった下界 ÷ そのためにかかった秒 (根 k−1 で決めてから今まで) が、根 k−1 の判定で
+///     木に見込んだ速さ (そのときのギャップ ÷ 木の手間の見込み w、[`Solver::rr2_tree_work`]) に届かない
+/// 例: `nr` は「LP が縮まず、かつ下界の伸びの速さが木に届かない」ときだけ通さない (HEAD5 の指示 2026-12-23)。`r` だけは、turia の根 1
+/// (前の再スタートで非零 761355 → 77266〜120218 と縮んだのに、下界の伸び 0.2 で止めた) を止めてしまい、WS の得を減らした (146 → 186 秒)。
 /// `1` は `nb`。時計は [`rr2_now`] (1 スレッドは手間の秒)
 pub(crate) fn rstprev(c: char) -> bool {
     env_str!("ENOMOTO_MIP_RSTPREV").is_some_and(|v| v != "0" && v != "off" && (v.contains(c) || (v == "1" && (c == 'n' || c == 'b'))))
@@ -40651,11 +40655,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.verbose {
             eprintln!(
                 "MIP: RSTPREV {tag}: root {} nonzeros {nnz:.0} vs previous {:.0}, root bound {lb:.6e} vs previous {:.6e} (gain {gain:.3e}, previous gap {:.3e}), \
-                 gain rate {rate:.3e}/s over {dt:.2}s vs tree rate {tree_rate:.3e}/s -> block n {n} b {b} r {r}",
-                self.params.restarts, pv.nnz, pv.lb, pv.gap
+                 gain rate {rate:.3e}/s over {dt:.2}s vs tree rate {tree_rate:.3e}/s -> block n {n} b {b} r {r} (rule {})",
+                self.params.restarts, pv.nnz, pv.lb, pv.gap, if rstprev('n') && (rstprev('b') || rstprev('r')) { "n and (b or r)" } else { "any" }
             );
         }
-        n || b || r
+        // 組ごと: 文字のある組の条件がすべて当たったら通さない (LP の組 n、下界の組 b・r)
+        let lp_grp = !rstprev('n') || n;
+        let lb_grp = !(rstprev('b') || rstprev('r')) || b || r;
+        lp_grp && lb_grp
     }
 
     /// [`rstprev`]: 今の根で再スタートを決めた記録を残す (次の根の LP が解けたら [`Self::rr2_root_done`] が前の根の記録に移す)
