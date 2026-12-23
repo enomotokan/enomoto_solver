@@ -102,6 +102,28 @@
     足したのは表を作るたびの OnceLock の読み 1 回だけ。
 - 入れるときは、その時点の先端に `apply_fixhash.py` をかけ、build の残りのエラーを直し、check_default・fuzz 1T/4T・cargo test を通して push する。
 
+### 8.1 入れた (Gkoa、2026-12-23、HEAD5 の依頼。コミット aaa2131a9)
+
+- 先端 eaef3551b に `apply_fixhash.py` をかけた。82 ファイルで、完全名 560・`::new()` 282・`with_capacity` 12・`from` 2・`use` 11 を差し替えた。
+  build の残りのエラーは 0。
+- 足りなかった直しは 1 つだけ: `src/presolve/redundancy.rs` の `use crate::fixhash::HashMap` がテストでしか使われなくなり、未使用の警告が出た。
+  これを `#[cfg(test)]` にした (自前のハッシュの 3 か所は std の型のまま)。警告の数は入れる前と同じ。
+- check_default (固定の種): 全部一致 (ノード数まで基準と同じ。`fixhash/check_default.out`)。変わった問題はない。
+- cargo test: 557 通過、`tests/no_std_hash.rs` 通過、4T の `mip::` 242 通過。
+- fuzz 一式 (`analysis/cleanup_20261223/fuzz_def.sh`、出力 `fixhash/fuzz_def.out`): 1T・4T とも 15 種すべて bad 0。
+  slack は 1000 問で食い違い 0、symrestart は種 200 で bad 0。
+- 1T の決定性 (`fixhash/det1t.sh`、`fixhash/det1t.jsonl`、30n20b8・mas76・swath1、1T・種 2・300 秒、2 回ずつ): ノード数は 2 回とも一致した。
+
+| 問題 | 1 回目 (ノード 秒) | 2 回目 (ノード 秒) |
+|---|---|---|
+| 30n20b8 | 207 32.6 | 207 32.2 |
+| mas76 | 92571 24.6 | 92571 26.6 |
+| swath1 | 2473 37.2 | 2473 41.6 |
+
+- `ENOMOTO_MIP_FIXHASH=0` (`off`) で種をプロセスごとの乱数に戻す道は残した。
+- 新しく std の HashMap・HashSet を書くと `no_std_hash` の試験で落ちる。`crate::fixhash` を使う。
+  merge でぶつかったら、自分の側で `apply_fixhash.py` をかけ直せば揃う (何度かけても同じ)。
+
 ## 9. PRBEXT の回帰 (ns1760995 1T で前処理が時間の上限を越える。GZRx が発見、HEAD5 の依頼)
 
 ### 9.1 直し 1: 列の探りで前処理の期限を列ごとに見る (不具合の直し、既定)
@@ -337,3 +359,36 @@
   延びても期限の前に終わった問題を見落としている恐れがある (Ei45 の指摘)。ログは残っていないので、結果の行から候補 5 問
   (neos-4724674-aorere・reblock420: def のノードが p0 より大きく少ない。neos-4260495-otere・opm2-z12-s8・neos-4408804-prosna: def の下界が弱い) を拾い、
   Gzxc に def・efg・p0 × 120 秒で頼んだ。
+
+## 14. `ENOMOTO_MIP_PRBEXT2=efg` を既定にする (2026-12-23、利用者の承認・親 HEAD5 の依頼)
+
+- 中身: `src/mip/mod.rs` の `prbext2` の既定を `efg` にした。`ENOMOTO_MIP_PRBEXT2=0`・`off` で前の形 (PRBEXT の延長をそのまま使う) に戻る。
+  - `e`: 延長は行の列挙だけ (列の探りは今の上限で止まる)。
+  - `f`: 延長は 1 回の解きの最初の P だけ。
+  - `g`: 延長に数える得は、固定した列と実際に消える同値の列だけ (13 節)。
+- 判断の材料 (9.4・13 節と各セッションの測り):
+  - 既定の PRBEXT で前処理が終わらない 4 問 (ns1760995・neos-5273874-yomtsa・neos-578379・triptim7) は、efg ですべて前処理を抜ける。
+  - ex9・ex10 の得は残る。P58 1T (Ei45、600 秒・種 1) で道筋が動くのは mzzv42z だけで、58 問の比は ef 0.997・efg 0.996。
+  - P58 4T (H7if) は ef/def 0.970 (95% の幅 0.911〜1.032)、解けた数 52/52。
+  - neos-578379 の efg と p0 の全体の秒 (種 1〜3): efg 188/159/278 秒、p0 202/204/197 秒。
+- 先端 (e3c396b53 + この変更) での既定と `PRBEXT2=0` の比べ (1T・種 1、`prbext/default/check_dir.sh`・`check_dir.txt`、ログは `*.err.gz`):
+
+  | 問題 (秒の上限) | 形 | 状態 | 秒 | 延長の行 | P の秒の和 | 根の LP に入る |
+  |---|---|---|---|---|---|---|
+  | mzzv42z (300) | 既定 (efg) | 最適 −20540 | 21.0 | 1 | 8.3 | 入る |
+  | | PRBEXT2=0 | 最適 −20540 | 23.4 | 2 | 11.8 | 入る |
+  | neos-5273874-yomtsa (120) | 既定 (efg) | 時間切れ・下界 −0.01406 | 120.1 | 0 | 14.7 | 入る |
+  | | PRBEXT2=0 | 時間切れ・下界なし | 120.2 | 1 | 108.7 | 入らない (前処理を抜けない) |
+  | triptim7 (120) | 既定 (efg) | 時間切れ・下界 1004.96 | 120.0 | 0 | 27.3 | 入る |
+  | | PRBEXT2=0 | 時間切れ・下界なし | 120.0 | 1 | 117.3 | 入らない (前処理を抜けない) |
+
+  これまでの測りと同じ向き: 既定では延長が止まって前処理が終わり、`=0` では yomtsa・triptim7 の前処理が上限まで延びる。
+- 確かめ: check_default (`prbext/default/check_default.out`): 6 問とも基準と一致 (基準は取り直していない)。fuzz 一式 1T・4T (`prbext/default/fuzz_t1.out`・`fuzz_t4.out`): 13 本すべて bad 0 (tiny の refbad 1 は HiGHS 側の既知の件)。cargo test は push_checked で通した。
+- 残る心配: reblock420 の 4T で、efg の下界が 3 つの種すべてで def より悪い (H7if の `prbext/res_t4_efg_H7if.jsonl`)。
+  - 300 秒の下界 (最小化。種 1/2/3): def −7.235e8 / −7.466e8 / −6.652e8、efg −7.694e8 / −7.691e8 / −7.664e8。
+  - ノード: def 7427 / 7350 / 6170、efg 5109 / 5636 / 5189 (efg は 2〜3 割少ない)。
+  - 根の下界は efg −8.0977e8・def −8.0944e8 で、efg の前処理の後の根がわずかに弱い。暫定解は efg が種 1・2 で良く、種 3 で悪い。
+  - 原因は HNG2 が切り分けた (analysis/prbext2_ei45_20261223/README.md の 7 節)。`e` で列の探りの延長を止めたため、2 パス目の 0-1 の固定を
+    1T で 90 列・4T で 23 列取り逃す (`g` の数え方の漏れではない)。7.4 節で「固定が出る間だけ延ばす」形を試し、neos-578379・ns1760995 が
+    止まらないので閉じた。4T の「ノードが少ない」は 120 秒では再現せず、走りごとの揺れ。
+- fixhash (`fixhash/`) はまだ src に入れていない (入れる時は HEAD5 が決める)。

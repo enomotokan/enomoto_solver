@@ -28,7 +28,7 @@
 //! - 診断: 求解の終わりに `MIP: EQLIT {...}` (通算) を 1 行出す。`ENOMOTO_MIP_EQLIT_DIAG=1` なら回ごとにも出す。
 use super::conflict_pool::{Lit, LitConflictPool};
 use super::problem::MipProblem;
-use std::collections::{HashMap, HashSet};
+use crate::fixhash::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 fn val() -> &'static str {
@@ -248,7 +248,7 @@ pub(crate) fn reduce(p: &MipProblem, pool: &mut LitConflictPool, impl_edges: &[(
     res.fix = fix.iter().copied().filter(|f| !oldfix.contains(&f.0)).collect();
     add(4, res.fix.len() as u64);
     // 代表の表 (衝突の組の文字 → 代表の文字)
-    let mut rep: HashMap<u32, u32> = HashMap::new();
+    let mut rep: HashMap<u32, u32> = HashMap::default();
     let fixed: HashSet<usize> = out.fix.iter().map(|f| f.0).collect();
     let mut eqv: Vec<(usize, usize, bool)> = Vec::new();
     for &(r, j, neg) in &out.equiv {
@@ -273,10 +273,10 @@ pub(crate) fn reduce(p: &MipProblem, pool: &mut LitConflictPool, impl_edges: &[(
     if !rep.is_empty() {
         for (c, _, lbd) in &meta {
             let mut any = false;
-            let mut seen: HashSet<u32> = HashSet::new();
+            let mut seen: HashSet<u32> = HashSet::default();
             let mut taut = false;
             let mut d: Vec<Lit> = Vec::with_capacity(c.len());
-            let mut other: HashSet<(usize, bool, u64)> = HashSet::new();
+            let mut other: HashSet<(usize, bool, u64)> = HashSet::default();
             for l in c {
                 match lit01(p, l) {
                     Some(a) => {
@@ -325,7 +325,7 @@ pub(crate) fn reduce(p: &MipProblem, pool: &mut LitConflictPool, impl_edges: &[(
     if n_rw > 0 {
         let keys: Vec<Key> = newc.iter().map(|(c, _)| key(c)).collect();
         let mut alive = vec![true; newc.len()];
-        let mut first: HashMap<&Key, usize> = HashMap::new();
+        let mut first: HashMap<&Key, usize> = HashMap::default();
         for i in 0..keys.len() {
             if let Some(&k) = first.get(&keys[i]) {
                 // 同じ節: 書き直していない方を残す
@@ -341,7 +341,7 @@ pub(crate) fn reduce(p: &MipProblem, pool: &mut LitConflictPool, impl_edges: &[(
             }
         }
         // 文字 → 節の番号 (生きている節)
-        let mut occ: HashMap<(usize, bool, u64), Vec<usize>> = HashMap::new();
+        let mut occ: HashMap<(usize, bool, u64), Vec<usize>> = HashMap::default();
         for i in 0..keys.len() {
             if alive[i] {
                 for &l in &keys[i] {
@@ -411,14 +411,14 @@ pub(crate) fn reduce(p: &MipProblem, pool: &mut LitConflictPool, impl_edges: &[(
         }
         let n_link = rows.len() as u64;
         // 列 → (代表の列, 否定か)
-        let mut cmap: HashMap<usize, (usize, bool)> = HashMap::new();
+        let mut cmap: HashMap<usize, (usize, bool)> = HashMap::default();
         for &(r, j, neg) in &eqv {
             cmap.insert(j, (r, neg));
         }
         let mut n_rr = 0u64;
         for (i, row) in p.rows.iter().enumerate() {
             // 同じ代表に写る列が 2 本以上あるか
-            let mut reps: HashSet<usize> = HashSet::new();
+            let mut reps: HashSet<usize> = HashSet::default();
             let mut hit = false;
             for &(j, _) in row {
                 let r = cmap.get(&j).map_or(j, |x| x.0);
@@ -430,7 +430,7 @@ pub(crate) fn reduce(p: &MipProblem, pool: &mut LitConflictPool, impl_edges: &[(
             if !hit {
                 continue;
             }
-            let mut coef: HashMap<usize, f64> = HashMap::new();
+            let mut coef: HashMap<usize, f64> = HashMap::default();
             let mut k = 0.0;
             for &(j, a) in row {
                 match cmap.get(&j) {

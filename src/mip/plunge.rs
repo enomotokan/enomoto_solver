@@ -1,5 +1,6 @@
 //! 試作 `ENOMOTO_MIP_PLUNGEDEEP` (既定は切。HEAD5 の依頼・利用者の承認、analysis/plunge_20261222): `ENOMOTO_MIP_DFSBB=2` (HiGHS 型、既定) の
-//! 外側の木の潜り方を変える。値の文字 (`l`・`t`・`r` のどれか 1 つ):
+//! 外側の木の潜り方を変える。値の文字 `l` (`t`・`r`・`n` は 2026-12-23 に選ぶコードを消した。analysis/plunge_20261222 の 8 節・analysis/cleanup_20261223。
+//! 以下の `t`・`r`・`n` の説明と当たりの数えは記録として残し、数えは診断の表示にだけ使う):
 //! - `l`: 底まで潜る。潜りの途中ではノード数 (`ENOMOTO_T_MIP_HGS_PLUNGE_NODES`、100) でも深さ (`ENOMOTO_T_MIP_PLUNGE_DEPTH_MAX`、200) でも
 //!   止めない。100 は、1 本の潜りが終わった後に兄弟へ戻るか待ち行列へ移るかの判断にだけ使う。HiGHS v1.16.1 の `dive` と同じ形
 //!   (HighsSearch.cpp:1790-1805 は葉か刈り込みまで進み、深さの上限はない。`plungeLimit` の 100 は `processWorkerNodes` で潜りの後に
@@ -42,12 +43,12 @@
 
 use super::hybrid::ArmStats;
 
-/// `ENOMOTO_MIP_PLUNGEDEEP` の型 (`l`・`t`・`r`・`n` = 必要の見込みを掛けた `t`) と、`f` (成果を割合の形に) があるか。なければ `None`
+/// `ENOMOTO_MIP_PLUNGEDEEP` の型 (`l` だけ) と、`f` (成果を割合の形に) があるか。なければ `None`
 pub(crate) fn mode() -> Option<(char, bool)> {
     static V: std::sync::OnceLock<Option<(char, bool)>> = std::sync::OnceLock::new();
     *V.get_or_init(|| {
         let v = env_str!("ENOMOTO_MIP_PLUNGEDEEP")?.to_ascii_lowercase();
-        v.chars().find(|c| matches!(c, 'l' | 't' | 'r' | 'n')).map(|m| (m, v.contains('f')))
+        v.contains('l').then(|| ('l', v.contains('f')))
     })
 }
 
@@ -105,11 +106,10 @@ const DB: usize = 16;
 const DW: usize = 8;
 
 pub(crate) struct Plunge {
-    /// `l`・`t`・`r`、数えるだけなら `'-'`
+    /// `l`、数えるだけなら `'-'`
     pub mode: char,
     /// 成果を割合の形にする (`f`)
     frac: bool,
-    rng: u64,
     pub cur: Option<Ep>,
     pub arms: [ArmAcc; 2],
     /// Thompson 抽出の当たりの数え ([兄弟, 待ち行列])
@@ -155,13 +155,10 @@ fn lsub2(a: f64, b: f64) -> f64 {
 }
 
 impl Plunge {
-    pub(crate) fn new(mode: char, frac: bool, seed: u64) -> Plunge {
-        // 種から作る (0 にならないように定数を混ぜる)。ほかの乱数とは別
-        let rng = (seed ^ 0x504C_554E_4745_4450).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    pub(crate) fn new(mode: char, frac: bool) -> Plunge {
         Plunge {
             mode,
             frac,
-            rng,
             cur: None,
             arms: [ArmAcc::default(); 2],
             hits: [ArmStats::default(), ArmStats::default()],
@@ -186,19 +183,9 @@ impl Plunge {
         self.mode != '-'
     }
 
-    fn next_u64(&mut self) -> u64 {
-        let mut x = self.rng;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        self.rng = x;
-        x
-    }
-
     /// 1 回の潜りが終わった: 成果を記す。`held(id, gen)` は積んだ子がまだ待ち行列にあるか。`inf`・`obj` は実行不能・目的の上限で閉じた葉の数え
     /// `cutoff` は打ち切り値 (暫定解がなければ無限)、`glb` は大域の下界。
     /// 必要の見込み = (打ち切り値 − 始めのノードの下界) ÷ (打ち切り値 − 大域の下界) を [0, 1] に収めたもの。暫定解がない間は 1。
-    /// `n` では閉じた重みにこれを掛ける (刈り込みの重みは暫定解の値打ちなので掛けない)
     pub(crate) fn close(&mut self, lbq: impl Fn(usize, u64) -> Option<f64>, inf: u64, obj: u64, cutoff: f64, glb: f64) {
         let held = |id: usize, g: u64| lbq(id, g).is_some();
         let Some(e) = self.cur.take() else { return };
@@ -221,8 +208,7 @@ impl Plunge {
         } else {
             1.0
         };
-        let m = if self.mode == 'n' { need } else { 1.0 };
-        let (r_raw, r_frac) = (m * raw + e.pruned_raw, m * c + e.pruned_frac);
+        let (r_raw, r_frac) = (raw + e.pruned_raw, c + e.pruned_frac);
         let k = match e.cut {
             1 => 0,
             2 => 1,
@@ -336,14 +322,7 @@ impl Plunge {
         if !sib_ok {
             return false;
         }
-        match self.mode {
-            'r' => self.next_u64() >> 63 == 0,
-            't' | 'n' => {
-                let mut st = self.next_u64();
-                super::hybrid::thompson_pick(&self.hits, &mut st) == 0
-            }
-            _ => plunge_nodes < hgs_nodes,
-        }
+        plunge_nodes < hgs_nodes
     }
 
     /// 次の 1 回を始める (腕と、選んだ回か)

@@ -31,7 +31,7 @@
 use super::Solver;
 use crate::mip::lp::VarStatus;
 use crate::mip::lp_api::MipLp;
-use std::collections::{HashMap, HashSet};
+use crate::fixhash::{HashMap, HashSet};
 
 /// 使うか (`ENOMOTO_MIP_ROWKEEP`、既定は `1` (形 t)。"0" か "off" なら使わず、前の 3 つの仕組み (年齢の上限・NODEROWS_ADAPT の割合・TREEROWS の a) に戻る。
 /// 2026-12-22 に既定化 (持ち込み `3` をつなぐ形、analysis/rowkeep_20261222/README.md))
@@ -589,12 +589,6 @@ impl<L: MipLp> Solver<'_, L> {
                 r[4] += x * y;
             }
         }
-    }
-
-    /// 木の交換比 g (下界の伸びの和 ÷ 手間の和)。観測がない (ROWKEEP が切・まだノードがない) なら None
-    /// (試作 `ENOMOTO_MIP_TSBE` が分離の速さと比べる)
-    pub(super) fn rk_tree_rate(&self) -> Option<f64> {
-        (self.rk.tree[2] > 0.0 && self.rk.tree[1] > 0.0).then(|| self.rk.tree[0] / self.rk.tree[1])
     }
 
     /// 木のプールのラウンドの結果: 戻した行の数 `k`、解き直しの下界の伸び `gain`、手間 `w`

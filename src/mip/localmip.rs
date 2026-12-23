@@ -1710,7 +1710,7 @@ pub(super) fn chain_move<V: ChainView + ?Sized>(v: &mut V, i: usize, max_depth: 
 
 /// [`chain_move`] の今までの形 (行・列の記録を `HashMap` で持つ)
 pub(super) fn chain_move_hash<V: ChainView + ?Sized>(v: &mut V, i: usize, max_depth: usize, max_cand: usize, set_of: &[Vec<u32>], abort: &dyn Fn() -> bool) -> Option<(f64, Vec<(usize, f64)>, u64)> {
-    use std::collections::HashMap;
+    use crate::fixhash::HashMap;
     let m = v.prob().m;
     let mag = v.magnitude();
     let mut effort = 0u64;
@@ -1733,8 +1733,8 @@ pub(super) fn chain_move_hash<V: ChainView + ?Sized>(v: &mut V, i: usize, max_de
         }
         false
     };
-    let mut newv: HashMap<usize, f64> = HashMap::new();
-    let mut dl: HashMap<usize, f64> = HashMap::new();
+    let mut newv: HashMap<usize, f64> = HashMap::default();
+    let mut dl: HashMap<usize, f64> = HashMap::default();
     let mut moves: Vec<(usize, f64)> = Vec::new();
     // 行 r の、左辺の変化 d に対するスコアへの寄与
     let contrib = |v: &V, r: usize, d: f64| -> f64 {
@@ -1790,7 +1790,7 @@ pub(super) fn chain_move_hash<V: ChainView + ?Sized>(v: &mut V, i: usize, max_de
             touched.clear();
             return g;
         }
-        let mut loc: HashMap<usize, f64> = HashMap::new();
+        let mut loc: HashMap<usize, f64> = HashMap::default();
         for &(k, val) in ks {
             let d = val - newv.get(&k).copied().unwrap_or(v.x(k));
             v.for_col(k, &mut |r, b| *loc.entry(r).or_insert(0.0) += b * d);
