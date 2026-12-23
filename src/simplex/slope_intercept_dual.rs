@@ -6613,7 +6613,9 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         // (c): ピボット行の BTRAN `rho = B^-T e_r`(`M` に依存しないので `rho`/`a_p`/`d` は
         // 通常の `f64`)。この反復の FT 更新用に `e_tilde` (U^-T 後・R 逆適用前の中間値) を `kernel` に、
         // 融合 `tau` FTRAN 用に非ゼロステップを `rho_steps` に記録する (大きな問題では超疎版)。
+        let lc_t0 = lc.now();
         timed!(profile_phases, prof_phases::BTRAN, kernel.btran_row_steps(&lu, r, &mut rho, &mut rho_steps));
+        lc.add_ns(dcl::SOLVEUS, lc_t0);
         // `ENOMOTO_DSE_WEIGHT_CHECK`: 保持している重みと真の値の比較 (上の説明)
         if dse_weight_check {
             let exact_w = dot(&rho, &rho).max(dse_floor);
@@ -7795,8 +7797,10 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             } else {
                 FtranFuse::None
             };
+            let lc_t0 = lc.now();
             let (a_nnz, b_nnz, c_nnz) =
                 kernel.ftran_fused::<BIG>(&lu, std.cols.col(q), fuse, &mut alpha_full, &mut tau, &mut combined_alpha_base, Some(&mut rho_steps), par_ftran_dense);
+            lc.add_ns(dcl::SOLVEUS + 1, lc_t0);
             if let Some(c) = c_nnz {
                 combined_base_nnz = c;
             }
@@ -8339,7 +8343,9 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 if BIG {
                     kernel.ftran_track().tau.set_full();
                 }
+                let lc_t0 = lc.now();
                 timed!(profile_phases, prof_phases::DSE_FTRAN, lu.solve_into(&rho, &mut lu_scratch, &mut tau));
+                lc.add_ns(dcl::SOLVEUS + 2, lc_t0);
             }
             match xb_list_len {
                 // S7: `alpha` の非ゼロ行だけ(`x_B` 更新の一覧。フリップ結果を併合した場合は上位集合)。
@@ -9556,8 +9562,12 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
                         // 受け入れた: 呼び出し側 (MIP の LP、[`take_polish_gap`]) が下界に c·x でなく c·x − gap を使うよう記録する。
                         // gap は乗数 (1 − θ) y についての値なので、記録する双対 (MIP の被約費用の固定・双対の証明・RCROW などが使う) も
                         // (1 − θ) y にして、c·x − gap と被約費用が同じ乗数のラグランジュの下界の形にそろうようにする
-                        POLISH_GAP.with(|c| c.set(c.get().max(gap)));
-                        if theta > 0.0 {
+                        // 診断 `ENOMOTO_DEBUG_NOISE_NOGAP` (調べるとき用、正しくない下界になりうる): `g` で gap を記録しない、`t` で双対を縮めない
+                        let nogap = env_str!("ENOMOTO_DEBUG_NOISE_NOGAP").unwrap_or_default();
+                        if !nogap.contains('g') {
+                            POLISH_GAP.with(|c| c.set(c.get().max(gap)));
+                        }
+                        if theta > 0.0 && !nogap.contains('t') {
                             for v in polish_y.iter_mut() {
                                 *v *= 1.0 - theta;
                             }
