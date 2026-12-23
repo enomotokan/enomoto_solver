@@ -30380,7 +30380,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 試作 `ENOMOTO_MIP_LCGBANK_RESET` ([`super::hybrid::lcgbank_reset`]): 暫定解が良くなったら LCG の待ちを初めに戻す
             if super::hybrid::lcgbank_reset() && z != b.r_reset_z {
                 b.r_reset_z = z;
-                if b.r_le != 0 || b.r_lforced {
+                // `2`: 初めの 1 回と、前に戻してから LCG が成果を出していたときだけ
+                let gain_ok = !super::hybrid::lcgbank_reset_gain() || b.r_reset_pl.is_none_or(|pl| b.e_pl > pl);
+                if gain_ok && (b.r_le != 0 || b.r_lforced) {
+                    b.r_reset_pl = Some(b.e_pl);
                     b.r_le = 0;
                     b.r_lforced = false;
                     b.r_resets += 1;
