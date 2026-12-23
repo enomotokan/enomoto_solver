@@ -2446,11 +2446,13 @@ impl TwoStageLp {
                 })
             });
             let duals = sid::take_duals();
+            // 試作 `ENOMOTO_T_DUAL_TOL_NOISE`: クロスオーバーの仕上げが緩めた許容で受け入れた分の差 (このスレッドの記録) を持ち帰る
+            let xg = sid::take_polish_gap();
             sid::request_duals(false);
             if debug {
                 eprintln!("MIP G5SEQ: ipm_crossover status {:?}", r.as_ref().map(|r| r.status.clone()));
             }
-            r.filter(|r| r.status == Status::Optimal).and_then(|r| r.x).map(|x| (x, duals))
+            r.filter(|r| r.status == Status::Optimal).and_then(|r| r.x).map(|x| (x, duals, xg))
         };
         let got = match &pool {
             Ok(p) => p.install(run),
@@ -2459,7 +2461,7 @@ impl TwoStageLp {
         if debug {
             eprintln!("MIP G5SEQ: simplex hit the cap {l} at {:.3}s ({st:?}); ipm_crossover {} after {:.3}s", t1.duration_since(t0).as_secs_f64(), if got.is_some() { "found a vertex" } else { "failed" }, t1.elapsed().as_secs_f64());
         }
-        let Some((x, duals)) = got else {
+        let Some((x, duals, xg)) = got else {
             if lim.deadline.is_some_and(|d| std::time::Instant::now() >= d) {
                 return LpStatus::TimeLimit;
             }
@@ -2468,7 +2470,11 @@ impl TwoStageLp {
         user_log!("Root LP: the two-phase method hit the iteration cap {l}; took the interior-point method + crossover vertex ({:.2}s, G5SEQ)", t0.elapsed().as_secs_f64());
         // `ENOMOTO_MIP_G5SEQ_KEEP` で残した非基底の置き場所は、内点法の頂点の基底には合わないので捨てる
         self.resume_nb = None;
-        self.adopt_ipm_vertex(&x, duals, lim, debug, t0)
+        let st = self.adopt_ipm_vertex(&x, duals, lim, debug, t0);
+        if st == LpStatus::Optimal {
+            self.polish_gap = self.polish_gap.max(xg);
+        }
+        st
     }
 
     /// 二段解法で 1 回解く。
@@ -3145,7 +3151,10 @@ impl TwoStageLp {
                 eprintln!("MIP root race: scaled copy {} (threads {threads}, ipm threads {ipm_threads})", if pair.is_some() { "started" } else { "not started (memguard or thread)" });
             }
         }
+        // 試作 `ENOMOTO_T_DUAL_TOL_NOISE`: 内点法側のクロスオーバーの仕上げが緩めた許容で受け入れた分の差 (そのスレッドの記録) を持ち帰る
+        let ipm_gap = Arc::new(std::sync::atomic::AtomicU64::new(0));
         {
+            let ipm_gap = ipm_gap.clone();
             let (std, cancel, bound, pstop) = (Arc::new(self.std.clone()), cancel.clone(), bound.clone(), pair_stop.clone());
             let sc = self.ipm_scale();
             let ih = crate::cancel::inherit();
@@ -3165,6 +3174,7 @@ impl TwoStageLp {
                         crate::cancel::with_token(Some(cancel.clone()), || crate::cancel::with_bound((!td).then_some(bound), || ih.clone().run(|| crate::memguard::factor_check_scope(|| ipm_crossover_run(&std, sc.as_deref())))))
                     });
                     let duals = sid::take_duals();
+                    ipm_gap.store(sid::take_polish_gap().to_bits(), Ordering::Release);
                     sid::request_duals(false);
                     super::crossover::XO_STAMP.with(|s| *s.borrow_mut() = None);
                     r.filter(|r| r.status == Status::Optimal).and_then(|r| r.x).map(|x| (x, duals))
@@ -3285,7 +3295,11 @@ impl TwoStageLp {
                 return self.solve_once(lim);
             };
             user_log!("Root LP: the two-phase method hit the iteration cap {}; took the interior-point method + crossover vertex ({:.2}s, TIMEDEP r)", td_lim.iteration_limit, t0.elapsed().as_secs_f64());
-            return self.adopt_ipm_vertex(&x, duals, lim, debug, t0);
+            let st = self.adopt_ipm_vertex(&x, duals, lim, debug, t0);
+            if st == LpStatus::Optimal {
+                self.polish_gap = self.polish_gap.max(f64::from_bits(ipm_gap.load(Ordering::Acquire)));
+            }
+            return st;
         }
         // `ENOMOTO_MIP_ROOT_LP_IPM` (診断用、既定では使わない): 二段解法が先に最適で終わっても内点法 + クロスオーバーの頂点を待って採る。
         // beasleyC3 では、どちらが先かで根の頂点が変わり、背景のカットの後の下界が 741.96 (二段解法) と 746.3 (内点法) に分かれ、
@@ -3402,6 +3416,9 @@ impl TwoStageLp {
         user_log!("Root LP: the interior-point method + crossover finished first ({:.2}s)", t0.elapsed().as_secs_f64());
         let t_won = t0.elapsed().as_secs_f64();
         let st = self.adopt_ipm_vertex(&x, duals, lim, debug, t0);
+        if st == LpStatus::Optimal {
+            self.polish_gap = self.polish_gap.max(f64::from_bits(ipm_gap.load(Ordering::Acquire)));
+        }
         xolazy_record(if st == LpStatus::Optimal { "ipm" } else { "ipm_resolve" }, t0, stamp.as_ref(), Some(t_won));
         if let (Some(stamp), LpStatus::Optimal) = (stamp.as_ref(), st) {
             self.xolazy_duals(stamp, y_mid.as_deref(), &shared_lb);
@@ -3863,11 +3880,16 @@ impl TwoStageLp {
         sid::request_duals(true);
         let r = crate::cancel::with_deadline(lim.deadline, || ipm_crossover_run(&std, sc.as_deref()));
         let duals = sid::take_duals();
+        let ipm_gap = sid::take_polish_gap();
         sid::request_duals(false);
         let Some(x) = r.filter(|r| r.status == Status::Optimal).and_then(|r| r.x) else {
             return if lim.deadline.is_some_and(|d| std::time::Instant::now() >= d) { LpStatus::TimeLimit } else { LpStatus::Error };
         };
         let st = self.adopt_ipm_vertex(&x, duals, lim, env_str!("ENOMOTO_DEBUG_RACE").is_some(), t0);
+        // 試作 `ENOMOTO_T_DUAL_TOL_NOISE`: クロスオーバーの仕上げが緩めた許容で受け入れた分の差も下界から引く
+        if st == LpStatus::Optimal {
+            self.polish_gap = self.polish_gap.max(ipm_gap);
+        }
         self.status = Some(st);
         st
     }

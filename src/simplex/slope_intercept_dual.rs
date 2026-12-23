@@ -9338,7 +9338,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
                 let nb_strict = (0..n_total).filter(|&j| bad_at(j, strict(j))).count() as u64;
                 if loosened_ok && nb_strict > 0 {
                     let obj: f64 = (0..n_total).map(|j| std.c[j] * x[j]).sum();
-                    let gap = noise_accept_gap(std, &x, &polish_y, &true_d);
+                    let (gap, theta) = noise_accept_gap(std, &x, &polish_y, &true_d);
                     let ok = gap <= TOL * obj.abs().max(1.0);
                     noise_accept_count(nb_strict, gap, obj, ok);
                     if env_str!("ENOMOTO_DEBUG_DUAL_TOL_NOISE").is_some() {
@@ -9347,8 +9347,15 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
                     if !ok {
                         noise_tol = 0.0;
                     } else {
-                        // 受け入れた: 呼び出し側 (MIP の LP、[`take_polish_gap`]) が下界に c·x でなく c·x − gap を使うよう記録する
+                        // 受け入れた: 呼び出し側 (MIP の LP、[`take_polish_gap`]) が下界に c·x でなく c·x − gap を使うよう記録する。
+                        // gap は乗数 (1 − θ) y についての値なので、記録する双対 (MIP の被約費用の固定・双対の証明・RCROW などが使う) も
+                        // (1 − θ) y にして、c·x − gap と被約費用が同じ乗数のラグランジュの下界の形にそろうようにする
                         POLISH_GAP.with(|c| c.set(c.get().max(gap)));
+                        if theta > 0.0 {
+                            for v in polish_y.iter_mut() {
+                                *v *= 1.0 - theta;
+                            }
+                        }
                     }
                 }
             }
@@ -10514,8 +10521,9 @@ fn noise_accept_count(cols: u64, gap: f64, obj: f64, ok: bool) {
 /// c·x と、乗数 (1 - θ) y からのラグランジュの下界 L = b·y' + Σ_j min_{l_j <= x_j <= u_j} d'_j x_j の差の上限
 /// Σ_j (d'_j x_j - min d'_j x_j) + Σ_i |y'_i| |(A x - b)_i| (d' = (1 - θ) d + θ c、θ = 0, 1e-12, 1e-10, 1e-8, 1e-6 の最小)。
 /// 無限の境界の向きに d' が掛かる列は、行 (A x = b) とほかの列の有限の上下限からの含意の上下限 (相対・絶対 1e-9 で外へ広げる) を使い、
-/// それもなければその θ は無限。和には丸めの分 (項の数 + 2) ε Σ|項| を足す。真の LP の値は c·x − (返す値) 以上
-fn noise_accept_gap(std: &super::StdForm, x: &[f64], y: &[f64], d: &[f64]) -> f64 {
+/// それもなければその θ は無限。和には丸めの分 (項の数 + 2) ε Σ|項| を足す。真の LP の値は c·x − (返す値) 以上。
+/// 返す値は (差の上限, それを与えた θ)
+fn noise_accept_gap(std: &super::StdForm, x: &[f64], y: &[f64], d: &[f64]) -> (f64, f64) {
     let n = std.n_total;
     let m = std.n_rows;
     let eps = f64::EPSILON;
@@ -10562,7 +10570,7 @@ fn noise_accept_gap(std: &super::StdForm, x: &[f64], y: &[f64], d: &[f64]) -> f6
         })
     };
     let ymax_res: f64 = (0..m).map(|i| y[i].abs() * res[i].abs()).sum();
-    let mut best = f64::INFINITY;
+    let mut best = (f64::INFINITY, 0.0f64);
     for th in [0.0, 1e-12, 1e-10, 1e-8, 1e-6] {
         let (mut gap, mut mag, mut terms) = (0.0f64, 0.0f64, 0usize);
         let mut finite = true;
@@ -10594,7 +10602,9 @@ fn noise_accept_gap(std: &super::StdForm, x: &[f64], y: &[f64], d: &[f64]) -> f6
             continue;
         }
         let g = gap + (1.0 - th) * ymax_res + (terms as f64 + 2.0) * eps * mag;
-        best = best.min(g);
+        if g < best.0 {
+            best = (g, th);
+        }
     }
     best
 }
