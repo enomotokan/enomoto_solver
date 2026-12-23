@@ -14741,3 +14741,21 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - fuzz 一式 1T・4T: 15 本ずつすべて bad 0・食い違い 0・rc 0。THREADS-SEEN は渡したスレッド数と一致。refbad は既知の 1 件ずつ。
   - cargo test (push_checked)。
 - 戻すとき: `ENOMOTO_MIP_SBCAPLB=0` (か `off`)。
+
+## 2026-12-23: 外側の求解の根で 3 つのダイビングを回さない (`ENOMOTO_MIP_RHDIVE` を既定 `o` に、`=0`・`off` で前の形。利用者の了承「既定化」・HEAD5 の依頼)
+
+- 中身: `src/mip/solver.rs` の根の解探しの、暫定解のないときに回す 3 つのダイビング (fractional・vector length・coefficient) を、外側の求解の根では回さない。
+  サブ MIP の根では今までどおり回す (`s` でサブ MIP の中も切る形は試作のまま)。Feasibility Pump は残す (解は全部その第 3 段の FJ2・Local-MIP から出ていて、
+  ns1116954 では第 3 段が最初の解 = 最適を出している)。
+- 根拠 (`analysis/dynparam_20261223/heurbudget.md` の 3・4 節、試作 G):
+  - 既定の腕のログ 548 本で、外側の根のダイビングは 111 回 (予算切れ 99) で解 0。古いログ 217 本の 559 回で解は 1 回 (timtab1 の試作の腕、0.94 秒後に木が上書き)。
+  - ダイビングは既定では衝突も擬費用も残さない (後の処理に渡る情報は減らない)。
+  - P58 では外側の根でダイビングが回らない (暫定解が先にある) ので、道筋は変わらない (対照の 10teams・timtab1・neos17 でノード数まで同じ)。
+  - 難問では 1〜62 秒を浮かせる (古いログで irish-electricity 62 秒・bab2 31 秒)。600 秒の種 1〜3 でも解・下界は変わらない (簡素化として採る)。
+- 確かめ (先端 b5b5ab0b89 の上、`analysis/dynparam_20261223/rhdive_default/`):
+  - check_default: 6 問とも基準と一致 (`=0` でも一致。6 問とも外側の根でダイビングが回らない)。基準は変えていない。
+  - fuzz 一式 1T・4T: 15 本ずつすべて rc 0、bad 0・食い違い 0。THREADS-SEEN は渡したスレッド数と一致。refbad は既知の 1 件ずつ。
+  - irish-electricity 1T 種 1・300 秒: 既定ではダイビングの行 (`RHBUDGET: <種> diving cap`) が出ない。`=0` では 3 本とも出るが、先端では ROOTCAP の枠で 3 本とも飛ばされている
+    (`skipped (ROOTCAP budget)`。古いログの 62 秒はこの枠の前の版)。120 秒では根の LP (66〜81 秒) の後の解探しまで届かず、どちらもダイビングの行がない。
+  - cargo test (push_checked)。
+- 戻すとき: `ENOMOTO_MIP_RHDIVE=0` (か `off`)。試作のときは `=0` が今の既定 `o` の意味だった (res_heurbudget.jsonl・res_rhd0_600.jsonl の rhd0 の腕)。

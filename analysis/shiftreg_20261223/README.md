@@ -76,3 +76,42 @@ v031cmp_20261223 の rand_t4_1 で、shiftreg2-7 は v031・先端の両方が `
   `shift_dbg.log` は `ENOMOTO_DEBUG_EXT_ITERS=1 ENOMOTO_MIP_DEBUG_LP=1` つき。
 - MPS (`*.mps`) は大きいので入れない (`.gitignore`)。前処理後の問題は
   `ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED3=<ファイル> ENOMOTO_MIP_DEBUG_STOP_PRESOLVED=1` で作り直せる。
+
+## 5. 案 B の試作 `ENOMOTO_MIP_ROOTFAIL` (既定では使わない、HEAD5 の依頼で作った)
+
+`src/mip/solver.rs` の [`rootfail`] と `Solver::rootfail_rescue`。根の LP が二段解法でも内点法でも解けずに `NotSolved` に落ちる所 (主の最初の
+求解だけ。再スタートの後・サブ MIP・木を分け合う従のスレッドでは使わない) で:
+
+- `b`: 根の LP (今の MIP の LP の行・列の上下限・費用) を LP の経路 (LP の前処理つき) で解き、双対も LP の経路で解いて
+  (`rootlp_dual_by_lp_path`、試作 `ROOTLP_PRESOLVE=d` のもの)、丸めに安全なラグランジュの下界 `lagrange_bound_safe` を作る。
+  - L(π) = Σ_i (π_i > 0 なら π_i lo_i、π_i < 0 なら π_i up_i) + Σ_j min_{l_j <= x_j <= u_j} d_j x_j は、どの π でも下界。符号の合わない乗数は 0 にする。
+  - 被約費用 d_j は誤差の上限 e_j = 1.01 (k + 2) ε (|c_j| + Σ|a_ij π_i|) の幅 [d - e, d + e] のどこでも成り立つ値を取る。
+    無限の境界に向かう列は行からの含意の上下限 (`implied_col_bounds_safe`、相対・絶対 1e-9 で外向きに広げる) を使い、それもなければ -inf。
+    最後に和の丸めの分 (項の数 + 2) ε Σ|項| と、目的の定数を足す丸めの分を引く。暫定解の値を超えない。
+  - 費用 1e6 の上限のない罰則の列 (shiftreg2-7 の 728 列など) は、真の d_j = 0 でも幅が上限なしの向きに掛かり -inf になる。乗数を一様に
+    (1 - θ) 倍 (θ = 0, 1e-12, 1e-10, 1e-8, 1e-6) した値を試し、有限で最大のものを採る (どの θ でも正しい)。shiftreg2-7 は θ = 1e-12 で
+    -5.1999880944e7 (定数を足して 206.7325、LP の値 206.7331)。
+- `h`: 期限まで LP を使わない解探し (Feasibility Jump 2 秒と Local-MIP 30 秒を交互、出発点は暫定解、なければ LP の経路の点)。
+- `f` (試験用): 主の最初の求解の根の LP を解けなかったものとして扱う (下界の fuzz 用)。
+
+### shiftreg2-7 (種 1、600 秒、`ENOMOTO_MIP_ROOTFAIL=bh`)
+
+| | 状態 | 暫定解 | 下界 | 秒 |
+|---|---|---|---|---|
+| 1T 既定 | not_solved | 9000207.40 | -inf | 28.6 |
+| 1T bh | time_limit | **429.07** | **206.7325** | 600 |
+| 4T 既定 | not_solved | 375.62 | -inf | 34.2 |
+| 4T bh | time_limit | **481.76** | **206.7325** | 600 |
+| HiGHS 300 秒 | time_limit | 231.03 | 230.05 | 300 |
+
+LP の経路は主 1.7 秒・双対 0.23 秒。暫定解は大きく良くなるが、木が回らないので HiGHS (231) には届かない (FJ・Local-MIP の当たり次第で
+1T の 2 回は 482.35・429.07)。
+
+### 確かめ
+
+- 下界の fuzz `fuzz_rootfail.py` (`ENOMOTO_MIP_ROOTFAIL=bf` で根の LP を必ず失敗させ、返った下界が HiGHS の最適値を超えないこと・暫定解が
+  最適値を下回らないことを見る。奇数の種は最大化):
+  - mip_fuzz_vs_highs の型 1T 300 + 5000 問、4T 2000 問: bad 0 (強制の経路 4989/5000 などで下界はすべて有限、最適値 − 下界 平均 3.9)
+  - bigbound の型 (9.2e17 の有限の上限) 1T 5000 問: bad 0
+- 既定の fuzz 一式 (`fuzz_suite.sh` = fuzzthreads_20261207/fuzz_default.sh に `ENOMOTO_MIP_ROOTFAIL=bh` を足したもの) 1T・4T: 15 本すべて bad 0
+  (`fuzz_suite_t1.out`・`fuzz_suite_t4.out`)。この経路に入る問題はないので、既定の道筋が変わらないことの確かめ。
