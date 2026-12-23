@@ -1,14 +1,15 @@
 //! 診断 `ENOMOTO_MIP_DYNCOUNT=1` の LP の領域の数え (analysis/dynparam_20261223/sweep_lp.md)。単体法・LU・根の LP の決め打ちの値について、
-//! 「判定した回」と「値を半分・2 倍にしたら判断が変わる回」を数え、[`super::dyncount::line`] の同じ行に足して出す。道筋・手間の時計は変えない。
+//! 「判定した回」と「値を半分・2 倍にしたら判断が変わる回」を数え、[`super::dyncount::line`] の同じ行の、共通の表の後ろに出す。道筋・手間の時計は変えない。
 //! 主の木だけでなく、サブ MIP・強分枝の子・裏のカットの LP も全部数える (値が効く場所がそれら全部なので)。
 //! 双対の主ループの中は、求解ごとの局所の配列 [`LpCnt`] に足し、求解の終わり (`Drop`) に全体の原子変数へまとめて足す。
 
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use super::dyncount::Table;
 use std::time::Instant;
 
-const N: usize = 133;
+const N: usize = 144;
 
-const NAMES: [&str; N] = [
+/// この領域の数えの表 ([`super::dyncount::line`] が共通の表の後ろに並べる)
+pub(crate) static T: Table<N> = Table::new([
     "lp_solves", "lp_iters", "lp_us",
     "m_lt150", "m_150_300", "m_300_600", "m_600_5k", "m_5k_10k", "m_10k_20k", "m_ge20k",
     "n_lt50k", "n_50k_100k", "n_100k_200k", "n_ge200k",
@@ -41,11 +42,13 @@ const NAMES: [&str; N] = [
     "bth_judge", "bth_half", "bth_2x",
     "bls_judge", "bls_half", "bls_2x",
     "rsp_judge", "rsp_half", "rsp_2x",
-    "seq_entry", "seq_lt25k", "seq_25k_50k", "seq_50k_100k", "seq_ge100k", "seq_cap", "seq_half", "seq_ipm_ok", "seq_simplex_us", "seq_ipm_us",
+    "seq_entry", "seq_lt25k", "seq_25k_50k", "seq_50k_100k", "seq_ge100k", "seq_cap", "seq_half", "ipm_calls", "seq_simplex_us", "ipm_us",
     "scl_judge", "scl_5k_10k", "scl_10k_20k", "scl_ge20k", "scl_on",
-];
-
-static C: [AtomicU64; N] = [const { AtomicU64::new(0) }; N];
+    "ftmax_half", "ftmax_fire",
+    "nl_iter_judge", "nl_iter_half", "nl_iter_fire",
+    "sbcl_judge", "sbcl_lo_half", "sbcl_lo_2x", "sbcl_hi_half", "sbcl_hi_2x",
+    "avg0_calls",
+]);
 
 /// 双対の主ループ (段階 A/B の二段解法 1 回) の呼び出し / 反復 / 主ループの微秒
 pub(crate) const SOLVE: usize = 0;
@@ -111,10 +114,18 @@ pub(crate) const BTH: usize = 109;
 pub(crate) const BLS: usize = 112;
 /// `R_SPARSE_MIN_ETAS`
 pub(crate) const RSP: usize = 115;
-/// G5SEQ: 基底のない求解の入口 / 大きさ (`G5SEQ_SIZE` 50000) の帯 / 反復の上限で止まり内点法へ (`G5SEQ_C`) / 上限の半分〜上限で終わった (半分なら内点法へ) / 内点法で頂点が得られた / 二段解法の微秒 / 内点法とクロスオーバーの微秒
+/// G5SEQ: 基底のない求解の入口 / 大きさ (`G5SEQ_SIZE` 50000) の帯 / 反復の上限に届いた (`G5SEQ_C`) / 上限の半分〜上限の反復で終わった (半分なら内点法へ) / (大きい入口に限らない全部の) 内点法 + クロスオーバーの呼び出し / 大きい入口の求解の微秒 / 内点法 + クロスオーバーの微秒
 pub(crate) const SEQ: usize = 118;
 /// 根・冷えた LP の尺度 (`*_SCALE_MIN_M` 10000): 判断 / 行の数の帯 / 尺度つきで解いた
 pub(crate) const SCL: usize = 128;
+/// FT 更新の回数が上限 (`FT_MAX_UPDATES*`) の半分を超えた / 上限を超えた分解
+pub(crate) const FTMAX: usize = 133;
+/// ノードの LP の反復の上限 (`10 × avg_node_iters`、最低 20000): 求解 / 反復が上限の半分以上 (半分なら止まる) / 上限に届いた
+pub(crate) const NLIT: usize = 135;
+/// 強分枝の反復の上限の `clamp(10, 500)`: 判定 / 下限が半分・2 倍なら変わる / 上限が半分・2 倍なら変わる
+pub(crate) const SBCL: usize = 138;
+/// ノードの LP がまだ無く、平均の反復に仮の値 1000 を返した回
+pub(crate) const AVG0: usize = 143;
 
 /// 数えるか ([`super::dyncount::on`])
 #[inline]
@@ -126,7 +137,7 @@ pub(crate) fn on() -> bool {
 #[inline]
 pub(crate) fn add(k: usize, v: u64) {
     if on() {
-        C[k].fetch_add(v, Relaxed);
+        T.add(k, v);
     }
 }
 
@@ -134,11 +145,11 @@ pub(crate) fn add(k: usize, v: u64) {
 #[inline]
 pub(crate) fn gate(k: usize, v: f64, gate: f64) {
     if on() {
-        C[k].fetch_add(1, Relaxed);
+        T.add(k, 1);
         if v > 0.5 * gate && v <= gate {
-            C[k + 1].fetch_add(1, Relaxed);
+            T.add(k + 1, 1);
         } else if v > gate && v <= 2.0 * gate {
-            C[k + 2].fetch_add(1, Relaxed);
+            T.add(k + 2, 1);
         }
     }
 }
@@ -153,13 +164,8 @@ pub(crate) fn now() -> Option<Instant> {
 #[inline]
 pub(crate) fn add_us(k: usize, t0: Option<Instant>) {
     if let (true, Some(t)) = (on(), t0) {
-        C[k].fetch_add(t.elapsed().as_micros() as u64, Relaxed);
+        T.add(k, t.elapsed().as_micros() as u64);
     }
-}
-
-/// `line` に足す中身 (先頭のカンマつき)。出した後は 0 に戻す
-pub(crate) fn body() -> String {
-    NAMES.iter().zip(C.iter()).map(|(n, c)| format!(",\"{n}\":{}", c.swap(0, Relaxed))).collect()
 }
 
 /// 求解 1 回の局所の数え (切なら `None` で、足す所は分岐 1 つ)
@@ -228,11 +234,11 @@ impl Drop for LpCnt {
         if let Some(c) = &self.c {
             for (k, &v) in c.iter().enumerate() {
                 if v != 0 {
-                    C[k].fetch_add(if NS.contains(&k) { (v + 500) / 1000 } else { v }, Relaxed);
+                    T.add(k, if NS.contains(&k) { (v + 500) / 1000 } else { v });
                 }
             }
             if let Some(t) = self.t0 {
-                C[self.us].fetch_add(t.elapsed().as_micros() as u64, Relaxed);
+                T.add(self.us, t.elapsed().as_micros() as u64);
             }
         }
     }

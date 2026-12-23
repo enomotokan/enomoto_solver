@@ -3,16 +3,16 @@ import glob, json, re, statistics as st, sys
 from pathlib import Path
 D = Path(__file__).resolve().parent
 src = (D.parents[2] / "src/mip/dyncount_lp.rs").read_text()
-blk = src.split("const NAMES: [&str; N] = [\n")[1].split("];")[0]
+blk = src.split("Table::new([\n")[1].split("]);")[0]
 groups = [re.findall(r'"(\w+)"', l) for l in blk.splitlines() if l.strip()]
 rows = {}
-for f in sys.argv[1:] or sorted(glob.glob(str(D / "res_lpc1_*.jsonl"))):
+for f in sys.argv[1:] or sorted(glob.glob(str(D / "res_lpc2_*.jsonl"))):
     for r in map(json.loads, open(f)):
         if r.get("dyncount"): rows[r["problem"]] = r["dyncount"]
         else: print("数えなし:", r["problem"], r["result"].get("status"))
 print("問題", len(rows))
 BASE = {"m_lt150": "lp_iters", "n_lt50k": "lp_iters", "stall_half": "lp_solves", "gi_half": "lp_iters", "plat_half": "lp_solves", "plrel_half": "lp_iters", "degen_5": "lp_iters",
-        "disc_1": "lp_iters", "pert_calls": "lp_solves", "reu_us": "lp_us", "xb_us": "lp_us", "dd_us": "lp_us", "cut_us": "lp_us", "rt_dense": "lu_full", "prim_iters": "lp_iters"}
+        "disc_1": "lp_iters", "pert_calls": "lp_solves", "reu_us": "lp_us", "xb_us": "lp_us", "dd_us": "lp_us", "cut_us": "lp_us", "rt_dense": "lu_full", "prim_iters": "lp_iters", "ftmax_half": "lp_iters", "seq_half": "seq_entry"}
 for g in groups:
     base = g[0]
     for k in g:

@@ -730,6 +730,15 @@ fn lagrange_std_c(std: &StdForm, n: usize, y: &[f64], zero_cost: bool) -> Option
 }
 
 fn ipm_crossover_run(std: &StdForm, sc: Option<&IpmScale>) -> Option<super::SimplexResult> {
+    // 診断 `ENOMOTO_MIP_DYNCOUNT`
+    let t0 = dcl::now();
+    let r = ipm_crossover_run_inner(std, sc);
+    dcl::add(dcl::SEQ + 7, 1);
+    dcl::add_us(dcl::SEQ + 9, t0);
+    r
+}
+
+fn ipm_crossover_run_inner(std: &StdForm, sc: Option<&IpmScale>) -> Option<super::SimplexResult> {
     crate::memguard::trace("race IPM side start");
     let Some(s) = sc else {
         return super::crossover::solve_ipm_crossover(std);
@@ -2357,7 +2366,16 @@ impl TwoStageLp {
                 dcl::add(dcl::SEQ, 1);
                 dcl::add(dcl::SEQ + 1 + [25_000, 50_000, 100_000].iter().filter(|&&b| size >= b).count(), 1);
                 if size as f64 >= tunable!("ENOMOTO_T_MIP_G5SEQ_SIZE", 50000.0, f64) {
-                    return self.solve_seq_ipm(lim);
+                    let (it0, t0) = (self.iters, dcl::now());
+                    let st = self.solve_seq_ipm(lim);
+                    if dcl::on() {
+                        let l = (tunable!("ENOMOTO_T_MIP_G5SEQ_C", 0.5, f64) * (self.rows.len() + self.n) as f64).max(100.0) as u64;
+                        let its = self.iters - it0;
+                        dcl::add_us(dcl::SEQ + 8, t0);
+                        dcl::add(dcl::SEQ + 5, (its >= l) as u64);
+                        dcl::add(dcl::SEQ + 6, (2 * its >= l && its < l) as u64);
+                    }
+                    return st;
                 }
             }
         }
@@ -2394,7 +2412,6 @@ impl TwoStageLp {
         }
         let l = (tunable!("ENOMOTO_T_MIP_G5SEQ_C", 0.5, f64) * (self.rows.len() + self.n) as f64).max(100.0) as u64;
         let cap = SolveLimits { iteration_limit: lim.iteration_limit.min(l), ..*lim };
-        let lc_it0 = self.iters;
         let t0 = std::time::Instant::now();
         let nnz: usize = self.rows.iter().map(|r| r.len()).sum();
         // `q`: 尺度つきの写し (LP の写し 1 つ) を作る前にも実測の確かめをする
@@ -2417,9 +2434,6 @@ impl TwoStageLp {
             self.solve_once(&cap)
         };
         let conclusive = matches!(st, LpStatus::Optimal | LpStatus::Infeasible | LpStatus::Unbounded | LpStatus::ObjectiveBound | LpStatus::TimeLimit);
-        dcl::add_us(dcl::SEQ + 8, Some(t0));
-        dcl::add(dcl::SEQ + 5, !conclusive as u64);
-        dcl::add(dcl::SEQ + 6, (conclusive && 2 * (self.iters - lc_it0) >= l) as u64);
         if conclusive || cap.iteration_limit >= lim.iteration_limit {
             if debug {
                 eprintln!("MIP G5SEQ: simplex concluded within the cap {l} ({st:?}, {:.3}s)", t0.elapsed().as_secs_f64());
@@ -2466,8 +2480,6 @@ impl TwoStageLp {
             Ok(p) => p.install(run),
             Err(_) => run(),
         };
-        dcl::add_us(dcl::SEQ + 9, Some(t1));
-        dcl::add(dcl::SEQ + 7, got.is_some() as u64);
         if debug {
             eprintln!("MIP G5SEQ: simplex hit the cap {l} at {:.3}s ({st:?}); ipm_crossover {} after {:.3}s", t1.duration_since(t0).as_secs_f64(), if got.is_some() { "found a vertex" } else { "failed" }, t1.elapsed().as_secs_f64());
         }
