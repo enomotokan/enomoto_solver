@@ -1,0 +1,109 @@
+--- ../orig.cpp	2026-12-23 17:46:34.395380221 +0000
++++ highs/mip/HighsPrimalHeuristics.cpp	2026-12-23 17:46:34.414169463 +0000
+@@ -7,6 +7,11 @@
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+ #include "mip/HighsPrimalHeuristics.h"
+ 
++#include <cstdio>
++#include <cstdlib>
++
++#include "Highs.h"
++
+ #include <numeric>
+ #include <unordered_set>
+ 
+@@ -99,6 +104,13 @@
+   });
+ }
+ 
++// 計測用 HIGHS_SUBMIP_DUMP=<接頭辞>: 外側の求解のサブ MIP ごとに 1 行 (SUBDIAG) を標準エラーに出し、
++// 値が空でなければ <接頭辞><番号>.mps に書き出す。求解の道筋は変えない
++static const char* subdiag() {
++  static const char* v = getenv("HIGHS_SUBMIP_DUMP");
++  return v;
++}
++static const char* subdiag_label = "?";
+ bool HighsPrimalHeuristics::solveSubMip(
+     HighsMipWorker& worker, const HighsLp& lp, const HighsBasis& basis,
+     double fixingRate, std::vector<double> colLower,
+@@ -173,6 +185,35 @@
+   submipsolver.pscostinit = &pscostinit;
+   submipsolver.clqtableinit = &mipsolver.mipdata_->cliquetable;
+   submipsolver.implicinit = &mipsolver.mipdata_->implications;
++  static int subdiag_k = 0;
++  const int sk = subdiag_k;
++  const double st0 = mipsolver.timer_.read();
++  if (subdiag() && !mipsolver.submip) {
++    ++subdiag_k;
++    int ni = 0, nf = 0, nc = 0, ncf = 0;
++    for (HighsInt j = 0; j < submip.num_col_; ++j) {
++      const bool fixed = submip.col_lower_[j] == submip.col_upper_[j];
++      const bool isint = submip.integrality_[j] != HighsVarType::kContinuous;
++      (isint ? ni : nc)++;
++      if (fixed) (isint ? nf : ncf)++;
++    }
++    const double off = mipsolver.model_->offset_;
++    fprintf(stderr,
++            "SUBDIAG start %d %s t %.2f nodes %lld int %d fixed %d cont %d fixed %d rows %d target %.3f cutoff %.10g offset %.10g lb %.10g maxnodes %d maxleaves %d stall %d\n",
++            sk, subdiag_label, st0, (long long)mipsolver.mipdata_->num_nodes,
++            ni, nf, nc, ncf, (int)submip.num_row_, fixingRate,
++            submipoptions.objective_bound + off, off,
++            mipsolver.mipdata_->lower_bound + off, (int)maxnodes,
++            (int)maxleaves, (int)stallnodes);
++    if (*subdiag()) {
++      HighsLp out = submip;
++      out.offset_ = off;
++      Highs h;
++      h.setOptionValue("output_flag", false);
++      h.passModel(out);
++      h.writeModel(std::string(subdiag()) + std::to_string(sk) + ".mps");
++    }
++  }
+   // Solve the sub-MIP
+   //
+   // Copy the pointer to global sub-solver data into the sub-MIP
+@@ -193,6 +234,20 @@
+   // Ensure that sub-solver call time data accumulate in the sub-MIP record
+   mipsolver.profiling_->setSubMip(true);
+   submipsolver.run();
++  if (subdiag() && !mipsolver.submip) {
++    fprintf(stderr,
++            "SUBDIAG end %d %s t %.2f used %.2f status %d nodes %lld obj %.10g lpiters %lld maxlevel %d\n",
++            sk, subdiag_label, mipsolver.timer_.read(),
++            mipsolver.timer_.read() - st0, (int)submipsolver.modelstatus_,
++            (long long)submipsolver.node_count_,
++            submipsolver.solution_.empty()
++                ? kHighsInf
++                : submipsolver.solution_objective_ + mipsolver.model_->offset_,
++            (long long)(submipsolver.mipdata_
++                            ? submipsolver.mipdata_->total_lp_iterations
++                            : -1),
++            (int)submipsolver.max_submip_level);
++  }
+   if (mipsolver.profiling_->sub_solver_)
+     printf(
+         "HighsPrimalHeuristics::solveSubMip After  run() for %sMIP at depth "
+@@ -391,6 +446,7 @@
+   double fixingRate = neighbourhood.getFixingRate();
+   if (fixingRate < 0.3) return;
+ 
++  if (!mipsolver.submip) subdiag_label = "redcost";
+   solveSubMip(worker, *mipsolver.model_, mipsolver.mipdata_->firstrootbasis,
+               fixingRate, localdom.col_lower_, localdom.col_upper_,
+               500,  // std::max(50, int(0.05 *
+@@ -651,6 +707,7 @@
+                 HighsInt{1},
+                 static_cast<HighsInt>(mipsolver.mipdata_->workers.size()) / 4)
+           : 1;
++  if (!mipsolver.submip) subdiag_label = "RENS";
+   const bool solve_sub_mip_return = solveSubMip(
+       worker, heurlp.getLp(), heurlp.getLpSolver().getBasis(), fixingrate,
+       localdom.col_lower_, localdom.col_upper_,
+@@ -944,6 +1001,7 @@
+                 HighsInt{1},
+                 static_cast<HighsInt>(mipsolver.mipdata_->workers.size()) / 4)
+           : 1;
++  if (!mipsolver.submip) subdiag_label = "RINS";
+   const bool solve_sub_mip_return = solveSubMip(
+       worker, heurlp.getLp(), heurlp.getLpSolver().getBasis(), fixingrate,
+       localdom.col_lower_, localdom.col_upper_,

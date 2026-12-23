@@ -368,9 +368,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // ダイブの最後の段の LP をまだ解いていない (時間・反復の上限): そのまま使う
                 need_lp = false;
             }
+            crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::SUBFIX_ITERS, (self.lp.total_iterations() - it_start) as f64, budget as f64);
+            crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::SUBFIX_NBACK, nback as f64, 10.0);
             let fr = rate(self);
             let depth = branch_pos.len();
             let nfree = ints.iter().filter(|&&j| self.dom.lo[j] < self.dom.up[j]).count();
+            crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::SUBFIX_LOW, fr, 0.1);
             if fr < 0.1 {
                 count(4);
                 if verbose && !self.params.submip {
@@ -427,6 +430,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     ts.elapsed().as_secs_f64(),
                     t0.elapsed().as_secs_f64()
                 );
+            }
+            if matches!(r, Some((MipStatus::Infeasible, false))) && nodes <= 1 {
+                crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::SUBFIX_TRIES, tries as f64, max_tries as f64);
+                crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::SUBFIX_RETRY_MIN, 0.5 * fr, tunable!("ENOMOTO_T_MIP_SUBFIX_RETRY_MIN", 0.2, f64));
             }
             match r {
                 Some((_, true)) => {
