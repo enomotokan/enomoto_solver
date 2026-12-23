@@ -108,16 +108,18 @@ HNG2 の段 2 から: I ALNS-CP の 1 回の上限 FMjE・J OBJPROBE の門と�
 | N | `SB_ITERMULT` | FinV | — | 割り当て (同上) |
 | O | サブ MIP 1 本の上限と入れ子 RENS の枠 | GZRx | — | 割り当て (同上) |
 | P | ノード LP の手間の上限 | Ewwj | — | 割り当て (同上) |
-| Q | 根の再スタートの閾値 | GcYE | — | 割り当て (同上) |
+| Q | 根の再スタートの閾値 | GcYE | — | 本体は ROOTRESTART2 で成果型に替わり済み。残る 0.01 の前の関門を外す腕を half・def・dbl で測る段。`GR_AUTO_MIN_FRAC` は型 (d) で閉じた |
 | R | `DOMCOL_MIN_FRAC` | J2UA | — | 割り当て (同上) |
 | S | `PRESOLVE_WORK_PROBE0` | Gzxc | — | 割り当て (同上) |
 | T | `PROBE_EDGE_CAP_MULT` | Gw2y | — | 割り当て (同上) |
 | U | 木の LP の再分解の値 | H7if | — | 割り当て (同上) |
 | K2 | 木の再スタートのガード `RSTFRAC` | Ei45 (4T の診断 HJZ2) | — | 割り当て (同上。K のサブ MIP の門とは別) |
+| V | `ROOTCAP` (根の発見法の枠) | Fnaw | 枠に届いた回 0/58 | **閉じた** (rootcap.md): P58 は型 (d)、難の問題は型 (a)・(b) |
 
 - `ENOMOTO_MIP_DET1T=onilkWPF` の誤った指定 (§4 の初めの版) で回した計測: FVbj (2 本、捨てて回し直し)・Gkoa (済む前に止めて捨てた)。
   付けていない: FMjE・Gm3w・HNG2・GtSC・Ewwj・GZRx・HsTC・HwBw (記録で DET1T なし)。FinV は道筋を変える診断 SBERR の数えだけ onilkWPF で回した (時間の比べはなし、sbiter.md に注記)。返事待ち: GU3W。
 
+- 表の外: ROOTCAP の 1 本の枠 `EACH` が走り出した発見法を止めていない件の直しを Fnaw が続ける。
 - 表の外 (関わりのある別の案): 強分枝の両側の子の被約費用の締めの共通部分をノードに置く SBLPP (analysis/sblpp_20261223、FVQq) は不採用
   (P58 種 1 の =1/def は 1T 0.984・4T 1.004、働いた組では 1T 0.980・4T 1.035 で向きが揺れる。根の共通の固定で再スタートに届く問題 0/58)。
 
