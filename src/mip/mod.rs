@@ -3442,6 +3442,10 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     if outer {
         solver::heurstat_report();
     }
+    // 診断 (道筋は変えない): 双対単体法の仕上げから主単体法への引き継ぎの回数・時間と、試作 `ENOMOTO_T_PRIMAL_BOUND_PERTURB` の回数
+    if outer && params.verbose {
+        eprintln!("MIP: {}", crate::simplex::slope_intercept_dual::handoff_report());
+    }
     // `ENOMOTO_MIP_PRBORD` ([`prbord`]): 並べ方の数えを 1 行
     if outer && prbord::on() {
         eprintln!("{}", prbord::report());
