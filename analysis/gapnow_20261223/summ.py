@@ -1,4 +1,5 @@
-"""gapsplit の集計: res_s*.jsonl と logs/ から、問題ごとに両ソルバーの根・木・ノードの値を並べ、
+"""gapnow の集計 (gapsplit_20261221/summ.py の写しを直したもの。違い: res.jsonl と res_fixed.jsonl を読む、
+重みは log((当方+10)/(HiGHS+10))、比 1.5 以上だけを主因分けに入れる)。res*.jsonl と logs/ から、問題ごとに両ソルバーの根・木・ノードの値を並べ、
 時間の差を「根の時間」「ノードの数」「1 ノードの時間」に分け、主因を 1 つ付ける。
   python3 summ.py            → summ.md (表) と summ.json
 分け方 (HiGHS が解いた問題、T = 解けた時間、解けなければ 600 秒で打ち切りの下限):
@@ -23,7 +24,8 @@ TL = 600.0
 
 def load():
     R = {}
-    for f in sorted(glob.glob(os.path.join(D, "res_s*.jsonl"))):
+    for f in (os.path.join(D, "res.jsonl"), os.path.join(D, "res_fixed.jsonl")):
+        if not os.path.exists(f): continue
         for l in open(f):
             if not l.strip(): continue
             r = json.loads(l)
@@ -79,12 +81,14 @@ def one(p, ro, rh, groups):
     if so and sh and o.get("objective") is not None and h.get("objective") is not None:
         if abs(o["objective"] - h["objective"]) > 1e-6 * max(1, abs(h["objective"])):
             e["mismatch"] = True
-    if sh and not (so and To <= Th):
+    if sh and (To + 10) / (Th + 10) < 1.5:
+        e["kind"] = "near"      # 比 1.5 未満 (当方が速いものも含む)
+    elif sh and not (so and To <= Th):
         # HiGHS が解いて当方が遅い / 解けない
         opt = h.get("objective")
         e["kind"] = "highs_solved"
         e["dT"] = To - Th
-        e["w"] = math.log(To / max(Th, 0.01))   # 重み = 時間の比の対数 (当方が解けなければ 600 秒での下限)
+        e["w"] = math.log((To + 10) / (Th + 10))   # 重み = 時間の比の対数 (当方が解けなければ 600 秒での下限)
         d_root = root_o - root_h
         if pn_h is not None and nh > 1:
             d_nodes = (no - nh) * pn_h; d_pn = no * (pn_o - pn_h) if pn_o is not None else 0.0
@@ -143,24 +147,24 @@ def f(x, n=3):
 
 
 def main():
-    groups = {x["problem"]: x["group"] for x in json.load(open(os.path.join(D, "problems.json")))}
+    groups = {x["problem"]: g for g in ("problems", "fixed") for x in json.load(open(os.path.join(D, g + ".json")))}
     R = load()
     E = [one(p, v["ours"], v["highs"], groups) for p, v in sorted(R.items()) if "ours" in v and "highs" in v]
     json.dump(E, open(os.path.join(D, "summ.json"), "w"), indent=0)
     out = []
     hs = [e for e in E if e["kind"] == "highs_solved"]
     bu = [e for e in E if e["kind"] == "both_unsolved"]
-    ok = [e for e in E if e["kind"] == "ours_ok"]
-    out.append(f"問題 {len(E)} (HiGHS が解いて当方が遅い / 解けない {len(hs)}、両方解けない {len(bu)}、当方が速いか同じ {len(ok)})\n")
+    ok = [e for e in E if e["kind"] in ("ours_ok", "near")]
+    out.append(f"問題 {len(E)} (HiGHS が解いて比 1.5 以上 {len(hs)}、両方解けない {len(bu)}、比 1.5 未満 {len(ok)})\n")
     mm = [e["problem"] for e in E if e.get("mismatch")]
     out.append(f"答えの食い違い: {mm if mm else 'なし'}\n")
     out.append("## HiGHS が解いた問題 (時間 s、pn = 木の時間/ノード ms、ipn = 木の反復/ノード、tpi = 木の時間/反復 µs)\n")
-    out.append("| 問題 | 群 | T 当/H | 根 s 当/H | 根の界の最適値からの距離 当/H | ノード 当/H | pn 当/H | ipn 当/H | tpi 当/H | Δ根 | Δノード数 | Δ1ノード | 主因 |")
+    out.append("| 問題 | 重み | T 当/H | 根 s 当/H | 根の界の最適値からの距離 当/H | ノード 当/H | pn 当/H | ipn 当/H | tpi 当/H | Δ根 | Δノード数 | Δ1ノード | 主因 |")
     out.append("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
     ms = lambda x: None if x is None else x * 1e3
     us = lambda x: None if x is None else x * 1e6
     for e in sorted(hs, key=lambda e: -e["w"]):
-        out.append(f"| {e['problem']} | {e['group']} | {f(e['To'])}{'' if e['so'] else '+'}/{f(e['Th'])} | {f(e['root_o'])}/{f(e['root_h'])} | {f(e['rgap_o'])}/{f(e['rgap_h'])} | {e['n_o']}/{e['n_h']} | {f(ms(e['pn_o']))}/{f(ms(e['pn_h']))} | {f(e['ipn_o'])}/{f(e['ipn_h'])} | {f(us(e['tpi_o']))}/{f(us(e['tpi_h']))} | {f(e['d_root'])} | {f(e['d_nodes'])} | {f(e['d_pn'])} | {e['cause']} |")
+        out.append(f"| {e['problem']} | {e['w']:.2f} | {f(e['To'])}{'' if e['so'] else '+'}/{f(e['Th'])} | {f(e['root_o'])}/{f(e['root_h'])} | {f(e['rgap_o'])}/{f(e['rgap_h'])} | {e['n_o']}/{e['n_h']} | {f(ms(e['pn_o']))}/{f(ms(e['pn_h']))} | {f(e['ipn_o'])}/{f(e['ipn_h'])} | {f(us(e['tpi_o']))}/{f(us(e['tpi_h']))} | {f(e['d_root'])} | {f(e['d_nodes'])} | {f(e['d_pn'])} | {e['cause']} |")
     out.append("\n(T の + は 600 秒で打ち切り。差は下限)\n")
     # 群ごと
     out.append("### 主因ごと (HiGHS が解いた問題)\n")
@@ -187,7 +191,7 @@ def main():
         g = [e for e in bu if e["cause"] == c]
         if g: out.append(f"| {c} | {len(g)} | {sum(e['w'] for e in g):.2f} |")
     if ok:
-        out.append("\n## 当方が速いか同じ (今回の測定で)\n")
+        out.append("\n## 比 1.5 未満 (今回の測定で)\n")
         out.append(", ".join(f"{e['problem']} ({f(e['To'])}{'' if e['so'] else '+'}/{f(e['Th'])}{'' if e['sh'] else '+'})" for e in ok))
     open(os.path.join(D, "summ.md"), "w").write("\n".join(out) + "\n")
     print("\n".join(out))
