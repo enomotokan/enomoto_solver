@@ -5,7 +5,7 @@
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 /// 数える物の名前 (出力の鍵。並びは [`C`] の添字)
-const NAMES: [&str; 17] = [
+const NAMES: [&str; 19] = [
     // 木の中の分離 (`ENOMOTO_T_MIP_TREE_SEP_RATE`): 効いた割合が閾値以上で分離 / 閾値未満で試しの分離 / 閾値未満で分離しない / 時間の予算で止めた
     "tsep_pass", "tsep_probe", "tsep_skip", "tsep_budget_stop",
     // 強分枝の止まり方 (1 ノードの強分枝の候補の繰り返しを止めた理由): 信頼できる候補に来た / `SB_MAXCAND` / `SB_LOOKAHEAD` / 予算 (`SB_QUOT`) / その他 (時間・強分枝なし)
@@ -18,9 +18,12 @@ const NAMES: [&str; 17] = [
     "nodelp", "nodelp_cap",
     // 根のカットのラウンド: ラウンドの数 / 候補 (強制のものを含む) が本数の上限 (`ROOT_MAX_CUTS` など) を超えたラウンドの数
     "rootcut_round", "rootcut_over_max",
+    // 含意の表 (`conflict_edges`、プロービングの組) の伝播で境界を変えた数 / 矛盾になった数 (試作 T、analysis/dynparam_20261223/edgecap.md。
+    // 定義域の [`super::domain::Domain::impl_hits`] と同じ所。サブ MIP の中 (`SUBMIP_DEPTH` > 0) は数えない)
+    "edge_fix", "edge_conf",
 ];
 
-static C: [AtomicU64; 17] = [const { AtomicU64::new(0) }; 17];
+static C: [AtomicU64; 19] = [const { AtomicU64::new(0) }; 19];
 
 pub(crate) const TSEP_PASS: usize = 0;
 pub(crate) const TSEP_PROBE: usize = 1;
@@ -39,6 +42,8 @@ pub(crate) const NODELP: usize = 13;
 pub(crate) const NODELP_CAP: usize = 14;
 pub(crate) const ROOTCUT_ROUND: usize = 15;
 pub(crate) const ROOTCUT_OVER_MAX: usize = 16;
+pub(crate) const EDGE_FIX: usize = 17;
+pub(crate) const EDGE_CONF: usize = 18;
 
 /// 数えるか (`ENOMOTO_MIP_DYNCOUNT` が空・`0` 以外)
 pub(crate) fn on() -> bool {

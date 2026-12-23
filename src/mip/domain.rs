@@ -1308,6 +1308,7 @@ impl Domain {
                                 eprintln!("MIP_DEBUG_SOL: implication x{j} = {} => x{k} = {w} is violated by the debug solution (x{j} {}, x{k} {})", self.lo[j], x[j], x[k]);
                             }
                         }
+                        let h0 = self.impl_hits[0];
                         if c % 2 == 0 {
                             if self.up[k] > 0.0 {
                                 self.impl_hits[0] += 1;
@@ -1316,6 +1317,13 @@ impl Domain {
                         } else if self.lo[k] < 1.0 {
                             self.impl_hits[0] += 1;
                             self.set_bound(p, k, false, 1.0, true);
+                        }
+                        // 診断 `ENOMOTO_MIP_DYNCOUNT` (試作 T): 主の求解の含意の表の伝播の数え (道筋は変えない)
+                        if self.impl_hits[0] != h0 && super::dyncount::on() && super::heuristics::SUBMIP_DEPTH.with(|d| d.get()) == 0 {
+                            super::dyncount::inc(super::dyncount::EDGE_FIX);
+                            if self.infeasible {
+                                super::dyncount::inc(super::dyncount::EDGE_CONF);
+                            }
                         }
                         if self.infeasible {
                             self.impl_hits[1] += 1;
