@@ -22,6 +22,7 @@ def _opt(name, default):
         i = sys.argv.index(name); v = sys.argv[i + 1]; del sys.argv[i:i + 2]; return v
     return default
 RANGE = _opt("--range", None); HAND = _opt("--hand", None); TH = int(_opt("--threads", "1")); SEED = int(_opt("--seed", "1")); ARMSEL = _opt("--arms", "def,fn,fnvb").split(",")
+PROBSEL = _opt("--probs", None)  # --probs a,b,c (2026-12-23、Fnaw が足した): P58 のうちこの問題だけを P58 の並びで回す (fnh の種 2・3 で、種 1 のノード数が def と同じ問題を省くため)
 assert (TH, SEED) == (1, 1) or len(sys.argv) > 2, "1T 種 1 以外は出力 jsonl を与える"
 WT = Path(sys.argv[1]).resolve()
 OUT = Path(sys.argv[2]) if len(sys.argv) > 2 else D / "res_p58prb.jsonl"
@@ -31,6 +32,8 @@ import run_miplib_benchmark as rb  # noqa: E402
 import probs  # noqa: E402
 _HO = json.load(open(D / "handoff_p58prb.json")) if (TH, SEED) == (1, 1) and (D / "handoff_p58prb.json").exists() else {}
 PROBS = list(_HO[HAND]) if HAND else [p for p in probs.PROBS if not any(p in v for v in _HO.values())]
+if PROBSEL:
+    PROBS = [p for p in probs.PROBS if p in PROBSEL.split(",")]
 if RANGE:
     _lo, _hi = (int(x) if x else None for x in RANGE.split(":"))
     PROBS = [p for p in list(probs.PROBS)[_lo:_hi] if p in PROBS]
