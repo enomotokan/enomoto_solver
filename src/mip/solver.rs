@@ -21302,10 +21302,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_PLUNGEDEEP` ([`super::plunge`]): DFSBB=2 の木でだけ。再スタートの後も数えは続ける (途中の 1 回は捨てる)
         if self.dfsbb_kind() == 2 {
             if self.pd.is_none() {
-                let seed = self.params.seed ^ u64::from(self.pool_tid).wrapping_mul(0x9E37_79B9_7F4A_7C15);
                 self.pd = match super::plunge::mode() {
-                    Some((m, fr)) => Some(Box::new(super::plunge::Plunge::new(m, fr, seed))),
-                    None if self.params.verbose => Some(Box::new(super::plunge::Plunge::new('-', false, seed))),
+                    Some((m, fr)) => Some(Box::new(super::plunge::Plunge::new(m, fr))),
+                    None if self.params.verbose => Some(Box::new(super::plunge::Plunge::new('-', false))),
                     None => None,
                 };
             }
