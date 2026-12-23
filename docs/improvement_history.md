@@ -14681,7 +14681,7 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - check_default: qnet1 (7 → 19)・mik-250-20-75-4 (6757 → 8933) のノード数が変わった (目的値は同じ。2 回解いて同じ)。`ref_default.json` を書き直した。
     `ENOMOTO_MIP_OBJPROBE_GATE=1` を渡すと前の基準と一致する。
   - cargo test 557 通過。先端で eil33-2・nw04 の向きが計測した版と同じ。
-  - fuzz 一式 1T・4T: Gm3w に highspy がないので Fnaw に頼んだ (結果は objprobe.md の 9 節に足す)。
+  - fuzz 一式 1T・4T (Fnaw、highspy 1.16.1): 15 本ずつすべて bad 0・食い違い 0 (`analysis/rowkeep_20261222/fuzz_objgate_t1_Fnaw.out`・`fuzz_objgate_t4_Fnaw.out`)。
 - 戻すとき: `ENOMOTO_MIP_OBJPROBE_GATE=1` (門と見切り)。`ENOMOTO_MIP_OBJPROBE_P=1` (プロービング) でも門と見切りはまとめて戻る。
 
 ## 2026-12-23: カットのループの中の OBJPROBE でプロービングの列を試さない (見切り 0 を既定に、`ENOMOTO_MIP_OBJPROBE_P=1` で前の形。利用者の承認・HEAD5 の依頼)
