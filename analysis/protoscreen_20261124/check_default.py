@@ -188,6 +188,10 @@ LCGBANK_FIX の `b` だけで 8765、OBJRAT はこの 6 問の道筋を変えな
 強分枝の子の値を、止めた時点の双対からの安全な下界にする)。mik-250-20-75-4 (8933 → 7039) のノード数が変わった (目的値は同じ。2 回解いて同じ。
 この問題は強分枝の子が上限に当たる 28 問の 1 つ) ので、`ref_default.json` を書き直した。ほかの 5 問は一致。
 `ENOMOTO_MIP_SBCAPLB=0` を引数で渡すと前の基準 (8933) と全部一致する。
+2026-12-23 (3 回目、利用者の了承・HEAD5 の依頼、analysis/dynparam_20261223/strongbr.md の 5・6 節): `ENOMOTO_MIP_PLSB` の既定を `gxu` → `0` にした
+(強分枝の打ち切りを木の模型の PLSB でなく従来の lookahead にする)。qnet1 (19 → 15)・mik-250-20-75-4 (7039 → 5483) のノード数が変わった (目的値は同じ。
+2 回解いて同じ。2 問とも PLSB が従来と違う判定をしていた問題) ので、`ref_default.json` を書き直した。ほかの 4 問は一致。
+`ENOMOTO_MIP_PLSB=gxu` を引数で渡すと前の基準 (19・7039) と全部一致する。
 """
 import json, os, subprocess, sys
 from pathlib import Path
