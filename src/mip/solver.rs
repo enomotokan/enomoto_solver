@@ -428,15 +428,15 @@ pub(super) fn rhbudget_sub() -> bool {
     env_def!("ENOMOTO_MIP_RHBUDGET_SUB", "1").is_some()
 }
 
-/// `ENOMOTO_MIP_RHDIVE` (2026-12-23 から既定 `o`、HEAD5 経由の利用者の判断「既定化」。analysis/dynparam_20261223/heurbudget.md、試作 G):
+/// `ENOMOTO_MIP_RHDIVE` (2026-12-23 に既定 `o`、同じ日に既定 `s`。HEAD5 経由の利用者の判断「既定化」 2 回。analysis/dynparam_20261223/heurbudget.md、試作 G):
 /// 根の 3 つのダイビング (fractional・vector length・coefficient) を回さない。
-/// - `o` (既定): 外側の求解の根だけ回さない。既定の腕のログ 548 本で外側の根のダイビング 111 回は解 0。P58 では外側の根で回らない
-///   (暫定解が先にある) ので道筋は同じ。難問で 1〜62 秒を浮かせる (irish-electricity 62 秒・bab2 31 秒)。600 秒でも解・下界は変わらない。
-/// - `s` (試作): サブ MIP の根でも回さない (P58 1T 0.998 [0.973, 1.029]、道筋が変わる)。
+/// - `s` (既定): 外側の求解の根でも、サブ MIP の根でも回さない。P58 1T 0.998 [0.973, 1.029]・4T 1.000 [0.973, 1.026] (道筋は変わるが中立、手間だけ減る)。
+/// - `o`: 外側の求解の根だけ回さない (12-23 の 1 回目の既定)。既定の腕のログ 548 本で外側の根のダイビング 111 回は解 0。P58 では外側の根で回らない
+///   (暫定解が先にある) ので道筋は同じ。難問で 1〜62 秒を浮かせた (古い版の irish-electricity 62 秒・bab2 31 秒、先端では ROOTCAP の枠で既に飛ばされていた)。
 /// - `0`・`off`: 前の形 (どこでもダイビングを回す)。
 /// (試作のときは `0` が今の `o` だった。res_heurbudget.jsonl・res_rhd0_600.jsonl の rhd0 の腕は `=0` で回した)
 fn rhdive_off(submip: bool) -> bool {
-    env_def!("ENOMOTO_MIP_RHDIVE", "o").is_some_and(|v| v == "s" || (v == "o" && !submip))
+    env_def!("ENOMOTO_MIP_RHDIVE", "s").is_some_and(|v| v == "s" || (v == "o" && !submip))
 }
 
 pub(super) fn rheur(c: char) -> bool {
@@ -6392,13 +6392,18 @@ thread_local! {
 /// - `x` (HEAD5 の 2026-12-10 の追加、利用者の案「LP プロービングを根の LP の後へ」): 前処理の LP による固定 ([`crate::mip::lp_probe`]) の
 ///   呼び出しだけを飛ばす (`ENOMOTO_MIP_NO_LP_PROBE` と違い、`lp_probe_secs` で入り切りするほかの前処理はそのまま)。根の LP を前処理で一度、
 ///   B&B の根でもう一度解く二度手間を消し、固定は根の後のこのプロービングに任せる
-/// 試作 `ENOMOTO_MIP_ROOTFAIL=<文字>` (既定では使わない、analysis/shiftreg_20261223): 根の LP が二段解法でも内点法でも解けずに諦めるとき
+/// `ENOMOTO_MIP_ROOTFAIL=<文字>` (**既定 `bh`**、2026-12-23 から。`=0`・`off` で切る。analysis/shiftreg_20261223): 根の LP が二段解法でも内点法でも解けずに諦めるとき
 /// ([`Solver::rootfail_rescue`])。`b`: LP の経路 (LP の前処理つき) の双対から丸めに安全なラグランジュの下界を作り、下界 -inf の代わりに使う。
 /// `h`: 期限まで LP を使わない解探し (Feasibility Jump と Local-MIP) を続ける。`f` (試験用): 根の LP を解けなかったものとして扱う。
 /// `*` は `b`・`h` のどちらかがあるか
 pub(crate) fn rootfail(c: char) -> bool {
     static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    V.get_or_init(|| env_str!("ENOMOTO_MIP_ROOTFAIL").filter(|v| !matches!(*v, "" | "0" | "off")).map(|v| v.to_string()))
+    // **未設定は `bh` で既定で使う** (2026-12-23、HEAD5 の判断。根の LP が解けないときだけ働く)。`0`・`off`・空で切る (前の形)
+    V.get_or_init(|| match env_str!("ENOMOTO_MIP_ROOTFAIL") {
+        Some(v) if matches!(v, "" | "0" | "off") => None,
+        Some(v) => Some(v.to_string()),
+        None => Some("bh".to_string()),
+    })
         .as_ref()
         .is_some_and(|v| if c == '*' { v.contains('b') || v.contains('h') } else { v.contains(c) })
 }
@@ -10561,7 +10566,8 @@ pub(super) fn det1t_left() -> Option<f64> {
 }
 
 /// [`rr2_det`] なら外側の始めからの手間の秒、そうでなければ外側の経過の壁時計の秒
-/// 試作 `ENOMOTO_MIP_RR2FIX=<文字>` (既定は切、analysis/rr2_20261223、HEAD5 の依頼・利用者の承認): [`rootrestart2`] の根の判定 (`e`) の直し。
+/// `ENOMOTO_MIP_RR2FIX=<文字>` (既定は `WS`、`=0`・`off` で前の形。analysis/rr2_20261223 の 7 節、2026-12-23 に利用者の了承「既定化」・HEAD5 の依頼):
+/// [`rootrestart2`] の根の判定 (`e`) の直し。
 /// - `w` (案 1): 次の段 (木) の手間の見込み ([`Solver::rr2_tree_work`]) の下限を、求解の始めからこれまでにかかった手間 ([`rr2_now`]) にする
 ///   (木は少なくとも根までと同じだけかかると見る。期限までの残りを上限にするのは今まで通り)。今の「根のカットの速さのまま残りのギャップを
 ///   閉じる秒」は、暫定解が最適に近くギャップが小さいほど小さく出て、mushroom-best で 11.9 秒 (実際の木は 520 秒) と出ていた。
@@ -10572,7 +10578,7 @@ pub(super) fn det1t_left() -> Option<f64> {
 /// - `W` (案 1 の絞り): `w` の下限を、最初の根 (再スタートの前、`restarts` が 0) の判定だけに掛ける。2 回目以降の根は今の見積もりのまま
 ///   (`w` は h80x6320d・neos-1456979 で 2 回目以降の再スタートを重ねて遅くした)。`S` は `s` と同じ (`WS` と書けるように)
 pub(crate) fn rr2fix(c: char) -> bool {
-    env_str!("ENOMOTO_MIP_RR2FIX").is_some_and(|v| v != "0" && v != "off" && (v.contains(c) || (c == 's' && v.contains('S'))))
+    env_def!("ENOMOTO_MIP_RR2FIX", "WS").is_some_and(|v| v.contains(c) || (c == 's' && v.contains('S')))
 }
 
 /// 試作 `ENOMOTO_MIP_RSTPREV=<文字>` (既定は切、analysis/rr2_20261223 の 6 節、HEAD5 の依頼・利用者の承認、名前は仮): 根 k (k ≥ 1) が根の再スタートで
@@ -16401,7 +16407,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         )
     }
 
-    /// 試作 `ENOMOTO_MIP_ROOTFAIL` ([`rootfail`]) の LP の経路: 根の LP (今の MIP の LP の行・列の上下限・費用) を、LP の前処理つきの
+    /// `ENOMOTO_MIP_ROOTFAIL` ([`rootfail`]) の LP の経路: 根の LP (今の MIP の LP の行・列の上下限・費用) を、LP の前処理つきの
     /// LP の経路 ([`crate::simplex::solve_lp_dual_with`]) で解いた最適解 (なければ `None`)。[`Self::rootlp_presolve_solve`] と同じ組み立て
     fn root_lp_by_lp_path(&self) -> Option<Vec<f64>> {
         use crate::types::{VarType, VariableData};
@@ -16426,7 +16432,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
     }
 
-    /// 試作 `ENOMOTO_MIP_ROOTFAIL` の `b`: 今の MIP の LP の各列の、行からの含意の上下限 (1 回の走査。無限の境界の列だけに使う)。
+    /// `ENOMOTO_MIP_ROOTFAIL` の `b`: 今の MIP の LP の各列の、行からの含意の上下限 (1 回の走査。無限の境界の列だけに使う)。
     /// LP の実行可能な点はどれもこの範囲に入る (丸めの誤差は相対 1e-9 と絶対 1e-9 で外向きに広げる。ほかの列の境界の和の打ち消しの誤差
     /// `n ε Σ|項|` より十分に大きい)
     fn implied_col_bounds_safe(&self) -> (Vec<f64>, Vec<f64>) {
@@ -16471,7 +16477,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         (il, iu)
     }
 
-    /// 試作 `ENOMOTO_MIP_ROOTFAIL` の `b`: 行の乗数 `pi` (LP の符号: 下側の行で正、上側の行で負) からの、丸めに安全なラグランジュの下界
+    /// `ENOMOTO_MIP_ROOTFAIL` の `b`: 行の乗数 `pi` (LP の符号: 下側の行で正、上側の行で負) からの、丸めに安全なラグランジュの下界
     /// L(π) = Σ_i (π_i > 0 なら π_i lo_i、π_i < 0 なら π_i up_i) + Σ_j min_{l_j <= x_j <= u_j} (c_j - a_j^T π) x_j (目的の定数を除く)。
     /// どの π でも LP の (したがって MIP の) 下界になる。符号の合わない乗数 (無限の側の行) は 0 にする。被約費用は誤差の上限
     /// `e_j = 1.01 (k + 2) ε (|c_j| + Σ|a_ij π_i|)` の幅 [d - e, d + e] のどこでも成り立つ値を取り、無限の境界に向かう列は
@@ -16577,7 +16583,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         lb - (terms as f64 + 2.0) * eps * mag
     }
 
-    /// 試作 `ENOMOTO_MIP_ROOTFAIL` の本体 (根の LP が二段解法でも内点法でも解けずに終わるとき、主の最初の求解だけ)。
+    /// `ENOMOTO_MIP_ROOTFAIL` の本体 (根の LP が二段解法でも内点法でも解けずに終わるとき、主の最初の求解だけ)。
     /// - `b`: LP の経路で根の LP の主と双対を解き ([`Self::root_lp_by_lp_path`]・[`Self::rootlp_dual_by_lp_path`])、双対から丸めに安全な
     ///   ラグランジュの下界 ([`Self::lagrange_bound_safe`]) を作る。目的の定数を足した値を返す (暫定解の値を超えない)
     /// - `h`: 期限まで LP を使わない解探し (Feasibility Jump と Local-MIP を交互。出発点は暫定解、なければ LP の経路の点) を続ける
@@ -19101,7 +19107,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 self.join_fj_thread();
                 let fb = self.root_fail_bound();
-                // 試作 `ENOMOTO_MIP_ROOTFAIL` ([`rootfail`]、既定では使わない、analysis/shiftreg_20261223): LP の経路の双対からの安全な下界と、
+                // `ENOMOTO_MIP_ROOTFAIL` ([`rootfail`]、既定 `bh`、analysis/shiftreg_20261223): LP の経路の双対からの安全な下界と、
                 // 期限までの LP なしの解探し (主の最初の求解だけ。再スタートの後は [`super::restart_lpfail_nocuts`] に任せる)
                 if rootfail('*') && fb == f64::NEG_INFINITY && !self.params.submip && self.params.restarts == 0 && self.snap.is_none() && !self.time_up() {
                     let lb = self.rootfail_rescue();
@@ -40345,7 +40351,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     pub(super) fn rr2_heur_e_ok(&self, name: &str) -> bool {
         let (_, nnz_new, nnz_free, _, _) = self.restart_shrink();
         let s = nnz_new as f64 / nnz_free.max(1) as f64;
-        // 試作 `ENOMOTO_MIP_RR2FIX` の `s` ([`rr2fix`]): 根の終わりの判定と同じく、固まる整数列の割合にする
+        // `ENOMOTO_MIP_RR2FIX` (既定 `WS`) の `s` ([`rr2fix`]): 根の終わりの判定と同じく、固まる整数列の割合にする
         let s = if rr2fix('s') { self.newly_fixed_ints() as f64 / self.p.nint.saturating_sub(self.root_fixed0).max(1) as f64 } else { s };
         let go = self.rr2_value(self.rr2_tree_work(), s, "heur resume check");
         if !go && self.params.verbose {
@@ -41019,7 +41025,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else {
             (t * (ub - lb) / (lb - lp0), "root rate")
         };
-        // 試作 `ENOMOTO_MIP_RR2FIX` の `w` ([`rr2fix`]): 下限をこれまでにかかった手間にする
+        // `ENOMOTO_MIP_RR2FIX` (既定 `WS`) の `w`・`W` ([`rr2fix`]): 下限をこれまでにかかった手間にする
         // `W` は最初の根の判定だけ
         let (w, why) = match rr2_now().filter(|_| rr2fix('w') || (rr2fix('W') && self.params.restarts == 0)) {
             Some(el) if el > w => (el, "RR2FIX w: elapsed so far"),
@@ -41144,7 +41150,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 試作 `ENOMOTO_MIP_ROOTRESTART2` の `e`: 固定の割合の閾値と RSTCRIT の代わりに、次の段 (木: 期限までの残り) の縮む分と再スタートの手間を比べる
             let (_, nnz_new, nnz_free, _, _) = self.restart_shrink();
             let s = nnz_new as f64 / nnz_free.max(1) as f64;
-            // 試作 `ENOMOTO_MIP_RR2FIX` の `s` ([`rr2fix`]): 縮む割合を、固まる整数列 ÷ 根の始めに自由だった整数列にする
+            // `ENOMOTO_MIP_RR2FIX` (既定 `WS`) の `s` ([`rr2fix`]): 縮む割合を、固まる整数列 ÷ 根の始めに自由だった整数列にする
             let s = if rr2fix('s') { newly as f64 / nint.saturating_sub(self.root_fixed0).max(1) as f64 } else { s };
             if nint == 0 || newly == 0 || !self.rr2_value(self.rr2_tree_work(), s, "end") {
                 return None;
