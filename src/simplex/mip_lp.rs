@@ -302,7 +302,7 @@ pub(crate) fn safebd_begin() {
     SAFEBD_SINK.with(|c| *c.borrow_mut() = Some(Arc::new(std::sync::Mutex::new(None))));
 }
 
-/// 試作 `ENOMOTO_MIP_SBCAPLB` (強分枝の子の LP、`crate::mip::solver`): 前の置き場を退けて新しい置き場で記録を始める (戻すのは [`safebd_pop`])。
+/// `ENOMOTO_MIP_SBCAPLB` (既定、強分枝の子の LP、`crate::mip::solver`): 前の置き場を退けて新しい置き場で記録を始める (戻すのは [`safebd_pop`])。
 /// 根の LP の記録 ([`safebd_begin`]) の最中に呼ばれても、そちらの置き場を壊さない
 pub(crate) fn safebd_push() -> Option<SafebdSink> {
     SAFEBD_SINK.with(|c| c.replace(Some(Arc::new(std::sync::Mutex::new(None)))))
