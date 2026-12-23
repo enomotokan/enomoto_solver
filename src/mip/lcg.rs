@@ -881,6 +881,9 @@ pub struct ProbeCap {
     pub start: (u64, u64, u64, usize),
     /// 組の本数の上限 (成果 0 の間, 成果の後)。[`Self::with_edge_cap`]
     pub edge_cap: (usize, usize),
+    /// 診断 `ENOMOTO_MIP_DYNCOUNT` (analysis/dynparam_20261223/edgecap.md): 組の上限 [`Self::edge_room`] で記録しなかった組の数 (成果 0 の間, 成果の後)。
+    /// 数えるだけで道筋は変えない
+    pub edge_drop: (u64, u64),
     /// 試作 `ENOMOTO_MIP_PRBCLQ` ([`prbclq_on`]): 列ごとの集合詰めの行 (Σ x ≤ 1、係数が同じ 0-1 の行) の番号 (昇順)。探りの始めに作る
     spp_of: Option<Vec<Vec<u32>>>,
     /// 同: 集合詰めの行ごとの列の数・数えの作業用 (行ごとの当たりの数, 当たった行)
@@ -1064,7 +1067,7 @@ fn clq_normal(st: &mut u64, mean: f64, sd: f64) -> f64 {
 impl ProbeCap {
     pub fn new(cands: usize) -> Self {
         let (w, cap0, cap1, mult, _) = super::probe_cap_values();
-        ProbeCap { w, cap0, cap1, contingent: mult * cands as f64, probed: 0, gained: false, stopped: false, last_gain_pw: 0.0, ext_logged: false, start: (u64::MAX, 0, 0, 0), edge_cap: (usize::MAX, usize::MAX), spp_of: None, clq_gain: 0, clq_win: None, spp_len: Vec::new(), spp_cnt: Vec::new(), spp_hit: Vec::new(), spp_seen: Default::default(), spp_rows: Default::default(), lp_x: None, spp_x: Default::default(), viol_base: (0.0, 0.0), clq_bal_at: None, clq_acc0: ClqAcc::default(), clq_accw: ClqAcc::default(), clq_rng: super::solver::default_seed() ^ 0x9e37_79b9_7f4a_7c15, clq_sample: 0, pre_eff: None, clq_bal: None }
+        ProbeCap { w, cap0, cap1, contingent: mult * cands as f64, probed: 0, gained: false, stopped: false, last_gain_pw: 0.0, ext_logged: false, start: (u64::MAX, 0, 0, 0), edge_cap: (usize::MAX, usize::MAX), edge_drop: (0, 0), spp_of: None, clq_gain: 0, clq_win: None, spp_len: Vec::new(), spp_cnt: Vec::new(), spp_hit: Vec::new(), spp_seen: Default::default(), spp_rows: Default::default(), lp_x: None, spp_x: Default::default(), viol_base: (0.0, 0.0), clq_bal_at: None, clq_acc0: ClqAcc::default(), clq_accw: ClqAcc::default(), clq_rng: super::solver::default_seed() ^ 0x9e37_79b9_7f4a_7c15, clq_sample: 0, pre_eff: None, clq_bal: None }
     }
 
     /// 組の本数の上限 (普通のプロービングと同じ: 成果が出るまでは含意を使わない形の `ENOMOTO_T_MIP_PROBE_EDGE_CAP_MULT` · 非零数 + 1 万、
@@ -2189,6 +2192,13 @@ impl Engine {
                                 }
                                 // `probe_cap` の組の上限に届いたら記録しない (普通のプロービングと同じ)
                                 if self.probe_cap.as_ref().is_some_and(|c| !c.edge_room(self.impl_edges.len() + new_pairs.len())) {
+                                    if let Some(c) = self.probe_cap.as_mut() {
+                                        if c.gained {
+                                            c.edge_drop.1 += 1;
+                                        } else {
+                                            c.edge_drop.0 += 1;
+                                        }
+                                    }
                                     continue;
                                 }
                                 out.edges.push((lj.min(lk), lj.max(lk)));
