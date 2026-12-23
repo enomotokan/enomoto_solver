@@ -1666,6 +1666,10 @@ impl Engine {
     /// 連続列への含意を残す)。implied bound カットの採り方の `ENOMOTO_MIP_IBYLD=hc` ([`super::ibyld`]) と組で既定。12-12 の前の既定は `=fcn`。
     /// `=0`・`off` で前の形 (全部回す)
     pub fn probe_simple(c: char) -> bool {
+        // 診断 `ENOMOTO_MIP_PRBSIMPLE_SUB` ([`super::SubPreGuard`]): サブ MIP の前処理の間だけ別の値
+        if let Some(v) = super::prbsimple_sub() {
+            return v.is_some_and(|v| v.contains(c));
+        }
         env_def!("ENOMOTO_MIP_PRBSIMPLE", "fn").is_some_and(|v| v.contains(c))
     }
 
