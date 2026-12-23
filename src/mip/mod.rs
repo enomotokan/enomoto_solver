@@ -57,7 +57,6 @@ pub(crate) mod lcgprimal;
 pub(crate) mod lockfill;
 pub(crate) mod proprepair;
 pub(crate) mod clauselen;
-pub(crate) mod proofshadow;
 pub(crate) mod lcgwaste;
 pub(crate) mod submipbank;
 pub(crate) mod rowdeg;
