@@ -1,0 +1,60 @@
+== fuzz_tiny (t1): benchmarks/equiv2_bug_20261022/fuzz_tiny.py 2000 30000
+THREADS-SEEN {1: 2}
+rc=0
+bad 0 of 2000 time 26.4 (strict 192: 値の一致だけの以前の判定) refbad 11
+== fuzz_highs (t1): scripts/mip_fuzz_vs_highs.py 1500 30000
+THREADS-SEEN {1: 2}
+rc=0
+bad 0 of 1500 time 28.8
+== fuzz_objint (t1): analysis/objint_20261112/fuzz_objint.py 5000 30000
+THREADS-SEEN {1: 2}
+rc=0
+bad 0 of 5000 status {'optimal': 4851, 'infeasible': 149} with nodes>0 815 new step 554 new step and nodes>0 5 c range with width 134 c and nodes>0 1 time 350.9
+== fuzz_slack (t1): analysis/wrongans_20261112/seed14/fuzz_slack.py 5000 30000
+THREADS-SEEN {1: 2}
+rc=0
+done 5000 (seeds 30000..34999): mismatches 0, HiGHS statuses {'Optimal': 1236, 'Infeasible': 3226, 'Primal infeasible or unbounded': 520, 'Unbounded': 18}
+== fuzz_tiny2 (t1): benchmarks/equiv2_bug_20261022/fuzz_tiny.py 2000 41000
+THREADS-SEEN {1: 2}
+rc=0
+bad 0 of 2000 time 21.6 (strict 197: 値の一致だけの以前の判定) refbad 11
+== fuzz_objint2 (t1): analysis/objint_20261112/fuzz_objint.py 5000 45000
+THREADS-SEEN {1: 2}
+rc=0
+bad 0 of 5000 status {'optimal': 4835, 'infeasible': 165} with nodes>0 760 new step 552 new step and nodes>0 7 c range with width 134 c and nodes>0 1 time 304.7
+== fuzz_slack2 (t1): analysis/wrongans_20261112/seed14/fuzz_slack.py 5000 45000
+THREADS-SEEN {1: 2}
+rc=0
+done 5000 (seeds 45000..49999): mismatches 0, HiGHS statuses {'Infeasible': 3208, 'Optimal': 1266, 'Primal infeasible or unbounded': 514, 'Unbounded': 12}
+== fuzz_bigbound (t1): scripts/mip_fuzz_bigbound.py 5000 30000
+THREADS-SEEN {1: 4}
+rc=0
+bad 1 of 10000 (problems with a 9.2e17 bound 8699 ) time 138.3
+== fuzz_rcbig (t1): analysis/prelcg_20261206/fuzz_rcbig.py 5000 30000 big
+THREADS-SEEN {1: 2}
+rc=0
+bad 0 of 5000 time 68.5
+== fuzz_clique (t1): scripts/mip_fuzz_clique.py 2500 30000
+THREADS-SEEN {1: 2}
+rc=0
+bad 0 of 2500 time 82.4
+== fuzz_fixed_charge (t1): scripts/mip_fuzz_fixed_charge.py 2500 30000
+THREADS-SEEN {1: 2}
+rc=0
+bad 0 of 2500 {'optimal': 1797, 'infeasible': 703} time 68.9
+== fuzz_genlazy (t1): scripts/mip_fuzz_genlazy.py 2500 30000
+THREADS-SEEN {1: 2}
+rc=0
+bad 0 of 2500 time 128.1
+== fuzz_symmetric (t1): scripts/mip_fuzz_symmetric.py 1000 30000
+THREADS-SEEN {1: 2}
+rc=0
+bad 0 of 1000 time 22.6
+== fuzz_components (t1): scripts/mip_fuzz_components.py 1000 30000
+THREADS-SEEN {1: 2}
+rc=0
+bad 0 of 1000 statuses {'optimal': 761, 'infeasible': 239} time 51.7
+== fuzz_mcf (t1): scripts/mip_fuzz_mcf.py 1000 30000
+THREADS-SEEN {1: 2}
+rc=0
+bad 0 of 1000 {'infeasible': 72, 'optimal': 928} time 73.8
