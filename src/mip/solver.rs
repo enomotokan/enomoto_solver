@@ -428,15 +428,15 @@ pub(super) fn rhbudget_sub() -> bool {
     env_def!("ENOMOTO_MIP_RHBUDGET_SUB", "1").is_some()
 }
 
-/// `ENOMOTO_MIP_RHDIVE` (2026-12-23 から既定 `o`、HEAD5 経由の利用者の判断「既定化」。analysis/dynparam_20261223/heurbudget.md、試作 G):
+/// `ENOMOTO_MIP_RHDIVE` (2026-12-23 に既定 `o`、同じ日に既定 `s`。HEAD5 経由の利用者の判断「既定化」 2 回。analysis/dynparam_20261223/heurbudget.md、試作 G):
 /// 根の 3 つのダイビング (fractional・vector length・coefficient) を回さない。
-/// - `o` (既定): 外側の求解の根だけ回さない。既定の腕のログ 548 本で外側の根のダイビング 111 回は解 0。P58 では外側の根で回らない
-///   (暫定解が先にある) ので道筋は同じ。難問で 1〜62 秒を浮かせる (irish-electricity 62 秒・bab2 31 秒)。600 秒でも解・下界は変わらない。
-/// - `s` (試作): サブ MIP の根でも回さない (P58 1T 0.998 [0.973, 1.029]、道筋が変わる)。
+/// - `s` (既定): 外側の求解の根でも、サブ MIP の根でも回さない。P58 1T 0.998 [0.973, 1.029]・4T 1.000 [0.973, 1.026] (道筋は変わるが中立、手間だけ減る)。
+/// - `o`: 外側の求解の根だけ回さない (12-23 の 1 回目の既定)。既定の腕のログ 548 本で外側の根のダイビング 111 回は解 0。P58 では外側の根で回らない
+///   (暫定解が先にある) ので道筋は同じ。難問で 1〜62 秒を浮かせた (古い版の irish-electricity 62 秒・bab2 31 秒、先端では ROOTCAP の枠で既に飛ばされていた)。
 /// - `0`・`off`: 前の形 (どこでもダイビングを回す)。
 /// (試作のときは `0` が今の `o` だった。res_heurbudget.jsonl・res_rhd0_600.jsonl の rhd0 の腕は `=0` で回した)
 fn rhdive_off(submip: bool) -> bool {
-    env_def!("ENOMOTO_MIP_RHDIVE", "o").is_some_and(|v| v == "s" || (v == "o" && !submip))
+    env_def!("ENOMOTO_MIP_RHDIVE", "s").is_some_and(|v| v == "s" || (v == "o" && !submip))
 }
 
 pub(super) fn rheur(c: char) -> bool {
