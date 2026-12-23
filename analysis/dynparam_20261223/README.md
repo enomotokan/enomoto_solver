@@ -90,8 +90,8 @@ HNG2 の段 2 から: I ALNS-CP の 1 回の上限 FMjE・J OBJPROBE の門と�
 | 記号 | 候補 | 担当 | 当たる頻度 (P58 種 1、dc.md) | 今 |
 |---|---|---|---|---|
 | A | 衝突の節の長さ `conflict_max_len_of` | GtSC | 11/56 (eil33-2・bppc4-08 が主) | P58 1T 60 秒の選びで half/def 1.041・dbl/def 1.009、良い値は問題で分かれた。§4 の形で 12 問 + 対照 3 問を回し中 |
-| B | 衝突解析の手間の割合・池 | HwBw | `CONFLICT_TIME_FRAC` は 0/51 | 当たる問題が外になければ閉じる候補 |
-| C | 木の分離の入り切り・予算 | HsTC | 8/28・21/28 | — |
+| B | 衝突解析の手間の割合・池 | HwBw | `CONFLICT_TIME_FRAC` は 0/51 | confbudget.md: `CONFLICT_TIME_FRAC` は半分でも休み 0 で閉じる案、池の大きさ 5000 は上書き 0。年齢 1000 は当たる (gen-ip002・054 で池の伝播 7〜9 秒に使われた節 0.3〜1.2%)。年齢を群ごとの使われ方で決める形を HEAD5 に諮り中 |
+| C | 木の分離の入り切り・予算 | HsTC | 8/28・21/28 | treesep.md: 試作 TSBE の第 1 版は分離を止めすぎて逆向き (noswot 14.5 → 21 秒、kasai 111 → 163 秒)。段 3 (15 問 × 7 腕 × 種 1〜3) を回し中 |
 | D | 強分枝の打ち切り (PLSB・`SB_LOOKAHEAD`)・`MAXCAND` | Ewwj | MAXCAND 7/34。LOOKAHEAD の 0/34 は数えの誤り (既定は PLSB、dc.md の訂正) | lookahead 4.5 で 11 問中 5 問の道筋が変わる。PLSB を手間の時計の成果 ÷ 手間に置き換える試作に進む |
 | E | カット池の行の伝播 `CUTPOOL_PROP_TRIAL`・`MIN_RATE` | Gkoa | 12/58 (止めるのは効き目ほぼ 0 の問題だけ) | 試作 b (換算 `CUTPOOL_PROP_BE_TW` を決め打ちとして明記、0・0.5・2 の感度) を 11 問で |
 | F | 根の 1 ラウンドの本数・平行度 | FVbj | 上限 50 に届くのは 4 問、縛るのは点数の足切りと平行度 | 15 問 × 5 腕 (本数 25・100、平行度 0.15・0.6) |
@@ -103,4 +103,4 @@ HNG2 の段 2 から: I ALNS-CP の 1 回の上限 FMjE・J OBJPROBE の門と�
 | L | プロービングの後のかけ直し `PRR_MIN_ROW_FRAC` | GU3W | 58 問中 8 問 (HNG2) | — |
 
 - `ENOMOTO_MIP_DET1T=onilkWPF` の誤った指定 (§4 の初めの版) で回した計測: FVbj (2 本、捨てて回し直し)・Gkoa (済む前に止めて捨てた)。
-  付けていない: FMjE・Gm3w・HNG2・GtSC・Ewwj・GZRx・HsTC。返事待ち: HwBw・FinV・GU3W。
+  付けていない: FMjE・Gm3w・HNG2・GtSC・Ewwj・GZRx・HsTC・HwBw (記録で DET1T なし)。返事待ち: FinV・GU3W。
