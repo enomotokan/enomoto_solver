@@ -22,7 +22,7 @@
 
 use super::problem::MipProblem;
 use super::solver::{MipResult, MipStatus};
-use std::collections::HashSet;
+use crate::fixhash::HashSet;
 
 /// 層を使うか。印がなければ入る (既定)。`0`・`off` で切る。ほかの値なら文字 `k` を含むときだけ入る
 /// (`1` などで以前の書き直し [`super::hnflat`] だけを試すときは、層は入らない)。
@@ -840,7 +840,7 @@ pub(crate) fn solve(p: &MipProblem, time_limit: f64, verbose: bool) -> Option<Mi
     }
     let kres = kres.min(i64::MAX as i128 / 4) as i64;
     let kmax: i64 = mk.slacks.iter().try_fold(0i64, |a, s| s.ub.map(|u| a + u)).map_or(kres, |v| v.min(kres));
-    let mut seen: HashSet<Vec<i64>> = HashSet::new();
+    let mut seen: HashSet<Vec<i64>> = HashSet::default();
     let mut ndp = 0u64;
     let mut k = 0i64;
     let mut sol: Option<(Vec<i64>, Vec<i64>)> = None;

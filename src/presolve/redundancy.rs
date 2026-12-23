@@ -29,10 +29,11 @@
 
 #[cfg(test)]
 use std::collections::BTreeMap;
-use std::collections::HashMap;
+#[cfg(test)]
+use crate::fixhash::HashMap;
 use crate::params::presolve::{DENSE_DENSITY_THRESHOLD, DEP_TOL, REDEQ_QR_RANK_TOL};
 #[cfg(test)]
-use std::collections::HashSet;
+use crate::fixhash::HashSet;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use faer::dyn_stack::{GlobalPodBuffer, PodStack};
@@ -176,7 +177,7 @@ fn dedupe_rows(rows: Vec<(Vec<(usize, f64)>, f64)>) -> Vec<(Vec<(usize, f64)>, f
         (hash.rotate_left(5) ^ x).wrapping_mul(0x517c_c1b7_2722_0a95)
     }
     // ハッシュ値 -> そのハッシュを持つ連鎖の先頭 (`chain` の添字)
-    let mut heads: HashMap<u64, usize, std::hash::BuildHasherDefault<IdentityU64Hasher>> = HashMap::with_capacity_and_hasher(rows.len(), Default::default());
+    let mut heads: std::collections::HashMap<u64, usize, std::hash::BuildHasherDefault<IdentityU64Hasher>> = std::collections::HashMap::with_capacity_and_hasher(rows.len(), Default::default());
     // 残した(空でない)行ごとに: (先頭係数の逆数, 同じハッシュ連鎖の次の要素。末尾は usize::MAX)
     let mut chain: Vec<(f64, usize)> = Vec::with_capacity(rows.len());
     // 残した行(出力)
@@ -233,7 +234,7 @@ fn dedupe_rows(rows: Vec<(Vec<(usize, f64)>, f64)>) -> Vec<(Vec<(usize, f64)>, f
 #[cfg(test)]
 fn dedupe_rows_reference(rows: Vec<(Vec<(usize, f64)>, f64)>) -> Vec<(Vec<(usize, f64)>, f64)> {
     // 既出の正規化シグネチャ
-    let mut seen: HashSet<Vec<(usize, u64)>> = HashSet::new();
+    let mut seen: HashSet<Vec<(usize, u64)>> = HashSet::default();
     let mut kept = Vec::with_capacity(rows.len());
     for (row, rhs) in rows {
         if row.is_empty() {
@@ -729,7 +730,7 @@ pub fn reduce_inequalities(g: &FaerCsr, h: &[f64], n: usize) -> (FaerCsr, Vec<f6
     // 非零 2 個以上の行数(`heads` の初期容量)
     let multi_rows = (0..m).filter(|&i| gr.col_indices_of_row_raw(i).len() > 1).count();
     // ハッシュ値 -> 連鎖の先頭の類 (`classes` の添字)
-    let mut heads: HashMap<u64, usize, std::hash::BuildHasherDefault<IdentityU64Hasher>> = HashMap::with_capacity_and_hasher(multi_rows, Default::default());
+    let mut heads: std::collections::HashMap<u64, usize, std::hash::BuildHasherDefault<IdentityU64Hasher>> = std::collections::HashMap::with_capacity_and_hasher(multi_rows, Default::default());
     // unit_head[j] = 列 j のみを持つ行の類連鎖の先頭 (usize::MAX = なし)
     let mut unit_head: Vec<usize> = vec![usize::MAX; n];
     let mut classes: Vec<Class> = Vec::with_capacity(m);
@@ -862,7 +863,7 @@ pub fn reduce_inequality_rows(rows: &[Vec<(usize, f64)>], rhs: &[f64]) -> Option
     }
     let m = rows.len();
     // ハッシュ値 -> 連鎖の先頭の類
-    let mut heads: HashMap<u64, usize, std::hash::BuildHasherDefault<IdentityU64Hasher>> = HashMap::with_capacity_and_hasher(m, Default::default());
+    let mut heads: std::collections::HashMap<u64, usize, std::hash::BuildHasherDefault<IdentityU64Hasher>> = std::collections::HashMap::with_capacity_and_hasher(m, Default::default());
     let mut classes: Vec<Class> = Vec::with_capacity(m);
     // 最初に落とす行が見つかった時点で確保する残す/落とすマスク
     let mut keep: Option<Vec<bool>> = None;
@@ -953,7 +954,7 @@ fn reduce_inequalities_reference(g: &FaerCsr, h: &[f64], n: usize) -> (FaerCsr, 
         .collect();
 
     // 正規化シグネチャ -> (現在残している行の添字, その正規化右辺)
-    let mut best: HashMap<Vec<(usize, u64)>, (usize, f64)> = HashMap::new();
+    let mut best: HashMap<Vec<(usize, u64)>, (usize, f64)> = HashMap::default();
     let mut keep = vec![true; m];
     for (idx, (row, hv)) in rows.iter().enumerate() {
         if row.is_empty() {
@@ -1017,7 +1018,7 @@ pub fn find_opposite_equality_pairs(rows: &[Vec<(usize, f64)>], rhs: &[f64], tol
         (hash.rotate_left(5) ^ x).wrapping_mul(0x517c_c1b7_2722_0a95)
     }
     // 正規化シグネチャのハッシュ -> その値を持つ、まだ組になっていない行の添字
-    let mut buckets: HashMap<u64, Vec<usize>, std::hash::BuildHasherDefault<IdentityU64Hasher>> = HashMap::with_capacity_and_hasher(rows.len(), Default::default());
+    let mut buckets: std::collections::HashMap<u64, Vec<usize>, std::hash::BuildHasherDefault<IdentityU64Hasher>> = std::collections::HashMap::with_capacity_and_hasher(rows.len(), Default::default());
     let mut pairs = Vec::new();
     for (idx, row) in rows.iter().enumerate() {
         if row.len() < 2 || row[0].1 == 0.0 {

@@ -57,7 +57,7 @@ fn count_fixed(p: &MipProblem, lo: &[f64], up: &[f64], rows: &[Vec<(usize, f64)>
 
 /// 分離の空間 (列 + 行の余裕の列) のカットを構造変数の式に戻す
 fn to_struct(c: &RawCut, n: usize, srows: &[Vec<(usize, f64)>]) -> (Vec<(usize, f64)>, f64) {
-    let mut acc = std::collections::HashMap::<usize, f64>::new();
+    let mut acc = crate::fixhash::HashMap::<usize, f64>::default();
     for &(k, a) in &c.coefs {
         if k < n {
             *acc.entry(k).or_default() += a;

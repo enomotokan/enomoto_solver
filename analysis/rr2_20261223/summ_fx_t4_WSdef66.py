@@ -44,3 +44,13 @@ for s in (1, 2, 3):
 a3 = lambda a: [R[p, s, a]["time"] for p in P for s in (1, 2, 3)]
 print(f"39 組 (同じ版どうし): 66 版 WS/def66 比の幾何平均 {gm([w / d for w, d in zip(a3('WS'), a3('def66'))]):.3f} (sg10 {sg(a3('def66')):.2f} → {sg(a3('WS')):.2f})、ee73 版 s/def {gm([w / d for w, d in zip(a3('s'), a3('def'))]):.3f} (sg10 {sg(a3('def')):.2f} → {sg(a3('s')):.2f})")
 print(f"版の差 (既定どうし): def66/def 比の幾何平均 {gm([w / d for w, d in zip(a3('def66'), a3('def'))]):.3f}")
+print()
+print("注 (2026-12-23 HEAD5 の指示で書き添え):")
+print("- def66/def の 1.112 は版の差ではない。HNG2 の切り分けでは、1T は道筋が一致した (eil33-2・mik-250・neos-911970・blend2)。")
+print("  4T の eil33-2 を交互に 4 回ずつ回すと 1.05 [0.90, 1.23] で、揺れの幅だった。WS/def66 の比較はそのまま使える。")
+print("- 回した時期 (UTC、結果の行の at)。def (ee73 版) と def66 は時期が違い、間にコンテナの再起動を挟む。")
+print("  - def (ee734d6428): 12-23 01:14〜04:26。種 1 は再起動の前の台、種 2・3 は再起動の後の台。")
+print("  - WS (66ad4fb567): 12-23 05:17〜06:16。")
+print("  - def66 (66ad4fb567): 12-23 06:38〜07:43。")
+print("- 台: 結果の行に CPU を残していない。def66 を回した後の台は Intel Xeon @ 2.10GHz (/proc/cpuinfo)。")
+print("  再起動の前の台の周波数は記録がない (HEAD5 の言う 2.1 / 2.3 GHz のどちらかは確かめられない)。")

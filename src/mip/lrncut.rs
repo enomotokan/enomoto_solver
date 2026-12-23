@@ -92,7 +92,7 @@ impl ColIdx {
     }
 
     fn maxpar(&self, coefs: &[(usize, f64)]) -> f64 {
-        let mut dot: std::collections::HashMap<u32, f64> = std::collections::HashMap::new();
+        let mut dot: crate::fixhash::HashMap<u32, f64> = crate::fixhash::HashMap::default();
         let mut cn = 0.0;
         for &(j, a) in coefs {
             cn += a * a;
@@ -228,7 +228,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 比べに VB_IMPL が足す本数 (implied_bounds のうち VB_IMPL の条件を満たす物、列ごとの上限 8 は掛けない) も出す
         let (glo, gup) = (&self.dom.global_lo, &self.dom.global_up);
         let is01 = |j: usize| j < n && p.is_int[j] && glo[j] >= 0.0 && gup[j] <= 1.0;
-        let mut impl_best: std::collections::HashMap<(u32, bool, u32, bool), f64> = std::collections::HashMap::new();
+        let mut impl_best: crate::fixhash::HashMap<(u32, bool, u32, bool), f64> = crate::fixhash::HashMap::default();
         let mut vbimpl = 0u64;
         for &(y, v, k, upper, b) in &p.implied_bounds {
             let e = impl_best.entry((y, v, k, upper)).or_insert(b);
