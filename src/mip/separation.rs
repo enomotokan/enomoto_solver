@@ -10624,11 +10624,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 試作 `ENOMOTO_MIP_IBYLD` の `h` ([`super::ibyld`]): 根では implbd の候補を HiGHS 流の選びで implbd の中だけで絞る (状態は implbd 用)
             if super::ibyld::has('h') && !light && !self.params.submip && cands.len() > n0 {
                 let ib: Vec<Candidate> = cands.split_off(n0);
+                // `c`: 相手が連続列のもの (非零に連続列を含む) だけを選びに掛け、他はそのまま残す
+                let (sel, keep): (Vec<Candidate>, Vec<Candidate>) = if super::ibyld::has('c') {
+                    ib.into_iter().partition(|c| c.coefs.iter().any(|&(j, _)| !p.is_int[j]))
+                } else {
+                    (ib, Vec::new())
+                };
+                let nsel = sel.len();
                 let saved = (self.sep.cutsel_best, self.sep.cutsel_factor);
                 (self.sep.cutsel_best, self.sep.cutsel_factor) = self.sep.ibyld.hsel.unwrap_or((0.0, 0.9));
-                let kept = self.select_cuts_highs(ib, usize::MAX, x, 0.1);
+                let kept = self.select_cuts_highs(sel, usize::MAX, x, 0.1);
                 self.sep.ibyld.hsel = Some((self.sep.cutsel_best, self.sep.cutsel_factor));
                 (self.sep.cutsel_best, self.sep.cutsel_factor) = saved;
+                if self.params.verbose {
+                    eprintln!("MIP: IBYLD h: selected {} of {nsel} implied bound candidates ({}), kept {} others as before", kept.len(), if super::ibyld::has('c') { "continuous targets" } else { "all" }, keep.len());
+                }
+                cands.extend(keep);
                 cands.extend(kept);
             }
             if env_str!("ENOMOTO_MIP_IMPLBD_SELECT").is_none() && !(super::ibyld::has('s') && !self.params.submip && self.sep.ibyld.unforced) {
