@@ -531,6 +531,11 @@ impl BasisKernel {
         if !updated {
             return RefactorDue::Rejected;
         }
+        if crate::mip::dyncount_lp::on() {
+            use crate::mip::dyncount_lp::{add, FTMAX};
+            add(FTMAX, (lu.update_count() == self.max_updates / 2 + 1) as u64);
+            add(FTMAX + 1, (lu.update_count() == self.max_updates + 1) as u64);
+        }
         if lu.update_count() > self.max_updates {
             luclock_count(1);
             return RefactorDue::MaxUpdates;
