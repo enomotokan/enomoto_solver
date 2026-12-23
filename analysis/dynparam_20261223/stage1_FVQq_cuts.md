@@ -67,7 +67,7 @@ CUT_LP_CAP_ROBUST の `s`・`d` と CUTLPCAP の `n` (既定の文字に無い)�
 | ENOMOTO_T_MIP_MCF_MAX_AGGS / MCF_CLUSTERS / MCF_MAX_CUTS | src/mip/separation.rs:10708, 10729 | 400 / 5 / 200 | MCF の分離の集約の数・節点の群の数・カットの本数の上限 | S (SCIP sepa_mcf の写し、analysis/mcf_cuts_20261028.md) | eff | ○ | 既定 `auto` (固定費用網型では使わない) |
 | ENOMOTO_T_MIP_TAB_ROWS_BASE / TAB_ROWS_FRAC | src/mip/separation.rs:10799 | 200 + 0.1 × min(行, 整数列) | 根の tableau 行の数の上限 | N (言及: analysis/sepspeed_20261023.md) | eff | ○ | |
 | ENOMOTO_T_MIP_NODE_TAB_ROWS | src/mip/separation.rs:10795 | 50 | ノードの tableau 行の数の上限 | N (言及: analysis/brcut_20261110.md) | eff | ○ | |
-| ENOMOTO_T_MIP_TAB_FILL_MULT・fill の予算 | src/mip/separation.rs:11416 | 1 × (集約で増えた非零の 10 倍 ≤ 10000 + 列) | 集約で密になる tableau 行を使わない | H (HiGHS の fill の予算) | eff | ○ | 30n20b8 で HiGHS と同じでは下界が下がる記録 (コメント) |
+| ENOMOTO_T_MIP_TAB_FILL_MULT・fill の予算 | src/mip/separation.rs:11416 | 1 × (集約で増えた非零の 10 倍 ≤ 10000 + 列) | 集約で密になる tableau 行を使わない | H (HiGHS の fill の予算) | eff | × | 30n20b8 で HiGHS と同じでは下界が下がる記録 (コメント) (2026-12-23 訂正、TABROWS: 既定の道では通らない、HiGHS の行の選び方の中だけ) |
 | ENOMOTO_T_MIP_TAB_MEMCAP | src/mip/separation.rs:10952 | 1 億非零 | tableau の候補の非零の合計の上限 | M analysis/hang_20261129/README.md | safe | × | OOM の安全網 |
 | zerohalf:MIN_VIOL | src/mip/zerohalf.rs:12 | 0.1 | zerohalf の候補の違反の下限 | N | th | ○ | |
 | ENOMOTO_T_MIP_ZH_MAXWORDS | src/mip/zerohalf.rs:152 | 5e7 語 | zerohalf の行列の大きさの上限 | M analysis/worse_dual3_20261212/README.md | safe | × | 当たると 0 本で返る (netdiversion) |
