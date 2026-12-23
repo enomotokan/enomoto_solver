@@ -14553,6 +14553,21 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - cargo test は push_checked で通した。
 - 戻すとき: `ENOMOTO_MIP_LCGHALT=0`・`ENOMOTO_MIP_BGHALT_PROVED=0`。
 
+## 2026-12-23: PRBEXT の延長を行の列挙・最初の P・固定と同値だけの得に絞る (`ENOMOTO_MIP_PRBEXT2` の既定を `efg` に、`=0`・`off` で前の形。利用者の承認、HEAD5 の依頼)
+
+記録: analysis/det1tfg_20261222/README.md の 9・13・14 節。`src/mip/mod.rs` の `prbext2`・`prbext_sweep_on`・`enumerate_rows`、`src/mip/prelcg.rs` の `PrbFirst`、`src/mip/lcg.rs` の列の探りの得。
+- 中身:
+  - `e`: 延長は行の列挙だけ。列の探りは今の上限で止まる。
+  - `f`: 延長は 1 回の解きの最初の P だけ。
+  - `g`: 延長に数える得は、固定した列 (下限 = 上限) と実際に消える同値の列だけ。境界を締めただけの得は数えない。
+- 根拠:
+  - 12-22 の PRBEXT で前処理が終わらない 4 問 (ns1760995・neos-5273874-yomtsa・neos-578379・triptim7) が、efg ですべて前処理を抜ける。
+  - ex9・ex10 の得は残る。P58 1T で道筋が動くのは mzzv42z だけ (efg/def 0.794)、58 問の比は 0.996。P58 4T (ef) は 0.970・解けた数 52/52。
+  - 先端での比べ (1T・種 1): mzzv42z 23.4 → 21.0 秒。yomtsa・triptim7 は `=0` で 120 秒の中で前処理を抜けず、既定では根の LP に入る。
+- 確かめ: check_default・fuzz 一式 1T・4T・cargo test (README の 14 節)。
+- 残る心配: reblock420 の 4T で、efg の 300 秒の下界が 3 つの種すべてで def より悪い。`e` で列の探りの延長を止めたため 0-1 の固定を取り逃す (1T 90 列・4T 23 列、analysis/prbext2_ei45_20261223/README.md の 7 節)。固定が出る間だけ延ばす形は閉じた。
+- 戻すとき: `ENOMOTO_MIP_PRBEXT2=0`。
+
 ## 2026-12-22: PRELCG `P` の手間の上限を得で延ばす (`ENOMOTO_MIP_PRBEXT` を既定に、`=0`・`off` で前の形。HEAD5 の依頼、利用者の承認)
 
 記録: analysis/roottime_20261221/README.md の 7・8 節。`src/mip/mod.rs` の `prbext_on`・`enumerate_rows`、`src/mip/lcg.rs` の `ProbeCap::over_cap`・`last_gain_pw`。
@@ -14653,6 +14668,22 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - cargo test (push_checked、1T 全部・4T の `mip::`)。
 - 戻すとき: `ENOMOTO_MIP_CLAUSELEN=0` (1T・4T とも切)。1T だけに戻すには、4T で `=0` を付ける。
 
+## 2026-12-23: カットのループの中の OBJPROBE (被約費用の固定) の門と見切りを外す (毎ラウンド回す。`ENOMOTO_MIP_OBJPROBE_GATE=1` で前の形。利用者の了承・HEAD5 の依頼)
+
+- 中身: `src/mip/solver.rs` の `objprobe_round` の門 (暫定解と LP の相対ギャップが `ENOMOTO_T_MIP_OBJPROBE_GAP` 0.1 以下のときだけ) と見切り
+  (固定の出ない回が `ENOMOTO_T_MIP_OBJPROBE_P_STREAK` 3 回続いたら止める) を既定の道から外し、`objprobe_gate_on` の中 (戻す道) だけに置いた。
+  前の節でプロービングを外した後は、門と見切りがかかっていたのは被約費用の固定 (LP を解き直さない O(n)) と、固定が出たときの伝播と LP の解き直しだけ。
+- 根拠: analysis/dynparam_20261223/objprobe.md の 8・8.1 節。道筋の変わる P58 の 18 問で、58 問に直した比 (外す形 / 門のある形) は次のとおり。
+  - 1T: 1.003 [0.990, 1.016] (種 1・2)
+  - 4T: 0.998 [0.968, 1.025] (種 1)
+  - 問題ごとの揺れは大きい: nw04 は 8 回とも速い (0.64〜0.92)、eil33-2 は 1T では種で向きが入れ替わり、4T では 3 種とも遅い (1.13〜1.36、根の下界が低い)。
+- 確かめ (objprobe.md の 9 節):
+  - check_default: qnet1 (7 → 19)・mik-250-20-75-4 (6757 → 8933) のノード数が変わった (目的値は同じ。2 回解いて同じ)。`ref_default.json` を書き直した。
+    `ENOMOTO_MIP_OBJPROBE_GATE=1` を渡すと前の基準と一致する。
+  - cargo test 557 通過。先端で eil33-2・nw04 の向きが計測した版と同じ。
+  - fuzz 一式 1T・4T (Fnaw、highspy 1.16.1): 15 本ずつすべて bad 0・食い違い 0 (`analysis/rowkeep_20261222/fuzz_objgate_t1_Fnaw.out`・`fuzz_objgate_t4_Fnaw.out`)。
+- 戻すとき: `ENOMOTO_MIP_OBJPROBE_GATE=1` (門と見切り)。`ENOMOTO_MIP_OBJPROBE_P=1` (プロービング) でも門と見切りはまとめて戻る。
+
 ## 2026-12-23: カットのループの中の OBJPROBE でプロービングの列を試さない (見切り 0 を既定に、`ENOMOTO_MIP_OBJPROBE_P=1` で前の形。利用者の承認・HEAD5 の依頼)
 
 - 中身: `src/mip/solver.rs` のループの中の OBJPROBE (`ObjProbeOpts` の `in_loop: true`) の見切りの本数を、既定で 0 にした。
@@ -14691,3 +14722,22 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - fuzz 一式 1T・4T (先端の版 7210cbb709、`analysis/dynparam_20261223/prrfuzz_default_summary.txt`): 15 本ずつすべて bad 0・食い違い 0・rc 0。THREADS-SEEN は渡したスレッド数と一致。refbad は既知の 1 件ずつ (つまみなしの既定でも同じ数)。
   - cargo test (push_checked)。
 - 戻すとき: `ENOMOTO_MIP_PRR_SMALLER=0` (か `off`)。
+
+## 2026-12-23: 反復の上限で止まった強分枝の子の値を、止めた時点の双対からの安全な下界にする (`ENOMOTO_MIP_SBCAPLB` を既定で入、`=0`・`off` で前の形。利用者の了承・HEAD5 の依頼)
+
+- 誤り: 強分枝の子の LP が反復の上限 (`SB_ITERMULT` 4・10〜500) で止まると、途中の値として `objective()` (c·x) を読んでいた。x は最後まで解けたときしか
+  書かれないので、値は親のノードの値のまま (伸び 0)。コメントの「途中の目的値 (双対単体法なので下界)」は成り立っていなかった。
+  当たる 9 問・689 本の全部で伸び 0 (診断 `ENOMOTO_MIP_SBERR`、analysis/dynparam_20261223/sbiter.md の 2 節)。並列の強分枝 (`PARSB`) も同じ。
+- 中身: `src/mip/solver.rs` の `sb_solve_caplb` と逐次の強分枝で、止まったときだけ `ROOTLP_SAFEBD` と同じ形の下界
+  (止めた時点の双対 y からのラグランジュの下界、`std_lower_bound_safe` の安全側の丸め) を子の値にする。下界が打ち切り値に届いた子は刈れる扱い。
+  置き場は `src/simplex/mip_lp.rs` の `safebd_push`・`safebd_pop` (根の LP の記録を壊さない)。擬似費用には入れない (前と同じ)。
+- 根拠 (sbiter.md の 3〜5 節): 止めた時点の下界は、中央値で本当の伸びの 8〜10 割まで来ている。上限に当たる P58 の 28 問 × 種 1・2・300 秒、
+  (秒+10) の相乗平均の比 (新 / 前): 1T 動いた組 0.970 [0.915, 1.013]・58 問に直して 0.987 [0.960, 1.006]、
+  4T 動いた組 0.975 [0.890, 1.057]・58 問に直して 0.991 [0.959, 1.019]。qiu 1T は 2 種とも 0.55、4T の neos-1456979 種 2 は時間切れ → 76 秒。
+  損は supportcase26 の 4T (5 種中 4 種で遅い、5.1 節)。
+- 確かめ (先端 8baf5b401 の上、`analysis/dynparam_20261223/sbcaplb_default/`):
+  - qiu 1T 種 1: 既定 5639 ノード、`=0` 15811 ノード (計測した版と同じ)。
+  - check_default: mik-250-20-75-4 のノード数が 8933 → 7039 (目的値は同じ。2 回解いて同じ) なので `ref_default.json` を書き直した。ほかの 5 問は一致。`=0` で前の基準と全部一致。
+  - fuzz 一式 1T・4T: 15 本ずつすべて bad 0・食い違い 0・rc 0。THREADS-SEEN は渡したスレッド数と一致。refbad は既知の 1 件ずつ。
+  - cargo test (push_checked)。
+- 戻すとき: `ENOMOTO_MIP_SBCAPLB=0` (か `off`)。

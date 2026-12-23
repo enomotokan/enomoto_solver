@@ -95,7 +95,7 @@ pub fn eliminate_slack_columns(
         }
     }
     // 2 行の組が反転した同じ行かの控え (同じ組に多数のスラック列があるので 1 回だけ比べる)
-    let mut pair_ok: std::collections::HashMap<(usize, usize), bool> = std::collections::HashMap::new();
+    let mut pair_ok: crate::fixhash::HashMap<(usize, usize), bool> = crate::fixhash::HashMap::default();
     let mut out = Vec::new();
     for j in 0..n {
         let rs = &where_[j];
