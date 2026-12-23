@@ -7,7 +7,7 @@
 |---|---|---|---|---|---|---|---|
 | `ENOMOTO_T_DOMAIN_PROP_WORK_MULT` | src/mip/domain.rs:1269 | 20 (上限 = 20 × (行 + 列) + 100_000) | ノードの行の伝播 1 回で調べる非零の上限 (超えたらそこまでの締めで止める) | N (analysis/probefuse_20261207 は止まり方の記述だけ) | eff | ○ | 木・LCG・根の伝播すべてで同じ式 |
 | `propagate_impl:100_000` | src/mip/domain.rs:1269 | 100_000 | 上の上限の下駄 (小さい問題でも最低これだけ回す) | N | eff | ○ | 上の行と一緒に扱う |
-| `ENOMOTO_T_MIP_S3PROP_CONT_FRAC` (`cont_step_frac`) | src/mip/domain.rs:3158 (使い 1593・1616) | 0.3 | 連続列の境界の締めを採る最小の幅 (今の幅に対する割合) | N (analysis/rootbound_20261126 で SCIP の boundstreps 0.05 との違いを記録。値を決めた記録なし) | th | ○ | 0 にすると murg・glass4 が悪く、supportcase33・kakapo が良い (analysis/bigm_20261209 の 4 節)。PRELCG も同じ関数を読む |
+| `ENOMOTO_T_MIP_S3PROP_CONT_FRAC` (`cont_step_frac`) | src/mip/domain.rs:3158 (使い 1593・1616) | 0.3 | 連続列の境界の締めを採る最小の幅 (今の幅に対する割合) | H (HiGHS v1.12.0 の `HighsDomain::adjustedUb`・`adjustedLb` が同じ 0.3。2026-12-23 訂正、TABROWS の指摘。analysis/rootbound_20261126 で SCIP の boundstreps 0.05 との違いを記録) | th | ○ | 0 にすると murg・glass4 が悪く、supportcase33・kakapo が良い (analysis/bigm_20261209 の 4 節)。PRELCG も同じ関数を読む |
 | `propose_upper:1e-3` (無限 → 有限の締め) | src/mip/domain.rs:1593・1616 | 1e-3 × (1 + \|v\|) | 幅が無限の連続列の境界を有限にするときの最小の締め | N | tol | × | |
 | `reset_to_root:64` | src/mip/domain.rs:1110 | 64 | 根に戻る 64 回ごとに行の活動量を計算し直す (誤差のたまりを消す) | N | safe | × | |
 | `HUGE_ACT`・`ACT_CANCEL_TOL`・`bound_tol`・`row_tol` | src/mip/domain.rs:3170・3183・2969・2993 | 1e15・1e-3 × FEASTOL・FEASTOL × min(1+\|v\|, 1e3)・FEASTOL × min(…, 1e6) | 伝播の大きい値の扱いと許容 | S (HUGE_ACT は SCIP の numerics/hugeval) / N | tol | × | |
