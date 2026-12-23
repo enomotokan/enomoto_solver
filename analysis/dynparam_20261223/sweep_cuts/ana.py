@@ -101,3 +101,15 @@ if DET:
     for (k, w), o in R.items():
         if k == DET:
             for p, x in o.items(): print(w, p, x)
+# --export 出力.jsonl: 領域をまとめて読む台本用に、問題ごとの 1 行 (dyncount の鍵 c_<値>_<root|node>_j/_h/_d = 判定した回・半分で変わる回・2 倍で変わる回)。
+# 影のある値の _h/_d は「印の回 × 影で採ったカットが変わった割合」の見積もり (小数)。印だけの回は _mh/_md。影が 1 回も回らなかった側は印の回のまま
+if "--export" in sys.argv:
+    E = {r["problem"]: {} for r in F}
+    for (k, w), o in R.items():
+        for p, x in o.items():
+            for i, y in enumerate("hd"):
+                t = x["s"][i] if isinstance(x["s"], tuple) else None
+                E[p][f"c_{k}_{w}_m{y}"] = x[y]; E[p][f"c_{k}_{w}_{y}"] = round(x[y] * t[2] / t[0], 2) if t and t[0] else x[y]
+            E[p][f"c_{k}_{w}_j"] = x["n"]
+    with open(sys.argv[sys.argv.index("--export") + 1], "w") as f:
+        for r in F: f.write(json.dumps({"problem": r["problem"], "threads": r["threads"], "tl": r["tl"], "result": r["result"], "dyncount": E[r["problem"]]}, ensure_ascii=False) + "\n")
