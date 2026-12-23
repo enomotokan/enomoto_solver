@@ -4,11 +4,11 @@
 
 - 腕: `def_t1`・`def_t4` (版 `cfg.BUILD` の既定、環境変数なし) の 1 腕だけ。HiGHS・SCIP・前の版・PyPI 0.2.1 は入れない。
 - 種 1、600 秒、240 問 (`problems.json`、rel240d・rel240e と同じ)。480 回。
-- 3 分担 (`shards.json`): `plan.py 3 --arms1=def --arms4=def` で作り、各分担の中で 1T の回を全部先に、続けて 4T に並べ替えた。
-  - 見積りは rel240e の def の実時間で、各分担 16.1 時間 (1T 81・80・79 回、4T 同じ数)。
-- 台と分担: Gkoa=0・HNG2=1・HsTC=2。
+- 4 分担 (`shards.json`): `plan.py 4 --arms1=def --arms4=def` で作り、各分担の中で 1T の回を全部先に、続けて 4T に並べ替えた。
+  - 見積りは rel240e の def の実時間で、各分担 12.1 時間 (FcsJ が空いたので 3 分担から 4 分担に分け直した、HEAD5 の依頼)。
+- 台と分担: Gkoa=0・HNG2=1・HsTC=2・FcsJ=3。
 - 台本は rel240e の写し (`run.py`・`plan.py`・`summ.py`)。`cfg.py` だけ腕を def にした。計測中の印・プレフライト・台の識別は rel240e_prep の README のとおり。
-- 版 `cfg.BUILD` は、GZRx が RHDIVE の rhd0 を既定にして push した後の先端 (docs/improvement_history.md の 12-23 の節に rhd0 が載った後)。決まったら書く。
+- 版 `cfg.BUILD` = `6e171bfd53` (GZRx が RHDIVE の rhd0 を既定にした先端、HEAD5 の知らせ 2026-12-23 11:44 UTC)。
 
 ## 1. 各台の手順 (リポジトリの根から)
 
