@@ -214,6 +214,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let frac = tunable!("ENOMOTO_T_MIP_RCSTRONG_KFRAC", 0.05, f64);
             let kmax = tunable!("ENOMOTO_T_MIP_RCSTRONG_KMAX", 2000usize, usize);
             let mut v: Vec<(f64, usize, f64, f64)> = Vec::new();
+            let dcb = super::dyncount_branch::main_on() && !self.params.submip;
+            let mut alt: Vec<(f64, usize, f64, f64)> = Vec::new();
             // `g` (と `ENOMOTO_MIP_RCSTRONG_GK_INT`、既定で入る。`=0` で以前の形): `k` の行には整数列と、印のない列だけを入れる
             // (暗黙の整数の連続列は `g` の保留のために根の表に入るが、`k` の行に入れると pk1 が 2 倍遅くなった。analysis/rcstrong4_20261113.md)
             let gk_int = flag('g') && env_def!("ENOMOTO_MIP_RCSTRONG_GK_INT", "1").is_some();
@@ -230,9 +232,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     continue;
                 }
                 let sc = (d.abs() * w).min(g.max(0.0));
+                if dcb && sc >= 0.5 * frac * g {
+                    alt.push((sc, j, d, bound));
+                }
                 if sc >= frac * g {
                     v.push((sc, j, d, bound));
                 }
+            }
+            if dcb {
+                super::dyncount_branch::rec(super::dyncount_branch::K::RcsMax, v.len() > kmax / 2, v.len() > kmax);
+                // 割合を半分・2 倍にした行 (下でノードごとに、行の効きの違いを見る)
+                self.dcb_krow = [0.5, 2.0].map(|m| {
+                    let r: Vec<_> = alt.iter().filter(|e| e.0 >= m * frac * g).collect();
+                    (r.iter().map(|e| (e.1, e.2)).collect(), g + r.iter().map(|e| e.2 * e.3).sum::<f64>())
+                });
             }
             if v.len() > kmax {
                 v.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -246,6 +259,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.rcs.report |= self.pool_tid == 0 && self.root_redcost.is_some();
             K_CNT[3].fetch_add(1, Relaxed);
             K_CNT[4].fetch_add(self.rcs.krow.len() as u64, Relaxed);
+        }
+        if super::dyncount_branch::main_on() && !self.params.submip {
+            let ef = |r: &[(usize, f64)], b: f64| super::dyncount_branch::row_effect(r, b, &self.p.is_int, &self.dom.lo, &self.dom.up);
+            let b = ef(&self.rcs.krow, self.rcs.krhs);
+            let d = [0, 1].map(|k| ef(&self.dcb_krow[k].0, self.dcb_krow[k].1) != b);
+            super::dyncount_branch::rec(super::dyncount_branch::K::RcsFrac, d[0], d[1]);
         }
         if self.rcs.krow.is_empty() {
             return true;
