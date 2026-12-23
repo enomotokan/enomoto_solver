@@ -1229,6 +1229,7 @@ fn pre1t_fj(prob: &MipProblem) {
     crate::ticks::set_vclock(vprev);
     super::heuristics::MIX_STALL.with(|c| c.set(prev_stall));
     let x = found.into_inner().unwrap().filter(|x| prob.is_feasible(x, 1e-6));
+    crate::mip::dyncount_pre::rec(crate::mip::dyncount_pre::K::PRE1T_FJ, x.is_none(), x.is_none() || t.elapsed().as_secs_f64() >= 0.5 * cap, x.is_none(), x.is_none());
     LCGX.with(|c| c.borrow_mut().y_used += t.elapsed().as_secs_f64());
     if verbose {
         eprintln!(
