@@ -18,7 +18,8 @@
 //! **1 パス・非連鎖**: 1 回の固定に使った 2 列 (固定される側と根拠となる側) は、この呼び出しでは再利用しない。
 
 use crate::sparse::{FaerCsr, csr_row_iter};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
+use crate::fixhash::HashSet;
 use crate::params::presolve::TOL;
 
 /// 固定できる変数の `(j, 値)` の一覧を返す
@@ -67,7 +68,7 @@ pub fn fix_dominated_columns(n: usize, a: &FaerCsr, real_g_rows: &[Vec<(usize, f
     }
 
     // used: この呼び出しで既に固定に使われた列
-    let mut used: HashSet<usize> = HashSet::new();
+    let mut used: HashSet<usize> = HashSet::default();
     let mut fixed: Vec<(usize, f64)> = Vec::new();
     for (p, q) in candidates {
         if used.contains(&p) || used.contains(&q) {

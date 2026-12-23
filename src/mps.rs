@@ -31,7 +31,7 @@
 //! (変数 0 個の問題として黙って読まない)。`ENDATA` の無いファイルも途中で切れたものとしてエラーにする
 //! (切れた後の節が無い別の問題として黙って読まない。analysis/sq47wrong_20261202)。
 
-use std::collections::HashMap;
+use crate::fixhash::HashMap;
 
 /// 行の種類 (`ROWS` の `N`/`L`/`G`/`E`)。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -138,8 +138,8 @@ fn parse_mps_with(text: &str, fixed: bool) -> Result<MpsData, String> {
     let mut d = MpsData::default();
     let mut sec = Section::None;
     let mut row_kind: Vec<RowKind> = Vec::new();
-    let mut row_of: HashMap<String, RowRef> = HashMap::new();
-    let mut col_of: HashMap<String, usize> = HashMap::new();
+    let mut row_of: HashMap<String, RowRef> = HashMap::default();
+    let mut col_of: HashMap<String, usize> = HashMap::default();
     let mut objective_name: Option<String> = None;
     // `ROWS` の節が一度でも現れたか (読めるデータが無いファイルを見分けるため)
     let mut saw_rows = false;
@@ -273,7 +273,7 @@ fn parse_mps_with(text: &str, fixed: bool) -> Result<MpsData, String> {
                         has_lb.push(false);
                         has_ub.push(false);
                         binary_default.push(in_int);
-                        entries.push(HashMap::new());
+                        entries.push(HashMap::default());
                         j
                     }
                 };
