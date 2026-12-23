@@ -1133,6 +1133,8 @@ pub(crate) fn rangechk_summary() {
         "RANGECHK missed: checks {}, with a missed gain > 0 {}, sum over TOL*max(1,|obj|) > 1 {}, max ratio {:.3e}",
         w[0], w[1], w[2], f64::from_bits(w[3])
     );
+    let p: Vec<u64> = super::PRICE_DROP_DIAG.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
+    eprintln!("PRICEDROP: pivot check failures {} (polish {}), dual solves with a failure {}, small rho rows kept {}, row max checks {}", p[0], p[1], p[2], p[3], p[4]);
 }
 
 thread_local! {
@@ -2956,11 +2958,12 @@ fn infeasibility_certified(std: &StdForm, basis_pos: &[Option<usize>], nb_status
     let mut t = 0.0f64;
     // `Σ_i |rho_i b_i|`(`t` の丸め誤差の尺度)。
     let mut scale = 0.0f64;
+    let mut price_drop = super::PriceDrop::new(m);
     for i in 0..m {
         let ri = rho[i];
         // PRICE と同じく `|rho_i| <= TOL` の行は使わない(証明に使う `y` を `rho` から作り直すだけなので、
         // `g` と `t` を同じ `y` から計算する限り証明としての正しさは変わらない)。
-        if ri.abs() <= TOL {
+        if ri.abs() <= TOL && !price_drop.keep(std, i, ri) {
             continue;
         }
         t += ri * std.b[i];
@@ -4543,9 +4546,10 @@ fn trial_row_ratio(
 ) -> Option<f64> {
     lu.solve_transpose_unit(row, lu_scratch, rho);
 
+    let mut price_drop = super::PriceDrop::new(std.n_rows);
     for i in 0..std.n_rows {
         let rv = rho[i];
-        if rv.abs() <= TOL {
+        if rv.abs() <= TOL && !price_drop.keep(std, i, rv) {
             continue;
         }
         for &(j, v) in std.rows.row(i) {
@@ -5217,6 +5221,9 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
     // (無限精度では同値だがビット同一ではない)。`price_nb_end[i]` は行 `i` の分割境界
     // (フラグオフなら単に行末)。
     xprof("s_alloc");
+    let mut price_drop = super::PriceDrop::new(m);
+    // 診断: この求解で軸の照合に落ちたことがあるか
+    let mut any_discard = false;
     let price_nonbasic_only = env_str!("ENOMOTO_PRICE_NONBASIC_ONLY").map_or(true, |v| v != "0");
     // PRICE 専用の `A` の行優先コピー ([`PriceMat`])。分枝限定法の LP が行列の識別子を渡していれば
     // ([`set_price_key`])、前回の求解の終わりの行列を受け取り、価格付けする列の集合が変わった列だけ入れ替える
@@ -6776,7 +6783,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 ($i:expr) => {{
                     let i: usize = $i;
                     let rv = rho[i];
-                    if !(rv.abs() <= TOL) {
+                    if !(rv.abs() <= TOL) || price_drop.keep(std, i, rv) {
                         n_priced += 1;
                         let (lo, hi) = (price_start[i], price_nb_end[i]);
                         n_entries += hi - lo;
@@ -8033,6 +8040,10 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 }
             }
             discards_since_pivot += 1;
+            super::price_drop_note(0, 1);
+            if !std::mem::replace(&mut any_discard, true) {
+                super::price_drop_note(2, 1);
+            }
             lc.add(dcl::DISC, 1);
             lc.add_if(dcl::DISC + 1, 2 * discards_since_pivot == discard_cycle_limit);
             lc.add_if(dcl::DISC + 2, discards_since_pivot == discard_cycle_limit);
@@ -9203,6 +9214,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
 
     let mut lu = lu;
     // 入る列の FTRAN・ピボット行の BTRAN・FT 更新・再分解トリガ (主単体法と共有する部品)。
+    let mut price_drop = super::PriceDrop::new(m);
     let mut kernel = super::basis_kernel::BasisKernel::new(m, ft_max_updates(m));
     // ピボット行の BTRAN・入る列の FTRAN の結果の非ゼロ行 (昇順、`kernel` から)。
     let mut rho_rows: Vec<usize> = Vec::with_capacity(m);
@@ -10015,7 +10027,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
         let mut rho_sq = 0.0f64;
         for &i in &rho_rows {
             let rv = rho[i];
-            if rv.abs() <= TOL {
+            if rv.abs() <= TOL && !price_drop.keep(std, i, rv) {
                 continue;
             }
             rho_sq += rv * rv;
@@ -10221,6 +10233,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
         // updateVerify: PRICE の値 `alpha_q` と FTRAN の値 `alpha_full[r]` を照合し、
         // 不一致なら再分解・再同期してこの反復をやり直す。
         if !update_verify_disabled && super::basis_kernel::pivot_values_disagree(&lu, alpha_q, alpha_full[r]) {
+            super::price_drop_note(1, 1);
             lu = polish_refactor!();
             lu.solve_into(&compute_rhs_plain(std, nb_status), &mut lu_scratch, &mut x_b);
             infeasible_rows.rebuild(m, |i| row_infeasible_plain(std, basis, &x_b, &noise_feasible, i, tol_floor));
@@ -10692,6 +10705,22 @@ mod tests {
     }
 
     /// 作業 #5 M1': 雑音水準 `thr ‖a_j‖∞` 以下の候補だけが外れ、順序が保たれることを確認する。
+    /// 試作 `ENOMOTO_T_PRICE_DROP=1`: 飛ばすと `alpha` が `TOL` を超えてずれる行 (係数が大きい行) だけを残し、切なら何も残さない
+    #[test]
+    fn price_drop_keeps_small_rho_only_on_rows_with_large_coefficients() {
+        let inf = f64::INFINITY;
+        let std = std_form(&[vec![(0, 1.0), (1, 4e5)], vec![(0, 1.0), (1, 0.5)]], vec![1.0, 1.0], vec![1.0, 1.0], vec![0.0; 2], vec![inf; 2]);
+        let mut on = super::super::PriceDrop { mode: 1.0, row_max: vec![-1.0; 2], kept: 0 };
+        assert!(on.keep(&std, 0, 9e-10));
+        assert!(!on.keep(&std, 0, 1e-15));
+        assert!(!on.keep(&std, 1, 9e-10));
+        assert!(!on.keep(&std, 0, 0.0));
+        let mut off = super::super::PriceDrop { mode: 0.0, row_max: Vec::new(), kept: 0 };
+        assert!(!off.keep(&std, 0, 9e-10));
+        let mut abs = super::super::PriceDrop { mode: 1e-14, row_max: Vec::new(), kept: 0 };
+        assert!(abs.keep(&std, 1, 9e-10) && !abs.keep(&std, 1, 1e-15));
+    }
+
     #[test]
     fn noise_pivot_filter_drops_only_candidates_below_the_noise_level() {
         let rows = vec![vec![(0, 2.0), (1, 1.0), (2, 1.0), (3, 1.0)]];
