@@ -5,7 +5,7 @@
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 /// 数える物の名前 (出力の鍵。並びは [`C`] の添字)
-const NAMES: [&str; 70] = [
+const NAMES: [&str; 75] = [
     // 木の中の分離 (`ENOMOTO_T_MIP_TREE_SEP_RATE`): 効いた割合が閾値以上で分離 / 閾値未満で試しの分離 / 閾値未満で分離しない / 時間の予算で止めた
     "tsep_pass", "tsep_probe", "tsep_skip", "tsep_budget_stop",
     // 強分枝の止まり方 (1 ノードの強分枝の候補の繰り返しを止めた理由): 信頼できる候補に来た / `SB_MAXCAND` / `SB_LOOKAHEAD` / 予算 (`SB_QUOT`) / その他 (時間・強分枝なし)
@@ -57,9 +57,12 @@ const NAMES: [&str; 70] = [
     "sbq_x_node", "sbq_x_chg", "sbq_x_ln_e6", "sbq_x_frac_e6", "sbq_x_cut", "sbq_x_iter",
     // 強分枝をしたノード全部の節約の割合の和 × 1e6 / 切れた子
     "sbq_frac_e6", "sbq_cut",
+    // MIP の前処理 (`presolve_mip_depth`、サブ MIP でないもの、かけ直しを含む) の呼び出し / 消した行・自由な列・非零の和 / 入口から要約までの微秒の和
+    // (queue.md の前処理の止めを外した腕の比べ用、FVQq)
+    "pre_mip_calls", "pre_rows_del", "pre_cols_del", "pre_nnz_del", "pre_us",
 ];
 
-static C: [AtomicU64; 70] = [const { AtomicU64::new(0) }; 70];
+static C: [AtomicU64; 75] = [const { AtomicU64::new(0) }; 75];
 
 pub(crate) const TSEP_PASS: usize = 0;
 pub(crate) const TSEP_PROBE: usize = 1;
@@ -129,6 +132,11 @@ pub(crate) const SBQ_X_CUT: usize = 66;
 pub(crate) const SBQ_X_ITER: usize = 67;
 pub(crate) const SBQ_FRAC: usize = 68;
 pub(crate) const SBQ_CUT: usize = 69;
+pub(crate) const PRE_MIP_CALLS: usize = 70;
+pub(crate) const PRE_ROWS_DEL: usize = 71;
+pub(crate) const PRE_COLS_DEL: usize = 72;
+pub(crate) const PRE_NNZ_DEL: usize = 73;
+pub(crate) const PRE_US: usize = 74;
 
 /// 数えるか (`ENOMOTO_MIP_DYNCOUNT` が空・`0` 以外)
 pub(crate) fn on() -> bool {
@@ -152,6 +160,14 @@ pub(crate) fn add(k: usize, v: u64) {
 }
 
 /// [`inc`] と同じだが、サブ MIP のスレッド ([`super::solver::in_submip_thread`]) では数えない (定義域・前処理のように、主の木かを知らない場所から呼ぶ)
+#[inline]
+pub(crate) fn add_main(k: usize, v: u64) {
+    if on() && !super::solver::in_submip_thread() {
+        C[k].fetch_add(v, Relaxed);
+    }
+}
+
+/// [`add_main`] の 1 を足す形
 #[inline]
 pub(crate) fn inc_main(k: usize) {
     if on() && !super::solver::in_submip_thread() {
