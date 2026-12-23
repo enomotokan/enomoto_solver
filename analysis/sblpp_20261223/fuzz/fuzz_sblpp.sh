@@ -7,7 +7,7 @@ set -u
 cd "$(dirname "$0")/../../.."
 for k in $(env | grep -o '^ENOMOTO_[A-Z0-9_]*'); do unset $k; done
 export ENOMOTO_MIP_THREADS=${1:?スレッド数}
-export ENOMOTO_MIP_SBLPP=1
+export ENOMOTO_MIP_SBLPP=${SBLPP:-1}
 L=analysis/sblpp_20261223/fuzz/logs/t$ENOMOTO_MIP_THREADS; mkdir -p $L
 G="env ENOMOTO_MIP_REL_GAP=1e-9"
 # run 名前 台本 問題数 [残りの引数...]
