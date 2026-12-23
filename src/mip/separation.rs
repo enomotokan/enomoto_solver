@@ -7610,9 +7610,21 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let n0 = super::rowdeg::root_degen_len();
         let gone = n0.saturating_sub(st.iter().sum::<usize>());
+        // 元の行 (再スタートで組み込んだカットも含む) のうち等式でない行の 張り付き/緩い/退化
+        let mut ms = [0usize; 4];
+        for i in 0..m0.min(mr) {
+            let (lo, up) = self.lp.row_bounds(i);
+            if lo == up {
+                ms[3] += 1;
+                continue;
+            }
+            let at = (up.is_finite() && act[i] >= up - 1e-6 * (1.0 + up.abs())) || (lo.is_finite() && act[i] <= lo + 1e-6 * (1.0 + lo.abs()));
+            let k = if b.row[i] != VarStatus::Basic { 0 } else if at { 2 } else { 1 };
+            ms[k] += 1;
+        }
         eprintln!(
-            "ROWDEG tree node {}: LP rows {} (model {m0}), {} | root-end degenerate {n0}: now tight/slack/degenerate/out {}/{}/{}/{gone}",
-            self.nodes, mr, c.line(), st[0], st[1], st[2]
+            "ROWDEG tree node {} (restarts {}): LP rows {} (model {m0}: inequalities tight/slack/degenerate {}/{}/{}, equalities {}), {} | root-end degenerate {n0}: now tight/slack/degenerate/out {}/{}/{}/{gone}",
+            self.nodes, self.params.restarts, mr, ms[0], ms[1], ms[2], ms[3], c.line(), st[0], st[1], st[2]
         );
     }
 
