@@ -2266,8 +2266,10 @@ impl Engine {
                 let g = units.len() + conts.len();
                 c.contingent += g as f64;
                 c.gained |= g > 0;
-                // `ENOMOTO_MIP_PRBEXT`: 得が出た時点の手間を覚える
-                if g > 0 && super::prbext_on() {
+                // `ENOMOTO_MIP_PRBEXT`: 得が出た時点の手間を覚える。`ENOMOTO_MIP_PRBEXT2` の `g` ([`super::prbext2`]) なら、得は固定 (`units`) だけ
+                // (連続列の境界の締め `conts` は列を消さないので数えない)
+                let g_ext = if super::prbext2('g') { units.len() } else { g };
+                if g_ext > 0 && super::prbext_on() {
                     c.last_gain_pw = c.pwork(&d, self.impl_edges.len());
                 }
             }
