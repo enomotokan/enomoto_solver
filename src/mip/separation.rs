@@ -7178,7 +7178,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             return false;
         }
+        // 診断 `ENOMOTO_MIP_DYNCOUNT`: 上限がなければ何本採るかを写しで選び直して数える (採る中身・手間の時計は変えない)
+        let dc = (super::dyncount::on() && !self.params.submip).then(|| (cands.len(), select_cuts(cands.clone(), room, p).len()));
         let chosen = select_cuts(cands, max_node, p);
+        if let Some((nc, nolim)) = dc {
+            use super::dyncount as d;
+            d::inc(d::NODECUT_ROUND);
+            d::add(d::NODECUT_CAND_OVER, (nc > max_node) as u64);
+            d::add(d::NODECUT_OVER_HALF, (chosen.len() > max_node / 2) as u64);
+            d::add(d::NODECUT_AT_MAX, (chosen.len() >= max_node) as u64);
+            d::add(d::NODECUT_BOUND, (nolim > chosen.len()) as u64);
+            d::add(d::NODECUT_SUM, chosen.len() as u64);
+            d::add(d::NODECUT_SUM_NOLIM, nolim as u64);
+        }
         for c in &chosen {
             self.sstat.nsep_src[(c.src & 0xF) as usize][2] += 1;
         }
@@ -7265,7 +7277,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let room = max_rows - self.lp.num_rows();
         // 1 ラウンドの本数は根と同じ程度まで許す (HiGHS はプールの違反カットを平行度だけで絞る)。年齢で外れたカットが多い
         // ノードでは、20 本ずつでは根で効いていたカットが戻りきらず、ノードの LP が根より弱くなって木の下界が動かなかった
-        let chosen = select_cuts(cands, room.min(tunable!("ENOMOTO_T_MIP_HCM_NODE_MAX_CUTS", 100usize, usize)), p);
+        let max_node = room.min(tunable!("ENOMOTO_T_MIP_HCM_NODE_MAX_CUTS", 100usize, usize));
+        let chosen = select_cuts(cands, max_node, p);
+        if !self.params.submip && super::dyncount::on() {
+            super::dyncount::inc(super::dyncount::HCMCUT_ROUND);
+            super::dyncount::add(super::dyncount::HCMCUT_AT_MAX, (chosen.len() >= max_node) as u64);
+        }
         if chosen.is_empty() {
             if sl_on {
                 self.sep.sl.end_call_without_add();
