@@ -6431,6 +6431,11 @@ pub(crate) fn rootlpp(c: char) -> bool {
 /// 対数の減り (下界の上がり・暫定解の改善・固定が同じ単位に入る)。段の成果がまだ 0 なら事前 1/2 (段の前と同じ秒まで。LCGBANK の
 /// 「最初の 1 回は相手の腕の秒まで」と同じ)、成果が出たら取り分 e_S / (e_S + e_T) で、段の秒が取り分 × (段の秒 + 前の秒) を越えたら止める
 /// ([`StageEff::over`])。閾値は置かない。既存の上限 (GAP1 の時間の割合、ROOTCAP) はそのまま外側に残す
+/// 試作 `ENOMOTO_MIP_RSTNB` (既定は切、analysis/rowdeg_20261223 の 5 節): 再スタートで元の行にするカットを、論理変数が非基底の行に絞る
+pub(crate) fn rstnb_on() -> bool {
+    env_str!("ENOMOTO_MIP_RSTNB").is_some_and(|v| v != "0")
+}
+
 pub(crate) fn stageeff(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| match env_str!("ENOMOTO_MIP_STAGEEFF") {
@@ -10368,8 +10373,16 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
             s.smat.depdrop_aux = (!pre.aux.is_empty()).then(|| pre.aux.clone());
         }
     }
+    // 診断 `ENOMOTO_MIP_DIAG_CLIQACT` ([`super::cliqact`]): 数え専用の表と、根で新しく出た固定の記録はこの求解の列の並びで持つ (再スタートで並びが変わる)
+    let cliqact_main = super::cliqact::on() && !s.params.submip && s.snap.is_none() && s.pool.is_none();
+    if cliqact_main {
+        super::cliqact::begin();
+    }
     let prev_sub = crate::simplex::nb_diag::set_in_sub(s.params.submip);
     let r = s.run();
+    if cliqact_main {
+        super::cliqact::end(&s.dom.global_lo, &s.dom.global_up, s.params.restarts, s.incumbent.as_ref().map(|(_, x)| x.as_slice()));
+    }
     crate::simplex::nb_diag::set_in_sub(prev_sub);
     warm.store(prev, Ordering::Relaxed);
     // `ENOMOTO_MIP_OVERRUN3` の `d` (既定、2026-11-22 から。analysis/mittelmann_ready_20261103/overrun.md): 木を分け合う待ち行列 (`WorkPool`、開いたノードの写し
@@ -27771,7 +27784,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let d = self.lp.reduced_costs_ref();
         xp("r_d");
         // 診断 `ENOMOTO_MIP_DIAG_CLIQACT` ([`super::cliqact`]、解き方は変えない): 標本のノードで、行と被約費用をクリークで分けて数える
-        if super::cliqact::on() && !self.params.submip && self.snap.is_none() && super::cliqact::sample_node() {
+        // (木は 1T でも写し (`snap`) の側で回るので、写しも数える。数えはスレッドごと)
+        if super::cliqact::on() && !self.params.submip && super::cliqact::sample_node() {
             let nb = |j: usize| match b.col[j] {
                 VarStatus::Lower => Some((true, d[j])),
                 VarStatus::Upper => Some((false, d[j])),
@@ -40875,6 +40889,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             let (l, u) = self.lp.row_bounds(i);
             let tight = (u.is_finite() && act[i] >= u - 1e-6 * (1.0 + u.abs())) || (l.is_finite() && act[i] <= l + 1e-6 * (1.0 + l.abs()));
+            // 試作 `ENOMOTO_MIP_RSTNB` ([`rstnb_on`]、既定は切、analysis/rowdeg_20261223 の 5 節): 持ち込む「効いている」行を、活動が右辺に
+            // あることに加えて論理変数が非基底のものに絞る (HiGHS の根の再スタートは `removeObsoleteRows` で基底の行を外してから持ち込む)。
+            // 退化した行 (基底で活動が右辺) を元の行にしない。持ち込まない行はプールの経路で新しい求解のプールに渡る
+            let tight = tight && !(rstnb_on() && !self.params.submip && self.lp.basis_ref().row[i] == VarStatus::Basic);
             if know_chk && (cuts_as_rows && (keep_all || tight) || !cuts_as_rows && !(readd && !tight)) {
                 let r = self.lp.row(i);
                 let ku = if u.is_finite() { self.know_cut_u(&mut know_map, &r, u) } else { self.know_cut_u(&mut know_map, &r.iter().map(|&(j, v)| (j, -v)).collect::<Vec<_>>(), -l) };

@@ -100,7 +100,8 @@ impl ContLp {
         // このスレッドの期限 ([`crate::cancel::with_deadline`]、FJ のスレッドでは DLSTRICT の `j`) を過ぎていれば LP を作らない。
         // 大きな問題では LP の用意 (TwoStageLp の構築・列の表・価格の表・解の確定) だけで 1 回に数秒かかり、単体法の反復の中の期限の確かめに
         // 届く前に期限を越える (neos-5114902-kasavu の 4 スレッド、93 万行で、止める合図の後 7〜10 秒。analysis/ticksdl_20261208)。期限の前は変えない
-        if crate::cancel::deadline_passed() {
+        // PRECHAIN の worker ([`super::HALT_STEP`]) では、求解の期限の後に止める合図 (halted) が立っていても LP を作らない
+        if crate::cancel::deadline_passed() || (super::HALT_STEP.with(|c| c.get()) && crate::cancel::halted()) {
             self.skipped += 1;
             return false;
         }
