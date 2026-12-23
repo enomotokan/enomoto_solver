@@ -14759,3 +14759,25 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
     (`skipped (ROOTCAP budget)`。古いログの 62 秒はこの枠の前の版)。120 秒では根の LP (66〜81 秒) の後の解探しまで届かず、どちらもダイビングの行がない。
   - cargo test (push_checked)。
 - 戻すとき: `ENOMOTO_MIP_RHDIVE=0` (か `off`)。試作のときは `=0` が今の既定 `o` の意味だった (res_heurbudget.jsonl・res_rhd0_600.jsonl の rhd0 の腕)。
+
+## 2026-12-23: 根の LP が解けないときも下界と解探しを続ける (`ENOMOTO_MIP_ROOTFAIL` を既定 `bh` に、`=0`・`off` で前の形。HEAD5 の判断)
+
+- 利用者から見た変わりどころ: **根の LP (最初の緩和問題) が二段解法でも内点法でも解けないとき、これまではその場 (数十秒) で「解けなかった」(not_solved、下界なし)
+  を返していた。これからは、LP の前処理つきの経路で解いた双対から正しい下界を作り、時間の上限まで LP を使わない解探し (Feasibility Jump・Local-MIP) を続けてから、
+  見つけた最良の解と下界を返す** (状態は time_limit)。根の LP が解ける問題 (ほとんどすべて) では何も変わらない。
+- 中身 (`src/mip/solver.rs` の `rootfail`・`Solver::rootfail_rescue`): 主の最初の求解だけ (再スタートの後・サブ MIP・従のスレッドでは使わない)。
+  - `b`: 根の LP の主と双対を LP の経路で解き、丸めに安全なラグランジュの下界 (`lagrange_bound_safe`。被約費用の誤差の幅のどこでも成り立つ値、無限の境界の列は
+    行からの含意の上下限、和の丸めを引く、乗数を (1 − θ) 倍した値も試す) を下界にする。暫定解の値を超えない。
+  - `h`: 期限まで FJ (2 秒) と Local-MIP (30 秒) を交互に回す。
+  - `f` は試験用 (根の LP を解けなかったものとして扱う)。
+- 根拠 (analysis/shiftreg_20261223): shiftreg2-7 は根の LP の仕上げの主単体法が退化で止まり、両版とも 30 秒前後で not_solved (1T 暫定解 9.0e6、4T 375.6)。
+  bh で 600 秒: 1T 暫定解 429.07・下界 206.7325、4T 481.76・206.7325 (HiGHS 300 秒は 231.03・230.05)。
+- 確かめ (先端 39e41d5fd の上、`analysis/shiftreg_20261223/default/`):
+  - check_default: 6 問とも基準と一致 (根の LP が解けるので道筋は同じ)。基準は変えていない。
+  - fuzz 一式 1T・4T (fuzzthreads_20261207/fuzz_default.sh): 15 本ずつすべて rc 0、bad 0・食い違い 0。THREADS-SEEN は渡したスレッド数と一致。refbad は既知の 1 件ずつ。
+  - 下界の fuzz `fuzz_rootfail.py` (`ENOMOTO_MIP_ROOTFAIL=bf` で根の LP を必ず失敗させる): 1000 問 + bigbound の型 1000 問で bad 0
+    (既定化の前の試作でも 1T 5300・4T 2000・bigbound 5000 問で bad 0)。
+  - shiftreg2-7 1T 90 秒: 既定で time_limit・下界 206.7325・暫定解 1932.8 (解探しの途中)。`=0` で前の形 (26.9 秒で not_solved、9000207.4)。
+  - cargo test (push_checked)。
+- 240 問の計測 rel240f は 6e171bfd53 (既定化の前) で走っているので、rel240f の shiftreg2-7 は前の形 (not_solved) になる。
+- 戻すとき: `ENOMOTO_MIP_ROOTFAIL=0` (か `off`)。
