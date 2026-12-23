@@ -444,6 +444,13 @@ pub(super) fn rhbudget_sub() -> bool {
     env_def!("ENOMOTO_MIP_RHBUDGET_SUB", "1").is_some()
 }
 
+/// 試作 `ENOMOTO_MIP_RHDIVE` (既定は切、analysis/dynparam_20261223/heurbudget.md、試作 G): 根の 3 つのダイビング (fractional・vector length・coefficient) を回さない。
+/// `0`: 外側の求解の根だけ回さない。`s`: サブ MIP の根でも回さない。既存のログ (既定の腕 548 本) では外側の根のダイビング 111 回で解 0。
+/// 未設定なら今と同じ (1 ビットも変えない)
+fn rhdive_off(submip: bool) -> bool {
+    env_str!("ENOMOTO_MIP_RHDIVE").is_some_and(|v| v == "s" || (v == "0" && !submip))
+}
+
 pub(super) fn rheur(c: char) -> bool {
     env_def!("ENOMOTO_MIP_RHEUR", "es").is_some_and(|v| v.contains(c))
 }
@@ -20186,7 +20193,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         ("coefficient diving", super::heuristics::DiveKind::Coefficient),
                     ];
                     for (name, kind) in kinds {
-                        if !(self.noinc_like() && !light) || (kind == super::heuristics::DiveKind::Coefficient && env_str!("ENOMOTO_MIP_NO_COEF_DIVE").is_some()) {
+                        if !(self.noinc_like() && !light) || (kind == super::heuristics::DiveKind::Coefficient && env_str!("ENOMOTO_MIP_NO_COEF_DIVE").is_some()) || rhdive_off(self.params.submip) {
                             continue;
                         }
                         let cap = if rhb { rhb_cap(tunable!("ENOMOTO_T_MIP_RHBUDGET_DIVE_Q", 0.05, f64)) } else if pool { share(pool_left, pool_k, dive_budget, dive_scale) } else { dive_budget };
