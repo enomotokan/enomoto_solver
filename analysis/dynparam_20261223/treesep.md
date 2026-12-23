@@ -23,7 +23,7 @@
 
 ### 1.1 下見 (1T・種 1 だけ、DET1T なし、`res1_t1.jsonl`)
 
-README §4 の測り方 (種 1〜3、DET1T=onilkWPF、run_dc.py) が届く前に始めた下見。種 2 の途中で止め、§4 の形で測り直す (1.2 節)。
+README §4 の測り方 (種 1〜3、run_dc.py) が届く前に始めた下見。種 2 の途中で止め、§4 の形で測り直す (1.2 節)。
 秒 / ノード。
 
 | 問題 | def | RATE 0.1 | RATE 0.4 | TIME_FRAC 0.05 | TIME_FRAC 0.2 | LP_FRAC 0.125 | LP_FRAC 0.5 |
@@ -50,7 +50,7 @@ README §4 の測り方 (種 1〜3、DET1T=onilkWPF、run_dc.py) が届く前に
   時間の予算で止めた: mik-250-20-75-4・rout・eil33-2・timtab1・pk1・swath1・neos17、P58 の外の kasai) + 対照 3 問
   (判定はあるが閾値・予算にほぼ当たらない: blend2・neos-860300・mas76)。
 - 腕 7: def、RATE 0.1 (`rh`)・0.4 (`rd`)、TIME_FRAC 0.05 (`th`)・0.2 (`td`)、LP_FRAC 0.125 (`lh`)・0.5 (`ld`)。札は `treesep_<腕>`。
-  種 1〜3、1T・300 秒、全腕 `ENOMOTO_MIP_DET1T=onilkWPF`。台本は `../run_dc.py` (作業表 `jobs3_s<種>.json`)、結果 `res_treesep_HsTC.jsonl`。
+  種 1〜3、1T・300 秒 (DET1T は付けない。224607bb52 から既定が onilkWPFG、FVQq の訂正)。台本は `../run_dc.py` (作業表 `jobs3_s<種>.json`)、結果 `res_treesep_HsTC.jsonl`。
 
 (結果は計測の後に書く)
 
