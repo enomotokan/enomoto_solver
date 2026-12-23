@@ -89,6 +89,7 @@ mod subb;
 mod alns_cp;
 mod hstree;
 mod dyncount;
+mod sblpp;
 mod lcgnbr;
 mod vblift;
 mod lazyprobe;
@@ -1696,6 +1697,13 @@ fn solve_mip_inner(
     drop_off_thread((p, canon, vub, bigm));
     // 診断 `ENOMOTO_MIP_DYNCOUNT` (analysis/dynparam_20261223): 上限・閾値に当たった回数の 1 行
     if let Some(l) = dyncount::line() {
+        eprintln!("{l}");
+    }
+    // 診断 `ENOMOTO_MIP_SBLPP_DIAG` (analysis/sblpp_20261223): 強分枝の両側の子の被約費用の共通の締めの数え
+    if let Some(l) = sblpp::line() {
+        eprintln!("{l}");
+    }
+    if let Some(l) = sblpp::proto_line() {
         eprintln!("{l}");
     }
     if params.verbose {
