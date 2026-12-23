@@ -330,3 +330,10 @@
   もう一方の元 (補償つきの活動量の更新・伝播の重みが軽いこと) にある。道筋が変わるので、入れるかは ef の判断の後 (HEAD5)。
 - 12 節の「今の速さで全部の列を消し切る秒 (n ÷ 消えた列 / 秒)」は、実際の n で ex9 21 秒・ex10 45 秒・mzzv42z 26 秒・
   neos-578379 197 秒・ns1760995 3400 秒 (ef) / 7700 秒 (def)。物差しとしては 10 倍ずつ離れていて働く。足りないのは自然な W だけ。
+- efg の check_default (`prbext/check_default_efg.out`): 6 問とも基準と一致。fuzz (`prbext/fuzz_efg_t1.out`・`fuzz_efg_t4.out`): 1T・4T とも 13 本すべて bad 0。
+- P58 1T の洗い出し (Ei45、既定・種 1・30 秒): 延長の行が出たのは mzzv42z だけ (列の探り 1・最初の P の列挙 1・後の P 0)。ほかの 57 問は def・ef・efg で
+  道筋が同じとみなす (比 1.00)。
+- collection の洗い出し (prbext_pre) は、ログの前処理の時刻 (`SHRINK presolve end` の t) が外側の前処理 (PRELCG の P を含む) を含まず、
+  延びても期限の前に終わった問題を見落としている恐れがある (Ei45 の指摘)。ログは残っていないので、結果の行から候補 5 問
+  (neos-4724674-aorere・reblock420: def のノードが p0 より大きく少ない。neos-4260495-otere・opm2-z12-s8・neos-4408804-prosna: def の下界が弱い) を拾い、
+  Gzxc に def・efg・p0 × 120 秒で頼んだ。
