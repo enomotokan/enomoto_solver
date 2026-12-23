@@ -36,7 +36,7 @@ for p in P:
         print(f"| {p} | {s} | {a or '-'} | {b or '-'} | {td:.1f}{st(R[p, s, 'def'])} | {tw:.1f}{st(R[p, s, 'WS'])} | {tw / td:.2f}{' *' if k == '結果が変わった' else ''} | {R[p, s, 's']['time']:.1f} |")
 print()
 for k, L in g.items():
-    if L: print(f"{k}: {len(L)} 組  比の幾何平均 {gm([x[3] / x[2] for x in L]):.3f}  sg10 秒 def {sg([x[2] for x in L]):.2f} / WS {sg([x[3] for x in L]):.2f}  組: " + ", ".join(f"{p}/{s}" for p, s, *_ in L if k == "結果が変わった"))
+    if L: print(f"{k}: {len(L)} 組  比の幾何平均 {gm([x[3] / x[2] for x in L]):.3f}  sg10 秒 def {sg([x[2] for x in L]):.2f} / WS {sg([x[3] for x in L]):.2f}" + ("  組: " + ", ".join(f"{p}/{s}" for p, s, *_ in L) if k == "結果が変わった" else ""))
 for s in (1, 2, 3):
     print(f"種 {s}: sg10 秒 def {sg([R[p, s, 'def']['time'] for p in P]):.2f} / s {sg([R[p, s, 's']['time'] for p in P]):.2f} / WS {sg([R[p, s, 'WS']['time'] for p in P]):.2f}"
           f"  最適 def {sum(R[p, s, 'def']['status'] == 'optimal' for p in P)} / s {sum(R[p, s, 's']['status'] == 'optimal' for p in P)} / WS {sum(R[p, s, 'WS']['status'] == 'optimal' for p in P)}")
