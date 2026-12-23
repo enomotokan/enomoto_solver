@@ -73,4 +73,4 @@
 - CUTSEL の MIN_REL=0: 既存のつまみ `ENOMOTO_T_CUTSEL_MIN_REL` の値なので消すコードがない。
 - CUTSEL の「B」: rootbound_20261222 の 9 節の「強分枝の予算を手間で数える形 (B)」と読んだ。強分枝 (FinV・FVQq) と重なるので後回し。
 - nestmin・nestwide と外側の -sc: 環境変数の組 (`ENOMOTO_MIP_SUBMIP_HIGHS=-sc` と RENS のつまみ) で、試作のコードはない。
-| FJLCG1T | (片付け 5、このコミット): fjlcg1t.rs、prechain.rs の Baton・BATON_MODE・baton_on・baton_attached・baton_give・chain_best_root・chain_best_z・PRE1T_SECS、solver.rs の根の LP の合間・受け取り口・attach_prechain の交互の連鎖の枝・take_chain_now、StructType::class_share (FJLCG1T の事前にだけ使っていた) | 全部一致 (`check_default_b5.out`) | 557 通過、4T の mip:: 242 通過 |
+| FJLCG1T | 993fe5a91 (片付け 5): fjlcg1t.rs、prechain.rs の Baton・BATON_MODE・baton_on・baton_attached・baton_give・chain_best_root・chain_best_z・PRE1T_SECS、solver.rs の根の LP の合間・受け取り口・attach_prechain の交互の連鎖の枝・take_chain_now、StructType::class_share (FJLCG1T の事前にだけ使っていた) | 全部一致 (`check_default_b5.out`) | 557 通過、4T の mip:: 242 通過 |
