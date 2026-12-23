@@ -43,6 +43,7 @@
 | RSTINC | `ENOMOTO_MIP_RSTINC` | solver.rs: `maybe_restart`、mod.rs: `rstinc_on` | 再スタート (GcYE・HNG2) | 後回し |
 | GAP1=uwr | `ENOMOTO_MIP_GAP1` の u・w・r | solver.rs: `gap1_lp_probe`・`select_branch*`、queue.rs、pseudocost.rs | 強分枝 (FinV・FVQq) | 後回し |
 | OBJPROBE_J | `ENOMOTO_MIP_OBJPROBE_J` | solver.rs: `objprobe_*` | OBJPROBE (HNG2) | 後回し |
+| LCGBANK_RESET (=1・=2) | `ENOMOTO_MIP_LCGBANK_RESET` | hybrid.rs: `lcgbank_reset`・`lcgbank_reset_gain` と `LcgBank` の `r_reset_z`・`r_resets`・`r_reset_pl`、solver.rs: `lcg_bank_tick` の `R` の所 | なし (閉じた、HEAD5 2026-12-23、analysis/net12_t1t4_20261223.md の 4 節。既定の道は通らない) | 4 |
 | TSBE | `ENOMOTO_MIP_TSBE` | tsbe.rs、solver.rs: `tree_sep_*`、rowkeep.rs: `rk_tree_obs` | 行の保持 (GGo5) | 後回し |
 | ENUMLEAF・REPRBNBR | (src にない。prepass1_20261222 §7.2・7.3 で入れずに捨てた) | — | — | 不要 |
 
