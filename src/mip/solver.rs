@@ -32494,7 +32494,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // ノード全体で伝播する ([`Self::sbproto_apply`])。矛盾なら刈り、ノードの LP 解が切れたら強分枝をやめて解き直す
                     if sbproto {
                         if let [Some(r0), Some(r1)] = std::mem::take(&mut sbproto_rc) {
-                            match self.sbproto_apply(j, v, &r0, &r1, sbproto_x.as_deref(), &mut sbproto_cl) {
+                            match self.sbproto_apply(j, v, &r0, &r1, sbproto_x.as_deref(), &mut sbproto_cl, depth == 0) {
                                 Ok(n) => sbproto_placed += n,
                                 Err(act) => return act,
                             }
@@ -32699,7 +32699,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         if self.dom.lo[*j] >= self.dom.up[*j] {
                             continue;
                         }
-                        match self.sbproto_apply(*j, *v, r0, r1, sbproto_x.as_deref(), &mut sbproto_cl) {
+                        match self.sbproto_apply(*j, *v, r0, r1, sbproto_x.as_deref(), &mut sbproto_cl, depth == 0) {
                             Ok(n) => more += n,
                             Err(act) => return act,
                         }
@@ -32742,6 +32742,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         r1: &[(usize, f64, f64)],
         x: Option<&[f64]>,
         cl: &mut Option<(super::domain::Domain, usize)>,
+        root: bool,
     ) -> Result<usize, BranchAction> {
         super::sblpp::proto_add(0, 1);
         let (lo_j, up_j) = (self.dom.lo[j], self.dom.up[j]);
@@ -32825,6 +32826,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return Err(BranchAction::Prune);
         }
         super::sblpp::proto_add(11, (self.dom.stack_len() - n0) as u64);
+        // 数え (次の段の見積もり、何も変えない): 根のノードで共通の締めとそのノード伝播が新たに固定した整数列を集め、それを大域の固定に
+        // 足したとすると根の再スタートの判定 ([`Self::restart_expected`]) を越えるか (足さなければ越えないのに) を記録する
+        if root {
+            let p = self.p;
+            let newly: Vec<usize> = self.dom.changes_since(pos).map(|(c, _, _)| c).filter(|&c| p.is_int[c] && self.dom.lo[c] == self.dom.up[c]).collect();
+            let k = super::sblpp::root_fix_add(p, &newly, &|c| self.dom.global_lo[c] < self.dom.global_up[c]);
+            super::sblpp::proto_max(18, k as u64);
+            if !self.restart_expected(0) && self.restart_expected(k) {
+                super::sblpp::proto_max(19, 1);
+            }
+        }
         if let Some(x) = x {
             if (0..self.p.n).any(|k| x[k] < self.dom.lo[k] - FEASTOL || x[k] > self.dom.up[k] + FEASTOL) {
                 super::sblpp::proto_add(2, placed as u64);
