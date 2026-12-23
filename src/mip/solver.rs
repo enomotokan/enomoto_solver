@@ -5625,6 +5625,13 @@ pub(super) fn treeeff(c: char) -> bool {
     env_def!("ENOMOTO_MIP_TREEEFF", "rpshgf").is_some_and(|v| v.contains(c))
 }
 
+/// 試作 `ENOMOTO_MIP_TREEEFF_MAX` (既定は切、`1` で入。名前は仮、analysis/v031cmp_20261223/rdrp/README.md): `ENOMOTO_MIP_TREEEFF` の `f` の
+/// ガード `R` の木の残りの見込みを、全体の平均の残り (木の秒 × (1 − q) / q) と前の判定からの q の伸びで見た残り (`f` が無かった時の見込み)
+/// の大きいほうにする ([`Solver::tree_restart_guard_ok`])。q の伸びが止まっているときは全体の平均の残りだけ。新しい決め打ちの値はない
+pub(super) fn treeeff_max() -> bool {
+    env_str!("ENOMOTO_MIP_TREEEFF_MAX").is_some_and(|v| v != "0" && v != "off")
+}
+
 /// `ENOMOTO_MIP_GFRST` (2026-12-03 から既定 `1`、`0`・`off` で前の形。analysis/treebound_20261201・candabl_20261202): 木の根のノードで `GLOBALFIX` の `a` が整数列の固定を大域的な境界に
 /// 足したら、従のスレッドを始める前に、根の終わりと同じ再スタートの判定 ([`Solver::maybe_restart`]、閾値も同じ) をもう一度だけする。
 /// 根の終わりの判定は根のノードの処理 (ノードの LP・伝播・被約費用の固定) の前に済んでいるので、根のノードで分かった固定は木の中の判定まで
@@ -45812,7 +45819,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let cost = if tf { root_cost + rr * tree_t / q } else if tw { root_cost + rr * tree_t } else { root_cost };
                     // `f`: 費用と同じく木の全体の平均の進み (木の秒 × (1 − q) / q) で残りを見る (前の判定からの q の伸びで見ると、伸びの遅い
                     // 短い区間で残りが大きく出て、1 回目に止めた再スタートが直後の判定で通る。wachplan 種 5・6)
-                    let rest = if tf { est_left } else { est_r };
+                    // 試作 `ENOMOTO_MIP_TREEEFF_MAX` (既定は切、analysis/v031cmp_20261223/rdrp): `f` の残りに、前の判定からの q の伸びで
+                    // 見た残り `est_r` (`f` が無かった時の見込み) を合わせ、大きいほうを使う。rd-rplusc-21 4T は q がすぐ 0.92〜0.99 に上がり、
+                    // 全体の平均の残りが 1.5〜11 秒と小さく出て (実際は数百秒)、`R` が再スタートを毎回見送った。q の伸びが止まっている
+                    // (`stalled`、`est_r` = ∞) ときは `est_left` だけを見る (∞ を合わせると `f` を外したのと同じになる)
+                    let rest = if tf && treeeff_max() && !stalled { est_left.max(est_r) } else if tf { est_left } else { est_r };
                     (rest < tunable!("ENOMOTO_T_MIP_TREE_RESTART_GUARD_COST", 1.0, f64) * cost || (stalled && self.tr_rstop))
                         && !rowdrop_ok
                         // 固定のない再スタートでカットの例外を外すのは `w` だけ (`f` は固定による木の縮みだけを費用に入れるので、カットを持ち込む
