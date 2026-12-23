@@ -272,3 +272,10 @@
   秒の比は 0.98〜1.02 で揺れの範囲。f500 は timtab1 の種 2 で 54.1 → 110.9 秒と悪かった。
 - 読み: 新しい規則は、gen-ip では 500 より強く池の伝播を削って間隙を少し良くした。ほかの問題では既定とほぼ同じ道筋を保ち、500 のような
   timtab1 の損を出していない。neos5 は揺れの範囲。次は、HEAD5 の手順どおり fuzz → P58 の 1T・4T。
+
+## 6. 先端の版 (99355062db、4caeb88eb を含む) での fuzz と P58
+
+- 先端の版を作り直し、check_default は 6 問とも一致 (`confbudget/check_default_agefit_tip.out`)。
+- fuzz 一式 (`analysis/rowkeep_20261222/fuzz_env.sh`、`ENOMOTO_MIP_AGEFIT=1`): 1T・4T とも 15 本すべて bad 0
+  (`confbudget/fuzz_agefit_t1.out`・`fuzz_agefit_t4.out`)。fuzz_tiny・fuzz_tiny2 の refbad 1 は既知の基準側の失敗 (種 134・1103)。
+- P58 (`confbudget/run_p58_agefit.py`、600 秒、腕 def・fnew): まず 1T 種 1 の全 58 問。def と道筋 (ノード数) が変わった問題だけを、1T 種 2 と 4T 種 1・2 で回す。
