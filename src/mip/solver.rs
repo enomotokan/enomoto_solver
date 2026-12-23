@@ -23659,6 +23659,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.membq_diag_line(membq_rdse, st, self.lp.total_iterations() - it0);
                 }
                 self.node_iters += self.lp.total_iterations() - it0;
+                if !self.params.submip {
+                    super::dyncount::add(super::dyncount::SBQ_NODEITER, self.lp.total_iterations() - it0);
+                }
                 if resolves == 0 {
                     self.node_iters_first += self.lp.total_iterations() - it0;
                     let k = std::mem::take(&mut self.tp_kind);
@@ -31707,7 +31710,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // サブ MIP (RINS など) では使わない (根のヒューリスティクスのサブ MIP が重くなり、h80x6320d の根が 4 秒ほど延びた)
         let sb_highs = !self.params.submip && env_str!("ENOMOTO_MIP_SB_BUDGET_HIGHS").is_some();
         let quot = if sb_highs { tunable!("ENOMOTO_T_MIP_SB_HIGHS_QUOT", 0.5, f64) } else { tunable!("ENOMOTO_T_MIP_SB_QUOT", 0.125, f64) } * self.node_iters as f64;
-        let maxsb = quot + if sb_highs { tunable!("ENOMOTO_T_MIP_SB_HIGHS_BASE", 100_000.0, f64) } else { 25_000.0 };
+        let maxsb = quot + if sb_highs { tunable!("ENOMOTO_T_MIP_SB_HIGHS_BASE", 100_000.0, f64) } else { tunable!("ENOMOTO_T_MIP_SB_BASE", 25_000.0, f64) };
         // 試作 `ENOMOTO_MIP_SB_ADAPT` ([`sb_adapt_on`]): 強さ f_A ([`Self::sbad_f`]) で、予算を既定から HiGHS の大きさまで連続に寄せる
         let sbad = (sb_adapt_on() && !self.params.submip).then(|| self.sbad_f());
         let (quot, maxsb) = match sbad {
@@ -31883,6 +31886,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let sb_t0 = Instant::now();
         // 診断 `ENOMOTO_MIP_DYNCOUNT`: このノードで強分枝の止まり方を数えたか (止めた後も残りの候補はこの下の枝を通るので、1 ノード 1 回にする)
         let mut dc_sb_stopped = false;
+        // 診断 `ENOMOTO_MIP_DYNCOUNT` の `sbq_*` (sbquot.md): このノードで見た印 [退化で省いた・始めから予算切れ・途中で予算切れ・
+        // 予算が半分・2 倍なら判断が変わる・そのうち予算の判定で変わる (半分・2 倍)]
+        let dcq = !self.params.submip && super::dyncount::on();
+        let mut dcq_f = [false; 7];
+        let mut dcq_top: Option<f64> = None;
+        let mut dcq_best = f64::MIN;
+        let dcq_it0 = self.sb_iters;
+        // 予算が f 倍のときの (上限, しきい値) (上の式と同じ)
+        let dcq_at = |f: f64| {
+            let (q, m) = (f * quot, f * maxsb);
+            let p = ((m - sb) / (sb + 1.0)).min(1.0).max((q - sb) / (sb + 1.0)).max(0.0);
+            (m, (1.0 - p) + p * 5.0)
+        };
+        let dcq_alt = [dcq_at(0.5), dcq_at(2.0)];
         // 診断 `ENOMOTO_MIP_SBLPP_DIAG` ([`super::sblpp`]、道筋は変えない): ノードの定義域を写し、LP 解を置く
         let sblpp = super::sblpp::on() && !self.params.submip;
         if sblpp {
@@ -31913,6 +31930,23 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 None => no_improve >= lookahead as f64,
                 Some(pn) => s.plsb_lookahead_stop(pn, no_improve, lookahead as f64, node_obj),
             };
+            // 診断 `ENOMOTO_MIP_DYNCOUNT` の `sbq_*`: ほかの止め (MAXCAND・lookahead) に掛かっていない候補だけ見る
+            if dcq && tried < max_tried && no_improve < lookahead as f64 && !agree_skip && sb_time_ok {
+                let (obs, now) = (self.pc.min_observations(j) as f64, self.sb_iters as f64);
+                if degenerate {
+                    dcq_f[0] |= obs < reliable_thr;
+                } else {
+                    dcq_f[1] |= !is_reliable && !allow_sb;
+                    dcq_f[2] |= !is_reliable && allow_sb && now > maxsb;
+                    let act = !is_reliable && now <= maxsb;
+                    for (k, &(m, t)) in dcq_alt.iter().enumerate() {
+                        if (obs < t && now <= m) != act {
+                            dcq_f[3 + k] = true;
+                            dcq_f[5 + k] |= (now <= m) != (now <= maxsb);
+                        }
+                    }
+                }
+            }
             if is_reliable || !allow_sb || tried >= max_tried || la_stop(self, &mut plsb) || self.time_up() || (self.sb_iters as f64) > maxsb {
                 // 診断 `ENOMOTO_MIP_DYNCOUNT`: 止めた理由 (上の判定と同じ順に、副作用のない読みだけで分ける)
                 if !self.params.submip && !dc_sb_stopped && super::dyncount::on() {
@@ -32935,6 +32969,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             let score = if hybrid { self.pc.hybrid_score_with_gains(j, gains[0], gains[1]) } else { super::pseudocost::gain_prod(gains[0].max(1e-6), gains[1].max(1e-6)) };
             sb_eval.push((pscore, score));
+            if dcq {
+                if ci == 1 {
+                    dcq_top = Some(score);
+                }
+                dcq_best = dcq_best.max(score);
+            }
             if let Some(pn) = plsb.as_mut() {
                 self.plsb_record(pn, gains[0], gains[1]);
             }
@@ -32955,6 +32995,25 @@ impl<'a, L: MipLp> Solver<'a, L> {
         drop(parsb_pipe.take());
         if self.params.verbose && self.nodes <= 1 && self.pool_tid == 0 && tried > 0 {
             eprintln!("MIP: root node strong branching: {} candidates, {:.3}s", tried, sb_t0.elapsed().as_secs_f64());
+        }
+        if dcq {
+            use super::dyncount as dc;
+            dc::inc(dc::SBQ_SEL);
+            for (k, c) in [dc::SBQ_DEGEN, dc::SBQ_START, dc::SBQ_MID, dc::SBQ_HALF, dc::SBQ_DBL].into_iter().enumerate() {
+                dc::add(c, dcq_f[k] as u64);
+            }
+            dc::add(dc::SBQ_HALF_THR, (dcq_f[3] && !dcq_f[5]) as u64);
+            dc::add(dc::SBQ_DBL_THR, (dcq_f[4] && !dcq_f[6]) as u64);
+            dc::add(dc::SBQ_THR, (reliable_thr.min(1e6) * 1e3) as u64);
+            if tried > 0 {
+                dc::inc(dc::SBQ_NODE);
+                dc::add(dc::SBQ_CHG, (best.map(|b| b.0) != pc_top) as u64);
+                if let Some(t) = dcq_top.filter(|&t| t > 0.0) {
+                    dc::inc(dc::SBQ_TOP);
+                    dc::add(dc::SBQ_LN, ((dcq_best / t).ln().max(0.0) * 1e6) as u64);
+                }
+            }
+            dc::add(dc::SBQ_ITER, self.sb_iters - dcq_it0);
         }
         if sb_agree_on() && sb_eval.len() >= 2 {
             self.sb_agree_record(&sb_eval);
