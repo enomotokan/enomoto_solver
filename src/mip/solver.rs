@@ -31770,6 +31770,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let sb_t0 = Instant::now();
         // 診断 `ENOMOTO_MIP_DYNCOUNT`: このノードで強分枝の止まり方を数えたか (止めた後も残りの候補はこの下の枝を通るので、1 ノード 1 回にする)
         let mut dc_sb_stopped = false;
+        // 診断 `ENOMOTO_MIP_SBLPP_DIAG` ([`super::sblpp`]、道筋は変えない): ノードの定義域を写し、LP 解を置く
+        let sblpp = super::sblpp::on() && !self.params.submip;
+        if sblpp {
+            super::sblpp::begin(self.p, depth == 0, &self.dom, self.lp.col_values());
+        }
+        // 試作 `ENOMOTO_MIP_SBLPP` ([`super::sblpp::proto_on`]、既定は切): 両側の子の被約費用 → 伝播の共通の締めをノードに置く。
+        // ノードの LP 解 (候補を回し終えた後に、置いた境界から外れたかを見る) と、置いた境界の数
+        let sbproto = super::sblpp::proto_on() && !self.params.submip;
+        let sbproto_x = sbproto.then(|| self.lp.col_values());
+        let mut sbproto_placed = 0usize;
         while ci < cands.len() {
             let (j, v, pscore) = cands[ci];
             ci += 1;
@@ -31836,6 +31846,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 子の LP での x_j の被約費用 (`ENOMOTO_MIP_SB_RC`。分けた境界にないか使わなければ 0)
             let mut child_rc = [0.0f64; 2];
             let mut cut = [false; 2];
+            // 試作 `ENOMOTO_MIP_SBLPP`: 最適まで解けた子の被約費用の締め (側ごと)
+            let mut sbproto_rc: [Option<Vec<(usize, f64, f64)>>; 2] = [None, None];
             // 試作 `ENOMOTO_MIP_SB_PROBEBD` (既定では使わない、analysis/treegap_20261123): 強分岐の子の伝播 (`ENOMOTO_MIP_SB_PROP` と同じ)
             // で締まった境界を子ごとに覚え、両方の子が残ったら、両方で締まった列の境界の和 (下限は小さい方、上限は大きい方) をこのノードの
             // 定義域に置く (どちらの子でも成り立つのでノードで成り立つ)。SCIP の relpscost の `probingbounds` (既定で有効) に当たる
@@ -32259,7 +32271,30 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let it0 = self.lp.total_iterations();
                 // 試作 `ENOMOTO_MIP_SBCAPLB`・診断 `ENOMOTO_MIP_SBERR`: 反復の上限で止まったときの双対からの下界を記録する
                 let caplb_prev = ((sbcaplb_on() || sberr_on()) && !self.params.submip).then(crate::simplex::mip_lp::safebd_push);
+                let sblpp_t0 = (sblpp || sbproto).then(Instant::now);
                 let st = self.lp.solve(&self.limits_k(sb_iter_limit, 1));
+                // 診断 `ENOMOTO_MIP_SBLPP_DIAG`: 最適まで解けた子の被約費用で締まる境界を置く (打ち切り値を越えた子は置かない)
+                if let Some(t0) = sblpp_t0 {
+                    super::sblpp::add_time(depth == 0, 0, t0.elapsed().as_nanos() as u64);
+                    let gap = self.prune_limit() - (self.lp.objective() + self.p.offset);
+                    if st == LpStatus::Optimal && gap >= 0.0 {
+                        let t1 = Instant::now();
+                        let list = {
+                            let b = self.lp.basis_ref();
+                            let d = self.lp.reduced_costs_ref();
+                            let lp = &self.lp;
+                            super::sblpp::rc_bounds(&self.p.is_int, &|k| lp.col_bounds(k).0, &|k| lp.col_bounds(k).1, &b, &d, gap)
+                        };
+                        super::sblpp::add_time(depth == 0, 1, t1.elapsed().as_nanos() as u64);
+                        if sbproto {
+                            sbproto_rc[is_up as usize] = Some(list.clone());
+                        }
+                        if sblpp {
+                            let (jlo, jup) = self.lp.col_bounds(j);
+                            super::sblpp::child(self.p, j, is_up as usize, jlo, jup, list);
+                        }
+                    }
+                }
                 let caplb = caplb_prev
                     .and_then(crate::simplex::mip_lp::safebd_pop)
                     .filter(|&(m, lb)| m == self.lp.num_rows() && lb.is_finite() && st == LpStatus::IterationLimit)
@@ -32612,6 +32647,53 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             }
                         }
                     }
+                    // 試作 `ENOMOTO_MIP_SBLPP`: 両側とも最適まで解けたら、子ごとに (分けた境界 + 被約費用の締め) から伝播し、共通の締めをノードに置く
+                    if sbproto {
+                        if let [Some(r0), Some(r1)] = &sbproto_rc {
+                            super::sblpp::proto_add(0, 1);
+                            let (lo_j, up_j) = (self.dom.lo[j], self.dom.up[j]);
+                            let (fl, ce) = (self.bfl(j, v), self.bce(j, v));
+                            let s0 = super::sblpp::rp_side(&mut self.dom, self.p, j, lo_j, fl, r0);
+                            let s1 = super::sblpp::rp_side(&mut self.dom, self.p, j, ce, up_j, r1);
+                            match (&s0, &s1) {
+                                (None, None) => {
+                                    super::sblpp::proto_add(4, 1);
+                                    return BranchAction::Prune;
+                                }
+                                (None, Some(_)) | (Some(_), None) => {
+                                    // 閉じた側でない方に分けた列を締める (強分枝で片側が打ち切られたときと同じ置き方。解き直しは後で LP 解を見て決める)
+                                    super::sblpp::proto_add(3, 1);
+                                    self.dom.set_external_tag(2);
+                                    if s0.is_none() {
+                                        self.dom.tighten_lower(self.p, j, self.bce(j, v));
+                                    } else {
+                                        self.dom.tighten_upper(self.p, j, self.bfl(j, v));
+                                    }
+                                    self.dom.set_external(false);
+                                    sbproto_placed += 1;
+                                }
+                                (Some(a), Some(b)) => {
+                                    let h = super::sblpp::hull(a, b, &self.dom.lo, &self.dom.up);
+                                    if !h.is_empty() {
+                                        super::sblpp::proto_add(1, 1);
+                                    }
+                                    for (c, l, u) in h {
+                                        if self.dom.infeasible {
+                                            break;
+                                        }
+                                        self.dom.set_external_tag(2);
+                                        if l > self.dom.lo[c] && self.dom.tighten_lower(self.p, c, l) {
+                                            sbproto_placed += 1;
+                                        }
+                                        if u < self.dom.up[c] && self.dom.tighten_upper(self.p, c, u) {
+                                            sbproto_placed += 1;
+                                        }
+                                        self.dom.set_external(false);
+                                    }
+                                }
+                            }
+                        }
+                    }
                     // `ENOMOTO_MIP_SB_TIGHTEN` (試作、既定では使わない): 一般整数列で、子の LP 値から凸性で境界を締める
                     // (CBC の `CBCNODE_TIGHTEN_BOUNDS`、CbcNode.cpp)。LP の値は x_j の境界の凸関数なので、下の子の値 o_d から
                     // 1 単位あたりの増分 (o_d − z)/(v − ⌊v⌋) を取ると、x_j <= t の値は z + (v − t)·増分 以上。これが打ち切り値を
@@ -32798,6 +32880,25 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         if bound_changes > 0 {
             return BranchAction::Resolve;
+        }
+        // 試作 `ENOMOTO_MIP_SBLPP`: 置いた境界からノードの LP 解が外れたときだけ解き直す (外れなければ、締まった定義域を子が受け継ぐ)
+        if sbproto_placed > 0 {
+            super::sblpp::proto_add(2, sbproto_placed as u64);
+            super::sblpp::proto_add(6, 1);
+            if self.dom.infeasible {
+                return BranchAction::Prune;
+            }
+            if let Some(x) = &sbproto_x {
+                if (0..self.p.n).any(|k| x[k] < self.dom.lo[k] - FEASTOL || x[k] > self.dom.up[k] + FEASTOL) {
+                    super::sblpp::proto_add(5, 1);
+                    return BranchAction::Resolve;
+                }
+            }
+        }
+        // 診断 `ENOMOTO_MIP_SBLPP_DIAG`: 分枝する列が決まったので、候補ごとの共通の締めを数える (ここに来ずに刈り・解き直しで終わったノードは
+        // 次の強分枝の始めか求解の終わりに「分枝せずに終わった」として数える)
+        if sblpp {
+            super::sblpp::finish(self.p, best.map(|b| b.0));
         }
         match best {
             Some((col, value, _)) => {
