@@ -1,4 +1,4 @@
-"""今日の既定 4 つ (PRR_SMALLER・OBJPROBE cog・PRBEXT2=efg・SBCAPLB) をまとめた前後の比べの作業表を作る (HEAD5 の依頼、2026-12-23、GU3W)。
+"""今日の既定 5 つ (OBJPROBE_P・PRR_SMALLER・OBJPROBE cog・PRBEXT2=efg・SBCAPLB、HEAD5 07:07 に OBJPROBE_P を足した) をまとめた前後の比べの作業表を作る (HEAD5 の依頼、2026-12-23、GU3W)。
 python3 gen.py
 - 腕: pre = 4 つを全部戻す環境変数 (下の PRE、各担当の記録で確かめる)、post = 先端の既定。同じ版の .so で環境変数だけ変える。
 - P58 × 種 1・2 × 300 秒。1T は ../dynparam_20261223/run_dc.py、4T は run_dc_t4.py で回す (作業表は [問題, "ours", 種, 秒, 札, {環境変数}])。
