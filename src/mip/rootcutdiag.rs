@@ -8,7 +8,7 @@
 //! - 進みのログの行ごと (2 秒おき) に `ROOTCUTS:` の行で、根のカットの数・いま LP にある数・外れている数・戻った回数・戻るまでの平均と最大のノード数・
 //!   外した場所ごとの累計を出す。再スタートの後の求解では、その求解の木に入る所で数え直す (行の中身が変わるため)。
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use crate::fixhash::{HashMap, HashSet};
 
 #[derive(Default)]
 struct St {
