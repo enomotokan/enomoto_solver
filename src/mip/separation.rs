@@ -6910,6 +6910,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if viol.is_empty() {
             return false;
         }
+        // 診断 `ENOMOTO_MIP_DYNCOUNT` ([`super::poolcount`]): 上限で切る分を控える (道筋は変えない)
+        if super::dyncount::on() && !self.params.submip && max_cuts != usize::MAX {
+            super::poolcount::capture(&viol, max_cuts, |k| (&self.cut_pool[k].0[..], self.cut_pool[k].1, self.cut_pool[k].2));
+        }
         // 効き目の大きい順、同じなら番号の小さい順 (全順序なので、上位 `max_cuts` 本を選んでから並べても全体を
         // 安定に並べたのと同じ結果になる)
         let ord = |a: &(f64, usize), b: &(f64, usize)| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1));

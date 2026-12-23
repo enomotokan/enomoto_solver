@@ -5,7 +5,7 @@
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 /// 数える物の数
-const N: usize = 84;
+const N: usize = 86;
 
 /// 数える物の名前 (出力の鍵。並びは [`C`] の添字)
 const NAMES: [&str; N] = [
@@ -68,6 +68,9 @@ const NAMES: [&str; N] = [
     // MIP の前処理 (`presolve_mip_depth`、サブ MIP でないもの、かけ直しを含む) の呼び出し / 消した行・自由な列・非零の和 / 入口から要約までの微秒の和
     // (queue.md の前処理の止めを外した腕の比べ用、FVQq)
     "pre_mip_calls", "pre_rows_del", "pre_cols_del", "pre_nnz_del", "pre_us",
+    // 含意の表 (`conflict_edges`、プロービングの組) の伝播で境界を変えた数 / 矛盾になった数 (試作 T、analysis/dynparam_20261223/edgecap.md。
+    // 定義域の [`super::domain::Domain::impl_hits`] と同じ所。サブ MIP の中 (`SUBMIP_DEPTH` > 0) は数えない)
+    "edge_fix", "edge_conf",
 ];
 
 static C: [AtomicU64; N] = [const { AtomicU64::new(0) }; N];
@@ -153,6 +156,8 @@ pub(crate) const PRE_ROWS_DEL: usize = 80;
 pub(crate) const PRE_COLS_DEL: usize = 81;
 pub(crate) const PRE_NNZ_DEL: usize = 82;
 pub(crate) const PRE_US: usize = 83;
+pub(crate) const EDGE_FIX: usize = 84;
+pub(crate) const EDGE_CONF: usize = 85;
 
 /// 数えるか (`ENOMOTO_MIP_DYNCOUNT` が空・`0` 以外)
 pub(crate) fn on() -> bool {
