@@ -108,7 +108,7 @@ HNG2 の段 2 から: I ALNS-CP の 1 回の上限 FMjE・J OBJPROBE の門と�
 | N | `SB_ITERMULT` | FinV | — | 割り当て (同上) |
 | O | サブ MIP 1 本の上限と入れ子 RENS の枠 | GZRx | — | 割り当て (同上) |
 | P | ノード LP の手間の上限 | Ewwj | 止めたノードの LP は 100 万回に 2〜3 回 | **閉じた** (型 (d)、nodelpcap.md、3d58cff7f6): 止まった LP は全論理変数基底から解き直し、途中の値は下界に使わないので失う下界は 0 |
-| Q | 根の再スタートの閾値 | GcYE | — | 本体は ROOTRESTART2 で成果型に替わり済み。残る 0.01 の前の関門を外す腕を half・def・dbl で測る段。`GR_AUTO_MIN_FRAC` は型 (d) で閉じた |
+| Q | 根の再スタートの閾値 | GcYE | 根の終わりで閾値の近く 6/68 回 (1T)・ROOTSTOP b で 8/69 回 (4T) | rstq.md: 根の終わりは既定で 0.01 を見ず ROOTRESTART2 の e が決める (閾値に届かない 11 回はどれも ROOTRESTART2 も false)。0.025 の 2 つは RSTLOOSE t で 0.01 に置き換わり効いていない。`GR_AUTO_MIN_FRAC` で判断が変わるのは 30n20b8・nu25-pr12 の 2 問で型 (d) で閉じた。型 (d) に近いと見て HEAD5 の返事待ち (進めるなら早めの再スタートの関門を外す簡素化を測る) |
 | R | `DOMCOL_MIN_FRAC` | J2UA | — | 割り当て (同上) |
 | S | `PRESOLVE_WORK_PROBE0` | Gzxc | — | 割り当て (同上) |
 | T | `PROBE_EDGE_CAP_MULT` | Gw2y | — | 割り当て (同上) |
