@@ -8899,6 +8899,8 @@ pub(crate) fn presolve_for_fold(p: &MipProblem, verbose: bool) -> Option<(MipPro
 }
 
 fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs: Option<f64>, depth: u32) -> Option<Presolved> {
+    // 診断 `ENOMOTO_MIP_DYNCOUNT` ([`dyncount::PRE_US`]): 入口から要約までの時間
+    let dc_t0 = std::time::Instant::now();
     // 試作 `ENOMOTO_MIP_SYMKEEP` の `d` ([`symkeep::stage`]): 前処理の呼び出し (かけ直しを含む) の入口で、元の群が成り立つかを数える
     if symkeep::has('d') && !submip {
         symkeep::stage(&format!("presolve call (depth {depth}{})", if restart_presolve_now() { ", restart" } else { "" }), p);
@@ -9104,6 +9106,15 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
         0
     };
     let fixed = (0..n).filter(|&j| pre.lb[j] == pre.ub[j]).count();
+    if !submip && dyncount::on() {
+        let nnz1: usize = rows.iter().map(|r| r.len()).sum();
+        let free0 = (0..n).filter(|&j| p.col_lo[j] < p.col_up[j]).count();
+        dyncount::inc_main(dyncount::PRE_MIP_CALLS);
+        dyncount::add_main(dyncount::PRE_ROWS_DEL, p.m.saturating_sub(rows.len()) as u64);
+        dyncount::add_main(dyncount::PRE_COLS_DEL, free0.saturating_sub(n - fixed) as u64);
+        dyncount::add_main(dyncount::PRE_NNZ_DEL, p.nnz.saturating_sub(nnz1) as u64);
+        dyncount::add_main(dyncount::PRE_US, dc_t0.elapsed().as_micros() as u64);
+    }
     if verbose {
         let nnz0 = p.nnz;
         let nnz1: usize = rows.iter().map(|r| r.len()).sum();
