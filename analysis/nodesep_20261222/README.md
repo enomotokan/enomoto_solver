@@ -456,3 +456,24 @@ pi は fn とノード数まで同じに動く (pg・noswot・swath1・roll3000�
 - 1.2 倍を超えて遅い: mik-250-20-75-4 9.5 → 25.2 秒、mzzv42z 40.7 → 74.6、roll3000 53.6 → 94.4、neos-911970 48.5 → 82.9、drayage-25-23 1.5 → 7.1。
   速い: rout 18.4 → 9.6、timtab1 86.6 → 57.1。
 - 種 2 は始めた所で取り消した (HEAD5、2026-12-23: Eug が形を直して新しい版でやり直すため)。種 2 の行は捨てた。
+
+#### 既定化 (2026-12-23、利用者の了承「既定化」・HEAD5 の依頼)
+
+- `ENOMOTO_MIP_PRBSIMPLE` の既定を `fcn` → `fn`、`ENOMOTO_MIP_IBYLD` を既定 `hc` に (戻すときは `ENOMOTO_MIP_PRBSIMPLE=fcn ENOMOTO_MIP_IBYLD=0`)。
+  記録は docs/improvement_history.md の 2026-12-23 の節。
+- P58 (版 7f92cf5624、fnh の 1T 種 1 で道筋が変わった 26 問 `p58fnhc_moved.json` × def・fnhc、300 秒。残り 32 問は比 1):
+
+| 組 | 26 問の比 | 58 問に直した比 | 解けた数 def / fnhc | 結果 |
+|---|---|---|---|---|
+| 1T 種 1 | 1.041 | 1.018 | 16 / 16 | `res_p58fnhc_t1s1_Eug.jsonl` |
+| 1T 種 2 | 0.986 | 0.994 | 16 / 16 | `res_p58fnhc_t1s2_Eug.jsonl` |
+| 4T 種 1 | 1.020 | 1.009 [0.970, 1.049] | 20 / 21 | `res_p58fnhc_t4s1_HNG2.jsonl` |
+| 4T 種 2 | 0.930 | 0.968 | 21 / 21 | `res_p58fnhc_t4s2_JCST.jsonl` |
+
+- 動いた問題は種で向きが入れ替わる (roll3000 1T 種 1 53 → 133 秒・種 2 100 → 58 秒、swath1 4T 種 1 14 → 24・種 2 16 → 11)。
+  両方の種で同じ向きは速い側の gen-ip054・mc11。ログは `logs_p58fnhc/`。
+- 1T 種 2 の def のログ 19 問分は、種 1 のログを移すときに前の走りに戻してしまった。回し直して作り直した (`res_p58fnhc_t1s2_relog.jsonl`、
+  最後まで解けた 14 問はノード数が元と一致、違う 4 問は 300 秒の時間切れ)。
+- 確かめ: check_default 6 問とも一致、fuzz 一式 1T・4T 15 本ずつ bad 0 (`fuzz_fnhc_default.out`)、cargo test。
+- 残る心配: net12 (双対単体法の仕上げの反転、FMjE の `DUAL_RANGE_CHECK` の直しが既定になるまで)、roll3000 (種 3 つで 1.29、カット以外で含意を使う所から)。
+
