@@ -100,6 +100,10 @@ pub struct Pseudocost {
     cut_cols: u64,
     /// 試作 `ENOMOTO_MIP_HYNORM` ([`hynorm`]) を使うか (作るときに読む。テストで切り替える)
     pub norm: bool,
+    /// 数え `ENOMOTO_MIP_DYNCOUNT` ([`super::dyncount_branch`]): 点数を付け直すとき、この番号の値にこの倍率を掛ける (ふだんは番号なしで倍率 1)
+    pub(super) dcb: (u8, f64),
+    /// 同: 衝突の点数の増し 1.02 を 1.01・1.04 にした影 (切なら `None`)
+    dcb_conf: Option<Box<[super::dyncount_branch::ConfShadow; 2]>>,
 }
 
 /// 試作 `ENOMOTO_MIP_HYNORM` (既定は切。親の依頼 (3)、analysis/lcgtree_20261209 の 3 節): [`Pseudocost::hybrid`] の項の正規化をそろえる。
@@ -194,7 +198,24 @@ impl Pseudocost {
             cut_sum: 0.0,
             cut_cols: 0,
             norm: hynorm(),
+            dcb: (u8::MAX, 1.0),
+            dcb_conf: super::dyncount_branch::main_on().then(|| super::dyncount_branch::ConfShadow::pair(n)),
         }
+    }
+
+    /// 数え用の倍率 ([`Self::dcb`]、ふだんは 1)
+    #[inline]
+    fn dm(&self, k: super::dyncount_branch::K) -> f64 {
+        if self.dcb.0 == k as u8 { self.dcb.1 } else { 1.0 }
+    }
+
+    /// 数え用: 両側の積 ([`gain_prod`])。重みの偏り 0.2 (0.8・1.2) を倍にして比べる
+    fn dc_prod(&self, a: f64, b: f64) -> f64 {
+        if self.dcb.0 == super::dyncount_branch::K::WProd as u8 {
+            let d = 0.2 * self.dcb.1;
+            return a.min(b).powf(1.0 - d) * a.max(b).powf(1.0 + d);
+        }
+        gain_prod(a, b)
     }
 
     /// 列の数。
@@ -344,6 +365,12 @@ impl Pseudocost {
             self.conflict[d][j] += self.conflict_inc;
             self.conflict_total += self.conflict_inc;
         }
+        if let Some(sh) = self.dcb_conf.as_mut() {
+            for s in sh.iter_mut() {
+                // (増しを足してから上げる既定との 1 回分の違いは比に効かない)
+                s.bump(lits.iter().map(|l| (l.0, l.1)), 1.0);
+            }
+        }
         self.conflict_inc *= 1.02;
         // 桁あふれを防ぐため、大きくなったら全体を縮める (比だけが意味を持つ)
         if self.conflict_inc > 1e100 {
@@ -366,6 +393,11 @@ impl Pseudocost {
     /// [`Self::bump_conflict`] の、1 列あたりの上げ幅を今の重みの `f` 倍にする形 (`ENOMOTO_MIP_CONFBUMP` の `b` (既定) は f = 1 / 説明の長さ。
     /// f = 1 は [`Self::bump_conflict`] と同じ値)
     pub fn bump_conflict_scaled(&mut self, chg: &[(usize, bool)], f: f64) {
+        if let Some(sh) = self.dcb_conf.as_mut() {
+            for s in sh.iter_mut() {
+                s.bump(chg.iter().copied(), f);
+            }
+        }
         self.conflict_inc *= 1.02;
         let inc = self.conflict_inc * f;
         for &(j, upper) in chg {
@@ -429,7 +461,7 @@ impl Pseudocost {
         } else if self.total_n_down > 0 && hynorm_mode().contains('h') {
             self.total_down / self.total_n_down as f64
         } else {
-            1.0
+            self.dm(super::dyncount_branch::K::Avg1)
         }
     }
 
@@ -439,7 +471,7 @@ impl Pseudocost {
         } else if self.total_n_up > 0 && hynorm_mode().contains('h') {
             self.total_up / self.total_n_up as f64
         } else {
-            1.0
+            self.dm(super::dyncount_branch::K::Avg1)
         }
     }
 
@@ -451,7 +483,7 @@ impl Pseudocost {
             return self.group_mean(j, true).unwrap_or(avg);
         }
         let own = self.sum_up[j] / n as f64;
-        let w = (0.9 + 0.1 * n as f64 / self.min_reliable as f64).min(1.0);
+        let w = (0.9 + 0.1 * n as f64 / (self.min_reliable as f64 * self.dm(super::dyncount_branch::K::MinRel))).min(1.0);
         w * own + (1.0 - w) * avg
     }
 
@@ -462,7 +494,7 @@ impl Pseudocost {
             return self.group_mean(j, false).unwrap_or(avg);
         }
         let own = self.sum_down[j] / n as f64;
-        let w = (0.9 + 0.1 * n as f64 / self.min_reliable as f64).min(1.0);
+        let w = (0.9 + 0.1 * n as f64 / (self.min_reliable as f64 * self.dm(super::dyncount_branch::K::MinRel))).min(1.0);
         w * own + (1.0 - w) * avg
     }
 
@@ -580,10 +612,12 @@ impl Pseudocost {
     /// [`Self::hybrid`] の本体。`unit` が `Some((c_down, c_up))` なら `ENOMOTO_MIP_DEGEN_BRANCH=l` ([`Self::degen_lin`]) の形で、擬似費用の項の比を
     /// (1 − w) S_f + w S_u (S_u は単位あたりの伸び c_down・c_up の積を平均の積で割ったもの) にする
     fn hybrid_x(&self, j: usize, down: f64, up: f64, unit: Option<(f64, f64)>) -> f64 {
-        let s = |v: f64, avg: f64| 1.0 - 1.0 / (1.0 + v / avg.max(0.1));
+        use super::dyncount_branch::K;
+        let s_floor = 0.1 * self.dm(K::SFloor);
+        let s = |v: f64, avg: f64| 1.0 - 1.0 / (1.0 + v / avg.max(s_floor));
         let eps = 1e-6;
-        let ps = gain_prod(down.max(eps), up.max(eps));
-        let ps_avg = gain_prod(self.avg_down().max(eps), self.avg_up().max(eps)) * 0.25;
+        let ps = self.dc_prod(down.max(eps), up.max(eps));
+        let ps_avg = self.dc_prod(self.avg_down().max(eps), self.avg_up().max(eps)) * 0.25;
         let diag = hydiag();
         if diag {
             use std::sync::atomic::Ordering::Relaxed;
@@ -616,13 +650,20 @@ impl Pseudocost {
         let dynw = (self.infeasible_leaves + 1) as f64 / (self.objlim_leaves + 1) as f64;
         // 衝突スコア (SCIP の conflictweight は 0.01。ここでは既定 0: misc07・rout で下界の伸びが悪くなった): 両側の積を、全列の平均の 2 乗で正規化する
         let n = self.conflict[0].len().max(1) as f64;
-        let conf_avg = (self.conflict_total / (2.0 * n)).max(eps);
-        let conf = self.conflict[0][j].max(eps * conf_avg) * self.conflict[1][j].max(eps * conf_avg);
+        let (cf, conflict_total) = match &self.dcb_conf {
+            Some(sh) if self.dcb.0 == K::Bump as u8 => {
+                let x = &sh[(self.dcb.1 > 1.0) as usize];
+                (&x.c, x.total)
+            }
+            _ => (&self.conflict, self.conflict_total),
+        };
+        let conf_avg = (conflict_total / (2.0 * n)).max(eps);
+        let conf = cf[0][j].max(eps * conf_avg) * cf[1][j].max(eps * conf_avg);
         let mut wc = tunable!("ENOMOTO_T_MIP_CONFLICT_WEIGHT", 0.0, f64);
         // 試作 `ENOMOTO_T_MIP_CONFLICT_WEIGHT_FLAT` = w (p2inf_20261119、既定 0 で使わない): 擬似費用の平均が上下とも 0 (目的の利得の手がかりが
         // ない: bnatt400 は LP の値が最後まで 0) のときだけ衝突の重みを w にする。一律の 0.1 は bnatt400 を解くが、擬似費用に意味のある
         // mas76・pk1 を 1.3〜1.6 倍遅くした (衝突の項が擬似費用の選び方を乱す)
-        wc = wc.max(self.cw_dyn * self.cw_mult).max(self.cw_floor);
+        wc = wc.max(self.cw_dyn * self.cw_mult * self.dm(K::RampW)).max(self.cw_floor);
         let wflat = tunable!("ENOMOTO_T_MIP_CONFLICT_WEIGHT_FLAT", 0.0, f64);
         // 判定: 観測のうち目的の利得が正だったものが `ENOMOTO_T_MIP_CONFLICT_WEIGHT_FLAT_FRAC` (既定 5%) 以下 (観測がなければ手がかりなしとみなす)。
         // 平均が厳密に 0 という判定では、目的の列の分枝などで少し利得が出るとすぐ外れ、bnatt400 の 4 スレッドが 900 秒で解けなかった
@@ -662,10 +703,10 @@ impl Pseudocost {
             Some((k, v)) if k == c => v,
             _ => d,
         };
-        let w_inf = ov(0, tunable!("ENOMOTO_T_MIP_HY_INF_W", 1e-4, f64));
-        let w_cut = ov(1, tunable!("ENOMOTO_T_MIP_HY_CUT_W", 1e-4, f64));
-        let dynw = dynw * ov(2, tunable!("ENOMOTO_T_MIP_HY_DYNW_MULT", 1.0, f64));
-        let ps_floor = ov(3, tunable!("ENOMOTO_T_MIP_HY_PS_FLOOR", 0.1, f64));
+        let w_inf = ov(0, tunable!("ENOMOTO_T_MIP_HY_INF_W", 1e-4, f64)) * self.dm(K::InfW);
+        let w_cut = ov(1, tunable!("ENOMOTO_T_MIP_HY_CUT_W", 1e-4, f64)) * self.dm(K::CutW);
+        let dynw = dynw * ov(2, tunable!("ENOMOTO_T_MIP_HY_DYNW_MULT", 1.0, f64)) * self.dm(K::DynW);
+        let ps_floor = ov(3, tunable!("ENOMOTO_T_MIP_HY_PS_FLOOR", 0.1, f64)) * self.dm(K::PsFloor);
         // `ENOMOTO_MIP_DEGEN_BRANCH` ([`Self::degen_w`]): 推論・打ち切り・衝突の項の重みを w の分だけ 1 に寄せ、擬似費用の項を (1 − w) 倍にする
         let a = self.degen_w;
         let (w_inf, w_cut) = (w_inf + a * (1.0 - w_inf), w_cut + a * (1.0 - w_cut));

@@ -381,6 +381,7 @@ fn refine_fast(
                 let lb = sides[0].bip.iter().filter(|&&b| !b).count()
                     + (0..sides[1].bip.len()).filter(|&c| !sides[1].bip[c] && sides[1].members[c].iter().any(|&e| (e as usize) < n)).count();
                 if lb as f64 > opts.max_ratio * (n + m) as f64 {
+                    crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::FOLD_MAX_RATIO, lb as f64 / (n + m) as f64, opts.max_ratio);
                     LAST_RATIO.with(|c| c.set(lb as f64 / (n + m) as f64));
                     LAST_FAIL.with(|c| c.set(line!()));
                     return Err(());
@@ -669,6 +670,7 @@ impl Fold {
                     }
                 }
                 if lb as f64 > opts.max_ratio * (n + m) as f64 {
+                    crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::FOLD_MAX_RATIO, lb as f64 / (n + m) as f64, opts.max_ratio);
                     LAST_RATIO.with(|c| c.set(lb as f64 / (n + m) as f64));
                     nope!();
                 }
@@ -1104,6 +1106,7 @@ impl Fold {
         }
         let n_red = ncol_red as usize;
         let m_red = rows_f.len();
+        crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::FOLD_MAX_RATIO, (n_red + m_red) as f64 / (n + m) as f64, opts.max_ratio);
         if (n_red + m_red) as f64 > opts.max_ratio * (n + m) as f64 {
             LAST_RATIO.with(|c| c.set((n_red + m_red) as f64 / (n + m) as f64));
             nope!();
