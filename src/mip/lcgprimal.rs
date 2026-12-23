@@ -236,7 +236,7 @@ impl Ar {
                         break;
                     }
                     // 核の列の仮定を外す
-                    let drop: std::collections::HashSet<usize> = core.iter().map(|&(j, _, _)| j).collect();
+                    let drop: crate::fixhash::HashSet<usize> = core.iter().map(|&(j, _, _)| j).collect();
                     let before = lits.len();
                     let keep: Vec<bool> = col_of.iter().map(|j| !drop.contains(j)).collect();
                     lits = lits.iter().zip(keep.iter()).filter(|(_, &k)| k).map(|(l, _)| *l).collect();
@@ -413,7 +413,7 @@ pub(crate) struct Ruin {
     kind: [RArm; RKINDS],
     amount: Vec<RArm>,
     mode: [RArm; RMODES],
-    seen: std::collections::HashSet<u64>,
+    seen: crate::fixhash::HashSet<u64>,
     /// 統計: [回, Local-MIP の解, LCG の解, 核 (近傍に良い解なし), 予算切れ, 閉じた, 出した節, 壊した列の数の和, 仮定の数の和,
     /// 伝播 (印 `g`) の回, 伝播の後の解, 伝播で締まった自由な列の数の和]
     pub st: [u64; 12],

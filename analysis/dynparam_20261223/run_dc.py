@@ -34,10 +34,12 @@ for p, solver, seed, tl, tag, extra in JOBS:
     else:
         env["ENOMOTO_BENCH_HIGHS_LOG"] = "1"
         env["ENOMOTO_BENCH_HIGHS_OPT"] = ",".join(filter(None, [f"random_seed={seed}", extra.pop("HIGHS_OPT", "")]))
+    # 追加の環境変数の THREADS (2026-12-23、GZRx が足した): スレッド数 (既定 1)。ENOMOTO_MIP_THREADS にも入れる。ログの名前に _t<数> を付ける
+    extra = dict(extra); th = str(extra.pop("THREADS", 1)); env["ENOMOTO_MIP_THREADS"] = th
     env.update(extra)
     t0 = time.time()
     try:
-        pr = subprocess.run([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), f"--worker-{solver}", str(mps), "--time-limit", str(tl), "--threads", "1"],
+        pr = subprocess.run([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), f"--worker-{solver}", str(mps), "--time-limit", str(tl), "--threads", th],
                             env=env, capture_output=True, text=True, timeout=tl * 1.5 + 120, cwd="/")
         out, errs, rc = pr.stdout, pr.stderr, pr.returncode
     except subprocess.TimeoutExpired as e:
@@ -50,7 +52,7 @@ for p, solver, seed, tl, tag, extra in JOBS:
             except Exception: pass
     if res is None: res = {"status": "crash", "rc": rc}
     dc = next((json.loads(l[9:]) for l in errs.splitlines() if l.startswith("DYNCOUNT {")), None)
-    with gzip.open(LOGS / f"{tag}_{p}_s{seed}_{solver}.log.gz", "wt") as f: f.write(out + "\n" + errs)
+    with gzip.open(LOGS / f"{tag}_{p}_s{seed}{'' if th == '1' else '_t' + th}_{solver}.log.gz", "wt") as f: f.write(out + "\n" + errs)
     with open(OUT, "a") as f:
-        f.write(json.dumps({"tag": tag, "problem": p, "solver": solver, "seed": seed, "tl": tl, "env": extra, "src": SRC, "result": res, "dyncount": dc, "wall": round(time.time() - t0, 1), "at": time.strftime("%m-%d %H:%M:%S")}) + "\n")
+        f.write(json.dumps({"tag": tag, "problem": p, "solver": solver, "seed": seed, "tl": tl, "env": extra, "threads": int(th), "src": SRC, "result": res, "dyncount": dc, "wall": round(time.time() - t0, 1), "at": time.strftime("%m-%d %H:%M:%S")}) + "\n")
     print(tag, p, seed, solver, res.get("status"), res.get("time"), res.get("bound"), flush=True)

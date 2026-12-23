@@ -14565,7 +14565,7 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - ex9・ex10 の得は残る。P58 1T で道筋が動くのは mzzv42z だけ (efg/def 0.794)、58 問の比は 0.996。P58 4T (ef) は 0.970・解けた数 52/52。
   - 先端での比べ (1T・種 1): mzzv42z 23.4 → 21.0 秒。yomtsa・triptim7 は `=0` で 120 秒の中で前処理を抜けず、既定では根の LP に入る。
 - 確かめ: check_default・fuzz 一式 1T・4T・cargo test (README の 14 節)。
-- 残る心配: reblock420 の 4T で、efg の 300 秒の下界が 3 つの種すべてで def より悪い (ノードは 2〜3 割少ない)。切り分けはまだ。
+- 残る心配: reblock420 の 4T で、efg の 300 秒の下界が 3 つの種すべてで def より悪い。`e` で列の探りの延長を止めたため 0-1 の固定を取り逃す (1T 90 列・4T 23 列、analysis/prbext2_ei45_20261223/README.md の 7 節)。固定が出る間だけ延ばす形は閉じた。
 - 戻すとき: `ENOMOTO_MIP_PRBEXT2=0`。
 
 ## 2026-12-22: PRELCG `P` の手間の上限を得で延ばす (`ENOMOTO_MIP_PRBEXT` を既定に、`=0`・`off` で前の形。HEAD5 の依頼、利用者の承認)

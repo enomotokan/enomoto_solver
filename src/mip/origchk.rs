@@ -14,7 +14,7 @@
 use super::problem::MipProblem;
 use crate::presolve::scaling::Scaling;
 use crate::presolve::PostsolveStep;
-use std::collections::HashMap;
+use crate::fixhash::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -33,7 +33,7 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 /// 求解の番号ごとの、確かめで暫定解にしなかった解の数 ([`rejected`])
 fn rejects() -> &'static Mutex<HashMap<u64, u64>> {
     static R: OnceLock<Mutex<HashMap<u64, u64>>> = OnceLock::new();
-    R.get_or_init(|| Mutex::new(HashMap::new()))
+    R.get_or_init(|| Mutex::new(HashMap::default()))
 }
 
 /// 求解 `id` で、確かめで暫定解にしなかった解があったか。木が解なしで終わったとき、前処理の後の問題が元の問題と食い違う
@@ -44,7 +44,7 @@ pub(crate) fn rejected(id: u64) -> bool {
 }
 fn chains() -> &'static Mutex<HashMap<u64, Vec<Link>>> {
     static C: OnceLock<Mutex<HashMap<u64, Vec<Link>>>> = OnceLock::new();
-    C.get_or_init(|| Mutex::new(HashMap::new()))
+    C.get_or_init(|| Mutex::new(HashMap::default()))
 }
 
 /// 集計: [0] 確かめた解, [1] 元の問題で丸めを越えて破り研磨した解, [2] 研磨して値を取り替えた解, [3] 直らず暫定解にしなかった解,

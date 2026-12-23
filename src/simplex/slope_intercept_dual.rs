@@ -1129,6 +1129,29 @@ pub(crate) fn rangechk_summary() {
     );
 }
 
+thread_local! {
+    /// `ENOMOTO_T_DUAL_RANGE_CHECK=4` (試作、案 a): 仕上げの範囲の確かめで反転しなかった列の利得 |d| × 幅の合計 (このスレッド、
+    /// 呼ぶ側が [`take_range_slack`] で読んで 0 に戻す)。下界から引けば、反転して解き直した場合の最適値を下回らない
+    static RANGE_SLACK: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+    /// `=4` で下界から引く形を使う間 (分枝限定法のノードの LP)
+    static RANGE_SLACK_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `=4`: ノードの LP の間だけ立てる
+pub(crate) fn set_range_slack_active(on: bool) {
+    RANGE_SLACK_ACTIVE.with(|c| c.set(on));
+}
+
+/// [`RANGE_SLACK`] を読んで 0 に戻す
+pub(crate) fn take_range_slack() -> f64 {
+    RANGE_SLACK.with(|c| c.replace(0.0))
+}
+
+/// `ENOMOTO_T_DUAL_RANGE_CHECK=4` か
+pub(crate) fn range_slack_mode() -> bool {
+    tunable!("ENOMOTO_T_DUAL_RANGE_CHECK", 1usize, usize) == 4
+}
+
 /// 打ち切り条件を設定する (`None` で解除)。打ち切りの理由を消す。
 pub(crate) fn set_ext_control(c: Option<ExtControl>) {
     EXT_CTRL.with(|x| x.set(c));
@@ -2023,7 +2046,7 @@ fn dse_sample_deviation(lu: &sparse_lu::FtLu, cur: &[f64], cand: &[usize], k: us
             z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
             z ^ (z >> 31)
         };
-        let mut seen = std::collections::HashSet::with_capacity(2 * k);
+        let mut seen = crate::fixhash::HashSet::with_capacity_and_hasher(2 * k, Default::default());
         let mut v = Vec::with_capacity(k);
         while v.len() < k {
             let i = cand[(next() % c as u64) as usize];
@@ -9062,7 +9085,18 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
     // 丸めの目安 `TOL` · max(1, |目的|) と比べる (smallcoef 4.1 節の案 A2 の元の形「1e-9 (1 + |目的|)」。新しい数はない)。
     // net12 の木では、許容の内の d (2e-10〜1e-9、行の双対の雑音) に幅 2〜6 を掛けた 1e-9〜6e-9 (目的 132 に対して相対 1e-11) で反転し、
     // 主の実行不能行 400〜1500 本を仕上げの Dantzig の規則で直すのに 1 本 2000〜57000 反復かかっていた
-    let range_rel = range_check_mode == 2;
+    let range_rel = range_check_mode >= 2;
+    // `=3` (試作、nodesep 5.21 の続き): `=2` の目安を列ごとでなく合計で守る。利得の大きい列から反転し、反転しなかった列の
+    // 利得の合計が `TOL` · max(1, |目的|) 以下になったところで止める (列が多いと、列ごとの比べでは見逃した量の合計が目安の数十倍になる:
+    // 先端の net12 fn で最大 49.9 倍)。新しい数はない
+    let range_sum = range_check_mode == 3;
+    // `=4` (試作、nodesep 5.21 の案 a、HEAD5): 反転せず、向きの誤った列の利得 |d| × 幅の合計 (`=2` の目安で切らない全部) を
+    // [`RANGE_SLACK`] に置く。分枝限定法はノードの LP の値からそれを引いた値を下界 (刈り) にだけ使う。最適と判定した点の値・
+    // 暫定解の受け入れはそのまま。反転の手間はかからない
+    // 下界から引くのは分枝限定法のノードの LP (呼ぶ側が [`set_range_slack_active`] で立てた間) だけ。ほかの LP (根・強分枝・サブ MIP・
+    // 解として使う LP) では今の形 (`=1`、絶対の `TOL` で反転) のまま
+    let range_slack_only = range_check_mode == 4 && RANGE_SLACK_ACTIVE.with(|c| c.get());
+    let range_rel = range_rel && !(range_check_mode == 4 && !range_slack_only);
     let mut range_rounds = 0usize;
     rcd_add(1, 1);
 
@@ -9325,11 +9359,40 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
                         _ => 0.0,
                     }
                 };
+                if range_slack_only {
+                    let sl: f64 = (0..n_total).map(|j| range_gain(j)).sum();
+                    RANGE_SLACK.with(|c| c.set(c.get() + sl));
+                }
+                let range_flips: Vec<usize> = if range_slack_only {
+                    Vec::new()
+                } else if range_sum {
+                    // 利得の大きい順 (同じなら列の番号の順) に、残りの合計が目安以下になるまで
+                    let mut cand: Vec<(f64, usize)> = (0..n_total).map(|j| (range_gain(j), j)).filter(|&(g, _)| g > 0.0).collect();
+                    let mut rest: f64 = cand.iter().map(|&(g, _)| g).sum();
+                    cand.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+                    let mut v = Vec::new();
+                    for &(g, j) in &cand {
+                        if rest <= gain_tol {
+                            break;
+                        }
+                        v.push(j);
+                        rest -= g;
+                    }
+                    v
+                } else {
+                    (0..n_total).filter(|&j| range_gain(j) > gain_tol).collect()
+                };
                 if rc_diag {
-                    let missed: f64 = (0..n_total).map(|j| range_gain(j)).filter(|&g| g <= gain_tol).sum();
+                    let mut flipped = vec![false; 0];
+                    if range_sum {
+                        flipped = vec![false; n_total];
+                        for &j in &range_flips {
+                            flipped[j] = true;
+                        }
+                    }
+                    let missed: f64 = (0..n_total).filter(|&j| if range_sum { !flipped[j] } else { range_gain(j) <= gain_tol }).map(|j| range_gain(j)).sum();
                     rangechk_note_missed(missed / (TOL * obj_abs.max(1.0)));
                 }
-                let range_flips: Vec<usize> = (0..n_total).filter(|&j| range_gain(j) > gain_tol).collect();
                 if !range_flips.is_empty() {
                     if range_rounds == 0 {
                         rcd_add(3, 1);

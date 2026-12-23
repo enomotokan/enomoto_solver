@@ -2333,7 +2333,7 @@ fn verify(nrows: usize, cols: &[Vec<(usize, bool)>], row_ends: &[(usize, usize)]
         }
     }
     // 森: 節点の番号を詰めて隣接を作る
-    let mut id: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+    let mut id: crate::fixhash::HashMap<usize, usize> = crate::fixhash::HashMap::default();
     let mut adj: Vec<Vec<(usize, usize)>> = Vec::new(); // (隣, 行)
     let mut nid = |x: usize, adj: &mut Vec<Vec<(usize, usize)>>| -> usize {
         let k = id.len();
@@ -2432,7 +2432,7 @@ fn verify(nrows: usize, cols: &[Vec<(usize, bool)>], row_ends: &[(usize, usize)]
         if path.len() != c.len() {
             return false;
         }
-        let neg: std::collections::HashMap<usize, bool> = c.iter().copied().collect();
+        let neg: crate::fixhash::HashMap<usize, bool> = c.iter().copied().collect();
         for &(r, back) in &path {
             if mark[r] != j {
                 return false;
