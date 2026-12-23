@@ -36882,6 +36882,45 @@ impl<'a, L: MipLp> Solver<'a, L> {
         o.fixed
     }
 
+    /// [`objprobe_j`]: この回の p を止めるか。腕は p (打ち切り値が良くなってからの成果 g_p ÷ 手間 t_p) と、ほかの仕事 (求解の始めからの
+    /// 手間のうち p 以外 t_o と、そのあいだの成果 = 始めからの W の対数の減り − p の通算の成果)。取り分 e_p / (e_p + e_o) で、
+    /// t_p が 取り分 × (t_p + t_o) を越えたら止める ([`StageEff::over`] と同じ規則)。p の成果がまだ 0 なら、k 回試して成果 0 の見込み
+    /// e_p = p₁ · ½ / (k + 1) ÷ (t_p / k) (p₁ は固定 1 本分の W の減り、ROOTLPP_EARLY と同じ)。まだ試していない (k = 0) か、ほかの仕事の
+    /// 成果がまだない (効率 0 とみる) なら回す。閾値は置かない
+    fn objprobe_j_over(&mut self, round: usize, gap: f64) -> bool {
+        let p = self.p;
+        let k = self.objp.j_k;
+        let tk = mip_threads() == 1;
+        let t_all = if tk { (crate::ticks::total() - self.ticks0) * 1e-9 } else { self.start.elapsed().as_secs_f64() };
+        let t_o = (t_all - self.objp.j_secs_all).max(0.0);
+        let lb = self.lp.objective() + p.offset;
+        let w = self.stage_w(lb, 0);
+        let p_all = if w > 0.0 { -w.ln() } else { f64::INFINITY };
+        let g_o = p_all - self.objp.j_gain_all.min(p_all);
+        let t_p = self.objp.j_secs;
+        if k == 0 || !(t_o > 0.0 && g_o > 0.0 && g_o.is_finite()) || !(t_p > 0.0) {
+            return false;
+        }
+        let e_p = if self.objp.j_gain > 0.0 {
+            self.objp.j_gain / t_p
+        } else {
+            let w1 = self.stage_w(lb, 1);
+            let p1 = if w > 0.0 && w1 > 0.0 { (w / w1).ln().max(0.0) } else { 0.0 };
+            p1 * 0.5 / (k as f64 + 1.0) / (t_p / k as f64)
+        };
+        let e_o = g_o / t_o;
+        let share = e_p / (e_p + e_o);
+        let over = t_p > share * (t_p + t_o);
+        if self.params.verbose {
+            eprintln!(
+                "MIP: OBJPROBE J: round {round}: {} (gap {gap:.3e}, k {k}, gain {:.3e}, {t_p:.4}s, others {g_o:.3e} in {t_o:.3}s, e_p {e_p:.3e}, e_o {e_o:.3e}, share {share:.4})",
+                if over { "skip" } else { "run" },
+                self.objp.j_gain
+            );
+        }
+        over
+    }
+
     pub(super) fn objprobe_round(&mut self, round: usize) {
         let Some(v) = objprobe_flags() else { return };
         if self.params.submip || self.snap.is_some() || self.dom.infeasible || self.time_up() {
@@ -36946,14 +36985,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return;
         }
         let gap = rel_gap(self);
-        if !(gap <= tunable!("ENOMOTO_T_MIP_OBJPROBE_GAP", 0.1, f64)) {
+        // `ENOMOTO_MIP_OBJPROBE_J` ([`objprobe_j`]): 門と見切りの代わりに、下の [`Self::objprobe_j_over`] で決める
+        let jg = objprobe_j();
+        if !jg && !(gap <= tunable!("ENOMOTO_T_MIP_OBJPROBE_GAP", 0.1, f64)) {
             return;
         }
         // 固定が出ないラウンドが `ENOMOTO_T_MIP_OBJPROBE_P_STREAK` (既定 3) 回続いたら、以後このループでは p を止める
         // (kasai のようにプロービングが効かない問題では、毎ラウンドの試しが根のカットのループの時間を食い、根のカットが減って
         // 下界が弱くなる。gap が下がって試し直しが起きたら数え直す)
         let streak_max = tunable!("ENOMOTO_T_MIP_OBJPROBE_P_STREAK", 3usize, usize);
-        if streak_max > 0 && self.objp.p_zero_streak >= streak_max {
+        if !jg && streak_max > 0 && self.objp.p_zero_streak >= streak_max {
             return;
         }
         let lim = self.prune_limit();
@@ -36964,6 +37005,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.objp.tried.iter_mut().for_each(|t| *t = false);
             self.objp.nfix_reset = nfix;
             self.objp.p_zero_streak = 0;
+            // [`objprobe_j`]: 打ち切り値が良くなったら p の数を事前に戻す
+            (self.objp.j_k, self.objp.j_gain, self.objp.j_secs) = (0, 0.0, 0.0);
         } else if self.objp.tried.len() == p.n {
             // 分数値の 0-1 列を全て試し終えていて、その後に固定が増えていれば (前の試し・被約費用による固定)、試し直す
             let x = self.lp.col_values();
@@ -36976,6 +37019,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         self.objp.cut = lim;
+        // [`objprobe_j`] の `c`: 被約費用の固定は門なしで毎回。成果の判定で止めるのはプロービングだけ
+        let jc = jg && objprobe_j_c();
+        let skip_probe = jg && self.objprobe_j_over(round, gap);
+        if skip_probe {
+            self.objp.j_skips += 1;
+            if !jc {
+                return;
+            }
+        }
+        // [`objprobe_j`]: この回の手間 (1 スレッドは ticks) と、始めの W
+        let j_tk0 = crate::ticks::total();
+        let j_w0 = if jg { self.stage_w(self.lp.objective() + p.offset, 0) } else { 0.0 };
         let o = ObjProbeOpts {
             tmax: tunable!("ENOMOTO_T_MIP_OBJPROBE_CALL_SECS", 5.0, f64).min(budget - self.objp.secs),
             giveup: tunable!("ENOMOTO_T_MIP_OBJPROBE_GIVEUP", 400usize, usize),
@@ -36988,7 +37043,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         };
         let t0 = Instant::now();
         let z0 = self.lp.objective() + p.offset;
-        let (mut both, fixed, probed) = self.obj_probe_core(&o);
+        let (mut both, fixed, probed) = if skip_probe { (false, 0, 0) } else { self.obj_probe_core(&o) };
+        // [`objprobe_j`] の `c`: プロービングだけの成果 (固定の後の W。解き直しの前)
+        let j_w_probe = if jc && !skip_probe { Some(self.stage_w(self.lp.objective() + p.offset, 0)) } else { None };
         // 値に `c` があれば、このラウンドの LP の被約費用でも大域的に固定する (HiGHS は根の LP を解くたびに被約費用による固定をする)
         let rc_fixed = if !both && v.contains('c') { self.objprobe_rc_fix() } else { 0 };
         let mut st = None;
@@ -37018,6 +37075,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.objp.fixed += fixed;
         self.objp.rc_fixed += rc_fixed;
         self.objp.p_zero_streak = if fixed + rc_fixed > 0 || both { 0 } else { self.objp.p_zero_streak + 1 };
+        if jg && !skip_probe {
+            // [`objprobe_j`]: この回の成果 (W の対数の減り。両側矛盾なら証明なので無限) と手間
+            let w1 = j_w_probe.unwrap_or_else(|| self.stage_w(self.lp.objective() + p.offset, 0));
+            let gain = if both || w1 <= 0.0 { f64::INFINITY } else if j_w0 > 0.0 { (j_w0 / w1).ln().max(0.0) } else { 0.0 };
+            let secs = if mip_threads() == 1 { (crate::ticks::total() - j_tk0) * 1e-9 } else { dt };
+            self.objp.j_k += 1;
+            self.objp.j_gain += gain;
+            self.objp.j_secs += secs;
+            self.objp.j_gain_all += gain;
+            self.objp.j_secs_all += secs;
+        }
         if self.params.verbose {
             eprintln!(
                 "MIP: OBJPROBE p: round {round}: gap {gap:.3e}, {probed} probed, {fixed} fixed, {rc_fixed} fixed by reduced costs{}, LP {z0:.10e} -> {:.10e} ({st:?}), cutoff {lim:.10e} ({dt:.2}s, total {:.2}s, {:.2}s)",
@@ -47930,6 +47998,14 @@ pub(super) struct ObjProbeState {
     resets: usize,
     nfix_reset: usize,
     p_zero_streak: usize,
+    /// 試作 `ENOMOTO_MIP_OBJPROBE_J` ([`objprobe_j`]): 打ち切り値が良くなってからの p の回の数・成果 (W の対数の減り)・手間の秒
+    j_k: usize,
+    j_gain: f64,
+    j_secs: f64,
+    /// [`objprobe_j`]: このループの p の成果と手間の通算 (ほかの仕事の効率から除く)、止めた回の数
+    j_gain_all: f64,
+    j_secs_all: f64,
+    j_skips: usize,
     /// OBJPROBE の乱択丸めの乱数列 ([`Solver::objp_swap_rng`])
     rng: u64,
     rr_secs: f64,
@@ -48050,6 +48126,27 @@ fn paridle(c: char) -> bool {
 /// **2026-11-25 に既定にした (`ENOMOTO_MIP_OBJ_PROP` と組)。`0`・`off` で前の動き (連続列も締める)。**
 fn obj_prop_int() -> bool {
     env_def!("ENOMOTO_MIP_OBJ_PROP_INT", "1").is_some()
+}
+
+/// 試作 `ENOMOTO_MIP_OBJPROBE_J` (既定では切。切なら道筋は前と同じ。HEAD5 の依頼 2026-12-23「成果版試作 J」、analysis/dynparam_20261223/objprobe.md):
+/// 根のカットのループの中の目的の上限つきプロービング (OBJPROBE の `p`、被約費用の固定 `c` を含む) を回すかを、決め打ちの門
+/// (`ENOMOTO_T_MIP_OBJPROBE_GAP` 0.1、暫定解と LP の相対ギャップ) と見切り (`ENOMOTO_T_MIP_OBJPROBE_P_STREAK` 3、固定なしの回が続いた数) ではなく、
+/// STAGEEFF・ROOTLPP_EARLY と同じ物差しの成果 ÷ 手間で決める ([`Solver::objprobe_j_over`])。成果は残りの仕事 W = ギャップ × 自由な整数列の割合
+/// ([`Solver::stage_w`]) の対数の減り (p の固定・被約費用の固定・解き直した LP の上がり・両側矛盾の証明が同じ単位に入る)、手間は 1 スレッドでは手間の時計
+/// (ticks)。腕は p と「ほかの仕事」(求解の始めからの、p を除く手間と成果) の 2 本。p の成果がまだ 0 なら、k 回試して成果 0 の見込みを
+/// Jeffreys の事後平均 ½ / (k + 1) × 固定 1 本分の W の減りとする (ROOTLPP_EARLY と同じ)。打ち切り値が良くなったら p の数を事前に戻す
+/// (前の P_STREAK の数え直しと同じ所)。1 回の中の見切り (`..._GIVEUP`)・1 回の上限 (`..._CALL_SECS`・`..._MAX_COLS`)・合計の上限
+/// (`..._TIME_FRAC`) は外側の枠として残す。値の文字: `g` (門と見切りを置き換える)、`c` (`g` と一緒に。被約費用の固定は門なしで毎回、[`objprobe_j_c`])。`0`・`off`・空は切
+pub(crate) fn objprobe_j() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_OBJPROBE_J").is_some_and(|v| v.contains('g')))
+}
+
+/// [`objprobe_j`] の `c` (`gc` と書く。HEAD5 の案 2026-12-23): 被約費用の固定 (OBJPROBE の `c`) は LP を解き直さず O(n) で安いので、門なしで毎回回し、
+/// 成果の判定 ([`Solver::objprobe_j_over`]) で止めるのはプロービングだけにする。p の成果はプロービングの固定の後の W で測る (被約費用の固定と解き直しの前)
+pub(crate) fn objprobe_j_c() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_OBJPROBE_J").is_some_and(|v| v.contains('c')))
 }
 
 pub(crate) fn objprobe_flags() -> Option<&'static str> {
