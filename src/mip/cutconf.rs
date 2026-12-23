@@ -194,7 +194,7 @@ struct Hist<'a> {
     glo: Vec<f64>,
     gup: Vec<f64>,
     /// 置き換えずに残した変更 (決定・外から来た変更) の (列, 上限か) → 位置。位置を遡っても、この境界は残る。
-    kept: std::collections::HashMap<(usize, bool), usize>,
+    kept: crate::fixhash::HashMap<(usize, bool), usize>,
 }
 
 impl Hist<'_> {
@@ -390,7 +390,7 @@ pub fn analyze(dom: &Domain, p: &MipProblem, start: &ConflictStart, max_len: usi
         let (rlo, rup) = dom.root_bounds();
         ((0..n).map(|j| rlo[j].max(dom.global_lo[j])).collect(), (0..n).map(|j| rup[j].min(dom.global_up[j])).collect())
     };
-    let mut h = Hist { dom, last_lo, last_up, prev, glo, gup, kept: std::collections::HashMap::new() };
+    let mut h = Hist { dom, last_lo, last_up, prev, glo, gup, kept: crate::fixhash::HashMap::default() };
     ACC.with(|acc| {
         let mut acc = acc.borrow_mut();
         acc.reset(n);
@@ -769,7 +769,7 @@ fn ext_row(dom: &Domain, k: usize) -> Option<ExtRow> {
 
 thread_local! {
     /// このスレッドで証明のプールに入れた cutconf の行の指紋 (証明のプールを詰め直すと番号が変わるので、中身で見分ける)。
-    static MINE: std::cell::RefCell<std::collections::HashSet<(usize, u64, usize, u64)>> = std::cell::RefCell::new(std::collections::HashSet::new());
+    static MINE: std::cell::RefCell<crate::fixhash::HashSet<(usize, u64, usize, u64)>> = std::cell::RefCell::new(crate::fixhash::HashSet::default());
 }
 
 fn fingerprint(coefs: &[(usize, f64)], rhs: f64) -> (usize, u64, usize, u64) {

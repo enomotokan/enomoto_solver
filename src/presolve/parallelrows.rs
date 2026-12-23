@@ -14,7 +14,7 @@
 //!
 //! 入力のスナップショットから 1 パスで決める。1 回の併合に使った行はその呼び出し中は再利用しない。
 
-use std::collections::HashMap;
+use crate::fixhash::HashMap;
 
 use crate::sparse::{FaerCsr, csr_from_rows, csr_rows};
 use crate::params::presolve::TOL;
@@ -48,7 +48,7 @@ pub fn merge_parallel_rows(a: &FaerCsr, b: &[f64], g: &FaerCsr, h: &[f64], n: us
     // 複数変数の行を、符号付き先頭係数で割った署名で分類する (先頭が常に +1 になるので、
     // 符号反転した行同士も同じ署名になる)。同じ群の 2 行は符号を除いて比例しており、
     // 元の先頭係数の符号で同符号か逆符号かを区別する。
-    let mut groups: HashMap<Vec<(usize, u64)>, Vec<usize>> = HashMap::new();
+    let mut groups: HashMap<Vec<(usize, u64)>, Vec<usize>> = HashMap::default();
     for (i, row) in rows.iter().enumerate() {
         if row.len() < 2 {
             continue;

@@ -102,6 +102,28 @@
     足したのは表を作るたびの OnceLock の読み 1 回だけ。
 - 入れるときは、その時点の先端に `apply_fixhash.py` をかけ、build の残りのエラーを直し、check_default・fuzz 1T/4T・cargo test を通して push する。
 
+### 8.1 入れた (Gkoa、2026-12-23、HEAD5 の依頼。コミット aaa2131a9)
+
+- 先端 eaef3551b に `apply_fixhash.py` をかけた。82 ファイルで、完全名 560・`::new()` 282・`with_capacity` 12・`from` 2・`use` 11 を差し替えた。
+  build の残りのエラーは 0。
+- 足りなかった直しは 1 つだけ: `src/presolve/redundancy.rs` の `use crate::fixhash::HashMap` がテストでしか使われなくなり、未使用の警告が出た。
+  これを `#[cfg(test)]` にした (自前のハッシュの 3 か所は std の型のまま)。警告の数は入れる前と同じ。
+- check_default (固定の種): 全部一致 (ノード数まで基準と同じ。`fixhash/check_default.out`)。変わった問題はない。
+- cargo test: 557 通過、`tests/no_std_hash.rs` 通過、4T の `mip::` 242 通過。
+- fuzz 一式 (`analysis/cleanup_20261223/fuzz_def.sh`、出力 `fixhash/fuzz_def.out`): 1T・4T とも 15 種すべて bad 0。
+  slack は 1000 問で食い違い 0、symrestart は種 200 で bad 0。
+- 1T の決定性 (`fixhash/det1t.sh`、`fixhash/det1t.jsonl`、30n20b8・mas76・swath1、1T・種 2・300 秒、2 回ずつ): ノード数は 2 回とも一致した。
+
+| 問題 | 1 回目 (ノード 秒) | 2 回目 (ノード 秒) |
+|---|---|---|
+| 30n20b8 | 207 32.6 | 207 32.2 |
+| mas76 | 92571 24.6 | 92571 26.6 |
+| swath1 | 2473 37.2 | 2473 41.6 |
+
+- `ENOMOTO_MIP_FIXHASH=0` (`off`) で種をプロセスごとの乱数に戻す道は残した。
+- 新しく std の HashMap・HashSet を書くと `no_std_hash` の試験で落ちる。`crate::fixhash` を使う。
+  merge でぶつかったら、自分の側で `apply_fixhash.py` をかけ直せば揃う (何度かけても同じ)。
+
 ## 9. PRBEXT の回帰 (ns1760995 1T で前処理が時間の上限を越える。GZRx が発見、HEAD5 の依頼)
 
 ### 9.1 直し 1: 列の探りで前処理の期限を列ごとに見る (不具合の直し、既定)
@@ -366,5 +388,7 @@
   - 300 秒の下界 (最小化。種 1/2/3): def −7.235e8 / −7.466e8 / −6.652e8、efg −7.694e8 / −7.691e8 / −7.664e8。
   - ノード: def 7427 / 7350 / 6170、efg 5109 / 5636 / 5189 (efg は 2〜3 割少ない)。
   - 根の下界は efg −8.0977e8・def −8.0944e8 で、efg の前処理の後の根がわずかに弱い。暫定解は efg が種 1・2 で良く、種 3 で悪い。
-  - まだ切り分けていない (前処理の結果の違いか、ノードの速さの違いか)。
+  - 原因は HNG2 が切り分けた (analysis/prbext2_ei45_20261223/README.md の 7 節)。`e` で列の探りの延長を止めたため、2 パス目の 0-1 の固定を
+    1T で 90 列・4T で 23 列取り逃す (`g` の数え方の漏れではない)。7.4 節で「固定が出る間だけ延ばす」形を試し、neos-578379・ns1760995 が
+    止まらないので閉じた。4T の「ノードが少ない」は 120 秒では再現せず、走りごとの揺れ。
 - fixhash (`fixhash/`) はまだ src に入れていない (入れる時は HEAD5 が決める)。
