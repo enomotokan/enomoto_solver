@@ -31559,6 +31559,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_SBLPP=2`: 両側が最適まで解けた候補の (列, 値, 子の被約費用の締め) (輪の後のやり直し用)
         #[allow(clippy::type_complexity)]
         let mut sbproto_store: Vec<(usize, f64, Vec<(usize, f64, f64)>, Vec<(usize, f64, f64)>)> = Vec::new();
+        // 子の RP を掛ける定義域の写し (と写したときのノードの定義域の積みの長さ)。本物の定義域で締めて戻すと、何も置かなくても
+        // 戻しの副作用 (`low_water`・変更の印・待ち行列・活動量の差し引き) で経路が変わるので、写しの上で掛ける。ノードの定義域が伸びたら写し直す
+        let mut sbproto_cl: Option<(super::domain::Domain, usize)> = None;
         while ci < cands.len() {
             let (j, v, pscore) = cands[ci];
             ci += 1;
@@ -32056,6 +32059,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // `ENOMOTO_MIP_SBCAPLB` (既定)・診断 `ENOMOTO_MIP_SBERR`: 反復の上限で止まったときの双対からの下界を記録する
                 let caplb_prev = ((sbcaplb_on() || sberr_on()) && !self.params.submip).then(crate::simplex::mip_lp::safebd_push);
                 let sblpp_t0 = (sblpp || sbproto).then(Instant::now);
+                if sbproto {
+                    crate::simplex::mip_lp::take_stop_rc();
+                }
                 let st = self.lp.solve(&self.limits_k(sb_iter_limit, 1));
                 // 診断 `ENOMOTO_MIP_SBLPP_DIAG`: 最適まで解けた子の被約費用で締まる境界を置く (打ち切り値を越えた子は置かない)
                 if let Some(t0) = sblpp_t0 {
@@ -32080,6 +32086,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         if sblpp {
                             let (jlo, jup) = self.lp.col_bounds(j);
                             super::sblpp::child(self.p, j, is_up as usize, jlo, jup, list);
+                        }
+                    } else if sbproto && st == LpStatus::IterationLimit && sbcaplb_on() {
+                        // 試作: 反復の上限で止まった子も、止めた時点の y のラグランジュの下界とその y の被約費用で締める (SBCAPLB の安全な下界の上に載せる)
+                        if let Some((m, z, d)) = crate::simplex::mip_lp::take_stop_rc().filter(|r| r.0 == self.lp.num_rows()) {
+                            let _ = m;
+                            let gap = self.prune_limit() - (z + self.p.offset);
+                            if gap >= 0.0 {
+                                let t1 = Instant::now();
+                                let lp = &self.lp;
+                                let list = super::sblpp::rc_bounds_lag(&self.p.is_int, &|k| lp.col_bounds(k).0, &|k| lp.col_bounds(k).1, &d, gap);
+                                super::sblpp::proto_add(13, t1.elapsed().as_nanos() as u64);
+                                super::sblpp::proto_add(17, 1);
+                                sbproto_rc[is_up as usize] = Some(list);
+                            }
                         }
                     }
                 }
@@ -32439,7 +32459,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // ノード全体で伝播する ([`Self::sbproto_apply`])。矛盾なら刈り、ノードの LP 解が切れたら強分枝をやめて解き直す
                     if sbproto {
                         if let [Some(r0), Some(r1)] = std::mem::take(&mut sbproto_rc) {
-                            match self.sbproto_apply(j, v, &r0, &r1, sbproto_x.as_deref()) {
+                            match self.sbproto_apply(j, v, &r0, &r1, sbproto_x.as_deref(), &mut sbproto_cl) {
                                 Ok(n) => sbproto_placed += n,
                                 Err(act) => return act,
                             }
@@ -32644,7 +32664,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         if self.dom.lo[*j] >= self.dom.up[*j] {
                             continue;
                         }
-                        match self.sbproto_apply(*j, *v, r0, r1, sbproto_x.as_deref()) {
+                        match self.sbproto_apply(*j, *v, r0, r1, sbproto_x.as_deref(), &mut sbproto_cl) {
                             Ok(n) => more += n,
                             Err(act) => return act,
                         }
@@ -32679,14 +32699,46 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// (分けた境界 + 締め) で伝播して戻し、共通の締めをノードの定義域に置く。伝播で片側が閉じたら `j` をもう片方に締め、両側とも閉じたら刈る。
     /// 1 本でも置いたらノード全体 (行・目的・文字) で伝播し、矛盾なら刈る (`Err(Prune)`)。ノードの LP 解 `x` が締まった境界から外れたら
     /// 強分枝をやめて解き直す (`Err(Resolve)`)。置いた境界の数を返す
-    fn sbproto_apply(&mut self, j: usize, v: f64, r0: &[(usize, f64, f64)], r1: &[(usize, f64, f64)], x: Option<&[f64]>) -> Result<usize, BranchAction> {
+    fn sbproto_apply(
+        &mut self,
+        j: usize,
+        v: f64,
+        r0: &[(usize, f64, f64)],
+        r1: &[(usize, f64, f64)],
+        x: Option<&[f64]>,
+        cl: &mut Option<(super::domain::Domain, usize)>,
+    ) -> Result<usize, BranchAction> {
         super::sblpp::proto_add(0, 1);
         let (lo_j, up_j) = (self.dom.lo[j], self.dom.up[j]);
         let (fl, ce) = (self.bfl(j, v), self.bce(j, v));
+        // 子の RP は写しの上で掛け、その伝播の手間 (ticks) も差し戻す (何も置かないなら経路は既定と同じ)
+        let sl = self.dom.stack_len();
+        if cl.as_ref().is_none_or(|c| c.1 != sl) {
+            let t0 = Instant::now();
+            *cl = Some((self.dom.clone(), sl));
+            super::sblpp::proto_add(16, t0.elapsed().as_nanos() as u64);
+        }
+        let d = &mut cl.as_mut().unwrap().0;
         let t0 = Instant::now();
-        let s0 = super::sblpp::rp_side(&mut self.dom, self.p, j, lo_j, fl.min(up_j), &r0.to_vec());
-        let s1 = super::sblpp::rp_side(&mut self.dom, self.p, j, ce.max(lo_j), up_j, &r1.to_vec());
+        let p = self.p;
+        let (s0, s1) = super::sblpp::no_ticks(|| {
+            (super::sblpp::rp_side(d, p, j, lo_j, fl.min(up_j), &r0.to_vec()), super::sblpp::rp_side(d, p, j, ce.max(lo_j), up_j, &r1.to_vec()))
+        });
         super::sblpp::proto_add(14, t0.elapsed().as_nanos() as u64);
+        // `=n` (確かめ用): 子の RP と共通の締めは数えるが、ノードには何も置かない (既定とノード数が一致するはず)
+        if super::sblpp::proto_mode() == 'n' {
+            match (&s0, &s1) {
+                (None, None) => super::sblpp::proto_add(4, 1),
+                (None, Some(_)) | (Some(_), None) => super::sblpp::proto_add(3, 1),
+                (Some(a), Some(b)) => {
+                    let h = super::sblpp::hull(a, b, &self.dom.lo, &self.dom.up);
+                    if !h.is_empty() {
+                        super::sblpp::proto_add(1, 1);
+                    }
+                }
+            }
+            return Ok(0);
+        }
         let pos = self.dom.stack_len();
         let mut placed = 0usize;
         match (&s0, &s1) {
