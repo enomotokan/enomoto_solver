@@ -428,15 +428,15 @@ pub(super) fn rhbudget_sub() -> bool {
     env_def!("ENOMOTO_MIP_RHBUDGET_SUB", "1").is_some()
 }
 
-/// `ENOMOTO_MIP_RHDIVE` (2026-12-23 から既定 `o`、HEAD5 経由の利用者の判断「既定化」。analysis/dynparam_20261223/heurbudget.md、試作 G):
+/// `ENOMOTO_MIP_RHDIVE` (2026-12-23 に既定 `o`、同じ日に既定 `s`。HEAD5 経由の利用者の判断「既定化」 2 回。analysis/dynparam_20261223/heurbudget.md、試作 G):
 /// 根の 3 つのダイビング (fractional・vector length・coefficient) を回さない。
-/// - `o` (既定): 外側の求解の根だけ回さない。既定の腕のログ 548 本で外側の根のダイビング 111 回は解 0。P58 では外側の根で回らない
-///   (暫定解が先にある) ので道筋は同じ。難問で 1〜62 秒を浮かせる (irish-electricity 62 秒・bab2 31 秒)。600 秒でも解・下界は変わらない。
-/// - `s` (試作): サブ MIP の根でも回さない (P58 1T 0.998 [0.973, 1.029]、道筋が変わる)。
+/// - `s` (既定): 外側の求解の根でも、サブ MIP の根でも回さない。P58 1T 0.998 [0.973, 1.029]・4T 1.000 [0.973, 1.026] (道筋は変わるが中立、手間だけ減る)。
+/// - `o`: 外側の求解の根だけ回さない (12-23 の 1 回目の既定)。既定の腕のログ 548 本で外側の根のダイビング 111 回は解 0。P58 では外側の根で回らない
+///   (暫定解が先にある) ので道筋は同じ。難問で 1〜62 秒を浮かせた (古い版の irish-electricity 62 秒・bab2 31 秒、先端では ROOTCAP の枠で既に飛ばされていた)。
 /// - `0`・`off`: 前の形 (どこでもダイビングを回す)。
 /// (試作のときは `0` が今の `o` だった。res_heurbudget.jsonl・res_rhd0_600.jsonl の rhd0 の腕は `=0` で回した)
 fn rhdive_off(submip: bool) -> bool {
-    env_def!("ENOMOTO_MIP_RHDIVE", "o").is_some_and(|v| v == "s" || (v == "o" && !submip))
+    env_def!("ENOMOTO_MIP_RHDIVE", "s").is_some_and(|v| v == "s" || (v == "o" && !submip))
 }
 
 pub(super) fn rheur(c: char) -> bool {
@@ -10566,7 +10566,8 @@ pub(super) fn det1t_left() -> Option<f64> {
 }
 
 /// [`rr2_det`] なら外側の始めからの手間の秒、そうでなければ外側の経過の壁時計の秒
-/// 試作 `ENOMOTO_MIP_RR2FIX=<文字>` (既定は切、analysis/rr2_20261223、HEAD5 の依頼・利用者の承認): [`rootrestart2`] の根の判定 (`e`) の直し。
+/// `ENOMOTO_MIP_RR2FIX=<文字>` (既定は `WS`、`=0`・`off` で前の形。analysis/rr2_20261223 の 7 節、2026-12-23 に利用者の了承「既定化」・HEAD5 の依頼):
+/// [`rootrestart2`] の根の判定 (`e`) の直し。
 /// - `w` (案 1): 次の段 (木) の手間の見込み ([`Solver::rr2_tree_work`]) の下限を、求解の始めからこれまでにかかった手間 ([`rr2_now`]) にする
 ///   (木は少なくとも根までと同じだけかかると見る。期限までの残りを上限にするのは今まで通り)。今の「根のカットの速さのまま残りのギャップを
 ///   閉じる秒」は、暫定解が最適に近くギャップが小さいほど小さく出て、mushroom-best で 11.9 秒 (実際の木は 520 秒) と出ていた。
@@ -10577,7 +10578,7 @@ pub(super) fn det1t_left() -> Option<f64> {
 /// - `W` (案 1 の絞り): `w` の下限を、最初の根 (再スタートの前、`restarts` が 0) の判定だけに掛ける。2 回目以降の根は今の見積もりのまま
 ///   (`w` は h80x6320d・neos-1456979 で 2 回目以降の再スタートを重ねて遅くした)。`S` は `s` と同じ (`WS` と書けるように)
 pub(crate) fn rr2fix(c: char) -> bool {
-    env_str!("ENOMOTO_MIP_RR2FIX").is_some_and(|v| v != "0" && v != "off" && (v.contains(c) || (c == 's' && v.contains('S'))))
+    env_def!("ENOMOTO_MIP_RR2FIX", "WS").is_some_and(|v| v.contains(c) || (c == 's' && v.contains('S')))
 }
 
 /// 試作 `ENOMOTO_MIP_RSTPREV=<文字>` (既定は切、analysis/rr2_20261223 の 6 節、HEAD5 の依頼・利用者の承認、名前は仮): 根 k (k ≥ 1) が根の再スタートで
@@ -40350,7 +40351,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     pub(super) fn rr2_heur_e_ok(&self, name: &str) -> bool {
         let (_, nnz_new, nnz_free, _, _) = self.restart_shrink();
         let s = nnz_new as f64 / nnz_free.max(1) as f64;
-        // 試作 `ENOMOTO_MIP_RR2FIX` の `s` ([`rr2fix`]): 根の終わりの判定と同じく、固まる整数列の割合にする
+        // `ENOMOTO_MIP_RR2FIX` (既定 `WS`) の `s` ([`rr2fix`]): 根の終わりの判定と同じく、固まる整数列の割合にする
         let s = if rr2fix('s') { self.newly_fixed_ints() as f64 / self.p.nint.saturating_sub(self.root_fixed0).max(1) as f64 } else { s };
         let go = self.rr2_value(self.rr2_tree_work(), s, "heur resume check");
         if !go && self.params.verbose {
@@ -41024,7 +41025,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else {
             (t * (ub - lb) / (lb - lp0), "root rate")
         };
-        // 試作 `ENOMOTO_MIP_RR2FIX` の `w` ([`rr2fix`]): 下限をこれまでにかかった手間にする
+        // `ENOMOTO_MIP_RR2FIX` (既定 `WS`) の `w`・`W` ([`rr2fix`]): 下限をこれまでにかかった手間にする
         // `W` は最初の根の判定だけ
         let (w, why) = match rr2_now().filter(|_| rr2fix('w') || (rr2fix('W') && self.params.restarts == 0)) {
             Some(el) if el > w => (el, "RR2FIX w: elapsed so far"),
@@ -41149,7 +41150,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 試作 `ENOMOTO_MIP_ROOTRESTART2` の `e`: 固定の割合の閾値と RSTCRIT の代わりに、次の段 (木: 期限までの残り) の縮む分と再スタートの手間を比べる
             let (_, nnz_new, nnz_free, _, _) = self.restart_shrink();
             let s = nnz_new as f64 / nnz_free.max(1) as f64;
-            // 試作 `ENOMOTO_MIP_RR2FIX` の `s` ([`rr2fix`]): 縮む割合を、固まる整数列 ÷ 根の始めに自由だった整数列にする
+            // `ENOMOTO_MIP_RR2FIX` (既定 `WS`) の `s` ([`rr2fix`]): 縮む割合を、固まる整数列 ÷ 根の始めに自由だった整数列にする
             let s = if rr2fix('s') { newly as f64 / nint.saturating_sub(self.root_fixed0).max(1) as f64 } else { s };
             if nint == 0 || newly == 0 || !self.rr2_value(self.rr2_tree_work(), s, "end") {
                 return None;
