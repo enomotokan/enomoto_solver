@@ -1267,6 +1267,7 @@ impl Domain {
         let mut stopped = false;
         // `ENOMOTO_T_DOMAIN_PROP_WORK_MULT` (試作、CLQPRB): 伝播 1 回の手間の上限の倍率 (既定 20)
         let nnz_limit = tunable!("ENOMOTO_T_DOMAIN_PROP_WORK_MULT", 20usize, usize) * (p.m + p.n) + 100_000;
+        super::dyncount::inc_main(super::dyncount::PROP_CALLS);
         let mut work = 0usize;
         loop {
             // 含意を先に伝播する (固定された 2 値列の文字と同時に成り立たない文字の列を、反対の値に固定する)。
@@ -1414,6 +1415,7 @@ impl Domain {
             if work > nnz_limit {
                 // 打ち切り (残りは次回に回す)
                 WORK_CUTS.with(|w| w.set(w.get() + 1));
+                super::dyncount::inc_main(super::dyncount::PROP_WORKCAP);
                 break;
             }
         }
@@ -1590,7 +1592,13 @@ impl Domain {
             if cur.is_finite() {
                 let range = cur - self.lo[j];
                 let gain = cur - nv;
+                if gain > 0.0 {
+                    super::dyncount::inc_main(super::dyncount::S3PROP_CONT_JUDGED);
+                }
                 if !(gain > self.cont_frac.unwrap_or_else(cont_step_frac) * range.max(1e-9) || (range.is_infinite() && gain > 1e-3 * (1.0 + cur.abs()))) {
+                    if gain > 0.0 {
+                        super::dyncount::inc_main(super::dyncount::S3PROP_CONT_REJECTED);
+                    }
                     return;
                 }
             }
@@ -1613,7 +1621,13 @@ impl Domain {
             if cur.is_finite() {
                 let range = self.up[j] - cur;
                 let gain = nv - cur;
+                if gain > 0.0 {
+                    super::dyncount::inc_main(super::dyncount::S3PROP_CONT_JUDGED);
+                }
                 if !(gain > self.cont_frac.unwrap_or_else(cont_step_frac) * range.max(1e-9) || (range.is_infinite() && gain > 1e-3 * (1.0 + cur.abs()))) {
+                    if gain > 0.0 {
+                        super::dyncount::inc_main(super::dyncount::S3PROP_CONT_REJECTED);
+                    }
                     return;
                 }
             }
@@ -2105,6 +2119,8 @@ impl Domain {
         };
         // 1 回の解析で調べる行の項の数の上限 (長い行の問題で解析が重くなりすぎないように)
         let budget = std::cell::Cell::new(tunable!("ENOMOTO_T_MIP_CONFLICT_WORK", 200_000usize, usize));
+        super::dyncount::inc_main(super::dyncount::CONF_ANALYSES);
+        let budget_hit = std::cell::Cell::new(false);
         // `sum_j a_j x_j >= m_req` (x_j は a_j > 0 なら下限、a_j < 0 なら上限) を示す、位置 `before` より前の変更の組。
         // 大域的な境界で足りない分を、寄与の大きい変更から選ぶ。足りなければ関わる変更を全部返す (従来の説明)
         // 試作 `ENOMOTO_MIP_LIFTEXPL` ([`liftexpl`]): 説明の持ち上げ
@@ -2219,6 +2235,9 @@ impl Domain {
             let (lo_n, hi_n) = terms.size_hint();
             let n_terms = hi_n.unwrap_or(lo_n);
             if budget.get() < n_terms {
+                if !budget_hit.replace(true) {
+                    super::dyncount::inc_main(super::dyncount::CONF_WORK_CAP);
+                }
                 return None;
             }
             budget.set(budget.get() - n_terms);
@@ -2768,6 +2787,9 @@ impl Domain {
             // (段の数は試作 `ENOMOTO_T_MIP_CONFLICT_LEVELS`、既定 5。p2inf_20261119 の bnatt400 の切り分け用)
             if out.is_empty() || (done >= conflict_levels() && new_here == 0) {
                 stop_k = if out.is_empty() { 4 } else { 5 };
+                if !out.is_empty() {
+                    super::dyncount::inc_main(super::dyncount::CONF_LEVELS_STOP);
+                }
                 break;
             }
             lev -= 1;
