@@ -2607,6 +2607,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     nl: NodeLcg,
     /// カットプールの伝播 ([`Self::propagate_cut_pool`]): 呼び出し回数、枝刈りしたノード数、締めた境界の数、時間 (ナノ秒)。
     cutpool_prop_stats: [u64; 4],
+    /// 試作 `ENOMOTO_MIP_CUTPOOL_PROP_BE` ([`cpbe`]): カットプールの伝播に使った手間の合計 (手間の時計の増え + 伝播の中の数え (更新した項 +
+    /// 候補のカットの非零) × 伝播の重み)
+    cpbe_cost: f64,
     /// 試作 `ENOMOTO_MIP_OPTFACE_PARCUTS` の `z`: カットプールにだけ入れる他の写しのカット ([`Self::optface_merge`] が置き、呼び出し側が入れる)
     optface_pool_rows: std::cell::RefCell<Vec<(Vec<(usize, f64)>, f64)>>,
     /// 試作 `ENOMOTO_MIP_ROOTRACE` ([`rootrace_on`]): 主の根のカットのループのラウンドごとの (LP の反復の合計, 目的値 (offset 込み))
@@ -5904,6 +5907,17 @@ fn cutpool_prop() -> bool {
     env_str!("ENOMOTO_MIP_NO_CUTPOOL_PROP").is_none()
 }
 
+/// 試作 `ENOMOTO_MIP_CUTPOOL_PROP_BE` の文字 (既定では使わない。analysis/dynparam_20261223/poolprop.md): カットプールの伝播を止めるかの判定
+/// ([`Solver::propagate_cut_pool_incr`] の `ENOMOTO_T_MIP_CUTPOOL_PROP_TRIAL` 回ごと) を、効き目の割合 (`_MIN_RATE` 0.01) から手間の損益分岐に替える。
+/// - `d`: 診断だけ (道筋は変えない)。判定の区切りごとに、伝播に使った手間・締めた境界・刈ったノード・ノードの LP 1 回の平均の手間を 1 行出す。
+/// - `b`: 区切りで、見込みの得 c × (締めた境界 + 刈ったノード + ½) × n/(n+1) が使った手間を下回れば止める (`_MIN_RATE` は使わない)。
+///   c はこの求解のノードの LP 1 回の平均の手間、n は区切りまでの呼び出しの数。刈り 1 回をノードの LP 1 回分、締め 1 本を
+///   `ENOMOTO_T_MIP_CUTPOOL_PROP_BE_TW` (既定 1、決め打ちの換算) 回分と数え (式の「締めた境界」はこの重みを掛けたもの)、
+///   効いた数 0 の間は Jeffreys の事後平均 ½/(n+1) を当てる (ROOTLPP_EARLY と同じ置き方)。
+fn cpbe(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_CUTPOOL_PROP_BE").is_some_and(|v| v.contains(c))
+}
+
 /// カットプールの伝播 ([`Solver::propagate_cut_pool`]) の差分評価の状態 (HiGHS の `CutpoolPropagation` の
 /// `activitycuts_`・`capacityThreshold_`・`propagatecutinds_` に当たる)。`valid` が偽なら次の呼び出しで作り直す
 /// (プールの追い出し [`Solver::evict_pool`] で番号が変わったとき)。
@@ -6431,6 +6445,12 @@ pub(crate) fn rootlpp(c: char) -> bool {
 /// 対数の減り (下界の上がり・暫定解の改善・固定が同じ単位に入る)。段の成果がまだ 0 なら事前 1/2 (段の前と同じ秒まで。LCGBANK の
 /// 「最初の 1 回は相手の腕の秒まで」と同じ)、成果が出たら取り分 e_S / (e_S + e_T) で、段の秒が取り分 × (段の秒 + 前の秒) を越えたら止める
 /// ([`StageEff::over`])。閾値は置かない。既存の上限 (GAP1 の時間の割合、ROOTCAP) はそのまま外側に残す
+/// `ENOMOTO_MIP_OBJPROBE_P=1`: カットのループの中の OBJPROBE で、プロービングの列を試す前の形 (2026-12-22 までの既定) に戻す
+/// (analysis/dynparam_20261223/objprobe.md の 6 節。今の既定は試さない = `ENOMOTO_T_MIP_OBJPROBE_GIVEUP=0` と同じ)
+pub(crate) fn objprobe_p_on() -> bool {
+    env_str!("ENOMOTO_MIP_OBJPROBE_P").is_some_and(|v| v != "0")
+}
+
 /// 試作 `ENOMOTO_MIP_RSTNB` (既定は切、analysis/rowdeg_20261223 の 5 節): 再スタートで元の行にするカットを、論理変数が非基底の行に絞る
 pub(crate) fn rstnb_on() -> bool {
     env_str!("ENOMOTO_MIP_RSTNB").is_some_and(|v| v != "0")
@@ -10238,6 +10258,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         ffa: [[0; 2]; 4],
         nl: NodeLcg::default(),
         cutpool_prop_stats: [0; 4],
+        cpbe_cost: 0.0,
         optface_pool_rows: std::cell::RefCell::new(Vec::new()),
         rr_hist: None,
         rr_signal: None,
@@ -37151,7 +37172,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let j_w0 = if jg { self.stage_w(self.lp.objective() + p.offset, 0) } else { 0.0 };
         let o = ObjProbeOpts {
             tmax: tunable!("ENOMOTO_T_MIP_OBJPROBE_CALL_SECS", 5.0, f64).min(budget - self.objp.secs),
-            giveup: tunable!("ENOMOTO_T_MIP_OBJPROBE_GIVEUP", 400usize, usize),
+            // 2026-12-23 から既定でループの中のプロービングの列を試さない (見切りの本数 0 = `ENOMOTO_T_MIP_OBJPROBE_GIVEUP=0` と同じ動き。
+            // 利用者の承認・HEAD5 の依頼)。同じ段の被約費用の固定 (`objprobe_rc_fix`)、固定が出たときの伝播と LP の解き直し、
+            // 門 `OBJPROBE_GAP`・`P_STREAK` は残る。根拠は analysis/dynparam_20261223/objprobe.md の 6 節: P58 の 58 問に直した比
+            // ((秒+10) の相乗平均、外す形 / 前の既定) で 1T 0.995 [0.989, 1.000] (種 1・2)・4T 1.002 [0.988, 1.017] (種 1)。
+            // `ENOMOTO_MIP_OBJPROBE_P=1` で前の形 (見切り 400 本、`ENOMOTO_T_MIP_OBJPROBE_GIVEUP` で変えられる)。
+            // `obj_probe_core` は呼んだまま見切り 0 で抜けるので、試した印 (`objp.tried`) の扱いも GIVEUP=0 と同じになる
+            giveup: if objprobe_p_on() { tunable!("ENOMOTO_T_MIP_OBJPROBE_GIVEUP", 400usize, usize) } else { 0 },
             max_gap: f64::INFINITY,
             min_cands: 1,
             passes: 1,
@@ -38027,7 +38054,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// timtab1 はカットが短く (非零 2-4) 一般整数 (0-5) を含み、HiGHS は 7k ノードで証明するがこちらは 5 万ノードでも閉じない
     fn propagate_cut_pool(&mut self) -> bool {
         self.dom.set_external_tag(7);
+        let be = cpbe('d') || cpbe('b');
+        let (tk0, w0) = if be { (crate::ticks::total(), self.cpp.work[0] + self.cpp.work[2]) } else { (0.0, 0) };
         let r = if env_str!("ENOMOTO_MIP_CUTPOOL_PROP_FULL").is_some() { self.propagate_cut_pool_inner() } else { self.propagate_cut_pool_incr() };
+        if be {
+            // 伝播の中の数え (`cpp.work`) は手間の時計に足していないので、伝播の重みで足す
+            let dw = (self.cpp.work[0] + self.cpp.work[2]).saturating_sub(w0);
+            self.cpbe_cost += crate::ticks::total() - tk0 + crate::ticks::weight(crate::ticks::PROP) * dw as f64;
+        }
         self.dom.set_external(false);
         r
     }
@@ -38126,7 +38160,30 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let calls = self.cutpool_prop_stats[0] - base[0];
         if !tc_on('w') && !tc_on('v') && calls >= trial && calls % trial == 0 {
             let useful = (self.cutpool_prop_stats[2] - base[2]) + 10 * (self.cutpool_prop_stats[1] - base[1]);
-            if (useful as f64) < tunable!("ENOMOTO_T_MIP_CUTPOOL_PROP_MIN_RATE", 0.01, f64) * calls as f64 {
+            if cpbe('d') {
+                let cnode = self.node_lp_ticks / self.node_lps.max(1) as f64;
+                eprintln!(
+                    "MIP: CPBE d: calls {calls} tightened {} pruned {} cost {:.4e} ticks node LP {:.4e} ticks (node LPs {}) rate-stop {} submip {}",
+                    self.cutpool_prop_stats[2] - base[2],
+                    self.cutpool_prop_stats[1] - base[1],
+                    self.cpbe_cost,
+                    cnode,
+                    self.node_lps,
+                    (useful as f64) < tunable!("ENOMOTO_T_MIP_CUTPOOL_PROP_MIN_RATE", 0.01, f64) * calls as f64,
+                    self.params.submip
+                );
+            }
+            let stop = if cpbe('b') {
+                let cnode = self.node_lp_ticks / self.node_lps.max(1) as f64;
+                // 締め 1 本の換算 `ENOMOTO_T_MIP_CUTPOOL_PROP_BE_TW` (既定 1 = ノードの LP 1 回分) は決め打ちの値 (確かめで 0・0.5・2 も見る)。
+                // 刈り 1 回はノードの LP 1 回分 (同じ単位で数えられる)
+                let tw = tunable!("ENOMOTO_T_MIP_CUTPOOL_PROP_BE_TW", 1.0, f64);
+                let hits = tw * (self.cutpool_prop_stats[2] - base[2]) as f64 + (self.cutpool_prop_stats[1] - base[1]) as f64;
+                cnode * (hits + 0.5) * (calls as f64 / (calls + 1) as f64) < self.cpbe_cost
+            } else {
+                (useful as f64) < tunable!("ENOMOTO_T_MIP_CUTPOOL_PROP_MIN_RATE", 0.01, f64) * calls as f64
+            };
+            if stop {
                 self.cpp.off = true;
                 self.tc_c.1 = if self.tc_c.1 == 0 { 2 * self.cutpool_prop_stats[0] } else { 2 * self.tc_c.1 };
                 if self.params.verbose {

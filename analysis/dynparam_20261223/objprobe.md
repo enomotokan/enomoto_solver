@@ -175,3 +175,9 @@ drayage-25-23・neos-860300 (プロービング自体が固定を出した問題
   1T・4T とも 1.00 付近で、処理を 1 つ減らす簡単化として既定の候補になる (§4 の決まり)。既定にするかは HEAD5 が利用者に伺う。
 - 既定にするときの形: ループの中の `obj_probe_core` を呼ばない (`OBJPROBE_GIVEUP=0` と同じ動き)。門 `OBJPROBE_GAP` と `P_STREAK` は被約費用の固定にかかったまま残る。
   fuzz (1T・4T) は Gm3w では回せないので別の台に頼む。
+
+
+## 7. 既定にした (2026-12-23、利用者の承認・HEAD5 の依頼、HNG2 が作業)
+
+- ループの中のプロービングの見切りを既定で 0 (= `ENOMOTO_T_MIP_OBJPROBE_GIVEUP=0`) にした。`ENOMOTO_MIP_OBJPROBE_P=1` で前の形。
+- 確かめと記録: `objprobe_default/` (道筋の一致 4 問・check_default・fuzz 1T・4T)、docs/improvement_history.md の 2026-12-23 の節。
