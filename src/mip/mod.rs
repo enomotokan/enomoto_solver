@@ -16053,6 +16053,14 @@ pub(super) fn submip_highs(c: char) -> bool {
     }
 }
 
+/// 試作 `ENOMOTO_MIP_SUBCUTW` (既定は切、analysis/noinc_20261222/README.md の 5.2.3 節): サブ MIP の根のカットを残りの手間で止める形の文字。
+/// `w` ラウンドの終わりごとに、期限の残りから直前のラウンドの手間を引いてもノード上限の残り × ノード 1 つの手間が残るときだけ次へ進む
+/// (ラウンドの上限を外し、HiGHS の停滞の判定を重ねる)、`r` 入れ子の RENS のノード上限を HiGHS と同じ 200 + 親のノード数 / 20、時間の上限を
+/// 親の残りにする。止め方とサブ MIP の結果を `SUBCUTW` の行に出す
+pub(super) fn subcutw(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_SUBCUTW").is_some_and(|v| v.contains(c))
+}
+
 /// [`submip_highs`] の文字の並び (`pcqsgtihf`) での `c` の位置の印 (知らない文字は 0)。[`heuristics::SUBMIP_HS_DROP`] で使う
 pub(super) fn submip_hs_bit(c: char) -> u16 {
     "pcqsgtihf".find(c).map_or(0, |i| 1 << i)
