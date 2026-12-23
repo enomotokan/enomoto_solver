@@ -272,10 +272,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             eprintln!("MIP:   interior rounding: {} interior points, vertex {} ({:.2}s)", centers.len(), vertex.is_some(), t0.elapsed().as_secs_f64());
         }
         // 丸めて試す点 (名前, 点, 連続部分の LP の開始基底)
-        let mut seen: std::collections::HashSet<Vec<i64>> = std::collections::HashSet::new();
+        let mut seen: crate::fixhash::HashSet<Vec<i64>> = crate::fixhash::HashSet::default();
         let key = |x: &[f64]| -> Vec<i64> { (0..p.n).filter(|&j| p.is_int[j]).map(|j| x[j].round() as i64).collect() };
         let mut tried = 0usize;
-        let try_point = |s: &mut Self, x: &[f64], start: Option<(&[usize], &[f64])>, seen: &mut std::collections::HashSet<Vec<i64>>, tried: &mut usize| -> bool {
+        let try_point = |s: &mut Self, x: &[f64], start: Option<(&[usize], &[f64])>, seen: &mut crate::fixhash::HashSet<Vec<i64>>, tried: &mut usize| -> bool {
             if !seen.insert(key(x)) {
                 return false;
             }

@@ -14,7 +14,7 @@
 //! (境界が無限なら係数を残す)。等式の誤差の幅も倍率をかけて引き継ぎ、最後に 1e-9·(1 + |範囲|) を足して両側を広げる。
 //! 係数の大きさの比が 1e9 を越える行 (桁落ちの恐れ) は足さない。
 use super::problem::MipProblem;
-use std::collections::HashMap;
+use crate::fixhash::HashMap;
 use std::cell::RefCell;
 use std::sync::OnceLock;
 
@@ -62,7 +62,7 @@ pub(crate) fn derive(p: &MipProblem) -> (Vec<(Vec<(usize, f64)>, f64, f64)>, Sta
     drop(rows);
     st.ops = ops.len();
     // なぞり直し (誤差の幅つき)
-    let mut r: HashMap<usize, HashMap<usize, f64>> = HashMap::new();
+    let mut r: HashMap<usize, HashMap<usize, f64>> = HashMap::default();
     let mut rlo = p.row_lo.clone();
     let mut rup = p.row_up.clone();
     let mut tol = vec![0.0f64; p.m];
