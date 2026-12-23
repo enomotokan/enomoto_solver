@@ -13,6 +13,9 @@ pub trait MipLp: Clone + Send + 'static {
     fn total_iterations(&self) -> u64;
     /// 反復の累計を書き戻す (予算の数え方に入れたくない求解の分を戻す)。
     fn set_total_iterations(&mut self, v: u64);
+    /// 診断用: 今の基底の LU の演算量の数え (影の計算の前後で [`Self::restore_lu_ticks`] と組で使う)
+    fn lu_ticks(&self) -> [Option<u64>; 2];
+    fn restore_lu_ticks(&self, t: [Option<u64>; 2]);
     fn col_bounds(&self, j: usize) -> (f64, f64);
     fn row_bounds(&self, i: usize) -> (f64, f64);
     fn row(&self, i: usize) -> Vec<(usize, f64)>;
@@ -194,6 +197,8 @@ macro_rules! forward_impl {
             fn num_rows(&self) -> usize { <$t>::num_rows(self) }
             fn total_iterations(&self) -> u64 { <$t>::total_iterations(self) }
             fn set_total_iterations(&mut self, v: u64) { <$t>::set_total_iterations(self, v) }
+            fn lu_ticks(&self) -> [Option<u64>; 2] { <$t>::lu_ticks(self) }
+            fn restore_lu_ticks(&self, t: [Option<u64>; 2]) { <$t>::restore_lu_ticks(self, t) }
             fn col_bounds(&self, j: usize) -> (f64, f64) { <$t>::col_bounds(self, j) }
             fn row_bounds(&self, i: usize) -> (f64, f64) { <$t>::row_bounds(self, i) }
             fn row(&self, i: usize) -> Vec<(usize, f64)> { <$t>::row(self, i) }
