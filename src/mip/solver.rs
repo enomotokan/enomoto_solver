@@ -25002,6 +25002,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let (obj_pre, id_pre) = (node_obj, self.next_cut_id);
                     let tk_pre = crate::ticks::total();
                     let added = if poolsel_on() || nra_pool { self.pool_select_round(&x) } else { self.pool_cut_round(&x, max_cuts) };
+                    if !poolsel_on() && !nra_pool && max_cuts != usize::MAX && !self.params.submip {
+                        super::dyncount::inc(super::dyncount::POOLNODE_ROUNDS);
+                        if self.lp.num_rows() >= rows_pre + max_cuts {
+                            super::dyncount::inc(super::dyncount::POOLNODE_CAP);
+                        }
+                    }
                     if added && pool_gain_on() && !nra_pool && !poolsel_on() && !self.params.submip {
                         pcg_pending = Some(obj_pre);
                     }
@@ -35336,6 +35342,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let cap = if per_col > 0 && (self.pool.is_some() || (proofcost('p') && !self.params.submip && self.params.threads <= 1)) { cap.min((per_col * self.p.n).max(200)) } else { cap };
         if cap == 0 {
             return;
+        }
+        if !self.params.submip {
+            super::dyncount::inc(super::dyncount::PROOF_ADDS);
+            if self.proof_fifo[cat].len() >= cap {
+                super::dyncount::inc(super::dyncount::PROOF_CAP_EVICT);
+            }
         }
         while self.proof_fifo[cat].len() >= cap {
             self.proof_evict(cat);
