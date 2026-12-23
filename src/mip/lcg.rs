@@ -1648,9 +1648,11 @@ impl Engine {
     /// `fcn` で「0-1 の固定・一般整数の締め・0-1 どうしの組と同値だけ」の簡素な形。
     /// 既定は `fcn` (2026-12-12、HEAD5 の指示。P58+lcgproof 60 秒で 1T・4T とも sgm10 0.981、M の探りが 1 秒以上の 11 問 4T 600 秒で 0.985。
     /// 既知の悪化: neos-911970 (連続列への含意 270 → 0 で後のカットが減る)・drayage-25-23。analysis/worse_slow_20261212 の 4 節)。
+    /// 2026-12-23 (利用者の了承・HEAD5 の依頼、analysis/nodesep_20261222 の 5.20 節): 既定を `fn` に (`c` を外し、連続列の変化を記録して
+    /// 連続列への含意を残す)。implied bound カットの採り方の `ENOMOTO_MIP_IBYLD=hc` ([`super::ibyld`]) と組で既定。12-12 の前の既定は `=fcn`。
     /// `=0`・`off` で前の形 (全部回す)
     pub fn probe_simple(c: char) -> bool {
-        env_def!("ENOMOTO_MIP_PRBSIMPLE", "fcn").is_some_and(|v| v.contains(c))
+        env_def!("ENOMOTO_MIP_PRBSIMPLE", "fn").is_some_and(|v| v.contains(c))
     }
 
     /// `ENOMOTO_MIP_PRBENUM=文字` (既定は `bm`、下の注記。`k`・`a`・`o`・`c` は試作。analysis/worse_slow_20261212 の型 P1、ex9・ns1760995): PRELCG `P` の巡の列挙の扱い。
