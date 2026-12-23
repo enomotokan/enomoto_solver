@@ -334,7 +334,7 @@ pub(crate) fn proto_on() -> bool {
 
 /// 試作の数え: [候補 (やり直しも数える), 共通の締めを置いた候補, 置いた境界, 片側が閉じて分けた列を締めた, 両側が閉じて刈った, 解き直し (LP 解が外れた),
 /// 置いた強分枝のノード, 前の固定で固定されて飛ばした候補, やり直しの周, やり直しで置いた境界, ノード全体の伝播で矛盾して刈った, ノード全体の伝播で増えた境界]
-static P: [AtomicU64; 12] = [const { AtomicU64::new(0) }; 12];
+static P: [AtomicU64; 16] = [const { AtomicU64::new(0) }; 16];
 
 /// 試作の文字: `1` = 候補を 1 周だけ、`2` = 1 周の後、取っておいた子の締めで前の候補を固定が増えなくなるまでやり直す
 pub(crate) fn proto_mode() -> char {
@@ -386,7 +386,7 @@ pub(crate) fn proto_line() -> Option<String> {
     if !proto_on() {
         return None;
     }
-    let k = ["cands", "cands_placed", "bounds_placed", "fixed_by_closed_side", "pruned_both_closed", "resolves", "sb_nodes_placed", "skipped_fixed", "redo_passes", "redo_placed", "pruned_by_node_prop", "node_prop_bounds"];
+    let k = ["cands", "cands_placed", "bounds_placed", "fixed_by_closed_side", "pruned_both_closed", "resolves", "sb_nodes_placed", "skipped_fixed", "redo_passes", "redo_placed", "pruned_by_node_prop", "node_prop_bounds", "ns_child_lp", "ns_rc", "ns_rp_side", "ns_node_prop"];
     let body: Vec<String> = k.iter().enumerate().map(|(i, n)| format!("\"{n}\":{}", P[i].swap(0, Relaxed))).collect();
     Some(format!("SBLPP_PROTO {{{}}}", body.join(",")))
 }
