@@ -15161,6 +15161,9 @@ pub(crate) fn prbext_on() -> bool {
 }
 
 thread_local! {
+    /// [`enumerate_rows`] の 1 行の列挙 (`rec`) の呼び出しの数と、途中で前処理の止めの合図を見て列挙をやめたか
+    static ENUM_REC_CALLS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static ENUM_REC_STOP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// [`prbext_on`]: [`enumerate_rows`] で最後に得が出た時点の手間 ([`ENUM_PCAP`] の物差し)。列の探りの上限に引き継ぐ
     pub(super) static ENUM_LAST_GAIN_PW: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
     /// [`prbext2`] の `f`: この求解で PRELCG `P` の探り (`lcg_probe`) をもう回したか (最初の `P` だけ延ばす)。求解の始めに偽に戻し、戻るときに前の値に戻す
@@ -15522,6 +15525,20 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
     drop(fs);
     // 列挙 (深さ優先、割り当てるたびに伝播)
     fn rec(prob: &MipProblem, dom: &mut domain::Domain, vars: &[usize], idx: usize, pos0: usize, sols: &mut Vec<u32>, wc: &mut Option<std::collections::HashMap<(usize, bool), f64>>, conf: Option<&EnumClauses>) {
+        // 1 行の列挙の途中でも、前処理の止めの合図 (期限・取り消し) を 4096 回の呼び出しごとに見る。止めの後はこの行の列挙をやめる
+        // (呼び手が [`ENUM_REC_STOP`] を見て、この行の解を捨てる)。止めの合図は期限の後にしか立たないので、期限の前の道筋は変わらない
+        // (analysis/det1tfg_20261222 の 13 節: 1 行の列挙には手間の上限も期限の確かめもなく、1 行だけで期限を越えうる)
+        if ENUM_REC_STOP.with(|c| c.get()) {
+            return;
+        }
+        let calls = ENUM_REC_CALLS.with(|c| {
+            c.set(c.get().wrapping_add(1));
+            c.get()
+        });
+        if calls % 4096 == 0 && presolve_stop() {
+            ENUM_REC_STOP.with(|c| c.set(true));
+            return;
+        }
         let mut i = idx;
         while i < vars.len() && dom.lo[vars[i]] == dom.up[vars[i]] {
             i += 1;
@@ -15660,8 +15677,13 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
         let mut sols: Vec<u32> = Vec::new();
         let mut wc: Option<std::collections::HashMap<(usize, bool), f64>> = None;
         let fr = pretime::fine("enum_rec");
+        ENUM_REC_STOP.with(|c| c.set(false));
         rec(prob, dom, &vars, 0, pos0, &mut sols, &mut wc, conf);
         drop(fr);
+        // 1 行の列挙の途中で前処理の止めの合図が立ったら、この行の解は不完全なので捨てて、列挙をやめる (定義域は `rec` の戻しで元の点に戻っている)
+        if ENUM_REC_STOP.with(|c| c.replace(false)) {
+            break;
+        }
         if sols.is_empty() {
             return None;
         }
