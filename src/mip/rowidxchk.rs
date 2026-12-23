@@ -73,6 +73,9 @@ pub(super) fn note_built(p: &MipProblem) {
 /// 行を消した後: `full` = 消す前の問題、`q` = 消した後の問題
 pub(super) fn after_drop(what: &str, full: &MipProblem, q: &MipProblem) {
     let nets = compare(&net_rows(full).unwrap_or_else(|e| fail(what, &e)), &net_rows(q).unwrap_or_else(|e| fail(what, &e))).unwrap_or_else(|e| fail(what, &e));
+    if what == "DEPDROP" {
+        count_lost(full, q);
+    }
     let Some(pre) = q.pre.as_ref() else { return };
     let mut nvb = 0;
     if let Some(vb) = pre.vb.as_ref() {
@@ -107,6 +110,22 @@ pub(super) fn after_drop(what: &str, full: &MipProblem, q: &MipProblem) {
         }
     }
     eprintln!("ROWIDX CHECK: {what}: {} -> {} rows, {nets} network row references, {nvb} variable bounds, {nce} clique edges agree", full.m, q.m);
+}
+
+/// 正しさでなく効き目の数え: 行ごとの確かめ ([`super::symmetry::verify_generators`]、再スタートの後に使う) に通る生成元の数を消す前と後で比べる。
+/// 前処理の最後の構造が無い (対称性の処理の `orbpp_reprobe` が行を外すときに捨てた) なら、消す前と後の行から作り直した網の数と衝突の辺の数も出す
+fn count_lost(full: &MipProblem, q: &MipProblem) {
+    let gens = super::SYM_OF_GENS.with(|t| t.borrow().clone());
+    let k = |p: &MipProblem| gens.as_ref().map_or(0, |g| super::symmetry::verify_generators(p, g).len());
+    eprintln!("ROWIDX COUNT: generators {}, row-wise verified {} before the drop, {} after", gens.as_ref().map_or(0, |g| g.len()), k(full), k(q));
+    if q.pre.is_none() {
+        let edges = |p: &MipProblem| {
+            let bin: Vec<bool> = (0..p.n).map(|j| p.is_int[j] && p.col_lo[j] >= 0.0 && p.col_up[j] <= 1.0).collect();
+            super::clique::CliqueGraph::build_with(p.n, &p.rows, &p.row_lo, &p.row_up, &bin, &p.col_lo, &p.col_up, &p.conflict_edges).num_edges()
+        };
+        let nets = |p: &MipProblem| super::mcf::extract(p).0.len();
+        eprintln!("ROWIDX COUNT: no presolve structure; rebuilt from the rows before / after the drop: {} / {} networks, {} / {} clique edges", nets(full), nets(q), edges(full), edges(q));
+    }
 }
 
 /// 求解に渡る問題 `p` ([`super::solver::solve`] の始め): 網の行を検出したときの控えと比べる
