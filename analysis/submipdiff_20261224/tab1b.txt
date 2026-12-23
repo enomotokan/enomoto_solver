@@ -1,0 +1,48 @@
+### qnet1
+0 既定: root reduced cost  t1.7 自由 704 打切 19500.49 -> 17363.43 n72 0.5s NodeLimit || 成果連動なし: root reduced cost  t1.7 自由 704 打切 19500.49 -> 16150.991 n319 0.7s NodeLimit
+1 既定: LP face            t2.2 自由 303 打切 16950 -> 19054.275 n44 0.1s NodeLimit || 成果連動なし: LP face            t2.4 自由 303 打切 16150.99 -> inf n0 0.0s Infeasible
+2 既定: RENS               t2.3 自由 680 打切 16950 -> 16247.769 n20 0.2s Optimal || 成果連動なし: RENS               t2.4 自由 680 打切 16150.99 -> inf n0 0.1s Infeasible
+3 既定: locks              t2.5 自由 482 打切 16247.77 -> 46368.88 n0 0.0s Optimal || 成果連動なし: RENS               t2.5 自由 1002 打切 16150.99 -> 26732.349 n60 0.7s NodeLimit
+4 既定: RINS               t2.5 自由 116 打切 16247.77 -> inf n0 0.0s Infeasible || 成果連動なし: RENS               t3.2 自由 113 打切 16150.99 -> inf n0 0.0s Infeasible
+5 既定: - || 成果連動なし: locks              t3.3 自由 482 打切 16150.99 -> 46368.88 n0 0.0s Optimal
+6 既定: - || 成果連動なし: RINS               t3.3 自由 128 打切 16150.99 -> 16034.393 n0 0.0s Optimal
+### neos-860300
+0 既定: root reduced cost  t8.8 自由 541 打切 3353.003 -> 3232 n328 3.8s NodeLimit || 成果連動なし: root reduced cost  t8.2 自由 541 打切 3353.003 -> 3232 n500 4.2s NodeLimit
+1 既定: LP face            t12.6 自由 156 打切 3231.003 -> inf n11 0.4s Infeasible || 成果連動なし: LP face            t12.4 自由 156 打切 3231.003 -> inf n11 0.4s Infeasible
+2 既定: RENS               t13.1 自由 404 打切 3231.003 -> inf n250 2.7s NodeLimit || 成果連動なし: RENS               t12.8 自由 404 打切 3231.003 -> inf n250 2.6s NodeLimit
+3 既定: RENS               t15.9 自由 142 打切 3231.003 -> inf n29 0.4s Infeasible || 成果連動なし: RENS               t15.5 自由 142 打切 3231.003 -> inf n29 0.4s Infeasible
+4 既定: locks              t16.3 自由 16 打切 3231.003 -> inf n0 0.0s Infeasible || 成果連動なし: locks              t15.9 自由 16 打切 3231.003 -> inf n0 0.0s Infeasible
+5 既定: RINS               t16.4 自由 146 打切 3231.003 -> inf n101 0.6s Infeasible || 成果連動なし: RINS               t16.0 自由 146 打切 3231.003 -> inf n101 0.5s Infeasible
+### nursesched-sprint02
+0 既定: root reduced cost  t29.8 自由 5104 打切 190.0002 -> 64 n282 6.5s NodeLimit || 成果連動なし: root reduced cost  t25.6 自由 5104 打切 190.0002 -> 64 n476 7.8s TimeLimit
+1 既定: LP face            t36.4 自由 3002 打切 63.00006 -> 58 n0 0.7s Optimal || 成果連動なし: LP face            t33.6 自由 3002 打切 63.00006 -> 58 n0 0.7s Optimal
+### h80x6320d
+0 既定: root reduced cost  t7.2 自由 3120 打切 16747.29 -> 6524.2393 n63 4.9s NodeLimit || 成果連動なし: root reduced cost  t7.3 自由 3120 打切 16747.29 -> 6524.2393 n256 6.1s TimeLimit
+1 既定: LP face            t12.3 自由 371 打切 6524.239 -> 6387.0991 n109 0.6s NodeLimit || 成果連動なし: LP face            t13.4 自由 371 打切 6524.239 -> 6387.0991 n109 0.6s NodeLimit
+2 既定: simple rounding    t0.1 自由 0 打切 6387.099 -> inf n0 0.0s Infeasible || 成果連動なし: simple rounding    t0.1 自由 0 打切 6387.099 -> inf n0 0.0s Infeasible
+3 既定: simple rounding    t0.1 自由 0 打切 6387.099 -> inf n0 0.0s Infeasible || 成果連動なし: simple rounding    t0.1 自由 0 打切 6387.099 -> inf n0 0.0s Infeasible
+4 既定: root reduced cost  t4.3 自由 720 打切 6387.099 -> inf n250 1.7s NodeLimit || 成果連動なし: root reduced cost  t4.1 自由 720 打切 6387.099 -> inf n250 1.7s NodeLimit
+5 既定: LP face            t6.0 自由 405 打切 6387.099 -> 6399.7559 n500 1.2s NodeLimit || 成果連動なし: LP face            t5.8 自由 405 打切 6387.099 -> 6399.7559 n500 1.2s NodeLimit
+6 既定: RENS               t7.2 自由 770 打切 6387.099 -> inf n250 1.6s NodeLimit || 成果連動なし: RENS               t7.0 自由 770 打切 6387.099 -> inf n250 1.6s NodeLimit
+7 既定: RENS               t8.9 自由 203 打切 6387.099 -> inf n250 1.7s NodeLimit || 成果連動なし: RENS               t8.6 自由 203 打切 6387.099 -> inf n250 1.6s NodeLimit
+8 既定: RINS               t10.6 自由 204 打切 6387.099 -> inf n250 2.1s NodeLimit || 成果連動なし: RINS               t10.2 自由 204 打切 6387.099 -> inf n250 1.3s NodeLimit
+### neos-1171448
+0 既定: RENS               t9.8 自由 981 打切 -307 -> -260 n64 6.4s NodeLimit || 成果連動なし: RENS               t8.8 自由 981 打切 -307 -> -260 n185 6.7s TimeLimit
+1 既定: RENS               t16.2 自由 189 打切 -307 -> -250 n55 3.6s NodeLimit || 成果連動なし: RENS               t15.6 自由 189 打切 -307 -> -250 n500 4.2s NodeLimit
+2 既定: RINS               t19.8 自由 476 打切 -307 -> -307.92857 n116 3.4s NodeLimit || 成果連動なし: RENS               t19.8 自由 968 打切 -307 -> -263 n292 6.1s TimeLimit
+3 既定: - || 成果連動なし: RENS (more nodes)  t26.0 自由 189 打切 -307 -> -309 n1148 5.8s Optimal
+### neos-933966
+0 既定: RENS               t24.0 自由 2970 打切 38284.04 -> 304118 n144 8.7s TimeLimit || 成果連動なし: RENS               t23.5 自由 2970 打切 38284.04 -> 304118 n144 8.5s TimeLimit
+1 既定: RENS               t32.8 自由 1054 打切 38284.04 -> 1387 n251 8.2s TimeLimit || 成果連動なし: RENS               t32.1 自由 1054 打切 38284.04 -> 1387 n251 7.2s TimeLimit
+2 既定: locks              t42.8 自由 2601 打切 1385.001 -> inf n0 0.1s Infeasible || 成果連動なし: locks              t40.9 自由 2601 打切 1385.001 -> inf n0 0.1s Infeasible
+3 既定: clique             t43.0 自由 32 打切 1385.001 -> 42328 n0 0.1s Optimal || 成果連動なし: clique             t41.1 自由 32 打切 1385.001 -> 42328 n0 0.0s Optimal
+4 既定: RINS               t43.1 自由 1054 打切 1385.001 -> 281138 n68 7.5s NodeLimit || 成果連動なし: -
+### neos-4413714-turia
+0 既定: simple rounding    t5.6 自由 3322 打切 83.577 -> inf n0 0.2s Infeasible || 成果連動なし: simple rounding    t5.2 自由 2548 打切 55.51737 -> inf n0 0.1s Infeasible
+1 既定: simple rounding    t5.3 自由 2113 打切 47.68332 -> inf n0 0.1s Infeasible || 成果連動なし: root reduced cost  t16.9 自由 4286 打切 47.36363 -> inf n108 12.5s TimeLimit
+2 既定: root reduced cost  t14.9 自由 3557 打切 45.7121 -> 45.642341 n51 6.2s NodeLimit || 成果連動なし: LP face            t29.5 自由 1399 打切 47.36363 -> 50.42377 n124 12.4s TimeLimit
+3 既定: LP face            t21.3 自由 1280 打切 45.64234 -> 45.563236 n60 8.1s NodeLimit || 成果連動なし: RENS               t42.3 自由 3417 打切 47.36363 -> 50.321139 n123 11.8s TimeLimit
+4 既定: RENS               t29.9 自由 3288 打切 45.56324 -> 45.521065 n59 12.1s NodeLimit || 成果連動なし: RENS               t54.1 自由 776 打切 47.36363 -> 46.249892 n109 11.7s NodeLimit
+5 既定: locks              t42.3 自由 3751 打切 45.52107 -> inf n0 0.1s Infeasible || 成果連動なし: locks              t66.0 自由 3632 打切 46.24989 -> inf n0 0.1s Infeasible
+6 既定: clique             t42.5 自由 4467 打切 45.52107 -> inf n0 0.3s Infeasible || 成果連動なし: RINS               t66.2 自由 721 打切 46.24989 -> 45.902607 n71 9.5s NodeLimit
+7 既定: RINS               t42.9 自由 445 打切 45.52107 -> 47.594638 n55 6.9s NodeLimit || 成果連動なし: -
