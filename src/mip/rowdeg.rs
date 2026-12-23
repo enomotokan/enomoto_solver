@@ -1,0 +1,75 @@
+//! 診断 `ENOMOTO_MIP_DEBUG_ROWDEG` (道筋は変えない、analysis/rowdeg_20261223): 根のカットのループで LP にあるカットの行を、
+//! 今の LP の基底と活動で 3 つに分けて、カットの族 ([`super::separation::sepprof`] の分離器) ごとに数える。
+//! - 張り付き: 論理変数が非基底
+//! - 緩い: 論理変数が基底で、活動 < 右辺 − 1e-6 (1 + |右辺|) (当方の `remove_inactive_cuts`・`age_cuts` が「効いていない」とみなす行)
+//! - 退化: 論理変数が基底で、活動が右辺にある (上の許容の中)。当方はこれを効いているとみなして外さず、年齢も 0 に戻す。
+//!   HiGHS 1.16.1 は基底の状態だけを見て、根の終わり (`removeObsoleteRows`) に外し、年齢 (`performAging`) も足す
+//!
+//! 行ごとの族は、根のループで足したときの番号 ([`super::separation`] の `add_cut_rows` の `next_cut_id`) で覚える。
+//! ほかの経路で入った行 (再スタートの持ち込み・裏のループの写しなど) は「other」に数える。外側の主の根のループだけ (サブ MIP・裏のループは数えない)。
+
+use super::separation::sepprof::{NSRC, SRC_NAMES};
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+thread_local! {
+    static FAM: RefCell<HashMap<u64, u8>> = RefCell::new(HashMap::new());
+}
+
+/// 診断を使うか
+pub(super) fn on() -> bool {
+    env_str!("ENOMOTO_MIP_DEBUG_ROWDEG").is_some_and(|v| v != "0")
+}
+
+/// 根のループの始めに覚えを消す (再スタートの後は番号が 0 から振り直される)
+pub(super) fn reset() {
+    FAM.with(|f| f.borrow_mut().clear());
+}
+
+/// 足した行の族を覚える (`id0` から順に `fams` の数だけ)
+pub(super) fn note_added(id0: u64, fams: &[u8]) {
+    FAM.with(|f| {
+        let mut f = f.borrow_mut();
+        for (k, &c) in fams.iter().enumerate() {
+            f.insert(id0 + k as u64, c);
+        }
+    });
+}
+
+/// 行の族 (覚えがなければ `NSRC` = other)
+pub(super) fn family_of(id: u64) -> usize {
+    FAM.with(|f| f.borrow().get(&id).map_or(NSRC, |&c| c as usize))
+}
+
+/// 数え: 族 (NSRC + 1) × 区分 (張り付き・緩い・退化) の行数と非零の数
+#[derive(Default)]
+pub(super) struct Count {
+    pub(super) rows: [[u64; 3]; NSRC + 1],
+    pub(super) nnz: [[u64; 3]; NSRC + 1],
+}
+
+impl Count {
+    pub(super) fn add(&mut self, fam: usize, class: usize, nnz: usize) {
+        self.rows[fam][class] += 1;
+        self.nnz[fam][class] += nnz as u64;
+    }
+
+    /// 1 行の表示 (族ごとに 張り付き/緩い/退化、行数のあるものだけ。最後に合計と退化の非零)
+    pub(super) fn line(&self) -> String {
+        let mut s = String::new();
+        let mut tot = [0u64; 3];
+        let mut tnnz = [0u64; 3];
+        for f in 0..=NSRC {
+            let r = self.rows[f];
+            for c in 0..3 {
+                tot[c] += r[c];
+                tnnz[c] += self.nnz[f][c];
+            }
+            if r.iter().sum::<u64>() > 0 {
+                let name = if f < NSRC { SRC_NAMES[f] } else { "other" };
+                s.push_str(&format!(" {name} {}/{}/{}", r[0], r[1], r[2]));
+            }
+        }
+        format!("total tight/slack/degenerate {}/{}/{} (nnz {}/{}/{}) |{s}", tot[0], tot[1], tot[2], tnnz[0], tnnz[1], tnnz[2])
+    }
+}
