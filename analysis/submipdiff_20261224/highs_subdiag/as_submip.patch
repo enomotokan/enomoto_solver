@@ -1,0 +1,29 @@
+--- orig/highspy-1.16.1/highs/lp_data/HighsSolve.cpp
++++ hsrc/x/highspy-1.16.1/highs/lp_data/HighsSolve.cpp
+@@ -1,3 +1,4 @@
++#include <cstdlib>
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+ /*                                                                       */
+ /*    This file is part of the HiGHS linear optimization suite           */
+@@ -1136,7 +1137,20 @@
+                  options.objective_bound, kHighsInf);
+     options.objective_bound = kHighsInf;
+   }
+-  HighsMipSolver solver(callback, options, mip, solution);
++  // 計測用 (submipdiff): HIGHS_AS_SUBMIP があれば solveSubMip と同じ設定で解く (親の基底・擬似費用・clique 表は渡さない)
++  const bool as_submip = getenv("HIGHS_AS_SUBMIP") != nullptr;
++  if (as_submip) {
++    options.mip_max_leaves = 500;
++    options.mip_max_nodes = 200;
++    options.mip_max_stall_nodes = 12;
++    options.mip_pscost_minreliable = 0;
++    options.mip_detect_symmetry = false;
++    options.mip_heuristic_effort = 0.8;
++    options.mip_abs_gap = 1e-3;
++    // 単独の求解では上で無限大に戻されるので、打ち切り値を入れ直す (オフセット込み。runSetup がオフセットを引く)
++    if (objective_bound < kHighsInf) options.objective_bound = objective_bound;
++  }
++  HighsMipSolver solver(callback, options, mip, solution, as_submip, as_submip ? 1 : 0);
+   solver.setProfiling(profiling);
+   profiling->start(kSubSolverMip);
+   solveCatchCall(options.log_options, "MIP solver", solver.modelstatus_, [&] {
