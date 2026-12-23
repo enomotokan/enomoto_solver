@@ -6359,6 +6359,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if super::rowdeg::on() && !self.params.submip && job.is_none() {
             let c = self.rowdeg_count();
             eprintln!("ROWDEG root end (restarts {}): LP rows {} (model {}), {}", self.params.restarts, self.lp.num_rows(), p.m, c.line());
+            let ids = self.rowdeg_degen_ids();
+            super::rowdeg::mark_root_degen(ids);
         }
         if mpsep.is_some() && self.params.verbose {
             eprintln!(
@@ -7575,6 +7577,45 @@ impl<'a, L: MipLp> Solver<'a, L> {
         c
     }
 
+    /// 診断 `ENOMOTO_MIP_DEBUG_ROWDEG`: 今の LP で退化している (論理変数が基底で活動が右辺にある) カットの行の番号
+    fn rowdeg_degen_ids(&mut self) -> Vec<u64> {
+        self.sync_cut_age();
+        let m0 = self.p.m;
+        let mr = self.lp.num_rows();
+        let b = self.lp.basis_ref();
+        let act = self.lp.row_activities_ref();
+        (m0..mr)
+            .filter(|&i| {
+                let (_, up) = self.lp.row_bounds(i);
+                b.row[i] == VarStatus::Basic && act[i] >= up - 1e-6 * (1.0 + up.abs())
+            })
+            .map(|i| self.cut_ids[i - m0])
+            .collect()
+    }
+
+    /// 診断 `ENOMOTO_MIP_DEBUG_ROWDEG`: 木の中の行の内訳と、根の終わりに退化していた行の今の状態
+    fn rowdeg_tree_report(&mut self) {
+        let c = self.rowdeg_count();
+        let m0 = self.p.m;
+        let mr = self.lp.num_rows();
+        let b = self.lp.basis_ref();
+        let act = self.lp.row_activities_ref();
+        let mut st = [0usize; 3];
+        for i in m0..mr {
+            if super::rowdeg::was_root_degen(self.cut_ids[i - m0]) {
+                let (_, up) = self.lp.row_bounds(i);
+                let k = if b.row[i] != VarStatus::Basic { 0 } else if act[i] < up - 1e-6 * (1.0 + up.abs()) { 1 } else { 2 };
+                st[k] += 1;
+            }
+        }
+        let n0 = super::rowdeg::root_degen_len();
+        let gone = n0.saturating_sub(st.iter().sum::<usize>());
+        eprintln!(
+            "ROWDEG tree node {}: LP rows {} (model {m0}), {} | root-end degenerate {n0}: now tight/slack/degenerate/out {}/{}/{}/{gone}",
+            self.nodes, mr, c.line(), st[0], st[1], st[2]
+        );
+    }
+
     /// 試作 `ENOMOTO_MIP_IBYLD` ([`super::ibyld`]): 前のラウンドで足した行が今の LP で張り付いているか (論理変数が非基底) を数える
     fn ibyld_observe(&mut self) {
         let m0 = self.p.m;
@@ -7822,6 +7863,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 1 増やし、効いているカットは 0 に戻す。
     pub(super) fn age_cuts(&mut self) {
         self.sync_cut_age();
+        // 診断 `ENOMOTO_MIP_DEBUG_ROWDEG` ([`super::rowdeg`]): 木の中で、ノード数が 2 の冪を越えるたびに行の内訳を出す
+        if super::rowdeg::on() && !self.params.submip && self.nodes > 1 && super::rowdeg::tree_tick(self.nodes) {
+            self.rowdeg_tree_report();
+        }
         // 試作 `ENOMOTO_MIP_NRA_ORDER` の `c`・`d`: 締まった回数を数える
         self.nra_tight_update();
         // 試作 `ENOMOTO_MIP_TCUTPROMO` ([`super::solver::tcutpromo`]): 張り付きを数え、張り付き続ける大域のカットの行を捨てない行に格上げする
