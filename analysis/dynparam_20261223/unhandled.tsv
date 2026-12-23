@@ -1,0 +1,213 @@
+領域	名前	場所	既定	役割	4T だけで効くか
+cuts	ENOMOTO_T_MIP_CUT_PHASE2_ROUNDS / PHASE2_TIME_MULT	src/mip/separation.rs:3360	60 / 3	第 2 段のラウンドの上限と時間の上限の倍率	?
+cuts	ENOMOTO_T_MIP_CUT_PHASE2_STALL	src/mip/separation.rs:6028	10	第 2 段の停滞の回数の上限	?
+cuts	ENOMOTO_T_MIP_CUT_PHASE2_MAXPAR	src/mip/separation.rs:4488	0.3	第 2 段の選択 (HiGHS の点数) の平行度の上限	?
+cuts	ENOMOTO_T_MIP_CUT_LP_WORK_PREV	src/mip/separation.rs:3174	5	反復の上限を、このループで最適まで解けたカットの LP の反復の最大の 5 倍より小さくしない	?
+cuts	ENOMOTO_T_MIP_CUTLPCAP_AMIN	src/mip/separation.rs:4902, 5317	5	CUTLPCAP `a` (既定): 上限に当たったラウンドを効き目の上半分で解き直す、を続ける最少の本数	?
+cuts	root:LP の失敗の回数	src/mip/separation.rs:5478	2	カットの LP の失敗 (数値・上限) がこの回数でループをやめる	?
+cuts	ENOMOTO_T_MIP_CUT_WIDE_MAX / CUT_WIDE_ROUNDS	src/mip/separation.rs:5573, 5575	min(行, 1000) / +100	上限まで採っても伸びない (≤1e-4) とき 1 ラウンドの本数を広げる上限と、延ばすラウンド数	?
+cuts	ENOMOTO_T_MIP_ROOT_CUT_HIGHS_MAX_CUTS	src/mip/separation.rs:4458	1000 (POOL の `N`)	選び方の比べで POOL が選ばれた問題の 1 ラウンドの本数の上限	?
+cuts	ENOMOTO_T_CUTSEL_W_OBJPAR / W_INTSUP	src/mip/separation.rs:400	0.1 / 0.1	カットの質 = 効き目 + 0.1 × 目的との平行度 + 0.1 × 整数台の割合	?
+cuts	ENOMOTO_T_CUTSEL_HIGHS_MAXPAR	src/mip/separation.rs:2305, 4493	0.5	POOL の `S` (HiGHS の点数の選択) の平行度の上限	?
+cuts	ENOMOTO_T_MIP_GEN_TOP3_N	src/mip/separation.rs:517	3	集約行 1 本の候補から残す本数 (最良の MIN_REL 倍以上)	?
+cuts	ENOMOTO_T_CUTSEL_FC_MIN_REL / FC_MAXPAR	src/mip/separation.rs:4557, 12703	0.0 / 0.9	固定費用網型の緩めた選択の質の下限と平行度の上限	?
+cuts	ENOMOTO_T_FC_ROW_FRAC / FC_COL_FRAC	src/mip/separation.rs:12652, 12799	0.7 / 0.9	固定費用網型の判定 (VUB の行の割合・VUB を持つ連続列の割合)	?
+cuts	ENOMOTO_T_FC_NODE_ROW_FRAC	src/mip/separation.rs:12659	0.5	木の分離を強める固定費用網型の判定の行の割合	?
+cuts	ENOMOTO_T_MIP_CUTSEL_PROBE_ROUNDS	src/mip/separation.rs:3533	6	根の始めの選び方の比べ (既定 / POOL) で回すラウンド数	?
+cuts	ENOMOTO_T_MIP_CUTSEL_PROBE_RATIO	src/mip/separation.rs:3544	3	手間あたりの伸びの比がこの倍を超えたら比べを早く打ち切る	?
+cuts	ENOMOTO_T_MIP_CUTSEL_PROBE_TIME_FRAC	src/mip/separation.rs:2889, 3545	0.05	比べの時間の予算 (全体に対する割合)	?
+cuts	ENOMOTO_T_MIP_MPSEP_EXTRA / MPSEP_MAXPAR	src/mip/separation.rs:4689	5 / 0.3	面の頂点の分離の別枠の本数と平行度の上限 (MPSEP の `q`)	?
+cuts	ENOMOTO_T_MIP_MPSEP_GATE_K / GATE_R	src/mip/separation.rs:4186	20 / 0.5 × 行	MPSEP の `g`: 最適面の幅が max(20, 0.5 × 行) 以上なら面の頂点を使う	?
+cuts	ENOMOTO_T_MIP_MPSEP_STALL_EPS	src/mip/separation.rs:4181	1e-4	MPSEP の `s`: 目的値の伸びがこれ以下 (停滞) のラウンドだけ面の頂点を使う	?
+cuts	ENOMOTO_T_MIP_TIMEDEP_MPSEP_P0 / MPSEP_NV	src/mip/separation.rs:9313, 9328	8 入れ替え / 1 点	面の頂点への移動 1 回の入れ替えの上限 (TICKS `m`) と、足す点の数	?
+cuts	ENOMOTO_T_MIP_CLIQUE_MAX	src/mip/separation.rs:1999, 10350	100	根の 1 ラウンドの clique カットの本数の上限 (シグモイドの f を掛ける)	?
+cuts	ENOMOTO_T_MIP_CLIQUE_SIG_A / SIG_B	src/mip/separation.rs:1964	1.8 / 0.41	根の始めの点数 s から clique の割合 f = σ(a (s − b)) を決める係数	?
+cuts	ENOMOTO_T_MIP_CUT_CLIQUE_EXTEND_MIN_FRAC / _MAX	src/mip/separation.rs:1451, 1456	0.5 / 1000	clique カットを広げる下限の割合と本数の上限 (CUT_CLIQUE_EXTEND 既定)	?
+cuts	ENOMOTO_T_MIP_PATH_STARTS	src/mip/separation.rs:10580	1000	根の経路集約の始点の数の上限	?
+cuts	PATH_AGG_MAX_LEN / PATH_AGG_MAX_ROW_LEN	src/mip/separation.rs:12128	6 / 500	経路集約の長さと使う行の長さの上限	?
+cuts	ENOMOTO_T_MIP_NODE_FC_PATH_STARTS	src/mip/separation.rs:10583	1000	固定費用網型のノードでの経路集約の始点の数	?
+cuts	ENOMOTO_T_MIP_NODECNT_ROOT_PATH	src/mip/separation.rs:7047	5	根で採った経路集約のカットがこの本数以上ならノードでも経路集約を回す (NODECNT `r`)	?
+cuts	ENOMOTO_T_MIP_MCF_MAX_AGGS / MCF_CLUSTERS / MCF_MAX_CUTS	src/mip/separation.rs:10708, 10729	400 / 5 / 200	MCF の分離の集約の数・節点の群の数・カットの本数の上限	?
+cuts	ENOMOTO_T_MIP_NODE_TAB_ROWS	src/mip/separation.rs:10795	50	ノードの tableau 行の数の上限	?
+cuts	zerohalf:MIN_VIOL	src/mip/zerohalf.rs:12	0.1	zerohalf の候補の違反の下限	?
+cuts	ENOMOTO_T_MIP_MUSHAGG_COLS / _ROWS / _PAIRS	src/mip/separation.rs:11672	4 / 200 / 3000	MUSHAGG (`cover`) の列・行・行の組の上限	?
+cuts	CMIR:δ の候補	src/mip/cuts.rs:1210, 1222	内側の整数列の係数 8 個まで、それぞれ {1, 1/2, 1/4, 1/8}	既定の CMIR (速い版) で試す δ	?
+cuts	ENOMOTO_T_CMIRDELTA_NK / _N / _QMAX	src/mip/cmirdelta.rs:289	3 / 8 / 64	CMIRDELTA `n`: 連続分数で足す δ の数、見る列の数、分母の上限	?
+cuts	ENOMOTO_T_MIP_VBLIFT_PAIRS	src/mip/vblift.rs:45	10000	VBLIFT (既定 `lmg`) で調べる組の上限	?
+cuts	solver:ノードのプールの回数	src/mip/solver.rs:24642	2	1 ノードでプールのラウンドを回す回数の上限 (resolves < 2)	?
+cuts	ENOMOTO_T_MIP_CUT_AGE_PER_ROW / CUT_AGE_MIN	src/mip/separation.rs:7747, 7754	0.5 × 元の行 / 30	年齢の上限 = clamp(0.5 × 行, 30, 300)	?
+cuts	ENOMOTO_T_MIP_HCM_AGE_LIMIT	src/mip/separation.rs:7752	100	HiGHS 流のカット管理での年齢の上限	?
+cuts	ENOMOTO_T_MIP_D2B_AGE	src/mip/separation.rs:7878	5	HL2_D2 `r` (既定): 潜りで外して戻したカットの年齢の上限	?
+cuts	ENOMOTO_T_MIP_TREE_SEP_PROBE	src/mip/solver.rs:12166	10	割合が低くても 10 ノードに 1 回は分離して割合を測り直す	?
+cuts	ENOMOTO_T_MIP_TREE_SEP_LP_FRAC	src/mip/solver.rs:12171	0.25 (ノードの LP の手間、最低 0.05e9)	木の分離の手間の上限 (ノードの LP の手間に対する割合)	?
+cuts	ENOMOTO_T_MIP_TREE_SEP_ROUNDS	src/mip/solver.rs:24783	5	1 ノードの分離のラウンドの上限	?
+cuts	solver:ノードの分離を続ける伸び	src/mip/solver.rs:24776	1.01 × 前の伸び	2 ラウンド目以降、伸びが前の 1.01 倍を超えたら続ける	?
+cuts	ENOMOTO_T_MIP_NODE_CUT_ADAPT_DENSITY / TREE_SEP_DENSITY_COLS	src/mip/solver.rs:12242, 12265	10 × 行の平均の非零 / 0.05 × 列	カットが密 (この大きい方より) なら深さの規則だけにする	?
+cuts	ENOMOTO_T_MIP_NODE_CUT_MAXLEN_MIN / _DIV	src/mip/separation.rs:7396	max(50, 列 / 40)	ノードの分離のカットの非零の上限 (NODE_CUT_MAXLEN 既定)	?
+cuts	ENOMOTO_T_MIP_HCM_NODE_MAX_CUTS	src/mip/separation.rs:6923, 7367	100	HiGHS 流のノードの分離・プールの 1 ラウンドの本数	?
+cuts	ENOMOTO_T_MIP_BG_CUTS_STALL	src/mip/separation.rs:6127	20	重い写し (heavy) の停滞の回数の上限	はい
+cuts	ENOMOTO_T_MIP_BG_CUTS_LP_WORK_MIN	src/mip/separation.rs:3009	2000	写しのカットの LP の反復の上限の下限 (主の根の反復 × 1 と比べる)	はい
+cuts	ENOMOTO_T_MIP_BG_CUTS_WAIT_WIN / _EPS	src/mip/solver.rs:8625	5 / 1e-4	写しを待つ間、直近 5 ラウンドの伸びが 1e-4 以下なら待たない	はい
+lp	`run:10*avg_node_iters` / `20_000`	src/mip/solver.rs:22948	10 倍、最低 20000	ノードの LP 1 回の反復の上限	?
+lp	`run:50*node_lp_secs` / `0.5`	src/mip/solver.rs:22955	平均の 50 倍、最低 0.5 秒	ノードの LP 1 回の壁時計の上限 (超えたら全スラック基底から解き直し、また超えたら LP なしで分枝)	?
+lp	`run:50*node_lp_ticks` / `0.5e9`	src/mip/solver.rs:22969	平均の手間の 50 倍、最低 0.5e9	ノードの LP 1 回の手間の上限 (`ENOMOTO_MIP_DET1T` の `l`、既定)	?
+lp	`avg_node_iters:1000`	src/mip/solver.rs:28221	1000	ノードの LP がまだ無いときの平均反復の仮の値 (強分枝・潜り・上限の基準)	?
+lp	`select_branch:20/nodes` / `clamp(10,500)`	src/mip/solver.rs:31477	20、10〜500	強分枝の上限の序盤の増し分と上下限	?
+lp	`ENOMOTO_T_MIP_NODELP_BG_MIN`	src/mip/solver.rs:23069	16	重い/軽いを決める前に要るノードの LP の回数	?
+lp	`ENOMOTO_T_EXT_CUTOFF_EVERY`	sid:1323	8	ノードの LP を打ち切り値で止めるかを見る反復の間隔 (見るたびに下界を計り直す)	?
+lp	`FT_MAX_UPDATES_FACTOR`	src/params.rs:260・bk:1078	3.0	再分解の契機 (4): FT 更新の回数の上限 = max(3m, 300)	?
+lp	`FT_MAX_UPDATES` (`FT_MAX_UPDATES_FLOOR`)	src/params.rs:71・263	300	同上の下限。主単体法とクロスオーバーの押し出しでは固定の上限	?
+lp	`SYNTH_CLOCK_MIN_UPDATES`	src/params.rs:274・bk:1067	50	合成の時計で分解し直すのに要る最小の FT 更新の回数	?
+lp	`SYNTH_CLOCK_LARGE_M` / `SYNTH_CLOCK_LARGE_REF_M`	src/params.rs:282・288・bk:1131	10000 / 2000	m ≥ 1 万で係数を √(m/2000) 倍にする	?
+lp	`SYNTH_CLOCK_DENSE_FRACTION` / `SYNTH_CLOCK_MID_TAU_FRACTION` / `SYNTH_CLOCK_MID_REF_MULT`	src/params.rs:293・298・302・sid:8400	0.3 / 0.002 / 4.0	FTRAN の密度で上の √m 倍を外す・弱める	?
+lp	`XB_CHECK_CADENCE`	src/params.rs:190・sid:5731	20	x_B のずれ・eta の fill の検査の反復の間隔	?
+lp	`XB_CHECK_CADENCE_LARGE_M` / `XB_CHECK_CADENCE_LARGE` / `XB_CHECK_CADENCE_LARGE_DIV`	src/params.rs:196・200・205・sid:5727	10000 / 100 / 256	m ≥ 1 万で検査の間隔を max(100, m/256) にする	?
+lp	`XB_CHECK_FULL_EVERY`	src/params.rs:486・bk:698	5	検査のうち全行で測る回の間隔	?
+lp	`RESIDUAL_CHECK_MULTIPLIER` / `FT_CHECK_INTERVAL`	src/params.rs:58・62	20 / 5	残差・d のずれの検査の間隔 (5 × 20 反復ごと)	?
+lp	`FT_BUMP_LIMIT_FACTOR`	src/params.rs:68・bk:200	64	再分解の契機 (3): eta の fill が 64m を超えたら分解し直す	?
+lp	`FT_BUMP_LU_RATIO`	src/params.rs:341・sid:5740	3.0	nnz(LU) が大きいとき fill の上限を 3·nnz(LU) にする	?
+lp	`CHUZC1_TOPK` / `CHUZC1_TOPK_MIN_CANDS`	src/params.rs:308・312・sid:5045	128 / 1024	比のテストで先に並べる候補の数と、それを使う最小の候補数	?
+lp	`CHUZC1_FAST_PROBE`	src/params.rs:316・sid:6808	64	刈り込みを省くかを測り直す間隔	?
+lp	`CHUZR_SHORTLIST_AUTO_MIN_M` / `CHUZR_SHORTLIST_AUTO_K` / `CHUZR_SHORTLIST_AUTO_DIV` / `CHUZR_SHORTLIST_AUTO_K_MAX`	src/params.rs:526・557・560・564・sid:5685	10000 / 64 / 64 / 512	行選び (chuzr) の短いリスト・遅延ヒープを使う行数と長さ	?
+lp	`CHUZR_HEAP_ADAPTIVE_MIN_M` / `CHUZR_HEAP_ADAPTIVE_RATIO`	src/params.rs:533・553・sid:5682	300 / 1.0	300 行以上でヒープと全走査の安い方を反復ごとに選ぶ	?
+lp	`CHUZR_SHORTLIST_MIN_POOL_FACTOR` / `CHUZR_SHORTLIST_MAX_LEN_FACTOR` / `CHUZR_SHORTLIST_MAX_LEN_SLACK`	src/params.rs:567・571・574	4 / 4 / 64	短いリストの長さの上限 (4K + 64) など	?
+lp	`PARTIAL_TAU_MIN_M`	src/params.rs:211・sid:5024	10000	DSE の tau を必要な行だけ求める行数の下限	はい
+lp	`STALL_LIMIT_PER_ROW` / `STALL_LIMIT_MIN`	src/params.rs:446・449・sid:5438	5 / 500	進みのないピボットが max(5m, 500) 続いたら Bland 規則に切り替える	?
+lp	`GREATEST_IMPROVEMENT_STALL_DIVISOR` / `GREATEST_IMPROVEMENT_STALL_MIN`	src/params.rs:456・459・sid:5447	4 / 30	停滞が max(stall_limit/4, 30) を超えたら「最大改善」の行選びに切り替える	?
+lp	`GREATEST_IMPROVEMENT_TOP_K`	src/params.rs:452	8	最大改善で試しの PRICE をする DSE 上位の行数	?
+lp	`INFEASIBLE_PLATEAU_STALL_MULT` / `INFEASIBLE_PLATEAU_BUDGET_DIVISOR`	src/params.rs:464・468・sid:5462	4 / 4	実行不能の行数が減らない反復の上限 min(4·stall_limit, max_iters/4)	?
+lp	`PLATEAU_OBJ_REL`	src/params.rs:346・sid:5472	1e-6	双対目的値が相対 1e-6 を超えて進んだら上の停滞の数えを戻す	?
+lp	`DEGEN_SHIFT_RUN`	src/params.rs:401・sid:5195	10	厳密な退化ピボットが 10 回続いたら費用をずらす	?
+lp	`ENOMOTO_T_DISCARD_CYCLE_LIMIT`	sid:5662	50	ピボットの破棄が 50 回続いたら巡回とみなし安全モードで解き直す	?
+lp	`ENOMOTO_T_SIMPLEX_H2_TROUBLE`	sid:5538	5	数値のトラブルが 5 回で前向きの Harris (`HARRIS2` の `t`) を使う	?
+lp	`COST_PERTURB_BASE` / `ENOMOTO_T_PERTURB_FACTOR` / `ENOMOTO_T_PERTURB_ZERO_COST_FACTOR`	src/params.rs:162・src/simplex.rs:838・896	5e-7 / 1.0 / 1.0	費用の摂動の大きさ (退化を崩す強さ)	?
+lp	`PRIMAL_STALL_LIMIT_PER_ROW` / `PRIMAL_STALL_LIMIT_MIN`	src/params.rs:146・149・src/simplex.rs:1353	5 / 500	主単体法の停滞の上限 max(5m, 500)	?
+lp	`ENOMOTO_T_PRIMAL_FROZEN_ITERS` / `ENOMOTO_T_PRIMAL_NO_IMPROVE_ITERS` / `ENOMOTO_T_PRIMAL_RISE_LIMIT`	src/simplex.rs:1411・1416・1415	5000 / 20000 / 3	目的値が動かない・改善しない・上がる回数で打ち切り、安全モードで解き直させる	?
+lp	`PARTIAL_PRICING_THRESHOLD` / `PARTIAL_PRICING_GROUPS`	src/params.rs:113・116・src/simplex.rs:1149	300 / 10	列が 300 以上で部分価格付け (1/10 の標本から)	はい
+lp	`PIVOT_SEARCH_LIMIT`	src/params.rs:633・lu.rs:373	64	Markowitz で調べる候補列の上限	?
+lp	`REBUILD_FILL_LIMIT`	src/params.rs:708	1.25	ピボット順の再利用で fill が 1.25 倍を超えたら諦める	?
+lp	`REUSE_MAX_BACKOFF` / `REUSE_BACKOFF_SHIFT_CAP`	src/params.rs:718・715・lu.rs:2257	16 / 5	再利用を諦めた後に見送る再分解の回数 (指数の後退)	?
+lp	`DENSE_SWITCH_AUTO_MIN_M` / `DENSE_SWITCH_AUTO_LU_PER_ROW` / `DENSE_SWITCH_AUTO_FRACTION`	src/params.rs:678・686・692・lu.rs:2726	10000 / 32 / 0.3	大きく密な LU で消去の残りを稠密分解に切り替える	?
+lp	`ENOMOTO_T_IPM_PUSH`	src/interior_point/boxed.rs:684	1e-3	停止基準の後の高精度化の目標 (停止基準の倍率)	?
+lp	`ENOMOTO_T_IPM_PUSH_ITERS` / `ENOMOTO_T_IPM_PUSH_STALL`	boxed.rs:725・727	15 / 2	高精度化の反復の上限と、進まない回数での打ち切り	?
+lp	`ENOMOTO_T_IPM_GONDZIO_BIG_FLOPS` / `ENOMOTO_T_IPM_GONDZIO_BIG_RATIO` / `ENOMOTO_T_IPM_GONDZIO_BIG`	boxed.rs:463・466・467	5e10 / 500 / 2	分解が重い問題だけ Gondzio の補正子を 2 回にする	?
+lp	`ENOMOTO_T_MIP_G5SEQ_SIZE`	src/simplex/mip_lp.rs:2330	50000	1 スレッドで根の LP を内点法 → 二段解法の順にする問題の大きさの下限	はい
+lp	`ENOMOTO_T_XO_MEGIDDO_TIME_FACTOR`	crossover.rs:2353	2.0	主の押し出しの時間の上限 = 内点法の時間の 2 倍 (最低 1 秒)	?
+lp	`DUAL_TIME_FACTOR` / `DUAL_SKIP_FRAC`	crossover.rs:110・108	2.0 / 0.7	双対の押し出しの時間の上限・欠けた階数が多いと飛ばす	?
+lp	`ENOMOTO_T_XO_REPAIR_TIME_FACTOR` / `ENOMOTO_T_XO_REPAIR_MAX`	crossover.rs:2452・2420	2.0 (10 秒以上) / max(m/50, 20)	頂点の修復の時間の上限・未収束の内点から諦める主実行不能の数	?
+lp	`ENOMOTO_T_XO_MEGIDDO_GIVEUP`	crossover.rs:2388	100	時間切れで残った超基底がこれ以上ならクロスオーバーを諦めて二段解法で解く	?
+lp	`ENOMOTO_T_XO_MEGIDDO_FT_MAX` / `ENOMOTO_T_XO_MEGIDDO_XB_CHECK` / `MEGIDDO_FT_ADAPT`	crossover.rs:3616・3618・src/params.rs:1296	300 / 200 / 4.0	押し出しの再分解の間隔・x_B の検査の間隔	?
+lp	`REFACTOR_WORK_FACTOR` / `MAX_BORDER`	crossover.rs:85・87	24.0 / 64	射影系の縁の手間が分解 1 回の見積りを超えたら分解し直す	?
+lp	`ENOMOTO_T_XO_LI_ELIM_BUDGET` / `ENOMOTO_T_XO_LI_MATCH_MIN_M` / `ENOMOTO_T_XO_LI_MATCH_MAX_BLOCK` / `ENOMOTO_T_XO_LI_ROWCNT_CAND_MIN_M`	crossover.rs:2153・2150・2151・2129	50 / 50000 / 1000 / 5000	基底の選び (一次独立な列) の消去の手間の予算と経路の切り替え	?
+branch+prop	`select_branch_inner:base_thr`	src/mip/solver.rs:31456-31460	1.0〜5.0	信頼度の閾値 (観測の回数)。予算の残り prio で 1〜5 を内分	?
+branch+prop	`select_branch_inner:20`	src/mip/solver.rs:31477	20	子 LP の反復上限に掛ける (1 + 20 / ノード数) (始めのノードで広げる)	?
+branch+prop	`select_branch_inner:0.8・2.0` (退化)	src/mip/solver.rs:31429	0.8・2.0	双対退化 (被約費用 0 の割合 ≥ 0.8 か、比 ≥ 2.0) のノードでは強分枝しない (根以外)	?
+branch+prop	`ENOMOTO_T_MIP_MINREL`	src/mip/pseudocost.rs:174・454・465	8	列の観測と全体の平均の混ぜ方 w = min(1, 0.9 + 0.1 n / 8)	?
+branch+prop	`ENOMOTO_T_MIP_HY_PS_FLOOR`	src/mip/pseudocost.rs:668・745	0.1	擬似費用の項の正規化の下限 s(v, max(平均, 0.1))	?
+branch+prop	`ENOMOTO_T_MIP_HY_INF_W`	src/mip/pseudocost.rs:665	1e-4	推論の項の重み	?
+branch+prop	`ENOMOTO_T_MIP_HY_CUT_W`	src/mip/pseudocost.rs:666	1e-4	打ち切りの項の重み	?
+branch+prop	dynw (`ENOMOTO_T_MIP_HY_DYNW_MULT`)	src/mip/pseudocost.rs:616・658・667	1 (`GAP1` の `w`) × 1.0	推論・打ち切りの項と擬似費用の項の比重	?
+branch+prop	`ENOMOTO_MIP_CONFLICT_WEIGHT_RAMP`	src/mip/solver.rs:48042・22506	0.1	衝突の項の重みの上限 w (σ を掛ける)	?
+branch+prop	`ENOMOTO_T_MIP_CW_RAMP_MID`	src/mip/solver.rs:22496	0.69	シグモイドの真ん中 (衝突/ノード)	?
+branch+prop	`ENOMOTO_T_MIP_CW_RAMP_S`	src/mip/solver.rs:22496	0.1	シグモイドの幅	?
+branch+prop	`ENOMOTO_T_MIP_CW_DYN_WINDOW`	src/mip/solver.rs:22485	200	衝突/ノード を測る窓 (ノード)	?
+branch+prop	`bump_conflict_scaled:1.02`	src/mip/pseudocost.rs:347・369	1.02	衝突スコアの増分を 1 回ごとに 1.02 倍 (古いものほど軽い)	?
+branch+prop	`ENOMOTO_MIP_WPROD` (`gain_prod`)	src/mip/pseudocost.rs:792	min^0.8·max^1.2	両側の見積りの組み方 (重み付き幾何平均 0.4・0.6 の 2 乗)	?
+branch+prop	`NodeQueue::est_of:0.5`	src/mip/queue.rs:717	0.5・0.5	優先度 = 0.5 × 下界 + 0.5 × 推定値	?
+branch+prop	`nb_plunge_quot` (潜りの打ち切りの割合)	src/mip/solver.rs:27295-27297・25329	1.0 (DFSBB=2)	子の下界が 全体の下界 + q (打ち切り値 − 全体の下界) を超えたら潜らない	?
+branch+prop	`nb_sibling_quot` (兄弟へ戻る割合)	src/mip/solver.rs:27333-27336・22005	1.0 (DFSBB=2)	兄弟の下界が 全体の下界 + q (打ち切り値 − 全体の下界) 以下なら戻る	?
+branch+prop	`ENOMOTO_T_MIP_RCSTRONG_KMAX`	src/mip/rcstrong.rs:215	2000	その行の列の上限	?
+branch+prop	`ENOMOTO_T_MIP_TREE_SPAWN_NODES`	src/mip/solver.rs:21595	2	従のスレッドを始める待ち行列のノード数	はい
+branch+prop	`ENOMOTO_T_MIP_TREE_START_NODES`	src/mip/solver.rs:21609	8	主がノードを渡し始めるまでの控え (待ち行列のノード数)	はい
+branch+prop	`ENOMOTO_T_MIP_TREE_BALANCE_EVERY`	src/mip/solver.rs:21769	32	共有の待ち行列との下界の釣り合いを見る間隔 (ノード)	はい
+branch+prop	`ENOMOTO_T_MIP_TREE_BALANCE_Q`	src/mip/solver.rs:45137	0.2	共有の最小の下界が 自分 − 0.2 × (打ち切り値 − 全体の下界) より良ければ 1 個取る	はい
+branch+prop	`propagate_impl:100_000`	src/mip/domain.rs:1269	100_000	上の上限の下駄 (小さい問題でも最低これだけ回す)	?
+branch+prop	`ENOMOTO_T_MIP_FIXMORE_ROUNDS`	src/mip/domain.rs:1123	50	根で待ち行列を伝播し切る回数の上限 (GLOBALFIX の `b`、既定 `abc`)	?
+branch+prop	`ENOMOTO_T_MIP_PROP_FIXPOINT_PASSES`	src/mip/solver.rs:37623	10	ノードの伝播の各段 (行・衝突池・証明・カットプール・目的) を回し直す回数の上限	?
+branch+prop	`ENOMOTO_T_MIP_CUTPOOL_PROP_MIN_RATE`	src/mip/solver.rs:37812	0.01	効き目 (締めた境界 + 10 × 刈ったノード) / 呼び出し がこれ未満なら止める	?
+branch+prop	`propagate_cut_pool_incr:10` (刈りの重み)	src/mip/solver.rs:37809 付近	10	効き目で刈ったノードを締めた境界の何本分に数えるか	?
+branch+prop	`ENOMOTO_T_MIP_CUTPOOL_PROP_PASSES`	src/mip/solver.rs:37823・38262	2	カットプールの伝播の 1 回のパス数	?
+branch+prop	`ENOMOTO_T_MIP_CUTPOOL_PROP_CONT`	src/mip/solver.rs:37824・38263	0.1	カットプールの伝播で連続列を採る最小の締め幅 (幅の割合)	?
+branch+prop	`ENOMOTO_T_MIP_HO2_GOBJ_PASSES`	src/mip/solver.rs:25971	5	暫定解が良くなったときの大域の目的の行の伝播の回数 (OBJPROP_REDO の `g`、既定)	?
+branch+prop	`analyze_multi_bumps:4×max_len+100`	src/mip/domain.rs:2586・2885	4 × max_len + 100	解析の途中の組の大きさの上限 (超えたら諦める)	?
+branch+prop	`ENOMOTO_T_MIP_PROOF_DENSITY`	src/mip/solver.rs:34241・34350	0.5 × 列 + 20	双対証明を密すぎとして側別に移す・捨てる長さ	?
+branch+prop	`ENOMOTO_T_MIP_PROOF_POOL_PER_COL`	src/mip/solver.rs:34723・34736	4 (下限 200)	証明の溜めの本数を max(200, 4 × 列) 以下にする	はい
+branch+prop	`take_used_unshared:1` (節を渡す使用回数)	src/mip/conflict_pool.rs:790、src/mip/solver.rs:38372	1	4T: 自前の衝突が 1 回使われたら渡す	はい
+branch+prop	`Engine:restart_unit` (Luby)	src/mip/lcg.rs:1287・1288・3590	100 衝突 × Luby 列	LCG の再スタートの間隔	はい
+branch+prop	`Engine:0.95` (VSIDS の減衰)	src/mip/lcg.rs:3353	0.95	LCG の決定の活動度の増分を毎回 1/0.95 倍	?
+branch+prop	LCGTHREAD の役の入れ替え (`e`)	src/mip/lcgthread.rs:703・1756	待ち = 木に移った時刻 (経過が 2 倍で戻る)、効率 = 成果 / 秒	4T: LCG と木の役を効率の比べで入れ替え、木の役は暫定解の変化か待ちの倍で LCG に戻す	はい
+branch+prop	LCGTHREAD の区切りの長さ (`LCGTCLK` `a`)	src/mip/lcgthread.rs:127	前の区切りの間の木の手間の進み	4T: 専用スレッドの 1 区切りの長さ	はい
+pre+root+heur	ENOMOTO_T_MIP_ROBUST_FJ_SECS	src/mip/solver.rs:12515、12516	6.0	同上の秒の上限 (時間上限なしのときはこの秒)	?
+pre+root+heur	ENOMOTO_T_MIP_ROBUST_FJ_FEAS_FRAC	src/mip/solver.rs:12511	0.5	実行可能性問題 (目的 0) のやり直しの FJ の持ち時間の割合	?
+pre+root+heur	ENOMOTO_T_MIP_ROBUST_FJ_FEAS_SECS	src/mip/solver.rs:12515	30.0	実行可能性問題のやり直しの FJ の秒の上限	?
+pre+root+heur	ENOMOTO_T_MIP_ROOTCAP_EACH_TL	src/mip/solver.rs:19632、19642	0.02	同上の時間上限の項 (時間上限 × この割合) と重みの b	?
+pre+root+heur	ENOMOTO_T_MIP_ROOTCAP_EACH_MIN	src/mip/solver.rs:19641、19649	1.0	1 本の上限の下限 (秒)、late の下限	?
+pre+root+heur	ENOMOTO_T_MIP_ROOTCAP_REM	src/mip/solver.rs:19645	0.15	根のヒューリスティクス全体の上限の頭打ち = 残り × この割合 (暫定解あり)	?
+pre+root+heur	ENOMOTO_T_MIP_ROOTCAP_REM_NOINC	src/mip/solver.rs:19645	0.25	同上 (暫定解なし)	?
+pre+root+heur	ENOMOTO_T_MIP_ROOTCAP_TOT_TL	src/mip/solver.rs:19646	0.05	根のヒューリスティクス全体の上限の時間上限の項	?
+pre+root+heur	ENOMOTO_T_MIP_ROOTCAP_TOT	src/mip/solver.rs:19646	2.0 (`k`)	根のヒューリスティクス全体の上限 = 根の LP の重さ × この倍率	?
+pre+root+heur	ENOMOTO_T_MIP_ROOTCAP_LATE	src/mip/solver.rs:19649	1.0	期限の後に始めるものの 1 本の上限 (根の LP の重さ × この倍率)	?
+pre+root+heur	ENOMOTO_T_MIP_HEUR_ROLE_MIN_THREADS	src/mip/solver.rs:7031	4	このスレッド数以上でヒューリスティクス役を分ける	はい
+pre+root+heur	run:2.0 (LNS 1 回の上限)	src/mip/solver.rs:24085	2.0	外側の木の LNS 1 回の上限 = 予算の残り (手間) × 2	?
+pre+root+heur	ENOMOTO_T_MIP_TREE_HEUR_DIV_NOINC	src/mip/solver.rs:26523	2	同上 (打ち切り値なし)	はい
+pre+root+heur	ENOMOTO_T_MIP_HEUR_TRIG_WARM_FRAC	src/mip/solver.rs:26684	0.05	役の判定を始めてよい木の経過の割合 (全体の時間に対する)	はい
+pre+root+heur	ENOMOTO_T_MIP_HEUR_MU_HYST	src/mip/solver.rs:26720	0.5	役に就いている間はしきい値をこの倍に下げる (行き来を防ぐ)	はい
+pre+root+heur	ENOMOTO_T_MIP_HEUR_MU_PRIMAL	src/mip/solver.rs:26727	0.002	主解への寄与 (毎秒のギャップの割合) のしきい値	はい
+pre+root+heur	ENOMOTO_T_MIP_HEUR_MU_KAPPA	src/mip/solver.rs:26743	1.0	証明への寄与を木の 1 スレッドの速さ × κ と比べる	はい
+pre+root+heur	ENOMOTO_T_MIP_HEUR_MU_STAGNANT	src/mip/solver.rs:26744	4.0	完了の予測が残りのこの倍以上なら木が停滞とみなす	はい
+pre+root+heur	ENOMOTO_T_MIP_HEUR_MU_MIN_OBS	src/mip/solver.rs:26745	3	木の LNS の観測がこの数未満なら主解の側を価値ありとする	はい
+pre+root+heur	ENOMOTO_T_MIP_HEUR_MU_ROLE_MIN_OBS	src/mip/solver.rs:26752	10	役のスレッド自身の観測がこの数未満なら価値ありとする	はい
+pre+root+heur	ENOMOTO_T_MIP_HEUR_ROLE_PATIENCE	src/mip/solver.rs:27062	20	役の LNS が続けてこの回数改善しなければ木に戻る	はい
+pre+root+heur	ENOMOTO_T_MIP_HEUR_ROLE_COOLDOWN	src/mip/solver.rs:27148、27163	5.0	役から木に戻った後、役に戻れるまでの秒 (戻るたびに倍)	はい
+pre+root+heur	ENOMOTO_T_MIP_GAP1_PROBE_ITERMULT	src/mip/solver.rs:35582、35761	2.0	子の LP 1 本の反復の上限 = この倍率 × max(根の LP の反復 / 10, 100)	?
+pre+root+heur	ENOMOTO_T_MIP_ROOT_OBJ_PROBE_GIVEUP	src/mip/solver.rs:36682	200	最初のこの列数で固定が 0 ならやめる	?
+pre+root+heur	ENOMOTO_T_MIP_ROOT_OBJ_PROBE_MIN_CANDS	src/mip/solver.rs:36684	500	候補の列がこれ以上あれば (ギャップの門を外して) 回す	?
+pre+root+heur	ENOMOTO_T_MIP_ROOT_OBJ_PROBE_PASSES	src/mip/solver.rs:36685	3	固定が出たのに証明に届かなければ候補をこの回数まで回り直す	?
+pre+root+heur	ENOMOTO_T_MIP_OBJPROBE_RR_ROUNDS	src/mip/solver.rs:36780	10	根のカットのループの乱択丸めを回すラウンドの上限	?
+pre+root+heur	ENOMOTO_T_MIP_OBJPROBE_RR_TIME_FRAC	src/mip/solver.rs:36781	0.02	乱択丸めの時間の合計の上限 (時間上限の割合)	?
+pre+root+heur	ENOMOTO_T_MIP_OBJPROBE_RR_WORK	src/mip/solver.rs:36792	200	乱択丸めの伝播の手間の上限 (× 非零数)	?
+pre+root+heur	ENOMOTO_T_MIP_OBJPROBE_RR_TRIES	src/mip/solver.rs:36794	2	1 ラウンドの乱択丸めの試行数	?
+pre+root+heur	ENOMOTO_T_MIP_OBJPROBE_EVERY	src/mip/solver.rs:36812	1	目的の上限つきプロービングを何ラウンドおきに回すか	?
+pre+root+heur	ENOMOTO_T_MIP_OBJPROBE_TIME_FRAC	src/mip/solver.rs:36813	0.1	そのプロービングの時間の合計の上限 (時間上限の割合)	?
+pre+root+heur	ENOMOTO_T_MIP_OBJPROBE_P_STREAK	src/mip/solver.rs:36824	3	固定の出ないラウンドがこの回数続いたらこのループでは止める	?
+pre+root+heur	ENOMOTO_T_MIP_OBJPROBE_CALL_SECS	src/mip/solver.rs:36849	5.0	1 回のプロービングの時間の上限 (秒)	?
+pre+root+heur	ENOMOTO_T_MIP_OBJPROBE_MAX_COLS	src/mip/solver.rs:36854	1000	1 回で試す列の上限	?
+pre+root+heur	tree_restart_due:0.05/r・20	src/mip/solver.rs:45276	0.05・20	「木が大きい」: ギャップの縮み < 1 + 0.05/r かつ 見積もり ≥ 20 r × ノード数	?
+pre+root+heur	tree_restart_due:10+0.0005n・1.5^k	src/mip/solver.rs:45286	10・0.0005・1.5	「木が大きい」がこの回数 r (10 + 0.0005 × ノード数) × 1.5^(再スタートの回数) 続いたら再スタート	?
+pre+root+heur	ENOMOTO_T_MIP_TREE_RESTART_GUARD_ROOT	src/mip/solver.rs:45413	1.0	根のやり直しの見込みの費用 = 木に入るまでの秒 × この倍率	?
+pre+root+heur	ENOMOTO_T_MIP_TREE_RESTART_GUARD_KFRAC	src/mip/solver.rs:45480	0.1	ガード `K`: 効いているカットの行が問題の行のこの割合 (と KCUTS 50) 未満	?
+pre+root+heur	ENOMOTO_T_MIP_TREE_RESTART_GUARD_CROWS	src/mip/solver.rs:45463	0.1	presolve で落ちる見込みの行が問題の行のこの割合以上なら `R` を通す	?
+pre+root+heur	ENOMOTO_T_MIP_TREE_RESTART_GUARD_COST	src/mip/solver.rs:45500	1.0	ガード `R`: 木の残りの見込みが費用 × この倍率未満なら止める	?
+pre+root+heur	ENOMOTO_T_MIP_PRESOLVE_WORK_SYM_LOG	src/mip/mod.rs:6904	1.3e8	同じく細分化の並べ替えを L(1+log2 L) で数えた手間の上限	?
+pre+root+heur	hnf_presolve:3	src/mip/mod.rs:8745	3	HNF で境界を締めて前処理をかけ直す回の上限	?
+pre+root+heur	probe:0.01	src/mip/mod.rs:14243	0.01	1 巡の固定が候補のこの割合以上なら次の巡へ	?
+pre+root+heur	solve_submip:500	src/mip/heuristics.rs:4072・4181・4647、heur_scip.rs:101・324 ほか	500	サブ MIP のノード上限 (RINS・根の被約費用・Crossover・Proximity・locks 系など、呼ぶ側の裸の数)	?
+pre+root+heur	rens_hs:0.5・0.1	src/mip/heuristics.rs:3280-3282	0.5・0.1	RENS のやり直しの目標 = 達した固定率 × 0.5、0.1 未満ならやめる	?
+pre+root+heur	subfix_dive_with:0.1	src/mip/heur_subfix.rs:209	0.1	ダイブの 1 段で固定を進める幅 (残りの自由な列の 1 割)	?
+pre+root+heur	rins_highs:0.1	src/mip/heuristics.rs:4163	0.1	RINS (HiGHS の形) の固定率が 0.1 未満ならサブ MIP にしない	?
+pre+root+heur	locks_heur:0.65・0.3	src/mip/heur_scip.rs:330・369 (clique・vbounds は 407・444 で 1.0・0.3)	0.65・0.3	locks の固定を止める固定率と、サブ MIP にする最低の固定率	?
+pre+root+heur	scip_heur_ok:0.01	src/mip/solver.rs:20162	0.01	locks・clique・vbounds は暫定解がないか根の LP との差が 1% 以上のときだけ	?
+pre+root+heur	root_reduced_cost_inner:10	src/mip/heuristics.rs:4591	1/10	lurking bound が整数列の 1 割未満なら使わない	?
+pre+root+heur	work_cap:20×非零+1e6	src/mip/heuristics.rs:376・4599、heur_shift.rs:275 ほか	20・1e6	伝播で固定を積む解探し (shift-and-propagate・根の被約費用・twoopt など) の伝播の手間の上限	?
+pre+root+heur	interior_rounding:α	src/mip/heur_ipm.rs:305	1.0・0.8・0.6・0.4・0.2	単体法の解と内点の間の直線で丸める点の α (5 つの決め打ち)	?
+pre+root+heur	local_search_heur:200×非零	src/mip/heur_scip.rs:666	200 (2e5〜1e8 に切る)	局所探索の手数の上限	?
+pre+root+heur	fj2_search_from:非零×1024・×256	src/mip/fj.rs:729-730	1024・256	FJ2 の手間の上限 (全体で非零 × 1024、最後の改善から非零 × 256)	?
+pre+root+heur	ENOMOTO_T_MIP_LOCALMIP_SAMPLE_ROWS	src/mip/localmip.rs:785	3	Local-MIP の BMS で選ぶ違反行の数	?
+pre+root+heur	ENOMOTO_T_MIP_LOCALMIP_SAMPLE_COLS	src/mip/localmip.rs:786	64	BMS の 1 行あたりに見る列の数 (1 手の仕事量の見積もりにも使う)	?
+pre+root+heur	ENOMOTO_T_MIP_LOCALMIP_SP	src/mip/localmip.rs:792	0.0003	正の手がないとき満たされた行の重みを減らす (平滑化) 確率	?
+pre+root+heur	ENOMOTO_T_MIP_LOCALMIP_RESTART	src/mip/localmip.rs:793	300000	この手数よくならなければ再出発	?
+pre+root+heur	ENOMOTO_T_MIP_LOCALMIP_CHAIN_DEPTH	src/mip/localmip.rs:795	32	連鎖の手 (既定で入る) の深さの上限	?
+pre+root+heur	lp_probe:200〜2000	src/mip/mod.rs:11174	根の LP の反復 / 4 を [200, 2000] に収める	子の LP 1 本の反復の上限	?
+pre+root+heur	ENOMOTO_T_MIP_TREE_RESTART_GUARD_KCUTS	src/mip/solver.rs:45480 (45469 は `k` の枝)	50	ガード `K`: 固定が少なく、効いているカットの行が max(50, KFRAC × 行) 未満なら再スタートを止める	?
+pre+root+heur	ENOMOTO_T_MIP_GAP1_PROBE_ROUNDS	src/mip/solver.rs:36188	20	根の後の、打ち切り値つきの LP プロービング (ROOTLPP、既定) の巡の上限	?
+pre+root+heur	ENOMOTO_T_MIP_LMBOOST_MIN_SECS	src/mip/solver.rs:42585	10.0 秒	根のカットのループの終わりがこの秒より後のときだけ使う	はい
+pre+root+heur	ENOMOTO_T_MIP_LMBOOST_GAP	src/mip/solver.rs:42586	0.1	暫定解と根の下界の相対ギャップがこれ以上のときだけ使う	はい
+pre+root+heur	ENOMOTO_T_MIP_LMBOOST_THREADS	src/mip/solver.rs:42608	スレッド数 − 2 (下限 1)	足す Local-MIP のスレッドの数	はい
+pre+root+heur	ENOMOTO_T_MIP_LMBOOST_FRAC	src/mip/solver.rs:42649	時間上限 × 0.25 (時間上限がなければ 60 秒)	LMBOOST を続けてよい経過時間の上限	はい
+pre+root+heur	ENOMOTO_T_MIP_LMBOOST_STALL	src/mip/solver.rs:42650・42674	経過 × 0.5 (下限 2 秒)	改善のない時間がこれを超えたら止める	はい
+pre+root+heur	feasibility_pump:1000+5×root_iters	src/mip/heuristics.rs:1173	1000 + 5 × 根の LP の反復	FP の反復の予算の上限 (RHBUDGET の予算と比べて小さい方)	?
+pre+root+heur	feasibility_pump:100	src/mip/heuristics.rs:1186	100 回	FP の回の上限	?
+pre+root+heur	feasibility_pump:0.9・1e-3	src/mip/heuristics.rs:1302・1294	0.9・1e-3	目的を混ぜる重み α の毎回の減衰と、混ぜるのをやめる下限 (Objective FP)	?
+pre+root+heur	fp_stage3_cap:0.1・10	src/mip/heuristics.rs:1371	残り × 0.1、最大 10 秒	FP の第 3 段 (FP_STAGE3 `m`・FP_STAGE3_LS `a` が既定なので FJ2・Local-MIP で解く) の時間の上限	?
+pre+root+heur	ENOMOTO_T_MIP_HEUR_TRIG_NODES	src/mip/solver.rs:26685	100	ヒューリスティクス役の判定 (mu、既定) を始めてよい、全体のノード数の下限	はい
+pre+root+heur	run:/20+10000 (木の丸めの予算)	src/mip/solver.rs:23929 (使う所 24181)	LP の反復の累計 / 20 + 10000	木の中のランダム丸め (待ち行列から取ったノード) の反復の予算	?
