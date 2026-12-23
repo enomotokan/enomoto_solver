@@ -9,13 +9,29 @@
 | 1 | `U_HYPER_ABORT_FRACTION` 0.25・`FTRAN_U_HYPER_DENSITY` 0.1・`_TAU_DENSITY` 0.1 (LP の超疎の U 段) | src/simplex/ (sweep_lp.md 3 節) | 0.25・0.1・0.1 | SWEEP-LP の数え (P58 種 1・1T 120 秒): 超疎の U 段 270 万・密度の判定 1416 万 × 2、half で判定の 10.7% / 9.0%・dbl で 17.2% / 14.8% が変わる (52〜54 問) | 道筋が同じまま (コードの注記でビット一致) なので、LP の秒・FTRAN の秒だけで比べられる | 秒の得は未測定。4T の揺れを受けない (道筋が同じ) |
 | 2 | `BTRAN_HYPER_FRACTION` 0.1・`BTRAN_L_SCATTER_FRACTION` 0.1 | src/simplex/ (sweep_lp.md 3 節) | 0.1・0.1 | 同: 777 万・2062 万の判定、half 10.9% / 5.8%・dbl 26.2% / 9.1% (33〜51 問)、2 倍側の境に多い | `BTRAN_HYPER` は道筋が同じ (注記でビット一致)、`L_SCATTER` は未確認。BTRAN の秒で比べる | 秒の得は未測定 |
 | 3 | `PRICE_LIST_DENSITY` 0.1・`PRICE_DENSE_RESULT_RATIO` 1.0・`XB_LIST_DENSITY` 0.3 | src/simplex/ (sweep_lp.md 3 節) | 0.1・1.0・0.3 | 同: 1285 万・444 万・1416 万の判定、half 6.2% / 10.6% / 2.0%・dbl 14.7% / 6.2% / 8.0% (14〜52 問) | 道筋が同じ (注記でビット一致)。反復ごとの行・列の走査の秒で比べる | 秒の得は未測定 |
-| 4 | `ENOMOTO_T_EXT_CUTOFF_EVERY` 8 (LP の打ち切りの検査の間隔) | src/simplex/ (sweep_lp.md 3 節) | 8 | 同: 検査 241 万・止めた 17.6 万、検査の手間が LP の 1% を超える問題 40、全体で LP の 3.4% (nw04 13%・neos-1456979 8%) | 止める反復がずれるので道筋が変わる。検査の手間と遅れた反復の数で測る | 型 (c) の恐れ |
-| 5 | `PIVOT_SEARCH_LIMIT` 64 (HiGHS は 8) | src/simplex/ (sweep_lp.md 3 節) | 64 | 同: 軸の選び 2195 万、32 列なら別の軸 15.0%・64 で止めた回 22.1% (29 問) | 軸が変わると丸めが変わり道筋が変わる。分解の秒と分解後の非零で測る | 通常の分解は全体の 0.75% で得の上限が小さい (型 (b) の恐れ) |
-| 6 | `ENOMOTO_T_MIP_OBJPROBE_RR_GAP`・`_RR_ROUNDS`・`_RR_TIME_FRAC` (根のカットのループの乱択丸め) | src/mip/solver.rs:37393・37394・37395・37541 (一覧では 36780-36782) | 0.02・10 ラウンド・時間上限 × 0.02 | 既存のログの数 (stage2_HNG2_root の要約): P58 で `OBJPROBE r` は 531 ラウンド・解 26 (5%)。門が判断を変えた問題の数は未数 | ラウンドごとの解の数・暫定解の改善 ÷ 手間 (DET1T `o` で手間)。門 (ギャップ 0.02) で止めた回と、その後に別の発見法が出した改善 | J (OBJPROBE の `p` の門) と同じ OBJPROBE の中にあり近い (こちらは `r`)。1 回の手間が小さく型 (c) の恐れ (J の閉じた理由と同じ)。得が「暫定解が早く出る」だけになりやすい (HEAD5: 当面渡さない、後ろへ回した) |
-| 7 | `ENOMOTO_T_MIP_CUT_TIME_FRAC`・`CUT_MIN_ROUNDS` (根のカットのループの時間の上限と最低ラウンド) | src/mip/separation.rs:2675 (一覧では 2701)・2831・3726 (一覧では 2871) | 全体の 0.1・8 ラウンド | 既存のログの数 (stage2.md): treeinc の既定 63 本 (21 問 × 種 3) で time_cap が 9 本 (14%)。直前 3 ラウンドの伸びはループ全体の中央値 0.016 | 上限に当たった時点の直近の伸び ÷ 手間と、CUTFLAT `a`・`f` が続けた・止めた回数 | M (CUT_STALL・CUT_ROUNDS) と同じループの止め方で近い。M は「もう 1 ラウンドの得は回さなかった木と比べないと分からない」型 (a) で閉じる提案なので、同じ型 (a) の恐れ。CUTFLAT が既に上限の後を成果で決めているので型 (d) の恐れもある。判定の時計は cap_clock (TICKS `w` で手間、1T は決定的) (HEAD5: 当面渡さない、後ろへ回した) |
+| 4 | `ENOMOTO_T_EXT_CUTOFF_EVERY` 8 (LP の打ち切りの検査の間隔) | src/simplex/ (sweep_lp.md 3 節) | 8 | 同: 検査 241 万・止めた 17.6 万、検査の手間が LP の 1% を超える問題 40、全体で LP の 3.4% (nw04 13%・neos-1456979 8%) | 止める反復がずれるので道筋が変わる。検査の手間と遅れた反復の数で測る | 型 (c) の恐れ (HEAD5、2026-12-23 22:35: 予測の形を SYMCAP に渡した) |
+| 5 | `PIVOT_SEARCH_LIMIT` 64 (HiGHS は 8) | src/simplex/ (sweep_lp.md 3 節) | 64 | 同: 軸の選び 2195 万、32 列なら別の軸 15.0%・64 で止めた回 22.1% (29 問) | 軸が変わると丸めが変わり道筋が変わる。分解の秒と分解後の非零で測る | 通常の分解は全体の 0.75% で得の上限が小さい (型 (b) の恐れ) (HEAD5、同: TABROWS に渡した) |
+| 6 | `RRC_RATE` 0.5 (pre+root+heur) | sweep_pre.md 6 節 | 0.5 | SWEEP-PRE の数え (P58 種 1・1T): 30/43 回 (25 問) が上限で止まる | 固定率の記録から決める案。止めた後の固定の数で測る | 成果は未測定 |
+| 7 | `FIXPOINT_RELTOL` 1e-3 | sweep_pre.md 6 節 | 1e-3 | 同: 1e-9 にそろえて変わる判定は 5/3548 回 | 値をなくす (1e-9 にそろえる) 簡素化の案 | 型 (d) に近い。簡素化として扱う |
+| 8 | `SHIFTPROP_BACKTRACKS` 20 | sweep_pre.md 6 節 | 20 | 同: サブ MIP の 56% (17 問) が上限であきらめる | 伝播の手間の上限だけにする案 | サブ MIP の中の値 |
+| 9 | 木のランダム丸めの予算 /20 + 10000 | sweep_pre.md 6 節 | /20 + 10000 | 同: 外側の成功は 7/14785 回 | 外側の木では回さず、サブ MIP では予算なしにする案 | 型 (b) に近い (外側の得がほぼ 0) |
+| 10 | `scip_heur_ok` 0.01 | sweep_pre.md 6 節 | 0.01 | 同 | 暫定解がないときだけ回す案 | 成果は未測定 |
+| 11 | `PATH_AGG_MAX_LEN` 6 (cuts) | sweep_cuts.md 3 節 | 6 | SWEEP-CUTS の数え (P58 種 1・1T 120 秒、版 50d897195) | 半分・2 倍で判断が変わる回 ÷ 判定 (3 節) | 成果は未測定 |
+| 12 | `NODE_CUT_MAXLEN_MIN` 50 | sweep_cuts.md 3 節 | 50 | 同 | 同 | 成果は未測定 |
+| 13 | `D2B_AGE` 5 | sweep_cuts.md 3 節 | 5 | 同 | ROWKEEP の物差しに含めるだけで済むかもしれない | 成果は未測定 |
+| 14 | `CUTSEL_HIGHS_MAXPAR` 0.5 | sweep_cuts.md 3 節 | 0.5 | 同 | 同 | 型 (c) の恐れ (F の CUTSEL_MAXPAR と同じ形) |
+| 15 | MPSEP の `P0` 8・`NV` 1 | sweep_cuts.md 3 節 | 8・1 | 同 (通るのは 11 問だけ) | 同 | 当たる問題が少ない |
+| 16 | `DEGEN_BRANCH=l` の真ん中 0.8 (branch+prop) | sweep_branch.md | 0.8 | SWEEP-BRANCH の数え (P58 1T 120 秒・種 1、32 問 4T 120 秒) | 鍵 `b_<名>_j`/`_h`/`_d` | 既に成果で動く仕組みの中の定数 (前に「成果で動く」として外したが、真ん中の値は判断を変えていた) (Ei45 が天井を計測中: 判断がよく変わる 15 問 × 種 1〜3 × 1T 300 秒、analysis/brceil_20261223/) |
+| 17 | 次ノードの見積もり `est_of` の重み 0.5 | sweep_branch.md | 0.5 | 同 | 同 | 成果は未測定 |
+| 18 | `HY_DYNW_MULT` 1 | sweep_branch.md | 1 | 同 | 同 | 成果は未測定 (Ei45 が天井を計測中: 判断がよく変わる 15 問 × 種 1〜3 × 1T 300 秒、analysis/brceil_20261223/) |
+| 19 | `CW_RAMP_MID` 0.69 (σ ≥ 0.5 の切り替え `b_ramphcs_*` は既定で `CONFLICT_WEIGHT_RAMP_HCS` が入り判断を変えないので外した、SWEEP-BRANCH の訂正) | sweep_branch.md | 0.69 | 同 | 同 | 既に成果で動く仕組みの中の定数 |
+| 20 | LCG の活動度の減衰 0.95 | sweep_branch.md | 0.95 | 同 | 同 | 成果は未測定 |
+| 21 | `ENOMOTO_T_MIP_OBJPROBE_RR_GAP`・`_RR_ROUNDS`・`_RR_TIME_FRAC` (根のカットのループの乱択丸め) | src/mip/solver.rs:37393・37394・37395・37541 (一覧では 36780-36782) | 0.02・10 ラウンド・時間上限 × 0.02 | 既存のログの数 (stage2_HNG2_root の要約): P58 で `OBJPROBE r` は 531 ラウンド・解 26 (5%)。門が判断を変えた問題の数は未数 | ラウンドごとの解の数・暫定解の改善 ÷ 手間 (DET1T `o` で手間)。門 (ギャップ 0.02) で止めた回と、その後に別の発見法が出した改善 | J (OBJPROBE の `p` の門) と同じ OBJPROBE の中にあり近い (こちらは `r`)。1 回の手間が小さく型 (c) の恐れ (J の閉じた理由と同じ)。得が「暫定解が早く出る」だけになりやすい (HEAD5: 当面渡さない、後ろへ回した) |
+| 22 | `ENOMOTO_T_MIP_CUT_TIME_FRAC`・`CUT_MIN_ROUNDS` (根のカットのループの時間の上限と最低ラウンド) | src/mip/separation.rs:2675 (一覧では 2701)・2831・3726 (一覧では 2871) | 全体の 0.1・8 ラウンド | 既存のログの数 (stage2.md): treeinc の既定 63 本 (21 問 × 種 3) で time_cap が 9 本 (14%)。直前 3 ラウンドの伸びはループ全体の中央値 0.016 | 上限に当たった時点の直近の伸び ÷ 手間と、CUTFLAT `a`・`f` が続けた・止めた回数 | M (CUT_STALL・CUT_ROUNDS) と同じループの止め方で近い。M は「もう 1 ラウンドの得は回さなかった木と比べないと分からない」型 (a) で閉じる提案なので、同じ型 (a) の恐れ。CUTFLAT が既に上限の後を成果で決めているので型 (d) の恐れもある。判定の時計は cap_clock (TICKS `w` で手間、1T は決定的) (HEAD5: 当面渡さない、後ろへ回した) |
 
 dc2 の数 (2026-12-23、FVQq、P58 × 種 1 × 1T・120 秒、DYNCOUNT の 19 個の数え、`res_dc2_FVQq.jsonl`、check_default は既定・DYNCOUNT=1 とも一致) で外したもの (型 (d)):
 - `DOMAIN_PROP_WORK_MULT` と下駄 100000: 上限で打ち切った伝播は 8/57 問・呼び出しの 0.04% (4689 / 1298 万、eil33-2 2747・supportcase26 1015・swath1 456 ほか)。
+- (訂正、CONFLEVELS) dc2 の `POOLNODE_CAP` の「上限に届いた 6.3%」は数え落とし (LP の行数の増えで判定していて、先に古い行を外すと増え方が足りない)。直接の数えでは 23/30 問・ラウンドの 35%。
 - `CONFLICT_WORK`: 手間の上限に当たった解析は 8/57 問・0.69% (2471 / 35.9 万) で、その 9 割が eil33-2 (解析の 39%)。
 - `PRESOLVE_WORK_BUDGET`: 予算で止めた前処理は 0/58 (不動点の形の呼び出し 229 回)。
 
@@ -26,6 +42,17 @@ dc2 の「`CONFLICT_LEVELS` で止めた解析 69.2%」は、5 段目以降で�
 前処理の秒の和は 2.24 → 2.23 秒、解く時間の比 (秒 + 10 の相乗平均) は 1.000。止めは空振りの後に見つかる物がない所で止めている。
 
 SWEEP-LP (2026-12-23、701564275、sweep_lp.md) のふるいから 1〜5 を足した。道筋が同じまま測れる 1〜3 は、型 (c) の揺れを受けず秒だけで決められる。数えていないもの: `DENSE_ETA_FRACTION`・`TAU_GP_FRACTION`・`DENSE_RHS_FRACTION`、`BORDER_*` の半分・2 倍。強分枝の子の反復の上限 clamp(10, 500) の 500 は全体の 0.1〜0.4% でしか効かないが cvs16r128-89・30n20b8・graph20-20-1rand に集中 (sweep_lp.md 4.4 節、SWEEP-BRANCH へ)。
+
+SWEEP-PRE (2026-12-23、fec7bd46a、sweep_pre.md) のふるいから 6〜10 を足した (どれも数えだけ、1T・種 1、成果は未測定)。次点: `PROBE_PASS_FRAC` 0.01・`GAP1_PROBE_ITERMULT` 2.0・`DENSE_DENSITY` 0.03。
+一度も効かずなくせる見込み: `LIFTSPP_GROW`・`PROBE_PASSES`・`PRESOLVE_WORK_PROBE_SUB`・`PARALLEL_KEPT_TRIES`・`SUBFIX_LOW`・`SUBFIX_TRIES`。既定で通らない: `ENUM_ADAPT_ROWS`/`MID`・`FIXPOINT_RELTOL_PRR`・`FJ_POOR_GAP`・`WC_LOCKFILL`・`WC_CAPFIX`。
+pre+root+heur で数えていないもの: 4T だけの 17 個、run:2.0、hnf_presolve:3、手の選び方の値 (`LOCALMIP_SAMPLE_*`・SP・`CHAIN_DEPTH` など)。
+
+SWEEP-CUTS (2026-12-23、版 50d897195、sweep_cuts.md) のふるいから 11〜15 を足した (既定で通る 53 個を P58 1T 120 秒・種 1、4T だけの値は 4T 60 秒で数えた。試作・腕の比べなし)。次点: `CLIQUE_EXTEND_MIN_FRAC`・`MCF_CLUSTERS`。`STALL_NFRAC` 0.9 は候補 M の判定の中の値、`POOL_ROUNDS` 2 は候補 AD へ。
+unhandled.tsv の直し (SWEEP-CUTS): 既定で通らない `CUTSEL_FC_MIN_REL`/`MAXPAR`・zerohalf の `MIN_VIOL`・`CUT_AGE_*`・`HCM_AGE_LIMIT`・`BG_CUTS_STALL`・`BG_CUTS_WAIT_WIN`/`EPS`。行き先が決まっている `CUT_PHASE2_*`・`CUT_WIDE_*`・`CLIQUE_SIG_*`・`TREE_SEP_PROBE`/`LP_FRAC`/`ROUNDS`・続ける伸び 1.01。
+共通の形 (SWEEP-CUTS、698063859): `sweep_cuts/keys_1t.jsonl`・`keys_4t.jsonl` は問題ごとに 1 行、鍵 `c_<値>_<root|node>_j`/`_h`/`_d` (判定した回・半分で変わる回・2 倍で変わる回)。分枝の領域の `b_<名>_j`/`_h`/`_d` と同じ並び。影で数えた値の `_h`/`_d` は「変わりうる回 × 影で実際に変わった割合」の見積もりで小数、変わりうる回そのものは `_mh`/`_md`。判定しなかった問題には鍵がない (0 とみなす)。ソルバーの DYNCOUNT の行でなく、ログから変換したもの。
+注意 (SWEEP-CUTS): 診断の `ticks::snap`/`restore` は DIAG (TICKFILL の d で手間の合計に入る) を戻しておらず、check_default の 6 問は一致したのに noswot・neos-3083819-nubu で道筋が変わっていた (restore は直して push 済み)。影を使う数えは check_default に加えて P58 の早く解ける問題でも DYNCOUNT=0 と比べること。
+
+SWEEP-BRANCH (2026-12-23、b45895d363、sweep_branch.md・`sweep_branch_ana.py`) のふるいから 16〜20 を足した。次点: `LIT_EXPLAIN_BUDGET` 16。`CW_RAMP_*`・`DEGEN_BRANCH`・`LIT_EXPLAIN_BUDGET` は前に「既に成果で動くもの」として外したが、仕組みの中の定数 (真ん中) は判断を変えていたので戻した。数えで分かるのは判断が変わるかまでで、時間への効きは未測定。branch+prop の数えていない値の理由は sweep_branch.md の末尾。
 
 割り当て済み (2026-12-23 17:05、HEAD5) で外したもの: `PROOF_POOL` → AC (PROOFPOOL)、`POOL_CUTS_PER_NODE` → AD (CONFLEVELS)。
 割り当て済み (2026-12-23 15:49、HEAD5) で外したもの: `CONFLICT_LEVELS` → AA (CONFLEVELS)、`S3PROP_CONT_FRAC` → AB (TABROWS)。

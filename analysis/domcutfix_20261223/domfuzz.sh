@@ -8,7 +8,9 @@ cd "${ROOT:-/home/user/es_dom}"; export PYTHONPATH="$PWD/python"
 for k in $(env | grep -o '^ENOMOTO_[A-Z0-9_]*'); do unset $k; done
 export ENOMOTO_MIP_THREADS=${1:?スレッド数}
 [ "${DRM:-1}" = 1 ] && export ENOMOTO_MIP_DOMROWMAP=1 ENOMOTO_MIP_DOMROWMAP_CHECK=1
-L=/home/user/enomoto_solver/analysis/domcutfix_20261223/logs_fuzz/t$ENOMOTO_MIP_THREADS; mkdir -p $L
+# 行の番号の照合 (rowidxchk、8 節)。RIC=0 で切。破れたら終了コード 98。ログを出さなくても 1 行ずつ出る
+[ "${RIC:-1}" = 1 ] && export ENOMOTO_MIP_ROWIDX_CHECK=1
+L=/home/user/enomoto_solver/analysis/domcutfix_20261223/logs_fuzz/${TAG:-}t$ENOMOTO_MIP_THREADS; mkdir -p $L
 G="env ENOMOTO_MIP_REL_GAP=1e-9"
 NP=${2:-1}
 # run 名前 台本 問題数 [残りの引数...]
@@ -20,7 +22,7 @@ run1() {
   name=$1; sc=$2; n=$3; shift 3
   thr=$($G python3 analysis/fuzzthreads_20261207/thrcheck.py $sc 2 "$@" 2>&1 >/dev/null | grep THREADS-SEEN)
   $G python3 $sc $n "$@" > $L/$name.log 2>&1; rc=$?
-  echo "check: $(grep -c 'DOMROWMAP CHECK: [0-9]' $L/$name.log) solutions, violated $(grep -c 'CHECK: VIOLATED' $L/$name.log)"; echo "== $name (t$ENOMOTO_MIP_THREADS): $sc $n $* | $thr | rc=$rc | $(grep -E "^bad|bad" $L/$name.log | tail -1)"
+  echo "rowidx: drops $(grep -c 'ROWIDX CHECK: D' $L/$name.log), with nets at solve $(grep -c 'ROWIDX CHECK: solve' $L/$name.log), violated $(grep -c 'ROWIDX CHECK: VIOLATED' $L/$name.log)"; echo "check: $(grep -c 'DOMROWMAP CHECK: [0-9]' $L/$name.log) solutions, violated $(grep -c 'CHECK: VIOLATED' $L/$name.log)"; echo "== $name (t$ENOMOTO_MIP_THREADS): $sc $n $* | $thr | rc=$rc | $(grep -E "^bad|bad" $L/$name.log | tail -1)"
 }
 # release019 の 7 本 (どの台本も mip_rel_gap=1e-9 を Model.solve に渡すので、外の ENOMOTO_MIP_REL_GAP=1e-9 と同じ)
 run fuzz_tiny benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0
