@@ -5,7 +5,7 @@
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 /// 数える物の数
-const N: usize = 79;
+const N: usize = 86;
 
 /// 数える物の名前 (出力の鍵。並びは [`C`] の添字)
 const NAMES: [&str; N] = [
@@ -65,6 +65,12 @@ const NAMES: [&str; N] = [
     "nodecut_round", "nodecut_cand_over", "nodecut_over_half", "nodecut_at_max", "nodecut_bound", "nodecut_sum", "nodecut_sum_nolim",
     // HiGHS 流のカット管理でのノードの分離 (`ENOMOTO_T_MIP_HCM_NODE_MAX_CUTS`): 選んだラウンド / 採った本数が上限に届いた
     "hcmcut_round", "hcmcut_at_max",
+    // MIP の前処理 (`presolve_mip_depth`、サブ MIP でないもの、かけ直しを含む) の呼び出し / 消した行・自由な列・非零の和 / 入口から要約までの微秒の和
+    // (queue.md の前処理の止めを外した腕の比べ用、FVQq)
+    "pre_mip_calls", "pre_rows_del", "pre_cols_del", "pre_nnz_del", "pre_us",
+    // 含意の表 (`conflict_edges`、プロービングの組) の伝播で境界を変えた数 / 矛盾になった数 (試作 T、analysis/dynparam_20261223/edgecap.md。
+    // 定義域の [`super::domain::Domain::impl_hits`] と同じ所。サブ MIP の中 (`SUBMIP_DEPTH` > 0) は数えない)
+    "edge_fix", "edge_conf",
 ];
 
 static C: [AtomicU64; N] = [const { AtomicU64::new(0) }; N];
@@ -145,6 +151,13 @@ pub(crate) const NODECUT_SUM: usize = 75;
 pub(crate) const NODECUT_SUM_NOLIM: usize = 76;
 pub(crate) const HCMCUT_ROUND: usize = 77;
 pub(crate) const HCMCUT_AT_MAX: usize = 78;
+pub(crate) const PRE_MIP_CALLS: usize = 79;
+pub(crate) const PRE_ROWS_DEL: usize = 80;
+pub(crate) const PRE_COLS_DEL: usize = 81;
+pub(crate) const PRE_NNZ_DEL: usize = 82;
+pub(crate) const PRE_US: usize = 83;
+pub(crate) const EDGE_FIX: usize = 84;
+pub(crate) const EDGE_CONF: usize = 85;
 
 /// 数えるか (`ENOMOTO_MIP_DYNCOUNT` が空・`0` 以外)
 pub(crate) fn on() -> bool {
@@ -169,6 +182,14 @@ pub(crate) fn add(k: usize, v: u64) {
 
 /// [`inc`] と同じだが、サブ MIP のスレッド ([`super::solver::in_submip_thread`]) では数えない (定義域・前処理のように、主の木かを知らない場所から呼ぶ)
 #[inline]
+pub(crate) fn add_main(k: usize, v: u64) {
+    if on() && !super::solver::in_submip_thread() {
+        C[k].fetch_add(v, Relaxed);
+    }
+}
+
+/// [`add_main`] の 1 を足す形
+#[inline]
 pub(crate) fn inc_main(k: usize) {
     if on() && !super::solver::in_submip_thread() {
         C[k].fetch_add(1, Relaxed);
@@ -180,8 +201,59 @@ pub(crate) fn line() -> Option<String> {
     if !on() {
         return None;
     }
-    let body: Vec<String> = NAMES.iter().zip(C.iter()).map(|(n, c)| format!("\"{n}\":{}", c.swap(0, Relaxed))).collect();
+    let mut body: Vec<String> = NAMES.iter().zip(C.iter()).map(|(n, c)| format!("\"{n}\":{}", c.swap(0, Relaxed))).collect();
+    // 領域ごとの表 (dyncount_*.rs、2026-12-23 の一括のふるい。衝突を避けるため、各領域は自分のファイルの表だけに足す)
+    super::dyncount_cuts::T.take(&mut body);
+    super::dyncount_lp::T.take(&mut body);
+    super::dyncount_branch::T.take(&mut body);
+    super::dyncount_pre::T.take(&mut body);
     Some(format!("DYNCOUNT {{{}}}", body.join(",")))
+}
+
+/// 領域ごとの数えの表 (`dyncount_cuts.rs` などに `static T: Table<K>` を 1 つ置く)。名前は出力の鍵で、
+/// 終わりの 1 行 ([`line`]) にこのファイルの表の後ろへ並ぶ。数えは [`on`] のときだけ (切なら何もしない)
+pub(crate) struct Table<const K: usize> {
+    names: [&'static str; K],
+    c: [AtomicU64; K],
+}
+
+impl<const K: usize> Table<K> {
+    pub(crate) const fn new(names: [&'static str; K]) -> Self {
+        Self { names, c: [const { AtomicU64::new(0) }; K] }
+    }
+
+    /// `k` 番に `v` を足す
+    #[inline]
+    pub(crate) fn add(&self, k: usize, v: u64) {
+        if on() {
+            self.c[k].fetch_add(v, Relaxed);
+        }
+    }
+
+    /// `k` 番を 1 つ足す
+    #[inline]
+    pub(crate) fn inc(&self, k: usize) {
+        self.add(k, 1);
+    }
+
+    /// [`Self::add`] と同じだが、サブ MIP のスレッドでは数えない
+    #[inline]
+    pub(crate) fn add_main(&self, k: usize, v: u64) {
+        if on() && !super::solver::in_submip_thread() {
+            self.c[k].fetch_add(v, Relaxed);
+        }
+    }
+
+    /// [`Self::add_main`] の 1 を足す形
+    #[inline]
+    pub(crate) fn inc_main(&self, k: usize) {
+        self.add_main(k, 1);
+    }
+
+    /// 出力の項を足し、0 に戻す
+    fn take(&self, out: &mut Vec<String>) {
+        out.extend(self.names.iter().zip(self.c.iter()).map(|(n, c)| format!("\"{n}\":{}", c.swap(0, Relaxed))));
+    }
 }
 
 /// 根の tableau の行の数の上限 (`ENOMOTO_T_MIP_TAB_ROWS_BASE`・`_FRAC`) の数え (候補 Z、analysis/dynparam_20261223/tabrows.md)。
