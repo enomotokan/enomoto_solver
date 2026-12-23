@@ -246,7 +246,7 @@ pub fn verify_signed(p: &MipProblem, s: &SignedGen) -> bool {
             return false;
         }
     }
-    let mut set: std::collections::HashMap<Vec<(usize, u64)>, Vec<(f64, f64)>> = std::collections::HashMap::with_capacity(p.m);
+    let mut set: crate::fixhash::HashMap<Vec<(usize, u64)>, Vec<(f64, f64)>> = crate::fixhash::HashMap::with_capacity_and_hasher(p.m, Default::default());
     for i in 0..p.m {
         let (k, lo, up) = row_key(p.rows[i].clone(), p.row_lo[i], p.row_up[i]);
         set.entry(k).or_default().push((lo, up));
@@ -409,8 +409,8 @@ pub struct DynSym {
 
 struct OrbState {
     og: super::symmetry::OrbitalGens,
-    stab: RefCell<std::collections::HashMap<Vec<u32>, Rc<Vec<Rc<Vec<u32>>>>>>,
-    orbit: RefCell<std::collections::HashMap<(Vec<u32>, u32), Rc<Vec<usize>>>>,
+    stab: RefCell<crate::fixhash::HashMap<Vec<u32>, Rc<Vec<Rc<Vec<u32>>>>>>,
+    orbit: RefCell<crate::fixhash::HashMap<(Vec<u32>, u32), Rc<Vec<usize>>>>,
 }
 
 /// 集計: [締めた境界, 締めたノード, 刈ったノード, 等号を除いた (1 だけ離した) 回数]
@@ -434,8 +434,8 @@ impl DynSym {
         let plain_ok: Vec<Vec<usize>> = plain.iter().filter(|g| g.len() == p.n && g.iter().enumerate().any(|(j, &t)| j != t)).cloned().collect();
         let orb = (symdyn_orbital() && !plain_ok.is_empty()).then(|| OrbState {
             og: super::symmetry::OrbitalGens::new(plain_ok),
-            stab: RefCell::new(std::collections::HashMap::new()),
-            orbit: RefCell::new(std::collections::HashMap::new()),
+            stab: RefCell::new(crate::fixhash::HashMap::default()),
+            orbit: RefCell::new(crate::fixhash::HashMap::default()),
         });
         Some(DynSym { gens, nplain, lsum, moving, orb })
     }
@@ -698,7 +698,7 @@ impl DynSym {
 
 /// ノードの分枝の並び (根から順) から、辞書式の順 (最初に分枝した順、親の固定 `sym` を除く) を作る。
 pub fn branch_order(changes: &[super::queue::BoundChange], n: usize) -> Vec<usize> {
-    let mut seen: std::collections::HashSet<usize> = std::collections::HashSet::with_capacity(changes.len());
+    let mut seen: crate::fixhash::HashSet<usize> = crate::fixhash::HashSet::with_capacity_and_hasher(changes.len(), Default::default());
     let mut out = Vec::with_capacity(changes.len());
     for c in changes {
         if !c.sym && c.col < n && seen.insert(c.col) {
@@ -769,8 +769,8 @@ mod tests {
         assert_eq!(dom.up[2], 1.0);
         ds.orb = Some(OrbState {
             og: crate::mip::symmetry::OrbitalGens::new(vec![vec![1, 2, 3, 0]]),
-            stab: RefCell::new(std::collections::HashMap::new()),
-            orbit: RefCell::new(std::collections::HashMap::new()),
+            stab: RefCell::new(crate::fixhash::HashMap::default()),
+            orbit: RefCell::new(crate::fixhash::HashMap::default()),
         });
         let mut dom = Domain::new(&p);
         dom.tighten_upper(&p, 0, 0.0);

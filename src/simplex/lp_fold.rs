@@ -23,7 +23,7 @@
 //! 浮動小数の和は相対 2^-32 ほどに丸めた鍵で比べ、細分化が止まった後に、組ごとの和・右辺・境界・費用が許容誤差の内で
 //! 等しいかを全部の行と列で確かめる ([`Fold::build`] の検査)。外れたら畳まない。
 
-use std::collections::HashMap;
+use crate::fixhash::HashMap;
 
 /// 畳む元の問題 (行は (列, 係数) の疎な並び、境界は ±inf 可)。
 pub struct FoldIn<'a> {
@@ -455,7 +455,7 @@ impl Fold {
         let mut col_sg = vec![1.0f64; ne];
         let mut ccls_bip: Vec<bool> = Vec::new();
         {
-            let mut ids: HashMap<ColKey, u32> = HashMap::new();
+            let mut ids: HashMap<ColKey, u32> = HashMap::default();
             for e in 0..ne {
                 let int = eint(e);
                 let single = e < n && p.single.is_some_and(|s| s[e]);
@@ -494,7 +494,7 @@ impl Fold {
         let mut row_sg = vec![1.0f64; m];
         let mut rcls_bip: Vec<bool> = Vec::new();
         {
-            let mut ids: HashMap<(bool, i64), u32> = HashMap::new();
+            let mut ids: HashMap<(bool, i64), u32> = HashMap::default();
             for v in 0..m {
                 let (mut b, mut sc) = (0.0, 0.0);
                 for (w, a) in row_ext(v) {
@@ -542,7 +542,7 @@ impl Fold {
                 acc.resize(nc0, 0.0);
                 mark.clear();
                 mark.resize(nc0, false);
-                let mut ids: HashMap<(u32, bool, Vec<(u32, i64)>), u32> = HashMap::new();
+                let mut ids: HashMap<(u32, bool, Vec<(u32, i64)>), u32> = HashMap::default();
                 let mut nbip: Vec<bool> = Vec::new();
                 for v in 0..m {
                     for (w, a) in row_ext(v) {
@@ -599,7 +599,7 @@ impl Fold {
                 acc.resize(nr, 0.0);
                 mark.clear();
                 mark.resize(nr, false);
-                let mut ids: HashMap<(u32, bool, Vec<(u32, i64)>), u32> = HashMap::new();
+                let mut ids: HashMap<(u32, bool, Vec<(u32, i64)>), u32> = HashMap::default();
                 let mut nbip: Vec<bool> = Vec::new();
                 for e in 0..ne {
                     for &(v, a) in &cols[e] {
@@ -723,7 +723,7 @@ impl Fold {
             for e in 0..ne {
                 members[col_cls[e] as usize].push(e);
             }
-            let mut freq: HashMap<i64, (usize, f64)> = HashMap::new();
+            let mut freq: HashMap<i64, (usize, f64)> = HashMap::default();
             for (c, mem) in members.iter().enumerate() {
                 if ccls_bip[c] {
                     continue;

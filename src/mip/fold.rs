@@ -140,7 +140,7 @@ pub fn try_fold_with(p: &MipProblem, verbose: bool, fl: &str) -> Option<MipFold>
                 // 全体を確かめるのと同じ答えになる (全体を毎回複写して確かめると組の数の 2 乗の手間になり、neos-631710 で 208 秒かかった)
                 let mut nrows_m = p.m;
                 let mut dsu: Vec<usize> = (0..p.m).collect();
-                let mut comp_cols: std::collections::HashMap<usize, Vec<Vec<(usize, f64)>>> = std::collections::HashMap::new();
+                let mut comp_cols: crate::fixhash::HashMap<usize, Vec<Vec<(usize, f64)>>> = crate::fixhash::HashMap::default();
                 fn find(d: &mut [usize], mut x: usize) -> usize {
                     while d[x] != x {
                         d[x] = d[d[x]];
@@ -179,7 +179,7 @@ pub fn try_fold_with(p: &MipProblem, verbose: bool, fl: &str) -> Option<MipFold>
                 // 組ごとに、打ち消しのあと残る行列 S の列 (組の和の行はまだ足さない) と打ち消しの有無。V_R の行が残る組は None
                 let group_s = |mem: &[u32]| -> Option<(bool, Vec<Vec<(usize, f64)>>)> {
                     // 行ごとの組の列の係数 (λ をかけて)
-                    let mut by_row: std::collections::HashMap<usize, Vec<f64>> = std::collections::HashMap::new();
+                    let mut by_row: crate::fixhash::HashMap<usize, Vec<f64>> = crate::fixhash::HashMap::default();
                     for (k, &w) in mem.iter().enumerate() {
                         let lam = f1.col_sign[w as usize];
                         for &(i, a) in &p.cols[w as usize] {
@@ -305,7 +305,7 @@ pub fn try_fold_with(p: &MipProblem, verbose: bool, fl: &str) -> Option<MipFold>
                         }
                         // 新しい列が触れる行の成分
                         let mut roots: Vec<usize> = Vec::new();
-                        let mut seen_roots: std::collections::HashSet<usize> = std::collections::HashSet::new();
+                        let mut seen_roots: crate::fixhash::HashSet<usize> = crate::fixhash::HashSet::default();
                         for c in &s_cols {
                             for &(i, _) in c {
                                 let r = find(&mut dsu, i);
@@ -322,7 +322,7 @@ pub fn try_fold_with(p: &MipProblem, verbose: bool, fl: &str) -> Option<MipFold>
                             }
                         }
                         trial.extend(s_cols.iter().cloned());
-                        let mut remap: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+                        let mut remap: crate::fixhash::HashMap<usize, usize> = crate::fixhash::HashMap::default();
                         let local: Vec<Vec<(usize, f64)>> = trial
                             .iter()
                             .map(|c| {

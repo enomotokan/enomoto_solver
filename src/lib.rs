@@ -85,6 +85,7 @@ macro_rules! user_log {
     }};
 }
 
+pub mod fixhash;
 mod cancel;
 mod graph;
 mod log;

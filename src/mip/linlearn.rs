@@ -454,7 +454,7 @@ pub(crate) struct LinPool {
     /// 列 → その列を含む行の番号
     cols: Vec<Vec<u32>>,
     cap: usize,
-    keys: std::collections::HashSet<u64>,
+    keys: crate::fixhash::HashSet<u64>,
     clock: u64,
     /// 次の伝播で全部の行を調べる (整理で番号が変わったとき)
     pub all: bool,
@@ -1139,7 +1139,7 @@ pub(crate) struct Work {
     on: Vec<bool>,
     nz: Vec<usize>,
     /// 消さずに残した変更 (決定・遡れない理由): (列, 上限か) → 位置。位置を遡っても、この境界は残る
-    kept: std::collections::HashMap<(usize, bool), usize>,
+    kept: crate::fixhash::HashMap<(usize, bool), usize>,
     dec: Vec<usize>,
 }
 
