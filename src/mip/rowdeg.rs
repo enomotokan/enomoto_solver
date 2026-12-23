@@ -7,6 +7,8 @@
 //!
 //! 行ごとの族は、根のループで足したときの番号 ([`super::separation`] の `add_cut_rows` の `next_cut_id`) で覚える。
 //! ほかの経路で入った行 (再スタートの持ち込み・裏のループの写しなど) は「other」に数える。外側の主の根のループだけ (サブ MIP・裏のループは数えない)。
+//! 木の中 (主のスレッドの `age_cuts`、ノード数が 2 の冪を越えるたび) では、LP のカットの行の内訳と、根の終わりに退化していた行の
+//! 今の状態 (張り付き・緩い・退化・LP の外) を出す。
 
 use super::separation::sepprof::{NSRC, SRC_NAMES};
 use std::cell::RefCell;
@@ -14,6 +16,40 @@ use std::collections::HashMap;
 
 thread_local! {
     static FAM: RefCell<HashMap<u64, u8>> = RefCell::new(HashMap::new());
+    /// 根のループの終わりに退化していた行の番号 (木の中でどうなるかを追う)
+    static ROOT_DEG: RefCell<std::collections::HashSet<u64>> = RefCell::new(std::collections::HashSet::new());
+    /// 木の中で数えた最後のノード数 (2 の冪ごとに出す)
+    static LAST_NODE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// 根のループの終わりに退化していた行の番号を覚える
+pub(super) fn mark_root_degen(ids: Vec<u64>) {
+    ROOT_DEG.with(|r| *r.borrow_mut() = ids.into_iter().collect());
+    LAST_NODE.with(|c| c.set(0));
+}
+
+/// 根の終わりに退化していた行か
+pub(super) fn was_root_degen(id: u64) -> bool {
+    ROOT_DEG.with(|r| r.borrow().contains(&id))
+}
+
+/// 根の終わりに退化していた行の数
+pub(super) fn root_degen_len() -> usize {
+    ROOT_DEG.with(|r| r.borrow().len())
+}
+
+/// 木の中で、ノード数 `nodes` で数えるか (2 の冪を越えるたびに 1 回)
+pub(super) fn tree_tick(nodes: u64) -> bool {
+    LAST_NODE.with(|c| {
+        let last = c.get();
+        let next = if last == 0 { 1 } else { last * 2 };
+        if nodes >= next {
+            c.set(next.max(nodes.next_power_of_two()));
+            true
+        } else {
+            false
+        }
+    })
 }
 
 /// 診断を使うか
@@ -24,6 +60,7 @@ pub(super) fn on() -> bool {
 /// 根のループの始めに覚えを消す (再スタートの後は番号が 0 から振り直される)
 pub(super) fn reset() {
     FAM.with(|f| f.borrow_mut().clear());
+    ROOT_DEG.with(|r| r.borrow_mut().clear());
 }
 
 /// 足した行の族を覚える (`id0` から順に `fams` の数だけ)

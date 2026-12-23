@@ -326,3 +326,13 @@ jobs_p58dfm.json (札 p58f_def / p58f_dfm。nestwide の p58_def のログを上
   根のカットの時間の割合の上限 (time_cap) で止まったのは各回 1 本 (深さ 0 の表示、並列でない別の求解) だけで、止め方は subcutw_half が主。
 - 4T の並列のサブ MIP は別スレッドで始まる (spawn_submip) ので、m の記録には入らない (4T では e だけ)。
 - 結論: HEAD5 の門 (10teams が既定並み、かつ cmflsp50 で解が出る) を通る形はなかった。サブ MIP の根のカットの止め方だけでは両立しない。
+- 結論 (HEAD5、2026-12-23、閉じる): 外側の -sc を外す形 (nw_q = -sc + NODES_MULT=1 + TIME_FRAC=1 + TIME_MAX=1e9) は cmflsp50 が 5/5 だが、
+  止め方を賢くする形 (SUBCUTW の e・m、枠ありもなしも) はどれも種 1 で解なし。10teams とは両立しない。
+- src から消すもの (次の片付けでほかの不採用の試作とまとめて消す。今は残す):
+  - 印 `ENOMOTO_MIP_SUBCUTW` と関数 `subcutw` (src/mip/mod.rs)。
+  - src/mip/separation.rs の `root_cut_loop_inner`: `highs_stall` の `|| (self.params.submip && (subcutw('e') || subcutw('m')))`、
+    `scw`・`scw_m`・`scw_tk`・`scw_t0`・`scw_clk`・`scw_left`・`scw_rt`・`scw_wr`・`scw_r`・`scw_c0`・`scw_cut` とその判定 (`subcutw_half`・`subcutw_m`)、
+    ループの後の `SUBCUTW cut` の行と `SCW_STACK` の `root_end` の記録。
+  - src/mip/heuristics.rs: `NEST_RENS_HS`・`SCW_STACK`・`ScwFrame`・`SCW_HIST`・`scw_hist_get`、ノード上限の `NEST_RENS_HS` の分岐、
+    入れ子の RENS の `subcutw('r')` の時間の枠と `NEST_RENS_HS` の印、サブ MIP の始めの `SCW_STACK` の push、終わりの記録と `SUBCUTW sub` の行。
+  - src/mip/solver.rs `try_incumbent` の `SCW_STACK` の `first_node` の記録。
