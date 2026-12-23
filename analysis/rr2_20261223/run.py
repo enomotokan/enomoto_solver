@@ -25,6 +25,7 @@ atexit.register(_unmark); signal.signal(signal.SIGTERM, lambda *a: sys.exit(143)
 env0 = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
 env0["OPENBLAS_NUM_THREADS"] = "1"; env0["PYTHONPATH"] = str(WT / "python")
 for p, solver, seed, tl, tag, extra in JOBS:
+    extra = dict(extra); th = str(extra.pop("THREADS", "1"))
     if (tag, Path(p).stem if p.endswith(".mps") else p, seed, solver) in done: continue
     mps = Path(p) if p.endswith(".mps") else rb.fetch(p, MAIN / ".miplib_cache")
     if p.endswith(".mps"): p = Path(p).stem
@@ -35,9 +36,10 @@ for p, solver, seed, tl, tag, extra in JOBS:
         env["ENOMOTO_BENCH_HIGHS_LOG"] = "1"
         env["ENOMOTO_BENCH_HIGHS_OPT"] = ",".join(filter(None, [f"random_seed={seed}", extra.pop("HIGHS_OPT", "")]))
     env.update(extra)
+    if th != "1" and solver == "ours": env["ENOMOTO_MIP_THREADS"] = th
     t0 = time.time()
     try:
-        pr = subprocess.run([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), f"--worker-{solver}", str(mps), "--time-limit", str(tl), "--threads", "1"],
+        pr = subprocess.run([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), f"--worker-{solver}", str(mps), "--time-limit", str(tl), "--threads", th],
                             env=env, capture_output=True, text=True, timeout=tl * 1.5 + 120, cwd="/")
         out, errs, rc = pr.stdout, pr.stderr, pr.returncode
     except subprocess.TimeoutExpired as e:
@@ -51,5 +53,5 @@ for p, solver, seed, tl, tag, extra in JOBS:
     if res is None: res = {"status": "crash", "rc": rc}
     with gzip.open(LOGS / f"{tag}_{p}_s{seed}_{solver}.log.gz", "wt") as f: f.write(out + "\n" + errs)
     with open(OUT, "a") as f:
-        f.write(json.dumps({"tag": tag, "problem": p, "solver": solver, "seed": seed, "tl": tl, "env": extra, "src": SRC, "result": res, "wall": round(time.time() - t0, 1), "at": time.strftime("%m-%d %H:%M:%S")}) + "\n")
+        f.write(json.dumps({"tag": tag, "problem": p, "solver": solver, "seed": seed, "tl": tl, "threads": int(th), "env": extra, "src": SRC, "result": res, "wall": round(time.time() - t0, 1), "at": time.strftime("%m-%d %H:%M:%S")}) + "\n")
     print(tag, p, seed, solver, res.get("status"), res.get("time"), res.get("bound"), flush=True)
