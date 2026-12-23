@@ -14553,6 +14553,21 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - cargo test は push_checked で通した。
 - 戻すとき: `ENOMOTO_MIP_LCGHALT=0`・`ENOMOTO_MIP_BGHALT_PROVED=0`。
 
+## 2026-12-23: PRBEXT の延長を行の列挙・最初の P・固定と同値だけの得に絞る (`ENOMOTO_MIP_PRBEXT2` の既定を `efg` に、`=0`・`off` で前の形。利用者の承認、HEAD5 の依頼)
+
+記録: analysis/det1tfg_20261222/README.md の 9・13・14 節。`src/mip/mod.rs` の `prbext2`・`prbext_sweep_on`・`enumerate_rows`、`src/mip/prelcg.rs` の `PrbFirst`、`src/mip/lcg.rs` の列の探りの得。
+- 中身:
+  - `e`: 延長は行の列挙だけ。列の探りは今の上限で止まる。
+  - `f`: 延長は 1 回の解きの最初の P だけ。
+  - `g`: 延長に数える得は、固定した列 (下限 = 上限) と実際に消える同値の列だけ。境界を締めただけの得は数えない。
+- 根拠:
+  - 12-22 の PRBEXT で前処理が終わらない 4 問 (ns1760995・neos-5273874-yomtsa・neos-578379・triptim7) が、efg ですべて前処理を抜ける。
+  - ex9・ex10 の得は残る。P58 1T で道筋が動くのは mzzv42z だけ (efg/def 0.794)、58 問の比は 0.996。P58 4T (ef) は 0.970・解けた数 52/52。
+  - 先端での比べ (1T・種 1): mzzv42z 23.4 → 21.0 秒。yomtsa・triptim7 は `=0` で 120 秒の中で前処理を抜けず、既定では根の LP に入る。
+- 確かめ: check_default・fuzz 一式 1T・4T・cargo test (README の 14 節)。
+- 残る心配: reblock420 の 4T で、efg の 300 秒の下界が 3 つの種すべてで def より悪い (ノードは 2〜3 割少ない)。切り分けはまだ。
+- 戻すとき: `ENOMOTO_MIP_PRBEXT2=0`。
+
 ## 2026-12-22: PRELCG `P` の手間の上限を得で延ばす (`ENOMOTO_MIP_PRBEXT` を既定に、`=0`・`off` で前の形。HEAD5 の依頼、利用者の承認)
 
 記録: analysis/roottime_20261221/README.md の 7・8 節。`src/mip/mod.rs` の `prbext_on`・`enumerate_rows`、`src/mip/lcg.rs` の `ProbeCap::over_cap`・`last_gain_pw`。
