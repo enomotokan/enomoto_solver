@@ -24,6 +24,37 @@ pub(crate) fn on() -> bool {
 type Bd = Vec<(usize, f64, f64)>;
 
 /// 被約費用で締まる整数列の境界 (列, 新しい下限, 新しい上限)。`lo`・`up` は今の LP の列の境界、`gap` = 打ち切り値 − LP の値 (定数項込み)
+/// 反復の上限で止まった子 (`ENOMOTO_MIP_SBCAPLB` の安全な下界つき) の被約費用の締め。止めた時点の行の乗数 y の被約費用 `d` (y から作り直したもの)
+/// と、その y のラグランジュの下界 `z` からの `gap = 打ち切り値 - z` を使う。どの y でも `c·x >= z + Σ_j |d_j| (x_j と d_j の向きの境界の距離)` なので、
+/// 基底の状態によらず、`d_j > 0` なら下の境界から、`d_j < 0` なら上の境界から締まる (最適の子の [`rc_bounds`] と同じ丸め)
+pub(crate) fn rc_bounds_lag(is_int: &[bool], lo: &dyn Fn(usize) -> f64, up: &dyn Fn(usize) -> f64, d: &[f64], gap: f64) -> Bd {
+    let mut out = Vec::new();
+    if !(gap.is_finite() && gap >= 0.0) || d.len() < is_int.len() {
+        return out;
+    }
+    for j in 0..is_int.len() {
+        if !is_int[j] {
+            continue;
+        }
+        let (l, u) = (lo(j), up(j));
+        if l >= u {
+            continue;
+        }
+        if d[j] > 1e-7 && l.is_finite() {
+            let v = (l + gap / d[j] + FEASTOL).floor();
+            if v < u {
+                out.push((j, l, v.max(l)));
+            }
+        } else if d[j] < -1e-7 && u.is_finite() {
+            let v = (u - gap / (-d[j]) - FEASTOL).ceil();
+            if v > l {
+                out.push((j, v.min(u), u));
+            }
+        }
+    }
+    out
+}
+
 pub(crate) fn rc_bounds(is_int: &[bool], lo: &dyn Fn(usize) -> f64, up: &dyn Fn(usize) -> f64, b: &Basis, d: &[f64], gap: f64) -> Bd {
     let mut out = Vec::new();
     if !(gap.is_finite() && gap >= 0.0) {
@@ -334,7 +365,7 @@ pub(crate) fn proto_on() -> bool {
 
 /// 試作の数え: [候補 (やり直しも数える), 共通の締めを置いた候補, 置いた境界, 片側が閉じて分けた列を締めた, 両側が閉じて刈った, 解き直し (LP 解が外れた),
 /// 置いた強分枝のノード, 前の固定で固定されて飛ばした候補, やり直しの周, やり直しで置いた境界, ノード全体の伝播で矛盾して刈った, ノード全体の伝播で増えた境界]
-static P: [AtomicU64; 17] = [const { AtomicU64::new(0) }; 17];
+static P: [AtomicU64; 18] = [const { AtomicU64::new(0) }; 18];
 
 /// 試作の文字: `n` = 数えるだけで何も置かない (経路が既定と同じかの確かめ用)、`1` = 候補を 1 周だけ、`2` = 1 周の後、取っておいた子の締めで前の候補を固定が増えなくなるまでやり直す
 pub(crate) fn proto_mode() -> char {
@@ -386,7 +417,7 @@ pub(crate) fn proto_line() -> Option<String> {
     if !proto_on() {
         return None;
     }
-    let k = ["cands", "cands_placed", "bounds_placed", "fixed_by_closed_side", "pruned_both_closed", "resolves", "sb_nodes_placed", "skipped_fixed", "redo_passes", "redo_placed", "pruned_by_node_prop", "node_prop_bounds", "ns_child_lp", "ns_rc", "ns_rp_side", "ns_node_prop", "ns_clone"];
+    let k = ["cands", "cands_placed", "bounds_placed", "fixed_by_closed_side", "pruned_both_closed", "resolves", "sb_nodes_placed", "skipped_fixed", "redo_passes", "redo_placed", "pruned_by_node_prop", "node_prop_bounds", "ns_child_lp", "ns_rc", "ns_rp_side", "ns_node_prop", "ns_clone", "iterlim_children"];
     let body: Vec<String> = k.iter().enumerate().map(|(i, n)| format!("\"{n}\":{}", P[i].swap(0, Relaxed))).collect();
     Some(format!("SBLPP_PROTO {{{}}}", body.join(",")))
 }

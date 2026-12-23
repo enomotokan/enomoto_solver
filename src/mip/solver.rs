@@ -32019,6 +32019,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // `ENOMOTO_MIP_SBCAPLB` (既定)・診断 `ENOMOTO_MIP_SBERR`: 反復の上限で止まったときの双対からの下界を記録する
                 let caplb_prev = ((sbcaplb_on() || sberr_on()) && !self.params.submip).then(crate::simplex::mip_lp::safebd_push);
                 let sblpp_t0 = (sblpp || sbproto).then(Instant::now);
+                if sbproto {
+                    crate::simplex::mip_lp::take_stop_rc();
+                }
                 let st = self.lp.solve(&self.limits_k(sb_iter_limit, 1));
                 // 診断 `ENOMOTO_MIP_SBLPP_DIAG`: 最適まで解けた子の被約費用で締まる境界を置く (打ち切り値を越えた子は置かない)
                 if let Some(t0) = sblpp_t0 {
@@ -32043,6 +32046,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         if sblpp {
                             let (jlo, jup) = self.lp.col_bounds(j);
                             super::sblpp::child(self.p, j, is_up as usize, jlo, jup, list);
+                        }
+                    } else if sbproto && st == LpStatus::IterationLimit && sbcaplb_on() {
+                        // 試作: 反復の上限で止まった子も、止めた時点の y のラグランジュの下界とその y の被約費用で締める (SBCAPLB の安全な下界の上に載せる)
+                        if let Some((m, z, d)) = crate::simplex::mip_lp::take_stop_rc().filter(|r| r.0 == self.lp.num_rows()) {
+                            let _ = m;
+                            let gap = self.prune_limit() - (z + self.p.offset);
+                            if gap >= 0.0 {
+                                let t1 = Instant::now();
+                                let lp = &self.lp;
+                                let list = super::sblpp::rc_bounds_lag(&self.p.is_int, &|k| lp.col_bounds(k).0, &|k| lp.col_bounds(k).1, &d, gap);
+                                super::sblpp::proto_add(13, t1.elapsed().as_nanos() as u64);
+                                super::sblpp::proto_add(17, 1);
+                                sbproto_rc[is_up as usize] = Some(list);
+                            }
                         }
                     }
                 }
