@@ -428,11 +428,15 @@ pub(super) fn rhbudget_sub() -> bool {
     env_def!("ENOMOTO_MIP_RHBUDGET_SUB", "1").is_some()
 }
 
-/// 試作 `ENOMOTO_MIP_RHDIVE` (既定は切、analysis/dynparam_20261223/heurbudget.md、試作 G): 根の 3 つのダイビング (fractional・vector length・coefficient) を回さない。
-/// `0`: 外側の求解の根だけ回さない。`s`: サブ MIP の根でも回さない。既存のログ (既定の腕 548 本) では外側の根のダイビング 111 回で解 0。
-/// 未設定なら今と同じ (1 ビットも変えない)
+/// `ENOMOTO_MIP_RHDIVE` (2026-12-23 から既定 `o`、HEAD5 経由の利用者の判断「既定化」。analysis/dynparam_20261223/heurbudget.md、試作 G):
+/// 根の 3 つのダイビング (fractional・vector length・coefficient) を回さない。
+/// - `o` (既定): 外側の求解の根だけ回さない。既定の腕のログ 548 本で外側の根のダイビング 111 回は解 0。P58 では外側の根で回らない
+///   (暫定解が先にある) ので道筋は同じ。難問で 1〜62 秒を浮かせる (irish-electricity 62 秒・bab2 31 秒)。600 秒でも解・下界は変わらない。
+/// - `s` (試作): サブ MIP の根でも回さない (P58 1T 0.998 [0.973, 1.029]、道筋が変わる)。
+/// - `0`・`off`: 前の形 (どこでもダイビングを回す)。
+/// (試作のときは `0` が今の `o` だった。res_heurbudget.jsonl・res_rhd0_600.jsonl の rhd0 の腕は `=0` で回した)
 fn rhdive_off(submip: bool) -> bool {
-    env_str!("ENOMOTO_MIP_RHDIVE").is_some_and(|v| v == "s" || (v == "0" && !submip))
+    env_def!("ENOMOTO_MIP_RHDIVE", "o").is_some_and(|v| v == "s" || (v == "o" && !submip))
 }
 
 pub(super) fn rheur(c: char) -> bool {
@@ -10575,10 +10579,14 @@ pub(crate) fn rr2fix(c: char) -> bool {
 /// できていて、根 k でも根の再スタートを通しそうなとき ([`Solver::rr2_value`] が真)、前の根の再スタートの成果を見て通さない
 /// ([`Solver::rstprev_block`])。swath1 は s ([`rr2fix`]) で根の再スタートを 2〜4 回重ね、そのたびに根の LP の非零が増え (31489 → 63243)、
 /// 根の下界はほとんど伸びなかった (+0.0〜0.5、ギャップは約 38)。
-/// - `n`: 根 k の LP の非零 (固定でない列の、行の非零。`root LP size` の行と同じ数え方) が根 k−1 以上なら通さない (再スタートで LP が縮んでいない)
-/// - `b`: 根 k の下界 − 根 k−1 で再スタートを決めたときの下界が、そのときのギャップ (暫定解 − 下界) の 1% 未満なら通さない (決め打ちの 1%)
-/// - `r`: `b` の 1% を使わない形。前の再スタートで上がった下界 ÷ そのためにかかった秒 (根 k−1 で決めてから今まで) が、根 k−1 の判定で
-///   木に見込んだ速さ (そのときのギャップ ÷ 木の手間の見込み w、[`Solver::rr2_tree_work`]) に届かなければ通さない
+/// 条件は 2 つの組に分かれ、文字のある組の条件がすべて当たったときだけ通さない (組の中は「または」、組どうしは「かつ」)。
+/// - LP の組 `n`: 根 k の LP の非零 (固定でない列の、行の非零。`root LP size` の行と同じ数え方) が根 k−1 以上 (再スタートで LP が縮んでいない)
+/// - 下界の組 `b`・`r` (どちらかが当たれば当たり):
+///   - `b`: 根 k の下界 − 根 k−1 で再スタートを決めたときの下界が、そのときのギャップ (暫定解 − 下界) の 1% 未満 (決め打ちの 1%)
+///   - `r`: `b` の 1% を使わない形。前の再スタートで上がった下界 ÷ そのためにかかった秒 (根 k−1 で決めてから今まで) が、根 k−1 の判定で
+///     木に見込んだ速さ (そのときのギャップ ÷ 木の手間の見込み w、[`Solver::rr2_tree_work`]) に届かない
+/// 例: `nr` は「LP が縮まず、かつ下界の伸びの速さが木に届かない」ときだけ通さない (HEAD5 の指示 2026-12-23)。`r` だけは、turia の根 1
+/// (前の再スタートで非零 761355 → 77266〜120218 と縮んだのに、下界の伸び 0.2 で止めた) を止めてしまい、WS の得を減らした (146 → 186 秒)。
 /// `1` は `nb`。時計は [`rr2_now`] (1 スレッドは手間の秒)
 pub(crate) fn rstprev(c: char) -> bool {
     env_str!("ENOMOTO_MIP_RSTPREV").is_some_and(|v| v != "0" && v != "off" && (v.contains(c) || (v == "1" && (c == 'n' || c == 'b'))))
@@ -30248,6 +30256,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // (木は、同じ秒だけ LCG を止める)。待ちは初め 1 区切りで、前の測り直しからの窓でその腕の効率がもう一方以上なら 1 に戻し、下なら 2 倍
         if eff && lcgbank('R') && self.lcgb.as_ref().is_some_and(|b| b.e_n > 0.0) {
             let b = self.lcgb.as_mut().unwrap();
+            // 試作 `ENOMOTO_MIP_LCGBANK_RESET` ([`super::hybrid::lcgbank_reset`]): 暫定解が良くなったら LCG の待ちを初めに戻す
+            if super::hybrid::lcgbank_reset() && z != b.r_reset_z {
+                b.r_reset_z = z;
+                if b.r_le != 0 || b.r_lforced {
+                    b.r_le = 0;
+                    b.r_lforced = false;
+                    b.r_resets += 1;
+                    if self.params.verbose {
+                        eprintln!("MIP: LCGBANK_RESET: incumbent {z:?}: the LCG retry wait is back to 2^0 ({} resets, {now:.2}s)", b.r_resets);
+                    }
+                }
+            }
             if now < b.d_hold {
                 return false;
             }
@@ -32763,7 +32783,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // ノード全体で伝播する ([`Self::sbproto_apply`])。矛盾なら刈り、ノードの LP 解が切れたら強分枝をやめて解き直す
                     if sbproto {
                         if let [Some(r0), Some(r1)] = std::mem::take(&mut sbproto_rc) {
-                            match self.sbproto_apply(j, v, &r0, &r1, sbproto_x.as_deref(), &mut sbproto_cl) {
+                            match self.sbproto_apply(j, v, &r0, &r1, sbproto_x.as_deref(), &mut sbproto_cl, depth == 0) {
                                 Ok(n) => sbproto_placed += n,
                                 Err(act) => return act,
                             }
@@ -32968,7 +32988,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         if self.dom.lo[*j] >= self.dom.up[*j] {
                             continue;
                         }
-                        match self.sbproto_apply(*j, *v, r0, r1, sbproto_x.as_deref(), &mut sbproto_cl) {
+                        match self.sbproto_apply(*j, *v, r0, r1, sbproto_x.as_deref(), &mut sbproto_cl, depth == 0) {
                             Ok(n) => more += n,
                             Err(act) => return act,
                         }
@@ -33011,6 +33031,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         r1: &[(usize, f64, f64)],
         x: Option<&[f64]>,
         cl: &mut Option<(super::domain::Domain, usize)>,
+        root: bool,
     ) -> Result<usize, BranchAction> {
         super::sblpp::proto_add(0, 1);
         let (lo_j, up_j) = (self.dom.lo[j], self.dom.up[j]);
@@ -33094,6 +33115,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return Err(BranchAction::Prune);
         }
         super::sblpp::proto_add(11, (self.dom.stack_len() - n0) as u64);
+        // 数え (次の段の見積もり、何も変えない): 根のノードで共通の締めとそのノード伝播が新たに固定した整数列を集め、それを大域の固定に
+        // 足したとすると根の再スタートの判定 ([`Self::restart_expected`]) を越えるか (足さなければ越えないのに) を記録する
+        if root {
+            let p = self.p;
+            let newly: Vec<usize> = self.dom.changes_since(pos).map(|(c, _, _)| c).filter(|&c| p.is_int[c] && self.dom.lo[c] == self.dom.up[c]).collect();
+            let k = super::sblpp::root_fix_add(p, &newly, &|c| self.dom.global_lo[c] < self.dom.global_up[c]);
+            super::sblpp::proto_max(18, k as u64);
+            if !self.restart_expected(0) && self.restart_expected(k) {
+                super::sblpp::proto_max(19, 1);
+            }
+        }
         if let Some(x) = x {
             if (0..self.p.n).any(|k| x[k] < self.dom.lo[k] - FEASTOL || x[k] > self.dom.up[k] + FEASTOL) {
                 super::sblpp::proto_add(2, placed as u64);
@@ -40924,11 +40956,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.verbose {
             eprintln!(
                 "MIP: RSTPREV {tag}: root {} nonzeros {nnz:.0} vs previous {:.0}, root bound {lb:.6e} vs previous {:.6e} (gain {gain:.3e}, previous gap {:.3e}), \
-                 gain rate {rate:.3e}/s over {dt:.2}s vs tree rate {tree_rate:.3e}/s -> block n {n} b {b} r {r}",
-                self.params.restarts, pv.nnz, pv.lb, pv.gap
+                 gain rate {rate:.3e}/s over {dt:.2}s vs tree rate {tree_rate:.3e}/s -> block n {n} b {b} r {r} (rule {})",
+                self.params.restarts, pv.nnz, pv.lb, pv.gap, if rstprev('n') && (rstprev('b') || rstprev('r')) { "n and (b or r)" } else { "any" }
             );
         }
-        n || b || r
+        // 組ごと: 文字のある組の条件がすべて当たったら通さない (LP の組 n、下界の組 b・r)
+        let lp_grp = !rstprev('n') || n;
+        let lb_grp = !(rstprev('b') || rstprev('r')) || b || r;
+        lp_grp && lb_grp
     }
 
     /// [`rstprev`]: 今の根で再スタートを決めた記録を残す (次の根の LP が解けたら [`Self::rr2_root_done`] が前の根の記録に移す)
