@@ -3,9 +3,9 @@ import json
 A = {"def": {}}
 for s, f in (("h", 0.5), ("d", 2.0)):
     A["g1" + s] = {"ENOMOTO_T_U_HYPER_ABORT": 0.25 * f, "ENOMOTO_FTRAN_U_HYPER": 0.1 * f, "ENOMOTO_FTRAN_U_HYPER_TAU": 0.1 * f}
-    A["g2" + s] = {"ENOMOTO_T_BTRAN_HYPER_FRACTION": 0.1 * f, "ENOMOTO_BTRAN_L_SCATTER": 0.1 * f}
+    A["g2" + s] = {"ENOMOTO_T_BTRAN_HYPER_FRACTION": 0.1 * f}  # ENOMOTO_BTRAN_L_SCATTER は道筋が変わるので外した (btran_path.txt)
     A["g3" + s] = {"ENOMOTO_T_PRICE_LIST_DENSITY": 0.1 * f, "ENOMOTO_T_PRICE_DENSE_RESULT": 1.0 * f, "ENOMOTO_T_XB_LIST_DENSITY": 0.3 * f}
-NL = {"ran14x18-disj-8": 1200, "neos-1456979": 300, "neos-860300": 100, "neos-911970": 3000, "roll3000": 1200, "qiu": 1500, "noswot": 5000}  # 長い問題はノード数で止める
+NL = {"ran14x18-disj-8": 400, "neos-1456979": 100, "neos-860300": 100, "neos-911970": 1000, "roll3000": 400, "qiu": 500, "noswot": 2000, "binkar10_1": 800}  # 長い問題はノード数で止める
 ex = lambda p, e: {k: str(v) for k, v in {**e, **({"ENOMOTO_MIP_NODE_LIMIT": NL[p]} if p in NL else {})}.items()}
 def jobs(ps, arms, seeds, reps):
     out = []; n = 0; ks = list(arms)
