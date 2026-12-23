@@ -6,7 +6,7 @@
 //! 入力は行ごとの隣接リスト `adj: &[Vec<usize>]` (行番号 → 非零のある列番号) だけで、
 //! 値や右辺など呼び出し側固有の構造は仮定しない。
 
-use std::collections::HashMap;
+use crate::fixhash::HashMap;
 
 /// `adj` が定める二部グラフで、行 `0..adj.len()` と列 `0..n_cols` の最大マッチングを
 /// Kuhn 法 (増加路探索の繰り返し。最悪 `O(行数 * nnz)`) で求める。各行について DFS で
@@ -337,7 +337,7 @@ mod tests {
         let adj = vec![vec![0, 1], vec![1, 2], vec![0, 1, 2]];
         let m = max_bipartite_matching(&adj, 3);
         assert!(m.iter().all(|c| c.is_some()), "expected every row matched: {m:?}");
-        let cols: std::collections::HashSet<usize> = m.iter().map(|c| c.unwrap()).collect();
+        let cols: crate::fixhash::HashSet<usize> = m.iter().map(|c| c.unwrap()).collect();
         assert_eq!(cols.len(), 3, "matched columns must be distinct: {m:?}");
     }
 

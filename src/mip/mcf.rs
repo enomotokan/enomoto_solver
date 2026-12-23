@@ -17,7 +17,7 @@
 //! ([`super::cuts::generate_cuts`]) に通す。行の活動量の列 (スラック) を含めた形で集約するので、検出が外れていても
 //! できる行はいつでも妥当で、外れは強さにしか効かない。
 
-use std::collections::HashMap;
+use crate::fixhash::HashMap;
 
 use super::problem::MipProblem;
 
@@ -284,7 +284,7 @@ pub(crate) enum RowFate {
 /// 補った行 (MCF_REPAIR) や隠れた網を持つ網は写さない。戻り値: (網, aux, [LP に一致した行, aux にした行, 外した品種, 容量なしにした弧])
 pub(crate) fn carry_nets(nets: &[McfNetwork], fate: &dyn Fn(usize) -> RowFate, m: usize) -> (Vec<McfNetwork>, Vec<(Vec<(usize, f64)>, f64)>, [usize; 4]) {
     let mut aux: Vec<(Vec<(usize, f64)>, f64)> = Vec::new();
-    let mut auxidx: HashMap<usize, usize> = HashMap::new();
+    let mut auxidx: HashMap<usize, usize> = HashMap::default();
     let mut st = [0usize; 4];
     let mut out = Vec::new();
     for g0 in nets {
@@ -447,7 +447,7 @@ fn mcf_time(tag: &str, t0: std::time::Instant) {
 pub(super) fn extract(p: &MipProblem) -> (Vec<McfNetwork>, McfStats) {
     let (mut nets, mut st) = extract_repair(p);
     if st.fail != "deadline" && hidnet_mode().is_some_and(|v| v.contains('a')) {
-        let used: std::collections::HashSet<usize> = nets.iter().flat_map(|g| g.rows()).collect();
+        let used: crate::fixhash::HashSet<usize> = nets.iter().flat_map(|g| g.rows()).collect();
         let hid = super::hidnet::networks(p, &used);
         st.hidden = hid.len();
         st.hidden_nodes = hid.iter().map(|g| g.nnodes).sum();
@@ -672,7 +672,7 @@ fn missing_node_rows(p: &MipProblem) -> Option<(usize, Vec<(Vec<(usize, f64)>, f
         return None;
     }
     let ncom = d.ncom;
-    let mut acc: Vec<HashMap<usize, f64>> = vec![HashMap::new(); ncom];
+    let mut acc: Vec<HashMap<usize, f64>> = vec![HashMap::default(); ncom];
     let mut lo = vec![0.0f64; ncom];
     let mut up = vec![0.0f64; ncom];
     let mut comb: Vec<Vec<(usize, f64)>> = vec![Vec::new(); ncom];
@@ -1668,7 +1668,7 @@ impl Data<'_> {
         if !self.directed {
             thr *= 2;
         }
-        let mut cnt: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
+        let mut cnt: HashMap<(i32, i32), Vec<usize>> = HashMap::default();
         for c in 0..self.p.n {
             if self.colcom[c] < 0 || self.colarc[c] >= 0 {
                 continue;
@@ -1873,7 +1873,7 @@ impl McfNetwork {
     /// 弧の余裕と双対値で節点の組を縮めて `ncl` 個の塊にする (SCIP の `nodepartitionCreate` と `nodepairqueueCreate`)
     fn partition(&self, lp_rows: &[Vec<(usize, f64)>], act: &[f64], rlo: &[f64], rup: &[f64], duals: &[f64], ncl: usize) -> Partition {
         let nn = self.nnodes;
-        let mut pairs: HashMap<(usize, usize), f64> = HashMap::new();
+        let mut pairs: HashMap<(usize, usize), f64> = HashMap::default();
         for a in 0..self.narcs() {
             let (s, t) = (self.arc_src[a], self.arc_tgt[a]);
             if s < 0 || t < 0 {
@@ -2296,7 +2296,7 @@ mod tests {
     #[test]
     fn hidden_networks_from_incidence() {
         let (p, nv, na) = network_design();
-        let nets = super::super::hidnet::networks(&p, &std::collections::HashSet::new());
+        let nets = super::super::hidnet::networks(&p, &crate::fixhash::HashSet::default());
         assert_eq!(nets.len(), 3);
         for g in &nets {
             assert_eq!((g.nnodes, g.ncom, g.narcs()), (nv, 1, na));
@@ -2314,7 +2314,7 @@ mod tests {
             assert_eq!(rs.len(), w.len());
         }
         // 今の網の行と重なる成分は足さない
-        let used: std::collections::HashSet<usize> = (0..nv).collect();
+        let used: crate::fixhash::HashSet<usize> = (0..nv).collect();
         assert_eq!(super::super::hidnet::networks(&p, &used).len(), 2);
     }
 }

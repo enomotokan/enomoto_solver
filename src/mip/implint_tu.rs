@@ -437,7 +437,7 @@ pub fn implied_integers_tu2_opt(p: &MipProblem, base: &[bool], use_red: bool) ->
     if tu_flag_e() {
         let bad_roots: Vec<usize> = (0..n).filter(|&j| cand[j] && find(&mut uf, j) == j && comp_bad[j]).collect();
         if !bad_roots.is_empty() {
-            let mut rows_of: std::collections::HashMap<usize, Vec<usize>> = bad_roots.iter().map(|&r| (r, Vec::new())).collect();
+            let mut rows_of: crate::fixhash::HashMap<usize, Vec<usize>> = bad_roots.iter().map(|&r| (r, Vec::new())).collect();
             for i in 0..m {
                 if let Some(&(j0, _)) = crow[i].first() {
                     let r = find(&mut uf, j0);
@@ -453,7 +453,7 @@ pub fn implied_integers_tu2_opt(p: &MipProblem, base: &[bool], use_red: bool) ->
                     continue;
                 }
                 // 列を詰めた番号に直す
-                let mut lid: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+                let mut lid: crate::fixhash::HashMap<usize, usize> = crate::fixhash::HashMap::default();
                 let rows: Vec<Vec<(usize, i8)>> = rs
                     .iter()
                     .map(|&i| {

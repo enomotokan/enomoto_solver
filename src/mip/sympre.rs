@@ -257,7 +257,7 @@ fn detect_d1(p: &MipProblem, time_cap: f64, max_tries: usize, work_cap: u64, log
     };
     let lift = |img: &mut Vec<usize>| -> bool {
         // img: 長さ nv + 1 (列は埋まっている。行は usize::MAX)。核の行を写す
-        let mut table: std::collections::HashMap<u64, Vec<usize>> = std::collections::HashMap::new();
+        let mut table: crate::fixhash::HashMap<u64, Vec<usize>> = crate::fixhash::HashMap::default();
         let key = |i: usize, f: &dyn Fn(usize) -> usize| -> u64 {
             let mut e: Vec<(usize, u64)> = p.rows[i].iter().filter(|&&(j, _)| alive[j]).map(|&(j, a)| (f(j), fbits(a))).collect();
             e.sort_unstable();
@@ -288,7 +288,7 @@ fn detect_d1(p: &MipProblem, time_cap: f64, max_tries: usize, work_cap: u64, log
         }
         true
     };
-    let mut row_counts: std::collections::HashMap<u64, i64> = std::collections::HashMap::new();
+    let mut row_counts: crate::fixhash::HashMap<u64, i64> = crate::fixhash::HashMap::default();
     {
         let mut tmp: Vec<(usize, f64)> = Vec::new();
         for i in 0..m {
@@ -328,7 +328,7 @@ fn detect_d1(p: &MipProblem, time_cap: f64, max_tries: usize, work_cap: u64, log
         }
     }
     {
-        let mut same: std::collections::HashMap<u64, Vec<usize>> = std::collections::HashMap::new();
+        let mut same: crate::fixhash::HashMap<u64, Vec<usize>> = crate::fixhash::HashMap::default();
         for &i in &core_rows {
             if kids[n + i].is_empty() {
                 continue;
@@ -401,7 +401,7 @@ pub(super) fn probe(
     cells: &[Vec<usize>],
     uf: &mut [usize],
     generators: &mut Vec<Vec<usize>>,
-    row_counts: &std::collections::HashMap<u64, i64>,
+    row_counts: &crate::fixhash::HashMap<u64, i64>,
     caps: (std::time::Instant, f64, (u64, u64)),
     part: Option<&mut (symmetry::Part, (symmetry::PartScratch, symmetry::PartScratch, Vec<u8>))>,
 ) {
@@ -415,7 +415,7 @@ pub(super) fn probe(
     let g0 = generators.len();
     let (mut tried, mut done, mut stopped) = (0usize, 0usize, false);
     let groups = |c: &[u64]| {
-        let mut mm: std::collections::HashMap<u64, Vec<usize>> = std::collections::HashMap::new();
+        let mut mm: crate::fixhash::HashMap<u64, Vec<usize>> = crate::fixhash::HashMap::default();
         for (j, &x) in c.iter().enumerate() {
             mm.entry(x).or_default().push(j);
         }
@@ -515,7 +515,7 @@ fn probe_part(
     cells: &[Vec<usize>],
     uf: &mut [usize],
     generators: &mut Vec<Vec<usize>>,
-    row_counts: &std::collections::HashMap<u64, i64>,
+    row_counts: &crate::fixhash::HashMap<u64, i64>,
     t0: std::time::Instant,
     time_cap: f64,
     work_end: (u64, u64),
