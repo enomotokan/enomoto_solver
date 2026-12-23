@@ -89,7 +89,7 @@ HNG2 の段 2 から: I ALNS-CP の 1 回の上限 FMjE・J OBJPROBE の門と�
 
 | 記号 | 候補 | 担当 | 当たる頻度 (P58 種 1、dc.md) | 今 |
 |---|---|---|---|---|
-| A | 衝突の節の長さ `conflict_max_len_of` | GtSC | 11/56 (eil33-2・bppc4-08 が主) | 型 (c) として閉じる提案 (conflen.md 3・4 節): half/def 0.947 [0.894, 0.996]・dbl/def 0.974 [0.913, 1.030] で「分かれる」だが、3 種でそろうのは timtab1 (half)・qiu (dbl) だけで、その 2 問でも区切りごとの節の使われた割合は良い腕と逆を指す (得は道筋の変化から)。P58 60 秒の half/def は 1.041 で定数の直しも言えない |
+| A | 衝突の節の長さ `conflict_max_len_of` | GtSC | 11/56 (eil33-2・bppc4-08 が主) | 閉じた (型 (c)、conflen.md 3・4・4.1 節。定数の直しの確かめで 4T・種 1 の half/def 1.036 [0.997, 1.076]、timtab1 は 1T と逆向き): half/def 0.947 [0.894, 0.996]・dbl/def 0.974 [0.913, 1.030] で「分かれる」だが、3 種でそろうのは timtab1 (half)・qiu (dbl) だけで、その 2 問でも区切りごとの節の使われた割合は良い腕と逆を指す (得は道筋の変化から)。P58 60 秒の half/def は 1.041 で定数の直しも言えない |
 | B | 衝突解析の手間の割合・池 | HwBw | `CONFLICT_TIME_FRAC` は 0/51 | confbudget.md: `CONFLICT_TIME_FRAC` は半分でも休み 0 で閉じる案、池の大きさ 5000 は上書き 0。年齢 1000 は当たる (gen-ip002・054 で池の伝播 7〜9 秒に使われた節 0.3〜1.2%)。年齢を群ごとの使われ方で決める形を HEAD5 に諮り中 |
 | C | 木の分離の入り切り・予算 | HsTC | 8/28・21/28 | treesep.md: 試作 TSBE の第 1 版は分離を止めすぎて逆向き (noswot 14.5 → 21 秒、kasai 111 → 163 秒)。段 3 (15 問 × 7 腕 × 種 1〜3) を回し中 |
 | D | 強分枝の打ち切り (PLSB・`SB_LOOKAHEAD`)・`MAXCAND` | Ewwj | MAXCAND 7/34。LOOKAHEAD の 0/34 は数えの誤り (既定は PLSB、dc.md の訂正) | 閉じる提案 (strongbr.md): 既定は PLSB `gxu` (動的)。PLSB=0・lookahead の半分・2 倍・試作 SBSTOP とも揺れの中 (13 問 × 種 1・2、1T lah 1.040・lad 1.052・pl0 1.007・sbs 1.011、4T 0.944・0.994・0.935・0.995)。1T と 4T で向きがそろわず型 (c) |
