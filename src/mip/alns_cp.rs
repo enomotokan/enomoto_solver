@@ -588,8 +588,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     is_free[j] = true;
                 }
                 // 2 値 → その大 M の行、非 2 値の列 → それを含む大 M の行
-                let mut by_bin: std::collections::HashMap<usize, Vec<usize>> = std::collections::HashMap::new();
-                let mut by_other: std::collections::HashMap<usize, Vec<usize>> = std::collections::HashMap::new();
+                let mut by_bin: crate::fixhash::HashMap<usize, Vec<usize>> = crate::fixhash::HashMap::default();
+                let mut by_other: crate::fixhash::HashMap<usize, Vec<usize>> = crate::fixhash::HashMap::default();
                 for (q, &(i, b)) in rows.iter().enumerate() {
                     if !is_free[b] {
                         continue;
@@ -607,8 +607,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 bins.sort_unstable();
                 let target = ((d * bins.len() as f64).ceil() as usize).clamp(1, bins.len());
-                let mut taken: std::collections::HashSet<usize> = std::collections::HashSet::new();
-                let mut seen_o: std::collections::HashSet<usize> = std::collections::HashSet::new();
+                let mut taken: crate::fixhash::HashSet<usize> = crate::fixhash::HashSet::default();
+                let mut seen_o: crate::fixhash::HashSet<usize> = crate::fixhash::HashSet::default();
                 let mut out: Vec<usize> = Vec::new();
                 let mut start: Vec<usize> = bins.clone();
                 self.alns_cp_shuffle(&mut start);

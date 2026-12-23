@@ -113,14 +113,14 @@ pub(crate) fn detect(p: &MipProblem) -> Vec<Assign> {
             in_comp[i] = true;
         }
         let mut a = Assign::default();
-        let mut node_of = std::collections::HashMap::new();
+        let mut node_of = crate::fixhash::HashMap::default();
         for &i in &comp {
             let s = color[i] as usize;
             node_of.insert(i, a.eq[s].len() as u32);
             a.eq[s].push(kind[i] == Some(true));
             a.row[s].push(Some(i));
         }
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = crate::fixhash::HashSet::default();
         'cols: for &i in &comp {
             for &(j, _) in &p.rows[i] {
                 if !seen.insert(j) {

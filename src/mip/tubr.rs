@@ -187,7 +187,7 @@ fn bad_components(p: &MipProblem, cand: &[bool], use_net: bool) -> Vec<Vec<usize
         }
         x
     }
-    let mut comp_rows: std::collections::HashMap<usize, Vec<usize>> = std::collections::HashMap::new();
+    let mut comp_rows: crate::fixhash::HashMap<usize, Vec<usize>> = crate::fixhash::HashMap::default();
     for r in &p.rows {
         let mut first = None;
         for &(j, _) in r {
@@ -212,7 +212,7 @@ fn bad_components(p: &MipProblem, cand: &[bool], use_net: bool) -> Vec<Vec<usize
     }
     let mut bad = Vec::new();
     for (_root, rows) in comp_rows {
-        let mut lid: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+        let mut lid: crate::fixhash::HashMap<usize, usize> = crate::fixhash::HashMap::default();
         let mut cols: Vec<Vec<(usize, f64)>> = Vec::new();
         for (k, &i) in rows.iter().enumerate() {
             for &(j, a) in &p.rows[i] {
