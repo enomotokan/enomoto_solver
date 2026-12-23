@@ -84,3 +84,17 @@ S = [f"- 組 {len(pairs)}。解けた数 def {solved['def']} / rinc {solved['rin
      f"- 解探しの手間の和 (全組): heur ticks def {sum(by[(p,s,'def')]['heur'] or 0 for p,s in pairs)} / rinc {sum(by[(p,s,'rinc')]['heur'] or 0 for p,s in pairs)}、ALNS-CP の呼び出し def {sum(by[(p,s,'def')]['alns'] for p,s in pairs)} / rinc {sum(by[(p,s,'rinc')]['alns'] for p,s in pairs)}、sub-MIP def {sum(by[(p,s,'def')]['subs'] for p,s in pairs)} / rinc {sum(by[(p,s,'rinc')]['subs'] for p,s in pairs)}、RSTINC の FJ の秒の和 {sum(by[(p,s,'rinc')]['fj_s'] for p,s in pairs):.3f} ({sum(by[(p,s,'rinc')]['fj_n'] for p,s in pairs)} 回)。"]
 open(D / "parse.md", "w").write("\n".join(S) + "\n\n" + "\n".join(L) + "\n")
 print("\n".join(S)); print("\n".join(L))
+
+# 時間の比 (rinc/def): (時間+1) の幾何平均 (時間切れは 600 秒)。区間は組を引き直すブートストラップの 95% (2 万回、種 0)。
+# 問題ごとの表: 種 1〜3 の (def → rinc) の秒・最後の解。
+import math, random
+lr = [math.log((min(by[(p, s, "rinc")]["time"], TL) + 1) / (min(by[(p, s, "def")]["time"], TL) + 1)) for p, s in pairs]
+rng = random.Random(0)
+bs = sorted(math.exp(sum(rng.choice(lr) for _ in lr) / len(lr)) for _ in range(20000))
+R = [f"- 時間の比 (rinc/def、(時間+1) の幾何平均、時間切れは 600 秒): {len(pairs)} 組で {math.exp(sum(lr)/len(lr)):.3f} [{bs[500]:.3f}, {bs[19499]:.3f}] (組を引き直すブートストラップの 95%)。",
+     "", "| 問題 | 種 1 def → rinc | 種 2 def → rinc | 種 3 def → rinc |", "|---|---|---|---|"]
+cell = lambda o: f"{'opt' if o['status']=='optimal' else 'TL'} {o['time']:.1f}s {g(o['obj'])}"
+for p in sorted({p for p, _ in pairs}):
+    R.append(f"| {p} | " + " | ".join(f"{cell(by[(p,s,'def')])} → {cell(by[(p,s,'rinc')])}" if (p, s) in pairs else "-" for s in (1, 2, 3)) + " |")
+open(D / "parse.md", "a").write("\n" + "\n".join(R) + "\n")
+print("\n".join(R))
