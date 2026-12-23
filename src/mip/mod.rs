@@ -10475,11 +10475,14 @@ fn prr_early_return(prob: MipProblem, postsolve: Vec<crate::presolve::PostsolveS
     Some(Presolved::Reduced { prob, postsolve, scaling })
 }
 
-/// 試作 `ENOMOTO_MIP_PRR_SMALLER=1` (既定は切、analysis/dynparam_20261223/prrepeat.md の 5 節): かけ直した前処理の結果を、行が
+/// `ENOMOTO_MIP_PRR_SMALLER` (2026-12-23 に既定で入、`=0`・`off` で前の形 (行が `PRR_MIN_ROW_FRAC` の割合より減らなければ捨てる)。
+/// 利用者の承認・HEAD5 の依頼、analysis/dynparam_20261223/prrepeat.md の 5 節): かけ直した前処理の結果を、行が
 /// `PRR_MIN_ROW_FRAC` の割合より減ったかでなく、問題が小さくなったか (行・列・非零のどれも増えず、どれかが減った) で採る。
-/// かけ直しの手間はもう払った後なので、小さくなった問題を捨てる理由は道筋の害 (prr_harm_20261106 の drayage-25-23) だけだった
+/// かけ直しの手間はもう払った後なので、小さくなった問題を捨てる理由は道筋の害 (prr_harm_20261106 の drayage-25-23) だけだった。
+/// 捨てると、かけ直しの中のプロービングが得た固定・締め・含意も捨てる (30n20b8 で LCG が閉じるまでの矛盾が 6.5 倍、5.5 節)。
+/// 8 問 × 種 1〜3: 1T 0.853・4T 0.909、P58 に直して 1T 0.978・4T 0.987
 fn prr_smaller() -> bool {
-    env_str!("ENOMOTO_MIP_PRR_SMALLER").is_some_and(|v| !v.is_empty() && v != "0")
+    !matches!(env_str!("ENOMOTO_MIP_PRR_SMALLER"), Some("0") | Some("off"))
 }
 
 /// かけ直した結果 `p2` を捨てるか (元の問題 `p`)。既定は行の減りが `min_frac` の割合未満なら捨てる。[`prr_smaller`] なら小さくなっていなければ捨てる
@@ -15011,7 +15014,8 @@ thread_local! {
     pub(super) static PRBEXT_P_FIRST: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
 }
 
-/// 試作 `ENOMOTO_MIP_PRBEXT2` (既定は切、analysis/det1tfg_20261222 の 9.4 節、親 HEAD5 の判断で 3+4。重い行・列で毎回上限を見る `b` は ns1760995 で効かなかったので外した): PRBEXT の延長の歯止め。文字で選ぶ。`1` は全部。
+/// `ENOMOTO_MIP_PRBEXT2` (**2026-12-23 に `efg` で既定にした** (利用者の承認、親 HEAD5 の依頼)。`=0`・`off` で前の形 (PRBEXT の延長をそのまま使う)。
+/// analysis/det1tfg_20261222 の 9.4・13・14 節。親 HEAD5 の判断で 3+4 と `g`。重い行・列で毎回上限を見る `b` は ns1760995 で効かなかったので外した): PRBEXT の延長の歯止め。文字で選ぶ。`1` は全部。
 /// 値は足さない (延長の規則は PRBEXT のまま、延ばす所を絞るだけ)。ns1760995 1T は PRBEXT で前処理が 556 秒・時間の上限を越えた
 /// - `e`: 延長は行の列挙 ([`enumerate_rows`]) だけにし、列の探り (`lcg.rs` の `probe_sweep`) は基準の上限で止める
 ///   (ex9・ex10 の得はほぼ全部が行の列挙。ns1760995 は列の探りの延長が 1 回目の P で 360〜500 秒)
@@ -15019,7 +15023,7 @@ thread_local! {
 /// - `g`: 行の列挙の延長に数える得を、固定した列と実際に消える同値の列だけにする (境界を締めただけでは数えない。neos-5273874-yomtsa 1T は
 ///   0-1 でない整数列の締めが 16 行ごとに 1700〜3400 本出続け、`ef` でも延長が止まらなかった。README 13 節)
 pub(crate) fn prbext2(c: char) -> bool {
-    env_def!("ENOMOTO_MIP_PRBEXT2", "").is_some_and(|v| v.contains(c) || v.contains('1'))
+    env_def!("ENOMOTO_MIP_PRBEXT2", "efg").is_some_and(|v| v.contains(c) || v.contains('1'))
 }
 
 /// 行の列挙の延長 (PRBEXT) を使うか ([`prbext_on`] と、[`prbext2`] の `f` の最初の `P` か)
