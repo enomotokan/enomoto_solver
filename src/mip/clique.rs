@@ -717,6 +717,11 @@ impl CliqueGraph {
         self.adj[u as usize].len() + if self.lit_crows.is_empty() { 0 } else { self.lit_crows[u as usize].iter().map(|&r| self.crows[r as usize].len()).sum() }
     }
 
+    /// 文字 `u` を含むクリークの表 (`crows`) の番号 (昇順)。表がなければ空 (診断 `ENOMOTO_MIP_DIAG_CLIQACT` の分け方で使う)
+    pub(crate) fn lit_cliques(&self, u: u32) -> &[u32] {
+        self.lit_crows.get(u as usize).map_or(&[], |v| v.as_slice())
+    }
+
     /// `ENOMOTO_MIP_CLQROW` の長い行の数 (診断の表示用)
     pub fn num_long_rows(&self) -> usize {
         self.crows.len()
