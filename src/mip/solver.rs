@@ -23171,6 +23171,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
             } else {
                 prop_ok
             };
+            // 診断 `ENOMOTO_MIP_DIAG_S3SHADOW` ([`super::s3shadow`]): 連続列の小さな締めも採っていたら何が起きたか (境界は変えない)
+            let mut s3_shadow = (prop_ok && node.depth > 0 && !self.params.submip && super::s3shadow::on()).then(|| {
+                let r = self.dom.s3_shadow(self.p);
+                super::s3shadow::note(&r);
+                r
+            });
             self.nl_after_prop();
             if !prop_ok {
                 // `4`: 伝播で閉じたノードは、そのノードで LCG の節の締めがあれば数える。`5`・`6`: 矛盾の行で使った境界に LCG 由来の印があれば数える
@@ -23509,7 +23515,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let _ = crate::simplex::slope_intercept_dual::take_range_slack();
                     crate::simplex::slope_intercept_dual::set_range_slack_active(true);
                 }
+                let s3_k0 = s3_shadow.is_some().then(crate::ticks::work_clock);
                 let mut st = { let _g = det_l_guard(); self.lp.solve(&capped(self, iter_limit)) };
+                if let (Some(r), Some(k0)) = (s3_shadow.take(), s3_k0) {
+                    let w = crate::ticks::work_clock() - k0;
+                    let opt = st == LpStatus::Optimal;
+                    let pruned = matches!(st, LpStatus::Infeasible | LpStatus::ObjectiveBound) || (opt && self.lp.objective() + self.p.offset >= self.prune_limit());
+                    let x = (opt && !pruned).then(|| self.lp.col_values());
+                    super::s3shadow::note_lp(&r, pruned, x.as_deref(), w);
+                }
                 if rs_mode {
                     crate::simplex::slope_intercept_dual::set_range_slack_active(false);
                 }
