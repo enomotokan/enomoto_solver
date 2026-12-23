@@ -11,6 +11,8 @@
 pub(crate) mod lp;
 pub(crate) mod idxset;
 pub(crate) mod rootcpu;
+// 診断 `ENOMOTO_MIP_DIAG_ROOTCUTS` (analysis/proofcmp_20261222 の 8.4 節、道筋は変えない)
+pub(crate) mod rootcutdiag;
 // 試作 `ENOMOTO_MIP_FACTOR` (既定オフ、analysis/factor_20261202): 共通部分のくくり出し
 pub(crate) mod factor;
 // 前処理の限界の効率の記録 (くくり出しの打ち切りの比べ先、analysis/factor_20261202・analysis/longpre_20261202 と共有)
