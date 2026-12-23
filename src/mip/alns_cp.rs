@@ -130,29 +130,12 @@ fn arm_on(k: usize) -> bool {
         10 => super::lcgnbr::on(),
         11 => false,
         12 => arms_has('b'),
-        HS => super::hstree::on(),
         17 => arms_has('p'),
         _ => false,
     }
 }
 
 /// 近傍の作り方 ([`Solver::alns_cp_build`] の返り値)。d の上げ下げ・利得・UCB は近傍によらず [`Solver::alns_cp_run`] で共通
-/// 試作 `ENOMOTO_MIP_HSTREE` ([`super::hstree`]) の近傍 `hsrins` の番号 (木の中だけ。[`Solver::alns`] が [`Solver::hs_tree_run`] を呼ぶ)
-pub(crate) const HS: usize = 13;
-
-/// 近傍 `k` の 1 回分の結果を記録する (回数・手間・利得。[`super::hstree`] の近傍は [`Solver::alns_cp_run`] を通らないので)
-pub(crate) fn record(k: usize, dt: f64, gain: f64, solved: bool, improved: bool) {
-    let mut s = state();
-    if solved {
-        s.solved[k] += 1;
-    }
-    if improved {
-        s.improved[k] += 1;
-    }
-    s.work[k] += dt;
-    s.add_gain(k, gain);
-}
-
 pub(crate) enum Nbhd {
     /// 外す整数列 (残りの動ける整数列は暫定解の値に固定、連続列は元の境界のまま)
     Relax(Vec<usize>),
@@ -200,18 +183,18 @@ impl Adaptive {
 }
 
 pub(crate) const NAMES: [&str; NARM] = [
-    "rins", "random", "graph", "xo", "guide", "rnd_cst", "graph_cst", "crossover", "dins", "mutation", "lcgnbr", "unused11", "bigm", "hsrins", "nb14", "unused15", "nb16", "packdp",
+    "rins", "random", "graph", "xo", "guide", "rnd_cst", "graph_cst", "crossover", "dins", "mutation", "lcgnbr", "unused11", "bigm", "unused13", "nb14", "unused15", "nb16", "packdp",
 ];
 pub(crate) const NARM: usize = 18;
 /// `heur_label` (木の中・根のカットの合間)
 pub(crate) const TREE_LABELS: [&str; NARM] = [
     "tree ALNS-CP rins", "tree ALNS-CP random", "tree ALNS-CP graph", "tree ALNS-CP xo", "tree ALNS-CP guide", "tree ALNS-CP rnd_cst", "tree ALNS-CP graph_cst",
-    "tree ALNS-CP crossover", "tree ALNS-CP dins", "tree ALNS-CP mutation", "tree ALNS-CP lcgnbr", "tree ALNS-CP unused11", "tree ALNS-CP bigm", "tree ALNS-CP hsrins",
+    "tree ALNS-CP crossover", "tree ALNS-CP dins", "tree ALNS-CP mutation", "tree ALNS-CP lcgnbr", "tree ALNS-CP unused11", "tree ALNS-CP bigm", "tree ALNS-CP unused13",
     "tree ALNS-CP nb14", "tree ALNS-CP unused15", "tree ALNS-CP nb16", "tree ALNS-CP packdp",
 ];
 const ROOT_LABELS: [&str; NARM] = [
     "root ALNS-CP rins", "root ALNS-CP random", "root ALNS-CP graph", "root ALNS-CP xo", "root ALNS-CP guide", "root ALNS-CP rnd_cst", "root ALNS-CP graph_cst",
-    "root ALNS-CP crossover", "root ALNS-CP dins", "root ALNS-CP mutation", "root ALNS-CP lcgnbr", "root ALNS-CP unused11", "root ALNS-CP bigm", "root ALNS-CP hsrins",
+    "root ALNS-CP crossover", "root ALNS-CP dins", "root ALNS-CP mutation", "root ALNS-CP lcgnbr", "root ALNS-CP unused11", "root ALNS-CP bigm", "root ALNS-CP unused13",
     "root ALNS-CP nb14", "root ALNS-CP unused15", "root ALNS-CP nb16", "root ALNS-CP packdp",
 ];
 
@@ -252,15 +235,10 @@ pub(crate) fn pick() -> usize {
     state().pick_ok(true)
 }
 
-/// [`pick_with`] と同じ。ただし根の合間の ALNS-CP ([`Solver::alns_cp_timed`]) 用で、木の中だけの近傍 [`HS`] を選ばない
-pub(crate) fn pick_root(lcg_ok: bool) -> usize {
-    state().pick_ok2(lcg_ok, false)
-}
-
 /// [`pick`] と同じ。ただし試作 `LCGNBR` (10 番) は `lcg_ok` (主の LCG の探索役の情報がある、[`Solver::lcgnbr_ok`]) のときだけ候補にする
 /// (情報のない回に乱数の近傍で代えて、その成果を LCGNBR に付けないため)
 pub(crate) fn pick_with(lcg_ok: bool) -> usize {
-    state().pick_ok2(lcg_ok, true)
+    state().pick_ok(lcg_ok)
 }
 
 /// 全スレッドの合計を 1 行で出す (`ENOMOTO_MIP_LOG`、外側の求解の終わり)
@@ -337,13 +315,9 @@ impl AlnsCp {
         self.pick_ok(true)
     }
     pub fn pick_ok(&self, lcg_ok: bool) -> usize {
-        self.pick_ok2(lcg_ok, true)
-    }
-    /// `tree_ok`: 木の中だけの近傍 [`HS`] も候補にする
-    pub fn pick_ok2(&self, lcg_ok: bool, tree_ok: bool) -> usize {
         let total: u64 = self.calls.iter().sum();
         // 0 (rins) はいつも候補に残す (作れない近傍だけになっても選ぶものがあるように)。試作 `LCGNBR` (10 番) は `lcg_ok` のときだけ
-        let ok = |k: usize| arm_on(k) && (k == 0 || !self.off[k]) && (k != 10 || lcg_ok) && (k != HS || tree_ok);
+        let ok = |k: usize| arm_on(k) && (k == 0 || !self.off[k]) && (k != 10 || lcg_ok);
         // `ENOMOTO_MIP_ALNS_ARMS` (2026-12-20 から既定は `0` で使わない) を使うときだけ: まだ 10 回以下の腕 (UCB が ∞) は番号順に 11 回ずつではなく、
         // 呼んだ回数の一番少ない腕 (同じなら番号の小さい腕) から 1 回ずつ巡回で試す (短い求解でも後ろの番号の腕が選ばれるように)。
         // `=0` では前の形 (番号順に 11 回ずつ) に戻る
@@ -571,7 +545,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return None;
         }
         let w0 = std::time::Instant::now();
-        let k = pick_root(self.lcgnbr_ok());
+        let k = pick_with(self.lcgnbr_ok());
         self.heur_label = ROOT_LABELS[k];
         let prev = self.alns_secs_cap.replace(secs);
         let ok = self.alns_cp_run(k, x);
