@@ -49,7 +49,9 @@ ENV = {"def": {}, "np": {"ENOMOTO_MIP_PRELCG": "AQJUK"}, "npvb": {"ENOMOTO_MIP_P
        "fnq": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_IBYLD": "q"}, "fnh": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_IBYLD": "h"}, "fnhc": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_IBYLD": "hc"}, "pihc": {"ENOMOTO_MIP_PRBIMPL": "1", "ENOMOTO_MIP_IBYLD": "hc"},
        # 2026-12-23 の fnhc の既定化の後 (既定 = fnhc): old = 前の既定 (PRBSIMPLE=fcn・IBYLD=0)、*5 = FMjE の ENOMOTO_T_DUAL_RANGE_CHECK=5 を足す
        "old": {"ENOMOTO_MIP_PRBSIMPLE": "fcn", "ENOMOTO_MIP_IBYLD": "0"}, "def5": {"ENOMOTO_T_DUAL_RANGE_CHECK": "5"},
-       "old5": {"ENOMOTO_MIP_PRBSIMPLE": "fcn", "ENOMOTO_MIP_IBYLD": "0", "ENOMOTO_T_DUAL_RANGE_CHECK": "5"}, "fnqr": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_IBYLD": "qr"}, "pivb": {"ENOMOTO_MIP_PRBIMPL": "1", "ENOMOTO_MIP_VB_IMPL": "1"}}
+       "old5": {"ENOMOTO_MIP_PRBSIMPLE": "fcn", "ENOMOTO_MIP_IBYLD": "0", "ENOMOTO_T_DUAL_RANGE_CHECK": "5"},
+       # 診断 (roll3000): subfcn = サブ MIP の前処理だけ PRBSIMPLE=fcn、submemo = サブ MIP の前処理は列挙の記憶を別に持つ
+       "subfcn": {"ENOMOTO_MIP_PRBSIMPLE_SUB": "fcn"}, "submemo": {"ENOMOTO_MIP_SUBMEMO": "sep"}, "fnqr": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_IBYLD": "qr"}, "pivb": {"ENOMOTO_MIP_PRBIMPL": "1", "ENOMOTO_MIP_VB_IMPL": "1"}}
 
 
 def parse(err):
