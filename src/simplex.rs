@@ -140,6 +140,40 @@ pub(crate) use lu::tiny_drop;
 /// `lu` モジュールの別名 (ローカル変数 `lu` との衝突回避)。
 use self::lu as sparse_lu;
 
+/// 試作 `ENOMOTO_T_PRICE_DROP` (既定 0 = 前と同じ。analysis/lpstall_20261223): 行方向の PRICE は `|rho_i| <= TOL` の行を係数の大きさを
+/// 見ずに飛ばすので、係数が 1e6 台の行では `alpha_j` に `TOL * 1e6 = 1e-3` の誤差が入り、FTRAN の値との照合に落ち続ける。
+/// `1` = 飛ばす量の上界 `|rho_i| max_j |a_ij|` が `TOL` を超える行は飛ばさない (係数が 1 以下の行は前と同じ)。
+/// それ以外の正の値 = その絶対値を超える行を飛ばさない (HiGHS の `kHighsTiny` = 1e-14 と比べる用)。
+struct PriceDrop {
+    /// 環境変数の値 (0 = 切)。
+    mode: f64,
+    /// 行ごとの係数の絶対値の最大 (使うときに求める。負 = まだ)。
+    row_max: Vec<f64>,
+}
+
+impl PriceDrop {
+    /// `m` 行の問題の判定を用意する (切なら何も確保しない)。
+    fn new(m: usize) -> Self {
+        let mode = tunable!("ENOMOTO_T_PRICE_DROP", 0.0, f64);
+        PriceDrop { mode, row_max: if mode == 1.0 { vec![-1.0; m] } else { Vec::new() } }
+    }
+
+    /// `|rho_i| <= TOL` の行 `i` を、それでも PRICE に入れるか。
+    #[inline]
+    fn keep(&mut self, std: &StdForm, i: usize, rv: f64) -> bool {
+        if self.mode == 0.0 || rv == 0.0 {
+            return false;
+        }
+        if self.mode != 1.0 {
+            return rv.abs() > self.mode;
+        }
+        if self.row_max[i] < 0.0 {
+            self.row_max[i] = std.rows.row(i).iter().map(|e| e.1.abs()).fold(0.0, f64::max);
+        }
+        rv.abs() * self.row_max[i] > TOL
+    }
+}
+
 /// 基底の求解の心臓部 (FTRAN・BTRAN・FT 更新・再分解の判定)。主単体法と双対単体法で共有する。
 mod basis_kernel;
 /// 傾き・切片二段解法 (実際の LP 求解本体)。
@@ -1368,6 +1402,7 @@ fn run_phase2_incremental(std: &StdForm, t: &mut Tableau, lu: &mut sparse_lu::Ft
     // 試作 `ENOMOTO_T_DUAL_TOL_NOISE` のとき、呼び出し側 ([`slope_intercept_dual`] の仕上げ) が測った雑音からの許容 ([`PRIMAL_PRICE_TOL_NOISE`]) と大きい方
     let price_tol = tunable!("ENOMOTO_T_PRIMAL_PRICE_TOL", TOL, f64).max(PRIMAL_PRICE_TOL_NOISE.with(|c| c.get()));
     // FTRAN・BTRAN・FT 更新・再分解トリガ (双対単体法と共有する部品)。
+    let mut price_drop = PriceDrop::new(m);
     let mut kernel = basis_kernel::BasisKernel::new(m, FT_MAX_UPDATES);
     let use_devex = tunable!("ENOMOTO_HANDOFF_INC_DEVEX", 1u8, u8) != 0;
     // cont1 策3 の比率テストを旧版に戻す (A/B 用)。
@@ -1692,7 +1727,7 @@ fn run_phase2_incremental(std: &StdForm, t: &mut Tableau, lu: &mut sparse_lu::Ft
         for &i in &rho_rows {
             let rv = rho[i];
             let wv = if use_devex { 0.0 } else { w[i] };
-            if rv.abs() <= TOL && wv.abs() <= TOL {
+            if rv.abs() <= TOL && wv.abs() <= TOL && !price_drop.keep(std, i, rv.abs().max(wv.abs())) {
                 continue;
             }
             for &(j, v) in std.rows.row(i) {
