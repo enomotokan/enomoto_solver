@@ -2523,6 +2523,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             super::sepalloc::activate(false);
             return ok;
         }
+        // 診断 `ENOMOTO_MIP_DEBUG_ROWDEG` ([`super::rowdeg`]): 行の族の覚えを消す
+        if super::rowdeg::on() && !self.params.submip {
+            super::rowdeg::reset();
+        }
         let ok = self.root_cut_loop_tdd(root_iters);
         self.ibyld_end();
         ok
@@ -4869,6 +4873,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let row_effs: Vec<f64> = if cl_a { chosen.iter().map(|c| c.efficacy).collect() } else { Vec::new() };
             // 試作 `ENOMOTO_MIP_IBYLD` ([`super::ibyld`]): 足す行の族 (足した後に番号と合わせて覚える)
             let ib_fams: Option<Vec<u8>> = (super::ibyld::on() && !self.params.submip).then(|| chosen.iter().map(|c| super::ibyld::family(c.src)).collect());
+            // 診断 `ENOMOTO_MIP_DEBUG_ROWDEG` ([`super::rowdeg`]): 足す行の族 (足した後に番号と合わせて覚える)
+            let rd_fams: Option<Vec<u8>> = (super::rowdeg::on() && !self.params.submip && job.is_none()).then(|| chosen.iter().map(|c| super::ibyld::family(c.src)).collect());
             let mut rows: Vec<(Vec<(usize, f64)>, f64, f64)> = chosen.into_iter().map(|c| (c.coefs, f64::NEG_INFINITY, c.rhs)).collect();
             total_added += rows.len();
             // `x` (共有の置き場がないとき): 負けた写しから足したカットのうち選ばれた数を数える
@@ -4999,7 +5005,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let id0 = self.next_cut_id;
                 self.sep.ibyld.before_add(f, obj, id0);
             }
+            let rd_id0 = self.next_cut_id;
             self.add_cut_rows(&rows);
+            if let Some(f) = &rd_fams {
+                super::rowdeg::note_added(rd_id0, f);
+            }
             if sl_on {
                 self.sep.sl.bind(self.next_cut_id);
             }
@@ -6282,6 +6292,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let root_age = if self.cutsel_guard_fc() { 0 } else { tunable!("ENOMOTO_T_MIP_ROOT_CUT_AGE", if self.pool_part('G') { 10u32 } else { 0 }, u32) };
             let t_rm0 = std::time::Instant::now();
             let rows_before = self.lp.num_rows();
+            // 診断 `ENOMOTO_MIP_DEBUG_ROWDEG` ([`super::rowdeg`]): 外す前のカットの行の内訳 (張り付き・緩い・退化)
+            if super::rowdeg::on() && !self.params.submip && job.is_none() {
+                let c = self.rowdeg_count();
+                eprintln!("ROWDEG round {round}: LP rows {} (model {}), {}", self.lp.num_rows(), p.m, c.line());
+            }
             if root_age > 0 {
                 self.age_cuts();
                 let removed = self.remove_cuts_older_than(root_age);
@@ -6340,6 +6355,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return true;
         }
         self.remove_inactive_cuts();
+        // 診断 `ENOMOTO_MIP_DEBUG_ROWDEG` ([`super::rowdeg`]): 根のループの終わり (最後の片づけの後) に LP に残ったカットの行の内訳
+        if super::rowdeg::on() && !self.params.submip && job.is_none() {
+            let c = self.rowdeg_count();
+            eprintln!("ROWDEG root end (restarts {}): LP rows {} (model {}), {}", self.params.restarts, self.lp.num_rows(), p.m, c.line());
+        }
         if mpsep.is_some() && self.params.verbose {
             eprintln!(
                 "MIP: mpsep{}: {} rounds with extra points, {} points, {} extra candidates, chosen {} cuts ({} do not cut x*), {:.3}s",
@@ -7533,6 +7553,28 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// LP にカットの行を加える (年齢 0)。
     #[track_caller]
+    /// 診断 `ENOMOTO_MIP_DEBUG_ROWDEG` ([`super::rowdeg`]): 今の LP のカットの行を族 × (張り付き・緩い・退化) で数える
+    pub(super) fn rowdeg_count(&mut self) -> super::rowdeg::Count {
+        self.sync_cut_age();
+        let m0 = self.p.m;
+        let mr = self.lp.num_rows();
+        let b = self.lp.basis_ref();
+        let act = self.lp.row_activities_ref();
+        let mut c = super::rowdeg::Count::default();
+        for i in m0..mr {
+            let (_, up) = self.lp.row_bounds(i);
+            let class = if b.row[i] != VarStatus::Basic {
+                0
+            } else if act[i] < up - 1e-6 * (1.0 + up.abs()) {
+                1
+            } else {
+                2
+            };
+            c.add(super::rowdeg::family_of(self.cut_ids[i - m0]), class, self.lp.row_ref(i).len());
+        }
+        c
+    }
+
     /// 試作 `ENOMOTO_MIP_IBYLD` ([`super::ibyld`]): 前のラウンドで足した行が今の LP で張り付いているか (論理変数が非基底) を数える
     fn ibyld_observe(&mut self) {
         let m0 = self.p.m;
@@ -7542,6 +7584,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let obj = self.lp.objective();
         let tight = |id: u64| pos.get(&id).filter(|&&i| i < mr).map(|&i| b.row[i] != VarStatus::Basic);
         let mut st = std::mem::take(&mut self.sep.ibyld);
+        st.verbose = self.params.verbose;
+        st.lp_rows = mr;
         st.observe(obj, tight);
         self.sep.ibyld = st;
     }
@@ -10638,12 +10682,57 @@ impl<'a, L: MipLp> Solver<'a, L> {
             viol.append(&mut merged);
             viol.sort_by(|a, b| b.0.total_cmp(&a.0));
             let n0 = cands.len();
+            // 試作 `ENOMOTO_MIP_IBYLD` の `q` ([`super::ibyld`]): 根では、前のラウンドで張り付いた implbd の本数を枠にする (違反の大きい順)
+            let max_ib = match self.sep.ibyld.quota {
+                Some(q) if super::ibyld::has('q') && !light && !self.params.submip => max_ib.min(q),
+                _ => max_ib,
+            };
             for (_, raw) in viol.into_iter().take(max_ib) {
                 push(Some(raw), &mut cands, self);
+            }
+            // 診断 `ENOMOTO_MIP_DEBUG_IMPLBD_HSEL=1` (道筋は変えない。nodesep 5.20 節、HEAD5 の依頼): このラウンドの implbd の候補に、HiGHS 流の選び
+            // ([`Self::select_cuts_highs`]、点数 = 違反 / (動いている非零 × ノルム) の最良 × 係数以上、平行度 0.1 以下) を implbd だけで当てたら何本残るか、
+            // 平行度を見ない (1.0) ときは何本か、と、係数の大きさの比 (2 非零のカットの |係数| の大 / 小) の分布を出す。選びの状態は戻す
+            if env_str!("ENOMOTO_MIP_DEBUG_IMPLBD_HSEL").is_some() && !self.params.submip && cands.len() > n0 {
+                let saved = (self.sep.cutsel_best, self.sep.cutsel_factor);
+                let ib: Vec<Candidate> = cands[n0..].to_vec();
+                let n_par = self.select_cuts_highs(ib.clone(), usize::MAX, x, 0.1).len();
+                self.sep.cutsel_best = saved.0;
+                self.sep.cutsel_factor = saved.1;
+                let n_nopar = self.select_cuts_highs(ib.clone(), usize::MAX, x, 1.0).len();
+                (self.sep.cutsel_best, self.sep.cutsel_factor) = saved;
+                // 新しい選びの状態 (最良 0、係数 0.9。HiGHS のプールの始めと同じ) から当てたとき
+                (self.sep.cutsel_best, self.sep.cutsel_factor) = (0.0, 0.9);
+                let n_fresh = self.select_cuts_highs(ib.clone(), usize::MAX, x, 0.1).len();
+                (self.sep.cutsel_best, self.sep.cutsel_factor) = saved;
+                let mut ratios: Vec<f64> = ib
+                    .iter()
+                    .map(|c| {
+                        let (mx, mn) = c.coefs.iter().fold((0.0f64, f64::INFINITY), |(mx, mn), &(_, a)| (mx.max(a.abs()), mn.min(a.abs())));
+                        if mn > 0.0 { mx / mn } else { f64::INFINITY }
+                    })
+                    .collect();
+                ratios.sort_by(|a, b| a.total_cmp(b));
+                let q = |f: f64| ratios[((ratios.len() - 1) as f64 * f) as usize];
+                let big = |t: f64| ratios.iter().filter(|&&r| r > t).count();
+                eprintln!(
+                    "MIP: IMPLBD_HSEL: {} implied bound candidates; HiGHS-style selection keeps {n_par} (no parallelism filter {n_nopar}, fresh selection state {n_fresh}); coefficient ratio median {:.3e} p90 {:.3e} max {:.3e}, > 1e4: {}, > 1e6: {}",
+                    ib.len(), q(0.5), q(0.9), q(1.0), big(1e4), big(1e6)
+                );
             }
             // 2 非零で 1 本ずつ別の (y, x) の組を締めるので、根では選択 (質の閾値・平行度) を通さずに全部入れる (HiGHS も
             // implied bound カットはプールに直接入れる)。pg: 選択を通すと根 -9027、通さなければ -8680 (HiGHS -8680) で 60 秒で解けない -> 7.9 秒
             // 試作 `ENOMOTO_MIP_IBYLD` の `s` ([`super::ibyld`]): implbd の張り付いた割合が他の族を下回る間は選びを通す
+            // 試作 `ENOMOTO_MIP_IBYLD` の `h` ([`super::ibyld`]): 根では implbd の候補を HiGHS 流の選びで implbd の中だけで絞る (状態は implbd 用)
+            if super::ibyld::has('h') && !light && !self.params.submip && cands.len() > n0 {
+                let ib: Vec<Candidate> = cands.split_off(n0);
+                let saved = (self.sep.cutsel_best, self.sep.cutsel_factor);
+                (self.sep.cutsel_best, self.sep.cutsel_factor) = self.sep.ibyld.hsel.unwrap_or((0.0, 0.9));
+                let kept = self.select_cuts_highs(ib, usize::MAX, x, 0.1);
+                self.sep.ibyld.hsel = Some((self.sep.cutsel_best, self.sep.cutsel_factor));
+                (self.sep.cutsel_best, self.sep.cutsel_factor) = saved;
+                cands.extend(kept);
+            }
             if env_str!("ENOMOTO_MIP_IMPLBD_SELECT").is_none() && !(super::ibyld::has('s') && !self.params.submip && self.sep.ibyld.unforced) {
                 for c in &mut cands[n0..] {
                     c.forced = true;

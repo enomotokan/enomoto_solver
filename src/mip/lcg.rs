@@ -875,8 +875,8 @@ pub struct ProbeCap {
     pub stopped: bool,
     /// `ENOMOTO_MIP_PRBEXT` ([`super::prbext_on`]、既定で入): 最後に得が出た時点の手間 (上限を max(上限, 2 × これ) にする)
     pub last_gain_pw: f64,
-    /// `ENOMOTO_MIP_PRBEXT2` の `a` ([`super::prbext2`]): 数えの始め (`start`) の時計 ([`super::prbext_clock`] の秒)
-    pub ext_t0: f64,
+    /// ログ (`ENOMOTO_MIP_LOG`) で、列の探りが PRBEXT の延長で基準の上限を越えたことを出したか (1 回だけ出す)
+    pub ext_logged: bool,
     /// 始めの数え (行の走査, 活動の更新, 境界の変更, 含意の数)
     pub start: (u64, u64, u64, usize),
     /// 組の本数の上限 (成果 0 の間, 成果の後)。[`Self::with_edge_cap`]
@@ -1064,7 +1064,7 @@ fn clq_normal(st: &mut u64, mean: f64, sd: f64) -> f64 {
 impl ProbeCap {
     pub fn new(cands: usize) -> Self {
         let (w, cap0, cap1, mult, _) = super::probe_cap_values();
-        ProbeCap { w, cap0, cap1, contingent: mult * cands as f64, probed: 0, gained: false, stopped: false, last_gain_pw: 0.0, ext_t0: f64::NAN, start: (u64::MAX, 0, 0, 0), edge_cap: (usize::MAX, usize::MAX), spp_of: None, clq_gain: 0, clq_win: None, spp_len: Vec::new(), spp_cnt: Vec::new(), spp_hit: Vec::new(), spp_seen: Default::default(), spp_rows: Default::default(), lp_x: None, spp_x: Default::default(), viol_base: (0.0, 0.0), clq_bal_at: None, clq_acc0: ClqAcc::default(), clq_accw: ClqAcc::default(), clq_rng: super::solver::default_seed() ^ 0x9e37_79b9_7f4a_7c15, clq_sample: 0, pre_eff: None, clq_bal: None }
+        ProbeCap { w, cap0, cap1, contingent: mult * cands as f64, probed: 0, gained: false, stopped: false, last_gain_pw: 0.0, ext_logged: false, start: (u64::MAX, 0, 0, 0), edge_cap: (usize::MAX, usize::MAX), spp_of: None, clq_gain: 0, clq_win: None, spp_len: Vec::new(), spp_cnt: Vec::new(), spp_hit: Vec::new(), spp_seen: Default::default(), spp_rows: Default::default(), lp_x: None, spp_x: Default::default(), viol_base: (0.0, 0.0), clq_bal_at: None, clq_acc0: ClqAcc::default(), clq_accw: ClqAcc::default(), clq_rng: super::solver::default_seed() ^ 0x9e37_79b9_7f4a_7c15, clq_sample: 0, pre_eff: None, clq_bal: None }
     }
 
     /// 組の本数の上限 (普通のプロービングと同じ: 成果が出るまでは含意を使わない形の `ENOMOTO_T_MIP_PROBE_EDGE_CAP_MULT` · 非零数 + 1 万、
@@ -1080,18 +1080,22 @@ impl ProbeCap {
         self.clq_win.is_some() || e < if self.gained { self.edge_cap.1 } else { self.edge_cap.0 }
     }
 
-    /// 延長を含む上限 (PRBEXT の max(基準, 2 × 最後に得が出た時点の手間) に、`ENOMOTO_MIP_PRBEXT2` の `a` の歯止めをかけたもの)。今の手間は `pw`
-    fn ext_base(&self, pw: f64) -> f64 {
+    /// 列の探りの延長を含む上限 (PRBEXT の max(基準, 2 × 最後に得が出た時点の手間)。`ENOMOTO_MIP_PRBEXT2` の `e`・`f` なら延ばさない
+    /// ([`super::prbext_sweep_on`]))
+    fn ext_base(&self) -> f64 {
         let base0 = if self.gained { self.cap1 } else { self.cap0 };
-        let base = if super::prbext_on() { base0.max(2.0 * self.last_gain_pw) } else { base0 };
-        if base > base0 && pw > base0 && !super::prbext_room(self.ext_t0, pw, base) { base0 } else { base }
+        if super::prbext_sweep_on() { base0.max(2.0 * self.last_gain_pw) } else { base0 }
     }
 
     /// 手間の上限を越えたか。成果 0 の間は `cap0`、成果の後は `cap1`。試作 `ENOMOTO_MIP_PRBCLQ` でクリークの成果があれば、上限を越えるたびに
     /// 幅 `cap0` の窓を足し、直前の窓の成果 ÷ 手間が基準 (最初に上限を越えたときの成果 ÷ 手間) を下回ったら止める (決め打ちの上限なし)
     fn over_cap(&mut self, pw: f64, n_impl: usize) -> bool {
-        // `ENOMOTO_MIP_PRBEXT2` の `a` ([`super::prbext2`]): 延長の先までの見込みの秒が残りに収まらなければ延ばさない
-        let base = self.ext_base(pw);
+        let base = self.ext_base();
+        let base0 = if self.gained { self.cap1 } else { self.cap0 };
+        if pw > base0 && pw <= base && !self.ext_logged && env_str!("ENOMOTO_MIP_LOG").is_some() {
+            self.ext_logged = true;
+            eprintln!("MIP: PRBEXT: the column sweep runs past the base cap {base0:.3e} (work {pw:.3e}, extended cap {base:.3e}, probed {})", self.probed);
+        }
         let gain = self.clq_gain as f64;
         let edges = n_impl.saturating_sub(self.start.3);
         match self.clq_win {
@@ -1856,16 +1860,12 @@ impl Engine {
             self.probe_cap.as_mut().and_then(|c| {
                 if c.start.0 == u64::MAX {
                     c.start = (d.debug_work(), super::domain::act_work(), super::domain::chg_count(), self.impl_edges.len());
-                    c.ext_t0 = super::prbext_clock().0;
                 }
-                let base0 = if c.gained { c.cap1 } else { c.cap0 };
-                // `ENOMOTO_MIP_PRBEXT`: 列挙の上限も max(上限, 2 × 最後に得が出た時点の手間) にする (列挙の中で得が出れば列挙が延ばす)
-                let base = if super::prbext_on() { base0.max(2.0 * c.last_gain_pw) } else { base0 };
-                // `ENOMOTO_MIP_PRBEXT2` の `a`: 延長の先までの見込みの秒が残りに収まらなければ延ばさない
-                let pw_now = c.pwork(&d, self.impl_edges.len());
-                let base = if base > base0 && pw_now > base0 && !super::prbext_room(c.ext_t0, pw_now, base) { base0 } else { base };
-                super::ENUM_LAST_GAIN_PW.with(|g| g.set(if super::prbext_on() { c.last_gain_pw } else { 0.0 }));
-                super::ENUM_EXT_T0.with(|g| g.set(c.ext_t0));
+                let base = if c.gained { c.cap1 } else { c.cap0 };
+                // `ENOMOTO_MIP_PRBEXT`: 列挙の上限も max(上限, 2 × 最後に得が出た時点の手間) にする (列挙の中で得が出れば列挙が延ばす)。
+                // `ENOMOTO_MIP_PRBEXT2` の `f` ([`super::prbext_enum_on`]) なら、この求解の最初の `P` だけ
+                let base = if super::prbext_enum_on() { base.max(2.0 * c.last_gain_pw) } else { base };
+                super::ENUM_LAST_GAIN_PW.with(|g| g.set(if super::prbext_enum_on() { c.last_gain_pw } else { 0.0 }));
                 let lim = base - c.w[3] * self.impl_edges.len().saturating_sub(c.start.3) as f64;
                 (!c.stopped && c.pwork(&d, self.impl_edges.len()) < base).then_some(([c.w[0], c.w[1], c.w[2]], (c.start.0, c.start.1, c.start.2), lim))
             })
@@ -1961,7 +1961,6 @@ impl Engine {
         if let Some(c) = self.probe_cap.as_mut() {
             if c.start.0 == u64::MAX {
                 c.start = (d.debug_work(), super::domain::act_work(), super::domain::chg_count(), self.impl_edges.len());
-                c.ext_t0 = super::prbext_clock().0;
             }
             if prbclq_on() && c.spp_of.is_none() {
                 let so = spp_rows_of(p);
@@ -1976,8 +1975,6 @@ impl Engine {
                 c.spp_of = Some(so);
             }
         }
-        // `ENOMOTO_MIP_PRBEXT2` の `b`: この列の探りの始めの手間と探った列の数
-        let (sweep_pw0, sweep_probed0) = self.probe_cap.as_ref().map_or((0.0, 0), |c| (c.pwork(&d, self.impl_edges.len()), c.probed));
         // 試作 `ENOMOTO_MIP_PRBCLQ=2`: 窓の標本を前に出すので、列の順を手元に写して回す
         let mut order: Vec<usize> = cols.to_vec();
         let mut pos = 0usize;
@@ -2041,14 +2038,7 @@ impl Engine {
                         }
                     }
                 }
-                // `ENOMOTO_MIP_PRBEXT2` の `b` ([`super::prbext2`]): この列の探りでの 1 列の平均の手間が上限の 1/16 を越える重い問題では、16 列ごとの間の
-                // 列でも上限 (延長を含む) を越えたかを見る。クリークの窓 (`clq_win`・`clq_gain`) が動いている間は見ない (窓の判定は 16 列ごとのまま)
-                let heavy_over = super::prbext2('b') && c.probed % 16 != 0 && c.clq_win.is_none() && c.clq_gain == 0 && {
-                    let pw = c.pwork(&d, self.impl_edges.len());
-                    let k = c.probed.saturating_sub(sweep_probed0);
-                    k > 0 && 16.0 * (pw - sweep_pw0) / k as f64 > if c.gained { c.cap1 } else { c.cap0 } && pw > c.ext_base(pw)
-                };
-                if c.stopped || heavy_over || (c.probed % 16 == 0 && (c.probed as f64 >= c.contingent || c.over_cap(c.pwork(&d, self.impl_edges.len()), self.impl_edges.len()))) {
+                if c.stopped || (c.probed % 16 == 0 && (c.probed as f64 >= c.contingent || c.over_cap(c.pwork(&d, self.impl_edges.len()), self.impl_edges.len()))) {
                     c.stopped = true;
                     break;
                 }
