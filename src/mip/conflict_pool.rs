@@ -38,6 +38,42 @@ pub struct DeepAgg {
     removed_keys: Option<std::collections::HashMap<u64, bool>>,
 }
 
+/// 診断 `ENOMOTO_MIP_AGEDIAG` (既定は切、analysis/dynparam_20261223/confbudget.md の 4 節。解き方は変えない): 木の衝突の池の伝播 (列の索引の形) で、
+/// 節を調べた回ごとに、節の長さの区切り ([`super::clauselen::class`]) × 調べた時の年齢 (最後に使われてから、使われずに調べられた回数) の区切り
+/// (0, 1, 2〜3, …, 512〜1023, 1024〜) で [調べた回数, 見た文字の数, 矛盾に使われた回数, 締めに使われた回数] を数え、主の求解の終わりに出す。
+/// 年齢の上限を「この先の使われ方 ÷ 調べる手間」で決める試作の前の数え (HEAD5 の依頼 2026-12-23)
+pub fn agediag() -> bool {
+    static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *F.get_or_init(|| env_str!("ENOMOTO_MIP_AGEDIAG").is_some_and(|v| !matches!(v, "" | "0" | "off")))
+}
+
+const AGE_NB: usize = 12;
+static AGEDIAG_C: [[[std::sync::atomic::AtomicU64; 4]; AGE_NB]; super::clauselen::NCLS] =
+    [const { [const { [const { std::sync::atomic::AtomicU64::new(0) }; 4] }; AGE_NB] }; super::clauselen::NCLS];
+
+#[inline]
+fn age_bucket(a: u32) -> usize {
+    if a == 0 { 0 } else { (32 - a.leading_zeros() as usize).min(AGE_NB - 1) }
+}
+
+#[inline]
+fn agediag_add(len: usize, age: u32, f: usize, v: u64) {
+    AGEDIAG_C[super::clauselen::class(len)][age_bucket(age)][f].fetch_add(v, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// [`agediag`] の行 (長さの区切りごとに 1 行、数えのある区切りだけ)。出した後は 0 に戻す
+pub fn agediag_report() -> Vec<String> {
+    let mut out = Vec::new();
+    for (k, row) in AGEDIAG_C.iter().enumerate() {
+        let v: Vec<[u64; 4]> = row.iter().map(|b| std::array::from_fn(|f| b[f].swap(0, std::sync::atomic::Ordering::Relaxed))).collect();
+        if v.iter().all(|b| b[0] == 0) {
+            continue;
+        }
+        out.push(format!("MIP: AGEDIAG len class {k}: {}", v.iter().map(|b| format!("{}/{}/{}/{}", b[0], b[1], b[2], b[3])).collect::<Vec<_>>().join(" ")));
+    }
+    out
+}
+
 pub static DEEP: std::sync::Mutex<DeepAgg> = std::sync::Mutex::new(DeepAgg { t: [[[0; 10]; 8]; 4], age_hist: [0; 12], relearn: [0; 2], prop: [0; 4], removed_keys: None });
 
 fn deep_on() -> bool {
@@ -1396,6 +1432,7 @@ impl LitConflictPool {
                     }
                     let mut open: Option<&Lit> = None;
                     let mut nopen = 0;
+                    let nlit0 = nlit;
                     if self.flat_on {
                         // `ENOMOTO_MIP_TREEFAST` の `c`: 平たい写しで調べる ([`holds`] と同じ比べ)。成り立たない文字が 1 つだけなら、その位置の文字を節から取る
                         let (st, ln) = self.span[s];
@@ -1445,6 +1482,16 @@ impl LitConflictPool {
                                 }
                                 open = Some(lit);
                             }
+                        }
+                    }
+                    if agediag() && !super::solver::in_submip_thread() {
+                        let (len, a) = (c.len(), self.ages[s]);
+                        agediag_add(len, a, 0, 1);
+                        agediag_add(len, a, 1, nlit - nlit0);
+                        match (nopen, open) {
+                            (0, _) => agediag_add(len, a, 2, 1),
+                            (1, Some(_)) => agediag_add(len, a, 3, 1),
+                            _ => {}
                         }
                     }
                     match (nopen, open) {
