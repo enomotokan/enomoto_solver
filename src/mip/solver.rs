@@ -42,6 +42,9 @@ pub(crate) mod tcutpromo;
 /// 試作 `ENOMOTO_MIP_ROWKEEP` (木の中で効いていない行を外す 3 つの仕組みを、行ごとの ski-rental の 1 つの物差しにまとめる)
 #[path = "rowkeep.rs"]
 pub(crate) mod rowkeep;
+/// 試作 `ENOMOTO_MIP_TSBE` (木の中の分離を、分離と分枝の下界の伸びの速さの損益分岐で入り切りする)
+#[path = "tsbe.rs"]
+pub(crate) mod tsbe;
 
 /// 証明 `sum a_j x_j` の境界 `lo`/`up` での最小活動量 (有限部分, 無限の項の数) と `max_j |a_j| (u_j - l_j)`
 /// (余裕がこれ以上ならどの境界も締まらない。境界は締まるだけなので以後も上界)。
@@ -1486,6 +1489,10 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) nca_pending: Option<f64>,
     pub(super) nca_ema: f64,
     pub(super) nca_stats: [u64; 3],
+    /// 試作 `ENOMOTO_MIP_TSBE` ([`tsbe`]): [木の分離のラウンドの下界の伸びの和, 手間の和, ラウンドの数, 損益分岐で可, 否]
+    pub(super) tsbe: [f64; 5],
+    /// 同: 結果待ちの木の分離のラウンドの (ラウンドの前の LP の値, ラウンドを始めたときの手間)
+    pub(super) tsbe_pending: Option<(f64, f64)>,
     /// 診断用: ノードの LP の行数の合計 (`node_lps` で割ると平均)、木のノードでの新しい分離のラウンド数と加えたラウンド数
     pub(super) node_lp_rows: u64,
     /// 診断 `ENOMOTO_MIP_NODELP_DIAG` (analysis/node_lp_20261106.md): ノードの LP の計数。添字 0〜2 は最初の LP の種類
@@ -9594,6 +9601,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         nca_pending: None,
         nca_ema: 1.0,
         nca_stats: [0; 3],
+        tsbe: [0.0; 5],
+        tsbe_pending: None,
         node_lp_rows: 0,
         nodelp_stats: [[0; 22]; 5],
         nodelp_sib: false,
@@ -12157,6 +12166,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
     fn tree_sep_start(&mut self, depth: usize) -> bool {
         let freq = tunable!("ENOMOTO_T_MIP_NODE_CUT_FREQ", 10usize, usize);
         let depth_rule = freq > 0 && depth % freq == 0;
+        // 試作 `ENOMOTO_MIP_TSBE` ([`tsbe`]): 効いた割合の閾値と LP の手間の割合の上限を、損益分岐に置き換える
+        if tsbe::on() && !self.params.submip {
+            return self.tsbe_start(depth_rule);
+        }
         if !self.tree_sep_budget_ok() {
             return depth_rule;
         }
@@ -12205,6 +12218,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// [`Self::tree_sep_budget_ok`] の中身 (診断 `ENOMOTO_MIP_DYNCOUNT` の数えを外した判定)
     fn tree_sep_budget_ok_raw(&self) -> bool {
+        // 試作 `ENOMOTO_MIP_TSBE` ([`tsbe`]): 2 ラウンド目以降も、外側の枠と損益分岐で続けるかを決める
+        if tsbe::on() && !self.params.submip {
+            return self.tsbe_frame_ok() && self.tsbe_ok();
+        }
         let f = tunable!("ENOMOTO_T_MIP_TREE_SEP_LP_FRAC", 0.25, f64);
         // 試作 `ENOMOTO_MIP_TIMEDEP` の `t` (analysis/timedep_20261114.md): 秒の代わりに手間で比べる (経過 → この求解の LP の反復 + ヒューリスティクスの
         // 反復、ノードの LP の秒 → ノードの LP の反復)
@@ -23308,6 +23325,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if self.sep.sl.stat && !self.params.submip {
                     self.sl_after_lp(st);
                 }
+                // 試作 `ENOMOTO_MIP_TSBE`: 木の分離のラウンドの伸びと手間 (作る手間 + 解き直しの手間)
+                if let Some((o0, tk0)) = self.tsbe_pending.take() {
+                    let lim = self.prune_limit();
+                    let gain = match st {
+                        LpStatus::Infeasible | LpStatus::ObjectiveBound => if lim.is_finite() { lim - o0 } else { 0.0 },
+                        LpStatus::Optimal => (self.lp.objective() + self.p.offset).min(lim) - o0,
+                        _ => 0.0,
+                    };
+                    self.tsbe_obs(gain, crate::ticks::total() - tk0);
+                }
                 if let Some(o0) = self.nca_pending.take() {
                     // 試作 `ENOMOTO_MIP_DENSECUT` の `g`: 密なラウンドで伸びが `ENOMOTO_T_MIP_DENSECUT_GAIN` 倍 (打ち切り値までの差に対し、既定 0.02) に
                     // 届かなければ、そのカットを早く外す印を付ける
@@ -24900,6 +24927,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         self.node_sep_stats[1] += added as u64;
                     }
                     ts_rounds = if added { ts_rounds + 1 } else { usize::MAX };
+                    if tsbe::on() && !self.params.submip && !nsc_skip {
+                        if added {
+                            self.tsbe_pending = Some((node_obj, tk_nc));
+                        } else {
+                            self.tsbe_obs(0.0, crate::ticks::total() - tk_nc);
+                        }
+                    }
                     if added {
                         self.nca_pending = Some(node_obj);
                         resolves += 1;
@@ -47395,6 +47429,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if tcutpromo::on() && !self.params.submip {
                 self.tcp_report();
+            }
+            if tsbe::on() && !self.params.submip {
+                self.tsbe_report();
             }
             if env_str!("ENOMOTO_MIP_NODE_CUT_ADAPT").is_some() || self.tree_sep {
                 eprintln!("MIP: adaptive node cuts: rounds {} effective {} skipped {} (rate {:.3}), node cut secs {:.2}, outcomes cutoff/<0.02/<0.1/<0.3/>=0.3 {:?}, cut nnz {:?} (rows mean {:.1})", self.nca_stats[0], self.nca_stats[1], self.nca_stats[2], self.nca_ema, self.node_cut_secs, self.nca_hist, self.sep.nca_cut_nnz, self.p.rows.iter().map(|r| r.len()).sum::<usize>() as f64 / self.p.m.max(1) as f64);
