@@ -4,6 +4,7 @@
 - 組 a (既定): rd-rplusc-21・wachplan × 種 1〜3 × 4T・1T。組 b: f を入れた時に動いた問題 (analysis/treef_20261209) の
   csched008・rococoC10-001000・eil33-2・timtab1・neos-911970・mc11 × 種 1〜3 × 4T・1T。600 秒。同じ (問題, スレッド, 種) の 2 腕は続けて回す。
 - 環境は ENOMOTO_ を外し、種・スレッド数・OPENBLAS_NUM_THREADS=1・ENOMOTO_MIP_LOG=1 (表示だけ) を置く。ハーネスは作業木のもの。
+- スレッドは環境変数 MAX_THREADS (既定 4,1)、結果の名前は MAX_OUT (既定 res_max.jsonl) で変えられる。
 - 標準エラーは logs_max/<問題>_t<スレッド>_s<種>_<腕>.log.gz。結果は res_max.jsonl (行に木の中の再スタートの判定 TRSTAT の行を入れる)。
   止めても同じコマンドで続きから回る (crash・killed はやり直す)。計測中の印を置く。"""
 import atexit, gzip, json, os, subprocess, sys, tempfile, time
@@ -17,11 +18,12 @@ GROUP = sys.argv[1] if len(sys.argv) > 1 else "a"
 PROBS = {"a": ["rd-rplusc-21", "wachplan"], "b": ["csched008", "rococoC10-001000", "eil33-2", "timtab1", "neos-911970", "mc11"]}[GROUP]
 ARMS = {"def": {}, "max": {"ENOMOTO_MIP_TREEEFF_MAX": "1"}}
 JOBS = []
-for th in (4, 1):
+THS = [int(x) for x in os.environ.get("MAX_THREADS", "4,1").split(",")]  # 分担: 4T は HJZ2、1T は Ei45 (MAX_THREADS=4 / 1)
+for th in THS:
     for p in PROBS:
         for s in (1, 2, 3):
             JOBS += [(p, th, s, a) for a in (["def", "max"] if (s + th) % 2 else ["max", "def"])]
-OUT = D / "res_max.jsonl"; LOGS = D / "logs_max"; LOGS.mkdir(exist_ok=True)
+OUT = D / os.environ.get("MAX_OUT", "res_max.jsonl"); LOGS = D / "logs_max"; LOGS.mkdir(exist_ok=True)
 
 
 def env_for(arm, th, seed):
