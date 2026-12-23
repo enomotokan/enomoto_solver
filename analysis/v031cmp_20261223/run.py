@@ -163,7 +163,7 @@ for p, th, arm, tl in mine:
     res, peak, wall = run(arm, th, mps, tl)
     with open(OUT, "a") as f:
         f.write(json.dumps({"problem": p, "threads": th, "arm": arm, "seed": 1, "tl": tl, "result": res, "max_rss_mb": peak, "wall": wall, "shard": NAME,
-                            "nproc": os.cpu_count(), "cpu": CPU, "mhz": _mhz(), "host": HOST, "wt": str(WT[arm]), "commit": HASH[arm], "ver": VER[arm],
+                            "nproc": os.cpu_count(), "cpu": CPU, "mhz": _mhz(), "host": HOST, "wt": str(WT[arm]), "commit": HASH[arm], "ver": VER[arm], "harness": cfg.V031, "engines": HASH,
                             "at": time.strftime("%m-%d %H:%M:%S")}) + "\n")
     print(p, th, arm, res.get("status"), res.get("objective"), round(res.get("time") or 0, 1), f"{peak} MB", flush=True)
 print("all-done")
