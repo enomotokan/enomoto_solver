@@ -115,7 +115,7 @@ HNG2 の段 2 から: I ALNS-CP の 1 回の上限 FMjE・J OBJPROBE の門と�
 | U | 木の LP の再分解の値 | H7if | — | `SYNTH_CLOCK_FACTOR` は既定で通らない (`LU_REFAC_BAL=k` が成果型)。残り 3 つを数え中 |
 | K2 | 木の再スタートのガード `RSTFRAC` | Ei45 (4T の診断 HJZ2) | — | 割り当て (同上。K のサブ MIP の門とは別) |
 | W | 対称性の検出の上限 (`PRESOLVE_WORK_SYM`・`_LOG`・`SYM_TRIES`・`SYMPRE_PROBE_FRAC`) | SYMCAP | 3 つの検出を分けると前処理の頭 7 問・行だけの群 G_row 6 問、木で使う主の検出は neos-827175 だけ | **閉じた** (HEAD5、型 (b)・(d)、symcap.md、試作・時間の比べなし): 上限を 0.5・2・10 倍にして主の検出の生成元が変わるのは neos-827175 (半分のときだけ)・ns1116954 の 2 問、SYM_TRIES で止まった検出 0 回。前処理の頭と G_row の検出の成果は既存のログで 0 (両方を丸ごと省いても P58 の (秒 + 10) の相乗平均 0.9945)。G_row の支配のカット 0 本には行の番号のずれで使えていない問題が入り、直しは analysis/domcutfix_20261223 |
-| X | 強分枝の木の予算 `SB_QUOT` と切片 25000 (queue.md の前の 1 位) | SBQUOT | 予算で止めたノードのある問題 19/34 (dc.md) | 始動 (HEAD5、2026-12-23 14:42) |
+| X | 強分枝の木の予算 `SB_QUOT` と切片 25000 (queue.md の前の 1 位) | SBQUOT | 予算切れで信頼できない候補を強分枝しなかったノードのある問題 17/38 (数え直し、dc.md の 19/34 は過少、dc.md の試作 X の訂正) | 始動 (HEAD5、2026-12-23 14:42) |
 | Y | ノードの 1 ラウンドの本数 `NODE_MAX_CUTS` (同 4 位) | NODECUTS | — | 割り当て (台の空き待ち) |
 | Z | 根の tableau 行の上限 `TAB_ROWS_BASE`・`FRAC` (同 5 位) | TABROWS | — | 割り当て (台の空き待ち) |
 | V | `ROOTCAP` (根の発見法の枠) | Fnaw | 枠に届いた回 0/58 | **閉じた** (rootcap.md): P58 は型 (d)、難の問題は型 (a)・(b) |
