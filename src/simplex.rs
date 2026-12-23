@@ -838,6 +838,12 @@ fn cost_perturb_base(std: &StdForm) -> f64 {
     COST_PERTURB_BASE * max_abs_cost
 }
 
+thread_local! {
+    /// 試作 `ENOMOTO_T_DUAL_TOL_NOISE` ([`slope_intercept_dual`] の仕上げ): 主単体法への引き継ぎ ([`run_phase2_incremental`]) の入る列の許容の下限。
+    /// 引き継ぎの間だけ、仕上げが基底の列の被約費用の残差 (丸めの雑音) から決めた値を置く (ほかのときは 0 = `TOL` のまま)
+    pub(crate) static PRIMAL_PRICE_TOL_NOISE: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+}
+
 /// 列番号 `j` の splitmix64 風ハッシュから作る [0, 1) の擬似乱数 (費用摂動・費用シフトの列ごとの揺らぎ)。
 fn perturb_random(j: usize) -> f64 {
     let mut h = (j as u64).wrapping_add(0x9E37_79B9_7F4A_7C15);
@@ -1354,6 +1360,9 @@ fn run_phase2_incremental(std: &StdForm, t: &mut Tableau, lu: &mut sparse_lu::Ft
     let floor = tunable!("ENOMOTO_T_STEEPEST_EDGE_FLOOR", STEEPEST_EDGE_FLOOR, f64);
     let min_pivot = tunable!("ENOMOTO_T_FT_MIN_PIVOT", FT_MIN_PIVOT, f64);
     let harris = tunable!("ENOMOTO_T_PRIMAL_HARRIS_TOL", PRIMAL_HARRIS_TOL, f64);
+    // 試作 `ENOMOTO_T_PRIMAL_PRICE_TOL` (調べ用、既定は `TOL` で前と同じ。analysis/shiftreg_20261223): 入る列を選ぶ被約費用の許容。
+    // 試作 `ENOMOTO_T_DUAL_TOL_NOISE` のとき、呼び出し側 ([`slope_intercept_dual`] の仕上げ) が測った雑音からの許容 ([`PRIMAL_PRICE_TOL_NOISE`]) と大きい方
+    let price_tol = tunable!("ENOMOTO_T_PRIMAL_PRICE_TOL", TOL, f64).max(PRIMAL_PRICE_TOL_NOISE.with(|c| c.get()));
     // FTRAN・BTRAN・FT 更新・再分解トリガ (双対単体法と共有する部品)。
     let mut kernel = basis_kernel::BasisKernel::new(m, FT_MAX_UPDATES);
     let use_devex = tunable!("ENOMOTO_HANDOFF_INC_DEVEX", 1u8, u8) != 0;
@@ -1510,11 +1519,11 @@ fn run_phase2_incremental(std: &StdForm, t: &mut Tableau, lu: &mut sparse_lu::Ft
             }
             let dj = d[j];
             let (eligible, dir) = match st {
-                NbStatus::Lower => (dj < -TOL, 1.0),
-                NbStatus::Upper => (dj > TOL, -1.0),
+                NbStatus::Lower => (dj < -price_tol, 1.0),
+                NbStatus::Upper => (dj > price_tol, -1.0),
                 NbStatus::Zero => (true, if dj < 0.0 { 1.0 } else { -1.0 }),
             };
-            if !(eligible && dj.abs() > TOL) {
+            if !(eligible && dj.abs() > price_tol) {
                 continue;
             }
             if stall.bland_mode {

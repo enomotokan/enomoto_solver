@@ -117,3 +117,7 @@
 試作のときの `=0` は今の `o` の意味 (3・4 節の rhd0 の腕)。確かめは `rhdive_default/` と docs/improvement_history.md (2026-12-23 の節):
 check_default 6 問一致 (`=0` も一致)、fuzz 一式 1T・4T すべて bad 0・rc 0、irish-electricity 1T 種 1・300 秒で既定ではダイビングの行が出ない
 (`=0` では出るが、先端では ROOTCAP の枠で 3 本とも飛ばされていた)。
+
+**rhds の既定化** (同じ日、利用者の了承「既定化」、HEAD5 の依頼): `ENOMOTO_MIP_RHDIVE` の既定を `s` (サブ MIP の根でもダイビングを回さない) にした。
+`o` で外側だけ切る形 (1 回目の既定)、`=0`・`off` で前の形。確かめは `rhdive_default/` の `check_default_s*.txt`・`fuzz_s_t*.txt` (check_default 6 問一致、`=o` も一致、
+fuzz 一式 1T・4T 15 本ずつ rc 0・bad 0) と docs/improvement_history.md (2026-12-23 の 2 つ目の RHDIVE の節)。

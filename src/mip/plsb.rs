@@ -58,8 +58,10 @@ pub(crate) struct PlsbCfg {
 pub(crate) fn plsb_cfg() -> Option<PlsbCfg> {
     static V: std::sync::OnceLock<Option<PlsbCfg>> = std::sync::OnceLock::new();
     *V.get_or_init(|| {
-        // 0.1.7 から既定で `gxu` (束 cand1114)
-        let s = std::env::var("ENOMOTO_MIP_PLSB").unwrap_or_else(|_| "gxu".to_string());
+        // 0.1.7 から既定で `gxu` (束 cand1114)。2026-12-23 から既定は `0` (使わない、従来の lookahead の打ち切り): P58 の 58 問に直した
+        // 時間の比 (PLSB=0 ÷ gxu) が 1T 0.991・4T 1.007 で、0.1.7 のときの切り分けの問題でも損がない (処理を 1 つ減らす簡単化。
+        // analysis/dynparam_20261223/strongbr.md 5 節、利用者の了承)。前の形は `ENOMOTO_MIP_PLSB=gxu`
+        let s = std::env::var("ENOMOTO_MIP_PLSB").unwrap_or_else(|_| "0".to_string());
         if s == "0" || s == "off" {
             return None;
         }

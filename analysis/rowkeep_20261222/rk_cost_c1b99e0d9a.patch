@@ -1,0 +1,200 @@
+From c1b99e0d9a52086f1754c8c0a2601976a35eb9b3 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 11:20:30 +0000
+Subject: [PATCH] =?UTF-8?q?=E8=A9=A6=E4=BD=9C=20ENOMOTO=5FMIP=5FROWKEEP=5F?=
+ =?UTF-8?q?COST=20(=E6=97=A2=E5=AE=9A=E3=81=AF=E5=88=87):=20=E6=88=BB?=
+ =?UTF-8?q?=E3=81=A3=E3=81=9F=E3=81=93=E3=81=A8=E3=81=AE=E3=81=82=E3=82=8B?=
+ =?UTF-8?q?=E8=A1=8C=E3=81=AE=E5=A4=96=E3=81=99=E5=88=A4=E5=AE=9A=E3=82=92?=
+ =?UTF-8?q?=E3=80=81=E3=81=9D=E3=81=AE=E8=A1=8C=E3=81=AE=E5=87=BA=E5=85=A5?=
+ =?UTF-8?q?=E3=82=8A=E3=81=AE=E8=A6=B3=E6=B8=AC=20(=E6=88=BB=E3=82=8B?=
+ =?UTF-8?q?=E8=A6=8B=E8=BE=BC=E3=81=BF=20q=20=3D=20(R=20+=20p=CC=84)/(D=20?=
+ =?UTF-8?q?+=201)=E3=80=811=20=E5=9B=9E=E3=81=AE=E5=87=BA=E5=85=A5?=
+ =?UTF-8?q?=E3=82=8A=E3=81=AE=E6=90=8D=20c=CC=84=20+=20C=E3=80=81C=20?=
+ =?UTF-8?q?=E3=81=AF=E3=83=8E=E3=83=BC=E3=83=89=E3=81=AE=20LP=20=E3=81=AE?=
+ =?UTF-8?q?=E6=89=8B=E9=96=93=E3=82=92=E8=A1=8C=E3=81=AE=E5=87=BA=E5=85=A5?=
+ =?UTF-8?q?=E3=82=8A=E3=81=AE=E6=95=B0=E3=81=AB=E5=9B=9E=E5=B8=B0=E3=81=97?=
+ =?UTF-8?q?=E3=81=9F=E5=82=BE=E3=81=8D=E3=81=AE=202=20=E5=80=8D)=20?=
+ =?UTF-8?q?=E3=81=A7=E6=B1=BA=E3=82=81=E3=82=8B?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+HEAD5 の依頼 (利用者の了承済み、2026-12-23)。切では既定の道筋は変わらない (check_default の 6 問が一致)。
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01HrNYnGGo5mxHR8tfvjtQnU
+---
+ src/mip/rowkeep.rs    | 82 +++++++++++++++++++++++++++++++++++++++++++
+ src/mip/separation.rs |  2 ++
+ 2 files changed, 84 insertions(+)
+
+diff --git a/src/mip/rowkeep.rs b/src/mip/rowkeep.rs
+index 57e6bb5be7..c250b4100d 100644
+--- a/src/mip/rowkeep.rs
++++ b/src/mip/rowkeep.rs
+@@ -65,6 +65,20 @@ pub(crate) fn has(c: char) -> bool {
+     val().is_some_and(|v| if c == 't' { !v.contains('o') } else { v.contains(c) })
+ }
+ 
++/// 試作 `ENOMOTO_MIP_ROWKEEP_COST` (既定は切、名前は仮。利用者の了承を得た HEAD5 の依頼 2026-12-23、analysis/rowkeep_20261222/cost_GGo5.md):
++/// 戻ったことのある行の外す判定を、その行の出入りの観測で決める。戻した行のほぼ全部がまた外され、同じ少ない行が何十回も出入りし
++/// (analysis/rowkeep_20261222/tr_GGo5.md)、そのたびに LP の行が変わってノードの LP の反復が増える (段 1 の noswot 14.1 → 21.2) のに、
++/// 今の判定は (1) 戻ったことを「戻して張り付いた」ときだけ数え (緩んで戻った半分は「戻らず」になる)、(2) 出入りでノードの LP が重くなる分を
++/// 損に入れていない。そこで、戻ったことのある行 (鍵ごとに数える、戻った回数 R ≥ 1) は、
++/// - 外したらまた戻る見込み q = (R + p̄) / (D + 1) (D = その行を外した回数、R = 外した後に LP にまた加わった回数。張り付いたかを問わない)
++/// - 1 回の出入りの損 c̄ + C (C = 行 1 本の出入りでノードの LP の手間が増える分 × 2 (外す・戻すで 2 回変わる))。C は、普通のノードの最初の LP の
++///   手間を、前のノードの LP からその LP までに足した・外したカットの行の数に回帰した傾き (観測、決め打ちの区間や長さはない)
++/// として H ≥ q × (c̄ + C) で外す。戻ったことのない行は今の判定のまま。数えは決定的な手間の単位で、新しい決め打ちの値はない
++pub(crate) fn cost_on() -> bool {
++    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *V.get_or_init(|| env_str!("ENOMOTO_MIP_ROWKEEP_COST").is_some_and(|v| v != "0" && v != "off"))
++}
++
+ /// 診断 `ENOMOTO_MIP_ROWKEEP_TRACE=1`: 外した・戻った行を 1 本ずつ時間の順に `RKT` の行で出す (HEAD5 の依頼 2026-12-22、
+ /// 行ごとに外した回数・戻った回数と、外した時点の H・B を突き合わせるため)
+ pub(crate) fn trace() -> bool {
+@@ -157,6 +171,14 @@ pub(crate) struct RowKeep {
+     /// [外した行, そのうちプールにない行, 外した回 (呼び出し), H を数えた回, LP の行の和, LP の行の最大, 戻った (分離でまた加わった),
+     /// 外した時点別 (年齢・取り出し・足す前), 木の中で外したカットの行 (どの仕組みでも)]
+     pub(super) stats: [f64; 11],
++    /// 試作 `ENOMOTO_MIP_ROWKEEP_COST`: プールの鍵 → (外した回数 D, 外した後に LP にまた加わった回数 R)
++    cyc: HashMap<u64, (u32, u32)>,
++    /// 試作 `ENOMOTO_MIP_ROWKEEP_COST`: 木で足した・外したカットの行の数の通算と、前のノードの LP の観測の時点の値
++    chg: [u64; 2],
++    /// 試作 `ENOMOTO_MIP_ROWKEEP_COST`: ノードの最初の LP の手間 w を行の出入りの数 k に回帰する [数, Σk, Σw, Σkk, Σkw]
++    creg: [f64; 5],
++    /// 試作 `ENOMOTO_MIP_ROWKEEP_COST`: [新しい判定で見た行, そのうち外した行, 外さなかった行のうち今の判定なら外した行]
++    cstat: std::cell::Cell<[u64; 3]>,
+ }
+ 
+ impl<L: MipLp> Solver<'_, L> {
+@@ -201,6 +223,23 @@ impl<L: MipLp> Solver<'_, L> {
+     /// LP の行 `i` (カットの番号 `id`、基底にある) を外すか: H ≥ p × c̄
+     fn rk_due(&self, i: usize, id: u64, pbar: f64, cbar: f64) -> bool {
+         let h = self.rk.h.get(&id).copied().unwrap_or(0.0);
++        // 試作 `ENOMOTO_MIP_ROWKEEP_COST`: 戻ったことのある行は、その行の出入りの観測で決める
++        if cost_on() && h > 0.0 {
++            if let Some((d, r)) = self.rk_row_key(i).and_then(|k| self.rk.cyc.get(&k)).copied().filter(|v| v.1 > 0) {
++                let q = (r as f64 + pbar) / (d as f64 + 1.0);
++                let due = h >= q * (cbar + self.rk_cost_c());
++                let old = h >= pbar * cbar && (h >= cbar || {
++                    let n = self.rk_row_key(i).and_then(|k| self.rk.back.get(&k)).copied().unwrap_or(0) as f64;
++                    h >= (n + pbar) / (n + 1.0) * cbar
++                });
++                let mut c = self.rk.cstat.get();
++                c[0] += 1;
++                c[1] += u64::from(due);
++                c[2] += u64::from(!due && old);
++                self.rk.cstat.set(c);
++                return due;
++            }
++        }
+         if h <= 0.0 || h < pbar * cbar {
+             return false;
+         }
+@@ -211,11 +250,28 @@ impl<L: MipLp> Solver<'_, L> {
+         h >= (n + pbar) / (n + 1.0) * cbar
+     }
+ 
++    /// 試作 `ENOMOTO_MIP_ROWKEEP_COST`: 1 回の出入りでノードの LP の手間が増える分 C (行 1 本の出入りあたりの傾き × 2、負なら 0、点が 3 つ未満なら 0)
++    fn rk_cost_c(&self) -> f64 {
++        let r = self.rk.creg;
++        let den = r[0] * r[3] - r[1] * r[1];
++        if r[0] > 2.0 && den.abs() > 1e-12 { (2.0 * (r[0] * r[4] - r[1] * r[2]) / den).max(0.0) } else { 0.0 }
++    }
++
++    /// 試作 `ENOMOTO_MIP_ROWKEEP_COST`: 木で足した・外したカットの行の数を数える
++    pub(crate) fn rk_count_chg(&mut self, n: usize) {
++        if cost_on() && on() && !self.params.submip && self.nodes > 0 {
++            self.rk.chg[0] += n as u64;
++        }
++    }
++
+     /// LP の行 `i` を外す前に呼ぶ: プールにあれば外した行として覚える (診断の表に、外した時点の H / B とノードの数の段を付ける)
+     fn rk_mark_removed(&mut self, i: usize, pbar: f64, cbar: f64) {
+         self.rk.stats[0] += 1.0;
+         match self.rk_row_key(i) {
+             Some(k) => {
++                if cost_on() {
++                    self.rk.cyc.entry(k).or_insert((0, 0)).0 += 1;
++                }
+                 let h = self.cut_ids.get(i - self.p.m).and_then(|id| self.rk.h.get(id)).copied().unwrap_or(0.0);
+                 let n = self.rk.back.get(&k).copied().unwrap_or(0) as f64;
+                 let b = (n + pbar) / (n + 1.0) * cbar;
+@@ -548,6 +604,10 @@ impl<L: MipLp> Solver<'_, L> {
+                 s.sort_by_key(|&(j, _)| j);
+                 key = crate::mip::separation::pool_key(&s, *up);
+             }
++            // 試作 `ENOMOTO_MIP_ROWKEEP_COST`: 外した行が LP にまた加わった (張り付いたかを問わない)
++            if cost_on() && (self.rk.pend.contains_key(&key) || self.rk.out.contains_key(&key)) {
++                self.rk.cyc.entry(key).or_insert((0, 0)).1 += 1;
++            }
+             if let Some((hb, nd)) = self.rk.pend.remove(&key) {
+                 if trace() {
+                     eprintln!("RKT add {} {:016x} id {} cut_ids {} lp_cut_rows {} at {}", self.nodes, key, id, self.cut_ids.len(), self.lp.num_rows() - self.p.m, std::panic::Location::caller());
+@@ -574,6 +634,18 @@ impl<L: MipLp> Solver<'_, L> {
+     /// 普通のノードの最初の LP: 下界の伸び `gain` とそこまでの手間 `w` (木の交換比 g)
+     pub(super) fn rk_tree_obs(&mut self, gain: f64, w: f64) {
+         let _tm = tm(6);
++        // 試作 `ENOMOTO_MIP_ROWKEEP_COST`: ノードの最初の LP の手間を、前の観測からの行の出入りの数に回帰する
++        if cost_on() && on() && !self.params.submip {
++            let k = (self.rk.chg[0] - self.rk.chg[1]) as f64;
++            self.rk.chg[1] = self.rk.chg[0];
++            let w = w.max(0.0);
++            let r = &mut self.rk.creg;
++            r[0] += 1.0;
++            r[1] += k;
++            r[2] += w;
++            r[3] += k * k;
++            r[4] += k * w;
++        }
+         if on() && !self.params.submip {
+             self.rk.tree[0] += gain.max(0.0);
+             self.rk.tree[1] += w.max(0.0);
+@@ -612,6 +684,7 @@ impl<L: MipLp> Solver<'_, L> {
+         self.rk.gone += self.rk.out.values().filter(|v| v.0 < c).count() as u64;
+         self.rk.out.clear();
+         self.rk.back.clear();
++        self.rk.cyc.clear();
+         self.rk.pend.clear();
+         self.rk.probe.clear();
+         self.rk.lossacc.clear();
+@@ -658,6 +731,15 @@ impl<L: MipLp> Solver<'_, L> {
+             s[10], s[0], s[1], s[7], s[8], s[9], s[2], self.rk.ret, s[6], self.rk.gone, self.rk.out.len(), self.rk.checks, pbar, cbar, nr, kr, wr, gr, nt, gt, wt,
+             if s[3] > 0.0 { s[4] / s[3] } else { 0.0 }, s[5], s[3], self.rk.capped
+         );
++        if cost_on() {
++            let c = self.rk.cstat.get();
++            let rows = self.rk.cyc.values().filter(|v| v.1 > 0).count();
++            let (dd, rr) = self.rk.cyc.values().fold((0u64, 0u64), |a, v| (a.0 + v.0 as u64, a.1 + v.1 as u64));
++            eprintln!(
++                "MIP: ROWKEEP cost: C {:.4e} (node LP work slope per changed row x2, n {}, mean changes {:.2}) cbar {:.4e} | rows returned at least once {} removals {} returns {} | judged {} removed {} kept but due by the old rule {}",
++                self.rk_cost_c(), self.rk.creg[0], if self.rk.creg[0] > 0.0 { self.rk.creg[1] / self.rk.creg[0] } else { 0.0 }, cbar, rows, dd, rr, c[0], c[1], c[2]
++            );
++        }
+         if on() {
+             // 診断: 外した時点の H / B の段 (1〜2、2〜4、4〜8、8 以上) とノードの数の段 (2^k〜) ごとの 外した/戻った、
+             // ln(手間) を ln(LP の非零) に回帰した傾き β (手間 ∝ 非零^β なら H の按分の当てはまり)
+diff --git a/src/mip/separation.rs b/src/mip/separation.rs
+index 57d7623798..e412921e80 100644
+--- a/src/mip/separation.rs
++++ b/src/mip/separation.rs
+@@ -7442,6 +7442,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         if !self.params.submip && super::solver::rowkeep::on() {
+             self.rk_readd(rows);
+         }
++        self.rk_count_chg(rows.len());
+         // 試作 `ENOMOTO_MIP_NODEROWS_ADAPT` の `u`: nra が外した行が戻ったかを数える
+         if !self.params.submip && super::solver::nra_on() && super::solver::nra_has('u') && !super::solver::rowkeep::on() {
+             self.nra_u_returned(rows);
+@@ -7529,6 +7530,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         self.sync_cut_age();
+         // 試作 `ENOMOTO_MIP_ROWKEEP` (とその診断): 木の中で外すカットの行を数える
+         self.rk_count_deleted(remove.iter().skip(self.p.m).filter(|&&b| b).count());
++        self.rk_count_chg(remove.iter().skip(self.p.m).filter(|&&b| b).count());
+         self.rk_trace_drop(remove, std::panic::Location::caller());
+         self.d2b_store_deleted(remove);
+         let m0 = self.p.m;
+-- 
+2.43.0
+

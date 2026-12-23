@@ -115,3 +115,119 @@ LP の経路は主 1.7 秒・双対 0.23 秒。暫定解は大きく良くなる
   - bigbound の型 (9.2e17 の有限の上限) 1T 5000 問: bad 0
 - 既定の fuzz 一式 (`fuzz_suite.sh` = fuzzthreads_20261207/fuzz_default.sh に `ENOMOTO_MIP_ROOTFAIL=bh` を足したもの) 1T・4T: 15 本すべて bad 0
   (`fuzz_suite_t1.out`・`fuzz_suite_t4.out`)。この経路に入る問題はないので、既定の道筋が変わらないことの確かめ。
+
+## 6. 既定化 (2026-12-23、HEAD5 の判断): `ENOMOTO_MIP_ROOTFAIL` を既定 `bh` に (`=0`・`off` で前の形、`f` は試験用のまま)
+
+- 利用者向けの言い方: 根の LP が解けないときは、時間の上限まで LP なしの解探しを続けてから、見つけた最良の解と正しい下界を返す (状態 time_limit)。
+  前は数十秒で not_solved (下界なし) を返していた。根の LP が解ける問題では何も変わらない。
+- 確かめ (先端 39e41d5fd の上、`default/`): check_default 6 問一致 (`check_default.txt`)、fuzz 一式 1T・4T 15 本ずつ bad 0 (`fuzz_t1.txt`・`fuzz_t4.txt`)、
+  `fuzz_rootfail.py` 1000 問 + bigbound 1000 問 bad 0 (`fuzz_rootfail.txt`)、shiftreg2-7 1T 90 秒で既定は下界 206.7325・time_limit、`=0` は前の形
+  (`shift_default_t1.txt`・`shift_off_t1.txt`)。
+- rel240f (240 問の計測) は 6e171bfd53 (既定化の前) で走っているので、その shiftreg2-7 の結果は前の形 (not_solved)。
+
+## 7. 案 A の当たりの調べ: 根の LP で時間切れになる問題のログ (150 秒、1T 種 1、`ENOMOTO_DEBUG_EXT_ITERS=1 ENOMOTO_DEBUG_PROGRESS=1`)
+
+P58・rel240 の結果で、根の LP の値がなく 0 ノードで時間切れ・解けずに終わった問題は、根の LP の Error が shiftreg2-7 だけ、
+根の LP が時間内に終わらないのが 13 問。その 13 問を 150 秒ずつ回し、双対単体法から主単体法への仕上げの引き継ぎ (案 A が触る所) を数えた
+(ログ `analysis/v031cmp_20261221/slowrest/logs/cand_*.log`)。
+
+| 問題 | 引き継ぎの回数 | 引き継ぎの時間 | 見立て |
+|---|---|---|---|
+| supportcase19・square47・highschool1-aigio・ns1644855・rail02・s100・neos-3988577-wolgan・ns1760995・neos-2075418-temuka | 0 | - | 150 秒では双対単体法の主ループ自体が終わらない (案 A は効かない) |
+| neos-5104907-jarama | 2 | 5.4 + 4.4 秒 (1475 + 1101 反復、1 反復 3〜4 ms) | 根の LP 99 秒の 1 割。案 A で数秒 |
+| neos-4976951-bunnoo | 2 | 0.67 + 0.20 秒 | 小さい |
+| neos-3656078-kumeu | 16 | 計 1.8 秒 (3026 反復) | 根の LP は 2.8 秒で解ける。時間は根の後 |
+| sing17 | 1 | 0.24 秒 (208 反復) | 小さい |
+
+退化で止まる (見張りの打ち切り `broke down`) のは shiftreg2-7 だけだった。案 A がはっきり効くのは今のところ shiftreg2-7 (と過去の momentum1 の
+かけ直しの後の根の LP) で、ほかは引き継ぎがあっても短い。
+
+## 8. 案 A の試作と、見立ての改め (2026-12-23)
+
+- 試作 `ENOMOTO_T_PRIMAL_BOUND_PERTURB=<倍率>` (既定 0 で切、`src/simplex.rs` の `bound_perturbed_copy`、`slope_intercept_dual.rs` の引き継ぎ):
+  HiGHS `HEkk::initialiseBound` の式 (基準 5e-7 × 倍率、乱数 `perturb_random(j)`、|b| < 1 は r·base、それ以外は r·base·|b|、非基底の固定列は触らない)
+  で上下限を外へ広げた写しの上で引き継ぎの主単体法を回す。写しで最適なら基底を戻して今までの snap → 真の費用の双対ループで外す。
+  **shiftreg2-7 では効かない** (=1 でも毎回 2 万反復の見張りで打ち切り、`shift_bp1.log`)。
+- 主単体法の 1 反復ずつ (`ENOMOTO_DEBUG_PRIMAL_TRACE`、`shift_ptrace.log` は大きいので入れない): 約 6000 反復で目的値は最適 (−51999880.943、定数を足して
+  206.733) に届き、その後は入る列の被約費用が中央値 5e-8、θ ≈ 1e-8 の一歩を目的値を動かさずに続ける (θ = 0 の退化ピボットは 0)。
+  **原因は退化でなく、費用の尺度 (罰則 1e6) に対して被約費用の許容が絶対 1e-9 のままなこと** (y = B^-T c_B の丸めの雑音が 1e-8〜1e-7)。
+- 調べ用のノブ `ENOMOTO_T_PRIMAL_PRICE_TOL` (引き継ぎの主単体法の入る列の許容、既定 `TOL` = 1e-9 で前と同じ):
+  - `=1e-7`: 引き継ぎは 5941 反復・1.2 秒で終わるが、polish の確かめ (1e-9) で雑音の 206 列が残り Error (`shift_pt7.log`)。
+  - `=1e-7` + `ENOMOTO_POLISH_DUAL_TOL=1e-7`: MIP の根の LP が解ける (206.73305199、94057 反復・28 秒、`shift_pt7d.log`)。
+- 次の案 A' (HEAD5 に諮り中): 主単体法の価格付けと polish の確かめの双対の許容を tol = max(TOL, κ·max|c_B|) (κ ≈ 1e-13) にする。
+- 診断 `MIP: HANDOFF: ...` (`MIP_LOG` のとき MIP の終わりに 1 行): 引き継ぎの回数・時間・反復と、上下限の摂動の回数。
+- check_default: この 3 つ (どれも既定では切・前と同じ) を入れた形で 6 問一致。
+
+## 9. 案 A': 双対の許容を丸めの雑音から決める試作 `ENOMOTO_T_DUAL_TOL_NOISE=<倍数 k>` (既定 0 で切)
+
+上下限の摂動 (`BOUND_PERTURB`、8 節) は効かなかったので外した (コードから消し、記録だけ残す)。
+
+### 中身 (`src/simplex/slope_intercept_dual.rs` の仕上げ、`src/simplex.rs` の `run_phase2_incremental`、`src/simplex/mip_lp.rs`)
+
+- 仕上げが真の費用で y を作った所で、基底の列の被約費用の残差 r = c_B − B^T y (真の値は 0) の最大を丸めの雑音とし、
+  双対の許容を max(TOL, k·max|r|) にする。使う所は 3 つ: (1) 真の費用での双対の確かめ (`dual_tol`)、(2) 主単体法への引き継ぎの入る列の許容
+  (引き継ぎの間だけ `PRIMAL_PRICE_TOL_NOISE`)、(3) 範囲の確かめの反転の雑音の線 (`range_gain` の `noise`。FMjE の指摘で足した)。
+  雑音のない問題では r = 0 なので、式から TOL のまま。
+- 受け入れの確かめ (HEAD5 の条件 1): 緩めた許容でだけ最適と受け入れる点は、c·x と乗数 (1 − θ) y のラグランジュの下界 L の差の上限 gap
+  (`noise_accept_gap`: Σ_j (d'_j x_j − min_{[l,u]} d'_j x_j) + Σ_i |y'_i| |(Ax − b)_i| + 丸めの分。無限の境界の向きに掛かる列は行 (Ax = b) と
+  ほかの列の有限の上下限からの含意の上下限を外へ広げて使い、θ = 0・1e-12・1e-10・1e-8・1e-6 の最小を採る) が有限で TOL·max(1, |c·x|)
+  (範囲の確かめ =1 の range_rel と同じ尺度) 以下のときだけ受け入れる。そうでなければ緩めるのをやめて今までの道 (緩める前の許容) に戻す。
+- 受け入れたときの下界: MIP の LP (`TwoStageLp::objective`) は c·x − gap を返す (受け入れのない求解では gap = 0 で前と同じ)。
+  θ ≠ 0 を採ったら、記録する双対も (1 − θ) y にする (被約費用・双対の証明などが同じ乗数のラグランジュの形にそろう)。
+  根の LP の同時実行 (内点法側)・G5SEQ (二段解法 → 内点法 + クロスオーバー)・根の LP の安全網の内点法では、クロスオーバーの仕上げの
+  gap をそのスレッドから持ち帰る (`solve_race_both`・`seq_scale_cont`・`diag_both` は試作・診断の道なので持ち帰らない)。
+- 診断: `MIP: HANDOFF: ...` (MIP_LOG のとき MIP の終わりに 1 行。引き継ぎの回数・時間、受け入れの回数・gap の最大・相対の最大、戻した回数)、
+  `ENOMOTO_DEBUG_DUAL_TOL_NOISE` (仕上げごとの雑音・比・gap)。
+
+### k の決め方 (shiftreg2-7 の根、`shift_noise0b.log`)
+
+| 列 | \|d_j\| / max\|r\| |
+|---|---|
+| 引き継ぎの後に残る雑音の列 (206 列・318 列の 2 回) | 最小 0.15、中央値 0.53〜0.56、p90 1.3〜3.4、最大 2.1・7.3 |
+| 本物の双対実行不能 (費用の摂動を外した直後、978 列・953 列) | 最小 0.2〜0.6 (雑音の列も混ざる)、p10 7.6e7〜8.4e8、中央値 3.7e8〜5.2e9 |
+
+雑音の最大 7.3 の約 2 倍の k = 16 にした (本物の側の p10 とは 6 桁以上離れる)。
+
+### 双対を使うほかの所 (HEAD5 の 2 点目)
+
+| 使う所 | 形 | 扱い |
+|---|---|---|
+| 根・ノードの下界 (`objective()`) | c·x | c·x − gap にした |
+| 被約費用の固定 (`store_root_redcost`・`local_redcost_fixing`) | `objective()` + 被約費用 (記録した y から) | objective が c·x − gap、y が (1 − θ) y になったので、ラグランジュの形にそろう |
+| RCROW (`rc_row_build`) | `prune_limit − objective()` と被約費用 | 同上 |
+| 双対の証明・衝突 (`add_dual_proof`) | 行の双対 y で行を足し合わせる | どの y でも正しい不等式なので変えない |
+| 強分枝の打ち切りの下界 (SBCAPLB) | `std_lower_bound_safe` (自分で安全な値を計算) | 変えない |
+| ROOTLP_SAFEBD | 同上 | 変えない |
+
+### 結果
+
+shiftreg2-7 (種 1、1T):
+
+| 腕 | 根の LP | ノード | 暫定解 | 下界 | 秒 |
+|---|---|---|---|---|---|
+| 既定 (ROOTFAIL bh) | 解けない | 0 | 429〜482 | 206.7325 | 600 |
+| k=16 (反転の線は前のまま、途中の形) | 27 秒 | 11 | 1000331 | 206.733 | 600 |
+| k=16 + 反転の線をそろえる (gap の確かめの前) | 1.99 秒 | 2092 | **230.624** | 206.733 | 600 |
+| 同 + RANGE_CHECK=5 | 1.98 秒 | 2269 | 230.624 | 206.733 | 600 |
+| 最後の形 (gap の確かめ・L・(1 − θ) y) | 2.01 秒 (12817 反復、206.73305030) | 401 | 232.83 | 206.733 | 120 |
+| HiGHS | – | 3847 | 231.03 | 230.05 | 300 |
+
+最後の形の 120 秒: 受け入れ 499 回 (本当の許容で双対実行不能な列 延べ 28243、gap の最大 1.3e-2 = 相対 4.4e-10)、戻した回 47 (gap が大きすぎ 11、無限 36)。
+
+P58 1T 種 1・60 秒 (反転の線をそろえた形、gap の確かめの前、`noise/p58_handoff_cmp.txt`): 引き継ぎは既定 2707 回・1.17 秒、k=16 2558 回・1.06 秒
+(P58 には引き継ぎで時間を使う問題がない)。状態・ノード・目的値が既定と一致 39/58。(秒+10) の相乗平均の比 0.977 (どちらかが解けた 45 問)。
+
+### 正しさの確かめ (`noise/`)
+
+- Netlib 93 問 (変数 2 万以下、120 秒): 既定と k=16 (L の形) で状態・目的値が違うのは dfl001 (既定は 120 秒で時間切れ、k=16 は 5〜6 秒で最適、
+  HiGHS との相対差 1.3e-12〜1.8e-15。2 回ずつ同じ) と boeing2 (最後の桁) だけ。ほかは目的値まで同じ (`netlib_def2.csv`・`netlib_n16L.csv`)。
+- lp_fuzz (simplex・auto 各 3000 問、k=16): bad 0 (`lp_fuzz_n16L.txt`)。
+- 最後の形 (72e28cc2f の上): check_default は既定・k=16 とも 6 問一致 (`check_default_final_*.txt`)。fuzz 一式 1T・4T (`fuzz_suite_noise.sh`、k=16 と ROOTFAIL bh):
+  15 本ずつすべて rc 0・bad 0 (`fuzz_final_t1.txt`・`fuzz_final_t4.txt`)。THREADS-SEEN は渡したスレッド数と一致。
+- Netlib・lp_fuzz は 4T の抜けを塞ぐ前の形で回した (塞いだ変更は MIP の LP の道だけで、単独の LP の道には触れない)。
+
+### 次の計測 (HEAD5 の条件 3)
+
+P58 × 300 秒 × 既定と k=16 を 4 分担 (`jobs_noise_p58_t1s1.json`・`t1s2`・`t4s1`・`t4s2`、各 116 本)。
+回し方: `cd analysis/dynparam_20261223 && python3 run_dc.py ../shiftreg_20261223/jobs_noise_p58_t1s1.json ../shiftreg_20261223/res_noise_p58_t1s1_<名>.jsonl <作業木>`
+(作業木は下の sha をビルドして lib_core.so を python/enomoto_solver/_core<EXT_SUFFIX> に写したもの)。
