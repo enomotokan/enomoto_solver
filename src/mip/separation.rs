@@ -8508,7 +8508,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     {
         // 試作 `ENOMOTO_MIP_SCIPAGG` ([`scipagg_on`]、既定では使わない): SCIP の sepa_aggregation の止め方にする (段の上限 6 を外す ほか、下の各所)
         let scipagg = scipagg_on();
-        let max_path_len: usize = if scipagg { usize::MAX } else { super::dyncount_cuts::val(super::dyncount_cuts::PATH_LEN, 6usize) };
+        let max_path_len: usize = if scipagg { usize::MAX } else { super::dyncount_cuts::val(super::dyncount_cuts::PATH_LEN, tunable!("ENOMOTO_T_MIP_PATH_AGG_MAX_LEN", 6usize, usize)).max(1) };
         let n = self.p.n;
         let m = lp_rows.len();
         let feastol = PATHH_FEASTOL;
@@ -9039,7 +9039,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     where
         F: FnMut(Option<RawCut>, &mut Vec<Candidate>, &Solver<L>),
     {
-        let path_max_len: usize = super::dyncount_cuts::val(super::dyncount_cuts::PATH_LEN, PATH_AGG_MAX_LEN);
+        let path_max_len: usize = super::dyncount_cuts::val(super::dyncount_cuts::PATH_LEN, tunable!("ENOMOTO_T_MIP_PATH_AGG_MAX_LEN", 6usize, usize)).max(1);
         let max_row_len: usize = super::dyncount_cuts::val(super::dyncount_cuts::PATH_ROW_LEN, PATH_AGG_MAX_ROW_LEN);
         let p = self.p;
         let n = p.n;
@@ -12636,6 +12636,7 @@ pub(super) static CANCEL_STATS: [std::sync::atomic::AtomicU64; 5] = [const { std
 pub(super) static GAP4_CUT_SHORTENED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// 経路集約 ([`Solver::path_aggregation`]) の段の数の上限と、集約に使う行の非零の上限 (伝播向けの集約 [`super::propagg`] も同じ値を使う)
+/// 分離の側の段の上限は診断用に `ENOMOTO_T_MIP_PATH_AGG_MAX_LEN` (既定 6) で変えられる (analysis/dynparam_20261223/ceil_cuts.md、伝播向けは変わらない)
 pub(super) const PATH_AGG_MAX_LEN: usize = 6;
 pub(super) const PATH_AGG_MAX_ROW_LEN: usize = 500;
 
