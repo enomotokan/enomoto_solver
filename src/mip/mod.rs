@@ -57,6 +57,8 @@ pub(crate) mod proprepair;
 pub(crate) mod clauselen;
 pub(crate) mod lcgwaste;
 pub(crate) mod submipbank;
+pub(crate) mod submipgate;
+pub(crate) mod rowdeg;
 // 知識の有効の範囲の印と数え (段 0・段 0b、analysis/knowstore_20261208)
 pub(crate) mod knowscope;
 pub(crate) mod cutconf;
@@ -139,6 +141,7 @@ pub(crate) mod alldiff;
 pub(crate) mod compsplit;
 pub(crate) mod vbclq;
 pub(crate) mod objclq;
+pub(crate) mod cliqact;
 pub(crate) mod sms;
 pub(crate) mod lscut;
 pub(crate) mod pretime;
@@ -3335,6 +3338,7 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     if outer {
         subb::reset();
         heur_subfix::reset();
+        submipgate::reset();
         // 試作 `ENOMOTO_MIP_OBJSHAVE`: 下界の専任が示した下界の持ち越しを戻す
         solver::OBJSHAVE_CARRY.with(|c| c.set(f64::NEG_INFINITY));
         condrev::decide(p, params.verbose);
@@ -4043,6 +4047,14 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             PRESOLVE_DEADLINE.with(|d| d.set(self.0));
         }
     }
+    // `ENOMOTO_MIP_PRBEXT2` の `f` ([`prbext2`]): この求解の最初の `P` の印。戻るときに前の値 (外側の求解のもの) に戻す
+    struct RestorePrbFirst(bool);
+    impl Drop for RestorePrbFirst {
+        fn drop(&mut self) {
+            PRBEXT_P_DONE.with(|c| c.set(self.0));
+        }
+    }
+    let _restore_prb = RestorePrbFirst(PRBEXT_P_DONE.with(|c| c.replace(false)));
     let _restore = RestoreDeadline(PRESOLVE_DEADLINE.with(|d| d.replace(params.time_limit.is_finite().then(|| t_pre + std::time::Duration::from_secs_f64(params.time_limit.max(0.0))))));
     if !params.submip && params.restarts == 0 {
         enum_adapt_reset(t_pre);
@@ -15149,45 +15161,29 @@ pub(crate) fn prbext_on() -> bool {
 thread_local! {
     /// [`prbext_on`]: [`enumerate_rows`] で最後に得が出た時点の手間 ([`ENUM_PCAP`] の物差し)。列の探りの上限に引き継ぐ
     pub(super) static ENUM_LAST_GAIN_PW: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
-    /// [`prbext2`] の `a`: この探り (`ProbeCap` の数えの始め) の時計の始め ([`prbext_clock`] の秒)。[`enumerate_rows`] の延長の見込みに使う
-    pub(super) static ENUM_EXT_T0: std::cell::Cell<f64> = const { std::cell::Cell::new(f64::NAN) };
+    /// [`prbext2`] の `f`: この求解で PRELCG `P` の探り (`lcg_probe`) をもう回したか (最初の `P` だけ延ばす)。求解の始めに偽に戻し、戻るときに前の値に戻す
+    pub(super) static PRBEXT_P_DONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// [`prbext2`] の `f`: いま回している `P` が、この求解の最初の `P` か
+    pub(super) static PRBEXT_P_FIRST: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
 }
 
-/// 試作 `ENOMOTO_MIP_PRBEXT2` (既定は切、analysis/det1tfg_20261222 の 9.3 節、親 HEAD5 の判断で A+B): PRBEXT の延長の歯止め。文字で選ぶ。`1` は全部
-/// - `a`: 延長 (上限を 2 × 最後に得が出た時点の手間まで延ばすこと) は、その 2 倍の所までに要る秒の見込み (この探りのここまでの秒 ÷ 手間の速さ) が、
-///   前処理の期限までの残りの秒に収まるときだけにする。収まらなければ基準の上限で止める。1 スレッドの手間の時計 ([`solver::det1t_left`]) が
-///   あればそれで数える (決定的)。新しい割合・閾値はない (ns1760995 1T は PRBEXT で前処理が 556 秒・時間の上限を越えた)
-/// - `b`: 1 行・1 列の平均の手間が上限の 1/16 を越える重い問題では、上限を 16 行・16 列ごとでなく毎回見る (1/16 は今の 16 ごとの判定から来る数。
-///   ns1760995 は 1 行 3e8 で、16 行ごとの判定の間に上限の 5 倍を越えた)
-/// - `w`: `a` の見込みを、1 スレッドでも手間の時計でなく壁時計で数える ([`prbext_clock`])
+/// 試作 `ENOMOTO_MIP_PRBEXT2` (既定は切、analysis/det1tfg_20261222 の 9.4 節、親 HEAD5 の判断で 3+4。重い行・列で毎回上限を見る `b` は ns1760995 で効かなかったので外した): PRBEXT の延長の歯止め。文字で選ぶ。`1` は全部。
+/// 値は足さない (延長の規則は PRBEXT のまま、延ばす所を絞るだけ)。ns1760995 1T は PRBEXT で前処理が 556 秒・時間の上限を越えた
+/// - `e`: 延長は行の列挙 ([`enumerate_rows`]) だけにし、列の探り (`lcg.rs` の `probe_sweep`) は基準の上限で止める
+///   (ex9・ex10 の得はほぼ全部が行の列挙。ns1760995 は列の探りの延長が 1 回目の P で 360〜500 秒)
+/// - `f`: 延長はこの求解の最初の `P` (`prelcg.rs` の `lcg_probe` の最初の呼び出し) だけにする (ns1760995 は前処理のかけ直しの後の `P` が 150〜190 秒)
 pub(crate) fn prbext2(c: char) -> bool {
     env_def!("ENOMOTO_MIP_PRBEXT2", "").is_some_and(|v| v.contains(c) || v.contains('1'))
 }
 
-/// [`prbext2`] の時計: (今の秒, 前処理の期限までの残りの秒)。1 スレッドの手間の時計なら手間の秒、そうでなければ壁時計。
-/// `w` ([`prbext2`]) なら 1 スレッドでも壁時計 (手間の秒は問題によって壁時計よりずっと遅く進む: ns1760995 1T の P の pass 1 は壁時計 473 秒に
-/// 手間 128 秒で、手間の時計では残りが多く見えて延長が止まらなかった。README 9.3 節)
-pub(crate) fn prbext_clock() -> (f64, Option<f64>) {
-    if !prbext2('w') {
-        if let Some(left) = solver::det1t_left() {
-            return (crate::ticks::total() * 1e-9, Some(left));
-        }
-    }
-    static T0: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    let now = std::time::Instant::now();
-    let t = now.duration_since(*T0.get_or_init(|| now)).as_secs_f64();
-    (t, presolve_deadline().map(|dl| dl.saturating_duration_since(now).as_secs_f64()))
+/// 行の列挙の延長 (PRBEXT) を使うか ([`prbext_on`] と、[`prbext2`] の `f` の最初の `P` か)
+pub(crate) fn prbext_enum_on() -> bool {
+    prbext_on() && (!prbext2('f') || PRBEXT_P_FIRST.with(|c| c.get()))
 }
 
-/// [`prbext2`] の `a`: 始め (時計 `t0`・手間 0) から今の手間 `pw` までの速さで、延長の先 `target` まで回る秒の見込みが残りに収まるか
-pub(crate) fn prbext_room(t0: f64, pw: f64, target: f64) -> bool {
-    if !prbext2('a') || !t0.is_finite() || target <= pw {
-        return true;
-    }
-    let (now, left) = prbext_clock();
-    let Some(left) = left else { return true };
-    let rate = (now - t0).max(0.0) / pw.max(1.0);
-    (target - pw) * rate <= left
+/// 列の探りの延長 (PRBEXT) を使うか ([`prbext_enum_on`] で、[`prbext2`] の `e` でない)
+pub(crate) fn prbext_sweep_on() -> bool {
+    prbext_enum_on() && !prbext2('e')
 }
 
 /// [`ENUM_PCAP`] の物差しでの今の手間
@@ -15575,10 +15571,13 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
     }
     let mut out: Vec<(usize, bool, f64)> = Vec::new();
     let (mut fails, mut done, mut nsol) = (0usize, 0usize, 0usize);
-    // `ENOMOTO_MIP_PRBEXT2` の `b`: 行を選んだ後 (最初の行の前) の手間
-    let mut enum_pw_row0 = 0.0f64;
+    // ログで、PRBEXT の延長で基準の上限を越えたことを出したか (1 回だけ出す)
+    let mut enum_ext_logged = false;
     for (i, _) in &keep {
-        if done % 16 == 0 && presolve_stop() {
+        // 前処理の止めの合図 (期限・取り消し) は、行が重いとき (手間の上限の物差しで 1 行が上限の 1/16 を越えるとき) は毎行見る。16 行ごとだと、
+        // 1 行 1 秒前後の ns1760995 1T で期限を 14 秒越えた (analysis/det1tfg_20261222 の 9.4 節)。軽い行は今までどおり 16 行ごと
+        let heavy_rows = done > 0 && pcap.as_ref().is_some_and(|pc| 16.0 * enum_pcap_pw(pc, dom, sel_work) / done as f64 > pc.2);
+        if (done % 16 == 0 || heavy_rows) && presolve_stop() {
             break;
         }
         // `z`: 途中の止めは、ここまでの縮みの効率 (固定 / 手間) のシグモイドが中立の点 (1/2) を下回ったら
@@ -15605,21 +15604,19 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
                 );
             }
             // `ENOMOTO_MIP_PRBEXT` ([`prbext_on`]): 上限を max(上限, 2 × 最後に得が出た時点の手間) にする
-            let over = if prbext_on() {
+            // `ENOMOTO_MIP_PRBEXT2` の `f` ([`prbext_enum_on`]): 最初の `P` でなければ延ばさない
+            let over = if prbext_enum_on() {
                 let pw = enum_pcap_pw(pc, dom, sel_work);
                 let ext = 2.0 * ENUM_LAST_GAIN_PW.with(|c| c.get());
-                // `ENOMOTO_MIP_PRBEXT2` の `a` ([`prbext2`]): 延長の先までの見込みの秒が残りに収まらなければ延ばさない
-                let ext = if ext > pc.2 && pw > pc.2 && !prbext_room(ENUM_EXT_T0.with(|c| c.get()), pw, ext) { pc.2 } else { ext };
+                if done > 0 && done % 16 == 0 && pw > pc.2 && pw <= ext && !enum_ext_logged && env_str!("ENOMOTO_MIP_LOG").is_some() {
+                    enum_ext_logged = true;
+                    eprintln!("MIP: PRBEXT: the enumeration runs past the base cap {:.3e} (work {pw:.3e}, extended cap {ext:.3e}, row {done} of {}, first P {})", pc.2, keep.len(), PRBEXT_P_FIRST.with(|c| c.get()));
+                }
                 pw > pc.2.max(ext)
             } else {
                 enum_pcap_over(pc, dom, sel_work)
             };
-            // `b` ([`prbext2`]): 1 行の平均の手間 (行を選んだ後から) が上限の 1/16 を越えるなら、16 行ごとでなく毎行見る
-            if done == 0 {
-                enum_pw_row0 = enum_pcap_pw(pc, dom, sel_work);
-            }
-            let heavy = prbext2('b') && done > 0 && 16.0 * (enum_pcap_pw(pc, dom, sel_work) - enum_pw_row0) / done as f64 > pc.2;
-            if done > 0 && (done % 16 == 0 || heavy) && over {
+            if done > 0 && done % 16 == 0 && over {
                 if env_str!("ENOMOTO_MIP_LOG").is_some() {
                     eprintln!("MIP: PRBENUM b: stopped the enumeration at the probing work cap after {done} of {} rows: gain {gain_k}", keep.len());
                 }
@@ -16052,8 +16049,10 @@ pub(super) fn submip_highs(c: char) -> bool {
 }
 
 /// 試作 `ENOMOTO_MIP_SUBCUTW` (既定は切、analysis/noinc_20261222/README.md の 5.2.3 節): サブ MIP の根のカットを残りの手間で止める形の文字。
-/// `w` ラウンドの終わりごとに、期限の残りから直前のラウンドの手間を引いてもノード上限の残り × ノード 1 つの手間が残るときだけ次へ進む
-/// (ラウンドの上限を外し、HiGHS の停滞の判定を重ねる)、`r` 入れ子の RENS のノード上限を HiGHS と同じ 200 + 親のノード数 / 20、時間の上限を
+/// `e` ラウンドの終わりごとに、カットに使った手間の累計が期限までの残りを越えたら止める (ラウンドの上限を外し、HiGHS の停滞の判定を重ねる)、
+/// `m` `e` に重ねて、残りで回せる木のノード数 (期限の残り - 直前のラウンド) / (同じ深さ・種類の前のサブ MIP の木の 1 ノードの手間) が、それらで解が出たノード数の
+/// 最大を下回るなら止める (前の記録が無ければ `e` だけ)、
+/// `r` 入れ子の RENS のノード上限を HiGHS と同じ 200 + 親のノード数 / 20、時間の上限を
 /// 親の残りにする。止め方とサブ MIP の結果を `SUBCUTW` の行に出す
 pub(super) fn subcutw(c: char) -> bool {
     env_str!("ENOMOTO_MIP_SUBCUTW").is_some_and(|v| v.contains(c))
