@@ -10523,6 +10523,18 @@ pub(super) fn det1t_left() -> Option<f64> {
 }
 
 /// [`rr2_det`] なら外側の始めからの手間の秒、そうでなければ外側の経過の壁時計の秒
+/// 試作 `ENOMOTO_MIP_RR2FIX=<文字>` (既定は切、analysis/rr2_20261223、HEAD5 の依頼・利用者の承認): [`rootrestart2`] の根の判定 (`e`) の直し。
+/// - `w` (案 1): 次の段 (木) の手間の見込み ([`Solver::rr2_tree_work`]) の下限を、求解の始めからこれまでにかかった手間 ([`rr2_now`]) にする
+///   (木は少なくとも根までと同じだけかかると見る。期限までの残りを上限にするのは今まで通り)。今の「根のカットの速さのまま残りのギャップを
+///   閉じる秒」は、暫定解が最適に近くギャップが小さいほど小さく出て、mushroom-best で 11.9 秒 (実際の木は 520 秒) と出ていた。
+/// - `s` (案 2): 根の終わり (`end`) と根の発見法の後 (`heur resume check`) の縮む割合を、新たに固まる整数列 ÷ 根の始めに自由だった整数列
+///   (探索の広さの割合。HiGHS の percentageInactiveIntegers と同じ物差し、根のカットのループの中の判定と同じ形) にする。今の非零の割合は、
+///   残る列が密だと小さく出る (mushroom-best: 列の 97% が固まるのに 0.045)。
+/// 時計は [`rr2_now`] と同じ: 1 スレッドの決定的な時計 ([`rr2_det`]) なら手間の秒、ほか (4T) なら今までと同じ外側の経過秒。新しく壁時計は持ち込まない
+pub(crate) fn rr2fix(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_RR2FIX").is_some_and(|v| v != "0" && v != "off" && v.contains(c))
+}
+
 fn rr2_now() -> Option<f64> {
     if rr2_det() {
         Some((crate::ticks::total() - RR2_TK0.with(|c| c.get().0)) * 1e-9)
@@ -10703,6 +10715,13 @@ fn pcl_groups(p: &MipProblem) -> (Vec<u32>, Vec<Vec<u32>>) {
         mem[g as usize].push(j as u32);
     }
     (gid, mem)
+}
+
+/// 診断 `ENOMOTO_MIP_SBERR` (既定は切、analysis/dynparam_20261223/sbiter.md): 強分枝の子の LP (逐次) が反復の上限 (`SB_ITERMULT`・10〜500)
+/// で止まったら、LP の写しを反復の上限なしで解き直し、途中の値と最後まで解いた値・足りなかった反復を 1 行 (`SBERR ...`) 出す。
+/// 写しの解き直しは手間の時計を進めるので、道筋は既定と変わる (誤差の分布を見るための診断)。主の木だけ (サブ MIP の中は数えない)
+fn sberr_on() -> bool {
+    env_str!("ENOMOTO_MIP_SBERR").is_some_and(|v| !v.is_empty() && v != "0")
 }
 
 /// 診断 `ENOMOTO_MIP_PCLOG` ([`Solver::pclog_emit`])
@@ -32283,6 +32302,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         // 反復上限: 途中の目的値 (双対単体法なので下界) を弱い観測として使う
                         gains[side] = (self.lp.objective() + self.p.offset - node_obj).max(0.0);
                         sb_capped = true;
+                        if sberr_on() && !self.params.submip {
+                            let mut c = self.lp.clone();
+                            let i0 = c.total_iterations();
+                            let st2 = c.solve(&self.limits(u64::MAX));
+                            eprintln!(
+                                "SBERR node {} depth {depth} col {j} up {} limit {sb_iter_limit} avg_it {} node {:.12e} est {:.12e} true {:.12e} st {:?} extra {} cutoff {:.12e}",
+                                self.nodes, is_up as u8, self.avg_node_iters(), node_obj, node_obj + gains[side], c.objective() + self.p.offset, st2, c.total_iterations() - i0, self.prune_limit()
+                            );
+                        }
                         // 試作 `ENOMOTO_MIP_RELPS` の `c`: SCIP と同じく、途中の値でも観測に数える
                         if relps_has('c') && !self.params.submip {
                             let delta = self.hnfbr_delta(j, v, is_up);
@@ -39752,6 +39780,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
     pub(super) fn rr2_heur_e_ok(&self, name: &str) -> bool {
         let (_, nnz_new, nnz_free, _, _) = self.restart_shrink();
         let s = nnz_new as f64 / nnz_free.max(1) as f64;
+        // 試作 `ENOMOTO_MIP_RR2FIX` の `s` ([`rr2fix`]): 根の終わりの判定と同じく、固まる整数列の割合にする
+        let s = if rr2fix('s') { self.newly_fixed_ints() as f64 / self.p.nint.saturating_sub(self.root_fixed0).max(1) as f64 } else { s };
         let go = self.rr2_value(self.rr2_tree_work(), s, "heur resume check");
         if !go && self.params.verbose {
             eprintln!("MIP: RR2_HEURRESUME: early restart after {name} declined ({} newly fixed integer columns); the root heuristics go on", self.newly_fixed_ints());
@@ -40375,6 +40405,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else {
             (t * (ub - lb) / (lb - lp0), "root rate")
         };
+        // 試作 `ENOMOTO_MIP_RR2FIX` の `w` ([`rr2fix`]): 下限をこれまでにかかった手間にする
+        let (w, why) = match rr2_now().filter(|_| rr2fix('w')) {
+            Some(el) if el > w => (el, "RR2FIX w: elapsed so far"),
+            _ => (w, why),
+        };
         let w = w.min(left);
         if self.params.verbose {
             eprintln!("MIP: ROOTRESTART2 tree work: {w:.2}s ({why}; root LP {lp0:.6e}, root bound {lb:.6e}, incumbent {ub:.6e}, cut loop {t:.2}s, left {left:.2}s)");
@@ -40486,6 +40521,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 試作 `ENOMOTO_MIP_ROOTRESTART2` の `e`: 固定の割合の閾値と RSTCRIT の代わりに、次の段 (木: 期限までの残り) の縮む分と再スタートの手間を比べる
             let (_, nnz_new, nnz_free, _, _) = self.restart_shrink();
             let s = nnz_new as f64 / nnz_free.max(1) as f64;
+            // 試作 `ENOMOTO_MIP_RR2FIX` の `s` ([`rr2fix`]): 縮む割合を、固まる整数列 ÷ 根の始めに自由だった整数列にする
+            let s = if rr2fix('s') { newly as f64 / nint.saturating_sub(self.root_fixed0).max(1) as f64 } else { s };
             if nint == 0 || newly == 0 || !self.rr2_value(self.rr2_tree_work(), s, "end") {
                 return None;
             }
