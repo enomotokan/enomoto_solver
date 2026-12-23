@@ -461,6 +461,12 @@ pub(crate) fn dettrace() -> bool {
 /// 探索の入力
 /// `ENOMOTO_MIP_LCGTKX` (既定は入、`0`・`off` で前の形): どの LCG の探索でも、前は数えなかった仕事 (衝突解析・説明・節の足し・
 /// rewatch など) を手間に数える ([`Engine::run_under`]、analysis/worse_primal_20261211 §7)
+/// 含意の組 (a, b) (a ≤ b の文字の番号) を [`Engine`] の `impl_seen` の鍵 (`u64`) にする
+#[inline]
+fn pair_key(a: u32, b: u32) -> u64 {
+    ((a as u64) << 32) | b as u64
+}
+
 pub(crate) fn lcgtkx() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| !env_str!("ENOMOTO_MIP_LCGTKX").is_some_and(|v| matches!(v, "0" | "off")))
@@ -673,7 +679,9 @@ pub struct Engine {
     probe_cont: Vec<(usize, f64, f64)>,
     /// [`Self::add_conflict_pairs`]・`probe_full` のプロービングの手が定義域の含意の表に入れた組
     impl_edges: Vec<(u32, u32)>,
-    impl_seen: crate::fixhash::HashSet<(u32, u32)>,
+    /// 含意の組 (小さい文字, 大きい文字) を 1 つの `u64` (上位 32 ビットに小さい方) に詰めた印 (挿入と問い合わせだけで、回さない)。
+    /// 前は `(u32, u32)` を SipHash にかけていて、doon の前処理の 26% がそれだった (analysis/dynparam_20261223/tickleak.md)
+    impl_seen: crate::fixhash::U64Set,
     d: Option<Domain>,
     base: usize,
     pool: LitConflictPool,
@@ -683,6 +691,8 @@ pub struct Engine {
     /// 決定の列の山 ([`VarHeap`])
     heap: VarHeap,
     inc: f64,
+    /// 数え `ENOMOTO_MIP_DYNCOUNT` ([`super::dyncount_branch`]): 減衰 0.95 を 0.975・0.9 にした活動度の影 (増分, 活動度) と決定の番号
+    dcb_act: Option<Box<([(f64, Vec<f64>); 2], u64)>>,
     phase: Vec<f64>,
     has_cont: bool,
     prop_pos: usize,
@@ -1274,7 +1284,7 @@ impl Engine {
             probe_units: Vec::new(),
             probe_cont: Vec::new(),
             impl_edges: Vec::new(),
-            impl_seen: crate::fixhash::HashSet::default(),
+            impl_seen: crate::fixhash::U64Set::default(),
             d: Some(d),
             base,
             // 学んだ節で締めた変更の理由の表 (写しの表の番号。記録の順に積み、後戻りで切り詰める)
@@ -1285,6 +1295,7 @@ impl Engine {
             act: vec![0.0; n],
             heap: VarHeap::new(p, &vec![0.0; n]),
             inc: 1.0,
+            dcb_act: super::dyncount_branch::main_on().then(|| Box::new(([(1.0, vec![0.0; n]), (1.0, vec![0.0; n])], 0))),
             phase,
             has_cont,
             prop_pos: base,
@@ -1583,7 +1594,7 @@ impl Engine {
 
     pub fn add_conflict_pairs(&mut self, p: &MipProblem, pairs: &[(u32, u32)]) -> usize {
         let Some(d) = self.d.as_mut() else { return 0 };
-        let ok: Vec<(u32, u32)> = pairs.iter().map(|&(a, b)| (a.min(b), a.max(b))).filter(|&(a, b)| a / 2 != b / 2 && ((b / 2) as usize) < p.n && self.impl_seen.insert((a, b))).collect();
+        let ok: Vec<(u32, u32)> = pairs.iter().map(|&(a, b)| (a.min(b), a.max(b))).filter(|&(a, b)| a / 2 != b / 2 && ((b / 2) as usize) < p.n && self.impl_seen.insert(pair_key(a, b))).collect();
         self.impl_edges.extend_from_slice(&ok);
         let all = std::mem::take(&mut self.impl_edges);
         d.reset_implications(p, &all);
@@ -1931,7 +1942,7 @@ impl Engine {
                     for (a, b) in ed {
                         let e = (a.min(b), a.max(b));
                         out.edges.push(e);
-                        if self.impl_seen.insert(e) {
+                        if self.impl_seen.insert(pair_key(e.0, e.1)) {
                             new_pairs.push(e);
                         }
                     }
@@ -2187,7 +2198,7 @@ impl Engine {
                                 let w = l as u32;
                                 // x_k = 1 − w の文字: 1 − w = 1 なら 2k、0 なら 2k + 1
                                 let lk = 2 * k as u32 + w;
-                                if !self.impl_seen.contains(&(lj.min(lk), lj.max(lk))) {
+                                if !self.impl_seen.contains(&pair_key(lj.min(lk), lj.max(lk))) {
                                     n_found += 1;
                                 }
                                 // `probe_cap` の組の上限に届いたら記録しない (普通のプロービングと同じ)
@@ -2202,7 +2213,7 @@ impl Engine {
                                     continue;
                                 }
                                 out.edges.push((lj.min(lk), lj.max(lk)));
-                                if self.probe_full && self.impl_seen.insert((lj.min(lk), lj.max(lk))) {
+                                if self.probe_full && self.impl_seen.insert(pair_key(lj.min(lk), lj.max(lk))) {
                                     new_pairs.push((lj.min(lk), lj.max(lk)));
                                 }
                             } else if self.probe_full && !(p.is_int[k] && d.lo[k] == 0.0 && d.up[k] == 1.0) && out.implied.len() < imp_cap {
@@ -3345,6 +3356,19 @@ impl Engine {
                 } else {
                     None
                 };
+                if let Some(sh) = self.dcb_act.as_mut() {
+                    for ((si, sa), g) in sh.0.iter_mut().zip([0.975, 0.9]) {
+                        sa.resize(p.n, 0.0);
+                        for (j, _) in bumps.iter() {
+                            sa[*j] += *si;
+                        }
+                        *si /= g;
+                        if *si > 1e100 {
+                            sa.iter_mut().for_each(|a| *a *= 1e-100);
+                            *si *= 1e-100;
+                        }
+                    }
+                }
                 for (j, _) in bumps {
                     act[j] += inc;
                     if act[j] > 1e100 {
@@ -3354,7 +3378,7 @@ impl Engine {
                     }
                     heap.increased(j, &act);
                 }
-                inc /= 0.95;
+                inc /= tunable!("ENOMOTO_T_MIP_LCG_DECAY", 0.95, f64);
                 // 学んだ節: 最後の段の 1-UIP (なければ決定の否定の組。ノードの中だけで使う)
                 let (learned, global) = match confs.into_iter().next() {
                     Some(c) if !c.is_empty() => (c, true),
@@ -3590,6 +3614,7 @@ impl Engine {
                         wall_net.set(wall_net.get().map(|w| w + kw.elapsed()));
                         eprintln!("MIP: KNUTH restart conflicts {} ticks {:.4e} log2R {:.3} mean depth {:.2} dead {:.3} dive ticks {:.3e}", out.conflicts, used(), lr, md, dead, kt);
                     }
+                    super::dyncount_branch::rec_main(super::dyncount_branch::K::Luby, true, true);
                     restart_i += 1;
                     next_restart = out.conflicts + self.restart_unit * luby(restart_i);
                     out.restarts += 1;
@@ -3833,6 +3858,19 @@ impl Engine {
                             Some(_) => heap.pop(&act),
                         }
                     };
+                }
+            }
+            // 数え: 減衰を変えた影の活動度で選ぶ列が変わるか (走査するので 16 回に 1 回)
+            if let (Some(sh), Some(b), true) = (self.dcb_act.as_mut(), best, bin.is_empty()) {
+                sh.1 += 1;
+                if sh.1 % 16 == 0 {
+                    let mut df = [false; 2];
+                    for (x, (_, sa)) in df.iter_mut().zip(sh.0.iter_mut()) {
+                        sa.resize(p.n, 0.0);
+                        // 既定で選んだ列より高い (同じなら番号の小さい) 自由な整数列があるか
+                        *x = (0..p.n).any(|j| p.is_int[j] && d.lo[j] < d.up[j] && (sa[j] > sa[b] || (sa[j] == sa[b] && j < b)));
+                    }
+                    super::dyncount_branch::rec_main(super::dyncount_branch::K::Vsids, df[0], df[1]);
                 }
             }
             // `E`: 試行の最初の決定は、まだ最初に試していない列から (活動度の順。脇に置いた列は山に戻す)
@@ -4132,6 +4170,10 @@ impl Engine {
             for c in out.learned.drain(..).chain(out.learned_img.drain(..)) {
                 self.held.push((issued, c));
             }
+        }
+        if out.conflicts > c0 {
+            // 区切りの終わりで、次の再スタートまでの衝突の半分を過ぎていた (半分の単位なら再スタートしていた)
+            super::dyncount_branch::rec_main(super::dyncount_branch::K::Luby, 2 * (next_restart - out.conflicts.min(next_restart)) <= self.restart_unit * luby(restart_i), false);
         }
         self.restart_i = restart_i;
         self.next_restart = next_restart;

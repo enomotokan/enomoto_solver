@@ -324,6 +324,7 @@ pub fn eliminate_implied_free_columns_if_any(n: usize, a: &FaerCsr, b: &[f64], c
             }
             fillin_cost(&terms, &targets)
         };
+        crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::MAX_FILLIN, fillin as f64, tunable!("ENOMOTO_T_MAX_FILLIN", MAX_FILLIN, usize) as f64 + 0.5);
         if fillin > tunable!("ENOMOTO_T_MAX_FILLIN", MAX_FILLIN, usize) {
             consecutive_fillin_failures += 1;
             if consecutive_fillin_failures >= tunable!("ENOMOTO_T_MAX_CONSECUTIVE_FILLIN_FAILURES", MAX_CONSECUTIVE_FILLIN_FAILURES, usize) {
@@ -562,6 +563,7 @@ pub fn eliminate_implied_free_columns_xrow(n: usize, a: &FaerCsr, b: &[f64], c: 
             }
             fillin_cost(&terms, &targets)
         };
+        crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::MAX_FILLIN, fillin as f64, tunable!("ENOMOTO_T_MAX_FILLIN", MAX_FILLIN, usize) as f64 + 0.5);
         if fillin > tunable!("ENOMOTO_T_MAX_FILLIN", MAX_FILLIN, usize) {
             consecutive_fillin_failures += 1;
             if consecutive_fillin_failures >= tunable!("ENOMOTO_T_MAX_CONSECUTIVE_FILLIN_FAILURES", MAX_CONSECUTIVE_FILLIN_FAILURES, usize) {
@@ -1102,6 +1104,7 @@ pub fn eliminate_implied_free_columns_v2_scaled(n: usize, a: &FaerCsr, b: &[f64]
             }
             // 正味 fill-in = 総 fill-in - 消える非零 (ピボット行 + 代入先の `j` 項)。
             let fillin = if opts.net_fillin { gross - (pivot_row.len() + n_other) as i64 } else { gross };
+            crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::MAX_FILLIN, fillin as f64, tunable!("ENOMOTO_T_MAX_FILLIN", MAX_FILLIN, usize) as f64 + 0.5);
             if fillin > tunable!("ENOMOTO_T_MAX_FILLIN", MAX_FILLIN, usize) as i64 {
                 if dbg_reasons {
                     if is_intc(j) { rs_int[5] += 1 } else { rs_cont[5] += 1 }

@@ -550,6 +550,8 @@ pub struct NodeQueue {
     pops: u64,
     /// [`Self::pop_hgs`]: 前に下界最小を取ってからの取り出しの回数
     hgs_since: u64,
+    /// 数え `ENOMOTO_MIP_DYNCOUNT` の間引きの番号
+    pops_dcb: std::cell::Cell<u64>,
     /// 枠ごとの世代 (push のたびに増やす。取り出した枠が使い回されても、古い (枠, 世代) では取り出せない)。
     gen: Vec<u64>,
     /// カットの番号ごとの、そのカットが効いている基底を持つ待ち行列のノードの数 (カットの番号は 0 からの連番なので
@@ -575,7 +577,8 @@ pub type PackedBasis = (super::lp::PackedStatus, super::lp::PackedStatus);
 
 impl NodeQueue {
     pub fn new() -> Self {
-        NodeQueue { nodes: Vec::new(), free: Vec::new(), by_lb: BTreeSet::new(), by_est: BTreeSet::new(), pops: 0, hgs_since: 0, gen: Vec::new(), protect: Vec::new(), prio_only: false, pack_basis: super::solver::memb('c'), packed: Vec::new(), pack_last: None, col_cnt: Vec::new(), wexact: ExactWeight::default() }
+        NodeQueue { nodes: Vec::new(), free: Vec::new(), by_lb: BTreeSet::new(), by_est: BTreeSet::new(), pops: 0, hgs_since: 0,
+            pops_dcb: std::cell::Cell::new(0), gen: Vec::new(), protect: Vec::new(), prio_only: false, pack_basis: super::solver::memb('c'), packed: Vec::new(), pack_last: None, col_cnt: Vec::new(), wexact: ExactWeight::default() }
     }
 
     pub fn len(&self) -> usize {
@@ -714,7 +717,9 @@ impl NodeQueue {
         if self.prio_only {
             n.estimate
         } else {
-            0.5 * n.lower_bound + 0.5 * n.estimate
+            // 推定値の重み (HiGHS は 0.5)。天井の比べ用のつまみ (analysis/dynparam_20261223/sweep_branch_ceil.md)
+            let w = tunable!("ENOMOTO_T_MIP_EST_W", 0.5, f64);
+            (1.0 - w) * n.lower_bound + w * n.estimate
         }
     }
 
@@ -754,6 +759,9 @@ impl NodeQueue {
     /// 以上取り出していれば下界最小 (popBestBoundNode)、それ以外は 0.5 × 下界 + 0.5 × 推定値 が最小 (同じなら深い方) のノード
     /// (popBestNode)。それがたまたま下界最小なら数え直す
     pub fn pop_hgs(&mut self, bb_every: u64) -> Option<OpenNode> {
+        if super::dyncount_branch::main_on() && !self.prio_only && self.by_lb.len() > 1 {
+            self.dcb_pop(bb_every);
+        }
         if self.hgs_since >= bb_every.max(1) {
             self.hgs_since = 0;
             return self.pop_best();
@@ -767,6 +775,37 @@ impl NodeQueue {
             self.hgs_since += 1;
         }
         Some(n)
+    }
+
+    /// 数え `ENOMOTO_MIP_DYNCOUNT` ([`super::dyncount_branch`]): [`Self::pop_hgs`] の間隔と、下界・推定値の重み 0.5 を半分・2 倍にしたら取るノードが変わるか
+    fn dcb_pop(&self, bb_every: u64) {
+        use super::dyncount_branch::{rec, K};
+        let Some(&(_, _, id)) = self.by_est.iter().next() else { return };
+        let differs = self.nodes[id].as_ref().is_some_and(|n| n.lower_bound > self.best_lower_bound());
+        let s = self.hgs_since;
+        let best = s >= bb_every.max(1);
+        rec(K::BbEvery, differs && !best && s >= (bb_every / 2).max(1), differs && best && s < 2 * bb_every);
+        // 重み (推定値の側 0.25・1)。全部のノードを見るので、待ち行列の長いときは間引く
+        if best || self.pops_dcb.replace(self.pops_dcb.get() + 1) % (1 + self.by_lb.len() as u64 / 1000) != 0 {
+            return;
+        }
+        let pick = |w: f64| {
+            let mut b: Option<(f64, usize, usize)> = None;
+            for (i, n) in self.nodes.iter().enumerate() {
+                let Some(n) = n else { continue };
+                let v = (1.0 - w) * n.lower_bound + w * n.estimate;
+                if b.is_none_or(|(x, d, _)| v < x || (v == x && n.depth > d)) {
+                    b = Some((v, n.depth, i));
+                }
+            }
+            b.map(|x| x.2)
+        };
+        // 同じ下界・推定値・深さのノードの間の違いは数えない
+        let same = |x: Option<usize>| {
+            let k = |i: usize| self.nodes[i].as_ref().map(|n| (n.lower_bound.to_bits(), n.estimate.to_bits(), n.depth));
+            x.is_none_or(|i| k(i) == k(id))
+        };
+        rec(K::EstW, !same(pick(0.25)), !same(pick(1.0)));
     }
 
     pub fn pop_best(&mut self) -> Option<OpenNode> {
