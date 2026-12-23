@@ -23629,6 +23629,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let ho4_d = (!self.params.submip && ho4_diag()).then(|| (self.lp.total_iterations() - it0, t_lp.elapsed().as_secs_f64(), st));
                 if !self.params.submip && super::dyncount::on() {
                     super::dyncount::inc(super::dyncount::NODELP);
+                    let its = self.lp.total_iterations() - it0;
+                    super::dyncount_lp::add(super::dyncount_lp::NLIT, 1);
+                    super::dyncount_lp::add(super::dyncount_lp::NLIT + 1, (2 * its >= iter_limit && its < iter_limit) as u64);
+                    super::dyncount_lp::add(super::dyncount_lp::NLIT + 2, (its >= iter_limit) as u64);
                     if st == LpStatus::TimeLimit && !self.time_up() {
                         super::dyncount::inc(super::dyncount::NODELP_CAP);
                     }
@@ -28680,6 +28684,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     pub(super) fn avg_node_iters(&self) -> u64 {
+        super::dyncount_lp::add(super::dyncount_lp::AVG0, (self.node_lps == 0) as u64);
         if self.node_lps == 0 { 1000 } else { self.node_iters / self.node_lps + 1 }
     }
 
@@ -31943,6 +31948,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 5 台のマシン (各 2 回、マシンごとの基準と比較) で -2.7, -1.0, -2.1, +0.2, -2.8% (平均 -1.7%) なので 4 にした
         // (analysis/mip_opt_eval_20261011.md)
         let sb_iter_limit = ((tunable!("ENOMOTO_T_MIP_SB_ITERMULT", 4.0, f64) * self.avg_node_iters() as f64 * (1.0 + 20.0 / self.nodes.max(1) as f64)) as u64).clamp(10, 500);
+        if super::dyncount_lp::on() {
+            // 診断 `ENOMOTO_MIP_DYNCOUNT` ([`super::dyncount_lp::SBCL`]): 上下限 (10・500) で切る前の値
+            use super::dyncount_lp::{add, SBCL};
+            let raw = (tunable!("ENOMOTO_T_MIP_SB_ITERMULT", 4.0, f64) * self.avg_node_iters() as f64 * (1.0 + 20.0 / self.nodes.max(1) as f64)) as u64;
+            for (k, b) in [true, raw < 10, raw < 20, raw > 250, raw > 500].into_iter().enumerate() {
+                add(SBCL + k, b as u64);
+            }
+        }
         let pcl_c = super::pcl('c') && !self.params.submip;
         let pcl_ci = tunable!("ENOMOTO_T_MIP_PCL_CI", 0.3, f64);
         let unreliable: usize = cands.iter().filter(|&&(j, _, _)| (self.pc.min_observations(j) as f64) < thr_of(self, j) && !(pcl_c && self.pc.ci_reliable(j, pcl_ci))).count();
