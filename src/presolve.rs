@@ -585,6 +585,7 @@ pub fn run_extended(
     // 大きな問題向けの設定 (`LARGE_PRESOLVE_MIN_ROWS` 参照): 外側ラウンドの延長と `ineqsingleton` の既定有効化。
     let large = {
         let min_rows = tunable!("ENOMOTO_T_LARGE_PRESOLVE_MIN_ROWS", LARGE_PRESOLVE_MIN_ROWS, usize);
+        crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::LARGE_PRESOLVE_ROWS, (b.len() + first_rows.len()) as f64, min_rows as f64);
         min_rows != 0 && b.len() + first_rows.len() >= min_rows
     };
     // 不動点まで回すか (`PRESOLVE_FIXPOINT`)。有効なら外側ラウンドの数に固定の上限を置かず、不動点か作業量の予算
@@ -1487,6 +1488,16 @@ pub fn run_extended(
             let close = |x: &[f64], y: &[f64]| x.iter().zip(y).all(|(&u, &v)| u == v || (u - v).abs() <= tunable!("ENOMOTO_T_FIXPOINT_RELTOL", FIXPOINT_RELTOL, f64) * (1.0 + u.abs().max(v.abs())));
             p.0 == signature.0 && p.1 == signature.1 && close(&p.2, &signature.2) && close(&p.3, &signature.3)
         };
+        // 診断 `ENOMOTO_MIP_DYNCOUNT`: 不動点の相対の許容 `FIXPOINT_RELTOL` が半分・2 倍・0 なら「進展なし」の判定が変わるか
+        if let Some(p) = prev_signature.as_ref().filter(|_| crate::mip::dyncount_pre::on()) {
+            let rt = tunable!("ENOMOTO_T_FIXPOINT_RELTOL", FIXPOINT_RELTOL, f64);
+            let close = |x: &[f64], y: &[f64], r: f64| x.iter().zip(y).all(|(&u, &v)| u == v || (u - v).abs() <= r * (1.0 + u.abs().max(v.abs())));
+            let at = |r: f64| p.0 == signature.0 && p.1 == signature.1 && close(&p.2, &signature.2, r) && close(&p.3, &signature.3, r);
+            let b = at(rt);
+            crate::mip::dyncount_pre::rec(crate::mip::dyncount_pre::K::FIXPOINT_RELTOL, b, at(0.5 * rt) != b, at(2.0 * rt) != b, at(0.0) != b);
+            // 許容をほかの場所と同じ 1e-9 にした形
+            crate::mip::dyncount_pre::rec(crate::mip::dyncount_pre::K::FIXPOINT_1E9, b, at(1e-9) != b, at(1e-6) != b, false);
+        }
         if prev_signature.as_ref().is_some_and(same) {
             stop_reason = "fixpoint";
             break;
