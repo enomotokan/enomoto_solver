@@ -6,7 +6,7 @@
 
 use crate::preprocess::StandardForm;
 use crate::types::{RowSense, Status};
-use std::collections::HashSet;
+use crate::fixhash::HashSet;
 
 const TOL: f64 = 1e-9;
 
@@ -122,7 +122,7 @@ pub fn solve_standard(sf: &StandardForm, obj_std: &[(usize, f64)]) -> (Status, O
     let mut slack_col: Vec<Option<usize>> = vec![None; m];
     let mut surplus_col: Vec<Option<usize>> = vec![None; m];
     let mut artificial_col: Vec<Option<usize>> = vec![None; m];
-    let mut artificial_cols: HashSet<usize> = HashSet::new();
+    let mut artificial_cols: HashSet<usize> = HashSet::default();
     let mut col_cursor = n;
 
     for i in 0..m {
@@ -184,7 +184,7 @@ pub fn solve_standard(sf: &StandardForm, obj_std: &[(usize, f64)]) -> (Status, O
         for &c in artificial_cols.iter() {
             cost1[c] = 1.0;
         }
-        let no_exclusions: HashSet<usize> = HashSet::new();
+        let no_exclusions: HashSet<usize> = HashSet::default();
         run_simplex(&mut tableau, &mut basis, &cost1, total_cols, &no_exclusions, max_iters);
 
         let phase1_obj: f64 = (0..m)

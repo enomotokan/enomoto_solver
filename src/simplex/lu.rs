@@ -9589,8 +9589,8 @@ mod tests {
             let mut rows = random_sparse_diag_dominant(m0, seed);
             // 位置 p を行 r のスラックにする (列 p は行 r の 1 だけ)
             let slacks: Vec<(usize, usize)> = (0..5).map(|t| ((t * 7 + seed as usize) % m0, (t * 11 + 3 + seed as usize) % m0)).collect();
-            let mut used_p = std::collections::HashSet::new();
-            let mut used_r = std::collections::HashSet::new();
+            let mut used_p = crate::fixhash::HashSet::default();
+            let mut used_r = crate::fixhash::HashSet::default();
             let slacks: Vec<(usize, usize)> = slacks.into_iter().filter(|&(p, r)| used_p.insert(p) && used_r.insert(r)).collect();
             for &(p, r) in &slacks {
                 for row in rows.iter_mut() {

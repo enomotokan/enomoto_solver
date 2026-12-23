@@ -245,9 +245,20 @@ pub(super) fn lcgbank(c: char) -> bool {
     .is_some_and(|v| c == '*' || v.contains(c))
 }
 
+/// 試作 `ENOMOTO_MIP_LCGBANK_RESET` (既定では切。`1` で入。HEAD5 の依頼・利用者の了承 2026-12-23、analysis/net12_t1t4_20261223.md):
+/// [`lcgbank`] の `R` (倍々の試し直し) の LCG の待ちの指数を、暫定解が良くなった (打ち切り値が変わった) ら初め (指数 0・まだ測り直していない) に戻す。
+/// 打ち切り値が変わると LCG の解く問題 (打ち切り値より良い解があるか) が変わるので、前の打ち切り値での外れは次を予測しない
+/// (FJLCG が新しい暫定解で統計を事前に戻すのと同じ考え)。新しい値は足さない。木の待ちには触らない。
+/// net12 1T では、214 の暫定解が出た 58 秒の後に待ちが 2^7 → 2^9 と伸び続け、LCG に回ったのは 0.19 秒を 2 回だけで、4T の LCG のスレッドが
+/// 証明に使った 2.15 秒に届かなかった。LCG の探索役 (`hy_lcg` の [`super::lcg::Engine`]) は切れをまたいで持ち越すので、短い切れでも積み重なる
+pub(super) fn lcgbank_reset() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGBANK_RESET").is_some_and(|v| !(v.is_empty() || v == "0" || v == "off")))
+}
+
 /// `ENOMOTO_MIP_LCGBANK_FIX` (2026-12-05 から既定 `ac`、2026-12-20 に利用者の判断で `b` も既定化して既定 `abc` (根拠は
-/// analysis/wachplan_20261219/README.md の 6 節・6.5 節)、2026-12-22 に利用者の判断で `b` を外して既定 `ac` に戻した (`abc` で 12-20 からの形。
-/// 根拠は analysis/lcgbankb_20261222/README.md: P58 1T で `abc` との差は 0.5% でばらつきの中、30n20b8 で 2 倍前後・supportcase33 で時間切れ 1 つが消える)。
+/// analysis/wachplan_20261219/README.md の 6 節・6.5 節)、2026-12-22 に利用者の判断で `b` を外して既定 `ac` に戻した (根拠は
+/// analysis/lcgbankb_20261222/README.md: P58 1T で `abc` との差は 0.5% でばらつきの中、30n20b8 で 2 倍前後・supportcase33 で時間切れ 1 つが消える)。
 /// `0`・`off` で 2026-12-05 より前の形。利用者の判断、analysis/speedup_20261204 の 10・11 節、
 /// analysis/lcg_20261202): [`lcgbank`] の直し。値の文字:
 /// - `a`: LCG の取り分 q × w を 1 までにする (1 は全部の時間)。貯えは q × w × (根の後からの秒) なので、q × w が 1 を超えると許す秒が
@@ -261,25 +272,10 @@ pub(super) fn lcgbank(c: char) -> bool {
 ///   (木と同じ速さで残りの仕事を減らしたか。決まった値なし)。
 /// - `t` (守りの試作、既定に含めない。同上): 1 回の LCG に配る秒を、最初の 1 回の秒 + それまでに当たった回の秒の累計までにする
 ///   (当たったことのない長さの回をいきなり配らない。最初の 1 回をならしの 1 回として数える)
-/// - `b` (2026-12-20 に利用者の判断で既定化し、2026-12-22 に利用者の判断で既定から外した (analysis/lcgbankb_20261222)。利用者の発案・HEAD5 の依頼 2026-12-19、
-///   analysis/wachplan_20261219 の 6 節・6.5 節。1T だけで働き、4T では通らない): 貯えを一度に使う形をやめる。待ちの倍々 (`R`) はそのまま。
-///   (1) 1 回の LCG の秒を、直前の木の窓の秒 (前の LCG の後から今まで) までにする (LCG が直前に木の回った秒より長く続けて回らない)。
-///   (2) 取り分に LCG の当たりの率の事後の平均 (当たり + 1) / (回数 + 2) を掛ける (外れが続くほど取り分が下がる。一様の事前で、閾値なし)。
-///   (3) 外れた回の後は、使わずに残った貯え (取り分 × 経過 − 使った秒) を捨てる (外れの間に貯えが溜まり、次に一度に使われない)。
-///   wachplan 1T で、両腕の成果が 0 のまま効率の取り分が事前の 1/2 になり、貯えを 22.5 秒・101 秒の 1 回で使い切っていた (14 回すべて外れ)
+/// - `b` (不採用、2026-12-23 にコードを消した。analysis/lcgbankb_20261222・analysis/cleanup_20261223): 貯えを一度に使う形をやめる直し
+///   (1 回の上限・当たりの率を掛ける・外れの後の貯えを捨てる)。`b` を付けても今は何もしない
 pub(super) fn lcgbank_fix(c: char) -> bool {
     env_def!("ENOMOTO_MIP_LCGBANK_FIX", "ac").is_some_and(|v| v.contains(c))
-}
-
-/// 試作 `ENOMOTO_MIP_LCGBANK_FIXB` (既定 `wrd` で今の `b` と同じ動き。HEAD5 の依頼・利用者の承認 2026-12-22、analysis/lcgbankb_20261222): [`lcgbank_fix`] の
-/// `b` の中身を文字で選ぶ (`b` が入っているときだけ効く。2026-12-22 に `b` を既定から外したので、既定の道では効かない。次の片付けで消す対象)。`0`・`off` で中身をすべて外す (`b` なしと同じ動き)。値の文字:
-/// - `w`: `b` の (1)。1 回の LCG の秒を、直前の木の窓の秒までにする。
-/// - `r`: `b` の (2)。取り分に LCG の当たりの率の事後の平均 (当たり + 1) / (回数 + 2) を掛ける。
-/// - `d`: `b` の (3)。外れた回の後は、使わずに残った貯えを捨てる。
-///
-/// 30n20b8 1T では (1) と (2)・(3) が重なると遅くなる (analysis/v031cmp_20261221/slow7.md の 6.1 節)
-pub(super) fn lcgbank_fixb(c: char) -> bool {
-    lcgbank_fix('b') && env_def!("ENOMOTO_MIP_LCGBANK_FIXB", "wrd").is_some_and(|v| v.contains(c))
 }
 
 /// 診断 `ENOMOTO_MIP_DIAG_LCGB` (既定は切。解き方は変えない、analysis/lcgbankb_20261222): [`lcgbank`] の LCG の 1 回ごとに
@@ -443,6 +439,10 @@ pub(super) struct LcgBank {
     pub(super) r_lforced: bool,
     pub(super) r_tforced: bool,
     pub(super) r_tspent: f64,
+    /// 試作 `ENOMOTO_MIP_LCGBANK_RESET` ([`lcgbank_reset`]): 前に LCG の待ちを戻したときの暫定解の値 (初めは `None` = 暫定解なし)
+    pub(super) r_reset_z: Option<f64>,
+    /// [`lcgbank_reset`]: 待ちを戻した回数 (診断)
+    pub(super) r_resets: u32,
     pub(super) r_nl: u32,
     pub(super) r_nt: u32,
     /// 前の LCG の 1 回の後の実質の残り (開いた重み − 閉じたと分かる重み)

@@ -78,7 +78,7 @@ struct SymLex {
     /// した大域的に正しい節を渡す。印付きの節ごとに対の節 (大域的に正しい) を `pairs` に持ち、木に渡す側の解析は、印付きの節が伝播した
     /// 変更をその対の節でさかのぼる (対の節が今の記録で同じ文字を伝播するときだけ。そうでなければ葉)
     dual: bool,
-    pairs: std::collections::HashMap<Vec<(usize, bool, u64)>, Vec<Lit>>,
+    pairs: crate::fixhash::HashMap<Vec<(usize, bool, u64)>, Vec<Lit>>,
 }
 
 impl SymLex {
@@ -673,7 +673,7 @@ pub struct Engine {
     probe_cont: Vec<(usize, f64, f64)>,
     /// [`Self::add_conflict_pairs`]・`probe_full` のプロービングの手が定義域の含意の表に入れた組
     impl_edges: Vec<(u32, u32)>,
-    impl_seen: std::collections::HashSet<(u32, u32)>,
+    impl_seen: crate::fixhash::HashSet<(u32, u32)>,
     d: Option<Domain>,
     base: usize,
     pool: LitConflictPool,
@@ -807,7 +807,7 @@ pub fn lcgdup() -> bool {
 #[derive(Default)]
 pub struct DupDiag {
     pub who: usize,
-    ever: std::collections::HashSet<u64>,
+    ever: crate::fixhash::HashSet<u64>,
     pub n: [[u64; 10]; 3],
     /// 連続列の文字を課す否定が定義域を締めなかった回数、そのうち決定を打ち消す節を足した回数 (`LCGCONT`)、そのうち否定を課した回数
     pub cont: [u64; 3],
@@ -888,12 +888,12 @@ pub struct ProbeCap {
     spp_cnt: Vec<u32>,
     spp_hit: Vec<u32>,
     /// 同: 成果に数えた (j, S) (j << 32 | S)。探りの回をまたいで同じものを数え直さない
-    spp_seen: std::collections::HashSet<u64>,
+    spp_seen: crate::fixhash::HashSet<u64>,
     /// 同: 成果に数えた行 S (重複を除く)。記録 (`ENOMOTO_MIP_PRBCLQ_TRACE`) に出す
-    spp_rows: std::collections::HashSet<u32>,
+    spp_rows: crate::fixhash::HashSet<u32>,
     /// 同 `=2v` ([`prbclq_viol`]): LP の点 x*、行 S ごとの (x*(S), x*(G), G)、基準の段の (破れの増えの和, 列の数)、窓を始めた時刻
     lp_x: Option<Vec<f64>>,
-    spp_x: std::collections::HashMap<u32, (f64, f64, Vec<u32>)>,
+    spp_x: crate::fixhash::HashMap<u32, (f64, f64, Vec<u32>)>,
     viol_base: (f64, f64),
     clq_bal_at: Option<std::time::Instant>,
     /// 同 `=2`: 列ごとの (成果, 含意の数) の和 (基準の段、今の窓)。窓の終わりに比の事後 (正規近似) から Thompson 抽出で続けるか決める
@@ -1041,7 +1041,7 @@ fn clq_lp_point(p: &MipProblem, d: &Domain) -> Option<Vec<f64>> {
 /// 試作 `=2v`: 行 S に列 j を足すときの、LP の点 x* での行の左辺の増え x*_j。j が S の貪欲なクリーク G の全員と衝突するときだけ
 /// G に足す (衝突しなければ 0)。破れ (左辺 − 1 の正の部分) は足し手が溜まって初めて正になり、途中の窓では 0 に見えるので、
 /// 左辺の増えを数える (x*_j = 0 の足し手は根の LP の点に効かない)。x*(S) は記録用 (初めて見たときに数える)
-fn clq_viol_add(p: &MipProblem, d: &Domain, x: &[f64], sx: &mut std::collections::HashMap<u32, (f64, f64, Vec<u32>)>, r: u32, j: usize) -> f64 {
+fn clq_viol_add(p: &MipProblem, d: &Domain, x: &[f64], sx: &mut crate::fixhash::HashMap<u32, (f64, f64, Vec<u32>)>, r: u32, j: usize) -> f64 {
     // x*_j = 0 の足し手は点を切らないので、クリークにも入れない (入れると、後の x* が正の足し手を「全員と衝突しない」として外してしまう)
     let xj = x[j].max(0.0);
     if xj <= 0.0 {
@@ -1271,7 +1271,7 @@ impl Engine {
             probe_units: Vec::new(),
             probe_cont: Vec::new(),
             impl_edges: Vec::new(),
-            impl_seen: std::collections::HashSet::new(),
+            impl_seen: crate::fixhash::HashSet::default(),
             d: Some(d),
             base,
             // 学んだ節で締めた変更の理由の表 (写しの表の番号。記録の順に積み、後戻りで切り詰める)
@@ -1613,7 +1613,7 @@ impl Engine {
         if self.closed || self.d.is_none() {
             return;
         }
-        let mut have: std::collections::HashSet<(usize, bool, u64)> = self.probe_units.iter().map(|&(j, up, v)| (j, up, v.to_bits())).collect();
+        let mut have: crate::fixhash::HashSet<(usize, bool, u64)> = self.probe_units.iter().map(|&(j, up, v)| (j, up, v.to_bits())).collect();
         for &u in units {
             if have.insert((u.0, u.1, u.2.to_bits())) {
                 self.pool.add(&[u], false);
@@ -2266,8 +2266,10 @@ impl Engine {
                 let g = units.len() + conts.len();
                 c.contingent += g as f64;
                 c.gained |= g > 0;
-                // `ENOMOTO_MIP_PRBEXT`: 得が出た時点の手間を覚える
-                if g > 0 && super::prbext_on() {
+                // `ENOMOTO_MIP_PRBEXT`: 得が出た時点の手間を覚える。`ENOMOTO_MIP_PRBEXT2` の `g` ([`super::prbext2`]) なら、得は固定 (`units`) だけ
+                // (連続列の境界の締め `conts` は列を消さないので数えない)
+                let g_ext = if super::prbext2('g') { units.len() } else { g };
+                if g_ext > 0 && super::prbext_on() {
                     c.last_gain_pw = c.pwork(&d, self.impl_edges.len());
                 }
             }
@@ -2583,7 +2585,7 @@ impl Engine {
             images,
             leaf,
             dual: dual && !leaf,
-            pairs: std::collections::HashMap::new(),
+            pairs: crate::fixhash::HashMap::default(),
         }));
         k
     }
@@ -2898,7 +2900,7 @@ impl Engine {
         self.under_snap = None;
         // 仮定の段の定義域を取ったときの衝突の数 (衝突の後の降り直しで取り直す。決定ごとには取らない)
         let mut snap_c = u64::MAX;
-        let aset: std::collections::HashSet<(usize, bool, u64)> = assum.iter().map(|&(j, up, v)| (j, up, v.to_bits())).collect();
+        let aset: crate::fixhash::HashSet<(usize, bool, u64)> = assum.iter().map(|&(j, up, v)| (j, up, v.to_bits())).collect();
         // 成り立っていると確かめた仮定の数 (前から続けて。後戻りで 0 に戻す)
         let mut ai0 = 0usize;
         let mut pend_proof: Option<(Vec<(usize, f64)>, f64)> = None;
@@ -3695,14 +3697,14 @@ impl Engine {
                     })
                 {
                     snap_c = out.conflicts;
-                    let mut seen = std::collections::HashSet::new();
+                    let mut seen = crate::fixhash::HashSet::default();
                     let snap: Vec<(usize, f64, f64)> = d.changes_since(base).filter(|&(j, _, _)| seen.insert(j)).map(|(j, _, _)| (j, d.lo[j], d.up[j])).collect();
                     self.under_snap = Some(snap);
                 }
                 // 試作 `ENOMOTO_MIP_LCGPRIMAL` の `c`: 仮定を全部置いて伝播が着いたら、自由な決定の前で止める (仮定の下の境界を残す)
                 if next.is_none() && self.assume_only {
                     if self.under_snap.is_none() || snap_c != out.conflicts {
-                        let mut seen = std::collections::HashSet::new();
+                        let mut seen = crate::fixhash::HashSet::default();
                         let snap: Vec<(usize, f64, f64)> = d.changes_since(base).filter(|&(j, _, _)| seen.insert(j)).map(|(j, _, _)| (j, d.lo[j], d.up[j])).collect();
                         self.under_snap = Some(snap);
                     }
@@ -3895,9 +3897,9 @@ impl Engine {
                                     free.iter().rposition(|&i| lev_end(i) - decs[i].0 > 1).map_or(0, |k| k + 1)
                                 } else {
                                     let n_cont = (0..p.n).filter(|&j| !p.is_int[j] && d.lo[j] < d.up[j]).count();
-                                    let mut seen = std::collections::HashSet::new();
+                                    let mut seen = crate::fixhash::HashSet::default();
                                     let all: usize = d.changes_since(base).filter(|&(j, _, _)| p.is_int[j] && seen.insert(j)).count();
-                                    let mut seen2 = std::collections::HashSet::new();
+                                    let mut seen2 = crate::fixhash::HashSet::default();
                                     let mut cut = free.len();
                                     let mut pos = base;
                                     for (k, &i) in free.iter().enumerate() {

@@ -17,7 +17,7 @@
 //! 診断: 新しい δ が既存の候補より効き目が大きかった回数、その δ で作ったカットが候補になった数・根で選ばれた数を数え、
 //! 根のカットのループの終わりに `SEP cmirdelta ...` の 1 行を出す (`ENOMOTO_MIP_LOG` のとき)。
 
-use std::collections::HashSet;
+use crate::fixhash::HashSet;
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -78,7 +78,7 @@ fn fp(coefs: &[(usize, f64)], rhs: f64) -> u64 {
 
 fn set_insert(s: &Mutex<Option<HashSet<u64>>>, v: u64) {
     let mut g = s.lock().unwrap();
-    let set = g.get_or_insert_with(HashSet::new);
+    let set = g.get_or_insert_with(HashSet::default);
     if set.len() > 2_000_000 {
         set.clear();
     }

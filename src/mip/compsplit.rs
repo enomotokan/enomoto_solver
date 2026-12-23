@@ -313,7 +313,7 @@ fn iso_classes(_p: &MipProblem, comps: &[Comp], _comp_of: &[usize], verbose: boo
 
 /// `a` の列 `t` を `b` の列 `map[t]` に写すと、`a` の行の集まりが `b` の行の集まりに一致するか (行の中身のハッシュの多重集合で比べる)
 fn same_rows(a: &MipProblem, b: &MipProblem, map: &[usize]) -> bool {
-    let mut cnt: std::collections::HashMap<u64, i64> = std::collections::HashMap::new();
+    let mut cnt: crate::fixhash::HashMap<u64, i64> = crate::fixhash::HashMap::default();
     for i in 0..a.m {
         let mut e: Vec<(usize, f64)> = a.rows[i].iter().map(|&(t, v)| (map[t], v)).collect();
         *cnt.entry(super::symmetry::row_hash(a.row_lo[i], a.row_up[i], &mut e)).or_default() += 1;

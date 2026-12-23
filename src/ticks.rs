@@ -308,6 +308,8 @@ pub fn submip_ticks(c: char) -> bool {
 ///   analysis/workcount_20261125 の 2 節)
 /// - `f`: カットの仕上げ (`finish_cut_impl`) の手間を分離の手間に足す (`ENOMOTO_MIP_SUBMIP_TICKS` の `c` と同じ。CPU / 手間 2.16 → 0.99、workcount 1.3 節)
 /// - `d`: 診断用にしか数えていない分離器 (zero-half・clique・implied bound の [`diag_add`]) の手間も合計に入れる (`SUBMIP_TICKS` の `d` と同じ)
+/// - `e` (既定に入れない、analysis/det1tfg_20261222 の 10・13 節): 行の列挙の葉ごとの表の仕事 (`enumerate_rows` の `cur`・`wc`) を伝播の手間に足す。
+///   道筋が変わるので、PRBEXT2 の判断の後に P58 の比を見て決める (親 HEAD5)
 pub fn tickfill(c: char) -> bool {
     env_def!("ENOMOTO_MIP_TICKFILL", "csd").is_some_and(|v| v.contains(c) || v.contains('1'))
 }
