@@ -1227,6 +1227,32 @@ thread_local! {
     static EXT_PROG_STOPPED: std::cell::Cell<Option<(usize, f64, f64)>> = const { std::cell::Cell::new(None) };
 }
 
+/// 数え `ENOMOTO_MIP_DYNCOUNT` (analysis/dynparam_20261223/sweep_cuts.md): 根のカットの LP の下界を、反復 `from` から `step` おきに記録したもの
+/// (値が `-inf` は段階 A か下界の求まらない基底)。打ち切りの窓・割合を変えたら止まる所が変わるかを後で計算するため
+pub(crate) struct ProgSer {
+    pub from: usize,
+    pub step: usize,
+    pub start: f64,
+    pub pts: Vec<(usize, f64)>,
+}
+
+thread_local! {
+    static PROG_SER_ON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static PROG_SER: std::cell::RefCell<Option<ProgSer>> = const { std::cell::RefCell::new(None) };
+}
+
+/// 次の求解から [`ProgSer`] を記録する
+pub(crate) fn prog_ser_begin(from: usize, step: usize) {
+    PROG_SER_ON.with(|x| x.set(true));
+    PROG_SER.with(|x| *x.borrow_mut() = Some(ProgSer { from, step: step.max(1), start: f64::NAN, pts: Vec::new() }));
+}
+
+/// 記録をやめて取り出す
+pub(crate) fn prog_ser_take() -> Option<ProgSer> {
+    PROG_SER_ON.with(|x| x.set(false));
+    PROG_SER.with(|x| x.borrow_mut().take())
+}
+
 /// [`ExtProgress`] を設定する (`None` で解除)。打ち切りの記録を消す。
 pub(crate) fn set_ext_progress(p: Option<ExtProgress>) {
     EXT_PROG.with(|x| x.set(p.map(|p| (p, None))));
@@ -1344,6 +1370,18 @@ fn ext_check(iter_idx: usize, stage_b: bool, bound: impl FnOnce() -> f64) -> boo
     }
     let mut bound = Some(bound);
     let mut bval: Option<f64> = None;
+    // 数え `ENOMOTO_MIP_DYNCOUNT` ([`ProgSer`]): 打ち切りの窓より細かい間隔で下界を記録する (判定には使わない)
+    let mut pre: Option<f64> = None;
+    if PROG_SER_ON.with(|x| x.get()) {
+        PROG_SER.with(|x| {
+            if let Some(s) = x.borrow_mut().as_mut().filter(|s| iter_idx >= s.from && (iter_idx - s.from) % s.step == 0 && s.pts.len() < 2000) {
+                let b = (bound.take().unwrap())();
+                pre = Some(b);
+                s.start = EXT_PROG.with(|x| x.get()).map_or(f64::NAN, |p| p.0.start);
+                s.pts.push((iter_idx, if stage_b { b } else { f64::NEG_INFINITY }));
+            }
+        });
+    }
     if let Some((pr, last)) = EXT_PROG.with(|x| x.get()) {
         if iter_idx >= pr.from && (iter_idx - pr.from) % pr.window.max(1) == 0 {
             // 段階 B でなければ双対の目的値が下界にならないので、そこで打ち切る (今までの反復の上限と同じ)。
@@ -1356,7 +1394,7 @@ fn ext_check(iter_idx: usize, stage_b: bool, bound: impl FnOnce() -> f64) -> boo
                 EXT_PROG_STOPPED.with(|x| x.set(Some((iter_idx, f64::NAN, f64::NAN))));
                 return true;
             }
-            let b = (bound.take().unwrap())();
+            let b = pre.unwrap_or_else(|| (bound.take().unwrap())());
             bval = Some(b);
             // 下界が求まらない (双対実行可能でない基底などで -inf) ときは、この回は見送る (前の値も残す)
             if !b.is_finite() {
@@ -1417,7 +1455,7 @@ fn ext_check(iter_idx: usize, stage_b: bool, bound: impl FnOnce() -> f64) -> boo
     let shadow = stage_b && due && nc.is_some_and(|r| r.shadow < c.cutoff && r.shadow_hit.is_none());
     if main || shadow {
         let lc_t0 = if main { dcl::now() } else { None };
-        let b = match (bval, bound.take()) {
+        let b = match (bval.or(pre), bound.take()) {
             (Some(b), _) => b,
             (None, Some(f)) => f(),
             (None, None) => f64::NEG_INFINITY,
