@@ -1200,6 +1200,7 @@ fn cmir_terms_fast(vars: &CutVars, terms: Vec<Term>, beta: f64) -> Option<RawCut
     let scipd = cmirgen('d');
     let mut deltas: Vec<f64> = if scipd { scip_deltas(&terms, beta) } else { Vec::new() };
     if !scipd {
+        let max_deltas = super::dyncount_cuts::val(super::dyncount_cuts::CMIR_NDELTA, 8usize);
         for t in &terms {
             if t.int && t.yv > 1e-6 && t.yv < t.yu - 1e-6 && t.a.abs() > 1e-6 {
                 let d = t.a.abs();
@@ -1207,7 +1208,7 @@ fn cmir_terms_fast(vars: &CutVars, terms: Vec<Term>, beta: f64) -> Option<RawCut
                     deltas.push(d);
                 }
             }
-            if deltas.len() >= 8 {
+            if deltas.len() >= max_deltas {
                 break;
             }
         }
@@ -1217,10 +1218,13 @@ fn cmir_terms_fast(vars: &CutVars, terms: Vec<Term>, beta: f64) -> Option<RawCut
                 deltas.push(m);
             }
         }
+        super::dyncount_cuts::mark(super::dyncount_cuts::CMIR_NDELTA, deltas.len() > max_deltas / 2, deltas.len() >= max_deltas);
+        super::dyncount_cuts::mark(super::dyncount_cuts::CMIR_NDIV, true, true);
         let base_deltas = deltas.clone();
         for d in base_deltas {
-            for div in [2.0, 4.0, 8.0] {
-                deltas.push(d / div);
+            // 1/2・1/4・1/8
+            for e in 1..=super::dyncount_cuts::val(super::dyncount_cuts::CMIR_NDIV, 3usize) {
+                deltas.push(d / (1u64 << e) as f64);
             }
         }
     }

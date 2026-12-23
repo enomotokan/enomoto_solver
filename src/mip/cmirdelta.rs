@@ -63,6 +63,11 @@ static CHOSEN_ALL: AtomicU64 = AtomicU64::new(0);
 static CHOSEN_NEW: AtomicU64 = AtomicU64::new(0);
 static EFF_ALL_MICRO: AtomicU64 = AtomicU64::new(0);
 static EFF_NEW_MICRO: AtomicU64 = AtomicU64::new(0);
+/// 集計の数 (`TIME_NS` は時間の上限の判定に使う) の写し。カットの値の影 ([`super::dyncount_cuts`]) の前後で戻す
+pub(crate) fn counters() -> [&'static AtomicU64; 10] {
+    [&CALLS, &CALLS_NEW, &NEW_DELTAS, &WINS, &GAIN_LOG_MICRO, &WINS_NOOLD, &WIN_KIND[0], &WIN_KIND[1], &WIN_KIND[2], &TIME_NS]
+}
+
 static RAW_NEW: Mutex<Option<HashSet<u64>>> = Mutex::new(None);
 static CAND_SET: Mutex<Option<HashSet<u64>>> = Mutex::new(None);
 
@@ -286,9 +291,9 @@ fn narrow_deltas(ints: &[(f64, f64, f64)], existing: &[f64], best_old: Option<f6
     }
     let t0 = std::time::Instant::now();
     CALLS.fetch_add(1, Ordering::Relaxed);
-    let kmax = tunable!("ENOMOTO_T_CMIRDELTA_NK", 3usize, usize);
-    let nmax = tunable!("ENOMOTO_T_CMIRDELTA_N", 8usize, usize).max(1);
-    let qmax = tunable!("ENOMOTO_T_CMIRDELTA_QMAX", 64i64, i64).max(2);
+    let kmax = super::dyncount_cuts::val(super::dyncount_cuts::CD_NK, tunable!("ENOMOTO_T_CMIRDELTA_NK", 3usize, usize));
+    let nmax = super::dyncount_cuts::val(super::dyncount_cuts::CD_N, tunable!("ENOMOTO_T_CMIRDELTA_N", 8usize, usize)).max(1);
+    let qmax = super::dyncount_cuts::val(super::dyncount_cuts::CD_QMAX, tunable!("ENOMOTO_T_CMIRDELTA_QMAX", 64i64, i64)).max(2);
     // 内側の整数列の |a| (重複を除き、大きい順に nmax + 1 個まで)
     let mut inner: Vec<f64> = ints.iter().filter(|&&(a, yv, yu)| a.abs() > 1e-6 && a.is_finite() && yv > 1e-6 && yv < yu - 1e-6).map(|t| t.0.abs()).collect();
     let misaligned = inner.iter().any(|&a| {
@@ -320,6 +325,8 @@ fn narrow_deltas(ints: &[(f64, f64, f64)], existing: &[f64], best_old: Option<f6
     if vals.len() < 2 {
         return done(out);
     }
+    super::dyncount_cuts::mark(super::dyncount_cuts::CD_N, vals.len() > nmax / 2 + 1, vals.len() > nmax);
+    super::dyncount_cuts::mark(super::dyncount_cuts::CD_QMAX, true, true);
     let score = |r: f64, q: i64| -> usize {
         vals.iter()
             .filter(|&&a| {
@@ -361,6 +368,7 @@ fn narrow_deltas(ints: &[(f64, f64, f64)], existing: &[f64], best_old: Option<f6
         }
         out.push((d, kind));
     }
+    super::dyncount_cuts::mark(super::dyncount_cuts::CD_NK, out.len() > 1, out.len() >= kmax);
     done(out)
 }
 
