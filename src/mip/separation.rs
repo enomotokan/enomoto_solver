@@ -7627,6 +7627,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
             rowsrc_count(std::panic::Location::caller(), true, rows.len());
         }
         self.debug_check_cut_rows(rows);
+        // 診断 `ENOMOTO_MIP_DIAG_ROOTCUTS` ([`super::rootcutdiag`]): 外した根のカットが戻ったかを数える
+        if super::rootcutdiag::on() && !self.params.submip && self.pool_tid == 0 {
+            for (c, lo, up) in rows {
+                super::rootcutdiag::added(super::rootcutdiag::fp(c, *lo, *up), self.nodes);
+            }
+        }
         // 試作 `ENOMOTO_MIP_ROWKEEP`: 外した行が分離でまた加わったかを数える
         if !self.params.submip && super::solver::rowkeep::on() {
             self.rk_readd(rows);
@@ -7715,6 +7721,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
         };
         if rowsrc_on() && !self.params.submip {
             rowsrc_count(std::panic::Location::caller(), false, remove.iter().filter(|&&b| b).count());
+        }
+        // 診断 `ENOMOTO_MIP_DIAG_ROOTCUTS` ([`super::rootcutdiag`]): 外す根のカットを呼び出し元ごとに数える
+        if super::rootcutdiag::on() && !self.params.submip && self.pool_tid == 0 {
+            let at = std::panic::Location::caller();
+            for i in self.p.m..self.lp.num_rows().min(remove.len()) {
+                if remove[i] {
+                    let (lo, up) = self.lp.row_bounds(i);
+                    super::rootcutdiag::dropped(super::rootcutdiag::fp(&self.lp.row(i), lo, up), self.nodes, at);
+                }
+            }
         }
         self.sync_cut_age();
         // 試作 `ENOMOTO_MIP_ROWKEEP` (とその診断): 木の中で外すカットの行を数える
