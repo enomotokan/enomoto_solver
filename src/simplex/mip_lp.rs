@@ -2389,6 +2389,7 @@ impl TwoStageLp {
             eprintln!("MEMGUARD: race copy not held; sequential fallback (G5SEQ order, rows {}, columns {})", self.rows.len(), self.n);
         }
         let l = (tunable!("ENOMOTO_T_MIP_G5SEQ_C", 0.5, f64) * (self.rows.len() + self.n) as f64).max(100.0) as u64;
+        let it_dc = self.total_iterations();
         let cap = SolveLimits { iteration_limit: lim.iteration_limit.min(l), ..*lim };
         let t0 = std::time::Instant::now();
         let nnz: usize = self.rows.iter().map(|r| r.len()).sum();
@@ -2412,6 +2413,9 @@ impl TwoStageLp {
             self.solve_once(&cap)
         };
         let conclusive = matches!(st, LpStatus::Optimal | LpStatus::Infeasible | LpStatus::Unbounded | LpStatus::ObjectiveBound | LpStatus::TimeLimit);
+        if cap.iteration_limit < lim.iteration_limit {
+            crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::G5SEQ_C, if conclusive { (self.total_iterations() - it_dc) as f64 } else { l as f64 }, l as f64);
+        }
         if conclusive || cap.iteration_limit >= lim.iteration_limit {
             if debug {
                 eprintln!("MIP G5SEQ: simplex concluded within the cap {l} ({st:?}, {:.3}s)", t0.elapsed().as_secs_f64());

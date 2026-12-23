@@ -308,6 +308,8 @@ impl CliqueGraph {
                 }
                 let k = lits.len();
                 if tab {
+                    crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::CLQ_ROW_LITS, k as f64, max_row_lits() as f64 + 0.5);
+                    crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::CLQ_ROW_EDGES, (k * (k - 1) / 2) as f64, max_row_edges() as f64 + 0.5);
                     let compat = k <= max_row_lits() && k * (k - 1) / 2 <= max_row_edges();
                     // 先頭の「どの 2 つも衝突する」部分 (増分の大きい順なので、末尾の 2 つが衝突すれば全部の組が衝突する)
                     let mut c = 2;
