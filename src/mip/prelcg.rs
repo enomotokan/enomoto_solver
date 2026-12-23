@@ -3153,6 +3153,16 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
                 break;
             }
         }
+        // 診断 `ENOMOTO_MIP_DYNCOUNT` (試作 T、analysis/dynparam_20261223/edgecap.md): 組の本数の上限 (`PROBE_EDGE_CAP_MULT`・`CLQPRB_EDGE_MULT`) に
+        // 届いて記録しなかった組の数。主の求解の前処理だけ (サブ MIP の中は出さない)。数えて出すだけで道筋・手間の時計は変えない
+        if super::dyncount::on() && !super::PRESOLVE_IN_SUBMIP.with(|f| f.get()) {
+            if let Some(c) = eng.probe_cap.as_ref() {
+                eprintln!(
+                    "PRBEDGE nnz={} cap0={} cap1={} gained={} pairs={} drop0={} drop1={} passes={} probed={}",
+                    p0.nnz, c.edge_cap.0, c.edge_cap.1, c.gained, eng.probe_cap_used().1, c.edge_drop.0, c.edge_drop.1, passes, c.probed
+                );
+            }
+        }
     } else {
         out.infeasible = true;
     }

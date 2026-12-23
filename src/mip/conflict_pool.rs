@@ -1008,6 +1008,10 @@ impl LitConflictPool {
         }
         // 試作 `ENOMOTO_MIP_TPOOL`: 部分ごとの上限に届いたら、その部分だけ順位で半分捨てる (上書きしない)
         let part = u8::from(self.mark_lcg);
+        if self.lbdmode && !self.part_mode {
+            let live = self.slots.len() - self.free.len();
+            super::dyncount_branch::rec_main(super::dyncount_branch::K::PoolCap, live >= self.cap / 2, live >= self.cap);
+        }
         if self.part_mode {
             if self.part_n[part as usize] >= self.cap {
                 self.reduce_part(part);

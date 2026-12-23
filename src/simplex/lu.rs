@@ -28,6 +28,7 @@ use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
+use crate::mip::dyncount_lp as dcl;
 use crate::params::lu::{BORDER_MAX_COUNT, BORDER_MAX_FRACTION, BTRAN_HYPER_FRACTION, BTRAN_L_SCATTER_FRACTION, BUCKET_POOL_MAX, DENSE_COL_FRACTION, DENSE_ETA_FRACTION, DENSE_INPUT_FRACTION, DENSE_RHS_FRACTION, DENSE_BLOCK_TICK_FRACTION, DENSE_SWITCH_AUTO_FRACTION, DENSE_SWITCH_AUTO_LU_PER_ROW, DENSE_SWITCH_AUTO_MIN_M, DENSE_SWITCH_CHECK_INTERVAL, DENSE_SWITCH_FRACTION, DENSE_SWITCH_MIN_ROWS, DENSITY_AVERAGE_MULTIPLIER, EXPECTED_DENSE_FRACTION, KERNEL_LINEAR_SCAN_MAX, KERNEL_MIN_RUN_CAP, KERNEL_RESERVE_EXTRA, KERNEL_RESERVE_MULT, PIVOT_ROW_SEARCH_MAX_DEGREE, PIVOT_SEARCH_LIMIT, PIVOT_THRESHOLD_FACTOR, PIVOT_THRESHOLD_MAX, PIVOT_THRESHOLD_MIN, R_SPARSE_MIN_ETAS, REBUILD_FILL_LIMIT, SPARSE_PATH_MIN_M, REBUILD_MIN_PIVOT, REUSE_BACKOFF_SHIFT_CAP, REUSE_MAX_BACKOFF, STABILITY, TAU_GP_FRACTION, TICK_BUILD_FLOP_COEF, TICK_BUILD_LU_COEF, TICK_BUILD_M_COEF, TICK_SOLVE_NNZ_COEF, TINY_DROP, U_HYPER_ABORT_FRACTION, PARTIAL_TAU_COST_EMA, PARTIAL_TAU_PROBE, PARTIAL_TAU_PROBE_MAX};
 
 /// `L` の列 (および行優先ミラー) の圧縮格納 (密行列の分解の調査 #3)。添字 `u32` と値 `f64` を
@@ -1101,6 +1102,8 @@ impl MarkowitzState {
         // 終了理由: 0 = Markowitz 数 0 で終了, 1 = 探索上限で終了,
         // それ以外 = 次数レベルでの終了または全走査
         let mut exit = 3u8;
+        // 診断 `ENOMOTO_MIP_DYNCOUNT` ([`dcl::PIV`]): 上限が半分 (32 列) なら選んでいた軸
+        let mut lc_half: Option<(usize, usize)> = None;
 
         // 列バケット走査を開始する次数 (行シングルトン採用時は走査を飛ばす)
         let mut scan_from = 1usize;
@@ -1204,6 +1207,9 @@ impl MarkowitzState {
                     break 'scan;
                 }
                 // 探索上限は列を途中で切らず、列単位で数える。
+                if lc_half.is_none() && 2 * searched >= search_limit {
+                    lc_half = best;
+                }
                 if search_limit != 0 && searched >= search_limit && best.is_some() {
                     exit = 1;
                     break 'scan;
@@ -1255,6 +1261,9 @@ impl MarkowitzState {
                         exit = 0;
                         break 'scan;
                     }
+                    if lc_half.is_none() && 2 * searched >= search_limit {
+                        lc_half = best;
+                    }
                     if search_limit != 0 && searched >= search_limit && best.is_some() {
                         exit = 1;
                         break 'scan;
@@ -1282,6 +1291,12 @@ impl MarkowitzState {
         // プロファイル累計 (`Drop` でまとめて静的カウンタへ反映)
         self.prof_steps += 1;
         self.prof_candidates += searched;
+        if dcl::on() {
+            dcl::add(dcl::PIV, 1);
+            dcl::add(dcl::PIV + 1, lc_half.is_some() as u64);
+            dcl::add(dcl::PIV + 2, (lc_half.is_some() && lc_half != best) as u64);
+            dcl::add(dcl::PIV + 3, (exit == 1) as u64);
+        }
         match exit {
             0 => self.prof_trivial += 1,
             1 => self.prof_search_limit_hits += 1,
@@ -2229,12 +2244,22 @@ pub fn factorize_reusing(m: usize, rows_in: &[Vec<(usize, f64)>], prev: Option<&
         PROF_REBUILD_ATTEMPTS.fetch_add(1, Ordering::Relaxed);
         // 再利用分解が許される因子の最大非ゼロ数
         let max_nnz = (reuse_fill_limit() * prev.fill_baseline as f64) as usize + m;
+        let lc_t0 = dcl::now();
+        let lc_f0 = PROF_REBUILD_FAIL_FILL.load(Ordering::Relaxed);
         let rebuilt = factorize_reusing_order(m, rows_in, &prev.base.col_perm, &prev.base.row_perm, max_nnz);
+        if dcl::on() {
+            dcl::add_us(dcl::REUUS, lc_t0);
+            dcl::add(dcl::REU, 1);
+            // 1 スレッドの求解だけで正しい (静的な数えの差で fill の断りを見る)
+            dcl::add(dcl::REU + 3, (PROF_REBUILD_FAIL_FILL.load(Ordering::Relaxed) > lc_f0) as u64);
+        }
         PROF_REBUILD_NS.fetch_add(t0.elapsed().as_nanos() as usize, Ordering::Relaxed);
         if let Some(lu) = rebuilt {
             PROF_REBUILD_ACCEPTED.fetch_add(1, Ordering::Relaxed);
             let mut ft = FtLu::new(lu);
             PROF_REBUILD_ACCEPTED_NNZ.fetch_add(ft.fill_baseline, Ordering::Relaxed);
+            dcl::add(dcl::REU + 1, 1);
+            dcl::add(dcl::REU + 2, (ft.fill_baseline as f64 > (1.0 + 0.5 * (reuse_fill_limit() - 1.0)) * prev.fill_baseline as f64 + m as f64) as u64);
             // 基準 fill は最後の *通常* 分解のものを引き継ぐ
             // (再利用の連鎖で上限が少しずつ上がらないように)。
             ft.fill_baseline = prev.fill_baseline;
@@ -2243,7 +2268,21 @@ pub fn factorize_reusing(m: usize, rows_in: &[Vec<(usize, f64)>], prev: Option<&
     }
     // 再利用が棄却されたかバックオフ中。通常の Markowitz 分解を行い、
     // その fill が新しい基準になる (`FtLu::new` が設定)。
+    let lc_t0 = dcl::now();
     let mut ft = FtLu::new(factorize_routed(m, rows_in, &border, dense, dense_switch_for(m, prev))?);
+    if dcl::on() {
+        dcl::add_us(dcl::REUUS + 1, lc_t0);
+        dcl::add(dcl::REU + 4, (eligible && prev.reuse_skips_left > 0) as u64);
+        dcl::add(dcl::REU + 5, 1);
+        dcl::add(dcl::ROUTE, dense as u64);
+        dcl::add(dcl::ROUTE + 1, (!dense && border_wanted(m, border.len())) as u64);
+        let (mm, pr) = (DENSE_SWITCH_AUTO_MIN_M, DENSE_SWITCH_AUTO_LU_PER_ROW);
+        let f = prev.fill_baseline;
+        let on = m >= mm && f >= pr * m;
+        dcl::add(dcl::ROUTE + 2, on as u64);
+        dcl::add(dcl::ROUTE + 3, (!on && ((2 * m >= mm && f >= pr * m) || (m >= mm && 2 * f >= pr * m))) as u64);
+        dcl::add(dcl::ROUTE + 4, (on && (m < 2 * mm || f < 2 * pr * m)) as u64);
+    }
     PROF_FULL_NNZ.fetch_add(ft.fill_baseline, Ordering::Relaxed);
     PROF_FULL_COUNT.fetch_add(1, Ordering::Relaxed);
     if eligible {
@@ -5347,6 +5386,9 @@ impl FtLu {
         // スキャッタ形式を使う非ゼロ数の上限
         let limit = (self.btran_l_scatter * self.base.m as f64) as usize;
         let mut sparse = true;
+        if dcl::on() {
+            dcl::gate(dcl::BLS, w.iter().filter(|&&v| v != 0.0).count() as f64, limit as f64);
+        }
         if nnz_bound > limit {
             let mut nnz = 0usize;
             if btran_out_fast() {
@@ -5387,6 +5429,11 @@ impl FtLu {
     #[inline]
     fn r_sparse_ready(&self) -> bool {
         let n = self.r_etas.n_headers();
+        if dcl::on() && self.r_indexed == n {
+            dcl::add(dcl::RSP, 1);
+            dcl::add(dcl::RSP + 1, (2 * n >= self.r_sparse_min && n < self.r_sparse_min) as u64);
+            dcl::add(dcl::RSP + 2, (n >= self.r_sparse_min && n < 2 * self.r_sparse_min) as u64);
+        }
         n >= self.r_sparse_min && self.r_indexed == n
     }
 
@@ -5878,7 +5925,14 @@ impl FtLu {
         // 一覧の長さの上限
         let limit = (tunable!("ENOMOTO_T_U_HYPER_ABORT", U_HYPER_ABORT_FRACTION, f64) * m as f64) as usize;
         if tunable!("ENOMOTO_T_U_HYPER_BITQUEUE", 1u8, u8) != 0 {
-            return self.u_solve_hyper_queue(x, gp, limit);
+            let r = self.u_solve_hyper_queue(x, gp, limit);
+            if dcl::on() {
+                let n = gp.u_list.len();
+                dcl::add(dcl::UAB, 1);
+                dcl::add(dcl::UAB + 1, (2 * n > limit) as u64);
+                dcl::add(dcl::UAB + 2, (n > limit) as u64);
+            }
+            return r;
         }
         let GpScratch { reach, r_seeds, u_marks, u_heap, u_list, .. } = gp;
         u_marks.begin();
@@ -7776,6 +7830,9 @@ impl FtLu {
         // 策2 の超疎経路を試すか (微小値切捨てがあるときは全走査の判定に任せる)。
         let hyper = work.sparse && work.density < 0.5 * tunable!("ENOMOTO_T_BTRAN_HYPER_FRACTION", BTRAN_HYPER_FRACTION, f64) && tiny_drop() <= 0.0;
         prof_btran(5, (work.density * 1e6) as usize);
+        if work.sparse {
+            dcl::gate(dcl::BTH, work.density, 0.5 * tunable!("ENOMOTO_T_BTRAN_HYPER_FRACTION", BTRAN_HYPER_FRACTION, f64));
+        }
         if !hyper {
             prof_btran(0, 1);
         }
@@ -8038,6 +8095,7 @@ impl FtLu {
         // スキャッタ形式を使う非ゼロ数の上限 (`l_transpose_solve_into_ext` と同じ判定)
         let limit = (self.btran_l_scatter * m as f64) as usize;
         let nnz = touch.iter().filter(|&&s| w[s] != 0.0).count();
+        dcl::gate(dcl::BLS, nnz as f64, limit as f64);
         if nnz > limit {
             PROF_BTRAN_L_GATHER.fetch_add(1, Ordering::Relaxed);
             base.l_transpose_gather_cols(w, &self.l_active);

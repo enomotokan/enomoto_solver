@@ -1163,7 +1163,9 @@ impl Domain {
         debug_assert!(self.stack.is_empty());
         let rounds = tunable!("ENOMOTO_T_MIP_FIXMORE_ROUNDS", 50usize, usize);
         let mut ok = true;
+        let mut used = 0usize;
         for _ in 0..rounds {
+            used += 1;
             if !self.propagate(p) {
                 ok = false;
                 break;
@@ -1172,6 +1174,7 @@ impl Domain {
                 break;
             }
         }
+        super::dyncount_branch::rec_main(super::dyncount_branch::K::FixmoreRounds, used > rounds / 2, ok && self.has_pending());
         GF_STATS[0].fetch_add(1, Relaxed);
         if !ok {
             self.backtrack_to(p, 0);
@@ -1350,6 +1353,7 @@ impl Domain {
                                 eprintln!("MIP_DEBUG_SOL: implication x{j} = {} => x{k} = {w} is violated by the debug solution (x{j} {}, x{k} {})", self.lo[j], x[j], x[k]);
                             }
                         }
+                        let h0 = self.impl_hits[0];
                         if c % 2 == 0 {
                             if self.up[k] > 0.0 {
                                 self.impl_hits[0] += 1;
@@ -1358,6 +1362,13 @@ impl Domain {
                         } else if self.lo[k] < 1.0 {
                             self.impl_hits[0] += 1;
                             self.set_bound(p, k, false, 1.0, true);
+                        }
+                        // 診断 `ENOMOTO_MIP_DYNCOUNT` (試作 T): 主の求解の含意の表の伝播の数え (道筋は変えない)
+                        if self.impl_hits[0] != h0 && super::dyncount::on() && super::heuristics::SUBMIP_DEPTH.with(|d| d.get()) == 0 {
+                            super::dyncount::inc(super::dyncount::EDGE_FIX);
+                            if self.infeasible {
+                                super::dyncount::inc(super::dyncount::EDGE_CONF);
+                            }
                         }
                         if self.infeasible {
                             self.impl_hits[1] += 1;
@@ -2026,12 +2037,19 @@ impl Domain {
             if ok.contains(&k) {
                 return true;
             }
+            // 数え: 予算の半分を越えたか (既定で取れる分のうち)・使い切って断ったか (解析 1 回に 1 度、判定は 1 つ目の理由で数える)
             if (ok.len() as u64) < self.cut_reason_budget {
                 ok.insert(k);
+                if ok.len() as u64 == self.cut_reason_budget / 2 + 1 {
+                    super::dyncount_branch::rec_main(super::dyncount_branch::K::LitBudget, true, false);
+                } else if ok.len() == 1 {
+                    super::dyncount_branch::rec_main(super::dyncount_branch::K::LitBudget, false, false);
+                }
                 CUT_BUDGET[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 return true;
             }
             if !cut_refused.replace(true) {
+                super::dyncount_branch::rec_main(super::dyncount_branch::K::LitBudget, false, self.cut_reason_budget > 0);
                 CUT_BUDGET[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             }
             false
@@ -2639,6 +2657,7 @@ impl Domain {
                     break;
                 }
             }
+            super::dyncount_branch::rec_main(super::dyncount_branch::K::RecMin, visits > vcap / 2, visits > vcap);
             REC_MIN[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             REC_MIN[1].fetch_add(set.len() as u64, std::sync::atomic::Ordering::Relaxed);
             out
@@ -2675,6 +2694,8 @@ impl Domain {
         let mut lev_mark = if deep { Some((budget.get(), std::time::Instant::now())) } else { None };
         let ld = conflict_lev_diag();
         let mut stop_k = 6usize;
+        // 数え: 解析の途中の組の大きさの最大
+        let mut dcb_set = 0usize;
         'outer: while lev >= 1 {
             let lo = dec[lev - 1];
             let hi = if lev < dec.len() { dec[lev] } else { end };
@@ -2686,6 +2707,7 @@ impl Domain {
                 cnt > 1 || (self.int_uip && done == 0 && cnt == 1 && set.range(lo..hi).next().is_some_and(|&k| !p.is_int[self.stack[k].col]))
             };
             while more(&set, cnt) {
+                dcb_set = dcb_set.max(set.len());
                 if set.len() > cap {
                     stop_k = 2;
                     break 'outer;
@@ -2789,6 +2811,7 @@ impl Domain {
                 let mut r: std::collections::BTreeSet<usize> = std::iter::once(u).collect();
                 let mut ok = true;
                 loop {
+                    dcb_set = dcb_set.max(r.len());
                     if r.len() > cap {
                         ok = false;
                         break;
@@ -2846,6 +2869,7 @@ impl Domain {
             }
             lev -= 1;
         }
+        super::dyncount_branch::rec_main(super::dyncount_branch::K::ConfSet, dcb_set > cap / 2, dcb_set > cap);
         // 診断 `ENOMOTO_MIP_LIFTEXPL_DIAG`: 返した衝突の長さと LBD (文字が成り立った段の種類の数。成り立っていない文字 (UIP の否定) は 1 段と数える)
         if liftexpl_diag() {
             use std::sync::atomic::Ordering::Relaxed;
