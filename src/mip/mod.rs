@@ -10671,6 +10671,22 @@ fn prr_early_return(prob: MipProblem, postsolve: Vec<crate::presolve::PostsolveS
     Some(Presolved::Reduced { prob, postsolve, scaling })
 }
 
+/// 試作 `ENOMOTO_MIP_PRR_SMALLER=1` (既定は切、analysis/dynparam_20261223/prrepeat.md の 5 節): かけ直した前処理の結果を、行が
+/// `PRR_MIN_ROW_FRAC` の割合より減ったかでなく、問題が小さくなったか (行・列・非零のどれも増えず、どれかが減った) で採る。
+/// かけ直しの手間はもう払った後なので、小さくなった問題を捨てる理由は道筋の害 (prr_harm_20261106 の drayage-25-23) だけだった
+fn prr_smaller() -> bool {
+    env_str!("ENOMOTO_MIP_PRR_SMALLER").is_some_and(|v| !v.is_empty() && v != "0")
+}
+
+/// かけ直した結果 `p2` を捨てるか (元の問題 `p`)。既定は行の減りが `min_frac` の割合未満なら捨てる。[`prr_smaller`] なら小さくなっていなければ捨てる
+fn prr_discard(p: &MipProblem, p2: &MipProblem, min_frac: f64) -> bool {
+    if prr_smaller() {
+        !(p2.m <= p.m && p2.n <= p.n && p2.nnz <= p.nnz && (p2.m < p.m || p2.n < p.n || p2.nnz < p.nnz))
+    } else {
+        (p.m as f64 - p2.m as f64) < min_frac * p.m as f64
+    }
+}
+
 /// プロービングの後の前処理のかけ直し (試作、`ENOMOTO_MIP_PROBE_REPRESOLVE` で使う。既定では使わない): プロービングが
 /// 境界を締めた (固定した) とき、締めた境界で前処理をもう一度かける (`ENOMOTO_T_MIP_PROBE_REPRESOLVE_MAX` 回まで、既定 2)。
 /// プロービングは連続列の境界も締める (drayage-25-23 では時刻の列の境界) が、その境界で冗長になった行・強められる係数は
@@ -10785,8 +10801,23 @@ fn represolve_after_probe(prob: MipProblem, mut postsolve: Vec<crate::presolve::
     let prev_pc = PRR_PRECHECK.with(|c| c.replace(precheck.then_some((depth + 1, prob.m, min_frac))));
     let pm_m0 = premarg::now();
     PM_REPRESOLVE.with(|c| c.borrow_mut().push(pm_m0));
+    let prr_t0 = (dyncount::on() && !submip).then(std::time::Instant::now);
     let r = presolve_mip_depth(&prob, verbose, submip, None, depth + 1);
     PM_REPRESOLVE.with(|c| c.borrow_mut().pop());
+    // 診断 `ENOMOTO_MIP_DYNCOUNT=1` (試作 L、analysis/dynparam_20261223/prrepeat.md): かけ直し 1 回の行・列・非零の減りと手間・秒、
+    // 結果を採ったか (行の減りが `min_frac` 以上か) を 1 行出す。数えて出すだけで道筋・手間の時計は変えない
+    if let Some(t0) = prr_t0 {
+        let (m2, n2, z2, st) = match &r {
+            Some(Presolved::Reduced { prob: p2, .. }) => (p2.m, p2.n, p2.nnz, if prr_discard(&prob, p2, min_frac) { "discard" } else { "use" }),
+            Some(Presolved::Infeasible) => (0, 0, 0, "infeasible"),
+            None => (prob.m, prob.n, prob.nnz, "none"),
+        };
+        eprintln!(
+            "PRRDIAG depth={} m={}->{} n={}->{} nnz={}->{} frac={:.4} ticks={:.4e} secs={:.3} total_ticks={:.4e} min_frac={} {}",
+            depth + 1, prob.m, m2, prob.n, n2, prob.nnz, z2, if prob.m > 0 { (prob.m as f64 - m2 as f64) / prob.m as f64 } else { 0.0 },
+            premarg_cost(pm_m0), t0.elapsed().as_secs_f64(), crate::ticks::total(), min_frac, st
+        );
+    }
     if premarg::is_on() {
         let nz2 = match &r {
             Some(Presolved::Reduced { prob: prob2, .. }) => prob2.nnz,
@@ -10796,9 +10827,13 @@ fn represolve_after_probe(prob: MipProblem, mut postsolve: Vec<crate::presolve::
     }
     PRR_PRECHECK.with(|c| c.set(prev_pc));
     if let (Some((eq, force)), Some(Presolved::Reduced { prob: prob2, .. })) = (&saved_equiv, &r) {
-        if (prob.m as f64 - prob2.m as f64) < min_frac * prob.m as f64 {
+        if prr_discard(&prob, prob2, min_frac) {
             if verbose {
-                eprintln!("MIP: presolve again after probing: rows {} -> {} (less than {:.0}% fewer), the result is not used", prob.m, prob2.m, 100.0 * min_frac);
+                if prr_smaller() {
+                    eprintln!("MIP: presolve again after probing: rows {} -> {}, columns {} -> {}, nonzeros {} -> {} (not smaller), the result is not used (ENOMOTO_MIP_PRR_SMALLER)", prob.m, prob2.m, prob.n, prob2.n, prob.nnz, prob2.nnz);
+                } else {
+                    eprintln!("MIP: presolve again after probing: rows {} -> {} (less than {:.0}% fewer), the result is not used", prob.m, prob2.m, 100.0 * min_frac);
+                }
             }
             PROBE_EQUIV.with(|e| *e.borrow_mut() = eq.clone());
             PROBE_EQUIV_FORCE.with(|f| f.set(*force));
