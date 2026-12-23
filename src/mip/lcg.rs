@@ -461,6 +461,12 @@ pub(crate) fn dettrace() -> bool {
 /// 探索の入力
 /// `ENOMOTO_MIP_LCGTKX` (既定は入、`0`・`off` で前の形): どの LCG の探索でも、前は数えなかった仕事 (衝突解析・説明・節の足し・
 /// rewatch など) を手間に数える ([`Engine::run_under`]、analysis/worse_primal_20261211 §7)
+/// 含意の組 (a, b) (a ≤ b の文字の番号) を [`Engine`] の `impl_seen` の鍵 (`u64`) にする
+#[inline]
+fn pair_key(a: u32, b: u32) -> u64 {
+    ((a as u64) << 32) | b as u64
+}
+
 pub(crate) fn lcgtkx() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| !env_str!("ENOMOTO_MIP_LCGTKX").is_some_and(|v| matches!(v, "0" | "off")))
@@ -673,7 +679,9 @@ pub struct Engine {
     probe_cont: Vec<(usize, f64, f64)>,
     /// [`Self::add_conflict_pairs`]・`probe_full` のプロービングの手が定義域の含意の表に入れた組
     impl_edges: Vec<(u32, u32)>,
-    impl_seen: crate::fixhash::HashSet<(u32, u32)>,
+    /// 含意の組 (小さい文字, 大きい文字) を 1 つの `u64` (上位 32 ビットに小さい方) に詰めた印 (挿入と問い合わせだけで、回さない)。
+    /// 前は `(u32, u32)` を SipHash にかけていて、doon の前処理の 26% がそれだった (analysis/dynparam_20261223/tickleak.md)
+    impl_seen: crate::fixhash::U64Set,
     d: Option<Domain>,
     base: usize,
     pool: LitConflictPool,
@@ -1276,7 +1284,7 @@ impl Engine {
             probe_units: Vec::new(),
             probe_cont: Vec::new(),
             impl_edges: Vec::new(),
-            impl_seen: crate::fixhash::HashSet::default(),
+            impl_seen: crate::fixhash::U64Set::default(),
             d: Some(d),
             base,
             // 学んだ節で締めた変更の理由の表 (写しの表の番号。記録の順に積み、後戻りで切り詰める)
@@ -1586,7 +1594,7 @@ impl Engine {
 
     pub fn add_conflict_pairs(&mut self, p: &MipProblem, pairs: &[(u32, u32)]) -> usize {
         let Some(d) = self.d.as_mut() else { return 0 };
-        let ok: Vec<(u32, u32)> = pairs.iter().map(|&(a, b)| (a.min(b), a.max(b))).filter(|&(a, b)| a / 2 != b / 2 && ((b / 2) as usize) < p.n && self.impl_seen.insert((a, b))).collect();
+        let ok: Vec<(u32, u32)> = pairs.iter().map(|&(a, b)| (a.min(b), a.max(b))).filter(|&(a, b)| a / 2 != b / 2 && ((b / 2) as usize) < p.n && self.impl_seen.insert(pair_key(a, b))).collect();
         self.impl_edges.extend_from_slice(&ok);
         let all = std::mem::take(&mut self.impl_edges);
         d.reset_implications(p, &all);
@@ -1934,7 +1942,7 @@ impl Engine {
                     for (a, b) in ed {
                         let e = (a.min(b), a.max(b));
                         out.edges.push(e);
-                        if self.impl_seen.insert(e) {
+                        if self.impl_seen.insert(pair_key(e.0, e.1)) {
                             new_pairs.push(e);
                         }
                     }
@@ -2190,7 +2198,7 @@ impl Engine {
                                 let w = l as u32;
                                 // x_k = 1 − w の文字: 1 − w = 1 なら 2k、0 なら 2k + 1
                                 let lk = 2 * k as u32 + w;
-                                if !self.impl_seen.contains(&(lj.min(lk), lj.max(lk))) {
+                                if !self.impl_seen.contains(&pair_key(lj.min(lk), lj.max(lk))) {
                                     n_found += 1;
                                 }
                                 // `probe_cap` の組の上限に届いたら記録しない (普通のプロービングと同じ)
@@ -2205,7 +2213,7 @@ impl Engine {
                                     continue;
                                 }
                                 out.edges.push((lj.min(lk), lj.max(lk)));
-                                if self.probe_full && self.impl_seen.insert((lj.min(lk), lj.max(lk))) {
+                                if self.probe_full && self.impl_seen.insert(pair_key(lj.min(lk), lj.max(lk))) {
                                     new_pairs.push((lj.min(lk), lj.max(lk)));
                                 }
                             } else if self.probe_full && !(p.is_int[k] && d.lo[k] == 0.0 && d.up[k] == 1.0) && out.implied.len() < imp_cap {
