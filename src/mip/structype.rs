@@ -175,14 +175,6 @@ pub(crate) struct StructType {
     pub(crate) shares: TypeShares,
 }
 
-impl StructType {
-    /// 行の型の割合 (生きている行の中で)
-    pub(crate) fn class_share(&self, c: RowClass) -> f64 {
-        let k = RowClass::ALL.iter().position(|&x| x == c).unwrap();
-        self.class_count[k] as f64 / self.live_rows.max(1) as f64
-    }
-}
-
 const EPS: f64 = 1e-12;
 
 fn is_intv(x: f64) -> bool {
