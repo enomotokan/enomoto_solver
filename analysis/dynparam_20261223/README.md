@@ -108,7 +108,7 @@ HNG2 の段 2 から: I ALNS-CP の 1 回の上限 FMjE・J OBJPROBE の門と�
 | N | `SB_ITERMULT` | FinV | — | 割り当て (同上) |
 | O | サブ MIP 1 本の上限 (`SUBMIP_TIME_MAX` 6・`TIME_FRAC` 0.07・`NOSOL_CAP` 250) | GZRx | — | 計測中 (submipcap.md、腕 O_half・O_def・O_dbl、res_O_<台>.jsonl)。入れ子の RENS の枠は FKBv の形で置き換わる見込みなので外した |
 | P | ノード LP の手間の上限 | Ewwj | 止めたノードの LP は 100 万回に 2〜3 回 | **閉じた** (型 (d)、nodelpcap.md、3d58cff7f6): 止まった LP は全論理変数基底から解き直し、途中の値は下界に使わないので失う下界は 0 |
-| Q | 根の再スタートの閾値 | GcYE | 早めの再スタートの関門が閾値で止めた回 0/58 (P58 1T 30 秒、heur resume check へ進んだのは 20 回)・4T の ROOTSTOP b で閾値の近く 8/69 回 | 閉じる提案 (型 (d)、rstq.md): 根の終わりは ROOTRESTART2 が決め閾値を見ない。0.025 の 2 つは RSTLOOSE t で 0.01 に置き換わり効いていない。試作 `ENOMOTO_MIP_RSTQ=h` (3c5c971f16、既定は切) は計測せずに閉じる。`restart_expected` の置き換えは数えを先にする形で保留。`GR_AUTO_MIN_FRAC` は型 (d) で閉じた (HEAD5) |
+| Q | 根の再スタートの閾値 | GcYE | 早めの再スタートの関門が閾値で止めた回 0/58 (P58 1T 30 秒、heur resume check へ進んだのは 20 回)・4T の ROOTSTOP b で閾値の近く 8/69 回 | **閉じた** (HEAD5、型 (d)、rstq.md、cbb9c817e1): 根の終わりは ROOTRESTART2 が決め閾値を見ない。0.025 の 2 つは RSTLOOSE t で 0.01 に置き換わり効いていない。(i) 早めの再スタートの関門の閾値は判断を変えた回 0 で計測なしで閉じ、試作 `ENOMOTO_MIP_RSTQ=h` (3c5c971f16) は片付けの一覧 (cleanup_20261223 3 節) へ。(ii) 4T だけの `restart_expected` は ROOTRESTART2 の式 (rr2_e_now) で値なしに置き換えられるが、頻度が小さく 4T の揺れに埋もれる見込みで作らない。`GR_AUTO_MIN_FRAC` は型 (d) で閉じた (HEAD5) |
 | R | `DOMCOL_MIN_FRAC` | J2UA | — | 割り当て (同上) |
 | S | `PRESOLVE_WORK_PROBE0` | Gzxc | — | 割り当て (同上) |
 | T | `PROBE_EDGE_CAP_MULT` | Gw2y | — | 割り当て (同上) |
