@@ -89,7 +89,7 @@ HNG2 の段 2 から: I ALNS-CP の 1 回の上限 FMjE・J OBJPROBE の門と�
 
 | 記号 | 候補 | 担当 | 当たる頻度 (P58 種 1、dc.md) | 今 |
 |---|---|---|---|---|
-| A | 衝突の節の長さ `conflict_max_len_of` | GtSC | 11/56 (eil33-2・bppc4-08 が主) | P58 1T 60 秒の選びで half/def 1.041・dbl/def 1.009、良い値は問題で分かれた。§4 の形で 12 問 + 対照 3 問を回し中 |
+| A | 衝突の節の長さ `conflict_max_len_of` | GtSC | 11/56 (eil33-2・bppc4-08 が主) | 型 (c) として閉じる提案 (conflen.md 3・4 節): half/def 0.947 [0.894, 0.996]・dbl/def 0.974 [0.913, 1.030] で「分かれる」だが、3 種でそろうのは timtab1 (half)・qiu (dbl) だけで、その 2 問でも区切りごとの節の使われた割合は良い腕と逆を指す (得は道筋の変化から)。P58 60 秒の half/def は 1.041 で定数の直しも言えない |
 | B | 衝突解析の手間の割合・池 | HwBw | `CONFLICT_TIME_FRAC` は 0/51 | confbudget.md: `CONFLICT_TIME_FRAC` は半分でも休み 0 で閉じる案、池の大きさ 5000 は上書き 0。年齢 1000 は当たる (gen-ip002・054 で池の伝播 7〜9 秒に使われた節 0.3〜1.2%)。年齢を群ごとの使われ方で決める形を HEAD5 に諮り中 |
 | C | 木の分離の入り切り・予算 | HsTC | 8/28・21/28 | treesep.md: 試作 TSBE の第 1 版は分離を止めすぎて逆向き (noswot 14.5 → 21 秒、kasai 111 → 163 秒)。段 3 (15 問 × 7 腕 × 種 1〜3) を回し中 |
 | D | 強分枝の打ち切り (PLSB・`SB_LOOKAHEAD`)・`MAXCAND` | Ewwj | MAXCAND 7/34。LOOKAHEAD の 0/34 は数えの誤り (既定は PLSB、dc.md の訂正) | lookahead 4.5 で 11 問中 5 問の道筋が変わる。PLSB を手間の時計の成果 ÷ 手間に置き換える試作に進む |
@@ -100,7 +100,7 @@ HNG2 の段 2 から: I ALNS-CP の 1 回の上限 FMjE・J OBJPROBE の門と�
 | I | ALNS-CP の 1 回の上限 `LNS_CALL_MIN` | FMjE | 4151 回の 22% (HNG2) | 10 問 × 種 1・2 で half・def・dbl |
 | J | OBJPROBE の門と見切り | Gm3w | 根の回は P58 で 0 回、効くのはループの中の `OBJPROBE_GAP` 0.1・`P_STREAK` 3 | **閉じた** (HEAD5、2026-12-23)。門の半分・2 倍は全体で 1 付近 (1T 0.999/0.986・4T 1.026/1.012)、分かれるのは mas76・mik-250 の 2 問だけ。結論: p の 1 回の手間がごく小さく (ticks で約 1e-5 秒)、損得は根のカットの道筋の変化で決まるので、成果 ÷ 手間では測れない (試作 `OBJPROBE_J` は毎回回す形に落ち着く)。残りは「`c` だけ」腕の確かめ (objprobe.md) |
 | K | サブ MIP にするかの門 | HNG2 | — | 閉じる提案 (HEAD5 の判断待ち) (submipgate.md §3〜5: 試作が判断を変えたのは 3 回、1T 試作 1.004)。stage2_HNG2 の束を △ に下げた |
-| L | プロービングの後のかけ直し `PRR_MIN_ROW_FRAC` | GU3W | 58 問中 8 問 (HNG2) | — |
+| L | プロービングの後のかけ直し `PRR_MIN_ROW_FRAC` | GU3W | 58 問中 8 問 (HNG2) | 58 問中 3 問で判断が変わる。閉じる提案 (prrepeat.md、型 (d)、残る 1 問は (c)): 判断が変わるのは drayage-25-23・beavma・physiciansched6-2、払ってから捨てる手間は P58 全体で 3.3 秒、3 問の種 1〜3 の half/def 0.996・1.000・0.975、dbl/def 0.996・1.005・0.848 (physiciansched6-2 の 0.848 は最適解を見つける発見法が替わった道筋の差) |
 
 - `ENOMOTO_MIP_DET1T=onilkWPF` の誤った指定 (§4 の初めの版) で回した計測: FVbj (2 本、捨てて回し直し)・Gkoa (済む前に止めて捨てた)。
   付けていない: FMjE・Gm3w・HNG2・GtSC・Ewwj・GZRx・HsTC・HwBw (記録で DET1T なし)。FinV は道筋を変える診断 SBERR の数えだけ onilkWPF で回した (時間の比べはなし、sbiter.md に注記)。返事待ち: GU3W。
