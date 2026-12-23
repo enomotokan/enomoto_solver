@@ -114,6 +114,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 根の LP 2.37 秒 / 予算 2.16 秒で、最初の解が 49424 / 49324 にずれた。analysis/proprow_20261212)
         let root_lp_secs_g = if super::solver::rr2_det() { self.root_lp_ticks * 1e-9 } else { self.root_lp_secs };
         // 試作 `ENOMOTO_MIP_CENTRALRND` の `g` ([`centralrnd`]): この門を使わない (HiGHS の central rounding は根の LP の重さで止めない)
+        crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::IPM_LPGATE, root_lp_secs_g, tunable!("ENOMOTO_T_MIP_IPM_HEUR_LPGATE_MULT", 1.0, f64) * budget);
         if !centralrnd('g') && (env_str!("ENOMOTO_MIP_IPM_HEUR_LPGATE").is_some() || (super::solver::rootcap('k') && self.snap.is_none() && self.rootcap_until.is_some())) && root_lp_secs_g > tunable!("ENOMOTO_T_MIP_IPM_HEUR_LPGATE_MULT", 1.0, f64) * budget {
             if self.params.verbose {
                 eprintln!("MIP:   interior rounding: skipped (root LP {root_lp_secs_g:.2}s > budget {budget:.2}s)");
@@ -316,6 +317,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if !found && !self.time_up() {
                 found |= try_point(self, xv, Some((b.as_slice(), xv.as_slice())), &mut seen, &mut tried);
             }
+        }
+        crate::mip::dyncount_pre::rec(crate::mip::dyncount_pre::K::IPM_TIME, past(), past() || t0.elapsed().as_secs_f64() >= 0.5 * budget, past(), past());
+        if !centers.is_empty() {
+            crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::IPM_ALPHAS, if found { tried as f64 - 1.0 } else { alphas.len() as f64 }, alphas.len() as f64);
         }
         self.rr_lp_iter_min = 0;
         if self.params.verbose {

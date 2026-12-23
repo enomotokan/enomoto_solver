@@ -935,6 +935,8 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
         }
     }
     crate::ticks::add(crate::ticks::HEUR, s.effort.saturating_sub(effort_last_check));
+    crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::FJ_TOTAL, s.effort as f64, max_total as f64);
+    crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::FJ_SINCE, (s.effort - effort_last_improve) as f64, max_since as f64);
     FJ_LAST.with(|c| c.set((start_viol, first_steps, first_effort, steps)));
     if keep_least {
         FJ_LEAST.with(|c| *c.borrow_mut() = if best_x.is_some() { None } else { least });
