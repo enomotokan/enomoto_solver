@@ -197,7 +197,7 @@ pub(crate) fn tally_bg(k: usize, half: bool, dbl: bool) {
 
 /// 影 1 回の結果を足す。`base`・`alt` は採ったカットの指紋
 pub(crate) fn shadow_result(node: bool, k: usize, side: usize, cand_diff: bool, base: &[u64], alt: &[u64], work: f64) {
-    let (a, b): (std::collections::HashSet<u64>, std::collections::HashSet<u64>) = (base.iter().copied().collect(), alt.iter().copied().collect());
+    let (a, b): (crate::fixhash::HashSet<u64>, crate::fixhash::HashSet<u64>) = (base.iter().copied().collect(), alt.iter().copied().collect());
     let inter = a.intersection(&b).count();
     let uni = a.len() + b.len() - inter;
     let t = &S[node as usize][k][side];
