@@ -9357,7 +9357,8 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
                     }
                 }
                 if nb > 0 {
-                    noise_accept_count(nb);
+                    let obj: f64 = (0..n_total).map(|j| std.c[j] * x[j]).sum();
+                    noise_accept_count(nb, gap, obj);
                 }
                 if env_str!("ENOMOTO_DEBUG_EXT_ITERS").is_some() || env_str!("ENOMOTO_DEBUG_DUAL_TOL_NOISE").is_some() {
                     ratios.sort_by(|a, b| a.partial_cmp(b).unwrap());
@@ -10452,7 +10453,7 @@ mod tests {
 /// 診断 (道筋は変えない): 双対単体法の仕上げから主単体法への引き継ぎの回数・時間 (マイクロ秒)・反復と、試作
 /// `ENOMOTO_T_DUAL_TOL_NOISE` で許容を緩めて最適とした回数・そのとき真の許容 `TOL` で双対実行不能だった列の数 (プロセス全体、全スレッドの和)。
 /// [`handoff_report`] で 1 行に出す (MIP の終わりのログ、analysis/shiftreg_20261223)
-static HANDOFF_STATS: [std::sync::atomic::AtomicU64; 5] = [const { std::sync::atomic::AtomicU64::new(0) }; 5];
+static HANDOFF_STATS: [std::sync::atomic::AtomicU64; 8] = [const { std::sync::atomic::AtomicU64::new(0) }; 8];
 
 fn handoff_count(secs: f64, iters: u64) {
     use std::sync::atomic::Ordering::Relaxed;
@@ -10461,10 +10462,18 @@ fn handoff_count(secs: f64, iters: u64) {
     HANDOFF_STATS[2].fetch_add(iters, Relaxed);
 }
 
-fn noise_accept_count(cols: u64) {
+/// `gap`: 緩めた許容で受け入れた点の c·x と、本当の許容で双対実行不能な列の分を引いたラグランジュの下界の差の上限 (Σ |d_j| × 幅)。
+/// 有限なら最大 (と相対 gap / max(1, |c·x|) の最大) を、無限 (上限のない列に掛かる) なら回数を数える
+fn noise_accept_count(cols: u64, gap: f64, obj: f64) {
     use std::sync::atomic::Ordering::Relaxed;
     HANDOFF_STATS[3].fetch_add(1, Relaxed);
     HANDOFF_STATS[4].fetch_add(cols, Relaxed);
+    if gap.is_finite() {
+        HANDOFF_STATS[5].fetch_max(gap.max(0.0).to_bits(), Relaxed);
+        HANDOFF_STATS[7].fetch_max((gap.max(0.0) / obj.abs().max(1.0)).to_bits(), Relaxed);
+    } else {
+        HANDOFF_STATS[6].fetch_add(1, Relaxed);
+    }
 }
 
 /// [`HANDOFF_STATS`] の 1 行
@@ -10472,11 +10481,14 @@ pub(crate) fn handoff_report() -> String {
     use std::sync::atomic::Ordering::Relaxed;
     let v: Vec<u64> = HANDOFF_STATS.iter().map(|a| a.load(Relaxed)).collect();
     format!(
-        "HANDOFF: primal handoffs {} ({:.3}s, {} iters); DUAL_TOL_NOISE: loosened acceptances {} (columns dual infeasible at TOL {})",
+        "HANDOFF: primal handoffs {} ({:.3}s, {} iters); DUAL_TOL_NOISE: loosened acceptances {} (columns dual infeasible at TOL {}; objective gap bound max {:.3e}, relative max {:.3e}, infinite {})",
         v[0],
         v[1] as f64 * 1e-6,
         v[2],
         v[3],
-        v[4]
+        v[4],
+        f64::from_bits(v[5]),
+        f64::from_bits(v[7]),
+        v[6]
     )
 }
