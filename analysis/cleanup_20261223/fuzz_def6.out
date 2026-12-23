@@ -104,3 +104,10 @@ bad 0 of 300 time 7.2
 rc=0
 bad 0 of 500 time 6.7
 == symrestart_t4 (種ごと、1 問 300 秒の上限)
+symrestart t4: 種 200、bad 0、上限越え []
+== rowcost_t4: ENOMOTO_MIP_THREADS=4 ENOMOTO_MIP_REL_GAP=1e-9 FUZZ_TL=60 FUZZ_ROWCOST=4 python3 scripts/mip_fuzz_symmetric.py 150 100 8
+rc=0
+HIGHSPY: 1.16.1
+seed 134 time limit (ours time_limit )
+bad 0 of 150 time 418.3 time-limit 1
+all-done
