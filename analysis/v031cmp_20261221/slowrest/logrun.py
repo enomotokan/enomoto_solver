@@ -9,7 +9,7 @@ D = Path(__file__).resolve().parent
 ROOT = D.parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import run_miplib_benchmark as rb  # noqa: E402
-WT = {"v031": ROOT.parent / "es_v031", "tip": ROOT.parent / "es_tip", "diag": ROOT.parent / "es_diag", "diag2": ROOT.parent / "es_diag2"}
+WT = {"v031": ROOT.parent / "es_v031", "tip": ROOT.parent / "es_tip", "diag": ROOT.parent / "es_diag", "diag2": ROOT.parent / "es_diag2", "new": ROOT.parent / "es_new"}
 name, ver, prob, th, seed = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5])
 extra = dict(a.split("=", 1) for a in sys.argv[6:])
 env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
