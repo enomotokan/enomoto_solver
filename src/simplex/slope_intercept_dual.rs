@@ -9129,13 +9129,17 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
     // ほかの LP は `=1` のまま
     let range_slack_flips = range_check_mode == 5 && RANGE_SLACK_ACTIVE.with(|c| c.get());
     let range_rel = range_rel && range_check_mode != 5;
-    // `=6` (試作、nodesep 5.21、HEAD5): `=1` のとおり反転して仕上げ、反転の後の仕上げの手間 (手間の時計) が、この求解で反転するまでに
-    // 使った手間を越えたら (係数 1 の損益分岐)、反転の前の基底・境界の側に戻し、反転した列の利得の合計を下界から引く (`=5` の形) で終える。
+    // `=6` (試作、nodesep 5.21、HEAD5): `=1` のとおり反転して仕上げ、反転の後の仕上げがこの LP の反復の上限に当たったら、反転の前の
+    // 基底・境界の側に戻し、反転した列の利得の合計を下界から引く (`=5` の形) で終える。上限に当たらない反転 (軽い反転) の道筋は `=1` と同じ。
+    // (初めの形は「反転の後の手間 (手間の時計) が、この求解で反転するまでの手間を越えたら戻す」だったが、温め始動のノードの LP は反転までの
+    // 手間が小さく、neos-911970 で効いている軽い反転まで戻して遅くなった: 1T 種 2 で 20.4 → 44.4 秒。analysis/nodesep_20261222/rangechk 10 節)
     // 分枝限定法のノードの LP だけ (ほかの LP は `=1` のまま)。反転の前の基底・非基底の側・基底の値を写して持つ (行と列の数に比例)
     let range_try6 = range_check_mode == 6 && RANGE_SLACK_ACTIVE.with(|c| c.get());
     let range_rel = range_rel && range_check_mode != 6;
     // `=6`: 反転の前の (基底, 基底の位置, 非基底の側, 反転した列の利得の合計, 反転した時の手間, 戻すまでの手間の枠)
     let mut range6_snap: Option<(Vec<usize>, Vec<Option<usize>>, Vec<Option<NbStatus>>, f64, f64, f64)> = None;
+    // `=6`: 反転の前に戻した (以後は打ち切りを見ない)
+    let mut range6_back = false;
     let mut range_rounds = 0usize;
     rcd_add(1, 1);
 
@@ -9231,8 +9235,13 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
         }
         EXT_POLISH_ITERS.with(|x| x.set(x.get() + 1));
         rcd_add(2, 1);
-        // `=6`: 反転の後の仕上げが反転するまでの手間を越えたら、反転の前に戻して引く形で終える
-        if range6_snap.as_ref().is_some_and(|s| crate::ticks::total() - s.4 > s.5) {
+        // `=6`: 反転の後の仕上げがこの LP の反復の上限 (分枝限定法が渡す既存の上限、[`ExtControl::iteration_limit`]) に当たったら、
+        // 反転の前に戻して引く形で終える (払った手間は戻らないが、上限で止まった LP の全論理変数からの解き直し・Error を避ける)。
+        // 戻した後は打ち切りを見ずに、戻した点 (主実行可能・真の費用で許容の内) を最適として返す
+        let ext_stop_now = !range6_back && ext_check(iter_idx, false, || f64::NEG_INFINITY);
+        if ext_stop_now && range6_snap.is_some() && EXT_STOP.with(|x| x.get()) == ExtStop::IterationLimit {
+            EXT_STOP.with(|x| x.set(ExtStop::None));
+            range6_back = true;
             let (b0, bp0, nb0, sl, _, _) = range6_snap.take().unwrap();
             basis.copy_from_slice(&b0);
             basis_pos.copy_from_slice(&bp0);
@@ -9264,7 +9273,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
         if range_rounds > 0 {
             rcd_add(5, 1);
         }
-        if ext_check(iter_idx, false, || f64::NEG_INFINITY) {
+        if ext_stop_now {
             if range_rounds > 0 {
                 rcd_add(6, 1);
             }
