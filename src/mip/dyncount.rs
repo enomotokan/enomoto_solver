@@ -4,8 +4,11 @@
 
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
+/// 数える物の数
+const N: usize = 79;
+
 /// 数える物の名前 (出力の鍵。並びは [`C`] の添字)
-const NAMES: [&str; 70] = [
+const NAMES: [&str; N] = [
     // 木の中の分離 (`ENOMOTO_T_MIP_TREE_SEP_RATE`): 効いた割合が閾値以上で分離 / 閾値未満で試しの分離 / 閾値未満で分離しない / 時間の予算で止めた
     "tsep_pass", "tsep_probe", "tsep_skip", "tsep_budget_stop",
     // 強分枝の止まり方 (1 ノードの強分枝の候補の繰り返しを止めた理由): 信頼できる候補に来た / `SB_MAXCAND` / `SB_LOOKAHEAD` / 予算 (`SB_QUOT`) / その他 (時間・強分枝なし)
@@ -57,9 +60,14 @@ const NAMES: [&str; 70] = [
     "sbq_x_node", "sbq_x_chg", "sbq_x_ln_e6", "sbq_x_frac_e6", "sbq_x_cut", "sbq_x_iter",
     // 強分枝をしたノード全部の節約の割合の和 × 1e6 / 切れた子
     "sbq_frac_e6", "sbq_cut",
+    // 木のノードの分離のラウンド (`ENOMOTO_T_MIP_NODE_MAX_CUTS`、候補 Y): 候補が 1 本以上あったラウンド / 候補の数が上限を超えた / 採った本数が上限の半分を超えた
+    // (半分の値なら判断が変わる) / 採った本数が上限に届いた / 上限がなければもっと採った (2 倍以上の値なら判断が変わる) / 採った本数の和 / 上限なしで採る本数の和
+    "nodecut_round", "nodecut_cand_over", "nodecut_over_half", "nodecut_at_max", "nodecut_bound", "nodecut_sum", "nodecut_sum_nolim",
+    // HiGHS 流のカット管理でのノードの分離 (`ENOMOTO_T_MIP_HCM_NODE_MAX_CUTS`): 選んだラウンド / 採った本数が上限に届いた
+    "hcmcut_round", "hcmcut_at_max",
 ];
 
-static C: [AtomicU64; 70] = [const { AtomicU64::new(0) }; 70];
+static C: [AtomicU64; N] = [const { AtomicU64::new(0) }; N];
 
 pub(crate) const TSEP_PASS: usize = 0;
 pub(crate) const TSEP_PROBE: usize = 1;
@@ -105,7 +113,6 @@ pub(crate) const LU_UPD_CAP: usize = 43;
 pub(crate) const LU_UPD_32_63: usize = 44;
 pub(crate) const LU_UPD_64_127: usize = 45;
 pub(crate) const REFAC_BAL: usize = 46;
-
 pub(crate) const SBQ_SEL: usize = 47;
 pub(crate) const SBQ_DEGEN: usize = 48;
 pub(crate) const SBQ_START: usize = 49;
@@ -129,6 +136,15 @@ pub(crate) const SBQ_X_CUT: usize = 66;
 pub(crate) const SBQ_X_ITER: usize = 67;
 pub(crate) const SBQ_FRAC: usize = 68;
 pub(crate) const SBQ_CUT: usize = 69;
+pub(crate) const NODECUT_ROUND: usize = 70;
+pub(crate) const NODECUT_CAND_OVER: usize = 71;
+pub(crate) const NODECUT_OVER_HALF: usize = 72;
+pub(crate) const NODECUT_AT_MAX: usize = 73;
+pub(crate) const NODECUT_BOUND: usize = 74;
+pub(crate) const NODECUT_SUM: usize = 75;
+pub(crate) const NODECUT_SUM_NOLIM: usize = 76;
+pub(crate) const HCMCUT_ROUND: usize = 77;
+pub(crate) const HCMCUT_AT_MAX: usize = 78;
 
 /// 数えるか (`ENOMOTO_MIP_DYNCOUNT` が空・`0` 以外)
 pub(crate) fn on() -> bool {
