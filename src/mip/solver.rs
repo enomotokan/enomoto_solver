@@ -31605,9 +31605,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let r = self.degen_hist.0 / self.degen_hist.1 as f64;
             // 診断 `ENOMOTO_MIP_DEGEN_BRANCH=m`: 測るだけで重みは使わない (測ることによる道筋の違いの切り分け)
             if !degen_branch_measure_only() {
-                // 真ん中は `ENOMOTO_T_MIP_DEGEN_MID` (既定 0.8、分枝の値の天井の計測用、analysis/brceil_20261223)
-                let mid = tunable!("ENOMOTO_T_MIP_DEGEN_MID", 0.8, f64);
-                self.pc.degen_w = 1.0 / (1.0 + 10f64.powf(-10.0 * (r - mid)));
+                self.pc.degen_w = 1.0 / (1.0 + 10f64.powf(-10.0 * (r - tunable!("ENOMOTO_T_MIP_DEGEN_MID", 0.8, f64))));
                 // `=l` (利用者の案、線形に混ぜる形、[`super::pseudocost::Pseudocost::degen_lin`])
                 self.pc.degen_lin = degen_branch_lin();
             }
@@ -32128,7 +32126,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut dcq_f = [false; 7];
         let mut dcq_top: Option<f64> = None;
         // 数え ([`super::dyncount_branch`]): 強分枝で測った候補の伸び、境界の変更が 2 個たまった時点で試していた数
-        let mut dcb_ev: Vec<(usize, [f64; 2])> = Vec::new();
+        let mut dcb_ev: Vec<(usize, [f64; 2], f64)> = Vec::new();
         let mut dcb_bd: Option<usize> = None;
         let mut dcq_best = f64::MIN;
         let dcq_it0 = self.sb_iters;
@@ -33223,7 +33221,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let score = if hybrid { self.pc.hybrid_score_with_gains(j, gains[0], gains[1]) } else { super::pseudocost::gain_prod(gains[0].max(1e-6), gains[1].max(1e-6)) };
             sb_eval.push((pscore, score));
             if dcq {
-                dcb_ev.push((j, gains));
+                dcb_ev.push((j, gains, score));
                 dcq_g.push((j, super::pseudocost::gain_prod(gains[0].max(1e-6), gains[1].max(1e-6)).sqrt()));
             }
             if dcq {
@@ -36494,7 +36492,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if let Some(lits) = self.dom.analyze_proof_conflict(self.p, coefs, max_len, false) {
             ok = self.add_conflict_lits(&lits);
         } else if super::dyncount_branch::main_on() && !self.params.submip {
-            let more = super::sblpp::no_ticks(|| self.dom.analyze_proof_conflict(self.p, coefs, 2 * max_len, false)).is_some();
+            // 手間は LCG・診断の分も戻す
+            let tk = crate::ticks::snap();
+            let more = self.dom.analyze_proof_conflict(self.p, coefs, 2 * max_len, false).is_some();
+            crate::ticks::restore(&tk);
             super::dyncount_branch::rec(super::dyncount_branch::K::ConfMaxLen, false, more);
         }
         if !ok && env_str!("ENOMOTO_MIP_NO_DECISION_CONFLICTS").is_none() {
