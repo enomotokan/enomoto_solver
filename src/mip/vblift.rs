@@ -69,6 +69,10 @@ pub(crate) fn lift(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &
             }
             let xs: Vec<(usize, f64)> = rows[i].iter().map(|&(j, a)| (j, sg * a)).filter(|&(j, a)| a > 0.0 && bin(j)).collect();
             let ys: Vec<(usize, f64)> = rows[i].iter().map(|&(j, a)| (j, sg * a)).filter(|&(j, a)| a < 0.0 && bin(j)).collect();
+            if !xs.is_empty() && !ys.is_empty() {
+                let k = xs.len() * ys.len();
+                super::dyncount_cuts::tally(super::dyncount_cuts::VBLIFT_PAIRS, false, k <= pair_cap && k > pair_cap / 2, k > pair_cap && k <= 2 * pair_cap);
+            }
             if xs.is_empty() || ys.is_empty() || xs.len() * ys.len() > pair_cap {
                 continue;
             }
