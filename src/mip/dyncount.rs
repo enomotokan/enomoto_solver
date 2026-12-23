@@ -201,7 +201,9 @@ pub(crate) fn line() -> Option<String> {
     if !on() {
         return None;
     }
-    let body: Vec<String> = NAMES.iter().zip(C.iter()).map(|(n, c)| format!("\"{n}\":{}", c.swap(0, Relaxed))).collect();
+    let mut body: Vec<String> = NAMES.iter().zip(C.iter()).map(|(n, c)| format!("\"{n}\":{}", c.swap(0, Relaxed))).collect();
+    // 領域「分枝・ノード選び・潜り」「伝播・LCG・節の共有」の分
+    super::dyncount_branch::fields(&mut body);
     Some(format!("DYNCOUNT {{{}}}", body.join(",")))
 }
 
