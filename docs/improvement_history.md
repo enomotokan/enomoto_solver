@@ -14653,6 +14653,22 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - cargo test (push_checked、1T 全部・4T の `mip::`)。
 - 戻すとき: `ENOMOTO_MIP_CLAUSELEN=0` (1T・4T とも切)。1T だけに戻すには、4T で `=0` を付ける。
 
+## 2026-12-23: カットのループの中の OBJPROBE (被約費用の固定) の門と見切りを外す (毎ラウンド回す。`ENOMOTO_MIP_OBJPROBE_GATE=1` で前の形。利用者の了承・HEAD5 の依頼)
+
+- 中身: `src/mip/solver.rs` の `objprobe_round` の門 (暫定解と LP の相対ギャップが `ENOMOTO_T_MIP_OBJPROBE_GAP` 0.1 以下のときだけ) と見切り
+  (固定の出ない回が `ENOMOTO_T_MIP_OBJPROBE_P_STREAK` 3 回続いたら止める) を既定の道から外し、`objprobe_gate_on` の中 (戻す道) だけに置いた。
+  前の節でプロービングを外した後は、門と見切りがかかっていたのは被約費用の固定 (LP を解き直さない O(n)) と、固定が出たときの伝播と LP の解き直しだけ。
+- 根拠: analysis/dynparam_20261223/objprobe.md の 8・8.1 節。道筋の変わる P58 の 18 問で、58 問に直した比 (外す形 / 門のある形) は次のとおり。
+  - 1T: 1.003 [0.990, 1.016] (種 1・2)
+  - 4T: 0.998 [0.968, 1.025] (種 1)
+  - 問題ごとの揺れは大きい: nw04 は 8 回とも速い (0.64〜0.92)、eil33-2 は 1T では種で向きが入れ替わり、4T では 3 種とも遅い (1.13〜1.36、根の下界が低い)。
+- 確かめ (objprobe.md の 9 節):
+  - check_default: qnet1 (7 → 19)・mik-250-20-75-4 (6757 → 8933) のノード数が変わった (目的値は同じ。2 回解いて同じ)。`ref_default.json` を書き直した。
+    `ENOMOTO_MIP_OBJPROBE_GATE=1` を渡すと前の基準と一致する。
+  - cargo test 557 通過。先端で eil33-2・nw04 の向きが計測した版と同じ。
+  - fuzz 一式 1T・4T: Gm3w に highspy がないので Fnaw に頼んだ (結果は objprobe.md の 9 節に足す)。
+- 戻すとき: `ENOMOTO_MIP_OBJPROBE_GATE=1` (門と見切り)。`ENOMOTO_MIP_OBJPROBE_P=1` (プロービング) でも門と見切りはまとめて戻る。
+
 ## 2026-12-23: カットのループの中の OBJPROBE でプロービングの列を試さない (見切り 0 を既定に、`ENOMOTO_MIP_OBJPROBE_P=1` で前の形。利用者の承認・HEAD5 の依頼)
 
 - 中身: `src/mip/solver.rs` のループの中の OBJPROBE (`ObjProbeOpts` の `in_loop: true`) の見切りの本数を、既定で 0 にした。
