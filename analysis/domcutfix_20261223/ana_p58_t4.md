@@ -58,7 +58,67 @@
 | 4T | 1 | supportcase26 | time_limit 300.0 439410 | optimal 193.5 219432 | 0/0 → 0/0 |
 | 4T | 1 | swath1 | optimal 25.6 200 | optimal 22.8 544 | - → 0/0 |
 | 4T | 1 | timtab1 | optimal 25.0 28921 | optimal 22.5 21197 | 0/0 → 0/0 |
+| 4T | 2 | 10teams | optimal 4.0 0 | optimal 4.1 0 | - → - |
+| 4T | 2 | 30n20b8 | optimal 4.1 0 | optimal 4.4 0 | - → - |
+| 4T | 2 | air03 | optimal 2.9 0 | optimal 2.9 0 | - → - |
+| 4T | 2 | assign1-5-8 | time_limit 300.0 950550 | time_limit 300.0 1040024 | 4/0 → 4/0 |
+| 4T | 2 | beavma | optimal 0.2 0 | optimal 0.2 0 | - → - |
+| 4T | 2 | binkar10_1 | optimal 3.8 4112 | optimal 5.6 3171 | 4/0 → - |
+| 4T | 2 | blend2 | optimal 0.3 483 | optimal 0.3 483 | - → - |
+| 4T | 2 | blp-ar98 | time_limit 300.3 8262 | time_limit 300.1 17211 | 4/0 → 4/0 |
+| 4T | 2 | bppc4-08 | time_limit 300.0 122771 | time_limit 300.0 34525 | 0/0 → 0/0 |
+| 4T | 2 | cvs16r128-89 | time_limit 300.1 13982 | time_limit 300.1 10958 | 4/0 → 4/0 |
+| 4T | 2 | dcmulti | optimal 1.6 3 | optimal 1.6 3 | 1/0 → 1/0 |
+| 4T | 2 | drayage-100-23 | optimal 0.8 0 | optimal 0.8 0 | - → - |
+| 4T | 2 | drayage-25-23 | optimal 1.2 0 | optimal 5.1 0 | - → - |
+| 4T | 2 | eil33-2 | optimal 43.7 9135 | optimal 29.6 9175 | - → - |
+| 4T | 2 | exp-1-500-5-5 | optimal 4.7 1 | optimal 5.3 1 | 0/0 → 0/0 |
+| 4T | 2 | fiber | optimal 1.8 6 | optimal 0.8 9 | - → 2/0 |
+| 4T | 2 | flugpl | optimal 0.0 0 | optimal 0.0 0 | - → - |
+| 4T | 2 | gen-ip002 | time_limit 300.0 2981123 | time_limit 300.0 2890126 | 0/0 → 0/0 |
+| 4T | 2 | gen-ip054 | optimal 158.0 2468168 | optimal 226.2 3650880 | 0/0 → 0/0 |
+| 4T | 2 | gr4x6 | optimal 0.1 0 | optimal 0.1 0 | - → - |
+| 4T | 2 | graph20-20-1rand | optimal 2.0 310 | optimal 3.5 495 | 0/0 → 4/0 |
+| 4T | 2 | gt2 | optimal 0.1 0 | optimal 0.0 0 | - → - |
+| 4T | 2 | h80x6320d | optimal 56.0 13 | optimal 58.9 11 | - → - |
+| 4T | 2 | hypothyroid-k1 | optimal 1.5 0 | optimal 1.5 0 | - → - |
+| 4T | 2 | khb05250 | optimal 0.6 1 | optimal 0.6 1 | 0/0 → 1/0 |
+| 4T | 2 | markshare_4_0 | optimal 0.0 2815 | optimal 0.0 2815 | - → - |
+| 4T | 2 | mas74 | optimal 156.0 1245448 | optimal 174.3 1609983 | - → - |
+| 4T | 2 | mas76 | optimal 13.1 149905 | optimal 14.9 173465 | - → - |
+| 4T | 2 | mc11 | optimal 25.3 2266 | optimal 25.9 6054 | 0/0 → 0/0 |
+| 4T | 2 | mik-250-20-75-4 | optimal 3.5 6087 | optimal 5.8 9321 | 4/0 → - |
+| 4T | 2 | misc07 | optimal 2.2 1203 | optimal 2.1 787 | 0/0 → 4/54 |
+| 4T | 2 | mzzv42z | optimal 37.9 0 | optimal 32.6 0 | - → - |
+| 4T | 2 | neos-1456979 | optimal 109.6 8928 | optimal 111.3 8107 | 0/0 → 4/0 |
+| 4T | 2 | neos-3083819-nubu | optimal 2.9 7 | optimal 3.2 1 | - → - |
+| 4T | 2 | neos-827175 | optimal 9.3 0 | optimal 8.0 0 | - → - |
+| 4T | 2 | neos-860300 | optimal 18.6 171 | optimal 15.2 149 | 4/0 → 4/0 |
+| 4T | 2 | neos-911970 | optimal 23.8 15860 | optimal 19.6 17640 | 4/0 → 4/0 |
+| 4T | 2 | neos-960392 | optimal 1.1 0 | optimal 1.2 0 | - → - |
+| 4T | 2 | neos17 | optimal 6.8 1296 | optimal 6.1 1107 | 0/0 → 0/0 |
+| 4T | 2 | neos5 | optimal 27.1 204681 | optimal 29.9 225213 | 4/0 → 4/0 |
+| 4T | 2 | neos8 | optimal 5.9 0 | optimal 6.3 0 | - → - |
+| 4T | 2 | noswot | optimal 4.4 12783 | optimal 25.4 100217 | 4/0 → 4/0 |
+| 4T | 2 | ns1116954 | optimal 6.5 0 | optimal 5.5 0 | - → - |
+| 4T | 2 | nu25-pr12 | optimal 3.4 21 | optimal 3.6 23 | 0/0 → 3/0 |
+| 4T | 2 | nw04 | optimal 29.5 0 | optimal 29.5 0 | - → - |
+| 4T | 2 | p0201 | optimal 0.6 7 | optimal 0.7 7 | 2/0 → 3/0 |
+| 4T | 2 | p200x1188c | optimal 1.8 0 | optimal 1.9 0 | - → - |
+| 4T | 2 | physiciansched6-2 | optimal 22.2 185 | optimal 19.9 0 | 4/0 → - |
+| 4T | 2 | pk1 | optimal 26.1 205936 | optimal 20.1 183672 | 0/0 → 0/0 |
+| 4T | 2 | qiu | optimal 16.1 10298 | optimal 13.3 8177 | 4/0 → 4/0 |
+| 4T | 2 | qnet1 | optimal 1.6 6 | optimal 1.6 6 | 0/0 → 1/0 |
+| 4T | 2 | ran14x18-disj-8 | time_limit 300.0 134719 | time_limit 300.0 133020 | 0/0 → 0/0 |
+| 4T | 2 | roll3000 | optimal 32.0 7233 | optimal 24.2 4022 | 0/0 → 0/0 |
+| 4T | 2 | rout | optimal 3.3 942 | optimal 4.5 1917 | 4/0 → 4/0 |
+| 4T | 2 | sp150x300d | optimal 0.2 0 | optimal 0.2 0 | - → - |
+| 4T | 2 | supportcase26 | optimal 255.7 341034 | time_limit 300.0 374215 | 0/0 → 0/0 |
+| 4T | 2 | swath1 | optimal 29.6 185 | optimal 17.6 181 | - → - |
+| 4T | 2 | timtab1 | optimal 29.6 50044 | optimal 21.6 31651 | 0/0 → 0/0 |
 
 | スレッド | 種 | 組 (同じ道筋) | 解けた def / drm | 比 | 95% 区間 | 同じ道筋を 1 とみた比 | 値の食い違い |
 |---|---|---|---|---|---|---|---|
 | 4T | 1 | 58 (0) | 49 / 51 | 0.9901 | 0.953〜1.024 | 0.9901 | 0 |
+| 4T | 2 | 58 (0) | 52 / 51 | 1.0092 | 0.971〜1.055 | 1.0092 | 0 |
+| 4T | まとめ | 116 (0) | 101 / 102 | 0.9996 | 0.972〜1.034 | 0.9996 | 0 |
