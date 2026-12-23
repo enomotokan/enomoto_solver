@@ -279,6 +279,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut seen = vec![false; p.n];
         let max_cands = tunable!("ENOMOTO_T_MIP_TWOOPT_CANDS", 256, usize);
         let mut improved = false;
+        // 診断 `ENOMOTO_MIP_DYNCOUNT` 用: 改善のあった巡の数
+        let mut n_pass = 0usize;
         'pass: for _pass in 0..3 {
             let mut moved = false;
             for &j in &masters {
@@ -318,6 +320,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         break;
                     }
                 }
+                crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::TWOOPT_CANDS, cands.len() as f64, max_cands as f64);
                 for &(k, _) in &cands {
                     seen[k] = false;
                 }
@@ -376,7 +379,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 break;
             }
             improved = true;
+            n_pass += 1;
         }
+        crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::TWOOPT_PASSES, n_pass as f64, 3.0);
+        crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::WC_TWOOPT, work as f64, work_cap as f64);
         improved
     }
 }

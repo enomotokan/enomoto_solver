@@ -1046,12 +1046,16 @@ impl<'a> LocalMip<'a> {
                 }
             }
             if nviol < round_best {
+                crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::LOCALMIP_RESTART, since_improve as f64, restart_after as f64 + 1.0);
                 round_best = nviol;
                 since_improve = 0;
                 // `LSBOOST` の `r`: 今の点をチェックポイントにする (手の記録を空にする)
                 s.undo.clear();
             } else {
                 since_improve += 1;
+            }
+            if since_improve > restart_after {
+                crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::LOCALMIP_RESTART, since_improve as f64, restart_after as f64 + 1.0);
             }
             if since_improve > restart_after {
                 // 再出発: 暫定解 (なければ出発点を乱数で崩した点) から、重みを戻す
