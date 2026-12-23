@@ -108,15 +108,15 @@ HNG2 の段 2 から: I ALNS-CP の 1 回の上限 FMjE・J OBJPROBE の門と�
 | N | `SB_ITERMULT` | FinV | — | 割り当て (同上) |
 | O | サブ MIP 1 本の上限 (`SUBMIP_TIME_MAX` 6・`TIME_FRAC` 0.07・`NOSOL_CAP` 250) | GZRx | — | 計測中 (submipcap.md、腕 O_half・O_def・O_dbl、res_O_<台>.jsonl)。入れ子の RENS の枠は FKBv の形で置き換わる見込みなので外した |
 | P | ノード LP の手間の上限 | Ewwj | 止めたノードの LP は 100 万回に 2〜3 回 | **閉じた** (型 (d)、nodelpcap.md、3d58cff7f6): 止まった LP は全論理変数基底から解き直し、途中の値は下界に使わないので失う下界は 0 |
-| Q | 根の再スタートの閾値 | GcYE | 根の終わりで閾値の近く 6/68 回 (1T)・ROOTSTOP b で 8/69 回 (4T) | rstq.md: 根の終わりは既定で 0.01 を見ず ROOTRESTART2 の e が決める (閾値に届かない 11 回はどれも ROOTRESTART2 も false)。0.025 の 2 つは RSTLOOSE t で 0.01 に置き換わり効いていない。`GR_AUTO_MIN_FRAC` で判断が変わるのは 30n20b8・nu25-pr12 の 2 問で型 (d) で閉じた。型 (d) に近いと見て HEAD5 の返事待ち (進めるなら早めの再スタートの関門を外す簡素化を測る) |
+| Q | 根の再スタートの閾値 | GcYE | 早めの再スタートの関門が閾値で止めた回 0/58 (P58 1T 30 秒、heur resume check へ進んだのは 20 回)・4T の ROOTSTOP b で閾値の近く 8/69 回 | **閉じた** (HEAD5、型 (d)、rstq.md、cbb9c817e1): 根の終わりは ROOTRESTART2 が決め閾値を見ない。0.025 の 2 つは RSTLOOSE t で 0.01 に置き換わり効いていない。(i) 早めの再スタートの関門の閾値は判断を変えた回 0 で計測なしで閉じ、試作 `ENOMOTO_MIP_RSTQ=h` (3c5c971f16) は片付けの一覧 (cleanup_20261223 3 節) へ。(ii) 4T だけの `restart_expected` は ROOTRESTART2 の式 (rr2_e_now) で値なしに置き換えられるが、頻度が小さく 4T の揺れに埋もれる見込みで作らない。`GR_AUTO_MIN_FRAC` は型 (d) で閉じた (HEAD5) |
 | R | `DOMCOL_MIN_FRAC` | J2UA | — | 割り当て (同上) |
-| S | `PRESOLVE_WORK_PROBE0` | Gzxc | — | 割り当て (同上) |
+| S | LCG プロービングの成果 0 の間の上限 `PRESOLVE_WORK_PROBE0` 1.15e9 | Gzxc | P58 で 5/58 問 (stage2_HNG2_pre の束 1、ex9・ex10・irp も足した) | **閉じた** (HEAD5、型 (b)、probe0.md、3f3c18f373・03b5760316): 8 問 × 上限 half〜x8 × 1T 60 秒 × 種 1。列の探りで当たる 5 問は 8 倍でも固定がほぼ 0 で時間が増えるだけ。行の列挙で成果の出る ex9・ex10・mzzv42z は PRBEXT が既に延ばしていて固定の数は腕で同じ。half が 5 問で一番速く、定数の直しの候補として記録だけ残す。Fnaw の直し (含意の組の重複確認のハッシュ) の後に half を測り直す候補を probe0.md 3 節に (列の探りと行の列挙で上限を分ければ ex10 を害さない) |
 | T | `PROBE_EDGE_CAP_MULT` | Gw2y | — | 割り当て (同上) |
-| U | 木の LP の再分解の値 | H7if | — | `SYNTH_CLOCK_FACTOR` は既定で通らない (`LU_REFAC_BAL=k` が成果型)。残り 3 つを数え中 |
+| U | 木の LP の再分解の値 | H7if | `LU_MAX_UPD`: LU を渡す場面の 37% が半分の値で、6% が 2 倍で変わる (P58 種 1・60 秒、49/58 問) | lpspeed.md: `SYNTH_CLOCK_FACTOR` は既定で通らず (`LU_REFAC_BAL=k` が損益分岐で再分解を決める) 型 (d) で閉じる提案。`NODELP_HEAVY`・`BG_MIN` は判断が変わるのが 36 問中 3〜5 問で型 (d) で閉じる提案。`LU_MAX_UPD` は試作 `ENOMOTO_MIP_LUWARM=1` (bff9b2d1d) で half/def/dbl/dyn × 15 問 × 種 1〜3 を計測中 |
 | K2 | 木の再スタートのガード `RSTFRAC` | Ei45 (4T の診断 HJZ2) | — | 割り当て (同上。K のサブ MIP の門とは別) |
-| W | 対称性の検出の手間と試行の上限 (stage2_HNG2_pre 6 節) | SYMCAP | — | 割り当て (HEAD5、2026-12-23 14:36) |
-| X | 強分枝の木の予算 `SB_QUOT` と切片 25000 (queue.md の前の 1 位) | SBQUOT | 予算で止めたノードのある問題 19/34 (dc.md) | 始動 (HEAD5、2026-12-23 14:42) |
-| Y | ノードの 1 ラウンドの本数 `NODE_MAX_CUTS` (同 4 位) | NODECUTS | — | 割り当て (台の空き待ち) |
+| W | 対称性の検出の上限 (`PRESOLVE_WORK_SYM`・`_LOG`・`SYM_TRIES`・`SYMPRE_PROBE_FRAC`) | SYMCAP | 3 つの検出を分けると前処理の頭 7 問・行だけの群 G_row 6 問、木で使う主の検出は neos-827175 だけ | **閉じた** (HEAD5、型 (b)・(d)、symcap.md、試作・時間の比べなし): 上限を 0.5・2・10 倍にして主の検出の生成元が変わるのは neos-827175 (半分のときだけ)・ns1116954 の 2 問、SYM_TRIES で止まった検出 0 回。前処理の頭と G_row の検出の成果は既存のログで 0 (両方を丸ごと省いても P58 の (秒 + 10) の相乗平均 0.9945)。G_row の支配のカット 0 本には行の番号のずれで使えていない問題が入り、直しは analysis/domcutfix_20261223 |
+| X | 強分枝の木の予算 `SB_QUOT` と切片 25000 (queue.md の前の 1 位) | SBQUOT | 予算切れで信頼できない候補を強分枝しなかったノードのある問題 17/38 (数え直し、dc.md の 19/34 は過少、dc.md の試作 X の訂正) | 始動 (HEAD5、2026-12-23 14:42) |
+| Y | ノードの 1 ラウンドの本数 `NODE_MAX_CUTS` (queue.md の前の 4 位) | NODECUTS | 上限 20 が縛ったのは 11263 ラウンド中 28 回 (0.25%)・5/58 問 (木のラウンドがあるのは 25 問) | 閉じる提案 (HEAD5 の判断待ち、型 (d)、nodecuts.md): 本数を決めているのは点数の足切りと平行度で F と同じ形。上限を外しても 1 ラウンドの平均は最大で 7.9 → 8.1 本 (mc11)。10 本を超えて採ったのは 359 回・10 問で、下げる側の損得は未測定。試作・腕の比べなし |
 | Z | 根の tableau 行の上限 `TAB_ROWS_BASE`・`FRAC` (同 5 位) | TABROWS | — | 割り当て (台の空き待ち) |
 | V | `ROOTCAP` (根の発見法の枠) | Fnaw | 枠に届いた回 0/58 | **閉じた** (rootcap.md): P58 は型 (d)、難の問題は型 (a)・(b) |
 
