@@ -353,7 +353,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// なくなったら残りの整数列を今の値に固定する。行き詰まったら直前の固定の次の候補に戻る (上限あり)。
     /// 全部固定できたら連続部分を LP で解いて試す。定義域と LP は戻す。
     pub(super) fn shift_and_propagate(&mut self) -> bool {
-        self.hs_run("shift_and_propagate", |s| s.shift_and_propagate_hs())
+        let tk = crate::ticks::total() as f64;
+        let r = self.hs_run("shift_and_propagate", |s| s.shift_and_propagate_hs());
+        crate::mip::dyncount_pre::res(crate::mip::dyncount_pre::K::SHIFTPROP_RES, r, tk, 0);
+        r
     }
 
     fn shift_and_propagate_hs(&mut self) -> bool {
@@ -502,6 +505,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             eprintln!("MIP:   shift-and-propagate: {} ({} decisions, {backtracks} backtracks, {nviol} rows violated before the LP)", if ok { "all integer columns fixed" } else { "gave up" }, decisions.len());
         }
         crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::SHIFTPROP_BT, backtracks as f64, max_bt as f64);
+        crate::mip::dyncount_pre::raw(crate::mip::dyncount_pre::K::SHIFTPROP_FILL, [ok as u64, self.dom.debug_work() - work0, backtracks as u64], backtracks as u64);
         crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::WC_SHIFTPROP, (self.dom.debug_work() - work0) as f64, work_cap as f64);
         let target: Vec<f64> = (0..n).map(|j| if self.dom.is_fixed(j) { self.dom.lo[j] } else { x[j] }).collect();
         self.dom.backtrack_to(p, pos);
@@ -4651,7 +4655,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if super::heur_subfix::on('c') && !self.params.submip {
             self.submip_fix_rate = Some(fr);
         }
+        let tk = crate::ticks::total() as f64;
         let r = self.solve_submip(lo, up, 500);
+        crate::mip::dyncount_pre::res(crate::mip::dyncount_pre::K::RRC_RES, r, tk, (1000.0 * fr) as u64);
         self.submip_time_frac = keep;
         // 試作 `ENOMOTO_MIP_FJLCG` の `r` ([`Self::rrc_polish`]): サブ MIP が解を出したら、その解から FJLCG の LCG と Local-MIP で磨く
         if r && super::fjlcg::has('r') {

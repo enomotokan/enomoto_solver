@@ -6260,6 +6260,18 @@ pub(crate) fn heur1t(c: char) -> bool {
     env_str!("ENOMOTO_MIP_HEUR1T").is_some_and(|v| v.contains(c))
 }
 
+/// 試作 `ENOMOTO_MIP_TREERR` (既定は切、analysis/dynparam_20261223/sweep_pre2.md): 木のランダム丸めの予算 (LP の反復 / 20 + 10000) をなくす。
+/// `o` = 外側の木では回さない、`s` = サブ MIP では予算なしで回す
+fn treerr(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_TREERR").is_some_and(|v| v.contains(c))
+}
+
+/// 試作 `ENOMOTO_MIP_SCIPGATE` (既定は切、同上): 根の locks・clique・vbounds を暫定解がないときだけ回す (根の LP との差 1% の門を使わない)。
+/// `o` = 外側の根、`s` = サブ MIP の根
+fn scipgate(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_SCIPGATE").is_some_and(|v| v.contains(c))
+}
+
 /// 試作 `ENOMOTO_MIP_HEUR_ADAPT=1` (既定では使わない。analysis/heuradapt_20261124/README.md): 1 スレッドの解探しの試作
 /// (`ENOMOTO_MIP_HEUR1T=fl` と `ENOMOTO_MIP_FP_STAGE3`・`POOR_NOINC`・`P2RIT=a`・`FJSYNC_LABEL` の組) を、使う・使わないの 2 択でなく、
 /// 解いている途中で測る大きさによらない比からシグモイドで決める割合 f で連続に効かせる (前例は `ENOMOTO_MIP_CLIQUE_CUTS=sigmoid`)。
@@ -20573,18 +20585,25 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     if let Some((z, _)) = s.incumbent.as_ref() {
                         crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::SCIP_HEUR_GAP, *z - root_obj, 0.01 * root_obj.abs().max(1.0));
                     }
-                    s.incumbent.as_ref().is_none_or(|(z, _)| *z - root_obj > 0.01 * root_obj.abs().max(1.0))
+                    s.incumbent.as_ref().is_none_or(|(z, _)| !scipgate(if s.params.submip { 's' } else { 'o' }) && *z - root_obj > 0.01 * root_obj.abs().max(1.0))
+                };
+                // 診断 `ENOMOTO_MIP_DYNCOUNT`: 暫定解がないとき・あるときに分けて成果を数える
+                let scip_res = |s: &mut Self, kn: crate::mip::dyncount_pre::K, ki: crate::mip::dyncount_pre::K, f: &mut dyn FnMut(&mut Self) -> bool| {
+                    let (k, tk) = (if s.incumbent.is_none() { kn } else { ki }, crate::ticks::total() as f64);
+                    let r = f(s);
+                    crate::mip::dyncount_pre::res(k, r, tk, 0);
+                    r
                 };
                 if !early_scip && scip_heur_ok(self) && env_str!("ENOMOTO_MIP_NO_LOCKS_HEUR").is_none() {
-                    heur!("locks", self.locks_heur());
+                    heur!("locks", scip_res(self, crate::mip::dyncount_pre::K::LOCKS_N, crate::mip::dyncount_pre::K::LOCKS_I, &mut |s| s.locks_heur()));
                 }
                 if !early_scip && scip_heur_ok(self) && env_str!("ENOMOTO_MIP_NO_CLIQUE_HEUR").is_none() {
-                    heur!("clique", self.clique_heur(&x));
+                    heur!("clique", scip_res(self, crate::mip::dyncount_pre::K::CLIQUE_N, crate::mip::dyncount_pre::K::CLIQUE_I, &mut |s| s.clique_heur(&x)));
                 }
                 if !early_scip && scip_heur_ok(self) && env_str!("ENOMOTO_MIP_NO_VBOUNDS_HEUR").is_none() {
-                    heur!("vbounds (loose)", self.vbounds_heur(true));
+                    heur!("vbounds (loose)", scip_res(self, crate::mip::dyncount_pre::K::VBOUNDS_N, crate::mip::dyncount_pre::K::VBOUNDS_I, &mut |s| s.vbounds_heur(true)));
                     if scip_heur_ok(self) {
-                        heur!("vbounds (tight)", self.vbounds_heur(false));
+                        heur!("vbounds (tight)", scip_res(self, crate::mip::dyncount_pre::K::VBOUNDS_N, crate::mip::dyncount_pre::K::VBOUNDS_I, &mut |s| s.vbounds_heur(false)));
                     }
                 }
                 // 並列モード: 別スレッドのサブ MIP の結果を出した順に受け取る
@@ -24675,7 +24694,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         let t_b = Instant::now();
                         self.objective_bisection(lb);
                         self.bisect_secs += t_b.elapsed().as_secs_f64();
-                    } else if node.depth > 0 && plunge_depth == 0 && self.heur_iters - self.heur_iters_root < budget {
+                    } else if node.depth > 0
+                        && plunge_depth == 0
+                        && if self.params.submip { treerr('s') || self.heur_iters - self.heur_iters_root < budget } else { !treerr('o') && self.heur_iters - self.heur_iters_root < budget }
+                    {
                         self.heur_label = "tree randomized rounding";
                         let (it_dc, tk_dc) = (self.heur_iters, crate::ticks::total());
                         let found_dc = self.randomized_rounding(&x, 1);
@@ -31583,7 +31605,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let r = self.degen_hist.0 / self.degen_hist.1 as f64;
             // 診断 `ENOMOTO_MIP_DEGEN_BRANCH=m`: 測るだけで重みは使わない (測ることによる道筋の違いの切り分け)
             if !degen_branch_measure_only() {
-                self.pc.degen_w = 1.0 / (1.0 + 10f64.powf(-10.0 * (r - 0.8)));
+                self.pc.degen_w = 1.0 / (1.0 + 10f64.powf(-10.0 * (r - tunable!("ENOMOTO_T_MIP_DEGEN_MID", 0.8, f64))));
                 // `=l` (利用者の案、線形に混ぜる形、[`super::pseudocost::Pseudocost::degen_lin`])
                 self.pc.degen_lin = degen_branch_lin();
             }
@@ -32104,7 +32126,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut dcq_f = [false; 7];
         let mut dcq_top: Option<f64> = None;
         // 数え ([`super::dyncount_branch`]): 強分枝で測った候補の伸び、境界の変更が 2 個たまった時点で試していた数
-        let mut dcb_ev: Vec<(usize, [f64; 2])> = Vec::new();
+        let mut dcb_ev: Vec<(usize, [f64; 2], f64)> = Vec::new();
         let mut dcb_bd: Option<usize> = None;
         let mut dcq_best = f64::MIN;
         let dcq_it0 = self.sb_iters;
@@ -33199,7 +33221,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let score = if hybrid { self.pc.hybrid_score_with_gains(j, gains[0], gains[1]) } else { super::pseudocost::gain_prod(gains[0].max(1e-6), gains[1].max(1e-6)) };
             sb_eval.push((pscore, score));
             if dcq {
-                dcb_ev.push((j, gains));
+                dcb_ev.push((j, gains, score));
                 dcq_g.push((j, super::pseudocost::gain_prod(gains[0].max(1e-6), gains[1].max(1e-6)).sqrt()));
             }
             if dcq {
@@ -36470,7 +36492,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if let Some(lits) = self.dom.analyze_proof_conflict(self.p, coefs, max_len, false) {
             ok = self.add_conflict_lits(&lits);
         } else if super::dyncount_branch::main_on() && !self.params.submip {
-            let more = super::sblpp::no_ticks(|| self.dom.analyze_proof_conflict(self.p, coefs, 2 * max_len, false)).is_some();
+            // 手間は LCG・診断の分も戻す
+            let tk = crate::ticks::snap();
+            let more = self.dom.analyze_proof_conflict(self.p, coefs, 2 * max_len, false).is_some();
+            crate::ticks::restore(&tk);
             super::dyncount_branch::rec(super::dyncount_branch::K::ConfMaxLen, false, more);
         }
         if !ok && env_str!("ENOMOTO_MIP_NO_DECISION_CONFLICTS").is_none() {
