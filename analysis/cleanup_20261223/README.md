@@ -91,3 +91,8 @@
 
 1T・4T とも 15 種すべて bad 0 (tiny・highs・objint・objint2・slack・domcol・eqlit・fc・bigbound・bigm・sym1・sym2・rcbig・symrestart (種 200)・rowcost)。
 slack の行の「bad 0 of 0」は台本の数え方の違いで、ログの最後の行は「1000 問、食い違い 0」。
+
+### 2.4 fuzz (片付け 6 と、OBJPROBE の門の変更との merge の後の先端 53774834a、出力 `fuzz_def6.out`、HEAD5 の依頼)
+
+1T・4T とも 15 種すべて bad 0 (tiny・highs・objint・objint2・slack (1000 問 食い違い 0)・domcol・eqlit・fc・bigbound・bigm・sym1・sym2・rcbig・symrestart (種 200)・rowcost)。
+片付けはこれで完了。
