@@ -78,5 +78,6 @@ half = 0.15、def = 0.3、dbl = 0.6。結果 `s3prop/res_arm.jsonl` (36 本)。
 
 していないこと: 残りの 8 問と対照 3 問、0.05 の腕、P58、4T、試作、fuzz。サブ MIP の中の数え。診断 `ENOMOTO_MIP_DIAG_S3SHADOW` は残す (既定は切、切・入とも道筋は不変)。
 
-残る疑問: 前の記録 (bigm_20261209 4 節) では、0 にすると supportcase33・kakapo が良くなり、murg・glass4 が悪くなった。この 4 問は 3 節の腕の比べに入れていない
-(広げた確かめは要らないと HEAD5 が判断)。
+残る疑問: 前の記録 (bigm_20261209 4 節、種 1・60 秒) では、0 にして下界がはっきり良くなったのは supportcase33 (−∞ → −425) だけ (graphdraw-domain・neos-1456979 はわずか)。
+murg は解けなくなり、glass4 は暫定解が悪くなり、kakapo は解・下界が同じでノードの速さが 0.50 倍に落ちた。段 1 の一覧 (stage1_FVQq_prop_lcg.md) の「kakapo が良くなる」は、この記録とは合わない。
+supportcase33・kakapo・murg・glass4 は 3 節の腕の比べに入れていない (広げた確かめは要らないと HEAD5 が判断)。
