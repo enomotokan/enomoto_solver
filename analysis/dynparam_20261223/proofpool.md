@@ -2,7 +2,7 @@
 
 対象: `ENOMOTO_T_MIP_PROOF_POOL` 2000・`_IMPORTED` 500・`_PER_COL` (max(200, 4 × 列)、src/mip/solver.rs の `push_pool_row`)。
 
-## 0. 結論: 閉じる提案 (型 (a)・(c)、試作なし)
+## 0. 結論: 閉じた (HEAD5、型 (a)・(c)、試作なし)
 
 - **大きくする側**: 影の溜めの数えで、上限に当たる 12 問のうち 2 倍で得の見積もりは neos5 (+0.8%) だけ、4 倍は全部損。実走はしていない。
 - **小さくする側**: 300 秒の実走 (当たる問題と対照の 12 問、選んだ問題なので P58 の比ではない) で、既定との差がはっきりしない。
@@ -20,8 +20,9 @@
 - 貸し借り (ski-rental) の規則は数えの段で落とした (1.3 節)。
 - **確かめていないこと**: 4T は種 1 だけ。取り込みの上限 `_IMPORTED` 500 は単独で動かしていない (4T の腕で一緒に下げただけ)。非零の上限 (`10 × nnz + 100000`) は変えていない。
   作った手間に LP を入れない貸し借りの形も試していない。
-- **片付け**: 診断 `ENOMOTO_MIP_PROOFSHADOW` (src/mip/proofshadow.rs) と比べ用のつまみ `ENOMOTO_T_MIP_PROOF_POOL_FLOOR` は既定の動きを変えない。
-  残すか消すかは HEAD5 が決める。check_default は計測に使った `_core` で切・入とも 6 問一致 (`proofpool/check_default_last.txt`)。
+- **片付け** (HEAD5 の判断): 閉じた。診断 `ENOMOTO_MIP_PROOFSHADOW` (src/mip/proofshadow.rs・`ticks::prop_weight`) と比べ用のつまみ
+  `ENOMOTO_T_MIP_PROOF_POOL_FLOOR` は消した。**消す前の版は d44e9c3a4** (動かし直すときはここから build する)。
+  check_default は、計測に使った `_core` で切・入とも 6 問一致 (`proofpool/check_default_last.txt`)、消した後の版は `proofpool/check_default_removed.txt`。
   試作を作っていないので fuzz・1T の決定性の確かめは回していない。
 
 ## 1. 影の溜めの数え (`ENOMOTO_MIP_PROOFSHADOW=1`、src/mip/proofshadow.rs、既定は切)
