@@ -9346,6 +9346,9 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
                     }
                     if !ok {
                         noise_tol = 0.0;
+                    } else {
+                        // 受け入れた: 呼び出し側 (MIP の LP、[`take_polish_gap`]) が下界に c·x でなく c·x − gap を使うよう記録する
+                        POLISH_GAP.with(|c| c.set(c.get().max(gap)));
                     }
                 }
             }
@@ -10612,4 +10615,15 @@ pub(crate) fn handoff_report() -> String {
         v[6] & 0xFFFF_FFFF,
         v[6] >> 32
     )
+}
+
+
+thread_local! {
+    /// 試作 `ENOMOTO_T_DUAL_TOL_NOISE`: このスレッドの直近の求解の仕上げが緩めた許容で受け入れたときの差の上限 ([`noise_accept_gap`])
+    static POLISH_GAP: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+}
+
+/// [`POLISH_GAP`] を読んで 0 に戻す
+pub(crate) fn take_polish_gap() -> f64 {
+    POLISH_GAP.with(|c| c.replace(0.0))
 }

@@ -139,6 +139,9 @@ pub struct TwoStageLp {
     x: Vec<f64>,
     y: Vec<f64>,
     status: Option<LpStatus>,
+    /// 試作 `ENOMOTO_T_DUAL_TOL_NOISE`: 直近の求解の仕上げが緩めた許容で最適と受け入れたときの、c·x と安全なラグランジュの下界の差の上限
+    /// ([`sid::take_polish_gap`])。[`Self::objective`] はこれを引いた値を返す (受け入れのない求解では 0 で、前と同じ)
+    polish_gap: f64,
     /// 直近に分解した基底の LU (tableau 行用、基底が変わったら捨てる)。`lu_cache` の LU と共有することがある。
     lu: Option<Arc<super::lu::FtLu>>,
     /// 直近の最適基底とその LU (次の warm start で分解を省く)。
@@ -1166,6 +1169,7 @@ impl TwoStageLp {
             x: vec![0.0; n],
             y: vec![0.0; m],
             status: None,
+            polish_gap: 0.0,
             lu: None,
             lu_cache: None,
             lu_ext: None,
@@ -4123,6 +4127,15 @@ impl TwoStageLp {
     }
 
     fn solve_inner(&mut self, lim: &SolveLimits) -> LpStatus {
+        // 試作 `ENOMOTO_T_DUAL_TOL_NOISE`: この求解の仕上げが緩めた許容で受け入れた分の差 (このスレッドで記録される) を拾う
+        sid::take_polish_gap();
+        let st = self.solve_inner1(lim);
+        let g = sid::take_polish_gap();
+        self.polish_gap = if st == LpStatus::Optimal { g } else { 0.0 };
+        st
+    }
+
+    fn solve_inner1(&mut self, lim: &SolveLimits) -> LpStatus {
         // 試作 `ENOMOTO_MIP_NODECUT_LIVE`・診断 `ENOMOTO_MIP_NODECUT_STAT` ([`set_nodecut_src`])。既定では入れない
         let src = if NC_SRC_ON.with(|c| c.get()) { NC_SRC.with(|c| c.borrow().as_ref().filter(|s| s.cutoff_bits == lim.cutoff.to_bits()).map(|s| (s.f.clone(), s.kind))) } else { None };
         let Some((f, kind)) = src else { return self.solve_inner0(lim) };
@@ -4526,7 +4539,7 @@ impl TwoStageLp {
     }
 
     pub fn objective(&self) -> f64 {
-        (0..self.n).map(|j| self.cost[j] * self.x[j]).sum()
+        (0..self.n).map(|j| self.cost[j] * self.x[j]).sum::<f64>() - self.polish_gap
     }
 
     /// 今の基底 (基底列の番号、長さ m。構造列 j < n、スラック n + i)。`None` なら全スラック基底。
