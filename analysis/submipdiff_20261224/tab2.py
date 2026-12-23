@@ -10,7 +10,7 @@ R = [json.loads(l) for l in open(D / "res2.jsonl")]
 def tlast(it, a):
     t, best = None, None
     for l in gzip.open(D / f"logs2/{it.replace('/', '_')}_{a}.log.gz", "rt"):
-        if a == "Hs":
+        if a[0] == "H":
             m = re.match(r" ([A-Za-z]) .*?%\s+(\S+)\s+(\S+)\s+\S+\s+\d+\s+\d+\s+\d+\s+\S+\s+([\d.]+)s", l)
             if m and m[3] != best: best, t = m[3], float(m[4])
         else:
@@ -20,11 +20,11 @@ def tlast(it, a):
 
 
 items = list(dict.fromkeys(r["item"] for r in R))
-print("項目 | 打ち切り | 段 1 での結果 | Hs | Os | Of")
+print("項目 | 打ち切り | 段 1 での結果 | Hs | Hb | Os | Osc | Of")
 for it in items:
     s, p, k = it.split("/"); x = next(y for y in (highs if s == "highs" else ours)(p) if y["k"] == int(k))
     c = []
-    for a in ("Hs", "Os", "Of"):
+    for a in ("Hs", "Hb", "Os", "Osc", "Of"):
         r = next((r for r in R if r["item"] == it and r["arm"] == a), None)
         q = r["result"] if r else {}
         v = q.get("objective"); t = tlast(it, a) if r else None
