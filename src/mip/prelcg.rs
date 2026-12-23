@@ -3149,6 +3149,10 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
             if out.infeasible || cut || seen.len() + seen_eq.len() + seen_c.len() == u0 {
                 break;
             }
+            if capped {
+                crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::PROBE_PASSES, passes as f64, max_pass as f64);
+                crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::PROBE_PASS_FRAC, (seen.len() - f0) as f64, 0.01 * cols.len() as f64);
+            }
             if capped && (eng.probe_cap.as_ref().is_some_and(|c| c.stopped) || par_stopped || passes as usize >= max_pass || ((seen.len() - f0) as f64) < 0.01 * cols.len() as f64) {
                 break;
             }

@@ -594,6 +594,11 @@ fn analyze_inner(p: &MipProblem, int_ok: &[bool], with_obj: bool) -> HnfResult {
         let has_t = obj.is_some() && lmap[tcol] != usize::MAX;
         let lt = if has_t { lmap[tcol] } else { usize::MAX };
         let out = if gcols.len() > 200_000 { CompOut::GaveUp(2) } else { solve_comp_dl(&rows, &b, gcols.len(), &mut work, deadline) };
+        if crate::mip::dyncount_pre::on() {
+            let w = tunable!("ENOMOTO_T_MIP_HNFPRE_WORK", 300_000_000.0, f64);
+            crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::HNFPRE_WORK, w - work as f64, w);
+            crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::HNFPRE_SECS, t0.elapsed().as_secs_f64(), tunable!("ENOMOTO_T_MIP_HNFPRE_SECS", 1.0, f64));
+        }
         for &j in &gcols {
             lmap[j] = usize::MAX;
         }
