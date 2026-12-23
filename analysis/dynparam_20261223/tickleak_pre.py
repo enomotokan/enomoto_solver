@@ -1,5 +1,5 @@
 """P58 の各問題の外側の前処理の「CPU ÷ 手間」を取る (前処理の終わりの WCDIAG の行で止める、解き方は変えない)。
-python3 tickleak_pre.py <作業木> <出力 jsonl>  (問題は analysis/cbcimpl_20261029/probs.py の PROBS、1T、種 1)"""
+python3 tickleak_pre.py <作業木> <出力 jsonl> [<問題,...>]  (問題を省くと analysis/cbcimpl_20261029/probs.py の PROBS、1T、種 1)"""
 import json, os, re, subprocess, sys
 from pathlib import Path
 D = Path(__file__).resolve().parent; WT = Path(sys.argv[1]); OUT = Path(sys.argv[2])
@@ -10,7 +10,7 @@ env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
 env.update(OPENBLAS_NUM_THREADS="1", ENOMOTO_MIP_LOG="1", ENOMOTO_T_MIP_SEED="1", ENOMOTO_MIP_WORKCOUNT_DIAG="1", PYTHONPATH=str(WT / "python"))
 RX = re.compile(r"WCDIAG presolve: cpu ([0-9.]+) ticks ([0-9.]+)")
 done = {json.loads(l)["problem"] for l in open(OUT)} if OUT.exists() else set()
-for p in probs.PROBS:
+for p in (sys.argv[3].split(",") if len(sys.argv) > 3 else probs.PROBS):
     if p in done: continue
     pr = subprocess.Popen([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(rb.fetch(p, CACHE)), "--time-limit", "300", "--threads", "1"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, cwd="/")
     res = None

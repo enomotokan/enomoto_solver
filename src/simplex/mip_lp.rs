@@ -1318,6 +1318,21 @@ impl TwoStageLp {
         self.iters = v;
     }
 
+    /// 診断用: 今の基底の LU (tableau 行用と最適基底のもの) の演算量の数え。LU は写しの間でも共有され、この数えを次の双対単体法の再分解の判断が
+    /// 読むので、道筋を変えない影の計算の前後で [`Self::restore_lu_ticks`] と組で使う
+    pub fn lu_ticks(&self) -> [Option<u64>; 2] {
+        [self.lu.as_ref().map(|l| l.synth_tick()), self.lu_cache.as_ref().map(|c| c.lu.synth_tick())]
+    }
+
+    pub fn restore_lu_ticks(&self, t: [Option<u64>; 2]) {
+        if let (Some(l), Some(v)) = (&self.lu, t[0]) {
+            l.restore_synth_tick(v);
+        }
+        if let (Some(c), Some(v)) = (&self.lu_cache, t[1]) {
+            c.lu.restore_synth_tick(v);
+        }
+    }
+
     pub fn col_bounds(&self, j: usize) -> (f64, f64) {
         (self.lo[j], self.up[j])
     }
