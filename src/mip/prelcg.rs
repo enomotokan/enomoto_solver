@@ -3005,6 +3005,15 @@ pub(crate) struct LcgProbe {
 /// 試す ([`Engine::probe_sweep`] の `probe_full`)。`time_cut` は比べ (PRBCMP) の診断だけの打ち切り (秒)。`None` (置き換え、`P`) なら前処理の
 /// 止め ([`super::presolve_stop`]) で止める。`allow_reuse`: 前の回が成果 0 で、その後は列の範囲が狭まっただけなら回さず使い回す (`PREMARG` の `r`)
 pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: bool, verbose: bool, tag: &str) -> LcgProbe {
+    // `ENOMOTO_MIP_PRBEXT2` の `f` ([`super::prbext2`]): この求解の最初の `P` (置き換え、`time_cut` なし) かを印す。戻るときに印を戻す
+    struct PrbFirst(bool);
+    impl Drop for PrbFirst {
+        fn drop(&mut self) {
+            super::PRBEXT_P_FIRST.with(|c| c.set(self.0));
+        }
+    }
+    let first = time_cut.is_some() || !super::PRBEXT_P_DONE.with(|c| c.replace(true));
+    let _prb_first = PrbFirst(super::PRBEXT_P_FIRST.with(|c| c.replace(first)));
     let n = p0.n;
     // LCG のプロービングの手: 0-1 列を非零の多い順 (普通のプロービングと同じ) に、新しい長さ 1 の衝突が出なくなるまで
     let t0 = std::time::Instant::now();
