@@ -246,7 +246,7 @@ impl Queue {
     /// これから取り出す残りの列を、`k` 本まで前から並べて返す (先読みの窓用。並びは変えない)
     pub(crate) fn peek(&self, k: usize) -> Vec<usize> {
         let mut out = Vec::with_capacity(k);
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = crate::fixhash::HashSet::default();
         for &j in &self.front {
             if out.len() >= k {
                 return out;

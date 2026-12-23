@@ -111,7 +111,7 @@ pub(crate) fn substitute(prob: &mut MipProblem, info: &[(usize, i64, i64)], int_
     if map.is_empty() {
         return map;
     }
-    let sub: std::collections::HashMap<usize, (f64, f64)> = map.iter().map(|s| (s.j, (s.r, s.g))).collect();
+    let sub: crate::fixhash::HashMap<usize, (f64, f64)> = map.iter().map(|s| (s.j, (s.r, s.g))).collect();
     for row in prob.rows.iter_mut() {
         for t in row.iter_mut() {
             if let Some(&(_, g)) = sub.get(&t.0) {

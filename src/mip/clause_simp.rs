@@ -39,7 +39,7 @@ use super::domain::Domain;
 use super::logic::LogicView;
 use super::problem::MipProblem;
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+use crate::fixhash::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 fn val() -> &'static str {

@@ -27,7 +27,7 @@ use super::lp::{LpStatus, SolveLimits};
 use super::problem::MipProblem;
 use crate::simplex::mip_lp::TwoStageLp;
 use std::cell::Cell;
-use std::collections::HashSet;
+use crate::fixhash::HashSet;
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
