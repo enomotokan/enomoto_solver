@@ -159,9 +159,15 @@ pub(crate) const PRE_US: usize = 83;
 pub(crate) const EDGE_FIX: usize = 84;
 pub(crate) const EDGE_CONF: usize = 85;
 
-/// 数えるか (`ENOMOTO_MIP_DYNCOUNT` が空・`0` 以外)
+/// 数えるか (`ENOMOTO_MIP_DYNCOUNT` が空・`0` 以外)。カットの値の影 ([`super::dyncount_cuts`]) を回している間は数えない
+/// `lp` は LP の領域だけを数える値なので、ここでは切 (ほかの領域の影の計算が重く、LP の秒の比べに使えないため。[`any_on`])
 pub(crate) fn on() -> bool {
-    env_str!("ENOMOTO_MIP_DYNCOUNT").is_some_and(|v| !v.is_empty() && v != "0")
+    any_on() && env_str!("ENOMOTO_MIP_DYNCOUNT") != Some("lp")
+}
+
+/// [`on`] か、LP の領域だけを数えるか (`ENOMOTO_MIP_DYNCOUNT=lp`)
+pub(crate) fn any_on() -> bool {
+    env_str!("ENOMOTO_MIP_DYNCOUNT").is_some_and(|v| !v.is_empty() && v != "0") && !super::dyncount_cuts::in_shadow()
 }
 
 /// `k` 番を 1 つ足す (切なら何もしない)
@@ -198,7 +204,7 @@ pub(crate) fn inc_main(k: usize) {
 
 /// `solve_mip` の終わりの 1 行 (切なら None)。出した後は 0 に戻す (同じプロセスで次の求解を数え直す)
 pub(crate) fn line() -> Option<String> {
-    if !on() {
+    if !any_on() {
         return None;
     }
     let mut body: Vec<String> = NAMES.iter().zip(C.iter()).map(|(n, c)| format!("\"{n}\":{}", c.swap(0, Relaxed))).collect();
@@ -227,6 +233,12 @@ impl<const K: usize> Table<K> {
         if on() {
             self.c[k].fetch_add(v, Relaxed);
         }
+    }
+
+    /// [`Self::add`] と同じだが、数えるかを見ない (呼ぶ側が [`any_on`] を確かめる)
+    #[inline]
+    pub(crate) fn add_always(&self, k: usize, v: u64) {
+        self.c[k].fetch_add(v, Relaxed);
     }
 
     /// `k` 番を 1 つ足す
