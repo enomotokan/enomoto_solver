@@ -32019,6 +32019,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 診断 `ENOMOTO_MIP_SBLPP_DIAG`: 最適まで解けた子の被約費用で締まる境界を置く (打ち切り値を越えた子は置かない)
                 if let Some(t0) = sblpp_t0 {
                     super::sblpp::add_time(depth == 0, 0, t0.elapsed().as_nanos() as u64);
+                    if sbproto {
+                        super::sblpp::proto_add(12, t0.elapsed().as_nanos() as u64);
+                    }
                     let gap = self.prune_limit() - (self.lp.objective() + self.p.offset);
                     if st == LpStatus::Optimal && gap >= 0.0 {
                         let t1 = Instant::now();
@@ -32030,6 +32033,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         };
                         super::sblpp::add_time(depth == 0, 1, t1.elapsed().as_nanos() as u64);
                         if sbproto {
+                            super::sblpp::proto_add(13, t1.elapsed().as_nanos() as u64);
                             sbproto_rc[is_up as usize] = Some(list.clone());
                         }
                         if sblpp {
@@ -32638,8 +32642,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         super::sblpp::proto_add(0, 1);
         let (lo_j, up_j) = (self.dom.lo[j], self.dom.up[j]);
         let (fl, ce) = (self.bfl(j, v), self.bce(j, v));
+        let t0 = Instant::now();
         let s0 = super::sblpp::rp_side(&mut self.dom, self.p, j, lo_j, fl.min(up_j), &r0.to_vec());
         let s1 = super::sblpp::rp_side(&mut self.dom, self.p, j, ce.max(lo_j), up_j, &r1.to_vec());
+        super::sblpp::proto_add(14, t0.elapsed().as_nanos() as u64);
         let pos = self.dom.stack_len();
         let mut placed = 0usize;
         match (&s0, &s1) {
@@ -32680,7 +32686,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // ノード全体の伝播 (`SB_PROBEBD=2` と同じ範囲: 行・含意・目的・文字)
         let n0 = self.dom.stack_len();
+        let t1 = Instant::now();
         let ok = !self.dom.infeasible && self.dom.propagate(self.p) && self.propagate_objective_sb() && self.lit_prop(pos).is_ok();
+        super::sblpp::proto_add(15, t1.elapsed().as_nanos() as u64);
         if !ok {
             if self.dom.conflict.is_some() {
                 self.add_conflict();

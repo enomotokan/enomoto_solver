@@ -24,6 +24,9 @@ def _unmark(*_):
 atexit.register(_unmark); signal.signal(signal.SIGTERM, lambda *a: sys.exit(143))
 env0 = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
 env0["OPENBLAS_NUM_THREADS"] = "1"; env0["PYTHONPATH"] = str(WT / "python")
+# 4T の比べは RUN_THREADS=4 で回す (ENOMOTO_MIP_THREADS も付ける、run_miplib_benchmark.run_worker と同じく根の発見法・サブ MIP も並列に)
+NT = os.environ.get("RUN_THREADS", "1")
+if NT != "1": env0["ENOMOTO_MIP_THREADS"] = NT
 for p, solver, seed, tl, tag, extra in JOBS:
     if (tag, Path(p).stem if p.endswith(".mps") else p, seed, solver) in done: continue
     mps = Path(p) if p.endswith(".mps") else rb.fetch(p, MAIN / ".miplib_cache")
@@ -37,7 +40,7 @@ for p, solver, seed, tl, tag, extra in JOBS:
     env.update(extra)
     t0 = time.time()
     try:
-        pr = subprocess.run([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), f"--worker-{solver}", str(mps), "--time-limit", str(tl), "--threads", "1"],
+        pr = subprocess.run([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), f"--worker-{solver}", str(mps), "--time-limit", str(tl), "--threads", NT],
                             env=env, capture_output=True, text=True, timeout=tl * 1.5 + 120, cwd="/")
         out, errs, rc = pr.stdout, pr.stderr, pr.returncode
     except subprocess.TimeoutExpired as e:
