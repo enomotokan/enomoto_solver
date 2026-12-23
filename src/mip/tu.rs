@@ -136,7 +136,7 @@ pub fn is_tu_er(rows: Vec<Vec<(usize, i8)>>, eq: &[bool], ncols: usize) -> bool 
         let f = r.first().map_or(1, |&(_, s)| s);
         r.iter().map(|&(j, s)| (j, s * f)).collect()
     };
-    let mut seen: std::collections::HashSet<Vec<(usize, i8)>> = std::collections::HashSet::new();
+    let mut seen: crate::fixhash::HashSet<Vec<(usize, i8)>> = crate::fixhash::HashSet::default();
     // 等式の行を先に残す (重複のうち等式でない方を落とす)
     let mut order0: Vec<usize> = (0..rows.len()).collect();
     order0.sort_by_key(|&i| (!eq[i], i));
@@ -193,7 +193,7 @@ pub fn is_tu_er(rows: Vec<Vec<(usize, i8)>>, eq: &[bool], ncols: usize) -> bool 
         let z = ncols;
         ncols += 1;
         val.push(0);
-        let rset: std::collections::HashSet<usize> = rows[r].iter().map(|&(j, _)| j).collect();
+        let rset: crate::fixhash::HashSet<usize> = rows[r].iter().map(|&(j, _)| j).collect();
         let mut ne: Vec<(usize, i8)> = rows[e].iter().copied().filter(|&(j, _)| !rset.contains(&j)).collect();
         ne.push((z, sigma));
         rows[e] = ne;
@@ -301,7 +301,7 @@ pub fn tu_cols_f64_net(nrows: usize, cols: &[Vec<(usize, f64)>], max_nnz: usize)
         }
         let (mut rs, mut cs) = (vec![r0], Vec::new());
         rseen[r0] = true;
-        let mut cseen_local: std::collections::HashSet<usize> = std::collections::HashSet::new();
+        let mut cseen_local: crate::fixhash::HashSet<usize> = crate::fixhash::HashSet::default();
         let mut h = 0;
         while h < rs.len() {
             let r = rs[h];

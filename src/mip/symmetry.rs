@@ -189,7 +189,7 @@ pub(super) fn refine_inc(p: &MipProblem, col: &mut [u64], row: &mut [u64], seeds
     let tr = std::time::Instant::now();
     let tp = prof_now();
     prof_n(1, 1);
-    let mut cnt: std::collections::HashMap<u64, u32> = std::collections::HashMap::with_capacity(p.n + p.m);
+    let mut cnt: crate::fixhash::HashMap<u64, u32> = crate::fixhash::HashMap::with_capacity_and_hasher(p.n + p.m, Default::default());
     for &c in col.iter().chain(row.iter()) {
         *cnt.entry(c).or_insert(0) += 1;
     }
@@ -199,7 +199,7 @@ pub(super) fn refine_inc(p: &MipProblem, col: &mut [u64], row: &mut [u64], seeds
     let mut stamp_c = vec![u32::MAX; p.n];
     let mut buf: Vec<u64> = Vec::new();
     let mut capped = true;
-    let mut upd = |cnt: &mut std::collections::HashMap<u64, u32>, old: u64, new: u64| {
+    let mut upd = |cnt: &mut crate::fixhash::HashMap<u64, u32>, old: u64, new: u64| {
         if let Some(k) = cnt.get_mut(&old) {
             *k -= 1;
             if *k == 0 {
@@ -545,9 +545,9 @@ pub(crate) fn symfast(c: char) -> bool {
 
 /// [`refine_inc`] の 1 段: 塗り直した要素 `idx` (新しい値 `new`) のうち、分割を変えるものだけを返す。元の色のクラスの要素が全て
 /// 塗り直され、全て同じ新しい値になったなら、それはただの付け替え (分割は変わらない) なので元の値のままにする
-fn relabel_filter(idx: &[usize], new: &[u64], cur: &[u64], cnt: &std::collections::HashMap<u64, u32>) -> Vec<(usize, u64)> {
+fn relabel_filter(idx: &[usize], new: &[u64], cur: &[u64], cnt: &crate::fixhash::HashMap<u64, u32>) -> Vec<(usize, u64)> {
     // 元の色 -> (塗り直した数, 最初の新しい値, 全て同じか)
-    let mut g: std::collections::HashMap<u64, (u32, u64, bool)> = std::collections::HashMap::new();
+    let mut g: crate::fixhash::HashMap<u64, (u32, u64, bool)> = crate::fixhash::HashMap::default();
     for (&k, &v) in idx.iter().zip(new) {
         let e = g.entry(cur[k]).or_insert((0, v, true));
         e.0 += 1;
@@ -613,13 +613,13 @@ pub(crate) fn row_hash(lo: f64, up: f64, entries: &mut [(usize, f64)]) -> u64 {
 }
 
 /// [`verify`] を外から呼ぶ形 (`ENOMOTO_MIP_SYMPRE`、[`super::sympre`])。
-pub(crate) fn verify_perm(p: &MipProblem, perm: &[usize], row_counts: &std::collections::HashMap<u64, i64>) -> bool {
+pub(crate) fn verify_perm(p: &MipProblem, perm: &[usize], row_counts: &crate::fixhash::HashMap<u64, i64>) -> bool {
     verify(p, perm, row_counts)
 }
 
 /// 置換 `perm` が問題の対称性か確かめる。`row_counts` は `p` の全部の行の [`row_hash`] の多重集合 (呼び手はみなそう作る)。
 /// `ENOMOTO_MIP_EFFFIX` の `v`: 置換が動かす列と、その列に触れる行だけで同じ判定をする ([`verify_moved`])。手間の数えは前と同じ名目の量
-fn verify(p: &MipProblem, perm: &[usize], row_counts: &std::collections::HashMap<u64, i64>) -> bool {
+fn verify(p: &MipProblem, perm: &[usize], row_counts: &crate::fixhash::HashMap<u64, i64>) -> bool {
     let tp = prof_now();
     prof_n(2, 1);
     let r = verify_body(p, perm, row_counts);
@@ -627,7 +627,7 @@ fn verify(p: &MipProblem, perm: &[usize], row_counts: &std::collections::HashMap
     r
 }
 
-fn verify_body(p: &MipProblem, perm: &[usize], row_counts: &std::collections::HashMap<u64, i64>) -> bool {
+fn verify_body(p: &MipProblem, perm: &[usize], row_counts: &crate::fixhash::HashMap<u64, i64>) -> bool {
     add_work(p.nnz + p.m + p.n);
     VWORK.with(|c| c.set(c.get() + (p.nnz + p.m + p.n) as u64));
     LWORK.with(|c| c.set(c.get() + (p.nnz + p.m + p.n) as u64));
@@ -720,7 +720,7 @@ pub(crate) fn rows_map_onto_rows(p: &MipProblem, perm: &[usize]) -> bool {
 }
 
 /// [`verify`] の前の形 (全部の列と全部の行で比べる)
-fn verify_all(p: &MipProblem, perm: &[usize], row_counts: &std::collections::HashMap<u64, i64>) -> bool {
+fn verify_all(p: &MipProblem, perm: &[usize], row_counts: &crate::fixhash::HashMap<u64, i64>) -> bool {
     for j in 0..p.n {
         let k = perm[j];
         if p.cost[j] != p.cost[k] || p.col_lo[j] != p.col_lo[k] || p.col_up[j] != p.col_up[k] || p.is_int[j] != p.is_int[k] {
@@ -891,7 +891,7 @@ pub fn twin_classes(p: &MipProblem) -> Vec<Vec<usize>> {
     let same = |a: usize, b: usize| {
         p.cost[a] == p.cost[b] && p.col_lo[a] == p.col_lo[b] && p.col_up[a] == p.col_up[b] && p.is_int[a] == p.is_int[b] && p.cols[a] == p.cols[b]
     };
-    let mut buckets: std::collections::HashMap<u64, Vec<Vec<usize>>> = std::collections::HashMap::new();
+    let mut buckets: crate::fixhash::HashMap<u64, Vec<Vec<usize>>> = crate::fixhash::HashMap::default();
     for j in 0..p.n {
         if p.col_lo[j] == p.col_up[j] || p.cols[j].is_empty() {
             continue;
@@ -1011,10 +1011,10 @@ fn detect_inner(
         if let Some((c2, r2, t_old)) = old {
             // 2 つの色付けが同じ分割か: 色の対応 (新 -> 旧、旧 -> 新) が両向きで一意
             let same = |a: &[u64], b: &[u64]| {
-                let (mut f, mut g) = (std::collections::HashMap::new(), std::collections::HashMap::new());
+                let (mut f, mut g) = (crate::fixhash::HashMap::default(), crate::fixhash::HashMap::default());
                 a.iter().zip(b).all(|(&x, &y)| *f.entry(x).or_insert(y) == y && *g.entry(y).or_insert(x) == x)
             };
-            let classes = |a: &[u64]| a.iter().collect::<std::collections::HashSet<_>>().len();
+            let classes = |a: &[u64]| a.iter().collect::<crate::fixhash::HashSet<_>>().len();
             eprintln!(
                 "MIP: symmetry: SYMFAST check: partition same {} (columns {} classes, rows {} classes; old {} / {} classes), refine old {t_old:.3}s new {:.3}s",
                 same(&col, &c2) && same(&row, &r2),
@@ -1047,7 +1047,7 @@ fn detect_inner(
     }
     // [`detect_seeded`] の戻りの色 (列の番号の順に出てきた順に詰めた番号)
     {
-        let mut ids: std::collections::HashMap<u64, u32> = std::collections::HashMap::new();
+        let mut ids: crate::fixhash::HashMap<u64, u32> = crate::fixhash::HashMap::default();
         colors_out.clear();
         colors_out.extend(col.iter().map(|&c| {
             let k = ids.len() as u32;
@@ -1055,7 +1055,7 @@ fn detect_inner(
         }));
     }
     // 同じ色の列の組 (2 列以上)
-    let mut cells: std::collections::HashMap<u64, Vec<usize>> = std::collections::HashMap::new();
+    let mut cells: crate::fixhash::HashMap<u64, Vec<usize>> = crate::fixhash::HashMap::default();
     for j in 0..n {
         cells.entry(col[j]).or_default().push(j);
     }
@@ -1064,7 +1064,7 @@ fn detect_inner(
         return None;
     }
     cells.sort_by_key(|c| c[0]);
-    let mut row_counts: std::collections::HashMap<u64, i64> = std::collections::HashMap::new();
+    let mut row_counts: crate::fixhash::HashMap<u64, i64> = crate::fixhash::HashMap::default();
     let mut tmp: Vec<(usize, f64)> = Vec::new();
     for i in 0..p.m {
         tmp.clear();
@@ -1276,7 +1276,7 @@ pub(super) fn indiv_refine(p: &MipProblem, pt: &mut Part, sc: &mut PartScratch, 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn search_part(
     p: &MipProblem, base: &Part, sc: &mut (PartScratch, PartScratch, Vec<u8>), a: usize, b: usize, t0: std::time::Instant, time_cap: f64, work_end: (u64, u64),
-    row_counts: &std::collections::HashMap<u64, i64>,
+    row_counts: &crate::fixhash::HashMap<u64, i64>,
 ) -> Option<Vec<usize>> {
     let use_shortcut = env_str!("ENOMOTO_MIP_SYM_NO_SHORTCUT").is_none();
     let n = p.n;
@@ -1331,7 +1331,7 @@ pub(super) fn search_part(
 /// 問題 (neos-3381206-awhea: 同じ箱が 475 個) で、箱 a と b の入れ替えは最初の細分化の直後にこれで得られる
 /// (A 側の残りの箱の色は {b, 他}、B 側は {a, 他} なので、他は動かさず b -> a)。個別化を全ての色が
 /// 1 列になるまで続けると 1 回の試行に数百回の細分化が要り、時間の上限 (0.3 秒) までに生成元が 1 つしか見つからなかった
-pub(super) fn shortcut_perm(n: usize, ma: &std::collections::HashMap<u64, Vec<usize>>, mb: &std::collections::HashMap<u64, Vec<usize>>) -> Option<Vec<usize>> {
+pub(super) fn shortcut_perm(n: usize, ma: &crate::fixhash::HashMap<u64, Vec<usize>>, mb: &crate::fixhash::HashMap<u64, Vec<usize>>) -> Option<Vec<usize>> {
     let mut perm = vec![usize::MAX; n];
     for (c, va) in ma {
         let vb = mb.get(c)?;
@@ -1365,7 +1365,7 @@ pub(super) fn shortcut_perm(n: usize, ma: &std::collections::HashMap<u64, Vec<us
 }
 
 #[allow(clippy::too_many_arguments)]
-fn search(p: &MipProblem, col0: &[u64], row0: &[u64], a: usize, b: usize, t0: std::time::Instant, time_cap: f64, work_end: (u64, u64), row_counts: &std::collections::HashMap<u64, i64>) -> Option<Vec<usize>> {
+fn search(p: &MipProblem, col0: &[u64], row0: &[u64], a: usize, b: usize, t0: std::time::Instant, time_cap: f64, work_end: (u64, u64), row_counts: &crate::fixhash::HashMap<u64, i64>) -> Option<Vec<usize>> {
     // `ENOMOTO_MIP_HO3_SYMBT` (試作、既定では使わない。analysis/highs_only_20261105/G3.md): 後戻りのある探索 ([`search_bt`])
     if env_str!("ENOMOTO_MIP_HO3_SYMBT").is_some() {
         return search_bt(p, col0, row0, a, b, t0, time_cap, work_end, row_counts);
@@ -1398,8 +1398,8 @@ fn search(p: &MipProblem, col0: &[u64], row0: &[u64], a: usize, b: usize, t0: st
         prof_n(3, 1);
         // 色ごとの列 (A と B で同じ大きさでなければ失敗)
         let tp = prof_now();
-        let mut ma: std::collections::HashMap<u64, Vec<usize>> = std::collections::HashMap::new();
-        let mut mb: std::collections::HashMap<u64, Vec<usize>> = std::collections::HashMap::new();
+        let mut ma: crate::fixhash::HashMap<u64, Vec<usize>> = crate::fixhash::HashMap::default();
+        let mut mb: crate::fixhash::HashMap<u64, Vec<usize>> = crate::fixhash::HashMap::default();
         for j in 0..n {
             ma.entry(ca[j]).or_default().push(j);
             mb.entry(cb[j]).or_default().push(j);
@@ -1461,7 +1461,7 @@ fn search(p: &MipProblem, col0: &[u64], row0: &[u64], a: usize, b: usize, t0: st
 /// fastxgemm-n2r6s0t2 の生成元が 1 個しか見つからない (HiGHS は 39 個)。1 回の探索の枝の数の上限は
 /// `ENOMOTO_T_MIP_HO3_SYMBT_NODES` (既定 2000)
 #[allow(clippy::too_many_arguments)]
-fn search_bt(p: &MipProblem, col0: &[u64], row0: &[u64], a: usize, b: usize, t0: std::time::Instant, time_cap: f64, work_end: (u64, u64), row_counts: &std::collections::HashMap<u64, i64>) -> Option<Vec<usize>> {
+fn search_bt(p: &MipProblem, col0: &[u64], row0: &[u64], a: usize, b: usize, t0: std::time::Instant, time_cap: f64, work_end: (u64, u64), row_counts: &crate::fixhash::HashMap<u64, i64>) -> Option<Vec<usize>> {
     let use_shortcut = env_str!("ENOMOTO_MIP_SYM_NO_SHORTCUT").is_none();
     let max_nodes = tunable!("ENOMOTO_T_MIP_HO3_SYMBT_NODES", 2000usize, usize);
     let indiv = |c: &mut [u64], j: usize, level: u64| c[j] = mix(c[j], 0xA5A5_0000 ^ level);
@@ -1477,7 +1477,7 @@ fn search_bt(p: &MipProblem, col0: &[u64], row0: &[u64], a: usize, b: usize, t0:
     #[allow(clippy::too_many_arguments)]
     fn rec(
         p: &MipProblem, a_stack: &mut Vec<(Vec<u64>, Vec<u64>)>, depth: usize, cb: &[u64], rb: &[u64], nodes: &mut usize, max_nodes: usize, t0: std::time::Instant, time_cap: f64,
-        work_end: (u64, u64), row_counts: &std::collections::HashMap<u64, i64>, use_shortcut: bool,
+        work_end: (u64, u64), row_counts: &crate::fixhash::HashMap<u64, i64>, use_shortcut: bool,
     ) -> Option<Vec<usize>> {
         let n = p.n;
         *nodes += 1;
@@ -1488,8 +1488,8 @@ fn search_bt(p: &MipProblem, col0: &[u64], row0: &[u64], a: usize, b: usize, t0:
         SWORK.with(|c| c.set(c.get() + 2 * n as u64));
         LWORK.with(|c| c.set(c.get() + 2 * n as u64));
         let ca = &a_stack[depth].0;
-        let mut ma: std::collections::HashMap<u64, Vec<usize>> = std::collections::HashMap::new();
-        let mut mb: std::collections::HashMap<u64, Vec<usize>> = std::collections::HashMap::new();
+        let mut ma: crate::fixhash::HashMap<u64, Vec<usize>> = crate::fixhash::HashMap::default();
+        let mut mb: crate::fixhash::HashMap<u64, Vec<usize>> = crate::fixhash::HashMap::default();
         for j in 0..n {
             ma.entry(ca[j]).or_default().push(j);
             mb.entry(cb[j]).or_default().push(j);
@@ -1706,7 +1706,7 @@ pub fn find_orbitopes(p: &MipProblem, sym: &Symmetry) -> (Vec<Orbitope>, Vec<boo
     }
     // 生成元を、共有する軌道でまとめる (生成元の union-find)
     let mut guf: Vec<usize> = (0..cand.len()).collect();
-    let mut owner: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+    let mut owner: crate::fixhash::HashMap<usize, usize> = crate::fixhash::HashMap::default();
     for (ci, &k) in cand.iter().enumerate() {
         let g = &sym.generators[k];
         for j in 0..n {
@@ -1842,7 +1842,7 @@ pub fn find_orbitopes(p: &MipProblem, sym: &Symmetry) -> (Vec<Orbitope>, Vec<boo
         // 加えないと、その列への分枝で道の領域が列の入れ替えで閉じなくなり、動的な固定が最適解を全て外すことがある
         // (rout の一般整数の 3 行)。連続列の行は分枝しないので加えない (`ENOMOTO_MIP_ORBITOPE_NO_INT_ROWS` で加えない)
         if env_str!("ENOMOTO_MIP_ORBITOPE_NO_INT_ROWS").is_none() {
-            let inside: std::collections::HashSet<usize> = mat.iter().flatten().copied().collect();
+            let inside: crate::fixhash::HashSet<usize> = mat.iter().flatten().copied().collect();
             let mut orows: std::collections::BTreeMap<usize, Vec<usize>> = std::collections::BTreeMap::new();
             for &k in gens {
                 let g = &sym.generators[k];
@@ -1884,7 +1884,7 @@ pub fn find_orbitopes(p: &MipProblem, sym: &Symmetry) -> (Vec<Orbitope>, Vec<boo
         let nrows = mat.len();
         if env_str!("ENOMOTO_MIP_SYM_DEBUG").is_some() {
             // オービトープの外で生成元が動かす列 (行の形になっているか)
-            let inside: std::collections::HashSet<usize> = mat.iter().flatten().copied().collect();
+            let inside: crate::fixhash::HashSet<usize> = mat.iter().flatten().copied().collect();
             let mut orows: std::collections::BTreeMap<usize, Vec<usize>> = std::collections::BTreeMap::new();
             for &k in gens {
                 let g = &sym.generators[k];
@@ -2140,8 +2140,8 @@ pub(crate) fn orbgrp_lazyk() -> bool {
 /// [`orbgrp_split`]: 入れ替え `fs[c]` (列 c と c+1) が動かす `outside` の列を、長さ s の行 (行の上で `fs[c]` が位置 c と c+1 だけを入れ替える) に分ける。
 /// 動く列の全部を分けられれば行を返す (動かない列は行にしない)。分けられない列があれば `None`
 fn split_outside(fs: &[Vec<usize>], outside: &[usize], s: usize, work: &mut u64) -> Option<Vec<Vec<usize>>> {
-    let out: std::collections::HashSet<usize> = outside.iter().copied().collect();
-    let mut done: std::collections::HashSet<usize> = std::collections::HashSet::new();
+    let out: crate::fixhash::HashSet<usize> = outside.iter().copied().collect();
+    let mut done: crate::fixhash::HashSet<usize> = crate::fixhash::HashSet::default();
     let mut lines = Vec::new();
     for &x in outside {
         if done.contains(&x) || fs.iter().all(|f| f[x] == x) {
@@ -2149,7 +2149,7 @@ fn split_outside(fs: &[Vec<usize>], outside: &[usize], s: usize, work: &mut u64)
         }
         // 入れ替えの作用での x の軌道
         let mut orb = vec![x];
-        let mut seen: std::collections::HashSet<usize> = std::collections::HashSet::from([x]);
+        let mut seen: crate::fixhash::HashSet<usize> = crate::fixhash::HashSet::from_iter([x]);
         let mut i = 0;
         while i < orb.len() {
             let y = orb[i];
@@ -2196,7 +2196,7 @@ fn fix_outside(f: Vec<usize>, kernel: &[Vec<usize>], outside: &[usize], work: &m
         return None;
     }
     let key = |g: &[usize]| -> Vec<usize> { outside.iter().map(|&j| g[j]).collect() };
-    let mut seen: std::collections::HashSet<Vec<usize>> = std::collections::HashSet::new();
+    let mut seen: crate::fixhash::HashSet<Vec<usize>> = crate::fixhash::HashSet::default();
     let mut queue = std::collections::VecDeque::new();
     seen.insert(key(&f));
     queue.push_back(f);
@@ -2329,7 +2329,7 @@ pub fn find_orbitopes_grp(p: &MipProblem, sym: &Symmetry, used: &[bool], work_ca
             continue;
         }
         let o0 = rows[0].clone();
-        let mut pos0 = std::collections::HashMap::with_capacity(s);
+        let mut pos0 = crate::fixhash::HashMap::with_capacity_and_hasher(s, Default::default());
         for (c, &j) in o0.iter().enumerate() {
             pos0.insert(j, c);
         }
@@ -2436,7 +2436,7 @@ pub fn find_orbitopes_grp(p: &MipProblem, sym: &Symmetry, used: &[bool], work_ca
                 if dbg {
                     eprintln!("SYM ORBGRP split: {} columns outside the matrix into {} rows of {s}", lines.len() * s, lines.len());
                 }
-                let inl: std::collections::HashSet<usize> = lines.iter().flatten().copied().collect();
+                let inl: crate::fixhash::HashSet<usize> = lines.iter().flatten().copied().collect();
                 outside.retain(|j| !inl.contains(j));
                 mat.extend(lines);
             } else if dbg {
@@ -2866,7 +2866,7 @@ pub fn sst_pairs_except(sym: &Symmetry, skip: &[bool], orbitope_vars: &[bool], m
     while !gens.is_empty() {
         let Some(l) = (0..n).find(|&j| gens.iter().any(|g| g[j] != j)) else { break };
         // 軌道と遷移 (`trans[o]` は l を o に写す元)
-        let mut trans: std::collections::HashMap<usize, Vec<usize>> = std::collections::HashMap::new();
+        let mut trans: crate::fixhash::HashMap<usize, Vec<usize>> = crate::fixhash::HashMap::default();
         let mut order = vec![l];
         trans.insert(l, (0..n).collect());
         let mut head = 0;
@@ -2898,7 +2898,7 @@ pub fn sst_pairs_except(sym: &Symmetry, skip: &[bool], orbitope_vars: &[bool], m
         }
         // l の固定部分群の Schreier の生成元
         let mut next: Vec<Vec<usize>> = Vec::new();
-        let mut seen: std::collections::HashSet<Vec<usize>> = std::collections::HashSet::new();
+        let mut seen: crate::fixhash::HashSet<Vec<usize>> = crate::fixhash::HashSet::default();
         'outer: for &o in &order {
             for g in &gens {
                 let so = g[o];
@@ -2964,7 +2964,7 @@ pub fn sst_canonicalize(chain: &[SstLevel], x: &mut [f64]) -> usize {
     for lv in chain {
         let l = lv.leader;
         // prev[t] = (o, 生成元の番号): 生成元 g が o を t に写す
-        let mut prev: std::collections::HashMap<usize, (usize, usize)> = std::collections::HashMap::new();
+        let mut prev: crate::fixhash::HashMap<usize, (usize, usize)> = crate::fixhash::HashMap::default();
         let mut order = vec![l];
         let mut head = 0;
         while head < order.len() {
@@ -3024,7 +3024,7 @@ pub fn verify_generators(p: &MipProblem, gens: &[Vec<usize>]) -> Vec<Vec<usize>>
     if gens.iter().any(|g| g.len() != p.n) {
         return Vec::new();
     }
-    let mut row_counts: std::collections::HashMap<u64, i64> = std::collections::HashMap::new();
+    let mut row_counts: crate::fixhash::HashMap<u64, i64> = crate::fixhash::HashMap::default();
     let mut tmp: Vec<(usize, f64)> = Vec::new();
     for i in 0..p.m {
         tmp.clear();
@@ -3119,7 +3119,7 @@ impl OrbitalGens {
         }
         let m = h[0].len();
         // 軌道と、各点への写し u_x (q -> x) を幅優先で作る
-        let mut u: std::collections::HashMap<u32, std::rc::Rc<Vec<u32>>> = std::collections::HashMap::new();
+        let mut u: crate::fixhash::HashMap<u32, std::rc::Rc<Vec<u32>>> = crate::fixhash::HashMap::default();
         let id: std::rc::Rc<Vec<u32>> = std::rc::Rc::new((0..m as u32).collect());
         u.insert(q, id);
         let mut order = vec![q];
@@ -3141,7 +3141,7 @@ impl OrbitalGens {
                 }
             }
         }
-        let mut seen: std::collections::HashSet<std::rc::Rc<Vec<u32>>> = out.iter().cloned().collect();
+        let mut seen: crate::fixhash::HashSet<std::rc::Rc<Vec<u32>>> = out.iter().cloned().collect();
         let mut inv = vec![0u32; m];
         for &x in &order {
             let ux = u[&x].clone();
@@ -3188,7 +3188,7 @@ impl OrbitalGens {
                 }
             }
         }
-        let mut by_root: std::collections::HashMap<usize, Vec<usize>> = std::collections::HashMap::new();
+        let mut by_root: crate::fixhash::HashMap<usize, Vec<usize>> = crate::fixhash::HashMap::default();
         for q in 0..m {
             let j = self.cols[q];
             if keep(j) {
@@ -3215,7 +3215,7 @@ impl OrbitalGens {
                 }
             }
         }
-        let mut by_root: std::collections::HashMap<usize, Vec<usize>> = std::collections::HashMap::new();
+        let mut by_root: crate::fixhash::HashMap<usize, Vec<usize>> = crate::fixhash::HashMap::default();
         for q in 0..m {
             let j = self.cols[q];
             if keep(j) {
@@ -3280,7 +3280,7 @@ mod tests {
 
     /// 2 つの色付けが同じ分割か (色の対応が両向きで一意)
     fn same_partition(a: &[u64], b: &[u64]) -> bool {
-        let (mut f, mut g) = (std::collections::HashMap::new(), std::collections::HashMap::new());
+        let (mut f, mut g) = (crate::fixhash::HashMap::default(), crate::fixhash::HashMap::default());
         a.iter().zip(b).all(|(&x, &y)| *f.entry(x).or_insert(y) == y && *g.entry(y).or_insert(x) == x)
     }
 
@@ -3318,7 +3318,7 @@ mod tests {
             refine_pt(&p, &mut cb, &mut rb);
             assert!(same_partition(&ca, &cb) && same_partition(&ra, &rb));
             // 列と行の色は重ならない (重なると refine_inc が同じ色として数える)
-            let cs: std::collections::HashSet<u64> = cb.iter().copied().collect();
+            let cs: crate::fixhash::HashSet<u64> = cb.iter().copied().collect();
             assert!(rb.iter().all(|v| !cs.contains(v)));
         }
     }
@@ -3333,7 +3333,7 @@ mod tests {
         let mut row: Vec<u64> = (0..m).map(|i| mix(fbits(p.row_lo[i]), fbits(p.row_up[i]))).collect();
         refine_pt(&p, &mut col, &mut row);
         let base = Part::from_colors(&p, &col, &row);
-        let mut row_counts: std::collections::HashMap<u64, i64> = std::collections::HashMap::new();
+        let mut row_counts: crate::fixhash::HashMap<u64, i64> = crate::fixhash::HashMap::default();
         for i in 0..m {
             let mut t = p.rows[i].clone();
             *row_counts.entry(row_hash(p.row_lo[i], p.row_up[i], &mut t)).or_insert(0) += 1;
@@ -3407,12 +3407,12 @@ mod tests {
 
     #[test]
     fn schreier_stabilizer_generates_point_stabilizer() {
-        use std::collections::HashSet;
+        use crate::fixhash::HashSet;
         use std::rc::Rc;
         // 群の全ての元を生成元から作る (小さい群だけ)
         fn closure(gens: &[Rc<Vec<u32>>], m: usize) -> HashSet<Vec<u32>> {
             let id: Vec<u32> = (0..m as u32).collect();
-            let mut all: HashSet<Vec<u32>> = HashSet::from([id.clone()]);
+            let mut all: HashSet<Vec<u32>> = HashSet::from_iter([id.clone()]);
             let mut queue = vec![id];
             while let Some(a) = queue.pop() {
                 for g in gens {
@@ -3865,7 +3865,7 @@ mod tests {
         let rows = vec![vec![(0, 1.0), (1, 1.0)], vec![(1, 1.0), (2, 1.0)], vec![(2, 1.0), (3, 1.0)], vec![(3, 1.0), (0, 1.0)]];
         let p = MipProblem::from_rows(vec![0.0; 4], vec![1.0; 4], vec![1.0; 4], 0.0, 1.0, vec![true; 4], rows, vec![-inf(); 4], vec![1.0; 4]);
         if let Some(sym) = detect(&p, 10.0, 100, u64::MAX).0 {
-            let mut counts = std::collections::HashMap::new();
+            let mut counts = crate::fixhash::HashMap::default();
             for i in 0..p.m {
                 let mut r = p.rows[i].clone();
                 *counts.entry(row_hash(p.row_lo[i], p.row_up[i], &mut r)).or_insert(0i64) += 1;
@@ -4033,7 +4033,7 @@ pub fn packing_orbisacks(p: &MipProblem, sym: &Symmetry, skip: &[bool], orbitope
     for (_, gens) in comps {
         let mut perms: Vec<Vec<usize>> = gens.iter().map(|&k| sym.generators[k].clone()).collect();
         // 新しい対合 (SCIP の tryGenerateInvolutions と同じ組み合わせ方)
-        let mut known: std::collections::HashSet<Vec<usize>> = perms.iter().cloned().collect();
+        let mut known: crate::fixhash::HashSet<Vec<usize>> = perms.iter().cloned().collect();
         let base: Vec<usize> = (0..perms.len()).filter(|&a| invol(&perms[a]) == (true, false)).collect();
         work += (perms.len() * n) as u64;
         let mut nnew = 0usize;

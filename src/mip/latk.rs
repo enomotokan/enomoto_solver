@@ -22,7 +22,7 @@
 
 use super::problem::MipProblem;
 use super::solver::{MipResult, MipStatus};
-use std::collections::HashSet;
+use crate::fixhash::HashSet;
 
 /// 層を使うか。印がなければ入る (既定)。`0`・`off` で切る。ほかの値なら文字 `k` を含むときだけ入る
 /// (`1` などで以前の書き直し [`super::hnflat`] だけを試すときは、層は入らない)。
@@ -534,6 +534,7 @@ fn find_x(lat: &Lat, mk: &Mk, dp: &[i64], bud: &mut Budget) -> Option<Option<Vec
         sums: vec![vec![0.0f64; n + 1]; n],
         stale: vec![n - 1; n],
         out: None,
+        diag: diag_latbox().then(|| BoxDiag::new(lat, &perp)),
     };
     if !en.rec(n - 1, rem, bud) {
         return None;
@@ -551,6 +552,62 @@ struct Enum<'a> {
     sums: Vec<Vec<f64>>,
     stale: Vec<usize>,
     out: Option<Vec<i64>>,
+    /// 診断 `ENOMOTO_MIP_DIAG_LATBOX` ([`diag_latbox`]) の状態。立てたときだけ
+    diag: Option<BoxDiag>,
+}
+
+/// 診断 `ENOMOTO_MIP_DIAG_LATBOX` (既定は切、analysis/latticek_20261211/boxprune.md): 途中の層で箱による厳密な刈りをかけたら、どれだけ刈れたかを数える
+/// (刈りはしない。道筋は変えない)。層 i に入った時点 (λ_{i+1..} を決めた時点) の y = D (x − 中心) の決まった部分 u は
+/// −perp + Σ_{t>i} (λ_t − 中心_t) b*_t で、残りの λ を半径 √rem の中で動かしたときの y_j の幅は u_j ± √rem · w_{i,j}
+/// (w_{i,j}² = Σ_{t≤i} b*_{t,j}² / |b*_t|²)。|u_j| − √rem w_{i,j} > 1 の j があれば、その部分木に箱の点はない
+pub(crate) fn diag_latbox() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var("ENOMOTO_MIP_DIAG_LATBOX").is_ok_and(|v| !v.is_empty() && v != "0"))
+}
+
+/// [`diag_latbox`] の数え (この層の呼び出し全体の和): [ノード, 刈れる部分木の根, 刈れる部分木の中のノード, 葉, 刈れる部分木の中の葉,
+/// 葉で箱に落ちた数, 刈れる部分木の中の解 (誤りの印、0 のはず), 刈れる部分木の中のノードの手間の和, 全部のノードの手間の和, 判定の列の数の和]
+pub(crate) static LATBOX: [std::sync::atomic::AtomicU64; 10] = [const { std::sync::atomic::AtomicU64::new(0) }; 10];
+/// [`diag_latbox`]: 葉での y の式と実際の値の差の最大 (f64 のビット)
+pub(crate) static LATBOX_ERR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+struct BoxDiag {
+    /// u[i] = 層 i に入った時点の y の決まった部分 (i = n−1 は −perp)
+    u: Vec<Vec<f64>>,
+    /// 層ごとの中心
+    cen: Vec<f64>,
+    /// w[i][j]
+    w: Vec<Vec<f64>>,
+    /// 刈れると分かった一番上の層 (なければ usize::MAX)
+    pr: usize,
+    c: [u64; 10],
+}
+
+impl BoxDiag {
+    fn new(lat: &Lat, perp: &[f64]) -> Self {
+        let (n, ni) = (lat.bb.len(), lat.ni);
+        let mut w = vec![vec![0.0f64; ni]; n];
+        let mut acc = vec![0.0f64; ni];
+        for i in 0..n {
+            for j in 0..ni {
+                acc[j] += lat.bs[i][j] * lat.bs[i][j] / lat.bb[i];
+                w[i][j] = acc[j].sqrt();
+            }
+        }
+        let mut u = vec![vec![0.0f64; ni]; n];
+        if n > 0 {
+            u[n - 1] = perp.iter().map(|v| -v).collect();
+        }
+        BoxDiag { u, cen: vec![0.0; n], w, pr: usize::MAX, c: [0; 10] }
+    }
+}
+
+impl Drop for BoxDiag {
+    fn drop(&mut self) {
+        for (a, v) in LATBOX.iter().zip(self.c) {
+            a.fetch_add(v, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
 }
 
 impl Enum<'_> {
@@ -560,9 +617,47 @@ impl Enum<'_> {
         let n = self.lam.len();
         let top = self.stale[i];
         // 手間はおよそナノ秒 (markshare1・2 の列挙で測った値に合わせた)
-        if !bud.spend(4 * (top.saturating_sub(i) as u64) + 24) {
+        let node_cost = 4 * (top.saturating_sub(i) as u64) + 24;
+        if !bud.spend(node_cost) {
             return false;
         }
+        // 診断 `ENOMOTO_MIP_DIAG_LATBOX`: この層に入った時点の u を作り、途中の層の箱の判定で刈れたかを数える
+        if let Some(dg) = self.diag.as_mut() {
+            if i + 1 < n {
+                let d = self.lam[i + 1] as f64 - dg.cen[i + 1];
+                let (lo_part, hi_part) = dg.u.split_at_mut(i + 1);
+                let (ui, up) = (&mut lo_part[i], &hi_part[0]);
+                for j in 0..lat.ni {
+                    ui[j] = up[j] + d * lat.bs[i + 1][j];
+                }
+            }
+            dg.c[0] += 1;
+            dg.c[8] += node_cost;
+            dg.c[9] += lat.ni as u64;
+            if dg.pr == usize::MAX {
+                let sr = rem.max(0.0).sqrt();
+                if (0..lat.ni).any(|j| dg.u[i][j].abs() - sr * dg.w[i][j] > 1.0 + 1e-6) {
+                    dg.pr = i;
+                    dg.c[1] += 1;
+                }
+            }
+            if dg.pr != usize::MAX {
+                dg.c[2] += 1;
+                dg.c[7] += node_cost;
+            }
+        }
+        let r = self.rec_body(i, rem, top, bud);
+        if let Some(dg) = self.diag.as_mut() {
+            if dg.pr == i {
+                dg.pr = usize::MAX;
+            }
+        }
+        r
+    }
+
+    fn rec_body(&mut self, i: usize, rem: f64, top: usize, bud: &mut Budget) -> bool {
+        let lat = self.lat;
+        let n = self.lam.len();
         for j in (i + 1..=top.min(n - 1)).rev() {
             self.sums[i][j] = self.sums[i][j + 1] + lat.mu[j][i] * self.lam[j] as f64;
         }
@@ -571,6 +666,9 @@ impl Enum<'_> {
         }
         self.stale[i] = i;
         let cen = self.tau[i] - if i + 1 < n { self.sums[i][i + 1] } else { 0.0 };
+        if let Some(dg) = self.diag.as_mut() {
+            dg.cen[i] = cen;
+        }
         let rad = (rem / lat.bb[i]).sqrt();
         let (lo, hi) = ((cen - rad).ceil(), (cen + rad).floor());
         if lo > hi {
@@ -630,15 +728,42 @@ impl Enum<'_> {
             return None;
         }
         let mut x = vec![0i64; lat.ni];
+        let in_pr = self.diag.as_ref().is_some_and(|d| d.pr != usize::MAX);
+        if let Some(dg) = self.diag.as_mut() {
+            dg.c[3] += 1;
+            if in_pr {
+                dg.c[4] += 1;
+            }
+            // 葉での y の式 (u[0] + (λ_0 − 中心_0) b*_0) と実際の D (x − 中心) の差の最大
+            let d0 = self.lam[0] as f64 - dg.cen[0];
+            let mut err = 0.0f64;
+            for j in 0..lat.ni {
+                let mut s = self.x0[j];
+                for t in 0..n {
+                    s += self.lam[t] as i128 * lat.k[t][j] as i128;
+                }
+                let y = (s as f64 - (mk.lo[j] + mk.up[j]) as f64 * 0.5) * lat.dsc[j];
+                err = err.max((y - (dg.u[0][j] + d0 * lat.bs[0][j])).abs());
+            }
+            LATBOX_ERR.fetch_max(err.to_bits(), std::sync::atomic::Ordering::Relaxed);
+        }
         for j in 0..lat.ni {
             let mut s = self.x0[j];
             for t in 0..n {
                 s += self.lam[t] as i128 * lat.k[t][j] as i128;
             }
             if s < mk.lo[j] as i128 || s > mk.up[j] as i128 {
+                if let Some(dg) = self.diag.as_mut() {
+                    dg.c[5] += 1;
+                }
                 return Some(false);
             }
             x[j] = s as i64;
+        }
+        if in_pr {
+            if let Some(dg) = self.diag.as_mut() {
+                dg.c[6] += 1;
+            }
         }
         self.out = Some(x);
         Some(true)
@@ -715,7 +840,7 @@ pub(crate) fn solve(p: &MipProblem, time_limit: f64, verbose: bool) -> Option<Mi
     }
     let kres = kres.min(i64::MAX as i128 / 4) as i64;
     let kmax: i64 = mk.slacks.iter().try_fold(0i64, |a, s| s.ub.map(|u| a + u)).map_or(kres, |v| v.min(kres));
-    let mut seen: HashSet<Vec<i64>> = HashSet::new();
+    let mut seen: HashSet<Vec<i64>> = HashSet::default();
     let mut ndp = 0u64;
     let mut k = 0i64;
     let mut sol: Option<(Vec<i64>, Vec<i64>)> = None;
@@ -770,6 +895,16 @@ pub(crate) fn solve(p: &MipProblem, time_limit: f64, verbose: bool) -> Option<Mi
             mk.int_cols.len(), mk.a.len(), mk.slacks.len(), mk.c, lat.k.len(), k,
             if aborted { "(gave up)" } else if sol.is_some() { "(optimal)" } else { "(infeasible)" },
             ndp, bud.nodes, bud.leaves, bud.used as f64, bud.cap as f64, lat_secs, secs
+        );
+    }
+    if diag_latbox() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let c: Vec<u64> = LATBOX.iter().map(|a| a.swap(0, Relaxed)).collect();
+        let err = f64::from_bits(LATBOX_ERR.swap(0, Relaxed));
+        eprintln!(
+            "HNFPRE_LAT_K: DIAG_LATBOX: level k {k} {}, rhs tried {ndp}, nodes {} (cost {}), prunable subtrees {}, nodes in them {} (cost {}), leaves {} (box fail {}, in pruned subtrees {}), solutions in pruned subtrees {}, check columns {} (ni {}), leaf y error {:.3e}",
+            if aborted { "gave up" } else if sol.is_some() { "optimal" } else { "infeasible" },
+            c[0], c[8], c[1], c[2], c[7], c[3], c[5], c[4], c[6], c[9], mk.int_cols.len(), err
         );
     }
     if aborted {
