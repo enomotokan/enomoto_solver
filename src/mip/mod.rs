@@ -84,6 +84,7 @@ pub(crate) mod gapalloc;
 mod subb;
 mod alns_cp;
 mod hstree;
+mod dyncount;
 mod lcgnbr;
 mod vblift;
 mod lazyprobe;
@@ -110,6 +111,7 @@ pub(crate) mod hnf;
 pub(crate) mod hnflat;
 pub(crate) mod latk;
 mod ibagg;
+mod ibyld;
 pub(crate) mod hnfcut;
 pub(crate) mod cutclq;
 pub(crate) mod lcgclq;
@@ -1573,7 +1575,13 @@ fn solve_mip_inner(
                 let leak = f64::from_bits(WARM_LEAK.load(Ordering::Relaxed));
                 // 研磨が整数の丸めだけ (連続列が変わらない) なら、漏れは残っている
                 let same = (0..p.n).all(|j| p.is_int[j] || x[j] == x0[j]);
-                if same && leak > 0.0 {
+                // `ENOMOTO_MIP_RAWOBJ` (既定入、`=0`・`off` で前の形): 返す目的値は返す解 x の元の問題の目的値 c^T x (上の `polish_solution` の
+                // 誤差補償つきの和、最小化形。最大化は下の `s` で戻す) のままにし、漏れの見積りを足さない (返す x と値をそろえる。
+                // 下界は下の `min(z)` で c^T x を越えない。analysis/closedgap_20261222 の 5・7 節)。
+                // 最適と返すときの証明は c^T x に対しても成り立つ: 木は見積りの入った値 z' (>= c^T x、見積りは 0 以上) で刈ったので、
+                // 刈りの上限 lim(z') >= lim(c^T x)。刈った枝 (下界 >= lim(z')) は lim(c^T x) でも刈られる枝なので、c^T x より許容を越えて
+                // 良い解はどの枝にもない
+                if same && leak > 0.0 && !rawobj_on() {
                     z += leak;
                 }
                 if solver::end_diag() || params.verbose || env_str!("ENOMOTO_MIP_POLISH_STATS").is_some() {
@@ -1590,7 +1598,7 @@ fn solve_mip_inner(
                         WARM_POLISH[8].load(Ordering::Relaxed),
                         WARM_POLISH[9].load(Ordering::Relaxed),
                         WARM_POLISH[10].load(Ordering::Relaxed) as f64 / 1e9,
-                        if same { "added" } else { "not added: polished" }
+                        if same && !rawobj_on() { "added" } else if same { "not added: RAWOBJ" } else { "not added: polished" }
                     );
                 }
             }
@@ -1681,6 +1689,10 @@ fn solve_mip_inner(
     // 大きな問題 (元の問題と、その写し) の解放を返す道から外し、別のスレッドで落とす。関数の終わりで落とすと、square47 (非零 2733 万) の
     // 1T・60 秒で解放に 0.1〜0.2 秒かかり、時間の上限を越えていた (analysis/hybrid_20261202 31 節)
     drop_off_thread((p, canon, vub, bigm));
+    // 診断 `ENOMOTO_MIP_DYNCOUNT` (analysis/dynparam_20261223): 上限・閾値に当たった回数の 1 行
+    if let Some(l) = dyncount::line() {
+        eprintln!("{l}");
+    }
     if params.verbose {
         eprintln!("MIP: solve_mip ends {:.2}s after its entry", t_entry.elapsed().as_secs_f64());
     }
@@ -2847,8 +2859,10 @@ fn solve_permrace(p: &MipProblem, params: MipParams) -> solver::MipResult {
         (Some(b), Some(_)) => {
             let z = b.objective.unwrap();
             let sb = shared.best();
-            if solver::better_obj(sb, z, z) {
-                eprintln!("MIP: WARNING: PERMRACE: the shared best value {sb:.10e} is better than the best returned solution {z:.10e}; not reporting optimality");
+            // 見積りのない目的値どうしで比べる (`ENOMOTO_MIP_RAWCHK`、[`solver::rawchk_on`])
+            let (zc, sbc) = if solver::rawchk_on() { (b.x.as_ref().map_or(z, |x| p.objective(x)), shared.best_raw()) } else { (z, sb) };
+            if solver::better_obj(sbc, zc, z) {
+                eprintln!("MIP: WARNING: PERMRACE: the shared best value {sb:.10e} (c^T x {sbc:.10e}) is better than the best returned solution {z:.10e} (c^T x {zc:.10e}); not reporting optimality");
                 return solver::MipResult { status: MipStatus::NotSolved, x: b.x.clone(), objective: Some(z), best_bound: tree_bound.min(z), nodes, lp_iterations };
             }
             solver::MipResult { status: MipStatus::Optimal, x: b.x.clone(), objective: Some(z), best_bound: z, nodes, lp_iterations }
@@ -2960,8 +2974,10 @@ fn solve_portfolio(p: &MipProblem, params: MipParams) -> solver::MipResult {
             let z = b.objective.unwrap();
             // 共有の最良値の解がどのスレッドの結果にもない (届かなかった) なら、この解を最適とは言えない
             let sb = shared.best();
-            if solver::better_obj(sb, z, z) && env_str!("ENOMOTO_MIP_NO_FINAL_SHARED_CHECK").is_none() {
-                eprintln!("MIP: WARNING: the shared best value {sb:.10e} is better than the best returned solution {z:.10e}; not reporting optimality");
+            // 見積りのない目的値どうしで比べる (`ENOMOTO_MIP_RAWCHK`、[`solver::rawchk_on`])
+            let (zc, sbc) = if solver::rawchk_on() { (b.x.as_ref().map_or(z, |x| p.objective(x)), shared.best_raw()) } else { (z, sb) };
+            if solver::better_obj(sbc, zc, z) && env_str!("ENOMOTO_MIP_NO_FINAL_SHARED_CHECK").is_none() {
+                eprintln!("MIP: WARNING: the shared best value {sb:.10e} (c^T x {sbc:.10e}) is better than the best returned solution {z:.10e} (c^T x {zc:.10e}); not reporting optimality");
                 return solver::MipResult { status: MipStatus::NotSolved, x: b.x.clone(), objective: Some(z), best_bound: sb, nodes, lp_iterations };
             }
             solver::MipResult { status: MipStatus::Optimal, x: b.x.clone(), objective: Some(z), best_bound: z, nodes, lp_iterations }
@@ -3517,6 +3533,11 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
         final_check(p, &mut r);
     }
     r
+}
+
+/// `ENOMOTO_MIP_RAWOBJ` (2026-12-22 から既定、`=0`・`off` で前の形): 返す目的値に漏れの見積り ([`WARM_LEAK`]) を足さず、返す解の c^T x にする
+fn rawobj_on() -> bool {
+    env_def!("ENOMOTO_MIP_RAWOBJ", "1").is_some()
 }
 
 /// 安全網 `ENOMOTO_MIP_FINALCHECK` を使うか (既定で使う。`0`・`off` で使わない)
@@ -15128,6 +15149,45 @@ pub(crate) fn prbext_on() -> bool {
 thread_local! {
     /// [`prbext_on`]: [`enumerate_rows`] で最後に得が出た時点の手間 ([`ENUM_PCAP`] の物差し)。列の探りの上限に引き継ぐ
     pub(super) static ENUM_LAST_GAIN_PW: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+    /// [`prbext2`] の `a`: この探り (`ProbeCap` の数えの始め) の時計の始め ([`prbext_clock`] の秒)。[`enumerate_rows`] の延長の見込みに使う
+    pub(super) static ENUM_EXT_T0: std::cell::Cell<f64> = const { std::cell::Cell::new(f64::NAN) };
+}
+
+/// 試作 `ENOMOTO_MIP_PRBEXT2` (既定は切、analysis/det1tfg_20261222 の 9.3 節、親 HEAD5 の判断で A+B): PRBEXT の延長の歯止め。文字で選ぶ。`1` は全部
+/// - `a`: 延長 (上限を 2 × 最後に得が出た時点の手間まで延ばすこと) は、その 2 倍の所までに要る秒の見込み (この探りのここまでの秒 ÷ 手間の速さ) が、
+///   前処理の期限までの残りの秒に収まるときだけにする。収まらなければ基準の上限で止める。1 スレッドの手間の時計 ([`solver::det1t_left`]) が
+///   あればそれで数える (決定的)。新しい割合・閾値はない (ns1760995 1T は PRBEXT で前処理が 556 秒・時間の上限を越えた)
+/// - `b`: 1 行・1 列の平均の手間が上限の 1/16 を越える重い問題では、上限を 16 行・16 列ごとでなく毎回見る (1/16 は今の 16 ごとの判定から来る数。
+///   ns1760995 は 1 行 3e8 で、16 行ごとの判定の間に上限の 5 倍を越えた)
+/// - `w`: `a` の見込みを、1 スレッドでも手間の時計でなく壁時計で数える ([`prbext_clock`])
+pub(crate) fn prbext2(c: char) -> bool {
+    env_def!("ENOMOTO_MIP_PRBEXT2", "").is_some_and(|v| v.contains(c) || v.contains('1'))
+}
+
+/// [`prbext2`] の時計: (今の秒, 前処理の期限までの残りの秒)。1 スレッドの手間の時計なら手間の秒、そうでなければ壁時計。
+/// `w` ([`prbext2`]) なら 1 スレッドでも壁時計 (手間の秒は問題によって壁時計よりずっと遅く進む: ns1760995 1T の P の pass 1 は壁時計 473 秒に
+/// 手間 128 秒で、手間の時計では残りが多く見えて延長が止まらなかった。README 9.3 節)
+pub(crate) fn prbext_clock() -> (f64, Option<f64>) {
+    if !prbext2('w') {
+        if let Some(left) = solver::det1t_left() {
+            return (crate::ticks::total() * 1e-9, Some(left));
+        }
+    }
+    static T0: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let now = std::time::Instant::now();
+    let t = now.duration_since(*T0.get_or_init(|| now)).as_secs_f64();
+    (t, presolve_deadline().map(|dl| dl.saturating_duration_since(now).as_secs_f64()))
+}
+
+/// [`prbext2`] の `a`: 始め (時計 `t0`・手間 0) から今の手間 `pw` までの速さで、延長の先 `target` まで回る秒の見込みが残りに収まるか
+pub(crate) fn prbext_room(t0: f64, pw: f64, target: f64) -> bool {
+    if !prbext2('a') || !t0.is_finite() || target <= pw {
+        return true;
+    }
+    let (now, left) = prbext_clock();
+    let Some(left) = left else { return true };
+    let rate = (now - t0).max(0.0) / pw.max(1.0);
+    (target - pw) * rate <= left
 }
 
 /// [`ENUM_PCAP`] の物差しでの今の手間
@@ -15515,6 +15575,8 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
     }
     let mut out: Vec<(usize, bool, f64)> = Vec::new();
     let (mut fails, mut done, mut nsol) = (0usize, 0usize, 0usize);
+    // `ENOMOTO_MIP_PRBEXT2` の `b`: 行を選んだ後 (最初の行の前) の手間
+    let mut enum_pw_row0 = 0.0f64;
     for (i, _) in &keep {
         if done % 16 == 0 && presolve_stop() {
             break;
@@ -15544,11 +15606,20 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
             }
             // `ENOMOTO_MIP_PRBEXT` ([`prbext_on`]): 上限を max(上限, 2 × 最後に得が出た時点の手間) にする
             let over = if prbext_on() {
-                enum_pcap_pw(pc, dom, sel_work) > pc.2.max(2.0 * ENUM_LAST_GAIN_PW.with(|c| c.get()))
+                let pw = enum_pcap_pw(pc, dom, sel_work);
+                let ext = 2.0 * ENUM_LAST_GAIN_PW.with(|c| c.get());
+                // `ENOMOTO_MIP_PRBEXT2` の `a` ([`prbext2`]): 延長の先までの見込みの秒が残りに収まらなければ延ばさない
+                let ext = if ext > pc.2 && pw > pc.2 && !prbext_room(ENUM_EXT_T0.with(|c| c.get()), pw, ext) { pc.2 } else { ext };
+                pw > pc.2.max(ext)
             } else {
                 enum_pcap_over(pc, dom, sel_work)
             };
-            if done > 0 && done % 16 == 0 && over {
+            // `b` ([`prbext2`]): 1 行の平均の手間 (行を選んだ後から) が上限の 1/16 を越えるなら、16 行ごとでなく毎行見る
+            if done == 0 {
+                enum_pw_row0 = enum_pcap_pw(pc, dom, sel_work);
+            }
+            let heavy = prbext2('b') && done > 0 && 16.0 * (enum_pcap_pw(pc, dom, sel_work) - enum_pw_row0) / done as f64 > pc.2;
+            if done > 0 && (done % 16 == 0 || heavy) && over {
                 if env_str!("ENOMOTO_MIP_LOG").is_some() {
                     eprintln!("MIP: PRBENUM b: stopped the enumeration at the probing work cap after {done} of {} rows: gain {gain_k}", keep.len());
                 }
@@ -15978,6 +16049,14 @@ pub(super) fn submip_highs(c: char) -> bool {
         Some(v) if v.chars().any(|d| ALL.contains(d)) => v.contains(c),
         Some(_) => c != 'q',
     }
+}
+
+/// 試作 `ENOMOTO_MIP_SUBCUTW` (既定は切、analysis/noinc_20261222/README.md の 5.2.3 節): サブ MIP の根のカットを残りの手間で止める形の文字。
+/// `w` ラウンドの終わりごとに、期限の残りから直前のラウンドの手間を引いてもノード上限の残り × ノード 1 つの手間が残るときだけ次へ進む
+/// (ラウンドの上限を外し、HiGHS の停滞の判定を重ねる)、`r` 入れ子の RENS のノード上限を HiGHS と同じ 200 + 親のノード数 / 20、時間の上限を
+/// 親の残りにする。止め方とサブ MIP の結果を `SUBCUTW` の行に出す
+pub(super) fn subcutw(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_SUBCUTW").is_some_and(|v| v.contains(c))
 }
 
 /// [`submip_highs`] の文字の並び (`pcqsgtihf`) での `c` の位置の印 (知らない文字は 0)。[`heuristics::SUBMIP_HS_DROP`] で使う

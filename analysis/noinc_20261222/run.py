@@ -111,6 +111,13 @@ if len(sys.argv) > 2 and sys.argv[2] == "nw_q":
 if len(sys.argv) > 2 and sys.argv[2] == "nestdeep":
     seeds = [int(x) for x in sys.argv[3].split(",")] if len(sys.argv) > 3 else [1]
     JOBS = [(a, 1, s) for s in seeds for a in ("d_f", "d_m", "d_fm", "n_fm")]
+# d_fm (FKBv の腕と同じ、コードは変えない): -sc を入れ子 (深さ 2 以上) のサブ MIP だけに限り (SUBMIP_HIGHS_DEEP=-c)、入れ子の RENS の枠を広げる。
+# 外側の根のサブ MIP のカットを短くしないで cmflsp50 が直るかを見る。python3 run.py 問題 dfm 種,... で ours と d_fm を同じ台に並べる
+ARMS["d_fm"] = {"ENOMOTO_MIP_SUBMIP_HIGHS_DEEP": "-c", "ENOMOTO_T_MIP_SUBMIP_RENS_NODES_MULT": "1",
+                "ENOMOTO_T_MIP_SUBMIP_RENS_TIME_FRAC": "1", "ENOMOTO_T_MIP_SUBMIP_RENS_TIME_MAX": "1e9"}
+if len(sys.argv) > 2 and sys.argv[2] == "dfm":
+    seeds = [int(x) for x in sys.argv[3].split(",")] if len(sys.argv) > 3 else [1, 2, 3]
+    JOBS = [(a, 1, s) for s in seeds for a in ("ours", "d_fm")]
 if len(sys.argv) > 2 and sys.argv[2] == "plunge":
     JOBS = [("plunge", 1, 1), ("plunge", 1, 2), ("plunge", 1, 3)]
 LOGS = D / os.environ.get("NOINC_LOGS", "logs"); LOGS.mkdir(parents=True, exist_ok=True)
