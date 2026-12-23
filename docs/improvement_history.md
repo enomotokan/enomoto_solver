@@ -14652,3 +14652,42 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - 1T の道筋: check_default 1T は 6 問とも基準と一致、mas76 93303・neos-911970 10195 (種 1) で 2dcb52acbb と同じ。
   - cargo test (push_checked、1T 全部・4T の `mip::`)。
 - 戻すとき: `ENOMOTO_MIP_CLAUSELEN=0` (1T・4T とも切)。1T だけに戻すには、4T で `=0` を付ける。
+
+## 2026-12-23: カットのループの中の OBJPROBE でプロービングの列を試さない (見切り 0 を既定に、`ENOMOTO_MIP_OBJPROBE_P=1` で前の形。利用者の承認・HEAD5 の依頼)
+
+- 中身: `src/mip/solver.rs` のループの中の OBJPROBE (`ObjProbeOpts` の `in_loop: true`) の見切りの本数を、既定で 0 にした。
+  動きは `ENOMOTO_T_MIP_OBJPROBE_GIVEUP=0` と同じ。`obj_probe_core` は呼んだまま 0 本で抜けるので、試した印 (`objp.tried`) とその戻し (`P_STREAK` の数え) も同じになる。
+  - 同じ段の被約費用の固定 (`objprobe_rc_fix`)、固定が出たときの伝播と LP の解き直し、門 `OBJPROBE_GAP`・`P_STREAK` は残る。
+  - 根の後の 1 回 (`ROOT_OBJ_PROBE`) と、前処理の LCG のプロービングには触っていない。
+- 根拠: analysis/dynparam_20261223/objprobe.md の 6 節。P58 の 58 問に直した比 ((秒+10) の相乗平均、外す形 / 前の既定) は次のとおり。
+  - 1T: 0.995 [0.989, 1.000] (種 1・2)
+  - 4T: 1.002 [0.988, 1.017] (種 1)
+- 確かめ (`analysis/dynparam_20261223/objprobe_default/`):
+  - 新しい既定が `GIVEUP=0` とノード数・目的値まで一致 (1T・種 1・300 秒、`same_path.txt`): neos-860300 109、noswot 13133、roll3000 3681、neos17 1925。
+    前の形は 111・15533・3894・2390。
+  - check_default: 6 問とも基準と一致 (基準は変えていない)。
+  - fuzz 一式 1T・4T (`fuzz_t1.out`・`fuzz_t4.out`): 15 本ずつすべて bad 0・食い違い 0・rc 0。THREADS-SEEN は渡したスレッド数と一致。refbad は既知の 1 件ずつ。
+  - cargo test (push_checked)。
+- 戻すとき: `ENOMOTO_MIP_OBJPROBE_P=1` (見切りは 400 本、`ENOMOTO_T_MIP_OBJPROBE_GIVEUP` で変えられる)。
+
+## 2026-12-23: プロービングの後のかけ直しの結果を、小さくなっていれば採る (`ENOMOTO_MIP_PRR_SMALLER` を既定で入、`=0`・`off` で前の形。利用者の承認・HEAD5 の依頼)
+
+- 中身: `src/mip/mod.rs` の `represolve_after_probe` で、かけ直した前処理の結果を採るかの判定 (`prr_discard`) を変えた。
+  - 前: 行が `ENOMOTO_T_MIP_PRR_MIN_ROW_FRAC` (0.1) の割合より減らなければ捨てる。
+  - 今: 行・列・非零のどれも増えず、どれかが減れば採る。かけ直しの手間は払った後なので、決め打ちの値が 1 つ減る。
+  - `PRR_MIN_ROW_FRAC` は `=0` の形と、`PRR_PRECHECK` (既定では使わない) にだけ残る。`PRB_TABLE` の `b`・締め付けの周 (`PRR_TIGHT`) は前から判定を使わない。
+- 根拠: analysis/dynparam_20261223/prrepeat.md の 5 節。
+  - 0.1 を入れた理由は prr_harm_20261106 の drayage-25-23 (道筋の害) の 1 件だけだった。作り直しが要るといった構造上の理由はない。
+  - P58 で判断が変わるのは 8 問 (捨てていた 7 問と、非零が増えるので逆に捨てる側に変わる blend2)。
+  - 8 問 × 種 1〜3・300 秒、(秒+10) の相乗平均の比 (新 / 前):
+    - 1T: 8 問 0.853 [0.635, 1.006]、P58 に直すと 0.978 [0.938, 1.001]
+    - 4T: 8 問 0.909 [0.706, 1.052]、P58 に直すと 0.987 [0.952, 1.007]
+  - 得の主は 30n20b8 (1T 0.314・4T 0.385)。捨てると、かけ直しの中のプロービングが得た固定 12・締め 26・作り直した含意も捨て、LCG が閉じるまでの矛盾が 6.5 倍になる (5.5 節)。
+  - 30n20b8 を除く 7 問は 1T 0.984・4T 1.028。neos-860300・drayage-25-23 は 1T と 4T で向きが逆だった。
+- 確かめ (先端の版、prrepeat.md の 6 節):
+  - 30n20b8 種 1: 1T 29.9 秒 (`=0` は 199.8 秒)、4T 15.7 秒 (`=0` は 48.6 秒)。
+  - 4T 種 1〜3: neos-860300 16.2・15.2・16.0 秒 (`=0` は 15.0・14.5・16.7 秒)、drayage-25-23 4.1・3.7・3.6 秒 (`=0` は 2.4・3.4・6.5 秒)。
+  - check_default: 6 問とも基準と一致 (基準は変えていない)。
+  - fuzz 一式 1T・4T (先端の版 7210cbb709、`analysis/dynparam_20261223/prrfuzz_default_summary.txt`): 15 本ずつすべて bad 0・食い違い 0・rc 0。THREADS-SEEN は渡したスレッド数と一致。refbad は既知の 1 件ずつ (つまみなしの既定でも同じ数)。
+  - cargo test (push_checked)。
+- 戻すとき: `ENOMOTO_MIP_PRR_SMALLER=0` (か `off`)。
