@@ -23,7 +23,7 @@
 
 use super::cuts::RawCut;
 use super::problem::MipProblem;
-use std::collections::HashMap;
+use crate::fixhash::HashMap;
 
 /// `ENOMOTO_MIP_LSCUT` が付いているか (既定オフ。`=0`・`off` で使わない)
 pub(crate) fn lscut_on() -> bool {
@@ -54,7 +54,7 @@ pub(crate) fn detect(p: &MipProblem) -> Vec<Chain> {
     let is_bin = |j: usize| p.is_int[j] && p.col_lo[j] == 0.0 && p.col_up[j] == 1.0;
     let is_eq = |i: usize| p.row_lo[i] == p.row_up[i] && p.row_lo[i].is_finite();
     // 段取り: 2 列の行 a x + b y ≤ 0 (有限の側ごとに ≤ の形に直す)
-    let mut setup: HashMap<usize, usize> = HashMap::new();
+    let mut setup: HashMap<usize, usize> = HashMap::default();
     for i in 0..p.m {
         let r = &p.rows[i];
         if r.len() != 2 || is_eq(i) {
@@ -77,7 +77,7 @@ pub(crate) fn detect(p: &MipProblem) -> Vec<Chain> {
         return Vec::new();
     }
     // 列ごとの等号の行での出現
-    let mut eq_occ: HashMap<usize, Vec<(usize, f64)>> = HashMap::new();
+    let mut eq_occ: HashMap<usize, Vec<(usize, f64)>> = HashMap::default();
     for i in 0..p.m {
         if !is_eq(i) {
             continue;
@@ -96,7 +96,7 @@ pub(crate) fn detect(p: &MipProblem) -> Vec<Chain> {
         }
     };
     // 流れの行: (s_前, s_後, 期)
-    let mut flow: HashMap<usize, (Option<usize>, Option<usize>, Period)> = HashMap::new();
+    let mut flow: HashMap<usize, (Option<usize>, Option<usize>, Period)> = HashMap::default();
     for i in 0..p.m {
         if !is_eq(i) {
             continue;
@@ -141,13 +141,13 @@ pub(crate) fn detect(p: &MipProblem) -> Vec<Chain> {
         eprintln!("LSCUT detect: setups {} inventory columns {} flow rows {} (rows {} cols {})", setup.len(), ninv, flow.len(), p.m, p.n);
     }
     // 鎖: s_後 → それを s_前 に持つ行
-    let mut by_in: HashMap<usize, usize> = HashMap::new();
+    let mut by_in: HashMap<usize, usize> = HashMap::default();
     for (&i, (s_in, _, _)) in &flow {
         if let Some(s) = s_in {
             by_in.insert(*s, i);
         }
     }
-    let mut has_pred: std::collections::HashSet<usize> = std::collections::HashSet::new();
+    let mut has_pred: crate::fixhash::HashSet<usize> = crate::fixhash::HashSet::default();
     for (_, (_, s_out, _)) in &flow {
         if let Some(s) = s_out {
             if let Some(&b) = by_in.get(s) {
@@ -158,7 +158,7 @@ pub(crate) fn detect(p: &MipProblem) -> Vec<Chain> {
     let mut starts: Vec<usize> = flow.keys().copied().filter(|i| !has_pred.contains(i)).collect();
     starts.sort_unstable();
     let mut out = Vec::new();
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = crate::fixhash::HashSet::default();
     for st in starts {
         let mut periods = Vec::new();
         let mut cur = Some(st);
@@ -237,7 +237,7 @@ pub(crate) fn ls_cuts(chains: &[Chain], lo: &[f64], x: &[f64]) -> Vec<RawCut> {
             if terms.is_empty() || viol <= 1e-6 * scale {
                 continue;
             }
-            let mut co: HashMap<usize, f64> = HashMap::new();
+            let mut co: HashMap<usize, f64> = HashMap::default();
             for &(j, y, c, d) in &terms {
                 *co.entry(j).or_insert(0.0) += c;
                 *co.entry(y).or_insert(0.0) -= d;

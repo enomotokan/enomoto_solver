@@ -13,7 +13,7 @@ use super::domain::{Domain, FEASTOL};
 use super::lp::{Basis, VarStatus};
 use super::problem::MipProblem;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use crate::fixhash::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 /// 数えるか
@@ -153,7 +153,7 @@ pub(crate) fn begin(p: &MipProblem, root: bool, dom: &Domain, x: Vec<f64>) {
     let (lo, up) = (dom.lo.clone(), dom.up.clone());
     let is01 = (0..lo.len()).map(|k| is_int[k] && lo[k] == 0.0 && up[k] == 1.0).collect();
     N[(!root) as usize * 4].fetch_add(1, Relaxed);
-    NODE.with(|n| *n.borrow_mut() = Some(Node { root, lo, up, x, is01, dom: d2, sides: HashMap::new(), order: Vec::new() }));
+    NODE.with(|n| *n.borrow_mut() = Some(Node { root, lo, up, x, is01, dom: d2, sides: HashMap::default(), order: Vec::new() }));
 }
 
 /// 写しの定義域で `pos` から後に締まった整数列 (`j` を除く、ノードの境界より締まったもの)
@@ -365,7 +365,31 @@ pub(crate) fn proto_on() -> bool {
 
 /// 試作の数え: [候補 (やり直しも数える), 共通の締めを置いた候補, 置いた境界, 片側が閉じて分けた列を締めた, 両側が閉じて刈った, 解き直し (LP 解が外れた),
 /// 置いた強分枝のノード, 前の固定で固定されて飛ばした候補, やり直しの周, やり直しで置いた境界, ノード全体の伝播で矛盾して刈った, ノード全体の伝播で増えた境界]
-static P: [AtomicU64; 18] = [const { AtomicU64::new(0) }; 18];
+static P: [AtomicU64; 20] = [const { AtomicU64::new(0) }; 20];
+
+thread_local! {
+    /// 試作の数え: 根のノードの共通の締めで新たに固定された整数列 (この求解の間、根が何度来ても足していく)
+    /// (問題の番地, 列の集まり)。再スタートで問題が替わったら空にする (列の番号が変わる)
+    static ROOTFIX: RefCell<(usize, crate::fixhash::HashSet<usize>)> = RefCell::new((0, crate::fixhash::HashSet::default()));
+}
+
+/// [`ROOTFIX`] に `cols` を足し、そのうちまだ大域で固定されていない (`open`) 列の数を返す
+pub(crate) fn root_fix_add(p: &MipProblem, cols: &[usize], open: &dyn Fn(usize) -> bool) -> usize {
+    ROOTFIX.with(|s| {
+        let mut g = s.borrow_mut();
+        let addr = p as *const MipProblem as usize;
+        if g.0 != addr {
+            *g = (addr, crate::fixhash::HashSet::default());
+        }
+        let s = &mut g.1;
+        s.extend(cols.iter().copied());
+        s.iter().filter(|&&c| open(c)).count()
+    })
+}
+
+pub(crate) fn proto_max(k: usize, v: u64) {
+    P[k].fetch_max(v, Relaxed);
+}
 
 /// 試作の文字: `n` = 数えるだけで何も置かない (経路が既定と同じかの確かめ用)、`1` = 候補を 1 周だけ、`2` = 1 周の後、取っておいた子の締めで前の候補を固定が増えなくなるまでやり直す
 pub(crate) fn proto_mode() -> char {
@@ -417,7 +441,7 @@ pub(crate) fn proto_line() -> Option<String> {
     if !proto_on() {
         return None;
     }
-    let k = ["cands", "cands_placed", "bounds_placed", "fixed_by_closed_side", "pruned_both_closed", "resolves", "sb_nodes_placed", "skipped_fixed", "redo_passes", "redo_placed", "pruned_by_node_prop", "node_prop_bounds", "ns_child_lp", "ns_rc", "ns_rp_side", "ns_node_prop", "ns_clone", "iterlim_children"];
+    let k = ["cands", "cands_placed", "bounds_placed", "fixed_by_closed_side", "pruned_both_closed", "resolves", "sb_nodes_placed", "skipped_fixed", "redo_passes", "redo_placed", "pruned_by_node_prop", "node_prop_bounds", "ns_child_lp", "ns_rc", "ns_rp_side", "ns_node_prop", "ns_clone", "iterlim_children", "root_fixed_int", "root_restart_flip"];
     let body: Vec<String> = k.iter().enumerate().map(|(i, n)| format!("\"{n}\":{}", P[i].swap(0, Relaxed))).collect();
     Some(format!("SBLPP_PROTO {{{}}}", body.join(",")))
 }
