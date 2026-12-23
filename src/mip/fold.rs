@@ -279,6 +279,12 @@ pub fn try_fold_with(p: &MipProblem, verbose: bool, fl: &str) -> Option<MipFold>
                         break;
                     }
                     for (gi, cancel, mut s_cols) in std::mem::take(&mut queue) {
+                        // 組ごとにも時間の上限を見る (越えたら畳まない。周の始めだけでは、組ごとに成分全体を確かめ直す手間が
+                        // 組の数の 2 乗で効く問題で上限を大きく越えた: neos-4322846-ryton 1T・120 秒で 1 周目だけで 176 秒。
+                        // 越えなければ道筋は前と同じ。1 周目で越えれば前も 2 周目の始めで None になっていた。analysis/tlover_20261222)
+                        if t0.elapsed().as_secs_f64() > opts.max_secs {
+                            return None;
+                        }
                         let mem = &groups[gi].1;
                         if pass == 1 && net_over.get() > 0 {
                             // 仕事量の上限に達したら、残りの組は試す行列も作らずに外す (作るだけで成分の大きさの手間がかかり、
