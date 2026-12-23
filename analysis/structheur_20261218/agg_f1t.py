@@ -14,8 +14,12 @@ SEED = int(sys.argv[1]) if len(sys.argv) > 1 else 1
 # 比べる腕 (既定 f1t。gp の比べは python3 agg_f1t.py 1 gp)。ファイルは res_<腕>_s*.jsonl
 B = sys.argv[2] if len(sys.argv) > 2 else "f1t"
 R = {}
+import re
+# ファイル名は res_<腕>_s<分担>[_seed<種>][_<台>].jsonl (台の名は引き取った分、例 res_gp_s5_seed2_FinV.jsonl)。
+# 分担 11・12 は gp の直し (README 14.5) の後の版での測り直しなので、61db1664e の比べには入れない
 for f in sorted(D.glob(f"res_{B}_s*.jsonl")):
-    if (SEED == 1) == ("_seed" in f.name) or (SEED != 1 and not f.name.endswith(f"_seed{SEED}.jsonl")):
+    m = re.fullmatch(rf"res_{B}_s(\d+)(?:_seed(\d+))?(?:_[A-Za-z0-9]+)?\.jsonl", f.name)
+    if not m or int(m.group(1)) >= 11 or int(m.group(2) or 1) != SEED:
         continue
     for l in f.read_text().splitlines():
         if l.strip():
