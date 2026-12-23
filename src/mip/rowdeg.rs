@@ -12,12 +12,12 @@
 
 use super::separation::sepprof::{NSRC, SRC_NAMES};
 use std::cell::RefCell;
-use std::collections::HashMap;
+use crate::fixhash::HashMap;
 
 thread_local! {
-    static FAM: RefCell<HashMap<u64, u8>> = RefCell::new(HashMap::new());
+    static FAM: RefCell<HashMap<u64, u8>> = RefCell::new(HashMap::default());
     /// 根のループの終わりに退化していた行の番号 (木の中でどうなるかを追う)
-    static ROOT_DEG: RefCell<std::collections::HashSet<u64>> = RefCell::new(std::collections::HashSet::new());
+    static ROOT_DEG: RefCell<crate::fixhash::HashSet<u64>> = RefCell::new(crate::fixhash::HashSet::default());
     /// 木の中で数えた最後のノード数 (2 の冪ごとに出す)
     static LAST_NODE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }

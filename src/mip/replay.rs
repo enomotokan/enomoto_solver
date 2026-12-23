@@ -7,7 +7,7 @@
 //! ノードの下) は自前の規則で分枝し、親の直後に処理する (深さ優先)。`ENOMOTO_MIP_REPLAY_LOG` でノードごとに `ER` 行を出す。
 
 use super::queue::BoundChange;
-use std::collections::HashMap;
+use crate::fixhash::HashMap;
 use std::sync::OnceLock;
 
 pub struct Entry {
@@ -33,7 +33,7 @@ pub fn get() -> Option<&'static Replay> {
         .get_or_init(|| {
             let f = env_str!("ENOMOTO_MIP_BRANCH_REPLAY")?;
             let s = std::fs::read_to_string(f).ok()?;
-            let mut map = HashMap::new();
+            let mut map = HashMap::default();
             let mut max_seq = 0;
             for l in s.lines() {
                 let t: Vec<&str> = l.split_whitespace().collect();

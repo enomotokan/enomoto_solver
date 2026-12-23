@@ -116,7 +116,7 @@ pub(crate) struct Shared {
     bnd_busy: AtomicBool,
     /// 試作 `ENOMOTO_MIP_HEURCL` の `f`: 前処理の LCG の学んだ長さ 2 以上の節と、その印 `u` (無限なら Global、有限なら Below(u)、定数項を含む目的値)。
     /// 鍵で重複を除いて足していく。`cl_ser` は足すたびに増える
-    clauses: Mutex<(Vec<(Vec<super::conflict_pool::Lit>, f64)>, std::collections::HashSet<u64>)>,
+    clauses: Mutex<(Vec<(Vec<super::conflict_pool::Lit>, f64)>, crate::fixhash::HashSet<u64>)>,
     cl_ser: AtomicU64,
     /// 根の問題の FJ_P3 の問題 (版, 作れなければ `None`)。`p3_ser` は置くたびに増える
     p3: Mutex<Option<(u64, Option<P3>)>>,
@@ -1881,7 +1881,7 @@ fn spawn(q: Arc<MipProblem>, k: usize, deadline: (Instant, Instant), t0: Instant
         bounds: Mutex::new(None),
         bnd_ser: AtomicU64::new(0),
         bnd_busy: AtomicBool::new(false),
-        clauses: Mutex::new((Vec::new(), std::collections::HashSet::new())),
+        clauses: Mutex::new((Vec::new(), crate::fixhash::HashSet::default())),
         cl_ser: AtomicU64::new(0),
         p3: Mutex::new(None),
         p3_ser: AtomicU64::new(0),

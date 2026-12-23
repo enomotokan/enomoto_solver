@@ -20,7 +20,7 @@
 //! 1 呼び出しにつき 1 論理行あたり 1 回だけ判定する (等式化した行はその呼び出し中は他列の候補にしない)。
 //! 同じ行の複数列を固定するのは、各判定が他列の箱全体を使うので問題ない。
 
-use std::collections::HashMap;
+use crate::fixhash::HashMap;
 
 use crate::sparse::FaerCsr;
 use crate::params::presolve::TOL;
@@ -104,7 +104,7 @@ pub fn resolve_inequality_singletons_int(n: usize, a: &FaerCsr, real_rows: &[Vec
         h
     };
     // ハッシュ値 -> その値を持つ行番号の一覧
-    let mut index: HashMap<u64, Vec<usize>> = HashMap::with_capacity(real_rows.len());
+    let mut index: HashMap<u64, Vec<usize>> = HashMap::with_capacity_and_hasher(real_rows.len(), Default::default());
     for (i, row) in real_rows.iter().enumerate() {
         index.entry(row_hash(row, false)).or_default().push(i);
     }

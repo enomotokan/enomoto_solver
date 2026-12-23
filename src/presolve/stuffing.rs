@@ -155,7 +155,7 @@ pub fn fix_singleton_columns(n: usize, a: &FaerCsr, real_g_rows: &[Vec<(usize, f
     for (i, row) in real_g_rows.iter().enumerate() {
         if !case_a[i].is_empty() {
             // members: この行の候補列の集合 / row_other: 候補以外の要素
-            let members: std::collections::HashSet<usize> = case_a[i].iter().map(|&(j, _)| j).collect();
+            let members: crate::fixhash::HashSet<usize> = case_a[i].iter().map(|&(j, _)| j).collect();
             let row_other: Vec<(usize, f64)> = row.iter().filter(|&&(k, _)| !members.contains(&k)).cloned().collect();
             let candidates: Vec<Candidate> = case_a[i].iter().map(|&(j, coeff)| Candidate { j, a: coeff, l: lb[j], u: ub[j], c: c[j] }).collect();
             for (j, at_upper) in stuffing_core(&row_other, real_g_rhs[i], candidates, lb, ub) {
@@ -163,7 +163,7 @@ pub fn fix_singleton_columns(n: usize, a: &FaerCsr, real_g_rows: &[Vec<(usize, f
             }
         }
         if !case_b[i].is_empty() {
-            let members: std::collections::HashSet<usize> = case_b[i].iter().map(|&(j, _)| j).collect();
+            let members: crate::fixhash::HashSet<usize> = case_b[i].iter().map(|&(j, _)| j).collect();
             let row_other: Vec<(usize, f64)> = row.iter().filter(|&&(k, _)| !members.contains(&k)).cloned().collect();
             // y 変換で生じる定数項を右辺へ移したもの
             let mut b_shifted = real_g_rhs[i];
@@ -207,7 +207,7 @@ mod tests {
         let lb = vec![0.0, 0.0, 0.0];
         let ub = vec![1.0, 1.0, 1.0];
         let fixed = fix_singleton_columns(n, &a, &[row], &rhs, &c, &lb, &ub);
-        let mut by_j: std::collections::HashMap<usize, f64> = fixed.into_iter().collect();
+        let mut by_j: crate::fixhash::HashMap<usize, f64> = fixed.into_iter().collect();
         assert_eq!(by_j.remove(&0), Some(1.0), "best ratio: fully packed to its upper bound");
         assert_eq!(by_j.remove(&2), Some(0.0), "worst ratio: no budget left, fixed to lower bound");
         assert!(!by_j.contains_key(&1), "middle item is genuinely fractional (0.5) in the true optimum, must stay undetermined");
@@ -230,7 +230,7 @@ mod tests {
         let lb = vec![0.0, 0.0, 0.0];
         let ub = vec![1.0, 1.0, 1.0];
         let fixed = fix_singleton_columns(n, &a, &[row], &rhs, &c, &lb, &ub);
-        let mut by_j: std::collections::HashMap<usize, f64> = fixed.into_iter().collect();
+        let mut by_j: crate::fixhash::HashMap<usize, f64> = fixed.into_iter().collect();
         assert_eq!(by_j.remove(&0), Some(0.0), "most expensive to force up: stays at its cost-favorable lower bound");
         assert_eq!(by_j.remove(&2), Some(1.0), "cheapest to force up: fully forced to its upper bound");
         assert!(!by_j.contains_key(&1), "genuinely fractional (0.5) in the true optimum, must stay undetermined");

@@ -842,7 +842,7 @@ fn substitute_finish(vars: &CutVars, mut terms: Vec<Term>, mut beta: f64, int_co
             }
         }
         if !extra.is_empty() {
-            let mut pos: std::collections::HashMap<usize, usize> = int_coef.iter().enumerate().map(|(i, &(k, _))| (k, i)).collect();
+            let mut pos: crate::fixhash::HashMap<usize, usize> = int_coef.iter().enumerate().map(|(i, &(k, _))| (k, i)).collect();
             for (z, c) in extra {
                 match pos.get(&z) {
                     Some(&i) => int_coef[i].1 += c,
@@ -974,7 +974,7 @@ fn cmirclq_subst(vars: &CutVars, g: &super::clique::CliqueGraph, bin: &[bool], t
     crate::ticks::add(crate::ticks::SEP, work);
     st[3].fetch_add(work, Relaxed);
     if !extra.is_empty() {
-        let mut pos: std::collections::HashMap<usize, usize> = int_coef.iter().enumerate().map(|(i, &(k, _))| (k, i)).collect();
+        let mut pos: crate::fixhash::HashMap<usize, usize> = int_coef.iter().enumerate().map(|(i, &(k, _))| (k, i)).collect();
         for (z, cz) in extra {
             match pos.get(&z) {
                 Some(&i) => int_coef[i].1 += cz,
@@ -2588,7 +2588,7 @@ mod highs_dump {
                 }
             }
         }
-        let mut per_base_bounds: std::collections::HashMap<usize, Vec<(usize, f64, f64)>> = std::collections::HashMap::new();
+        let mut per_base_bounds: crate::fixhash::HashMap<usize, Vec<(usize, f64, f64)>> = crate::fixhash::HashMap::default();
         if let Ok(f) = std::env::var("HIGHS_CUT_DUMP_BOUNDS") {
             for l in std::fs::read_to_string(f).unwrap().lines() {
                 let w: Vec<&str> = l.split_whitespace().collect();
