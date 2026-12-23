@@ -53,6 +53,9 @@ pub(crate) struct Shadow {
     cnt: [[usize; 2]; NS],
     /// 前の区切り (評価の終わり・足した所) の手間の時計
     mark: f64,
+    /// 前に足したときの、伝播のほかの手間の生の数と、そのときの作った手間
+    lp_mark: u64,
+    last_build: f64,
     /// 規則で捨てた本数・作った手間の和
     evict_rule: [u64; NS],
     build_sum: f64,
@@ -132,8 +135,13 @@ impl Shadow {
             self.nnz[s] += coefs.len();
         }
         let now = crate::ticks::work_clock();
-        let build = now - self.mark;
+        // 前に足してから LP を解いていなければ同じ LP から出た行 (証明と、それを CMIR で強めた行など) なので、前の行の手間から続けて数える
+        let raw = crate::ticks::raw_parts();
+        let lp = (0..raw.len()).filter(|&k| k != crate::ticks::PROP).fold(0u64, |a, k| a.wrapping_add(raw[k]));
+        let build = now - self.mark + if lp == self.lp_mark { self.last_build } else { 0.0 };
         self.mark = now;
+        self.lp_mark = lp;
+        self.last_build = build;
         self.build_sum += build;
         self.rows.push(Row { build, hold: [0.0; NS - NR], c: coefs.to_vec(), keys: keys.to_vec(), konst, obj, imp: cat == 1, mask: u8::MAX, refs: 0, act, ninf, last: self.adds, uses: 0 });
     }
