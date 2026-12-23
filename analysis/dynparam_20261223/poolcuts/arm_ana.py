@@ -1,4 +1,4 @@
-"""候補 AD の腕の比べの細かい集計: python3 arm_ana.py res_arm_s*.jsonl
+"""half・def・dbl の腕の比べの細かい集計 (候補 AD と highsmaxpar で使う): python3 arm_ana.py res_arm_s*.jsonl
 問題・種ごとの秒とノード数、同じ道筋 (ノード数・下界・解が同じで両方解けた) の組を 1 とした比、def が 3 腕の中で最も遅い組の数。"""
 import json, math, random, sys, collections
 R = collections.defaultdict(dict); BAD = []
@@ -6,7 +6,7 @@ for f in sys.argv[1:]:
     for l in open(f):
         r = json.loads(l); x = r["result"]; ok = x["status"] == "optimal"
         if x["status"] not in ("optimal", "time_limit"): BAD.append((r["problem"], r["seed"], r["tag"], x["status"]))
-        R[r["problem"], r["seed"]][r["tag"][9:]] = (min(x.get("time") or r["tl"], r["tl"]) if ok else r["tl"], x.get("nodes"), x.get("bound"), ok)
+        R[r["problem"], r["seed"]][r["tag"].split("_")[-1]] = (min(x.get("time") or r["tl"], r["tl"]) if ok else r["tl"], x.get("nodes"), x.get("bound"), ok)
 print("| 問題 | 種 | 秒 half / def / dbl | ノード half / def / dbl |\n|---|---|---|---|")
 for k, v in sorted(R.items()):
     print(f"| {k[0]} | {k[1]} | " + " / ".join(f"{v[a][0]:.1f}" for a in ("half", "def", "dbl")) + " | " + " / ".join(str(v[a][1]) for a in ("half", "def", "dbl")) + " |")
