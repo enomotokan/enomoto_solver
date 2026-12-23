@@ -3,7 +3,7 @@ analysis/gapsplit_20261221/run.py の写し。一覧の問題を順に、今の�
 - 当方の版は作業木 WT_GAPNOW (既定 ../es_gapnow、版は cfg.BUILD) の python/ と計測のハーネス。印なしの既定 (ENOMOTO_ は種とログだけ)。
 - OPENBLAS_NUM_THREADS=1。drop_caches はしない。計測中の印 <git dir>/measuring を置く (build_checked・push_checked が見る)。
 - 当方は ENOMOTO_MIP_LOG=1 のログ全体を ../gapnow_full/ に (コミットしない)、要る行だけを logs/<問題>_ours.log.gz に残す。HiGHS はログ全体を残す。
-- LIMIT 秒 (環境変数、既定 6600) を過ぎたら次の問題を始めずに終わる (2 時間以内ごとに push するため)。"""
+- LIMIT 秒 (環境変数、既定 5000) を過ぎたら次の問題を始めずに終わる (2 時間以内ごとに push するため)。"""
 import atexit, gzip, json, os, re, signal, subprocess, sys, time
 from pathlib import Path
 D = Path(__file__).resolve().parent; ROOT = D.parents[1]
@@ -15,7 +15,7 @@ LIST = Path(sys.argv[1]) if len(sys.argv) > 1 else D / "problems.json"
 SH = [x["problem"] for x in json.load(open(LIST))]
 OUT = D / ("res.jsonl" if LIST.stem == "problems" else f"res_{LIST.stem}.jsonl")
 LOGS = D / "logs"; LOGS.mkdir(exist_ok=True); FULL = ROOT.parent / "gapnow_full"; FULL.mkdir(exist_ok=True)
-LIMIT = float(os.environ.get("LIMIT", "6600")); T0 = time.time()
+LIMIT = float(os.environ.get("LIMIT", "5000")); T0 = time.time()
 sh = lambda *a: subprocess.run(a, capture_output=True, text=True).stdout.strip()
 env0 = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
 env0.update(OPENBLAS_NUM_THREADS="1", PYTHONPATH=str(WT / "python"))
