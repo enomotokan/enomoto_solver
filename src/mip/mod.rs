@@ -86,6 +86,7 @@ pub(crate) mod gapalloc;
 mod subb;
 mod alns_cp;
 pub(crate) mod dyncount;
+mod s3shadow;
 mod sblpp;
 mod lcgnbr;
 mod vblift;
@@ -1684,6 +1685,10 @@ fn solve_mip_inner(
     drop_off_thread((p, canon, vub, bigm));
     // 診断 `ENOMOTO_MIP_DYNCOUNT` (analysis/dynparam_20261223): 上限・閾値に当たった回数の 1 行
     if let Some(l) = dyncount::line() {
+        eprintln!("{l}");
+    }
+    // 診断 `ENOMOTO_MIP_DIAG_S3SHADOW` ([`s3shadow`]): 連続列の締めの幅の下限が捨てている締めの影の伝播の数え
+    if let Some(l) = s3shadow::line() {
         eprintln!("{l}");
     }
     // 診断 `ENOMOTO_MIP_SBLPP_DIAG` (analysis/sblpp_20261223): 強分枝の両側の子の被約費用の共通の締めの数え

@@ -784,6 +784,45 @@ impl Domain {
         }
     }
 
+    /// 診断 `ENOMOTO_MIP_DIAG_S3SHADOW` ([`super::s3shadow`]): 写しの上で、連続列の締めの幅の下限を緩めながら全部の行を伝播する。手間の数は元に戻す
+    pub(super) fn s3_shadow(&self, p: &MipProblem) -> [super::s3shadow::Step; 4] {
+        let snap = crate::ticks::snap();
+        let (a0, c0, d0, w0) = (act_work(), chg_count(), DEBUG_WORK.with(|w| w.get()), work_cuts());
+        let mut d = self.clone();
+        let mut out: [super::s3shadow::Step; 4] = Default::default();
+        for (s, &f) in out.iter_mut().zip(&super::s3shadow::FRACS) {
+            let (k0, t0, cut0) = (d.stack.len(), crate::ticks::work_clock(), work_cuts());
+            // 先頭の段は定義域の今の決まり (既定 0.3) のまま
+            if f < super::s3shadow::FRACS[0] {
+                d.cont_frac = Some(f);
+            }
+            for i in 0..p.m {
+                d.mark_row(i);
+            }
+            s.ran = true;
+            s.inf = !d.propagate(p);
+            s.cap = work_cuts() > cut0;
+            s.work = crate::ticks::work_clock() - t0;
+            for c in &d.stack[k0..] {
+                if p.is_int[c.col] {
+                    s.ints.push((c.col, c.upper, c.new));
+                    s.n_fix += (d.lo[c.col] == d.up[c.col]) as usize;
+                } else {
+                    s.n_cont += 1;
+                }
+            }
+            if s.inf {
+                break;
+            }
+        }
+        ACT_WORK.with(|w| w.set(a0));
+        CHG_COUNT.with(|w| w.set(c0));
+        DEBUG_WORK.with(|w| w.set(d0));
+        WORK_CUTS.with(|w| w.set(w0));
+        crate::ticks::restore(&snap);
+        out
+    }
+
     fn mark_row(&mut self, i: usize) {
         if !self.in_queue[i] {
             self.in_queue[i] = true;
