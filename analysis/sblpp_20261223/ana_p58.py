@@ -16,7 +16,7 @@ for f in sys.argv[1:]:
             except Exception: res = {}
         tl = r.get("tl", 300); st = res.get("status")
         t = min(res.get("time") or tl, tl) if st in ("optimal", "infeasible") else tl
-        R[r["problem"]][r["tag"].removesuffix("_t4")] = dict(t=t, st=st, nodes=res.get("nodes"), obj=res.get("objective"), pp=r.get("sblpp_proto") or {})
+        R[r["problem"]][r["tag"].removesuffix("_t4").removesuffix("_v2")] = dict(t=t, st=st, nodes=res.get("nodes"), obj=res.get("objective"), pp=r.get("sblpp_proto") or {})
 ARMS = [(a, n) for a, n in [("sbp_on", "=1"), ("sbp_on2", "=2")] if any(a in v for v in R.values())]
 H2 = any(a == "sbp_on2" for a, _ in ARMS)
 def idle(pp): return not any(pp.get(k, 0) for k in ("bounds_placed", "pruned_both_closed", "pruned_by_node_prop", "resolves", "fixed_by_closed_side"))

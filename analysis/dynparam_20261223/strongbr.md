@@ -104,3 +104,14 @@
   - 4T: 中央値 0.144 → 0.155。難しい 13 組では 0.061 → 0.085 で、1.5 倍を超えた組はない。
     易しい問題では、1.5 倍を超えた組が 4T で 6 つある (neos-3083819-nubu 0.40 → 0.93 など)。ただし強分枝をしない対照の drayage-25-23 でも
     0.42 → 0.89 と動くので、4T の揺れの中と見る。
+
+## 6. 既定化 (2026-12-23、利用者の了承「既定化」・HEAD5 の依頼)
+
+- `ENOMOTO_MIP_PLSB` の未設定の既定を `gxu` → `0` にした (`src/mip/plsb.rs` の `plsb_cfg`)。前の形は `ENOMOTO_MIP_PLSB=gxu`。
+- 確かめ (`plsb_default/`、先端 51a7472c5a の上):
+  - check_default: qnet1 (19 → 15)・mik-250-20-75-4 のノード数が変わった (目的値は同じ。2 回解いて同じ)。先端 51a7472c5a の上では 7039 → 5483、
+    同じ日の RR2FIX=WS の既定化と合わせた後は 10283 → 11023。`ref_default.json` を書き直した。ほかの 4 問は一致。`ENOMOTO_MIP_PLSB=gxu` を渡すと前の基準と全部一致する。
+  - fuzz 一式 1T・4T: 15 本ずつすべて rc 0・bad 0・食い違い 0。
+  - cargo test (push_checked)。
+- 判断の経緯は docs/improvement_history.md の同じ日付の項。
+- DYNCOUNT の `sb_stop_lookahead` は、この既定化で lookahead の止めを正しく数えるようになる (PLSB が Some のときに other に入っていた件、1 節)。
