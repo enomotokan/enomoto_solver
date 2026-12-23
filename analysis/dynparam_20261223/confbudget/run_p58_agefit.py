@@ -8,7 +8,7 @@
 import gzip, json, os, subprocess, sys, time
 from pathlib import Path
 D = Path(__file__).resolve().parent
-WT = D.parents[1]
+WT = D.parents[2]
 sys.path.insert(0, str(WT / "scripts"))
 import run_miplib_benchmark as rb  # noqa: E402
 CFGS = {"def": {}, "fnew": {"ENOMOTO_MIP_AGEFIT": "1"}}
