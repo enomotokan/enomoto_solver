@@ -97,6 +97,20 @@ ARMS["nestmin"] = {"ENOMOTO_MIP_SUBMIP_HIGHS": "-sc", "ENOMOTO_T_MIP_SUBMIP_RENS
 if len(sys.argv) > 2 and sys.argv[2] == "nestmin":
     seeds = [int(x) for x in sys.argv[3].split(",")] if len(sys.argv) > 3 else [1]
     JOBS = [(a, 1, s) for s in seeds for a in ("ours", "nestmin", "nestwide")]
+# nestdeep (HEAD5 の依頼、2026-12-22): nestmin では cmflsp50 が解けなかった (時間の枠も要る)。10teams の損と rout の得は外側の -sc から来る (FKBv) ので、
+# -sc を入れ子だけに限り (SUBMIP_HIGHS_DEEP=-c)、時間の枠を片方ずつ・両方広げる。n_fm は -sc なしで枠だけ広げたもの。VERBOSE は付けない。
+# python3 run.py 問題 nestdeep 種,... で d_f・d_m・d_fm・n_fm を 1T で同じ台に並べる
+_N = {"ENOMOTO_T_MIP_SUBMIP_RENS_NODES_MULT": "1"}; _F = {"ENOMOTO_T_MIP_SUBMIP_RENS_TIME_FRAC": "1"}; _M = {"ENOMOTO_T_MIP_SUBMIP_RENS_TIME_MAX": "1e9"}
+_DC = {"ENOMOTO_MIP_SUBMIP_HIGHS_DEEP": "-c"}
+ARMS["d_f"] = {**_DC, **_N, **_F}; ARMS["d_m"] = {**_DC, **_N, **_M}; ARMS["d_fm"] = {**_DC, **_N, **_F, **_M}; ARMS["n_fm"] = {**_N, **_F, **_M}
+# nw_q: nestwide から VERBOSE だけを外したもの (nestdeep の d_fm・n_fm がどちらも 2/5 で nestwide の 5/5 に届かなかったので、外側の -sc が要るのか、
+# VERBOSE が道筋を変えているのかを分ける)。python3 run.py 問題 nw_q 種,...
+ARMS["nw_q"] = {"ENOMOTO_MIP_SUBMIP_HIGHS": "-sc", **_N, **_F, **_M}
+if len(sys.argv) > 2 and sys.argv[2] == "nw_q":
+    JOBS = [("nw_q", 1, int(x)) for x in sys.argv[3].split(",")]
+if len(sys.argv) > 2 and sys.argv[2] == "nestdeep":
+    seeds = [int(x) for x in sys.argv[3].split(",")] if len(sys.argv) > 3 else [1]
+    JOBS = [(a, 1, s) for s in seeds for a in ("d_f", "d_m", "d_fm", "n_fm")]
 # d_fm (FKBv の腕と同じ、コードは変えない): -sc を入れ子 (深さ 2 以上) のサブ MIP だけに限り (SUBMIP_HIGHS_DEEP=-c)、入れ子の RENS の枠を広げる。
 # 外側の根のサブ MIP のカットを短くしないで cmflsp50 が直るかを見る。python3 run.py 問題 dfm 種,... で ours と d_fm を同じ台に並べる
 ARMS["d_fm"] = {"ENOMOTO_MIP_SUBMIP_HIGHS_DEEP": "-c", "ENOMOTO_T_MIP_SUBMIP_RENS_NODES_MULT": "1",
@@ -109,6 +123,8 @@ if len(sys.argv) > 2 and sys.argv[2] == "plunge":
 LOGS = D / os.environ.get("NOINC_LOGS", "logs"); LOGS.mkdir(parents=True, exist_ok=True)
 done = {(r["problem"], r["solver"], r["threads"], r["seed"]) for r in map(json.loads, open(OUT))} if OUT.exists() else set()
 SRC = subprocess.run(["git", "-C", str(WT), "rev-parse", "--short=9", "HEAD"], capture_output=True, text=True).stdout.strip()
+# NOINC_SRC: 拡張を前の版のまま使うとき (先端を取り込んだ後にビルドし直していないとき) の版の記録
+SRC = os.environ.get("NOINC_SRC", SRC)
 GITDIR = Path(subprocess.run(["git", "-C", str(WT), "rev-parse", "--absolute-git-dir"], capture_output=True, text=True).stdout.strip())
 MARK = GITDIR / "measuring"
 MARK.write_text(f"pid {os.getpid()}\nwhat noinc 計測\nstart {time.strftime('%Y-%m-%d %H:%M:%S')}\n")

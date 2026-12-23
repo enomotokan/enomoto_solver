@@ -302,6 +302,17 @@ pub(crate) fn safebd_begin() {
     SAFEBD_SINK.with(|c| *c.borrow_mut() = Some(Arc::new(std::sync::Mutex::new(None))));
 }
 
+/// 試作 `ENOMOTO_MIP_SBCAPLB` (強分枝の子の LP、`crate::mip::solver`): 前の置き場を退けて新しい置き場で記録を始める (戻すのは [`safebd_pop`])。
+/// 根の LP の記録 ([`safebd_begin`]) の最中に呼ばれても、そちらの置き場を壊さない
+pub(crate) fn safebd_push() -> Option<SafebdSink> {
+    SAFEBD_SINK.with(|c| c.replace(Some(Arc::new(std::sync::Mutex::new(None)))))
+}
+
+/// [`safebd_push`] の記録をやめて前の置き場に戻し、記録した下界の最大 (行の数, 下界 (LP の座標、定数を含む)) を返す
+pub(crate) fn safebd_pop(prev: Option<SafebdSink>) -> Option<(usize, f64)> {
+    SAFEBD_SINK.with(|c| c.replace(prev)).and_then(|s| *s.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
 /// [`rootlp_safebd_on`]: 記録をやめ、記録した下界の最大 (行の数, 下界) を返す (別スレッドの写しが後から書いても、もう読まない)
 pub(crate) fn safebd_end() -> Option<(usize, f64)> {
     SAFEBD_SINK.with(|c| c.borrow_mut().take()).and_then(|s| *s.lock().unwrap_or_else(|e| e.into_inner()))
