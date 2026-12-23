@@ -184,6 +184,12 @@ pub trait MipLp: Clone + Send + 'static {
     }
     /// 試作 `ENOMOTO_MIP_LU_EXTEND`: 木の探索に入ったことを知らせる ([`TwoStageLp::set_lu_extend_tree`])。対応しない実装は何もしない。
     fn set_lu_extend_tree(&mut self, _on: bool) {}
+    /// 試作 `ENOMOTO_T_DUAL_TOL_NOISE`: 目的値の格子の刻み ([`TwoStageLp::set_objective_grid`])。対応しない実装は何もしない。
+    fn set_objective_grid(&mut self, _step: Option<f64>) {}
+    /// 節点の下界に使う目的値 ([`TwoStageLp::objective_node`])。対応しない実装は [`Self::objective`]
+    fn objective_node(&self) -> f64 {
+        self.objective()
+    }
 }
 
 macro_rules! forward_impl {
@@ -233,6 +239,12 @@ macro_rules! forward_impl {
 forward_impl!(
     TwoStageLp,
     TwoStageState,
+    fn set_objective_grid(&mut self, step: Option<f64>) {
+        TwoStageLp::set_objective_grid(self, step)
+    },
+    fn objective_node(&self) -> f64 {
+        TwoStageLp::objective_node(self)
+    },
     fn basis_inverse_row_sparse(&mut self, s: usize) -> Vec<(usize, f64)> {
         TwoStageLp::basis_inverse_row_sparse(self, s)
     },
