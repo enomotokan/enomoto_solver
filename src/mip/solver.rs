@@ -10354,8 +10354,16 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
             s.smat.depdrop_aux = (!pre.aux.is_empty()).then(|| pre.aux.clone());
         }
     }
+    // 診断 `ENOMOTO_MIP_DIAG_CLIQACT` ([`super::cliqact`]): 数え専用の表と、根で新しく出た固定の記録はこの求解の列の並びで持つ (再スタートで並びが変わる)
+    let cliqact_main = super::cliqact::on() && !s.params.submip && s.snap.is_none() && s.pool.is_none();
+    if cliqact_main {
+        super::cliqact::begin();
+    }
     let prev_sub = crate::simplex::nb_diag::set_in_sub(s.params.submip);
     let r = s.run();
+    if cliqact_main {
+        super::cliqact::end(&s.dom.global_lo, &s.dom.global_up, s.params.restarts, s.incumbent.as_ref().map(|(_, x)| x.as_slice()));
+    }
     crate::simplex::nb_diag::set_in_sub(prev_sub);
     warm.store(prev, Ordering::Relaxed);
     // `ENOMOTO_MIP_OVERRUN3` の `d` (既定、2026-11-22 から。analysis/mittelmann_ready_20261103/overrun.md): 木を分け合う待ち行列 (`WorkPool`、開いたノードの写し
