@@ -248,3 +248,6 @@ pub(crate) fn line() -> Option<String> {
     }
     Some(format!("DYNCUTS {{{}}}", out.join(",")))
 }
+
+/// `DYNCOUNT {...}` の 1 行に並べる表 (領域の受け口)。この領域は影の結果を別の行 (`DYNCUTS`、[`line`]) に出すので空
+pub(crate) static T: super::dyncount::Table<0> = super::dyncount::Table::new([]);
