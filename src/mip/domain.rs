@@ -672,7 +672,7 @@ impl Domain {
     /// 診断 `ENOMOTO_MIP_LCGMEM` (analysis/savsched_oom_20261211): `from` から後の記録の内訳
     /// [整数列の変更, 連続列の変更, 変更のあった列の数, 1 列の変更の最大, その列, 理由なし (決定) の数]
     pub fn stack_profile(&self, p: &MipProblem, from: usize) -> [u64; 6] {
-        let mut cnt: std::collections::HashMap<usize, u64> = std::collections::HashMap::new();
+        let mut cnt: crate::fixhash::HashMap<usize, u64> = crate::fixhash::HashMap::default();
         let (mut ni, mut nc, mut nd) = (0u64, 0u64, 0u64);
         let mut rs: std::collections::BTreeMap<i32, u64> = Default::default();
         for c in self.stack.iter().skip(from) {
@@ -1928,9 +1928,9 @@ impl Domain {
     pub fn analyze_multi_bumps(&self, p: &MipProblem, start: ConflictStart, max_len: usize, reconv: bool, mut bumps: Option<&mut Vec<(usize, bool)>>, proofs: Option<ProofLookup>) -> Vec<Vec<(usize, bool, f64)>> {
         // 遡れる変更: 行の伝播 (`>= 0`)、試作では双対証明の締め付け (通し番号つき) も
         // カットの写しの表の理由は `cut_reason_budget` 個まで (遡ると決めた変更を覚え、同じ変更は数え直さない)
-        let cut_ok = std::cell::RefCell::new(std::collections::HashSet::<usize>::new());
+        let cut_ok = std::cell::RefCell::new(crate::fixhash::HashSet::<usize>::default());
         let cut_refused = std::cell::Cell::new(false);
-        let proof_ok = std::cell::RefCell::new(std::collections::HashSet::<usize>::new());
+        let proof_ok = std::cell::RefCell::new(crate::fixhash::HashSet::<usize>::default());
         let resolvable = |k: usize| -> bool {
             let r = self.stack[k].reason;
             if r >= 0 {
@@ -2506,9 +2506,9 @@ impl Domain {
         // 覆われると分かった変更は覚える (k が増えると覆いは広がるだけなので、真の結果は使い回せる)。訪れる数は組の長さの 20 倍 + 100 まで
         let rec_minimize = |set: &std::collections::BTreeSet<usize>, lo: usize| -> std::collections::BTreeSet<usize> {
             let mut out = set.clone();
-            let mut yes: std::collections::HashSet<usize> = std::collections::HashSet::new();
+            let mut yes: crate::fixhash::HashSet<usize> = crate::fixhash::HashSet::default();
             // 覆えなかった変更 (12 節で足した)。k が増えると覆えるようになることもあるが、覚えて諦める (除く文字が減るだけで、正しさは変わらない)
-            let mut no: std::collections::HashSet<usize> = std::collections::HashSet::new();
+            let mut no: crate::fixhash::HashSet<usize> = crate::fixhash::HashSet::default();
             let mut visits = 0usize;
             let vcap = 20 * set.len() + 100;
             let cands: Vec<usize> = set.range(..lo).copied().collect();
@@ -2532,7 +2532,7 @@ impl Domain {
                     r
                 };
                 let mut stack: Vec<(usize, Vec<usize>, usize)> = vec![(k, ex0, 0)];
-                let mut on_path: std::collections::HashSet<usize> = std::collections::HashSet::new();
+                let mut on_path: crate::fixhash::HashSet<usize> = crate::fixhash::HashSet::default();
                 let mut ok = true;
                 'dfs: while let Some(top) = stack.last_mut() {
                     if top.2 >= top.1.len() {
@@ -2842,7 +2842,7 @@ impl Domain {
             return None;
         };
         // (列, 側) ごとの記録の位置 (昇順)
-        let mut hist: std::collections::HashMap<(usize, bool), Vec<usize>> = std::collections::HashMap::new();
+        let mut hist: crate::fixhash::HashMap<(usize, bool), Vec<usize>> = crate::fixhash::HashMap::default();
         for (k, c) in self.stack.iter().enumerate() {
             hist.entry((c.col, c.upper)).or_default().push(k);
         }

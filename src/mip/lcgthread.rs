@@ -721,7 +721,7 @@ pub(crate) struct GainW {
     up: Vec<f64>,
     /// 数えた節 (文字の並びのハッシュ)。同じ節を学び直しても除く空間は増えないので 2 回目からは 0 (assign1-5-8 の 4T では、
     /// 20 秒で同じ長さ 3 の節を 29345 回学び直していた)
-    seen: std::collections::HashSet<u64>,
+    seen: crate::fixhash::HashSet<u64>,
     /// 学び直した (2 回目からの) 節の数 (診断)
     dup: u64,
     /// `u`: まだ除いていない割合の見積り (始め 1)。節の重み w を独立と見なし、成果を r·w、r ← r·(1 − w) とする
