@@ -22,7 +22,7 @@ def tlast(it, a):
 items = list(dict.fromkeys(r["item"] for r in R))
 print("項目 | 打ち切り | 段 1 での結果 | Hs | Hb | Os | Osc | Of")
 for it in items:
-    s, p, k = it.split("/"); x = next(y for y in (highs if s == "highs" else ours)(p) if y["k"] == int(k))
+    s, p, k = it.split("/"); s = s.replace("oursc", "ours").replace("highsc", "highs"); x = next(y for y in (highs if s == "highs" else ours)(p) if y["k"] == int(k))
     c = []
     for a in ("Hs", "Hb", "Os", "Osc", "Of"):
         r = next((r for r in R if r["item"] == it and r["arm"] == a), None)

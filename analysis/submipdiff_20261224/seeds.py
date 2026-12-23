@@ -6,9 +6,10 @@ MARK = ROOT / ".git/measuring"; MARK.write_text(f"pid {os.getpid()}\nwhat submip
 R = {(r["item"]): r["cutoff"] for r in map(json.loads, open(D / "res2.jsonl"))}; TL = 30; OUT = D / "res2b.jsonl"
 done = {(r["item"], r["arm"], r["seed"]) for r in map(json.loads, open(OUT))} if OUT.exists() else set()
 env0 = {k: v for k, v in os.environ.items() if not k.startswith(("ENOMOTO_", "HIGHS_"))}; env0["OPENBLAS_NUM_THREADS"] = "1"
-for it in [i for i in R if i.startswith("ours/") and not any(x in i for x in ("dano3", "physician", "p200", "860300/2"))]:
+L = sys.argv[1].split(",") if len(sys.argv) > 1 else None  # 項目を渡せば Os だけを種 1〜4 で
+for it in L or [i for i in R if i.startswith("ours/") and not any(x in i for x in ("dano3", "physician", "p200", "860300/2"))]:
     for s in ("1", "2", "3", "4"):
-        for a in ("Hb", "Os"):
+        for a in ("Os",) if L else ("Hb", "Os"):
             if (it, a, s) in done: continue
             mps = str(W / "dump" / f"{it}.mps"); env = dict(env0)
             if a == "Hb":
