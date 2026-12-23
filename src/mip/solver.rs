@@ -27784,7 +27784,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let d = self.lp.reduced_costs_ref();
         xp("r_d");
         // 診断 `ENOMOTO_MIP_DIAG_CLIQACT` ([`super::cliqact`]、解き方は変えない): 標本のノードで、行と被約費用をクリークで分けて数える
-        if super::cliqact::on() && !self.params.submip && self.snap.is_none() && super::cliqact::sample_node() {
+        // (木は 1T でも写し (`snap`) の側で回るので、写しも数える。数えはスレッドごと)
+        if super::cliqact::on() && !self.params.submip && super::cliqact::sample_node() {
             let nb = |j: usize| match b.col[j] {
                 VarStatus::Lower => Some((true, d[j])),
                 VarStatus::Upper => Some((false, d[j])),

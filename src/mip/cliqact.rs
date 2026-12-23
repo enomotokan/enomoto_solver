@@ -49,11 +49,13 @@ pub(crate) struct Counts {
     pub rc_new: u64,
     /// 被約費用の押し出しの手間 (隣接の文字の数)
     pub rc_work: u64,
+    /// 隣接が多すぎて飛ばした列
+    pub rc_skipped: u64,
 }
 
 thread_local! {
     static GRAPH: std::cell::RefCell<Option<Arc<CliqueGraph>>> = const { std::cell::RefCell::new(None) };
-    static ACC: std::cell::RefCell<[Counts; 2]> = const { std::cell::RefCell::new([Counts { calls: 0, sides: 0, tighter: 0, infeas: 0, fix01: 0, tighten: 0, skipped: 0, work_std: 0, work_clq: 0, rc_cand: 0, rc_std: 0, rc_new: 0, rc_work: 0 }; 2]) };
+    static ACC: std::cell::RefCell<[Counts; 2]> = const { std::cell::RefCell::new([Counts { calls: 0, sides: 0, tighter: 0, infeas: 0, fix01: 0, tighten: 0, skipped: 0, work_std: 0, work_clq: 0, rc_cand: 0, rc_std: 0, rc_new: 0, rc_work: 0, rc_skipped: 0 }; 2]) };
     static SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// 根で新しく出た 0-1 列の固定 (列, 値, 出どころ 0 = 行・1 = 被約費用)。この求解の間だけ持つ
     static ROOT_FIX: std::cell::RefCell<std::collections::BTreeMap<(usize, u8), u8>> = const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
@@ -303,7 +305,7 @@ pub(crate) fn count_rc(p: &MipProblem, glo: &[f64], gup: &[f64], lo: &[f64], up:
         return;
     }
     let g = graph(p, glo, gup);
-    let (mut cand, mut sf, mut nf, mut w) = (0u64, 0u64, 0u64, 0u64);
+    let (mut cand, mut sf, mut nf, mut w, mut sk) = (0u64, 0u64, 0u64, 0u64, 0u64);
     for j in 0..p.n {
         if lo[j] == up[j] || !is_bin(p, lo, up, j) {
             continue;
@@ -321,6 +323,11 @@ pub(crate) fn count_rc(p: &MipProblem, glo: &[f64], gup: &[f64], lo: &[f64], up:
         }
         // x_j を動かした後に成り立つ文字: 下限 (0) から 1 へなら x_j、上限から 0 へなら 1 − x_j
         let u = 2 * j as u32 + if at_lower { 0 } else { 1 };
+        // 隣接の見積もりが `ENOMOTO_T_MIP_DIAG_CLIQACT_RCDEG` (既定 20000) を越える列は飛ばす (nw04 は長い集合分割の行で 3.6e9 文字をたどって時間切れになった)
+        if g.degree_rows(u) > tunable!("ENOMOTO_T_MIP_DIAG_CLIQACT_RCDEG", 20000usize, usize) {
+            sk += 1;
+            continue;
+        }
         let nbrs = g.neighbors_rows(u);
         w += nbrs.len() as u64;
         let mut push = 0.0;
@@ -354,6 +361,7 @@ pub(crate) fn count_rc(p: &MipProblem, glo: &[f64], gup: &[f64], lo: &[f64], up:
         a.rc_std += sf;
         a.rc_new += nf;
         a.rc_work += w;
+        a.rc_skipped += sk;
     });
 }
 
@@ -366,7 +374,7 @@ pub(crate) fn report(tag: &str) {
                 continue;
             }
             eprintln!(
-                "CLIQACT {tag} {}: calls {} sides {} tighter {} infeas {} fix01 {} tighten {} skipped {} work_std {} work_clq {} ratio {:.2} | rc cand {} std {} new {} work {}",
+                "CLIQACT {tag} {}: calls {} sides {} tighter {} infeas {} fix01 {} tighten {} skipped {} work_std {} work_clq {} ratio {:.2} | rc cand {} std {} new {} work {} skipped {}",
                 if k == 0 { "root" } else { "tree" },
                 c.calls,
                 c.sides,
@@ -381,7 +389,8 @@ pub(crate) fn report(tag: &str) {
                 c.rc_cand,
                 c.rc_std,
                 c.rc_new,
-                c.rc_work
+                c.rc_work,
+                c.rc_skipped
             );
         }
     });
