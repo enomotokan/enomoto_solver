@@ -31,7 +31,7 @@
 use super::Solver;
 use crate::mip::lp::VarStatus;
 use crate::mip::lp_api::MipLp;
-use std::collections::{HashMap, HashSet};
+use crate::fixhash::{HashMap, HashSet};
 
 /// 使うか (`ENOMOTO_MIP_ROWKEEP`、既定は `1` (形 t)。"0" か "off" なら使わず、前の 3 つの仕組み (年齢の上限・NODEROWS_ADAPT の割合・TREEROWS の a) に戻る。
 /// 2026-12-22 に既定化 (持ち込み `3` をつなぐ形、analysis/rowkeep_20261222/README.md))

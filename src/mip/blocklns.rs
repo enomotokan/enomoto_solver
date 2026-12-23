@@ -116,7 +116,7 @@ impl Blocks {
         let mut a_ev: Vec<Vec<u32>> = Vec::new();
         let mut ev_a: Vec<Vec<u32>> = vec![Vec::new(); ev_cols.len()];
         if !ev_cols.is_empty() {
-            let mut seen: std::collections::HashSet<Vec<u32>> = std::collections::HashSet::new();
+            let mut seen: crate::fixhash::HashSet<Vec<u32>> = crate::fixhash::HashSet::default();
             let mut mark = vec![false; ev_cols.len()];
             for &i in &res_rows {
                 let mut evs: Vec<u32> = Vec::new();
@@ -167,7 +167,7 @@ impl Blocks {
         }
         let mut b_comp = vec![NONE; n];
         let mut b_cols: Vec<Vec<u32>> = Vec::new();
-        let mut root_id: std::collections::HashMap<u32, u32> = std::collections::HashMap::new();
+        let mut root_id: crate::fixhash::HashMap<u32, u32> = crate::fixhash::HashMap::default();
         for j in 0..n {
             if !in_res[j] {
                 continue;
@@ -189,7 +189,7 @@ impl Blocks {
     /// [`BlockLns::pick`] の軸 A・B と同じたどり方 (種の行はなく、始めの塊を乱数で選ぶ)
     pub(crate) fn grow(&self, axis: usize, want: usize, free: &dyn Fn(usize) -> bool, below: &mut dyn FnMut(usize) -> usize) -> Vec<usize> {
         let mut out: Vec<usize> = Vec::new();
-        let mut taken: std::collections::HashSet<usize> = std::collections::HashSet::new();
+        let mut taken: crate::fixhash::HashSet<usize> = crate::fixhash::HashSet::default();
         let shuffle = |v: &mut Vec<u32>, below: &mut dyn FnMut(usize) -> usize| {
             for i in (1..v.len()).rev() {
                 let k = below(i + 1);

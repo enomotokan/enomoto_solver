@@ -21,7 +21,7 @@
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
-use std::collections::HashSet;
+use crate::fixhash::HashSet;
 
 use crate::sparse::{FaerCsr, csr_row_iter};
 use crate::params::presolve::TOL;
@@ -124,7 +124,7 @@ pub fn find_dominated_rows(n: usize, a: &FaerCsr, g: &FaerCsr, h: &[f64], lb: &[
 
     // dominated_by[p]: p を支配する行 q の一覧 / ever_dominates: 何らかの行を支配した行の集合
     let mut dominated_by: Vec<Vec<usize>> = vec![Vec::new(); m];
-    let mut ever_dominates: HashSet<usize> = HashSet::new();
+    let mut ever_dominates: HashSet<usize> = HashSet::default();
     for (x, y) in pairs {
         if dominates(x, y) {
             dominated_by[y].push(x);
@@ -186,7 +186,7 @@ pub fn find_dominated_sides(n: usize, rows: &[Vec<(usize, f64)>], row_lo: &[f64]
         return (Vec::new(), 0);
     }
     // 列の番号の順に並んでいない行の、並べた写し (係数 0 を除く)
-    let mut unsorted: std::collections::HashMap<usize, Vec<(usize, f64)>> = std::collections::HashMap::new();
+    let mut unsorted: crate::fixhash::HashMap<usize, Vec<(usize, f64)>> = crate::fixhash::HashMap::default();
     for i in 0..m {
         if qual(i) && !rows[i].windows(2).all(|w| w[0].0 < w[1].0) {
             let mut r: Vec<(usize, f64)> = rows[i].iter().copied().filter(|&(_, v)| v != 0.0).collect();
@@ -606,7 +606,7 @@ mod tests {
         }
         let npairs = pairs.len() as u64;
         let mut dominated: BTreeSet<(usize, bool)> = BTreeSet::new();
-        let mut dominating: HashSet<(usize, bool)> = HashSet::new();
+        let mut dominating: HashSet<(usize, bool)> = HashSet::default();
         for (q, p) in pairs {
             if dominates(q, p) {
                 dominated.insert(p);

@@ -17,7 +17,8 @@
 
 use super::problem::MipProblem;
 use std::cmp::Reverse;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
+use crate::fixhash::HashMap;
 
 /// `ENOMOTO_MIP_FACTOR` の値 (`0`・`off` は使わない)
 pub(crate) fn mode() -> Option<&'static str> {
@@ -71,7 +72,7 @@ impl Counter {
     /// `keys` は (k, 鍵, 行)。`keep_rows` なら組ごとの行も持つ
     fn build(keys: &mut [(usize, i64, usize)], keep_rows: bool) -> Counter {
         keys.sort_unstable();
-        let mut c = Counter { cnt: HashMap::new(), top: BTreeSet::new(), rows: HashMap::new() };
+        let mut c = Counter { cnt: HashMap::default(), top: BTreeSet::new(), rows: HashMap::default() };
         let mut s0 = 0;
         for t in 1..=keys.len() {
             if t == keys.len() || (keys[t].0, keys[t].1) != (keys[s0].0, keys[s0].1) {
@@ -390,7 +391,7 @@ pub(crate) fn apply(prob: &MipProblem, verbose: bool, count_only: bool, stop: &d
     let (mut col_lo, mut col_up, mut cost, mut is_int) = (prob.col_lo.clone(), prob.col_up.clone(), prob.cost.clone(), prob.is_int.clone());
     let (mut rows, mut row_lo, mut row_up) = (prob.rows.clone(), prob.row_lo.clone(), prob.row_up.clone());
     // 行ごとに、外す列と足す (新しい列, 係数)
-    let mut add: HashMap<usize, Vec<(usize, f64)>> = HashMap::new();
+    let mut add: HashMap<usize, Vec<(usize, f64)>> = HashMap::default();
     for (t, blk) in blocks.iter().enumerate() {
         let y = n0 + t;
         let (mut lo, mut up) = (0.0f64, 0.0f64);

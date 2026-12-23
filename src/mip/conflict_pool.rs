@@ -35,7 +35,7 @@ pub struct DeepAgg {
     /// 伝播の呼び出し, 調べた衝突, 呼び出しの時点で残っていた衝突の数の和, 伝播の秒 (ナノ秒)
     pub prop: [u64; 4],
     /// 年齢で捨てた衝突の鍵 (使われたことがあるか)
-    removed_keys: Option<std::collections::HashMap<u64, bool>>,
+    removed_keys: Option<crate::fixhash::HashMap<u64, bool>>,
 }
 
 /// 診断 `ENOMOTO_MIP_AGEDIAG` (既定は切、analysis/dynparam_20261223/confbudget.md の 4 節。解き方は変えない): 木の衝突の池の伝播 (列の索引の形) で、
@@ -314,10 +314,10 @@ pub struct LitConflictPool {
     col_index: Vec<Vec<u32>>,
     index_len: usize,
     live_lits: usize,
-    keys: std::collections::HashSet<u64>,
+    keys: crate::fixhash::HashSet<u64>,
     /// 診断 `ENOMOTO_MIP_LCGDUP` ([`super::lcg::lcgdup`]): 捨てた衝突の鍵 → 捨てた訳 (1 = 部分の順位、2 = LBD、3 = 順位 (使われた回数 + 1) / LBD、
     /// 4 = 枠の上書き、5 = 年齢)。`Some` のときだけ記録する
-    pub rm_why: Option<std::collections::HashMap<u64, u8>>,
+    pub rm_why: Option<crate::fixhash::HashMap<u64, u8>>,
     slot_key: Vec<u64>,
     /// 評価済みの印 (呼び出しごとに `stamp` を進める)。
     seen: Vec<u32>,
@@ -457,7 +457,7 @@ impl LitConflictPool {
             col_index: vec![Vec::new(); n],
             index_len: 0,
             live_lits: 0,
-            keys: std::collections::HashSet::new(),
+            keys: crate::fixhash::HashSet::default(),
             rm_why: None,
             slot_key: Vec::new(),
             seen: Vec::new(),
@@ -1649,7 +1649,7 @@ impl LitConflictPool {
                         (ka, ua).cmp(&(kb, ub)).then(if ua { va.total_cmp(&vb) } else { vb.total_cmp(&va) }).then(self.lbd_key(sa).cmp(&self.lbd_key(sb))).then(a.cmp(&b))
                     });
                 } else if fixsort('g') {
-                    let mut first: std::collections::HashMap<(usize, bool), usize> = std::collections::HashMap::new();
+                    let mut first: crate::fixhash::HashMap<(usize, bool), usize> = crate::fixhash::HashMap::default();
                     let grp: Vec<usize> = (0..fixes.len()).map(|i| *first.entry((fixes[i].0, fixes[i].1)).or_insert(i)).collect();
                     ord.sort_by(|&a, &b| {
                         let (_, ua, va, _, sa) = fixes[a];
@@ -1657,7 +1657,7 @@ impl LitConflictPool {
                         grp[a].cmp(&grp[b]).then(if ua { va.total_cmp(&vb) } else { vb.total_cmp(&va) }).then(self.lbd_key(sa).cmp(&self.lbd_key(sb))).then(a.cmp(&b))
                     });
                 } else {
-                    let mut first: std::collections::HashMap<(usize, bool, u64), usize> = std::collections::HashMap::new();
+                    let mut first: crate::fixhash::HashMap<(usize, bool, u64), usize> = crate::fixhash::HashMap::default();
                     let grp: Vec<usize> = (0..fixes.len()).map(|i| *first.entry((fixes[i].0, fixes[i].1, fixes[i].2.to_bits())).or_insert(i)).collect();
                     ord.sort_by_key(|&i| (grp[i], self.lbd_key(fixes[i].4), i));
                 }
