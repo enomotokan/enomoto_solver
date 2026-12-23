@@ -21,8 +21,13 @@
 | 13 | `D2B_AGE` 5 | sweep_cuts.md 3 節 | 5 | 同 | ROWKEEP の物差しに含めるだけで済むかもしれない | 成果は未測定 |
 | 14 | `CUTSEL_HIGHS_MAXPAR` 0.5 | sweep_cuts.md 3 節 | 0.5 | 同 | 同 | 型 (c) の恐れ (F の CUTSEL_MAXPAR と同じ形) |
 | 15 | MPSEP の `P0` 8・`NV` 1 | sweep_cuts.md 3 節 | 8・1 | 同 (通るのは 11 問だけ) | 同 | 当たる問題が少ない |
-| 16 | `ENOMOTO_T_MIP_OBJPROBE_RR_GAP`・`_RR_ROUNDS`・`_RR_TIME_FRAC` (根のカットのループの乱択丸め) | src/mip/solver.rs:37393・37394・37395・37541 (一覧では 36780-36782) | 0.02・10 ラウンド・時間上限 × 0.02 | 既存のログの数 (stage2_HNG2_root の要約): P58 で `OBJPROBE r` は 531 ラウンド・解 26 (5%)。門が判断を変えた問題の数は未数 | ラウンドごとの解の数・暫定解の改善 ÷ 手間 (DET1T `o` で手間)。門 (ギャップ 0.02) で止めた回と、その後に別の発見法が出した改善 | J (OBJPROBE の `p` の門) と同じ OBJPROBE の中にあり近い (こちらは `r`)。1 回の手間が小さく型 (c) の恐れ (J の閉じた理由と同じ)。得が「暫定解が早く出る」だけになりやすい (HEAD5: 当面渡さない、後ろへ回した) |
-| 17 | `ENOMOTO_T_MIP_CUT_TIME_FRAC`・`CUT_MIN_ROUNDS` (根のカットのループの時間の上限と最低ラウンド) | src/mip/separation.rs:2675 (一覧では 2701)・2831・3726 (一覧では 2871) | 全体の 0.1・8 ラウンド | 既存のログの数 (stage2.md): treeinc の既定 63 本 (21 問 × 種 3) で time_cap が 9 本 (14%)。直前 3 ラウンドの伸びはループ全体の中央値 0.016 | 上限に当たった時点の直近の伸び ÷ 手間と、CUTFLAT `a`・`f` が続けた・止めた回数 | M (CUT_STALL・CUT_ROUNDS) と同じループの止め方で近い。M は「もう 1 ラウンドの得は回さなかった木と比べないと分からない」型 (a) で閉じる提案なので、同じ型 (a) の恐れ。CUTFLAT が既に上限の後を成果で決めているので型 (d) の恐れもある。判定の時計は cap_clock (TICKS `w` で手間、1T は決定的) (HEAD5: 当面渡さない、後ろへ回した) |
+| 16 | `DEGEN_BRANCH=l` の真ん中 0.8 (branch+prop) | sweep_branch.md | 0.8 | SWEEP-BRANCH の数え (P58 1T 120 秒・種 1、32 問 4T 120 秒) | 鍵 `b_<名>_j`/`_h`/`_d` | 既に成果で動く仕組みの中の定数 (前に「成果で動く」として外したが、真ん中の値は判断を変えていた) |
+| 17 | 次ノードの見積もり `est_of` の重み 0.5 | sweep_branch.md | 0.5 | 同 | 同 | 成果は未測定 |
+| 18 | `HY_DYNW_MULT` 1 | sweep_branch.md | 1 | 同 | 同 | 成果は未測定 |
+| 19 | `CW_RAMP_MID` 0.69 (σ ≥ 0.5 の切り替えと一緒に) | sweep_branch.md | 0.69 | 同 | 同 | 既に成果で動く仕組みの中の定数 |
+| 20 | LCG の活動度の減衰 0.95 | sweep_branch.md | 0.95 | 同 | 同 | 成果は未測定 |
+| 21 | `ENOMOTO_T_MIP_OBJPROBE_RR_GAP`・`_RR_ROUNDS`・`_RR_TIME_FRAC` (根のカットのループの乱択丸め) | src/mip/solver.rs:37393・37394・37395・37541 (一覧では 36780-36782) | 0.02・10 ラウンド・時間上限 × 0.02 | 既存のログの数 (stage2_HNG2_root の要約): P58 で `OBJPROBE r` は 531 ラウンド・解 26 (5%)。門が判断を変えた問題の数は未数 | ラウンドごとの解の数・暫定解の改善 ÷ 手間 (DET1T `o` で手間)。門 (ギャップ 0.02) で止めた回と、その後に別の発見法が出した改善 | J (OBJPROBE の `p` の門) と同じ OBJPROBE の中にあり近い (こちらは `r`)。1 回の手間が小さく型 (c) の恐れ (J の閉じた理由と同じ)。得が「暫定解が早く出る」だけになりやすい (HEAD5: 当面渡さない、後ろへ回した) |
+| 22 | `ENOMOTO_T_MIP_CUT_TIME_FRAC`・`CUT_MIN_ROUNDS` (根のカットのループの時間の上限と最低ラウンド) | src/mip/separation.rs:2675 (一覧では 2701)・2831・3726 (一覧では 2871) | 全体の 0.1・8 ラウンド | 既存のログの数 (stage2.md): treeinc の既定 63 本 (21 問 × 種 3) で time_cap が 9 本 (14%)。直前 3 ラウンドの伸びはループ全体の中央値 0.016 | 上限に当たった時点の直近の伸び ÷ 手間と、CUTFLAT `a`・`f` が続けた・止めた回数 | M (CUT_STALL・CUT_ROUNDS) と同じループの止め方で近い。M は「もう 1 ラウンドの得は回さなかった木と比べないと分からない」型 (a) で閉じる提案なので、同じ型 (a) の恐れ。CUTFLAT が既に上限の後を成果で決めているので型 (d) の恐れもある。判定の時計は cap_clock (TICKS `w` で手間、1T は決定的) (HEAD5: 当面渡さない、後ろへ回した) |
 
 dc2 の数 (2026-12-23、FVQq、P58 × 種 1 × 1T・120 秒、DYNCOUNT の 19 個の数え、`res_dc2_FVQq.jsonl`、check_default は既定・DYNCOUNT=1 とも一致) で外したもの (型 (d)):
 - `DOMAIN_PROP_WORK_MULT` と下駄 100000: 上限で打ち切った伝播は 8/57 問・呼び出しの 0.04% (4689 / 1298 万、eil33-2 2747・supportcase26 1015・swath1 456 ほか)。
@@ -45,6 +50,8 @@ SWEEP-CUTS (2026-12-23、版 50d897195、sweep_cuts.md) のふるいから 11〜
 unhandled.tsv の直し (SWEEP-CUTS): 既定で通らない `CUTSEL_FC_MIN_REL`/`MAXPAR`・zerohalf の `MIN_VIOL`・`CUT_AGE_*`・`HCM_AGE_LIMIT`・`BG_CUTS_STALL`・`BG_CUTS_WAIT_WIN`/`EPS`。行き先が決まっている `CUT_PHASE2_*`・`CUT_WIDE_*`・`CLIQUE_SIG_*`・`TREE_SEP_PROBE`/`LP_FRAC`/`ROUNDS`・続ける伸び 1.01。
 共通の形 (SWEEP-CUTS、698063859): `sweep_cuts/keys_1t.jsonl`・`keys_4t.jsonl` は問題ごとに 1 行、鍵 `c_<値>_<root|node>_j`/`_h`/`_d` (判定した回・半分で変わる回・2 倍で変わる回)。分枝の領域の `b_<名>_j`/`_h`/`_d` と同じ並び。影で数えた値の `_h`/`_d` は「変わりうる回 × 影で実際に変わった割合」の見積もりで小数、変わりうる回そのものは `_mh`/`_md`。判定しなかった問題には鍵がない (0 とみなす)。ソルバーの DYNCOUNT の行でなく、ログから変換したもの。
 注意 (SWEEP-CUTS): 診断の `ticks::snap`/`restore` は DIAG (TICKFILL の d で手間の合計に入る) を戻しておらず、check_default の 6 問は一致したのに noswot・neos-3083819-nubu で道筋が変わっていた (restore は直して push 済み)。影を使う数えは check_default に加えて P58 の早く解ける問題でも DYNCOUNT=0 と比べること。
+
+SWEEP-BRANCH (2026-12-23、b45895d363、sweep_branch.md・`sweep_branch_ana.py`) のふるいから 16〜20 を足した。次点: `LIT_EXPLAIN_BUDGET` 16。`CW_RAMP_*`・`DEGEN_BRANCH`・`LIT_EXPLAIN_BUDGET` は前に「既に成果で動くもの」として外したが、仕組みの中の定数 (真ん中) は判断を変えていたので戻した。数えで分かるのは判断が変わるかまでで、時間への効きは未測定。branch+prop の数えていない値の理由は sweep_branch.md の末尾。
 
 割り当て済み (2026-12-23 17:05、HEAD5) で外したもの: `PROOF_POOL` → AC (PROOFPOOL)、`POOL_CUTS_PER_NODE` → AD (CONFLEVELS)。
 割り当て済み (2026-12-23 15:49、HEAD5) で外したもの: `CONFLICT_LEVELS` → AA (CONFLEVELS)、`S3PROP_CONT_FRAC` → AB (TABROWS)。
