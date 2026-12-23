@@ -6392,13 +6392,18 @@ thread_local! {
 /// - `x` (HEAD5 の 2026-12-10 の追加、利用者の案「LP プロービングを根の LP の後へ」): 前処理の LP による固定 ([`crate::mip::lp_probe`]) の
 ///   呼び出しだけを飛ばす (`ENOMOTO_MIP_NO_LP_PROBE` と違い、`lp_probe_secs` で入り切りするほかの前処理はそのまま)。根の LP を前処理で一度、
 ///   B&B の根でもう一度解く二度手間を消し、固定は根の後のこのプロービングに任せる
-/// 試作 `ENOMOTO_MIP_ROOTFAIL=<文字>` (既定では使わない、analysis/shiftreg_20261223): 根の LP が二段解法でも内点法でも解けずに諦めるとき
+/// `ENOMOTO_MIP_ROOTFAIL=<文字>` (**既定 `bh`**、2026-12-23 から。`=0`・`off` で切る。analysis/shiftreg_20261223): 根の LP が二段解法でも内点法でも解けずに諦めるとき
 /// ([`Solver::rootfail_rescue`])。`b`: LP の経路 (LP の前処理つき) の双対から丸めに安全なラグランジュの下界を作り、下界 -inf の代わりに使う。
 /// `h`: 期限まで LP を使わない解探し (Feasibility Jump と Local-MIP) を続ける。`f` (試験用): 根の LP を解けなかったものとして扱う。
 /// `*` は `b`・`h` のどちらかがあるか
 pub(crate) fn rootfail(c: char) -> bool {
     static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    V.get_or_init(|| env_str!("ENOMOTO_MIP_ROOTFAIL").filter(|v| !matches!(*v, "" | "0" | "off")).map(|v| v.to_string()))
+    // **未設定は `bh` で既定で使う** (2026-12-23、HEAD5 の判断。根の LP が解けないときだけ働く)。`0`・`off`・空で切る (前の形)
+    V.get_or_init(|| match env_str!("ENOMOTO_MIP_ROOTFAIL") {
+        Some(v) if matches!(v, "" | "0" | "off") => None,
+        Some(v) => Some(v.to_string()),
+        None => Some("bh".to_string()),
+    })
         .as_ref()
         .is_some_and(|v| if c == '*' { v.contains('b') || v.contains('h') } else { v.contains(c) })
 }
@@ -16401,7 +16406,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         )
     }
 
-    /// 試作 `ENOMOTO_MIP_ROOTFAIL` ([`rootfail`]) の LP の経路: 根の LP (今の MIP の LP の行・列の上下限・費用) を、LP の前処理つきの
+    /// `ENOMOTO_MIP_ROOTFAIL` ([`rootfail`]) の LP の経路: 根の LP (今の MIP の LP の行・列の上下限・費用) を、LP の前処理つきの
     /// LP の経路 ([`crate::simplex::solve_lp_dual_with`]) で解いた最適解 (なければ `None`)。[`Self::rootlp_presolve_solve`] と同じ組み立て
     fn root_lp_by_lp_path(&self) -> Option<Vec<f64>> {
         use crate::types::{VarType, VariableData};
@@ -16426,7 +16431,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
     }
 
-    /// 試作 `ENOMOTO_MIP_ROOTFAIL` の `b`: 今の MIP の LP の各列の、行からの含意の上下限 (1 回の走査。無限の境界の列だけに使う)。
+    /// `ENOMOTO_MIP_ROOTFAIL` の `b`: 今の MIP の LP の各列の、行からの含意の上下限 (1 回の走査。無限の境界の列だけに使う)。
     /// LP の実行可能な点はどれもこの範囲に入る (丸めの誤差は相対 1e-9 と絶対 1e-9 で外向きに広げる。ほかの列の境界の和の打ち消しの誤差
     /// `n ε Σ|項|` より十分に大きい)
     fn implied_col_bounds_safe(&self) -> (Vec<f64>, Vec<f64>) {
@@ -16471,7 +16476,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         (il, iu)
     }
 
-    /// 試作 `ENOMOTO_MIP_ROOTFAIL` の `b`: 行の乗数 `pi` (LP の符号: 下側の行で正、上側の行で負) からの、丸めに安全なラグランジュの下界
+    /// `ENOMOTO_MIP_ROOTFAIL` の `b`: 行の乗数 `pi` (LP の符号: 下側の行で正、上側の行で負) からの、丸めに安全なラグランジュの下界
     /// L(π) = Σ_i (π_i > 0 なら π_i lo_i、π_i < 0 なら π_i up_i) + Σ_j min_{l_j <= x_j <= u_j} (c_j - a_j^T π) x_j (目的の定数を除く)。
     /// どの π でも LP の (したがって MIP の) 下界になる。符号の合わない乗数 (無限の側の行) は 0 にする。被約費用は誤差の上限
     /// `e_j = 1.01 (k + 2) ε (|c_j| + Σ|a_ij π_i|)` の幅 [d - e, d + e] のどこでも成り立つ値を取り、無限の境界に向かう列は
@@ -16577,7 +16582,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         lb - (terms as f64 + 2.0) * eps * mag
     }
 
-    /// 試作 `ENOMOTO_MIP_ROOTFAIL` の本体 (根の LP が二段解法でも内点法でも解けずに終わるとき、主の最初の求解だけ)。
+    /// `ENOMOTO_MIP_ROOTFAIL` の本体 (根の LP が二段解法でも内点法でも解けずに終わるとき、主の最初の求解だけ)。
     /// - `b`: LP の経路で根の LP の主と双対を解き ([`Self::root_lp_by_lp_path`]・[`Self::rootlp_dual_by_lp_path`])、双対から丸めに安全な
     ///   ラグランジュの下界 ([`Self::lagrange_bound_safe`]) を作る。目的の定数を足した値を返す (暫定解の値を超えない)
     /// - `h`: 期限まで LP を使わない解探し (Feasibility Jump と Local-MIP を交互。出発点は暫定解、なければ LP の経路の点) を続ける
@@ -19101,7 +19106,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 self.join_fj_thread();
                 let fb = self.root_fail_bound();
-                // 試作 `ENOMOTO_MIP_ROOTFAIL` ([`rootfail`]、既定では使わない、analysis/shiftreg_20261223): LP の経路の双対からの安全な下界と、
+                // `ENOMOTO_MIP_ROOTFAIL` ([`rootfail`]、既定 `bh`、analysis/shiftreg_20261223): LP の経路の双対からの安全な下界と、
                 // 期限までの LP なしの解探し (主の最初の求解だけ。再スタートの後は [`super::restart_lpfail_nocuts`] に任せる)
                 if rootfail('*') && fb == f64::NEG_INFINITY && !self.params.submip && self.params.restarts == 0 && self.snap.is_none() && !self.time_up() {
                     let lb = self.rootfail_rescue();
@@ -23854,7 +23859,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 node_obj = self.lp.objective() + self.p.offset;
                 // 試作 `ENOMOTO_T_DUAL_RANGE_CHECK=4` (案 a、nodesep 5.21): 仕上げで反転しなかった列の利得の合計を下界から引く (刈りにだけ使う)
                 if crate::simplex::slope_intercept_dual::range_slack_mode() && !self.params.submip {
-                    node_obj -= crate::simplex::slope_intercept_dual::take_range_slack();
+                    let sl = crate::simplex::slope_intercept_dual::take_range_slack();
+                    if sl > 0.0 {
+                        let lim = self.prune_limit();
+                        if node_obj >= lim && node_obj - sl < lim {
+                            crate::simplex::slope_intercept_dual::rangechk_note_unpruned();
+                        }
+                        node_obj -= sl;
+                    }
                 }
                 if rs_tree {
                     rs_obj = node_obj;

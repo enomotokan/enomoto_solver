@@ -1122,6 +1122,8 @@ pub(crate) fn rangechk_summary() {
         "RANGECHK: dual simplex iterations {} (polish calls {}, polish iterations {}); range-check flips: polish calls with flips {}, columns flipped {}, polish iterations after a flip {}, of those calls ended by a limit {}",
         v[0], v[1], v[2], v[3], v[4], v[5], v[6]
     );
+    let z: Vec<u64> = RANGECHK_SLACK.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
+    eprintln!("RANGECHK slack: node LPs with a subtracted bound {}, nodes not pruned because of the subtraction {}, max subtracted over TOL*max(1,|obj|) {:.3e}", z[0], z[1], f64::from_bits(z[2]));
     let w: Vec<u64> = RANGECHK_MISSED.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
     eprintln!(
         "RANGECHK missed: checks {}, with a missed gain > 0 {}, sum over TOL*max(1,|obj|) > 1 {}, max ratio {:.3e}",
@@ -1149,7 +1151,21 @@ pub(crate) fn take_range_slack() -> f64 {
 
 /// `ENOMOTO_T_DUAL_RANGE_CHECK=4` か
 pub(crate) fn range_slack_mode() -> bool {
-    tunable!("ENOMOTO_T_DUAL_RANGE_CHECK", 1usize, usize) == 4
+    matches!(tunable!("ENOMOTO_T_DUAL_RANGE_CHECK", 1usize, usize), 4 | 5)
+}
+
+/// 診断 (`RANGECHK slack` の行、`=5`): [引いた LP の数, 引いたせいで刈れなくなったノードの数 (引く前なら刈りの値以上), 目安に対する倍率の最大 (f64 のビット)]
+pub(crate) static RANGECHK_SLACK: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+
+fn rangechk_note_slack(ratio: f64) {
+    use std::sync::atomic::Ordering::Relaxed;
+    RANGECHK_SLACK[0].fetch_add(1, Relaxed);
+    RANGECHK_SLACK[2].fetch_max(ratio.max(0.0).to_bits(), Relaxed);
+}
+
+/// `=4`・`=5`: 引いたせいでノードが刈れなくなった (分枝限定法が呼ぶ)
+pub(crate) fn rangechk_note_unpruned() {
+    RANGECHK_SLACK[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// 打ち切り条件を設定する (`None` で解除)。打ち切りの理由を消す。
@@ -9097,6 +9113,11 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
     // 解として使う LP) では今の形 (`=1`、絶対の `TOL` で反転) のまま
     let range_slack_only = range_check_mode == 4 && RANGE_SLACK_ACTIVE.with(|c| c.get());
     let range_rel = range_rel && !(range_check_mode == 4 && !range_slack_only);
+    // `=5` (試作、nodesep 5.21、HEAD5): `=4` を「その LP で `=1` なら反転していた場合だけ」に絞る。ノードの LP では、`=1` が反転する列
+    // (利得 > `TOL`) を反転せずに、その利得の合計だけを下界から引く。反転の要らない LP では `=1` とまったく同じ (引かない・反転しない)。
+    // ほかの LP は `=1` のまま
+    let range_slack_flips = range_check_mode == 5 && RANGE_SLACK_ACTIVE.with(|c| c.get());
+    let range_rel = range_rel && range_check_mode != 5;
     let mut range_rounds = 0usize;
     rcd_add(1, 1);
 
@@ -9363,7 +9384,14 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
                     let sl: f64 = (0..n_total).map(|j| range_gain(j)).sum();
                     RANGE_SLACK.with(|c| c.set(c.get() + sl));
                 }
-                let range_flips: Vec<usize> = if range_slack_only {
+                if range_slack_flips {
+                    let sl: f64 = (0..n_total).map(|j| range_gain(j)).filter(|&g| g > gain_tol).sum();
+                    if sl > 0.0 {
+                        RANGE_SLACK.with(|c| c.set(c.get() + sl));
+                        rangechk_note_slack(sl / (TOL * obj_abs.max(1.0)));
+                    }
+                }
+                let range_flips: Vec<usize> = if range_slack_only || range_slack_flips {
                     Vec::new()
                 } else if range_sum {
                     // 利得の大きい順 (同じなら列の番号の順) に、残りの合計が目安以下になるまで
