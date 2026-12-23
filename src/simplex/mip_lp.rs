@@ -12,6 +12,7 @@
 
 use super::slope_intercept_dual::{self as sid, ExtControl, ExtStop};
 use super::{freeze_std_matrices, StdForm};
+use crate::mip::dyncount_lp as dcl;
 use crate::mip::lp::{Basis, LpStatus, SolveLimits, VarStatus};
 use crate::types::{LpOptions, Status};
 use std::cell::OnceCell;
@@ -729,6 +730,15 @@ fn lagrange_std_c(std: &StdForm, n: usize, y: &[f64], zero_cost: bool) -> Option
 }
 
 fn ipm_crossover_run(std: &StdForm, sc: Option<&IpmScale>) -> Option<super::SimplexResult> {
+    // 診断 `ENOMOTO_MIP_DYNCOUNT`
+    let t0 = dcl::now();
+    let r = ipm_crossover_run_inner(std, sc);
+    dcl::add(dcl::SEQ + 7, 1);
+    dcl::add_us(dcl::SEQ + 9, t0);
+    r
+}
+
+fn ipm_crossover_run_inner(std: &StdForm, sc: Option<&IpmScale>) -> Option<super::SimplexResult> {
     crate::memguard::trace("race IPM side start");
     let Some(s) = sc else {
         return super::crossover::solve_ipm_crossover(std);
@@ -2352,8 +2362,20 @@ impl TwoStageLp {
             if same1 || SEQ_IPM.with(|c| c.get()) {
                 let nnz: usize = self.rows.iter().map(|r| r.len()).sum();
                 let size = self.std.n_total + nnz;
+                // 診断 `ENOMOTO_MIP_DYNCOUNT` ([`crate::mip::dyncount_lp`])
+                dcl::add(dcl::SEQ, 1);
+                dcl::add(dcl::SEQ + 1 + [25_000, 50_000, 100_000].iter().filter(|&&b| size >= b).count(), 1);
                 if size as f64 >= tunable!("ENOMOTO_T_MIP_G5SEQ_SIZE", 50000.0, f64) {
-                    return self.solve_seq_ipm(lim);
+                    let (it0, t0) = (self.iters, dcl::now());
+                    let st = self.solve_seq_ipm(lim);
+                    if dcl::on() {
+                        let l = (tunable!("ENOMOTO_T_MIP_G5SEQ_C", 0.5, f64) * (self.rows.len() + self.n) as f64).max(100.0) as u64;
+                        let its = self.iters - it0;
+                        dcl::add_us(dcl::SEQ + 8, t0);
+                        dcl::add(dcl::SEQ + 5, (its >= l) as u64);
+                        dcl::add(dcl::SEQ + 6, (2 * its >= l && its < l) as u64);
+                    }
+                    return st;
                 }
             }
         }
@@ -2493,6 +2515,13 @@ impl TwoStageLp {
             let warm = matches!(&self.basis, Some(b) if b.len() == self.rows.len());
             eprintln!("ROOTLP_SCALE: rows {} cols {} range {:.3e} warm {warm} applies {}", self.rows.len(), self.n, coef_range(&self.rows), self.scale_once_applies());
         }
+        if dcl::on() && self.tw.is_none() && (scale_once || !matches!(&self.basis, Some(b) if b.len() == self.rows.len())) {
+            let m = self.rows.len();
+            dcl::add(dcl::SCL, 1);
+            dcl::add(dcl::SCL + 1, (5_000..10_000).contains(&m) as u64);
+            dcl::add(dcl::SCL + 2, (10_000..20_000).contains(&m) as u64);
+            dcl::add(dcl::SCL + 3, (m >= 20_000) as u64);
+        }
         let st = if self.tw.is_some() {
             self.solve_tw(lim)
         } else if (scale_once && self.scale_once_applies())
@@ -2501,6 +2530,7 @@ impl TwoStageLp {
                 && self.rows.len() >= tunable!("ENOMOTO_T_SIMPLEX_SCALE_MIN_M", 10000usize, usize)
                 && self.cold_scale_wanted())
         {
+            dcl::add(dcl::SCL + 4, 1);
             self.solve_scaled(lim)
         } else {
             self.solve_inner(lim)

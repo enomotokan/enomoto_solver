@@ -683,6 +683,8 @@ pub struct Engine {
     /// 決定の列の山 ([`VarHeap`])
     heap: VarHeap,
     inc: f64,
+    /// 数え `ENOMOTO_MIP_DYNCOUNT` ([`super::dyncount_branch`]): 減衰 0.95 を 0.975・0.9 にした活動度の影 (増分, 活動度) と決定の番号
+    dcb_act: Option<Box<([(f64, Vec<f64>); 2], u64)>>,
     phase: Vec<f64>,
     has_cont: bool,
     prop_pos: usize,
@@ -1285,6 +1287,7 @@ impl Engine {
             act: vec![0.0; n],
             heap: VarHeap::new(p, &vec![0.0; n]),
             inc: 1.0,
+            dcb_act: super::dyncount_branch::main_on().then(|| Box::new(([(1.0, vec![0.0; n]), (1.0, vec![0.0; n])], 0))),
             phase,
             has_cont,
             prop_pos: base,
@@ -3345,6 +3348,19 @@ impl Engine {
                 } else {
                     None
                 };
+                if let Some(sh) = self.dcb_act.as_mut() {
+                    for ((si, sa), g) in sh.0.iter_mut().zip([0.975, 0.9]) {
+                        sa.resize(p.n, 0.0);
+                        for (j, _) in bumps.iter() {
+                            sa[*j] += *si;
+                        }
+                        *si /= g;
+                        if *si > 1e100 {
+                            sa.iter_mut().for_each(|a| *a *= 1e-100);
+                            *si *= 1e-100;
+                        }
+                    }
+                }
                 for (j, _) in bumps {
                     act[j] += inc;
                     if act[j] > 1e100 {
@@ -3590,6 +3606,7 @@ impl Engine {
                         wall_net.set(wall_net.get().map(|w| w + kw.elapsed()));
                         eprintln!("MIP: KNUTH restart conflicts {} ticks {:.4e} log2R {:.3} mean depth {:.2} dead {:.3} dive ticks {:.3e}", out.conflicts, used(), lr, md, dead, kt);
                     }
+                    super::dyncount_branch::rec_main(super::dyncount_branch::K::Luby, true, true);
                     restart_i += 1;
                     next_restart = out.conflicts + self.restart_unit * luby(restart_i);
                     out.restarts += 1;
@@ -3833,6 +3850,19 @@ impl Engine {
                             Some(_) => heap.pop(&act),
                         }
                     };
+                }
+            }
+            // 数え: 減衰を変えた影の活動度で選ぶ列が変わるか (走査するので 16 回に 1 回)
+            if let (Some(sh), Some(b), true) = (self.dcb_act.as_mut(), best, bin.is_empty()) {
+                sh.1 += 1;
+                if sh.1 % 16 == 0 {
+                    let mut df = [false; 2];
+                    for (x, (_, sa)) in df.iter_mut().zip(sh.0.iter_mut()) {
+                        sa.resize(p.n, 0.0);
+                        // 既定で選んだ列より高い (同じなら番号の小さい) 自由な整数列があるか
+                        *x = (0..p.n).any(|j| p.is_int[j] && d.lo[j] < d.up[j] && (sa[j] > sa[b] || (sa[j] == sa[b] && j < b)));
+                    }
+                    super::dyncount_branch::rec_main(super::dyncount_branch::K::Vsids, df[0], df[1]);
                 }
             }
             // `E`: 試行の最初の決定は、まだ最初に試していない列から (活動度の順。脇に置いた列は山に戻す)
@@ -4132,6 +4162,10 @@ impl Engine {
             for c in out.learned.drain(..).chain(out.learned_img.drain(..)) {
                 self.held.push((issued, c));
             }
+        }
+        if out.conflicts > c0 {
+            // 区切りの終わりで、次の再スタートまでの衝突の半分を過ぎていた (半分の単位なら再スタートしていた)
+            super::dyncount_branch::rec_main(super::dyncount_branch::K::Luby, 2 * (next_restart - out.conflicts.min(next_restart)) <= self.restart_unit * luby(restart_i), false);
         }
         self.restart_i = restart_i;
         self.next_restart = next_restart;
