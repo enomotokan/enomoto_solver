@@ -16,11 +16,11 @@
 | 8 | `SHIFTPROP_BACKTRACKS` 20 | sweep_pre.md 6 節 | 20 | 同: サブ MIP の 56% (17 問) が上限であきらめる | 伝播の手間の上限だけにする案 | サブ MIP の中の値 |
 | 9 | 木のランダム丸めの予算 /20 + 10000 | sweep_pre.md 6 節 | /20 + 10000 | 同: 外側の成功は 7/14785 回 | 外側の木では回さず、サブ MIP では予算なしにする案 | 型 (b) に近い (外側の得がほぼ 0) |
 | 10 | `scip_heur_ok` 0.01 | sweep_pre.md 6 節 | 0.01 | 同 | 暫定解がないときだけ回す案 | 成果は未測定 |
-| 11 | `PATH_AGG_MAX_LEN` 6 (cuts) | sweep_cuts.md 3 節 | 6 | SWEEP-CUTS の数え (P58 種 1・1T 120 秒、版 50d897195) | 半分・2 倍で判断が変わる回 ÷ 判定 (3 節) | 成果は未測定 |
-| 12 | `NODE_CUT_MAXLEN_MIN` 50 | sweep_cuts.md 3 節 | 50 | 同 | 同 | 成果は未測定 |
-| 13 | `D2B_AGE` 5 | sweep_cuts.md 3 節 | 5 | 同 | ROWKEEP の物差しに含めるだけで済むかもしれない | 成果は未測定 |
+| 11 | `PATH_AGG_MAX_LEN` 6 (cuts) | sweep_cuts.md 3 節 | 6 | SWEEP-CUTS の数え (P58 種 1・1T 120 秒、版 50d897195) | 半分・2 倍で判断が変わる回 ÷ 判定 (3 節) | 成果は未測定 → **閉じた** (型 (c)、既定のまま、ceil_cuts.md、SWEEP-CUTS): 1T 300 秒 15 問 × 種 1〜3 で 3 は 1.152 [0.956, 1.481]・12 は 1.134 [1.041, 1.235]、問題ごとに選ぶ天井 (一つ抜き) 1.036 [0.967, 1.121] |
+| 12 | `NODE_CUT_MAXLEN_MIN` 50 | sweep_cuts.md 3 節 | 50 | 同 | 同 | 成果は未測定 → **閉じた** (型 (c)、既定のまま、ceil_cuts.md): 25 は 0.998 [0.880, 1.175]・100 は 1.009 [0.955, 1.065]、天井 0.964 [0.896, 1.026] |
+| 13 | `D2B_AGE` 5 | sweep_cuts.md 3 節 | 5 | 同 | ROWKEEP の物差しに含めるだけで済むかもしれない | 成果は未測定 (担当 JCST) |
 | 14 | `CUTSEL_HIGHS_MAXPAR` 0.5 | sweep_cuts.md 3 節 | 0.5 | 同 | 同 | 型 (c) の恐れ (F の CUTSEL_MAXPAR と同じ形) → CONFLEVELS が型 (c) で閉じる案 (HEAD5 の判断待ち、highsmaxpar.md): 1T 300 秒 16 問 × 種 1〜3 (mc11・timtab1 を除く) で 0.25/0.5 0.996 [0.932, 1.050] (種ごと 0.970・0.998・1.020)、1.0/0.5 1.029 [0.993, 1.065] (1.046・1.038・1.003)。4T なし、試作なし |
-| 15 | MPSEP の `P0` 8・`NV` 1 | sweep_cuts.md 3 節 | 8・1 | 同 (通るのは 11 問だけ) | 同 | 当たる問題が少ない |
+| 15 | MPSEP の `P0` 8・`NV` 1 | sweep_cuts.md 3 節 | 8・1 | 同 (通るのは 11 問だけ) | 同 | 当たる問題が少ない (担当なし、2026-12-23 23:48) |
 | 16 | `DEGEN_BRANCH=l` の真ん中 0.8 (branch+prop) | sweep_branch.md | 0.8 | SWEEP-BRANCH の数え (P58 1T 120 秒・種 1、32 問 4T 120 秒) | 鍵 `b_<名>_j`/`_h`/`_d` | 既に成果で動く仕組みの中の定数 (前に「成果で動く」として外したが、真ん中の値は判断を変えていた) (Ei45 が天井を計測中: 判断がよく変わる 15 問 × 種 1〜3 × 1T 300 秒、analysis/brceil_20261223/) |
 | 17 | 次ノードの見積もり `est_of` の重み 0.5 | sweep_branch.md | 0.5 | 同 | 同 | 成果は未測定 |
 | 18 | `HY_DYNW_MULT` 1 | sweep_branch.md | 1 | 同 | 同 | 成果は未測定 (Ei45 が天井を計測中: 判断がよく変わる 15 問 × 種 1〜3 × 1T 300 秒、analysis/brceil_20261223/) |
@@ -50,6 +50,7 @@ pre+root+heur で数えていないもの: 4T だけの 17 個、run:2.0、hnf_p
 SWEEP-CUTS (2026-12-23、版 50d897195、sweep_cuts.md) のふるいから 11〜15 を足した (既定で通る 53 個を P58 1T 120 秒・種 1、4T だけの値は 4T 60 秒で数えた。試作・腕の比べなし)。次点: `CLIQUE_EXTEND_MIN_FRAC`・`MCF_CLUSTERS`。`STALL_NFRAC` 0.9 は候補 M の判定の中の値、`POOL_ROUNDS` 2 は候補 AD へ。
 unhandled.tsv の直し (SWEEP-CUTS): 既定で通らない `CUTSEL_FC_MIN_REL`/`MAXPAR`・zerohalf の `MIN_VIOL`・`CUT_AGE_*`・`HCM_AGE_LIMIT`・`BG_CUTS_STALL`・`BG_CUTS_WAIT_WIN`/`EPS`。行き先が決まっている `CUT_PHASE2_*`・`CUT_WIDE_*`・`CLIQUE_SIG_*`・`TREE_SEP_PROBE`/`LP_FRAC`/`ROUNDS`・続ける伸び 1.01。
 共通の形 (SWEEP-CUTS、698063859): `sweep_cuts/keys_1t.jsonl`・`keys_4t.jsonl` は問題ごとに 1 行、鍵 `c_<値>_<root|node>_j`/`_h`/`_d` (判定した回・半分で変わる回・2 倍で変わる回)。分枝の領域の `b_<名>_j`/`_h`/`_d` と同じ並び。影で数えた値の `_h`/`_d` は「変わりうる回 × 影で実際に変わった割合」の見積もりで小数、変わりうる回そのものは `_mh`/`_md`。判定しなかった問題には鍵がない (0 とみなす)。ソルバーの DYNCOUNT の行でなく、ログから変換したもの。
+読み (SWEEP-CUTS、ceil_cuts.md): 採るカットが木の 52% のラウンドで変わる値でも秒の得は出なかった。「半分・2 倍で変わる割合」の大きさは得の見込みの順には使えない (当たらない値を外す篩としてだけ使う)。
 注意 (SWEEP-CUTS): 診断の `ticks::snap`/`restore` は DIAG (TICKFILL の d で手間の合計に入る) を戻しておらず、check_default の 6 問は一致したのに noswot・neos-3083819-nubu で道筋が変わっていた (restore は直して push 済み)。影を使う数えは check_default に加えて P58 の早く解ける問題でも DYNCOUNT=0 と比べること。
 
 SWEEP-BRANCH (2026-12-23、b45895d363、sweep_branch.md・`sweep_branch_ana.py`) のふるいから 16〜20 を足した。次点: `LIT_EXPLAIN_BUDGET` 16。`CW_RAMP_*`・`DEGEN_BRANCH`・`LIT_EXPLAIN_BUDGET` は前に「既に成果で動くもの」として外したが、仕組みの中の定数 (真ん中) は判断を変えていたので戻した。数えで分かるのは判断が変わるかまでで、時間への効きは未測定。branch+prop の数えていない値の理由は sweep_branch.md の末尾。
