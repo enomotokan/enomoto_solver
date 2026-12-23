@@ -1,0 +1,359 @@
+From ff2acbbb90bc3003c7a74887c5dccf9159c1990a Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 03:28:47 +0000
+Subject: [PATCH] =?UTF-8?q?=E8=A9=A6=E4=BD=9C=20ENOMOTO=5FMIP=5FROWKEEP=20?=
+ =?UTF-8?q?=E3=81=AE=E6=96=87=E5=AD=97=20r=E3=83=BBc=20(=E6=97=A2=E5=AE=9A?=
+ =?UTF-8?q?=E3=81=AF=E5=88=87):=20r=20=3D=20=E8=A1=8C=E3=82=92=E5=A4=96?=
+ =?UTF-8?q?=E3=81=99=201=20=E5=9B=9E=E3=81=AE=E8=B2=BB=E7=94=A8=20R=20(?=
+ =?UTF-8?q?=E8=A1=8C=E3=81=8C=E5=A4=89=E3=82=8F=E3=81=A3=E3=81=9F=E5=BE=8C?=
+ =?UTF-8?q?=E3=81=AE=E6=9C=80=E5=88=9D=E3=81=AE=20LU=20=E3=81=AE=E5=88=86?=
+ =?UTF-8?q?=E8=A7=A3=20+=20=E6=A8=99=E6=BA=96=E5=BD=A2=E3=81=AE=E4=BD=9C?=
+ =?UTF-8?q?=E3=82=8A=E7=9B=B4=E3=81=97=E3=81=AE=E6=89=8B=E9=96=93=E3=81=AE?=
+ =?UTF-8?q?=E5=B9=B3=E5=9D=87=E3=80=81=E5=A4=96=E3=81=97=E3=81=A6=E3=81=99?=
+ =?UTF-8?q?=E3=81=90=E8=B6=B3=E3=81=99=E3=81=A8=E3=81=8D=E3=81=AF=E6=A8=99?=
+ =?UTF-8?q?=E6=BA=96=E5=BD=A2=E3=81=AE=E5=88=86=E3=81=A0=E3=81=91)=20?=
+ =?UTF-8?q?=E3=81=AB=E3=80=81=E5=A4=96=E3=81=99=E8=A1=8C=E3=81=AE=20(H=20?=
+ =?UTF-8?q?=E2=88=92=20B)=20=E3=81=AE=E5=92=8C=E3=81=8C=E5=B1=8A=E3=81=8F?=
+ =?UTF-8?q?=E3=81=A8=E3=81=8D=E3=81=A0=E3=81=91=E5=A4=96=E3=81=99=E3=80=82?=
+ =?UTF-8?q?c=20=3D=20=E5=88=86=E9=9B=A2=E3=81=A7=E3=81=BE=E3=81=9F?=
+ =?UTF-8?q?=E5=8A=A0=E3=82=8F=E3=81=A3=E3=81=9F=E8=A1=8C=E3=81=AE=E5=BE=8C?=
+ =?UTF-8?q?=E3=81=AE=E8=A7=A3=E3=81=8D=E7=9B=B4=E3=81=97=E3=81=AE=E6=89=8B?=
+ =?UTF-8?q?=E9=96=93=E3=82=82=E6=88=BB=E3=81=99=E6=90=8D=20c=CC=84=20?=
+ =?UTF-8?q?=E3=81=AB=E5=85=A5=E3=82=8C=E3=82=8B?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+HEAD5 の依頼 (2026-12-23、analysis/rowkeep_20261222 の rb・tn)。既定 (文字なし) の道筋は変えない。
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01HrNYnGGo5mxHR8tfvjtQnU
+---
+ src/mip/rowkeep.rs    | 113 +++++++++++++++++++++++++++++++++++++++++-
+ src/mip/separation.rs |   6 +++
+ src/mip/solver.rs     |   2 +
+ src/simplex/lu.rs     |   4 ++
+ src/simplex/mip_lp.rs |   4 ++
+ src/ticks.rs          |  35 +++++++++++++
+ 6 files changed, 163 insertions(+), 1 deletion(-)
+
+diff --git a/src/mip/rowkeep.rs b/src/mip/rowkeep.rs
+index 6e80e53277..457bdf7aac 100644
+--- a/src/mip/rowkeep.rs
++++ b/src/mip/rowkeep.rs
+@@ -65,6 +65,30 @@ pub(crate) fn has(c: char) -> bool {
+     val().is_some_and(|v| if c == 't' { !v.contains('o') } else { v.contains(c) })
+ }
+ 
++/// 試作の文字 `r` (`ENOMOTO_MIP_ROWKEEP=1r`、既定は切。HEAD5 の依頼 2026-12-23、analysis/rowkeep_20261222 の rb): 行を外す 1 回の呼び出しの
++/// 費用 R を判定に入れる。行ごとの H ≥ B は今までどおりで、その行の (H − B) の和が R に届いたときだけまとめて外す (届かなければ外さず、
++/// H が積もってから外す)。R は、行が変わった後の LP の費用の観測の平均 ([`crate::ticks::rkr_sums`]: 標準形の作り直しの手間 + その後の最初の
++/// LU の分解の手間) で、外した後にすぐ行を足す呼び出し (足す前・ノードの分離の前の年齢の片づけ) では、どのみち足すときに分解し直すので
++/// 標準形の作り直しの分だけにする。観測がないうちは R = 0 (今までどおり)。新しい決め打ちの値はない
++pub(crate) fn rkr_on() -> bool {
++    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *V.get_or_init(|| val().is_some_and(|v| v.contains('r')))
++}
++
++/// 試作の文字 `c` (`ENOMOTO_MIP_ROWKEEP=1c`、既定は切。HEAD5 の依頼 2026-12-23、analysis/rowkeep_20261222 の tn): 戻す 1 本あたりの損 c̄ に、
++/// プールのラウンドで戻した行だけでなく、分離でまた加わった (外した行の鍵と同じ) 行の後の解き直しの手間も入れる。分離のラウンドで足した行のうち
++/// 戻った行の割合で、足してから次のノードの LP の結果までの手間を按分し、c̄ の分子 (手間) と分母 (行の数) に足す
++/// (伸び Δ は新しいカットの分と分けられないので入れない。木の交換比 g などほかの見積りは変えない)。新しい決め打ちの値はない
++pub(crate) fn sepc_on() -> bool {
++    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *V.get_or_init(|| val().is_some_and(|v| v.contains('c')))
++}
++
++/// [`rkr_on`] の観測を数えるか (主の求解のスレッドで、サブ MIP の外)
++pub(crate) fn rkr_count() -> bool {
++    rkr_on() && !super::in_submip_thread()
++}
++
+ /// 診断 `ENOMOTO_MIP_ROWKEEP_TRACE=1`: 外した・戻った行を 1 本ずつ時間の順に `RKT` の行で出す (HEAD5 の依頼 2026-12-22、
+ /// 行ごとに外した回数・戻った回数と、外した時点の H・B を突き合わせるため)
+ pub(crate) fn trace() -> bool {
+@@ -157,6 +181,18 @@ pub(crate) struct RowKeep {
+     /// [外した行, そのうちプールにない行, 外した回 (呼び出し), H を数えた回, LP の行の和, LP の行の最大, 戻った (分離でまた加わった),
+     /// 外した時点別 (年齢・取り出し・足す前), 木の中で外したカットの行 (どの仕組みでも)]
+     pub(super) stats: [f64; 11],
++    /// 試作の文字 `r`: 外したすぐ後に行を足す ([`Solver::add_cut_rows`]) 呼び出しの中か (外す側の費用 R が標準形の作り直しだけになる)
++    pub(crate) add_next: bool,
++    /// 試作の文字 `r`: 木で最初に外そうとしたときの [`crate::ticks::rkr_sums`] (根の分を除く)
++    rkr_base: Option<[f64; 3]>,
++    /// 試作の文字 `c`: プールのラウンドの中か (その足しはプールのラウンドの観測 [`Solver::rk_round_obs`] に入るので、`c` では数えない)
++    pub(crate) in_pool: bool,
++    /// 試作の文字 `c`: 分離で戻った行を足した後、次の LP の結果を待つ (足した時点の手間, 戻った行, 足した行)
++    sep_pend: Option<(f64, u64, u64)>,
++    /// 試作の文字 `c`: 分離で戻った行の観測 [手間の按分の和, 戻った行の和, 観測の数]
++    sep: [f64; 3],
++    /// 試作の文字 `r`: [外す行があったが R に届かず外さなかった呼び出し, その行の数, 外した呼び出し, R の平均の和 (外した呼び出しの分)]
++    rkr_stat: [f64; 4],
+ }
+ 
+ impl<L: MipLp> Solver<'_, L> {
+@@ -172,7 +208,8 @@ impl<L: MipLp> Solver<'_, L> {
+         let (gp, wp) = if nr > 0.0 { (gr / nr, wr / nr) } else { (0.0, 0.0) };
+         let g = if wt + wp > 0.0 { (gt + gp) / (wt + wp) } else { 0.0 };
+         let weak = if g > 0.0 { gr / g } else { 0.0 };
+-        let cbar = if has('m') { (wr + wbar) / (kr + 1.0) + if nr > 0.0 { weak / nr } else { 0.0 } } else { (wr + weak + wbar) / (kr + 1.0) };
++        let [ws, ks, _] = if sepc_on() { rk.sep } else { [0.0; 3] };
++        let cbar = if has('m') { (wr + ws + wbar) / (kr + ks + 1.0) + if nr > 0.0 { weak / nr } else { 0.0 } } else { (wr + ws + weak + wbar) / (kr + ks + 1.0) };
+         (pbar, cbar)
+     }
+ 
+@@ -211,6 +248,13 @@ impl<L: MipLp> Solver<'_, L> {
+         h >= (n + pbar) / (n + 1.0) * cbar
+     }
+ 
++    /// 試作の文字 `r`: 外すと決めた行 `i` (カットの番号 `id`) の H − B (B は [`Self::rk_due`] と同じ (n + p̄) / (n + 1) × c̄)
++    fn rk_excess(&self, i: usize, id: u64, pbar: f64, cbar: f64) -> f64 {
++        let h = self.rk.h.get(&id).copied().unwrap_or(0.0);
++        let n = self.rk_row_key(i).and_then(|k| self.rk.back.get(&k)).copied().unwrap_or(0) as f64;
++        (h - (n + pbar) / (n + 1.0) * cbar).max(0.0)
++    }
++
+     /// LP の行 `i` を外す前に呼ぶ: プールにあれば外した行として覚える (診断の表に、外した時点の H / B とノードの数の段を付ける)
+     fn rk_mark_removed(&mut self, i: usize, pbar: f64, cbar: f64) {
+         self.rk.stats[0] += 1.0;
+@@ -290,6 +334,34 @@ impl<L: MipLp> Solver<'_, L> {
+         if cnt == 0 {
+             return 0;
+         }
++        // 試作の文字 `r`: 外す行の (H − B) の和が、外す 1 回の費用 R に届かなければ外さない
++        if rkr_on() {
++            let now = crate::ticks::rkr_sums();
++            let base = *self.rk.rkr_base.get_or_insert(now);
++            let n = now[2] - base[2];
++            let r = if n > 0.0 {
++                let std = (now[0] - base[0]) / n;
++                let lu = (now[1] - base[1]) / n;
++                if at == 9 || self.rk.add_next { std } else { std + lu }
++            } else {
++                0.0
++            };
++            if r > 0.0 {
++                let mut ex = 0.0;
++                for i in m0..mr {
++                    if remove[i] {
++                        ex += self.rk_excess(i, self.cut_ids[i - m0], pbar, cbar);
++                    }
++                }
++                if ex < r {
++                    self.rk.rkr_stat[0] += 1.0;
++                    self.rk.rkr_stat[1] += cnt as f64;
++                    return 0;
++                }
++            }
++            self.rk.rkr_stat[2] += 1.0;
++            self.rk.rkr_stat[3] += r;
++        }
+         // `NODEROWS_ADAPT` の `3` (再スタートの持ち込みを、既定の年齢の上限に届いていない外した行に絞る): ROWKEEP が年齢の時点 (7)・
+         // 足す前 (9) で外した行も、取り出したときの片づけ ([`Solver::node_cleanup_rows`]) と同じく外したときの年齢を記録する
+         // (記録しないと、片づけで外した行しか持ち込まれない)
+@@ -315,6 +387,7 @@ impl<L: MipLp> Solver<'_, L> {
+         if !(on() || diag()) || self.params.submip || self.nodes == 0 {
+             return;
+         }
++        self.rk_sep_close();
+         let mr = self.lp.num_rows();
+         self.rk.stats[3] += 1.0;
+         self.rk.stats[4] += mr as f64;
+@@ -458,8 +531,21 @@ impl<L: MipLp> Solver<'_, L> {
+ 
+     /// LP で刈られたノード (目的の上限 `ObjectiveBound`・実行不能 `infeasible`) の後: 戻した行のうち LP にあるものを、
+     /// 証明に使われたか (目的の上限なら行の双対値、実行不能なら Farkas の重みが 0 でない) で張り付きと同じに数える (HEAD5 の指摘 2026-12-22)
++    /// 試作の文字 `c`: 分離で戻った行を足した後の LP の結果が出た (ノードの LP の後・LP で切れたとき)
++    fn rk_sep_close(&mut self) {
++        if let Some((tk, nr, na)) = self.rk.sep_pend.take() {
++            let w = (crate::ticks::total() - tk).max(0.0);
++            self.rk.sep[0] += w * nr as f64 / na.max(1) as f64;
++            self.rk.sep[1] += nr as f64;
++            self.rk.sep[2] += 1.0;
++        }
++    }
++
+     pub(super) fn rk_observe_pruned(&mut self, infeasible: bool) {
+         let _tm = tm(4);
++        if on() && !self.params.submip {
++            self.rk_sep_close();
++        }
+         if !on() || self.params.submip || self.rk.probe.is_empty() {
+             return;
+         }
+@@ -537,6 +623,7 @@ impl<L: MipLp> Solver<'_, L> {
+         // 加える行の番号は next_cut_id から順に付く。先に LP とカットの番号の長さを合わせておく
+         // ([`Solver::add_cut_rows`] の中の sync_cut_age が、ほかの道で加わった行に先に番号を振ると、見込んだ番号がずれる)
+         self.sync_cut_age();
++        let mut nret = 0u64;
+         for (j, (c, _, up)) in rows.iter().enumerate() {
+             if !up.is_finite() {
+                 continue;
+@@ -548,6 +635,9 @@ impl<L: MipLp> Solver<'_, L> {
+                 s.sort_by_key(|&(j, _)| j);
+                 key = crate::mip::separation::pool_key(&s, *up);
+             }
++            if self.rk.pend.contains_key(&key) || self.rk.out.contains_key(&key) {
++                nret += 1;
++            }
+             if let Some((hb, nd)) = self.rk.pend.remove(&key) {
+                 if trace() {
+                     eprintln!("RKT add {} {:016x} id {} cut_ids {} lp_cut_rows {} at {}", self.nodes, key, id, self.cut_ids.len(), self.lp.num_rows() - self.p.m, std::panic::Location::caller());
+@@ -569,6 +659,13 @@ impl<L: MipLp> Solver<'_, L> {
+                 }
+             }
+         }
++        // 試作の文字 `c`: 分離で戻った行を足した (次の LP の結果で手間を按分する。結果の前にまた足せば、足した時点は最初のまま数を足す)
++        if sepc_on() && nret > 0 && !self.rk.in_pool && !self.params.submip {
++            let tk = crate::ticks::total();
++            let e = self.rk.sep_pend.get_or_insert((tk, 0, 0));
++            e.1 += nret;
++            e.2 += rows.len() as u64;
++        }
+     }
+ 
+     /// 普通のノードの最初の LP: 下界の伸び `gain` とそこまでの手間 `w` (木の交換比 g)
+@@ -664,6 +761,20 @@ impl<L: MipLp> Solver<'_, L> {
+             s[10], s[0], s[1], s[7], s[8], s[9], s[2], self.rk.ret, s[6], self.rk.gone, self.rk.out.len(), self.rk.checks, pbar, cbar, nr, kr, wr, gr, nt, gt, wt,
+             if s[3] > 0.0 { s[4] / s[3] } else { 0.0 }, s[5], s[3], self.rk.capped
+         );
++        if sepc_on() {
++            let [ws, ks, ns] = self.rk.sep;
++            eprintln!("MIP: ROWKEEP c: separation returns observed {} rows {} work {:.4e} (per row {:.4e}) | pool rounds rows {} work {:.4e}", ns, ks, ws, if ks > 0.0 { ws / ks } else { 0.0 }, self.rk.round[2], self.rk.round[0]);
++        }
++        if rkr_on() {
++            let now = crate::ticks::rkr_sums();
++            let b = self.rk.rkr_base.unwrap_or(now);
++            let n = now[2] - b[2];
++            let st = self.rk.rkr_stat;
++            eprintln!(
++                "MIP: ROWKEEP r: events {} std rebuild work mean {:.4e} first LU build work mean {:.4e} | calls kept (below R) {} rows {} | calls removed {} mean R {:.4e}",
++                n, if n > 0.0 { (now[0] - b[0]) / n } else { 0.0 }, if n > 0.0 { (now[1] - b[1]) / n } else { 0.0 }, st[0], st[1], st[2], if st[2] > 0.0 { st[3] / st[2] } else { 0.0 }
++            );
++        }
+         if on() {
+             // 診断: 外した時点の H / B の段 (1〜2、2〜4、4〜8、8 以上) とノードの数の段 (2^k〜) ごとの 外した/戻った、
+             // ln(手間) を ln(LP の非零) に回帰した傾き β (手間 ∝ 非零^β なら H の按分の当てはまり)
+diff --git a/src/mip/separation.rs b/src/mip/separation.rs
+index 66dbda97f2..49b469d1bb 100644
+--- a/src/mip/separation.rs
++++ b/src/mip/separation.rs
+@@ -7439,7 +7439,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             for (c, _, r) in &rows {
+                 self.add_to_pool(c, *r);
+             }
++            self.rk.add_next = true;
+             self.remove_aged_cuts();
++            self.rk.add_next = false;
+         }
+         self.tr_make_room(rows.len());
+         self.add_cut_rows(&rows);
+@@ -7495,7 +7497,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         for (c, _, r) in &rows {
+             self.add_to_pool(c, *r);
+         }
++        self.rk.add_next = true;
+         self.remove_aged_cuts();
++        self.rk.add_next = false;
+         self.add_cut_rows(&rows);
+         if sl_on {
+             self.sep.sl.bind(self.next_cut_id);
+@@ -7547,7 +7551,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             for (c, _, r) in &rows {
+                 self.add_to_pool(c, *r);
+             }
++            self.rk.add_next = true;
+             self.remove_aged_cuts();
++            self.rk.add_next = false;
+         }
+         self.add_cut_rows(&rows);
+         true
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index 795dc05eab..2577a4271d 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -24786,7 +24786,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                     // 試作 `ENOMOTO_MIP_POOL_SEL`: 毎ノード、本数を固定せずカット選びの物差しで選んで戻す
+                     let (obj_pre, id_pre) = (node_obj, self.next_cut_id);
+                     let tk_pre = crate::ticks::total();
++                    self.rk.in_pool = true;
+                     let added = if poolsel_on() || nra_pool { self.pool_select_round(&x) } else { self.pool_cut_round(&x, max_cuts) };
++                    self.rk.in_pool = false;
+                     if added && pool_gain_on() && !nra_pool && !poolsel_on() && !self.params.submip {
+                         pcg_pending = Some(obj_pre);
+                     }
+diff --git a/src/simplex/lu.rs b/src/simplex/lu.rs
+index 70820d6873..99da820ef2 100644
+--- a/src/simplex/lu.rs
++++ b/src/simplex/lu.rs
+@@ -5298,6 +5298,10 @@ impl FtLu {
+                 // 手間の単位 ([`crate::ticks`]): 分解の構築の手間
+                 let bt = if super::basis_kernel::refac_bal_ticks_est() { est_tick } else { build_tick };
+                 crate::ticks::add(crate::ticks::LU, bt);
++                // 試作 `ENOMOTO_MIP_ROWKEEP` の `r`: 行が変わった後の最初の分解の手間 (数えるだけ)
++                if crate::mip::solver::rowkeep::rkr_count() {
++                    crate::ticks::rkr_lu_build(bt);
++                }
+                 // LCG の間の組み立ては別にも数える (LCG の葉の LP の分解し直し、[`crate::ticks::LX_LUB`])
+                 crate::ticks::lcg_count(crate::ticks::LX_LUB, bt);
+                 0
+diff --git a/src/simplex/mip_lp.rs b/src/simplex/mip_lp.rs
+index c975d4d3e6..d61899f1ff 100644
+--- a/src/simplex/mip_lp.rs
++++ b/src/simplex/mip_lp.rs
+@@ -1264,6 +1264,10 @@ impl TwoStageLp {
+         if crate::mip::nodeprof::on() {
+             crate::mip::nodeprof::count("lp_rebuild", self.rows.iter().map(|r| r.len() as u64).sum());
+         }
++        // 試作 `ENOMOTO_MIP_ROWKEEP` の `r`: 作り直した行の非零を、行が変わった後の LP の費用として数える (数えるだけ)
++        if crate::mip::solver::rowkeep::rkr_count() {
++            crate::ticks::rkr_rebuild(self.rows.iter().map(|r| r.len() as u64).sum());
++        }
+         self.lu_cache = None;
+         let (std, sigma) = Self::build_std(self.n, &self.rows, &self.row_lo, &self.row_up, &self.cost, &self.lo, &self.up, &self.shift);
+         self.std = std;
+diff --git a/src/ticks.rs b/src/ticks.rs
+index 39808c0505..91c846acae 100644
+--- a/src/ticks.rs
++++ b/src/ticks.rs
+@@ -623,3 +623,38 @@ pub fn restore(s: &Snap) {
+     LX.with(|x| (0..LX_N).for_each(|k| x[k].set(s.1[k])));
+     LXA.with(|x| (0..LX_N).for_each(|k| x[k].set(s.2[k])));
+ }
++
++// 試作 `ENOMOTO_MIP_ROWKEEP` の `r` ([`crate::mip::solver::rowkeep`]、既定は切。analysis/rowkeep_20261222 の rb): 行が変わった後の LP の費用を数える。
++// LP の標準形を作り直すたびに ([`rkr_rebuild`]、作り直した行の非零の数を LU と同じ重みで)、手間を「待ち」に足し、その後の最初の LU の分解
++// ([`rkr_lu_build`]) で、待ちの分 (標準形) と分解の手間 (LU の重み) を 1 回の出来事として締める。主の求解のスレッド (サブ MIP の外) だけで数える
++// (呼び出し側が確かめる)。数えるだけで道筋は変えない (読むのは `r` の判定だけ)
++thread_local! {
++    static RKR_PEND: Cell<f64> = const { Cell::new(-1.0) };
++    /// [標準形の作り直しの手間の和, 分解の手間の和, 出来事の数]
++    static RKR_SUM: Cell<[f64; 3]> = const { Cell::new([0.0; 3]) };
++}
++
++/// 標準形を作り直した (`nnz` = 行の非零の数)
++pub fn rkr_rebuild(nnz: u64) {
++    let w = weights()[LU] * nnz as f64;
++    RKR_PEND.with(|p| p.set(p.get().max(0.0) + w));
++}
++
++/// LU を分解した (`bt` = 分解の手間、[`LU`] に足したのと同じ数)。作り直しの後の最初の分解なら出来事を締める
++pub fn rkr_lu_build(bt: u64) {
++    let s = RKR_PEND.with(|p| p.replace(-1.0));
++    if s >= 0.0 {
++        RKR_SUM.with(|c| {
++            let mut v = c.get();
++            v[0] += s;
++            v[1] += weights()[LU] * bt as f64;
++            v[2] += 1.0;
++            c.set(v);
++        });
++    }
++}
++
++/// このスレッドの [標準形の作り直しの手間の和, 作り直しの後の最初の分解の手間の和, 出来事の数] (呼び出し側が差を取る)
++pub fn rkr_sums() -> [f64; 3] {
++    RKR_SUM.with(|c| c.get())
++}
+-- 
+2.43.0
+
