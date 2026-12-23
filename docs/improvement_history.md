@@ -14843,3 +14843,27 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
     RR2FIX=WS の既定化と合わせた後にも回し直して同じ (`fuzz_merged_t1.txt`・`fuzz_merged_t4.txt`)。
   - cargo test (push_checked)。
 - 戻すとき: `ENOMOTO_MIP_PLSB=gxu`。
+
+## 2026-12-23: プロービングで連続列への含意を残し、それから作る implied bound カットを HiGHS 流の選びで絞る (`ENOMOTO_MIP_PRBSIMPLE` の既定を `fn` に、`ENOMOTO_MIP_IBYLD` を既定 `hc` に。利用者の了承「既定化」・HEAD5 の依頼)
+
+- 中身:
+  - `src/mip/lcg.rs` の `probe_simple`: LCG のプロービングの簡素な形の既定を `fcn` → `fn` にした (`c` を外す)。0-1 列を固定して伝播したあとの連続列の上下界の変化を記録し、連続列への片側の含意を残す。
+    `fcn` (2026-12-12 の既定化) では連続列への含意が 0 本になり、pg の根の implied bound カットが出なくなっていた (rel240 の 1T で pg 12.2 → 156.9 秒)。
+  - `src/mip/ibyld.rs` (`IBYLD=hc`): 根では、相手が連続列の implied bound カットの候補を、HiGHS 流の選び (点数 = 違反 / (動いている非零の数 × ノルム) が最良 × 自分で動く係数以上、既に選んだものとの平行度 0.1 以下。HiGHS の `HighsCutPool::separate` と同じ形) で implied bound の中だけで絞る。
+    一般整数列・0-1 列への implied bound カットは今のとおり全部入れる。落ちた候補も、違反が残れば次のラウンドでまた候補になる。新しい決め打ちの値はない (0.1 は HiGHS の値)。
+    族ごとの張り付いた本数などの数えは、詳しい表示のときに `MIP: IBYLD` の行で出す。
+- 根拠 (analysis/nodesep_20261222/README.md の 5.20 節):
+  - fn のままだと implied bound カットを全部入れ、根の下界を伸ばさない行が LP に残る (pg5_34 で 2442 本、1T で 192 → 518 秒)。HiGHS 流の選びを当てると根の 1 ラウンド目で pg5_34 は 956 本 → 55 本、pg は 1288 本 → 69 本。
+  - 一般整数列への分まで選ぶ形 (`h` だけ) は P58 1T で 1.030 (mzzv42z 40.7 → 74.6 秒など)。連続列への分だけにした (`c`) ら mzzv42z・mik-250 は def と同じ道筋に戻った。
+  - P58 (版 7f92cf5624、fnh の 1T 種 1 で道筋が変わった 26 問 × def・fnhc、300 秒。残り 32 問は比 1 とする)、(秒+10) の相乗平均の比 fnhc / def を 58 問に直した値:
+    1T 種 1 1.018・種 2 0.994、4T 種 1 1.009 [0.970, 1.049]・種 2 0.968。解けた数は同じか 1 つ多い。目的値の食い違い・落ちた走りなし。
+  - P58 の外 (1T・600 秒、種 1〜3): pg 0.257、unitcal_7 0.772。rocI-4-11 は種 1 で def が時間切れ、fnhc 系は解ける走りがある。
+- 確かめ (先端の版):
+  - check_default: 6 問とも基準と一致 (基準は変えていない)。
+  - fuzz 一式 1T・4T (`analysis/fuzzthreads_20261207/fuzz_default.sh`): 15 本ずつすべて bad 0・食い違い 0・rc 0 (`analysis/nodesep_20261222/fuzz_fnhc_default.out`)。THREADS-SEEN は出た 14 本とも渡したスレッド数と一致。refbad は fuzz_tiny の既知の 1 件ずつ。
+  - cargo test (push_checked)。
+- 残る心配:
+  - net12 (P58 の外): PRBSIMPLE=fn で双対単体法の仕上げの範囲の確かめ (`ENOMOTO_T_DUAL_RANGE_CHECK`) の反転が増え、1T で大きく遅くなる (FMjE、analysis/nodesep_20261222/rangechk/README.md)。直し (`=5`) が既定になるまでは遅いまま。
+  - roll3000: 種 3 つで 1.29。連続列への implied bound カットは 0 本で、カット以外で含意を使う所から道筋が変わる (元は未調査)。
+  - 4T 種 1 の supportcase26 (149 → 242 秒)・neos-1456979 (142 → 246 秒) は 1 組だけで、種 2 では揺れの範囲。
+- 戻すとき: `ENOMOTO_MIP_PRBSIMPLE=fcn ENOMOTO_MIP_IBYLD=0` (`IBYLD` は `off` でも)。
