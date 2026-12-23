@@ -15,7 +15,10 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import run_miplib_benchmark as rb  # noqa: E402
 WT = {"v031": Path(os.environ.get("WT_V031") or ROOT.parent / "es_v031"), "tip": Path(os.environ.get("WT_TIP") or ROOT.parent / "es_tip")}
 VER = {"v031": "c515cc5d5a", "tip": "938a27741c"}
-if sys.argv[1] == "cg":  # analysis/closedgap_20261222: 刻みの直し (331c8294c) を ../es_cg で、既定 (直し入) と ENOMOTO_MIP_TINYSTEP=0 (前の形) で比べる
+if sys.argv[1] == "ro":  # analysis/closedgap_20261222 7 節: 返す目的値を c^T x に (7e463379b) を ../es_rawobj で、既定と RAWOBJ=0 で比べる
+    WT = {"ro": Path(os.environ.get("WT_RO") or ROOT.parent / "es_rawobj")}
+    VER = {"ro": "7e463379b"}
+elif sys.argv[1] == "cg":  # analysis/closedgap_20261222: 刻みの直し (331c8294c) を ../es_cg で、既定 (直し入) と ENOMOTO_MIP_TINYSTEP=0 (前の形) で比べる
     WT = {"cg": Path(os.environ.get("WT_CG") or ROOT.parent / "es_cg")}
     VER = {"cg": "331c8294c"}
 elif sys.argv[1] == "diag":  # 使い道の切り分け (診断 ENOMOTO_MIP_DIAG_CLQTAB_USE、7c76a0406) は ../es_diag だけで解く
@@ -94,8 +97,16 @@ elif MODE == "cg":
     ARMS = {k: ARMS[k] for k in os.environ["ARMS"].split(",")} if os.environ.get("ARMS") else ARMS
     SEEDS = tuple(int(s) for s in os.environ.get("SEEDS", "1,2,3").split(","))
     OUT = ROOT / "analysis/closedgap_20261222/res_cg.jsonl"
+elif MODE == "ro":
+    # python3 run.py ro 問題:T ...  (SEEDS の既定は 1、時間の上限は TLX (既定 60)) → analysis/closedgap_20261222/res_ro.jsonl
+    PROBS = [(a.split(":")[0], int(a.split(":")[1])) for a in sys.argv[2:]]
+    assert PROBS
+    ARMS = {"ro": ("ro", {}), "ro0": ("ro", {"ENOMOTO_MIP_RAWOBJ": "0"})}
+    SEEDS = tuple(int(s) for s in os.environ.get("SEEDS", "1").split(","))
+    TL = float(os.environ.get("TLX", "60"))
+    OUT = ROOT / "analysis/closedgap_20261222/res_ro.jsonl"
 else:
-    sys.exit("ab か arms か diag か cg")
+    sys.exit("ab か arms か diag か cg か ro")
 H = {}
 for k, w in WT.items():
     H[k] = subprocess.run(["git", "-C", str(w), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
