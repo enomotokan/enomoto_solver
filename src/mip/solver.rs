@@ -18051,12 +18051,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.rowfold_fj_1t(cap.min(fj_secs));
                 }
             }
-            // 試作 `ENOMOTO_MIP_FJLCG1T` ([`super::fjlcg1t`]): 1 スレッドの交互の連鎖を根の問題に付け替え、受け渡し箱だけを付ける。
-            // FJ のスレッドとしては付けない (`fj_thread` を立てると主の根の分かれ道が変わり、渡す回が 0 でも道筋が変わった。
-            // noswot 1T: 0 回で 13717 → 39794 ノード、analysis/structheur_20261218 の 11.1 節)。上の 1 スレッドの FJ の道はそのまま通る
-            if self.snap.is_none() && !self.params.submip && !proof_only() && self.params.restarts == 0 && super::prechain::on() && super::prechain::baton_on() {
-                self.attach_prechain(cap);
-            }
         }
         // 木を分け合う従: 準備の間に主が終わっていたら、根の LP を解かずに抜ける
         if self.pool.as_ref().is_some_and(|p| p.stop.load(std::sync::atomic::Ordering::Relaxed)) {
@@ -18548,10 +18542,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else if super::hybrid::has('p') && mip_threads() == 1 && root_kind == Some(4) && !proof_only() && self.fj_thread.is_none() {
             // 試作 `ENOMOTO_MIP_HYBRID` の `p` ([`Self::with_root_lp_ls`]): 1 スレッドの根の LP の反復の合間に局所探索を時分けで回す
             self.with_root_lp_ls(|s| s.lp.solve(&SolveLimits { deadline: s.deadline, ..Default::default() }))
-        } else if matches!(root_kind, Some(3) | Some(4)) && !self.params.submip {
-            // 試作 `ENOMOTO_MIP_FJLCG1T` ([`super::fjlcg1t`]): 1 スレッドの根の LP の反復の合間に交互の連鎖へ秒を渡す (切なら今までどおり)
-            let dl = self.deadline;
-            super::fjlcg1t::with_root_lp(|| self.lp.solve(&SolveLimits { deadline: dl, ..Default::default() }))
         } else {
             self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() })
         };
@@ -18567,12 +18557,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         if let Some(p) = rootpert_prev {
             crate::simplex::set_root_perturb_mult(p);
-        }
-        // 試作 `ENOMOTO_MIP_FJLCG1T`: 根の LP の間に交互の連鎖が見つけた解を、根の LP の後すぐに受け取る (最初の受け取り口
-        // (カットのラウンド) まで待つと、根の LP の後の重い段の間ずっと主に入らず、根の LP が時間切れなら返す解にも入らなかった。
-        // neos-873061、analysis/structheur_20261218 の 14.4 節)
-        if self.fj_thread.is_none() && self.prechain.is_some() && super::prechain::baton_attached() {
-            self.take_chain_now("after the root LP");
         }
         let safebd_lb = if safebd { crate::simplex::mip_lp::safebd_end().filter(|&(m, _)| m == self.lp.num_rows()).map(|(_, v)| v) } else { None };
         self.rootlp3_after(root_kind, rootlp3, root_st, self.lp.total_iterations() - root_it0, t_root_lp);
@@ -28940,8 +28924,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let submip = self.params.submip;
         let clk = move || if det_k { (crate::ticks::total() - ticks0) * 1e-9 } else { start.elapsed().as_secs_f64() };
         let hook = Box::new(move || {
-            // 試作 `ENOMOTO_MIP_FJLCG1T` ([`super::fjlcg1t`]): この合間にも交互の連鎖に秒を渡す (切なら何もしない)
-            super::fjlcg1t::tick(true, None);
             let mut g = st2.borrow_mut();
             if g.closed {
                 return;
@@ -42631,11 +42613,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         self.lmboost_bg_tick(None);
         self.post_prechain();
-        // 試作 `ENOMOTO_MIP_FJLCG1T` ([`super::fjlcg1t`]): 受け取り口 (根のカットの各ラウンド) で交互の連鎖へ秒を渡す (切なら何もしない)
-        if super::fjlcg1t::on() {
-            let sig = (self.incumbent.as_ref().map(|(z, _)| *z), self.global_lower_bound());
-            super::fjlcg1t::tick(false, Some(sig));
-        }
         // 試作 `ENOMOTO_MIP_GSHARE` の `f`: 大域的な境界が変わっていれば FJ のスレッドの箱に置き直す
         if self.fj_gbox.is_some() {
             let sig = self.global_sig();
@@ -42691,28 +42668,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             t_end
         };
         let Some(sh) = super::prechain::attach(pc, t_end, t_ext, self.params.restarts, self.params.verbose, self.params.seed) else { return false };
-        // 試作 `ENOMOTO_MIP_FJLCG1T` ([`super::fjlcg1t`]): 1 スレッドの交互の連鎖なら、根の主の秒を数え始める
-        // 交互の連鎖の時間は渡す秒で決まるので、worker の打ち切りは求解の期限まで延ばす
-        if super::prechain::baton_on() {
-            super::fjlcg1t::begin(self.p, self.params.verbose);
-            super::prechain::extend_to(self.deadline.unwrap_or_else(|| Instant::now() + std::time::Duration::from_secs(1 << 30)));
-        }
-        let baton = super::prechain::baton_on();
-        if !baton {
-            sh.has_inc.store(self.incumbent.is_some() && !self.inc_only_fj, std::sync::atomic::Ordering::Relaxed);
-            self.fj_has_inc = Some(sh.has_inc.clone());
-        }
+        sh.has_inc.store(self.incumbent.is_some() && !self.inc_only_fj, std::sync::atomic::Ordering::Relaxed);
+        self.fj_has_inc = Some(sh.has_inc.clone());
         self.lmip_mailbox = Some(sh.mailbox.clone());
         self.prechain = Some(sh.clone());
-        // `FJLCG1T`: 1 スレッドの交互の連鎖は FJ のスレッドとして付けない (主の道筋を既定と同じに保つ)。止めるのは `join_fj_thread`。
-        // 主の暫定解はすぐ渡す (根の LP の間は受け取り口を通らない。ns1760995 1T: 渡さないと worker は自分の悪い解を磨き続けた)
-        if baton {
-            self.post_prechain();
-            if self.params.verbose {
-                eprintln!("MIP: FJLCG1T: the chain from the presolve continues at the root (mailbox only, {:.2}s)", self.start.elapsed().as_secs_f64());
-            }
-            return true;
-        }
         // 主の `join_fj_thread` が待つ手: 止める合図かスレッドが全部終わるまで待つだけ (連鎖は主のスレッドに置いたまま。止めるのは
         // `join_fj_thread` の後 ([`super::prechain::stop_current`]、`r` なら木に入るとき))
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -42734,7 +42693,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     fn post_prechain(&mut self) {
         let Some(sh) = self.prechain.clone() else { return };
         // `r`: 木に入ったら止める (再スタートの後の根まで続ける)。それ以外は根のカットのループの終わり (`join_fj_thread`) で止めている
-        if self.fj_thread.is_none() && !super::prechain::baton_on() && (!super::prechain::has('r') || self.nodes > 1 || !super::prechain::running()) {
+        if self.fj_thread.is_none() && (!super::prechain::has('r') || self.nodes > 1 || !super::prechain::running()) {
             if super::prechain::has('r') {
                 super::prechain::stop_current();
             }
@@ -43127,46 +43086,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.lcgt = None;
     }
 
-    /// 試作 `ENOMOTO_MIP_FJLCG1T`: 交互の連鎖 (受け渡し箱だけで付けた連鎖) の解を今すぐ受け取る (根の LP の後・連鎖を止めるとき)。
-    /// 受け渡し箱の解 (新しい順) と、連鎖の最良の解 (根の問題へ写したもの、[`super::prechain::chain_best_root`]) のうち、主の暫定解より
-    /// 良いものを良い順に試し、受け付けられたらそこで止める。断られたら理由を出す (今の問題で実行不能か、元の問題でも実行不能か)
-    fn take_chain_now(&mut self, at: &str) {
-        let mut got: Vec<Vec<f64>> = self.lmip_mailbox.as_ref().map(|mb| std::mem::take(&mut *mb.lock().unwrap())).unwrap_or_default();
-        if let Some(x) = super::prechain::chain_best_root() {
-            got.push(x);
-        }
-        let inc = self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z);
-        let mut cand: Vec<(f64, Vec<f64>)> = got.into_iter().filter(|x| x.len() == self.p.n).map(|x| (self.p.objective(&x), x)).filter(|(z, _)| !inc.is_finite() || better_obj(*z, inc, inc)).collect();
-        cand.sort_by(|a, b| a.0.total_cmp(&b.0));
-        for (z, x) in cand {
-            let feas = self.p.is_feasible(&x, FEASTOL);
-            let feas_orig = self.orig.as_ref().is_some_and(|o| o.is_feasible(&x, FEASTOL));
-            self.heur_label = "Local-MIP";
-            let ok = self.try_incumbent(x);
-            self.heur_label = "";
-            if self.params.verbose {
-                eprintln!(
-                    "MIP: FJLCG1T: took the chain solution {z:.10e} {at}: accepted {ok}{} ({:.2}s)",
-                    if ok { String::new() } else { format!(" (feasible in the current problem {feas}, in the problem before the symmetry rows {feas_orig})") },
-                    self.start.elapsed().as_secs_f64()
-                );
-            }
-            if ok {
-                break;
-            }
-        }
-    }
-
     fn join_fj_thread(&mut self) {
         self.fj_gbox = None;
-        // 試作 `ENOMOTO_MIP_FJLCG1T`: 1 スレッドの交互の連鎖 (FJ のスレッドとしては付けていない) をここで止め、残った解を受け取る
-        if self.fj_thread.is_none() && self.prechain.is_some() && super::prechain::baton_attached() {
-            // 止める前に、連鎖の最良の解 (根の問題へ写したもの) と受け渡し箱の解を受け取る (時間切れで返すときも入れる)
-            self.take_chain_now("stopping the chain");
-            super::prechain::stop_current();
-            self.prechain = None;
-            self.poll_lmip_thread();
-        }
         // `j`: 門で止まったのを確かめてから止めの合図を出す (止まる点が手間で決まる)
         if let Some((g, _, _)) = self.fj_gate.take() {
             g.wait_paused();
