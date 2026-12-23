@@ -603,6 +603,9 @@ pub fn run_extended(
     } else {
         usize::MAX
     };
+    if fixpoint_mode {
+        crate::mip::dyncount::inc_main(crate::mip::dyncount::PRE_CALLS_FIX);
+    }
     // これまでに使った作業量 (伝播で読んだ非零 + 各ラウンドの他の段の分として、ラウンド終了時の非零数 + 列数)。
     let mut work_used = 0usize;
     // 上下限伝播 (不等式・等式) のパスの打ち切り条件。既定は変化がある限り `prop_passes` パスまで。
@@ -688,6 +691,7 @@ pub fn run_extended(
     // 外側ラウンドループ。
     for round_idx in 0..max_rounds {
         if work_used >= work_budget {
+            crate::mip::dyncount::inc_main(crate::mip::dyncount::PRE_WORK_CAP);
             stop_reason = "budget";
             break;
         }
@@ -764,6 +768,9 @@ pub fn run_extended(
         // 等式行による上下限伝播 (`propagate::propagate_equalities`)。最初の
         // `EQPROP_ROUNDS` ラウンドだけ実行する。`EQPROP_SKIP_IDLE` が有効なら、
         // 何も見つからなかった時点で以降のラウンドを省略する (結果が変わりうる)。
+        if !eqprop_idle {
+            crate::mip::dyncount::inc_main(if round_idx < tunable!("ENOMOTO_T_EQPROP_ROUNDS", EQPROP_ROUNDS, usize) { crate::mip::dyncount::PRE_EQPROP_ROUNDS } else { crate::mip::dyncount::PRE_EQPROP_CAP });
+        }
         if round_idx < tunable!("ENOMOTO_T_EQPROP_ROUNDS", EQPROP_ROUNDS, usize) && !eqprop_idle && !dbg_skip("eqprop") {
             // 等式行伝播は不動点モードでも従来どおり `prop_passes` パスまで (`EQPROP_FIXPOINT` 参照)。
             let eq_limit = if tunable!("ENOMOTO_T_EQPROP_FIXPOINT", EQPROP_FIXPOINT, usize) != 0 { pass_limit(prop_passes, work_used) } else { propagate::PassLimit::fixed(prop_passes) };
@@ -1083,9 +1090,11 @@ pub fn run_extended(
             if inner_idx == 0 && doubleton_active && !dbg_skip("doubleton") {
                 // doubleton 等式の代入消去。`None` は何も変化なし。
                 let dbl = timed_step!("doubleton", doubleton::eliminate_doubleton_equalities_view(n, &a, &b, g_view!(), &c));
+                crate::mip::dyncount::inc_main(crate::mip::dyncount::PRE_DBL_RUNS);
                 if dbl.as_ref().is_none_or(|d| d.substitutions.is_empty()) {
                     doubleton_empty_streak += 1;
                     if doubleton_empty_streak >= tunable!("ENOMOTO_T_DOUBLETON_STRIKES", DOUBLETON_STRIKES, usize) {
+                        crate::mip::dyncount::inc_main(crate::mip::dyncount::PRE_DBL_LATCH);
                         doubleton_active = false;
                     }
                 } else {
@@ -1355,6 +1364,7 @@ pub fn run_extended(
             None
         };
         if let Some(pc) = pc {
+            crate::mip::dyncount::inc_main(crate::mip::dyncount::PRE_PAR_RUNS);
             if env_str!("ENOMOTO_DEBUG_PARALLELCOLS").is_some() {
                 eprintln!("DEBUG_PARALLELCOLS: eliminated={}", pc.as_ref().map_or(0, |pc| pc.substitutions.len()));
             }
@@ -1371,6 +1381,7 @@ pub fn run_extended(
             } else {
                 parallelcols_empty_streak += 1;
                 if parallelcols_empty_streak >= tunable!("ENOMOTO_T_PARALLELCOLS_STRIKES", PARALLELCOLS_STRIKES, usize) {
+                    crate::mip::dyncount::inc_main(crate::mip::dyncount::PRE_PAR_LATCH);
                     parallelcols_active = false;
                 }
             }

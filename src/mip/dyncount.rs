@@ -5,7 +5,7 @@
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 /// 数える物の名前 (出力の鍵。並びは [`C`] の添字)
-const NAMES: [&str; 17] = [
+const NAMES: [&str; 36] = [
     // 木の中の分離 (`ENOMOTO_T_MIP_TREE_SEP_RATE`): 効いた割合が閾値以上で分離 / 閾値未満で試しの分離 / 閾値未満で分離しない / 時間の予算で止めた
     "tsep_pass", "tsep_probe", "tsep_skip", "tsep_budget_stop",
     // 強分枝の止まり方 (1 ノードの強分枝の候補の繰り返しを止めた理由): 信頼できる候補に来た / `SB_MAXCAND` / `SB_LOOKAHEAD` / 予算 (`SB_QUOT`) / その他 (時間・強分枝なし)
@@ -18,9 +18,24 @@ const NAMES: [&str; 17] = [
     "nodelp", "nodelp_cap",
     // 根のカットのラウンド: ラウンドの数 / 候補 (強制のものを含む) が本数の上限 (`ROOT_MAX_CUTS` など) を超えたラウンドの数
     "rootcut_round", "rootcut_over_max",
+    // queue.md の候補の当たり方 (2026-12-23、FVQq。どれも「判定した回」と「上限・閾値に当たった回」の組。サブ MIP のスレッドは数えない):
+    // 連続列の締めで `S3PROP_CONT_FRAC` (幅の 0.3) 未満として捨てた / 締めになる提案の数 (有限の幅のもの)
+    "s3prop_cont_judged", "s3prop_cont_rejected",
+    // 定義域の伝播 1 回の非零の上限 (`DOMAIN_PROP_WORK_MULT` × (行 + 列) + 100000): 伝播の呼び出し / 上限で打ち切った
+    "prop_calls", "prop_workcap",
+    // 待ち行列から取り出したノードでプールからカットを戻す回 (`POOL_CUTS_PER_NODE` 10 本) / 戻した本数が上限に届いた回
+    "poolnode_rounds", "poolnode_cap",
+    // 衝突解析: 解析の回 / 手間の上限 (`CONFLICT_WORK` 200000 項) に当たった解析 / 段の上限 (`CONFLICT_LEVELS` 5) で止めた解析
+    "conf_analyses", "conf_work_cap", "conf_levels_stop",
+    // 双対証明の溜め: 足した回 / 本数の上限 (`PROOF_POOL` 2000・`_IMPORTED` 500・`_PER_COL` 4 × 列) で古いものを捨てた回
+    "proof_adds", "proof_cap_evict",
+    // 前処理 (MIP の前処理の中の線形の前処理、presolve.rs): doubleton を回した回 / 空振りの上限 (`DOUBLETON_STRIKES` 1) で止めた回、
+    // 平行な列も同じ (`PARALLELCOLS_STRIKES` 2)、等式の伝播を回したラウンド / ラウンドの上限 (`EQPROP_ROUNDS` 2) で回さなかったラウンド、
+    // 不動点の形の前処理の呼び出し / 手間の予算 (`PRESOLVE_WORK_BUDGET`) で止めた呼び出し
+    "pre_dbl_runs", "pre_dbl_latch", "pre_par_runs", "pre_par_latch", "pre_eqprop_rounds", "pre_eqprop_cap", "pre_calls_fix", "pre_work_cap",
 ];
 
-static C: [AtomicU64; 17] = [const { AtomicU64::new(0) }; 17];
+static C: [AtomicU64; 36] = [const { AtomicU64::new(0) }; 36];
 
 pub(crate) const TSEP_PASS: usize = 0;
 pub(crate) const TSEP_PROBE: usize = 1;
@@ -39,6 +54,25 @@ pub(crate) const NODELP: usize = 13;
 pub(crate) const NODELP_CAP: usize = 14;
 pub(crate) const ROOTCUT_ROUND: usize = 15;
 pub(crate) const ROOTCUT_OVER_MAX: usize = 16;
+pub(crate) const S3PROP_CONT_JUDGED: usize = 17;
+pub(crate) const S3PROP_CONT_REJECTED: usize = 18;
+pub(crate) const PROP_CALLS: usize = 19;
+pub(crate) const PROP_WORKCAP: usize = 20;
+pub(crate) const POOLNODE_ROUNDS: usize = 21;
+pub(crate) const POOLNODE_CAP: usize = 22;
+pub(crate) const CONF_ANALYSES: usize = 23;
+pub(crate) const CONF_WORK_CAP: usize = 24;
+pub(crate) const CONF_LEVELS_STOP: usize = 25;
+pub(crate) const PROOF_ADDS: usize = 26;
+pub(crate) const PROOF_CAP_EVICT: usize = 27;
+pub(crate) const PRE_DBL_RUNS: usize = 28;
+pub(crate) const PRE_DBL_LATCH: usize = 29;
+pub(crate) const PRE_PAR_RUNS: usize = 30;
+pub(crate) const PRE_PAR_LATCH: usize = 31;
+pub(crate) const PRE_EQPROP_ROUNDS: usize = 32;
+pub(crate) const PRE_EQPROP_CAP: usize = 33;
+pub(crate) const PRE_CALLS_FIX: usize = 34;
+pub(crate) const PRE_WORK_CAP: usize = 35;
 
 /// 数えるか (`ENOMOTO_MIP_DYNCOUNT` が空・`0` 以外)
 pub(crate) fn on() -> bool {
@@ -53,6 +87,14 @@ pub(crate) fn inc(k: usize) {
     }
 }
 
+/// [`inc`] と同じだが、サブ MIP のスレッド ([`super::solver::in_submip_thread`]) では数えない (定義域・前処理のように、主の木かを知らない場所から呼ぶ)
+#[inline]
+pub(crate) fn inc_main(k: usize) {
+    if on() && !super::solver::in_submip_thread() {
+        C[k].fetch_add(1, Relaxed);
+    }
+}
+
 /// `solve_mip` の終わりの 1 行 (切なら None)。出した後は 0 に戻す (同じプロセスで次の求解を数え直す)
 pub(crate) fn line() -> Option<String> {
     if !on() {
@@ -60,4 +102,87 @@ pub(crate) fn line() -> Option<String> {
     }
     let body: Vec<String> = NAMES.iter().zip(C.iter()).map(|(n, c)| format!("\"{n}\":{}", c.swap(0, Relaxed))).collect();
     Some(format!("DYNCOUNT {{{}}}", body.join(",")))
+}
+
+/// 根の tableau の行の数の上限 (`ENOMOTO_T_MIP_TAB_ROWS_BASE`・`_FRAC`) の数え (候補 Z、analysis/dynparam_20261223/tabrows.md)。
+/// 主の木の根の分離 1 回ごとに `TABROWS {...}`、足したカットのラウンドごとに `TABADD {...}`、次の LP で張り付いた数に `TABTIGHT {...}` を出す。
+/// 行は点の順の位置で上限を [`TAB_SEG`] 等分した区切りに分ける。区切りごとの数えは逐次の道 (1 スレッド) だけ (並列の道では行の数だけ)
+pub(crate) struct TabRows {
+    pass: usize,
+    /// 上限で切る前の行の数・上限
+    avail: usize,
+    limit: usize,
+    /// カットの非零の予算 (`ENOMOTO_MIP_TAB_NNZ_CBC`) で止まったか
+    pub(crate) budget_stop: bool,
+    pos: usize,
+    t0: f64,
+    /// 区切りごとの [使った行・集約行の非零・作った候補・手間]
+    seg: [[f64; 4]; TAB_SEG],
+}
+
+/// 区切りの数
+pub(crate) const TAB_SEG: usize = 8;
+
+thread_local! {
+    /// 前のラウンドで足したカットの (番号, 区切り + 1、tableau でなければ 0) 
+    static TAB_LAST: std::cell::RefCell<Vec<(u64, u8)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+impl TabRows {
+    pub(crate) fn new(pass: usize, avail: usize, limit: usize) -> Self {
+        TabRows { pass, avail, limit, budget_stop: false, pos: 0, t0: 0.0, seg: [[0.0; 4]; TAB_SEG] }
+    }
+
+    /// 並べた順で `pos` 番の行を始める
+    pub(crate) fn row_start(&mut self, pos: usize) {
+        self.pos = pos;
+        self.t0 = crate::ticks::work_clock();
+    }
+
+    /// 行を終える。候補に付ける印 (区切り + 1) を返す
+    pub(crate) fn row_end(&mut self, nnz: usize, made: usize) -> u8 {
+        let k = (TAB_SEG * self.pos / self.limit.max(1)).min(TAB_SEG - 1);
+        let s = &mut self.seg[k];
+        s[0] += 1.0;
+        s[1] += nnz as f64;
+        s[2] += made as f64;
+        s[3] += crate::ticks::work_clock() - self.t0;
+        k as u8 + 1
+    }
+
+    pub(crate) fn emit(&self, used: usize) {
+        let col = |c: usize| self.seg.iter().map(|s| format!("{:.0}", s[c])).collect::<Vec<_>>().join(",");
+        eprintln!(
+            "TABROWS {{\"pass\":{},\"avail\":{},\"limit\":{},\"used\":{used},\"budget\":{},\"rows\":[{}],\"nnz\":[{}],\"made\":[{}],\"work\":[{}],\"clock\":{:.0}}}",
+            self.pass, self.avail, self.limit, self.budget_stop as u8, col(0), col(1), col(2), col(3), crate::ticks::work_clock()
+        );
+    }
+}
+
+/// 区切りの印ごとの数 (先頭は tableau でないもの)
+fn tab_hist(it: impl Iterator<Item = u8>) -> String {
+    let mut h = [0usize; TAB_SEG + 1];
+    for k in it {
+        h[(k as usize).min(TAB_SEG)] += 1;
+    }
+    h.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(",")
+}
+
+/// ラウンド `round` で足す行の印 (番号は `id0` から順)
+pub(crate) fn tab_added(round: usize, id0: u64, marks: &[u8]) {
+    eprintln!("TABADD {{\"round\":{round},\"n\":[{}]}}", tab_hist(marks.iter().copied()));
+    TAB_LAST.with(|l| *l.borrow_mut() = marks.iter().enumerate().map(|(k, &m)| (id0 + k as u64, m)).collect());
+}
+
+/// 次の LP の後: 前のラウンドで足した行のうち張り付いている数
+pub(crate) fn tab_tight(obj: f64, tight_of: impl Fn(u64) -> Option<bool>) {
+    if !on() {
+        return;
+    }
+    TAB_LAST.with(|l| {
+        let l = std::mem::take(&mut *l.borrow_mut());
+        if !l.is_empty() {
+            eprintln!("TABTIGHT {{\"obj\":{obj:.10e},\"n\":[{}]}}", tab_hist(l.iter().filter(|e| tight_of(e.0) == Some(true)).map(|e| e.1)));
+        }
+    });
 }
