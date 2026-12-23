@@ -346,3 +346,74 @@
 - ただ、当たる場面が少ない。P58 全体に直すと 1T 0.994〜0.997・4T 0.997 で、ほぼ 1。
 - 当たらない問題は、道筋に触れないことを 1T で確かめた。4T の揺れで、ほかの問題が判定に当たる走もありうるが、この計測では見ていない。
 - 既定は変えていない (利用者の判断)。
+
+### 8.5 nr で止めた組の一覧 (`blk_nr.py` → `blk_nr.txt`、HEAD5 の依頼)
+
+- この dir の全部の結果から、nr の腕のログで止めた (n・r が真) 走を集めた。
+- 比べの腕は、RSTPREV を外した env が同じで、種・スレッド・版も同じ行。
+  - 918c5545fc の `rp_def` は WS が既定になる前の既定。`rp_WS`・`pv_WS`・8d482f0629 の `nrt_def` が WS の上の比べ。
+- 版 c44a72509f の `nrdet` は 8.6 節の決定性の確かめで、比べの腕はない。
+
+| 問題 | 種 | スレッド | 版 | 腕 (nr / 比べ) | 止め / 判定 | 比べの秒 | nr の秒 | 比 (t+10) | 出典 |
+|---|---|---|---|---|---|---|---|---|---|
+| eil33-2 | 1 | 1T | 918c5545fc | rp_nr_t1 / rp_def_t1 | 3 / 3 | 74.6 | 57.1 | 0.794 | res_rp_t1_s1_Jhri.jsonl |
+| eil33-2 | 1 | 1T | 918c5545fc | rp_WSnr_t1 / rp_WS_t1 | 3 / 3 | 87.3 | 67.7 | 0.799 | res_rp_t1_s1_Jhri.jsonl |
+| eil33-2 | 1 | 1T | c44a72509f | nrdeta_t1 / — | 2 / 2 | — | 62.9 | — | res_nrtu_JCST.jsonl |
+| eil33-2 | 1 | 1T | c44a72509f | nrdetb_t1 / — | 2 / 2 | — | 65.9 | — | res_nrtu_JCST.jsonl |
+| eil33-2 | 1 | 4T | 8d482f0629 | nrt_nr_t4 / nrt_def_t4 | 1 / 1 | 23.7 | 23.0 | 0.980 | res_nrt_t4_JCST.jsonl |
+| eil33-2 | 1 | 4T | 918c5545fc | rp_nr_t4 / rp_def_t4 | 1 / 1 | 25.2 | 27.3 | 1.060 | res_rp_nr_t4_s1.jsonl |
+| eil33-2 | 1 | 4T | 918c5545fc | rp_WSnr_t4 / rp_WS_t4 | 1 / 1 | 29.4 | 28.2 | 0.971 | res_rp_nr_t4_s1.jsonl |
+| eil33-2 | 3 | 4T | 8d482f0629 | nrt_nr_t4 / nrt_def_t4 | 2 / 2 | 29.7 | 23.2 | 0.835 | res_nrt_t4_JCST.jsonl |
+| eil33-2 | 3 | 4T | 918c5545fc | rp_nr_t4 / rp_def_t4 | 1 / 1 | 31.3 | 37.2 | 1.142 | res_rp_t4_s3_Gzxc.jsonl |
+| mas74 | 1 | 4T | 8d482f0629 | nrt_nr_t4 / nrt_def_t4 | 1 / 1 | 142.7 | 117.3 | 0.834 | res_nrt_t4_JCST.jsonl |
+| mas74 | 1 | 4T | 918c5545fc | rp_nr_t4 / rp_def_t4 | 1 / 1 | 161.0 | 171.2 | 1.059 | res_rp_nr_t4_s1.jsonl |
+| mas74 | 1 | 4T | 918c5545fc | rp_WSnr_t4 / rp_WS_t4 | 1 / 1 | 144.4 | 115.9 | 0.815 | res_rp_nr_t4_s1.jsonl |
+| swath1 | 1 | 1T | 918c5545fc | rp_WSnr_t1 / rp_WS_t1 | 1 / 1 | 44.1 | 37.3 | 0.876 | res_rp_t1_s1_Jhri.jsonl |
+| swath1 | 1 | 4T | 918c5545fc | rp_WSnr_t4 / rp_WS_t4 | 1 / 1 | 36.1 | 23.1 | 0.718 | res_rp_nr_t4_s1.jsonl |
+| swath1 | 2 | 4T | 8d482f0629 | nrt_nr_t4 / nrt_def_t4 | 1 / 1 | 18.8 | 15.2 | 0.873 | res_nrt_t4_JCST.jsonl |
+| swath1 | 2 | 4T | 918c5545fc | rp_WSnr_t4 / rp_WS_t4 | 1 / 1 | 40.7 | 31.6 | 0.819 | res_rp_t4_s2_Gzxc.jsonl |
+| swath1 | 2 | 4T | ef038a1a0f | pv_WSnr_t4 / pv_WS_t4 | 1 / 1 | 39.8 | 18.1 | 0.565 | res_pv_t4_a.jsonl |
+| swath1 | 3 | 4T | 8d482f0629 | nrt_nr_t4 / nrt_def_t4 | 2 / 2 | 46.6 | 41.7 | 0.913 | res_nrt_t4_JCST.jsonl |
+| swath1 | 3 | 4T | 918c5545fc | rp_WSnr_t4 / rp_WS_t4 | 2 / 2 | 32.6 | 46.3 | 1.321 | res_rp_t4_s3_Gzxc.jsonl |
+
+- 比べのある 17 組の比は 0.889。損の側は 3 組。
+  - eil33-2 4T 種 1・3: 918c5545fc の nr / 前の既定で 1.060・1.142。
+  - mas74 4T 種 1: 同じく 1.059。
+  - swath1 4T 種 3: 918c5545fc の WS+nr / WS で 1.321。
+  - どれも 4T で、同じ問題・種のほかの版では得の側 (0.83〜0.98) にある。
+- turia は一度も止めていない (8.6 節)。
+
+### 8.6 HEAD5 の確かめの依頼 (版 c44a72509f、先端、作業木 es_pc)
+
+- check_default (`default/check_default_tip_c44a72509f.txt`・`default/check_default_nr.txt`):
+  - 既定は 6 問とも基準 (`ref_default.json`) と一致。
+  - `ENOMOTO_MIP_RSTPREV=nr` でも 6 問とも一致し、nr で道筋の変わる問題はない。6 問のどれでも、根 k ≥ 1 の再スタートは判定に上がらない。
+- fuzz 一式 (`fuzz_env.sh`、`ENOMOTO_MIP_RSTPREV=nr`、`default/fuzz_nr_t{1,4}.txt`):
+  - 1T・4T とも 15 本すべて rc 0・bad 0。
+  - THREADS-SEEN は 1T {1: 2}・4T {4: 2} (fuzz_bigbound だけ {T: 4})。前の既定化の回 (`default/fuzz_t{1,4}.txt`) と同じ形。
+  - fuzz_tiny の refbad 1 も前の回と同じ。
+  - nr の fuzz はこれまで回していなかった。
+- 1T の決定性 (`res_nrtu_JCST.jsonl` の `nrdeta`・`nrdetb`):
+  - nr・1T・種 1 で、eil33-2 と swath1 を 2 回ずつ解いた。
+  - eil33-2 は 2 回とも 7986 ノード、RSTPREV の行 2 本 (heur resume check・end、どちらも止め) が同じ。秒は 62.9・65.9。
+  - swath1 は 2 回とも 2857 ノード、RSTPREV の行 1 本 (n が偽で止めない) が同じ。秒は 57.9・55.8。
+  - RSTPREV と ROOTRESTART2 の行の並びは 2 回で md5 が一致した。
+- turia (P58 の外、def と nr、300 秒、種 1〜3、`res_nrtu_JCST.jsonl`):
+
+  | スレッド | 種 | def の秒 / ノード | nr の秒 / ノード | nr の判定 |
+  |---|---|---|---|---|
+  | 1T | 1 | 300.3 (時間切れ) / 930 | 289.2 / 1021 | 行なし |
+  | 1T | 2 | 236.6 / 684 | 199.3 / 602 | 行なし |
+  | 1T | 3 | 229.0 / 305 | 230.5 / 305 | 2 本、止めない (n 偽・r 真) |
+  | 4T | 1 | 243.0 / 141 | 178.7 / 178 | 2 本、止めない |
+  | 4T | 2 | 197.2 / 171 | 204.9 / 833 | 2 本、止めない |
+  | 4T | 3 | 194.4 / 1 | 189.8 / 452 | 2 本、止めない |
+
+  - 比 (nr / def): 1T 0.937、4T 0.911。目的値はどれも 45.37016702。
+  - nr は 6 走のどれでも止めていない。判定の 8 本はすべて n が偽 (前の再スタートで根の LP の非零が縮んでいる) で、r だけが真。
+    - これは 6 節の HEQ1 の調べ (turia の得は LP が縮むことにあり、止めないのが正しい) と合う。
+  - 止めていないのに秒とノード数が違うのは揺れ。
+    - 4T は非決定。
+    - 1T の種 2 は、nr の判定が一度も出ていないのに、根の ROOTLPP (LP プロービング) で調べた列の数が 59 / 61 と分かれた。秒で打ち切る部分の差と見ている (nr とは関わらない。確かめてはいない)。
+    - 1T の種 1 は、def が 930 ノードで時間切れになっただけ。
+  - 6 節の 918c5545fc の WS+nr の種 1 (146 → 172 秒) も止めていないので、同じく揺れと読む。

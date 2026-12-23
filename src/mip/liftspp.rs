@@ -81,6 +81,7 @@ fn implied_by_one(p: &MipProblem, k: usize, max_len: usize) -> Vec<(usize, f64, 
     let mut out: Vec<(usize, f64, f64)> = Vec::new();
     for &(i, _) in &p.cols[k] {
         let r = &p.rows[i];
+        crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::LIFTSPP_ROWLEN, r.len() as f64, max_len as f64 + 0.5);
         if r.len() > max_len || r.len() < 2 {
             continue;
         }
@@ -187,6 +188,9 @@ fn compute(p: &MipProblem, verbose: bool) -> (Vec<(usize, Vec<(usize, f64)>)>, V
     let mut seen: crate::fixhash::HashMap<(Vec<(usize, u64)>, u64), usize> = crate::fixhash::HashMap::default();
     let mut drop_row = vec![false; m];
     for i in 0..m {
+        if !is_spp[i] {
+            crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::LIFTSPP_GROW, added_net as f64, (budget as f64).max(1.0));
+        }
         if is_spp[i] || added_net >= budget {
             continue;
         }
