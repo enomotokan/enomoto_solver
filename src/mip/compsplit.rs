@@ -243,7 +243,9 @@ fn iso_classes(_p: &MipProblem, comps: &[Comp], _comp_of: &[usize], verbose: boo
             }
         }
         let u = MipProblem::from_rows(lo, up, cost, 0.0, 1.0, is_int, rows, rlo, rup);
+        let t_dc = std::time::Instant::now();
         let (sym, _) = super::symmetry::detect(&u, tunable!("ENOMOTO_T_MIP_SYM_TIME", 0.3, f64), usize::MAX, u64::MAX);
+        crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::COMP_SYM_TIME, t_dc.elapsed().as_secs_f64(), tunable!("ENOMOTO_T_MIP_SYM_TIME", 0.3, f64));
         let Some(sym) = sym else { continue };
         n_gens += sym.generators.len();
         // 並べた問題の列 → (代表の中の番号 q, 成分の中の番号)
