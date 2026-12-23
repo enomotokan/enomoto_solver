@@ -31,8 +31,11 @@
 
 - 食い違いは 0 (こちらの誤りによるもの)。重なった既定の形 (ROWKEEP・DET1T F・G・CLAUSELEN・TINYSTEP・RAWCHK・RAWOBJ) で、新しい種の
   fuzz 一式 5 倍を 1T・4T とも通った。
-- fuzz_bigbound の判定は、HiGHS が整数の許容を使って低い値を出すと、こちらを誤りと数える。直すなら判定の側
-  (HiGHS の解の整数を丸めた LP の値と比べる、など)。台本は変えていない。
+- fuzz_bigbound の判定は、HiGHS が整数の許容を使って低い値を出すと、こちらを誤りと数えていた。
+  - HEAD5 の了解を得て、判定を直した (`scripts/mip_fuzz_bigbound.py` の `highs_fixed`)。
+  - HiGHS の値と合わないときは、HiGHS の解の整数を丸めて固定した LP の値 hf も出す。
+    こちらの値が [HiGHS の値, hf] (許容つき) に入り、解が実行可能なら正しいと見る。
+  - 種 33291 は `-> ok (HiGHS used the integrality tolerance)` になる。
 
 ## 2. Python の API の、返る値のつじつまのテスト (`tests/test_result_consistency.py`、22 本)
 
@@ -53,3 +56,5 @@
   - markshare の型 (等式の行と余裕の列) は、格子の解き方 (`HNFPRE_LAT_K`) で根の前に解ける。
   - そのとき `node_limit` は効かず、返る `nodes` は格子の列挙の数 (6 行 50 列で 15965476) になる。
   - 答えは証明つきの最適。ただし、ノードの上限を 3 にしても 1600 万ノードと返る。
+  - **HEAD5 の判断 (2026-12-23): 動きは変えない。** 格子の解き方で解けたときは、`nodes` に列挙の数が返り、`node_limit` は効かない。
+    ここにそう記録するだけにする。
