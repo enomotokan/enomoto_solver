@@ -9556,8 +9556,12 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
                         // 受け入れた: 呼び出し側 (MIP の LP、[`take_polish_gap`]) が下界に c·x でなく c·x − gap を使うよう記録する。
                         // gap は乗数 (1 − θ) y についての値なので、記録する双対 (MIP の被約費用の固定・双対の証明・RCROW などが使う) も
                         // (1 − θ) y にして、c·x − gap と被約費用が同じ乗数のラグランジュの下界の形にそろうようにする
-                        POLISH_GAP.with(|c| c.set(c.get().max(gap)));
-                        if theta > 0.0 {
+                        // 診断 `ENOMOTO_DEBUG_NOISE_NOGAP` (調べるとき用、正しくない下界になりうる): `g` で gap を記録しない、`t` で双対を縮めない
+                        let nogap = env_str!("ENOMOTO_DEBUG_NOISE_NOGAP").unwrap_or_default();
+                        if !nogap.contains('g') {
+                            POLISH_GAP.with(|c| c.set(c.get().max(gap)));
+                        }
+                        if theta > 0.0 && !nogap.contains('t') {
                             for v in polish_y.iter_mut() {
                                 *v *= 1.0 - theta;
                             }
