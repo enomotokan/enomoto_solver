@@ -39,7 +39,9 @@ if RANGE:
     PROBS = [p for p in list(probs.PROBS)[_lo:_hi] if p in PROBS]
 # fnh (2026-12-23、Eug が足した): fn + 試作 ENOMOTO_MIP_IBYLD=h (根で implied bound カットを HiGHS 流の選びで絞る。README 5.20)
 ARMS = {"def": {}, "fn": {"ENOMOTO_MIP_PRBSIMPLE": "fn"}, "fnvb": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_VB_IMPL": "1"},
-        "fnh": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_IBYLD": "h"}}
+        "fnh": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_IBYLD": "h"},
+        # fnhc (2026-12-23、Eug): fn + IBYLD=hc (h の選びを相手が連続列の implied bound だけに掛ける)
+        "fnhc": {"ENOMOTO_MIP_PRBSIMPLE": "fn", "ENOMOTO_MIP_IBYLD": "hc"}}
 assert all(a in ARMS for a in ARMSEL), ARMSEL
 ARMS = {a: ARMS[a] for a in ARMSEL}
 TL = 300
