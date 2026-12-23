@@ -209,6 +209,12 @@ impl McfNetwork {
         self.rows().into_iter()
     }
 
+    /// 参照する行の番号を、持っている順のまま (重なりも) 並べたもの (診断 [`super::rowidxchk`])
+    pub fn row_refs(&self) -> Vec<usize> {
+        let node = self.node_rows.iter().flatten().filter(|t| t.0 & VIRT == 0).map(|t| t.0);
+        node.chain(self.virt.iter().flat_map(|v| v.0.iter().map(|t| t.0))).chain(self.arc_cap.iter().flatten().map(|t| t.0)).collect()
+    }
+
     /// 行の番号を `f` で付け替える (試作 `ENOMOTO_MIP_DEPDROP=s`: 従属な等式を消した後の問題の番号へ。消した行は m 以降の番号)
     pub fn remap_rows(&mut self, f: &dyn Fn(usize) -> usize) {
         for (r, _, _) in self.node_rows.iter_mut().flatten() {
