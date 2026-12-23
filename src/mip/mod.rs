@@ -143,6 +143,7 @@ pub(crate) mod alldiff;
 pub(crate) mod compsplit;
 pub(crate) mod vbclq;
 pub(crate) mod objclq;
+pub(crate) mod cliqact;
 pub(crate) mod sms;
 pub(crate) mod lscut;
 pub(crate) mod pretime;
