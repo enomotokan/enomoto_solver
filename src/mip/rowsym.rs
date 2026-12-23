@@ -396,7 +396,7 @@ pub(crate) fn note_dependent(p: &MipProblem, drop: &[bool]) {
 }
 
 /// 行の中身 (列・係数のビット列) から番号を引く表
-struct RowIndex(std::collections::HashMap<u64, Vec<usize>>);
+struct RowIndex(crate::fixhash::HashMap<u64, Vec<usize>>);
 
 impl RowIndex {
     fn key(r: &[(usize, f64)]) -> u64 {
@@ -408,7 +408,7 @@ impl RowIndex {
         h.finish()
     }
     fn new<'a>(rows: impl Iterator<Item = &'a [(usize, f64)]>) -> Self {
-        let mut m: std::collections::HashMap<u64, Vec<usize>> = std::collections::HashMap::new();
+        let mut m: crate::fixhash::HashMap<u64, Vec<usize>> = crate::fixhash::HashMap::default();
         for (i, r) in rows.enumerate() {
             m.entry(Self::key(r)).or_default().push(i);
         }
