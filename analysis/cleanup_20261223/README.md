@@ -96,3 +96,11 @@ slack の行の「bad 0 of 0」は台本の数え方の違いで、ログの最�
 
 1T・4T とも 15 種すべて bad 0 (tiny・highs・objint・objint2・slack (1000 問 食い違い 0)・domcol・eqlit・fc・bigbound・bigm・sym1・sym2・rcbig・symrestart (種 200)・rowcost)。
 片付けはこれで完了。
+
+## 3. 足された消す候補 (2026-12-23 の後、HEAD5 の依頼)
+
+| 印 | 環境変数 | 触るファイルと関数 | 重なり | 足した人 |
+|---|---|---|---|---|
+| RSTQ | `ENOMOTO_MIP_RSTQ` (`h`) | solver.rs: `rstq`・`Solver::early_restart_gate`・`Solver::proto_restart_ok_nofrac`、根の発見法の後の早めの再スタートの呼び出し (`early_restart_gate($name)` を前の `proto_restart_ok(rst_fac(EARLY_RESTART_FRAC))` に戻す) | なし (RSTPREV・RR2FIX とは別の関数) | GcYE (候補 Q、型 (d) で閉じた、analysis/dynparam_20261223/rstq.md) |
+
+- RSTQ を消すときは、`early_restart_gate` の中の `MIP: RSTQ h` の数えのログも一緒に消してよい (道筋は変えないので、check_default は消す前後で同じ)。
