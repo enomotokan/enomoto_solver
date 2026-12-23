@@ -8015,11 +8015,16 @@ pub(crate) type ResumeHook = Box<dyn FnMut(MipResult) -> Option<ResumeCmd>>;
 pub(crate) struct ResumeChild {
     tx: std::sync::mpsc::Sender<MipResult>,
     rx: std::sync::mpsc::Receiver<ResumeCmd>,
+    /// 試作 `ENOMOTO_MIP_SUBCOMPACT` ([`super::subcompact`]): 固定された列を落としたサブ MIP の解を戻す写し (外側から順に積む)
+    pub(crate) expand: Vec<super::subcompact::Expand>,
 }
 
 impl ResumeChild {
     /// 結果を渡して合図を待つ (呼び出し側が消えた・止めの合図なら `None`)。
-    pub(crate) fn pause(&self, r: MipResult) -> Option<ResumeCmd> {
+    pub(crate) fn pause(&self, mut r: MipResult) -> Option<ResumeCmd> {
+        for e in self.expand.iter().rev() {
+            r.x = r.x.map(|x| e.point(&x));
+        }
         self.tx.send(r).ok()?;
         self.rx.recv().ok()
     }
@@ -8038,7 +8043,7 @@ pub(crate) struct ResumeParent {
 pub(crate) fn resume_link() -> (ResumeChild, ResumeParent) {
     let (tx, rx) = std::sync::mpsc::channel();
     let (ctx, crx) = std::sync::mpsc::channel();
-    (ResumeChild { tx, rx: crx }, ResumeParent { cmd: Some(ctx), rx, got: std::cell::RefCell::new(None), info: (0, 0) })
+    (ResumeChild { tx, rx: crx, expand: Vec::new() }, ResumeParent { cmd: Some(ctx), rx, got: std::cell::RefCell::new(None), info: (0, 0) })
 }
 
 impl ResumeParent {
