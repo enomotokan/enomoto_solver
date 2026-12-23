@@ -308,6 +308,16 @@ pub(crate) fn safebd_push() -> Option<SafebdSink> {
     SAFEBD_SINK.with(|c| c.replace(Some(Arc::new(std::sync::Mutex::new(None)))))
 }
 
+thread_local! {
+    /// 試作 `ENOMOTO_MIP_SBLPP`: このスレッドの直前の求解が上限で止まって安全な下界を記録したときの (行の数, 下界 (LP の座標、定数を含む), その y の被約費用)
+    static STOP_RC: std::cell::RefCell<Option<(usize, f64, Vec<f64>)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// 試作 `ENOMOTO_MIP_SBLPP`: [`STOP_RC`] を取り出す (求解の前にも呼んで古い値を捨てる)
+pub(crate) fn take_stop_rc() -> Option<(usize, f64, Vec<f64>)> {
+    STOP_RC.with(|c| c.borrow_mut().take())
+}
+
 /// [`safebd_push`] の記録をやめて前の置き場に戻し、記録した下界の最大 (行の数, 下界 (LP の座標、定数を含む)) を返す
 pub(crate) fn safebd_pop(prev: Option<SafebdSink>) -> Option<(usize, f64)> {
     SAFEBD_SINK.with(|c| c.replace(prev)).and_then(|s| *s.lock().unwrap_or_else(|e| e.into_inner()))
@@ -4458,6 +4468,11 @@ impl TwoStageLp {
                     }
                     if lb.is_finite() {
                         safebd_record(sink, self.rows.len(), lb);
+                        // 試作 `ENOMOTO_MIP_SBLPP` (既定は切): 下界を作った y の被約費用を、強分枝の共通の締めに渡す ([`take_stop_rc`])
+                        if env_str!("ENOMOTO_MIP_SBLPP").is_some() && yb.len() == self.rows.len() {
+                            let d = self.reduced_costs_for(&yb);
+                            STOP_RC.with(|c| *c.borrow_mut() = Some((self.rows.len(), lb, d)));
+                        }
                     }
                 }
                 match stop {
@@ -4732,9 +4747,14 @@ impl TwoStageLp {
     }
 
     fn compute_reduced_costs(&self) -> Vec<f64> {
+        self.reduced_costs_for(&self.y)
+    }
+
+    /// 行の乗数 `y` (`self.y` と同じ座標) の被約費用 (`compute_reduced_costs` と同じ式)
+    fn reduced_costs_for(&self, y: &[f64]) -> Vec<f64> {
         let mut d = self.cost.clone();
         for (i, r) in self.rows.iter().enumerate() {
-            let yi = self.y.get(i).copied().unwrap_or(0.0) * self.sigma[i];
+            let yi = y.get(i).copied().unwrap_or(0.0) * self.sigma[i];
             if yi != 0.0 && !(self.zero_free() && self.free_row(i)) {
                 for &(j, a) in r {
                     d[j] -= yi * a;
