@@ -9,6 +9,7 @@ for f in sys.argv[1:]:
     for l in open(f):
         r = json.loads(l)
         th, arm = r["tag"].rsplit("_", 1)
+        if r.get("threads", 1) != 1: th += f"t{r['threads']}"  # 4T の結果は札が同じなので threads で分ける
         x = r["result"]; ok = x.get("status") == "optimal"
         R.setdefault(th, {}).setdefault(r["problem"], {}).setdefault(r["seed"], {})[arm] = (
             x.get("time") if ok else r["tl"], ok, x.get("nodes"), x.get("objective"))
