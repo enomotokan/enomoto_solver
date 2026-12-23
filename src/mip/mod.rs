@@ -11,6 +11,8 @@
 pub(crate) mod lp;
 pub(crate) mod idxset;
 pub(crate) mod rootcpu;
+// 診断 `ENOMOTO_MIP_DIAG_ROOTCUTS` (analysis/proofcmp_20261222 の 8.4 節、道筋は変えない)
+pub(crate) mod rootcutdiag;
 // 試作 `ENOMOTO_MIP_FACTOR` (既定オフ、analysis/factor_20261202): 共通部分のくくり出し
 pub(crate) mod factor;
 // 前処理の限界の効率の記録 (くくり出しの打ち切りの比べ先、analysis/factor_20261202・analysis/longpre_20261202 と共有)
@@ -141,6 +143,7 @@ pub(crate) mod alldiff;
 pub(crate) mod compsplit;
 pub(crate) mod vbclq;
 pub(crate) mod objclq;
+pub(crate) mod cliqact;
 pub(crate) mod sms;
 pub(crate) mod lscut;
 pub(crate) mod pretime;
@@ -10782,8 +10785,23 @@ fn represolve_after_probe(prob: MipProblem, mut postsolve: Vec<crate::presolve::
     let prev_pc = PRR_PRECHECK.with(|c| c.replace(precheck.then_some((depth + 1, prob.m, min_frac))));
     let pm_m0 = premarg::now();
     PM_REPRESOLVE.with(|c| c.borrow_mut().push(pm_m0));
+    let prr_t0 = (dyncount::on() && !submip).then(std::time::Instant::now);
     let r = presolve_mip_depth(&prob, verbose, submip, None, depth + 1);
     PM_REPRESOLVE.with(|c| c.borrow_mut().pop());
+    // 診断 `ENOMOTO_MIP_DYNCOUNT=1` (試作 L、analysis/dynparam_20261223/prrepeat.md): かけ直し 1 回の行・列・非零の減りと手間・秒、
+    // 結果を採ったか (行の減りが `min_frac` 以上か) を 1 行出す。数えて出すだけで道筋・手間の時計は変えない
+    if let Some(t0) = prr_t0 {
+        let (m2, n2, z2, st) = match &r {
+            Some(Presolved::Reduced { prob: p2, .. }) => (p2.m, p2.n, p2.nnz, if (prob.m as f64 - p2.m as f64) < min_frac * prob.m as f64 { "discard" } else { "use" }),
+            Some(Presolved::Infeasible) => (0, 0, 0, "infeasible"),
+            None => (prob.m, prob.n, prob.nnz, "none"),
+        };
+        eprintln!(
+            "PRRDIAG depth={} m={}->{} n={}->{} nnz={}->{} frac={:.4} ticks={:.4e} secs={:.3} total_ticks={:.4e} min_frac={} {}",
+            depth + 1, prob.m, m2, prob.n, n2, prob.nnz, z2, if prob.m > 0 { (prob.m as f64 - m2 as f64) / prob.m as f64 } else { 0.0 },
+            premarg_cost(pm_m0), t0.elapsed().as_secs_f64(), crate::ticks::total(), min_frac, st
+        );
+    }
     if premarg::is_on() {
         let nz2 = match &r {
             Some(Presolved::Reduced { prob: prob2, .. }) => prob2.nnz,
@@ -16049,6 +16067,8 @@ pub(super) fn submip_highs(c: char) -> bool {
 
 /// 試作 `ENOMOTO_MIP_SUBCUTW` (既定は切、analysis/noinc_20261222/README.md の 5.2.3 節): サブ MIP の根のカットを残りの手間で止める形の文字。
 /// `e` ラウンドの終わりごとに、カットに使った手間の累計が期限までの残りを越えたら止める (ラウンドの上限を外し、HiGHS の停滞の判定を重ねる)、
+/// `m` `e` に重ねて、残りで回せる木のノード数 (期限の残り - 直前のラウンド) / (同じ深さ・種類の前のサブ MIP の木の 1 ノードの手間) が、それらで解が出たノード数の
+/// 最大を下回るなら止める (前の記録が無ければ `e` だけ)、
 /// `r` 入れ子の RENS のノード上限を HiGHS と同じ 200 + 親のノード数 / 20、時間の上限を
 /// 親の残りにする。止め方とサブ MIP の結果を `SUBCUTW` の行に出す
 pub(super) fn subcutw(c: char) -> bool {
