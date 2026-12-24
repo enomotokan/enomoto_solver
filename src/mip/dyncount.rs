@@ -160,9 +160,9 @@ pub(crate) const EDGE_FIX: usize = 84;
 pub(crate) const EDGE_CONF: usize = 85;
 
 /// 数えるか (`ENOMOTO_MIP_DYNCOUNT` が空・`0` 以外)。カットの値の影 ([`super::dyncount_cuts`]) を回している間は数えない
-/// `lp` は LP の領域だけを数える値なので、ここでは切 (ほかの領域の影の計算が重く、LP の秒の比べに使えないため。[`any_on`])
+/// `lp`・`pred` は LP の領域だけを数える値なので、ここでは切 (ほかの領域の影の計算が重く、LP の秒の比べに使えないため。[`any_on`])
 pub(crate) fn on() -> bool {
-    any_on() && env_str!("ENOMOTO_MIP_DYNCOUNT") != Some("lp")
+    any_on() && !matches!(env_str!("ENOMOTO_MIP_DYNCOUNT"), Some("lp" | "pred"))
 }
 
 /// [`on`] か、LP の領域だけを数えるか (`ENOMOTO_MIP_DYNCOUNT=lp`)

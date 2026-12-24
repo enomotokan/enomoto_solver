@@ -1021,7 +1021,7 @@ pub(super) fn vb01_fix_dom(p: &MipProblem, dom: &mut Domain, order: &[u32], tigh
     let (mut all1, mut all2) = (true, true);
     let pos = dom.stack_len();
     let work0 = dom.debug_work();
-    let work_cap = 20 * p.rows.iter().map(|r| r.len() as u64).sum::<u64>() + 1_000_000;
+    let work_cap = crate::noconst_pre::or(crate::noconst_pre::Np::WcVb, u64::MAX, 20 * p.rows.iter().map(|r| r.len() as u64).sum::<u64>() + 1_000_000);
     let (mut nback, mut dead, mut nfix) = (0usize, false, 0usize);
     for (k, &a) in order.iter().enumerate() {
         if k % 64 == 0 && (stop() || dom.debug_work() - work0 > work_cap) {

@@ -272,7 +272,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut masters: Vec<usize> = (0..p.n).filter(|&j| p.is_int[j] && p.cost[j] != 0.0 && lo[j] < up[j]).collect();
         masters.sort_by(|&a, &b| p.cost[b].abs().total_cmp(&p.cost[a].abs()));
         let nnz = p.nnz as u64;
-        let work_cap = 20 * nnz + 1_000_000;
+        let wc_off = crate::noconst_pre::np(crate::noconst_pre::Np::WcTo);
+        let work_cap = if wc_off { u64::MAX } else { 20 * nnz + 1_000_000 };
         let mut work = 0u64;
         let mut delta = vec![0.0f64; p.m];
         let mut touched: Vec<usize> = Vec::new();
@@ -281,10 +282,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut improved = false;
         // 診断 `ENOMOTO_MIP_DYNCOUNT` 用: 改善のあった巡の数
         let mut n_pass = 0usize;
-        'pass: for _pass in 0..3 {
+        'pass: for _pass in 0..crate::noconst_pre::or(crate::noconst_pre::Np::ToPass, usize::MAX, 3) {
             let mut moved = false;
             for &j in &masters {
-                if work > work_cap {
+                if work > work_cap || (wc_off && self.time_up()) {
                     break 'pass;
                 }
                 let dj = if p.cost[j] > 0.0 { -1.0 } else { 1.0 };
