@@ -88,6 +88,7 @@ mod subb;
 mod alns_cp;
 pub(crate) mod dyncount;
 pub(crate) mod dyncount_branch;
+pub(crate) mod rmb5;
 pub(crate) mod dyncount_cuts;
 pub(crate) mod dyncount_lp;
 pub(crate) mod dyncount_pre;
@@ -405,7 +406,7 @@ pub(crate) fn implbd_genint_for(is_int: &[bool], lo: &[f64], up: &[f64]) -> bool
     }
     let ngen = (0..is_int.len()).filter(|&k| is_int[k] && lo[k] < up[k] && !(lo[k] >= 0.0 && up[k] <= 1.0)).count();
     let nfree = (0..is_int.len()).filter(|&k| lo[k] < up[k]).count();
-    ngen > 0 && ngen as f64 >= tunable!("ENOMOTO_T_MIP_GR_AUTO_MIN_FRAC", 0.01, f64) * nfree as f64
+    ngen > 0 && (rmb5::on('q') || ngen as f64 >= tunable!("ENOMOTO_T_MIP_GR_AUTO_MIN_FRAC", 0.01, f64) * nfree as f64)
 }
 
 /// `ENOMOTO_MIP_GR_RESTART` (試作、inv/mzzv42z-r4-20261021、既定では使わない): 一般整数のある問題 ([`implbd_genint_for`] が真、
@@ -1432,6 +1433,16 @@ fn solve_mip_inner(
         Some(r) => r,
         None => dispatch(pr, left(params.time_limit)),
     };
+    // 係数の範囲が広い問題の「実行不能」は、元の問題の上の厳密な伝播 (丸めを外向きに取る) で証明できなければ、前処理なしで解き直して確かめる
+    // ([`unproved_infeasible`]。前処理の代入・境界の締めの丸めが増幅され、実行可能な問題を閉じることがある。analysis/widecoef_20261224)
+    if !params.submip && env_str!("ENOMOTO_MIP_NO_PRESOLVE").is_none() && r.status == MipStatus::Infeasible && r.x.is_none() && !params.cutoff.is_finite() && unproved_infeasible(pr) {
+        if params.verbose {
+            eprintln!("MIP: INFCHK: the infeasibility is not proved on the original wide-range problem: solving again without presolve ({:.2}s)", t_entry.elapsed().as_secs_f64());
+        }
+        let _careful = domain::Careful::new();
+        prelcg::forget();
+        r = dispatch_np(pr, left(params.time_limit));
+    }
     if let (Some((_, pairs)), Some(x)) = (&vub, r.x.as_mut()) {
         for &(j, y, _) in pairs {
             x[j] = x[y];
@@ -2529,6 +2540,17 @@ pub(super) fn polish_in_problem_warm_ext(p: &MipProblem, x: &mut Vec<f64>, z: f6
     }
     WARM_POLISH[4].fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
     out
+}
+
+/// 「実行不能」の答えを疑うべきか: 係数の範囲が広く ([`domain::wide_range`])、かつ元の行と境界だけの厳密な伝播
+/// ([`crate::simplex::lpcheck::proves_infeasible`]) では実行不能を証明できない。
+/// `ENOMOTO_T_MIP_INFCHK=0` で確かめない
+fn unproved_infeasible(p: &MipProblem) -> bool {
+    if tunable!("ENOMOTO_T_MIP_INFCHK", 1usize, usize) == 0 || !domain::wide_range(p) {
+        return false;
+    }
+    let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = (0..p.m).map(|i| (p.rows[i].clone(), p.row_lo[i], p.row_up[i])).collect();
+    !crate::simplex::lpcheck::proves_infeasible(&p.col_lo, &p.col_up, &|j| p.is_int[j], &rows)
 }
 
 fn polish_solution(variables: &[VariableData], objective: &Objective, constraints: &[ConstraintRow], p: &MipProblem, x: &mut Vec<f64>, lp: bool) -> f64 {
@@ -15506,21 +15528,18 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
     // 重なりの多い行を外す
     let mut keep: Vec<(usize, Vec<usize>)> = Vec::new();
     let mut removed = vec![false; rows.len()];
-    // `ENOMOTO_MIP_ENUMSEL` (既定で使う、`=0` で前の形): 行どうしの重なりを全部の組で比べず (行の数の 2 乗)、列ごとの行の並びから
-    // 列を共有する後ろの行だけ数える。外れる行・残る行と、比べの手間の数 `sel_work` (`PRBENUM` の `b` の上限に使う) は前の形と同じ
-    // (後ろの残っている行の数と長さの和を Fenwick の木で持つ)。physiciansched3-4 で前処理の 4 割がこの比べ (analysis/dynparam_20261223/prebreak.md)
-    let sel_fast = env_def!("ENOMOTO_MIP_ENUMSEL", "1").is_some_and(|v| v != "0");
-    let (mut col_rows, mut ovc, mut touched, mut alive) = (Vec::<Vec<u32>>::new(), Vec::<u32>::new(), Vec::<usize>::new(), AliveSum::new(&[]));
-    if sel_fast {
-        col_rows = vec![Vec::new(); prob.n];
-        for (b, r) in rows.iter().enumerate() {
-            for &c in &r.2 {
-                col_rows[c].push(b as u32);
-            }
+    // 行どうしの重なりを全部の組で比べず (行の数の 2 乗)、列ごとの行の並びから列を共有する後ろの行だけ数える。
+    // 外れる行・残る行と、比べの手間の数 `sel_work` (`PRBENUM` の `b` の上限に使う) は全部の組で比べる形と同じ
+    // (後ろの残っている行の数と長さの和を Fenwick の木で持つ)。physiciansched3-4 で前処理の 4 割がこの比べだった (analysis/dynparam_20261223/prebreak.md)
+    let mut col_rows: Vec<Vec<u32>> = vec![Vec::new(); prob.n];
+    for (b, r) in rows.iter().enumerate() {
+        for &c in &r.2 {
+            col_rows[c].push(b as u32);
         }
-        ovc = vec![0; rows.len()];
-        alive = AliveSum::new(&rows.iter().map(|r| r.2.len() as u64).collect::<Vec<_>>());
     }
+    let mut ovc: Vec<u32> = vec![0; rows.len()];
+    let mut touched: Vec<usize> = Vec::new();
+    let mut alive = AliveSum::new(&rows.iter().map(|r| r.2.len() as u64).collect::<Vec<_>>());
     for a in 0..rows.len() {
         if removed[a] {
             continue;
@@ -15546,57 +15565,32 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
             break;
         }
         let va = &rows[a].2;
-        if sel_fast {
-            // 後ろの残っている行との比べの手間 (前の形で 1 組ごとに足していた |va| + |vb| の和) をまとめて足す
-            let (cnt, len) = alive.suffix(a + 1);
-            sel_work += va.len() as u64 * cnt + len;
-            // 列を共有する後ろの行だけ重なりを数える (共有しない行は重なり 0 で外れない)
-            for &c in va {
-                let lst = &col_rows[c];
-                for &b in &lst[lst.partition_point(|&b| b as usize <= a)..] {
-                    let b = b as usize;
-                    if removed[b] {
-                        continue;
-                    }
-                    if ovc[b] == 0 {
-                        touched.push(b);
-                    }
-                    ovc[b] += 1;
+        // 後ろの残っている行との比べの手間 (前の形で 1 組ごとに足していた |va| + |vb| の和) をまとめて足す
+        let (cnt, len) = alive.suffix(a + 1);
+        sel_work += va.len() as u64 * cnt + len;
+        // 列を共有する後ろの行だけ重なりを数える (共有しない行は重なり 0 で外れない)
+        for &c in va {
+            let lst = &col_rows[c];
+            for &b in &lst[lst.partition_point(|&b| b as usize <= a)..] {
+                let b = b as usize;
+                if removed[b] {
+                    continue;
                 }
-            }
-            for &b in &touched {
-                let ov = ovc[b] as usize;
-                ovc[b] = 0;
-                if 100 * ov / va.len().min(rows[b].2.len()) > 50 {
-                    removed[b] = true;
-                    alive.remove(b, rows[b].2.len() as u64);
+                if ovc[b] == 0 {
+                    touched.push(b);
                 }
+                ovc[b] += 1;
             }
-            touched.clear();
-            continue;
         }
-        for b in a + 1..rows.len() {
-            if removed[b] {
-                continue;
-            }
-            let vb = &rows[b].2;
-            sel_work += (va.len() + vb.len()) as u64;
-            let (mut ia, mut ib, mut ov) = (0, 0, 0);
-            while ia < va.len() && ib < vb.len() {
-                match va[ia].cmp(&vb[ib]) {
-                    std::cmp::Ordering::Less => ia += 1,
-                    std::cmp::Ordering::Greater => ib += 1,
-                    std::cmp::Ordering::Equal => {
-                        ia += 1;
-                        ib += 1;
-                        ov += 1;
-                    }
-                }
-            }
-            if 100 * ov / va.len().min(vb.len()) > 50 {
+        for &b in &touched {
+            let ov = ovc[b] as usize;
+            ovc[b] = 0;
+            if 100 * ov / va.len().min(rows[b].2.len()) > 50 {
                 removed[b] = true;
+                alive.remove(b, rows[b].2.len() as u64);
             }
         }
+        touched.clear();
     }
     drop(fs);
     // 列挙 (深さ優先、割り当てるたびに伝播)

@@ -169,6 +169,9 @@ pub struct Domain {
     /// `ENOMOTO_MIP_ACTCOMP` ([`actcomp_on`]、既定で使う): 最小・最大の活動量の丸めの誤差 (補償の項)。切ってあれば空
     min_err: Vec<f64>,
     max_err: Vec<f64>,
+    /// 慎重な解き直し ([`careful`]) の間、係数の範囲が広い問題だけ: 行ごとの活動量の丸めの大きさの上界 ([`row_round_err`])。ふだんは空 (伝播は変わらない)。
+    /// `ENOMOTO_T_MIP_ROUND_ERR`: 0 で使わない、1 (既定) で解き直しの間だけ、2 で常に
+    round_err: Option<std::sync::Arc<Vec<f64>>>,
     min_inf: Vec<u32>,
     /// 行ごとの最大活動量の有限部分と、`+inf` の項の数。
     max_act: Vec<f64>,
@@ -381,6 +384,7 @@ impl Domain {
             min_act: vec![0.0; p.m],
             min_err: if actcomp_on() { vec![0.0; p.m] } else { Vec::new() },
             max_err: if actcomp_on() { vec![0.0; p.m] } else { Vec::new() },
+            round_err: careful(tunable!("ENOMOTO_T_MIP_ROUND_ERR", 1usize, usize)).then(|| row_round_err(p)).flatten(),
             min_inf: vec![0; p.m],
             max_act: vec![0.0; p.m],
             max_inf: vec![0; p.m],
@@ -1490,10 +1494,17 @@ impl Domain {
         (up_side, lo_side)
     }
 
+    #[inline]
+    fn row_err(&self, i: usize) -> f64 {
+        self.round_err.as_ref().map_or(0.0, |v| v[i])
+    }
+
     /// 行 `i` で境界を締める。`use_up`/`use_lo` は [`Self::row_sides`] の結果 (今の活動量で計算したもの)。
     fn propagate_row(&mut self, p: &MipProblem, i: usize, use_up: bool, use_lo: bool) -> bool {
-        let lo_r = p.row_lo[i];
-        let up_r = p.row_up[i];
+        // 係数の範囲が広い問題では、行の両側を活動量の丸めの分だけ外へ緩めてから使う ([`row_round_err`]。ふつうの問題では 0)
+        let err = self.row_err(i);
+        let lo_r = p.row_lo[i] - err;
+        let up_r = p.row_up[i] + err;
         if up_r.is_finite() && self.min_inf[i] == 0 && self.min_act[i] > up_r + row_tol(up_r, self.min_act[i]) {
             if self.conflict.is_none() {
                 self.conflict = Some(ConflictSrc::Row(i, true));
@@ -2177,7 +2188,7 @@ impl Domain {
             resolvable(k) && (self.stack[k].reason != IMPL_REASON || impl_expl(k).is_some()) && (self.stack[k].reason != BIMPL_REASON || bimpl_expl(k).is_some())
         };
         // 1 回の解析で調べる行の項の数の上限 (長い行の問題で解析が重くなりすぎないように)
-        let budget = std::cell::Cell::new(tunable!("ENOMOTO_T_MIP_CONFLICT_WORK", 200_000usize, usize));
+        let budget = std::cell::Cell::new(tunable!("ENOMOTO_T_MIP_CONFLICT_WORK", crate::noconst::or(crate::noconst::Nc::CWork, usize::MAX, 200_000usize), usize));
         super::dyncount::inc_main(super::dyncount::CONF_ANALYSES);
         let budget_hit = std::cell::Cell::new(false);
         // `sum_j a_j x_j >= m_req` (x_j は a_j > 0 なら下限、a_j < 0 なら上限) を示す、位置 `before` より前の変更の組。
@@ -2280,7 +2291,7 @@ impl Domain {
                 }
             }
         };
-        let explain = |terms: &mut dyn Iterator<Item = (usize, f64)>, m_req: f64, before: usize, skip: usize, tol_cap: f64| -> Option<Vec<usize>> {
+        let explain = |terms: &mut dyn Iterator<Item = (usize, f64)>, m_req: f64, before: usize, skip: usize, tol_cap: f64, err: f64| -> Option<Vec<usize>> {
             // 診断用 (デバッグ解): 項を写しておき、説明の後でデバッグ解で確かめる ([`Self::dbg_check_explain`])
             let dbg_terms: Option<Vec<(usize, f64)>> = self.dbg_sol.as_ref().map(|_| (&mut *terms).collect());
             let mut dbg_it = dbg_terms.iter().flatten().copied();
@@ -2354,7 +2365,7 @@ impl Domain {
             if !base.is_finite() {
                 return Some(all);
             }
-            let tol = (1e-9 * (1.0 + m_req.abs())).min(tol_cap);
+            let tol = (1e-9 * (1.0 + m_req.abs())).min(tol_cap) - err;
             if base < m_req - tol {
                 cands.sort_by(|x, y| y.0.total_cmp(&x.0));
                 for (d, k) in cands {
@@ -2456,6 +2467,8 @@ impl Domain {
             } else {
                 f64::INFINITY
             };
+            // 丸めの分は、余裕ではなく足りない側に数える ([`row_round_err`])
+            let err = if c.reason >= 0 { self.row_err(c.reason as usize) } else { 0.0 };
             let min_side = (a_c > 0.0) == c.upper;
             // 双対証明は `<=` の片側だけ (逆側の締め付けは証明から出ない)
             if c.reason < 0 && !min_side {
@@ -2463,9 +2476,9 @@ impl Domain {
             }
             lkind.set(if c.reason >= 0 { 0 } else if c.reason == OBJ_REASON { 1 } else { 2 });
             let r = if min_side {
-                explain(&mut terms.iter().copied(), row_up - a_c * w, k, c.col, tol_cap)
+                explain(&mut terms.iter().copied(), row_up - a_c * w, k, c.col, tol_cap, err)
             } else {
-                explain(&mut terms.iter().map(|&(j, a)| (j, -a)), -row_lo + a_c * w, k, c.col, tol_cap)
+                explain(&mut terms.iter().map(|&(j, a)| (j, -a)), -row_lo + a_c * w, k, c.col, tol_cap, err)
             };
             lkind.set(0);
             r
@@ -2473,14 +2486,14 @@ impl Domain {
         let init: Vec<usize> = match start {
             ConflictStart::Src(ConflictSrc::Row(i, true)) => {
                 let u = p.row_up[i];
-                match explain(&mut p.rows[i].iter().copied(), u + row_tol(u, u), end, usize::MAX, f64::INFINITY) {
+                match explain(&mut p.rows[i].iter().copied(), u + row_tol(u, u), end, usize::MAX, f64::INFINITY, self.row_err(i)) {
                     Some(v) => v,
                     None => return Vec::new(),
                 }
             }
             ConflictStart::Src(ConflictSrc::Row(i, false)) => {
                 let l = p.row_lo[i];
-                match explain(&mut p.rows[i].iter().map(|&(j, a)| (j, -a)), -l + row_tol(l, l), end, usize::MAX, f64::INFINITY) {
+                match explain(&mut p.rows[i].iter().map(|&(j, a)| (j, -a)), -l + row_tol(l, l), end, usize::MAX, f64::INFINITY, self.row_err(i)) {
                     Some(v) => v,
                     None => return Vec::new(),
                 }
@@ -2504,7 +2517,7 @@ impl Domain {
             ConflictStart::Proof(coefs, rhs) => {
                 // 証明 `sum coefs x <= rhs` が破れている: 最小活動量 > rhs
                 lkind.set(if LIFT_OBJ_START.with(|c| c.get()) { 3 } else { 4 });
-                let r = explain(&mut coefs.iter().copied(), rhs + 1e-6 * (1.0 + rhs.abs()), end, usize::MAX, f64::INFINITY);
+                let r = explain(&mut coefs.iter().copied(), rhs + 1e-6 * (1.0 + rhs.abs()), end, usize::MAX, f64::INFINITY, 0.0);
                 lkind.set(0);
                 match r {
                     Some(v) => v,
@@ -2662,7 +2675,7 @@ impl Domain {
             REC_MIN[1].fetch_add(set.len() as u64, std::sync::atomic::Ordering::Relaxed);
             out
         };
-        let cap = 4 * max_len + 100;
+        let cap = crate::noconst::or(crate::noconst::Nc::CSet, usize::MAX / 4, 4 * max_len + 100);
         let mut set: std::collections::BTreeSet<usize> = init.into_iter().collect();
         let mut out: Vec<Vec<(usize, bool, f64)>> = Vec::new();
         // 診断 `ENOMOTO_MIP_CONFDEEP_DIAG`: 遡った変更の数 (行, 双対証明, 写しの表) と、返す衝突ごとの形
@@ -2985,7 +2998,7 @@ impl Domain {
         }
         set.extend(tmp.drain(..));
         for _ in 0..10_000 {
-            if set.len() > 4 * max_len + 100 {
+            if set.len() > crate::noconst::or(crate::noconst::Nc::CSet, usize::MAX, 4 * max_len + 100) {
                 CONFLICT_FAIL[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 return None;
             }
@@ -3089,6 +3102,67 @@ fn conflict_int_tol() -> u8 {
         Some(v) if v.starts_with('h') => b'h',
         Some(_) => b't',
     }
+}
+
+/// 行ごとの活動量の丸めの大きさの上界 `eps (|右辺| + Σ |a_j| max(|l_j|, |u_j|))` (無限の境界の項は除く。項を足し引きする回数の分は
+/// 誤差補償で消えるので掛けない)。どの行でも、これを一番小さい係数で割った値 (境界の候補の誤差) が整数の丸めの余裕 [`FEASTOL`] を
+/// 越えなければ `None` (ふつうの問題)。1 桁の係数と 1e7 の係数・1e5 の変数が同じ行にあると候補が 1e-4 ずれ、整数列の境界を 1 つ誤って
+/// 締め、実行可能な問題を実行不能としていた (scripts/lp_fuzz_wide.py の MIP の種 295、analysis/widecoef_20261224)
+pub(crate) fn row_round_err(p: &MipProblem) -> Option<std::sync::Arc<Vec<f64>>> {
+    let mut wide = false;
+    let v: Vec<f64> = (0..p.m)
+        .map(|i| {
+            let side = |b: f64| if b.is_finite() { b.abs() } else { 0.0 };
+            let (mut s, mut small) = (side(p.row_lo[i]).max(side(p.row_up[i])), f64::INFINITY);
+            for &(j, a) in &p.rows[i] {
+                let t = a.abs() * side(p.col_lo[j]).max(side(p.col_up[j]));
+                if act_fin(t) {
+                    s += t;
+                }
+                if a != 0.0 {
+                    small = small.min(a.abs());
+                }
+            }
+            let e = f64::EPSILON * s;
+            wide |= e > FEASTOL * small;
+            e
+        })
+        .collect();
+    wide.then(|| std::sync::Arc::new(v))
+}
+
+/// 慎重な解き直しの中にいる呼び出しの数 ([`Careful`])
+static CAREFUL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// 慎重な解き直しの印 (作ってから落とすまで)。証明できない「実行不能」を前処理なしで解き直す間 ([`super::solve_mip_inner`] の INFCHK) だけ、
+/// 行の伝播の丸め ([`row_round_err`]) と葉の LP の証明の余裕 (`leaf_farkas_marginal`) を確かめる。ふだんから効かせると、係数の範囲の広い
+/// 普通の問題 (P58 の ran14x18-disj-8、係数 3e-9〜264) の道筋が変わるため。前処理の途中や再スタートで作り直した問題・手伝いのスレッドにも
+/// 届くよう、問題の欄でなくプロセスで 1 つの数にする (同時に別の問題を解いていれば、範囲の広いものだけがその間慎重になる)
+pub(crate) struct Careful;
+
+impl Careful {
+    pub(crate) fn new() -> Self {
+        CAREFUL.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Careful
+    }
+}
+
+impl Drop for Careful {
+    fn drop(&mut self) {
+        CAREFUL.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// 印の値 `mode` (0 使わない、1 解き直しの間だけ、2 常に) で、慎重な確かめを今するか
+pub(crate) fn careful(mode: usize) -> bool {
+    mode >= 2 || mode == 1 && CAREFUL.load(std::sync::atomic::Ordering::SeqCst) > 0
+}
+
+/// 係数の範囲が広い問題か: 1 つの列の許容 [`FEASTOL`] の誤差が、行の連鎖でほかの列を 1 以上動かしうる (問題全体の係数の比が 1e6 以上)、
+/// または活動量の丸めだけで整数の丸めの余裕を越えうる ([`row_round_err`])
+pub(crate) fn wide_range(p: &MipProblem) -> bool {
+    let (lo, hi) = p.rows.iter().flatten().filter(|t| t.1 != 0.0).fold((f64::INFINITY, 0.0f64), |(l, h), &(_, a)| (l.min(a.abs()), h.max(a.abs())));
+    FEASTOL * hi >= lo || row_round_err(p).is_some()
 }
 
 fn row_tol(rhs: f64, act: f64) -> f64 {
