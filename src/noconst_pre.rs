@@ -30,6 +30,8 @@ items! {
     OrbC "orbc",        // 静的にするかを列の数で決めず、どれも写しでの固定の増えで決める (`ORBPP_MIN_COLS`)
     RepW "repw",        // 静的なオービトープの後のプロービングの手間の上限なし (`ORBPP_REPROBE_WORK`)
     PrrMax "prrmax",    // プロービングの後のかけ直しの回数の上限なし (`PROBE_REPRESOLVE_MAX`)
+    LiftRow "liftrow",  // 持ち上げの行の長さの上限なし (`LIFTSPP_ROWLEN`)
+    FoldOne "foldone",  // 縮みが少しでもあれば畳む (`FOLD_MAX_RATIO` 0.95 → 1 − ε。ちょうど 1.0 だと何も縮まない畳みも通る)
     // B4 (解探し)
     S3Gap "s3gap",      // 小さい間隙で根の重い解探しを省く門なし (`S3GAP`)
     RmGap "rmgap",      // RENS のやり直しの間隙の門なし (`RENS_MORE_NODES_GAP`)
