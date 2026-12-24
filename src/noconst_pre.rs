@@ -81,15 +81,14 @@ items! {
     RstExp "rstexp",    // 裏のカットの再スタートの見込みを ROOTRESTART2 の式で決める (`restart_expected` の 0.01、4T だけ)
 }
 
-/// 束の中身 (値ごとの確かめの後に決めた。`lrow0`・`lrow1` は MIP の前処理では通らず LP 単独と FJ だけに効くので、束に入れない。
-/// `foldone` は種 1〜3 のすべてで neos-827175・ns1116954 が遅いので入れない)
-const B3: &[&str] = &["dstk", "pstk", "eqr", "clqlit", "clqedge", "clqext", "peqr", "pwork", "forceq", "orbr", "orbc", "repw", "prrmax"];
-const B4: &[&str] = &[
-    "s3gap", "rmgap", "rmmult", "rinsf", "rensf", "nrlow", "sfnb", "sfretry", "rlurk", "topass", "wcto", "wcr", "wcro", "wcf", "wcrrc", "wcvb", "lmr", "alns", "opt", "gap1r", "ropmin", "roppass", "fpit", "fp3",
-];
+/// 束の中身 (P58 1T 種 3・4 で値を絞った後の形、analysis/noconst_20261224/README.md §5・§6)。道筋を変えないと見た値だけを入れる。
+/// 抜いた値の理由は README §2。`clqedge` は記憶の暴走止めとして残す (`clqlit` と同時になくすと nw04 で 14 GB に膨らむ)。
+/// `lrow0`・`lrow1` は MIP の前処理では通らず LP 単独と FJ だけに効くので入れない
+const B3: &[&str] = &["pstk", "clqlit", "clqext", "peqr", "pwork", "forceq", "orbr", "orbc", "repw", "prrmax"];
+const B4: &[&str] = &["rmgap", "rmmult", "rinsf", "nrlow", "sfnb", "topass", "wcro", "wcrrc", "lmr", "alns", "opt", "roppass", "fp3"];
 const B6: &[&str] = &["fjtot", "lmrow", "lmdep", "lmsp", "sfch", "sfstep", "sf16", "alpha1", "lnsmin", "tocand", "ph2par", "rstnnz", "rstmax", "rlurk"];
 const B7: &[&str] = &["hmu", "htrig", "spawn", "hpat"];
-const B9: &[&str] = &["dens", "rrone", "rstexp"];
+const B9: &[&str] = &["rstexp"];
 
 fn parse(v: &str) -> u64 {
     let bit = |n: &str| NAMES.iter().filter(|e| e.0 == n).fold(0u64, |a, e| a | 1 << e.1 as u32);
@@ -135,7 +134,7 @@ mod tests {
         assert_eq!(parse(""), 0);
         assert_eq!(parse("b1,ft"), 0);
         assert_eq!(parse("dens"), 1 << Np::Dens as u32);
-        assert_eq!(parse("b9-dens"), parse("b9") & !parse("dens"));
+        assert_eq!(parse("b3-pstk"), parse("b3") & !parse("pstk"));
         assert_eq!(parse("b3,s3gap"), parse("b3") | parse("s3gap"));
     }
 }
