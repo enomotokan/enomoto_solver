@@ -905,7 +905,8 @@ enum BranchAction {
 
 /// 試作 `ENOMOTO_MIP_POLISH_ROOT` (既定では使わない、analysis/polishroot_20261224): 受け取る場の研磨 ([`super::needs_polish`]) の LP を、温めた単体法の前に
 /// LP の前処理つきで解いてみる ([`super::polish_presolved_ext`]。整数を固定すると行の多くが 1 列の境界になる問題で LP が大きく縮む)。
-/// neos-873061 で根の LP の前の研磨 2 本が 278 秒かかり、根の LP が時間切れになっていた。`p` = 主の根の LP が解ける前だけ、`a` = いつも
+/// neos-873061 で根の LP の前の研磨 2 本が 278 秒かかり、根の LP が時間切れになっていた。`p` = 主の根の LP が解ける前だけ、`a` = いつも、
+/// `e` = 破れが丸めの差だけの解は研磨しない ([`super::clamp_roundoff`])
 pub(super) fn polish_root(c: char) -> bool {
     env_str!("ENOMOTO_MIP_POLISH_ROOT").is_some_and(|v| v.contains(c))
 }
@@ -13301,7 +13302,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         // 目的値の丸めを越える解、または行・境界を丸めを越えて破る解は、受け取るこの場で研磨し、研磨した値で受け取るかを決める
                         // ([`super::needs_polish`])。許容の内で行を破り目的が良く見える解 (fuzz_smallcoef 種 1463: −11.73、研磨すると 988) が、
                         // 厳密に実行可能な −8 に代わって暫定解になり、最後の研磨で 988 を返していた。`ENOMOTO_T_POLISH_NEED=0` で以前の形
-                        let need = warm == 3 && super::needs_polish(&self.p, &x, est);
+                        let mut need = warm == 3 && super::needs_polish(&self.p, &x, est);
+                        // 試作 `ENOMOTO_MIP_POLISH_ROOT` の `e`: 破れが丸めの差だけなら、境界に切り詰めて研磨しない
+                        if need && polish_root('e') {
+                            if let Some(y) = super::clamp_roundoff(&self.p, &x, est) {
+                                if self.params.verbose {
+                                    eprintln!("MIP: POLISH_ROOT e: solution {z:.10e}: only roundoff, not polished");
+                                }
+                                x = y;
+                                z = self.p.objective(&x);
+                                need = false;
+                            }
+                        }
                         if need {
                             super::NEED_POLISH[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         }
@@ -17023,8 +17035,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let (mut rounds, mut found) = (0usize, 0usize);
             let lm_secs = tunable!("ENOMOTO_T_MIP_ROOTFAIL_LM_SECS", 30.0, f64);
             let fj_secs = tunable!("ENOMOTO_T_MIP_ROOTFAIL_FJ_SECS", 2.0, f64);
-            let left = |s: &Self| s.deadline.map_or(f64::INFINITY, |d| d.saturating_duration_since(Instant::now()).as_secs_f64());
-            while !self.time_up() && !crate::cancel::is_cancelled() {
+            // 期限のない求解では、ここで `ENOMOTO_T_MIP_ROOTFAIL_NOTL_SECS` 秒まで (上限がないと終わらない。fuzz_smallcoef の種 380)
+            let end = self.deadline.unwrap_or_else(|| t2 + std::time::Duration::from_secs_f64(tunable!("ENOMOTO_T_MIP_ROOTFAIL_NOTL_SECS", 10.0, f64)));
+            let left = |_: &Self| end.saturating_duration_since(Instant::now()).as_secs_f64();
+            while !self.time_up() && left(self) > 0.0 && !crate::cancel::is_cancelled() {
                 let start = self.incumbent.as_ref().map(|(_, x)| x.clone()).or_else(|| x_lp.clone());
                 if let Some(y) = super::fj::fj2_search_from(p, &lo, &up, start.as_deref(), fj_secs.min(left(self)), seed, None) {
                     if p.is_feasible(&y, 1e-6) && self.try_incumbent(y) {
@@ -19504,7 +19518,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let fb = self.root_fail_bound();
                 // `ENOMOTO_MIP_ROOTFAIL` ([`rootfail`]、既定 `bh`、analysis/shiftreg_20261223): LP の経路の双対からの安全な下界と、
                 // 期限までの LP なしの解探し (主の最初の求解だけ。再スタートの後は [`super::restart_lpfail_nocuts`] に任せる)
-                if rootfail('*') && fb == f64::NEG_INFINITY && !self.params.submip && self.params.restarts == 0 && self.snap.is_none() && !self.time_up() {
+                let first = !self.params.submip && self.params.restarts == 0 && self.snap.is_none() && !self.time_up();
+                // 早い失敗なら、解探しの前に前処理なしで解き直す ([`super::ROOTFAIL_RETRY`])
+                if first && super::ROOTFAIL_RETRY.with(|f| f.get()) == 1 && self.start.elapsed().as_secs_f64() <= 0.05 * self.params.time_limit {
+                    super::ROOTFAIL_RETRY.with(|f| f.set(2));
+                    return self.finish(MipStatus::NotSolved, fb);
+                }
+                if rootfail('*') && fb == f64::NEG_INFINITY && first {
                     let lb = self.rootfail_rescue();
                     let st = if self.time_up() { MipStatus::TimeLimit } else { MipStatus::NotSolved };
                     if let Some(z) = lb {
@@ -31983,7 +32003,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 診断 `ENOMOTO_MIP_DEGEN_BRANCH=m`: 測るだけで重みは使わない (測ることによる道筋の違いの切り分け)
             if !degen_branch_measure_only() {
                 let mid = tunable!("ENOMOTO_T_MIP_DEGEN_MID", 0.8, f64);
-                self.pc.degen_w = if super::rmb5::on('t') { r } else if super::rmb5::on('d') { (r >= mid) as u8 as f64 } else { 1.0 / (1.0 + 10f64.powf(-10.0 * (r - mid))) };
+                self.pc.degen_w = if super::rmb5::on('z') { self.pc.zero_gain_share() } else if super::rmb5::on('k') { r * r } else if super::rmb5::on('t') { r } else if super::rmb5::on('d') { (r >= mid) as u8 as f64 } else { 1.0 / (1.0 + 10f64.powf(-10.0 * (r - mid))) };
                 // `=l` (利用者の案、線形に混ぜる形、[`super::pseudocost::Pseudocost::degen_lin`])
                 self.pc.degen_lin = degen_branch_lin();
             }
@@ -48571,7 +48591,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             eprintln!("MIP: branching: {} selections, {} without strong branching for dual degeneracy; sb LPs {} iters {}", self.sb_degen_stats[0], self.sb_degen_stats[1], self.sb_lps, self.sb_iters);
             if degen_branch_on() && !self.params.submip {
-                eprintln!("MIP: DEGEN_BRANCH (tid {}): node LPs measured {}, mean dual degeneracy {:.4}, weight {:.3e}", self.pool_tid, self.degen_hist.1, self.degen_hist.0 / self.degen_hist.1.max(1) as f64, self.pc.degen_w);
+                eprintln!("MIP: DEGEN_BRANCH (tid {}): node LPs measured {}, mean dual degeneracy {:.4}, weight {:.3e}, zero-gain observations {:.4}", self.pool_tid, self.degen_hist.1, self.degen_hist.0 / self.degen_hist.1.max(1) as f64, self.pc.degen_w, self.pc.zero_gain_share());
             }
             if env_str!("ENOMOTO_MIP_RELPS").is_some() || env_str!("ENOMOTO_MIP_RELPS_DIAG").is_some() {
                 eprintln!(
