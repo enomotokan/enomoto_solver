@@ -1398,8 +1398,6 @@ pub(super) struct Solver<'a, L: MipLp> {
     sb_agree_tick: u64,
     /// `ENOMOTO_MIP_SB_AGREE` の集計: [判定した回, 一致した回, 強分岐を省いたノード]
     sb_agree_stats: [u64; 3],
-    /// 試作 `ENOMOTO_MIP_SBDEGEN` ([`sbdegen_on`]): [強分枝をしたノードの数, そのうち強分枝で選んだ列が擬似費用だけの 1 位と違った数]
-    sbdg_stats: [u64; 2],
     /// 診断 `ENOMOTO_MIP_DYNCOUNT` の `sbq_frac_e6`・`sbq_x_frac_e6`: 強分枝で選んだ列の子の伸びの和と数
     sbq_g: (f64, f64),
     /// `ENOMOTO_MIP_SBCAPLB` ([`sbcaplb_on`]、既定): [反復の上限で止まった子 (刈れなかった), 下界で刈れた子, 下界がノードの値より上だった子]
@@ -8556,23 +8554,6 @@ pub(crate) fn small1(p: &MipProblem, c: char) -> bool {
     env_str!("ENOMOTO_MIP_SMALL1").is_some_and(|v| v.contains(c)) && p.nnz <= tunable!("ENOMOTO_T_MIP_SMALL1_NNZ", 20000usize, usize)
 }
 
-/// 試作 `ENOMOTO_MIP_RSTROB` (既定では使わない。analysis/robust2_20261114.md の型 C): 再スタートの判定の量 (固定の数・RSTCRIT n の非零の割合) が
-/// 閾値の帯 `[1/B, B)` (`B` = `ENOMOTO_T_MIP_RSTROB_BAND`、既定 1.5) の中なら、閾値のどちら側かでなく値の文字で決める:
-/// `+` = 帯の中は再スタートする、`-` = 帯の中は再スタートしない。`ratio` は 量 / 閾値。帯の外なら `None` (従来の判定)。
-/// 並べ替えで固定の数が閾値をまたぐかどうかで流れごと変わる (p200x1188c の 2 回目以降の判定は 23〜46 本 / 閾値 29.7 本)
-pub(super) fn rstrob_band(ratio: f64) -> Option<bool> {
-    let v = env_str!("ENOMOTO_MIP_RSTROB")?;
-    let go = if v.contains('+') {
-        true
-    } else if v.contains('-') {
-        false
-    } else {
-        return None;
-    };
-    let b = tunable!("ENOMOTO_T_MIP_RSTROB_BAND", 1.5, f64);
-    (ratio >= 1.0 / b && ratio < b).then_some(go)
-}
-
 /// 試作 `ENOMOTO_MIP_SUBOUTER` (analysis/slow_coll_20261219/hsfast.md の 12 節): 外側の形のサブ MIP (`sub_outer`、`submip` が偽) を
 /// 外側の求解と同じスレッドで解く間だけ、外側の求解の途中の状態を持つスレッドごとの欄 (対称性の表・根の基底・再スタートの持ち越し・
 /// 開始解・根の並列の作業の口・ROOTLPP の状態・厳密な下界の口など) を空にし、終わりに外側の値へ戻す。サブ MIP の側は `submip` で外していた所を通るので、
@@ -9604,7 +9585,6 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         sb_agree: std::collections::VecDeque::new(),
         sb_agree_tick: 0,
         sb_agree_stats: [0; 3],
-        sbdg_stats: [0; 2],
         sbq_g: (0.0, 0.0),
         sbcaplb_stats: [0; 3],
         last_sb: None,
@@ -10604,13 +10584,6 @@ pub(super) fn det1t_left() -> Option<f64> {
 ///   end の判定で下限に入り、根をやり直させていた (h80x6320d 4T、9.2 節)。新しい値は持ち込まない
 pub(crate) fn rr2fix(c: char) -> bool {
     env_def!("ENOMOTO_MIP_RR2FIX", "WS").is_some_and(|v| v.contains(c) || (c == 's' && v.contains('S')))
-}
-
-/// 試作 `ENOMOTO_MIP_RSTQ=<文字>` (既定は切、analysis/dynparam_20261223/rstq.md、候補 Q、HEAD5 の依頼・利用者の方針「決め打ちの値を成果型に」):
-/// - `h`: 根の発見法の後の早めの再スタートの前の関門から固定の割合の閾値 (0.01) を外し、ROOTRESTART2 の heur resume check に決めさせる
-///   ([`Solver::early_restart_gate`])
-pub(crate) fn rstq(c: char) -> bool {
-    env_str!("ENOMOTO_MIP_RSTQ").is_some_and(|v| v != "0" && v != "off" && v.contains(c))
 }
 
 /// `ENOMOTO_MIP_RSTPREV=<文字>` (既定 `nr`、2026-12-23 に利用者の承認で既定化。`0`・`off` で切 = 前の既定。analysis/rr2_20261223 の 6〜8 節、名前は仮。
@@ -20254,7 +20227,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             // 早めの再スタート (既定で使う。`ENOMOTO_MIP_NO_EARLY_RESTART` で使わない): このヒューリスティクスで暫定解が良くなり、根の被約費用による固定で
                             // 新たに固定された整数列が `ENOMOTO_T_MIP_RESTART_FIRST_FAC` (0.01) 以上なら、残りの根のヒューリスティクスを飛ばして再スタートへ進む
                             if super::early_restart_on() && self.incumbent.as_ref().map(|(z, _)| *z) != z_before
-                                && self.early_restart_gate($name)
+                                && self.early_restart_gate()
                                 && !(rr2_heur_resume_on() && rootrestart2('e') && !self.params.submip && !self.rr2_heur_e_ok($name))
                             {
                                 self.early_restart = true;
@@ -31892,17 +31865,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             _ => (quot, maxsb),
         };
-        // 試作 `ENOMOTO_MIP_SBDEGEN` ([`sbdegen_on`]、analysis/sbdegen_20261126): 予算を既定 (0.125 x + 25000) と HiGHS・SCIP の大きさ
-        // (0.5 x + 100000) の間で、強分枝の効き目 s で内分する。s は強分枝をしたノードのうち、強分枝で選んだ列が擬似費用だけの 1 位と違った割合の
-        // 対数オッズのシグモイド (ラプラスの数え方) = (違った数 + 1) / (強分枝をしたノード + 2)。始めは 0.5
-        let (quot, maxsb) = if sbdegen_on() && !sb_highs && sbad.is_none() && !self.params.submip {
-            let sv = (self.sbdg_stats[1] + 1) as f64 / (self.sbdg_stats[0] + 2) as f64;
-            let qh = tunable!("ENOMOTO_T_MIP_SB_HIGHS_QUOT", 0.5, f64) * self.node_iters as f64;
-            let mh = qh + tunable!("ENOMOTO_T_MIP_SB_HIGHS_BASE", 100_000.0, f64);
-            (quot + sv * (qh - quot), maxsb + sv * (mh - maxsb))
-        } else {
-            (quot, maxsb)
-        };
         // 診断 `ENOMOTO_MIP_DYNCOUNT` の `sbq_*` を数えるか
         let dcq = !self.params.submip && super::dyncount::on();
         let sb = self.sb_iters as f64;
@@ -32061,7 +32023,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // このノードで強分岐した候補の (擬似費用のスコア (強分岐の前), 強分岐のスコア)。`ENOMOTO_MIP_SB_AGREE` の一致の判定に使う
         let mut sb_eval: Vec<(f64, f64)> = Vec::new();
         let mut ci = 0usize;
-        // 試作 `ENOMOTO_MIP_SBDEGEN`: 擬似費用だけで選ぶなら選ばれる列 (強分枝の前の点数の 1 位)
+        // 診断 `sbq_*`: 擬似費用だけで選ぶなら選ばれる列 (強分枝の前の点数の 1 位)
         let pc_top = cands.first().map(|c| c.0);
         // 診断 `sbq_*`: 強分枝で両側とも測れた候補の (列, 子の伸びの幾何平均)
         let mut dcq_g: Vec<(usize, f64)> = Vec::new();
@@ -33264,11 +33226,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 super::dyncount::add(super::dyncount::SBQ_FRAC, fr);
                 super::dyncount::add(super::dyncount::SBQ_X_FRAC, if dcq_x { fr } else { 0 });
             }
-        }
-        // 試作 `ENOMOTO_MIP_SBDEGEN`: 強分枝をしたノードで、選んだ列が擬似費用だけの 1 位と違ったかを数える
-        if sbdegen_on() && tried > 0 {
-            self.sbdg_stats[0] += 1;
-            self.sbdg_stats[1] += (best.map(|b| b.0) != pc_top) as u64;
         }
         // `ENOMOTO_MIP_SB_TIGHTEN_PROP` (試作、既定では使わない): 凸性で境界を締めたら、その場で伝播する。矛盾ならノードを刈り、
         // 締まった境界から今の LP 解が外れたら解き直す (`Resolve`)。そうでなければそのまま分枝する (伝播の結果は子が受け継ぐ)。
@@ -40599,30 +40556,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// いなかった整数列の `frac` 以上 (かつ [`Self::maybe_restart`] の判定 (全部の整数列の、初回 `ENOMOTO_T_MIP_RESTART_FIRST_FAC` (既定 1%)、
     /// 2 回目以降 2.5%) も通る) で、再スタートの回数と時間が残っているか。HiGHS の数え方 (前処理の後の自由な整数列に対する割合) とは
     /// 分母が違う ([`Self::maybe_restart`] のコメント)。
-    /// 根の発見法の後の早めの再スタートの前の関門。既定は [`Self::proto_restart_ok`] (固定の割合 `EARLY_RESTART_FRAC`、既定の RSTLOOSE `t` で 0.01)。
-    /// 試作 `ENOMOTO_MIP_RSTQ` の `h` ([`rstq`]、既定は切、analysis/dynparam_20261223/rstq.md): 後ろで ROOTRESTART2 の heur resume check
-    /// ([`Self::rr2_heur_e_ok`]) が決めるときは、割合の閾値を見ずに「新たな固定が 1 本でもある」だけで通す (決め打ちの割合を外し、縮む割合 × 木の手間と
-    /// 再スタートの手間の比べに任せる)。ROOTRESTART2 が決めないとき (切・サブ MIP) は今の関門のまま。ログがあれば、閾値に届かずに止めた・通した回を出す
-    fn early_restart_gate(&self, name: &str) -> bool {
-        let frac = restart_fac();
-        let ok = self.proto_restart_ok(frac);
-        let rr2 = rr2_heur_resume_on() && rootrestart2('e') && !self.params.submip;
-        if ok || !rr2 {
-            return ok;
+    /// 根の発見法の後の早めの再スタートの前の関門。後ろで ROOTRESTART2 の heur resume check ([`Self::rr2_heur_e_ok`]) が決めるときは、固定の割合を見ずに
+    /// 「新たな固定が 1 本でもある」だけで通し、縮む割合 × 木の手間と再スタートの手間の比べに任せる (2026-12-24 から。前は割合 0.01 も見ていたが、
+    /// 一度も止めていなかった。analysis/dynparam_20261223/rstq.md・analysis/removeA_20261224)。ROOTRESTART2 が決めないとき (切・サブ MIP) は
+    /// [`Self::proto_restart_ok`] (割合 0.01)
+    fn early_restart_gate(&self) -> bool {
+        if rr2_heur_resume_on() && rootrestart2('e') && !self.params.submip {
+            self.proto_restart_ok_nofrac()
+        } else {
+            self.proto_restart_ok(restart_fac())
         }
-        let pass = self.proto_restart_ok_nofrac();
-        if self.params.verbose && self.newly_fixed_ints() > 0 {
-            eprintln!(
-                "MIP: RSTQ h: newly fixed {} after {name} below the early restart threshold ({:.1}); {}",
-                self.newly_fixed_ints(),
-                frac * self.p.nint.saturating_sub(self.root_fixed0) as f64,
-                if rstq('h') && pass { "passed to ROOTRESTART2" } else { "stopped" }
-            );
-        }
-        rstq('h') && pass
     }
 
-    /// [`Self::early_restart_gate`] の `RSTQ` `h`: [`Self::proto_restart_ok`] から固定の割合の閾値だけを外した形 (新たな固定が 1 本でもあり、ほかの関門は同じ)
+    /// [`Self::early_restart_gate`] の形: [`Self::proto_restart_ok`] から固定の割合の閾値だけを外した形 (新たな固定が 1 本でもあり、ほかの関門は同じ)
     fn proto_restart_ok_nofrac(&self) -> bool {
         if self.params.submip || self.snap.is_some() || self.time_up() || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() {
             return false;
@@ -40630,7 +40576,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.sub_outer || self.params.restarts >= max_restarts(self.p) {
             return false;
         }
-        self.newly_fixed_ints() > 0 && self.rstcrit_gate(false)
+        (self.newly_fixed_ints() > 0 || self.rstcrit_all_nnz_ok()) && self.rstcrit_gate(false)
     }
 
     fn proto_restart_ok(&self, frac: f64) -> bool {
@@ -40644,13 +40590,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let free = nint.saturating_sub(self.root_fixed0);
         let newly = self.newly_fixed_ints();
         let fac = restart_fac();
-        // 試作 `ENOMOTO_MIP_RSTROB` ([`rstrob_band`]): 固定の数が「根の始めに自由な整数列の frac」の帯の中なら帯の向きで決める
-        // (全部の整数列の割合の条件は満たすときだけ)
-        if newly as f64 >= fac * self.proto_restart_denom() as f64 {
-            if let Some(go) = rstrob_band(newly as f64 / (frac * free as f64).max(1e-9)) {
-                return go && self.rstcrit_gate(false);
-            }
-        }
         ((newly > 0 && newly as f64 >= frac * free as f64 && newly as f64 >= fac * self.proto_restart_denom() as f64) || self.rstcrit_all_nnz_ok()) && self.rstcrit_gate(false)
     }
 
@@ -40693,13 +40632,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let nnz_new = nnz_new + self.rcs_pending_nnz();
             let s = nnz_new as f64 / nnz_free.max(1) as f64;
             let thr = tunable!("ENOMOTO_T_MIP_RSTCRIT_NNZ", 0.05, f64);
-            // 試作 `ENOMOTO_MIP_RSTROB` ([`rstrob_band`]): 縮みが閾値の帯の中なら帯の向きで決める
-            if let Some(go) = rstrob_band(s / thr) {
-                if verbose && self.params.verbose {
-                    eprintln!("MIP: RSTROB: RSTCRIT n share {:.1}% within the band around {:.1}%: restart {go}", 100.0 * s, 100.0 * thr);
-                }
-                return go;
-            }
             if s < thr {
                 if verbose && self.params.verbose {
                     eprintln!("MIP: RSTCRIT n: restart skipped (newly fixed columns hold {nnz_new} of {nnz_free} nonzeros, {:.1}% < {:.1}%)", 100.0 * s, 100.0 * thr);
@@ -41548,16 +41480,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.rr_diag();
         // `ENOMOTO_MIP_TREE_RESTART` (試作): 木の中の再スタートは固定の数をここでは見ない ([`Self::tree_restart_due`] が見る。`force` なら
         // HiGHS と同じく見ない)
-        // 試作 `ENOMOTO_MIP_RSTROB` ([`rstrob_band`]): 固定の数が閾値の帯の中なら、数の条件と RSTCRIT の縮みの条件を帯の向きで決める
-        let band = if self.force_restart || nint == 0 || objclq_cover > 0 { None } else { rstrob_band(newly as f64 / (fac * denom as f64).max(1e-9)) };
-        if let Some(go) = band {
-            if self.params.verbose {
-                eprintln!("MIP: RSTROB: newly fixed {newly} within the band around the threshold {:.1}: restart {go}", fac * denom as f64);
-            }
-            if !go {
-                return None;
-            }
-        } else if rootrestart2('e') && !self.force_restart && objclq_cover == 0 {
+        if rootrestart2('e') && !self.force_restart && objclq_cover == 0 {
             // (`ENOMOTO_MIP_OBJCLQ` の覆いがあれば、ここでなく下の数の条件で決める: 覆いは列の固定でないので縮みの見積もりに出ない)
             // 試作 `ENOMOTO_MIP_ROOTRESTART2` の `e`: 固定の割合の閾値と RSTCRIT の代わりに、次の段 (木: 期限までの残り) の縮む分と再スタートの手間を比べる
             let (_, nnz_new, nnz_free, _, _) = self.restart_shrink();
@@ -48193,9 +48116,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if sbcaplb_on() {
                 eprintln!("MIP: SBCAPLB: capped children {} (bound above the node value {}), pruned by the bound {}", self.sbcaplb_stats[0], self.sbcaplb_stats[2], self.sbcaplb_stats[1]);
             }
-            if sbdegen_on() {
-                eprintln!("MIP: SBDEGEN: strong-branching nodes {}, changed the pseudocost pick {} (s = {:.3})", self.sbdg_stats[0], self.sbdg_stats[1], (self.sbdg_stats[1] + 1) as f64 / (self.sbdg_stats[0] + 2) as f64);
-            }
             if divebudget_on() || divesel('u') || env_str!("ENOMOTO_MIP_DIVEBUDGET_STAT").is_some() {
                 eprintln!("MIP: DIVEBUDGET: tree dives by kind (calls, found, iterations) {:?}, tree dive secs {:.2} of {:.2}, node iters {} (tid {})", self.dive_k, self.dive_secs, self.start.elapsed().as_secs_f64(), self.node_iters, self.pool_tid);
             }
@@ -49365,13 +49285,6 @@ pub(super) fn sb_adapt_on() -> bool {
 pub(super) fn relps_has(c: char) -> bool {
     static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     V.get_or_init(|| env_str!("ENOMOTO_MIP_RELPS").map(|v| v.to_string()).filter(|v| v != "0")).as_ref().is_some_and(|v| v.contains(c))
-}
-
-/// 試作 `ENOMOTO_MIP_SBDEGEN` (analysis/sbdegen_20261126、既定では使わない、`=1` で使う): 強分枝の予算を、強分枝の効き目 (選び方を
-/// 変えた割合) のシグモイドで既定と HiGHS・SCIP の大きさの間に置く (`select_branch_inner`)。主の木だけ (サブ MIP では使わない)
-pub(super) fn sbdegen_on() -> bool {
-    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| env_str!("ENOMOTO_MIP_SBDEGEN").is_some_and(|v| v != "0"))
 }
 
 /// `ENOMOTO_MIP_DEGEN_BRANCH` (既定 `l`、2026-11-30 に利用者の承認で既定化。`=0` で切る。`=1` は端数を 0.5 に寄せる形、`=l` は擬似費用の項を線形に混ぜる形 (利用者の案)、`=m` は診断 (測るだけ)。analysis/degenbr_20261130、ns1208400 の調べの案): 双対退化の強い木では、
