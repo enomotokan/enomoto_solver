@@ -1199,6 +1199,14 @@ pub(crate) fn ext_iterations() -> u64 {
     EXT_ITERS.with(|x| x.get())
 }
 
+/// 試作 `ENOMOTO_MIP_CUTOFF_PRED=1` (既定は切、analysis/dynparam_20261223/sweep_lp.md 6 節): 打ち切り値の検査の時を、固定の間隔
+/// (`ENOMOTO_T_EXT_CUTOFF_EVERY`) でなく目的値の伸びの予測で決める。直近の正しい下界に、それ以後の反復の目的値の伸び
+/// (反転した列の被約費用 × 幅 + 入る列の被約費用 × 主の歩幅) を足した値が打ち切り値を越えた反復でだけ検査する。伸びには、直近の検査の間の
+/// 「正しい下界の伸び / 予測の伸び」の比を掛ける。下界が -inf などで予測できない間は今の間隔に従う。止めるかは正しい検査だけで決める
+fn cutoff_pred_on() -> bool {
+    env_str!("ENOMOTO_MIP_CUTOFF_PRED").is_some_and(|v| v == "1")
+}
+
 /// このスレッドの仕上げの反復の累計。
 pub(crate) fn ext_polish_iterations() -> u64 {
     EXT_POLISH_ITERS.with(|x| x.get())
@@ -1338,7 +1346,7 @@ fn dl_slow_on() -> bool {
     *V.get_or_init(|| env_def!("ENOMOTO_MIP_DL_SLOW", "1").is_some())
 }
 
-fn ext_check(iter_idx: usize, stage_b: bool, bound: impl FnOnce() -> f64) -> bool {
+fn ext_check(iter_idx: usize, stage_b: bool, due_pred: Option<bool>, bound: impl FnOnce() -> f64) -> bool {
     EXT_ITERS.with(|x| x.set(x.get() + 1));
     rcd_add(0, 1);
     let Some(mut c) = EXT_CTRL.with(|x| x.get()) else { return false };
@@ -1451,7 +1459,8 @@ fn ext_check(iter_idx: usize, stage_b: bool, bound: impl FnOnce() -> f64) -> boo
     // 試作 `ENOMOTO_T_EXT_CUTOFF_EVERY` (既定 8、INCRAUDIT 2026-12-11、analysis/hotspot_20261211/README.md 6 節の 6): 目的の上限 (カットオフ) で
     // 打ち切るかを何反復おきに見るか。近道が使えない基底では、見るたびに BTRAN と全部の列の被約費用で下界を計り直す
     // ([`lower_bound_from_basis`]、neos-911970 で 3.5%)。間隔を広げると打ち切る反復が遅れうる (道筋が変わる)
-    let due = iter_idx % tunable!("ENOMOTO_T_EXT_CUTOFF_EVERY", 8usize, usize).max(1) == 0 || bval.is_some();
+    // `due_pred` (試作 [`cutoff_pred_on`]): 検査するかを呼ぶ側が目的値の伸びの予測で決めたもの (`None` なら間隔で決める)
+    let due = due_pred.unwrap_or_else(|| iter_idx % tunable!("ENOMOTO_T_EXT_CUTOFF_EVERY", 8usize, usize).max(1) == 0) || bval.is_some();
     let main = stage_b && c.cutoff.is_finite() && due;
     // 診断: 読み直した値 (下げていない) を下界が越えた最初の反復を見積もる
     let shadow = stage_b && due && nc.is_some_and(|r| r.shadow < c.cutoff && r.shadow_hit.is_none());
@@ -1515,7 +1524,7 @@ pub(crate) fn take_intercept() -> Option<(Vec<Option<f64>>, Vec<Option<f64>>)> {
 /// 主単体法のループ (仕上げの引き継ぎ、`super::run_phase` など) の 1 反復ごとに呼ぶ: [`ExtControl`] の時刻・反復の
 /// 上限を過ぎたら真 (理由を記録する)。打ち切り条件がなければ (LP の求解) 偽。
 pub(super) fn ext_primal_stop(iter_idx: usize) -> bool {
-    ext_check(iter_idx, false, || f64::NEG_INFINITY)
+    ext_check(iter_idx, false, None, || f64::NEG_INFINITY)
 }
 
 thread_local! {
@@ -6041,6 +6050,10 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
     };
     let lc_lag = dcl::lag_on();
     let mut lc_lag_hit = false;
+    // 試作 [`cutoff_pred_on`]: 直近の正しい下界 (NaN なら無い)・それ以後の予測の伸び・この反復の反転の分・比・検査を 1 回したか
+    let cpred = cutoff_pred_on() && EXT_CTRL.with(|x| x.get()).is_some();
+    let (mut cp_base, mut cp_sum, mut cp_flip, mut cp_ratio, mut cp_tried) = (f64::NAN, 0.0f64, 0.0f64, 1.0f64, false);
+    let cp_last = std::cell::Cell::new(f64::NAN);
     for iter_idx in 0..max_iters {
         // 手間の単位 ([`crate::ticks`]): 1 反復 = 行の数 + 前の反復の BTRAN の非零 + 価格付けで触った数
         crate::ticks::add(crate::ticks::LP, (m + last_rho_nnz + last_price_entries) as u64);
@@ -6062,7 +6075,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 kernel.density_col().expected()
             );
         }
-        let ext_bound = || {
+        let ext_bound0 = || {
             // 近道 (真の費用、双対実行可能な基底、M 側の列なし) では今の基底解の目的値が双対目的値 (下界) に
             // 等しいので、まずそれで比べる。超えたときだけ厳密な L(y) を計算し直す (双対証明用の y も残る)。
             if fast_reopt && warm_started && cost_is_true(&active_cost) {
@@ -6088,19 +6101,56 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             }
             lower_bound_from_basis(std, &basis, &lu)
         };
+        let ext_bound = || {
+            let b = ext_bound0();
+            cp_last.set(b);
+            b
+        };
+        // 試作 [`cutoff_pred_on`]: この反復で検査するか。1 = 初回、2 = 予測が越えた、3 = 予測できないので間隔どおり
+        let every = tunable!("ENOMOTO_T_EXT_CUTOFF_EVERY", 8usize, usize).max(1);
+        let cp_check = cpred && phase == Phase::B && ext_cutoff().is_finite();
+        let cp_why = if !cp_check {
+            0
+        } else if !cp_tried {
+            1
+        } else if cp_base.is_finite() && cp_ratio > 0.0 {
+            2 * (cp_base + cp_ratio * cp_sum > ext_cutoff()) as usize
+        } else {
+            3 * (iter_idx % every == 0) as usize
+        };
+        cp_flip = 0.0;
         // 診断 `ENOMOTO_MIP_DYNCOUNT=lag` ([`dcl::LAG`]): 検査の無い反復でも下界を計る。手間の時計・LU の時計は元に戻す
-        if lc_lag && !lc_lag_hit && phase == Phase::B && ext_cutoff().is_finite() && iter_idx % tunable!("ENOMOTO_T_EXT_CUTOFF_EVERY", 8usize, usize).max(1) != 0 {
-            let (tk, st) = (crate::ticks::snap(), lu.synth_tick());
-            let b = ext_bound();
-            crate::ticks::restore(&tk);
-            lu.restore_synth_tick(st);
-            lc.add(dcl::LAG + 2, 1);
-            if b > ext_cutoff() {
-                lc_lag_hit = true;
-                lc.add(dcl::LAG, 1);
+        if lc_lag && phase == Phase::B && ext_cutoff().is_finite() {
+            let shifted = !cost_is_true(&active_cost);
+            lc.add(dcl::CPRED + shifted as usize, 1);
+            if cp_check && cp_why == 0 && !(cp_base.is_finite() && cp_ratio > 0.0) {
+                lc.add(dcl::CPRED + 4, 1);
+            }
+            if !lc_lag_hit && if cp_check { cp_why == 0 } else { iter_idx % every != 0 } {
+                let (tk, st) = (crate::ticks::snap(), lu.synth_tick());
+                let b = ext_bound0();
+                crate::ticks::restore(&tk);
+                lu.restore_synth_tick(st);
+                lc.add(dcl::LAG + 2, 1);
+                lc.add(dcl::CPRED + 2 + shifted as usize, (b == f64::NEG_INFINITY) as u64);
+                if b > ext_cutoff() {
+                    lc_lag_hit = true;
+                    lc.add(dcl::LAG, 1);
+                }
             }
         }
-        if ext_check(iter_idx, phase == Phase::B, ext_bound) {
+        cp_last.set(f64::NAN);
+        let ext_stop_now = ext_check(iter_idx, phase == Phase::B, cp_check.then_some(cp_why != 0), ext_bound);
+        if cp_check && !cp_last.get().is_nan() {
+            // 正しい検査の結果で予測の起点と比を直す
+            let b = cp_last.get();
+            lc.add(dcl::CPRED + 5 + 2 * cp_why.saturating_sub(1) + (b > ext_cutoff()) as usize, 1);
+            if cp_base.is_finite() && b.is_finite() && cp_sum > 0.0 {
+                cp_ratio = (b - cp_base) / cp_sum;
+            }
+            (cp_base, cp_sum, cp_tried) = (if b.is_finite() { b } else { f64::NAN }, 0.0, true);
+        }
+        if ext_stop_now {
             xprof("main_ext");
             if profile_phases {
                 prof_phases::report(wall_t0.elapsed().as_nanos() as usize);
@@ -7617,6 +7667,9 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 debug_assert_ne!(old, NbStatus::Zero, "a `Zero` column is never flipped");
                 let sigma = if old == NbStatus::Lower { 1.0 } else { -1.0 };
                 let delta_x = width.scale(sigma);
+                if cpred {
+                    cp_flip += d[cand.j] * delta_x.base;
+                }
                 if delta_x.slope != 0.0 {
                     slope_nonzero = true;
                     for &(i, v) in std.cols.col(cand.j) {
@@ -8561,6 +8614,9 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         // 双対値の増分更新(Huangfu & Hall §2.2.3): PRICE が触った全列で
         // `d[j] -= theta_d * a_p[j]`。BFRT フリップは `B`/`c_B` を変えないので `d` に影響しない。
         let theta_d = dj_q / alpha_q;
+        if cpred {
+            cp_sum += cp_flip + dj_q * theta_base;
+        }
         // 作業 #8 対処 3: 厳密な退化ピボットの連続を数える(シフトは下の `d` 更新の後)。
         // `Zero` (自由列) の入基は比 0 が設計どおり (論文 3.1 節 (iii)) なので退化と数えない。
         let q_was_zero = old_status_q == NbStatus::Zero;
@@ -9405,7 +9461,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
         // `=6`: 反転の後の仕上げがこの LP の反復の上限 (分枝限定法が渡す既存の上限、[`ExtControl::iteration_limit`]) に当たったら、
         // 反転の前に戻して引く形で終える (払った手間は戻らないが、上限で止まった LP の全論理変数からの解き直し・Error を避ける)。
         // 戻した後は打ち切りを見ずに、戻した点 (主実行可能・真の費用で許容の内) を最適として返す
-        let ext_stop_now = !range6_back && ext_check(iter_idx, false, || f64::NEG_INFINITY);
+        let ext_stop_now = !range6_back && ext_check(iter_idx, false, None, || f64::NEG_INFINITY);
         if ext_stop_now && range6_snap.is_some() && EXT_STOP.with(|x| x.get()) == ExtStop::IterationLimit {
             EXT_STOP.with(|x| x.set(ExtStop::None));
             range6_back = true;
