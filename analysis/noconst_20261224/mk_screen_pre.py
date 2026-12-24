@@ -1,5 +1,5 @@
 """値 1 つずつの確かめの作業表 (jobs_scr_{0..3}.json) を作る。python3 mk_screen_pre.py [札の接頭辞 値,値,...]
-数えの走 (res_cnt_*.jsonl の logs) の DYNPRE の行から、値ごとに「外すと変わる」回のある問題を、変わる回の割合の大きい順でなく、既定の秒の短い順に 5 問まで取り、
+数えの走 (res_cnt_*.jsonl の logs) の DYNPRE の行から、値ごとに「外すと変わる」回のある問題を、変わる回の割合の大きい順でなく、既定が 4〜90 秒の問題を先に、秒の短い順に 5 問まで取り、
 サブ MIP の多い 3 問 (10teams・h80x6320d・neos-860300) を足す。数えのない値は判断のよく変わる 5 問の共通の組を使う。"""
 import ast, collections, glob, gzip, json, re
 from pathlib import Path
@@ -29,9 +29,13 @@ for f in glob.glob(str(D / "res_cnt_*.jsonl")):
 use = {}
 for n, k in KEY.items():
     ps = [p for p, v in T[k].items() if (v[0] - v[1] if n in GATE_PASS else v[4]) > 0]
-    use[n] = sorted(ps, key=lambda p: sec.get(p, 999))[:5]
+    use[n] = sorted(ps, key=lambda p: (sec.get(p, 999) < 4, sec.get(p, 999) > 90, sec.get(p, 999)))[:5]
     print(n, k, len(ps), use[n])
 for n in NOKEY: use[n] = COMMON
+use["prrmax"] = ["30n20b8", "neos-827175", "swath1", "misc07", "nw04"]
+use["ropmin"] = use["roppass"] = ["hypothyroid-k1", "fiber", "p200x1188c", "mc11", "physiciansched6-2"]
+use["fpit"] = use["fp3"] = ["30n20b8", "timtab1", "supportcase26", "rout", "physiciansched6-2"]
+use["domrep"] = ["air03", "nw04", "fiber"]
 if __name__ == "__main__":
     probs = collections.defaultdict(list)
     for n, ps in use.items():

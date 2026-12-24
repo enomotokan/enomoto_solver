@@ -12,7 +12,7 @@ for f in ("res_t1_A_GU3W", "res_t1_B_FKBv"):
         r = json.loads(l)
         if r["seed"] == 1 and r["tag"] == "n4_post" and r["result"]["status"] == "optimal": T[r["problem"]] = r["result"]["time"]
 P = sorted(T, key=lambda p: -T[p])
-SEC = re.compile(r"\d+(?:\.\d+)?(?:e-?\d+)? ?(?:ms|us|µs|s|秒)\b")
+SEC = re.compile(r"(?:expected |time left )Some\([^)]*\)|secs \d+(?:\.\d+)?|\d+(?:\.\d+)?(?:e-?\d+)? ?(?:ms|us|µs|s|秒)\b")
 def ticks(txt):
     return [SEC.sub("#", l) for l in txt.splitlines() if "tick" in l]
 if sys.argv[1] == "run":

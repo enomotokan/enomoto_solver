@@ -269,9 +269,22 @@ fn forcing_fixes(slack: f64, v: f64, scale: f64) -> bool {
 /// `PROPAGATE_EPS` 以下なら (ふつうの行) 何もしない。係数の小さい列の境界は、桁落ちした残りを小さな係数で割るので真の値より締まりすぎ、
 /// それが別の小さい係数を通って整数列を動かす (fuzz_smallcoef 種 400: x8 の下限が 1.5e-8 締まりすぎ、x7 > 0 を強いて整数列 x3 が 2 -> 3、
 /// 目的が 5 悪化。種 780: 代入で係数が 2e-17 になった列に、propagate_split が下限 186 を出し、研磨の LP が目的 0.19 悪い解を返した)。
-/// 等式行の伝播 ([`propagate_equalities`]) と不等式行の伝播 ([`propagate_split`]) の両方で使う。`scale` は行の項の絶対値の和 (要るときだけ求める)。`ENOMOTO_T_PROP_ROUND_RELAX=0` で緩めない
+/// 等式行の伝播 ([`propagate_equalities`]) と不等式行の伝播 ([`propagate_split`]) の両方で使う。`scale` は行の項の絶対値の和 (要るときだけ求める)。`ENOMOTO_T_PROP_ROUND_RELAX=0` で緩めない。
+/// `row_err` は、代入で桁落ちした行の誤差 ([`super::rowerr`]、ふつうは 0)。あれば `row_err / |a_k|` をさらに緩める
 #[inline]
-fn relax_rounding(c: f64, upper: bool, b: f64, ak: f64, scale: impl FnOnce() -> f64) -> f64 {
+fn relax_rounding(c: f64, upper: bool, b: f64, ak: f64, row_err: f64, scale: impl FnOnce() -> f64) -> f64 {
+    let c = relax_rounding_now(c, upper, b, ak, scale);
+    if row_err == 0.0 {
+        return c;
+    }
+    super::rowerr::count(1);
+    let e = row_err / ak.abs();
+    if upper { c + e } else { c - e }
+}
+
+/// [`relax_rounding`] の、行の今の大きさから見た分
+#[inline]
+fn relax_rounding_now(c: f64, upper: bool, b: f64, ak: f64, scale: impl FnOnce() -> f64) -> f64 {
     if !c.is_finite() || tunable!("ENOMOTO_T_PROP_ROUND_RELAX", 1usize, usize) == 0 {
         return c;
     }
@@ -467,6 +480,8 @@ pub fn propagate_split(n: usize, mut lb: Vec<f64>, mut ub: Vec<f64>, mut rows: V
         let mut kept_rhs = Vec::with_capacity(rhs.len());
         for (row, b) in std::mem::take(&mut rows).into_iter().zip(std::mem::take(&mut rhs)) {
             work += row.len();
+            // 代入で桁落ちした行の誤差 ([`super::rowerr`]。ふつうは 0)
+            let row_err = super::rowerr::get(row.iter().copied());
             // 有限な項だけの最小/最大活動度の和
             let mut finite_sum_inf = 0.0f64;
             let mut finite_sum_sup = 0.0f64;
@@ -519,16 +534,20 @@ pub fn propagate_split(n: usize, mut lb: Vec<f64>, mut ub: Vec<f64>, mut rows: V
             // 実行不能判定の許容誤差は既定で `PROPAGATE_EPS * (1 + max(Σ|項|, |b|))` (相対形、作業 #9)。
             // 絶対 `PROPAGATE_EPS` を超えるがこの範囲に収まる違反は、下の強制行として扱う。
             // Σ|項| は絶対の判定を超えたとき (まれ) だけ行を走査し直して求める (主ループの積算に足すと fit2d などの長い行で目に見えて遅い)。
-            if min_activity > b + PROPAGATE_EPS && violation_exceeds_tol(min_activity - b, b, row.iter().copied(), &lb, &ub, false) {
+            if min_activity > b + PROPAGATE_EPS + row_err && violation_exceeds_tol(min_activity - b, b, row.iter().copied(), &lb, &ub, false) {
                 if env_str!("ENOMOTO_DEBUG_PRESOLVE_INFEAS").is_some() {
                     eprintln!("PROP_INFEAS: row {:?} <= {b:e}, min activity {min_activity:e}, bounds {:?}", row, row.iter().map(|&(j, _)| (lb[j], ub[j])).collect::<Vec<_>>());
                 }
                 infeasible = true;
                 break;
             }
-            if max_activity <= b + PROPAGATE_EPS {
+            if max_activity <= b + PROPAGATE_EPS - row_err {
                 // 決して破られない行: 冗長なので削除 (ZIB Report 16-44 §3.1)。
                 continue;
+            }
+
+            if row_err > 0.0 && (max_activity <= b + PROPAGATE_EPS || finite_sum_inf >= b - PROPAGATE_EPS && inf_unbounded_count == 0) {
+                super::rowerr::count(3);
             }
 
             // 強制行 (HiGHS の rowPresolve と同じ): 最小活動度 (有限) が b に等しければ、
@@ -538,7 +557,7 @@ pub fn propagate_split(n: usize, mut lb: Vec<f64>, mut ub: Vec<f64>, mut rows: V
             // 許容誤差内の違反 (相対形のときだけ起こる) で、これも強制行とみなす (従来の `|finite_sum_inf - b| <= EPS` と、
             // 絶対形のときは同値)。
             // 余裕 `b - finite_sum_inf` が丸め誤差を越えて残る行は強制行ではないので固定しない ([`forcing_reaches`])。
-            if inf_unbounded_count == 0 && finite_sum_inf >= b - PROPAGATE_EPS && forcing_reaches(b - finite_sum_inf, b, row.iter().copied(), &lb, &ub, false) {
+            if row_err == 0.0 && inf_unbounded_count == 0 && finite_sum_inf >= b - PROPAGATE_EPS && forcing_reaches(b - finite_sum_inf, b, row.iter().copied(), &lb, &ub, false) {
                 // 余裕のうちで動ける列は固定しない ([`forcing_fixes`])。1 列でも残せば、下の境界の強化に回す
                 let slack = b - finite_sum_inf;
                 let scale = abs_activity(row.iter().copied(), &lb, &ub, false).max(b.abs());
@@ -587,22 +606,26 @@ pub fn propagate_split(n: usize, mut lb: Vec<f64>, mut ub: Vec<f64>, mut rows: V
                     // 新しい上限候補 (締めるときだけ桁落ちを見て精緻化し、判定し直す)
                     if tightens_ub(ub[k], candidate) {
                         let candidate = refine_candidate(candidate, b, aik, bound_abs, coeff, || activity_excluding(row.iter().copied(), k, &lb, &ub, false));
-                        let candidate = relax_rounding(candidate, true, b, aik, || finite_abs_activity(row.iter().copied(), k, &lb, &ub, false));
+                        let candidate = relax_rounding(candidate, true, b, aik, row_err, || finite_abs_activity(row.iter().copied(), k, &lb, &ub, false));
                         if tightens_ub(ub[k], candidate) {
                             significant |= significant_change(ub[k], candidate, limit.sig_reltol);
                             ub[k] = candidate;
                             changed = true;
+                        } else if row_err > 0.0 {
+                            super::rowerr::count(2);
                         }
                     }
                 } else if aik < 0.0 {
                     // 新しい下限候補
                     if tightens_lb(lb[k], candidate) {
                         let candidate = refine_candidate(candidate, b, aik, bound_abs, coeff, || activity_excluding(row.iter().copied(), k, &lb, &ub, false));
-                        let candidate = relax_rounding(candidate, false, b, aik, || finite_abs_activity(row.iter().copied(), k, &lb, &ub, false));
+                        let candidate = relax_rounding(candidate, false, b, aik, row_err, || finite_abs_activity(row.iter().copied(), k, &lb, &ub, false));
                         if tightens_lb(lb[k], candidate) {
                             significant |= significant_change(lb[k], candidate, limit.sig_reltol);
                             lb[k] = candidate;
                             changed = true;
+                        } else if row_err > 0.0 {
+                            super::rowerr::count(2);
                         }
                     }
                 }
@@ -886,6 +909,7 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
         let mut significant = false;
         for i in 0..ar.nrows() {
             let bi = b[i];
+            let row_err = if super::rowerr::any() { super::rowerr::get(csr_row_iter(a, i).collect::<Vec<_>>().into_iter()) } else { 0.0 };
             let row_len = ar.col_indices_of_row_raw(i).len();
             res.work += row_len;
             // 有限な項だけの最小/最大活動度の和
@@ -936,8 +960,8 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
             // 実行不能判定の許容誤差は既定で `PROPAGATE_EPS * (1 + max(Σ|項|, |b|))` (相対形、作業 #9)。
             // 絶対 `PROPAGATE_EPS` を超えるがこの範囲に収まる違反は、下の強制行として扱う。
             // Σ|項| は絶対の判定を超えたとき (まれ) だけ行を走査し直して求める (主ループの積算に足すと fit2d などの長い行で目に見えて遅い)。
-            if (min_activity > bi + PROPAGATE_EPS && min_activity > bi + infeas_tol(PROPAGATE_EPS, abs_activity(csr_row_iter(a, i), lb, ub, false).max(bi.abs())))
-                || (max_activity < bi - PROPAGATE_EPS && max_activity < bi - infeas_tol(PROPAGATE_EPS, abs_activity(csr_row_iter(a, i), lb, ub, true).max(bi.abs())))
+            if (min_activity > bi + PROPAGATE_EPS + row_err && min_activity > bi + infeas_tol(PROPAGATE_EPS, abs_activity(csr_row_iter(a, i), lb, ub, false).max(bi.abs())))
+                || (max_activity < bi - PROPAGATE_EPS - row_err && max_activity < bi - infeas_tol(PROPAGATE_EPS, abs_activity(csr_row_iter(a, i), lb, ub, true).max(bi.abs())))
             {
                 res.infeasible = true;
                 return res;
@@ -946,7 +970,7 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
             // `finite_sum_inf > bi + PROPAGATE_EPS` は許容誤差内の違反 (相対形のときだけ起こる) で、これも強制とみなす
             // (絶対形のときは従来の `|finite_sum_inf - bi| <= EPS` と同値)。上側も対称。
             // 余裕が丸め誤差を越えて残る行は強制ではない ([`forcing_reaches`])。上側も同じ。
-            if inf_unbounded.is_empty() && finite_sum_inf >= bi - PROPAGATE_EPS && forcing_reaches(bi - finite_sum_inf, bi, csr_row_iter(a, i), lb, ub, false) {
+            if row_err == 0.0 && inf_unbounded.is_empty() && finite_sum_inf >= bi - PROPAGATE_EPS && forcing_reaches(bi - finite_sum_inf, bi, csr_row_iter(a, i), lb, ub, false) {
                 if !forcing_seen[i] {
                     forcing_seen[i] = true;
                     res.forcing_rows += 1;
@@ -979,7 +1003,7 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
                 }
             }
             // 上側の強制: 対称に、全項が最大活動度側の境界。
-            if sup_unbounded.is_empty() && finite_sum_sup <= bi + PROPAGATE_EPS && forcing_reaches(finite_sum_sup - bi, bi, csr_row_iter(a, i), lb, ub, true) {
+            if row_err == 0.0 && sup_unbounded.is_empty() && finite_sum_sup <= bi + PROPAGATE_EPS && forcing_reaches(finite_sum_sup - bi, bi, csr_row_iter(a, i), lb, ub, true) {
                 if !forcing_seen[i] {
                     forcing_seen[i] = true;
                     res.forcing_rows += 1;
@@ -1035,22 +1059,26 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
                     if aik > 0.0 {
                         if tightens_ub(ub[k], candidate) {
                             let candidate = refine_candidate(candidate, bi, aik, bound_abs, coeff, || activity_excluding(csr_row_iter(a, i), k, lb, ub, false));
-                            let candidate = relax_rounding(candidate, true, bi, aik, || finite_abs_activity(csr_row_iter(a, i), k, lb, ub, false));
+                            let candidate = relax_rounding(candidate, true, bi, aik, row_err, || finite_abs_activity(csr_row_iter(a, i), k, lb, ub, false));
                             if tightens_ub(ub[k], candidate) {
                                 significant |= significant_change(ub[k], candidate, limit.sig_reltol);
                                 ub[k] = candidate;
                                 changed += 1;
                                 res.tightened += 1;
+                            } else if row_err > 0.0 {
+                                super::rowerr::count(2);
                             }
                         }
                     } else if tightens_lb(lb[k], candidate) {
                         let candidate = refine_candidate(candidate, bi, aik, bound_abs, coeff, || activity_excluding(csr_row_iter(a, i), k, lb, ub, false));
-                        let candidate = relax_rounding(candidate, false, bi, aik, || finite_abs_activity(csr_row_iter(a, i), k, lb, ub, false));
+                        let candidate = relax_rounding(candidate, false, bi, aik, row_err, || finite_abs_activity(csr_row_iter(a, i), k, lb, ub, false));
                         if tightens_lb(lb[k], candidate) {
                             significant |= significant_change(lb[k], candidate, limit.sig_reltol);
                             lb[k] = candidate;
                             changed += 1;
                             res.tightened += 1;
+                        } else if row_err > 0.0 {
+                            super::rowerr::count(2);
                         }
                     }
                 }
@@ -1068,22 +1096,26 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
                     if aik > 0.0 {
                         if tightens_lb(lb[k], candidate) {
                             let candidate = refine_candidate(candidate, bi, aik, bound_abs, coeff, || activity_excluding(csr_row_iter(a, i), k, lb, ub, true));
-                            let candidate = relax_rounding(candidate, false, bi, aik, || finite_abs_activity(csr_row_iter(a, i), k, lb, ub, true));
+                            let candidate = relax_rounding(candidate, false, bi, aik, row_err, || finite_abs_activity(csr_row_iter(a, i), k, lb, ub, true));
                             if tightens_lb(lb[k], candidate) {
                                 significant |= significant_change(lb[k], candidate, limit.sig_reltol);
                                 lb[k] = candidate;
                                 changed += 1;
                                 res.tightened += 1;
+                            } else if row_err > 0.0 {
+                                super::rowerr::count(2);
                             }
                         }
                     } else if tightens_ub(ub[k], candidate) {
                         let candidate = refine_candidate(candidate, bi, aik, bound_abs, coeff, || activity_excluding(csr_row_iter(a, i), k, lb, ub, true));
-                        let candidate = relax_rounding(candidate, true, bi, aik, || finite_abs_activity(csr_row_iter(a, i), k, lb, ub, true));
+                        let candidate = relax_rounding(candidate, true, bi, aik, row_err, || finite_abs_activity(csr_row_iter(a, i), k, lb, ub, true));
                         if tightens_ub(ub[k], candidate) {
                             significant |= significant_change(ub[k], candidate, limit.sig_reltol);
                             ub[k] = candidate;
                             changed += 1;
                             res.tightened += 1;
+                        } else if row_err > 0.0 {
+                            super::rowerr::count(2);
                         }
                     }
                 }
