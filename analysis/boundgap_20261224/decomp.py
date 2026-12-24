@@ -83,7 +83,7 @@ def one(prob, lo, lh, T=300, res=None):
     opt = solu[prob]["value"]; g = lambda b: abs(opt - b) / max(1.0, abs(opt))
     # 当方のログは最小化の向き。向きは結果の下界と最後の値から決める
     txt = L._open(lo).read()
-    m = re.findall(r'"bound": ([-\d.e+]+)', txt); fb = float(m[-1]) if m else None
+    m = re.findall(r'"bound": (-?[\d][\d.e+-]*)', txt); fb = float(m[-1]) if m else None
     # 前処理で切り離した小さな部分の求解の行 (反復 0) は除いて、最後の下界で向きを見る
     rl = [float(x) for x, it in re.findall(r"MIP: root LP ([-\d.e+]+) \((\d+) iters", txt) if int(it) > 0]
     ll = [float(x) for x in re.findall(r" lb ([-\d.e+]+) ub", txt)]
@@ -91,8 +91,13 @@ def one(prob, lo, lh, T=300, res=None):
     tgt = fb if fb is not None and math.isfinite(fb) else opt
     sign = -1 if ref is not None and abs(-ref - tgt) < abs(ref - tgt) else 1
     # 当方のログの値は目的の定数を含まないことがある (uccase9・uccase12)。最後の暫定解のログの値と結果の目的値の差を定数とする
-    fo = re.findall(r'"objective": ([-\d.e+]+)', txt); ul = [x for x in re.findall(r" lb \S+ ub (\S+) lp_iters", txt) if "inf" not in x]
-    cst = float(fo[-1]) - sign * float(ul[-1]) if fo and ul else 0.0
+    fo = re.findall(r'"objective": (-?[\d][\d.e+-]*)', txt); ul = [x for x in re.findall(r" lb \S+ ub (\S+) lp_iters", txt) if "inf" not in x]
+    cst = 0.0
+    if fo and ul and fb is not None and math.isfinite(fb):
+        # 暫定解の行は最後の改善の前のことがあるので、定数の大きさは結果の下界とログの下界の最大の差で決める
+        lv = [sign * x for x in rl + [float(x) for x in re.findall(r"cut round \d+: \d+ cuts .*obj ([-\d.e+]+) \(", txt)] + ll]
+        if lv: cst = fb - (min(lv) if sign < 0 else max(lv))
+        if abs(cst) <= 0.02 * max(1.0, abs(fb)): cst = 0.0  # 刻みの切り上げなどの小さな差は定数と見ない
     if abs(cst) <= 1e-6 * max(1.0, abs(opt)): cst = 0.0
     eo, to, ro = curve_ours(lo, sign)
     eo = [(t, None if v is None else v + cst, st, n) for t, v, st, n in eo]; eh, th, rh, h = curve_highs(lh)
