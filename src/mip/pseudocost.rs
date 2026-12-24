@@ -737,7 +737,7 @@ impl Pseudocost {
         // 1e-4 程度の問題 (neos-957323) では、0.1 の下限で擬似費用の項が 1e-9 程度に潰れ、推論の項 (1e-4) だけで列を選んでいた。
         // `w`: SCIP の動的な重み `dynw` を 1 にする (HiGHS にはない)。
         let g1 = gap1();
-        let dynw = if g1.contains('w') { 1.0 } else { dynw };
+        let dynw = if g1.contains('w') || super::rmb5::on('y') { 1.0 } else { dynw };
         // 係数 (p2inf_20261119 7 節の入れ切りの確かめ): 推論の項・打ち切りの項の重み (既定 1e-4)、dynw に掛ける倍率 (既定 1)、
         // 擬似費用の項の正規化の下限 (既定 0.1)。`ENOMOTO_T_MIP_HY_*` で全体を、[`Self::ab`] でノードごとに上書きする
         let ov = |c: usize, d: f64| match self.ab {
