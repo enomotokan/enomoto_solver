@@ -970,6 +970,7 @@ impl LitConflictPool {
         let slot = if let Some(f) = self.free.pop() {
             f
         } else if self.slots.len() < self.cap || self.part_mode {
+            crate::noconst::see_pool(0, self.slots.len() + 1);
             self.slots.push(None);
             self.slot_key.push(0);
             self.seen.push(0);

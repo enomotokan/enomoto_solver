@@ -25,9 +25,8 @@
 //! 1 回の因子走査で解く pair/triple capture) は、DSE・BFRT と結びついているので `slope_intercept_dual` 側に置く。
 
 use super::{sparse_lu, StdForm};
-use crate::params::lu::DENSE_RHS_FRACTION;
 use crate::params::simplex::{FT_BUMP_LIMIT_FACTOR, FT_CHECK_INTERVAL, FT_MIN_PIVOT};
-use crate::params::slope_intercept_dual::{FTRAN_U_HYPER_DENSITY, FT_MAX_UPDATES_FACTOR, FT_MAX_UPDATES_FLOOR};
+use crate::params::slope_intercept_dual::{FT_MAX_UPDATES_FACTOR, FT_MAX_UPDATES_FLOOR};
 use crate::params::slope_intercept_dual::{
     D_GROSS_MISMATCH_REL_TOL, GROSS_MISMATCH_SCALE_FLOOR, XB_CHECK_INTERVAL, XB_DRIFT_ESCALATION_FACTOR, XB_DRIFT_ESCALATION_STEP, XB_DRIFT_FRESH_FLOOR_FACTOR,
     XB_DRIFT_FRESH_FLOOR_FRAC, XB_DRIFT_MIN_UPDATES, XB_DRIFT_MIN_UPDATES_MULT, XB_DRIFT_REL_K, XB_DRIFT_REL_TOL, XB_DRIFT_TOL, XB_DRIFT_TOL_MAX,
@@ -135,12 +134,6 @@ pub(super) struct SparsePaths {
     /// 疎経路で FTRAN の出力を前回の非ゼロ位置だけ消して今回の位置だけ書き、位置を記録するか (偽なら全体を書く)。
     /// 既定は `sparse` かつ `ENOMOTO_SPARSE_FTRAN_OUT` が `0` でない。
     pub track_out: bool,
-    /// 入る列の FTRAN の結果密度の移動平均がこれ未満の間、`U` 段を超疎に解く (0 で使わない。既定
-    /// `FTRAN_U_HYPER_DENSITY`、`ENOMOTO_FTRAN_U_HYPER`)。
-    pub u_hyper_density: f64,
-    /// 右辺の非ゼロ数が `m` のこの割合を超えたら (または結果密度の移動平均が密を予測したら) 密な求解を使う
-    /// (既定 `DENSE_RHS_FRACTION`、`ENOMOTO_T_DENSE_RHS_FRACTION`)。
-    pub dense_rhs_fraction: f64,
 }
 
 impl SparsePaths {
@@ -150,8 +143,6 @@ impl SparsePaths {
         SparsePaths {
             sparse,
             track_out: sparse && env_str!("ENOMOTO_SPARSE_FTRAN_OUT").map_or(true, |v| v != "0"),
-            u_hyper_density: tunable!("ENOMOTO_FTRAN_U_HYPER", FTRAN_U_HYPER_DENSITY, f64),
-            dense_rhs_fraction: tunable!("ENOMOTO_T_DENSE_RHS_FRACTION", DENSE_RHS_FRACTION, f64),
         }
     }
 }
@@ -260,9 +251,9 @@ impl BasisKernel {
     /// 単体法系の FTRAN の本体: 入る列 `out_a = B^-1 col` に、DSE の `tau` (と BFRT の合成フリップ列) を同じ因子の
     /// 1 回の走査で融合する (`fuse`。[`sparse_lu::FtLu::solve_sparse_into_pair_capture`] などの pair/triple capture)。
     ///
-    /// - 密/疎: 右辺の非ゼロ数が [`SparsePaths::dense_rhs_fraction`] を超えるか、入る列の結果密度の移動平均が密を
+    /// - 密/疎: 右辺の非ゼロ数が `m` の [`DENSE_FRACTION`](crate::params::lu::DENSE_FRACTION) 倍 を超えるか、入る列の結果密度の移動平均が密を
     ///   予測したら密な求解 (右辺を散布する)。
-    /// - 超疎 `U` 段: 疎な求解で、結果密度の移動平均が [`SparsePaths::u_hyper_density`] 未満の間。
+    /// - 超疎 `U` 段: 疎な求解で、結果密度の移動平均が [`HYPER_DENSITY`](crate::params::lu::HYPER_DENSITY) 未満の間。
     /// - `BIG` (= [`SparsePaths::sparse`]、呼び出し側が型で渡す。小さな問題の機械語を変えないため) なら書き出し位置を
     ///   記録できる版を使い、[`SparsePaths::track_out`] なら出力を前回の位置だけ消して書く (`out_a` は [`Self::ftran_track`]
     ///   の `alpha`、`out_b` は `tau` に記録)。
@@ -287,7 +278,7 @@ impl BasisKernel {
         let paths = self.paths;
         let track = BIG && paths.track_out;
         let BasisKernel { dense_rhs, dense_scratch, sparse_scratch, gp, density_col, a_tilde, ftrack, tau_scratch, flip_scratch, .. } = self;
-        let dense = (m > 0 && col.len() as f64 > paths.dense_rhs_fraction * m as f64) || density_col.predicts_dense();
+        let dense = (m > 0 && col.len() as f64 > sparse_lu::dense_fraction() * m as f64) || density_col.predicts_dense();
         let r = if dense {
             // `dense_rhs` は呼び出し間で常に 0 に保ち、密分岐でだけ散布→求解→同じパターンを 0 に戻す。
             for &(i, v) in col {
@@ -323,7 +314,7 @@ impl BasisKernel {
             }
             r
         } else {
-            gp.u_hyper = paths.u_hyper_density > 0.0 && density_col.expected() < paths.u_hyper_density;
+            gp.u_hyper = density_col.expected() < sparse_lu::hyper_density();
             let r = match fuse {
                 FtranFuse::TauFlip(rho, flip) => {
                     let (a, b, c) = if BIG {

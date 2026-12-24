@@ -186,11 +186,11 @@ mod tests {
         std::thread::scope(|s| {
             for k in 0..4 {
                 let b = b.clone();
-                s.spawn(move || {
+                s.spawn(crate::mip::domain::own(move || {
                     for i in 0..1000 {
                         b.publish(if k == 3 { TREE } else { "r" }, (i * 4 + k) as f64);
                     }
-                });
+                }));
             }
         });
         assert_eq!(b.global(), 3999.0);
