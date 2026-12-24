@@ -53,15 +53,15 @@
 //!   ([`hat_upper`] 参照)。
 
 use super::{sparse_lu, InfeasibleRows, NbStatus, SimplexResult, StdForm, Status};
-use super::basis_kernel::{ft_max_updates, FtranFuse, RefactorDue, SparsePaths, SynthDensity};
+use super::basis_kernel::{ft_max_updates, FtranFuse, RefactorDue, SparsePaths, };
 use crate::sparse::sparse_axpy_dense;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use crate::mip::dyncount_lp as dcl;
 use crate::params::simplex::{FT_CHECK_INTERVAL, FT_MIN_PIVOT, FT_RESIDUAL_TOL, HARRIS_RATIO_TOL, MAX_ITERS_FLOOR, PRIMAL_FEAS_TOL, RESIDUAL_CHECK_MULTIPLIER, STALL_PROGRESS_EPS, STEEPEST_EDGE_FLOOR, TOL};
-use crate::params::slope_intercept_dual::{CHUZC1_TOPK, CHUZC1_TOPK_MIN_CANDS, FLIP_TRACK_MIN_M, CHUZC1_FAST_PROBE, SYNTH_CLOCK_MID_TAU_FRACTION, PREFETCH_DIST, PREFETCH_MIN_COLS, PRICE_DENSE_RESULT_RATIO, SYNTH_CLOCK_DENSE_FRACTION, D_DRIFT_TOL, FT_BUMP_LU_RATIO, PLATEAU_OBJ_REL, PARTIAL_TAU_MIN_M, PIVOT_ESCALATION_STEP, SLOPE_TOL, STUCK_ROW_MIN_PIVOT, XB_CHECK_CADENCE, XB_CHECK_CADENCE_LARGE, XB_CHECK_CADENCE_LARGE_DIV, XB_CHECK_CADENCE_LARGE_M, X_B_SLOPE_NOISE, Z_SLOPE_TOL};
+use crate::params::slope_intercept_dual::{CHUZC1_TOPK, CHUZC1_TOPK_MIN_CANDS, FLIP_TRACK_MIN_M, CHUZC1_FAST_PROBE, PREFETCH_DIST, PREFETCH_MIN_COLS, PRICE_DENSE_RESULT_RATIO, D_DRIFT_TOL, FT_BUMP_LU_RATIO, PLATEAU_OBJ_REL, PARTIAL_TAU_MIN_M, PIVOT_ESCALATION_STEP, SLOPE_TOL, STUCK_ROW_MIN_PIVOT, XB_CHECK_CADENCE, XB_CHECK_CADENCE_LARGE, XB_CHECK_CADENCE_LARGE_DIV, XB_CHECK_CADENCE_LARGE_M, X_B_SLOPE_NOISE, Z_SLOPE_TOL};
 use crate::params::slope_intercept_dual::{
-    CHUZR_HEAP_ADAPTIVE_MIN_M, CHUZR_HEAP_ADAPTIVE_RATIO, PAR_FTRAN_MIN_DENSITY, PAR_XB_MIN_M, PAR_XB_MIN_ROWS, PAR_XB_THREADS, ROW_ERR_CAP, ROW_ERR_MULT, ROW_ERR_POOL_FRAC, ROW_INFEAS_TOL, CHUZR_SHORTLIST_AUTO_DIV, CHUZR_SHORTLIST_AUTO_K, CHUZR_SHORTLIST_AUTO_K_MAX, CHUZR_SHORTLIST_AUTO_MIN_M, CHUZR_SHORTLIST_K, CHUZR_SHORTLIST_MAX_LEN_FACTOR, CHUZR_SHORTLIST_MAX_LEN_SLACK, CHUZR_SHORTLIST_MIN_POOL_FACTOR, COMPACT_ROWS_BLOCK, FTRAN_U_HYPER_DENSITY, FTRAN_U_HYPER_TAU_DENSITY,
+    CHUZR_HEAP_ADAPTIVE_MIN_M, CHUZR_HEAP_ADAPTIVE_RATIO, PAR_FTRAN_MIN_DENSITY, PAR_XB_MIN_M, PAR_XB_MIN_ROWS, PAR_XB_THREADS, ROW_ERR_CAP, ROW_ERR_MULT, ROW_ERR_POOL_FRAC, ROW_INFEAS_TOL, CHUZR_HEAP_MIN_M, COMPACT_ROWS_BLOCK, FTRAN_U_HYPER_DENSITY, FTRAN_U_HYPER_TAU_DENSITY,
     GREATEST_IMPROVEMENT_STALL_DIVISOR, GREATEST_IMPROVEMENT_STALL_MIN, GREATEST_IMPROVEMENT_TOP_K, HANDOFF_MAX_ROUNDS, INFEASIBLE_PLATEAU_BUDGET_DIVISOR, INFEASIBLE_PLATEAU_STALL_MULT,
     LEX_REL_TOL, PRICE_COLUMN_DENSITY, PRICE_LIST_DENSITY, SCORE2_STALL_HALFLIFE, STALL_LIMIT_MIN, STALL_LIMIT_PER_ROW, STUCK_ROW_BOOST_FACTOR, STUCK_ROW_BOOST_THRESHOLD, 
     XB_LIST_DENSITY,
@@ -203,7 +203,7 @@ mod prof_phases {
     pub(super) static REFACTOR_CAUSE_MAX_UPDATES: AtomicUsize = AtomicUsize::new(0);
     /// 原因別: 更新済みの分解から `Infeasible` を結論しないためのやり直し。
     pub(super) static REFACTOR_CAUSE_INFEAS_CHECK: AtomicUsize = AtomicUsize::new(0);
-    /// 原因別: トリガ (5)、合成クロック(`SYNTH_CLOCK_FACTOR`)。
+    /// 原因別: トリガ (5)、分解と求解の手間の釣り合い。
     pub(super) static REFACTOR_CAUSE_CLOCK: AtomicUsize = AtomicUsize::new(0);
     /// 求解中の `lu.update_count()` の最大値(`fetch_max`)。`FT_MAX_UPDATES_FACTOR` の較正用。
     pub(super) static MAX_UPDATE_STREAK: AtomicUsize = AtomicUsize::new(0);
@@ -1567,7 +1567,7 @@ pub(crate) fn take_intercept() -> Option<(Vec<Option<f64>>, Vec<Option<f64>>)> {
     LAST_INTERCEPT.with(|d| d.borrow_mut().take())
 }
 
-/// 主単体法のループ (仕上げの引き継ぎ、`super::run_phase` など) の 1 反復ごとに呼ぶ: [`ExtControl`] の時刻・反復の
+/// 主単体法のループ (仕上げの引き継ぎ、`super::run_phase2_incremental` など) の 1 反復ごとに呼ぶ: [`ExtControl`] の時刻・反復の
 /// 上限を過ぎたら真 (理由を記録する)。打ち切り条件がなければ (LP の求解) 偽。
 pub(super) fn ext_primal_stop(iter_idx: usize) -> bool {
     ext_check(iter_idx, false, || f64::NEG_INFINITY, None)
@@ -1829,17 +1829,6 @@ thread_local! {
     static LPP_DSE: std::cell::RefCell<Option<(usize, usize, Vec<usize>, Vec<f64>, bool, [u64; crate::ticks::NK])>> = const { std::cell::RefCell::new(None) };
     /// 診断: [使い回した回数, 作った回数, 検査で値が違った回数]
     static LPP_DSE_STATS: std::cell::Cell<[u64; 3]> = const { std::cell::Cell::new([0; 3]) };
-}
-
-/// 試作 `ENOMOTO_MIP_LPPROBE_FIX` の `d`: このスレッドで厳密な DSE 重みの使い回しを始める (`true`)・やめる (`false`)。どちらでも覚えた重みは消す
-pub(crate) fn lpprobe_dse_scope(on: bool) {
-    LPP_DSE_ON.with(|c| c.set(on));
-    LPP_DSE.with(|c| *c.borrow_mut() = None);
-}
-
-/// 試作 `ENOMOTO_MIP_LPPROBE_FIX` の `d` の診断: このスレッドの [使い回した回数, 作った回数, 検査で値が違った回数] を取り出して 0 に戻す
-pub(crate) fn lpprobe_dse_stats_take() -> [u64; 3] {
-    LPP_DSE_STATS.with(|c| c.replace([0; 3]))
 }
 
 /// 厳密な DSE 重み ([`super::DseState::from_basis`]) を作る。`ENOMOTO_MIP_LPPROBE_FIX` の `d` の間 ([`lpprobe_dse_scope`]) は、
@@ -2821,7 +2810,7 @@ impl Drop for LuClockLog {
         let c = super::basis_kernel::LUCLOCK_COUNTS.with(|c| [c[0].get(), c[1].get(), c[2].get()]);
         let bd = LUCLOCK_BOUND.with(|c| c.get());
         eprintln!(
-            "LUCLOCK {{\"m\": {}, \"n\": {}, \"iters\": {it}, \"secs\": {:.4}, \"builds\": {b}, \"clock\": {}, \"maxupd\": {}, \"fill\": {}, \"bounds\": {}, \"bound_tick\": {}, \"shared\": {}, \"mode\": \"{}\"}}",
+            "LUCLOCK {{\"m\": {}, \"n\": {}, \"iters\": {it}, \"secs\": {:.4}, \"builds\": {b}, \"clock\": {}, \"maxupd\": {}, \"fill\": {}, \"bounds\": {}, \"bound_tick\": {}, \"shared\": {}}}",
             self.m,
             self.n,
             self.t0.elapsed().as_secs_f64(),
@@ -2831,7 +2820,6 @@ impl Drop for LuClockLog {
             bd.0 - self.bound0.0,
             bd.1 - self.bound0.1,
             self.shared,
-            env_str!("ENOMOTO_SIMPLEX_LUCLOCK").unwrap_or(""),
         );
     }
 }
@@ -2869,20 +2857,15 @@ fn lower_bound_from_basis(std: &StdForm, basis: &[usize], lu: &sparse_lu::FtLu) 
         }
     }
     let _bd = BoundDone;
-    // 試作 `ENOMOTO_SIMPLEX_LUCLOCK=b`/`g` (analysis/luclock_20261111.md): この BTRAN を LU の決定的演算量カウンタ (再分解の
-    // 合成クロック) に残さない (下界の計算は単体法の 1 歩に属さず、呼ぶかどうかが共有の下界・分枝限定法の打ち切りで変わる)
-    // (既定でも、この計算の分を診断 `ENOMOTO_SIMPLEX_LUCLOCK_LOG` 用に [`LUCLOCK_BOUND`] に数える)
-    struct TickRestore<'a>(&'a sparse_lu::FtLu, u64);
-    impl Drop for TickRestore<'_> {
+    // この計算の分を診断 `ENOMOTO_SIMPLEX_LUCLOCK_LOG` 用に [`LUCLOCK_BOUND`] に数える
+    struct TickCount<'a>(&'a sparse_lu::FtLu, u64);
+    impl Drop for TickCount<'_> {
         fn drop(&mut self) {
             let t = self.0.synth_tick();
             LUCLOCK_BOUND.with(|c| c.set((c.get().0 + 1, c.get().1 + t.saturating_sub(self.1))));
-            if super::basis_kernel::luclock_mode() != 0 {
-                self.0.restore_synth_tick(self.1);
-            }
         }
     }
-    let _tick = TickRestore(lu, lu.synth_tick());
+    let _tick = TickCount(lu, lu.synth_tick());
     let m = std.n_rows;
     let cb: Vec<f64> = basis.iter().map(|&j| std.c[j]).collect();
     let mut y = vec![0.0; m];
@@ -3383,7 +3366,7 @@ fn residual_norm(std: &StdForm, basis_pos: &[Option<usize>], x_b: &[f64], rhs: &
 }
 
 /// 策7 の chuzr 遅延最大ヒープの要素 (行 `row` の版 `ver` 時点のスコア)。順序は `Score2::cmp_lex`
-/// (許容誤差 `LEX_REL_TOL`、短縮リストが有効なときの `score2_c2_tol` と同じ)、同点は行番号の小さい方が上。
+/// (許容誤差 `LEX_REL_TOL`)、同点は行番号の小さい方が上。
 /// 許容誤差は推移的でないのでヒープの根は近似的な最良だが、`BinaryHeap` は順序の矛盾で panic しない。
 #[derive(Clone, Copy)]
 struct ChuzrEntry {
@@ -3412,56 +3395,6 @@ impl PartialOrd for ChuzrEntry {
 impl Ord for ChuzrEntry {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         self.score.cmp_lex(&other.score, LEX_REL_TOL).then_with(|| other.row.cmp(&self.row))
-    }
-}
-
-/// chuzr 候補短縮リスト (S11・策7) の上位 `cap` 行ヒープに `(score, i)` を提示する。`heap` は
-/// 「最も劣る行」を根に持つ二分ヒープ (順位は `Score2::cmp_lex` の降順、同点は行番号の昇順)。
-/// 満杯なら根より良いときだけ根と入れ替える。1 行あたり `O(log cap)`。`cmp_lex` の許容誤差は推移的で
-/// ないのでヒープの順序は近似だが、比較で panic することはない (集めた集合が上位 `cap` 行の近似になるだけ)。
-fn shortlist_heap_offer(heap: &mut Vec<(Score2, usize)>, cap: usize, item: (Score2, usize), c2_tol: f64) {
-    // `a` が `b` より上位か
-    let before = |a: &(Score2, usize), b: &(Score2, usize)| match a.0.cmp_lex(&b.0, c2_tol) {
-        std::cmp::Ordering::Greater => true,
-        std::cmp::Ordering::Less => false,
-        std::cmp::Ordering::Equal => a.1 < b.1,
-    };
-    if heap.len() < cap {
-        heap.push(item);
-        // 上へ: 親より劣るなら入れ替える。
-        let mut c = heap.len() - 1;
-        while c > 0 {
-            let p = (c - 1) / 2;
-            if before(&heap[p], &heap[c]) {
-                heap.swap(p, c);
-                c = p;
-            } else {
-                break;
-            }
-        }
-        return;
-    }
-    if !before(&item, &heap[0]) {
-        return;
-    }
-    heap[0] = item;
-    // 下へ: より劣る子と入れ替える。
-    let n = heap.len();
-    let mut p = 0;
-    loop {
-        let (l, r) = (2 * p + 1, 2 * p + 2);
-        let mut worst = p;
-        if l < n && before(&heap[worst], &heap[l]) {
-            worst = l;
-        }
-        if r < n && before(&heap[worst], &heap[r]) {
-            worst = r;
-        }
-        if worst == p {
-            break;
-        }
-        heap.swap(p, worst);
-        p = worst;
     }
 }
 
@@ -3566,57 +3499,6 @@ fn residual_scale_affine(
         }
     }
     (base_sq.sqrt(), slope_sq.sqrt())
-}
-
-/// ドリフト検査の安価な事前検査 S2(`ENOMOTO_XB_DRIFT_SAMPLE`): 行 `i ≡ offset (mod k)` だけで
-/// 残差 `A_B x_B - rhs` を `std.rows` から行方向に計算し(非基底要素は `basis_pos` で除外)、
-/// 全体の 2 ノルムの推定値 `sqrt(Σ_sample r_i² · m / |sample|)` に拡大して
-/// `(基底, 傾き)` で返す。手間は約 `nnz(A)/k`。`slope_only` は段階 A(基底チャネルは恒等的に 0)、
-/// 空の `rhs_slope` は `delta = 0`(傾きチャネルは正確に 0)を表す。
-#[allow(clippy::too_many_arguments)]
-fn sampled_residual_affine(
-    std: &StdForm,
-    basis_pos: &[Option<usize>],
-    x_b_base: &[f64],
-    x_b_slope: &[f64],
-    rhs_base: &[f64],
-    rhs_slope: &[f64],
-    slope_only: bool,
-    k: usize,
-    offset: usize,
-) -> (f64, f64) {
-    let m = std.n_rows;
-    let do_slope = !rhs_slope.is_empty();
-    let do_base = !slope_only;
-    let mut sq_base = 0.0f64;
-    let mut sq_slope = 0.0f64;
-    let mut n = 0usize;
-    let mut i = offset;
-    while i < m {
-        let mut sb = 0.0f64;
-        let mut ss = 0.0f64;
-        for &(j, v) in std.rows.row(i) {
-            if let Some(p) = basis_pos[j] {
-                sb += v * x_b_base[p];
-                ss += v * x_b_slope[p];
-            }
-        }
-        if do_base {
-            let r = sb - rhs_base[i];
-            sq_base += r * r;
-        }
-        if do_slope {
-            let r = ss - rhs_slope[i];
-            sq_slope += r * r;
-        }
-        n += 1;
-        i += k;
-    }
-    if n == 0 {
-        return (0.0, 0.0);
-    }
-    let scale = m as f64 / n as f64;
-    ((sq_base * scale).sqrt(), (sq_slope * scale).sqrt())
 }
 
 /// `B x_B(M) = base + slope*M` の右辺(論文の補題 6.1 の `b - N x_N` を `M` に依存しない部分と
@@ -6077,43 +5959,17 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
     let mut discard_banned_cols: Vec<usize> = Vec::new();
     // 診断: 前反復の実行不能行プールの大きさ(増減の集計用)。
     let mut prev_pool_len: Option<usize> = None;
-    // S11(実験的・経路を変える・既定オフ): HiGHS `chooseHyperSparse` 風の chuzr 候補短縮リスト。
-    // プールの全走査で上位 `K` 行(`shortlist_rows`)と `K+1` 番目のスコア(`shortlist_cut`)を記録し、
-    // 以後に逸脱や DSE 重みが変わった行(`x_B` 更新の一覧と `r`)を `shortlist_rows` に追加する。
-    // 他の行は `shortlist_cut` 以下のままなので、完全な再同期が挟まらない限り、`shortlist_rows` の最良行が
-    // `shortlist_cut` を上回ればそれがプールの最良行。そうでないか、リストが `4K + 64` 行を超えたら
-    // 全走査する。`Score2::cmp_lex` の許容誤差は推移的でないのでビット同一ではない。
-    // `ENOMOTO_T_CHUZR_SHORTLIST=K`(例: 8)で有効、0 でオフ。
-    // 策7: 未指定(0)でも `m >= CHUZR_SHORTLIST_AUTO_MIN_M` の大きな問題では長さ `CHUZR_SHORTLIST_AUTO_K` で
-    // 有効にする(実行不能行プールが数万〜十数万行になり、毎反復の全走査が支配的になるため)。
-    // 自動のときは全走査のたびにプールの大きさから `K` を決め直す(`shortlist_auto`)。
-    // 作業 #10 (A): `CHUZR_HEAP_ADAPTIVE_MIN_M <= m < CHUZR_SHORTLIST_AUTO_MIN_M` でも自動モード (遅延ヒープ) を
-    // 有効にし、反復ごとにヒープと全走査の安いほうを選ぶ (`chuzr_heap_adaptive`、下の主ループ参照)。
+    // 離基行の選択 (chuzr) を、プール全行のスコアを持つ遅延最大ヒープで行うか (策7、stormG2 報告 §4: 実行不能行プールが数万〜十数万行になり、
+    // 毎反復の全走査が支配的になる)。行の数が `CHUZR_HEAP_MIN_M` 以上ならいつも、`CHUZR_HEAP_ADAPTIVE_MIN_M` 以上なら
+    // 反復ごとにヒープと全走査の安いほうを選ぶ (作業 #10 (A)、`chuzr_heap_adaptive`、下の主ループ参照)。
+    // (ヒープの前の形の候補の短縮リスト (S11、`ENOMOTO_T_CHUZR_SHORTLIST`) は 2026-12-24 に消した。analysis/removeA_20261224)
     let adaptive_min_m = tunable!("ENOMOTO_T_CHUZR_HEAP_ADAPTIVE_MIN_M", CHUZR_HEAP_ADAPTIVE_MIN_M, usize);
-    let (mut shortlist_k, shortlist_auto, chuzr_heap_adaptive) = {
-        let k = tunable!("ENOMOTO_T_CHUZR_SHORTLIST", CHUZR_SHORTLIST_K, usize);
-        let auto_min_m = tunable!("ENOMOTO_T_CHUZR_SHORTLIST_AUTO_MIN_M", crate::noconst::or(crate::noconst::Nc::Short, 0, CHUZR_SHORTLIST_AUTO_MIN_M), usize);
-        let auto_k = tunable!("ENOMOTO_T_CHUZR_SHORTLIST_AUTO_K", CHUZR_SHORTLIST_AUTO_K, usize);
-        if k == 0 && auto_min_m > 0 && m >= auto_min_m {
-            (auto_k, true, false)
-        } else if BIG && k == 0 && adaptive_min_m > 0 && m >= adaptive_min_m && tunable!("ENOMOTO_T_CHUZR_HEAP", 1u8, u8) != 0 {
-            (auto_k, true, true)
-        } else {
-            (k, false, false)
-        }
-    };
-    let shortlist_enabled = shortlist_k > 0 && merge_flip_xb && score2_max_tol == LEX_REL_TOL && stuck_row_boost_factor == 1.0;
-    // 短縮リストの行一覧、リスト所属の印、全走査時の上位 `K+1` 行、カットのスコア、有効か。
-    let mut shortlist_rows: Vec<usize> = Vec::new();
-    let mut in_shortlist = vec![false; if shortlist_enabled { m } else { 0 }];
-    let mut shortlist_top: Vec<(Score2, usize)> = Vec::with_capacity(shortlist_k + 2);
-    let mut shortlist_cut: Option<Score2> = None;
-    let mut shortlist_valid = false;
-    // 策7(自動モード): 短縮リストの代わりに、プール全行のスコアを持つ遅延最大ヒープで chuzr を行う
-    // (`ChuzrEntry`)。逸脱か DSE 重みが変わった行(`x_B` 更新の一覧と `r`)は版番号 `chuzr_ver` を
-    // 進めて新しい要素を積み、古い要素は取り出し時に捨てる。完全な再同期(再分解など)や一覧のない
-    // 反復の後は作り直す。`ENOMOTO_T_CHUZR_HEAP=0` で自動モードも S11 の短縮リストを使う。
-    let chuzr_heap_mode = BIG && shortlist_enabled && shortlist_auto && tunable!("ENOMOTO_T_CHUZR_HEAP", 1u8, u8) != 0;
+    let heap_min_m = tunable!("ENOMOTO_T_CHUZR_HEAP_MIN_M", crate::noconst::or(crate::noconst::Nc::Short, 0, CHUZR_HEAP_MIN_M), usize);
+    let heap_always = heap_min_m > 0 && m >= heap_min_m;
+    let chuzr_heap_adaptive = BIG && !heap_always && adaptive_min_m > 0 && m >= adaptive_min_m;
+    // 逸脱か DSE 重みが変わった行(`x_B` 更新の一覧と `r`)は版番号 `chuzr_ver` を進めて新しい要素を積み、古い要素は
+    // 取り出し時に捨てる (`ChuzrEntry`)。完全な再同期(再分解など)や一覧のない反復の後は作り直す。
+    let chuzr_heap_mode = BIG && (heap_always || chuzr_heap_adaptive) && merge_flip_xb && score2_max_tol == LEX_REL_TOL && stuck_row_boost_factor == 1.0;
     let mut chuzr_heap: BinaryHeap<ChuzrEntry> = BinaryHeap::new();
     let mut chuzr_ver: Vec<u32> = vec![0; if chuzr_heap_mode { m } else { 0 }];
     // 前反復の終わりにヒープがプールを正しく表していたか。
@@ -6212,7 +6068,6 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                             rb_bans.push((rb, qb));
                         }
                     }
-                    shortlist_valid = false;
                     chuzr_heap_valid = false;
                     l
                 }
@@ -6414,9 +6269,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         lc.add(dcl::LAG + 1, lc_lag_hit as u64);
         lc.add(lc_mb, 1);
         lc.add(lc_nb, 1);
-        // 前反復終了時点で候補短縮リストが有効だったか(この反復では一旦無効にする)。
-        let shortlist_was_valid = shortlist_valid;
-        shortlist_valid = false;
+        // 前反復終了時点でヒープがプールを正しく表していたか(この反復では一旦無効にする)。
         let chuzr_heap_was_valid = chuzr_heap_valid;
         chuzr_heap_valid = false;
         // 策7 (ex10): この反復は遅延ヒープではなく全走査で選ぶか。
@@ -6434,9 +6287,6 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         }
         // この反復の chuzr を遅延ヒープで行ったか(反復の終わりに変わった行を積めば有効なまま保てる)。
         let mut chuzr_heap_ready = false;
-        // この反復の chuzr 時点で `shortlist_rows`/`shortlist_cut` がプールを正しく表しているか
-        // (短縮リストが当たったか、全走査で作り直したか)。
-        let mut shortlist_ready = false;
         iters_since_m_progress += 1;
         if debug_ext_iters_verbose && iter_idx % 2000 == 0 {
             eprintln!(
@@ -6509,7 +6359,6 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 let r = dse_sample_check(&lu, &mut dse, &infeasible_rows.rows, k, dev, stat, done);
                 if r.full == 1 {
                     dse_age0 = 0;
-                    shortlist_valid = false;
                     chuzr_heap_valid = false;
                 }
                 DSE_SAMPLE_RESULT.with(|c| c.set(Some(r)));
@@ -6525,8 +6374,6 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         let score2_c2_tol = (LEX_REL_TOL + (score2_max_tol - LEX_REL_TOL) * (remaining_m_side as f64 / n_m_flagged as f64) * stall_shrink).max(LEX_REL_TOL);
         // 選ばれた離基行 `(行, 方向 d_dir, 逸脱 dev, スコア)`。
         let mut best: Option<(usize, i32, Affine1, Score2)> = None;
-        // この反復で候補短縮リスト(S11)を使うか(遅延ヒープの自動モードでは使わない)。
-        let shortlist_active = shortlist_enabled && !bland_mode && !chuzr_heap_mode;
         if chuzr_heap_mode && !bland_mode && !chuzr_scan_now {
             timed!(profile_phases, prof_phases::CHUZR, {
                 let pool = infeasible_rows.rows.len();
@@ -6558,54 +6405,14 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                     (i, row_dev.dir[i], row_dev.dev[i], top.score)
                 });
             });
-            shortlist_ready = true;
             chuzr_heap_ready = true;
             if profile_phases {
                 prof_phases::CHUZR_HEAP_USED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             }
         }
-        // 短縮リストが有効でプールが十分大きければ、リスト内の最良行がカットを超えるかを試す。
-        if shortlist_active && shortlist_was_valid && infeasible_rows.rows.len() > CHUZR_SHORTLIST_MIN_POOL_FACTOR * shortlist_k {
-            timed!(profile_phases, prof_phases::CHUZR, {
-                let mut b: Option<(usize, i32, Affine1, Score2)> = None;
-                for &i in &shortlist_rows {
-                    if !infeasible_rows.contains(i) {
-                        continue;
-                    }
-                    let (d_dir, dev) = (row_dev.dir[i], row_dev.dev[i]);
-                    let score = Score2::new(dev, dse.weight(i));
-                    let better = match b {
-                        None => true,
-                        Some((br, _, _, bscore)) => match score.cmp_lex(&bscore, score2_c2_tol) {
-                            std::cmp::Ordering::Greater => true,
-                            std::cmp::Ordering::Less => false,
-                            std::cmp::Ordering::Equal => i < br,
-                        },
-                    };
-                    if better {
-                        b = Some((i, d_dir, dev, score));
-                    }
-                }
-                if let Some(bb) = b {
-                    if shortlist_cut.map_or(true, |c| bb.3.cmp_lex(&c, score2_c2_tol) == std::cmp::Ordering::Greater) {
-                        best = b;
-                        shortlist_ready = true;
-                    }
-                }
-            });
-        }
-        // 短縮リストで決まらなければプール全体を走査する(必要なら短縮リストも作り直す)。
-        if !shortlist_ready {
+        // ヒープで決めなければプール全体を走査する。
+        if !chuzr_heap_ready {
         timed!(profile_phases, prof_phases::CHUZR, {
-            if shortlist_active {
-                // 短縮リストを同じ走査で作り直す: プール中の上位 `K + 1` 行を、最も劣る行を根に持つ
-                // 二分ヒープ(`shortlist_top`)に集める。策7 の自動モードでは `K` をプールの大きさから決める。
-                if shortlist_auto {
-                    shortlist_k = (infeasible_rows.rows.len() / tunable!("ENOMOTO_T_CHUZR_SHORTLIST_AUTO_DIV", CHUZR_SHORTLIST_AUTO_DIV, usize).max(1))
-                        .clamp(tunable!("ENOMOTO_T_CHUZR_SHORTLIST_AUTO_K", CHUZR_SHORTLIST_AUTO_K, usize), tunable!("ENOMOTO_T_CHUZR_SHORTLIST_AUTO_K_MAX", CHUZR_SHORTLIST_AUTO_K_MAX, usize).max(1));
-                }
-                shortlist_top.clear();
-            }
             for &i in &infeasible_rows.rows {
                 // 行のメンバーシップを最後に判定した時点でキャッシュした逸脱(`RowDevCache`)。
                 let (d_dir, dev) = (row_dev.dir[i], row_dev.dev[i]);
@@ -6634,24 +6441,6 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 if better {
                     best = Some((i, d_dir, dev, score));
                 }
-                if shortlist_active {
-                    // `shortlist_enabled` はブースト無効が条件なので `score` はブーストなしのスコア。
-                    shortlist_heap_offer(&mut shortlist_top, shortlist_k + 1, (score, i), score2_c2_tol);
-                }
-            }
-            if shortlist_active {
-                for &i in &shortlist_rows {
-                    in_shortlist[i] = false;
-                }
-                shortlist_rows.clear();
-                // ヒープが `K + 1` 行で満杯なら根(最も劣る行)がカット、残り `K` 行がリスト。
-                let full = shortlist_top.len() > shortlist_k;
-                shortlist_cut = if full { Some(shortlist_top[0].0) } else { None };
-                for &(_, i) in shortlist_top.iter().skip(usize::from(full)) {
-                    in_shortlist[i] = true;
-                    shortlist_rows.push(i);
-                }
-                shortlist_ready = true;
             }
         });
         }
@@ -6932,7 +6721,6 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                     dse_err_ring.iter_mut().for_each(|v| *v = false);
                     dse_err_cnt = 0;
                     dse_err_idx = 0;
-                    shortlist_valid = false;
                     chuzr_heap_valid = false;
                     continue;
                 }
@@ -6940,7 +6728,6 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             if held < dse_accept * exact_w {
                 // 保持値が小さすぎた (この行が選ばれやすくなっていた): 真の値に直して選び直す
                 diag_dse_rejects += 1;
-                shortlist_valid = false;
                 chuzr_heap_valid = false;
                 continue;
             }
@@ -8728,23 +8515,6 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 None => dse.update_after_pivot(r, &alpha_full, &tau, &rho),
             }
         });
-        // 候補短縮リストに、この反復で逸脱または DSE 重みが変わった行(`x_B` 更新の一覧と `r`)を追加する。
-        if shortlist_ready && !chuzr_heap_mode {
-            if let Some(k) = xb_list_len {
-                for &i in xb_rows[..k].iter() {
-                    let i = i as usize;
-                    if !in_shortlist[i] {
-                        in_shortlist[i] = true;
-                        shortlist_rows.push(i);
-                    }
-                }
-                if !in_shortlist[r] {
-                    in_shortlist[r] = true;
-                    shortlist_rows.push(r);
-                }
-                shortlist_valid = shortlist_rows.len() <= CHUZR_SHORTLIST_MAX_LEN_FACTOR * shortlist_k + CHUZR_SHORTLIST_MAX_LEN_SLACK;
-            }
-        }
         if profile_work {
             use std::sync::atomic::Ordering::Relaxed;
             prof_phases::STAT_TAU_NNZ.fetch_add(tau.iter().filter(|v| **v != 0.0).count(), Relaxed);
@@ -8996,30 +8766,16 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             diag_shift_cols += shifted;
         }
 
-        // Forrest-Tomlin 増分更新と再分解トリガ (`kernel.update_and_check_with`): (2) FT 更新がピボットを拒否、
-        // (4) 更新回数上限 (`ft_max_updates`)、(5) 合成クロック、(3) eta のフィルが大きすぎる
+        // Forrest-Tomlin 増分更新と再分解トリガ (`kernel.update_and_check`): (2) FT 更新がピボットを拒否、
+        // (4) 更新回数上限 (`ft_max_updates`)、(5) 分解と求解の手間の釣り合い、
         // (`xb_check_cadence` ごとの周期検査)。周期検査の時点でフィルが問題なければ、`x_B(M)` の残差ドリフトと
         // `d` のドリフトをここで検査する。どれかが問題を見つけたときだけ再分解する。
         // `x_B(M)` の残差は両チャネル(基底と傾き)を検査する(比較の多くは傾きで決まるため)。
         // FT 更新は同じ反復の BTRAN/FTRAN でキャプチャ済みの `e_tilde`・`a_tilde` (どちらも `kernel`) を使う。
-        // 合成クロックの係数は求解結果の密度で選ぶ (策11 / 報告 P 策5(b)、[`SynthDensity`]): 入る列の FTRAN 結果の
-        // 非ゼロ率の移動平均が `SYNTH_CLOCK_DENSE_FRACTION` 以上なら密、DSE `tau` の非ゼロ率の移動平均が
-        // `SYNTH_CLOCK_MID_TAU_FRACTION` 以上なら中程度 (それぞれ `ENOMOTO_T_...`、0 = 無効)。
-        let synth_density = {
-            let fd = tunable!("ENOMOTO_T_SYNTH_CLOCK_DENSE_FRACTION", SYNTH_CLOCK_DENSE_FRACTION, f64);
-            let fm = tunable!("ENOMOTO_T_SYNTH_CLOCK_MID_TAU_FRACTION", SYNTH_CLOCK_MID_TAU_FRACTION, f64);
-            if fd > 0.0 && kernel.density_col().expected() >= fd {
-                SynthDensity::Dense
-            } else if fm > 0.0 && density_tau.expected() >= fm {
-                SynthDensity::Mid
-            } else {
-                SynthDensity::Sparse
-            }
-        };
         let due = timed!(
             profile_phases,
             prof_phases::FT_UPDATE,
-            kernel.update_and_check_with(&mut lu, r, synth_density)
+            kernel.update_and_check(&mut lu, r)
         );
         let mut need_refactor = due.is_due();
         match due {
@@ -9035,9 +8791,6 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             }
             RefactorDue::Clock if profile_phases => {
                 prof_phases::REFACTOR_CAUSE_CLOCK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            }
-            RefactorDue::Fill if profile_phases => {
-                prof_phases::REFACTOR_CAUSE_BUMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             }
             _ => {}
         }
@@ -9075,34 +8828,24 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             let updates = lu.update_count();
             let effective_drift_tol = xb_guard.effective_tol(updates);
             let debug_drift = env_str!("ENOMOTO_DEBUG_XB_DRIFT_EXT").is_some().then_some(iter_idx);
-            let sample_clear = xb_guard.sample_clear(
-                updates,
-                effective_drift_tol,
-                |k, offset| sampled_residual_affine(std, &basis_pos, &x_b_base, &x_b_slope, check_rhs_base, check_rhs_slope, phase == Phase::A, k, offset),
-                debug_drift,
-            );
-            if sample_clear {
-                need_refactor = false;
+            let resid = if phase == Phase::A {
+                (0.0, residual_norm_slope(std, &basis, &x_b_slope, check_rhs_slope, &mut resid_scratch_slope))
             } else {
-                let resid = if phase == Phase::A {
-                    (0.0, residual_norm_slope(std, &basis, &x_b_slope, check_rhs_slope, &mut resid_scratch_slope))
+                residual_norm_affine(std, &basis, &x_b_base, &x_b_slope, check_rhs_base, check_rhs_slope, &mut resid_scratch_base, &mut resid_scratch_slope)
+            };
+            // 丸め誤差の尺度 (相対判定) は絶対判定で発火しそうなときだけ計算する (発火しない限り経路と手間は従来どおり)。
+            let scale = || {
+                if phase == Phase::A {
+                    (0.0, residual_scale_affine(std, &basis, &x_b_slope, &[], check_rhs_slope, &[], &mut resid_scratch_slope, &mut resid_scratch_base).0)
                 } else {
-                    residual_norm_affine(std, &basis, &x_b_base, &x_b_slope, check_rhs_base, check_rhs_slope, &mut resid_scratch_base, &mut resid_scratch_slope)
-                };
-                // 丸め誤差の尺度 (相対判定) は絶対判定で発火しそうなときだけ計算する (発火しない限り経路と手間は従来どおり)。
-                let scale = || {
-                    if phase == Phase::A {
-                        (0.0, residual_scale_affine(std, &basis, &x_b_slope, &[], check_rhs_slope, &[], &mut resid_scratch_slope, &mut resid_scratch_base).0)
-                    } else {
-                        residual_scale_affine(std, &basis, &x_b_base, &x_b_slope, check_rhs_base, check_rhs_slope, &mut resid_scratch_base, &mut resid_scratch_slope)
-                    }
-                };
-                need_refactor = xb_guard.judge(updates, resid, effective_drift_tol, scale, debug_drift);
-                if need_refactor {
-                    note_numeric_trouble!();
-                    if profile_phases {
-                        prof_phases::REFACTOR_CAUSE_DRIFT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    }
+                    residual_scale_affine(std, &basis, &x_b_base, &x_b_slope, check_rhs_base, check_rhs_slope, &mut resid_scratch_base, &mut resid_scratch_slope)
+                }
+            };
+            need_refactor = xb_guard.judge(updates, resid, effective_drift_tol, scale, debug_drift);
+            if need_refactor {
+                note_numeric_trouble!();
+                if profile_phases {
+                    prof_phases::REFACTOR_CAUSE_DRIFT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 }
             }
             // `d` 自身の独立なドリフト検査(`D_DRIFT_TOL` 参照): `x_B(M)` 検査が再分解を
@@ -9147,7 +8890,6 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             }
         }
         if need_refactor {
-            shortlist_valid = false;
             chuzr_heap_valid = false;
             if profile_phases {
                 prof_phases::REFACTOR_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -10160,7 +9902,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
             let mut t = super::Tableau { std, basis: basis.to_vec(), basis_pos: basis_pos.to_vec(), nb_status: nb_status.to_vec(), x };
             if true_dual_feasible {
                 // 残ったのが固定列(または緩めた許容誤差以下)の不整合だけなら、
-                // `x_B` を LU から作り直した値をそのまま返す(`run_phase` への引き継ぎ相当)。
+                // `x_B` を LU から作り直した値をそのまま返す(主単体法への引き継ぎ相当)。
                 // フィルタなしのチェックでも問題が無ければ `x` をそのまま返す。
                 let any_bad_unfiltered = (0..n_total).any(|j| match nb_status[j] {
                     None => false,
@@ -10224,7 +9966,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
             }
             // 摂動が真の双対実行不能性を隠していた: 基底は主実行可能だが真のコストでは
             // 双対実行可能でない。ここからは主単体法の不変条件が必要なので、
-            // `super::run_phase` の phase 2 をそのまま再利用する(cleanup 後の非基底列は
+            // `super::run_phase2_incremental` の phase 2 をそのまま再利用する(cleanup 後の非基底列は
             // すべて有限側にあるので特別扱いは不要)。`expand`/`se` は新規状態から始める。
             if handoff_rounds >= HANDOFF_MAX_ROUNDS {
                 if env_str!("ENOMOTO_DEBUG_EXT_ITERS").is_some() {
@@ -10242,19 +9984,14 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
             // ここでの特異基底は `None`(`NotSolved`)として伝播する。
             let handoff_t0 = std::time::Instant::now();
             let handoff_iters0 = super::prof_phases::RUN_PHASE_ITERS.load(std::sync::atomic::Ordering::Relaxed);
-            // `ENOMOTO_HANDOFF_INCREMENTAL` (S4、既定オン、`0` で無効): `run_phase` の代わりに
-            // `x_B`/`d` 増分維持版の主単体ループを使う(経路は変わりうる)。
+            // `x_B`/`d` を差分更新する主単体法のループで解く
             // 主単体法のピボットでも DSE 重みを更新する (以前は主ループの出口の重みをそのまま引き継いでいた)
-            let status = if tunable!("ENOMOTO_HANDOFF_INCREMENTAL", 1u8, u8) != 0 {
+            let status = {
                 // `ENOMOTO_T_DUAL_TOL_NOISE`: 引き継ぎの主単体法の入る列の許容も同じ雑音の許容で下から抑える (引き継ぎの間だけ)
                 let prev = super::PRIMAL_PRICE_TOL_NOISE.with(|c| c.replace(noise_tol));
                 let r = super::run_phase2_incremental(std, &mut t, &mut lu, &mut stall, dse.as_deref_mut());
                 super::PRIMAL_PRICE_TOL_NOISE.with(|c| c.set(prev));
                 r
-            } else {
-                let mut expand = super::ExpandState::new();
-                let mut se = super::SteepestEdgeState::new(std);
-                super::run_phase(std, &mut t, false, &mut lu, kernel.periodic_counter_mut(), &mut expand, &mut se, &mut stall, dse.as_deref_mut())
             };
             if profile_phases_polish {
                 eprintln!("PROF_HANDOFF run_phase={:.3}ms ok={}", handoff_t0.elapsed().as_secs_f64() * 1e3, status.is_some());
