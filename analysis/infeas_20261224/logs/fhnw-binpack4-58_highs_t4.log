@@ -1,0 +1,68 @@
+Number of BV entries in BOUNDS section is 7400
+MIP fhnw-binpack4-58 has 9900 rows; 7550 cols; 35750 nonzeros; 7400 integer variables (7400 binary)
+Coefficient ranges:
+  Matrix  [1e+00, 6e+02]
+  Cost    [0e+00, 0e+00]
+  Bound   [8e+01, 5e+02] (continuous)
+  Bound   [1e+00, 1e+00] (non-continuous)
+  RHS     [1e+00, 5e+02]
+Presolving model
+9900 rows, 7550 cols, 35750 nonzeros 0s
+9300 rows, 6080 cols, 32830 nonzeros 0s
+Presolve reductions: rows 9300(-600); columns 6080(-1470); nonzeros 32830(-2920) 
+Objective function is integral with scale 1
+
+Solving MIP model with:
+   9300 rows
+   6080 cols (5930 binary, 0 integer, 0 implied int., 150 continuous, 0 domain fixed)
+   32830 nonzeros
+   Thread count: 4 available cores, 4 logical processors, using up to 4 workers across 4 threads.
+
+Src: B => Branching; C => Central rounding; F => Feasibility pump; H => Heuristic;
+     I => Shifting; J => Feasibility jump; L => Sub-MIP; P => Empty MIP; R => Randomized rounding;
+     S => Solve LP; T => Evaluate node; U => Unbounded; X => User solution; Y => HiGHS solution;
+     Z => ZI Round; l => Trivial lower; p => Trivial point; u => Trivial upper; z => Trivial zero
+
+        Nodes      |    B&B Tree     |            Objective Bounds              |  Dynamic Constraints |       Work      
+Src  Proc. InQueue |  Leaves   Expl. | BestBound       BestSol              Gap |   Cuts   InLp Confl. | LpIters     Time
+
+         0       0         0   0.00%   0               inf                  inf        0      0      0         0     0.5s
+         0       0         0   0.00%   0               inf                  inf        0      0      2      5901     1.6s
+         0       0         0   0.00%   0               inf                  inf    27035   5733    188     12139     7.5s
+         0       0         0   0.00%   0               inf                  inf    27588   7155    199     17930    12.5s
+         0       0         0   0.00%   0               inf                  inf    24787   5015    220     24155    18.9s
+         0       0         0   0.00%   0               inf                  inf    20663   5120    253     29167    24.0s
+         0       0         0   0.00%   0               inf                  inf    20663   3370    570     64983    44.6s
+       171     157        13   0.00%   0               inf                  inf     5531   3950    598     94218    53.7s
+       428     194        84   0.00%   0               inf                  inf     6960   4343   1860    127091    61.5s
+       836     265       193   0.03%   0               inf                  inf     8224   4046   3453    170116    72.8s
+      1119     342       263   0.03%   0               inf                  inf     9630   4518   4310    276895    89.2s
+      1339     380       308   0.03%   0               inf                  inf    11591   4890   4746    411221   110.6s
+      1392     407       320   0.03%   0               inf                  inf    11591   5277   4746    420875   120.0s
+      1392     407       320   0.03%   0               inf                  inf    11591   5277   4746    420875   120.0s
+
+Solving report
+  Model             fhnw-binpack4-58
+  Status            Time limit reached
+  Primal bound      inf
+  Dual bound        0
+  Gap               inf
+  P-D integral      120.01
+  Solution status   -
+  Timing            120.01
+                    3.19 (Presolve)
+                        MIP    time [calls] = 0.16 [1]
+                        subMIP time [calls] = 3.02 [42]
+                    116.82 (Solve)
+                        MIP    time [calls] = 96.47 [1]
+                        subMIP time [calls] = 20.35 [19]
+                    0.00 (Postsolve)
+                        MIP    time [calls] = 0.00 [1]
+                        subMIP time [calls] = 0.00 [42]
+  Max sub-MIP depth 8
+  Nodes             1392
+  Repair LPs        0
+  LP iterations     420875
+                    0 (strong br.)
+                    61567 (separation)
+                    209549 (heuristics)

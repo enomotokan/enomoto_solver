@@ -1,0 +1,70 @@
+Number of LI entries in BOUNDS section is 121
+MIP enlight11 has 121 rows; 242 cols; 682 nonzeros; 242 integer variables (121 binary)
+Coefficient ranges:
+  Matrix  [1e+00, 2e+00]
+  Cost    [1e+00, 1e+00]
+  Bound   [1e+00, 1e+00]
+  RHS     [1e+00, 1e+00]
+Presolving model
+121 rows, 242 cols, 682 nonzeros 0s
+121 rows, 242 cols, 682 nonzeros 0s
+Presolve reductions: rows 121(-0); columns 242(-0); nonzeros 682(-0) - Not reduced
+Objective function is integral with scale 1
+
+Solving MIP model with:
+   121 rows
+   242 cols (124 binary, 118 integer, 0 implied int., 0 continuous, 0 domain fixed)
+   682 nonzeros
+   Thread count: 4 available cores, 4 logical processors, using up to 1 workers across 1 threads.
+
+Src: B => Branching; C => Central rounding; F => Feasibility pump; H => Heuristic;
+     I => Shifting; J => Feasibility jump; L => Sub-MIP; P => Empty MIP; R => Randomized rounding;
+     S => Solve LP; T => Evaluate node; U => Unbounded; X => User solution; Y => HiGHS solution;
+     Z => ZI Round; l => Trivial lower; p => Trivial point; u => Trivial upper; z => Trivial zero
+
+        Nodes      |    B&B Tree     |            Objective Bounds              |  Dynamic Constraints |       Work      
+Src  Proc. InQueue |  Leaves   Expl. | BestBound       BestSol              Gap |   Cuts   InLp Confl. | LpIters     Time
+
+         0       0         0   0.00%   0               inf                  inf        0      0      0         0     0.0s
+         0       0         0   0.00%   1               inf                  inf        0      0      2         0     0.0s
+
+Symmetry detection completed in 0.0s
+Found 1 generator(s)
+
+       218      18        71  24.67%   13.84560571     inf                  inf     9996    262   6136     38985     5.2s
+       984      53       321  32.10%   13.87834862     inf                  inf     3988    251   8919     69920    10.4s
+      1940      80       628  45.17%   16.97192192     inf                  inf     3061    276   6867    105784    15.5s
+      2608     121       842  47.43%   19.67062083     inf                  inf     4257    402   9316    143548    20.7s
+      3240     130      1045  52.13%   20.61336011     inf                  inf     3201    283   9831    180004    25.8s
+      4053     129      1325  54.35%   22.3947197      inf                  inf     2644    319   9970    225790    30.9s
+      4765     129      1569  70.46%   24.03384971     inf                  inf     3685    305   9641    265936    36.0s
+      5523     112      1832  78.12%   24.81826547     inf                  inf     2970    287   9758    306116    41.0s
+      6343     112      2121  82.48%   25.46302255     inf                  inf     3676    279   9991    351345    46.1s
+      6974      74      2348  88.99%   27.04037797     inf                  inf     3395    358   9855    389601    51.1s
+      7765      70      2624  91.27%   27.98515643     inf                  inf     4250    432   9848    435663    56.1s
+      8267      15      2816  98.90%   32.48275788     inf                  inf     4329    349   9861    475372    61.1s
+      8426       0      2878 100.00%   inf             inf                  inf     4186    323   9954    485266    62.4s
+
+Solving report
+  Model             enlight11
+  Status            Infeasible
+  Primal bound      inf
+  Dual bound        inf
+  Gap               inf
+  P-D integral      62.43
+  Solution status   -
+  Timing            62.43
+                    0.04 (Presolve)
+                        MIP    time [calls] = 0.00 [1]
+                        subMIP time [calls] = 0.03 [20]
+                    62.39 (Solve)
+                    0.00 (Postsolve)
+                        MIP    time [calls] = 0.00 [1]
+                        subMIP time [calls] = 0.00 [20]
+  Max sub-MIP depth 2
+  Nodes             8426
+  Repair LPs        0
+  LP iterations     485266
+                    59303 (strong br.)
+                    90182 (separation)
+                    24768 (heuristics)

@@ -76,6 +76,7 @@ pub(crate) mod fj;
 pub(crate) mod localmip;
 pub(crate) mod lsunify;
 pub(crate) mod fjsub;
+mod heurbal;
 mod heuristics;
 pub(crate) mod origchk;
 pub(crate) mod outcome_pre;
@@ -1327,6 +1328,7 @@ fn solve_mip_inner(
     // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 外側の求解で、写し 1 つの見積りと木の従のスレッドの予定の本数を置く
     if !params.submip {
         crate::memguard::begin(p.m, p.n, p.nnz, params.threads.saturating_sub(1));
+        heurbal::begin();
         // `ENOMOTO_MIP_MEMCAP` の段階 3 で止めたかの印を戻す (返す状態を `memory_limit` にするかに使う)
         solver::MEMCAP_STOPPED.store(false, std::sync::atomic::Ordering::Relaxed);
     }
@@ -1439,13 +1441,24 @@ fn solve_mip_inner(
     };
     // 係数の範囲が広い問題の「実行不能」は、元の問題の上の厳密な伝播 (丸めを外向きに取る) で証明できなければ、前処理なしで解き直して確かめる
     // ([`unproved_infeasible`]。前処理の代入・境界の締めの丸めが増幅され、実行可能な問題を閉じることがある。analysis/widecoef_20261224)
-    if !params.submip && env_str!("ENOMOTO_MIP_NO_PRESOLVE").is_none() && r.status == MipStatus::Infeasible && r.x.is_none() && !params.cutoff.is_finite() && unproved_infeasible(pr) {
+    // 試験用 `ENOMOTO_MIP_DEBUG_INFCHK_FORCE` (analysis/infeas_20261224): 1 回目の答えが誤って「実行不能」だったものとして、必ず解き直す
+    // (解き直しだけで正しい答えに着くかの fuzz 用)
+    let force = !params.submip && env_str!("ENOMOTO_MIP_DEBUG_INFCHK_FORCE").is_some();
+    if force || !params.submip && env_str!("ENOMOTO_MIP_NO_PRESOLVE").is_none() && r.status == MipStatus::Infeasible && r.x.is_none() && !params.cutoff.is_finite() && unproved_infeasible(pr) {
         if params.verbose {
             eprintln!("MIP: INFCHK: the infeasibility is not proved on the original wide-range problem: solving again without presolve ({:.2}s)", t_entry.elapsed().as_secs_f64());
         }
         let _careful = domain::Careful::new();
         prelcg::forget();
-        r = dispatch_np(pr, left(params.time_limit));
+        // 試作 `ENOMOTO_MIP_INFCHK_NOHEUR`: 解のない間の根の解探しを省いて解き直す。証明にも最適にも着かなければ (葉の際どい LP を「結論なし」に
+        // するので、解探しがないと解を持たないまま木が尽きることがある。scripts/lp_fuzz_wide.py の MIP の種 212・274)、省かずにもう 1 度解く
+        r = solver::with_infchk_noheur(|| dispatch_np(pr, left(params.time_limit)));
+        if solver::infchk_noheur_on() && r.status == MipStatus::NotSolved {
+            if params.verbose {
+                eprintln!("MIP: INFCHK_NOHEUR: no conclusion without the root heuristics: solving again with them ({:.2}s)", t_entry.elapsed().as_secs_f64());
+            }
+            r = dispatch_np(pr, left(params.time_limit));
+        }
     }
     if let (Some((_, pairs)), Some(x)) = (&vub, r.x.as_mut()) {
         for &(j, y, _) in pairs {
@@ -1886,6 +1899,107 @@ pub(crate) fn min_objective(cost: &[f64], constant: f64) -> Objective {
     Objective { expr: LinearExpr { coeffs: (0..cost.len()).filter(|&j| cost[j] != 0.0).map(|j| (j, cost[j])).collect(), constant }, sense: Sense::Minimize }
 }
 
+/// 整数の組を決めた問題の解き直し ([`refine_fixed`]) の結論
+pub(super) enum Refined {
+    /// 行の確かめ (`is_feasible`) を通る点
+    Feas(Vec<f64>),
+    /// ずれの LP が実行不能
+    Infeasible,
+    /// どちらとも言えない
+    Unknown,
+}
+
+/// 試作 `ENOMOTO_T_MIP_FEASABS` の葉の解き直し: 整数を `x` の値に決め、連続列は `x` からのずれ `d` を変数にした LP を解く。行の右辺は
+/// `b - a x` (積と和の誤差を足し戻した 2 倍の精度) になるので、右辺 1e11 の行でも LP の許容が絶対値で効く (反復改良)。3 回まで。
+/// 2 回目からは、行を許容の半分だけ緩めたうえで、ずれと右辺を `k` 倍に拡大して解く (LP の許容は行の係数の大きさで割り引かれるので、
+/// 係数 1e6 の行では拡大しないと 1e-5 の破れが残る)
+pub(super) fn refine_fixed(p: &MipProblem, x: &[f64]) -> Refined {
+    let mut x: Vec<f64> = x.iter().enumerate().map(|(j, &v)| if p.is_int[j] { v.round() } else { v.clamp(p.col_lo[j], p.col_up[j]) }).collect();
+    let cont: Vec<usize> = (0..p.n).filter(|&j| !p.is_int[j]).collect();
+    let mut at = vec![usize::MAX; p.n];
+    for (k, &j) in cont.iter().enumerate() {
+        at[j] = k;
+    }
+    for round in 0..3 {
+        let (k, slack) = ([1.0, 1e3, 1e6][round], if round == 0 { 0.0 } else { 0.5 * domain::FEASTOL });
+        // `b - Σ a x` を誤差つきの和で (TwoSum と FMA の積の誤差)
+        let resid = |i: usize, b: f64| -> f64 {
+            let (mut s, mut e) = (b, 0.0f64);
+            for &(j, a) in &p.rows[i] {
+                let t = -a * x[j];
+                let te = (-a).mul_add(x[j], -t);
+                let n = s + t;
+                let bb = n - s;
+                e += (s - (n - bb)) + (t - bb) + te;
+                s = n;
+            }
+            s + e
+        };
+        let mut lo = Vec::with_capacity(p.m);
+        let mut up = Vec::with_capacity(p.m);
+        for i in 0..p.m {
+            lo.push(if p.row_lo[i].is_finite() { resid(i, p.row_lo[i]) } else { p.row_lo[i] });
+            up.push(if p.row_up[i].is_finite() { resid(i, p.row_up[i]) } else { p.row_up[i] });
+            // 連続列のない行は、ここで決まる
+            if !p.rows[i].iter().any(|&(j, a)| a != 0.0 && !p.is_int[j]) && (lo[i] > domain::FEASTOL || up[i] < -domain::FEASTOL) {
+                return Refined::Infeasible;
+            }
+        }
+        if cont.is_empty() {
+            return Refined::Feas(x);
+        }
+        let rows: Vec<Vec<(usize, f64)>> = p.rows.iter().map(|r| r.iter().filter(|&&(j, _)| !p.is_int[j]).map(|&(j, a)| (at[j], a)).collect()).collect();
+        for v in lo.iter_mut() {
+            *v = (*v - slack) * k;
+        }
+        for v in up.iter_mut() {
+            *v = (*v + slack) * k;
+        }
+        let q = MipProblem::from_rows(
+            cont.iter().map(|&j| (p.col_lo[j] - x[j]) * k).collect(),
+            cont.iter().map(|&j| (p.col_up[j] - x[j]) * k).collect(),
+            cont.iter().map(|&j| p.cost[j]).collect(),
+            0.0,
+            1.0,
+            vec![false; cont.len()],
+            rows,
+            lo,
+            up,
+        );
+        let vars: Vec<VariableData> = (0..q.n).map(|k| VariableData { vtype: VarType::Continuous, lb: q.col_lo[k], ub: q.col_up[k] }).collect();
+        let r = solve_lp(&vars, &min_objective(&q.cost, 0.0), &problem_constraints(&q), RootSolver::Simplex, LpOptions::default());
+        match (r.status, r.x) {
+            (Status::Optimal, Some(d)) => {
+                for (c, &j) in cont.iter().enumerate() {
+                    x[j] = (x[j] + d[c] / k).clamp(p.col_lo[j], p.col_up[j]);
+                }
+                if p.is_feasible(&x, domain::FEASTOL) {
+                    return Refined::Feas(x);
+                }
+            }
+            (Status::Infeasible, _) => return Refined::Infeasible,
+            (st, _) => {
+                if env_str!("ENOMOTO_DEBUG_FEASABS").is_some() {
+                    eprintln!("FEASABS: refine: LP {st:?}");
+                }
+                return Refined::Unknown;
+            }
+        }
+    }
+    if env_str!("ENOMOTO_DEBUG_FEASABS").is_some() {
+        let bad: Vec<(usize, f64)> = (0..p.m)
+            .map(|i| {
+                let act: f64 = p.rows[i].iter().map(|&(j, a)| a * x[j]).sum();
+                (i, (p.row_lo[i] - act).max(act - p.row_up[i]))
+            })
+            .filter(|t| t.1 > domain::FEASTOL)
+            .take(4)
+            .collect();
+        eprintln!("FEASABS: refine: still infeasible after 3 rounds, rows {bad:?}");
+    }
+    Refined::Unknown
+}
+
 /// `ENOMOTO_MIP_POLISH_STRICT=2` (試作): 暫定解 `x` (問題 `p` の空間、目的値 `z`) の整数列を固定した `p` を、B&B の LP とは別に
 /// 一から (前処理 + 単体法) 解き直す。B&B の LP はカット・境界のずらしの入った問題を許容誤差の範囲で解くので、行ごとには許容誤差以下の違反が
 /// 多くの行で積もり、目的値が本当の値より低い暫定解になる (neos-5188808-nattai: 112 行 × 9.5e-7 で 1e-4)。採り方は [`polish_solution`] の
@@ -1927,6 +2041,13 @@ pub(super) fn polish_in_problem(p: &MipProblem, x: &mut Vec<f64>, z: f64) -> Opt
             *x = xn;
             out = Some(zn);
             INC_POLISH[1].fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    // 試作 `ENOMOTO_T_MIP_FEASABS`: 研磨しても行を絶対値で破るなら、ずれの LP で解き直す
+    if problem::feas_abs_on() && !p.is_feasible(x, domain::FEASTOL) {
+        if let Refined::Feas(y) = refine_fixed(p, x) {
+            out = Some(exact_objective(p, &y));
+            *x = y;
         }
     }
     INC_POLISH[2].fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
@@ -3375,7 +3496,7 @@ fn patch_user_cutoff(mut r: solver::MipResult, cutoff: f64, verbose: bool) -> so
 }
 
 pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: bool) -> solver::MipResult {
-    // 試作 `ENOMOTO_MIP_SUBCOMPACT` ([`subcompact`]): サブ MIP は固定された列を落とした問題にして解く (詰めた問題でもう一度ここに入る)
+    // `ENOMOTO_MIP_SUBCOMPACT` (既定、[`subcompact`]): サブ MIP は固定された列を落とした問題にして解く (詰めた問題でもう一度ここに入る)
     if params.submip && params.restarts == 0 && subcompact::on() {
         if let Some(r) = subcompact::solve(p, &params, use_presolve) {
             return r;
@@ -12444,7 +12565,7 @@ thread_local! {
 fn enum_row_key(prob: &MipProblem, dom: &domain::Domain, i: usize) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    // 試作 `ENOMOTO_MIP_SUBCOMPACT` ([`subcompact`]): 固定された列を落としたサブ MIP でも外側と同じ鍵になるように、列は外側の番号で、
+    // `ENOMOTO_MIP_SUBCOMPACT` (既定、[`subcompact`]): 固定された列を落としたサブ MIP でも外側と同じ鍵になるように、列は外側の番号で、
     // 両辺は固定された列の分を引いた値 (足し引きの順の丸めの差を消すため単精度) で作る
     if subcompact::on() {
         let km = subcompact::key_map(prob.n);
