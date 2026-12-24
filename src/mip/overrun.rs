@@ -9,16 +9,30 @@ use std::time::Instant;
 
 const CAP: usize = 64;
 
-/// 前処理の期限を見る見張り ([`guard`]) が働いた回数と、そのうち前処理の期限の前に (止めの合図・手間の時計で) 働いた回数
-static GUARD: [std::sync::atomic::AtomicUsize; 2] = [std::sync::atomic::AtomicUsize::new(0), std::sync::atomic::AtomicUsize::new(0)];
+/// 時間の上限を見る見張り ([`guard`]) が働いた回数
+static GUARD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 static STATE: Mutex<Option<(Instant, Vec<(String, f64)>)>> = Mutex::new(None);
 
+thread_local! {
+    /// 外側の求解の時間の上限の時刻 ([`begin`] が呼んだスレッドだけに置く。上限がなければ `None`)。スレッドごとにするのは、
+    /// 同じプロセスで同時に走る別の求解 (cargo test) の上限を見ないため。ほかのスレッド (FJ・木の従など) では常に `None`
+    static LIMIT: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
+}
+
 /// 外側の求解の始めに呼ぶ (前の求解の印を捨てる)
-pub(crate) fn begin() {
+pub(crate) fn begin(time_limit: f64) {
+    let now = Instant::now();
     if let Ok(mut g) = STATE.lock() {
-        *g = Some((Instant::now(), Vec::new()));
+        *g = Some((now, Vec::new()));
     }
+    LIMIT.with(|c| c.set((time_limit.is_finite() && time_limit >= 0.0).then(|| now + std::time::Duration::from_secs_f64(time_limit))));
+}
+
+/// 外側の求解の時間の上限 (壁時計、[`begin`] の時刻から数える) を過ぎたか。後から足した前処理の見張り (LIFTSPP・PRELCG P の後片付け) が使う。
+/// 止めの合図・手間の時計・サブ MIP の期限は見ない: 上限の内側では必ず偽なので、上限の内側の道筋は変わらない
+pub(crate) fn past_limit() -> bool {
+    LIMIT.with(|c| c.get()).is_some_and(|d| Instant::now() >= d)
 }
 
 /// 段の印 (外側の求解の中だけ。サブ MIP からは呼ばない)。`what` は段の名前
@@ -36,9 +50,9 @@ pub(crate) fn mark(what: &str) {
 /// 外側の求解の終わりに呼ぶ: `secs` (求解の秒) が `limit` を閾値より越えていれば、印を 1 行で出す。印は捨てる
 pub(crate) fn end(secs: f64, limit: f64, status: &dyn std::fmt::Debug) {
     let marks = STATE.lock().ok().and_then(|mut g| g.take()).map(|(_, v)| v).unwrap_or_default();
-    let g = [GUARD[0].swap(0, std::sync::atomic::Ordering::Relaxed), GUARD[1].swap(0, std::sync::atomic::Ordering::Relaxed)];
-    if g[0] > 0 {
-        eprintln!("MIP: LATEGUARD: the presolve deadline guards fired {} times ({} before the presolve deadline)", g[0], g[1]);
+    let g = GUARD.swap(0, std::sync::atomic::Ordering::Relaxed);
+    if g > 0 {
+        eprintln!("MIP: LATEGUARD: the time limit guards fired {g} times ({secs:.2}s of {limit:.2}s)");
     }
     let thr = tunable!("ENOMOTO_T_MIP_OVERRUN_WARN", 2.0, f64);
     if !(limit.is_finite() && secs > limit + thr) {
@@ -62,8 +76,5 @@ pub(crate) fn late(what: &str) {
 /// 後から足した前処理の期限の見張り (LIFTSPP・PRELCG P の後片付け) が働いたときに呼ぶ。期限の内側の道筋を変えていないかを
 /// 確かめるために数える ([`end`] が 1 行で出す。働かなければ何も出さない)
 pub(crate) fn guard() {
-    GUARD[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    if super::presolve_secs_left() != Some(0.0) {
-        GUARD[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    }
+    GUARD.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }

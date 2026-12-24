@@ -1323,7 +1323,7 @@ fn solve_mip_inner(
     let t_solve = std::time::Instant::now();
     // 診断 ([`overrun`]): 外側の求解で上限を越えて返ったときに出す段の印を始める
     if !params.submip {
-        overrun::begin();
+        overrun::begin(params.time_limit);
     }
     // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 外側の求解で、写し 1 つの見積りと木の従のスレッドの予定の本数を置く
     if !params.submip {
@@ -7734,12 +7734,6 @@ pub(super) fn presolve_secs_left() -> Option<f64> {
 pub(crate) fn presolve_stop() -> bool {
     // 試作 `HYBRID` の `e`: 1 スレッドの副の流れの時分けの呼び口 ([`sideflow`])
     crate::cancel::poll_yield();
-    presolve_stop_quiet()
-}
-
-/// [`presolve_stop`] から副の流れの呼び口 ([`crate::cancel::poll_yield`]) を除いたもの。前から止めを見ていなかった段に後から足す見張り
-/// (LIFTSPP など) はこちらを使う: 呼び口の回数が変わると `HYBRID` の `e` の時分けが変わるので、期限の内側の道筋を変えないように
-pub(crate) fn presolve_stop_quiet() -> bool {
     (crate::cancel::halted() || crate::ticks::over() || PRESOLVE_DEADLINE.with(|d| d.get()).is_some_and(|d| std::time::Instant::now() >= d)) && env_str!("ENOMOTO_MIP_NO_PRESOLVE_STOP").is_none()
 }
 
@@ -11962,10 +11956,10 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
             } else {
                 None
             };
-            // 前処理の期限・止めの合図を過ぎていれば、持ち上げた後の平行な行の併合と列の作り直しはしない ([`liftspp::lift`] が列は
+            // 外側の求解の時間の上限 ([`overrun::past_limit`]) を過ぎていれば、持ち上げた後の平行な行の併合と列の作り直しはしない ([`liftspp::lift`] が列は
             // 作り直してある。併合は省いても正しい)。uc720-7-4-4-8 の 4T で、期限の直前に終わった持ち上げの後のこの併合が 3.4 秒回っていた
             // (analysis/infeas_20261224/README.md 8 節)。期限の内側では何も変えない
-            if lr > 0 && presolve_stop_quiet() {
+            if lr > 0 && overrun::past_limit() {
                 overrun::guard();
                 if verbose {
                     eprintln!("MIP: LIFTSPP: past the presolve deadline or the stop signal; the parallel rows after the lifting are not merged");

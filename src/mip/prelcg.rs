@@ -2725,13 +2725,13 @@ pub(crate) fn probe_replace(prob: &mut MipProblem, verbose: bool) -> (Option<boo
         }
     }
     let free = |j: usize| j < n && lo[j] < up[j];
-    // 前処理の期限・止めの合図 ([`super::presolve_stop_quiet`]) を過ぎていれば、組・同値・含意の合わせ (並べ替えとハッシュの表。
+    // 外側の求解の時間の上限 ([`super::overrun::past_limit`]) を過ぎていれば、組・同値・含意の合わせ (並べ替えとハッシュの表。
     // uc720-7-4-4-8 では含意 545 万本) をせず、今までの組・含意から固定の列に触れるものを除くだけにする (LCG の新しい組・含意は捨てる。
     // 捨てても正しい)。境界の締めは入れる。期限の内側では何も変えない (analysis/infeas_20261224/README.md 8 節)
-    if super::presolve_stop_quiet() {
+    if super::overrun::past_limit() {
         super::overrun::guard();
         if verbose {
-            eprintln!("MIP: PRELCG P: past the presolve deadline or the stop signal; the new pairs, equivalences and implied bounds are dropped ({fixed} fixed, {tightened} bounds tightened, {:.2}s)", r.secs);
+            eprintln!("MIP: PRELCG P: past the time limit; the new pairs, equivalences and implied bounds are dropped ({fixed} fixed, {tightened} bounds tightened, {:.2}s)", r.secs);
         }
         prob.conflict_edges.retain(|&(a, b)| free((a / 2) as usize) && free((b / 2) as usize));
         prob.implied_bounds.retain(|&(j, _, k, _, _)| free(j as usize) && free(k as usize));
@@ -3150,14 +3150,14 @@ pub(crate) fn lcg_probe(p0: &MipProblem, verbose: bool, tag: &str) -> LcgProbe {
             sup[j] = sup[j].min(u);
         }
     }
-    // 長さ 1 の衝突を当てた後の行の伝播の波及も入れる (普通のプロービングも固定の後に伝播する)。前処理の期限・止めの合図
-    // ([`super::presolve_stop_quiet`]) を過ぎていれば入れない (問題の写しと伝播が重い。境界は入れなくても正しい。
+    // 長さ 1 の衝突を当てた後の行の伝播の波及も入れる (普通のプロービングも固定の後に伝播する)。外側の求解の時間の上限
+    // ([`super::overrun::past_limit`]) を過ぎていれば入れない (問題の写しと伝播が重い。境界は入れなくても正しい。
     // uc720-7-4-4-8 で期限の後に回っていた、analysis/infeas_20261224/README.md 8 節)。期限の内側では何も変えない
-    let late = root_ok && !out.infeasible && !(out.units.is_empty() && out.cont.is_empty()) && super::presolve_stop_quiet();
+    let late = root_ok && !out.infeasible && !(out.units.is_empty() && out.cont.is_empty()) && super::overrun::past_limit();
     if late {
         super::overrun::guard();
         if verbose {
-            eprintln!("MIP: {tag}: past the presolve deadline or the stop signal; the propagation after the units is skipped");
+            eprintln!("MIP: {tag}: past the time limit; the propagation after the units is skipped");
         }
     }
     if root_ok && !out.infeasible && !(out.units.is_empty() && out.cont.is_empty()) && !late {
