@@ -1,14 +1,14 @@
 """lp_fuzz_wide の失敗を集めて分ける。使い方: collect.py lp|mip 数 [開始] [分割数=4] [--stages] > 表
 
 各失敗に: 決め打ちの点 x0 の破れ (厳密な有理数で計算)、HiGHS の答え、当方の答えと行の破れ (絶対、行の最大係数に対する相対)、
-前処理の段で実行不能と言ったか。--stages を付けると、環境変数で段を切った時の答えも並べる。
+--stages を付けると、環境変数で段を切った時の答えも並べる。
 """
 import os, subprocess, sys, json, io, contextlib
 from fractions import Fraction as F
 from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "../../scripts"))
-STAGES = {"前処理の消去なし": {"ENOMOTO_DBG_SKIP": "all"}, "尺度なし": {"ENOMOTO_T_RUIZ_ITERS": "0"}, "両方なし": {"ENOMOTO_DBG_SKIP": "all", "ENOMOTO_T_RUIZ_ITERS": "0"}}
+STAGES = {"尺度なし": {"ENOMOTO_T_RUIZ_ITERS": "0"}, "直しなし": {"ENOMOTO_T_AXPY_KEEP": "0", "ENOMOTO_T_LPCHECK": "0", "ENOMOTO_T_MIP_INFCHK": "0"}}
 
 
 def worst(p, x):

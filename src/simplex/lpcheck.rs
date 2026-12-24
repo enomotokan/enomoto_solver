@@ -17,7 +17,9 @@ use crate::types::LpOptions;
 /// 破れを認め、尺度を戻すとその数倍になりうるので 1 桁の余裕を置く
 const ROW_TOL: f64 = 10.0 * PRIMAL_FEAS_TOL;
 
-/// 点 `x` が元の行・境界を破る量の最大 (行は最大係数、境界はその値に対する相対。行の値の計算の丸めの分は引く)
+/// 点 `x` が元の行・境界を破る量の最大 (行は最大係数、境界はその値に対する相対。行の値の計算の丸めの分は引く)。行の破れは、`x` のままと
+/// 境界の中へ寄せた点との大きい方を見る: 境界を許容の内で破って行を守る点は、係数が大きいと目的値を許容よりずっと良く見せる
+/// (scripts/lp_fuzz_wide.py の LP の種 104594: 上限 10 の列の 8e-6 のはみ出しで目的値が 0.047 ずれた)
 fn row_violation(variables: &[VariableData], constraints: &[ConstraintRow], x: &[f64]) -> f64 {
     let mut worst = 0.0f64;
     for (v, &xj) in variables.iter().zip(x) {
@@ -25,17 +27,21 @@ fn row_violation(variables: &[VariableData], constraints: &[ConstraintRow], x: &
     }
     for r in constraints {
         let (mut act, mut abs, mut big) = (r.expr.constant, r.expr.constant.abs() + r.rhs.abs(), 1.0f64);
+        let mut inside = act;
         for (&j, &v) in r.expr.coeffs.iter() {
             act += v * x[j];
+            inside += v * x[j].max(variables[j].lb).min(variables[j].ub);
             abs += (v * x[j]).abs();
             big = big.max(v.abs());
         }
-        let d = match r.sense {
-            RowSense::Le => act - r.rhs,
-            RowSense::Ge => r.rhs - act,
-            RowSense::Eq => (act - r.rhs).abs(),
-        };
-        worst = worst.max((d - 4.0 * f64::EPSILON * abs) / big);
+        for a in [act, inside] {
+            let d = match r.sense {
+                RowSense::Le => a - r.rhs,
+                RowSense::Ge => r.rhs - a,
+                RowSense::Eq => (a - r.rhs).abs(),
+            };
+            worst = worst.max((d - 4.0 * f64::EPSILON * abs) / big);
+        }
     }
     if x.iter().any(|v| !v.is_finite()) { f64::INFINITY } else { worst }
 }
@@ -282,6 +288,8 @@ mod tests {
             ("wide_lp_1288", 368.185),
             ("wide_lp_4181", -84081.691500875),
             ("wide_eq_lp_528", 181770.42375),
+            // 上限のはみ出しで目的値が良く見えていた
+            ("wide_lp_104594", 14644.70760956),
         ] {
             let (vars, obj, cons) = load(name);
             let r = solve_lp_dual_with(&vars, &obj, &cons, LpOptions::default());
