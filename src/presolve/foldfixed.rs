@@ -52,6 +52,8 @@ pub fn fold_fixed_columns(rows: &[Vec<(usize, f64)>], rhs: &[f64], lb: &[f64], u
         let mut scale = r.abs();
         // 移した量の和 (丸め誤差の見積もり用)
         let mut moved = r.abs();
+        // 右辺と移した項がどれも整数か (整数の足し算には丸めがない)
+        let mut whole = r.fract() == 0.0;
         for &(j, v) in row {
             if v == 0.0 {
                 continue;
@@ -61,6 +63,7 @@ pub fn fold_fixed_columns(rows: &[Vec<(usize, f64)>], rhs: &[f64], lb: &[f64], u
                 folded -= t;
                 scale = scale.max(t.abs());
                 moved += t.abs();
+                whole &= t.fract() == 0.0;
             } else {
                 live.push((j, v));
             }
@@ -92,11 +95,9 @@ pub fn fold_fixed_columns(rows: &[Vec<(usize, f64)>], rhs: &[f64], lb: &[f64], u
             continue;
         }
         if live.len() < row.len() {
-            let e = super::rowerr::fold(row, &live, folded, moved, lb, ub);
+            let e = super::rowerr::folded(row, &live, folded, if whole { 0.0 } else { moved }, lb, ub);
             if e > 0.0 && matches!(sense, RowSense::Le) {
                 folded += e;
-            } else if matches!(sense, RowSense::Eq) {
-                super::rowerr::put_eq1(&live, folded, e);
             }
         }
         new_rows.push(live);

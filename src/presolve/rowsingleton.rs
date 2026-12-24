@@ -67,13 +67,6 @@ pub fn fix_singleton_equalities(n: usize, a: &FaerCsr, b: &[f64], lb: &[f64], ub
                     continue;
                 }
             }
-            // 代入・固定列の移動で桁落ちした行 ([`super::rowerr::put_eq1`]) は、値を誤差の幅でしか決めない。幅が今の境界と交わらなければ
-            // 今までどおり下の判定に任せる
-            let delta = super::rowerr::get_eq1(j, coeff, b[i]) / coeff.abs();
-            if delta > crate::params::presolve::PROPAGATE_EPS && value - delta <= ub[j] && value + delta >= lb[j] {
-                bounds.push((j, lb[j].max(value - delta), ub[j].min(value + delta)));
-                continue;
-            }
             // 境界からのはみ出し (境界内なら 0 以下)
             let viol = (lb[j] - value).max(value - ub[j]);
             if viol > 0.0 {

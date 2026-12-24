@@ -137,6 +137,10 @@ pub struct MipParams {
     /// 試作 `ENOMOTO_MIP_SUBOUTER` (既定は切、analysis/slow_coll_20261219/hsfast.md の 12 節): 外側の根の RENS・RINS のサブ MIP を、
     /// `submip` を偽にして外側の求解と同じ形で解いているか。成果連動の打ち切り ([`ROOT_SUBMIP_CTL`]) はこの印でも受け取る
     pub sub_outer: bool,
+    /// 手間の時計で切るサブ MIP ([`super::heur_scip::vbounds01_on_problem`]、`ENOMOTO_MIP_VB01TICK`) の秒の番人。あるときは `time_limit` を
+    /// 手間の秒 (手間 × 1e-9) と読み、呼び手が `time_limit` の手間を期限に置く ([`crate::ticks::budget_guard`])。求解の期限はこの時刻だけで、
+    /// 残り時間 ([`Solver::secs_left`]) は手間の残りで数える (壁時計の揺れで打ち切る所・割合で決める量が変わらない)
+    pub wall_end: Option<Instant>,
 }
 
 /// 種の既定値: 環境変数 `ENOMOTO_T_MIP_SEED` (計測の台本用) の値、なければ 0
@@ -166,7 +170,13 @@ impl MipParams {
             seed,
             chain_id: 0,
             sub_outer: false,
+            wall_end: None,
         }
+    }
+
+    /// 時計 `start` から始めた求解の期限 (`wall_end` があればその時刻、なければ `time_limit` 秒の後)
+    pub fn deadline_from(&self, start: Instant) -> Option<Instant> {
+        self.wall_end.or_else(|| self.time_limit.is_finite().then(|| start + Duration::from_secs_f64(self.time_limit.max(0.0))))
     }
 
     /// 割合で決める量 (時間の上限の x 倍) の基準。`ENOMOTO_MIP_TIMEDEP` の `b` (既定、analysis/timedep_20261114.md・det1t_20261120) なら外側の求解では
@@ -496,7 +506,7 @@ fn light_root_heur(name: &str) -> bool {
 
 impl Default for MipParams {
     fn default() -> Self {
-        MipParams { time_limit: f64::INFINITY, node_limit: u64::MAX, rel_gap: 0.0, abs_gap: 0.0, verbose: false, submip: false, cutoff: f64::INFINITY, restarts: 0, skip_heurs: 0, threads: 1, distinguish: false, fc_submip: false, tl_base: f64::NAN, seed: default_seed(), chain_id: 0, sub_outer: false }
+        MipParams { time_limit: f64::INFINITY, node_limit: u64::MAX, rel_gap: 0.0, abs_gap: 0.0, verbose: false, submip: false, cutoff: f64::INFINITY, restarts: 0, skip_heurs: 0, threads: 1, distinguish: false, fc_submip: false, tl_base: f64::NAN, seed: default_seed(), chain_id: 0, sub_outer: false, wall_end: None }
     }
 }
 
@@ -906,7 +916,9 @@ enum BranchAction {
 /// 試作 `ENOMOTO_MIP_POLISH_ROOT` (既定では使わない、analysis/polishroot_20261224): 受け取る場の研磨 ([`super::needs_polish`]) の LP を、温めた単体法の前に
 /// LP の前処理つきで解いてみる ([`super::polish_presolved_ext`]。整数を固定すると行の多くが 1 列の境界になる問題で LP が大きく縮む)。
 /// neos-873061 で根の LP の前の研磨 2 本が 278 秒かかり、根の LP が時間切れになっていた。`p` = 主の根の LP が解ける前だけ、`a` = いつも、
-/// `e` = 破れが丸めの差だけの解は研磨しない ([`super::clamp_roundoff`])
+/// `e` = 破れが丸めの差だけの解は研磨しない ([`super::clamp_roundoff`])。`f` = 返す解の値が木の側の研磨の LP で決まっていて、元の問題でも丸めを越える破れが
+/// なければ、返す前の最後の研磨 ([`super::polish_solution`] の LP) を省く (同じ整数の固定の LP を 2 回解いていた。dano3_5 で 20 秒)。
+/// `g` = `f` の診断: 省ける回も LP を解き、省いた場合と返す値・解がどれだけ違うかを 1 行出す (道筋も答えも変えない)
 pub(super) fn polish_root(c: char) -> bool {
     env_str!("ENOMOTO_MIP_POLISH_ROOT").is_some_and(|v| v.contains(c))
 }
@@ -9413,7 +9425,7 @@ pub(super) static DEPDROP_AUX: std::sync::Mutex<Option<std::sync::Arc<Vec<(Vec<(
 
 fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::sync::Arc<TreeSnapshot>>, pool: Option<std::sync::Arc<WorkPool>>) -> MipResult {
     let start = Instant::now();
-    let deadline = if params.time_limit.is_finite() { Some(start + Duration::from_secs_f64(params.time_limit.max(0.0))) } else { None };
+    let deadline = params.deadline_from(start);
     // `ENOMOTO_MIP_RCROW` (既定 `re`): 前の求解の行と数えを捨てる (行には問題の印もあり、違う問題の行は渡さない)
     if super::rcrow::on() && !params.submip && snap.is_none() && pool.is_none() {
         RC1.with(|c| *c.borrow_mut() = Rc1::default());
@@ -11510,8 +11522,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         Some((super::Refined::Infeasible, _)) => false,
                         _ => true,
                     };
-                // 解き直した点で、もう一度受け取りを試す
-                open && !self.try_incumbent(y)
+                // 解き直した点で、もう一度受け取りを試す。受け取られなくても、暫定解との差が目的値の許容 (相対 1e-6) の内なら閉じてよい
+                // (受け取りの側の研磨が、同じ整数の組で許容の内だけ悪い点を出す。fuzz_smallcoef 種 604: 差 8e-7)
+                let zo = o.as_ref().map_or(z, |t| if t.1.is_nan() { z } else { t.1 });
+                // 暫定解と同じ整数の組なら、その組の最適な点はもう持っている (小さい係数の列で値が許容の内でも大きく動く。種 1732)
+                let same = |s: &Self| s.incumbent.as_ref().is_some_and(|(_, xi)| xi.len() == y.len() && (0..s.p.n).all(|j| !s.p.is_int[j] || xi[j].round() == y[j].round()));
+                open && !same(self) && !self.try_incumbent(y) && self.incumbent.as_ref().is_none_or(|(zi, _)| zo < *zi - super::domain::FEASTOL * zi.abs().max(1.0))
             }
             super::Refined::Unknown => true,
         }
@@ -12284,7 +12300,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// 求解の期限までの残り秒 (期限がなければ無限)
     pub(super) fn secs_left(&self) -> f64 {
-        self.deadline.map_or(f64::INFINITY, |d| d.saturating_duration_since(Instant::now()).as_secs_f64())
+        let wall = self.deadline.map_or(f64::INFINITY, |d| d.saturating_duration_since(Instant::now()).as_secs_f64());
+        if self.params.wall_end.is_some() { wall.min(crate::ticks::left() * 1e-9) } else { wall }
     }
 
     /// `ENOMOTO_MIP_MEMCAP` の段 3 (RSS が使えるメモリの 9 割を超えた) で、このスレッドの求解を止めるか。
@@ -13006,8 +13023,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let tk_fj = crate::ticks::total();
         // 求解の時間の上限を期限として渡す (1 スレッドの手間の上限 (`ENOMOTO_MIP_TICKS` の `f`) でも時間の上限で止まるように。
         // analysis/hang_20261117/README.md)
-        let tl = self.params.time_limit;
-        let deadline = tl.is_finite().then(|| self.start + std::time::Duration::from_secs_f64(tl.max(0.0)));
+        let deadline = self.params.deadline_from(self.start);
         let t_dc = Instant::now();
         let r = super::with_presolve_deadline(deadline, || super::feas_fj_lmip_early_salt(&pc, self.params.threads.max(1), cap, self.params.verbose, salt));
         self.sub_fj.0 += (crate::ticks::total() - tk_fj) * 1e-9;
@@ -48011,6 +48027,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 確かめた解をそれより悪い作り物にして `FINALCHK` の道を通す (返す解が正しいかを fuzz で確かめるため。解く側は変えない)
                 let dbg_fc = env_str!("ENOMOTO_MIP_DEBUG_FINALCHK").is_some() && !matches!(mark, Some(WarmMark::Est(_)));
                 let (r, mark) = if dbg_fc { (super::WarmPolish::NotSolved, Some(WarmMark::Unknown)) } else { (r, mark) };
+                let solved = !matches!(r, super::WarmPolish::NotSolved);
                 match r {
                     super::WarmPolish::Replaced(zn) => z = zn,
                     super::WarmPolish::Kept => {}
@@ -48111,6 +48128,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         }
                     },
                 }
+                // `ENOMOTO_MIP_POLISH_ROOT` の `f`・`g`: 返す解の値が研磨の LP で決まっているか
+                super::note_final_polished(self.params.chain_id, solved && leak == 0.0);
                 warm_raise = (z - z0).max(0.0);
                 if warm == 3 && (rootpar_ph('f') || polish_final('g')) {
                     // 刈りに使った値: 研磨の前の値と、木の終わりに主に届かなかった共有の最良値 (`rph_sb`) の小さい方

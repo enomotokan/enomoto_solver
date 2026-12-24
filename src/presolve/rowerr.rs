@@ -19,8 +19,6 @@ pub(crate) static STAT: [std::sync::atomic::AtomicU64; 11] = [const { std::sync:
 
 thread_local! {
     static TAB: RefCell<HashMap<u64, f64>> = RefCell::new(HashMap::default());
-    /// 1 列だけになった等式の行の誤差 ([`put_eq1`]): (列, 係数の大きさ, 右辺) のビット → 誤差
-    static EQ1: RefCell<HashMap<(usize, u64, u64), f64>> = RefCell::new(HashMap::default());
     /// 表が空でないか
     static ANY: Cell<bool> = const { Cell::new(false) };
     /// 入れ子の求解の深さ ([`Scope`])
@@ -39,7 +37,6 @@ pub(crate) fn count(k: usize) {
 
 /// 表を空にする
 fn reset() {
-    EQ1.with(|t| t.borrow_mut().clear());
     if ANY.with(|a| a.replace(false)) {
         TAB.with(|t| t.borrow_mut().clear());
     }
@@ -64,50 +61,6 @@ impl Drop for Scope {
             reset();
         }
     }
-}
-
-/// 1 列だけになった等式の行 `a x_j = rhs` の誤差を覚える ([`note`]・[`carry`] が返した値)。1 列の行は、係数だけでは元からある行と見分けが
-/// つかないので、右辺のビットまで合うときだけ引く。使うのは行シングルトン ([`super::rowsingleton`]) だけで、値の固定の代わりに誤差の幅の境界にする
-/// (捨てていたときは scripts/lp_fuzz_wide.py の MIP の種 5578 で、誤差 5.6e-7 の値に固定した列が別の行の境界と食い違い、実行可能な問題を
-/// 実行不能と答えた。analysis/wrongans_20261224)。試作 `ENOMOTO_T_ROWERR_EQ1=1` (既定は切: 5578・5829 を直すが、道筋が変わって別の誤りに当たる種もあり、
-/// 広い係数の fuzz の誤りの数は減らなかった)
-pub(crate) fn put_eq1(row: &[(usize, f64)], rhs: f64, err: f64) {
-    if eq1_on() {
-        put_eq1_in(row, rhs, err);
-    }
-}
-
-fn put_eq1_in(row: &[(usize, f64)], rhs: f64, err: f64) {
-    if let (true, [(j, v)]) = (err > 0.0, row) {
-        EQ1.with(|t| {
-            let mut t = t.borrow_mut();
-            let e = t.entry((*j, v.to_bits(), rhs.to_bits())).or_insert(0.0);
-            *e = e.max(err);
-        });
-    }
-}
-
-/// [`put_eq1`] の誤差 (覚えていなければ 0)
-pub(crate) fn get_eq1(j: usize, v: f64, rhs: f64) -> f64 {
-    EQ1.with(|t| t.borrow().get(&(j, v.to_bits(), rhs.to_bits())).copied().unwrap_or(0.0))
-}
-
-fn eq1_on() -> bool {
-    on() && tunable!("ENOMOTO_T_ROWERR_EQ1", 0usize, usize) != 0
-}
-
-/// 固定列を右辺へ移した行 `new` (`old` の生きている項) の誤差: 元の行の誤差を引き継ぎ、移した量の和 `moved` の丸めを足す。返り値は [`put`] と同じ
-pub(crate) fn fold(old: &[(usize, f64)], new: &[(usize, f64)], new_rhs: f64, moved: f64, lb: &[f64], ub: &[f64]) -> f64 {
-    if !eq1_on() {
-        return carry(old, new);
-    }
-    fold_in(old, new, new_rhs, moved, lb, ub)
-}
-
-fn fold_in(old: &[(usize, f64)], new: &[(usize, f64)], new_rhs: f64, moved: f64, lb: &[f64], ub: &[f64]) -> f64 {
-    let err = get(old.iter().copied()) + f64::EPSILON * moved;
-    // [`Rewrite::note`] と同じ: 今の大きさから見た見積もりで足りる行は入れない
-    if err > 4.0 * f64::EPSILON * scale(new, new_rhs, lb, ub) { put(new, err) } else { 0.0 }
 }
 
 /// 今のスレッドの表の写し (空なら `None`)
@@ -243,6 +196,18 @@ pub(crate) fn carry(old: &[(usize, f64)], new: &[(usize, f64)]) -> f64 {
     if any() { put(new, get(old.iter().copied())) } else { 0.0 }
 }
 
+/// 固定列の項を右辺へ移した行 (`old` → `new`、右辺 `new_rhs`) の誤差を引き継ぐ ([`carry`])。試作 `ENOMOTO_T_ROWERR_FOLD=1` では、移した量の和 `moved`
+/// (元の右辺も含む) から見た丸めも足し、[`note`] と同じく今の大きさから見た見積もりを越えるときに入れる (右辺 5e5 が 2.4 に縮んだ行を係数 9e-8 で割る
+/// 代入で、整数列の上限を 1 つ誤って丸めていた。fuzz_smallcoef 種 1045)。返り値は [`put`] と同じ
+pub(crate) fn folded(old: &[(usize, f64)], new: &[(usize, f64)], new_rhs: f64, moved: f64, lb: &[f64], ub: &[f64]) -> f64 {
+    if moved == 0.0 || tunable!("ENOMOTO_T_ROWERR_FOLD", 0usize, usize) == 0 || !on() {
+        return carry(old, new);
+    }
+    let from = get(old.iter().copied());
+    let err = from + f64::EPSILON * moved;
+    if err > 4.0 * f64::EPSILON * scale(new, new_rhs, lb, ub) || from > 0.0 { put(new, err) } else { 0.0 }
+}
+
 /// 列の番号を付け替えた問題 (`mip::subcompact`) の行の表を作る。指紋は列の番号を含むので、元の番号の表のままでは引けない。
 /// `errs[i]` は付け替えた後の行 `rows[i]` の誤差 (元の行の誤差と、右辺へ移した量の丸めの和)。[`note`] と同じく、今の大きさから見た見積もりで足りる行・
 /// 境界への効きが小さい行は入れない。1 列だけの行は、不等式なら辺を誤差の分だけ緩める ([`carry`] の呼び手と同じ)。1 本も入らなければ `None`
@@ -303,26 +268,12 @@ mod tests {
         assert_eq!(get(new.iter().copied()), 0.0);
     }
 
-    /// 固定列を右辺へ移した行の丸めが表に入り、1 列だけになった等式の行の誤差は、同じ右辺の行からだけ引ける
+    /// 固定列を右辺へ移して桁落ちした行の誤差は、印を入れたときだけ表に入る (既定は前と同じ)
     #[test]
-    fn folded_rows_and_single_equalities_keep_their_errors() {
+    fn folded_rows_are_not_tagged_by_default() {
         reset();
-        let (lb, ub) = ([0.0; 3], [10.0; 3]);
-        // 5e7 の量を移して右辺 30 が残った
-        let (old, new) = ([(0, 1.0), (1, 5e6), (2, -2.0)], [(0, 1.0), (2, -2.0)]);
-        assert_eq!(fold_in(&old, &new, 30.0, 1e8, &lb, &ub), 0.0);
-        let e = get(new.iter().copied());
-        assert!(e >= 1e-8 && e < 1e-7, "{e}");
-        // 移した量が小さければ入らない
-        assert_eq!(fold_in(&[(0, 1.0), (1, 3.0)], &[(0, 1.0), (1, 3.0)], 30.0, 40.0, &lb, &ub), 0.0);
-        assert_eq!(get([(0, 1.0), (1, 3.0)].into_iter()), 0.0);
-        // 1 列だけになった等式
-        let e1 = fold_in(&[(0, 0.5), (1, 5e6)], &[(0, 0.5)], 3.0, 1e8, &lb, &ub);
-        put_eq1_in(&[(0, 0.5)], 3.0, e1);
-        assert!(e1 > 1e-8 && get_eq1(0, 0.5, 3.0) == e1);
-        assert_eq!(get_eq1(0, 0.5, 4.0), 0.0);
-        reset();
-        assert_eq!(get_eq1(0, 0.5, 3.0), 0.0);
+        let r = folded(&[(0, 1e-7), (1, 5661.0), (2, 1e-6)], &[(0, 1e-7), (2, 1e-6)], 2.37, 1e6, &[0.0; 3], &[1e6; 3]);
+        assert!(r == 0.0 && !any());
     }
 
     /// 1 行を何本ものピボット行で書き換えるとき、[`Rewrite`] の使い回しが、代入ごとに全部計り直した式と、返り値も表も同じになる

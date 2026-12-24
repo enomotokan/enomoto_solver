@@ -149,8 +149,7 @@ pub fn eliminate_free_variables(n: usize, a: &FaerCsr, b: &[f64], c: &[f64], lb:
             a_rows[i2] = axpy_row_safe(&mut accum, &a_rows[i2], &pivot_row, factor, j, TOL, &lb[..], &ub[..], None);
             b[i2] -= factor * rhs_i;
             if let Some((r, h)) = old {
-                let e = rowerr::note(&r, h, &pivot_row, rhs_i, factor, &a_rows[i2], b[i2], &lb[..], &ub[..]);
-                rowerr::put_eq1(&a_rows[i2], b[i2], e);
+                let _ = rowerr::note(&r, h, &pivot_row, rhs_i, factor, &a_rows[i2], b[i2], &lb[..], &ub[..]);
             }
         }
 
