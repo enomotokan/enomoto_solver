@@ -23,5 +23,5 @@ def run(j):
     r = dict(problem=p, arm=arm, threads=T, total=float(m[1]) if m else None, hash=md([l for l in e.splitlines() if "HASH" in l]), lines=md(L),
              vb=[(a, b, int(n), float(t), float(s)) for a, b, n, t, s in re.findall(r"sub-MIP stopped by the limit: (\w+), (\w+), (\d+) nodes, ([\d.e+-]+) ticks \(([\d.]+)s\)", e)])
     with LK, open(OUT, "a") as f: f.write(json.dumps(r) + "\n")
-with ThreadPoolExecutor(W) as ex: list(ex.map(run, [(p, a) for p in P for a in ("0", "0b", "1")]))
+with ThreadPoolExecutor(W) as ex: list(ex.map(run, [(p, a) for p in P for a in os.environ.get("ARMS", "0 0b 1").split()]))
 print("VBDONE")
