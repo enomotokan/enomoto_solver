@@ -10,7 +10,7 @@
 
 ## 手順
 
-1. c515cc5d5a の作業木で `git am analysis/infeas_20261224/backport_031.patch` を実行します (この当て方そのものは試していません。下の cherry-pick で作った差分の書き出しです)。
+1. c515cc5d5a の作業木で `git am analysis/infeas_20261224/backport_031.patch` を実行します (試して、下の cherry-pick と `src/` が同じになることを確かめました)。
 2. cherry-pick でやる場合は、3c077e28b → 2484c1c83 の順です。
    - 3c077e28b は `src/mip/mod.rs` の 1 か所で衝突します。0.3.1 にない試作の呼び出し `heurbal::begin();` の行が混ざったものなので、その行だけを落とし、`if outer_first(&params) { … }` の塊は残します。
    - 2484c1c83 は衝突しません。
