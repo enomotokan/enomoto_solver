@@ -314,8 +314,131 @@ pub fn submip_ticks(c: char) -> bool {
 ///   lift の掃引を手間に足す (taipa の PRECHAIN L の前置きで、上限 5 秒が 29〜46 秒になっていた)。木のノードごとの軽い丸め
 ///   (simple rounding・ZI round) の全部の非零の走査と、分枝の選択の列の走査・候補の点数付け、
 ///   カットの選抜 (点数付けと平行度の総当たり) とプールへの写し、FP の 1 回ごとの点の写し・丸めも足す
+/// - `p` (試作、既定に入れない。analysis/dynparam_20261223/tickpre.md): 前処理の段 (プロービング・行の列挙・縮約・対称性・クリーク行の拡張・
+///   行列の組み立て・係数の強化・Hermite 標準形) の手間を、段ごとの数と当てはめた重みで足す ([`tickfill_pre`])。前処理の道筋は
+///   P58 と重い 5 問の 63 問中 30 問で変わる (PRELCG の回の予算など)。前処理の後の大きさは 63 問とも同じ
 pub fn tickfill(c: char) -> bool {
     env_def!("ENOMOTO_MIP_TICKFILL", "csd").is_some_and(|v| v.contains(c) || v.contains('1'))
+}
+
+/// `ENOMOTO_MIP_TICKFILL` の `p` (既定に入れない。analysis/dynparam_20261223/tickpre.md): 前処理の段ごとの手間の数え漏れ
+/// (analysis/tickscan_20261224 の表で、CPU 秒 ÷ 手間の秒が probe 2.2・sym 6.8・clqext・build・coef_merge・hnfpre は手間 0、reduce は 0.48) を、
+/// 段ごとの数 ([`PX_NAMES`]) とその重み ([`px_weights`]) で [`total`] に足す。`probe`・`reduce` は段の間に部分 (伝播・前処理) に足された
+/// 生の数の差を、既存の重みとの差の重みで足す (LCG の [`lx_weights`] の `prop`・`lp` と同じ形)。ほかは段の主な仕事を数える
+pub fn tickfill_pre() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| tickfill('p'))
+}
+
+/// [`tickfill_pre`] の数の種類 (段の名前は `ENOMOTO_MIP_DEBUG_PRETIME` の段と同じ)。
+/// 0 probe: プロービング (主の `P` と、サブ MIP の普通のプロービング) の間に [`PROP`] に足された生の数、
+/// 1 reduce: 行・列の縮約 (`run_extended_mip`) の間に [`PRE`] に足された生の数、
+/// 2 sym: 対称性の検出の手間 (`symmetry::log_work` の増え: 細分化の並べ替えを L (1 + log2 L) で数えたもの)、
+/// 3 clqext: クリーク行の拡張で、候補の配列を絞るときに見た候補と隣の表の要素の数と、拡張を試した行の長さ、
+/// 4 build: 前処理の行列の組み立ての非零の数、5 coef: 係数の強化の非零の数、6 hnf: 整数の等式の Hermite 標準形の前の問題の非零の数、
+/// 7〜9 probe_n・sym_n・clqext_n: その段の 1 回ごとの、問題の大きさ (非零 + 行 + 列。段の用意と後始末の、伝播や細分化の数に出ない分)、
+/// 10 enum: 行の列挙 (`enumerate_rows`) の間に [`PROP`] に足された生の数 (プロービングの中の分は 0 にも入る。列挙は補償つきの活動量の
+/// 足し引きと葉ごとの表が重く、1 単位の重みがほかの伝播より重い: analysis/det1tfg_20261222 の 10 節)
+pub const PX_N: usize = 11;
+pub const PX_NAMES: [&str; PX_N] = ["probe", "reduce", "sym", "clqext", "build", "coef", "hnf", "probe_n", "sym_n", "clqext_n", "enum"];
+pub const PX_PROBE: usize = 0;
+pub const PX_REDUCE: usize = 1;
+pub const PX_SYM: usize = 2;
+pub const PX_CLQEXT: usize = 3;
+pub const PX_BUILD: usize = 4;
+pub const PX_COEF: usize = 5;
+pub const PX_HNF: usize = 6;
+pub const PX_PROBE_N: usize = 7;
+pub const PX_SYM_N: usize = 8;
+pub const PX_CLQEXT_N: usize = 9;
+pub const PX_ENUM: usize = 10;
+/// [`PxWin`] で部分の差を数える種類と、その部分
+const PX_PART: [Option<usize>; PX_N] = [Some(PROP), Some(PRE), None, None, None, None, None, None, None, None, Some(PROP)];
+
+thread_local! {
+    static PX: [Cell<u64>; PX_N] = const { [const { Cell::new(0) }; PX_N] };
+    /// [`PxWin`] の開いている窓の、開いたときの部分の生の数 (閉じていれば `u64::MAX`)
+    static PX_OPEN: [Cell<u64>; PX_N] = const { [const { Cell::new(u64::MAX) }; PX_N] };
+}
+
+/// [`tickfill_pre`] の数の重み (1 単位あたりの手間)。`ENOMOTO_T_TICKS_W_PX_<名前>` で変えられる。
+/// 既定は analysis/dynparam_20261223/tickpre.md の当てはめ (`tickpre/fit.py`、P58 (60 秒) と重い 4 問 (300 秒) の 1T・種 1、主の求解と
+/// サブ MIP の段 103 回): 段ごとに「正味の CPU 秒 − 今の手間の秒」をその段の数の重み付きの和で近づける非負の最小二乗 (reduce だけは負)。
+/// プロービングの伝播 (`probe`) の差の重みは 0 に当たり (列挙の外の伝播は今の重みで合う)、列挙の伝播 (`enum`) は 7.9 (伝播の今の重み 5.55 の
+/// 2.4 倍を足す)。直した後の「CPU 秒 ÷ 手間の秒」(段の全体): probe 2.18 → 1.06、reduce 0.54 → 0.98、sym 327 → 1.01、clqext・build・coef_merge
+/// (手間 0) → 1.03・1.09・0.74
+fn px_weights() -> &'static [f64; PX_N] {
+    static W: std::sync::OnceLock<[f64; PX_N]> = std::sync::OnceLock::new();
+    W.get_or_init(|| {
+        // probe, reduce, sym, clqext, build, coef, hnf, probe_n, sym_n, clqext_n, enum
+        let mut w = [0.0, -37.94, 16.41, 2.174, 9.0, 146.6, 9.32, 289.6, 275.7, 31.78, 7.878];
+        for (k, n) in PX_NAMES.iter().enumerate() {
+            if let Ok(v) = std::env::var(format!("ENOMOTO_T_TICKS_W_PX_{}", n.to_uppercase())) {
+                if let Ok(x) = v.parse::<f64>() {
+                    w[k] = x;
+                }
+            }
+        }
+        w
+    })
+}
+
+/// [`tickfill_pre`] の種類 `k` の数を `n` 足す ([`tickfill_pre`] でなければ何もしない)
+#[inline]
+pub fn pre_add(k: usize, n: u64) {
+    if tickfill_pre() {
+        PX.with(|x| x[k].set(x[k].get().wrapping_add(n)));
+    }
+}
+
+/// [`tickfill_pre`] の数の今の値 (開いている窓の分を含む。診断と当てはめ用)
+pub fn px_raw() -> [u64; PX_N] {
+    let r = raw();
+    PX.with(|x| PX_OPEN.with(|o| std::array::from_fn(|k| x[k].get().wrapping_add(PX_PART[k].map_or(0, |p| open_delta(o[k].get(), r[p]))))))
+}
+
+#[inline]
+fn open_delta(s0: u64, now: u64) -> u64 {
+    if s0 == u64::MAX {
+        0
+    } else {
+        now.wrapping_sub(s0)
+    }
+}
+
+/// [`tickfill_pre`] の重み付きの手間 ([`total`] に足す分)
+#[inline]
+fn px_total() -> f64 {
+    if !tickfill_pre() {
+        return 0.0;
+    }
+    let w = px_weights();
+    px_raw().iter().zip(w).map(|(&x, &w)| w * x as f64).sum()
+}
+
+/// [`tickfill_pre`] の窓 ([`pre_win`]): 開いてから閉じるまでに部分 ([`PX_PART`]) に足された生の数を種類 `k` に数える
+/// (開いている間も [`total`] に入る)。同じ種類の窓の中で開いた窓は何もしない
+pub struct PxWin(Option<usize>);
+
+pub fn pre_win(k: usize) -> PxWin {
+    let Some(p) = PX_PART[k].filter(|_| tickfill_pre()) else { return PxWin(None) };
+    PX_OPEN.with(|o| {
+        if o[k].get() != u64::MAX {
+            return PxWin(None);
+        }
+        o[k].set(raw_one(p));
+        PxWin(Some(k))
+    })
+}
+
+impl Drop for PxWin {
+    fn drop(&mut self) {
+        if let Some(k) = self.0 {
+            let now = raw_one(PX_PART[k].unwrap());
+            let s0 = PX_OPEN.with(|o| o[k].replace(u64::MAX));
+            PX.with(|x| x[k].set(x[k].get().wrapping_add(open_delta(s0, now))));
+        }
+    }
 }
 
 /// 試作 `ENOMOTO_MIP_SUBMIP_TICKS` の `d`: 診断用の手間 ([`diag_add`]、zero-half・clique・implied bound の分離器) も合計に入れる重み (入れないなら 0)
@@ -334,6 +457,8 @@ pub fn total() -> f64 {
     // `ENOMOTO_MIP_DET1T` の `k` (既定) の LCG の数 (それ以外では 0 のまま)
     let lw = lx_weights();
     let base = base + LX.with(|x| (0..LX_N).map(|k| lw[k] * x[k].get() as f64).sum::<f64>());
+    // `ENOMOTO_MIP_TICKFILL` の `p` (既定は切) の前処理の段の数 (切なら 0)
+    let base = base + px_total();
     let t = if wd > 0.0 { base + wd * DIAG.with(|c| c.get()) as f64 } else { base };
     if PUB_ON.with(|o| o.get()) {
         publish(t);
