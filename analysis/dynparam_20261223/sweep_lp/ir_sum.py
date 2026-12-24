@@ -3,7 +3,7 @@ import json, sys
 R = {}
 for l in open(sys.argv[1]):
     r = json.loads(l); R.setdefault(r["problem"], {})[r["tag"]] = r
-arms = ["g1h", "g1d", "g2h", "g2d", "g3h", "g3d"]
+arms = sys.argv[2].split(",") if len(sys.argv) > 2 else ["g1h", "g1d", "g2h", "g2d", "g3h", "g3d"]
 def path(r):
     x = r["result"]; return (x["nodes"], r["dyncount"].get("lp_iters"), x["objective"], x["bound"])
 print("問題 LPの割合% ノード 反復 | " + " ".join(arms) + "  (全体の % / LP の %、* = 道筋が違う)")

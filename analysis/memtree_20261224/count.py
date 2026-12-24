@@ -1,6 +1,6 @@
 """1 ノードあたりの確保・ハッシュ・走査の回数の表。python3 count.py <版,版> <問題:ノードの上限,…>
 版は /home/user/es_ab/<版>/python (memcount.py を当てて作ったもの)。1T・種 1・ログつき。走査の要素数は手間の数え (TICKS の prop = 伝播、sep = 分離) を使う。
-伝播の prop は、省いた走査も「した」と数えるので版で同じになる (DYNCAP の節)。"""
+伝播の prop は、省いた走査も「した」と数えるので版で同じになる (README の 2.2 節)。"""
 import json, os, re, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
