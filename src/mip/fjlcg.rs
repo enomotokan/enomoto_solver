@@ -472,6 +472,7 @@ impl PLcg {
     /// 1 回 (再スタート 1 回、手間の予算 `secs` × 1e9、壁時計は `t_end` と予算の 10 倍の秒まで) 回す。`best` はスレッドの最良の解
     /// (目的値は定数項込み)。暫定解のうち一番良いものを返す
     pub(crate) fn run(&mut self, p: &MipProblem, secs: f64, t_end: Instant, stop: Option<&AtomicBool>, best: Option<(f64, &[f64])>) -> Option<Vec<f64>> {
+        let _tk = crate::mip::tkscan::span("fjlcg");
         if self.closed {
             return None;
         }

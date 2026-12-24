@@ -705,6 +705,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// 近傍 `k` の 1 回 ([`Solver::alns`] から)。改善したら真
     pub(super) fn alns_cp_run(&mut self, k: usize, x: &[f64]) -> bool {
+        let _tk = crate::mip::tkscan::span("alns_cp");
         let Some((z0, inc)) = self.incumbent.clone() else { return false };
         let p = self.p;
         let free: Vec<usize> = (0..p.n).filter(|&j| p.is_int[j] && self.dom.global_lo[j] < self.dom.global_up[j]).collect();

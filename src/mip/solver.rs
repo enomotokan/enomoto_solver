@@ -12722,6 +12722,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// ns1116954 (目的 0 の実行可能性問題) の 1 スレッドでは、解を出すのは前処理の早めの FJ (6 秒の上限) だけで、外れた 5 回は
     /// 根のヒューリスティクスも全部外れて時間切れだった (4 スレッドは FJ 3 本で 6 回とも 1.7〜5.3 秒)。再スタートの後の根では回さない
     fn robust_fj_retry(&mut self) -> bool {
+        let _tk = crate::mip::tkscan::span("robust_fj");
         if self.params.restarts > 0 {
             return false;
         }
@@ -20283,7 +20284,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                 let d = Instant::now() + std::time::Duration::from_secs_f64(l.min(1e6));
                                 self.heur_stop = Some(self.heur_stop.map_or(d, |h| h.min(d)));
                             }
+                            let tk = super::tkscan::span($name);
                             let found = $e;
+                            drop(tk);
                             // 試作 `ENOMOTO_MIP_HYBRID` の `h` ([`super::hybrid`]): 根のヒューリスティクスの 1 本ごとに `t` の呼び口にする (hook 3)。
                             // 根のヒューリスティクスの間は呼び口がなく、木の最初のノードまで数十秒選ばれないことがあった
                             // (chromaticindex512 1T: 根のカットの最後の呼び口 19 秒から木の最初の呼び口 99 秒まで、analysis/lcg_20261202 22 節)
@@ -31653,7 +31656,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     fn select_branch(&mut self, frac: &[(usize, f64)], node_obj: f64, depth: usize) -> BranchAction {
+        let _tk = crate::mip::tkscan::span("branch");
         let t0 = Instant::now();
+        // [`crate::ticks::tickfill`] の `h`: 双対退化の度合いの全部の列の走査と、候補の点数付け (強分枝の LP・伝播の手間は別に数えている)
+        if crate::ticks::tickfill('h') {
+            if degen_branch_on() && !self.params.submip {
+                crate::ticks::add(crate::ticks::LUM, self.p.n as u64);
+            }
+            crate::ticks::add(crate::ticks::HEUR, frac.len() as u64);
+        }
         if depth == 0 && !self.params.submip && env_str!("ENOMOTO_MIP_SBCAND_LOG").is_some_and(|v| v == "full") {
             self.sbcand_full(frac, node_obj);
         }
@@ -35044,6 +35055,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 診断 `ENOMOTO_MIP_HEURSTAT` ([`heurstat_on`]): ヒューリスティクス `name` を呼び、[呼んだ, 解を出した, 暫定解を更新した] を数える
     /// (外側の求解だけ。動きは変えない)
     pub(super) fn hs_run(&mut self, name: &'static str, f: impl FnOnce(&mut Self) -> bool) -> bool {
+        let _tk = super::tkscan::span(name);
         if !heurstat_on() || self.params.submip {
             return f(self);
         }

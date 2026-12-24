@@ -1204,6 +1204,7 @@ fn mapped(q: &MipProblem, x: &[f64]) -> Option<(f64, Vec<f64>)> {
 
 /// 1 スレッドの `L`: 最初の LCG の回の前に FJ・Local-MIP を短く回す (ROOTFJ p の窓: 0.05 × 時間上限・5 秒まで。最初の解で止める)
 fn pre1t_fj(prob: &MipProblem) {
+    let _tk = crate::mip::tkscan::span("pre1t_fj");
     let Some((tl, t0, verbose, seed)) = LCGX.with(|c| c.borrow_mut().pre1t.take()) else { return };
     if super::heuristics::fj_feas_extend(prob) || prob.n == 0 {
         return;
