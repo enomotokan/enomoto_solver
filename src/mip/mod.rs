@@ -7886,6 +7886,7 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
     let mut removed = 0usize;
     // 途中で止めたか ([`presolve_stop`])。そこまでに足した文字はどれも衝突グラフの辺によるので正しい。支配された行の除去はしない
     let mut stopped = false;
+    let mut crow_mk = clique::CrowMark::default();
     for i in 0..rows.len() {
         // 期限・止めの合図を行ごとに見る (前は 64 行ごと。1 行の候補探しが重い問題で期限を越えていた、analysis/hybrid_20261202 34 節)
         if presolve_stop() {
@@ -7969,7 +7970,43 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
             }
             v
         });
-        for &c in cand_sorted.as_deref().unwrap_or(nb0) {
+        // 隣接に長い行を含める既定の形 (候補の並べ替えなし、先に足した文字なし) では、下の 1 つずつの貪欲 (候補ごとに行の文字と
+        // 足した文字の全部と照らす) と同じ文字を同じ順で足す: 行の文字と隣接する候補を文字ごとに候補の並び全体で絞り
+        // ([`clique::CliqueGraph::retain_adjacent_rows`])、足すたびに残りを絞る
+        let use_pre = ext_rows_on && cand_sorted.is_none() && add.is_empty();
+        let crow_mk = &mut crow_mk;
+        let pre: Option<Vec<u32>> = use_pre.then(|| {
+            let mut v: Vec<u32> = nb0
+                .iter()
+                .copied()
+                .filter(|&c| {
+                    let jc = (c / 2) as usize;
+                    !in_row.contains(&jc) && col_lo[jc] != col_up[jc]
+                })
+                .collect();
+            for &x in &lits {
+                if v.is_empty() {
+                    break;
+                }
+                if x != l0 {
+                    g.retain_adjacent_rows(x, &mut v, crow_mk);
+                }
+            }
+            // 足した文字と隣接し、足した文字と列の違う候補だけが残るように、足すたびに残りの候補を絞る
+            // (候補ごとに足した文字の全部と照らすのと同じ。ns1760995 では照らしが 39 億回で、拡張の秒の大半だった)
+            let mut k = 0;
+            while k < v.len() && k < max_add {
+                let c = v[k];
+                g.retain_adjacent_rows_from(c, &mut v, k + 1, |d| d / 2 != c / 2, crow_mk);
+                k += 1;
+            }
+            v.truncate(k);
+            v
+        });
+        if let Some(v) = pre {
+            add.extend(v);
+        }
+        for &c in if use_pre { &[][..] } else { cand_sorted.as_deref().unwrap_or(nb0) } {
             if add.len() >= max_add {
                 break;
             }
