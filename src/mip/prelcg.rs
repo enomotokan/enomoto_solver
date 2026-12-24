@@ -1206,6 +1206,7 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
     let tr0 = crate::ticks::total();
     let _wall = WallNote(std::time::Instant::now());
     let mut dom = Domain::new(prob);
+    dom.dbg_sol = crate::presolve::debug_witness_point(prob.n).map(std::sync::Arc::new);
     if !dom.propagate(prob) {
         // 前処理の境界だけで矛盾 (前処理が自分で見つける): 何もしない
         ST.with(|s| *s.borrow_mut() = stx);

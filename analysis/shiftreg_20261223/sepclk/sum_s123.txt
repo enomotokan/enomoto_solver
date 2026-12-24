@@ -1,0 +1,64 @@
+== sepclk_ab / sepclk_def: 問題 58、組 116 (同じ道筋 45)
+比 (秒+10): 1.008 [0.979, 1.039]
+同じ道筋を 1 と数えた比: 1.008 [0.981, 1.037]
+mc11・timtab1・noswot を除いた比: 0.994 [0.969, 1.020]
+解けた数: sepclk_def 104、sepclk_ab 103
+目的値の食い違い: なし
+大きく動いた問題 (比、既定 状態 秒、案 状態 秒):
+  neos-1456979           種 2 0.64  optimal 281.7  optimal 177.5
+  neos-911970            種 2 0.67  optimal 27.9  optimal 15.3
+  physiciansched6-2      種 1 0.69  optimal 17.3  optimal 8.8
+  qiu                    種 2 0.71  optimal 20.1  optimal 11.2
+  neos5                  種 1 0.74  optimal 28.6  optimal 18.7
+  h80x6320d              種 2 0.76  optimal 41.7  optimal 29.2
+  mc11                   種 2 1.29  optimal 22.6  optimal 32.1
+  mik-250-20-75-4        種 2 1.32  optimal 3.8  optimal 8.2
+  mc11                   種 1 1.39  optimal 11.1  optimal 19.3
+  gen-ip054              種 2 1.43  optimal 133.3  optimal 194.3
+  noswot                 種 2 1.85  optimal 5.4  optimal 18.4
+  ran14x18-disj-8        種 1 1.91  optimal 152.7  time_limit 300.0
+== sepclk_ab1 / sepclk_def: 問題 58、組 174 (同じ道筋 69)
+比 (秒+10): 0.995 [0.976, 1.015]
+同じ道筋を 1 と数えた比: 0.997 [0.978, 1.016]
+mc11・timtab1・noswot を除いた比: 0.986 [0.969, 1.003]
+解けた数: sepclk_def 157、sepclk_ab1 158
+目的値の食い違い: なし
+大きく動いた問題 (比、既定 状態 秒、案 状態 秒):
+  neos-1456979           種 2 0.38  optimal 281.7  optimal 102.1
+  10teams                種 3 0.50  optimal 26.9  optimal 8.4
+  physiciansched6-2      種 1 0.61  optimal 17.3  optimal 6.8
+  supportcase26          種 1 0.65  time_limit 300.0  optimal 191.1
+  qiu                    種 2 0.67  optimal 20.1  optimal 10.0
+  neos-911970            種 2 0.71  optimal 27.9  optimal 17.1
+  mc11                   種 3 1.36  optimal 9.7  optimal 16.7
+  neos-1456979           種 1 1.38  optimal 95.4  optimal 135.2
+  10teams                種 2 1.41  optimal 3.3  optimal 8.7
+  supportcase26          種 3 1.44  optimal 148.7  optimal 219.1
+  gen-ip054              種 2 1.66  optimal 133.3  optimal 228.0
+  ran14x18-disj-8        種 1 1.91  optimal 152.7  time_limit 300.0
+== log の数え (札ごとの合計)
+  FACEEFF off                  sepclk_def 6  sepclk_ab 4  sepclk_ab1 8
+  FACEEFF 判定                   sepclk_def 12  sepclk_ab 5  sepclk_ab1 8
+  phase 2 の上限                  sepclk_def 0  sepclk_ab 0  sepclk_ab1 0
+  上限で打ち切り                      sepclk_def 0  sepclk_ab 0  sepclk_ab1 0
+  試し after round 1             sepclk_def 55  sepclk_ab 38  sepclk_ab1 55
+  試し full                      sepclk_def 58  sepclk_ab 36  sepclk_ab1 57
+  試し pool stopped early        sepclk_def 15  sepclk_ab 10  sepclk_ab1 15
+  試し unaffordable              sepclk_def 22  sepclk_ab 15  sepclk_ab1 22
+== FACEEFF の判定が出た問題 (ラウンド, 面 本数, 他 本数, 判定)
+  eil33-2 種 1: def [(0, 8, 3, 'keep'), (13, 3, 1, 'keep')]; ab []; ab1 [(7, 1, 4, 'off')]
+  eil33-2 種 2: def []; ab []; ab1 [(2, 1, 5, 'off')]
+  nw04 種 1: def [(0, 2, 2, 'off'), (0, 7, 2, 'keep'), (1, 1, 7, 'off')]; ab [(0, 2, 2, 'off'), (0, 7, 2, 'keep'), (1, 1, 7, 'off')]; ab1 [(0, 2, 2, 'off'), (0, 7, 6, 'off')]
+  nw04 種 2: def [(0, 2, 2, 'off'), (0, 3, 8, 'off')]; ab [(0, 2, 2, 'off'), (0, 3, 4, 'off')]; ab1 [(0, 2, 2, 'off'), (0, 3, 8, 'off')]
+  nw04 種 3: def [(0, 2, 2, 'keep'), (1, 5, 2, 'keep'), (2, 4, 3, 'keep'), (3, 2, 3, 'off'), (0, 3, 4, 'off')]; ab1 [(0, 2, 2, 'off'), (0, 1, 3, 'off')]
+== カットの選び方の試しの終わり方が札で違う問題
+  drayage-100-23 種 1: def ((1, 'after round 1'), (1, 'after round 1')); ab ((1, 'after round 1'),); ab1 ((1, 'after round 1'), (1, 'after round 1'))
+  drayage-100-23 種 3: def ((1, 'after round 1'), (1, 'after round 1')); ab1 ((1, 'after round 1'),)
+  fiber 種 2: def ((6, 'full'),); ab ((6, 'full'), (6, 'full')); ab1 ((6, 'full'),)
+  flugpl 種 2: def ((3, 'pool stopped early'),); ab ((3, 'pool stopped early'),); ab1 ((2, 'pool stopped early'),)
+  flugpl 種 3: def ((2, 'pool stopped early'),); ab1 ((3, 'pool stopped early'),)
+  neos-960392 種 1: def (); ab ((1, 'after round 1'),); ab1 ((1, 'after round 1'),)
+  neos-960392 種 3: def ((1, 'after round 1'),); ab1 ()
+  p0201 種 3: def ((6, 'full'),); ab1 ((1, 'after round 1'),)
+  qiu 種 2: def ((6, 'full'),); ab ((1, 'after round 1'),); ab1 ((6, 'full'),)
+  qnet1 種 2: def ((6, 'full'), (6, 'full')); ab ((6, 'full'),); ab1 ((6, 'full'), (6, 'full'))
