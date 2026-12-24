@@ -5,10 +5,12 @@
 # 各本の始めに thrcheck.py で 2 問だけ回し、Model.solve に渡ったスレッド数を印字する (THREADS-SEEN {スレッド数: 回数})。
 set -u
 cd "${ROOT:-/home/user/es_dom}"; export PYTHONPATH="$PWD/python"
-for k in $(env | grep -o '^ENOMOTO_[A-Z0-9_]*'); do unset $k; done
+for k in $(env | grep -v "^EXTRA=" | grep -o '^ENOMOTO_[A-Z0-9_]*'); do unset $k; done
 export ENOMOTO_MIP_THREADS=${1:?スレッド数}
 # DRM=def (既定化の後): DOMROWMAP は渡さず検査だけ入れる
 case "${DRM:-1}" in 1) export ENOMOTO_MIP_DOMROWMAP=1 ENOMOTO_MIP_DOMROWMAP_CHECK=1;; def) export ENOMOTO_MIP_DOMROWMAP_CHECK=1;; *) export ENOMOTO_MIP_DOMROWMAP=0;; esac
+# EXTRA="ENOMOTO_X=1 ..." で試作の環境変数を足す (ほかの試作の fuzz に使う)
+for kv in ${EXTRA:-}; do export "$kv"; done
 # 行の番号の照合 (rowidxchk、8 節)。RIC=0 で切。破れたら終了コード 98。ログを出さなくても 1 行ずつ出る
 [ "${RIC:-1}" = 1 ] && export ENOMOTO_MIP_ROWIDX_CHECK=1
 L=/home/user/enomoto_solver/analysis/domcutfix_20261223/logs_fuzz/${TAG:-}t$ENOMOTO_MIP_THREADS; mkdir -p $L
