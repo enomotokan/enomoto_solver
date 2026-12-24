@@ -17,6 +17,9 @@ H.update({f"no_{f}": (f, {"nh": 1}) for f in FAM}); H.update({f"only_{f}": (",".
 Z = {"ENOMOTO_MIP_NO_ZEROHALF": "0"}; S = {"ENOMOTO_MIP_CUTSEL_HIGHS": "1"}; L = {"ENOMOTO_T_MIP_CUT_STALL": "40", "ENOMOTO_T_MIP_CUT_ROUNDS": "200"}
 O = {"def": {}, "zh": Z, "hsel": S, "long": L, "hsellong": {**S, **L},
      "rowimpl": {"ENOMOTO_MIP_VB_ROWIMPL": "1"}, "vbimpl": {"ENOMOTO_MIP_VB_IMPL": "1"}, "rowvb": {"ENOMOTO_MIP_VB_ROWIMPL": "1", "ENOMOTO_MIP_VB_IMPL": "1"}}
+O["rowlong"] = {**O["rowimpl"], **S, **L}
+X = {"intvub": {"ENOMOTO_MIP_INTVUB": "1", "ENOMOTO_MIP_INTVUB_ALL": "1"}, "snf": {"ENOMOTO_MIP_SNFMODK": "c"}, "intsnf": {"ENOMOTO_MIP_INTVUB": "1", "ENOMOTO_MIP_INTVUB_ALL": "1", "ENOMOTO_MIP_SNFMODK": "c"}}
+OX = {"neos-5051588-culgoa": X, "neos-633273": {"snf": X["snf"]}}  # 一般整数の変数上下限・mod-k の一般化
 CODE = r'''
 import highspy, sys
 h = highspy.Highs(); s = h.setOptionValue
@@ -66,7 +69,7 @@ for p in P6:
     mps = rb.fetch(p, ROOT / ".miplib_cache")
     for a in H:
         if (p, "H", a) not in done: highs(p, mps, a)
-    for a, ex in O.items():
+    for a, ex in {**O, **OX.get(p, {})}.items():
         if (p, "O", a) not in done: ours(p, mps, a, ex, True)
 for p in ZP:
     if only and p not in only: continue
