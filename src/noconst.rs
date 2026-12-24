@@ -37,16 +37,16 @@ items! {
     CRow1 "crow1",      // 旧形の衝突をいつも行にする (同)
     Cpp1 "cpp1",        // カットの池の伝播を止めない (`CUTPOOL_PROP_TRIAL`・`_MIN_RATE`・刈りの重み)
     CppZ "cppz",        // 同、効き目がちょうど 0 のときだけ止める (`_MIN_RATE`・刈りの重み)
-    CPass "cpass",      // カットの池の伝播の周回の上限なし (`CUTPOOL_PROP_PASSES`)
+    CPass "cpass",      // カットの池の伝播の周回の上限なし (`CUTPOOL_PROP_PASSES`)。4T 種 1 で b2 が遅かったのと glass4 の遅れ (1T 種 3) で束から抜いた (元かどうかは分けていない)
     KFrac "kfrac",      // 被約費用の行に入れる列の下限なし (`RCSTRONG_KFRAC`)
     KMax "kmax",        // 被約費用の行の列の数の上限なし (`RCSTRONG_KMAX`)
-    Pool "pool",        // LCG の節の溜めの上限なし (`POOL_CAP`)
+    Pool "pool",        // LCG の節の溜めの上限なし (`POOL_CAP`)。束から抜いた。残す理由: 4T で 1 万を超えて溜まる問題がある
 }
 
 /// 束 `b1`・`b2` の中身 (値ごとの確かめで決めた。2 倍を超えて遅くなった `scale`・`heavy`・`cset` は抜く)。
 /// `tau`・`cwork`・`clen` は切り分け (qiu・eil33-2 の種 3〜7) で遅れの元と分かって抜いた (noconst/res3.jsonl)
 const B1: &[&str] = &["ft", "nit", "topk", "pf1", "flip", "xb", "short", "g5", "bgmin"];
-const B2: &[&str] = &["crow1", "cppz", "cpass", "kfrac", "kmax", "pool"];
+const B2: &[&str] = &["crow1", "cppz", "kfrac", "kmax"];
 
 /// この値を外すか
 #[inline]
