@@ -449,6 +449,18 @@ pub(crate) fn begin(main: bool, threads: usize, restarts: u32) -> Guard {
     Guard(prev, on_now, gen)
 }
 
+/// 前の求解の前処理の LCG が残した物 (節・探索役・再スタートへの持ち込み・裏の並列の LCG) を全部捨てる。前処理が実行不能と言って終わると
+/// [`take_for_solver`] が受け取らないまま残り、続けて前処理なしで解き直す ([`begin`] は捨てない) と、疑っている結論の節がそのまま渡っていた
+/// (scripts/lp_fuzz_wide.py の WIDE_EQ=all の種 1013、analysis/widecoef_20261224)
+pub(crate) fn forget() {
+    par_abandon();
+    ST.with(|s| *s.borrow_mut() = None);
+    CARRY.with(|c| *c.borrow_mut() = None);
+    PENDING.with(|c| *c.borrow_mut() = None);
+    SOL_OK.with(|f| f.set(false));
+    super::linpre::reset();
+}
+
 /// `W`: 前処理の前の問題 `p` の列の境界と衝突の組の数を覚える ([`begin`] の直後、主の求解の前処理の前に呼ぶ。列の番号は前処理の間保たれる)
 /// 試作 `ENOMOTO_MIP_PRBCLQ=2` ([`super::lcg::prbclq_per_edge`]): 前処理のほかの仕事の (成果, 手間)。成果は前処理の前の問題 ([`note_original`]) から
 /// 締めた境界 1/2・足した衝突の組 1/4 (`W` と同じ)、手間は前処理の始めからの手間から前処理の LCG の回の手間を除いたもの
@@ -914,6 +926,7 @@ pub(crate) fn note_lpprobe_skipped() {
 
 /// 前処理の回の区切りで 1 回回す ([`super::presolve_mip_depth`] から)。`prob` の境界・行・衝突の組を変えうる
 pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
+    let _tk = crate::mip::tkscan::span("prelcg");
     // 試作 `ENOMOTO_MIP_PARLCG` ([`parlcg`]): 裏で回した並列の LCG の結果を、この回の始め (決まった区切り) で受け取る
     let pj = par_join(prob, verbose);
     if matches!(pj, Some(Round::Infeasible)) {
@@ -3080,7 +3093,10 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
         // 試作 `ENOMOTO_MIP_PRBPAR`: 写しの塊ごとの上限の数え (巡をまたいで続ける) と、どれかが上限で止まったか
         let mut par_caps: Vec<ParCap> = Vec::new();
         let mut par_stopped = false;
+        // 試作 `ENOMOTO_MIP_OUTCOME_PRE` の `probe` ([`super::outcome_pre`]): 巡ごとの重ならない衝突・同値・締めと手間
+        let mut op_yield = super::outcome_pre::on(super::outcome_pre::Op::Probe).then(super::outcome_pre::Yield::default);
         loop {
+            let op_tk0 = crate::ticks::total();
             let u0 = seen.len() + seen_eq.len() + seen_c.len();
             let f0 = seen.len();
             let tp = std::time::Instant::now();
@@ -3153,7 +3169,11 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
                 crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::PROBE_PASSES, passes as f64, max_pass as f64);
                 crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::PROBE_PASS_FRAC, (seen.len() - f0) as f64, 0.01 * cols.len() as f64);
             }
-            if capped && (eng.probe_cap.as_ref().is_some_and(|c| c.stopped) || par_stopped || passes as usize >= max_pass || ((seen.len() - f0) as f64) < 0.01 * cols.len() as f64) {
+            let few = match op_yield.as_mut() {
+                Some(y) => !y.more((seen.len() + seen_eq.len() + seen_c.len() - u0) as f64, crate::ticks::total() - op_tk0),
+                None => ((seen.len() - f0) as f64) < 0.01 * cols.len() as f64,
+            };
+            if capped && (eng.probe_cap.as_ref().is_some_and(|c| c.stopped) || par_stopped || passes as usize >= max_pass || few) {
                 break;
             }
         }
