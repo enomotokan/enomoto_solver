@@ -57,7 +57,8 @@ PJ = json.loads((D / "problems.json").read_text())
 prev = json.loads((H / "prev.json").read_text())
 
 # 物差し
-RULER_FILES = {"FcsJ": H / "res.jsonl", "Gkoa": H / "res_gkoa.jsonl"  # 04:24 UTC に台が作り直されて取れていない (hsruler README 3 節)}
+# Gkoa の台の物差しは、04:24 UTC に台が作り直されて取れていない (hsruler README 3 節)。res_gkoa.jsonl はない
+RULER_FILES = {"FcsJ": H / "res.jsonl", "Gkoa": H / "res_gkoa.jsonl"}
 FAC = {}  # (台, 型) → (点, 下, 上, 回数)
 print("== 物差し: 今の台の秒 / rel240d の秒 (HiGHS 1.16.1、ずらしなしの相乗平均、[ ] は 95% 区間)")
 for m, f in RULER_FILES.items():
