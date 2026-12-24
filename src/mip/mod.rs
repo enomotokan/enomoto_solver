@@ -1610,7 +1610,29 @@ fn solve_mip_inner(
             let dl = (!strict && env_def!("ENOMOTO_MIP_POLISH_DEADLINE", "1").is_some() && params.time_limit.is_finite())
                 .then(|| t_entry + std::time::Duration::from_secs_f64(params.time_limit.clamp(0.0, 1e9)));
             let x0 = warm.then(|| x.clone());
-            let mut z = crate::cancel::with_deadline(dl, || polish_solution(variables, objective, constraints, &p, x, !late));
+            // 試作 `ENOMOTO_MIP_POLISH_ROOT` の `f`・`g` ([`solver::polish_root`]): 木の側で研磨済みの解に、最後の研磨の LP を解かない
+            let (skip_f, diag_g) = (solver::polish_root('f'), solver::polish_root('g'));
+            let done = (skip_f || diag_g) && final_polished(params.chain_id, &p, x) && warm && !late;
+            let skipped = (done && diag_g).then(|| {
+                let mut y = x.clone();
+                let zy = polish_solution(variables, objective, constraints, &p, &mut y, false);
+                (y, zy, std::time::Instant::now())
+            });
+            let mut z = crate::cancel::with_deadline(dl, || polish_solution(variables, objective, constraints, &p, x, !late && !(done && skip_f)));
+            if done && skip_f && (params.verbose || solver::end_diag()) {
+                eprintln!("MIP: POLISH_ROOT f: the solution was already polished in the tree; skipped the final polish LP");
+            }
+            if let Some((y, zy, t)) = skipped {
+                let dx = (0..p.n).fold(0.0f64, |m, j| m.max((x[j] - y[j]).abs()));
+                eprintln!(
+                    "MIP: POLISH_ROOT g: objective {z:.17e} with the final LP, {zy:.17e} without (difference {:.3e}, relative {:.3e}), max |dx| {dx:.3e}, violation {:.3e} vs {:.3e}, {:.3}s",
+                    z - zy,
+                    (z - zy) / z.abs().max(1.0),
+                    max_violation(&p, x),
+                    max_violation(&p, &y),
+                    t.elapsed().as_secs_f64()
+                );
+            }
             if let Some(x0) = x0 {
                 use std::sync::atomic::Ordering;
                 let leak = f64::from_bits(WARM_LEAK.load(Ordering::Relaxed));
@@ -1756,6 +1778,35 @@ fn solve_mip_inner(
         eprintln!("MIP: solve_mip ends {:.2}s after its entry", t_entry.elapsed().as_secs_f64());
     }
     SolveResult { status, objective: objective_value, x: if unbounded { None } else { r.x }, node_limit_hit: r.status == MipStatus::NodeLimit, mip: Some(summary) }
+}
+
+/// `ENOMOTO_MIP_POLISH_ROOT` の `f`・`g`: 外側の求解の番号 ([`solver::MipParams::chain_id`]) ごとの、木の終わりで返す解の値が漏れなく研磨の LP で決まって
+/// いたか。成分ごと・解き直しの求解も同じ番号で、1 つでも決まっていなければ偽。読むときに消す ([`final_polished`])
+static FINAL_POLISHED: std::sync::Mutex<Vec<(u64, bool)>> = std::sync::Mutex::new(Vec::new());
+
+/// [`FINAL_POLISHED`] に 1 つの求解の終わりの結果を記す
+pub(super) fn note_final_polished(id: u64, done: bool) {
+    if !solver::polish_root('f') && !solver::polish_root('g') {
+        return;
+    }
+    let mut g = FINAL_POLISHED.lock().unwrap_or_else(|e| e.into_inner());
+    match g.iter_mut().find(|e| e.0 == id) {
+        Some(e) => e.1 &= done,
+        None => g.push((id, done)),
+    }
+}
+
+/// 返す解 `x` に最後の研磨の LP が要らないか: 木の側の研磨の LP で値が決まっていて、整数を丸めた点が元の問題でも丸めを越えて破れない
+fn final_polished(id: u64, p: &MipProblem, x: &[f64]) -> bool {
+    let done = {
+        let mut g = FINAL_POLISHED.lock().unwrap_or_else(|e| e.into_inner());
+        g.iter().position(|e| e.0 == id).map(|k| g.swap_remove(k).1)
+    };
+    if done != Some(true) {
+        return false;
+    }
+    let y: Vec<f64> = (0..p.n).map(|j| if p.is_int[j] { x[j].round() } else { x[j] }).collect();
+    polish_reason(p, &y, 0.0).is_none()
 }
 
 /// 誤差補償つき (Neumaier) の和。
@@ -4267,14 +4318,19 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         }
     }
     let _restore_prb = RestorePrbFirst(PRBEXT_P_DONE.with(|c| c.replace(false)));
-    let _restore = RestoreDeadline(PRESOLVE_DEADLINE.with(|d| d.replace(params.time_limit.is_finite().then(|| t_pre + std::time::Duration::from_secs_f64(params.time_limit.max(0.0))))));
+    let _restore = RestoreDeadline(PRESOLVE_DEADLINE.with(|d| d.replace(params.deadline_from(t_pre))));
     if !params.submip && params.restarts == 0 {
         enum_adapt_reset();
     }
     // 診断 `ENOMOTO_MIP_SUBMEMO=sep`・`ENOMOTO_MIP_PRBSIMPLE_SUB` ([`SubPreGuard`]、既定では使わない。analysis/nodesep_20261222 の 5.20 節、roll3000)
     let _subpre = SubPreGuard::new(params.submip);
     // 時間上限は前処理・対称性の検出の時間も含める (分枝限定法の時計は `solver::solve` の開始から測るので、渡す前に引く)
-    let remaining = |params: MipParams| MipParams { time_limit: (params.time_limit - t_pre.elapsed().as_secs_f64()).max(0.0), ..params };
+    // (手間の時計で切るサブ MIP (`wall_end`) では、使った手間の秒を引く)
+    let tk_pre = crate::ticks::total();
+    let remaining = |params: MipParams| {
+        let used = if params.wall_end.is_some() { (crate::ticks::total() - tk_pre) * 1e-9 } else { t_pre.elapsed().as_secs_f64() };
+        MipParams { time_limit: (params.time_limit - used).max(0.0), ..params }
+    };
     // 前処理の LP による固定 ([`lp_probe`]) は最初の求解だけ (サブ MIP・再スタートの後は使わない)
     // 試作 `ENOMOTO_MIP_VBCLQ` の `l` (analysis/scipgate_20261120): 前処理の LP による固定をしない (根の LP の前の vbounds の解と
     // pseudoobj の固定の後で、B&B の根の LP を小さく解くため。hypothyroid-k1 では LP probing が固定の前に根の LP を丸ごと解く)
@@ -5519,10 +5575,21 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 }
                 let r2 = solver::solve(p, remaining(params));
                 tpre_patch(match refined {
-                    // 解き直しが最適まで着かず、控えた点より良い解もない
-                    Some(k) if r2.status != MipStatus::Optimal && r2.objective.is_none_or(|z| z >= k.objective.unwrap_or(f64::INFINITY) - domain::FEASTOL * z.abs().max(1.0)) => {
-                        let (status, best_bound) = if r2.status == MipStatus::TimeLimit { (r2.status, r2.best_bound) } else { (k.status, k.best_bound) };
-                        solver::MipResult { status, best_bound, nodes: k.nodes + r2.nodes, lp_iterations: k.lp_iterations + r2.lp_iterations, ..k }
+                    // 解き直しが、元の問題の行を満たす最適解にも、控えた点より良い解にも着かない
+                    Some(k) if r2.status != MipStatus::Optimal || r2.x.as_ref().is_some_and(|x| !p.is_feasible(x, domain::FEASTOL)) => {
+                        let zk = k.objective.unwrap_or(f64::INFINITY);
+                        let better = r2.objective.is_some_and(|z| z < zk - domain::FEASTOL * z.abs().max(1.0));
+                        if better && r2.x.as_ref().is_some_and(|x| p.is_feasible(x, domain::FEASTOL)) {
+                            r2
+                        } else {
+                            // もっと良い値の候補があったなら、控えた点を最適とは言わない (lp_fuzz_wide 種 6558: 解き直しの「最適」解が行を破る)
+                            let (status, best_bound) = match r2.status {
+                                MipStatus::Optimal if better => (MipStatus::NotSolved, r2.best_bound),
+                                s if better || s == MipStatus::TimeLimit => (s, r2.best_bound),
+                                _ => (k.status, k.best_bound),
+                            };
+                            solver::MipResult { status, best_bound, nodes: k.nodes + r2.nodes, lp_iterations: k.lp_iterations + r2.lp_iterations, ..k }
+                        }
                     }
                     _ => r2,
                 })
