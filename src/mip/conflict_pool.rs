@@ -470,7 +470,7 @@ impl LitConflictPool {
             slots: Vec::new(),
             next: 0,
             cap: cap.max(1),
-            col_index: vec![Vec::new(); n],
+            col_index: if super::lcg1('w') || (tpool() && !tpool_c()) { Vec::new() } else { vec![Vec::new(); n] },
             index_len: 0,
             live_lits: 0,
             keys: crate::fixhash::HashSet::default(),
@@ -687,6 +687,7 @@ impl LitConflictPool {
     pub fn new_with(n: usize, cap: usize, wmode: bool, lbdmode: bool) -> Self {
         let mut s = Self::new(n, cap);
         s.wmode = wmode;
+        s.col_index = if wmode { Vec::new() } else { vec![Vec::new(); n] };
         s.lbdmode = lbdmode;
         s.part_mode = false;
         s.watches = if wmode { vec![Vec::new(); 2 * n] } else { Vec::new() };
@@ -697,7 +698,7 @@ impl LitConflictPool {
     #[inline]
     /// 列の数を `n` に増やす (列を後ろに足した問題で使い続ける。core の段 0 の [`super::lcg::Engine::rebuild`])
     pub fn grow(&mut self, n: usize) {
-        if self.col_index.len() < n {
+        if !self.wmode && self.col_index.len() < n {
             self.col_index.resize(n, Vec::new());
         }
         if !self.watches.is_empty() && self.watches.len() < 2 * n {
@@ -1015,10 +1016,13 @@ impl LitConflictPool {
                 g.relearn[1] += u64::from(u);
             }
         }
-        for &(j, u, _) in &l {
-            self.col_index[j].push(((slot as u32) << 1) | u as u32);
+        // 列ごとの索引は見張りの形でないときだけ読む ([`Self::propagate_inner`])。見張りの形では持たない
+        if !self.wmode {
+            for &(j, u, _) in &l {
+                self.col_index[j].push(((slot as u32) << 1) | u as u32);
+            }
+            self.index_len += l.len();
         }
-        self.index_len += l.len();
         self.live_lits += l.len();
         self.slot_key[slot] = key;
         if self.wmode {
@@ -1115,7 +1119,7 @@ impl LitConflictPool {
         self.unshared[slot] = !imported && env_str!("ENOMOTO_MIP_TREE_SHARE_LITS_AT_ONCE").is_none();
         self.dirty = true;
         // 古い索引の項目が増えたら作り直す
-        if self.index_len > 4 * self.live_lits + 1000 {
+        if !self.wmode && self.index_len > 4 * self.live_lits + 1000 {
             for v in self.col_index.iter_mut() {
                 v.clear();
             }
