@@ -2177,7 +2177,7 @@ impl Domain {
             resolvable(k) && (self.stack[k].reason != IMPL_REASON || impl_expl(k).is_some()) && (self.stack[k].reason != BIMPL_REASON || bimpl_expl(k).is_some())
         };
         // 1 回の解析で調べる行の項の数の上限 (長い行の問題で解析が重くなりすぎないように)
-        let budget = std::cell::Cell::new(tunable!("ENOMOTO_T_MIP_CONFLICT_WORK", 200_000usize, usize));
+        let budget = std::cell::Cell::new(tunable!("ENOMOTO_T_MIP_CONFLICT_WORK", crate::noconst::or(crate::noconst::Nc::CWork, usize::MAX, 200_000usize), usize));
         super::dyncount::inc_main(super::dyncount::CONF_ANALYSES);
         let budget_hit = std::cell::Cell::new(false);
         // `sum_j a_j x_j >= m_req` (x_j は a_j > 0 なら下限、a_j < 0 なら上限) を示す、位置 `before` より前の変更の組。
@@ -2662,7 +2662,7 @@ impl Domain {
             REC_MIN[1].fetch_add(set.len() as u64, std::sync::atomic::Ordering::Relaxed);
             out
         };
-        let cap = 4 * max_len + 100;
+        let cap = crate::noconst::or(crate::noconst::Nc::CSet, usize::MAX / 4, 4 * max_len + 100);
         let mut set: std::collections::BTreeSet<usize> = init.into_iter().collect();
         let mut out: Vec<Vec<(usize, bool, f64)>> = Vec::new();
         // 診断 `ENOMOTO_MIP_CONFDEEP_DIAG`: 遡った変更の数 (行, 双対証明, 写しの表) と、返す衝突ごとの形
@@ -2985,7 +2985,7 @@ impl Domain {
         }
         set.extend(tmp.drain(..));
         for _ in 0..10_000 {
-            if set.len() > 4 * max_len + 100 {
+            if set.len() > crate::noconst::or(crate::noconst::Nc::CSet, usize::MAX, 4 * max_len + 100) {
                 CONFLICT_FAIL[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 return None;
             }

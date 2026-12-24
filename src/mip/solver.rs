@@ -23409,7 +23409,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.lp_probe_first_node();
                 }
                 let it0 = self.lp.total_iterations();
-                let iter_limit = (10 * self.avg_node_iters()).max(20_000);
+                let iter_limit = crate::noconst::or(crate::noconst::Nc::NodeIt, u64::MAX / 4, (10 * self.avg_node_iters()).max(20_000));
                 // 1 回の LP の時間の上限 (平均の 50 倍、最低 0.5 秒): 数値的に悪条件の LP が再分解を繰り返して
                 // 残り時間を使い切るのを防ぐ。超えたら全論理変数基底から解き直し、それも超えたら LP なしで分枝する
                 // 区間計時 (`ENOMOTO_MIP_XPROF`、analysis/lpiter_20261123): ノードの LP の前の木の処理をここで切る
@@ -23530,8 +23530,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // `ENOMOTO_MIP_NODELP_BFRT_GROUP=h` (既定): 重いと分かったら (段は既定の `g` と同じ) 印を立てる
                 // (ノードの LP が `ENOMOTO_T_MIP_NODELP_BG_MIN` (既定 16) 回に満たないうちは決めない。0 回の平均は 1000 と読まれるため)
                 if nodelp_bfrt_group_heavy() && !self.nbg_heavy && node.depth > 0 && !self.params.submip
-                    && self.node_lps >= tunable!("ENOMOTO_T_MIP_NODELP_BG_MIN", 16u64, u64)
-                    && self.avg_node_iters() as f64 >= tunable!("ENOMOTO_T_MIP_NODELP_HEAVY", 100.0, f64)
+                    && self.node_lps >= tunable!("ENOMOTO_T_MIP_NODELP_BG_MIN", crate::noconst::or(crate::noconst::Nc::Nbg, 1, 16u64), u64)
+                    && self.avg_node_iters() as f64 >= tunable!("ENOMOTO_T_MIP_NODELP_HEAVY", crate::noconst::or(crate::noconst::Nc::Nbg, 0.0, 100.0), f64)
                 {
                     self.nbg_heavy = true;
                 }
@@ -23575,7 +23575,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let (_nl_h2, _nl_pert) = match nodelp_perturb_mode() {
                     // `h` で `gz` を使う LP は摂動・前向きの Harris を使わない
                     Some(_) if nbg_h => (None, NodePerturbScope::new(0)),
-                    Some(mode) if !mode.contains('g') || self.avg_node_iters() as f64 >= tunable!("ENOMOTO_T_MIP_NODELP_HEAVY", 100.0, f64) => (
+                    Some(mode) if !mode.contains('g') || self.avg_node_iters() as f64 >= tunable!("ENOMOTO_T_MIP_NODELP_HEAVY", crate::noconst::or(crate::noconst::Nc::Nbg, 0.0, 100.0), f64) => (
                         mode.contains('h').then(|| crate::simplex::slope_intercept_dual::Harris2Scope::new(Some("t"))),
                         NodePerturbScope::new(if mode.contains('P') { 2 } else if mode.contains('p') { 1 } else { 0 }),
                     ),
@@ -36488,6 +36488,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     fn conflict_max_len(&self) -> usize {
         // 長い衝突は弱いわりに評価が重い (eil33-2: 上限 460 で 678 本作ると 1 ノードの処理が重くなり解けなくなった)
+        if crate::noconst::nc(crate::noconst::Nc::CLen) {
+            return 1 << 40;
+        }
         (tunable!("ENOMOTO_T_MIP_CONFLICT_LEN", 0.1, f64).mul_add(self.p.n as f64, 10.0) as usize).min(tunable!("ENOMOTO_T_MIP_CONFLICT_MAXLEN", 50usize, usize))
     }
 
@@ -38772,7 +38775,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 効き目で止める: `ENOMOTO_T_MIP_CUTPOOL_PROP_TRIAL` (既定 1000) 回呼んで、締めた境界と刈ったノード (10 倍に数える) が
         // 呼び出しの `ENOMOTO_T_MIP_CUTPOOL_PROP_MIN_RATE` (既定 0.01) 倍未満なら、この求解ではもう呼ばない。pk1 は候補が毎回
         // プールの半分 (2 千本) になり、1 スレッド 120 秒中 81 秒かけて 1 本も締めなかった
-        let trial = tunable!("ENOMOTO_T_MIP_CUTPOOL_PROP_TRIAL", 1000u64, u64);
+        let trial = tunable!("ENOMOTO_T_MIP_CUTPOOL_PROP_TRIAL", crate::noconst::or(crate::noconst::Nc::Cpp1, u64::MAX, 1000u64), u64);
         // 試作 `ENOMOTO_MIP_TC` の `f` (利用者の案): 止めてあっても、整数列のうち固定済みの割合が `ENOMOTO_T_MIP_TC_F_FRAC` (0.5) 以上で、
         // 根の始めの固定の割合より `ENOMOTO_T_MIP_TC_F_GAIN` (0.2) 以上増えたノードでは掛ける (固定がたまったノードでは伝播が効きやすい)
         let mut force = false;
@@ -38857,7 +38860,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let calls = self.cutpool_prop_stats[0] - base[0];
         if !tc_on('w') && !tc_on('v') && calls >= trial && calls % trial == 0 {
             let useful = (self.cutpool_prop_stats[2] - base[2]) + 10 * (self.cutpool_prop_stats[1] - base[1]);
-            if (useful as f64) < tunable!("ENOMOTO_T_MIP_CUTPOOL_PROP_MIN_RATE", 0.01, f64) * calls as f64 {
+            if (useful as f64) < tunable!("ENOMOTO_T_MIP_CUTPOOL_PROP_MIN_RATE", crate::noconst::or(crate::noconst::Nc::CppZ, f64::MIN_POSITIVE, 0.01), f64) * calls as f64 {
                 self.cpp.off = true;
                 self.tc_c.1 = if self.tc_c.1 == 0 { 2 * self.cutpool_prop_stats[0] } else { 2 * self.tc_c.1 };
                 if self.params.verbose {
@@ -38868,7 +38871,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let t0 = Instant::now();
         self.cutpool_prop_stats[0] += 1;
-        let passes = tunable!("ENOMOTO_T_MIP_CUTPOOL_PROP_PASSES", 2usize, usize);
+        let passes = tunable!("ENOMOTO_T_MIP_CUTPOOL_PROP_PASSES", crate::noconst::or(crate::noconst::Nc::CPass, usize::MAX, 2usize), usize);
         let cont_frac = tunable!("ENOMOTO_T_MIP_CUTPOOL_PROP_CONT", 0.1, f64);
         let refresh = tunable!("ENOMOTO_T_MIP_CUTPOOL_PROP_REFRESH", 512u64, u64);
         let diag_t = diag_cutprop().then(std::time::Instant::now);
@@ -39329,7 +39332,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let first = self.cut_pool.iter().position(|(c, _, _)| c.iter().all(|&(j, _)| self.p.is_int[j]));
             eprintln!("CPP enter submip {} nodes {} pool {} start {} int-only {nint} first {first:?} {:?}", self.params.submip, self.nodes, self.cut_pool.len(), self.pool_start.len(), first.map(|k| (&self.cut_pool[k].0, self.cut_pool[k].1, self.pool_start[k], self.pool_start[k + 1])));
         }
-        let passes = tunable!("ENOMOTO_T_MIP_CUTPOOL_PROP_PASSES", 2usize, usize);
+        let passes = tunable!("ENOMOTO_T_MIP_CUTPOOL_PROP_PASSES", crate::noconst::or(crate::noconst::Nc::CPass, usize::MAX, 2usize), usize);
         let cont_frac = tunable!("ENOMOTO_T_MIP_CUTPOOL_PROP_CONT", 0.1, f64);
         let mut bad: Option<usize> = None;
         'outer: for _ in 0..passes {
@@ -39855,13 +39858,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
             rec(K::ConfMaxLen, lits.len() > self.conflict_max_len() / 2, false);
             rec(K::ConfRowLen, lits.len() > 25 && lits.len() <= 50, lits.len() > 50 && lits.len() <= 100);
         }
-        if lits.len() <= tunable!("ENOMOTO_T_MIP_CONFLICT_ROW_MAXLEN", 50usize, usize) {
+        if lits.len() <= tunable!("ENOMOTO_T_MIP_CONFLICT_ROW_MAXLEN", crate::noconst::or(crate::noconst::Nc::CRow0, 0, crate::noconst::or(crate::noconst::Nc::CRow1, usize::MAX, 50usize)), usize) {
             self.dbg_check_conflict(lits, "row");
         }
         // 行にできなくても、衝突に現れた列は分枝の衝突スコアに数える
         self.pc.add_conflict(lits);
         // 長い衝突は行 (証明のプール、活動量で伝播) にせずリテラルのまま持つ
-        if lits.len() > tunable!("ENOMOTO_T_MIP_CONFLICT_ROW_MAXLEN", 50usize, usize) {
+        if lits.len() > tunable!("ENOMOTO_T_MIP_CONFLICT_ROW_MAXLEN", crate::noconst::or(crate::noconst::Nc::CRow0, 0, crate::noconst::or(crate::noconst::Nc::CRow1, usize::MAX, 50usize)), usize) {
             return self.add_lit_conflict(lits);
         }
         let mut coefs: Vec<(usize, f64)> = Vec::with_capacity(lits.len());
