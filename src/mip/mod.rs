@@ -3837,8 +3837,7 @@ pub(crate) fn restart_drop_fixed_on() -> bool {
 
 /// 前処理で桁落ちした行の誤差の表 ([`crate::presolve::rowerr`]、列の番号を含む指紋で引く) を、列を詰めた問題 `q` の番号に写す
 /// (サブ MIP の [`subcompact`] と同じ関数・同じ決まり)。写さないと、詰めた後の行が表から外れて伝播が誤差を見なくなる。
-/// 固定の列を右辺へ移した丸めも足す。`ENOMOTO_T_MIP_DROPFIXED_ROWERR=1` で入る (確かめが済むまで既定は切 =
-/// 元の番号の表のまま)
+/// 固定の列を右辺へ移した丸めも足す。`ENOMOTO_T_MIP_DROPFIXED_ROWERR=0` で前の形 (元の番号の表のまま)
 fn drop_fixed_rowerr(p: &MipProblem, q: &mut MipProblem, map: &[usize], base: &[f64]) -> Option<crate::fixhash::HashMap<u64, f64>> {
     use crate::presolve::rowerr;
     let whole = |v: f64| !v.is_finite() || v.fract() == 0.0;
@@ -3953,7 +3952,7 @@ pub(crate) fn restart_drop_fixed(p: &MipProblem, verbose: bool) -> Option<DropFi
     };
     let nnz0 = p.nnz;
     let mut q = squeeze(p, offset);
-    let rowerr = if tunable!("ENOMOTO_T_MIP_DROPFIXED_ROWERR", 0usize, usize) == 0 {
+    let rowerr = if tunable!("ENOMOTO_T_MIP_DROPFIXED_ROWERR", 1usize, usize) == 0 {
         crate::presolve::rowerr::snapshot()
     } else {
         drop_fixed_rowerr(p, &mut q, &map, &base)
@@ -5188,7 +5187,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             // `ENOMOTO_MIP_RENS_RESUME`: 一時停止できるサブ MIP なら、一時停止のときの結果を元の問題の空間に戻す手続きを置く
             let ps = std::rc::Rc::new((postsolve, scaling));
             // 元の問題の空間で暫定解を確かめる鎖 ([`origchk`]): この段の前処理前の問題と後処理。成分の求解・HNF の置き換えは戻せないので壁
-            let _oc = if params.submip { origchk::Guard::none() } else { origchk::push_level(params.chain_id, p, Some((&ps.0, &ps.1)), !compsplit::in_child() && hnf_subst_map.is_empty()) };
+            let _oc = if params.submip { origchk::Guard::none() } else { origchk::push_level(params.chain_id, p, Some((&ps.0, &ps.1)), if compsplit::in_child() { Some("component") } else { (!hnf_subst_map.is_empty()).then_some("hnf") }) };
             install_resume_hook(p, params, Some(ps.clone()));
             let _mem3 = Mem3Level::push(p, &params, Some(ps.clone()));
             if HNF_PENDING.with(|f| f.replace(false)) {
@@ -5367,7 +5366,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             if outer_first(&params) && diag_predump_on() {
                 diag_predump(Some((p, &[], &vec![1.0; p.n])), "none", t_pre.elapsed().as_secs_f64(), crate::ticks::total() - tk_pre, false);
             }
-            let _oc = if params.submip { origchk::Guard::none() } else { origchk::push_level(params.chain_id, p, None, !compsplit::in_child()) };
+            let _oc = if params.submip { origchk::Guard::none() } else { origchk::push_level(params.chain_id, p, None, compsplit::in_child().then_some("component")) };
             install_resume_hook(p, params, None);
             let _mem3 = Mem3Level::push(p, &params, None);
             let r = solver::solve(p, remaining(params));
