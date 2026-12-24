@@ -231,11 +231,6 @@ fn weights() -> &'static [f64; NK] {
     })
 }
 
-/// 伝播の手間 ([`PROP`]) 1 単位の重み ([`work_clock`] と同じ単位)
-pub fn prop_weight() -> f64 {
-    weights()[PROP]
-}
-
 /// 部分 `k` の手間を `n` 足す。
 /// 足すのは部分ごとの数だけ (重み付きの合計は読むときに計算する。数えの負荷を小さくするため)。
 #[inline]
