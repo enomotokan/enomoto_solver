@@ -93,7 +93,7 @@ pub(crate) fn mark(key: &str) {
 }
 
 /// 区間を測る (落とすときに足す)
-pub(crate) struct Guard(&'static str, Instant, f64);
+pub(crate) struct Guard(&'static str, Instant, f64, #[allow(dead_code)] super::tkscan::Span);
 impl Drop for Guard {
     fn drop(&mut self) {
         // 試作 `ENOMOTO_MIP_TPRE` の `t`: 前処理の段の終わりごとに、並列の FJ・Local-MIP に主の手間まで許す
@@ -105,7 +105,7 @@ impl Drop for Guard {
     }
 }
 pub(crate) fn guard(key: &'static str) -> Guard {
-    Guard(key, Instant::now(), if ON.with(|o| o.get()) { process_cpu() } else { 0.0 })
+    Guard(key, Instant::now(), if ON.with(|o| o.get()) { process_cpu() } else { 0.0 }, super::tkscan::span(key))
 }
 
 /// 前処理の入れ子 (presolve_mip_depth の呼び出し) を数える
