@@ -1,0 +1,300 @@
+diff --git a/src/mip/cuts.rs b/src/mip/cuts.rs
+index b1da47002..e1cd1dc51 100644
+--- a/src/mip/cuts.rs
++++ b/src/mip/cuts.rs
+@@ -35,6 +35,18 @@ pub struct VarBounds {
+     /// 既定では空 ([`VarBounds::add_int_vbs`] で入れる)
+     pub ivub: Vec<Vec<(usize, f64, f64)>>,
+     pub ivlb: Vec<Vec<(usize, f64, f64)>>,
++    /// 診断 `ENOMOTO_MIP_VBN_DIAG`: 増やす前の変数上下限の表
++    pub base: Option<std::sync::Arc<VarBounds>>,
++}
++
++/// 診断 `ENOMOTO_MIP_VBN_DIAG` (analysis/gapnow_20261223/vbcount): 増やした変数上下限を使ったカットの印 (`RawCut::kind` のビット)
++pub const VBN_MARK: u8 = 0x20;
++pub fn vbn_on() -> bool {
++    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *ON.get_or_init(|| env_str!("ENOMOTO_MIP_VBN_DIAG").is_some())
++}
++thread_local! {
++    static VBN_USED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+ }
+ 
+ thread_local! {
+@@ -648,6 +660,16 @@ fn substitute_with(vars: &CutVars, base: &[(usize, f64)], terms: &mut Vec<Term>,
+             *beta_ref = beta;
+             return None;
+         }
++        if let Some(b) = vars.vb.and_then(|v| v.base.as_ref()).filter(|b| k < b.vub.len()) {
++            let new = match best.1 {
++                Sub::Vub(y, d, e) => !b.vub[k].contains(&(y, d, e)),
++                Sub::Vlb(y, d, e) => !b.vlb[k].contains(&(y, d, e)),
++                _ => false,
++            };
++            if new {
++                VBN_USED.with(|c| c.set(true));
++            }
++        }
+         match best.1 {
+             Sub::Simple => {
+                 if !best.2 {
+@@ -3553,6 +3575,19 @@ pub fn generate_cuts(vars: &CutVars, base: &[(usize, f64)], rhs: f64, flow_cover
+     if env_str!("ENOMOTO_MIP_DEBUG_SEPPROF").is_some() {
+         return generate_cuts_prof(vars, base, rhs, flow_cover, ext_cover);
+     }
++    if vbn_on() {
++        VBN_USED.with(|c| c.set(false));
++        let mut out = generate_cuts_impl(vars, base, rhs, flow_cover, ext_cover, None);
++        let used = VBN_USED.with(|c| c.get());
++        // flow cover は表を直に読むので、列の表が増えていれば印を付ける (多めに数える)
++        let fc = vars.vb.and_then(|v| v.base.as_ref().map(|b| (v, b))).is_some_and(|(v, b)| base.iter().any(|&(k, _)| k < b.vub.len() && (v.vub[k] != b.vub[k] || v.vlb[k] != b.vlb[k])));
++        for c in out.iter_mut() {
++            if if c.kind == gen_kind::FLOWC { fc } else { used } {
++                c.kind |= VBN_MARK;
++            }
++        }
++        return out;
++    }
+     generate_cuts_impl(vars, base, rhs, flow_cover, ext_cover, None)
+ }
+ 
+diff --git a/src/mip/separation.rs b/src/mip/separation.rs
+index 4871f4071..77ef166f6 100644
+--- a/src/mip/separation.rs
++++ b/src/mip/separation.rs
+@@ -628,6 +628,8 @@ struct Candidate {
+     sub: u8,
+     /// [`generate_cuts`] の種類 ([`super::cuts::gen_kind`]、ほかは 0)。試作 `ENOMOTO_MIP_GEN_TYPE` の [`keep_best`] で使う
+     kind: u8,
++    /// 診断 `ENOMOTO_MIP_VBN_DIAG`: 増やした変数上下限を使ったカット
++    vbn: bool,
+ }
+ 
+ /// 診断 (`ENOMOTO_MIP_DEBUG_SEPPROF`): 根のカットのループの 1 ラウンドの時間を段階ごとに集計する (スレッドごと)。
+@@ -1213,7 +1215,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+ 
+     /// `ENOMOTO_MIP_SEPSTAT`: 分離の後の候補を数える ([`super::seplearn`])
+     fn sl_after_separate(&mut self, lists: &[&Vec<Candidate>]) {
+-        let srcs: Vec<Vec<(usize, usize)>> = lists.iter().map(|v| v.iter().map(|c| (super::seplearn::key(c.src, c.sub), c.coefs.len())).collect()).collect();
++        let srcs: Vec<Vec<(usize, usize)>> = lists.iter().map(|v| v.iter().map(|c| (super::seplearn::key_vbn(c.src, c.sub, c.vbn), c.coefs.len())).collect()).collect();
+         self.sep.sl.after_separate(&srcs);
+     }
+ 
+@@ -1224,11 +1226,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             .iter()
+             .map(|c| {
+                 let act: f64 = c.coefs.iter().map(|&(j, a)| a * x[j]).sum();
+-                (super::seplearn::key(c.src, c.sub), act - c.rhs)
++                (super::seplearn::key_vbn(c.src, c.sub, c.vbn), act - c.rhs)
+             })
+             .collect();
+         for c in chosen {
+-            self.sep.sl.add_chosen_nnz(super::seplearn::key(c.src, c.sub), c.coefs.len());
++            self.sep.sl.add_chosen_nnz(super::seplearn::key_vbn(c.src, c.sub, c.vbn), c.coefs.len());
+         }
+         self.sep.sl.prepare(obj0, items);
+     }
+@@ -1250,6 +1252,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             q.iter().map(|id| pos.get(id).and_then(|&i| y.get(m0 + i)).map(|v| v.abs())).collect()
+         };
+         self.sep.sl.after_lp(obj, bound, lim, &mut f);
++        if super::cuts::vbn_on() && !self.params.submip && self.nodes <= 1 {
++            eprintln!(
++                "VBN restart {} obj {:.10e} {} ticks {:.6e} iters {} rows {} t {:.3}",
++                self.params.restarts,
++                obj.unwrap_or(f64::NAN),
++                self.sep.sl.vbn_line(),
++                crate::ticks::total(),
++                self.lp.total_iterations(),
++                self.lp.num_rows(),
++                self.start.elapsed().as_secs_f64()
++            );
++        }
+     }
+ 
+     /// HiGHS のカット選択 (`HighsCutPool::separate`): スコア = 違反量 / (効いている非零の数 x 効いている列だけのノルム)
+@@ -2247,7 +2261,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             if pool && r > 0 && alt_has('P') {
+                 for (eff, kk) in self.pool_violated(&x) {
+                     let (cc, rr, _) = &self.cut_pool[kk];
+-                    c.push(Candidate { coefs: cc.to_vec(), rhs: *rr, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
++                    c.push(Candidate { coefs: cc.to_vec(), rhs: *rr, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0, vbn: false });
+                 }
+             }
+             c.into_iter().partition(|c| !c.forced)
+@@ -4219,7 +4233,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                     let forced = symavg == Some('1');
+                     if forced || (eff > 1e-4 && act - r > 1e-6 * (1.0 + r.abs())) {
+                         avg_added += 1;
+-                        cands.push(Candidate { coefs: c, rhs: r, efficacy: eff, forced, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
++                        cands.push(Candidate { coefs: c, rhs: r, efficacy: eff, forced, src: sepprof::SRC_POOL, sub: 0, kind: 0, vbn: false });
+                     }
+                 }
+             }
+@@ -4247,7 +4261,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                                 eprintln!("LINPRE xsol root: candidate act at the known solution {a:.6e} rhs {r:.6e} (cut off {}), in the box {inb}, len {}", a > r + 1e-6 * (1.0 + r.abs()), c.len());
+                             }
+                         }
+-                        cands.push(Candidate { coefs: c, rhs: r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: super::linpre::SUB, kind: 0 });
++                        cands.push(Candidate { coefs: c, rhs: r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: super::linpre::SUB, kind: 0, vbn: false });
+                     } else {
+                         linpre_pending.push((c, r));
+                     }
+@@ -4257,7 +4271,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             // 試作 `ENOMOTO_MIP_LRNCUT` ([`super::lrncut`]): 学んだ 0-1 の節で今の LP 解を切るものを候補に足す (主の根だけ)
+             if super::lrncut::cut_on() && job.is_none() && !self.params.submip {
+                 for (c, r, eff) in self.lrncut_cands(&x) {
+-                    cands.push(Candidate { coefs: c, rhs: r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: super::lrncut::SUB, kind: 0 });
++                    cands.push(Candidate { coefs: c, rhs: r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: super::lrncut::SUB, kind: 0, vbn: false });
+                 }
+             }
+             if !sym_pool.is_empty() {
+@@ -4266,13 +4280,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                         continue;
+                     }
+                     let (c, r, _) = &self.cut_pool[k];
+-                    cands.push(Candidate { coefs: c.to_vec(), rhs: *r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
++                    cands.push(Candidate { coefs: c.to_vec(), rhs: *r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0, vbn: false });
+                 }
+             }
+             if ((self.params.restarts > 0 && env_str!("ENOMOTO_MIP_RESTART_CUTS_TO_POOL").is_some()) || ((env_str!("ENOMOTO_MIP_CUTSEL_HIGHS_POOL").is_some() || self.pool_part('P')) && !self.cutsel_guard_fc())) && round < tunable!("ENOMOTO_T_MIP_ROOT_POOL_ROUNDS", if self.pool_part('P') { 1000usize } else { 5 }, usize) && env_str!("ENOMOTO_MIP_NO_ROOT_POOL").is_none() {
+                 for (eff, k) in self.pool_violated(&x) {
+                     let (c, r, _) = &self.cut_pool[k];
+-                    cands.push(Candidate { coefs: c.to_vec(), rhs: *r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
++                    cands.push(Candidate { coefs: c.to_vec(), rhs: *r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0, vbn: false });
+                 }
+             }
+             // 試作 `ENOMOTO_MIP_OPTFACE_PARCUTS` の `s`: 他の写し (別の頂点から始めた) が作ったカットを `ENOMOTO_T_MIP_OPTFACE_SHARE_EVERY`
+@@ -4282,7 +4296,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             // `x`: 勝ったときに集めた負けた写しのカットを、このラウンドの候補に足す (1 回だけ)
+             for (eff, c, r) in race_extra.drain(..) {
+                 share_keys.insert(c.iter().map(|&(j, a)| (j, a.to_bits())).collect());
+-                cands.push(Candidate { coefs: c, rhs: r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
++                cands.push(Candidate { coefs: c, rhs: r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0, vbn: false });
+             }
+             if let Some((sh, id)) = job.as_ref().and_then(|j| j.share.lock().unwrap().clone()) {
+                 let every = tunable!("ENOMOTO_T_MIP_OPTFACE_SHARE_EVERY", 2usize, usize).max(1);
+@@ -4322,7 +4336,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                         // 受け取ったカットは送り返さない (`g`)
+                         share_pub.insert(k.clone());
+                         share_keys.insert(k);
+-                        cands.push(Candidate { coefs: c, rhs: r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
++                        cands.push(Candidate { coefs: c, rhs: r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0, vbn: false });
+                     }
+                 }
+             }
+@@ -6869,7 +6883,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         for &(eff, k) in &viol {
+             let (c, r, _) = &self.cut_pool[k];
+             by_key.entry((c.len(), r.to_bits())).or_default().push(k);
+-            cands.push(Candidate { coefs: c.to_vec(), rhs: *r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
++            cands.push(Candidate { coefs: c.to_vec(), rhs: *r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0, vbn: false });
+         }
+         let chosen = select_cuts(cands, tunable!("ENOMOTO_T_MIP_HCM_NODE_MAX_CUTS", 100usize, usize), self.p);
+         if chosen.is_empty() {
+@@ -7262,7 +7276,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         crate::simplex::slope_intercept_dual::xprof("hcm_sep");
+         for (eff, k) in self.pool_violated(x) {
+             let (c, r, _) = &self.cut_pool[k];
+-            cands.push(Candidate { coefs: c.to_vec(), rhs: *r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
++            cands.push(Candidate { coefs: c.to_vec(), rhs: *r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0, vbn: false });
+         }
+         crate::simplex::slope_intercept_dual::xprof("hcm_pool");
+         if cands.is_empty() {
+@@ -9816,6 +9830,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 None => VarBounds::from_rows(n, &p.is_int, &p.rows, &p.row_lo, &p.row_up),
+             };
+             // 試作 `ENOMOTO_MIP_INTVUB`: 一般整数列と 0-1 列の変数上下限も集める (`ENOMOTO_MIP_INTVUB_IMPL` ならプロービングの含意も)
++            if super::cuts::vbn_on() {
++                if !self.params.submip {
++                    eprintln!("VBN table base {} restart {}", vbs.vub.iter().chain(vbs.vlb.iter()).map(|l| l.len()).sum::<usize>(), self.params.restarts);
++                }
++                vbs.base = Some(std::sync::Arc::new(vbs.clone()));
++            }
+             if vb_rowimpl() {
+                 let added = vbs.add_row_implied(&p.is_int, &sglo[..n], &sgup[..n], &p.rows, &p.row_lo, &p.row_up);
+                 if self.params.verbose && !self.params.submip {
+@@ -11638,7 +11658,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             if lk > last && lk > zk + FEASTOL {
+                 let norm = row.iter().map(|&(_, a)| a * a).sum::<f64>().sqrt().max(1e-12);
+                 let coefs: Vec<(usize, f64)> = row.iter().map(|&(j, a)| (j, -a)).collect();
+-                cands.push(Candidate { coefs, rhs: -lk, efficacy: (lk - zk) / norm, forced: true, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
++                cands.push(Candidate { coefs, rhs: -lk, efficacy: (lk - zk) / norm, forced: true, src: sepprof::SRC_POOL, sub: 0, kind: 0, vbn: false });
+                 OBJSTEP_LAST.with(|c| c.set(lk));
+             }
+         }
+@@ -12227,6 +12247,14 @@ fn finish_cut(
+     incumbent: Option<&[f64]>,
+     scratch: &mut [f64],
+ ) -> Option<Candidate> {
++    if raw.kind & super::cuts::VBN_MARK != 0 && super::cuts::vbn_on() {
++        raw.kind &= !super::cuts::VBN_MARK;
++        let mut r = finish_cut_inner(raw, n, lp_rows, is_int, lo, up, x, incumbent, scratch);
++        if let Some(c) = r.as_mut() {
++            c.vbn = true;
++        }
++        return r;
++    }
+     // 診断 `ENOMOTO_MIP_CLQDIAG` ([`super::cutclq::diag_on`]): クリークを使ったカットの印を外し、仕上がったカットの効きと LP の行との平行度を数える
+     if super::cutclq::diag_on() {
+         let marked = raw.kind & super::cutclq::CLQ_MARK != 0;
+@@ -12667,7 +12695,7 @@ fn finish_cut_impl_ws(
+     // 係数の領域は吸収の前の長さで取ってあるので、余りを返す (候補は選択までの間たくさん持つ。rail01 では 1 ラウンド 5500 本前後の
+     // 密な tableau 行の候補を主と裏のカットが同時に持っていた、analysis/biglp_20261121 4 節。値は変わらない)
+     coefs.shrink_to_fit();
+-    Some(Candidate { coefs, rhs, efficacy, forced: false, src: 0, sub: 0, kind })
++    Some(Candidate { coefs, rhs, efficacy, forced: false, src: 0, sub: 0, kind, vbn: false })
+ }
+ 
+ /// 試作 `ENOMOTO_MIP_CONFCUT`: 衝突・証明の行 `coefs x <= rhs` (係数は列の昇順) を分離の候補にする。[`finish_cut_impl`] の終わりと同じく、
+@@ -12698,7 +12726,7 @@ fn conf_candidate(mut coefs: Vec<(usize, f64)>, mut rhs: f64, x: &[f64]) -> Opti
+     if efficacy < 1e-5 {
+         return None;
+     }
+-    Some(Candidate { coefs, rhs, efficacy, forced: false, src: 0, sub: 0, kind: 0 })
++    Some(Candidate { coefs, rhs, efficacy, forced: false, src: 0, sub: 0, kind: 0, vbn: false })
+ }
+ 
+ /// 効き目の大きい順に、既に選んだものとほぼ平行 (|cos| > 0.99) なものを除いて選ぶ。
+diff --git a/src/mip/seplearn.rs b/src/mip/seplearn.rs
+index e659891ca..bf5102388 100644
+--- a/src/mip/seplearn.rs
++++ b/src/mip/seplearn.rs
+@@ -21,8 +21,10 @@ use std::cell::RefCell;
+ 
+ /// 数える区切りの数: 分離器 (`SRC_*`) に、元の行 (`SRC_ROWS`) の中の種類 (持ち上げつきの被覆・拡張被覆・flow cover、
+ /// [`super::cuts::gen_kind`]) を足したもの。`SRC_ROWS` の欄は CMIR (と種類の分からないもの) だけになる (analysis/sepeff_20261120/)
+-pub(super) const NSRC: usize = sepprof::NSRC + 3;
+-const NAMES: [&str; NSRC] = ["extra", "rows_cmir", "zerohalf", "clique", "implbd", "path_highs", "path", "tableau", "pool", "mcf", "modk", "lcover", "ecover", "flowcover"];
++const NB: usize = sepprof::NSRC + 3;
++/// 診断 `ENOMOTO_MIP_VBN_DIAG`: 後ろの半分は、増やした変数上下限を使ったカット
++pub(super) const NSRC: usize = 2 * NB;
++const NAMES: [&str; NSRC] = ["extra", "rows_cmir", "zerohalf", "clique", "implbd", "path_highs", "path", "tableau", "pool", "mcf", "modk", "lcover", "ecover", "flowcover", "vbn_extra", "vbn_rows_cmir", "vbn_zerohalf", "vbn_clique", "vbn_implbd", "vbn_path_highs", "vbn_path", "vbn_tableau", "vbn_pool", "vbn_mcf", "vbn_modk", "vbn_lcover", "vbn_ecover", "vbn_flowcover"];
+ 
+ /// カットの分離器 `src` (面の頂点の + `SRC_FACE` は外す) と元の行の中の種類 `sub` から、数える区切りの番号
+ pub(super) fn key(src: u8, sub: u8) -> usize {
+@@ -34,6 +36,10 @@ pub(super) fn key(src: u8, sub: u8) -> usize {
+     }
+ }
+ 
++pub(super) fn key_vbn(src: u8, sub: u8, vbn: bool) -> usize {
++    key(src, sub) + if vbn { NB } else { 0 }
++}
++
+ thread_local! {
+     /// 分離器ごとの時間 (秒) の累計 (このスレッド、[`sepprof::lap`] が足す)
+     static SLT: RefCell<[f64; NSRC]> = const { RefCell::new([0.0; NSRC]) };
+@@ -201,6 +207,13 @@ impl SepLearn {
+         s
+     }
+ 
++    /// 診断 `ENOMOTO_MIP_VBN_DIAG`: 根の累計 (候補・採用・効いた本数・伸びを、増やした変数上下限を使わない / 使う に分ける) と分離の手間
++    pub(super) fn vbn_line(&self) -> String {
++        let f = |g: &dyn Fn(&Stat) -> f64| -> (f64, f64) { (self.st[0][..NB].iter().map(g).sum(), self.st[0][NB..].iter().map(g).sum()) };
++        let (c, h, a, g, t) = (f(&|s| s.cands as f64), f(&|s| s.chosen as f64), f(&|s| s.act1 as f64), f(&|s| s.gain), f(&|s| s.ticks));
++        format!("cands {} {} chosen {} {} act {} {} gain {:.9e} {:.9e} septicks {:.6e}", c.0, c.1, h.0, h.1, a.0, a.1, g.0, g.1, t.0 + t.1)
++    }
++
+     /// 得点 (0..1): 0.5 x 伸び (最良の分離器で 1) + 0.3 x 伸び / 仕事 (最良で 1) + 0.2 x 生き残り。観測がまだない分離器は `None`
+     /// (伸び / 仕事 だけだと、伸びの小さい安い分離器 (元の行) が伸びの大部分を出す分離器より高くなった。enlight_hard のノードの zerohalf)
+     fn scores(&self, w: usize) -> [Option<f64>; NSRC] {
