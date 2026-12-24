@@ -665,9 +665,45 @@ thread_local! {
     static INTVUB_CHECK: std::cell::RefCell<[u64; 3]> = const { std::cell::RefCell::new([0; 3]) };
 }
 
+/// 分離の候補の係数。候補は選び方ごとに一覧ごと写す (既定の採点と HiGHS の採点の列、点を足した別枠の [`Candidate`]) ので、係数は共有して
+/// 写しを数え (`Arc`) だけにする (rail02 4T では 1 そろいが非零 1 億 = 1.6 GB あり、写し 2 そろいで 3.1 GB だった、analysis/memtree_20261224)。
+/// 読むのは `Vec` と同じ。中を変えるときは新しい `Vec` を作って入れ替える
+#[derive(Clone, PartialEq)]
+struct Coefs(std::sync::Arc<Vec<(usize, f64)>>);
+
+impl Coefs {
+    /// 中身を取り出す (ほかに持ち主がいなければ写さない)
+    fn into_vec(self) -> Vec<(usize, f64)> {
+        std::sync::Arc::try_unwrap(self.0).unwrap_or_else(|a| a.as_ref().clone())
+    }
+}
+
+impl From<Vec<(usize, f64)>> for Coefs {
+    fn from(v: Vec<(usize, f64)>) -> Self {
+        Coefs(std::sync::Arc::new(v))
+    }
+}
+
+impl std::ops::Deref for Coefs {
+    type Target = Vec<(usize, f64)>;
+    #[inline]
+    fn deref(&self) -> &Vec<(usize, f64)> {
+        &self.0
+    }
+}
+
+impl<'a> IntoIterator for &'a Coefs {
+    type Item = &'a (usize, f64);
+    type IntoIter = std::slice::Iter<'a, (usize, f64)>;
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
 #[derive(Clone)]
 struct Candidate {
-    coefs: Vec<(usize, f64)>,
+    coefs: Coefs,
     rhs: f64,
     efficacy: f64,
     /// 根の選択を通さずに LP に入れる (implied bound カット)。
@@ -1823,7 +1859,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                 }
                 coefs.sort_unstable_by_key(|e| e.0);
-                c.coefs = coefs;
+                c.coefs = coefs.into();
                 c.rhs = rhs;
             }
             if lits.len() <= 64 {
@@ -2061,7 +2097,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let nfrac0 = self.fractional(&x).len();
         let saved = self.lp.save_state();
         let m0 = self.lp.num_rows();
-        let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = cuts.iter().map(|c| (c.coefs.clone(), f64::NEG_INFINITY, c.rhs)).collect();
+        let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = cuts.iter().map(|c| (c.coefs.to_vec(), f64::NEG_INFINITY, c.rhs)).collect();
         self.lp.add_rows(&rows);
         // `ENOMOTO_MIP_TREE3_CLIQUECAP` (試作、既定では使わない。analysis/tree_close3_20261104.md): 試しの LP に時間の上限
         // max(`ENOMOTO_T_MIP_TREE3_CLIQUECAP_MIN` (1 秒), `ENOMOTO_T_MIP_TREE3_CLIQUECAP_MULT` (2) x 根の LP の秒) を置く (超えたら使わない)。
@@ -2572,7 +2608,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if pool && r > 0 && alt_has('P') {
                 for (eff, kk) in self.pool_violated(&x) {
                     let (cc, rr, _) = &self.cut_pool[kk];
-                    c.push(Candidate { coefs: cc.to_vec(), rhs: *rr, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
+                    c.push(Candidate { coefs: cc.to_vec().into(), rhs: *rr, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
                 }
             }
             c.into_iter().partition(|c| !c.forced)
@@ -2604,7 +2640,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let d: Vec<String> = chosen.iter().chain(forced_r.iter()).map(|c| format!("src {} nnz {} eff {:.3e}", c.src, c.coefs.len(), c.efficacy)).collect();
             eprintln!("MIP: CUTSEL_PROBE_DIAG: pool {pool} round {r}: obj {:.6e} chosen {}: [{}]", self.lp.objective(), d.len(), d.join("; "));
         }
-        let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = chosen.iter().chain(forced_r.iter()).map(|c| (c.coefs.clone(), f64::NEG_INFINITY, c.rhs)).collect();
+        let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = chosen.iter().chain(forced_r.iter()).map(|c| (c.coefs.to_vec(), f64::NEG_INFINITY, c.rhs)).collect();
         if rows.is_empty() {
             run.done = true;
             return None;
@@ -4579,7 +4615,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let forced = symavg == Some('1');
                     if forced || (eff > 1e-4 && act - r > 1e-6 * (1.0 + r.abs())) {
                         avg_added += 1;
-                        cands.push(Candidate { coefs: c, rhs: r, efficacy: eff, forced, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
+                        cands.push(Candidate { coefs: c.into(), rhs: r, efficacy: eff, forced, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
                     }
                 }
             }
@@ -4607,7 +4643,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                 eprintln!("LINPRE xsol root: candidate act at the known solution {a:.6e} rhs {r:.6e} (cut off {}), in the box {inb}, len {}", a > r + 1e-6 * (1.0 + r.abs()), c.len());
                             }
                         }
-                        cands.push(Candidate { coefs: c, rhs: r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: super::linpre::SUB, kind: 0 });
+                        cands.push(Candidate { coefs: c.into(), rhs: r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: super::linpre::SUB, kind: 0 });
                     } else {
                         linpre_pending.push((c, r));
                     }
@@ -4617,7 +4653,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 試作 `ENOMOTO_MIP_LRNCUT` ([`super::lrncut`]): 学んだ 0-1 の節で今の LP 解を切るものを候補に足す (主の根だけ)
             if super::lrncut::cut_on() && job.is_none() && !self.params.submip {
                 for (c, r, eff) in self.lrncut_cands(&x) {
-                    cands.push(Candidate { coefs: c, rhs: r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: super::lrncut::SUB, kind: 0 });
+                    cands.push(Candidate { coefs: c.into(), rhs: r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: super::lrncut::SUB, kind: 0 });
                 }
             }
             if !sym_pool.is_empty() {
@@ -4626,13 +4662,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         continue;
                     }
                     let (c, r, _) = &self.cut_pool[k];
-                    cands.push(Candidate { coefs: c.to_vec(), rhs: *r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
+                    cands.push(Candidate { coefs: c.to_vec().into(), rhs: *r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
                 }
             }
             if ((self.params.restarts > 0 && env_str!("ENOMOTO_MIP_RESTART_CUTS_TO_POOL").is_some()) || ((env_str!("ENOMOTO_MIP_CUTSEL_HIGHS_POOL").is_some() || self.pool_part('P')) && !self.cutsel_guard_fc())) && round < tunable!("ENOMOTO_T_MIP_ROOT_POOL_ROUNDS", if self.pool_part('P') { 1000usize } else { 5 }, usize) && env_str!("ENOMOTO_MIP_NO_ROOT_POOL").is_none() {
                 for (eff, k) in self.pool_violated(&x) {
                     let (c, r, _) = &self.cut_pool[k];
-                    cands.push(Candidate { coefs: c.to_vec(), rhs: *r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
+                    cands.push(Candidate { coefs: c.to_vec().into(), rhs: *r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
                 }
             }
             // 試作 `ENOMOTO_MIP_OPTFACE_PARCUTS` の `s`: 他の写し (別の頂点から始めた) が作ったカットを `ENOMOTO_T_MIP_OPTFACE_SHARE_EVERY`
@@ -4642,7 +4678,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // `x`: 勝ったときに集めた負けた写しのカットを、このラウンドの候補に足す (1 回だけ)
             for (eff, c, r) in race_extra.drain(..) {
                 share_keys.insert(c.iter().map(|&(j, a)| (j, a.to_bits())).collect());
-                cands.push(Candidate { coefs: c, rhs: r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
+                cands.push(Candidate { coefs: c.into(), rhs: r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
             }
             if let Some((sh, id)) = job.as_ref().and_then(|j| j.share.lock().unwrap().clone()) {
                 let every = tunable!("ENOMOTO_T_MIP_OPTFACE_SHARE_EVERY", 2usize, usize).max(1);
@@ -4682,7 +4718,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         // 受け取ったカットは送り返さない (`g`)
                         share_pub.insert(k.clone());
                         share_keys.insert(k);
-                        cands.push(Candidate { coefs: c, rhs: r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
+                        cands.push(Candidate { coefs: c.into(), rhs: r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
                     }
                 }
             }
@@ -5162,7 +5198,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 数え `ENOMOTO_MIP_DYNCOUNT`: 足す tableau のカットがどの行の区切りから来たか (0 は tableau でない)
             let dc_segs: Option<Vec<u8>> =
                 (super::dyncount::on() && !self.params.submip && job.is_none()).then(|| chosen.iter().map(|c| if c.src % sepprof::SRC_FACE == sepprof::SRC_TAB { c.sub } else { 0 }).collect());
-            let mut rows: Vec<(Vec<(usize, f64)>, f64, f64)> = chosen.into_iter().map(|c| (c.coefs, f64::NEG_INFINITY, c.rhs)).collect();
+            let mut rows: Vec<(Vec<(usize, f64)>, f64, f64)> = chosen.into_iter().map(|c| (c.coefs.into_vec(), f64::NEG_INFINITY, c.rhs)).collect();
             total_added += rows.len();
             // `x` (共有の置き場がないとき): 負けた写しから足したカットのうち選ばれた数を数える
             if race_x && !share_keys.is_empty() && job.as_ref().is_some_and(|j| j.share.lock().unwrap().is_none()) {
@@ -7017,7 +7053,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let p = self.p;
         let cands = self.separate(x, false);
         let nmax = tunable!("ENOMOTO_T_MIP_ROOT_MAX_CUTS", 50usize, usize).min(p.m.max(50));
-        select_cuts(cands, nmax, p).into_iter().map(|c| (c.coefs, f64::NEG_INFINITY, c.rhs)).collect()
+        select_cuts(cands, nmax, p).into_iter().map(|c| (c.coefs.into_vec(), f64::NEG_INFINITY, c.rhs)).collect()
     }
 
     /// 伝播専用の行 `sum coefs x <= rhs` をカットプールに印つきで入れる (試作 `ENOMOTO_MIP_DEPDROP`)。LP には戻さず
@@ -7303,7 +7339,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         for &(eff, k) in &viol {
             let (c, r, _) = &self.cut_pool[k];
             by_key.entry((c.len(), r.to_bits())).or_default().push(k);
-            cands.push(Candidate { coefs: c.to_vec(), rhs: *r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
+            cands.push(Candidate { coefs: c.to_vec().into(), rhs: *r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
         }
         let chosen = select_cuts(cands, tunable!("ENOMOTO_T_MIP_HCM_NODE_MAX_CUTS", 100usize, usize), self.p);
         if chosen.is_empty() {
@@ -7325,7 +7361,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.sstat.poolsel_stats[0] += 1;
         self.sstat.poolsel_stats[1] += chosen.len() as u64;
         self.sstat.poolsel_stats[2] += viol.len() as u64;
-        let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = chosen.into_iter().map(|c| (c.coefs, f64::NEG_INFINITY, c.rhs)).collect();
+        let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = chosen.into_iter().map(|c| (c.coefs.into_vec(), f64::NEG_INFINITY, c.rhs)).collect();
         self.tr_make_room(rows.len());
         self.tr_pool_age_evict();
         self.add_cut_rows(&rows);
@@ -7480,7 +7516,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if chosen.is_empty() {
             return false;
         }
-        let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = chosen.into_iter().map(|c| (c.coefs, f64::NEG_INFINITY, c.rhs)).collect();
+        let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = chosen.into_iter().map(|c| (c.coefs.into_vec(), f64::NEG_INFINITY, c.rhs)).collect();
         let id0 = self.next_cut_id;
         self.add_cut_rows(&rows);
         self.local_cut_ids.extend(id0..self.next_cut_id);
@@ -7668,7 +7704,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if sl_on {
             self.sl_prepare(&chosen, x);
         }
-        let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = chosen.into_iter().map(|c| (c.coefs, f64::NEG_INFINITY, c.rhs)).collect();
+        let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = chosen.into_iter().map(|c| (c.coefs.into_vec(), f64::NEG_INFINITY, c.rhs)).collect();
         // 加えるカットの非零の数の平均を効き目で続けるノードの分離の密度の判定 ([`Solver::nca_dense`]) に入れる
         let d = rows.iter().map(|r| r.0.len()).sum::<usize>() as f64 / rows.len() as f64;
         self.sep.dcut_last_nnz = d;
@@ -7716,7 +7752,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         crate::simplex::slope_intercept_dual::xprof("hcm_sep");
         for (eff, k) in self.pool_violated(x) {
             let (c, r, _) = &self.cut_pool[k];
-            cands.push(Candidate { coefs: c.to_vec(), rhs: *r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
+            cands.push(Candidate { coefs: c.to_vec().into(), rhs: *r, efficacy: eff, forced: false, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
         }
         crate::simplex::slope_intercept_dual::xprof("hcm_pool");
         if cands.is_empty() {
@@ -7740,7 +7776,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if sl_on {
             self.sl_prepare(&chosen, x);
         }
-        let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = chosen.into_iter().map(|c| (c.coefs, f64::NEG_INFINITY, c.rhs)).collect();
+        let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = chosen.into_iter().map(|c| (c.coefs.into_vec(), f64::NEG_INFINITY, c.rhs)).collect();
         for (c, _, r) in &rows {
             self.add_to_pool(c, *r);
         }
@@ -7791,7 +7827,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if chosen.is_empty() {
             return false;
         }
-        let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = chosen.into_iter().map(|c| (c.coefs, f64::NEG_INFINITY, c.rhs)).collect();
+        let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = chosen.into_iter().map(|c| (c.coefs.into_vec(), f64::NEG_INFINITY, c.rhs)).collect();
         if env_str!("ENOMOTO_MIP_NODE_CUTS_KEEP").is_none() {
             for (c, _, r) in &rows {
                 self.add_to_pool(c, *r);
@@ -9402,7 +9438,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if chosen.is_empty() {
                 break;
             }
-            let rows: Vec<_> = chosen.iter().map(|c| (c.coefs.clone(), f64::NEG_INFINITY, c.rhs)).collect();
+            let rows: Vec<_> = chosen.iter().map(|c| (c.coefs.to_vec(), f64::NEG_INFINITY, c.rhs)).collect();
             for c in &chosen {
                 self.add_to_pool(&c.coefs, c.rhs);
             }
@@ -9531,7 +9567,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut st = LpStatus::Optimal;
         let it_s = self.lp.total_iterations();
         if !chosen.is_empty() && !self.time_up() {
-            let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = chosen.iter().map(|c| (c.coefs.clone(), f64::NEG_INFINITY, c.rhs)).collect();
+            let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = chosen.iter().map(|c| (c.coefs.to_vec(), f64::NEG_INFINITY, c.rhs)).collect();
             for c in &chosen {
                 self.add_to_pool(&c.coefs, c.rhs);
             }
@@ -9674,7 +9710,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if deadline.is_some_and(|d| std::time::Instant::now() >= d) || self.time_up() {
                 break;
             }
-            ev.add_rows(&[(cands[k].coefs.clone(), f64::NEG_INFINITY, cands[k].rhs)]);
+            ev.add_rows(&[(cands[k].coefs.to_vec(), f64::NEG_INFINITY, cands[k].rhs)]);
             let it0 = ev.total_iterations();
             let st = ev.solve(&SolveLimits { iteration_limit: 10 * (p.m + p.n) as u64 + 1000, cutoff: f64::INFINITY, deadline });
             iters += ev.total_iterations() - it0;
@@ -10469,7 +10505,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     if act > c.rhs + 1e-6 * (1.0 + c.rhs.abs()) {
                         eprintln!("LC_DEBUG: finished cut (kind {rk}) violated: {act:.6e} > {:.6e} (len {}); raw {ra:.6e} <= {rr:.6e}? {} (len {})", c.rhs, c.coefs.len(), *ra <= rr + 1e-6 * (1.0 + rr.abs()), rc.len());
                         eprintln!("LC_DEBUG:   raw {:?}", rc.iter().map(|&(j, a)| (j, a, if j < n { sglo[j] } else { f64::NAN }, if j < n { sgup[j] } else { f64::NAN })).collect::<Vec<_>>());
-                        eprintln!("LC_DEBUG:   finished {:?}", c.coefs);
+                        eprintln!("LC_DEBUG:   finished {:?}", *c.coefs);
                         for &(j, _) in rc.iter().filter(|&&(j, _)| j >= n) {
                             let row = &lp_rows[j - n];
                             let ract: f64 = row.iter().map(|&(k, a)| a * xd[k]).sum();
@@ -12122,7 +12158,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if lk > last && lk > zk + FEASTOL {
                 let norm = row.iter().map(|&(_, a)| a * a).sum::<f64>().sqrt().max(1e-12);
                 let coefs: Vec<(usize, f64)> = row.iter().map(|&(j, a)| (j, -a)).collect();
-                cands.push(Candidate { coefs, rhs: -lk, efficacy: (lk - zk) / norm, forced: true, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
+                cands.push(Candidate { coefs: coefs.into(), rhs: -lk, efficacy: (lk - zk) / norm, forced: true, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
                 OBJSTEP_LAST.with(|c| c.set(lk));
             }
         }
@@ -12778,7 +12814,7 @@ pub(super) fn finish_cut_any(raw: RawCut, n: usize, is_int: &[bool], lo: &[f64],
     FINISH_ANY.with(|c| c.set(true));
     let r = finish_cut(raw, n, &[], is_int, lo, up, x, incumbent);
     FINISH_ANY.with(|c| c.set(false));
-    r.map(|c| (c.coefs, c.rhs))
+    r.map(|c| (c.coefs.into_vec(), c.rhs))
 }
 
 thread_local! {
@@ -13177,7 +13213,7 @@ fn finish_cut_impl_ws(
     // 係数の領域は吸収の前の長さで取ってあるので、余りを返す (候補は選択までの間たくさん持つ。rail01 では 1 ラウンド 5500 本前後の
     // 密な tableau 行の候補を主と裏のカットが同時に持っていた、analysis/biglp_20261121 4 節。値は変わらない)
     coefs.shrink_to_fit();
-    Some(Candidate { coefs, rhs, efficacy, forced: false, src: 0, sub: 0, kind })
+    Some(Candidate { coefs: coefs.into(), rhs, efficacy, forced: false, src: 0, sub: 0, kind })
 }
 
 /// 試作 `ENOMOTO_MIP_CONFCUT`: 衝突・証明の行 `coefs x <= rhs` (係数は列の昇順) を分離の候補にする。[`finish_cut_impl`] の終わりと同じく、
@@ -13208,7 +13244,7 @@ fn conf_candidate(mut coefs: Vec<(usize, f64)>, mut rhs: f64, x: &[f64]) -> Opti
     if efficacy < 1e-5 {
         return None;
     }
-    Some(Candidate { coefs, rhs, efficacy, forced: false, src: 0, sub: 0, kind: 0 })
+    Some(Candidate { coefs: coefs.into(), rhs, efficacy, forced: false, src: 0, sub: 0, kind: 0 })
 }
 
 /// 効き目の大きい順に、既に選んだものとほぼ平行 (|cos| > 0.99) なものを除いて選ぶ。
@@ -13915,7 +13951,7 @@ mod mushagg_tests {
         let x = vec![0.0, 0.0, 0.0, 0.0];
         let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: Some(&vb), imp: None };
         let c = super::super::cuts::vb_cover_cut(&vars, &[(0, 1.0), (1, -1.0)], -1.0).expect("cut");
-        assert_eq!(c.coefs, vec![(2, -1.0), (3, -1.0)]);
+        assert_eq!(*c.coefs, vec![(2, -1.0), (3, -1.0)]);
         assert_eq!(c.rhs, -1.0);
         // 右辺が 0 なら (w = 0 で満たせる) カットはない
         assert!(super::super::cuts::vb_cover_cut(&vars, &[(0, 1.0), (1, -1.0)], 0.0).is_none());
