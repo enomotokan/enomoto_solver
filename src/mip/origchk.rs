@@ -262,12 +262,47 @@ pub(crate) fn check(id: u64, tp: &MipProblem, x: &[f64], z: f64) -> Check {
     r
 }
 
+/// 行の破れの最大: (絶対値、丸めの幅 `8ε Σ|a x|` を引いた残り)
+fn abs_viol(p: &MipProblem, x: &[f64]) -> (f64, f64) {
+    let (mut v, mut net) = (0.0f64, 0.0f64);
+    for i in 0..p.m {
+        let (mut a, mut mag) = (0.0f64, 0.0f64);
+        for &(j, c) in &p.rows[i] {
+            a += c * x[j];
+            mag += (c * x[j]).abs();
+        }
+        let d = (p.row_lo[i] - a).max(a - p.row_up[i]);
+        v = v.max(d);
+        net = net.max(d - 8.0 * f64::EPSILON * mag);
+    }
+    (v, net)
+}
+
+/// 診断 `ENOMOTO_DEBUG_FEASABS` (解の受け取りは変えない。analysis/widecoef_20261224 の 10 節): 受け取る暫定解が、元の問題の行を絶対値で
+/// 1e-6 (と丸めの幅) より大きく破るかと、破るなら整数を固定した LP の解き直しで直るか・その秒を 1 行ずつ出す
+fn feasabs(op: &MipProblem, xo: &[f64]) {
+    let tol = super::domain::FEASTOL;
+    let (v, net) = abs_viol(op, xo);
+    if net <= tol {
+        eprintln!("FEASABS: ok viol {v:.3e}");
+        return;
+    }
+    let t = std::time::Instant::now();
+    let mut y = xo.to_vec();
+    let _ = super::polish_in_problem(op, &mut y, op.objective(xo));
+    let (v2, net2) = abs_viol(op, &y);
+    eprintln!("FEASABS: over viol {v:.3e} polished {v2:.3e} fixed {} obj {:.10e} -> {:.10e} {:.4}s", net2 <= tol, op.objective(xo), op.objective(&y), t.elapsed().as_secs_f64());
+}
+
 fn check_inner(id: u64, tp: &MipProblem, x: &[f64], z: f64) -> Check {
     let Some((op, mut xo)) = to_orig(id, x) else {
         STATS[4].fetch_add(1, Ordering::Relaxed);
         return Check::Ok;
     };
     capture_push(&op, &xo);
+    if env_str!("ENOMOTO_DEBUG_FEASABS").is_some() {
+        feasabs(&op, &xo);
+    }
     let zo = op.objective(&xo);
     // 写しの確かめ: 元の問題での目的値が木の問題の値と丸めの内で合わなければ、写しが確かでないとみて確かめない
     let mag = op.offset.abs() + (0..op.n).map(|j| (op.cost[j] * xo[j]).abs()).sum::<f64>();
