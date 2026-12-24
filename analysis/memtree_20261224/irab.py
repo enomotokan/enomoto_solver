@@ -16,6 +16,7 @@ AB = Path("/home/user/es_ab"); SO = AB / "slowclk.so"
 subprocess.run(["gcc", "-O2", "-shared", "-fPIC", "-o", str(SO), str(WT / "analysis/dynparam_20261223/sweep_lp/slowclk.c")], check=True)
 MD = {a: hashlib.md5(next((AB / a / "python/enomoto_solver").glob("_core*.so")).read_bytes()).hexdigest()[:8] for a in ARMS}
 rows = [json.loads(l) for l in open(OUT)] if OUT.exists() else []
+rows = [r for r in rows if r.get("tl", TL) == TL]  # 制限時間が違う結果は使い回さない (道筋が変わる問題がある。clock.md)
 done = {(r["md5"], r["problem"], r["seed"], r["kind"]) for r in rows}
 env0 = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
 env0.update(json.loads(os.environ.get("IRAB_ENV", "{}")))  # 両方の版に付ける環境変数 (例 {"ENOMOTO_MIP_NODE_LIMIT":"30"})
@@ -33,7 +34,7 @@ def run(j):
     res = next((json.loads(l) for l in reversed(pr.stdout.strip().splitlines()) if l.startswith("{")), {"status": "crash", "rc": pr.returncode})
     tk = re.findall(r"MIP: TICKS cpu.*?total (\d+)", pr.stderr); it = re.findall(r"MIP: +[0-9.]+s nodes.*?lp_iters (\d+)", pr.stderr); ir = re.search(r"I\s+refs:\s+([\d,]+)", pr.stderr)
     dc = next((json.loads(l[9:]) for l in pr.stderr.splitlines() if l.startswith("DYNCOUNT {")), None)
-    r = {"kind": KIND, "arm": a, "md5": MD[a], "problem": p, "seed": s, "status": res.get("status"), "nodes": res.get("nodes"), "objective": res.get("objective"),
+    r = {"tl": TL, "kind": KIND, "arm": a, "md5": MD[a], "problem": p, "seed": s, "status": res.get("status"), "nodes": res.get("nodes"), "objective": res.get("objective"),
          "ticks": tk[-1] if tk else None, "lp_iters": it[-1] if it else (dc and dc.get("lp_iters")), "ir": int(ir[1].replace(",", "")) if ir else None, "time": round(res.get("time") or 0, 2), "wall": round(time.time() - t0, 1)}
     with lock:
         rows.append(r)
