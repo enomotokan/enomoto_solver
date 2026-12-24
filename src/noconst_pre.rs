@@ -58,6 +58,7 @@ items! {
     // B9 (片側に固定・ほかの仕組みに含める)
     Dens "dens",        // 等式の階数の判定をいつも疎な消去で行う (`DENSE_DENSITY_THRESHOLD`)
     DomRep "domrep",    // 支配の固定があればいつもかけ直す (`DOMCOL_REPRESOLVE_FRAC`、`DOMCOL_MIN_FRAC` に含める)
+    RrOne "rrone",      // ランダム丸めは乱数なしの丸めを 1 回だけ試す (`RR_TRIES`、試しの数としきい値の乱数の幅をなくす)
     RstExp "rstexp",    // 裏のカットの再スタートの見込みを ROOTRESTART2 の式で決める (`restart_expected` の 0.01、4T だけ)
 }
 
@@ -66,7 +67,7 @@ const B3: &[&str] = &["dstk", "pstk", "eqr", "clqlit", "clqedge", "clqext", "peq
 const B4: &[&str] = &[
     "s3gap", "rmgap", "rmmult", "rinsf", "rensf", "nrlow", "sfnb", "sfretry", "rlurk", "topass", "wcto", "wcr", "wcro", "wcf", "wcrrc", "wcvb", "lmr", "alns", "opt", "gap1r", "ropmin", "roppass", "fpit", "fp3",
 ];
-const B9: &[&str] = &["dens", "domrep", "rstexp"];
+const B9: &[&str] = &["dens", "domrep", "rrone", "rstexp"];
 
 fn parse(v: &str) -> u64 {
     let bit = |n: &str| NAMES.iter().filter(|e| e.0 == n).fold(0u64, |a, e| a | 1 << e.1 as u32);

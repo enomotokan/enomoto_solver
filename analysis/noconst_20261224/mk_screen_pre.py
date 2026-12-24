@@ -9,7 +9,7 @@ KEY = {"clqlit": "CLQ_ROW_LITS", "clqedge": "CLQ_ROW_EDGES", "clqext": "CLIQUE_E
        "s3gap": "S3GAP", "rmgap": "RENS_MORE_GAP", "rmmult": "RENS_MORE_MULT", "rinsf": "RINS_FILL_MIN", "rensf": "RENS_OLD_FILL", "nrlow": "NOINC_RENS_LOW",
        "sfnb": "SUBFIX_NBACK", "sfretry": "SUBFIX_RETRY_MIN", "rlurk": "RRC_LURK", "topass": "TWOOPT_PASSES", "wcto": "WC_TWOOPT", "wcr": "WC_ROUND",
        "wcro": "WC_ROUND_OBJP", "wcf": "WC_FIX", "wcrrc": "WC_RRC", "wcvb": "WC_VB01", "lmr": "LOCALMIP_RESTART", "alns": "ALNS_CALLS100", "opt": "OBJP_RR_TIME",
-       "gap1r": "GAP1_ROUNDS", "dens": "DENSE_DENSITY"}
+       "gap1r": "GAP1_ROUNDS", "dens": "DENSE_DENSITY", "rrone": "RR_TRIES"}
 NOKEY = ["dstk", "pstk", "eqr", "prrmax", "ropmin", "roppass", "fpit", "fp3", "domrep"]  # rstexp は 4T だけなので別
 # 門 (閾値以上なら通す) の値: 外す = いつも通す側なので、変わるのは「当たらなかった」回 (dyncount_pre の「外すと変わる」は逆の側)
 GATE_PASS = {"orbr", "rinsf", "rensf", "nrlow", "sfretry", "rlurk", "rmgap", "s3gap", "lrow1"}
