@@ -1,0 +1,46 @@
+diff --git a/src/mip/tkscan.rs b/src/mip/tkscan.rs
+index 2519e7044..b49f8e373 100644
+--- a/src/mip/tkscan.rs
++++ b/src/mip/tkscan.rs
+@@ -75,5 +75,7 @@ pub(crate) fn report() {
+     let mut tab = TAB.lock().unwrap();
+     let v: Vec<String> = tab.iter().map(|(k, e)| format!("\"{k}\": [{}, {:.4}, {:.4}, {:.4}, {:.4}]", e[0], e[1], e[2], e[3], e[4])).collect();
+     eprintln!("TKSCAN {{{}}}", v.join(", "));
++    let u: Vec<u64> = crate::simplex::lu::UTD.iter().map(|x| x.load(std::sync::atomic::Ordering::Relaxed)).collect();
++    eprintln!("UTD {u:?} total {:.4}", crate::ticks::total() * 1e-9);
+     tab.clear();
+ }
+diff --git a/src/simplex/lu.rs b/src/simplex/lu.rs
+index d1fded4c4..676e267a9 100644
+--- a/src/simplex/lu.rs
++++ b/src/simplex/lu.rs
+@@ -7816,6 +7816,11 @@ impl FtLu {
+         self.add_tick(tk_batch);
+         // 厳密な DSE 重みの計算の中 ([`unit_tick_on`]) の超疎の経路では、長さ m の固定の分を数えない (`L^T` 段の全走査に落ちたら下で数える)
+         let unit_tick = list_ok && unit_tick_on();
++        let utd = hyper && !unit_tick_on();
++        if utd {
++            UTD[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++            if tracked { UTD[1].fetch_add(m as u64, std::sync::atomic::Ordering::Relaxed); }
++        }
+         if !unit_tick {
+             self.add_tick(m as u64);
+         }
+@@ -7831,6 +7836,10 @@ impl FtLu {
+                 self.add_tick(if ok { touch.len() as u64 } else { m as u64 });
+             }
+             if ok {
++                if utd {
++                    UTD[2].fetch_add(m as u64, std::sync::atomic::Ordering::Relaxed);
++                    UTD[3].fetch_add(touch.len() as u64, std::sync::atomic::Ordering::Relaxed);
++                }
+                 *rows_valid = true;
+                 prof_btran(3, 1);
+                 record(rows.len() as f64 / m.max(1) as f64);
+@@ -10559,3 +10568,6 @@ impl Drop for UnitTickGuard {
+         UNIT_TICK.with(|c| c.set(prev));
+     }
+ }
++
++/// 仮の診断: 印の外の超疎の単位 BTRAN の [回数, U 段で数えた m, L 段で数えた m, 触れた数]
++pub(crate) static UTD: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
