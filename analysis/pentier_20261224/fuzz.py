@@ -35,7 +35,7 @@ def gen(seed):
     return lo, up, c, it, rows, rl, ru
 
 
-N = int(sys.argv[1]); start = int(sys.argv[2]) if len(sys.argv) > 2 else 0; bad = fired = hits = 0; st = {}; t0 = time.time()
+N = int(sys.argv[1]); start = int(sys.argv[2]) if len(sys.argv) > 2 else 0; bad = fired = hits = pf = ph = 0; st = {}; t0 = time.time()
 os.environ["ENOMOTO_MIP_LOG"] = "1"; os.environ.setdefault("ENOMOTO_MIP_REL_GAP", "1e-9"); th = int(os.environ.get("FUZZ_THREADS", "1")); log = tempfile.TemporaryFile(); err = os.dup(2)
 with tempfile.TemporaryDirectory() as d:
     f = os.path.join(d, "p.mps")
@@ -51,6 +51,7 @@ with tempfile.TemporaryDirectory() as d:
         try: r = bh._read_our_model(Path(f))[0].solve(None, False, 60.0, None, None, th)
         finally: os.dup2(err, 2)
         log.seek(0); t = log.read().decode(errors="replace"); m = re.findall(r"PENTIER: .*?trials (\d+) hits (\d+)", t)
+        mp = re.findall(r"PENTIER P: .*?trials (\d+) hits (\d+)", t); pf += any(int(n) for n, _ in mp); ph += any(int(k) for _, k in mp)
         fired += any(int(n) for n, _ in m); hits += any(int(k) for _, k in m); st[hs] = st.get(hs, 0) + 1; why = []
         if r["status"] != hs or hs == "optimal" and abs(ho - r["objective"]) > 1e-6 * (1 + abs(ho)): why.append("答え")
         if r["x"] is not None:
@@ -59,4 +60,4 @@ with tempfile.TemporaryDirectory() as d:
             if any(not l - e * max(1, abs(l) if l > -inf else 1) <= sum(v * y[j] for j, v in w) <= u + e * max(1, abs(u) if u < inf else 1) for w, l, u in zip(rows, rl, ru)): why.append("行")
         if (w1 := r.get('time') or time.time() - ts) > 5: print('遅い seed', s, '%.1f 秒' % w1, r['status'], flush=True)
         if why: bad += 1; print("seed", s, why, "highs", hs, ho, "ours", r["status"], r["objective"], flush=True)
-print("bad", bad, "of", N, st, "試しが走った", fired, "成り立った", hits, "time %.1f" % (time.time() - t0))
+print("bad", bad, "of", N, st, "試しが走った", fired, "良くなった", hits, "部品 p: 走った", pf, "良くなった", ph, "time %.1f" % (time.time() - t0))
