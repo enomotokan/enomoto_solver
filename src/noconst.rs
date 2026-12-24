@@ -23,13 +23,14 @@ items! {
     Tau "tau",          // 部分 tau を行の数によらず使う (`PARTIAL_TAU_MIN_M`)
     Flip "flip",        // 合成フリップ列の非零の記録を行の数によらず使う (`FLIP_TRACK_MIN_M`)
     Xb "xb",            // `x_B` のずれの検査の間隔を行の数によらず同じにする (`XB_CHECK_CADENCE_LARGE_*`)
-    Short "short",      // chuzr の遅延ヒープと全走査の切り替えを行の数によらず同じにする (`CHUZR_SHORTLIST_AUTO_MIN_M`)
-    Scale "scale",      // 尺度の行の数の下限なし (`*_SCALE_MIN_M`)
+    Short "short",      // chuzr の遅延ヒープと全走査の切り替えを行の数によらず同じにする (`CHUZR_HEAP_MIN_M`)
+    Scale "scale",      // 尺度の行の数の下限なし (`*_SCALE_MIN_M`)。遅いので束に入れない
     G5Size "g5",        // 二段解法 → 内点法の順の大きさの下限なし (`G5SEQ_SIZE`)
-    Nbg "nbg",          // 重いノードの LP の印の下限なし (`NODELP_HEAVY`・`NODELP_BG_MIN`)
+    Heavy "heavy",      // 重いノードの LP の印の反復の下限なし (`NODELP_HEAVY`)。遅いので束に入れない
+    BgMin "bgmin",      // 重いノードの LP の印を見始めるまでのノードの LP の数の下限なし (`NODELP_BG_MIN`)
     // B2 (伝播・衝突)
     CWork "cwork",      // 衝突の解析 1 回の手間の上限なし (`CONFLICT_WORK`)
-    CSet "cset",        // 解析の組の上限 `4 × 長さ + 100` なし
+    CSet "cset",        // 解析の組の上限 `4 × 長さ + 100` なし。遅いので束に入れない
     CLen "clen",        // 旧形の衝突の長さの上限なし (`CONFLICT_LEN`・`_MAXLEN`)
     CRow0 "crow0",      // 旧形の衝突を行にせず、いつもリテラルで持つ (`CONFLICT_ROW_MAXLEN`)
     CRow1 "crow1",      // 旧形の衝突をいつも行にする (同)
@@ -41,9 +42,9 @@ items! {
     Pool "pool",        // LCG の節の溜めの上限なし (`POOL_CAP`)
 }
 
-/// 束 `b1`・`b2` の中身 (値ごとの確かめの後に決める)
-const B1: &[&str] = &[];
-const B2: &[&str] = &[];
+/// 束 `b1`・`b2` の中身 (値ごとの確かめで決めた。2 倍を超えて遅くなった `scale`・`heavy`・`cset` は抜く)
+const B1: &[&str] = &["ft", "nit", "topk", "pf1", "tau", "flip", "xb", "short", "g5", "bgmin"];
+const B2: &[&str] = &["cwork", "clen", "crow1", "cppz", "cpass", "kfrac", "kmax", "pool"];
 
 /// この値を外すか
 #[inline]
