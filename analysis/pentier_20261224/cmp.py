@@ -1,0 +1,45 @@
+"""試作 ENOMOTO_MIP_PENTIER の比べ: python3 cmp.py 分 種 [問題...] → res_cmp.jsonl (続きから)
+腕: def = 既定、all = PENTIER=1 (trivial・FJ・LP + 丸め・RENS)、tf = LP なし (trivial・FJ だけ)。1T・300 秒 (環境変数 TL)。版は es_pen (同じ .so で環境変数だけ変える)。
+1 つの (問題, 種) の腕は同じ台で続けて回し、問題は 2 問ずつ並べる。pen = ログの PENTIER の行 (段・試し・当たり・手間)。
+inc = [起動からの実時間, 目的値, 出どころ] (成分に分けた問題では小さい成分の解も混ざる。最後の値は objective を見る)。
+viol・intv・dobj = 返した解を元の MPS で確かめた違反・整数からのずれ・目的値の差 (w.py)。"""
+import atexit, json, os, re, subprocess, sys, threading, time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+D = Path(__file__).resolve().parent; A = sys.argv[1:]; sys.argv[1:] = A[:1]
+sys.path.insert(0, str(D.parent / "gapnow_20261223/vbcount"))
+import vbcount as V
+GOOD = "supportcase42 neos-935234 neos-983171 neos-933966 neos-555424 trento1".split()
+RISK = "core2536-691 nursesched-medium04 nursesched-medium-hint03 nursesched-sprint-late03".split()
+INF = "neos-5107597-kakapo neos-3216931-puriri neos-4532248-waihi dws008-01 neos-3665875-lesum neos-5182409-nasivi uct-subprob mad neos-5193246-nerang".split()
+ARMS = {"def": None, "all": "1", "tf": "tf"}
+if __name__ == "__main__":
+    SEED = A[1]; TL = int(os.environ.get("TL", "300")); PS = A[2:] or GOOD + RISK + INF
+    if V.MARK.exists(): sys.exit("ほかの計測中")
+    V.MARK.write_text(f"pid {os.getpid()}\nwhat gapnow pentier cmp\n"); atexit.register(lambda: V.MARK.unlink(missing_ok=True))
+    WT = V.ROOT.parent / "es_pen"; W = V.FULL / "pentier"; W.mkdir(exist_ok=True); O = D / "res_cmp.jsonl"
+    so = next((WT / 'python/enomoto_solver').glob('_core*.so'))
+    if so.read_bytes() != (WT / 'target/release/lib_core.so').read_bytes(): sys.exit('.so が target/release と違う')
+    env = {k: v for k, v in V.env0.items() if not k.startswith("ENOMOTO_")}; env.update(PYTHONPATH=str(WT / "python"), ENOMOTO_MIP_LOG="1", ENOMOTO_T_MIP_SEED=SEED)
+    done = {(r["problem"], r["seed"], r["arm"], r["tl"]) for r in map(json.loads, open(O))} if O.exists() else set()
+    def arm(p, a, f):
+        t0 = time.time(); inc = []; pen = []; en = dict(env, **({"ENOMOTO_MIP_PENTIER": ARMS[a]} if ARMS[a] else {}))
+        q = subprocess.Popen([sys.executable, str(D / "w.py"), str(f), str(TL), "1"], env=en, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", cwd="/")
+        out = []; th = threading.Thread(target=lambda: out.append(q.stdout.read())); th.start()
+        with open(W / f"{p}_{a}_s{SEED}_t{TL}.err", "w") as g:
+            for l in q.stderr:
+                w = time.time() - t0; g.write(f"[{w:8.2f}] {l}"); m = re.match(r"MIP: new incumbent (\S+) at node (\d+) .*\[(.*)\]", l)
+                if m: inc.append([round(w, 2), float(m[1]), m[3]])
+                if l.startswith("MIP: PENTIER:"): pen.append(l[14:].strip())
+        q.wait(); th.join(); x = next((json.loads(l) for l in reversed(out[0].splitlines()) if l.startswith("{")), {"status": "crash"})
+        return dict(rc=q.returncode, wall=round(time.time() - t0, 1), **{k: x.get(k) for k in ("status", "objective", "bound", "nodes", "time", "first_solution_time", "viol", "intv", "dobj")}, pen=pen, inc=inc)
+    def job(p):
+        todo = [a for a in ARMS if (p, SEED, a, TL) not in done]
+        if not todo or time.time() - V.T0 > V.MIN * 60: return
+        m, tmp = V.fetch(p)
+        for a in todo:
+            r = dict(problem=p, seed=SEED, arm=a, tl=TL, **arm(p, a, m))
+            with V.LOCK:
+                open(O, "a").write(json.dumps(r) + "\n"); print(time.strftime("%H:%M:%S"), p, a, r["status"], r["objective"], r["time"], r["pen"][-1:] , flush=True)
+        if tmp: m.unlink(missing_ok=True)
+    with ThreadPoolExecutor(2) as ex: list(ex.map(job, PS))
