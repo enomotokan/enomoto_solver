@@ -42,7 +42,7 @@ pub(crate) mod simplex {
     /// ピボットの条件が良ければ選べるよう、受け入れ窓を後ろ向きに広げる量。
     pub(crate) const HARRIS_RATIO_TOL: f64 = 1e-7;
 
-    /// 主単体法 `run_phase` の比率テスト第 2 パスの受け入れ窓を広げる量
+    /// 主単体法の比率テスト第 2 パスの受け入れ窓を広げる量
     /// ([`HARRIS_RATIO_TOL`] の主単体法版)。ごく小さいピボットを避けるため。
     pub(crate) const PRIMAL_HARRIS_TOL: f64 = 1e-7;
 
@@ -107,13 +107,6 @@ pub(crate) mod simplex {
 
     /// 同時実行で二段解法に割り当てるスレッド数 (残りを内点法 + クロスオーバーに)。二段解法の反復の本体は逐次。
     pub(crate) const RACE_SIMPLEX_THREADS: usize = 1;
-
-    /// 全列数 (構造 + スラック) がこれ以上なら部分価格付けを使う (主単体法の入る変数選択と
-    /// 双対法の chuzc1)。
-    pub(crate) const PARTIAL_PRICING_THRESHOLD: usize = 300;
-
-    /// 部分価格付けのグループ数: まず約 `1/PARTIAL_PRICING_GROUPS` の列を標本として調べる。
-    pub(crate) const PARTIAL_PRICING_GROUPS: u64 = 10;
 
     /// 内点法 + クロスオーバーを独立な成分ごとに分けて行うときの、1 つで解く成分の変数の数の下限
     /// (`ENOMOTO_T_XO_SPLIT_MIN_VARS`、0 で分けない)。これより小さい成分はまとめて解く。
@@ -261,45 +254,6 @@ pub(crate) mod slope_intercept_dual {
 
     /// トリガ (4) の上限の下限(古典法の `simplex::FT_MAX_UPDATES`、300)。`m` が小さくてもこれより弱くしない。
     pub(crate) const FT_MAX_UPDATES_FLOOR: usize = super::simplex::FT_MAX_UPDATES;
-
-    /// トリガ (5): 決定的な「合成クロック」による再分解。FT 更新回数が
-    /// [`SYNTH_CLOCK_MIN_UPDATES`] 以上で、前回の分解以降の求解側の演算量推定(`synth_tick`)が
-    /// `SYNTH_CLOCK_FACTOR * build_tick`(分解自体の演算量推定)に達したら再分解する
-    /// (HiGHS `HEkk::updateFactor` と同じ考え方。壁時計ではなく演算回数なので再現性がある)。
-    /// `ENOMOTO_SYNTH_CLOCK_FACTOR` で上書き可。
-    pub(crate) const SYNTH_CLOCK_FACTOR: f64 = 16.0;
-
-    /// トリガ (5) が発火するのに必要な最小の FT 更新回数(HiGHS の
-    /// `kSyntheticTickReinversionMinUpdateCount` と同じ 50)。更新直後の誤発火を防ぐ。
-    pub(crate) const SYNTH_CLOCK_MIN_UPDATES: usize = 50;
-
-    /// 策10(stormG2 報告 §4): 行数 `m` がこれ以上の問題では、合成クロックの係数を
-    /// `SYNTH_CLOCK_FACTOR * sqrt(m / SYNTH_CLOCK_LARGE_REF_M)` に広げる
-    /// (`ENOMOTO_T_SYNTH_CLOCK_LARGE_M`、0 = 無効)。求解の `O(m)` パスを消した後も tick は段ごとに
-    /// 一律 `m` を数えるので再分解間隔は `m` によらずほぼ一定だが、再分解 1 回の手間は `m` に比例し、
-    /// 更新 1 回ごとに増える `R` eta の手間は `m` によらない。両者の釣り合う間隔は `sqrt(m)` に比例する。
-    /// Netlib(`m` ≤ 約 6K)には掛からない。
-    pub(crate) const SYNTH_CLOCK_LARGE_M: usize = 10_000;
-
-    /// 策10: 係数を広げるときの基準行数(`ENOMOTO_T_SYNTH_CLOCK_LARGE_REF_M`)。
-    /// 当初は 5,000(storm 縮小版で m=19K → 係数約 31、m=76K → 約 62 が最良付近)。疎な `R` 段(追加策 R)で
-    /// 更新 1 回ごとの増分が減った後は 2,000 が良い(本体 m=378K: 5,000 / 2,000 / 1,000 で 92 / 84 / 87 s、
-    /// k=200: 5.95 / 5.41 / 5.27 s、k=50: 0.79 / 0.74 / 0.76 s)。
-    pub(crate) const SYNTH_CLOCK_LARGE_REF_M: usize = 2_000;
-
-    /// square41 / ex10 報告の策11: 入る列の FTRAN 結果の非ゼロ率 (移動平均) がこれ以上なら策10 の
-    /// `sqrt(m)` 倍を掛けない (`ENOMOTO_T_SYNTH_CLOCK_DENSE_FRACTION`、0 = 無効)。ex10 は約 0.8、
-    /// pds-100 は約 0.09、stormG2_1000 はさらに小さい。策10 自体が `m >= SYNTH_CLOCK_LARGE_M` だけなので Netlib 不変。
-    pub(crate) const SYNTH_CLOCK_DENSE_FRACTION: f64 = 0.3;
-
-    /// pds-100 報告の策5(b): DSE `tau` の FTRAN 結果の非ゼロ率 (移動平均) がこれ以上 (かつ上の密の条件に
-    /// 当たらない) なら、策10 の基準行数を `SYNTH_CLOCK_MID_REF_MULT` 倍にして `sqrt(m)` 倍を小さくする
-    /// (`ENOMOTO_T_SYNTH_CLOCK_MID_TAU_FRACTION`、0 = 無効)。pds-100 は約 0.01〜0.05、stormG2_1000 は約 2e-5。
-    pub(crate) const SYNTH_CLOCK_MID_TAU_FRACTION: f64 = 0.002;
-
-    /// 中程度の密度のときの基準行数の倍率 (`ENOMOTO_T_SYNTH_CLOCK_MID_REF_MULT`)。pds-100 で基準行数
-    /// 2,000 / 8,000 / 32,000 (係数 106 / 53 / 26) は 179〜206 / 136 / 150 s。
-    pub(crate) const SYNTH_CLOCK_MID_REF_MULT: f64 = 4.0;
 
     /// 策8 (pds-100 / s250r10 報告): chuzc1 で候補全体をヒープ化する代わりに、`(ratio, j)` 順の
     /// 小さい方からこの個数を 1 パスで選んで並べ、先に BFRT の歩進を行う (`BIG` のみ、0 = 全体ヒープ)。
@@ -467,24 +421,6 @@ pub(crate) mod slope_intercept_dual {
     /// (予算内で確実に発火できるようにする)。
     pub(crate) const INFEASIBLE_PLATEAU_BUDGET_DIVISOR: usize = 4;
 
-    /// S2: ドリフト残差の事前検査で使う巡回行サンプルの間隔 `k`(`k >= 2` で有効、0 = オフ)。
-    /// `ENOMOTO_XB_DRIFT_SAMPLE` で上書き可。作業 #10 (C) で既定を 0 → 10 にする案を試した (取り下げ、既定は 0 のまま):
-    /// 標本 (1/10 の行) の推定残差が
-    /// 許容誤差 (直近の相対判定の尺度を含む) の `XB_DRIFT_SAMPLE_GUARD` 倍以下なら全体の検査を省き、
-    /// `XB_CHECK_FULL_EVERY` 回に 1 回は全体の検査を行う。全体の検査が再分解を決めない限り経路は変わらない
-    /// (標本が許容誤差の 1/10 以下と言い、かつ全体が許容誤差を超える場合だけ、再分解が最大
-    /// `XB_CHECK_FULL_EVERY - 1` 回の検査ぶん遅れる)。ken-11 -9% だが、irish-electricity (旧前処理、作業 #5 の試験) で
-    /// 再分解の遅れから特異基底の解き直しに入り 1800 s で終わらなくなったので既定にしない。
-    pub(crate) const XB_DRIFT_SAMPLE_K: usize = 0;
-
-    /// S2: サンプル推定の残差が `XB_DRIFT_SAMPLE_GUARD * 許容誤差` 以下なら全体の検査を省く。
-    /// `ENOMOTO_XB_DRIFT_SAMPLE_GUARD` で上書き可。
-    pub(crate) const XB_DRIFT_SAMPLE_GUARD: f64 = 0.1;
-
-    /// 作業 #10 (C): S2 の標本検査で全体の検査を省いても、この回数の検査に 1 回は全体の検査を行う
-    /// (`ENOMOTO_T_XB_CHECK_FULL_EVERY`、0 = 上限なし)。
-    pub(crate) const XB_CHECK_FULL_EVERY: usize = 5;
-
     /// 新規残差の下限の係数(0 = オフ): 再分解直後の残差 `r` がすでに許容誤差の
     /// [`XB_DRIFT_FRESH_FLOOR_FRAC`] 倍を超えていれば、次の再分解まで `XB_DRIFT_FRESH_FLOOR_FACTOR * r`
     /// を許容誤差の下限にする。`ENOMOTO_XB_DRIFT_FRESH_FLOOR` で上書き可。
@@ -517,15 +453,11 @@ pub(crate) mod slope_intercept_dual {
     /// `ENOMOTO_STUCK_ROW_BOOST_FACTOR` で上書き可。
     pub(crate) const STUCK_ROW_BOOST_FACTOR: f64 = 1.0;
 
-    /// S11(実験的): chuzr 候補短縮リストの長さ `K`(0 = オフ)。`ENOMOTO_T_CHUZR_SHORTLIST` で上書き可。
-    pub(crate) const CHUZR_SHORTLIST_K: usize = 0;
-
-    /// 策7(stormG2 報告 §4): 行数 `m` がこれ以上の問題では、`CHUZR_SHORTLIST_K == 0`(既定)でも
-    /// S11 の短縮リストを長さ `CHUZR_SHORTLIST_AUTO_K` で有効にする(`ENOMOTO_T_CHUZR_SHORTLIST_AUTO_MIN_M`、
+    /// 策7(stormG2 報告 §4): 行数 `m` がこれ以上の問題では、離基行を遅延ヒープでいつも選ぶ (`ENOMOTO_T_CHUZR_HEAP_MIN_M`、
     /// 0 = 無効)。Netlib(`m` ≤ 約 6K)には掛からないので経路は変わらない。
-    pub(crate) const CHUZR_SHORTLIST_AUTO_MIN_M: usize = 10_000;
+    pub(crate) const CHUZR_HEAP_MIN_M: usize = 10_000;
 
-    /// 作業 #10 (A): `CHUZR_HEAP_ADAPTIVE_MIN_M <= m < CHUZR_SHORTLIST_AUTO_MIN_M` の問題でも策7 の遅延ヒープを
+    /// 作業 #10 (A): `CHUZR_HEAP_ADAPTIVE_MIN_M <= m < CHUZR_HEAP_MIN_M` の問題でも策7 の遅延ヒープを
     /// 有効にし、反復ごとに全走査と安いほうを選ぶ (`ENOMOTO_T_CHUZR_HEAP_ADAPTIVE_MIN_M`、0 = 無効)。
     /// 実行不能行プールの大きさは `m` では決まらない (ken-11 は m = 5,567 でプール平均 2,262 行、
     /// cre-b は m = 5,110 で 248 行) ので、`m` ではなくプール長と更新行数の比で切り替える (下の係数)。
@@ -551,27 +483,6 @@ pub(crate) mod slope_intercept_dual {
     /// + 古い要素の破棄、全走査は「プールの各行でスコアを作って 1 回比較」なので、比較 1 回あたりの手間が
     /// 同程度とみて 1 とする。
     pub(crate) const CHUZR_HEAP_ADAPTIVE_RATIO: f64 = 1.0;
-
-    /// 策7: 自動で有効にした短縮リストの長さ `K` の下限(`ENOMOTO_T_CHUZR_SHORTLIST_AUTO_K`)。
-    /// 全走査のたびに `K = clamp(プール行数 / CHUZR_SHORTLIST_AUTO_DIV, この値, CHUZR_SHORTLIST_AUTO_K_MAX)`。
-    pub(crate) const CHUZR_SHORTLIST_AUTO_K: usize = 64;
-
-    /// 策7: 自動モードの `K` をプール行数から決めるときの除数(`ENOMOTO_T_CHUZR_SHORTLIST_AUTO_DIV`)。
-    pub(crate) const CHUZR_SHORTLIST_AUTO_DIV: usize = 64;
-
-    /// 策7: 自動モードの `K` の上限(`ENOMOTO_T_CHUZR_SHORTLIST_AUTO_K_MAX`)。リストの走査は毎反復
-    /// `O(K)` なので大きくしすぎない。
-    pub(crate) const CHUZR_SHORTLIST_AUTO_K_MAX: usize = 512;
-
-    /// S11: 実行不能行プールが `CHUZR_SHORTLIST_MIN_POOL_FACTOR * K` 行を超えるときだけ短縮リストを使う。
-    pub(crate) const CHUZR_SHORTLIST_MIN_POOL_FACTOR: usize = 4;
-
-    /// S11: 短縮リストが `CHUZR_SHORTLIST_MAX_LEN_FACTOR * K + CHUZR_SHORTLIST_MAX_LEN_SLACK` 行を
-    /// 超えたら無効にして全走査に戻す(係数部分)。
-    pub(crate) const CHUZR_SHORTLIST_MAX_LEN_FACTOR: usize = 4;
-
-    /// S11: 短縮リストの最大長の定数部分。
-    pub(crate) const CHUZR_SHORTLIST_MAX_LEN_SLACK: usize = 64;
 
     /// S9(既定オフ): `rho` の非ゼロ数が `PRICE_COLUMN_DENSITY * m` を超えたら列方向 PRICE に切り替える
     /// (HiGHS の切り替え点)。`ENOMOTO_PRICE_COLUMN_DENSITY` で上書き可。
@@ -691,10 +602,6 @@ pub(crate) mod lu {
     /// 1 要素あたりの疎な更新 (添字・値の間接参照) が稠密な BLAS 更新の数倍かかる領域なので 0.3 を採る。
     pub(crate) const DENSE_SWITCH_AUTO_FRACTION: f64 = 0.3;
 
-    /// 密行列の分解 #7: 稠密切替した分解の構築 tick (`FtLu::build_tick`) で、密ブロックの `k^2` 要素を
-    /// この倍率で数える (`ENOMOTO_T_DENSE_BLOCK_TICK_FRACTION`)。1.0 = 他の要素と同じ。
-    pub(crate) const DENSE_BLOCK_TICK_FRACTION: f64 = 1.0;
-
     /// B3: 稠密切替を検討する残り行数の下限 (`ENOMOTO_LU_DENSE_SWITCH_MIN`)。
     pub(crate) const DENSE_SWITCH_MIN_ROWS: usize = 64;
 
@@ -743,26 +650,14 @@ pub(crate) mod lu {
     /// 超疎ピボット行 BTRAN (`UnitBtranWork`、stormG2 報告 §4 策2): 非ゼロになりうる位置が
     /// `m` のこの割合を超えたら、優先度付きキューをやめてその位置から全走査に切り替える
     /// (`ENOMOTO_T_BTRAN_HYPER_FRACTION`)。前回の結果がこれを超えていたら最初から全走査。
-    /// 結果はどちらでもビット一致なので速度だけの閾値。
+    /// 値はどちらでもビット一致。ただし厳密な DSE 重みの計算など `ENOMOTO_DSE_UNIT_TICK` の印の中では、超疎の経路だけ手間 (tick) を
+    /// 触れた分だけ数えるので、手間で決める判断を通して道筋は変わりうる (`ENOMOTO_DSE_UNIT_TICK=0` なら道筋も同じ。
+    /// analysis/dynparam_20261223/sweep_lp.md §7)。
     pub(crate) const BTRAN_HYPER_FRACTION: f64 = 0.10;
 
     /// C5 超疎 `U` 段: DFS の到達スロット数が `m` のこの割合を超えたら諦めて通常の
     /// 全走査にする (HiGHS の `kHyperFtranU` は 0.10)。
     pub(crate) const U_HYPER_ABORT_FRACTION: f64 = 0.25;
-
-    /// 作業 #10 (B): 部分 `tau` (策12) と通常の `tau` (超疎 `U` 段か全走査) の手間の移動平均の重み
-    /// (`ENOMOTO_T_PARTIAL_TAU_COST_EMA`)。手間はどちらも「触れる非ゼロの数 + ヒープ・ソートの比較回数
-    /// (長さ × log2) + 全走査なら `m`」で数え、決定的 (時間は測らない) にして経路を再現可能に保つ。
-    pub(crate) const PARTIAL_TAU_COST_EMA: f64 = 0.2;
-
-    /// 作業 #10 (B): 安いほうを選び続けている間も、この反復数ごとに 1 回もう一方で解いて手間を測り直す
-    /// (`ENOMOTO_T_PARTIAL_TAU_PROBE`、0 = 測り直さない)。`tau` の密度は求解の途中で変わる (ken-13 は
-    /// 1.5%、pds-100 は約 9%) ので、固定の密度閾値ではなく実測の手間で選ぶ。測り直しの損は最大 1/この値。
-    pub(crate) const PARTIAL_TAU_PROBE: u32 = 32;
-
-    /// 作業 #10 (B): 測り直しの間隔の上限。選択が変わらない間は間隔を倍々に伸ばす (stormG2_1000 では通常の `tau` が
-    /// 部分 `tau` の数倍高く、32 反復ごとの測り直しだけで +14% だった)。
-    pub(crate) const PARTIAL_TAU_PROBE_MAX: u32 = 4096;
 
     /// BTRAN 結果の非ゼロステップ記録 (`StepCapture`) を諦める非ゼロ率 (`m` に対する割合、
     /// `ENOMOTO_T_TAU_GP_FRACTION`)。これ以下なら続く `tau` FTRAN の `L` 段を GP で行う。
@@ -788,16 +683,7 @@ pub(crate) mod lu {
 
     // ---- CLOCK 再分解トリガ用の決定的 tick ----
 
-    /// `FtLu::build_tick` の `m` 比例項の係数 (HiGHS の `buildSynthticTick` と同じ 80)。
-    pub(crate) const TICK_BUILD_M_COEF: u64 = 80;
-
-    /// `FtLu::build_tick` の `nnz(L+U)` 比例項の係数 (HiGHS と同じ 60)。
-    pub(crate) const TICK_BUILD_LU_COEF: u64 = 60;
-
-    /// `FtLu::build_tick` の消去積和回数項の係数 (S16、`0` = 項なし)。
-    pub(crate) const TICK_BUILD_FLOP_COEF: u64 = 0;
-
-    /// 試作 `ENOMOTO_LU_REFAC_BAL=k` の分解の手間 (ticks の求解と同じ単位、1 手間 ≒ 2.11 ns): `m`・`nnz(L+U)`・消去の積和の係数。
+    /// 再分解の釣り合い (`refac_bal_due`) の分解の手間 (ticks の求解と同じ単位、1 手間 ≒ 2.11 ns): `m`・`nnz(L+U)`・消去の積和の係数。
     /// 新しい閾値ではなく、分解ごとの実際の秒を `ENOMOTO_DEBUG_LU_CAL` で測り、相対誤差の最小二乗で当てはめた値
     /// (uccase12・dano3_3・physiciansched6-2・neos-960392 の LP、cod105 の根、計 424 回の分解。analysis/lpgap_20261126/README.md 9.6 節、`lucal.py`)。
     /// 当てはめた秒の合計は問題ごとに実測の 0.59〜1.10 倍 (既定の見積り 80 m + 60 nnz は cod105 で 1/24、dano3_3 で 1/3.6)。

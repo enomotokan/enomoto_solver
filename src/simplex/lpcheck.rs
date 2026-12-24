@@ -302,7 +302,7 @@ mod tests {
 
     /// 前処理の伝播 (30)・LCG の葉の LP の際どい証明 (86)・行の伝播の丸め (262・2291)・平行移動した右辺の桁落ち (295) で、実行不能としていた
     #[test]
-    fn wide_range_mips_are_not_declared_infeasible() {
+    fn wide_range_mips_are_solved_to_the_optimum() {
         for (name, z) in [
             ("wide_mip_30", 14165.705),
             ("wide_mip_86", 113611.66375),
@@ -311,6 +311,11 @@ mod tests {
             ("wide_mip_2291", 582435.23),
             // 解き直しに、1 回目の前処理の LCG の誤った節が残っていた
             ("wide_eq_mip_1013", 217367.255),
+            // 代入で桁落ちした行の誤差で整数列の境界を 1 つ誤って丸め、最適でない値を最適と答えていた (presolve/rowerr.rs)
+            ("wide_mip_650", -137940.00625),
+            ("wide_mip_2895", 88911.9875),
+            ("wide_mip_3048", -254499.47375),
+            ("wide_mip_3866", 70958.145),
         ] {
             let (vars, obj, cons) = load(name);
             let set = MipSettings { rel_gap: Some(0.0), threads: Some(1), ..Default::default() };

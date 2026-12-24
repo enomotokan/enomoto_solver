@@ -334,7 +334,7 @@ impl AlnsCp {
         self.calls[k] += 1;
         crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::ALNS_CALLS10, self.calls[k] as f64, 11.0);
         crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::ALNS_CALLS100, self.calls[k] as f64, 101.0);
-        if self.calls[k] <= 100 {
+        if self.calls[k] <= 100 || crate::noconst_pre::np(crate::noconst_pre::Np::Alns) {
             self.avg[k] += (gain - self.avg[k]) / self.calls[k] as f64;
         } else {
             self.avg[k] = 0.9 * self.avg[k] + 0.1 * gain;
@@ -705,6 +705,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// 近傍 `k` の 1 回 ([`Solver::alns`] から)。改善したら真
     pub(super) fn alns_cp_run(&mut self, k: usize, x: &[f64]) -> bool {
+        let _tk = crate::mip::tkscan::span("alns_cp");
         let Some((z0, inc)) = self.incumbent.clone() else { return false };
         let p = self.p;
         let free: Vec<usize> = (0..p.n).filter(|&j| p.is_int[j] && self.dom.global_lo[j] < self.dom.global_up[j]).collect();

@@ -1,0 +1,46 @@
+版: {'cur': '0.3.0 /home/user/es_rel240f/python/enomoto_solver/__init__.py'} cur-6e171bfd5
+== 1. git の版・作業木
+  作業木 /home/user/es_rel240f
+  版 32d787f11be647162c698f0d97ab19927e22e1cb (2026-12-23 11:45:20 +0000)
+  ok: src・python・Cargo.*・pyproject.toml に未コミットの変更なし
+== 2. 読み込むソルバー
+  import enomoto_solver -> /home/user/es_rel240f/python/enomoto_solver/__init__.py (版 0.3.0)
+  ok: この作業木の python/ を読む
+  ok: .so (/home/user/es_rel240f/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so) は target/release/lib_core.so と同じ
+  ok: lib_core.so は src より新しい
+== 3. highspy
+  pip show highspy: 1.16.1、import した版: 1.16.1 (PYTHONPATH=/home/user/es_rel240f/python)
+  ok: import する highspy は 1.16.1
+== 4. ディスクの空き
+  /dev/vda        252G   32G   37G  47% /
+  ok: 空き 5 GB 以上
+== 5. 台の表示
+  ホスト名 vm
+  CPU(s):                                  4
+  Model name:                              Intel(R) Xeon(R) Processor @ 2.30GHz
+  Thread(s) per core:                      1
+  Core(s) per socket:                      4
+  Socket(s):                               1
+  /proc/cpuinfo: cpu MHz		: 2300.000
+  nproc 4
+  メモリ 15 GB (使用 0 GB、空き 15 GB)
+== 6. ほかの計測・ビルド
+  ok: 走っている計測・ビルドなし
+  ok: 計測中の印なし
+== 7. drop_caches
+  ok: 計測で動く台本に drop_caches への書き込みなし
+  注: 計測では使わない台本に drop_caches への書き込みがある (使わないこと): scripts/auto_bench/mitt_full.py
+
+preflight: OK
+
+drayage-100-23 def_t4 1 optimal 0.5552886900040903 137
+nu25-pr12 def_t4 1 optimal 3.2945701080025174 226
+graph20-20-1rand def_t4 1 optimal 1.4351278810063377 136
+neos-3083819-nubu def_t4 1 optimal 3.056899324998085 172
+neos-950242 def_t4 1 optimal 4.2688742829996045 445
+mik-250-20-75-4 def_t4 1 optimal 2.895673998995335 153
+binkar10_1 def_t4 1 optimal 6.579809085000306 183
+neos-2987310-joes def_t4 1 optimal 9.260004019997723 620
+comp07-2idx def_t4 1 optimal 90.55481594199955 855
+irp def_t4 1 optimal 8.187470242999552 711
+rmatr100-p10 def_t4 1 optimal 16.249216655000055 362
