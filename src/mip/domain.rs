@@ -2564,14 +2564,14 @@ impl Domain {
         let init: Vec<usize> = match start {
             ConflictStart::Src(ConflictSrc::Row(i, true)) => {
                 let u = p.row_up[i];
-                match explain(&mut p.rows[i].iter().copied(), u + row_tol(u, u), end, usize::MAX, f64::INFINITY, self.row_err(i)) {
+                match explain(&mut p.rows[i].iter().copied(), u + row_tol(u, u), end, usize::MAX, start_tol_cap(u), self.row_err(i)) {
                     Some(v) => v,
                     None => return Vec::new(),
                 }
             }
             ConflictStart::Src(ConflictSrc::Row(i, false)) => {
                 let l = p.row_lo[i];
-                match explain(&mut p.rows[i].iter().map(|&(j, a)| (j, -a)), -l + row_tol(l, l), end, usize::MAX, f64::INFINITY, self.row_err(i)) {
+                match explain(&mut p.rows[i].iter().map(|&(j, a)| (j, -a)), -l + row_tol(l, l), end, usize::MAX, start_tol_cap(l), self.row_err(i)) {
                     Some(v) => v,
                     None => return Vec::new(),
                 }
@@ -3328,6 +3328,14 @@ pub(crate) fn wide_range(p: &MipProblem) -> bool {
     FEASTOL * hi >= lo || row_round_err(p).is_some()
 }
 
+/// `ENOMOTO_T_MIP_CONFLICT_START_TOL` (2026-12-24 から既定、`=0` で以前の形): 破れた行 (右辺 `rhs`) から始める衝突の説明が足りるかの判定の許容の上限。
+/// 行が破れているとみる余裕 [`row_tol`] (最大 1) の半分。以前は上限がなく、許容 1e-9 (1 + |必要量|) が右辺 1e11 の行で 100 になり、係数の小さい
+/// 項の変更を落として正しい解を切る衝突を学んでいた (scripts/lp_fuzz_wide.py の MIP の種 457、analysis/widecoef_20261224 の 11 節)。
+/// 効くのは |右辺| が 5e8 を越える行だけ
+fn start_tol_cap(rhs: f64) -> f64 {
+    if tunable!("ENOMOTO_T_MIP_CONFLICT_START_TOL", 1usize, usize) == 0 { f64::INFINITY } else { 0.5 * row_tol(rhs, rhs) }
+}
+
 fn row_tol(rhs: f64, act: f64) -> f64 {
     FEASTOL * (1.0 + rhs.abs().max(act.abs())).min(1e6)
 }
@@ -3416,6 +3424,25 @@ mod tests {
         let src = d.conflict.expect("矛盾の出どころ");
         let confs = d.analyze_multi(&p, ConflictStart::Src(src), 100, true);
         let x = [9.998, 9999990.0, 0.0, 1.0];
+        for c in &confs {
+            let cuts = c.iter().all(|&(j, upper, v)| if upper { x[j] <= v } else { x[j] >= v });
+            assert!(!cuts, "衝突 {c:?} が実行可能な点を切る");
+        }
+    }
+
+    /// 破れた行から始める説明も、行が破れているとみる余裕 (最大 1) より粗い許容で足りるとみない。行 1e6 x0 - 8 x1 >= 1e11 - 54 で、
+    /// x1 >= 10 (先の決定) と x0 <= 1e5 (最後の決定) は矛盾する (最大 1e11 - 80)。許容 1e-9 (1 + |必要量|) ≈ 100 で説明すると、寄与 80 の x1 を
+    /// 落として「x0 <= 1e5 だけで矛盾」と読み、実行可能な点 (1e5, 3) を切る (scripts/lp_fuzz_wide.py の MIP の種 457)
+    #[test]
+    fn conflict_explanation_of_violated_row_keeps_small_contributions() {
+        let p = MipProblem::from_rows(vec![0.0, 0.0], vec![100010.0, 14.0], vec![0.0; 2], 0.0, 1.0, vec![true; 2], vec![vec![(0, 1e6), (1, -8.0)]], vec![1e11 - 54.0], vec![f64::INFINITY]);
+        let mut d = Domain::new(&p);
+        assert!(d.propagate(&p));
+        d.tighten_lower(&p, 1, 10.0);
+        d.tighten_upper(&p, 0, 1e5);
+        assert!(!d.propagate(&p));
+        let confs = d.analyze_multi(&p, ConflictStart::Src(d.conflict.expect("矛盾の出どころ")), 100, true);
+        let x = [1e5, 3.0];
         for c in &confs {
             let cuts = c.iter().all(|&(j, upper, v)| if upper { x[j] <= v } else { x[j] >= v });
             assert!(!cuts, "衝突 {c:?} が実行可能な点を切る");

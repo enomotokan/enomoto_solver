@@ -2973,6 +2973,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut smooth = 0.0f64;
         let mut hstall = 0usize;
         let mut hrounds = 0usize;
+        // 診断 `ENOMOTO_MIP_CUTSTOP_LOG` (analysis/boundgap_20261224): 上と同じ「解の動き」を、停滞の判定に使わずにログ (CUTMOVE) だけに出す。
+        // 状態は判定の側と分ける: (平均の向き, ならした値, 前のラウンドの解, ラウンド数)
+        let mut mv_log = (!self.params.submip && self.snap.is_none() && env_str!("ENOMOTO_MIP_CUTSTOP_LOG").is_some_and(|v| v != "0"))
+            .then(|| (vec![0.0f64; n], 0.0f64, first_x.clone(), 0usize));
         // サブ MIP (RENS/RINS) では分離に時間をかけない
         // `ENOMOTO_T_MIP_SUBMIP_CUT_ROUNDS` / `..._STALL` (試作、既定 5 / 3): サブ MIP の根のカットのラウンドの上限と停滞の回数。
         // beasleyC3 の根の RENS の近傍 (最適値 763・770) は、通常の求解 (25 ラウンド) なら根の下界が 760〜762 に上がって根で
@@ -6178,6 +6182,25 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     cutstop = "progress_win";
                     break;
                 }
+            }
+            if let Some((avg, sm, px, k)) = mv_log.as_mut() {
+                *k += 1;
+                let xs = self.lp.col_values();
+                let nrm = (0..n).map(|j| (first_x[j] - xs[j]).powi(2)).sum::<f64>().sqrt();
+                let step = (0..n).map(|j| (px[j] - xs[j]).powi(2)).sum::<f64>().sqrt();
+                let scale = if nrm > 0.0 { 1.0 / nrm } else { 0.0 };
+                let (mut sq, mut dot) = (0.0, 0.0);
+                for j in 0..n {
+                    let c = first_x[j] - xs[j];
+                    avg[j] = (scale * c - avg[j]) / *k as f64;
+                    sq += avg[j] * avg[j];
+                    dot += avg[j] * c;
+                }
+                let progress = if sq > 0.0 { dot / sq.sqrt() } else { 0.0 };
+                let prev = *sm;
+                *sm = if *k == 1 { progress } else { (2.0 / 3.0) * prev + progress / 3.0 };
+                eprintln!("CUTMOVE round {round} obj {:.10e} dist {nrm:.6e} step {step:.6e} progress {progress:.6e} smooth {:.6e} prev {prev:.6e}", obj + p.offset, *sm);
+                *px = xs;
             }
             if highs_stall {
                 hrounds += 1;
