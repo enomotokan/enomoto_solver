@@ -7,7 +7,7 @@ C = Path(__file__).resolve().parents[2] / ".miplib_cache"
 def one(p, off, tl):
     h = highspy.Highs()
     for k, v in (("output_flag", False), ("threads", 1), ("presolve_rule_off", off)): h.setOptionValue(k, v)
-    if h.readModel(str(C / f"{p}.mps")) != highspy.HighsStatus.kOk: sys.exit(f"{p}: 読めない")
+    if h.readModel(str(C / f"{p}.mps")) == highspy.HighsStatus.kError: sys.exit(f"{p}: 読めない")
     t0 = time.time()
     if h.presolve() == highspy.HighsStatus.kError: sys.exit(f"{p}: 前処理が誤りを返した")
     t1 = time.time()
