@@ -49,3 +49,50 @@ s100 def_t1 1 time_limit 601.4975851650006 1605
 trento1 def_t1 1 time_limit 600.0272916050008 330
 trento1 highs_t4 1 Time limit reached 600.1260708259997 1569
 trento1 def_t4 1 time_limit 600.0688489039985 611
+版: {'cur': '0.3.0 /home/user/es_sbs/python/enomoto_solver/__init__.py', 'highs': '1.16.1'} cur-a705edf3b
+boot 22ac2a8a-4ad1-47ff-96b4-cbdbdb1049c5 起動 2026-12-24 04:24:06 UTC
+== 1. git の版・作業木
+  作業木 /home/user/es_sbs
+  版 a705edf3b944c59bbdbe1f1f83879a61677c14b6 (2026-12-24 04:46:56 +0000)
+  ok: src・python・Cargo.*・pyproject.toml に未コミットの変更なし
+== 2. 読み込むソルバー
+  import enomoto_solver -> /home/user/es_sbs/python/enomoto_solver/__init__.py (版 0.3.0)
+  ok: この作業木の python/ を読む
+  ok: .so (/home/user/es_sbs/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so) は target/release/lib_core.so と同じ
+  ok: lib_core.so は src より新しい
+== 3. highspy
+  pip show highspy: 1.16.1、import した版: 1.16.1 (PYTHONPATH=/home/user/es_sbs/python)
+  ok: import する highspy は 1.16.1
+== 4. ディスクの空き
+  /dev/vda        252G   36G   34G  52% /
+  ok: 空き 5 GB 以上
+== 5. 台の表示
+  ホスト名 vm
+  CPU(s):                                  4
+  Model name:                              Intel(R) Xeon(R) Processor @ 2.80GHz
+  Thread(s) per core:                      1
+  Core(s) per socket:                      4
+  Socket(s):                               1
+  /proc/cpuinfo: cpu MHz		: 2800.000
+  nproc 4
+  メモリ 15 GB (使用 0 GB、空き 15 GB)
+== 6. ほかの計測・ビルド
+  ok: 走っている計測・ビルドなし
+  ok: 計測中の印なし
+== 7. drop_caches
+  ok: 計測で動く台本に drop_caches への書き込みなし
+  注: 計測では使わない台本に drop_caches への書き込みがある (使わないこと): scripts/auto_bench/mitt_full.py
+
+preflight: OK
+
+trento1 highs_t1 1 Time limit reached 600.4225246719998 433
+neos-3024952-loue def_t4 1 time_limit 600.0926173110001 1258
+neos-3024952-loue highs_t4 1 Time limit reached 600.1828377559996 674
+neos-3024952-loue def_t1 1 time_limit 600.1022057970004 679
+neos-3024952-loue highs_t1 1 Time limit reached 601.7116044659997 2237
+traininstance6 highs_t1 1 Optimal 590.2173557099995 152
+traininstance6 def_t4 1 optimal 297.13225849599985 724
+traininstance6 highs_t4 1 Optimal 568.9242019159992 328
+traininstance6 def_t1 1 time_limit 600.0275172299989 184
+ns1760995 highs_t4 1 Time limit reached 600.6259581470003 697
+ns1760995 def_t1 1 time_limit 600.0886186690004 1592
