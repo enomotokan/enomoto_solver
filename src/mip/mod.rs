@@ -78,6 +78,7 @@ pub(crate) mod lsunify;
 pub(crate) mod fjsub;
 mod heuristics;
 pub(crate) mod origchk;
+pub(crate) mod outcome_pre;
 mod t1primal;
 mod hybrid;
 mod plunge;
@@ -13708,6 +13709,8 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
             }
         }
     }
+    // 試作 `ENOMOTO_MIP_OUTCOME_PRE` の `probe` ([`outcome_pre`]): 巡ごとの固定・締めと手間
+    let mut op_yield = outcome_pre::on(outcome_pre::Op::Probe).then(outcome_pre::Yield::default);
     'passes: for _pass in 0..max_pass {
         passes += 1;
         // `ENOMOTO_MIP_CLQPRB`: 2 巡目からは、含意の重複を除き、伝播に使う含意の表を作り直す (同じ含意を 2 度集めて表が膨らむのを防ぐ)。
@@ -13722,6 +13725,7 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
             }
         }
         let fixed_pass0 = fixed;
+        let (op_gain0, op_work0) = (fixed + tightened, pwork(&dom, probed, edges.len()));
         spec_ver = u64::MAX;
         // 試作 `ENOMOTO_MIP_PROBE_USELESS` = K (既定では使わない。analysis/scipslow_20261119 の 3・5 節): SCIP のプロービングの打ち切り
         // (`maxtotaluseless` 50・`maxuseless` 1000) と同じ形。固定も締め付けも増えず、新しい含意 (試した列と同じ詰め込みの行に入らない列への含意。同じ
@@ -14195,7 +14199,12 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
         }
         // もう一巡するのは、この巡で候補の 1% 以上を固定したときだけ
         crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::PROBE_PASS_FRAC, (fixed - fixed_pass0) as f64, 0.01 * cands.len() as f64);
-        if ((fixed - fixed_pass0) as f64) < 0.01 * cands.len() as f64 {
+        // (`OUTCOME_PRE` の `probe` なら、この巡の成果 ÷ 手間が今までの巡の平均以上のときだけ)
+        let stop = match op_yield.as_mut() {
+            Some(y) => !y.more((fixed + tightened - op_gain0) as f64, pwork(&dom, probed, edges.len()) as f64 - op_work0 as f64),
+            None => ((fixed - fixed_pass0) as f64) < 0.01 * cands.len() as f64,
+        };
+        if stop {
             break;
         }
     }
