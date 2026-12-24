@@ -387,7 +387,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let viol = |i: usize, a: f64| (a < p.row_lo[i] - tol(p.row_lo[i])) as u32 + (a > p.row_up[i] + tol(p.row_up[i])) as u32;
         let work0 = self.dom.debug_work();
         let work_cap = 20 * p.rows.iter().map(|r| r.len() as u64).sum::<u64>() + 1_000_000;
-        let max_bt = tunable!("ENOMOTO_T_MIP_SHIFTPROP_BACKTRACKS", 20usize, usize);
+        // 後戻りの数の上限はなく、手間の上限 `work_cap` で止める (`ENOMOTO_T_MIP_SHIFTPROP_BACKTRACKS=20` で前の形。2026-12-24 利用者の承認、
+        // analysis/dynparam_20261223/sweep_pre2.md)
+        let max_bt = tunable!("ENOMOTO_T_MIP_SHIFTPROP_BACKTRACKS", usize::MAX, usize);
         let _ = self.dom.take_changed();
         // 決定の記録: (列, 残りの候補, 決定前の定義域の記録位置)
         let mut decisions: Vec<(usize, Vec<f64>, usize)> = Vec::new();
@@ -485,7 +487,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     decisions.push((dj, rest, dpos));
                     break;
                 }
-                if backtracks >= max_bt {
+                // 続けて後戻りする間は外のループの検査に戻らないので、手間の上限と期限をここでも見る
+                if backtracks >= max_bt || (backtracks % 64 == 63 && (self.time_up() || self.dom.debug_work() - work0 > work_cap)) {
                     ok = false;
                     break 'outer;
                 }
