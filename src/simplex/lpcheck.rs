@@ -17,6 +17,11 @@ use crate::types::LpOptions;
 /// 破れを認め、尺度を戻すとその数倍になりうるので 1 桁の余裕を置く
 const ROW_TOL: f64 = 10.0 * PRIMAL_FEAS_TOL;
 
+/// 点 `x` が元の行・境界を許容 [`ROW_TOL`] の内で守っているか (内点法 `lp_solver="interior"` の出口の確かめ用)
+pub(crate) fn point_ok(variables: &[VariableData], constraints: &[ConstraintRow], x: &[f64]) -> bool {
+    row_violation(variables, constraints, x) <= ROW_TOL
+}
+
 /// 点 `x` が元の行・境界を破る量の最大 (行は最大係数、境界はその値に対する相対。行の値の計算の丸めの分は引く)。行の破れは、`x` のままと
 /// 境界の中へ寄せた点との大きい方を見る: 境界を許容の内で破って行を守る点は、係数が大きいと目的値を許容よりずっと良く見せる
 /// (scripts/lp_fuzz_wide.py の LP の種 104594: 上限 10 の列の 8e-6 のはみ出しで目的値が 0.047 ずれた)
@@ -348,6 +353,22 @@ mod tests {
         });
     }
 
+    /// 再スタートの後の偽の値の解が、再スタートの前の良い解に勝たない (元の問題では 99981 の点が、木の問題の値 −16.999 で返っていた)。
+    /// 並び方で道筋が変わるので繰り返す (直す前は 4 スレッドの 8 割で誤答)
+    #[test]
+    fn restart_keeps_the_better_incumbent() {
+        for _ in 0..20 {
+            check_mips_t(&[("smallcoef_mip_1111", -12.999)], 4);
+        }
+    }
+
+    /// 最後の研磨で値が大きく悪くなった点を「最適」と返さない: 643 は丸めの内の破れなので元の点のまま、664 は前処理なしで解き直す
+    /// (直す前は 4 と 45853.4)
+    #[test]
+    fn final_polish_does_not_break_the_optimality_proof() {
+        check_mips(&[("smallcoef_mip_643", 3.999), ("smallcoef_mip_664", 27647.89345959)]);
+    }
+
     fn check_mips(cases: &[(&str, f64)]) {
         check_mips_t(cases, 1);
     }
@@ -357,11 +378,6 @@ mod tests {
             let (vars, obj, cons) = load(name);
             let set = MipSettings { rel_gap: Some(0.0), threads: Some(threads), ..Default::default() };
             let r = crate::mip::solve_mip(&vars, &obj, &cons, crate::types::RootSolver::Simplex, LpOptions::default(), set);
-            // 種 804 は、ほかのテストと並んで道筋が変わると、整数が全部固定された葉の LP が丸めで解けずに「結論なし」になることがある
-            // (analysis/widecoef_20261224 の 11 節)。違う値を最適と答えないことだけを見る
-            if name == "wide_mip_804" && r.status == Status::NotSolved {
-                continue;
-            }
             assert_eq!(r.status, Status::Optimal, "{name}");
             let got = value(&obj, &r.x.unwrap());
             assert!((got - z).abs() <= 1e-6 * z.abs(), "{name}: {got} != {z}");
