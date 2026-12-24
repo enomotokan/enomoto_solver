@@ -273,11 +273,6 @@ pub(crate) mod slope_intercept_dual {
     /// (`ENOMOTO_T_FLIP_TRACK_MIN_M`、0 = 無効)。小さな問題では `fill`・`compact_rows` のほうが安い。
     pub(crate) const FLIP_TRACK_MIN_M: usize = 10_000;
 
-    /// square41 報告の策3: 前反復の PRICE 要素数が `n_total` のこの倍を超えたら PRICE を密結果モード
-    /// (初到達の判定をせず加算だけ行い、触れた列の一覧は後で `a_p` を全走査して作る) にする
-    /// (`BIG` のみ。`ENOMOTO_T_PRICE_DENSE_RESULT`、0 = 無効)。ビット一致。
-    pub(crate) const PRICE_DENSE_RESULT_RATIO: f64 = 1.0;
-
     /// 列添字でランダムに引く PRICE・chuzc1・`d` 更新のループでソフトウェアプリフェッチを使う最小列数
     /// (`n_total`、`BIG` のみ。`ENOMOTO_T_PREFETCH_MIN_COLS`、0 = 無効)。Netlib (`n_total` ≤ 約 2 万) には掛からない。
     pub(crate) const PREFETCH_MIN_COLS: usize = 100_000;
@@ -474,10 +469,6 @@ pub(crate) mod slope_intercept_dual {
     /// S9(既定オフ): `rho` の非ゼロ数が `PRICE_COLUMN_DENSITY * m` を超えたら列方向 PRICE に切り替える
     /// (HiGHS の切り替え点)。`ENOMOTO_PRICE_COLUMN_DENSITY` で上書き可。
     pub(crate) const PRICE_COLUMN_DENSITY: f64 = 0.1;
-
-    /// S8: 前反復の PRICE 行数が `PRICE_LIST_DENSITY * m` 以下なら `rho` の非ゼロ行一覧を作って
-    /// それだけを走査する。`ENOMOTO_T_PRICE_LIST_DENSITY` で上書き可。
-    pub(crate) const PRICE_LIST_DENSITY: f64 = 0.1;
 
     /// `pivot_grossly_inconsistent` の相対差の分母の下限(0/0 を避けるためだけの極小値)。
     pub(crate) const GROSS_MISMATCH_SCALE_FLOOR: f64 = 1e-300;

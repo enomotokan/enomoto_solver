@@ -81,9 +81,10 @@ pub(crate) const DD: usize = 40;
 pub(crate) const CUTOFF: usize = 43;
 /// 行選びのヒープと走査の選び (手間の見込みの比): 判定 / 2 倍・半分なら変わる (判定の式の向きで並びが逆) / 走査にした
 pub(crate) const HEAP: usize = 46;
-/// `PRICE_LIST_DENSITY`
+/// (欠番。前は `PRICE_LIST_DENSITY`、門ごと外した)
+#[allow(dead_code)]
 pub(crate) const PLIST: usize = 50;
-/// `PRICE_DENSE_RESULT_RATIO` (最後は密結果にした反復)
+/// PRICE を密結果モードにする門 (前反復の要素数が列の数を超えたか。最後は密結果にした反復)
 pub(crate) const PDENSE: usize = 53;
 /// `EXPECTED_DENSE_FRACTION` (`x_B` の更新の一覧)
 pub(crate) const XBL: usize = 57;

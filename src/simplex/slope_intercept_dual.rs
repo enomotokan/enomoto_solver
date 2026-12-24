@@ -59,11 +59,11 @@ use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use crate::mip::dyncount_lp as dcl;
 use crate::params::simplex::{FT_CHECK_INTERVAL, FT_MIN_PIVOT, FT_RESIDUAL_TOL, HARRIS_RATIO_TOL, MAX_ITERS_FLOOR, PRIMAL_FEAS_TOL, RESIDUAL_CHECK_MULTIPLIER, STALL_PROGRESS_EPS, STEEPEST_EDGE_FLOOR, TOL};
-use crate::params::slope_intercept_dual::{CHUZC1_TOPK, CHUZC1_TOPK_MIN_CANDS, FLIP_TRACK_MIN_M, CHUZC1_FAST_PROBE, PREFETCH_DIST, PREFETCH_MIN_COLS, PRICE_DENSE_RESULT_RATIO, D_DRIFT_TOL, FT_BUMP_LU_RATIO, PLATEAU_OBJ_REL, PARTIAL_TAU_MIN_M, PIVOT_ESCALATION_STEP, SLOPE_TOL, STUCK_ROW_MIN_PIVOT, XB_CHECK_CADENCE, XB_CHECK_CADENCE_LARGE, XB_CHECK_CADENCE_LARGE_DIV, XB_CHECK_CADENCE_LARGE_M, X_B_SLOPE_NOISE, Z_SLOPE_TOL};
+use crate::params::slope_intercept_dual::{CHUZC1_TOPK, CHUZC1_TOPK_MIN_CANDS, FLIP_TRACK_MIN_M, CHUZC1_FAST_PROBE, PREFETCH_DIST, PREFETCH_MIN_COLS, D_DRIFT_TOL, FT_BUMP_LU_RATIO, PLATEAU_OBJ_REL, PARTIAL_TAU_MIN_M, PIVOT_ESCALATION_STEP, SLOPE_TOL, STUCK_ROW_MIN_PIVOT, XB_CHECK_CADENCE, XB_CHECK_CADENCE_LARGE, XB_CHECK_CADENCE_LARGE_DIV, XB_CHECK_CADENCE_LARGE_M, X_B_SLOPE_NOISE, Z_SLOPE_TOL};
 use crate::params::slope_intercept_dual::{
     PAR_FTRAN_MIN_DENSITY, PAR_XB_MIN_M, PAR_XB_MIN_ROWS, PAR_XB_THREADS, ROW_ERR_CAP, ROW_ERR_MULT, ROW_ERR_POOL_FRAC, ROW_INFEAS_TOL, CHUZR_HEAP_MIN_M, COMPACT_ROWS_BLOCK,
     GREATEST_IMPROVEMENT_STALL_DIVISOR, GREATEST_IMPROVEMENT_STALL_MIN, GREATEST_IMPROVEMENT_TOP_K, HANDOFF_MAX_ROUNDS, INFEASIBLE_PLATEAU_BUDGET_DIVISOR, INFEASIBLE_PLATEAU_STALL_MULT,
-    LEX_REL_TOL, PRICE_COLUMN_DENSITY, PRICE_LIST_DENSITY, SCORE2_STALL_HALFLIFE, STALL_LIMIT_MIN, STALL_LIMIT_PER_ROW, STUCK_ROW_BOOST_FACTOR, STUCK_ROW_BOOST_THRESHOLD, 
+    LEX_REL_TOL, PRICE_COLUMN_DENSITY, SCORE2_STALL_HALFLIFE, STALL_LIMIT_MIN, STALL_LIMIT_PER_ROW, STUCK_ROW_BOOST_FACTOR, STUCK_ROW_BOOST_THRESHOLD, 
 };
 use crate::params::slope_intercept_dual::{DEGEN_DJ_TOL, DEGEN_SHIFT_RUN, XB_CONSISTENCY_TOL, INFEAS_GUARD_SQRT_W, NOISE_C, NOISE_MIN_SQRT_W, PIVOT_ESCALATE_BELOW_DEFAULT, PIVOT_ESCALATE_FEW_UPDATES, ROLLBACK_MAX, UNCERTIFIED_MAX};
 
@@ -5265,17 +5265,15 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
     let mut resid_scratch_slope = vec![0.0f64; m];
     // `rho = B^-T e_r`(ピボット行の BTRAN 結果)。
     let mut rho = vec![0.0f64; m];
-    // 疎 PRICE(S8)用の `rho` の非ゼロ行一覧(昇順)と、密度予測に使う前反復の PRICE 行数。
+    // 疎 PRICE(S8)用の `rho` の非ゼロ行一覧(昇順)と、手間の見込みに使う前反復の PRICE 行数。
     let mut rho_rows = vec![0u32; m];
     let mut last_rho_nnz = 0usize;
     // square41 報告の策3: 前反復の PRICE 要素数 (密結果モードの判定用)。
     let mut last_price_entries = 0usize;
-    // 密結果モードに入る PRICE 要素数の閾値 (`n_total` に対する比、`ENOMOTO_T_PRICE_DENSE_RESULT`、0 = 無効)。
     // 診断 `ENOMOTO_MIP_DYNCOUNT` ([`crate::mip::dyncount_lp`]): この求解の数え (道筋は変えない)
     let mut lc = dcl::LpCnt::new(dcl::SOLVE, Some(dcl::SOLVE + 2));
     let lc_mb = dcl::MB + [150, 300, 600, 5000, 10000, 20000].iter().filter(|&&b| m >= b).count();
     let lc_nb = dcl::NB + [50_000, 100_000, 200_000].iter().filter(|&&b| n_total >= b).count();
-    let price_dense_ratio = tunable!("ENOMOTO_T_PRICE_DENSE_RESULT", PRICE_DENSE_RESULT_RATIO, f64);
     // 列添字でランダムに引く PRICE・chuzc1・`d` 更新のループでソフトウェアプリフェッチを使うか
     // (`BIG` かつ `n_total >= PREFETCH_MIN_COLS`。`a_p`・`d` がキャッシュに収まらない列数の多い問題用。
     // 値は変わらない。`ENOMOTO_T_PREFETCH_MIN_COLS` で閾値を上書き、0 = 無効)。
@@ -6776,13 +6774,13 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             });
         }
 
-        // S8: `rho` が疎と予測される(前反復の `|rho_i| > TOL` の個数が
-        // `ENOMOTO_T_PRICE_LIST_DENSITY * m` 以下)なら、非ゼロ行を昇順に圧縮してそれだけを走査する
-        // (同じ行を同じ順に訪れるので `a_p` と `touched_cols` の順序はビット単位で同一)。
+        // S8: `rho` の非ゼロ行を昇順に圧縮してそれだけを走査する (全行の走査と同じ行を同じ順に訪れるので `a_p` と `touched_cols` の
+        // 順序はビット単位で同一)。前は疎と予測される反復だけ (`PRICE_LIST_DENSITY` 0.1) だったが、いつも圧縮しても命令数は変わらない
+        // (analysis/dynparam_20261223/sweep_lp.md §8)。
         // この一覧(正確な非ゼロ)は DSE 更新の `Σ rho_i^2` にも使う。
-        // `rho_list_len`: 圧縮した一覧の長さ(全行走査なら `None`)。
+        // `rho_list_len`: 圧縮した一覧の長さ(列方向の PRICE なら `None`)。
         let mut rho_list_len: Option<usize> = None;
-        // square41 報告の策3: 前反復の PRICE 要素数が `price_dense_ratio · n_total` を超えたら密結果モード
+        // square41 報告の策3: 前反復の PRICE 要素数が 列の数 `n_total` を超えたら密結果モード
         // (`rho` が密で、ほぼ全列に触れる)。PRICE の各要素での初到達判定 (`a_p` の読みに依存する分岐) と
         // `touched_cols` への積み込みをやめ、加算後に `a_p` を 1 回順に走査して「触れた」列を列番号の昇順で一覧にする
         // ([`price_dense_collect`]、analysis/memlp_20261224 の 7 節)。`a_p` の値と触れた列の集合は同じで、
@@ -6796,9 +6794,9 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         // ほかは並びによらない: 停止候補・ヒープ・上位の選択は (比, 列番号の鍵) の全順序の最小、`Zero` 列は列番号 (か |alpha| と列番号)、
         // 候補を外す検査・`d` の更新・後始末は列ごとに独立、数は個数だけ。`ENOMOTO_LP_MEMLP_CHECK=1` で両方の並びを照合する
         let price_order_used = bfrt_group_on || (harris2_any && (harris2_trouble_only || !harris2_safe_only || safe_pivot));
-        let price_dense_now = (BIG || !price_order_used) && !price_by_col_now && price_dense_ratio > 0.0 && last_price_entries as f64 > price_dense_ratio * n_total as f64;
-        if (BIG || !price_order_used) && !price_by_col_now && price_dense_ratio > 0.0 {
-            lc.gate(dcl::PDENSE, last_price_entries as f64, price_dense_ratio * n_total as f64);
+        let price_dense_now = (BIG || !price_order_used) && !price_by_col_now && last_price_entries > n_total;
+        if (BIG || !price_order_used) && !price_by_col_now {
+            lc.gate(dcl::PDENSE, last_price_entries as f64, n_total as f64);
             lc.add_if(dcl::PDENSE + 3, price_dense_now);
         }
         price_chk_order.clear();
@@ -6837,9 +6835,6 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                     }
                 }};
             }
-            if lc.on() && !price_by_col_now && !(BIG && kernel.btran_nonzero_rows().is_some()) {
-                lc.gate(dcl::PLIST, last_rho_nnz as f64, tunable!("ENOMOTO_T_PRICE_LIST_DENSITY", PRICE_LIST_DENSITY, f64) * m as f64);
-            }
             if price_by_col_now {
                 n_priced = rho_count_for_col;
             } else if let Some(rows) = if BIG { kernel.btran_nonzero_rows() } else { None } {
@@ -6851,16 +6846,12 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                     price_row!(i);
                 }
                 rho_list_len = Some(rows.len());
-            } else if (last_rho_nnz as f64) <= tunable!("ENOMOTO_T_PRICE_LIST_DENSITY", PRICE_LIST_DENSITY, f64) * m as f64 {
+            } else {
                 let k = compact_rows(m, &mut rho_rows, |i| rho[i].to_bits() << 1);
                 for &i in &rho_rows[..k] {
                     price_row!(i as usize);
                 }
                 rho_list_len = Some(k);
-            } else {
-                for i in 0..m {
-                    price_row!(i);
-                }
             }
             last_rho_nnz = n_priced;
             if price_dense_now {
