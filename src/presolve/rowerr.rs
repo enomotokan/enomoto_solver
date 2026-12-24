@@ -196,6 +196,18 @@ pub(crate) fn carry(old: &[(usize, f64)], new: &[(usize, f64)]) -> f64 {
     if any() { put(new, get(old.iter().copied())) } else { 0.0 }
 }
 
+/// 固定列の項を右辺へ移した行 (`old` → `new`、右辺 `new_rhs`) の誤差を引き継ぐ ([`carry`])。試作 `ENOMOTO_T_ROWERR_FOLD=1` では、移した量の和 `moved`
+/// (元の右辺も含む) から見た丸めも足し、[`note`] と同じく今の大きさから見た見積もりを越えるときに入れる (右辺 5e5 が 2.4 に縮んだ行を係数 9e-8 で割る
+/// 代入で、整数列の上限を 1 つ誤って丸めていた。fuzz_smallcoef 種 1045)。返り値は [`put`] と同じ
+pub(crate) fn folded(old: &[(usize, f64)], new: &[(usize, f64)], new_rhs: f64, moved: f64, lb: &[f64], ub: &[f64]) -> f64 {
+    if moved == 0.0 || tunable!("ENOMOTO_T_ROWERR_FOLD", 0usize, usize) == 0 || !on() {
+        return carry(old, new);
+    }
+    let from = get(old.iter().copied());
+    let err = from + f64::EPSILON * moved;
+    if err > 4.0 * f64::EPSILON * scale(new, new_rhs, lb, ub) || from > 0.0 { put(new, err) } else { 0.0 }
+}
+
 /// 列の番号を付け替えた問題 (`mip::subcompact`) の行の表を作る。指紋は列の番号を含むので、元の番号の表のままでは引けない。
 /// `errs[i]` は付け替えた後の行 `rows[i]` の誤差 (元の行の誤差と、右辺へ移した量の丸めの和)。[`note`] と同じく、今の大きさから見た見積もりで足りる行・
 /// 境界への効きが小さい行は入れない。1 列だけの行は、不等式なら辺を誤差の分だけ緩める ([`carry`] の呼び手と同じ)。1 本も入らなければ `None`
@@ -254,6 +266,14 @@ mod tests {
         assert_eq!(get([(0, 1.0), (2, -2.5)].into_iter()), 0.0);
         reset();
         assert_eq!(get(new.iter().copied()), 0.0);
+    }
+
+    /// 固定列を右辺へ移して桁落ちした行の誤差は、印を入れたときだけ表に入る (既定は前と同じ)
+    #[test]
+    fn folded_rows_are_not_tagged_by_default() {
+        reset();
+        let r = folded(&[(0, 1e-7), (1, 5661.0), (2, 1e-6)], &[(0, 1e-7), (2, 1e-6)], 2.37, 1e6, &[0.0; 3], &[1e6; 3]);
+        assert!(r == 0.0 && !any());
     }
 
     /// 1 行を何本ものピボット行で書き換えるとき、[`Rewrite`] の使い回しが、代入ごとに全部計り直した式と、返り値も表も同じになる
