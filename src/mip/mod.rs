@@ -135,6 +135,7 @@ pub(crate) mod implint_tu;
 pub(crate) mod implint_scale;
 pub(crate) mod cmirdelta;
 pub(crate) mod linlearn;
+pub(crate) mod listmap;
 pub(crate) mod linpre;
 pub(crate) mod seplearn;
 pub(crate) mod sepalloc;
