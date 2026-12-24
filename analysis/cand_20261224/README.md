@@ -21,6 +21,11 @@
 - h: サブ MIP の根で 3 つのダイビングを回す条件 (暫定解なし、軽い形でない) に当たるたびに `CAND h: submip root <名前> run|skipped` を出す。
   `RHDIVE=o` (土台) では run、`s` では skipped。外側の根は o でも s でも回さないので出さない。
 
+## 診断で道筋が変わらないかの確かめ
+
+土台を 1T・種 1 で、診断なし (es_ct、80512c86df) と診断つき (es_cand、+ パッチ、`ENOMOTO_MIP_DIAG_CAND=1`) で回した (`res_chk_FKBv.jsonl`)。
+drayage-25-23・misc07・pk1・rout・neos-860300 の 5 問とも、ノード数・目的値が同じ (0・3226・235033・3860・449)。
+
 ## 問題の選び方 (HEAD5 の指示で選びの計測は省いた)
 
 - 働く問題は GU3W の `../essence_20261224/works.json` (758008ea37) の "w" 13 問・"h" 15 問 (合わせて 21 問)。選び方は同じ README の §1.1:
