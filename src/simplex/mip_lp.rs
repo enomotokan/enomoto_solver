@@ -140,7 +140,7 @@ pub struct TwoStageLp {
     x: Vec<f64>,
     y: Vec<f64>,
     status: Option<LpStatus>,
-    /// 試作 `ENOMOTO_T_DUAL_TOL_NOISE`: 直近の求解の仕上げが緩めた許容で最適と受け入れたときの、c·x と安全なラグランジュの下界の差の上限
+    /// `ENOMOTO_T_DUAL_TOL_NOISE` (既定 16): 直近の求解の仕上げが緩めた許容で最適と受け入れたときの、c·x と安全なラグランジュの下界の差の上限
     /// ([`sid::take_polish_gap`])。[`Self::objective`] はこれを引いた値を返す (受け入れのない求解では 0 で、前と同じ)
     polish_gap: f64,
     /// 目的値の格子 ([`Self::set_objective_grid`]): 費用がこの写しと同じあいだ、整数解の c·x は刻み `.0` の倍数。
@@ -2505,7 +2505,7 @@ impl TwoStageLp {
                 })
             });
             let duals = sid::take_duals();
-            // 試作 `ENOMOTO_T_DUAL_TOL_NOISE`: クロスオーバーの仕上げが緩めた許容で受け入れた分の差 (このスレッドの記録) を持ち帰る
+            // `ENOMOTO_T_DUAL_TOL_NOISE` (既定 16): クロスオーバーの仕上げが緩めた許容で受け入れた分の差 (このスレッドの記録) を持ち帰る
             let xg = sid::take_polish_gap();
             sid::request_duals(false);
             if debug {
@@ -3220,7 +3220,7 @@ impl TwoStageLp {
                 eprintln!("MIP root race: scaled copy {} (threads {threads}, ipm threads {ipm_threads})", if pair.is_some() { "started" } else { "not started (memguard or thread)" });
             }
         }
-        // 試作 `ENOMOTO_T_DUAL_TOL_NOISE`: 内点法側のクロスオーバーの仕上げが緩めた許容で受け入れた分の差 (そのスレッドの記録) を持ち帰る
+        // `ENOMOTO_T_DUAL_TOL_NOISE` (既定 16): 内点法側のクロスオーバーの仕上げが緩めた許容で受け入れた分の差 (そのスレッドの記録) を持ち帰る
         let ipm_gap = Arc::new(std::sync::atomic::AtomicU64::new(0));
         {
             let ipm_gap = ipm_gap.clone();
@@ -3955,7 +3955,7 @@ impl TwoStageLp {
             return if lim.deadline.is_some_and(|d| std::time::Instant::now() >= d) { LpStatus::TimeLimit } else { LpStatus::Error };
         };
         let st = self.adopt_ipm_vertex(&x, duals, lim, env_str!("ENOMOTO_DEBUG_RACE").is_some(), t0);
-        // 試作 `ENOMOTO_T_DUAL_TOL_NOISE`: クロスオーバーの仕上げが緩めた許容で受け入れた分の差も下界から引く
+        // `ENOMOTO_T_DUAL_TOL_NOISE` (既定 16): クロスオーバーの仕上げが緩めた許容で受け入れた分の差も下界から引く
         if st == LpStatus::Optimal {
             self.polish_gap = self.polish_gap.max(ipm_gap);
         }
@@ -4218,7 +4218,7 @@ impl TwoStageLp {
     }
 
     fn solve_inner(&mut self, lim: &SolveLimits) -> LpStatus {
-        // 試作 `ENOMOTO_T_DUAL_TOL_NOISE`: この求解の仕上げが緩めた許容で受け入れた分の差 (このスレッドで記録される) を拾う
+        // `ENOMOTO_T_DUAL_TOL_NOISE` (既定 16): この求解の仕上げが緩めた許容で受け入れた分の差 (このスレッドで記録される) を拾う
         sid::take_polish_gap();
         let st = self.solve_inner1(lim);
         let g = sid::take_polish_gap();
@@ -5540,7 +5540,7 @@ mod tests {
         assert!(ac.x[0] + ac.x[1] < 4.0 - 1e-3 && ac.x.iter().all(|&v| v > 1e-3 && v < 3.0 - 1e-3), "{:?}", ac.x);
     }
 
-    /// 試作 `ENOMOTO_T_DUAL_TOL_NOISE` の gap と目的値の格子 ([`TwoStageLp::set_objective_grid`]): c·x − gap を格子の点に切り上げ、
+    /// `ENOMOTO_T_DUAL_TOL_NOISE` (既定 16) の gap と目的値の格子 ([`TwoStageLp::set_objective_grid`]): c·x − gap を格子の点に切り上げ、
     /// c·x を越えない。格子がない・費用を変えたときは c·x − gap のまま。gap が 0 なら c·x
     #[test]
     fn objective_grid_rounds_polished_bound() {

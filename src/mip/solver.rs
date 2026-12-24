@@ -9492,7 +9492,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
     } else {
         (None, None, obj_step)
     };
-    // 試作 `ENOMOTO_T_DUAL_TOL_NOISE` で LP の目的値から gap を引くとき、刈りの刻みの格子の点に切り上げる ([`TwoStageLp::objective`])。
+    // `ENOMOTO_T_DUAL_TOL_NOISE` (既定 16) で LP の目的値から gap を引くとき、刈りの刻みの格子の点に切り上げる ([`TwoStageLp::objective`])。
     // gap が 0 なら (既定) 値は変わらない
     lp.set_objective_grid(obj_step);
     // 診断用 `ENOMOTO_MIP_GAP4_RSS`: 生きている `Solver` を (外側・サブ MIP に分けて) 数える
@@ -10584,6 +10584,8 @@ thread_local! {
     static RR2_LP0: std::cell::Cell<f64> = const { std::cell::Cell::new(f64::NAN) };
     /// 試作 `ENOMOTO_MIP_ROOTRESTART2` の 1 スレッドの決定的な時計 ([`rr2_det`]): 外側の求解の始めの手間と、その時間の上限 (秒)
     static RR2_TK0: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((0.0, f64::INFINITY)) };
+    /// 試作 `ENOMOTO_MIP_RR2FIX` の `h` ([`rr2fix`]): 最初の根の発見法を始めた時刻と終えた時刻 ([`rr2_now`] の時計。まだなら NaN)
+    static RR2_HEUR: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((f64::NAN, f64::NAN)) };
 }
 
 /// 試作 `ENOMOTO_MIP_ROOTRESTART2`: 判定の秒を手間の秒 ([`crate::ticks::total`] × 1e-9) で数えるか。`ENOMOTO_MIP_DET1T` の `k` (既定) の 1 スレッド。
@@ -10658,6 +10660,9 @@ pub(super) fn det1t_left() -> Option<f64> {
 /// 時計は [`rr2_now`] と同じ: 1 スレッドの決定的な時計 ([`rr2_det`]) なら手間の秒、ほか (4T) なら今までと同じ外側の経過秒。新しく壁時計は持ち込まない
 /// - `W` (案 1 の絞り): `w` の下限を、最初の根 (再スタートの前、`restarts` が 0) の判定だけに掛ける。2 回目以降の根は今の見積もりのまま
 ///   (`w` は h80x6320d・neos-1456979 で 2 回目以降の再スタートを重ねて遅くした)。`S` は `s` と同じ (`WS` と書けるように)
+/// - 試作 `h` (既定には入らない、`WSh` と書く。analysis/rr2_20261223 の 9.5 節の (a)、HEAD5 の依頼 2026-12-24): `w`・`W` の下限の「これまでにかかった手間」から、
+///   最初の根の発見法に使った手間 (始めてから終えるまで、途中の判定なら今まで) を除く。根の発見法の秒は木の手間ではないのに、
+///   end の判定で下限に入り、根をやり直させていた (h80x6320d 4T、9.2 節)。新しい値は持ち込まない
 pub(crate) fn rr2fix(c: char) -> bool {
     env_def!("ENOMOTO_MIP_RR2FIX", "WS").is_some_and(|v| v.contains(c) || (c == 's' && v.contains('S')))
 }
@@ -20094,6 +20099,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if !self.params.submip && self.params.restarts == 0 {
                     super::record_root_heur_start();
                 }
+                // 試作 `ENOMOTO_MIP_RR2FIX` の `h` ([`rr2fix`]): 最初の根の発見法を始めた時刻
+                if !self.params.submip && self.snap.is_none() && self.params.restarts == 0 && rr2fix('h') {
+                    RR2_HEUR.with(|c| c.set((rr2_now().unwrap_or(f64::NAN), f64::NAN)));
+                }
                 // 試作 `ENOMOTO_MIP_ROOTCAP` の `h` ([`rootcap`]): 根のヒューリスティクスの期限と 1 本の上限を根の LP の重さから決める
                 self.rootcap_until = None;
                 // `k` だけ (`h` を書かない) なら、T の項 (`ENOMOTO_T_MIP_ROOTCAP_EACH` x T) が時間の上限の項 (`ENOMOTO_T_MIP_ROOTCAP_EACH_TL` x 時間の上限)
@@ -20826,6 +20835,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 試作 `ROOTPAR_PH` の `b`: 別スレッドの研磨をここで待って受け取る
                 self.rph_join_polish();
                 self.poll_race_vtx(true);
+                // 試作 `ENOMOTO_MIP_RR2FIX` の `h` ([`rr2fix`]): 最初の根の発見法を終えた時刻
+                if !self.params.submip && self.snap.is_none() && self.params.restarts == 0 && rr2fix('h') {
+                    RR2_HEUR.with(|c| c.set((c.get().0, rr2_now().unwrap_or(f64::NAN))));
+                }
                 if self.params.verbose {
                     eprintln!("MIP: after root heuristics: incumbent {:?} ({:.2}s)", self.incumbent.as_ref().map(|(z, _)| *z), self.start.elapsed().as_secs_f64());
                     // 診断 `ENOMOTO_MIP_ROOTCPU_DIAG` ([`super::rootcpu`]): 根のヒューリスティクスの終わりの CPU の数え
@@ -24063,7 +24076,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 xp("m_lpstat");
                 self.node_lp_opt = true;
-                // 試作 `ENOMOTO_T_DUAL_TOL_NOISE` の gap があるとき: 節点の下界は格子に切り上げた値 ([`TwoStageLp::objective_node`])、
+                // `ENOMOTO_T_DUAL_TOL_NOISE` (既定 16) の gap があるとき: 節点の下界は格子に切り上げた値 ([`TwoStageLp::objective_node`])、
                 // 被約費用の固定などの証明には切り上げ前の安全な下界 `node_obj_lb` (どちらも gap が 0 なら c·x で同じ)
                 node_obj = self.lp.objective_node() + self.p.offset;
                 node_obj_lb = self.lp.objective() + self.p.offset;
@@ -41624,8 +41637,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
         };
         // `ENOMOTO_MIP_RR2FIX` (既定 `WS`) の `w`・`W` ([`rr2fix`]): 下限をこれまでにかかった手間にする
         // `W` は最初の根の判定だけ
-        let (w, why) = match rr2_now().filter(|_| rr2fix('w') || (rr2fix('W') && self.params.restarts == 0)) {
-            Some(el) if el > w => (el, "RR2FIX w: elapsed so far"),
+        // 試作 `h`: 下限から最初の根の発見法の手間を除く
+        let heur = |now: f64| -> f64 {
+            if !rr2fix('h') || self.params.restarts != 0 {
+                return 0.0;
+            }
+            let (t0, t1) = RR2_HEUR.with(|c| c.get());
+            if !t0.is_finite() {
+                return 0.0;
+            }
+            ((if t1.is_finite() { t1 } else { now }) - t0).max(0.0)
+        };
+        let (w, why) = match rr2_now().filter(|_| rr2fix('w') || (rr2fix('W') && self.params.restarts == 0)).map(|el| el - heur(el)) {
+            Some(el) if el > w => (el, if rr2fix('h') { "RR2FIX w: elapsed so far without the root heuristics" } else { "RR2FIX w: elapsed so far" }),
             _ => (w, why),
         };
         let w = w.min(left);
@@ -41655,6 +41679,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if !self.params.submip {
                 RR2_STATE.with(|c| c.set((f64::NAN, f64::NAN)));
                 RR2_CUT_SECS.with(|c| c.set(f64::NAN));
+                if self.snap.is_none() {
+                    RR2_HEUR.with(|c| c.set((f64::NAN, f64::NAN)));
+                }
             }
             return;
         }
