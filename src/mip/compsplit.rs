@@ -330,6 +330,9 @@ fn same_rows(a: &MipProblem, b: &MipProblem, map: &[usize]) -> bool {
 /// 前処理の後の問題 `p` を連結成分に分けて解く。分けない (成分が 1 つ、成分に入らない行が破れているなど) なら `None`。
 /// 返す結果は `p` の空間 (列の数 `p.n`、目的値・下界は `p` の最小化形で定数込み)。
 pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> {
+    // 成分ごとの時間の割り当ては秒の期限で切るので、手間の時計で切るサブ MIP の秒の番人 (`MipParams::wall_end`) は成分に渡さない
+    // (手間の期限は呼び手が置いたものがそのまま効く)
+    let params = MipParams { wall_end: None, ..params };
     // `ENOMOTO_MIP_SUBCOMP` (2026-12-20 に利用者の判断で既定化、`=0`・`off` で切る。analysis/slow_coll_20261219/hsfast.md の 10・11 節):
     // サブ MIP でも成分に分けて解く (neos-555424 の根の RENS のサブ問題は固定で 7 成分に分かれ、外側の求解なら成分ごとに 7.6 秒で最適、
     // サブ MIP では 500 ノードで解なし)。既定化の根拠 (hsfast.md 10.2・10.4): neos-3118745-obra が 3 種とも解ける (既定は 600 秒で 261)、
@@ -464,6 +467,9 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
     // 最適でない成分の木に配る (短い時間の上限で、どれかの成分が根を終えられずに下界が -inf になるのを避ける)
     let root_first = val().is_some_and(|v| v.contains('r'));
     // 段: 0 = 根だけ (`r` のとき)、1 = 全部 (根だけの段の後は、最適・実行不能でない成分)、2 = 1 で時間切れになった成分を前の暫定解から解き直す
+    // 許容の尺度 ([`Scale`]): 成分ごとの目的の定数
+    let scale = Scale { constant, rep: (0..k).map(|c| iso[c].as_ref().map_or(c, |(r, _)| *r)).collect(), tight: !root_first && env_def!("ENOMOTO_MIP_COMPSCALE", "1").is_some() };
+    let mut off = vec![0.0f64; k];
     let phases: &[u8] = if root_first { &[0, 1, 2] } else { &[1, 2] };
     let _hard = HardScope::enter(hard);
     let mut todo: Vec<usize> = order.clone();
@@ -484,6 +490,11 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
             cur(usize::MAX);
             let wsum: usize = todo.iter().map(|&c| size(c)).sum::<usize>().max(1);
             let wall = wall_left(t0);
+            for &c in &todo {
+                off[c] = scale.offset(c, &res);
+                super::trace_inc_comp_off(c, off[c]);
+            }
+            let off = &off;
             let items: Vec<(usize, f64, Option<Vec<f64>>)> = todo.iter().zip(starts).map(|(&c, st)| (c, ticks_left * size(c) as f64 / wsum as f64, st)).collect();
             let sizes: Vec<usize> = todo.iter().map(|&c| size(c)).collect();
             crate::simplex::par_components_dedicated(&items, &sizes, params.threads, |(c, b, st)| {
@@ -496,8 +507,8 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
                 let prev = LpTls { race: 1, seq: crate::simplex::mip_lp::g5seq_on() }.install();
                 // 全体の暫定解の記録で、このスレッドの値がどの成分のものかを分かるようにする
                 super::trace_inc_thread_cur(*c);
-                let (r, used) = solve_child(&comps[*c].sub, child, Some(*b), st.clone());
-                record_comp(&r, params.submip);
+                let (r, used) = solve_child(&comps[*c].sub, off[*c], child, Some(*b), st.clone());
+                record_comp(&r, off[*c], params.submip);
                 super::trace_inc_thread_cur(usize::MAX);
                 prev.install();
                 (*c, r, used, *b)
@@ -553,9 +564,13 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
                         None => (res[c].clone().expect("the paused component has a result"), 0.0),
                     }
                 } else {
-                    solve_child(&comps[c].sub, child, None, st)
+                    // 先に解いた成分の値 (`v`、この段でまだ `res` に入れていない) も使う
+                    let known = |d: usize| v.iter().rev().find(|t: &&(usize, MipResult, f64, f64)| t.0 == d).map(|t| &t.1).or(res[d].as_ref());
+                    off[c] = scale.offset_by(c, known);
+                    super::trace_inc_comp_off(c, off[c]);
+                    solve_child(&comps[c].sub, off[c], child, None, st)
                 };
-                record_comp(&r, params.submip);
+                record_comp(&r, off[c], params.submip);
                 let stop = r.status == MipStatus::Infeasible;
                 v.push((c, r, used, budget));
                 if stop {
@@ -612,6 +627,34 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
             }
         }
     }
+    // 値の見当がつかずに自分の大きさの許容で解いた成分を、全成分の値がそろってから確かめる: 全体の目的値の大きさが成分のものより小さければ、
+    // 許容が緩すぎる。見つけた解から、全体の尺度で 1 回だけ解き直す
+    if !infeasible && scale.tight {
+        for &c in &order {
+            let o = scale.offset(c, &res);
+            if off[c] != 0.0 || o == 0.0 || res[c].as_ref().is_none_or(|r| r.status != MipStatus::Optimal) {
+                continue;
+            }
+            let old = res[c].take().expect("checked above");
+            let left = wall_left(t0);
+            off[c] = o;
+            super::trace_inc_comp_off(c, o);
+            cur(c);
+            let z = old.objective.expect("offset needs the value");
+            user_log!("Component {c}: solving again with the tolerances of the whole objective ({:e} instead of {:e})", z + o, z);
+            let child = MipParams { time_limit: left, tl_base: left, restarts: 0, cutoff: f64::INFINITY, ..params };
+            // 時間が残っていなければ、最適とは言わず、緩い許容で閉じた分だけ下げた下界を返す
+            let lb = z - (params.rel_gap * z.abs()).max(params.abs_gap).max(1e-9 * z.abs().max(1.0));
+            let old = MipResult { status: MipStatus::TimeLimit, best_bound: old.best_bound.min(lb), ..old };
+            res[c] = Some(if left > 0.0 {
+                let (r, _) = solve_child(&comps[c].sub, o, child, None, old.x.clone());
+                record_comp(&r, o, params.submip);
+                merge(Some(old), r)
+            } else {
+                old
+            });
+        }
+    }
     // 写しに代表の解を写す。写した解が写した先で実行可能でなければ、その成分を残りの時間で解く
     if !infeasible {
         for d in 0..k {
@@ -635,7 +678,7 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
                     let left = wall_left(t0);
                     let child = MipParams { time_limit: left, tl_base: left, restarts: 0, cutoff: f64::INFINITY, chain_id: super::origchk::child_id(params.chain_id), ..params };
                     cur(d);
-                    rd = solve_child(&comps[d].sub, child, None, None).0;
+                    rd = solve_child(&comps[d].sub, 0.0, child, None, None).0;
                 }
             }
             res[d] = Some(rd);
@@ -651,27 +694,72 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
     Some(combine(p, &comps, res, constant, t0))
 }
 
+/// 成分の求解の許容の尺度。求解の中の許容 (相対ギャップ、刈りの 1e-9 など) は、解く問題の目的値の大きさに比例する。成分だけの目的値で測ると、
+/// 定数やほかの成分と打ち消し合う問題で緩すぎる: scripts/lp_fuzz_wide.py の MIP の種 5155 (WIDE_EQ=all) は定数 −4.6e10 が前処理で出て、
+/// 目的値 4.6e10 の成分が差 43 を「閉じた」とみなし、最適値 194.1 の問題で 235.9 を最適と返していた (analysis/wrongans_20261224)。
+/// 定数とほかの成分の今の値の和を目的の定数として渡すと、成分の求解の目的値は全体の目的値になる。渡すのは許容が厳しくなるとき
+/// (全体の値の大きさが成分の値の大きさより小さいとき) だけなので、打ち消し合いのない問題では何も変わらない。
+/// `ENOMOTO_MIP_COMPSCALE=0` で前の形
+struct Scale {
+    constant: f64,
+    /// 成分ごとに値を取る成分 (自分、写しなら代表)
+    rep: Vec<usize>,
+    tight: bool,
+}
+
+impl Scale {
+    /// 成分 `c` に渡す目的の定数 (渡さないなら 0)。`known(d)` は成分 `d` の今までの結果
+    fn offset_by<'a>(&self, c: usize, known: impl Fn(usize) -> Option<&'a MipResult>) -> f64 {
+        if !self.tight {
+            return 0.0;
+        }
+        let val = |d: usize| known(self.rep[d]).and_then(|r| r.objective);
+        let Some(z) = val(c) else { return 0.0 };
+        let mut o = self.constant;
+        for d in (0..self.rep.len()).filter(|&d| d != c) {
+            let Some(v) = val(d) else { return 0.0 };
+            o += v;
+        }
+        if o.is_finite() && (z + o).abs().max(1.0) < z.abs() { o } else { 0.0 }
+    }
+
+    fn offset(&self, c: usize, res: &[Option<MipResult>]) -> f64 {
+        self.offset_by(c, |d| res[d].as_ref())
+    }
+}
+
 /// 成分の求解の結果の値を、その成分の値として全体の暫定解の記録 ([`super::record_incumbent`]) に入れる (今の成分は呼び出し側が置いたもの)。
 /// 前処理だけで閉じた成分などは成分の求解の中で暫定解を記録しないことがあり、そのままでは全成分がそろわず、全体の値が段の終わりまで
 /// 記録されなかった (supportcase12 の 318 成分、analysis/hybrid_20261202 40 節)
-fn record_comp(r: &MipResult, submip: bool) {
+fn record_comp(r: &MipResult, off: f64, submip: bool) {
     if let (Some(z), false) = (r.objective, submip) {
-        super::record_incumbent(z);
+        super::record_incumbent(z + off);
     }
 }
 
 /// 成分を 1 つ解く (中では分け直さない)。`ticks` があればその手間を期限にする ([`crate::ticks::with_budget`])。`start` は最初の暫定解
-/// (成分の空間。[`super::RESTART_SOL`] で渡す)。返す 2 つ目の値は使った手間
-fn solve_child(sub: &MipProblem, child: MipParams, ticks: Option<f64>, start: Option<Vec<f64>>) -> (MipResult, f64) {
+/// (成分の空間。[`super::RESTART_SOL`] で渡す)。`off` が 0 でなければ目的の定数として足した問題を解き、結果からは引いて返す ([`Scale`])。
+/// 返す 2 つ目の値は使った手間
+fn solve_child(sub: &MipProblem, off: f64, child: MipParams, ticks: Option<f64>, start: Option<Vec<f64>>) -> (MipResult, f64) {
     let _g = ChildScope::enter();
     if let Some(x) = start {
         super::RESTART_SOL.with(|s| *s.borrow_mut() = Some(x));
     }
     let t0 = crate::ticks::total();
-    let r = match ticks {
+    let shifted = (off != 0.0).then(|| {
+        let mut q = sub.clone();
+        q.offset += off;
+        q
+    });
+    let sub = shifted.as_ref().unwrap_or(sub);
+    let mut r = match ticks {
         Some(b) => crate::ticks::with_budget(b, || super::solve_problem(sub, child, true)),
         None => super::solve_problem(sub, child, true),
     };
+    if off != 0.0 {
+        r.objective = r.objective.map(|z| z - off);
+        r.best_bound -= off;
+    }
     (r, crate::ticks::total() - t0)
 }
 

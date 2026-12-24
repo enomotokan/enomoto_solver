@@ -1865,6 +1865,11 @@ fn debug_presolve_witness(round: usize, label: &str, d: &[f64], a: &FaerCsr, b: 
     let mut see = |kind: &str, r: &[(usize, f64)], rhs: f64, eq: bool| {
         let act: f64 = r.iter().map(|&(j, v)| v * x[j]).sum();
         let viol = if eq { (act - rhs).abs() } else { act - rhs };
+        // `ENOMOTO_DEBUG_PRESOLVE_WITNESS_ALL`: 1e-9 を越えて破れる行を全部、誤差の表 ([`rowerr`]) の値と並べて出す
+        if viol > 1e-9 && env_str!("ENOMOTO_DEBUG_PRESOLVE_WITNESS_ALL").is_some() {
+            let err = rowerr::get(r.iter().copied());
+            eprintln!("WITROW {round} {label}: {kind} viol {viol:.2e} table {err:.2e} {r:?} rhs {rhs:e}");
+        }
         if viol > row.0 && r.len() > 1 {
             row = (viol, format!("{kind} {:?} rhs {rhs:e} act {act:e}", r));
         }
