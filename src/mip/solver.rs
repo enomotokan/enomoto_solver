@@ -903,6 +903,13 @@ enum BranchAction {
     Prune,
 }
 
+/// 試作 `ENOMOTO_MIP_POLISH_ROOT` (既定では使わない、analysis/polishroot_20261224): 受け取る場の研磨 ([`super::needs_polish`]) の LP を、温めた単体法の前に
+/// LP の前処理つきで解いてみる ([`super::polish_presolved_ext`]。整数を固定すると行の多くが 1 列の境界になる問題で LP が大きく縮む)。
+/// neos-873061 で根の LP の前の研磨 2 本が 278 秒かかり、根の LP が時間切れになっていた。`p` = 主の根の LP が解ける前だけ、`a` = いつも
+pub(super) fn polish_root(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_POLISH_ROOT").is_some_and(|v| v.contains(c))
+}
+
 /// `ENOMOTO_MIP_POLISH_WARM`: 木の中の研磨 (`ENOMOTO_MIP_POLISH_STRICT=2`) で受け入れた暫定解の印
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum WarmMark {
@@ -2172,6 +2179,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// `ENOMOTO_MIP_POLISH_WARM`: 研磨で値を確かめた暫定解のうち最良のもの (目的値は整数を固定した LP の値)。返す暫定解の値が確かでない
     /// ([`WarmMark::Unknown`]、または印がない) まま時間切れになったとき、こちらを返す (analysis/nattai_20261125 の 10 節)
     warm_verified: Option<(f64, Vec<f64>)>,
+    /// 試作 `ENOMOTO_MIP_POLISH_ROOT` ([`polish_root`]): 主の根の LP が解けたか (解けるまで LP の基底は研磨を温めるのに使えない)
+    root_lp_done: bool,
     /// 試作 `ENOMOTO_MIP_ROOTPAR_PH` の `b` ([`Solver::rph_join_polish`]): 根で別スレッドで回している研磨 (結果, 研磨した解) と、研磨にかけた解・見積りを足す前の目的値
     rph_bg: Option<(std::thread::JoinHandle<(super::WarmPolish, Vec<f64>)>, Vec<f64>, f64)>,
     /// 試作 `ENOMOTO_MIP_ROOTPAR_PH` の `i` ([`Solver::rph_inlp_polish`]): `resolve_continuous` の LP の中で続けて研磨した結果 (結果, 研磨した解, 研磨にかけた解)
@@ -10111,6 +10120,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         warm_rc: None,
         warm_mark: None,
         warm_verified: None,
+        root_lp_done: false,
         rph_bg: None,
         rph_inlp: None,
         rph_sb: None,
@@ -13196,8 +13206,24 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         if need {
                             super::NEED_POLISH[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         }
+                        // 試作 `ENOMOTO_MIP_POLISH_ROOT` ([`polish_root`]): まず前処理つきで解く (最後の研磨の既定と同じ道)。前処理の後の LP が研磨の LP より
+                        // 小さくならなければ解かずに戻り、下の温めた単体法で解く。`p` は主の根の LP が解ける前だけ、`a` はいつも
+                        let pre_root = !self.root_lp_done && !self.params.submip && self.snap.is_none();
+                        let presolved = if need && !diag_u && (polish_root('a') || (pre_root && polish_root('p'))) {
+                            let t = Instant::now();
+                            let r = super::polish_presolved_ext(&self.p, &mut x, z, self.deadline, true);
+                            if self.params.verbose {
+                                let how = match r { super::WarmPolish::Replaced(_) => "replaced", super::WarmPolish::Kept => "kept", super::WarmPolish::NotSolved => "not solved" };
+                                eprintln!("MIP: POLISH_ROOT p: presolved polish of {z:.10e}: {how} {:.3}s", t.elapsed().as_secs_f64());
+                            }
+                            Some(r).filter(|r| !matches!(r, super::WarmPolish::NotSolved))
+                        } else {
+                            None
+                        };
                         let r = if (warm == 3 && !need) || diag_u {
                             super::WarmPolish::NotSolved
+                        } else if let Some(r) = presolved {
+                            r
                         } else if let Some((r, xn, _)) = inlp {
                             if let super::WarmPolish::Replaced(_) = r {
                                 x = xn;
@@ -19455,6 +19481,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.snap.is_none() && !self.params.submip {
             super::phase_inc("root_lp", None);
         }
+        self.root_lp_done = true;
         if self.params.verbose {
             eprintln!("MIP: root LP {:.10e} ({} iters, {:.2}s)", root_obj, self.lp.total_iterations(), self.start.elapsed().as_secs_f64());
             // 根の LP の大きさ (PRESOLVE2 の比べ用、記録だけ): 行、固定でない列、それらの非零
