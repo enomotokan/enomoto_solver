@@ -1,0 +1,340 @@
+diff --git a/src/mip/mod.rs b/src/mip/mod.rs
+index cdf65a39df..c90f94130b 100644
+--- a/src/mip/mod.rs
++++ b/src/mip/mod.rs
+@@ -1545,6 +1545,7 @@ fn solve_mip_inner(
+         for (l, ns) in crate::simplex::slope_intercept_dual::xprof_take() {
+             eprintln!("XPROF {l:10} {:10.1} ms", ns as f64 / 1e6);
+         }
++        crate::simplex::luwhy::report();
+         // 木を分け合う従のスレッドの合計 (analysis/proofprop_20261123)
+         for (l, ns) in crate::simplex::slope_intercept_dual::xprof_workers_take() {
+             eprintln!("XPROFW {l:10} {:10.1} ms", ns as f64 / 1e6);
+diff --git a/src/simplex.rs b/src/simplex.rs
+index 8bab499abe..2f1108a49b 100644
+--- a/src/simplex.rs
++++ b/src/simplex.rs
+@@ -202,6 +202,7 @@ impl PriceDrop {
+ 
+ /// 基底の求解の心臓部 (FTRAN・BTRAN・FT 更新・再分解の判定)。主単体法と双対単体法で共有する。
+ mod basis_kernel;
++pub(crate) mod luwhy;
+ /// 傾き・切片二段解法 (実際の LP 求解本体)。
+ pub(crate) mod slope_intercept_dual;
+ /// 内点法 + クロスオーバー (Liu & Lu 2024) による求解 (`RootSolver::IpmCrossover`)。
+diff --git a/src/simplex/basis_kernel.rs b/src/simplex/basis_kernel.rs
+index 34f98d123a..bd7efd3979 100644
+--- a/src/simplex/basis_kernel.rs
++++ b/src/simplex/basis_kernel.rs
+@@ -853,9 +853,9 @@ pub(super) fn factorize_basis(
+         }
+     }
+     BASIS_OF.with(|b| *b.borrow_mut() = basis_of);
+-    let r = sparse_lu::factorize_diagonal(m, &rows)
+-        .map(sparse_lu::FtLu::new)
+-        .or_else(|| sparse_lu::factorize_reusing(m, &rows, prev));
++    let r = super::luwhy::factor(std, basis_pos, prev.is_some(), || {
++        sparse_lu::factorize_diagonal(m, &rows).map(sparse_lu::FtLu::new).or_else(|| sparse_lu::factorize_reusing(m, &rows, prev))
++    });
+     ROWS.with(|r| *r.borrow_mut() = rows);
+     // 試作 `ENOMOTO_LU_REFAC_BAL=t` ([`refac_bal_due`]): 分解 1 回の実際の秒と、分解し終えた時刻を因子に残す
+     r.map(|mut lu| {
+diff --git a/src/simplex/luwhy.rs b/src/simplex/luwhy.rs
+new file mode 100644
+index 0000000000..34f407ad92
+--- /dev/null
++++ b/src/simplex/luwhy.rs
+@@ -0,0 +1,76 @@
++//! 診断 (analysis/memlp_20261224 の 6 節、`ENOMOTO_MIP_XPROF` のときだけ): LU の分解し直しの理由別の回数・秒と、
++//! 同じ中身の基底 (列の並びと係数までビット単位で同じ) を前にも分解していたか、LU の複製・照合の秒。
++use std::cell::{Cell, RefCell};
++use std::collections::{HashMap, VecDeque};
++use std::sync::Mutex;
++use std::time::Instant;
++static ACC: Mutex<Vec<(String, u64, u128)>> = Mutex::new(Vec::new());
++thread_local! {
++    static WHY: Cell<&'static str> = const { Cell::new("other") };
++    static SEEN: RefCell<(HashMap<u128, u64>, VecDeque<u128>, u64)> = RefCell::new((HashMap::new(), VecDeque::new(), 0));
++}
++pub(crate) fn on() -> bool {
++    super::slope_intercept_dual::XPROF_ANY.load(std::sync::atomic::Ordering::Relaxed)
++}
++pub(crate) fn why(w: &'static str) {
++    WHY.with(|c| c.set(w));
++}
++pub(crate) fn add(k: String, t: Instant) {
++    let ns = t.elapsed().as_nanos();
++    let mut a = ACC.lock().unwrap();
++    match a.iter_mut().find(|e| e.0 == k) {
++        Some(e) => (e.1, e.2) = (e.1 + 1, e.2 + ns),
++        None => a.push((k, 1, ns)),
++    }
++}
++/// `f` の秒を札 `k` に足す
++pub(crate) fn timed<T>(k: &str, f: impl FnOnce() -> T) -> T {
++    if !on() {
++        return f();
++    }
++    let t = Instant::now();
++    let r = f();
++    add(k.to_string(), t);
++    r
++}
++/// 分解 1 回: `basis_of` (位置 → 列) の中身の印で前に分解したかを見て、理由と合わせて数える (印を作る秒は入れない)
++pub(crate) fn factor<T>(std: &super::StdForm, basis_pos: &[Option<usize>], prev: bool, f: impl FnOnce() -> T) -> T {
++    if !on() {
++        return f();
++    }
++    let mut b = vec![usize::MAX; std.n_rows];
++    for (j, p) in basis_pos.iter().enumerate() {
++        if let Some(p) = *p {
++            b[p] = j;
++        }
++    }
++    let mut h: u128 = 0x6c62272e07bb014262b821756295c58d ^ std.n_rows as u128;
++    let mut mix = |v: u64| h = (h ^ v as u128).wrapping_mul(0x0000000001000000000000000000013B).rotate_left(47);
++    for &j in b.iter().filter(|&&j| j != usize::MAX) {
++        for &(i, v) in std.cols.col(j) {
++            mix(i as u64);
++            mix(v.to_bits());
++        }
++        mix(u64::MAX);
++    }
++    let seen = SEEN.with(|s| {
++        let mut s = s.borrow_mut();
++        s.2 += 1;
++        let k = s.2;
++        match s.0.insert(h, k) {
++            None => "new",
++            Some(p) if k - p == 1 => "last",
++            Some(p) if k - p <= 64 => "le64",
++            Some(_) => "older",
++        }
++    });
++    let t = Instant::now();
++    let r = f();
++    add(format!("fac:{}:{}{}", WHY.with(|c| c.get()), seen, if prev { ":prev" } else { "" }), t);
++    r
++}
++pub(crate) fn report() {
++    for (k, n, ns) in ACC.lock().unwrap().iter() {
++        eprintln!("LUWHY {k} {n} {:.3}", *ns as f64 / 1e6);
++    }
++}
+diff --git a/src/simplex/mip_lp.rs b/src/simplex/mip_lp.rs
+index e471489f83..f71ce117cc 100644
+--- a/src/simplex/mip_lp.rs
++++ b/src/simplex/mip_lp.rs
+@@ -152,6 +152,8 @@ pub struct TwoStageLp {
+     lu: Option<Arc<super::lu::FtLu>>,
+     /// 直近の最適基底とその LU (次の warm start で分解を省く)。
+     lu_cache: Option<Arc<LuCache>>,
++    lu_why: &'static str,
++    lu_restored: bool,
+     /// 試作 `ENOMOTO_MIP_LU_EXTEND` ([`lu_extend_on`]): 行を外した・足したあと標準形を作り直すまでのあいだ持ち越す、今の基底に対する
+     /// 分解の列順・行順・fill の基準と、その基底 (行の追加・削除の中だけで使い、作り直しの直後に [`Self::lu_ext_finish`] が消費する)
+     lu_ext: Option<(Vec<usize>, Vec<usize>, usize, Vec<usize>)>,
+@@ -1192,6 +1194,8 @@ impl TwoStageLp {
+             obj_grid_on: false,
+             lu: None,
+             lu_cache: None,
++            lu_why: "none_first",
++            lu_restored: false,
+             lu_ext: None,
+             lu_ext_tree: false,
+             dse_cache: None,
+@@ -1303,6 +1307,7 @@ impl TwoStageLp {
+             crate::mip::nodeprof::count("lp_rebuild", self.rows.iter().map(|r| r.len() as u64).sum());
+         }
+         self.lu_cache = None;
++self.lu_why = "none_rows";
+         let (std, sigma) = Self::build_std(self.n, &self.rows, &self.row_lo, &self.row_up, &self.cost, &self.lo, &self.up, &self.shift);
+         self.std = std;
+         self.sigma = sigma;
+@@ -1446,6 +1451,7 @@ impl TwoStageLp {
+         self.rebuild();
+         self.lu = None;
+         self.lu_cache = None;
++self.lu_why = "none_rows";
+         self.lu_ext = None;
+         self.dse_cache = None;
+         self.status = None;
+@@ -1723,6 +1729,7 @@ impl TwoStageLp {
+                 self.basis = Some(nb);
+                 self.lu = None;
+                 self.lu_cache = None;
++self.lu_why = "none_primaldel";
+                 self.dse_cache = None;
+                 self.clear_memo();
+             }
+@@ -2325,6 +2332,7 @@ impl TwoStageLp {
+         }
+         self.basis = s.basis.clone();
+         self.lu_cache = s.lu_cache.clone();
++self.lu_restored = true; if self.lu_cache.is_none() { self.lu_why = "none_restored"; }
+         self.dse_cache = s.dse_cache.clone();
+         self.dse_age = s.dse_age;
+         self.x.clone_from(&s.x);
+@@ -2656,6 +2664,7 @@ impl TwoStageLp {
+                     self.basis = Some(b);
+                     self.lu = None;
+                     self.lu_cache = None;
++self.lu_why = "none_other";
+                     self.dse_cache = None;
+                     self.ray = None;
+                     self.intercept = None;
+@@ -2668,6 +2677,7 @@ impl TwoStageLp {
+                 self.basis = Some(b);
+                 self.lu = None;
+                 self.lu_cache = None;
++self.lu_why = "none_other";
+                 self.dse_cache = None;
+                 self.status = None;
+                 self.clear_memo();
+@@ -3027,6 +3037,7 @@ impl TwoStageLp {
+         self.basis = None;
+         self.lu = None;
+         self.lu_cache = None;
++self.lu_why = "none_other";
+         self.dse_cache = None;
+         self.resume_nb = None;
+         self.basis_nb = None;
+@@ -3071,6 +3082,7 @@ impl TwoStageLp {
+                 }
+                 self.basis = Some(b);
+                 self.lu_cache = None;
++self.lu_why = "none_other";
+                 self.dse_cache = None;
+                 self.resume_nb = None;
+                 self.clear_memo();
+@@ -3712,6 +3724,7 @@ impl TwoStageLp {
+         self.basis = Some(b);
+         self.lu = None;
+         self.lu_cache = None;
++self.lu_why = "none_other";
+         self.dse_cache = None;
+         self.resume_nb = None;
+         self.basis_nb = None;
+@@ -3995,6 +4008,7 @@ impl TwoStageLp {
+                 self.x.copy_from_slice(&xo);
+                 self.lu = None;
+                 self.lu_cache = None;
++self.lu_why = "none_other";
+                 self.dse_cache = None;
+                 self.status = None;
+                 self.clear_memo();
+@@ -4032,6 +4046,7 @@ impl TwoStageLp {
+         self.x.copy_from_slice(&xo);
+         self.lu = None;
+         self.lu_cache = None;
++self.lu_why = "none_other";
+         self.dse_cache = None;
+         self.status = None;
+         self.clear_memo();
+@@ -4210,6 +4225,7 @@ impl TwoStageLp {
+         self.basis = Some(b);
+         self.lu = None;
+         self.lu_cache = None;
++self.lu_why = "none_other";
+         self.dse_cache = None;
+         self.ray = None;
+         self.status = Some(LpStatus::Optimal);
+@@ -4352,6 +4368,12 @@ impl TwoStageLp {
+                 // 同じ基底の LU が手元にあれば渡す (分解を省く)。LU は求解で更新されるので所有権を渡す
+                 // (状態の保存や `self.lu` と共有中なら複製する)
+                 self.lu = None;
++                let rs = std::mem::replace(&mut self.lu_restored, false);
++                super::luwhy::why(match &self.lu_cache {
++                    None => self.lu_why,
++                    Some(c) if c.basis == b => if rs { "cap_restored" } else { "cap" },
++                    Some(_) => if rs { "diffb_restored" } else { "diffb" },
++                });
+                 match self.lu_cache.take() {
+                     // Forrest-Tomlin の更新が積み重なった LU は FTRAN/BTRAN が遅いので、分解し直させる
+                     // (主ループの上限 3m に任せると、再分解は減るがノードの処理数はかえって減った)
+@@ -4370,7 +4392,7 @@ impl TwoStageLp {
+                             Ok(c) => (c.lu, c.d),
+                             Err(c) => (c.lu.clone(), if warm_d { c.d.clone() } else { None }),
+                         };
+-                        sid::set_warm_lu(Some(Arc::try_unwrap(lu).unwrap_or_else(|lu| (*lu).clone())));
++                        sid::set_warm_lu(Some(Arc::try_unwrap(lu).unwrap_or_else(|lu| super::luwhy::timed("clone", || (*lu).clone()))));
+                         // 前回の求解の最終の被約費用は使わない: 主ループが増分で保つ値は求解をまたぐと誤差が積もり
+                         // (相対 1e-4 程度)、価格付けしない固定列の値は更新されないので、双対実行可能性の判定を誤る
+                         if warm_d {
+@@ -4447,8 +4469,9 @@ impl TwoStageLp {
+                 }
+                 r
+             }
+-            _ => sid::solve_slope_intercept_dual(&self.std, &opts),
++            _ => { super::luwhy::why("cold"); sid::solve_slope_intercept_dual(&self.std, &opts) }
+         };
++        super::luwhy::why("tableau");
+         sid::xprof("wrapper");
+         // 解・双対・基底が変わる (非最適で終わっても双対は変わりうる)
+         self.clear_memo();
+@@ -4483,6 +4506,7 @@ impl TwoStageLp {
+         self.intercept = None;
+         sid::request_lu(false);
+         self.lu_cache = None;
++self.lu_why = "none_nonopt";
+         self.iters += sid::ext_iterations() - it0;
+         if let Some((k, pit)) = DEL_PENDING.with(|c| c.take()) {
+             eprintln!("PRIMAL_DEL_NEXT: {k} rows with a nonbasic slack removed: primal {pit} + next solve {} iterations", sid::ext_iterations() - it0);
+@@ -4705,6 +4729,7 @@ impl TwoStageLp {
+             if v.contains("nolu") {
+                 self.lu = None;
+                 self.lu_cache = None;
++self.lu_why = "none_other";
+             }
+             if v.contains("nodse") {
+                 self.dse_cache = None;
+@@ -4741,6 +4766,7 @@ impl TwoStageLp {
+         self.basis = None;
+         self.lu = None;
+         self.lu_cache = None;
++self.lu_why = "none_other";
+         self.dse_cache = None;
+         self.resume_nb = None;
+         self.basis_nb = None;
+@@ -5257,6 +5283,7 @@ impl TwoStageLp {
+         self.basis = Some(basis);
+         self.lu = None;
+         self.lu_cache = None;
++self.lu_why = "none_other";
+         self.dse_cache = None;
+         self.status = None;
+         self.ray = None;
+diff --git a/src/simplex/slope_intercept_dual.rs b/src/simplex/slope_intercept_dual.rs
+index 4d509536ce..f7d2d65a6f 100644
+--- a/src/simplex/slope_intercept_dual.rs
++++ b/src/simplex/slope_intercept_dual.rs
+@@ -1803,7 +1803,7 @@ thread_local! {
+ }
+ 
+ /// どれかのスレッドで区間計時を有効にしたことがあるか (偽なら `xprof`/`xcount` はスレッド局所変数に触れずに戻る)。
+-static XPROF_ANY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++pub(crate) static XPROF_ANY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+ 
+ /// 診断用: 区間計時を有効/無効にする (有効にすると累計を消す)。
+ pub(crate) fn xprof_enable(on: bool) {
+@@ -2496,7 +2496,11 @@ fn warm_start_basis(
+     let mut repaired_wb_used = false;
+     let mut wb = wb;
+     let lu = match WARM_LU.with(|w| w.borrow_mut().take()) {
+-        Some(l) if warm_lu_matches(std, wb, &l) => *l,
++        Some(l) if super::luwhy::timed("check", || {
++            let ok = warm_lu_matches(std, wb, &l);
++            if !ok { super::luwhy::why("checkfail"); }
++            ok
++        }) => *l,
+         _ if warm_sing_repair() => {
+             // 試作 (既定オフ): 渡した基底の LU が特異なら丸ごと捨てず、ピボットの取れなかった基底列だけを残りの行の
+             // スラックに差し替える (HiGHS の rank deficiency の扱い、[`super::basis_kernel::factorize_basis_repair`])。
+@@ -5355,6 +5359,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
+         }
+     };
+     xprof("setup_lu");
++    super::luwhy::why("main");
+ 
+     // 被約費用 `d`(Huangfu & Hall §2.2.3 の update-dual で増分維持)。列のコストは `M` に
+     // 依存しない(依存するのは境界だけ)ので `d` は通常の `f64` 配列。全スラック基底では
