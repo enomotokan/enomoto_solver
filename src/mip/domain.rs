@@ -1562,8 +1562,28 @@ impl Domain {
             self.cont_frac = Some(bigmprop_frac());
         }
         let mut cap = 0.0f64;
+        // 締まらない列の早い見切り: |a| × 幅が走る側の余裕以下なら、候補の値は今の境界より緩いので、割り算も呼び出しもせずに飛ばす
+        // (`dcap` と同じ理屈と条件。丸めの誤差が効きうる行・整数でない境界の整数列・大 M の行では使わない)。余裕は境界を動かしうる呼び出しの後で取り直す
+        let quick = !self.dcap.is_empty() && !self.nonint && by == 0 && {
+            let fin = |b: f64| if b.is_finite() { b.abs() } else { 0.0 };
+            (2.0 * (self.min_act[i].abs() + self.max_act[i].abs()) + fin(up_r) + fin(lo_r)) * 1e-15 <= 1e-10 * self.row_amin[i]
+        };
+        let room = |d: &Self| -> f64 {
+            if !quick {
+                return -1.0;
+            }
+            let u = if !use_up { f64::INFINITY } else if d.min_inf[i] == 0 { up_r - d.min_act[i] } else { -1.0 };
+            let l = if !use_lo { f64::INFINITY } else if d.max_inf[i] == 0 { d.max_act[i] - lo_r } else { -1.0 };
+            u.min(l)
+        };
+        let mut slack = room(self);
         for k in 0..row.len() {
             let (j, a) = row[k];
+            let w = a.abs() * (self.up[j] - self.lo[j]);
+            if w <= slack {
+                cap = cap.max(w);
+                continue;
+            }
             if by == j + 1 && bigmprop('y') && self.lo[j] < self.up[j] {
                 // y を、M で割らずに、y を効く値に置いた行の破れで決める (行の許容は y を置いた後の右辺の大きさで取る)
                 if !self.bigm_fix_y(p, i, j, a, use_up, use_lo) {
@@ -1624,6 +1644,7 @@ impl Domain {
                 }
             }
             cap = cap.max(a.abs() * (self.up[j] - self.lo[j]));
+            slack = room(self);
         }
         self.cont_frac = saved_frac;
         if !self.dcap.is_empty() && by == 0 {
@@ -3409,7 +3430,7 @@ pub(crate) const HUGE_ACT: f64 = 1e15;
 /// ほかの列の境界を誤って締め、正しい解を切り落としていた (fuzz_rcbig の big、既定で 300 問に 4 問の誤答)
 #[inline]
 pub(crate) fn act_fin(c: f64) -> bool {
-    c.is_finite() && (c.abs() <= HUGE_ACT || !hugeact_on())
+    c.abs() <= HUGE_ACT || (c.is_finite() && !hugeact_on())
 }
 
 /// [`Domain::update_activity_mark`] で、外した項の差分の桁落ちの見積もり (項の大きさ × 計算機イプシロン) がこれを越えたら、その行の活動量を
@@ -3434,6 +3455,10 @@ fn actcomp_on() -> bool {
 /// 補償つきの足し算 (two-sum): `act + err` に `x` を足し、`act` に主の値、`err` に丸めの誤差を残す
 #[inline]
 fn comp_add(act: &mut f64, err: &mut f64, x: f64) {
+    // 0 を足すだけなら (0-1 列の片側はいつもそう)、主の値に誤差が畳み込まれている限り下の計算は何も変えない
+    if x == 0.0 && *act + *err == *act {
+        return;
+    }
     let t = *act + x;
     let bp = t - *act;
     *err += (*act - (t - bp)) + (x - bp);
