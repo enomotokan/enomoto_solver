@@ -27,7 +27,8 @@ D = [d for d in R.values() if "def" in d]; mean = lambda v: sum(v) / len(v)
 for a in arms:
     E = [d for d in D if ok(d, a)]; v = [dl(d, a) for d in E]
     if v: print(a, len(v), "%+.3f %+.3f %+.3f %+.3f" % (mean(v), mean([x / frac(d) for x, d in zip(v, E)]), min(v), max(v)))
-print("\n問題ごとに最良の腕 (既定・半分・2 倍) を選べたとき: 組 問題の数 全体の % LP の %")
-for g in ("g1", "g2", "g3"):
-    E = [d for d in D if ok(d, g + "h") or ok(d, g + "d")]; v = [min([0] + [dl(d, g + c) for c in "hd" if ok(d, g + c)]) for d in E]
-    print(g, len(v), "%+.3f %+.3f" % (mean(v), mean([x / frac(d) for x, d in zip(v, E)])))
+if len(sys.argv) <= 2:
+    print("\n問題ごとに最良の腕 (既定・半分・2 倍) を選べたとき: 組 問題の数 全体の % LP の %")
+    for g in ("g1", "g2", "g3"):
+        E = [d for d in D if ok(d, g + "h") or ok(d, g + "d")]; v = [min([0] + [dl(d, g + c) for c in "hd" if ok(d, g + c)]) for d in E]
+        print(g, len(v), "%+.3f %+.3f" % (mean(v), mean([x / frac(d) for x, d in zip(v, E)])))

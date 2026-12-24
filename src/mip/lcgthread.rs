@@ -1190,7 +1190,7 @@ pub(crate) fn spawn(
     let dl_l = if super::dlstrict('l') { deadline } else { None };
     let th = std::thread::Builder::new()
         .name("lcg".into())
-        .spawn(move || crate::cancel::with_deadline(dl_l, move || {
+        .spawn(crate::mip::domain::own(move || crate::cancel::with_deadline(dl_l, move || {
             // [`lcghalt`]: 木の側の止める合図をこのスレッドの止める合図にする (このスレッドはこの仕事だけをして終わるので戻さない)
             if lcghalt() {
                 crate::cancel::install_halt(sh2.halt.clone());
@@ -1771,7 +1771,7 @@ pub(crate) fn spawn(
                 // 「search」は今の LCG の探索、「rounds」は腕 4 の回 (問題ごとの時間の割合はこの秒)
                 eprintln!("MIP: RUINLM (LCG thread): {}; {}", ru.line(), rpick.line());
             }
-        }))
+        })))
         .expect("LCG のスレッドを起こせない");
     Some(Handle { sh, th: Some(th), _mg: mg })
 }

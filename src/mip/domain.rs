@@ -393,7 +393,7 @@ impl Domain {
             min_act: vec![0.0; p.m],
             min_err: if actcomp_on() { vec![0.0; p.m] } else { Vec::new() },
             max_err: if actcomp_on() { vec![0.0; p.m] } else { Vec::new() },
-            round_err: careful(tunable!("ENOMOTO_T_MIP_ROUND_ERR", 1usize, usize)).then(|| row_round_err(p)).flatten().or_else(|| tagged_row_err(p)),
+            round_err: max_row_err(careful(tunable!("ENOMOTO_T_MIP_ROUND_ERR", 1usize, usize)).then(|| row_round_err(p)).flatten(), int_row_err(p, tagged_row_err(p))),
             min_inf: vec![0; p.m],
             max_act: vec![0.0; p.m],
             max_inf: vec![0; p.m],
@@ -3197,6 +3197,46 @@ pub(crate) fn row_round_err(p: &MipProblem) -> Option<std::sync::Arc<Vec<f64>>> 
     wide.then(|| std::sync::Arc::new(v))
 }
 
+/// 行ごとに大きい方。慎重な確かめの間に [`row_round_err`] だけを使うと、前処理で桁落ちした行の誤差 ([`tagged_row_err`]、今の行の大きさからは
+/// 見えない) が抜け、かえって誤る (scripts/lp_fuzz_wide.py の MIP の種 650。並行する別の問題の解き直しの間に起きた)
+fn max_row_err(a: Option<std::sync::Arc<Vec<f64>>>, b: Option<std::sync::Arc<Vec<f64>>>) -> Option<std::sync::Arc<Vec<f64>>> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(std::sync::Arc::new(a.iter().zip(b.iter()).map(|(x, y)| x.max(*y)).collect())),
+        (a, b) => a.or(b),
+    }
+}
+
+/// `ENOMOTO_T_MIP_INT_ROWERR` (2026-12-24 から既定、`=0` で切。種 3545): 活動量の丸めだけで、整数列の境界の候補が整数の丸めの余裕 [`FEASTOL`] を越えてずれうる行に、その丸めの
+/// 上界を付ける (`tagged` があれば行ごとに大きい方)。ほかの行は 0 で、1 本もなければ `tagged` のまま (ふつうの問題は変わらない)
+fn int_row_err(p: &MipProblem, tagged: Option<std::sync::Arc<Vec<f64>>>) -> Option<std::sync::Arc<Vec<f64>>> {
+    if tunable!("ENOMOTO_T_MIP_INT_ROWERR", 1usize, usize) == 0 {
+        return tagged;
+    }
+    let fin = |b: f64| if b.is_finite() { b.abs() } else { 0.0 };
+    let mut out: Vec<f64> = Vec::new();
+    for i in 0..p.m {
+        let (mut s, mut small) = (fin(p.row_lo[i]).max(fin(p.row_up[i])), f64::INFINITY);
+        for &(j, a) in &p.rows[i] {
+            let t = a.abs() * fin(p.col_lo[j]).max(fin(p.col_up[j]));
+            if act_fin(t) {
+                s += t;
+            }
+            if a != 0.0 && p.is_int[j] && p.col_lo[j] < p.col_up[j] {
+                small = small.min(a.abs());
+            }
+        }
+        let e = f64::EPSILON * s;
+        if e > FEASTOL * small {
+            if out.is_empty() {
+                out = tagged.as_ref().map_or_else(|| vec![0.0; p.m], |t| t.to_vec());
+            }
+            out[i] = out[i].max(e);
+            crate::presolve::rowerr::count(6);
+        }
+    }
+    if out.is_empty() { tagged } else { Some(std::sync::Arc::new(out)) }
+}
+
 /// `ENOMOTO_T_ROWERR` (既定): 前処理の代入で桁落ちした行の誤差 ([`crate::presolve::rowerr`])。1 本もなければ `None`
 fn tagged_row_err(p: &MipProblem) -> Option<std::sync::Arc<Vec<f64>>> {
     use crate::presolve::rowerr;
@@ -3209,31 +3249,64 @@ fn tagged_row_err(p: &MipProblem) -> Option<std::sync::Arc<Vec<f64>>> {
     (k > 0).then(|| std::sync::Arc::new(v))
 }
 
-/// 慎重な解き直しの中にいる呼び出しの数 ([`Careful`])
-static CAREFUL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+thread_local! {
+    /// このスレッドが働いている求解が、慎重な解き直しの中か ([`Careful`])。`None` は求解の外、または印を引き継がずに立てたスレッド ([`own`] の付け忘れ)
+    static CAREFUL: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
 
 /// 慎重な解き直しの印 (作ってから落とすまで)。証明できない「実行不能」を前処理なしで解き直す間 ([`super::solve_mip_inner`] の INFCHK) だけ、
 /// 行の伝播の丸め ([`row_round_err`]) と葉の LP の証明の余裕 (`leaf_farkas_marginal`) を確かめる。ふだんから効かせると、係数の範囲の広い
-/// 普通の問題 (P58 の ran14x18-disj-8、係数 3e-9〜264) の道筋が変わるため。前処理の途中や再スタートで作り直した問題・手伝いのスレッドにも
-/// 届くよう、問題の欄でなくプロセスで 1 つの数にする (同時に別の問題を解いていれば、範囲の広いものだけがその間慎重になる)
-pub(crate) struct Careful;
+/// 普通の問題 (P58 の ran14x18-disj-8、係数 3e-9〜264) の道筋が変わるため。
+///
+/// 印は求解の持ち物: 求解を始めたスレッドに置き、手伝いのスレッドには立てる時に [`own`] で写す。はじめはプロセスで 1 つの数だったので、同じ
+/// プロセスで並行する別の求解の解き直しで途中から値が変わり、答えが左右された (scripts/lp_fuzz_wide.py の MIP の種 650・804)
+pub(crate) struct Careful(Option<bool>);
 
 impl Careful {
+    /// 慎重な解き直しに入る
     pub(crate) fn new() -> Self {
-        CAREFUL.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Careful
+        Self::set(Some(true))
+    }
+    /// 求解の入口 ([`super::solve_mip`])。入れ子なら外側の印を引き継ぐ
+    pub(crate) fn enter_solve() -> Self {
+        Self::set(Some(CAREFUL.with(|c| c.get()).unwrap_or(false)))
+    }
+    fn set(v: Option<bool>) -> Self {
+        Careful(CAREFUL.with(|c| c.replace(v)))
     }
 }
 
 impl Drop for Careful {
     fn drop(&mut self) {
-        CAREFUL.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        CAREFUL.with(|c| c.set(self.0));
+    }
+}
+
+/// 別のスレッドで走らせる仕事 `f` を包み、今のスレッドの求解の持ち物を引き継がせる: 印 ([`Careful`])、スレッド数、前処理で桁落ちした行の誤差の表の写し
+/// ([`crate::presolve::rowerr`]。空ならただの印。写さないと、手伝いのスレッドで作る `Domain` が誤差を知らない)。`mip` の中で `spawn`・`install` する時は必ず通す
+/// (付け忘れは診断 `ENOMOTO_DEBUG_ROWERR` の `unowned` に出る)
+pub(crate) fn own<R>(f: impl FnOnce() -> R) -> impl FnOnce() -> R {
+    let v = CAREFUL.with(|c| c.get());
+    let tab = crate::presolve::rowerr::snapshot();
+    let nth = super::solver::MIP_THREADS_SOLVE.with(|c| c.get());
+    move || {
+        let _c = Careful::set(v);
+        let _t = crate::presolve::rowerr::Carried::enter(tab);
+        let prev = super::solver::MIP_THREADS_SOLVE.with(|c| c.replace(nth));
+        let r = f();
+        super::solver::MIP_THREADS_SOLVE.with(|c| c.set(prev));
+        r
     }
 }
 
 /// 印の値 `mode` (0 使わない、1 解き直しの間だけ、2 常に) で、慎重な確かめを今するか
 pub(crate) fn careful(mode: usize) -> bool {
-    mode >= 2 || mode == 1 && CAREFUL.load(std::sync::atomic::Ordering::SeqCst) > 0
+    mode >= 2
+        || mode == 1
+            && CAREFUL.with(|c| c.get()).unwrap_or_else(|| {
+                crate::presolve::rowerr::count(10);
+                false
+            })
 }
 
 /// 係数の範囲が広い問題か: 1 つの列の許容 [`FEASTOL`] の誤差が、行の連鎖でほかの列を 1 以上動かしうる (問題全体の係数の比が 1e6 以上)、
