@@ -9572,7 +9572,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         obj_lat_mask,
         obj_lat_hnf,
         start,
-        cpu0: super::cap_clock(),
+        cpu0: super::separation::cap_clock_sep(),
         sstat: super::separation::SepStats { tdd: if super::treedepth::on() && !params.submip { Some(Box::default()) } else { None }, ..Default::default() },
         bigmcyc_in_root: false,
         accepting_start: false,
@@ -23456,8 +23456,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // `ENOMOTO_MIP_NODELP_BFRT_GROUP=h` (既定): 重いと分かったら (段は既定の `g` と同じ) 印を立てる
                 // (ノードの LP が `ENOMOTO_T_MIP_NODELP_BG_MIN` (既定 16) 回に満たないうちは決めない。0 回の平均は 1000 と読まれるため)
                 if nodelp_bfrt_group_heavy() && !self.nbg_heavy && node.depth > 0 && !self.params.submip
-                    && self.node_lps >= tunable!("ENOMOTO_T_MIP_NODELP_BG_MIN", crate::noconst::or(crate::noconst::Nc::Nbg, 1, 16u64), u64)
-                    && self.avg_node_iters() as f64 >= tunable!("ENOMOTO_T_MIP_NODELP_HEAVY", crate::noconst::or(crate::noconst::Nc::Nbg, 0.0, 100.0), f64)
+                    && self.node_lps >= tunable!("ENOMOTO_T_MIP_NODELP_BG_MIN", crate::noconst::or(crate::noconst::Nc::BgMin, 1, 16u64), u64)
+                    && self.avg_node_iters() as f64 >= tunable!("ENOMOTO_T_MIP_NODELP_HEAVY", crate::noconst::or(crate::noconst::Nc::Heavy, 0.0, 100.0), f64)
                 {
                     self.nbg_heavy = true;
                 }
@@ -23501,7 +23501,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let (_nl_h2, _nl_pert) = match nodelp_perturb_mode() {
                     // `h` で `gz` を使う LP は摂動・前向きの Harris を使わない
                     Some(_) if nbg_h => (None, NodePerturbScope::new(0)),
-                    Some(mode) if !mode.contains('g') || self.avg_node_iters() as f64 >= tunable!("ENOMOTO_T_MIP_NODELP_HEAVY", crate::noconst::or(crate::noconst::Nc::Nbg, 0.0, 100.0), f64) => (
+                    Some(mode) if !mode.contains('g') || self.avg_node_iters() as f64 >= tunable!("ENOMOTO_T_MIP_NODELP_HEAVY", crate::noconst::or(crate::noconst::Nc::Heavy, 0.0, 100.0), f64) => (
                         mode.contains('h').then(|| crate::simplex::slope_intercept_dual::Harris2Scope::new(Some("t"))),
                         NodePerturbScope::new(if mode.contains('P') { 2 } else if mode.contains('p') { 1 } else { 0 }),
                     ),

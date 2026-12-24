@@ -1,0 +1,207 @@
+diff --git a/src/mip/mod.rs b/src/mip/mod.rs
+index f2256f8bf6..ddaa323c87 100644
+--- a/src/mip/mod.rs
++++ b/src/mip/mod.rs
+@@ -1548,6 +1548,7 @@ fn solve_mip_inner(
+         for (l, ns) in crate::simplex::slope_intercept_dual::xprof_take() {
+             eprintln!("XPROF {l:10} {:10.1} ms", ns as f64 / 1e6);
+         }
++        crate::simplex::waste::report();
+         // 木を分け合う従のスレッドの合計 (analysis/proofprop_20261123)
+         for (l, ns) in crate::simplex::slope_intercept_dual::xprof_workers_take() {
+             eprintln!("XPROFW {l:10} {:10.1} ms", ns as f64 / 1e6);
+diff --git a/src/simplex.rs b/src/simplex.rs
+index 8bab499abe..0d52e2eda7 100644
+--- a/src/simplex.rs
++++ b/src/simplex.rs
+@@ -202,6 +202,7 @@ impl PriceDrop {
+ 
+ /// 基底の求解の心臓部 (FTRAN・BTRAN・FT 更新・再分解の判定)。主単体法と双対単体法で共有する。
+ mod basis_kernel;
++pub(crate) mod waste;
+ /// 傾き・切片二段解法 (実際の LP 求解本体)。
+ pub(crate) mod slope_intercept_dual;
+ /// 内点法 + クロスオーバー (Liu & Lu 2024) による求解 (`RootSolver::IpmCrossover`)。
+@@ -2449,6 +2450,7 @@ impl DseState {
+         // 作業 #10 (J): 下限は関数の入口で 1 回だけ読む (ループ内の `tunable!` は `OnceLock` の atomic 読み出しで、
+         // 毎要素の分岐とベクトル化の妨げになっていた)。値は同じ。
+         let floor = tunable!("ENOMOTO_T_STEEPEST_EDGE_FLOOR", STEEPEST_EDGE_FLOOR, f64);
++        waste::add(waste::K::dse, alpha.iter().filter(|v| **v != 0.0).count());
+         let wp_old = rho_p.iter().map(|v| v * v).sum::<f64>().max(floor);
+         let update_one = |i: usize, w_i: &mut f64| {
+             if i == p {
+@@ -2480,6 +2482,7 @@ impl DseState {
+         let floor = tunable!("ENOMOTO_T_STEEPEST_EDGE_FLOOR", STEEPEST_EDGE_FLOOR, f64);
+         let pivot = alpha[p];
+         let wp_old = wp_old.max(floor);
++        waste::add(waste::K::dse, rows.len());
+         for &i in rows {
+             let i = i as usize;
+             let ratio = alpha[i] / pivot;
+diff --git a/src/simplex/lu.rs b/src/simplex/lu.rs
+index 5a25e7cf26..30f955b2f3 100644
+--- a/src/simplex/lu.rs
++++ b/src/simplex/lu.rs
+@@ -3932,6 +3932,8 @@ impl EtaFile {
+         if len == ETA_DENSE {
+             let de = &self.dense[start as usize];
+             let data = &de.data;
++            super::waste::add(super::waste::K::dot_el, data.len());
++            super::waste::add(super::waste::K::dot_nz, dense[de.lo..].iter().take(data.len()).filter(|v| **v != 0.0).count());
+             let dd: f64 = data.iter().zip(dense[de.lo..].iter()).map(|(&v, &d)| v * d).sum();
+             if de.sp_len == 0 {
+                 return dd;
+@@ -3941,6 +3943,11 @@ impl EtaFile {
+             return sp + dd;
+         }
+         let (idx, val) = self.seg(k);
++        super::waste::add(super::waste::K::dot_el, idx.len());
++        let nz = idx.iter().filter(|&&i| dense[i as usize] != 0.0).count();
++        super::waste::add(super::waste::K::dot_nz, nz);
++        super::waste::add(super::waste::K::dots, 1);
++        super::waste::add(super::waste::K::dots_nz, (nz > 0) as usize);
+         idx.iter().zip(val.iter()).map(|(&i, &v)| v * dense[i as usize]).sum()
+     }
+ 
+@@ -3950,6 +3957,7 @@ impl EtaFile {
+         let (start, len) = self.span[k];
+         if len == ETA_DENSE {
+             let de = &self.dense[start as usize];
++            super::waste::add(super::waste::K::axpy_dn, de.data.len());
+             if de.sp_len != 0 {
+                 let (s, e) = (de.sp_start as usize, de.sp_start as usize + de.sp_len as usize);
+                 for (&i, &v) in self.idx[s..e].iter().zip(self.val[s..e].iter()) {
+@@ -3962,6 +3970,7 @@ impl EtaFile {
+             return;
+         }
+         let (idx, val) = self.seg(k);
++        super::waste::add(super::waste::K::axpy_sp, idx.len());
+         for (&i, &v) in idx.iter().zip(val.iter()) {
+             dense[i as usize] += alpha * v;
+         }
+@@ -7338,6 +7347,8 @@ impl FtLu {
+     /// [`tiny_drop`] 未満は 0 にする。
+     #[inline]
+     fn permute_out(&self, scratch: &[f64], out: &mut [f64]) -> usize {
++        super::waste::add(super::waste::K::perm_el, self.base.m);
++        super::waste::add(super::waste::K::perm_nz, scratch[..self.base.m].iter().filter(|v| **v != 0.0).count());
+         let mut nnz = 0usize;
+         let tiny = if tiny_hs_rel() { tiny_drop().max(1e-14 * (0..self.base.m).map(|q| (scratch[q] / if self.u_zero_skip && self.single_piv[q] != 0.0 { self.single_piv[q] } else { 1.0 }).abs()).fold(0.0, f64::max)) } else { tiny_out() };
+         let m = self.base.m;
+diff --git a/src/simplex/mip_lp.rs b/src/simplex/mip_lp.rs
+index e471489f83..174d5a3941 100644
+--- a/src/simplex/mip_lp.rs
++++ b/src/simplex/mip_lp.rs
+@@ -4618,6 +4618,15 @@ impl TwoStageLp {
+             h[j] = if at(v, lo) { -1 } else if at(v, up) { 1 } else { 0 };
+         }
+         // スラック s_i = b_i - σ_i a_i x (元の空間で): 0 なら下限、上限 (範囲行の幅) なら上限
++        if self.act_memo.get().is_none() {
++            let bs: std::collections::HashSet<usize> = self.basis.iter().flatten().copied().collect();
++            super::waste::add(super::waste::K::hint_calls, 1);
++            for i in 0..m {
++                let k = self.rows[i].len();
++                super::waste::add(super::waste::K::hint_el, k);
++                if !bs.contains(&(n + i)) { super::waste::add(super::waste::K::hint_nb_el, k); }
++            }
++        }
+         let acts = self.row_activities_ref();
+         for i in 0..m {
+             let act = acts[i];
+@@ -4929,6 +4938,7 @@ impl TwoStageLp {
+ 
+     /// [`Self::row_activities`] の参照 (同じ解で何度呼んでも 1 回だけ計算する)。
+     pub fn row_activities_ref(&self) -> &[f64] {
++        if self.act_memo.get().is_none() { super::waste::add(super::waste::K::act_other_el, self.rows.iter().map(|r| r.len()).sum()); }
+         self.act_memo.get_or_init(|| self.rows.iter().map(|r| r.iter().map(|&(j, a)| a * self.x[j]).sum()).collect())
+     }
+ 
+diff --git a/src/simplex/slope_intercept_dual.rs b/src/simplex/slope_intercept_dual.rs
+index 4d509536ce..4baaee88d6 100644
+--- a/src/simplex/slope_intercept_dual.rs
++++ b/src/simplex/slope_intercept_dual.rs
+@@ -4074,6 +4074,8 @@ fn deviation_flat(noise: bool, lower: f64, upper: f64, x: f64, xs: f64, tol: f64
+ #[inline]
+ #[allow(clippy::too_many_arguments)]
+ fn refresh_row(rows: &mut InfeasibleRows, dev_cache: &mut RowDevCache, row_bounds: &RowBounds, x_b_base: &[f64], x_b_slope: &[f64], i: usize) {
++    super::waste::add(super::waste::K::refresh, 1);
++    super::waste::add(super::waste::K::refresh_inf, (rows.contains(i) || row_bounds.deviation(x_b_base, x_b_slope, i).is_some()) as usize);
+     // S10 の高速経路: 傾き 0 の行(ほぼ全行)が実行可能([`deviation_flat`] の 2 判定がともに偽)
+     // なら、結果の組を作らずメンバーシップを外すだけ。同じ値に同じ判定なのでビット同一。
+     if x_b_slope[i] == 0.0 {
+@@ -4373,6 +4375,7 @@ fn width_plain(std: &StdForm, j: usize) -> f64 {
+ /// 引数: `active_cost` は摂動済みコスト、`cb_buf`/`scratch`/`y_buf` は長さ `m` の作業領域
+ /// (`y_buf` には `y = B^-T c_B` が残る)、`d` は出力(長さ `n_total`)。
+ fn fresh_d_into(std: &StdForm, lu: &sparse_lu::FtLu, basis: &[usize], basis_pos: &[Option<usize>], active_cost: &[f64], cb_buf: &mut [f64], scratch: &mut [f64], y_buf: &mut [f64], d: &mut [f64]) {
++    super::waste::add(super::waste::K::freshd_el, std.cols.nnz());
+     for i in 0..std.n_rows {
+         cb_buf[i] = active_cost[basis[i]];
+     }
+@@ -5052,6 +5055,8 @@ impl PriceMat {
+     }
+ 
+     fn build(std: &StdForm, nb_status: &[Option<NbStatus>], nonbasic_only: bool) -> Option<PriceMat> {
++        super::waste::add(super::waste::K::builds, 1);
++        super::waste::add(super::waste::K::build_el, std.rows.nnz());
+         let m = std.n_rows;
+         let n_total = std.n_total;
+         let mut start: Vec<usize> = Vec::with_capacity(m + 1);
+@@ -7073,6 +7078,14 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
+             }
+         });
+         last_price_entries = n_entries;
++        super::waste::add(super::waste::K::iter, 1);
++        super::waste::add(super::waste::K::big_it, BIG as usize);
++        super::waste::add(super::waste::K::price_el, n_entries);
++        super::waste::add(super::waste::K::price_rows, last_rho_nnz);
++        super::waste::add(super::waste::K::touched, touched_cols.len());
++        super::waste::add(super::waste::K::dense_it, price_dense_now as usize);
++        if rho_list_len.is_none() { super::waste::add(super::waste::K::rho_scan, m); super::waste::add(super::waste::K::rho_scan_nz, last_rho_nnz); }
++        super::waste::add(super::waste::K::chuzr_el, if shortlist_ready || chuzr_heap_ready { 0 } else { infeasible_rows.rows.len() });
+         // 診断(`ENOMOTO_PROF_PHASES_EXT_WORK`): PRICE の作業量を集計する。
+         if profile_work {
+             use std::sync::atomic::Ordering::Relaxed;
+@@ -7253,6 +7266,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
+                 }
+             }
+             harris2_k = if ban_active { 0 } else { k };
++            super::waste::add(super::waste::K::kept, k);
+             let kept = &cand_scratch[..k];
+             // 論文 3.1 節 (iii)・注意 3.1・Algorithm 1: Eligible に `Zero` 列があれば BFRT を行わず、そのうち
+             // 最小添字の列にピボットする(比 0、被約費用もフリップも変化なし)。下の停止候補による
+@@ -7728,6 +7742,8 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
+                 group_done = true;
+             }
+         }
++        super::waste::add(super::waste::K::cand, n_candidates);
++        super::waste::add(super::waste::K::popped, sorted_prefix.len());
+         let sorted: &[Cand] = if bland_mode && zero_pick.is_none() { &candidates[..] } else { &sorted_prefix[..] };
+         let Some(k_star) = k_star else {
+             for &j in &touched_cols {
+@@ -8879,6 +8895,8 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
+             );
+         }
+         timed!(profile_phases, prof_phases::DUAL_UPDATE, {
++            super::waste::add(super::waste::K::dupd, touched_cols.len());
++            if theta_d == 0.0 { super::waste::add(super::waste::K::dupd_zero, touched_cols.len()); }
+             // 更新と `a_p` のクリアを 1 パスで行う。
+             if BIG {
+                 // 策3 の密結果モードで打ち消しに置いた `-0.0` は `+ 0.0` で `+0.0` に戻す (従来と同じ `d` の
+diff --git a/src/simplex/waste.rs b/src/simplex/waste.rs
+new file mode 100644
+index 0000000000..d1120e6772
+--- /dev/null
++++ b/src/simplex/waste.rs
+@@ -0,0 +1,12 @@
++//! 診断 (analysis/memlp_20261224 の 7 節、`ENOMOTO_MIP_XPROF` のときに出す): LP の主ループで読んだ要素のうち結果に効いた数
++use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
++macro_rules! names { ($($n:ident),* $(,)?) => {
++    #[allow(non_camel_case_types, dead_code)] #[derive(Clone, Copy)] pub(crate) enum K { $($n),*, COUNT }
++    const NAMES: &[&str] = &[$(stringify!($n)),*];
++} }
++names!(iter, price_el, touched, kept, cand, popped, dense_it, price_rows, dupd, dupd_zero, refresh, refresh_inf, dse, dse_pool, perm_el, perm_nz, axpy_sp, axpy_dn, dot_el, dot_nz, dots, dots_nz,
++    chuzr_el, hint_el, hint_nb_el, hint_calls, act_other_el, build_el, builds, rho_scan, rho_scan_nz, xb_scan, xb_scan_nz, freshd_el, big_it);
++static W: [AtomicU64; K::COUNT as usize] = [const { AtomicU64::new(0) }; K::COUNT as usize];
++#[inline(always)]
++pub(crate) fn add(k: K, n: usize) { W[k as usize].fetch_add(n as u64, Relaxed); }
++pub(crate) fn report() { for (i, n) in NAMES.iter().enumerate() { eprintln!("WASTE {n} {}", W[i].load(Relaxed)); } }

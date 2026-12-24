@@ -1258,7 +1258,7 @@ fn cmir_terms_fast_ws(vars: &CutVars, terms: &mut [Term], beta: f64, ws: &mut Cm
         deltas.extend(scip_deltas(terms, beta));
     }
     if !scipd {
-        let max_deltas = super::dyncount_cuts::val(super::dyncount_cuts::CMIR_NDELTA, 8usize);
+        let max_deltas = super::dyncount_cuts::val(super::dyncount_cuts::CMIR_NDELTA, tunable!("ENOMOTO_T_MIP_CMIR_NDELTA", 8usize, usize));
         for t in terms.iter() {
             if t.int && t.yv > 1e-6 && t.yv < t.yu - 1e-6 && t.a.abs() > 1e-6 {
                 let d = t.a.abs();
