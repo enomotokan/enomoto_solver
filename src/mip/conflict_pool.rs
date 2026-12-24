@@ -1045,7 +1045,8 @@ impl LitConflictPool {
             self.slot_u.resize(self.slots.len(), f64::NAN);
         }
         self.slot_u[slot] = f64::NAN;
-        if self.flat_on {
+        // 平たい写しと `open2` を読むのは列の索引の伝播 ([`Self::propagate_inner`]) だけ。見張りの形では持たない
+        if self.flat_on && !self.wmode {
             self.flat_put(slot);
         }
         self.ages[slot] = 0;

@@ -4147,7 +4147,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         solver::rr2_arm(params.time_limit);
     }
     if _prechain.0 {
-        prechain::arm(params.threads, params.time_limit, params.verbose, params.seed);
+        prechain::arm(params.threads, params.time_limit, params.frac_tl(), params.verbose, params.seed);
     }
     // 前処理の重い手順の期限 ([`presolve_stop`]): この求解の時間の上限。戻るときに前の値 (外側の求解のもの) に戻す
     struct RestoreDeadline(Option<std::time::Instant>);
