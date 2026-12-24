@@ -1885,6 +1885,12 @@ fn debug_presolve_witness(round: usize, label: &str, d: &[f64], a: &FaerCsr, b: 
     eprintln!("WITNESS {round} {label}: row {:.2e} bound {:.2e} | {} | {}", row.0, bnd.0, row.1, bnd.1);
 }
 
+/// 診断 `ENOMOTO_DEBUG_PRESOLVE_WITNESS` の点 (長さが `n` のときだけ。前処理の LCG の衝突解析の確かめ `Domain::dbg_sol` に渡す)
+pub(crate) fn debug_witness_point(n: usize) -> Option<Vec<f64>> {
+    let x: Vec<f64> = env_str!("ENOMOTO_DEBUG_PRESOLVE_WITNESS")?.split(',').map(|v| v.parse::<f64>().unwrap_or(0.0)).collect();
+    (x.len() == n).then_some(x)
+}
+
 /// 診断 `ENOMOTO_DEBUG_PRESOLVE_WITNESS` の MIP の側 (尺度なしの問題): 今の行に出てくる列の境界と、行の破れの最大を出す
 pub(crate) fn debug_mip_witness(label: &str, p: &crate::mip::problem::MipProblem) {
     let Some(w) = env_str!("ENOMOTO_DEBUG_PRESOLVE_WITNESS") else { return };

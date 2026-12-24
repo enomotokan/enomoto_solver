@@ -33,3 +33,9 @@ def table(X, title):
             print(f"  {n:18s} k={k} 続ける {len(K)/len(A):4.0%} 得 {a/g:4.0%} 害 {b/h:4.0%} 差し引き/種 {(a-b)/3:+.2f}")
 table(list(F.values()), "全部"); big = [v[1]["problem"] for v in o[:2]]
 table([v for v in F.values() if v[1]["problem"] not in big], "上位 2 問を除く " + ",".join(big))
+f = lambda r: Q.RULES["両方を試す: 界の伸び÷分離の手間"](r, 1)
+for name, sel in (("全部", lambda r: 1), ("p58", lambda r: "p58" in r["sets"]), ("m240", lambda r: "m240" in r["sets"]), ("coll", lambda r: "coll" in r["sets"])):
+    for t, no in (("", ()), ("、595904 を除く", ("neos-595904",))):
+        m = [mean(v[s]["d"] * f(v[s]) for s in v) for p, v in F.items() if sel(v[1]) and p not in no]
+        print(f"両方を試す k=1、{name}{t}: {len(m)} 問 平均 {mean(m):+.4f} ± {stdev(m)/len(m)**.5:.4f}")
+for lo in (1, -1): print("3 種とも" + ("上がる" if lo > 0 else "下がる") + "問題で続ける種の数", {p: sum(f(v[s]) for s in v) for p, v in F.items() if all(v[s]["d"] * lo > .01 for s in v)})
