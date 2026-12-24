@@ -2361,9 +2361,6 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 値は打ち切り値 (刈り込みの上限・共有の最良値) にだけ使い、暫定解 (ヒューリスティクスの近傍の中心・「暫定解なし」の判定) には
     /// しない。終わるときに暫定解より良ければ答えにする ([`Self::finish`])
     orig_best: Option<(f64, Vec<f64>)>,
-    /// 主: 従を始めた後、ノードを渡し始めるまで待つ期限 (待ち行列のノードが `ENOMOTO_T_MIP_TREE_START_NODES` 個たまるか、
-    /// この時刻を過ぎたら渡し始める)。従は先に始めて準備 (写しからの LP・根の LP) を主の探索と並行させる。
-    pool_hold: Option<Instant>,
     /// `ENOMOTO_MIP_TREE1_POOL` (試作): 下界最小を取る番に共有の待ち行列から取った回数。
     tree1_pool_n: u64,
     /// 従が最後に見た共有の最良値。
@@ -2379,8 +2376,6 @@ pub(super) struct Solver<'a, L: MipLp> {
     race_div: u8,
     race_rng: u64,
     learned_cursor: u64,
-    /// 数え `ENOMOTO_MIP_DYNCOUNT`: 控えの間に、手元のノードが 4 個以上になった・残りの秒が半分以下になった
-    dcb_hold: (bool, bool),
     pub(super) importing: bool,
     learned_stats: [u64; 2],
     /// 診断用: デバッグ解の対称な像、最後の刈り込みの理由、直前に処理したノードが像を含んでいたか、像がまだ残っているか。
@@ -9572,7 +9567,6 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         cube_sent: crate::fixhash::HashSet::default(),
         dcb_ramp: None,
         dcb_krow: Default::default(),
-        dcb_hold: (false, false),
         cw_win: (0, 0),
         cw_ramp_ema: -1.0,
         cw_lcg0: 0,
@@ -10072,7 +10066,6 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         role_arm_wins: [0; 2],
         role_leader: 0,
         orig_best: None,
-        pool_hold: None,
         tree1_pool_n: 0,
         seen_best: f64::INFINITY,
         pc_base: None,
@@ -21953,55 +21946,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                 }
             }
-            // 従を始める: 待ち行列のノードが `ENOMOTO_T_MIP_TREE_SPAWN_NODES` 個 (既定 2、根を分枝した後) たまったら始め、
-            // ノードを渡し始めるのは `ENOMOTO_T_MIP_TREE_START_NODES` 個 (既定 8) たまるか `ENOMOTO_T_MIP_TREE_HOLD_SECS` 秒
-            // (既定 1) 経ってから (従の準備を主の探索と並行させる)。`ENOMOTO_MIP_TREE_LATE_SPAWN` なら以前と同じく
-            // START_NODES 個たまってから始めてすぐ渡す
-            let late = env_str!("ENOMOTO_MIP_TREE_LATE_SPAWN").is_some();
-            let spawn_at = if late { tunable!("ENOMOTO_T_MIP_TREE_START_NODES", 8usize, usize) } else { tunable!("ENOMOTO_T_MIP_TREE_SPAWN_NODES", 2usize, usize) };
+            // 従を始める: 待ち行列のノードが `ENOMOTO_T_MIP_TREE_SPAWN_NODES` 個 (既定 2、根を分枝した後) たまったら始める。ノードは、準備を終えて
+            // 待っている従がいるときに渡す (下の `idle > len`)。渡し始めを控える 1 秒・8 ノード (`TREE_HOLD_SECS`・`TREE_START_NODES`) は、
+            // 待つ従が出れば終わるので 2026-12-24 に消した (analysis/removeA_20261224)
+            let spawn_at = tunable!("ENOMOTO_T_MIP_TREE_SPAWN_NODES", 2usize, usize);
             // 試作 `ENOMOTO_MIP_PARIDLE` の `e` (analysis/paridle_20261126): 木の最初のノード (根) を処理する前に従を始める。根の強分枝の間
             // (4 スレッドの木の段のスレッド秒の 4.2%) に、従の写しの準備とヒューリスティクス役を進める。ノードは根を分枝してから渡す
-            let spawn_at = if paridle('e') && !late { 1 } else { spawn_at };
+            let spawn_at = if paridle('e') { 1 } else { spawn_at };
             // 試作 `ENOMOTO_MIP_DLSTRICT` の `w`: 求解の期限を過ぎていれば従を始めない (bohle で期限の後に従の写しを作っていた)
             if parallel_tree && self.pool.is_none() && self.queue.len() + plunge.is_some() as usize >= spawn_at && !(super::dlstrict('w') && super::compsplit::dl_override(self.deadline).is_some_and(|d| Instant::now() >= d)) {
                 // `PARHOLD` の `c`: 根の段を終える (残った区間を下ろす)
                 super::fj::root_release_all();
                 self.shrink_note("root end");
                 self.start_workers(&mut plunge);
-                if !late {
-                    self.pool_hold = Some(Instant::now() + Duration::from_secs_f64(tunable!("ENOMOTO_T_MIP_TREE_HOLD_SECS", 1.0, f64)));
-                }
-            }
-            if let Some(t) = self.pool_hold.filter(|_| super::dyncount_branch::main_on()) {
-                // 数え: 控えを終えた理由 (数・秒・待つ従) を 1 回だけ記す。半分なら前のノードで終えていたか
-                use super::dyncount_branch::{rec, K};
-                let left = t.saturating_duration_since(Instant::now()).as_secs_f64();
-                let len = self.queue.len();
-                let idle = len >= 2 && self.pool.as_ref().is_some_and(|p| p.idle.load(std::sync::atomic::Ordering::Relaxed) > p.len.load(std::sync::atomic::Ordering::Relaxed));
-                if left <= 0.0 || len >= 8 || idle {
-                    rec(K::TreeStart, self.dcb_hold.0, len >= 8 && !idle && left > 0.0);
-                    rec(K::TreeHold, self.dcb_hold.1, left <= 0.0 && !idle && len < 8);
-                } else {
-                    self.dcb_hold.0 |= len >= 4;
-                    self.dcb_hold.1 |= left <= 0.5;
-                }
-            }
-            if self.pool_hold.is_some_and(|t| Instant::now() >= t || self.queue.len() >= tunable!("ENOMOTO_T_MIP_TREE_START_NODES", 8usize, usize)) {
-                self.pool_hold = None;
             }
             if self.pool.is_some() && super::dyncount_branch::main_on() && !self.params.submip {
                 self.dcb_tree4();
-            }
-            // `ENOMOTO_MIP_PARIDLE` の `h` (2026-11-26 から既定、analysis/paridle_20261126): 準備を終えて共有の待ち行列で待っている従がいれば
-            // (下の渡す判定と同じ `idle > len`)、控え (`TREE_HOLD_SECS`・`TREE_START_NODES`) を終えて渡す。控えは従の準備を主の探索と
-            // 並行させるためのもので、従の準備は短く (多くは 0.2 秒以下)、準備を終えた従の最初の待ちが木の段のスレッド秒の 3.5%
-            if paridle('h') && self.pool_hold.is_some() && self.queue.len() >= 2 {
-                if let Some(pool) = &self.pool {
-                    use std::sync::atomic::Ordering;
-                    if pool.idle.load(Ordering::Relaxed) > pool.len.load(Ordering::Relaxed) {
-                        self.pool_hold = None;
-                    }
-                }
             }
             // racing ramp-up: 競争の終わり (主が決める) と、負けたスレッドの木を捨てる
             if self.pool.is_some() && !self.race_done && self.race_step(&mut plunge) {
@@ -22120,7 +22080,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 試作 `ENOMOTO_MIP_POOLDON` の `p` ([`pool_don`]): 潜りの子 (次に処理するノード) を持っていれば、手元の待ち行列は 1 つから渡す
                 // (自分の次のノードは潜りの子で足りる)。前の形は手元に 2 つ要るので、子を作る次のノードの処理が終わるまで待つスレッドが残った
                 let keep = if pool_don('p') && plunge.is_some() { 1 } else { 2 };
-                if idle > len && self.queue.len() >= keep && self.pool_hold.is_none() {
+                if idle > len && self.queue.len() >= keep {
                     self.pool_donate(idle - len);
                 }
                 // `ENOMOTO_T_MIP_TREE_LOCAL_CAP` = K (既定 1000、0 で使わない): 自分の待ち行列を K ノードまでにし、超えた分は下界の
@@ -22131,7 +22091,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // `ENOMOTO_T_MIP_TREE_DONATE_HALF_SECS` = T (> 0、既定 0 = 使わない): T 秒おきに、自分の待ち行列の半分を下界の小さい順に
                 // 共有の待ち行列へ出す (役の復帰で `idle` が下に回った状態では毎ノード半分を出していた。その間隔を決めて、役の有無によらず行う)
                 let half_secs = tunable!("ENOMOTO_T_MIP_TREE_DONATE_HALF_SECS", 0.0, f64);
-                if half_secs > 0.0 && self.race_done && self.queue.len() >= 2 && self.pool_hold.is_none() {
+                if half_secs > 0.0 && self.race_done && self.queue.len() >= 2 {
                     let due = self.donate_half_at.is_none_or(|t| t.elapsed().as_secs_f64() >= half_secs);
                     if due {
                         self.donate_half_at = Some(Instant::now());
@@ -22141,7 +22101,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let cap = tunable!("ENOMOTO_T_MIP_TREE_LOCAL_CAP", 1000usize, usize);
                 // `ENOMOTO_MIP_POOL2_TAKE` の `h`: 先に処理する取ったノードは上限に数えない
                 let pinned = if self.pool2_pin.is_empty() { 0 } else { self.pool2_pin_count() };
-                if cap > 0 && self.race_done && self.queue.len() > cap + pinned && self.pool_hold.is_none() {
+                if cap > 0 && self.race_done && self.queue.len() > cap + pinned {
                     self.pool_donate_n(self.queue.len() - cap - pinned);
                 }
                 if pool1_diag_secs() > 0.0 {
@@ -45928,7 +45888,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         let few = pool.len.load(Ordering::Relaxed) < pool.threads;
-        if took == 0 && few && others_max > mine + thr && self.queue.len() >= 2 && self.pool_hold.is_none() {
+        if took == 0 && few && others_max > mine + thr && self.queue.len() >= 2 {
             self.pool_donate(1);
             self.tprof.balance[1] += 1;
         }
@@ -46068,7 +46028,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         use std::sync::atomic::Ordering;
         let Some(pool) = self.pool.clone() else { return };
         let Some(sl) = pool.slots.get(self.pool_tid as usize) else { return };
-        if !sl.give.swap(false, Ordering::Relaxed) || self.queue.is_empty() || self.pool_hold.is_some() || !self.race_done {
+        if !sl.give.swap(false, Ordering::Relaxed) || self.queue.is_empty() || !self.race_done {
             return;
         }
         let lb0 = pool.slots.first().map_or(f64::INFINITY, |s| f64::from_bits(s.lb.load(Ordering::Relaxed)));
@@ -46176,7 +46136,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let good = if keep > 0 { g.nodes.iter().filter(|n| n.lower_bound <= all_min + thr).count() } else { 0 };
         drop(g);
         let donate = if keep > 0 { good < keep && mine <= all_min + thr } else { few && others_max > mine + thr };
-        if donate && self.queue.len() >= 2 && self.pool_hold.is_none() {
+        if donate && self.queue.len() >= 2 {
             self.pool_donate(1);
             self.tprof.balance[1] += 1;
         }
@@ -48888,11 +48848,9 @@ fn parsb_flags() -> Option<&'static str> {
 }
 
 /// `ENOMOTO_MIP_PARIDLE` (analysis/paridle_20261126): 複数スレッドの木の始まりの遊びを減らす。値の文字で部品を選ぶ。
-/// `h` 準備を終えて待っている従がいれば主の控えを終える、`e` (試作、取り下げ) 木の最初のノードの前に従を始める。
-/// **2026-11-26 に既定にした: 値 `h` (利用者の判断)。`0`・`off` で前の形 (控えは 1 秒か 8 ノードまで)。** P の 4 スレッドで
-/// 0.979 [0.945, 1.015] (旧既定)・1.004 [0.980, 1.030] (`PAR4=fmr` の上) の中立、食い違い 0、遅れはどれも道筋の揺れ。1 スレッドでは働かない。
+/// `e` (試作、取り下げ) 木の最初のノードの前に従を始める。`h` (待っている従がいれば主の控えを終える) は 2026-11-26 から既定で、2026-12-24 に控えごと消した
 fn paridle(c: char) -> bool {
-    env_def!("ENOMOTO_MIP_PARIDLE", "h").is_some_and(|v| v.contains(c))
+    env_str!("ENOMOTO_MIP_PARIDLE").is_some_and(|v| v.contains(c))
 }
 
 /// `ENOMOTO_MIP_OBJ_PROP_INT`: 目的の行の伝播 ([`Solver::propagate_objective_with`]、ノード・根の打ち切り値つきプロービングなど) で
@@ -49012,7 +48970,7 @@ pub(super) fn orbitope_reason() -> bool {
 }
 
 /// `ENOMOTO_MIP_CONFLICT_WEIGHT_RAMP` = w (p2inf_20261119 8.4 節で既定化、既定 w = 0.1、`=0` で切る): 衝突の重みを窓ごとの衝突の多さの
-/// シグモイドで連続に決める。試作 `ENOMOTO_MIP_CONFLICT_WEIGHT_DYN` を指定したときは、既定の RAMP は入れない (明示した RAMP は入る)。
+/// シグモイドで連続に決める。
 
 pub(super) fn cw_ramp() -> Option<f64> {
     static F: std::sync::OnceLock<Option<f64>> = std::sync::OnceLock::new();

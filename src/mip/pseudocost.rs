@@ -61,7 +61,7 @@ pub struct Pseudocost {
     inf_total_n: u64,
     /// 試作 `ENOMOTO_T_MIP_CONFLICT_WEIGHT_FLAT` の判定用: 目的の利得が正 (1e-9 より大きい) だった観測の数 (上下合計)。
     n_pos_gain: u64,
-    /// 試作 `ENOMOTO_MIP_CONFLICT_WEIGHT_DYN` (p2inf_20261119): 解いている途中で上げた衝突の重み (0 なら上げていない)。木の様子を見て
+    /// `ENOMOTO_MIP_CONFLICT_WEIGHT_RAMP` (p2inf_20261119): 解いている途中で上げた衝突の重み (0 なら上げていない)。木の様子を見て
     /// [`super::solver`] が設定する
     pub cw_dyn: f64,
     /// 試作 `ENOMOTO_MIP_CWM`: 今のノードの衝突の重みの倍率 (`cw_dyn` に掛ける。既定 1)

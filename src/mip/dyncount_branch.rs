@@ -33,7 +33,7 @@ pub(crate) enum K {
     // LCG
     Luby, Vsids, PoolCap,
     // 4 スレッドだけ
-    TreeStart, TreeHold, TreeSync, TreePcSync, TreeLocalCap, TreeBalEvery, TreeBalQ, TreeDonate, TreeLearned, TreeProofUses,
+    TreeSync, TreePcSync, TreeLocalCap, TreeBalEvery, TreeBalQ, TreeDonate, TreeLearned, TreeProofUses,
 }
 
 const N: usize = K::TreeProofUses as usize + 1;
@@ -49,7 +49,7 @@ const NAMES: [&str; N] = [
     "fixpasses", "fixmore", "gobj",
     "confset", "recmin", "confmaxlen", "confrowlen", "proofdens", "litbudget",
     "luby", "vsids", "poolcap",
-    "t_start", "t_hold", "t_sync", "t_pcsync", "t_localcap", "t_balevery", "t_balq", "t_donate", "t_learned", "t_proofuses",
+    "t_sync", "t_pcsync", "t_localcap", "t_balevery", "t_balq", "t_donate", "t_learned", "t_proofuses",
 ];
 
 static C: [[AtomicU64; 3]; N] = [const { [const { AtomicU64::new(0) }; 3] }; N];

@@ -9410,13 +9410,12 @@ fn orbpp_reprobe(prob: &mut MipProblem, orbs: &[symmetry::Orbitope]) -> [usize; 
     let free_bin = |p: &MipProblem| (0..p.n).filter(|&j| bin(p, j) && p.col_lo[j] < p.col_up[j]).count();
     let mut st = [0usize; 6];
     st[4] = free_bin(prob);
-    let max_rounds = tunable!("ENOMOTO_T_MIP_ORBPP_REPROBE_ROUNDS", 5usize, usize);
     let rows_only = env_str!("ENOMOTO_MIP_ORBPP_REPROBE") == Some("r");
     let work_cap = (tunable!("ENOMOTO_T_MIP_ORBPP_REPROBE_WORK", 200.0, f64) * prob.nnz.max(1) as f64) as u64;
     let mut dom = domain::Domain::new(prob);
     let w0 = dom.debug_work();
     let count_fixed = |d: &domain::Domain, p: &MipProblem| (0..p.n).filter(|&j| bin(p, j) && d.lo[j] == d.up[j]).count();
-    for _ in 0..max_rounds {
+    loop {
         st[0] += 1;
         let before = count_fixed(&dom, prob);
         // (1) 行の伝播
@@ -9508,11 +9507,7 @@ fn orbpp_reprobe(prob: &mut MipProblem, orbs: &[symmetry::Orbitope]) -> [usize; 
             prob.col_up[j] = prob.col_up[j].min(dom.up[j]);
         }
         if crate::mip::dyncount_pre::on() {
-            let conv = count_fixed(&dom, prob) == before;
-            if conv || st[0] == max_rounds {
-                crate::mip::dyncount_pre::rec(crate::mip::dyncount_pre::K::REPROBE_ROUNDS, !conv, 2 * st[0] > max_rounds, !conv, !conv);
-                crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::REPROBE_WORK, (dom.debug_work() - w0) as f64, work_cap as f64);
-            }
+            crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::REPROBE_WORK, (dom.debug_work() - w0) as f64, work_cap as f64);
         }
         if count_fixed(&dom, prob) == before || dom.debug_work() - w0 > work_cap {
             break;
@@ -11874,33 +11869,16 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
             }
         }
     };
-    // `ENOMOTO_MIP_PRESOLVE_WORK` (試作): 上の時間の上限 (CPU 時間) を手間 (伝播で走査した行の長さの合計) の上限に置き換える
-    // ([`presolve_work_caps`])。時間の上限は安全網として `ENOMOTO_T_MIP_PRESOLVE_WORK_SAFE` 倍に延ばす
-    let wcap = if presolve_work() { tunable!("ENOMOTO_T_MIP_PRESOLVE_WORK_PROBE_SUB", 5.0e8, f64) as u64 } else { u64::MAX };
+    // `ENOMOTO_MIP_PRESOLVE_WORK`: 上の時間の上限 (CPU 時間) は安全網として `ENOMOTO_T_MIP_PRESOLVE_WORK_SAFE` 倍に延ばし、手間の上限 `work_cap` で止める
+    // (別の手間の数え `PRESOLVE_WORK_PROBE_SUB` 5e8 は、測った範囲では `work_cap` より先に効くことがなかったので 2026-12-24 に消した。analysis/removeA_20261224)
     let (time_cap, time_cap_found) = if presolve_work() { (time_cap * presolve_work_safe(), time_cap_found * presolve_work_safe()) } else { (time_cap, time_cap_found) };
-    // 手間 (およそナノ秒): 2.5 x 伝播で走査した行の長さ + 5 x 境界の変更で更新した活動の数 + 68 x 境界の変更の回数 + 190 x 集めた含意の数
-    // (+ 1 回の試しごとに `ENOMOTO_T_MIP_PRESOLVE_WORK_PROBE_EACH`、既定 0)。重みは 15 問の CPU 時間への回帰
-    // (analysis/presolve_work/fitprobe.py)。行の長さだけでは 1 秒あたり 3.4e6〜4e8 と散らばった
-    let act0 = domain::act_work();
-    let chg0 = domain::chg_count();
-    let e_init = edges.len();
-    let each = tunable!("ENOMOTO_T_MIP_PRESOLVE_WORK_PROBE_EACH", 0.0, f64);
-    let (ww, wa, wc, wi) = (
-        tunable!("ENOMOTO_T_MIP_PRESOLVE_WORK_PROBE_W_ROW", 2.5, f64),
-        tunable!("ENOMOTO_T_MIP_PRESOLVE_WORK_PROBE_W_ACT", 5.0, f64),
-        tunable!("ENOMOTO_T_MIP_PRESOLVE_WORK_PROBE_W_CHG", 68.0, f64),
-        tunable!("ENOMOTO_T_MIP_PRESOLVE_WORK_PROBE_W_IMPL", 190.0, f64),
-    );
-    let pwork = |dom: &Domain, probed: usize, n_edges: usize| {
-        (ww * (dom.debug_work() - work0) as f64 + wa * (domain::act_work() - act0) as f64 + wc * (domain::chg_count() - chg0) as f64 + wi * n_edges.saturating_sub(e_init) as f64 + each * probed as f64) as u64
-    };
     for (cnt, &j) in cands.iter().enumerate() {
         let cap = if fixed + tightened > 0 { time_cap_found } else { time_cap };
         // 診断用 (`ENOMOTO_MIP_DEBUG_PROBE_PROGRESS`): 16 候補ごとの経過 (CPU 時間・試した数・固定・締め付け・含意の数)
         if cnt % 16 == 0 && verbose && env_str!("ENOMOTO_MIP_DEBUG_PROBE_PROGRESS").is_some() {
             eprintln!("MIP:   probing progress: candidate {cnt}, probed {probed}, fixed {fixed}, tightened {tightened}, implications {}, cpu {:.3}s", edges.len(), cap_clock() - c0);
         }
-        if (cnt % 16 == 0 && (dom.debug_work() - work0 > work_cap || pwork(&dom, probed, edges.len()) > wcap || cap_clock() - c0 > cap || presolve_stop())) || (presolve_stop_fine() && presolve_stop()) {
+        if (cnt % 16 == 0 && (dom.debug_work() - work0 > work_cap || cap_clock() - c0 > cap || presolve_stop())) || (presolve_stop_fine() && presolve_stop()) {
             break;
         }
         if dom.lo[j] == dom.up[j] {
@@ -12014,7 +11992,6 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
         }
     }
     crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::PROBE_WORK_SUB, (dom.debug_work() - work0) as f64, work_cap as f64);
-    crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::PRESOLVE_WORK_PROBE_SUB, pwork(&dom, probed, edges.len()) as f64, wcap as f64);
     crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::PROBE_TIME_SUB, cap_clock() - c0, if fixed + tightened > 0 { time_cap_found } else { time_cap });
     // 固定した列を含む組は捨てる (固定後は意味がない)
     if verbose && env_str!("ENOMOTO_MIP_DEBUG_PROBE_WORKCUT").is_some() {
@@ -12028,14 +12005,12 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
     }
     if verbose {
         eprintln!(
-            "MIP: probing: {probed} of {} binaries probed, {fixed} fixed, {tightened} bounds tightened, {} implications ({:.2}s, cpu {:.2}s, work {}, pwork {}, chg {})",
+            "MIP: probing: {probed} of {} binaries probed, {fixed} fixed, {tightened} bounds tightened, {} implications ({:.2}s, cpu {:.2}s, work {})",
             cands.len(),
             edges.len(),
             t0.elapsed().as_secs_f64(),
             cap_clock() - c0,
-            dom.debug_work() - work0,
-            pwork(&dom, probed, edges.len()),
-            domain::chg_count() - chg0
+            dom.debug_work() - work0
         );
     }
     PROBE_FIXED.with(|f| f.set(fixed));
