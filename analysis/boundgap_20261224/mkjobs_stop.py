@@ -8,7 +8,8 @@ t = {"ENOMOTO_MIP_CUTCAP_OFF": "t"}
 p2t = {"ENOMOTO_T_MIP_CUT_PHASE2_TIME_MULT": "1000"}; p2r = {"ENOMOTO_T_MIP_CUT_PHASE2_ROUNDS": "1000"}
 r = {"ENOMOTO_T_MIP_CUT_ROUNDS": "1000", **HC}; s = {"ENOMOTO_T_MIP_CUT_STALL": "1000"}
 B = {"thor50dday": t, "nursesched-medium-hint03": t, "netdiversion": t, "uccase9": t, "lotsize": p2t, "50v-10": r, "dano3_5": r, "germanrr": s, "neos-5195221-niemur": s,
-     "b1c1s1": p2r, "sp98ar": r, "cmflsp50-24-8-8": t, "gmu-35-50": s, "neos-4300652-rahue": s, "var-smallemery-m6j6": s}
+     "b1c1s1": p2r, "sp98ar": r, "cmflsp50-24-8-8": t, "gmu-35-50": s, "neos-4300652-rahue": s, "var-smallemery-m6j6": s,
+     "brazil3": s}  # brazil3 は解の動きの確かめ (HEAD5、12-24) のために足した。前に「解は動くが下界が伸びない」だった問題
 P2 = {"lotsize", "b1c1s1"}  # 第 2 段階へ入る問題は、第 1 段階のラウンドの上限を変えると道筋が変わるので残す
 HR = ["50v-10", "dano3_5", "lotsize", "neos-5195221-niemur", "thor50dday"]
 J = []
