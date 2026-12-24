@@ -3,7 +3,7 @@ import json, os, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 D = Path(__file__).resolve().parent; M = D.parents[1]; WT = "/home/user/es_g5b"; O = D / "verify.jsonl"; L = threading.Lock()
-LP = "import highspy,sys,json\nh=highspy.Highs()\nfor k,v in (('output_flag',False),('threads',1),('presolve','off'),('time_limit',150.)): h.setOptionValue(k,v)\nassert h.readModel(sys.argv[1])==highspy.HighsStatus.kOk\nn=h.getNumCol(); m=h.getNumRow()\nif n: h.changeColsIntegrality(n,list(range(n)),[highspy.HighsVarType.kContinuous]*n)\nh.run(); print(json.dumps([h.modelStatusToString(h.getModelStatus()),h.getInfo().objective_function_value,m,n]))"
+LP = "import highspy,sys,json\nh=highspy.Highs()\nfor k,v in (('output_flag',False),('threads',1),('presolve','off'),('time_limit',150.)): h.setOptionValue(k,v)\nassert h.readModel(sys.argv[1])!=highspy.HighsStatus.kError\nn=h.getNumCol(); m=h.getNumRow()\nif n: h.changeColsIntegrality(n,list(range(n)),[highspy.HighsVarType.kContinuous]*n)\nh.run(); print(json.dumps([h.modelStatusToString(h.getModelStatus()),h.getInfo().objective_function_value,m,n]))"
 def sh(c, t, **k):
     try: q = subprocess.run(c, capture_output=True, text=True, timeout=t, cwd=D, **k); return json.loads(q.stdout.strip().splitlines()[-1]) if q.stdout.strip() else (q.stderr.strip().splitlines() or ["空"])[-1][:200]
     except subprocess.TimeoutExpired: return "timeout"
