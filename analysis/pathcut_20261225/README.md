@@ -31,4 +31,4 @@ HEAD5 の依頼。kakapo (neos-5107597-kakapo) の根の下界の差が、HiGHS 
 ## 置いてあるもの
 
 `root.py`・`hroot.py`・`habl.sh` (根の比べ)、`run_tree.py` (木の比べ、未使用)、`pick.py`・`scan.py` (問題の選び)、`tab_root.py` (表)、
-`highs_path.patch` (HiGHS 1.16.1 の印)、`proto_wip.patch` (試作の src の差分、確かめの前なので src には入れていない)、`res/` (結果。k = kakapo、m = ほか、h = HiGHS)。
+`highs_path.patch` (HiGHS 1.16.1 の印)、試作は src に入れた (`PATHTIGHT`・`PATHMIX`・診断 `SEP_ONLY`、どれも既定は切。fuzz はこれから)、`res/` (結果。k = kakapo、m = ほか、h = HiGHS)。
