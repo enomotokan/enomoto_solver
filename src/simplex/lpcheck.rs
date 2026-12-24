@@ -315,9 +315,7 @@ mod tests {
     }
 
     /// 代入で桁落ちした行の誤差で整数列の境界を 1 つ誤って丸め、最適でない値を最適と答える例 (presolve/rowerr.rs)。
-    /// 直しの印は既定で切なので、`ENOMOTO_T_ROWERR=1` を付けて `--ignored` で回す
     #[test]
-    #[ignore]
     fn wide_range_mips_with_cancelled_rows_are_optimal() {
         check_mips(&[
             ("wide_mip_650", -137940.00625),
