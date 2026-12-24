@@ -944,7 +944,7 @@ mod tests {
         }
     }
 
-    /// 1 行の上限を越える行: 旧来は落とし (`clqrow` でなければ)、クリークの表は持つ
+    /// 1 行の辺の上限 ([`MAX_ROW_EDGES`]) を越える行: 旧来は上限まで辺にして残りの組を落とし (`clqrow` でなければ)、クリークの表は全部の組を持つ
     #[test]
     fn table_keeps_long_rows() {
         let n = 2100;
@@ -953,9 +953,10 @@ mod tests {
         let (lo, up) = (vec![0.0; n], vec![1.0; n]);
         let old = CliqueGraph::build_impl(n, &rows, &[f64::NEG_INFINITY], &[1.0], &binary, &lo, &up, &[], &|| false, false, false).unwrap();
         let tab = CliqueGraph::build_impl(n, &rows, &[f64::NEG_INFINITY], &[1.0], &binary, &lo, &up, &[], &|| false, false, true).unwrap();
-        assert!(!old.adjacent(0, 2 * 2099));
-        assert!(tab.adjacent(0, 2 * 2099));
-        // 互換の展開 (neighbors) は旧来と同じく上限を越える行を入れず、拡張の展開 (neighbors_rows) は入れる
+        assert_eq!(old.num_edges(), MAX_ROW_EDGES);
+        assert!(!old.adjacent(2 * 2098, 2 * 2099));
+        assert!(tab.adjacent(2 * 2098, 2 * 2099));
+        // 互換の展開 (neighbors) は上限を越える行を入れず、拡張の展開 (neighbors_rows) は入れる
         assert!(tab.neighbors(0).is_empty());
         assert_eq!(tab.neighbors_rows(0).len(), n - 1);
         assert_eq!(tab.num_edges(), n * (n - 1) / 2);
