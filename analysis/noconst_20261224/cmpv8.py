@@ -4,8 +4,9 @@ import gzip, json, re, sys
 from pathlib import Path
 D = Path(__file__).resolve().parent
 src = (D / "cmp12.py").read_text(); exec(src[src.index("SUB ="):src.index("B = {}")])
-R = {(r["problem"], r["seed"], r["arm"]): r for r in map(json.loads, open(sys.argv[2] if len(sys.argv) > 2 else D / "res_v8.jsonl"))}
-log = lambda a, p, s: gzip.open(D / f"logs/v8_{a}_{p}_s{s}.log.gz", "rt").read()
+F = Path(sys.argv[2]) if len(sys.argv) > 2 else D / "res_v8.jsonl"
+R = {(r["problem"], r["seed"], r["arm"]): r for r in map(json.loads, open(F))}
+log = lambda a, p, s: gzip.open(D / f"logs/{F.stem[4:]}_{a}_{p}_s{s}.log.gz", "rt").read()
 ok = dif = to = miss = 0; hw = [0, 0]
 for p, s in json.load(open(sys.argv[1])):
     b, n, b2 = (R.get((p, s, a)) for a in ("b", "n", "b2"))

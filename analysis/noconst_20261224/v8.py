@@ -1,6 +1,6 @@
 """8 値を消す前 (b8) と消した後 (n8) の版の道筋の照合: python3 v8.py 問題の表.json res.jsonl 作業木b 作業木n。1T、300 秒、4 並列。
 b・n を 1 回ずつ走らせ、解けて一致した組はそこで終わり、違いか時間切れの組だけ b をもう 1 回 (b2) 走らせて既定どうしの揺れと比べる。
-ログは logs/v8_<腕>_<問題>_s<種>.log.gz。最大の RSS (MB) も残す。"""
+ログは logs/<res_ の後の名前>_<腕>_<問題>_s<種>.log.gz。最大の RSS (MB) も残す。"""
 import gzip, json, os, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -22,7 +22,7 @@ def one(p, s, a):
             if hwm > 3.5 * (1 << 20) or time.time() - t0 > 510: q.kill(); q.wait(); break
             time.sleep(0.2)
         o.seek(0); e.seek(0); r = next((json.loads(l) for l in o.read().splitlines()[::-1] if l.startswith("{")), {"status": f"crash {q.returncode}"}); t = e.read()
-    with gzip.open(D / f"logs/v8_{a}_{p}_s{s}.log.gz", "wt") as f: f.write(t)
+    with gzip.open(D / f"logs/{OUT.stem[4:]}_{a}_{p}_s{s}.log.gz", "wt") as f: f.write(t)
     x = {"problem": p, "seed": s, "arm": a, "hwm_mb": hwm // 1024, "result": r}
     open(OUT, "a").write(json.dumps(x) + "\n"); return x
 def go(j):
