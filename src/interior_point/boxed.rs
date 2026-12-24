@@ -57,7 +57,7 @@ pub struct BoxIpmResult {
 /// 内積 `a · b`。固定長 [`SUM_CHUNK`] の塊ごとの部分和を順に足すので、並列でも加算順が実行ごとに
 /// 変わらない (rayon の `sum()` は分割が実行ごとに変わり、最終桁の違いが 50 反復を経てクロスオーバーの
 /// 経路と仕上げの時間を大きく揺らしていた: pilot87 で 0.9〜11 秒)。
-fn dot(a: &[f64], b: &[f64]) -> f64 {
+pub(super) fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.par_chunks(SUM_CHUNK)
         .zip(b.par_chunks(SUM_CHUNK))
         .map(|(x, y)| x.iter().zip(y).map(|(p, q)| p * q).sum::<f64>())
