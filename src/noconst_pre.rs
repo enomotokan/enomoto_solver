@@ -1,5 +1,5 @@
 //! 試作 `ENOMOTO_MIP_NOCONST` (既定は切) の前処理・解探しの分 (analysis/noconst_20261224/pre.md)。印の読み方は [`crate::noconst`] と同じ:
-//! `,` 区切りの名前で、束の名 `b3` (前処理)・`b4` (解探し)・`b9` (片側に固定) は [`B3`]・[`B4`]・[`B9`] の組に開く。`b4-s3gap` のように
+//! `,` 区切りの名前で、束の名 `b3` (前処理)・`b4` (解探し)・`b6`・`b7` (根拠の記録がなかった値。`b7` は 4T だけ)・`b9` (片側に固定) は [`B3`]・[`B4`]・[`B6`]・[`B7`]・[`B9`] の組に開く。`b4-s3gap` のように
 //! 束の名の後に `-名前` を続けると、束からその値を抜く。知らない名前は無視する (LP・伝播の名前は [`crate::noconst`] が読む)。
 //! 値ごとの環境変数 (`ENOMOTO_T_*`) を明示すれば、そちらが勝つ (この印は既定の値だけを替える)。
 
@@ -56,6 +56,25 @@ items! {
     RopPass "roppass",  // 同、回りの数の上限なし (`ROOT_OBJ_PROBE_PASSES`。固定が出なくなれば終わる)
     FpIt "fpit",        // Feasibility Pump の回数 100 の上限なし (LP の反復の予算と循環の検査は残る)
     Fp3 "fp3",          // Feasibility Pump の第 3 段の 10 秒の上限なし (残り時間の 1 割は残る)
+    // B6 (removable.md 6 節: 根拠の記録がなかった値。analysis/removeC_20261224)
+    FjTot "fjtot",      // FJ2 の 1 回の手間の上限「非零の 1024 倍」なし (停滞の 256 倍で止まる)
+    LmRow "lmrow",      // Local-MIP の破れた行の標本の上限なし (`LOCALMIP_SAMPLE_ROWS`。手の数の上限は残る)
+    LmDep "lmdep",      // Local-MIP の続けて動かす深さの上限なし (`LOCALMIP_CHAIN_DEPTH`)
+    LmSp "lmsp",        // Local-MIP の重みをならす確率を 0 にする (`LOCALMIP_SP`)
+    SfCh "sfch",        // SUBFIX の丸め幅の和の上限 0.5 なし
+    SfStep "sfstep",    // SUBFIX の 1 段の幅を 0.1 でなく目標までにする
+    Sf16 "sf16",        // SUBFIX の固定率を 16 列ごとでなく毎回見る
+    Alpha1 "alpha1",    // 内点の中心の丸めを中心だけにする (5 点の混ぜ方なし)
+    LnsMin "lnsmin",    // 大近傍探索の時間の割合の下限なし (`LNS_TIME_MIN`)
+    ToCand "tocand",    // 2 列の入れ替えの相手の数の上限なし (`TWOOPT_CANDS`)
+    Ph2Par "ph2par",    // カットの選びの 2 段目の平行度の上限なし (`CUT_PHASE2_MAXPAR`)
+    RstNnz "rstnnz",    // 再スタートの縮みの下限なし (`RSTCRIT_NNZ`。手間の比べ ROOTRESTART2 が決める)
+    RstMax "rstmax",    // 再スタートの回数の上限なし (`MAX_RESTARTS`)
+    // B7 (同、4T だけの値)
+    HMu "hmu",          // 解探し役の入れ替えの判断の余裕と観測の下限なし (`HEUR_MU_HYST`・`_STAGNANT` 1、`_MIN_OBS`・`_ROLE_MIN_OBS` 1)
+    HTrig "htrig",      // 解探し役を起こすまでの温まりなし (`HEUR_TRIG_WARM_FRAC`・`_NODES`。1 秒は残る)
+    Spawn "spawn",      // 従を最初のノードから始める (`TREE_SPAWN_NODES`)、暫定解のないときの役の数を割らない (`TREE_HEUR_DIV_NOINC`)
+    HPat "hpat",        // 解探し役をやめるまでの失敗の回数の上限なし (`HEUR_ROLE_PATIENCE`)
     // B9 (片側に固定・ほかの仕組みに含める)
     Dens "dens",        // 等式の階数の判定をいつも疎な消去で行う (`DENSE_DENSITY_THRESHOLD`)
     RrOne "rrone",      // ランダム丸めは乱数なしの丸めを 1 回だけ試す (`RR_TRIES`、試しの数としきい値の乱数の幅をなくす)
@@ -68,6 +87,8 @@ const B3: &[&str] = &["dstk", "pstk", "eqr", "clqlit", "clqedge", "clqext", "peq
 const B4: &[&str] = &[
     "s3gap", "rmgap", "rmmult", "rinsf", "rensf", "nrlow", "sfnb", "sfretry", "rlurk", "topass", "wcto", "wcr", "wcro", "wcf", "wcrrc", "wcvb", "lmr", "alns", "opt", "gap1r", "ropmin", "roppass", "fpit", "fp3",
 ];
+const B6: &[&str] = &["fjtot", "lmrow", "lmdep", "lmsp", "sfch", "sfstep", "sf16", "alpha1", "lnsmin", "tocand", "ph2par", "rstnnz", "rstmax", "rlurk"];
+const B7: &[&str] = &["hmu", "htrig", "spawn", "hpat"];
 const B9: &[&str] = &["dens", "rrone", "rstexp"];
 
 fn parse(v: &str) -> u64 {
@@ -78,6 +99,8 @@ fn parse(v: &str) -> u64 {
         let head = match parts.next().unwrap_or("") {
             "b3" => group(B3),
             "b4" => group(B4),
+            "b6" => group(B6),
+            "b7" => group(B7),
             "b9" => group(B9),
             n => bit(n),
         };
@@ -106,7 +129,7 @@ mod tests {
     #[test]
     fn names_fit_and_groups_open() {
         assert!(NAMES.len() <= 64);
-        for g in [B3, B4, B9] {
+        for g in [B3, B4, B6, B7, B9] {
             assert!(g.iter().all(|n| NAMES.iter().any(|e| e.0 == *n)));
         }
         assert_eq!(parse(""), 0);
