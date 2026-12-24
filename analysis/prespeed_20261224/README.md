@@ -40,3 +40,31 @@ rel240f の記録には前処理の段ごとの秒がないので、1 節の直�
 | coef_merge | 31 |
 
 どの段にも入らない時間が多い (3 節で埋める)。
+
+## 3. 段の印の外の時間 (perf)
+
+前処理が 20 秒以上の 30 問 (1713.9 秒) を perf (cpu-clock、フレームポインタ付き) で採り、`part.py` で親の関数の直下の呼び先に重なりなく分けた。
+
+| `solve_problem_inner` の直下 | 秒 | | `presolve_mip_depth` の直下 | 秒 |
+|---|---|---|---|---|
+| presolve_mip | 1089.7 | | probe (プロービングと列挙) | 576.7 |
+| add_symmetry_rows | 102.2 | | prelcg::round | 274.9 |
+| 根の前の FJ | 97.3 | | run_extended (縮約) | 104.8 |
+| extend_clique_rows | 73.9 | | presolve_vbclq_e (VB01) | 75.6 |
+| solver::solve (roi5alpha 43) | 46.4 | | pre_staged の閉包 | 33.3 |
+| sympre | 39.4 | | dominated_binary_fixings | 20.9 |
+| mcf::extract | 23.0 | | merge_parallel_rows | 16.1 |
+| 自前 (ROWDOM、ほぼ temuka) | 21.7 | | vblift::lift | 14.3 |
+
+印の外の大きい所は prelcg::round と VB01、FJ、mcf、ROWDOM。関数の自前の秒では伝播 (`propagate_impl` 338.5・`update_activity_mark` 269.7) が最大で、
+呼び手は LCG 268.1、列挙 `enumerate_rows` 215.3、pre_staged 22.7、conflict_pool 14.0、VB01 の固定 13.6、orbpp_reprobe 13.3。
+伝播の本体は MEMTREE の受け持ち、呼び手の側はこちら。ほかに `ticks::total_quiet` 27.5 秒、衝突解析 `analyze_multi_bumps` 32.9 秒 (衝突ごとに O(2n) の配列)。
+
+## 4. 無駄 3 か所
+
+- **列の探りの塊ごとの O(n)** (`lcg::Engine::probe_sweep`): 列を 256 本ずつの塊で呼ぶたびに、印の配列・x_j=1 側の境界の配列を作り直し、終わりに根の境界を丸ごと写していた。
+  配列を使い回し、根の境界は変わった列だけ直す (`ProbeScratch`)。supportcase19 の probe が 36.2 → 3.7 秒。
+- **LCG の伝播の止めの判定** (`ticks::PropGate`): 予算の見張りが伝播の 1 手ごとに手間の合計を読んでいた。伝播の数えの増えが予算の残りの半分に届くまで読まない。止まる場所は同じ
+  (debug_assert と `ENOMOTO_LP_MEMLP_CHECK=1` の照合つき)。
+- **行の支配** (`rowdominance::find_dominated_sides`): 全列が l <= 0 <= u の行の組は、途中の和が右辺を越えたらもう戻らないので、そこで打ち切る。temuka の ROWDOM が 10.5 → 1.05 秒。
+
