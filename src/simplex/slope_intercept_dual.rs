@@ -5810,6 +5810,8 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
     let grow_ta_hi = tunable!("ENOMOTO_T_SIMPLEX_GROW_TA_HI", 1e-6, f64);
     // 試作 `ENOMOTO_SIMPLEX_TINY_SKIP` (既定では使わない): |alpha| の小さい候補に Harris の比の緩めを使う (主ループの chuzc1)
     let tiny_skip_on = env_str!("ENOMOTO_SIMPLEX_TINY_SKIP").is_some_and(|v| v != "0");
+    // `e`: |alpha_j| の境目を決め打ちの `TINY_ALPHA` でなく、行の逸脱と丸め誤差から決める (主ループの chuzc1 の説明)
+    let tiny_skip_e = env_str!("ENOMOTO_SIMPLEX_TINY_SKIP").is_some_and(|v| v.contains('e'));
     let tiny_alpha = tunable!("ENOMOTO_T_SIMPLEX_TINY_ALPHA", 1e-7, f64);
     let tiny_td = tunable!("ENOMOTO_T_SIMPLEX_TINY_TD", 1e-7, f64);
     // 試作 `ENOMOTO_SIMPLEX_HARRIS2` (既定では使わない): 前向きの Harris (パス 2)
@@ -6990,7 +6992,10 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             // (`ratio + Td / |alpha_j|`) を |alpha_j| が `ENOMOTO_T_SIMPLEX_TINY_ALPHA` (既定 1e-7) 未満の候補にだけ使う。緩めた比が、残りの
             // 候補のうち幅が無限の候補 (BFRT がそこで必ず止まる) の比の最小以上なら、その候補を比の判定から外す (歩みの後の被約費用の
             // 符号の誤りは `Td` = `ENOMOTO_T_SIMPLEX_TINY_TD` (既定 1e-7) 以下)。幅が無限の候補が残らないときは外さない (実行不能の判定を誤らないため)
+            // `ENOMOTO_SIMPLEX_TINY_SKIP=e`: 境目を「その軸の歩み `逸脱 / |alpha_j|` の丸め誤差 (`eps` 倍) が行の許容誤差を超える」`|alpha_j|` にする
+            // (analysis/tickscan_20261224 の 7 節)
             if tiny_skip_on && k > 1 {
+                let tiny_alpha = if tiny_skip_e { w_r.base.abs() * f64::EPSILON / row_infeas_tol() } else { tiny_alpha };
                 let mut stop_ratio = f64::INFINITY;
                 for c in &cand_scratch[..k] {
                     if c.hat_alpha.abs() >= tiny_alpha && width_inf[c.j] && c.ratio < stop_ratio {
