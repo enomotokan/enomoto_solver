@@ -188,6 +188,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     fn simple_rounding_hs(&mut self, x: &[f64]) -> bool {
         let mut y = x.to_vec();
+        // [`crate::ticks::tickfill`] の `h`: 解の写しと、止まるまでに見た列
+        let fill = |j: usize| {
+            if crate::ticks::tickfill('h') {
+                crate::ticks::add(crate::ticks::LUM, (self.p.n + j) as u64);
+            }
+        };
         for j in 0..self.p.n {
             if !self.p.is_int[j] {
                 continue;
@@ -203,9 +209,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             } else if ul == 0 {
                 y[j] = v.ceil();
             } else {
+                fill(j);
                 return false;
             }
         }
+        fill(self.p.n);
         self.try_incumbent(y)
     }
 
@@ -238,7 +246,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         all.extend((0..p.n).filter(|&j| p.is_int[j] && !in_order[j]));
         PR_LAST.with(|c| c.set((0, 0)));
         let work0 = self.dom.debug_work();
-        let work_cap = if self.objp.work_mult > 0 { self.objp.work_mult } else { 20 } * p.rows.iter().map(|r| r.len() as u64).sum::<u64>() + 1_000_000;
+        let wc_np = if self.objp.work_mult > 0 { crate::noconst_pre::Np::WcRo } else { crate::noconst_pre::Np::WcR };
+        let work_cap = crate::noconst_pre::or(wc_np, u64::MAX, if self.objp.work_mult > 0 { self.objp.work_mult } else { 20 } * p.rows.iter().map(|r| r.len() as u64).sum::<u64>() + 1_000_000);
         for (cnt, &j) in all.iter().enumerate() {
             if !p.is_int[j] {
                 continue;
@@ -529,7 +538,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let fb = (x[b] - x[b].round()).abs();
             fa.total_cmp(&fb)
         });
-        let tries = tunable!("ENOMOTO_T_MIP_RR_TRIES", tries, usize);
+        let tries = if crate::noconst_pre::np(crate::noconst_pre::Np::RrOne) { 1 } else { tunable!("ENOMOTO_T_MIP_RR_TRIES", tries, usize) };
         let k_dc = if self.objp.work_mult > 0 { crate::mip::dyncount_pre::K::RR_TRIES_OBJP } else { crate::mip::dyncount_pre::K::RR_TRIES };
         for t in 0..tries {
             let t0 = std::time::Instant::now();
@@ -1193,10 +1202,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_FP_STAGE3` の点: LP 解にいちばん近かった丸めの点
         let mut best_r: Option<Vec<f64>> = None;
         self.heur_close = 0.0;
-        for _pass in 0..100 {
+        for _pass in 0..crate::noconst_pre::or(crate::noconst_pre::Np::FpIt, usize::MAX, 100) {
             if self.time_up() || self.lp.total_iterations() - it_start > budget || self.poll_found_solution() {
                 end = 9;
                 break;
+            }
+            // `ENOMOTO_MIP_TICKFILL` の `h`: 1 回ごとの、点・費用の写しと走査 (LUM)、整数列の丸め・並べ替え・鍵 (HEUR)
+            if crate::ticks::tickfill('h') {
+                crate::ticks::add(crate::ticks::LUM, 8 * n as u64);
+                crate::ticks::add(crate::ticks::HEUR, ints.len() as u64);
             }
             let x = self.lp.col_values();
             if self.fractional(&x).is_empty() {
@@ -1378,7 +1392,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             remaining
         };
         let wall_left = self.secs_left();
-        (fa * (0.1 * remaining).min(10.0), tk_f, wall_left, fa)
+        (fa * (0.1 * remaining).min(crate::noconst_pre::or(crate::noconst_pre::Np::Fp3, f64::INFINITY, 10.0)), tk_f, wall_left, fa)
     }
 
     /// `ENOMOTO_MIP_FP_STAGE3` (2026-11-29 に `m` で既定化 [`fp_stage3_val`]。もとは試作、analysis/presym_20261123): Feasibility Pump が解を出さずに終わったら、
@@ -2964,7 +2978,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return (lo, up, fixes.len());
         }
         let work0 = self.dom.debug_work();
-        let work_cap = 20 * p.rows.iter().map(|r| r.len() as u64).sum::<u64>() + 1_000_000;
+        let work_cap = crate::noconst_pre::or(crate::noconst_pre::Np::WcF, u64::MAX, 20 * p.rows.iter().map(|r| r.len() as u64).sum::<u64>() + 1_000_000);
         for (k, &(j, l, u)) in fixes.iter().enumerate() {
             if k % 64 == 0 && (self.time_up() || self.dom.debug_work() - work0 > work_cap) {
                 break;
@@ -3286,7 +3300,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if t + 1 < tries {
                     crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::NOINC_RENS_LOW, target, 0.1);
                 }
-                if target < 0.1 || self.time_up() {
+                if target < crate::noconst_pre::or(crate::noconst_pre::Np::NrLow, 0.0, 0.1) || self.time_up() {
                     break;
                 }
             }
@@ -3861,7 +3875,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::RENS_OLD_FILL, nfix as f64, 0.5 * nint as f64);
-        if nint == 0 || (nfix as f64) < 0.5 * nint as f64 {
+        if nint == 0 || (!crate::noconst_pre::np(crate::noconst_pre::Np::RensF) && (nfix as f64) < 0.5 * nint as f64) {
             return false;
         }
         // `ENOMOTO_MIP_RENS_PROP`: HiGHS の RENS と同じく、固定を 1 つずつ伝播しながら積み、矛盾する固定は飛ばす
@@ -4042,8 +4056,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let fill = env_str!("ENOMOTO_MIP_RINS_NO_FILL").is_none() && (self.nodes <= 1 || env_str!("ENOMOTO_MIP_RINS_FILL_TREE").is_some());
         if (fixes.len() as f64) < 0.5 * nint as f64 {
-            crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::RINS_FILL_MIN, fixes.len() as f64, tunable!("ENOMOTO_T_MIP_RINS_FILL_MIN", 0.2, f64) * nint as f64);
-            if !fill || (fixes.len() as f64) < tunable!("ENOMOTO_T_MIP_RINS_FILL_MIN", 0.2, f64) * nint as f64 {
+            crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::RINS_FILL_MIN, fixes.len() as f64, tunable!("ENOMOTO_T_MIP_RINS_FILL_MIN", crate::noconst_pre::or(crate::noconst_pre::Np::RinsF, 0.0, 0.2), f64) * nint as f64);
+            if !fill || (fixes.len() as f64) < tunable!("ENOMOTO_T_MIP_RINS_FILL_MIN", crate::noconst_pre::or(crate::noconst_pre::Np::RinsF, 0.0, 0.2), f64) * nint as f64 {
                 return false;
             }
             let want = (0.5 * nint as f64).ceil() as usize;
@@ -4370,6 +4384,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 適応的な大近傍探索 (SCIP の ALNS の簡略版): RINS・Local Branching・Proximity Search・Mutation・Crossover・DINS から、
     /// 改善できた割合と試した回数で UCB1 により 1 つ選んで使う。`x` は今のノードの LP 解 (RINS 用)。
     pub(super) fn alns(&mut self, x: &[f64]) -> bool {
+        let _tk = crate::mip::tkscan::span("alns");
         if self.incumbent.is_none() {
             return false;
         }
@@ -4597,7 +4612,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // HiGHS は lurking bound が整数列の 1 割未満なら使わない
         crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::RRC_LURK, 10.0 * lurking.len() as f64, ints.len() as f64);
-        if 10 * lurking.len() < ints.len() {
+        if !crate::noconst_pre::np(crate::noconst_pre::Np::RLurk) && 10 * lurking.len() < ints.len() {
             return false;
         }
         lurking.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -4605,7 +4620,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let nint = ints.len() as f64;
         let rate = |s: &Self| ints.iter().filter(|&&j| s.dom.lo[j] == s.dom.up[j]).count() as f64 / nint;
         let work0 = self.dom.debug_work();
-        let work_cap = 20 * p.rows.iter().map(|r| r.len() as u64).sum::<u64>() + 1_000_000;
+        let work_cap = crate::noconst_pre::or(crate::noconst_pre::Np::WcRrc, u64::MAX, 20 * p.rows.iter().map(|r| r.len() as u64).sum::<u64>() + 1_000_000);
         let max_rate = tunable!("ENOMOTO_T_MIP_RRC_RATE", 0.5, f64);
         for (k, &(_, j, upper, v)) in lurking.iter().enumerate() {
             if k % 64 == 0 && (self.time_up() || self.dom.debug_work() - work0 > work_cap) {
@@ -4924,7 +4939,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
             act[i] = r.iter().map(|&(j, a)| a * x[j]).sum();
         }
         let tol = |b: f64| 1e-9 * (1.0 + b.abs());
+        // [`crate::ticks::tickfill`] の `h`: 行の活動量の計算 (全部の非零) と、巡ごとの列の走査・分数の列の非零
+        let fill = crate::ticks::tickfill('h');
+        if fill {
+            crate::ticks::add(crate::ticks::LUM, (p.nnz + p.m + p.n) as u64);
+        }
         for _pass in 0..10 {
+            if fill {
+                crate::ticks::add(crate::ticks::LUM, p.n as u64);
+            }
             let mut changed = false;
             let mut nfrac = 0usize;
             for j in 0..p.n {
@@ -4937,6 +4960,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     continue; // 整数
                 }
                 nfrac += 1;
+                if fill {
+                    crate::ticks::add(crate::ticks::HEUR, p.cols[j].len() as u64);
+                }
                 // 上へ・下へ動かせる最大の幅 (列の境界と各行の余裕)
                 let (mut up_max, mut down_max) = (self.dom.up[j] - v, v - self.dom.lo[j]);
                 for &(i, a) in &p.cols[j] {
