@@ -126,13 +126,12 @@ pub fn hynorm() -> bool {
 pub fn hynorm_mode() -> &'static str {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| match std::env::var("ENOMOTO_MIP_HYNORM") {
-        // 束 B5 ([`super::rmb5`]) の `f`・`s`: 床をなくす部品
-        _ if super::rmb5::on('f') || super::rmb5::on('s') => format!("{}{}", if super::rmb5::on('f') { "g" } else { "" }, if super::rmb5::on('s') { "ic" } else { "" }),
         Ok(v) if !v.is_empty() && v != "0" && v != "off" => {
             let m: String = v.chars().filter(|c| "pciefgh".contains(*c)).collect();
             if m.is_empty() { "pci".to_string() } else { m }
         }
-        _ => String::new(),
+        // 束 B5 ([`super::rmb5`]) の `f`・`s` (`s` は既定): 床をなくす部品。`ENOMOTO_MIP_HYNORM` で部品を選んだときはそちらを使う
+        _ => format!("{}{}", if super::rmb5::on('f') { "g" } else { "" }, if super::rmb5::on('s') { "ic" } else { "" }),
     })
 }
 
