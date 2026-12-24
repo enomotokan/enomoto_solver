@@ -330,6 +330,9 @@ fn same_rows(a: &MipProblem, b: &MipProblem, map: &[usize]) -> bool {
 /// 前処理の後の問題 `p` を連結成分に分けて解く。分けない (成分が 1 つ、成分に入らない行が破れているなど) なら `None`。
 /// 返す結果は `p` の空間 (列の数 `p.n`、目的値・下界は `p` の最小化形で定数込み)。
 pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> {
+    // 成分ごとの時間の割り当ては秒の期限で切るので、手間の時計で切るサブ MIP の秒の番人 (`MipParams::wall_end`) は成分に渡さない
+    // (手間の期限は呼び手が置いたものがそのまま効く)
+    let params = MipParams { wall_end: None, ..params };
     // `ENOMOTO_MIP_SUBCOMP` (2026-12-20 に利用者の判断で既定化、`=0`・`off` で切る。analysis/slow_coll_20261219/hsfast.md の 10・11 節):
     // サブ MIP でも成分に分けて解く (neos-555424 の根の RENS のサブ問題は固定で 7 成分に分かれ、外側の求解なら成分ごとに 7.6 秒で最適、
     // サブ MIP では 500 ノードで解なし)。既定化の根拠 (hsfast.md 10.2・10.4): neos-3118745-obra が 3 種とも解ける (既定は 600 秒で 261)、
