@@ -4,15 +4,15 @@
 LCG = ログの LCGBANK 行の LCG の秒 (1 回ごとの累計。再スタートで 0 に戻るので、戻る手前の値の和。木と根の LCG だけで、前処理の分は入らない) / 全体の実時間 と、出どころに LCG が付く暫定解の数 (ログは /home/user/gapnow_vb/tier/)。"""
 import collections, json, re, sys
 from pathlib import Path
-D = Path(__file__).resolve().parent; W = Path("/home/user/gapnow_vb/tier")
+D = Path(__file__).resolve().parent; W = Path("/home/user/gapnow_vb/tier"); F0 = sys.argv[1] if len(sys.argv) > 1 else "res_tier.jsonl"; SX = (re.findall(r"_s\d+", F0) or [""])[0]
 def lcg(p, a):
-    f = W / f"{p}_{a}.err"; t = f.read_text(errors="replace") if f.exists() else ""
+    f = W / f"{p}_{a}{SX}.err"; t = f.read_text(errors="replace") if f.exists() else ""
     m = [(float(x), float(y)) for x, y in re.findall(r"LCG ([\d.]+)s of ([\d.]+)s \(", t)]; e = re.findall(r"^\[ *([\d.]+)\]", t, re.M)
     if not e: return None
     return sum(x for (x, y), z in zip(m, m[1:] + [(0.0, -1.0)]) if z[1] < y) / float(e[-1])  # 累計が戻る所 (再スタート・次の成分) の手前を足す
 def main_inc(p, a, inc):
     """成分に分けて解く問題では、小さい成分の解も new incumbent に出る。解き 1 回の終わりの行で区切り、いちばん長い区間 (本体) の解だけを返す。(解の列, 区切りの数)"""
-    f = W / f"{p}_{a}.err"
+    f = W / f"{p}_{a}{SX}.err"
     if not f.exists(): return inc, 1
     S = [[0.0, 0.0, []]]
     for l in open(f, errors="replace"):
@@ -25,7 +25,7 @@ def main_inc(p, a, inc):
 TY = {r["problem"]: r["r"] for r in map(json.loads, open(D / "scan.jsonl"))}
 def typ(p): r = TY[p]; return "0-1" if r["at_cont"] + r["at_genint"] == 0 else "連続+一般整数" if r["at_cont"] and r["at_genint"] else "連続" if r["at_cont"] else "一般整数"
 C = collections.Counter(); L = []
-for r in map(json.loads, open(D / (sys.argv[1] if len(sys.argv) > 1 else "res_tier.jsonl"))):
+for r in map(json.loads, open(D / F0)):
     if r.get("error") or "gap" not in r: print("失敗", r["problem"], r.get("error")); C["失敗"] += 1; continue
     o, g, b = r["org"], r["gap"], r["best"]; zo, zg = o["objective"], g["objective"]
     for a in ("org", "gap"): r[a]["inc"], r[a]["seg"] = main_inc(r["problem"], a, r[a]["inc"])
