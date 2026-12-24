@@ -1684,6 +1684,9 @@ fn solve_mip_inner(
             r.objective = Some(z);
         }
     }
+    if !params.submip {
+        r = best_guard(&p, r, &params);
+    }
     // `ENOMOTO_MIP_BOUND_STEP` (試作、既定では使わない): 元の問題の目的値が刻みの格子 (`offset + k * step`) にしか乗らなければ、
     // 報告の下界を格子の点に切り上げる (木の中の切り上げ [`solver::Solver::step_lb`] は前処理後の問題の刻みで行う。こちらは
     // 前処理・後処理の修復・再スタートを通った後の値に、元の問題で確かな刻みを当てる)。切り上げた下界が暫定解の値に届けば最適
@@ -3555,6 +3558,33 @@ fn at_or_above(z: f64, cutoff: f64) -> bool {
     cutoff.is_finite() && z >= cutoff - 1e-9 * cutoff.abs().max(1.0)
 }
 
+/// 返す直前の守り: 途中で見つけて元の問題で確かめた一番良い解 ([`origchk::take_best`]) より悪い値を返さない。返す値がそれより悪ければ
+/// (解の引き継ぎや比べ方の誤り。fuzz_smallcoef 種 1111)、控えた解を返す。差がギャップの許容を越えるのに「最適」としていたら、その証明は
+/// 当てにならないので「結論なし」にする。実行不能としていたときも同じ。発火は `ENOMOTO_DEBUG_BESTGUARD` でも出す。
+/// `ENOMOTO_T_MIP_BESTGUARD=0` で使わない
+fn best_guard(p: &MipProblem, mut r: solver::MipResult, params: &MipParams) -> solver::MipResult {
+    let Some((zb, xb)) = origchk::take_best(params.chain_id) else { return r };
+    if tunable!("ENOMOTO_T_MIP_BESTGUARD", 1usize, usize) == 0 || r.status == MipStatus::Unbounded || at_or_above(zb, params.cutoff) || xb.len() != p.n || !p.is_feasible(&xb, domain::FEASTOL) {
+        return r;
+    }
+    let z = r.objective.unwrap_or(f64::INFINITY);
+    if zb >= z - 1e-6 * zb.abs().max(1.0) {
+        return r;
+    }
+    if params.verbose || env_str!("ENOMOTO_DEBUG_BESTGUARD").is_some() {
+        eprintln!("MIP: BESTGUARD: returning {z:.10e} ({:?}), but {zb:.10e} was found and checked in the original problem", r.status);
+    }
+    let gap = params.abs_gap.max(params.rel_gap * zb.abs().max(1.0));
+    if matches!(r.status, MipStatus::Infeasible | MipStatus::InfeasibleOrUnbounded) || (r.status == MipStatus::Optimal && z - zb > gap) {
+        r.status = MipStatus::NotSolved;
+        r.best_bound = f64::NEG_INFINITY;
+    }
+    r.best_bound = r.best_bound.min(zb);
+    r.objective = Some(zb);
+    r.x = Some(xb);
+    r
+}
+
 /// 一番外側の結果に利用者の打ち切り値 (`ENOMOTO_MIP_CUTOFF`、最小化形) を当てる: 打ち切り値は「これ以上の解は要らない」なので、返す解の値が
 /// 打ち切り値以上ならその解は返さない。木は刈り込みの上限を `min(打ち切り値, 暫定解)` にするので、打ち切り値より悪い暫定解 (根の
 /// ヒューリスティクスや前処理の解は打ち切り値と比べずに受け入れる) を持ったまま木を刈り尽くして「最適」で終わっても、示したのは
@@ -3854,6 +3884,44 @@ fn rootfail_nopre() -> bool {
 /// `ENOMOTO_MIP_RAWOBJ` (2026-12-22 から既定、`=0`・`off` で前の形): 返す目的値に漏れの見積り ([`WARM_LEAK`]) を足さず、返す解の c^T x にする
 fn rawobj_on() -> bool {
     env_def!("ENOMOTO_MIP_RAWOBJ", "1").is_some()
+}
+
+/// 試作 `ENOMOTO_T_MIP_ROWERR_LP=1` (analysis/widecoef_20261224 の 21 節): 前処理で桁落ちした行 (`presolve::rowerr` の表にある行) の両辺を、
+/// 木に渡す前に誤差の分だけ緩める。表は伝播しか見ておらず、ノードの LP は許容 1e-9 で行をそのまま解くので、右辺が 5e-8 ずれた行で
+/// 正しい点のノードを「実行不能」として刈っていた (lp_fuzz_wide `WIDE_EQ=all` の種 9201)。表が空なら何もしない
+fn relax_rowerr_rows(p: &mut MipProblem) {
+    if let Some((lo, up)) = rowerr_sides(p) {
+        (p.row_lo, p.row_up) = (lo, up);
+    }
+}
+
+/// [`relax_rowerr_rows`] の両辺。緩める行がなければ (印が切・表が空) `None`
+fn rowerr_sides(p: &MipProblem) -> Option<(Vec<f64>, Vec<f64>)> {
+    use crate::presolve::rowerr;
+    if !rowerr::any() || tunable!("ENOMOTO_T_MIP_ROWERR_LP", 0usize, usize) == 0 {
+        return None;
+    }
+    let mut r: Option<(Vec<f64>, Vec<f64>)> = None;
+    for i in 0..p.m {
+        let e = rowerr::get(p.rows[i].iter().copied());
+        if e > 0.0 {
+            let (lo, up) = r.get_or_insert_with(|| (p.row_lo.clone(), p.row_up.clone()));
+            if env_str!("ENOMOTO_DEBUG_ROWERR").is_some() {
+                eprintln!("ROWERR_LP: row {i} [{:e}, {:e}] relaxed by {e:e}", lo[i], up[i]);
+            }
+            lo[i] -= e;
+            up[i] += e;
+        }
+    }
+    r
+}
+
+/// 前処理の途中の問題 `p` の LP (境界は `lo`・`up`、目的は `c`)。桁落ちした行は誤差の分だけ緩める ([`rowerr_sides`])
+fn presolve_lp(p: &MipProblem, lo: &[f64], up: &[f64], c: &[f64]) -> crate::simplex::mip_lp::TwoStageLp {
+    match rowerr_sides(p) {
+        Some((rl, ru)) => crate::simplex::mip_lp::TwoStageLp::new(lo, up, c, &p.rows, &rl, &ru),
+        None => crate::simplex::mip_lp::TwoStageLp::new(lo, up, c, &p.rows, &p.row_lo, &p.row_up),
+    }
 }
 
 /// 安全網 `ENOMOTO_MIP_FINALCHECK` を使うか (既定で使う。`0`・`off` で使わない)
@@ -5343,6 +5411,9 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 linlearn::set_check_sol(&xd);
                 solver::DEBUG_SOL.with(|d| *d.borrow_mut() = Some(xd));
             }
+            let mut prob = prob;
+            relax_rowerr_rows(&mut prob);
+            let prob = prob;
             let outer_level = !params.submip && params.restarts == 0;
             // `ENOMOTO_MIP_HNFSUBST` で置き換えたら尺度だけでは元の空間に戻せないので渡さない (カットの共有をしない)
             if outer_level && hnf_subst_map.is_empty() {
