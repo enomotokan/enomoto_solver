@@ -315,9 +315,7 @@ mod tests {
     }
 
     /// 代入で桁落ちした行の誤差で整数列の境界を 1 つ誤って丸め、最適でない値を最適と答える例 (presolve/rowerr.rs)。
-    /// 直しの印は既定で切なので、`ENOMOTO_T_ROWERR=1` を付けて `--ignored` で回す
     #[test]
-    #[ignore]
     fn wide_range_mips_with_cancelled_rows_are_optimal() {
         check_mips(&[
             ("wide_mip_650", -137940.00625),
@@ -325,6 +323,20 @@ mod tests {
             ("wide_mip_3048", -254499.47375),
             ("wide_mip_3866", 70958.145),
         ]);
+    }
+
+    /// 慎重な確かめ (`domain::Careful`) の中でも、桁落ちした行の誤差を忘れない
+    #[test]
+    fn careful_rounding_keeps_the_cancelled_rows() {
+        let _c = crate::mip::domain::Careful::new();
+        check_mips(&[("wide_mip_650", -137940.00625)]);
+    }
+
+    /// 最適値をわずかに切っていた残りの例 (analysis/widecoef_20261224 の 8 節)。順に、行の疎化の桁落ち・元の問題での研磨を拒んでいた・
+    /// 右辺 1e10 級の行の丸めが係数 1 の整数列に効く
+    #[test]
+    fn wide_range_mips_keep_the_optimum() {
+        check_mips(&[("wide_mip_804", 377766.14703125), ("wide_mip_807", 18361.868426424), ("wide_mip_3545", 250161.24375)]);
     }
 
     fn check_mips(cases: &[(&str, f64)]) {

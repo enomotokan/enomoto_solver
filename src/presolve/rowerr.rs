@@ -1,4 +1,4 @@
-//! 試作 `ENOMOTO_T_ROWERR` (既定は切、`=1` で入。P58 の ran14x18-disj-8 で発火する。analysis/widecoef_20261224 の 7 節): 代入で桁落ちした行の誤差の表 (MIP の前処理だけ)。
+//! `ENOMOTO_T_ROWERR` (2026-12-24 から既定、`=0` で切。analysis/widecoef_20261224 の 7 節): 代入で桁落ちした行の誤差の表 (MIP の前処理だけ)。
 //!
 //! 係数の範囲が広い問題では、代入 (`row -= factor * pivot`) で係数や右辺が 5e7 から 30 に縮んでも、丸めの誤差は元の量に比例したまま残る。
 //! 伝播はこの行の今の大きさから誤差を見積もる ([`super::propagate`] の `relax_rounding`) ので、締めすぎた境界が次の行の係数の比で広がり、
@@ -11,8 +11,10 @@ use crate::fixhash::HashMap;
 use crate::params::presolve::PROPAGATE_EPS;
 use std::cell::{Cell, RefCell};
 
-/// 数え: [表に入れた行 (延べ), 緩めた境界の候補, 緩めて締めなくなった候補, 見送った固定・削除・実行不能, 緩めた係数の強化・正規化, `Domain` に渡した行 (延べ)]
-pub(crate) static STAT: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
+/// 数え: [表に入れた行 (延べ), 緩めた境界の候補, 緩めて締めなくなった候補, 見送った固定・削除・実行不能, 緩めた係数の強化・正規化, `Domain` に渡した行 (延べ),
+/// 丸めが整数列に効く行 (延べ、`domain::int_row_err`), 見送った行の疎化 (`mip::sparsify_rows_highs`),
+/// 消した古い強分岐の下界 (`ENOMOTO_T_MIP_STALE_SB`), 許容の内に戻ったので取り替えた研磨 (`ENOMOTO_T_POLISH_FEAS`)]
+pub(crate) static STAT: [std::sync::atomic::AtomicU64; 10] = [const { std::sync::atomic::AtomicU64::new(0) }; 10];
 
 thread_local! {
     static TAB: RefCell<HashMap<u64, f64>> = RefCell::new(HashMap::default());
@@ -25,7 +27,7 @@ thread_local! {
 /// 登録するか (MIP の前処理の中だけ。LP の前処理では何もしない)
 #[inline]
 pub(crate) fn on() -> bool {
-    tunable!("ENOMOTO_T_ROWERR", 0usize, usize) != 0 && super::INT_MASK.with(|m| m.borrow().is_some())
+    tunable!("ENOMOTO_T_ROWERR", 1usize, usize) != 0 && super::INT_MASK.with(|m| m.borrow().is_some())
 }
 
 pub(crate) fn count(k: usize) {
@@ -142,7 +144,7 @@ pub(crate) fn carry(old: &[(usize, f64)], new: &[(usize, f64)]) -> f64 {
 pub(crate) fn report(tag: &str) {
     if env_str!("ENOMOTO_DEBUG_ROWERR").is_some() {
         let v: Vec<u64> = STAT.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
-        eprintln!("ROWERR {tag}: tagged {} relaxed {} blocked {} skipped {} coef {} domain {}", v[0], v[1], v[2], v[3], v[4], v[5]);
+        eprintln!("ROWERR {tag}: tagged {} relaxed {} blocked {} skipped {} coef {} domain {} introw {} sparsify {} stalesb {} cured {}", v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9]);
     }
 }
 

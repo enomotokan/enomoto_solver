@@ -268,8 +268,8 @@ pub struct Domain {
     /// 行ごとの `max_j |a_ij| (u_j - l_j)` (作ったときの境界で。境界は締まるだけなので以後も上界)。
     /// 行の余裕がこれ以上なら、その行からはどの境界も締まらないので走査を省く (HiGHS の capacity threshold)。
     row_cap: Vec<f64>,
-    /// `ENOMOTO_MIP_DYNCAP` ([`dyncap_on`]、既定で使う): 行ごとの、最後に走査したときの境界での |係数| × 幅の最大。境界が締まる間は上から押さえる値の
-    /// ままなので、余裕がこれ以上なら走査しても何も締まらない。境界が緩むのは [`Self::backtrack_to`] だけで、そのとき `dcap_log` で戻す。切ってあれば空
+    /// 行ごとの、最後に走査したときの境界での |係数| × 幅の最大。境界が締まる間は上から押さえる値の
+    /// ままなので、余裕がこれ以上なら走査しても何も締まらない。境界が緩むのは [`Self::backtrack_to`] だけで、そのとき `dcap_log` で戻す (analysis/memtree_20261224)
     dcap: Vec<f64>,
     /// 行ごとの |係数| の最小 (`dcap` を使ってよいかの判定用)
     row_amin: std::sync::Arc<Vec<f64>>,
@@ -393,7 +393,7 @@ impl Domain {
             min_act: vec![0.0; p.m],
             min_err: if actcomp_on() { vec![0.0; p.m] } else { Vec::new() },
             max_err: if actcomp_on() { vec![0.0; p.m] } else { Vec::new() },
-            round_err: careful(tunable!("ENOMOTO_T_MIP_ROUND_ERR", 1usize, usize)).then(|| row_round_err(p)).flatten().or_else(|| tagged_row_err(p)),
+            round_err: max_row_err(careful(tunable!("ENOMOTO_T_MIP_ROUND_ERR", 1usize, usize)).then(|| row_round_err(p)).flatten(), int_row_err(p, tagged_row_err(p))),
             min_inf: vec![0; p.m],
             max_act: vec![0.0; p.m],
             max_inf: vec![0; p.m],
@@ -446,8 +446,8 @@ impl Domain {
             bimpl_stats: [0; 2],
             cong: super::hnf::table_for(p),
             bigm: bigm_table(p),
-            dcap: if dyncap_on() { vec![f64::INFINITY; p.m] } else { Vec::new() },
-            row_amin: std::sync::Arc::new(if dyncap_on() { p.rows.iter().map(|r| r.iter().map(|t| t.1.abs()).fold(f64::INFINITY, f64::min)).collect() } else { Vec::new() }),
+            dcap: vec![f64::INFINITY; p.m],
+            row_amin: std::sync::Arc::new(p.rows.iter().map(|r| r.iter().map(|t| t.1.abs()).fold(f64::INFINITY, f64::min)).collect()),
             dcap_log: Vec::new(),
             nonint: (0..p.n).any(|j| p.is_int[j] && (nonint(p.col_lo[j]) || nonint(p.col_up[j]))),
             row_cap: if env_str!("ENOMOTO_MIP_NO_ROWCAP").is_some() { vec![f64::INFINITY; p.m] } else { p.rows.iter().map(|r| r.iter().map(|&(j, a)| a.abs() * (p.col_up[j] - p.col_lo[j])).fold(0.0f64, f64::max)).collect() },
@@ -1482,7 +1482,7 @@ impl Domain {
             if use_up || use_lo {
                 work += p.rows[i].len();
                 // 手間の数えは走査したものとして足す (数えを見る判断が変わらないように)
-                if !self.dcap.is_empty() && !self.nonint {
+                if !self.nonint {
                     let cap = self.dcap[i];
                     // 走る側の全部で余裕が足りるときだけ行ごと省く (片側だけ省くと、走査の途中でもう片側が締めて余裕が減った分を拾えず、順が変わる)
                     let up_ok = !use_up || (self.min_inf[i] == 0 && p.row_up[i] - self.min_act[i] >= cap);
@@ -1564,7 +1564,7 @@ impl Domain {
         let mut cap = 0.0f64;
         // 締まらない列の早い見切り: |a| × 幅が走る側の余裕以下なら、候補の値は今の境界より緩いので、割り算も呼び出しもせずに飛ばす
         // (`dcap` と同じ理屈と条件。丸めの誤差が効きうる行・整数でない境界の整数列・大 M の行では使わない)。余裕は境界を動かしうる呼び出しの後で取り直す
-        let quick = !self.dcap.is_empty() && !self.nonint && by == 0 && {
+        let quick = !self.nonint && by == 0 && {
             let fin = |b: f64| if b.is_finite() { b.abs() } else { 0.0 };
             (2.0 * (self.min_act[i].abs() + self.max_act[i].abs()) + fin(up_r) + fin(lo_r)) * 1e-15 <= 1e-10 * self.row_amin[i]
         };
@@ -1647,7 +1647,7 @@ impl Domain {
             slack = room(self);
         }
         self.cont_frac = saved_frac;
-        if !self.dcap.is_empty() && by == 0 {
+        if by == 0 {
             // 候補の値 v = (右辺 − 残り) / a の丸めの誤差が 1e-10 を越えうる行では使わない (整数列の余裕は 1e-6、連続列は 1e-9)
             let mag = cap + self.min_act[i].abs() + self.max_act[i].abs() + if up_r.is_finite() { up_r.abs() } else { 0.0 } + if lo_r.is_finite() { lo_r.abs() } else { 0.0 };
             if cap < self.dcap[i] && mag * 1e-15 <= 1e-10 * self.row_amin[i] {
@@ -3197,7 +3197,47 @@ pub(crate) fn row_round_err(p: &MipProblem) -> Option<std::sync::Arc<Vec<f64>>> 
     wide.then(|| std::sync::Arc::new(v))
 }
 
-/// 試作 `ENOMOTO_T_ROWERR` (既定は切): 前処理の代入で桁落ちした行の誤差 ([`crate::presolve::rowerr`])。1 本もなければ `None`
+/// 行ごとに大きい方。慎重な確かめの間に [`row_round_err`] だけを使うと、前処理で桁落ちした行の誤差 ([`tagged_row_err`]、今の行の大きさからは
+/// 見えない) が抜け、かえって誤る (scripts/lp_fuzz_wide.py の MIP の種 650。並行する別の問題の解き直しの間に起きた)
+fn max_row_err(a: Option<std::sync::Arc<Vec<f64>>>, b: Option<std::sync::Arc<Vec<f64>>>) -> Option<std::sync::Arc<Vec<f64>>> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(std::sync::Arc::new(a.iter().zip(b.iter()).map(|(x, y)| x.max(*y)).collect())),
+        (a, b) => a.or(b),
+    }
+}
+
+/// `ENOMOTO_T_MIP_INT_ROWERR` (2026-12-24 から既定、`=0` で切。種 3545): 活動量の丸めだけで、整数列の境界の候補が整数の丸めの余裕 [`FEASTOL`] を越えてずれうる行に、その丸めの
+/// 上界を付ける (`tagged` があれば行ごとに大きい方)。ほかの行は 0 で、1 本もなければ `tagged` のまま (ふつうの問題は変わらない)
+fn int_row_err(p: &MipProblem, tagged: Option<std::sync::Arc<Vec<f64>>>) -> Option<std::sync::Arc<Vec<f64>>> {
+    if tunable!("ENOMOTO_T_MIP_INT_ROWERR", 1usize, usize) == 0 {
+        return tagged;
+    }
+    let fin = |b: f64| if b.is_finite() { b.abs() } else { 0.0 };
+    let mut out: Vec<f64> = Vec::new();
+    for i in 0..p.m {
+        let (mut s, mut small) = (fin(p.row_lo[i]).max(fin(p.row_up[i])), f64::INFINITY);
+        for &(j, a) in &p.rows[i] {
+            let t = a.abs() * fin(p.col_lo[j]).max(fin(p.col_up[j]));
+            if act_fin(t) {
+                s += t;
+            }
+            if a != 0.0 && p.is_int[j] && p.col_lo[j] < p.col_up[j] {
+                small = small.min(a.abs());
+            }
+        }
+        let e = f64::EPSILON * s;
+        if e > FEASTOL * small {
+            if out.is_empty() {
+                out = tagged.as_ref().map_or_else(|| vec![0.0; p.m], |t| t.to_vec());
+            }
+            out[i] = out[i].max(e);
+            crate::presolve::rowerr::count(6);
+        }
+    }
+    if out.is_empty() { tagged } else { Some(std::sync::Arc::new(out)) }
+}
+
+/// `ENOMOTO_T_ROWERR` (既定): 前処理の代入で桁落ちした行の誤差 ([`crate::presolve::rowerr`])。1 本もなければ `None`
 fn tagged_row_err(p: &MipProblem) -> Option<std::sync::Arc<Vec<f64>>> {
     use crate::presolve::rowerr;
     if !rowerr::any() {
@@ -3215,25 +3255,53 @@ static CAREFUL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize:
 /// 慎重な解き直しの印 (作ってから落とすまで)。証明できない「実行不能」を前処理なしで解き直す間 ([`super::solve_mip_inner`] の INFCHK) だけ、
 /// 行の伝播の丸め ([`row_round_err`]) と葉の LP の証明の余裕 (`leaf_farkas_marginal`) を確かめる。ふだんから効かせると、係数の範囲の広い
 /// 普通の問題 (P58 の ran14x18-disj-8、係数 3e-9〜264) の道筋が変わるため。前処理の途中や再スタートで作り直した問題・手伝いのスレッドにも
-/// 届くよう、問題の欄でなくプロセスで 1 つの数にする (同時に別の問題を解いていれば、範囲の広いものだけがその間慎重になる)
-pub(crate) struct Careful;
+/// 届くよう、問題の欄でなくプロセスで 1 つの数にする。求解を始めたスレッドは自分の数 ([`CarefulOwn`]) の方を見るので、並行する別の求解の
+/// 解き直しでは変わらない (途中で変わると道筋が別の求解に左右され、種 804 はまれに最適を外した)。手伝いのスレッドは今もプロセスの数を見る
+pub(crate) struct Careful(CarefulOwn);
+
+thread_local! {
+    static CAREFUL_OWN: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// このスレッドで始めた求解の範囲 ([`super::solve_mip`])。入れ子なら外側の数を引き継ぎ、一番外が終わると消す
+pub(crate) struct CarefulOwn(Option<usize>);
+
+impl CarefulOwn {
+    pub(crate) fn enter() -> Self {
+        CAREFUL_OWN.with(|c| {
+            let prev = c.get();
+            c.set(Some(prev.unwrap_or(0)));
+            CarefulOwn(prev)
+        })
+    }
+}
+
+impl Drop for CarefulOwn {
+    fn drop(&mut self) {
+        CAREFUL_OWN.with(|c| c.set(self.0));
+    }
+}
 
 impl Careful {
     pub(crate) fn new() -> Self {
+        let own = CarefulOwn::enter();
+        CAREFUL_OWN.with(|c| c.set(c.get().map(|k| k + 1)));
         CAREFUL.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Careful
+        Careful(own)
     }
 }
 
 impl Drop for Careful {
     fn drop(&mut self) {
         CAREFUL.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        // 自分の数は `CarefulOwn` の drop が元に戻す
+        let _ = &self.0;
     }
 }
 
 /// 印の値 `mode` (0 使わない、1 解き直しの間だけ、2 常に) で、慎重な確かめを今するか
 pub(crate) fn careful(mode: usize) -> bool {
-    mode >= 2 || mode == 1 && CAREFUL.load(std::sync::atomic::Ordering::SeqCst) > 0
+    mode >= 2 || mode == 1 && CAREFUL_OWN.with(|c| c.get()).unwrap_or_else(|| CAREFUL.load(std::sync::atomic::Ordering::SeqCst)) > 0
 }
 
 /// 係数の範囲が広い問題か: 1 つの列の許容 [`FEASTOL`] の誤差が、行の連鎖でほかの列を 1 以上動かしうる (問題全体の係数の比が 1e6 以上)、
@@ -3465,12 +3533,6 @@ fn comp_add(act: &mut f64, err: &mut f64, x: f64) {
     let u = t + *err;
     *err -= u - t;
     *act = u;
-}
-
-/// `ENOMOTO_MIP_DYNCAP` (既定で使う。`=0`・`off` で切る。道筋は変わらない。analysis/memtree_20261224): 締まるはずのない行の走査を省く ([`Domain`] の `dcap`)
-fn dyncap_on() -> bool {
-    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| env_def!("ENOMOTO_MIP_DYNCAP", "1").is_some())
 }
 
 /// 有限で整数でない値か
