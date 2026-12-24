@@ -104,6 +104,7 @@ slack の行の「bad 0 of 0」は台本の数え方の違いで、ログの最�
 |---|---|---|---|---|
 | RSTQ | `ENOMOTO_MIP_RSTQ` (`h`) | solver.rs: `rstq`・`Solver::early_restart_gate`・`Solver::proto_restart_ok_nofrac`、根の発見法の後の早めの再スタートの呼び出し (`early_restart_gate($name)` を前の `proto_restart_ok(rst_fac(EARLY_RESTART_FRAC))` に戻す) | なし (RSTPREV・RR2FIX とは別の関数) | GcYE (候補 Q、型 (d) で閉じた、analysis/dynparam_20261223/rstq.md) |
 | LUWARM | `ENOMOTO_MIP_LUWARM` (`1`) | lu.rs: `BalHist` と FtLu の `bal_hist` 欄 (生成での初期化も)。basis_kernel.rs: `luwarm_on`、`refac_bal_due` の LUWARM の枝 (`refac_bal_due_hist` を元の `refac_bal_due` の中身に戻す)。mip_lp.rs: LU を渡す条件の `luwarm_on() \|\| ` を消して `update_count() < ENOMOTO_T_MIP_LU_MAX_UPD` だけに戻す | なし (REFAC_BAL の既定・`refac_bal_due_secs` は残す) | H7if (候補 U、閉じた、analysis/dynparam_20261223/lpspeed.md 4.3 節) |
+| ROOTLPP_SYNC | `ENOMOTO_MIP_ROOTLPP_SYNC` (`1`) | solver.rs: `rootlpp_sync`・thread_local `RLPP_SYNC_FREE`・`RlppMain` の `sync_wait`・`sync_joins` 欄、`rlpp_round` の空きコア数の固定と区切りでの join、`rlpp_finish` の止めの旗の条件と "ROOTLPP_SYNC waited" の出力、`lp_probe_cutoff` の `det` の `\|\| (tag == "ROOTLPP t" && rootlpp_sync())` | なし (既定の ROOTLPP t の道は変えない) | JJTM (揃いは上がるが待ち 10%・秒 1.03 倍で閉じた、analysis/shiftreg_20261223/sepclk/rootlpp_async.md 4・5 節。消すのは SBQUOT の次の掃除で) |
 
 - RSTQ を消すときは、`early_restart_gate` の中の `MIP: RSTQ h` の数えのログも一緒に消してよい (道筋は変えないので、check_default は消す前後で同じ)。
 - LUWARM を消しても、dyncount.rs の数え (36〜46: `nl_avg_*`・`nl_heavy_on`・`nl_bgmin_win`・`lu_warm`・`lu_upd_*`・`refac_bal`) は道筋を変えない診断なので残してよい。消すなら solver.rs・mip_lp.rs・basis_kernel.rs の数えの行も一緒に。既定の道筋は変わらないので check_default は消す前後で同じ。
