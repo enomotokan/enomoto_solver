@@ -875,6 +875,8 @@ pub(crate) struct CompTrace {
     rep: Vec<usize>,
     /// 成分ごとの最良の値 (成分の目的値)
     best: Vec<f64>,
+    /// 成分の問題に目的の定数として渡した値 ([`trace_inc_comp_off`]。成分の求解の中から来る値から引く)
+    off: Vec<f64>,
     /// この表の世代 ([`inc_ctx`]。表を置くたびに [`COMP_GEN`] から取る、1 から)
     gen: u64,
     /// 今解いている成分 (成分を並べて同時に解くときは `usize::MAX` で、各スレッドの [`COMP_CUR`] を見る)
@@ -934,7 +936,7 @@ fn whole_value(ctx: u64, z: f64) -> Option<f64> {
     if cur >= c.best.len() {
         return None;
     }
-    c.best[cur] = c.best[cur].min(z);
+    c.best[cur] = c.best[cur].min(z - c.off[cur]);
     let mut g = c.constant;
     for d in 0..c.rep.len() {
         // 写しは代表と同じ費用なので代表の値 (自分で解き直した写しは自分の値)
@@ -964,7 +966,7 @@ pub(crate) fn trace_inc_comp(constant: f64, rep: Option<Vec<usize>>) {
     if let Ok(mut s) = INC_TRACE.lock() {
         s.comp = rep.map(|rep| {
             let gen = COMP_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-            CompTrace { constant, best: vec![f64::INFINITY; rep.len()], root_lp: vec![None; rep.len()], root_bound: vec![None; rep.len()], rep, gen, cur: usize::MAX }
+            CompTrace { constant, best: vec![f64::INFINITY; rep.len()], off: vec![0.0; rep.len()], root_lp: vec![None; rep.len()], root_bound: vec![None; rep.len()], rep, gen, cur: usize::MAX }
         });
     }
 }
@@ -979,6 +981,15 @@ pub(crate) fn trace_inc_comp_take() -> Option<CompTrace> {
 pub(crate) fn trace_inc_comp_restore(c: Option<CompTrace>) {
     if let Ok(mut s) = INC_TRACE.lock() {
         s.comp = c;
+    }
+}
+
+/// 成分 `c` の問題に目的の定数として渡した値を置く ([`trace_inc_comp`] の中)
+pub(crate) fn trace_inc_comp_off(c: usize, off: f64) {
+    if let Ok(mut s) = INC_TRACE.lock() {
+        if let Some(o) = s.comp.as_mut().and_then(|t| t.off.get_mut(c)) {
+            *o = off;
+        }
     }
 }
 
@@ -1094,7 +1105,8 @@ pub(crate) fn record_root_lp(z: f64, secs: f64) {
         return;
     }
     if comp_root_record(|c, k| {
-        c.root_lp[k].get_or_insert((z, secs));
+        let v = (z - c.off[k], secs);
+        c.root_lp[k].get_or_insert(v);
     }) {
         return;
     }
@@ -1113,8 +1125,10 @@ pub(crate) fn record_root_bound(z: f64) {
     let clamp = env_str!("ENOMOTO_MIP_ROOT_BOUND_CLAMP").is_none_or(|v| v != "0");
     if let Some(best) = cb {
         // 成分分解の中: 成分の値として成分の表に置く (全体の値は [`comp_root_finish`] がまとめる)
-        let v = if clamp && best.is_finite() { z.min(best) } else { z };
-        if comp_root_record(|c, k| c.root_bound[k] = Some(v)) {
+        if comp_root_record(|c, k| {
+            let z = z - c.off[k];
+            c.root_bound[k] = Some(if clamp && best.is_finite() { z.min(best) } else { z });
+        }) {
             return;
         }
     }
@@ -4267,14 +4281,19 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         }
     }
     let _restore_prb = RestorePrbFirst(PRBEXT_P_DONE.with(|c| c.replace(false)));
-    let _restore = RestoreDeadline(PRESOLVE_DEADLINE.with(|d| d.replace(params.time_limit.is_finite().then(|| t_pre + std::time::Duration::from_secs_f64(params.time_limit.max(0.0))))));
+    let _restore = RestoreDeadline(PRESOLVE_DEADLINE.with(|d| d.replace(params.deadline_from(t_pre))));
     if !params.submip && params.restarts == 0 {
         enum_adapt_reset();
     }
     // 診断 `ENOMOTO_MIP_SUBMEMO=sep`・`ENOMOTO_MIP_PRBSIMPLE_SUB` ([`SubPreGuard`]、既定では使わない。analysis/nodesep_20261222 の 5.20 節、roll3000)
     let _subpre = SubPreGuard::new(params.submip);
     // 時間上限は前処理・対称性の検出の時間も含める (分枝限定法の時計は `solver::solve` の開始から測るので、渡す前に引く)
-    let remaining = |params: MipParams| MipParams { time_limit: (params.time_limit - t_pre.elapsed().as_secs_f64()).max(0.0), ..params };
+    // (手間の時計で切るサブ MIP (`wall_end`) では、使った手間の秒を引く)
+    let tk_pre = crate::ticks::total();
+    let remaining = |params: MipParams| {
+        let used = if params.wall_end.is_some() { (crate::ticks::total() - tk_pre) * 1e-9 } else { t_pre.elapsed().as_secs_f64() };
+        MipParams { time_limit: (params.time_limit - used).max(0.0), ..params }
+    };
     // 前処理の LP による固定 ([`lp_probe`]) は最初の求解だけ (サブ MIP・再スタートの後は使わない)
     // 試作 `ENOMOTO_MIP_VBCLQ` の `l` (analysis/scipgate_20261120): 前処理の LP による固定をしない (根の LP の前の vbounds の解と
     // pseudoobj の固定の後で、B&B の根の LP を小さく解くため。hypothyroid-k1 では LP probing が固定の前に根の LP を丸ごと解く)
@@ -5519,10 +5538,21 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 }
                 let r2 = solver::solve(p, remaining(params));
                 tpre_patch(match refined {
-                    // 解き直しが最適まで着かず、控えた点より良い解もない
-                    Some(k) if r2.status != MipStatus::Optimal && r2.objective.is_none_or(|z| z >= k.objective.unwrap_or(f64::INFINITY) - domain::FEASTOL * z.abs().max(1.0)) => {
-                        let (status, best_bound) = if r2.status == MipStatus::TimeLimit { (r2.status, r2.best_bound) } else { (k.status, k.best_bound) };
-                        solver::MipResult { status, best_bound, nodes: k.nodes + r2.nodes, lp_iterations: k.lp_iterations + r2.lp_iterations, ..k }
+                    // 解き直しが、元の問題の行を満たす最適解にも、控えた点より良い解にも着かない
+                    Some(k) if r2.status != MipStatus::Optimal || r2.x.as_ref().is_some_and(|x| !p.is_feasible(x, domain::FEASTOL)) => {
+                        let zk = k.objective.unwrap_or(f64::INFINITY);
+                        let better = r2.objective.is_some_and(|z| z < zk - domain::FEASTOL * z.abs().max(1.0));
+                        if better && r2.x.as_ref().is_some_and(|x| p.is_feasible(x, domain::FEASTOL)) {
+                            r2
+                        } else {
+                            // もっと良い値の候補があったなら、控えた点を最適とは言わない (lp_fuzz_wide 種 6558: 解き直しの「最適」解が行を破る)
+                            let (status, best_bound) = match r2.status {
+                                MipStatus::Optimal if better => (MipStatus::NotSolved, r2.best_bound),
+                                s if better || s == MipStatus::TimeLimit => (s, r2.best_bound),
+                                _ => (k.status, k.best_bound),
+                            };
+                            solver::MipResult { status, best_bound, nodes: k.nodes + r2.nodes, lp_iterations: k.lp_iterations + r2.lp_iterations, ..k }
+                        }
                     }
                     _ => r2,
                 })
@@ -7682,55 +7712,16 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
             }
         }
     }
-    // `ENOMOTO_MIP_ORBPP` (既定で使う。`=0` で切る。analysis/vsscip_slow_20261118/g1、小さいものは下の cond): 成分ごとに扱いを選ぶ。全ての行がパッキング・分割の行に
-    // 含まれ、行が 3 行以上の 0-1 のオービトープだけを静的に扱い (根で x_{i,c} = 0 (c > i) を固定し、木では全ての行を固定の順で使う)、
-    // ほかは動的なまま (van Doornmalen・Hojny の 5.1 節 (c)、SCIP の orbitope_pp)。オービトープどうしは列が交わらないので、成分ごとに
-    // 違う規則の代表を残してよい (群が直積に分かれる)。graph20-20-1rand で SCIP は usesymmetry=0 だと解けず、静的な固定で 2183 列が 340 列になる
-    if !static_orbitope && env_def!("ENOMOTO_MIP_ORBPP", "cond").is_some() {
-        let min_rows = tunable!("ENOMOTO_T_MIP_ORBPP_MIN_ROWS", crate::noconst_pre::or(crate::noconst_pre::Np::OrbR, 1, 3usize), usize);
-        // 列 (入れ替える組) の数の下限。列の少ないオービトープを静的にすると、固定は少ないのに動的な固定の柔らかさを失う
-        // (neos-911970: 35x3 が 6 つと 35x6 が 1 つで 33 列の固定、P で 1.74 倍遅い。graph20-20-1rand は 37x37)。P・T・M の 106 問で ORBPP が
-        // 働くのは 3・6 列 (neos-911970・misc07) と 37 列 (graph20) だけなので、間の 10 にする (analysis/vsscip_slow_20261118/g1/scan.txt)
-        let min_cols = tunable!("ENOMOTO_T_MIP_ORBPP_MIN_COLS", crate::noconst_pre::or(crate::noconst_pre::Np::OrbC, usize::MAX, 10usize), usize);
-        for o in orbs.iter_mut() {
-            let binary = o.vars.iter().flatten().all(|&j| prob.is_int[j] && prob.col_lo[j] >= 0.0 && prob.col_up[j] <= 1.0);
-            // パッキング・分割の行に含まれる行だけのオービトープ (行の部分集合でも列の入れ替えは対称性。`ORBITOPE_STATIC` と同じく過半のときだけ)
-            let rows: Vec<usize> = (0..o.vars.len()).filter(|&i| o.row_packing[i]).collect();
-            if !o.local && 2 * rows.len() >= o.vars.len() && binary {
-                crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::ORBPP_MIN_ROWS, rows.len() as f64, min_rows as f64);
-                crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::ORBPP_MIN_COLS, o.vars[0].len() as f64, min_cols as f64);
-            }
-            if o.local || 2 * rows.len() < o.vars.len() || rows.len() < min_rows || o.vars[0].len() < min_cols || !binary {
-                continue;
-            }
-            let swaps = std::mem::take(&mut o.swaps);
-            *o = o.sub_rows(&rows);
-            o.swaps = swaps;
-            o.static_pp = true;
-            for (i, line) in o.vars.iter().enumerate() {
-                for (c, &j) in line.iter().enumerate() {
-                    if c > i && prob.col_up[j] > 0.0 {
-                        prob.col_up[j] = 0.0;
-                        static_fix += 1;
-                    }
-                }
-            }
-        }
-        if orbs.iter().any(|o| o.static_pp) {
-            // 静的な固定で対称性を崩したので、根のカットの対称な像 (`ENOMOTO_MIP_SYM_CUTS`) は使えない
-            SYM_CUT_GENS.with(|t| *t.borrow_mut() = None);
-        }
-        if verbose {
-            let k = orbs.iter().filter(|o| o.static_pp).count();
-            eprintln!("MIP: symmetry: ORBPP {k} of {} orbitopes static (packing, >= {min_rows} rows, >= {min_cols} columns), fixed {static_fix} columns to 0", orbs.len());
-        }
-    }
     if verbose && static_fix > 0 {
         eprintln!("MIP: symmetry: packing orbitopes fixed {static_fix} columns to 0");
     }
+    // ここまでに静的なのは PPLEX ([`symmetry`] の packing orbisack) のオービトープ (cod105 は 66 個、下の cond の対象ではない)
+    if !static_orbitope && env_def!("ENOMOTO_MIP_ORBPP", "cond").is_some() && orbs.iter().any(|o| o.static_pp) {
+        // 静的な固定で対称性を崩したので、根のカットの対称な像 (`ENOMOTO_MIP_SYM_CUTS`) は使えない
+        SYM_CUT_GENS.with(|t| *t.borrow_mut() = None);
+    }
     // `ENOMOTO_MIP_ORBPP_REPROBE` (2026-11-19 から既定で使う。`=0` で使わない。analysis/scipslow_20261119 の 4・6・7 節): 静的なオービトープの固定の後に、
-    // 行の伝播・オービトープの固定・プロービング (固定だけ) を繰り返し、冗長になった行を外す ([`orbpp_reprobe`])。graph20-20-1rand (4 スレッド・種 1〜5) で
-    // 44.0 → 7.2 秒。静的なオービトープ (ORBPP) が働かない問題では何もしない
+    // 行の伝播・オービトープの固定・プロービング (固定だけ) を繰り返し、冗長になった行を外す ([`orbpp_reprobe`])。静的なオービトープがなければ何もしない
     if static_fix > 0 && orbs.iter().any(|o| o.static_pp) && env_def!("ENOMOTO_MIP_ORBPP_REPROBE", "1").is_some() {
         let t0 = std::time::Instant::now();
         let st = orbpp_reprobe(&mut prob, &orbs);
@@ -7741,28 +7732,27 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
             );
         }
     }
-    // `ENOMOTO_MIP_ORBPP` の既定 (未設定・`=cond`、2026-11-21 から既定。analysis/orbpp_20261121): 上の扱い (MIN_COLS 列以上だけ静的) の後に、列が MIN_COLS 未満で
-    // 静的の条件 (0-1・局所でない・パッキング/分割の行が過半かつ MIN_ROWS 行以上) を満たすオービトープを写しの問題で静的に固定し、REPROBE をかける。
-    // 比べのために、静的にしない写し (既定の問題そのものの写し) にも同じ REPROBE をかける (前の REPROBE が回数・手間の上限で残した固定や、オービトープに
-    // よらない伝播・プロービングの固定を差し引くため)。静的にした写しで固定され、静的にしない写しでは固定されない列 (静的固定そのものは除く) が
-    // 1 列でもあればその写しを採り、0 なら写しを捨てて上の扱いのままの問題・オービトープ (動的) に戻す。`=1` (など cond 以外の値) で以前の既定
-    // (MIN_COLS 列以上だけ静的、小さいものは動的)、`=0` で ORBPP を全て使わない。P (60 秒・種 1〜3) 0.997 [0.987, 1.008]・M (600 秒) 0.998 [0.973, 1.023]
-    // 閾値は置かない (固定が増えるか否か)。neos-911970 (固定 0、遅くなる) と misc07 (45 列、2.3 倍速い) を分ける
-    if !static_orbitope && env_def!("ENOMOTO_MIP_ORBPP", "cond") == Some("cond") && env_def!("ENOMOTO_MIP_ORBPP_REPROBE", "1").is_some() {
-        let min_rows = tunable!("ENOMOTO_T_MIP_ORBPP_MIN_ROWS", crate::noconst_pre::or(crate::noconst_pre::Np::OrbR, 1, 3usize), usize);
-        let min_cols = tunable!("ENOMOTO_T_MIP_ORBPP_MIN_COLS", crate::noconst_pre::or(crate::noconst_pre::Np::OrbC, usize::MAX, 10usize), usize);
+    // `ENOMOTO_MIP_ORBPP` (既定で使う。`=0` で切る。analysis/vsscip_slow_20261118/g1・analysis/orbpp_20261121): 成分ごとに扱いを選ぶ。0-1 で局所でなく、
+    // 過半の行がパッキング・分割の行に含まれるオービトープだけを静的に扱い (根で x_{i,c} = 0 (c > i) を固定し、木では全ての行を固定の順で使う)、
+    // ほかは動的なまま (van Doornmalen・Hojny の 5.1 節 (c)、SCIP の orbitope_pp)。オービトープどうしは列が交わらないので、成分ごとに違う規則の代表を
+    // 残してよい (群が直積に分かれる)。静的にするかは写しの問題で決める: 静的に固定した写しに [`orbpp_reprobe`] をかけ、比べのために、静的にしない写しにも
+    // 同じ REPROBE をかける (オービトープによらない伝播・プロービングの固定を差し引くため)。静的にした写しだけで固定された列 (静的固定そのものは除く) が
+    // 1 列でもあればその写しを採り、0 なら捨てて動的に戻す。閾値は置かない。neos-911970 (固定 0、静的にすると遅くなる) と misc07 (45 列、2.3 倍速い)・
+    // graph20-20-1rand (2183 列が約 340 列) を分ける。行の数 (3 以上)・列の数 (10 以上はいつも静的) の下限は 2026-12-24 に消した
+    // (analysis/noconst_20261224 の 8 節)。REPROBE を切れば (`ENOMOTO_MIP_ORBPP_REPROBE=0`) 決められないので動的なまま
+    if !static_orbitope && env_def!("ENOMOTO_MIP_ORBPP", "cond").is_some() && env_def!("ENOMOTO_MIP_ORBPP_REPROBE", "1").is_some() {
         let mut q = prob.clone();
         let mut o2 = orbs.clone();
         let mut add = 0usize;
         let mut sfix = vec![false; q.n];
         let mut k_new = 0usize;
         for o in o2.iter_mut() {
-            if o.static_pp || o.vars[0].len() >= min_cols {
+            if o.static_pp {
                 continue;
             }
             let binary = o.vars.iter().flatten().all(|&j| q.is_int[j] && q.col_lo[j] >= 0.0 && q.col_up[j] <= 1.0);
             let rows: Vec<usize> = (0..o.vars.len()).filter(|&i| o.row_packing[i]).collect();
-            if o.local || 2 * rows.len() < o.vars.len() || rows.len() < min_rows || !binary {
+            if o.local || 2 * rows.len() < o.vars.len() || rows.is_empty() || !binary {
                 continue;
             }
             let swaps = std::mem::take(&mut o.swaps);
@@ -7789,7 +7779,7 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
             let new = (0..q.n).filter(|&j| q.is_int[j] && !sfix[j] && fixed(&q, j) && !fixed(&q0, j)).count();
             if verbose {
                 eprintln!(
-                    "MIP: symmetry: ORBPP cond: {k_new} small orbitopes, static fixed {add}, REPROBE fixed {} (propagation {}, orbitopes {}, probing {}), without them {}, new {new} -> {} ({:.2}s)",
+                    "MIP: symmetry: ORBPP cond: {k_new} orbitopes, static fixed {add}, REPROBE fixed {} (propagation {}, orbitopes {}, probing {}), without them {}, new {new} -> {} ({:.2}s)",
                     st[1] + st[2] + st[3],
                     st[1],
                     st[2],
@@ -8199,7 +8189,7 @@ fn clqext_cap_on() -> bool {
 }
 
 /// `ENOMOTO_MIP_CLQEXT_ROWS` (**2026-12-20 に利用者の判断で既定化**、`=0`・`off` で前の形。analysis/lpstrong_20261218 の 8〜10 節): クリーク行の拡張 ([`extend_clique_rows`]) の衝突グラフで、
-/// 1 行から作る辺の上限 (`clique::MAX_ROW_LITS`・`MAX_ROW_EDGES`) にかかる行のうち行全体が clique の行を、辺にせず行の形で持ち、
+/// 1 行から作る辺の上限 (`clique::MAX_ROW_EDGES`) にかかる行のうち行全体が clique の行を、辺にせず行の形で持ち、
 /// 候補の集めと隣接の判定に入れる (HiGHS のクリーク表は行の clique を clique のまま持つ)。既定では上限を越えた分の辺が落ち、
 /// nursesched-sprint02 (336 列の集合分割の行、5.6 万組) では拡張が極大にならず、根の LP が HiGHS の前処理の後の LP より低かった
 /// 既定化の根拠 (README §9・§10): 240 問 × 種 1・600 秒で 1T は解けた数 104 → 104・秒の比 1.002、4T は 120 → 123・0.974、誤答・crash 0。
@@ -11779,7 +11769,7 @@ pub(crate) fn clqtab_census(prob: &MipProblem, tag: &str) {
         }
     }
     eprintln!(
-        "CLQTAB {{\"at\":\"{tag}\",\"n_bin\":{},\"edges_full\":{},\"edges_rows\":{},\"build_full_s\":{t_full:.2},\"build_rows_s\":{t_rows:.2},\"adj_mb\":{:.1},\"rows_over_lits\":{},\"pairs_over_lits\":{},\"rows_over_edges\":{},\"pairs_over_edges\":{},\"row_pairs_total\":{},\"impl_pairs\":{n_imp},\"impl_not_rows\":{n_rest},\"impl_cliques\":{n_cl},\"impl_clique_lits\":{n_lits},\"impl_clique_max\":{max_cl},\"cover_s\":{:.2},\"cover_timeout\":{timed_out}}}",
+        "CLQTAB {{\"at\":\"{tag}\",\"n_bin\":{},\"edges_full\":{},\"edges_rows\":{},\"build_full_s\":{t_full:.2},\"build_rows_s\":{t_rows:.2},\"adj_mb\":{:.1},\"rows_over_edges\":{},\"pairs_over_edges\":{},\"row_pairs_total\":{},\"impl_pairs\":{n_imp},\"impl_not_rows\":{n_rest},\"impl_cliques\":{n_cl},\"impl_clique_lits\":{n_lits},\"impl_clique_max\":{max_cl},\"cover_s\":{:.2},\"cover_timeout\":{timed_out}}}",
         binary.iter().filter(|&&b| b).count(),
         g.num_edges(),
         g0.num_edges(),
@@ -11787,8 +11777,6 @@ pub(crate) fn clqtab_census(prob: &MipProblem, tag: &str) {
         cap[0],
         cap[1],
         cap[2],
-        cap[3],
-        cap[4],
         t2.elapsed().as_secs_f64()
     );
 }
@@ -14908,18 +14896,28 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
 /// その組はまとめない (伝播・LP が検出する)。まとめた (消した) 行の数を返す。
 fn merge_parallel_rows(rows: &mut Vec<Vec<(usize, f64)>>, row_lo: &mut Vec<f64>, row_up: &mut Vec<f64>) -> usize {
     use crate::fixhash::HashMap;
+    /// 行の形: (列, 比の格子の値, 比の仮数を丸めた値)
+    type RowForm = Vec<(usize, u64, u64)>;
     let m = rows.len();
-    let key_of = |r: &[(usize, f64)]| -> Option<(Vec<(usize, i64)>, f64)> {
+    // 係数の比 v = a / s の鍵: 絶対 1e-12 の格子の値と、仮数を 40 ビットに丸めた値 (相対約 1e-12) の組。両方が合うときだけ同じ形とみなす。
+    // - 格子の値は f64 のまま持つ。以前は `i64` に直していて、比が 9.2e6 を越えると最大値に張り付き、係数 1e7 と 9999998 の行を平行とみなして
+    //   まとめていた (scripts/mip_fuzz_bigm.py の種 8012: 行の下側が 2 ゆるみ、最適値 65 の問題で 71 を最適と返した。analysis/wrongans_20261224)
+    // - 最初の係数が大きい行 (1e7 y + x ...) では比が小さく、絶対の格子だけでは x の係数 1 と 1.000004 を見分けられない
+    let ratio_key = |v: f64| -> Option<(u64, u64)> {
+        let g = (v * 1e12).round() + 0.0; // -0 は 0 に揃える
+        g.is_finite().then(|| (g.to_bits(), (v + 0.0).to_bits().wrapping_add(1 << 11) >> 12))
+    };
+    let key_of = |r: &[(usize, f64)]| -> Option<(RowForm, f64)> {
         let s = r.first()?.1;
         if s == 0.0 {
             return None;
         }
-        let mut k: Vec<(usize, i64)> = r.iter().map(|&(j, a)| (j, ((a / s) * 1e12).round() as i64)).collect();
+        let mut k: RowForm = r.iter().map(|&(j, a)| ratio_key(a / s).map(|(g, m)| (j, g, m))).collect::<Option<_>>()?;
         k.sort_unstable();
         Some((k, s))
     };
     // 形 -> (最初の行, その倍率, base x の下限, 上限)
-    let mut groups: HashMap<Vec<(usize, i64)>, (usize, f64, f64, f64)> = HashMap::default();
+    let mut groups: HashMap<RowForm, (usize, f64, f64, f64)> = HashMap::default();
     let mut keep = vec![true; m];
     let mut merged = 0usize;
     for i in 0..m {
@@ -15516,6 +15514,27 @@ mod tests {
         assert_eq!(rows.len(), 2);
         let i = rows.iter().position(|r| r[1].1 == 2.0).unwrap();
         assert!((lo[i] - 1.0).abs() < 1e-12 && (up[i] - 5.0).abs() < 1e-12);
+    }
+
+    /// 比が大きい・小さい行でも、係数の違う行を平行とみなさないこと (mip_fuzz_bigm の種 8012 の 2 行と、最初の係数が大きい行)
+    #[test]
+    fn merge_parallel_rows_tells_large_and_small_ratios_apart() {
+        let inf = f64::INFINITY;
+        // -x0 + x1 - 9999998 y <= -3 と -x0 + x1 - 1e7 y >= -9999998 (y = 1 で x1 - x0 >= 2)
+        let mut rows = vec![vec![(0, -1.0), (1, 1.0), (2, -9999998.0)], vec![(0, -1.0), (1, 1.0), (2, -1e7)]];
+        let (mut lo, mut up) = (vec![-inf, -9999998.0], vec![-3.0, inf]);
+        assert_eq!(merge_parallel_rows(&mut rows, &mut lo, &mut up), 0);
+        // 1e7 y + x と 1e7 y + 1.000004 x
+        let mut rows = vec![vec![(0, 1e7), (1, 1.0)], vec![(0, 1e7), (1, 1.000004)]];
+        let (mut lo, mut up) = (vec![-inf, 0.0], vec![5.0, inf]);
+        assert_eq!(merge_parallel_rows(&mut rows, &mut lo, &mut up), 0);
+        // 本当に平行な行は、大きい比・小さい比でもまとめる
+        for c in [1e7, 3e-7] {
+            let mut rows = vec![vec![(0, 1.0), (1, c)], vec![(0, -3.0), (1, -3.0 * c)]];
+            let (mut lo, mut up) = (vec![-inf, -inf], vec![5.0, 0.0]);
+            assert_eq!(merge_parallel_rows(&mut rows, &mut lo, &mut up), 1);
+            assert_eq!((lo[0], up[0]), (0.0, 5.0));
+        }
     }
 
     /// 整数列の整数でない境界は問題を作るときに丸められること (伝播の走査省略やカットは整数の境界を前提にする。

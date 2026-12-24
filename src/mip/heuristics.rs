@@ -4054,7 +4054,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if nint == 0 {
             return false;
         }
-        // 根では、一致が整数列の 5 割に届かなければ (2 割以上はあるとき)、LP 解と暫定解の差の小さい列から暫定解の値に
+        // 根では、一致が整数列の 5 割に届かなければ、LP 解と暫定解の差の小さい列から暫定解の値に
         // 固定して 5 割まで足し、伝播しながら積む (HiGHS の `heuristicNeighbourhood` の固定率の目標に倣う)。以前は何も
         // しなかった。timtab1 は根の RINS が 1074786 -> 882815 を見つけ、60 秒の暫定解が 0.204 -> 0.081 (主ギャップ)。
         // 木の中でも足す (`ENOMOTO_MIP_RINS_FILL_TREE`) と、cvs16r128-89 で ALNS の最初の RINS のサブ MIP が 3 秒かかって
@@ -4064,8 +4064,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let fill = env_str!("ENOMOTO_MIP_RINS_NO_FILL").is_none() && (self.nodes <= 1 || env_str!("ENOMOTO_MIP_RINS_FILL_TREE").is_some());
         if (fixes.len() as f64) < 0.5 * nint as f64 {
-            crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::RINS_FILL_MIN, fixes.len() as f64, tunable!("ENOMOTO_T_MIP_RINS_FILL_MIN", crate::noconst_pre::or(crate::noconst_pre::Np::RinsF, 0.0, 0.2), f64) * nint as f64);
-            if !fill || (fixes.len() as f64) < tunable!("ENOMOTO_T_MIP_RINS_FILL_MIN", crate::noconst_pre::or(crate::noconst_pre::Np::RinsF, 0.0, 0.2), f64) * nint as f64 {
+            if !fill {
                 return false;
             }
             let want = (0.5 * nint as f64).ceil() as usize;
