@@ -8713,6 +8713,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
     where
         F: FnMut(Option<RawCut>, &mut Vec<Candidate>, &Solver<L>),
     {
+        // 試作 `ENOMOTO_MIP_PATHTIGHT=2` ([`pathtight`]): 締まった行だけで (HiGHS と同じ形、`PATHDIAG_VAR` の 5 と同じ) 全部の出発を回し、カットが 1 本も
+        // 出なかったときだけ、下の続きですき間のある行も使って回し直す
+        if env_str!("ENOMOTO_MIP_PATHTIGHT") == Some("2") && pathh_slack() && PATHDIAG_VAR.with(|c| c.get()) == 0 {
+            let n0 = cands.len();
+            PATHDIAG_VAR.with(|c| c.set(5));
+            self.path_aggregation_highs(vars, lp_rows, cands, push);
+            PATHDIAG_VAR.with(|c| c.set(0));
+            if cands.len() > n0 {
+                return;
+            }
+        }
         // 試作 `ENOMOTO_MIP_SCIPAGG` ([`scipagg_on`]、既定では使わない): SCIP の sepa_aggregation の止め方にする (段の上限 6 を外す ほか、下の各所)
         let scipagg = scipagg_on();
         let max_path_len: usize = if scipagg { usize::MAX } else { super::dyncount_cuts::val(super::dyncount_cuts::PATH_LEN, tunable!("ENOMOTO_T_MIP_PATH_AGG_MAX_LEN", 6usize, usize)).max(1) };
@@ -8829,6 +8840,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             _ => (0..m).collect(),
         };
+        // 試作 `ENOMOTO_MIP_PATHMIX` (既定は切、[`super::cuts::path_mixing`]): 経路の混合カットも作る。数えは [試した経路, 破られた不等式, 仕上げを通った数]
+        let pathmix = env_str!("ENOMOTO_MIP_PATHMIX").is_some_and(|v| v != "0");
+        let mut pmix = [0u64; 3];
+        let ptight = pathtight();
         for (si, &start) in order.iter().enumerate() {
             if si % 64 == 0 && self.time_up() {
                 if pdiag {
@@ -8851,6 +8866,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 touched.clear();
                 add_row(start, scale, &mut agg, &mut touched, &mut in_t);
                 let mut path: Vec<usize> = vec![start];
+                // `ENOMOTO_MIP_PATHMIX`: 段ごとの集約行 (符号を反転したもの)。経路の混合カットに使う
+                let mut agg_path: Vec<Vec<(usize, f64)>> = Vec::new();
                 let mut try_neg = false;
                 let mut success = false;
                 let mut guard = 0;
@@ -8928,6 +8945,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         super::lassoagg::note(0, base.iter().filter(|&&(k, _)| k < n && !vars.is_int[k] && bound_dist(k) > 0.0).count(), path.len());
                     }
                     let neg: Vec<(usize, f64)> = base.iter().map(|&(k, a)| (k, -a)).collect();
+                    if pathmix && (!agg_path.is_empty() || best_out.is_some() || best_in.is_some()) {
+                        agg_path.push(neg.clone());
+                    }
                     if gen_old() {
                         push(cmir(vars, &base, 0.0), cands, self);
                         if use_lifted_cover() {
@@ -9002,12 +9022,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             return best.map(|b| (b.0, b.1));
                         }
                         let k0 = ((s.rand() * arcs.len() as f64) as usize).min(arcs.len() - 1);
-                        for t in 0..arcs.len() {
-                            let (r, a) = arcs[(k0 + t) % arcs.len()];
-                            let w = -v / a;
-                            if !in_path(r, path) && w.abs() <= 1.0 / feastol && w.abs() >= feastol {
-                                let _ = j;
-                                return Some((r, w));
+                        // 試作 `ENOMOTO_MIP_PATHTIGHT` ([`pathtight`]): 1 周目は LP で締まった行だけ、なければ 2 周目で残り (すき間のある行) から選ぶ
+                        for pass in usize::from(!ptight)..2 {
+                            for t in 0..arcs.len() {
+                                let (r, a) = arcs[(k0 + t) % arcs.len()];
+                                if pass == 0 && !row_tight(vars, n, r) {
+                                    continue;
+                                }
+                                let w = -v / a;
+                                if !in_path(r, path) && w.abs() <= 1.0 / feastol && w.abs() >= feastol {
+                                    let _ = j;
+                                    return Some((r, w));
+                                }
                             }
                         }
                         None
@@ -9037,10 +9063,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     path.push(r);
                 }
                 let _ = success;
+                if agg_path.len() > 1 {
+                    pmix[0] += 1;
+                    if let Some(c) = super::cuts::path_mixing(vars, &agg_path) {
+                        pmix[1] += 1;
+                        let n0 = cands.len();
+                        push(Some(c), cands, self);
+                        pmix[2] += (cands.len() - n0) as u64;
+                    }
+                }
                 if !try_neg {
                     break;
                 }
             }
+        }
+        if pathmix && pdiag {
+            eprintln!("PATHMIX: paths {} violated {} finished {}", pmix[0], pmix[1], pmix[2]);
         }
         if pdiag {
             pd_out(&pd, &pd_gen, m);
@@ -12267,6 +12305,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 並列の経路では tableau 行の生成は 1 回にまとまる (逐次の経路では行ごとに足し済みで、ここは端数)
         sepprof::lap(sepprof::T_TABGEN, &mut lap);
         tag(&mut cands[nsrc0..], sepprof::SRC_TAB);
+        // 診断 `ENOMOTO_MIP_SEP_ONLY=<族,…>` (既定は切、analysis/pathcut_20261225): 書いた族 ([`sepprof::SRC_NAMES`] の名前) のカットだけを残す
+        // (族ごとの効きの比べ用。生成の手間と乱数の道筋は変わらない)
+        if let Some(only) = env_str!("ENOMOTO_MIP_SEP_ONLY") {
+            cands.retain(|c| only.split(',').any(|o| o == sepprof::SRC_NAMES[(c.src % sepprof::SRC_FACE) as usize]));
+        }
         if sepprof::on() {
             sepprof::add(sepprof::T_FINISH + fidx * sepprof::NSEP, t_finish.get());
             sepprof::PROF.with(|pp| {
@@ -12668,6 +12711,20 @@ fn pathh_bound_dist(vars: &CutVars, j: usize) -> f64 {
 /// 解けた 120 → 120、4 スレッド 0.997 [0.980, 1.014]・137 → 138、食い違い 0
 fn pathh_slack() -> bool {
     env_def!("ENOMOTO_MIP_PATHH_SLACK", "1").is_some()
+}
+
+/// 試作 `ENOMOTO_MIP_PATHTIGHT` (既定は切、analysis/pathcut_20261225): 経路集約 ([`Solver::path_aggregation_highs`]) で消す連続列の相手の行を、
+/// LP で締まった行 (等式を含む) から先に選び、使えるものがないときだけすき間のある行 ([`pathh_slack`]) から選ぶ。1 本の連続列が多くの行に入る問題
+/// (neos-5107597-kakapo の先行関係の行は 1 列に約 100 本、締まっているのは数本) では、一様な乱数だとほぼ必ずすき間のある行を引き、2 行の集約が効かない
+/// `2` は、分離 1 回ごとに、まず締まった行だけ (出発も) で回し、カットが出なかったときだけすき間のある行も使う
+fn pathtight() -> bool {
+    env_str!("ENOMOTO_MIP_PATHTIGHT").is_some_and(|v| v != "0")
+}
+
+/// 行 `r` が LP の解で締まっている (どちらかの側のすき間が許容誤差以内)
+fn row_tight(vars: &CutVars, n: usize, r: usize) -> bool {
+    let (l, u, a) = (vars.lo[n + r], vars.up[n + r], vars.x[n + r]);
+    a - l <= PATHH_FEASTOL || u - a <= PATHH_FEASTOL
 }
 
 fn pathh_row_types(vars: &CutVars, lp_rows: &[Vec<(usize, f64)>], n: usize) -> (Vec<i8>, Vec<bool>, Vec<Vec<(usize, f64)>>, Vec<Option<(usize, f64)>>) {

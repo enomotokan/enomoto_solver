@@ -9,7 +9,7 @@ D = Path(__file__).resolve().parent; V = Path(sys.argv[1]); OUT = Path(sys.argv[
 P = sys.argv[4:] or ["neos-5157194-moruya"] + json.load(open(D.parent / "rel240f_20261223/problems.json"))["all"]
 done = {json.loads(l)["problem"] for l in open(OUT)} if OUT.exists() else set()
 (D / "logs").mkdir(exist_ok=True); LK = threading.Lock()
-TIME = re.compile(r"\d+\.\d+ ?m?s\b|secs [\d.]+|_secs [\d.]+|\bt=[\d.]+ms")
+TIME = re.compile(r"\d+\.\d+ ?m?s\b|secs [\d.]+|_secs [\d.]+|\bt=[\d.]+ms|(?:expected|time left) Some\([\d.e+-]+\)")
 def run(p):
     env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
     env.update(OPENBLAS_NUM_THREADS="1", PYTHONPATH=str(V / "python"), ENOMOTO_T_MIP_SEED="1", ENOMOTO_MIP_LOG="1", ENOMOTO_MIP_DEBUG_PRETIME="stop",
