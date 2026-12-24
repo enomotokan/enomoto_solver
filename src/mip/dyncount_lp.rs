@@ -85,7 +85,7 @@ pub(crate) const HEAP: usize = 46;
 pub(crate) const PLIST: usize = 50;
 /// `PRICE_DENSE_RESULT_RATIO` (最後は密結果にした反復)
 pub(crate) const PDENSE: usize = 53;
-/// `XB_LIST_DENSITY`
+/// `EXPECTED_DENSE_FRACTION` (`x_B` の更新の一覧)
 pub(crate) const XBL: usize = 57;
 /// 入る列の FTRAN の超疎の `U` 段の `HYPER_DENSITY`
 pub(crate) const UHC: usize = 60;

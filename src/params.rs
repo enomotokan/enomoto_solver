@@ -479,10 +479,6 @@ pub(crate) mod slope_intercept_dual {
     /// それだけを走査する。`ENOMOTO_T_PRICE_LIST_DENSITY` で上書き可。
     pub(crate) const PRICE_LIST_DENSITY: f64 = 0.1;
 
-    /// S6: `x_B` 更新の非ゼロ行数の推定が `XB_LIST_DENSITY * m` 以下なら非ゼロ行一覧を作って
-    /// それだけを走査する。`ENOMOTO_T_XB_LIST_DENSITY` で上書き可。
-    pub(crate) const XB_LIST_DENSITY: f64 = 0.3;
-
     /// `pivot_grossly_inconsistent` の相対差の分母の下限(0/0 を避けるためだけの極小値)。
     pub(crate) const GROSS_MISMATCH_SCALE_FLOOR: f64 = 1e-300;
 
@@ -605,20 +601,21 @@ pub(crate) mod lu {
 
     // ---- eta と FTRAN/BTRAN の疎/密切替 ----
 
-    /// eta (`U` の列 eta・`R` の行 eta) の非対角 fill が `m` のこの割合を超えたら
-    /// 密形式で格納する (実データでの調整はまだ)。
-    pub(crate) const DENSE_ETA_FRACTION: f64 = 0.4;
-
-    /// FTRAN の右辺の非ゼロ数が `m` のこの割合を超えたら、Gilbert-Peierls 疎経路を
-    /// やめて密経路を使う (`FtLu::should_use_dense_solve`)。
-    pub(crate) const DENSE_RHS_FRACTION: f64 = 0.4;
+    /// 非ゼロが `m` のこの割合を超えたら密とみなす境 (`ENOMOTO_T_DENSE_FRACTION`)。同じ 0.4 だった 2 つを 2026-12-24 にまとめた。
+    /// - eta (`U` の列 eta・`R` の行 eta) の非対角 fill: 超えたら密形式で格納する
+    /// - FTRAN の右辺: 超えたら Gilbert-Peierls 疎経路をやめて密経路を使う (`FtLu::should_use_dense_solve`)
+    ///
+    /// 密/疎の道は値がビット一致でないので、値を変えると道筋が変わる (右辺は 0.35 にすると P58 の 4 問で、密 eta をやめると 1 問で
+    /// 変わる。analysis/dynparam_20261223/sweep_lp.md §8)。
+    pub(crate) const DENSE_FRACTION: f64 = 0.4;
 
     /// `FtranDensity` の移動平均で最新の観測に与える重み (HiGHS の
     /// `kRunningAverageMultiplier`)。
     pub(crate) const DENSITY_AVERAGE_MULTIPLIER: f64 = 0.05;
 
     /// FTRAN チャネルの結果密度の移動平均がこの割合を超えたら、右辺が疎でも
-    /// 密経路を使う (`ENOMOTO_EXPECTED_DENSITY_GATE` で上書き、`>= 1.0` で無効)。
+    /// 密経路を使う (`ENOMOTO_EXPECTED_DENSITY_GATE` で上書き)。`x_B` の更新で非ゼロ行の一覧を作るか全行を走査するかの境にも
+    /// 使う (前は別の値 0.3。どちらでもビット一致)。
     pub(crate) const EXPECTED_DENSE_FRACTION: f64 = 0.35;
 
     /// 超疎の道 (非ゼロの一覧だけをたどる) と全走査を切り替える非ゼロ率の境 (`m` に対する割合、`ENOMOTO_T_HYPER_DENSITY`)。
@@ -632,6 +629,11 @@ pub(crate) mod lu {
     /// どちらの道でも値はビット一致。ただし厳密な DSE 重みの計算など `ENOMOTO_DSE_UNIT_TICK` の印の中では、超疎の BTRAN だけ
     /// 手間 (tick) を触れた分だけ数えるので、手間で決める判断を通して道筋は変わりうる (同 §7)。
     pub(crate) const HYPER_DENSITY: f64 = 0.10;
+
+    /// 部分 `tau` (`FtLu::u_solve_partial`、行数 `PARTIAL_TAU_MIN_M` 以上): 依存閉包の辺数が `m` のこの割合を超えたら諦めて
+    /// 全体の `U` 段で解く (`ENOMOTO_T_PARTIAL_TAU_EDGE`)。一覧の長さでなく辺の数の境なので `HYPER_DENSITY` とは別。
+    /// 部分 `tau` は手間 (tick) を触れた分だけ数えるので、値を変えると道筋が変わる (neos-827175)。
+    pub(crate) const PARTIAL_TAU_EDGE_FRACTION: f64 = 0.25;
 
     /// 追加策 R: 融合 FTRAN の `R` 段を疎に当てる (`FtLu::apply_r_sparse`) のは `R` eta がこの数以上
     /// あるときだけ (`ENOMOTO_T_R_SPARSE_MIN_ETAS`)。少ないうちは全 eta を順に当てる方が速い

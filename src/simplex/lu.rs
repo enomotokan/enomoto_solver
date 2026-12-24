@@ -29,7 +29,7 @@ use std::collections::BinaryHeap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 use crate::mip::dyncount_lp as dcl;
-use crate::params::lu::{BORDER_MAX_COUNT, BORDER_MAX_FRACTION, BUCKET_POOL_MAX, DENSE_COL_FRACTION, DENSE_ETA_FRACTION, DENSE_INPUT_FRACTION, DENSE_RHS_FRACTION, DENSE_SWITCH_AUTO_FRACTION, DENSE_SWITCH_AUTO_LU_PER_ROW, DENSE_SWITCH_AUTO_MIN_M, DENSE_SWITCH_CHECK_INTERVAL, DENSE_SWITCH_FRACTION, DENSE_SWITCH_MIN_ROWS, DENSITY_AVERAGE_MULTIPLIER, EXPECTED_DENSE_FRACTION, HYPER_DENSITY, KERNEL_LINEAR_SCAN_MAX, KERNEL_MIN_RUN_CAP, KERNEL_RESERVE_EXTRA, KERNEL_RESERVE_MULT, PIVOT_ROW_SEARCH_MAX_DEGREE, PIVOT_SEARCH_LIMIT, PIVOT_THRESHOLD_FACTOR, PIVOT_THRESHOLD_MAX, PIVOT_THRESHOLD_MIN, R_SPARSE_MIN_ETAS, REBUILD_FILL_LIMIT, SPARSE_PATH_MIN_M, REBUILD_MIN_PIVOT, REUSE_BACKOFF_SHIFT_CAP, REUSE_MAX_BACKOFF, STABILITY, TICK_SOLVE_NNZ_COEF, TINY_DROP};
+use crate::params::lu::{BORDER_MAX_COUNT, BORDER_MAX_FRACTION, BUCKET_POOL_MAX, DENSE_COL_FRACTION, DENSE_FRACTION, DENSE_INPUT_FRACTION, PARTIAL_TAU_EDGE_FRACTION, DENSE_SWITCH_AUTO_FRACTION, DENSE_SWITCH_AUTO_LU_PER_ROW, DENSE_SWITCH_AUTO_MIN_M, DENSE_SWITCH_CHECK_INTERVAL, DENSE_SWITCH_FRACTION, DENSE_SWITCH_MIN_ROWS, DENSITY_AVERAGE_MULTIPLIER, EXPECTED_DENSE_FRACTION, HYPER_DENSITY, KERNEL_LINEAR_SCAN_MAX, KERNEL_MIN_RUN_CAP, KERNEL_RESERVE_EXTRA, KERNEL_RESERVE_MULT, PIVOT_ROW_SEARCH_MAX_DEGREE, PIVOT_SEARCH_LIMIT, PIVOT_THRESHOLD_FACTOR, PIVOT_THRESHOLD_MAX, PIVOT_THRESHOLD_MIN, R_SPARSE_MIN_ETAS, REBUILD_FILL_LIMIT, SPARSE_PATH_MIN_M, REBUILD_MIN_PIVOT, REUSE_BACKOFF_SHIFT_CAP, REUSE_MAX_BACKOFF, STABILITY, TICK_SOLVE_NNZ_COEF, TINY_DROP};
 
 /// `L` の列 (および行優先ミラー) の圧縮格納 (密行列の分解の調査 #3)。添字 `u32` と値 `f64` を
 /// 別配列に持つ (1 要素 12 B。旧 [`CscMat`] は `(usize, f64)` の 16 B)。FTRAN/BTRAN の `L` 段は
@@ -3811,7 +3811,7 @@ impl LuFactors {
 // (更新後の FTRAN/BTRAN はこの順序に従う必要がある)。各更新は `R` 行 eta を
 // 1 つ作り、`B_k^{-1} = U_k^{-1} R_k^{-1} ... R_1^{-1} L^{-1}` の順で適用する。
 //
-// eta の非対角部は、fill が `DENSE_ETA_FRACTION * m` 以下なら疎、超えたら長さ `m`
+// eta の非対角部は、fill が `DENSE_FRACTION * m` 以下なら疎、超えたら長さ `m`
 // の密配列で持つ ([`EtaFile`])。
 
 /// 非対角要素を持たない `U` eta (対角ピボットだけ)。
@@ -3839,7 +3839,7 @@ struct EtaRef {
 
 /// フラットな eta ファイル (HiGHS `HFactor` 方式)。eta ごとのヘッダを並列配列
 /// (`key`, `pivot`, `span`) で持ち、要素は 1 つの連続プール (`idx: u32`,
-/// `val: f64`) に置く。fill が `DENSE_ETA_FRACTION * m` を超えた eta は密形式
+/// `val: f64`) に置く。fill が `DENSE_FRACTION * m` を超えた eta は密形式
 /// (`len == ETA_DENSE`、`start` が `dense` の添字) で持つ。
 ///
 /// `U` eta の置換 (FT 更新) はヘッダを並列配列から削除する ([`Self::remove`])。大きな問題では
@@ -4171,13 +4171,17 @@ pub(crate) fn sparse_path_min_m() -> usize {
     tunable!("ENOMOTO_T_SPARSE_PATH_MIN_M", SPARSE_PATH_MIN_M, usize)
 }
 
-/// 結果密度ゲートの閾値 ([`EXPECTED_DENSE_FRACTION`]、環境変数
-/// `ENOMOTO_EXPECTED_DENSITY_GATE` で上書き可。`>= 1.0` でゲート無効)。
-/// [`FtranDensity::new`] ごとに 1 回だけ読む。
-fn expected_dense_gate() -> f64 {
-    env_str!("ENOMOTO_EXPECTED_DENSITY_GATE")
-        .and_then(|v| v.parse::<f64>().ok())
-        .unwrap_or(EXPECTED_DENSE_FRACTION)
+/// 列・右辺を密とみなす非ゼロ率の境 ([`DENSE_FRACTION`]、`ENOMOTO_T_DENSE_FRACTION` で上書き可)。
+#[inline]
+pub(crate) fn dense_fraction() -> f64 {
+    tunable!("ENOMOTO_T_DENSE_FRACTION", DENSE_FRACTION, f64)
+}
+
+/// 結果が密かの境 ([`EXPECTED_DENSE_FRACTION`]、環境変数 `ENOMOTO_EXPECTED_DENSITY_GATE` で上書き可)。
+/// 結果の非ゼロ率の移動平均で FTRAN の密/疎を選ぶときと、`x_B` の更新で一覧と全行のどちらを走査するかに使う。
+#[inline]
+pub(crate) fn expected_dense_gate() -> f64 {
+    tunable!("ENOMOTO_EXPECTED_DENSITY_GATE", EXPECTED_DENSE_FRACTION, f64)
 }
 
 /// `z[t] -= v[t] * x` (密行列の分解 #2 の密な区間の散布。各要素の演算は疎な形式と同じ)。
@@ -5173,7 +5177,7 @@ impl FtLu {
         let l_row_active: Vec<u32> = (0..base.l_row.n_outer()).filter(|&s| !base.l_row.seg(s).is_empty()).map(|s| s as u32).collect();
         // `U` の eta をフラットファイルへ直接詰める: ヘッダはスロット順
         // (シングルトンは別)、疎 eta の要素は `row_step` 昇順。
-        let dense_fraction = tunable!("ENOMOTO_T_DENSE_ETA_FRACTION", DENSE_ETA_FRACTION, f64);
+        let dense_fraction = dense_fraction();
         // 非シングルトン eta の数
         let n_live = off_count.iter().filter(|&&c| c > 0).count();
         // 非対角要素の総数
@@ -5414,10 +5418,10 @@ impl FtLu {
     }
 
     /// 非ゼロ `rhs_nnz` 個の FTRAN 右辺が十分密で、[`Self::solve_sparse_into`] でなく
-    /// 密な [`Self::solve_into`] を使うべきか (`rhs_nnz > DENSE_RHS_FRACTION * m`)。
+    /// 密な [`Self::solve_into`] を使うべきか (`rhs_nnz > DENSE_FRACTION * m`)。
     pub fn should_use_dense_solve(&self, rhs_nnz: usize) -> bool {
         let m = self.base.m;
-        m > 0 && rhs_nnz as f64 > tunable!("ENOMOTO_T_DENSE_RHS_FRACTION", DENSE_RHS_FRACTION, f64) * m as f64
+        m > 0 && rhs_nnz as f64 > dense_fraction() * m as f64
     }
 
     /// [`Self::should_use_dense_solve`] を呼び出しチャネルの結果密度履歴
@@ -5971,7 +5975,7 @@ impl FtLu {
     /// ([`Self::u_solve_into`]) が同じスロットに加える演算と同じ値・同じ順序なので、求めた位置の
     /// 値はビット一致 (シングルトンの除算は出力時)。求めたスロットの閉包は `gp.u_list` に残る。
     ///
-    /// 閉包の辺数が [`HYPER_DENSITY`] `* m` を超える、または `U` に密 eta がある場合は
+    /// 閉包の辺数が [`PARTIAL_TAU_EDGE_FRACTION`] `* m` を超える、または `U` に密 eta がある場合は
     /// `x` に触れずに `false` を返す。CLOCK tick は集めた寄与の数だけ加える (全体の `U` 段とは違う)。
     fn u_solve_partial(&self, x: &mut [f64], alpha_x: &[f64], a_list: &[usize], gp: &mut GpScratch, tmp: &mut Vec<(usize, usize, f64)>, work_out: &mut u64) -> bool {
         let tin = tiny_in();
@@ -5981,7 +5985,7 @@ impl FtLu {
             return false;
         }
         // 閉包の辺数の上限
-        let limit = (hyper_density() * m as f64) as usize;
+        let limit = (tunable!("ENOMOTO_T_PARTIAL_TAU_EDGE", PARTIAL_TAU_EDGE_FRACTION, f64) * m as f64) as usize;
         let GpScratch { u_marks, u_list, u_queue, .. } = gp;
         u_marks.begin();
         u_list.clear();
@@ -8243,7 +8247,7 @@ impl FtLu {
         // `R` eta (`r = -u_pp · ẽ_p`、第 `p` 成分除く) を `e_tilde` から直接作って
         // `r_etas` に追加する。ピボット判定に要る `dot` はこの eta と `a_tilde` の
         // 内積なので判定より先に作り、棄却なら pop する。
-        let rk = self.r_etas.push_scaled_dense(p, 0.0, e_tilde, p, -old_pivot, tunable!("ENOMOTO_T_DENSE_ETA_FRACTION", DENSE_ETA_FRACTION, f64));
+        let rk = self.r_etas.push_scaled_dense(p, 0.0, e_tilde, p, -old_pivot, dense_fraction());
         let dot = self.r_etas.dot(rk, a_tilde);
         // 更新後の対角ピボット `ã_pq - r·ã_q`
         let new_pivot = a_tilde[p] - dot;
@@ -8283,7 +8287,7 @@ impl FtLu {
         }
 
         // 置換後の列 eta を `a_tilde` から直接作って末尾に追加する (scale `1.0`)。
-        let k = self.u_seq.push_scaled_dense(p, new_pivot, a_tilde, p, 1.0, tunable!("ENOMOTO_T_DENSE_ETA_FRACTION", DENSE_ETA_FRACTION, f64));
+        let k = self.u_seq.push_scaled_dense(p, new_pivot, a_tilde, p, 1.0, dense_fraction());
         self.owner_scratch = owners;
         let row_owners = &mut self.row_owners;
         self.u_seq.for_each_entry(k, |row_step, v| row_owners.push(row_step, p, v));
@@ -8319,7 +8323,7 @@ impl FtLu {
         // `R` eta (`r = -u_pp · ẽ_p`、第 `p` 成分除く) を `e_tilde` から直接作って
         // `r_etas` に追加する。ピボット判定に要る `dot` はこの eta と `a_tilde` の
         // 内積なので判定より先に作り、棄却なら pop する。
-        let dense_fraction = tunable!("ENOMOTO_T_DENSE_ETA_FRACTION", DENSE_ETA_FRACTION, f64);
+        let dense_fraction = dense_fraction();
         let rk = match e_list {
             Some(list) => self.r_etas.push_scaled_list(p, 0.0, e_tilde, list, p, -old_pivot, dense_fraction),
             None => self.r_etas.push_scaled_dense(p, 0.0, e_tilde, p, -old_pivot, dense_fraction),
@@ -10271,7 +10275,7 @@ mod tests {
         let m = 10;
         let rows: Vec<Vec<(usize, f64)>> = (0..m).map(|i| vec![(i, 4.0)]).collect();
         let lu = FtLu::new(factorize(m, &rows).expect("nonsingular"));
-        // 10 個中 5 個が非ゼロの右辺は DENSE_RHS_FRACTION (0.4) を超える。
+        // 10 個中 5 個が非ゼロの右辺は DENSE_FRACTION (0.4) を超える。
         assert!(lu.should_use_dense_solve(5), "5/10 nonzero rhs should be flagged dense");
         assert!(!lu.should_use_dense_solve(2), "2/10 nonzero rhs should not be flagged dense");
     }
@@ -10329,7 +10333,7 @@ mod tests {
         assert_eq!(dense_nnz, m, "this fixture's whole point is a dense result from a one-nonzero rhs");
     }
 
-    /// 係数が稠密な基底 (FT 更新後に `DENSE_ETA_FRACTION` を超える) に稠密な入る列で
+    /// 係数が稠密な基底 (FT 更新後に `DENSE_FRACTION` を超える) に稠密な入る列で
     /// 複数回 FT 更新し、最終基底の独立な完全再分解と FTRAN/BTRAN/疎 FTRAN で一致する
     /// (eta の密形式を通すため)。
     /// 密行列の分解 #2: 稠密切替した分解 (密ブロックを密な区間で持つ) に FT 更新を重ねても、
