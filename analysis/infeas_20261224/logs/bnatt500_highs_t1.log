@@ -1,0 +1,75 @@
+MIP bnatt500 has 7029 rows; 4500 cols; 27203 nonzeros; 4500 integer variables (4500 binary)
+Coefficient ranges:
+  Matrix  [1e-01, 1e+00]
+  Cost    [1e+00, 1e+00]
+  Bound   [1e+00, 1e+00]
+  RHS     [1e-01, 2e+00]
+Presolving model
+7029 rows, 4500 cols, 27203 nonzeros 0s
+5058 rows, 2528 cols, 21286 nonzeros 0s
+4933 rows, 2459 cols, 20690 nonzeros 0s
+Presolve reductions: rows 4933(-2096); columns 2459(-2041); nonzeros 20690(-6513) 
+Objective function is integral with scale 1
+
+Solving MIP model with:
+   4933 rows
+   2459 cols (2459 binary, 0 integer, 0 implied int., 0 continuous, 0 domain fixed)
+   20690 nonzeros
+   Thread count: 4 available cores, 4 logical processors, using up to 1 workers across 1 threads.
+
+Src: B => Branching; C => Central rounding; F => Feasibility pump; H => Heuristic;
+     I => Shifting; J => Feasibility jump; L => Sub-MIP; P => Empty MIP; R => Randomized rounding;
+     S => Solve LP; T => Evaluate node; U => Unbounded; X => User solution; Y => HiGHS solution;
+     Z => ZI Round; l => Trivial lower; p => Trivial point; u => Trivial upper; z => Trivial zero
+
+        Nodes      |    B&B Tree     |            Objective Bounds              |  Dynamic Constraints |       Work      
+Src  Proc. InQueue |  Leaves   Expl. | BestBound       BestSol              Gap |   Cuts   InLp Confl. | LpIters     Time
+
+         0       0         0   0.00%   0               inf                  inf        0      0      0         0     0.3s
+         0       0         0   0.00%   0               inf                  inf        0      0      4      1275     0.5s
+         0       0         0   0.00%   0               inf                  inf     1704    405    585     36266    15.5s
+
+2.6% inactive integer columns, restarting
+Model after restart has 4778 rows, 2377 cols (2377 bin., 0 int., 0 impl., 0 cont., 0 dom.fix.), and 19929 nonzeros
+
+         0       0         0   0.00%   0               inf                  inf      392      0      0     36266    15.8s
+         0       0         0   0.00%   0               inf                  inf      392    203      5     37578    16.2s
+         0       0         0   0.00%   0               inf                  inf     1944    435    694     83955    34.3s
+       144       8        27   0.31%   0               inf                  inf     2438    571    875    102181    39.5s
+       271       8        61   0.65%   0               inf                  inf     2789    714   1282    121626    60.4s
+       423      10       105   0.78%   0               inf                  inf     3127    855   1848    186392    65.4s
+       490      22       125   0.78%   0               inf                  inf     3269    480   1955    195931    83.2s
+       584      34       153   0.79%   0               inf                  inf     3630    656   2218    261019    88.3s
+       685      32       184   5.48%   0               inf                  inf     3696    743   2730    278547    93.4s
+       775      42       214   5.85%   0               inf                  inf     3916    821   3005    295017    98.7s
+       859      51       240   6.21%   0               inf                  inf     3892    544   3264    311256   103.7s
+       958      53       276   6.47%   0               inf                  inf     4194    729   3702    329675   109.0s
+      1049      53       306   6.66%   0               inf                  inf     4195    729   4028    348554   114.1s
+      1117      55       329   8.87%   0               inf                  inf     4628    718   4232    364069   119.1s
+      1147      63       341   8.88%   0               inf                  inf     4628    718   4406    367935   120.0s
+
+Solving report
+  Model             bnatt500
+  Status            Time limit reached
+  Primal bound      inf
+  Dual bound        0
+  Gap               inf
+  P-D integral      120.01
+  Solution status   -
+  Timing            120.01
+                    4.85 (Presolve)
+                        MIP    time [calls] = 0.14 [1]
+                        subMIP time [calls] = 4.71 [38]
+                    115.15 (Solve)
+                        MIP    time [calls] = 69.66 [1]
+                        subMIP time [calls] = 45.48 [5]
+                    0.00 (Postsolve)
+                        MIP    time [calls] = 0.00 [1]
+                        subMIP time [calls] = 0.00 [38]
+  Max sub-MIP depth 4
+  Nodes             1147
+  Repair LPs        0
+  LP iterations     367935
+                    0 (strong br.)
+                    20602 (separation)
+                    162688 (heuristics)

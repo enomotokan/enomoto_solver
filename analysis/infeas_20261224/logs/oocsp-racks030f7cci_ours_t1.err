@@ -1,0 +1,16 @@
+Traceback (most recent call last):
+  File "/home/user/enomoto_solver/scripts/run_miplib_benchmark.py", line 377, in <module>
+    main()
+    ~~~~^^
+  File "/home/user/enomoto_solver/scripts/run_miplib_benchmark.py", line 349, in main
+    return worker_ours(a.worker_ours, a.time_limit, a.threads)
+  File "/home/user/enomoto_solver/scripts/run_miplib_benchmark.py", line 174, in worker_ours
+    m, _, _, _ = _read_our_model_compat(bh, Path(mps))
+                 ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^
+  File "/home/user/enomoto_solver/scripts/run_miplib_benchmark.py", line 52, in _read_our_model_compat
+    return bh._read_our_model(path)
+           ~~~~~~~~~~~~~~~~~~^^^^^^
+  File "/home/user/enomoto_solver/python/enomoto_solver/benchmark_highs.py", line 150, in _read_our_model
+    _, names, _ = m.read_mps(text)
+                  ~~~~~~~~~~^^^^^^
+ValueError: MPS: line 390557: the section INDICATORS is not supported (only linear problems with continuous and integer columns)
