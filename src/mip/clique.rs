@@ -610,6 +610,11 @@ impl CliqueGraph {
         out
     }
 
+    /// 隣の表 (`adj`) の要素の数の和 (`ENOMOTO_MIP_TICKFILL` の `p` の数)
+    pub(crate) fn adj_lits(&self) -> usize {
+        self.adj.iter().map(|a| a.len()).sum()
+    }
+
     /// 行の形で持つ長い行 (`crows`) の文字の数の和 (診断の表示用)
     pub(crate) fn long_rows_lits(&self) -> usize {
         self.crows.iter().map(|r| r.len()).sum()
@@ -670,6 +675,11 @@ impl CliqueGraph {
         if self.adj[u as usize].binary_search(&v).is_ok() {
             return true;
         }
+        self.adjacent_crows(u, v)
+    }
+
+    /// [`Self::adjacent_rows`] の長い行 (`crows`) を共有するかの部分
+    fn adjacent_crows(&self, u: u32, v: u32) -> bool {
         if self.lit_crows.is_empty() || u / 2 == v / 2 {
             return false;
         }
@@ -691,6 +701,48 @@ impl CliqueGraph {
             }
         }
         false
+    }
+
+    /// 昇順の `cands` のうち、`u` と隣接する ([`Self::adjacent_rows`] が真の) ものだけを順を保って残す。1 つずつ [`Self::adjacent_rows`] を
+    /// 当てたのと同じ結果で、2 文字の組の隣接 (`adj[u]`) が `cands` に比べて長すぎなければ二分探索でなく並びを合わせて走る
+    /// (クリーク行の拡張で、候補ごとの二分探索のキャッシュの外れが ns1760995 の拡張 49 秒の 8 割だった。analysis/dynparam_20261223/prebreak2.md)
+    pub(crate) fn retain_adjacent_rows(&self, u: u32, cands: &mut Vec<u32>, mk: &mut CrowMark) {
+        self.retain_adjacent_rows_from(u, cands, 0, |_| true, mk);
+    }
+
+    /// [`Self::retain_adjacent_rows`] を `cands[from..]` だけに当て (前の `from` 個はそのまま)、`keep` が偽のものも落とす。
+    /// 長い行 (`crows`) を共有するかは、`u` の長い行に印を付けて (`mk`)、候補の長い行に印があるかで見る ([`Self::adjacent_crows`] と同じ判定)
+    pub(crate) fn retain_adjacent_rows_from(&self, u: u32, cands: &mut Vec<u32>, from: usize, keep: impl Fn(u32) -> bool, mk: &mut CrowMark) {
+        let a = &self.adj[u as usize];
+        let merge = a.len() <= 8 * (cands.len() - from);
+        // `ENOMOTO_MIP_TICKFILL` の `p` の数 ([`CrowMark::work`]): 見る候補の数と、突き合わせなら隣の表の長さ、二分探索なら候補ごとの段数
+        let nc = (cands.len() - from) as u64;
+        mk.work += nc + if merge { a.len() as u64 } else { nc * (usize::BITS - a.len().leading_zeros()) as u64 };
+        let ur: &[u32] = if self.lit_crows.is_empty() { &[] } else { &self.lit_crows[u as usize] };
+        if !ur.is_empty() {
+            mk.mark(self.crows.len(), ur);
+        }
+        let crow_hit = |c: u32| !ur.is_empty() && u / 2 != c / 2 && self.lit_crows[c as usize].iter().any(|&r| mk.has(r));
+        let (mut k, mut w) = (0, from);
+        for r in from..cands.len() {
+            let c = cands[r];
+            if !keep(c) {
+                continue;
+            }
+            let hit = if merge {
+                while k < a.len() && a[k] < c {
+                    k += 1;
+                }
+                (k < a.len() && a[k] == c) || crow_hit(c)
+            } else {
+                a.binary_search(&c).is_ok() || crow_hit(c)
+            };
+            if hit {
+                cands[w] = c;
+                w += 1;
+            }
+        }
+        cands.truncate(w);
     }
 
     /// 文字 `u` に隣接する文字 (昇順、重複なし)。辺のほかに、`u` を含む長い行 (`crows`) の文字も含める (同じ列の文字は除く)
@@ -938,5 +990,34 @@ mod tests {
         c.sort_by_key(|&(j, _)| j);
         assert_eq!(c, vec![(0, 1.0), (1, -1.0)]);
         assert!(cuts[0].rhs.abs() < 1e-12);
+    }
+}
+
+/// [`CliqueGraph::retain_adjacent_rows_from`] の印 (長い行の番号ごとの世代の印。1 回ごとに世代を進めて、印を消さずに使い回す)
+#[derive(Default)]
+pub(crate) struct CrowMark {
+    stamp: Vec<u32>,
+    gen: u32,
+    /// `ENOMOTO_MIP_TICKFILL` の `p` (既定は切) の手間の数 ([`CliqueGraph::retain_adjacent_rows_from`] が足す。呼び手が [`crate::ticks::pre_add`] に渡す)
+    pub(crate) work: u64,
+}
+
+impl CrowMark {
+    fn mark(&mut self, n: usize, rows: &[u32]) {
+        if self.stamp.len() < n {
+            self.stamp.resize(n, 0);
+        }
+        self.gen = self.gen.wrapping_add(1);
+        if self.gen == 0 {
+            self.stamp.iter_mut().for_each(|x| *x = 0);
+            self.gen = 1;
+        }
+        for &r in rows {
+            self.stamp[r as usize] = self.gen;
+        }
+    }
+
+    fn has(&self, r: u32) -> bool {
+        self.stamp[r as usize] == self.gen
     }
 }

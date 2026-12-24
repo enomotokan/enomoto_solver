@@ -1,0 +1,41 @@
+# 10teams: 根の被約費用の部分 MIP (上限 250 ノード) と全体の結果。1T、3 本並べ (秒は目安)
+## 種 1〜10 (上限 200 秒)
+def 種 1 | status Optimal, nodes 239, objective Some(924.0) | {"status": "optimal", "objective": 924.0, "bound": 924.0, "nodes": 0, "time": 4.411672351001471
+def 種 2 | status Optimal, nodes 239, objective Some(924.0) | {"status": "optimal", "objective": 924.0, "bound": 924.0, "nodes": 0, "time": 4.7064345510007115
+def 種 3 | status Optimal, nodes 239, objective Some(924.0) | {"status": "optimal", "objective": 924.0, "bound": 924.0, "nodes": 0, "time": 4.34825443400041
+def 種 4 | status Optimal, nodes 239, objective Some(924.0) | {"status": "optimal", "objective": 924.0, "bound": 924.0, "nodes": 0, "time": 4.153032753001753
+def 種 5 | status Optimal, nodes 239, objective Some(924.0) | {"status": "optimal", "objective": 924.0, "bound": 924.0, "nodes": 0, "time": 4.571351054000843
+def 種 6 | status Optimal, nodes 239, objective Some(924.0) | {"status": "optimal", "objective": 924.0, "bound": 924.0, "nodes": 0, "time": 3.517644545998337
+def 種 7 | status Optimal, nodes 239, objective Some(924.0) | {"status": "optimal", "objective": 924.0, "bound": 924.0, "nodes": 0, "time": 4.326886220002052
+def 種 8 | status Optimal, nodes 239, objective Some(924.0) | {"status": "optimal", "objective": 924.0, "bound": 924.0, "nodes": 0, "time": 3.6730677119994652
+def 種 9 | status Optimal, nodes 239, objective Some(924.0) | {"status": "optimal", "objective": 924.0, "bound": 924.0, "nodes": 0, "time": 4.033499626999401
+def 種 10 | status Optimal, nodes 239, objective Some(924.0) | {"status": "optimal", "objective": 924.0, "bound": 924.0, "nodes": 0, "time": 4.858116854997206
+pred 種 1 | status NodeLimit, nodes 250, objective None | {"status": "optimal", "objective": 924.0, "bound": 924.0, "nodes": 35585, "time": 156.4139045990014
+pred 種 2 | status NodeLimit, nodes 250, objective None | {"status": "optimal", "objective": 924.0, "bound": 924.0, "nodes": 9510, "time": 71.84685120000358
+pred 種 3 | status NodeLimit, nodes 250, objective None | {"status": "optimal", "objective": 924.0, "bound": 924.0, "nodes": 12984, "time": 61.006452741999965
+pred 種 4 | status NodeLimit, nodes 250, objective None | {"status": "optimal", "objective": 924.0, "bound": 924.0, "nodes": 501, "time": 11.42333228300049
+pred 種 5 | status NodeLimit, nodes 250, objective None | {"status": "optimal", "objective": 924.0, "bound": 924.0, "nodes": 901, "time": 12.938304269999207
+pred 種 6 | status NodeLimit, nodes 250, objective None | {"status": "time_limit", "objective": 928.0, "bound": 924.0000000000039, "nodes": 53100, "time": 200.06223084299927
+pred 種 7 | status NodeLimit, nodes 250, objective None | {"status": "optimal", "objective": 924.0, "bound": 924.0, "nodes": 38471, "time": 166.59142468499704
+pred 種 8 | status NodeLimit, nodes 250, objective None | {"status": "optimal", "objective": 924.0, "bound": 924.0, "nodes": 876, "time": 12.330885237002803
+pred 種 9 | status NodeLimit, nodes 250, objective None | {"status": "optimal", "objective": 924.0, "bound": 924.0, "nodes": 1724, "time": 21.256286209998507
+pred 種 10 | status NodeLimit, nodes 250, objective None | {"status": "optimal", "objective": 924.0, "bound": 924.0, "nodes": 1222, "time": 15.184229341997707
+## 切のまま ENOMOTO_T_EXT_CUTOFF_EVERY を変える (種 1、上限 25 秒)
+every 1 | status NodeLimit, nodes 250, objective None | {"status": "optimal", "objective": 924.0, "bound": 924.0, "nodes": 501, "time": 15.507809426999302
+every 2 | status NodeLimit, nodes 250, objective None | {"status": "optimal", "objective": 924.0, "bound": 924.0, "nodes": 1916, "time": 21.86417218399947
+every 3 | status NodeLimit, nodes 250, objective None | {"status": "time_limit", "objective": 944.0, "bound": 924.0000000000007, "nodes": 3140, "time": 25.00789446700219
+every 4 | status NodeLimit, nodes 250, objective None | {"status": "time_limit", "objective": 974.0, "bound": 924.0000000000007, "nodes": 2902, "time": 25.01776709600017
+every 5 | status NodeLimit, nodes 250, objective None | {"status": "time_limit", "objective": 974.0, "bound": 924.0000000000007, "nodes": 3601, "time": 25.011364756999683
+every 6 | status NodeLimit, nodes 250, objective None | {"status": "time_limit", "objective": 974.0, "bound": 924.0000000000007, "nodes": 2856, "time": 25.01433999299843
+every 7 | status NodeLimit, nodes 250, objective None | {"status": "time_limit", "objective": 930.0, "bound": 924.0000000000007, "nodes": 3618, "time": 25.015071411999088
+every 8 | status Optimal, nodes 239, objective Some(924.0) | {"status": "optimal", "objective": 924.0, "bound": 924.0, "nodes": 0, "time": 3.8686834430009185
+every 9 | status NodeLimit, nodes 250, objective None | {"status": "time_limit", "objective": 930.0, "bound": 924.0000000000007, "nodes": 3319, "time": 25.010962362997816
+every 10 | status NodeLimit, nodes 250, objective None | {"status": "time_limit", "objective": 974.0, "bound": 924.0000000000007, "nodes": 3701, "time": 25.00748381900121
+every 11 | status TimeLimit, nodes 237, objective None | {"status": "time_limit", "objective": 974.0, "bound": 924.0000000000007, "nodes": 3052, "time": 25.01096163799957
+every 12 | status NodeLimit, nodes 250, objective None | {"status": "time_limit", "objective": 932.0, "bound": 924.0000000000016, "nodes": 2794, "time": 25.015206069998385
+every 14 | status NodeLimit, nodes 250, objective None | {"status": "time_limit", "objective": 940.0, "bound": 924.0000000000007, "nodes": 3428, "time": 25.01009610500114
+every 16 | status Optimal, nodes 245, objective Some(924.0) | {"status": "optimal", "objective": 924.0, "bound": 924.0, "nodes": 0, "time": 3.841484256001422
+every 20 | status NodeLimit, nodes 250, objective None | {"status": "optimal", "objective": 924.0, "bound": 924.0, "nodes": 1542, "time": 15.903132061997894
+every 24 | status NodeLimit, nodes 250, objective None | {"status": "time_limit", "objective": 974.0, "bound": 924.0000000000007, "nodes": 3289, "time": 25.005677547000232
+every 32 | status NodeLimit, nodes 250, objective None | {"status": "time_limit", "objective": 974.0, "bound": 924.0000000000007, "nodes": 3868, "time": 25.008172018999176
+every 64 | status TimeLimit, nodes 240, objective None | {"status": "optimal", "objective": 924.0, "bound": 924.0, "nodes": 1707, "time": 21.150272312999732

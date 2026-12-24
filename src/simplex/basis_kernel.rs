@@ -887,30 +887,12 @@ fn luclock_count(k: usize) {
     LUCLOCK_COUNTS.with(|c| c[k].set(c[k].get() + 1));
 }
 
-/// 試作 `ENOMOTO_MIP_LUWARM=1` (既定は切、analysis/dynparam_20261223/lpspeed.md の候補 U): 再分解の釣り合い ([`refac_bal_due`]) の記録を
-/// 求解の器 (`BasisKernel`) でなく因子 ([`sparse_lu::FtLu::bal_hist`]) に持たせ、ノードの LP をまたいで LU を渡しても釣り合いの判断を続ける。
-/// あわせて木の中で LU を次の LP に渡すときの更新の回数の上限 (`ENOMOTO_T_MIP_LU_MAX_UPD` 64) を外す (`mip_lp.rs`)。
-/// HiGHS は分解をノードの LP をまたいで持ち越し、合成の時計 (分解の手間に達したら) だけで分解し直す
-pub(crate) fn luwarm_on() -> bool {
-    static V: OnceLock<bool> = OnceLock::new();
-    *V.get_or_init(|| env_str!("ENOMOTO_MIP_LUWARM").is_some_and(|v| v == "1"))
-}
-
 /// 再分解するかを、分解 1 回の手間と更新で増える求解の手間の釣り合いで決める (係数・閾値なし。analysis/lpgap_20261126/README.md 9 節)。
 /// 分解してから k 回の更新の間の 1 反復あたりの平均の手間 `(B + S_k) / k` (B = 分解の手間 [`sparse_lu::FtLu::build_tick`]、
 /// S_k = 求解の手間の累計 `synth_tick`) は、直近の 1 反復の手間 (後半 k/2 回の平均 `(S_k - S_{k/2}) / (k - k/2)`) が平均を上回った
 /// 所で最小になる。そこで再分解する (古典的な再分解の周期の最適化)。以前の合成の時計 (求解の手間が分解の見積りの 16 倍) と
 /// 旧い数え方 (`ENOMOTO_LU_REFAC_BAL=0`・`t`・`r`、`ENOMOTO_SIMPLEX_LUCLOCK`) は 2026-12-24 に消した (analysis/removeA_20261224)
 fn refac_bal_due(lu: &sparse_lu::FtLu, hist: &mut Vec<u64>) -> bool {
-    if luwarm_on() {
-        // 記録は因子の中のものを使う (器の `hist` は使わない)
-        let mut g = lu.bal_hist.0.lock().unwrap_or_else(|e| e.into_inner());
-        return refac_bal_due_hist(lu, &mut g);
-    }
-    refac_bal_due_hist(lu, hist)
-}
-
-fn refac_bal_due_hist(lu: &sparse_lu::FtLu, hist: &mut Vec<u64>) -> bool {
     let k = lu.update_count();
     if k == 0 {
         hist.clear();

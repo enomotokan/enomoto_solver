@@ -1388,6 +1388,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             } else {
                 (self.params.frac_tl() - (crate::ticks::total() - self.ticks0) * 1e-9).max(0.0)
             }
+        } else if !self.params.submip && self.snap.is_none() && super::solver::det1t_rootcap() {
+            // `ENOMOTO_MIP_DET1T` の `R` ([`super::solver::det1t_rootcap`]): 外側の求解では、残りを始めからの手間で数える。壁時計の残りだと、
+            // ns1116954 1T では台の速さで上限が 4.7〜0.1 秒と変わり、解の出る・出ないが分かれた
+            super::solver::det1t_left().unwrap_or(remaining)
         } else {
             remaining
         };
