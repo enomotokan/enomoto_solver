@@ -2341,6 +2341,7 @@ impl TwoStageLp {
     /// LP を解く。基底がなく (warm start できない)、このスレッドの [`set_cold_race_threads`] が 2 以上なら、
     /// 二段解法と内点法 + クロスオーバーで同時に解く ([`Self::solve_race`])。それ以外は二段解法だけ ([`Self::solve_once`])。
     pub fn solve(&mut self, lim: &SolveLimits) -> LpStatus {
+        let _tk = crate::mip::tkscan::span("lp");
         // 診断 `ENOMOTO_MIP_LPACCT` ([`lpacct_on`]): 一番外の呼び出しだけ、回数・反復・秒を数える
         if !lpacct_on() || LPACCT_DEPTH.with(|d| d.get()) > 0 {
             return self.solve_core(lim);

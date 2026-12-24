@@ -4370,6 +4370,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 適応的な大近傍探索 (SCIP の ALNS の簡略版): RINS・Local Branching・Proximity Search・Mutation・Crossover・DINS から、
     /// 改善できた割合と試した回数で UCB1 により 1 つ選んで使う。`x` は今のノードの LP 解 (RINS 用)。
     pub(super) fn alns(&mut self, x: &[f64]) -> bool {
+        let _tk = crate::mip::tkscan::span("alns");
         if self.incumbent.is_none() {
             return false;
         }

@@ -2812,6 +2812,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     fn root_cut_loop_inner(&mut self, root_iters: u64) -> bool {
+        let _tk = crate::mip::tkscan::span("root_cuts");
         let p = self.p;
         // 固定費用のネットワーク型か (`root_cut_highs` がループの初めから使うので先に決める。下でも同じ値を入れ直す)
         self.smat.fc_network = !self.params.submip && fixed_charge_network(p);
@@ -10137,6 +10138,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     fn separate(&mut self, x: &[f64], light: bool) -> Vec<Candidate> {
+        let _tk = crate::mip::tkscan::span("separate");
         PATHDIAG_LIGHT.with(|c| c.set(light));
         let mut lap = std::time::Instant::now();
         // 試作 `ENOMOTO_MIP_HNFCUT`: 合同式の表を分離の間だけ置く ([`super::hnfcut`])
