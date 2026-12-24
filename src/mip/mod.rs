@@ -1772,14 +1772,29 @@ pub(super) fn needs_polish(p: &MipProblem, x: &[f64], est: f64) -> bool {
     if tunable!("ENOMOTO_T_POLISH_NEED", 1usize, usize) == 0 {
         return false;
     }
+    let why = polish_reason(p, x, est);
+    // 診断 `ENOMOTO_MIP_POLISH_STATS` の `v`: どの判定が研磨を求めたか (見積り・列・行、番号、量、境界または右辺、計算の大きさ)
+    if let Some((k, i, v, b, mag)) = why {
+        if env_str!("ENOMOTO_MIP_POLISH_STATS").is_some_and(|s| s.contains('v')) {
+            eprintln!("MIP: POLISH_NEED: {k} {i} amount {v:.3e} bound {b:.6e} magnitude {mag:.3e}");
+        }
+    }
+    why.is_some()
+}
+
+/// [`needs_polish`] の判定の本体: 研磨の要る最初の理由 (種類, 番号, 量, 境界または右辺, 計算の大きさ)
+fn polish_reason(p: &MipProblem, x: &[f64], est: f64) -> Option<(&'static str, usize, f64, f64, f64)> {
     let eps4 = 4.0 * f64::EPSILON;
     let obj_mag = p.offset.abs() + (0..p.n).map(|j| (p.cost[j] * x[j]).abs()).sum::<f64>();
     if est > eps4 * obj_mag {
-        return true;
+        return Some(("estimate", 0, est, 0.0, obj_mag));
     }
     for j in 0..p.n {
-        if x[j] < p.col_lo[j] - eps4 * p.col_lo[j].abs() || x[j] > p.col_up[j] + eps4 * p.col_up[j].abs() {
-            return true;
+        if x[j] < p.col_lo[j] - eps4 * p.col_lo[j].abs() {
+            return Some(("column lower", j, p.col_lo[j] - x[j], p.col_lo[j], x[j].abs()));
+        }
+        if x[j] > p.col_up[j] + eps4 * p.col_up[j].abs() {
+            return Some(("column upper", j, x[j] - p.col_up[j], p.col_up[j], x[j].abs()));
         }
     }
     for i in 0..p.m {
@@ -1790,11 +1805,14 @@ pub(super) fn needs_polish(p: &MipProblem, x: &[f64], est: f64) -> bool {
         }
         let lo = p.row_lo[i];
         let up = p.row_up[i];
-        if (lo.is_finite() && act < lo - eps4 * (lo.abs() + mag)) || (up.is_finite() && act > up + eps4 * (up.abs() + mag)) {
-            return true;
+        if lo.is_finite() && act < lo - eps4 * (lo.abs() + mag) {
+            return Some(("row lower", i, lo - act, lo, mag));
+        }
+        if up.is_finite() && act > up + eps4 * (up.abs() + mag) {
+            return Some(("row upper", i, act - up, up, mag));
         }
     }
-    false
+    None
 }
 
 /// [`needs_polish`] の集計: [0] 受け取る場で研磨した解の数
