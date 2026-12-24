@@ -727,7 +727,7 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
     let (mut s, row_cons, cons_row, nnz, obj_ci) = fj_build(p, lo, up, start, seed, true, &halt)?;
     // 手間の上限 (非零の数 × 1024、最後の改善から × 256)。`ENOMOTO_T_MIP_FJ_EFFORT_MULT` 倍にする (診断用、既定 1)
     let mult = tunable!("ENOMOTO_T_MIP_FJ_EFFORT_MULT", 1u64, u64).max(1);
-    let max_total = (nnz.max(1) << 10) * mult;
+    let max_total = crate::noconst_pre::or(crate::noconst_pre::Np::FjTot, u64::MAX, (nnz.max(1) << 10) * mult);
     let max_since = (nnz.max(1) << 8) * mult;
     let start_viol = s.violated.len();
     let (mut first_steps, mut first_effort) = (u64::MAX, u64::MAX);
@@ -751,7 +751,7 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
     // `ENOMOTO_MIP_FJ_CHAIN` (試作): 局所最適 (良い変数がない) で、違反行から連鎖の手 ([`super::localmip::chain_move`]、
     // スコアは FJ と同じ重み付きの違反量の減り) を試し、正なら当てる
     let chain = env_str!("ENOMOTO_MIP_FJ_CHAIN").is_some();
-    let chain_depth = tunable!("ENOMOTO_T_MIP_LOCALMIP_CHAIN_DEPTH", 32usize, usize);
+    let chain_depth = tunable!("ENOMOTO_T_MIP_LOCALMIP_CHAIN_DEPTH", crate::noconst_pre::or(crate::noconst_pre::Np::LmDep, 1_000_000, 32usize), usize);
     let set_of = if chain { super::localmip::set_rows(p, &s.lb, &s.ub) } else { Vec::new() };
     let (mut chain_tries, mut chain_ok, mut chain_cols) = (0u64, 0u64, 0u64);
     let (mut chain_same, mut chain_diff) = (0u64, 0u64);
