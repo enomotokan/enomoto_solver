@@ -169,6 +169,7 @@ pub(crate) mod fixmore;
 pub(crate) mod objagg;
 pub(crate) mod propcut;
 pub(crate) mod lpbox;
+pub(crate) mod pentier;
 
 use crate::solver::solve_lp;
 use crate::types::{ConstraintRow, LpOptions, MipSettings, MipSummary, Objective, RootSolver, SolveResult, Status, VarType, VariableData};
@@ -4792,6 +4793,33 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             if params.verbose {
                 eprintln!("MIP: PRECHAIN L: the best solution found in the presolve ({z:.10e} where found) is {} in the original problem", if prechain_orig.is_some() { "feasible" } else { "not feasible" });
             }
+        }
+    }
+    // 試作 `ENOMOTO_MIP_PENTIER` の `p` ([`pentier::pre_fj`]): 元の問題で罰金の列を費用の大きい段から下限に固定して FJ を回す。見つけた解は、前処理の後の
+    // 問題に写して実行可能なら開始解、そうでなければ下の `tpre_orig` の候補にする
+    if outer_first(&params) && pentier::pre_on() && hnf_subst_map.is_empty() {
+        let known = |q: &MipProblem| solver::START_SOL.with(|s| s.borrow().as_ref().filter(|y| y.len() == q.n).map(|y| q.objective(y)));
+        let z0 = match &presolved {
+            Some(Presolved::Reduced { prob, .. }) => known(prob),
+            _ => known(p),
+        };
+        let z = [z0, prechain_orig.as_ref().map(|x| p.objective(x))].into_iter().flatten().fold(params.cutoff, f64::min);
+        let left = PRESOLVE_DEADLINE.with(|d| d.get()).map_or(f64::INFINITY, |d| d.saturating_duration_since(std::time::Instant::now()).as_secs_f64());
+        if let Some(y) = pentier::pre_fj(p, z, left, params.seed, params.verbose) {
+            let mapped = match &presolved {
+                Some(Presolved::Reduced { prob, scaling, .. }) if prob.n == p.n => {
+                    let x: Vec<f64> = (0..p.n).map(|j| if prob.col_lo[j] >= prob.col_up[j] { prob.col_lo[j] } else { y[j] / scaling.d[j] }).collect();
+                    Some(x).filter(|x| prob.is_feasible(x, 1e-6))
+                }
+                _ => Some(y.clone()),
+            };
+            if params.verbose {
+                eprintln!("MIP: PENTIER P: the solution {:.10e} is {} in the presolved problem", p.objective(&y), if mapped.is_some() { "feasible (the start solution)" } else { "not feasible" });
+            }
+            if mapped.is_some() {
+                solver::START_SOL.with(|s| *s.borrow_mut() = mapped);
+            }
+            prechain_orig = Some(y);
         }
     }
     // `ENOMOTO_MIP_TPRE`: 元の問題で実行可能な解 x_orig が前処理後の問題で直せなかったら、外側で答えの候補として持ち、その目的値 U を
