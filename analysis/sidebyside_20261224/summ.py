@@ -1,6 +1,7 @@
 """sidebyside の集計: python analysis/sidebyside_20261224/summ.py [N] → 標準出力 (README の表の元)。
-- 読む行: res_s0.jsonl。問題ごとに、4 本 (def_t1・highs_t1・def_t4・highs_t4) が同じ boot (台) でそろった組を使う
-  (そろった組が複数あれば後の boot の組)。分担表の順 (無作為の順) に前から見て、4 本がそろっていない最初の問題の手前までを標本にする。
+- 読む行: res_*.jsonl (Gkoa の res_s0.jsonl は無作為の順の 1 番目から、2 台目 (SBQUOT、HEAD5 12-24) は 121 番目から前へ進める。ファイルは台ごとに分ける)。問題ごとに、4 本 (def_t1・highs_t1・def_t4・highs_t4) が同じ boot (台) でそろった組を使う
+  (そろった組が複数あれば後の boot の組)。分担表の順 (無作為の順) の 1 番目と 121 番目のそれぞれから前へ見て、4 本がそろっていない最初の問題の
+  手前までを標本にする (2 つの続きを合わせたもの。どちらの続きも無作為な標本)。表の問題数は 1 番目からの続き、次に 121 番目からの続きの順に数える。
 - 20 問ごと (と今そろっている所まで) に、def / highs の (秒 + 10) の相乗平均の比、問題ごとの log の比の 95% 区間 (1.96 × 標準誤差)、
   解けた数、片方だけ解けた問題を 1T・4T で出す。N を渡せば初めの N 問だけ。
 - 状態: highs の "Time limit reached" は時間切れ。killed・crash・not_solved は解けない回として上限 600 秒で数える (rel240d と同じ)。
@@ -14,8 +15,9 @@ ORDER = json.loads((D / "shards.json").read_text())["order"]
 SOLU = json.loads((D.parent / "rel240c_20261204" / "solu.json").read_text())
 byb = collections.defaultdict(dict)  # (問題, boot) → {cfg: 行}
 bseq = []
-f = D / "res_s0.jsonl"
-for l in (f.read_text().splitlines() if f.exists() else []):
+import glob
+LINES = [l for g in sorted(glob.glob(str(D / "res_*.jsonl"))) for l in Path(g).read_text().splitlines()]
+for l in LINES:
     if not l.strip(): continue
     r = json.loads(l)
     if str(r["result"].get("status") or "").lower() in ("crash", "fetch_error") and r["result"].get("returncode") != -9: continue
@@ -25,10 +27,16 @@ G = {}
 for (p, b), g in byb.items():
     if all(a in g for a in ARMS) and (p not in G or bseq.index(b) > bseq.index(G[p][0])):
         G[p] = (b, g)
-done = []
-for p in ORDER:
+START2 = 120  # 2 台目の始まり (0 から数えて 120 = 121 番目)
+done, done2 = [], []
+for p in ORDER[:START2]:
     if p not in G: break
     done.append(p)
+for p in ORDER[START2:]:
+    if p not in G: break
+    done2.append(p)
+print(f"1 番目からの続き {len(done)} 問、121 番目からの続き {len(done2)} 問")
+done = done + done2
 
 
 def st(r):
@@ -49,7 +57,7 @@ def ratio(pairs):
     return math.exp(m), math.exp(m - 1.96 * se), math.exp(m + 1.96 * se)
 
 
-print(f"そろった組 {len(G)} 問、無作為の順で前から続けてそろった所まで {len(done)} 問 (240 問中)")
+print(f"そろった組 {len(G)} 問、標本 {len(done)} 問 (240 問中)")
 boots = collections.Counter((G[p][0], G[p][1]["def_t1"].get("cpu"), G[p][1]["def_t1"].get("boot_at")) for p in done)
 for (b, cpu, at), n in boots.items(): print(f"  台 boot {str(b)[:8]} ({cpu}、起動 {at} UTC): {n} 問")
 vers = collections.Counter(G[p][1][a].get("ver") for p in done for a in ARMS)
