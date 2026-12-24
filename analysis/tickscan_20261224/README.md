@@ -108,3 +108,16 @@ P58、60 秒、種 1・2 (`res_ab_t1.jsonl`・`res_ab_t4.jsonl`、(秒+10) の�
 - check_default は mik-250-20-75-4 のノード数だけ 11023 → 9791、目的値は 6 問とも同じ (`check_default_hp.txt`)。切は 6 問とも一致 (`check_default_off2.txt`)。
 - `e` の検査 (最終形): fuzz 15 本 × 1T/4T と LP の fuzz (`fuzz_e.txt`・`lpfuzz_e.txt`) は誤答 0、1T の決定性は 7 問 × 2 回で一致 (`det1t_e.txt`)、
   check_default は 6 問とも一致 (`check_default_e.txt`)。
+
+## 9. `e` の P58 (1T・300 秒、途中)
+- 種 3 の 41 組 (`res_tinye_b.jsonl`): 切に対する比 1.026 [0.970, 1.085]、解けた 36 → 35、食い違い 0。22 問は道筋が同じ。
+  遅い: mc11 15 → 40、noswot 16 → 29、roll3000 32 → 51、mas74 260 → 300 (時間切れ)。速い: neos-911970 58 → 23、swath1 38 → 30。
+- 種 3 の残り 17 組は FMjE、種 4 は GU3W (`res_tinye_s4.jsonl`)。`res_tinye_b_s4extra.jsonl` は種 4 と重なって測った 15 本で、まとめには使わない。
+
+## 10. 超疎の単位 BTRAN の、印の外で数えている m (SWEEP-LP からの引き継ぎ)
+- `solve_transpose_unit_work_sparse` の超疎の道は、`unit_tick_on` の印の外では触れた数でなく m (`U^T` 段と `L^T` 段で 2m) を数える。
+- 量: (2m − 触れた数) × 2.11 ns が、手間の合計に占める割合 (P58、1T 種 1、60 秒。診断は `btran_m_diag.patch`、数は `btran_m.txt`)。
+  中央値 0.27%。5% を超えるのは ns1116954 16%、neos-827175 9.8%、neos-1456979 6.6%、drayage-100-23 5.4% の 4 問。
+- これは上限の見積もり: 印の外の主な呼び手 (主ループのピボット行) には、1 回ごとに長さ m の仕事が実際にあるとされている (dseunit_20261213 の 5 節)。
+- 直さない: 手間の時計のずれとしては小さく (この節の数え漏れは 2 倍以上を問題にしている)、直すと多くの問題で道筋が変わる。
+  `BTRAN_HYPER_FRACTION` を変えると道筋が変わるのは、この数え方の違いのため (sweep_lp.md 7 節)。
