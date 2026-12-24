@@ -13,8 +13,9 @@ use std::cell::{Cell, RefCell};
 
 /// 数え: [表に入れた行 (延べ), 緩めた境界の候補, 緩めて締めなくなった候補, 見送った固定・削除・実行不能, 緩めた係数の強化・正規化, `Domain` に渡した行 (延べ),
 /// 丸めが整数列に効く行 (延べ、`domain::int_row_err`), 見送った行の疎化 (`mip::sparsify_rows_highs`),
-/// 消した古い強分岐の下界 (`ENOMOTO_T_MIP_STALE_SB`), 許容の内に戻ったので取り替えた研磨 (`ENOMOTO_T_POLISH_FEAS`)]
-pub(crate) static STAT: [std::sync::atomic::AtomicU64; 10] = [const { std::sync::atomic::AtomicU64::new(0) }; 10];
+/// 消した古い強分岐の下界 (`ENOMOTO_T_MIP_STALE_SB`), 許容の内に戻ったので取り替えた研磨 (`ENOMOTO_T_POLISH_FEAS`),
+/// 求解の印を引き継いでいないスレッドで読んだ回数 (`mip::domain::own` の付け忘れ、0 のはず)]
+pub(crate) static STAT: [std::sync::atomic::AtomicU64; 11] = [const { std::sync::atomic::AtomicU64::new(0) }; 11];
 
 thread_local! {
     static TAB: RefCell<HashMap<u64, f64>> = RefCell::new(HashMap::default());
@@ -42,7 +43,7 @@ fn reset() {
 }
 
 /// MIP の求解の範囲。このスレッドで一番外のものの始めと終わりに表を空にする (後で解く別の問題に前の問題の行を残さない。
-/// 並列のスレッドで回るサブ MIP は、そのスレッドでは一番外なので自分の表を持つ)
+/// 手伝いのスレッドは [`Carried`] で親の表の写しを使う)
 pub(crate) struct Scope;
 
 impl Scope {
@@ -59,6 +60,30 @@ impl Drop for Scope {
         if DEPTH.with(|d| d.replace(d.get() - 1)) == 1 {
             reset();
         }
+    }
+}
+
+/// 今のスレッドの表の写し (空なら `None`)
+pub(crate) fn snapshot() -> Option<HashMap<u64, f64>> {
+    any().then(|| TAB.with(|t| t.borrow().clone()))
+}
+
+/// 手伝いのスレッドで、親の表の写し ([`snapshot`]) を使う範囲。中のサブ MIP の [`Scope`] に消されないよう深さを 1 にし、終わりに元へ戻す
+/// (スレッドプールの使い回しや、待ちの間に別の求解の仕事を引き受けた時に混ざらない)
+pub(crate) struct Carried(HashMap<u64, f64>, bool, usize);
+
+impl Carried {
+    pub(crate) fn enter(tab: Option<HashMap<u64, f64>>) -> Self {
+        let any = tab.is_some();
+        Carried(TAB.with(|t| t.replace(tab.unwrap_or_default())), ANY.with(|a| a.replace(any)), DEPTH.with(|d| d.replace(1)))
+    }
+}
+
+impl Drop for Carried {
+    fn drop(&mut self) {
+        TAB.with(|t| t.replace(std::mem::take(&mut self.0)));
+        ANY.with(|a| a.set(self.1));
+        DEPTH.with(|d| d.set(self.2));
     }
 }
 
@@ -144,7 +169,7 @@ pub(crate) fn carry(old: &[(usize, f64)], new: &[(usize, f64)]) -> f64 {
 pub(crate) fn report(tag: &str) {
     if env_str!("ENOMOTO_DEBUG_ROWERR").is_some() {
         let v: Vec<u64> = STAT.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
-        eprintln!("ROWERR {tag}: tagged {} relaxed {} blocked {} skipped {} coef {} domain {} introw {} sparsify {} stalesb {} cured {}", v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9]);
+        eprintln!("ROWERR {tag}: tagged {} relaxed {} blocked {} skipped {} coef {} domain {} introw {} sparsify {} stalesb {} cured {} unowned {}", v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10]);
     }
 }
 
