@@ -134,6 +134,9 @@ pub struct TwoStageLp {
     /// 列の平行移動量。
     shift: Vec<f64>,
     std: StdForm,
+    /// 試作 `ENOMOTO_MIP_ROOTLP_CRASH`: 基底のない次の求解の出発の基底 ([`Self::crash_singletons`])。基底 (`basis`) とは別に持ち、
+    /// 冷えた求解の道の選び方 (G5SEQ・尺度つきの写し・同時実行) は変えない。1 回の [`Self::solve`] で外す
+    start_basis: Option<Vec<usize>>,
     /// 基底 (基底列の番号、長さ m。構造列 j < n、スラック n + i)。`None` なら全スラック基底から。
     basis: Option<Vec<usize>>,
     /// 直近の解 (元の空間の構造列の値)、双対 (標準形の行)、状態。
@@ -1182,6 +1185,7 @@ impl TwoStageLp {
             sigma: dummy.1,
             shift,
             std: dummy.0,
+            start_basis: None,
             basis: None,
             x: vec![0.0; n],
             y: vec![0.0; m],
@@ -2349,6 +2353,12 @@ impl TwoStageLp {
     /// LP を解く。基底がなく (warm start できない)、このスレッドの [`set_cold_race_threads`] が 2 以上なら、
     /// 二段解法と内点法 + クロスオーバーで同時に解く ([`Self::solve_race`])。それ以外は二段解法だけ ([`Self::solve_once`])。
     pub fn solve(&mut self, lim: &SolveLimits) -> LpStatus {
+        let r = self.solve_acct(lim);
+        self.start_basis = None;
+        r
+    }
+
+    fn solve_acct(&mut self, lim: &SolveLimits) -> LpStatus {
         let _tk = crate::mip::tkscan::span("lp");
         // 診断 `ENOMOTO_MIP_LPACCT` ([`lpacct_on`]): 一番外の呼び出しだけ、回数・反復・秒を数える
         if !lpacct_on() || LPACCT_DEPTH.with(|d| d.get()) > 0 {
@@ -2931,7 +2941,8 @@ impl TwoStageLp {
     /// 行の尺度 `rs`・列の尺度 `cs` ([`scale_factors`]) をかけた写し: 係数 `a_ij rs_i cs_j`、行の範囲 `× rs_i`、列の範囲 `/ cs_j`、
     /// 費用 `× cs_j`。[`Self::attach_tw`]・[`Self::ipm_scale`]・[`Self::solve_scaled`] の共通部分 (analysis/unify_20261126 の 1 節の 11)
     fn scaled_copy(&self, rs: &[f64], cs: &[f64]) -> TwoStageLp {
-        scaled_copy_of(&self.lo, &self.up, &self.cost, &self.rows, &self.row_lo, &self.row_up, rs, cs)
+        // 出発の基底は列の番号なので尺度によらない
+        TwoStageLp { start_basis: self.start_basis.clone(), ..scaled_copy_of(&self.lo, &self.up, &self.cost, &self.rows, &self.row_lo, &self.row_up, rs, cs) }
     }
 
     /// 試作 `ENOMOTO_XO_MIP_SCALE` の写し ([`IpmScale`])。環境変数がなければ `None`。
@@ -3607,6 +3618,7 @@ impl TwoStageLp {
         let (tx, rx) = std::sync::mpsc::channel::<(Option<(Vec<usize>, Vec<f64>, u64, u64)>, [u64; crate::ticks::NK], LpStatus)>();
         {
             let (lo, up, cost, rows, row_lo, row_up) = (self.lo.clone(), self.up.clone(), self.cost.clone(), self.rows.clone(), self.row_lo.clone(), self.row_up.clone());
+            let start = self.start_basis.clone();
             let ir2 = ir.clone();
             let flags = sid::tl_flags();
             let sbk = safebd_sink();
@@ -3631,6 +3643,7 @@ impl TwoStageLp {
                         let _sbg = SafebdScope::enter(sbk.clone());
                         let (rs, cs) = ruiz_factors(lo.len(), &rows);
                         let mut sc = scaled_copy_of(&lo, &up, &cost, &rows, &row_lo, &row_up, &rs, &cs);
+                        sc.start_basis = start;
                         drop((lo, up, cost, rows, row_lo, row_up));
                         let (st, ks) = crate::cancel::with_iter_race(ir2.clone(), 1, || ih.run(|| sc.solve_inner(&lim2)));
                         crate::cancel::leave_work_race();
@@ -4047,7 +4060,7 @@ impl TwoStageLp {
         Some(st)
     }
 
-    /// 試作 `ENOMOTO_MIP_ROOTLP_CRASH=1` (analysis/rootlp_20261224): 1 つの行にしか出ない列を、その行の基底に入れた始めの基底を置く
+    /// 試作 `ENOMOTO_MIP_ROOTLP_CRASH=1` (analysis/rootlp_20261224): 1 つの行にしか出ない列を、その行の基底に入れた始めの基底を、次の冷えた求解の出発点に置く
     /// (ほかの行はスラック)。固定費用の行 `x <= u y` (y は費用が正で、この行にしか出ない) では LP の最適解で行が張り付いて `y = x / u` になる
     /// ので、HiGHS の LP の前処理が y を代入で消すのと同じ形になる。行の双対 `c_j / a_ij` の符号が行の向きに合う列だけを使い、候補が複数なら
     /// 比の絶対値が最小の列にする (同じ行のほかの候補の被約費用が負にならない)。戻り値は基底に入れた列の数 (0 なら何もしない)
@@ -4085,7 +4098,12 @@ impl TwoStageLp {
             })
             .collect();
         if k > 0 {
-            self.set_basis_cols(&b, None);
+            // 値 `b`: 基底として渡す (冷えた求解の道に入らない、比べ用)
+            if env_str!("ENOMOTO_MIP_ROOTLP_CRASH").is_some_and(|v| v.contains('b')) {
+                self.set_basis_cols(&b, None);
+            } else {
+                self.start_basis = Some(b);
+            }
         }
         k
     }
@@ -4482,7 +4500,10 @@ impl TwoStageLp {
                 }
                 r
             }
-            _ => sid::solve_slope_intercept_dual(&self.std, &opts),
+            _ => match self.start_basis.take() {
+                Some(b) if b.len() == self.rows.len() => sid::solve_slope_intercept_dual_from_basis(&self.std, &opts, b),
+                _ => sid::solve_slope_intercept_dual(&self.std, &opts),
+            },
         };
         sid::xprof("wrapper");
         // 解・双対・基底が変わる (非最適で終わっても双対は変わりうる)
