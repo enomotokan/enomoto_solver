@@ -10613,7 +10613,11 @@ pub(super) fn det1t_left() -> Option<f64> {
 }
 
 /// [`rr2_det`] なら外側の始めからの手間の秒、そうでなければ外側の経過の壁時計の秒
-/// `ENOMOTO_MIP_RR2FIX=<文字>` (既定は `WS`、`=0`・`off` で前の形。analysis/rr2_20261223 の 7 節、2026-12-23 に利用者の了承「既定化」・HEAD5 の依頼):
+/// `ENOMOTO_MIP_RR2FIX=<文字>` (既定は `WShb`、`=0`・`off` で前の形。analysis/rr2_20261223 の 7 節、2026-12-23 に利用者の了承「既定化」・HEAD5 の依頼。
+/// 2026-12-24 に既定を `WS` → `WShb` に (9.6・9.7 節、2026-12-24 に利用者の承認「2件とも既定化」・HEAD5 の依頼。`WS` で前の既定):
+/// 根の発見法と裏のカットの待ちは木の手間ではないので、最初の根の w の下限から除く。P58 (=0 比、58 問に直した値) は 1T 0.998・4T 1.000 で遅れなし。
+/// 損の出ていた mik-250-20-75-4 1T は WS / =0 1.18 → 0.99、h80x6320d 4T は 1.15 → 1.03 (WSh では 1.31)、nw04 4T は 1.11 → 0.99。
+/// mushroom-best の得は残る (1T 0.49、4T 0.34)):
 /// [`rootrestart2`] の根の判定 (`e`) の直し。
 /// - `w` (案 1): 次の段 (木) の手間の見込み ([`Solver::rr2_tree_work`]) の下限を、求解の始めからこれまでにかかった手間 ([`rr2_now`]) にする
 ///   (木は少なくとも根までと同じだけかかると見る。期限までの残りを上限にするのは今まで通り)。今の「根のカットの速さのまま残りのギャップを
@@ -10624,15 +10628,15 @@ pub(super) fn det1t_left() -> Option<f64> {
 /// 時計は [`rr2_now`] と同じ: 1 スレッドの決定的な時計 ([`rr2_det`]) なら手間の秒、ほか (4T) なら今までと同じ外側の経過秒。新しく壁時計は持ち込まない
 /// - `W` (案 1 の絞り): `w` の下限を、最初の根 (再スタートの前、`restarts` が 0) の判定だけに掛ける。2 回目以降の根は今の見積もりのまま
 ///   (`w` は h80x6320d・neos-1456979 で 2 回目以降の再スタートを重ねて遅くした)。`S` は `s` と同じ (`WS` と書けるように)
-/// - 試作 `h` (既定には入らない、`WSh` と書く。analysis/rr2_20261223 の 9.5 節の (a)、HEAD5 の依頼 2026-12-24): `w`・`W` の下限の「これまでにかかった手間」から、
+/// - `h` (2026-12-24 から既定、`WSh` と書く。analysis/rr2_20261223 の 9.5 節の (a)、HEAD5 の依頼 2026-12-24): `w`・`W` の下限の「これまでにかかった手間」から、
 ///   最初の根の発見法に使った手間 (始めてから終えるまで、途中の判定なら今まで) を除く。根の発見法の秒は木の手間ではないのに、
 ///   end の判定で下限に入り、根をやり直させていた (h80x6320d 4T、9.2 節)。新しい値は持ち込まない
-/// - 試作 `b` (既定には入らない、`WShb` と書く。analysis/rr2_20261223 の 9.6・9.7 節、HEAD5 の依頼 2026-12-24): 同じ下限から、最初の根で
+/// - `b` (2026-12-24 から既定、`WShb` と書く。analysis/rr2_20261223 の 9.6・9.7 節、HEAD5 の依頼 2026-12-24): 同じ下限から、最初の根で
 ///   裏のカット (`ENOMOTO_MIP_BG_CUTS`、2 スレッド以上) を待って取り込んだ手間も除く。待ちは木の手間ではないのに end の判定で下限に入り、
 ///   `h` でも h80x6320d 4T の根をやり直させていた (待ち 5.17 秒、9.6 節)。時計は [`rr2_now`] のまま (1 スレッドは手間の秒で、裏のカットは
 ///   回らないので `h` と同じ道筋になる)。新しい値は持ち込まない
 pub(crate) fn rr2fix(c: char) -> bool {
-    env_def!("ENOMOTO_MIP_RR2FIX", "WS").is_some_and(|v| v.contains(c) || (c == 's' && v.contains('S')))
+    env_def!("ENOMOTO_MIP_RR2FIX", "WShb").is_some_and(|v| v.contains(c) || (c == 's' && v.contains('S')))
 }
 
 /// `ENOMOTO_MIP_RSTPREV=<文字>` (既定 `nr`、2026-12-23 に利用者の承認で既定化。`0`・`off` で切 = 前の既定。analysis/rr2_20261223 の 6〜8 節、名前は仮。
@@ -38842,7 +38846,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let mut cand: Vec<u32> = Vec::new();
         let mut ok = true;
-        for _ in 0..passes {
+        for pass in 0..passes {
+            crate::noconst::see_pass(pass);
             let diag_t = diag_cutprop().then(std::time::Instant::now);
             self.cpp_apply_changes();
             if let Some(t) = diag_t {
@@ -48175,6 +48180,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let cb: Vec<u64> = super::domain::CUT_BUDGET.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
                 eprintln!("MIP: lit explain budget (all threads): resolved {}, analyses cut by the budget {}, arena rows {}, per analysis (0,1,2,3-4,5-8,9-16,17-32,33-64,65-) {:?}", cb[0], cb[1], self.cut_arena.len(), self.lx_hist);
             }
+            crate::noconst::report();
             let cf: Vec<u64> = super::domain::CONFLICT_FAIL.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
             eprintln!("MIP: conflict analysis failures (all calls): no decision {}, too long midway {}, reason row lacks column {}, empty {}, too long at the end {} (total length {}), max length {}", cf[0], cf[1], cf[2], cf[3], cf[4], cf[5], self.conflict_max_len());
             if super::domain::conflict_lev_diag() {
