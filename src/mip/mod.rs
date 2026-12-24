@@ -1500,6 +1500,9 @@ fn solve_mip_inner(
     if !params.submip {
         overrun::end(t_solve.elapsed().as_secs_f64(), params.time_limit, &r.status);
     }
+    if !params.submip {
+        crate::presolve::rowerr::report("end");
+    }
     if solver::end_diag() || params.verbose {
         eprintln!(
             "MIP: solve returned {:?} after {:.2}s (time limit {:.2}s; {:.2}s from the entry of solve_mip)",
@@ -3370,6 +3373,8 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     if outer && !use_presolve {
         linlearn::set_check_sol_file(p);
     }
+    // 前処理の代入で桁落ちした行の誤差の表 ([`crate::presolve::rowerr`])
+    let _rowerr = crate::presolve::rowerr::Scope::enter();
     if outer {
         subb::reset();
         heur_subfix::reset();
@@ -9398,7 +9403,12 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
         prelcg::note_lpprobe_skipped();
     }
     if let Some(secs) = lp_probe_secs.filter(|_| !solver::rootlpp('x')) {
-        match pre_staged("lpprobe", &mut prob, |q| lp_probe(q, verbose, secs, true)) {
+        crate::presolve::debug_mip_witness("lpprobe in", &prob);
+        match pre_staged("lpprobe", &mut prob, |q| {
+            let r = lp_probe(q, verbose, secs, true);
+            crate::presolve::debug_mip_witness("lpprobe out", q);
+            r
+        }) {
             None => return Some(Presolved::Infeasible),
             Some(fixed) if fixed > 0 && env_str!("ENOMOTO_MIP_LP_PROBE_NO_REPRESOLVE").is_none() => {
                 let mut postsolve = pre.postsolve_log;
@@ -16051,6 +16061,9 @@ fn tighten_coefficients(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_
         if !finite {
             continue;
         }
+        // 代入で桁落ちした行 ([`crate::presolve::rowerr`]) は、右辺を誤差の分だけ緩めた行とみなして縮める
+        let row_err = crate::presolve::rowerr::get(rows[i].iter().copied());
+        b += row_err;
         let tol = 1e-9 * (1.0 + b.abs()).max(maxact.abs());
         // 縮めた後の係数の大きさは `M - b` (残りの最大活動量が右辺を越える分)。これが許容誤差 (`1e-6 (1 + |b|)`) 以下の行は
         // 許容誤差の範囲で冗長なので縮めない (`ENOMOTO_MIP_COEF_TIGHTEN_TINY` で以前どおり縮める)。縮めると、許容誤差の範囲でしか
@@ -16095,6 +16108,9 @@ fn tighten_coefficients(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_
             }
         }
         if changed {
+            if row_err > 0.0 {
+                crate::presolve::rowerr::count(4);
+            }
             if sg > 0.0 {
                 row_up[i] = b;
             } else {
@@ -16138,6 +16154,8 @@ fn normalize_integer_rows(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], ro
         // `1 - 2e-9` が 0 に切り下がり、許容誤差の内 (違反 2e-9) で実行可能な点を厳密に切る (右辺 `1 - 1e-9` は 1 に残るので、
         // 違反 1e-9 は通し 2e-9 は切る不揃いになる。analysis/fuzz_tiny_worse_20261103.md)
         let rt = if fz2_fix('n') { 1e-6 } else { 1e-9 };
+        let row_err = crate::presolve::rowerr::get(rows[i].iter().copied());
+        let rt = if row_err > 0.0 { rt + row_err / g } else { rt };
         let (nl, nu) = if u.is_finite() { (l, (u / g + rt).floor()) } else { ((l / g - rt).ceil(), u) };
         if g > 1.0 || (u.is_finite() && nu != u) || (l.is_finite() && nl != l) {
             for e in rows[i].iter_mut() {

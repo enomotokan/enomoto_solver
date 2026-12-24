@@ -42,6 +42,7 @@ pub mod parallelrows;
 pub mod propagate;
 pub mod redundancy;
 pub mod rowdominance;
+pub(crate) mod rowerr;
 pub mod rowsingleton;
 pub mod scaling;
 pub mod smallcoeff;
@@ -1911,6 +1912,30 @@ fn debug_presolve_witness(round: usize, label: &str, d: &[f64], a: &FaerCsr, b: 
         }
     }
     eprintln!("WITNESS {round} {label}: row {:.2e} bound {:.2e} | {} | {}", row.0, bnd.0, row.1, bnd.1);
+}
+
+/// 診断 `ENOMOTO_DEBUG_PRESOLVE_WITNESS` の MIP の側 (尺度なしの問題): 今の行に出てくる列の境界と、行の破れの最大を出す
+pub(crate) fn debug_mip_witness(label: &str, p: &crate::mip::problem::MipProblem) {
+    let Some(w) = env_str!("ENOMOTO_DEBUG_PRESOLVE_WITNESS") else { return };
+    let x: Vec<f64> = w.split(',').map(|v| v.parse::<f64>().unwrap_or(0.0)).collect();
+    if x.len() != p.n {
+        return;
+    }
+    let (mut row, mut bnd) = ((0.0f64, String::new()), (0.0f64, String::new()));
+    for (i, r) in p.rows.iter().enumerate() {
+        let act: f64 = r.iter().map(|&(j, v)| v * x[j]).sum();
+        let v = (p.row_lo[i] - act).max(act - p.row_up[i]);
+        if v > row.0 {
+            row = (v, format!("{r:?} in [{:e}, {:e}] act {act:e}", p.row_lo[i], p.row_up[i]));
+        }
+        for &(j, _) in r {
+            let v = (p.col_lo[j] - x[j]).max(x[j] - p.col_up[j]);
+            if v > bnd.0 {
+                bnd = (v, format!("x{j} = {:e} not in [{:e}, {:e}] int {}", x[j], p.col_lo[j], p.col_up[j], p.is_int[j]));
+            }
+        }
+    }
+    eprintln!("WITNESS mip {label}: row {:.2e} bound {:.2e} | {} | {}", row.0, bnd.0, row.1, bnd.1);
 }
 
 /// 診断 `ENOMOTO_DEBUG_PRESOLVE_DUMP=ファイル` (振る舞いは変えない。analysis/robust2_20261114.md): 前処理の外側ラウンドの各段の後の
