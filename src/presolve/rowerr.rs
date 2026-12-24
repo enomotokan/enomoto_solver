@@ -7,15 +7,15 @@
 //! そこで、代入の結果の行のうち、元の量から見た誤差が今の大きさから見た見積もりを越えるもの (桁落ちした行) だけを、行の係数の並びの指紋で
 //! 表に入れる。行は前処理の途中で何度も並べ替え・詰め替えられるので、番号でなく中身で引く (向きの反転は同じとみなす。中身が書き換わった行は
 //! 表から外れるので、書き換える側が [`carry`] で引き継ぐ)。桁落ちのない問題では表は空で、読む側は何もしない (結果は 1 ビットも変わらない)。
+use crate::fixhash::HashMap;
 use crate::params::presolve::PROPAGATE_EPS;
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 
 /// 数え: [表に入れた行 (延べ), 緩めた境界の候補, 緩めて締めなくなった候補, 見送った固定・削除・実行不能, 緩めた係数の強化・正規化, `Domain` に渡した行 (延べ)]
 pub(crate) static STAT: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
 
 thread_local! {
-    static TAB: RefCell<HashMap<u64, f64>> = RefCell::new(HashMap::new());
+    static TAB: RefCell<HashMap<u64, f64>> = RefCell::new(HashMap::default());
     /// 表が空でないか
     static ANY: Cell<bool> = const { Cell::new(false) };
     /// 入れ子の求解の深さ ([`Scope`])
