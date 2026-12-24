@@ -5516,10 +5516,21 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 }
                 let r2 = solver::solve(p, remaining(params));
                 tpre_patch(match refined {
-                    // 解き直しが最適まで着かず、控えた点より良い解もない
-                    Some(k) if r2.status != MipStatus::Optimal && r2.objective.is_none_or(|z| z >= k.objective.unwrap_or(f64::INFINITY) - domain::FEASTOL * z.abs().max(1.0)) => {
-                        let (status, best_bound) = if r2.status == MipStatus::TimeLimit { (r2.status, r2.best_bound) } else { (k.status, k.best_bound) };
-                        solver::MipResult { status, best_bound, nodes: k.nodes + r2.nodes, lp_iterations: k.lp_iterations + r2.lp_iterations, ..k }
+                    // 解き直しが、元の問題の行を満たす最適解にも、控えた点より良い解にも着かない
+                    Some(k) if r2.status != MipStatus::Optimal || r2.x.as_ref().is_some_and(|x| !p.is_feasible(x, domain::FEASTOL)) => {
+                        let zk = k.objective.unwrap_or(f64::INFINITY);
+                        let better = r2.objective.is_some_and(|z| z < zk - domain::FEASTOL * z.abs().max(1.0));
+                        if better && r2.x.as_ref().is_some_and(|x| p.is_feasible(x, domain::FEASTOL)) {
+                            r2
+                        } else {
+                            // もっと良い値の候補があったなら、控えた点を最適とは言わない (lp_fuzz_wide 種 6558: 解き直しの「最適」解が行を破る)
+                            let (status, best_bound) = match r2.status {
+                                MipStatus::Optimal if better => (MipStatus::NotSolved, r2.best_bound),
+                                s if better || s == MipStatus::TimeLimit => (s, r2.best_bound),
+                                _ => (k.status, k.best_bound),
+                            };
+                            solver::MipResult { status, best_bound, nodes: k.nodes + r2.nodes, lp_iterations: k.lp_iterations + r2.lp_iterations, ..k }
+                        }
                     }
                     _ => r2,
                 })
