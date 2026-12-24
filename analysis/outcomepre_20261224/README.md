@@ -49,9 +49,11 @@ ns1116954 は 20.0 秒で解けた (既定は 30 秒で時間切れ)。種 1 つ
 
 ## 3. 正しさ
 
-- check_default (切): 6 問とも一致 (`check_default_off.txt`)。
+- check_default (切): 6 問とも一致 (`check_default_off.txt`)。合流後の版 8474a4eb1 でも 6 問とも一致。
 - cargo test: 通った (push の台本)。
-- fuzz・決定性: まだ。
+- fuzz 一式 (15 本、版 8474a4eb1、`fuzz_op.sh`): 1T・4T の切・入 (`all`) の 4 通りとも、15 本全部で不一致 0 (`fuzz_summary.txt`)。
+  問題が小さいので、入の判定がどれだけ働いたかは数えていない。
+- 1T の決定性: 入 (`all`)・種 3 で 12 問を 2 回ずつ (fuzz と並行に)。ノード数・目的値・下界が 12 問とも一致 (`res_det_a.jsonl`・`res_det_b.jsonl`)。
 
 ## 4. 1 つずつの確かめ
 
