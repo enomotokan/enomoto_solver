@@ -10634,7 +10634,15 @@ pub(crate) fn rr2fix(c: char) -> bool {
     env_def!("ENOMOTO_MIP_RR2FIX", "WS").is_some_and(|v| v.contains(c) || (c == 's' && v.contains('S')))
 }
 
-/// 試作 `ENOMOTO_MIP_RSTPREV=<文字>` (既定は切、analysis/rr2_20261223 の 6 節、HEAD5 の依頼・利用者の承認、名前は仮): 根 k (k ≥ 1) が根の再スタートで
+/// 試作 `ENOMOTO_MIP_RSTQ=<文字>` (既定は切、analysis/dynparam_20261223/rstq.md、候補 Q、HEAD5 の依頼・利用者の方針「決め打ちの値を成果型に」):
+/// - `h`: 根の発見法の後の早めの再スタートの前の関門から固定の割合の閾値 (0.01) を外し、ROOTRESTART2 の heur resume check に決めさせる
+///   ([`Solver::early_restart_gate`])
+pub(crate) fn rstq(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_RSTQ").is_some_and(|v| v != "0" && v != "off" && v.contains(c))
+}
+
+/// `ENOMOTO_MIP_RSTPREV=<文字>` (既定 `nr`、2026-12-23 に利用者の承認で既定化。`0`・`off` で切 = 前の既定。analysis/rr2_20261223 の 6〜8 節、名前は仮。
+/// 既定化の数字: P58 全体に直した比 (当たらない問題は 1) は 1T・4T とも 0.997、判定に当たる組だけでは 1T 0.885・4T 0.918): 根 k (k ≥ 1) が根の再スタートで
 /// できていて、根 k でも根の再スタートを通しそうなとき ([`Solver::rr2_value`] が真)、前の根の再スタートの成果を見て通さない
 /// ([`Solver::rstprev_block`])。swath1 は s ([`rr2fix`]) で根の再スタートを 2〜4 回重ね、そのたびに根の LP の非零が増え (31489 → 63243)、
 /// 根の下界はほとんど伸びなかった (+0.0〜0.5、ギャップは約 38)。
@@ -10647,15 +10655,8 @@ pub(crate) fn rr2fix(c: char) -> bool {
 /// 例: `nr` は「LP が縮まず、かつ下界の伸びの速さが木に届かない」ときだけ通さない (HEAD5 の指示 2026-12-23)。`r` だけは、turia の根 1
 /// (前の再スタートで非零 761355 → 77266〜120218 と縮んだのに、下界の伸び 0.2 で止めた) を止めてしまい、WS の得を減らした (146 → 186 秒)。
 /// `1` は `nb`。時計は [`rr2_now`] (1 スレッドは手間の秒)
-/// 試作 `ENOMOTO_MIP_RSTQ=<文字>` (既定は切、analysis/dynparam_20261223/rstq.md、候補 Q、HEAD5 の依頼・利用者の方針「決め打ちの値を成果型に」):
-/// - `h`: 根の発見法の後の早めの再スタートの前の関門から固定の割合の閾値 (0.01) を外し、ROOTRESTART2 の heur resume check に決めさせる
-///   ([`Solver::early_restart_gate`])
-pub(crate) fn rstq(c: char) -> bool {
-    env_str!("ENOMOTO_MIP_RSTQ").is_some_and(|v| v != "0" && v != "off" && v.contains(c))
-}
-
 pub(crate) fn rstprev(c: char) -> bool {
-    env_str!("ENOMOTO_MIP_RSTPREV").is_some_and(|v| v != "0" && v != "off" && (v.contains(c) || (v == "1" && (c == 'n' || c == 'b'))))
+    env_def!("ENOMOTO_MIP_RSTPREV", "nr").is_some_and(|v| v.contains(c) || (v == "1" && (c == 'n' || c == 'b')))
 }
 
 fn rstprev_any() -> bool {
@@ -41441,7 +41442,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.verbose {
             eprintln!("MIP: ROOTRESTART2 {tag}: next stage {w:.2}s x shrink {s:.4} vs restart cost {c:.2}s{} (cut loop {cut:.2}s): sigmoid {sig:.3} -> restart {}", if last.is_finite() { " (measured)" } else { " (estimated)" }, sig >= 0.5);
         }
-        // 試作 `ENOMOTO_MIP_RSTPREV` ([`rstprev`]): 前の根の再スタートが成果を出していなければ通さない。通すなら今の根の記録を残す
+        // `ENOMOTO_MIP_RSTPREV` (既定 `nr`、[`rstprev`]): 前の根の再スタートが成果を出していなければ通さない。通すなら今の根の記録を残す
         if sig >= 0.5 && !self.params.submip && self.snap.is_none() && rstprev_any() {
             if self.rstprev_block(tag) {
                 return false;
@@ -41543,7 +41544,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// [`rootrestart2`]: 再スタートの後の根の LP が解けたら、再スタートにかかった秒を記録する
     pub(super) fn rr2_root_done(&self) {
-        // 試作 `ENOMOTO_MIP_RSTPREV` ([`rstprev`]): 最初の根で記録を消し、再スタートの後の根では今の根の記録を前の根の記録に移す
+        // `ENOMOTO_MIP_RSTPREV` (既定 `nr`、[`rstprev`]): 最初の根で記録を消し、再スタートの後の根では今の根の記録を前の根の記録に移す
         if !self.params.submip && self.snap.is_none() && rstprev_any() {
             let nnz = self.rstprev_root_nnz();
             RSTPREV.with(|c| {
