@@ -53,7 +53,7 @@ pub(crate) fn fjsub_on(c: char) -> bool {
 pub(crate) fn spawn(p: MipProblem, inc: Option<Vec<f64>>, seed: u64) -> (Arc<FjSubShared>, std::thread::JoinHandle<()>) {
     let sh = Arc::new(FjSubShared::default());
     let sh2 = sh.clone();
-    let h = std::thread::spawn(move || run(&p, inc, seed, &sh2));
+    let h = std::thread::spawn(crate::mip::domain::own(move || run(&p, inc, seed, &sh2)));
     (sh, h)
 }
 
