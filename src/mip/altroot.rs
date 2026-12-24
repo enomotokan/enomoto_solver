@@ -1,0 +1,281 @@
+//! 試作 `ENOMOTO_MIP_ALTROOT` (既定では使わない、analysis/alternate_20261225 の 4 節、利用者の了解 2026-12-24、HEAD5 の依頼):
+//! 開いたノードを待ち行列に残したまま根の LP に戻り、根のカットのループを続けてから、また木を続ける。1 スレッド・外側の求解だけ。
+//!
+//! - 番の長さ: 木に入った後 (前に戻った後) の木の手間が 2^k × Rc に届いたら戻る。k は戻った回数、Rc はこの求解の根のカットのループの手間
+//!   ([`crate::ticks::total`])。根の番の上限も同じ 2^k × Rc で、LP の反復に直して (根のループの反復 × 2^k) `cut_cont` に渡す。停滞の窓と伸びの下限は
+//!   裏のカットの続きと同じ値 ([`super::BgDeterm`])。新しい決め打ちの値は置かない。根のループが LP を 1 回も解いていなければ戻らない。
+//! - 文字 (`1` はどれも付けない形):
+//!   - `e`: 根の番の (LP の値の伸び ÷ 手間) が、直前の木の番の (全体の下界の伸び ÷ 手間) 以下なら、以後は戻らない。
+//!   - `x`: 確かめ用。番を待たずに、待ち行列から取り出すたびに戻る (fuzz 用)。
+//! - 根の LP の値は、列の境界が大域の境界より狭くない (緩和になっている) ことを全部の列で照合してから、下界に使う。合わなければ根のループを回さず、
+//!   以後も戻らない。根のループは解けた LP の値を `root_cut_lb` に入れ、これは終わりの下界の報告にも使われるので、照合はループの前にもする。
+//! - 支配のカット (`ROWSYMH` の `g`)・局所カット・道筋の行が LP にある間は戻らない (そこから作ったカットがプールに入ると、再スタートやサブ MIP に漏れる)。
+
+use super::{rowscope_on, Solver};
+use crate::mip::lp::{Basis, LpStatus, SolveLimits};
+use crate::mip::lp_api::MipLp;
+use std::rc::Rc;
+
+fn letters() -> &'static str {
+    static V: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+    V.get_or_init(|| match env_str!("ENOMOTO_MIP_ALTROOT") {
+        None | Some("" | "0" | "off") => "",
+        Some(v) => v,
+    })
+}
+
+pub(super) fn on() -> bool {
+    !letters().is_empty()
+}
+
+fn has(c: char) -> bool {
+    letters().contains(c)
+}
+
+/// 根の番の損得 (`e`): 根の (伸び, 手間) が木の (伸び, 手間) に見合わないか。根が伸びなければ、木が伸びていなくても見合わない
+fn not_worth(root: (f64, f64), tree: (f64, f64)) -> bool {
+    root.0 * tree.1 <= tree.0 * root.1
+}
+
+/// 次に戻るまでの木の手間と根の番の上限の倍率 2^k
+fn turn_mult(k: u32) -> f64 {
+    2f64.powi(k.min(1000) as i32)
+}
+
+/// 根の LP に戻るための控えと番の数え
+pub(super) struct AltRoot {
+    basis: Rc<Basis>,
+    epoch: usize,
+    gen: u64,
+    prot: Option<Rc<Vec<u64>>>,
+    /// 控えたときの根の LP の値 (定数項こみ)
+    z: f64,
+    /// 今の木の番の始まりの (手間, 全体の下界, ノード数)
+    tree0: (f64, f64, u64),
+    k: u32,
+    /// 戻って足したカットの番号の範囲 [始め, 終わり) (木の片づけで木の行と数えない)
+    ids: Vec<(u64, u64)>,
+    done: bool,
+    /// 根の番の合計 (手間, LP の反復)
+    sum: (f64, u64),
+}
+
+/// [`Solver::altroot_tick`] の結果
+pub(super) enum AltStep {
+    /// 木を続ける
+    Tree,
+    /// 根の下界が打ち切り値に届いた
+    Closed(f64),
+}
+
+impl<L: MipLp> Solver<'_, L> {
+    fn altroot_scope(&self) -> bool {
+        on() && !self.params.submip && self.params.threads <= 1 && self.snap.is_none() && self.watch.is_none() && self.pool.is_none()
+    }
+
+    /// 根のカットのループの後に呼ぶ: 手間 Rc と LP の反復、ループに渡した根の LP の反復を控える
+    pub(super) fn altroot_note_cuts(&mut self, ticks: f64, iters: u64, root_iters: u64) {
+        if self.altroot_scope() {
+            self.alt_rc = (ticks, iters, root_iters);
+        }
+    }
+
+    /// 木に入る直前 (LP は根のまま) に呼ぶ
+    pub(super) fn altroot_start(&mut self) {
+        self.alt = None;
+        if !self.altroot_scope() || self.alt_rc.0 <= 0.0 || self.alt_rc.1 == 0 {
+            return;
+        }
+        let z = self.lp.objective() + self.p.offset;
+        if !z.is_finite() {
+            return;
+        }
+        let a = self.altroot_snapshot(z, 0, Vec::new(), (0.0, 0));
+        self.alt = Some(Box::new(a));
+    }
+
+    /// 今の LP (根の最適基底) を控える。効いているカットの行は、片づけで消えても中身が残るように待ち行列の保護の数に入れる
+    fn altroot_snapshot(&mut self, z: f64, k: u32, ids: Vec<(u64, u64)>, sum: (f64, u64)) -> AltRoot {
+        let prot = self.basis_protected_cuts();
+        if let Some(p) = &prot {
+            self.queue.hold(p, true);
+        }
+        let tree0 = (crate::ticks::total(), self.global_lower_bound(), self.nodes);
+        AltRoot { basis: Rc::new(self.lp.basis()), epoch: self.row_log.len(), gen: self.row_log_gen, prot, z, tree0, k, ids, done: false, sum }
+    }
+
+    /// 番号 `id` のカットが、根に戻って足したものか
+    pub(super) fn altroot_row(&self, id: u64) -> bool {
+        self.alt.as_ref().is_some_and(|a| a.ids.iter().any(|&(s, e)| id >= s && id < e))
+    }
+
+    /// LP の列の境界が大域の境界より狭い列の数 (0 なら、この LP の値は問題全体の下界。行は大域のものだけなので)
+    fn altroot_tight_cols(&self) -> usize {
+        (0..self.p.n)
+            .filter(|&j| {
+                let (l, u) = self.lp.col_bounds(j);
+                l > self.dom.global_lo[j] || u < self.dom.global_up[j]
+            })
+            .count()
+    }
+
+    fn altroot_stop(&mut self, why: &str) {
+        if let Some(a) = self.alt.as_mut() {
+            a.done = true;
+            if self.params.verbose {
+                eprintln!("MIP: ALTROOT: no more turns: {why} (turns {}, {:.2}s)", a.k, self.start.elapsed().as_secs_f64());
+            }
+        }
+    }
+
+    /// 待ち行列から次のノードを取り出す前 (潜り中の子も兄弟の積み残しもない所) に呼ぶ
+    pub(super) fn altroot_tick(&mut self) -> AltStep {
+        let Some(a) = self.alt.as_ref().filter(|a| !a.done) else { return AltStep::Tree };
+        let w = crate::ticks::total() - a.tree0.0;
+        if self.queue.len() == 0 || self.time_up() || (!has('x') && w < turn_mult(a.k) * self.alt_rc.0) {
+            return AltStep::Tree;
+        }
+        let m0 = self.p.m;
+        if self.local_rows_in_lp() || rowscope_on() || (m0..self.lp.num_rows()).any(|i| self.is_dom_row(i)) {
+            self.altroot_stop("rows that are not valid for every feasible solution are in the LP");
+            return AltStep::Tree;
+        }
+        let r = self.altroot_turn(w);
+        // 根の番の後始末 (どの終わり方でも): 木の設定に戻し、次の木の番を今から数える
+        self.lp.set_lu_extend_tree(true);
+        let now = (crate::ticks::total(), self.global_lower_bound(), self.nodes);
+        if let Some(a) = self.alt.as_mut() {
+            a.tree0 = now;
+        }
+        r
+    }
+
+    fn altroot_turn(&mut self, tree_w: f64) -> AltStep {
+        let (tk0, it0) = (crate::ticks::total(), self.lp.total_iterations());
+        let (basis, epoch, gen, prot, z0, (_, glb0, nodes0), k) = {
+            let a = self.alt.as_ref().unwrap();
+            (a.basis.clone(), a.epoch, a.gen, a.prot.clone(), a.z, a.tree0, a.k)
+        };
+        // 倍にする数は、途中でやめても進める (同じ所で毎回やめ続けないように)
+        self.alt.as_mut().unwrap().k = k + 1;
+        let open0 = self.queue.len();
+        let glb1 = self.global_lower_bound();
+        self.dom.reset_to_root(self.p);
+        if self.dom.infeasible || self.dom.root_dead {
+            // 打ち切り値より良い解はない。閉じるのは今までの道 (取り出したノードが順に刈られる) に任せる
+            return AltStep::Tree;
+        }
+        self.sync_lp();
+        let tight = self.altroot_tight_cols();
+        if tight > 0 {
+            eprintln!("MIP: ALTROOT WARNING: {tight} columns of the LP are tighter than the global bounds after the return to the root; not used");
+            self.altroot_stop("bound check failed");
+            return AltStep::Tree;
+        }
+        self.lp.set_lu_extend_tree(false);
+        if gen == self.row_log_gen && epoch <= self.row_log.len() {
+            self.tp_kind = 0;
+            self.restore_node_basis(&basis, epoch, None, &[], prot.as_deref().map(|v| v.as_slice()));
+        }
+        let st = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
+        if st != LpStatus::Optimal {
+            // 期限・数値の問題・実行不能 (打ち切り値つきの固定で起きうる)。どれも結論には使わない
+            if self.params.verbose {
+                eprintln!("MIP: ALTROOT turn {}: the root LP ended {st:?}; back to the tree", k + 1);
+            }
+            return AltStep::Tree;
+        }
+        let z1 = self.lp.objective() + self.p.offset;
+        let rows0 = self.lp.num_rows();
+        let id0 = self.next_cut_id;
+        // 根のカットのループは根の状態を前提にするので、木の間の値を退避する:
+        // - `cur_lb`: 最後に処理したノードの下界。根を閉じる判定 ([`Self::root_gap_closed`]) が全体の下界として読むので、根の値にする
+        // - `restarts`: 0 の間だけの準備 (対称性の像・クリークの試しなど) を繰り返さない
+        // - 早めの再スタートの判定 (`m`): 待ち行列を捨てることになるので、根の番では使わない
+        let keep = (self.cur_lb, self.params.restarts, self.early_restart, self.rr2_m_left, self.rr2_m_off);
+        self.cur_lb = z1;
+        self.params.restarts = self.params.restarts.max(1);
+        self.rr2_m_off = true;
+        let (win, eps) = super::BgDeterm::stall_window();
+        let budget = if has('x') { self.alt_rc.1 as f64 } else { turn_mult(k) * self.alt_rc.1 as f64 };
+        self.sep.cut_cont = Some((budget as u64, win, eps));
+        let ok = self.root_cut_loop(self.alt_rc.2);
+        self.sep.cut_cont = None;
+        (self.cur_lb, self.params.restarts, self.early_restart, self.rr2_m_left, self.rr2_m_off) = keep;
+        let id1 = self.next_cut_id;
+        // 根のループの中で大域の境界が締まっていれば、LP はそれより緩いだけなので下界として正しい。狭い列があれば使わない
+        let tight = self.altroot_tight_cols();
+        if tight > 0 {
+            eprintln!("MIP: ALTROOT WARNING: {tight} columns of the LP are tighter than the global bounds after the cut loop; the bound is not used");
+            self.altroot_stop("bound check failed");
+            return AltStep::Tree;
+        }
+        let z2 = if ok { self.lp.objective() + self.p.offset } else { f64::NEG_INFINITY };
+        let z2 = if z2.is_finite() { z2.max(z1) } else { z1 };
+        self.alt_floor = self.alt_floor.max(z2).max(self.root_cut_lb);
+        if ok {
+            // 被約費用の一覧は、根の値が伸びた時だけ置き換える (前の一覧の固定はもう大域の境界に入っている)
+            if self.root_redcost.as_ref().is_none_or(|r| z2 > r.0) && (self.lp.objective() + self.p.offset - z2).abs() <= 1e-9 * z2.abs().max(1.0) {
+                self.store_root_redcost(z2);
+                self.root_redcost_fixing();
+            }
+            let old = self.alt.take().unwrap();
+            if let Some(p) = &old.prot {
+                self.queue.hold(p, false);
+            }
+            let AltRoot { mut ids, sum, .. } = *old;
+            if id1 > id0 {
+                ids.push((id0, id1));
+            }
+            let sum = (sum.0 + crate::ticks::total() - tk0, sum.1 + self.lp.total_iterations() - it0);
+            let a = self.altroot_snapshot(z2, k + 1, ids, sum);
+            self.alt = Some(Box::new(a));
+        }
+        let root_w = crate::ticks::total() - tk0;
+        if self.params.verbose {
+            let sum = self.alt.as_ref().map_or((0.0, 0), |a| a.sum);
+            eprintln!(
+                "MIP: ALTROOT turn {}: tree work {:.3} nodes {} bound {glb0:.10e} -> {glb1:.10e}; root work {:.3} LP {z0:.10e} -> {z1:.10e} -> {z2:.10e} (ok {ok}), rows {rows0} -> {}, ids {id0}..{id1}, open {open0} -> {}, floor {:.10e}, sum root work {:.3} iters {} ({:.2}s)",
+                k + 1,
+                tree_w * 1e-9,
+                self.nodes - nodes0,
+                root_w * 1e-9,
+                self.lp.num_rows(),
+                self.queue.len(),
+                self.alt_floor,
+                sum.0 * 1e-9,
+                sum.1,
+                self.start.elapsed().as_secs_f64()
+            );
+        }
+        if self.root_gap_closed_at(self.alt_floor) {
+            return AltStep::Closed(self.alt_floor);
+        }
+        if has('e') && glb0.is_finite() && glb1.is_finite() && not_worth(((z2 - z0).max(0.0), root_w), ((glb1 - glb0).max(0.0), tree_w)) {
+            self.altroot_stop("the root turn gained less per work than the tree turn");
+        }
+        AltStep::Tree
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{not_worth, turn_mult};
+
+    #[test]
+    fn worth_compares_gain_per_work() {
+        // 根 2 / 手間 1 > 木 1 / 手間 1
+        assert!(!not_worth((2.0, 1.0), (1.0, 1.0)));
+        // 伸びが同じでも手間が倍なら見合わない
+        assert!(not_worth((1.0, 2.0), (1.0, 1.0)));
+        // 根が伸びなければ、木が伸びていなくても見合わない
+        assert!(not_worth((0.0, 1.0), (0.0, 1.0)));
+        // 木が伸びず根が伸びたら見合う
+        assert!(!not_worth((1e-9, 1e12), (0.0, 1.0)));
+    }
+
+    #[test]
+    fn turns_double() {
+        assert_eq!((turn_mult(0), turn_mult(1), turn_mult(5)), (1.0, 2.0, 32.0));
+    }
+}
