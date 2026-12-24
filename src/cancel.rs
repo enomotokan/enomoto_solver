@@ -28,6 +28,8 @@ thread_local! {
     static YIELD_ON: Cell<bool> = const { Cell::new(false) };
     /// [`with_iter_race`]: 反復の数で勝ち手を決める 2 本の組と、このスレッドの側・始めの反復の手間
     static ITER_RACE: RefCell<Option<(Arc<IterRace>, usize, u64)>> = const { RefCell::new(None) };
+    /// [`with_lp_work_cap`]: このスレッドの LP の手間 ([`crate::ticks::lp_work`]) の上限 (値) と、着いたか
+    static LP_CAP: Cell<(f64, bool)> = const { Cell::new((f64::INFINITY, false)) };
 }
 
 /// 根の LP の同時実行で、尺度なし (側 0) と尺度つきの写し (側 1) の二段解法を反復の数 (このスレッドの LP の反復の手間
@@ -323,6 +325,25 @@ fn work_race_over() -> bool {
     })
 }
 
+/// `f` を、このスレッドの LP の手間が今から `cap` 増えたら止める形 ([`is_cancelled`]) で解く。返すのは `f` の結果と、上限に着いて止めたか。
+/// 手間は決定的な時計なので、止まる所は時刻によらない (試作 `ENOMOTO_MIP_ROOTLP_CRASH=t`)
+pub fn with_lp_work_cap<R>(cap: f64, f: impl FnOnce() -> R) -> (R, bool) {
+    let prev = LP_CAP.with(|c| c.replace((crate::ticks::lp_work() + cap, false)));
+    let out = f();
+    (out, LP_CAP.with(|c| c.replace(prev)).1)
+}
+
+#[inline]
+fn lp_cap_over() -> bool {
+    LP_CAP.with(|c| {
+        let (cap, hit) = c.get();
+        if !hit && cap.is_finite() && crate::ticks::lp_work() >= cap {
+            c.set((cap, true));
+        }
+        c.get().1
+    })
+}
+
 /// このスレッドの反復の手間の数え (始めからの差)
 fn lpit() -> u64 {
     crate::ticks::raw_one(crate::ticks::LPIT)
@@ -423,7 +444,7 @@ pub fn is_cancelled() -> bool {
     if YIELD_ON.with(|y| y.get()) {
         run_yield();
     }
-    TOKEN.with(|t| t.borrow().as_ref().is_some_and(|a| a.load(Ordering::Relaxed))) || deadline_passed() || (HALT_CANCELS.with(|h| h.get()) && halted()) || iter_race_over() || work_race_over()
+    TOKEN.with(|t| t.borrow().as_ref().is_some_and(|a| a.load(Ordering::Relaxed))) || deadline_passed() || (HALT_CANCELS.with(|h| h.get()) && halted()) || lp_cap_over() || iter_race_over() || work_race_over()
 }
 
 /// 合間の呼び口を止めておく見張り ([`suspend_yield`])
