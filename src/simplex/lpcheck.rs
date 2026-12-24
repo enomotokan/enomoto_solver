@@ -353,6 +353,15 @@ mod tests {
         });
     }
 
+    /// 再スタートの後の偽の値の解が、再スタートの前の良い解に勝たない (元の問題では 99981 の点が、木の問題の値 −16.999 で返っていた)。
+    /// 並び方で道筋が変わるので繰り返す (直す前は 4 スレッドの 8 割で誤答)
+    #[test]
+    fn restart_keeps_the_better_incumbent() {
+        for _ in 0..20 {
+            check_mips_t(&[("smallcoef_mip_1111", -12.999)], 4);
+        }
+    }
+
     fn check_mips(cases: &[(&str, f64)]) {
         check_mips_t(cases, 1);
     }
@@ -362,11 +371,6 @@ mod tests {
             let (vars, obj, cons) = load(name);
             let set = MipSettings { rel_gap: Some(0.0), threads: Some(threads), ..Default::default() };
             let r = crate::mip::solve_mip(&vars, &obj, &cons, crate::types::RootSolver::Simplex, LpOptions::default(), set);
-            // 種 804 は、ほかのテストと並んで道筋が変わると、整数が全部固定された葉の LP が丸めで解けずに「結論なし」になることがある
-            // (analysis/widecoef_20261224 の 11 節)。違う値を最適と答えないことだけを見る
-            if name == "wide_mip_804" && r.status == Status::NotSolved {
-                continue;
-            }
             assert_eq!(r.status, Status::Optimal, "{name}");
             let got = value(&obj, &r.x.unwrap());
             assert!((got - z).abs() <= 1e-6 * z.abs(), "{name}: {got} != {z}");
