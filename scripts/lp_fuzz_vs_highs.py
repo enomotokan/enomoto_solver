@@ -1,5 +1,5 @@
 """乱数で小さな LP (実行不能・非有界を含む) を作り、HiGHS と状態・最適値を突き合わせる
-(python scripts/lp_fuzz_vs_highs.py 問題数 [simplex|auto|ipm_crossover])。"""
+(python scripts/lp_fuzz_vs_highs.py 問題数 [simplex|auto|ipm_crossover|interior])。"""
 import random, sys, highspy, os
 from enomoto_solver import Model
 inf=float('inf')

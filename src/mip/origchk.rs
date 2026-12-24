@@ -246,6 +246,33 @@ fn rel_viol(p: &MipProblem, x: &[f64]) -> f64 {
     v
 }
 
+/// 求解の番号ごとの、元の問題で破れが丸めの内と確かめた一番良い解 (最小化形の値, 点)。返す直前の守り ([`take_best`]) に使う
+fn best() -> &'static Mutex<HashMap<u64, (f64, Vec<f64>)>> {
+    static B: OnceLock<Mutex<HashMap<u64, (f64, Vec<f64>)>>> = OnceLock::new();
+    B.get_or_init(|| Mutex::new(HashMap::default()))
+}
+
+/// 元の問題 `op` の点 `xo` (値 `z`) を、今までで一番良く、列の境界と整数を厳密に守り、行の破れが丸めの幅 `8ε Σ|a x|` の内なら控える。
+/// 許容の内でも丸めを越えて破る点は、許容を使って良く見えているだけかもしれない (種 1111 の −16.999) ので控えない
+fn keep_best(id: u64, op: &MipProblem, xo: &[f64], z: f64) {
+    if best().lock().unwrap().get(&id).is_some_and(|b| z >= b.0) {
+        return;
+    }
+    let cols = (0..op.n).all(|j| xo[j] >= op.col_lo[j] && xo[j] <= op.col_up[j] && (!op.is_int[j] || xo[j] == xo[j].round()));
+    if !cols || abs_viol(op, xo).1 > 0.0 {
+        return;
+    }
+    let mut b = best().lock().unwrap();
+    if b.get(&id).is_none_or(|b| z < b.0) {
+        b.insert(id, (z, xo.to_vec()));
+    }
+}
+
+/// 求解 `id` で控えた一番良い解を取り出す (控えは消える)
+pub(crate) fn take_best(id: u64) -> Option<(f64, Vec<f64>)> {
+    best().lock().unwrap().remove(&id)
+}
+
 /// 確かめの結果
 pub(crate) enum Check {
     /// 元の問題でも破れは丸めの内 (または確かめなかった): そのまま受け取る
@@ -358,6 +385,7 @@ fn check_inner(id: u64, tp: &MipProblem, x: &[f64], z: f64) -> Check {
             return Check::Ok;
         }
     }
+    keep_best(id, &op, &xo, zo);
     // 元の問題での破れが、木の問題での破れに丸めを足した量以内なら、前処理は破れを増やしていない
     let (vt, vo) = (rel_viol(tp, x), rel_viol(&op, &xo));
     if vo <= vt + 4.0 * f64::EPSILON * (op.n.max(1) as f64).sqrt() {
@@ -370,6 +398,7 @@ fn check_inner(id: u64, tp: &MipProblem, x: &[f64], z: f64) -> Check {
     // 直った: 研磨の LP が解け (点が変わり)、元の問題で実行可能。LP の頂点の解の誤差は条件数による (丸めの量とは比べない)
     if xo != before && op.is_feasible(&xo, super::domain::FEASTOL) {
         STATS[2].fetch_add(1, Ordering::Relaxed);
+        keep_best(id, &op, &xo, op.objective(&xo));
         return Check::Raised(zn.unwrap_or(zo));
     }
     // 直らない: 研磨の LP が解けないのは解がないからとは限らない (前処理つきの LP の失敗など、fuzz_smallcoef 種 28 で正しい解を拒んだ)。
