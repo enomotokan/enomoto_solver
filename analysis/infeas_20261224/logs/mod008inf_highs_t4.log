@@ -1,0 +1,49 @@
+MIP mod008inf has 7 rows; 319 cols; 1562 nonzeros; 319 integer variables (319 binary)
+Coefficient ranges:
+  Matrix  [5e-01, 9e+01]
+  Cost    [6e+01, 9e+01]
+  Bound   [1e+00, 1e+00]
+  RHS     [1e+00, 3e+02]
+Presolving model
+7 rows, 319 cols, 1562 nonzeros 0s
+7 rows, 319 cols, 1562 nonzeros 0s
+Presolve reductions: rows 7(-0); columns 319(-0); nonzeros 1562(-0) - Not reduced
+Objective function is integral with scale 1
+
+Solving MIP model with:
+   7 rows
+   319 cols (319 binary, 0 integer, 0 implied int., 0 continuous, 0 domain fixed)
+   1562 nonzeros
+   Thread count: 4 available cores, 4 logical processors, using up to 4 workers across 4 threads.
+
+Src: B => Branching; C => Central rounding; F => Feasibility pump; H => Heuristic;
+     I => Shifting; J => Feasibility jump; L => Sub-MIP; P => Empty MIP; R => Randomized rounding;
+     S => Solve LP; T => Evaluate node; U => Unbounded; X => User solution; Y => HiGHS solution;
+     Z => ZI Round; l => Trivial lower; p => Trivial point; u => Trivial upper; z => Trivial zero
+
+        Nodes      |    B&B Tree     |            Objective Bounds              |  Dynamic Constraints |       Work      
+Src  Proc. InQueue |  Leaves   Expl. | BestBound       BestSol              Gap |   Cuts   InLp Confl. | LpIters     Time
+
+         0       0         0   0.00%   0               inf                  inf        0      0      0         0     0.0s
+         0       0         0   0.00%   290.9310727     inf                  inf        0      0      0        10     0.0s
+         1       0         1 100.00%   inf             inf                  inf      287     18     32       119     0.1s
+
+Solving report
+  Model             mod008inf
+  Status            Infeasible
+  Primal bound      inf
+  Dual bound        inf
+  Gap               inf
+  P-D integral      0.07
+  Solution status   -
+  Timing            0.07
+                    0.01 (Presolve)
+                    0.06 (Solve)
+                    0.00 (Postsolve)
+  Max sub-MIP depth 0
+  Nodes             1
+  Repair LPs        0
+  LP iterations     119
+                    0 (strong br.)
+                    109 (separation)
+                    0 (heuristics)

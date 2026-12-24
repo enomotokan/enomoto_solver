@@ -1,0 +1,69 @@
+MIP supportcase29 has 12441 rows; 12050 cols; 96050 nonzeros; 12050 integer variables (12050 binary)
+Coefficient ranges:
+  Matrix  [1e+00, 6e+02]
+  Cost    [1e+00, 1e+00]
+  Bound   [1e+00, 1e+00]
+  RHS     [1e+00, 2e+04]
+Presolving model
+12441 rows, 12050 cols, 96050 nonzeros 0s
+9399 rows, 11182 cols, 175693 nonzeros 0s
+9399 rows, 11182 cols, 175693 nonzeros 0s
+Presolve reductions: rows 9399(-3042); columns 11182(-868); nonzeros 175693(+79643) 
+Objective function is integral with scale 1
+
+Solving MIP model with:
+   9399 rows
+   11182 cols (11182 binary, 0 integer, 0 implied int., 0 continuous, 0 domain fixed)
+   175693 nonzeros
+   Thread count: 4 available cores, 4 logical processors, using up to 4 workers across 4 threads.
+
+Src: B => Branching; C => Central rounding; F => Feasibility pump; H => Heuristic;
+     I => Shifting; J => Feasibility jump; L => Sub-MIP; P => Empty MIP; R => Randomized rounding;
+     S => Solve LP; T => Evaluate node; U => Unbounded; X => User solution; Y => HiGHS solution;
+     Z => ZI Round; l => Trivial lower; p => Trivial point; u => Trivial upper; z => Trivial zero
+
+        Nodes      |    B&B Tree     |            Objective Bounds              |  Dynamic Constraints |       Work      
+Src  Proc. InQueue |  Leaves   Expl. | BestBound       BestSol              Gap |   Cuts   InLp Confl. | LpIters     Time
+
+         0       0         0   0.00%   0               inf                  inf        0      0      0         0     2.5s
+         0       0         0   0.00%   2.021576197     inf                  inf        0      0      0     14481     9.5s
+         0       0         0   0.00%   4.810518824     inf                  inf       38      7      0     19151    15.1s
+         0       0         0   0.00%   33.76852355     inf                  inf      286     60      0     35948    27.3s
+         0       0         0   0.00%   37.27738599     inf                  inf      367     85      0     44842    33.2s
+         0       0         0   0.00%   38.94345238     inf                  inf      858    109     14     54193    40.2s
+         0       0         0   0.00%   39.47916667     inf                  inf     1506    204     14     57791    45.7s
+         0       0         0   0.00%   39.47916667     inf                  inf     1886    132     14     95813    72.4s
+
+Symmetry detection completed in 8.4s
+Found 282 generator(s)
+
+         3       2         3  50.00%   39.47916667     inf                  inf     1887    137     15    107105    79.8s
+         5       4         5  50.00%   39.47916667     inf                  inf     2071    156     16    126814    92.4s
+        34      28        10  51.56%   39.47916667     inf                  inf     2071    361     16    170528   120.3s
+        34      28        10  51.56%   39.47916667     inf                  inf     2071    361     16    170528   120.3s
+
+Solving report
+  Model             supportcase29
+  Status            Time limit reached
+  Primal bound      inf
+  Dual bound        40
+  Gap               inf
+  P-D integral      120.34
+  Solution status   -
+  Timing            120.34
+                    5.16 (Presolve)
+                        MIP    time [calls] = 2.17 [1]
+                        subMIP time [calls] = 2.99 [43]
+                    115.17 (Solve)
+                        MIP    time [calls] = 102.30 [1]
+                        subMIP time [calls] = 12.87 [43]
+                    0.00 (Postsolve)
+                        MIP    time [calls] = 0.00 [1]
+                        subMIP time [calls] = 0.00 [43]
+  Max sub-MIP depth 10
+  Nodes             34
+  Repair LPs        0
+  LP iterations     170528
+                    23234 (strong br.)
+                    76922 (separation)
+                    34567 (heuristics)
