@@ -43,20 +43,25 @@
 
 - 版と台: src は f2aa2c469 (2 台で同じ)。22 問は私の台 (`res_m.jsonl`)、14 問は SWEEP-LP の台 (`res_m_SWEEPLP.jsonl`)。同じ問題の両ソルバーは同じ台。
 
-### 3.1 結果 (36 問中 33 問。sing326・milo-v12-6-r2-40-1・neos-5107597-kakapo は未着。`decomp33.txt`・`rootsplit33.txt`)
+### 3.1 結果 (36 問。`decomp33.txt`・`rootsplit33.txt`、後から届いた 3 問は `decomp3add.txt`)
 
-負け 24・同じ 6・当方が良い 3 (cmflsp50-24-8-8・seymour・var-smallemery-m6j6)。「同じ」は g の差が 1e-6 以内か大きい方の 1% 以内。
+負け 27・同じ 6・当方が良い 3 (cmflsp50-24-8-8・seymour・var-smallemery-m6j6)。「同じ」は g の差が 1e-6 以内か大きい方の 1% 以内。
 
 | 負けの主因 | 問題数 | D の合計 | 問題 (D の大きい順) |
 |---|---|---|---|
-| 根のカット | 13 | 0.427 | brazil3・thor50dday・nursesched-medium-hint03・lotsize・neos-3024952-loue・netdiversion・germanrr・physiciansched3-3・50v-10・uccase9・neos-5195221-niemur・dano3_5・radiationm40-10-02 |
+| 根のカット | 15 | 0.611 | neos-5107597-kakapo・brazil3・thor50dday・nursesched-medium-hint03・lotsize・neos-3024952-loue・netdiversion・germanrr・physiciansched3-3・50v-10・uccase9・neos-5195221-niemur・sing326・dano3_5・radiationm40-10-02 |
 | 木 | 8 | 0.335 | glass4・neos-4954672-berkel・map10・traininstance2・csched008・reblock115・sct2・radiationm18-12-05 |
-| 根の LP の値 (前処理の差) | 1 | 0.063 | sorrell3 |
-| 根の LP が 300 秒で終わらない | 2 | 計算できない | supportcase42・neos-873061 |
+| 根の LP の値 (前処理の差) | 2 | 0.073 | sorrell3・milo-v12-6-r2-40-1 |
+| 根の LP が 300 秒で終わらない | 1 | 計算できない | supportcase42 |
+| 根の LP の前の暫定解の磨きに時間を使い切る | 1 | 計算できない | neos-873061 |
 
 - D の合計は、主因に選んだ問題の差をそのまま足した値 (1 問の差の全部を主因に付けた)。種 1 つの行で、主因は差が付いた場所であって原因の証明ではない。
-- 根のカット 13 問の当方の止まった理由: 時間の上限 6 (thor50dday・nursesched・netdiversion・physiciansched3-3・uccase9、第 2 段階の lotsize)、
-  ラウンドの上限 3 (50v-10・dano3_5・loue)、停滞 3 (brazil3・germanrr・niemur)、整数の目的の停滞 1 (radiationm40)。
+- 根のカット 15 問の当方の止まった理由: 時間の上限 7 (thor50dday・nursesched・netdiversion・physiciansched3-3・uccase9・sing326、第 2 段階の lotsize)、
+  ラウンドの上限 3 (50v-10・dano3_5・loue)、停滞 4 (brazil3・germanrr・niemur・kakapo)、整数の目的の停滞 1 (radiationm40)。
+- neos-873061 は根の LP の弱さでも遅さでもない (SWEEP-LP の指摘をログで確かめた。33 問の時は「根の LP が未完」に入れていたが誤り)。
+  POLISH_WARM の行が「LPs 2 (replaced 1, not solved 1), 278.331s」で、根の LP は 280.54 秒に始まり直後に時間切れになった。
+  磨きの秒がほかに 5 秒を超えたのは dano3_5 105.6・niemur 21.4・thor50dday 13.5・uccase9 12.0・uccase12 5.2。磨きを短くした時の下界は試していない。
+- kakapo は同じ秒でも HiGHS の方がカットが強い (強さ 0.205、続けた分 0.003)。止め方の案では縮まない見込み。
 - brazil3 は HiGHS の根の LP の値が 0.917 と当方 (0.167) より弱いが、根のカットで最適値の下界に届く。
 
 ## 4. 下界の報告 (g) の確かめ (33 問)
@@ -65,7 +70,7 @@
 
 - 木に入った 30 問で、結果の bound がログの最後の lb より (丸めの分を超えて) 悪いものはない。良い方の差は、目的の刻みへの切り上げ
   (thor50dday・nursesched・netdiversion・seymour・loue・sorrell3・physiciansched3-3) と、再スタート前の下界の床 (var-smallemery-m6j6)。
-  **報告の取りこぼしは負けの原因ではない**。neos-873061 と opm2-z10-s4 は木の行がない (前者は根の LP が未完)。
+  **報告の取りこぼしは負けの原因ではない**。neos-873061 と opm2-z10-s4 は木の行がない (前者は根の LP に入る前に時間切れ)。
 - supportcase42 は根の LP が 300 秒で終わらず、bound が −inf のまま返る。HiGHS も LP が終わる 130 秒までは −inf なので、報告だけの差ではない。
 - sp98ar は木の始め (58.97 秒、ノード 2) に lb 5.27256e8 が出て、次の行で 5.26685e8 に下がる。未処理のノードの下界の最小は下がらないはずなので、
   この行の値は片方の子がまだ集計に入っていない間のものと見ている (コードの読みからの推測)。結果の bound には出ていない。
@@ -216,3 +221,6 @@
 
 「速さ」「木の秒」は原因から外れたので、ノードあたりの伸びを変える腕だけにした: 下界優先の選び・強分枝の予算・木の分離の量・HiGHS の再スタート切。
 種 2 は差の大きい 4 問。glass4 は同じ打ち切り値 1.21e9 を両方に渡した形も回す (下界の弱さか、解の差かを分ける)。
+
+- (12-24 15:07) 走は GU3W に任せた (版 a954f5c9b)。GU3W の確かめで、HiGHS は `objective_bound` を MIP では捨てる (ログに警告) と分かり、
+  tr_hco は除いた。代わりに「目的 <= 1.21e9」の行を足した問題 (`mkglass4ub.py`) を両方に渡す 2 走 (tr_row) を足す。tr_row は互いにだけ比べる。
