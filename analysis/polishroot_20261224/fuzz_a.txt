@@ -30,4 +30,48 @@ fuzz_genlazy rc=0 panic 0 | bad 0 of 500 time 54.9
 fuzz_symmetric rc=0 panic 0 | bad 0 of 200 time 15.2
 fuzz_components rc=0 panic 0 | bad 0 of 200 statuses {'optimal': 150, 'infeasible': 50} time 17.1
 fuzz_mcf rc=0 panic 0 | bad 0 of 200 {'optimal': 189, 'infeasible': 11} time 26.2
-== smallcoef 1T POLISH_ROOT=''
+== smallcoef 1T POLISH_ROOT=0
+bad 136 of 2000 statuses {'Optimal': 1870, 'Infeasible': 118, 'Solve error': 11, 'HiGHS crash': 1} time 86.5 refbad 42
+== smallcoef 1T POLISH_ROOT=e
+bad 136 of 2000 statuses {'Optimal': 1870, 'Infeasible': 118, 'Solve error': 11, 'HiGHS crash': 1} time 96.1 refbad 42
+== smallcoef 1T POLISH_ROOT=a
+bad 136 of 2000 statuses {'Optimal': 1870, 'Infeasible': 118, 'Solve error': 11, 'HiGHS crash': 1} time 94.7 refbad 42
+== smallcoef 1T POLISH_ROOT=ep
+bad 136 of 2000 statuses {'Optimal': 1870, 'Infeasible': 118, 'Solve error': 11, 'HiGHS crash': 1} time 98.2 refbad 42
+-- 種ごとの違い 0 と e
+-- 種ごとの違い 0 と a
+26,27c26,27
+< BAD 267 Infeasible inf optimal -990.5 feasible
+< BAD 275 Infeasible 999993.9999648975 optimal 999993.992508905 feasible
+---
+> BAD 267 Infeasible inf optimal -990.4999999994712 feasible
+> BAD 275 Infeasible 999993.9999648975 time_limit 999993.992508905 
+38c38
+< BAD 397 Infeasible inf optimal -17.9 feasible
+---
+> BAD 397 Infeasible inf optimal -17.900000000000848 feasible
+43c43
+< BAD 469 Infeasible inf time_limit None 
+---
+> BAD 469 Infeasible inf time_limit -1004.0005000084794 
+77c77
+< BAD 835 Optimal -21.9005 time_limit -21.899999998717146 
+---
+> BAD 835 Optimal -21.9005 optimal -21.90001218049534 feasible
+-- 種ごとの違い 0 と ep
+27c27
+< BAD 275 Infeasible 999993.9999648975 optimal 999993.992508905 feasible
+---
+> BAD 275 Infeasible 999993.9999648975 time_limit 999993.992508905 
+38c38
+< BAD 397 Infeasible inf optimal -17.9 feasible
+---
+> BAD 397 Infeasible inf optimal -17.900000000000848 feasible
+43c43
+< BAD 469 Infeasible inf time_limit None 
+---
+> BAD 469 Infeasible inf time_limit -1004.0005000084794 
+77c77
+< BAD 835 Optimal -21.9005 time_limit -21.899999998717146 
+---
+> BAD 835 Optimal -21.9005 optimal -21.90001218049534 feasible
