@@ -4244,6 +4244,8 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     let presolved = match presolved {
         Some(Presolved::Reduced { prob, postsolve, scaling }) if (hnf::mode().is_some() || hnfsubst::on()) && !params.submip && !late_skip(&params) => {
             let _pt = pretime::guard("hnfpre");
+            // `ENOMOTO_MIP_TICKFILL` の `p` (既定は切): 前の問題の非零の数
+            crate::ticks::pre_add(crate::ticks::PX_HNF, prob.nnz as u64);
             hnf_presolve(prob, postsolve, scaling, pre_submip)
         }
         other => other,
@@ -6767,6 +6769,15 @@ fn sym_amo_fix(sym: Option<symmetry::Symmetry>, mut prob: MipProblem, verbose: b
 fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<crate::presolve::PostsolveStep>, restart: bool) -> MipProblem {
     let verbose = params.verbose;
     let _pt = pretime::guard("sym");
+    // `ENOMOTO_MIP_TICKFILL` の `p` (既定は切): 抜けるときに対称性の検出の手間 ([`symmetry::log_work`] の増え) を足す
+    struct SymTicks(u64);
+    impl Drop for SymTicks {
+        fn drop(&mut self) {
+            crate::ticks::pre_add(crate::ticks::PX_SYM, symmetry::log_work().wrapping_sub(self.0));
+        }
+    }
+    let _st = SymTicks(symmetry::log_work());
+    crate::ticks::pre_add(crate::ticks::PX_SYM_N, (prob.nnz + prob.m + prob.n) as u64);
     let t0 = std::time::Instant::now();
     // 診断 `ENOMOTO_MIP_SYMPROF` ([`symmetry::symprof`]): 抜けるときに秒の内訳を出す
     struct SymProfOut(std::time::Instant, bool);
@@ -7843,6 +7854,10 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
     if tab_diag {
         clqexttab_report(&prob, &binary, &g, tab_t0.elapsed().as_secs_f64(), tab_rss0);
     }
+    // `ENOMOTO_MIP_TICKFILL` の `p` (既定は切): 衝突グラフの組み立ての手間 (隣の表と長い行の文字の数) と問題の大きさ
+    if crate::ticks::tickfill_pre() {
+        crate::ticks::pre_add(crate::ticks::PX_CLQEXT_N, (g.adj_lits() + g.long_rows_lits() + prob.nnz + prob.m + prob.n) as u64);
+    }
     cutmix::log_clique(&prob, &binary, g.num_edges());
     g5clq_rss("graph");
     // `ENOMOTO_MIP_CLIQUE_EXTEND_ROWS_FIRST` (試作、既定では使わない): まず行から作る衝突グラフ (プロービングの含意なし) だけで
@@ -7902,6 +7917,8 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
     let mut stopped = false;
     let mut crow_mk = clique::CrowMark::default();
     for i in 0..rows.len() {
+        // `ENOMOTO_MIP_TICKFILL` の `p` (既定は切): 前の行の拡張の手間を足す (止めの合図の前に。期限の判定が拡張の手間を見るように)
+        crate::ticks::pre_add(crate::ticks::PX_CLQEXT, std::mem::take(&mut crow_mk.work));
         // 期限・止めの合図を行ごとに見る (前は 64 行ごと。1 行の候補探しが重い問題で期限を越えていた、analysis/hybrid_20261202 34 節)
         if presolve_stop() {
             stopped = true;
@@ -7989,6 +8006,8 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
         // ([`clique::CliqueGraph::retain_adjacent_rows`])、足すたびに残りを絞る
         let use_pre = ext_rows_on && cand_sorted.is_none() && add.is_empty();
         let crow_mk = &mut crow_mk;
+        // `ENOMOTO_MIP_TICKFILL` の `p` の数: 行の文字と候補の数
+        crow_mk.work += (lits.len() + nb0.len()) as u64;
         let pre: Option<Vec<u32>> = use_pre.then(|| {
             let mut v: Vec<u32> = nb0
                 .iter()
@@ -8111,6 +8130,7 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
         ext_rows += 1;
         added += add.len();
     }
+    crate::ticks::pre_add(crate::ticks::PX_CLQEXT, std::mem::take(&mut crow_mk.work));
     g5clq_rss("loop");
     // 期限・止めの合図で止めたら「変化なし」: 拡張した行を戻し、足した行 (CLQEXT_KNAP) を外して、元の問題をそのまま返す (作り直さない。
     // 変化 0 でも `from_rows` で作り直すと、square47 の前処理の後の問題 (非零 847 万) で期限の後 0.2〜0.4 秒かかっていた)
@@ -8887,6 +8907,8 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
     // サブ MIP の前処理は限界の効率の記録 ([`premarg`]) に入れない
     let _pm = submip.then(premarg::pause);
     let pt_build = pretime::guard("build");
+    // `ENOMOTO_MIP_TICKFILL` の `p` (既定は切): 行列の組み立ての非零の数
+    crate::ticks::pre_add(crate::ticks::PX_BUILD, p.nnz as u64);
     // 前の呼び出しのプロービングが残した同値な列の組は使わない (列の番号が違いうる)
     PROBE_EQUIV.with(|e| e.borrow_mut().clear());
     let n = p.n;
@@ -8967,7 +8989,10 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
     };
     drop(pt_build);
     let pt_red = pretime::guard("reduce");
+    // `ENOMOTO_MIP_TICKFILL` の `p` (既定は切): 縮約の手間 (多めに数えている) を重みの差で直す ([`crate::ticks::pre_win`])
+    let pw_red = crate::ticks::pre_win(crate::ticks::PX_REDUCE);
     let mut pre = crate::presolve::run_extended_mip(n, &a, &b, &g, &h, &p.cost, &p.is_int, PROPAGATION_PASSES, PRESOLVE_ROUNDS, ROWSINGLETON_COLSINGLETON_INNER_ROUNDS);
+    drop(pw_red);
     drop(pt_red);
     if pre.infeasible {
         return Some(Presolved::Infeasible);
@@ -9003,6 +9028,8 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
     let pt_coef = pretime::guard("coef_merge");
     if env_str!("ENOMOTO_MIP_NO_COEF_TIGHTEN").is_none() {
         let is_int_now: Vec<bool> = p.is_int.clone();
+        // `ENOMOTO_MIP_TICKFILL` の `p` (既定は切): 係数の強化で見る非零の数
+        crate::ticks::pre_add(crate::ticks::PX_COEF, rows.iter().map(|r| r.len() as u64).sum());
         COEF_TIGHTEN_SKIPPED.with(|c| c.set(0));
         let tightened = tighten_coefficients(&mut rows, &mut row_lo, &mut row_up, &pre.lb, &pre.ub, &is_int_now, env_str!("ENOMOTO_MIP_COEF_TIGHTEN_GENERAL").is_some());
         let skipped = COEF_TIGHTEN_SKIPPED.with(|c| c.get());
@@ -11757,6 +11784,9 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
     // (列挙・使い回し・手間の上限も中で同じ規則で回す)。サブ MIP では普通のまま
     if !submip && prelcg::has('P') {
         let _pt = pretime::guard("probe");
+        // `ENOMOTO_MIP_TICKFILL` の `p` (既定は切): この段の伝播の手間を重みの差で足す ([`crate::ticks::pre_win`])
+        let _pw = crate::ticks::pre_win(crate::ticks::PX_PROBE);
+        crate::ticks::pre_add(crate::ticks::PX_PROBE_N, (prob.nnz + prob.m + prob.n) as u64);
         // 試作 `ENOMOTO_MIP_PROPROW` の `s` ([`proprow::split`]): プロービングの前に疎化を 2 つに分ける ((a) 非零が減る組み合わせは行を書き換え、
         // (b) 連続列が減るだけの組み合わせは伝播専用の行としてこの回のプロービングに渡す)
         if proprow::has('s') {
@@ -11826,6 +11856,8 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
         return r;
     }
     let _pt = pretime::guard("probe");
+    let _pw = crate::ticks::pre_win(crate::ticks::PX_PROBE);
+    crate::ticks::pre_add(crate::ticks::PX_PROBE_N, (prob.nnz + prob.m + prob.n) as u64);
     // ここから下は普通のプロービング。主の求解は上の `P` が受け持つので、通るのはサブ MIP の前処理 (`submip` が真) だけ。
     // 主の求解だけで使っていた形 (列挙の繰り返し・CLQPRB・EQUIV2・PREPAR の窓・成果連動の予算・PRBORD・PRB_RESUME・PRB_TABLE・PRBDUAL・
     // PROBE_STRENGTHEN・IMPLAGG・PROBREP・PRBWORK など) は 2026-12-24 に消した (analysis/removeA_20261224)
@@ -12568,6 +12600,8 @@ fn enum_key(k: usize, upper: bool) -> u64 {
 #[allow(clippy::too_many_arguments)]
 fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mut equiv: Option<&mut Vec<(usize, usize, bool)>>, mut edges: Option<&mut Vec<(u32, u32)>>, conf: Option<&EnumClauses>, pc: &([f64; 3], (u64, u64, u64), f64)) -> Option<(Vec<(usize, bool, f64)>, usize, usize)> {
     const MAX_ROW: usize = 8;
+    // `ENOMOTO_MIP_TICKFILL` の `p` (既定は切): 列挙の伝播の手間を重みの差で足す ([`crate::ticks::pre_win`])
+    let _pw = crate::ticks::pre_win(crate::ticks::PX_ENUM);
     // ここまでの得 (締めた境界と同値な組の数)
     let mut gain_k = 0usize;
     // 行の重なりの比べで見た列の延べ本数 (`b` の手間に数える)
