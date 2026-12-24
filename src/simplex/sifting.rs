@@ -460,5 +460,5 @@ fn build_sub(std: &StdForm, w: &[usize], arts: &[(usize, f64)], xdef: &[f64], pe
         }
     }
     let (rows, cols) = super::freeze_std_matrices(&rows, n_total);
-    StdForm { n_total, n_rows: m, c, rows, cols, b, lb, ub }
+    StdForm { n_total, n_rows: m, c, rows, cols, b, lb, ub, b_tol: Vec::new() }
 }

@@ -236,7 +236,7 @@ pub(super) fn build_with(std: &StdForm, max_col_nnz: f64) -> Option<Dualized> {
     }
     let (rmat, cmat) = super::freeze_std_matrices(&rows, n_total);
     drop(rows);
-    let dual = StdForm { n_total, n_rows: nd, c: cost, rows: rmat, cols: cmat, b: c_rhs, lb, ub };
+    let dual = StdForm { n_total, n_rows: nd, c: cost, rows: rmat, cols: cmat, b: c_rhs, lb, ub, b_tol: Vec::new() };
     Some(Dualized { dual, x0, kind, width, rows_of, y_start })
 }
 
