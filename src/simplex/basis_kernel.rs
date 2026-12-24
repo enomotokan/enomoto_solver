@@ -936,5 +936,8 @@ fn refac_bal_due_hist(lu: &sparse_lu::FtLu, hist: &mut Vec<u64>) -> bool {
 /// (`m` に比例させる。[`FT_MAX_UPDATES_FACTOR`] 参照)。
 #[inline]
 pub(super) fn ft_max_updates(m: usize) -> usize {
+    if crate::noconst::nc(crate::noconst::Nc::Ft) {
+        return usize::MAX / 4;
+    }
     ((tunable!("ENOMOTO_T_FT_MAX_UPDATES_FACTOR", FT_MAX_UPDATES_FACTOR, f64) * m as f64) as usize).max(FT_MAX_UPDATES_FLOOR)
 }

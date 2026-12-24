@@ -969,6 +969,8 @@ pub(crate) fn solve_leaf(lp_slot: &mut Option<crate::simplex::mip_lp::TwoStageLp
                     return LeafLp::Inf(proof_row(lp, p, &lp.row_duals(), true, limit, lo, up));
                 }
             }
+            // 際どい実行不能は信用しない ([`super::solver::leaf_farkas_marginal`])
+            LpStatus::Infeasible if fp && super::solver::leaf_farkas_marginal(&*lp, p) => return LeafLp::Unk,
             LpStatus::Infeasible if fp => {
                 let r = lp.farkas_ray().and_then(|y| {
                     let neg: Vec<f64> = y.iter().map(|v| -v).collect();
