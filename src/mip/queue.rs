@@ -964,6 +964,20 @@ impl NodeQueue {
         (want, total)
     }
 
+    /// 待ち行列のノード以外 (試作 `ENOMOTO_MIP_ALTROOT` の根の控え) の基底で効いているカットを、保護の数に入れる (`on`)・外す
+    pub fn hold(&mut self, pr: &[u64], on: bool) {
+        if !on {
+            return self.unprotect(pr);
+        }
+        for &c in pr {
+            let c = c as usize;
+            if c >= self.protect.len() {
+                self.protect.resize(c + 1, 0);
+            }
+            self.protect[c] += 1;
+        }
+    }
+
     fn unprotect(&mut self, pr: &[u64]) {
         for c in pr {
             if let Some(k) = self.protect.get_mut(*c as usize) {
