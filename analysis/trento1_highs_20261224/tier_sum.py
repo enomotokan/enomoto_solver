@@ -1,8 +1,8 @@
-"""res_tier.jsonl の集計: PYTHONDONTWRITEBYTECODE=1 python3 tier_sum.py 。org = 元の問題、gap = 罰金の列の大きい段を下限に固定。
+"""res_tier.jsonl の集計: PYTHONDONTWRITEBYTECODE=1 python3 tier_sum.py [res_tier_bin.jsonl] 。org = 元の問題、gap = 罰金の列の大きい段を下限に固定。
 良い / 悪い = 300 秒の目的値 (向きはそろえる) が最良値との相対差で 0.1% を超えて違う。t(→org) = gap の腕が org の 300 秒の値に届いた実時間。
 失う時間 = gap が実行不能と分かるまでの秒 (分からなければ、gap の最初の解の時刻か 300 秒)。
 LCG = ログの最後の LCGBANK 行の「LCG の秒 / 全体の秒」と、出どころに LCG が付く暫定解の数 (ログは /home/user/gapnow_vb/tier/)。"""
-import collections, json, re
+import collections, json, re, sys
 from pathlib import Path
 D = Path(__file__).resolve().parent; W = Path("/home/user/gapnow_vb/tier")
 def lcg(p, a):
@@ -12,7 +12,7 @@ def lcg(p, a):
 def vals(r, a):  # 元の向きでの列、最初の解・最後の値
     return [x for x in r[a]["inc"]]
 C = collections.Counter(); L = []
-for r in map(json.loads, open(D / "res_tier.jsonl")):
+for r in map(json.loads, open(D / (sys.argv[1] if len(sys.argv) > 1 else "res_tier.jsonl"))):
     if r.get("error") or "gap" not in r: print("失敗", r["problem"], r.get("error")); C["失敗"] += 1; continue
     o, g, b = r["org"], r["gap"], r["best"]; zo, zg = o["objective"], g["objective"]
     # 最小化か最大化か: 最良値より良い側には行かない
