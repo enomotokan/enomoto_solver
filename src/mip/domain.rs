@@ -3197,7 +3197,7 @@ pub(crate) fn row_round_err(p: &MipProblem) -> Option<std::sync::Arc<Vec<f64>>> 
     wide.then(|| std::sync::Arc::new(v))
 }
 
-/// 試作 `ENOMOTO_T_ROWERR` (既定は切): 前処理の代入で桁落ちした行の誤差 ([`crate::presolve::rowerr`])。1 本もなければ `None`
+/// `ENOMOTO_T_ROWERR` (既定): 前処理の代入で桁落ちした行の誤差 ([`crate::presolve::rowerr`])。1 本もなければ `None`
 fn tagged_row_err(p: &MipProblem) -> Option<std::sync::Arc<Vec<f64>>> {
     use crate::presolve::rowerr;
     if !rowerr::any() {
