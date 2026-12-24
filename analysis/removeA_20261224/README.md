@@ -77,7 +77,6 @@ A2 は 23 行のうち 4 行を消し (`REPROBE_ROUNDS` は 2 か所のうち 1 
 | 値 | 理由 |
 |---|---|
 | `DENSE_SWITCH_AUTO_*` | P58 に行 1 万以上で LU が密な問題がないだけ。大きい LP の速さのための切り替えで、P58 では要否を決められない |
-| 早めの再スタートの関門の 0.01 | **まだ消せる候補**。P58 (`rstq.md`) でも難しい 20 問でも、この割合で止まった回は 0。外した形は試作 `RSTQ` の `h` で、`RSTQ` は別の掃除の一覧にあるので、一緒に片付けるかを HEAD5 に任せる。同じ 0.01 は根の終わり・木の中の再スタートでも使う |
 | `PROP_FIXPOINT_PASSES`・`PROBE_PASSES` | 外すと変わる問題がある (swath1、サブ MIP の 0.14%) |
 | `LPSCALE_MIN_RANGE`・`XO_MIP_SCALE_MIN_RANGE` | 別の試作の中の値 |
 | `ENOMOTO_MIP_HSTREE` | もう src になかった |
@@ -113,3 +112,19 @@ A2 は 23 行のうち 4 行を消し (`REPROBE_ROUNDS` は 2 か所のうち 1 
 - **check_default**: 6 問とも基準と一致 (push の前に上流 `aebd320a8` も取り込んだ版でも一致)。
 - **fuzz 一式**: 1T・4T とも 15 本で不一致 0。
 - **cargo test**: push の前に `scripts/push_checked.sh` で通す (1T で全部、4T で `mip::`)。
+
+## 関門と閉じた試作 (続き、2026-12-24)
+
+早めの再スタートの関門の 0.01 を外し (`RSTQ` の `h` の形を既定の道にして印は消した)、閉じた試作 LUWARM・AGEFIT・SBDEGEN・RSTROB も消した (一覧は analysis/cleanup_20261223 の 3.1 節)。
+関門が割合を見ないのは、後ろで ROOTRESTART2 が決めるときだけ。サブ MIP と ROOTRESTART2 を切ったときは前と同じ。
+
+版: base = 束 A だけがない版 `f1f1719c7`、a = 束 A を消した先頭 `56afa6693`、h = a + 関門、c = h + 閉じた試作 (`7317273da`)。1T・種 1。
+
+- **P58 の 48 問** (`cmp.py`): base/a・a/h・h/c とも違う 0 (tick の行 1028)。
+- **難しい 20 問** (300 秒、`hard2_base_a.txt`・`hard2_a_h.txt`・`hard2_h_c.txt`): 17 問は 3 組とも一致。残りの 3 問は次のとおり。
+  - cmflsp50-24-8-8: 根の発見法の反復の数だけが違い、それを除けば違う行は 0。base どうしでも同じように揺れる (`hard2_base_base.txt`)。
+  - net12: 1 行だけ。a の版は止まる直前 (298.85 秒) に、同じノードの LP を 1 本多く解いた時点の行を出していた。ほかの行は一致し、a だけが違う (base と h は同じ値)。
+  - physiciansched3-3: base どうしでも揺れるので**判定できない**。
+  - 時間切れの問題は、ノード数が同じ行だけを比べている。csched007 は組により 1〜3 行しかない。
+- check_default は h・c とも一致。fuzz は c で 1T・4T 各 15 本、食い違い 0 (a・h では回していない)。
+- 上流 `16b3f7983` を取り込んだ版 (`8d1850401`): 消す前後で P58 の 48 問が全部一致 (tick の行 1028)、check_default 一致、fuzz 1T・4T 各 15 本で食い違い 0。その後に取り込んだ上流の分は cargo test だけ。

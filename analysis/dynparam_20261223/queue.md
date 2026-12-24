@@ -6,6 +6,8 @@
 
 **測定の決まり**: README.md §4 の「既定化の候補の決まり」1〜5。とくに 5 (2026-12-24): P58 の比は 58 問の値 (主) に「10teams を除いた値」(参考) を必ず併記する。1T の既定の 10teams の約 4 秒は当たりの道筋で、LP の道筋を揺らすと中央値 17 秒・最大 300 秒になり、多くの試作の比を濁らせるため (../tenteams_20261224/README.md)。
 
+決まり: P58 の数えで「一度も効かない」値でも、外す前に P58 の外の難しい問題で道筋を比べる。実例: `SUBFIX_LOW` 0.1 は P58 の 48 問では外しても道筋が同じだったが、supportcase33 では根の RENS のサブ MIP を止めていて、外すと道筋が変わったので戻した (2026-12-24、analysis/removeA_20261224)。
+
 | 順 | 値の名 | 場所 (ファイル:行) | 既定 | 当たる見込み (根拠) | 物差しの案 | 注意 |
 |---|---|---|---|---|---|---|
 | 1 | `U_HYPER_ABORT_FRACTION` 0.25・`FTRAN_U_HYPER_DENSITY` 0.1・`_TAU_DENSITY` 0.1 (LP の超疎の U 段) | src/simplex/ (sweep_lp.md 3 節) | 0.25・0.1・0.1 | SWEEP-LP の数え (P58 種 1・1T 120 秒): 超疎の U 段 270 万・密度の判定 1416 万 × 2、half で判定の 10.7% / 9.0%・dbl で 17.2% / 14.8% が変わる (52〜54 問) | 道筋が同じまま (コードの注記でビット一致) なので、LP の秒・FTRAN の秒だけで比べられる | 秒の得は未測定。4T の揺れを受けない (道筋が同じ) → **閉じた** (SWEEP-LP、型 (c)、sweep_lp.md 7 節、4bb6b728b): 12 問の命令数で、問題ごとに半分・既定・2 倍の最良を選べても LP の得は 0.34% |
@@ -13,11 +15,11 @@
 | 3 | `PRICE_LIST_DENSITY` 0.1・`PRICE_DENSE_RESULT_RATIO` 1.0・`XB_LIST_DENSITY` 0.3 | src/simplex/ (sweep_lp.md 3 節) | 0.1・1.0・0.3 | 同: 1285 万・444 万・1416 万の判定、half 6.2% / 10.6% / 2.0%・dbl 14.7% / 6.2% / 8.0% (14〜52 問) | 道筋が同じ (注記でビット一致)。反復ごとの行・列の走査の秒で比べる | 秒の得は未測定 → **閉じた** (同): 最良を選べても LP の得は 0.23% |
 | 4 | `ENOMOTO_T_EXT_CUTOFF_EVERY` 8 (LP の打ち切りの検査の間隔) | src/simplex/ (sweep_lp.md 3 節) | 8 | 同: 検査 241 万・止めた 17.6 万、検査の手間が LP の 1% を超える問題 40、全体で LP の 3.4% (nw04 13%・neos-1456979 8%) | 止める反復がずれるので道筋が変わる。検査の手間と遅れた反復の数で測る | 型 (c) の恐れ (HEAD5、2026-12-23 22:35: 予測の形を SYMCAP に渡した) |
 | 5 | `PIVOT_SEARCH_LIMIT` 64 (HiGHS は 8) | src/simplex/ (sweep_lp.md 3 節) | 64 | 同: 軸の選び 2195 万、32 列なら別の軸 15.0%・64 で止めた回 22.1% (29 問) | 軸が変わると丸めが変わり道筋が変わる。分解の秒と分解後の非零で測る | 通常の分解は全体の 0.75% で得の上限が小さい (型 (b) の恐れ) (HEAD5、同: TABROWS に渡した) → TABROWS が型 (c) で閉じる提案 (HEAD5 の判断待ち、pivlimit.md): 10 問 × 種 1〜3 × 1T 300 秒、同じ道筋を 1 として 16/def 0.911 [0.807, 0.999]・8/def 1.208 [0.932, 1.769]。16 の得は軸の上限と無関係な mzzv42z の既定の空回り (DUAL_RANGE_CHECK の反転) で、除くと 0.960 [0.902, 1.016]・1.267。反復あたりの LP の秒は 16 で 1.001・8 で 1.029、天井が LP の 1% を越えるのは 30n20b8 だけ |
-| 6 | `RRC_RATE` 0.5 (pre+root+heur) | sweep_pre.md 6 節 | 0.5 | SWEEP-PRE の数え (P58 種 1・1T): 30/43 回 (25 問) が上限で止まる | 固定率の記録から決める案。止めた後の固定の数で測る | 成果は未測定 |
-| 7 | `FIXPOINT_RELTOL` 1e-3 | sweep_pre.md 6 節 | 1e-3 | 同: 1e-9 にそろえて変わる判定は 5/3548 回 | 値をなくす (1e-9 にそろえる) 簡素化の案 | 型 (d) に近い。簡素化として扱う |
-| 8 | `SHIFTPROP_BACKTRACKS` 20 | sweep_pre.md 6 節 | 20 | 同: サブ MIP の 56% (17 問) が上限であきらめる | 伝播の手間の上限だけにする案 | サブ MIP の中の値 |
-| 9 | 木のランダム丸めの予算 /20 + 10000 | sweep_pre.md 6 節 | /20 + 10000 | 同: 外側の成功は 7/14785 回 | 外側の木では回さず、サブ MIP では予算なしにする案 | 型 (b) に近い (外側の得がほぼ 0) |
-| 10 | `scip_heur_ok` 0.01 | sweep_pre.md 6 節 | 0.01 | 同 | 暫定解がないときだけ回す案 | 成果は未測定 |
+| 6 | `RRC_RATE` 0.5 (pre+root+heur) | sweep_pre.md 6 節 | 0.5 | SWEEP-PRE の数え (P58 種 1・1T): 30/43 回 (25 問) が上限で止まる | 固定率の記録から決める案。止めた後の固定の数で測る | 成果は未測定 → **閉じた** (SWEEP-PRE、sweep_pre2.md、3dd1ae919): 0.3 は 1.018 [0.974, 1.063]・0.7 は 1.012 [0.974, 1.051]、既定のまま |
+| 7 | `FIXPOINT_RELTOL` 1e-3 | sweep_pre.md 6 節 | 1e-3 | 同: 1e-9 にそろえて変わる判定は 5/3548 回 | 値をなくす (1e-9 にそろえる) 簡素化の案 | 型 (d) に近い。簡素化として扱う → **HEAD5 の採否待ち** (sweep_pre2.md): `FIXPOINT_RELTOL=1e-9`・`TREERR=os`・`SCIPGATE=os` の束 (値が 4 つ減る) で P58 種 1・2 の時間比は 1T 0.978 [0.953, 1.003]・4T 0.981 [0.933, 1.032]。心配は ns1116954 種 2 の 1T (束は 4 回中 2 回時間切れ、既定は 0 回)。既定は変えていない |
+| 8 | `SHIFTPROP_BACKTRACKS` 20 | sweep_pre.md 6 節 | 20 | 同: サブ MIP の 56% (17 問) が上限であきらめる | 伝播の手間の上限だけにする案 | サブ MIP の中の値 → **閉じた** (SWEEP-PRE、sweep_pre2.md): 10・40・手間の上限だけで 0.997・0.997・1.001、既定のまま |
+| 9 | 木のランダム丸めの予算 /20 + 10000 | sweep_pre.md 6 節 | /20 + 10000 | 同: 外側の成功は 7/14785 回 | 外側の木では回さず、サブ MIP では予算なしにする案 | 型 (b) に近い (外側の得がほぼ 0) → `TREERR=os` として 7 の束に入れた (HEAD5 の採否待ち、sweep_pre2.md) |
+| 10 | `scip_heur_ok` 0.01 | sweep_pre.md 6 節 | 0.01 | 同 | 暫定解がないときだけ回す案 | 成果は未測定 → `SCIPGATE=os` として 7 の束に入れた (HEAD5 の採否待ち、sweep_pre2.md) |
 | 11 | `PATH_AGG_MAX_LEN` 6 (cuts) | sweep_cuts.md 3 節 | 6 | SWEEP-CUTS の数え (P58 種 1・1T 120 秒、版 50d897195) | 半分・2 倍で判断が変わる回 ÷ 判定 (3 節) | 成果は未測定 → **閉じた** (型 (c)、既定のまま、ceil_cuts.md、SWEEP-CUTS): 1T 300 秒 15 問 × 種 1〜3 で 3 は 1.152 [0.956, 1.481]・12 は 1.134 [1.041, 1.235]、問題ごとに選ぶ天井 (一つ抜き) 1.036 [0.967, 1.121] |
 | 12 | `NODE_CUT_MAXLEN_MIN` 50 | sweep_cuts.md 3 節 | 50 | 同 | 同 | 成果は未測定 → **閉じた** (型 (c)、既定のまま、ceil_cuts.md): 25 は 0.998 [0.880, 1.175]・100 は 1.009 [0.955, 1.065]、天井 0.964 [0.896, 1.026] |
 | 13 | `D2B_AGE` 5 | sweep_cuts.md 3 節 | 5 | 同 | ROWKEEP の物差しに含めるだけで済むかもしれない | 成果は未測定 (担当 JCST) |
@@ -48,6 +50,7 @@ SWEEP-LP (2026-12-23、701564275、sweep_lp.md) のふるいから 1〜5 を足�
 SWEEP-PRE (2026-12-23、fec7bd46a、sweep_pre.md) のふるいから 6〜10 を足した (どれも数えだけ、1T・種 1、成果は未測定)。次点: `PROBE_PASS_FRAC` 0.01・`GAP1_PROBE_ITERMULT` 2.0・`DENSE_DENSITY` 0.03。
 一度も効かずなくせる見込み: `LIFTSPP_GROW`・`PROBE_PASSES`・`PRESOLVE_WORK_PROBE_SUB`・`PARALLEL_KEPT_TRIES`・`SUBFIX_LOW`・`SUBFIX_TRIES`。既定で通らない: `ENUM_ADAPT_ROWS`/`MID`・`FIXPOINT_RELTOL_PRR`・`FJ_POOR_GAP`・`WC_LOCKFILL`・`WC_CAPFIX`。
 pre+root+heur で数えていないもの: 4T だけの 17 個、run:2.0、hnf_presolve:3、手の選び方の値 (`LOCALMIP_SAMPLE_*`・SP・`CHAIN_DEPTH` など)。
+続き (2026-12-24、SWEEP-PRE、sweep_pre2.md、3dd1ae919): 6・8 を閉じた。表にない `DOMCOL` の組の上限と `OUTCOME_MIN_NODES` も閉じた (既定のまま)。7・9・10 は束 (`FIXPOINT_RELTOL=1e-9`・`TREERR=os`・`SCIPGATE=os`) にして HEAD5 の採否待ち。snap/restore の誤りの影響はない。
 
 SWEEP-CUTS (2026-12-23、版 50d897195、sweep_cuts.md) のふるいから 11〜15 を足した (既定で通る 53 個を P58 1T 120 秒・種 1、4T だけの値は 4T 60 秒で数えた。試作・腕の比べなし)。次点: `CLIQUE_EXTEND_MIN_FRAC`・`MCF_CLUSTERS`。`STALL_NFRAC` 0.9 は候補 M の判定の中の値、`POOL_ROUNDS` 2 は候補 AD へ。
 unhandled.tsv の直し (SWEEP-CUTS): 既定で通らない `CUTSEL_FC_MIN_REL`/`MAXPAR`・zerohalf の `MIN_VIOL`・`CUT_AGE_*`・`HCM_AGE_LIMIT`・`BG_CUTS_STALL`・`BG_CUTS_WAIT_WIN`/`EPS`。行き先が決まっている `CUT_PHASE2_*`・`CUT_WIDE_*`・`CLIQUE_SIG_*`・`TREE_SEP_PROBE`/`LP_FRAC`/`ROUNDS`・続ける伸び 1.01。

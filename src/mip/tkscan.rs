@@ -2,6 +2,7 @@
 //! 一番外の求解の終わりに `TKSCAN {"段": [回数, 正味の CPU 秒, 正味の手間の秒, 込みの CPU 秒, 込みの手間の秒], ...}` を 1 行出す。
 //! 正味 = 中で開いた別の段の分を引いたもの。サブ MIP の中の段は名前の頭に `s:` を付ける。時計を読むだけで道筋は変えない。
 //! 手間の数え漏れは「正味の CPU 秒 ÷ 手間の秒」の大きい段に出る。
+//! `ENOMOTO_MIP_TICKFILL` の `p` のときは、5 つの値の後に前処理の段の数 ([`crate::ticks::px_raw`]、込み) の増えも並べる (重みの当てはめ用)。
 
 use std::cell::RefCell;
 
@@ -17,13 +18,15 @@ struct Frame {
     tk0: f64,
     /// 中で閉じた段の (CPU 秒, 手間の秒) の和
     inner: (f64, f64),
+    px0: [u64; crate::ticks::PX_N],
 }
 
 thread_local! {
     static ST: RefCell<(u64, Vec<Frame>)> = const { RefCell::new((0, Vec::new())) };
 }
 
-static TAB: std::sync::Mutex<std::collections::BTreeMap<String, [f64; 5]>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+const NV: usize = 5 + crate::ticks::PX_N;
+static TAB: std::sync::Mutex<std::collections::BTreeMap<String, [f64; NV]>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
 
 /// 段 1 つ (捨てるときに閉じる)。切なら何もしない
 pub(crate) struct Span(u64);
@@ -36,7 +39,7 @@ pub(crate) fn span(name: &'static str) -> Span {
         let mut s = s.borrow_mut();
         s.0 += 1;
         let id = s.0;
-        s.1.push(Frame { id, name, cpu0: super::real_thread_cpu(), tk0: crate::ticks::total() * 1e-9, inner: (0.0, 0.0) });
+        s.1.push(Frame { id, name, cpu0: super::real_thread_cpu(), tk0: crate::ticks::total() * 1e-9, inner: (0.0, 0.0), px0: crate::ticks::px_raw() });
         Span(id)
     })
 }
@@ -59,9 +62,13 @@ impl Drop for Span {
                 up.1 += t;
             }
             let mut tab = TAB.lock().unwrap();
-            let e = tab.entry(if sub { format!("s:{}", f.name) } else { f.name.to_string() }).or_insert([0.0; 5]);
+            let e = tab.entry(if sub { format!("s:{}", f.name) } else { f.name.to_string() }).or_insert([0.0; NV]);
+            let px = crate::ticks::px_raw();
             for (x, y) in e.iter_mut().zip([1.0, c - f.inner.0, t - f.inner.1, c, t]) {
                 *x += y;
+            }
+            for k in 0..crate::ticks::PX_N {
+                e[5 + k] += px[k].wrapping_sub(f.px0[k]) as f64;
             }
         });
     }
@@ -73,7 +80,14 @@ pub(crate) fn report() {
         return;
     }
     let mut tab = TAB.lock().unwrap();
-    let v: Vec<String> = tab.iter().map(|(k, e)| format!("\"{k}\": [{}, {:.4}, {:.4}, {:.4}, {:.4}]", e[0], e[1], e[2], e[3], e[4])).collect();
+    let pre = crate::ticks::tickfill_pre();
+    let v: Vec<String> = tab
+        .iter()
+        .map(|(k, e)| {
+            let px: String = if pre { e[5..].iter().map(|x| format!(", {x}")).collect() } else { String::new() };
+            format!("\"{k}\": [{}, {:.4}, {:.4}, {:.4}, {:.4}{px}]", e[0], e[1], e[2], e[3], e[4])
+        })
+        .collect();
     eprintln!("TKSCAN {{{}}}", v.join(", "));
     tab.clear();
 }

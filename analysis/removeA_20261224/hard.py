@@ -2,7 +2,7 @@
 python3 hard.py <前の作業木> <後の作業木> <問題を置く所> [上限の秒 (既定 300)] [スレッド数 (既定 1)] [問題...]
 問題ごとに前後を続けて解く (1T は 4 問ずつ並べる)。両方が最適まで解けたら状態・ノード数・目的値・下界と tick の行、時間切れなら
 進み具合の行 (`nodes N open …`、時刻で出る) のうち前後でノード数が同じ行の下界・上界・LP の反復などを比べる (tick の行は終わりの集計が
-止めた時刻で変わるので使わない)。最後の引数が `--logs` なら解かずに、置いてあるログだけを比べ直す。4T は道筋が走りごとに変わるので、状態・目的値・秒だけを出す。"""
+止めた時刻で変わるので使わない)。`<前の作業木>` が `=` なら前の側は解かずにログを使う。最後の引数が `--logs` なら解かずに、置いてあるログだけを比べ直す。4T は道筋が走りごとに変わるので、状態・目的値・秒だけを出す。"""
 import json, os, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -19,7 +19,7 @@ def prog(err):
         elif m := S.search(l): d.setdefault((k, int(m[1])), m.groups()[1:])
     return d
 P = [a for a in sys.argv[6:] if a != "--logs"] or "ex10 ex9 dano3_5 germanrr cmflsp50-24-8-8 neos-957323 irp csched007 bnatt400 net12 fastxgemm-n2r6s0t2 swath3 physiciansched3-3 supportcase33 cod105 rococoC10-001000 mzzv11 lotsize chromaticindex512-7 sct2".split()
-sys.path.insert(0, (A if A != "-" else str(Path(__file__).resolve().parents[2])) + "/scripts")
+sys.path.insert(0, (A if A not in "-=" else str(Path(__file__).resolve().parents[2])) + "/scripts")
 import run_miplib_benchmark as rb  # noqa: E402
 def one(wt, mps):
     env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
@@ -33,7 +33,12 @@ def go(p):
         for t in "ab":
             e = (DIR / f"{p}_{TH}_{t}.log").read_text(); r.append((json.loads(e.splitlines()[0]) if e.startswith("{") else {}, [SEC.sub("#", l) for l in e.splitlines() if "tick" in l], e))
         return p, r
-    mps = rb.fetch(p, DIR); r = [one(w, mps) for w in (A, B)]
+    mps = rb.fetch(p, DIR)
+    if A == "=":  # 前の側は、置いてあるログ (前の比べの後の側を _a に写したもの) を使う
+        e = (DIR / f"{p}_{TH}_a.log").read_text()
+        r = [(json.loads(e.splitlines()[0]), [SEC.sub("#", l) for l in e.splitlines()[1:] if "tick" in l], e.split("\n", 1)[1]), one(B, mps)]
+    else:
+        r = [one(w, mps) for w in (A, B)]
     for t, x in zip("ab", r): (DIR / f"{p}_{TH}_{t}.log").write_text(json.dumps(x[0]) + "\n" + x[2])
     return p, r
 bad = 0
