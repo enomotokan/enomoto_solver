@@ -67,10 +67,10 @@ const MAX_ROW_EDGES: usize = 20_000;
 /// `ENOMOTO_T_MIP_CLQ_MAX_ROW_LITS`・`ENOMOTO_T_MIP_CLQ_MAX_ROW_EDGES` (試作、CLQPRB の続き): 行の上限を変える (既定は上の値)。
 /// 落ちている行の衝突を入れたときに根の LP・クリークのカットが変わるかを、クリーク表の持ち方を変える前に安く確かめる
 fn max_row_lits() -> usize {
-    tunable!("ENOMOTO_T_MIP_CLQ_MAX_ROW_LITS", MAX_ROW_LITS, usize)
+    tunable!("ENOMOTO_T_MIP_CLQ_MAX_ROW_LITS", crate::noconst_pre::or(crate::noconst_pre::Np::ClqLit, usize::MAX, MAX_ROW_LITS), usize)
 }
 fn max_row_edges() -> usize {
-    tunable!("ENOMOTO_T_MIP_CLQ_MAX_ROW_EDGES", MAX_ROW_EDGES, usize)
+    tunable!("ENOMOTO_T_MIP_CLQ_MAX_ROW_EDGES", crate::noconst_pre::or(crate::noconst_pre::Np::ClqEdge, usize::MAX, MAX_ROW_EDGES), usize)
 }
 
 /// 診断 `ENOMOTO_MIP_DEBUG_CLQTAB_CHECK` ([`CliqueGraph::build_impl`]): クリーク `chk` の組 (短いクリークは全部、長いものは無作為に `pairs` 組) を、
