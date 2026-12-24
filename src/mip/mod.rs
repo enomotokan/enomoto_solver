@@ -1795,6 +1795,51 @@ pub(super) fn needs_polish(p: &MipProblem, x: &[f64], est: f64) -> bool {
     why.is_some()
 }
 
+/// 試作 `ENOMOTO_MIP_POLISH_ROOT` の `e` ([`solver::polish_root`]): 破れが丸めの差だけなら研磨の LP を解かずに済ませる。連続列の値を境界に切り詰め
+/// (境界 0 の列の −1.7e-17 など)、行の破れは次の丸めの幅で見る。決め打ちの値はない。
+/// - その行の `k` 項の和の丸め `(k + 4) ε (|右辺| + Σ|a_j x_j|)`
+/// - 列の値が受け継いだ丸め `Σ|a_j| δ_j`。`δ_j` は、列 j の出る行 i の計算の丸め `(k_i + 4) ε (|右辺_i| + Σ_l|a_il x_l|)` を行の最大の係数の大きさ
+///   で割った値の最大 (列の値は、出ている行の計算から決まる。`|a_ij|` で割ると小さい係数の列で幅が膨らみ、許容の内でずれた解
+///   (fuzz_smallcoef 種 1463) を通しうるので、狭い側の最大の係数で割る)
+///
+/// 見積り `est` の判定は [`needs_polish`] と同じ。切り詰めた点が判定に掛からなければ、その点を返す
+pub(super) fn clamp_roundoff(p: &MipProblem, x: &[f64], est: f64) -> Option<Vec<f64>> {
+    let eps = f64::EPSILON;
+    let y: Vec<f64> = (0..p.n).map(|j| if p.is_int[j] { x[j] } else { x[j].max(p.col_lo[j]).min(p.col_up[j]) }).collect();
+    if est > 4.0 * eps * (p.offset.abs() + (0..p.n).map(|j| (p.cost[j] * y[j]).abs()).sum::<f64>()) {
+        return None;
+    }
+    // 行ごとの (活動量, 丸めの幅)
+    let mut act = Vec::with_capacity(p.m);
+    let mut delta = vec![0.0f64; p.n];
+    for i in 0..p.m {
+        let (mut a, mut mag, mut big) = (0.0f64, 0.0f64, 0.0f64);
+        for &(j, c) in &p.rows[i] {
+            a += c * y[j];
+            mag += (c * y[j]).abs();
+            big = big.max(c.abs());
+        }
+        let b = [p.row_lo[i], p.row_up[i]].iter().filter(|v| v.is_finite()).fold(0.0f64, |m, v| m.max(v.abs()));
+        let w = (p.rows[i].len() as f64 + 4.0) * eps * (b + mag);
+        if big > 0.0 {
+            for &(j, _) in &p.rows[i] {
+                if !p.is_int[j] {
+                    delta[j] = delta[j].max(w / big);
+                }
+            }
+        }
+        act.push((a, w));
+    }
+    for i in 0..p.m {
+        let (a, w) = act[i];
+        let v = (p.row_lo[i] - a).max(a - p.row_up[i]);
+        if v > w && v > w + p.rows[i].iter().map(|&(j, c)| c.abs() * delta[j]).sum::<f64>() {
+            return None;
+        }
+    }
+    Some(y)
+}
+
 /// [`needs_polish`] の判定の本体: 研磨の要る最初の理由 (種類, 番号, 量, 境界または右辺, 計算の大きさ)
 fn polish_reason(p: &MipProblem, x: &[f64], est: f64) -> Option<(&'static str, usize, f64, f64, f64)> {
     let eps4 = 4.0 * f64::EPSILON;
