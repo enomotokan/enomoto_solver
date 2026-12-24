@@ -120,6 +120,28 @@ def test_lp_solver_on_lp(lp_solver):
     assert approx(sol.objective, 2.5)
 
 
+def test_interior_does_not_guess_the_status():
+    # 内点法が停滞・発散したとき、残差の大小で「実行不能」と推測していた (analysis/noconst_20261224 で見つかった誤答)
+    inf = float("inf")
+    M = Model()  # 等式だけで上下限なし: 最適値 3
+    x, y = M.add_variable(float, -inf, inf), M.add_variable(float, -inf, inf)
+    M.set_objective(x + y)
+    M.add_constraint(x + y == 3)
+    sol = M.solve(lp_solver="interior", log=False)
+    assert sol.status == "optimal" and approx(sol.objective, 3)
+    M = Model()  # x + y を限りなく減らせる
+    x, y = M.add_variable(float, -inf, inf), M.add_variable(float, 0, inf)
+    M.set_objective(x + y)
+    M.add_constraint(x - y <= 1)
+    assert M.solve(lp_solver="interior", log=False, distinguish_infeasible_unbounded=True).status == "unbounded"
+    M = Model()
+    x, y = M.add_variable(float, 0, inf), M.add_variable(float, 0, inf)
+    M.set_objective(x + y)
+    M.add_constraint(x + y <= 1)
+    M.add_constraint(x + 2 * y >= 3)
+    assert M.solve(lp_solver="interior", log=False).status == "infeasible"
+
+
 def test_root_solver_is_deprecated_alias_of_lp_solver():
     M = Model()
     x = M.add_variable(float, 0, 3)
