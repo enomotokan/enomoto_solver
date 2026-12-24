@@ -478,6 +478,48 @@ pub fn total_quiet() -> f64 {
     if wd > 0.0 { base + wd * DIAG.with(|c| c.get()) as f64 } else { base }
 }
 
+/// 伝播 1 回 (`Domain::propagate_stop`) の中の予算の判定の間引き。行を 1 本取り出すたびに [`total`] (スレッド局所の数えの和) を読むと、
+/// neos-3402454-bohle の前処理の 1 割を占めた (analysis/prespeed_20261224 の 4 節)。
+///
+/// 伝播の間に増える数えは `PROP` だけ (`set_bound` の列の長さ。行の走査の分は伝播の終わりにまとめて足す) なので、`PROP` の増えの手間が
+/// 予算の残りの半分に届くまでは、合計を読まなくても越えていないと言える (半分は浮動小数点の丸めの余裕で、結果には効かない)。
+/// 1 回の伝播ごとに作り直すこと。手間の合計を外へ出している間 ([`set_publish`]) は、読む回数を変えないように間引かない
+pub struct PropGate {
+    /// `PROP` の生の数 1 つあたりの手間 (合計の重みと、呼び手の上乗せ)
+    w: f64,
+    /// `PROP` がこの値に届くまでは越えない (`None`: まだ読んでいない)
+    until: Option<u64>,
+    publish: bool,
+    check: bool,
+}
+
+impl PropGate {
+    pub fn new(extra: f64) -> Self {
+        PropGate { w: weights()[PROP] + extra, until: None, publish: PUB_ON.with(|o| o.get()), check: crate::simplex::slope_intercept_dual::memlp_check() }
+    }
+
+    /// `used() > budget` と同じ答え
+    #[inline]
+    pub fn over(&mut self, budget: f64, used: &impl Fn() -> f64) -> bool {
+        let now = raw_one(PROP);
+        if self.until.is_some_and(|u| now < u) {
+            debug_assert!(!(used() > budget), "伝播の間に PROP のほかの手間が増えた");
+            if self.check {
+                assert!(!(used() > budget), "MEMLP_CHECK: 伝播の間の予算の判定が違う");
+            }
+            return false;
+        }
+        let u = used();
+        if u > budget {
+            return true;
+        }
+        // 重みが正でない・残りが数でないときは毎回読む
+        let k = 0.5 * (budget - u) / self.w;
+        self.until = (!self.publish && self.w > 0.0 && k >= 1.0).then(|| now.saturating_add(k as u64));
+        false
+    }
+}
+
 thread_local! {
     /// 試作 `ENOMOTO_MIP_DET1T` の `C` ([`set_publish`]): このスレッドの手間を出す置き場と、その基準 (置いたときの合計)
     static PUB: std::cell::RefCell<Option<(std::sync::Arc<std::sync::atomic::AtomicU64>, f64)>> = const { std::cell::RefCell::new(None) };
