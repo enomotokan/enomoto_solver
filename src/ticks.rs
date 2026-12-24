@@ -312,7 +312,8 @@ pub fn submip_ticks(c: char) -> bool {
 ///   道筋が変わるので、PRBEXT2 の判断の後に P58 の比を見て決める (親 HEAD5)
 /// - `h` (試作、既定に入れない。analysis/tickscan_20261224): Local-MIP の、点の全体を見る仕事 (実行可能の確かめ・左辺の数え直し・解の写し) と
 ///   lift の掃引を手間に足す (taipa の PRECHAIN L の前置きで、上限 5 秒が 29〜46 秒になっていた)。木のノードごとの軽い丸め
-///   (simple rounding・ZI round) の全部の非零の走査と、分枝の選択の列の走査・候補の点数付けも足す
+///   (simple rounding・ZI round) の全部の非零の走査と、分枝の選択の列の走査・候補の点数付け、
+///   カットの選抜 (点数付けと平行度の総当たり) とプールへの写し、FP の 1 回ごとの点の写し・丸めも足す
 pub fn tickfill(c: char) -> bool {
     env_def!("ENOMOTO_MIP_TICKFILL", "csd").is_some_and(|v| v.contains(c) || v.contains('1'))
 }

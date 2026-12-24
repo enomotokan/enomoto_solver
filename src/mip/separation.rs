@@ -1604,6 +1604,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let tol = FEASTOL;
         let mut sc: Vec<(f64, Candidate)> = Vec::new();
         for c in cands {
+            pick_ticks(crate::ticks::LUM, 3 * c.coefs.len());
             let act: f64 = c.coefs.iter().map(|&(j, a)| a * x[j]).sum();
             let viol = act - c.rhs;
             if viol <= tol {
@@ -6913,6 +6914,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     fn add_to_pool_inner(&mut self, coefs: &[(usize, f64)], shared: Option<&super::solver::PoolCoefs>, rhs: f64) {
         let nnz_cap = (tunable!("ENOMOTO_T_MIP_CUT_POOL_NNZ_MULT", 20usize, usize) * self.p.nnz).max(200_000);
         // 最大係数 1 に揃えて 1e-9 の格子で丸めたもののハッシュ ([`pool_key`])
+        pick_ticks(crate::ticks::HEUR, coefs.len());
         let key = pool_key(coefs, rhs);
         if let Some(&k) = self.cut_pool_keys.get(&key) {
             // 既にある: 使われたので年齢を戻す
@@ -13374,7 +13376,16 @@ fn sparse_dot(a: &[(usize, f64)], b: &[(usize, f64)]) -> f64 {
             k += 1;
         }
     }
+    pick_ticks(crate::ticks::LUM, i + k);
     dot
+}
+
+/// `ENOMOTO_MIP_TICKFILL` の `h`: カットの選抜 (点数付け・平行度の総当たり)・プールへの写しの、見た非零の数を手間に足す
+#[inline]
+fn pick_ticks(kind: usize, nnz: usize) {
+    if crate::ticks::tickfill('h') {
+        crate::ticks::add(kind, nnz as u64);
+    }
 }
 
 /// SCIP の `cutsel_hybrid` に倣ったカット選択: スコア = 効き目 + 0.1 × 目的関数との平行度 + 0.1 × 整数列の割合。
@@ -13406,6 +13417,7 @@ fn select_cuts_hybrid_anchor(cands: Vec<Candidate>, max_cuts: usize, p: &MipProb
     let mut scored: Vec<(f64, f64, Candidate)> = cands
         .into_iter()
         .map(|c| {
+            pick_ticks(crate::ticks::LUM, 3 * c.coefs.len());
             let nc = c.coefs.iter().map(|&(_, v)| v * v).sum::<f64>().sqrt();
             (cut_score(&c, p, cnorm), nc, c)
         })

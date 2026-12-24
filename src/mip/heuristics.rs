@@ -1207,6 +1207,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 end = 9;
                 break;
             }
+            // `ENOMOTO_MIP_TICKFILL` の `h`: 1 回ごとの、点・費用の写しと走査 (LUM)、整数列の丸め・並べ替え・鍵 (HEUR)
+            if crate::ticks::tickfill('h') {
+                crate::ticks::add(crate::ticks::LUM, 8 * n as u64);
+                crate::ticks::add(crate::ticks::HEUR, ints.len() as u64);
+            }
             let x = self.lp.col_values();
             if self.fractional(&x).is_empty() {
                 // LP 解が整数: 元の費用でなくても実行可能解
