@@ -712,7 +712,7 @@ fn spawn_resumable(sub: &MipProblem, child: MipParams, start: Option<Vec<f64>>) 
     let (link, parent) = super::solver::resume_link();
     let h = std::thread::Builder::new()
         .name("enomoto-comp".into())
-        .spawn(move || {
+        .spawn(crate::mip::domain::own(move || {
             let run = move || {
                 crate::cancel::with_deadline(deadline, || {
                     crate::cancel::with_token(token, || {
@@ -733,10 +733,10 @@ fn spawn_resumable(sub: &MipProblem, child: MipParams, start: Option<Vec<f64>>) 
                 })
             };
             match rayon::ThreadPoolBuilder::new().num_threads(threads).thread_name(|j| format!("enomoto-comp-{j}")).build() {
-                Ok(pool) => pool.install(run),
+                Ok(pool) => pool.install(super::domain::own(run)),
                 Err(_) => run(),
             }
-        })
+        }))
         .expect("failed to spawn a component thread");
     (h, parent)
 }
