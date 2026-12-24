@@ -11510,8 +11510,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         Some((super::Refined::Infeasible, _)) => false,
                         _ => true,
                     };
-                // 解き直した点で、もう一度受け取りを試す
-                open && !self.try_incumbent(y)
+                // 解き直した点で、もう一度受け取りを試す。受け取られなくても、暫定解との差が目的値の許容 (相対 1e-6) の内なら閉じてよい
+                // (受け取りの側の研磨が、同じ整数の組で許容の内だけ悪い点を出す。fuzz_smallcoef 種 604: 差 8e-7)
+                let zo = o.as_ref().map_or(z, |t| if t.1.is_nan() { z } else { t.1 });
+                open && !self.try_incumbent(y) && self.incumbent.as_ref().is_none_or(|(zi, _)| zo < *zi - super::domain::FEASTOL * zi.abs().max(1.0))
             }
             super::Refined::Unknown => true,
         }
