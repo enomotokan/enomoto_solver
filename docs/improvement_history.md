@@ -14981,3 +14981,30 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   1T の P58 の 48 問 (analysis/removeA_20261224/cmp.py) は 47 問が tick の行まで一致し、eil33-2 だけ round 11 の判定 (面 4 本・他 3 本、手間はほぼ同じ) が
   keep → off に変わる (`a` の狙いどおり。ノード数・目的値は同じ)。既定化した版の確かめは analysis/shiftreg_20261223/sepclk/ の記録に書く。
 - 戻すとき: `ENOMOTO_MIP_FACEEFF2=0`・`ENOMOTO_MIP_SEPCLK=0`。試作のときは未設定が前の形だった (README 13〜15 節の def の腕)。
+
+## 2026-12-24: 前処理と解探しの決め打ちの値を 5 つなくす (`FIXPOINT_RELTOL` 1e-9・`ENOMOTO_MIP_TREERR=os`・`ENOMOTO_MIP_SCIPGATE=os`・shift-and-propagate の後戻りの上限なし、を既定に。利用者の承認 2026-12-24・HEAD5 の依頼)
+
+- 狙い: 速さを変えずに、決め打ちの値を減らす (速くする変更ではない)。
+- なくなる値:
+  - `FIXPOINT_RELTOL` の 1e-3 (前処理の外側の周回で、上下限の変化を進展と見なす相対の幅) → 1e-9。
+  - 木のランダム丸めの予算 (LP の反復 / 20 + 10000) の 20 と 10000: 外側の木では回さず (`o`)、サブ MIP では予算なしで回す (`s`)。サブ MIP では予算が尽きたことがなく、道筋は変わらない。
+  - 根の locks・clique・vbounds を回す条件 (根の LP との差が 1% 以上) の 0.01: 暫定解がないときだけ回す (`ENOMOTO_MIP_SCIPGATE`、`o` = 外側の根、`s` = サブ MIP の根)。
+  - shift-and-propagate の後戻りの上限の 20: 手間の上限だけで止める。
+- 残る値と理由:
+  - `FIXPOINT_RELTOL` の 1e-9: 前処理のほかの所が丸め誤差の幅に使う相対の許容と同じで、「丸め誤差と区別できない変化だけを変化なしと見る」という意味。0 にすると丸めの揺れだけで周回が続く。
+  - shift-and-propagate の手間の上限 (20 × 非零の数 + 100 万): 後戻りの探しは放っておくと指数的に延びるので、止める所が要る。
+- 根拠 (analysis/dynparam_20261223/sweep_pre2.md の 1・5.2 節。P58・種 3・4・300 秒、(秒+10) の幾何平均の比、束 ÷ 前の既定。計測した版は 9c9808327):
+  - 1T 0.990 [0.968, 1.012] (10teams を除いて 0.989)、解けた数 96 → 96。
+  - 4T 0.986 [0.956, 1.016] (10teams を除いて 0.975 [0.954, 0.997])、解けた数 102 → 102。
+  - 目的値の食い違いなし。時間切れの組の最良の解にも偏りは見つからない (1T 良い 6・悪い 4、4T 良い 2・悪い 4)。
+- 遅くなる問題 (前の既定 → 束、秒): timtab1 1T 59.0 → 76.8・40.4 → 52.1、mas76 1T 32.1 → 43.5・32.2 → 34.9、10teams 4T 種 3 5.1 → 41.3、mc11 4T 種 3 11.6 → 22.8。逆に mc11 1T は測った 4 種とも速い。
+- 計測した束から足したもの: shift-and-propagate で、続けて後戻りする間も 64 回ごとに手間の上限と期限を見る (外のループの検査は、後戻りが続く間は通らない。以前は 20 回の上限が止めていた)。上限を超えたときにしか働かない。
+- LP だけの求解 (`FIXPOINT_RELTOL` は LP の前処理でも使う): Netlib 93 問で状態・目的値の食い違い 0、秒の比 1.001。目的値の下の桁まで同じなのは 89 問
+  (変わったのは bnl1・maros・modszk1・ship04s、`analysis/dynparam_20261223/lp_fixpoint.txt`)。
+- 確かめ:
+  - check_default: mik-250-20-75-4 のノード数が 5483 → 4727 (目的値は同じ) なので、`ref_default.json` を書き直した。ほかの 5 問は一致。
+  - 1T の決定性: 20 問 × 2 回で、状態・ノード数・目的値・下界が全部一致 (`res_pre2defdet.jsonl`)。
+  - fuzz 一式 1T・4T (`fuzz_pre2def.txt`): 15 本ずつすべて rc 0・誤り 0・食い違い 0。refbad は fuzz_tiny の既知の 1 件ずつ。
+  - cargo test (push_checked)。
+- 戻すとき: `ENOMOTO_T_FIXPOINT_RELTOL=1e-3`・`ENOMOTO_MIP_TREERR=0`・`ENOMOTO_MIP_SCIPGATE=0`・`ENOMOTO_T_MIP_SHIFTPROP_BACKTRACKS=20` (数の 2 つは `=0` では戻らない)。
+  4 つとも付けると check_default は前の基準と全部一致する。札と前の形を消す片付けは後でまとめてする。
