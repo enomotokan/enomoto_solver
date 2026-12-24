@@ -6423,10 +6423,27 @@ struct RlppMain {
     pending: Vec<(usize, f64, f64, f64)>,
     /// 並べて回した (根の後の一括の LP プロービングは回さない)
     ran: bool,
+    /// 試作 `ENOMOTO_MIP_ROOTLPP_SYNC` ([`rootlpp_sync`]): 区切りで手伝いを待った秒の合計と、待った回数 (join の数)
+    sync_wait: f64,
+    sync_joins: usize,
+}
+
+/// 試作 `ENOMOTO_MIP_ROOTLPP_SYNC` (既定では使わない。HEAD5 の依頼 2026-12-24、analysis/shiftreg_20261223/sepclk/rootlpp_async.md):
+/// `ROOTLPP` の `t` の手伝いを、時刻の競争ではなくラウンドの番号で受け渡す。4T で同じ設定の 2 回の道筋を揃えるための形。
+/// - ラウンド r の終わりで起こした手伝いは、次に [`Solver::rlpp_round`] を呼ぶラウンドの終わりで **待って** join し、固定を全部取り込んでから
+///   (下界が動いていれば) 起こし直す (今の形は `is_finished()` を見て、終わっていなければ待たずに次へ進む)
+/// - 根の終わり ([`Solver::rlpp_finish`]) では止めの旗を立てず、手伝いの 1 回の仕事が終わるまで待つ
+/// - 手伝いの中の時間の上限 (`lp_probe_cutoff` の `tmax`) を、壁時計の秒ではなく手伝い自身のスレッドの手間 (1e9 手間 = 1 秒) で数える
+/// - 空いたコアの数 (手伝いを使うか) は、根ごとの最初の判定のものを使い続ける (後から並列の区間の数で変わらない)
+/// 待った秒と回数は `ROOTLPP t` の行の終わりに出す
+pub(super) fn rootlpp_sync() -> bool {
+    env_str!("ENOMOTO_MIP_ROOTLPP_SYNC").is_some_and(|v| !matches!(v, "" | "0" | "off"))
 }
 
 thread_local! {
     static RLPP_MAIN: std::cell::RefCell<Option<RlppMain>> = const { std::cell::RefCell::new(None) };
+    /// `ROOTLPP_SYNC` ([`rootlpp_sync`]): この根で最初に決めた空いたコアの数
+    static RLPP_SYNC_FREE: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
     /// 手伝いのスレッドの中: 箱
     static RLPP_SH: std::cell::RefCell<Option<std::sync::Arc<RlppShared>>> = const { std::cell::RefCell::new(None) };
 }
@@ -24267,6 +24284,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         eprintln!("ENODE d={} r=int lp={node_obj} rows={}{}", node.depth, self.lp.num_rows(), self.tl_tail());
                     }
                     let took = self.try_lp_solution();
+                    // 下の 2 つの分枝は強分岐を通らないので、前のノードの強分岐の子の下界を消す ([`Self::branch_without_lp`] と同じ)。残すと、同じ列の別の
+                    // 値での下界が最適解を含む子に付いて刈る (scripts/lp_fuzz_wide.py の MIP の種 807。`ENOMOTO_T_MIP_STALE_SB=1` で前の動き)
+                    if tunable!("ENOMOTO_T_MIP_STALE_SB", 0usize, usize) == 0 && self.last_sb.take().is_some() {
+                        crate::presolve::rowerr::count(8);
+                    }
                     // HIGHSFIX (analysis/highsfix_20261211、HiGHS #3734 と同じ形): 整数の LP 解を受け取らなかった、または受け取った値が
                     // 研磨・元の問題での確かめ ([`super::origchk`]) で上がり、ノードの LP の値がまだ刈りの上限より下なら、この LP の点は
                     // ノードの下界を実現する解として確かめられていないので、ノードを閉じずに固定されていない整数列で分枝する
@@ -36556,6 +36578,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let free = self.params.threads.saturating_sub(1 + self.fj_thread.is_some() as usize + lcg_thread);
         // `PARHOLD` の `c`: 空きの数は口の数 (手伝いは並列の区間として数える)
         let free = if super::fj::root_on() { super::fj::free_cores() + super::fj::root_count("rlpp") } else { free };
+        // `ROOTLPP_SYNC`: 空いたコアの数は、この根の最初の判定のものを使い続ける
+        let free = if rootlpp_sync() { RLPP_SYNC_FREE.with(|c| *c.get().get_or_insert(free)) } else { free };
+        if rootlpp_sync() {
+            RLPP_SYNC_FREE.with(|c| c.set(Some(free)));
+        }
         if free == 0 {
             return;
         }
@@ -36572,7 +36599,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
             st: [0; 4],
             pending: Vec::new(),
             ran: false,
+            sync_wait: 0.0,
+            sync_joins: 0,
         });
+        // `ROOTLPP_SYNC`: 前の区切りで起こした手伝いを、ここで待って join する (取り込む固定が時刻で変わらない)
+        if rootlpp_sync() {
+            if let Some(h) = m.h.take() {
+                let t = Instant::now();
+                let _ = h.join();
+                m.sync_wait += t.elapsed().as_secs_f64();
+                m.sync_joins += 1;
+            }
+        }
         let n_in = self.rlpp_take(&mut m, false);
         let done = m.h.as_ref().is_none_or(|h| h.is_finished());
         if done {
@@ -36727,10 +36765,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// `t`: 根の終わり (再スタートの判定の前) に手伝いを止めて残りを取り込む。並べて回したなら真
     fn rlpp_finish(&mut self) -> bool {
         super::fj::root_release("rlpp");
+        RLPP_SYNC_FREE.with(|c| c.set(None));
         let Some(mut m) = RLPP_MAIN.with(|c| c.borrow_mut().take()) else { return false };
-        m.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        // `ROOTLPP_SYNC`: 止めの旗は立てず、手伝いの 1 回の仕事が終わるまで待つ
+        if !rootlpp_sync() {
+            m.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         if let Some(h) = m.h.take() {
+            let t = Instant::now();
             let _ = h.join();
+            if rootlpp_sync() {
+                m.sync_wait += t.elapsed().as_secs_f64();
+                m.sync_joins += 1;
+            }
         }
         let p = self.p;
         let x0 = self.lp.col_values();
@@ -36753,12 +36800,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.verbose {
             let s: Vec<u64> = m.sh.stat.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
             eprintln!(
-                "MIP: ROOTLPP t: helpers {} (copies probed {}), columns probed {}, child LPs {}, helper fixes {}, rows to the LCG {}; bounds taken {} (skipped by the cutoff {}, deferred {}); at the end: integer columns fixed {nfix} (fractional in the root LP {nfrac}), root bound {z0:.10e} -> {:.10e}, infeasible {} (restarts {}, {:.2}s)",
+                "MIP: ROOTLPP t: helpers {} (copies probed {}), columns probed {}, child LPs {}, helper fixes {}, rows to the LCG {}; bounds taken {} (skipped by the cutoff {}, deferred {}); at the end: integer columns fixed {nfix} (fractional in the root LP {nfrac}), root bound {z0:.10e} -> {:.10e}, infeasible {} (restarts {}, {:.2}s){}",
                 m.st[0], s[0], s[1], s[2], s[3], s[4], m.st[1], m.st[2], m.st[3],
                 if self.dom.infeasible { f64::INFINITY } else { self.lp.objective() + p.offset },
                 self.dom.infeasible,
                 self.params.restarts,
-                self.start.elapsed().as_secs_f64()
+                self.start.elapsed().as_secs_f64(),
+                if rootlpp_sync() { format!("; ROOTLPP_SYNC waited {:.3}s in {} joins", m.sync_wait, m.sync_joins) } else { String::new() }
             );
         }
         m.ran
@@ -37126,7 +37174,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 時間の上限 `tmax` の判定の秒: 1 スレッドの手間の時計 (`ENOMOTO_MIP_DET1T` の `k`、[`rr2_det`]) では手間の秒で数える。
         // 壁時計の秒だと、上限に届く問題で走りごとに試す列の数が変わった (30n20b8 1T の ROOTLPP が 80 / 96 列、ノード数 125・127・129)
         let tk_lp0 = crate::ticks::total();
-        let det = rr2_det();
+        // 試作 `ENOMOTO_MIP_ROOTLPP_SYNC` ([`rootlpp_sync`]): `ROOTLPP` の `t` の手伝いの中も手間 (手伝い自身のスレッドの数え) で数える
+        let det = rr2_det() || (tag == "ROOTLPP t" && rootlpp_sync());
         let el = move |t0: &Instant| if det { (crate::ticks::total() - tk_lp0) * 1e-9 } else { t0.elapsed().as_secs_f64() };
         let max_rounds = tunable!("ENOMOTO_T_MIP_GAP1_PROBE_ROUNDS", crate::noconst_pre::or(crate::noconst_pre::Np::Gap1R, usize::MAX, 20usize), usize);
         let it_all = self.lp.total_iterations();
