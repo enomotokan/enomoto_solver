@@ -271,7 +271,7 @@ pub struct Domain {
     /// 行ごとの、最後に走査したときの境界での |係数| × 幅の最大。境界が締まる間は上から押さえる値の
     /// ままなので、余裕がこれ以上なら走査しても何も締まらない。境界が緩むのは [`Self::backtrack_to`] だけで、そのとき `dcap_log` で戻す (analysis/memtree_20261224)
     dcap: Vec<f64>,
-    /// 行ごとの |係数| の最小 (`dcap` を使ってよいかの判定用)
+    /// 行ごとの |係数| の最小 (`dcap` と早い見切りを使ってよいかの判定用)。整数列は丸めの余裕が連続列の 1000 倍 (1e-6 と 1e-9) なので、係数を 1000 倍して数える
     row_amin: std::sync::Arc<Vec<f64>>,
     /// `dcap` の変更の記録 (そのときの積み重ねの長さ, 行, 前の値)
     dcap_log: Vec<(u32, u32, f64)>,
@@ -447,7 +447,7 @@ impl Domain {
             cong: super::hnf::table_for(p),
             bigm: bigm_table(p),
             dcap: vec![f64::INFINITY; p.m],
-            row_amin: std::sync::Arc::new(p.rows.iter().map(|r| r.iter().map(|t| t.1.abs()).fold(f64::INFINITY, f64::min)).collect()),
+            row_amin: std::sync::Arc::new(p.rows.iter().map(|r| r.iter().map(|t| if p.is_int[t.0] { 1e3 * t.1.abs() } else { t.1.abs() }).fold(f64::INFINITY, f64::min)).collect()),
             dcap_log: Vec::new(),
             nonint: (0..p.n).any(|j| p.is_int[j] && (nonint(p.col_lo[j]) || nonint(p.col_up[j]))),
             row_cap: if env_str!("ENOMOTO_MIP_NO_ROWCAP").is_some() { vec![f64::INFINITY; p.m] } else { p.rows.iter().map(|r| r.iter().map(|&(j, a)| a.abs() * (p.col_up[j] - p.col_lo[j])).fold(0.0f64, f64::max)).collect() },
@@ -1564,23 +1564,35 @@ impl Domain {
         let mut cap = 0.0f64;
         // 締まらない列の早い見切り: |a| × 幅が走る側の余裕以下なら、候補の値は今の境界より緩いので、割り算も呼び出しもせずに飛ばす
         // (`dcap` と同じ理屈と条件。丸めの誤差が効きうる行・整数でない境界の整数列・大 M の行では使わない)。余裕は境界を動かしうる呼び出しの後で取り直す
-        let quick = !self.nonint && by == 0 && {
+        // 丸めの誤差は行全体で足りるか (`quick`) を先に見て、足りなければ列ごとに見る。
+        // 無限の項がある側は、その項が 1 つならその列だけ、2 つ以上ならどの列も締めない ([`act_fin`] でない項も無限と数えるので、項の大きさも見る)
+        let plain = !self.nonint && by == 0;
+        let err = {
             let fin = |b: f64| if b.is_finite() { b.abs() } else { 0.0 };
-            (2.0 * (self.min_act[i].abs() + self.max_act[i].abs()) + fin(up_r) + fin(lo_r)) * 1e-15 <= 1e-10 * self.row_amin[i]
+            (2.0 * (self.min_act[i].abs() + self.max_act[i].abs()) + fin(up_r) + fin(lo_r)) * 1e-15
         };
-        let room = |d: &Self| -> f64 {
-            if !quick {
-                return -1.0;
+        let quick = err <= 1e-10 * self.row_amin[i];
+        let frac = if quick { 0.0 } else { 0.1 * self.cont_frac.unwrap_or_else(cont_step_frac) };
+        let room = |d: &Self| -> (f64, bool) {
+            if !plain {
+                return (-1.0, false);
             }
-            let u = if !use_up { f64::INFINITY } else if d.min_inf[i] == 0 { up_r - d.min_act[i] } else { -1.0 };
-            let l = if !use_lo { f64::INFINITY } else if d.max_inf[i] == 0 { d.max_act[i] - lo_r } else { -1.0 };
-            u.min(l)
+            let u = if !use_up || d.min_inf[i] > 0 { f64::MAX } else { up_r - d.min_act[i] };
+            let l = if !use_lo || d.max_inf[i] > 0 { f64::MAX } else { d.max_act[i] - lo_r };
+            (u.min(l), (use_up && d.min_inf[i] > 0) || (use_lo && d.max_inf[i] > 0))
         };
-        let mut slack = room(self);
+        let (mut slack, mut inf) = room(self);
         for k in 0..row.len() {
             let (j, a) = row[k];
             let w = a.abs() * (self.up[j] - self.lo[j]);
-            if w <= slack {
+            if w <= slack
+                && (quick || {
+                    let e = err + a.abs() * (self.lo[j].abs() + self.up[j].abs()) * 1e-15;
+                    // 整数列は 1e-6 の余裕で丸め、連続列は幅の `cont_frac` 倍より締まるときだけ採る
+                    e <= if p.is_int[j] { 1e-7 * a.abs() } else { 1e-10 * a.abs() + frac * w }
+                })
+                && (!inf || (act_fin(a * self.lo[j]) && act_fin(a * self.up[j])))
+            {
                 cap = cap.max(w);
                 continue;
             }
@@ -1644,7 +1656,7 @@ impl Domain {
                 }
             }
             cap = cap.max(a.abs() * (self.up[j] - self.lo[j]));
-            slack = room(self);
+            (slack, inf) = room(self);
         }
         self.cont_frac = saved_frac;
         if by == 0 {
