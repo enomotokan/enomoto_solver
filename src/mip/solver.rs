@@ -17018,8 +17018,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let (mut rounds, mut found) = (0usize, 0usize);
             let lm_secs = tunable!("ENOMOTO_T_MIP_ROOTFAIL_LM_SECS", 30.0, f64);
             let fj_secs = tunable!("ENOMOTO_T_MIP_ROOTFAIL_FJ_SECS", 2.0, f64);
-            let left = |s: &Self| s.deadline.map_or(f64::INFINITY, |d| d.saturating_duration_since(Instant::now()).as_secs_f64());
-            while !self.time_up() && !crate::cancel::is_cancelled() {
+            // 期限のない求解では、ここで `ENOMOTO_T_MIP_ROOTFAIL_NOTL_SECS` 秒まで (上限がないと終わらない。fuzz_smallcoef の種 380)
+            let end = self.deadline.unwrap_or_else(|| t2 + std::time::Duration::from_secs_f64(tunable!("ENOMOTO_T_MIP_ROOTFAIL_NOTL_SECS", 10.0, f64)));
+            let left = |_: &Self| end.saturating_duration_since(Instant::now()).as_secs_f64();
+            while !self.time_up() && left(self) > 0.0 && !crate::cancel::is_cancelled() {
                 let start = self.incumbent.as_ref().map(|(_, x)| x.clone()).or_else(|| x_lp.clone());
                 if let Some(y) = super::fj::fj2_search_from(p, &lo, &up, start.as_deref(), fj_secs.min(left(self)), seed, None) {
                     if p.is_feasible(&y, 1e-6) && self.try_incumbent(y) {
@@ -19499,7 +19501,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let fb = self.root_fail_bound();
                 // `ENOMOTO_MIP_ROOTFAIL` ([`rootfail`]、既定 `bh`、analysis/shiftreg_20261223): LP の経路の双対からの安全な下界と、
                 // 期限までの LP なしの解探し (主の最初の求解だけ。再スタートの後は [`super::restart_lpfail_nocuts`] に任せる)
-                if rootfail('*') && fb == f64::NEG_INFINITY && !self.params.submip && self.params.restarts == 0 && self.snap.is_none() && !self.time_up() {
+                let first = !self.params.submip && self.params.restarts == 0 && self.snap.is_none() && !self.time_up();
+                // 早い失敗なら、解探しの前に前処理なしで解き直す ([`super::ROOTFAIL_RETRY`])
+                if first && super::ROOTFAIL_RETRY.with(|f| f.get()) == 1 && self.start.elapsed().as_secs_f64() <= 0.05 * self.params.time_limit {
+                    super::ROOTFAIL_RETRY.with(|f| f.set(2));
+                    return self.finish(MipStatus::NotSolved, fb);
+                }
+                if rootfail('*') && fb == f64::NEG_INFINITY && first {
                     let lb = self.rootfail_rescue();
                     let st = if self.time_up() { MipStatus::TimeLimit } else { MipStatus::NotSolved };
                     if let Some(z) = lb {

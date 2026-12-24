@@ -1,5 +1,5 @@
 #!/bin/bash
-# fuzz 一式 (analysis/subcompact_20261224/fuzz.sh と同じ 15 本)。bash fuzz.sh <スレッド数> <NAME=値[,NAME=値]> <腕の名> <python/ の置き場> <ログの置き場> [同時に回す本数 4]
+# fuzz 一式 (analysis/subcompact_20261224/fuzz.sh と同じ 15 本と、smallcoef。smallcoef は末尾の行の bad・unsolved の両方を見る)。bash fuzz.sh <スレッド数> <NAME=値[,NAME=値]> <腕の名> <python/ の置き場> <ログの置き場> [同時に回す本数 4]
 set -u
 T=$1 V=$2; export PYTHONPATH=$4; L=$5/t${T}_$3; J=${6:-4}; mkdir -p $L; cd "$(dirname "$0")/../.."
 for k in $(env | grep -o '^ENOMOTO_[A-Z0-9_]*'); do unset $k; done
@@ -27,4 +27,5 @@ fuzz_genlazy scripts/mip_fuzz_genlazy.py 500 0
 fuzz_symmetric scripts/mip_fuzz_symmetric.py 200 0
 fuzz_components scripts/mip_fuzz_components.py 200 0
 fuzz_mcf scripts/mip_fuzz_mcf.py 200 0
+fuzz_smallcoef analysis/highsfix_20261211/fuzz_smallcoef.py 2000 0 5
 X
