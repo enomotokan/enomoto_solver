@@ -1,14 +1,14 @@
 #!/bin/bash
-# ENOMOTO_T_PRICE_DROP=1 と照合の印をつけて fuzzthreads_20261207/fuzz_default.sh と同じ一式を回す (analysis/lpstall_20261223)。
-# リポジトリの根から: bash analysis/lpstall_20261223/fuzz_suite.sh <スレッド数>
+# ENOMOTO_T_PRICE_DROP=<値> (既定 1) と照合の印をつけて fuzzthreads_20261207/fuzz_default.sh と同じ一式を回す (analysis/lpstall_20261223)。
+# リポジトリの根から: bash analysis/lpstall_20261223/fuzz_suite.sh <スレッド数> [PRICE_DROP の値]
 # 環境変数 ENOMOTO_* は全部外してから回す (既定の道筋)。ログは analysis/fuzzthreads_20261207/fuzz_logs/t<スレッド数>/ (コミットしない)。
 # 各本の始めに thrcheck.py で 2 問だけ回し、Model.solve に渡ったスレッド数を印字する (THREADS-SEEN {スレッド数: 回数})。
 set -u
 cd "$(dirname "$0")/../.."
 for k in $(env | grep -o '^ENOMOTO_[A-Z0-9_]*'); do unset $k; done
-export ENOMOTO_T_PRICE_DROP=1 ENOMOTO_DEBUG_PRICE_DROP_CHECK=1
+V=${2:-1}; export ENOMOTO_T_PRICE_DROP=$V ENOMOTO_DEBUG_PRICE_DROP_CHECK=1
 export ENOMOTO_MIP_THREADS=${1:?スレッド数}
-L=analysis/lpstall_20261223/fuzz_logs/t$ENOMOTO_MIP_THREADS; mkdir -p $L
+L=analysis/lpstall_20261223/fuzz_logs/t$ENOMOTO_MIP_THREADS; [ $V = 1 ] || L=${L}_pd$V; mkdir -p $L
 G="env ENOMOTO_MIP_REL_GAP=1e-9"
 # run 名前 台本 問題数 [残りの引数...]
 run() {
