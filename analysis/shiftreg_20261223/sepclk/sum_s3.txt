@@ -1,0 +1,35 @@
+== sepclk_ab1 / sepclk_def: 問題 58、組 58 (同じ道筋 24)
+比 (秒+10): 0.996 [0.959, 1.032]
+同じ道筋を 1 と数えた比: 1.000 [0.963, 1.035]
+mc11・timtab1・noswot を除いた比: 0.987 [0.949, 1.021]
+解けた数: sepclk_def 53、sepclk_ab1 54
+目的値の食い違い: なし
+大きく動いた問題 (比、既定 状態 秒、案 状態 秒):
+  10teams                種 3 0.50  optimal 26.9  optimal 8.4
+  ran14x18-disj-8        種 3 0.73  time_limit 300.0  optimal 217.3
+  neos5                  種 3 0.79  optimal 21.6  optimal 15.0
+  nw04                   種 3 0.81  optimal 15.1  optimal 10.3
+  roll3000               種 3 0.84  optimal 22.0  optimal 17.0
+  swath1                 種 3 0.86  optimal 21.6  optimal 17.2
+  mas74                  種 3 1.14  optimal 66.8  optimal 77.8
+  timtab1                種 3 1.18  optimal 9.4  optimal 12.9
+  gen-ip002              種 3 1.20  optimal 242.8  optimal 293.6
+  physiciansched6-2      種 3 1.28  optimal 13.7  optimal 20.3
+  mc11                   種 3 1.36  optimal 9.7  optimal 16.7
+  supportcase26          種 3 1.44  optimal 148.7  optimal 219.1
+== log の数え (札ごとの合計)
+  FACEEFF off                  sepclk_def 2  sepclk_ab 0  sepclk_ab1 2
+  FACEEFF 判定                   sepclk_def 5  sepclk_ab 0  sepclk_ab1 2
+  phase 2 の上限                  sepclk_def 0  sepclk_ab 0  sepclk_ab1 0
+  上限で打ち切り                      sepclk_def 0  sepclk_ab 0  sepclk_ab1 0
+  試し after round 1             sepclk_def 18  sepclk_ab 0  sepclk_ab1 17
+  試し full                      sepclk_def 21  sepclk_ab 0  sepclk_ab1 20
+  試し pool stopped early        sepclk_def 5  sepclk_ab 0  sepclk_ab1 5
+  試し unaffordable              sepclk_def 7  sepclk_ab 0  sepclk_ab1 7
+== FACEEFF の判定が出た問題 (ラウンド, 面 本数, 他 本数, 判定)
+  nw04 種 3: def [(0, 2, 2, 'keep'), (1, 5, 2, 'keep'), (2, 4, 3, 'keep'), (3, 2, 3, 'off'), (0, 3, 4, 'off')]; ab1 [(0, 2, 2, 'off'), (0, 1, 3, 'off')]
+== カットの選び方の試しの終わり方が札で違う問題
+  drayage-100-23 種 3: def ((1, 'after round 1'), (1, 'after round 1')); ab1 ((1, 'after round 1'),)
+  flugpl 種 3: def ((2, 'pool stopped early'),); ab1 ((3, 'pool stopped early'),)
+  neos-960392 種 3: def ((1, 'after round 1'),); ab1 ()
+  p0201 種 3: def ((6, 'full'),); ab1 ((1, 'after round 1'),)
