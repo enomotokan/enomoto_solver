@@ -4819,7 +4819,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 選びの式 (数え `ENOMOTO_MIP_DYNCOUNT` の影が同じ式を値を変えて回し直すので、閉じた形にしてある)
             let sel = |me: &mut Self, cands: Vec<Candidate>, max_cuts: usize| -> Vec<Candidate> {
                 if phase2 {
-                let maxpar = tunable!("ENOMOTO_T_MIP_CUT_PHASE2_MAXPAR", 0.3, f64);
+                let maxpar = tunable!("ENOMOTO_T_MIP_CUT_PHASE2_MAXPAR", crate::noconst_pre::or(crate::noconst_pre::Np::Ph2Par, 1.0001, 0.3), f64);
                 me.select_cuts_highs(cands, max_cuts, &x, maxpar)
             } else if ((env_str!("ENOMOTO_MIP_CUTSEL_HIGHS").is_some() || me.pool_part('S')) && !me.cutsel_guard_fc()) || me.cutsel_hscore_force() {
                 // `ENOMOTO_T_CUTSEL_HIGHS_MAXPAR` (平行度の上限): 2026-12-13 から既定は 0.5 (par05、`=0.1` で前の形)。HEAD5 の依頼・利用者の承認、
