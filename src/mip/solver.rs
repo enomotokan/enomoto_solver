@@ -5801,10 +5801,10 @@ pub(super) fn lp_farkas_ratio<L: MipLp>(lp: &L, n: usize) -> f64 {
     farkas_ratio(lp, n, false)
 }
 
-/// 試作 `ENOMOTO_T_MIP_BOUND_ROUND=1` (既定は切、analysis/widecoef_20261224 の 13 節): LP の下界が丸めに埋もれているとき ([`lp_bound_rounded`])、
+/// `ENOMOTO_T_MIP_BOUND_ROUND` (既定 1、`=0` で前の形。analysis/widecoef_20261224 の 13・23 節): LP の下界が丸めに埋もれているとき ([`lp_bound_rounded`])、
 /// その下界で刈らず、LP の値なしで分枝する。整数が全部決まった葉は [`super::refine_fixed`] で解き直して閉じる
 fn bound_round_on() -> bool {
-    tunable!("ENOMOTO_T_MIP_BOUND_ROUND", 0usize, usize) != 0
+    tunable!("ENOMOTO_T_MIP_BOUND_ROUND", 1usize, usize) != 0
 }
 
 /// `BOUND_ROUND` の数え: [ノードの LP の刈りを信用しなかった回数]
@@ -11494,7 +11494,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         st == LpStatus::Infeasible && lpinf_check_on() && self.lp_infeasible_marginal() || self.bound_untrusted(st)
     }
 
-    /// 試作 `ENOMOTO_T_MIP_BOUND_ROUND` ([`lp_bound_round`]): 直前の LP が打ち切り値に届いた (`ObjectiveBound`、または最適で値が刈りの上限以上) が、
+    /// `ENOMOTO_T_MIP_BOUND_ROUND` ([`lp_bound_round`]): 直前の LP が打ち切り値に届いた (`ObjectiveBound`、または最適で値が刈りの上限以上) が、
     /// その下界に乗る丸めの量が目的値の許容を越えていて、刈る根拠にならないか
     fn bound_untrusted(&self, st: LpStatus) -> bool {
         bound_round_on()
@@ -29189,7 +29189,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 整数列がすべて固定された葉: 分けられない。`ENOMOTO_MIP_LEAF_FRESH` (試作) なら、定義域の境界と同じ行で一から作った LP を
             // 解いて葉を閉じてみる (analysis/notsolved_20261122)。閉じられなければ未解決 (最後に NotSolved)
             LEAF_NOLP[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            // 試作 `ENOMOTO_T_MIP_BOUND_ROUND`: 整数を決めた解き直しで葉を閉じてみる
+            // `ENOMOTO_T_MIP_BOUND_ROUND`: 整数を決めた解き直しで葉を閉じてみる
             let x0: Vec<f64> = (0..self.p.n).map(|j| if self.p.is_int[j] { self.dom.lo[j] } else { 0.0 }).collect();
             if bound_round_on() && !self.leaf_still_open(&x0) {
                 return None;
