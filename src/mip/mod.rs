@@ -4973,6 +4973,9 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             // 前処理が時間の上限を過ぎていれば ([`presolve_stop`]) 対称性を探さない (止めを見ず、遅い機械で 3 秒ほどかかっていた:
             // cryptanalysiskb128n5obj14、analysis/overrun_crypt_20261101.md。残り時間がないので求解はすぐ時間切れで終わる)
             let sym_late = presolve_stop();
+            if sym_late && !params.submip {
+                overrun::mark("presolve returned past the deadline");
+            }
             if sym_late && params.verbose {
                 eprintln!("MIP: symmetry: skipped (the presolve passed the time limit, {:.2}s)", t_pre.elapsed().as_secs_f64());
             }
@@ -7731,6 +7734,12 @@ pub(super) fn presolve_secs_left() -> Option<f64> {
 pub(crate) fn presolve_stop() -> bool {
     // 試作 `HYBRID` の `e`: 1 スレッドの副の流れの時分けの呼び口 ([`sideflow`])
     crate::cancel::poll_yield();
+    presolve_stop_quiet()
+}
+
+/// [`presolve_stop`] から副の流れの呼び口 ([`crate::cancel::poll_yield`]) を除いたもの。前から止めを見ていなかった段に後から足す見張り
+/// (LIFTSPP など) はこちらを使う: 呼び口の回数が変わると `HYBRID` の `e` の時分けが変わるので、期限の内側の道筋を変えないように
+pub(crate) fn presolve_stop_quiet() -> bool {
     (crate::cancel::halted() || crate::ticks::over() || PRESOLVE_DEADLINE.with(|d| d.get()).is_some_and(|d| std::time::Instant::now() >= d)) && env_str!("ENOMOTO_MIP_NO_PRESOLVE_STOP").is_none()
 }
 
@@ -11934,6 +11943,7 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
             proprow::split(prob, verbose);
         }
         let (r, eq, fx, tg) = prelcg::probe_replace(prob, verbose);
+        overrun::late("PRELCG P");
         // `ENOMOTO_MIP_LIFTSPP` ([`liftspp::lift`]、既定 `m` = min-max の形の行だけ。`=0`・`off` で切): プロービングの含意と集合詰めの行で行を持ち上げ、そろった行を平行な行の併合で 1 本にする
         if liftspp::cut_mode() && r != Some(false) {
             // 試作 `ENOMOTO_MIP_LIFTSPP=c` ([`liftspp::cut_mode`]): 行は書き換えず、持ち上げた行をカットとして溜める (前処理の後に写して求解のカットプールへ)
@@ -11945,13 +11955,22 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
             // 試作 `ENOMOTO_MIP_LIFTSPP=lp` ([`liftspp::lp_gate`]): 持ち上げの前後で LP を解き、LP の値が上がらなければ持ち上げを捨てる
             let gate = liftspp::lp_gate().then(|| (prob.rows.clone(), prob.row_lo.clone(), prob.row_up.clone(), prob.cols.clone(), prob.m, prob.nnz));
             let (lr, _) = liftspp::lift(prob, verbose);
+            overrun::late("LIFTSPP");
             let z0 = if gate.is_some() && lr > 0 {
                 let g = gate.as_ref().unwrap();
                 liftspp::lp_value(&prob.col_lo, &prob.col_up, &prob.cost, &g.0, &g.1, &g.2)
             } else {
                 None
             };
-            if lr > 0 {
+            // 前処理の期限・止めの合図を過ぎていれば、持ち上げた後の平行な行の併合と列の作り直しはしない ([`liftspp::lift`] が列は
+            // 作り直してある。併合は省いても正しい)。uc720-7-4-4-8 の 4T で、期限の直前に終わった持ち上げの後のこの併合が 3.4 秒回っていた
+            // (analysis/infeas_20261224/README.md 8 節)。期限の内側では何も変えない
+            if lr > 0 && presolve_stop_quiet() {
+                overrun::guard();
+                if verbose {
+                    eprintln!("MIP: LIFTSPP: past the presolve deadline or the stop signal; the parallel rows after the lifting are not merged");
+                }
+            } else if lr > 0 {
                 let m0 = prob.rows.len();
                 let merged = merge_parallel_rows(&mut prob.rows, &mut prob.row_lo, &mut prob.row_up);
                 prob.m = prob.rows.len();

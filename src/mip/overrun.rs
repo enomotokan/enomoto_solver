@@ -9,6 +9,9 @@ use std::time::Instant;
 
 const CAP: usize = 64;
 
+/// 前処理の期限を見る見張り ([`guard`]) が働いた回数と、そのうち前処理の期限の前に (止めの合図・手間の時計で) 働いた回数
+static GUARD: [std::sync::atomic::AtomicUsize; 2] = [std::sync::atomic::AtomicUsize::new(0), std::sync::atomic::AtomicUsize::new(0)];
+
 static STATE: Mutex<Option<(Instant, Vec<(String, f64)>)>> = Mutex::new(None);
 
 /// 外側の求解の始めに呼ぶ (前の求解の印を捨てる)
@@ -33,10 +36,34 @@ pub(crate) fn mark(what: &str) {
 /// 外側の求解の終わりに呼ぶ: `secs` (求解の秒) が `limit` を閾値より越えていれば、印を 1 行で出す。印は捨てる
 pub(crate) fn end(secs: f64, limit: f64, status: &dyn std::fmt::Debug) {
     let marks = STATE.lock().ok().and_then(|mut g| g.take()).map(|(_, v)| v).unwrap_or_default();
+    let g = [GUARD[0].swap(0, std::sync::atomic::Ordering::Relaxed), GUARD[1].swap(0, std::sync::atomic::Ordering::Relaxed)];
+    if g[0] > 0 {
+        eprintln!("MIP: LATEGUARD: the presolve deadline guards fired {} times ({} before the presolve deadline)", g[0], g[1]);
+    }
     let thr = tunable!("ENOMOTO_T_MIP_OVERRUN_WARN", 2.0, f64);
     if !(limit.is_finite() && secs > limit + thr) {
         return;
     }
     let s: Vec<String> = marks.iter().map(|(w, t)| format!("{w} {t:.2}")).collect();
     eprintln!("MIP: WARNING: OVERRUN {:?} returned {:.2}s after the time limit ({secs:.2}s of {limit:.2}s); marks [{}]", status, secs - limit, s.join(", "));
+}
+
+/// 前処理の段の終わりの印: この求解の前処理の期限 ([`super::presolve_secs_left`]) を過ぎてから終わった段だけ印を置く
+/// (期限の内側では何もしない。サブ MIP (`SUBMIP_DEPTH` > 0) の中でも置かない)。どの段が期限を見ずに回り続けたかを OVERRUN の行で分けるため
+pub(crate) fn late(what: &str) {
+    if super::heuristics::SUBMIP_DEPTH.with(|d| d.get()) != 0 {
+        return;
+    }
+    if super::presolve_secs_left() == Some(0.0) {
+        mark(what);
+    }
+}
+
+/// 後から足した前処理の期限の見張り (LIFTSPP・PRELCG P の後片付け) が働いたときに呼ぶ。期限の内側の道筋を変えていないかを
+/// 確かめるために数える ([`end`] が 1 行で出す。働かなければ何も出さない)
+pub(crate) fn guard() {
+    GUARD[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if super::presolve_secs_left() != Some(0.0) {
+        GUARD[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
 }
