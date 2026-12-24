@@ -1,0 +1,15 @@
+fuzz_tiny rc=0 詰めた 319 照合ok 163 BAD 0 panic 0 | bad 0 of 400 time 5.1 (strict 29: 値の一致だけの以前の判定) refbad 1
+fuzz_highs rc=0 詰めた 29 照合ok 11 BAD 0 panic 0 | bad 0 of 300 time 7.4
+fuzz_tiny2 rc=0 詰めた 369 照合ok 205 BAD 0 panic 0 | bad 0 of 400 time 5.1 (strict 30: 値の一致だけの以前の判定) refbad 1
+fuzz_objint rc=0 詰めた 0 照合ok 0 BAD 0 panic 0 | bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 123 new step 90 new step and nodes>0 2 c range with width 21 c and nodes>0 0 time 55.7
+fuzz_objint2 rc=0 詰めた 0 照合ok 0 BAD 0 panic 0 | bad 0 of 1000 status {'optimal': 971, 'infeasible': 29} with nodes>0 122 new step 83 new step and nodes>0 1 c range with width 19 c and nodes>0 0 time 56.9
+fuzz_slack rc=0 詰めた 0 照合ok 0 BAD 0 panic 0 | done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+fuzz_rcbig rc=0 詰めた 458 照合ok 259 BAD 0 panic 0 | bad 0 of 1000 time 15.7
+fuzz_bigbound rc=0 詰めた 570 照合ok 303 BAD 0 panic 0 | bad 0 of 2000 (problems with a 9.2e17 bound 1748 ) time 40.0
+fuzz_clique rc=0 詰めた 1163 照合ok 615 BAD 0 panic 0 | bad 0 of 500 time 21.2
+fuzz_fixed_charge rc=0 詰めた 4 照合ok 0 BAD 0 panic 0 | bad 0 of 500 {'optimal': 363, 'infeasible': 137} time 12.2
+fuzz_symmetric rc=0 詰めた 94 照合ok 69 BAD 0 panic 0 | bad 0 of 200 time 5.0
+fuzz_slack2 rc=0 詰めた 0 照合ok 0 BAD 0 panic 0 | done 1000 (seeds 5000..5999): mismatches 0, HiGHS statuses {'Infeasible': 655, 'Unbounded': 3, 'Primal infeasible or unbounded': 102, 'Optimal': 240}
+fuzz_components rc=0 詰めた 349 照合ok 236 BAD 0 panic 0 | bad 0 of 200 statuses {'optimal': 150, 'infeasible': 50} time 8.3
+fuzz_genlazy rc=0 詰めた 1572 照合ok 1052 BAD 0 panic 0 | bad 0 of 500 time 26.0
+fuzz_mcf rc=0 詰めた 272 照合ok 136 BAD 0 panic 0 | bad 0 of 200 {'optimal': 189, 'infeasible': 11} time 17.3
