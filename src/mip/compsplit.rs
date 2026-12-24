@@ -491,7 +491,7 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
                 // 時間の上限は、この成分を解き始める時点の外側の残り (壁時計の安全網。止まる点は手間の予算 `b` で決まる)。段の始めの残り `wall` を
                 // そのまま渡すと、後から始まる成分 (スレッドより成分が多いとき) が外側の上限を越えた (cygnet の 4T・60 秒で 81 秒、
                 // analysis/hybrid_20261202 41 節)。時間の割合で決まる量の基準 (`tl_base`) は段の始めの残りのまま (スレッド数によらない)
-                let child = MipParams { time_limit: wall_left(t0), tl_base: wall, threads: 1, restarts: 0, cutoff: f64::INFINITY, node_limit, ..params };
+                let child = MipParams { time_limit: wall_left(t0), tl_base: wall, threads: 1, restarts: 0, cutoff: f64::INFINITY, node_limit, chain_id: super::origchk::child_id(params.chain_id), ..params };
                 // 1 スレッドの成分の求解の LP の設定 ([`super::solve_mip`] が 1 スレッドで置くものと同じ)
                 let prev = LpTls { race: 1, seq: crate::simplex::mip_lp::g5seq_on() }.install();
                 // 全体の暫定解の記録で、このスレッドの値がどの成分のものかを分かるようにする
@@ -519,7 +519,7 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
                 // cygnet の 1T 60 秒では 6 成分のうち 2 つしか根に入れず、暫定解もそろわなかった。analysis/components_20261201)
                 let whole = val().is_some_and(|v| v.contains('w'));
                 let budget = if phase == 0 && whole { wall_left(t0) } else { share };
-                let child = MipParams { time_limit: budget, tl_base: if whole || super::solver::det1t_left().is_some() { share_base } else { budget }, restarts: 0, cutoff: f64::INFINITY, node_limit, ..params };
+                let child = MipParams { time_limit: budget, tl_base: if whole || super::solver::det1t_left().is_some() { share_base } else { budget }, restarts: 0, cutoff: f64::INFINITY, node_limit, chain_id: super::origchk::child_id(params.chain_id), ..params };
                 // 根だけの段は一時停止できる形で解き (根の処理を終えて木に入るところで止まって待つ)、次の段はその続きから解く
                 // (根の LP・カット・暫定解を持ったまま。解き直すと根の処理を繰り返す)
                 cur(c);
@@ -633,7 +633,7 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
                         eprintln!("MIP: COMPSPLIT: the copied solution is infeasible in component {d}; solving it separately");
                     }
                     let left = wall_left(t0);
-                    let child = MipParams { time_limit: left, tl_base: left, restarts: 0, cutoff: f64::INFINITY, ..params };
+                    let child = MipParams { time_limit: left, tl_base: left, restarts: 0, cutoff: f64::INFINITY, chain_id: super::origchk::child_id(params.chain_id), ..params };
                     cur(d);
                     rd = solve_child(&comps[d].sub, child, None, None).0;
                 }
