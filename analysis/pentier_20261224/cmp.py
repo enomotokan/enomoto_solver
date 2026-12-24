@@ -6,6 +6,7 @@ inc = [起動からの実時間, 目的値, 出どころ] (成分に分けた問
 P58=1: そのうち pen の行がある問題だけを def・p・nolp で → res_p58.jsonl (残りは試作のコードを通らず道が同じ)。環境変数 ARMS=def,p,nolp で腕を絞る。
 P58=1 では腕の順は問題ごとに入れ替える。
 環境変数 TH=4 なら 4 スレッドで 1 問ずつ → res_cmp_t4.jsonl・res_p58_t4.jsonl。WT = ビルド済みの作業木 (省けば ../es_pen)。
+TAG=名前: 出力とログの名前に足す (版や組を分ける。例 TAG=_w → res_cmp_w.jsonl)。
 viol・intv・dobj = 返した解を元の MPS で確かめた違反・整数からのずれ・目的値の差 (w.py)。"""
 import atexit, json, os, re, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
@@ -22,10 +23,10 @@ if P58: os.environ.setdefault("ARMS", "nolp" if SCAN else "def,p,nolp"); GOOD = 
 if P58 == "1": GOOD = [r["problem"] for r in map(json.loads, open(D / "res_p58scan.jsonl")) if r["pen"]]
 if os.environ.get("ARMS"): ARMS = {k: ARMS[k] for k in os.environ["ARMS"].split(",")}
 if __name__ == "__main__":
-    SEED = A[1]; TH = os.environ.get("TH", "1"); TL = int(os.environ.get("TL", "90" if SCAN else "300")); PS = A[2:] or GOOD + RISK + INF
+    SEED = A[1]; TH = os.environ.get("TH", "1"); TAG = os.environ.get("TAG", ""); TL = int(os.environ.get("TL", "90" if SCAN else "300")); PS = A[2:] or GOOD + RISK + INF
     if V.MARK.exists(): sys.exit("ほかの計測中")
     V.MARK.write_text(f"pid {os.getpid()}\nwhat gapnow pentier cmp\n"); atexit.register(lambda: V.MARK.unlink(missing_ok=True))
-    WT = Path(os.environ.get("WT") or V.ROOT.parent / "es_pen").resolve(); W = V.FULL / "pentier"; W.mkdir(parents=True, exist_ok=True); O = D / ("res_p58scan.jsonl" if SCAN else "res_p58.jsonl" if P58 else "res_cmp.jsonl").replace(".jsonl", ".jsonl" if TH == "1" else f"_t{TH}.jsonl")
+    WT = Path(os.environ.get("WT") or V.ROOT.parent / "es_pen").resolve(); W = V.FULL / "pentier"; W.mkdir(parents=True, exist_ok=True); O = D / ("res_p58scan.jsonl" if SCAN else "res_p58.jsonl" if P58 else "res_cmp.jsonl").replace(".jsonl", TAG + (".jsonl" if TH == "1" else f"_t{TH}.jsonl"))
     so = next((WT / 'python/enomoto_solver').glob('_core*.so'))
     if so.read_bytes() != (WT / 'target/release/lib_core.so').read_bytes(): sys.exit('.so が target/release と違う')
     env = {k: v for k, v in V.env0.items() if not k.startswith("ENOMOTO_")}; env.update(PYTHONPATH=str(WT / "python"), ENOMOTO_MIP_LOG="1", ENOMOTO_T_MIP_SEED=SEED)
@@ -34,7 +35,7 @@ if __name__ == "__main__":
         t0 = time.time(); inc = []; pen = []; en = dict(env, **({"ENOMOTO_MIP_PENTIER": ARMS[a]} if ARMS[a] else {}))
         q = subprocess.Popen([sys.executable, str(D / "w.py"), str(f), str(TL), TH], env=en, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", cwd="/")
         out = []; th = threading.Thread(target=lambda: out.append(q.stdout.read())); th.start()
-        with open(W / f"{p}_{a}_s{SEED}_t{TL}{"" if TH == "1" else "_th" + TH}.err", "w") as g:
+        with open(W / f"{p}_{a}_s{SEED}_t{TL}{TAG}{"" if TH == "1" else "_th" + TH}.err", "w") as g:
             for l in q.stderr:
                 w = time.time() - t0; g.write(f"[{w:8.2f}] {l}"); m = re.match(r"MIP: new incumbent (\S+) at node (\d+) .*\[(.*)\]", l)
                 if m: inc.append([round(w, 2), float(m[1]), m[3]])
