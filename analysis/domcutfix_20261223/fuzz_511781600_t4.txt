@@ -1,0 +1,67 @@
+rowidx: drops 0, with nets at solve 0, violated 0
+check: 0 solutions, violated 0
+== fuzz_tiny (t4): benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0 | THREADS-SEEN {4: 2} | rc=0 | bad 0 of 400 time 6.7 (strict 29: 値の一致だけの以前の判定) refbad 1
+rowidx: drops 0, with nets at solve 0, violated 0
+check: 0 solutions, violated 0
+== fuzz_highs (t4): scripts/mip_fuzz_vs_highs.py 300 0 | THREADS-SEEN {4: 2} | rc=0 | bad 0 of 300 time 8.9
+rowidx: drops 0, with nets at solve 0, violated 0
+check: 0 solutions, violated 0
+== fuzz_slack (t4): analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 0 | THREADS-SEEN {4: 2} | rc=0 | 
+rowidx: drops 0, with nets at solve 0, violated 0
+check: 0 solutions, violated 0
+== fuzz_tiny2 (t4): benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 1000 | THREADS-SEEN {4: 2} | rc=0 | bad 0 of 400 time 7.0 (strict 30: 値の一致だけの以前の判定) refbad 1
+rowidx: drops 0, with nets at solve 0, violated 0
+check: 0 solutions, violated 0
+== fuzz_objint (t4): analysis/objint_20261112/fuzz_objint.py 1000 0 | THREADS-SEEN {4: 2} | rc=0 | bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 63 new step 91 new step and nodes>0 0 c range with width 21 c and nodes>0 0 time 96.1
+rowidx: drops 0, with nets at solve 0, violated 0
+check: 0 solutions, violated 0
+== fuzz_slack2 (t4): analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 5000 | THREADS-SEEN {4: 2} | rc=0 | 
+rowidx: drops 0, with nets at solve 0, violated 0
+check: 0 solutions, violated 0
+== fuzz_objint2 (t4): analysis/objint_20261112/fuzz_objint.py 1000 5000 | THREADS-SEEN {4: 2} | rc=0 | bad 0 of 1000 status {'optimal': 971, 'infeasible': 29} with nodes>0 60 new step 80 new step and nodes>0 1 c range with width 19 c and nodes>0 0 time 106.1
+rowidx: drops 0, with nets at solve 6, violated 0
+check: 0 solutions, violated 0
+== fuzz_rcbig (t4): analysis/prelcg_20261206/fuzz_rcbig.py 1000 0 big | THREADS-SEEN {4: 2} | rc=0 | bad 0 of 1000 time 22.6
+rowidx: drops 0, with nets at solve 7, violated 0
+check: 0 solutions, violated 0
+== fuzz_bigbound (t4): scripts/mip_fuzz_bigbound.py 1000 0 | THREADS-SEEN {4: 4} | rc=0 | bad 0 of 2000 (problems with a 9.2e17 bound 1748 ) time 56.7
+rowidx: drops 0, with nets at solve 11, violated 0
+check: 0 solutions, violated 0
+== fuzz_clique (t4): scripts/mip_fuzz_clique.py 500 0 | THREADS-SEEN {4: 2} | rc=0 | bad 0 of 500 time 26.2
+rowidx: drops 1, with nets at solve 3, violated 0
+check: 0 solutions, violated 0
+== fuzz_fixed_charge (t4): scripts/mip_fuzz_fixed_charge.py 500 0 | THREADS-SEEN {4: 2} | rc=0 | bad 0 of 500 {'optimal': 363, 'infeasible': 137} time 14.9
+rowidx: drops 0, with nets at solve 2, violated 0
+check: 58 solutions, violated 0
+== fuzz_symmetric (t4): scripts/mip_fuzz_symmetric.py 200 0 | THREADS-SEEN {4: 2} | rc=0 | bad 0 of 200 time 10.4
+rowidx: drops 0, with nets at solve 2, violated 0
+check: 86 solutions, violated 0
+== fuzz_components (t4): scripts/mip_fuzz_components.py 200 0 | THREADS-SEEN {4: 2} | rc=0 | bad 0 of 200 statuses {'optimal': 150, 'infeasible': 50} time 15.7
+rowidx: drops 0, with nets at solve 45, violated 0
+check: 0 solutions, violated 0
+== fuzz_genlazy (t4): scripts/mip_fuzz_genlazy.py 500 0 | THREADS-SEEN {4: 2} | rc=0 | bad 0 of 500 time 55.5
+rowidx: drops 64, with nets at solve 87, violated 0
+check: 2 solutions, violated 0
+== fuzz_mcf (t4): scripts/mip_fuzz_mcf.py 200 0 | THREADS-SEEN {4: 2} | rc=0 | bad 0 of 200 {'optimal': 189, 'infeasible': 11} time 30.6
+rowidx: drops 0, with nets at solve 0, violated 0
+check: 167 solutions, violated 0
+== fuzz_symmetric2 (t4): scripts/mip_fuzz_symmetric.py 400 5000 | THREADS-SEEN {4: 2} | rc=0 | bad 0 of 400 time 24.6
+rowidx: drops 0, with nets at solve 0, violated 0
+check: 1 solutions, violated 0
+== fuzz_sym_infeas (t4): scripts/mip_fuzz_sym_infeas.py 500 0 | THREADS-SEEN {4: 2} | rc=0 | bad 0 of 500 infeasible 258 time 17.7
+rowidx: drops 0, with nets at solve 12, violated 0
+check: 0 solutions, violated 0
+== fuzz_binpack (t4): scripts/mip_fuzz_binpack.py 300 0 | THREADS-SEEN {4: 2} | rc=0 | bad 0 of 300 {'infeasible': 84, 'optimal': 216} time 30.5
+rowidx: drops 123, with nets at solve 3, violated 0
+check: 210 solutions, violated 0
+== fuzz_symeq1 (t4): scripts/mip_fuzz_symeq.py 600 0 | THREADS-SEEN {4: 2} | rc=0 | bad 0 of 600 time 33.0
+rowidx: drops 74, with nets at solve 1, violated 0
+check: 183 solutions, violated 0
+== fuzz_symeq2 (t4): scripts/mip_fuzz_symeq.py 200 0 2 | THREADS-SEEN {4: 2} | rc=0 | bad 0 of 200 time 20.3
+rowidx: drops 0, with nets at solve 0, violated 0
+check: 60 solutions, violated 0
+== fuzz_rowcost2 (t4): scripts/mip_fuzz_symmetric.py 200 0 2 | THREADS-SEEN {4: 2} | rc=0 | bad 0 of 200 time 8.8
+
+real	5m17.949s
+user	16m2.375s
+sys	0m55.750s
