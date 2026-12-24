@@ -76,6 +76,7 @@ pub(crate) mod fj;
 pub(crate) mod localmip;
 pub(crate) mod lsunify;
 pub(crate) mod fjsub;
+mod heurbal;
 mod heuristics;
 pub(crate) mod origchk;
 pub(crate) mod outcome_pre;
@@ -1327,6 +1328,7 @@ fn solve_mip_inner(
     // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 外側の求解で、写し 1 つの見積りと木の従のスレッドの予定の本数を置く
     if !params.submip {
         crate::memguard::begin(p.m, p.n, p.nnz, params.threads.saturating_sub(1));
+        heurbal::begin();
         // `ENOMOTO_MIP_MEMCAP` の段階 3 で止めたかの印を戻す (返す状態を `memory_limit` にするかに使う)
         solver::MEMCAP_STOPPED.store(false, std::sync::atomic::Ordering::Relaxed);
     }
@@ -1439,13 +1441,24 @@ fn solve_mip_inner(
     };
     // 係数の範囲が広い問題の「実行不能」は、元の問題の上の厳密な伝播 (丸めを外向きに取る) で証明できなければ、前処理なしで解き直して確かめる
     // ([`unproved_infeasible`]。前処理の代入・境界の締めの丸めが増幅され、実行可能な問題を閉じることがある。analysis/widecoef_20261224)
-    if !params.submip && env_str!("ENOMOTO_MIP_NO_PRESOLVE").is_none() && r.status == MipStatus::Infeasible && r.x.is_none() && !params.cutoff.is_finite() && unproved_infeasible(pr) {
+    // 試験用 `ENOMOTO_MIP_DEBUG_INFCHK_FORCE` (analysis/infeas_20261224): 1 回目の答えが誤って「実行不能」だったものとして、必ず解き直す
+    // (解き直しだけで正しい答えに着くかの fuzz 用)
+    let force = !params.submip && env_str!("ENOMOTO_MIP_DEBUG_INFCHK_FORCE").is_some();
+    if force || !params.submip && env_str!("ENOMOTO_MIP_NO_PRESOLVE").is_none() && r.status == MipStatus::Infeasible && r.x.is_none() && !params.cutoff.is_finite() && unproved_infeasible(pr) {
         if params.verbose {
             eprintln!("MIP: INFCHK: the infeasibility is not proved on the original wide-range problem: solving again without presolve ({:.2}s)", t_entry.elapsed().as_secs_f64());
         }
         let _careful = domain::Careful::new();
         prelcg::forget();
-        r = dispatch_np(pr, left(params.time_limit));
+        // 試作 `ENOMOTO_MIP_INFCHK_NOHEUR`: 解のない間の根の解探しを省いて解き直す。証明にも最適にも着かなければ (葉の際どい LP を「結論なし」に
+        // するので、解探しがないと解を持たないまま木が尽きることがある。scripts/lp_fuzz_wide.py の MIP の種 212・274)、省かずにもう 1 度解く
+        r = solver::with_infchk_noheur(|| dispatch_np(pr, left(params.time_limit)));
+        if solver::infchk_noheur_on() && r.status == MipStatus::NotSolved {
+            if params.verbose {
+                eprintln!("MIP: INFCHK_NOHEUR: no conclusion without the root heuristics: solving again with them ({:.2}s)", t_entry.elapsed().as_secs_f64());
+            }
+            r = dispatch_np(pr, left(params.time_limit));
+        }
     }
     if let (Some((_, pairs)), Some(x)) = (&vub, r.x.as_mut()) {
         for &(j, y, _) in pairs {
