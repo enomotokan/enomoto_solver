@@ -2836,6 +2836,27 @@ impl Drop for LuClockLog {
     }
 }
 
+/// 診断 `ENOMOTO_DEBUG_LB_BAD` (analysis/tickscan_20261224 の 3 節、道筋は変えない): 下界を -inf にする列 (境界が無限の側に被約費用が向く列)
+/// を、構造の列とスラックに分けて数え、大きい順に 5 本を出す
+fn lb_bad_report(std: &StdForm, basis: &[usize], y: &[f64]) {
+    let ymax = y.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+    let tiny = 1e-9 * (1.0 + ymax);
+    let n = std.n_total - std.n_rows;
+    let basic: crate::fixhash::HashSet<usize> = basis.iter().copied().collect();
+    let mut v: Vec<(f64, usize)> = Vec::new();
+    for j in 0..std.n_total {
+        let d = std.c[j] - std.cols.col(j).iter().map(|&(i, a)| a * y[i]).sum::<f64>();
+        if (d > tiny && !std.lb[j].is_finite()) || (d < -tiny && !std.ub[j].is_finite()) {
+            v.push((d, j));
+        }
+    }
+    v.sort_by(|a, b| b.0.abs().total_cmp(&a.0.abs()));
+    let ns = v.iter().filter(|x| x.1 < n).count();
+    let nb = v.iter().filter(|x| basic.contains(&x.1)).count();
+    let top: Vec<String> = v.iter().take(5).map(|&(d, j)| format!("{}{} d={d:.2e} [{}, {}]{}", if j < n { "x" } else { "row " }, if j < n { j } else { j - n }, std.lb[j], std.ub[j], if basic.contains(&j) { " basic" } else { "" })).collect();
+    eprintln!("LB_BAD ymax {ymax:.3e} tiny {tiny:.1e}: structural {ns} slack {} (basic {nb}); {}", v.len() - ns, top.join("; "));
+}
+
 /// 今の基底の双対 `y = B^{-T} c_B` (真の費用) から、元の問題の最適値の下界
 /// `L(y) = b·y + Σ_j min_{l_j <= x_j <= u_j} (c - A^T y)_j x_j` を計算する。どの `y` でも正しい下界で、
 /// 無限の境界の向きに有意な被約費用がある列があれば `-inf` (使えない)。
@@ -2869,6 +2890,9 @@ fn lower_bound_from_basis(std: &StdForm, basis: &[usize], lu: &sparse_lu::FtLu) 
     lu.solve_transpose_into(&cb, &mut scratch, &mut y);
     // 打ち切りで止めたときに双対証明に使えるよう、この双対を残す
     BOUND_DUALS.with(|b| b.borrow_mut().clone_from(&y));
+    if env_str!("ENOMOTO_DEBUG_LB_BAD").is_some() {
+        lb_bad_report(std, basis, &y);
+    }
     let ymax = y.iter().fold(0.0f64, |a, v| a.max(v.abs()));
     let tiny = 1e-9 * (1.0 + ymax);
     let mut lb: f64 = std.b.iter().zip(&y).map(|(b, y)| b * y).sum();
