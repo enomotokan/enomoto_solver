@@ -15077,3 +15077,28 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - `compsplit` は目的値の定数を成分の子に渡さず、子の許容 1e-9 |z| が打ち消し合う前の大きさ (4.6e10 → 46) になっていた (lp_fuzz_wide の種 5155)。
   許容が厳しくなるときだけ、定数とほかの成分の値を子の目的の定数として渡す (`ENOMOTO_MIP_COMPSCALE=0` で前の形)。
 - P58 は 58 問中 56 問が同じ道筋。どちらも 0.3.1 で再現する。詳細は `analysis/wrongans_20261224/README.md`。
+
+## 2026-12-24: カットの決め打ちの値を 11 個なくす (`ENOMOTO_MIP_RMCUT` を既定に。`=0`・`off` で前の形。利用者の承認 2026-12-25「既定化」、HEAD5 から伝達)
+
+- 目的: 速くするためでなく、速さを保って決め打ちの値を減らすため (利用者の方針「なくせる値はギリギリまでなくして成果型にしたい」)。
+- 中身 (`src/mip/rmcut.rs`):
+  - 本数の上限をなくす: `PATH_STARTS` 1000・`NODE_FC_PATH_STARTS` 1000・`MCF_MAX_AGGS` 400・`ROOT_CUT_HIGHS_MAX_CUTS` 1000・`CLIQUE_MAX` 100・`NODE_TAB_ROWS` 50・`NODE_MAX_CUTS` 20。
+    元の行の数や LP の行の空きによる上限は残る。
+  - 判定をなくす: `NODE_CUT_ADAPT_DENSITY` 10 (ノードのカットが密なら分離を止める。`TREE_SEP_DENSITY_COLS` 0.05 も使わなくなる)・`CUT_MIN_ROUNDS` 8。
+  - ほかの値にそろえる: `FC_ROW_FRAC` 0.7 → ノードの側と同じ 0.5、`NODECNT_ROOT_PATH` 5 → 1。
+  - 前の形に戻す口を残すので、元の値はコードに残っている。
+- 根拠 (analysis/dynparam_20261223/remove_cuts.md の 3 節、P58・300 秒、(秒+10) の幾何平均の比、束 ÷ 前の既定、版 f2acf5a2c):
+  - 1T 種 3・4 (11 個の形、組み立てた値): 0.994 [0.971, 1.012]、解けた数 96 → 96。
+  - 4T 種 3 (11 個の形): 0.999 [0.959, 1.040]、解けた数 52 → 53。
+  - 4T 種 1・2 は **12 個の形** (`PATH_AGG_MAX_ROW_LEN` も外した形) の値で、0.981 [0.945, 1.011]、解けた数 102 → 103。
+  - 目的値の食い違いなし。難しい 20 問 (12 個の形) でも暴走・crash なし。
+- **悪くなる所:** mzzv11 (1T) が 104 → 137 秒。roll3000 の 1T 種 4 が 45 → 75 秒 (種 1〜4 の比は 1.10)。4T 種 3 で supportcase26 168 → 300 秒弱、gen-ip054 122 → 211 秒 (1 本だけ)。
+- 外さなかった値: `PATH_AGG_MAX_ROW_LEN` 500 は、外すと roll3000 が 1.61 倍遅い。
+- 測っていないこと: P58 と難しい 20 問の外の問題。同じ日に既定になった分枝の束 (RMB5)・サブ MIP の固定列の除去 (SUBCOMPACT) と合わせたときの速さ。
+- 確かめ (`analysis/dynparam_20261223/remove_cuts/default/`):
+  - check_default: mik-250-20-75-4 のノード数が 5669 → 5295 (目的値は同じ。2 回解いて同じ) なので `ref_default.json` を書き直した。ほかの 5 問は一致。`=0` は前の基準と全部一致。
+  - 1T の決定性: 20 問 × 2 回で、状態・ノード数・目的値・下界が全部一致。環境変数で組んだ計測の形 (`ENOMOTO_MIP_RMCUT=0` + 11 個) とも全部一致 (`res_det.jsonl`)。
+  - 4T: 同じ 20 問が全部解けて、目的値は 1T と同じ。
+  - fuzz 一式 1T・4T の 30 本: rc 0・bad 0・食い違い 0 (`fuzz_t{1,4}.txt`)。refbad は fuzz_tiny の既知の 1 件ずつ。短い時間の上限の fuzz (400 問) も 1T・4T とも bad 0 (`fuzz_timelimit.txt`)。
+  - cargo test (push_checked)。
+- 戻すとき: `ENOMOTO_MIP_RMCUT=0`。

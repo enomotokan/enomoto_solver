@@ -12713,13 +12713,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// 効き目で続けるノードの分離を止めるほどカットが密か: ノードで加えたカットの非零の数の指数移動平均が、元の行の平均の
-    /// `ENOMOTO_T_MIP_NODE_CUT_ADAPT_DENSITY` 倍 (既定 10、0 なら判定しない) を超えるか。密なら効き目で続ける分離をやめ、
+    /// `ENOMOTO_T_MIP_NODE_CUT_ADAPT_DENSITY` 倍を超えるか (既定 0 = 判定しない、[`super::rmcut`]。前の形は 10)。密なら効き目で続ける分離をやめ、
     /// 既定の深さの規則だけで分離する (ノードの分離はどれもこの平均を更新するので、疎に戻れば再び続ける)。密なカットは加えた後のすべてのノードの LP を
     /// 重くする (qiu: 元の行 3.5 非零に対しカット 300〜390 非零、rout: 7.3 に対し 140〜160。neos-911970 は 32 に対し 19)。
     /// 分離の時間 (`..._FRAC`) にはこの LP の重さが入らず、伸び (`..._GAIN`) は qiu の方が neos-911970 より大きいので、
     /// 費用の側をカットの密度で見る
     pub(super) fn nca_dense(&mut self) -> bool {
-        let r = tunable!("ENOMOTO_T_MIP_NODE_CUT_ADAPT_DENSITY", 10.0, f64);
+        let r = rmcut!("ENOMOTO_T_MIP_NODE_CUT_ADAPT_DENSITY", 10.0, 0.0, f64);
         if r <= 0.0 {
             return false;
         }

@@ -7,6 +7,8 @@
 //! - [`pseudocost`]: pseudocost と分枝スコア。
 //! - [`solver`]: 探索の本体 (reliability 分岐、plunge、暫定解による枝刈り)。
 
+#[macro_use]
+pub(crate) mod rmcut;
 /// 分枝切除法の LP とやり取りする型 (基底・結果・打ち切り条件)。
 pub(crate) mod lp;
 pub(crate) mod idxset;
