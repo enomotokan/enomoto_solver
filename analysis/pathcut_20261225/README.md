@@ -1,7 +1,7 @@
 # 経路のカット (path aggregation) の強さの差の原因 (PATHCUT、途中の記録)
 
 HEAD5 の依頼。kakapo (neos-5107597-kakapo) の根の下界の差が、HiGHS の path separator とのどの違いから来るかを分ける。
-**途中の記録。確かめ一式 (最適解を切らないこと・fuzz・check_default・決定性・cargo test) と木の比べはまだ。**
+**途中の記録。正しさの確かめは済み、木の比べはこれから。**
 
 ## 今の結論
 
@@ -22,6 +22,16 @@ HEAD5 の依頼。kakapo (neos-5107597-kakapo) の根の下界の差が、HiGHS 
 - 9 問 × 種 1〜3 (`res/m3.jsonl`、全部の族): istanbul は 3 種とも既定より上 (`PATHTIGHT=1` 68.7〜69.3、`2` 68.4、既定 66.3〜67.8)。neos-1456979 は 3 種中 2 種で上。
   lotsize は 3 種とも下 (`1`・`2`)、milo・dws008-01・supportcase26 は種で向きが変わる。
 
+## 正しさの確かめ (試作は既定で切)
+
+- 札なし: `check_default` は 6 問とも基準と一致 (`res/check_default.out`)。cargo test は 1T 598 本・4T の mip とも失敗 0。
+- 既知の最適解 (`dbgsol.py`、`res/dbgsol_v*.jsonl`): 24 問 × 既定・`tt`・`tt2`・`ttmix` で、解を切るカットは 0 本。icir97_tension は前処理後の問題を書き出せず外した。
+  直す前の台本 (v0) に出る beasleyC3・p200x1188c の「違反」は、最適解を見つけた後に打ち切り値や固定で解が正しく外れたもの。
+  kakapo は MIPLIB の最適解 (3645) を渡し、根から 40 秒ずつの走で 4 腕とも 0 本 (1 腕 11〜15 万本の候補、`kkopt.py`)。
+- fuzz (`fuzz.sh`): 14 種 × 3 腕 × 1T・4T の 84 本で誤答 0。tiny の REFBAD 1 件は比べ先の HiGHS が infeasible と答えた例で、`bad` には入らない。
+- 1T の決定性 (`det.py`、`res/det.out`): 12 問 × 3 腕を 2 回ずつ。解き終えた 27 組は状態・目的値・ノード数・根の下界が全部一致。
+  時間切れの 9 組は止まる時刻で決まるので比べていない。
+
 ## 測り方の注意
 
 - 最初の根のカットのループだけ、1 スレッド。ほかの走り・ビルドと並行なので、秒と time_cap で止まった行は目安。
@@ -31,4 +41,4 @@ HEAD5 の依頼。kakapo (neos-5107597-kakapo) の根の下界の差が、HiGHS 
 ## 置いてあるもの
 
 `root.py`・`hroot.py`・`habl.sh` (根の比べ)、`run_tree.py` (木の比べ、未使用)、`pick.py`・`scan.py` (問題の選び)、`tab_root.py` (表)、
-`highs_path.patch` (HiGHS 1.16.1 の印)、試作は src に入れた (`PATHTIGHT`・`PATHMIX`・診断 `SEP_ONLY`、どれも既定は切。fuzz はこれから)、`res/` (結果。k = kakapo、m = ほか、h = HiGHS)。
+`highs_path.patch` (HiGHS 1.16.1 の印)、試作は src に入れた (`PATHTIGHT`・`PATHMIX`・診断 `SEP_ONLY`、どれも既定は切)、`res/` (結果。k = kakapo、m = ほか、h = HiGHS)。
