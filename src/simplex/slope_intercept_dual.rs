@@ -1199,14 +1199,6 @@ pub(crate) fn ext_iterations() -> u64 {
     EXT_ITERS.with(|x| x.get())
 }
 
-/// 試作 `ENOMOTO_MIP_CUTOFF_PRED=1` (既定は切、analysis/dynparam_20261223/sweep_lp.md 6 節): 打ち切り値の検査の時を、固定の間隔
-/// (`ENOMOTO_T_EXT_CUTOFF_EVERY`) でなく目的値の伸びの予測で決める。直近の正しい下界に、それ以後の反復の目的値の伸び
-/// (反転した列の被約費用 × 幅 + 入る列の被約費用 × 主の歩幅) を足した値が打ち切り値を越えた反復でだけ検査する。伸びには、直近の検査の間の
-/// 「正しい下界の伸び / 予測の伸び」の比を掛ける。下界が -inf などで予測できない間は今の間隔に従う。止めるかは正しい検査だけで決める
-fn cutoff_pred_on() -> bool {
-    env_str!("ENOMOTO_MIP_CUTOFF_PRED").is_some_and(|v| v == "1")
-}
-
 /// このスレッドの仕上げの反復の累計。
 pub(crate) fn ext_polish_iterations() -> u64 {
     EXT_POLISH_ITERS.with(|x| x.get())
@@ -1364,7 +1356,56 @@ fn dl_slow_on() -> bool {
     *V.get_or_init(|| env_def!("ENOMOTO_MIP_DL_SLOW", "1").is_some())
 }
 
-fn ext_check(iter_idx: usize, stage_b: bool, due_pred: Option<bool>, bound: impl FnOnce() -> f64) -> bool {
+/// 試作 `ENOMOTO_MIP_CUTOFF_PRED=1` (既定は切、analysis/cutpred_20261223): 打ち切り値の検査を固定の間隔 (`ENOMOTO_T_EXT_CUTOFF_EVERY`) でなく、
+/// 双対の目的値が打ち切り値を越えたと見込んだ反復でだけ行う。見込みは、直近の検査で求めた正しい下界に、それ以後に確定したピボットの伸び
+/// (`theta * d_q` + フリップした列の `d_j Δx_j`) を足したもの (HiGHS の `updated_dual_objective_value` と同じ考え)。費用が真のままなら
+/// 正しい下界と一致する。費用をずらしている間は食い違うが、検査のたびに正しい値から足し直す。止めるかは今までどおり正しい検査だけで決めるので、
+/// 見込みが外れても、余分な検査か止めの遅れになるだけで答えには関わらない
+struct CutPredict {
+    /// 見込みの下界 (`None` は、まだ検査していないか、直近の検査が -∞)
+    est: Option<f64>,
+    /// 直近の検査が -∞ (境界が無限の列の被約費用の符号が逆) で見込みを立てられないとき、次の検査までに回す反復の手間の残り。検査 1 回の手間と
+    /// 反復の手間が釣り合うまで待つ。最初は 0 で、段階 B の最初の反復で検査する
+    wait: f64,
+}
+
+impl CutPredict {
+    fn new() -> Self {
+        CutPredict { est: None, wait: 0.0 }
+    }
+
+    /// `ENOMOTO_MIP_CUTOFF_PRED` が有効か
+    fn on() -> bool {
+        static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *V.get_or_init(|| env_str!("ENOMOTO_MIP_CUTOFF_PRED").is_some_and(|v| v != "0"))
+    }
+
+    /// 確定したピボットの伸び `g` を足す
+    fn gain(&mut self, g: f64) {
+        if let Some(e) = &mut self.est {
+            *e += g;
+        }
+    }
+
+    /// 反復 1 回の手間 (LP の手間の単位) を払う
+    fn pay(&mut self, work: f64) {
+        self.wait -= work;
+    }
+
+    /// この反復で検査するか
+    fn due(&self, cutoff: f64) -> bool {
+        self.est.map_or(self.wait <= 0.0, |e| e > cutoff)
+    }
+
+    /// 検査で求めた下界 `b` から見込みを立て直す。`work` は検査 1 回の手間 (LP の手間の単位)
+    fn anchor(&mut self, b: f64, work: f64) {
+        self.est = b.is_finite().then_some(b);
+        self.wait = work;
+    }
+}
+
+/// `pred` は [`CutPredict`] と検査 1 回の手間 (`None` なら固定の間隔で検査する)
+fn ext_check(iter_idx: usize, stage_b: bool, bound: impl FnOnce() -> f64, mut pred: Option<(&mut CutPredict, f64)>) -> bool {
     EXT_ITERS.with(|x| x.set(x.get() + 1));
     rcd_add(0, 1);
     let Some(mut c) = EXT_CTRL.with(|x| x.get()) else { return false };
@@ -1483,8 +1524,10 @@ fn ext_check(iter_idx: usize, stage_b: bool, due_pred: Option<bool>, bound: impl
     // 試作 `ENOMOTO_T_EXT_CUTOFF_EVERY` (既定 8、INCRAUDIT 2026-12-11、analysis/hotspot_20261211/README.md 6 節の 6): 目的の上限 (カットオフ) で
     // 打ち切るかを何反復おきに見るか。近道が使えない基底では、見るたびに BTRAN と全部の列の被約費用で下界を計り直す
     // ([`lower_bound_from_basis`]、neos-911970 で 3.5%)。間隔を広げると打ち切る反復が遅れうる (道筋が変わる)
-    // `due_pred` (試作 [`cutoff_pred_on`]): 検査するかを呼ぶ側が目的値の伸びの予測で決めたもの (`None` なら間隔で決める)
-    let due = due_pred.unwrap_or_else(|| iter_idx % tunable!("ENOMOTO_T_EXT_CUTOFF_EVERY", 8usize, usize).max(1) == 0) || bval.is_some();
+    let due = bval.is_some() || match &pred {
+        Some((p, _)) => p.due(c.cutoff),
+        None => iter_idx % tunable!("ENOMOTO_T_EXT_CUTOFF_EVERY", 8usize, usize).max(1) == 0,
+    };
     let main = stage_b && c.cutoff.is_finite() && due;
     // 診断: 読み直した値 (下げていない) を下界が越えた最初の反復を見積もる
     let shadow = stage_b && due && nc.is_some_and(|r| r.shadow < c.cutoff && r.shadow_hit.is_none());
@@ -1495,6 +1538,9 @@ fn ext_check(iter_idx: usize, stage_b: bool, due_pred: Option<bool>, bound: impl
             (None, Some(f)) => f(),
             (None, None) => f64::NEG_INFINITY,
         };
+        if let (true, Some((p, work))) = (main, &mut pred) {
+            p.anchor(b, *work);
+        }
         if let Some(mut r) = nc {
             if main {
                 r.checks += 1;
@@ -1548,7 +1594,7 @@ pub(crate) fn take_intercept() -> Option<(Vec<Option<f64>>, Vec<Option<f64>>)> {
 /// 主単体法のループ (仕上げの引き継ぎ、`super::run_phase` など) の 1 反復ごとに呼ぶ: [`ExtControl`] の時刻・反復の
 /// 上限を過ぎたら真 (理由を記録する)。打ち切り条件がなければ (LP の求解) 偽。
 pub(super) fn ext_primal_stop(iter_idx: usize) -> bool {
-    ext_check(iter_idx, false, None, || f64::NEG_INFINITY)
+    ext_check(iter_idx, false, || f64::NEG_INFINITY, None)
 }
 
 thread_local! {
@@ -1564,7 +1610,7 @@ pub(crate) fn set_fast_reopt(on: bool) {
 
 /// 再最適化の近道の終わり: 主ループが真の費用 (摂動・ずらしなし) で最適になった基底から、そのまま解を作る。
 /// `M` 側に置かれた列があるか、基底解が真の境界から外れていれば `None` (通常の `finish` に任せる)。
-fn fast_finish(std: &StdForm, basis_pos: &[Option<usize>], nb_status: &[Option<NbStatus>], cache: &ColCache, n_orig: usize, lu: sparse_lu::FtLu, d: &[f64]) -> Result<SimplexResult, sparse_lu::FtLu> {
+fn fast_finish(std: &StdForm, basis: &[usize], basis_pos: &[Option<usize>], nb_status: &[Option<NbStatus>], cache: &ColCache, n_orig: usize, lu: sparse_lu::FtLu, d: &[f64]) -> Result<SimplexResult, sparse_lu::FtLu> {
     xprof("main");
     let Some((x_b_base, x_b_slope)) = solve_x_b(std, &lu, nb_status, cache) else { return Err(lu) };
     if x_b_slope.iter().any(|&v| v != 0.0) {
@@ -1595,12 +1641,7 @@ fn fast_finish(std: &StdForm, basis_pos: &[Option<usize>], nb_status: &[Option<N
         let m = std.n_rows;
         let mut y = vec![0.0; m];
         if m > 0 {
-            let mut c_b = vec![0.0; m];
-            for j in 0..std.n_total {
-                if let Some(p) = basis_pos[j] {
-                    c_b[p] = std.c[j];
-                }
-            }
+            let c_b: Vec<f64> = basis.iter().map(|&j| std.c[j]).collect();
             let mut scratch = vec![0.0; m];
             lu.solve_transpose_into(&c_b, &mut scratch, &mut y);
         }
@@ -1608,12 +1649,15 @@ fn fast_finish(std: &StdForm, basis_pos: &[Option<usize>], nb_status: &[Option<N
     }
     if WANT_LU.with(|w| w.get()) {
         LAST_LU.with(|l| *l.borrow_mut() = Some(Box::new(lu)));
-        LAST_D.with(|l| {
-            let mut l = l.borrow_mut();
-            let v = l.get_or_insert_with(Vec::new);
-            v.clear();
-            v.extend_from_slice(d);
-        });
+        // 被約費用を次の warm start に渡すのは `ENOMOTO_MIP_WARM_D` のときだけ (`mip_lp` の `solve_inner0`)。使わない写しは作らない
+        if env_str!("ENOMOTO_MIP_WARM_D").is_some() {
+            LAST_D.with(|l| {
+                let mut l = l.borrow_mut();
+                let v = l.get_or_insert_with(Vec::new);
+                v.clear();
+                v.extend_from_slice(d);
+            });
+        }
     }
     xprof("duals");
     x.truncate(n_orig);
@@ -3006,6 +3050,8 @@ fn infeasibility_certified(std: &StdForm, basis_pos: &[Option<usize>], nb_status
     let mut t = 0.0f64;
     // `Σ_i |rho_i b_i|`(`t` の丸め誤差の尺度)。
     let mut scale = 0.0f64;
+    // 右辺の誤差の分 ([`StdForm::b_tol`]。作り手が渡したときだけ)
+    let mut rhs_err = 0.0f64;
     let mut price_drop = super::PriceDrop::new(m);
     for i in 0..m {
         let ri = rho[i];
@@ -3016,6 +3062,7 @@ fn infeasibility_certified(std: &StdForm, basis_pos: &[Option<usize>], nb_status
         }
         t += ri * std.b[i];
         scale += (ri * std.b[i]).abs();
+        rhs_err += ri.abs() * std.b_tol.get(i).copied().unwrap_or(0.0);
         for &(j, v) in std.rows.row(i) {
             g[j] += ri * v;
             g_abs[j] += (ri * v).abs();
@@ -3073,7 +3120,9 @@ fn infeasibility_certified(std: &StdForm, basis_pos: &[Option<usize>], nb_status
             examples.push((j, gj, l, u, nb_status[j], g_abs[j]));
         }
     }
-    let base_tol = 1e-9 * t.abs().max(1.0) + drop_err;
+    // 右辺の誤差の分は、前処理の代入を経た行では丸めの単位よりずっと大きいことがある (widecoef_20261224 の WIDE_EQ=all 種 1668: 元の量に
+    // 対し相対 1e-9 強の余裕で偽の実行不能)
+    let base_tol = (1e-9 * t.abs().max(1.0)).max(rhs_err) + drop_err;
     let margin_lo = base_tol + 100.0 * f64::EPSILON * err_lo;
     let margin_hi = base_tol + 100.0 * f64::EPSILON * err_hi;
     let ok = t > hi + margin_hi || t < lo - margin_lo;
@@ -3293,6 +3342,7 @@ fn rollback_pivots(
     col_entry_of_price: &mut [u32],
     price_pos_of_col_entry: &mut [u32],
     price_nb_end: &mut [usize],
+    price_in_nb: &mut [bool],
     col_entry_start: &[usize],
     price_start: &[usize],
     n_zero_nonbasic: &mut usize,
@@ -3313,6 +3363,8 @@ fn rollback_pivots(
         row_bounds.assign(rec.r, rec.leaving, cache, noise_feasible);
         if price_nonbasic_only {
             // 確定時と逆順: `leaving` を非基底部から基底部へ、`q` を基底部から非基底部へ。
+            price_in_nb[rec.leaving] = false;
+            price_in_nb[rec.q] = true;
             if std.lb[rec.leaving] != std.ub[rec.leaving] {
                 for (k, &(i, _)) in std.cols.col(rec.leaving).iter().enumerate() {
                     let last_nb = price_nb_end[i] - 1;
@@ -4715,6 +4767,126 @@ impl ColCache {
     }
 }
 
+/// 試作でない切り替え (analysis/memlp_20261224): 求解をまたいで持つ境界の表 ([`ColTables`]) を使うか。`ENOMOTO_LP_COLTABLES=0` で
+/// 求解ごとに作り直す (A/B 用。どちらでも値はビット単位で同じ)
+fn col_tables_on() -> bool {
+    env_str!("ENOMOTO_LP_COLTABLES").is_none_or(|v| v != "0")
+}
+
+/// 照合 `ENOMOTO_LP_MEMLP_CHECK=1` (fuzz 用): 求解をまたいで持つ表を、一から作った表とビット単位で比べ、違えば止める
+pub(crate) fn memlp_check() -> bool {
+    env_str!("ENOMOTO_LP_MEMLP_CHECK").is_some_and(|v| v != "0")
+}
+
+/// 列の境界 (`std.lb`・`std.ub`) と構造列の数だけで決まる表。分枝限定法の LP は求解の間に境界が少しの列しか変わらないので、
+/// 求解をまたいで持ち、前に作ったときの境界と違う列だけを直す ([`ColTables::take`])。
+struct ColTables {
+    n_orig: usize,
+    /// 表を作ったときの境界 (列ごとの (下限, 上限))
+    bounds: Vec<(f64, f64)>,
+    /// 列ごとの [`delta_of`] (スラックは `MSide::None`)
+    delta: std::rc::Rc<Vec<MSide>>,
+    /// 元問題の境界 ([`ColCache::build`])
+    orig: std::rc::Rc<ColCache>,
+    /// 段階 A が空 (`x^1 = 0`) のときの切片問題の境界 ([`ColCache::intercept_problem`] で `x^1 = 0` としたもの): 有限の側だけが残る
+    zero_b: std::rc::Rc<ColCache>,
+    /// `zero_b.width[j].is_none()`
+    zero_b_width_inf: std::rc::Rc<Vec<bool>>,
+}
+
+thread_local! {
+    /// 前の再最適化の求解で使った表 (1 つだけ)。使っている間も置いておく (`Rc` を写して渡す)
+    static COL_TABLES: std::cell::RefCell<Option<Box<ColTables>>> = const { std::cell::RefCell::new(None) };
+}
+
+impl ColTables {
+    /// 列 `j` の表の値: (delta, 元の下・上・幅, 切片の下・上・幅)
+    #[inline]
+    #[allow(clippy::type_complexity)]
+    fn column(std: &StdForm, n_orig: usize, j: usize) -> (MSide, [Option<Affine1>; 3], [Option<Affine1>; 3]) {
+        let delta = if j < n_orig { delta_of(std, j) } else { MSide::None };
+        let (lo, up) = (hat_lower(std, n_orig, j), hat_upper(std, n_orig, j));
+        // `x^1_j = 0` のときの [`ColCache::intercept_problem`] と同じ式
+        let blo = lo.and_then(|v| (0.0 <= v.slope + SLOPE_TOL).then_some(Affine1::new(v.base, 0.0)));
+        let bup = up.and_then(|v| (0.0 >= v.slope - SLOPE_TOL).then_some(Affine1::new(v.base, 0.0)));
+        (delta, [lo, up, width_affine(lo, up)], [blo, bup, width_affine(blo, bup)])
+    }
+
+    fn build(std: &StdForm, n_orig: usize) -> Self {
+        let n = std.n_total;
+        let new_cache = || ColCache { lower: Vec::with_capacity(n), upper: Vec::with_capacity(n), width: Vec::with_capacity(n) };
+        let (mut delta, mut orig, mut zb, mut inf) = (Vec::with_capacity(n), new_cache(), new_cache(), Vec::with_capacity(n));
+        for j in 0..n {
+            let (d, o, b) = Self::column(std, n_orig, j);
+            delta.push(d);
+            orig.lower.push(o[0]);
+            orig.upper.push(o[1]);
+            orig.width.push(o[2]);
+            zb.lower.push(b[0]);
+            zb.upper.push(b[1]);
+            zb.width.push(b[2]);
+            inf.push(b[2].is_none());
+        }
+        let bounds = std.lb[..n].iter().zip(&std.ub[..n]).map(|(&l, &u)| (l, u)).collect();
+        ColTables { n_orig, bounds, delta: delta.into(), orig: orig.into(), zero_b: zb.into(), zero_b_width_inf: inf.into() }
+    }
+
+    /// 持っている表を今の境界に合わせる。大きさが違うか、前の求解がまだ表を使っていれば偽 (作り直す)。
+    fn refresh(&mut self, std: &StdForm, n_orig: usize) -> bool {
+        use std::rc::Rc;
+        if self.n_orig != n_orig || self.bounds.len() != std.n_total {
+            return false;
+        }
+        let (Some(delta), Some(orig), Some(zb), Some(inf)) =
+            (Rc::get_mut(&mut self.delta), Rc::get_mut(&mut self.orig), Rc::get_mut(&mut self.zero_b), Rc::get_mut(&mut self.zero_b_width_inf))
+        else {
+            return false;
+        };
+        for (j, (old, (&l, &u))) in self.bounds.iter_mut().zip(std.lb.iter().zip(&std.ub)).enumerate() {
+            if old.0.to_bits() == l.to_bits() && old.1.to_bits() == u.to_bits() {
+                continue;
+            }
+            *old = (l, u);
+            let (d, o, b) = Self::column(std, n_orig, j);
+            delta[j] = d;
+            (orig.lower[j], orig.upper[j], orig.width[j]) = (o[0], o[1], o[2]);
+            (zb.lower[j], zb.upper[j], zb.width[j]) = (b[0], b[1], b[2]);
+            inf[j] = b[2].is_none();
+        }
+        true
+    }
+
+    /// 今の境界の表。`keep` (再最適化の求解) なら求解をまたいで持つ表を直して使う。大きな LP を 1 回だけ解くときは持たない (メモリを残さない)。
+    #[allow(clippy::type_complexity)]
+    fn take(std: &StdForm, n_orig: usize, keep: bool) -> (std::rc::Rc<Vec<MSide>>, std::rc::Rc<ColCache>, std::rc::Rc<ColCache>, std::rc::Rc<Vec<bool>>) {
+        let mut t = COL_TABLES.with(|c| c.borrow_mut().take()).filter(|_| keep && col_tables_on());
+        if !t.as_mut().is_some_and(|t| t.refresh(std, n_orig)) {
+            t = Some(Box::new(Self::build(std, n_orig)));
+        } else if memlp_check() {
+            let (a, b) = (t.as_ref().unwrap(), Self::build(std, n_orig));
+            let same = |x: &[Option<Affine1>], y: &[Option<Affine1>]| {
+                x.len() == y.len()
+                    && x.iter().zip(y).all(|(p, q)| match (p, q) {
+                        (None, None) => true,
+                        (Some(p), Some(q)) => p.base.to_bits() == q.base.to_bits() && p.slope.to_bits() == q.slope.to_bits(),
+                        _ => false,
+                    })
+            };
+            let same_c = |x: &ColCache, y: &ColCache| same(&x.lower, &y.lower) && same(&x.upper, &y.upper) && same(&x.width, &y.width);
+            assert!(
+                *a.delta == *b.delta && same_c(&a.orig, &b.orig) && same_c(&a.zero_b, &b.zero_b) && *a.zero_b_width_inf == *b.zero_b_width_inf,
+                "MEMLP CHECK: reused column tables differ from freshly built ones"
+            );
+        }
+        let t = t.unwrap();
+        let r = (t.delta.clone(), t.orig.clone(), t.zero_b.clone(), t.zero_b_width_inf.clone());
+        if keep && col_tables_on() {
+            COL_TABLES.with(|c| *c.borrow_mut() = Some(t));
+        }
+        r
+    }
+}
+
 /// 傾き・切片二段解法の本体(論文 6 節・7 節、Algorithm 1)。数値の `M` を固定せずに、`M` 切り詰め問題で
 /// 主実行可能な状態(段階 A: 傾き問題 → 段階 B: 切片問題)に到達し、その後
 /// [`finish`] で終了判定・cleanup・真の境界での仕上げを行う。
@@ -4880,6 +5052,9 @@ struct PriceMat {
     col_entry_start: Vec<usize>,
     pos_of_col_entry: Vec<u32>,
     entry_of_price: Vec<u32>,
+    /// 列 `j` の要素が今 `[start[i], nb_end[i])` の側 (価格付けする側) にあるか。基底交換・巻き戻しで要素を動かすたびに書く。
+    /// [`Self::repartition`] が列ごとに行列の中の位置を引かずに、変わった列を順読みで見つけるためのもの
+    in_nb: Vec<bool>,
 }
 
 impl PriceMat {
@@ -4948,7 +5123,8 @@ impl PriceMat {
                 pos_of_col_entry[e as usize] = p as u32;
             }
         }
-        Some(PriceMat { start, col, val, nb_end, col_entry_start, pos_of_col_entry, entry_of_price })
+        let in_nb: Vec<bool> = if nonbasic_only { (0..n_total).map(|j| Self::priced(std, nb_status, j)).collect() } else { Vec::new() };
+        Some(PriceMat { start, col, val, nb_end, col_entry_start, pos_of_col_entry, entry_of_price, in_nb })
     }
 
     /// 前回の求解の行列がこの標準形 (同じ行列) に使える形か。
@@ -4960,18 +5136,26 @@ impl PriceMat {
             && self.col_entry_start.len() == std.n_total + 1
             && self.col_entry_start[std.n_total] == nnz
             && self.pos_of_col_entry.len() == nnz
+            && self.in_nb.len() == std.n_total
     }
 
     /// 価格付けする列の集合を `nb_status` と今の境界に合わせる (変わった列の要素だけを境界をまたいで入れ替える)。
     fn repartition(&mut self, std: &StdForm, nb_status: &[Option<NbStatus>]) {
+        if memlp_check() {
+            // 照合: 印が、行列の中の位置から求めた側と同じか (空の列は見ない)
+            for j in 0..std.n_total {
+                let Some(&(i0, _)) = std.cols.col(j).first() else { continue };
+                let cur = (self.pos_of_col_entry[self.col_entry_start[j]] as usize) < self.nb_end[i0];
+                assert!(cur == self.in_nb[j], "MEMLP CHECK: PriceMat::in_nb differs at column {j} (position says {cur})");
+            }
+        }
         for j in 0..std.n_total {
-            let c = std.cols.col(j);
-            let Some(&(i0, _)) = c.first() else { continue };
-            let cur = (self.pos_of_col_entry[self.col_entry_start[j]] as usize) < self.nb_end[i0];
             let want = Self::priced(std, nb_status, j);
-            if cur == want {
+            if self.in_nb[j] == want {
                 continue;
             }
+            self.in_nb[j] = want;
+            let c = std.cols.col(j);
             for (k, &(i, _)) in c.iter().enumerate() {
                 let pos = self.pos_of_col_entry[self.col_entry_start[j] + k] as usize;
                 let to = if want { self.nb_end[i] } else { self.nb_end[i] - 1 };
@@ -4999,7 +5183,7 @@ struct PriceGuard {
 impl Drop for PriceGuard {
     fn drop(&mut self) {
         if let Some(k) = self.key {
-            let pm = std::mem::replace(&mut self.pm, PriceMat { start: Vec::new(), col: Vec::new(), val: Vec::new(), nb_end: Vec::new(), col_entry_start: Vec::new(), pos_of_col_entry: Vec::new(), entry_of_price: Vec::new() });
+            let pm = std::mem::replace(&mut self.pm, PriceMat { start: Vec::new(), col: Vec::new(), val: Vec::new(), nb_end: Vec::new(), col_entry_start: Vec::new(), pos_of_col_entry: Vec::new(), entry_of_price: Vec::new(), in_nb: Vec::new() });
             PRICE_CACHE.with(|c| *c.borrow_mut() = Some(Box::new((k, pm))));
         }
     }
@@ -5048,11 +5232,11 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
     // `delta[j]`: 列 `j` の `M` 追跡側([`delta_of`] 参照。現在は S 制限なしで、片側非有界・
     // 自由な構造列をすべてフラグする)。スラック列は常に `MSide::None`。
     xprof("s_cost");
-    let delta: Vec<MSide> = (0..n_total).map(|j| if j < n_orig { delta_of(std, j) } else { MSide::None }).collect();
+    // 再最適化の求解では、下の境界の表と一緒に前の求解のものを直して使う ([`ColTables`])。
+    let (delta, cache_orig, zero_b, zero_b_width_inf) = ColTables::take(std, n_orig, fast_reopt_req);
     xprof("s_delta");
     // `cache_orig`: 真の `M`-アフィン境界(`hat_l`, `hat_u`)。`finish` の cleanup と `m == 0`
     // の近道で使う。主ループ自体は現在の段階が解く問題の境界 `cache` で動く([`Phase`] 参照)。
-    let cache_orig = ColCache::build(std, n_orig);
     xprof("s_cache");
     // 現在の段階。既定は段階 A から始める(`ENOMOTO_LEX_EXTENDED=1` で旧来の単一ループ `Lex`)。
     let mut phase = if env_str!("ENOMOTO_LEX_EXTENDED").is_some_and(|v| v != "0") { Phase::Lex } else { Phase::A };
@@ -5075,15 +5259,18 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
     }
 
     // 基底(行位置 → 変数番号)。初期は全スラック基底。
-    let mut basis: Vec<usize> = (n_orig..n_total).collect();
-    // 変数番号 → 基底位置(非基底なら `None`)。
-    let mut basis_pos: Vec<Option<usize>> = vec![None; n_total];
-    for (col, &v) in basis.iter().enumerate() {
-        basis_pos[v] = Some(col);
-    }
+    let slack_basis = || -> (Vec<usize>, Vec<Option<usize>>) {
+        let mut pos = vec![None; n_total];
+        for (k, p) in pos[n_orig..].iter_mut().enumerate() {
+            *p = Some(k);
+        }
+        ((n_orig..n_total).collect(), pos)
+    };
+    // `basis_pos`: 変数番号 → 基底位置(非基底なら `None`)。近道では下の warm start が決めるので作らない (失敗したら作る)
+    let (mut basis, mut basis_pos) = if fast_reopt_req { (Vec::new(), Vec::new()) } else { slack_basis() };
     // 非基底変数の状態(`Lower`/`Upper`/`Zero`、基底変数は `None`)。コスト符号による crash で初期化。
     // 近道では基底と非基底の位置を warm start が決めるので crash を省く (warm start に失敗したら作る)
-    let mut nb_status = if fast_reopt_req { vec![None; n_total] } else { crash(std, &active_cost, n_orig) };
+    let mut nb_status: Vec<Option<NbStatus>> = if fast_reopt_req { Vec::new() } else { crash(std, &active_cost, n_orig) };
     // 与えられた基底からの開始 ([`solve_slope_intercept_dual_from_basis`]、クロスオーバーの仕上げ)。
     // 再最適化の近道 (分枝限定法の warm start): 費用を摂動せず真の費用で局面 B だけを回し、最適になったら
     // cleanup と polish を通さずにその基底の解を返す (費用のずらしが起きなかった場合だけ、`fast_finish`)。
@@ -5105,6 +5292,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
     if fast_reopt && !warm_started {
         // warm start に失敗: 通常の開始 (摂動した費用と crash) に戻す
         active_cost = dual_active_costs(std);
+        (basis, basis_pos) = slack_basis();
         nb_status = crash(std, &active_cost, n_orig);
     }
     // 実験的機能(既定オフ、`refine_zero_cost_placement` 参照)。
@@ -5115,11 +5303,17 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
     // 全スラック基底で `x^1 = 0` がすでに傾き問題の最適なので、段階 A を飛ばして元の境界で
     // 段階 B から始める。`cache`: 現在の段階が解く問題の列境界。
     xprof("s_warm");
-    let mut cache = if phase == Phase::A
-        && nb_status.iter().enumerate().all(|(j, s)| match s {
-            Some(NbStatus::Lower) => cache_orig.lower[j].map_or(true, |a| a.slope == 0.0),
-            Some(NbStatus::Upper) => cache_orig.upper[j].map_or(true, |a| a.slope == 0.0),
-            Some(NbStatus::Zero) | None => true,
+    // `nb_at_inf`: 真の無限の側 (スラックだけ) に置かれた非基底列があるか
+    let mut nb_at_inf = false;
+    let mut cache: std::rc::Rc<ColCache> = if phase == Phase::A
+        && nb_status.iter().enumerate().all(|(j, s)| {
+            let side = match s {
+                Some(NbStatus::Lower) => &cache_orig.lower[j],
+                Some(NbStatus::Upper) => &cache_orig.upper[j],
+                Some(NbStatus::Zero) | None => return true,
+            };
+            nb_at_inf |= side.is_none();
+            side.map_or(true, |a| a.slope == 0.0)
         })
     {
         phase = Phase::B;
@@ -5132,18 +5326,30 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             STAGE_A_OUT.with(|o| *o.borrow_mut() = Some(StageA::DualFeasible { y: vec![0.0; m] }));
             return Some(SimplexResult { status: Status::NotSolved, x: None });
         }
-        ColCache::intercept_problem(&cache_orig, &nb_status, &basis, &vec![0.0; m])?
+        // `x^1 = 0` の切片問題の境界 (`zero_b`)。非基底列が真の無限の側 (スラックだけ) に置かれていれば、[`ColCache::intercept_problem`] と同じく抜ける
+        if nb_at_inf {
+            return None;
+        }
+        if memlp_check() {
+            let c = ColCache::intercept_problem(&cache_orig, &nb_status, &basis, &vec![0.0; m])?;
+            let bits = |v: &[Option<Affine1>]| -> Vec<Option<(u64, u64)>> { v.iter().map(|a| a.map(|a| (a.base.to_bits(), a.slope.to_bits()))).collect() };
+            assert!(
+                bits(&c.lower) == bits(&zero_b.lower) && bits(&c.upper) == bits(&zero_b.upper) && bits(&c.width) == bits(&zero_b.width),
+                "MEMLP CHECK: intercept bounds for x^1 = 0 differ from intercept_problem"
+            );
+        }
+        zero_b.clone()
     } else {
         match phase {
-            Phase::A => ColCache::slope_problem(&cache_orig),
-            _ => ColCache::build(std, n_orig),
+            Phase::A => ColCache::slope_problem(&cache_orig).into(),
+            _ => cache_orig.clone(),
         }
     };
     if nl_diag {
         nodelp_set(5, (phase != Phase::B) as u32);
     }
     // `cache.width[j].is_none()`(幅が真の無限)を 1 列 1 バイトで持つ。chuzc1 の停止候補判定用。
-    let mut width_inf: Vec<bool> = cache.width.iter().map(|w| w.is_none()).collect();
+    let mut width_inf: std::rc::Rc<Vec<bool>> = if std::rc::Rc::ptr_eq(&cache, &zero_b) { zero_b_width_inf } else { std::rc::Rc::new(cache.width.iter().map(|w| w.is_none()).collect()) };
 
     // この求解のピボット閾値の段階的引き上げを既定値から始める(スレッドローカルなので
     // 前の求解が上げた閾値を引き継がないようリセットする)。
@@ -5202,7 +5408,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
     // (`BIG` かつ `n_total >= PREFETCH_MIN_COLS`。`a_p`・`d` がキャッシュに収まらない列数の多い問題用。
     // 値は変わらない。`ENOMOTO_T_PREFETCH_MIN_COLS` で閾値を上書き、0 = 無効)。
     let prefetch_on = BIG && {
-        let min_cols = tunable!("ENOMOTO_T_PREFETCH_MIN_COLS", PREFETCH_MIN_COLS, usize);
+        let min_cols = tunable!("ENOMOTO_T_PREFETCH_MIN_COLS", crate::noconst::or(crate::noconst::Nc::Pf0, 0, crate::noconst::or(crate::noconst::Nc::Pf1, 1, PREFETCH_MIN_COLS)), usize);
         min_cols > 0 && n_total >= min_cols
     };
     // 先読み距離 (要素数、`ENOMOTO_T_PREFETCH_DIST`)。
@@ -5225,7 +5431,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
     let partial_tau_skip_density = tunable!("ENOMOTO_T_PARTIAL_TAU_SKIP_DENSITY", 0u8, u8) != 0;
     // 策12: 大きな問題では DSE の `tau` を入る列の結果の非ゼロ行でだけ求める(`PARTIAL_TAU_MIN_M`)。
     let partial_tau = sparse_ftran_out && {
-        let min_m = tunable!("ENOMOTO_T_PARTIAL_TAU_MIN_M", PARTIAL_TAU_MIN_M, usize);
+        let min_m = tunable!("ENOMOTO_T_PARTIAL_TAU_MIN_M", crate::noconst::or(crate::noconst::Nc::Tau, 1, PARTIAL_TAU_MIN_M), usize);
         min_m > 0 && m >= min_m
     };
     // DSE の `tau` FTRAN を入る列の FTRAN と融合するか(`ENOMOTO_FUSED_DSE_FTRAN=0` で別々。ビット同一)。
@@ -5246,7 +5452,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
     let mut sorted_prefix: Vec<Cand> = Vec::new();
     // 策8: chuzc1 の上位候補の選択数 (`BIG` のみ、0 = 全体ヒープ。`ENOMOTO_T_CHUZC1_TOPK`)、
     // 上限付き最大ヒープと並べた結果。
-    let chuzc1_topk: usize = if BIG { tunable!("ENOMOTO_T_CHUZC1_TOPK", CHUZC1_TOPK, usize) } else { 0 };
+    let chuzc1_topk: usize = if BIG { tunable!("ENOMOTO_T_CHUZC1_TOPK", crate::noconst::or(crate::noconst::Nc::Topk, 0, CHUZC1_TOPK), usize) } else { 0 };
     // 上位候補の選択を使う最小候補数 (`ENOMOTO_T_CHUZC1_TOPK_MIN_CANDS`、これ未満は全体ヒープのほうが安い)。
     let chuzc1_topk_min_cands: usize = tunable!("ENOMOTO_T_CHUZC1_TOPK_MIN_CANDS", CHUZC1_TOPK_MIN_CANDS, usize).max(chuzc1_topk + 1);
     // 策7 (停止候補の刈り込みの省略): 刈り込みで候補がほとんど減らない問題 (s250r10) では刈り込みの走査
@@ -5296,6 +5502,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 col_entry_start: ref col_entry_start,
                 pos_of_col_entry: ref mut price_pos_of_col_entry,
                 entry_of_price: ref mut col_entry_of_price,
+                in_nb: ref mut price_in_nb,
             },
         ..
     } = price_guard;
@@ -5339,7 +5546,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
     // 記録を使うか (`m >= FLIP_TRACK_MIN_M`、`ENOMOTO_T_FLIP_TRACK_MIN_M`、0 = 無効): 小さな問題では `fill` も
     // `compact_rows` も安く、一覧の和集合の並べ替えのほうが高い。
     let flip_track = BIG && {
-        let v = tunable!("ENOMOTO_T_FLIP_TRACK_MIN_M", FLIP_TRACK_MIN_M, usize);
+        let v = tunable!("ENOMOTO_T_FLIP_TRACK_MIN_M", crate::noconst::or(crate::noconst::Nc::Flip, 1, FLIP_TRACK_MIN_M), usize);
         v > 0 && m >= v
     };
     // 作業 #10 (M): BFRT 結合フリップ列の FTRAN の出力は、`m` によらず (`BIG` なら) 前回書いた位置だけを消す記録版で書く
@@ -5891,7 +6098,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
     let adaptive_min_m = tunable!("ENOMOTO_T_CHUZR_HEAP_ADAPTIVE_MIN_M", CHUZR_HEAP_ADAPTIVE_MIN_M, usize);
     let (mut shortlist_k, shortlist_auto, chuzr_heap_adaptive) = {
         let k = tunable!("ENOMOTO_T_CHUZR_SHORTLIST", CHUZR_SHORTLIST_K, usize);
-        let auto_min_m = tunable!("ENOMOTO_T_CHUZR_SHORTLIST_AUTO_MIN_M", CHUZR_SHORTLIST_AUTO_MIN_M, usize);
+        let auto_min_m = tunable!("ENOMOTO_T_CHUZR_SHORTLIST_AUTO_MIN_M", crate::noconst::or(crate::noconst::Nc::Short, 0, CHUZR_SHORTLIST_AUTO_MIN_M), usize);
         let auto_k = tunable!("ENOMOTO_T_CHUZR_SHORTLIST_AUTO_K", CHUZR_SHORTLIST_AUTO_K, usize);
         if k == 0 && auto_min_m > 0 && m >= auto_min_m {
             (auto_k, true, false)
@@ -5933,7 +6140,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
     // `x_B(M)` のドリフト検査(と eta フィル検査)の反復間隔。策9: `m >= XB_CHECK_CADENCE_LARGE_M` の
     // 大きな問題では `max(XB_CHECK_CADENCE_LARGE, m / XB_CHECK_CADENCE_LARGE_DIV)` に伸ばす。
     let xb_check_cadence = {
-        let large_m = tunable!("ENOMOTO_T_XB_CHECK_LARGE_M", XB_CHECK_CADENCE_LARGE_M, usize);
+        let large_m = tunable!("ENOMOTO_T_XB_CHECK_LARGE_M", crate::noconst::or(crate::noconst::Nc::Xb, 0, XB_CHECK_CADENCE_LARGE_M), usize);
         if large_m > 0 && m >= large_m {
             tunable!("ENOMOTO_T_XB_CHECK_CADENCE_LARGE", XB_CHECK_CADENCE_LARGE, usize).max(m / tunable!("ENOMOTO_T_XB_CHECK_CADENCE_LARGE_DIV", XB_CHECK_CADENCE_LARGE_DIV, usize).max(1))
         } else {
@@ -5986,6 +6193,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                         &mut *col_entry_of_price,
                         &mut *price_pos_of_col_entry,
                         &mut *price_nb_end,
+                        &mut *price_in_nb,
                         &col_entry_start,
                         &price_start,
                         &mut n_zero_nonbasic,
@@ -6098,14 +6306,17 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
     };
     let lc_lag = dcl::lag_on();
     let mut lc_lag_hit = false;
-    // 試作 [`cutoff_pred_on`]: 直近の正しい下界 (NaN なら無い)・それ以後の予測の伸び・この反復の反転の分・比・検査を 1 回したか
-    let cpred = cutoff_pred_on() && EXT_CTRL.with(|x| x.get()).is_some();
-    let (mut cp_base, mut cp_sum, mut cp_flip, mut cp_ratio, mut cp_tried) = (f64::NAN, 0.0f64, 0.0f64, 1.0f64, false);
-    let cp_last = std::cell::Cell::new(f64::NAN);
+    let mut cut_pred = CutPredict::on().then(CutPredict::new);
+    let mut lc_pred = dcl::pred_on().then(dcl::CutPred::new);
+    // この反復の BFRT のフリップで伸びた双対の目的値 (試作 `ENOMOTO_MIP_CUTOFF_PRED` と数えのときだけ)
+    let mut flip_gain = 0.0f64;
     for iter_idx in 0..max_iters {
         // 手間の単位 ([`crate::ticks`]): 1 反復 = 行の数 + 前の反復の BTRAN の非零 + 価格付けで触った数
         crate::ticks::add(crate::ticks::LP, (m + last_rho_nnz + last_price_entries) as u64);
         crate::ticks::add(crate::ticks::LPIT, 1);
+        if let Some(p) = &mut cut_pred {
+            p.pay((m + last_rho_nnz + last_price_entries) as f64);
+        }
         if let Some(l) = &luclock_log {
             l.iters.set(iter_idx + 1);
         }
@@ -6123,7 +6334,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 kernel.density_col().expected()
             );
         }
-        let ext_bound0 = || {
+        let ext_bound = || {
             // 近道 (真の費用、双対実行可能な基底、M 側の列なし) では今の基底解の目的値が双対目的値 (下界) に
             // 等しいので、まずそれで比べる。超えたときだけ厳密な L(y) を計算し直す (双対証明用の y も残る)。
             if fast_reopt && warm_started && cost_is_true(&active_cost) {
@@ -6149,56 +6360,38 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             }
             lower_bound_from_basis(std, &basis, &lu)
         };
-        let ext_bound = || {
-            let b = ext_bound0();
-            cp_last.set(b);
-            b
-        };
-        // 試作 [`cutoff_pred_on`]: この反復で検査するか。1 = 初回、2 = 予測が越えた、3 = 予測できないので間隔どおり
-        let every = tunable!("ENOMOTO_T_EXT_CUTOFF_EVERY", 8usize, usize).max(1);
-        let cp_check = cpred && phase == Phase::B && ext_cutoff().is_finite();
-        let cp_why = if !cp_check {
-            0
-        } else if !cp_tried {
-            1
-        } else if cp_base.is_finite() && cp_ratio > 0.0 {
-            2 * (cp_base + cp_ratio * cp_sum > ext_cutoff()) as usize
-        } else {
-            3 * (iter_idx % every == 0) as usize
-        };
-        cp_flip = 0.0;
         // 診断 `ENOMOTO_MIP_DYNCOUNT=lag` ([`dcl::LAG`]): 検査の無い反復でも下界を計る。手間の時計・LU の時計は元に戻す
-        if lc_lag && phase == Phase::B && ext_cutoff().is_finite() {
-            let shifted = !cost_is_true(&active_cost);
-            lc.add(dcl::CPRED + shifted as usize, 1);
-            if cp_check && cp_why == 0 && !(cp_base.is_finite() && cp_ratio > 0.0) {
-                lc.add(dcl::CPRED + 4, 1);
+        let lag_due = || match &cut_pred {
+            Some(p) => p.due(ext_cutoff()),
+            None => iter_idx % tunable!("ENOMOTO_T_EXT_CUTOFF_EVERY", 8usize, usize).max(1) == 0,
+        };
+        if lc_lag && !lc_lag_hit && phase == Phase::B && ext_cutoff().is_finite() && !lag_due() {
+            let (tk, st) = (crate::ticks::snap(), lu.synth_tick());
+            let b = ext_bound();
+            crate::ticks::restore(&tk);
+            lu.restore_synth_tick(st);
+            lc.add(dcl::LAG + 2, 1);
+            if b > ext_cutoff() {
+                lc_lag_hit = true;
+                lc.add(dcl::LAG, 1);
             }
-            if !lc_lag_hit && if cp_check { cp_why == 0 } else { iter_idx % every != 0 } {
+        }
+        // 診断 `ENOMOTO_MIP_DYNCOUNT=pred` ([`dcl::CutPred`]): 毎反復下界を計って予測の形を影で走らせる
+        if let Some(pr) = &mut lc_pred {
+            pr.iter_end();
+            if phase == Phase::B && ext_cutoff().is_finite() {
                 let (tk, st) = (crate::ticks::snap(), lu.synth_tick());
-                let b = ext_bound0();
+                let t0 = std::time::Instant::now();
+                let b = ext_bound();
+                let ns = t0.elapsed().as_nanos() as f64;
                 crate::ticks::restore(&tk);
                 lu.restore_synth_tick(st);
-                lc.add(dcl::LAG + 2, 1);
-                lc.add(dcl::CPRED + 2 + shifted as usize, (b == f64::NEG_INFINITY) as u64);
-                if b > ext_cutoff() {
-                    lc_lag_hit = true;
-                    lc.add(dcl::LAG, 1);
-                }
+                pr.check(b, ns, ext_cutoff(), iter_idx % tunable!("ENOMOTO_T_EXT_CUTOFF_EVERY", 8usize, usize).max(1) == 0, cost_is_true(&active_cost));
             }
         }
-        cp_last.set(f64::NAN);
-        let ext_stop_now = ext_check(iter_idx, phase == Phase::B, cp_check.then_some(cp_why != 0), ext_bound);
-        if cp_check && !cp_last.get().is_nan() {
-            // 正しい検査の結果で予測の起点と比を直す
-            let b = cp_last.get();
-            lc.add(dcl::CPRED + 5 + 2 * cp_why.saturating_sub(1) + (b > ext_cutoff()) as usize, 1);
-            if cp_base.is_finite() && b.is_finite() && cp_sum > 0.0 {
-                cp_ratio = (b - cp_base) / cp_sum;
-            }
-            (cp_base, cp_sum, cp_tried) = (if b.is_finite() { b } else { f64::NAN }, 0.0, true);
-        }
-        if ext_stop_now {
+        // 検査 1 回の手間: 基底費用の BTRAN + 全部の列の被約費用
+        let cut_pred_arg = cut_pred.as_mut().map(|p| (p, (m + lu.lu_nnz() + std.rows.nnz()) as f64));
+        if ext_check(iter_idx, phase == Phase::B, ext_bound, cut_pred_arg) {
             xprof("main_ext");
             if profile_phases {
                 prof_phases::report(wall_t0.elapsed().as_nanos() as usize);
@@ -6219,6 +6412,9 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             if phase == Phase::B && iter_idx % bound_every == 0 {
                 sb.raise(lower_bound_from_basis(std, &basis, &lu));
             }
+        }
+        if let Some(pr) = &mut lc_pred {
+            pr.iter_begin();
         }
         lc.add(dcl::SOLVE + 1, 1);
         lc.add(dcl::LAG + 1, lc_lag_hit as u64);
@@ -6604,12 +6800,12 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                         return Some(SimplexResult { status: Status::NotSolved, x: None });
                     }
                 }
-                cache = ColCache::intercept_problem(&cache_orig, &nb_status, &basis, &x_b_slope)?;
+                cache = ColCache::intercept_problem(&cache_orig, &nb_status, &basis, &x_b_slope)?.into();
                 if z1 < -Z_SLOPE_TOL && WANT_INTERCEPT.with(|w| w.get()) {
                     let bases = |b: &[Option<Affine1>]| b.iter().map(|a| a.map(|a| a.base)).collect::<Vec<_>>();
                     LAST_INTERCEPT.with(|d| *d.borrow_mut() = Some((bases(&cache.lower), bases(&cache.upper))));
                 }
-                width_inf = cache.width.iter().map(|w| w.is_none()).collect();
+                width_inf = std::rc::Rc::new(cache.width.iter().map(|w| w.is_none()).collect());
                 row_bounds = RowBounds::new(&cache, &basis, &noise_feasible);
                 phase = Phase::B;
                 // 作業 #5 M3: 段階をまたいで巻き戻さない(境界 `cache` が替わるため)。
@@ -6661,7 +6857,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             // 最後の DSE 重みは cleanup・polish のピボットの分も更新してから保存する ([`finish`] の `dse`)
             let want_dse = WANT_LU.with(|w| w.get());
             let res = if fast_reopt && warm_started && cost_is_true(&active_cost) {
-                match fast_finish(std, &basis_pos, &nb_status, &cache_orig, n_orig, lu, &d) {
+                match fast_finish(std, &basis, &basis_pos, &nb_status, &cache_orig, n_orig, lu, &d) {
                     Ok(r) => Some(r),
                     Err(l) => finish(std, &mut basis, &mut basis_pos, &mut nb_status, &delta, &cache_orig, n_orig, l, want_dse.then_some(&mut dse)),
                 }
@@ -7715,9 +7911,6 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 debug_assert_ne!(old, NbStatus::Zero, "a `Zero` column is never flipped");
                 let sigma = if old == NbStatus::Lower { 1.0 } else { -1.0 };
                 let delta_x = width.scale(sigma);
-                if cpred {
-                    cp_flip += d[cand.j] * delta_x.base;
-                }
                 if delta_x.slope != 0.0 {
                     slope_nonzero = true;
                     for &(i, v) in std.cols.col(cand.j) {
@@ -7829,6 +8022,9 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 combined_slope_nonzero = slope_nonzero;
             }
 
+            if lc_pred.is_some() || cut_pred.is_some() {
+                flip_gain = sorted[..best_idx].iter().map(|c| d[c.j] * cache.width[c.j].unwrap().base * if nb_status[c.j] == Some(NbStatus::Lower) { 1.0 } else { -1.0 }).sum();
+            }
             for cand in &sorted[..best_idx] {
                 let old = nb_status[cand.j].unwrap();
                 let new = match old {
@@ -8426,6 +8622,12 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         // このピボットの目的関数への寄与 `theta_q(M) * dj_q`(`dj_q` は `M` に依存しない)。
         // 下の停滞判定で使う。
         let contribution_base = theta_base * dj_q;
+        if let Some(pr) = &mut lc_pred {
+            pr.gain(contribution_base + flip_gain);
+        }
+        if let Some(p) = &mut cut_pred {
+            p.gain(contribution_base + flip_gain);
+        }
         // 診断 `ENOMOTO_DEBUG_EXT_ITERLOG` (analysis/lpwarm_20261118、解き方は変えない): 反復ごとに出る行・入る列・ピボット・ステップ・
         // 被約費用・フリップの数・この反復の後の主実行不能の行の数を出す
         if iterlog_on() {
@@ -8594,6 +8796,8 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 price_pos_of_col_entry[entry_of_price[a] as usize] = a as u32;
                 price_pos_of_col_entry[entry_of_price[b] as usize] = b as u32;
             }
+            price_in_nb[q] = false;
+            price_in_nb[leaving_var] = std.lb[leaving_var] != std.ub[leaving_var];
             for (k, &(i, _)) in std.cols.col(q).iter().enumerate() {
                 let last = price_nb_end[i] - 1;
                 let pos = price_pos_of_col_entry[col_entry_start[q] + k] as usize;
@@ -8662,9 +8866,6 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         // 双対値の増分更新(Huangfu & Hall §2.2.3): PRICE が触った全列で
         // `d[j] -= theta_d * a_p[j]`。BFRT フリップは `B`/`c_B` を変えないので `d` に影響しない。
         let theta_d = dj_q / alpha_q;
-        if cpred {
-            cp_sum += cp_flip + dj_q * theta_base;
-        }
         // 作業 #8 対処 3: 厳密な退化ピボットの連続を数える(シフトは下の `d` 更新の後)。
         // `Zero` (自由列) の入基は比 0 が設計どおり (論文 3.1 節 (iii)) なので退化と数えない。
         let q_was_zero = old_status_q == NbStatus::Zero;
@@ -9509,7 +9710,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
         // `=6`: 反転の後の仕上げがこの LP の反復の上限 (分枝限定法が渡す既存の上限、[`ExtControl::iteration_limit`]) に当たったら、
         // 反転の前に戻して引く形で終える (払った手間は戻らないが、上限で止まった LP の全論理変数からの解き直し・Error を避ける)。
         // 戻した後は打ち切りを見ずに、戻した点 (主実行可能・真の費用で許容の内) を最適として返す
-        let ext_stop_now = !range6_back && ext_check(iter_idx, false, None, || f64::NEG_INFINITY);
+        let ext_stop_now = !range6_back && ext_check(iter_idx, false, || f64::NEG_INFINITY, None);
         if ext_stop_now && range6_snap.is_some() && EXT_STOP.with(|x| x.get()) == ExtStop::IterationLimit {
             EXT_STOP.with(|x| x.set(ExtStop::None));
             range6_back = true;
@@ -10555,7 +10756,7 @@ mod tests {
         assert_eq!(c.len(), n_total);
         assert_eq!(ub.len(), n_total);
         let cols = CscMat::from_rows(rows, n_total);
-        StdForm { n_total, n_rows, c, rows: CsrMat::from_rows(rows, n_total), cols, b, lb, ub }
+        StdForm { n_total, n_rows, c, rows: CsrMat::from_rows(rows, n_total), cols, b, lb, ub, b_tol: Vec::new() }
     }
 
     /// 絶対誤差 `1e-6` 以内で等しいか(テスト用の近似比較)。
@@ -10767,6 +10968,28 @@ mod tests {
         assert!(!off.keep(&std, 0, 9e-10));
         let mut abs = super::super::PriceDrop { mode: 1e-14, row_max: Vec::new(), kept: 0 };
         assert!(abs.keep(&std, 1, 9e-10) && !abs.keep(&std, 1, 1e-15));
+    }
+
+    /// 試作 `ENOMOTO_MIP_CUTOFF_PRED`: 最初に 1 回検査し、伸びの和が打ち切り値を越えるまで検査しない。-∞ なら検査の手間と釣り合うまで待つ
+    #[test]
+    fn cutoff_prediction_checks_only_when_the_estimate_crosses() {
+        let mut p = CutPredict::new();
+        assert!(p.due(10.0));
+        p.anchor(4.0, 100.0);
+        p.pay(1000.0);
+        p.gain(5.0);
+        assert!(!p.due(10.0));
+        p.gain(2.0);
+        assert!(p.due(10.0));
+        // 正しい下界は見込みより低かった: そこから足し直す
+        p.anchor(9.0, 100.0);
+        assert!(!p.due(10.0));
+        p.anchor(f64::NEG_INFINITY, 100.0);
+        p.gain(1e9);
+        p.pay(60.0);
+        assert!(!p.due(10.0));
+        p.pay(60.0);
+        assert!(p.due(10.0));
     }
 
     #[test]

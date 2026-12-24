@@ -449,6 +449,18 @@ pub(crate) fn begin(main: bool, threads: usize, restarts: u32) -> Guard {
     Guard(prev, on_now, gen)
 }
 
+/// 前の求解の前処理の LCG が残した物 (節・探索役・再スタートへの持ち込み・裏の並列の LCG) を全部捨てる。前処理が実行不能と言って終わると
+/// [`take_for_solver`] が受け取らないまま残り、続けて前処理なしで解き直す ([`begin`] は捨てない) と、疑っている結論の節がそのまま渡っていた
+/// (scripts/lp_fuzz_wide.py の WIDE_EQ=all の種 1013、analysis/widecoef_20261224)
+pub(crate) fn forget() {
+    par_abandon();
+    ST.with(|s| *s.borrow_mut() = None);
+    CARRY.with(|c| *c.borrow_mut() = None);
+    PENDING.with(|c| *c.borrow_mut() = None);
+    SOL_OK.with(|f| f.set(false));
+    super::linpre::reset();
+}
+
 /// `W`: 前処理の前の問題 `p` の列の境界と衝突の組の数を覚える ([`begin`] の直後、主の求解の前処理の前に呼ぶ。列の番号は前処理の間保たれる)
 /// 試作 `ENOMOTO_MIP_PRBCLQ=2` ([`super::lcg::prbclq_per_edge`]): 前処理のほかの仕事の (成果, 手間)。成果は前処理の前の問題 ([`note_original`]) から
 /// 締めた境界 1/2・足した衝突の組 1/4 (`W` と同じ)、手間は前処理の始めからの手間から前処理の LCG の回の手間を除いたもの
@@ -2810,9 +2822,9 @@ pub(crate) fn probe_replace(prob: &mut MipProblem, verbose: bool) -> (Option<boo
     // 同値: 両側で逆の値に固定 (`out.equiv`) と、組 (a, b)・(¬a, ¬b) がそろうもの (b = ¬a)
     let mut eq: Vec<(usize, usize, bool)> = out.equiv.iter().map(|&(a, b, s)| (a.min(b), a.max(b), s)).filter(|&(a, b, _)| a != b && free(a) && free(b)).collect();
     {
-        let set: HashSet<(u32, u32)> = edges.iter().copied().collect();
+        // `edges` は並べて重なりを除いてあるので、組があるかは二分探索で見る (ハッシュの集合を作らない。答えは同じ、analysis/dynparam_20261223/prebreak.md)
         for &(a, b) in &edges {
-            if set.contains(&norm(a ^ 1, b ^ 1)) {
+            if edges.binary_search(&norm(a ^ 1, b ^ 1)).is_ok() {
                 let (ja, jb) = ((a / 2) as usize, (b / 2) as usize);
                 eq.push((ja.min(jb), ja.max(jb), (a & 1) == (b & 1)));
             }

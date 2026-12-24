@@ -211,8 +211,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let (z, list) = (&root.0, &root.1);
         if lim != self.rcs.klim {
             let g = lim - z;
-            let frac = tunable!("ENOMOTO_T_MIP_RCSTRONG_KFRAC", 0.05, f64);
-            let kmax = tunable!("ENOMOTO_T_MIP_RCSTRONG_KMAX", 2000usize, usize);
+            let frac = tunable!("ENOMOTO_T_MIP_RCSTRONG_KFRAC", crate::noconst::or(crate::noconst::Nc::KFrac, 0.0, 0.05), f64);
+            let kmax = tunable!("ENOMOTO_T_MIP_RCSTRONG_KMAX", crate::noconst::or(crate::noconst::Nc::KMax, usize::MAX, 2000usize), usize);
             let mut v: Vec<(f64, usize, f64, f64)> = Vec::new();
             let dcb = super::dyncount_branch::main_on() && !self.params.submip;
             let mut alt: Vec<(f64, usize, f64, f64)> = Vec::new();
