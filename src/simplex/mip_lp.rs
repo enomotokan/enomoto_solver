@@ -4348,8 +4348,7 @@ impl TwoStageLp {
                 match self.lu_cache.take() {
                     // Forrest-Tomlin の更新が積み重なった LU は FTRAN/BTRAN が遅いので、分解し直させる
                     // (主ループの上限 3m に任せると、再分解は減るがノードの処理数はかえって減った)
-                    // 試作 `ENOMOTO_MIP_LUWARM=1` ([`super::basis_kernel::luwarm_on`]): 上限を外し、分解し直すかは求解の中の釣り合いに任せる
-                    Some(c) if c.basis == b && (super::basis_kernel::luwarm_on() || c.lu.update_count() < tunable!("ENOMOTO_T_MIP_LU_MAX_UPD", 64usize, usize)) => {
+                    Some(c) if c.basis == b && c.lu.update_count() < tunable!("ENOMOTO_T_MIP_LU_MAX_UPD", 64usize, usize) => {
                         // 診断 `ENOMOTO_MIP_DYNCOUNT` (候補 U): 渡した数と、更新が 32〜63 の数 (数えるだけ)
                         crate::mip::dyncount::inc(crate::mip::dyncount::LU_WARM);
                         if c.lu.update_count() >= 32 {
