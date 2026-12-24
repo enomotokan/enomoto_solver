@@ -83,7 +83,13 @@ impl<L: MipLp> Solver<'_, L> {
     /// 木に入る直前 (LP は根のまま) に呼ぶ
     pub(super) fn altroot_start(&mut self) {
         self.alt = None;
-        if !self.altroot_scope() || self.alt_rc.0 <= 0.0 || self.alt_rc.1 == 0 {
+        if !self.altroot_scope() {
+            return;
+        }
+        if self.params.verbose {
+            eprintln!("MIP: ALTROOT start: root cut loop work {:.3} LP iters {} (root LP iters {})", self.alt_rc.0 * 1e-9, self.alt_rc.1, self.alt_rc.2);
+        }
+        if self.alt_rc.0 <= 0.0 || self.alt_rc.1 == 0 {
             return;
         }
         let z = self.lp.objective() + self.p.offset;
@@ -111,12 +117,18 @@ impl<L: MipLp> Solver<'_, L> {
 
     /// LP の列の境界が大域の境界より狭い列の数 (0 なら、この LP の値は問題全体の下界。行は大域のものだけなので)
     fn altroot_tight_cols(&self) -> usize {
-        (0..self.p.n)
-            .filter(|&j| {
-                let (l, u) = self.lp.col_bounds(j);
-                l > self.dom.global_lo[j] || u < self.dom.global_up[j]
-            })
-            .count()
+        let mut n = 0;
+        for j in 0..self.p.n {
+            let (l, u) = self.lp.col_bounds(j);
+            let (gl, gu) = (self.dom.global_lo[j], self.dom.global_up[j]);
+            if l > gl || u < gu {
+                n += 1;
+                if self.params.verbose && n <= 3 {
+                    eprintln!("MIP: ALTROOT check: column {j} (int {}) LP [{l:e}, {u:e}] global [{gl:e}, {gu:e}] domain [{:e}, {:e}] stack {}", self.p.is_int[j], self.dom.lo[j], self.dom.up[j], self.dom.stack_len());
+                }
+            }
+        }
+        n
     }
 
     fn altroot_stop(&mut self, why: &str) {
@@ -166,7 +178,7 @@ impl<L: MipLp> Solver<'_, L> {
             return AltStep::Tree;
         }
         self.sync_lp();
-        let tight = self.altroot_tight_cols();
+        let tight = self.altroot_tight_cols() + self.dom.stack_len();
         if tight > 0 {
             eprintln!("MIP: ALTROOT WARNING: {tight} columns of the LP are tighter than the global bounds after the return to the root; not used");
             self.altroot_stop("bound check failed");
@@ -203,7 +215,15 @@ impl<L: MipLp> Solver<'_, L> {
         self.sep.cut_cont = None;
         (self.cur_lb, self.params.restarts, self.early_restart, self.rr2_m_left, self.rr2_m_off) = keep;
         let id1 = self.next_cut_id;
-        // 根のループの中で大域の境界が締まっていれば、LP はそれより緩いだけなので下界として正しい。狭い列があれば使わない
+        // ループの中の締まり (根の伝播。発見的解法の丸めも同じ記録に仮の値を積む) は、ここでは見分けられないので大域にしない。
+        // 根まで戻して捨て、大域の境界の LP を解き直した値だけを床に使う (50v-10 は伝播の締まりが 2 列残っていた)
+        self.dom.reset_to_root(self.p);
+        if self.dom.infeasible || self.dom.root_dead {
+            return AltStep::Tree;
+        }
+        self.sync_lp();
+        let ok = ok && self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() }) == LpStatus::Optimal;
+        // 大域の境界の方が締まっていれば、LP はそれより緩いだけなので下界として正しい。狭い列があれば使わない
         let tight = self.altroot_tight_cols();
         if tight > 0 {
             eprintln!("MIP: ALTROOT WARNING: {tight} columns of the LP are tighter than the global bounds after the cut loop; the bound is not used");
@@ -212,7 +232,7 @@ impl<L: MipLp> Solver<'_, L> {
         }
         let z2 = if ok { self.lp.objective() + self.p.offset } else { f64::NEG_INFINITY };
         let z2 = if z2.is_finite() { z2.max(z1) } else { z1 };
-        self.alt_floor = self.alt_floor.max(z2).max(self.root_cut_lb);
+        self.alt_floor = self.alt_floor.max(z2);
         if ok {
             // 被約費用の一覧は、根の値が伸びた時だけ置き換える (前の一覧の固定はもう大域の境界に入っている)
             if self.root_redcost.as_ref().is_none_or(|r| z2 > r.0) && (self.lp.objective() + self.p.offset - z2).abs() <= 1e-9 * z2.abs().max(1.0) {
