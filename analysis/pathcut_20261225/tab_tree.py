@@ -20,7 +20,7 @@ def line(name, arm, drop, one):
     print(f"{arm:7s} {name:28s} 問 {len(v):3d}  比 {math.exp(sum(v)/len(v)):.3f}  [{math.exp(B[250]):.3f}, {math.exp(B[9749]):.3f}]")
 if "--rows" in sys.argv:
     for p, s in dict.fromkeys(k[:2] for k in R):
-        print(f"{p:24s} s{s} " + " | ".join(f"{a} {R[p,s,a]['result']['status'][:7]} {sec(R[p,s,a]):.0f}s n{R[p,s,a]['result'].get('nodes')} obj {R[p,s,a]['result'].get('objective') or math.nan:.7g} bd {R[p,s,a]['result'].get('best_bound') or math.nan:.7g} 根 {R[p,s,a]['result'].get('root_bound') or math.nan:.7g}" for a in ["def", *arms] if (p, s, a) in R))
+        print(f"{p:24s} s{s} " + " | ".join(f"{a} {R[p,s,a]['result']['status'][:7]} {sec(R[p,s,a]):.0f}s n{R[p,s,a]['result'].get('nodes')} obj {R[p,s,a]['result'].get('objective') or math.nan:.7g} bd {R[p,s,a]['result'].get('bound') or math.nan:.7g} 根 {R[p,s,a]['result'].get('root_bound') or math.nan:.7g}" for a in ["def", *arms] if (p, s, a) in R))
 T = {"mc11", "timtab1", "noswot"}
 for a in arms:
     for one in (False, True):
