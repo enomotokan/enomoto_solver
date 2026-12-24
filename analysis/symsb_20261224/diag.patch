@@ -1,0 +1,440 @@
+diff --git a/src/mip/mod.rs b/src/mip/mod.rs
+index b6b4a1be6..f181e0c06 100644
+--- a/src/mip/mod.rs
++++ b/src/mip/mod.rs
+@@ -100,6 +100,7 @@ pub(crate) mod dyncount_pre;
+ pub(crate) mod poolcount;
+ mod s3shadow;
+ mod sblpp;
++mod symsb;
+ mod lcgnbr;
+ mod vblift;
+ mod lazyprobe;
+@@ -1780,6 +1781,10 @@ fn solve_mip_inner(
+     if let Some(l) = s3shadow::line() {
+         eprintln!("{l}");
+     }
++    // 診断 `ENOMOTO_MIP_SYMSB_DIAG` (analysis/symsb_20261224): 強分枝の対称な候補の重なりの数え
++    if let Some(l) = symsb::line() {
++        eprintln!("{l}");
++    }
+     // 診断 `ENOMOTO_MIP_SBLPP_DIAG` (analysis/sblpp_20261223): 強分枝の両側の子の被約費用の共通の締めの数え
+     if let Some(l) = sblpp::line() {
+         eprintln!("{l}");
+diff --git a/src/mip/pseudocost.rs b/src/mip/pseudocost.rs
+index 926a75852..c9fcaed74 100644
+--- a/src/mip/pseudocost.rs
++++ b/src/mip/pseudocost.rs
+@@ -590,6 +590,11 @@ impl Pseudocost {
+         self.n_up[j].min(self.n_down[j])
+     }
+ 
++    /// 列 `j` の観測の数 (下, 上)。診断 ([`super::symsb`]) 用
++    pub(crate) fn obs(&self, j: usize) -> (u32, u32) {
++        (self.n_down[j], self.n_up[j])
++    }
++
+     /// 分枝スコア (product score。小数部 `frac` = x - floor(x))。
+     pub fn score(&self, j: usize, frac: f64) -> f64 {
+         let up = self.cost_up(j) * (1.0 - frac);
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index 4e81f1431..f29eb5717 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -1401,6 +1401,8 @@ pub(super) struct Solver<'a, L: MipLp> {
+     pub(super) sb_iters: u64,
+     /// 強分岐に使った時間 (秒) と、強分岐で解いた LP の数。
+     pub(super) sb_secs: f64,
++    /// 診断 `ENOMOTO_MIP_SYMSB_DIAG` ([`super::symsb`]): 強分枝の対称な候補の数え
++    symsb: Option<Box<super::symsb::Ctx>>,
+     pub(super) sb_lps: u64,
+     /// 分枝の選択の回数と、そのうち双対退化で強分岐をしなかった回数 (診断用)。
+     pub(super) sb_degen_stats: [u64; 2],
+@@ -9759,6 +9761,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
+         nodes: 0,
+         sb_iters: 0,
+         sb_secs: 0.0,
++        symsb: None,
+         sb_lps: 0,
+         sb_degen_stats: [0; 2],
+         degen_hist: (0.0, 0),
+@@ -32143,6 +32146,24 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         }
+     }
+ 
++    /// 診断 `ENOMOTO_MIP_SYMSB_DIAG`: 候補の強分枝の前の記録
++    fn symsb_begin(&mut self, j: usize, first: bool, depth: usize, thr: f64, frac: &[(usize, f64)]) {
++        let mut c = self.symsb.take().unwrap_or_else(|| {
++            let gens = super::SYM_ALL_GENS.with(|t| t.borrow().clone());
++            Box::new(super::symsb::Ctx::new(self.p, gens.as_ref().map(|g| &g[..]), &self.orbitopes))
++        });
++        let b = if self.params.submip { 2 } else { (depth > 0) as usize };
++        c.begin(j, first, b, thr, self.sb_iters, &self.dom.lo, &self.dom.up, self.dom.stack_len(), self.of_node_orbits.as_deref(), frac, &self.pc);
++        self.symsb = Some(c);
++    }
++
++    fn symsb_end(&mut self, j: usize, depth: usize, obj: [f64; 2], cut: [bool; 2]) {
++        let Some(mut c) = self.symsb.take() else { return };
++        let b = if self.params.submip { 2 } else { (depth > 0) as usize };
++        c.end(self.p, j, b, self.sb_iters, &self.dom.lo, &self.dom.up, obj, cut);
++        self.symsb = Some(c);
++    }
++
+     fn select_branch_inner(&mut self, frac: &[(usize, f64)], node_obj: f64, depth: usize) -> BranchAction {
+         if env_str!("ENOMOTO_MIP_SB_OLD").is_some() {
+             return self.select_branch_old(frac, node_obj);
+@@ -32623,6 +32644,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 continue;
+             }
+             tried += 1;
++            if super::symsb::on() {
++                self.symsb_begin(j, tried == 1, depth, thr_of(self, j), frac);
++            }
+             // 根の解発見スレッドが動いている間は、強分岐の候補ごとにその解を受け取る (既定で使う。`ENOMOTO_MIP_NO_FIND_POLL_SB` で使わない)。
+             // neos-950242 では解発見スレッドの局所探索が 12.5 秒に 4 (= 根の LP の値) を出すが、主は最初のノードの強分岐
+             // (約 13 秒) の間受け取らず、25.5 秒まで暫定解が 19 のままだった。暫定解でこのノードが刈れるなら強分岐をやめる
+@@ -33393,6 +33417,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                     super::dyncount::add(super::dyncount::SBQ_X_CUT, cut[0] as u64 + cut[1] as u64);
+                 }
+             }
++            if super::symsb::on() {
++                self.symsb_end(j, depth, child_obj, cut);
++            }
+             match (cut[0], cut[1]) {
+                 (true, true) => return BranchAction::Prune,
+                 (true, false) => {
+diff --git a/src/mip/symsb.rs b/src/mip/symsb.rs
+new file mode 100644
+index 000000000..95ea928d4
+--- /dev/null
++++ b/src/mip/symsb.rs
+@@ -0,0 +1,329 @@
++//! 診断 `ENOMOTO_MIP_SYMSB_DIAG=1` (既定は切、analysis/symsb_20261224): 強分枝で対称な列を何本も重ねて試しているかを数え、
++//! `solve_mip` の終わりに 1 行 (`SYMSB {...}`) 出す。道筋は変えない (LP・定義域・擬似費用には触れない。自分の手間は秒だけ `diag_ns` に数える)。
++//!
++//! ノードの軌道は、次の 3 つの置換が合わせて作る群の軌道: (a) 木の問題 (`p`) の対称性の生成元のうち、今の定義域の境界を変えないもの、
++//! (b) オービトープ・双子の列の組のうち、境界が全部の行で同じ列どうしの入れ替え、(c) orbital fixing が使ったノードの軌道
++//! ([`super::solver`] の `of_node_orbits`)。生成元だけを見る (積までは見ない) ので、(a) は少なめに数える。
++//! 足したカットの行が対称かは見ない (そのずれは子の LP の値の比べ `eq*` に出る)。
++//!
++//! 区分は 0 = 主の木の根、1 = 主の木の木、2 = サブ MIP。
++
++use super::pseudocost::Pseudocost;
++use super::problem::MipProblem;
++use super::symmetry::{self, find, Orbitope};
++use crate::fixhash::HashMap;
++use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
++use std::time::Instant;
++
++/// 数えるか
++pub(crate) fn on() -> bool {
++    env_str!("ENOMOTO_MIP_SYMSB_DIAG").is_some_and(|v| !v.is_empty() && v != "0")
++}
++
++const NAMES: [&str; 34] = [
++    // 強分枝した候補の全部: 本数・秒・LP の反復・手間、強分枝をしたノード、候補の中に同じ軌道の組があったノード
++    "cand", "ns", "iters", "ticks", "nodes", "nodes_sym", //
++    // 同じノードで同じ軌道の別の列をもう試した後の候補 (`of_` は (c) の軌道だけで数えた分)
++    "dup", "dup_ns", "dup_iters", "dup_ticks", "of_dup", "of_dup_ns", //
++    // 重なった 2 本の子の値の比べ (0-1 列だけ、片側ずつ): 両方とも最適で相対差 1e-9・1e-6・1e-4 以下・それより大、両方とも刈り、片方だけ刈り、反復の上限が絡む
++    "eq9", "eq6", "eq4", "ne", "both_cut", "one_cut", "capped", //
++    // 片側だけ刈れた候補: 数、そのうち軌道に固定されていない別の列があるもの、広げられる固定の本数、そのうち後で自分の強分枝でも同じ固定が出たもの
++    "cut1", "cut1_orb", "ext_fix", "ext_later", "ext_node", //
++    // 擬似費用を大域の軌道で共有すれば「信頼できる」になっていた候補 (`sh_new` は同じノードの重なりでないもの)
++    "sh", "sh_ns", "sh_iters", "sh_ticks", "sh_new", "sh_new_ns", //
++    // 重なり・共有のどちらかで省けた候補の秒と手間、固定の後の群で見直した回数、診断の秒
++    "any_ns", "any_ticks", "regroup", "diag_ns",
++];
++const K: usize = NAMES.len();
++static ST: [[AtomicU64; K]; 3] = [const { [const { AtomicU64::new(0) }; K] }; 3];
++/// 使った群の由来: 生成元 (確かめを通った数・渡された数)、オービトープ (同)、検出し直した回数、群のある求解・ない求解
++static SRC: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7];
++
++fn k(name: &str) -> usize {
++    NAMES.iter().position(|n| *n == name).unwrap()
++}
++
++pub(crate) fn line() -> Option<String> {
++    if !on() {
++        return None;
++    }
++    let mut parts = Vec::new();
++    for (b, s) in ["root", "tree", "sub"].iter().zip(&ST) {
++        let v: Vec<String> = NAMES.iter().zip(s).map(|(n, x)| format!("\"{n}\":{}", x.swap(0, Relaxed))).collect();
++        parts.push(format!("\"{b}\":{{{}}}", v.join(",")));
++    }
++    let v: Vec<String> = SRC.iter().map(|x| x.swap(0, Relaxed).to_string()).collect();
++    parts.push(format!("\"src\":[{}]", v.join(",")));
++    Some(format!("SYMSB {{{}}}", parts.join(",")))
++}
++
++struct Seen {
++    j: usize,
++    obj: [f64; 2],
++    cut: [bool; 2],
++}
++
++/// 求解 1 つ分の群と、今のノードの記録
++#[derive(Default)]
++pub(crate) struct Ctx {
++    n: usize,
++    /// 生成元ごとに動かす組 (列, 行き先)
++    moves: Vec<Vec<(u32, u32)>>,
++    /// 入れ替えられる列の組 (`[行][列]`)
++    orbs: Vec<Vec<Vec<usize>>>,
++    /// 大域の軌道の列の一覧と、列 → その番号
++    global: Vec<Vec<usize>>,
++    gid: HashMap<usize, u32>,
++    // ノードの記録
++    seen: Vec<Seen>,
++    ext: HashMap<(usize, bool), ()>,
++    uf: Vec<usize>,
++    uf_of: Vec<usize>,
++    stack: usize,
++    sym_node: bool,
++    begin: Option<(Instant, u64, f64, bool, bool, bool)>,
++}
++
++impl Ctx {
++    /// `gens` は主の問題で見つけた生成元 (列の番号が `p` と合えば確かめて使い、合わなければ `p` で探し直す)
++    pub(crate) fn new(p: &MipProblem, gens: Option<&[Vec<usize>]>, orbitopes: &[Orbitope]) -> Ctx {
++        let t0 = Instant::now();
++        let mut c = Ctx { n: p.n, ..Default::default() };
++        let mut g = match gens {
++            Some(g) => {
++                SRC[1].fetch_add(g.len() as u64, Relaxed);
++                symmetry::verify_generators(p, g)
++            }
++            None => Vec::new(),
++        };
++        // 主の問題に対称性があるのに、この問題 (サブ MIP・再スタートの後) では 1 本も使えないときだけ探し直す
++        if g.is_empty() && gens.is_some_and(|g| !g.is_empty()) {
++            SRC[4].fetch_add(1, Relaxed);
++            g = symmetry::detect(p, 1.0, 1000, 50_000_000).0.map(|s| s.generators).unwrap_or_default();
++        }
++        SRC[0].fetch_add(g.len() as u64, Relaxed);
++        for o in orbitopes {
++            SRC[3].fetch_add(1, Relaxed);
++            let w = o.vars.first().map_or(0, |l| l.len());
++            // オービトープの変数だけの入れ替えが対称性になるものだけを使う (ほかの列も一緒に動くものは生成元の側で数える)
++            let sw: Vec<Vec<usize>> = (1..w)
++                .map(|a| {
++                    let mut q: Vec<usize> = (0..p.n).collect();
++                    for l in &o.vars {
++                        q.swap(l[a - 1], l[a]);
++                    }
++                    q
++                })
++                .collect();
++            if w >= 2 && symmetry::verify_generators(p, &sw).len() == sw.len() {
++                SRC[2].fetch_add(1, Relaxed);
++                c.orbs.push(o.vars.clone());
++            } else {
++                // 一緒に動く列も含む入れ替えは、確かめて生成元に足す
++                let full: Vec<Vec<usize>> = o.swaps.iter().map(|s| s.2.to_vec()).collect();
++                g.extend(symmetry::verify_generators(p, &full));
++            }
++        }
++        for t in symmetry::twin_classes(p) {
++            c.orbs.push(vec![t]);
++        }
++        c.moves = g.iter().map(|g| (0..p.n).filter(|&j| g[j] != j).map(|j| (j as u32, g[j] as u32)).collect()).collect();
++        let mut uf: Vec<usize> = (0..p.n).collect();
++        for m in &c.moves {
++            for &(a, b) in m {
++                join(&mut uf, a as usize, b as usize);
++            }
++        }
++        for l in c.orbs.iter().flatten() {
++            for w in l.windows(2) {
++                join(&mut uf, w[0], w[1]);
++            }
++        }
++        let mut by: HashMap<usize, Vec<usize>> = HashMap::default();
++        for j in 0..p.n {
++            by.entry(find(&mut uf, j)).or_default().push(j);
++        }
++        let mut gl: Vec<Vec<usize>> = by.into_values().filter(|o| o.len() >= 2).collect();
++        gl.sort_unstable_by_key(|o| o[0]);
++        for (i, o) in gl.iter().enumerate() {
++            for &j in o {
++                c.gid.insert(j, i as u32);
++            }
++        }
++        c.global = gl;
++        SRC[if c.global.is_empty() { 6 } else { 5 }].fetch_add(1, Relaxed);
++        ST[0][k("diag_ns")].fetch_add(t0.elapsed().as_nanos() as u64, Relaxed);
++        c
++    }
++
++    fn regroup(&mut self, lo: &[f64], up: &[f64], of: Option<&Vec<Vec<usize>>>) {
++        let same = |a: usize, b: usize| lo[a] == lo[b] && up[a] == up[b];
++        self.uf.clear();
++        self.uf.extend(0..self.n);
++        for m in &self.moves {
++            if m.iter().all(|&(a, b)| same(a as usize, b as usize)) {
++                for &(a, b) in m {
++                    join(&mut self.uf, a as usize, b as usize);
++                }
++            }
++        }
++        for o in &self.orbs {
++            let mut first: HashMap<Vec<(u64, u64)>, usize> = HashMap::default();
++            for a in 0..o[0].len() {
++                let sig: Vec<(u64, u64)> = o.iter().map(|l| ((lo[l[a]] + 0.0).to_bits(), (up[l[a]] + 0.0).to_bits())).collect();
++                let f = *first.entry(sig).or_insert(a);
++                if f != a {
++                    for l in o {
++                        join(&mut self.uf, l[f], l[a]);
++                    }
++                }
++            }
++        }
++        self.uf_of.clear();
++        self.uf_of.extend(0..self.n);
++        for o in of.into_iter().flatten() {
++            for w in o.windows(2) {
++                if same(w[0], w[1]) {
++                    join(&mut self.uf, w[0], w[1]);
++                    join(&mut self.uf_of, w[0], w[1]);
++                }
++            }
++        }
++    }
++
++    /// 候補 `j` の強分枝の前。`first` はノードの 1 本目、`thr` は「信頼できる」の観測の数の境
++    #[allow(clippy::too_many_arguments)]
++    pub(crate) fn begin(&mut self, j: usize, first: bool, b: usize, thr: f64, iters: u64, lo: &[f64], up: &[f64], stack: usize, of: Option<&Vec<Vec<usize>>>, frac: &[(usize, f64)], pc: &Pseudocost) {
++        let t0 = Instant::now();
++        let st = &ST[b];
++        let (mut dup, mut of_dup, mut shared) = (false, false, false);
++        if first {
++            self.seen.clear();
++            self.ext.clear();
++            self.sym_node = false;
++            st[k("nodes")].fetch_add(1, Relaxed);
++        }
++        if !self.global.is_empty() || of.is_some_and(|o| !o.is_empty()) {
++            if first || self.stack != stack {
++                self.regroup(lo, up, of);
++                self.stack = stack;
++                if first {
++                    let mut r: Vec<usize> = frac.iter().map(|f| find(&mut self.uf, f.0)).collect();
++                    let n = r.len();
++                    r.sort_unstable();
++                    r.dedup();
++                    st[k("nodes_sym")].fetch_add((r.len() < n) as u64, Relaxed);
++                } else {
++                    st[k("regroup")].fetch_add(1, Relaxed);
++                }
++            }
++            let (a, c) = (find(&mut self.uf, j), find(&mut self.uf_of, j));
++            for i in 0..self.seen.len() {
++                let s = self.seen[i].j;
++                dup |= find(&mut self.uf, s) == a;
++                of_dup |= find(&mut self.uf_of, s) == c;
++            }
++            if let Some(&g) = self.gid.get(&j) {
++                let (d, u) = self.global[g as usize].iter().map(|&q| pc.obs(q)).fold((0u64, 0u64), |s, o| (s.0 + o.0 as u64, s.1 + o.1 as u64));
++                shared = d.min(u) as f64 >= thr;
++            }
++        }
++        st[k("diag_ns")].fetch_add(t0.elapsed().as_nanos() as u64, Relaxed);
++        self.begin = Some((Instant::now(), iters, crate::ticks::total(), dup, of_dup, shared));
++    }
++
++    /// 候補 `j` の強分枝の後 (固定を置く前)。`obj` は最適まで解けた子の値 (ほかは負の無限大)
++    #[allow(clippy::too_many_arguments)]
++    pub(crate) fn end(&mut self, p: &MipProblem, j: usize, b: usize, iters: u64, lo: &[f64], up: &[f64], obj: [f64; 2], cut: [bool; 2]) {
++        let Some((t, i0, tk0, dup, of_dup, shared)) = self.begin.take() else { return };
++        let (ns, it, tk) = (t.elapsed().as_nanos() as u64, iters - i0, (crate::ticks::total() - tk0).max(0.0) as u64);
++        let t0 = Instant::now();
++        let st = &ST[b];
++        let add = |n: &str, x: u64| {
++            st[k(n)].fetch_add(x, Relaxed);
++        };
++        for (n, x) in [("cand", 1), ("ns", ns), ("iters", it), ("ticks", tk)] {
++            add(n, x);
++        }
++        if dup {
++            for (n, x) in [("dup", 1), ("dup_ns", ns), ("dup_iters", it), ("dup_ticks", tk)] {
++                add(n, x);
++            }
++        }
++        if of_dup {
++            add("of_dup", 1);
++            add("of_dup_ns", ns);
++        }
++        if shared {
++            for (n, x) in [("sh", 1), ("sh_ns", ns), ("sh_iters", it), ("sh_ticks", tk)] {
++                add(n, x);
++            }
++            if !dup {
++                add("sh_new", 1);
++                add("sh_new_ns", ns);
++            }
++        }
++        if dup || shared {
++            add("any_ns", ns);
++            add("any_ticks", tk);
++        }
++        let binary = |q: usize| p.is_int[q] && p.col_lo[q] >= 0.0 && p.col_up[q] <= 1.0;
++        let one = cut[0] != cut[1];
++        if one {
++            add("cut1", 1);
++            if self.ext.contains_key(&(j, cut[1])) {
++                add("ext_later", 1);
++            }
++        }
++        if !self.uf.is_empty() && (!self.global.is_empty() || !self.uf_of.is_empty()) && self.uf.len() == self.n {
++            let a = find(&mut self.uf, j);
++            if dup && binary(j) {
++                if let Some(i) = (0..self.seen.len()).find(|&i| find(&mut self.uf, self.seen[i].j) == a) {
++                    let s = &self.seen[i];
++                    for q in 0..2 {
++                        let (x, y) = (obj[q], s.obj[q]);
++                        add(
++                            if x.is_finite() && y.is_finite() {
++                                let r = (x - y).abs() / x.abs().max(y.abs()).max(1.0);
++                                if r <= 1e-9 { "eq9" } else if r <= 1e-6 { "eq6" } else if r <= 1e-4 { "eq4" } else { "ne" }
++                            } else if cut[q] && s.cut[q] {
++                                "both_cut"
++                            } else if (cut[q] && y.is_finite()) || (s.cut[q] && x.is_finite()) {
++                                "one_cut"
++                            } else {
++                                "capped"
++                            },
++                            1,
++                        );
++                    }
++                }
++            }
++            if one && binary(j) {
++                // j を片側に固定できるなら、同じ軌道のまだ自由な 0-1 列も同じ側に固定できる
++                let mut n = 0u64;
++                let cols: Vec<usize> = (0..self.n).filter(|&q| q != j && lo[q] < up[q] && binary(q)).collect();
++                for q in cols {
++                    if find(&mut self.uf, q) == a {
++                        n += 1;
++                        self.ext.insert((q, cut[1]), ());
++                    }
++                }
++                add("ext_fix", n);
++                add("cut1_orb", (n > 0) as u64);
++                if n > 0 && !self.sym_node {
++                    self.sym_node = true;
++                    add("ext_node", 1);
++                }
++            }
++        }
++        self.seen.push(Seen { j, obj, cut });
++        add("diag_ns", t0.elapsed().as_nanos() as u64);
++    }
++}
++
++fn join(uf: &mut [usize], a: usize, b: usize) {
++    let (x, y) = (find(uf, a), find(uf, b));
++    if x != y {
++        uf[x] = y;
++    }
++}
