@@ -136,6 +136,8 @@ pub(crate) struct Shared {
     n_inject: AtomicU64,
     /// `R`: 範囲の外の主の暫定解から探し直させた数
     n_seed: AtomicU64,
+    /// 探す問題 (の `Arc` の中身) ごとの FJ の行列の置き場所 ([`Shared::fj_share`])
+    fj_mats: Mutex<Vec<(std::sync::Weak<dyn std::any::Any + Send + Sync>, std::sync::Weak<super::fj::FjShare>)>>,
     /// `Y`: 今の版を置いた時刻と、スレッドが版を替えて探し始めるまでの用意の秒 (ナノ秒、これまでの最大。0 なら未だ測っていない)
     ep_t: Mutex<Instant>,
     setup_ns: AtomicU64,
@@ -339,6 +341,20 @@ fn map_to(q: &MipProblem, x: &[f64]) -> Option<Vec<f64>> {
 }
 
 impl Shared {
+    /// 問題 `key` を探すスレッドの間で共有する FJ の行列の置き場所。使うスレッドがいなくなれば中身は捨てる (`Weak` が割り当てを押さえるので、
+    /// 捨てた問題と番地が重なって取り違えることはない)
+    fn fj_share(&self, key: Arc<dyn std::any::Any + Send + Sync>) -> Arc<super::fj::FjShare> {
+        let mut g = self.fj_mats.lock().unwrap();
+        g.retain(|(_, s)| s.strong_count() > 0);
+        let at = Arc::as_ptr(&key) as *const ();
+        if let Some(s) = g.iter().find(|(k, _)| k.as_ptr() as *const () == at).and_then(|(_, s)| s.upgrade()) {
+            return s;
+        }
+        let s = Arc::new(super::fj::FjShare::default());
+        g.push((Arc::downgrade(&key), Arc::downgrade(&s)));
+        s
+    }
+
     fn epoch(&self) -> (u64, Arc<MipProblem>) {
         let e = self.epoch.lock().unwrap();
         (e.ver, e.prob.clone())
@@ -584,6 +600,11 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
             None
         };
         let sp: &MipProblem = sp_cl.as_ref().unwrap_or(sp);
+        // 節を足した写しはこのスレッドだけのものなので共有しない
+        let fj_share = sp_cl.is_none().then(|| match &p3 {
+            Some(t) => sh.fj_share(t.clone()),
+            None => sh.fj_share(q.clone()),
+        });
         let to_q = |x: Vec<f64>| match &p3 {
             Some(t) => super::fj_p3_solution(x, &t.1, &t.2),
             None => x,
@@ -988,7 +1009,7 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
                 let left = t_end.saturating_duration_since(t).as_secs_f64();
                 // 今の根の FJ のスレッドと同じく、FJ の LP 修復などを有効にする ([`crate::set_fj_p3_force`])
                 crate::set_fj_p3_force(fj_p3);
-                let r = super::fj::fj2_search(sp, &fj_lo, &fj_up, left, seed.wrapping_add(k.wrapping_mul(0x9E37_79B9_7F4A_7C15)), Some(&*sh.wstop[id]));
+                let r = super::fj::fj2_search_shared(sp, &fj_lo, &fj_up, None, left, seed.wrapping_add(k.wrapping_mul(0x9E37_79B9_7F4A_7C15)), Some(&*sh.wstop[id]), fj_share.as_deref());
                 crate::set_fj_p3_force(false);
                 k += 1;
                 n_fj += 1;
@@ -1876,6 +1897,7 @@ fn spawn(q: Arc<MipProblem>, k: usize, deadline: (Instant, Instant), t0: Instant
         n_tight: AtomicU64::new(0),
         n_inject: AtomicU64::new(0),
         n_seed: AtomicU64::new(0),
+        fj_mats: Mutex::new(Vec::new()),
         ep_t: Mutex::new(Instant::now()),
         setup_ns: AtomicU64::new(0),
         verbose,
