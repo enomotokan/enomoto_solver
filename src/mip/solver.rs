@@ -10528,6 +10528,8 @@ thread_local! {
     static RR2_TK0: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((0.0, f64::INFINITY)) };
     /// 試作 `ENOMOTO_MIP_RR2FIX` の `h` ([`rr2fix`]): 最初の根の発見法を始めた時刻と終えた時刻 ([`rr2_now`] の時計。まだなら NaN)
     static RR2_HEUR: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((f64::NAN, f64::NAN)) };
+    /// 試作 `ENOMOTO_MIP_RR2FIX` の `b` ([`rr2fix`]): 最初の根で裏のカットを待って取り込んだ手間の合計 ([`rr2_now`] の時計の秒)
+    static RR2_BGW: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
 }
 
 /// 試作 `ENOMOTO_MIP_ROOTRESTART2`: 判定の秒を手間の秒 ([`crate::ticks::total`] × 1e-9) で数えるか。`ENOMOTO_MIP_DET1T` の `k` (既定) の 1 スレッド。
@@ -10612,6 +10614,10 @@ pub(super) fn det1t_left() -> Option<f64> {
 /// - 試作 `h` (既定には入らない、`WSh` と書く。analysis/rr2_20261223 の 9.5 節の (a)、HEAD5 の依頼 2026-12-24): `w`・`W` の下限の「これまでにかかった手間」から、
 ///   最初の根の発見法に使った手間 (始めてから終えるまで、途中の判定なら今まで) を除く。根の発見法の秒は木の手間ではないのに、
 ///   end の判定で下限に入り、根をやり直させていた (h80x6320d 4T、9.2 節)。新しい値は持ち込まない
+/// - 試作 `b` (既定には入らない、`WShb` と書く。analysis/rr2_20261223 の 9.6・9.7 節、HEAD5 の依頼 2026-12-24): 同じ下限から、最初の根で
+///   裏のカット (`ENOMOTO_MIP_BG_CUTS`、2 スレッド以上) を待って取り込んだ手間も除く。待ちは木の手間ではないのに end の判定で下限に入り、
+///   `h` でも h80x6320d 4T の根をやり直させていた (待ち 5.17 秒、9.6 節)。時計は [`rr2_now`] のまま (1 スレッドは手間の秒で、裏のカットは
+///   回らないので `h` と同じ道筋になる)。新しい値は持ち込まない
 pub(crate) fn rr2fix(c: char) -> bool {
     env_def!("ENOMOTO_MIP_RR2FIX", "WS").is_some_and(|v| v.contains(c) || (c == 's' && v.contains('S')))
 }
@@ -20857,6 +20863,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // カットを強める求解を止め、その LP のカットで根の LP のカットを置き換える
         if let Some(mut bg) = bg_cuts.take() {
             let t0 = Instant::now();
+            // 試作 `ENOMOTO_MIP_RR2FIX` の `b` ([`rr2fix`]): 最初の根で裏のカットを待ち始めた時刻 ([`rr2_now`] の時計)
+            let rr2_b0 = if !self.params.submip && self.snap.is_none() && self.params.restarts == 0 && rr2fix('b') { rr2_now() } else { None };
             // 試作 `ENOMOTO_MIP_ERWAIT` の `b` ([`erwait`]): 早めの再スタートが決まった根では、まだ回っている裏のカットを LP の途中でも止める
             let er_keep = erwait('k');
             if self.early_restart && erwait('b') && er_keep && !self.params.submip {
@@ -21444,6 +21452,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         eprintln!("MIP: background cuts: no result (waited {wait:.2}s)");
                     }
                 }
+            }
+            // 試作 `ENOMOTO_MIP_RR2FIX` の `b` ([`rr2fix`]): 最初の根で裏のカットを待って取り込んだ手間を足す
+            if let Some(b0) = rr2_b0 {
+                let d = (rr2_now().unwrap_or(b0) - b0).max(0.0);
+                RR2_BGW.with(|c| c.set(c.get() + d));
             }
         }
         if env_str!("ENOMOTO_MIP_DEBUG_BOUNDS").is_some() {
@@ -41457,19 +41470,25 @@ impl<'a, L: MipLp> Solver<'a, L> {
         };
         // `ENOMOTO_MIP_RR2FIX` (既定 `WS`) の `w`・`W` ([`rr2fix`]): 下限をこれまでにかかった手間にする
         // `W` は最初の根の判定だけ
-        // 試作 `h`: 下限から最初の根の発見法の手間を除く
+        // 試作 `h`: 下限から最初の根の発見法の手間を除く。試作 `b`: 最初の根で裏のカットを待った手間も除く
         let heur = |now: f64| -> f64 {
-            if !rr2fix('h') || self.params.restarts != 0 {
+            if self.params.restarts != 0 {
                 return 0.0;
             }
+            let bgw = if rr2fix('b') { RR2_BGW.with(|c| c.get()) } else { 0.0 };
             let (t0, t1) = RR2_HEUR.with(|c| c.get());
-            if !t0.is_finite() {
-                return 0.0;
+            if !rr2fix('h') || !t0.is_finite() {
+                return bgw;
             }
-            ((if t1.is_finite() { t1 } else { now }) - t0).max(0.0)
+            ((if t1.is_finite() { t1 } else { now }) - t0).max(0.0) + bgw
         };
         let (w, why) = match rr2_now().filter(|_| rr2fix('w') || (rr2fix('W') && self.params.restarts == 0)).map(|el| el - heur(el)) {
-            Some(el) if el > w => (el, if rr2fix('h') { "RR2FIX w: elapsed so far without the root heuristics" } else { "RR2FIX w: elapsed so far" }),
+            Some(el) if el > w => (el, match (rr2fix('h'), rr2fix('b')) {
+                    (true, true) => "RR2FIX w: elapsed so far without the root heuristics and the background cut wait",
+                    (true, false) => "RR2FIX w: elapsed so far without the root heuristics",
+                    (false, true) => "RR2FIX w: elapsed so far without the background cut wait",
+                    _ => "RR2FIX w: elapsed so far",
+                }),
             _ => (w, why),
         };
         let w = w.min(left);
@@ -41501,6 +41520,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 RR2_CUT_SECS.with(|c| c.set(f64::NAN));
                 if self.snap.is_none() {
                     RR2_HEUR.with(|c| c.set((f64::NAN, f64::NAN)));
+                    RR2_BGW.with(|c| c.set(0.0));
                 }
             }
             return;
