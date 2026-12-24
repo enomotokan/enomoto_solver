@@ -2949,6 +2949,8 @@ fn infeasibility_certified(std: &StdForm, basis_pos: &[Option<usize>], nb_status
     let mut t = 0.0f64;
     // `Σ_i |rho_i b_i|`(`t` の丸め誤差の尺度)。
     let mut scale = 0.0f64;
+    // 右辺の誤差の分 ([`StdForm::b_tol`]。作り手が渡したときだけ)
+    let mut rhs_err = 0.0f64;
     let mut price_drop = super::PriceDrop::new(m);
     for i in 0..m {
         let ri = rho[i];
@@ -2959,6 +2961,7 @@ fn infeasibility_certified(std: &StdForm, basis_pos: &[Option<usize>], nb_status
         }
         t += ri * std.b[i];
         scale += (ri * std.b[i]).abs();
+        rhs_err += ri.abs() * std.b_tol.get(i).copied().unwrap_or(0.0);
         for &(j, v) in std.rows.row(i) {
             g[j] += ri * v;
             g_abs[j] += (ri * v).abs();
@@ -3016,7 +3019,9 @@ fn infeasibility_certified(std: &StdForm, basis_pos: &[Option<usize>], nb_status
             examples.push((j, gj, l, u, nb_status[j], g_abs[j]));
         }
     }
-    let base_tol = 1e-9 * t.abs().max(1.0) + drop_err;
+    // 右辺の誤差の分は、前処理の代入を経た行では丸めの単位よりずっと大きいことがある (widecoef_20261224 の WIDE_EQ=all 種 1668: 元の量に
+    // 対し相対 1e-9 強の余裕で偽の実行不能)
+    let base_tol = (1e-9 * t.abs().max(1.0)).max(rhs_err) + drop_err;
     let margin_lo = base_tol + 100.0 * f64::EPSILON * err_lo;
     let margin_hi = base_tol + 100.0 * f64::EPSILON * err_hi;
     let ok = t > hi + margin_hi || t < lo - margin_lo;
@@ -10451,7 +10456,7 @@ mod tests {
         assert_eq!(c.len(), n_total);
         assert_eq!(ub.len(), n_total);
         let cols = CscMat::from_rows(rows, n_total);
-        StdForm { n_total, n_rows, c, rows: CsrMat::from_rows(rows, n_total), cols, b, lb, ub }
+        StdForm { n_total, n_rows, c, rows: CsrMat::from_rows(rows, n_total), cols, b, lb, ub, b_tol: Vec::new() }
     }
 
     /// 絶対誤差 `1e-6` 以内で等しいか(テスト用の近似比較)。
