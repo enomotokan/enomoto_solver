@@ -926,6 +926,13 @@ pub(crate) fn note_lpprobe_skipped() {
 
 /// 前処理の回の区切りで 1 回回す ([`super::presolve_mip_depth`] から)。`prob` の境界・行・衝突の組を変えうる
 pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
+    crate::presolve::debug_mip_witness("prelcg in", prob);
+    let r = round_all(prob, verbose);
+    crate::presolve::debug_mip_witness("prelcg out", prob);
+    r
+}
+
+fn round_all(prob: &mut MipProblem, verbose: bool) -> Round {
     let _tk = crate::mip::tkscan::span("prelcg");
     // 試作 `ENOMOTO_MIP_PARLCG` ([`parlcg`]): 裏で回した並列の LCG の結果を、この回の始め (決まった区切り) で受け取る
     let pj = par_join(prob, verbose);
@@ -2388,90 +2395,6 @@ pub(crate) fn stats() -> Option<Stats> {
     ST.with(|c| c.borrow().as_ref().map(|s| s.st.clone()))
 }
 
-/// 試作 `ENOMOTO_MIP_PRELCG` (補足 3 の (2)・(3)): LP による固定 ([`super::lp_probe`]) の最初の LP の後に呼ぶ。
-/// - LP の解 `x` の整数列の値を探索役の phase にする (`x` は丸めずに渡し、探索役が決定で丸める)。
-/// - 前処理の LCG が解を見つけていれば、その目的値 U (定数項を除く) を打ち切り値にして被約費用で境界を締める
-///   (LP の値 z と被約費用 d_j: 下限にある整数列は x_j <= lo + floor((U − z) / d_j)、上限にある列は逆向き)。
-///   U は実行可能な解の値なので、U 以下の解 (最適解を含む) は残る。締めた境界は `prob` に書き、数を返す
-pub(crate) fn after_first_lp(prob: &mut MipProblem, x: &[f64], rc: &[f64], z: f64, basis: Option<super::lp::Basis>, verbose: bool) -> usize {
-    if !MAIN.with(|m| m.get()) || has('l') || x.len() != prob.n || rc.len() != prob.n {
-        return 0;
-    }
-    ST.with(|c| {
-        let mut g = c.borrow_mut();
-        let Some(s) = g.as_mut() else { return 0 };
-        if s.n != prob.n {
-            return 0;
-        }
-        // `q`: 次の回 (LP による固定の後の回) の葉の LP の始めの基底
-        if has('q') {
-            s.first_basis = basis.map(|b| (prob.n, prob.m, b));
-        }
-        s.eng.set_phase(prob, x);
-        s.st.lp_phase += 1;
-        // `V`: 前の回と同じ長さで 1 回試し直す
-        s.v_retry = has('V');
-        // `E`: LP の有無・phase で条件が変わるので、手ごとの効率を引きずらず試し直す
-        if has('E') {
-            for a in s.e_arms.iter_mut() {
-                a.1 = 0.0;
-                a.2 = 0.0;
-            }
-        }
-        if has('B') && s.other0.is_none() {
-            // 元点は前の LCG の回の終わり (lpprobe の最初の LP の手間も 2 回目の最初の回の長さに入る。B のない形の 1 回の長さと同じ)
-            s.other0 = Some((s.last_end - T0.with(|t| t.get())) - s.spent);
-            s.last_len = 0.0;
-            s.last_hard = false;
-            s.last_hard_gain = 0.0;
-            s.nogain_spent = 0.0;
-        }
-        // 解が狭い許容誤差でも実行可能なときだけ使う (許容誤差 1e-6 の内でだけ実行可能な点を打ち切り値にすると、その後の前処理が
-        // より狭い許容誤差でその点を実行不能とみて、最適解を失いうる。Gzru の fuzz_tiny の種 1223 と同じ形)
-        let Some(sol) = s.sol.as_ref().filter(|v| v.len() == prob.n && (has('R') || has('F')) && !has('r') && prob.is_feasible(v, 1e-9)) else { return 0 };
-        let u = prob.objective(sol) - prob.offset;
-        // 木の刈り込みの上限と同じ形の許容 (U をわずかに越える値までは残す)
-        let tol = 1e-6 * u.abs().max(1.0);
-        let gap = u + tol - z;
-        if !(gap >= 0.0) {
-            return 0;
-        }
-        let mut k = 0usize;
-        for j in 0..prob.n {
-            let (lo, up) = (prob.col_lo[j], prob.col_up[j]);
-            if !prob.is_int[j] || !(lo < up) {
-                continue;
-            }
-            let d = rc[j];
-            // 双対の許容誤差の内の被約費用 (数値の揺れ) では締めない。LP による固定の打ち切り値の被約費用の固定 (mod.rs、PRECHAIN の `L`) と同じ
-            // 1e-7。0 に近い被約費用で gap / d が巨大な有限の上限 (nu25-pr12: d = 2.8e-14 で 9.2e17) になり、その後の前処理が数値で崩れて
-            // 誤った最適値を返していた (Gzru の広い計測の A 1T 種 2: 55805、正しくは 53905。analysis/prelcg_20261206 の 13 節)
-            if d.abs() <= 1e-7 {
-                continue;
-            }
-            if d > 0.0 && lo.is_finite() && (x[j] - lo).abs() <= 1e-9 * (1.0 + lo.abs()) {
-                let nu = lo + (gap / d + 1e-9).floor();
-                if nu < up {
-                    prob.col_up[j] = nu;
-                    k += 1;
-                }
-            } else if d < 0.0 && up.is_finite() && (up - x[j]).abs() <= 1e-9 * (1.0 + up.abs()) {
-                let nl = up - (gap / -d + 1e-9).floor();
-                if nl > lo {
-                    prob.col_lo[j] = nl;
-                    k += 1;
-                }
-            }
-        }
-        s.st.rc_fixed += k;
-        s.pending_rc += k;
-        if verbose {
-            eprintln!("MIP: PRELCG: after the first LP of the LP probing: LP solution set as the phase; reduced cost fixing with the presolve LCG solution {:.10e}: {k} bounds tightened", u + prob.offset);
-        }
-        k
-    })
-}
-
 /// 試作 `ENOMOTO_MIP_PRELCG` の段 1b (2026-12-06、利用者の承認、analysis/prelcg_20261206 の 7 節): 対称性の検出の後・対称性を崩す行
 /// (オービトープ・辞書順の行など) を足す前に呼ぶ ([`super::add_symmetry_rows`] の中)。
 /// 1. 前処理の LCG の続きを 1 回回す (手間の規則は前処理の回と同じ。この時点の問題には対称性を崩す行がまだないので、LCG はそれを使わない)。
@@ -2745,27 +2668,14 @@ impl Drop for Summary {
 }
 
 thread_local! {
-    /// [`probe_compare`] の LCG の手の使い回し (普通のプロービングの `PREMARG` の `r` と同じ規則): 前の回が成果 0 なら、その回に渡した
+    /// [`lcg_probe`] の使い回し (`PREMARG` の `r`): 前の回が成果 0 なら、その回に渡した
     /// 列の状態 (n, 整数の印, 下限, 上限) と結果。成果があれば消す。求解の始めに消す ([`reset_probe_last`])
     static PRB_LAST: std::cell::RefCell<Option<(usize, Vec<bool>, Vec<f64>, Vec<f64>, ProbeOut)>> = const { std::cell::RefCell::new(None) };
-    /// 試作 `ENOMOTO_MIP_PRBENUM` の `k`: この求解で最後の PRELCG `P` の巡の列の調べの得 ÷ 手間 (ticks)。次の巡の列挙の途中の止めの物差し
-    static PRB_SWEEP_EFF: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
 }
 
-thread_local! {
-    /// 普通のプロービングがこの回、前の回の結果を使い回した ([`note_normal_reused`]。[`probe_compare`] が読んで下ろす)
-    static NORMAL_REUSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// [`PRB_LAST`] を消す (主の求解の始め。普通のプロービングの `PROBREP_LAST` と同じ所)
+/// [`PRB_LAST`] を消す (主の求解の始め)
 pub(crate) fn reset_probe_last() {
     PRB_LAST.with(|c| *c.borrow_mut() = None);
-    PRB_SWEEP_EFF.with(|c| c.set(None));
-}
-
-/// 普通のプロービングが使い回した (`PROBREP`・`PREMARG` の `r`)
-pub(crate) fn note_normal_reused() {
-    NORMAL_REUSED.with(|f| f.set(true));
 }
 
 /// プロービングの融合の段 3 (`P`): 主の求解のプロービング ([`super::probe`]) を LCG のプロービングの手 ([`lcg_probe`]) に置き換える。
@@ -2776,7 +2686,7 @@ pub(crate) fn probe_replace(prob: &mut MipProblem, verbose: bool) -> (Option<boo
     let n = prob.n;
     // 試作 `ENOMOTO_MIP_PARHOLD` の `p`: 並列の探り (`PRBPAR`) の P の間は解探しのスレッドを休ませる (P の始めから終わりまで)
     let hold = super::fj::ParHold::enter(if prbpar() && super::fj::parhold('p') { super::solver::mip_threads().saturating_sub(1) } else { 0 });
-    let r = lcg_probe(prob, None, true, verbose, "PRELCG P");
+    let r = lcg_probe(prob, verbose, "PRELCG P");
     drop(hold);
     if r.out.infeasible || !r.root_ok {
         if verbose {
@@ -2999,17 +2909,17 @@ pub(crate) struct LcgProbe {
 }
 
 /// LCG のプロービングの手 (プロービングの融合の段 2 の形): 始めの伝播の後の 0-1 列を行の数の多い順に、普通のプロービングと同じ上限と巡の規則で
-/// 試す ([`Engine::probe_sweep`] の `probe_full`)。`time_cut` は比べ (PRBCMP) の診断だけの打ち切り (秒)。`None` (置き換え、`P`) なら前処理の
-/// 止め ([`super::presolve_stop`]) で止める。`allow_reuse`: 前の回が成果 0 で、その後は列の範囲が狭まっただけなら回さず使い回す (`PREMARG` の `r`)
-pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: bool, verbose: bool, tag: &str) -> LcgProbe {
-    // `ENOMOTO_MIP_PRBEXT2` の `f` ([`super::prbext2`]): この求解の最初の `P` (置き換え、`time_cut` なし) かを印す。戻るときに印を戻す
+/// 試す ([`Engine::probe_sweep`] の `probe_full`)。前処理の
+/// 止め ([`super::presolve_stop`]) で止める。前の回が成果 0 で、その後は列の範囲が狭まっただけなら回さず使い回す (`PREMARG` の `r`)
+pub(crate) fn lcg_probe(p0: &MipProblem, verbose: bool, tag: &str) -> LcgProbe {
+    // `ENOMOTO_MIP_PRBEXT2` の `f` ([`super::prbext2`]): この求解の最初の `P`かを印す。戻るときに印を戻す
     struct PrbFirst(bool);
     impl Drop for PrbFirst {
         fn drop(&mut self) {
             super::PRBEXT_P_FIRST.with(|c| c.set(self.0));
         }
     }
-    let first = time_cut.is_some() || !super::PRBEXT_P_DONE.with(|c| c.replace(true));
+    let first = !super::PRBEXT_P_DONE.with(|c| c.replace(true));
     let _prb_first = PrbFirst(super::PRBEXT_P_FIRST.with(|c| c.replace(first)));
     let n = p0.n;
     // LCG のプロービングの手: 0-1 列を非零の多い順 (普通のプロービングと同じ) に、新しい長さ 1 の衝突が出なくなるまで
@@ -3025,8 +2935,8 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
     // 候補: 始めの伝播の後に 0-1 の整数列 (普通のプロービングと同じ。一般整数の列も伝播で [0, 1] になれば試す)
     let mut cols: Vec<usize> = (0..n).filter(|&j| p0.is_int[j] && dom.lo[j] == 0.0 && dom.up[j] == 1.0).collect();
     cols.sort_by(|&a, &b| p0.cols[b].len().cmp(&p0.cols[a].len()).then(a.cmp(&b)));
-    // 試作 `ENOMOTO_MIP_PRBORD` ([`super::prbord`]、HNG2): 置き換え (`P`) のときは、普通のプロービングと同じ並べ方で並べる (比べの診断では並べない)
-    if time_cut.is_none() && super::prbord::on() {
+    // 試作 `ENOMOTO_MIP_PRBORD` ([`super::prbord`]、HNG2): 置き換え (`P`) のときは、普通のプロービングと同じ並べ方で並べる
+    if super::prbord::on() {
         super::prbord::order(p0, &mut cols);
     }
     let mut out = ProbeOut::default();
@@ -3036,7 +2946,7 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
     // 使い回したとき (前の回が成果 0 で、その後は列の範囲が狭まっただけ) は、LCG の手も、自分の前の回が成果 0 で同じ条件なら回さず、前の回の
     // 組・含意を使う (前の回に固定でなく今回固定の列に触れるものは除く)。置き換えた後は、この規則を LCG の手の前に置く
     let pm = super::premarg('r') && !super::RESTART_PRESOLVE.with(|f| f.get()) && env_str!("ENOMOTO_MIP_PRBCMP_CAP").is_none_or(|v| v != "0");
-    let reuse: Option<ProbeOut> = if pm && allow_reuse {
+    let reuse: Option<ProbeOut> = if pm {
         PRB_LAST.with(|c| {
             c.borrow().as_ref().filter(|(n0, ii, lo, up, _)| super::premarg_restricts(*n0, None, ii, lo, up, p0)).map(|(_, _, lo, up, o)| {
                 let newfix = |j: usize| lo[j] < up[j] && p0.col_lo[j] >= p0.col_up[j];
@@ -3063,19 +2973,15 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
         let mut eng = Engine::new(pa, &dom, phase.clone(), true);
         eng.set_dup_who(2);
         // 段 2 の形 (`ENOMOTO_MIP_PRBCMP_FULL=0` で段 1 の形。置き換え (`P`) では常に段 2 の形)
-        eng.probe_full = time_cut.is_none() || env_str!("ENOMOTO_MIP_PRBCMP_FULL").is_none_or(|v| v != "0");
+        eng.probe_full = true;
         if eng.probe_full {
             eng.add_conflict_pairs(pa, &p0.conflict_edges);
         }
         // 置き換え (`P`) の列挙には、前処理の LCG が学んだ節も当てる (親の依頼 2026-12-09 の (A))
-        if time_cut.is_none() {
-            eng.enum_clauses = learned_for_enum(n);
-        }
+        eng.enum_clauses = learned_for_enum(n);
         if verbose {
             eprintln!("MIP: {tag} engine built ({:.3}s)", te.elapsed().as_secs_f64());
         }
-        // 列挙の前処理が普通の側で回る設定か (`ENOMOTO_MIP_ENUM_ADAPT` の既定などで有効。切ってあれば LCG の側でも回さない)
-        let enum_on = super::enum_presolve_mode().is_some();
         // 手間の上限 (`ENOMOTO_MIP_PRBCMP_CAP=0` で外す): 普通のプロービングと同じ予算・手間の上限 ([`super::lcg::ProbeCap`]) と巡の規則
         // (次の巡は、その巡の新しい固定が候補の数の 1% 以上のときだけ。巡の上限も同じ)
         let capped = eng.probe_full && env_str!("ENOMOTO_MIP_PRBCMP_CAP").is_none_or(|v| v != "0");
@@ -3100,19 +3006,15 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
             let u0 = seen.len() + seen_eq.len() + seen_c.len();
             let f0 = seen.len();
             let tp = std::time::Instant::now();
-            // 診断だけの打ち切り: 列を 256 本ずつ試し、経過が普通のプロービングの 10 倍 + 1 秒を越えたら止める (`cut`。nw04 の 4.6 万列で
-            // 組が溢れて落ちた)
+            // 列を 256 本ずつ試し、前処理の止めを見る
             let mut k = 0usize;
             // 巡ごとに 1 回、短い 0-1 行の列挙も回す (普通のプロービングも 1 回ごとに列挙の前処理を回す)
-            // 試作 `ENOMOTO_MIP_PRBENUM` ([`super::lcg::Engine::prbenum`]): `k` は列挙の止めの物差しに直前の巡の列の調べの得 ÷ 手間を渡す
-            // (なければ 0 = 止めない)、`a` は列挙を列の調べの後に回す
-            let (pk, pa_after) = (super::lcg::Engine::prbenum('k'), super::lcg::Engine::prbenum('a') && time_cut.is_none());
+            // 試作 `ENOMOTO_MIP_PRBENUM` ([`super::lcg::Engine::prbenum`]) の `a`: 列挙を列の調べの後に回す
+            let pa_after = super::lcg::Engine::prbenum('a');
             // 試作 `ENOMOTO_MIP_PRBENUM` の `c` ([`super::lcg::Engine::prbenum`]): 列挙はこの呼び出しの 1 巡目だけ
-            eng.probe_enum = eng.probe_full && enum_on && !pa_after && !(super::lcg::Engine::prbenum('c') && passes > 0);
-            eng.enum_ref = pk.then(|| PRB_SWEEP_EFF.with(|c| c.get()).unwrap_or(0.0));
-            let acc0 = eng.sweep_acc;
+            eng.probe_enum = eng.probe_full && !pa_after && !(super::lcg::Engine::prbenum('c') && passes > 0);
             // 試作 `ENOMOTO_MIP_PRBPAR` ([`prbpar`]): 巡の列を写しの探索役で並べて調べる
-            let par_k = if time_cut.is_none() && capped && prbpar() { super::solver::mip_threads().min(cols.len().div_ceil(256)) } else { 1 };
+            let par_k = if capped && prbpar() { super::solver::mip_threads().min(cols.len().div_ceil(256)) } else { 1 };
             if par_k > 1 {
                 // 列挙は主の探索役で先に回す (空の列で呼ぶと列挙だけ)
                 if eng.probe_enum {
@@ -3128,18 +3030,14 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
             } else {
             for ch in cols.chunks(256) {
                 k += eng.probe_sweep(pa, None, ch, f64::INFINITY, &mut out);
-                if out.infeasible || time_cut.is_some_and(|t| t0.elapsed().as_secs_f64() > t) || (time_cut.is_none() && super::presolve_stop()) {
+                if out.infeasible || super::presolve_stop() {
                     cut = !out.infeasible;
                     break;
                 }
             }
             }
-            if pk && eng.sweep_acc.1 > acc0.1 {
-                PRB_SWEEP_EFF.with(|c| c.set(Some((eng.sweep_acc.0 - acc0.0) / (eng.sweep_acc.1 - acc0.1))));
-            }
-            if pa_after && eng.probe_full && enum_on && !out.infeasible && !cut {
+            if pa_after && eng.probe_full && !out.infeasible && !cut {
                 eng.probe_enum = true;
-                eng.enum_ref = pk.then(|| PRB_SWEEP_EFF.with(|c| c.get()).unwrap_or(0.0));
                 eng.probe_sweep(pa, None, &[], f64::INFINITY, &mut out);
             }
             passes += 1;
@@ -3272,212 +3170,6 @@ fn prgrow_diag() -> bool {
 pub(crate) fn prgrow() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| env_def!("ENOMOTO_MIP_PRGROW", "1").is_some())
-}
-
-/// 診断 `ENOMOTO_MIP_PRBCMP=1` (親の依頼 2026-12-07、普通のプロービングと LCG のプロービングの手の融合の段 1): 普通のプロービング
-/// ([`super::probe`]、列挙のループを含めた 1 回) の前の問題 `p0` で、LCG のプロービングの手 ([`Engine::probe_sweep`]) を、新しい長さ 1 の
-/// 衝突が出なくなるまで巡を重ねて回し、普通のプロービングの後の問題 `p1`・同値 `equiv` と成果を比べて 1 行 (`PRBCMP {...}`) 出す。
-/// 求解は変えない (`p0` の写しの上で回す)。`secs`・`ticks` は普通のプロービングの壁時計と手間
-pub(crate) fn probe_compare(p0: &MipProblem, p1: &MipProblem, equiv: &[(usize, usize, bool)], secs: f64, ticks: f64) {
-    let n = p0.n;
-    if p1.n != n {
-        eprintln!("MIP: PRBCMP {{\"skipped\": \"columns {} -> {}\"}}", n, p1.n);
-        return;
-    }
-    let bin = |j: usize| p0.is_int[j] && p0.col_lo[j] == 0.0 && p0.col_up[j] == 1.0;
-    let normal_reused = NORMAL_REUSED.with(|f| f.replace(false));
-    let LcgProbe { out, root_ok: _, slo, sup, passes, cut, probed_cols, secs: s_secs, ticks: s_ticks } = lcg_probe(p0, Some(10.0 * secs + 1.0), normal_reused, true, "PRBCMP");
-    let cols_len = probed_cols;
-    // 普通の締め (列の種類ごと: 0-1 の固定・整数・連続) のうち、LCG の境界が同じかより強いもの。LCG だけが締めた境界も数える
-    let kind = |j: usize| if bin(j) { 0 } else if p0.is_int[j] { 1 } else { 2 };
-    let tol = |x: f64| 1e-9 * (1.0 + x.abs());
-    let mut b_norm = [0usize; 3];
-    let mut b_both = [0usize; 3];
-    let mut b_lcg = [0usize; 3];
-    for j in 0..n {
-        let k = kind(j);
-        for (n0, n1, s1, lower) in [(p0.col_lo[j], p1.col_lo[j], slo[j], true), (p0.col_up[j], p1.col_up[j], sup[j], false)] {
-            let tight = |x: f64| if lower { x > n0 + tol(n0) } else { x < n0 - tol(n0) };
-            let at_least = |a: f64, b: f64| if lower { a >= b - tol(b) } else { a <= b + tol(b) };
-            if tight(n1) {
-                b_norm[k] += 1;
-                if at_least(s1, n1) {
-                    b_both[k] += 1;
-                }
-            }
-            if tight(s1) && !(tight(n1) && at_least(n1, s1)) {
-                b_lcg[k] += 1;
-            }
-        }
-    }
-    // 衝突の組: 普通のプロービングが足した組 (前からある組を除く) と LCG の組。どちらも普通の後の問題で固定の列に触れる組は除く
-    let free1 = |l: u32| {
-        let j = (l / 2) as usize;
-        j < n && p1.col_lo[j] < p1.col_up[j]
-    };
-    let norm = |a: u32, b: u32| (a.min(b), a.max(b));
-    let e0: HashSet<(u32, u32)> = p0.conflict_edges.iter().map(|&(a, b)| norm(a, b)).collect();
-    let en: HashSet<(u32, u32)> = p1.conflict_edges.iter().map(|&(a, b)| norm(a, b)).filter(|e| !e0.contains(e) && free1(e.0) && free1(e.1)).collect();
-    let el: HashSet<(u32, u32)> = out.edges.iter().map(|&(a, b)| norm(a, b)).filter(|e| !e0.contains(e) && free1(e.0) && free1(e.1)).collect();
-    let e_both = en.intersection(&el).count();
-    // 同値
-    let qn: HashSet<(usize, usize, bool)> = equiv.iter().map(|&(a, b, s)| (a.min(b), a.max(b), s)).collect();
-    let mut ql: HashSet<(usize, usize, bool)> = out.equiv.iter().map(|&(a, b, s)| (a.min(b), a.max(b), s)).collect();
-    // 組から同値 (前処理の LCG の回と同じ: 組 (a, b) と (a^1, b^1) がそろえば b = ¬a。0-1 列の値で x_b = x_a か 1 − x_a)。前からある組も使う
-    {
-        let all: HashSet<(u32, u32)> = out.edges.iter().chain(p0.conflict_edges.iter()).map(|&(a, b)| norm(a, b)).collect();
-        for &(a, b) in &all {
-            if a / 2 != b / 2 && all.contains(&norm(a ^ 1, b ^ 1)) && free1(a) && free1(b) {
-                let (ja, jb) = ((a / 2) as usize, (b / 2) as usize);
-                ql.insert((ja.min(jb), ja.max(jb), (a & 1) == (b & 1)));
-            }
-        }
-    }
-    let q_both = qn.intersection(&ql).count();
-    // 含意の境界 (implied_bounds): 相手の列の種類ごと。相手が 0-1 なら LCG の組で表せるかも見る (x_j = v ⇒ x_k = w は組 (j の v の文字, k の 1 − w の文字))
-    let mut ib = [0usize; 3];
-    let mut ib_bin_by_edge = 0usize;
-    // LCG の片側の含意 (段 2 の形): (j, v, k, 上限か) ごとに最も強い値
-    let mut lim: crate::fixhash::HashMap<(u32, bool, u32, bool), f64> = crate::fixhash::HashMap::default();
-    for &(j, v, k, upper, val) in &out.implied {
-        let e = lim.entry((j, v, k, upper)).or_insert(val);
-        *e = if upper { e.min(val) } else { e.max(val) };
-    }
-    let mut ib_by_lcg = [0usize; 3];
-    for &(j, v, k, upper, val) in &p1.implied_bounds {
-        let (j, k) = (j as usize, k as usize);
-        if k >= n || j >= n {
-            continue;
-        }
-        let kk = kind(k);
-        ib[kk] += 1;
-        if let Some(&w) = lim.get(&(j as u32, v, k as u32, upper)) {
-            if (upper && w <= val + tol(val)) || (!upper && w >= val - tol(val)) {
-                ib_by_lcg[kk] += 1;
-            }
-        }
-        if kk == 0 {
-            // 含意 x_k の上限 0 (upper かつ val <= 0.5) なら x_k = 0、下限 1 なら x_k = 1
-            let w = if upper { val > 0.5 } else { val > 0.5 };
-            let lj = 2 * j as u32 + if v { 0 } else { 1 };
-            let lk = 2 * k as u32 + if w { 1 } else { 0 };
-            if el.contains(&norm(lj, lk)) {
-                ib_bin_by_edge += 1;
-            }
-        }
-    }
-    // 取りこぼし (段 2 の合格の判定): 普通の出したもののうち、LCG の出したもので表せないもの。LCG の境界 (slo・sup) が
-    // より強くて要らなくなったもの (組の片方の文字が偽になった・同値の 2 列とも固定・含意の前提が偽・相手の境界がもう締まっている) は数えない。
-    // `ENOMOTO_MIP_PRBCMP_MISS=k` で種類ごとに k 個の例を出す
-    let lit_false = |l: u32| {
-        let j = (l / 2) as usize;
-        if l % 2 == 0 { sup[j] < 0.5 } else { slo[j] > 0.5 }
-    };
-    let fixed = |j: usize| slo[j] >= sup[j] - tol(sup[j]);
-    // 連続列の値は、LCG が記録に使う許容差 (1e-6 の相対) で比べる (伝播の誤差の幅で 7 + 8e-9 と 7 + 2.7e-8 のように食い違う)
-    let tolk = |k: usize, x: f64| if kind(k) == 2 { 1e-6 * (1.0 + x.abs()) } else { tol(x) };
-    // LCG が実行不能を示したなら、普通の出したものは全部要らない (数えない)
-    let lcg_inf = out.infeasible;
-    let show: usize = env_str!("ENOMOTO_MIP_PRBCMP_MISS").and_then(|v| v.parse().ok()).unwrap_or(0);
-    let mut m_bounds = [0usize; 3];
-    for j in 0..n {
-        let k = kind(j);
-        for (n0, n1, s1, lower) in [(p0.col_lo[j], p1.col_lo[j], slo[j], true), (p0.col_up[j], p1.col_up[j], sup[j], false)] {
-            let tight = if lower { n1 > n0 + tol(n0) } else { n1 < n0 - tol(n0) };
-            let ok = if lower { s1 >= n1 - tolk(j, n1) } else { s1 <= n1 + tolk(j, n1) };
-            if tight && !ok && !lcg_inf {
-                if m_bounds[k] < show {
-                    eprintln!("MIP: PRBCMP miss bound: col {j} kind {k} {} normal {n1} lcg {s1} (start {n0})", if lower { "lo" } else { "up" });
-                }
-                m_bounds[k] += 1;
-            }
-        }
-    }
-    let mut m_edges = 0usize;
-    for &(a, b) in &en {
-        if !lcg_inf && !el.contains(&(a, b)) && !lit_false(a) && !lit_false(b) {
-            if m_edges < show {
-                eprintln!("MIP: PRBCMP miss edge: ({a}, {b}) cols {} {}", a / 2, b / 2);
-            }
-            m_edges += 1;
-        }
-    }
-    let mut m_equiv = 0usize;
-    for &(a, b, s) in &qn {
-        if !lcg_inf && !ql.contains(&(a, b, s)) && !(fixed(a) && fixed(b)) {
-            if m_equiv < show {
-                eprintln!("MIP: PRBCMP miss equiv: ({a}, {b}, {s}) fixed {} {}", fixed(a), fixed(b));
-            }
-            m_equiv += 1;
-        }
-    }
-    let mut m_implied = [0usize; 3];
-    let mut m_step = 0usize;
-    for &(j, v, k, upper, val) in &p1.implied_bounds {
-        let (ju, ku) = (j as usize, k as usize);
-        if ku >= n || ju >= n {
-            continue;
-        }
-        let kk = kind(ku);
-        let by_lcg = lim.get(&(j as u32, v, k as u32, upper)).is_some_and(|&w| (upper && w <= val + tolk(ku, val)) || (!upper && w >= val - tolk(ku, val)));
-        // 前提 x_j = v が LCG の境界で偽
-        let pre_false = if v { sup[ju] < 0.5 } else { slo[ju] > 0.5 };
-        // 相手の境界が LCG でもう同じか強い
-        let glob = if upper { sup[ku] <= val + tolk(ku, val) } else { slo[ku] >= val - tolk(ku, val) };
-        // 相手が (LCG の境界で) 0-1 で、LCG の組で表せる
-        let as_edge = p0.is_int[ku] && slo[ku] >= -tol(0.0) && sup[ku] <= 1.0 + tol(1.0) && {
-            let lj = 2 * j as u32 + if v { 0 } else { 1 };
-            let lk = 2 * k as u32 + if val > 0.5 { 1 } else { 0 };
-            el.contains(&norm(lj, lk)) || e0.contains(&norm(lj, lk))
-        };
-        let covered = lcg_inf || by_lcg || pre_false || glob || as_edge;
-        // 連続列の相手で、LCG にも同じ向きの含意 (または大域の境界) があり、差が既定の伝播の採る最小の締め幅 (幅の [`cont_step_frac`]) より
-        // 小さいもの: 締めの順 (道筋) で止まる所が違うだけ。取りこぼしとは別に数える (LCG の両側は固定点まで締めるので、ふつうは出ない)
-        let step = kk == 2 && !covered && {
-            let w = lim.get(&(j as u32, v, k as u32, upper)).copied().unwrap_or(if upper { sup[ku] } else { slo[ku] });
-            (w - val).abs() < super::domain::cont_step_frac() * (sup[ku] - slo[ku])
-        };
-        if step {
-            m_step += 1;
-        } else if !covered {
-            if m_implied[kk] < show {
-                eprintln!("MIP: PRBCMP miss implied: x{j} = {} => x{k} {} {val} (lcg bounds of x{k}: [{}, {}])", v as u8, if upper { "<=" } else { ">=" }, slo[ku], sup[ku]);
-            }
-            m_implied[kk] += 1;
-        }
-    }
-    eprintln!(
-        "MIP: PRBCMP miss {{\"bounds\": {:?}, \"edges\": {}, \"equiv\": {}, \"implied\": {:?}, \"implied_step\": {}}}",
-        m_bounds, m_edges, m_equiv, m_implied, m_step
-    );
-    eprintln!(
-        "MIP: PRBCMP {{\"n\": {}, \"bins\": {}, \"normal\": {{\"secs\": {:.4}, \"ticks\": {:.4e}, \"bounds\": {:?}, \"edges\": {}, \"equiv\": {}, \"implied\": {:?}}}, \"lcg\": {{\"secs\": {:.4}, \"ticks\": {:.4e}, \"passes\": {}, \"cut\": {}, \"probed\": {}, \"infeasible\": {}, \"units\": {}, \"bounds_only\": {:?}, \"edges\": {}, \"equiv\": {}}}, \"both\": {{\"bounds\": {:?}, \"edges\": {}, \"equiv\": {}, \"implied_bin_as_edge\": {}, \"implied\": {:?}}}, \"lcg_extra\": {{\"cont\": {}, \"implied\": {}}}}}",
-        n,
-        cols_len,
-        secs,
-        ticks,
-        b_norm,
-        en.len(),
-        qn.len(),
-        ib,
-        s_secs,
-        s_ticks,
-        passes,
-        cut,
-        out.probed,
-        out.infeasible,
-        out.units.len(),
-        b_lcg,
-        el.len(),
-        ql.len(),
-        b_both,
-        e_both,
-        q_both,
-        ib_bin_by_edge,
-        ib_by_lcg,
-        out.cont.len(),
-        out.implied.len()
-    );
 }
 
 

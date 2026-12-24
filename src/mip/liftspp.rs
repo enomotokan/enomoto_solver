@@ -144,7 +144,7 @@ fn compute(p: &MipProblem, verbose: bool) -> (Vec<(usize, Vec<(usize, f64)>)>, V
     let t0 = std::time::Instant::now();
     let n = p.n;
     let m = p.rows.len();
-    let max_len = tunable!("ENOMOTO_T_MIP_LIFTSPP_ROWLEN", 64usize, usize);
+    let max_len = tunable!("ENOMOTO_T_MIP_LIFTSPP_ROWLEN", crate::noconst_pre::or(crate::noconst_pre::Np::LiftRow, usize::MAX, 64usize), usize);
     let grow = tunable!("ENOMOTO_T_MIP_LIFTSPP_GROW", 1.0, f64);
     let nnz0: usize = p.rows.iter().map(|r| r.len()).sum();
     let budget = (grow * nnz0 as f64) as usize;
