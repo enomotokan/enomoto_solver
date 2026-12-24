@@ -348,6 +348,15 @@ mod tests {
         });
     }
 
+    /// 再スタートの後の偽の値の解が、再スタートの前の良い解に勝たない (元の問題では 99981 の点が、木の問題の値 −16.999 で返っていた)。
+    /// 並び方で道筋が変わるので繰り返す (直す前は 4 スレッドの 8 割で誤答)
+    #[test]
+    fn restart_keeps_the_better_incumbent() {
+        for _ in 0..20 {
+            check_mips_t(&[("smallcoef_mip_1111", -12.999)], 4);
+        }
+    }
+
     fn check_mips(cases: &[(&str, f64)]) {
         check_mips_t(cases, 1);
     }
