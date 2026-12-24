@@ -288,3 +288,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
 fn num(v: f64) -> String {
     if v.is_finite() { format!("{v:.10e}") } else { "null".to_string() }
 }
+
+/// 前の求解が残した控え (双対・境界の締めの候補・裏の PDLP の仕事) を捨てる。残っていれば真 ([`super::solvestate::begin`])
+pub(crate) fn clear() -> bool {
+    let a = SAVED.with(|s| s.borrow_mut().take()).is_some();
+    let b = IPMRC_DEFER.with(|d| d.borrow_mut().take()).is_some();
+    let c = PDLRC_JOB.with(|j| j.borrow_mut().take()).is_some();
+    a || b || c
+}

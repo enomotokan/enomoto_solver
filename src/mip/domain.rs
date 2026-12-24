@@ -3324,8 +3324,13 @@ pub(crate) fn careful(mode: usize) -> bool {
 /// 係数の範囲が広い問題か: 1 つの列の許容 [`FEASTOL`] の誤差が、行の連鎖でほかの列を 1 以上動かしうる (問題全体の係数の比が 1e6 以上)、
 /// または活動量の丸めだけで整数の丸めの余裕を越えうる ([`row_round_err`])
 pub(crate) fn wide_range(p: &MipProblem) -> bool {
+    wide_range_at(p, FEASTOL)
+}
+
+/// [`wide_range`] の、係数の比の境 (`1 / tol` 倍以上) を渡す形
+pub(crate) fn wide_range_at(p: &MipProblem, tol: f64) -> bool {
     let (lo, hi) = p.rows.iter().flatten().filter(|t| t.1 != 0.0).fold((f64::INFINITY, 0.0f64), |(l, h), &(_, a)| (l.min(a.abs()), h.max(a.abs())));
-    FEASTOL * hi >= lo || row_round_err(p).is_some()
+    tol * hi >= lo || row_round_err(p).is_some()
 }
 
 /// `ENOMOTO_T_MIP_CONFLICT_START_TOL` (2026-12-24 から既定、`=0` で以前の形): 破れた行 (右辺 `rhs`) から始める衝突の説明が足りるかの判定の許容の上限。
