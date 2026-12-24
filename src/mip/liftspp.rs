@@ -148,7 +148,7 @@ fn compute(p: &MipProblem, verbose: bool) -> (Vec<(usize, Vec<(usize, f64)>)>, V
     let budget = (grow * nnz0 as f64) as usize;
     // 外側の求解の時間の上限 ([`crate::mip::overrun::past_limit`]) を過ぎていれば持ち上げない。行ごとにも見て、途中で過ぎたら
     // それまでの持ち上げも捨てる (持ち上げた後の平行な行の併合と列の作り直しも重い)。uc720-7-4-4-8 (355 万行) でこの段が期限の後に
-    // 7.6 秒回り、時間の上限を 13 秒越えていた (analysis/infeas_20261224/README.md 8 節)。期限の内側では何も変えない
+    // 7.6 秒回り、時間の上限を 13 秒越えていた (analysis/infeas_20261224/README.md 9 節)。期限の内側では何も変えない
     let stopped = |what: &str| {
         crate::mip::overrun::guard();
         if verbose {

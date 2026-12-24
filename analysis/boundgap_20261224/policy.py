@@ -52,7 +52,7 @@ def main(dn):
         gr = lambda t: next((v for s, v in reversed(c2) if s <= t), c2[0][1])
         # 木の伸びの曲線 (st_d)
         tl = bestlb(fd, opt - off, opt); t0 = d["tstart"] or T; g0 = g(flip(d["cs"]["obj1"])); post = t0 - d["cs"]["t"]
-        fin = min([gend(d)] + [v for _, v in tl[-1:]])
+        fin = gend(d); tl = [(t, max(v, fin)) for t, v in tl]  # 分枝の直後に一時的に高く出る lb を数えない (終わりの下界を超えない)
         def tree(s):
             if s <= 0: return 0.0
             if s >= T - t0 - 1: return max(0.0, g0 - fin)
@@ -81,5 +81,10 @@ def main(dn):
         w = [r["p"] for r in rows if r[k] < r["d"] - max(1e-6, .01 * r["d"])]; l = [r["p"] for r in rows if r[k] > r["d"] + max(1e-6, .01 * max(r["d"], r[k]))]
         print(f"{nm}: 良 {len(w)} {w} 悪 {len(l)} {l} 合計の変化 {sum(r[k] - r['d'] for r in rows):+.4f}")
 
+    # 見積もりの確かめ: 測った腕 (1 つ外す・全部外す) で、既定より良い・悪いの向きが見積もりと合うか
+    sgn = lambda x, d: 0 if abs(x - d) <= max(1e-6, .01 * max(x, d)) else (1 if x < d else -1)
+    for m, e, nm in (("b", "eb", "1 つ外す"), ("a", "ea", "全部外す")):
+        T2 = [(sgn(r[m], r["d"]), sgn(r[e], r["d"]), r["p"]) for r in rows]
+        print(f"見積もりの向き ({nm}): 合う {sum(a == b for a, b, _ in T2)}/{len(T2)}、逆 {[p for a, b, p in T2 if a * b < 0]}、合計の変化 測 {sum(r[m] - r['d'] for r in rows):+.4f} 見 {sum(r[e] - r['d'] for r in rows):+.4f}")
 
 if __name__ == "__main__": main(sys.argv[1])

@@ -1,0 +1,32 @@
+"""試作のカットが既知の解を切らないかの確かめ: python3 dbgsol.py <出力.jsonl> <並列> [問題,...]
+当方の前処理の後の問題 (DEBUG_DUMP_PRESOLVED3) を HiGHS で 40 秒まで解き (最適でなくても整数解があればよい)、その解をデバッグ解として渡して
+当方を 40 秒回す。`INTVUB_CHECK` で仕上げを通った候補のカットを全部、デバッグ解で確かめる (LP に加えた行も)。切った行の数 (viol) が 0 なら合格。"""
+import json, os, re, subprocess, sys, tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import highspy
+D = Path(__file__).resolve().parent; WT = D.parents[1]; OUT = Path(sys.argv[1])
+P = sys.argv[3].split(",") if len(sys.argv) > 3 else "neos-5107597-kakapo istanbul-no-cutoff net12 beasleyC3 lotsize tr12-30 icir97_tension app1-1 dws008-01 neos-1456979 supportcase26 milo-v12-6-r2-40-1 timtab1 neos17 ran14x18-disj-8 swath1 swath3 neos-911970 h80x6320d p200x1188c mc11 sp150x300d 50v-10 neos-3627168-kasai".split()
+T = "ENOMOTO_MIP_PATHTIGHT"; ARMS = {"def": {}, "tt": {T: "1"}, "tt2": {T: "2"}, "ttmix": {T: "1", "ENOMOTO_MIP_PATHMIX": "1"}}
+def ours(p, ex, tl):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}; env.update(OPENBLAS_NUM_THREADS="1", ENOMOTO_T_MIP_SEED="1", ENOMOTO_MIP_LOG="1", **ex)
+    return subprocess.run([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(WT / ".miplib_cache" / f"{p}.mps"), "--time-limit", str(tl), "--threads", "1"], capture_output=True, text=True, errors="replace", env=env, timeout=tl * 3 + 60)
+def one(p):
+    with tempfile.TemporaryDirectory(dir=os.environ.get("TMPD")) as t:
+        f = f"{t}/pre.mps"; ours(p, {"ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED3": f, "ENOMOTO_MIP_DEBUG_STOP_PRESOLVED": "1"}, 60)
+        if not os.path.exists(f): print(p, "書き出しなし", flush=True); return
+        h = highspy.Highs(); h.setOptionValue("output_flag", False); h.setOptionValue("threads", 1); h.setOptionValue("time_limit", 40.0); h.readModel(f); h.run()
+        x = list(h.getSolution().col_value); st = str(h.getModelStatus()).split(".")[-1]
+        if h.getInfo().primal_solution_status != 2: print(p, "HiGHS の解なし", st, flush=True); return
+        lp = h.getLp(); x = [float(round(v)) if i < len(lp.integrality_) and str(lp.integrality_[i]).endswith("kInteger") else v for i, v in enumerate(x)]
+        s = f"{t}/x.sol"; Path(s).write_text("\n".join(map(repr, x)) + "\n")
+        for a, e in ARMS.items():
+            r = ours(p, {"ENOMOTO_MIP_DEBUG_SOL": s, "ENOMOTO_MIP_INTVUB_CHECK": "1", **e}, 40); L = r.stderr.splitlines()
+            red = next((l for l in L if "reduced objective" in l), None)
+            chk = [tuple(map(int, re.search(r"checked (\d+) violated (\d+) .* (\d+) \(outside\)", l).groups())) for l in L if "candidates checked" in l]
+            v = [l for l in L if "violated by the debug solution" in l]
+            js = [l for l in r.stdout.splitlines() if l.startswith("{")]; q = json.loads(js[-1]) if js else {"status": "crash"}
+            row = dict(p=p, arm=a, highs=st, red=red, checked=max((c[0] for c in chk), default=0), outside=max((c[2] for c in chk), default=0), viol=len(v), ex=v[:3], status=q.get("status"), obj=q.get("objective"))
+            with open(OUT, "a") as o: o.write(json.dumps(row, ensure_ascii=False) + "\n")
+            print(p, a, st, (red or "")[-16:], row["checked"], row["outside"], "viol", len(v), q.get("status"), q.get("objective"), flush=True)
+with ThreadPoolExecutor(int(sys.argv[2])) as ex: list(ex.map(one, P))

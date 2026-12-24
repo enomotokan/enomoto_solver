@@ -2727,7 +2727,7 @@ pub(crate) fn probe_replace(prob: &mut MipProblem, verbose: bool) -> (Option<boo
     let free = |j: usize| j < n && lo[j] < up[j];
     // 外側の求解の時間の上限 ([`super::overrun::past_limit`]) を過ぎていれば、組・同値・含意の合わせ (並べ替えとハッシュの表。
     // uc720-7-4-4-8 では含意 545 万本) をせず、今までの組・含意から固定の列に触れるものを除くだけにする (LCG の新しい組・含意は捨てる。
-    // 捨てても正しい)。境界の締めは入れる。期限の内側では何も変えない (analysis/infeas_20261224/README.md 8 節)
+    // 捨てても正しい)。境界の締めは入れる。期限の内側では何も変えない (analysis/infeas_20261224/README.md 9 節)
     if super::overrun::past_limit() {
         super::overrun::guard();
         if verbose {
@@ -3152,7 +3152,7 @@ pub(crate) fn lcg_probe(p0: &MipProblem, verbose: bool, tag: &str) -> LcgProbe {
     }
     // 長さ 1 の衝突を当てた後の行の伝播の波及も入れる (普通のプロービングも固定の後に伝播する)。外側の求解の時間の上限
     // ([`super::overrun::past_limit`]) を過ぎていれば入れない (問題の写しと伝播が重い。境界は入れなくても正しい。
-    // uc720-7-4-4-8 で期限の後に回っていた、analysis/infeas_20261224/README.md 8 節)。期限の内側では何も変えない
+    // uc720-7-4-4-8 で期限の後に回っていた、analysis/infeas_20261224/README.md 9 節)。期限の内側では何も変えない
     let late = root_ok && !out.infeasible && !(out.units.is_empty() && out.cont.is_empty()) && super::overrun::past_limit();
     if late {
         super::overrun::guard();
