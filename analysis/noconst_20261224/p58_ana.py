@@ -1,4 +1,4 @@
-"""束の P58 の比べの集計: python3 p58_ana.py [res ...] → p58_pre.md。比 = (秒 + 10) の相乗平均 (時間切れは上限の秒)、区間は問題で引き直す
+"""束の P58 の比べの集計: python3 p58_ana.py [res ...] → p58_pre.md (引数があれば最初の res の名前の .md)。比 = (秒 + 10) の相乗平均 (時間切れは上限の秒)、区間は問題で引き直す
 bootstrap (2000 回) の 2.5〜97.5%。「道筋 1」は、両腕とも解けてノード数・LP の根の値・値が同じ組を 1 と数えた比 (1T だけ意味がある)。"""
 import glob, json, math, random, sys
 from pathlib import Path
@@ -41,4 +41,4 @@ for a in sorted({k[3] for k in R} - {"def"}):
                 if len(ss) == 1 and abs(l) > math.log(1.2): detail.append((a, T, s, p, l, f"{sec(d):.1f}→{sec(g):.1f} ({dr.get('nodes')}→{gr.get('nodes')})"))
             out.append(f"| {a} | {T}T | {'・'.join(map(str, ss))} | {n} | {sd}→{sg} | {boot(A)} | {boot(B)} | {boot(C)} | {same} | {'、'.join(bad) or 'なし'} |")
 out += ["", "1.2 倍より変わった組 (秒とノード数):", ""] + [f"- {a} {T}T 種 {s} {p}: ×{math.exp(l):.2f} {c}" for a, T, s, p, l, c in sorted(detail, key=lambda x: (x[0], -x[4]))]
-(D / "p58_pre.md").write_text("\n".join(out) + "\n"); print("\n".join(out))
+(D / (Path(sys.argv[1]).stem[4:] + ".md" if sys.argv[1:] else "p58_pre.md")).write_text("\n".join(out) + "\n"); print("\n".join(out))
