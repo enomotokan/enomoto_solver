@@ -1327,7 +1327,7 @@ fn solve_mip_inner(
     let t_solve = std::time::Instant::now();
     // 診断 ([`overrun`]): 外側の求解で上限を越えて返ったときに出す段の印を始める
     if !params.submip {
-        overrun::begin();
+        overrun::begin(params.time_limit);
     }
     // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 外側の求解で、写し 1 つの見積りと木の従のスレッドの予定の本数を置く
     if !params.submip {
@@ -2756,7 +2756,7 @@ pub(super) fn polish_in_problem_warm_ext(p: &MipProblem, x: &mut Vec<f64>, z: f6
 /// ([`crate::simplex::lpcheck::proves_infeasible`]) では実行不能を証明できない。
 /// `ENOMOTO_T_MIP_INFCHK=0` で確かめない
 fn unproved_infeasible(p: &MipProblem) -> bool {
-    if tunable!("ENOMOTO_T_MIP_INFCHK", 1usize, usize) == 0 || !domain::wide_range(p) {
+    if tunable!("ENOMOTO_T_MIP_INFCHK", 1usize, usize) == 0 || !domain::wide_range_at(p, tunable!("ENOMOTO_T_MIP_INFCHK_RANGE", 1e-6, f64)) {
         return false;
     }
     let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = (0..p.m).map(|i| (p.rows[i].clone(), p.row_lo[i], p.row_up[i])).collect();
@@ -3422,6 +3422,8 @@ thread_local! {
     /// 立っていれば [`represolve_after_probe`] はかけ直さない (かけ直した問題の根の LP が破綻した後の解き直し、[`solve_problem`])
     pub(crate) static PRR_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// 外側の求解 (サブ MIP・再スタートでない) の最初の根の LP が二段解法でも内点法でも解けずに諦めたか ([`solver::Solver`] が立てる)
+    /// 根の LP の失敗で前処理なしの解き直しをするか: 1 = 失敗したら解探し ([`solver`] の `rootfail_rescue`) に入らずに戻る、2 = 戻った
+    pub(crate) static ROOTFAIL_RETRY: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
     pub(crate) static ROOT_LP_FAILED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// 再スタートの後の求解 (サブ MIP でない) の根の LP が二段解法でも内点法でも解けずに諦めたか ([`solver::Solver`] が立て、再スタートした
     /// 側が [`restart_lpfail_nocuts`] の解き直しの判定に使う)
@@ -3619,6 +3621,7 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
         PRR_APPLIED.with(|f| f.set(false));
         PRR_OFF.with(|f| f.set(false));
         ROOT_LP_FAILED.with(|f| f.set(false));
+        ROOTFAIL_RETRY.with(|f| f.set(if use_presolve && rootfail_nopre() { 1 } else { 0 }));
     }
     // `ENOMOTO_MIP_HNFPRE_LAT` の文字 `k` (既定で入る。`0`・`off` で切る): markshare 型を目的値の水準ごとの格子点の列挙で解く ([`latk`])。
     // 最適 (または実行不能) を証明できなければ、使った時間を引いて普通の解き方に戻る
@@ -3707,6 +3710,34 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     if outer && prbord::on() {
         eprintln!("{}", prbord::report());
     }
+    // `ENOMOTO_T_MIP_ROOTFAIL_NOPRE` ([`rootfail_nopre`]): 前処理の後の根の LP が解けずに諦めたら、残りの時間で前処理なしで解き直す
+    // (前処理が係数の比を広げた問題では、元の LP は解ける。scripts/lp_fuzz_wide.py の MIP の種 3682)
+    if outer && ROOTFAIL_RETRY.with(|f| f.replace(0)) == 2 && r.status == MipStatus::NotSolved {
+        let left = params.time_limit - t0.elapsed().as_secs_f64();
+        if left > 0.0 && !crate::cancel::is_cancelled() {
+            if params.verbose {
+                eprintln!("MIP: ROOTFAIL_NOPRE: the root LP of the presolved problem failed; solving again without presolve ({left:.2}s left)");
+            }
+            solver::ROOT_BASIS.with(|t| *t.borrow_mut() = None);
+            solver::ROOT_DSE.with(|t| *t.borrow_mut() = None);
+            solver::ROOT_BASIS_ROWS.with(|t| *t.borrow_mut() = None);
+            solver::ROOT_BASIS_SAVED.with(|t| *t.borrow_mut() = None);
+            ORBITOPES.with(|t| *t.borrow_mut() = None);
+            SYM_ORIG.with(|t| *t.borrow_mut() = None);
+            SYM_LEX_GENS.with(|t| *t.borrow_mut() = None);
+            SYM_SST_CHAIN.with(|t| *t.borrow_mut() = None);
+            SYM_OF_GENS.with(|t| *t.borrow_mut() = None);
+            SYM_ALL_GENS.with(|t| *t.borrow_mut() = None);
+            symdyn::reset();
+            SYM_CUT_GENS.with(|t| *t.borrow_mut() = None);
+            RESTART_SOL.with(|s| *s.borrow_mut() = r.x.clone().filter(|x| x.len() == p.n));
+            let r2 = solve_problem_inner(p, MipParams { time_limit: left, ..params }, false);
+            // 解き直しが解を失ったとき (「実行不能」を含む) は、先の回の暫定解と「結論なし」を残す
+            if r2.x.is_some() || r.x.is_none() {
+                r = solver::MipResult { nodes: r.nodes + r2.nodes, lp_iterations: r.lp_iterations + r2.lp_iterations, ..r2 };
+            }
+        }
+    }
     // `ENOMOTO_MIP_PROBE_REPRESOLVE` (試作) の安全網 (既定では通らない): かけ直した問題の根の LP が二段解法でも内点法でも解けずに
     // 諦めた (`NotSolved`) なら、かけ直しをせずに残りの時間で解き直す (暫定解は引き継ぐ)。momentum1 はかけ直した問題 (行 24303 ->
     // 14953) の根の LP の基底が特異になって 20 秒ほどで破綻し、34 秒で `not_solved` (下界なし) を返していた
@@ -3787,6 +3818,12 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
         final_check(p, &mut r);
     }
     r
+}
+
+/// `ENOMOTO_T_MIP_ROOTFAIL_NOPRE` (2026-12-24 から既定、`=0` で前の形): 前処理の後の根の LP が時間の上限の 5% までに失敗したら、LP なしの解探しに
+/// 入らずに前処理なしで解き直す (analysis/widecoef_20261224 の 15 節)
+fn rootfail_nopre() -> bool {
+    tunable!("ENOMOTO_T_MIP_ROOTFAIL_NOPRE", 1usize, usize) != 0
 }
 
 /// `ENOMOTO_MIP_RAWOBJ` (2026-12-22 から既定、`=0`・`off` で前の形): 返す目的値に漏れの見積り ([`WARM_LEAK`]) を足さず、返す解の c^T x にする
@@ -5128,6 +5165,9 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             // 前処理が時間の上限を過ぎていれば ([`presolve_stop`]) 対称性を探さない (止めを見ず、遅い機械で 3 秒ほどかかっていた:
             // cryptanalysiskb128n5obj14、analysis/overrun_crypt_20261101.md。残り時間がないので求解はすぐ時間切れで終わる)
             let sym_late = presolve_stop();
+            if sym_late && !params.submip {
+                overrun::mark("presolve returned past the deadline");
+            }
             if sym_late && params.verbose {
                 eprintln!("MIP: symmetry: skipped (the presolve passed the time limit, {:.2}s)", t_pre.elapsed().as_secs_f64());
             }
@@ -12113,6 +12153,7 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
             proprow::split(prob, verbose);
         }
         let (r, eq, fx, tg) = prelcg::probe_replace(prob, verbose);
+        overrun::late("PRELCG P");
         // `ENOMOTO_MIP_LIFTSPP` ([`liftspp::lift`]、既定 `m` = min-max の形の行だけ。`=0`・`off` で切): プロービングの含意と集合詰めの行で行を持ち上げ、そろった行を平行な行の併合で 1 本にする
         if liftspp::cut_mode() && r != Some(false) {
             // 試作 `ENOMOTO_MIP_LIFTSPP=c` ([`liftspp::cut_mode`]): 行は書き換えず、持ち上げた行をカットとして溜める (前処理の後に写して求解のカットプールへ)
@@ -12124,13 +12165,22 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
             // 試作 `ENOMOTO_MIP_LIFTSPP=lp` ([`liftspp::lp_gate`]): 持ち上げの前後で LP を解き、LP の値が上がらなければ持ち上げを捨てる
             let gate = liftspp::lp_gate().then(|| (prob.rows.clone(), prob.row_lo.clone(), prob.row_up.clone(), prob.cols.clone(), prob.m, prob.nnz));
             let (lr, _) = liftspp::lift(prob, verbose);
+            overrun::late("LIFTSPP");
             let z0 = if gate.is_some() && lr > 0 {
                 let g = gate.as_ref().unwrap();
                 liftspp::lp_value(&prob.col_lo, &prob.col_up, &prob.cost, &g.0, &g.1, &g.2)
             } else {
                 None
             };
-            if lr > 0 {
+            // 外側の求解の時間の上限 ([`overrun::past_limit`]) を過ぎていれば、持ち上げた後の平行な行の併合と列の作り直しはしない ([`liftspp::lift`] が列は
+            // 作り直してある。併合は省いても正しい)。uc720-7-4-4-8 の 4T で、期限の直前に終わった持ち上げの後のこの併合が 3.4 秒回っていた
+            // (analysis/infeas_20261224/README.md 9 節)。期限の内側では何も変えない
+            if lr > 0 && overrun::past_limit() {
+                overrun::guard();
+                if verbose {
+                    eprintln!("MIP: LIFTSPP: past the presolve deadline or the stop signal; the parallel rows after the lifting are not merged");
+                }
+            } else if lr > 0 {
                 let m0 = prob.rows.len();
                 let merged = merge_parallel_rows(&mut prob.rows, &mut prob.row_lo, &mut prob.row_up);
                 prob.m = prob.rows.len();
