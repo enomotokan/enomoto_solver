@@ -18,3 +18,8 @@ for p, b in B.items():
     J += [["st_d", p, "ours", 1, 300, {}], ["st_b", p, "ours", 1, 300, b], ["st_a", p, "ours", 1, 300, a]]
     if p in HR: J += [["hr_d", p, "highs", 1, 300, {}], ["hr_off", p, "highs", 1, 300, {"HIGHS_OPT": "mip_allow_restart=false"}]]
 json.dump(J, open("jobs_stop.json", "w"), indent=0); print(len(J), "走", len(J) * 5 / 60, "時間")
+# 2 台に分ける (同じ問題の腕は全部同じ台)。どちらも、根のカットが主因の問題を先に回す
+A = ["thor50dday", "lotsize", "netdiversion", "germanrr", "brazil3", "b1c1s1", "cmflsp50-24-8-8", "neos-4300652-rahue"]
+for nm, f in (("a", lambda p: p in A), ("b", lambda p: p not in A)):
+    x = [j for j in J if f(j[1])]; x.sort(key=lambda j: (A.index(j[1]) if j[1] in A else list(B).index(j[1])))
+    json.dump(x, open(f"jobs_stop_{nm}.json", "w"), indent=0); print(nm, len(x), list(dict.fromkeys(j[1] for j in x)))
