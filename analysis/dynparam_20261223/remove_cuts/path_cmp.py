@@ -26,7 +26,7 @@ if sys.argv[1] == "run":
         except subprocess.TimeoutExpired as x: o, e, rc = "", (x.stderr or b"").decode(), "timeout"
         res = next((json.loads(l) for l in reversed(o.strip().splitlines()) if l.startswith("{")), {"status": "crash", "rc": rc})
         sig = [" ".join(("R",) + m.groups()) for l in e.splitlines() if (m := CR.match(l))]; inc = [" ".join(m.groups()) for l in e.splitlines() if (m := IN.search(l))]
-        rec = {"tag": tag, "problem": p, "seed": int(seed), "threads": int(th), "tl": tl, "env": extra, "result": res, "sig": sig, "inc": inc, "panic": "panicked" in e, "wall": round(time.time() - t0, 1)}
+        rec = {"tag": tag, "problem": p, "seed": int(seed), "threads": int(th), "tl": tl, "env": extra, "result": res, "sig": sig, "inc": inc, "panic": "panicked" in e, "caphit": sorted({l[7:60] for l in e.splitlines() if l.startswith("CAPHIT")})[:8], "wall": round(time.time() - t0, 1)}
         with lock:
             with gzip.open(out, "at") as f: f.write(json.dumps(rec, ensure_ascii=False) + "\n")
     with ThreadPoolExecutor(int(np_)) as ex: list(ex.map(one, P))
