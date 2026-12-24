@@ -338,10 +338,10 @@ pub(crate) fn fj_attempt(p: &MipProblem, window: f64, seed: u64, stop: &std::syn
         tried += 1;
         let y = super::fj_p3_solution(xq, &post, &sc);
         let (pp, ff) = (p.clone(), fold_clone(&f));
-        let h = std::thread::spawn(move || {
+        let h = std::thread::spawn(crate::mip::domain::own(move || {
             super::heuristics::SUBMIP_DEPTH.with(|d| d.set(1));
             lift_fiber_mip(&pp, &ff, &y, window, tunable!("ENOMOTO_T_MIP_ROWFOLD_NODES", 1000u64, u64), f64::INFINITY, seed)
-        });
+        }));
         if let Ok(Some(x)) = h.join() {
             out = Some(x);
             break;
