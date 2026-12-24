@@ -76,13 +76,12 @@ fn term_max(a: f64, lo: f64, up: f64) -> Option<f64> {
     v.is_finite().then_some(v)
 }
 
-/// x_k = 1 で、x_k を含む短い行の伝播から出る列の境界 (列, 下限, 上限)。列の今の境界より締まるものだけ
-fn implied_by_one(p: &MipProblem, k: usize, max_len: usize) -> Vec<(usize, f64, f64)> {
+/// x_k = 1 で、x_k を含む行の伝播から出る列の境界 (列, 下限, 上限)。列の今の境界より締まるものだけ
+fn implied_by_one(p: &MipProblem, k: usize) -> Vec<(usize, f64, f64)> {
     let mut out: Vec<(usize, f64, f64)> = Vec::new();
     for &(i, _) in &p.cols[k] {
         let r = &p.rows[i];
-        crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::LIFTSPP_ROWLEN, r.len() as f64, max_len as f64 + 0.5);
-        if r.len() > max_len || r.len() < 2 {
+        if r.len() < 2 {
             continue;
         }
         // 下限側 (row_lo ≤ a x) と上限側 (a x ≤ row_up) の両方を見る
@@ -144,7 +143,6 @@ fn compute(p: &MipProblem, verbose: bool) -> (Vec<(usize, Vec<(usize, f64)>)>, V
     let t0 = std::time::Instant::now();
     let n = p.n;
     let m = p.rows.len();
-    let max_len = tunable!("ENOMOTO_T_MIP_LIFTSPP_ROWLEN", crate::noconst_pre::or(crate::noconst_pre::Np::LiftRow, usize::MAX, 64usize), usize);
     let grow = tunable!("ENOMOTO_T_MIP_LIFTSPP_GROW", 1.0, f64);
     let nnz0: usize = p.rows.iter().map(|r| r.len()).sum();
     let budget = (grow * nnz0 as f64) as usize;
@@ -234,7 +232,7 @@ fn compute(p: &MipProblem, verbose: bool) -> (Vec<(usize, Vec<(usize, f64)>)>, V
                 continue;
             }
             if cache[k].is_none() {
-                let mut v = implied_by_one(p, k, max_len);
+                let mut v = implied_by_one(p, k);
                 for &(c, upper, val) in &imp[k] {
                     let c = c as usize;
                     if upper {
