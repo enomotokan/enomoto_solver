@@ -1,0 +1,51 @@
+版: {'cur': '0.3.0 /home/user/es_rel240f/python/enomoto_solver/__init__.py'} cur-6e171bfd5
+== 1. git の版・作業木
+  作業木 /home/user/es_rel240f
+  版 32d787f11be647162c698f0d97ab19927e22e1cb (2026-12-23 11:45:20 +0000)
+  ok: src・python・Cargo.*・pyproject.toml に未コミットの変更なし
+== 2. 読み込むソルバー
+  import enomoto_solver -> /home/user/es_rel240f/python/enomoto_solver/__init__.py (版 0.3.0)
+  ok: この作業木の python/ を読む
+  ok: .so (/home/user/es_rel240f/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so) は target/release/lib_core.so と同じ
+  ok: lib_core.so は src より新しい
+== 3. highspy
+  pip show highspy: 1.16.1、import した版: 1.16.1 (PYTHONPATH=/home/user/es_rel240f/python)
+  ok: import する highspy は 1.16.1
+== 4. ディスクの空き
+  /dev/vda        252G   32G   37G  47% /
+  ok: 空き 5 GB 以上
+== 5. 台の表示
+  ホスト名 vm
+  CPU(s):                                  4
+  Model name:                              Intel(R) Xeon(R) Processor @ 2.30GHz
+  Thread(s) per core:                      1
+  Core(s) per socket:                      4
+  Socket(s):                               1
+  /proc/cpuinfo: cpu MHz		: 2300.000
+  nproc 4
+  メモリ 15 GB (使用 0 GB、空き 14 GB)
+== 6. ほかの計測・ビルド
+  ok: 走っている計測・ビルドなし
+  ok: 計測中の印なし
+== 7. drop_caches
+  ok: 計測で動く台本に drop_caches への書き込みなし
+  注: 計測では使わない台本に drop_caches への書き込みがある (使わないこと): scripts/auto_bench/mitt_full.py
+
+preflight: OK
+
+sp150x300d def_t4 1 optimal 0.10898283300048206 0
+fhnw-binpack4-48 def_t4 1 optimal 0.10461858899361687 0
+neos-3004026-krka def_t4 1 optimal 0.28726138199999696 0
+hypothyroid-k1 def_t4 1 optimal 0.9137027490069158 236
+cod105 def_t4 1 optimal 1.8780101239972282 198
+neos859080 def_t4 1 infeasible 3.9827097480010707 118
+exp-1-500-5-5 def_t4 1 optimal 2.643528503998823 109
+neos-827175 def_t4 1 optimal 5.167260832000466 743
+chromaticindex1024-7 def_t4 1 optimal 9.441441413000575 563
+bnatt400 def_t4 1 optimal 12.975022512997384 263
+piperout-08 def_t4 1 optimal 7.6095430179993855 381
+neos-860300 def_t4 1 optimal 13.64707793600246 571
+piperout-27 def_t4 1 optimal 11.364522201998625 456
+mc11 def_t4 1 optimal 16.215105101997324 363
+nw04 def_t4 1 optimal 11.473186538998561 1392
+timtab1 def_t4 1 optimal 23.032546880000154 186
