@@ -10606,13 +10606,6 @@ pub(crate) fn rr2fix(c: char) -> bool {
     env_def!("ENOMOTO_MIP_RR2FIX", "WS").is_some_and(|v| v.contains(c) || (c == 's' && v.contains('S')))
 }
 
-/// 試作 `ENOMOTO_MIP_RSTQ=<文字>` (既定は切、analysis/dynparam_20261223/rstq.md、候補 Q、HEAD5 の依頼・利用者の方針「決め打ちの値を成果型に」):
-/// - `h`: 根の発見法の後の早めの再スタートの前の関門から固定の割合の閾値 (0.01) を外し、ROOTRESTART2 の heur resume check に決めさせる
-///   ([`Solver::early_restart_gate`])
-pub(crate) fn rstq(c: char) -> bool {
-    env_str!("ENOMOTO_MIP_RSTQ").is_some_and(|v| v != "0" && v != "off" && v.contains(c))
-}
-
 /// `ENOMOTO_MIP_RSTPREV=<文字>` (既定 `nr`、2026-12-23 に利用者の承認で既定化。`0`・`off` で切 = 前の既定。analysis/rr2_20261223 の 6〜8 節、名前は仮。
 /// 既定化の数字: P58 全体に直した比 (当たらない問題は 1) は 1T・4T とも 0.997、判定に当たる組だけでは 1T 0.885・4T 0.918): 根 k (k ≥ 1) が根の再スタートで
 /// できていて、根 k でも根の再スタートを通しそうなとき ([`Solver::rr2_value`] が真)、前の根の再スタートの成果を見て通さない
@@ -20254,7 +20247,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             // 早めの再スタート (既定で使う。`ENOMOTO_MIP_NO_EARLY_RESTART` で使わない): このヒューリスティクスで暫定解が良くなり、根の被約費用による固定で
                             // 新たに固定された整数列が `ENOMOTO_T_MIP_RESTART_FIRST_FAC` (0.01) 以上なら、残りの根のヒューリスティクスを飛ばして再スタートへ進む
                             if super::early_restart_on() && self.incumbent.as_ref().map(|(z, _)| *z) != z_before
-                                && self.early_restart_gate($name)
+                                && self.early_restart_gate()
                                 && !(rr2_heur_resume_on() && rootrestart2('e') && !self.params.submip && !self.rr2_heur_e_ok($name))
                             {
                                 self.early_restart = true;
@@ -40599,30 +40592,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// いなかった整数列の `frac` 以上 (かつ [`Self::maybe_restart`] の判定 (全部の整数列の、初回 `ENOMOTO_T_MIP_RESTART_FIRST_FAC` (既定 1%)、
     /// 2 回目以降 2.5%) も通る) で、再スタートの回数と時間が残っているか。HiGHS の数え方 (前処理の後の自由な整数列に対する割合) とは
     /// 分母が違う ([`Self::maybe_restart`] のコメント)。
-    /// 根の発見法の後の早めの再スタートの前の関門。既定は [`Self::proto_restart_ok`] (固定の割合 `EARLY_RESTART_FRAC`、既定の RSTLOOSE `t` で 0.01)。
-    /// 試作 `ENOMOTO_MIP_RSTQ` の `h` ([`rstq`]、既定は切、analysis/dynparam_20261223/rstq.md): 後ろで ROOTRESTART2 の heur resume check
-    /// ([`Self::rr2_heur_e_ok`]) が決めるときは、割合の閾値を見ずに「新たな固定が 1 本でもある」だけで通す (決め打ちの割合を外し、縮む割合 × 木の手間と
-    /// 再スタートの手間の比べに任せる)。ROOTRESTART2 が決めないとき (切・サブ MIP) は今の関門のまま。ログがあれば、閾値に届かずに止めた・通した回を出す
-    fn early_restart_gate(&self, name: &str) -> bool {
-        let frac = restart_fac();
-        let ok = self.proto_restart_ok(frac);
-        let rr2 = rr2_heur_resume_on() && rootrestart2('e') && !self.params.submip;
-        if ok || !rr2 {
-            return ok;
+    /// 根の発見法の後の早めの再スタートの前の関門。後ろで ROOTRESTART2 の heur resume check ([`Self::rr2_heur_e_ok`]) が決めるときは、固定の割合を見ずに
+    /// 「新たな固定が 1 本でもある」だけで通し、縮む割合 × 木の手間と再スタートの手間の比べに任せる (2026-12-24 から。前は割合 0.01 も見ていたが、
+    /// 一度も止めていなかった。analysis/dynparam_20261223/rstq.md・analysis/removeA_20261224)。ROOTRESTART2 が決めないとき (切・サブ MIP) は
+    /// [`Self::proto_restart_ok`] (割合 0.01)
+    fn early_restart_gate(&self) -> bool {
+        if rr2_heur_resume_on() && rootrestart2('e') && !self.params.submip {
+            self.proto_restart_ok_nofrac()
+        } else {
+            self.proto_restart_ok(restart_fac())
         }
-        let pass = self.proto_restart_ok_nofrac();
-        if self.params.verbose && self.newly_fixed_ints() > 0 {
-            eprintln!(
-                "MIP: RSTQ h: newly fixed {} after {name} below the early restart threshold ({:.1}); {}",
-                self.newly_fixed_ints(),
-                frac * self.p.nint.saturating_sub(self.root_fixed0) as f64,
-                if rstq('h') && pass { "passed to ROOTRESTART2" } else { "stopped" }
-            );
-        }
-        rstq('h') && pass
     }
 
-    /// [`Self::early_restart_gate`] の `RSTQ` `h`: [`Self::proto_restart_ok`] から固定の割合の閾値だけを外した形 (新たな固定が 1 本でもあり、ほかの関門は同じ)
+    /// [`Self::early_restart_gate`] の形: [`Self::proto_restart_ok`] から固定の割合の閾値だけを外した形 (新たな固定が 1 本でもあり、ほかの関門は同じ)
     fn proto_restart_ok_nofrac(&self) -> bool {
         if self.params.submip || self.snap.is_some() || self.time_up() || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() {
             return false;
@@ -40630,7 +40612,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.sub_outer || self.params.restarts >= max_restarts(self.p) {
             return false;
         }
-        self.newly_fixed_ints() > 0 && self.rstcrit_gate(false)
+        (self.newly_fixed_ints() > 0 || self.rstcrit_all_nnz_ok()) && self.rstcrit_gate(false)
     }
 
     fn proto_restart_ok(&self, frac: f64) -> bool {
