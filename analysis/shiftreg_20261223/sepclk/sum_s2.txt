@@ -1,0 +1,55 @@
+== sepclk_ab / sepclk_def: 問題 58、組 58 (同じ道筋 21)
+比 (秒+10): 1.009 [0.970, 1.051]
+同じ道筋を 1 と数えた比: 1.009 [0.971, 1.049]
+mc11・timtab1・noswot を除いた比: 0.991 [0.955, 1.024]
+解けた数: sepclk_def 51、sepclk_ab 52
+目的値の食い違い: なし
+大きく動いた問題 (比、既定 状態 秒、案 状態 秒):
+  neos-1456979           種 2 0.64  optimal 281.7  optimal 177.5
+  neos-911970            種 2 0.67  optimal 27.9  optimal 15.3
+  qiu                    種 2 0.71  optimal 20.1  optimal 11.2
+  h80x6320d              種 2 0.76  optimal 41.7  optimal 29.2
+  physiciansched6-2      種 2 0.81  optimal 16.4  optimal 11.3
+  fiber                  種 2 0.88  optimal 2.1  optimal 0.6
+  mzzv42z                種 2 1.15  optimal 27.7  optimal 33.2
+  timtab1                種 2 1.16  optimal 19.2  optimal 23.8
+  mc11                   種 2 1.29  optimal 22.6  optimal 32.1
+  mik-250-20-75-4        種 2 1.32  optimal 3.8  optimal 8.2
+  gen-ip054              種 2 1.43  optimal 133.3  optimal 194.3
+  noswot                 種 2 1.85  optimal 5.4  optimal 18.4
+== sepclk_ab1 / sepclk_def: 問題 58、組 58 (同じ道筋 22)
+比 (秒+10): 1.002 [0.954, 1.048]
+同じ道筋を 1 と数えた比: 0.999 [0.951, 1.043]
+mc11・timtab1・noswot を除いた比: 0.997 [0.945, 1.043]
+解けた数: sepclk_def 51、sepclk_ab1 51
+目的値の食い違い: なし
+大きく動いた問題 (比、既定 状態 秒、案 状態 秒):
+  neos-1456979           種 2 0.38  optimal 281.7  optimal 102.1
+  qiu                    種 2 0.67  optimal 20.1  optimal 10.0
+  neos-911970            種 2 0.71  optimal 27.9  optimal 17.1
+  h80x6320d              種 2 0.73  optimal 41.7  optimal 27.9
+  fiber                  種 2 0.90  optimal 2.1  optimal 0.8
+  mzzv42z                種 2 0.90  optimal 27.7  optimal 24.0
+  neos-3083819-nubu      種 2 1.16  optimal 1.9  optimal 3.8
+  mc11                   種 2 1.22  optimal 22.6  optimal 29.7
+  30n20b8                種 2 1.24  optimal 11.6  optimal 16.7
+  mik-250-20-75-4        種 2 1.27  optimal 3.8  optimal 7.6
+  10teams                種 2 1.41  optimal 3.3  optimal 8.7
+  gen-ip054              種 2 1.66  optimal 133.3  optimal 228.0
+== log の数え (札ごとの合計)
+  FACEEFF off                  sepclk_def 2  sepclk_ab 2  sepclk_ab1 3
+  FACEEFF 判定                   sepclk_def 2  sepclk_ab 2  sepclk_ab1 3
+  phase 2 の上限                  sepclk_def 0  sepclk_ab 0  sepclk_ab1 0
+  上限で打ち切り                      sepclk_def 0  sepclk_ab 0  sepclk_ab1 0
+  試し after round 1             sepclk_def 18  sepclk_ab 19  sepclk_ab1 18
+  試し full                      sepclk_def 19  sepclk_ab 18  sepclk_ab1 19
+  試し pool stopped early        sepclk_def 5  sepclk_ab 5  sepclk_ab1 5
+  試し unaffordable              sepclk_def 7  sepclk_ab 7  sepclk_ab1 7
+== FACEEFF の判定が出た問題 (ラウンド, 面 本数, 他 本数, 判定)
+  eil33-2 種 2: def []; ab []; ab1 [(2, 1, 5, 'off')]
+  nw04 種 2: def [(0, 2, 2, 'off'), (0, 3, 8, 'off')]; ab [(0, 2, 2, 'off'), (0, 3, 4, 'off')]; ab1 [(0, 2, 2, 'off'), (0, 3, 8, 'off')]
+== カットの選び方の試しの終わり方が札で違う問題
+  fiber 種 2: def ((6, 'full'),); ab ((6, 'full'), (6, 'full')); ab1 ((6, 'full'),)
+  flugpl 種 2: def ((3, 'pool stopped early'),); ab ((3, 'pool stopped early'),); ab1 ((2, 'pool stopped early'),)
+  qiu 種 2: def ((6, 'full'),); ab ((1, 'after round 1'),); ab1 ((6, 'full'),)
+  qnet1 種 2: def ((6, 'full'), (6, 'full')); ab ((6, 'full'),); ab1 ((6, 'full'), (6, 'full'))
