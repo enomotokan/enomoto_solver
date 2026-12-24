@@ -1329,6 +1329,11 @@ fn solve_mip_inner(
     if !params.submip {
         crate::memguard::begin(p.m, p.n, p.nnz, params.threads.saturating_sub(1));
         heurbal::begin();
+        if outer_first(&params) {
+            // 前の求解の合同式・目的の格子を捨てる (引く側も前提を照らすので、残っていても誤答にはならない。道筋を求解の順によらなくするため)
+            hnf::clear();
+            HNF_PENDING.with(|f| f.set(false));
+        }
         // `ENOMOTO_MIP_MEMCAP` の段階 3 で止めたかの印を戻す (返す状態を `memory_limit` にするかに使う)
         solver::MEMCAP_STOPPED.store(false, std::sync::atomic::Ordering::Relaxed);
     }
@@ -8736,7 +8741,7 @@ thread_local! {
 fn hnf_register_final(prob: &MipProblem, d: &[f64]) {
     let int_ok: Vec<bool> = (0..prob.n).map(|j| d.get(j).is_none_or(|&d| d == 1.0)).collect();
     let res = hnf::analyze(prob, &int_ok);
-    let t = if res.stats.infeasible { None } else { hnf::make_table(prob, &res.info) };
+    let t = if res.stats.infeasible { None } else { hnf::make_table(prob, &int_ok, &res.info) };
     if env_str!("ENOMOTO_MIP_HNFPRE_QUIET").is_none() {
         eprintln!("HNFPRE: final table: {} congruences ({:.3}s)", t.as_ref().map_or(0, |t| t.m.iter().filter(|&&m| m > 1).count()), res.stats.secs);
     }
