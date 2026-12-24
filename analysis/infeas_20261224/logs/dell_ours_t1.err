@@ -1,0 +1,26 @@
+MIP: VUBAGG 0 columns x = y from variable upper bound rows (0.00s)
+MIP_FOLD: integer groups: 0 accepted, 0 rejected (V_R rows 460; rejected for V_R 0, non-±1 0, TU 0; net true accepted by net 0 work 0 over 0, panics 0, cert fails 0)
+MIP_FOLD: n 626 -> 461, m 500 -> 490 (ints 105 -> 105, int groups 0 with 0 cols, bip cols 0, bip rows 0, neg cols 0, absorbed 490) in 0.004s
+MIP: CLRSYM: no color classes (0.000s)
+MIP: symmetry: refinement 0.00s, work 13567 (ENOMOTO_MIP_HO6_SYMWORK: not counted in the caps)
+MIP: PRELCG F: symmetry detected at the front of the presolve: 0 generators, 461 column colors
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: tightened 10 coefficients (skipped 0 in rows redundant within tolerance), normalized 0 integer rows
+MIP: presolve: VBLIFT l: dropped 0 terms in 0 rows using 31 implications x <= y
+MIP: presolve: VBLIFT m: merged variable lower bound rows into 0 rows (0 rows emptied)
+MIP: presolve: VBLIFT g: reverted 0 rows (merged rows 0)
+MIP: presolve: merged 8 parallel rows (0 new equations)
+MIP: presolve: rows 490 -> 279, free columns 414 -> 257, nonzeros 4015 -> 1851, postsolve steps 12 (parallel columns merged: 0 integer, 0 continuous)
+MIP: PRELCG summary: secs 0.000 rounds 0 closed - front_secs 0.001
+MIP: PRELCG Q: implied-bound propagations 0 (direction) + 0 (contrapositive), explained in conflicts 0 (unexplained 0), implication-table explanations 0
+TKSCAN {"build": [1, 0.0001, 0.0000, 0.0001, 0.0000], "coef_merge": [1, 0.0004, 0.0000, 0.0004, 0.0000], "qprobe": [1, 0.0001, 0.0000, 0.0001, 0.0000], "reduce": [1, 0.0057, 0.0063, 0.0057, 0.0063], "rest": [1, 0.0011, 0.0000, 0.0074, 0.0063]}
+MIP: HANDOFF: primal handoffs 0 (0.000s, 0 iters); DUAL_TOL_NOISE: loosened acceptances 0 (columns dual infeasible at TOL 0; objective gap bound max 0.000e0, relative max 0.000e0); fell back to the strict tol: gap over TOL max(1,|obj|) 0, gap infinite 0
+MIP: SUBFIX summary: dives 0 sub-MIPs 0 accepted 0 root-infeasible retries 0 below 0.1 0; success 0 (mean rate NaN), infeasible 0 (mean rate NaN)
+MIP: solve returned Infeasible after 0.01s (time limit 120.00s; 0.01s from the entry of solve_mip)
+RANGECHK: dual simplex iterations 0 (polish calls 0, polish iterations 0); range-check flips: polish calls with flips 0, columns flipped 0, polish iterations after a flip 0, of those calls ended by a limit 0
+RANGECHK slack: node LPs with a subtracted bound 0, nodes not pruned because of the subtraction 0, max subtracted over TOL*max(1,|obj|) 0.000e0, =6 reverted after a flip 0
+RANGECHK missed: checks 0, with a missed gain > 0 0, sum over TOL*max(1,|obj|) > 1 0, max ratio 0.000e0
+PRICEDROP: pivot check failures 0 (polish 0), dual solves with a failure 0, small rho rows kept 0, row max checks 0
+PRICEDROP fired: main 0 polish 0; failures caused by dropped rows 0 (polish 0)
+MIP: solve_mip ends 0.01s after its entry
