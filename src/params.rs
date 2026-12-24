@@ -928,8 +928,11 @@ pub(crate) mod presolve {
     pub(crate) const ROUND_STRUCT_STOP_FIXPOINT: usize = 1;
 
     /// 外側ラウンドの不動点判定で、上下限の変化を進展とみなす相対閾値。
-    /// `|u - v| <= この値 * (1 + max(|u|, |v|))` の変化は無視する (`ENOMOTO_T_FIXPOINT_RELTOL`)。
-    pub(crate) const FIXPOINT_RELTOL: f64 = 1e-3;
+    /// `|u - v| <= この値 * (1 + max(|u|, |v|))` の変化は無視する (`ENOMOTO_T_FIXPOINT_RELTOL`、`=1e-3` で前の形)。
+    /// 1e-9 は、前処理のほかの所 (整数かどうかの判定・行から導いた境界との比べなど) が丸め誤差の幅に使う相対の許容と同じで、
+    /// 「丸め誤差と区別できない変化だけを変化なしと見る」という意味。0 にすると丸めの揺れだけで周回が続く。
+    /// 1e-3 から替えたのは 2026-12-24 (利用者の承認、analysis/dynparam_20261223/sweep_pre2.md)。
+    pub(crate) const FIXPOINT_RELTOL: f64 = 1e-9;
 
     // ==== 以下: presolve/ の小規模モジュール (dualfix, dualpropagate, foldfixed, ineqsingleton,
     // parallelcols, parallelrows, rowdominance, rowsingleton, smallcoeff, sparsify, stuffing,

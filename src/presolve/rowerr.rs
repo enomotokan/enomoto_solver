@@ -165,6 +165,32 @@ pub(crate) fn carry(old: &[(usize, f64)], new: &[(usize, f64)]) -> f64 {
     if any() { put(new, get(old.iter().copied())) } else { 0.0 }
 }
 
+/// 列の番号を付け替えた問題 (`mip::subcompact`) の行の表を作る。指紋は列の番号を含むので、元の番号の表のままでは引けない。
+/// `errs[i]` は付け替えた後の行 `rows[i]` の誤差 (元の行の誤差と、右辺へ移した量の丸めの和)。[`note`] と同じく、今の大きさから見た見積もりで足りる行・
+/// 境界への効きが小さい行は入れない。1 列だけの行は、不等式なら辺を誤差の分だけ緩める ([`carry`] の呼び手と同じ)。1 本も入らなければ `None`
+pub(crate) fn renumbered(rows: &[Vec<(usize, f64)>], errs: &[f64], row_lo: &mut [f64], row_up: &mut [f64], lb: &[f64], ub: &[f64]) -> Option<HashMap<u64, f64>> {
+    let mut tab: HashMap<u64, f64> = HashMap::default();
+    for (i, (r, &err)) in rows.iter().zip(errs).enumerate() {
+        if err == 0.0 {
+            continue;
+        }
+        let side = |b: f64| if b.is_finite() { b.abs() } else { 0.0 };
+        let small = r.iter().filter(|t| t.1 != 0.0).fold(f64::INFINITY, |m, t| m.min(t.1.abs()));
+        if !(err > PROPAGATE_EPS * small) || err <= 4.0 * f64::EPSILON * scale(r, side(row_lo[i]).max(side(row_up[i])), lb, ub) {
+            continue;
+        }
+        if r.len() > 1 {
+            count(0);
+            let e = tab.entry(key(r.iter().copied())).or_insert(0.0);
+            *e = e.max(err);
+        } else if row_lo[i] < row_up[i] {
+            row_lo[i] -= err;
+            row_up[i] += err;
+        }
+    }
+    (!tab.is_empty()).then_some(tab)
+}
+
 /// 診断 `ENOMOTO_DEBUG_ROWERR`: 数えを 1 行出す
 pub(crate) fn report(tag: &str) {
     if env_str!("ENOMOTO_DEBUG_ROWERR").is_some() {
