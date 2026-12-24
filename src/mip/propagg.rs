@@ -83,7 +83,6 @@ impl<L: MipLp> Solver<'_, L> {
         let maxpar = tunable!("ENOMOTO_T_CUTSEL_MAXPAR", 0.3, f64);
         // 始点の数は経路集約と同じ上限
         let max_starts = tunable!("ENOMOTO_T_MIP_PATH_STARTS", 1000usize, usize);
-        let mut scratch = vec![0.0f64; n];
         let mut agg = vec![0.0f64; n];
         let mut in_agg = vec![false; n];
         let mut touched: Vec<usize> = Vec::new();
@@ -136,7 +135,7 @@ impl<L: MipLp> Solver<'_, L> {
                     let amax = touched.iter().fold(0.0f64, |mx, &j| mx.max(agg[j].abs()));
                     let base: Vec<(usize, f64)> = touched.iter().filter(|&&j| agg[j].abs() > 1e-9 * amax.max(1.0)).map(|&j| (j, agg[j])).collect();
                     if let Some(raw) = cmir_any(&vars, &base, rhs) {
-                        if let Some((mut c, r)) = finish_cut_any(raw, n, &self.smat.cut_int, &lo, &up, &x[..n], inc.as_deref(), &mut scratch) {
+                        if let Some((mut c, r)) = finish_cut_any(raw, n, &self.smat.cut_int, &lo, &up, &x[..n], inc.as_deref()) {
                             stats[2] += 1;
                             c.sort_by_key(|e| e.0);
                             let par = existing.iter().chain(made.iter().map(|m| &m.0)).any(|e| cut_parallelism(&c, e) > maxpar);
