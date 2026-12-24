@@ -4,7 +4,7 @@ python3 prof.py <スレッド> <秒> <並列> <問題,...> [札]
 - 種類: set (memset)・copy (memcpy/memmove)・alloc (確保と解放)・fault (カーネルの中、ほとんどがページの用意と返却)・hash (hashbrown の中)・own (それ以外)
 - 自前の行: インライン展開と呼び出しの鎖を内側からたどり、はじめの src/ の行。段 (sect) は鎖の中の一番内側の領域で決める。
 - 出力 out/<札><問題>_<スレッド>t.json: {result, total, rows: [[種類, 段, サブ MIP の深さ, 行, 関数, 標本の数], ...]}
-perf.data と結果は $PERFDIR に置き (コミットしない)、あれば解かずに集計だけやり直す。割合を見る走なので並列でよい (秒の比べには使わない)。"""
+perf.data と結果は $PERFDIR に置き (コミットしない)、あれば解かずに集計だけやり直す。集計の置き場は $OUTDIR (既定 out/)。割合を見る走なので並列でよい (秒の比べには使わない)。"""
 import collections, glob, json, os, re, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -29,7 +29,7 @@ def one(p):
     data = f"{PD}/{TAG}{p}_{TH}t.data"; rj = data + ".json"
     if not os.path.exists(rj):
       pr = subprocess.run([PERF, "record", "-F", "499", "-g", "--call-graph", "fp", "-o", data, "--", sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours",
-                         str(Path("/home/user/enomoto_solver/.miplib_cache") / f"{p}.mps"), "--time-limit", str(TL), "--threads", str(TH)], env=env0, capture_output=True, text=True, cwd="/")
+                         str(next(q for q in (Path("/home/user/enomoto_solver/.miplib_cache") / f"{p}.mps", Path("/home/user/mps_bench") / f"{p}.mps") if q.exists())), "--time-limit", str(TL), "--threads", str(TH)], env=env0, capture_output=True, text=True, cwd="/")
       json.dump(next((json.loads(l) for l in reversed(pr.stdout.splitlines()) if l.startswith("{")), None), open(rj, "w"))
     res = json.load(open(rj))
     out = subprocess.run([PERF, "script", "--no-demangle", "-i", data, "-F", "ip,sym,symoff,dso,dsoff"], capture_output=True, text=True).stdout
@@ -68,7 +68,7 @@ def one(p):
                 if re.search(r"solve_sub|submip|sub_mip", fn): subs += 1
         rows[(k or "own", sect or "-", min(subs, 1), *(own or ("(外) " + next((x for x in c if isinstance(x, str)), "?"), "")))] += n
     tag = f"{TAG}{p}_{TH}t"
-    json.dump({"result": res, "total": tot, "rows": [[*k, n] for k, n in rows.most_common()]}, open(D / "out" / f"{tag}.json", "w"), ensure_ascii=False)
+    json.dump({"result": res, "total": tot, "rows": [[*k, n] for k, n in rows.most_common()]}, open(Path(os.environ.get("OUTDIR", D / "out")) / f"{tag}.json", "w"), ensure_ascii=False)
     by = collections.Counter()
     for (k, s, *_), n in rows.items(): by[k] += n
     print(p, res and res.get("status"), res and res.get("nodes"), res and round(res.get("time", 0), 1), {k: round(100 * v / max(tot, 1), 1) for k, v in by.most_common()}, flush=True)
