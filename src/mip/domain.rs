@@ -284,7 +284,7 @@ pub struct Domain {
     /// 含意による伝播 (プロービングの `ENOMOTO_MIP_PROBE_CLIQUE`・`CLQPRB` が [`Self::add_implications`] で入れる): 文字 (`2j` は `x_j = 1`、`2j+1` は `x_j = 0`) ごとの、同時には成り立たない
     /// 文字 ([`MipProblem::conflict_edges`] から作る)。HiGHS のクリーク表の伝播に当たる (行の伝播では見えない、
     /// プロービングで見つけた含意も使う)。
-    impl_adj: Option<std::sync::Arc<Vec<Vec<u32>>>>,
+    impl_adj: Option<std::sync::Arc<super::listmap::ListMap>>,
     /// 固定されて、含意を伝播するのを待つ 2 値列。
     impl_queue: Vec<usize>,
     /// 試作 `ENOMOTO_MIP_ROOT_OBJ_PROBE_HULL=2` (analysis/objprobehull_20261124): 0-1 列の値から 0-1 でない列の境界への含意
@@ -1045,22 +1045,22 @@ impl Domain {
         if edges.is_empty() {
             return;
         }
-        let arc = self.impl_adj.get_or_insert_with(|| std::sync::Arc::new(vec![Vec::new(); 2 * n]));
+        let arc = self.impl_adj.get_or_insert_with(|| std::sync::Arc::new(super::listmap::ListMap::new(2 * n)));
         let adj = std::sync::Arc::make_mut(arc);
         for &(a, b) in edges {
-            adj[a as usize].push(b);
-            adj[b as usize].push(a);
+            adj.push(a as usize, b);
+            adj.push(b as usize, a);
         }
     }
 
     /// 含意の表に、0-1 列 a と b が同時に 1 にならない組 (文字 `2a` と `2b`) があるか (試作 `ENOMOTO_MIP_PRBCLQ=2v` の足し手のクリーク)
     pub fn conflict_ones(&self, a: usize, b: usize) -> bool {
-        self.impl_adj.as_ref().and_then(|adj| adj.get(2 * a)).is_some_and(|v| v.contains(&(2 * b as u32)))
+        self.impl_adj.as_ref().is_some_and(|adj| adj.get(2 * a).contains(&(2 * b as u32)))
     }
 
     /// 含意の表で文字 `lit` (`2j` = x_j、`2j + 1` = 1 − x_j) と同時に 1 にならない文字の数 (試作 `ENOMOTO_MIP_PRBENUM` の `o` の行の並べ方)
     pub fn impl_degree(&self, lit: usize) -> usize {
-        self.impl_adj.as_ref().and_then(|a| a.get(lit)).map_or(0, |v| v.len())
+        self.impl_adj.as_ref().map_or(0, |a| a.get(lit).len())
     }
 
     /// 試作 `ENOMOTO_MIP_ROOT_OBJ_PROBE_HULL=2`: 含意 (x_j = v ⇒ y <= b (上限) / y >= b) を表に足す。`list` は (j, v, y, 上限か, b)。
@@ -1350,7 +1350,7 @@ impl Domain {
             if let Some(ptr) = adj_ptr {
                 // SAFETY: `self.impl_adj` の `Arc` (と中身) を作り直すのは `add_implications`・`reset_implications` だけで、この含意のループ
                 // (`set_bound`・`stop`) からは呼ばれない。`Arc` は `self` が持ち続けるので、ループの間は中身が生きていて書き換わらない
-                let adj: &Vec<Vec<u32>> = unsafe { &*ptr };
+                let adj: &super::listmap::ListMap = unsafe { &*ptr };
                 while let Some(j) = self.impl_queue.pop() {
                     if stop.as_mut().is_some_and(|f| f()) {
                         // 取り出した含意は戻す (次の呼び出しで続ける)
@@ -1362,7 +1362,8 @@ impl Domain {
                         continue;
                     }
                     let lit = 2 * j + if self.lo[j] == 1.0 { 0 } else { 1 };
-                    work += adj[lit].len();
+                    let list = adj.get(lit);
+                    work += list.len();
                     // 診断用 (`ENOMOTO_MIP_DEBUG_IMPL_TAG`): 含意による変更の理由を -9 にして出どころを区別する (衝突解析の段の区切りが
                     // 変わるので診断のときだけ)
                     let saved_reason = self.cur_reason;
@@ -1372,7 +1373,7 @@ impl Domain {
                         // 試作 `ENOMOTO_MIP_LCG1` の `i` (と、片側の含意に理由を付ける定義域 [`Self::bimpl_reason`]): 決定と区別し、衝突解析で相手の文字から説明する ([`IMPL_REASON`])
                         self.cur_reason = IMPL_REASON;
                     }
-                    for &c in &adj[lit] {
+                    for &c in list {
                         let k = (c / 2) as usize;
                         // 診断用: 含意 (x_j = lo_j => x_k = w) がデバッグ解で成り立たなければ、含意が誤り
                         if let Some(x) = &self.dbg_sol {
@@ -2182,7 +2183,7 @@ impl Domain {
             let adj = self.impl_adj.as_ref()?;
             let lit = 2 * c.col + usize::from(!c.upper);
             let mut found: Option<usize> = None;
-            for &e in adj.get(lit)? {
+            for &e in adj.get(lit) {
                 let m = (e / 2) as usize;
                 // 文字 e: 偶数なら x_m = 1 (下限 >= 1)、奇数なら x_m = 0 (上限 <= 0)
                 let want_upper = e % 2 == 1;
