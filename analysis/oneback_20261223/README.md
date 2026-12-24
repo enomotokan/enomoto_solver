@@ -140,3 +140,5 @@ OPENBLAS_NUM_THREADS=1 python3 run_dc.py ../oneback_20261223/jobs_{x}.json ../on
   mik-250-20-75-4 は w (0.861) が一番近く、p (0.952) が次。eil33-2 で木を変えるのは p (0.903) だけで、全部戻した形 (0.903) と同じ。
 - 読み: 遅いままの 3 問の主な寄与は w (RR2FIX、swath1・mik) と p (PLSB、eil33-2・swath1)、swath1 はさらに b。h (RHDIVE) は 3 問とも戻しても速くならない。
   1 件ずつの秒の比べを確かめるなら、post と各腕を同じ (問題, 種) で交互に回し直すこと。
+- 注 (FKBv の 4T の切り分け、種 1・2、31 問、`res_ob4_FKBv.jsonl`、HEAD5 の言付け): 4T では post/戻し が p の腕で swath1 0.74・mik-250-20-75-4 0.86、h の腕で eil33-2 0.87。
+  4T では p を戻すと swath1・mik はむしろ遅くなり、上の 1T の読み (p → swath1・eil33-2) とは向きが違う。
