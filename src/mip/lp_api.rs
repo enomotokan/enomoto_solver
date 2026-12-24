@@ -186,7 +186,7 @@ pub trait MipLp: Clone + Send + 'static {
     }
     /// 試作 `ENOMOTO_MIP_LU_EXTEND`: 木の探索に入ったことを知らせる ([`TwoStageLp::set_lu_extend_tree`])。対応しない実装は何もしない。
     fn set_lu_extend_tree(&mut self, _on: bool) {}
-    /// 試作 `ENOMOTO_T_DUAL_TOL_NOISE`: 目的値の格子の刻み ([`TwoStageLp::set_objective_grid`])。対応しない実装は何もしない。
+    /// `ENOMOTO_T_DUAL_TOL_NOISE` (既定 16): 目的値の格子の刻み ([`TwoStageLp::set_objective_grid`])。対応しない実装は何もしない。
     fn set_objective_grid(&mut self, _step: Option<f64>) {}
     /// 節点の下界に使う目的値 ([`TwoStageLp::objective_node`])。対応しない実装は [`Self::objective`]
     fn objective_node(&self) -> f64 {
