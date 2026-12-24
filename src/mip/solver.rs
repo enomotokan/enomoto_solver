@@ -137,6 +137,10 @@ pub struct MipParams {
     /// 試作 `ENOMOTO_MIP_SUBOUTER` (既定は切、analysis/slow_coll_20261219/hsfast.md の 12 節): 外側の根の RENS・RINS のサブ MIP を、
     /// `submip` を偽にして外側の求解と同じ形で解いているか。成果連動の打ち切り ([`ROOT_SUBMIP_CTL`]) はこの印でも受け取る
     pub sub_outer: bool,
+    /// 手間の時計で切るサブ MIP ([`super::heur_scip::vbounds01_on_problem`]、`ENOMOTO_MIP_VB01TICK`) の秒の番人。あるときは `time_limit` を
+    /// 手間の秒 (手間 × 1e-9) と読み、呼び手が `time_limit` の手間を期限に置く ([`crate::ticks::budget_guard`])。求解の期限はこの時刻だけで、
+    /// 残り時間 ([`Solver::secs_left`]) は手間の残りで数える (壁時計の揺れで打ち切る所・割合で決める量が変わらない)
+    pub wall_end: Option<Instant>,
 }
 
 /// 種の既定値: 環境変数 `ENOMOTO_T_MIP_SEED` (計測の台本用) の値、なければ 0
@@ -166,7 +170,13 @@ impl MipParams {
             seed,
             chain_id: 0,
             sub_outer: false,
+            wall_end: None,
         }
+    }
+
+    /// 時計 `start` から始めた求解の期限 (`wall_end` があればその時刻、なければ `time_limit` 秒の後)
+    pub fn deadline_from(&self, start: Instant) -> Option<Instant> {
+        self.wall_end.or_else(|| self.time_limit.is_finite().then(|| start + Duration::from_secs_f64(self.time_limit.max(0.0))))
     }
 
     /// 割合で決める量 (時間の上限の x 倍) の基準。`ENOMOTO_MIP_TIMEDEP` の `b` (既定、analysis/timedep_20261114.md・det1t_20261120) なら外側の求解では
@@ -496,7 +506,7 @@ fn light_root_heur(name: &str) -> bool {
 
 impl Default for MipParams {
     fn default() -> Self {
-        MipParams { time_limit: f64::INFINITY, node_limit: u64::MAX, rel_gap: 0.0, abs_gap: 0.0, verbose: false, submip: false, cutoff: f64::INFINITY, restarts: 0, skip_heurs: 0, threads: 1, distinguish: false, fc_submip: false, tl_base: f64::NAN, seed: default_seed(), chain_id: 0, sub_outer: false }
+        MipParams { time_limit: f64::INFINITY, node_limit: u64::MAX, rel_gap: 0.0, abs_gap: 0.0, verbose: false, submip: false, cutoff: f64::INFINITY, restarts: 0, skip_heurs: 0, threads: 1, distinguish: false, fc_submip: false, tl_base: f64::NAN, seed: default_seed(), chain_id: 0, sub_outer: false, wall_end: None }
     }
 }
 
@@ -9415,7 +9425,7 @@ pub(super) static DEPDROP_AUX: std::sync::Mutex<Option<std::sync::Arc<Vec<(Vec<(
 
 fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::sync::Arc<TreeSnapshot>>, pool: Option<std::sync::Arc<WorkPool>>) -> MipResult {
     let start = Instant::now();
-    let deadline = if params.time_limit.is_finite() { Some(start + Duration::from_secs_f64(params.time_limit.max(0.0))) } else { None };
+    let deadline = params.deadline_from(start);
     // `ENOMOTO_MIP_RCROW` (既定 `re`): 前の求解の行と数えを捨てる (行には問題の印もあり、違う問題の行は渡さない)
     if super::rcrow::on() && !params.submip && snap.is_none() && pool.is_none() {
         RC1.with(|c| *c.borrow_mut() = Rc1::default());
@@ -12290,7 +12300,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// 求解の期限までの残り秒 (期限がなければ無限)
     pub(super) fn secs_left(&self) -> f64 {
-        self.deadline.map_or(f64::INFINITY, |d| d.saturating_duration_since(Instant::now()).as_secs_f64())
+        let wall = self.deadline.map_or(f64::INFINITY, |d| d.saturating_duration_since(Instant::now()).as_secs_f64());
+        if self.params.wall_end.is_some() { wall.min(crate::ticks::left() * 1e-9) } else { wall }
     }
 
     /// `ENOMOTO_MIP_MEMCAP` の段 3 (RSS が使えるメモリの 9 割を超えた) で、このスレッドの求解を止めるか。
@@ -13012,8 +13023,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let tk_fj = crate::ticks::total();
         // 求解の時間の上限を期限として渡す (1 スレッドの手間の上限 (`ENOMOTO_MIP_TICKS` の `f`) でも時間の上限で止まるように。
         // analysis/hang_20261117/README.md)
-        let tl = self.params.time_limit;
-        let deadline = tl.is_finite().then(|| self.start + std::time::Duration::from_secs_f64(tl.max(0.0)));
+        let deadline = self.params.deadline_from(self.start);
         let t_dc = Instant::now();
         let r = super::with_presolve_deadline(deadline, || super::feas_fj_lmip_early_salt(&pc, self.params.threads.max(1), cap, self.params.verbose, salt));
         self.sub_fj.0 += (crate::ticks::total() - tk_fj) * 1e-9;
