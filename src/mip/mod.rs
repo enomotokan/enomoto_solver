@@ -1439,6 +1439,7 @@ fn solve_mip_inner(
             eprintln!("MIP: INFCHK: the infeasibility is not proved on the original wide-range problem: solving again without presolve ({:.2}s)", t_entry.elapsed().as_secs_f64());
         }
         let _careful = domain::Careful::new();
+        prelcg::forget();
         r = dispatch_np(pr, left(params.time_limit));
     }
     if let (Some((_, pairs)), Some(x)) = (&vub, r.x.as_mut()) {

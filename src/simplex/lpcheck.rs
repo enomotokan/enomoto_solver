@@ -301,6 +301,8 @@ mod tests {
             ("wide_mip_262", 58353.364386127),
             ("wide_mip_295", -59627.06375),
             ("wide_mip_2291", 582435.23),
+            // 解き直しに、1 回目の前処理の LCG の誤った節が残っていた
+            ("wide_eq_mip_1013", 217367.255),
         ] {
             let (vars, obj, cons) = load(name);
             let set = MipSettings { rel_gap: Some(0.0), threads: Some(1), ..Default::default() };
