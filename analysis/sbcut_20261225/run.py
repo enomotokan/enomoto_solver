@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 D = Path(__file__).resolve().parent; M = D.parents[1]; WT = os.environ.get("WT", "/home/user/es_g5c"); L = threading.Lock()
 C15 = "neos-5107597-kakapo brazil3 thor50dday nursesched-medium-hint03 lotsize neos-3024952-loue netdiversion germanrr physiciansched3-3 50v-10 uccase9 neos-5195221-niemur sing326 dano3_5 radiationm40-10-02".split()
-T8 = "glass4 neos-4954672-berkel map10 traininstance2 csched008 reblock115 sct2 radiationm18-12-05".split()
+T8 = "glass4 neos-4954672-berkel map10 traininstance2 csched008 reblock115 sct2 radiationm18-12-05 traininstance6".split()
 SOLU = {l.split()[1]: float(l.split()[2]) for l in open(M / "scripts/miplib2017-v31.solu") if len(l.split()) > 2 and l.split()[0] in ("=opt=", "=best=")}
 OUT, TL = D / sys.argv[2], sys.argv[3]; P = sys.argv[4].split(",") if len(sys.argv) > 4 and sys.argv[4] else C15 + T8
 ARMS = sys.argv[5] if len(sys.argv) > 5 else "abct"; UB = sys.argv[6].split(",") if len(sys.argv) > 6 else ["inc", "ub"]
