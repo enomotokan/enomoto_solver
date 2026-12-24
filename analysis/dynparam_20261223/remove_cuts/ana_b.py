@@ -25,7 +25,7 @@ for a in ARMS:
             if ok(r) and ok(b) and r["result"]["objective"] is not None and abs(r["result"]["objective"] - b["result"]["objective"]) > 1e-4 * max(1, abs(b["result"]["objective"])): print("!! 目的値", a, p, sd, b["result"]["objective"], r["result"]["objective"])
         if not rows: continue
         f = lambda d: "%.3f [%.3f, %.3f]" % (gm([y for v in d.values() for y in v]), *ci(d))
-        print(f"== {a} 種 {s or '+'.join(S)}: {len(rows)} 対、比 {f(by)}、同じ道筋を 1 と数えて {f(same)}、揺れの 3 問を除いて {f({p: v for p, v in by.items() if p not in NOISY})}、解けた {st[0]} → {st[1]}、ノード数同じ {sum(r[5] == r[6] for r in rows)}")
+        print(f"== {a} 種 {s or '+'.join(S)}: {len(rows)} 対、比 {f(by)}、同じ道筋を 1 と数えて {f(same)}、揺れの 3 問を除いて {f({p: v for p, v in by.items() if p not in NOISY})}、さらに 10teams も除いて {f({p: v for p, v in same.items() if p not in NOISY | {"10teams"}})} (同じ道筋は 1)、解けた {st[0]} → {st[1]}、ノード数同じ {sum(r[5] == r[6] for r in rows)}")
         rows.sort()
         if s or len(S) == 1:
             for r in rows[:7] + rows[-9:]: print("   %.2f %s 種%s %s→%s 秒 ノード %s→%s" % r)
