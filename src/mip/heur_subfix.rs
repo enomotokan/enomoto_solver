@@ -243,12 +243,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         branch_pos.truncate(s0);
                         step *= 0.5;
                         need_lp = true;
-                        if nback >= crate::noconst_pre::or(crate::noconst_pre::Np::SfNb, usize::MAX, 10) {
-                            self.sync_lp();
-                            let _ = self.lp.solve(&self.limits_k(budget.saturating_sub(self.lp.total_iterations() - it_start).max(500), 2));
-                            need_lp = false;
-                            break;
-                        }
                         continue;
                     }
                 }
@@ -339,7 +333,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     break;
                 }
                 if same_stop && !conflict && failed_stage.as_ref().is_some_and(|f| *f == cur_stage) {
-                    // 捨てた段と同じ固定: 同じく実行不能になるので、この段を捨てて潜りを終える (`nback >= 10` で終えるのと同じ状態)
+                    // 捨てた段と同じ固定: 同じく実行不能になるので、この段を捨てて潜りを終える (戻した所の LP を解き直して終える)
                     let s0 = stages.pop().unwrap();
                     self.dom.backtrack_to(p, branch_pos[s0]);
                     branch_pos.truncate(s0);
@@ -355,13 +349,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     if branch_pos.len() == *stages.last().unwrap() {
                         stages.pop();
                         nback += 1;
-                        // 列が 1 本も残らずに矛盾した段は、LP 解も並びも同じなので次も同じ列で矛盾する: 上限を外す形ではすぐ終える
-                        if nback >= crate::noconst_pre::or(crate::noconst_pre::Np::SfNb, 1, 10) {
-                            break;
-                        }
-                        // この段で何も残らない: 幅を半分にして続ける
-                        step *= 0.5;
-                        continue;
+                        // 列が 1 本も残らずに矛盾した段は、LP 解も並びも同じなので次も同じ列で矛盾する: すぐ終える
+                        break;
                     }
                 }
                 need_lp = true;
@@ -371,7 +360,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 need_lp = false;
             }
             crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::SUBFIX_ITERS, (self.lp.total_iterations() - it_start) as f64, budget as f64);
-            crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::SUBFIX_NBACK, nback as f64, 10.0);
             let fr = rate(self);
             let depth = branch_pos.len();
             let nfree = ints.iter().filter(|&&j| self.dom.lo[j] < self.dom.up[j]).count();
