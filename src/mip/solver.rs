@@ -8121,7 +8121,7 @@ pub(crate) type ResumeHook = Box<dyn FnMut(MipResult) -> Option<ResumeCmd>>;
 pub(crate) struct ResumeChild {
     tx: std::sync::mpsc::Sender<MipResult>,
     rx: std::sync::mpsc::Receiver<ResumeCmd>,
-    /// 試作 `ENOMOTO_MIP_SUBCOMPACT` ([`super::subcompact`]): 固定された列を落としたサブ MIP の解を戻す写し (外側から順に積む)
+    /// `ENOMOTO_MIP_SUBCOMPACT` (既定、[`super::subcompact`]): 固定された列を落としたサブ MIP の解を戻す写し (外側から順に積む)
     pub(crate) expand: Vec<super::subcompact::Expand>,
 }
 
