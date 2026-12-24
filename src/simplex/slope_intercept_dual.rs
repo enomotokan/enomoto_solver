@@ -6949,10 +6949,11 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             // (`ratio + Td / |alpha_j|`) を |alpha_j| が `ENOMOTO_T_SIMPLEX_TINY_ALPHA` (既定 1e-7) 未満の候補にだけ使う。緩めた比が、残りの
             // 候補のうち幅が無限の候補 (BFRT がそこで必ず止まる) の比の最小以上なら、その候補を比の判定から外す (歩みの後の被約費用の
             // 符号の誤りは `Td` = `ENOMOTO_T_SIMPLEX_TINY_TD` (既定 1e-7) 以下)。幅が無限の候補が残らないときは外さない (実行不能の判定を誤らないため)
-            // `ENOMOTO_SIMPLEX_TINY_SKIP=e`: 境目を「その軸の歩み `逸脱 / |alpha_j|` の丸め誤差 (`eps` 倍) が行の許容誤差を超える」`|alpha_j|` にする
-            // (analysis/tickscan_20261224 の 7 節)
+            // `ENOMOTO_SIMPLEX_TINY_SKIP=e`: 境目を「その軸の歩み `逸脱 / |alpha_j|` の丸め誤差 (`eps` 倍) が行の許容誤差を超える」`|alpha_j|` にし、
+            // 歩みの後の符号の誤りの許し `Td` をほかの Harris の比の判定と同じ `HARRIS_RATIO_TOL` にする (この試作だけの決め打ちの値はない。
+            // 仕上げの双対の許容誤差 `TOL` では狭く、小さい軸を採って時間切れになる LP が残る。analysis/tickscan_20261224 の 7 節)
             if tiny_skip_on && k > 1 {
-                let tiny_alpha = if tiny_skip_e { w_r.base.abs() * f64::EPSILON / row_infeas_tol() } else { tiny_alpha };
+                let (tiny_alpha, tiny_td) = if tiny_skip_e { (w_r.base.abs() * f64::EPSILON / row_infeas_tol(), HARRIS_RATIO_TOL) } else { (tiny_alpha, tiny_td) };
                 let mut stop_ratio = f64::INFINITY;
                 for c in &cand_scratch[..k] {
                     if c.hat_alpha.abs() >= tiny_alpha && width_inf[c.j] && c.ratio < stop_ratio {
