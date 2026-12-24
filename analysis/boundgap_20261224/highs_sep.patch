@@ -1,0 +1,79 @@
+--- HighsSeparation.cpp.orig	2026-12-13 05:06:59.761950004 +0000
++++ HighsSeparation.cpp	2026-12-13 05:06:59.772392189 +0000
+@@ -42,6 +42,17 @@
+   separators.emplace_back(new HighsMachineSchedSeparator(mipsolver));
+ }
+ 
++#include <cstdlib>
++#include <cstring>
++#include <cstdio>
++// worse_dual2 (enomoto_solver) の診断: HIGHS_SEP_OFF=impl,clique,tab,path,modk,msched で族を切り、HIGHS_SEP_LOG=1 でラウンドごとの族別の新しいカットの本数を出す
++static bool sepOff(const char* name) {
++  const char* v = std::getenv("HIGHS_SEP_OFF");
++  if (!v) return false;
++  std::string s = std::string(",") + v + ",";
++  return s.find(std::string(",") + name + ",") != std::string::npos;
++}
++static bool sepLog() { return std::getenv("HIGHS_SEP_LOG") != nullptr; }
+ HighsInt HighsSeparation::separationRound(HighsDomain& propdomain,
+                                           HighsLpRelaxation::Status& status) {
+   const HighsSolution& sol = lp->getLpSolver().getSolution();
+@@ -93,10 +104,14 @@
+ 
+   if (!mipdata.parallelLockActive())
+     lp->getMipSolver().profiling_->start(implBoundClock);
++  HighsInt sepcnt[8] = {0, 0, 0, 0, 0, 0, 0, 0};
++  HighsInt c0 = mipworker_.getCutPool().getNumCuts();
++  if (!sepOff("impl"))
+   mipdata.implications.separateImpliedBounds(
+       *lp, lp->getSolution().col_value, mipworker_.getCutPool(),
+       mipdata.feastol, mipworker_.getGlobalDomain(),
+       mipdata.parallelLockActive());
++  sepcnt[0] = mipworker_.getCutPool().getNumCuts() - c0;
+   if (!mipdata.parallelLockActive())
+     lp->getMipSolver().profiling_->stop(implBoundClock);
+ 
+@@ -109,6 +124,8 @@
+ 
+   if (!mipdata.parallelLockActive())
+     lp->getMipSolver().profiling_->start(cliqueClock);
++  c0 = mipworker_.getCutPool().getNumCuts();
++  if (!sepOff("clique"))
+   mipdata.cliquetable.separateCliques(
+       lp->getMipSolver(), sol.col_value, mipworker_.getCutPool(),
+       mipdata.feastol,
+@@ -120,6 +137,7 @@
+   if (!mipdata.parallelLockActive())
+     lp->getMipSolver().profiling_->stop(cliqueClock);
+ 
++  sepcnt[1] = mipworker_.getCutPool().getNumCuts() - c0;
+   numboundchgs = propagateAndResolve();
+   if (numboundchgs == -1)
+     return 0;
+@@ -139,8 +157,15 @@
+   }
+   HighsLpAggregator lpAggregator(*lp);
+ 
++  static const char* sepnames[4] = {"tab", "path", "modk", "msched"};
++  int si = 0;
+   for (const std::unique_ptr<HighsSeparator>& separator : separators) {
++    const char* nm = si < 4 ? sepnames[si] : "other";
++    c0 = mipworker_.getCutPool().getNumCuts();
++    if (!sepOff(nm))
+     separator->run(*lp, lpAggregator, transLp, mipworker_.getCutPool());
++    if (si < 4) sepcnt[2 + si] = mipworker_.getCutPool().getNumCuts() - c0;
++    ++si;
+     if (mipworker_.getGlobalDomain().infeasible()) {
+       status = HighsLpRelaxation::Status::kInfeasible;
+       return 0;
+@@ -161,6 +186,10 @@
+                                   mipdata.feastol, mipdata.cutpools, true);
+   }
+ 
++  if (sepLog() && &propdomain == &mipdata.getDomain())
++    std::fprintf(stderr, "SEPCNT obj %.10g impl %d clique %d tab %d path %d modk %d msched %d pool %d selected %d\n", lp->getObjective(),
++                 (int)sepcnt[0], (int)sepcnt[1], (int)sepcnt[2], (int)sepcnt[3], (int)sepcnt[4], (int)sepcnt[5],
++                 (int)mipworker_.getCutPool().getNumCuts(), (int)cutset.numCuts());
+   if (cutset.numCuts() > 0) {
+     ncuts += cutset.numCuts();
+     lp->addCuts(cutset);
