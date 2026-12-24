@@ -15060,6 +15060,16 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 確かめ: 記録は同 README の 5 節。
 - 戻すとき: `ENOMOTO_MIP_SUBCOMPACT=0`。
 
+## 2026-12-24: 効いていない決め打ちの値を 7 つ消す (前処理 3 つ・解探し 4 つ。HEAD5 の依頼)
+
+- 消したもの:
+  - `ENOMOTO_T_MIP_CLQ_MAX_ROW_LITS` (2000): 衝突グラフの 1 行の文字数の上限。辺の数の上限 (`CLQ_MAX_ROW_EDGES`、記憶の暴走止めとして残す) だけにした。
+  - `ENOMOTO_T_MIP_ORBPP_MIN_ROWS` (3)・`ENOMOTO_T_MIP_ORBPP_MIN_COLS` (10): 静的なオービトープの行・列の数の下限。どれも、写しでの固定が増えるかで決める。
+    `ENOMOTO_MIP_ORBPP=1` (10 列以上だけをいつも静的にする前の形) はなくなり、`=0` 以外は同じ動きになる。
+  - `ENOMOTO_T_MIP_RENS_MORE_NODES_GAP` (0.005)・`ENOMOTO_T_MIP_RINS_FILL_MIN` (0.2)・SUBFIX の戻りの回数 (10)・`ENOMOTO_T_MIP_ROOT_OBJ_PROBE_PASSES` (3)。
+- 根拠 (analysis/noconst_20261224/README.md の 6〜8 節): P58 の 1T 種 3・4 と難しい 20 問で、値を印でなくしても解けた 105 組はすべて既定と同じ道筋。消す前と後の版の照合 (136 組) でも、解けた 104 組はすべて同じ。時間切れの組の違いは、既定どうしの揺れと比べて 8 節に書いた。`CLIQUE_EXTEND_MAX` も消すつもりだったが、照合で irp の道筋が変わったので残した。4T の秒は測っていない。
+- 戻すとき: 2 つのコミット (消したものと、消し方の誤りを直したもの) を戻す (環境変数で戻す口はない)。
+
 ## 誤答 2 件の直し: 平行な行の併合の鍵・成分の求解の許容 (2026-12-24)
 
 - `merge_parallel_rows` は係数の比を 1e12 倍して `i64` の鍵にしていて、比が 9.2e6 を越えると最大値に張り付き、平行でない行をまとめて行をゆるめていた
