@@ -1667,7 +1667,7 @@ impl Engine {
         env_def!("ENOMOTO_MIP_PRBSIMPLE", "fn").is_some_and(|v| v.contains(c))
     }
 
-    /// `ENOMOTO_MIP_PRBENUM=文字` (既定は `bm`、下の注記。`a`・`o`・`c` は試作。`b` の形だけが残り、`k` と切る形は 2026-12-24 に消した (analysis/removeA_20261224)。analysis/worse_slow_20261212 の型 P1、ex9・ns1760995): PRELCG `P` の巡の列挙の扱い。
+    /// `ENOMOTO_MIP_PRBENUM=文字` (既定は `bm`、下の注記。`a`・`o`・`c` は試作。`b` でない止め方 (`k` と、行の数・空振りの上限) は 2026-12-24 に消した (analysis/removeA_20261224)。analysis/worse_slow_20261212 の型 P1、ex9・ns1760995): PRELCG `P` の巡の列挙の扱い。
     /// - `b` (analysis/presolvegap_20261213 の案 N1): 巡の列挙を、列の探りと同じ手間の上限 ([`ProbeCap`]) だけで止める (新しい閾値なし)。
     ///   net12 は決め手の行が並びの 600 番より後ろにあり、`z` の止め (16 行) では届かない
     /// - `c` (`b` と組み合わせる。presolvegap_20261213 の 5 節の (i)・(ii)): 列挙は PRELCG `P` の 1 回の呼び出しの 1 巡目だけにし、
@@ -1676,7 +1676,7 @@ impl Engine {
     ///   なかった行で、行が変わっていない (固定されていない列と係数・固定された列の寄与・両辺が同じ) ものを候補から外す ([`super::ENUM_MEMO`])
     /// - `o` (同じく案 N2): 列挙の候補の行を、列の含意の数 (x = 1 側 × x = 0 側) の平均の大きい順に並べる (HiGHS の並べ方に寄せる)
     /// - `a`: 巡の列挙を列の調べの後に回す (列の調べで分かった含意を列挙の伝播に使う。普通のプロービングの「プロービングの後の列挙」と同じ順)
-    /// 既定は `bm` (2026-12-14、利用者の決定。analysis/presolvegap_20261213 の 7・8 節)。`=0`・`off` では `m` を使わない
+    /// 既定は `bm` (2026-12-14、利用者の決定。analysis/presolvegap_20261213 の 7・8 節)。`b` がなければ (`=0`・`off` を含む) 列挙しない
     pub fn prbenum(c: char) -> bool {
         env_def!("ENOMOTO_MIP_PRBENUM", "bm").is_some_and(|v| v.contains(c))
     }

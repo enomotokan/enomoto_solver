@@ -779,7 +779,7 @@ impl Pseudocost {
             let has = |c: char| m.is_empty() || m.contains(c);
             let fl = if g1.contains('s') { 1e-6 } else { ps_floor };
             let inf_t = if has('i') { sn(infv, inf_n) } else { s(inf, inf_avg) };
-            let cut_t = if has('c') { sn(cutv, cut_avg) } else { s(cut, 0.01) };
+            let cut_t = if has('c') { sn(cutv, cut_avg) } else { s(cut, 0.0) };
             let conf_t = if has('i') { wcf * conf_s + lcg_term } else { conf_term };
             let other = dynw * (w_inf * inf_t + w_cut * cut_t + conf_t);
             // `p` = `e` (向きの値の下限を平均の 1e-6 倍に) + `f` (平均の下限 0.1 をやめ、観測の向きの平均の積で割る)
@@ -812,12 +812,12 @@ impl Pseudocost {
             // `=l`: S_f = ps / ps_avg (今の比)、S_u = c_down c_up / (平均の積)。平均の積は ps_avg / 0.25 (同じ下限で)
             let x = (1.0 - a) * ps / ps_avg.max(fl) + a * cd.max(eps) * cu.max(eps) / (4.0 * ps_avg).max(fl);
             let ps_s = 1.0 - 1.0 / (1.0 + x);
-            let other = dynw * (w_inf * s(inf, inf_avg) + w_cut * s(cut, 0.01) + conf_term);
+            let other = dynw * (w_inf * s(inf, inf_avg) + w_cut * s(cut, 0.0) + conf_term);
             rec(other, ps_s / (dynw * self.degen_fac.max(1.0)));
             return other + ps_s / (dynw * self.degen_fac.max(1.0));
         }
         let ps_s = 1.0 - 1.0 / (1.0 + ps / ps_avg.max(fl));
-        let other = dynw * (w_inf * s(inf, inf_avg) + w_cut * s(cut, 0.01) + conf_term);
+        let other = dynw * (w_inf * s(inf, inf_avg) + w_cut * s(cut, 0.0) + conf_term);
         rec(other, (1.0 - a) * ps_s / (dynw * self.degen_fac.max(1.0)));
         other + (1.0 - a) * ps_s / (dynw * self.degen_fac.max(1.0))
     }

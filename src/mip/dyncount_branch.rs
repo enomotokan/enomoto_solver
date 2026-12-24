@@ -21,7 +21,7 @@ pub(crate) enum K {
     // 子の向き
     MinRelDir, Avg1Dir,
     // 強分枝の入り切り・解き直し、HiGHS 式の衝突の点数の入り切り
-    SbDeg, SbRatio, SbBdchg, RampHcs,
+    SbDeg, SbRatio, SbBdchg,
     // ノード選び・潜り
     BbEvery, EstW, PlungeNodes, PlungeDepth, PlungeQuot, SiblingQuot,
     // 根の被約費用の行 (`RCSTRONG` の `k`)
@@ -43,7 +43,7 @@ const NAMES: [&str; N] = [
     "minrel", "avg1", "psfloor", "sfloor", "infw", "cutw", "dynw", "rampw", "wprod", "bump",
     "rampmid", "ramps", "rampwin", "rampema", "degmid", "degslope",
     "minrel_dir", "avg1_dir",
-    "sbdeg", "sbratio", "sbbdchg", "ramphcs",
+    "sbdeg", "sbratio", "sbbdchg",
     "bbevery", "estw", "plunge_nodes", "plunge_depth", "plunge_quot", "sibling_quot",
     "rcsfrac", "rcsmax",
     "fixpasses", "fixmore", "gobj",
