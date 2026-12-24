@@ -187,7 +187,7 @@ pub(super) fn clique_cuts_mode() -> Option<&'static str> {
 }
 
 /// 試作 `ENOMOTO_MIP_HO5_CUTLP_GAIN` = g (既定では使わない、analysis/highs_only_20261105/G5.md): 主の根のカットのループで、カットを足した LP が
-/// 1 回の LP の反復の上限 (`ENOMOTO_T_MIP_CUT_LP_WORK`、最低 1000) の後の進みの判定 (`ENOMOTO_MIP_CUT_LP_CAP_ROBUST` の `p`) で止まったとき、
+/// 1 回の LP の反復の上限 (最低 1000) の後の進みの判定 (`ENOMOTO_MIP_CUT_LP_CAP_ROBUST` の `p`) で止まったとき、
 /// 出発の目的値からの伸びが g x max(|出発の目的値|, 1) 以上なら、カットを外さずに止まったところから続けて解き切る (反復の上限は
 /// `ENOMOTO_T_MIP_HO5_CUTLP_GAIN_ITER_MULT` (50) x 上限と行の数の 2 倍の大きい方、時間は 1 回の LP の時間の上限の
 /// `ENOMOTO_T_MIP_HO5_CUTLP_GAIN_TIME_MULT` (3) 倍)。neos-4722843-widden (11 万行) は根の LP 8220 反復で上限 1000 になり、最初のカットの LP が
@@ -376,7 +376,7 @@ fn gen_type() -> bool {
 
 /// `ENOMOTO_MIP_GEN_TOP3` (2026-11-22 に既定化、`=0` で切る。analysis/gentop3_20261121): [`keep_best`] で、集約行 1 本 (の向き 1 つ) から作った候補を
 /// 最良 1 本だけでなく、その中で最良の質の `ENOMOTO_T_CUTSEL_MIN_REL` (既定 0.5、全体の選択 `select_cuts_hybrid` の質の下限と同じ値) 倍以上の
-/// ものから良い順に最大 `ENOMOTO_T_MIP_GEN_TOP3_N` (既定 3) 本残す (倍率は `ENOMOTO_T_MIP_GEN_TOP3_REL` で GEN_TOP3 だけ変えられる)。平行度・本数は全体の選択に任せる。`ENOMOTO_MIP_GEN_TYPE` より優先。
+/// ものを全部残す (最大 3 本という上限は、一度も届かないので 2026-12-24 になくした: analysis/dynparam_20261223/remove_cuts.md。倍率は `ENOMOTO_T_MIP_GEN_TOP3_REL` で GEN_TOP3 だけ変えられる)。平行度・本数は全体の選択に任せる。`ENOMOTO_MIP_GEN_TYPE` より優先。
 /// `ENOMOTO_MIP_GEN_TOP3_LOG` で集約行ごとの候補の数と下限以上の数を `GENTOP3 n above` と出す (診断)
 /// 試作 `ENOMOTO_MIP_AGGRSEL` ([`Solver::path_aggregation_highs`] の相手の行を SCIP の点数で選ぶ、analysis/aggrsel_20261121)
 /// 試作 `ENOMOTO_MIP_VB_ROWIMPL` (既定では使わない、analysis/treebound_20261201 §7): 切除平面の変数上下限に、行 1 本ずつからの含意の
@@ -527,8 +527,7 @@ fn keep_best(cands: &mut Vec<Candidate>, n0: usize, p: &MipProblem, cn: Option<f
             eprintln!("GENTOP3 {} {above}", sc.len());
         }
         if gen_top3() {
-            super::dyncount_cuts::mark(super::dyncount_cuts::TOP3_N, above > 1, above > 3);
-            let keep: Vec<usize> = sc.iter().take(above.min(super::dyncount_cuts::val(super::dyncount_cuts::TOP3_N, tunable!("ENOMOTO_T_MIP_GEN_TOP3_N", 3usize, usize))).max(1)).map(|s| s.1).collect();
+            let keep: Vec<usize> = sc.iter().take(above.max(1)).map(|s| s.1).collect();
             let mut rest: Vec<Option<Candidate>> = cands.split_off(n0).into_iter().map(Some).collect();
             for i in keep {
                 cands.push(rest[i - n0].take().unwrap());
@@ -1757,7 +1756,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return;
         }
         let g = self.clique_graph_use('c');
-        let max_add = tunable!("ENOMOTO_T_MIP_CUT_CLIQUE_EXTEND_MAX", 1000usize, usize);
         let is_bin = |j: usize| p.is_int[j] && self.dom.global_lo[j] == 0.0 && self.dom.global_up[j] == 1.0;
         let val = |l: u32| -> f64 {
             let j = (l / 2) as usize;
@@ -1793,9 +1791,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
             cands.sort_by(|&a, &b| val(b).total_cmp(&val(a)).then(a.cmp(&b)));
             let n0 = lits.len();
             for l in cands {
-                if lits.len() - n0 >= max_add {
-                    break;
-                }
                 if lits.iter().any(|&m| m / 2 == l / 2) {
                     continue;
                 }
@@ -1803,7 +1798,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     lits.push(l);
                 }
             }
-            super::dyncount_cuts::tally(super::dyncount_cuts::CLQEXT_MAX, false, lits.len() - n0 > max_add / 2, lits.len() - n0 >= max_add);
             let mut key = lits.clone();
             key.sort_unstable();
             if !seen.insert(key) {
@@ -3418,8 +3412,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // - `ENOMOTO_T_MIP_CUT_WORK_CAP` = w (> 0): 根のカットの上限を時間ではなく手間 (このループの LP の反復の合計 / 根の LP の反復
         //   + ラウンドの数 x `ENOMOTO_T_MIP_CUT_WORK_ROUND` (既定 0.05)) で測り、w を超えたら止める。時間の上限は
         //   `ENOMOTO_T_MIP_CUT_WORK_TIME_MULT` 倍 (既定 2) にして安全網として残す
-        // - `ENOMOTO_T_MIP_CUT_LP_WORK` = m (> 0、既定 0.1、2026-11-01 に cs2 として既定化。`0` で使わない): 1 回の LP の上限を反復 (m x 根の LP の反復、最低 1000) で決める。時間の上限は
-        //   `ENOMOTO_T_MIP_CUT_LP_WORK_TIME_MULT` 倍 (既定 5) にして安全網として残す (下の `ENOMOTO_T_MIP_CUT_LP_WORK_PREV` も見る)
+        // - 1 回の LP の上限を反復 (最低 1000、下の `ENOMOTO_T_MIP_CUT_LP_WORK_PREV` と `CUTLPCAP` の `c` も見る) で決める。時間の上限は
+        //   `ENOMOTO_T_MIP_CUT_LP_WORK_TIME_MULT` 倍 (既定 5) にして安全網として残す
         let cs_outer = !self.params.submip && job.is_none();
         // 試作 `ENOMOTO_MIP_CUTHARD` (既定では使わない、analysis/nosol_20261205 の候補 2): 外側の根の主のループで、時間の上限を最低の回り数
         // (`ENOMOTO_T_MIP_CUT_MIN_ROUNDS`) より優先し (上限を越えたら 1 ラウンド目の後はいつでも止める)、カットを付けた LP の解き直し
@@ -3466,8 +3460,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if work_cap > 0.0 {
             time_cap *= tunable!("ENOMOTO_T_MIP_CUT_WORK_TIME_MULT", 2.0, f64);
         }
-        let lp_work = if cs_outer { tunable!("ENOMOTO_T_MIP_CUT_LP_WORK", 0.1, f64) } else { 0.0 };
-        // `ENOMOTO_T_MIP_CUT_LP_WORK_PREV` = q (> 0、既定 5、2026-11-01 に cs2 として既定化。`0` で使わない): `ENOMOTO_T_MIP_CUT_LP_WORK` の反復の上限を、このループで最適まで解けたカットの LP の
+        // `ENOMOTO_T_MIP_CUT_LP_WORK_PREV` = q (> 0、既定 5、2026-11-01 に cs2 として既定化。`0` で使わない): 1 回の LP の反復の上限を、このループで最適まで解けたカットの LP の
         // 反復の最大の q 倍より小さくしない (physiciansched6-2 は 0・1 ラウンドの LP が 900・808 反復で、2 ラウンド目の 1166 反復を
         // 上限 1000 で外していた。neos-960392 は 133・126 反復で、2 ラウンド目の密なカットの LP は 3447 反復)
         let lp_work_prev = tunable!("ENOMOTO_T_MIP_CUT_LP_WORK_PREV", 5.0, f64);
@@ -3506,7 +3499,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         //   最適になればそのラウンドは成功として続け、以後の 1 ラウンドの本数の上限を残した本数にする
         // - `n`: 1 ラウンドに入れる本数 (選択を通さないカットも含む) を、0 ラウンド目は `ENOMOTO_T_MIP_CUTLPCAP_N0` 本 (既定 100)、
         //   以後は前に最適まで解けたラウンドの本数の `ENOMOTO_T_MIP_CUTLPCAP_NMULT` 倍 (既定 2) と N0 の大きい方までに、効き目の順に絞る
-        // - `c`: 反復の上限を `ENOMOTO_T_MIP_CUTLPCAP_CMULT` (既定 1) x max(根の LP の反復, 前処理の LP の反復, 今の LP の行の数) より小さくしない
+        // - `c`: 反復の上限を max(根の LP の反復, 前処理の LP の反復, 今の LP の行の数) より小さくしない
         // 値に `l` を含むか `ENOMOTO_MIP_CUTLPCAP_LOG` を置くと、ラウンドごとの上限と本数を出す (診断。動きは変えない)
         let cl = if cs_outer { env_def!("ENOMOTO_MIP_CUTLPCAP", "ac").filter(|v| *v != "0") } else { None };
         let cl_a = cl.is_some_and(|v| v.contains('a'));
@@ -4498,7 +4491,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 試作 `ENOMOTO_MIP_MPSEP`: 今の頂点 x* のほかの点 (最適面の上の別の頂点、x* と内点を結ぶ線分上の点) でも分離して候補に足す
             // 足した点の候補は `mp_cands` に分けておく (値に `P` を含まなければカットプールに入れない。`q` でなければ選択の前に候補に混ぜる)
             let mut mp_cands: Vec<Candidate> = Vec::new();
-            // 絞った形: `g` は最適面が広い (被約費用 0 の非基底の数 ≥ max(`ENOMOTO_T_MIP_MPSEP_GATE_K` (20), 元の行の数 × `ENOMOTO_T_MIP_MPSEP_GATE_R` (0.5)))
+            // 絞った形: `g` は最適面が広い (被約費用 0 の非基底の数 ≥ 元の行の数 × `ENOMOTO_T_MIP_MPSEP_GATE_R` (0.5))
             // ラウンドだけ (広くなくなったら残りは止める)、`s` は前のラウンドで目的値が相対 `ENOMOTO_T_MIP_MPSEP_STALL_EPS` (1e-4) 以下しか上がらなかったラウンドだけ
             let mp_go = match &mpsep {
                 Some(f) if !mp_off => {
@@ -4513,13 +4506,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let mut go = !f.contains('s') || stalled;
                     if go && f.contains('g') {
                         let w = self.mpsep_width();
-                        let th = (tunable!("ENOMOTO_T_MIP_MPSEP_GATE_K", 20usize, usize) as f64).max(tunable!("ENOMOTO_T_MIP_MPSEP_GATE_R", 0.5, f64) * p.m as f64);
+                        let th = tunable!("ENOMOTO_T_MIP_MPSEP_GATE_R", 0.5, f64) * p.m as f64;
                         if dcc_res.is_some() {
-                            let (k, r) = (tunable!("ENOMOTO_T_MIP_MPSEP_GATE_K", 20usize, usize) as f64, tunable!("ENOMOTO_T_MIP_MPSEP_GATE_R", 0.5, f64) * p.m as f64);
-                            let narrow = |k: f64, r: f64| (w as f64) < k.max(r);
-                            let now = narrow(k, r);
-                            super::dyncount_cuts::tally(super::dyncount_cuts::MP_GATE_K, false, narrow(0.5 * k, r) != now, narrow(2.0 * k, r) != now);
-                            super::dyncount_cuts::tally(super::dyncount_cuts::MP_GATE_R, false, narrow(k, 0.5 * r) != now, narrow(k, 2.0 * r) != now);
+                            let narrow = |r: f64| (w as f64) < r;
+                            super::dyncount_cuts::tally(super::dyncount_cuts::MP_GATE_R, false, narrow(0.5 * th) != narrow(th), narrow(2.0 * th) != narrow(th));
                         }
                         if (w as f64) < th {
                             mp_off = true;
@@ -5332,10 +5322,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             let t_lp0 = std::time::Instant::now();
             let it0 = self.lp.total_iterations();
-            // `ENOMOTO_T_MIP_CUT_LP_WORK`: 1 回の LP の上限を反復で決める (時間の上限は安全網)
+            // 1 回の LP の上限を反復で決める (時間の上限は安全網)。根の LP の反復の 0.1 倍以上という下限 (`ENOMOTO_T_MIP_CUT_LP_WORK`) は、`CUTLPCAP` の `c` の
+            // 下限 (根の LP の反復以上) にいつも覆われるので 2026-12-24 になくした (analysis/dynparam_20261223/remove_cuts.md)
             let lim = if bg_work.is_some() {
                 bg_work_lim0.max((lp_work_prev * ok_lp_iters as f64) as u64)
-            } else if lp_work > 0.0 { ((lp_work * root_iters.max(100) as f64) as u64).max(1000).max((lp_work_prev * ok_lp_iters as f64) as u64) } else { 10 * root_iters.max(100) + 10_000 };
+            } else if cs_outer { ((lp_work_prev * ok_lp_iters as f64) as u64).max(1000) } else { 10 * root_iters.max(100) + 10_000 };
             // 試作 `ENOMOTO_MIP_CUT_LP_CAP_ROBUST` の `s`: 問題の大きさの下限
             let lim = if rob_s {
                 let a = tunable!("ENOMOTO_T_MIP_CUT_LP_CAP_ROBUST_ROWS", 2.0, f64) * self.lp.num_rows() as f64;
@@ -5361,7 +5352,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let lim = if ho4_cut0 { lim.max((tunable!("ENOMOTO_T_MIP_HO4_CUT0_MULT", 2.0, f64) * ho4_base as f64) as u64) } else { lim };
             let lim = if cl_c {
                 let b = (self.lp.num_rows() as u64).max(ho4_base);
-                lim.max((tunable!("ENOMOTO_T_MIP_CUTLPCAP_CMULT", 1.0, f64) * b as f64) as u64)
+                lim.max(b)
             } else {
                 lim
             };
@@ -5379,7 +5370,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 1 回の LP の時間の上限 (全体の 2%、最低 1 秒): 数値的に悪条件の LP が残り時間を使い切るのを防ぐ
             let cap = if self.params.frac_tl().is_finite() { (self.cut_lp_time_frac() * self.params.frac_tl()).max(1.0) } else { f64::INFINITY };
             let cap = cap.max(lp_cap_mult * ok_lp_secs);
-            let cap = if lp_work > 0.0 { cap * tunable!("ENOMOTO_T_MIP_CUT_LP_WORK_TIME_MULT", 5.0, f64) } else { cap };
+            let cap = if cs_outer { cap * tunable!("ENOMOTO_T_MIP_CUT_LP_WORK_TIME_MULT", 5.0, f64) } else { cap };
             // 裏のカットの写しの 1 回の LP の上限 (analysis/bgx_check1_20261102.md)。写しの `time_limit` は主の残り時間なので、
             // 上限は主 (60 秒の 2% = 1.2 秒) より短い 1.0 秒 (最低値) になる。physiciansched6-2 の遅い機械では、写しのカットの LP
             // (主と同じ頂点から 1200〜1700 反復) がこれに当たって 2 ラウンド続けてカットを全部外し、失敗 2 回でループを抜けていた
@@ -9112,7 +9103,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         F: FnMut(Option<RawCut>, &mut Vec<Candidate>, &Solver<L>),
     {
         let path_max_len: usize = super::dyncount_cuts::val(super::dyncount_cuts::PATH_LEN, tunable!("ENOMOTO_T_MIP_PATH_AGG_MAX_LEN", 6usize, usize)).max(1);
-        let max_row_len: usize = super::dyncount_cuts::val(super::dyncount_cuts::PATH_ROW_LEN, PATH_AGG_MAX_ROW_LEN);
+        let max_row_len: usize = super::dyncount_cuts::val(super::dyncount_cuts::PATH_ROW_LEN, tunable!("ENOMOTO_T_MIP_PATH_AGG_MAX_ROW_LEN", 500usize, usize));
         let p = self.p;
         let n = p.n;
         // 元の行だけでなく LP に入っているカットの行も集約に使う (HiGHS と同じ)。再スタート後はカットが元の行になり
@@ -11282,13 +11273,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     None => (&lp_rows[..mr], &act),
                 };
                 let aggs = super::mcf::aggregations(&nets, agg_rows, agg_act, rlo, rup, &duals, super::dyncount_cuts::val(super::dyncount_cuts::MCF_CLUSTERS, tunable!("ENOMOTO_T_MIP_MCF_CLUSTERS", 5usize, usize)), max_aggs, single);
-                let max_cuts = super::dyncount_cuts::val(super::dyncount_cuts::MCF_CUTS, tunable!("ENOMOTO_T_MIP_MCF_MAX_CUTS", 200usize, usize));
                 let mut agg = vec![0.0f64; n];
                 let mut in_agg = vec![false; n];
                 let mut touched: Vec<usize> = Vec::new();
                 let n_start = cands.len();
                 for wts in &aggs {
-                    if cands.len() - n_start >= max_cuts || self.time_up() {
+                    if self.time_up() {
                         break;
                     }
                     for &j in &touched {
@@ -11321,7 +11311,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 super::dyncount_cuts::mark(super::dyncount_cuts::MCF_CLUSTERS, true, true);
                 super::dyncount_cuts::mark(super::dyncount_cuts::MCF_AGGS, aggs.len() > max_aggs / 2, aggs.len() >= max_aggs);
-                super::dyncount_cuts::mark(super::dyncount_cuts::MCF_CUTS, cands.len() - n_start > max_cuts / 2, cands.len() - n_start >= max_cuts);
                 if env_str!("ENOMOTO_MIP_DEBUG_MCF").is_some() {
                     eprintln!("MCF sep: {} aggregations, {} cands, {:.3}s", aggs.len(), cands.len() - n_start, t0.elapsed().as_secs_f64());
                 }
