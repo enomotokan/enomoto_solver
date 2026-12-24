@@ -77,7 +77,6 @@ A2 は 23 行のうち 4 行を消し (`REPROBE_ROUNDS` は 2 か所のうち 1 
 | 値 | 理由 |
 |---|---|
 | `DENSE_SWITCH_AUTO_*` | P58 に行 1 万以上で LU が密な問題がないだけ。大きい LP の速さのための切り替えで、P58 では要否を決められない |
-| 早めの再スタートの関門の 0.01 | **まだ消せる候補**。P58 (`rstq.md`) でも難しい 20 問でも、この割合で止まった回は 0。外した形は試作 `RSTQ` の `h` で、`RSTQ` は別の掃除の一覧にあるので、一緒に片付けるかを HEAD5 に任せる。同じ 0.01 は根の終わり・木の中の再スタートでも使う |
 | `PROP_FIXPOINT_PASSES`・`PROBE_PASSES` | 外すと変わる問題がある (swath1、サブ MIP の 0.14%) |
 | `LPSCALE_MIN_RANGE`・`XO_MIP_SCALE_MIN_RANGE` | 別の試作の中の値 |
 | `ENOMOTO_MIP_HSTREE` | もう src になかった |
