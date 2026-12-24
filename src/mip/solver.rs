@@ -2184,6 +2184,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) ticks0: f64,
     /// 試作 `ENOMOTO_MIP_HEUR1T` の `g`・`h`: サブ MIP の中の FJ の (使った手間の秒、直近の 1 回の上限、回数)
     sub_fj: (f64, f64, u64),
+    /// 自分が出したサブ MIP の中の FJ の回数の通し ([`SubmipCtl::fj_calls`])
+    pub(super) fj_calls: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// 解けなかったノード (LP が失敗し、分枝もできなかった)。最適性を主張できなくなる。
     unresolved: bool,
     last_log: Instant,
@@ -2439,7 +2441,7 @@ pub(super) struct Solver<'a, L: MipLp> {
     symdyn: Option<Rc<super::symdyn::DynSym>>,
     symdyn_stats: super::symdyn::DynStats,
     /// 対称性の行・固定を加える前の問題 (なければ `None`)。ヒューリスティクスの解の判定・局所探索に使う。
-    pub(super) orig: Option<Rc<MipProblem>>,
+    pub(super) orig: Option<std::sync::Arc<MipProblem>>,
     /// 試作 `ENOMOTO_MIP_DEPDROP` の `h` (既定オフ、analysis/candabl_20261202 9 節): 局所探索 (FJ・Local-MIP) に渡す、消した従属な等式を
     /// 足した問題 ([`MipProblem::with_dep_rows`])。始めて要るときに 1 つだけ作り、局所探索で共有する ([`Self::heur_problem`])
     heur_p: std::cell::OnceCell<Option<std::sync::Arc<MipProblem>>>,
@@ -6277,7 +6279,7 @@ pub(crate) fn divequota(c: char) -> bool {
 ///   単独で解くと FJ が 0.03 秒で最適解を出すが、サブ MIP の中では回らず 250〜500 ノードで解なし)。スレッドの数によらない。
 /// - `g`: `f` の FJ の上限を、そのサブ MIP がここまで使った手間と同じにした形 (analysis/tenteams_20261224)。解を出さなくてもサブ MIP の手間は根の
 ///   2 倍までで、根ですぐ実行不能と分かる小さなサブ MIP での空回り (`f` は 0.15 × 残り時間か 6 秒) がない。スレッドの数によらない。
-/// - `h`: `g` に加えて、解がないまま木を進める間も、FJ の手間の累計が FJ 以外の手間の累計を超えない範囲で、種を変えて FJ を回し直す。
+/// - `h`: `g` に加えて、解がないまま木を進める間も、FJ の手間の累計が「FJ 以外の手間の累計 ÷ (外した回数 + 1)」を超えない範囲で、種を変えて FJ を回し直す。
 /// - `l`: 外側が 1 スレッドのとき、木の中の大近傍探索の時間の割合 (既定 2〜10%) を、4 スレッドでヒューリスティクス役に回る割合
 ///   (`ENOMOTO_T_MIP_HEUR_ROLE_FRAC`、既定 0.25 = 4 本のうち 1 本) まで上げる (暫定解があるときだけ)。
 /// - `d`: 外側が 1 スレッドのとき、外側の根で前に解いたサブ MIP と同じ問題 (列の境界・行の数・打ち切り値が同じ) のサブ MIP は解かない
@@ -7828,6 +7830,8 @@ pub(crate) struct SubmipCtl {
     pub(crate) cap_t: f64,
     /// 試作 `ENOMOTO_MIP_HEUR1T` の `n` ([`heur1t`]): 外側が 1 スレッドで、このサブ MIP を主のスレッドで解く
     pub(crate) outer_t1: bool,
+    /// 試作 `ENOMOTO_MIP_HEUR1T` の `g`・`h`: 外側の求解を通した、サブ MIP の中の FJ の回数 (同じ問題を解き直すサブ MIP が同じ種を繰り返さないように)
+    pub(crate) fj_calls: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 /// `ENOMOTO_MIP_TREE3_JOINCAP` (試作、既定では使わない。analysis/tree_close3_20261104.md): 外側の根で並列のサブ MIP の終わりを全部待つ
@@ -7893,7 +7897,7 @@ pub(crate) fn erwait_diag() -> bool {
 
 impl SubmipCtl {
     pub(crate) fn new(z: f64) -> Self {
-        SubmipCtl { outer_best: std::sync::atomic::AtomicU64::new(z.to_bits()), nosol_deadline: None, abort: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), abort_at: std::sync::atomic::AtomicU64::new(u64::MAX), outer_lb: None, cap_leaves: 0, cap_node_secs: 0.0, t0: Instant::now(), found_at: std::sync::atomic::AtomicU64::new(u64::MAX), cap_t: 0.0, outer_t1: false }
+        SubmipCtl { outer_best: std::sync::atomic::AtomicU64::new(z.to_bits()), nosol_deadline: None, abort: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), abort_at: std::sync::atomic::AtomicU64::new(u64::MAX), outer_lb: None, cap_leaves: 0, cap_node_secs: 0.0, t0: Instant::now(), found_at: std::sync::atomic::AtomicU64::new(u64::MAX), cap_t: 0.0, outer_t1: false, fj_calls: Default::default() }
     }
     /// [`subcap`] の `n`・`w` の上限を付ける (`root_lp_secs` は外側の根の LP の秒)
     /// 改良 (11-08) の `T` の上限を付ける (`tl` は外側の時間の上限)
@@ -7954,6 +7958,12 @@ impl SubmipCtl {
         }
         lb.is_finite() && z <= lb + 1e-9 * z.abs().max(1.0)
     }
+    /// [`Self::fj_calls`] に外側の数えを渡す
+    pub(crate) fn with_fj_calls(mut self, n: std::sync::Arc<std::sync::atomic::AtomicU64>) -> Self {
+        self.fj_calls = n;
+        self
+    }
+
     /// 解のないうちの時間の上限 ([`Self::nosol_deadline`]) を今から `secs` 秒にする (`None` なら付けない)。
     /// 試作 `ENOMOTO_MIP_HEUR1T` の `n` の印を付ける
     pub(crate) fn with_outer_t1(mut self, t1: bool) -> Self {
@@ -8667,7 +8677,7 @@ fn max_restarts(p: &MipProblem) -> u32 {
     if small1(p, 'r') {
         return tunable!("ENOMOTO_T_MIP_SMALL1_RESTARTS", 10u32, u32);
     }
-    tunable!("ENOMOTO_T_MIP_MAX_RESTARTS", 4u32, u32)
+    tunable!("ENOMOTO_T_MIP_MAX_RESTARTS", crate::noconst_pre::or(crate::noconst_pre::Np::RstMax, 1_000_000, 4u32), u32)
 }
 
 /// 試作 `ENOMOTO_MIP_OPTFACE_*` の入れる変数の選び方 (値の中の `r` 乱数・`d` 離れた頂点・既定 `f` 分数の整数列の tableau の行を変える向き)
@@ -10018,6 +10028,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         node_lp_ticks: 0.0,
         ticks0: crate::ticks::total(),
         sub_fj: (0.0, 0.0, 0),
+        fj_calls: Default::default(),
         unresolved: false,
         last_log: start,
         t4_last: 0.0,
@@ -10179,8 +10190,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         symdyn_stats: [0; 4],
         heur_p: std::cell::OnceCell::new(),
         orig: match &snap {
-            // 試作 `ENOMOTO_MIP_GAP4` の `o`: 含意を除いて写す (`orig` の含意は使わない)
-            Some(sn) => sn.orig.as_ref().map(|o| Rc::new(if gap4('o') { o.clone_without_implications() } else { (**o).clone() })),
+            // 作った後は書き換えないので、木のスレッドは写さずに同じものを指す (analysis/memtree_20261224 の 5.2 節)
+            Some(sn) => sn.orig.clone(),
             None if (params.submip && !super::subb::sub_tables()) || env_str!("ENOMOTO_MIP_SYM_NO_ORIG").is_some() => None,
             None => super::SYM_ORIG.with(|t| t.borrow().clone()),
         },
@@ -12689,9 +12700,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
     }
 
-    /// 試作 `ENOMOTO_MIP_HEUR1T` の `g`・`h`: このサブ MIP で FJ に使ってよい手間の残り (手間の秒) = FJ 以外に使った手間 - FJ に使った手間
+    /// 試作 `ENOMOTO_MIP_HEUR1T` の `g`・`h`: このサブ MIP で FJ に使ってよい手間の残り (手間の秒)
+    /// = FJ 以外に使った手間 ÷ (外した回数 + 1) - FJ に使った手間。割らないと、外れ続ける swath1 で FJ が 237 回・90 秒空回りした (analysis/tenteams_20261224 の 5 節)
     fn sub_fj_credit(&self) -> f64 {
-        (crate::ticks::total() - self.ticks0) * 1e-9 - 2.0 * self.sub_fj.0
+        ((crate::ticks::total() - self.ticks0) * 1e-9 - self.sub_fj.0) / (self.sub_fj.2 as f64 + 1.0) - self.sub_fj.0
     }
 
     /// 試作 `ENOMOTO_MIP_ROBUST` の `f` ([`robust`]、型 B): 外側の根の軽い丸めまでで暫定解がないとき、根の境界の上で
@@ -12744,7 +12756,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut pc = self.p.clone();
         pc.col_lo.clone_from(&self.dom.lo);
         pc.col_up.clone_from(&self.dom.up);
-        let salt = (0x5EED_0000_0000_0001u64 ^ self.params.seed).wrapping_add(self.sub_fj.2.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let call = self.root_submip.as_ref().filter(|_| own).map_or(0, |c| c.fj_calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+        let salt = (0x5EED_0000_0000_0001u64 ^ self.params.seed).wrapping_add(call.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         self.sub_fj.2 += 1;
         let tk_fj = crate::ticks::total();
         // 求解の時間の上限を期限として渡す (1 スレッドの手間の上限 (`ENOMOTO_MIP_TICKS` の `f`) でも時間の上限で止まるように。
@@ -22062,7 +22075,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 従を始める: 待ち行列のノードが `ENOMOTO_T_MIP_TREE_SPAWN_NODES` 個 (既定 2、根を分枝した後) たまったら始める。ノードは、準備を終えて
             // 待っている従がいるときに渡す (下の `idle > len`)。渡し始めを控える 1 秒・8 ノード (`TREE_HOLD_SECS`・`TREE_START_NODES`) は、
             // 待つ従が出れば終わるので 2026-12-24 に消した (analysis/removeA_20261224)
-            let spawn_at = tunable!("ENOMOTO_T_MIP_TREE_SPAWN_NODES", 2usize, usize);
+            let spawn_at = tunable!("ENOMOTO_T_MIP_TREE_SPAWN_NODES", crate::noconst_pre::or(crate::noconst_pre::Np::Spawn, 1, 2usize), usize);
             // 試作 `ENOMOTO_MIP_PARIDLE` の `e` (analysis/paridle_20261126): 木の最初のノード (根) を処理する前に従を始める。根の強分枝の間
             // (4 スレッドの木の段のスレッド秒の 4.2%) に、従の写しの準備とヒューリスティクス役を進める。ノードは根を分枝してから渡す
             let spawn_at = if paridle('e') { 1 } else { spawn_at };
@@ -24470,7 +24483,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // (成功 1 回の報酬は 1-2 なので、報酬の合計の半分を成功回数の目安にする)
                     let lns_calls: f64 = self.alns_count.iter().sum::<u32>() as f64;
                     let succ_rate = (0.5 * self.alns_reward.iter().sum::<f64>() + 1.0) / (lns_calls + 2.0);
-                    let frac = tunable!("ENOMOTO_T_MIP_LNS_TIME_MIN", 0.02, f64) + tunable!("ENOMOTO_T_MIP_LNS_TIME_FRAC", 0.08, f64) * succ_rate;
+                    let frac = tunable!("ENOMOTO_T_MIP_LNS_TIME_MIN", crate::noconst_pre::or(crate::noconst_pre::Np::LnsMin, 0.0, 0.02), f64) + tunable!("ENOMOTO_T_MIP_LNS_TIME_FRAC", 0.08, f64) * succ_rate;
                     // `ENOMOTO_MIP_ROBUST_LNSFREQ` ([`robust_lnsfreq`]): 全体の暫定解が停滞していれば、呼ぶ間隔を詰め時間の割合の下限を上げる
                     let stalled = robust_lnsfreq() && !self.params.submip && self.incumbent.is_some() && {
                         let el = super::outer_elapsed().unwrap_or(0.0);
@@ -27070,7 +27083,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.pool_tid == 0 || env_str!("ENOMOTO_MIP_TREE_HEUR_ALL").is_some() {
             return true;
         }
-        let k = if self.has_cutoff_value() { pool.threads.div_ceil(tunable!("ENOMOTO_T_MIP_TREE_HEUR_DIV_INC", 2usize, usize).max(1)) } else { pool.threads.div_ceil(tunable!("ENOMOTO_T_MIP_TREE_HEUR_DIV_NOINC", 2usize, usize).max(1)) };
+        let k = if self.has_cutoff_value() { pool.threads.div_ceil(tunable!("ENOMOTO_T_MIP_TREE_HEUR_DIV_INC", 2usize, usize).max(1)) } else { pool.threads.div_ceil(tunable!("ENOMOTO_T_MIP_TREE_HEUR_DIV_NOINC", crate::noconst_pre::or(crate::noconst_pre::Np::Spawn, 1, 2usize), usize).max(1)) };
         (self.pool_tid as usize) < k
     }
 
@@ -27231,8 +27244,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let nodes = self.global_node_counts().0;
         let warm = self.trig_v >= 0.0
             && tree_el >= 1.0
-            && (tree_el >= tunable!("ENOMOTO_T_MIP_HEUR_TRIG_WARM_FRAC", 0.05, f64) * (tree_el + left) || (robust_stall('w') && tree_el >= tunable!("ENOMOTO_T_MIP_ROBUST_WARM_SECS", 10.0, f64)))
-            && nodes >= tunable!("ENOMOTO_T_MIP_HEUR_TRIG_NODES", 100u64, u64);
+            && (tree_el >= tunable!("ENOMOTO_T_MIP_HEUR_TRIG_WARM_FRAC", crate::noconst_pre::or(crate::noconst_pre::Np::HTrig, 0.0, 0.05), f64) * (tree_el + left) || (robust_stall('w') && tree_el >= tunable!("ENOMOTO_T_MIP_ROBUST_WARM_SECS", 10.0, f64)))
+            && nodes >= tunable!("ENOMOTO_T_MIP_HEUR_TRIG_NODES", crate::noconst_pre::or(crate::noconst_pre::Np::HTrig, 0, 100u64), u64);
         Some(TriggerEval { done, est, left, frac, warm, w, wcuts, gap, v })
     }
 
@@ -27267,7 +27280,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     fn mu_worth(&self, ev: &TriggerEval, in_role: bool) -> bool {
         let Some(pool) = &self.pool else { return false };
         let mu = *pool.mu.lock().unwrap();
-        let h = if in_role { tunable!("ENOMOTO_T_MIP_HEUR_MU_HYST", 0.5, f64) } else { 1.0 };
+        let h = if in_role { tunable!("ENOMOTO_T_MIP_HEUR_MU_HYST", crate::noconst_pre::or(crate::noconst_pre::Np::HMu, 1.0, 0.5), f64) } else { 1.0 };
         let focus = env_str!("ENOMOTO_MIP_FOCUS");
         let primal_side = match focus.as_deref() {
             Some("primal") => true,
@@ -27281,7 +27294,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else if primal_side {
             // 既定 (証明寄り): 木の探索を始めてからの大近傍探索の観測が `ENOMOTO_T_MIP_HEUR_MU_MIN_OBS` (既定 3) 回以上あり、
             // その平均がしきい値以上のときだけ (木のノードが暫定解を良くしていて大近傍探索が効かない問題 (qiu) では就かない)
-            mu.n_tree >= tunable!("ENOMOTO_T_MIP_HEUR_MU_MIN_OBS", 3u64, u64) && mu.primal_tree.is_some_and(|v| v >= thr_p)
+            mu.n_tree >= tunable!("ENOMOTO_T_MIP_HEUR_MU_MIN_OBS", crate::noconst_pre::or(crate::noconst_pre::Np::HMu, 1, 3u64), u64) && mu.primal_tree.is_some_and(|v| v >= thr_p)
         } else {
             // 既定 (proof): (a) 大近傍探索の証明への寄与が正で、木の探索の 1 スレッドあたりの完了率の速さ × κ 以上か、
             // (b) 木が停滞している (完了の予測が残り時間の `ENOMOTO_T_MIP_HEUR_MU_STAGNANT` 倍 (既定 4) 以上。役の間は
@@ -27291,15 +27304,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let tree = (pool.threads - pool.in_role.load(std::sync::atomic::Ordering::Relaxed)).max(1) as f64;
             let vt = ev.v / tree;
             let proof_ok = mu.proof.is_some_and(|v| v > 0.0 && v >= h * tunable!("ENOMOTO_T_MIP_HEUR_MU_KAPPA", 1.0, f64) * vt);
-            let stagnant = ev.est >= h * tunable!("ENOMOTO_T_MIP_HEUR_MU_STAGNANT", 4.0, f64) * ev.left;
-            let primal_ok = mu.n_tree < tunable!("ENOMOTO_T_MIP_HEUR_MU_MIN_OBS", 3u64, u64) || mu.primal_tree.is_some_and(|v| v >= thr_p);
+            let stagnant = ev.est >= h * tunable!("ENOMOTO_T_MIP_HEUR_MU_STAGNANT", crate::noconst_pre::or(crate::noconst_pre::Np::HMu, 1.0, 4.0), f64) * ev.left;
+            let primal_ok = mu.n_tree < tunable!("ENOMOTO_T_MIP_HEUR_MU_MIN_OBS", crate::noconst_pre::or(crate::noconst_pre::Np::HMu, 1, 3u64), u64) || mu.primal_tree.is_some_and(|v| v >= thr_p);
             // `ENOMOTO_MIP_HEUR_MU_ROLE_OBS` (試作): 役のスレッド自身の観測が `ENOMOTO_T_MIP_HEUR_MU_ROLE_MIN_OBS` (既定 10) 回に満たないか、
             // その平均がしきい値以上なら、主解の側も価値ありとする。木のスレッドの大近傍探索は 1 回の時間が短く (最低 0.3 秒)、
             // 暫定解が最初から良いと失敗が続いて木の側の平均が 0 になり、役が 1 回 (0.01 秒) で退いてそれきり就かない
             // (bppc4-08 の mixoc は Local-MIP の 55 から。既定は 62 から役の Proximity Search が 1 ずつ下げて 54。analysis/bppc408_20261023.md)
             let primal_ok = primal_ok
                 || (env_def!("ENOMOTO_MIP_HEUR_MU_ROLE_OBS", "1").is_some()
-                    && (mu.n_role < tunable!("ENOMOTO_T_MIP_HEUR_MU_ROLE_MIN_OBS", 10u64, u64) || mu.primal_role.is_some_and(|v| v >= thr_p)));
+                    && (mu.n_role < tunable!("ENOMOTO_T_MIP_HEUR_MU_ROLE_MIN_OBS", crate::noconst_pre::or(crate::noconst_pre::Np::HMu, 1, 10u64), u64) || mu.primal_role.is_some_and(|v| v >= thr_p)));
             proof_ok || (stagnant && primal_ok)
         }
     }
@@ -27609,7 +27622,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.dom.reset_to_root(self.p);
         self.sync_lp();
         ROLE_POOL.with(|r| *r.borrow_mut() = Some(pool.clone()));
-        let patience = tunable!("ENOMOTO_T_MIP_HEUR_ROLE_PATIENCE", 20u64, u64);
+        let patience = tunable!("ENOMOTO_T_MIP_HEUR_ROLE_PATIENCE", crate::noconst_pre::or(crate::noconst_pre::Np::HPat, u64::MAX, 20u64), u64);
         // 1 回のサブ MIP の時間の上限 (秒)。木の探索が終わったらサブ MIP も止まる ([`Self::time_up`])
         let call_max = tunable!("ENOMOTO_T_MIP_HEUR_ROLE_CALL_MAX", 5.0, f64);
         let mut fails = 0u64;
@@ -40762,7 +40775,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 試作 `ENOMOTO_MIP_RCSTRONG` の `g`: 保留した暗黙の整数の切り捨てで固定される列も数える (再スタートを決めたら当てる)
             let nnz_new = nnz_new + self.rcs_pending_nnz();
             let s = nnz_new as f64 / nnz_free.max(1) as f64;
-            let thr = tunable!("ENOMOTO_T_MIP_RSTCRIT_NNZ", 0.05, f64);
+            let thr = tunable!("ENOMOTO_T_MIP_RSTCRIT_NNZ", crate::noconst_pre::or(crate::noconst_pre::Np::RstNnz, 0.0, 0.05), f64);
             if s < thr {
                 if verbose && self.params.verbose {
                     eprintln!("MIP: RSTCRIT n: restart skipped (newly fixed columns hold {nnz_new} of {nnz_free} nonzeros, {:.1}% < {:.1}%)", 100.0 * s, 100.0 * thr);
@@ -42501,7 +42514,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_FINDGATE` の `l` ([`findgate`]): 打ち切り値なしの locks には外側の上限を渡さない (成果連動の打ち切りもしない)
         let fg_l = findgate('l') && self.heur_label == "locks" && params.cutoff == f64::INFINITY;
         let ctl = (submip_outcome_stop() && !self.params.submip && self.snap.is_none() && !fg_l).then(|| {
-            let c = SubmipCtl::new(self.prune_limit()).with_nosol(nosol).with_subcap(if self.nodes <= 1 { self.root_lp_secs } else { 0.0 }).with_subcap_t(if self.nodes <= 1 { self.params.frac_tl() } else { 0.0 });
+            let c = SubmipCtl::new(self.prune_limit()).with_fj_calls(self.fj_calls.clone()).with_nosol(nosol).with_subcap(if self.nodes <= 1 { self.root_lp_secs } else { 0.0 }).with_subcap_t(if self.nodes <= 1 { self.params.frac_tl() } else { 0.0 });
             // 試作 `ENOMOTO_MIP_LOSE6_2_SUBLB`: 目的関数を変えないサブ MIP に外側の下界を渡す
             let c = if lose6_2_sublb() && same_obj { c.with_outer_lb(self.root_lb_now(), self.bg_watch.clone()) } else { c };
             std::sync::Arc::new(c)
@@ -43029,7 +43042,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     ///   (呼ぶ前は σ(0) = 0.5 で真ん中から始め、効かなければ下がる)
     /// どちらも 0 なら真ん中。`depth` は今のノードの深さ
     pub(super) fn alns_budget_frac(&mut self, depth: usize) -> f64 {
-        let lo = tunable!("ENOMOTO_T_MIP_LNS_TIME_MIN", 0.02, f64);
+        let lo = tunable!("ENOMOTO_T_MIP_LNS_TIME_MIN", crate::noconst_pre::or(crate::noconst_pre::Np::LnsMin, 0.0, 0.02), f64);
         let hi = tunable!("ENOMOTO_T_MIP_HEUR_ROLE_FRAC", 0.25, f64).max(lo);
         let Some((r_lns, r_tree)) = self.alns_rates(depth) else { return lo };
         let share = if r_lns + r_tree > 0.0 { r_lns / (r_lns + r_tree) } else { 0.5 };
@@ -43087,7 +43100,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let est = if v > 1e-12 { w.max(0.0) / v } else { f64::INFINITY };
         // 温まり: 木を始めて 1 秒・全体の時間の `ENOMOTO_T_MIP_HEUR_TRIG_WARM_FRAC` (5%) (役の起動の判定と同じ。ノード数の下限 100 は
         // 使わない: 1 ノード 0.17 秒の neos-1171448 では 100 ノードまで 15 秒かかり、その間の最初の大近傍探索 (50・100 ノード目) が既定の割合になった)
-        let warm = tree_el >= 1.0 && tree_el >= tunable!("ENOMOTO_T_MIP_HEUR_TRIG_WARM_FRAC", 0.05, f64) * (tree_el + left);
+        let warm = tree_el >= 1.0 && tree_el >= tunable!("ENOMOTO_T_MIP_HEUR_TRIG_WARM_FRAC", crate::noconst_pre::or(crate::noconst_pre::Np::HTrig, 0.0, 0.05), f64) * (tree_el + left);
         let f = if !warm {
             0.0
         } else if left <= 0.0 || !est.is_finite() {
@@ -44382,7 +44395,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             .collect();
         // 伝播専用の行 (`pool_prop`) は渡さない (木のスレッドは始めに自分で入れる)
         let pool: Vec<(PoolCoefs, f64)> = self.cut_pool.iter().zip(&self.pool_prop).filter(|(_, &pr)| !pr).map(|((c, r, _), _)| (if pool_share_on() { c.clone() } else { c.to_vec().into() }, *r)).collect();
-        let orig = self.orig.as_ref().map(|o| std::sync::Arc::new(if gap4('o') { o.clone_without_implications() } else { (**o).clone() }));
+        // 除く含意がなければ写さない
+        let orig = self.orig.as_ref().map(|o| if gap4('o') && !(o.conflict_edges.is_empty() && o.implied_bounds.is_empty()) { std::sync::Arc::new(o.clone_without_implications()) } else { o.clone() });
         let root_basis = if tree_root_basis() { Some(self.lp.basis()) } else { None };
         let snap = TreeSnapshot { serial, p, lo: self.dom.global_lo.clone(), up: self.dom.global_up.clone(), rows, pool, pc: self.pc.clone(), nodes: snodes, valid_below: self.prune_limit(), hcm_auto: self.sep.hcm_auto, sep_node_off: self.sep.sep_adapt.node_off, vb_impl_rootx: self.smat.vb_impl_rootx.clone(), ls_root_x: self.ls_root_x.clone(), sepl: self.sep.sl.for_tree(), orbitopes: (*self.orbitopes).clone(), orig, lex_gens: (*self.lex_gens).clone(), sst_chain: (*self.sst_chain).clone(), of_gens: self.of_gens.gens.clone(), refl_gens: self.symdyn.as_ref().map(|d| d.refl()).unwrap_or_default(), root_basis, clq_lazy: self.clq_lazy.clone(), gen_lazy: self.gen_lazy.clone() };
         if self.params.verbose && env_str!("ENOMOTO_MIP_BISECT_VERBOSE").is_some() {
