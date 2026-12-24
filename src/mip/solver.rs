@@ -22375,7 +22375,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     return self.finish_limit(MipStatus::TimeLimit, plunge.as_ref());
                 }
             }
-            if self.nodes >= self.params.node_limit && !(self.resume_hook.is_some() && self.resume_pause(plunge.as_ref())) {
+            // 試作 `ENOMOTO_MIP_OUTCOME_PRE` の `sub` ([`super::outcome_pre`]): 解を見つけたサブ MIP はノード数で止めず、成果連動の打ち切りに任せる
+            let op_sub = self.outcome_sub();
+            if self.nodes >= self.params.node_limit && !(op_sub && self.last_improve_node.is_some()) && !(self.resume_hook.is_some() && self.resume_pause(plunge.as_ref())) {
                 self.dbg_submip_stop("node limit");
                 return self.finish_limit(MipStatus::NodeLimit, plunge.as_ref());
             }
@@ -22656,7 +22658,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             // 改善の見込みのないサブ MIP を早く切り、1 回の時間の上限を短くしなくて済むようにする)
                             // 成果連動の打ち切り ([`submip_outcome_stop`]): 根のサブ MIP は、解を見つけてから見つけるまでと同じだけ進めて良くならなければ止める
                             // `ENOMOTO_MIP_SUBA_STOP` の `o` ([`suba_stop`]): 成果連動の打ち切りを使わない
-                            if let (Some(_), Some(k), false) = (self.root_submip.as_ref(), self.last_improve_node, suba_stop('o')) {
+                            if let (true, Some(k), false) = (self.root_submip.is_some() || self.outcome_sub(), self.last_improve_node, suba_stop('o')) {
                                 if crate::mip::dyncount_pre::on() {
                                     let (d, t) = (self.nodes.saturating_sub(k), tunable!("ENOMOTO_T_MIP_SUBMIP_OUTCOME_MIN_NODES", 50u64, u64));
                                     let hit = d >= k.max(t);
@@ -37251,6 +37253,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let both = tunable!("ENOMOTO_T_MIP_GAP1_PROBE_BOTH", 0usize, usize) > 0;
         // 診断: 子の LP の状態 (最適・実行不能・打ち切り・ほか) と、最適で終わった子の LP の値の上がり幅の最大
         let (mut st_cnt, mut max_rise) = ([0usize; 4], 0.0f64);
+        // 試作 `ENOMOTO_MIP_OUTCOME_PRE` の `gap1` ([`super::outcome_pre`]): 子の反復の上限を、固定 1 本に今までかかった反復の平均にする
+        let mut op_price = super::outcome_pre::on(super::outcome_pre::Op::Gap1).then(|| super::outcome_pre::Price::new(self.root_lp_iters));
         let mut timed_out = false;
         let z0 = self.lp.objective() + p.offset;
         // 根の LP と暫定解の相対ギャップが `ENOMOTO_T_MIP_GAP1_PROBE_MAX_GAP` (既定 1e-3) を越えるときは試さない
@@ -37350,6 +37354,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let (l, u) = if k == 1 { (ce, self.dom.up[j]) } else { (self.dom.lo[j], fl) };
                     self.lp.set_col_bounds(j, l, u);
                     let it_dc = self.lp.total_iterations();
+                    let itlim = op_price.as_ref().map_or(itlim, |c| c.cap());
                     let st = self.lp.solve(&self.limits_k(itlim, 1));
                     lps += 1;
                     crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::GAP1_ITERMULT, if st == LpStatus::IterationLimit { itlim as f64 } else { (self.lp.total_iterations() - it_dc) as f64 }, itlim as f64);
@@ -37380,6 +37385,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         LpStatus::Optimal => self.lp.objective() + p.offset >= self.prune_limit(),
                         _ => false,
                     };
+                    if let Some(c) = op_price.as_mut() {
+                        c.note(self.lp.total_iterations() - it_dc, bad[k]);
+                    }
                     if let Some(l) = rl_lcg.as_ref().filter(|_| bad[k] && !genint && matches!(st, LpStatus::ObjectiveBound | LpStatus::Optimal)) {
                         let t = Instant::now();
                         let r = self.rc_row_build();
@@ -37814,6 +37822,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         o.fixed
     }
 
+    /// 試作 `ENOMOTO_MIP_OUTCOME_PRE` の `sub` ([`super::outcome_pre`]) を使う求解か: 外側から直に呼ばれたサブ MIP (厳密に解く成分の子は除く)
+    fn outcome_sub(&self) -> bool {
+        self.params.submip && !self.exact_submip && self.resume_hook.is_none() && super::heuristics::SUBMIP_DEPTH.with(|d| d.get()) <= 1 && super::outcome_pre::on(super::outcome_pre::Op::Sub)
+    }
+
     pub(super) fn objprobe_round(&mut self, round: usize) {
         let Some(v) = objprobe_flags() else { return };
         if self.params.submip || self.snap.is_some() || self.dom.infeasible || self.time_up() {
@@ -37853,37 +37866,23 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::OBJP_RR_GAP, gap, gm);
             }
         }
-        if v.contains('r') && !v.contains('h')
+        // 試作 `ENOMOTO_MIP_OUTCOME_PRE` の `objr` ([`super::outcome_pre`]): 門・回数・時間の 3 つの値の代わりに、手間の取り分が当たる見込みまで
+        let op_objr = super::outcome_pre::on(super::outcome_pre::Op::ObjR);
+        if op_objr {
+            let tk = crate::ticks::total();
+            let t0 = *self.objp.rr_tk0.get_or_insert(tk);
+            let t = self.objp.rr_tk;
+            if v.contains('r') && !v.contains('h') && super::outcome_pre::share_ok(self.objp.rr_calls, self.objp.rr_found, t, tk - t0 - t) {
+                self.objprobe_rr(round);
+                self.objp.rr_tk += crate::ticks::total() - tk;
+            }
+        }
+        if !op_objr && v.contains('r') && !v.contains('h')
             && round < tunable!("ENOMOTO_T_MIP_OBJPROBE_RR_ROUNDS", 10usize, usize)
             && self.objp.rr_secs < tunable!("ENOMOTO_T_MIP_OBJPROBE_RR_TIME_FRAC", crate::noconst_pre::or(crate::noconst_pre::Np::OpT, f64::INFINITY, 0.02), f64) * tl
             && (self.incumbent.is_none() || rel_gap(self) > tunable!("ENOMOTO_T_MIP_OBJPROBE_RR_GAP", 0.02, f64))
         {
-            let x = self.lp.col_values();
-            if !self.fractional(&x).is_empty() {
-                let t0 = Instant::now();
-                // `ENOMOTO_MIP_DET1T` (既定 `onil`) の `o` (analysis/det1t_20261120): 使った分を壁時計の秒でなく手間 (ticks、1 手間 ≒ 1 ns) で数える
-                let tk0 = crate::ticks::total();
-                let before = self.incumbent.as_ref().map(|(z, _)| *z);
-                // 丸めの伝播の手間の上限を `ENOMOTO_T_MIP_OBJPROBE_RR_WORK` (既定 200) x 非零数に上げる (既定の 20 倍では hypothyroid-k1 の
-                // 密な行 (43 万非零) で丸めの途中で手間を使い切り、解が出なかった)
-                self.objp.work_mult = tunable!("ENOMOTO_T_MIP_OBJPROBE_RR_WORK", 200u64, u64);
-                self.objp_swap_rng();
-                let found = self.randomized_rounding(&x, tunable!("ENOMOTO_T_MIP_OBJPROBE_RR_TRIES", 2usize, usize));
-                self.objp_swap_rng();
-                self.objp.work_mult = 0;
-                let dt = if det1t('o') { (crate::ticks::total() - tk0) * 1e-9 } else { t0.elapsed().as_secs_f64() };
-                self.objp.rr_secs += dt;
-                self.objp.rr_calls += 1;
-                self.objp.rr_found += found as usize;
-                if self.params.verbose {
-                    eprintln!(
-                        "MIP: OBJPROBE r: round {round}: randomized rounding {} (incumbent {before:?} -> {:?}, {dt:.2}s, {:.2}s)",
-                        if found { "found a solution" } else { "none" },
-                        self.incumbent.as_ref().map(|(z, _)| *z),
-                        self.start.elapsed().as_secs_f64()
-                    );
-                }
-            }
+            self.objprobe_rr(round);
         }
         // C1: 目的の上限つきプロービング
         let every = tunable!("ENOMOTO_T_MIP_OBJPROBE_EVERY", 1usize, usize).max(1);
@@ -37981,6 +37980,36 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.objp.secs,
                 self.start.elapsed().as_secs_f64()
             );
+        }
+    }
+
+    /// [`Self::objprobe_round`] の `r`: 今の LP 解で乱択丸めを 1 回 (`ENOMOTO_T_MIP_OBJPROBE_RR_TRIES` 個の試し)
+    fn objprobe_rr(&mut self, round: usize) {
+        let x = self.lp.col_values();
+        if !self.fractional(&x).is_empty() {
+            let t0 = Instant::now();
+            // `ENOMOTO_MIP_DET1T` (既定 `onil`) の `o` (analysis/det1t_20261120): 使った分を壁時計の秒でなく手間 (ticks、1 手間 ≒ 1 ns) で数える
+            let tk0 = crate::ticks::total();
+            let before = self.incumbent.as_ref().map(|(z, _)| *z);
+            // 丸めの伝播の手間の上限を `ENOMOTO_T_MIP_OBJPROBE_RR_WORK` (既定 200) x 非零数に上げる (既定の 20 倍では hypothyroid-k1 の
+            // 密な行 (43 万非零) で丸めの途中で手間を使い切り、解が出なかった)
+            self.objp.work_mult = tunable!("ENOMOTO_T_MIP_OBJPROBE_RR_WORK", 200u64, u64);
+            self.objp_swap_rng();
+            let found = self.randomized_rounding(&x, tunable!("ENOMOTO_T_MIP_OBJPROBE_RR_TRIES", 2usize, usize));
+            self.objp_swap_rng();
+            self.objp.work_mult = 0;
+            let dt = if det1t('o') { (crate::ticks::total() - tk0) * 1e-9 } else { t0.elapsed().as_secs_f64() };
+            self.objp.rr_secs += dt;
+            self.objp.rr_calls += 1;
+            self.objp.rr_found += found as usize;
+            if self.params.verbose {
+                eprintln!(
+                    "MIP: OBJPROBE r: round {round}: randomized rounding {} (incumbent {before:?} -> {:?}, {dt:.2}s, {:.2}s)",
+                    if found { "found a solution" } else { "none" },
+                    self.incumbent.as_ref().map(|(z, _)| *z),
+                    self.start.elapsed().as_secs_f64()
+                );
+            }
         }
     }
 
@@ -49057,6 +49086,9 @@ pub(super) struct ObjProbeState {
     /// OBJPROBE の乱択丸めの乱数列 ([`Solver::objp_swap_rng`])
     rng: u64,
     rr_secs: f64,
+    /// `OUTCOME_PRE` の `objr`: 乱択丸めの手間の和と、最初に呼ばれたときの手間
+    rr_tk: f64,
+    rr_tk0: Option<f64>,
     rr_calls: usize,
     rr_found: usize,
     h_prev_x: Vec<f64>,
