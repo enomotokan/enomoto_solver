@@ -1,7 +1,7 @@
 """根のカットを族ごとに並べる: python3 analysis/gapnow_20261223/fam/fam.py → res.jsonl (続きから)、ログ logs/。1T・種 1・根だけ (ノード 1)。
 HiGHS は 1.16.1 の sdist に worse_dual2_20261212/brazil3/hsep.patch を当てた版 (HSEP_PY = その venv の python)。計測用の highspy には触らない。
-- nh: 発見法の手間 0・再スタートなし (カットだけの界)。no_<族> はその族を切り、only_<族> はその族だけ。base は既定。
-- 当方 (版は ../BUILD): def、zh (NO_ZEROHALF=0)、hsel (CUTSEL_HIGHS=1、HiGHS の点数で選ぶ)、long (停滞 40 回・200 周まで)、hsellong (両方)。
+- nh: サブ MIP などの発見法を切り、再スタートなし (カットだけの界)。no_<族> はその族を切り、only_<族> はその族だけ。base は既定。
+- 当方 (版は ../BUILD): def、zh (NO_ZEROHALF=0)、hsel (CUTSEL_HIGHS=1、HiGHS の点数で選ぶ)、long (停滞 40 回・200 周まで)、hsellong (両方)、rowimpl (VB_ROWIMPL=1、行 1 本からの含意の変数上下限)、vbimpl (VB_IMPL=1、プロービングの含意)、rowvb (両方)。
 - zha: ZH_ADAPT=1 (zerohalf を伸び ÷ 手間で止める既存の試作)。ZH の 5 問は木まで 120 秒。"""
 import atexit, gzip, json, os, re, subprocess, sys, time
 from pathlib import Path
@@ -15,12 +15,13 @@ FAM = ["impl", "clique", "tab", "path", "modk"]
 H = {"base": ("", {}), "nh": ("", {"nh": 1})}
 H.update({f"no_{f}": (f, {"nh": 1}) for f in FAM}); H.update({f"only_{f}": (",".join(g for g in FAM + ["msched"] if g != f), {"nh": 1}) for f in ("tab", "path", "modk", "impl")})
 Z = {"ENOMOTO_MIP_NO_ZEROHALF": "0"}; S = {"ENOMOTO_MIP_CUTSEL_HIGHS": "1"}; L = {"ENOMOTO_T_MIP_CUT_STALL": "40", "ENOMOTO_T_MIP_CUT_ROUNDS": "200"}
-O = {"def": {}, "zh": Z, "hsel": S, "long": L, "hsellong": {**S, **L}}
+O = {"def": {}, "zh": Z, "hsel": S, "long": L, "hsellong": {**S, **L},
+     "rowimpl": {"ENOMOTO_MIP_VB_ROWIMPL": "1"}, "vbimpl": {"ENOMOTO_MIP_VB_IMPL": "1"}, "rowvb": {"ENOMOTO_MIP_VB_ROWIMPL": "1", "ENOMOTO_MIP_VB_IMPL": "1"}}
 CODE = r'''
 import highspy, sys
 h = highspy.Highs(); s = h.setOptionValue
 s("threads", 1); s("time_limit", float(sys.argv[2])); s("random_seed", 1); s("mip_max_nodes", 1)
-if sys.argv[3] == "1": s("mip_heuristic_effort", 0.0); s("mip_allow_restart", False); s("mip_allow_feasibility_jump", False)
+if sys.argv[3] == "1": s("mip_heuristic_effort", 0.0); s("mip_allow_restart", False); [s("mip_heuristic_run_" + k, False) for k in ("feasibility_jump", "rins", "rens", "root_reduced_cost")]
 h.readModel(sys.argv[1]); h.run(); i = h.getInfo()
 print("RESULT", i.mip_dual_bound, i.objective_function_value, i.mip_node_count, h.getRunTime(), flush=True)
 '''
