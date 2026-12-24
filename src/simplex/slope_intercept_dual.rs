@@ -2974,12 +2974,11 @@ fn infeasibility_certified(std: &StdForm, basis_pos: &[Option<usize>], nb_status
     let mut scale = 0.0f64;
     // 右辺の誤差の分 ([`StdForm::b_tol`]。作り手が渡したときだけ)
     let mut rhs_err = 0.0f64;
-    let mut price_drop = super::PriceDrop::new(m);
     for i in 0..m {
         let ri = rho[i];
         // PRICE と同じく `|rho_i| <= TOL` の行は使わない(証明に使う `y` を `rho` から作り直すだけなので、
         // `g` と `t` を同じ `y` から計算する限り証明としての正しさは変わらない)。
-        if ri.abs() <= TOL && !price_drop.keep(std, i, ri) {
+        if ri.abs() <= TOL {
             continue;
         }
         t += ri * std.b[i];
@@ -4467,10 +4466,9 @@ fn trial_row_ratio(
 ) -> Option<f64> {
     lu.solve_transpose_unit(row, lu_scratch, rho);
 
-    let mut price_drop = super::PriceDrop::new(std.n_rows);
     for i in 0..std.n_rows {
         let rv = rho[i];
-        if rv.abs() <= TOL && !price_drop.keep(std, i, rv) {
+        if rv.abs() <= TOL {
             continue;
         }
         for &(j, v) in std.rows.row(i) {
@@ -5312,7 +5310,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
     // (無限精度では同値だがビット同一ではない)。`price_nb_end[i]` は行 `i` の分割境界
     // (フラグオフなら単に行末)。
     xprof("s_alloc");
-    let mut price_drop = super::PriceDrop::new(m);
+    let mut price_drop = super::PriceDrop::new();
     // 診断: この求解で軸の照合に落ちたことがあるか
     let mut any_discard = false;
     let price_nonbasic_only = env_str!("ENOMOTO_PRICE_NONBASIC_ONLY").map_or(true, |v| v != "0");
@@ -9232,7 +9230,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
     let mut lu = lu;
     let mut drop_watch = super::DropWatch::new(true);
     // 入る列の FTRAN・ピボット行の BTRAN・FT 更新・再分解トリガ (主単体法と共有する部品)。
-    let mut price_drop = super::PriceDrop::new(m);
+    let mut price_drop = super::PriceDrop::new();
     let mut kernel = super::basis_kernel::BasisKernel::new(m, ft_max_updates(m));
     // ピボット行の BTRAN・入る列の FTRAN の結果の非ゼロ行 (昇順、`kernel` から)。
     let mut rho_rows: Vec<usize> = Vec::with_capacity(m);
@@ -10797,22 +10795,27 @@ mod tests {
         assert!(!infeasibility_certified(&std, &[None, Some(0)], &[Some(NbStatus::Lower), None], &[1.0], 0, |j| (std.lb[j], std.ub[j])));
     }
 
-    /// 作業 #5 M1': 雑音水準 `thr ‖a_j‖∞` 以下の候補だけが外れ、順序が保たれることを確認する。
-    /// 試作 `ENOMOTO_T_PRICE_DROP=1`: 飛ばすと `alpha` が `TOL` を超えてずれる行 (係数が大きい行) だけを残し、切なら何も残さない
+    /// `ENOMOTO_T_PRICE_DROP=3` の見張り: 飛ばした行が原因で、進まない間が進んだ分より長く続いたときだけ発動する
     #[test]
     fn drop_watch_fires_only_on_caused_failures_without_progress() {
-        let mk = || super::super::DropWatch { on: true, polish: false, start: None, iter0: 0.0, win: None, best_obj: (0.0, 0.0), best_inf: usize::MAX };
+        let mk = || super::super::DropWatch { on: true, polish: false, start: crate::ticks::total_quiet(), iter0: 0.0, win: None, best_obj: (0.0, 0.0), best_inf: usize::MAX };
         // 1 回の反復 = 手間を足して捨てる
         let step = |w: &mut super::super::DropWatch, obj: f64, inf: usize, caused: bool| {
             w.iter();
             crate::ticks::add(crate::ticks::LP, 1000);
             w.discard((0.0, obj), inf, caused)
         };
-        // 原因が飛ばした行で、進まない: 2 回目 (受け入れた反復なし) で発動する
+        // 原因が飛ばした行で、進まない: 進まない間 (2・3 回目) の手間が、それまで (1 回目) の手間を上回った所で発動する
         let mut w = mk();
+        assert!(!step(&mut w, 1.0, 5, true));
         assert!(!step(&mut w, 1.0, 5, true));
         assert!(step(&mut w, 1.0, 5, true));
         assert!(!w.on);
+        // それまでに 10 回分進んでいれば、その分だけ長く待つ
+        let mut w = mk();
+        crate::ticks::add(crate::ticks::LP, 10_000);
+        assert!((0..12).all(|_| !step(&mut w, 1.0, 5, true)));
+        assert!(step(&mut w, 1.0, 5, true));
         // 原因が別なら発動しない
         let mut w = mk();
         assert!((0..50).all(|_| !step(&mut w, 1.0, 5, false)));
@@ -10829,21 +10832,21 @@ mod tests {
         assert!((0..5).any(|_| step(&mut w, 1.0, 5, true)));
     }
 
+    /// 使い始めた後は、飛ばすと `alpha` が `TOL` を超えてずれる行 (係数が大きい行) だけを残し、その前は何も残さない
     #[test]
     fn price_drop_keeps_small_rho_only_on_rows_with_large_coefficients() {
         let inf = f64::INFINITY;
         let std = std_form(&[vec![(0, 1.0), (1, 4e5)], vec![(0, 1.0), (1, 0.5)]], vec![1.0, 1.0], vec![1.0, 1.0], vec![0.0; 2], vec![inf; 2]);
-        let mut on = super::super::PriceDrop { mode: 1.0, row_max: vec![-1.0; 2], kept: 0 };
+        let mut on = super::super::PriceDrop::new();
+        assert!(!on.keep(&std, 0, 9e-10));
+        on.turn_on(2);
         assert!(on.keep(&std, 0, 9e-10));
         assert!(!on.keep(&std, 0, 1e-15));
         assert!(!on.keep(&std, 1, 9e-10));
         assert!(!on.keep(&std, 0, 0.0));
-        let mut off = super::super::PriceDrop { mode: 0.0, row_max: Vec::new(), kept: 0 };
-        assert!(!off.keep(&std, 0, 9e-10));
-        let mut abs = super::super::PriceDrop { mode: 1e-14, row_max: Vec::new(), kept: 0 };
-        assert!(abs.keep(&std, 1, 9e-10) && !abs.keep(&std, 1, 1e-15));
     }
 
+    /// 作業 #5 M1': 雑音水準 `thr ‖a_j‖∞` 以下の候補だけが外れ、順序が保たれることを確認する。
     #[test]
     fn noise_pivot_filter_drops_only_candidates_below_the_noise_level() {
         let rows = vec![vec![(0, 2.0), (1, 1.0), (2, 1.0), (3, 1.0)]];

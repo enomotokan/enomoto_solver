@@ -7,6 +7,8 @@
 //! - [`pseudocost`]: pseudocost と分枝スコア。
 //! - [`solver`]: 探索の本体 (reliability 分岐、plunge、暫定解による枝刈り)。
 
+#[macro_use]
+pub(crate) mod rmcut;
 /// 分枝切除法の LP とやり取りする型 (基底・結果・打ち切り条件)。
 pub(crate) mod lp;
 pub(crate) mod idxset;
@@ -135,6 +137,7 @@ pub(crate) mod implint_tu;
 pub(crate) mod implint_scale;
 pub(crate) mod cmirdelta;
 pub(crate) mod linlearn;
+pub(crate) mod listmap;
 pub(crate) mod linpre;
 pub(crate) mod seplearn;
 pub(crate) mod sepalloc;
@@ -1603,6 +1606,8 @@ fn solve_mip_inner(
     }
     let s = p.sense_sign;
     let mut r = r;
+    // 最後の研磨で値が上がり、「最適」の証明が崩れた回の、研磨の前の値 (下の `ENOMOTO_T_MIP_RISE_RESOLVE`)
+    let mut risen: Option<f64> = None;
     // 返す解を研磨し、目的値を誤差補償つきの和で計算し直す ([`polish_solution`])
     if r.status != MipStatus::Unbounded {
         if let Some(x) = r.x.as_mut() {
@@ -1623,6 +1628,7 @@ fn solve_mip_inner(
             // LP を基底なしの単体法で解くのに 16〜17 秒かかり、60 秒の上限を越えて 66〜69 秒で返っていた (analysis/ipmx_harm_20261106.md)
             let dl = (!strict && env_def!("ENOMOTO_MIP_POLISH_DEADLINE", "1").is_some() && params.time_limit.is_finite())
                 .then(|| t_entry + std::time::Duration::from_secs_f64(params.time_limit.clamp(0.0, 1e9)));
+            let z_tree = exact_objective(&p, x);
             let x0 = warm.then(|| x.clone());
             let mut z = crate::cancel::with_deadline(dl, || polish_solution(variables, objective, constraints, &p, x, !late));
             if let Some(x0) = x0 {
@@ -1675,6 +1681,9 @@ fn solve_mip_inner(
                 );
                 eprintln!("{}", origchk::stats_line());
             }
+            if r.status == MipStatus::Optimal && z - z_tree > proof_tol(&params, z_tree) {
+                risen = Some(z_tree);
+            }
             if r.status == MipStatus::Optimal {
                 r.best_bound = z;
             } else {
@@ -1682,6 +1691,39 @@ fn solve_mip_inner(
             }
             r.objective = Some(z);
         }
+    }
+    // `ENOMOTO_T_MIP_RISE_RESOLVE` (既定 1): 木は「これより良い解はない」を研磨の前の値で証明している。元の問題での研磨で値がギャップの許容を
+    // 越えて上がったら、その点は元の行を破って良く見えていただけで、間にもっと良い解がありうる。前処理なしで (丸めの余裕を数える慎重な形で)
+    // 解き直し、それも崩れるなら「最適」と言わない (fuzz_smallcoef 種 664: 成分ごとに解いた点をつなぐと元の行を 5.0 破り、研磨で
+    // 27625 -> 45853 に上がったまま「最適」と返していた。最適は 27648)
+    if let Some(zt) = risen.filter(|_| !params.submip && tunable!("ENOMOTO_T_MIP_RISE_RESOLVE", 1usize, usize) != 0) {
+        if params.verbose || env_str!("ENOMOTO_DEBUG_BESTGUARD").is_some() {
+            eprintln!("MIP: RISE_RESOLVE: the final polish raised the optimal objective {zt:.10e} -> {:.10e}: solving again without presolve ({:.2}s)", r.objective.unwrap_or(f64::NAN), t_entry.elapsed().as_secs_f64());
+        }
+        let _careful = domain::Careful::new();
+        prelcg::forget();
+        let mut r2 = patch_user_cutoff(solver::with_rise_resolve(|| dispatch_np(&p, left(params.time_limit))), params.cutoff, params.verbose);
+        let mut proved = r2.status == MipStatus::Optimal;
+        if let Some(x) = r2.x.as_mut() {
+            let zt2 = exact_objective(&p, x);
+            let z2 = polish_solution(variables, objective, constraints, &p, x, true);
+            proved &= z2 - zt2 <= proof_tol(&params, zt2) && p.is_feasible(x, domain::FEASTOL);
+            r2.objective = Some(z2);
+        }
+        let better = |a: &Option<f64>, b: &Option<f64>| a.unwrap_or(f64::INFINITY) < b.unwrap_or(f64::INFINITY);
+        let status = if matches!(r2.status, MipStatus::TimeLimit | MipStatus::NodeLimit) { r2.status } else { MipStatus::NotSolved };
+        let (nodes, lp_iterations) = (r.nodes + r2.nodes, r.lp_iterations + r2.lp_iterations);
+        // 解き直しの証明があり、前の解の方がそれより良いという矛盾もなければ、解き直しの答えを使う
+        r = if proved && r.objective.unwrap_or(f64::INFINITY) >= r2.objective.unwrap_or(f64::NAN) - proof_tol(&params, zt) {
+            solver::MipResult { best_bound: r2.objective.unwrap(), ..r2 }
+        } else {
+            let best_bound = r2.best_bound.min(zt);
+            solver::MipResult { status, best_bound, ..if better(&r2.objective, &r.objective) { r2 } else { r } }
+        };
+        (r.nodes, r.lp_iterations) = (nodes, lp_iterations);
+    }
+    if !params.submip {
+        r = best_guard(&p, r, &params);
     }
     // `ENOMOTO_MIP_BOUND_STEP` (試作、既定では使わない): 元の問題の目的値が刻みの格子 (`offset + k * step`) にしか乗らなければ、
     // 報告の下界を格子の点に切り上げる (木の中の切り上げ [`solver::Solver::step_lb`] は前処理後の問題の刻みで行う。こちらは
@@ -2787,6 +2829,15 @@ fn unproved_infeasible(p: &MipProblem) -> bool {
     !crate::simplex::lpcheck::proves_infeasible(&p.col_lo, &p.col_up, &|j| p.is_int[j], &rows)
 }
 
+/// 点 `x` が列の境界を厳密に守り、どの行の破れも行の値の計算の丸めの幅 `8ε Σ|a x|` の内か
+fn within_rounding(p: &MipProblem, x: &[f64]) -> bool {
+    (0..p.n).all(|j| x[j] >= p.col_lo[j] && x[j] <= p.col_up[j])
+        && (0..p.m).all(|i| {
+            let (a, mag) = p.rows[i].iter().fold((0.0f64, 0.0f64), |(a, m), &(j, c)| (a + c * x[j], m + (c * x[j]).abs()));
+            (p.row_lo[i] - a).max(a - p.row_up[i]) <= 8.0 * f64::EPSILON * mag
+        })
+}
+
 fn polish_solution(variables: &[VariableData], objective: &Objective, constraints: &[ConstraintRow], p: &MipProblem, x: &mut Vec<f64>, lp: bool) -> f64 {
     for j in 0..p.n {
         if p.is_int[j] {
@@ -2819,7 +2870,14 @@ fn polish_solution(variables: &[VariableData], objective: &Objective, constraint
         let scale = z.abs().max(1.0);
         // `ENOMOTO_MIP_POLISH_STRICT` (試作): 違反が真に減るなら目的値の悪化の大きさによらず採る。違反は行ごとに許容誤差以下でも、
         // 多くの行で積もると目的値を許容誤差よりずっと大きく動かす (neos-5188808-nattai: 112 行 × 9.5e-7 で 1e-4)
-        if (vn <= vo.max(1e-9) && zn <= z + 1e-9 * scale) || (vn < vo && (polish_strict() || zn <= z + 1e-6 * scale)) {
+        // ただし今の点の行の破れが丸めの幅 `8ε Σ|a x|` の内なら、直すべき破れはないので、値の悪くなる点とは取り替えない (係数の範囲が広い行では
+        // 丸めの幅が 1e-5 を越え、その破れを消すと値が 3.999 -> 4・27648 -> 45853 に悪くなった。fuzz_smallcoef 種 643・664)。
+        // `ENOMOTO_T_MIP_POLISH_ROUND=0` で前の形
+        let round_only = zn > z + 1e-9 * scale && tunable!("ENOMOTO_T_MIP_POLISH_ROUND", 1usize, usize) != 0 && within_rounding(p, x);
+        if round_only && env_str!("ENOMOTO_DEBUG_BESTGUARD").is_some() {
+            eprintln!("MIP: POLISH_ROUND: kept {z:.10e} (violation {vo:.2e} within rounding), the polish LP gives {zn:.10e} (violation {vn:.2e})");
+        }
+        if !round_only && ((vn <= vo.max(1e-9) && zn <= z + 1e-9 * scale) || (vn < vo && (polish_strict() || zn <= z + 1e-6 * scale))) {
             *x = xn;
             return zn;
         }
@@ -3554,6 +3612,38 @@ fn at_or_above(z: f64, cutoff: f64) -> bool {
     cutoff.is_finite() && z >= cutoff - 1e-9 * cutoff.abs().max(1.0)
 }
 
+/// 「最適」の証明が崩れたとみる値の差: ギャップの許容と、相対 1e-6 の大きい方
+fn proof_tol(params: &MipParams, z: f64) -> f64 {
+    params.abs_gap.max(params.rel_gap.max(1e-6) * z.abs().max(1.0))
+}
+
+/// 返す直前の守り: 途中で見つけて元の問題で確かめた一番良い解 ([`origchk::take_best`]) より悪い値を返さない。返す値がそれより悪ければ
+/// (解の引き継ぎや比べ方の誤り。fuzz_smallcoef 種 1111)、控えた解を返す。差がギャップの許容を越えるのに「最適」としていたら、その証明は
+/// 当てにならないので「結論なし」にする。実行不能としていたときも同じ。発火は `ENOMOTO_DEBUG_BESTGUARD` でも出す。
+/// `ENOMOTO_T_MIP_BESTGUARD=0` で使わない
+fn best_guard(p: &MipProblem, mut r: solver::MipResult, params: &MipParams) -> solver::MipResult {
+    let Some((zb, xb)) = origchk::take_best(params.chain_id) else { return r };
+    if tunable!("ENOMOTO_T_MIP_BESTGUARD", 1usize, usize) == 0 || r.status == MipStatus::Unbounded || at_or_above(zb, params.cutoff) || xb.len() != p.n || !p.is_feasible(&xb, domain::FEASTOL) {
+        return r;
+    }
+    let z = r.objective.unwrap_or(f64::INFINITY);
+    if zb >= z - 1e-6 * zb.abs().max(1.0) {
+        return r;
+    }
+    if params.verbose || env_str!("ENOMOTO_DEBUG_BESTGUARD").is_some() {
+        eprintln!("MIP: BESTGUARD: returning {z:.10e} ({:?}), but {zb:.10e} was found and checked in the original problem", r.status);
+    }
+    let gap = params.abs_gap.max(params.rel_gap * zb.abs().max(1.0));
+    if matches!(r.status, MipStatus::Infeasible | MipStatus::InfeasibleOrUnbounded) || (r.status == MipStatus::Optimal && z - zb > gap) {
+        r.status = MipStatus::NotSolved;
+        r.best_bound = f64::NEG_INFINITY;
+    }
+    r.best_bound = r.best_bound.min(zb);
+    r.objective = Some(zb);
+    r.x = Some(xb);
+    r
+}
+
 /// 一番外側の結果に利用者の打ち切り値 (`ENOMOTO_MIP_CUTOFF`、最小化形) を当てる: 打ち切り値は「これ以上の解は要らない」なので、返す解の値が
 /// 打ち切り値以上ならその解は返さない。木は刈り込みの上限を `min(打ち切り値, 暫定解)` にするので、打ち切り値より悪い暫定解 (根の
 /// ヒューリスティクスや前処理の解は打ち切り値と比べずに受け入れる) を持ったまま木を刈り尽くして「最適」で終わっても、示したのは
@@ -3853,6 +3943,44 @@ fn rootfail_nopre() -> bool {
 /// `ENOMOTO_MIP_RAWOBJ` (2026-12-22 から既定、`=0`・`off` で前の形): 返す目的値に漏れの見積り ([`WARM_LEAK`]) を足さず、返す解の c^T x にする
 fn rawobj_on() -> bool {
     env_def!("ENOMOTO_MIP_RAWOBJ", "1").is_some()
+}
+
+/// 試作 `ENOMOTO_T_MIP_ROWERR_LP=1` (analysis/widecoef_20261224 の 21 節): 前処理で桁落ちした行 (`presolve::rowerr` の表にある行) の両辺を、
+/// 木に渡す前に誤差の分だけ緩める。表は伝播しか見ておらず、ノードの LP は許容 1e-9 で行をそのまま解くので、右辺が 5e-8 ずれた行で
+/// 正しい点のノードを「実行不能」として刈っていた (lp_fuzz_wide `WIDE_EQ=all` の種 9201)。表が空なら何もしない
+fn relax_rowerr_rows(p: &mut MipProblem) {
+    if let Some((lo, up)) = rowerr_sides(p) {
+        (p.row_lo, p.row_up) = (lo, up);
+    }
+}
+
+/// [`relax_rowerr_rows`] の両辺。緩める行がなければ (印が切・表が空) `None`
+fn rowerr_sides(p: &MipProblem) -> Option<(Vec<f64>, Vec<f64>)> {
+    use crate::presolve::rowerr;
+    if !rowerr::any() || tunable!("ENOMOTO_T_MIP_ROWERR_LP", 0usize, usize) == 0 {
+        return None;
+    }
+    let mut r: Option<(Vec<f64>, Vec<f64>)> = None;
+    for i in 0..p.m {
+        let e = rowerr::get(p.rows[i].iter().copied());
+        if e > 0.0 {
+            let (lo, up) = r.get_or_insert_with(|| (p.row_lo.clone(), p.row_up.clone()));
+            if env_str!("ENOMOTO_DEBUG_ROWERR").is_some() {
+                eprintln!("ROWERR_LP: row {i} [{:e}, {:e}] relaxed by {e:e}", lo[i], up[i]);
+            }
+            lo[i] -= e;
+            up[i] += e;
+        }
+    }
+    r
+}
+
+/// 前処理の途中の問題 `p` の LP (境界は `lo`・`up`、目的は `c`)。桁落ちした行は誤差の分だけ緩める ([`rowerr_sides`])
+fn presolve_lp(p: &MipProblem, lo: &[f64], up: &[f64], c: &[f64]) -> crate::simplex::mip_lp::TwoStageLp {
+    match rowerr_sides(p) {
+        Some((rl, ru)) => crate::simplex::mip_lp::TwoStageLp::new(lo, up, c, &p.rows, &rl, &ru),
+        None => crate::simplex::mip_lp::TwoStageLp::new(lo, up, c, &p.rows, &p.row_lo, &p.row_up),
+    }
 }
 
 /// 安全網 `ENOMOTO_MIP_FINALCHECK` を使うか (既定で使う。`0`・`off` で使わない)
@@ -5342,6 +5470,9 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 linlearn::set_check_sol(&xd);
                 solver::DEBUG_SOL.with(|d| *d.borrow_mut() = Some(xd));
             }
+            let mut prob = prob;
+            relax_rowerr_rows(&mut prob);
+            let prob = prob;
             let outer_level = !params.submip && params.restarts == 0;
             // `ENOMOTO_MIP_HNFSUBST` で置き換えたら尺度だけでは元の空間に戻せないので渡さない (カットの共有をしない)
             if outer_level && hnf_subst_map.is_empty() {
@@ -8199,6 +8330,14 @@ fn clqext_rows_on() -> bool {
     env_def!("ENOMOTO_MIP_CLQEXT_ROWS", "1").is_some()
 }
 
+/// 試作 `ENOMOTO_MIP_CLQEXT_COVERED` (既定では使わない。analysis/clqcover_20261224、HEAD5 の依頼): 片側のクリーク行の元の文字が、既にある
+/// (拡張した後の) クリーク行に全部含まれるなら、その行は冗長なので、拡張せずに消す。上限 ([`clqext_cap_on`]) に着いた後の行も、拡張はしないが
+/// 含まれるなら消す。既定の判定は拡張した後の文字の集合で見るので、別の文字を足して残る行や、上限の後の行は消えない。
+/// 1 = 使う、`n` = 数えるだけ (道筋は変えない。含まれる行の数と、その行の拡張にかかった秒を出す)
+fn clqext_covered() -> Option<bool> {
+    env_str!("ENOMOTO_MIP_CLQEXT_COVERED").filter(|v| *v != "0" && *v != "off").map(|v| v != "n")
+}
+
 fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
     let _pt = pretime::guard("clqext");
     g5clq_rss("start");
@@ -8283,18 +8422,25 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
     // 途中で止めたか ([`presolve_stop`])。そこまでに足した文字はどれも衝突グラフの辺によるので正しい。支配された行の除去はしない
     let mut stopped = false;
     let mut crow_mk = clique::CrowMark::default();
+    let covered_mode = if inc_dom { clqext_covered() } else { None };
+    // `CLQEXT_COVERED` の数え: クリーク行、含まれる行 (上限の前)、そのうち既定でも拡張の後に消える行、上限の後のクリーク行、そのうち含まれる行、拡張の秒、含まれる行の拡張の秒
+    let mut cov = (0usize, 0usize, 0usize, 0usize, 0usize, 0.0f64, 0.0f64);
     for i in 0..rows.len() {
         // `ENOMOTO_MIP_TICKFILL` の `p` (既定は切): 前の行の拡張の手間を足す (止めの合図の前に。期限の判定が拡張の手間を見るように)
         crate::ticks::pre_add(crate::ticks::PX_CLQEXT, std::mem::take(&mut crow_mk.work));
         // 期限・止めの合図を行ごとに見る (前は 64 行ごと。1 行の候補探しが重い問題で期限を越えていた、analysis/hybrid_20261202 34 節)
         if presolve_stop() {
-            stopped = true;
+            // 上限に着いた後 (`CLQEXT_COVERED` の消しだけの所) なら、ここまでの拡張は使う
+            stopped = !capped;
             break;
         }
         // 全体の上限に着いたら、残りの行は拡張しない (HiGHS も上限を越えたクリークの後で止める)。ここまでの拡張は使う
-        if added.saturating_sub(removed) >= add_cap {
+        // (`CLQEXT_COVERED` では、含まれる行を消すためだけに残りの行も見る)
+        if capped || added.saturating_sub(removed) >= add_cap {
             capped = true;
-            break;
+            if covered_mode.is_none() {
+                break;
+            }
         }
         let (l, u) = (row_lo[i], row_up[i]);
         let eq = l == u;
@@ -8319,6 +8465,30 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
             continue;
         }
         let lits: Vec<u32> = r.iter().map(|&(j, a)| if sg * a > 0.0 { 2 * j as u32 } else { 2 * j as u32 + 1 }).collect();
+        // 試作 `ENOMOTO_MIP_CLQEXT_COVERED` ([`clqext_covered`])
+        let mut is_cov = false;
+        if covered_mode.is_some() && !eq {
+            is_cov = lits.iter().min_by_key(|x| inc_by_lit.get(x).map_or(0, |v| v.len())).and_then(|x0| inc_by_lit.get(x0)).is_some_and(|v| {
+                v.iter().any(|&d| !inc_gone[d] && clique_rows[d].1.len() >= lits.len() && lits.iter().all(|x| clique_rows[d].1.binary_search(x).is_ok()))
+            });
+            if capped {
+                cov.3 += 1;
+                cov.4 += is_cov as usize;
+            } else {
+                cov.0 += 1;
+                cov.1 += is_cov as usize;
+            }
+            if is_cov && covered_mode == Some(true) {
+                clique_rows.push((i, Vec::new()));
+                inc_gone.push(true);
+                removed += rows[i].len();
+                continue;
+            }
+        }
+        if capped {
+            continue;
+        }
+        let cov_t0 = covered_mode.is_some().then(std::time::Instant::now);
         let in_row: crate::fixhash::HashSet<usize> = r.iter().map(|&(j, _)| j).collect();
         let mut add: Vec<u32> = Vec::new();
         // 行から作るグラフだけで足す (`ENOMOTO_MIP_CLIQUE_EXTEND_ROWS_FIRST`)。足した文字は含意を含むグラフでも互いに隣接する
@@ -8419,6 +8589,13 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
             }
         }
         crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::CLIQUE_EXTEND_MAX, add.len() as f64, max_add as f64);
+        if let Some(t) = cov_t0 {
+            let d = t.elapsed().as_secs_f64();
+            cov.5 += d;
+            if is_cov {
+                cov.6 += d;
+            }
+        }
         if !eq {
             let mut all: Vec<u32> = lits.iter().chain(&add).copied().collect();
             all.sort_unstable();
@@ -8432,6 +8609,7 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
                     clique_rows.push((i, Vec::new()));
                     inc_gone.push(true);
                     removed += rows[i].len();
+                    cov.2 += is_cov as usize;
                     continue;
                 }
                 // (ロ) S に真に含まれる既にある行は消える (最小の文字が S にある行だけが候補)。拡張していれば元の形に戻して足した分を返す
@@ -8602,6 +8780,12 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
             k += 1;
             keep[k - 1]
         });
+    }
+    if covered_mode.is_some() && verbose {
+        eprintln!(
+            "MIP: CLQEXT_COVERED: clique rows {} covered {} (removed after the extension anyway {}); after the cap {} covered {}; extension {:.3}s, of covered rows {:.3}s; total {:.3}s, capped {}",
+            cov.0, cov.1, cov.2, cov.3, cov.4, cov.5, cov.6, t0.elapsed().as_secs_f64(), capped
+        );
     }
     if verbose {
         eprintln!("MIP: clique extension: {ext_rows} rows extended, {added} nonzeros added, {fixed} columns fixed, {dup} duplicate and {dominated} dominated rows removed ({} edges, {:.2}s){}{}", g.num_edges(), t0.elapsed().as_secs_f64(), if inc_dom { format!(" (net {} nonzeros against the cap {add_cap})", added as i64 - removed as i64) } else { String::new() }, if stopped { " (stopped by the time limit or the stop signal)" } else if capped { " (stopped at the cap on added nonzeros, CLQEXT_CAP)" } else { "" });
