@@ -26,7 +26,8 @@ enum Link {
     /// 再スタートで固定列を落とした問題: 落とした問題の列 `k` は外側の列 `keep[k]`、ほかの列は `base` の値
     Expand { base: Arc<Vec<f64>>, keep: Arc<Vec<usize>> },
     /// ここから内側は元の空間へ戻せない (成分の求解・HNF の置き換えなど)
-    Barrier,
+    /// 写せない段 (理由。診断 `ENOMOTO_DEBUG_FEASABS`)
+    Barrier(&'static str),
 }
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
@@ -147,13 +148,13 @@ fn push(id: u64, l: Link) -> Guard {
     Guard(id)
 }
 
-/// 前処理の段を積む (`p` はその段の前処理前の問題)。`mappable` が偽なら (成分の求解・HNF の置き換えなど) 壁を積む
-pub(crate) fn push_level(id: u64, p: &MipProblem, ps: Option<(&[PostsolveStep], &Scaling)>, mappable: bool) -> Guard {
+/// 前処理の段を積む (`p` はその段の前処理前の問題)。`block` は写せない理由 (成分の求解・HNF の置き換えなど)。あれば壁を積む
+pub(crate) fn push_level(id: u64, p: &MipProblem, ps: Option<(&[PostsolveStep], &Scaling)>, block: Option<&'static str>) -> Guard {
     if id == 0 {
         return Guard(0);
     }
-    if !mappable {
-        return push(id, Link::Barrier);
+    if let Some(why) = block {
+        return push(id, Link::Barrier(why));
     }
     push(id, Link::Level { p: Arc::new(p.clone()), ps: ps.map(|(s, sc)| Arc::new((s.to_vec(), sc.clone()))) })
 }
@@ -173,7 +174,7 @@ fn to_orig(id: u64, x: &[f64]) -> Option<(Arc<MipProblem>, Vec<f64>)> {
     let mut orig: Option<Arc<MipProblem>> = None;
     for l in chain.iter().rev() {
         match l {
-            Link::Barrier => return None,
+            Link::Barrier(_) => return None,
             Link::Level { p, ps } => {
                 if let Some(ps) = ps {
                     for step in ps.0.iter().rev() {
@@ -303,11 +304,23 @@ pub(super) fn leaf_refine(id: u64, x: &[f64]) -> Option<(super::Refined, f64)> {
     Some((r, z))
 }
 
+/// 診断: 元の問題へ写せない理由
+fn unmapped_why(id: u64) -> &'static str {
+    match chains().lock().unwrap().get(&id) {
+        None => "no-chain",
+        Some(c) => match c.iter().rev().find_map(|l| if let Link::Barrier(w) = l { Some(*w) } else { None }) {
+            Some(w) => w,
+            None if !matches!(c.first(), Some(Link::Level { .. })) => "no-outer-level",
+            None => "size",
+        },
+    }
+}
+
 fn check_inner(id: u64, tp: &MipProblem, x: &[f64], z: f64) -> Check {
     let Some((op, mut xo)) = to_orig(id, x) else {
         STATS[4].fetch_add(1, Ordering::Relaxed);
         if env_str!("ENOMOTO_DEBUG_FEASABS").is_some() {
-            eprintln!("FEASABS: unmapped");
+            eprintln!("FEASABS: unmapped {}", unmapped_why(id));
         }
         return Check::Ok;
     };

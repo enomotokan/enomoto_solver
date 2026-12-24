@@ -407,7 +407,7 @@ pub(crate) fn extend_logicals(lp_rows: &[Vec<(usize, f64)>], is_int: &[bool], lo
     }
     STATS[9].fetch_add(cnt, Ordering::Relaxed);
     if cnt > 0 {
-        let ext = Arc::new(CongTable { fp: t.fp, n: n + lp_rows.len(), r, m });
+        let ext = Arc::new(CongTable::local(n + lp_rows.len(), r, m));
         CUR.with(|c| c.borrow_mut().table = Some(ext));
     }
 }
@@ -476,7 +476,7 @@ mod tests {
                     r[j] = rng.int(-5, 5);
                 }
             }
-            let t = CongTable { fp: 0, n, r, m };
+            let t = CongTable::local(n, r, m);
             let pts = points(&lo, &up, &t);
             if pts.is_empty() {
                 continue;
@@ -553,7 +553,7 @@ mod tests {
                     r[j] = rng.int(-5, 5);
                 }
             }
-            let t = CongTable { fp: 0, n, r, m };
+            let t = CongTable::local(n, r, m);
             let pts = points(&lo, &up, &t);
             if pts.is_empty() {
                 continue;

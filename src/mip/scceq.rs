@@ -392,6 +392,46 @@ pub(crate) fn analyze(p: &MipProblem, lo: &[f64], up: &[f64], pairs: &[(u32, u32
     (r, work)
 }
 
+/// 試作 `ENOMOTO_MIP_PAIRROW` ([`super::pairrow`]): 行・衝突の組に、「同じ量の範囲が交わらない文字は同時に真にならない」を足したグラフで
+/// 固定と同値を出す。`ivs` は量ごとの文字の範囲 (外向きに広げてあること)。範囲の端で整列した鎖で表すので辺は文字の数に比例する
+pub(crate) fn analyze_ivs(p: &MipProblem, ivs: &[Vec<super::pairrow::Iv>]) -> Result<Out, (usize, String)> {
+    let n = p.n;
+    let free: Vec<bool> = (0..n).map(|j| p.is_int[j] && p.col_lo[j] == 0.0 && p.col_up[j] == 1.0).collect();
+    let mut g = G { nodes: 2 * n, edges: Vec::new() };
+    for &(a, b) in &p.conflict_edges {
+        let (ja, jb) = ((a / 2) as usize, (b / 2) as usize);
+        if ja >= n || jb >= n || !free[ja] || !free[jb] || (ja == jb && a != b) {
+            continue;
+        }
+        g.add(a, b ^ 1, u32::MAX);
+        if a != b {
+            g.add(b, a ^ 1, u32::MAX);
+        }
+    }
+    add_rows(p, &p.col_lo, &p.col_up, &free, &mut g);
+    for v in ivs {
+        // 下端の大きい順・上端の小さい順の鎖: C_i は先頭の i+1 個の文字の否定に着く
+        let mut lo: Vec<&super::pairrow::Iv> = v.iter().collect();
+        lo.sort_by(|a, b| b.lo.total_cmp(&a.lo).then(a.lit.cmp(&b.lit)));
+        let mut up: Vec<&super::pairrow::Iv> = v.iter().collect();
+        up.sort_by(|a, b| a.up.total_cmp(&b.up).then(a.lit.cmp(&b.lit)));
+        let cl = g.chain(&lo.iter().map(|t| t.lit ^ 1).collect::<Vec<u32>>());
+        let cu = g.chain(&up.iter().map(|t| t.lit ^ 1).collect::<Vec<u32>>());
+        for t in v {
+            // t の範囲が空なら自分の鎖に自分が入り、t → ¬t (固定) になる
+            let k = lo.partition_point(|b| b.lo > t.up);
+            if k > 0 {
+                g.add(t.lit, cl[k - 1], u32::MAX);
+            }
+            let k = up.partition_point(|b| b.up < t.lo);
+            if k > 0 {
+                g.add(t.lit, cu[k - 1], u32::MAX);
+            }
+        }
+    }
+    solve(&g, n, &free, 0).map(|c| Out { equiv: c.equiv, fix: c.fix, removed: 0 })
+}
+
 /// [`solve`] の結果: 固定・同値と、推移簡約に使う時刻印 (入った・出た時刻) と木の辺に使われた組
 struct Core {
     equiv: Vec<(usize, usize, bool)>,
