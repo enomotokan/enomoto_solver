@@ -126,6 +126,8 @@ pub fn hynorm() -> bool {
 pub fn hynorm_mode() -> &'static str {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| match std::env::var("ENOMOTO_MIP_HYNORM") {
+        // 束 B5 ([`super::rmb5`]) の `f`・`s`: 床をなくす部品
+        _ if super::rmb5::on('f') || super::rmb5::on('s') => format!("{}{}", if super::rmb5::on('f') { "g" } else { "" }, if super::rmb5::on('s') { "ic" } else { "" }),
         Ok(v) if !v.is_empty() && v != "0" && v != "off" => {
             let m: String = v.chars().filter(|c| "pciefgh".contains(*c)).collect();
             if m.is_empty() { "pci".to_string() } else { m }
@@ -404,7 +406,7 @@ impl Pseudocost {
                 s.bump(lits.iter().map(|l| (l.0, l.1)), 1.0);
             }
         }
-        self.conflict_inc *= 1.02;
+        self.conflict_inc *= if super::rmb5::on('b') { 1.0 } else { 1.02 };
         // 桁あふれを防ぐため、大きくなったら全体を縮める (比だけが意味を持つ)
         if self.conflict_inc > 1e100 {
             let f = 1e-100;
@@ -431,7 +433,7 @@ impl Pseudocost {
                 s.bump(chg.iter().copied(), f);
             }
         }
-        self.conflict_inc *= 1.02;
+        self.conflict_inc *= if super::rmb5::on('b') { 1.0 } else { 1.02 };
         let inc = self.conflict_inc * f;
         for &(j, upper) in chg {
             let d = (!upper) as usize;
@@ -516,6 +518,9 @@ impl Pseudocost {
             return self.group_mean(j, true).unwrap_or(avg);
         }
         let own = self.sum_up[j] / n as f64;
+        if super::rmb5::on('m') {
+            return own;
+        }
         let w = (0.9 + 0.1 * n as f64 / (self.min_reliable as f64 * self.dm(super::dyncount_branch::K::MinRel))).min(1.0);
         w * own + (1.0 - w) * avg
     }
@@ -527,6 +532,9 @@ impl Pseudocost {
             return self.group_mean(j, false).unwrap_or(avg);
         }
         let own = self.sum_down[j] / n as f64;
+        if super::rmb5::on('m') {
+            return own;
+        }
         let w = (0.9 + 0.1 * n as f64 / (self.min_reliable as f64 * self.dm(super::dyncount_branch::K::MinRel))).min(1.0);
         w * own + (1.0 - w) * avg
     }
@@ -729,15 +737,16 @@ impl Pseudocost {
         // 1e-4 程度の問題 (neos-957323) では、0.1 の下限で擬似費用の項が 1e-9 程度に潰れ、推論の項 (1e-4) だけで列を選んでいた。
         // `w`: SCIP の動的な重み `dynw` を 1 にする (HiGHS にはない)。
         let g1 = gap1();
-        let dynw = if g1.contains('w') { 1.0 } else { dynw };
+        let dynw = if g1.contains('w') || super::rmb5::on('y') { 1.0 } else { dynw };
         // 係数 (p2inf_20261119 7 節の入れ切りの確かめ): 推論の項・打ち切りの項の重み (既定 1e-4)、dynw に掛ける倍率 (既定 1)、
         // 擬似費用の項の正規化の下限 (既定 0.1)。`ENOMOTO_T_MIP_HY_*` で全体を、[`Self::ab`] でノードごとに上書きする
         let ov = |c: usize, d: f64| match self.ab {
             Some((k, v)) if k == c => v,
             _ => d,
         };
-        let w_inf = ov(0, tunable!("ENOMOTO_T_MIP_HY_INF_W", 1e-4, f64)) * self.dm(K::InfW);
-        let w_cut = ov(1, tunable!("ENOMOTO_T_MIP_HY_CUT_W", 1e-4, f64)) * self.dm(K::CutW);
+        let w0 = if super::rmb5::on('i') { 0.0 } else { 1.0 };
+        let w_inf = w0 * ov(0, tunable!("ENOMOTO_T_MIP_HY_INF_W", 1e-4, f64)) * self.dm(K::InfW);
+        let w_cut = w0 * ov(1, tunable!("ENOMOTO_T_MIP_HY_CUT_W", 1e-4, f64)) * self.dm(K::CutW);
         let dynw = dynw * ov(2, tunable!("ENOMOTO_T_MIP_HY_DYNW_MULT", 1.0, f64)) * self.dm(K::DynW);
         let ps_floor = ov(3, tunable!("ENOMOTO_T_MIP_HY_PS_FLOOR", 0.1, f64)) * self.dm(K::PsFloor);
         // `ENOMOTO_MIP_DEGEN_BRANCH` ([`Self::degen_w`]): 推論・打ち切り・衝突の項の重みを w の分だけ 1 に寄せ、擬似費用の項を (1 − w) 倍にする

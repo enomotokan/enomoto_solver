@@ -2790,6 +2790,7 @@ impl Engine {
     /// - 仮定を全部満たす解が出たら [`Under::Sat`]。予算で止まれば [`Under::Budget`] (状態は残り、同じ仮定で続けられる)。
     /// - 仮定を変えて呼べば、学んだ節・活動度・phase・打ち切り値を残したまま、写しの始めから探し直す (逐次の呼び出し)。
     pub fn solve_under(&mut self, p: &MipProblem, logic: Option<&mut LogicView>, prm: &Params, host: &mut dyn Host, assum: &[Lit]) -> (Under, Out) {
+        let _tk = crate::mip::tkscan::span("lcg");
         let (out, u) = self.run_under(p, logic, prm, host, assum);
         (u, out)
     }
@@ -3387,7 +3388,7 @@ impl Engine {
                     }
                     heap.increased(j, &act);
                 }
-                inc /= tunable!("ENOMOTO_T_MIP_LCG_DECAY", 0.95, f64);
+                inc /= if super::rmb5::on('l') { 1.0 } else { tunable!("ENOMOTO_T_MIP_LCG_DECAY", 0.95, f64) };
                 // 学んだ節: 最後の段の 1-UIP (なければ決定の否定の組。ノードの中だけで使う)
                 let (learned, global) = match confs.into_iter().next() {
                     Some(c) if !c.is_empty() => (c, true),
