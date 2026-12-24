@@ -18,7 +18,7 @@ def cs(r):
         if l.startswith("CUTSTOP"): c = json.loads(l[8:]); return f"{c['reason']} {c['t_loop']:.0f} 秒 {c['rounds']}"
     return "なし"
 def sgn(a, b):
-    if a == b: return 0
+    if a == b or math.isnan(a) or math.isnan(b): return 0  # 物差しになる値が無い問題は比べない
     if not math.isfinite(a) or not math.isfinite(b): return 1 if math.isfinite(b) else -1
     return 0 if abs(a - b) <= max(1e-6, .01 * max(a, b)) else (1 if b < a else -1)
 T = defaultdict(lambda: [0, 0, 0]); J = {1: "良", 0: "同", -1: "悪"}; F = lambda x: f"{x:.4g}" if math.isfinite(x) else "なし"
@@ -27,7 +27,7 @@ for (tl, p, sd), x in sorted(D.items()):
     if len(x) < 2: continue
     s = solu.get(p, {}).get("value"); mk = ""
     if s is None: mk = "*"; s = min(best.get(p, [math.nan]), key=float)
-    s = float(s); g = lambda r, k: abs(s - float(r["result"][k])) / max(1, abs(s)) if r["result"].get(k) is not None and math.isfinite(float(r["result"][k])) else math.inf
+    s = float(s); g = lambda r, k: abs(s - float(r["result"][k])) / max(1, abs(s)) if r["result"].get(k) is not None and math.isfinite(float(r["result"][k])) else (math.nan if math.isnan(s) else math.inf)
     a, b = x["d"], x["h"]; B = sgn(g(a, "bound"), g(b, "bound")); O = sgn(g(a, "objective"), g(b, "objective")); T[(tl, sd, "下界")][1 - B] += 1; T[(tl, sd, "解")][1 - O] += 1
     print(f"| {tl} | {p}{mk} | {sd} | {cs(a)} | {cs(b)} | {F(g(a, 'bound'))} → {F(g(b, 'bound'))} | {J[B]} | {F(g(a, 'objective'))} → {F(g(b, 'objective'))} | {J[O]} | {a['result']['nodes']} → {b['result']['nodes']} |")
 print()
