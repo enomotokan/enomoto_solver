@@ -2711,7 +2711,7 @@ pub(super) fn polish_in_problem_warm_ext(p: &MipProblem, x: &mut Vec<f64>, z: f6
 /// ([`crate::simplex::lpcheck::proves_infeasible`]) では実行不能を証明できない。
 /// `ENOMOTO_T_MIP_INFCHK=0` で確かめない
 fn unproved_infeasible(p: &MipProblem) -> bool {
-    if tunable!("ENOMOTO_T_MIP_INFCHK", 1usize, usize) == 0 || !domain::wide_range(p) {
+    if tunable!("ENOMOTO_T_MIP_INFCHK", 1usize, usize) == 0 || !domain::wide_range_at(p, tunable!("ENOMOTO_T_MIP_INFCHK_RANGE", 1e-6, f64)) {
         return false;
     }
     let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = (0..p.m).map(|i| (p.rows[i].clone(), p.row_lo[i], p.row_up[i])).collect();
