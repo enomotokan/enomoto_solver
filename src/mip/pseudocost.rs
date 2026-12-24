@@ -61,9 +61,6 @@ pub struct Pseudocost {
     inf_total_n: u64,
     /// 試作 `ENOMOTO_T_MIP_CONFLICT_WEIGHT_FLAT` の判定用: 目的の利得が正 (1e-9 より大きい) だった観測の数 (上下合計)。
     n_pos_gain: u64,
-    /// 試作 (束 B5 の `z`、[`super::rmb5`]): このスレッドで得た観測の数と、そのうち目的の利得が 0 (1e-9 以下) だった数。列を減らすとき・
-    /// スレッドの間の共有では変えない (割合の分母と分子をそろえておくため)
-    gain_obs: (u64, u64),
     /// `ENOMOTO_MIP_CONFLICT_WEIGHT_RAMP` (p2inf_20261119): 解いている途中で上げた衝突の重み (0 なら上げていない)。木の様子を見て
     /// [`super::solver`] が設定する
     pub cw_dyn: f64,
@@ -181,7 +178,6 @@ impl Pseudocost {
             inf_total: 0.0,
             inf_total_n: 0,
             n_pos_gain: 0,
-            gain_obs: (0, 0),
             cw_dyn: 0.0,
             cw_floor: 0.0,
             cw_mult: 1.0,
@@ -457,14 +453,7 @@ impl Pseudocost {
         if gain > 1e-9 {
             self.n_pos_gain += 1;
         }
-        self.gain_obs.0 += 1;
-        self.gain_obs.1 += u64::from(gain <= 1e-9);
         self.cut_update(j, |s| s.add_observation_unit(j, up, unit));
-    }
-
-    /// 試作 (束 B5 の `z`): 観測のうち目的の利得が 0 だった割合 (観測がなければ 0)
-    pub fn zero_gain_share(&self) -> f64 {
-        self.gain_obs.1 as f64 / self.gain_obs.0.max(1) as f64
     }
 
     fn add_observation_unit(&mut self, j: usize, up: bool, unit: f64) {
