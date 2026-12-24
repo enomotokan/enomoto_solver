@@ -32,7 +32,7 @@
 
 | 区分 | 数 (行) | 主な例 |
 |---|--:|---|
-| (1) 成果型にする | 35 | LP の道の切り替え (`U_HYPER_ABORT_FRACTION` ほか)・`EXT_CUTOFF_EVERY`・`DEGEN_BRANCH=l` の 0.8・`est_of` 0.5・`HY_DYNW_MULT`・LCG の減衰 0.95・`RRC_RATE`・4T の同期の間隔 |
+| (1) 成果型にする | 35 | LP の道の切り替え (`U_HYPER_ABORT_FRACTION` ほか。成果型にせず済み、G1 の行)・`EXT_CUTOFF_EVERY`・`DEGEN_BRANCH=l` の 0.8・`est_of` 0.5・`HY_DYNW_MULT`・LCG の減衰 0.95・`RRC_RATE`・4T の同期の間隔 |
 | (2) 含める・固定してなくす | 14 | `D2B_AGE` → ROWKEEP、`FIXPOINT_RELTOL` → 1e-9、木のランダム丸めの予算、`SHIFTPROP_BACKTRACKS`、`scip_heur_ok`、`CUT_MIN_ROUNDS` → CUTFLAT、`restart_expected` → ROOTRESTART2 の式 |
 | (3A) 型 (d)・道筋が変わらない見込み (束 A) | 72 | 既定の道で通らない 44 (`SYNTH_CLOCK_*`・`CHUZR_SHORTLIST_AUTO_*`・`PREPAR_*`・`LP_PROBE_*`・`CUTSEL_FC_*`)、一度も効かない・隠れる 28 (`LIFTSPP_GROW`・`PARALLEL_KEPT_TRIES`・`CONFLICT_TIME_FRAC`・`MUSHAGG_*`) |
 | (3B) 型 (d)・道筋が変わる (束 B) | 75 (うちカット 20) | ノードの LP の上限・`FT_MAX_UPDATES`・`DOMAIN_PROP_WORK_MULT`・`CUTPOOL_PROP_*`・前処理の STRIKES・`WC_*`・`S3GAP`・ramp の定数と `CW_RAMP_MID`・`ROOT_MAX_CUTS`・`NODE_CUT_MAXLEN_MIN` |
@@ -57,17 +57,9 @@
 
 | 値 | 領域 | 今の値 | 外した形 (含め先) | 道筋が変わるか | 残す理由 | 根拠の記録 |
 |---|---|---|---|---|---|---|
-| G1 `U_HYPER_ABORT_FRACTION` | lp | 0.25 | P1 (LUWARM `dyn` の形) | 変わらない見込み | — | sweep_lp.md 3 節 1: 超疎の U 段 270 万回の 33% が途中で打ち切り (ran14x18-disj-8 等で 9 割超) |
-| G1 `FTRAN_U_HYPER_DENSITY`・`_TAU_DENSITY` | lp | 0.1・0.1 | P1 | 変わらない見込み (注記でビット一致) | — | 同: 1416 万 × 2、half 10.7%/9.0%・dbl 17.2%/14.8% (52〜54 問) |
-| G1 `BTRAN_HYPER_FRACTION` | lp | 0.1 | P1 | 変わらない見込み | — | 同 2: 777 万、half 10.9%・dbl 26.2% |
-| G1 `BTRAN_L_SCATTER_FRACTION` | lp | 0.1 | P1 | 未確認 (ビット一致の注記なし) | — | 同 2: 2062 万、half 5.8%・dbl 9.1% |
-| G1 `PRICE_LIST_DENSITY` | lp | 0.1 | P1 | 変わらない見込み | — | 同 3: 1285 万、6.2%・14.7% |
-| G1 `PRICE_DENSE_RESULT_RATIO` | lp | 1.0 | P1 | 変わらない見込み | — | 同 3: 444 万、10.6%・6.2% |
-| G1 `XB_LIST_DENSITY` | lp | 0.3 | P1 | 変わらない見込み | — | 同 3: 1416 万、2.0%・8.0% |
-| G1 `EXPECTED_DENSE_FRACTION` | lp | 0.35 | P1 | 未確認 | — | sweep_lp.md 3 節の次点: 24.9%・21.3% |
-| G1 `SPARSE_PATH_MIN_M`・`CHUZR_HEAP_ADAPTIVE_MIN_M` | lp | 300・300 | P1 (G1 の秒の測りに含める) | 未確認 | — | sweep_lp.md 4.4: 行 150〜600 の反復が全体の 26% (37 問) |
-| G1 `CHUZR_HEAP_ADAPTIVE_RATIO` | lp | 1.0 | P1 | 変わる (同点の選び) | — | sweep_lp.md 3 節の次点: 13.3%・14.5% |
-| G1 `DENSE_ETA_FRACTION`・`TAU_GP_FRACTION`・`DENSE_RHS_FRACTION` | lp | — | P1 (数えてから) | 未確認 | — | sweep_lp.md 4.4 末尾: 印を置いていない |
+| G1 (済み 2026-12-24) 15 値のうち 10 個 | lp | — | なくした・まとめた (成果型にはしない)。超疎の境 6 つ → `HYPER_DENSITY` 0.10、`XB_LIST_DENSITY` → `EXPECTED_DENSE_FRACTION` 0.35、`DENSE_ETA_FRACTION`・`DENSE_RHS_FRACTION` → `DENSE_FRACTION` 0.4、`PRICE_LIST_DENSITY`・`PRICE_DENSE_RESULT_RATIO`・`CHUZR_HEAP_ADAPTIVE_MIN_M`・`_RATIO` は消した | 変わらない (P58 で確かめた) | — | sweep_lp.md 7・8 節 |
+| G1 残り `HYPER_DENSITY`・`EXPECTED_DENSE_FRACTION` | lp | 0.10・0.35 | なし | 変わる (手間の数え方・足す順) | 2 つの道の切り替えの境。片方の道だけにすると命令数が増えるか道筋が変わる | 同 7・8 節 |
+| G1 残り `SPARSE_PATH_MIN_M`・`DENSE_FRACTION`・`PARTIAL_TAU_EDGE_FRACTION` | lp | 300・0.4・0.25 | 束 B1: 行数の境を外す・密 eta と右辺の門をやめる・0.10 に含める | 変わる (P58 で 3 問・1 問と 13 問・1 問) | — | 同 8 節 |
 | G2 `ENOMOTO_T_EXT_CUTOFF_EVERY` | lp | 8 | P2: 推定の下界の伸びが打ち切り値を越えた反復で検査、空振りは検査と 1 反復の手間の釣り合いで延ばす (固定の 8 がなくなる) | 変わる | — | sweep_lp.md 6 節: 越えた後の反復 6.7%・検査 LP の 3.4%、問題ごとの最良で LP の 3%・予測で 7% が天井。止めるかは正しい検査だけで決める |
 | G2 `PIVOT_SEARCH_LIMIT` | lp | 64 | P2 (分解の手間 ÷ fill の減り) | 変わる | — | sweep_lp.md 3 節 5: 2195 万回、15.0%・22.1%。分解は全体の 0.75% (型 (b) の恐れ、queue.md 5) |
 | G2 `REBUILD_FILL_LIMIT` | lp | 1.25 | P2 (今ある REUSE の成否の後退に含める) | 変わる | — | sweep_lp.md 次点: 1.79 万回の 23% が fill で断られる、試しは全体の 0.39% |
@@ -523,7 +515,7 @@ P58 1T・4T × 種 1〜3 で (秒 + 10) の相乗平均の比 (README §4: 区�
 | 7 | B4 解探し | `S3GAP`・`WC_*`・`RENS_*`・`SUBFIX_*`・FP など 11 | B | 同 + noinc の暫定解の出にくい 9 問 | 中 | 同 |
 | 8 | B9 後半 | `SHIFTPROP_BACKTRACKS`→手間の上限、`scip_heur_ok`→暫定解なしのときだけ、`DENSE_DENSITY`→疎、`restart_expected`→ROOTRESTART2 の式 (4T) | B | 同 | 中 | 同 |
 | 9 | B5 分枝の定数 | `CW_RAMP_MID` と ramp の 4 つ・衝突の増し・`MINREL`・床・`HY_*_W`・SB_ADAPT の値・`GR_AUTO_MIN_FRAC` など 14 | B | 同 (変わる回が数 % あるので B の最後) | 中〜大 | SWEEP-BRANCH |
-| 10 | G1 (P1) | LP の道の切り替え (道筋が同じで秒だけ) | 成果型 | 半分・2 倍の秒を直列で測って天井。LP の 1〜2% に届かなければ (c) で閉じる。check_default でビット一致 | 中 (天井は速い) | 未定 |
+| 10 | G1 | LP の道の切り替え | **済み (2026-12-24)**。15 値 → 5 値、残りのうち 3 値は束 B1 へ | sweep_lp.md 8 節 | — | — |
 | 11 | G4 (P2) | `DEGEN_BRANCH` 0.8・`est_of` 0.5・`HY_DYNW_MULT`・LCG の減衰・`LIT_EXPLAIN_BUDGET` (予算なしを先に) | 成果型 | brceil_20261223 の天井の後 | 大 | Ei45 (brceil、天井を計測中) |
 | 12 | G2 (P2) | `EXT_CUTOFF_EVERY` (推定と正しい検査の食い違いを先に数える)・`PIVOT_SEARCH_LIMIT`・`REBUILD_FILL_LIMIT` (REUSE の後退に含める) | 成果型 | sweep_lp.md 6 節の見立て → 試作 | 大 | 未定 |
 | 13 | G5 (P2) | `RRC_RATE` (`subfix_target`)・`PROBE_PASS_FRAC`・`GAP1_PROBE_ITERMULT`・`OBJPROBE_RR_*`・`SUBMIP_NODES_*` (OUTCOME)・`PRE1T_FJ` (STAGEEFF) | 成果型 | 半分・2 倍の腕で分かれるかを先に (型 (c) なら閉じる) | 大 | 未定 |
