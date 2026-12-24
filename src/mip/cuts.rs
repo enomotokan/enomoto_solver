@@ -1095,6 +1095,213 @@ fn unsubstitute(vars: &CutVars, t: &Term, c: f64, coefs: &mut Vec<(usize, f64)>)
     }
 }
 
+/// 試作 `ENOMOTO_MIP_PATHMIX` (既定は切、analysis/pathcut_20261225): 経路の混合カット (path mixing cut、HiGHS 1.16.1 の `HighsPathSeparator` の後半)。
+/// `path` は経路の段ごとの集約行 `Σ a_kj v_j <= 0` (符号は HiGHS と同じく反転した向き)。全部の段を同じ境界の置き換えで `Σ a_kj y_j <= b_k` (y >= 0) に
+/// 直し、`b_k` が 0 以下で段ごとに減っていく間を使う。δ をどの整数の列の係数・右辺よりも大きい 2 の冪に取り、`g = -a/δ`・`f_k = -b_k/δ` (0 <= f_0 < f_1 < … < 1)
+/// とすると、整数の部分 `z_k = Σ floor(g_kj) y_j` と残り `s >= 0` で `s + z_k >= f_k` になり、混合の不等式
+/// `s + Σ (f_k - f_{k-1}) z_k >= f_K` が成り立つ。連続の列の係数は段の最大 (正の分)、整数の列の残りは小数部の最大と切り上げの小さい方。
+/// 破られた最初の長さ K のカットを返す
+pub fn path_mixing(vars: &CutVars, path: &[Vec<(usize, f64)>]) -> Option<RawCut> {
+    const FEAS: f64 = 1e-6;
+    const EPS: f64 = 1e-9;
+    /// 列ごとの置き換え (全部の段で同じ)
+    #[derive(Clone, Copy)]
+    struct Col {
+        t: Term,
+        cont_max: f64,
+        max_frac: f64,
+        down: f64,
+        fsum: f64,
+        val: f64,
+    }
+    let mut pos: crate::fixhash::HashMap<usize, usize> = Default::default();
+    let mut cols: Vec<Col> = Vec::new();
+    let mut rows: Vec<(Vec<(usize, f64)>, f64)> = Vec::new();
+    let mut dmax = 1.0f64;
+    'rows: for base in path {
+        let mut rhs = 0.0f64;
+        let mut ints: Vec<(usize, f64)> = Vec::new();
+        let mut ipos: crate::fixhash::HashMap<usize, usize> = Default::default();
+        let mut row: Vec<(usize, f64)> = Vec::new();
+        // 加える列は、その段が使えると決まるまで `cols` に残さない
+        let ncols0 = cols.len();
+        let mut ok = true;
+        let mut add_int = |k: usize, a: f64| match ipos.get(&k) {
+            Some(&i) => ints[i].1 += a,
+            None => {
+                ipos.insert(k, ints.len());
+                ints.push((k, a));
+            }
+        };
+        for &(k, a) in base {
+            if a == 0.0 {
+                continue;
+            }
+            let (l, u, x) = (vars.lo[k], vars.up[k], vars.x[k]);
+            if u - l < EPS {
+                rhs -= a * l.min(u);
+                continue;
+            }
+            if vars.is_int[k] {
+                add_int(k, a);
+                continue;
+            }
+            if !l.is_finite() && !u.is_finite() {
+                ok = false;
+                break;
+            }
+            // 近い側 (変数上下限を含む) を選ぶ (HiGHS の `HighsTransformedLp::transform` の連続列)
+            let (sl, su) = ((x - l).max(0.0), (u - x).max(0.0));
+            let (mut vl, mut vu): (Option<(f64, Sub)>, Option<(f64, Sub)>) = (None, None);
+            if let Some(vb) = vars.vb.filter(|vb| k < vb.vub.len()) {
+                for &(y, d, e) in &vb.vub[k] {
+                    let s = d * vars.x[y] + e - x;
+                    if s >= -EPS && s < vu.map_or(su + FEAS, |v| v.0) {
+                        vu = Some((s.max(0.0), Sub::Vub(y, d, e)));
+                    }
+                }
+                for &(y, d, e) in &vb.vlb[k] {
+                    let s = x - d * vars.x[y] - e;
+                    if s >= -EPS && s < vl.map_or(sl + FEAS, |v| v.0) {
+                        vl = Some((s.max(0.0), Sub::Vlb(y, d, e)));
+                    }
+                }
+            }
+            let (dl, du) = (vl.map_or(sl, |v| v.0.min(sl)), vu.map_or(su, |v| v.0.min(su)));
+            let (mut upper, mut sub, mut yv);
+            if let Some(&i) = pos.get(&k) {
+                // 前の段で残した列は同じ置き換え。ただし単純な境界で項が消える向きなら消す (HiGHS と同じ)
+                let t = cols[i].t;
+                upper = t.comp || matches!(t.sub, Sub::Vub(..));
+                sub = t.sub;
+                yv = t.yv;
+                if t.sub == Sub::Simple {
+                    if dl < du && a > 0.0 && l.is_finite() {
+                        upper = false;
+                    } else if du < dl && a < 0.0 && u.is_finite() {
+                        upper = true;
+                    }
+                }
+            } else {
+                upper = if dl < du - FEAS {
+                    false
+                } else if du < dl - FEAS {
+                    true
+                } else {
+                    a < 0.0
+                };
+                let (sd, best, relax) = if upper { (su, vu, a < 0.0) } else { (sl, vl, a > 0.0) };
+                (yv, sub) = match best {
+                    Some((d, s)) if relax || sd > d + FEAS => (d, s),
+                    _ => (sd, Sub::Simple),
+                };
+                if !yv.is_finite() {
+                    ok = false;
+                    break;
+                }
+            }
+            // a v = a (定数) ± a y (上側なら符号が反転)
+            let ya = if upper { -a } else { a };
+            match sub {
+                Sub::Simple => rhs -= a * if upper { u } else { l },
+                Sub::Vub(y, d, e) | Sub::Vlb(y, d, e) => {
+                    rhs -= a * e;
+                    add_int(y, a * d);
+                }
+                Sub::Cong(..) | Sub::Clq(..) => unreachable!(),
+            }
+            if ya > 0.0 {
+                continue; // y >= 0 の正の項は捨てる (<= を緩める)
+            }
+            let i = *pos.entry(k).or_insert_with(|| {
+                let t = Term { k, a: 0.0, comp: upper && sub == Sub::Simple, int: false, yv, yu: u - l, sub };
+                cols.push(Col { t, cont_max: 0.0, max_frac: 0.0, down: 0.0, fsum: 0.0, val: 0.0 });
+                cols.len() - 1
+            });
+            row.push((i, ya));
+        }
+        if ok {
+            for &(k, a) in &ints {
+                if a.abs() < 1e-12 {
+                    continue;
+                }
+                let (l, u, x) = (vars.lo[k], vars.up[k], vars.x[k]);
+                if l == u {
+                    rhs -= a * l;
+                    continue;
+                }
+                if !l.is_finite() && !u.is_finite() {
+                    ok = false;
+                    break;
+                }
+                let upper = x - l > u - x || !l.is_finite();
+                rhs -= a * if upper { u } else { l };
+                let i = *pos.entry(k).or_insert_with(|| {
+                    let t = Term { k, a: 0.0, comp: upper, int: true, yv: (if upper { u - x } else { x - l }).max(0.0), yu: u - l, sub: Sub::Simple };
+                    cols.push(Col { t, cont_max: 0.0, max_frac: 0.0, down: 0.0, fsum: 0.0, val: 0.0 });
+                    cols.len() - 1
+                });
+                row.push((i, if upper { -a } else { a }));
+            }
+        }
+        match rows.last() {
+            _ if !ok || !rhs.is_finite() => ok = false,
+            None if rhs > EPS => ok = false,
+            None if rhs >= -FEAS => rhs = 0.0,
+            Some(p) if rhs >= p.1 - FEAS => ok = false,
+            _ => {}
+        }
+        if !ok {
+            cols.truncate(ncols0);
+            break 'rows;
+        }
+        dmax = dmax.max(rhs.abs());
+        for &(i, a) in &row {
+            if cols[i].t.int {
+                dmax = dmax.max(a.abs());
+            }
+        }
+        rows.push((row, rhs));
+    }
+    if rows.len() < 2 {
+        return None;
+    }
+    let delta = (dmax + 1.0).log2().ceil().exp2();
+    let mut flast = 0.0f64;
+    for (k, (row, rhs)) in rows.iter().enumerate() {
+        let f = -rhs / delta;
+        let df = f - flast;
+        for &(i, a) in row {
+            let g = -a / delta;
+            let c = &mut cols[i];
+            if c.t.int {
+                let gd = g.floor();
+                c.max_frac = c.max_frac.max(g - gd);
+                c.down += df * gd;
+                c.fsum += df;
+                c.val = c.down + c.fsum.min(c.max_frac);
+            } else {
+                c.cont_max = c.cont_max.max(g);
+                c.val = c.cont_max;
+            }
+        }
+        flast = f;
+        if k > 0 {
+            let viol = (f - cols.iter().map(|c| c.val * c.t.yv).sum::<f64>()) * delta;
+            if viol > 10.0 * FEAS {
+                // Σ val y >= f を δ 倍して <= の向きに直し、元の変数へ戻す
+                let mut coefs: Vec<(usize, f64)> = Vec::new();
+                let mut r = -f * delta;
+                for c in cols.iter().filter(|c| c.val.abs() > EPS) {
+                    r += unsubstitute(vars, &c.t, -c.val * delta, &mut coefs);
+                }
+                return (!coefs.is_empty()).then_some(RawCut { coefs, rhs: r, kind: 0 });
+            }
+        }
+    }
+    None
+}
+
 /// CMIR で切除平面を作る。作れなければ `None`。
 pub fn cmir(vars: &CutVars, base: &[(usize, f64)], rhs: f64) -> Option<RawCut> {
     let (terms, beta) = substitute(vars, base, rhs)?;
@@ -4120,5 +4327,99 @@ mod intvub_tests {
     fn intvub_cuts_valid_mode2() {
         let (c, s) = random_validity(2, 777);
         assert!(s > 50, "cuts {c}, cuts using the substitution {s}");
+    }
+}
+
+/// 試作 `ENOMOTO_MIP_PATHMIX` ([`path_mixing`]) の有効性の確かめ
+#[cfg(test)]
+mod path_mixing_tests {
+    use super::*;
+
+    /// 連続列 2 本・0-1 列 2 本・一般整数列 1 本と、2〜4 本の集約行 (右辺は値 1 に固定した列で持つ)・変数上下限で、混合カットが
+    /// 全ての点で成り立つことを確かめる。整数の列は総当たり、連続列 1 は格子、連続列 0 はほかを決めた時に許される区間の両端
+    #[test]
+    fn path_mixing_random_validity() {
+        let mut seed = 20261225u64;
+        let mut rnd = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let (mut cuts, mut with_vb, mut checked) = (0, 0, 0u64);
+        for _case in 0..60000 {
+            // 列: 0・1 連続、2・3 が 0-1、4 が一般整数、5 が値 1 の固定
+            let up = [2.0 + 6.0 * rnd(), 2.0 + 6.0 * rnd(), 1.0, 1.0, 3.0, 1.0];
+            let lo = [0.0, if rnd() < 0.3 { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0, 1.0];
+            let is_int = [false, false, true, true, true, true];
+            let big = if rnd() < 0.5 { 10.0 } else { 3.0 };
+            let mut vb = VarBounds { vub: vec![Vec::new(); 6], vlb: vec![Vec::new(); 6], ..Default::default() };
+            for k in 0..2 {
+                if rnd() < 0.4 {
+                    let e = lo[k] + rnd();
+                    vb.vub[k].push((2, up[k] - e, e));
+                }
+                if rnd() < 0.4 {
+                    vb.vlb[k].push((3, rnd() * 0.5 * (up[k] - lo[k]), lo[k]));
+                }
+            }
+            let x: Vec<f64> = (0..6).map(|k| if rnd() < 0.3 { lo[k] } else { lo[k] + rnd() * (up[k] - lo[k]) }).collect();
+            let nr = 2 + (rnd() * 3.0) as usize;
+            let path: Vec<Vec<(usize, f64)>> = (0..nr)
+                .map(|r| {
+                    let mut b: Vec<(usize, f64)> = Vec::new();
+                    for k in 0..5 {
+                        if rnd() < 0.7 {
+                            let a = if k < 2 { if rnd() < 0.5 { 1.0 } else { -1.0 } } else { (2.0 * rnd() - 1.0) * big };
+                            b.push((k, a));
+                        }
+                    }
+                    b.push((5, (r + 1) as f64 * rnd() * 3.0));
+                    b
+                })
+                .collect();
+            let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: Some(&vb), imp: None };
+            let Some(cut) = path_mixing(&vars, &path) else { continue };
+            cuts += 1;
+            with_vb += u32::from(vb.vub.iter().chain(&vb.vlb).any(|v| !v.is_empty()));
+            let act: f64 = cut.coefs.iter().map(|&(k, c)| c * x[k]).sum();
+            assert!(act > cut.rhs + 1e-6, "the cut must be violated at x");
+            for z in 0..16 {
+                for t in 0..=8 {
+                    let mut q = [0.0, lo[1] + (up[1] - lo[1]) * t as f64 / 8.0, (z & 1) as f64, (z >> 1 & 1) as f64, (z >> 2) as f64, 1.0];
+                    let vbr = |k: usize, q: &[f64; 6]| {
+                        let l = vb.vlb[k].iter().map(|&(y, d, e)| d * q[y] + e).fold(lo[k], f64::max);
+                        let u = vb.vub[k].iter().map(|&(y, d, e)| d * q[y] + e).fold(up[k], f64::min);
+                        (l, u)
+                    };
+                    let (l1, u1) = vbr(1, &q);
+                    if q[1] < l1 || q[1] > u1 {
+                        continue;
+                    }
+                    let (mut l0, mut u0) = vbr(0, &q);
+                    for b in &path {
+                        let a0: f64 = b.iter().filter(|e| e.0 == 0).map(|e| e.1).sum();
+                        let r: f64 = b.iter().filter(|e| e.0 != 0).map(|&(k, a)| a * q[k]).sum();
+                        if a0 > 0.0 {
+                            u0 = u0.min(-r / a0);
+                        } else if a0 < 0.0 {
+                            l0 = l0.max(-r / a0);
+                        } else if r > 0.0 {
+                            u0 = f64::NEG_INFINITY;
+                        }
+                    }
+                    if l0 > u0 {
+                        continue;
+                    }
+                    for v in [l0, u0] {
+                        q[0] = v;
+                        checked += 1;
+                        let a: f64 = cut.coefs.iter().map(|&(k, c)| c * q[k]).sum();
+                        assert!(a <= cut.rhs + 1e-7 * (1.0 + cut.rhs.abs()), "point {q:?} cut off by {:?} <= {} (path {path:?}, x {x:?}, lo {lo:?}, up {up:?}, vub {:?}, vlb {:?})", cut.coefs, cut.rhs, vb.vub, vb.vlb);
+                    }
+                }
+            }
+        }
+        assert!(cuts > 300 && with_vb > 100 && checked > 10000, "cuts {cuts}, with variable bounds {with_vb}, points {checked}");
     }
 }
