@@ -1,7 +1,8 @@
 """removable.md 6 節の値の数えと、外した形の道筋の比べ (removable.md の順 14、2026-12-24)。
 python3 run_s6.py jobs.json res.jsonl <作業木> [並列数 (既定 4)]
 jobs.json は [[問題, 種, 秒, 札, {環境変数 (THREADS でスレッド数)}], ...]。続きから回る (札・問題・種で重複を見る)。
-結果に終わりの DYN* の行 (数え) を入れ、標準エラーの全体を logs/<札>_<問題>_s<種>.log.gz に残す (コミットしない)。秒は並べて測るので比べに使わない。"""
+結果に終わりの DYN* の行 (数え) を入れ、標準エラーの全体を logs/<札>_<問題>_s<種>.log.gz に残す (コミットしない)。秒を比べるときは並列数を 1 にする。
+DYN* の数えは S6_DC=1 を付けたときだけ (影の計算で遅くなるので、秒の比べでは付けない。dynparam の README 4.0 節)。2026-12-24 19:15 UTC までの結果は全部 DYNCOUNT=1 の形。"""
 import atexit, gzip, json, os, signal, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -17,7 +18,9 @@ def _unmark(*_):
     if MARK.exists() and MARK.read_text().startswith(f"pid {os.getpid()}\n"): MARK.unlink()
 atexit.register(_unmark); signal.signal(signal.SIGTERM, lambda *a: sys.exit(143))
 env0 = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
-env0.update(OPENBLAS_NUM_THREADS="1", PYTHONPATH=str(WT / "python"), ENOMOTO_MIP_LOG="1", ENOMOTO_MIP_DYNCOUNT="1")
+env0.update(OPENBLAS_NUM_THREADS="1", PYTHONPATH=str(WT / "python"), ENOMOTO_MIP_LOG="1")
+if os.environ.get("S6_DC") == "1": env0["ENOMOTO_MIP_DYNCOUNT"] = "1"
+SRC = subprocess.run(["git", "-C", str(WT), "rev-parse", "--short=10", "HEAD"], capture_output=True, text=True).stdout.strip()
 LK = threading.Lock()
 def go(j):
     p, seed, tl, tag, extra = j
@@ -35,6 +38,6 @@ def go(j):
     dyn = {l.split(" ", 1)[0]: l.split(" ", 1)[1] for l in err.splitlines() if l.startswith("DYN")}
     with gzip.open(LOGS / f"{tag}_{p}_s{seed}.log.gz", "wt") as f: f.write(err)
     with LK:
-        open(OUT, "a").write(json.dumps({"tag": tag, "problem": p, "seed": seed, "tl": tl, "threads": int(th), "env": j[4], "wall": round(time.time() - t0, 1), "result": res, "dyn": dyn}) + "\n")
+        open(OUT, "a").write(json.dumps({"tag": tag, "problem": p, "seed": seed, "tl": tl, "threads": int(th), "env": j[4], "src": SRC, "dc": "ENOMOTO_MIP_DYNCOUNT" in env0, "wall": round(time.time() - t0, 1), "result": res, "dyn": dyn}) + "\n")
         print(time.strftime("%H:%M:%S"), tag, p, seed, res.get("status"), res.get("nodes"), res.get("time"), flush=True)
 with ThreadPoolExecutor(NP) as ex: list(ex.map(go, JOBS))
