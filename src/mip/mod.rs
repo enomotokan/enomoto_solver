@@ -7892,6 +7892,7 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
     let mut removed = 0usize;
     // 途中で止めたか ([`presolve_stop`])。そこまでに足した文字はどれも衝突グラフの辺によるので正しい。支配された行の除去はしない
     let mut stopped = false;
+    let mut crow_mk = clique::CrowMark::default();
     for i in 0..rows.len() {
         // 期限・止めの合図を行ごとに見る (前は 64 行ごと。1 行の候補探しが重い問題で期限を越えていた、analysis/hybrid_20261202 34 節)
         if presolve_stop() {
@@ -7975,7 +7976,43 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
             }
             v
         });
-        for &c in cand_sorted.as_deref().unwrap_or(nb0) {
+        // 隣接に長い行を含める既定の形 (候補の並べ替えなし、先に足した文字なし) では、下の 1 つずつの貪欲 (候補ごとに行の文字と
+        // 足した文字の全部と照らす) と同じ文字を同じ順で足す: 行の文字と隣接する候補を文字ごとに候補の並び全体で絞り
+        // ([`clique::CliqueGraph::retain_adjacent_rows`])、足すたびに残りを絞る
+        let use_pre = ext_rows_on && cand_sorted.is_none() && add.is_empty();
+        let crow_mk = &mut crow_mk;
+        let pre: Option<Vec<u32>> = use_pre.then(|| {
+            let mut v: Vec<u32> = nb0
+                .iter()
+                .copied()
+                .filter(|&c| {
+                    let jc = (c / 2) as usize;
+                    !in_row.contains(&jc) && col_lo[jc] != col_up[jc]
+                })
+                .collect();
+            for &x in &lits {
+                if v.is_empty() {
+                    break;
+                }
+                if x != l0 {
+                    g.retain_adjacent_rows(x, &mut v, crow_mk);
+                }
+            }
+            // 足した文字と隣接し、足した文字と列の違う候補だけが残るように、足すたびに残りの候補を絞る
+            // (候補ごとに足した文字の全部と照らすのと同じ。ns1760995 では照らしが 39 億回で、拡張の秒の大半だった)
+            let mut k = 0;
+            while k < v.len() && k < max_add {
+                let c = v[k];
+                g.retain_adjacent_rows_from(c, &mut v, k + 1, |d| d / 2 != c / 2, crow_mk);
+                k += 1;
+            }
+            v.truncate(k);
+            v
+        });
+        if let Some(v) = pre {
+            add.extend(v);
+        }
+        for &c in if use_pre { &[][..] } else { cand_sorted.as_deref().unwrap_or(nb0) } {
             if add.len() >= max_add {
                 break;
             }
@@ -9338,9 +9375,7 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
             prob.col_lo[j] = v;
             prob.col_up[j] = v;
         }
-        // 固定が自由な列の `ENOMOTO_T_MIP_DOMCOL_REPRESOLVE_FRAC` (既定 5%) 未満なら、かけ直さずに境界だけ固定する
-        // (nw04 は 87482 列中 372 列の固定に前処理 1 回 (約 1.8 秒) をかけ直していた)
-        let nfree = (0..n).filter(|&j| prob.col_lo[j] < prob.col_up[j]).count() + fix.len();
+        // 固定が 1 本でも残っていればかけ直す (少ない固定は上で `ENOMOTO_T_MIP_DOMCOL_MIN_FRAC` が捨てている)
         // INTSING の `h`: 保留していた (状態 1) なら解き放ち (状態 2)、消す候補があったなら固定が少なくてもかけ直して、そこで消す
         let intsing_release = crate::presolve::colsingleton::INTSING_HOLD.with(|h| h.get()) == 1 && {
             crate::presolve::colsingleton::INTSING_HOLD.with(|h| h.set(2));
@@ -9351,9 +9386,8 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
             held > 0
         };
         let represolve = match domcol_all() {
-            Some('r') => !fix.is_empty(),
-            Some(_) => false,
-            None => !fix.is_empty() && fix.len() as f64 >= tunable!("ENOMOTO_T_MIP_DOMCOL_REPRESOLVE_FRAC", crate::noconst_pre::or(crate::noconst_pre::Np::DomRep, 0.0, 0.05), f64) * nfree as f64,
+            Some('f') => false,
+            _ => !fix.is_empty(),
         };
         if intsing_release || represolve {
             DOMCOL_REPRESOLVING.with(|f| f.set(true));
@@ -10351,23 +10385,13 @@ fn prr_early_return(prob: MipProblem, postsolve: Vec<crate::presolve::PostsolveS
     Some(Presolved::Reduced { prob, postsolve, scaling })
 }
 
-/// `ENOMOTO_MIP_PRR_SMALLER` (2026-12-23 に既定で入、`=0`・`off` で前の形 (行が `PRR_MIN_ROW_FRAC` の割合より減らなければ捨てる)。
-/// 利用者の承認・HEAD5 の依頼、analysis/dynparam_20261223/prrepeat.md の 5 節): かけ直した前処理の結果を、行が
-/// `PRR_MIN_ROW_FRAC` の割合より減ったかでなく、問題が小さくなったか (行・列・非零のどれも増えず、どれかが減った) で採る。
+/// かけ直した前処理の結果 `p2` を捨てるか (元の問題 `p`): 問題が小さくなっていなければ (行・列・非零のどれかが増えたか、どれも減らなければ) 捨てる。
 /// かけ直しの手間はもう払った後なので、小さくなった問題を捨てる理由は道筋の害 (prr_harm_20261106 の drayage-25-23) だけだった。
-/// 捨てると、かけ直しの中のプロービングが得た固定・締め・含意も捨てる (30n20b8 で LCG が閉じるまでの矛盾が 6.5 倍、5.5 節)。
-/// 8 問 × 種 1〜3: 1T 0.853・4T 0.909、P58 に直して 1T 0.978・4T 0.987
-fn prr_smaller() -> bool {
-    !matches!(env_str!("ENOMOTO_MIP_PRR_SMALLER"), Some("0") | Some("off"))
-}
-
-/// かけ直した結果 `p2` を捨てるか (元の問題 `p`)。既定は行の減りが `min_frac` の割合未満なら捨てる。[`prr_smaller`] なら小さくなっていなければ捨てる
-fn prr_discard(p: &MipProblem, p2: &MipProblem, min_frac: f64) -> bool {
-    if prr_smaller() {
-        !(p2.m <= p.m && p2.n <= p.n && p2.nnz <= p.nnz && (p2.m < p.m || p2.n < p.n || p2.nnz < p.nnz))
-    } else {
-        (p.m as f64 - p2.m as f64) < min_frac * p.m as f64
-    }
+/// 捨てると、かけ直しの中のプロービングが得た固定・締め・含意も捨てる (30n20b8 で LCG が閉じるまでの矛盾が 6.5 倍、
+/// analysis/dynparam_20261223/prrepeat.md の 5.5 節)。行の減りの割合 (`PRR_MIN_ROW_FRAC` 0.1) で決める前の形と、それに戻す
+/// `ENOMOTO_MIP_PRR_SMALLER=0` は 2026-12-24 に消した (analysis/noconst_20261224)
+fn prr_discard(p: &MipProblem, p2: &MipProblem) -> bool {
+    !(p2.m <= p.m && p2.n <= p.n && p2.nnz <= p.nnz && (p2.m < p.m || p2.n < p.n || p2.nnz < p.nnz))
 }
 
 /// プロービングの後の前処理のかけ直し (試作、`ENOMOTO_MIP_PROBE_REPRESOLVE` で使う。既定では使わない): プロービングが
@@ -10388,7 +10412,7 @@ fn represolve_after_probe(prob: MipProblem, mut postsolve: Vec<crate::presolve::
     // 1 周の変更が列の数のその割合より少なければやめる) と同じ形で、その周のプロービングの固定と締め付けが列の数の 0.0008 倍に届かなければやめる
     let mut tight = prr_tight_mode().is_some() && !submip && !PRESOLVE_IN_SUBMIP.with(|f| f.get());
     // `ENOMOTO_MIP_PRR_TIGHT=o` (analysis/rootbound_20261126 の 6 節): 締め付けだけで固定の無い周にだけ PRR_TIGHT の規則 (回数の上限・行の減り方の
-    // 判定を使わない) を使い、固定のある周は既定の規則 (`PRR_MIN_FIXED`・`PRR_MIN_ROW_FRAC`・`PROBE_REPRESOLVE_MAX`) のままにする。
+    // 判定を使わない) を使い、固定のある周は既定の規則 (`PRR_MIN_FIXED`・`PROBE_REPRESOLVE_MAX`) のままにする。
     // `=1` は固定のある周でも行の減り方の判定を外すので、misc07・dcmulti・nw04 (締め付け 0 本) の道筋まで変わっていた。
     // 2026-11-27 に `o` を既定にした (P で 1 スレッド 1.001・4 スレッド 1.013、istanbul-no-cutoff の根 107.7 -> 143.4)
     if tight && prr_tight_mode() == Some("o") && !submip {
@@ -10460,36 +10484,32 @@ fn represolve_after_probe(prob: MipProblem, mut postsolve: Vec<crate::presolve::
     if verbose {
         eprintln!("MIP: presolve again after probing (round {})", depth + 1);
     }
-    // かけ直しが行を `ENOMOTO_T_MIP_PRR_MIN_ROW_FRAC` (既定 0.1) の割合より減らさなければ、かけ直した結果を捨てて元の問題を使う
-    // (かけ直さない既定と同じ問題になる。0 なら減り方を見ない)。drayage-25-23 はかけ直しが行を 752 -> 732 (2.7%)・列を 1 本しか
-    // 減らさないのに、根の LP の解がずれて根の clique のサブ MIP が解を出さなくなり、根の被約費用の固定が再スタートの閾値に届かずに
-    // 6 秒 -> 13〜60 秒になっていた。かけ直しが効く momentum1・traininstance6 は行を 38〜43% 減らす (analysis/prr_harm_20261106.md)。
-    // 捨てるときは、かけ直しの中のプロービングが置いた同値な組を元に戻す
-    let min_frac = if tight { 0.0 } else { tunable!("ENOMOTO_T_MIP_PRR_MIN_ROW_FRAC", 0.1, f64) };
-    let saved_equiv = (min_frac > 0.0).then(|| PROBE_EQUIV.with(|e| e.borrow().clone()));
+    // かけ直した結果が小さくなっていなければ捨てて元の問題を使う ([`prr_discard`])。捨てるときは、かけ直しの中のプロービングが置いた
+    // 同値な組を元に戻す
+    let saved_equiv = PROBE_EQUIV.with(|e| e.borrow().clone());
     // 試作 `ENOMOTO_MIP_FMELIM` の段 3 (analysis/fmelim_20261211 の 7 節): FM 消去が列を消した解きでは、PRR_PRECHECK を使う
     // (かけ直しの中の前処理がプロービングの前に行を 1 割減らしていなければ、中のプロービングを省く)。satellites2 では FM が 0-1 列どうしを
     // 直接つなぐ行を作り、探査が同値の組と締めを見つけてかけ直すが、行が 3.5% しか減らず結果を捨てていた。`ENOMOTO_MIP_FMELIM_PRECHECK=0` で使わない
     let fm_pc = crate::presolve::fmelim_fired() && env_str!("ENOMOTO_MIP_FMELIM").is_some() && env_str!("ENOMOTO_MIP_FMELIM_PRECHECK").is_none_or(|v| v != "0");
-    let precheck = min_frac > 0.0 && (fm_pc || env_str!("ENOMOTO_MIP_PRR_PRECHECK").is_some_and(|v| v != "0"));
-    let prev_pc = PRR_PRECHECK.with(|c| c.replace(precheck.then_some((depth + 1, prob.m, min_frac))));
+    let precheck = fm_pc || env_str!("ENOMOTO_MIP_PRR_PRECHECK").is_some_and(|v| v != "0");
+    let prev_pc = PRR_PRECHECK.with(|c| c.replace(precheck.then(|| (depth + 1, prob.m, tunable!("ENOMOTO_T_MIP_PRR_PRECHECK_FRAC", 0.1, f64)))));
     let pm_m0 = premarg::now();
     PM_REPRESOLVE.with(|c| c.borrow_mut().push(pm_m0));
     let prr_t0 = (dyncount::on() && !submip).then(std::time::Instant::now);
     let r = presolve_mip_depth(&prob, verbose, submip, None, depth + 1);
     PM_REPRESOLVE.with(|c| c.borrow_mut().pop());
     // 診断 `ENOMOTO_MIP_DYNCOUNT=1` (試作 L、analysis/dynparam_20261223/prrepeat.md): かけ直し 1 回の行・列・非零の減りと手間・秒、
-    // 結果を採ったか (行の減りが `min_frac` 以上か) を 1 行出す。数えて出すだけで道筋・手間の時計は変えない
+    // 結果を採ったかを 1 行出す。数えて出すだけで道筋・手間の時計は変えない
     if let Some(t0) = prr_t0 {
         let (m2, n2, z2, st) = match &r {
-            Some(Presolved::Reduced { prob: p2, .. }) => (p2.m, p2.n, p2.nnz, if prr_discard(&prob, p2, min_frac) { "discard" } else { "use" }),
+            Some(Presolved::Reduced { prob: p2, .. }) => (p2.m, p2.n, p2.nnz, if prr_discard(&prob, p2) { "discard" } else { "use" }),
             Some(Presolved::Infeasible) => (0, 0, 0, "infeasible"),
             None => (prob.m, prob.n, prob.nnz, "none"),
         };
         eprintln!(
-            "PRRDIAG depth={} m={}->{} n={}->{} nnz={}->{} frac={:.4} ticks={:.4e} secs={:.3} total_ticks={:.4e} min_frac={} {}",
+            "PRRDIAG depth={} m={}->{} n={}->{} nnz={}->{} frac={:.4} ticks={:.4e} secs={:.3} total_ticks={:.4e} {}",
             depth + 1, prob.m, m2, prob.n, n2, prob.nnz, z2, if prob.m > 0 { (prob.m as f64 - m2 as f64) / prob.m as f64 } else { 0.0 },
-            premarg_cost(pm_m0), t0.elapsed().as_secs_f64(), crate::ticks::total(), min_frac, st
+            premarg_cost(pm_m0), t0.elapsed().as_secs_f64(), crate::ticks::total(), st
         );
     }
     if premarg::is_on() {
@@ -10500,16 +10520,12 @@ fn represolve_after_probe(prob: MipProblem, mut postsolve: Vec<crate::presolve::
         premarg::record("represolve", premarg_cost(pm_m0), prob.nnz.saturating_sub(nz2) as f64);
     }
     PRR_PRECHECK.with(|c| c.set(prev_pc));
-    if let (Some(eq), Some(Presolved::Reduced { prob: prob2, .. })) = (&saved_equiv, &r) {
-        if prr_discard(&prob, prob2, min_frac) {
+    if let Some(Presolved::Reduced { prob: prob2, .. }) = &r {
+        if prr_discard(&prob, prob2) {
             if verbose {
-                if prr_smaller() {
-                    eprintln!("MIP: presolve again after probing: rows {} -> {}, columns {} -> {}, nonzeros {} -> {} (not smaller), the result is not used (ENOMOTO_MIP_PRR_SMALLER)", prob.m, prob2.m, prob.n, prob2.n, prob.nnz, prob2.nnz);
-                } else {
-                    eprintln!("MIP: presolve again after probing: rows {} -> {} (less than {:.0}% fewer), the result is not used", prob.m, prob2.m, 100.0 * min_frac);
-                }
+                eprintln!("MIP: presolve again after probing: rows {} -> {}, columns {} -> {}, nonzeros {} -> {} (not smaller), the result is not used", prob.m, prob2.m, prob.n, prob2.n, prob.nnz, prob2.nnz);
             }
-            PROBE_EQUIV.with(|e| *e.borrow_mut() = eq.clone());
+            PROBE_EQUIV.with(|e| *e.borrow_mut() = saved_equiv);
             return Some(Presolved::Reduced { prob, postsolve, scaling });
         }
     }
@@ -13580,7 +13596,7 @@ fn diag_costshift(prob: &MipProblem, base: usize) {
 
 /// 試作 `ENOMOTO_MIP_DOMCOL_ALL` (既定では使わない。analysis/cpsatpre_20261202 5 節): 支配される 0-1 列の固定を、固定が自由な列の
 /// `ENOMOTO_T_MIP_DOMCOL_MIN_FRAC` (0.1) に満たなくても捨てずに使う (CP-SAT の DetectDominanceRelations は閾値なしで固定する)。
-/// 固定の後の前処理のかけ直しも割合 (`ENOMOTO_T_MIP_DOMCOL_REPRESOLVE_FRAC`) で決めない: `r` (`1` も同じ) は固定が 1 本でもあればかけ直す、
+/// `r` (`1` も同じ) は固定が 1 本でもあればかけ直す、
 /// `f` はかけ直さずに境界だけ固定する (手間は見つける仕事だけ)。
 pub(crate) fn domcol_all() -> Option<char> {
     match env_str!("ENOMOTO_MIP_DOMCOL_ALL") {

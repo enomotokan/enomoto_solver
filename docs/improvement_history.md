@@ -14917,3 +14917,14 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 確かめ (12 節): check_default は既定・`=0` とも 6 問一致 (基準は変えない)。fuzz 一式 1T・4T は 15 本ずつ rc 0・bad 0。lp_fuzz bad 0。
   lp_fuzz_wide は既定・`=0` で同じ (mip の 1 問は前から)。1T の決定性は 8 問で 2 回とも同じ、`=0` は前の先端とノード数が一致。
 - 戻すとき: `ENOMOTO_T_DUAL_TOL_NOISE=0`。試作のときは、未設定が前の形だった (README 9〜11 節の def の腕)。
+
+## 2026-12-24: 効いていない決め打ちの値を 3 つ消す (`LIFTSPP_ROWLEN`・`PRR_MIN_ROW_FRAC`・`DOMCOL_REPRESOLVE_FRAC`。HEAD5 の依頼)
+
+- 消したもの (既定の道筋は変わらない見込み):
+  - `ENOMOTO_T_MIP_LIFTSPP_ROWLEN` (64): 集合詰めの行の持ち上げで、伝播に使う行の長さの上限。上限なしにした。
+  - `ENOMOTO_T_MIP_PRR_MIN_ROW_FRAC` (0.1): `PRR_SMALLER` の既定化で採否の判定に使われなくなっていた。この値で決める前の形に戻す `ENOMOTO_MIP_PRR_SMALLER=0` も一緒に消した。
+    同値の組を写す条件 (`min_frac > 0`) は、いつも写す形にした。既定では使わない試作 `PRR_PRECHECK` は自分の値 `ENOMOTO_T_MIP_PRR_PRECHECK_FRAC` (0.1) を持つ。
+  - `ENOMOTO_T_MIP_DOMCOL_REPRESOLVE_FRAC` (0.05): `DOMCOL_MIN_FRAC` (0.1) が先に少ない固定を捨てるので、いつも隠れていた。固定が 1 本でも残ればかけ直す。
+- 根拠 (analysis/noconst_20261224/README.md の 3 節): P58 の外の難しい 20 問で、3 つを同時になくした形と既定を 1T で比べた。18 問は道筋が一致。残る 2 問 (cmflsp50-24-8-8・physiciansched3-3) は
+  既定どうしでも同じ所から違うので、一致は確かめられていない。
+- 戻すとき: このコミットを戻す (環境変数で戻す口はない)。
