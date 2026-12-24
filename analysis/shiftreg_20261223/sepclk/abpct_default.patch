@@ -1,0 +1,22 @@
+diff --git a/src/mip/separation.rs b/src/mip/separation.rs
+index 521f62f2f2..59b9e8a0e5 100644
+--- a/src/mip/separation.rs
++++ b/src/mip/separation.rs
+@@ -409,7 +409,7 @@ thread_local! {
+ ///   払わなくてもよい手間なので、本数の粒 (1 本) より小さい手間の差では続けない)。どちらも 0 本なら今までと同じ keep
+ /// - `b`: 面の頂点・今の頂点の手間に、分離の並列の部分で作業のスレッドが使った手間 ([`SEP_PAR_TICKS`]) も足す (4T でも割り振りによらない)
+ fn faceeff2(ch: char) -> bool {
+-    env_str!("ENOMOTO_MIP_FACEEFF2").is_some_and(|v| v.contains(ch))
++    env_str!("ENOMOTO_MIP_FACEEFF2").unwrap_or("ab").contains(ch)
+ }
+ 
+ /// 試作 `ENOMOTO_MIP_SEPCLK=<文字の並び>` (既定では使わない。analysis/shiftreg_20261223 の 15 節): [`faceeff_clock`] の `b` と同じく、根の分離の並列の部分で
+@@ -418,7 +418,7 @@ fn faceeff2(ch: char) -> bool {
+ /// - `c`: 根のカットのループの CPU の上限 (`cap_clock` が手間の秒のとき、`ENOMOTO_MIP_TICKS` の `w`)
+ /// - `t`: 木の深さの見積もりに渡す根のカットの手間 (`treedepth::root_cuts`)
+ fn sepclk(ch: char) -> bool {
+-    env_str!("ENOMOTO_MIP_SEPCLK").is_some_and(|v| v.contains(ch))
++    env_str!("ENOMOTO_MIP_SEPCLK").unwrap_or("pct").contains(ch)
+ }
+ 
+ fn sep_par_ticks() -> f64 {
