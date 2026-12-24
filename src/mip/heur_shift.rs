@@ -278,7 +278,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut delta = vec![0.0f64; p.m];
         let mut touched: Vec<usize> = Vec::new();
         let mut seen = vec![false; p.n];
-        let max_cands = tunable!("ENOMOTO_T_MIP_TWOOPT_CANDS", 256, usize);
+        let max_cands = tunable!("ENOMOTO_T_MIP_TWOOPT_CANDS", crate::noconst_pre::or(crate::noconst_pre::Np::ToCand, 1_000_000, 256), usize);
         let mut improved = false;
         // 診断 `ENOMOTO_MIP_DYNCOUNT` 用: 改善のあった巡の数
         let mut n_pass = 0usize;

@@ -1,0 +1,174 @@
+== ex10 base
+PROF_PHASES_EXT wall=183373.808ms iters=21998 (8335.9us/iter) accounted=99.5% of wall refactor_count=76 (verify=0 try_update=0 bump=0 drift=1 d_drift=0 illcond=0 max_updates=0 infeas_check=0 clock=75) max_update_streak=369
+  dse_ftran(unfused)=0.0us/iter chuzc1_heap=1.7us/iter
+  avg_bfrt_flips/iter=0.116 avg_infeasible_pool/iter=20651.3
+  xb_alpha_nnz/iter=49065.0 xb_flip_nnz/iter=3633.8 xb_list_used=4.4% chuzr_heap_used=4.4%
+  pivot_order_reuse: attempts=41 accepted=23 (56.1%) attempt_time=3715.091ms row_repicks=28712 fail(singular=0 fill=18) backoff_skips=36 nnz_reuse_avg=285026 nnz_full_avg=233701
+  lu_dense_switch: count=0 rows=0
+  density_gate_ftrans=21850 final_expected_density col_aq=0.899 bfrt=0.441
+  btran_l scatter=22077 gather=0
+  btran_path no_hyper=286 u_abort=0 dense_reta=0 hyper_ok=21711 l_abort=0 calls=21997 avg_density=0.03847 avg_result=0.03852
+  pivot_search steps=3335396 search_limit_hits=80118 (2.4%) candidates=10327285 (avg 3.10/step) scan=900.118ms
+  col_max_abs rescan_entries=15903286 pivot_threshold=0.25 (escalations=0)
+  m_exit(q_was_m)=0 harris_window_m_miss=0 m_enter_via_flip=0
+  degenerate_pivots=20428 (92.9% of iters) avg_harris_window_size=1.263
+  pool_grew=10882 (49.5%) pool_shrank=11060 (50.3%) pool_same=55 (0.3%)
+  dse_rel_err: checked=0 <1%=0.0% <10%=0.0% <100%=0.0% >=100%=0.0%
+  btran(rho_p)         19103.206ms   10.4% of wall  868.407us/iter
+  price                18698.246ms   10.2% of wall  849.998us/iter
+  chuzr                23953.682ms   13.1% of wall  1088.903us/iter
+  chuzc1               7663.341ms    4.2% of wall  348.365us/iter
+  bfrt                  553.023ms    0.3% of wall  25.140us/iter
+  ftran                57614.685ms   31.4% of wall  2619.087us/iter
+  xb_update            30504.237ms   16.6% of wall  1386.682us/iter
+  dse_update           5893.861ms    3.2% of wall  267.927us/iter
+  dual_update          3138.609ms    1.7% of wall  142.677us/iter
+  ft_update            5286.028ms    2.9% of wall  240.296us/iter
+  refactor             10014.435ms    5.5% of wall  455.243us/iter
+PROF_HANDOFF run_phase=174.667ms ok=true
+T 184.61954642199998 99.99999999999999
+== ex10 new
+PROF_PHASES_EXT wall=182397.625ms iters=21998 (8291.6us/iter) accounted=99.5% of wall refactor_count=76 (verify=0 try_update=0 bump=0 drift=1 d_drift=0 illcond=0 max_updates=0 infeas_check=0 clock=75) max_update_streak=369
+  dse_ftran(unfused)=0.0us/iter chuzc1_heap=1.6us/iter
+  avg_bfrt_flips/iter=0.116 avg_infeasible_pool/iter=20651.3
+  xb_alpha_nnz/iter=49065.0 xb_flip_nnz/iter=3633.8 xb_list_used=5.2% chuzr_heap_used=5.3%
+  pivot_order_reuse: attempts=41 accepted=23 (56.1%) attempt_time=3691.810ms row_repicks=28712 fail(singular=0 fill=18) backoff_skips=36 nnz_reuse_avg=285026 nnz_full_avg=233701
+  lu_dense_switch: count=0 rows=0
+  density_gate_ftrans=21850 final_expected_density col_aq=0.899 bfrt=0.441
+  btran_l scatter=22077 gather=0
+  btran_path no_hyper=286 u_abort=0 dense_reta=0 hyper_ok=21711 l_abort=0 calls=21997 avg_density=0.03847 avg_result=0.03852
+  pivot_search steps=3335396 search_limit_hits=80118 (2.4%) candidates=10327285 (avg 3.10/step) scan=892.674ms
+  col_max_abs rescan_entries=15903286 pivot_threshold=0.25 (escalations=0)
+  m_exit(q_was_m)=0 harris_window_m_miss=0 m_enter_via_flip=0
+  degenerate_pivots=20428 (92.9% of iters) avg_harris_window_size=1.263
+  pool_grew=10882 (49.5%) pool_shrank=11060 (50.3%) pool_same=55 (0.3%)
+  dse_rel_err: checked=0 <1%=0.0% <10%=0.0% <100%=0.0% >=100%=0.0%
+  btran(rho_p)         19012.234ms   10.4% of wall  864.271us/iter
+  price                18696.494ms   10.3% of wall  849.918us/iter
+  chuzr                24305.718ms   13.3% of wall  1104.906us/iter
+  chuzc1               7752.661ms    4.3% of wall  352.426us/iter
+  bfrt                  530.834ms    0.3% of wall  24.131us/iter
+  ftran                56576.617ms   31.0% of wall  2571.898us/iter
+  xb_update            30277.102ms   16.6% of wall  1376.357us/iter
+  dse_update           5843.083ms    3.2% of wall  265.619us/iter
+  dual_update          3040.258ms    1.7% of wall  138.206us/iter
+  ft_update            5446.193ms    3.0% of wall  247.577us/iter
+  refactor             9929.180ms    5.4% of wall  451.367us/iter
+PROF_HANDOFF run_phase=195.582ms ok=true
+T 183.70938896900043 99.99999999999999
+== square41 base
+PROF_PHASES_EXT wall=101480.798ms iters=9533 (10645.2us/iter) accounted=98.6% of wall refactor_count=28 (verify=1 try_update=1 bump=0 drift=10 d_drift=0 illcond=0 max_updates=0 infeas_check=0 clock=16) max_update_streak=1179
+  dse_ftran(unfused)=0.0us/iter chuzc1_heap=130.3us/iter
+  avg_bfrt_flips/iter=0.148 avg_infeasible_pool/iter=698.2
+  xb_alpha_nnz/iter=1666.4 xb_flip_nnz/iter=194.3 xb_list_used=0.7% chuzr_heap_used=0.6%
+  pivot_order_reuse: attempts=0 accepted=0 (0.0%) attempt_time=0.000ms row_repicks=0 fail(singular=0 fill=0) backoff_skips=0 nnz_reuse_avg=0 nnz_full_avg=168552
+  lu_dense_switch: count=0 rows=0
+  density_gate_ftrans=10105 final_expected_density col_aq=0.948 bfrt=0.467
+  btran_l scatter=366 gather=9217
+  btran_path no_hyper=9384 u_abort=0 dense_reta=0 hyper_ok=148 l_abort=0 calls=9532 avg_density=0.09777 avg_result=0.09798
+  pivot_search steps=48603 search_limit_hits=12600 (25.9%) candidates=1346212 (avg 27.70/step) scan=2768.153ms
+  col_max_abs rescan_entries=29533046 pivot_threshold=0.25 (escalations=0)
+  m_exit(q_was_m)=0 harris_window_m_miss=0 m_enter_via_flip=0
+  degenerate_pivots=10 (0.1% of iters) avg_harris_window_size=1.021
+  pool_grew=4291 (45.0%) pool_shrank=5016 (52.6%) pool_same=225 (2.4%)
+  dse_rel_err: checked=0 <1%=0.0% <10%=0.0% <100%=0.0% >=100%=0.0%
+  btran(rho_p)         5761.212ms    5.7% of wall  604.344us/iter
+  price                67923.445ms   66.9% of wall  7125.086us/iter
+  chuzr                 251.052ms    0.2% of wall  26.335us/iter
+  chuzc1               5923.480ms    5.8% of wall  621.366us/iter
+  bfrt                   32.430ms    0.0% of wall  3.402us/iter
+  ftran                9752.717ms    9.6% of wall  1023.048us/iter
+  xb_update             469.411ms    0.5% of wall  49.241us/iter
+  dse_update             82.851ms    0.1% of wall  8.691us/iter
+  dual_update           870.275ms    0.9% of wall  91.291us/iter
+  ft_update            1701.324ms    1.7% of wall  178.467us/iter
+  refactor             7321.001ms    7.2% of wall  767.964us/iter
+PROF_HANDOFF run_phase=718.905ms ok=true
+PROF_HANDOFF run_phase=619.860ms ok=true
+T 108.31872988000396 8.839612486544569
+== square41 new
+PROF_PHASES_EXT wall=101085.359ms iters=9533 (10603.7us/iter) accounted=98.6% of wall refactor_count=28 (verify=1 try_update=1 bump=0 drift=10 d_drift=0 illcond=0 max_updates=0 infeas_check=0 clock=16) max_update_streak=1179
+  dse_ftran(unfused)=0.0us/iter chuzc1_heap=127.7us/iter
+  avg_bfrt_flips/iter=0.148 avg_infeasible_pool/iter=698.2
+  xb_alpha_nnz/iter=1666.4 xb_flip_nnz/iter=194.3 xb_list_used=0.8% chuzr_heap_used=0.6%
+  pivot_order_reuse: attempts=0 accepted=0 (0.0%) attempt_time=0.000ms row_repicks=0 fail(singular=0 fill=0) backoff_skips=0 nnz_reuse_avg=0 nnz_full_avg=168552
+  lu_dense_switch: count=0 rows=0
+  density_gate_ftrans=10105 final_expected_density col_aq=0.948 bfrt=0.467
+  btran_l scatter=366 gather=9217
+  btran_path no_hyper=9384 u_abort=0 dense_reta=0 hyper_ok=148 l_abort=0 calls=9532 avg_density=0.09777 avg_result=0.09798
+  pivot_search steps=48603 search_limit_hits=12600 (25.9%) candidates=1346212 (avg 27.70/step) scan=2661.014ms
+  col_max_abs rescan_entries=29533046 pivot_threshold=0.25 (escalations=0)
+  m_exit(q_was_m)=0 harris_window_m_miss=0 m_enter_via_flip=0
+  degenerate_pivots=10 (0.1% of iters) avg_harris_window_size=1.021
+  pool_grew=4291 (45.0%) pool_shrank=5016 (52.6%) pool_same=225 (2.4%)
+  dse_rel_err: checked=0 <1%=0.0% <10%=0.0% <100%=0.0% >=100%=0.0%
+  btran(rho_p)         5787.248ms    5.7% of wall  607.075us/iter
+  price                67748.157ms   67.0% of wall  7106.699us/iter
+  chuzr                 247.905ms    0.2% of wall  26.005us/iter
+  chuzc1               5831.117ms    5.8% of wall  611.677us/iter
+  bfrt                   35.425ms    0.0% of wall  3.716us/iter
+  ftran                9685.816ms    9.6% of wall  1016.030us/iter
+  xb_update             467.748ms    0.5% of wall  49.066us/iter
+  dse_update             81.601ms    0.1% of wall  8.560us/iter
+  dual_update           881.156ms    0.9% of wall  92.432us/iter
+  ft_update            1756.277ms    1.7% of wall  184.231us/iter
+  refactor             7172.197ms    7.1% of wall  752.355us/iter
+PROF_HANDOFF run_phase=771.734ms ok=true
+PROF_HANDOFF run_phase=683.179ms ok=true
+T 108.02871931699337 8.839612486544569
+== nug08-3rd base
+PROF_PHASES_EXT wall=544044.918ms iters=40359 (13480.1us/iter) accounted=99.7% of wall refactor_count=128 (verify=0 try_update=0 bump=0 drift=10 d_drift=0 illcond=0 max_updates=0 infeas_check=0 clock=118) max_update_streak=444
+  dse_ftran(unfused)=0.0us/iter chuzc1_heap=1.8us/iter
+  avg_bfrt_flips/iter=0.642 avg_infeasible_pool/iter=10499.0
+  xb_alpha_nnz/iter=16167.7 xb_flip_nnz/iter=7126.7 xb_list_used=5.9% chuzr_heap_used=5.9%
+  pivot_order_reuse: attempts=16 accepted=9 (56.2%) attempt_time=620.526ms row_repicks=6399 fail(singular=0 fill=7) backoff_skips=50 nnz_reuse_avg=52011 nnz_full_avg=1315475
+  lu_dense_switch: count=74 rows=102848
+  density_gate_ftrans=51446 final_expected_density col_aq=0.966 bfrt=0.470
+  btran_l scatter=15546 gather=24959
+  btran_path no_hyper=34971 u_abort=0 dense_reta=0 hyper_ok=4618 l_abort=769 calls=40358 avg_density=0.08158 avg_result=0.08163
+  pivot_search steps=2244784 search_limit_hits=758982 (33.8%) candidates=53566846 (avg 23.86/step) scan=23275.658ms
+  col_max_abs rescan_entries=125978701 pivot_threshold=0.25 (escalations=0)
+  m_exit(q_was_m)=0 harris_window_m_miss=0 m_enter_via_flip=0
+  degenerate_pivots=2 (0.0% of iters) avg_harris_window_size=1.009
+  pool_grew=19753 (48.9%) pool_shrank=20380 (50.5%) pool_same=225 (0.6%)
+  dse_rel_err: checked=0 <1%=0.0% <10%=0.0% <100%=0.0% >=100%=0.0%
+  btran(rho_p)         149768.320ms   27.5% of wall  3710.903us/iter
+  price                19226.803ms    3.5% of wall  476.394us/iter
+  chuzr                18810.668ms    3.5% of wall  466.084us/iter
+  chuzc1               8318.838ms    1.5% of wall  206.121us/iter
+  bfrt                 1099.885ms    0.2% of wall  27.253us/iter
+  ftran                213037.678ms   39.2% of wall  5278.567us/iter
+  xb_update            21799.205ms    4.0% of wall  540.132us/iter
+  dse_update           3644.688ms    0.7% of wall  90.307us/iter
+  dual_update          3234.623ms    0.6% of wall  80.146us/iter
+  ft_update            9959.508ms    1.8% of wall  246.773us/iter
+  refactor             93490.032ms   17.2% of wall  2316.461us/iter
+T 544.2138442819996 214.00000000040058
+== nug08-3rd new
+PROF_PHASES_EXT wall=549370.731ms iters=41485 (13242.6us/iter) accounted=99.7% of wall refactor_count=128 (verify=0 try_update=0 bump=0 drift=13 d_drift=0 illcond=0 max_updates=0 infeas_check=0 clock=115) max_update_streak=499
+  dse_ftran(unfused)=0.0us/iter chuzc1_heap=1.7us/iter
+  avg_bfrt_flips/iter=0.592 avg_infeasible_pool/iter=9956.6
+  xb_alpha_nnz/iter=16236.9 xb_flip_nnz/iter=6444.8 xb_list_used=6.5% chuzr_heap_used=6.5%
+  pivot_order_reuse: attempts=17 accepted=10 (58.8%) attempt_time=825.616ms row_repicks=6925 fail(singular=0 fill=7) backoff_skips=50 nnz_reuse_avg=51246 nnz_full_avg=1300263
+  lu_dense_switch: count=75 rows=102240
+  density_gate_ftrans=51761 final_expected_density col_aq=0.962 bfrt=0.469
+  btran_l scatter=15276 gather=26356
+  btran_path no_hyper=35711 u_abort=0 dense_reta=0 hyper_ok=4950 l_abort=823 calls=41484 avg_density=0.08249 avg_result=0.08254
+  pivot_search steps=2225664 search_limit_hits=764214 (34.3%) candidates=53919627 (avg 24.23/step) scan=24669.216ms
+  col_max_abs rescan_entries=135307557 pivot_threshold=0.25 (escalations=0)
+  m_exit(q_was_m)=0 harris_window_m_miss=0 m_enter_via_flip=0
+  degenerate_pivots=2 (0.0% of iters) avg_harris_window_size=1.010
+  pool_grew=20271 (48.9%) pool_shrank=20956 (50.5%) pool_same=257 (0.6%)
+  dse_rel_err: checked=0 <1%=0.0% <10%=0.0% <100%=0.0% >=100%=0.0%
+  btran(rho_p)         152078.643ms   27.7% of wall  3665.871us/iter
+  price                18114.432ms    3.3% of wall  436.650us/iter
+  chuzr                19350.874ms    3.5% of wall  466.455us/iter
+  chuzc1               8512.713ms    1.5% of wall  205.200us/iter
+  bfrt                  980.762ms    0.2% of wall  23.641us/iter
+  ftran                215132.372ms   39.2% of wall  5185.787us/iter
+  xb_update            22199.656ms    4.0% of wall  535.125us/iter
+  dse_update           3733.297ms    0.7% of wall  89.991us/iter
+  dual_update          3322.426ms    0.6% of wall  80.087us/iter
+  ft_update            10399.018ms    1.9% of wall  250.669us/iter
+  refactor             93817.922ms   17.1% of wall  2261.490us/iter
+T 549.5345046720031 214.00000000039657
