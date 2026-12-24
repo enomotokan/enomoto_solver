@@ -4047,6 +4047,49 @@ impl TwoStageLp {
         Some(st)
     }
 
+    /// 試作 `ENOMOTO_MIP_ROOTLP_CRASH=1` (analysis/rootlp_20261224): 1 つの行にしか出ない列を、その行の基底に入れた始めの基底を置く
+    /// (ほかの行はスラック)。固定費用の行 `x <= u y` (y は費用が正で、この行にしか出ない) では LP の最適解で行が張り付いて `y = x / u` になる
+    /// ので、HiGHS の LP の前処理が y を代入で消すのと同じ形になる。行の双対 `c_j / a_ij` の符号が行の向きに合う列だけを使い、候補が複数なら
+    /// 比の絶対値が最小の列にする (同じ行のほかの候補の被約費用が負にならない)。戻り値は基底に入れた列の数 (0 なら何もしない)
+    pub fn crash_singletons(&mut self) -> usize {
+        let (n, m) = (self.n, self.rows.len());
+        let mut cnt = vec![0u32; n];
+        for r in &self.rows {
+            for &(j, _) in r.iter() {
+                cnt[j] = cnt[j].saturating_add(1);
+            }
+        }
+        let mut k = 0;
+        let b: Vec<usize> = (0..m)
+            .map(|i| {
+                let su = self.std.ub[n + i];
+                let mut best: Option<(f64, usize)> = None;
+                for &(j, a) in self.rows[i].iter() {
+                    let c = self.std.c[j];
+                    if cnt[j] != 1 || c == 0.0 || a == 0.0 || self.std.lb[j] >= self.std.ub[j] {
+                        continue;
+                    }
+                    // 標準形の行 σ a x + s = b。不等式 (s >= 0 が動ける) は、s を 0 に置いて双対実行可能になる向き (双対 <= 0) だけ
+                    let pi = c / (self.sigma[i] * a);
+                    if su > 0.0 && pi > 0.0 {
+                        continue;
+                    }
+                    if best.is_none_or(|(v, _)| pi.abs() < v) {
+                        best = Some((pi.abs(), j));
+                    }
+                }
+                best.map_or(n + i, |(_, j)| {
+                    k += 1;
+                    j
+                })
+            })
+            .collect();
+        if k > 0 {
+            self.set_basis_cols(&b, None);
+        }
+        k
+    }
+
     /// 試作 `ENOMOTO_MIP_ROOTLP_PRESOLVE=d` (analysis/highsonly_20261123): 元の空間の最適解 `xo` と元の行の双対 `pi` (LP の符号:
     /// 被約費用 `c - A^T pi`。LP の経路で双対の問題を解いて得たもの) を、この LP の標準形の点 (行は `σ_i` 倍) に直して
     /// クロスオーバーに与え ([`super::crossover::XoOptions::given_point`])、得た最適基底を採る ([`Self::adopt_ipm_vertex`])。
