@@ -1204,6 +1204,7 @@ fn mapped(q: &MipProblem, x: &[f64]) -> Option<(f64, Vec<f64>)> {
 
 /// 1 スレッドの `L`: 最初の LCG の回の前に FJ・Local-MIP を短く回す (ROOTFJ p の窓: 0.05 × 時間上限・5 秒まで。最初の解で止める)
 fn pre1t_fj(prob: &MipProblem) {
+    let _tk = crate::mip::tkscan::span("pre1t_fj");
     let Some((tl, t0, verbose, seed)) = LCGX.with(|c| c.borrow_mut().pre1t.take()) else { return };
     if super::heuristics::fj_feas_extend(prob) || prob.n == 0 {
         return;
@@ -1701,25 +1702,6 @@ pub(crate) fn take_presolve_solution() -> Option<Vec<f64>> {
     LCGX.with(|c| c.borrow_mut().best.take())
 }
 
-/// `L`: 前処理の LP による固定 ([`super::lp_probe`]) の打ち切り値 (前処理の今の問題 `prob` の目的値。定数項を含む)。前処理の中で知った最良の解の値
-pub(crate) fn lpprobe_cutoff(prob: &MipProblem) -> Option<f64> {
-    if !has('L') {
-        return None;
-    }
-    if LCGX.with(|c| c.borrow().lpp_off) {
-        return None;
-    }
-    pre_best(prob).map(|(z, _)| z)
-}
-
-/// 試作 `ENOMOTO_MIP_REGPROBE` ([`super::regprobe`]): [`lpprobe_cutoff`] と同じ条件で、前処理の中で知った最良の解 (値は定数項を含む) と解
-pub(crate) fn lpprobe_best(prob: &MipProblem) -> Option<(f64, Vec<f64>)> {
-    if !has('L') || LCGX.with(|c| c.borrow().lpp_off) {
-        return None;
-    }
-    pre_best(prob)
-}
-
 /// `L`: 前処理の終わりに呼ぶ ([`super::solve_problem_inner`])。前処理の LP による固定が打ち切り値 (前処理の中で知った暫定解の値) で
 /// 問題を絞ったときは、その暫定解が答えに残ることを確かめる。打ち切り値は暫定解の値の解を残す非厳密なものだが、残るのが許容誤差
 /// (1e-6) の内でだけ実行可能な点だと、その後の前処理 (より狭い許容誤差) が実行不能と言うことがある (fuzz_tiny の種 1223:
@@ -1757,17 +1739,6 @@ pub(crate) fn presolve_retry(final_prob: Option<&MipProblem>) -> bool {
 /// `L`: 前処理の後の開始解を、前処理で知った暫定解に置き換えるべきか (打ち切り値で絞った前処理をそのまま使うとき。[`presolve_retry`])
 pub(crate) fn must_start() -> bool {
     has('L') && LCGX.with(|c| c.borrow().must_start)
-}
-
-/// `L`: LP による固定が打ち切り値を使えた量を数える (呼んだ回, 打ち切り値で切った子, 被約費用による固定)
-pub(crate) fn lpprobe_count(cut: u64, rc: u64) {
-    LCGX.with(|c| {
-        let mut c = c.borrow_mut();
-        c.lpp_calls += 1;
-        c.lpp_cut += cut;
-        c.lpp_rc += rc;
-        c.lpp_used |= cut + rc > 0;
-    });
 }
 
 thread_local! {

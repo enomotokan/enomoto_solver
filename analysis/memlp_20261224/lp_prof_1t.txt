@@ -1,0 +1,272 @@
+問題 48
+44.30 最大  91.3 LP | neos-1171737 91.3 bppc4-08 81.8 cvs16r128-89 81.3
+40.30 最大  86.7 own | neos-1171737 86.7 cvs16r128-89 78.2 neos-933966 77.6
+ 2.25 最大   6.8 alloc | neos5 6.8 binkar10_1 4.4 pk1 4.3
+ 1.01 最大   2.0 copy | roll3000 2.0 mc11 1.9 ran14x18-disj-8 1.8
+ 0.50 最大   2.0 set | ns1116954 2.0 neos-1456979 1.8 nu25-pr12 1.1
+ 0.20 最大   0.6 fault | neos-827175 0.6 10teams 0.5 physiciansched6-2 0.5
+ 0.02 最大   0.2 hash | physiciansched6-2 0.2 neos8 0.2 neos-4413714-turia 0.2
+
+== 関数
+ 5.14 最大  21.0 src/simplex/slope_intercept_dual.rs <true> | neos-933966 21.0 neos-1171737 15.5 cvs16r128-89 13.8
+ 2.53 最大  34.9 src/simplex/slope_intercept_dual.rs <false> | bppc4-08 34.9 10teams 10.1 eil33-2 9.3
+ 2.63 最大  10.5 src/simplex/lu.rs axpy | neos-1171737 10.5 neos-860300 9.1 cvs16r128-89 7.0
+ 1.41 最大   6.2 src/simplex/lu.rs permute_out (.llvm.17390804021398624222) | ns1116954 6.2 neos-1456979 5.5 neos-1171737 4.9
+ 1.33 最大   5.3 src/simplex/slope_intercept_dual.rs refresh_row | cvs16r128-89 5.3 neos-1171737 5.0 neos-1456979 4.8
+ 0.58 最大   8.2 src/simplex/slope_intercept_dual.rs price_row_dense | blp-ar98 8.2 fast0507 4.9 air05 4.0
+ 0.95 最大   4.2 src/simplex/lu.rs pair_r_u_permute_tracked | qiu 4.2 cvs16r128-89 3.9 neos-1171737 3.5
+ 0.88 最大   2.9 src/simplex/slope_intercept_dual.rs warm_start_basis | eil33-2 2.9 neos-3083819-nubu 2.5 blp-ar98 2.5
+ 0.89 最大   2.1 src/simplex/lu.rs dot | neos5 2.1 qiu 1.9 rout 1.9
+ 0.78 最大   2.2 src/simplex/lu.rs new | mc11 2.2 roll3000 1.8 qiu 1.7
+ 0.56 最大   3.8 src/simplex/slope_intercept_dual.rs lower_bound_from_basis | neos-1171737 3.8 bppc4-08 2.6 30n20b8 2.5
+ 0.56 最大   3.7 src/simplex/lu.rs eliminate | cvs16r128-89 3.7 10teams 2.1 neos-933966 1.7
+ 0.78 最大   1.7 src/simplex/slope_intercept_dual.rs solve_slope_intercept_dual_with | bppc4-08 1.7 neos-1456979 1.4 neos-933966 1.4
+ 0.69 最大   2.3 src/simplex/mip_lp.rs {closure#0}<<{closure#0}> | blp-ar98 2.3 eil33-2 1.8 neos-3083819-nubu 1.8
+ 0.56 最大   2.8 src/simplex/slope_intercept_dual.rs build | eil33-2 2.8 neos-860300 2.1 neos-4413714-turia 1.5
+ 0.64 最大   2.1 src/simplex/lu.rs factorize_flat_markowitz_routed (.llvm.17390804021398624222) | mc11 2.1 10teams 2.0 qiu 1.8
+ 0.61 最大   2.0 src/simplex/slope_intercept_dual.rs chuzc1_filter_one | bppc4-08 2.0 blp-ar98 2.0 fast0507 1.9
+ 0.56 最大   2.2 src/simplex/lu.rs l_transpose_gather_cols | cvs16r128-89 2.2 mas76 1.6 10teams 1.5
+ 0.59 最大   1.9 src/simplex/lu.rs push_scaled_dense | misc07 1.9 assign1-5-8 1.9 neos5 1.8
+ 0.25 最大   3.8 src/simplex/lu.rs factorize_bordered | neos5 3.8 bppc4-08 1.6 neos17 1.5
+ 0.51 最大   1.7 src/simplex/lu.rs seg | qiu 1.7 cvs16r128-89 1.5 mc11 1.3
+ 0.47 最大   2.0 src/simplex/lu.rs <true> | neos-1171737 2.0 cvs16r128-89 1.6 neos-933966 1.5
+ 0.52 最大   1.5 src/simplex/lu.rs push | neos5 1.5 qiu 1.1 neos-1171737 1.1
+ 0.43 最大   2.1 src/simplex/lu.rs find_best_pivot | mc11 2.1 qiu 1.7 cvs16r128-89 1.6
+ 0.34 最大   2.8 src/simplex/lu.rs l_pair_active (.llvm.17390804021398624222) | cvs16r128-89 2.8 neos-933966 1.4 qiu 1.2
+ 0.47 最大   1.7 src/simplex/lu.rs {closure#0}<<{closure#0}> | mc11 1.7 cvs16r128-89 1.6 qiu 1.4
+ 0.39 最大   2.3 src/simplex/lu.rs u_transpose_sweep_track_live | neos-1171737 2.3 cvs16r128-89 1.7 neos-933966 1.6
+ 0.38 最大   2.3 src/simplex/lu.rs u_solve_hyper_queue | mc11 2.3 binkar10_1 1.7 qiu 1.4
+ 0.41 最大   2.1 src/simplex.rs update_after_pivot | neos-1456979 2.1 neos-1171737 2.0 cvs16r128-89 1.3
+ 0.41 最大   1.8 src/simplex/lu.rs l_solve_gp_seeded (.llvm.17390804021398624222) | neos-1456979 1.8 ns1116954 1.4 supportcase10 1.1
+ 0.39 最大   1.9 src/simplex/lu.rs factorize_reusing_order | neos-1171737 1.9 cvs16r128-89 1.5 qiu 1.2
+ 0.42 最大   1.6 src/simplex/slope_intercept_dual.rs nb_value_affine | eil33-2 1.6 nu25-pr12 1.5 h80x6320d 1.2
+ 0.21 最大   2.8 src/simplex/lp_fold.rs build | physiciansched6-2 2.8 nw04 1.5 neos8 1.2
+ 0.33 最大   1.7 src/simplex/mip_lp.rs build_std | eil33-2 1.7 neos-860300 1.3 neos-911970 1.0
+ 0.32 最大   1.5 src/simplex/lu.rs l_active_loop | mc11 1.5 exp-1-500-5-5 1.1 binkar10_1 1.0
+ 0.31 最大   1.5 src/simplex/lu.rs u_transpose_sweep_track | neos5 1.5 assign1-5-8 1.2 misc07 1.1
+ 0.34 最大   0.9 src/simplex/mip_lp.rs solve_inner0 | binkar10_1 0.9 mc11 0.8 nu25-pr12 0.8
+ 0.16 最大   2.3 src/simplex/lp_fold.rs refine_fast | physiciansched6-2 2.3 supportcase10 1.2 neos8 0.9
+ 0.31 最大   1.1 src/simplex/lu.rs {closure#1}<<{closure#0}> | neos-1171737 1.1 neos-933966 0.9 qiu 0.7
+ 0.26 最大   1.5 src/simplex/lu.rs pair_r_u_permute | bppc4-08 1.5 assign1-5-8 1.4 misc07 1.3
+ 0.28 最大   1.2 src/simplex/slope_intercept_dual.rs t_dual::solve_slope_intercept_dual_impl::<false>::{closure#6 | h80x6320d 1.2 nu25-pr12 1.2 binkar10_1 1.1
+ 0.29 最大   1.2 src/simplex/lu.rs MonoMaxQueue> | neos-1456979 1.2 mc11 1.1 neos-933966 1.0
+ 0.30 最大   0.9 src/simplex/basis_kernel.rs factorize_basis | roll3000 0.9 neos-1171737 0.8 neos-1456979 0.7
+ 0.28 最大   1.0 src/simplex.rs keep | cvs16r128-89 1.0 neos-933966 1.0 qiu 0.9
+ 0.08 最大   2.6 src/simplex/slope_intercept_dual.rs price_row_prefetch | neos-4413714-turia 2.6 ns1116954 0.6 supportcase10 0.5
+ 0.21 最大   1.5 src/simplex/slope_intercept_dual.rs polish_with_true_bounds | bppc4-08 1.5 noswot 1.2 neos-911970 0.9
+ 0.22 最大   1.4 src/simplex/slope_intercept_dual.rs fast_finish | nu25-pr12 1.4 neos-3083819-nubu 0.7 qnet1 0.7
+ 0.25 最大   1.1 src/simplex.rs set | cvs16r128-89 1.1 ns1116954 0.9 neos-1171737 0.8
+ 0.27 最大   0.9 src/simplex/slope_intercept_dual.rs compute_rhs_affine | binkar10_1 0.9 neos-3083819-nubu 0.8 mc11 0.8
+ 0.20 最大   1.3 src/simplex/lu.rs sorted_find | cvs16r128-89 1.3 30n20b8 0.8 qiu 0.7
+ 0.19 最大   1.3 src/simplex/slope_intercept_dual.rs swap_entries | neos-860300 1.3 neos-1171737 0.6 bppc4-08 0.6
+ 0.20 最大   1.2 src/simplex/lu.rs remove_slot | misc07 1.2 neos5 1.0 neos-860300 0.8
+ 0.20 最大   1.2 src/simplex/mip_lp.rs reduced_costs_for (.llvm.2772627508935910726) | eil33-2 1.2 mas74 0.6 pk1 0.5
+ 0.20 最大   1.0 src/simplex/slope_intercept_dual.rs residual_norm_affine | neos-1171737 1.0 neos-933966 0.7 cvs16r128-89 0.7
+ 0.21 最大   0.8 src/simplex/lu.rs u_solve_into (.llvm.17390804021398624222) | mc11 0.8 nu25-pr12 0.6 neos-911970 0.5
+ 0.22 最大   0.7 src/simplex/slope_intercept_dual.rs repartition | nu25-pr12 0.7 mas74 0.6 neos5 0.5
+ 0.19 最大   0.9 src/simplex/slope_intercept_dual.rs priced | nu25-pr12 0.9 eil33-2 0.6 mc11 0.5
+ 0.18 最大   1.0 src/simplex/lu.rs pop | mc11 1.0 qiu 0.6 binkar10_1 0.6
+ 0.21 最大   0.7 src/simplex/slope_intercept_dual.rs new | ns1116954 0.7 supportcase10 0.7 mc11 0.4
+ 0.18 最大   1.0 src/simplex/slope_intercept_dual.rs cmp_tol | ns1116954 1.0 supportcase10 0.8 qiu 0.8
+
+== 行
+ 1.84 最大   8.3 src/simplex/lu.rs:3966 axpy own | neos-1171737 8.3 neos-860300 6.4 cvs16r128-89 5.1
+ 0.42 最大   8.9 src/simplex/slope_intercept_dual.rs:7035 <false> own | bppc4-08 8.9 eil33-2 2.7 10teams 2.1
+ 0.28 最大   6.7 src/simplex/slope_intercept_dual.rs:7031 <false> own | bppc4-08 6.7 eil33-2 1.5 10teams 1.4
+ 0.77 最大   1.8 src/simplex/lu.rs:3944 dot own | rout 1.8 qiu 1.7 neos-911970 1.7
+ 0.63 最大   2.4 src/simplex/lu.rs:3965 axpy own | neos-860300 2.4 neos-1171737 2.2 cvs16r128-89 1.9
+ 0.56 最大   2.5 src/simplex/lu.rs:7372 permute_out (.llvm.17390804021398624222) own | ns1116954 2.5 neos-1171737 2.0 neos-1456979 2.0
+ 0.46 最大   2.5 src/simplex/slope_intercept_dual.rs:7035 <true> own | neos-933966 2.5 neos-1456979 1.5 rail507 1.5
+ 0.50 最大   2.0 src/simplex/mip_lp.rs:4932 {closure#0}<<{closure#0}> own | blp-ar98 2.0 neos-860300 1.7 eil33-2 1.6
+ 0.29 最大   3.5 src/simplex/slope_intercept_dual.rs:10728 price_row_dense own | blp-ar98 3.5 fast0507 2.8 air05 2.1
+ 0.43 最大   2.0 src/simplex/slope_intercept_dual.rs:0 <true> own | neos-1171737 2.0 neos-933966 1.9 neos-1456979 1.6
+ 0.47 最大   1.6 src/simplex/slope_intercept_dual.rs:10633 chuzc1_filter_one own | bppc4-08 1.6 blp-ar98 1.5 fast0507 1.5
+ 0.42 最大   1.9 src/simplex/lu.rs:7376 permute_out (.llvm.17390804021398624222) own | neos-1456979 1.9 ns1116954 1.7 neos-1171737 1.3
+ 0.41 最大   1.7 src/simplex/slope_intercept_dual.rs:7135 <true> own | swath1 1.7 blp-ar98 1.7 neos-933966 1.7
+ 0.40 最大   1.3 src/simplex/slope_intercept_dual.rs:4981 solve_slope_intercept_dual_with own | neos-1171737 1.3 neos-933966 1.3 neos-1456979 1.1
+ 0.16 最大   2.8 src/simplex/slope_intercept_dual.rs:10727 price_row_dense own | blp-ar98 2.8 fast0507 1.2 30n20b8 1.1
+ 0.13 最大   3.0 src/simplex/slope_intercept_dual.rs:7029 <false> own | bppc4-08 3.0 eil33-2 0.7 10teams 0.7
+ 0.31 最大   1.6 src/simplex/lu.rs:7273 pair_r_u_permute_tracked own | cvs16r128-89 1.6 qiu 1.4 neos-933966 1.2
+ 0.17 最大   2.4 src/simplex/slope_intercept_dual.rs:0 <false> own | bppc4-08 2.4 neos-3083819-nubu 0.8 eil33-2 0.6
+ 0.27 最大   1.6 src/simplex/slope_intercept_dual.rs:8890 <true> own | neos-933966 1.6 fast0507 1.3 swath1 0.9
+ 0.27 最大   1.2 src/simplex/lu.rs:3706 l_transpose_gather_cols own | cvs16r128-89 1.2 neos5 1.0 mas76 0.9
+ 0.25 最大   1.3 src/simplex/slope_intercept_dual.rs:4084 refresh_row own | neos-1456979 1.3 neos-1171737 1.1 cvs16r128-89 0.8
+ 0.23 最大   1.2 src/simplex/slope_intercept_dual.rs:4085 refresh_row own | cvs16r128-89 1.2 neos-933966 0.8 neos-1171737 0.7
+ 0.19 最大   1.5 src/simplex/slope_intercept_dual.rs:8584 <true> own | neos-1171737 1.5 neos-933966 1.4 neos-1456979 1.0
+ 0.21 最大   1.3 src/simplex/slope_intercept_dual.rs:2578 warm_start_basis own | blp-ar98 1.3 eil33-2 0.9 neos-860300 0.6
+ 0.18 最大   1.5 src/simplex/slope_intercept_dual.rs:4983 solve_slope_intercept_dual_with own | bppc4-08 1.5 neos-3083819-nubu 1.0 assign1-5-8 0.7
+ 0.18 最大   1.5 src/simplex/slope_intercept_dual.rs:2905 lower_bound_from_basis own | bppc4-08 1.5 neos-1171737 1.4 30n20b8 0.8
+ 0.22 最大   1.1 src/simplex/slope_intercept_dual.rs:4092 refresh_row own | cvs16r128-89 1.1 ns1116954 1.0 neos-933966 0.8
+ 0.11 最大   1.8 src/simplex/slope_intercept_dual.rs:7135 <false> own | bppc4-08 1.8 10teams 0.7 eil33-2 0.5
+ 0.18 最大   1.2 src/simplex/slope_intercept_dual.rs:7019 <true> own | cvs16r128-89 1.2 neos-933966 1.1 qiu 0.8
+ 0.18 最大   1.2 src/simplex/slope_intercept_dual.rs:7031 <true> own | neos-933966 1.2 cvs16r128-89 0.7 h80x6320d 0.6
+ 0.21 最大   1.0 src/simplex/slope_intercept_dual.rs:7136 <true> own | blp-ar98 1.0 air05 0.8 neos-933966 0.8
+ 0.16 最大   1.3 src/simplex/slope_intercept_dual.rs:5088 build own | eil33-2 1.3 neos-860300 1.3 nw04 0.7
+ 0.17 最大   1.2 src/simplex/slope_intercept_dual.rs:2906 lower_bound_from_basis own | neos-1171737 1.2 30n20b8 0.9 neos-1456979 0.8
+ 0.16 最大   1.3 src/simplex/mip_lp.rs:1275 build_std own | eil33-2 1.3 neos-860300 0.8 misc07 0.6
+ 0.19 最大   1.0 src/simplex/lu.rs:7375 permute_out (.llvm.17390804021398624222) own | ns1116954 1.0 neos-1456979 0.8 neos-1171737 0.7
+ 0.22 最大   0.7 src/simplex/lu.rs:3703 l_transpose_gather_cols own | cvs16r128-89 0.7 qiu 0.7 mas76 0.6
+ 0.19 最大   0.9 src/simplex/slope_intercept_dual.rs:5051 priced own | nu25-pr12 0.9 eil33-2 0.6 binkar10_1 0.4
+ 0.18 最大   0.9 src/simplex/lu.rs:7272 pair_r_u_permute_tracked own | mc11 0.9 qiu 0.8 cvs16r128-89 0.6
+ 0.21 最大   0.6 src/simplex/lu.rs:133 seg own | qiu 0.6 mc11 0.6 cvs16r128-89 0.6
+ 0.13 最大   1.2 src/simplex/lu.rs:3355 l_pair_active (.llvm.17390804021398624222) own | cvs16r128-89 1.2 neos-933966 0.6 qiu 0.5
+ 0.17 最大   0.8 src/simplex/slope_intercept_dual.rs:2577 warm_start_basis own | eil33-2 0.8 neos-3083819-nubu 0.7 blp-ar98 0.6
+ 0.16 最大   0.9 src/simplex/slope_intercept_dual.rs:0 nb_value_affine own | nu25-pr12 0.9 eil33-2 0.5 fast0507 0.5
+ 0.19 最大   0.6 src/simplex/slope_intercept_dual.rs:840 nb_value_affine own | eil33-2 0.6 neos-3083819-nubu 0.5 nu25-pr12 0.5
+ 0.17 最大   0.8 src/simplex/lu.rs:4861 <true> own | neos-1171737 0.8 cvs16r128-89 0.6 qiu 0.6
+ 0.09 最大   1.3 src/simplex/slope_intercept_dual.rs:7069 <true> own | 30n20b8 1.3 fast0507 0.8 blp-ar98 0.4
+ 0.09 最大   1.3 src/simplex/slope_intercept_dual.rs:8897 <false> own | bppc4-08 1.3 eil33-2 0.5 nw04 0.4
+ 0.14 最大   0.9 src/simplex/slope_intercept_dual.rs:7021 <true> own | neos-933966 0.9 cvs16r128-89 0.8 qiu 0.6
+ 0.07 最大   1.4 src/simplex/slope_intercept_dual.rs:7136 <false> own | bppc4-08 1.4 eil33-2 0.3 neos-3083819-nubu 0.3
+ 0.18 最大   0.6 src/simplex/basis_kernel.rs:852 factorize_basis own | roll3000 0.6 neos-1171737 0.6 neos-860300 0.5
+ 0.09 最大   1.3 src/simplex/slope_intercept_dual.rs:10725 price_row_dense own | blp-ar98 1.3 air05 0.7 30n20b8 0.6
+ 0.13 最大   0.9 src/simplex/mip_lp.rs:4956 reduced_costs_for (.llvm.2772627508935910726) own | eil33-2 0.9 blp-ar98 0.4 mas74 0.4
+ 0.15 最大   0.8 src/simplex/lu.rs:3589 l_solve_gp_seeded (.llvm.17390804021398624222) own | neos-1456979 0.8 ns1116954 0.6 misc07 0.6
+ 0.06 最大   1.5 src/simplex/slope_intercept_dual.rs:7532 <false> own | bppc4-08 1.5 10teams 0.2 eil33-2 0.2
+ 0.15 最大   0.7 src/simplex/slope_intercept_dual.rs:3492 residual_norm_affine own | neos-1171737 0.7 neos-933966 0.6 cvs16r128-89 0.5
+ 0.08 最大   1.3 src/simplex/lu.rs:3960 axpy own | neos5 1.3 mas76 0.5 pk1 0.3
+ 0.15 最大   0.7 src/simplex.rs:2452 update_after_pivot own | neos-1456979 0.7 neos-1171737 0.7 cvs16r128-89 0.5
+ 0.13 最大   0.9 src/simplex/lu.rs:1180 {closure#0}<<{closure#0}> own | cvs16r128-89 0.9 mc11 0.7 exp-1-500-5-5 0.6
+ 0.14 最大   0.7 src/simplex.rs:2468 update_after_pivot own | neos-1456979 0.7 neos-1171737 0.7 neos-933966 0.5
+ 0.15 最大   0.7 src/simplex/lu.rs:2956 factorize_flat_markowitz_routed (.llvm.17390804021398624222) copy | 10teams 0.7 cvs16r128-89 0.5 qiu 0.5
+ 0.15 最大   0.7 src/simplex/lu.rs:4640 add own | binkar10_1 0.7 mc11 0.6 qiu 0.6
+ 0.13 最大   0.8 src/simplex/slope_intercept_dual.rs:8583 <true> own | neos-1171737 0.8 neos-1456979 0.7 neos-933966 0.7
+ 0.11 最大   1.0 src/simplex/slope_intercept_dual.rs:7068 <true> own | 30n20b8 1.0 fast0507 0.9 air05 0.8
+ 0.15 最大   0.6 src/simplex/lu.rs:4110 push_scaled_dense own | neos-1171737 0.6 neos-1456979 0.6 cvs16r128-89 0.5
+ 0.15 最大   0.6 src/simplex/lu.rs:7369 permute_out (.llvm.17390804021398624222) own | ns1116954 0.6 neos-1456979 0.6 neos-1171737 0.5
+ 0.05 最大   1.3 src/simplex/slope_intercept_dual.rs:8841 <true> own | supportcase10 1.3 ns1116954 0.9 neos-827175 0.1
+ 0.13 最大   0.7 src/simplex/slope_intercept_dual.rs:4080 refresh_row own | neos-1456979 0.7 neos-1171737 0.5 cvs16r128-89 0.5
+ 0.15 最大   0.5 src/simplex/lu.rs:3491 l_active_loop own | binkar10_1 0.5 mc11 0.5 neos-3083819-nubu 0.5
+ 0.10 最大   0.9 src/simplex/slope_intercept_dual.rs:7070 <true> own | fast0507 0.9 air05 0.9 30n20b8 0.7
+ 0.13 最大   0.7 src/simplex/slope_intercept_dual.rs:4579 cmp own | bppc4-08 0.7 cvs16r128-89 0.4 30n20b8 0.4
+ 0.14 最大   0.5 src/simplex/lu.rs:138 seg own | qiu 0.5 cvs16r128-89 0.5 nu25-pr12 0.5
+ 0.07 最大   1.1 src/simplex/lu.rs:3959 axpy own | neos5 1.1 mas76 0.4 mas74 0.3
+ 0.12 最大   0.6 src/simplex/slope_intercept_dual.rs:7294 <true> own | neos-933966 0.6 fast0507 0.4 blp-ar98 0.4
+ 0.12 最大   0.6 src/simplex/lu.rs:3475 l_solve_into own | mc11 0.6 nu25-pr12 0.5 binkar10_1 0.3
+ 0.14 最大   0.5 src/simplex/lu.rs:2999 factorize_flat_markowitz_routed (.llvm.17390804021398624222) alloc | mc11 0.5 neos-1456979 0.5 roll3000 0.4
+ 0.12 最大   0.6 src/simplex/slope_intercept_dual.rs:4079 refresh_row own | neos-1171737 0.6 neos-1456979 0.5 cvs16r128-89 0.4
+ 0.13 最大   0.5 src/simplex.rs:182 keep own | cvs16r128-89 0.5 neos-933966 0.5 qiu 0.5
+ 0.10 最大   0.7 src/simplex/slope_intercept_dual.rs:8581 <true> own | neos-1456979 0.7 neos-1171737 0.7 cvs16r128-89 0.5
+ 0.11 最大   0.6 src/simplex/lu.rs:7266 pair_r_u_permute_tracked own | neos-1171737 0.6 qiu 0.5 neos-933966 0.4
+ 0.05 最大   1.1 src/simplex/slope_intercept_dual.rs:7298 <false> own | bppc4-08 1.1 eil33-2 0.2 neos-3083819-nubu 0.2
+ 0.11 最大   0.5 src/simplex/slope_intercept_dual.rs:4797 build own | neos-4413714-turia 0.5 binkar10_1 0.3 neos-3083819-nubu 0.3
+ 0.09 最大   0.7 src/simplex/lu.rs:5740 u_transpose_sweep_track_live own | neos-1171737 0.7 neos-933966 0.4 physiciansched6-2 0.4
+ 0.12 最大   0.5 src/simplex.rs:2520 set own | cvs16r128-89 0.5 neos-1456979 0.5 ns1116954 0.4
+ 0.11 最大   0.6 src/simplex/lu.rs:7267 pair_r_u_permute_tracked own | cvs16r128-89 0.6 neos-1171737 0.5 qiu 0.5
+ 0.11 最大   0.6 src/simplex/lu.rs:5687 {closure#1}<<{closure#0}> own | neos-1171737 0.6 neos-933966 0.4 cvs16r128-89 0.4
+ 0.09 最大   0.7 src/simplex/lu.rs:5742 u_transpose_sweep_track_live own | neos-1171737 0.7 neos-933966 0.5 cvs16r128-89 0.4
+ 0.11 最大   0.5 src/simplex/slope_intercept_dual.rs:7029 <true> own | neos-1171737 0.5 neos-933966 0.4 roll3000 0.3
+ 0.03 最大   1.1 src/simplex/slope_intercept_dual.rs:10717 price_row_prefetch own | neos-4413714-turia 1.1 supportcase10 0.3 ns1116954 0.3
+ 0.11 最大   0.5 src/simplex/slope_intercept_dual.rs:7298 {closure#271<{closure#0}> own | 10teams 0.5 air05 0.4 bppc4-08 0.4
+ 0.06 最大   0.8 src/simplex/slope_intercept_dual.rs:10648 stable_tie_snap own | neos-4413714-turia 0.8 neos-3083819-nubu 0.2 bppc4-08 0.2
+ 0.10 最大   0.4 src/simplex/lu.rs:4860 <true> own | neos-1171737 0.4 cvs16r128-89 0.4 mc11 0.4
+ 0.10 最大   0.5 src/simplex/slope_intercept_dual.rs:731 cmp_tol own | ns1116954 0.5 supportcase10 0.4 qiu 0.3
+ 0.05 最大   0.9 src/simplex.rs:2486 update_after_pivot_rows own | ns1116954 0.9 supportcase10 0.5 mzzv42z 0.2
+ 0.10 最大   0.5 src/simplex/slope_intercept_dual.rs:0 compute_rhs_affine own | binkar10_1 0.5 mc11 0.4 neos-3083819-nubu 0.3
+ 0.08 最大   0.6 src/simplex/lu.rs:0 find_best_pivot own | exp-1-500-5-5 0.6 cvs16r128-89 0.4 mc11 0.4
+ 0.08 最大   0.6 src/simplex/lu.rs:3683 l_transpose_scatter_rows own | cvs16r128-89 0.6 neos-933966 0.6 neos-1171737 0.5
+ 0.10 最大   0.4 src/simplex/lu.rs:4292 btran_tin own | mc11 0.4 qiu 0.4 exp-1-500-5-5 0.3
+ 0.09 最大   0.5 src/simplex.rs:2469 update_after_pivot own | neos-1456979 0.5 neos-1171737 0.5 physiciansched6-2 0.3
+ 0.07 最大   0.6 src/simplex/slope_intercept_dual.rs:7062 <true> own | neos-933966 0.6 cvs16r128-89 0.3 qiu 0.3
+ 0.10 最大   0.4 src/simplex/slope_intercept_dual.rs:4098 refresh_row own | neos-1456979 0.4 cvs16r128-89 0.4 neos-933966 0.4
+ 0.09 最大   0.5 src/simplex/slope_intercept_dual.rs:4076 refresh_row own | neos-1456979 0.5 neos-1171737 0.4 cvs16r128-89 0.3
+ 0.09 最大   0.4 src/simplex/lu.rs:2999 factorize_flat_markowitz_routed (.llvm.17390804021398624222) own | roll3000 0.4 ran14x18-disj-8 0.3 10teams 0.3
+ 0.07 最大   0.6 src/simplex/slope_intercept_dual.rs:4081 refresh_row own | ns1116954 0.6 supportcase10 0.4 neos-1171737 0.3
+ 0.08 最大   0.5 src/simplex/lu.rs:4279 u_drop own | mc11 0.5 neos-933966 0.4 qiu 0.3
+ 0.10 最大   0.4 src/simplex/slope_intercept_dual.rs:2248 warm_lu_matches own | qnet1 0.4 nu25-pr12 0.3 roll3000 0.3
+ 0.09 最大   0.4 src/simplex/lu.rs:8353 try_update_tracked own | neos-1171737 0.4 qiu 0.3 ran14x18-disj-8 0.3
+ 0.07 最大   0.6 src/simplex/lu.rs:3305 l_solve_into_pair_nz own | neos-1171737 0.6 cvs16r128-89 0.5 neos-933966 0.4
+ 0.07 最大   0.5 src/simplex/lu.rs:484 sorted_find own | cvs16r128-89 0.5 qnet1 0.3 mc11 0.3
+ 0.06 最大   0.6 src/simplex/slope_intercept_dual.rs:1514 e_intercept_dual::solve_slope_intercept_dual_impl::{closure_ own | neos-933966 0.6 neos-1171737 0.2 10teams 0.2
+ 0.09 最大   0.4 src/simplex/lu.rs:4108 push_scaled_dense own | 10teams 0.4 misc07 0.3 neos-1456979 0.3
+ 0.08 最大   0.4 src/simplex/lu.rs:4111 push_scaled_dense own | assign1-5-8 0.4 bppc4-08 0.3 noswot 0.3
+ 0.05 最大   0.6 src/simplex/basis_kernel.rs:460 btran_row_steps own | neos-1456979 0.6 supportcase10 0.2 ns1116954 0.2
+ 0.07 最大   0.5 src/simplex/lu.rs:6687 pair_r_u_permute own | assign1-5-8 0.5 10teams 0.4 bppc4-08 0.4
+ 0.05 最大   0.7 src/simplex/slope_intercept_dual.rs:7032 <false> own | bppc4-08 0.7 10teams 0.3 eil33-2 0.2
+ 0.08 最大   0.4 src/simplex/mip_lp.rs:4615 {closure#0}<<{closure#0}> own | neos-3083819-nubu 0.4 nu25-pr12 0.3 binkar10_1 0.2
+ 0.07 最大   0.4 src/simplex.rs:2529 set own | cvs16r128-89 0.4 ns1116954 0.4 neos-933966 0.3
+ 0.06 最大   0.6 src/simplex/slope_intercept_dual.rs:2583 warm_start_basis own | qnet1 0.6 nu25-pr12 0.2 eil33-2 0.2
+ 0.08 最大   0.4 src/simplex.rs:412 freeze_std_matrices copy | eil33-2 0.4 neos-860300 0.4 blp-ar98 0.2
+ 0.07 最大   0.4 src/simplex/lu.rs:3485 l_active_loop own | mc11 0.4 exp-1-500-5-5 0.3 binkar10_1 0.3
+ 0.06 最大   0.5 src/simplex/lu.rs:490 sorted_find own | 30n20b8 0.5 cvs16r128-89 0.5 qiu 0.2
+ 0.07 最大   0.4 src/simplex/slope_intercept_dual.rs:7018 <true> own | neos-933966 0.4 cvs16r128-89 0.4 qiu 0.3
+ 0.07 最大   0.4 src/simplex/lu.rs:2553 factorize_reusing_order alloc | neos-1171737 0.4 qiu 0.2 supportcase26 0.2
+ 0.07 最大   0.4 src/simplex/slope_intercept_dual.rs:7033 <true> own | neos-933966 0.4 h80x6320d 0.3 swath1 0.2
+ 0.08 最大   0.3 src/simplex/lu.rs:7264 pair_r_u_permute_tracked own | qiu 0.3 mc11 0.3 ran14x18-disj-8 0.3
+ 0.09 最大   0.3 src/simplex.rs:183 keep own | qiu 0.3 noswot 0.3 cvs16r128-89 0.3
+ 0.07 最大   0.4 src/simplex/lu.rs:6053 u_solve_hyper_queue own | mc11 0.4 supportcase10 0.3 neos-827175 0.3
+ 0.06 最大   0.5 src/simplex/slope_intercept_dual.rs:8783 swap_entries own | neos-860300 0.5 neos-1171737 0.2 neos5 0.2
+ 0.06 最大   0.4 src/simplex/slope_intercept_dual.rs:6336 t_dual::solve_slope_intercept_dual_impl::<false>::{closure#6 own | h80x6320d 0.4 binkar10_1 0.3 blp-ar98 0.2
+ 0.08 最大   0.3 src/simplex/lu.rs:5845 u_solve_into (.llvm.17390804021398624222) own | mc11 0.3 nu25-pr12 0.3 neos-911970 0.2
+ 0.06 最大   0.5 src/simplex/slope_intercept_dual.rs:8782 swap_entries own | neos-860300 0.5 neos-1171737 0.2 neos5 0.2
+ 0.07 最大   0.4 src/simplex/lu.rs:3905 {closure#0}<<{closure#0}> own | mc11 0.4 qiu 0.3 qnet1 0.3
+ 0.05 最大   0.5 src/simplex/slope_intercept_dual.rs:7294 <false> own | bppc4-08 0.5 10teams 0.3 mas74 0.2
+ 0.05 最大   0.5 src/simplex/lu.rs:1974 remove_slot own | misc07 0.5 neos5 0.3 neos-860300 0.2
+ 0.07 最大   0.4 src/simplex.rs:904 {closure#0}<<{closure#0}> own | binkar10_1 0.4 h80x6320d 0.2 nu25-pr12 0.2
+ 0.06 最大   0.4 src/simplex/lu.rs:7370 permute_out (.llvm.17390804021398624222) own | ns1116954 0.4 supportcase10 0.2 neos-1456979 0.2
+ 0.05 最大   0.5 src/simplex/slope_intercept_dual.rs:8467 <true> own | mc11 0.5 nu25-pr12 0.4 h80x6320d 0.3
+ 0.05 最大   0.5 src/simplex/slope_intercept_dual.rs:7062 <false> own | bppc4-08 0.5 10teams 0.5 neos5 0.2
+ 0.03 最大   0.6 src/simplex/basis_kernel.rs:344 <true> set | ns1116954 0.6 supportcase10 0.4 exp-1-500-5-5 0.1
+ 0.04 最大   0.6 src/simplex/slope_intercept_dual.rs:7033 <false> own | bppc4-08 0.6 neos-3083819-nubu 0.3 eil33-2 0.2
+ 0.07 最大   0.4 src/simplex/lu.rs:1180 find_best_pivot own | mc11 0.4 cvs16r128-89 0.3 exp-1-500-5-5 0.3
+ 0.04 最大   0.6 src/simplex/slope_intercept_dual.rs:0 price_row_dense own | blp-ar98 0.6 30n20b8 0.3 air05 0.3
+ 0.06 最大   0.4 src/simplex/lu.rs:1973 remove_slot own | neos5 0.4 misc07 0.3 neos-860300 0.3
+ 0.06 最大   0.4 src/simplex/lu.rs:3935 dot own | gen-ip002 0.4 mas76 0.4 mas74 0.4
+ 0.04 最大   0.6 src/simplex/lu.rs:8198 MonoMaxQueue> own | neos-1456979 0.6 exp-1-500-5-5 0.2 supportcase10 0.2
+ 0.04 最大   0.5 src/simplex/lu.rs:2060 factorize_dense_faer own | mas76 0.5 neos5 0.5 mas74 0.4
+ 0.06 最大   0.4 src/simplex/slope_intercept_dual.rs:4983 solve_slope_intercept_dual_with alloc | gen-ip002 0.4 mas74 0.4 mas76 0.4
+ 0.07 最大   0.3 src/simplex/slope_intercept_dual.rs:10632 chuzc1_filter_one own | fast0507 0.3 bppc4-08 0.2 air05 0.2
+ 0.06 最大   0.4 src/simplex/slope_intercept_dual.rs:8585 <true> own | neos-1456979 0.4 cvs16r128-89 0.4 neos-1171737 0.3
+ 0.07 最大   0.3 src/simplex/lu.rs:3911 nnz own | cvs16r128-89 0.3 qiu 0.2 misc07 0.2
+ 0.07 最大   0.3 src/simplex/mip_lp.rs:4373 solve_inner0 copy | ran14x18-disj-8 0.3 roll3000 0.2 mc11 0.2
+ 0.06 最大   0.3 src/simplex/lu.rs:589 {closure#0}<<{closure#0}> own | 30n20b8 0.3 cvs16r128-89 0.3 mc11 0.2
+ 0.07 最大   0.3 src/simplex/lu.rs:5839 u_solve_into (.llvm.17390804021398624222) own | mc11 0.3 rout 0.2 nu25-pr12 0.2
+ 0.06 最大   0.3 src/simplex.rs:412 freeze_std_matrices set | eil33-2 0.3 neos-860300 0.3 mik-250-20-75-4 0.2
+ 0.06 最大   0.3 src/simplex/slope_intercept_dual.rs:10593 {closu own | ns1116954 0.3 supportcase10 0.2 neos-1171737 0.2
+ 0.07 最大   0.2 src/simplex/lu.rs:3924 seg own | qiu 0.2 neos-3083819-nubu 0.2 exp-1-500-5-5 0.2
+ 0.06 最大   0.3 src/simplex/slope_intercept_dual.rs:5142 repartition own | nu25-pr12 0.3 binkar10_1 0.2 qnet1 0.2
+ 0.06 最大   0.3 src/simplex/lu.rs:1975 remove_slot own | neos-860300 0.3 misc07 0.3 neos5 0.3
+ 0.06 最大   0.3 src/simplex/slope_intercept_dual.rs:733 cmp_tol own | ns1116954 0.3 qiu 0.3 supportcase10 0.3
+ 0.04 最大   0.5 src/simplex/lu.rs:1495 eliminate own | cvs16r128-89 0.5 neos-933966 0.2 qnet1 0.2
+ 0.04 最大   0.5 src/simplex/lu.rs:3256 factorize_bordered alloc | neos5 0.5 neos17 0.4 bppc4-08 0.2
+ 0.04 最大   0.5 src/simplex/lu.rs:1492 eliminate own | cvs16r128-89 0.5 neos-933966 0.2 qnet1 0.2
+ 0.07 最大   0.2 src/simplex/lu.rs:3944 {closure#2}<<{closure#0}> own | 10teams 0.2 misc07 0.2 neos5 0.2
+ 0.07 最大   0.2 src/simplex/slope_intercept_dual.rs:3637 compute_rhs_affine own | binkar10_1 0.2 rail507 0.2 blp-ar98 0.2
+ 0.03 最大   0.5 src/simplex/slope_intercept_dual.rs:6535 <true> own | exp-1-500-5-5 0.5 ns1116954 0.3 supportcase10 0.2
+ 0.06 最大   0.2 src/simplex/slope_intercept_dual.rs:5303 {closure#10}<{closure#0}> own | eil33-2 0.2 qnet1 0.2 nu25-pr12 0.2
+ 0.02 最大   0.6 src/simplex/lu.rs:6822 solve_sparse_into_pair_capture_tracked set | ns1116954 0.6 supportcase10 0.3 mzzv42z 0.0
+ 0.06 最大   0.3 src/simplex/lu.rs:5620 u_transpose_sweep_track own | qiu 0.3 cvs16r128-89 0.2 ran14x18-disj-8 0.2
+ 0.03 最大   0.5 src/simplex/slope_intercept_dual.rs:8470 {closure#111<{closure#0}> own | supportcase10 0.5 ns1116954 0.4 mzzv42z 0.1
+ 0.05 最大   0.3 src/simplex/slope_intercept_dual.rs:8784 swap_entries own | neos-860300 0.3 bppc4-08 0.3 neos-1171737 0.2
+ 0.05 最大   0.4 src/simplex/slope_intercept_dual.rs:8529 <true> own | physiciansched6-2 0.4 ns1116954 0.2 neos-933966 0.2
+ 0.03 最大   0.5 src/simplex/slope_intercept_dual.rs:7032 <true> own | neos-933966 0.5 neos-1171737 0.1 physiciansched6-2 0.1
+ 0.05 最大   0.3 src/simplex/lu.rs:6681 pair_r_u_permute own | assign1-5-8 0.3 bppc4-08 0.3 misc07 0.3
+ 0.05 最大   0.3 src/simplex/lu.rs:5757 u_transpose_sweep_track_live own | cvs16r128-89 0.3 neos-1171737 0.3 neos-933966 0.2
+ 0.06 最大   0.3 src/simplex.rs:200 keep own | neos-933966 0.3 cvs16r128-89 0.2 mc11 0.2
+ 0.03 最大   0.5 src/simplex/lu.rs:3072 {closure#0}<<{closure#0}> alloc | neos17 0.5 bppc4-08 0.2 mik-250-20-75-4 0.2
+ 0.06 最大   0.3 src/simplex/lu.rs:483 sorted_find own | mc11 0.3 exp-1-500-5-5 0.3 10teams 0.2
+ 0.04 最大   0.4 src/simplex/lu.rs:5648 u_transpose_sweep_track own | neos5 0.4 10teams 0.3 assign1-5-8 0.2
+ 0.03 最大   0.5 src/simplex/slope_intercept_dual.rs:7664 <true> own | 30n20b8 0.5 cvs16r128-89 0.4 neos-1171737 0.3
+ 0.06 最大   0.2 src/simplex/slope_intercept_dual.rs:4823 {closure#0}<<{closure#0}> own | nu25-pr12 0.2 neos-3083819-nubu 0.2 h80x6320d 0.2
+ 0.06 最大   0.2 src/simplex/slope_intercept_dual.rs:0 warm_start_basis own | nu25-pr12 0.2 eil33-2 0.2 mik-250-20-75-4 0.2
+ 0.05 最大   0.3 src/simplex/slope_intercept_dual.rs:2908 lower_bound_from_basis own | neos-911970 0.3 30n20b8 0.3 neos-933966 0.2
+ 0.04 最大   0.4 src/simplex/slope_intercept_dual.rs:4387 fresh_d_into own | neos-4413714-turia 0.4 10teams 0.2 blp-ar98 0.1
+ 0.04 最大   0.4 src/simplex/lu.rs:1487 eliminate own | cvs16r128-89 0.4 neos-933966 0.2 qiu 0.2
+ 0.05 最大   0.3 src/simplex/slope_intercept_dual.rs:3635 compute_rhs_affine own | nu25-pr12 0.3 neos-3083819-nubu 0.3 mc11 0.2
+ 0.05 最大   0.3 src/simplex/lu.rs:8159 MonoMaxQueue> own | neos-933966 0.3 cvs16r128-89 0.3 binkar10_1 0.2
+ 0.04 最大   0.3 src/simplex/slope_intercept_dual.rs:7021 <false> own | assign1-5-8 0.3 neos5 0.3 bppc4-08 0.3
+ 0.05 最大   0.3 src/simplex.rs:2452 {closure#0}<<{closure#0}> own | ns1116954 0.3 neos-1456979 0.2 cvs16r128-89 0.2
+ 0.05 最大   0.3 src/simplex/slope_intercept_dual.rs:9140 <true> alloc | nu25-pr12 0.3 binkar10_1 0.2 supportcase26 0.2
+ 0.05 最大   0.3 src/simplex/slope_intercept_dual.rs:7019 <false> own | neos5 0.3 misc07 0.3 assign1-5-8 0.2
+ 0.05 最大   0.3 src/simplex/lu.rs:1951 push copy | ran14x18-disj-8 0.3 neos5 0.2 qnet1 0.2
+ 0.04 最大   0.3 src/simplex/slope_intercept_dual.rs:8582 <true> own | neos-1171737 0.3 physiciansched6-2 0.2 neos-933966 0.2
+ 0.05 最大   0.2 src/simplex/lu.rs:3925 seg own | qiu 0.2 rout 0.2 binkar10_1 0.1
+ 0.04 最大   0.3 src/simplex/slope_intercept_dual.rs:2909 lower_bound_from_basis own | neos-933966 0.3 10teams 0.2 neos-1456979 0.2
+ 0.01 最大   0.5 src/simplex/slope_intercept_dual.rs:7695 <true> own | 30n20b8 0.5 neos-1171737 0.1 cvs16r128-89 0.0
+ 0.01 最大   0.5 src/simplex/slope_intercept_dual.rs:10695 dual_update_prefetch own | neos-4413714-turia 0.5 ns1116954 0.1 supportcase10 0.0
+ 0.05 最大   0.2 src/simplex/lu.rs:4858 <true> own | neos-933966 0.2 neos-1171737 0.2 cvs16r128-89 0.2
+ 0.05 最大   0.3 src/simplex/lu.rs:8345 try_update_tracked own | binkar10_1 0.3 rout 0.2 noswot 0.2
+ 0.03 最大   0.4 src/simplex/slope_intercept_dual.rs:8577 <true> own | ns1116954 0.4 supportcase10 0.3 h80x6320d 0.1
+ 0.05 最大   0.2 src/simplex/mip_lp.rs:1902 compute_basis own | binkar10_1 0.2 neos-3083819-nubu 0.2 rout 0.1
+ 0.06 最大   0.2 src/simplex/lu.rs:0 push_scaled_dense own | noswot 0.2 qnet1 0.2 neos-1171737 0.2
+ 0.04 最大   0.3 src/simplex/slope_intercept_dual.rs:7137 <true> own | blp-ar98 0.3 rail507 0.2 30n20b8 0.2

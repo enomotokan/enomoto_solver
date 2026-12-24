@@ -200,7 +200,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let it_start = self.lp.total_iterations();
         // ダイブの LP 反復の上限 (やり直しを含む全体): ノードの平均の `ENOMOTO_T_MIP_SUBFIX_ITERS_MULT` (20) 倍 + 1 万
         let budget = (tunable!("ENOMOTO_T_MIP_SUBFIX_ITERS_MULT", 20.0, f64) * self.avg_node_iters().max(100) as f64) as u64 + 10_000;
-        let max_tries = tunable!("ENOMOTO_T_MIP_SUBFIX_TRIES", 5usize, usize);
+        // 前のやり直しで達した固定率 (下がらなければ同じ所の繰り返しなのでやめる)
+        let mut last_fr = f64::INFINITY;
         let mut target = target0.unwrap_or_else(|| self.subfix_target());
         // 締めるたびの記録の位置 (ダイブの深さ = この長さ)
         let mut branch_pos: Vec<usize> = Vec::new();
@@ -242,7 +243,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         branch_pos.truncate(s0);
                         step *= 0.5;
                         need_lp = true;
-                        if nback >= 10 {
+                        if nback >= crate::noconst_pre::or(crate::noconst_pre::Np::SfNb, usize::MAX, 10) {
                             self.sync_lp();
                             let _ = self.lp.solve(&self.limits_k(budget.saturating_sub(self.lp.total_iterations() - it_start).max(500), 2));
                             need_lp = false;
@@ -354,7 +355,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     if branch_pos.len() == *stages.last().unwrap() {
                         stages.pop();
                         nback += 1;
-                        if nback >= 10 {
+                        // 列が 1 本も残らずに矛盾した段は、LP 解も並びも同じなので次も同じ列で矛盾する: 上限を外す形ではすぐ終える
+                        if nback >= crate::noconst_pre::or(crate::noconst_pre::Np::SfNb, 1, 10) {
                             break;
                         }
                         // この段で何も残らない: 幅を半分にして続ける
@@ -432,8 +434,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 );
             }
             if matches!(r, Some((MipStatus::Infeasible, false))) && nodes <= 1 {
-                crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::SUBFIX_TRIES, tries as f64, max_tries as f64);
-                crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::SUBFIX_RETRY_MIN, 0.5 * fr, tunable!("ENOMOTO_T_MIP_SUBFIX_RETRY_MIN", 0.2, f64));
+                crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::SUBFIX_RETRY_MIN, 0.5 * fr, tunable!("ENOMOTO_T_MIP_SUBFIX_RETRY_MIN", crate::noconst_pre::or(crate::noconst_pre::Np::SfRetry, 0.0, 0.2), f64));
             }
             match r {
                 Some((_, true)) => {
@@ -442,7 +443,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     break;
                 }
                 // `q`: 目標が `ENOMOTO_T_MIP_SUBFIX_RETRY_MIN` (0.2) 未満になるやり直しはしない
-                Some((MipStatus::Infeasible, false)) if nodes <= 1 && tries < max_tries && !self.time_up() && !(on('q') && 0.5 * fr < tunable!("ENOMOTO_T_MIP_SUBFIX_RETRY_MIN", 0.2, f64)) => {
+                Some((MipStatus::Infeasible, false)) if nodes <= 1 && fr < last_fr && !self.time_up() && !(on('q') && 0.5 * fr < tunable!("ENOMOTO_T_MIP_SUBFIX_RETRY_MIN", crate::noconst_pre::or(crate::noconst_pre::Np::SfRetry, 0.0, 0.2), f64)) => {
                     // 根で実行不能: 目標を達した固定率の半分にして、深さの半分まで戻ってやり直す
                     let td = depth / 2;
                     if td <= 1 {
@@ -451,6 +452,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     count(3);
                     tries += 1;
                     target = 0.5 * fr;
+                    last_fr = fr;
                     self.dom.backtrack_to(p, branch_pos[td]);
                     branch_pos.truncate(td);
                     stages.retain(|&s| s < td);

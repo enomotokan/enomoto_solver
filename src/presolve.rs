@@ -42,6 +42,7 @@ pub mod parallelrows;
 pub mod propagate;
 pub mod redundancy;
 pub mod rowdominance;
+pub(crate) mod rowerr;
 pub mod rowsingleton;
 pub mod scaling;
 pub mod smallcoeff;
@@ -52,7 +53,7 @@ use crate::sparse::{FaerCsr, CsrRowBuilder, csr_from_rows, csr_row_vec, csr_rows
 use crate::types::{ConstraintRow, RowSense, VariableData};
 use scaling::Scaling;
 use crate::params::presolve::{
-    DOUBLETON_STRIKES, DUALPROPAGATE_STRIKES, EQPROP_FIXPOINT, EQPROP_ROUNDS, OPPOSITE_PAIR_EQUALITY, PRESOLVE_FIXPOINT, PROPAGATION_FIXPOINT, PRESOLVE_WORK_BUDGET, EQPROP_SKIP_IDLE, FIXPOINT_RELTOL, INEQ_SINGLETON_LARGE, LARGE_PRESOLVE_MIN_ROWS, PARALLELCOLS_STRIKES, PRESOLVE_EXTRA_ROUNDS_LARGE, PROPAGATION_PASSES_LARGE, PRESOLVE_SPLIT_G, REDEQ_MODE,
+    DOUBLETON_STRIKES, DUALPROPAGATE_STRIKES, EQPROP_FIXPOINT, EQPROP_ROUNDS, OPPOSITE_PAIR_EQUALITY, PRESOLVE_FIXPOINT, PROPAGATION_FIXPOINT, PRESOLVE_WORK_BUDGET, EQPROP_SKIP_IDLE, FIXPOINT_RELTOL, INEQ_SINGLETON_LARGE, LARGE_PRESOLVE_MIN_ROWS, PARALLELCOLS_STRIKES, PRESOLVE_SPLIT_G, REDEQ_MODE,
     ROUND_STRUCT_STOP, ROUND_STRUCT_STOP_FIXPOINT,
 };
 
@@ -141,6 +142,21 @@ pub fn run_extended_mip(n: usize, a: &FaerCsr, b: &[f64], g: &FaerCsr, h: &[f64]
 /// 範囲制約の区間が空 (`L > U`) の行の組からは列を消さない
 pub(crate) fn slack_col_range_on() -> bool {
     env_def!("ENOMOTO_PRESOLVE_SLACK_COL_RANGE", "1").is_some()
+}
+
+thread_local! {
+    /// 実行不能の結論が前処理のもの (単体法の証明によるものでない) か。LP の出口の確かめ (`simplex::lpcheck`) が読む
+    static INFEASIBLE_VERDICT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// 前処理が実行不能と結論した時に呼ぶ ([`INFEASIBLE_VERDICT`])
+pub(crate) fn note_infeasible_verdict() {
+    INFEASIBLE_VERDICT.with(|m| m.set(true));
+}
+
+/// [`INFEASIBLE_VERDICT`] を読んで偽に戻す
+pub(crate) fn take_infeasible_verdict() -> bool {
+    INFEASIBLE_VERDICT.with(|m| m.replace(false))
 }
 
 /// 診断用: `ENOMOTO_DBG_SKIP` (カンマ区切り) に名前があればその縮約を飛ばす。
@@ -584,7 +600,7 @@ pub fn run_extended(
     let (orig_lb, orig_ub) = (first_lb.clone(), first_ub.clone());
     // 大きな問題向けの設定 (`LARGE_PRESOLVE_MIN_ROWS` 参照): 外側ラウンドの延長と `ineqsingleton` の既定有効化。
     let large = {
-        let min_rows = tunable!("ENOMOTO_T_LARGE_PRESOLVE_MIN_ROWS", LARGE_PRESOLVE_MIN_ROWS, usize);
+        let min_rows = tunable!("ENOMOTO_T_LARGE_PRESOLVE_MIN_ROWS", crate::noconst_pre::or(crate::noconst_pre::Np::LRow0, 0, crate::noconst_pre::or(crate::noconst_pre::Np::LRow1, 1, LARGE_PRESOLVE_MIN_ROWS)), usize);
         crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::LARGE_PRESOLVE_ROWS, (b.len() + first_rows.len()) as f64, min_rows as f64);
         min_rows != 0 && b.len() + first_rows.len() >= min_rows
     };
@@ -624,16 +640,8 @@ pub fn run_extended(
             propagate::PassLimit::fixed(prop_passes)
         }
     };
-    // 延長ラウンドの数 (`PRESOLVE_EXTRA_ROUNDS_LARGE`、従来モードのみ)。大きな問題で `rounds` 回のラウンドを終えても
-    // 不動点に達していなければ、伝播パス数を `PROPAGATION_PASSES_LARGE` に上げてこの回数まで続ける。
-    let extra_rounds = if large && !fixpoint_mode { tunable!("ENOMOTO_T_PRESOLVE_EXTRA_ROUNDS_LARGE", PRESOLVE_EXTRA_ROUNDS_LARGE, usize) } else { 0 };
     // 外側ラウンド数の上限 (不動点モードでは作業量の予算だけで打ち切る)。
-    let max_rounds = if fixpoint_mode { usize::MAX } else { rounds.max(1) + extra_rounds };
-    let mut prop_passes = prop_passes;
-    // 延長の判定用 (大きな問題のみ): 直前のラウンド終了時の構造 (A の行数, G の多変数行数, 固定列数, ログ長) と、
-    // 最後のラウンドで構造が変わったか。上下限だけが少しずつ締まり続ける問題 (neos) は延長しない。
-    let mut ext_prev_struct: Option<(usize, usize, usize, usize)> = None;
-    let mut ext_last_round_structural = false;
+    let max_rounds = if fixpoint_mode { usize::MAX } else { rounds.max(1) };
     let ineq_singleton_on = match env_str!("ENOMOTO_INEQ_SINGLETON") {
         Some(v) => v != "0",
         None => large && tunable!("ENOMOTO_T_INEQ_SINGLETON_LARGE", INEQ_SINGLETON_LARGE, usize) != 0,
@@ -704,16 +712,6 @@ pub fn run_extended(
             break;
         }
         rounds_done = round_idx + 1;
-        if !fixpoint_mode && round_idx == rounds.max(1) {
-            // 通常のラウンド数を使い切っても不動点に達していない (大きな問題のみここに来る)。最後のラウンドでも
-            // 行・列の縮約が進んでいれば、上下限伝播が 1 ラウンドに数段しか進まない連鎖が残っているので、パス数を
-            // 上げて延長する。上下限の変化だけなら従来どおりここで止める。
-            if !ext_last_round_structural {
-                stop_reason = "cap(bounds-only)";
-                break;
-            }
-            prop_passes = prop_passes.max(tunable!("ENOMOTO_T_PROPAGATION_PASSES_LARGE", PROPAGATION_PASSES_LARGE, usize));
-        }
         let prop = timed_step!(
             "propagate",
             match carry.take() {
@@ -735,6 +733,7 @@ pub fn run_extended(
             return extended_infeasible(sc, a, b, c, n);
         }
         debug_presolve_dump(round_idx, "prop", &lb, &ub);
+        debug_presolve_witness(round_idx, "prop", &sc.d, &a, &b, propagate::GView::Split { rows: &prop.real_rows, rhs: &prop.real_rhs, lb: &lb, ub: &ub }, &lb, &ub, &postsolve_log);
         // 現在の G の多変数行とその右辺。代入による行の書き換えを反映して随時更新する。
         let mut cur_real_rows = prop.real_rows;
         let mut cur_real_rhs = prop.real_rhs;
@@ -770,9 +769,9 @@ pub fn run_extended(
         // `EQPROP_ROUNDS` ラウンドだけ実行する。`EQPROP_SKIP_IDLE` が有効なら、
         // 何も見つからなかった時点で以降のラウンドを省略する (結果が変わりうる)。
         if !eqprop_idle {
-            crate::mip::dyncount::inc_main(if round_idx < tunable!("ENOMOTO_T_EQPROP_ROUNDS", EQPROP_ROUNDS, usize) { crate::mip::dyncount::PRE_EQPROP_ROUNDS } else { crate::mip::dyncount::PRE_EQPROP_CAP });
+            crate::mip::dyncount::inc_main(if round_idx < tunable!("ENOMOTO_T_EQPROP_ROUNDS", crate::noconst_pre::or(crate::noconst_pre::Np::EqR, usize::MAX, EQPROP_ROUNDS), usize) { crate::mip::dyncount::PRE_EQPROP_ROUNDS } else { crate::mip::dyncount::PRE_EQPROP_CAP });
         }
-        if round_idx < tunable!("ENOMOTO_T_EQPROP_ROUNDS", EQPROP_ROUNDS, usize) && !eqprop_idle && !dbg_skip("eqprop") {
+        if round_idx < tunable!("ENOMOTO_T_EQPROP_ROUNDS", crate::noconst_pre::or(crate::noconst_pre::Np::EqR, usize::MAX, EQPROP_ROUNDS), usize) && !eqprop_idle && !dbg_skip("eqprop") {
             // 等式行伝播は不動点モードでも従来どおり `prop_passes` パスまで (`EQPROP_FIXPOINT` 参照)。
             let eq_limit = if tunable!("ENOMOTO_T_EQPROP_FIXPOINT", EQPROP_FIXPOINT, usize) != 0 { pass_limit(prop_passes, work_used) } else { propagate::PassLimit::fixed(prop_passes) };
             // 試作 `ENOMOTO_MIP_ORDINV` の `e` ([`ordkey::ordinv`]): 整数最適化の前処理では等式行の伝播を不動点 (作業量の予算まで) 回す。
@@ -794,6 +793,7 @@ pub fn run_extended(
         }
 
         debug_presolve_dump(round_idx, "eqprop", &lb, &ub);
+        debug_presolve_witness(round_idx, "eqprop", &sc.d, &a, &b, propagate::GView::Split { rows: &cur_real_rows, rhs: &cur_real_rhs, lb: &lb, ub: &ub }, &lb, &ub, &postsolve_log);
         // 符号を反転しただけで右辺が釣り合う不等式行の組 (等式を 2 本の `<=` で表したもの) を等式 1 本にして A へ移す
         // (不動点モードのみ、`OPPOSITE_PAIR_EQUALITY`)。
         if fixpoint_mode && tunable!("ENOMOTO_T_OPPOSITE_PAIR_EQUALITY", OPPOSITE_PAIR_EQUALITY, usize) != 0 && !dbg_skip("oppositepairs") {
@@ -826,6 +826,7 @@ pub fn run_extended(
         }
 
         debug_presolve_dump(round_idx, "opp", &lb, &ub);
+        debug_presolve_witness(round_idx, "opp", &sc.d, &a, &b, propagate::GView::Split { rows: &cur_real_rows, rhs: &cur_real_rhs, lb: &lb, ub: &ub }, &lb, &ub, &postsolve_log);
         // 双対による固定: 目的係数の向きを妨げる行がない変数を上下限に固定する。
         let mut fixes = if dbg_skip("dualfix") { Vec::new() } else { timed_step!("dualfix", dualfix::fix_by_lock_count(n, &a, &cur_real_rows, &c, &lb, &ub)) };
         // 診断 `ENOMOTO_DEBUG_DUALFIX`: 固定した列と値・費用
@@ -844,6 +845,7 @@ pub fn run_extended(
         }
 
         debug_presolve_dump(round_idx, "dualfix", &lb, &ub);
+        debug_presolve_witness(round_idx, "dualfix", &sc.d, &a, &b, propagate::GView::Split { rows: &cur_real_rows, rhs: &cur_real_rhs, lb: &lb, ub: &ub }, &lb, &ub, &postsolve_log);
         // 強制列 (`forcingcol`): 費用 0 で、現れるすべての不等式行を緩める向きに無限に動ける列を、
         // その行ごと取り除く (値は後処理で決める)。消去した列は `[0, 0]` に固定する。
         // `ENOMOTO_MIP_FORCING_COL` (試作、既定では使わない): 整数最適化の前処理でも使う。強制列は主問題の議論 (費用 0 の列を
@@ -891,6 +893,7 @@ pub fn run_extended(
         }
 
         debug_presolve_dump(round_idx, "slack", &lb, &ub);
+        debug_presolve_witness(round_idx, "slack", &sc.d, &a, &b, propagate::GView::Split { rows: &cur_real_rows, rhs: &cur_real_rhs, lb: &lb, ub: &ub }, &lb, &ub, &postsolve_log);
         // 試作 `ENOMOTO_MIP_FMELIM` (既定では使わない、analysis/fmelim_20261211): 外側の最初の解きの最初の前処理の呼び出し
         // (再スタートの前処理では回さない、[`set_fmelim_allowed`]) の、費用 0 の連続列を
         // Fourier-Motzkin 消去で消す (HiGHS 1.16.0 の前処理の規則、[`fmelim`])。消した列は `[0, 0]` に固定し、後処理はスラック列と同じ形
@@ -981,6 +984,7 @@ pub fn run_extended(
         }
 
         debug_presolve_dump(round_idx, "dualprop", &lb, &ub);
+        debug_presolve_witness(round_idx, "dualprop", &sc.d, &a, &b, propagate::GView::Split { rows: &cur_real_rows, rhs: &cur_real_rhs, lb: &lb, ub: &ub }, &lb, &ub, &postsolve_log);
         // 不等式行の列シングルトン (`ineqsingleton`、大きな問題か `ENOMOTO_INEQ_SINGLETON` 設定時):
         // 列を上下限に固定するか、その行を等式に変えて後段の colsingleton に消去させる。
         // 整数最適化の前処理では使わない (FJ の問題の前処理 `ENOMOTO_MIP_FJ_P3` と `ENOMOTO_MIP_INEQ_SINGLETON_ALL` で使う。整数列は固定だけ、連続列は等式化も。
@@ -1023,6 +1027,7 @@ pub fn run_extended(
         }
 
         debug_presolve_dump(round_idx, "ineqsing", &lb, &ub);
+        debug_presolve_witness(round_idx, "ineqsing", &sc.d, &a, &b, propagate::GView::Split { rows: &cur_real_rows, rhs: &cur_real_rhs, lb: &lb, ub: &ub }, &lb, &ub, &postsolve_log);
         // 固定済みの列 (lb == ub) を A と G の多変数行から取り除き、右辺へ移す (`foldfixed`)。
         // 行の項数を減らすことで rowsingleton/doubleton/aggregator の候補が見えるようにする。
         // 何も変わらない場合 (空行なし・零要素なし・固定列なし) は省略する (結果は同一)。
@@ -1082,6 +1087,7 @@ pub fn run_extended(
             a = rs.a;
             b = rs.b;
             debug_presolve_dump(round_idx, &format!("rs{inner_idx}"), &lb, &ub);
+            debug_presolve_witness(round_idx, &format!("rs{inner_idx}"), &sc.d, &a, &b, propagate::GView::Split { rows: &cur_real_rows, rhs: &cur_real_rhs, lb: &lb, ub: &ub }, &lb, &ub, &postsolve_log);
 
             set_g_from_split!("rebuild_g(inner)");
             // `(g, h)` がまだ `rebuild_g_ref(cur_real_rows, cur_real_rhs, lb, ub)` そのものか
@@ -1094,7 +1100,7 @@ pub fn run_extended(
                 crate::mip::dyncount::inc_main(crate::mip::dyncount::PRE_DBL_RUNS);
                 if dbl.as_ref().is_none_or(|d| d.substitutions.is_empty()) {
                     doubleton_empty_streak += 1;
-                    if doubleton_empty_streak >= tunable!("ENOMOTO_T_DOUBLETON_STRIKES", DOUBLETON_STRIKES, usize) {
+                    if doubleton_empty_streak >= tunable!("ENOMOTO_T_DOUBLETON_STRIKES", crate::noconst_pre::or(crate::noconst_pre::Np::DStk, usize::MAX, DOUBLETON_STRIKES), usize) {
                         crate::mip::dyncount::inc_main(crate::mip::dyncount::PRE_DBL_LATCH);
                         doubleton_active = false;
                     }
@@ -1118,6 +1124,7 @@ pub fn run_extended(
                     postsolve_log.extend(dbl.substitutions.into_iter().map(PostsolveStep::Sub));
                 }
                 debug_presolve_dump(round_idx, "dbl", &lb, &ub);
+        debug_presolve_witness(round_idx, "dbl", &sc.d, &a, &b, g_view!(), &lb, &ub, &postsolve_log);
             }
 
             // 列シングルトン等式の代入消去。
@@ -1355,6 +1362,7 @@ pub fn run_extended(
         }
 
         debug_presolve_dump(round_idx, "aggr", &lb, &ub);
+        debug_presolve_witness(round_idx, "aggr", &sc.d, &a, &b, propagate::GView::Split { rows: &cur_real_rows, rhs: &cur_real_rhs, lb: &lb, ub: &ub }, &lb, &ub, &postsolve_log);
         // 平行列の併合 (`parallelcols`)。aggregator の直後に置く (HiGHS と同様)。
         // `PARALLELCOLS_STRIKES` 回連続で空振りすると以降停止する。
         // `ENOMOTO_DISABLE_PARALLELCOLS` で無効化。
@@ -1381,7 +1389,7 @@ pub fn run_extended(
                 set_g_from_split!("rebuild_g(pc)");
             } else {
                 parallelcols_empty_streak += 1;
-                if parallelcols_empty_streak >= tunable!("ENOMOTO_T_PARALLELCOLS_STRIKES", PARALLELCOLS_STRIKES, usize) {
+                if parallelcols_empty_streak >= tunable!("ENOMOTO_T_PARALLELCOLS_STRIKES", crate::noconst_pre::or(crate::noconst_pre::Np::PStk, usize::MAX, PARALLELCOLS_STRIKES), usize) {
                     crate::mip::dyncount::inc_main(crate::mip::dyncount::PRE_PAR_LATCH);
                     parallelcols_active = false;
                 }
@@ -1425,18 +1433,8 @@ pub fn run_extended(
         };
 
         // 外側ループの不動点判定用の状態。分離形式なら次ラウンドへ `carry` で渡す。
-        if extra_rounds > 0 {
-            let g_multi = if g_split {
-                cur_real_rows.len()
-            } else {
-                let gr = g.as_ref();
-                (0..gr.nrows()).filter(|&i| gr.col_indices_of_row_raw(i).len() > 1).count()
-            };
-            let st = (a.nrows(), g_multi, (0..n).filter(|&j| lb[j] == ub[j]).count(), postsolve_log.len());
-            ext_last_round_structural = ext_prev_struct.is_some_and(|p| p != st);
-            ext_prev_struct = Some(st);
-        }
         debug_presolve_dump(round_idx, "redund", &lb, &ub);
+        debug_presolve_witness(round_idx, "redund", &sc.d, &a, &b, g_view!(), &lb, &ub, &postsolve_log);
         // このラウンドの伝播以外の段の作業量 (各段はほぼ非零数に比例する)。
         let round_nnz = a.compute_nnz() + if g_split { cur_real_rows.iter().map(|r| r.len()).sum::<usize>() } else { g.compute_nnz() } + n;
         work_used = work_used.saturating_add(round_nnz);
@@ -1842,6 +1840,73 @@ mod tests {
             }
         }
     }
+}
+
+/// 診断 `ENOMOTO_DEBUG_PRESOLVE_WITNESS=x_0,x_1,…` (元の座標の実行可能点。振る舞いは変えない、analysis/widecoef_20261224): 前処理の各段の後の
+/// 行と境界を、その点がどれだけ破るかを stderr に出す (偽の実行不能がどの段で生まれるかを決める)。消去した列は行に出ないので、点の残りの列だけで測れる
+/// (平行列の併合の後は列の意味が変わるので当てにならない)
+#[allow(clippy::too_many_arguments)]
+fn debug_presolve_witness(round: usize, label: &str, d: &[f64], a: &FaerCsr, b: &[f64], g: propagate::GView, lb: &[f64], ub: &[f64], log: &[PostsolveStep]) {
+    let Some(w) = env_str!("ENOMOTO_DEBUG_PRESOLVE_WITNESS") else { return };
+    let x: Vec<f64> = w.split(',').zip(d).map(|(v, d)| v.parse::<f64>().unwrap_or(0.0) / d).collect();
+    if x.len() != lb.len() {
+        return;
+    }
+    let mut gone = vec![false; x.len()];
+    for s in log {
+        match s {
+            PostsolveStep::Sub(s) => gone[s.var] = true,
+            PostsolveStep::Slack(s) => gone[s.var] = true,
+            PostsolveStep::Forcing(s) => gone[s.var] = true,
+            PostsolveStep::ParallelCol(_) => return,
+        }
+    }
+    let (mut row, mut bnd) = ((0.0f64, String::new()), (0.0f64, String::new()));
+    let mut see = |kind: &str, r: &[(usize, f64)], rhs: f64, eq: bool| {
+        let act: f64 = r.iter().map(|&(j, v)| v * x[j]).sum();
+        let viol = if eq { (act - rhs).abs() } else { act - rhs };
+        if viol > row.0 && r.len() > 1 {
+            row = (viol, format!("{kind} {:?} rhs {rhs:e} act {act:e}", r));
+        }
+    };
+    for i in 0..a.nrows() {
+        see("eq", &csr_row_vec(a, i), b[i], true);
+    }
+    match g {
+        propagate::GView::Split { rows, rhs, .. } => rows.iter().zip(rhs).for_each(|(r, &h)| see("le", r, h, false)),
+        propagate::GView::Mat { g, h } => (0..g.nrows()).for_each(|i| see("le", &csr_row_vec(g, i), h[i], false)),
+    }
+    for j in (0..x.len()).filter(|&j| !gone[j]) {
+        let v = (lb[j] - x[j]).max(x[j] - ub[j]);
+        if v > bnd.0 {
+            bnd = (v, format!("x{j} = {:e} not in [{:e}, {:e}]", x[j], lb[j], ub[j]));
+        }
+    }
+    eprintln!("WITNESS {round} {label}: row {:.2e} bound {:.2e} | {} | {}", row.0, bnd.0, row.1, bnd.1);
+}
+
+/// 診断 `ENOMOTO_DEBUG_PRESOLVE_WITNESS` の MIP の側 (尺度なしの問題): 今の行に出てくる列の境界と、行の破れの最大を出す
+pub(crate) fn debug_mip_witness(label: &str, p: &crate::mip::problem::MipProblem) {
+    let Some(w) = env_str!("ENOMOTO_DEBUG_PRESOLVE_WITNESS") else { return };
+    let x: Vec<f64> = w.split(',').map(|v| v.parse::<f64>().unwrap_or(0.0)).collect();
+    if x.len() != p.n {
+        return;
+    }
+    let (mut row, mut bnd) = ((0.0f64, String::new()), (0.0f64, String::new()));
+    for (i, r) in p.rows.iter().enumerate() {
+        let act: f64 = r.iter().map(|&(j, v)| v * x[j]).sum();
+        let v = (p.row_lo[i] - act).max(act - p.row_up[i]);
+        if v > row.0 {
+            row = (v, format!("{r:?} in [{:e}, {:e}] act {act:e}", p.row_lo[i], p.row_up[i]));
+        }
+        for &(j, _) in r {
+            let v = (p.col_lo[j] - x[j]).max(x[j] - p.col_up[j]);
+            if v > bnd.0 {
+                bnd = (v, format!("x{j} = {:e} not in [{:e}, {:e}] int {}", x[j], p.col_lo[j], p.col_up[j], p.is_int[j]));
+            }
+        }
+    }
+    eprintln!("WITNESS mip {label}: row {:.2e} bound {:.2e} | {} | {}", row.0, bnd.0, row.1, bnd.1);
 }
 
 /// 診断 `ENOMOTO_DEBUG_PRESOLVE_DUMP=ファイル` (振る舞いは変えない。analysis/robust2_20261114.md): 前処理の外側ラウンドの各段の後の

@@ -55,10 +55,6 @@
 //! - `k` (`e` と使う、`g` なしの物差し。analysis/lcgdup_20261208 の 13 節): 0 番のスレッドのノードで重みが減ったとき、LCG の成果に数えるのは、
 //!   そのノードで LCG の節が矛盾 (ノードを切った) に使われたときだけにする。締めに使われただけなら木の成果に数える。
 //!   形 5 の短い節が締めに何度も使われ、木の進みが全部 LCG の成果になって LCG に時間を回しすぎた (wachplan) のを抑える。
-//! - `p` (`e` と使う、`g`・`k` なしの物差し。analysis/lcgharm_20261210 の案 1): 0 番のスレッドで重みが減った窓で、LCG の節が締めにだけ
-//!   使われた (矛盾には使われなかった) とき、減りのうち [`super::hybrid::lcg_use_share`] の割合だけを LCG の成果に、残りを木の成果に付ける。
-//!   木に入れた LCG の節がほとんど使われない問題 (neos-911970 の 4T) で、締めの窓の減りが全部 LCG に付いて LCG が役を握り続けるのを抑える。
-//!   入れた節がよく使われる問題 (bnatt500) では割合が大きく、今と同じに近い。矛盾に使われた窓は今のまま全部 LCG に付ける。
 //! - `w` (既定、2026-12-10 から。`e` と使う、同じ所の案 2。解き方は変えない): 0 番のスレッドがノードごとに数える開いた重みのうち、
 //!   共有の待ち行列の分を、入れ出しのたびに深さごとの数から出し直した値 (錠なしで読む) にする。前は錠を取って共有の待ち行列のノードを
 //!   全部なめていて、neos5 の 4T で壁時計の 5〜13% になった。値は丸めの順序の差を除いて同じ (`=efizo` で前の形)。
@@ -227,8 +223,6 @@ pub(crate) struct Eff {
     /// 診断 `ENOMOTO_MIP_LCGHARM` ([`harm_on`]): 役を変えた時刻 (求解の始めからの秒)、向き (0 = 木へ、1 = LCG へ)、そのときの
     /// [p_lcg, p_tree, t_lcg, t_tree]
     pub flip_log: Vec<(f64, u8, [f64; 4])>,
-    /// `p`: 0 番のスレッドの前の測りの、LCG の節が矛盾に使われた数
-    pub prev_conf: u64,
     /// `g`: 0 番のスレッドの前の測りの、木が締めた大域の境界の分 ([`super::domain::vol_cut`] の和)
     pub prev_gt: Option<f64>,
     /// `g`: それまでの開いたノードの重みの最小
@@ -597,7 +591,7 @@ impl Shared {
     /// `n_tree` は木のスレッドの数 (入れ替わりのスレッドを含む)、`gt` は木が締めた大域の境界の分 (`g` で使う)
     /// `tk0` は 0 番のスレッドの手間 ([`crate::ticks::total`]、`GAPALLOC` の `m` の木の切れに使う)
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn account(&self, now: f64, w: f64, cnt: u64, n_tree: usize, gt: f64, conf: u64, share: f64, tk0: f64) {
+    pub(crate) fn account(&self, now: f64, w: f64, cnt: u64, n_tree: usize, gt: f64, tk0: f64) {
         let mut e = self.eff.lock().unwrap();
         let lcg_role = self.role_lcg();
         let g = has('g');
@@ -619,12 +613,7 @@ impl Shared {
                     e.wmin = Some(m);
                 }
             } else if w < w0 {
-                if cnt > c0 && has('p') && conf == e.prev_conf {
-                    // `p`: 締めにだけ使われた窓は、使われた割合だけを LCG に付ける
-                    let d = w0 - w;
-                    e.p_lcg += share * d;
-                    e.p_tree += (1.0 - share) * d;
-                } else if cnt > c0 {
+                if cnt > c0 {
                     e.p_lcg += w0 - w;
                 } else {
                     e.p_tree += w0 - w;
@@ -641,7 +630,6 @@ impl Shared {
             e.prev_gt = Some(gt);
         }
         e.prev = Some((now, w, cnt));
-        e.prev_conf = conf;
         // 試作 `GAPALLOC` の `m` (段 2 の始め、HEAD5 経由の利用者の方針): 木の役の間、木の切れ (LCG の区切りの手間の平均、0 番のスレッドの手間で
         // 数える) ごとに、その切れの木の成果 (`p_tree` の増え) と木のスレッドの手間 (0 番のスレッドの手間 × 木のスレッドの数) を木の腕に記して、
         // 次の腕を成果 ÷ 手間の Thompson 抽出 (1T の GAPALLOC と同じ `ShareAlloc`、割り引きは開いたノードの重みの比) で選ぶ。
@@ -981,6 +969,8 @@ pub(crate) fn solve_leaf(lp_slot: &mut Option<crate::simplex::mip_lp::TwoStageLp
                     return LeafLp::Inf(proof_row(lp, p, &lp.row_duals(), true, limit, lo, up));
                 }
             }
+            // 際どい実行不能は信用しない ([`super::solver::leaf_farkas_marginal`])
+            LpStatus::Infeasible if fp && super::solver::leaf_farkas_marginal(&*lp, p) => return LeafLp::Unk,
             LpStatus::Infeasible if fp => {
                 let r = lp.farkas_ray().and_then(|y| {
                     let neg: Vec<f64> = y.iter().map(|v| -v).collect();

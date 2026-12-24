@@ -111,9 +111,9 @@ impl<'a, L: super::lp_api::MipLp> super::solver::Solver<'a, L> {
     /// `b`: 裏のカットを起こす前に呼ぶ。再スタートが見込まれるなら真 (ログを出す)。見込みは、すでにある新たな固定に、今の LP の
     /// 被約費用と打ち切り値で固定できる整数列 ([`Self::rootstop_redcost_would_fix`]) を足して数える (裏のカットを起こす時点では、
     /// 被約費用による固定はまだ記録されていないことが多い)
-    pub(super) fn rootstop_skip_bg(&self) -> bool {
+    pub(super) fn rootstop_skip_bg(&mut self) -> bool {
         let would = self.rootstop_redcost_would_fix();
-        let skip = self.restart_expected(would);
+        let skip = if crate::noconst_pre::np(crate::noconst_pre::Np::RstExp) { self.restart_expected_rr2(would) } else { self.restart_expected(would) };
         if self.params.verbose {
             eprintln!(
                 "MIP: ROOTSTOP b: newly fixed {} + fixable by reduced costs {would} at the background cut start, restart {}expected; background cuts {} ({:.2}s)",
@@ -129,9 +129,9 @@ impl<'a, L: super::lp_api::MipLp> super::solver::Solver<'a, L> {
     /// `w`: 根のヒューリスティクスの後、裏のカット (`ENOMOTO_MIP_BG_CUTS_DETERM` の待ち) を待つ前に呼ぶ。`b` と同じ見込みで再スタートが
     /// 見込まれるなら真 (待たない)。最初の根では裏のカットを起こす時点の暫定解が悪く (FJ の解など) 見込みが立たないことが多いが、
     /// この時点では根のヒューリスティクスの解で見込める (mc11: 起動時は 0 本、再スタートの判定では 295 本)
-    pub(super) fn rootstop_skip_wait(&self) -> bool {
+    pub(super) fn rootstop_skip_wait(&mut self) -> bool {
         let would = self.rootstop_redcost_would_fix();
-        let skip = self.restart_expected(would);
+        let skip = if crate::noconst_pre::np(crate::noconst_pre::Np::RstExp) { self.restart_expected_rr2(would) } else { self.restart_expected(would) };
         if self.params.verbose {
             eprintln!(
                 "MIP: ROOTSTOP w: newly fixed {} + fixable by reduced costs {would} before waiting for the background cuts, restart {}expected; {} ({:.2}s)",
