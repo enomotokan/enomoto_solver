@@ -1,0 +1,48 @@
+MIP neos-2075418-temuka has 349602 rows; 122304 cols; 7610261 nonzeros; 122304 integer variables (122304 binary)
+Coefficient ranges:
+  Matrix  [2e-01, 1e+00]
+  Cost    [2e+02, 8e+02]
+  Bound   [1e+00, 1e+00]
+  RHS     [1e+00, 1e+01]
+Presolving model
+349602 rows, 122304 cols, 7610261 nonzeros 0s
+349602 rows, 122304 cols, 7610261 nonzeros 6s
+Presolve reductions: rows 349602(-0); columns 122304(-0); nonzeros 7610261(-0) - Not reduced
+Objective function is integral with scale 0.004
+
+Solving MIP model with:
+   349602 rows
+   122304 cols (122304 binary, 0 integer, 0 implied int., 0 continuous, 0 domain fixed)
+   7610261 nonzeros
+   Thread count: 4 available cores, 4 logical processors, using up to 1 workers across 1 threads.
+
+Src: B => Branching; C => Central rounding; F => Feasibility pump; H => Heuristic;
+     I => Shifting; J => Feasibility jump; L => Sub-MIP; P => Empty MIP; R => Randomized rounding;
+     S => Solve LP; T => Evaluate node; U => Unbounded; X => User solution; Y => HiGHS solution;
+     Z => ZI Round; l => Trivial lower; p => Trivial point; u => Trivial upper; z => Trivial zero
+
+        Nodes      |    B&B Tree     |            Objective Bounds              |  Dynamic Constraints |       Work      
+Src  Proc. InQueue |  Leaves   Expl. | BestBound       BestSol              Gap |   Cuts   InLp Confl. | LpIters     Time
+
+         0       0         0   0.00%   0               inf                  inf        0      0      0         0    92.4s
+         0       0         0   0.00%   0               inf                  inf        0      0      3     18479   120.2s
+
+Solving report
+  Model             neos-2075418-temuka
+  Status            Time limit reached
+  Primal bound      inf
+  Dual bound        0
+  Gap               inf
+  P-D integral      120.16
+  Solution status   -
+  Timing            120.17
+                    21.82 (Presolve)
+                    98.34 (Solve)
+                    0.00 (Postsolve)
+  Max sub-MIP depth 0
+  Nodes             0
+  Repair LPs        0
+  LP iterations     18479
+                    0 (strong br.)
+                    0 (separation)
+                    0 (heuristics)
