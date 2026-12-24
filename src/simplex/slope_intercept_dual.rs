@@ -2340,7 +2340,7 @@ pub(super) fn solve_slope_intercept_dual_from_basis(std: &StdForm, opts: &crate:
 /// [`warm_sing_repair`] を有効にする (特異な基底列だけをスラックに替えて warm start する)。全スレッドに効く
 pub(crate) static SING_REPAIR_GLOBAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-fn warm_sing_repair() -> bool {
+pub(crate) fn warm_sing_repair() -> bool {
     if let Some(v) = SING_REPAIR_OVERRIDE.with(|o| o.get()) {
         return v;
     }
