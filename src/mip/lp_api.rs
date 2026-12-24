@@ -62,6 +62,11 @@ pub trait MipLp: Clone + Send + 'static {
     fn solve_from_point(&mut self, _xo: &[f64], _lim: &SolveLimits) -> Option<LpStatus> {
         None
     }
+    /// 試作 `ENOMOTO_MIP_ROOTLP_CRASH`: 1 つの行にしか出ない列を入れた始めの基底を置く ([`TwoStageLp::crash_singletons`])。
+    /// `after` > 0 なら、全スラックからの求解の LP の手間のうち当てはまる行の割合の分がそれに着いたときだけ使う。戻り値は入れた列の数 (対応しない実装は 0)
+    fn crash_singletons(&mut self, _after: f64) -> usize {
+        0
+    }
     /// 試作 `ENOMOTO_MIP_ROOTLP_PRESOLVE=d`: 元の空間の最適解と元の行の双対からクロスオーバーで最適基底を作って採る
     /// ([`TwoStageLp::solve_from_primal_dual`])。対応しない実装は `None`。
     fn solve_from_primal_dual(&mut self, _xo: &[f64], _pi: &[f64], _lim: &SolveLimits) -> Option<LpStatus> {
@@ -273,6 +278,9 @@ forward_impl!(
     },
     fn solve_from_point(&mut self, xo: &[f64], lim: &SolveLimits) -> Option<LpStatus> {
         TwoStageLp::solve_from_point(self, xo, lim)
+    },
+    fn crash_singletons(&mut self, after: f64) -> usize {
+        TwoStageLp::crash_singletons(self, after)
     },
     fn solve_from_primal_dual(&mut self, xo: &[f64], pi: &[f64], lim: &SolveLimits) -> Option<LpStatus> {
         TwoStageLp::solve_from_primal_dual(self, xo, pi, lim)

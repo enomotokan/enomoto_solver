@@ -1,0 +1,110 @@
+MIP no-ip-64999 has 2547 rows; 2232 cols; 13590 nonzeros; 2232 integer variables (2187 binary)
+Coefficient ranges:
+  Matrix  [1e+00, 9e+00]
+  Cost    [0e+00, 0e+00]
+  Bound   [1e+00, 4e+00]
+  RHS     [1e+00, 8e+00]
+Presolving model
+2547 rows, 2232 cols, 13590 nonzeros 0s
+2538 rows, 2232 cols, 13581 nonzeros 0s
+Presolve reductions: rows 2538(-9); columns 2232(-0); nonzeros 13581(-9) 
+Objective function is integral with scale 1
+
+Solving MIP model with:
+   2538 rows
+   2232 cols (2187 binary, 45 integer, 0 implied int., 0 continuous, 0 domain fixed)
+   13581 nonzeros
+   Thread count: 4 available cores, 4 logical processors, using up to 1 workers across 1 threads.
+
+Src: B => Branching; C => Central rounding; F => Feasibility pump; H => Heuristic;
+     I => Shifting; J => Feasibility jump; L => Sub-MIP; P => Empty MIP; R => Randomized rounding;
+     S => Solve LP; T => Evaluate node; U => Unbounded; X => User solution; Y => HiGHS solution;
+     Z => ZI Round; l => Trivial lower; p => Trivial point; u => Trivial upper; z => Trivial zero
+
+        Nodes      |    B&B Tree     |            Objective Bounds              |  Dynamic Constraints |       Work      
+Src  Proc. InQueue |  Leaves   Expl. | BestBound       BestSol              Gap |   Cuts   InLp Confl. | LpIters     Time
+
+         0       0         0   0.00%   0               inf                  inf        0      0      0         0     0.1s
+         0       0         0   0.00%   0               inf                  inf        0      0      1       517     0.1s
+
+Symmetry detection completed in 0.0s
+Found 9 generator(s)
+
+       110      15        28   0.01%   0               inf                  inf     5401    271    671     20308     7.4s
+       396      14       130   0.03%   0               inf                  inf     6297    239   2377     63334    15.2s
+       609      31       205   0.04%   0               inf                  inf     6478    219   3161     88678    21.1s
+       925      26       313   0.04%   0               inf                  inf     6937    441   4607    130311    30.8s
+      1185      36       401   0.06%   0               inf                  inf     7703    377   5895    180142    36.7s
+
+Restarting search from the root node
+Model after restart has 2538 rows, 2232 cols (2187 bin., 45 int., 0 impl., 0 cont., 0 dom.fix.), and 13581 nonzeros
+
+      1286       0         0   0.00%   0               inf                  inf      407      0      0    183490    37.6s
+      1286       0         0   0.00%   0               inf                  inf      407     18      1    183521    37.6s
+
+Symmetry detection completed in 0.0s
+Found 9 generator(s)
+
+      1312       0         1   0.00%   0               inf                  inf     5623    227    317    198561    42.7s
+      2141      38       297   1.44%   0               inf                  inf     8275    104   3851    235660    47.7s
+
+Restarting search from the root node
+Model after restart has 2538 rows, 2232 cols (2187 bin., 45 int., 0 impl., 0 cont., 0 dom.fix.), and 13581 nonzeros
+
+      2964       0         0   0.00%   0               inf                  inf      159      0      0    268213    52.2s
+      2964       0         0   0.00%   0               inf                  inf      159     11      1    268233    52.2s
+
+Symmetry detection completed in 0.0s
+Found 9 generator(s)
+
+      3314      10       131   0.10%   0               inf                  inf     8195    225   1655    293166    57.2s
+      4025      33       389   0.99%   0               inf                  inf     9544    299   4049    330945    62.2s
+      5012      40       761   1.77%   0               inf                  inf     9544    220   8494    372384    67.3s
+      5782      49      1039   2.26%   0               inf                  inf    10085    326   9611    408098    72.3s
+
+Restarting search from the root node
+Model after restart has 2538 rows, 2232 cols (2187 bin., 45 int., 0 impl., 0 cont., 0 dom.fix.), and 13581 nonzeros
+
+      6004       0         0   0.00%   0               inf                  inf      234      0      0    420686    74.1s
+      6004       0         0   0.00%   0               inf                  inf      234     15      1    420718    74.1s
+      6004       0         0   0.00%   0               inf                  inf     5615    230    290    450904    82.6s
+
+Symmetry detection completed in 0.0s
+Found 9 generator(s)
+
+
+        Nodes      |    B&B Tree     |            Objective Bounds              |  Dynamic Constraints |       Work      
+Src  Proc. InQueue |  Leaves   Expl. | BestBound       BestSol              Gap |   Cuts   InLp Confl. | LpIters     Time
+
+      6698      10       249   0.19%   0               inf                  inf     8810    384   3177    491213    87.6s
+      7708      37       608   0.70%   0               inf                  inf     9210    208   7705    537920    93.1s
+      7901      34       679   0.72%   0               inf                  inf     9368    275   8454    558048   107.2s
+      8836      50      1009   1.88%   0               inf                  inf     9337    338   9594    642972   112.2s
+      9846      88      1369   2.36%   0               inf                  inf    10047    184   9818    688945   117.2s
+     10327     107      1537   2.52%   0               inf                  inf     9700    256   9841    707833   120.0s
+
+Solving report
+  Model             no-ip-64999
+  Status            Time limit reached
+  Primal bound      inf
+  Dual bound        0
+  Gap               inf
+  P-D integral      120.01
+  Solution status   -
+  Timing            120.01
+                    13.04 (Presolve)
+                        MIP    time [calls] = 0.04 [1]
+                        subMIP time [calls] = 13.00 [138]
+                    106.94 (Solve)
+                        MIP    time [calls] = 69.30 [1]
+                        subMIP time [calls] = 37.64 [55]
+                    0.00 (Postsolve)
+                        MIP    time [calls] = 0.00 [1]
+                        subMIP time [calls] = 0.00 [138]
+  Max sub-MIP depth 6
+  Nodes             10327
+  Repair LPs        0
+  LP iterations     707833
+                    0 (strong br.)
+                    24368 (separation)
+                    220513 (heuristics)

@@ -1,0 +1,91 @@
+MIP: VUBAGG 0 columns x = y from variable upper bound rows (0.00s)
+MIP_FOLD: integer groups: 0 accepted, 0 rejected (V_R rows 3197; rejected for V_R 0, non-±1 0, TU 0; net true accepted by net 0 work 0 over 0, panics 0, cert fails 0)
+MIP_FOLD: no fold (n 13873 m 3202) in 0.051s (reason line 527, ratio 0.996)
+MIP: CLRSYM: no color classes (0.000s)
+MIP: symmetry: refinement 0.02s, work 361333 (ENOMOTO_MIP_HO6_SYMWORK: not counted in the caps)
+MIP: PRELCG F: symmetry detected at the front of the presolve: 0 generators, 13873 column colors
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: VBLIFT l: dropped 0 terms in 0 rows using 0 implications x <= y
+MIP: presolve: VBLIFT m: merged variable lower bound rows into 0 rows (0 rows emptied)
+MIP: presolve: VBLIFT g: reverted 0 rows (merged rows 0)
+MIP: presolve: rows 3202 -> 3151, free columns 13873 -> 13837, nonzeros 79655 -> 79553, postsolve steps 36 (parallel columns merged: 0 integer, 0 continuous)
+MIP: early probing: 64 probed, 0 of 13837 free columns fixed (0.00s), not used
+MIP:   VB01: 0 bound nodes in the implication graph < 0.65 x 115 free integer columns: not used
+MIP: VBCLQ e: before the LP probing: no solution (0.00s)
+MIP: PRELCG round 1: budget 3.731e7 ticks (probing share 0.000), used 3.948e7 (probing 0.000e0, conflict learning 3.946e7); probing moves 0 columns (0 units, 0 pairs, 0 equivalences), conflict learning 0 conflicts in 1 calls (learned 0 units, 0 pairs, 0 longer); applied: bounds 0 (0-1 fixed 0), new pairs 0 (known to the row graph 0), equivalence rows 0; gain 0.0000 (probing 0.0000, conflict learning 0.0000); stage 1
+MIP: PROPROW s: (a) rewrote 24 rows (nonzeros 79553 -> 78602, 0 rows of at most one column made bounds), (b) 486 propagation rows (208055 nonzeros) (0.043s)
+MIP: PRELCG P engine built (0.001s)
+MIP: PRELCG P pass 1: probed 115 of 115 (0.022s, pwork 4.948e6; so far: propagation 0.020s + fine 0.000s, enumeration 0.000s, sweeps 0.022s): units 0, edges 0, equiv 0
+MIP: PRELCG P: probing by the LCG engine: 115 of 115 binaries probed (1 passes), 0 fixed, 0 bounds tightened, 0 pairs, 0 equivalences, 2875 implied bounds (0.04s, ticks 8.565e6)
+MIP: LIFTSPP: lifted 0 rows with 0 new nonzeros in the kept rows, 0 lifted rows equal to a kept one dropped (set packing rows 0, nonzeros 78602, net added 0, budget 78602, 0.00s)
+MIP: presolve: 0 dominated binaries fixed (0.06s)
+MIP: presolve: DUALEQ made 0 rows equations (0 with two columns) (late, 0.00s)
+MIP: presolve: DUALEQ_CS=1: 0 rows by costed continuous column singletons
+HNFPRE: round 0 eq 1188 int_eq 5 rat_skip 0 comps 5 done 5 gave_up 0 cols 115 rank 5 fixes 0 congs 0 (gen 0, tighten 0, max_mod 0) infeasible false (0.000s) gave_up_why 0/0/0
+HNFPRE: round 0 tightened 0 columns
+MIP: PRECHAIN L: 1-thread FJ + Local-MIP before the first presolve LCG round 3.13s (cap 5.00s): no solution (3.38s)
+CUTMIX clique edges total 0 rows 0 implonly 0 implpairs 0 bin 115
+MIP: clique extension: 0 rows extended, 0 nonzeros added, 0 columns fixed, 0 duplicate and 0 dominated rows removed (0 edges, 0.01s) (net 0 nonzeros against the cap 78602)
+MIP: ROWCLEAN: dropped 0 of 3151 rows implied by the column bounds (0.000s)
+MIP: SMS: 0 machines (0 jobs), 0 position rows added
+MIP: ROWDOM: 0 dominated sides of 3151 rows (0 rows dropped, 0 ranged rows lose one side), 12643 pairs compared (0.009s)
+MIP: symmetry: SYMSIGN true SYMSCALE false: flipped 601, scaled 0, tie rows doubled 0 of 3151 rows for the detection
+MIP: symmetry: refinement 0.02s, work 331924 (ENOMOTO_MIP_HO6_SYMWORK: not counted in the caps)
+MIP: symmetry: refinement 0.02s, work 331923 (ENOMOTO_MIP_HO6_SYMWORK: not counted in the caps)
+MIP: ROWSYMH G_row for the heuristic: 0 generators (0.022s)
+MIP: symmetry: refinements stopped by the iteration cap 0 of 3 (ENOMOTO_MIP_HO6_SYMREFINE true)
+MIP: PRELCG after the symmetry detection (0 generators): fixings 0 -> 0 by the orbits (0 bounds changed), equivalences 0 -> 0 by the orbits (rows added after the symmetry handling), pairs 0 -> 0 by the orbits (ORBEDGE)
+MIP: symmetry: none (0.05s, work 331924, search 0, verify 0, detect 0.05s, refine 0.03s, log work 663847)
+MIP: DEPEQ: equations 1188 (nonzeros 40518), independent 1187, freed in the LP 1 (0.005s, work 42181), rows [46], gain bound 4.052e4 nnz, limit Some(2.0703922900790286e-7)
+MIP: DEPDROP s: dropped 1 dependent equations (3151 -> 3150 rows), 0 MCF networks keep them as aggregation material (0.009s)
+MIP: objective step with implied integers: None (without: None); costed non-integer columns 1 (e.g. [(0, 1.0, 288.5, inf, 625)])
+MIP: OBJINT l: lattice None (solved here)
+MIP: OBJINT c: lattice None (offset 0.0000000000e0), step None
+MIP: fixed-charge check: vb rows 133 of 3150, continuous with vb 133 of 13722
+MIP: root LP basis from the presolve LP probing: none
+EARLYHEUR: ran [trivial] found none objective - ticks 9.321368e8 (solve so far 5.612052e9) secs 1.6820 at 2.069s
+MIP: PRELCG: carried to the solver: 0 learned conflicts, the search engine carried; presolve rounds 1, ticks 3.948e7, probed 0, 0-1 fixed 0, other bounds 0, equivalences 0, pairs 0, conflicts 0, gain 0.0000; leaves 1 (pending 0), LP phase 0, reduced cost fixings 0; F: front generators 0 (holding in the last round 0), probes skipped by the orbit representatives 0, fixings 0 -> 0 and equivalences 0 -> 0 by the orbits
+MIP: SHRINK presolve end: restart 0, t 2.071s, incumbent none, fixed integer columns 0, free columns 13837 of 13873, root reduced-cost fixings 0
+MIP: ROOTLCG: before the root LP: closed false (0.00s in this call, 2.07s)
+MIP: solving the root LP (2.07s)
+MIP: ROOTLCG l: in the root LP: 0 LCG runs, 0.00s, closed false, solutions 0, learned 0; LCG hits/n 0/0 (28.95s)
+MIP: root LP 5.7623162027e2 (52517 iters, 28.95s)
+MIP: root LP size: rows 3150, free columns 13837, nonzeros 78579
+MIP: root LP work: 11.715971 tick-s (52517 iters, 26.876s)
+MIP: LCGGAP: root LP dual degeneracy d 0.0012 (basic + zero reduced cost / rows 0.6644)
+MIP: SHRINK root LP end: restart 0, t 28.948s, incumbent none, fixed integer columns 0, free columns 13837 of 13873, root reduced-cost fixings 0
+MIP: ROOTLCG: after the root LP: closed false (0.00s in this call, 28.95s)
+MIP: fixed-charge check: vb rows 133 of 3150, continuous with vb 133 of 13722
+MIP: fixed-charge check: vb rows 133 of 3150, continuous with vb 133 of 13722
+CUTMIX types restarts 0 m 3150 n 13837 vbrow 0.042 vbcol 0.010 fc 0 fcnode 0 cont 0.992 genint 0.000 knap 0.000 knaptight 0.000 knapgub 0.000 knapgubcol 0.000 mixknap 0.000 setp 0.002 introw 0.002 intsmall 0.002 flow 0.377
+CLQSIG s 0.0000 sp 0.0000 ed 0.0000 fr 0.0000 vi 0.0000 (rows 3150 bin 115 edges 0 frac 25) a 1.8 b 0.41 f 0.3234
+MIP: clique sigmoid: f 0.3234, clique cuts per root round 32
+MIP: CUTSEL_PROBE_FIT p: cut selection probe skipped (root LP 11.72s > half the budget)
+MIP: fixed-charge check: vb rows 133 of 3150, continuous with vb 133 of 13722
+MIP: robust cut LP cap: size false, double false, progress true
+MIP: IBAGG: 130 links
+MIP: fixed-charge check: vb rows 133 of 3150, continuous with vb 133 of 13722
+MIP: fixed-charge check: vb rows 133 of 3150, continuous with vb 133 of 13722
+MCF detect: rows 3150 cols 13873 | flow cands 1189 flow rows 125 commodities 1 cap cands 2912 arcs 1928 nodes 125 incons 39.00 directed | fail 'inconsistent' | networks [] fc_network false | repaired 0 (base fail '') | hidden 0 nets 0 nodes, incons dropped 0 | 0.008s
+MIP: ROOTLCG: cut round 0: closed false (0.00s in this call, 29.78s)
+MIP: cut round 0: 23 cuts (of 246, sep 0.33s, LP 841 iters), LP rows 3173 (cut rows mean nnz 50), obj 5.7625985479e2 (29.78s)
+MIP: OBJPROBE r: round 0: randomized rounding none (incumbent None -> None, 1.60s, 32.36s)
+MIP: cut round 0: CUTFLAT rate: rate 1.079e-2/s (2.62s) vs average 1.970e-3/s (14.33s) -> progress (reldiff 4.90e-5)
+MIP: cut round 1: root cut time cap check: clock 2.616s of cap 29.50s (min rounds 8)
+MIP: IBYLD round 1: lp rows 3170, implbd added 0 tight 0 gone 0, others added 23 tight 19 gone 3, gain 2.8235e-2, work 1.936e9
+MIP: cut round 1: mpsep gate: optimal face width 18 (threshold 1575, 3150 rows) -> narrow; stop
+MIP: ROOTLCG: cut round 1: closed false (0.00s in this call, 33.47s)
+MIP: cut round 1: 25 cuts (of 344, sep 0.47s, LP 985 iters), LP rows 3195 (cut rows mean nnz 43), obj 5.7629746414e2 (33.47s)
+MIP: OBJPROBE r: round 1: randomized rounding none (incumbent None -> None, 1.60s, 36.06s)
+MIP: cut round 1: CUTFLAT rate: rate 1.383e-2/s (2.72s) vs average 3.861e-3/s (17.05s) -> progress (reldiff 6.53e-5)
+MIP: cut round 2: root cut time cap check: clock 5.335s of cap 29.50s (min rounds 8)
+MIP: IBYLD round 2: lp rows 3187, implbd added 0 tight 0 gone 0, others added 25 tight 17 gone 8, gain 3.7609e-2, work 2.021e9
+MIP: ROOTLCG: cut round 2: closed false (0.00s in this call, 36.77s)
+MIP: cut round 2: 15 cuts (of 246, sep 0.50s, LP 307 iters), LP rows 3202 (cut rows mean nnz 47), obj 5.7630300296e2 (36.77s)
+MIP: OBJPROBE r: round 2: randomized rounding none (incumbent None -> None, 1.61s, 39.38s)
+MIP: cut round 2: CUTFLAT rate: rate 2.244e-3/s (2.47s) vs average 3.657e-3/s (19.52s) -> stall (reldiff 9.61e-6)
+MIP: cut round 3: root cut time cap check: clock 7.804s of cap 29.50s (min rounds 8)
+MIP: IBYLD round 3: lp rows 3198, implbd added 0 tight 0 gone 0, others added 15 tight 13 gone 2, gain 5.5388e-3, work 1.738e9
+MIP: ROOTLCG: cut round 3: closed false (0.00s in this call, 40.21s)
+MIP: cut round 3: 13 cuts (of 226, sep 0.51s, LP 458 iters), LP rows 3211 (cut rows mean nnz 48), obj 5.7631453302e2 (40.21s)

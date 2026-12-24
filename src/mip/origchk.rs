@@ -25,8 +25,8 @@ enum Link {
     Level { p: Arc<MipProblem>, ps: Option<Arc<(Vec<PostsolveStep>, Scaling)>> },
     /// 再スタートで固定列を落とした問題: 落とした問題の列 `k` は外側の列 `keep[k]`、ほかの列は `base` の値
     Expand { base: Arc<Vec<f64>>, keep: Arc<Vec<usize>> },
-    /// ここから内側は元の空間へ戻せない (成分の求解・HNF の置き換えなど)
-    Barrier,
+    /// ここから内側は元の空間へ戻せない (成分の求解・HNF の置き換えなど。理由は診断 `ENOMOTO_DEBUG_FEASABS` で出す)
+    Barrier(&'static str),
 }
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
@@ -118,6 +118,18 @@ pub(crate) fn new_id() -> u64 {
     }
 }
 
+/// 成分に分けて解く子に自分の番号を振るか (`ENOMOTO_T_MIP_ORIGCHK_COMP`、既定 0 = 外側と同じ番号で、子の解は写せないので確かめない)。
+/// 振ると、子の鎖の一番外の段が成分の問題 (外側の前処理の後の行) になり、子の前処理が緩めた分を成分の問題で確かめる
+/// (analysis/widecoef_20261224 の 17 節)
+pub(crate) fn child_on() -> bool {
+    tunable!("ENOMOTO_T_MIP_ORIGCHK_COMP", 0usize, usize) != 0
+}
+
+/// 成分の子の番号 (並行に走る子の鎖が混ざらないよう、子ごとに振る)
+pub(crate) fn child_id(outer: u64) -> u64 {
+    if outer != 0 && child_on() { new_id() } else { outer }
+}
+
 /// 鎖に環を積み、落ちるときに降ろす。番号 0 (確かめない) なら何もしない
 pub(crate) struct Guard(u64);
 impl Guard {
@@ -147,13 +159,13 @@ fn push(id: u64, l: Link) -> Guard {
     Guard(id)
 }
 
-/// 前処理の段を積む (`p` はその段の前処理前の問題)。`mappable` が偽なら (成分の求解・HNF の置き換えなど) 壁を積む
-pub(crate) fn push_level(id: u64, p: &MipProblem, ps: Option<(&[PostsolveStep], &Scaling)>, mappable: bool) -> Guard {
+/// 前処理の段を積む (`p` はその段の前処理前の問題)。`block` は写せない理由 (成分の求解・HNF の置き換えなど)。あれば壁を積む
+pub(crate) fn push_level(id: u64, p: &MipProblem, ps: Option<(&[PostsolveStep], &Scaling)>, block: Option<&'static str>) -> Guard {
     if id == 0 {
         return Guard(0);
     }
-    if !mappable {
-        return push(id, Link::Barrier);
+    if let Some(why) = block {
+        return push(id, Link::Barrier(why));
     }
     push(id, Link::Level { p: Arc::new(p.clone()), ps: ps.map(|(s, sc)| Arc::new((s.to_vec(), sc.clone()))) })
 }
@@ -173,7 +185,7 @@ fn to_orig(id: u64, x: &[f64]) -> Option<(Arc<MipProblem>, Vec<f64>)> {
     let mut orig: Option<Arc<MipProblem>> = None;
     for l in chain.iter().rev() {
         match l {
-            Link::Barrier => return None,
+            Link::Barrier(_) => return None,
             Link::Level { p, ps } => {
                 if let Some(ps) = ps {
                     for step in ps.0.iter().rev() {
@@ -294,11 +306,32 @@ fn feasabs(op: &MipProblem, xo: &[f64]) {
     eprintln!("FEASABS: over viol {v:.3e} polished {v2:.3e} fixed {} obj {:.10e} -> {:.10e} {:.4}s", net2 <= tol, op.objective(xo), op.objective(&y), t.elapsed().as_secs_f64());
 }
 
+/// 試作 `ENOMOTO_T_MIP_FEASABS`: 受け取られなかった葉の点 `x` を元の問題へ写し、整数の組を決めて解き直す ([`super::refine_fixed`])。
+/// 返す 2 つ目は、実行可能なときの元の問題での目的値。写せなければ `None`
+pub(super) fn leaf_refine(id: u64, x: &[f64]) -> Option<(super::Refined, f64)> {
+    let (op, xo) = to_orig(id, x)?;
+    let r = super::refine_fixed(&op, &xo);
+    let z = if let super::Refined::Feas(y) = &r { op.objective(y) } else { f64::NAN };
+    Some((r, z))
+}
+
+/// 診断: 元の問題へ写せない理由
+fn unmapped_why(id: u64) -> &'static str {
+    match chains().lock().unwrap().get(&id) {
+        None => "no-chain",
+        Some(c) => match c.iter().rev().find_map(|l| if let Link::Barrier(w) = l { Some(*w) } else { None }) {
+            Some(w) => w,
+            None if !matches!(c.first(), Some(Link::Level { .. })) => "no-outer-level",
+            None => "size",
+        },
+    }
+}
+
 fn check_inner(id: u64, tp: &MipProblem, x: &[f64], z: f64) -> Check {
     let Some((op, mut xo)) = to_orig(id, x) else {
         STATS[4].fetch_add(1, Ordering::Relaxed);
         if env_str!("ENOMOTO_DEBUG_FEASABS").is_some() {
-            eprintln!("FEASABS: unmapped");
+            eprintln!("FEASABS: unmapped {}", unmapped_why(id));
         }
         return Check::Ok;
     };

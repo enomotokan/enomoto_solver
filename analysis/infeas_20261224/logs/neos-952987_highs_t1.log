@@ -1,0 +1,63 @@
+MIP neos-952987 has 354 rows; 31329 cols; 90384 nonzeros; 31329 integer variables (31329 binary)
+Coefficient ranges:
+  Matrix  [1e+00, 1e+03]
+  Cost    [2e-01, 1e+05]
+  Bound   [1e+00, 1e+00]
+  RHS     [1e+00, 1e+03]
+Presolving model
+354 rows, 31329 cols, 90384 nonzeros 0s
+354 rows, 29736 cols, 88872 nonzeros 0s
+Presolve reductions: rows 354(-0); columns 29736(-1593); nonzeros 88872(-1512) 
+
+Solving MIP model with:
+   354 rows
+   29736 cols (29736 binary, 0 integer, 0 implied int., 0 continuous, 0 domain fixed)
+   88872 nonzeros
+   Thread count: 4 available cores, 4 logical processors, using up to 1 workers across 1 threads.
+
+Src: B => Branching; C => Central rounding; F => Feasibility pump; H => Heuristic;
+     I => Shifting; J => Feasibility jump; L => Sub-MIP; P => Empty MIP; R => Randomized rounding;
+     S => Solve LP; T => Evaluate node; U => Unbounded; X => User solution; Y => HiGHS solution;
+     Z => ZI Round; l => Trivial lower; p => Trivial point; u => Trivial upper; z => Trivial zero
+
+        Nodes      |    B&B Tree     |            Objective Bounds              |  Dynamic Constraints |       Work      
+Src  Proc. InQueue |  Leaves   Expl. | BestBound       BestSol              Gap |   Cuts   InLp Confl. | LpIters     Time
+
+         0       0         0   0.00%   0               inf                  inf        0      0      0         0     0.8s
+         0       0         0   0.00%   1327.33714      inf                  inf        0      0      5       574     1.0s
+         0       0         0   0.00%   2329.110927     inf                  inf     4657    967    240      4615     6.6s
+         0       0         0   0.00%   2644.750466     inf                  inf     7817   1746    256      9928    13.6s
+         0       0         0   0.00%   2775.115221     inf                  inf     9796   2274    268     14470    20.1s
+         0       0         0   0.00%   2836.76143      inf                  inf    11779   2717    277     19035    27.7s
+         0       0         0   0.00%   2889.389451     inf                  inf    13047   2819    282     23869    36.6s
+         0       0         0   0.00%   2927.690353     inf                  inf    12074   3129    288     28797    46.2s
+         0       0         0   0.00%   2942.725605     inf                  inf    12868   3267    293     31327    51.4s
+         0       0         0   0.00%   2959.252935     inf                  inf    11624   3082    302     35119    59.8s
+         0       0         0   0.00%   2971.845193     inf                  inf    12847   3262    311     38532    67.7s
+         0       0         0   0.00%   2979.633896     inf                  inf    12349   2777    317     41403    74.8s
+         0       0         0   0.00%   3004.30357      inf                  inf    11375   3125    322     46543    86.6s
+         0       0         0   0.00%   3023.783837     inf                  inf    12072   3393    326     50196    95.1s
+         0       0         0   0.00%   3040.389761     inf                  inf    12804   3629    331     54125   104.6s
+         0       0         0   0.00%   3057.593351     inf                  inf    13448   3401    337     57905   113.9s
+         0       0         0   0.00%   3057.593351     inf                  inf    12914   3629    339     60440   120.1s
+         0       0         0   0.00%   3057.593351     inf                  inf    12914   3629    339     60440   120.1s
+
+Solving report
+  Model             neos-952987
+  Status            Time limit reached
+  Primal bound      inf
+  Dual bound        3057.59335144
+  Gap               inf
+  P-D integral      120.08
+  Solution status   -
+  Timing            120.09
+                    0.51 (Presolve)
+                    119.58 (Solve)
+                    0.00 (Postsolve)
+  Max sub-MIP depth 0
+  Nodes             0
+  Repair LPs        0
+  LP iterations     60440
+                    0 (strong br.)
+                    59866 (separation)
+                    0 (heuristics)
