@@ -19,7 +19,7 @@ for p, seed, tl, tag, extra in JOBS:
                         env={**env0, "ENOMOTO_T_MIP_SEED": str(seed), **extra}, capture_output=True, text=True, timeout=tl * 1.5 + 200, cwd="/")
     res = next((json.loads(l) for l in reversed(pr.stdout.strip().splitlines()) if l.startswith("{")), {"status": "crash", "rc": pr.returncode})
     dc = next((json.loads(l[9:]) for l in pr.stderr.splitlines() if l.startswith("DYNCOUNT {")), None)
-    if dc: dc = {k: v for k, v in dc.items() if v and k.startswith(("p8", "pr_", "ps_", "pe_", "lp_", "cut_"))}
+    if dc: dc = {k: v for k, v in dc.items() if v and k.startswith(("p8", "pr_", "ps_", "pe_", "lp_", "cut_", "sk_"))}
     with open(OUT, "a") as f:
         f.write(json.dumps({"tag": tag, "problem": p, "seed": seed, "tl": tl, "env": extra, "result": {k: res.get(k) for k in ("status", "objective", "bound", "nodes", "time", "rc") if res.get(k) is not None}, "dyncount": dc, "cpu": round(cpu() - c0, 3)}) + "\n")
     print(tag, p, seed, res.get("status"), res.get("nodes"), round(res.get("time") or 0, 2), flush=True)
