@@ -458,6 +458,12 @@ pub fn total() -> f64 {
     t
 }
 
+/// [`total`] のうち LP の分 (反復・LU。重み付き)
+pub fn lp_work() -> f64 {
+    let w = weights();
+    RAW.with(|r| [LP, LPIT, LU, LUM].iter().map(|&k| w[k] * r[k].get() as f64).sum())
+}
+
 /// [`total`] と同じ値で、歩調合わせの置き場 ([`set_publish`]) には出さない (読むだけの所用)
 #[inline]
 pub fn total_quiet() -> f64 {

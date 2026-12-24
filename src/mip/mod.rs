@@ -4089,6 +4089,9 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     let t_pre = std::time::Instant::now();
     // 試作 `ENOMOTO_MIP_FACTOR` ([`factor_step`]): 前処理の始めの手間 (前処理のほかの段の効率を測る)
     let tk_pre = crate::ticks::total();
+    if !params.submip {
+        NONLP0.with(|c| c.set(tk_pre - crate::ticks::lp_work()));
+    }
     // [`premarg`] の `g`: 前処理の始めの手間 (窓のスレッドの手間を含む)
     let pm_pre0 = premarg::now();
     // 前処理の中で入れ子の求解 (畳み込みなど) が走っても、外側の記録を空に戻さない (まだ貯めていないときだけ始める)
@@ -15583,4 +15586,14 @@ fn sparsify_tie_asc() -> bool {
 ///   引いていたので、既定にした (親 HEAD5 の判断。check_default 一致)
 pub(crate) fn detorder(c: char) -> bool {
     env_def!("ENOMOTO_MIP_DETORDER", "e").is_some_and(|v| v.contains(c) || v.contains('1'))
+}
+
+thread_local! {
+    /// 主の求解の前処理の始めの、このスレッドの LP 以外の手間 ([`nonlp_since_start`])
+    static NONLP0: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+}
+
+/// 主の求解の前処理の始めから、このスレッドが LP 以外 (前処理・伝播・ヒューリスティクスなど) に使った手間 (試作 `ENOMOTO_MIP_ROOTLP_CRASH=t`)
+pub(crate) fn nonlp_since_start() -> f64 {
+    crate::ticks::total() - crate::ticks::lp_work() - NONLP0.with(|c| c.get())
 }
