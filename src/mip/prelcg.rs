@@ -3094,6 +3094,7 @@ pub(crate) fn lcg_probe(p0: &MipProblem, verbose: bool, tag: &str) -> LcgProbe {
                 break;
             }
         }
+        out.root = eng.take_probe_root();
         // 診断 `ENOMOTO_MIP_DYNCOUNT` (試作 T、analysis/dynparam_20261223/edgecap.md): 組の本数の上限 (`PROBE_EDGE_CAP_MULT`・`CLQPRB_EDGE_MULT`) に
         // 届いて記録しなかった組の数。主の求解の前処理だけ (サブ MIP の中は出さない)。数えて出すだけで道筋・手間の時計は変えない
         if super::dyncount::on() && !super::PRESOLVE_IN_SUBMIP.with(|f| f.get()) {

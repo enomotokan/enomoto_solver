@@ -25,8 +25,7 @@ enum Link {
     Level { p: Arc<MipProblem>, ps: Option<Arc<(Vec<PostsolveStep>, Scaling)>> },
     /// 再スタートで固定列を落とした問題: 落とした問題の列 `k` は外側の列 `keep[k]`、ほかの列は `base` の値
     Expand { base: Arc<Vec<f64>>, keep: Arc<Vec<usize>> },
-    /// ここから内側は元の空間へ戻せない (成分の求解・HNF の置き換えなど)
-    /// 写せない段 (理由。診断 `ENOMOTO_DEBUG_FEASABS`)
+    /// ここから内側は元の空間へ戻せない (成分の求解・HNF の置き換えなど。理由は診断 `ENOMOTO_DEBUG_FEASABS` で出す)
     Barrier(&'static str),
 }
 
@@ -117,6 +116,18 @@ pub(crate) fn new_id() -> u64 {
     } else {
         0
     }
+}
+
+/// 成分に分けて解く子に自分の番号を振るか (`ENOMOTO_T_MIP_ORIGCHK_COMP`、既定 0 = 外側と同じ番号で、子の解は写せないので確かめない)。
+/// 振ると、子の鎖の一番外の段が成分の問題 (外側の前処理の後の行) になり、子の前処理が緩めた分を成分の問題で確かめる
+/// (analysis/widecoef_20261224 の 17 節)
+pub(crate) fn child_on() -> bool {
+    tunable!("ENOMOTO_T_MIP_ORIGCHK_COMP", 0usize, usize) != 0
+}
+
+/// 成分の子の番号 (並行に走る子の鎖が混ざらないよう、子ごとに振る)
+pub(crate) fn child_id(outer: u64) -> u64 {
+    if outer != 0 && child_on() { new_id() } else { outer }
 }
 
 /// 鎖に環を積み、落ちるときに降ろす。番号 0 (確かめない) なら何もしない
