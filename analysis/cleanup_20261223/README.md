@@ -104,6 +104,22 @@ slack の行の「bad 0 of 0」は台本の数え方の違いで、ログの最�
 |---|---|---|---|---|
 | RSTQ | `ENOMOTO_MIP_RSTQ` (`h`) | solver.rs: `rstq`・`Solver::early_restart_gate`・`Solver::proto_restart_ok_nofrac`、根の発見法の後の早めの再スタートの呼び出し (`early_restart_gate($name)` を前の `proto_restart_ok(rst_fac(EARLY_RESTART_FRAC))` に戻す) | なし (RSTPREV・RR2FIX とは別の関数) | GcYE (候補 Q、型 (d) で閉じた、analysis/dynparam_20261223/rstq.md) |
 | LUWARM | `ENOMOTO_MIP_LUWARM` (`1`) | lu.rs: `BalHist` と FtLu の `bal_hist` 欄 (生成での初期化も)。basis_kernel.rs: `luwarm_on`、`refac_bal_due` の LUWARM の枝 (`refac_bal_due_hist` を元の `refac_bal_due` の中身に戻す)。mip_lp.rs: LU を渡す条件の `luwarm_on() \|\| ` を消して `update_count() < ENOMOTO_T_MIP_LU_MAX_UPD` だけに戻す | なし (REFAC_BAL の既定・`refac_bal_due_secs` は残す) | H7if (候補 U、閉じた、analysis/dynparam_20261223/lpspeed.md 4.3 節) |
+| ROOTLPP_SYNC | `ENOMOTO_MIP_ROOTLPP_SYNC` (`1`) | solver.rs: `rootlpp_sync`・thread_local `RLPP_SYNC_FREE`・`RlppMain` の `sync_wait`・`sync_joins` 欄、`rlpp_round` の空きコア数の固定と区切りでの join、`rlpp_finish` の止めの旗の条件と "ROOTLPP_SYNC waited" の出力、`lp_probe_cutoff` の `det` の `\|\| (tag == "ROOTLPP t" && rootlpp_sync())` | なし (既定の ROOTLPP t の道は変えない) | JJTM (揃いは上がるが待ち 10%・秒 1.03 倍で閉じた、analysis/shiftreg_20261223/sepclk/rootlpp_async.md 4・5 節。消すのは SBQUOT の次の掃除で) |
 
 - RSTQ を消すときは、`early_restart_gate` の中の `MIP: RSTQ h` の数えのログも一緒に消してよい (道筋は変えないので、check_default は消す前後で同じ)。
 - LUWARM を消しても、dyncount.rs の数え (36〜46: `nl_avg_*`・`nl_heavy_on`・`nl_bgmin_win`・`lu_warm`・`lu_upd_*`・`refac_bal`) は道筋を変えない診断なので残してよい。消すなら solver.rs・mip_lp.rs・basis_kernel.rs の数えの行も一緒に。既定の道筋は変わらないので check_default は消す前後で同じ。
+
+### 3.1 消した記録 (SBQUOT、2026-12-24、HEAD5 の了承)
+
+消す前の版は `56afa6693`。取り戻すときは、この版の src を見る。確かめは analysis/removeA_20261224/README.md の「関門と閉じた試作」の節。
+
+| 印 | 閉じた記録 | 備考 |
+|---|---|---|
+| RSTQ | dynparam_20261223/rstq.md 7 節 | `h` の形 (割合 0.01 を見ない) を既定の道にし、印は消した |
+| LUWARM | dynparam_20261223/lpspeed.md 4.3 節 | dyncount の数えは残す |
+| AGEFIT | dynparam_20261223/confbudget.md 6.5 節 | 診断 AGEDIAG は残す |
+| SBDEGEN | sbdegen_20261126/README.md 5 節・relps_20261127/README.md | |
+| RSTROB (`ENOMOTO_T_MIP_RSTROB_BAND` も) | robust2_20261114.md | |
+
+閉じているが、記録に「残す」とあるので残したもの: SB_ADAPT (sbadapt_20261124 6 節)、SBLPP (sblpp_20261223)、SEPALLOC (src/mip/sepalloc.rs の注)、PRBORD (probefuse_20261207 4.12 節)。
+結論の文が見つからず残したもの: CUTPAR_ADAPT (worse_dual2_20261212)。

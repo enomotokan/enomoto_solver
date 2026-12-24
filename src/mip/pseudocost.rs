@@ -738,7 +738,7 @@ impl Pseudocost {
         // `w`: SCIP の動的な重み `dynw` を 1 にする (HiGHS にはない)。
         let g1 = gap1();
         let dynw = if g1.contains('w') { 1.0 } else { dynw };
-        // 係数 (p2inf_20261119 7 節の入れ切りの確かめ): 推論の項・打ち切りの項の重み (既定 1e-4)、dynw に掛ける倍率 (既定 1)、
+        // 係数 (p2inf_20261119 7 節の入れ切りの確かめ): 推論の項・打ち切りの項の重み (既定 1e-4)、dynw に掛ける倍率 (1。環境変数は 2026-12-24 に消した。`Self::ab` の試しだけが変える)、
         // 擬似費用の項の正規化の下限 (既定 0.1)。`ENOMOTO_T_MIP_HY_*` で全体を、[`Self::ab`] でノードごとに上書きする
         let ov = |c: usize, d: f64| match self.ab {
             Some((k, v)) if k == c => v,
@@ -747,7 +747,7 @@ impl Pseudocost {
         let w0 = if super::rmb5::on('i') { 0.0 } else { 1.0 };
         let w_inf = w0 * ov(0, tunable!("ENOMOTO_T_MIP_HY_INF_W", 1e-4, f64)) * self.dm(K::InfW);
         let w_cut = w0 * ov(1, tunable!("ENOMOTO_T_MIP_HY_CUT_W", 1e-4, f64)) * self.dm(K::CutW);
-        let dynw = dynw * ov(2, tunable!("ENOMOTO_T_MIP_HY_DYNW_MULT", 1.0, f64)) * self.dm(K::DynW);
+        let dynw = dynw * ov(2, 1.0) * self.dm(K::DynW);
         let ps_floor = ov(3, tunable!("ENOMOTO_T_MIP_HY_PS_FLOOR", 0.1, f64)) * self.dm(K::PsFloor);
         // `ENOMOTO_MIP_DEGEN_BRANCH` ([`Self::degen_w`]): 推論・打ち切り・衝突の項の重みを w の分だけ 1 に寄せ、擬似費用の項を (1 − w) 倍にする
         let a = self.degen_w;
