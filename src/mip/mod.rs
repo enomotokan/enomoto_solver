@@ -135,6 +135,7 @@ pub(crate) mod implint_tu;
 pub(crate) mod implint_scale;
 pub(crate) mod cmirdelta;
 pub(crate) mod linlearn;
+pub(crate) mod listmap;
 pub(crate) mod linpre;
 pub(crate) mod seplearn;
 pub(crate) mod sepalloc;
@@ -875,6 +876,8 @@ pub(crate) struct CompTrace {
     rep: Vec<usize>,
     /// 成分ごとの最良の値 (成分の目的値)
     best: Vec<f64>,
+    /// 成分の問題に目的の定数として渡した値 ([`trace_inc_comp_off`]。成分の求解の中から来る値から引く)
+    off: Vec<f64>,
     /// この表の世代 ([`inc_ctx`]。表を置くたびに [`COMP_GEN`] から取る、1 から)
     gen: u64,
     /// 今解いている成分 (成分を並べて同時に解くときは `usize::MAX` で、各スレッドの [`COMP_CUR`] を見る)
@@ -934,7 +937,7 @@ fn whole_value(ctx: u64, z: f64) -> Option<f64> {
     if cur >= c.best.len() {
         return None;
     }
-    c.best[cur] = c.best[cur].min(z);
+    c.best[cur] = c.best[cur].min(z - c.off[cur]);
     let mut g = c.constant;
     for d in 0..c.rep.len() {
         // 写しは代表と同じ費用なので代表の値 (自分で解き直した写しは自分の値)
@@ -964,7 +967,7 @@ pub(crate) fn trace_inc_comp(constant: f64, rep: Option<Vec<usize>>) {
     if let Ok(mut s) = INC_TRACE.lock() {
         s.comp = rep.map(|rep| {
             let gen = COMP_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-            CompTrace { constant, best: vec![f64::INFINITY; rep.len()], root_lp: vec![None; rep.len()], root_bound: vec![None; rep.len()], rep, gen, cur: usize::MAX }
+            CompTrace { constant, best: vec![f64::INFINITY; rep.len()], off: vec![0.0; rep.len()], root_lp: vec![None; rep.len()], root_bound: vec![None; rep.len()], rep, gen, cur: usize::MAX }
         });
     }
 }
@@ -979,6 +982,15 @@ pub(crate) fn trace_inc_comp_take() -> Option<CompTrace> {
 pub(crate) fn trace_inc_comp_restore(c: Option<CompTrace>) {
     if let Ok(mut s) = INC_TRACE.lock() {
         s.comp = c;
+    }
+}
+
+/// 成分 `c` の問題に目的の定数として渡した値を置く ([`trace_inc_comp`] の中)
+pub(crate) fn trace_inc_comp_off(c: usize, off: f64) {
+    if let Ok(mut s) = INC_TRACE.lock() {
+        if let Some(o) = s.comp.as_mut().and_then(|t| t.off.get_mut(c)) {
+            *o = off;
+        }
     }
 }
 
@@ -1094,7 +1106,8 @@ pub(crate) fn record_root_lp(z: f64, secs: f64) {
         return;
     }
     if comp_root_record(|c, k| {
-        c.root_lp[k].get_or_insert((z, secs));
+        let v = (z - c.off[k], secs);
+        c.root_lp[k].get_or_insert(v);
     }) {
         return;
     }
@@ -1113,8 +1126,10 @@ pub(crate) fn record_root_bound(z: f64) {
     let clamp = env_str!("ENOMOTO_MIP_ROOT_BOUND_CLAMP").is_none_or(|v| v != "0");
     if let Some(best) = cb {
         // 成分分解の中: 成分の値として成分の表に置く (全体の値は [`comp_root_finish`] がまとめる)
-        let v = if clamp && best.is_finite() { z.min(best) } else { z };
-        if comp_root_record(|c, k| c.root_bound[k] = Some(v)) {
+        if comp_root_record(|c, k| {
+            let z = z - c.off[k];
+            c.root_bound[k] = Some(if clamp && best.is_finite() { z.min(best) } else { z });
+        }) {
             return;
         }
     }
@@ -1610,29 +1625,7 @@ fn solve_mip_inner(
             let dl = (!strict && env_def!("ENOMOTO_MIP_POLISH_DEADLINE", "1").is_some() && params.time_limit.is_finite())
                 .then(|| t_entry + std::time::Duration::from_secs_f64(params.time_limit.clamp(0.0, 1e9)));
             let x0 = warm.then(|| x.clone());
-            // 試作 `ENOMOTO_MIP_POLISH_ROOT` の `f`・`g` ([`solver::polish_root`]): 木の側で研磨済みの解に、最後の研磨の LP を解かない
-            let (skip_f, diag_g) = (solver::polish_root('f'), solver::polish_root('g'));
-            let done = (skip_f || diag_g) && final_polished(params.chain_id, &p, x) && warm && !late;
-            let skipped = (done && diag_g).then(|| {
-                let mut y = x.clone();
-                let zy = polish_solution(variables, objective, constraints, &p, &mut y, false);
-                (y, zy, std::time::Instant::now())
-            });
-            let mut z = crate::cancel::with_deadline(dl, || polish_solution(variables, objective, constraints, &p, x, !late && !(done && skip_f)));
-            if done && skip_f && (params.verbose || solver::end_diag()) {
-                eprintln!("MIP: POLISH_ROOT f: the solution was already polished in the tree; skipped the final polish LP");
-            }
-            if let Some((y, zy, t)) = skipped {
-                let dx = (0..p.n).fold(0.0f64, |m, j| m.max((x[j] - y[j]).abs()));
-                eprintln!(
-                    "MIP: POLISH_ROOT g: objective {z:.17e} with the final LP, {zy:.17e} without (difference {:.3e}, relative {:.3e}), max |dx| {dx:.3e}, violation {:.3e} vs {:.3e}, {:.3}s",
-                    z - zy,
-                    (z - zy) / z.abs().max(1.0),
-                    max_violation(&p, x),
-                    max_violation(&p, &y),
-                    t.elapsed().as_secs_f64()
-                );
-            }
+            let mut z = crate::cancel::with_deadline(dl, || polish_solution(variables, objective, constraints, &p, x, !late));
             if let Some(x0) = x0 {
                 use std::sync::atomic::Ordering;
                 let leak = f64::from_bits(WARM_LEAK.load(Ordering::Relaxed));
@@ -1778,35 +1771,6 @@ fn solve_mip_inner(
         eprintln!("MIP: solve_mip ends {:.2}s after its entry", t_entry.elapsed().as_secs_f64());
     }
     SolveResult { status, objective: objective_value, x: if unbounded { None } else { r.x }, node_limit_hit: r.status == MipStatus::NodeLimit, mip: Some(summary) }
-}
-
-/// `ENOMOTO_MIP_POLISH_ROOT` の `f`・`g`: 外側の求解の番号 ([`solver::MipParams::chain_id`]) ごとの、木の終わりで返す解の値が漏れなく研磨の LP で決まって
-/// いたか。成分ごと・解き直しの求解も同じ番号で、1 つでも決まっていなければ偽。読むときに消す ([`final_polished`])
-static FINAL_POLISHED: std::sync::Mutex<Vec<(u64, bool)>> = std::sync::Mutex::new(Vec::new());
-
-/// [`FINAL_POLISHED`] に 1 つの求解の終わりの結果を記す
-pub(super) fn note_final_polished(id: u64, done: bool) {
-    if !solver::polish_root('f') && !solver::polish_root('g') {
-        return;
-    }
-    let mut g = FINAL_POLISHED.lock().unwrap_or_else(|e| e.into_inner());
-    match g.iter_mut().find(|e| e.0 == id) {
-        Some(e) => e.1 &= done,
-        None => g.push((id, done)),
-    }
-}
-
-/// 返す解 `x` に最後の研磨の LP が要らないか: 木の側の研磨の LP で値が決まっていて、整数を丸めた点が元の問題でも丸めを越えて破れない
-fn final_polished(id: u64, p: &MipProblem, x: &[f64]) -> bool {
-    let done = {
-        let mut g = FINAL_POLISHED.lock().unwrap_or_else(|e| e.into_inner());
-        g.iter().position(|e| e.0 == id).map(|k| g.swap_remove(k).1)
-    };
-    if done != Some(true) {
-        return false;
-    }
-    let y: Vec<f64> = (0..p.n).map(|j| if p.is_int[j] { x[j].round() } else { x[j] }).collect();
-    polish_reason(p, &y, 0.0).is_none()
 }
 
 /// 誤差補償つき (Neumaier) の和。
@@ -8236,6 +8200,14 @@ fn clqext_rows_on() -> bool {
     env_def!("ENOMOTO_MIP_CLQEXT_ROWS", "1").is_some()
 }
 
+/// 試作 `ENOMOTO_MIP_CLQEXT_COVERED` (既定では使わない。analysis/clqcover_20261224、HEAD5 の依頼): 片側のクリーク行の元の文字が、既にある
+/// (拡張した後の) クリーク行に全部含まれるなら、その行は冗長なので、拡張せずに消す。上限 ([`clqext_cap_on`]) に着いた後の行も、拡張はしないが
+/// 含まれるなら消す。既定の判定は拡張した後の文字の集合で見るので、別の文字を足して残る行や、上限の後の行は消えない。
+/// 1 = 使う、`n` = 数えるだけ (道筋は変えない。含まれる行の数と、その行の拡張にかかった秒を出す)
+fn clqext_covered() -> Option<bool> {
+    env_str!("ENOMOTO_MIP_CLQEXT_COVERED").filter(|v| *v != "0" && *v != "off").map(|v| v != "n")
+}
+
 fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
     let _pt = pretime::guard("clqext");
     g5clq_rss("start");
@@ -8320,18 +8292,25 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
     // 途中で止めたか ([`presolve_stop`])。そこまでに足した文字はどれも衝突グラフの辺によるので正しい。支配された行の除去はしない
     let mut stopped = false;
     let mut crow_mk = clique::CrowMark::default();
+    let covered_mode = if inc_dom { clqext_covered() } else { None };
+    // `CLQEXT_COVERED` の数え: クリーク行、含まれる行 (上限の前)、そのうち既定でも拡張の後に消える行、上限の後のクリーク行、そのうち含まれる行、拡張の秒、含まれる行の拡張の秒
+    let mut cov = (0usize, 0usize, 0usize, 0usize, 0usize, 0.0f64, 0.0f64);
     for i in 0..rows.len() {
         // `ENOMOTO_MIP_TICKFILL` の `p` (既定は切): 前の行の拡張の手間を足す (止めの合図の前に。期限の判定が拡張の手間を見るように)
         crate::ticks::pre_add(crate::ticks::PX_CLQEXT, std::mem::take(&mut crow_mk.work));
         // 期限・止めの合図を行ごとに見る (前は 64 行ごと。1 行の候補探しが重い問題で期限を越えていた、analysis/hybrid_20261202 34 節)
         if presolve_stop() {
-            stopped = true;
+            // 上限に着いた後 (`CLQEXT_COVERED` の消しだけの所) なら、ここまでの拡張は使う
+            stopped = !capped;
             break;
         }
         // 全体の上限に着いたら、残りの行は拡張しない (HiGHS も上限を越えたクリークの後で止める)。ここまでの拡張は使う
-        if added.saturating_sub(removed) >= add_cap {
+        // (`CLQEXT_COVERED` では、含まれる行を消すためだけに残りの行も見る)
+        if capped || added.saturating_sub(removed) >= add_cap {
             capped = true;
-            break;
+            if covered_mode.is_none() {
+                break;
+            }
         }
         let (l, u) = (row_lo[i], row_up[i]);
         let eq = l == u;
@@ -8356,6 +8335,30 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
             continue;
         }
         let lits: Vec<u32> = r.iter().map(|&(j, a)| if sg * a > 0.0 { 2 * j as u32 } else { 2 * j as u32 + 1 }).collect();
+        // 試作 `ENOMOTO_MIP_CLQEXT_COVERED` ([`clqext_covered`])
+        let mut is_cov = false;
+        if covered_mode.is_some() && !eq {
+            is_cov = lits.iter().min_by_key(|x| inc_by_lit.get(x).map_or(0, |v| v.len())).and_then(|x0| inc_by_lit.get(x0)).is_some_and(|v| {
+                v.iter().any(|&d| !inc_gone[d] && clique_rows[d].1.len() >= lits.len() && lits.iter().all(|x| clique_rows[d].1.binary_search(x).is_ok()))
+            });
+            if capped {
+                cov.3 += 1;
+                cov.4 += is_cov as usize;
+            } else {
+                cov.0 += 1;
+                cov.1 += is_cov as usize;
+            }
+            if is_cov && covered_mode == Some(true) {
+                clique_rows.push((i, Vec::new()));
+                inc_gone.push(true);
+                removed += rows[i].len();
+                continue;
+            }
+        }
+        if capped {
+            continue;
+        }
+        let cov_t0 = covered_mode.is_some().then(std::time::Instant::now);
         let in_row: crate::fixhash::HashSet<usize> = r.iter().map(|&(j, _)| j).collect();
         let mut add: Vec<u32> = Vec::new();
         // 行から作るグラフだけで足す (`ENOMOTO_MIP_CLIQUE_EXTEND_ROWS_FIRST`)。足した文字は含意を含むグラフでも互いに隣接する
@@ -8456,6 +8459,13 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
             }
         }
         crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::CLIQUE_EXTEND_MAX, add.len() as f64, max_add as f64);
+        if let Some(t) = cov_t0 {
+            let d = t.elapsed().as_secs_f64();
+            cov.5 += d;
+            if is_cov {
+                cov.6 += d;
+            }
+        }
         if !eq {
             let mut all: Vec<u32> = lits.iter().chain(&add).copied().collect();
             all.sort_unstable();
@@ -8469,6 +8479,7 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
                     clique_rows.push((i, Vec::new()));
                     inc_gone.push(true);
                     removed += rows[i].len();
+                    cov.2 += is_cov as usize;
                     continue;
                 }
                 // (ロ) S に真に含まれる既にある行は消える (最小の文字が S にある行だけが候補)。拡張していれば元の形に戻して足した分を返す
@@ -8639,6 +8650,12 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
             k += 1;
             keep[k - 1]
         });
+    }
+    if covered_mode.is_some() && verbose {
+        eprintln!(
+            "MIP: CLQEXT_COVERED: clique rows {} covered {} (removed after the extension anyway {}); after the cap {} covered {}; extension {:.3}s, of covered rows {:.3}s; total {:.3}s, capped {}",
+            cov.0, cov.1, cov.2, cov.3, cov.4, cov.5, cov.6, t0.elapsed().as_secs_f64(), capped
+        );
     }
     if verbose {
         eprintln!("MIP: clique extension: {ext_rows} rows extended, {added} nonzeros added, {fixed} columns fixed, {dup} duplicate and {dominated} dominated rows removed ({} edges, {:.2}s){}{}", g.num_edges(), t0.elapsed().as_secs_f64(), if inc_dom { format!(" (net {} nonzeros against the cap {add_cap})", added as i64 - removed as i64) } else { String::new() }, if stopped { " (stopped by the time limit or the stop signal)" } else if capped { " (stopped at the cap on added nonzeros, CLQEXT_CAP)" } else { "" });
@@ -14933,18 +14950,28 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
 /// その組はまとめない (伝播・LP が検出する)。まとめた (消した) 行の数を返す。
 fn merge_parallel_rows(rows: &mut Vec<Vec<(usize, f64)>>, row_lo: &mut Vec<f64>, row_up: &mut Vec<f64>) -> usize {
     use crate::fixhash::HashMap;
+    /// 行の形: (列, 比の格子の値, 比の仮数を丸めた値)
+    type RowForm = Vec<(usize, u64, u64)>;
     let m = rows.len();
-    let key_of = |r: &[(usize, f64)]| -> Option<(Vec<(usize, i64)>, f64)> {
+    // 係数の比 v = a / s の鍵: 絶対 1e-12 の格子の値と、仮数を 40 ビットに丸めた値 (相対約 1e-12) の組。両方が合うときだけ同じ形とみなす。
+    // - 格子の値は f64 のまま持つ。以前は `i64` に直していて、比が 9.2e6 を越えると最大値に張り付き、係数 1e7 と 9999998 の行を平行とみなして
+    //   まとめていた (scripts/mip_fuzz_bigm.py の種 8012: 行の下側が 2 ゆるみ、最適値 65 の問題で 71 を最適と返した。analysis/wrongans_20261224)
+    // - 最初の係数が大きい行 (1e7 y + x ...) では比が小さく、絶対の格子だけでは x の係数 1 と 1.000004 を見分けられない
+    let ratio_key = |v: f64| -> Option<(u64, u64)> {
+        let g = (v * 1e12).round() + 0.0; // -0 は 0 に揃える
+        g.is_finite().then(|| (g.to_bits(), (v + 0.0).to_bits().wrapping_add(1 << 11) >> 12))
+    };
+    let key_of = |r: &[(usize, f64)]| -> Option<(RowForm, f64)> {
         let s = r.first()?.1;
         if s == 0.0 {
             return None;
         }
-        let mut k: Vec<(usize, i64)> = r.iter().map(|&(j, a)| (j, ((a / s) * 1e12).round() as i64)).collect();
+        let mut k: RowForm = r.iter().map(|&(j, a)| ratio_key(a / s).map(|(g, m)| (j, g, m))).collect::<Option<_>>()?;
         k.sort_unstable();
         Some((k, s))
     };
     // 形 -> (最初の行, その倍率, base x の下限, 上限)
-    let mut groups: HashMap<Vec<(usize, i64)>, (usize, f64, f64, f64)> = HashMap::default();
+    let mut groups: HashMap<RowForm, (usize, f64, f64, f64)> = HashMap::default();
     let mut keep = vec![true; m];
     let mut merged = 0usize;
     for i in 0..m {
@@ -15541,6 +15568,27 @@ mod tests {
         assert_eq!(rows.len(), 2);
         let i = rows.iter().position(|r| r[1].1 == 2.0).unwrap();
         assert!((lo[i] - 1.0).abs() < 1e-12 && (up[i] - 5.0).abs() < 1e-12);
+    }
+
+    /// 比が大きい・小さい行でも、係数の違う行を平行とみなさないこと (mip_fuzz_bigm の種 8012 の 2 行と、最初の係数が大きい行)
+    #[test]
+    fn merge_parallel_rows_tells_large_and_small_ratios_apart() {
+        let inf = f64::INFINITY;
+        // -x0 + x1 - 9999998 y <= -3 と -x0 + x1 - 1e7 y >= -9999998 (y = 1 で x1 - x0 >= 2)
+        let mut rows = vec![vec![(0, -1.0), (1, 1.0), (2, -9999998.0)], vec![(0, -1.0), (1, 1.0), (2, -1e7)]];
+        let (mut lo, mut up) = (vec![-inf, -9999998.0], vec![-3.0, inf]);
+        assert_eq!(merge_parallel_rows(&mut rows, &mut lo, &mut up), 0);
+        // 1e7 y + x と 1e7 y + 1.000004 x
+        let mut rows = vec![vec![(0, 1e7), (1, 1.0)], vec![(0, 1e7), (1, 1.000004)]];
+        let (mut lo, mut up) = (vec![-inf, 0.0], vec![5.0, inf]);
+        assert_eq!(merge_parallel_rows(&mut rows, &mut lo, &mut up), 0);
+        // 本当に平行な行は、大きい比・小さい比でもまとめる
+        for c in [1e7, 3e-7] {
+            let mut rows = vec![vec![(0, 1.0), (1, c)], vec![(0, -3.0), (1, -3.0 * c)]];
+            let (mut lo, mut up) = (vec![-inf, -inf], vec![5.0, 0.0]);
+            assert_eq!(merge_parallel_rows(&mut rows, &mut lo, &mut up), 1);
+            assert_eq!((lo[0], up[0]), (0.0, 5.0));
+        }
     }
 
     /// 整数列の整数でない境界は問題を作るときに丸められること (伝播の走査省略やカットは整数の境界を前提にする。
