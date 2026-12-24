@@ -11,8 +11,10 @@ D = Path(__file__).resolve().parent; ARG = sys.argv[1:]; sys.argv[1:] = ARG[:1] 
 sys.path.insert(0, str(D.parent / "gapnow_20261223/vbcount")); sys.path.insert(0, str(D))
 import scan
 import vbcount as V
-MAKE = scan.CODE.split('print("RES')[0] + r'''
-q = at & (~I | (up - lo > 1.5)); u = np.unique(c[q]); t = float(u[0])
+SEED = os.environ.get("SEED", "1"); SX = "" if SEED == "1" else f"_s{SEED}"  # 種 (1 以外は res_tier_s2.jsonl のように分け、ログの名前にも付ける)
+BIN = os.environ.get("BIN") == "1"  # 0-1 の列しか持たない 18 問 (0-1 も段に入れる) → res_tier_bin.jsonl
+MAKE = f"BIN = {BIN}\n" + scan.CODE.split('print("RES')[0] + r'''
+q = at if BIN else at & (~I | (up - lo > 1.5)); u = np.unique(c[q]); t = float(u[0])
 if len(u) > 1:
     rt = u[1:] / u[:-1]; t = float(u[1:][np.where(rt >= rt.max() * (1 - 1e-3))[0][-1]]) if rt.max() > 1 + 1e-3 else t
 J = np.where(q & (c >= t * (1 - 1e-9)))[0]
@@ -23,14 +25,14 @@ g.writeModel(sys.argv[4]); print("RES " + json.dumps(dict(fixed=len(J), cost=flo
 if __name__ == "__main__":
     if V.MARK.exists(): sys.exit("ほかの計測中")
     V.MARK.write_text(f"pid {os.getpid()}\nwhat gapnow pen tier\n"); atexit.register(lambda: V.MARK.unlink(missing_ok=True))
-    WT = V.ROOT.parent / "es_gapnow"; W = V.FULL / "tier"; W.mkdir(exist_ok=True); O = D / "res_tier.jsonl"; TL = int(os.environ.get('TL', '300'))
-    env = {k: v for k, v in V.env0.items() if not k.startswith("ENOMOTO_")}; env.update(PYTHONPATH=str(WT / "python"), ENOMOTO_MIP_LOG="1", ENOMOTO_T_MIP_SEED="1")
+    WT = V.ROOT.parent / "es_gapnow"; W = V.FULL / "tier"; W.mkdir(exist_ok=True); O = D / f"res_tier{'_bin' if BIN else ''}{SX}.jsonl"; TL = int(os.environ.get('TL', '300'))
+    env = {k: v for k, v in V.env0.items() if not k.startswith("ENOMOTO_")}; env.update(PYTHONPATH=str(WT / "python"), ENOMOTO_MIP_LOG="1", ENOMOTO_T_MIP_SEED=SEED)
     done = {json.loads(l)["problem"] for l in open(O)} if O.exists() else set()
-    S = [r for r in map(json.loads, open(D / "scan.jsonl")) if r["r"].get("at_cont", 0) + r["r"].get("at_genint", 0) > 0]
+    S = [r for r in map(json.loads, open(D / "scan.jsonl")) if r["r"].get("at", 0) > 0 and (r["r"]["at_cont"] + r["r"]["at_genint"] == 0) == BIN]
     # 費用の段の差が大きい問題から
     S.sort(key=lambda r: -max(r["r"]["costs"]) / max(min(r["r"]["costs"]), 1e-9)); T = [r for r in S if r["problem"] not in done and (len(ARG) < 2 or r["problem"] in ARG[1:])]
     def arm(p, a, f):
-        t0 = time.time(); inc = []; e = W / f"{p}_{a}.err"
+        t0 = time.time(); inc = []; e = W / f"{p}_{a}{SX}.err"
         q = subprocess.Popen([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(f), "--time-limit", str(TL), "--threads", "1"], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", cwd="/")
         out = []; th = threading.Thread(target=lambda: out.append(q.stdout.read())); th.start()
         with open(e, "w") as g:
@@ -41,7 +43,7 @@ if __name__ == "__main__":
         return dict(rc=q.returncode, **{k: x.get(k) for k in ("status", "objective", "bound", "nodes", "time", "first_solution_time")}, inc=inc)
     def job(r):
         if time.time() - V.T0 > V.MIN * 60: return
-        p = r["problem"]; rec = dict(problem=p, set=r["set"], best=r["best"], gap600=r["gap"]); F = {a: W / f"{p}_{a}.mps" for a in ("org", "gap")}
+        p = r["problem"]; rec = dict(problem=p, set=r["set"], best=r["best"], gap600=r["gap"]); F = {a: W / f"{p}_{a}{SX}.mps" for a in ("org", "gap")}
         try:
             m, tmp = V.fetch(p); q = subprocess.run([sys.executable, "-c", MAKE, str(m), str(r["bad"]), str(F["org"]), str(F["gap"])], capture_output=True, text=True, timeout=600, env=dict(os.environ, OPENBLAS_NUM_THREADS="1"), cwd="/")
             if tmp: m.unlink(missing_ok=True)

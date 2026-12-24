@@ -81,3 +81,23 @@ if noise:
 pw = [R[p][s0]["def"]["probe_work"] for p in R if s0 in R[p] and "def" in R[p][s0] and R[p][s0]["def"].get("probe_work")]
 if pw:
     pw.sort(); print(f"\n今の試しの手間 (根の LP 何回分、{len(pw)} 問): 中央 {pw[len(pw)//2]:.2f}、90% 点 {pw[int(0.9*len(pw))]:.2f}、予算 5。3 つ目の腕はその約半分を足す")
+# 試しが見る値 (最初のカットの輪の伸び) で選んだときの得: off2 が 10% 以上強い種だけ off2 に替え、閉じ方の差を取る (ほかは 0)。種ごとに平均
+real = []; per = []
+for p, rr in R.items():
+    gs = []
+    for s in seeds:
+        x = rr.get(s)
+        if not x or "error" in x: continue
+        cd = close(x.get("def"), p)
+        if cd is None: continue
+        if cls(x) == "off2 強":
+            co = close(x.get("off2"), p)
+            if co is None: continue
+            gs.append(100 * (co - cd))
+        else: gs.append(0.0)
+    if gs:
+        real.append(sum(gs) / len(gs))
+        if any(abs(g) > 1e-9 for g in gs): per.append((p, [round(g, 2) for g in gs]))
+if real:
+    print(f"\n試しの値 (最初の輪の伸び) で選んだときの得 (閉じ方のポイント、{len(real)} 問の平均): {sum(real)/len(real):.3f} {boot(real)}")
+    for p, g in sorted(per, key=lambda t: -sum(t[1])): print("  ", p, g)
