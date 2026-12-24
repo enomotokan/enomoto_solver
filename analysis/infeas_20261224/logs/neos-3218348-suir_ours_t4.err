@@ -1,0 +1,45 @@
+MIP: VUBAGG 0 columns x = y from variable upper bound rows (0.00s)
+MIP_FOLD: integer groups: 0 accepted, 0 rejected (V_R rows 255; rejected for V_R 0, non-±1 0, TU 0; net true accepted by net 0 work 0 over 0, panics 0, cert fails 0)
+MIP_FOLD: no fold (n 7022 m 1320) in 0.149s (reason line 1112, ratio 1.000)
+MIP: CLRSYM: no color classes (0.001s)
+MIP: symmetry: refinement 0.02s, work 691865 (ENOMOTO_MIP_HO6_SYMWORK: not counted in the caps)
+MIP: PRELCG F: symmetry detected at the front of the presolve: 0 generators, 7022 column colors
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.00s)
+MIP: presolve: FORCEQ_INT added 42 doubleton equalities from forcing rows on a 0-1 column (0.00s)
+MIP: presolve: VBLIFT l: dropped 0 terms in 0 rows using 5874 implications x <= y
+MIP: presolve: VBLIFT m: merged variable lower bound rows into 0 rows (0 rows emptied)
+MIP: presolve: VBLIFT g: reverted 0 rows (merged rows 0)
+MIP: presolve: rows 1320 -> 1190, free columns 7022 -> 6539, nonzeros 221881 -> 207205, postsolve steps 51 (parallel columns merged: 0 integer, 0 continuous)
+MIP: early probing: 64 probed, 64 of 6539 free columns fixed (0.09s), not used
+MIP: PRECHAIN: started 3 FJ/Local-MIP threads on the problem in the presolve (1190 rows, 6539 free columns, 0.21s)
+MIP:   VB01: 235 bound nodes in the implication graph < 0.65 x 6523 free integer columns: not used
+MIP: VBCLQ e: before the LP probing: no solution (0.01s)
+MIP: PRELCG round 1: budget 2.077e8 ticks (probing share 0.000), used 2.078e8 (probing 0.000e0, conflict learning 2.067e8); probing moves 0 columns (0 units, 0 pairs, 0 equivalences), conflict learning 1 conflicts in 1 calls (learned 0 units, 0 pairs, 1 longer); applied: bounds 0 (0-1 fixed 0), new pairs 0 (known to the row graph 0), equivalence rows 0; gain 0.0000 (probing 0.0000, conflict learning 0.0000); stage 1
+MIP: PRELCG round 2: budget 4.155e8 ticks (probing share 0.000), used 4.156e8 (probing 0.000e0, conflict learning 4.146e8); probing moves 0 columns (0 units, 0 pairs, 0 equivalences), conflict learning 2 conflicts in 1 calls (learned 0 units, 0 pairs, 2 longer); applied: bounds 0 (0-1 fixed 0), new pairs 0 (known to the row graph 0), equivalence rows 0; gain 0.0000 (probing 0.0000, conflict learning 0.0000); stage 1
+MIP: PROPROW s: (a) rewrote 278 rows (nonzeros 207205 -> 160849, 0 rows of at most one column made bounds), (b) 0 propagation rows (0 nonzeros) (0.064s)
+MIP: PRELCG P engine built (0.000s)
+MIP: PRELCG P PRBPAR block 0: probed 1009 of 1631 (pwork 2.662e8, units 763, edges 37528, equiv 6)
+MIP: PRELCG P PRBPAR block 1: probed 1004 of 1631 (pwork 2.646e8, units 759, edges 37131, equiv 8)
+MIP: PRELCG P PRBPAR block 2: probed 1007 of 1631 (pwork 2.655e8, units 754, edges 38835, equiv 3)
+MIP: PRELCG P PRBPAR block 3: probed 1007 of 1630 (pwork 2.646e8, units 760, edges 37305, equiv 3)
+MIP: PRELCG P PRBPAR: 4 blocks in parallel (0.555s)
+MIP: PRELCG P pass 1: probed 4027 of 6523 (0.945s, pwork 1.968e8; so far: propagation 1.716s + fine 0.000s, enumeration 0.368s, sweeps 2.276s): units 5532, edges 151144, equiv 30
+MIP: PRBENUM m: skipped 747 unchanged rows without gain in an earlier enumeration (158 candidate rows left)
+MIP: PRELCG P pass 2: probed 0 of 6523 (0.056s, pwork 2.290e8; so far: propagation 1.716s + fine 0.000s, enumeration 0.368s, sweeps 2.276s): units 5532, edges 151144, equiv 30
+MIP: PRELCG P: probing proved infeasibility (1.01s)
+MIP: PRELCG summary: secs 0.303 rounds 2 closed - front_secs 0.026
+MIP: PRELCG Q: implied-bound propagations 0 (direction) + 0 (contrapositive), explained in conflicts 0 (unexplained 0), implication-table explanations 0
+MIP: FJLCG (PRECHAIN thread 2): ; resets 1; LCG calls 0 solutions 0 closed 0; polish rounds 0 improved 0 finished 0 (1.60s)
+MIP: FJLCG (PRECHAIN thread 0): ; resets 1; LCG calls 0 solutions 0 closed 0; polish rounds 0 improved 0 finished 0 (1.60s)
+MIP: FJLCG (PRECHAIN thread 1): ; resets 1; LCG calls 0 solutions 0 closed 0; polish rounds 0 improved 0 finished 0 (1.60s)
+MIP: PRECHAIN summary: found 0 improvements (first at -), dropped 0 when mapped to the root problem, injected 0, last tightened bounds 0, seeded outside 0
+TKSCAN {"build": [1, 0.0032, 0.0000, 0.0032, 0.0000], "coef_merge": [1, 0.0133, 0.0000, 0.0133, 0.0000], "fj2": [3, 1.0615, 2.5326, 1.0615, 2.5326], "lcg": [2, 0.2886, 0.6213, 0.2886, 0.6213], "localmip": [1, 0.0939, 0.7892, 0.0939, 0.7892], "prelcg": [2, 0.0130, 0.0021, 0.3016, 0.6234], "probe": [1, 0.5202, 0.3623, 0.5202, 0.3623], "qprobe": [1, 0.0871, 0.0610, 0.0871, 0.0610], "reduce": [1, 0.0679, 0.1467, 0.0679, 0.1467], "rest": [1, 0.0514, 0.0000, 1.0447, 1.1934]}
+MIP: HANDOFF: primal handoffs 0 (0.000s, 0 iters); DUAL_TOL_NOISE: loosened acceptances 0 (columns dual infeasible at TOL 0; objective gap bound max 0.000e0, relative max 0.000e0); fell back to the strict tol: gap over TOL max(1,|obj|) 0, gap infinite 0
+MIP: SUBFIX summary: dives 0 sub-MIPs 0 accepted 0 root-infeasible retries 0 below 0.1 0; success 0 (mean rate NaN), infeasible 0 (mean rate NaN)
+MIP: solve returned Infeasible after 1.76s (time limit 120.00s; 1.77s from the entry of solve_mip)
+RANGECHK: dual simplex iterations 0 (polish calls 0, polish iterations 0); range-check flips: polish calls with flips 0, columns flipped 0, polish iterations after a flip 0, of those calls ended by a limit 0
+RANGECHK slack: node LPs with a subtracted bound 0, nodes not pruned because of the subtraction 0, max subtracted over TOL*max(1,|obj|) 0.000e0, =6 reverted after a flip 0
+RANGECHK missed: checks 0, with a missed gain > 0 0, sum over TOL*max(1,|obj|) > 1 0, max ratio 0.000e0
+PRICEDROP: pivot check failures 0 (polish 0), dual solves with a failure 0, small rho rows kept 0, row max checks 0
+PRICEDROP fired: main 0 polish 0; failures caused by dropped rows 0 (polish 0)
+MIP: solve_mip ends 1.77s after its entry
