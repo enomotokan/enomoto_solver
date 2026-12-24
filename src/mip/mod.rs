@@ -5365,6 +5365,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 solver::set_thread_scale(None);
             }
             let mut ok = true;
+            let mut refined: Option<solver::MipResult> = None;
             if let Some(xr) = r.x.take() {
                 let xr = debug_postsolve_noise(&prob, xr);
                 let mut x = xr.clone();
@@ -5423,13 +5424,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                     }
                     // `ENOMOTO_MIP_POSTSOLVE_REPAIR` (試作、既定では使わない): 整数列を後処理した解の値に固定して `p` の LP を解き、
                     // 連続列を直す ([`repair_postsolved`])。直れば前処理なしで解き直さない
-                    // 試作 `ENOMOTO_T_MIP_FEASABS`: それで直らなければずれの LP で直す ([`refine_fixed`])。値が目的値の許容を越えて変わるなら使わない
-                    // (fuzz_smallcoef 種 1858: 正しい答えが行を絶対値でわずかに破り、前処理なしの解き直しでは解けなかった)
-                    let refined = || match (problem::feas_abs_on() && !params.submip).then(|| refine_fixed(p, &x)) {
-                        Some(Refined::Feas(y)) if (p.objective(&y) - p.objective(&x)).abs() <= domain::FEASTOL * p.objective(&x).abs().max(1.0) => Some(y),
-                        _ => None,
-                    };
-                    match repair_postsolved(p, &x, remaining(params)).or_else(refined) {
+                    match repair_postsolved(p, &x, remaining(params)) {
                         Some(xn) => {
                             let z_orig = p.objective(&xn);
                             // 下界のずれは前処理後の問題と元の問題の目的値の定数の差で、後処理した (直す前の) 解 `x` で測る。
@@ -5456,7 +5451,21 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                             r.objective = Some(z_orig);
                             r.x = Some(xn);
                         }
-                        None => ok = false,
+                        None => {
+                            ok = false;
+                            // 試作 `ENOMOTO_T_MIP_FEASABS`: ずれの LP で直した点 ([`refine_fixed`]、値が目的値の許容を越えて変わらないときだけ) を控える。
+                            // 元の問題に落ちたのは前処理を疑う合図なので、答えにはせず、前処理なしの解き直しが最適まで着かないときに使う
+                            // (fuzz_smallcoef 種 1858 は解き直しでは解けず、lp_fuzz_wide 種 5155 は解き直しで正しい値に着く)
+                            if problem::feas_abs_on() && !params.submip {
+                                if let Refined::Feas(y) = refine_fixed(p, &x) {
+                                    let (z0, z) = (p.objective(&x), p.objective(&y));
+                                    if (z - z0).abs() <= domain::FEASTOL * z0.abs().max(1.0) {
+                                        let lb = (r.best_bound + z0 - prob.objective(&xr)).min(z);
+                                        refined = Some(solver::MipResult { status: r.status, x: Some(y), objective: Some(z), best_bound: lb, nodes: r.nodes, lp_iterations: r.lp_iterations });
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             } else if let Some(shift) = ref_shift.filter(|_| r.status != MipStatus::Infeasible) {
@@ -5505,7 +5514,15 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 if !params.submip && env_def!("ENOMOTO_MIP_RESOLVE_SYM_RESET", "1").is_some() {
                     clear_sym_state();
                 }
-                tpre_patch(solver::solve(p, remaining(params)))
+                let r2 = solver::solve(p, remaining(params));
+                tpre_patch(match refined {
+                    // 解き直しが最適まで着かず、控えた点より良い解もない
+                    Some(k) if r2.status != MipStatus::Optimal && r2.objective.is_none_or(|z| z >= k.objective.unwrap_or(f64::INFINITY) - domain::FEASTOL * z.abs().max(1.0)) => {
+                        let (status, best_bound) = if r2.status == MipStatus::TimeLimit { (r2.status, r2.best_bound) } else { (k.status, k.best_bound) };
+                        solver::MipResult { status, best_bound, nodes: k.nodes + r2.nodes, lp_iterations: k.lp_iterations + r2.lp_iterations, ..k }
+                    }
+                    _ => r2,
+                })
             }
         }
         None => {
