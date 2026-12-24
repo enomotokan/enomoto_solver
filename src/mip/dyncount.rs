@@ -43,7 +43,7 @@ const NAMES: [&str; N] = [
     // 同じ基底の手元の LU を次の LP に渡すか (`MIP_LU_MAX_UPD` 64、全ての `TwoStageLp` の LP で数える。主の木だけでない):
     // 渡した / 更新が上限以上で渡さなかった / 渡したうち更新が 32〜63 (半分なら渡さない) / 渡さなかったうち更新が 64〜127 (2 倍なら渡す)
     "lu_warm", "lu_upd_cap", "lu_upd_32_63", "lu_upd_64_127",
-    // 再分解の契機 (`ENOMOTO_LU_REFAC_BAL` の釣り合いで決めた回数。`SYNTH_CLOCK_FACTOR` は釣り合いが既定 `k` の間は使われない)
+    // 再分解の契機 (分解と求解の手間の釣り合いで決めた回数)
     "refac_bal",
     // 候補 X (sbquot.md): 強分枝の木の予算 (`SB_QUOT`・切片)。上の `sb_stop_budget` は、ノードの始めに予算が尽きている場合を `sb_stop_other` に、
     // 信頼できる候補の後で予算に当たった場合を `sb_stop_reliable` に入れているので、ノードごとに数え直す。

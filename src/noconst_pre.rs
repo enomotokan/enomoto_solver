@@ -64,8 +64,8 @@ items! {
     RstExp "rstexp",    // 裏のカットの再スタートの見込みを ROOTRESTART2 の式で決める (`restart_expected` の 0.01、4T だけ)
 }
 
-/// 束の中身 (値ごとの確かめの後に決める)
-const B3: &[&str] = &["dstk", "pstk", "eqr", "clqlit", "clqedge", "clqext", "peqr", "pwork", "lrow0", "forceq", "orbr", "orbc", "repw", "prrmax"];
+/// 束の中身 (値ごとの確かめの後に決めた。`lrow0`・`lrow1` は MIP の前処理では通らず LP 単独と FJ だけに効くので、束に入れない)
+const B3: &[&str] = &["dstk", "pstk", "eqr", "clqlit", "clqedge", "clqext", "peqr", "pwork", "forceq", "orbr", "orbc", "repw", "prrmax", "liftrow", "foldone"];
 const B4: &[&str] = &[
     "s3gap", "rmgap", "rmmult", "rinsf", "rensf", "nrlow", "sfnb", "sfretry", "rlurk", "topass", "wcto", "wcr", "wcro", "wcf", "wcrrc", "wcvb", "lmr", "alns", "opt", "gap1r", "ropmin", "roppass", "fpit", "fp3",
 ];
