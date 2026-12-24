@@ -88,21 +88,36 @@ def one(prob, lo, lh, T=300, res=None):
     rl = [float(x) for x, it in re.findall(r"MIP: root LP ([-\d.e+]+) \((\d+) iters", txt) if int(it) > 0]
     ll = [float(x) for x in re.findall(r" lb ([-\d.e+]+) ub", txt)]
     ref = (ll or rl or [None])[-1]
+    fo = re.findall(r'"objective": (-?[\d][\d.e+-]*)', txt)
+    # 向き: 暫定解があれば、結果の目的値 >= 下界なら最小化。なければ値の近さ
     tgt = fb if fb is not None and math.isfinite(fb) else opt
-    sign = -1 if ref is not None and abs(-ref - tgt) < abs(ref - tgt) else 1
+    if fo and fb is not None and float(fo[-1]) != fb: sign = 1 if float(fo[-1]) > fb else -1
+    else: sign = -1 if ref is not None and abs(-ref - tgt) < abs(ref - tgt) else 1
     # 当方のログの値は目的の定数を含まないことがある (uccase9・uccase12)。最後の暫定解のログの値と結果の目的値の差を定数とする
     fo = re.findall(r'"objective": (-?[\d][\d.e+-]*)', txt); ul = [x for x in re.findall(r" lb \S+ ub (\S+) lp_iters", txt) if "inf" not in x]
     cst = 0.0
     if fo and ul and fb is not None and math.isfinite(fb):
-        # 暫定解の行は最後の改善の前のことがあるので、定数の大きさは結果の下界とログの下界の最大の差で決める
-        lv = [sign * x for x in rl + [float(x) for x in re.findall(r"cut round \d+: \d+ cuts .*obj ([-\d.e+]+) \(", txt)] + ll]
-        if lv: cst = fb - (min(lv) if sign < 0 else max(lv))
+        # 定数は結果の下界とログの最後の木の下界の差で決める (切り離した小さな部分の求解の行が先頭に混ざるので最後の値を使う)
+        if ll: cst = fb - sign * ll[-1]
         if abs(cst) <= 0.02 * max(1.0, abs(fb)): cst = 0.0  # 刻みの切り上げなどの小さな差は定数と見ない
     if abs(cst) <= 1e-6 * max(1.0, abs(opt)): cst = 0.0
     eo, to, ro = curve_ours(lo, sign)
     eo = [(t, None if v is None else v + cst, st, n) for t, v, st, n in eo]; eh, th, rh, h = curve_highs(lh)
+    # 当方の木の行の lb は、始めのノードの処理中などに一時的に高く出て後で下がることがある (sp98ar の 64 秒)。
+    # 後の値 (同じ木の中) と結果の下界より高い値は、その時点の大域の下界と見ず、後の最小に下げる
+    lim = math.inf if fb is None or not math.isfinite(fb) else g(fb)
+    worst = lim if math.isfinite(lim) else 0.0; ne = []
+    for t, v, st, n in reversed(eo):
+        if st == "treestart": worst = lim if math.isfinite(lim) else 0.0
+        if st == "tree" and v is not None:
+            worst = max(worst, g(v))
+            v = opt - math.copysign(worst * max(1.0, abs(opt)), opt - v) if g(v) < worst else v
+        ne.append((t, v, st, n))
+    eo = ne[::-1]
     # 出力の下界 (終わり) も曲線に足す
     if fb is not None and math.isfinite(fb): eo.append((T, fb, "tree" if to else "cut", 0))
+    hb = re.findall(r'"bound": (-?[\d][\d.e+-]*)', L._open(lh).read())
+    if hb: eh.append((T, float(hb[-1]), "tree" if th else "cut", 0))
     return dict(p=prob, o=split(eo, to, g, T), h=split(eh, th, g, T), ro=ro, rh=rh, fb=None if fb is None else g(fb), cst=cst)
 
 
