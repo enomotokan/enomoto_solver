@@ -7,7 +7,7 @@ D = Path(__file__).resolve().parent
 V = "-v" in sys.argv; arms = [a for a in sys.argv[1:] if a != "-v"]
 def rd(pat):
     return {(r["tag"], r["problem"], r["seed"]): r for f in glob.glob(str(D / pat)) for r in map(json.loads, open(f))}
-P, T = rd("res_pre2[AB]_*.jsonl"), {(k[0][2:],) + k[1:]: r for k, r in rd("res_pre2T*.jsonl").items()}  # 直列の札は頭に T_ (ログの上書きを避ける)
+P, T = rd("res_pre2[ABD]_*.jsonl"), {(k[0][2:],) + k[1:]: r for k, r in rd("res_pre2T*.jsonl").items()}  # 直列の札は頭に T_ (ログの上書きを避ける)
 def log(k):
     inc, dc, ck = [], {}, 0
     with gzip.open(D / f"logs/{k[0]}_{k[1]}_s{k[2]}_ours.log.gz", "rt", errors="replace") as f:

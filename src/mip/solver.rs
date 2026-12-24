@@ -2509,8 +2509,6 @@ pub(super) struct Solver<'a, L: MipLp> {
     proof_state: std::collections::VecDeque<ProofState>,
     /// 生きている証明の通し番号を古い順に、[自前, 取り込み] ごとに (上限を分けて古いものから捨てるため)。
     proof_fifo: [std::collections::VecDeque<u64>; 3],
-    /// 診断 `ENOMOTO_MIP_PROOFSHADOW` ([`super::proofshadow`]、既定は切): 大きさを変えた影の溜め (外側の求解だけ)
-    proof_shadow: Option<Box<super::proofshadow::Shadow>>,
     /// 捨てた (中身を空にした) が、まだ `dual_proofs` に残っている証明の数。
     proof_dead: usize,
     /// 証明ごとの、前に捨てる候補になってから刈り込み・締め付けに使われたかの印 (木を分け合うとき、`ENOMOTO_MIP_PROOF_NO_AGING` でなければ: 捨てるときに
@@ -8015,11 +8013,16 @@ pub(crate) type ResumeHook = Box<dyn FnMut(MipResult) -> Option<ResumeCmd>>;
 pub(crate) struct ResumeChild {
     tx: std::sync::mpsc::Sender<MipResult>,
     rx: std::sync::mpsc::Receiver<ResumeCmd>,
+    /// 試作 `ENOMOTO_MIP_SUBCOMPACT` ([`super::subcompact`]): 固定された列を落としたサブ MIP の解を戻す写し (外側から順に積む)
+    pub(crate) expand: Vec<super::subcompact::Expand>,
 }
 
 impl ResumeChild {
     /// 結果を渡して合図を待つ (呼び出し側が消えた・止めの合図なら `None`)。
-    pub(crate) fn pause(&self, r: MipResult) -> Option<ResumeCmd> {
+    pub(crate) fn pause(&self, mut r: MipResult) -> Option<ResumeCmd> {
+        for e in self.expand.iter().rev() {
+            r.x = r.x.map(|x| e.point(&x));
+        }
         self.tx.send(r).ok()?;
         self.rx.recv().ok()
     }
@@ -8038,7 +8041,7 @@ pub(crate) struct ResumeParent {
 pub(crate) fn resume_link() -> (ResumeChild, ResumeParent) {
     let (tx, rx) = std::sync::mpsc::channel();
     let (ctx, crx) = std::sync::mpsc::channel();
-    (ResumeChild { tx, rx: crx }, ResumeParent { cmd: Some(ctx), rx, got: std::cell::RefCell::new(None), info: (0, 0) })
+    (ResumeChild { tx, rx: crx, expand: Vec::new() }, ResumeParent { cmd: Some(ctx), rx, got: std::cell::RefCell::new(None), info: (0, 0) })
 }
 
 impl ResumeParent {
@@ -8211,6 +8214,7 @@ pub fn solve(p: &MipProblem, params: MipParams) -> MipResult {
     // 試作 `ENOMOTO_MIP_DEPDROP`: 従属な等式を消した写しを解く (列は同じ)
     let q = depdrop(p, &params);
     let p = q.as_ref().unwrap_or(p);
+    super::rowidxchk::at_solve(p);
     if !params.submip {
         let _ = super::heuristics::frag_t0();
     }
@@ -9196,6 +9200,7 @@ pub(super) fn drop_rows(mut p: MipProblem, drop: &[bool], to_aux: bool) -> MipPr
     if nd == 0 {
         return p;
     }
+    let full = super::rowidxchk::on().then(|| p.clone());
     let m = p.m;
     let mq = m - nd;
     let aux_old = p.mcf_pre().map_or(0, |s| s.aux.len());
@@ -9256,6 +9261,9 @@ pub(super) fn drop_rows(mut p: MipProblem, drop: &[bool], to_aux: bool) -> MipPr
         }
         let mcf = std::sync::Arc::new(super::mcf::McfPre { nets, aux: std::sync::Arc::new(aux), base_m: mq });
         q.update_pre(|s| s.mcf = Some(mcf));
+    }
+    if let Some(full) = full {
+        super::rowidxchk::after_drop(if to_aux { "DEPDROP" } else { "drop_rows" }, &full, &q);
     }
     q
 }
@@ -10229,7 +10237,6 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         proof_pending_cuts: None,
         proof_state: std::collections::VecDeque::new(),
         proof_fifo: [std::collections::VecDeque::new(), std::collections::VecDeque::new(), std::collections::VecDeque::new()],
-        proof_shadow: (!params.submip && super::proofshadow::on()).then(Default::default),
         proof_dead: 0,
         proof_ref: std::collections::VecDeque::new(),
         proof_col_index: [Vec::new(), Vec::new()],
@@ -35704,11 +35711,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 木を分け合うとき、`ENOMOTO_T_MIP_PROOF_POOL_PER_COL` = c (> 0、既定 4): 上限を max(200, c * 列数) 以下にする (小さい問題で証明のプールが問題より
         // ずっと大きくなり、ノードごとの伝播が重くなるのを避ける)
         let per_col = tunable!("ENOMOTO_T_MIP_PROOF_POOL_PER_COL", 4usize, usize);
-        // 列数による上限の下限 (比べの腕用、analysis/dynparam_20261223/proofpool.md)
-        let floor = tunable!("ENOMOTO_T_MIP_PROOF_POOL_FLOOR", 200usize, usize);
         // `ENOMOTO_MIP_PROOFCOST` の `p` ([`proofcost`]、既定): 1 スレッドでも同じ上限にする
         // (サブ MIP には使わない。`aging` と同じ)
-        let cap = if per_col > 0 && (self.pool.is_some() || (proofcost('p') && !self.params.submip && self.params.threads <= 1)) { cap.min((per_col * self.p.n).max(floor)) } else { cap };
+        let cap = if per_col > 0 && (self.pool.is_some() || (proofcost('p') && !self.params.submip && self.params.threads <= 1)) { cap.min((per_col * self.p.n).max(200)) } else { cap };
         if cap == 0 {
             return;
         }
@@ -35717,9 +35722,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if self.proof_fifo[cat].len() >= cap {
                 super::dyncount::inc(super::dyncount::PROOF_CAP_EVICT);
             }
-        }
-        if let Some(sh) = self.proof_shadow.as_mut() {
-            sh.add(p.n, &coefs, &keys, konst, obj, (cat == 1) as usize, cap, nnz_cap);
         }
         while self.proof_fifo[cat].len() >= cap {
             self.proof_evict(cat);
@@ -39952,22 +39954,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 双対証明と衝突制約で今の定義域を調べる: どれかが破れていれば偽 (枝刈り)。そうでなければ整数列の
     /// 境界を締め、締めたら伝播し直す (その結果矛盾すれば偽)。
     pub(super) fn apply_dual_proofs(&mut self) -> bool {
-        // 診断 `ENOMOTO_MIP_PROOFSHADOW`: 始めの境界で影の溜めを評価する (道筋は変えない)
-        let Some(mut sh) = self.proof_shadow.take() else { return self.apply_dual_proofs_body() };
-        xp("p_enter");
-        let obj_lim = self.prune_limit() - self.p.offset;
-        let d = sh.eval(&self.dom.lo, &self.dom.up, &self.p.is_int, obj_lim, gap1_proof_tol);
-        self.proof_shadow = Some(sh);
-        xp("p_shadow");
-        let ok = self.apply_dual_proofs_body();
-        if let Some(sh) = self.proof_shadow.as_mut() {
-            sh.compare(d, !ok);
-        }
-        ok
-    }
-
-    /// [`Self::apply_dual_proofs`] の本体
-    fn apply_dual_proofs_body(&mut self) -> bool {
         // 区間計時 (`ENOMOTO_MIP_XPROF`): 呼ぶ前の時間を切る (木のノードの外 (伝播のやり直し) からも呼ばれる)
         xp("p_enter");
         if self.dual_proofs.is_empty() {
