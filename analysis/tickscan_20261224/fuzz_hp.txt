@@ -1,0 +1,33 @@
+== 1 csdhp (c47d1fe7a)
+fuzz_tiny rc=0 panic 0 | bad 0 of 400 time 7.5 (strict 29: 値の一致だけの以前の判定) refbad 1
+fuzz_highs rc=0 panic 0 | bad 0 of 300 time 12.3
+fuzz_tiny2 rc=0 panic 0 | bad 0 of 400 time 7.7 (strict 30: 値の一致だけの以前の判定) refbad 1
+fuzz_objint rc=0 panic 0 | bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 123 new step 90 new step and nodes>0 2 c range with width 21 c and nodes>0 0 time 73.1
+fuzz_objint2 rc=0 panic 0 | bad 0 of 1000 status {'optimal': 971, 'infeasible': 29} with nodes>0 120 new step 83 new step and nodes>0 1 c range with width 19 c and nodes>0 0 time 66.9
+fuzz_slack rc=0 panic 0 | done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+fuzz_slack2 rc=0 panic 0 | done 1000 (seeds 5000..5999): mismatches 0, HiGHS statuses {'Infeasible': 655, 'Unbounded': 3, 'Primal infeasible or unbounded': 102, 'Optimal': 240}
+fuzz_rcbig rc=0 panic 0 | bad 0 of 1000 time 20.1
+fuzz_clique rc=0 panic 0 | bad 0 of 500 time 21.0
+fuzz_symmetric rc=0 panic 0 | bad 0 of 200 time 5.4
+fuzz_fixed_charge rc=0 panic 0 | bad 0 of 500 {'optimal': 363, 'infeasible': 137} time 13.2
+fuzz_bigbound rc=0 panic 0 | bad 0 of 2000 (problems with a 9.2e17 bound 1748 ) time 42.3
+fuzz_components rc=0 panic 0 | bad 0 of 200 statuses {'optimal': 150, 'infeasible': 50} time 9.8
+fuzz_genlazy rc=0 panic 0 | bad 0 of 500 time 31.7
+fuzz_mcf rc=0 panic 0 | bad 0 of 200 {'optimal': 189, 'infeasible': 11} time 22.8
+== 4 csdhp (c47d1fe7a)
+fuzz_tiny rc=0 panic 0 | bad 0 of 400 time 19.0 (strict 29: 値の一致だけの以前の判定) refbad 1
+fuzz_highs rc=0 panic 0 | bad 0 of 300 time 25.5
+fuzz_slack rc=0 panic 0 | done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+fuzz_tiny2 rc=0 panic 0 | bad 0 of 400 time 20.7 (strict 30: 値の一致だけの以前の判定) refbad 1
+fuzz_slack2 rc=0 panic 0 | done 1000 (seeds 5000..5999): mismatches 0, HiGHS statuses {'Infeasible': 655, 'Unbounded': 3, 'Primal infeasible or unbounded': 102, 'Optimal': 240}
+fuzz_rcbig rc=0 panic 0 | bad 0 of 1000 time 55.5
+fuzz_clique rc=0 panic 0 | bad 0 of 500 time 52.5
+fuzz_bigbound rc=0 panic 0 | bad 0 of 2000 (problems with a 9.2e17 bound 1748 ) time 141.0
+fuzz_fixed_charge rc=0 panic 0 | bad 0 of 500 {'optimal': 363, 'infeasible': 137} time 29.3
+fuzz_symmetric rc=0 panic 0 | bad 0 of 200 time 21.4
+fuzz_objint rc=0 panic 0 | bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 64 new step 92 new step and nodes>0 2 c range with width 21 c and nodes>0 0 time 226.4
+fuzz_objint2 rc=0 panic 0 | bad 0 of 1000 status {'optimal': 971, 'infeasible': 29} with nodes>0 66 new step 82 new step and nodes>0 0 c range with width 19 c and nodes>0 0 time 208.3
+fuzz_components rc=0 panic 0 | bad 0 of 200 statuses {'optimal': 150, 'infeasible': 50} time 30.6
+fuzz_mcf rc=0 panic 0 | bad 0 of 200 {'optimal': 189, 'infeasible': 11} time 36.7
+fuzz_genlazy rc=0 panic 0 | bad 0 of 500 time 84.9
+FZEND
