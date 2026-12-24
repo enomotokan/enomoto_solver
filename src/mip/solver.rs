@@ -8021,7 +8021,7 @@ pub(crate) type ResumeHook = Box<dyn FnMut(MipResult) -> Option<ResumeCmd>>;
 pub(crate) struct ResumeChild {
     tx: std::sync::mpsc::Sender<MipResult>,
     rx: std::sync::mpsc::Receiver<ResumeCmd>,
-    /// 試作 `ENOMOTO_MIP_SUBCOMPACT` ([`super::subcompact`]): 固定された列を落としたサブ MIP の解を戻す写し (外側から順に積む)
+    /// `ENOMOTO_MIP_SUBCOMPACT` (既定、[`super::subcompact`]): 固定された列を落としたサブ MIP の解を戻す写し (外側から順に積む)
     pub(crate) expand: Vec<super::subcompact::Expand>,
 }
 
@@ -12791,6 +12791,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 元の問題では実行可能だが、対称性の行・固定に反し、並べ替えても直らなかった解 (`ENOMOTO_MIP_SYM_ORIG_INC`)
         let mut orig_only = false;
+        // 試作 `ENOMOTO_T_MIP_FEASABS`: 整数の組は同じまま、連続列を解き直して絶対値の確かめを通る点にする
+        if super::problem::feas_abs_on() && self.p.is_int.iter().any(|&b| !b) && !self.p.is_feasible(&x, FEASTOL) {
+            if let super::Refined::Feas(y) = super::refine_fixed(self.p, &x) {
+                x = y;
+            }
+        }
         let feas = self.p.is_feasible(&x, FEASTOL);
         if feas {
             super::rowsym::rowmap_check(&self.p, &x, FEASTOL);
@@ -24387,6 +24393,38 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             .max_by(|&a, &b| (x[a] - x[a].round()).abs().total_cmp(&(x[b] - x[b].round()).abs()));
                         if let Some(j) = pick {
                             break Some(Some((j, x[j], node_obj, vec![(j, x[j])])));
+                        }
+                    }
+                    // 試作 `ENOMOTO_T_MIP_FEASABS`: 整数が全部固定された葉の LP 解を受け取らなかった。葉を閉じてよいのは、解き直しでも実行不能か、
+                    // 値が刈りの上限以上のときだけ。どちらとも言えなければ未解決とする (捨てると正しい解を失う)
+                    if super::problem::feas_abs_on() && !self.params.submip && node_obj < self.prune_limit() {
+                        let open = match super::refine_fixed(self.p, &x) {
+                            super::Refined::Infeasible => false,
+                            // 木の問題で良い点があっても、元の問題へ写して解き直すと実行不能・良くないなら閉じてよい
+                            super::Refined::Feas(y) => {
+                                let better = |z: f64| z < self.prune_limit() && self.incumbent.as_ref().is_none_or(|(zi, _)| better_obj(z, *zi, *zi));
+                                let z = self.p.objective(&y);
+                                let o = if better(z) { super::origchk::leaf_refine(self.params.chain_id, &y) } else { None };
+                                if env_str!("ENOMOTO_DEBUG_FEASABS").is_some() {
+                                    let t = match &o { None => "unmapped", Some((super::Refined::Feas(_), _)) => "feasible", Some((super::Refined::Infeasible, _)) => "infeasible", _ => "unknown" };
+                                    eprintln!("FEASABS: leaf refined: tree {z:.14e} better {} orig {t} {:.14e} incumbent {:?}", better(z), o.as_ref().map_or(f64::NAN, |t| t.1), self.incumbent.as_ref().map(|t| t.0));
+                                }
+                                let open = better(z)
+                                    && match o {
+                                        Some((super::Refined::Feas(_), zo)) => better(zo),
+                                        Some((super::Refined::Infeasible, _)) => false,
+                                        _ => true,
+                                    };
+                                // 解き直した点で、もう一度受け取りを試す
+                                open && !self.try_incumbent(y)
+                            }
+                            super::Refined::Unknown => true,
+                        };
+                        if open {
+                            if env_str!("ENOMOTO_DEBUG_FEASABS").is_some() {
+                                eprintln!("FEASABS: leaf left open: LP {node_obj:.12e} limit {:.12e} ints fixed {}", self.prune_limit(), (0..self.p.n).all(|j| !self.p.is_int[j] || self.dom.lo[j] == self.dom.up[j]));
+                            }
+                            self.unresolved = true;
                         }
                     }
                     if self.dbg_on {
