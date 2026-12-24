@@ -94,8 +94,8 @@ fn independent_rows_routed(rows: &[(Vec<(usize, f64)>, f64)], n: usize, work: &A
     }
     let nnz: usize = rows.iter().map(|(row, _)| row.len()).sum();
     let density = nnz as f64 / (rows.len() as f64 * n.max(1) as f64);
-    crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::DENSE_DENSITY, density, tunable!("ENOMOTO_T_DENSE_DENSITY_THRESHOLD", DENSE_DENSITY_THRESHOLD, f64));
-    if density > tunable!("ENOMOTO_T_DENSE_DENSITY_THRESHOLD", DENSE_DENSITY_THRESHOLD, f64) {
+    crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::DENSE_DENSITY, density, tunable!("ENOMOTO_T_DENSE_DENSITY_THRESHOLD", crate::noconst_pre::or(crate::noconst_pre::Np::Dens, f64::INFINITY, DENSE_DENSITY_THRESHOLD), f64));
+    if density > tunable!("ENOMOTO_T_DENSE_DENSITY_THRESHOLD", crate::noconst_pre::or(crate::noconst_pre::Np::Dens, f64::INFINITY, DENSE_DENSITY_THRESHOLD), f64) {
         let p = rows.len() as u64;
         let c = n as u64 + 1;
         work.fetch_add(c * p * p.min(c), Ordering::Relaxed);
@@ -123,8 +123,8 @@ pub(crate) fn independent_equality_rows_until(rows: &[(Vec<(usize, f64)>, f64)],
     }
     let nnz: usize = rows.iter().map(|(row, _)| row.len()).sum();
     let density = nnz as f64 / (rows.len() as f64 * n.max(1) as f64);
-    crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::DENSE_DENSITY, density, tunable!("ENOMOTO_T_DENSE_DENSITY_THRESHOLD", DENSE_DENSITY_THRESHOLD, f64));
-    if density > tunable!("ENOMOTO_T_DENSE_DENSITY_THRESHOLD", DENSE_DENSITY_THRESHOLD, f64) {
+    crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::DENSE_DENSITY, density, tunable!("ENOMOTO_T_DENSE_DENSITY_THRESHOLD", crate::noconst_pre::or(crate::noconst_pre::Np::Dens, f64::INFINITY, DENSE_DENSITY_THRESHOLD), f64));
+    if density > tunable!("ENOMOTO_T_DENSE_DENSITY_THRESHOLD", crate::noconst_pre::or(crate::noconst_pre::Np::Dens, f64::INFINITY, DENSE_DENSITY_THRESHOLD), f64) {
         let p = rows.len() as u64;
         let c = n as u64 + 1;
         let w = c * p * p.min(c);
