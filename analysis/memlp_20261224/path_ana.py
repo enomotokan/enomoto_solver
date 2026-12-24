@@ -1,8 +1,9 @@
 """元の版 (mp_base) と直した版 (mp_new) の道筋の一致 (状態・目的値・ノード数・TICKSUM の手間と LP 反復) と、mt_* の交互の走の秒の比。
 python3 analysis/memlp_20261224/path_ana.py res_path1.jsonl"""
-import gzip, json, math, re, sys
+import gzip, json, math, re, sys  # 2 つ目の引数: 直した版の札 (既定 mp_new)
 from pathlib import Path
 D = Path(__file__).resolve().parent; L = D.parent / "dynparam_20261223/logs"
+NEW = sys.argv[2] if len(sys.argv) > 2 else "mp_new"
 R = {(r["problem"], r["tag"]): r for r in map(json.loads, open(D / sys.argv[1]))}
 def key(p, t):
     r = R[p, t]["result"]
@@ -10,7 +11,7 @@ def key(p, t):
     return (r["status"], r["objective"], r["nodes"], re.findall(r"^TICKSUM .*", lg, re.M))
 ng = 0
 for p in sorted({k[0] for k in R if k[1] == "mp_base"}):
-    a, b = key(p, "mp_base"), key(p, "mp_new")
+    a, b = key(p, "mp_base"), key(p, NEW)
     if a != b or not a[3]: ng += 1; print("違い", p, a, b)
 print("道筋を比べた問題", len({k[0] for k in R if k[1] == "mp_base"}), "違い", ng)
 S = []
