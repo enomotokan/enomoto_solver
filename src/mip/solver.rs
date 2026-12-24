@@ -42809,7 +42809,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     super::origchk::Check::Raised(zo) => zo,
                     super::origchk::Check::Reject => f64::INFINITY,
                 };
-                if zo >= *z && self.params.verbose {
+                if zo >= *z && (self.params.verbose || env_str!("ENOMOTO_DEBUG_BESTGUARD").is_some()) {
                     eprintln!("MIP: ORIGCHK: the solution after the restart ({z2:.10e}) is {zo:.10e} in the original problem; kept the incumbent {z:.10e} from before the restart");
                 }
                 Some(zo)

@@ -1705,6 +1705,9 @@ fn solve_mip_inner(
             r.objective = Some(z);
         }
     }
+    if !params.submip {
+        r = best_guard(&p, r, &params);
+    }
     // `ENOMOTO_MIP_BOUND_STEP` (試作、既定では使わない): 元の問題の目的値が刻みの格子 (`offset + k * step`) にしか乗らなければ、
     // 報告の下界を格子の点に切り上げる (木の中の切り上げ [`solver::Solver::step_lb`] は前処理後の問題の刻みで行う。こちらは
     // 前処理・後処理の修復・再スタートを通った後の値に、元の問題で確かな刻みを当てる)。切り上げた下界が暫定解の値に届けば最適
@@ -3603,6 +3606,33 @@ pub(crate) fn map_restart_lits(f: impl Fn(usize, bool, f64) -> Result<Option<(us
 /// 目的値 `z` が打ち切り値 `cutoff` (最小化形) 以上か (相対 1e-9 の余裕)。`cutoff` が無限なら偽。
 fn at_or_above(z: f64, cutoff: f64) -> bool {
     cutoff.is_finite() && z >= cutoff - 1e-9 * cutoff.abs().max(1.0)
+}
+
+/// 返す直前の守り: 途中で見つけて元の問題で確かめた一番良い解 ([`origchk::take_best`]) より悪い値を返さない。返す値がそれより悪ければ
+/// (解の引き継ぎや比べ方の誤り。fuzz_smallcoef 種 1111)、控えた解を返す。差がギャップの許容を越えるのに「最適」としていたら、その証明は
+/// 当てにならないので「結論なし」にする。実行不能としていたときも同じ。発火は `ENOMOTO_DEBUG_BESTGUARD` でも出す。
+/// `ENOMOTO_T_MIP_BESTGUARD=0` で使わない
+fn best_guard(p: &MipProblem, mut r: solver::MipResult, params: &MipParams) -> solver::MipResult {
+    let Some((zb, xb)) = origchk::take_best(params.chain_id) else { return r };
+    if tunable!("ENOMOTO_T_MIP_BESTGUARD", 1usize, usize) == 0 || r.status == MipStatus::Unbounded || at_or_above(zb, params.cutoff) || xb.len() != p.n || !p.is_feasible(&xb, domain::FEASTOL) {
+        return r;
+    }
+    let z = r.objective.unwrap_or(f64::INFINITY);
+    if zb >= z - 1e-6 * zb.abs().max(1.0) {
+        return r;
+    }
+    if params.verbose || env_str!("ENOMOTO_DEBUG_BESTGUARD").is_some() {
+        eprintln!("MIP: BESTGUARD: returning {z:.10e} ({:?}), but {zb:.10e} was found and checked in the original problem", r.status);
+    }
+    let gap = params.abs_gap.max(params.rel_gap * zb.abs().max(1.0));
+    if matches!(r.status, MipStatus::Infeasible | MipStatus::InfeasibleOrUnbounded) || (r.status == MipStatus::Optimal && z - zb > gap) {
+        r.status = MipStatus::NotSolved;
+        r.best_bound = f64::NEG_INFINITY;
+    }
+    r.best_bound = r.best_bound.min(zb);
+    r.objective = Some(zb);
+    r.x = Some(xb);
+    r
 }
 
 /// 一番外側の結果に利用者の打ち切り値 (`ENOMOTO_MIP_CUTOFF`、最小化形) を当てる: 打ち切り値は「これ以上の解は要らない」なので、返す解の値が
