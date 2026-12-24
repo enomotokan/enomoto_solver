@@ -118,31 +118,6 @@ pub(crate) fn end(mark: Mark, gain: f64) {
     record(mark.stage, cost_since(mark.m0), gain);
 }
 
-/// 窓のスレッドの中で手間を数える見張り: 作ったときから捨てるまでのそのスレッドの手間を `acc` に足す (手間の単位の整数に丸める)
-pub(crate) struct HelperTicks<'a> {
-    acc: &'a std::sync::atomic::AtomicU64,
-    t0: f64,
-}
-
-impl<'a> HelperTicks<'a> {
-    pub(crate) fn new(acc: &'a std::sync::atomic::AtomicU64) -> Self {
-        HelperTicks { acc, t0: crate::ticks::total() }
-    }
-}
-
-impl Drop for HelperTicks<'_> {
-    fn drop(&mut self) {
-        let d = (crate::ticks::total() - self.t0).max(0.0);
-        self.acc.fetch_add(d.round() as u64, std::sync::atomic::Ordering::Relaxed);
-    }
-}
-
-/// 窓のスレッドの手間の和 `acc` を、このスレッドの [`HELPER`] に足す (窓を待ち終えた後に呼ぶ)
-pub(crate) fn add_helper(acc: &std::sync::atomic::AtomicU64) {
-    let v = acc.load(std::sync::atomic::Ordering::Relaxed) as f64;
-    HELPER.with(|h| h.set(h.get() + v));
-}
-
 /// 今までの記録の写し (記録していなければ空)
 pub(crate) fn records() -> Vec<(&'static str, f64, f64)> {
     REC.with(|r| r.borrow().clone().unwrap_or_default())
