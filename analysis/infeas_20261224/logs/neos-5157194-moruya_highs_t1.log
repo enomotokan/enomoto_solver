@@ -1,0 +1,46 @@
+Number of MI entries in BOUNDS section is 50
+MIP neos-5157194-moruya has 30175 rows; 24557 cols; 10230289 nonzeros; 14983 integer variables (13302 binary)
+Coefficient ranges:
+  Matrix  [2e-02, 7e+12]
+  Cost    [3e-02, 7e+03]
+  Bound   [2e+04, 1e+08] (continuous)
+  Bound   [1e+00, 2e+06] (non-continuous)
+  RHS     [1e+00, 7e+12]
+WARNING: Problem has some excessively large bounds on continuous variables
+WARNING: Problem has some excessively large bounds on non-continuous variables
+WARNING: Problem has some excessively large bounds on constraints
+WARNING:    Consider scaling the    bounds by 1e-7, or setting the user_bound_scale option to -23
+WARNING: Problem has excessively large ratio (7e+18) between max variable or constraint bound (7e+12) and primal feasibility tolerance (1e-06)
+WARNING:    Improve scaling and/or increase tolerance
+WARNING: Problem is badly scaled, particularly relative to tolerances, which may compromise the speed, accuracy and reliability of solvers in HiGHS
+Presolving model
+30175 rows, 24557 cols, 10230289 nonzeros 0s
+23850 rows, 17462 cols, 10205022 nonzeros 3s
+Presolve: Infeasible
+
+Src: B => Branching; C => Central rounding; F => Feasibility pump; H => Heuristic;
+     I => Shifting; J => Feasibility jump; L => Sub-MIP; P => Empty MIP; R => Randomized rounding;
+     S => Solve LP; T => Evaluate node; U => Unbounded; X => User solution; Y => HiGHS solution;
+     Z => ZI Round; l => Trivial lower; p => Trivial point; u => Trivial upper; z => Trivial zero
+
+        Nodes      |    B&B Tree     |            Objective Bounds              |  Dynamic Constraints |       Work      
+Src  Proc. InQueue |  Leaves   Expl. | BestBound       BestSol              Gap |   Cuts   InLp Confl. | LpIters     Time
+
+         0       0         0   0.00%   -inf            inf                  inf        0      0      0         0    10.9s
+
+Solving report
+  Model             neos-5157194-moruya
+  Status            Infeasible
+  Primal bound      inf
+  Dual bound        -inf
+  Gap               inf
+  P-D integral      10.91
+  Solution status   -
+  Timing            10.91
+                    10.91 (Presolve)
+                    0.00 (Solve)
+                    0.00 (Postsolve)
+  Max sub-MIP depth 0
+  Nodes             0
+  Repair LPs        0
+  LP iterations     0

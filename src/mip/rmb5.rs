@@ -1,4 +1,6 @@
-//! 試作 `ENOMOTO_MIP_RMB5` (既定は切、analysis/dynparam_20261223/removable_b5.md): 分枝・LCG の決め打ちの値をなくす束 B5。
+//! `ENOMOTO_MIP_RMB5` (2026-12-24 から既定 `wtbsgcqe`、`=0` で前の形。analysis/dynparam_20261223/removable_b5.md): 分枝・LCG の決め打ちの値をなくす束 B5。
+//! 既定の 8 つは P58 で既定なみ (1T 0.991・4T 0.997) で、速くするためでなく値を減らすために入れた。`f`・`i`・`m` は 10teams を崩すので保留、
+//! `l` は束に入れると 30n20b8 が遅いので入れない。`r`・`d`・`o` は同じ値の別の形 (試作)。
 //! 値の文字ごとに 1 つの値 (か、組で働く値) をなくす。束にするときは文字を並べる。
 //! - `w`: 衝突の重みの RAMP (重み 0.1・真ん中 0.69・幅 0.1・窓 200・移動平均 0.5) をなくし、衝突の項を 0 にする (退化の重み w の分は残る)
 //! - `r`: 同じ RAMP を、始めからの累計で作った衝突 / (作った衝突 + ノード) に比例する重み (0.1 倍) に置き換える (真ん中・幅・窓・移動平均をなくす)
@@ -18,5 +20,5 @@
 /// 値に文字 `c` を含むか
 #[inline]
 pub(crate) fn on(c: char) -> bool {
-    env_str!("ENOMOTO_MIP_RMB5").is_some_and(|v| v.contains(c))
+    env_def!("ENOMOTO_MIP_RMB5", "wtbsgcqe").is_some_and(|v| v.contains(c))
 }
