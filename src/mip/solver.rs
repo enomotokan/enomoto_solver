@@ -626,14 +626,14 @@ mod bound_step_tests {
         let hs: Vec<_> = (0..8)
             .map(|t| {
                 let s = s.clone();
-                std::thread::spawn(move || {
+                std::thread::spawn(crate::mip::domain::own(move || {
                     for k in 0..2000 {
                         let z = 1e4 - (k * 8 + t) as f64;
                         s.publish_raw(z, z - 0.5);
                         let (b, r) = (s.best(), s.best_raw());
                         assert!(r <= b, "best {b} raw {r}");
                     }
-                })
+                }))
             })
             .collect();
         for h in hs {
@@ -2182,6 +2182,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     node_cut_ticks: f64,
     node_lp_ticks: f64,
     pub(super) ticks0: f64,
+    /// 試作 `ENOMOTO_MIP_HEUR1T` の `g`・`h`: サブ MIP の中の FJ の (使った手間の秒、直近の 1 回の上限、回数)
+    sub_fj: (f64, f64, u64),
     /// 解けなかったノード (LP が失敗し、分枝もできなかった)。最適性を主張できなくなる。
     unresolved: bool,
     last_log: Instant,
@@ -4642,7 +4644,7 @@ pub(super) fn gap4_rss_start() {
     let Some(secs) = gap4_rss_secs() else { return };
     STARTED.get_or_init(|| {
         let t0 = Instant::now();
-        let _ = std::thread::Builder::new().name("gap4rss".into()).spawn(move || loop {
+        let _ = std::thread::Builder::new().name("gap4rss".into()).spawn(crate::mip::domain::own(move || loop {
             use std::sync::atomic::Ordering::Relaxed;
             let rss = rss_bytes().unwrap_or(0) as f64 / 1048576.0;
             eprintln!(
@@ -4655,7 +4657,7 @@ pub(super) fn gap4_rss_start() {
                 GAP4_LIVE[3].load(Relaxed)
             );
             std::thread::sleep(std::time::Duration::from_secs_f64(secs));
-        });
+        }));
     });
 }
 
@@ -4910,7 +4912,7 @@ pub(super) fn memcap_start() {
         let fr = memcap_fracs();
         let secs = tunable!("ENOMOTO_T_MIP_MEMCAP_SECS", 0.5, f64).max(0.01);
         let t0 = Instant::now();
-        let _ = std::thread::Builder::new().name("memcap".into()).spawn(move || {
+        let _ = std::thread::Builder::new().name("memcap".into()).spawn(crate::mip::domain::own(move || {
             use std::sync::atomic::Ordering;
             loop {
                 if let Some(rss) = rss_bytes() {
@@ -4928,7 +4930,7 @@ pub(super) fn memcap_start() {
                 }
                 std::thread::sleep(std::time::Duration::from_secs_f64(secs));
             }
-        });
+        }));
     });
 }
 
@@ -6273,6 +6275,9 @@ pub(crate) fn divequota(c: char) -> bool {
 /// - `f`: 外側の根から出したサブ MIP (成果連動の打ち切りの対象) でも、根のヒューリスティクスの後に暫定解がなければ `ENOMOTO_MIP_ROBUST` の
 ///   `g` の FJ・Local-MIP のやり直し ([`Solver::robust_fj_retry`]) を回す (今は外側だけ。10teams の被約費用のサブ MIP の近傍は
 ///   単独で解くと FJ が 0.03 秒で最適解を出すが、サブ MIP の中では回らず 250〜500 ノードで解なし)。スレッドの数によらない。
+/// - `g`: `f` の FJ の上限を、そのサブ MIP がここまで使った手間と同じにした形 (analysis/tenteams_20261224)。解を出さなくてもサブ MIP の手間は根の
+///   2 倍までで、根ですぐ実行不能と分かる小さなサブ MIP での空回り (`f` は 0.15 × 残り時間か 6 秒) がない。スレッドの数によらない。
+/// - `h`: `g` に加えて、解がないまま木を進める間も、FJ の手間の累計が FJ 以外の手間の累計を超えない範囲で、種を変えて FJ を回し直す。
 /// - `l`: 外側が 1 スレッドのとき、木の中の大近傍探索の時間の割合 (既定 2〜10%) を、4 スレッドでヒューリスティクス役に回る割合
 ///   (`ENOMOTO_T_MIP_HEUR_ROLE_FRAC`、既定 0.25 = 4 本のうち 1 本) まで上げる (暫定解があるときだけ)。
 /// - `d`: 外側が 1 スレッドのとき、外側の根で前に解いたサブ MIP と同じ問題 (列の境界・行の数・打ち切り値が同じ) のサブ MIP は解かない
@@ -7403,7 +7408,12 @@ pub(crate) fn mip_threads() -> usize {
         return tl;
     }
     let env = tunable!("ENOMOTO_MIP_THREADS", 0usize, usize);
-    if env > 0 { env } else { MIP_THREADS_DEFAULT.load(std::sync::atomic::Ordering::Relaxed).max(1) }
+    if env > 0 {
+        return env;
+    }
+    // 自分の求解のスレッド数 (並行する別の求解の値を拾わない)。求解の外と、単体法の側で立てたスレッドだけプロセスの値を見る
+    let own = MIP_THREADS_SOLVE.with(|c| c.get());
+    if own > 0 { own } else { MIP_THREADS_DEFAULT.load(std::sync::atomic::Ordering::Relaxed).max(1) }
 }
 
 /// `ENOMOTO_MIP_THREAD_BUDGET` (試作): 同時に動く計算のスレッドの合計を、指定のスレッド数 T (論理スレッド数で頭打ち済み) 以下に
@@ -8159,14 +8169,14 @@ impl SubmipTls {
 pub(crate) fn spawn_resumable_submip(sub: MipProblem, params: MipParams, presolve: bool) -> (std::thread::JoinHandle<MipResult>, ResumeParent) {
     let tls = SubmipTls::take();
     let (child, parent) = resume_link();
-    let h = std::thread::spawn(move || {
+    let h = std::thread::spawn(crate::mip::domain::own(move || {
         tls.install();
         RESUME_LINK.with(|s| *s.borrow_mut() = Some(child));
         let r = super::solve_problem(&sub, params, presolve);
         // 取り出されなかった合図 (前処理で実行不能など) を落とし、呼び出し側の待ちを終わらせる
         RESUME_LINK.with(|s| *s.borrow_mut() = None);
         r
-    });
+    }));
     (h, parent)
 }
 
@@ -8174,6 +8184,11 @@ pub(crate) fn spawn_resumable_submip(sub: MipProblem, params: MipParams, presolv
 pub(crate) fn submip_par_limit() -> usize {
     let t = mip_threads();
     if thread_budget_on() { (t.saturating_sub(1) / 4).max(1) } else { t.saturating_sub(1).max(1) }
+}
+
+thread_local! {
+    /// このスレッドが働いている求解のスレッド数 (0 は求解の外)。手伝いのスレッドへは [`super::domain::own`] が写す
+    pub(crate) static MIP_THREADS_SOLVE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// [`mip_threads`] の既定 (`ENOMOTO_MIP_THREADS` がないとき)。[`super::solve_mip`] が求解の間だけ木の探索のスレッド数にする。
@@ -10002,6 +10017,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         node_cut_ticks: 0.0,
         node_lp_ticks: 0.0,
         ticks0: crate::ticks::total(),
+        sub_fj: (0.0, 0.0, 0),
         unresolved: false,
         last_log: start,
         t4_last: 0.0,
@@ -11665,7 +11681,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         super::fj::root_hold("bgcuts", 1);
         let handle = std::thread::Builder::new().name("e-rootrace".into())
             .stack_size(64 << 20)
-            .spawn(move || {
+            .spawn(crate::mip::domain::own(move || {
                 let _mg_tok = mg_tok;
                 CUT_JOB.with(|j| *j.borrow_mut() = Some(j2));
                 BG_ROOT_ITERS.with(|c| c.set(root_iters));
@@ -11679,7 +11695,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 } else {
                     let _ = solve_worker(snap, None, params);
                 }
-            })
+            }))
             .expect("failed to spawn the cut thread");
         if env_def!("ENOMOTO_MIP_BG_CUTS_PROOF_STOP", "1").is_some() {
             self.bg_watch = Some(job.clone());
@@ -12669,6 +12685,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
     }
 
+    /// 試作 `ENOMOTO_MIP_HEUR1T` の `g`・`h`: このサブ MIP で FJ に使ってよい手間の残り (手間の秒) = FJ 以外に使った手間 - FJ に使った手間
+    fn sub_fj_credit(&self) -> f64 {
+        (crate::ticks::total() - self.ticks0) * 1e-9 - 2.0 * self.sub_fj.0
+    }
+
     /// 試作 `ENOMOTO_MIP_ROBUST` の `f` ([`robust`]、型 B): 外側の根の軽い丸めまでで暫定解がないとき、根の境界の上で
     /// 種を変えた FJ2 と Local-MIP (前処理の早めの探索 [`super::feas_fj_lmip_early`] と同じ組み合わせ、種は重ならないようにずらす) を
     /// min(`ENOMOTO_T_MIP_ROBUST_FJ_SECS` (6) 秒, 残りの `ENOMOTO_T_MIP_ROBUST_FJ_FRAC` (0.15)) 回す (実行可能性問題は残りの 0.5)。スレッドは求解のスレッドの数。
@@ -12708,20 +12729,27 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else {
             cap
         };
+        // 試作 `ENOMOTO_MIP_HEUR1T` の `g`: サブ MIP の中では、このサブ MIP がここまで使った手間と同じだけを上限にする (最低の 0.1 秒の門も使わない)
+        let own = self.params.submip && (heur1t('g') || heur1t('h')) && !heur1t('f');
+        let cap = if own { cap.min(self.sub_fj_credit()) } else { cap };
+        self.sub_fj.1 = cap;
         crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::ROBUST_FJ_MIN, cap, 0.1);
-        if cap <= 0.1 {
+        if cap <= if own { 0.0 } else { 0.1 } {
             return false;
         }
         let mut pc = self.p.clone();
         pc.col_lo.clone_from(&self.dom.lo);
         pc.col_up.clone_from(&self.dom.up);
-        let salt = 0x5EED_0000_0000_0001u64 ^ self.params.seed;
+        let salt = (0x5EED_0000_0000_0001u64 ^ self.params.seed).wrapping_add(self.sub_fj.2.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        self.sub_fj.2 += 1;
+        let tk_fj = crate::ticks::total();
         // 求解の時間の上限を期限として渡す (1 スレッドの手間の上限 (`ENOMOTO_MIP_TICKS` の `f`) でも時間の上限で止まるように。
         // analysis/hang_20261117/README.md)
         let tl = self.params.time_limit;
         let deadline = tl.is_finite().then(|| self.start + std::time::Duration::from_secs_f64(tl.max(0.0)));
         let t_dc = Instant::now();
         let r = super::with_presolve_deadline(deadline, || super::feas_fj_lmip_early_salt(&pc, self.params.threads.max(1), cap, self.params.verbose, salt));
+        self.sub_fj.0 += (crate::ticks::total() - tk_fj) * 1e-9;
         crate::mip::dyncount_pre::rec(crate::mip::dyncount_pre::K::ROBUST_FJ, r.is_none(), r.is_none() || t_dc.elapsed().as_secs_f64() >= 0.5 * cap, r.is_none(), r.is_none());
         match r {
             Some(x) => self.try_incumbent(x),
@@ -13022,11 +13050,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         } else if rph_b {
                             let pc = MipProblem::clone(self.p);
                             let (xc, zc, bc, dl) = (x.clone(), z, rb.clone().or_else(|| Some(self.lp.basis())), self.deadline);
-                            let h = std::thread::spawn(move || {
+                            let h = std::thread::spawn(crate::mip::domain::own(move || {
                                 let mut xx = xc;
                                 let r = super::polish_in_problem_warm(&pc, &mut xx, zc, bc.as_ref(), dl);
                                 (r, xx)
-                            });
+                            }));
                             if self.params.verbose {
                                 eprintln!("MIP: ROOTPAR_PH b: polishing the incumbent {z:.10e} in the background ({:.2}s)", self.start.elapsed().as_secs_f64());
                             }
@@ -16753,12 +16781,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let lim = SolveLimits { deadline: self.deadline, ..Default::default() };
         let t0 = std::time::Instant::now();
         let flags = crate::simplex::slope_intercept_dual::tl_flags();
-        let (st, pol, flags) = pool.install(|| {
+        let (st, pol, flags) = pool.install(crate::mip::domain::own(|| {
             crate::simplex::slope_intercept_dual::set_tl_flags(flags);
             let p0 = crate::simplex::slope_intercept_dual::ext_polish_iterations();
             let st = lp0.solve_simplex_only(&lim);
             (st, crate::simplex::slope_intercept_dual::ext_polish_iterations() - p0, crate::simplex::slope_intercept_dual::tl_flags())
-        });
+        }));
         crate::simplex::slope_intercept_dual::set_tl_flags(flags);
         let t = t0.elapsed().as_secs_f64();
         let obj = lp0.objective() + self.p.offset;
@@ -18278,7 +18306,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 主が成果 0 だったプロービング・支配の固定を回し直さない
                 let pm_h = if fj_p3 { super::premarg_handoff() } else { None };
                 let rowfold_fj = super::rowfold::fj_on();
-                let h = std::thread::spawn(move || crate::cancel::with_deadline(dl_j, move || {
+                let h = std::thread::spawn(crate::mip::domain::own(move || crate::cancel::with_deadline(dl_j, move || {
                     // 試作 `ENOMOTO_MIP_ROOTLCGCORE` の `f` ([`super::fj::FJ_HOLD`]): このスレッドの FJ・Local-MIP は印が立っている間休む
                     super::fj::FJ_THREAD.with(|f| f.set(true));
                     // 試作 `ENOMOTO_MIP_PARHOLD`: 根に残る FJ のスレッドは解探しの 0 番 (空きが 0 の間だけ休む)
@@ -18411,7 +18439,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         return x;
                     }
                     body()
-                }));
+                })));
                 self.fj_thread = Some((h, stop));
                 if let Some((g, _, _)) = self.fj_gate.take() {
                     g.stop();
@@ -19710,7 +19738,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.find_thread = Some(
                 std::thread::Builder::new().name("e-par4a".into())
                     .stack_size(64 << 20)
-                    .spawn(move || {
+                    .spawn(crate::mip::domain::own(move || {
                         let _mg_tok = mg_tok;
                         DIVE_ONLY.with(|d| d.set((5, dive_budget, ri)));
                         FIND_OUT.with(|o| *o.borrow_mut() = Some(out));
@@ -19719,7 +19747,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         FIND_STOP.with(|o| *o.borrow_mut() = Some(stop));
                         BG_ROOT_BASIS.with(|b| *b.borrow_mut() = Some(basis));
                         crate::cancel::with_halt(halt, || solve_worker(snap, None, params))
-                    })
+                    }))
                     .expect("failed to spawn the find thread"),
             );
             find_spawned = true;
@@ -19893,7 +19921,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     super::fj::root_hold("bgcuts", 1);
                     let handle = std::thread::Builder::new().name("e-optface".into())
                     .stack_size(64 << 20)
-                    .spawn(move || {
+                    .spawn(crate::mip::domain::own(move || {
                         let _mg_tok = mg_tok;
                         CUT_JOB.with(|j| *j.borrow_mut() = Some(j2));
                         BG_ROOT_ITERS.with(|c| c.set(ri));
@@ -19918,7 +19946,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         } else {
                             let _ = solve_worker(snap, None, params);
                         }
-                    })
+                    }))
                     .expect("failed to spawn the cut thread");
                     if ci == 0 {
                         bg_cuts = Some(BgCuts { job: job_c, handle: Some(handle) });
@@ -20472,10 +20500,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             let sn = snap.clone();
                             std::thread::Builder::new().name("e-pardive".into())
                                 .stack_size(64 << 20)
-                                .spawn(move || {
+                                .spawn(crate::mip::domain::own(move || {
                                     DIVE_ONLY.with(|d| d.set((kind, dive_budget, root_iters)));
                                     solve_worker(sn, None, params)
-                                })
+                                }))
                                 .expect("failed to spawn a diving thread")
                         }));
                     }
@@ -20645,7 +20673,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // (ダイビング・FP・locks・clique・vbounds) と並列のサブ MIP の後ろへ回す (`f` の位置では blend2・flugpl のように
                 // 後ろの安いものがすぐ見つける問題でも FJ が最大 6 秒空回りした)
                 // 試作 `ENOMOTO_MIP_HEUR1T` の `f` ([`heur1t`]): 外側の根から出したサブ MIP ([`submip_outcome_stop`] の対象) でも回す
-                if robust('g') && (!self.params.submip || ((heur1t('f') || heur_adapt()) && self.root_submip.is_some())) && self.incumbent.is_none() {
+                if robust('g') && (!self.params.submip || ((heur1t('f') || heur1t('g') || heur1t('h') || heur_adapt()) && self.root_submip.is_some())) && self.incumbent.is_none() {
                     heur!("robust FJ", self.robust_fj_retry());
                 }
                 self.poll_find_thread();
@@ -22322,6 +22350,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if self.nodes >= self.params.node_limit && !(op_sub && self.last_improve_node.is_some()) && !(self.resume_hook.is_some() && self.resume_pause(plunge.as_ref())) {
                 self.dbg_submip_stop("node limit");
                 return self.finish_limit(MipStatus::NodeLimit, plunge.as_ref());
+            }
+            // 試作 `ENOMOTO_MIP_HEUR1T` の `h`: 解がないまま進む間、FJ の使える手間が前の 1 回分に戻るたびに種を変えてもう 1 回回す
+            if self.params.submip && !self.exact_submip && self.sub_fj.1 > 0.0 && self.incumbent.is_none() && self.root_submip.is_some() && heur1t('h') && self.sub_fj_credit() >= self.sub_fj.1 {
+                self.robust_fj_retry();
             }
             // `ENOMOTO_MIP_SUBMIP_NOSOL_STOP` (試作、既定では使わない): 解を 1 つも見つけていないサブ MIP を、ノード数・時間で止める
             // ([`Self::submip_nosol_stop`])。状態は `TimeLimit` で返す (`NodeLimit` だと RENS のノード上限 4 倍のやり直しが同じ所まで回る)
@@ -31362,16 +31394,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let ih = crate::cancel::inherit();
             let wp = self.pool.clone();
             let one = if keep_par { None } else { self.parsb_pools.get(t).cloned() };
-            let h = std::thread::Builder::new().name(format!("enomoto-parsbq-{t}")).spawn(move || {
+            let h = std::thread::Builder::new().name(format!("enomoto-parsbq-{t}")).spawn(crate::mip::domain::own(move || {
                 let run = move || {
                     ih.install();
                     parsb_pipe_work(t, base, &sh2, wp.as_deref(), offset, n, sbrc, lpinf, caplb)
                 };
                 match one {
-                    Some(pool) => pool.install(run),
+                    Some(pool) => pool.install(super::domain::own(run)),
                     None => run(),
                 }
-            });
+            }));
             match h {
                 Ok(h) => hs.push(h),
                 Err(_) => {
@@ -31477,7 +31509,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // 子の LP の中の並列 (FTRAN の 2 本・3 本の同時、x_B の更新の区間分け。`rayon::current_num_threads() > 1` で入る) は、
                     // 1 本の池の中では入らない (子を何本も同時に解くときのスレッドの取り合いを避ける)
                     let one = pools[t].clone();
-                    sc.spawn(move || {
+                    sc.spawn(crate::mip::domain::own(move || {
                         let run = |base: &mut L| {
                         ih.install();
                         let tw0 = Instant::now();
@@ -31520,10 +31552,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         (out, tw0.elapsed().as_secs_f64(), tcl)
                         };
                         match &one {
-                            Some(pool) => pool.install(|| run(base)),
+                            Some(pool) => pool.install(crate::mip::domain::own(|| run(base))),
                             None => run(base),
                         }
-                    })
+                    }))
                 })
                 .collect();
             let r: Vec<(Vec<(usize, usize, SbSide)>, f64, f64)> = hs.into_iter().map(|h| h.join().unwrap()).collect();
@@ -32268,7 +32300,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             let saved_c = saved0.clone();
                             let lim_c = lim.clone();
                             let ih = sb_inherit.clone();
-                            sc.spawn(move || {
+                            sc.spawn(crate::mip::domain::own(move || {
                                 ih.install();
                                 let mut out = Vec::new();
                                 let mut k = t;
@@ -32310,7 +32342,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                     k += nth;
                                 }
                                 out
-                            })
+                            }))
                         })
                         .collect();
                     hs.into_iter().map(|h| h.join().unwrap()).collect()
@@ -36719,7 +36751,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         super::fj::root_hold("rlpp", 1);
         std::thread::Builder::new().name("e-rlpp".into())
             .stack_size(64 << 20)
-            .spawn(move || {
+            .spawn(crate::mip::domain::own(move || {
                 let _mg_tok = mg_tok;
                 DIVE_ONLY.with(|d| d.set((5, 2 * root_iters + 1000, root_iters)));
                 PAR4_STEPS.with(|c| c.set((RLPP_PROBE, 0)));
@@ -36727,7 +36759,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 FIND_STOP.with(|o| *o.borrow_mut() = Some(s2.clone()));
                 BG_ROOT_BASIS.with(|b| *b.borrow_mut() = Some(basis));
                 crate::cancel::with_halt(Some(s2), || solve_worker(snap, None, params))
-            })
+            }))
             .ok()
     }
 
@@ -38810,7 +38842,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let mut cand: Vec<u32> = Vec::new();
         let mut ok = true;
-        for _ in 0..passes {
+        for pass in 0..passes {
+            crate::noconst::see_pass(pass);
             let diag_t = diag_cutprop().then(std::time::Instant::now);
             self.cpp_apply_changes();
             if let Some(t) = diag_t {
@@ -42482,7 +42515,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             (0, None)
         };
         self.pending_submips.push_back((
-            std::thread::spawn(move || {
+            std::thread::spawn(crate::mip::domain::own(move || {
                 let _mg_tok = mg_tok;
                 let t_thread = Instant::now();
                 if let Some(t) = &trace_tag {
@@ -42552,7 +42585,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     eprintln!("MIP: SMT end id={trace_id} status={:?} nodes={} objective={:?} secs={:.3} T={:.3}", r.status, r.nodes, r.objective, t_thread.elapsed().as_secs_f64(), super::heuristics::submip_trace_secs());
                 }
                 r
-            }),
+            })),
             is_rens,
             label,
             Instant::now(),
@@ -43324,10 +43357,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let seed = self.params.seed;
         // 畳んだ問題・繊維のサブ MIP は別のスレッドで解く (このスレッドのサブ MIP の印 (入れ子の深さなど) を持ち込まない。並列のサブ MIP と同じく
         // 入れ子の深さ 1)。1 スレッドではすぐ待つ
-        let h = std::thread::spawn(move || {
+        let h = std::thread::spawn(crate::mip::domain::own(move || {
             super::heuristics::SUBMIP_DEPTH.with(|d| d.set(1));
             super::rowfold::run(&p, frame, nodes, cutoff, seed)
-        });
+        }));
         self.rowfold_thread = Some(h);
         if self.params.threads <= 1 {
             self.rowfold_poll(true);
@@ -43486,12 +43519,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // `join_fj_thread` の後 ([`super::prechain::stop_current`]、`r` なら木に入るとき))
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stop2 = stop.clone();
-        let h = std::thread::spawn(move || {
+        let h = std::thread::spawn(crate::mip::domain::own(move || {
             while !stop2.load(std::sync::atomic::Ordering::Relaxed) && !sh.all_done() {
                 std::thread::sleep(std::time::Duration::from_millis(2));
             }
             None
-        });
+        }));
         self.fj_thread = Some((h, stop));
         if self.params.verbose {
             eprintln!("MIP: PRECHAIN: the FJ/Local-MIP threads from the presolve continue at the root (restarts {}, {:.2}s)", self.params.restarts, self.start.elapsed().as_secs_f64());
@@ -43746,7 +43779,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         for t in 0..k {
             let (q, stop, best, mb) = (q.clone(), stop.clone(), best.clone(), mailbox.clone());
             let seed = base_seed.wrapping_add((t as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
-            hs.push(std::thread::spawn(move || {
+            hs.push(std::thread::spawn(crate::mip::domain::own(move || {
                 let Some(mut lm) = super::localmip::LocalMip::new(&q, &q.col_lo, &q.col_up, seed, true) else { return };
                 let x = best.lock().unwrap().1.clone();
                 lm.inject(&x);
@@ -43772,7 +43805,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         break;
                     }
                 }
-            }));
+            })));
         }
         let t0 = Instant::now();
         let cap = if self.params.frac_tl().is_finite() { tunable!("ENOMOTO_T_MIP_LMBOOST_FRAC", 0.25, f64) * self.params.frac_tl() } else { 60.0 };
@@ -44097,7 +44130,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let shv = if role == 'a' { self.par4_sh.clone() } else { None };
         let h = std::thread::Builder::new().name("e-par4".into())
             .stack_size(64 << 20)
-            .spawn(move || {
+            .spawn(crate::mip::domain::own(move || {
                 let _mg_tok = mg_tok;
                 DIVE_ONLY.with(|d| d.set((5, dive_budget, root_iters)));
                 PAR4_STEPS.with(|c| c.set((mask, rot)));
@@ -44109,7 +44142,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 FIND_STOP.with(|o| *o.borrow_mut() = Some(s2));
                 BG_ROOT_BASIS.with(|b| *b.borrow_mut() = Some(basis));
                 crate::cancel::with_halt(halt, || solve_worker(snap, None, params))
-            });
+            }));
         let Ok(h) = h else { return };
         self.par4_stats[if role == 'a' { 0 } else { 1 }] += 1;
         if self.params.verbose {
@@ -44812,14 +44845,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let st2 = st.clone();
         let h = std::thread::Builder::new().name("e-shave".into())
             .stack_size(64 << 20)
-            .spawn(move || {
+            .spawn(crate::mip::domain::own(move || {
                 while !st2.stop.load(std::sync::atomic::Ordering::Relaxed) && Instant::now() < st2.deadline {
                     let (tried, _) = st2.try_once(f64::NEG_INFINITY, shared.best(), &|| false);
                     if !tried {
                         std::thread::sleep(Duration::from_millis(50));
                     }
                 }
-            })
+            }))
             .expect("failed to spawn the objective shaving thread");
         self.shave = Some(ObjShave { st, handle: Some(h) });
     }
@@ -45132,7 +45165,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let mg_tok = mg_tokens.pop();
             let h = std::thread::Builder::new().name("e-tree".into())
                 .stack_size(64 << 20)
-                .spawn(move || {
+                .spawn(crate::mip::domain::own(move || {
                     let _mg_tok = mg_tok;
                     crate::simplex::slope_intercept_dual::set_mip_profile(prof);
                     set_thread_portfolio(Some(shared));
@@ -45141,7 +45174,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     crate::simplex::slope_intercept_dual::xprof_flush_workers();
                     set_thread_portfolio(None);
                     r
-                })
+                }))
                 .expect("failed to spawn a tree search thread");
             self.workers.push(h);
         }
@@ -48143,6 +48176,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let cb: Vec<u64> = super::domain::CUT_BUDGET.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
                 eprintln!("MIP: lit explain budget (all threads): resolved {}, analyses cut by the budget {}, arena rows {}, per analysis (0,1,2,3-4,5-8,9-16,17-32,33-64,65-) {:?}", cb[0], cb[1], self.cut_arena.len(), self.lx_hist);
             }
+            crate::noconst::report();
             let cf: Vec<u64> = super::domain::CONFLICT_FAIL.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
             eprintln!("MIP: conflict analysis failures (all calls): no decision {}, too long midway {}, reason row lacks column {}, empty {}, too long at the end {} (total length {}), max length {}", cf[0], cf[1], cf[2], cf[3], cf[4], cf[5], self.conflict_max_len());
             if super::domain::conflict_lev_diag() {
