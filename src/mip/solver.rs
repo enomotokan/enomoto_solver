@@ -22953,7 +22953,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let (n, made) = (self.nodes, self.multi_stats[1]);
                 self.dcb_ramp.get_or_insert_with(Default::default).tick(n, made);
             }
-            if let Some(w) = cw_ramp().filter(|_| !self.params.submip) {
+            // 束 B5 ([`super::rmb5`]) の `w`・`r`: 窓・シグモイドを使わない
+            let b5_ramp = super::rmb5::on('w') || super::rmb5::on('r');
+            if b5_ramp && !self.params.submip {
+                let made = self.multi_stats[1] as f64;
+                self.pc.cw_dyn = if super::rmb5::on('w') { 0.0 } else { cw_ramp().unwrap_or(0.0) * made / (made + self.nodes as f64).max(1.0) };
+            }
+            if let Some(w) = cw_ramp().filter(|_| !self.params.submip && !b5_ramp) {
                 let win = tunable!("ENOMOTO_T_MIP_CW_DYN_WINDOW", 200u64, u64).max(1);
                 if self.nodes >= self.cw_dyn_state.1 + win {
                     let mut made = self.multi_stats[1].saturating_sub(self.cw_dyn_state.2);
@@ -31652,7 +31658,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let r = self.degen_hist.0 / self.degen_hist.1 as f64;
             // 診断 `ENOMOTO_MIP_DEGEN_BRANCH=m`: 測るだけで重みは使わない (測ることによる道筋の違いの切り分け)
             if !degen_branch_measure_only() {
-                self.pc.degen_w = 1.0 / (1.0 + 10f64.powf(-10.0 * (r - tunable!("ENOMOTO_T_MIP_DEGEN_MID", 0.8, f64))));
+                let mid = tunable!("ENOMOTO_T_MIP_DEGEN_MID", 0.8, f64);
+                self.pc.degen_w = if super::rmb5::on('d') { (r >= mid) as u8 as f64 } else { 1.0 / (1.0 + 10f64.powf(-10.0 * (r - mid))) };
                 // `=l` (利用者の案、線形に混ぜる形、[`super::pseudocost::Pseudocost::degen_lin`])
                 self.pc.degen_lin = degen_branch_lin();
             }
@@ -32011,7 +32018,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let (deg, ratio) = self.dual_degeneracy();
             self.feat[3] += (deg * 1000.0) as u64;
             self.feat[4] += 1;
-            deg >= 0.8 || ratio >= 2.0
+            !super::rmb5::on('g') && (deg >= 0.8 || ratio >= 2.0)
         };
         self.sb_degen_stats[0] += 1;
         self.sb_degen_stats[1] += degenerate as u64;
@@ -33255,7 +33262,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if dcq && bound_changes >= 2 && dcb_bd.is_none() {
                 dcb_bd = Some(tried);
             }
-            if bound_changes >= 5 {
+            if bound_changes >= 5 && !super::rmb5::on('c') {
                 if dcq {
                     let more = cands[ci..].iter().any(|c| (self.pc.min_observations(c.0) as f64) < thr_of(self, c.0));
                     super::dyncount_branch::rec(super::dyncount_branch::K::SbBdchg, dcb_bd.is_some_and(|t| tried > t), more);
