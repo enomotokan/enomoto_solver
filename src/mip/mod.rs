@@ -57,7 +57,6 @@ pub(crate) mod lcgprimal;
 pub(crate) mod lockfill;
 pub(crate) mod proprepair;
 pub(crate) mod clauselen;
-pub(crate) mod proofshadow;
 pub(crate) mod lcgwaste;
 pub(crate) mod submipbank;
 pub(crate) mod rowdeg;
@@ -147,6 +146,7 @@ mod hidnet;
 pub(crate) mod clique;
 pub(crate) mod alldiff;
 pub(crate) mod compsplit;
+pub(crate) mod subcompact;
 pub(crate) mod vbclq;
 pub(crate) mod objclq;
 pub(crate) mod sms;
@@ -1432,6 +1432,16 @@ fn solve_mip_inner(
         Some(r) => r,
         None => dispatch(pr, left(params.time_limit)),
     };
+    // 係数の範囲が広い問題の「実行不能」は、元の問題の上の厳密な伝播 (丸めを外向きに取る) で証明できなければ、前処理なしで解き直して確かめる
+    // ([`unproved_infeasible`]。前処理の代入・境界の締めの丸めが増幅され、実行可能な問題を閉じることがある。analysis/widecoef_20261224)
+    if !params.submip && env_str!("ENOMOTO_MIP_NO_PRESOLVE").is_none() && r.status == MipStatus::Infeasible && r.x.is_none() && !params.cutoff.is_finite() && unproved_infeasible(pr) {
+        if params.verbose {
+            eprintln!("MIP: INFCHK: the infeasibility is not proved on the original wide-range problem: solving again without presolve ({:.2}s)", t_entry.elapsed().as_secs_f64());
+        }
+        let _careful = domain::Careful::new();
+        prelcg::forget();
+        r = dispatch_np(pr, left(params.time_limit));
+    }
     if let (Some((_, pairs)), Some(x)) = (&vub, r.x.as_mut()) {
         for &(j, y, _) in pairs {
             x[j] = x[y];
@@ -1525,7 +1535,7 @@ fn solve_mip_inner(
     crate::simplex::mip_lp::set_seq_ipm(prev_seq);
     solver::MIP_THREADS_DEFAULT.store(prev_mt, std::sync::atomic::Ordering::Relaxed);
     // (サブ MIP の終わりでは出さない: 同じスレッドの外側の計時の途中の値になる。analysis/proofprop_20261123)
-    if env_str!("ENOMOTO_MIP_XPROF").is_some() && !params.submip {
+    if env_str!("ENOMOTO_MIP_XPROF").is_some() && (!params.submip || env_str!("ENOMOTO_MIP_DEBUG_AS_SUBMIP").is_some()) {
         crate::simplex::slope_intercept_dual::xprof("tail");
         // どのスレッドの計時か (スレッドごとに貯めるので、同じスレッドで 2 回出れば後の方が全部を含む)
         eprintln!("XPROFBLOCK {:?}", std::thread::current().id());
@@ -2531,6 +2541,17 @@ pub(super) fn polish_in_problem_warm_ext(p: &MipProblem, x: &mut Vec<f64>, z: f6
     out
 }
 
+/// 「実行不能」の答えを疑うべきか: 係数の範囲が広く ([`domain::wide_range`])、かつ元の行と境界だけの厳密な伝播
+/// ([`crate::simplex::lpcheck::proves_infeasible`]) では実行不能を証明できない。
+/// `ENOMOTO_T_MIP_INFCHK=0` で確かめない
+fn unproved_infeasible(p: &MipProblem) -> bool {
+    if tunable!("ENOMOTO_T_MIP_INFCHK", 1usize, usize) == 0 || !domain::wide_range(p) {
+        return false;
+    }
+    let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = (0..p.m).map(|i| (p.rows[i].clone(), p.row_lo[i], p.row_up[i])).collect();
+    !crate::simplex::lpcheck::proves_infeasible(&p.col_lo, &p.col_up, &|j| p.is_int[j], &rows)
+}
+
 fn polish_solution(variables: &[VariableData], objective: &Objective, constraints: &[ConstraintRow], p: &MipProblem, x: &mut Vec<f64>, lp: bool) -> f64 {
     for j in 0..p.n {
         if p.is_int[j] {
@@ -3320,6 +3341,12 @@ fn patch_user_cutoff(mut r: solver::MipResult, cutoff: f64, verbose: bool) -> so
 }
 
 pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: bool) -> solver::MipResult {
+    // 試作 `ENOMOTO_MIP_SUBCOMPACT` ([`subcompact`]): サブ MIP は固定された列を落とした問題にして解く (詰めた問題でもう一度ここに入る)
+    if params.submip && params.restarts == 0 && subcompact::on() {
+        if let Some(r) = subcompact::solve(p, &params, use_presolve) {
+            return r;
+        }
+    }
     // 試作 `HYBRID` の `e` ([`sideflow`]): サブ MIP (前処理の中の VB01 など) の中では、1 スレッドの副の流れの呼び口を止める
     // (サブ MIP の時間の上限を副の流れが食い、VB01 が解に届かなくなる。README 20 節)
     let _ys = params.submip.then(crate::cancel::suspend_yield);
@@ -12876,11 +12903,14 @@ fn premarg_restricts(n: usize, cost: Option<&[f64]>, is_int: &[bool], lo: &[f64]
     p.n == n && cost.is_none_or(|c| p.cost == c) && p.is_int == is_int && (0..n).all(|j| p.col_lo[j] >= lo[j] && p.col_up[j] <= up[j])
 }
 
+/// [`PREMARG_DOM`] の列の状態 (n, 目的, 整数の印, 下限, 上限)
+type PremargDom = (usize, Vec<f64>, Vec<bool>, Vec<f64>, Vec<f64>);
+
 thread_local! {
     /// [`premarg`] の `g`: 走っているプロービングの後のかけ直しの始め ([`premarg::now`])。入れ子の順
     static PM_REPRESOLVE: std::cell::RefCell<Vec<(f64, f64)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// [`premarg`] の `d`: この求解の前処理で、最後の支配の固定が 0 (捨てたものを含む) だったなら、そのときの列の状態 (n, 目的, 整数の印, 下限, 上限)
-    static PREMARG_DOM: std::cell::RefCell<Option<(usize, Vec<f64>, Vec<bool>, Vec<f64>, Vec<f64>)>> = const { std::cell::RefCell::new(None) };
+    static PREMARG_DOM: std::cell::RefCell<Option<PremargDom>> = const { std::cell::RefCell::new(None) };
 }
 
 /// [`probrep_on`]: 成果 0 だったプロービングに渡した問題の列の状態と、その回の含意・含意による境界
@@ -15076,6 +15106,24 @@ thread_local! {
 fn enum_row_key(prob: &MipProblem, dom: &domain::Domain, i: usize) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
+    // 試作 `ENOMOTO_MIP_SUBCOMPACT` ([`subcompact`]): 固定された列を落としたサブ MIP でも外側と同じ鍵になるように、列は外側の番号で、
+    // 両辺は固定された列の分を引いた値 (足し引きの順の丸めの差を消すため単精度) で作る
+    if subcompact::on() {
+        let km = subcompact::key_map(prob.n);
+        km.as_ref().map_or(prob.n, |m| m.0).hash(&mut h);
+        let mut fixed = 0.0f64;
+        for &(j, a) in &prob.rows[i] {
+            if dom.lo[j] == dom.up[j] {
+                fixed += a * dom.lo[j];
+            } else {
+                (km.as_ref().map_or(j, |m| m.1[j]), a.to_bits()).hash(&mut h);
+            }
+        }
+        for b in [prob.row_lo[i], prob.row_up[i]] {
+            ((b - fixed) as f32 + 0.0).to_bits().hash(&mut h);
+        }
+        return h.finish();
+    }
     prob.n.hash(&mut h);
     let mut fixed = 0.0f64;
     for &(j, a) in &prob.rows[i] {
@@ -15339,6 +15387,58 @@ impl<'a> EnumClauses<'a> {
     }
 }
 
+/// [`enumerate_rows`] の行の選びで、残っている行の数と長さの和を位置の後ろ側について答える Fenwick の木
+struct AliveSum {
+    cnt: Vec<u64>,
+    len: Vec<u64>,
+    tot: (u64, u64),
+}
+
+impl AliveSum {
+    fn new(lens: &[u64]) -> Self {
+        let n = lens.len();
+        let (mut cnt, mut len) = (vec![0u64; n + 1], vec![0u64; n + 1]);
+        for (i, &l) in lens.iter().enumerate() {
+            let mut k = i + 1;
+            while k <= n {
+                cnt[k] += 1;
+                len[k] += l;
+                k += k & k.wrapping_neg();
+            }
+        }
+        AliveSum { cnt, len, tot: (n as u64, lens.iter().sum()) }
+    }
+    /// 位置 `i` の行を外す (長さ `l`)
+    fn remove(&mut self, i: usize, l: u64) {
+        let n = self.cnt.len() - 1;
+        let mut k = i + 1;
+        while k <= n {
+            self.cnt[k] -= 1;
+            self.len[k] -= l;
+            k += k & k.wrapping_neg();
+        }
+        self.tot.0 -= 1;
+        self.tot.1 -= l;
+    }
+    /// 位置 `from` 以後の残っている行の (数, 長さの和)
+    fn suffix(&self, from: usize) -> (u64, u64) {
+        let (mut c, mut l) = (0u64, 0u64);
+        let mut k = from.min(self.cnt.len() - 1);
+        while k > 0 {
+            c += self.cnt[k];
+            l += self.len[k];
+            k -= k & k.wrapping_neg();
+        }
+        (self.tot.0 - c, self.tot.1 - l)
+    }
+}
+
+/// [`enumerate_rows`] の葉の表の鍵: 列 `k` と上限か (`2 k + 上限`)
+#[inline]
+fn enum_key(k: usize, upper: bool) -> u64 {
+    2 * k as u64 + upper as u64
+}
+
 fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mut equiv: Option<&mut Vec<(usize, usize, bool)>>, mut edges: Option<&mut Vec<(u32, u32)>>, conf: Option<&EnumClauses>) -> Option<(Vec<(usize, bool, f64)>, usize, usize)> {
     const MAX_ROW: usize = 8;
     // `ENOMOTO_MIP_ENUM_PRESOLVE=all` (試作、analysis/cutgap_20261123 の 2 節): 行の数の上限と空振りでやめる規則を外し、候補の行を全部列挙する
@@ -15427,6 +15527,18 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
     // 重なりの多い行を外す
     let mut keep: Vec<(usize, Vec<usize>)> = Vec::new();
     let mut removed = vec![false; rows.len()];
+    // 行どうしの重なりを全部の組で比べず (行の数の 2 乗)、列ごとの行の並びから列を共有する後ろの行だけ数える。
+    // 外れる行・残る行と、比べの手間の数 `sel_work` (`PRBENUM` の `b` の上限に使う) は全部の組で比べる形と同じ
+    // (後ろの残っている行の数と長さの和を Fenwick の木で持つ)。physiciansched3-4 で前処理の 4 割がこの比べだった (analysis/dynparam_20261223/prebreak.md)
+    let mut col_rows: Vec<Vec<u32>> = vec![Vec::new(); prob.n];
+    for (b, r) in rows.iter().enumerate() {
+        for &c in &r.2 {
+            col_rows[c].push(b as u32);
+        }
+    }
+    let mut ovc: Vec<u32> = vec![0; rows.len()];
+    let mut touched: Vec<usize> = Vec::new();
+    let mut alive = AliveSum::new(&rows.iter().map(|r| r.2.len() as u64).collect::<Vec<_>>());
     for a in 0..rows.len() {
         if removed[a] {
             continue;
@@ -15452,32 +15564,36 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
             break;
         }
         let va = &rows[a].2;
-        for b in a + 1..rows.len() {
-            if removed[b] {
-                continue;
-            }
-            let vb = &rows[b].2;
-            sel_work += (va.len() + vb.len()) as u64;
-            let (mut ia, mut ib, mut ov) = (0, 0, 0);
-            while ia < va.len() && ib < vb.len() {
-                match va[ia].cmp(&vb[ib]) {
-                    std::cmp::Ordering::Less => ia += 1,
-                    std::cmp::Ordering::Greater => ib += 1,
-                    std::cmp::Ordering::Equal => {
-                        ia += 1;
-                        ib += 1;
-                        ov += 1;
-                    }
+        // 後ろの残っている行との比べの手間 (前の形で 1 組ごとに足していた |va| + |vb| の和) をまとめて足す
+        let (cnt, len) = alive.suffix(a + 1);
+        sel_work += va.len() as u64 * cnt + len;
+        // 列を共有する後ろの行だけ重なりを数える (共有しない行は重なり 0 で外れない)
+        for &c in va {
+            let lst = &col_rows[c];
+            for &b in &lst[lst.partition_point(|&b| b as usize <= a)..] {
+                let b = b as usize;
+                if removed[b] {
+                    continue;
                 }
-            }
-            if 100 * ov / va.len().min(vb.len()) > 50 {
-                removed[b] = true;
+                if ovc[b] == 0 {
+                    touched.push(b);
+                }
+                ovc[b] += 1;
             }
         }
+        for &b in &touched {
+            let ov = ovc[b] as usize;
+            ovc[b] = 0;
+            if 100 * ov / va.len().min(rows[b].2.len()) > 50 {
+                removed[b] = true;
+                alive.remove(b, rows[b].2.len() as u64);
+            }
+        }
+        touched.clear();
     }
     drop(fs);
     // 列挙 (深さ優先、割り当てるたびに伝播)
-    fn rec(prob: &MipProblem, dom: &mut domain::Domain, vars: &[usize], idx: usize, pos0: usize, sols: &mut Vec<u32>, wc: &mut Option<crate::fixhash::HashMap<(usize, bool), f64>>, conf: Option<&EnumClauses>) {
+    fn rec(prob: &MipProblem, dom: &mut domain::Domain, vars: &[usize], idx: usize, pos0: usize, sols: &mut Vec<u32>, wc: &mut Option<crate::fixhash::U64Map<f64>>, conf: Option<&EnumClauses>) {
         // 1 行の列挙の途中でも、前処理の止めの合図 (期限・取り消し) を 4096 回の呼び出しごとに見る。止めの後はこの行の列挙をやめる
         // (呼び手が [`ENUM_REC_STOP`] を見て、この行の解を捨てる)。止めの合図は期限の後にしか立たないので、期限の前の道筋は変わらない
         // (analysis/det1tfg_20261222 の 13 節: 1 行の列挙には手間の上限も期限の確かめもなく、1 行だけで期限を越えうる)
@@ -15509,10 +15625,11 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
                 }
             }
             sols.push(mask);
-            // この解で締まった境界 (同じ列の側が何度も変わったら一番締まった値)
-            let mut cur: crate::fixhash::HashMap<(usize, bool), f64> = crate::fixhash::HashMap::default();
+            // この解で締まった境界 (同じ列の側が何度も変わったら一番締まった値)。鍵は 2 k + 上限か ([`enum_key`]、ハッシュの軽い表。
+            // 回す順は呼び手で列の番号の順に並べ直す (`DETORDER` の `e`)、analysis/dynparam_20261223/prebreak.md)
+            let mut cur: crate::fixhash::U64Map<f64> = crate::fixhash::U64Map::default();
             for (k, upper, v) in dom.changes_since(pos0) {
-                let e = cur.entry((k, upper)).or_insert(v);
+                let e = cur.entry(enum_key(k, upper)).or_insert(v);
                 *e = if upper { e.min(v) } else { e.max(v) };
             }
             // `ENOMOTO_MIP_TICKFILL` の `e` (既定に入れない、analysis/det1tfg_20261222 の 10・13 節): 葉ごとの表の仕事 (境界の変化を集める `cur` と、
@@ -15525,7 +15642,7 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
                 Some(w) => {
                     w.retain(|key, v| match cur.get(key) {
                         Some(&c) => {
-                            *v = if key.1 { v.max(c) } else { v.min(c) };
+                            *v = if key & 1 == 1 { v.max(c) } else { v.min(c) };
                             true
                         }
                         None => false,
@@ -15631,7 +15748,7 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
         zwork += vars.len();
         let pos0 = dom.stack_len();
         let mut sols: Vec<u32> = Vec::new();
-        let mut wc: Option<crate::fixhash::HashMap<(usize, bool), f64>> = None;
+        let mut wc: Option<crate::fixhash::U64Map<f64>> = None;
         let fr = pretime::fine("enum_rec");
         ENUM_REC_STOP.with(|c| c.set(false));
         rec(prob, dom, &vars, 0, pos0, &mut sols, &mut wc, conf);
@@ -15647,7 +15764,8 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
         let mut found = 0usize;
         // どの解でも締まる境界は、この先の行の列挙にも使う
         let mut tight: Vec<(usize, bool, f64)> = Vec::new();
-        for ((k, upper), v) in wc.unwrap_or_default() {
+        for (key, v) in wc.unwrap_or_default() {
+            let (k, upper) = ((key >> 1) as usize, key & 1 == 1);
             if (upper && v < dom.up[k] - 1e-9 * (1.0 + v.abs())) || (!upper && v > dom.lo[k] + 1e-9 * (1.0 + v.abs())) {
                 tight.push((k, upper, v));
             }
