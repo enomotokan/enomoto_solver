@@ -53,7 +53,7 @@ use crate::sparse::{FaerCsr, CsrRowBuilder, csr_from_rows, csr_row_vec, csr_rows
 use crate::types::{ConstraintRow, RowSense, VariableData};
 use scaling::Scaling;
 use crate::params::presolve::{
-    DOUBLETON_STRIKES, DUALPROPAGATE_STRIKES, EQPROP_FIXPOINT, EQPROP_ROUNDS, OPPOSITE_PAIR_EQUALITY, PRESOLVE_FIXPOINT, PROPAGATION_FIXPOINT, PRESOLVE_WORK_BUDGET, EQPROP_SKIP_IDLE, FIXPOINT_RELTOL, INEQ_SINGLETON_LARGE, LARGE_PRESOLVE_MIN_ROWS, PARALLELCOLS_STRIKES, PRESOLVE_EXTRA_ROUNDS_LARGE, PROPAGATION_PASSES_LARGE, PRESOLVE_SPLIT_G, REDEQ_MODE,
+    DOUBLETON_STRIKES, DUALPROPAGATE_STRIKES, EQPROP_FIXPOINT, EQPROP_ROUNDS, OPPOSITE_PAIR_EQUALITY, PRESOLVE_FIXPOINT, PROPAGATION_FIXPOINT, PRESOLVE_WORK_BUDGET, EQPROP_SKIP_IDLE, FIXPOINT_RELTOL, INEQ_SINGLETON_LARGE, LARGE_PRESOLVE_MIN_ROWS, PARALLELCOLS_STRIKES, PRESOLVE_SPLIT_G, REDEQ_MODE,
     ROUND_STRUCT_STOP, ROUND_STRUCT_STOP_FIXPOINT,
 };
 
@@ -640,16 +640,8 @@ pub fn run_extended(
             propagate::PassLimit::fixed(prop_passes)
         }
     };
-    // 延長ラウンドの数 (`PRESOLVE_EXTRA_ROUNDS_LARGE`、従来モードのみ)。大きな問題で `rounds` 回のラウンドを終えても
-    // 不動点に達していなければ、伝播パス数を `PROPAGATION_PASSES_LARGE` に上げてこの回数まで続ける。
-    let extra_rounds = if large && !fixpoint_mode { tunable!("ENOMOTO_T_PRESOLVE_EXTRA_ROUNDS_LARGE", PRESOLVE_EXTRA_ROUNDS_LARGE, usize) } else { 0 };
     // 外側ラウンド数の上限 (不動点モードでは作業量の予算だけで打ち切る)。
-    let max_rounds = if fixpoint_mode { usize::MAX } else { rounds.max(1) + extra_rounds };
-    let mut prop_passes = prop_passes;
-    // 延長の判定用 (大きな問題のみ): 直前のラウンド終了時の構造 (A の行数, G の多変数行数, 固定列数, ログ長) と、
-    // 最後のラウンドで構造が変わったか。上下限だけが少しずつ締まり続ける問題 (neos) は延長しない。
-    let mut ext_prev_struct: Option<(usize, usize, usize, usize)> = None;
-    let mut ext_last_round_structural = false;
+    let max_rounds = if fixpoint_mode { usize::MAX } else { rounds.max(1) };
     let ineq_singleton_on = match env_str!("ENOMOTO_INEQ_SINGLETON") {
         Some(v) => v != "0",
         None => large && tunable!("ENOMOTO_T_INEQ_SINGLETON_LARGE", INEQ_SINGLETON_LARGE, usize) != 0,
@@ -720,16 +712,6 @@ pub fn run_extended(
             break;
         }
         rounds_done = round_idx + 1;
-        if !fixpoint_mode && round_idx == rounds.max(1) {
-            // 通常のラウンド数を使い切っても不動点に達していない (大きな問題のみここに来る)。最後のラウンドでも
-            // 行・列の縮約が進んでいれば、上下限伝播が 1 ラウンドに数段しか進まない連鎖が残っているので、パス数を
-            // 上げて延長する。上下限の変化だけなら従来どおりここで止める。
-            if !ext_last_round_structural {
-                stop_reason = "cap(bounds-only)";
-                break;
-            }
-            prop_passes = prop_passes.max(tunable!("ENOMOTO_T_PROPAGATION_PASSES_LARGE", PROPAGATION_PASSES_LARGE, usize));
-        }
         let prop = timed_step!(
             "propagate",
             match carry.take() {
@@ -1451,17 +1433,6 @@ pub fn run_extended(
         };
 
         // 外側ループの不動点判定用の状態。分離形式なら次ラウンドへ `carry` で渡す。
-        if extra_rounds > 0 {
-            let g_multi = if g_split {
-                cur_real_rows.len()
-            } else {
-                let gr = g.as_ref();
-                (0..gr.nrows()).filter(|&i| gr.col_indices_of_row_raw(i).len() > 1).count()
-            };
-            let st = (a.nrows(), g_multi, (0..n).filter(|&j| lb[j] == ub[j]).count(), postsolve_log.len());
-            ext_last_round_structural = ext_prev_struct.is_some_and(|p| p != st);
-            ext_prev_struct = Some(st);
-        }
         debug_presolve_dump(round_idx, "redund", &lb, &ub);
         debug_presolve_witness(round_idx, "redund", &sc.d, &a, &b, g_view!(), &lb, &ub, &postsolve_log);
         // このラウンドの伝播以外の段の作業量 (各段はほぼ非零数に比例する)。
@@ -1912,6 +1883,12 @@ fn debug_presolve_witness(round: usize, label: &str, d: &[f64], a: &FaerCsr, b: 
         }
     }
     eprintln!("WITNESS {round} {label}: row {:.2e} bound {:.2e} | {} | {}", row.0, bnd.0, row.1, bnd.1);
+}
+
+/// 診断 `ENOMOTO_DEBUG_PRESOLVE_WITNESS` の点 (長さが `n` のときだけ。前処理の LCG の衝突解析の確かめ `Domain::dbg_sol` に渡す)
+pub(crate) fn debug_witness_point(n: usize) -> Option<Vec<f64>> {
+    let x: Vec<f64> = env_str!("ENOMOTO_DEBUG_PRESOLVE_WITNESS")?.split(',').map(|v| v.parse::<f64>().unwrap_or(0.0)).collect();
+    (x.len() == n).then_some(x)
 }
 
 /// 診断 `ENOMOTO_DEBUG_PRESOLVE_WITNESS` の MIP の側 (尺度なしの問題): 今の行に出てくる列の境界と、行の破れの最大を出す
