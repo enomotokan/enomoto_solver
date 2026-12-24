@@ -926,6 +926,14 @@ pub(crate) fn note_lpprobe_skipped() {
 
 /// 前処理の回の区切りで 1 回回す ([`super::presolve_mip_depth`] から)。`prob` の境界・行・衝突の組を変えうる
 pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
+    crate::presolve::debug_mip_witness("prelcg in", prob);
+    let r = round_all(prob, verbose);
+    crate::presolve::debug_mip_witness("prelcg out", prob);
+    r
+}
+
+fn round_all(prob: &mut MipProblem, verbose: bool) -> Round {
+    let _tk = crate::mip::tkscan::span("prelcg");
     // 試作 `ENOMOTO_MIP_PARLCG` ([`parlcg`]): 裏で回した並列の LCG の結果を、この回の始め (決まった区切り) で受け取る
     let pj = par_join(prob, verbose);
     if matches!(pj, Some(Round::Infeasible)) {
@@ -3092,7 +3100,10 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
         // 試作 `ENOMOTO_MIP_PRBPAR`: 写しの塊ごとの上限の数え (巡をまたいで続ける) と、どれかが上限で止まったか
         let mut par_caps: Vec<ParCap> = Vec::new();
         let mut par_stopped = false;
+        // 試作 `ENOMOTO_MIP_OUTCOME_PRE` の `probe` ([`super::outcome_pre`]): 巡ごとの重ならない衝突・同値・締めと手間
+        let mut op_yield = super::outcome_pre::on(super::outcome_pre::Op::Probe).then(super::outcome_pre::Yield::default);
         loop {
+            let op_tk0 = crate::ticks::total();
             let u0 = seen.len() + seen_eq.len() + seen_c.len();
             let f0 = seen.len();
             let tp = std::time::Instant::now();
@@ -3165,7 +3176,11 @@ pub(crate) fn lcg_probe(p0: &MipProblem, time_cut: Option<f64>, allow_reuse: boo
                 crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::PROBE_PASSES, passes as f64, max_pass as f64);
                 crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::PROBE_PASS_FRAC, (seen.len() - f0) as f64, 0.01 * cols.len() as f64);
             }
-            if capped && (eng.probe_cap.as_ref().is_some_and(|c| c.stopped) || par_stopped || passes as usize >= max_pass || ((seen.len() - f0) as f64) < 0.01 * cols.len() as f64) {
+            let few = match op_yield.as_mut() {
+                Some(y) => !y.more((seen.len() + seen_eq.len() + seen_c.len() - u0) as f64, crate::ticks::total() - op_tk0),
+                None => ((seen.len() - f0) as f64) < 0.01 * cols.len() as f64,
+            };
+            if capped && (eng.probe_cap.as_ref().is_some_and(|c| c.stopped) || par_stopped || passes as usize >= max_pass || few) {
                 break;
             }
         }
