@@ -100,6 +100,15 @@ static HEUR: std::sync::RwLock<Option<std::sync::Arc<Heur>>> = std::sync::RwLock
 /// [`heur`] の数え: [呼んだ回数, 良くなった回数, 塊の割当が効いた回数, 貪欲で当てた回数]
 static HEUR_N: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
 
+/// 前の求解の置換と、控えた従属な等式を捨てる。残っていれば真 ([`super::solvestate::begin`])
+pub(crate) fn clear() -> bool {
+    if let Ok(mut d) = DEP_ROWS.write() {
+        d.clear();
+    }
+    PENDING.with(|c| c.borrow_mut().take());
+    HEUR.write().is_ok_and(|mut w| w.take().is_some())
+}
+
 fn heur_set(p: &MipProblem, gens: &[Vec<usize>]) {
     let h = heur_build(p, gens, dom_cuts());
     for c in &HEUR_N {

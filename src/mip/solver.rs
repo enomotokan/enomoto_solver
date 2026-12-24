@@ -5788,6 +5788,32 @@ pub(super) fn lp_farkas_ratio<L: MipLp>(lp: &L, n: usize) -> f64 {
     farkas_ratio(lp, n, false)
 }
 
+/// 試作 `ENOMOTO_T_MIP_BOUND_ROUND=1` (既定は切、analysis/widecoef_20261224 の 13 節): LP の下界が丸めに埋もれているとき ([`lp_bound_rounded`])、
+/// その下界で刈らず、LP の値なしで分枝する。整数が全部決まった葉は [`super::refine_fixed`] で解き直して閉じる
+fn bound_round_on() -> bool {
+    tunable!("ENOMOTO_T_MIP_BOUND_ROUND", 0usize, usize) != 0
+}
+
+/// `BOUND_ROUND` の数え: [ノードの LP の刈りを信用しなかった回数]
+pub(crate) static BOUND_ROUND: [std::sync::atomic::AtomicU64; 1] = [const { std::sync::atomic::AtomicU64::new(0) }; 1];
+
+/// 今の双対値での下界 `Σ y_i b_i + …` に乗る丸めの量の見積り `4ε Σ |y_i b_i|` が、目的値の許容 (1e-6 の相対) を越えるか。右辺 1e11 の行に
+/// 双対値 2e7 が付くと、倍精度の 1 刻みの誤差だけで下界が数百動く (scripts/lp_fuzz_wide.py の MIP の種 804: 最適解を含むノードを刈っていた)
+fn lp_bound_rounded<L: MipLp>(lp: &L, offset: f64) -> bool {
+    let y = lp.row_duals();
+    let mut s = 0.0f64;
+    for i in 0..lp.num_rows().min(y.len()) {
+        if y[i] != 0.0 {
+            let (lo, up) = lp.row_bounds(i);
+            let b = if y[i] > 0.0 { lo } else { up };
+            if b.is_finite() {
+                s += (y[i] * b).abs();
+            }
+        }
+    }
+    4.0 * f64::EPSILON * s > 1e-6 * (lp.objective() + offset).abs().max(1.0)
+}
+
 /// LCG の葉 (整数列を全部固めた定義域) の LP の実行不能の証明が際どいか ([`lp_farkas_marginal`] と同じ)。固めた列の値は厳密なので、
 /// 破ってよい幅には数えない (大 M の行の葉を際どいとしないため)。際どい証明は「実行不能」とせず、結論なしの葉にする: 以前は葉だけがこの
 /// 確かめを通らず、隙間が行 1 本あたり 1e-10 の (実行可能な) 葉を閉じて、実行可能な問題を実行不能としていた (scripts/lp_fuzz_wide.py の
@@ -11452,7 +11478,42 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// 実行不能の判定を信用しないか: 確かめが有効 (`ENOMOTO_MIP_NO_LPINF_CHECK` でない) で、直前の LP が実行不能で、その証明が際どい。
     fn lpinf_untrusted(&self, st: LpStatus) -> bool {
-        st == LpStatus::Infeasible && lpinf_check_on() && self.lp_infeasible_marginal()
+        st == LpStatus::Infeasible && lpinf_check_on() && self.lp_infeasible_marginal() || self.bound_untrusted(st)
+    }
+
+    /// 試作 `ENOMOTO_T_MIP_BOUND_ROUND` ([`lp_bound_round`]): 直前の LP が打ち切り値に届いた (`ObjectiveBound`、または最適で値が刈りの上限以上) が、
+    /// その下界に乗る丸めの量が目的値の許容を越えていて、刈る根拠にならないか
+    fn bound_untrusted(&self, st: LpStatus) -> bool {
+        bound_round_on()
+            && (st == LpStatus::ObjectiveBound || st == LpStatus::Optimal && self.lp.objective() + self.p.offset >= self.prune_limit())
+            && lp_bound_rounded(&self.lp, self.p.offset)
+    }
+
+    /// 整数列を今の定義域の値 (`x`) に固定した葉を [`super::refine_fixed`] で解き直して、開いたままか (真: 良い解がありうるのに受け取れない・
+    /// どちらとも言えない) を返す。良い点があれば受け取りを試す
+    fn leaf_still_open(&mut self, x: &[f64]) -> bool {
+        match super::refine_fixed(self.p, x) {
+            super::Refined::Infeasible => false,
+            // 木の問題で良い点があっても、元の問題へ写して解き直すと実行不能・良くないなら閉じてよい
+            super::Refined::Feas(y) => {
+                let better = |z: f64| z < self.prune_limit() && self.incumbent.as_ref().is_none_or(|(zi, _)| better_obj(z, *zi, *zi));
+                let z = self.p.objective(&y);
+                let o = if better(z) { super::origchk::leaf_refine(self.params.chain_id, &y) } else { None };
+                if env_str!("ENOMOTO_DEBUG_FEASABS").is_some() {
+                    let t = match &o { None => "unmapped", Some((super::Refined::Feas(_), _)) => "feasible", Some((super::Refined::Infeasible, _)) => "infeasible", _ => "unknown" };
+                    eprintln!("FEASABS: leaf refined: tree {z:.14e} better {} orig {t} {:.14e} incumbent {:?}", better(z), o.as_ref().map_or(f64::NAN, |t| t.1), self.incumbent.as_ref().map(|t| t.0));
+                }
+                let open = better(z)
+                    && match o {
+                        Some((super::Refined::Feas(_), zo)) => better(zo),
+                        Some((super::Refined::Infeasible, _)) => false,
+                        _ => true,
+                    };
+                // 解き直した点で、もう一度受け取りを試す
+                open && !self.try_incumbent(y)
+            }
+            super::Refined::Unknown => true,
+        }
     }
 
     /// 診断用 (`ENOMOTO_MIP_DEBUG_LPINF`): ノードの LP が実行不能と出たとき、(a) LP の列の境界と定義域の食い違い、(b) 同じ行・境界で
@@ -11530,7 +11591,45 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// 診断用: LP の行 (カットを含む) がデバッグ解で満たされているか調べる。
-    pub(super) fn dbg_check_rows(&self, label: &str) {
+/// 診断用 (`ENOMOTO_MIP_DEBUG_SOL`): 正しい解を含むノードの LP が上限で刈ったとき、今の双対値での下界と、正しい解がどの行・列の境界を
+    /// どれだけ破って (双対値を掛けて) 下界を上げたかを出す
+    fn dbg_dual_gap(&self) {
+        DEBUG_SOL.with(|d| {
+            let d = d.borrow();
+            let Some(x) = d.as_ref() else { return };
+            let (y, c) = (self.lp.row_duals(), self.lp.costs());
+            let mut rc: Vec<f64> = c.iter().take(self.p.n).copied().collect();
+            let mut out: Vec<(f64, String)> = Vec::new();
+            let mut bound = 0.0;
+            for i in 0..self.lp.num_rows().min(y.len()) {
+                let act: f64 = self.lp.row_ref(i).iter().map(|&(j, v)| v * x[j]).sum();
+                for &(j, v) in self.lp.row_ref(i).iter() {
+                    rc[j] -= y[i] * v;
+                }
+                let (lo, up) = self.lp.row_bounds(i);
+                let b = if y[i] >= 0.0 { lo } else { up };
+                if y[i] != 0.0 {
+                    bound += y[i] * b;
+                    out.push((y[i] * (b - act), format!("row {i}{} y {:.6e} side {b:.12e} act {act:.12e}", if i < self.p.m { "" } else { " (cut)" }, y[i])));
+                }
+            }
+            for j in 0..self.p.n {
+                let (lo, up) = self.lp.col_bounds(j);
+                let b = if rc[j] >= 0.0 { lo } else { up };
+                if rc[j] != 0.0 {
+                    bound += rc[j] * b;
+                    out.push((rc[j] * (b - x[j]), format!("col {j} rc {:.6e} bound {b:.12e} x {:.12e}", rc[j], x[j])));
+                }
+            }
+            out.sort_by(|a, b| b.0.total_cmp(&a.0));
+            eprintln!("MIP_DEBUG_SOL dual bound {bound:.10e} + offset {:.10e} = {:.10e}; debug obj {:.10e}", self.p.offset, bound + self.p.offset, self.p.objective(x));
+            for (g, t) in out.iter().filter(|t| t.0 > 1e-6).take(12) {
+                eprintln!("MIP_DEBUG_SOL   raises the bound by {g:.6e}: {t}");
+            }
+        });
+    }
+
+        pub(super) fn dbg_check_rows(&self, label: &str) {
         if !self.dbg_on {
             return;
         }
@@ -12934,7 +13033,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 元の問題では実行可能だが、対称性の行・固定に反し、並べ替えても直らなかった解 (`ENOMOTO_MIP_SYM_ORIG_INC`)
         let mut orig_only = false;
         // 試作 `ENOMOTO_T_MIP_FEASABS`: 整数の組は同じまま、連続列を解き直して絶対値の確かめを通る点にする
-        if super::problem::feas_abs_on() && self.p.is_int.iter().any(|&b| !b) && !self.p.is_feasible(&x, FEASTOL) {
+        if self.p.is_int.iter().any(|&b| !b) && self.p.only_big_rows_violated(&x, FEASTOL) {
             if let super::Refined::Feas(y) = super::refine_fixed(self.p, &x) {
                 x = y;
             }
@@ -16537,9 +16636,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 入れた基底から始める ([`MipLp::crash_singletons`])。冷えた求解の道 (G5SEQ・尺度つきの写し・同時実行) はそのまま。値に `a` があれば
         // サブ MIP の根でも使う
         if root_kind.is_some_and(|k| k == 3 || k == 4 || env_str!("ENOMOTO_MIP_ROOTLP_CRASH").is_some_and(|v| v.contains('a'))) && !self.lp.has_warm_basis() && env_str!("ENOMOTO_MIP_ROOTLP_CRASH").is_some_and(|v| v != "0") {
-            let k = self.lp.crash_singletons();
+            // 値 `t`: 根の LP の手間のうち当てはまる行の割合の分 (作り直しで見込める減り) が、ここまでの LP 以外の手間 (前処理など) に着いても
+            // 終わらないときだけ使う。軽い根の LP の道筋は変えない
+            let v = env_str!("ENOMOTO_MIP_ROOTLP_CRASH").unwrap_or("");
+            // 値 `f` (検査用) を足すと、始めてすぐ (1e5 手間 ≒ 0.1 ミリ秒) で切り替える
+            let after = if !v.contains('t') { 0.0 } else if v.contains('f') { 1e5 } else { crate::mip::nonlp_since_start().max(1.0) };
+            let k = self.lp.crash_singletons(after);
             if self.params.verbose {
-                eprintln!("MIP: ROOTLP_CRASH: {k} singleton columns in the starting basis of {} rows", self.lp.num_rows());
+                eprintln!("MIP: ROOTLP_CRASH: {k} singleton columns in the starting basis of {} rows{}", self.lp.num_rows(), if after > 0.0 { format!(" (used when their share of the LP work reaches {:.3} tick-s)", after * 1e-9) } else { String::new() });
             }
             if k > 0 {
                 return None;
@@ -19548,6 +19652,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let x_root0 = self.lp.col_values();
         // 試作 `ENOMOTO_MIP_ROOTLP_BOTH`: 2 つ目の頂点と比べる根の LP の基底
         let root_basis0 = if both_loser.is_some() { self.lp.basis_cols() } else { None };
+        // 試作 `ENOMOTO_MIP_PENTIER` ([`super::pentier`]): 罰金の列を費用の大きい段から下限に固定した短い試し (外側の最初の根で 1 回)
+        if super::pentier::enabled() && !self.params.submip && self.snap.is_none() && self.pool_tid == 0 && self.params.restarts == 0 && !proof_only() {
+            self.poll_fj_thread();
+            self.pentier(&x_root0);
+        }
         // `ENOMOTO_MIP_EARLY_RENS` (試作): 暫定解がない (か質の悪い FJ の解だけの) とき、暫定解なし用のダイビング式 RENS を
         // カットのループの前に (カット前の LP 解で、同じスレッドで) 回す。hypothyroid-k1 ではこの RENS のサブ MIP が
         // 0.2 秒で最適値 -2851 を見つけるが、既定ではカットのループ (6.7 秒) と根のヒューリスティクスの後になる
@@ -23941,7 +24050,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // (LP 値なしで分枝する。`ENOMOTO_MIP_LPINF_LOOSE` なら解き直しの結果をそのまま使う)。温め始動の双対単体法が 1e-8 程度だけ実行不能な (許容誤差の範囲で実行可能な) LP を
                 // 実行不能と判定し、最適解を含むノードを刈っていた (neos-4722843-widden の誤答、analysis/wrong_widden_20261117)
                 let mut lpinf_marg = false;
-                if self.lpinf_untrusted(st) {
+                if self.bound_untrusted(st) {
+                    // 下界が丸めに埋もれている: LP の値を使わずに分ける
+                    BOUND_ROUND[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    st = LpStatus::Error;
+                } else if self.lpinf_untrusted(st) {
                     lpinf_marg = true;
                     st = { let _g = det_l_guard(); self.lpinf_fresh_check(&capped(self, u64::MAX)) };
                     if st == LpStatus::TimeLimit && !self.time_up() {
@@ -24225,6 +24338,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         if self.dbg_on {
                             let c = dn && self.dbg_contains();
                             self.dbg_lost(&format!("node LP {st:?}"), c);
+                            if c {
+                                self.dbg_dual_gap();
+                            }
                             if c && !self.params.submip {
                                 self.dbg_check_rows(&format!("node {} thread {} LP {st:?}", self.nodes, self.pool_tid));
                             }
@@ -24587,28 +24703,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // 試作 `ENOMOTO_T_MIP_FEASABS`: 整数が全部固定された葉の LP 解を受け取らなかった。葉を閉じてよいのは、解き直しでも実行不能か、
                     // 値が刈りの上限以上のときだけ。どちらとも言えなければ未解決とする (捨てると正しい解を失う)
                     if super::problem::feas_abs_on() && !self.params.submip && node_obj < self.prune_limit() {
-                        let open = match super::refine_fixed(self.p, &x) {
-                            super::Refined::Infeasible => false,
-                            // 木の問題で良い点があっても、元の問題へ写して解き直すと実行不能・良くないなら閉じてよい
-                            super::Refined::Feas(y) => {
-                                let better = |z: f64| z < self.prune_limit() && self.incumbent.as_ref().is_none_or(|(zi, _)| better_obj(z, *zi, *zi));
-                                let z = self.p.objective(&y);
-                                let o = if better(z) { super::origchk::leaf_refine(self.params.chain_id, &y) } else { None };
-                                if env_str!("ENOMOTO_DEBUG_FEASABS").is_some() {
-                                    let t = match &o { None => "unmapped", Some((super::Refined::Feas(_), _)) => "feasible", Some((super::Refined::Infeasible, _)) => "infeasible", _ => "unknown" };
-                                    eprintln!("FEASABS: leaf refined: tree {z:.14e} better {} orig {t} {:.14e} incumbent {:?}", better(z), o.as_ref().map_or(f64::NAN, |t| t.1), self.incumbent.as_ref().map(|t| t.0));
-                                }
-                                let open = better(z)
-                                    && match o {
-                                        Some((super::Refined::Feas(_), zo)) => better(zo),
-                                        Some((super::Refined::Infeasible, _)) => false,
-                                        _ => true,
-                                    };
-                                // 解き直した点で、もう一度受け取りを試す
-                                open && !self.try_incumbent(y)
-                            }
-                            super::Refined::Unknown => true,
-                        };
+                        let open = self.leaf_still_open(&x);
                         if open {
                             if env_str!("ENOMOTO_DEBUG_FEASABS").is_some() {
                                 eprintln!("FEASABS: leaf left open: LP {node_obj:.12e} limit {:.12e} ints fixed {}", self.prune_limit(), (0..self.p.n).all(|j| !self.p.is_int[j] || self.dom.lo[j] == self.dom.up[j]));
@@ -29045,6 +29140,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 整数列がすべて固定された葉: 分けられない。`ENOMOTO_MIP_LEAF_FRESH` (試作) なら、定義域の境界と同じ行で一から作った LP を
             // 解いて葉を閉じてみる (analysis/notsolved_20261122)。閉じられなければ未解決 (最後に NotSolved)
             LEAF_NOLP[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            // 試作 `ENOMOTO_T_MIP_BOUND_ROUND`: 整数を決めた解き直しで葉を閉じてみる
+            let x0: Vec<f64> = (0..self.p.n).map(|j| if self.p.is_int[j] { self.dom.lo[j] } else { 0.0 }).collect();
+            if bound_round_on() && !self.leaf_still_open(&x0) {
+                return None;
+            }
             if !(leaf_fresh_on() && self.leaf_fresh_close()) {
                 // 既定でも出す (スレッドごとに最初の 1 回。計測の台本は not_solved の回だけ stderr の最後を残す: analysis/notsolved_20261122)
                 if !self.params.submip && !self.unresolved {
@@ -32579,7 +32679,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                         let iters = lpc.total_iterations() - it0;
                                         let mut obj = caplb_v.unwrap_or_else(|| lpc.objective()) + offset;
                                         // 際どい実行不能 ([`lp_farkas_marginal`]) は信用しない: 不明 (子の値は親の値、切らない)
-                                        if st == LpStatus::Infeasible && lpinf_check_on() && lp_farkas_marginal(&lpc, lpc_n) {
+                                        if st == LpStatus::Infeasible && lpinf_check_on() && lp_farkas_marginal(&lpc, lpc_n) || matches!(st, LpStatus::ObjectiveBound | LpStatus::Optimal) && bound_round_on() && lp_bound_rounded(&lpc, offset) {
                                             lpinf_count(2);
                                             st = LpStatus::Error;
                                             obj = f64::NAN;
@@ -33424,6 +33524,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     LpStatus::Optimal => {
                         let o = self.lp.objective() + self.p.offset;
                         if o >= self.prune_limit() {
+                            if self.bound_untrusted(st) {
+                                return BranchAction::Resolve;
+                            }
                             self.add_dual_proof();
                             return BranchAction::Prune;
                         }
@@ -33458,7 +33561,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         continue;
                     }
                     // 際どい実行不能は信用せず、呼び出し側でノードの LP として解き直す (そちらの確かめを通る)
-                    LpStatus::Infeasible if self.lpinf_untrusted(st) => {
+                    LpStatus::Infeasible | LpStatus::ObjectiveBound if self.lpinf_untrusted(st) => {
                         lpinf_count(2);
                         return BranchAction::Resolve;
                     }
@@ -42594,6 +42697,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 元の問題の空間で暫定解を確かめる鎖 ([`super::origchk`]): 落とした列を戻す展開
                 let r = {
                     let _oc = if params.submip { super::origchk::Guard::none() } else { super::origchk::push_expand(params.chain_id, &df.base, df.keep()) };
+                    let _rowerr = crate::presolve::rowerr::Carried::enter(df.rowerr.take());
                     super::solve_problem(&df.q, params, true)
                 };
                 df.expand(r)
