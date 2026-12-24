@@ -3910,19 +3910,37 @@ fn rawobj_on() -> bool {
 /// 木に渡す前に誤差の分だけ緩める。表は伝播しか見ておらず、ノードの LP は許容 1e-9 で行をそのまま解くので、右辺が 5e-8 ずれた行で
 /// 正しい点のノードを「実行不能」として刈っていた (lp_fuzz_wide `WIDE_EQ=all` の種 9201)。表が空なら何もしない
 fn relax_rowerr_rows(p: &mut MipProblem) {
+    if let Some((lo, up)) = rowerr_sides(p) {
+        (p.row_lo, p.row_up) = (lo, up);
+    }
+}
+
+/// [`relax_rowerr_rows`] の両辺。緩める行がなければ (印が切・表が空) `None`
+fn rowerr_sides(p: &MipProblem) -> Option<(Vec<f64>, Vec<f64>)> {
     use crate::presolve::rowerr;
     if !rowerr::any() || tunable!("ENOMOTO_T_MIP_ROWERR_LP", 0usize, usize) == 0 {
-        return;
+        return None;
     }
+    let mut r: Option<(Vec<f64>, Vec<f64>)> = None;
     for i in 0..p.m {
         let e = rowerr::get(p.rows[i].iter().copied());
         if e > 0.0 {
+            let (lo, up) = r.get_or_insert_with(|| (p.row_lo.clone(), p.row_up.clone()));
             if env_str!("ENOMOTO_DEBUG_ROWERR").is_some() {
-                eprintln!("ROWERR_LP: row {i} [{:e}, {:e}] relaxed by {e:e}", p.row_lo[i], p.row_up[i]);
+                eprintln!("ROWERR_LP: row {i} [{:e}, {:e}] relaxed by {e:e}", lo[i], up[i]);
             }
-            p.row_lo[i] -= e;
-            p.row_up[i] += e;
+            lo[i] -= e;
+            up[i] += e;
         }
+    }
+    r
+}
+
+/// 前処理の途中の問題 `p` の LP (境界は `lo`・`up`、目的は `c`)。桁落ちした行は誤差の分だけ緩める ([`rowerr_sides`])
+fn presolve_lp(p: &MipProblem, lo: &[f64], up: &[f64], c: &[f64]) -> crate::simplex::mip_lp::TwoStageLp {
+    match rowerr_sides(p) {
+        Some((rl, ru)) => crate::simplex::mip_lp::TwoStageLp::new(lo, up, c, &p.rows, &rl, &ru),
+        None => crate::simplex::mip_lp::TwoStageLp::new(lo, up, c, &p.rows, &p.row_lo, &p.row_up),
     }
 }
 
