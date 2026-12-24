@@ -39994,8 +39994,26 @@ impl<'a, L: MipLp> Solver<'a, L> {
         super::RESTART_LITS.with(|s| *s.borrow_mut() = None);
         let nodes = self.nodes + r.nodes;
         let iters = lp_iters_before + r.lp_iterations;
+        // 再スタートの後の解の値は、点から計算し直した木の問題の値で返る。受け取りの場 ([`super::origchk`]) が元の問題の値に直していても
+        // (点は木の問題の点のまま)、ここでは直す前の値に戻っている。そのまま比べると、前処理が許容の内で緩めた分だけ低い偽の値で、
+        // 再スタートの前の良い解を捨てる (fuzz_smallcoef 種 1111 の 4 スレッド: 元の問題では 99981 の点が −16.999 として正しい −12.999 に勝ち、
+        // 99981 を「最適」と返した)。勝つ前に元の問題で確かめ直す。`ENOMOTO_T_MIP_ORIGCHK_RST=0` で前の形
+        let robj = match (&r.x, r.objective, &self.incumbent) {
+            (Some(x2), Some(z2), Some((z, _))) if z2 < *z && !self.params.submip && tunable!("ENOMOTO_T_MIP_ORIGCHK_RST", 1usize, usize) != 0 => {
+                let zo = match super::origchk::check(self.params.chain_id, p, x2, z2) {
+                    super::origchk::Check::Ok => z2,
+                    super::origchk::Check::Raised(zo) => zo,
+                    super::origchk::Check::Reject => f64::INFINITY,
+                };
+                if zo >= *z && self.params.verbose {
+                    eprintln!("MIP: ORIGCHK: the solution after the restart ({z2:.10e}) is {zo:.10e} in the original problem; kept the incumbent {z:.10e} from before the restart");
+                }
+                Some(zo)
+            }
+            (_, z2, _) => z2,
+        };
         // 良い方の解を採る
-        let (x, objective) = match (&r.x, r.objective, &self.incumbent) {
+        let (x, objective) = match (&r.x, robj, &self.incumbent) {
             (Some(x2), Some(z2), Some((z, x))) => {
                 if z2 < *z {
                     (Some(x2.clone()), Some(z2))
