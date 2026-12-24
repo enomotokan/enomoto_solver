@@ -682,7 +682,7 @@ fn feas_tol(tol: f64, b: f64) -> f64 {
 mod tests {
     use super::*;
 
-    /// 試作 `ENOMOTO_T_DUAL_TOL_NOISE` の目的値の格子 ([`crate::simplex::mip_lp::TwoStageLp::set_objective_grid`]): MIP の Solver が LP に渡す
+    /// `ENOMOTO_T_DUAL_TOL_NOISE` (既定 16) の目的値の格子 ([`crate::simplex::mip_lp::TwoStageLp::set_objective_grid`]): MIP の Solver が LP に渡す
     /// 刻み (刈りの刻み `obj_step`、[`MipProblem::objective_step_mask`] に整数値に固定された列を足したもの) は、目的の定数項 (前処理の
     /// 定数、サブ MIP で消した列の寄与) を含まない c·x の格子で、原点は 0。目的の倍率 (費用 2.5 倍など) は刻みに入る。
     /// 小さな乱数の問題で、(a) 整数の点の c·x が刻みの倍数 (定数項によらない)、(b) LP の gap を置いたとき objective ≤ objective_node ≤

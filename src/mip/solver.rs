@@ -9492,7 +9492,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
     } else {
         (None, None, obj_step)
     };
-    // 試作 `ENOMOTO_T_DUAL_TOL_NOISE` で LP の目的値から gap を引くとき、刈りの刻みの格子の点に切り上げる ([`TwoStageLp::objective`])。
+    // `ENOMOTO_T_DUAL_TOL_NOISE` (既定 16) で LP の目的値から gap を引くとき、刈りの刻みの格子の点に切り上げる ([`TwoStageLp::objective`])。
     // gap が 0 なら (既定) 値は変わらない
     lp.set_objective_grid(obj_step);
     // 診断用 `ENOMOTO_MIP_GAP4_RSS`: 生きている `Solver` を (外側・サブ MIP に分けて) 数える
@@ -24076,7 +24076,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 xp("m_lpstat");
                 self.node_lp_opt = true;
-                // 試作 `ENOMOTO_T_DUAL_TOL_NOISE` の gap があるとき: 節点の下界は格子に切り上げた値 ([`TwoStageLp::objective_node`])、
+                // `ENOMOTO_T_DUAL_TOL_NOISE` (既定 16) の gap があるとき: 節点の下界は格子に切り上げた値 ([`TwoStageLp::objective_node`])、
                 // 被約費用の固定などの証明には切り上げ前の安全な下界 `node_obj_lb` (どちらも gap が 0 なら c·x で同じ)
                 node_obj = self.lp.objective_node() + self.p.offset;
                 node_obj_lb = self.lp.objective() + self.p.offset;
