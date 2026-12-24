@@ -57,7 +57,7 @@ thread_local! {
 /// 対称性の表 (スレッドごとの変数) の退避。サブ MIP の求解の間だけ表を空にし、終わりに外側の表を戻す。
 pub(crate) struct SymScope {
     orbitopes: Option<std::rc::Rc<Vec<super::symmetry::Orbitope>>>,
-    orig: Option<std::rc::Rc<super::problem::MipProblem>>,
+    orig: Option<std::sync::Arc<super::problem::MipProblem>>,
     lex: Option<std::rc::Rc<Vec<Vec<usize>>>>,
     of: Option<std::rc::Rc<Vec<Vec<usize>>>>,
     cut: Option<std::rc::Rc<Vec<Vec<usize>>>>,

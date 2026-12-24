@@ -789,17 +789,17 @@ impl<'a> LocalMip<'a> {
         if self.done {
             return;
         }
-        let sample_rows = tunable!("ENOMOTO_T_MIP_LOCALMIP_SAMPLE_ROWS", 3usize, usize).max(1);
+        let sample_rows = tunable!("ENOMOTO_T_MIP_LOCALMIP_SAMPLE_ROWS", crate::noconst_pre::or(crate::noconst_pre::Np::LmRow, 1_000_000, 3usize), usize).max(1);
         let sample_cols = tunable!("ENOMOTO_T_MIP_LOCALMIP_SAMPLE_COLS", 64usize, usize).max(1);
         let step_work = {
             let p = self.s.p;
             let nnz: usize = p.rows.iter().map(|r| r.len()).sum();
             ((nnz / p.m.max(1) + nnz / p.n.max(1) + 1) * sample_cols) as u64
         };
-        let sp = tunable!("ENOMOTO_T_MIP_LOCALMIP_SP", 0.0003, f64);
+        let sp = tunable!("ENOMOTO_T_MIP_LOCALMIP_SP", crate::noconst_pre::or(crate::noconst_pre::Np::LmSp, 0.0, 0.0003), f64);
         let restart_after = tunable!("ENOMOTO_T_MIP_LOCALMIP_RESTART", crate::noconst_pre::or(crate::noconst_pre::Np::LmR, u64::MAX, 300_000u64), u64);
         let pair = env_str!("ENOMOTO_MIP_LOCALMIP_PAIR").is_some();
-        let chain_depth = tunable!("ENOMOTO_T_MIP_LOCALMIP_CHAIN_DEPTH", 32usize, usize);
+        let chain_depth = tunable!("ENOMOTO_T_MIP_LOCALMIP_CHAIN_DEPTH", crate::noconst_pre::or(crate::noconst_pre::Np::LmDep, 1_000_000, 32usize), usize);
         let pair_cols = tunable!("ENOMOTO_T_MIP_LOCALMIP_PAIR_COLS", 8usize, usize).max(1);
         let debug = env_str!("ENOMOTO_MIP_LOCALMIP_DEBUG").is_some();
         // 試作 `ENOMOTO_MIP_LMIP_SCORE_TICKS` (既定では使わない、analysis/comboharm_20261124/app1-1.md): 手間 ([`crate::ticks`]) に、1 手の見当
