@@ -6,7 +6,7 @@
 use super::dyncount::Table;
 use std::time::Instant;
 
-const N: usize = 197;
+const N: usize = 168;
 
 /// この領域の数えの表 ([`super::dyncount::line`] が共通の表の後ろに並べる)
 pub(crate) static T: Table<N> = Table::new([
@@ -50,7 +50,6 @@ pub(crate) static T: Table<N> = Table::new([
     "avg0_calls",
     "lag_lps", "lag_iters", "lag_eval",
     "btran_us", "ftran_us", "tau_us", "full_nnz_in", "full_nnz_lu", "reu_nnz_lu",
-    "pr_lps", "pr_iters", "pr_true", "pr_inf", "pr_inf_true", "pr_cross", "pr_iter_ns", "p8_n", "p8_ns", "p8_late", "p8_late_ns", "p8_first", "ps_first", "ps_early", "ps_early_true", "ps_fb", "ps_ns", "ps_hit0", "ps_hitlate", "ps_late", "ps_late_ns", "ps_miss", "ps_first_ns", "pe_n_true", "pe_ok_true", "pe_n_pert", "pe_ok_pert", "pe_low_pert", "pe_high_pert",
     "sk_iter_ns", "sk_fast_n", "sk_fast_ns", "sk_full_n", "sk_full_ns", "sk_btran_ns", "sk_hit_n", "sk_hit_ns", "sk_noz_n", "sk_noz_ns", "sk_prov_n", "sk_prov_ns", "sk_prov_btran_ns", "sk_z_ns", "sk_bad",
 ]);
 
@@ -144,146 +143,8 @@ pub(crate) fn lag_on() -> bool {
     env_str!("ENOMOTO_MIP_DYNCOUNT") == Some("lag")
 }
 
-/// 打ち切りの検査を予測で行う形の数え ([`CutPred`]、`ENOMOTO_MIP_DYNCOUNT=pred` のときだけ) の最初の番号
-const PR: usize = 153;
-
-/// 毎反復下界を計り、予測の形 (直近の正しい下界 + それ以後の双対の目的値の伸びが打ち切り値を越えた反復でだけ検査する) を影で走らせるか
-pub(crate) fn pred_on() -> bool {
-    env_str!("ENOMOTO_MIP_DYNCOUNT") == Some("pred")
-}
-
-/// 予測の形の影 (求解 1 回。道筋は変えない。analysis/cutpred_20261223)。どちらの形も検査 1 回の手間はその反復で計った下界の秒、
-/// 遅れは本当に越えた反復から検査で分かるまでの反復とその秒で数える。実際の求解は固定の間隔で止まるので、影の遅れはそこまでで切れる
-pub(crate) struct CutPred {
-    /// 推定した下界 (まだ正しい下界がなければ None)
-    est: Option<f64>,
-    /// 影の検査がまだ 1 回もないか
-    fresh: bool,
-    /// 下界が -∞ だったときの、次の検査までに払う反復の秒の残り (その検査の秒と釣り合うまで待つ)
-    wait: Option<f64>,
-    /// 本当に越えてからの (反復, 秒)
-    crossed: Option<(u64, f64)>,
-    /// 影の検査で越えたと分かったか
-    seen: bool,
-    t: Option<Instant>,
-    c: [u64; 29],
-}
-
-impl CutPred {
-    pub(crate) fn new() -> Self {
-        CutPred { est: None, fresh: true, wait: None, crossed: None, seen: false, t: None, c: [0; 29] }
-    }
-
-    /// 伸びを足す (確定したピボットだけ)
-    pub(crate) fn gain(&mut self, g: f64) {
-        if let Some(e) = &mut self.est {
-            *e += g;
-        }
-    }
-
-    /// 反復の頭 (計る前): 前の反復の秒を締める
-    pub(crate) fn iter_end(&mut self) {
-        let Some(t) = self.t.take() else { return };
-        let ns = t.elapsed().as_nanos() as f64;
-        self.c[6] += ns as u64;
-        if let Some((k, s)) = &mut self.crossed {
-            *k += 1;
-            *s += ns;
-        }
-        if let Some(w) = &mut self.wait {
-            *w -= ns;
-        }
-    }
-
-    /// 反復の計り終わり
-    pub(crate) fn iter_begin(&mut self) {
-        self.t = Some(Instant::now());
-    }
-
-    /// 段階 B・打ち切り値ありの反復で、計った下界 `b` (`ns` かかった) を渡す。`due8`: 今の固定の間隔で検査する反復か、`truec`: 費用が真のままか
-    pub(crate) fn check(&mut self, b: f64, ns: f64, cutoff: f64, due8: bool, truec: bool) {
-        let c = &mut self.c;
-        c[0] |= 1;
-        c[1] += 1;
-        c[2] += truec as u64;
-        if b == f64::NEG_INFINITY {
-            c[3] += 1;
-            c[4] += truec as u64;
-        }
-        let hit = b > cutoff;
-        if hit && self.crossed.is_none() {
-            self.crossed = Some((0, 0.0));
-            c[5] += 1;
-        }
-        if due8 {
-            c[7] += 1;
-            c[8] += ns as u64;
-            c[11] += self.fresh as u64;
-            if let (true, Some((k, s))) = (hit, self.crossed) {
-                c[9] += k;
-                c[10] += s as u64;
-            }
-        }
-        if self.seen {
-            return;
-        }
-        // 予測の外れ: 検査しない反復も含めて、推定と本当の下界を比べる (許容は LP の実行可能性と同じ 1e-7 の相対)
-        if let (Some(e), true) = (self.est, b.is_finite()) {
-            let tol = 1e-7 * b.abs().max(1.0);
-            let k = if truec { 23 } else { 25 };
-            c[k] += 1;
-            c[k + 1] += ((e - b).abs() <= tol) as u64;
-            if !truec {
-                c[27] += (e < b - tol) as u64;
-                c[28] += (e > b + tol) as u64;
-            }
-        }
-        let by_est = self.est.is_some_and(|e| e > cutoff);
-        let by_wait = self.wait.is_some_and(|w| w <= 0.0);
-        if !(self.fresh || by_est || by_wait) {
-            return;
-        }
-        c[16] += ns as u64;
-        if self.fresh {
-            c[12] += 1;
-            c[22] += ns as u64;
-        } else if by_wait {
-            c[15] += 1;
-        } else if !hit {
-            c[13] += 1;
-            c[14] += truec as u64;
-        }
-        self.fresh = false;
-        if hit {
-            self.seen = true;
-            let (k, s) = self.crossed.unwrap_or((0, 0.0));
-            c[if k == 0 { 17 } else { 18 }] += 1;
-            c[19] += k;
-            c[20] += s as u64;
-        }
-        (self.est, self.wait) = if b.is_finite() { (Some(b), None) } else { (None, Some(ns)) };
-    }
-}
-
-impl Drop for CutPred {
-    fn drop(&mut self) {
-        self.iter_end();
-        if let (false, Some((k, s))) = (self.seen, self.crossed) {
-            // 越えたことに気づかないまま求解が終わった
-            self.c[21] += 1;
-            self.c[19] += k;
-            self.c[20] += s as u64;
-        }
-        for (k, &v) in self.c.iter().enumerate() {
-            if v != 0 {
-                T.add_always(PR + k, v);
-            }
-        }
-    }
-}
-
 /// 「必ず落ちる」と証明できる検査の数え ([`CutSkip`]、`ENOMOTO_MIP_DYNCOUNT=skip` のときだけ) の最初の番号
-const SK: usize = 182;
+const SK: usize = 153;
 
 /// 打ち切り値の検査のうち、今の基底解の真の目的値 (弱双対で正しい下界の上限) が打ち切り値以下で、計る前に落ちると分かるものを数えるか
 pub(crate) fn skip_on() -> bool {

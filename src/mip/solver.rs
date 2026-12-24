@@ -6273,6 +6273,8 @@ pub(crate) fn divequota(c: char) -> bool {
 /// - `f`: 外側の根から出したサブ MIP (成果連動の打ち切りの対象) でも、根のヒューリスティクスの後に暫定解がなければ `ENOMOTO_MIP_ROBUST` の
 ///   `g` の FJ・Local-MIP のやり直し ([`Solver::robust_fj_retry`]) を回す (今は外側だけ。10teams の被約費用のサブ MIP の近傍は
 ///   単独で解くと FJ が 0.03 秒で最適解を出すが、サブ MIP の中では回らず 250〜500 ノードで解なし)。スレッドの数によらない。
+/// - `g`: `f` の FJ の上限を、そのサブ MIP がここまで使った手間と同じにした形 (analysis/tenteams_20261224)。解を出さなくてもサブ MIP の手間は根の
+///   2 倍までで、根ですぐ実行不能と分かる小さなサブ MIP での空回り (`f` は 0.15 × 残り時間か 6 秒) がない。スレッドの数によらない。
 /// - `l`: 外側が 1 スレッドのとき、木の中の大近傍探索の時間の割合 (既定 2〜10%) を、4 スレッドでヒューリスティクス役に回る割合
 ///   (`ENOMOTO_T_MIP_HEUR_ROLE_FRAC`、既定 0.25 = 4 本のうち 1 本) まで上げる (暫定解があるときだけ)。
 /// - `d`: 外側が 1 スレッドのとき、外側の根で前に解いたサブ MIP と同じ問題 (列の境界・行の数・打ち切り値が同じ) のサブ MIP は解かない
@@ -12694,8 +12696,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else {
             cap
         };
+        // 試作 `ENOMOTO_MIP_HEUR1T` の `g`: サブ MIP の中では、このサブ MIP がここまで使った手間と同じだけを上限にする (最低の 0.1 秒の門も使わない)
+        let own = self.params.submip && heur1t('g') && !heur1t('f');
+        let cap = if own { cap.min((crate::ticks::total() - self.ticks0) * 1e-9) } else { cap };
         crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::ROBUST_FJ_MIN, cap, 0.1);
-        if cap <= 0.1 {
+        if cap <= if own { 0.0 } else { 0.1 } {
             return false;
         }
         let mut pc = self.p.clone();
@@ -20618,7 +20623,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // (ダイビング・FP・locks・clique・vbounds) と並列のサブ MIP の後ろへ回す (`f` の位置では blend2・flugpl のように
                 // 後ろの安いものがすぐ見つける問題でも FJ が最大 6 秒空回りした)
                 // 試作 `ENOMOTO_MIP_HEUR1T` の `f` ([`heur1t`]): 外側の根から出したサブ MIP ([`submip_outcome_stop`] の対象) でも回す
-                if robust('g') && (!self.params.submip || ((heur1t('f') || heur_adapt()) && self.root_submip.is_some())) && self.incumbent.is_none() {
+                if robust('g') && (!self.params.submip || ((heur1t('f') || heur1t('g') || heur_adapt()) && self.root_submip.is_some())) && self.incumbent.is_none() {
                     heur!("robust FJ", self.robust_fj_retry());
                 }
                 self.poll_find_thread();
