@@ -68,4 +68,5 @@ def = 既定、p = `p`、nolp = `ptf` (LP なし)、all = `1`。返した解は�
 
 ## 4. P58
 
-`P58=1 python3 cmp.py 分 種` → `res_p58.jsonl`、集計は `python3 summ.py res_p58.jsonl` (10teams 抜きは最後に `x`)。mc11・timtab1・noswot 抜きの 55 問、腕は def・nolp・all。同じ道の組は比 1 とみる。結果は後で足す。
+LP の部品は 19 問で解が 0 だったので外し、腕は def・p・nolp の 3 つ (HEAD5 と相談)。先に `P58=scan python3 cmp.py 分 1` で試しが走る問題を数え、走らない問題は道が同じなので省く。
+続けて `P58=1 python3 cmp.py 分 種` → `res_p58.jsonl`、集計は `python3 summ.py res_p58.jsonl` (10teams 抜きは最後に `x`)。結果は後で足す。
