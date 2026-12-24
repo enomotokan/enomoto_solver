@@ -3261,59 +3261,64 @@ fn tagged_row_err(p: &MipProblem) -> Option<std::sync::Arc<Vec<f64>>> {
     (k > 0).then(|| std::sync::Arc::new(v))
 }
 
-/// 慎重な解き直しの中にいる呼び出しの数 ([`Careful`])
-static CAREFUL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+thread_local! {
+    /// このスレッドが働いている求解が、慎重な解き直しの中か ([`Careful`])。`None` は求解の外、または印を引き継がずに立てたスレッド ([`own`] の付け忘れ)
+    static CAREFUL: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
 
 /// 慎重な解き直しの印 (作ってから落とすまで)。証明できない「実行不能」を前処理なしで解き直す間 ([`super::solve_mip_inner`] の INFCHK) だけ、
 /// 行の伝播の丸め ([`row_round_err`]) と葉の LP の証明の余裕 (`leaf_farkas_marginal`) を確かめる。ふだんから効かせると、係数の範囲の広い
-/// 普通の問題 (P58 の ran14x18-disj-8、係数 3e-9〜264) の道筋が変わるため。前処理の途中や再スタートで作り直した問題・手伝いのスレッドにも
-/// 届くよう、問題の欄でなくプロセスで 1 つの数にする。求解を始めたスレッドは自分の数 ([`CarefulOwn`]) の方を見るので、並行する別の求解の
-/// 解き直しでは変わらない (途中で変わると道筋が別の求解に左右され、種 804 はまれに最適を外した)。手伝いのスレッドは今もプロセスの数を見る
-pub(crate) struct Careful(CarefulOwn);
-
-thread_local! {
-    static CAREFUL_OWN: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
-}
-
-/// このスレッドで始めた求解の範囲 ([`super::solve_mip`])。入れ子なら外側の数を引き継ぎ、一番外が終わると消す
-pub(crate) struct CarefulOwn(Option<usize>);
-
-impl CarefulOwn {
-    pub(crate) fn enter() -> Self {
-        CAREFUL_OWN.with(|c| {
-            let prev = c.get();
-            c.set(Some(prev.unwrap_or(0)));
-            CarefulOwn(prev)
-        })
-    }
-}
-
-impl Drop for CarefulOwn {
-    fn drop(&mut self) {
-        CAREFUL_OWN.with(|c| c.set(self.0));
-    }
-}
+/// 普通の問題 (P58 の ran14x18-disj-8、係数 3e-9〜264) の道筋が変わるため。
+///
+/// 印は求解の持ち物: 求解を始めたスレッドに置き、手伝いのスレッドには立てる時に [`own`] で写す。はじめはプロセスで 1 つの数だったので、同じ
+/// プロセスで並行する別の求解の解き直しで途中から値が変わり、答えが左右された (scripts/lp_fuzz_wide.py の MIP の種 650・804)
+pub(crate) struct Careful(Option<bool>);
 
 impl Careful {
+    /// 慎重な解き直しに入る
     pub(crate) fn new() -> Self {
-        let own = CarefulOwn::enter();
-        CAREFUL_OWN.with(|c| c.set(c.get().map(|k| k + 1)));
-        CAREFUL.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Careful(own)
+        Self::set(Some(true))
+    }
+    /// 求解の入口 ([`super::solve_mip`])。入れ子なら外側の印を引き継ぐ
+    pub(crate) fn enter_solve() -> Self {
+        Self::set(Some(CAREFUL.with(|c| c.get()).unwrap_or(false)))
+    }
+    fn set(v: Option<bool>) -> Self {
+        Careful(CAREFUL.with(|c| c.replace(v)))
     }
 }
 
 impl Drop for Careful {
     fn drop(&mut self) {
-        CAREFUL.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-        // 自分の数は `CarefulOwn` の drop が元に戻す
-        let _ = &self.0;
+        CAREFUL.with(|c| c.set(self.0));
+    }
+}
+
+/// 別のスレッドで走らせる仕事 `f` を包み、今のスレッドの求解の持ち物を引き継がせる: 印 ([`Careful`])、スレッド数、前処理で桁落ちした行の誤差の表の写し
+/// ([`crate::presolve::rowerr`]。空ならただの印。写さないと、手伝いのスレッドで作る `Domain` が誤差を知らない)。`mip` の中で `spawn`・`install` する時は必ず通す
+/// (付け忘れは診断 `ENOMOTO_DEBUG_ROWERR` の `unowned` に出る)
+pub(crate) fn own<R>(f: impl FnOnce() -> R) -> impl FnOnce() -> R {
+    let v = CAREFUL.with(|c| c.get());
+    let tab = crate::presolve::rowerr::snapshot();
+    let nth = super::solver::MIP_THREADS_SOLVE.with(|c| c.get());
+    move || {
+        let _c = Careful::set(v);
+        let _t = crate::presolve::rowerr::Carried::enter(tab);
+        let prev = super::solver::MIP_THREADS_SOLVE.with(|c| c.replace(nth));
+        let r = f();
+        super::solver::MIP_THREADS_SOLVE.with(|c| c.set(prev));
+        r
     }
 }
 
 /// 印の値 `mode` (0 使わない、1 解き直しの間だけ、2 常に) で、慎重な確かめを今するか
 pub(crate) fn careful(mode: usize) -> bool {
-    mode >= 2 || mode == 1 && CAREFUL_OWN.with(|c| c.get()).unwrap_or_else(|| CAREFUL.load(std::sync::atomic::Ordering::SeqCst)) > 0
+    mode >= 2
+        || mode == 1
+            && CAREFUL.with(|c| c.get()).unwrap_or_else(|| {
+                crate::presolve::rowerr::count(10);
+                false
+            })
 }
 
 /// 係数の範囲が広い問題か: 1 つの列の許容 [`FEASTOL`] の誤差が、行の連鎖でほかの列を 1 以上動かしうる (問題全体の係数の比が 1e6 以上)、

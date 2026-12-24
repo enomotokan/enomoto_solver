@@ -413,7 +413,7 @@ fn mt_ctl(tx: mpsc::Sender<Msg>, rx: mpsc::Receiver<Reply>, q: Arc<MipProblem>, 
     std::thread::Builder::new()
         .name("sideflow".into())
         .stack_size(64 << 20)
-        .spawn(move || {
+        .spawn(crate::mip::domain::own(move || {
             let t0 = Instant::now();
             let mut lcg = SideLcg::new(&q);
             let mut arms = [ArmStats::default(); 2];
@@ -467,6 +467,6 @@ fn mt_ctl(tx: mpsc::Sender<Msg>, rx: mpsc::Receiver<Reply>, q: Arc<MipProblem>, 
             }
             let _ = tx.send(Msg::Quit);
             CtlOut { sols: out_sols, slices, secs: secs_ls, arms, lcg }
-        })
+        }))
         .expect("failed to spawn the side flow thread")
 }

@@ -603,7 +603,7 @@ pub(crate) fn pt_spawn(p: &MipProblem, threads: usize, seed: u64) -> std::rc::Rc
     {
         let q = p.clone();
         let pts = pts.clone();
-        handles.push(std::thread::spawn(move || {
+        handles.push(std::thread::spawn(crate::mip::domain::own(move || {
             lower_priority();
             for (i, iters, zero) in [(1usize, 500usize, false), (2, 2000, false), (3, 2000, true), (4, 10000, false)] {
                 if i == 4 && big {
@@ -627,7 +627,7 @@ pub(crate) fn pt_spawn(p: &MipProblem, threads: usize, seed: u64) -> std::rc::Rc
                     pts.set(i, Slot::Failed);
                 }
             }
-        }));
+        })));
     }
     // `T` (比べ用、再現しない): 門で止めず、主は前処理の終わりの時点の最良を待たずに読む
     let nowait = mode().is_some_and(|m| m.contains('T'));
@@ -639,11 +639,11 @@ pub(crate) fn pt_spawn(p: &MipProblem, threads: usize, seed: u64) -> std::rc::Rc
         let best = best.clone();
         let pts = pts.clone();
         let sd = seed.wrapping_add((t as u64 + 1).wrapping_mul(0xA24B_AED4_963E_E407));
-        handles.push(std::thread::spawn(move || {
+        handles.push(std::thread::spawn(crate::mip::domain::own(move || {
             lower_priority();
             let _guard = crate::ticks::install_gate(g);
             pt_worker(&q, t, sd, &best, &pts);
-        }));
+        })));
     }
     let job = std::rc::Rc::new(PtJob { gates, best, base: crate::ticks::total(), granted: std::cell::Cell::new(0.0), rate: tunable!("ENOMOTO_T_MIP_TPRE_PT_RATE", 0.5, f64), pdlp_stop, handles: std::cell::RefCell::new(handles) });
     PT_JOB.with(|j| *j.borrow_mut() = Some(std::rc::Rc::downgrade(&job)));
