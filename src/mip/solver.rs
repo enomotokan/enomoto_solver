@@ -42082,10 +42082,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         let mut newp = MipProblem::from_rows(glo, gup, p.cost.clone(), p.offset, p.sense_sign, p.is_int.clone(), rows, row_lo, row_up);
-        // `ENOMOTO_MIP_PRBWORK` (試作、[`super::prbwork_on`]): 再スタートの後のプロービングを回さないとき (最後のプロービングが成果 0 のまま
-        // 上限で打ち切られたとき) は、この問題の含意を渡す (再スタートの問題はこの問題を狭めたものなので、含意はそのまま成り立つ)
         // 試作 `ENOMOTO_MIP_RSTLOOSE` の `i` ([`rstloose`]): プロービングを回すときも含意を渡す (プロービングはそこから足していく)
-        if super::prbwork_skip_restart(self.params.submip) || (rstloose('i') && !self.params.submip) {
+        if rstloose('i') && !self.params.submip {
             newp.conflict_edges = p.conflict_edges.clone();
         }
         if super::learn2('r') && !learned_edges.is_empty() {
