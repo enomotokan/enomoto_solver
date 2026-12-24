@@ -1077,6 +1077,13 @@ pub(super) fn vb01_fix_dom(p: &MipProblem, dom: &mut Domain, order: &[u32], tigh
     (bounds, all1, all2, log)
 }
 
+/// `ENOMOTO_MIP_VB01TICK` (既定、`=0`・`off` で前の形の秒の上限): [`vbounds01_on_problem`] のサブ MIP 1 本の上限を、秒でなく同じ秒の手間
+/// (手間 × 1e-9 秒) で数える。秒で切ると、切れる所が走りごとに変わり、その後の PRELCG の予算 (使った手間で決まる) も変わって、
+/// neos-4532248-waihi は縮約の結果まで走りごとに分かれていた (analysis/prespeed_20261224 の 6 節)
+fn vb01_tick() -> bool {
+    env_def!("ENOMOTO_MIP_VB01TICK", "1").is_some()
+}
+
 /// [`Solver::vbounds01_heur`] を Solver を作らずに問題 `p` (前処理の後) の上で回す (SCIP-GATE の `ENOMOTO_MIP_VBCLQ=e` が前処理の
 /// LP probing の前に呼ぶ)。定義域は `p` の境界 + 含意 `conflict_edges`、衝突グラフは行と `conflict_edges` から作り、サブ MIP は
 /// [`super::solve_problem`] (500 ノード、1 本 `time_limit` 秒まで、それまでの最良の値を打ち切り値に) で解く。
@@ -1137,8 +1144,23 @@ pub(crate) fn vbounds01_on_problem(p: &MipProblem, verbose: bool, time_limit: f6
         let mut sub = p.clone();
         sub.col_lo = lo;
         sub.col_up = up;
-        let params = super::solver::MipParams { cutoff: best.as_ref().map_or(f64::INFINITY, |(z, _)| *z), ..super::solver::MipParams::submip_base(time_limit.min(super::presolve_secs_left().unwrap_or(f64::INFINITY)), 500, seed) };
+        let left = super::presolve_secs_left().unwrap_or(f64::INFINITY);
+        let mut params = super::solver::MipParams { cutoff: best.as_ref().map_or(f64::INFINITY, |(z, _)| *z), ..super::solver::MipParams::submip_base(time_limit.min(left), 500, seed) };
+        // `ENOMOTO_MIP_VB01TICK` ([`vb01_tick`]): 上限を手間で数え、秒は番人 (全体の残りと、手間の予算の換算の 10 倍の短い方) だけにする
+        let tick = vb01_tick() && params.time_limit.is_finite();
+        let _budget = tick.then(|| {
+            let wall = left.min((10.0 * params.time_limit).clamp(1.0, 1e6));
+            params.wall_end = Some(std::time::Instant::now() + std::time::Duration::from_secs_f64(wall));
+            crate::ticks::budget_guard(params.time_limit * 1e9)
+        });
+        let (t_sub, tk_sub) = (std::time::Instant::now(), crate::ticks::total());
         let r = super::solve_problem(&sub, params, true);
+        if verbose {
+            // どの上限で止まったか (wall: 秒の上限・番人、ticks: 手間の上限、no: 上限の前に終わった)
+            let by = if crate::ticks::over() { "ticks" } else if t_sub.elapsed().as_secs_f64() >= params.wall_end.map_or(params.time_limit, |w| w.saturating_duration_since(t_sub).as_secs_f64()) { "wall" } else { "no" };
+            eprintln!("MIP:   {}: sub-MIP stopped by the limit: {by}, {:?}, {} nodes, {:.3e} ticks ({:.2}s)", vb01_label(tight, obj), r.status, r.nodes, crate::ticks::total() - tk_sub, t_sub.elapsed().as_secs_f64());
+        }
+        drop(_budget);
         last_hit = false;
         if let Some(x) = r.x {
             let z = p.objective(&x);
