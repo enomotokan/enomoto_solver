@@ -209,3 +209,50 @@ Traceback (most recent call last):
   File "/home/user/es_rel240f/analysis/rel240f_20261223/run.py", line 162, in <lambda>
     signal.signal(signal.SIGTERM, lambda *a: sys.exit(143))
 SystemExit: 143
+版: {'cur': '0.3.0 /home/user/es_rel240f/python/enomoto_solver/__init__.py'} cur-6e171bfd5
+== 1. git の版・作業木
+  作業木 /home/user/es_rel240f
+  版 32d787f11be647162c698f0d97ab19927e22e1cb (2026-12-23 11:45:20 +0000)
+  ok: src・python・Cargo.*・pyproject.toml に未コミットの変更なし
+== 2. 読み込むソルバー
+  import enomoto_solver -> /home/user/es_rel240f/python/enomoto_solver/__init__.py (版 0.3.0)
+  ok: この作業木の python/ を読む
+  ok: .so (/home/user/es_rel240f/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so) は target/release/lib_core.so と同じ
+  ok: lib_core.so は src より新しい
+== 3. highspy
+  pip show highspy: 1.16.1、import した版: 1.16.1 (PYTHONPATH=/home/user/es_rel240f/python)
+  ok: import する highspy は 1.16.1
+== 4. ディスクの空き
+  /dev/vda        252G   32G   38G  47% /
+  ok: 空き 5 GB 以上
+== 5. 台の表示
+  ホスト名 vm
+  CPU(s):                                  4
+  Model name:                              Intel(R) Xeon(R) Processor @ 2.30GHz
+  Thread(s) per core:                      1
+  Core(s) per socket:                      4
+  Socket(s):                               1
+  /proc/cpuinfo: cpu MHz		: 2300.000
+  nproc 4
+  メモリ 15 GB (使用 0 GB、空き 15 GB)
+== 6. ほかの計測・ビルド
+  ok: 走っている計測・ビルドなし
+  ok: 計測中の印なし
+== 7. drop_caches
+  ok: 計測で動く台本に drop_caches への書き込みなし
+  注: 計測では使わない台本に drop_caches への書き込みがある (使わないこと): scripts/auto_bench/mitt_full.py
+
+preflight: OK
+
+50v-10 def_t4 1 time_limit 600.0496452149964 1050
+neos-2657525-crna def_t4 1 time_limit 600.0236814269956 309
+radiationm18-12-05 def_t4 1 time_limit 600.173612974002 1422
+uccase9 def_t4 1 time_limit 601.4081199349966 2219
+brazil3 def_t4 1 time_limit 600.055053584998 1252
+leo1 def_t4 1 time_limit 600.0688103680004 1359
+neos-1354092 def_t4 1 time_limit 600.0860138140051 1287
+neos-4763324-toguru def_t4 1 time_limit 600.1070356090058 2895
+rococoB10-011000 def_t4 1 time_limit 600.026914574999 583
+supportcase18 def_t4 1 optimal 2.999268726001901 190
+cost266-UUE def_t4 1 time_limit 600.0319522979989 636
+mad def_t4 1 time_limit 600.0132300610057 286

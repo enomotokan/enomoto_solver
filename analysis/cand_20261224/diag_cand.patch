@@ -1,0 +1,81 @@
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index addca35a7..508abbe46 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -10625,6 +10625,17 @@ thread_local! {
+     static RSTPREV: std::cell::Cell<(Option<RstPrevRec>, Option<RstPrevRec>, f64)> = const { std::cell::Cell::new((None, None, f64::NAN)) };
+ }
+ 
++/// 診断 `ENOMOTO_MIP_DIAG_CAND=1` (analysis/cand_20261224、FKBv。出力だけで道筋は変えない): 候補 w (RR2FIX の W・S) と h (RHDIVE=s) の判断を、
++/// 今の設定と反対の設定の両方で数えて `CAND` の行に出す
++fn diag_cand() -> bool {
++    env_str!("ENOMOTO_MIP_DIAG_CAND").is_some()
++}
++thread_local! {
++    /// [`diag_cand`]: 直前の [`Solver::rr2_tree_work`] の (W なしの w, W ありの w) と、直前の判定の (非零の割合, 整数列の割合)
++    static CAND_W: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((f64::NAN, f64::NAN)) };
++    static CAND_S: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((f64::NAN, f64::NAN)) };
++}
++
+ fn rr2_now() -> Option<f64> {
+     if rr2_det() {
+         Some((crate::ticks::total() - RR2_TK0.with(|c| c.get().0)) * 1e-9)
+@@ -20469,6 +20480,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                         ("coefficient diving", super::heuristics::DiveKind::Coefficient),
+                     ];
+                     for (name, kind) in kinds {
++                        if diag_cand() && self.params.submip && self.noinc_like() && !light && !(kind == super::heuristics::DiveKind::Coefficient && env_str!("ENOMOTO_MIP_NO_COEF_DIVE").is_some()) {
++                            eprintln!("CAND h: submip root {name} {}", if rhdive_off(true) { "skipped" } else { "run" });
++                        }
+                         if !(self.noinc_like() && !light) || (kind == super::heuristics::DiveKind::Coefficient && env_str!("ENOMOTO_MIP_NO_COEF_DIVE").is_some()) || rhdive_off(self.params.submip) {
+                             continue;
+                         }
+@@ -40352,7 +40366,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         let (_, nnz_new, nnz_free, _, _) = self.restart_shrink();
+         let s = nnz_new as f64 / nnz_free.max(1) as f64;
+         // `ENOMOTO_MIP_RR2FIX` (既定 `WS`) の `s` ([`rr2fix`]): 根の終わりの判定と同じく、固まる整数列の割合にする
+-        let s = if rr2fix('s') { self.newly_fixed_ints() as f64 / self.p.nint.saturating_sub(self.root_fixed0).max(1) as f64 } else { s };
++        let s_int = self.newly_fixed_ints() as f64 / self.p.nint.saturating_sub(self.root_fixed0).max(1) as f64;
++        CAND_S.with(|c| c.set((s, s_int)));
++        let s = if rr2fix('s') { s_int } else { s };
+         let go = self.rr2_value(self.rr2_tree_work(), s, "heur resume check");
+         if !go && self.params.verbose {
+             eprintln!("MIP: RR2_HEURRESUME: early restart after {name} declined ({} newly fixed integer columns); the root heuristics go on", self.newly_fixed_ints());
+@@ -40940,6 +40956,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             (pre + root_lp + cut).max(1e-3)
+         };
+         let g = if s > 0.0 && w > 0.0 { (w * s / c).ln() } else { f64::NEG_INFINITY };
++        if diag_cand() && !self.params.submip && self.snap.is_none() {
++            let (w0, ww) = CAND_W.with(|c| c.replace((f64::NAN, f64::NAN)));
++            let (s0, si) = CAND_S.with(|c| c.replace((f64::NAN, f64::NAN)));
++            let (s0, si) = if s0.is_nan() { (s, s) } else { (s0, si) };
++            let (w0, ww) = if w0.is_nan() { (w, w) } else { (w0, ww) };
++            let go = |w: f64, s: f64| s > 0.0 && w > 0.0 && w * s >= c;
++            let (b, x) = (go(w0, s0), go(ww, si));
++            eprintln!("CAND w {tag}: restarts {} base {b} ws {x}{} (w {w0:.2}/{ww:.2}, s {s0:.4}/{si:.4}, c {c:.2})", self.params.restarts, if b != x { " DIFF" } else { "" });
++        }
+         let sig = 1.0 / (1.0 + (-g).exp());
+         if self.params.verbose {
+             eprintln!("MIP: ROOTRESTART2 {tag}: next stage {w:.2}s x shrink {s:.4} vs restart cost {c:.2}s{} (cut loop {cut:.2}s): sigmoid {sig:.3} -> restart {}", if last.is_finite() { " (measured)" } else { " (estimated)" }, sig >= 0.5);
+@@ -41027,6 +41052,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         };
+         // `ENOMOTO_MIP_RR2FIX` (既定 `WS`) の `w`・`W` ([`rr2fix`]): 下限をこれまでにかかった手間にする
+         // `W` は最初の根の判定だけ
++        if diag_cand() {
++            let ww = match rr2_now().filter(|_| self.params.restarts == 0) { Some(el) if el > w => el, _ => w };
++            CAND_W.with(|c| c.set((w.min(left), ww.min(left))));
++        }
+         let (w, why) = match rr2_now().filter(|_| rr2fix('w') || (rr2fix('W') && self.params.restarts == 0)) {
+             Some(el) if el > w => (el, "RR2FIX w: elapsed so far"),
+             _ => (w, why),
+@@ -41151,7 +41180,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             let (_, nnz_new, nnz_free, _, _) = self.restart_shrink();
+             let s = nnz_new as f64 / nnz_free.max(1) as f64;
+             // `ENOMOTO_MIP_RR2FIX` (既定 `WS`) の `s` ([`rr2fix`]): 縮む割合を、固まる整数列 ÷ 根の始めに自由だった整数列にする
+-            let s = if rr2fix('s') { newly as f64 / nint.saturating_sub(self.root_fixed0).max(1) as f64 } else { s };
++            let s_int = newly as f64 / nint.saturating_sub(self.root_fixed0).max(1) as f64;
++            CAND_S.with(|c| c.set((s, s_int)));
++            let s = if rr2fix('s') { s_int } else { s };
+             if nint == 0 || newly == 0 || !self.rr2_value(self.rr2_tree_work(), s, "end") {
+                 return None;
+             }
