@@ -3,6 +3,7 @@
 //! 値ごとの環境変数 (`ENOMOTO_T_*`) を明示すれば、そちらが勝つ (この印は既定の値だけを替える)。
 
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 macro_rules! items {
     ($($id:ident $name:literal),* $(,)?) => {
@@ -26,7 +27,7 @@ items! {
     Short "short",      // chuzr の遅延ヒープと全走査の切り替えを行の数によらず同じにする (`CHUZR_HEAP_MIN_M`)
     Scale "scale",      // 尺度の行の数の下限なし (`*_SCALE_MIN_M`)。遅いので束に入れない
     G5Size "g5",        // 二段解法 → 内点法の順の大きさの下限なし (`G5SEQ_SIZE`)
-    Heavy "heavy",      // 重いノードの LP の印の反復の下限なし (`NODELP_HEAVY`)。遅いので束に入れない
+    Heavy "heavy",      // 重いノードの LP の印の反復の下限なし (`NODELP_HEAVY`)。10teams の遅れで抜いた。10teams の揺れが直ってから見直す (保留)
     BgMin "bgmin",      // 重いノードの LP の印を見始めるまでのノードの LP の数の下限なし (`NODELP_BG_MIN`)
     // B2 (伝播・衝突)
     CWork "cwork",      // 衝突の解析 1 回の手間の上限なし (`CONFLICT_WORK`)
@@ -69,4 +70,43 @@ pub(crate) fn nc(i: Nc) -> bool {
 #[inline]
 pub(crate) fn or<T>(i: Nc, off: T, def: T) -> T {
     if nc(i) { off } else { def }
+}
+
+/// 診断 (印のどれかを立てた走だけ): カットの池の伝播の [周回の合計, 1 回の最大, 10 周以上, 100 周以上]、[衝突の溜め・一次の節の溜めの枠の最大]
+static PASS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+static POOL: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+fn diag() -> bool {
+    static D: OnceLock<bool> = OnceLock::new();
+    *D.get_or_init(|| std::env::var_os("ENOMOTO_MIP_NOCONST").is_some())
+}
+
+/// カットの池の伝播の `pass` 番目 (0 から) の周回に入った
+#[inline]
+pub(crate) fn see_pass(pass: usize) {
+    if diag() {
+        PASS[0].fetch_add(1, Relaxed);
+        PASS[1].fetch_max(pass as u64 + 1, Relaxed);
+        PASS[2].fetch_add((pass == 9) as u64, Relaxed);
+        PASS[3].fetch_add((pass == 99) as u64, Relaxed);
+    }
+}
+
+/// 溜め `k` (0 = 衝突、1 = 一次の節) の枠の数
+#[inline]
+pub(crate) fn see_pool(k: usize, len: usize) {
+    if diag() {
+        POOL[k].fetch_max(len as u64, Relaxed);
+    }
+}
+
+/// 終わりのログに診断を印字する
+pub(crate) fn report() {
+    if diag() {
+        let g = |a: &AtomicU64| a.load(Relaxed);
+        eprintln!(
+            "NOCONST diag: cut pool passes total {} max {} calls>=10 {} calls>=100 {}; pool max conflicts {} linear {}",
+            g(&PASS[0]), g(&PASS[1]), g(&PASS[2]), g(&PASS[3]), g(&POOL[0]), g(&POOL[1])
+        );
+    }
 }
