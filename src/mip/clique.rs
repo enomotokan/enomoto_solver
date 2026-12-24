@@ -8,7 +8,7 @@ use crate::fixhash::HashSet;
 /// 衝突グラフ (文字ごとに隣接する文字、昇順)。
 pub struct CliqueGraph {
     adj: Vec<Vec<u32>>,
-    /// 試作 `ENOMOTO_MIP_CLQROW` ([`clqrow_on`]): 上限 ([`MAX_ROW_LITS`]・[`MAX_ROW_EDGES`]) で辺にしなかった行のうち、行全体が clique
+    /// 試作 `ENOMOTO_MIP_CLQROW` ([`clqrow_on`]): 上限 ([`MAX_ROW_EDGES`]) で辺にしなかった行のうち、行全体が clique
     /// (どの 2 文字も衝突する) のものの文字 (昇順)。辺の組の形では持てない長い集合分割の行 (nw04 は 81.6 億組) を行の形のまま持ち、分離だけで使う
     crows: Vec<Vec<u32>>,
     /// 文字ごとに、その文字を含む `crows` の番号 (昇順)。`ENOMOTO_MIP_CLQROW` でなければ空
@@ -17,7 +17,7 @@ pub struct CliqueGraph {
     tab: bool,
     /// `tab` のとき、文字ごとの隣接を初めて聞かれたときに展開して取っておく ([`Self::neighbors`]、互換のため)
     exp: Vec<std::sync::OnceLock<Vec<u32>>>,
-    /// `tab` のとき、`crows` のクリークごとに、旧来の 1 行の上限 ([`MAX_ROW_LITS`]・[`MAX_ROW_EDGES`]) の内側の行から来たか。
+    /// `tab` のとき、`crows` のクリークごとに、旧来の 1 行の上限 ([`MAX_ROW_EDGES`]) の内側の行から来たか。
     /// [`Self::neighbors`] (互換の展開) はこのクリークだけを展開する (旧来のグラフより大きくしない。上限を越える行まで展開して取っておくと、
     /// 隣接を全部たどる使う側 (VBCLQ の pseudoobj など) で集合分割の問題 (nw04・square47・s100) のメモリが 13GB を越えた)
     ccompat: Vec<bool>,
@@ -26,8 +26,8 @@ pub struct CliqueGraph {
 /// `ENOMOTO_MIP_CLQTAB` (2026-12-21 に既定にした (利用者の承認)、analysis/clqtab_20261220/README.md。`=0`・`off` で前の形に戻す。
 /// 下調べは analysis/cliquetable_20261220): 衝突グラフを HiGHS の `HighsCliqueTable` と同じ
 /// 行ごとのクリークの表で持つ。行の片側ごとに重みを大きい順に並べ、先頭の「どの 2 つも衝突する」部分を 1 つのクリーク、
-/// 残りの文字ごとに「その文字 + 衝突する先頭の部分」をクリークにする (`extractCliques` と同じ)。1 行の上限 ([`MAX_ROW_LITS`]・
-/// [`MAX_ROW_EDGES`]) は使わず、行の衝突を落とさない。隣接の問い合わせ ([`CliqueGraph::adjacent`]) は 2 文字の組か共通のクリーク、
+/// 残りの文字ごとに「その文字 + 衝突する先頭の部分」をクリークにする (`extractCliques` と同じ)。1 行の上限
+/// ([`MAX_ROW_EDGES`]) は使わず、行の衝突を落とさない。隣接の問い合わせ ([`CliqueGraph::adjacent`]) は 2 文字の組か共通のクリーク、
 /// 隣接の並び ([`CliqueGraph::neighbors`]) は互換のため文字ごとに展開する (旧来の上限の内側の行から来たクリークだけ)。
 /// 既定化の根拠: 答えの食い違い・crash 0 (fuzz 一式 1T・4T、check_default、600 秒の解く測定)、作る時間は長いクリーク行の多い問題で
 /// ほぼ消え (nursesched 5.2 → 0.12 秒)、P58 の 600 秒・種 1 は 1T で解けた数 48 → 48・時間の比 1.000、4T で 53 → 53・0.966
@@ -59,16 +59,11 @@ pub fn clqrow_on() -> bool {
     env_str!("ENOMOTO_MIP_CLQROW").is_some_and(|v| v != "0")
 }
 
-/// 1 行から衝突の組を作るときの文字数の上限 (これより長い行は使わない)。
-const MAX_ROW_LITS: usize = 2000;
 /// 1 行から作る辺の数の上限。
 const MAX_ROW_EDGES: usize = 20_000;
 
-/// `ENOMOTO_T_MIP_CLQ_MAX_ROW_LITS`・`ENOMOTO_T_MIP_CLQ_MAX_ROW_EDGES` (試作、CLQPRB の続き): 行の上限を変える (既定は上の値)。
+/// `ENOMOTO_T_MIP_CLQ_MAX_ROW_EDGES` (試作、CLQPRB の続き): 行の上限を変える (既定は上の値。長い行の記憶の暴走止めを兼ねる: 外すと nw04 で 14 GB)。
 /// 落ちている行の衝突を入れたときに根の LP・クリークのカットが変わるかを、クリーク表の持ち方を変える前に安く確かめる
-fn max_row_lits() -> usize {
-    tunable!("ENOMOTO_T_MIP_CLQ_MAX_ROW_LITS", crate::noconst_pre::or(crate::noconst_pre::Np::ClqLit, usize::MAX, MAX_ROW_LITS), usize)
-}
 fn max_row_edges() -> usize {
     tunable!("ENOMOTO_T_MIP_CLQ_MAX_ROW_EDGES", crate::noconst_pre::or(crate::noconst_pre::Np::ClqEdge, usize::MAX, MAX_ROW_EDGES), usize)
 }
@@ -308,9 +303,8 @@ impl CliqueGraph {
                 }
                 let k = lits.len();
                 if tab {
-                    crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::CLQ_ROW_LITS, k as f64, max_row_lits() as f64 + 0.5);
                     crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::CLQ_ROW_EDGES, (k * (k - 1) / 2) as f64, max_row_edges() as f64 + 0.5);
-                    let compat = k <= max_row_lits() && k * (k - 1) / 2 <= max_row_edges();
+                    let compat = k * (k - 1) / 2 <= max_row_edges();
                     // 先頭の「どの 2 つも衝突する」部分 (増分の大きい順なので、末尾の 2 つが衝突すれば全部の組が衝突する)
                     let mut c = 2;
                     while c < k && lits[c].0 + lits[c - 1].0 > slack + tol {
@@ -338,15 +332,12 @@ impl CliqueGraph {
                 }
                 // 上限で辺にしきれない行: `ENOMOTO_MIP_CLQROW` なら、行全体が clique (増分の小さい 2 つでも行を破る) のときだけ行の形で持つ
                 let whole = lits[k - 1].0 + lits[k - 2].0 > slack + tol;
-                let capped = k > max_row_lits() || k * (k - 1) / 2 > max_row_edges();
+                let capped = k * (k - 1) / 2 > max_row_edges();
                 if capped && whole && clqrow {
                     let mut l: Vec<u32> = lits.iter().map(|t| t.1).collect();
                     l.sort_unstable();
                     l.dedup_by(|a, b| *a / 2 == *b / 2);
                     crows.push(l);
-                    continue;
-                }
-                if k > max_row_lits() {
                     continue;
                 }
                 let mut edges = 0usize;
@@ -402,11 +393,11 @@ impl CliqueGraph {
         Some(CliqueGraph { adj, crows, lit_crows, tab, exp, ccompat })
     }
 
-    /// 診断 (CLQPRB の続き、クリーク表の持ち方の数え上げ): [`Self::build_with`] の行の上限 ([`MAX_ROW_LITS`]・[`MAX_ROW_EDGES`]) で
-    /// 落ちる行と組の数。(文字が多すぎて使わない行, その行の組の数, 辺の上限に当たる行, 上限を超えて落ちる組の数, 行から出る組の総数)。
+    /// 診断 (CLQPRB の続き、クリーク表の持ち方の数え上げ): [`Self::build_with`] の行の上限 ([`MAX_ROW_EDGES`]) で
+    /// 落ちる行と組の数。(辺の上限に当たる行, 上限を超えて落ちる組の数, 行から出る組の総数)。
     /// 組の数は重みを並べて 2 本の指で数える (行の中の重複・同じ列の組も数えるので上限の目安)
-    pub fn row_cap_stats(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], binary: &[bool], lo: &[f64], up: &[f64]) -> [u64; 5] {
-        let mut st = [0u64; 5];
+    pub fn row_cap_stats(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], binary: &[bool], lo: &[f64], up: &[f64]) -> [u64; 3] {
+        let mut st = [0u64; 3];
         for (i, r) in rows.iter().enumerate() {
             for (sign, b) in [(1.0, row_up[i]), (-1.0, -row_lo[i])] {
                 if !b.is_finite() {
@@ -446,13 +437,10 @@ impl CliqueGraph {
                     }
                     pairs += (hi - u - 1) as u64;
                 }
-                st[4] += pairs;
-                if w.len() > MAX_ROW_LITS {
+                st[2] += pairs;
+                if pairs > MAX_ROW_EDGES as u64 {
                     st[0] += 1;
-                    st[1] += pairs;
-                } else if pairs > MAX_ROW_EDGES as u64 {
-                    st[2] += 1;
-                    st[3] += pairs - MAX_ROW_EDGES as u64;
+                    st[1] += pairs - MAX_ROW_EDGES as u64;
                 }
             }
         }
@@ -461,15 +449,15 @@ impl CliqueGraph {
 
     /// 診断 `ENOMOTO_MIP_DEBUG_CLQEXTTAB` (analysis/cliquetable_20261220、求解は変えない): 行の片側ごとの衝突の組を、クリーク表
     /// (HiGHS の `HighsCliqueTable` の形、行から作るクリークを文字の並びのまま持つ) にしたときの大きさと、今の 1 行の上限
-    /// ([`MAX_ROW_LITS`]・[`MAX_ROW_EDGES`]、tunable を含む) に当たる行を数える。クリーク表の大きさは、重みの大きい順の先頭の
+    /// ([`MAX_ROW_EDGES`]、tunable を含む) に当たる行を数える。クリーク表の大きさは、重みの大きい順の先頭の
     /// 「どの 2 つも衝突する」部分 C を 1 つのクリークに、C の外の文字 v ごとに「v + C のうち v と衝突する先頭の部分」を 1 つのクリークにした
     /// ときの文字の総数 (閾値のグラフの分け方。行から出る組はどれもどれかのクリークに入る)。
     /// 返す値: JSON の中身 (中かっこなし)
     pub(crate) fn table_census(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], binary: &[bool], lo: &[f64], up: &[f64]) -> String {
-        let (ml, me) = (max_row_lits(), max_row_edges() as u64);
+        let me = max_row_edges() as u64;
         let (mut sides, mut pairs_total, mut tab_lits, mut tab_cliques) = (0u64, 0u64, 0u64, 0u64);
         let (mut whole, mut whole_lits) = (0u64, 0u64);
-        let (mut cap_lits, mut cap_edges, mut cap_whole, mut cap_pairs_whole, mut cap_lost_partial) = (0u64, 0u64, 0u64, 0u64, 0u64);
+        let (mut cap_edges, mut cap_whole, mut cap_pairs_whole, mut cap_lost_partial) = (0u64, 0u64, 0u64, 0u64);
         let mut cap_lens: Vec<usize> = Vec::new();
         for (i, r) in rows.iter().enumerate() {
             for (sign, b) in [(1.0, row_up[i]), (-1.0, -row_lo[i])] {
@@ -529,20 +517,15 @@ impl CliqueGraph {
                     whole += 1;
                     whole_lits += k as u64;
                 }
-                let capped = k > ml || pairs > me;
-                if capped {
-                    if k > ml {
-                        cap_lits += 1;
-                    } else {
-                        cap_edges += 1;
-                    }
+                if pairs > me {
+                    cap_edges += 1;
                     cap_lens.push(k);
                     if is_whole {
                         cap_whole += 1;
                         cap_pairs_whole += pairs;
                     } else {
-                        // 今の作り方で入る組は、文字の上限を超えれば 0、辺の上限なら上限まで
-                        cap_lost_partial += pairs - if k > ml { 0 } else { me };
+                        // 今の作り方で入る組は、辺の上限まで
+                        cap_lost_partial += pairs - me;
                     }
                 }
             }
@@ -550,7 +533,7 @@ impl CliqueGraph {
         cap_lens.sort_unstable_by(|a, b| b.cmp(a));
         let top: Vec<String> = cap_lens.iter().take(8).map(|l| l.to_string()).collect();
         format!(
-            "\"sides\":{sides},\"row_pairs\":{pairs_total},\"tab_lits\":{tab_lits},\"tab_cliques\":{tab_cliques},\"whole\":{whole},\"whole_lits\":{whole_lits},\"cap_lits\":{cap_lits},\"cap_edges\":{cap_edges},\"cap_whole\":{cap_whole},\"cap_pairs_whole\":{cap_pairs_whole},\"cap_lost_partial\":{cap_lost_partial},\"cap_len_sum\":{},\"cap_len_top\":[{}]",
+            "\"sides\":{sides},\"row_pairs\":{pairs_total},\"tab_lits\":{tab_lits},\"tab_cliques\":{tab_cliques},\"whole\":{whole},\"whole_lits\":{whole_lits},\"cap_edges\":{cap_edges},\"cap_whole\":{cap_whole},\"cap_pairs_whole\":{cap_pairs_whole},\"cap_lost_partial\":{cap_lost_partial},\"cap_len_sum\":{},\"cap_len_top\":[{}]",
             cap_lens.iter().sum::<usize>(),
             top.join(",")
         )

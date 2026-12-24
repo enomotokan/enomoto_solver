@@ -7415,87 +7415,30 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
             }
         }
     }
-    // `ENOMOTO_MIP_ORBPP` (既定で使う。`=0` で切る。analysis/vsscip_slow_20261118/g1、小さいものは下の cond): 成分ごとに扱いを選ぶ。全ての行がパッキング・分割の行に
-    // 含まれ、行が 3 行以上の 0-1 のオービトープだけを静的に扱い (根で x_{i,c} = 0 (c > i) を固定し、木では全ての行を固定の順で使う)、
-    // ほかは動的なまま (van Doornmalen・Hojny の 5.1 節 (c)、SCIP の orbitope_pp)。オービトープどうしは列が交わらないので、成分ごとに
-    // 違う規則の代表を残してよい (群が直積に分かれる)。graph20-20-1rand で SCIP は usesymmetry=0 だと解けず、静的な固定で 2183 列が 340 列になる
-    if !static_orbitope && env_def!("ENOMOTO_MIP_ORBPP", "cond").is_some() {
-        let min_rows = tunable!("ENOMOTO_T_MIP_ORBPP_MIN_ROWS", crate::noconst_pre::or(crate::noconst_pre::Np::OrbR, 1, 3usize), usize);
-        // 列 (入れ替える組) の数の下限。列の少ないオービトープを静的にすると、固定は少ないのに動的な固定の柔らかさを失う
-        // (neos-911970: 35x3 が 6 つと 35x6 が 1 つで 33 列の固定、P で 1.74 倍遅い。graph20-20-1rand は 37x37)。P・T・M の 106 問で ORBPP が
-        // 働くのは 3・6 列 (neos-911970・misc07) と 37 列 (graph20) だけなので、間の 10 にする (analysis/vsscip_slow_20261118/g1/scan.txt)
-        let min_cols = tunable!("ENOMOTO_T_MIP_ORBPP_MIN_COLS", crate::noconst_pre::or(crate::noconst_pre::Np::OrbC, usize::MAX, 10usize), usize);
-        for o in orbs.iter_mut() {
-            let binary = o.vars.iter().flatten().all(|&j| prob.is_int[j] && prob.col_lo[j] >= 0.0 && prob.col_up[j] <= 1.0);
-            // パッキング・分割の行に含まれる行だけのオービトープ (行の部分集合でも列の入れ替えは対称性。`ORBITOPE_STATIC` と同じく過半のときだけ)
-            let rows: Vec<usize> = (0..o.vars.len()).filter(|&i| o.row_packing[i]).collect();
-            if !o.local && 2 * rows.len() >= o.vars.len() && binary {
-                crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::ORBPP_MIN_ROWS, rows.len() as f64, min_rows as f64);
-                crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::ORBPP_MIN_COLS, o.vars[0].len() as f64, min_cols as f64);
-            }
-            if o.local || 2 * rows.len() < o.vars.len() || rows.len() < min_rows || o.vars[0].len() < min_cols || !binary {
-                continue;
-            }
-            let swaps = std::mem::take(&mut o.swaps);
-            *o = o.sub_rows(&rows);
-            o.swaps = swaps;
-            o.static_pp = true;
-            for (i, line) in o.vars.iter().enumerate() {
-                for (c, &j) in line.iter().enumerate() {
-                    if c > i && prob.col_up[j] > 0.0 {
-                        prob.col_up[j] = 0.0;
-                        static_fix += 1;
-                    }
-                }
-            }
-        }
-        if orbs.iter().any(|o| o.static_pp) {
-            // 静的な固定で対称性を崩したので、根のカットの対称な像 (`ENOMOTO_MIP_SYM_CUTS`) は使えない
-            SYM_CUT_GENS.with(|t| *t.borrow_mut() = None);
-        }
-        if verbose {
-            let k = orbs.iter().filter(|o| o.static_pp).count();
-            eprintln!("MIP: symmetry: ORBPP {k} of {} orbitopes static (packing, >= {min_rows} rows, >= {min_cols} columns), fixed {static_fix} columns to 0", orbs.len());
-        }
-    }
     if verbose && static_fix > 0 {
         eprintln!("MIP: symmetry: packing orbitopes fixed {static_fix} columns to 0");
     }
-    // `ENOMOTO_MIP_ORBPP_REPROBE` (2026-11-19 から既定で使う。`=0` で使わない。analysis/scipslow_20261119 の 4・6・7 節): 静的なオービトープの固定の後に、
-    // 行の伝播・オービトープの固定・プロービング (固定だけ) を繰り返し、冗長になった行を外す ([`orbpp_reprobe`])。graph20-20-1rand (4 スレッド・種 1〜5) で
-    // 44.0 → 7.2 秒。静的なオービトープ (ORBPP) が働かない問題では何もしない
-    if static_fix > 0 && orbs.iter().any(|o| o.static_pp) && env_def!("ENOMOTO_MIP_ORBPP_REPROBE", "1").is_some() {
-        let t0 = std::time::Instant::now();
-        let st = orbpp_reprobe(&mut prob, &orbs);
-        if verbose {
-            eprintln!(
-                "MIP: symmetry: ORBPP_REPROBE: {} rounds, fixed by propagation {}, by the orbitopes {}, by probing {}, free binaries {} -> {}, redundant rows dropped {} ({:.2}s)",
-                st[0] % 1000, st[1], st[2], st[3], st[4], st[5], st[0] / 1000, t0.elapsed().as_secs_f64()
-            );
-        }
-    }
-    // `ENOMOTO_MIP_ORBPP` の既定 (未設定・`=cond`、2026-11-21 から既定。analysis/orbpp_20261121): 上の扱い (MIN_COLS 列以上だけ静的) の後に、列が MIN_COLS 未満で
-    // 静的の条件 (0-1・局所でない・パッキング/分割の行が過半かつ MIN_ROWS 行以上) を満たすオービトープを写しの問題で静的に固定し、REPROBE をかける。
-    // 比べのために、静的にしない写し (既定の問題そのものの写し) にも同じ REPROBE をかける (前の REPROBE が回数・手間の上限で残した固定や、オービトープに
-    // よらない伝播・プロービングの固定を差し引くため)。静的にした写しで固定され、静的にしない写しでは固定されない列 (静的固定そのものは除く) が
-    // 1 列でもあればその写しを採り、0 なら写しを捨てて上の扱いのままの問題・オービトープ (動的) に戻す。`=1` (など cond 以外の値) で以前の既定
-    // (MIN_COLS 列以上だけ静的、小さいものは動的)、`=0` で ORBPP を全て使わない。P (60 秒・種 1〜3) 0.997 [0.987, 1.008]・M (600 秒) 0.998 [0.973, 1.023]
-    // 閾値は置かない (固定が増えるか否か)。neos-911970 (固定 0、遅くなる) と misc07 (45 列、2.3 倍速い) を分ける
-    if !static_orbitope && env_def!("ENOMOTO_MIP_ORBPP", "cond") == Some("cond") && env_def!("ENOMOTO_MIP_ORBPP_REPROBE", "1").is_some() {
-        let min_rows = tunable!("ENOMOTO_T_MIP_ORBPP_MIN_ROWS", crate::noconst_pre::or(crate::noconst_pre::Np::OrbR, 1, 3usize), usize);
-        let min_cols = tunable!("ENOMOTO_T_MIP_ORBPP_MIN_COLS", crate::noconst_pre::or(crate::noconst_pre::Np::OrbC, usize::MAX, 10usize), usize);
+    // `ENOMOTO_MIP_ORBPP` (既定で使う。`=0` で切る。analysis/vsscip_slow_20261118/g1・analysis/orbpp_20261121): 成分ごとに扱いを選ぶ。0-1 で局所でなく、
+    // 過半の行がパッキング・分割の行に含まれるオービトープだけを静的に扱い (根で x_{i,c} = 0 (c > i) を固定し、木では全ての行を固定の順で使う)、
+    // ほかは動的なまま (van Doornmalen・Hojny の 5.1 節 (c)、SCIP の orbitope_pp)。オービトープどうしは列が交わらないので、成分ごとに違う規則の代表を
+    // 残してよい (群が直積に分かれる)。静的にするかは写しの問題で決める: 静的に固定した写しに [`orbpp_reprobe`] をかけ、比べのために、静的にしない写しにも
+    // 同じ REPROBE をかける (オービトープによらない伝播・プロービングの固定を差し引くため)。静的にした写しだけで固定された列 (静的固定そのものは除く) が
+    // 1 列でもあればその写しを採り、0 なら捨てて動的に戻す。閾値は置かない。neos-911970 (固定 0、静的にすると遅くなる) と misc07 (45 列、2.3 倍速い)・
+    // graph20-20-1rand (2183 列が約 340 列) を分ける。行の数 (3 以上)・列の数 (10 以上はいつも静的) の下限は 2026-12-24 に消した
+    // (analysis/noconst_20261224 の 8 節)。REPROBE を切れば (`ENOMOTO_MIP_ORBPP_REPROBE=0`) 決められないので動的なまま
+    if !static_orbitope && env_def!("ENOMOTO_MIP_ORBPP", "cond").is_some() && env_def!("ENOMOTO_MIP_ORBPP_REPROBE", "1").is_some() {
         let mut q = prob.clone();
         let mut o2 = orbs.clone();
         let mut add = 0usize;
         let mut sfix = vec![false; q.n];
         let mut k_new = 0usize;
         for o in o2.iter_mut() {
-            if o.static_pp || o.vars[0].len() >= min_cols {
+            if o.static_pp {
                 continue;
             }
             let binary = o.vars.iter().flatten().all(|&j| q.is_int[j] && q.col_lo[j] >= 0.0 && q.col_up[j] <= 1.0);
             let rows: Vec<usize> = (0..o.vars.len()).filter(|&i| o.row_packing[i]).collect();
-            if o.local || 2 * rows.len() < o.vars.len() || rows.len() < min_rows || !binary {
+            if o.local || 2 * rows.len() < o.vars.len() || rows.is_empty() || !binary {
                 continue;
             }
             let swaps = std::mem::take(&mut o.swaps);
@@ -7522,7 +7465,7 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
             let new = (0..q.n).filter(|&j| q.is_int[j] && !sfix[j] && fixed(&q, j) && !fixed(&q0, j)).count();
             if verbose {
                 eprintln!(
-                    "MIP: symmetry: ORBPP cond: {k_new} small orbitopes, static fixed {add}, REPROBE fixed {} (propagation {}, orbitopes {}, probing {}), without them {}, new {new} -> {} ({:.2}s)",
+                    "MIP: symmetry: ORBPP cond: {k_new} orbitopes, static fixed {add}, REPROBE fixed {} (propagation {}, orbitopes {}, probing {}), without them {}, new {new} -> {} ({:.2}s)",
                     st[1] + st[2] + st[3],
                     st[1],
                     st[2],
@@ -7763,7 +7706,7 @@ pub(super) fn with_presolve_deadline<R>(deadline: Option<std::time::Instant>, f:
 /// (衝突グラフ = 行から作る組 + プロービングの含意 [`MipProblem::conflict_edges`]) 文字を行に加える。加えた文字どうしも
 /// 衝突するものだけ足すので、行は大きなクリークのままで整数解は変わらず、LP の緩和だけが締まる。
 /// 等式の行 (文字の和 = 1) では、すべての文字と衝突する文字は偽に固定できる (`ENOMOTO_MIP_CLIQUE_EXTEND_FIX`)。
-/// 1 行に加える文字は `ENOMOTO_T_MIP_CLIQUE_EXTEND_MAX` 個まで (既定 1000)。拡張でまったく同じになった行は 1 本にする。
+/// 加える文字の数は、全体の上限 ([`clqext_cap_on`]) だけで抑える。拡張でまったく同じになった行は 1 本にする。
 /// 試作 `ENOMOTO_MIP_CLQEXT_KNAP` (WINWHY、既定では使わない。analysis/winwhy_20261111.md) を使うか。
 fn clqext_knap_on() -> bool {
     env_str!("ENOMOTO_MIP_CLQEXT_KNAP").is_some()
@@ -7932,7 +7875,7 @@ fn clqext_cap_on() -> bool {
 }
 
 /// `ENOMOTO_MIP_CLQEXT_ROWS` (**2026-12-20 に利用者の判断で既定化**、`=0`・`off` で前の形。analysis/lpstrong_20261218 の 8〜10 節): クリーク行の拡張 ([`extend_clique_rows`]) の衝突グラフで、
-/// 1 行から作る辺の上限 (`clique::MAX_ROW_LITS`・`MAX_ROW_EDGES`) にかかる行のうち行全体が clique の行を、辺にせず行の形で持ち、
+/// 1 行から作る辺の上限 (`clique::MAX_ROW_EDGES`) にかかる行のうち行全体が clique の行を、辺にせず行の形で持ち、
 /// 候補の集めと隣接の判定に入れる (HiGHS のクリーク表は行の clique を clique のまま持つ)。既定では上限を越えた分の辺が落ち、
 /// nursesched-sprint02 (336 列の集合分割の行、5.6 万組) では拡張が極大にならず、根の LP が HiGHS の前処理の後の LP より低かった
 /// 既定化の根拠 (README §9・§10): 240 問 × 種 1・600 秒で 1T は解けた数 104 → 104・秒の比 1.002、4T は 120 → 123・0.974、誤答・crash 0。
@@ -7979,7 +7922,6 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
     let skip_fixed0 = rows_first.is_some();
     let g_rows = (rows_first.is_some_and(|v| v != "fix0") && !prob.conflict_edges.is_empty())
         .then(|| clique::CliqueGraph::build_with(n, &prob.rows, &prob.row_lo, &prob.row_up, &binary, &prob.col_lo, &prob.col_up, &[]));
-    let max_add = tunable!("ENOMOTO_T_MIP_CLIQUE_EXTEND_MAX", crate::noconst_pre::or(crate::noconst_pre::Np::ClqExt, usize::MAX, 1000usize), usize);
     // `ENOMOTO_MIP_CLQEXT_CAP` ([`clqext_cap_on`]): 足す文字の数の全体の上限 = 拡張の前のモデルの非零の数 (HiGHS の `maxNewEntries`)
     let add_cap = if clqext_cap_on() { prob.rows.iter().map(|r| r.len()).sum::<usize>() } else { usize::MAX };
     let mut capped = false;
@@ -8068,9 +8010,6 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
         if let Some(g0) = &g_rows {
             let &l0 = lits.iter().min_by_key(|&&x| g0.neighbors(x).len()).unwrap();
             for &c in g0.neighbors(l0) {
-                if add.len() >= max_add {
-                    break;
-                }
                 let jc = (c / 2) as usize;
                 if in_row.contains(&jc) || col_lo[jc] == col_up[jc] {
                     continue;
@@ -8138,7 +8077,7 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
             // 足した文字と隣接し、足した文字と列の違う候補だけが残るように、足すたびに残りの候補を絞る
             // (候補ごとに足した文字の全部と照らすのと同じ。ns1760995 では照らしが 39 億回で、拡張の秒の大半だった)
             let mut k = 0;
-            while k < v.len() && k < max_add {
+            while k < v.len() {
                 let c = v[k];
                 g.retain_adjacent_rows_from(c, &mut v, k + 1, |d| d / 2 != c / 2, crow_mk);
                 k += 1;
@@ -8150,9 +8089,6 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
             add.extend(v);
         }
         for &c in if use_pre { &[][..] } else { cand_sorted.as_deref().unwrap_or(nb0) } {
-            if add.len() >= max_add {
-                break;
-            }
             let jc = (c / 2) as usize;
             if in_row.contains(&jc) || col_lo[jc] == col_up[jc] {
                 continue;
@@ -8161,7 +8097,6 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
                 add.push(c);
             }
         }
-        crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::CLIQUE_EXTEND_MAX, add.len() as f64, max_add as f64);
         if !eq {
             let mut all: Vec<u32> = lits.iter().chain(&add).copied().collect();
             all.sort_unstable();
@@ -11496,7 +11431,7 @@ pub(crate) fn clqtab_census(prob: &MipProblem, tag: &str) {
         }
     }
     eprintln!(
-        "CLQTAB {{\"at\":\"{tag}\",\"n_bin\":{},\"edges_full\":{},\"edges_rows\":{},\"build_full_s\":{t_full:.2},\"build_rows_s\":{t_rows:.2},\"adj_mb\":{:.1},\"rows_over_lits\":{},\"pairs_over_lits\":{},\"rows_over_edges\":{},\"pairs_over_edges\":{},\"row_pairs_total\":{},\"impl_pairs\":{n_imp},\"impl_not_rows\":{n_rest},\"impl_cliques\":{n_cl},\"impl_clique_lits\":{n_lits},\"impl_clique_max\":{max_cl},\"cover_s\":{:.2},\"cover_timeout\":{timed_out}}}",
+        "CLQTAB {{\"at\":\"{tag}\",\"n_bin\":{},\"edges_full\":{},\"edges_rows\":{},\"build_full_s\":{t_full:.2},\"build_rows_s\":{t_rows:.2},\"adj_mb\":{:.1},\"rows_over_edges\":{},\"pairs_over_edges\":{},\"row_pairs_total\":{},\"impl_pairs\":{n_imp},\"impl_not_rows\":{n_rest},\"impl_cliques\":{n_cl},\"impl_clique_lits\":{n_lits},\"impl_clique_max\":{max_cl},\"cover_s\":{:.2},\"cover_timeout\":{timed_out}}}",
         binary.iter().filter(|&&b| b).count(),
         g.num_edges(),
         g0.num_edges(),
@@ -11504,8 +11439,6 @@ pub(crate) fn clqtab_census(prob: &MipProblem, tag: &str) {
         cap[0],
         cap[1],
         cap[2],
-        cap[3],
-        cap[4],
         t2.elapsed().as_secs_f64()
     );
 }

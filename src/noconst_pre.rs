@@ -18,27 +18,20 @@ items! {
     DStk "dstk",        // 二項等式の消去を空振りで止めない (`DOUBLETON_STRIKES`)
     PStk "pstk",        // 平行な列を空振りで止めない (`PARALLELCOLS_STRIKES`)
     EqR "eqr",          // 等式行の伝播の外側ラウンドの上限なし (`EQPROP_ROUNDS`)
-    ClqLit "clqlit",    // 衝突グラフの 1 行の文字数の上限なし (`CLQ_ROW_LITS`)
     ClqEdge "clqedge",  // 衝突グラフの 1 行の辺の数の上限なし (`CLQ_ROW_EDGES`)
-    ClqExt "clqext",    // クリーク行の拡張の 1 行の文字数の上限なし (`CLIQUE_EXTEND_MAX`)
     PEqR "peqr",        // 同値な列の代入のかけ直しの回数の上限なし (`PROBE_EQUIV_ROUNDS`)
     PWork "pwork",      // サブ MIP のプロービングの「非零の 20 倍」の上限なし (`PROBE_WORK_SUB`。手間の時計の上限は残る)
     LRow0 "lrow0",      // 不等式行の列シングルトンを行の数によらず使わない (`LARGE_PRESOLVE_MIN_ROWS`)
     LRow1 "lrow1",      // 同、行の数によらず使う
     ForcEq "forceq",    // 強制行から作る 2 項等式の行の長さの上限なし (`FORCEQ_MAXLEN`)
-    OrbR "orbr",        // 静的なオービトープの行の数の下限なし (`ORBPP_MIN_ROWS`)
-    OrbC "orbc",        // 静的にするかを列の数で決めず、どれも写しでの固定の増えで決める (`ORBPP_MIN_COLS`)
     RepW "repw",        // 静的なオービトープの後のプロービングの手間の上限なし (`ORBPP_REPROBE_WORK`)
     PrrMax "prrmax",    // プロービングの後のかけ直しの回数の上限なし (`PROBE_REPRESOLVE_MAX`)
     FoldOne "foldone",  // 縮みが少しでもあれば畳む (`FOLD_MAX_RATIO` 0.95 → 1 − ε。ちょうど 1.0 だと何も縮まない畳みも通る)
     // B4 (解探し)
     S3Gap "s3gap",      // 小さい間隙で根の重い解探しを省く門なし (`S3GAP`)
-    RmGap "rmgap",      // RENS のやり直しの間隙の門なし (`RENS_MORE_NODES_GAP`)
     RmMult "rmmult",    // RENS のやり直しのノードの上限なし (`RENS_MORE_NODES_MULT`。時間の枠は残る)
-    RinsF "rinsf",      // RINS の足しの一致の割合の下限なし (`RINS_FILL_MIN`)
     RensF "rensf",      // RENS の固定率の下限なし (`RENS_OLD_FILL`)
     NrLow "nrlow",      // 暫定解なしの RENS のやり直しの目標の下限なし (`NOINC_RENS_LOW`)
-    SfNb "sfnb",        // SUBFIX の戻りの回数の上限なし (`SUBFIX_NBACK`。同じ失敗の繰り返しで止める)
     SfRetry "sfretry",  // SUBFIX のやり直しの目標の下限なし (`SUBFIX_RETRY_MIN`)
     RLurk "rlurk",      // 根の被約費用のサブ MIP の候補の割合の下限なし (`RRC_LURK`)
     ToPass "topass",    // 2 列の入れ替えの巡の上限なし (`TWOOPT_PASSES`)
@@ -53,7 +46,6 @@ items! {
     OpT "opt",          // OBJPROBE の乱択丸めの時間の上限なし (`OBJPROBE_RR_TIME_FRAC`)
     Gap1R "gap1r",      // 間隙 1 のプロービングの回りの上限なし (`GAP1_PROBE_ROUNDS`。固定が出なくなれば終わる)
     RopMin "ropmin",    // 根の目的のプロービングの候補の数の下限なし (`ROOT_OBJ_PROBE_MIN_CANDS`)
-    RopPass "roppass",  // 同、回りの数の上限なし (`ROOT_OBJ_PROBE_PASSES`。固定が出なくなれば終わる)
     FpIt "fpit",        // Feasibility Pump の回数 100 の上限なし (LP の反復の予算と循環の検査は残る)
     Fp3 "fp3",          // Feasibility Pump の第 3 段の 10 秒の上限なし (残り時間の 1 割は残る)
     // B6 (removable.md 6 節: 根拠の記録がなかった値。analysis/removeC_20261224)
@@ -81,11 +73,12 @@ items! {
     RstExp "rstexp",    // 裏のカットの再スタートの見込みを ROOTRESTART2 の式で決める (`restart_expected` の 0.01、4T だけ)
 }
 
-/// 束の中身 (P58 1T 種 3・4 で値を絞った後の形、analysis/noconst_20261224/README.md §5・§6)。道筋を変えないと見た値だけを入れる。
-/// 抜いた値の理由は README §2。`clqedge` は記憶の暴走止めとして残す (`clqlit` と同時になくすと nw04 で 14 GB に膨らむ)。
+/// 束の中身 (P58 1T 種 3・4 で値を絞った後の形、analysis/noconst_20261224/README.md §5〜§8)。害の見えていない、秒をまだ測っていない値だけを入れる
+/// (どこでも道筋の変わらなかった 8 値は 2026-12-24 に消した)。
+/// 抜いた値の理由は README §2。`clqedge` は記憶の暴走止めとして残す (なくすと nw04 で 14 GB に膨らむ)。
 /// `lrow0`・`lrow1` は MIP の前処理では通らず LP 単独と FJ だけに効くので入れない
-const B3: &[&str] = &["pstk", "clqlit", "clqext", "peqr", "pwork", "forceq", "orbr", "orbc", "repw", "prrmax"];
-const B4: &[&str] = &["rmgap", "rmmult", "rinsf", "nrlow", "sfnb", "topass", "wcro", "wcrrc", "lmr", "alns", "opt", "roppass", "fp3"];
+const B3: &[&str] = &["pstk", "peqr", "forceq"];
+const B4: &[&str] = &["nrlow", "topass", "wcro", "lmr", "alns", "fp3"];
 const B6: &[&str] = &["fjtot", "lmrow", "lmdep", "lmsp", "sfch", "sfstep", "sf16", "alpha1", "lnsmin", "tocand", "ph2par", "rstnnz", "rstmax", "rlurk"];
 const B7: &[&str] = &["hmu", "htrig", "spawn", "hpat"];
 const B9: &[&str] = &["rstexp"];
