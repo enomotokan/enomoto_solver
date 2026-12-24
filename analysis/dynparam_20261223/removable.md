@@ -86,7 +86,7 @@
 | G5 `LIFTSPP_ROWLEN` | pre | — | P2 (持ち上げたカットの使われた率) | 変わる | — | sweep_pre.md 6 節: 主 12 問だけ通り half 7.9% (11 問)、成果は未測 |
 | G5 `FOLD_MAX_RATIO` | pre | — | P2 | 変わる | — | 同: 当たり 70% (55 問)、half 27% |
 | G5 `SUBMIP_NODES_ROOT`・`_TREE` | pre | — | P2 (サブ MIP を成果で止める OUTCOME に含める) | 変わる | — | 同: 当たり 8 問・6 問 |
-| G5 `PRE1T_FJ` | pre | — | P2 (STAGEEFF の FJ の配分) | 変わる | — | 同: 64 回中 54 回で窓の内に解、当たり 10 問 |
+| G5 `PRE1T_FJ` (`ENOMOTO_T_MIP_PRE1T_FJ_MAX` 5.0 秒の窓) | pre | 5.0 | 残す (2026-12-24、CONFLEVELS) | 変わる | 「それまでの前処理の手間と同じだけ」の窓に替える形では外せない: P58 + coll2017 (1T 種 1) で段が回った 106 問のうち解あり 89 件の 49 件を失う (前処理が 0.1 秒以下の小さい問題が多い)。減るのは解の出ない 17 問の合計 26.2 → 10.2 CPU 秒だけ。机上の数えで、違反の減り方で止める形などは未試験 (analysis/tickscan_20261224/README.md 2 節・pre1t_ana.py) | 同: 64 回中 54 回で窓の内に解、当たり 10 問 |
 | G6 `TREE_SYNC_EVERY`・`TREE_PC_SYNC` (4T) | branch | 64・16 | P2 (同期の手間 ÷ 受け取った擬似費用・節で変わった分枝) | 変わる | — | sweep_branch.md 4T: half 92.8%/68.1% (26〜27 問)。4T だけで方針により後回し |
 | G6 `TREE_SHARE_PROOF_USES` (4T) | branch | 3 | P2 (CLAUSELEN の使われた回数) | 変わる | — | 同: 70.6%・56.8% (26 問) |
 | G6 `TREE_BALANCE_EVERY`・`_Q` (4T) | branch | 32・0.2 | P2 | 変わる | — | 同: 10% 以上 14 問・18 問 |
