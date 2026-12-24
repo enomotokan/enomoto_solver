@@ -1,0 +1,54 @@
+MIP maritime-jg3d9 has 126621 rows; 92261 cols; 627969 nonzeros; 36960 integer variables (36960 binary)
+Coefficient ranges:
+  Matrix  [1e-01, 5e+03]
+  Cost    [1e+00, 1e+00]
+  Cost    [1e-01, 5e+03] (effective)
+  Bound   [2e+02, 1e+03] (continuous)
+  Bound   [1e+00, 1e+00] (non-continuous)
+  RHS     [1e+00, 2e+03]
+Presolving model
+126621 rows, 92261 cols, 627969 nonzeros 0s
+13753 rows, 10173 cols, 125428 nonzeros 0s
+9081 rows, 6745 cols, 112798 nonzeros 6s
+7371 rows, 6070 cols, 82844 nonzeros 6s
+5371 rows, 4496 cols, 25077 nonzeros 7s
+4296 rows, 3574 cols, 21611 nonzeros 7s
+4213 rows, 3512 cols, 21344 nonzeros 8s
+Presolve reductions: rows 4213(-122408); columns 3512(-88749); nonzeros 21344(-606625) 
+
+Solving MIP model with:
+   4213 rows
+   3512 cols (1527 binary, 0 integer, 262 implied int., 1723 continuous, 0 domain fixed)
+   21344 nonzeros
+   Thread count: 4 available cores, 4 logical processors, using up to 4 workers across 4 threads.
+
+Src: B => Branching; C => Central rounding; F => Feasibility pump; H => Heuristic;
+     I => Shifting; J => Feasibility jump; L => Sub-MIP; P => Empty MIP; R => Randomized rounding;
+     S => Solve LP; T => Evaluate node; U => Unbounded; X => User solution; Y => HiGHS solution;
+     Z => ZI Round; l => Trivial lower; p => Trivial point; u => Trivial upper; z => Trivial zero
+
+        Nodes      |    B&B Tree     |            Objective Bounds              |  Dynamic Constraints |       Work      
+Src  Proc. InQueue |  Leaves   Expl. | BestBound       BestSol              Gap |   Cuts   InLp Confl. | LpIters     Time
+
+         0       0         0   0.00%   -38003          inf                  inf        0      0      0         0     8.3s
+         1       0         1 100.00%   inf             inf                  inf        0      0      0      3124     8.5s
+
+Solving report
+  Model             maritime-jg3d9
+  Status            Infeasible
+  Primal bound      inf
+  Dual bound        inf
+  Gap               inf
+  P-D integral      8.47
+  Solution status   -
+  Timing            8.48
+                    8.23 (Presolve)
+                    0.25 (Solve)
+                    0.00 (Postsolve)
+  Max sub-MIP depth 0
+  Nodes             1
+  Repair LPs        0
+  LP iterations     3124
+                    0 (strong br.)
+                    0 (separation)
+                    0 (heuristics)
