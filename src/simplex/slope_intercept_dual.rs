@@ -9813,14 +9813,14 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
             // `NotSolved` になっていた (費用が 7e4 程度より小さい列では従来と同じ `TOL`)
             let polish_dual_tol = tunable!("ENOMOTO_POLISH_DUAL_TOL", TOL, f64);
             let round_k = tunable!("ENOMOTO_T_POLISH_DUAL_ROUND_K", 64.0, f64) * f64::EPSILON;
-            // 試作 `ENOMOTO_T_DUAL_TOL_NOISE=<倍数 k>` (既定 0 で切、analysis/shiftreg_20261223): 基底の列の被約費用 (真の値は 0) の残差
+            // `ENOMOTO_T_DUAL_TOL_NOISE=<倍数 k>` (既定 16、`=0` で前の既定。analysis/shiftreg_20261223): 基底の列の被約費用 (真の値は 0) の残差
             // `r = c_B - B^T y` の最大を丸めの雑音の大きさとし、双対の許容を max(TOL, k max|r|) にする (雑音のない問題では TOL のまま)。
-            // 費用の尺度の大きい問題 (shiftreg2-7 の罰則 1e6) で、雑音の列を双対実行不能と数えて主単体法への引き継ぎを繰り返すのを防ぐ
-            let noise_k = tunable!("ENOMOTO_T_DUAL_TOL_NOISE", 0.0f64, f64);
-            // 試作 `ENOMOTO_T_DUAL_TOL_NOISE_PARTS` (既定 `dpr` = 全部、切り分け用): 雑音の許容を使う所。`d` 仕上げの双対の許容 (と緩めた受け入れ・gap の確かめ)、
-            // `p` 主単体法へ渡すときの入る列の価格の許容、`r` 範囲の確かめの反転の雑音の線 (analysis/shiftreg_20261223 の 11 節)
-            let noise_parts = env_str!("ENOMOTO_T_DUAL_TOL_NOISE_PARTS").unwrap_or("dpr");
-            let (noise_d, noise_p, noise_r) = (noise_parts.contains('d'), noise_parts.contains('p'), noise_parts.contains('r'));
+            // 費用の尺度の大きい問題 (shiftreg2-7 の罰則 1e6) で、雑音の列を双対実行不能と数えて主単体法への引き継ぎを繰り返すのを防ぐ。
+            // 同じ雑音の許容を、仕上げの双対の許容 (緩めた受け入れと gap の確かめ)・主単体法へ渡すときの入る列の価格の許容・範囲の確かめの反転の
+            // 雑音の線の 3 か所で使う (どれを外しても下の得のどれかが消える。README の 11 節)。
+            // 既定化 (利用者の承認 2026-12-24): P58 の (秒+10) の比 1T 種 3 0.989・4T 種 1・2 0.994、mzzv42z 0.71、dfl001 は時間切れ → 1.5 秒、
+            // shiftreg2-7 は根の LP が解けない → 2 秒
+            let noise_k = tunable!("ENOMOTO_T_DUAL_TOL_NOISE", 16.0f64, f64);
             let mut noise_tol = if noise_k > 0.0 {
                 let r = basis.iter().fold(0.0f64, |a, &bv| a.max(true_d[bv].abs()));
                 noise_k * r
@@ -9830,8 +9830,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
             // 緩めた許容でだけ最適と受け入れる点 (緩める前の許容では双対実行不能な列がある) は、c·x と真の LP の値の差の上限
             // ([`noise_accept_gap`]: 乗数 y からのラグランジュの下界との差。無限の境界の列は行からの含意の上下限、乗数を (1 - θ) 倍した値も試す)
             // が有限で TOL max(1, |c·x|) 以下のときだけ受け入れる。そうでなければ緩めるのをやめて今までの道 (緩める前の許容) に戻す
-            // (`d` を使わない形では仕上げの双対の許容を緩めないので、緩めた受け入れはない)
-            if noise_tol > 0.0 && noise_d {
+            if noise_tol > 0.0 {
                 let strict = |j: usize| polish_dual_tol.max(round_k * d_mag[j]);
                 let bad_at = |j: usize, tol: f64| -> bool {
                     if tunable!("ENOMOTO_POLISH_DUAL_KEEP_FIXED", 0u8, u8) == 0 && std.lb[j] == std.ub[j] {
@@ -9874,8 +9873,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
                 }
             }
             let noise_tol = noise_tol;
-            let noise_tol_d = if noise_d { noise_tol } else { 0.0 };
-            let dual_tol = |j: usize| polish_dual_tol.max(round_k * d_mag[j]).max(noise_tol_d);
+            let dual_tol = |j: usize| polish_dual_tol.max(round_k * d_mag[j]).max(noise_tol);
             let exclude_fixed = tunable!("ENOMOTO_POLISH_DUAL_KEEP_FIXED", 0u8, u8) == 0;
             let is_dual_bad = |j: usize| -> bool {
                 if exclude_fixed && std.lb[j] == std.ub[j] {
@@ -9991,7 +9989,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
                         return 0.0;
                     }
                     // `ENOMOTO_T_DUAL_TOL_NOISE` が入なら、雑音の線も同じ雑音の許容 (`noise_tol`) で下から抑える (雑音の列を反転しない)
-                    let noise = (round_k * d_mag[j]).max(if noise_r { noise_tol } else { 0.0 });
+                    let noise = (round_k * d_mag[j]).max(noise_tol);
                     match nb_status[j] {
                         Some(NbStatus::Lower) if true_d[j] < -noise => -true_d[j] * (hi - lo),
                         Some(NbStatus::Upper) if true_d[j] > noise => true_d[j] * (hi - lo),
@@ -10172,7 +10170,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
             // 主単体法のピボットでも DSE 重みを更新する (以前は主ループの出口の重みをそのまま引き継いでいた)
             let status = if tunable!("ENOMOTO_HANDOFF_INCREMENTAL", 1u8, u8) != 0 {
                 // `ENOMOTO_T_DUAL_TOL_NOISE`: 引き継ぎの主単体法の入る列の許容も同じ雑音の許容で下から抑える (引き継ぎの間だけ)
-                let prev = super::PRIMAL_PRICE_TOL_NOISE.with(|c| c.replace(if noise_p { noise_tol } else { 0.0 }));
+                let prev = super::PRIMAL_PRICE_TOL_NOISE.with(|c| c.replace(noise_tol));
                 let r = super::run_phase2_incremental(std, &mut t, &mut lu, &mut stall, dse.as_deref_mut());
                 super::PRIMAL_PRICE_TOL_NOISE.with(|c| c.set(prev));
                 r
@@ -11077,7 +11075,7 @@ fn noise_accept_count(cols: u64, gap: f64, obj: f64, ok: bool) {
     }
 }
 
-/// 試作 `ENOMOTO_T_DUAL_TOL_NOISE` の受け入れの確かめ: 主の点 `x` (A x = b の上) と乗数 `y` (被約費用 `d = c - A^T y`) について、
+/// `ENOMOTO_T_DUAL_TOL_NOISE` (既定 16) の受け入れの確かめ: 主の点 `x` (A x = b の上) と乗数 `y` (被約費用 `d = c - A^T y`) について、
 /// c·x と、乗数 (1 - θ) y からのラグランジュの下界 L = b·y' + Σ_j min_{l_j <= x_j <= u_j} d'_j x_j の差の上限
 /// Σ_j (d'_j x_j - min d'_j x_j) + Σ_i |y'_i| |(A x - b)_i| (d' = (1 - θ) d + θ c、θ = 0, 1e-12, 1e-10, 1e-8, 1e-6 の最小)。
 /// 無限の境界の向きに d' が掛かる列は、行 (A x = b) とほかの列の有限の上下限からの含意の上下限 (相対・絶対 1e-9 で外へ広げる) を使い、
@@ -11190,7 +11188,7 @@ pub(crate) fn handoff_report() -> String {
 
 
 thread_local! {
-    /// 試作 `ENOMOTO_T_DUAL_TOL_NOISE`: このスレッドの直近の求解の仕上げが緩めた許容で受け入れたときの差の上限 ([`noise_accept_gap`])
+    /// `ENOMOTO_T_DUAL_TOL_NOISE` (既定 16): このスレッドの直近の求解の仕上げが緩めた許容で受け入れたときの差の上限 ([`noise_accept_gap`])
     static POLISH_GAP: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
 }
 
