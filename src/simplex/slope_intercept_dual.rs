@@ -4734,8 +4734,9 @@ pub(crate) fn memlp_check() -> bool {
 /// 求解をまたいで持ち、前に作ったときの境界と違う列だけを直す ([`ColTables::take`])。
 struct ColTables {
     n_orig: usize,
-    /// 表を作ったときの境界 (列ごとの (下限, 上限))
-    bounds: Vec<(f64, f64)>,
+    /// 表を作ったときの境界
+    lb: Vec<f64>,
+    ub: Vec<f64>,
     /// 列ごとの [`delta_of`] (スラックは `MSide::None`)
     delta: std::rc::Rc<Vec<MSide>>,
     /// 元問題の境界 ([`ColCache::build`])
@@ -4779,14 +4780,13 @@ impl ColTables {
             zb.width.push(b[2]);
             inf.push(b[2].is_none());
         }
-        let bounds = std.lb[..n].iter().zip(&std.ub[..n]).map(|(&l, &u)| (l, u)).collect();
-        ColTables { n_orig, bounds, delta: delta.into(), orig: orig.into(), zero_b: zb.into(), zero_b_width_inf: inf.into() }
+        ColTables { n_orig, lb: std.lb[..n].to_vec(), ub: std.ub[..n].to_vec(), delta: delta.into(), orig: orig.into(), zero_b: zb.into(), zero_b_width_inf: inf.into() }
     }
 
     /// 持っている表を今の境界に合わせる。大きさが違うか、前の求解がまだ表を使っていれば偽 (作り直す)。
     fn refresh(&mut self, std: &StdForm, n_orig: usize) -> bool {
         use std::rc::Rc;
-        if self.n_orig != n_orig || self.bounds.len() != std.n_total {
+        if self.n_orig != n_orig || self.lb.len() != std.n_total {
             return false;
         }
         let (Some(delta), Some(orig), Some(zb), Some(inf)) =
@@ -4794,16 +4794,28 @@ impl ColTables {
         else {
             return false;
         };
-        for (j, (old, (&l, &u))) in self.bounds.iter_mut().zip(std.lb.iter().zip(&std.ub)).enumerate() {
-            if old.0.to_bits() == l.to_bits() && old.1.to_bits() == u.to_bits() {
+        // 変わる列は少ないので、塊ごとにビットの違いの和を取り (SIMD で比べられる)、違いのある塊だけ列ごとに見る
+        const CHUNK: usize = 16;
+        let diff = |a: &[f64], b: &[f64]| a.iter().zip(b).fold(0u64, |s, (x, y)| s | (x.to_bits() ^ y.to_bits()));
+        let n = std.n_total;
+        let (new_lb, new_ub) = (&std.lb[..n], &std.ub[..n]);
+        for s in (0..n).step_by(CHUNK) {
+            let r = s..(s + CHUNK).min(n);
+            if diff(&self.lb[r.clone()], &new_lb[r.clone()]) | diff(&self.ub[r.clone()], &new_ub[r.clone()]) == 0 {
                 continue;
             }
-            *old = (l, u);
-            let (d, o, b) = Self::column(std, n_orig, j);
-            delta[j] = d;
-            (orig.lower[j], orig.upper[j], orig.width[j]) = (o[0], o[1], o[2]);
-            (zb.lower[j], zb.upper[j], zb.width[j]) = (b[0], b[1], b[2]);
-            inf[j] = b[2].is_none();
+            for j in r {
+                let (l, u) = (new_lb[j], new_ub[j]);
+                if self.lb[j].to_bits() == l.to_bits() && self.ub[j].to_bits() == u.to_bits() {
+                    continue;
+                }
+                (self.lb[j], self.ub[j]) = (l, u);
+                let (d, o, b) = Self::column(std, n_orig, j);
+                delta[j] = d;
+                (orig.lower[j], orig.upper[j], orig.width[j]) = (o[0], o[1], o[2]);
+                (zb.lower[j], zb.upper[j], zb.width[j]) = (b[0], b[1], b[2]);
+                inf[j] = b[2].is_none();
+            }
         }
         true
     }
@@ -5642,9 +5654,10 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
     // BTRAN の合成クロック tick だけを再現する(CLOCK トリガとピボット経路はビット単位で不変)。
     if warm_started && warm_d.len() == n_total && env_str!("ENOMOTO_NO_WARM_D").is_none() {
         // warm start がこの基底・この費用で計算済み (基底列は 0)
-        for j in 0..n_total {
-            d[j] = if basis_pos[j].is_some() { 0.0 } else { warm_d[j] };
+        if memlp_check() {
+            assert!(basis.iter().all(|&j| warm_d[j].to_bits() == 0), "MEMLP CHECK: warm start の被約費用が基底列で 0 でない");
         }
+        d = std::mem::take(&mut warm_d);
     } else if fresh_d_into_zero_y(std, &lu, &basis, &basis_pos, &active_cost, &mut fresh_d_cb, &mut lu_scratch, &mut fresh_d_y, &mut d) {
         if env_str!("ENOMOTO_DEBUG_EXT_ITERS").is_some() {
             eprintln!("DEBUG_EXT: initial fresh_d skipped (c_B = 0)");
