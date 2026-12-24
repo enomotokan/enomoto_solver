@@ -2015,7 +2015,7 @@ pub(super) enum Refined {
 
 /// 試作 `ENOMOTO_T_MIP_FEASABS` の葉の解き直し: 整数を `x` の値に決め、連続列は `x` からのずれ `d` を変数にした LP を解く。行の右辺は
 /// `b - a x` (積と和の誤差を足し戻した 2 倍の精度) になるので、右辺 1e11 の行でも LP の許容が絶対値で効く (反復改良)。3 回まで。
-/// 2 回目からは、行を許容の半分だけ緩めたうえで、ずれと右辺を `k` 倍に拡大して解く (LP の許容は行の係数の大きさで割り引かれるので、
+/// 2 回目からは、行を許容 (丸めの幅を含む) の半分だけ緩めたうえで、ずれと右辺を `k` 倍に拡大して解く (LP の許容は行の係数の大きさで割り引かれるので、
 /// 係数 1e6 の行では拡大しないと 1e-5 の破れが残る)。「実行不能」は 3 回目の答えだけ信じる
 pub(super) fn refine_fixed(p: &MipProblem, x: &[f64]) -> Refined {
     let mut x: Vec<f64> = x.iter().enumerate().map(|(j, &v)| if p.is_int[j] { v.round() } else { v.clamp(p.col_lo[j], p.col_up[j]) }).collect();
@@ -2025,7 +2025,10 @@ pub(super) fn refine_fixed(p: &MipProblem, x: &[f64]) -> Refined {
         at[j] = k;
     }
     for round in 0..3 {
-        let (k, slack) = ([1.0, 1e3, 1e6][round], if round == 0 { 0.0 } else { 0.5 * domain::FEASTOL });
+        let k = [1.0, 1e3, 1e6][round];
+        // 行の緩め: 確かめ (`is_feasible`) の幅「1e-6 + 8ε Σ|a x|」の半分 (右辺 4e14 の行では、倍精度の点の丸めだけで 1 近くずれる。
+        // fuzz_smallcoef 種 405)
+        let slack: Vec<f64> = p.rows.iter().map(|r| if round == 0 { 0.0 } else { 0.5 * (domain::FEASTOL + 8.0 * f64::EPSILON * r.iter().map(|&(j, a)| (a * x[j]).abs()).sum::<f64>()) }).collect();
         // `b - Σ a x` を誤差つきの和で (TwoSum と FMA の積の誤差)
         let resid = |i: usize, b: f64| -> f64 {
             let (mut s, mut e) = (b, 0.0f64);
@@ -2045,7 +2048,10 @@ pub(super) fn refine_fixed(p: &MipProblem, x: &[f64]) -> Refined {
             lo.push(if p.row_lo[i].is_finite() { resid(i, p.row_lo[i]) } else { p.row_lo[i] });
             up.push(if p.row_up[i].is_finite() { resid(i, p.row_up[i]) } else { p.row_up[i] });
             // 連続列のない行は、ここで決まる
-            if !p.rows[i].iter().any(|&(j, a)| a != 0.0 && !p.is_int[j]) && (lo[i] > domain::FEASTOL || up[i] < -domain::FEASTOL) {
+            if !p.rows[i].iter().any(|&(j, a)| a != 0.0 && !p.is_int[j]) && {
+                let w = domain::FEASTOL + 8.0 * f64::EPSILON * p.rows[i].iter().map(|&(j, a)| (a * x[j]).abs()).sum::<f64>();
+                lo[i] > w || up[i] < -w
+            } {
                 return Refined::Infeasible;
             }
         }
@@ -2053,11 +2059,9 @@ pub(super) fn refine_fixed(p: &MipProblem, x: &[f64]) -> Refined {
             return Refined::Feas(x);
         }
         let rows: Vec<Vec<(usize, f64)>> = p.rows.iter().map(|r| r.iter().filter(|&&(j, _)| !p.is_int[j]).map(|&(j, a)| (at[j], a)).collect()).collect();
-        for v in lo.iter_mut() {
-            *v = (*v - slack) * k;
-        }
-        for v in up.iter_mut() {
-            *v = (*v + slack) * k;
+        for i in 0..p.m {
+            lo[i] = (lo[i] - slack[i]) * k;
+            up[i] = (up[i] + slack[i]) * k;
         }
         let q = MipProblem::from_rows(
             cont.iter().map(|&j| (p.col_lo[j] - x[j]) * k).collect(),
@@ -5415,6 +5419,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 solver::set_thread_scale(None);
             }
             let mut ok = true;
+            let mut refined: Option<solver::MipResult> = None;
             if let Some(xr) = r.x.take() {
                 let xr = debug_postsolve_noise(&prob, xr);
                 let mut x = xr.clone();
@@ -5500,7 +5505,21 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                             r.objective = Some(z_orig);
                             r.x = Some(xn);
                         }
-                        None => ok = false,
+                        None => {
+                            ok = false;
+                            // 試作 `ENOMOTO_T_MIP_FEASABS`: ずれの LP で直した点 ([`refine_fixed`]、値が目的値の許容を越えて変わらないときだけ) を控える。
+                            // 元の問題に落ちたのは前処理を疑う合図なので、答えにはせず、前処理なしの解き直しが最適まで着かないときに使う
+                            // (fuzz_smallcoef 種 1858 は解き直しでは解けず、lp_fuzz_wide 種 5155 は解き直しで正しい値に着く)
+                            if problem::feas_abs_on() && !params.submip {
+                                if let Refined::Feas(y) = refine_fixed(p, &x) {
+                                    let (z0, z) = (p.objective(&x), p.objective(&y));
+                                    if (z - z0).abs() <= domain::FEASTOL * z0.abs().max(1.0) {
+                                        let lb = (r.best_bound + z0 - prob.objective(&xr)).min(z);
+                                        refined = Some(solver::MipResult { status: r.status, x: Some(y), objective: Some(z), best_bound: lb, nodes: r.nodes, lp_iterations: r.lp_iterations });
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             } else if let Some(shift) = ref_shift.filter(|_| r.status != MipStatus::Infeasible) {
@@ -5549,7 +5568,15 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 if !params.submip && env_def!("ENOMOTO_MIP_RESOLVE_SYM_RESET", "1").is_some() {
                     clear_sym_state();
                 }
-                tpre_patch(solver::solve(p, remaining(params)))
+                let r2 = solver::solve(p, remaining(params));
+                tpre_patch(match refined {
+                    // 解き直しが最適まで着かず、控えた点より良い解もない
+                    Some(k) if r2.status != MipStatus::Optimal && r2.objective.is_none_or(|z| z >= k.objective.unwrap_or(f64::INFINITY) - domain::FEASTOL * z.abs().max(1.0)) => {
+                        let (status, best_bound) = if r2.status == MipStatus::TimeLimit { (r2.status, r2.best_bound) } else { (k.status, k.best_bound) };
+                        solver::MipResult { status, best_bound, nodes: k.nodes + r2.nodes, lp_iterations: k.lp_iterations + r2.lp_iterations, ..k }
+                    }
+                    _ => r2,
+                })
             }
         }
         None => {

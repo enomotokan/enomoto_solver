@@ -11515,7 +11515,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 解き直した点で、もう一度受け取りを試す。受け取られなくても、暫定解との差が目的値の許容 (相対 1e-6) の内なら閉じてよい
                 // (受け取りの側の研磨が、同じ整数の組で許容の内だけ悪い点を出す。fuzz_smallcoef 種 604: 差 8e-7)
                 let zo = o.as_ref().map_or(z, |t| if t.1.is_nan() { z } else { t.1 });
-                open && !self.try_incumbent(y) && self.incumbent.as_ref().is_none_or(|(zi, _)| zo < *zi - super::domain::FEASTOL * zi.abs().max(1.0))
+                // 暫定解と同じ整数の組なら、その組の最適な点はもう持っている (小さい係数の列で値が許容の内でも大きく動く。種 1732)
+                let same = |s: &Self| s.incumbent.as_ref().is_some_and(|(_, xi)| xi.len() == y.len() && (0..s.p.n).all(|j| !s.p.is_int[j] || xi[j].round() == y[j].round()));
+                open && !same(self) && !self.try_incumbent(y) && self.incumbent.as_ref().is_none_or(|(zi, _)| zo < *zi - super::domain::FEASTOL * zi.abs().max(1.0))
             }
             super::Refined::Unknown => true,
         }
