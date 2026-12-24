@@ -1,0 +1,58 @@
+MIP cryptanalysiskb128n5obj14 has 98021 rows; 48950 cols; 292875 nonzeros; 48950 integer variables (46502 binary)
+Coefficient ranges:
+  Matrix  [1e+00, 1e+01]
+  Cost    [0e+00, 0e+00]
+  Bound   [1e+00, 8e+00]
+  RHS     [1e+00, 1e+01]
+Presolving model
+98021 rows, 48950 cols, 292875 nonzeros 0s
+76720 rows, 34960 cols, 235368 nonzeros 0s
+59863 rows, 26240 cols, 214434 nonzeros 1s
+56959 rows, 24684 cols, 204251 nonzeros 5s
+Presolve reductions: rows 56959(-41062); columns 24684(-24266); nonzeros 204251(-88624) 
+Objective function is integral with scale 1
+
+Solving MIP model with:
+   56959 rows
+   24684 cols (24684 binary, 0 integer, 0 implied int., 0 continuous, 0 domain fixed)
+   204251 nonzeros
+   Thread count: 4 available cores, 4 logical processors, using up to 1 workers across 1 threads.
+
+Src: B => Branching; C => Central rounding; F => Feasibility pump; H => Heuristic;
+     I => Shifting; J => Feasibility jump; L => Sub-MIP; P => Empty MIP; R => Randomized rounding;
+     S => Solve LP; T => Evaluate node; U => Unbounded; X => User solution; Y => HiGHS solution;
+     Z => ZI Round; l => Trivial lower; p => Trivial point; u => Trivial upper; z => Trivial zero
+
+        Nodes      |    B&B Tree     |            Objective Bounds              |  Dynamic Constraints |       Work      
+Src  Proc. InQueue |  Leaves   Expl. | BestBound       BestSol              Gap |   Cuts   InLp Confl. | LpIters     Time
+
+         0       0         0   0.00%   0               inf                  inf        0      0      0         0     7.6s
+         0       0         0   0.00%   0               inf                  inf        0      0      6     16552    37.3s
+         0       0         0   0.00%   0               inf                  inf     3898    267     11     17771    51.0s
+         0       0         0   0.00%   0               inf                  inf     5267    400     17     18523    64.3s
+         0       0         0   0.00%   0               inf                  inf     6054    523     26     19473    78.1s
+         0       0         0   0.00%   0               inf                  inf     6465    623     32     20015    89.8s
+         0       0         0   0.00%   0               inf                  inf     6768    714    497     21152   103.3s
+         0       0         0   0.00%   0               inf                  inf     6958   1126    516     24235   112.2s
+         0       0         0   0.00%   0               inf                  inf     7372   1388    518     26150   120.1s
+         0       0         0   0.00%   0               inf                  inf     7372   1388    518     26150   120.1s
+
+Solving report
+  Model             cryptanalysiskb128n5obj14
+  Status            Time limit reached
+  Primal bound      inf
+  Dual bound        0
+  Gap               inf
+  P-D integral      120.06
+  Solution status   -
+  Timing            120.06
+                    6.85 (Presolve)
+                    113.21 (Solve)
+                    0.00 (Postsolve)
+  Max sub-MIP depth 0
+  Nodes             0
+  Repair LPs        0
+  LP iterations     26150
+                    0 (strong br.)
+                    9598 (separation)
+                    0 (heuristics)
