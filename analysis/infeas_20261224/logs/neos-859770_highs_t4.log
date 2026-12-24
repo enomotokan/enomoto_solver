@@ -1,0 +1,62 @@
+MIP neos-859770 has 2065 rows; 2504 cols; 880736 nonzeros; 2504 integer variables (2504 binary)
+Coefficient ranges:
+  Matrix  [1e+00, 1e+00]
+  Cost    [5e+02, 1e+03]
+  Bound   [1e+00, 1e+00]
+  RHS     [1e+00, 2e+00]
+Presolving model
+2065 rows, 2504 cols, 880736 nonzeros 0s
+1616 rows, 1521 cols, 277603 nonzeros 0s
+1253 rows, 1360 cols, 242767 nonzeros 1s
+   Considered 1287 / 1290 binaries; 1287 probed  (rate 3/ms => expected probing finish time 6s) 6s
+959 rows, 987 cols, 155501 nonzeros 7s
+874 rows, 730 cols, 105769 nonzeros 13s
+Presolve reductions: rows 874(-1191); columns 730(-1774); nonzeros 105769(-774967) 
+Objective function is integral with scale 0.01
+
+Solving MIP model with:
+   874 rows
+   730 cols (730 binary, 0 integer, 0 implied int., 0 continuous, 0 domain fixed)
+   105769 nonzeros
+   Thread count: 4 available cores, 4 logical processors, using up to 4 workers across 4 threads.
+
+Src: B => Branching; C => Central rounding; F => Feasibility pump; H => Heuristic;
+     I => Shifting; J => Feasibility jump; L => Sub-MIP; P => Empty MIP; R => Randomized rounding;
+     S => Solve LP; T => Evaluate node; U => Unbounded; X => User solution; Y => HiGHS solution;
+     Z => ZI Round; l => Trivial lower; p => Trivial point; u => Trivial upper; z => Trivial zero
+
+        Nodes      |    B&B Tree     |            Objective Bounds              |  Dynamic Constraints |       Work      
+Src  Proc. InQueue |  Leaves   Expl. | BestBound       BestSol              Gap |   Cuts   InLp Confl. | LpIters     Time
+
+         0       0         0   0.00%   0               inf                  inf        0      0      0         0    14.3s
+         0       0         0   0.00%   4566.666667     inf                  inf        0      0      6       281    14.3s
+
+Symmetry detection completed in 0.2s
+Found 40 generator(s)
+
+         1       2         1   0.00%   5116.660712     inf                  inf      461     12    921     21434    20.5s
+         3       0         3 100.00%   inf             inf                  inf      544     56    977     27408    21.6s
+
+Solving report
+  Model             neos-859770
+  Status            Infeasible
+  Primal bound      inf
+  Dual bound        inf
+  Gap               inf
+  P-D integral      21.57
+  Solution status   -
+  Timing            21.57
+                    16.40 (Presolve)
+                        MIP    time [calls] = 14.07 [1]
+                        subMIP time [calls] = 2.33 [13]
+                    5.17 (Solve)
+                    0.00 (Postsolve)
+                        MIP    time [calls] = 0.00 [1]
+                        subMIP time [calls] = 0.00 [13]
+  Max sub-MIP depth 2
+  Nodes             3
+  Repair LPs        0
+  LP iterations     27408
+                    9902 (strong br.)
+                    5315 (separation)
+                    10747 (heuristics)

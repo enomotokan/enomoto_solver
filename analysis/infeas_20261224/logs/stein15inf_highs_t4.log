@@ -1,0 +1,59 @@
+MIP stein15inf has 37 rows; 15 cols; 135 nonzeros; 15 integer variables (15 binary)
+Coefficient ranges:
+  Matrix  [1e+00, 1e+00]
+  Cost    [1e+00, 1e+00]
+  Bound   [1e+00, 1e+00]
+  RHS     [1e+00, 8e+00]
+Presolving model
+37 rows, 15 cols, 135 nonzeros 0s
+36 rows, 15 cols, 120 nonzeros 0s
+Presolve reductions: rows 36(-1); columns 15(-0); nonzeros 120(-15) 
+Objective function is integral with scale 1
+
+Solving MIP model with:
+   36 rows
+   15 cols (15 binary, 0 integer, 0 implied int., 0 continuous, 0 domain fixed)
+   120 nonzeros
+   Thread count: 4 available cores, 4 logical processors, using up to 4 workers across 4 threads.
+
+Src: B => Branching; C => Central rounding; F => Feasibility pump; H => Heuristic;
+     I => Shifting; J => Feasibility jump; L => Sub-MIP; P => Empty MIP; R => Randomized rounding;
+     S => Solve LP; T => Evaluate node; U => Unbounded; X => User solution; Y => HiGHS solution;
+     Z => ZI Round; l => Trivial lower; p => Trivial point; u => Trivial upper; z => Trivial zero
+
+        Nodes      |    B&B Tree     |            Objective Bounds              |  Dynamic Constraints |       Work      
+Src  Proc. InQueue |  Leaves   Expl. | BestBound       BestSol              Gap |   Cuts   InLp Confl. | LpIters     Time
+
+         0       0         0   0.00%   0               inf                  inf        0      0      0         0     0.0s
+         0       0         0   0.00%   7               inf                  inf        0      0      5        14     0.0s
+
+Symmetry detection completed in 0.0s
+Found 3 generator(s)
+
+        12       0        10 100.00%   inf             inf                  inf      344     11    665      1824     0.1s
+
+Solving report
+  Model             stein15inf
+  Status            Infeasible
+  Primal bound      inf
+  Dual bound        inf
+  Gap               inf
+  P-D integral      0.07
+  Solution status   -
+  Timing            0.07
+                    0.00 (Presolve)
+                        MIP    time [calls] = 0.00 [1]
+                        subMIP time [calls] = 0.00 [5]
+                    0.07 (Solve)
+                        MIP    time [calls] = 0.05 [1]
+                        subMIP time [calls] = 0.02 [2]
+                    0.00 (Postsolve)
+                        MIP    time [calls] = 0.00 [1]
+                        subMIP time [calls] = 0.00 [5]
+  Max sub-MIP depth 2
+  Nodes             12
+  Repair LPs        0
+  LP iterations     1824
+                    186 (strong br.)
+                    108 (separation)
+                    1379 (heuristics)
