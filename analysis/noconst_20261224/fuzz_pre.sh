@@ -32,7 +32,7 @@ run binpack scripts/mip_fuzz_binpack.py 300 0
 run symeq scripts/mip_fuzz_symeq.py 600 0
 FUZZ_TL=20 run symeq2 scripts/mip_fuzz_symeq.py 200 0 2
 run lp_simplex scripts/lp_fuzz_vs_highs.py 1000 simplex
-run lp_ipm scripts/lp_fuzz_vs_highs.py 500 ipm
+run lp_ipm scripts/lp_fuzz_vs_highs.py 500 interior
 run lp_wide scripts/lp_fuzz_wide.py 1000 0
 run lp_wide_mip scripts/lp_fuzz_wide.py 500 0 mip
 wait; echo DONE

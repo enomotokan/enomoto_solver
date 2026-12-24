@@ -107,3 +107,18 @@ slack の行の「bad 0 of 0」は台本の数え方の違いで、ログの最�
 
 - RSTQ を消すときは、`early_restart_gate` の中の `MIP: RSTQ h` の数えのログも一緒に消してよい (道筋は変えないので、check_default は消す前後で同じ)。
 - LUWARM を消しても、dyncount.rs の数え (36〜46: `nl_avg_*`・`nl_heavy_on`・`nl_bgmin_win`・`lu_warm`・`lu_upd_*`・`refac_bal`) は道筋を変えない診断なので残してよい。消すなら solver.rs・mip_lp.rs・basis_kernel.rs の数えの行も一緒に。既定の道筋は変わらないので check_default は消す前後で同じ。
+
+### 3.1 消した記録 (SBQUOT、2026-12-24、HEAD5 の了承)
+
+消す前の版は `56afa6693`。取り戻すときは、この版の src を見る。確かめは analysis/removeA_20261224/README.md の「関門と閉じた試作」の節。
+
+| 印 | 閉じた記録 | 備考 |
+|---|---|---|
+| RSTQ | dynparam_20261223/rstq.md 7 節 | `h` の形 (割合 0.01 を見ない) を既定の道にし、印は消した |
+| LUWARM | dynparam_20261223/lpspeed.md 4.3 節 | dyncount の数えは残す |
+| AGEFIT | dynparam_20261223/confbudget.md 6.5 節 | 診断 AGEDIAG は残す |
+| SBDEGEN | sbdegen_20261126/README.md 5 節・relps_20261127/README.md | |
+| RSTROB (`ENOMOTO_T_MIP_RSTROB_BAND` も) | robust2_20261114.md | |
+
+閉じているが、記録に「残す」とあるので残したもの: SB_ADAPT (sbadapt_20261124 6 節)、SBLPP (sblpp_20261223)、SEPALLOC (src/mip/sepalloc.rs の注)、PRBORD (probefuse_20261207 4.12 節)。
+結論の文が見つからず残したもの: CUTPAR_ADAPT (worse_dual2_20261212)。
