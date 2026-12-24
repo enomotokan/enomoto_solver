@@ -103,7 +103,7 @@ fn inputs_pass_through_unchanged(n: usize, a: &FaerCsr, gv: GView<'_>) -> bool {
 /// 新しい項はキューに戻して再度判定する (推移的)。同一パス内で確保済み変数を
 /// 両側とも使わない規則により循環はなく、必ず停止する。重複列は `accum` で合算し、
 /// `|v| <= TOL` の項は、列の取りうる値で項も TOL 以下のときだけ落とす (下の `keep`)。出力は列の昇順。
-fn rewrite_row(accum: &mut SparseAccum, row: &[(usize, f64)], rhs: f64, subs: &[Substitution], by_var: &[Option<usize>], lb: &[f64], ub: &[f64]) -> (Vec<(usize, f64)>, f64) {
+fn rewrite_row(accum: &mut SparseAccum, row: &[(usize, f64)], rhs: f64, le: bool, subs: &[Substitution], by_var: &[Option<usize>], lb: &[f64], ub: &[f64]) -> (Vec<(usize, f64)>, f64) {
     // 係数が TOL 以下の項を落としてよいのは、その列の取りうる値で項がやはり TOL 以下のときだけ (HIGHSFIX、HiGHS #3507 と同じ形)。
     // 代入で小さい係数ができても (1e-9 の係数 × 1e-7 / 1e-6 など)、列の値が 1e5 なら項は 1e-5 になり、右辺を補わずに落とすと
     // 実行可能な問題を実行不能と判定する (fuzz_smallcoef の種 61)。境界が無限の列の小さい係数は落とさない。
@@ -139,7 +139,23 @@ fn rewrite_row(accum: &mut SparseAccum, row: &[(usize, f64)], rhs: f64, subs: &[
             accum.add(j, v);
         }
     }
-    (accum.take_sorted(0.0).into_iter().filter(|&(j, v)| keep(j, v)).collect(), new_rhs)
+    let out: Vec<(usize, f64)> = accum.take_sorted(0.0).into_iter().filter(|&(j, v)| keep(j, v)).collect();
+    if super::rowerr::on() {
+        // 使った代入の式を 1 本のピボット行とみなして誤差を付ける (何段も続いた代入は、元の行の項の分だけ数える)
+        let mut e = 0.0f64;
+        for &(j, v) in row {
+            if let Some(idx) = by_var[j] {
+                let sub = &subs[idx];
+                let mut pivot = sub.terms.clone();
+                pivot.push((j, sub.coeff));
+                e += super::rowerr::note(row, rhs, &pivot, sub.rhs, v / sub.coeff, &out, new_rhs, lb, ub);
+            }
+        }
+        if e > 0.0 && le {
+            new_rhs += e;
+        }
+    }
+    (out, new_rhs)
 }
 
 /// 二項等式消去の単一パス (`G` を CSR で受け取る版)。
@@ -295,13 +311,13 @@ fn eliminate_doubleton_equalities_full(n: usize, a: &FaerCsr, b: &[f64], gv: GVi
         let tol = IMPLIED_TOL;
         // coeff_keep * x_keep <= rhs - lo
         if lo.is_finite() && !(r_hi <= sub.rhs - lo + tol * (1.0 + (sub.rhs - lo).abs())) {
-            let (row1, rhs1) = rewrite_row(&mut accum, &[(var_keep, coeff_keep)], sub.rhs - lo, &subs, &by_var, lb, ub);
+            let (row1, rhs1) = rewrite_row(&mut accum, &[(var_keep, coeff_keep)], sub.rhs - lo, true, &subs, &by_var, lb, ub);
             extra_g_rows.push(row1);
             extra_h.push(rhs1);
         }
         // -coeff_keep * x_keep <= hi - rhs
         if hi.is_finite() && !(r_lo >= sub.rhs - hi - tol * (1.0 + (sub.rhs - hi).abs())) {
-            let (row2, rhs2) = rewrite_row(&mut accum, &[(var_keep, -coeff_keep)], hi - sub.rhs, &subs, &by_var, lb, ub);
+            let (row2, rhs2) = rewrite_row(&mut accum, &[(var_keep, -coeff_keep)], hi - sub.rhs, true, &subs, &by_var, lb, ub);
             extra_g_rows.push(row2);
             extra_h.push(rhs2);
         }
@@ -314,7 +330,7 @@ fn eliminate_doubleton_equalities_full(n: usize, a: &FaerCsr, b: &[f64], gv: GVi
         if eliminated_a_row[i] {
             continue;
         }
-        let (new_row, new_rhs) = rewrite_row(&mut accum, &row, b[i], &subs, &by_var, lb, ub);
+        let (new_row, new_rhs) = rewrite_row(&mut accum, &row, b[i], false, &subs, &by_var, lb, ub);
         new_a_rows.push(new_row);
         new_b.push(new_rhs);
     }
@@ -322,7 +338,7 @@ fn eliminate_doubleton_equalities_full(n: usize, a: &FaerCsr, b: &[f64], gv: GVi
     let mut new_g_rows = Vec::with_capacity(real_g_rows.len());
     let mut new_h = Vec::with_capacity(real_g_rhs.len() + 2 * n + extra_h.len());
     for (row, &rhs) in real_g_rows.iter().zip(real_g_rhs) {
-        let (new_row, new_rhs) = rewrite_row(&mut accum, row, rhs, &subs, &by_var, lb, ub);
+        let (new_row, new_rhs) = rewrite_row(&mut accum, row, rhs, true, &subs, &by_var, lb, ub);
         new_g_rows.push(new_row);
         new_h.push(new_rhs);
     }
