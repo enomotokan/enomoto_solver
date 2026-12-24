@@ -33,3 +33,8 @@ HEAD5 の依頼。1T の既定の 10teams は約 4 秒・0 ノードだが、LP 
 - 新しい決め打ちの値はない。手間は手間の時計で数える。
 - 解を出さなくても、そのサブ MIP の手間は 2 倍まで。根ですぐ実行不能と分かる小さなサブ MIP では FJ もごく短い (`f` は misc07・blend2・swath1 の RENS で約 3 秒空回りし、[heuradapt](../heuradapt_20261124/README.md) で害が出ていた)。
 - P58 での害は確かめ中。
+
+## 4. 確かめ
+
+- fuzz 一式 21 本を `HEUR1T=h` と `CUTOFF_SKIP=1` を両方入れて 1T・4T で回し、誤り 0 (`fuzz_t1.txt`・`fuzz_t4.txt`。fuzz_slack の 4 本はログの「mismatches 0」で見た)。試作を切った既定の道筋は基準と一致 (`check_default_off.txt`)。
+- 決定性 (両方を入れて 2 回ずつ、1T 60 秒、`res_det.jsonl`): 解き終わった 10teams・misc07・blend2 はノード数・目的値とも一致。swath1・roll3000・neos5 は時間切れなので、ノード数は比べられない (暫定解の値は一致)。
