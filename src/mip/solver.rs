@@ -10537,7 +10537,7 @@ pub(crate) fn det1t_guard() -> bool {
 /// 試作 `ENOMOTO_MIP_DET1T` の `R` (既定では使わない、analysis/dynparam_20261223/sweep_pre2.md の 6 節): 1 スレッドで、根のヒューリスティクスの枠
 /// (`ENOMOTO_MIP_ROOTCAP` の `h`) を、壁時計の秒でなく手間の秒で数える (枠を決める残り時間・全体の期限・1 本の上限)。壁時計だと、
 /// ns1116954 1T では台の速さだけで、解を出す Feasibility Pump が枠に入る・入らないが走りごとに変わった
-fn det1t_rootcap() -> bool {
+pub(super) fn det1t_rootcap() -> bool {
     det1t('R') && rr2_det()
 }
 
