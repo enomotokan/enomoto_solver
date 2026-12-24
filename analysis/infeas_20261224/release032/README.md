@@ -27,7 +27,7 @@
    git worktree add --detach ../rel032 origin/main
    cd ../rel032
    git am <作業枝の場所>/analysis/infeas_20261224/release032/C.patch
-   git rev-parse 'HEAD^{tree}'          # 7b386200b3f1066da8b5befdb6f8391ef6571ff8
+   git rev-parse 'HEAD^{tree}'          # 865a2d752041a4ef61cfde751c5efed8e9a0f319
    ```
 2. main へ push する。**これで公開が始まる。**
    ```
@@ -59,7 +59,8 @@
 | 広い係数の LP の fuzz、interior 1500 問 (通常 / `WIDE_EQ=all`) | 不一致 25 / 33 (0.3.1 は 979 / 941) |
 | 既定の LP の経路 (広い係数の LP、auto 3000 問・simplex 1500 問) | 答えの行が 0.3.1 と全部同じ |
 | fuzz_smallcoef 2000 問の誤答 (1T / 4T) | 59 / 59 (0.3.1 は 60 / 58) |
-| cargo test 1T・4T、fuzz 一式、P58、wheel | 走行中 |
+| cargo test (1T 全部 / 4T の mip::) | 560 passed / 243 passed、失敗 0 |
+| fuzz 一式、P58、wheel | 走行中 |
 
 ## 残る危険
 - 係数がとても小さい問題や幅の広い問題では、解があるのに「実行不能」と答えることがまだあります (0.3.1 と同じ程度)。fuzz_smallcoef の C の誤答は、1T 59 問のうち 47 問、4T 59 問のうち 48 問がこの型です。直しは作業枝の f6bb2b603・fcef2c838 で、変更が大きいので 0.3.3 の候補です。

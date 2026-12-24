@@ -1285,7 +1285,7 @@ index 406d793a6..87e58af16 100644
 2.43.0
 
 
-From f686eb90d3c036f22f79cad71c4d2f17a4343aff Mon Sep 17 00:00:00 2001
+From d2c6a6207b4667a33111ca21efafa16a23bd83df Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 24 Dec 2026 23:15:19 +0000
 Subject: [PATCH 6/6] =?UTF-8?q?=E5=86=8D=E3=82=B9=E3=82=BF=E3=83=BC?=
@@ -1309,9 +1309,9 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01HrNYnFgLfCeavbste4dCiH
 ---
  docs/improvement_history.md | 25 ++++++++++++++++++++++---
- src/mip/mod.rs              | 29 +++++++++++++++++++++++++++++
+ src/mip/mod.rs              | 31 +++++++++++++++++++++++++++++++
  src/mip/solver.rs           | 20 +++++++++++++++++++-
- 3 files changed, 70 insertions(+), 4 deletions(-)
+ 3 files changed, 72 insertions(+), 4 deletions(-)
 
 diff --git a/docs/improvement_history.md b/docs/improvement_history.md
 index dcf8bcffd..608015418 100644
@@ -1355,10 +1355,10 @@ index dcf8bcffd..608015418 100644
 +  直しは作業ブランチにあり (f6bb2b603・fcef2c838)、変更が大きいのでこの版には入れていない。
 +- 係数と許容誤差の既定は変えていない。直しを切る環境変数を 2 つ足した (上の `ENOMOTO_MIP_COMPSCALE` と `ENOMOTO_T_MIP_ORIGCHK_RST`)。
 diff --git a/src/mip/mod.rs b/src/mip/mod.rs
-index 0d21c2fa0..4a03da801 100644
+index 0d21c2fa0..a3e150b85 100644
 --- a/src/mip/mod.rs
 +++ b/src/mip/mod.rs
-@@ -17361,6 +17361,35 @@ mod tests {
+@@ -17361,6 +17361,37 @@ mod tests {
          }
      }
  
@@ -1385,9 +1385,11 @@ index 0d21c2fa0..4a03da801 100644
 +            vec![8.0, inf, -65248968.40879721, -3.0001110625977883, -2995.0935459560183],
 +        );
 +        for _ in 0..20 {
-+            let r = solve_problem(&p, MipParams { rel_gap: 1e-9, threads: 4, ..MipParams::default() }, true);
++            // 番号を振らないと、元の問題での確かめ ([`origchk`]) が働かない ([`solve_mip`] と同じにする)
++            let r = solve_problem(&p, MipParams { rel_gap: 1e-9, threads: 4, chain_id: origchk::new_id(), ..MipParams::default() }, true);
 +            assert_eq!(r.status, MipStatus::Optimal);
-+            assert!((r.objective.unwrap() + 12.999).abs() <= 1e-5, "{:?}", r.objective);
++            let z = p.objective(&r.x.unwrap());
++            assert!((z + 12.999).abs() <= 1e-5, "{z}");
 +        }
 +    }
 +
