@@ -31607,6 +31607,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
     fn select_branch(&mut self, frac: &[(usize, f64)], node_obj: f64, depth: usize) -> BranchAction {
         let _tk = crate::mip::tkscan::span("branch");
         let t0 = Instant::now();
+        // [`crate::ticks::tickfill`] の `h`: 双対退化の度合いの全部の列の走査と、候補の点数付け (強分枝の LP・伝播の手間は別に数えている)
+        if crate::ticks::tickfill('h') {
+            if degen_branch_on() && !self.params.submip {
+                crate::ticks::add(crate::ticks::LUM, self.p.n as u64);
+            }
+            crate::ticks::add(crate::ticks::HEUR, frac.len() as u64);
+        }
         if depth == 0 && !self.params.submip && env_str!("ENOMOTO_MIP_SBCAND_LOG").is_some_and(|v| v == "full") {
             self.sbcand_full(frac, node_obj);
         }

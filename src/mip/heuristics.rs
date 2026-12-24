@@ -188,6 +188,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     fn simple_rounding_hs(&mut self, x: &[f64]) -> bool {
         let mut y = x.to_vec();
+        // [`crate::ticks::tickfill`] の `h`: 解の写しと、止まるまでに見た列
+        let fill = |j: usize| {
+            if crate::ticks::tickfill('h') {
+                crate::ticks::add(crate::ticks::LUM, (self.p.n + j) as u64);
+            }
+        };
         for j in 0..self.p.n {
             if !self.p.is_int[j] {
                 continue;
@@ -203,9 +209,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             } else if ul == 0 {
                 y[j] = v.ceil();
             } else {
+                fill(j);
                 return false;
             }
         }
+        fill(self.p.n);
         self.try_incumbent(y)
     }
 
@@ -4925,7 +4933,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
             act[i] = r.iter().map(|&(j, a)| a * x[j]).sum();
         }
         let tol = |b: f64| 1e-9 * (1.0 + b.abs());
+        // [`crate::ticks::tickfill`] の `h`: 行の活動量の計算 (全部の非零) と、巡ごとの列の走査・分数の列の非零
+        let fill = crate::ticks::tickfill('h');
+        if fill {
+            crate::ticks::add(crate::ticks::LUM, (p.nnz + p.m + p.n) as u64);
+        }
         for _pass in 0..10 {
+            if fill {
+                crate::ticks::add(crate::ticks::LUM, p.n as u64);
+            }
             let mut changed = false;
             let mut nfrac = 0usize;
             for j in 0..p.n {
@@ -4938,6 +4954,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     continue; // 整数
                 }
                 nfrac += 1;
+                if fill {
+                    crate::ticks::add(crate::ticks::HEUR, p.cols[j].len() as u64);
+                }
                 // 上へ・下へ動かせる最大の幅 (列の境界と各行の余裕)
                 let (mut up_max, mut down_max) = (self.dom.up[j] - v, v - self.dom.lo[j]);
                 for &(i, a) in &p.cols[j] {

@@ -5396,6 +5396,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 診断 (`ENOMOTO_MIP_DEBUG_DUMP_CUT_LP=ディレクトリ`): カットを足した LP と出発の基底を、求解の前の状態で
             // `<ディレクトリ>/cutlp_r<ラウンド>_<結果>.mps/.bas` に書き出す (analysis/lp_hang_20261021.md)
             let dump_dir = env_str!("ENOMOTO_MIP_DEBUG_DUMP_CUT_LP").filter(|_| !self.params.submip && job.is_none());
+            let dump_state = dump_dir.as_ref().filter(|_| env_str!("ENOMOTO_MIP_DEBUG_CUT_LP_RESOLVE").is_some_and(|v| v.contains('v'))).map(|_| self.lp.save_state());
             let dump_basis = dump_dir.as_ref().map(|_| (self.lp.basis_cols(), self.lp.dse_weights()));
             // `ENOMOTO_MIP_CUT_DSE_EXACT` (試作、既定では使わない): カットを足した LP を、引き継いだ DSE 重みではなく出発の基底の
             // 厳密な重み (行ごとに BTRAN 1 回) から解く。引き継いだ重みは求解をまたいで更新を重ねるうちに厳密な値から大きく
@@ -5430,10 +5431,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 試作 `ENOMOTO_MIP_CUT_LP_CAP_ROBUST` の `d`・`p`: `d` は止まったところから続けるので、止まった基底を残させ、外すときのために
             // 加える前の状態を取っておく。`p` は上限の後を目的値の進みで打ち切る (反復の上限は安全網)
             let prev_lp_obj = self.lp.objective();
+            let cutlp_blind = rob_p && !ho4_cut0 && !self.params.submip && env_str!("ENOMOTO_MIP_CUTLP_BLIND").is_some_and(|v| v != "0" && v != "off");
+            let mut blind_prog = None;
             let solve_lim = if rob_p && !ho4_cut0 {
                 let w = ((tunable!("ENOMOTO_T_MIP_CUT_LP_CAP_ROBUST_WIN", 0.25, f64) * lim as f64) as usize).max(50);
                 let frac = tunable!("ENOMOTO_T_MIP_CUT_LP_CAP_ROBUST_FRAC", 0.01, f64);
                 crate::simplex::mip_lp::PROGRESS_STOP_ONCE.with(|c| c.set(Some((lim as usize, w, frac, prev_lp_obj))));
+                if cutlp_blind {
+                    blind_prog = Some((lim as usize, w, frac, prev_lp_obj));
+                    crate::simplex::slope_intercept_dual::ext_blind_once(true);
+                }
                 if super::dyncount::on() && !self.params.submip {
                     crate::simplex::slope_intercept_dual::prog_ser_begin(lim as usize / 2, w / 2);
                 }
@@ -5458,6 +5465,32 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 pipe_sl.1 = t.elapsed().as_secs_f64();
                 st
             };
+            // 試作 `ENOMOTO_MIP_CUTLP_BLIND` (既定は切、analysis/tickscan_20261224 の 3 節): 反復の上限 (`lim`、根の LP の反復が目安) に達しても下界が
+            // 測れない LP は、進みの判定 (`p`) が働かず、反復の安全網 (`lim` の 10 倍) か時間の上限まで走ってカットごと捨てられる
+            // (nursesched-medium04 の 11 周目は 4.5 万反復・60 秒。同じ LP は初めから解けば約 1.1 万反復で、下界は出発の値と同じ)。そこで温かい
+            // 基底をやめ、カットを残したまま全スラック基底から同じ上限で解き直す。初めから解く手間の目安が根の LP なので、合わせて高々その 2 倍ほど
+            if cutlp_blind {
+                crate::simplex::slope_intercept_dual::ext_blind_once(false);
+                if let Some((it, stage_b)) = crate::simplex::slope_intercept_dual::ext_blind_take() {
+                    if st == LpStatus::IterationLimit && !self.time_up() && !stopped(&job) {
+                        let (it1, t1) = (self.lp.total_iterations(), std::time::Instant::now());
+                        let (n, m) = (self.lp.basis().col.len(), self.lp.num_rows());
+                        let cols: Vec<usize> = (n..n + m).collect();
+                        self.lp.set_basis_cols(&cols, Some(&vec![0.0; n]));
+                        crate::simplex::mip_lp::PROGRESS_STOP_ONCE.with(|c| c.set(blind_prog));
+                        st = self.lp.solve(&SolveLimits { iteration_limit: solve_lim, cutoff: cut_cutoff, deadline: lp_deadline });
+                        if self.params.verbose {
+                            eprintln!(
+                                "MIP: cut round {round}: CUTLP_BLIND: no bound at iter {it} (stage {}); re-solved from the slack basis: {st:?} after {} iters {:.2}s, obj {:.10e}",
+                                if stage_b { "B" } else { "A" },
+                                self.lp.total_iterations() - it1,
+                                t1.elapsed().as_secs_f64(),
+                                self.lp.objective()
+                            );
+                        }
+                    }
+                }
+            }
             // 試作 `ENOMOTO_MIP_HO5_CUTLP_GAIN` ([`ho5_cutlp_gain`]): 上限 (進みの判定) で止まったカットの LP が、出発の目的値から
             // 大きく伸びていたら、外さずに止まったところから続けて解き切る
             if ho5_gain > 0.0 && rob_p && matches!(st, LpStatus::IterationLimit) && !self.time_up() && !stopped(&job) {
@@ -5617,8 +5650,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let r = self.lp.dump_lp(&prefix, b.as_deref(), w.as_deref());
                 eprintln!("MIP: cut round {round}: LP {st:?} after {} iters ({:.3}s), written to {prefix}.mps/.bas ({r:?})", self.lp.total_iterations() - it0, t_lp0.elapsed().as_secs_f64());
                 // 診断 (`ENOMOTO_MIP_DEBUG_CUT_LP_RESOLVE`): 上限で止まった LP を、同じスレッドで新しい LP として解き直す
-                if st == LpStatus::TimeLimit && env_str!("ENOMOTO_MIP_DEBUG_CUT_LP_RESOLVE").is_some() {
+                if (st == LpStatus::TimeLimit || (dump_state.is_some() && self.lp.total_iterations() - it0 > lim)) && env_str!("ENOMOTO_MIP_DEBUG_CUT_LP_RESOLVE").is_some() {
                     self.lp.resolve_fresh_debug(b.as_deref(), w.as_deref());
+                    if let Some(s) = &dump_state {
+                        self.lp.resolve_variants_debug(s);
+                    }
                 }
             }
             // 1 回の LP の時間の上限で止まったとき、カットを外さずに同じ上限でもう `ENOMOTO_T_MIP_CUT_LP_CONTINUE_MAX` 回 (既定 2) まで

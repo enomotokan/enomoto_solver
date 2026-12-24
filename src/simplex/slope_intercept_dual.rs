@@ -1235,6 +1235,10 @@ thread_local! {
     static EXT_PROG: std::cell::Cell<Option<(ExtProgress, Option<f64>)>> = const { std::cell::Cell::new(None) };
     /// 直近の求解で [`ExtProgress`] が打ち切ったか (表示用)。
     static EXT_PROG_STOPPED: std::cell::Cell<Option<(usize, f64, f64)>> = const { std::cell::Cell::new(None) };
+    /// 試作 `ENOMOTO_MIP_CUTLP_BLIND` ([`ext_blind_once`]): 次の求解で、上限に達したときに下界が測れなければ打ち切る
+    static EXT_BLIND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// 同: 打ち切ったときの (反復, 段階 B か)
+    static EXT_BLIND_STOPPED: std::cell::Cell<Option<(usize, bool)>> = const { std::cell::Cell::new(None) };
 }
 
 /// 数え `ENOMOTO_MIP_DYNCOUNT` (analysis/dynparam_20261223/sweep_cuts.md): 根のカットの LP の下界を、反復 `from` から `step` おきに記録したもの
@@ -1261,6 +1265,20 @@ pub(crate) fn prog_ser_begin(from: usize, step: usize) {
 pub(crate) fn prog_ser_take() -> Option<ProgSer> {
     PROG_SER_ON.with(|x| x.set(false));
     PROG_SER.with(|x| x.borrow_mut().take())
+}
+
+/// 試作 `ENOMOTO_MIP_CUTLP_BLIND` (`src/mip/separation.rs`): `on` なら、[`ExtProgress`] の `from` に達したときに下界が測れない (段階 A か、
+/// 双対実行可能でない基底) 求解を反復の上限と同じに打ち切る。記録を消す。呼び手が求解の後に `false` で戻す
+pub(crate) fn ext_blind_once(on: bool) {
+    EXT_BLIND.with(|x| x.set(on));
+    if on {
+        EXT_BLIND_STOPPED.with(|x| x.set(None));
+    }
+}
+
+/// [`ext_blind_once`] で打ち切ったなら (反復, 段階 B か)。取り出すと消える
+pub(crate) fn ext_blind_take() -> Option<(usize, bool)> {
+    EXT_BLIND_STOPPED.with(|x| x.take())
 }
 
 /// [`ExtProgress`] を設定する (`None` で解除)。打ち切りの記録を消す。
@@ -1406,6 +1424,12 @@ fn ext_check(iter_idx: usize, stage_b: bool, due_pred: Option<bool>, bound: impl
             }
             let b = pre.unwrap_or_else(|| (bound.take().unwrap())());
             bval = Some(b);
+            // 試作 `ENOMOTO_MIP_CUTLP_BLIND`: 上限に達しても下界が測れない (段階 A か -inf)。進みで止められないので、ここで呼び手に返す
+            if last.is_none() && (!stage_b || !b.is_finite()) && EXT_BLIND.with(|x| x.get()) {
+                EXT_STOP.with(|x| x.set(ExtStop::IterationLimit));
+                EXT_BLIND_STOPPED.with(|x| x.set(Some((iter_idx, stage_b))));
+                return true;
+            }
             // 下界が求まらない (双対実行可能でない基底などで -inf) ときは、この回は見送る (前の値も残す)
             if !b.is_finite() {
                 bval = None;
@@ -2792,6 +2816,27 @@ impl Drop for LuClockLog {
     }
 }
 
+/// 診断 `ENOMOTO_DEBUG_LB_BAD` (analysis/tickscan_20261224 の 3 節、道筋は変えない): 下界を -inf にする列 (境界が無限の側に被約費用が向く列)
+/// を、構造の列とスラックに分けて数え、大きい順に 5 本を出す
+fn lb_bad_report(std: &StdForm, basis: &[usize], y: &[f64]) {
+    let ymax = y.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+    let tiny = 1e-9 * (1.0 + ymax);
+    let n = std.n_total - std.n_rows;
+    let basic: std::collections::HashSet<usize> = basis.iter().copied().collect();
+    let mut v: Vec<(f64, usize)> = Vec::new();
+    for j in 0..std.n_total {
+        let d = std.c[j] - std.cols.col(j).iter().map(|&(i, a)| a * y[i]).sum::<f64>();
+        if (d > tiny && !std.lb[j].is_finite()) || (d < -tiny && !std.ub[j].is_finite()) {
+            v.push((d, j));
+        }
+    }
+    v.sort_by(|a, b| b.0.abs().total_cmp(&a.0.abs()));
+    let ns = v.iter().filter(|x| x.1 < n).count();
+    let nb = v.iter().filter(|x| basic.contains(&x.1)).count();
+    let top: Vec<String> = v.iter().take(5).map(|&(d, j)| format!("{}{} d={d:.2e} [{}, {}]{}", if j < n { "x" } else { "row " }, if j < n { j } else { j - n }, std.lb[j], std.ub[j], if basic.contains(&j) { " basic" } else { "" })).collect();
+    eprintln!("LB_BAD ymax {ymax:.3e} tiny {tiny:.1e}: structural {ns} slack {} (basic {nb}); {}", v.len() - ns, top.join("; "));
+}
+
 /// 今の基底の双対 `y = B^{-T} c_B` (真の費用) から、元の問題の最適値の下界
 /// `L(y) = b·y + Σ_j min_{l_j <= x_j <= u_j} (c - A^T y)_j x_j` を計算する。どの `y` でも正しい下界で、
 /// 無限の境界の向きに有意な被約費用がある列があれば `-inf` (使えない)。
@@ -2825,6 +2870,9 @@ fn lower_bound_from_basis(std: &StdForm, basis: &[usize], lu: &sparse_lu::FtLu) 
     lu.solve_transpose_into(&cb, &mut scratch, &mut y);
     // 打ち切りで止めたときに双対証明に使えるよう、この双対を残す
     BOUND_DUALS.with(|b| b.borrow_mut().clone_from(&y));
+    if env_str!("ENOMOTO_DEBUG_LB_BAD").is_some() {
+        lb_bad_report(std, basis, &y);
+    }
     let ymax = y.iter().fold(0.0f64, |a, v| a.max(v.abs()));
     let tiny = 1e-9 * (1.0 + ymax);
     let mut lb: f64 = std.b.iter().zip(&y).map(|(b, y)| b * y).sum();
