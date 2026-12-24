@@ -2824,6 +2824,27 @@ impl Drop for LuClockLog {
     }
 }
 
+/// 診断 `ENOMOTO_DEBUG_LB_BAD` (analysis/tickscan_20261224 の 3 節、道筋は変えない): 下界を -inf にする列 (境界が無限の側に被約費用が向く列)
+/// を、構造の列とスラックに分けて数え、大きい順に 5 本を出す
+fn lb_bad_report(std: &StdForm, basis: &[usize], y: &[f64]) {
+    let ymax = y.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+    let tiny = 1e-9 * (1.0 + ymax);
+    let n = std.n_total - std.n_rows;
+    let basic: crate::fixhash::HashSet<usize> = basis.iter().copied().collect();
+    let mut v: Vec<(f64, usize)> = Vec::new();
+    for j in 0..std.n_total {
+        let d = std.c[j] - std.cols.col(j).iter().map(|&(i, a)| a * y[i]).sum::<f64>();
+        if (d > tiny && !std.lb[j].is_finite()) || (d < -tiny && !std.ub[j].is_finite()) {
+            v.push((d, j));
+        }
+    }
+    v.sort_by(|a, b| b.0.abs().total_cmp(&a.0.abs()));
+    let ns = v.iter().filter(|x| x.1 < n).count();
+    let nb = v.iter().filter(|x| basic.contains(&x.1)).count();
+    let top: Vec<String> = v.iter().take(5).map(|&(d, j)| format!("{}{} d={d:.2e} [{}, {}]{}", if j < n { "x" } else { "row " }, if j < n { j } else { j - n }, std.lb[j], std.ub[j], if basic.contains(&j) { " basic" } else { "" })).collect();
+    eprintln!("LB_BAD ymax {ymax:.3e} tiny {tiny:.1e}: structural {ns} slack {} (basic {nb}); {}", v.len() - ns, top.join("; "));
+}
+
 /// 今の基底の双対 `y = B^{-T} c_B` (真の費用) から、元の問題の最適値の下界
 /// `L(y) = b·y + Σ_j min_{l_j <= x_j <= u_j} (c - A^T y)_j x_j` を計算する。どの `y` でも正しい下界で、
 /// 無限の境界の向きに有意な被約費用がある列があれば `-inf` (使えない)。
@@ -2852,6 +2873,9 @@ fn lower_bound_from_basis(std: &StdForm, basis: &[usize], lu: &sparse_lu::FtLu) 
     lu.solve_transpose_into(&cb, &mut scratch, &mut y);
     // 打ち切りで止めたときに双対証明に使えるよう、この双対を残す
     BOUND_DUALS.with(|b| b.borrow_mut().clone_from(&y));
+    if env_str!("ENOMOTO_DEBUG_LB_BAD").is_some() {
+        lb_bad_report(std, basis, &y);
+    }
     let ymax = y.iter().fold(0.0f64, |a, v| a.max(v.abs()));
     let tiny = 1e-9 * (1.0 + ymax);
     let mut lb: f64 = std.b.iter().zip(&y).map(|(b, y)| b * y).sum();
@@ -4616,8 +4640,9 @@ pub(crate) fn memlp_check() -> bool {
 /// 求解をまたいで持ち、前に作ったときの境界と違う列だけを直す ([`ColTables::take`])。
 struct ColTables {
     n_orig: usize,
-    /// 表を作ったときの境界 (列ごとの (下限, 上限))
-    bounds: Vec<(f64, f64)>,
+    /// 表を作ったときの境界
+    lb: Vec<f64>,
+    ub: Vec<f64>,
     /// 列ごとの [`delta_of`] (スラックは `MSide::None`)
     delta: std::rc::Rc<Vec<MSide>>,
     /// 元問題の境界 ([`ColCache::build`])
@@ -4661,14 +4686,13 @@ impl ColTables {
             zb.width.push(b[2]);
             inf.push(b[2].is_none());
         }
-        let bounds = std.lb[..n].iter().zip(&std.ub[..n]).map(|(&l, &u)| (l, u)).collect();
-        ColTables { n_orig, bounds, delta: delta.into(), orig: orig.into(), zero_b: zb.into(), zero_b_width_inf: inf.into() }
+        ColTables { n_orig, lb: std.lb[..n].to_vec(), ub: std.ub[..n].to_vec(), delta: delta.into(), orig: orig.into(), zero_b: zb.into(), zero_b_width_inf: inf.into() }
     }
 
     /// 持っている表を今の境界に合わせる。大きさが違うか、前の求解がまだ表を使っていれば偽 (作り直す)。
     fn refresh(&mut self, std: &StdForm, n_orig: usize) -> bool {
         use std::rc::Rc;
-        if self.n_orig != n_orig || self.bounds.len() != std.n_total {
+        if self.n_orig != n_orig || self.lb.len() != std.n_total {
             return false;
         }
         let (Some(delta), Some(orig), Some(zb), Some(inf)) =
@@ -4676,16 +4700,28 @@ impl ColTables {
         else {
             return false;
         };
-        for (j, (old, (&l, &u))) in self.bounds.iter_mut().zip(std.lb.iter().zip(&std.ub)).enumerate() {
-            if old.0.to_bits() == l.to_bits() && old.1.to_bits() == u.to_bits() {
+        // 変わる列は少ないので、塊ごとにビットの違いの和を取り (SIMD で比べられる)、違いのある塊だけ列ごとに見る
+        const CHUNK: usize = 16;
+        let diff = |a: &[f64], b: &[f64]| a.iter().zip(b).fold(0u64, |s, (x, y)| s | (x.to_bits() ^ y.to_bits()));
+        let n = std.n_total;
+        let (new_lb, new_ub) = (&std.lb[..n], &std.ub[..n]);
+        for s in (0..n).step_by(CHUNK) {
+            let r = s..(s + CHUNK).min(n);
+            if diff(&self.lb[r.clone()], &new_lb[r.clone()]) | diff(&self.ub[r.clone()], &new_ub[r.clone()]) == 0 {
                 continue;
             }
-            *old = (l, u);
-            let (d, o, b) = Self::column(std, n_orig, j);
-            delta[j] = d;
-            (orig.lower[j], orig.upper[j], orig.width[j]) = (o[0], o[1], o[2]);
-            (zb.lower[j], zb.upper[j], zb.width[j]) = (b[0], b[1], b[2]);
-            inf[j] = b[2].is_none();
+            for j in r {
+                let (l, u) = (new_lb[j], new_ub[j]);
+                if self.lb[j].to_bits() == l.to_bits() && self.ub[j].to_bits() == u.to_bits() {
+                    continue;
+                }
+                (self.lb[j], self.ub[j]) = (l, u);
+                let (d, o, b) = Self::column(std, n_orig, j);
+                delta[j] = d;
+                (orig.lower[j], orig.upper[j], orig.width[j]) = (o[0], o[1], o[2]);
+                (zb.lower[j], zb.upper[j], zb.width[j]) = (b[0], b[1], b[2]);
+                inf[j] = b[2].is_none();
+            }
         }
         true
     }
@@ -5524,9 +5560,10 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
     // BTRAN の合成クロック tick だけを再現する(CLOCK トリガとピボット経路はビット単位で不変)。
     if warm_started && warm_d.len() == n_total && env_str!("ENOMOTO_NO_WARM_D").is_none() {
         // warm start がこの基底・この費用で計算済み (基底列は 0)
-        for j in 0..n_total {
-            d[j] = if basis_pos[j].is_some() { 0.0 } else { warm_d[j] };
+        if memlp_check() {
+            assert!(basis.iter().all(|&j| warm_d[j].to_bits() == 0), "MEMLP CHECK: warm start の被約費用が基底列で 0 でない");
         }
+        d = std::mem::take(&mut warm_d);
     } else if fresh_d_into_zero_y(std, &lu, &basis, &basis_pos, &active_cost, &mut fresh_d_cb, &mut lu_scratch, &mut fresh_d_y, &mut d) {
         if env_str!("ENOMOTO_DEBUG_EXT_ITERS").is_some() {
             eprintln!("DEBUG_EXT: initial fresh_d skipped (c_B = 0)");
@@ -9531,14 +9568,14 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
             // `NotSolved` になっていた (費用が 7e4 程度より小さい列では従来と同じ `TOL`)
             let polish_dual_tol = tunable!("ENOMOTO_POLISH_DUAL_TOL", TOL, f64);
             let round_k = tunable!("ENOMOTO_T_POLISH_DUAL_ROUND_K", 64.0, f64) * f64::EPSILON;
-            // 試作 `ENOMOTO_T_DUAL_TOL_NOISE=<倍数 k>` (既定 0 で切、analysis/shiftreg_20261223): 基底の列の被約費用 (真の値は 0) の残差
+            // `ENOMOTO_T_DUAL_TOL_NOISE=<倍数 k>` (既定 16、`=0` で前の既定。analysis/shiftreg_20261223): 基底の列の被約費用 (真の値は 0) の残差
             // `r = c_B - B^T y` の最大を丸めの雑音の大きさとし、双対の許容を max(TOL, k max|r|) にする (雑音のない問題では TOL のまま)。
-            // 費用の尺度の大きい問題 (shiftreg2-7 の罰則 1e6) で、雑音の列を双対実行不能と数えて主単体法への引き継ぎを繰り返すのを防ぐ
-            let noise_k = tunable!("ENOMOTO_T_DUAL_TOL_NOISE", 0.0f64, f64);
-            // 試作 `ENOMOTO_T_DUAL_TOL_NOISE_PARTS` (既定 `dpr` = 全部、切り分け用): 雑音の許容を使う所。`d` 仕上げの双対の許容 (と緩めた受け入れ・gap の確かめ)、
-            // `p` 主単体法へ渡すときの入る列の価格の許容、`r` 範囲の確かめの反転の雑音の線 (analysis/shiftreg_20261223 の 11 節)
-            let noise_parts = env_str!("ENOMOTO_T_DUAL_TOL_NOISE_PARTS").unwrap_or("dpr");
-            let (noise_d, noise_p, noise_r) = (noise_parts.contains('d'), noise_parts.contains('p'), noise_parts.contains('r'));
+            // 費用の尺度の大きい問題 (shiftreg2-7 の罰則 1e6) で、雑音の列を双対実行不能と数えて主単体法への引き継ぎを繰り返すのを防ぐ。
+            // 同じ雑音の許容を、仕上げの双対の許容 (緩めた受け入れと gap の確かめ)・主単体法へ渡すときの入る列の価格の許容・範囲の確かめの反転の
+            // 雑音の線の 3 か所で使う (どれを外しても下の得のどれかが消える。README の 11 節)。
+            // 既定化 (利用者の承認 2026-12-24): P58 の (秒+10) の比 1T 種 3 0.989・4T 種 1・2 0.994、mzzv42z 0.71、dfl001 は時間切れ → 1.5 秒、
+            // shiftreg2-7 は根の LP が解けない → 2 秒
+            let noise_k = tunable!("ENOMOTO_T_DUAL_TOL_NOISE", 16.0f64, f64);
             let mut noise_tol = if noise_k > 0.0 {
                 let r = basis.iter().fold(0.0f64, |a, &bv| a.max(true_d[bv].abs()));
                 noise_k * r
@@ -9548,8 +9585,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
             // 緩めた許容でだけ最適と受け入れる点 (緩める前の許容では双対実行不能な列がある) は、c·x と真の LP の値の差の上限
             // ([`noise_accept_gap`]: 乗数 y からのラグランジュの下界との差。無限の境界の列は行からの含意の上下限、乗数を (1 - θ) 倍した値も試す)
             // が有限で TOL max(1, |c·x|) 以下のときだけ受け入れる。そうでなければ緩めるのをやめて今までの道 (緩める前の許容) に戻す
-            // (`d` を使わない形では仕上げの双対の許容を緩めないので、緩めた受け入れはない)
-            if noise_tol > 0.0 && noise_d {
+            if noise_tol > 0.0 {
                 let strict = |j: usize| polish_dual_tol.max(round_k * d_mag[j]);
                 let bad_at = |j: usize, tol: f64| -> bool {
                     if tunable!("ENOMOTO_POLISH_DUAL_KEEP_FIXED", 0u8, u8) == 0 && std.lb[j] == std.ub[j] {
@@ -9592,8 +9628,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
                 }
             }
             let noise_tol = noise_tol;
-            let noise_tol_d = if noise_d { noise_tol } else { 0.0 };
-            let dual_tol = |j: usize| polish_dual_tol.max(round_k * d_mag[j]).max(noise_tol_d);
+            let dual_tol = |j: usize| polish_dual_tol.max(round_k * d_mag[j]).max(noise_tol);
             let exclude_fixed = tunable!("ENOMOTO_POLISH_DUAL_KEEP_FIXED", 0u8, u8) == 0;
             let is_dual_bad = |j: usize| -> bool {
                 if exclude_fixed && std.lb[j] == std.ub[j] {
@@ -9709,7 +9744,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
                         return 0.0;
                     }
                     // `ENOMOTO_T_DUAL_TOL_NOISE` が入なら、雑音の線も同じ雑音の許容 (`noise_tol`) で下から抑える (雑音の列を反転しない)
-                    let noise = (round_k * d_mag[j]).max(if noise_r { noise_tol } else { 0.0 });
+                    let noise = (round_k * d_mag[j]).max(noise_tol);
                     match nb_status[j] {
                         Some(NbStatus::Lower) if true_d[j] < -noise => -true_d[j] * (hi - lo),
                         Some(NbStatus::Upper) if true_d[j] > noise => true_d[j] * (hi - lo),
@@ -9889,7 +9924,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
             // 主単体法のピボットでも DSE 重みを更新する (以前は主ループの出口の重みをそのまま引き継いでいた)
             let status = {
                 // `ENOMOTO_T_DUAL_TOL_NOISE`: 引き継ぎの主単体法の入る列の許容も同じ雑音の許容で下から抑える (引き継ぎの間だけ)
-                let prev = super::PRIMAL_PRICE_TOL_NOISE.with(|c| c.replace(if noise_p { noise_tol } else { 0.0 }));
+                let prev = super::PRIMAL_PRICE_TOL_NOISE.with(|c| c.replace(noise_tol));
                 let r = super::run_phase2_incremental(std, &mut t, &mut lu, &mut stall, dse.as_deref_mut());
                 super::PRIMAL_PRICE_TOL_NOISE.with(|c| c.set(prev));
                 r
@@ -10790,7 +10825,7 @@ fn noise_accept_count(cols: u64, gap: f64, obj: f64, ok: bool) {
     }
 }
 
-/// 試作 `ENOMOTO_T_DUAL_TOL_NOISE` の受け入れの確かめ: 主の点 `x` (A x = b の上) と乗数 `y` (被約費用 `d = c - A^T y`) について、
+/// `ENOMOTO_T_DUAL_TOL_NOISE` (既定 16) の受け入れの確かめ: 主の点 `x` (A x = b の上) と乗数 `y` (被約費用 `d = c - A^T y`) について、
 /// c·x と、乗数 (1 - θ) y からのラグランジュの下界 L = b·y' + Σ_j min_{l_j <= x_j <= u_j} d'_j x_j の差の上限
 /// Σ_j (d'_j x_j - min d'_j x_j) + Σ_i |y'_i| |(A x - b)_i| (d' = (1 - θ) d + θ c、θ = 0, 1e-12, 1e-10, 1e-8, 1e-6 の最小)。
 /// 無限の境界の向きに d' が掛かる列は、行 (A x = b) とほかの列の有限の上下限からの含意の上下限 (相対・絶対 1e-9 で外へ広げる) を使い、
@@ -10903,7 +10938,7 @@ pub(crate) fn handoff_report() -> String {
 
 
 thread_local! {
-    /// 試作 `ENOMOTO_T_DUAL_TOL_NOISE`: このスレッドの直近の求解の仕上げが緩めた許容で受け入れたときの差の上限 ([`noise_accept_gap`])
+    /// `ENOMOTO_T_DUAL_TOL_NOISE` (既定 16): このスレッドの直近の求解の仕上げが緩めた許容で受け入れたときの差の上限 ([`noise_accept_gap`])
     static POLISH_GAP: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
 }
 

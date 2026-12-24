@@ -650,7 +650,9 @@ pub(crate) mod lu {
     /// 超疎ピボット行 BTRAN (`UnitBtranWork`、stormG2 報告 §4 策2): 非ゼロになりうる位置が
     /// `m` のこの割合を超えたら、優先度付きキューをやめてその位置から全走査に切り替える
     /// (`ENOMOTO_T_BTRAN_HYPER_FRACTION`)。前回の結果がこれを超えていたら最初から全走査。
-    /// 結果はどちらでもビット一致なので速度だけの閾値。
+    /// 値はどちらでもビット一致。ただし厳密な DSE 重みの計算など `ENOMOTO_DSE_UNIT_TICK` の印の中では、超疎の経路だけ手間 (tick) を
+    /// 触れた分だけ数えるので、手間で決める判断を通して道筋は変わりうる (`ENOMOTO_DSE_UNIT_TICK=0` なら道筋も同じ。
+    /// analysis/dynparam_20261223/sweep_lp.md §7)。
     pub(crate) const BTRAN_HYPER_FRACTION: f64 = 0.10;
 
     /// C5 超疎 `U` 段: DFS の到達スロット数が `m` のこの割合を超えたら諦めて通常の
