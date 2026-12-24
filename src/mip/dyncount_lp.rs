@@ -6,7 +6,7 @@
 use super::dyncount::Table;
 use std::time::Instant;
 
-const N: usize = 182;
+const N: usize = 197;
 
 /// この領域の数えの表 ([`super::dyncount::line`] が共通の表の後ろに並べる)
 pub(crate) static T: Table<N> = Table::new([
@@ -51,6 +51,7 @@ pub(crate) static T: Table<N> = Table::new([
     "lag_lps", "lag_iters", "lag_eval",
     "btran_us", "ftran_us", "tau_us", "full_nnz_in", "full_nnz_lu", "reu_nnz_lu",
     "pr_lps", "pr_iters", "pr_true", "pr_inf", "pr_inf_true", "pr_cross", "pr_iter_ns", "p8_n", "p8_ns", "p8_late", "p8_late_ns", "p8_first", "ps_first", "ps_early", "ps_early_true", "ps_fb", "ps_ns", "ps_hit0", "ps_hitlate", "ps_late", "ps_late_ns", "ps_miss", "ps_first_ns", "pe_n_true", "pe_ok_true", "pe_n_pert", "pe_ok_pert", "pe_low_pert", "pe_high_pert",
+    "sk_iter_ns", "sk_fast_n", "sk_fast_ns", "sk_full_n", "sk_full_ns", "sk_btran_ns", "sk_hit_n", "sk_hit_ns", "sk_noz_n", "sk_noz_ns", "sk_prov_n", "sk_prov_ns", "sk_prov_btran_ns", "sk_z_ns", "sk_bad",
 ]);
 
 /// 双対の主ループ (段階 A/B の二段解法 1 回) の呼び出し / 反復 / 主ループの微秒
@@ -276,6 +277,84 @@ impl Drop for CutPred {
         for (k, &v) in self.c.iter().enumerate() {
             if v != 0 {
                 T.add_always(PR + k, v);
+            }
+        }
+    }
+}
+
+/// 「必ず落ちる」と証明できる検査の数え ([`CutSkip`]、`ENOMOTO_MIP_DYNCOUNT=skip` のときだけ) の最初の番号
+const SK: usize = 182;
+
+/// 打ち切り値の検査のうち、今の基底解の真の目的値 (弱双対で正しい下界の上限) が打ち切り値以下で、計る前に落ちると分かるものを数えるか
+pub(crate) fn skip_on() -> bool {
+    env_str!("ENOMOTO_MIP_DYNCOUNT") == Some("skip")
+}
+
+/// 求解 1 回の、証明で省ける検査の数え (道筋・手間の時計は変えない。analysis/cutpred_20261223 の 7 節)。番号: 0 反復の ns (検査と数えの分を除く、
+/// 段階 B・打ち切り値ありだけ) / 1・2 近道で終わった検査の回・ns / 3・4 正しい下界まで計った回・ns / 5 うち BTRAN の ns / 6・7 うち越えた回・ns /
+/// 8・9 うち目的値を作れない (M の傾きがある) 回・ns / 10・11・12 うち証明できる回・ns・BTRAN の ns / 13 正しい下界まで計った回で目的値を作る ns /
+/// 14 証明できるのに越えた回 (丸め。0 のはず)
+pub(crate) struct CutSkip {
+    c: [std::cell::Cell<u64>; 15],
+    t: std::cell::Cell<Option<Instant>>,
+}
+
+impl CutSkip {
+    pub(crate) fn new() -> Self {
+        CutSkip { c: Default::default(), t: Default::default() }
+    }
+
+    fn add(&self, k: usize, v: u64) {
+        self.c[k].set(self.c[k].get() + v);
+    }
+
+    pub(crate) fn iter_begin(&self, on: bool) {
+        self.t.set(on.then(Instant::now));
+    }
+
+    pub(crate) fn iter_end(&self) {
+        if let Some(t) = self.t.take() {
+            self.add(0, t.elapsed().as_nanos() as u64);
+        }
+    }
+
+    /// 検査 1 回。`fast`: 近道だけで終わったか、`btran`: BTRAN の ns、`z`: 今の基底解の真の目的値とそれを作る ns
+    pub(crate) fn check(&self, b: f64, cutoff: f64, ns: u64, fast: bool, btran: u64, z: (Option<f64>, u64)) {
+        if fast {
+            self.add(1, 1);
+            self.add(2, ns);
+            return;
+        }
+        self.add(3, 1);
+        self.add(4, ns);
+        self.add(5, btran);
+        self.add(13, z.1);
+        if b > cutoff {
+            self.add(6, 1);
+            self.add(7, ns);
+        }
+        match z.0 {
+            None => {
+                self.add(8, 1);
+                self.add(9, ns);
+            }
+            Some(z) if z <= cutoff => {
+                self.add(10, 1);
+                self.add(11, ns);
+                self.add(12, btran);
+                self.add(14, (b > cutoff) as u64);
+            }
+            Some(_) => {}
+        }
+    }
+}
+
+impl Drop for CutSkip {
+    fn drop(&mut self) {
+        self.iter_end();
+        for (k, v) in self.c.iter().enumerate() {
+            if v.get() != 0 {
+                T.add_always(SK + k, v.get());
             }
         }
     }

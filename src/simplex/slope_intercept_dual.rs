@@ -2870,7 +2870,11 @@ fn lower_bound_from_basis(std: &StdForm, basis: &[usize], lu: &sparse_lu::FtLu) 
     let cb: Vec<f64> = basis.iter().map(|&j| std.c[j]).collect();
     let mut y = vec![0.0; m];
     let mut scratch = vec![0.0; m];
+    let t0 = dcl::skip_on().then(std::time::Instant::now);
     lu.solve_transpose_into(&cb, &mut scratch, &mut y);
+    if let Some(t) = t0 {
+        LB_BTRAN_NS.with(|x| x.set(t.elapsed().as_nanos() as u64));
+    }
     // 打ち切りで止めたときに双対証明に使えるよう、この双対を残す
     BOUND_DUALS.with(|b| b.borrow_mut().clone_from(&y));
     if env_str!("ENOMOTO_DEBUG_LB_BAD").is_some() {
@@ -2918,6 +2922,8 @@ fn lower_bound_from_basis(std: &StdForm, basis: &[usize], lu: &sparse_lu::FtLu) 
 }
 
 thread_local! {
+    /// 診断 `ENOMOTO_MIP_DYNCOUNT=skip`: 直近の [`lower_bound_from_basis`] の BTRAN の ns
+    static LB_BTRAN_NS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// 診断: 直近の [`lower_bound_from_basis`] の、-inf にする列を飛ばした値とその列の数。
     static LB_RELAXED: std::cell::Cell<Option<(f64, usize)>> = const { std::cell::Cell::new(None) };
 }
@@ -6152,6 +6158,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
     let mut lc_lag_hit = false;
     let mut cut_pred = CutPredict::on().then(CutPredict::new);
     let mut lc_pred = dcl::pred_on().then(dcl::CutPred::new);
+    let lc_skip = dcl::skip_on().then(dcl::CutSkip::new);
     // この反復の BFRT のフリップで伸びた双対の目的値 (試作 `ENOMOTO_MIP_CUTOFF_PRED` と数えのときだけ)
     let mut flip_gain = 0.0f64;
     for iter_idx in 0..max_iters {
@@ -6178,32 +6185,53 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 kernel.density_col().expected()
             );
         }
-        let ext_bound = || {
+        // 今の基底解の真の目的値 (M の傾きを持つ非基底列に費用があれば None)。どの基底でも正しい下界 L(y) 以上 (弱双対)
+        let cur_obj = || -> Option<f64> {
+            let mut z = 0.0;
+            for j in 0..n_orig {
+                let cj = std.c[j];
+                if cj == 0.0 {
+                    continue;
+                }
+                let v = match (basis_pos[j], nb_status[j]) {
+                    (Some(r), _) => x_b_base[r],
+                    (None, Some(st)) => match nb_value_affine(&cache, st, j) {
+                        Some(a) if a.slope == 0.0 => a.base,
+                        _ => return None,
+                    },
+                    (None, None) => return None,
+                };
+                z += cj * v;
+            }
+            Some(z)
+        };
+        let ext_bound0 = || {
             // 近道 (真の費用、双対実行可能な基底、M 側の列なし) では今の基底解の目的値が双対目的値 (下界) に
             // 等しいので、まずそれで比べる。超えたときだけ厳密な L(y) を計算し直す (双対証明用の y も残る)。
             if fast_reopt && warm_started && cost_is_true(&active_cost) {
-                let mut z = 0.0;
-                for j in 0..n_orig {
-                    let cj = std.c[j];
-                    if cj == 0.0 {
-                        continue;
-                    }
-                    let v = match (basis_pos[j], nb_status[j]) {
-                        (Some(r), _) => x_b_base[r],
-                        (None, Some(st)) => match nb_value_affine(&cache, st, j) {
-                            Some(a) if a.slope == 0.0 => a.base,
-                            _ => return lower_bound_from_basis(std, &basis, &lu),
-                        },
-                        (None, None) => return lower_bound_from_basis(std, &basis, &lu),
-                    };
-                    z += cj * v;
-                }
-                if z <= ext_cutoff() {
-                    return z;
+                if let Some(z) = cur_obj().filter(|&z| z <= ext_cutoff()) {
+                    return (z, true);
                 }
             }
-            lower_bound_from_basis(std, &basis, &lu)
+            (lower_bound_from_basis(std, &basis, &lu), false)
         };
+        let ext_bound = || {
+            // 診断 `ENOMOTO_MIP_DYNCOUNT=skip` ([`dcl::CutSkip`]): 計る前に落ちると証明できる検査を数える
+            if let Some(sk) = &lc_skip {
+                LB_BTRAN_NS.with(|x| x.set(0));
+                let t0 = std::time::Instant::now();
+                let (b, fast) = ext_bound0();
+                let ns = t0.elapsed().as_nanos() as u64;
+                let t1 = std::time::Instant::now();
+                let z = if fast { None } else { cur_obj().filter(|_| x_b_slope.iter().all(|&s| s == 0.0)) };
+                sk.check(b, ext_cutoff(), ns, fast, LB_BTRAN_NS.with(|x| x.get()), (z, t1.elapsed().as_nanos() as u64));
+                return b;
+            }
+            ext_bound0().0
+        };
+        if let Some(sk) = &lc_skip {
+            sk.iter_end();
+        }
         // 診断 `ENOMOTO_MIP_DYNCOUNT=lag` ([`dcl::LAG`]): 検査の無い反復でも下界を計る。手間の時計・LU の時計は元に戻す
         let lag_due = || match &cut_pred {
             Some(p) => p.due(ext_cutoff()),
@@ -6259,6 +6287,9 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         }
         if let Some(pr) = &mut lc_pred {
             pr.iter_begin();
+        }
+        if let Some(sk) = &lc_skip {
+            sk.iter_begin(phase == Phase::B && ext_cutoff().is_finite());
         }
         lc.add(dcl::SOLVE + 1, 1);
         lc.add(dcl::LAG + 1, lc_lag_hit as u64);
