@@ -160,6 +160,8 @@ pub trait MipLp: Clone + Send + 'static {
     }
     /// 診断用: 今の LP を新しい LP として同じ基底から解き直す ([`TwoStageLp::resolve_fresh_debug`])。対応しない実装は何もしない。
     fn resolve_fresh_debug(&self, _basis: Option<&[usize]>, _weights: Option<&[f64]>) {}
+    /// 診断用: 状態 `s` から、引き継ぐものを 1 つずつ外して解き直す ([`TwoStageLp::resolve_variants_debug`])。対応しない実装は何もしない。
+    fn resolve_variants_debug(&mut self, _s: &Self::State) {}
     /// 診断用: 引き継ぐ DSE 重みと厳密な重みを比べて表示する ([`TwoStageLp::debug_dse_check`])。対応しない実装は何もしない。
     fn debug_dse_check(&self, _tag: &str) {}
     /// 今の基底の DSE 重み (基底変数の番号との組、[`TwoStageLp::dse_snapshot`])。
@@ -323,6 +325,9 @@ forward_impl!(
     },
     fn resolve_fresh_debug(&self, basis: Option<&[usize]>, weights: Option<&[f64]>) {
         TwoStageLp::resolve_fresh_debug(self, basis, weights)
+    },
+    fn resolve_variants_debug(&mut self, s: &TwoStageState) {
+        TwoStageLp::resolve_variants_debug(self, s)
     },
     fn debug_dse_check(&self, tag: &str) {
         TwoStageLp::debug_dse_check(self, tag)

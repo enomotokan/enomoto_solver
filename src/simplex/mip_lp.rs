@@ -2350,6 +2350,7 @@ impl TwoStageLp {
     /// LP を解く。基底がなく (warm start できない)、このスレッドの [`set_cold_race_threads`] が 2 以上なら、
     /// 二段解法と内点法 + クロスオーバーで同時に解く ([`Self::solve_race`])。それ以外は二段解法だけ ([`Self::solve_once`])。
     pub fn solve(&mut self, lim: &SolveLimits) -> LpStatus {
+        let _tk = crate::mip::tkscan::span("lp");
         // 診断 `ENOMOTO_MIP_LPACCT` ([`lpacct_on`]): 一番外の呼び出しだけ、回数・反復・秒を数える
         if !lpacct_on() || LPACCT_DEPTH.with(|d| d.get()) > 0 {
             return self.solve_core(lim);
@@ -4695,6 +4696,45 @@ impl TwoStageLp {
         eprintln!("TSLP resolve_fresh_debug: {st:?} after {} iters ({:.3}s), obj {:.10e}", lp.total_iterations(), t0.elapsed().as_secs_f64(), lp.objective());
     }
 
+    /// 診断 (`ENOMOTO_MIP_DEBUG_CUT_LP_RESOLVE=v`、analysis/tickscan_20261224 の 3 節): 求解の前に取った状態 `s` に戻し、引き継ぐものを
+    /// 1 つずつ外して解き直す (1 回 20 秒まで)。長い求解が、引き継いだどの状態から来るかの切り分け。終わりに呼ぶ前の状態に戻す
+    pub fn resolve_variants_debug(&mut self, s: &TwoStageState) {
+        let after = self.save_state();
+        for v in ["same", "nolu", "same", "f32", "newkey", "x1e-12", "nodse", "nonb", "same"] {
+            self.restore_state(s);
+            if v.contains("nolu") {
+                self.lu = None;
+                self.lu_cache = None;
+            }
+            if v.contains("nodse") {
+                self.dse_cache = None;
+            }
+            // 重みを f32 に丸める・解を 1e-12 だけ揺らす: 道筋がわずかな丸めの違いでどれだけ変わるか
+            if v == "f32" {
+                if let Some(c) = self.dse_cache.as_mut() {
+                    Arc::make_mut(c).1.iter_mut().for_each(|w| *w = *w as f32 as f64);
+                }
+            }
+            if v == "newkey" {
+                self.price_key = new_price_key();
+            }
+            if v == "x1e-12" {
+                if let Some(c) = self.dse_cache.as_mut() {
+                    Arc::make_mut(c).1.iter_mut().enumerate().for_each(|(i, w)| *w *= 1.0 + 1e-12 * (i % 7) as f64);
+                }
+            }
+            let lu = self.lu_cache.as_ref().map(|c| (Some(&c.basis) == self.basis.as_ref(), c.lu.update_count()));
+            let dse = self.dse_cache.as_deref().map(|c| (Some(&c.0) == self.basis.as_ref(), self.dse_age));
+            if v.contains("nonb") {
+                self.x = vec![0.0; self.n];
+            }
+            let (it0, t0) = (self.total_iterations(), std::time::Instant::now());
+            let st = self.solve(&SolveLimits { deadline: Some(t0 + std::time::Duration::from_secs(20)), ..Default::default() });
+            eprintln!("TSLP variant {v} (LU {lu:?}, DSE {dse:?}): {st:?} after {} iters {:.2}s, obj {:.10e}", self.total_iterations() - it0, t0.elapsed().as_secs_f64(), self.objective());
+        }
+        self.restore_state(&after);
+    }
+
     /// 基底を捨てる (次の求解は基底のない求解になり、[`Self::solve`] の同時実行に入る)。試作 `ENOMOTO_MIP_PROBE_BASIS_GUARD`
     /// (analysis/probe_basis_20261106.md) の切り替え (`x`) で、warm start が反復の上限に当たったときに使う。
     pub fn drop_basis(&mut self) {
@@ -5410,6 +5450,45 @@ impl TwoStageLp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 書き出したカットの LP (`ENOMOTO_MIP_DEBUG_DUMP_CUT_LP`) をここだけで解き直す道具 (検査ではない。analysis/tickscan_20261224 の 3 節):
+    /// `ENOMOTO_REPLAY_LP=<.mps/.bas の前の部分>`、`ENOMOTO_REPLAY_MODE` = `warm` (書き出した基底・重み)・`warm:<e>/<種>` (重みを相対 1e-e で揺らす)・`nodse` (重みなし)・`slack` (全スラック基底)、
+    /// `ENOMOTO_REPLAY_FROM` = 進みの判定を始める反復 (`k`、窓は `k / 4`。0 で付けない)
+    #[test]
+    #[ignore]
+    fn replay_cut_lp() {
+        let Ok(prefix) = std::env::var("ENOMOTO_REPLAY_LP") else { return };
+        let mode = std::env::var("ENOMOTO_REPLAY_MODE").unwrap_or("warm".into());
+        let from: usize = std::env::var("ENOMOTO_REPLAY_FROM").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+        let d = crate::mps::parse_mps(&std::fs::read_to_string(format!("{prefix}.mps")).unwrap()).unwrap();
+        let s = std::fs::read_to_string(format!("{prefix}.bas")).unwrap();
+        let l: Vec<&str> = s.lines().collect();
+        let nums = |k: usize| -> Vec<f64> { l.get(k).map_or(Vec::new(), |t| t.split_whitespace().map(|v| v.parse().unwrap()).collect()) };
+        let b: Vec<usize> = nums(1).iter().map(|&v| v as usize).collect();
+        let (x, w) = (nums(2), nums(3));
+        let n = d.cost.len();
+        assert_eq!(b.len(), d.rows.len());
+        let mut lp = TwoStageLp::new(&d.col_lb, &d.col_ub, &d.cost, &d.rows, &d.row_lo, &d.row_hi);
+        if mode == "slack" {
+            lp.set_basis_cols(&(n..n + b.len()).collect::<Vec<_>>(), Some(&vec![0.0; n]));
+        } else {
+            lp.set_basis_cols(&b, Some(&x));
+            // 根のカットのループと同じく、前の重みを f64 のまま渡す (`warm:<e>` なら重みを相対 1e-e の大きさで揺らす)
+            if let Some(e) = mode.strip_prefix("warm").filter(|_| w.len() == b.len()) {
+                sid::WARM_DSE_ON.store(true, std::sync::atomic::Ordering::Relaxed);
+                let (k, h) = e.trim_start_matches(':').split_once('/').map_or((0.0, 0), |(a, b)| (10f64.powi(-a.parse::<i32>().unwrap()), b.parse::<u64>().unwrap()));
+                let w = w.iter().enumerate().map(|(i, v)| v * (1.0 + k * ((i as u64 * 7919 + h * 104729) % 1000) as f64 / 1000.0)).collect();
+                lp.dse_cache = Some(Arc::new((b.clone(), w)));
+                lp.dse_age = u64::MAX;
+            }
+        }
+        if from > 0 {
+            PROGRESS_STOP_ONCE.with(|c| c.set(Some((from, (from / 4).max(1), 0.0, 0.0))));
+        }
+        let t = std::time::Instant::now();
+        let st = lp.solve(&SolveLimits { deadline: Some(t + std::time::Duration::from_secs(60)), ..Default::default() });
+        eprintln!("REPLAY {mode}: {st:?} after {} iters {:.2}s, obj {:.10e}", lp.total_iterations(), t.elapsed().as_secs_f64(), lp.objective());
+    }
 
     #[test]
     fn small_lp_and_bound_change() {
