@@ -796,7 +796,7 @@ impl<'a> LocalMip<'a> {
             ((nnz / p.m.max(1) + nnz / p.n.max(1) + 1) * sample_cols) as u64
         };
         let sp = tunable!("ENOMOTO_T_MIP_LOCALMIP_SP", 0.0003, f64);
-        let restart_after = tunable!("ENOMOTO_T_MIP_LOCALMIP_RESTART", 300_000u64, u64);
+        let restart_after = tunable!("ENOMOTO_T_MIP_LOCALMIP_RESTART", crate::noconst_pre::or(crate::noconst_pre::Np::LmR, u64::MAX, 300_000u64), u64);
         let pair = env_str!("ENOMOTO_MIP_LOCALMIP_PAIR").is_some();
         let chain_depth = tunable!("ENOMOTO_T_MIP_LOCALMIP_CHAIN_DEPTH", 32usize, usize);
         let pair_cols = tunable!("ENOMOTO_T_MIP_LOCALMIP_PAIR_COLS", 8usize, usize).max(1);

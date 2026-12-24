@@ -209,3 +209,118 @@ Traceback (most recent call last):
   File "/home/user/es_rel240f/analysis/rel240f_20261223/run.py", line 162, in <lambda>
     signal.signal(signal.SIGTERM, lambda *a: sys.exit(143))
 SystemExit: 143
+版: {'cur': '0.3.0 /home/user/es_rel240f/python/enomoto_solver/__init__.py'} cur-6e171bfd5
+== 1. git の版・作業木
+  作業木 /home/user/es_rel240f
+  版 32d787f11be647162c698f0d97ab19927e22e1cb (2026-12-23 11:45:20 +0000)
+  ok: src・python・Cargo.*・pyproject.toml に未コミットの変更なし
+== 2. 読み込むソルバー
+  import enomoto_solver -> /home/user/es_rel240f/python/enomoto_solver/__init__.py (版 0.3.0)
+  ok: この作業木の python/ を読む
+  ok: .so (/home/user/es_rel240f/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so) は target/release/lib_core.so と同じ
+  ok: lib_core.so は src より新しい
+== 3. highspy
+  pip show highspy: 1.16.1、import した版: 1.16.1 (PYTHONPATH=/home/user/es_rel240f/python)
+  ok: import する highspy は 1.16.1
+== 4. ディスクの空き
+  /dev/vda        252G   32G   38G  47% /
+  ok: 空き 5 GB 以上
+== 5. 台の表示
+  ホスト名 vm
+  CPU(s):                                  4
+  Model name:                              Intel(R) Xeon(R) Processor @ 2.30GHz
+  Thread(s) per core:                      1
+  Core(s) per socket:                      4
+  Socket(s):                               1
+  /proc/cpuinfo: cpu MHz		: 2300.000
+  nproc 4
+  メモリ 15 GB (使用 0 GB、空き 15 GB)
+== 6. ほかの計測・ビルド
+  ok: 走っている計測・ビルドなし
+  ok: 計測中の印なし
+== 7. drop_caches
+  ok: 計測で動く台本に drop_caches への書き込みなし
+  注: 計測では使わない台本に drop_caches への書き込みがある (使わないこと): scripts/auto_bench/mitt_full.py
+
+preflight: OK
+
+50v-10 def_t4 1 time_limit 600.0496452149964 1050
+neos-2657525-crna def_t4 1 time_limit 600.0236814269956 309
+radiationm18-12-05 def_t4 1 time_limit 600.173612974002 1422
+uccase9 def_t4 1 time_limit 601.4081199349966 2219
+brazil3 def_t4 1 time_limit 600.055053584998 1252
+leo1 def_t4 1 time_limit 600.0688103680004 1359
+neos-1354092 def_t4 1 time_limit 600.0860138140051 1287
+neos-4763324-toguru def_t4 1 time_limit 600.1070356090058 2895
+rococoB10-011000 def_t4 1 time_limit 600.026914574999 583
+supportcase18 def_t4 1 optimal 2.999268726001901 190
+cost266-UUE def_t4 1 time_limit 600.0319522979989 636
+mad def_t4 1 time_limit 600.0132300610057 286
+版: {'cur': '0.3.0 /home/user/es_rel240f/python/enomoto_solver/__init__.py'} cur-6e171bfd5
+== 1. git の版・作業木
+  作業木 /home/user/es_rel240f
+  版 32d787f11be647162c698f0d97ab19927e22e1cb (2026-12-23 11:45:20 +0000)
+  ok: src・python・Cargo.*・pyproject.toml に未コミットの変更なし
+== 2. 読み込むソルバー
+  import enomoto_solver -> /home/user/es_rel240f/python/enomoto_solver/__init__.py (版 0.3.0)
+  ok: この作業木の python/ を読む
+  ok: .so (/home/user/es_rel240f/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so) は target/release/lib_core.so と同じ
+  ok: lib_core.so は src より新しい
+== 3. highspy
+  pip show highspy: 1.16.1、import した版: 1.16.1 (PYTHONPATH=/home/user/es_rel240f/python)
+  ok: import する highspy は 1.16.1
+== 4. ディスクの空き
+  /dev/vda        252G   32G   37G  47% /
+  ok: 空き 5 GB 以上
+== 5. 台の表示
+  ホスト名 vm
+  CPU(s):                                  4
+  Model name:                              Intel(R) Xeon(R) Processor @ 2.30GHz
+  Thread(s) per core:                      1
+  Core(s) per socket:                      4
+  Socket(s):                               1
+  /proc/cpuinfo: cpu MHz		: 2300.000
+  nproc 4
+  メモリ 15 GB (使用 0 GB、空き 15 GB)
+== 6. ほかの計測・ビルド
+  ok: 走っている計測・ビルドなし
+  ok: 計測中の印なし
+== 7. drop_caches
+  ok: 計測で動く台本に drop_caches への書き込みなし
+  注: 計測では使わない台本に drop_caches への書き込みがある (使わないこと): scripts/auto_bench/mitt_full.py
+
+preflight: OK
+
+supportcase42 def_t4 1 time_limit 600.0786045159984 4998
+k1mushroom def_t4 1 time_limit 600.2370189299982 4155
+neos-4413714-turia def_t4 1 optimal 272.9514274250032 7448
+supportcase26 def_t4 1 optimal 272.14786129200365 389
+fast0507 def_t4 1 optimal 261.959513808004 2851
+gmu-35-40 def_t4 1 optimal 291.42001600900403 563
+rd-rplusc-21 def_t4 1 optimal 575.615330296001 817
+supportcase33 def_t4 1 optimal 138.42292758099939 883
+CMS750_4 def_t4 1 optimal 33.22135516900016 358
+rocI-4-11 def_t4 1 optimal 270.28672925599676 326
+neos-933966 def_t4 1 optimal 338.1064261499996 1261
+ex10 def_t4 1 optimal 48.13437025700114 626
+neos-1171448 def_t4 1 optimal 53.42179761499574 688
+neos-3402294-bobin def_t4 1 optimal 50.026627789004124 1658
+fiball def_t4 1 optimal 104.45210753900028 1964
+neos-3627168-kasai def_t4 1 optimal 54.393999738000275 417
+30n20b8 def_t4 1 optimal 11.362889697003993 543
+net12 def_t4 1 optimal 7.2684960900005535 450
+pk1 def_t4 1 optimal 18.051504392002244 179
+h80x6320d def_t4 1 optimal 23.904107554000802 604
+n5-3 def_t4 1 optimal 16.363964092997776 216
+neos-1445765 def_t4 1 optimal 15.244639404998452 614
+fhnw-binpack4-4 def_t4 1 infeasible 23.699738712995895 47
+physiciansched6-2 def_t4 1 optimal 7.34021868200216 817
+cbs-cta def_t4 1 optimal 3.5695364310013247 425
+mas76 def_t4 1 optimal 10.561371650997899 135
+ns1116954 def_t4 1 optimal 2.670764769995003 352
+neos-957323 def_t4 1 optimal 8.41258326699608 663
+neos-3381206-awhea def_t4 1 optimal 2.5965039529983187 238
+markshare2 def_t4 1 optimal 2.1974855299995397 38
+chromaticindex512-7 def_t4 1 optimal 1.522035052999854 300
+decomp2 def_t4 1 optimal 0.3726395789999515 0
+markshare_4_0 def_t4 1 optimal 0.005842098005814478 0
