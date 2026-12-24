@@ -42,6 +42,7 @@ pub mod parallelrows;
 pub mod propagate;
 pub mod redundancy;
 pub mod rowdominance;
+pub(crate) mod rowerr;
 pub mod rowsingleton;
 pub mod scaling;
 pub mod smallcoeff;
@@ -599,7 +600,7 @@ pub fn run_extended(
     let (orig_lb, orig_ub) = (first_lb.clone(), first_ub.clone());
     // 大きな問題向けの設定 (`LARGE_PRESOLVE_MIN_ROWS` 参照): 外側ラウンドの延長と `ineqsingleton` の既定有効化。
     let large = {
-        let min_rows = tunable!("ENOMOTO_T_LARGE_PRESOLVE_MIN_ROWS", LARGE_PRESOLVE_MIN_ROWS, usize);
+        let min_rows = tunable!("ENOMOTO_T_LARGE_PRESOLVE_MIN_ROWS", crate::noconst_pre::or(crate::noconst_pre::Np::LRow0, 0, crate::noconst_pre::or(crate::noconst_pre::Np::LRow1, 1, LARGE_PRESOLVE_MIN_ROWS)), usize);
         crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::LARGE_PRESOLVE_ROWS, (b.len() + first_rows.len()) as f64, min_rows as f64);
         min_rows != 0 && b.len() + first_rows.len() >= min_rows
     };
@@ -786,9 +787,9 @@ pub fn run_extended(
         // `EQPROP_ROUNDS` ラウンドだけ実行する。`EQPROP_SKIP_IDLE` が有効なら、
         // 何も見つからなかった時点で以降のラウンドを省略する (結果が変わりうる)。
         if !eqprop_idle {
-            crate::mip::dyncount::inc_main(if round_idx < tunable!("ENOMOTO_T_EQPROP_ROUNDS", EQPROP_ROUNDS, usize) { crate::mip::dyncount::PRE_EQPROP_ROUNDS } else { crate::mip::dyncount::PRE_EQPROP_CAP });
+            crate::mip::dyncount::inc_main(if round_idx < tunable!("ENOMOTO_T_EQPROP_ROUNDS", crate::noconst_pre::or(crate::noconst_pre::Np::EqR, usize::MAX, EQPROP_ROUNDS), usize) { crate::mip::dyncount::PRE_EQPROP_ROUNDS } else { crate::mip::dyncount::PRE_EQPROP_CAP });
         }
-        if round_idx < tunable!("ENOMOTO_T_EQPROP_ROUNDS", EQPROP_ROUNDS, usize) && !eqprop_idle && !dbg_skip("eqprop") {
+        if round_idx < tunable!("ENOMOTO_T_EQPROP_ROUNDS", crate::noconst_pre::or(crate::noconst_pre::Np::EqR, usize::MAX, EQPROP_ROUNDS), usize) && !eqprop_idle && !dbg_skip("eqprop") {
             // 等式行伝播は不動点モードでも従来どおり `prop_passes` パスまで (`EQPROP_FIXPOINT` 参照)。
             let eq_limit = if tunable!("ENOMOTO_T_EQPROP_FIXPOINT", EQPROP_FIXPOINT, usize) != 0 { pass_limit(prop_passes, work_used) } else { propagate::PassLimit::fixed(prop_passes) };
             // 試作 `ENOMOTO_MIP_ORDINV` の `e` ([`ordkey::ordinv`]): 整数最適化の前処理では等式行の伝播を不動点 (作業量の予算まで) 回す。
@@ -1117,7 +1118,7 @@ pub fn run_extended(
                 crate::mip::dyncount::inc_main(crate::mip::dyncount::PRE_DBL_RUNS);
                 if dbl.as_ref().is_none_or(|d| d.substitutions.is_empty()) {
                     doubleton_empty_streak += 1;
-                    if doubleton_empty_streak >= tunable!("ENOMOTO_T_DOUBLETON_STRIKES", DOUBLETON_STRIKES, usize) {
+                    if doubleton_empty_streak >= tunable!("ENOMOTO_T_DOUBLETON_STRIKES", crate::noconst_pre::or(crate::noconst_pre::Np::DStk, usize::MAX, DOUBLETON_STRIKES), usize) {
                         crate::mip::dyncount::inc_main(crate::mip::dyncount::PRE_DBL_LATCH);
                         doubleton_active = false;
                     }
@@ -1406,7 +1407,7 @@ pub fn run_extended(
                 set_g_from_split!("rebuild_g(pc)");
             } else {
                 parallelcols_empty_streak += 1;
-                if parallelcols_empty_streak >= tunable!("ENOMOTO_T_PARALLELCOLS_STRIKES", PARALLELCOLS_STRIKES, usize) {
+                if parallelcols_empty_streak >= tunable!("ENOMOTO_T_PARALLELCOLS_STRIKES", crate::noconst_pre::or(crate::noconst_pre::Np::PStk, usize::MAX, PARALLELCOLS_STRIKES), usize) {
                     crate::mip::dyncount::inc_main(crate::mip::dyncount::PRE_PAR_LATCH);
                     parallelcols_active = false;
                 }
@@ -1911,6 +1912,30 @@ fn debug_presolve_witness(round: usize, label: &str, d: &[f64], a: &FaerCsr, b: 
         }
     }
     eprintln!("WITNESS {round} {label}: row {:.2e} bound {:.2e} | {} | {}", row.0, bnd.0, row.1, bnd.1);
+}
+
+/// 診断 `ENOMOTO_DEBUG_PRESOLVE_WITNESS` の MIP の側 (尺度なしの問題): 今の行に出てくる列の境界と、行の破れの最大を出す
+pub(crate) fn debug_mip_witness(label: &str, p: &crate::mip::problem::MipProblem) {
+    let Some(w) = env_str!("ENOMOTO_DEBUG_PRESOLVE_WITNESS") else { return };
+    let x: Vec<f64> = w.split(',').map(|v| v.parse::<f64>().unwrap_or(0.0)).collect();
+    if x.len() != p.n {
+        return;
+    }
+    let (mut row, mut bnd) = ((0.0f64, String::new()), (0.0f64, String::new()));
+    for (i, r) in p.rows.iter().enumerate() {
+        let act: f64 = r.iter().map(|&(j, v)| v * x[j]).sum();
+        let v = (p.row_lo[i] - act).max(act - p.row_up[i]);
+        if v > row.0 {
+            row = (v, format!("{r:?} in [{:e}, {:e}] act {act:e}", p.row_lo[i], p.row_up[i]));
+        }
+        for &(j, _) in r {
+            let v = (p.col_lo[j] - x[j]).max(x[j] - p.col_up[j]);
+            if v > bnd.0 {
+                bnd = (v, format!("x{j} = {:e} not in [{:e}, {:e}] int {}", x[j], p.col_lo[j], p.col_up[j], p.is_int[j]));
+            }
+        }
+    }
+    eprintln!("WITNESS mip {label}: row {:.2e} bound {:.2e} | {} | {}", row.0, bnd.0, row.1, bnd.1);
 }
 
 /// 診断 `ENOMOTO_DEBUG_PRESOLVE_DUMP=ファイル` (振る舞いは変えない。analysis/robust2_20261114.md): 前処理の外側ラウンドの各段の後の

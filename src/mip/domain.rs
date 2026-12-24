@@ -169,7 +169,7 @@ pub struct Domain {
     /// `ENOMOTO_MIP_ACTCOMP` ([`actcomp_on`]、既定で使う): 最小・最大の活動量の丸めの誤差 (補償の項)。切ってあれば空
     min_err: Vec<f64>,
     max_err: Vec<f64>,
-    /// 慎重な解き直し ([`careful`]) の間、係数の範囲が広い問題だけ: 行ごとの活動量の丸めの大きさの上界 ([`row_round_err`])。ふだんは空 (伝播は変わらない)。
+    /// 慎重な解き直し ([`careful`]) の間、係数の範囲が広い問題だけ: 行ごとの活動量の丸めの大きさの上界 ([`row_round_err`])。ふだんは、前処理の代入で桁落ちした行があるときだけその誤差 ([`tagged_row_err`])、なければ空 (伝播は変わらない)。
     /// `ENOMOTO_T_MIP_ROUND_ERR`: 0 で使わない、1 (既定) で解き直しの間だけ、2 で常に
     round_err: Option<std::sync::Arc<Vec<f64>>>,
     min_inf: Vec<u32>,
@@ -268,6 +268,15 @@ pub struct Domain {
     /// 行ごとの `max_j |a_ij| (u_j - l_j)` (作ったときの境界で。境界は締まるだけなので以後も上界)。
     /// 行の余裕がこれ以上なら、その行からはどの境界も締まらないので走査を省く (HiGHS の capacity threshold)。
     row_cap: Vec<f64>,
+    /// `ENOMOTO_MIP_DYNCAP` ([`dyncap_on`]、既定で使う): 行ごとの、最後に走査したときの境界での |係数| × 幅の最大。境界が締まる間は上から押さえる値の
+    /// ままなので、余裕がこれ以上なら走査しても何も締まらない。境界が緩むのは [`Self::backtrack_to`] だけで、そのとき `dcap_log` で戻す。切ってあれば空
+    dcap: Vec<f64>,
+    /// 行ごとの |係数| の最小 (`dcap` を使ってよいかの判定用)
+    row_amin: std::sync::Arc<Vec<f64>>,
+    /// `dcap` の変更の記録 (そのときの積み重ねの長さ, 行, 前の値)
+    dcap_log: Vec<(u32, u32, f64)>,
+    /// 整数列に整数でない境界が入ったことがある (丸めだけで締まりうるので `dcap` を使わない)
+    nonint: bool,
     /// 試作 `ENOMOTO_MIP_BIGMPROP` ([`bigmprop`]、analysis/bigm_20261209): 行ごとの大 M の 0-1 列 y (列の番号 + 1、大 M の行でなければ 0)
     bigm: Option<std::sync::Arc<Vec<u32>>>,
     /// `ENOMOTO_MIP_HNFPRE` (既定 `full`。`=bounds`・`=0` では `None`): 整数列の合同式 (上下限の丸めに使う、[`super::hnf::CongTable`])。
@@ -384,7 +393,7 @@ impl Domain {
             min_act: vec![0.0; p.m],
             min_err: if actcomp_on() { vec![0.0; p.m] } else { Vec::new() },
             max_err: if actcomp_on() { vec![0.0; p.m] } else { Vec::new() },
-            round_err: careful(tunable!("ENOMOTO_T_MIP_ROUND_ERR", 1usize, usize)).then(|| row_round_err(p)).flatten(),
+            round_err: careful(tunable!("ENOMOTO_T_MIP_ROUND_ERR", 1usize, usize)).then(|| row_round_err(p)).flatten().or_else(|| tagged_row_err(p)),
             min_inf: vec![0; p.m],
             max_act: vec![0.0; p.m],
             max_inf: vec![0; p.m],
@@ -437,6 +446,10 @@ impl Domain {
             bimpl_stats: [0; 2],
             cong: super::hnf::table_for(p),
             bigm: bigm_table(p),
+            dcap: if dyncap_on() { vec![f64::INFINITY; p.m] } else { Vec::new() },
+            row_amin: std::sync::Arc::new(if dyncap_on() { p.rows.iter().map(|r| r.iter().map(|t| t.1.abs()).fold(f64::INFINITY, f64::min)).collect() } else { Vec::new() }),
+            dcap_log: Vec::new(),
+            nonint: (0..p.n).any(|j| p.is_int[j] && (nonint(p.col_lo[j]) || nonint(p.col_up[j]))),
             row_cap: if env_str!("ENOMOTO_MIP_NO_ROWCAP").is_some() { vec![f64::INFINITY; p.m] } else { p.rows.iter().map(|r| r.iter().map(|&(j, a)| a.abs() * (p.col_up[j] - p.col_lo[j])).fold(0.0f64, f64::max)).collect() },
         };
         // 問題の境界が許容誤差の範囲で交差していたら (前処理の丸め。h80x6320d で下限 21.0、上限 20.999999999999932)
@@ -943,6 +956,9 @@ impl Domain {
         } else {
             self.lo[j] = v;
         }
+        if nonint(v) && p.is_int[j] {
+            self.nonint = true;
+        }
         if record {
             self.stack.push(Change { col: j, upper, old, new: v, reason: self.cur_reason });
             if self.lcg_flag_on {
@@ -1116,6 +1132,13 @@ impl Domain {
             self.update_activity_mark(p, c.col, c.upper, cur, c.old, !tf_b);
             self.mark_changed(c.col);
         }
+        while let Some(&(at, i, old)) = self.dcap_log.last() {
+            if at as usize <= pos {
+                break;
+            }
+            self.dcap[i as usize] = old;
+            self.dcap_log.pop();
+        }
         self.infeasible = false;
         self.conflict = None;
         for &i in &self.queue {
@@ -1288,6 +1311,7 @@ impl Domain {
     /// 根にいる間に積んだ変更を大域的なもの (巻き戻されないもの) にする。
     pub fn commit_root(&mut self) {
         self.stack.clear();
+        self.dcap_log.clear();
         self.lcg_flag.clear();
         self.mk_old.clear();
         self.low_water = 0;
@@ -1454,9 +1478,18 @@ impl Domain {
             };
             self.in_queue[i] = false;
             // 走査を省いた行は数えない
-            let (use_up, use_lo) = self.row_sides(p, i);
+            let (mut use_up, mut use_lo) = self.row_sides(p, i);
             if use_up || use_lo {
                 work += p.rows[i].len();
+                // 手間の数えは走査したものとして足す (数えを見る判断が変わらないように)
+                if !self.dcap.is_empty() && !self.nonint {
+                    let cap = self.dcap[i];
+                    // 走る側の全部で余裕が足りるときだけ行ごと省く (片側だけ省くと、走査の途中でもう片側が締めて余裕が減った分を拾えず、順が変わる)
+                    let up_ok = !use_up || (self.min_inf[i] == 0 && p.row_up[i] - self.min_act[i] >= cap);
+                    if up_ok && (!use_lo || (self.max_inf[i] == 0 && self.max_act[i] - p.row_lo[i] >= cap)) {
+                        (use_up, use_lo) = (false, false);
+                    }
+                }
             }
             self.cur_reason = i as i32;
             let ok = self.propagate_row(p, i, use_up, use_lo);
@@ -1528,8 +1561,29 @@ impl Domain {
         if fine {
             self.cont_frac = Some(bigmprop_frac());
         }
+        let mut cap = 0.0f64;
+        // 締まらない列の早い見切り: |a| × 幅が走る側の余裕以下なら、候補の値は今の境界より緩いので、割り算も呼び出しもせずに飛ばす
+        // (`dcap` と同じ理屈と条件。丸めの誤差が効きうる行・整数でない境界の整数列・大 M の行では使わない)。余裕は境界を動かしうる呼び出しの後で取り直す
+        let quick = !self.dcap.is_empty() && !self.nonint && by == 0 && {
+            let fin = |b: f64| if b.is_finite() { b.abs() } else { 0.0 };
+            (2.0 * (self.min_act[i].abs() + self.max_act[i].abs()) + fin(up_r) + fin(lo_r)) * 1e-15 <= 1e-10 * self.row_amin[i]
+        };
+        let room = |d: &Self| -> f64 {
+            if !quick {
+                return -1.0;
+            }
+            let u = if !use_up { f64::INFINITY } else if d.min_inf[i] == 0 { up_r - d.min_act[i] } else { -1.0 };
+            let l = if !use_lo { f64::INFINITY } else if d.max_inf[i] == 0 { d.max_act[i] - lo_r } else { -1.0 };
+            u.min(l)
+        };
+        let mut slack = room(self);
         for k in 0..row.len() {
             let (j, a) = row[k];
+            let w = a.abs() * (self.up[j] - self.lo[j]);
+            if w <= slack {
+                cap = cap.max(w);
+                continue;
+            }
             if by == j + 1 && bigmprop('y') && self.lo[j] < self.up[j] {
                 // y を、M で割らずに、y を効く値に置いた行の破れで決める (行の許容は y を置いた後の右辺の大きさで取る)
                 if !self.bigm_fix_y(p, i, j, a, use_up, use_lo) {
@@ -1589,8 +1643,20 @@ impl Domain {
                     }
                 }
             }
+            cap = cap.max(a.abs() * (self.up[j] - self.lo[j]));
+            slack = room(self);
         }
         self.cont_frac = saved_frac;
+        if !self.dcap.is_empty() && by == 0 {
+            // 候補の値 v = (右辺 − 残り) / a の丸めの誤差が 1e-10 を越えうる行では使わない (整数列の余裕は 1e-6、連続列は 1e-9)
+            let mag = cap + self.min_act[i].abs() + self.max_act[i].abs() + if up_r.is_finite() { up_r.abs() } else { 0.0 } + if lo_r.is_finite() { lo_r.abs() } else { 0.0 };
+            if cap < self.dcap[i] && mag * 1e-15 <= 1e-10 * self.row_amin[i] {
+                if !self.stack.is_empty() {
+                    self.dcap_log.push((self.stack.len() as u32, i as u32, self.dcap[i]));
+                }
+                self.dcap[i] = cap;
+            }
+        }
         true
     }
 
@@ -3131,6 +3197,18 @@ pub(crate) fn row_round_err(p: &MipProblem) -> Option<std::sync::Arc<Vec<f64>>> 
     wide.then(|| std::sync::Arc::new(v))
 }
 
+/// `ENOMOTO_T_ROWERR`: 前処理の代入で桁落ちした行の誤差 ([`crate::presolve::rowerr`])。1 本もなければ `None`
+fn tagged_row_err(p: &MipProblem) -> Option<std::sync::Arc<Vec<f64>>> {
+    use crate::presolve::rowerr;
+    if !rowerr::any() {
+        return None;
+    }
+    let v: Vec<f64> = p.rows.iter().map(|r| rowerr::get(r.iter().copied())).collect();
+    let k = v.iter().filter(|e| **e > 0.0).count();
+    rowerr::STAT[5].fetch_add(k as u64, std::sync::atomic::Ordering::Relaxed);
+    (k > 0).then(|| std::sync::Arc::new(v))
+}
+
 /// 慎重な解き直しの中にいる呼び出しの数 ([`Careful`])
 static CAREFUL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
@@ -3352,7 +3430,7 @@ pub(crate) const HUGE_ACT: f64 = 1e15;
 /// ほかの列の境界を誤って締め、正しい解を切り落としていた (fuzz_rcbig の big、既定で 300 問に 4 問の誤答)
 #[inline]
 pub(crate) fn act_fin(c: f64) -> bool {
-    c.is_finite() && (c.abs() <= HUGE_ACT || !hugeact_on())
+    c.abs() <= HUGE_ACT || (c.is_finite() && !hugeact_on())
 }
 
 /// [`Domain::update_activity_mark`] で、外した項の差分の桁落ちの見積もり (項の大きさ × 計算機イプシロン) がこれを越えたら、その行の活動量を
@@ -3377,12 +3455,28 @@ fn actcomp_on() -> bool {
 /// 補償つきの足し算 (two-sum): `act + err` に `x` を足し、`act` に主の値、`err` に丸めの誤差を残す
 #[inline]
 fn comp_add(act: &mut f64, err: &mut f64, x: f64) {
+    // 0 を足すだけなら (0-1 列の片側はいつもそう)、主の値に誤差が畳み込まれている限り下の計算は何も変えない
+    if x == 0.0 && *act + *err == *act {
+        return;
+    }
     let t = *act + x;
     let bp = t - *act;
     *err += (*act - (t - bp)) + (x - bp);
     let u = t + *err;
     *err -= u - t;
     *act = u;
+}
+
+/// `ENOMOTO_MIP_DYNCAP` (既定で使う。`=0`・`off` で切る。道筋は変わらない。analysis/memtree_20261224): 締まるはずのない行の走査を省く ([`Domain`] の `dcap`)
+fn dyncap_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_def!("ENOMOTO_MIP_DYNCAP", "1").is_some())
+}
+
+/// 有限で整数でない値か
+#[inline]
+fn nonint(v: f64) -> bool {
+    v.is_finite() && v.abs() < 9e15 && (v as i64) as f64 != v
 }
 
 fn actrecomp_on() -> bool {

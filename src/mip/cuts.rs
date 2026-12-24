@@ -523,7 +523,7 @@ struct Term {
 /// 境界の代入 (補変数化) をした項と右辺。連続変数の正の係数の項は捨ててある。
 /// 連続変数は単純な上下限と変数上下限のうち LP 値に近いものを使う (変数上下限なら整数変数の係数が増える)。
 fn substitute(vars: &CutVars, base: &[(usize, f64)], rhs: f64) -> Option<(Vec<Term>, f64)> {
-    let mut terms: Vec<Term> = Vec::with_capacity(base.len());
+    let mut terms: Vec<Term> = terms_take();
     let mut beta = rhs;
     // 整数変数の係数 (変数上下限の置き換えで増える分を含む)。base の順を保つ。
     // 作業用の Vec はスレッドごとに使い回す (置き換えのたびに作り直していた。analysis/copyaudit_20261213)。入れ子で呼ばれても空の Vec になるだけ
@@ -544,10 +544,51 @@ fn substitute(vars: &CutVars, base: &[(usize, f64)], rhs: f64) -> Option<(Vec<Te
     });
     let out = match r {
         Some(()) => substitute_finish(vars, terms, beta, &mut int_coef),
-        None => None,
+        None => {
+            terms_put(terms);
+            None
+        }
     };
     SUBST_INT.with(|c| c.set(int_coef));
     out
+}
+
+thread_local! {
+    /// 使い終わった項の列 ([`terms_put`]。1 項 72 バイトで、長い行では 1 本数十 KB になる)
+    static TERM_POOL: std::cell::RefCell<Vec<Vec<Term>>> = const { std::cell::RefCell::new(Vec::new()) };
+    static CMIR_WS: std::cell::Cell<CmirWs> = std::cell::Cell::new(CmirWs::default());
+}
+
+/// 空の項の列を取り出す ([`terms_put`] で戻したものを使い回す)
+fn terms_take() -> Vec<Term> {
+    TERM_POOL.with(|p| p.borrow_mut().pop()).unwrap_or_default()
+}
+
+/// 使い終わった項の列を戻す
+fn terms_put(mut t: Vec<Term>) {
+    t.clear();
+    TERM_POOL.with(|p| {
+        let mut p = p.borrow_mut();
+        if p.len() < 4 {
+            p.push(t);
+        }
+    });
+}
+
+/// 項の列の写し ([`terms_take`] の領域に写す)
+fn terms_copy(t: &[Term]) -> Vec<Term> {
+    let mut v = terms_take();
+    v.extend_from_slice(t);
+    v
+}
+
+/// [`cmir_terms_fast`] の作業域 (スレッドごとに使い回す)
+#[derive(Default)]
+struct CmirWs {
+    ev: MirEval,
+    deltas: Vec<f64>,
+    pre: Vec<(f64, f64)>,
+    ycoef: Vec<f64>,
 }
 
 thread_local! {
@@ -1114,57 +1155,50 @@ fn sep_fast() -> bool {
 /// MIR の効き目を何度も測るための前計算 (`ENOMOTO_MIP_SEP_FAST`、HiGHS の `cmirCutGenerationHeuristic` と同じ形): 連続の項は
 /// δ によらず係数が一律に `1 / (δ (1 - f0))` 倍なので、活動量と 2 乗ノルムの和を先に取り、δ ごとには整数の項だけを回す。
 /// [`mir_efficacy`] と数式は同じ (足す順が違うので丸め誤差の範囲で値が違うことはある)
+///
+/// LP 値が 0 の項は活動量に効かない (0 を足すだけ) ので、活動量は LP 値が 0 でない項 (`sup`) だけで計り、切らない δ・今の最良に
+/// 届かない δ では残りの項 (ノルムにだけ効く) を読まない (analysis/memtree_20261224。返す値はビットで同じ)
+#[derive(Default)]
 struct MirEval {
-    /// 整数の項の (係数, LP 値)
-    int_terms: Vec<(f64, f64)>,
-    /// 項の番号 → int_terms の位置 (整数の項だけ)
-    pos: Vec<usize>,
+    /// 整数の項の係数
+    int_a: Vec<f64>,
+    /// LP 値が 0 でない整数の項の (`int_a` の位置, 係数, LP 値)
+    sup: Vec<(u32, f64, f64)>,
     cont_act: f64,
     cont_sq: f64,
 }
 
 impl MirEval {
-    fn new(terms: &[Term]) -> Self {
-        let mut e = MirEval { int_terms: Vec::with_capacity(terms.len()), pos: vec![usize::MAX; terms.len()], cont_act: 0.0, cont_sq: 0.0 };
-        for (i, t) in terms.iter().enumerate() {
+    fn build(&mut self, terms: &[Term]) {
+        self.int_a.clear();
+        self.sup.clear();
+        (self.cont_act, self.cont_sq) = (0.0, 0.0);
+        for t in terms {
             if t.int {
-                e.pos[i] = e.int_terms.len();
-                e.int_terms.push((t.a, t.yv));
+                if t.yv != 0.0 {
+                    self.sup.push((self.int_a.len() as u32, t.a, t.yv));
+                }
+                self.int_a.push(t.a);
             } else {
-                e.cont_act += t.a * t.yv;
-                e.cont_sq += t.a * t.a;
+                self.cont_act += t.a * t.yv;
+                self.cont_sq += t.a * t.a;
             }
         }
-        e
     }
 
-    fn efficacy(&self, beta: f64, delta: f64) -> Option<f64> {
-        let b = beta / delta;
-        let f0 = b - b.floor();
-        if !f0_ok(f0, delta) || b.abs() > MAX_SCALE {
-            return None;
-        }
-        let rb = b.floor();
-        let cs = 1.0 / (delta * (1.0 - f0));
-        let mut act = cs * self.cont_act;
-        let mut norm = cs * cs * self.cont_sq;
-        for &(a, yv) in &self.int_terms {
-            let at = a / delta;
-            let fj = at - at.floor();
-            let cj = at.floor() + (fj - f0).max(0.0) / (1.0 - f0);
-            act += cj * yv;
-            norm += cj * cj;
-        }
-        let viol = act - rb;
-        if viol <= 1e-6 || norm <= 0.0 {
-            return None;
-        }
-        Some(viol / norm.sqrt())
+    /// δ の効き目。`min` を超えなければ `None` (`min` が負なら切るものは全部返す)
+    fn efficacy(&self, beta: f64, delta: f64, min: f64) -> Option<f64> {
+        self.eval(beta, delta, min, |_, a| mir_pre(a, delta), || self.int_a.iter().map(|&a| mir_pre(a, delta)))
     }
 
     /// `ENOMOTO_MIP_EFFFIX` の `m`: [`Self::efficacy`] と同じ値を、整数の項ごとの `a / δ` の切り捨てと端数 (`pre`、同じ δ で先に計ったもの) から計る
     /// (除算と切り捨てを省く。足す順と式は同じなので値はビットで同じ)
-    fn efficacy_pre(&self, pre: &[(f64, f64)], beta: f64, delta: f64) -> Option<f64> {
+    fn efficacy_pre(&self, pre: &[(f64, f64)], beta: f64, delta: f64, min: f64) -> Option<f64> {
+        self.eval(beta, delta, min, |p, _| pre[p as usize], || pre.iter().copied())
+    }
+
+    #[inline(always)]
+    fn eval<I: Iterator<Item = (f64, f64)>>(&self, beta: f64, delta: f64, min: f64, at: impl Fn(u32, f64) -> (f64, f64), all: impl Fn() -> I) -> Option<f64> {
         let b = beta / delta;
         let f0 = b - b.floor();
         if !f0_ok(f0, delta) || b.abs() > MAX_SCALE {
@@ -1173,17 +1207,28 @@ impl MirEval {
         let rb = b.floor();
         let cs = 1.0 / (delta * (1.0 - f0));
         let mut act = cs * self.cont_act;
-        let mut norm = cs * cs * self.cont_sq;
-        for (&(_, yv), &(fl, fj)) in self.int_terms.iter().zip(pre) {
+        let norm0 = cs * cs * self.cont_sq;
+        let mut lb = norm0;
+        for &(p, a, yv) in &self.sup {
+            let (fl, fj) = at(p, a);
             let cj = fl + (fj - f0).max(0.0) / (1.0 - f0);
             act += cj * yv;
-            norm += cj * cj;
+            lb += cj * cj;
         }
         let viol = act - rb;
-        if viol <= 1e-6 || norm <= 0.0 {
+        // ノルムは `lb` (足す項が一部) 以上なので、これで `min` に届かなければ全部を足しても届かない (1e-9 は足す順の違いの丸めの余裕)
+        if viol <= 1e-6 || (min > 0.0 && viol <= min * lb.sqrt() * (1.0 - 1e-9)) {
             return None;
         }
-        Some(viol / norm.sqrt())
+        let mut norm = norm0;
+        for (fl, fj) in all() {
+            let cj = fl + (fj - f0).max(0.0) / (1.0 - f0);
+            norm += cj * cj;
+        }
+        if norm <= 0.0 {
+            return None;
+        }
+        Some(viol / norm.sqrt()).filter(|&e| e > min)
     }
 }
 
@@ -1194,14 +1239,27 @@ fn mir_pre(a: f64, delta: f64) -> (f64, f64) {
 }
 
 /// [`cmir_terms`] の速い版 (`ENOMOTO_MIP_SEP_FAST`): 効き目の評価に [`MirEval`] を使う
-fn cmir_terms_fast(vars: &CutVars, terms: Vec<Term>, beta: f64) -> Option<RawCut> {
+fn cmir_terms_fast(vars: &CutVars, mut terms: Vec<Term>, beta: f64) -> Option<RawCut> {
+    // 入れ子で呼ばれても、内側は空の作業域になるだけ
+    let mut ws = CMIR_WS.with(|c| c.take());
+    let r = cmir_terms_fast_ws(vars, &mut terms, beta, &mut ws);
+    CMIR_WS.with(|c| c.set(ws));
+    terms_put(terms);
+    r
+}
+
+fn cmir_terms_fast_ws(vars: &CutVars, terms: &mut [Term], beta: f64, ws: &mut CmirWs) -> Option<RawCut> {
+    let CmirWs { ev, deltas, pre, ycoef } = ws;
     // 手間の単位 ([`crate::ticks`]): 項の数
     crate::ticks::add(crate::ticks::SEP, terms.len() as u64);
     let scipd = cmirgen('d');
-    let mut deltas: Vec<f64> = if scipd { scip_deltas(&terms, beta) } else { Vec::new() };
+    deltas.clear();
+    if scipd {
+        deltas.extend(scip_deltas(terms, beta));
+    }
     if !scipd {
-        let max_deltas = super::dyncount_cuts::val(super::dyncount_cuts::CMIR_NDELTA, 8usize);
-        for t in &terms {
+        let max_deltas = super::dyncount_cuts::val(super::dyncount_cuts::CMIR_NDELTA, tunable!("ENOMOTO_T_MIP_CMIR_NDELTA", 8usize, usize));
+        for t in terms.iter() {
             if t.int && t.yv > 1e-6 && t.yv < t.yu - 1e-6 && t.a.abs() > 1e-6 {
                 let d = t.a.abs();
                 if !deltas.iter().any(|&e| (e - d).abs() <= 1e-9 * d) {
@@ -1220,8 +1278,8 @@ fn cmir_terms_fast(vars: &CutVars, terms: Vec<Term>, beta: f64) -> Option<RawCut
         }
         super::dyncount_cuts::mark(super::dyncount_cuts::CMIR_NDELTA, deltas.len() > max_deltas / 2, deltas.len() >= max_deltas);
         super::dyncount_cuts::mark(super::dyncount_cuts::CMIR_NDIV, true, true);
-        let base_deltas = deltas.clone();
-        for d in base_deltas {
+        for i in 0..deltas.len() {
+            let d = deltas[i];
             // 1/2・1/4・1/8
             for e in 1..=super::dyncount_cuts::val(super::dyncount_cuts::CMIR_NDIV, 3usize) {
                 deltas.push(d / (1u64 << e) as f64);
@@ -1229,7 +1287,7 @@ fn cmir_terms_fast(vars: &CutVars, terms: Vec<Term>, beta: f64) -> Option<RawCut
         }
     }
     let n_old = deltas.len();
-    let mut ev = MirEval::new(&terms);
+    ev.build(terms);
     let mut best: Option<(f64, f64)> = None;
     let mut best_i = 0;
     let mut best_old: Option<f64> = None;
@@ -1237,7 +1295,7 @@ fn cmir_terms_fast(vars: &CutVars, terms: Vec<Term>, beta: f64) -> Option<RawCut
     let mut i = 0;
     while i < deltas.len() {
         let delta = deltas[i];
-        if let Some(eff) = ev.efficacy(beta, delta) {
+        if let Some(eff) = ev.efficacy(beta, delta, best.map_or(-1.0, |b| b.1)) {
             if best.is_none_or(|(_, e)| eff > e) {
                 best = Some((delta, eff));
                 best_i = i;
@@ -1248,14 +1306,14 @@ fn cmir_terms_fast(vars: &CutVars, terms: Vec<Term>, beta: f64) -> Option<RawCut
         }
         i += 1;
         if i == n_old {
-            kinds = cmirdelta_extend(&terms, &mut deltas, best.map(|b| b.0));
+            kinds = cmirdelta_extend(terms, deltas, best.map(|b| b.0));
         }
     }
     // `CMIRGEN` の `d`: 最良の δ だけ 1/2・1/4・1/8 を試す (SCIP と同じ)
     if scipd {
         if let Some((d0, _)) = best {
             for q in [2.0, 4.0, 8.0] {
-                if let Some(e) = ev.efficacy(beta, d0 / q) {
+                if let Some(e) = ev.efficacy(beta, d0 / q, -1.0) {
                     if best.is_none_or(|(_, b)| e > b) {
                         best = Some((d0 / q, e));
                     }
@@ -1266,16 +1324,24 @@ fn cmir_terms_fast(vars: &CutVars, terms: Vec<Term>, beta: f64) -> Option<RawCut
     let (delta, mut eff) = best?;
     let eff0 = best.map_or(0.0, |b| b.1);
     // 補変数化の向きの反転 (cmir_build と同じ手順)
-    let mut terms = terms;
     let mut beta = beta;
     let mut flips_tried = 0;
     // `ENOMOTO_MIP_EFFFIX` の `m`: δ は反転の間変わらないので、整数の項の a / δ の切り捨てと端数を先に計り、反転した項だけ計り直す
     let mfast = super::efffix('m');
     let mcheck = mfast && super::efffix_check();
-    let mut pre: Vec<(f64, f64)> = if mfast { ev.int_terms.iter().map(|&(a, _)| mir_pre(a, delta)).collect() } else { Vec::new() };
+    pre.clear();
+    if mfast {
+        pre.extend(ev.int_a.iter().map(|&a| mir_pre(a, delta)));
+    }
+    // 反転を試すのは LP 値が正の整数の項だけなので、`ev.sup` を同じ順に進めて位置を知る
+    let mut q = 0usize;
     for idx in 0..terms.len() {
         let t = terms[idx];
-        if !t.int || !t.yu.is_finite() || t.yv <= 1e-6 {
+        if !t.int || t.yv == 0.0 {
+            continue;
+        }
+        q += 1;
+        if !t.yu.is_finite() || t.yv <= 1e-6 {
             continue;
         }
         flips_tried += 1;
@@ -1287,39 +1353,41 @@ fn cmir_terms_fast(vars: &CutVars, terms: Vec<Term>, beta: f64) -> Option<RawCut
         t2.comp = !t.comp;
         t2.yv = t.yu - t.yv;
         let beta2 = beta - t.a * t.yu;
-        let p = ev.pos[idx];
-        let old = ev.int_terms[p];
-        ev.int_terms[p] = (t2.a, t2.yv);
+        let old = ev.sup[q - 1];
+        let p = old.0 as usize;
+        ev.sup[q - 1] = (old.0, t2.a, t2.yv);
+        ev.int_a[p] = t2.a;
         let (e2, old_pre) = if mfast {
             let op = pre[p];
             pre[p] = mir_pre(t2.a, delta);
-            let e = ev.efficacy_pre(&pre, beta2, delta);
+            let e = ev.efficacy_pre(pre, beta2, delta, eff + 1e-9);
             if mcheck {
-                let o = ev.efficacy(beta2, delta);
+                let o = ev.efficacy(beta2, delta, eff + 1e-9);
                 super::efffix_report('m', o.map(f64::to_bits) == e.map(f64::to_bits), &|| format!("cmir flip efficacy {o:?} vs {e:?}"));
             }
             (e, Some(op))
         } else {
-            (ev.efficacy(beta2, delta), None)
+            (ev.efficacy(beta2, delta, eff + 1e-9), None)
         };
         match e2 {
-            Some(e) if e > eff + 1e-9 => {
+            Some(e) => {
                 eff = e;
                 beta = beta2;
                 terms[idx] = t2;
             }
-            _ => {
-                ev.int_terms[p] = old;
+            None => {
+                ev.sup[q - 1] = old;
+                ev.int_a[p] = old.1;
                 if let Some(op) = old_pre {
                     pre[p] = op;
                 }
             }
         }
     }
-    let (ycoef, ybeta) = mir_coefs(&terms, beta, delta)?;
+    let ybeta = mir_coefs_into(terms, beta, delta, ycoef)?;
     let mut coefs: Vec<(usize, f64)> = Vec::with_capacity(terms.len());
     let mut r = ybeta;
-    for (t, &c) in terms.iter().zip(&ycoef) {
+    for (t, &c) in terms.iter().zip(ycoef.iter()) {
         if c == 0.0 {
             continue;
         }
@@ -1534,8 +1602,7 @@ fn cmirdelta_extend(terms: &[Term], deltas: &mut Vec<f64>, best_old: Option<f64>
     if super::cmirdelta::extra_is_empty(best_old) {
         return Vec::new();
     }
-    let ints: Vec<(f64, f64, f64)> = terms.iter().filter(|t| t.int).map(|t| (t.a, t.yv, t.yu)).collect();
-    let extra = super::cmirdelta::extra_deltas(&ints, deltas, best_old);
+    let extra = super::cmirdelta::extra_deltas(terms.iter().filter(|t| t.int).map(|t| (t.a, t.yv, t.yu)), deltas, best_old);
     deltas.extend(extra.iter().map(|e| e.0));
     extra.into_iter().map(|e| e.1).collect()
 }
@@ -1602,12 +1669,19 @@ fn cmir_build(vars: &CutVars, terms: Vec<Term>, beta: f64, delta: f64, eff: f64)
 
 /// MIR の係数 (y について) と右辺。`f0` が極端なら `None`。
 fn mir_coefs(terms: &[Term], beta: f64, delta: f64) -> Option<(Vec<f64>, f64)> {
+    let mut c = Vec::new();
+    mir_coefs_into(terms, beta, delta, &mut c).map(|b| (c, b))
+}
+
+/// [`mir_coefs`] の係数を `c` に書く
+fn mir_coefs_into(terms: &[Term], beta: f64, delta: f64, c: &mut Vec<f64>) -> Option<f64> {
     let b = beta / delta;
     let f0 = b - b.floor();
     if !f0_ok(f0, delta) || b.abs() > MAX_SCALE {
         return None;
     }
-    let mut c = Vec::with_capacity(terms.len());
+    c.clear();
+    c.reserve(terms.len());
     for t in terms {
         let at = t.a / delta;
         if t.int {
@@ -1618,7 +1692,7 @@ fn mir_coefs(terms: &[Term], beta: f64, delta: f64) -> Option<(Vec<f64>, f64)> {
             c.push(at / (1.0 - f0));
         }
     }
-    Some((c, b.floor()))
+    Some(b.floor())
 }
 
 /// MIR の効き目 (y 空間での違反量 / 係数のノルム)。違反しなければ `None`。
@@ -1917,12 +1991,12 @@ mod tests {
 /// `sum_{E(C)} y_k <= |C| - 1` (`E(C)` は C と、C の最大係数以上の係数の変数) を作る。
 pub fn extended_cover(vars: &CutVars, base: &[(usize, f64)], rhs: f64) -> Option<RawCut> {
     let (terms, beta) = substitute(vars, base, rhs)?;
-    extended_cover_terms(vars, terms, beta)
+    extended_cover_terms(vars, &terms, beta)
 }
 
 /// [`extended_cover`] を、置き換えた項 (`substitute(vars, base, rhs)` の結果) から作る (`ENOMOTO_MIP_EFFFIX` の `e`: [`generate_cuts`] が
 /// CMIR のために置き換えた項を使い回し、置き換えをやり直さない)
-fn extended_cover_terms(vars: &CutVars, terms: Vec<Term>, beta: f64) -> Option<RawCut> {
+fn extended_cover_terms(vars: &CutVars, terms: &[Term], beta: f64) -> Option<RawCut> {
     // 0-1 変数だけ (連続変数の項が残っていればナップサックではない)
     if terms.is_empty() || terms.iter().any(|t| !t.int || t.yu != 1.0) {
         return None;
@@ -1990,7 +2064,8 @@ struct SnfItem {
     bin: Option<usize>,
     /// x の LP 値 (`bin` が `None` なら 1)。
     xv: f64,
-    flow: Vec<(usize, f64)>,
+    /// 項は常に 1 つ (項ごとに `Vec` を確保しない。analysis/memtree_20261224)
+    flow: (usize, f64),
     flow_const: f64,
 }
 
@@ -2075,7 +2150,7 @@ fn snf_relaxation_with(vars: &CutVars, base: &[(usize, f64)], rhs: f64, mark: &m
         if let Some((y, d)) = vub {
             mark[y] |= 2;
             used.push(y);
-            items.push(SnfItem { sign, u: a.abs() * d, bin: Some(y), xv: vars.x[y], flow: vec![(k, a.abs())], flow_const: 0.0 });
+            items.push(SnfItem { sign, u: a.abs() * d, bin: Some(y), xv: vars.x[y], flow: (k, a.abs()), flow_const: 0.0 });
             continue;
         }
         // 単純な上下限 (LP 値に近い有限の側) で置き換える
@@ -2093,7 +2168,7 @@ fn snf_relaxation_with(vars: &CutVars, base: &[(usize, f64)], rhs: f64, mark: &m
             if !cap.is_finite() {
                 return None; // N2 の容量が無限だと被覆を作れない
             }
-            items.push(SnfItem { sign, u: cap, bin: None, xv: 1.0, flow: vec![(k, a.abs())], flow_const: -a.abs() * l });
+            items.push(SnfItem { sign, u: cap, bin: None, xv: 1.0, flow: (k, a.abs()), flow_const: -a.abs() * l });
         } else {
             // x = u - x': a x = a u - a x' (向きが反転する)
             b -= a * u;
@@ -2103,7 +2178,7 @@ fn snf_relaxation_with(vars: &CutVars, base: &[(usize, f64)], rhs: f64, mark: &m
             if !cap.is_finite() {
                 return None;
             }
-            items.push(SnfItem { sign: -sign, u: cap, bin: None, xv: 1.0, flow: vec![(k, -a.abs())], flow_const: a.abs() * u });
+            items.push(SnfItem { sign: -sign, u: cap, bin: None, xv: 1.0, flow: (k, -a.abs()), flow_const: a.abs() * u });
         }
     }
     for (k, a) in pending_bin {
@@ -2111,7 +2186,7 @@ fn snf_relaxation_with(vars: &CutVars, base: &[(usize, f64)], rhs: f64, mark: &m
             return None; // 行に現れる 0-1 変数は変数上限に使わないので来ないはず
         }
         let sign = if a > 0.0 { 1.0 } else { -1.0 };
-        items.push(SnfItem { sign, u: a.abs(), bin: Some(k), xv: vars.x[k], flow: vec![(k, a.abs())], flow_const: 0.0 });
+        items.push(SnfItem { sign, u: a.abs(), bin: Some(k), xv: vars.x[k], flow: (k, a.abs()), flow_const: 0.0 });
     }
     if !items.iter().any(|it| it.bin.is_some()) {
         return None;
@@ -2289,9 +2364,7 @@ fn lifted_flow_cover_impl(vars: &CutVars, base: &[(usize, f64)], rhs: f64) -> Op
                     }
                 } else {
                     // L--: -f
-                    for &(k, c) in &it.flow {
-                        coefs.push((k, -c));
-                    }
+                    coefs.push((it.flow.0, -it.flow.1));
                     r_hs += it.flow_const;
                 }
             }
@@ -2309,9 +2382,7 @@ fn lifted_flow_cover_impl(vars: &CutVars, base: &[(usize, f64)], rhs: f64) -> Op
                 // N1 \ C1: α = 1 なら f - β x
                 let (alpha, beta) = alpha_beta(it.u);
                 if alpha {
-                    for &(k, c) in &it.flow {
-                        coefs.push((k, c));
-                    }
+                    coefs.push(it.flow);
                     match it.bin {
                         Some(y) => coefs.push((y, -beta)),
                         None => r_hs += beta,
@@ -2321,9 +2392,7 @@ fn lifted_flow_cover_impl(vars: &CutVars, base: &[(usize, f64)], rhs: f64) -> Op
             }
             (true, true) => {
                 // C1: f + (u - λ)^+ (1 - x)
-                for &(k, c) in &it.flow {
-                    coefs.push((k, c));
-                }
+                coefs.push(it.flow);
                 let mut constant = it.flow_const;
                 if let Some(y) = it.bin {
                     if it.u > lambda + FEAS {
@@ -3750,7 +3819,7 @@ fn generate_cuts_impl(vars: &CutVars, base: &[(usize, f64)], rhs: f64, flow_cove
     // 探索 + 上位 3 本は 16 問 (29.95)、割る数 1..8 だけ (局所探索なし・1 本) は 18 問 (28.86) と悪化した
     // (分離が遅くなり、カットが密になり、根の下界も下がった)。
     // `ENOMOTO_MIP_EFFFIX` の `e`: 拡張被覆に置き換えた項を渡す (CMIR が項を使い切る前に写す)
-    let ec_terms = (super::efffix('e') && ext_cover && !has_cont).then(|| terms.clone());
+    let ec_terms = (super::efffix('e') && ext_cover && !has_cont).then(|| terms_copy(&terms));
     if env_str!("ENOMOTO_MIP_CMIR_SEARCH").is_none() {
         out.extend(cmir_terms_hnfcut(vars, terms, beta));
     } else {
@@ -3763,7 +3832,8 @@ fn generate_cuts_impl(vars: &CutVars, base: &[(usize, f64)], rhs: f64, flow_cove
     if ext_cover && !has_cont {
         let ec = match ec_terms {
             Some(t) => {
-                let c = extended_cover_terms(vars, t, beta);
+                let c = extended_cover_terms(vars, &t, beta);
+                terms_put(t);
                 if super::efffix_check() {
                     let o = extended_cover(vars, base, rhs);
                     let same = match (&o, &c) {
