@@ -714,6 +714,7 @@ pub(crate) fn hold_now() -> Instant {
 }
 
 pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[f64], start: Option<&[f64]>, time_cap: f64, seed: u64, stop: Option<&std::sync::atomic::AtomicBool>) -> Option<Vec<f64>> {
+    let _tk = crate::mip::tkscan::span("fj2");
     let n = p.n;
     if n == 0 {
         return None;
