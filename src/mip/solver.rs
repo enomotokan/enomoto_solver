@@ -9631,7 +9631,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         obj_lat_mask,
         obj_lat_hnf,
         start,
-        cpu0: super::cap_clock(),
+        cpu0: super::separation::cap_clock_sep(),
         sstat: super::separation::SepStats { tdd: if super::treedepth::on() && !params.submip { Some(Box::default()) } else { None }, ..Default::default() },
         bigmcyc_in_root: false,
         accepting_start: false,
