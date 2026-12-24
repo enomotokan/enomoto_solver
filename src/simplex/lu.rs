@@ -3860,6 +3860,9 @@ struct EtaFile {
     val: Vec<f64>,
     /// 密 eta の本体 ([`DenseEta`])。
     dense: Vec<DenseEta>,
+    /// `idx` の値はすべてこれ未満 (足すときに元のベクトルの長さまで上げる)。[`Self::dot`]・[`Self::axpy`] は、相手の長さが
+    /// これ以上かを 1 回だけ見て、要素ごとの範囲の検査を省く。
+    dim: usize,
 }
 
 /// 密形式の eta ([`EtaFile::dense`])。通常は長さ `m` の配列 (`lo = 0`、疎な部分なし)。
@@ -3889,6 +3892,7 @@ impl EtaFile {
             idx: Vec::with_capacity(entries),
             val: Vec::with_capacity(entries),
             dense: Vec::new(),
+            dim: 0,
         }
     }
 
@@ -3941,7 +3945,11 @@ impl EtaFile {
             return sp + dd;
         }
         let (idx, val) = self.seg(k);
-        idx.iter().zip(val.iter()).map(|(&i, &v)| v * dense[i as usize]).sum()
+        assert!(self.dim <= dense.len());
+        debug_assert!(idx.iter().all(|&i| (i as usize) < self.dim));
+        // SAFETY: `idx` に入れるのは [`Self::push_scaled_dense`]・[`Self::push_scaled_list`] (元のベクトルの中の位置で、入れる前に
+        // `dim` をその長さまで上げる) と [`FtLu::new`] (`U` の行ステップ `< m = dim`) だけなので、`i < dim <= dense.len()`
+        idx.iter().zip(val.iter()).map(|(&i, &v)| v * unsafe { *dense.get_unchecked(i as usize) }).sum()
     }
 
     /// `dense += alpha * eta_k`。
@@ -3962,8 +3970,11 @@ impl EtaFile {
             return;
         }
         let (idx, val) = self.seg(k);
+        assert!(self.dim <= dense.len());
+        debug_assert!(idx.iter().all(|&i| (i as usize) < self.dim));
         for (&i, &v) in idx.iter().zip(val.iter()) {
-            dense[i as usize] += alpha * v;
+            // SAFETY: [`Self::dot`] と同じ
+            unsafe { *dense.get_unchecked_mut(i as usize) += alpha * v };
         }
     }
 
@@ -4057,6 +4068,7 @@ impl EtaFile {
     /// - `skip`: 格納しない添字 (対角位置)。`scale`: 各値に掛ける係数。
     fn push_scaled_dense(&mut self, key: usize, pivot: f64, src: &[f64], skip: usize, scale: f64, dense_fraction: f64) -> usize {
         let len = src.len();
+        self.dim = self.dim.max(len);
         // この絶対値未満は格納しない (0 なら厳密な 0 だけ落とす)
         let tiny = tiny_out();
         let k = self.key.len();
@@ -4137,9 +4149,11 @@ impl EtaFile {
         self.key.push(key as u32);
         self.pivot.push(pivot);
         let base = self.idx.len();
+        self.dim = self.dim.max(src.len());
         self.idx.reserve(nnz);
         self.val.reserve(nnz);
         for &i in list {
+            // `src[i]` の範囲の検査が `i < dim` を保証する
             let v = scale * src[i];
             if keep(i, v) {
                 self.idx.push(i as u32);
@@ -5279,6 +5293,8 @@ impl FtLu {
         // 非対角要素の総数
         let total_off: usize = off_count.iter().sum();
         let mut u_seq = EtaFile::with_capacity(n_live, total_off);
+        // `idx` に入れるのは下のループの行ステップ (`0..m`) だけ
+        u_seq.dim = m;
         // 疎 eta ごとの次の書き込み位置 (プール内)
         let mut cursor = vec![u32::MAX; m];
         // 密 eta の `dense` 内の添字 (疎なら `u32::MAX`)
@@ -5339,6 +5355,8 @@ impl FtLu {
             u_seq.for_each_entry(k, |row_step, v| row_owners.push(row_step, slot, v));
         }
         let fill = total_off;
+        // [`Self::permute_out`] が要素ごとの範囲の検査を省く前提 (`base` はこの後書き換えない)
+        assert!(base.col_perm.len() == m && base.col_perm.iter().all(|&p| p < m));
         FtLu {
             base: std::sync::Arc::new(base),
             u_seq,
@@ -7343,11 +7361,15 @@ impl FtLu {
         let m = self.base.m;
         let col_perm = &self.base.col_perm[..m];
         let scratch = &scratch[..m];
+        let out = &mut out[..m];
+        debug_assert!(col_perm.iter().all(|&p| p < m));
+        // SAFETY (下の `put`): `col_perm` の値がすべて `< m` なことは [`Self::new`] で確かめてあり、`out` は長さ `m` に切ってある
+        let mut put = |p: usize, v: f64| unsafe { *out.get_unchecked_mut(p) = v };
         if !self.u_zero_skip {
             for s in 0..m {
                 let v = scratch[s];
                 let v = if tiny > 0.0 && v.abs() < tiny { 0.0 } else { v };
-                out[col_perm[s]] = v;
+                put(col_perm[s], v);
                 nnz += (v != 0.0) as usize;
             }
             return nnz;
@@ -7361,7 +7383,7 @@ impl FtLu {
                     v /= d;
                 }
                 let v = if v.abs() < tiny { 0.0 } else { v };
-                out[col_perm[s]] = v;
+                put(col_perm[s], v);
                 nnz += (v != 0.0) as usize;
             }
             return nnz;
@@ -7372,7 +7394,7 @@ impl FtLu {
             if d != 0.0 && v != 0.0 {
                 v /= d;
             }
-            out[col_perm[s]] = v;
+            put(col_perm[s], v);
             nnz += (v != 0.0) as usize;
         }
         nnz
