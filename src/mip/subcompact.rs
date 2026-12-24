@@ -8,7 +8,9 @@
 //! - 固定した列の値は行の両辺と目的の定数へ移す。文字がなくなった行は、成り立つことを確かめて落とす (成り立たなければ詰めずに、今の道に判定させる)。
 //! - 含意 (`conflict_edges`・`implied_bounds`) は、片側が固定で決まったものを残る列の境界にしてから、残る列どうしのものだけを写す。
 //! - サブ MIP に列の番号で渡すもの (親の基底・擬似費用・ヒントの点・開始解・一時停止の受け渡し) と、親と分け合うスレッドごとの記憶
-//!   (支配の固定の成果 0 の記録・列挙の記憶の鍵) も写す。対称性の表はサブ MIP では使わない ([`super::subb::sub_tables`]) ので写さない。
+//!   (支配の固定の成果 0 の記録・列挙の記憶の鍵) も写す。前処理で桁落ちした行の誤差の表 ([`crate::presolve::rowerr`]) は列の番号を含む指紋で
+//!   引くので、詰めた行の指紋で作り直し、固定した列の寄与を右辺へ移した丸めも足す。慎重な解き直しの印・スレッド数は番号を含まないのでそのまま効く。
+//!  対称性の表はサブ MIP では使わない ([`super::subb::sub_tables`]) ので写さない。
 //! - 打ち切り値・下界・目的値は、固定した列の分を定数項に入れるので、親と同じ物差しのまま。
 //! - どの呼び出しで詰めるかの線は置かない: 詰める手間は列と非零を 1 回なめる分で、サブ MIP の前処理が必ずなめる回数より少ない。
 //!   固定された列がなければ何もしない。
@@ -137,8 +139,11 @@ fn shift(b: f64, c: f64, mag: f64) -> f64 {
     }
 }
 
-/// 固定された列を落とした問題と戻し方。固定された列がない・全部固定・矛盾がある (今の道に判定させる) なら `None`
-pub(crate) fn build(p: &MipProblem) -> Option<(MipProblem, Expand)> {
+/// 詰めた問題の行の誤差の表 ([`crate::presolve::rowerr::renumbered`])
+type RowErrTab = Option<crate::fixhash::HashMap<u64, f64>>;
+
+/// 固定された列を落とした問題・戻し方・行の誤差の表。固定された列がない・全部固定・矛盾がある (今の道に判定させる) なら `None`
+pub(crate) fn build(p: &MipProblem) -> Option<(MipProblem, Expand, RowErrTab)> {
     if (0..p.n).all(|j| p.col_lo[j] < p.col_up[j]) {
         return None;
     }
@@ -164,13 +169,18 @@ pub(crate) fn build(p: &MipProblem) -> Option<(MipProblem, Expand)> {
         return None;
     }
     let (mut rows, mut row_lo, mut row_up) = (Vec::with_capacity(p.m), Vec::with_capacity(p.m), Vec::with_capacity(p.m));
+    let mut errs = Vec::with_capacity(p.m);
     for (i, r) in p.rows.iter().enumerate() {
         let (mut c, mut mag) = (0.0, 0.0);
+        // 移した量と両辺が全部整数なら、引き算に丸めは入らない (大きさが 2^53 を越えなければ)
+        let whole = |v: f64| !v.is_finite() || v.fract() == 0.0;
+        let mut exact = whole(p.row_lo[i]) && whole(p.row_up[i]);
         let mut q: Vec<(usize, f64)> = Vec::new();
         for &(j, a) in r {
             if map[j] == u32::MAX {
                 c += a * base[j];
                 mag += (a * base[j]).abs();
+                exact &= whole(a) && whole(base[j]);
             } else {
                 q.push((map[j] as usize, a));
             }
@@ -182,16 +192,22 @@ pub(crate) fn build(p: &MipProblem) -> Option<(MipProblem, Expand)> {
             }
             continue;
         }
+        let side = |b: f64| if b.is_finite() { b.abs() } else { 0.0 };
+        let s = mag + side(p.row_lo[i]).max(side(p.row_up[i]));
+        let moved = if mag == 0.0 || exact && s < 9e15 { 0.0 } else { f64::EPSILON * s };
+        errs.push(crate::presolve::rowerr::get(r.iter().copied()) + moved);
         rows.push(q);
         row_lo.push(shift(p.row_lo[i], c, mag));
         row_up.push(shift(p.row_up[i], c, mag));
     }
     let e = Expand { base: Arc::new(base), keep: Arc::new(keep) };
-    let mut q = MipProblem::from_rows(e.sel(&lo), e.sel(&up), e.sel(&p.cost), offset, p.sense_sign, e.sel(&p.is_int), rows, row_lo, row_up);
+    let (lo, up) = (e.sel(&lo), e.sel(&up));
+    let tab = crate::presolve::rowerr::renumbered(&rows, &errs, &mut row_lo, &mut row_up, &lo, &up);
+    let mut q = MipProblem::from_rows(lo, up, e.sel(&p.cost), offset, p.sense_sign, e.sel(&p.is_int), rows, row_lo, row_up);
     let lit = |l: u32| (map[(l / 2) as usize] != u32::MAX).then(|| 2 * map[(l / 2) as usize] + l % 2);
     q.conflict_edges = p.conflict_edges.iter().filter_map(|&(a, b)| Some((lit(a)?, lit(b)?))).collect();
     q.implied_bounds = p.implied_bounds.iter().filter(|t| map[t.0 as usize] != u32::MAX && map[t.2 as usize] != u32::MAX).map(|&(j, v, k, u, b)| (map[j as usize], v, map[k as usize], u, b)).collect();
-    Some((q, e))
+    Some((q, e, tab))
 }
 
 /// 詰めた求解の間だけ替えたスレッドごとの記憶を、戻る (パニックを含む) ときに元の値へ戻す
@@ -210,7 +226,7 @@ impl Drop for Restore {
 /// サブ MIP `p` を、固定された列を落として解く (落とせなければ `None` で、呼び出し側が今の道で解く)
 pub(crate) fn solve(p: &MipProblem, params: &MipParams, use_presolve: bool) -> Option<MipResult> {
     let t0 = std::time::Instant::now();
-    let (q, e) = build(p)?;
+    let (q, e, tab) = build(p)?;
     let n = p.n;
     solver::SUBMIP_BASIS.with(|s| {
         if let Some(b) = s.borrow_mut().as_mut().filter(|b| b.len() == n) {
@@ -242,9 +258,11 @@ pub(crate) fn solve(p: &MipProblem, params: &MipParams, use_presolve: bool) -> O
     let dom_q = dom.as_ref().filter(|d| d.0 == n).map(|(_, c, i, l, u)| (q.n, e.sel(c), e.sel(i), e.sel(l), e.sel(u)));
     super::PREMARG_DOM.with(|c| *c.borrow_mut() = dom_q);
     let _restore = Restore { key: KEY_MAP.with(|k| k.replace(Some(key))), dom };
+    let tagged = tab.as_ref().map_or(0, |t| t.len());
+    let _rowerr = crate::presolve::rowerr::Carried::enter(tab);
     let secs = t0.elapsed().as_secs_f64();
     if env_str!("ENOMOTO_MIP_SUBCOMPACT_LOG").is_some() {
-        eprintln!("SUBCOMPACT: columns {} -> {}, rows {} -> {}, nonzeros {} -> {}, {:.3} ms", p.n, q.n, p.m, q.m, p.nnz, q.nnz, secs * 1e3);
+        eprintln!("SUBCOMPACT: columns {} -> {}, rows {} -> {}, nonzeros {} -> {}, {:.3} ms, {tagged} rows with rounding error", p.n, q.n, p.m, q.m, p.nnz, q.nnz, secs * 1e3);
     }
     let mut r = super::solve_problem(&q, MipParams { time_limit: (params.time_limit - secs).max(0.0), ..params.clone() }, use_presolve);
     if let Some(y) = r.x.take() {
@@ -280,7 +298,8 @@ mod tests {
         );
         p.conflict_edges = vec![(2, 4)];
         p.implied_bounds = vec![(0, true, 4, true, 6.0), (1, true, 4, false, 1.0)];
-        let (q, e) = build(&p).unwrap();
+        let (q, e, tab) = build(&p).unwrap();
+        assert!(tab.is_none());
         assert_eq!((q.n, q.m, q.offset), (3, 2, 13.0));
         assert_eq!(*e.keep, vec![1, 2, 4]);
         assert_eq!(q.row_up, vec![1.0, 0.0]);
@@ -292,6 +311,40 @@ mod tests {
         assert_eq!(x, vec![1.0, 0.0, 1.0, 2.0, 3.0]);
         assert!(q.is_feasible(&y, 1e-9) && p.is_feasible(&x, 1e-9));
         assert!((p.objective(&x) - q.objective(&y)).abs() < 1e-12);
+    }
+
+    /// 桁落ちした行の誤差は、詰めた後の列の番号でも引ける。右辺へ移した大きい量の丸めも表に入り、整数だけの行は入らない
+    #[test]
+    fn carries_row_errors_to_new_numbers() {
+        use crate::presolve::rowerr;
+        let inf = f64::INFINITY;
+        let p = MipProblem::from_rows(
+            vec![3.0, 0.0, 0.0, 0.0],
+            vec![3.0, 1.0, 1.0, 1.0],
+            vec![0.0; 4],
+            0.0,
+            1.0,
+            vec![true; 4],
+            vec![vec![(0, 0.5), (1, 1.0), (2, 1.0)], vec![(0, 1e7 + 0.1), (2, 1.0), (3, 1.0)], vec![(0, 1e7), (1, 1.0), (3, 1.0)], vec![(0, 1e7 + 0.1), (3, 1.0)]],
+            vec![-inf; 4],
+            vec![2.5, 3e7 + 1.3, 3e7 + 1.0, 3e7 + 1.3],
+        );
+        // 行 0 は前処理で桁落ちした行 (誤差 1e-7 ほど)
+        let _none = rowerr::Carried::enter(None);
+        let mut r = vec![vec![(0, 0.5), (1, 1.0), (2, 1.0)]];
+        let t = rowerr::renumbered(&r, &[1e-7], &mut [-inf], &mut [2.5], &p.col_lo, &p.col_up);
+        let _outer = rowerr::Carried::enter(t);
+        assert_eq!(rowerr::get(r[0].iter().copied()), 1e-7);
+        let (q, _, tab) = build(&p).unwrap();
+        r = q.rows.clone();
+        let _inner = rowerr::Carried::enter(tab);
+        assert!((rowerr::get(r[0].iter().copied()) - 1e-7).abs() < 1e-12);
+        let e = rowerr::get(r[1].iter().copied());
+        assert!(e > 1e-9 && e < 1e-7, "{e}");
+        assert_eq!(rowerr::get(r[2].iter().copied()), 0.0);
+        // 1 列だけの行は表に入れず、辺を緩める
+        assert_eq!(rowerr::get(r[3].iter().copied()), 0.0);
+        assert!(q.row_up[3] > 1.0 + 1e-9 && q.row_up[3] < 1.0 + 1e-7);
     }
 
     #[test]

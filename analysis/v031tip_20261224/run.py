@@ -24,7 +24,9 @@ NAME = argv[1]
 P58 = [l.split()[0] for l in (ROOT / "analysis/rowsymh_20261210/p58.txt").read_text().splitlines() if l.strip() and not l.startswith("#")]
 assert len(P58) == 58, len(P58)
 mine = []
-for s in cfg.SEEDS:
+# 環境変数 V031TIP_SEEDS (例 "2"、カンマ区切り) があれば cfg.SEEDS の代わりに使う (種 2 を別の台で引き取るため、Ei45 2026-12-24)
+SEEDS = tuple(int(x) for x in os.environ["V031TIP_SEEDS"].split(",")) if os.environ.get("V031TIP_SEEDS") else cfg.SEEDS
+for s in SEEDS:
     for i, p in enumerate(P58):
         for arm in (cfg.ARMS if (i + s) % 2 == 0 else cfg.ARMS[::-1]):
             mine.append((p, TH, s, arm, cfg.TL))
