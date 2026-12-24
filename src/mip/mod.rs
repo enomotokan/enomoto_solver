@@ -24,6 +24,8 @@ pub(crate) mod prelcg;
 pub(crate) mod liftspp;
 // 試作 `ENOMOTO_MIP_SCCEQ` (強連結成分による同値の代入、analysis/scceq_20261207)
 pub(crate) mod scceq;
+// 試作 `ENOMOTO_MIP_PAIRROW` (連続列の部分が同じ行の引き算、analysis/pairrow_20261225)
+pub(crate) mod pairrow;
 pub(crate) mod eqlit;
 pub(crate) mod symkeep;
 mod rowidxchk;
@@ -9539,6 +9541,24 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
             }
         }
     }
+    // 試作 `ENOMOTO_MIP_PAIRROW` (既定は切、[`pairrow`]): 連続列の部分が同じ行の引き算で出る同値・固定を足し、前処理をかけ直す (1 回だけ)。
+    // 衝突の組は `conflict_edges` に足す (かけ直した前処理は組を捨てるが、またここを通って作り直す)
+    if !submip && !PRESOLVE_IN_SUBMIP.with(|f| f.get()) {
+        match pairrow::run(&mut prob, verbose) {
+            pairrow::Out::Infeasible => return Some(Presolved::Infeasible),
+            pairrow::Out::Changed => match pairrow::nested(|| presolve_mip_depth(&prob, verbose, submip, lp_probe_secs, depth)) {
+                Some(Presolved::Infeasible) => return Some(Presolved::Infeasible),
+                Some(Presolved::Reduced { prob: prob2, postsolve: post2, scaling: sc2 }) => {
+                    debug_assert!(sc2.d.iter().chain(&pre.scaling.d).all(|&d| d == 1.0));
+                    let mut postsolve = pre.postsolve_log;
+                    postsolve.extend(post2);
+                    return Some(Presolved::Reduced { prob: prob2, postsolve, scaling: pre.scaling });
+                }
+                None => {}
+            },
+            pairrow::Out::Same => {}
+        }
+    }
     // 試作 `ENOMOTO_MIP_PRELCG` ([`prelcg::round`]): LP による固定・プロービングの前の回の区切りで全体の LCG を回す。境界を締めたか
     // 同値の等式を足したら、前処理をかけ直す (かけ直しもここを通り、成果があった間は次の回を回す)
     if !submip && !PRESOLVE_IN_SUBMIP.with(|f| f.get()) {
@@ -12418,6 +12438,9 @@ fn dump_presolved_mps(p: &MipProblem, restarts: u32, stage: &str) {
 /// 元の問題を成分ごとに分けて解く案 (SCIP の presol components に当たるもの) の見込みを数える (analysis/components_20261201/)
 pub(crate) fn report_outer_components(p: &MipProblem, restarts: u32, stage: &str) {
     dump_presolved_mps(p, restarts, stage);
+    if restarts == 0 && stage.starts_with("after presolve") {
+        pairrow::diag(p);
+    }
     if env_str!("ENOMOTO_MIP_DEBUG_COMPONENTS").is_none() {
         return;
     }
