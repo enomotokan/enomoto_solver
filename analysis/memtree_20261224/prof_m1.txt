@@ -1,0 +1,193 @@
+問題 25
+own    平均 91.28  上位 ns1952667 96.5 cvs16r128-89 95.3 ex9 95.0 triptim1 94.1 blp-ar98 93.5 bppc4-08 93.4
+alloc  平均  4.58  上位 neos5 8.3 neos17 8.2 supportcase26 7.2 exp-1-500-5-5 7.1 mik-250-20-75-4 7.0 mas76 7.0
+copy   平均  1.54  上位 h80x6320d 2.7 rail507 2.4 neos8 2.2 misc07 2.1 roll3000 2.1 ran14x18-disj-8 2.0
+hash   平均  1.24  上位 neos8 6.3 air05 4.2 supportcase10 3.1 ex9 2.3 triptim1 1.9 rail507 1.3
+fault  平均  0.91  上位 neos8 2.8 rail507 2.7 exp-1-500-5-5 1.5 supportcase10 1.5 h80x6320d 1.4 triptim1 1.2
+set    平均  0.46  上位 h80x6320d 1.2 roll3000 0.8 supportcase10 0.7 mas76 0.6 neos8 0.6 neos17 0.6
+
+== メモリの仕事 (set・copy・alloc・fault・hash) の行
+ 0.28 最大   3.0 hash  src/mip/lcg.rs:2210 [<_core::mip::lcg::Engine>::probe_sweep] air05 3.0 neos8 2.4 triptim1 0.7
+ 0.07 最大   1.2 hash  src/mip/mod.rs:15648 [_core::mip::enumerate_rows::rec] neos8 1.2 supportcase10 0.3 ex9 0.1
+ 0.06 最大   1.2 fault src/mip/separation.rs:4833 [re::mip::solver::Solver>::root_cut_loop_inner::{closure#155}] rail507 1.2 cvs16r128-89 0.3
+ 0.05 最大   1.1 hash  src/mip/fold.rs:332 [{closure#0}<<{closure#0}>] ex9 1.1 cvs16r128-89 0.1
+ 0.10 最大   0.6 alloc src/mip/separation.rs:8741 [path_aggregation_highs::<<_core::mip::solver::Solver>::separ] exp-1-500-5-5 0.6 neos17 0.4 supportcase26 0.3
+ 0.06 最大   0.8 hash  src/mip/prelcg.rs:2842 [_core::mip::prelcg::probe_replace] swath1 0.8 h80x6320d 0.5 triptim1 0.2
+ 0.09 最大   0.5 alloc src/mip/separation.rs:8682 [path_aggregation_highs::<<_core::mip::solver::Solver>::separ] exp-1-500-5-5 0.5 neos17 0.5 ran14x18-disj-8 0.2
+ 0.08 最大   0.6 alloc src/mip/cuts.rs:2102 [{closure#0}<<{closure#0}>] exp-1-500-5-5 0.6 supportcase26 0.3 timtab1 0.3
+ 0.05 最大   0.6 hash  src/mip/mod.rs:17407 [_core::mip::merge_parallel_rows] neos8 0.6 supportcase10 0.2 triptim1 0.1
+ 0.05 最大   0.6 alloc src/mip/cuts.rs:3857 [::mip::cuts::generate_cuts_impl (.llvm.15656404919615668527)] exp-1-500-5-5 0.6 supportcase26 0.1 neos17 0.1
+ 0.07 最大   0.5 alloc src/mip/solver.rs:40507 [<_core::mip::solver::Solver>::proof_absorb] mas76 0.5 gen-ip054 0.4 neos5 0.2
+ 0.09 最大   0.4 alloc src/mip/cuts.rs:2116 [_core::mip::cuts::snf_relaxation_with] supportcase26 0.4 neos17 0.3 h80x6320d 0.2
+ 0.07 最大   0.4 alloc src/mip/separation.rs:11120 [<_core::mip::solver::Solver>::separate] exp-1-500-5-5 0.4 supportcase26 0.2 timtab1 0.2
+ 0.09 最大   0.3 alloc src/mip/cuts.rs:2129 [_core::mip::cuts::snf_relaxation_with] supportcase26 0.3 neos17 0.3 ran14x18-disj-8 0.3
+ 0.04 最大   0.5 hash  src/mip/prelcg.rs:2580 [{closure#2}<<{closure#0}>] air05 0.5 supportcase10 0.3 neos8 0.1
+ 0.05 最大   0.4 copy  src/mip/cuts.rs:1481 [cmir_terms_hnfcut] exp-1-500-5-5 0.4 timtab1 0.1 supportcase26 0.1
+ 0.04 最大   0.4 alloc src/mip/cuts.rs:2152 [_core::mip::cuts::snf_relaxation_with] exp-1-500-5-5 0.4 h80x6320d 0.3 ran14x18-disj-8 0.1
+ 0.05 最大   0.4 hash  src/mip/lcg.rs:2225 [<_core::mip::lcg::Engine>::probe_sweep] air05 0.4 supportcase10 0.3 triptim1 0.2
+ 0.03 最大   0.5 fault src/mip/separation.rs:12990 [finish_cut_impl_ws] rail507 0.5 cvs16r128-89 0.1 blp-ar98 0.1
+ 0.04 最大   0.4 alloc src/mip/solver.rs:40259 [<_core::mip::solver::Solver>::apply_dual_proofs] mik-250-20-75-4 0.4 gen-ip054 0.4 mas76 0.1
+ 0.02 最大   0.4 hash  src/mip/separation.rs:4433 [{closure#106<{closure#0}>] rail507 0.4
+ 0.06 最大   0.2 copy  src/simplex.rs:412 [freeze_std_matrices] mik-250-20-75-4 0.2 roll3000 0.1 swath1 0.1
+ 0.02 最大   0.4 copy  src/mip/separation.rs:4833 [re::mip::solver::Solver>::root_cut_loop_inner::{closure#155}] rail507 0.4 cvs16r128-89 0.1 h80x6320d 0.0
+ 0.02 最大   0.3 alloc src/mip/cuts.rs:1481 [cmir_terms_hnfcut] exp-1-500-5-5 0.3 mas76 0.1 timtab1 0.0
+ 0.01 最大   0.4 hash  src/mip/separation.rs:4432 [{closure#106<{closure#0}>] rail507 0.4
+ 0.02 最大   0.3 copy  src/mip/sympre.rs:552 [probe_part] neos8 0.3 supportcase10 0.1 h80x6320d 0.0
+ 0.03 最大   0.2 hash  src/mip/solver.rs:25806 [{closure#417<{closure#0}>] mik-250-20-75-4 0.2 mas76 0.2 gen-ip054 0.1
+ 0.04 最大   0.2 hash  src/mip/mod.rs:17187 [{closure#1}<<{closure#0}>] blp-ar98 0.2 triptim1 0.2 supportcase10 0.1
+ 0.03 最大   0.2 hash  src/mip/rowkeep.rs:400 [rk_observe] noswot 0.2 timtab1 0.1 supportcase26 0.1
+ 0.03 最大   0.3 hash  src/mip/mod.rs:17405 [_core::mip::merge_parallel_rows] neos8 0.3 supportcase10 0.2 ex9 0.1
+ 0.03 最大   0.2 alloc src/mip/domain.rs:2377 [{closure#1}<<{closure#0}>] mik-250-20-75-4 0.2 misc07 0.2 noswot 0.1
+ 0.02 最大   0.3 copy  src/mip/domain.rs:2118 [<_core::mip::domain::Domain>::analyze_multi_bumps] neos8 0.3 supportcase10 0.1 air05 0.0
+ 0.02 最大   0.3 hash  src/mps.rs:263 [_core::mps::parse_mps_with (.llvm.10370649142443892250)] neos8 0.3 triptim1 0.0 supportcase10 0.0
+ 0.02 最大   0.3 set   src/mip/lcg.rs:3322 [<_core::mip::lcg::Engine>::run_under_inner] neos8 0.3 supportcase10 0.1 ex9 0.0
+ 0.02 最大   0.3 alloc src/mip/cuts.rs:2228 [lifted_flow_cover_impl] exp-1-500-5-5 0.3 h80x6320d 0.0 neos17 0.0
+ 0.03 最大   0.2 alloc src/mip/separation.rs:11183 [<_core::mip::solver::Solver>::separate] exp-1-500-5-5 0.2 supportcase26 0.1 timtab1 0.1
+ 0.02 最大   0.2 alloc src/mip/lcg.rs:2126 [<_core::mip::lcg::Engine>::probe_sweep] neos8 0.2 air05 0.1 supportcase10 0.1
+ 0.02 最大   0.2 alloc src/mip/solver.rs:29780 [<_core::mip::solver::Solver>::nl_eff_bounds] mas76 0.2 neos5 0.1 gen-ip054 0.0
+ 0.02 最大   0.2 hash  src/mps.rs:282 [_core::mps::parse_mps_with (.llvm.10370649142443892250)] supportcase10 0.2 ex9 0.1 neos8 0.1
+ 0.01 最大   0.2 set   src/mip/solver.rs:33974 [d2b_readd] mas76 0.2 mik-250-20-75-4 0.0 neos5 0.0
+ 0.04 最大   0.1 set   src/simplex.rs:412 [freeze_std_matrices] blp-ar98 0.1 mik-250-20-75-4 0.1 swath1 0.1
+ 0.01 最大   0.2 copy  src/mip/symmetry.rs:516 [individualize] neos8 0.2 rail507 0.0 ns1952667 0.0
+ 0.01 最大   0.2 fault src/mip/cmirdelta.rs:300 [ters::map::Map<core::iter::adapters::filter::Filter<core::sl] exp-1-500-5-5 0.2 misc07 0.1 mik-250-20-75-4 0.0
+ 0.02 最大   0.2 alloc src/mip/domain.rs:761 [<_core::mip::domain::Domain>::mark_changed] gen-ip054 0.2 mas76 0.2 mik-250-20-75-4 0.1
+ 0.01 最大   0.2 set   src/mip/solver.rs:34192 [<_core::mip::solver::Solver>::restore_node_basis] mas76 0.2 mik-250-20-75-4 0.0 neos5 0.0
+ 0.03 最大   0.1 hash  src/mps.rs:285 [_core::mps::parse_mps_with (.llvm.10370649142443892250)] ex9 0.1 neos8 0.1 triptim1 0.1
+ 0.03 最大   0.1 alloc src/sparse.rs:542 [new] supportcase26 0.1 qiu 0.1 noswot 0.1
+ 0.01 最大   0.2 alloc src/mip/tu.rs:226 [_core::mip::tu::tu_cols_f64] ex9 0.2 cvs16r128-89 0.0
+ 0.03 最大   0.1 alloc src/mip/problem.rs:289 [<_core::mip::problem::MipProblem>::from_rows] rail507 0.1 blp-ar98 0.1 swath1 0.1
+ 0.01 最大   0.2 fault src/mip/problem.rs:289 [<_core::mip::problem::MipProblem>::from_rows] neos8 0.2 triptim1 0.0 ex9 0.0
+ 0.02 最大   0.1 alloc src/mip/solver.rs:27821 [{closure#0}<<{closure#0}>] gen-ip054 0.1 mik-250-20-75-4 0.1 mas76 0.1
+ 0.02 最大   0.2 alloc src/mip/cuts.rs:700 [_core::mip::cuts::substitute_with] neos17 0.2 swath1 0.1 exp-1-500-5-5 0.1
+ 0.02 最大   0.1 alloc src/mip/domain.rs:2385 [{closure#1}<<{closure#0}>] mik-250-20-75-4 0.1 misc07 0.1 timtab1 0.1
+ 0.02 最大   0.1 hash  src/mip/separation.rs:8066 [<_core::mip::solver::Solver>::age_cuts] noswot 0.1 mik-250-20-75-4 0.1 timtab1 0.1
+ 0.02 最大   0.1 fault src/mip/lcg.rs:2225 [<_core::mip::lcg::Engine>::probe_sweep] neos8 0.1 supportcase10 0.1 air05 0.1
+ 0.02 最大   0.1 hash  src/mip/conflict_pool.rs:1003 [<_core::mip::conflict_pool::LitConflictPool>::add] misc07 0.1 cvs16r128-89 0.1 noswot 0.1
+ 0.01 最大   0.2 copy  src/mip/separation.rs:11893 [<_core::mip::solver::Solver>::separate] air05 0.2 rail507 0.1 blp-ar98 0.1
+ 0.01 最大   0.2 alloc src/mip/tu.rs:21 [_core::mip::tu::tu_shape] ex9 0.2 cvs16r128-89 0.0
+ 0.02 最大   0.1 alloc src/mip/separation.rs:11877 [<_core::mip::solver::Solver>::separate] air05 0.1 exp-1-500-5-5 0.1 misc07 0.1
+ 0.01 最大   0.2 hash  src/mip/linlearn.rs:1156 [<_core::mip::linlearn::Work>::change_at] misc07 0.2 neos8 0.0
+
+== 関数
+ 5.39 最大  25.9 own   src/mip/domain.rs [propagate_row] ns1952667 25.9 ex9 23.7 swath1 20.6
+ 3.32 最大  19.4 own   src/mip/domain.rs [comp_add] supportcase10 19.4 ex9 17.4 neos8 17.3
+ 2.20 最大  23.4 own   src/mip/solver.rs [<_core::mip::solver::Solver>::apply_dual_proofs] gen-ip054 23.4 mas76 13.2 mik-250-20-75-4 6.1
+ 2.32 最大  16.3 own   src/mip/conflict_pool.rs [_core::mip::conflict_pool::LitConflictPool>::propagate_inner] mik-250-20-75-4 16.3 gen-ip054 15.1 noswot 10.1
+ 2.58 最大  11.8 own   src/mip/cuts.rs [::Map<core::slice::iter::Iter<f64>, _core::mip::cuts::{impl#] ran14x18-disj-8 11.8 supportcase26 8.6 exp-1-500-5-5 4.8
+ 1.29 最大  14.3 own   src/mip/domain.rs [<_core::mip::domain::Domain>::propose_upper] ns1952667 14.3 swath1 7.7 triptim1 6.0
+ 1.25 最大  13.0 own   src/mip/domain.rs [<_core::mip::domain::Domain>::propose_lower] swath1 13.0 triptim1 5.3 supportcase26 4.0
+ 1.24 最大  12.5 own   src/mip/solver.rs [<_core::mip::solver::Solver>::proof_absorb] mas76 12.5 gen-ip054 4.2 mik-250-20-75-4 2.5
+ 1.59 最大   9.5 own   src/mip/domain.rs [<_core::mip::domain::Domain>::update_activity_mark] ex9 9.5 neos8 6.9 supportcase10 6.5
+ 0.86 最大   8.3 own   src/mip/domain.rs [row_sides] supportcase10 8.3 ex9 7.6 neos8 2.8
+ 1.43 最大   5.1 own   src/mip/cuts.rs [_core::mip::cuts::substitute_with] exp-1-500-5-5 5.1 neos17 4.6 h80x6320d 4.4
+ 1.54 最大   4.5 own   src/mip/cuts.rs [cmir_terms_fast_ws] rail507 4.5 exp-1-500-5-5 4.5 ran14x18-disj-8 4.1
+ 0.89 最大   6.3 own   src/mip/domain.rs [:domain::Domain>::propagate_impl (.llvm.5393625578214805508)] ex9 6.3 neos8 5.4 supportcase10 4.2
+ 0.94 最大   5.3 own   src/mip/domain.rs [tighten_le_row::<core::iter::adapters::copied::Copied<core::] blp-ar98 5.3 rail507 4.3 misc07 3.6
+ 1.08 最大   3.2 own   src/mip/domain.rs [act_fin] neos8 3.2 triptim1 2.8 ex9 2.7
+ 0.80 最大   4.0 own   src/mip/fj.rs [<_core::mip::fj::Fj>::do_move] supportcase10 4.0 triptim1 2.7 ns1952667 2.2
+ 0.92 最大   3.3 own   src/mip/separation.rs [<_core::mip::solver::Solver>::separate] air05 3.3 rail507 3.2 exp-1-500-5-5 3.0
+ 0.35 最大   4.9 own   src/mip/symmetry.rs [<_core::mip::symmetry::Part>::refine] ex9 4.9 supportcase10 1.1 neos8 0.8
+ 0.37 最大   4.8 own   src/mip/symmetry.rs [mix] ns1952667 4.8 h80x6320d 1.2 misc07 1.1
+ 0.63 最大   3.4 own   src/mip/separation.rs [path_aggregation_highs::<<_core::mip::solver::Solver>::separ] exp-1-500-5-5 3.4 neos17 2.7 timtab1 1.3
+ 0.74 最大   2.8 own   src/mip/cuts.rs [_core::mip::cuts::snf_relaxation_with] exp-1-500-5-5 2.8 h80x6320d 2.2 neos17 2.2
+ 0.38 最大   4.5 own   src/mip/mod.rs [_core::mip::dominated_binary_fixings_b::{closure#8}] ns1952667 4.5 rail507 1.7 blp-ar98 1.3
+ 0.62 最大   2.9 own   src/mip/cuts.rs [substitute_finish] rail507 2.9 air05 1.3 blp-ar98 1.3
+ 0.44 最大   3.7 own   src/mip/separation.rs [path_aggregation::<<_core::mip::solver::Solver>::separate::{] neos17 3.7 exp-1-500-5-5 1.6 supportcase26 0.9
+ 0.60 最大   2.8 own   src/mip/cuts.rs [{closure#0}<<{closure#0}>] exp-1-500-5-5 2.8 neos17 1.7 supportcase26 1.4
+ 0.50 最大   3.3 own   src/mip/separation.rs [finish_cut_impl_ws] rail507 3.3 blp-ar98 2.4 air05 2.3
+ 0.35 最大   3.3 own   src/mip/cuts.rs [lifted_flow_cover_impl] exp-1-500-5-5 3.3 h80x6320d 1.1 ran14x18-disj-8 1.0
+ 0.34 最大   2.9 own   src/mip/domain.rs [row_tol] ex9 2.9 neos8 2.1 supportcase10 1.6
+ 0.31 最大   2.9 own   src/mip/separation.rs [add] rail507 2.9 blp-ar98 1.8 air05 0.9
+ 0.30 最大   2.9 own   src/mip/prelcg.rs [_core::mip::prelcg::probe_replace] air05 2.9 neos8 1.0 supportcase10 0.9
+ 0.40 最大   2.3 own   src/mip/solver.rs [<_core::mip::solver::Solver>::run] gen-ip054 2.3 mas76 1.6 neos5 1.4
+ 0.30 最大   2.7 own   src/mip/solver.rs [<_core::mip::solver::Solver>::cpp_apply_changes] supportcase26 2.7 neos17 1.0 mas76 1.0
+ 0.19 最大   3.1 own   src/mip/symmetry.rs [_core::mip::symmetry::row_hash] ns1952667 3.1 h80x6320d 0.4 rail507 0.4
+ 0.32 最大   2.3 own   src/mip/cuts.rs [_core::mip::cuts::mir_coefs_into] rail507 2.3 air05 1.9 blp-ar98 1.1
+ 0.21 最大   2.7 own   src/mip/solver.rs [propagate_cut_pool_incr] supportcase26 2.7 timtab1 0.8 noswot 0.7
+ 0.35 最大   1.9 own   src/mip/domain.rs [<_core::mip::domain::Domain>::analyze_multi_bumps] cvs16r128-89 1.9 mik-250-20-75-4 1.0 noswot 1.0
+ 0.38 最大   1.7 own   src/mip/fj.rs [update_good] ns1952667 1.7 triptim1 1.3 supportcase10 1.2
+ 0.31 最大   1.9 own   src/mip/separation.rs [sparse_dot] air05 1.9 rail507 1.7 blp-ar98 1.6
+ 0.32 最大   1.8 own   src/simplex.rs [<_core::simplex::InfeasibleRows>::set] cvs16r128-89 1.8 qiu 0.8 triptim1 0.7
+ 0.24 最大   2.2 own   src/mip/domain.rs [tighten_le_row::<core::iter::adapters::map::Map<core::iter::] supportcase26 2.2 timtab1 1.5 noswot 1.1
+ 0.39 最大   1.3 own   src/simplex.rs [<_core::simplex::DseState>::update_after_pivot] cvs16r128-89 1.3 triptim1 1.0 qiu 1.0
+ 0.22 最大   1.9 own   src/mip/separation.rs [<_core::mip::solver::Solver>::pool_violated] mas76 1.9 neos5 1.5 mik-250-20-75-4 0.9
+ 0.36 最大   1.0 own   src/mip/cuts.rs [build] rail507 1.0 ran14x18-disj-8 0.9 exp-1-500-5-5 0.8
+ 0.24 最大   1.6 own   src/ticks.rs [{closure#0}<<{closure#0}>] neos8 1.6 neos5 0.7 ex9 0.6
+ 0.25 最大   1.4 own   src/mip/separation.rs [{closure#2}<<{closure#0}>] neos17 1.4 exp-1-500-5-5 1.0 h80x6320d 0.5
+ 0.27 最大   1.1 own   src/mip/cuts.rs [mir_pre] ran14x18-disj-8 1.1 rail507 1.0 supportcase26 0.7
+ 0.23 最大   1.2 own   src/mip/domain.rs [{closure#0}<<{closure#0}>] ex9 1.2 neos8 0.9 air05 0.7
+ 0.11 最大   1.7 own   src/mip/solver.rs [retain_rows<usize>] mas76 1.7 mik-250-20-75-4 0.5 neos5 0.4
+ 0.21 最大   1.2 own   src/interior_point/kkt.rs [<_core::interior_point::kkt::NormalKkt>::factor] blp-ar98 1.2 h80x6320d 0.9 rail507 0.9
+ 0.24 最大   0.9 own   src/mip/heuristics.rs [<_core::mip::solver::Solver>::zi_round_with] bppc4-08 0.9 neos5 0.6 roll3000 0.6
+ 0.21 最大   1.0 own   src/simplex.rs [<_core::simplex::PriceDrop>::keep] qiu 1.0 cvs16r128-89 0.8 ran14x18-disj-8 0.5
+ 0.22 最大   0.9 own   src/mip/domain.rs [{closure#1}<<{closure#0}>] mik-250-20-75-4 0.9 misc07 0.7 cvs16r128-89 0.6
+ 0.15 最大   1.3 own   src/mip/conflict_pool.rs [propagate_watch] timtab1 1.3 noswot 1.0 air05 0.5
+ 0.15 最大   1.2 own   src/mip/domain.rs [mark_row] neos8 1.2 supportcase10 0.8 ex9 0.7
+ 0.22 最大   0.8 own   src/mip/separation.rs [{closure#18}<{closure#0}>] swath1 0.8 neos17 0.7 h80x6320d 0.6
+ 0.12 最大   1.3 own   src/mip/lcg.rs [<_core::mip::lcg::Engine>::probe_sweep] neos8 1.3 air05 1.1 triptim1 0.3
+ 0.17 最大   1.0 own   src/mip/cuts.rs [::mip::cuts::generate_cuts_impl (.llvm.15656404919615668527)] exp-1-500-5-5 1.0 neos17 0.7 supportcase26 0.5
+ 0.10 最大   1.3 own   src/mip/clique.rs [<_core::mip::clique::CliqueGraph>::expand] air05 1.3 triptim1 0.6 ex9 0.2
+ 0.17 最大   0.9 own   src/mip/cuts.rs [cmir_terms_hnfcut] rail507 0.9 air05 0.8 blp-ar98 0.4
+ 0.12 最大   1.2 own   src/mip/solver.rs [{closure#1}<<{closure#0}>] mas76 1.2 mik-250-20-75-4 0.8 neos5 0.5
+
+== 行
+ 0.64 最大  10.4 own   src/mip/domain.rs:1590 [propagate_row] ns1952667 10.4 triptim1 3.8 swath1 0.5
+ 1.11 最大   7.0 own   src/mip/domain.rs:3427 [comp_add] neos8 7.0 ex9 4.7 supportcase10 4.6
+ 0.52 最大   8.6 own   src/mip/solver.rs:40249 [<_core::mip::solver::Solver>::apply_dual_proofs] gen-ip054 8.6 mas76 2.3 mik-250-20-75-4 1.6
+ 0.89 最大   5.8 own   src/mip/cuts.rs:1214 [::Map<core::slice::iter::Iter<f64>, _core::mip::cuts::{impl#] ran14x18-disj-8 5.8 supportcase26 3.9 timtab1 1.9
+ 0.63 最大   7.0 own   src/mip/domain.rs:1566 [propagate_row] ex9 7.0 neos8 3.0 supportcase10 1.8
+ 0.70 最大   5.8 own   src/mip/domain.rs:864 [<_core::mip::domain::Domain>::update_activity_mark] ex9 5.8 supportcase10 3.0 neos8 1.9
+ 0.82 最大   5.1 own   src/mip/domain.rs:3429 [comp_add] neos8 5.1 ex9 4.0 supportcase10 3.7
+ 1.08 最大   3.2 own   src/mip/domain.rs:3400 [act_fin] neos8 3.2 triptim1 2.8 ex9 2.7
+ 0.77 最大   4.6 own   src/mip/domain.rs:1626 [propagate_row] swath1 4.6 ns1952667 3.9 bppc4-08 2.2
+ 0.57 最大   5.1 own   src/mip/domain.rs:3425 [comp_add] supportcase10 5.1 ex9 4.4 neos8 1.7
+ 0.81 最大   3.7 own   src/mip/cuts.rs:1298 [cmir_terms_fast_ws] ran14x18-disj-8 3.7 supportcase26 2.5 rail507 1.6
+ 0.51 最大   4.7 own   src/mip/domain.rs:3428 [comp_add] supportcase10 4.7 ex9 3.0 neos8 1.7
+ 0.61 最大   4.1 own   src/mip/cuts.rs:1216 [::Map<core::slice::iter::Iter<f64>, _core::mip::cuts::{impl#] ran14x18-disj-8 4.1 supportcase26 2.5 roll3000 1.5
+ 0.62 最大   3.5 own   src/mip/domain.rs:1575 [propagate_row] ns1952667 3.5 swath1 2.7 ex9 2.6
+ 0.43 最大   4.4 own   src/mip/conflict_pool.rs:1581 [_core::mip::conflict_pool::LitConflictPool>::propagate_inner] mik-250-20-75-4 4.4 gen-ip054 4.2 noswot 0.9
+ 0.51 最大   3.4 own   src/mip/domain.rs:0 [propagate_row] ex9 3.4 ns1952667 1.8 swath1 1.8
+ 0.27 最大   4.1 own   src/mip/domain.rs:1695 [<_core::mip::domain::Domain>::propose_upper] ns1952667 4.1 triptim1 2.0 swath1 0.3
+ 0.48 最大   2.7 own   src/mip/domain.rs:867 [<_core::mip::domain::Domain>::update_activity_mark] neos8 2.7 ex9 1.9 supportcase10 1.9
+ 0.32 最大   3.3 own   src/mip/conflict_pool.rs:1576 [_core::mip::conflict_pool::LitConflictPool>::propagate_inner] mik-250-20-75-4 3.3 gen-ip054 3.2 noswot 0.7
+ 0.36 最大   3.0 own   src/mip/cuts.rs:1225 [::Map<core::slice::iter::Iter<f64>, _core::mip::cuts::{impl#] rail507 3.0 air05 2.4 blp-ar98 1.3
+ 0.28 最大   3.4 own   src/mip/domain.rs:1689 [<_core::mip::domain::Domain>::propose_upper] ns1952667 3.4 triptim1 1.4 swath1 1.3
+ 0.28 最大   3.3 own   src/mip/domain.rs:1524 [row_sides] supportcase10 3.3 ex9 2.5 neos8 0.6
+ 0.34 最大   2.9 own   src/mip/domain.rs:3214 [row_tol] ex9 2.9 neos8 2.1 supportcase10 1.6
+ 0.18 最大   3.3 own   src/mip/domain.rs:1616 [propagate_row] triptim1 3.3 swath1 0.9 supportcase26 0.1
+ 0.25 最大   2.9 own   src/mip/domain.rs:0 [row_sides] supportcase10 2.9 ex9 2.6 neos8 0.4
+ 0.21 最大   3.1 own   src/mip/domain.rs:1485 [:domain::Domain>::propagate_impl (.llvm.5393625578214805508)] ex9 3.1 supportcase10 1.1 neos8 0.6
+ 0.32 最大   2.5 own   src/mip/domain.rs:1541 [propagate_row] neos8 2.5 ex9 2.4 supportcase10 1.6
+ 0.28 最大   2.5 own   src/mip/domain.rs:1720 [<_core::mip::domain::Domain>::propose_lower] swath1 2.5 triptim1 1.8 ex9 0.8
+ 0.17 最大   2.9 own   src/mip/symmetry.rs:611 [_core::mip::symmetry::row_hash] ns1952667 2.9 h80x6320d 0.4 rail507 0.4
+ 0.27 最大   2.2 own   src/mip/conflict_pool.rs:1577 [_core::mip::conflict_pool::LitConflictPool>::propagate_inner] mik-250-20-75-4 2.2 gen-ip054 1.8 misc07 0.7
+ 0.21 最大   2.5 own   src/mip/solver.rs:40244 [<_core::mip::solver::Solver>::apply_dual_proofs] gen-ip054 2.5 mas76 1.3 mik-250-20-75-4 0.7
+ 0.27 最大   2.0 own   src/mip/domain.rs:1525 [row_sides] ex9 2.0 supportcase10 2.0 neos8 1.6
+ 0.13 最大   2.6 own   src/mip/mod.rs:16818 [_core::mip::dominated_binary_fixings_b::{closure#8}] ns1952667 2.6 rail507 0.4 blp-ar98 0.1
+ 0.17 最大   2.2 own   src/mip/solver.rs:40515 [<_core::mip::solver::Solver>::proof_absorb] mas76 2.2 gen-ip054 0.5 timtab1 0.4
+ 0.28 最大   1.6 own   src/mip/cuts.rs:1212 [::Map<core::slice::iter::Iter<f64>, _core::mip::cuts::{impl#] ran14x18-disj-8 1.6 supportcase26 1.2 timtab1 0.7
+ 0.27 最大   1.6 own   src/mip/domain.rs:1807 [tighten_le_row::<core::iter::adapters::copied::Copied<core::] blp-ar98 1.6 rail507 1.3 misc07 1.2
+ 0.24 最大   1.8 own   src/mip/solver.rs:0 [<_core::mip::solver::Solver>::apply_dual_proofs] mas76 1.8 gen-ip054 1.7 mik-250-20-75-4 1.1
+ 0.14 最大   2.2 own   src/mip/domain.rs:1735 [<_core::mip::domain::Domain>::propose_lower] swath1 2.2 supportcase26 1.0 mik-250-20-75-4 0.1
+ 0.24 最大   1.6 own   src/mip/domain.rs:3426 [comp_add] neos8 1.6 ex9 1.1 supportcase10 1.0
+ 0.22 最大   1.7 own   src/mip/cuts.rs:1689 [_core::mip::cuts::mir_coefs_into] rail507 1.7 air05 1.4 blp-ar98 0.7
+ 0.15 最大   1.9 own   src/mip/domain.rs:1632 [propagate_row] ex9 1.9 supportcase10 0.6 neos8 0.5
+ 0.21 最大   1.6 own   src/mip/conflict_pool.rs:1606 [_core::mip::conflict_pool::LitConflictPool>::propagate_inner] mik-250-20-75-4 1.6 gen-ip054 0.9 noswot 0.6
+ 0.30 最大   1.1 own   src/mip/cuts.rs:0 [_core::mip::cuts::substitute_with] neos17 1.1 swath1 1.0 timtab1 0.9
+ 0.15 最大   1.8 own   src/mip/domain.rs:1690 [<_core::mip::domain::Domain>::propose_upper] ns1952667 1.8 triptim1 0.8 swath1 0.7
+ 0.21 最大   1.5 own   src/mip/domain.rs:1594 [propagate_row] ns1952667 1.5 swath1 0.8 triptim1 0.8
+ 0.23 最大   1.3 own   src/mip/domain.rs:1808 [tighten_le_row::<core::iter::adapters::copied::Copied<core::] timtab1 1.3 misc07 1.3 blp-ar98 1.0
+ 0.18 最大   1.6 own   src/mip/domain.rs:1694 [<_core::mip::domain::Domain>::propose_upper] ns1952667 1.6 swath1 1.2 triptim1 0.7
+ 0.13 最大   1.8 own   src/mip/domain.rs:1718 [<_core::mip::domain::Domain>::propose_upper] ns1952667 1.8 triptim1 0.6 swath1 0.6
+ 0.15 最大   1.6 own   src/mip/domain.rs:2787 [<_core::mip::domain::Domain>::analyze_multi_bumps] cvs16r128-89 1.6 noswot 0.3 mik-250-20-75-4 0.3
+ 0.16 最大   1.5 own   src/mip/domain.rs:1725 [<_core::mip::domain::Domain>::propose_lower] swath1 1.5 supportcase26 0.6 ex9 0.6
+ 0.26 最大   1.0 own   src/mip/cuts.rs:0 [substitute_finish] rail507 1.0 air05 0.6 blp-ar98 0.6
+ 0.17 最大   1.4 own   src/mip/domain.rs:1574 [propagate_row] ns1952667 1.4 swath1 0.7 triptim1 0.6
+ 0.13 最大   1.6 own   src/mip/symmetry.rs:426 [<_core::mip::symmetry::Part>::refine] ex9 1.6 supportcase10 0.4 neos8 0.4
+ 0.10 最大   1.7 own   src/mip/solver.rs:40251 [<_core::mip::solver::Solver>::apply_dual_proofs] gen-ip054 1.7 mas76 0.5 mik-250-20-75-4 0.3
+ 0.21 最大   1.1 own   src/mip/cuts.rs:1238 [mir_pre] ran14x18-disj-8 1.1 supportcase26 0.6 rail507 0.5
+ 0.12 最大   1.5 own   src/mip/symmetry.rs:22 [mix] ns1952667 1.5 neos8 0.5 misc07 0.4
+ 0.21 最大   1.0 own   src/mip/fj.rs:191 [update_good] ns1952667 1.0 triptim1 0.7 blp-ar98 0.7
+ 0.19 最大   1.1 own   src/mip/separation.rs:8741 [path_aggregation_highs::<<_core::mip::solver::Solver>::separ] exp-1-500-5-5 1.1 neos17 0.6 swath1 0.4
+ 0.16 最大   1.2 own   src/mip/conflict_pool.rs:1607 [_core::mip::conflict_pool::LitConflictPool>::propagate_inner] noswot 1.2 gen-ip054 0.8 mik-250-20-75-4 0.7
+ 0.20 最大   1.0 own   src/mip/separation.rs:11880 [<_core::mip::solver::Solver>::separate] air05 1.0 rail507 0.9 blp-ar98 0.7
