@@ -49,6 +49,13 @@ pub(crate) fn on() -> bool {
 
 // ---------------------------------------------------------------- 集計
 
+/// カットの指紋の集計 ([`note_new_raw`]・[`is_new_raw`]・[`note_new_cand`]・[`note_chosen`]) を取るか。[`summary`] の行に出すだけで
+/// 解き方には使わないので、ログを出すときだけ (生のカット 1 本ごとに係数全部のハッシュを計り、全スレッド共通の錠を取っていた。
+/// analysis/memtree_20261224)
+fn stat_on() -> bool {
+    env_str!("ENOMOTO_MIP_LOG").is_some()
+}
+
 static CALLS: AtomicU64 = AtomicU64::new(0);
 static CALLS_NEW: AtomicU64 = AtomicU64::new(0);
 static NEW_DELTAS: AtomicU64 = AtomicU64::new(0);
@@ -96,12 +103,14 @@ fn set_has(s: &Mutex<Option<HashSet<u64>>>, v: u64) -> bool {
 
 /// 新しい δ で作った CMIR (置き換えを戻した後の生のカット) を覚える
 pub(crate) fn note_new_raw(coefs: &[(usize, f64)], rhs: f64) {
-    set_insert(&RAW_NEW, fp(coefs, rhs));
+    if stat_on() {
+        set_insert(&RAW_NEW, fp(coefs, rhs));
+    }
 }
 
 /// 生のカットが新しい δ で作ったものか (`finish_cut` の前に)
 pub(crate) fn is_new_raw(coefs: &[(usize, f64)], rhs: f64) -> bool {
-    set_has(&RAW_NEW, fp(coefs, rhs))
+    stat_on() && set_has(&RAW_NEW, fp(coefs, rhs))
 }
 
 /// 新しい δ から来た候補 (`finish_cut` の後) を覚える
@@ -114,7 +123,7 @@ pub(crate) fn note_new_cand(coefs: &[(usize, f64)], rhs: f64) {
 pub(crate) fn note_chosen(coefs: &[(usize, f64)], rhs: f64, eff: f64) {
     CHOSEN_ALL.fetch_add(1, Ordering::Relaxed);
     EFF_ALL_MICRO.fetch_add((eff.clamp(0.0, 1e6) * 1e6) as u64, Ordering::Relaxed);
-    if set_has(&CAND_SET, fp(coefs, rhs)) {
+    if stat_on() && set_has(&CAND_SET, fp(coefs, rhs)) {
         CHOSEN_NEW.fetch_add(1, Ordering::Relaxed);
         EFF_NEW_MICRO.fetch_add((eff.clamp(0.0, 1e6) * 1e6) as u64, Ordering::Relaxed);
     }
@@ -177,7 +186,7 @@ pub(crate) fn extra_is_empty(best_old: Option<f64>) -> bool {
     TIME_NS.load(Ordering::Relaxed) as f64 > tunable!("ENOMOTO_T_CMIRDELTA_SECS", 20.0, f64) * 1e9
 }
 
-pub(crate) fn extra_deltas(ints: &[(f64, f64, f64)], existing: &[f64], best_old: Option<f64>) -> Vec<(f64, usize)> {
+pub(crate) fn extra_deltas(ints: impl Iterator<Item = (f64, f64, f64)>, existing: &[f64], best_old: Option<f64>) -> Vec<(f64, usize)> {
     let m = mode();
     let mut out: Vec<(f64, usize)> = Vec::new();
     if m == 0 {
@@ -197,9 +206,8 @@ pub(crate) fn extra_deltas(ints: &[(f64, f64, f64)], existing: &[f64], best_old:
     let qmax = tunable!("ENOMOTO_T_CMIRDELTA_QMAX", 64i64, i64).max(2);
     // 列: LP 値が境界の内側のものを先に、次に係数の大きい順。|a| の重複は除く
     let mut cols: Vec<(f64, bool)> = ints
-        .iter()
-        .filter(|&&(a, _, _)| a.abs() > 1e-6 && a.is_finite())
-        .map(|&(a, yv, yu)| (a.abs(), yv > 1e-6 && yv < yu - 1e-6))
+        .filter(|&(a, _, _)| a.abs() > 1e-6 && a.is_finite())
+        .map(|(a, yv, yu)| (a.abs(), yv > 1e-6 && yv < yu - 1e-6))
         .collect();
     cols.sort_by(|x, y| y.1.cmp(&x.1).then(y.0.total_cmp(&x.0)));
     // 長い行で 2 乗の手間にならないよう、使う数 (基準 2 つ + nmax) が集まったら止める
@@ -280,7 +288,7 @@ pub(crate) fn extra_deltas(ints: &[(f64, f64, f64)], existing: &[f64], best_old:
 /// (そろっていない)。候補は内側の列の係数を基準 r に、ほかの列の α_j = |a_j| / r の連続分数の分母 q から δ = r / q を作り、
 /// 「q α_j の端数が 0.05 以内になる内側の列の数」(同点は q の小さい順) で並べて上位 `ENOMOTO_T_CMIRDELTA_NK` (既定 3) 個。
 /// 内側の列が 4 つ以上あり、連続分数の最良でも半分未満の列しかそろわないときだけ LLL の q も比べる
-fn narrow_deltas(ints: &[(f64, f64, f64)], existing: &[f64], best_old: Option<f64>) -> Vec<(f64, usize)> {
+fn narrow_deltas(ints: impl Iterator<Item = (f64, f64, f64)>, existing: &[f64], best_old: Option<f64>) -> Vec<(f64, usize)> {
     let mut out: Vec<(f64, usize)> = Vec::new();
     let Some(d0) = best_old else {
         return out;
@@ -295,7 +303,7 @@ fn narrow_deltas(ints: &[(f64, f64, f64)], existing: &[f64], best_old: Option<f6
     let nmax = super::dyncount_cuts::val(super::dyncount_cuts::CD_N, tunable!("ENOMOTO_T_CMIRDELTA_N", 8usize, usize)).max(1);
     let qmax = super::dyncount_cuts::val(super::dyncount_cuts::CD_QMAX, tunable!("ENOMOTO_T_CMIRDELTA_QMAX", 64i64, i64)).max(2);
     // 内側の整数列の |a| (重複を除き、大きい順に nmax + 1 個まで)
-    let mut inner: Vec<f64> = ints.iter().filter(|&&(a, yv, yu)| a.abs() > 1e-6 && a.is_finite() && yv > 1e-6 && yv < yu - 1e-6).map(|t| t.0.abs()).collect();
+    let mut inner: Vec<f64> = ints.filter(|&(a, yv, yu)| a.abs() > 1e-6 && a.is_finite() && yv > 1e-6 && yv < yu - 1e-6).map(|t| t.0.abs()).collect();
     let misaligned = inner.iter().any(|&a| {
         let v = a / d0;
         let f = v - v.floor();
@@ -610,17 +618,17 @@ mod tests {
     fn narrow_only_when_misaligned() {
         let ints = [(3.0, 0.5, 10.0), (-4.5, 0.5, 10.0), (7.5, 0.3, 10.0), (2.0, 0.0, 10.0)];
         // δ = 3 では 4.5 / 3 の端数が 0.5 (そろっていない) → δ = 1.5 (3・4.5・7.5 がそろう) を足す
-        let out = narrow_deltas(&ints, &[3.0, 1.5 / 2.0], Some(3.0));
+        let out = narrow_deltas(ints.iter().copied(), &[3.0, 1.5 / 2.0], Some(3.0));
         assert!(out.iter().any(|&(d, _)| (d - 1.5).abs() < 1e-12), "{out:?}");
         // δ = 1.5 ならそろっているので足さない。既存の候補でカットが作れないときも足さない
-        assert!(narrow_deltas(&ints, &[1.5], Some(1.5)).is_empty());
-        assert!(narrow_deltas(&ints, &[3.0], None).is_empty());
+        assert!(narrow_deltas(ints.iter().copied(), &[1.5], Some(1.5)).is_empty());
+        assert!(narrow_deltas(ints.iter().copied(), &[3.0], None).is_empty());
     }
 
     #[test]
     fn extra_deltas_mode_off_is_empty() {
         if mode() == 0 {
-            assert!(extra_deltas(&[(3.0, 0.5, 1.0), (5.0, 0.2, 1.0)], &[3.0], Some(3.0)).is_empty());
+            assert!(extra_deltas([(3.0, 0.5, 1.0), (5.0, 0.2, 1.0)].iter().copied(), &[3.0], Some(3.0)).is_empty());
         }
     }
 }
