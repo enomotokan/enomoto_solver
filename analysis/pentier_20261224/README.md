@@ -70,3 +70,11 @@ def = 既定、p = `p`、nolp = `ptf` (LP なし)、all = `1`。返した解は�
 
 LP の部品は 19 問で解が 0 だったので外し、腕は def・p・nolp の 3 つ (HEAD5 と相談)。先に `P58=scan python3 cmp.py 分 1` で試しが走る問題を数え、走らない問題は道が同じなので省く。
 続けて `P58=1 python3 cmp.py 分 種` → `res_p58.jsonl`、集計は `python3 summ.py res_p58.jsonl` (10teams 抜きは最後に `x`)。結果は後で足す。
+
+## 5. 4T の回し方 (HJZ2 の台)
+
+- 版: bca82477f。`git worktree add --detach ../es_pen bca82477f` → `cargo build --release` → `target/release/lib_core.so` を `python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so` に写す (台本が同じ中身かを確かめる)。腕は環境変数だけの違い。
+- 19 問: `OPENBLAS_NUM_THREADS=1 TH=4 ARMS=def,p,nolp python3 analysis/pentier_20261224/cmp.py 分 1` → `res_cmp_t4.jsonl` (1 問ずつ直列、300 秒、続きから回る。[分] を過ぎたら新しい問題を始めない)。
+- P58: 先に 1T の数え (`res_p58scan.jsonl`) が push されてから `OPENBLAS_NUM_THREADS=1 TH=4 P58=1 python3 analysis/pentier_20261224/cmp.py 分 1` → `res_p58_t4.jsonl`。
+- 集計: `python3 analysis/pentier_20261224/summ.py res_cmp_t4.jsonl`、`... summ.py res_p58_t4.jsonl` (10teams 抜きは最後に `x`)。
+- 4T は既定でも走りごとに道が違うので、同じ道の数は参考。
