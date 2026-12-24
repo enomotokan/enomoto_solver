@@ -1768,6 +1768,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) nr_stop_lp: bool,
     /// 試作 `ENOMOTO_MIP_ROOTCAP` の `h` ([`rootcap`]): 根のヒューリスティクス全体の期限と 1 本の上限の秒 (外側の根のヒューリスティクスの間だけ)
     pub(super) rootcap_until: Option<Instant>,
+    /// [`det1t_rootcap`]: 全体の期限 (このスレッドの手間 [`crate::ticks::total`])。このときの `rootcap_until` は 10 倍の安全網
+    rootcap_tk: Option<f64>,
     pub(super) rootcap_each: f64,
     /// 試作 `ENOMOTO_MIP_STAGEEFF` の `h` ([`stageeff`]): 外側の根のヒューリスティクスの段の状態 (段の間だけ) と、そのときの根の下界
     pub(super) stage_h: Option<(StageEff, f64)>,
@@ -9796,6 +9798,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         heur_stop: None,
         nr_stop_lp: false,
         rootcap_until: None,
+        rootcap_tk: None,
         rootcap_each: 0.0,
         stage_h: None,
         rootcap_late: 0.0,
@@ -10547,6 +10550,13 @@ pub(crate) fn det1t_cutflat() -> bool {
 /// 手間の秒で数える。壁時計だと、木の秒と根の秒の比で決まる再スタートの有無が、台の速さ・ログの有無で転びうる
 pub(crate) fn det1t_guard() -> bool {
     det1t('G') && mip_threads() == 1
+}
+
+/// 試作 `ENOMOTO_MIP_DET1T` の `R` (既定では使わない、analysis/dynparam_20261223/sweep_pre2.md の 6 節): 1 スレッドで、根のヒューリスティクスの枠
+/// (`ENOMOTO_MIP_ROOTCAP` の `h`) を、壁時計の秒でなく手間の秒で数える (枠を決める残り時間・全体の期限・1 本の上限)。壁時計だと、
+/// ns1116954 1T では台の速さだけで、解を出す Feasibility Pump が枠に入る・入らないが走りごとに変わった
+fn det1t_rootcap() -> bool {
+    det1t('R') && rr2_det()
 }
 
 /// 区間の時計 (共有の部品): 始めからの秒を、`det` なら手間の秒 ([`crate::ticks::total`] × 1e-9、このスレッドの手間)、そうでなければ壁時計の秒で返す。
@@ -11908,7 +11918,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 試作 `ENOMOTO_MIP_ROOTCAP` の `h` ([`rootcap`]): 外側の根のヒューリスティクスの間なら、今から始める 1 本に使える秒
     /// (1 本の上限と全体の期限までの残りの小さい方)。それ以外は `None`
     pub(super) fn rootcap_left(&self) -> Option<f64> {
-        self.rootcap_until.map(|d| self.rootcap_each.min(d.saturating_duration_since(Instant::now()).as_secs_f64().max(self.rootcap_late)))
+        self.rootcap_until.map(|d| {
+            let left = self.rootcap_tk.map_or_else(|| d.saturating_duration_since(Instant::now()).as_secs_f64(), |t| ((t - crate::ticks::total()) * 1e-9).max(0.0));
+            self.rootcap_each.min(left.max(self.rootcap_late))
+        })
+    }
+
+    /// 根のヒューリスティクスの全体の期限を過ぎたか ([`det1t_rootcap`] なら手間で、ほかは壁時計で)
+    fn rootcap_over(&self) -> bool {
+        self.rootcap_until.is_some_and(|d| Instant::now() >= d) || self.rootcap_tk.is_some_and(|t| crate::ticks::total() >= t)
     }
 
     /// `ENOMOTO_MIP_STAGEEFF` ([`stageeff`]): 残りの仕事 W = g × φ。g は暫定解と下界 `lb` (最小化形、定数項込み) の相対ギャップ
@@ -20044,6 +20062,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 // 試作 `ENOMOTO_MIP_ROOTCAP` の `h` ([`rootcap`]): 根のヒューリスティクスの期限と 1 本の上限を根の LP の重さから決める
                 self.rootcap_until = None;
+                self.rootcap_tk = None;
                 // `k` だけ (`h` を書かない) なら、T の項 (`ENOMOTO_T_MIP_ROOTCAP_EACH` x T) が時間の上限の項 (`ENOMOTO_T_MIP_ROOTCAP_EACH_TL` x 時間の上限)
                 // を上回る (根の LP が重い) 問題だけ上限をかける。根の LP の軽い問題では時間の上限の床で根のサブ MIP を切らない (既定と同じ動き。
                 // 10teams: 床の 1 本 1.2 秒で LP face のサブ MIP が 0 ノードで止まり、既定なら見つかる最適値を逃していた。analysis/biglp_20261121 7.6・7.7 節)
@@ -20064,14 +20083,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let each = tunable!("ENOMOTO_T_MIP_ROOTCAP_EACH_MIN", 1.0, f64)
                         .max(tunable!("ENOMOTO_T_MIP_ROOTCAP_EACH_TL", 0.02, f64) * tl)
                         .max(tunable!("ENOMOTO_T_MIP_ROOTCAP_EACH", if rootcap('k') { 1.0 } else { 5.0 }, f64) * t_lp);
-                    let rem = self.secs_left();
+                    let det = det1t_rootcap();
+                    let rem = if det { det1t_left().unwrap_or(f64::INFINITY) } else { self.secs_left() };
                     let f_rem = if self.incumbent.is_some() { tunable!("ENOMOTO_T_MIP_ROOTCAP_REM", 0.15, f64) } else { tunable!("ENOMOTO_T_MIP_ROOTCAP_REM_NOINC", 0.25, f64) };
                     let tot = (tunable!("ENOMOTO_T_MIP_ROOTCAP_TOT_TL", 0.05, f64) * tl).max(tunable!("ENOMOTO_T_MIP_ROOTCAP_TOT", if rootcap('k') { 2.0 } else { 20.0 }, f64) * t_lp).min(f_rem * rem);
                     let (each, tot) = (each / rc_w, tot / rc_w);
                     let each = each.min(tot);
                     self.rootcap_late = (tunable!("ENOMOTO_T_MIP_ROOTCAP_LATE", 1.0, f64) * t_lp / rc_w).clamp(tunable!("ENOMOTO_T_MIP_ROOTCAP_EACH_MIN", 1.0, f64), each.max(1.0));
                     self.rootcap_each = each;
-                    self.rootcap_until = Some(Instant::now() + std::time::Duration::from_secs_f64(tot.min(1e6)));
+                    self.rootcap_until = Some(Instant::now() + std::time::Duration::from_secs_f64((if det { 10.0 * tot } else { tot }).min(1e6)));
+                    self.rootcap_tk = det.then(|| crate::ticks::total() + tot.min(1e6) * 1e9);
                     if self.params.verbose {
                         eprintln!("MIP: ROOTCAP h: root heuristics budget {tot:.2}s, {each:.2}s each (root LP {t_lp:.2}s{}, remaining {rem:.2}s, {:.2}s)", if smooth { format!(" in ticks, weight {rc_w:.3}") } else { String::new() }, self.start.elapsed().as_secs_f64());
                     }
@@ -20144,7 +20165,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             if self.params.verbose {
                                 eprintln!("MIP: root heuristic {}: skipped (root heuristic time budget)", $name);
                             }
-                        } else if self.rootcap_until.is_some_and(|d| Instant::now() >= d) && rootcap_heavy($name) {
+                        } else if self.rootcap_over() && rootcap_heavy($name) {
                             if self.params.verbose {
                                 eprintln!("MIP: root heuristic {}: skipped (ROOTCAP budget)", $name);
                             }
@@ -20219,13 +20240,23 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             // 試作 `ENOMOTO_MIP_ROOTCAP` の `r` (既定では使わない): RENS (SUBFIX の潜り + サブ MIP、旧来の RENS) 1 回にも同じ期限をかける。
                             // サブ MIP は 1 本の上限で止まるが、SUBFIX の潜り (LP 反復の上限だけ) は止まらない。neos-4532248-waihi の 1T では
                             // 1 本の上限 26 秒に対して潜りが 196 秒 (深さ 5680) かかり、根だけで 600 秒を使い切った (analysis/waihi_20261211)
+                            let mut rc_budget = None;
                             if let Some(l) = self.rootcap_left().filter(|_| $name == "feasibility pump" || $name.ends_with("diving") || $name == "local search" || (rootcap('r') && $name == "RENS")) {
-                                let d = Instant::now() + std::time::Duration::from_secs_f64(l.min(1e6));
+                                // `DET1T` の `R` ([`det1t_rootcap`]): 1 本の上限は手間の期限で止め、壁時計の期限は 10 倍の安全網にする
+                                let det = self.rootcap_tk.is_some();
+                                let d = Instant::now() + std::time::Duration::from_secs_f64((if det { 10.0 * l } else { l }).min(1e6));
                                 self.heur_stop = Some(self.heur_stop.map_or(d, |h| h.min(d)));
+                                if det {
+                                    rc_budget = Some(crate::ticks::push_budget(l.min(1e6) * 1e9));
+                                }
                             }
                             let tk = super::tkscan::span($name);
                             let found = $e;
                             drop(tk);
+                            let rc_stopped = rc_budget.is_some() && crate::ticks::over();
+                            if let Some(b) = rc_budget {
+                                crate::ticks::pop_budget(b);
+                            }
                             // 試作 `ENOMOTO_MIP_HYBRID` の `h` ([`super::hybrid`]): 根のヒューリスティクスの 1 本ごとに `t` の呼び口にする (hook 3)。
                             // 根のヒューリスティクスの間は呼び口がなく、木の最初のノードまで数十秒選ばれないことがあった
                             // (chromaticindex512 1T: 根のカットの最後の呼び口 19 秒から木の最初の呼び口 99 秒まで、analysis/lcg_20261202 22 節)
@@ -20242,7 +20273,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                 eprintln!("RHSTAT main\t{}\t{:.3}\t{}\t{}\t{:?}\t{:?}\t{:.3}\t{}", $name, t.elapsed().as_secs_f64(), self.lp.total_iterations() - rh_it0, found as u8,
                                     z_before, self.incumbent.as_ref().map(|(z, _)| *z), self.start.elapsed().as_secs_f64(), self.params.restarts);
                             }
-                            if self.rootcap_until.is_some() && self.params.verbose && self.heur_stop.is_some_and(|d| Instant::now() >= d) {
+                            if self.rootcap_until.is_some() && self.params.verbose && (rc_stopped || self.heur_stop.is_some_and(|d| Instant::now() >= d)) {
                                 eprintln!("MIP: root heuristic {}: stopped at the time cap (ROOTCAP)", $name);
                             }
                             if tree3_divecap() && self.params.verbose && self.heur_stop.is_some_and(|d| Instant::now() >= d) {
@@ -20766,6 +20797,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     heur!("sub-MIP Local-MIP", self.subheur_local_mip());
                 }
                 self.rootcap_end = self.rootcap_until.take();
+                self.rootcap_tk = None;
                 self.stage_h = None;
                 // 試作 `ENOMOTO_MIP_PAR4ROLE`: `b` の手伝いを待って受け取り、`a` の手伝いは止めて、届いている解だけ受け取る (待たない、7.6 節)
                 self.par4_poll("a", "b");
@@ -49215,6 +49247,7 @@ pub(super) fn inf_all() -> bool {
 /// `W` (2026-12-09 に既定化、利用者の承認): `w` を求解のスレッド数が 1 のときだけ効かせる ([`det1t_lin_work`])。
 /// `F` (2026-12-22 に既定化): 根のカットのループの止め方 CUTFLAT の速さの秒を 1 スレッドで手間の秒で数える ([`det1t_cutflat`])。
 /// `G` (2026-12-22 に既定化): 木の中の再スタートのガード KR の木の秒・根の秒を 1 スレッドで手間の秒で数える ([`det1t_guard`])。
+/// `R` (試作、既定では使わない): 根のヒューリスティクスの枠 (`ENOMOTO_MIP_ROOTCAP` の `h`) を 1 スレッドで手間の秒で数える ([`det1t_rootcap`])。
 /// `w` (試作、既定から外した。analysis/det1t_20261208 の 6 版目): `ENOMOTO_MIP_LINLEARN` の門と溜めの判定の時間 (`us[0..3]`) を、壁時計のマイクロ秒でなく
 /// 手間の時計 ([`crate::ticks::work_clock`]) で数える ([`super::linlearn::LinClock`])。これがないと graph20-20-1rand が 1 スレッドで分かれた。
 /// 今の形では節の解析の手間がほぼ 0 に数えられ、LINLEARN の線形の解析がほぼ止まる (misc07 4T で 1514 → 1 回、H7if の知らせ)
