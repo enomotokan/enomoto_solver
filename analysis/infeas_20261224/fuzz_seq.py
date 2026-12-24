@@ -1,5 +1,6 @@
 """1 つのプロセスで似た問題を続けて解き、単独で解いた結果 (別のプロセス) と答え・道筋が一致するかを見る (求解をまたいで残る物の漏れの検査)。
     python3 fuzz_seq.py 種の数 [開始の種] [道筋も見る 1/0]
+    CUT=1 を付けると、問題の間に、短い時間の上限で切った求解 (同じ寸法の別の問題と、30 列ほどの木に入る問題) を挟む (途中で終わった求解の残り物)。
 種ごとに、整数列だけの等式を多めに持つ問題 P0 を作り、1 か所だけ変えた問題を並べて同じプロセスで続けて解く:
   rhs = 等式の右辺だけ、int = 列の整数性だけ、bnd = 列の境界だけ (固定を含む)、cost = 目的だけ、coef = 係数 1 つだけ、sense = 等式を不等式に。
 どれも変数・行・非零の数は同じなので、係数の指紋・寸法・番地だけで照らす控えは前の問題のものを引いてしまう。
@@ -58,7 +59,20 @@ def highs(up, it, c, rows):
     return h.modelStatusToString(h.getModelStatus()).lower(), h.getInfo().objective_function_value
 
 
-def ours(up, it, c, rows):
+def dirty(seed):
+    """木・再スタートに入る問題 (大 M と等式の混じった 30 列ほど)"""
+    g = random.Random(10**6 + seed)
+    n, m = g.randint(24, 45), g.randint(8, 16)
+    x0 = [g.randint(0, 1) for _ in range(n)]
+    rows = []
+    for i in range(m):
+        r = [(j, float(g.randint(5, 60))) for j in sorted(g.sample(range(n), n // 2))]
+        a = sum(v * x0[j] for j, v in r)
+        rows.append((r, a, a) if i < 2 else (r, -inf, a + g.randint(0, 9)))
+    return [1.0] * n, [g.random() < 0.95 for _ in range(n)], [-float(g.randint(5, 60)) for _ in range(n)], rows
+
+
+def ours(up, it, c, rows, tl=30.0):
     from enomoto_solver import Model
     M = Model()
     xs = [M.add_variable(int if i else float, 0.0, u) for u, i in zip(up, it)]
@@ -66,7 +80,7 @@ def ours(up, it, c, rows):
     for r, l, u in rows:
         e = sum(v * xs[j] for j, v in r)
         M.add_constraint(e == l if l == u else e >= l if l > -inf else e <= u)
-    s = M.solve(threads=int(os.environ.get("ENOMOTO_MIP_THREADS", "1")), mip_rel_gap=0.0, time_limit=30.0)
+    s = M.solve(threads=int(os.environ.get("ENOMOTO_MIP_THREADS", "1")), mip_rel_gap=0.0, time_limit=tl)
     return s.status, s.objective
 
 
@@ -75,14 +89,24 @@ def child(jobs):
     out, last = [], None
     for sd, k in jobs:
         if last != sd: last, P = sd, gen(sd)
+        if os.environ.get("CUT") and len(jobs) > 1:
+            g = random.Random(sd * 10 + k)
+            ours(*P[(k + 1) % len(P)][1:], tl=g.choice([0.001, 0.003, 0.01]))
+            ours(*dirty(sd * 10 + k), tl=g.choice([0.02, 0.05, 0.1, 0.2]))
         sys.stderr.flush(); os.write(2, f"@@ {sd} {k}\n".encode())
         out.append(ours(*P[k][1:]))
     os.write(2, b"@@ end 0\n")
     print(repr(out))
 
 
+LEFT = {}  # ENOMOTO_MIP_STATE_DIAG=1: 前の求解が残していた欄の数
+
+
 def run(jobs):
     r = subprocess.run([sys.executable, HERE, "--child", repr(jobs)], capture_output=True, text=True, errors="replace", env={**os.environ, "ENOMOTO_MIP_LOG": "1"})
+    if len(jobs) > 1:
+        for l in re.findall(r"STATE_DIAG: left by the previous solve: (.*)", r.stderr):
+            for w in l.split(): LEFT[w] = LEFT.get(w, 0) + 1
     if r.returncode: return [("crash", r.returncode)] * len(jobs), [""] * len(jobs)
     # 道筋の行だけ (カットの周・解・前処理の大きさ・根の LP・ノード)。診断の数えはプロセスの累計のものが多いので見ない。秒は消す
     keep = re.compile(r"MIP: (cut round|new incumbent|presolve: rows|root LP|solve returned|global fixed|node diag|the root|presolve again|HNFPRE)|HNFPRE:")
@@ -117,4 +141,5 @@ for sd in range(st, st + N):
                 x, y = al.splitlines(), sl[k].splitlines()
                 i = next((i for i, (u, v) in enumerate(zip(x, y)) if u != v), min(len(x), len(y)))
                 print("道筋の違い", sd, k, p[0], "| 単独:", (x[i:i + 1] or ["(終わり)"])[0][:150], "| 続けて:", (y[i:i + 1] or ["(終わり)"])[0][:150], flush=True)
+if LEFT: print("残っていた欄:", dict(sorted(LEFT.items(), key=lambda t: -t[1])))
 print(f"単独と不一致 {bad}、HiGHS と不一致 {badh}、道筋の違い {diff}、全 {tot}")

@@ -70,6 +70,7 @@ pub(crate) mod cwm;
 pub(crate) mod replay;
 pub(crate) mod pseudocost;
 pub(crate) mod solver;
+pub(crate) mod solvestate;
 pub(crate) mod lbboard;
 pub(crate) mod corerole;
 pub(crate) mod fj;
@@ -1330,9 +1331,8 @@ fn solve_mip_inner(
         crate::memguard::begin(p.m, p.n, p.nnz, params.threads.saturating_sub(1));
         heurbal::begin();
         if outer_first(&params) {
-            // 前の求解の合同式・目的の格子を捨てる (引く側も前提を照らすので、残っていても誤答にはならない。道筋を求解の順によらなくするため)
-            hnf::clear();
-            HNF_PENDING.with(|f| f.set(false));
+            // 前の求解が残した状態 (合同式の表・再スタートの持ち越しなど) を捨てる
+            solvestate::begin();
         }
         // `ENOMOTO_MIP_MEMCAP` の段階 3 で止めたかの印を戻す (返す状態を `memory_limit` にするかに使う)
         solver::MEMCAP_STOPPED.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -10211,20 +10211,19 @@ pub(crate) fn bigmcyc_eff_line(e: &BigmEff) -> String {
 }
 
 thread_local! {
-    /// [`bigmcyc_violated`] の節の写し: (問題の番地, 行の数, 列の数) ごとに 1 回作る (スレッドごと)
-    static BIGMCYC_CL: std::cell::RefCell<Option<((usize, usize, usize), std::sync::Arc<Vec<Vec<(usize, bool)>>>)>> = const { std::cell::RefCell::new(None) };
+    /// [`bigmcyc_violated`] の節の写し: 問題の中身 ([`solvestate::RowsKey`]) ごとに 1 回作る (スレッドごと)
+    static BIGMCYC_CL: std::cell::RefCell<Option<(solvestate::RowsKey, std::sync::Arc<Vec<Vec<(usize, bool)>>>)>> = const { std::cell::RefCell::new(None) };
 }
 
 /// [`bigmcyc_sep`]: 問題 `p` (前処理の後、この求解の問題) の行から [`bigm_cycle_clauses`] で 2 つ・3 つの節を作り (`p` ごとに 1 回)、
 /// 点 `x` が破る節 (破れ 1e-6 超) を破れの大きい順に `ENOMOTO_T_MIP_BIGMCYC_SEP` (300) 本まで、行 (係数, 右辺) で返す。
 /// 節は `p` の行だけから出るので、`p` で大域に成り立つ (2 つの節はほかの行と重ならないものだけ)。節の数は `p` の行の数の 10 倍まで
 pub(crate) fn bigmcyc_violated(p: &MipProblem, x: &[f64]) -> Vec<(Vec<(usize, f64)>, f64)> {
-    let key = (p as *const MipProblem as usize, p.m, p.n);
     let cl = BIGMCYC_CL.with(|c| {
         let mut c = c.borrow_mut();
-        if c.as_ref().is_none_or(|(k, _)| *k != key) {
+        if c.as_ref().is_none_or(|(k, _)| !k.is(p)) {
             let v = bigm_cycle_clauses(p, true, true, 10 * p.m.max(1)).map_or_else(Vec::new, |(v, _, _)| v);
-            *c = Some((key, std::sync::Arc::new(v)));
+            *c = Some((solvestate::RowsKey::of(p), std::sync::Arc::new(v)));
         }
         c.as_ref().unwrap().1.clone()
     });
@@ -10265,18 +10264,17 @@ pub(crate) fn structcut(c: char) -> bool {
 }
 
 thread_local! {
-    /// [`structcut_pairs`] の作った組 (問題の場所・行の数・列の数を鍵に)
-    static STRUCTCUT_PAIRS: std::cell::RefCell<Option<((usize, usize, usize), std::sync::Arc<Vec<(u32, u32)>>)>> = const { std::cell::RefCell::new(None) };
+    /// [`structcut_pairs`] の作った組 (問題の中身を鍵に)
+    static STRUCTCUT_PAIRS: std::cell::RefCell<Option<(solvestate::RowsKey, std::sync::Arc<Vec<(u32, u32)>>)>> = const { std::cell::RefCell::new(None) };
 }
 
 /// [`structcut`] の `k`: 問題 `p` の大域の境界で自由な 0-1 列どうしの、大 M の順序の式の長さ 2 の節を、衝突の組 (文字 `2j` = x_j、
 /// `2j + 1` = 1 − x_j。同時に 1 にならない。[`problem::MipProblem::conflict_edges`] と同じ形) で返す (同じ問題ならこのスレッドで作り置きを返す)。
 /// 節 (y1 = v1 と y2 = v2 は同時に成り立たない) の文字 (y, v) は、v なら 2y、そうでなければ 2y + 1
 pub(crate) fn structcut_pairs(p: &MipProblem) -> std::sync::Arc<Vec<(u32, u32)>> {
-    let key = (p as *const MipProblem as usize, p.m, p.n);
     STRUCTCUT_PAIRS.with(|c| {
         let mut c = c.borrow_mut();
-        if c.as_ref().is_none_or(|(k, _)| *k != key) {
+        if c.as_ref().is_none_or(|(k, _)| !k.is(p)) {
             let bin = |j: usize| p.is_int[j] && p.col_lo[j] >= 0.0 && p.col_up[j] <= 1.0 && p.col_lo[j] < p.col_up[j];
             let lit = |(j, v): (usize, bool)| 2 * j as u32 + u32::from(!v);
             let mut e: Vec<(u32, u32)> = bigm_cycle_clauses(p, true, false, 10 * p.m.max(1))
@@ -10290,7 +10288,7 @@ pub(crate) fn structcut_pairs(p: &MipProblem) -> std::sync::Arc<Vec<(u32, u32)>>
                 .collect();
             e.sort_unstable();
             e.dedup();
-            *c = Some((key, std::sync::Arc::new(e)));
+            *c = Some((solvestate::RowsKey::of(p), std::sync::Arc::new(e)));
         }
         c.as_ref().unwrap().1.clone()
     })
