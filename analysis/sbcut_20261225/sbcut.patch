@@ -1,0 +1,328 @@
+diff --git a/src/mip/altroot.rs b/src/mip/altroot.rs
+index 83cd5d025..250bf8b6b 100644
+--- a/src/mip/altroot.rs
++++ b/src/mip/altroot.rs
+@@ -75,7 +75,7 @@ impl<L: MipLp> Solver<'_, L> {
+ 
+     /// 根のカットのループの後に呼ぶ: 手間 Rc と LP の反復、ループに渡した根の LP の反復を控える
+     pub(super) fn altroot_note_cuts(&mut self, ticks: f64, iters: u64, root_iters: u64) {
+-        if self.altroot_scope() {
++        if self.altroot_scope() || super::sbcut::mode().is_some() {
+             self.alt_rc = (ticks, iters, root_iters);
+         }
+     }
+diff --git a/src/mip/sbcut.rs b/src/mip/sbcut.rs
+new file mode 100644
+index 000000000..20909fd7c
+--- /dev/null
++++ b/src/mip/sbcut.rs
+@@ -0,0 +1,286 @@
++//! 診断 `ENOMOTO_MIP_DIAG_SBCUT=a|b|c` (既定は切、analysis/sbcut_20261225、利用者の発案 2026-12-25・HEAD5 の依頼): 根のカットが終わった所 (木に入る直前) から、
++//! 同じ手間で 3 つの続け方を比べる。測り終えたらプロセスを終える (木には入らない。1 スレッド・外側の求解だけ)。
++//! - `a`: 根のカットのループを続けるだけ (対照)
++//! - `b`: 端数の列を強分枝し、両側の子に共通する締め (被約費用 → 伝播) を大域に置いて伝播し、LP を解き直す
++//! - `c`: `b` の後に根のカットのループを回し、これを繰り返す
++//!
++//! 手間の上限は根のカットのループの手間 Rc の `ENOMOTO_MIP_DIAG_SBCUT_WORK` 倍 (既定 4)。強分枝の 1 回分は、試していない端数の列から順に Rc まで。
++//! 途中の (手間, 下界) を 1 手ごとに出すので、どの手間でも比べられる。
++//! 打ち切り値は暫定解。`ENOMOTO_MIP_DIAG_SBCUT_UB=値` (元の目的の向き) で、最良の既知の値を使った時の上限を見る。
++
++use super::Solver;
++use crate::mip::domain::FEASTOL;
++use crate::mip::lp::{LpStatus, SolveLimits};
++use crate::mip::lp_api::MipLp;
++use crate::mip::sblpp::{hull, rc_bounds, rp_side};
++
++pub(super) fn mode() -> Option<char> {
++    env_str!("ENOMOTO_MIP_DIAG_SBCUT").and_then(|v| v.chars().next()).filter(|c| "abc".contains(*c))
++}
++
++/// 強分枝 1 回分の数え
++#[derive(Default, Debug)]
++struct Pass {
++    cands: usize,
++    tried: usize,
++    lps: usize,
++    iterlim: usize,
++    /// 片側・両側が閉じた候補
++    one: usize,
++    /// 締めを置いた候補と、締めの数
++    common: usize,
++    placed: usize,
++    infeasible: bool,
++}
++
++impl<L: MipLp> Solver<'_, L> {
++    fn sbcut_ub(&self) -> f64 {
++        let u = env_str!("ENOMOTO_MIP_DIAG_SBCUT_UB").and_then(|v| v.parse::<f64>().ok()).map_or(f64::INFINITY, |v| {
++            let v = self.p.sense_sign * v;
++            v + 1e-6 * v.abs().max(1.0)
++        });
++        u.min(self.prune_limit())
++    }
++
++    /// 大域の境界の (締まった整数列, 締まった連続列, 固定された整数列) を、始めの境界と比べて数える
++    fn sbcut_tight(&self, lo0: &[f64], up0: &[f64]) -> (usize, usize, usize) {
++        let (mut a, mut b, mut c) = (0, 0, 0);
++        for j in 0..self.p.n {
++            let (l, u) = (self.dom.global_lo[j], self.dom.global_up[j]);
++            if l > lo0[j] + 1e-9 || u < up0[j] - 1e-9 {
++                if self.p.is_int[j] {
++                    a += 1;
++                    c += (l >= u) as usize;
++                } else {
++                    b += 1;
++                }
++            }
++        }
++        (a, b, c)
++    }
++
++    fn sbcut_resolve(&mut self) -> Option<f64> {
++        self.dom.reset_to_root(self.p);
++        if self.dom.infeasible || self.dom.root_dead {
++            return None;
++        }
++        self.sync_lp();
++        let st = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
++        (st == LpStatus::Optimal).then(|| self.lp.objective() + self.p.offset)
++    }
++
++    /// 根のカットのループを反復 `iters` まで続け、大域の境界の LP を解き直した値を返す ([`super::altroot`] の番と同じ退避)
++    fn sbcut_cuts(&mut self, z: f64, iters: u64, root_iters: u64) -> Option<f64> {
++        let keep = (self.cur_lb, self.params.restarts, self.early_restart, self.rr2_m_left, self.rr2_m_off);
++        self.cur_lb = z;
++        self.params.restarts = self.params.restarts.max(1);
++        self.rr2_m_off = true;
++        let (win, eps) = super::BgDeterm::stall_window();
++        self.sep.cut_cont = Some((iters, win, eps));
++        self.root_cut_loop(root_iters);
++        self.sep.cut_cont = None;
++        (self.cur_lb, self.params.restarts, self.early_restart, self.rr2_m_left, self.rr2_m_off) = keep;
++        self.sbcut_resolve()
++    }
++
++    /// 端数の列を強分枝し、共通の締めを大域に置く。手間 `cap` で止める。LP は解き直さない
++    fn sbcut_branch(&mut self, z: f64, ub: f64, cap: f64, itlim: u64, seen: &mut Vec<bool>) -> Pass {
++        let p = self.p;
++        let mut s = Pass::default();
++        let tk0 = crate::ticks::total();
++        let x = self.lp.col_values();
++        let mut cands = self.fractional(&x);
++        s.cands = cands.len();
++        // 試していない列から、端数の大きい順
++        let half = |v: f64| (v - v.floor() - 0.5).abs();
++        cands.sort_by(|a, b| seen[a.0].cmp(&seen[b.0]).then(half(a.1).total_cmp(&half(b.1))).then(a.0.cmp(&b.0)));
++        let saved = self.lp.save_state();
++        let _ = z;
++        for (j, v) in cands {
++            if crate::ticks::total() - tk0 >= cap || self.time_up() {
++                break;
++            }
++            let (lo, up) = (self.dom.lo[j], self.dom.up[j]);
++            if lo >= up || v.floor() < lo || v.ceil() > up {
++                continue;
++            }
++            seen[j] = true;
++            s.tried += 1;
++            // 子ごと: Some(None) = 閉じた、Some(Some(締め))、None = 分からない (反復の上限など)
++            let mut side: [Option<Option<Vec<(usize, f64, f64)>>>; 2] = [None, None];
++            for k in 0..2 {
++                let (l, u) = if k == 1 { (v.ceil(), up) } else { (lo, v.floor()) };
++                self.lp.set_col_bounds(j, l, u);
++                let mut lim = self.limits(itlim);
++                lim.cutoff = f64::INFINITY;
++                let st = self.lp.solve(&lim);
++                s.lps += 1;
++                side[k] = match st {
++                    LpStatus::Infeasible if !self.lpinf_untrusted(st) => Some(None),
++                    LpStatus::Optimal => {
++                        let gap = ub - (self.lp.objective() + p.offset);
++                        if gap < 0.0 {
++                            Some(None)
++                        } else {
++                            let list = {
++                                let b = self.lp.basis_ref();
++                                let d = self.lp.reduced_costs_ref();
++                                let lp = &self.lp;
++                                rc_bounds(&p.is_int, &|k| lp.col_bounds(k).0, &|k| lp.col_bounds(k).1, &b, &d, gap)
++                            };
++                            Some(rp_side(&mut self.dom, p, j, l, u, &list))
++                        }
++                    }
++                    LpStatus::IterationLimit => {
++                        s.iterlim += 1;
++                        None
++                    }
++                    _ => None,
++                };
++                self.lp.restore_state(&saved);
++            }
++            let [dn, upv] = side;
++            let list = match (dn, upv) {
++                (Some(None), Some(None)) => {
++                    s.infeasible = true;
++                    break;
++                }
++                (Some(None), o) => {
++                    s.one += 1;
++                    let mut v2 = o.flatten().unwrap_or_default();
++                    v2.push((j, v.ceil(), up));
++                    v2
++                }
++                (o, Some(None)) => {
++                    s.one += 1;
++                    let mut v2 = o.flatten().unwrap_or_default();
++                    v2.push((j, lo, v.floor()));
++                    v2
++                }
++                (Some(Some(a)), Some(Some(b))) => hull(&a, &b, &self.dom.lo, &self.dom.up),
++                _ => Vec::new(),
++            };
++            let mut n = 0;
++            for (c, l, u) in list {
++                if l > self.dom.global_lo[c] + FEASTOL {
++                    self.tighten_global_here(c, false, l);
++                    n += 1;
++                }
++                if u < self.dom.global_up[c] - FEASTOL {
++                    self.tighten_global_here(c, true, u);
++                    n += 1;
++                }
++            }
++            if n > 0 {
++                s.common += 1;
++                s.placed += n;
++                if self.dom.infeasible || !self.dom.propagate(p) {
++                    s.infeasible = true;
++                    break;
++                }
++            }
++        }
++        s
++    }
++
++    pub(super) fn sbcut_run(&mut self) {
++        let Some(arm) = mode() else { return };
++        if self.params.submip || self.params.threads > 1 || self.snap.is_some() || self.watch.is_some() || self.pool.is_some() {
++            return;
++        }
++        let (rc, rc_iters, root_iters) = self.alt_rc;
++        let mult = env_str!("ENOMOTO_MIP_DIAG_SBCUT_WORK").and_then(|v| v.parse::<f64>().ok()).unwrap_or(4.0);
++        let budget = mult * rc;
++        let ub = self.sbcut_ub();
++        // 子の反復の上限は `ROOTLPP` と同じ
++        let itlim = (2.0 * (self.root_lp_iters as f64 / 10.0).max(100.0)) as u64;
++        let pre = self.lp.objective() + self.p.offset;
++        let z0 = self.sbcut_resolve();
++        eprintln!(
++            "SBCUT start arm {arm} rc {:.4} rc_iters {rc_iters} budget {:.4} lp {pre:.10e} z {:.10e} ub {ub:.10e} inc {:.10e} sense {} sbitlim {itlim} rows {} frac {} secs {:.2}",
++            rc * 1e-9,
++            budget * 1e-9,
++            z0.unwrap_or(f64::NAN),
++            self.incumbent.as_ref().map_or(f64::INFINITY, |i| i.0),
++            self.p.sense_sign,
++            self.lp.num_rows(),
++            self.fractional(&self.lp.col_values()).len(),
++            self.start.elapsed().as_secs_f64()
++        );
++        let why = match z0 {
++            _ if rc <= 0.0 || rc_iters == 0 => "no root cut loop",
++            None => "the root LP did not solve",
++            Some(z) => self.sbcut_steps(arm, z, ub, rc, rc_iters, root_iters, budget, itlim),
++        };
++        eprintln!("SBCUT end arm {arm} why {why} secs {:.2}", self.start.elapsed().as_secs_f64());
++        std::process::exit(0);
++    }
++
++    #[allow(clippy::too_many_arguments)]
++    fn sbcut_steps(&mut self, arm: char, z0: f64, ub: f64, rc: f64, rc_iters: u64, root_iters: u64, budget: f64, itlim: u64) -> &'static str {
++        let (lo0, up0) = (self.dom.global_lo.clone(), self.dom.global_up.clone());
++        let mut z = z0;
++        let tk0 = crate::ticks::total();
++        let mut seen = vec![false; self.p.n];
++        let (mut sb_w, mut flat, mut rounds) = (0.0f64, 0usize, 0usize);
++        loop {
++            let used = crate::ticks::total() - tk0;
++            if self.time_up() {
++                return "time";
++            }
++            if used >= budget {
++                return "budget";
++            }
++            if z >= ub {
++                return "closed";
++            }
++            rounds += 1;
++            let (zr, mut placed) = (z, 0);
++            if arm != 'a' {
++                let t = crate::ticks::total();
++                let s = self.sbcut_branch(z, ub, rc.min(budget - used), itlim, &mut seen);
++                if s.infeasible {
++                    eprintln!("SBCUT step {rounds} sb {s:?}");
++                    return "closed by the common bounds";
++                }
++                placed = s.placed;
++                let Some(z1) = self.sbcut_resolve() else { return "LP not optimal after the common bounds" };
++                sb_w += crate::ticks::total() - t;
++                let tt = self.sbcut_tight(&lo0, &up0);
++                eprintln!("SBCUT step {rounds} sb work {:.4} sbwork {:.4} z {z:.10e} -> {z1:.10e} tight {tt:?} {s:?}", (crate::ticks::total() - tk0) / rc, sb_w / rc);
++                if z1 > z + 1e-9 * z.abs().max(1.0) {
++                    seen.fill(false);
++                }
++                z = z.max(z1);
++                if arm == 'b' {
++                    if placed == 0 && s.tried == s.cands {
++                        return "no more common bounds";
++                    }
++                    // 全部試した列をもう一度回すのは、境界が締まった時だけ
++                    if s.cands > 0 && placed == 0 && self.fractional(&self.lp.col_values()).iter().all(|c| seen[c.0]) {
++                        return "no more common bounds";
++                    }
++                    continue;
++                }
++            }
++            let left = budget - (crate::ticks::total() - tk0);
++            if left <= 0.0 {
++                return "budget";
++            }
++            let rows = self.lp.num_rows();
++            let id0 = self.next_cut_id;
++            let Some(z1) = self.sbcut_cuts(z, ((left / rc) * rc_iters as f64).max(1.0) as u64, root_iters) else { return "LP not optimal after the cuts" };
++            let tt = self.sbcut_tight(&lo0, &up0);
++            eprintln!("SBCUT step {rounds} cut work {:.4} sbwork {:.4} z {z:.10e} -> {z1:.10e} tight {tt:?} rows {rows} -> {} ids {}", (crate::ticks::total() - tk0) / rc, sb_w / rc, self.lp.num_rows(), self.next_cut_id - id0);
++            if z1 > z + 1e-9 * z.abs().max(1.0) {
++                seen.fill(false);
++            }
++            z = z.max(z1);
++            // 伸びも締めもない回が 2 回続いたら終える (それ以上は同じ所を回るだけ)
++            flat = if z <= zr + 1e-9 * zr.abs().max(1.0) && placed == 0 { flat + 1 } else { 0 };
++            if flat >= 2 {
++                return "flat";
++            }
++        }
++    }
++}
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index 019de5359..c9b8d3dd7 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -32,6 +32,9 @@ pub(crate) mod tcutlazy;
+ /// 試作 `ENOMOTO_MIP_ALTROOT` (開いたノードを残して根のカットのループに戻る、analysis/alternate_20261225)
+ #[path = "altroot.rs"]
+ mod altroot;
++/// 診断 `ENOMOTO_MIP_DIAG_SBCUT` (根の強分枝の共通の締めとカットの作り直しの比べ、analysis/sbcut_20261225)
++#[path = "sbcut.rs"]
++mod sbcut;
+ 
+ /// 診断 `ENOMOTO_MIP_DIAG_RECUTDUMP`・`ENOMOTO_MIP_DIAG_RECUTEVAL` (下界の停滞時のカットの作り直しの見込み、analysis/recut_20261222)
+ #[path = "recutdiag.rs"]
+@@ -22249,6 +22252,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             self.cutorig_root = Some(self.cut_pool.iter().map(|(c, r, _)| row_hash(c, f64::NEG_INFINITY, *r)).collect());
+         }
+         // 試作 `ENOMOTO_MIP_ALTROOT` ([`altroot`]): 根の LP に戻るための控え
++        // 診断 `ENOMOTO_MIP_DIAG_SBCUT` ([`sbcut`]): 根から続ける 3 つの形を比べて終える
++        self.sbcut_run();
+         self.altroot_start();
+         // 試作 `ENOMOTO_MIP_LU_EXTEND`: LU の延ばし・縮めは木のノードの LP だけで使う (根の LP・根のカットのループでは使わない)
+         self.lp.set_lu_extend_tree(true);
