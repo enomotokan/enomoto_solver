@@ -17051,12 +17051,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let (mut rounds, mut found) = (0usize, 0usize);
             let lm_secs = tunable!("ENOMOTO_T_MIP_ROOTFAIL_LM_SECS", 30.0, f64);
             let fj_secs = tunable!("ENOMOTO_T_MIP_ROOTFAIL_FJ_SECS", 2.0, f64);
-            // 期限のない求解では、ここで `ENOMOTO_T_MIP_ROOTFAIL_NOTL_SECS` 秒まで (上限がないと終わらない。fuzz_smallcoef の種 380)
-            let end = self.deadline.unwrap_or_else(|| t2 + std::time::Duration::from_secs_f64(tunable!("ENOMOTO_T_MIP_ROOTFAIL_NOTL_SECS", 10.0, f64)));
+            // 期限のない求解では上限がないと終わらない (fuzz_smallcoef の種 380)。この求解がここまで (根の LP の試みと LP の経路) に使った
+            // 決定的な手間 ([`crate::ticks::total`]) と同じだけ使ったら止める。少なくとも 1 巡は回し、巡の中では FJ (自分の手間の上限で止まる) と
+            // Local-MIP に同じ手間を渡す。`ENOMOTO_T_MIP_ROOTFAIL_NOTL_SECS` を正にすると前の形 (その秒数で止める)
+            let notl_secs = tunable!("ENOMOTO_T_MIP_ROOTFAIL_NOTL_SECS", 0.0, f64);
+            let by_work = self.deadline.is_none() && notl_secs <= 0.0;
+            let tk_h = crate::ticks::total();
+            let budget = tk_h - self.ticks0;
+            let end = self.deadline.unwrap_or_else(|| t2 + std::time::Duration::from_secs_f64(if by_work { 1e9 } else { notl_secs }));
             let left = |_: &Self| end.saturating_duration_since(Instant::now()).as_secs_f64();
-            while !self.time_up() && left(self) > 0.0 && !crate::cancel::is_cancelled() {
+            while !self.time_up() && left(self) > 0.0 && !crate::cancel::is_cancelled() && !(by_work && rounds > 0 && crate::ticks::total() - tk_h >= budget) {
+                let tk_fj = crate::ticks::total();
                 let start = self.incumbent.as_ref().map(|(_, x)| x.clone()).or_else(|| x_lp.clone());
-                if let Some(y) = super::fj::fj2_search_from(p, &lo, &up, start.as_deref(), fj_secs.min(left(self)), seed, None) {
+                if let Some(y) = super::fj::fj2_search_from(p, &lo, &up, start.as_deref(), if by_work { left(self) } else { fj_secs.min(left(self)) }, seed, None) {
                     if p.is_feasible(&y, 1e-6) && self.try_incumbent(y) {
                         found += 1;
                     }
@@ -17068,9 +17075,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     if let Some(s) = start.as_deref() {
                         lm.set_start(s);
                     }
-                    let until = Instant::now() + std::time::Duration::from_secs_f64(lm_secs.min(left(self)).max(0.0));
-                    while !lm.done && Instant::now() < until && !self.time_up() && !crate::cancel::is_cancelled() {
-                        lm.run((Instant::now() + std::time::Duration::from_millis(50)).min(until), None, &|_| {});
+                    let until = Instant::now() + std::time::Duration::from_secs_f64(if by_work { left(self) } else { lm_secs.min(left(self)) }.max(0.0));
+                    let now = crate::ticks::total();
+                    let work_end = now + (budget - (now - tk_h)).max(now - tk_fj);
+                    while !lm.done && Instant::now() < until && !self.time_up() && !crate::cancel::is_cancelled() && !(by_work && crate::ticks::total() >= work_end) {
+                        if by_work {
+                            // 解を受け取るために 8 つに分けて回す
+                            lm.run_work((work_end - now) / 8.0, None, &|_| {});
+                        } else {
+                            lm.run((Instant::now() + std::time::Duration::from_millis(50)).min(until), None, &|_| {});
+                        }
                         if let Some(x) = lm.res.best.take() {
                             if p.is_feasible(&x, 1e-6) && self.try_incumbent(x) {
                                 found += 1;
