@@ -3644,7 +3644,7 @@ pub(crate) struct DropFixed {
     /// 元の列の数だけの値 (固定された列は固定の値、ほかは 0)
     base: Vec<f64>,
     /// 子の求解の間だけ詰めた問題に置き換えた [`SYM_ORIG`] の元の値 (戻すため)
-    saved_orig: Option<Option<std::rc::Rc<MipProblem>>>,
+    saved_orig: Option<Option<std::sync::Arc<MipProblem>>>,
     /// [`RESTART_NINT_BASE`] の元の値 (戻すため)
     prev_base: usize,
 }
@@ -3766,7 +3766,7 @@ pub(crate) fn restart_drop_fixed(p: &MipProblem, verbose: bool) -> Option<DropFi
         let o = t.borrow().clone();
         let o2 = o.as_ref().map(|o| {
             let off = o.offset + (0..o.n).filter(|&j| map[j] == usize::MAX).map(|j| o.cost[j] * base[j]).sum::<f64>();
-            std::rc::Rc::new(squeeze(o, off))
+            std::sync::Arc::new(squeeze(o, off))
         });
         *t.borrow_mut() = o2;
         o
@@ -5906,7 +5906,7 @@ thread_local! {
     /// 今の求解 (再スタートを含む) で使う完全オービトープ ([`add_symmetry_rows`] が置き、外側の求解の終わりに消す)。
     pub(crate) static ORBITOPES: std::cell::RefCell<Option<std::rc::Rc<Vec<symmetry::Orbitope>>>> = const { std::cell::RefCell::new(None) };
     /// 対称性の行・固定を加える前の問題 (同じく外側の求解の終わりに消す)。
-    pub(crate) static SYM_ORIG: std::cell::RefCell<Option<std::rc::Rc<MipProblem>>> = const { std::cell::RefCell::new(None) };
+    pub(crate) static SYM_ORIG: std::cell::RefCell<Option<std::sync::Arc<MipProblem>>> = const { std::cell::RefCell::new(None) };
     /// lex-leader の行を作った生成元 (`ENOMOTO_MIP_SYM_LEX_CANON` でヒューリスティクスの解を写すのに使う。同じく消す)。
     pub(crate) static SYM_LEX_GENS: std::cell::RefCell<Option<std::rc::Rc<Vec<Vec<usize>>>>> = const { std::cell::RefCell::new(None) };
     /// 試作 `ENOMOTO_MIP_SYM_SST=x` ([`sym_sst_x`]): SST の行を作った段 (ヒューリスティクスの解を SST の行を満たす代表に写すのに使う。同じく消す)。
@@ -7066,7 +7066,7 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
     // ([`sym_amo_fix`])。固定は下の SYM_ORIG より前に入れる (ヒューリスティクスの解も固定を守る)
     let (sym, prob) = if env_str!("ENOMOTO_MIP_SYMAMO").is_some_and(|v| v != "0") && !in_sub { sym_amo_fix(sym, prob, verbose) } else { (sym, prob) };
     // 対称性の行・固定を加える前の問題 (ヒューリスティクスはこちらで解を探し、並べ替えてから使う)
-    SYM_ORIG.with(|t| *t.borrow_mut() = Some(std::rc::Rc::new(prob.clone())));
+    SYM_ORIG.with(|t| *t.borrow_mut() = Some(std::sync::Arc::new(prob.clone())));
     SYM_SST_CHAIN.with(|t| *t.borrow_mut() = None);
     let td = t0.elapsed().as_secs_f64();
     let sym_diag = format!("detect {td:.2}s, refine {:.2}s, log work {}", symmetry::refine_time() - rt0, symmetry::log_work() - lw0);
@@ -10377,7 +10377,7 @@ fn represolve_tight_loop(prob: MipProblem, mut postsolve: Vec<crate::presolve::P
 
 /// 締め付けでのかけ直しの 1 周の成果: 直前の周の入口の問題 `prev` (列の下限, 上限, 行の数, 非零の数) から、今の周の入口の問題 `p` までに
 /// 有意に締まった境界の数と、減った行・非零の数の和。有意は外側の前処理の不動点の判定と同じ `FIXPOINT_RELTOL`
-/// (`|新 - 旧| > 1e-3 × (1 + |旧|)`、無限から有限は有意、固定は有意、整数列は 1 以上動くので有意)
+/// (`|新 - 旧| > 1e-9 × (1 + |旧|)`、無限から有限は有意、固定は有意、整数列は 1 以上動くので有意)
 fn prr_tight_gain(prev: &(Vec<f64>, Vec<f64>, usize, usize), p: &MipProblem) -> usize {
     let (lo0, up0, m0, nnz0) = prev;
     if lo0.len() != p.n {
