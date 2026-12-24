@@ -5871,6 +5871,20 @@ pub(super) fn with_infchk_noheur<R>(f: impl FnOnce() -> R) -> R {
     r
 }
 
+thread_local! {
+    /// 今の外側の求解が、最後の研磨で証明の崩れた答えの解き直しか ([`with_rise_resolve`])
+    static RISE_RESOLVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `f` (証明の崩れた答えの解き直し、`ENOMOTO_T_MIP_RISE_RESOLVE`) の間、根の LP が解けなかった後の解探しを期限まで続けず、期限のない求解と同じく
+/// 手間で止める。答えは既に手元にあり、根の LP が解けなければ証明も付かない (lp_fuzz_wide.py の MIP の種 7320 は期限の 30 秒を使い切っていた)
+pub(super) fn with_rise_resolve<R>(f: impl FnOnce() -> R) -> R {
+    RISE_RESOLVE.with(|c| c.set(true));
+    let r = f();
+    RISE_RESOLVE.with(|c| c.set(false));
+    r
+}
+
 /// 試作 `ENOMOTO_MIP_CUTINF` (既定では使わない、analysis/infeas_20261224): 根のカットの LP が実行不能になったとき、確かめて根を閉じるか
 pub(super) fn cutinf_on() -> bool {
     env_str!("ENOMOTO_MIP_CUTINF").is_some_and(|v| v != "0" && v != "off")
@@ -17069,7 +17083,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 決定的な手間 ([`crate::ticks::total`]) と同じだけ使ったら止める。少なくとも 1 巡は回し、巡の中では FJ (自分の手間の上限で止まる) と
             // Local-MIP に同じ手間を渡す。`ENOMOTO_T_MIP_ROOTFAIL_NOTL_SECS` を正にすると前の形 (その秒数で止める)
             let notl_secs = tunable!("ENOMOTO_T_MIP_ROOTFAIL_NOTL_SECS", 0.0, f64);
-            let by_work = self.deadline.is_none() && notl_secs <= 0.0;
+            let by_work = (self.deadline.is_none() || RISE_RESOLVE.with(|c| c.get())) && notl_secs <= 0.0;
             let tk_h = crate::ticks::total();
             let budget = tk_h - self.ticks0;
             let end = self.deadline.unwrap_or_else(|| t2 + std::time::Duration::from_secs_f64(if by_work { 1e9 } else { notl_secs }));

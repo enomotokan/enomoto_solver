@@ -362,6 +362,13 @@ mod tests {
         }
     }
 
+    /// 最後の研磨で値が大きく悪くなった点を「最適」と返さない: 643 は丸めの内の破れなので元の点のまま、664 は前処理なしで解き直す
+    /// (直す前は 4 と 45853.4)
+    #[test]
+    fn final_polish_does_not_break_the_optimality_proof() {
+        check_mips(&[("smallcoef_mip_643", 3.999), ("smallcoef_mip_664", 27647.89345959)]);
+    }
+
     fn check_mips(cases: &[(&str, f64)]) {
         check_mips_t(cases, 1);
     }
