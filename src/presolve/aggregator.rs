@@ -34,6 +34,7 @@
 //! 開発経緯・計測値は改良履歴メモを参照。
 
 use crate::presolve::colsingleton::Substitution;
+use crate::presolve::rowerr;
 use crate::sparse::{FaerCsr, SparseAccum, axpy_row_safe, csr_from_rows, csr_is_canonical, csr_rows};
 use crate::params::presolve::{AGG_V2_MAX_CONSECUTIVE_FILLIN_FAILURES, MAX_CONSECUTIVE_FILLIN_FAILURES, MAX_FILLIN, SUBSTITUTION_PIVOT_RATIO, TOL};
 
@@ -340,22 +341,31 @@ pub fn eliminate_implied_free_columns_if_any(n: usize, a: &FaerCsr, b: &[f64], c
         for &i2 in &other_a {
             let a_i2j = a_rows[i2].iter().find(|&&(k, _)| k == j).unwrap().1;
             let factor = a_i2j / coeff;
+            let old = rowerr::on().then(|| (a_rows[i2].clone(), b[i2]));
             a_rows[i2] = axpy_row_safe(&mut accum, &a_rows[i2], &pivot_row, factor, j, TOL, &lb[..], &ub[..], None);
             // fill-in はピボット行の残り列にしか生じないので、その列の索引に追記。
             for &(k, _) in &terms {
                 a_col_idx[k].push(i2);
             }
             b[i2] -= factor * rhs_i;
+            if let Some((r, h)) = old {
+                let _ = rowerr::note(&r, h, &pivot_row, rhs_i, factor, &a_rows[i2], b[i2], &lb[..], &ub[..]);
+            }
         }
         // 実不等式行へ同様に代入。
         for &i2 in &other_g {
             let a_i2j = real_rows[i2].iter().find(|&&(k, _)| k == j).unwrap().1;
             let factor = a_i2j / coeff;
+            let old = rowerr::on().then(|| (real_rows[i2].clone(), real_rhs[i2]));
             real_rows[i2] = axpy_row_safe(&mut accum, &real_rows[i2], &pivot_row, factor, j, TOL, &lb[..], &ub[..], Some(&mut real_rhs[i2]));
             for &(k, _) in &terms {
                 g_col_idx[k].push(i2);
             }
             real_rhs[i2] -= factor * rhs_i;
+            if let Some((r, h)) = old {
+                let e = rowerr::note(&r, h, &pivot_row, rhs_i, factor, &real_rows[i2], real_rhs[i2], &lb[..], &ub[..]);
+                real_rhs[i2] += e;
+            }
         }
 
         // 目的関数へ代入: c_k -= (c_j / coeff) * a_k、c_j = 0。
@@ -578,16 +588,25 @@ pub fn eliminate_implied_free_columns_xrow(n: usize, a: &FaerCsr, b: &[f64], c: 
         for &i2 in &other_a {
             let a_i2j = a_rows[i2].iter().find(|&&(k, _)| k == j).unwrap().1;
             let factor = a_i2j / coeff;
+            let old = rowerr::on().then(|| (a_rows[i2].clone(), b[i2]));
             a_rows[i2] = axpy_row_safe(&mut accum, &a_rows[i2], &pivot_row, factor, j, TOL, &lb[..], &ub[..], None);
             b[i2] -= factor * rhs_i;
+            if let Some((r, h)) = old {
+                let _ = rowerr::note(&r, h, &pivot_row, rhs_i, factor, &a_rows[i2], b[i2], &lb[..], &ub[..]);
+            }
             // 行の内容が変わったので活動量キャッシュを無効化。
             row_activity[i2] = None;
         }
         for &i2 in &other_g {
             let a_i2j = real_rows[i2].iter().find(|&&(k, _)| k == j).unwrap().1;
             let factor = a_i2j / coeff;
+            let old = rowerr::on().then(|| (real_rows[i2].clone(), real_rhs[i2]));
             real_rows[i2] = axpy_row_safe(&mut accum, &real_rows[i2], &pivot_row, factor, j, TOL, &lb[..], &ub[..], Some(&mut real_rhs[i2]));
             real_rhs[i2] -= factor * rhs_i;
+            if let Some((r, h)) = old {
+                let e = rowerr::note(&r, h, &pivot_row, rhs_i, factor, &real_rows[i2], real_rhs[i2], &lb[..], &ub[..]);
+                real_rhs[i2] += e;
+            }
         }
 
         // 目的関数へ代入。
@@ -1124,8 +1143,12 @@ pub fn eliminate_implied_free_columns_v2_scaled(n: usize, a: &FaerCsr, b: &[f64]
         let rhs_i = b[row_idx];
         for &i2 in &other_a {
             let factor = coef_of(&a_rows[i2], j) / coeff;
+            let old = rowerr::on().then(|| (a_rows[i2].clone(), b[i2]));
             a_rows[i2] = axpy_row_safe(&mut accum, &a_rows[i2], &pivot_row, factor, j, TOL, &lb[..], &ub[..], None);
             b[i2] -= factor * rhs_i;
+            if let Some((r, h)) = old {
+                let _ = rowerr::note(&r, h, &pivot_row, rhs_i, factor, &a_rows[i2], b[i2], &lb[..], &ub[..]);
+            }
             // 内容が変わったのでキャッシュを無効化し、新たに現れ得る列の索引へ追記。
             act_a[i2] = None;
             row_max_a[i2] = None;
@@ -1136,8 +1159,13 @@ pub fn eliminate_implied_free_columns_v2_scaled(n: usize, a: &FaerCsr, b: &[f64]
         }
         for &i2 in &other_g {
             let factor = coef_of(&real_rows[i2], j) / coeff;
+            let old = rowerr::on().then(|| (real_rows[i2].clone(), real_rhs[i2]));
             real_rows[i2] = axpy_row_safe(&mut accum, &real_rows[i2], &pivot_row, factor, j, TOL, &lb[..], &ub[..], Some(&mut real_rhs[i2]));
             real_rhs[i2] -= factor * rhs_i;
+            if let Some((r, h)) = old {
+                let e = rowerr::note(&r, h, &pivot_row, rhs_i, factor, &real_rows[i2], real_rhs[i2], &lb[..], &ub[..]);
+                real_rhs[i2] += e;
+            }
             act_g[i2] = None;
             for &(k, _) in &terms {
                 g_col_idx[k].push(i2);

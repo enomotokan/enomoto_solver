@@ -1,0 +1,12 @@
+== lp_fuzz_vs_highs.py 2000 simplex
+Result: optimal, objective -12.93188296 (0.00s)
+bad 0 of 2000 {}
+== lp_fuzz_vs_highs.py 1000 auto
+Result: optimal, objective 16.23118147 (0.00s)
+bad 0 of 1000 {}
+== lp_fuzz_wide.py 1000 0
+Result: optimal, objective 26936.78959 (0.00s)
+bad 7 of 1000 (HiGHS の確かめた点なし 1、当方の方が良い 1)
+== lp_fuzz_wide.py 500 0 mip
+Result: optimal, objective 113032.4001, best bound 113032.4001, gap 0.00%, nodes 0 (0.01s)
+bad 9 of 500 (HiGHS の確かめた点なし 1、当方の方が良い 0)
