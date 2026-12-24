@@ -1,0 +1,30 @@
+MIP: VUBAGG 0 columns x = y from variable upper bound rows (0.16s)
+MIP_FOLD: integer groups: 0 accepted, 0 rejected (V_R rows 4021128; rejected for V_R 0, non-±1 0, TU 0; net true accepted by net 0 work 0 over 0, panics 0, cert fails 0)
+MIP_FOLD: n 1405278 -> 1334207, m 4308353 -> 4054681 (ints 269009 -> 269009, int groups 0 with 0 cols, bip cols 0, bip rows 0, neg cols 0, absorbed 4054683) in 33.543s
+MIP: CLRSYM: no color classes (0.090s)
+MIP: symmetry: refinement 5.45s, work 55698556 (ENOMOTO_MIP_HO6_SYMWORK: not counted in the caps)
+MIP: symmetry: SYMPRE probe: 225955 cells, 0 done as orbits, 1 probes, 1 generators (0.254s, stopped by the caps, SYMFAST p)
+MIP: symmetry: deep search: stopped by work, 225955 cells, 1 tries, 1 generators after 1 of the probe, work 36342872 (left 0), log work 36342872 (left 93657128), 0.204s
+MIP: PRELCG F: symmetry detected at the front of the presolve: 2 generators, 890124 column colors
+MIP: presolve: TREE2_FORCEQ added 0 doubleton equalities from forcing rows (0.01s)
+MIP: presolve: FORCEQ_INT added 0 doubleton equalities from forcing rows on a 0-1 column (0.01s)
+MIP: presolve: tightened 497617 coefficients (skipped 0 in rows redundant within tolerance), normalized 0 integer rows
+MIP: presolve: VBLIFT l: dropped 0 terms in 0 rows using 65398 implications x <= y
+MIP: presolve: VBLIFT m: merged variable lower bound rows into 0 rows (0 rows emptied)
+MIP: presolve: VBLIFT g: reverted 0 rows (merged rows 0)
+MIP: presolve: merged 2880 parallel rows (0 new equations)
+MIP: presolve: rows 4054681 -> 3554410, free columns 1334200 -> 1226201, nonzeros 11448298 -> 10353002, postsolve steps 30654 (parallel columns merged: 0 integer, 0 continuous)
+MIP: early probing: 64 probed, 1 of 1226201 free columns fixed (0.37s), not used
+MIP: PRECHAIN: started 3 FJ/Local-MIP threads on the problem in the presolve (3554410 rows, 1226201 free columns, 29.50s)
+MIP:   VB01 (loose, best): 66544 fixings, 0 backtracks, fixing rate 0.50 (all columns 0.17)
+MIP:   VB01 (loose, worst): 10825 fixings, 11 backtracks, fixing rate 0.17 (all columns 0.11)
+MIP:   VB01 (tight): 5060 fixings, 11 backtracks, fixing rate 0.16 (all columns 0.11)
+MIP:   VB01 (tight, best): 43571 fixings, 11 backtracks, fixing rate 0.46 (all columns 0.16)
+MIP:   VB01 (tight, worst): 5057 fixings, 11 backtracks, fixing rate 0.16 (all columns 0.11)
+MIP: VB01 on the presolved problem: none (6.98s)
+MIP: VBCLQ e: before the LP probing: no solution (7.03s)
+MIP: PRELCG round 1: budget 1.235e10 ticks (probing share 0.000), used 1.235e10 (probing 0.000e0, conflict learning 1.235e10); probing moves 0 columns (0 units, 0 pairs, 0 equivalences), conflict learning 0 conflicts in 1 calls (learned 0 units, 0 pairs, 0 longer); applied: bounds 0 (0-1 fixed 0), new pairs 0 (known to the row graph 0), equivalence rows 0; gain 0.0000 (probing 0.0000, conflict learning 0.0000); stage 1
+MIP: PROPROW s: (a) rewrote 3394 rows (nonzeros 10353002 -> 10347448, 270 rows of at most one column made bounds), (b) 0 propagation rows (0 nonzeros) (2.587s)
+MIP: PRELCG P engine built (0.244s)
+MIP: PRBENUM b: stopped choosing the rows at the probing work cap after 416 of 149190 candidate rows
+MIP: PRBEXT: the enumeration runs past the base cap 1.150e9 (work 1.173e9, extended cap 2.315e9, row 16 of 416, first P true)

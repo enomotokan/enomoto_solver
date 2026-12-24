@@ -1,0 +1,48 @@
+MIP neos-3988577-wolgan has 44662 rows; 25870 cols; 350350 nonzeros; 25870 integer variables (25870 binary)
+Coefficient ranges:
+  Matrix  [2e-01, 5e+01]
+  Cost    [1e+00, 1e+00]
+  Bound   [1e+00, 1e+00]
+  RHS     [2e+01, 1e+02]
+Presolving model
+44662 rows, 25870 cols, 350350 nonzeros 0s
+41542 rows, 25090 cols, 319150 nonzeros 2s
+Presolve reductions: rows 41542(-3120); columns 25090(-780); nonzeros 319150(-31200) 
+Objective function is integral with scale 1
+
+Solving MIP model with:
+   41542 rows
+   25090 cols (25090 binary, 0 integer, 0 implied int., 0 continuous, 0 domain fixed)
+   319150 nonzeros
+   Thread count: 4 available cores, 4 logical processors, using up to 4 workers across 4 threads.
+
+Src: B => Branching; C => Central rounding; F => Feasibility pump; H => Heuristic;
+     I => Shifting; J => Feasibility jump; L => Sub-MIP; P => Empty MIP; R => Randomized rounding;
+     S => Solve LP; T => Evaluate node; U => Unbounded; X => User solution; Y => HiGHS solution;
+     Z => ZI Round; l => Trivial lower; p => Trivial point; u => Trivial upper; z => Trivial zero
+
+        Nodes      |    B&B Tree     |            Objective Bounds              |  Dynamic Constraints |       Work      
+Src  Proc. InQueue |  Leaves   Expl. | BestBound       BestSol              Gap |   Cuts   InLp Confl. | LpIters     Time
+
+         0       0         0   0.00%   0               inf                  inf        0      0      0         0     4.3s
+         0       0         0   0.00%   0               inf                  inf        0      0      4     82523   120.0s
+
+Solving report
+  Model             neos-3988577-wolgan
+  Status            Time limit reached
+  Primal bound      inf
+  Dual bound        0
+  Gap               inf
+  P-D integral      120.02
+  Solution status   -
+  Timing            120.03
+                    2.81 (Presolve)
+                    117.21 (Solve)
+                    0.00 (Postsolve)
+  Max sub-MIP depth 0
+  Nodes             0
+  Repair LPs        0
+  LP iterations     82523
+                    0 (strong br.)
+                    0 (separation)
+                    0 (heuristics)
