@@ -169,7 +169,7 @@ pub struct Domain {
     /// `ENOMOTO_MIP_ACTCOMP` ([`actcomp_on`]、既定で使う): 最小・最大の活動量の丸めの誤差 (補償の項)。切ってあれば空
     min_err: Vec<f64>,
     max_err: Vec<f64>,
-    /// 慎重な解き直し ([`careful`]) の間、係数の範囲が広い問題だけ: 行ごとの活動量の丸めの大きさの上界 ([`row_round_err`])。ふだんは空 (伝播は変わらない)。
+    /// 慎重な解き直し ([`careful`]) の間、係数の範囲が広い問題だけ: 行ごとの活動量の丸めの大きさの上界 ([`row_round_err`])。ふだんは、前処理の代入で桁落ちした行があるときだけその誤差 ([`tagged_row_err`])、なければ空 (伝播は変わらない)。
     /// `ENOMOTO_T_MIP_ROUND_ERR`: 0 で使わない、1 (既定) で解き直しの間だけ、2 で常に
     round_err: Option<std::sync::Arc<Vec<f64>>>,
     min_inf: Vec<u32>,
@@ -393,7 +393,7 @@ impl Domain {
             min_act: vec![0.0; p.m],
             min_err: if actcomp_on() { vec![0.0; p.m] } else { Vec::new() },
             max_err: if actcomp_on() { vec![0.0; p.m] } else { Vec::new() },
-            round_err: careful(tunable!("ENOMOTO_T_MIP_ROUND_ERR", 1usize, usize)).then(|| row_round_err(p)).flatten(),
+            round_err: careful(tunable!("ENOMOTO_T_MIP_ROUND_ERR", 1usize, usize)).then(|| row_round_err(p)).flatten().or_else(|| tagged_row_err(p)),
             min_inf: vec![0; p.m],
             max_act: vec![0.0; p.m],
             max_inf: vec![0; p.m],
@@ -3174,6 +3174,18 @@ pub(crate) fn row_round_err(p: &MipProblem) -> Option<std::sync::Arc<Vec<f64>>> 
         })
         .collect();
     wide.then(|| std::sync::Arc::new(v))
+}
+
+/// `ENOMOTO_T_ROWERR`: 前処理の代入で桁落ちした行の誤差 ([`crate::presolve::rowerr`])。1 本もなければ `None`
+fn tagged_row_err(p: &MipProblem) -> Option<std::sync::Arc<Vec<f64>>> {
+    use crate::presolve::rowerr;
+    if !rowerr::any() {
+        return None;
+    }
+    let v: Vec<f64> = p.rows.iter().map(|r| rowerr::get(r.iter().copied())).collect();
+    let k = v.iter().filter(|e| **e > 0.0).count();
+    rowerr::STAT[5].fetch_add(k as u64, std::sync::atomic::Ordering::Relaxed);
+    (k > 0).then(|| std::sync::Arc::new(v))
 }
 
 /// 慎重な解き直しの中にいる呼び出しの数 ([`Careful`])
