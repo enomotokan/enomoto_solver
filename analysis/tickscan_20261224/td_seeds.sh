@@ -1,0 +1,5 @@
+cd /home/user/enomoto_solver; export S=/tmp/claude-0/s/696821459100/scratchpad PYTHONPATH=/tmp/claude-0/s/696821459100/scratchpad/py6; mkdir -p $S/td
+one(){ n=$1; a=$2; s=$3; [ $a = - ] && a=X=1; f=$S/td/$n.$s.err; o=$(env ${a//,/ } OPENBLAS_NUM_THREADS=1 ENOMOTO_MIP_LOG=1 ENOMOTO_T_MIP_SEED=$s ENOMOTO_MIP_THREADS=1 python3 scripts/run_miplib_benchmark.py --worker-ours .miplib_cache/nursesched-medium04.mps --time-limit 600 --threads 1 2>$f | tail -1 | python3 -c "import json,sys; r=json.loads(sys.stdin.read()); print(r.get('status'),r.get('objective'),r.get('nodes'),round(r.get('time'),1))")
+c=$(grep -oE "^MIP: cut round [0-9]+: [0-9]+ cuts.*LP [0-9]+ iters" $f | grep -oE "[0-9]+ iters" | awk '{s+=$1;if($1>m)m=$1;n++}END{print "周",n,"反復の和",s,"最大",m}'); echo "$n 種$s $o | カットの LP: $c"; }
+export -f one
+for s in 1 2 3 4 5; do echo "def - $s"; echo "td7 ENOMOTO_SIMPLEX_TINY_SKIP=e $s"; echo "td9 ENOMOTO_SIMPLEX_TINY_SKIP=e,ENOMOTO_T_SIMPLEX_TINY_TD=1e-9 $s"; done | xargs -P 3 -L1 bash -c 'one $0 $1 $2' | sort
