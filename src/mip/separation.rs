@@ -2388,16 +2388,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
         on
     }
 
-    /// 根の切除平面ループ。LP は根の最適解の状態で呼ぶこと。終わったときも LP は最適 (でなければ偽)。
-    /// `ENOMOTO_MIP_EQUIV2_CUTS` (試作、既定では使わない): 前処理が `ENOMOTO_MIP_PROBE_EQUIV2` で同値な 0-1 列を多数代入した問題
-    /// ([`super::EQUIV2_USED`]) だけ、根のカットのループの予算を広げる: 面の頂点での分離を止め、根のカットの時間の上限を全体の
-    /// `ENOMOTO_T_MIP_EQUIV2_CUT_TIME_FRAC` (既定 0.3)、1 回の LP の上限を `ENOMOTO_T_MIP_EQUIV2_CUT_LP_TIME_FRAC` (既定 0.05) にし、
-    /// LP が上限で止まってもカットを外さずに解き続ける (削除した試作 `ENOMOTO_MIP_CUT_LP_CONTINUE` と同じ)。physiciansched6-2 は代入の後に
-    /// tableau のカットで根の下界が伸び続けるが (HiGHS も Probing の代入の後のカットで根を閉じる)、既定の予算では 1〜2 ラウンドで止まる
-    pub(super) fn equiv2_cuts(&self) -> bool {
-        !self.params.submip && env_str!("ENOMOTO_MIP_EQUIV2_CUTS").is_some() && super::EQUIV2_USED.with(|f| f.get())
-    }
-
     /// `ENOMOTO_MIP_CUT_AGG` (試作、既定では使わない): 根のカットのループで、集約した行からのカットの枠
     /// ([`pick_agg_quota`]、`ENOMOTO_T_MIP_CUTSEL_AGG_QUOTA` を指定しなければ 50) を使い、それが回るだけの予算にする:
     /// 面の頂点での分離をしない、1 回の LP の上限を全体の 5% 以上にする、伸びている間は根のカットの時間の上限を延ばす
@@ -2793,10 +2783,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     fn cut_lp_time_frac_base(&self) -> f64 {
         if self.cut_agg_has('l') {
-            let f = if self.equiv2_cuts() { tunable!("ENOMOTO_T_MIP_EQUIV2_CUT_LP_TIME_FRAC", 0.05, f64) } else { tunable!("ENOMOTO_T_MIP_CUT_LP_TIME_FRAC", 0.02, f64) };
+            let f = tunable!("ENOMOTO_T_MIP_CUT_LP_TIME_FRAC", 0.02, f64);
             f.max(tunable!("ENOMOTO_T_MIP_CUT_AGG_LP_TIME_FRAC", 0.05, f64))
-        } else if self.equiv2_cuts() {
-            tunable!("ENOMOTO_T_MIP_EQUIV2_CUT_LP_TIME_FRAC", 0.05, f64)
         } else {
             tunable!("ENOMOTO_T_MIP_CUT_LP_TIME_FRAC", 0.02, f64)
         }
@@ -3004,8 +2992,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if !self.params.submip && self.params.restarts > 0 && super::solver::treeeff('s') && super::solver::TREE_RESTART_CHILD.with(|c| c.get()) {
             max_rounds = max_rounds.min(tunable!("ENOMOTO_T_MIP_TREEEFF_ROUNDS", 5usize, usize));
         }
-        let eq2c = self.equiv2_cuts();
-        let cut_frac = if sub_agg { tunable!("ENOMOTO_T_MIP_SUBMIP_CUT_AGG_TIME_FRAC", 0.5, f64) } else if eq2c { tunable!("ENOMOTO_T_MIP_EQUIV2_CUT_TIME_FRAC", 0.3, f64) } else { tunable!("ENOMOTO_T_MIP_CUT_TIME_FRAC", 0.1, f64) };
+        let cut_frac = if sub_agg { tunable!("ENOMOTO_T_MIP_SUBMIP_CUT_AGG_TIME_FRAC", 0.5, f64) } else { tunable!("ENOMOTO_T_MIP_CUT_TIME_FRAC", 0.1, f64) };
         let mut time_cap = if self.params.frac_tl().is_finite() { cut_frac * self.params.frac_tl() } else { f64::INFINITY };
         // 試作 `ENOMOTO_MIP_CUTCAP_OFF` の `t` ([`cutcap_off`]): 外側の根のループ (サブ MIP でない) の時間の上限を外す
         if cutcap_off('t') && !self.params.submip {
@@ -5678,13 +5665,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
             // 1 回の LP の時間の上限で止まったとき、カットを外さずに同じ上限でもう `ENOMOTO_T_MIP_CUT_LP_CONTINUE_MAX` 回 (既定 2) まで
-            // 解き続ける (根のカットの時間の上限を過ぎていても。`CUT_EXTEND`・`EQUIV2_CUTS`・`rch` の `L` で使う。単独の試作
+            // 解き続ける (根のカットの時間の上限を過ぎていても。`CUT_EXTEND`・`rch` の `L` で使う。単独の試作
             // `ENOMOTO_MIP_CUT_LP_CONTINUE` は 2026-11-18 に削除)。
             // physiciansched6-2 (同値の代入の後) では 1 ラウンドに数百本のカットを入れた LP が上限 (3 秒) を少し超え、外したカットの
             // 分の反復が無駄になり、2 回で根のカットのループが止まっていた
-            // `ENOMOTO_MIP_EQUIV2_CUTS` では `ENOMOTO_T_MIP_EQUIV2_CUT_LP_CONTINUE` (既定 1) のときだけ解き続ける
-            let eq2_cont = eq2c && tunable!("ENOMOTO_T_MIP_EQUIV2_CUT_LP_CONTINUE", 1usize, usize) > 0;
-            if st == LpStatus::TimeLimit && (extend_on || eq2_cont || self.rch_part('L')) && !self.params.submip {
+            if st == LpStatus::TimeLimit && (extend_on || self.rch_part('L')) && !self.params.submip {
                 for _ in 0..tunable!("ENOMOTO_T_MIP_CUT_LP_CONTINUE_MAX", 2usize, usize) {
                     if self.time_up() || stopped(&job) {
                         break;
@@ -5894,8 +5879,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if job.is_none() && !self.params.submip {
                     super::dyncount_cuts::tally(super::dyncount_cuts::LP_FAILS, false, st2 == LpStatus::Optimal && lp_failures == 1, st2 == LpStatus::Optimal && lp_failures >= 2);
                 }
-                // `ENOMOTO_MIP_EQUIV2_CUTS` では `ENOMOTO_T_MIP_EQUIV2_CUT_LP_FAILS` 回目 (既定 2) でやめる
-                let max_fail = if eq2c { tunable!("ENOMOTO_T_MIP_EQUIV2_CUT_LP_FAILS", 2usize, usize) } else { 2 };
+                let max_fail = 2;
                 if st2 != LpStatus::Optimal || lp_failures >= max_fail || env_str!("ENOMOTO_MIP_CUT_LP_FAIL_STOP").is_some() {
                     self.cutstop_log("lp_fail", round_ctr, max_rounds, phase2, stall, intobj_stall, first_obj, t_loop_wall, job.is_some(), Some(st2 == LpStatus::Optimal));
                     return st2 == LpStatus::Optimal;
@@ -9924,7 +9908,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if crate::simplex::slope_intercept_dual::mip_profile() == 1 {
             return (self.separate(x, light), Vec::new());
         }
-        if (CUT_EXTENDED.with(|c| c.get()) || self.equiv2_cuts()) && !self.params.submip {
+        if CUT_EXTENDED.with(|c| c.get()) && !self.params.submip {
             return (self.separate(x, light), Vec::new());
         }
         // 試作 (inv/gfrsplit-20261021): `ENOMOTO_MIP_FACE_SEP_BG=off` なら背景のカットの求解 (`CUT_JOB`) だけ面の頂点の分離を止める
