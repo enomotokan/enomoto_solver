@@ -14963,3 +14963,21 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
     58319aaa5b の上でも同じノード数 (札 `detwshb2`、`check_default_wshbtip2*.txt`)。
   - cargo test (push_checked)。
 - 戻すとき: `ENOMOTO_MIP_RR2FIX=WS` (前の既定)、`=0` (か `off`) で RR2FIX を入れる前の形。
+
+## 2026-12-24: 根のカットのループの面の頂点の判定と、成果 ÷ 手間の時計を 4T で揺れにくくする (`ENOMOTO_MIP_FACEEFF2` を既定 `ab`、`ENOMOTO_MIP_SEPCLK` を既定 `pct` に。`=0`・`off` で前の形。利用者の承認 2026-12-24「2件とも既定化」・HEAD5 の依頼)
+
+- 誤り: FACEEFF (面の頂点の分離を、成果 ÷ 手間が今の頂点より低ければ止める) の判定が、本数の差 1 本・手間の差 1% のような僅差でも keep/off を分け、
+  4T では手間 ([`crate::ticks`] はスレッドごと) の主のスレッドへの載り方が仕事の割り振りで揺れて、同じ問題・同じ種でも判定が反転した (nw04 の round 0)。
+- 中身 (`src/mip/separation.rs`):
+  - `FACEEFF2` の `a`: keep は `(面の本数 - 1) / 面の手間 >= 今の本数 / 今の手間` のときだけ (1 本の粒より小さい差では続けない)。
+  - `FACEEFF2` の `b`: 面・今の頂点の手間に、根の分離の並列の部分で作業のスレッドが使った手間 (`SEP_PAR_TICKS`) を足す。
+  - `SEPCLK` の `p`・`c`・`t`: カットの選びの比べ (CUTSEL_PROBE)、根のカットのループの上限、木の深さの見積もりの手間の時計にも同じ分を足す。1T では値は変わらない。
+- 根拠 (analysis/shiftreg_20261223/sepclk/sum_s123.txt、P58・4T・300 秒、(秒+10) の幾何平均の比、ab+pct ÷ 前の既定):
+  - 種 1〜3 の 174 組で 0.995 [0.976, 1.015] (種ごとに 0.988・1.002・0.996)。mc11・timtab1・noswot を除いて 0.986 [0.969, 1.003]。
+  - 解けた数 157 → 158、目的値の食い違いなし。根のカットの上限の打ち切りはどの腕も 0 回。
+  - nw04 の round 0 の判定 (面 2 本・他 2 本): 前の形は種 1・2 で off、種 3 で keep。ab+pct は 3 種とも off。
+  - 同じ種の 4 回の揃い (sepclk/rep4.txt、9 問): 最初のカットのループの終わり 0.48 → 0.56、判断 0.57 → 0.72。nw04 は最初のループが 3/6 → 6/6。
+- 確かめ: 前の先端に ab+pct を入れた形 (sepclk/abpct_default.patch) で check_default 6 問一致、fuzz 一式 1T・4T は 15 本ずつ bad 0。
+  1T の P58 の 48 問 (analysis/removeA_20261224/cmp.py) は 47 問が tick の行まで一致し、eil33-2 だけ round 11 の判定 (面 4 本・他 3 本、手間はほぼ同じ) が
+  keep → off に変わる (`a` の狙いどおり。ノード数・目的値は同じ)。既定化した版の確かめは analysis/shiftreg_20261223/sepclk/ の記録に書く。
+- 戻すとき: `ENOMOTO_MIP_FACEEFF2=0`・`ENOMOTO_MIP_SEPCLK=0`。試作のときは未設定が前の形だった (README 13〜15 節の def の腕)。
