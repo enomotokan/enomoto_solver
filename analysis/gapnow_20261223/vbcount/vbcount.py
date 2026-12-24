@@ -1,6 +1,6 @@
 """VB_IMPL + VB_ROWIMPL を benchmark 240 (P58 を含む) と coll2017 (372 問) の根だけで数える: python3 vbcount.py [分=100] [問題...] → res.jsonl (続きから)。
 1T・種 1・ノード 1・120 秒、4 本並列 (秒は参考)。版は ../BUILD に診断だけの vbndiag.patch を当てたもの (作業木 es_vbdiag、ENOMOTO_MIP_VBN_DIAG=1 で周ごとの VBN 行を出す)。
-- vb を先に回し、外側の根で増えた変数上下限が 0 本なら止める (道筋は def と同じ)。SAME の問題だけは 0 本でも両方を最後まで回して、同じことを確かめる。
+- vb を先に回し、外側のどの根 (再スタートの後も含む) でも増えた変数上下限が 0 本なら def は回さない (道筋は同じ)。SAME の問題だけは 0 本でも def を回して、同じことを確かめる。
 - 2 時間ごとに push するため、[分] を過ぎたら新しい問題を始めない。"""
 import atexit, json, os, re, signal, subprocess, sys, threading, time, urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -24,25 +24,19 @@ def fetch(p):
         with urllib.request.urlopen(f"https://miplib.zib.de/WebData/instances/{p}.mps.gz", timeout=300) as r: (DL / f"{p}.part").write_bytes(r.read())
         (DL / f"{p}.part").rename(g)
     return g, True
-def run(p, mps, arm, full):
+def run(p, mps, arm):
     err = FULL / f"{p}_{arm}.err"; t0 = time.time(); early = False
     with open(err, "w") as f:
         pr = subprocess.Popen([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(mps), "--time-limit", str(TL), "--threads", "1"], env=dict(env0, **ARMS[arm]), stdout=subprocess.PIPE, stderr=f, text=True, cwd="/", start_new_session=True)
-        while True:
-            try: so, _ = pr.communicate(timeout=1 if arm == "vb" and not full and not early else TL + 300 - (time.time() - t0)); break
-            except subprocess.TimeoutExpired:
-                if time.time() - t0 > TL + 290: os.killpg(pr.pid, signal.SIGKILL); so, _ = pr.communicate(); early = "hang"; break
-                a = added(err.read_text(errors="replace"))
-                if a and a[1] is not None:
-                    if a[0] + a[1] == 0: os.killpg(pr.pid, signal.SIGKILL); so, _ = pr.communicate(); early = "none"; break
-                    full = True
+        try: so, _ = pr.communicate(timeout=TL + 300)
+        except subprocess.TimeoutExpired: os.killpg(pr.pid, signal.SIGKILL); so, _ = pr.communicate(); early = "hang"
     t = err.read_text(errors="replace"); a = added(t)
     res = next((json.loads(l) for l in reversed(so.splitlines()) if l.startswith("{")), {})
     vbn = [[float(x) for x in m] for m in VBN.findall(t)]
     fam = {}
     for k, c, ch, g in re.findall(r"SEPLEARN root restarts 0 root (\w+)\s+calls \d+ cands (\d+) chosen (\d+) act1 \d+ gain \S+ \((\S+)%\)", t):
         if k not in fam and int(c): fam[k] = [int(c), int(ch), float(g)]
-    return dict(status=early or res.get("status", "crash"), rc=pr.returncode, added=a, wall=round(time.time() - t0, 1), **{k: res.get(k) for k in ("objective", "bound", "root_bound", "root_lp_value", "time")},
+    return dict(status=early or res.get("status", "crash"), rc=pr.returncode, added=a, added_all=sum(map(int, re.findall(r"VB_(?:ROW)?IMPL: (\d+) variable bounds", t))), wall=round(time.time() - t0, 1), **{k: res.get(k) for k in ("objective", "bound", "root_bound", "root_lp_value", "time")},
                 rst=len(re.findall(r"cut loop done", t)), loop0=re.findall(r"cut loop done: (\d+) cuts added, (\d+) in LP, pool \d+ cuts .*?obj (\S+) -> (\S+)", t)[:4], fam=fam,
                 sep=round(sum(map(float, re.findall(r"cut round \d+: \d+ cuts \(of \d+, sep (\S+)s", t))), 2), vbn=vbn[:150])
 def added(t):
@@ -53,13 +47,13 @@ def job(p):
     if time.time() - T0 > MIN * 60: return
     rec = dict(problem=p, sets=[k for k, s in (("p58", p58), ("m240", m240), ("coll", coll)) if p in s]); tmp = False
     try:
-        mps, tmp = fetch(p); rec["vb"] = run(p, mps, "vb", p in SAME)
-        if rec["vb"]["status"] != "none": rec["def"] = run(p, mps, "def", True)
+        mps, tmp = fetch(p); rec["vb"] = run(p, mps, "vb")
+        if rec["vb"]["added_all"] or p in SAME: rec["def"] = run(p, mps, "def")
     except Exception as e: rec["error"] = repr(e)[:200]
     if tmp: mps.unlink(missing_ok=True)
     with LOCK:
         open(OUT, "a").write(json.dumps(rec) + "\n")
-        print(time.strftime("%H:%M:%S"), p, rec.get("error"), {a: [rec[a][k] for k in ("status", "added", "root_bound", "time")] for a in ARMS if a in rec}, flush=True)
+        print(time.strftime("%H:%M:%S"), p, rec.get("error"), {a: [rec[a][k] for k in ("status", "added", "added_all", "root_bound", "time")] for a in ARMS if a in rec}, flush=True)
 if __name__ == "__main__":
     if MARK.exists(): sys.exit("ほかの計測中")
     MARK.write_text(f"pid {os.getpid()}\nwhat gapnow vbcount\nstart {time.strftime('%Y-%m-%d %H:%M:%S')}\n"); atexit.register(lambda: MARK.unlink(missing_ok=True))
