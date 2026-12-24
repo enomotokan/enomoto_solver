@@ -800,6 +800,8 @@ pub(crate) struct CompTrace {
     rep: Vec<usize>,
     /// 成分ごとの最良の値 (成分の目的値)
     best: Vec<f64>,
+    /// 成分の問題に目的の定数として渡した値 ([`trace_inc_comp_off`]。成分の求解の中から来る値から引く)
+    off: Vec<f64>,
     /// この表の世代 ([`inc_ctx`]。表を置くたびに [`COMP_GEN`] から取る、1 から)
     gen: u64,
     /// 今解いている成分 (成分を並べて同時に解くときは `usize::MAX` で、各スレッドの [`COMP_CUR`] を見る)
@@ -845,7 +847,7 @@ fn whole_value(ctx: u64, z: f64) -> Option<f64> {
     if cur >= c.best.len() {
         return None;
     }
-    c.best[cur] = c.best[cur].min(z);
+    c.best[cur] = c.best[cur].min(z - c.off[cur]);
     let mut g = c.constant;
     for d in 0..c.rep.len() {
         // 写しは代表と同じ費用なので代表の値 (自分で解き直した写しは自分の値)
@@ -875,8 +877,17 @@ pub(crate) fn trace_inc_comp(constant: f64, rep: Option<Vec<usize>>) {
     if let Ok(mut s) = INC_TRACE.lock() {
         s.comp = rep.map(|rep| {
             let gen = COMP_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-            CompTrace { constant, best: vec![f64::INFINITY; rep.len()], root_lp: vec![None; rep.len()], root_bound: vec![None; rep.len()], rep, gen, cur: usize::MAX }
+            CompTrace { constant, best: vec![f64::INFINITY; rep.len()], off: vec![0.0; rep.len()], root_lp: vec![None; rep.len()], root_bound: vec![None; rep.len()], rep, gen, cur: usize::MAX }
         });
+    }
+}
+
+/// 成分 `c` の問題に目的の定数として渡した値を置く ([`trace_inc_comp`] の中)
+pub(crate) fn trace_inc_comp_off(c: usize, off: f64) {
+    if let Ok(mut s) = INC_TRACE.lock() {
+        if let Some(o) = s.comp.as_mut().and_then(|t| t.off.get_mut(c)) {
+            *o = off;
+        }
     }
 }
 
@@ -963,7 +974,8 @@ pub(crate) fn root_submip_ref_secs() -> Option<f64> {
 /// 最初の根の LP の目的値 `z` と秒 `secs` を記録する ([`RunStats::root_lp`]、最初の 1 回だけ)
 pub(crate) fn record_root_lp(z: f64, secs: f64) {
     if comp_root_record(|c, k| {
-        c.root_lp[k].get_or_insert((z, secs));
+        let v = (z - c.off[k], secs);
+        c.root_lp[k].get_or_insert(v);
     }) {
         return;
     }
@@ -979,8 +991,10 @@ pub(crate) fn record_root_bound(z: f64) {
     let clamp = env_str!("ENOMOTO_MIP_ROOT_BOUND_CLAMP").is_none_or(|v| v != "0");
     if let Some(best) = cb {
         // 成分分解の中: 成分の値として成分の表に置く (全体の値は [`comp_root_finish`] がまとめる)
-        let v = if clamp && best.is_finite() { z.min(best) } else { z };
-        if comp_root_record(|c, k| c.root_bound[k] = Some(v)) {
+        if comp_root_record(|c, k| {
+            let z = z - c.off[k];
+            c.root_bound[k] = Some(if clamp && best.is_finite() { z.min(best) } else { z });
+        }) {
             return;
         }
     }
@@ -16597,18 +16611,28 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
 /// その組はまとめない (伝播・LP が検出する)。まとめた (消した) 行の数を返す。
 fn merge_parallel_rows(rows: &mut Vec<Vec<(usize, f64)>>, row_lo: &mut Vec<f64>, row_up: &mut Vec<f64>) -> usize {
     use std::collections::HashMap;
+    /// 行の形: (列, 比の格子の値, 比の仮数を丸めた値)
+    type RowForm = Vec<(usize, u64, u64)>;
     let m = rows.len();
-    let key_of = |r: &[(usize, f64)]| -> Option<(Vec<(usize, i64)>, f64)> {
+    // 係数の比 v = a / s の鍵: 絶対 1e-12 の格子の値と、仮数を 40 ビットに丸めた値 (相対約 1e-12) の組。両方が合うときだけ同じ形とみなす。
+    // - 格子の値は f64 のまま持つ。以前は `i64` に直していて、比が 9.2e6 を越えると最大値に張り付き、係数 1e7 と 9999998 の行を平行とみなして
+    //   まとめていた (scripts/mip_fuzz_bigm.py の種 8012: 行の下側が 2 ゆるみ、最適値 65 の問題で 71 を最適と返した。analysis/wrongans_20261224)
+    // - 最初の係数が大きい行 (1e7 y + x ...) では比が小さく、絶対の格子だけでは x の係数 1 と 1.000004 を見分けられない
+    let ratio_key = |v: f64| -> Option<(u64, u64)> {
+        let g = (v * 1e12).round() + 0.0; // -0 は 0 に揃える
+        g.is_finite().then(|| (g.to_bits(), (v + 0.0).to_bits().wrapping_add(1 << 11) >> 12))
+    };
+    let key_of = |r: &[(usize, f64)]| -> Option<(RowForm, f64)> {
         let s = r.first()?.1;
         if s == 0.0 {
             return None;
         }
-        let mut k: Vec<(usize, i64)> = r.iter().map(|&(j, a)| (j, ((a / s) * 1e12).round() as i64)).collect();
+        let mut k: RowForm = r.iter().map(|&(j, a)| ratio_key(a / s).map(|(g, m)| (j, g, m))).collect::<Option<_>>()?;
         k.sort_unstable();
         Some((k, s))
     };
     // 形 -> (最初の行, その倍率, base x の下限, 上限)
-    let mut groups: HashMap<Vec<(usize, i64)>, (usize, f64, f64, f64)> = HashMap::new();
+    let mut groups: HashMap<RowForm, (usize, f64, f64, f64)> = HashMap::new();
     let mut keep = vec![true; m];
     let mut merged = 0usize;
     for i in 0..m {
@@ -17205,6 +17229,27 @@ mod tests {
         assert_eq!(rows.len(), 2);
         let i = rows.iter().position(|r| r[1].1 == 2.0).unwrap();
         assert!((lo[i] - 1.0).abs() < 1e-12 && (up[i] - 5.0).abs() < 1e-12);
+    }
+
+    /// 比が大きい・小さい行でも、係数の違う行を平行とみなさないこと (mip_fuzz_bigm の種 8012 の 2 行と、最初の係数が大きい行)
+    #[test]
+    fn merge_parallel_rows_tells_large_and_small_ratios_apart() {
+        let inf = f64::INFINITY;
+        // -x0 + x1 - 9999998 y <= -3 と -x0 + x1 - 1e7 y >= -9999998 (y = 1 で x1 - x0 >= 2)
+        let mut rows = vec![vec![(0, -1.0), (1, 1.0), (2, -9999998.0)], vec![(0, -1.0), (1, 1.0), (2, -1e7)]];
+        let (mut lo, mut up) = (vec![-inf, -9999998.0], vec![-3.0, inf]);
+        assert_eq!(merge_parallel_rows(&mut rows, &mut lo, &mut up), 0);
+        // 1e7 y + x と 1e7 y + 1.000004 x
+        let mut rows = vec![vec![(0, 1e7), (1, 1.0)], vec![(0, 1e7), (1, 1.000004)]];
+        let (mut lo, mut up) = (vec![-inf, 0.0], vec![5.0, inf]);
+        assert_eq!(merge_parallel_rows(&mut rows, &mut lo, &mut up), 0);
+        // 本当に平行な行は、大きい比・小さい比でもまとめる
+        for c in [1e7, 3e-7] {
+            let mut rows = vec![vec![(0, 1.0), (1, c)], vec![(0, -3.0), (1, -3.0 * c)]];
+            let (mut lo, mut up) = (vec![-inf, -inf], vec![5.0, 0.0]);
+            assert_eq!(merge_parallel_rows(&mut rows, &mut lo, &mut up), 1);
+            assert_eq!((lo[0], up[0]), (0.0, 5.0));
+        }
     }
 
     /// 整数列の整数でない境界は問題を作るときに丸められること (伝播の走査省略やカットは整数の境界を前提にする。
