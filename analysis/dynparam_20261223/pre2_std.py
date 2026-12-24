@@ -1,10 +1,10 @@
-"""標準の数え方: (秒 + 10) の比の幾何平均、時間切れ・落ちは制限の秒として 58 問全部を入れる。python3 pre2_std.py res.jsonl 既定の札 束の札 [種,種] [--same]
+"""標準の数え方: (秒 + 10) の比の幾何平均、時間切れ・落ちは制限の秒として 58 問全部を入れる。python3 pre2_std.py res.jsonl 既定の札 束の札 [種,種] [--same] [--x=除く問題]
 --same: 組が結果に無い問題は、並列の走で道筋が同じだったので比 1 と数える (1T の種 1・2)"""
 import json, math, statistics as st, sys
-a = [x for x in sys.argv[1:] if x != "--same"]; same = "--same" in sys.argv; A, B = a[1:3]
+a = [x for x in sys.argv[1:] if x != "--same"]; same = "--same" in sys.argv; A, B = a[1:3]; NO = {x[4:] for x in a[3:] if x.startswith("--x=")}; a = [x for x in a if not x.startswith("--x=")]
 S = [int(x) for x in a[3].split(",")] if len(a) > 3 else None
-P = sorted({j[0] for j in json.load(open("jobs_pre2E4T.json"))})
-R = {(r["tag"], r["problem"], r["seed"]): r for r in map(json.loads, open(a[0]))}
+P = sorted({j[0] for j in json.load(open("jobs_pre2E4T.json"))} - NO)
+R = {(r["tag"], r["problem"], r["seed"]): r for r in map(json.loads, (l for f in a[0].split("+") for l in open(f)))}
 def t(r): q = r["result"]; return min(q["time"], r["tl"]) if q["status"] == "optimal" else r["tl"]
 def g(l, k=10):
     m = sum(l) / len(l); e = st.stdev(l) / len(l) ** .5 if len(l) > 1 else 0

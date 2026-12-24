@@ -2184,6 +2184,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) ticks0: f64,
     /// 試作 `ENOMOTO_MIP_HEUR1T` の `g`・`h`: サブ MIP の中の FJ の (使った手間の秒、直近の 1 回の上限、回数)
     sub_fj: (f64, f64, u64),
+    /// 自分が出したサブ MIP の中の FJ の回数の通し ([`SubmipCtl::fj_calls`])
+    pub(super) fj_calls: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// 解けなかったノード (LP が失敗し、分枝もできなかった)。最適性を主張できなくなる。
     unresolved: bool,
     last_log: Instant,
@@ -6277,7 +6279,7 @@ pub(crate) fn divequota(c: char) -> bool {
 ///   単独で解くと FJ が 0.03 秒で最適解を出すが、サブ MIP の中では回らず 250〜500 ノードで解なし)。スレッドの数によらない。
 /// - `g`: `f` の FJ の上限を、そのサブ MIP がここまで使った手間と同じにした形 (analysis/tenteams_20261224)。解を出さなくてもサブ MIP の手間は根の
 ///   2 倍までで、根ですぐ実行不能と分かる小さなサブ MIP での空回り (`f` は 0.15 × 残り時間か 6 秒) がない。スレッドの数によらない。
-/// - `h`: `g` に加えて、解がないまま木を進める間も、FJ の手間の累計が FJ 以外の手間の累計を超えない範囲で、種を変えて FJ を回し直す。
+/// - `h`: `g` に加えて、解がないまま木を進める間も、FJ の手間の累計が「FJ 以外の手間の累計 ÷ (外した回数 + 1)」を超えない範囲で、種を変えて FJ を回し直す。
 /// - `l`: 外側が 1 スレッドのとき、木の中の大近傍探索の時間の割合 (既定 2〜10%) を、4 スレッドでヒューリスティクス役に回る割合
 ///   (`ENOMOTO_T_MIP_HEUR_ROLE_FRAC`、既定 0.25 = 4 本のうち 1 本) まで上げる (暫定解があるときだけ)。
 /// - `d`: 外側が 1 スレッドのとき、外側の根で前に解いたサブ MIP と同じ問題 (列の境界・行の数・打ち切り値が同じ) のサブ MIP は解かない
@@ -6286,16 +6288,18 @@ pub(crate) fn heur1t(c: char) -> bool {
     env_str!("ENOMOTO_MIP_HEUR1T").is_some_and(|v| v.contains(c))
 }
 
-/// 試作 `ENOMOTO_MIP_TREERR` (既定は切、analysis/dynparam_20261223/sweep_pre2.md): 木のランダム丸めの予算 (LP の反復 / 20 + 10000) をなくす。
-/// `o` = 外側の木では回さない、`s` = サブ MIP では予算なしで回す
+/// `ENOMOTO_MIP_TREERR` (既定 `os`、`=0`・`off` で前の形。analysis/dynparam_20261223/sweep_pre2.md): 木のランダム丸めの予算 (LP の反復 / 20 + 10000) をなくす。
+/// `o` = 外側の木では回さない、`s` = サブ MIP では予算なしで回す (サブ MIP では予算が尽きたことがなく、道筋は変わらない)。
+/// 既定にしたのは 2026-12-24 (利用者の承認): [`scipgate`]・`FIXPOINT_RELTOL` 1e-9・shift-and-propagate の後戻りの上限なしとの束で、
+/// P58 種 3・4 の (秒+10) の比 1T 0.990 [0.968, 1.012]・4T 0.986 [0.956, 1.016]、解けた数 96 → 96・102 → 102 (速さは変えずに値を減らす)
 fn treerr(c: char) -> bool {
-    env_str!("ENOMOTO_MIP_TREERR").is_some_and(|v| v.contains(c))
+    env_def!("ENOMOTO_MIP_TREERR", "os").is_some_and(|v| v.contains(c))
 }
 
-/// 試作 `ENOMOTO_MIP_SCIPGATE` (既定は切、同上): 根の locks・clique・vbounds を暫定解がないときだけ回す (根の LP との差 1% の門を使わない)。
+/// `ENOMOTO_MIP_SCIPGATE` (既定 `os`、`=0`・`off` で前の形。理由と数字は [`treerr`] と同じ、2026-12-24 利用者の承認): 根の locks・clique・vbounds を暫定解がないときだけ回す (根の LP との差 1% の門を使わない)。
 /// `o` = 外側の根、`s` = サブ MIP の根
 fn scipgate(c: char) -> bool {
-    env_str!("ENOMOTO_MIP_SCIPGATE").is_some_and(|v| v.contains(c))
+    env_def!("ENOMOTO_MIP_SCIPGATE", "os").is_some_and(|v| v.contains(c))
 }
 
 /// 試作 `ENOMOTO_MIP_HEUR_ADAPT=1` (既定では使わない。analysis/heuradapt_20261124/README.md): 1 スレッドの解探しの試作
@@ -7828,6 +7832,8 @@ pub(crate) struct SubmipCtl {
     pub(crate) cap_t: f64,
     /// 試作 `ENOMOTO_MIP_HEUR1T` の `n` ([`heur1t`]): 外側が 1 スレッドで、このサブ MIP を主のスレッドで解く
     pub(crate) outer_t1: bool,
+    /// 試作 `ENOMOTO_MIP_HEUR1T` の `g`・`h`: 外側の求解を通した、サブ MIP の中の FJ の回数 (同じ問題を解き直すサブ MIP が同じ種を繰り返さないように)
+    pub(crate) fj_calls: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 /// `ENOMOTO_MIP_TREE3_JOINCAP` (試作、既定では使わない。analysis/tree_close3_20261104.md): 外側の根で並列のサブ MIP の終わりを全部待つ
@@ -7893,7 +7899,7 @@ pub(crate) fn erwait_diag() -> bool {
 
 impl SubmipCtl {
     pub(crate) fn new(z: f64) -> Self {
-        SubmipCtl { outer_best: std::sync::atomic::AtomicU64::new(z.to_bits()), nosol_deadline: None, abort: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), abort_at: std::sync::atomic::AtomicU64::new(u64::MAX), outer_lb: None, cap_leaves: 0, cap_node_secs: 0.0, t0: Instant::now(), found_at: std::sync::atomic::AtomicU64::new(u64::MAX), cap_t: 0.0, outer_t1: false }
+        SubmipCtl { outer_best: std::sync::atomic::AtomicU64::new(z.to_bits()), nosol_deadline: None, abort: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), abort_at: std::sync::atomic::AtomicU64::new(u64::MAX), outer_lb: None, cap_leaves: 0, cap_node_secs: 0.0, t0: Instant::now(), found_at: std::sync::atomic::AtomicU64::new(u64::MAX), cap_t: 0.0, outer_t1: false, fj_calls: Default::default() }
     }
     /// [`subcap`] の `n`・`w` の上限を付ける (`root_lp_secs` は外側の根の LP の秒)
     /// 改良 (11-08) の `T` の上限を付ける (`tl` は外側の時間の上限)
@@ -7954,6 +7960,12 @@ impl SubmipCtl {
         }
         lb.is_finite() && z <= lb + 1e-9 * z.abs().max(1.0)
     }
+    /// [`Self::fj_calls`] に外側の数えを渡す
+    pub(crate) fn with_fj_calls(mut self, n: std::sync::Arc<std::sync::atomic::AtomicU64>) -> Self {
+        self.fj_calls = n;
+        self
+    }
+
     /// 解のないうちの時間の上限 ([`Self::nosol_deadline`]) を今から `secs` 秒にする (`None` なら付けない)。
     /// 試作 `ENOMOTO_MIP_HEUR1T` の `n` の印を付ける
     pub(crate) fn with_outer_t1(mut self, t1: bool) -> Self {
@@ -10018,6 +10030,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         node_lp_ticks: 0.0,
         ticks0: crate::ticks::total(),
         sub_fj: (0.0, 0.0, 0),
+        fj_calls: Default::default(),
         unresolved: false,
         last_log: start,
         t4_last: 0.0,
@@ -12689,9 +12702,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
     }
 
-    /// 試作 `ENOMOTO_MIP_HEUR1T` の `g`・`h`: このサブ MIP で FJ に使ってよい手間の残り (手間の秒) = FJ 以外に使った手間 - FJ に使った手間
+    /// 試作 `ENOMOTO_MIP_HEUR1T` の `g`・`h`: このサブ MIP で FJ に使ってよい手間の残り (手間の秒)
+    /// = FJ 以外に使った手間 ÷ (外した回数 + 1) - FJ に使った手間。割らないと、外れ続ける swath1 で FJ が 237 回・90 秒空回りした (analysis/tenteams_20261224 の 5 節)
     fn sub_fj_credit(&self) -> f64 {
-        (crate::ticks::total() - self.ticks0) * 1e-9 - 2.0 * self.sub_fj.0
+        ((crate::ticks::total() - self.ticks0) * 1e-9 - self.sub_fj.0) / (self.sub_fj.2 as f64 + 1.0) - self.sub_fj.0
     }
 
     /// 試作 `ENOMOTO_MIP_ROBUST` の `f` ([`robust`]、型 B): 外側の根の軽い丸めまでで暫定解がないとき、根の境界の上で
@@ -12744,7 +12758,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut pc = self.p.clone();
         pc.col_lo.clone_from(&self.dom.lo);
         pc.col_up.clone_from(&self.dom.up);
-        let salt = (0x5EED_0000_0000_0001u64 ^ self.params.seed).wrapping_add(self.sub_fj.2.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let call = self.root_submip.as_ref().filter(|_| own).map_or(0, |c| c.fj_calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+        let salt = (0x5EED_0000_0000_0001u64 ^ self.params.seed).wrapping_add(call.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         self.sub_fj.2 += 1;
         let tk_fj = crate::ticks::total();
         // 求解の時間の上限を期限として渡す (1 スレッドの手間の上限 (`ENOMOTO_MIP_TICKS` の `f`) でも時間の上限で止まるように。
@@ -20643,7 +20658,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if self.noinc_like() && env_str!("ENOMOTO_MIP_NO_SHIFTPROP").is_none() {
                     heur!("shift-and-propagate", self.shift_and_propagate());
                 }
-                // SCIP 由来 (locks・clique・vbounds)。暫定解がないか、根の LP との差が 1% 以上なら使う
+                // SCIP 由来 (locks・clique・vbounds)。暫定解がないときだけ使う ([`scipgate`]。`=0` なら、根の LP との差が 1% 以上のときも)
                 let scip_heur_ok = |s: &Self| {
                     if let Some((z, _)) = s.incumbent.as_ref() {
                         crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::SCIP_HEUR_GAP, *z - root_obj, 0.01 * root_obj.abs().max(1.0));
@@ -42513,7 +42528,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_FINDGATE` の `l` ([`findgate`]): 打ち切り値なしの locks には外側の上限を渡さない (成果連動の打ち切りもしない)
         let fg_l = findgate('l') && self.heur_label == "locks" && params.cutoff == f64::INFINITY;
         let ctl = (submip_outcome_stop() && !self.params.submip && self.snap.is_none() && !fg_l).then(|| {
-            let c = SubmipCtl::new(self.prune_limit()).with_nosol(nosol).with_subcap(if self.nodes <= 1 { self.root_lp_secs } else { 0.0 }).with_subcap_t(if self.nodes <= 1 { self.params.frac_tl() } else { 0.0 });
+            let c = SubmipCtl::new(self.prune_limit()).with_fj_calls(self.fj_calls.clone()).with_nosol(nosol).with_subcap(if self.nodes <= 1 { self.root_lp_secs } else { 0.0 }).with_subcap_t(if self.nodes <= 1 { self.params.frac_tl() } else { 0.0 });
             // 試作 `ENOMOTO_MIP_LOSE6_2_SUBLB`: 目的関数を変えないサブ MIP に外側の下界を渡す
             let c = if lose6_2_sublb() && same_obj { c.with_outer_lb(self.root_lb_now(), self.bg_watch.clone()) } else { c };
             std::sync::Arc::new(c)
