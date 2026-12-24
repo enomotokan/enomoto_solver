@@ -3841,6 +3841,26 @@ fn rawobj_on() -> bool {
     env_def!("ENOMOTO_MIP_RAWOBJ", "1").is_some()
 }
 
+/// 試作 `ENOMOTO_T_MIP_ROWERR_LP=1` (analysis/widecoef_20261224 の 21 節): 前処理で桁落ちした行 (`presolve::rowerr` の表にある行) の両辺を、
+/// 木に渡す前に誤差の分だけ緩める。表は伝播しか見ておらず、ノードの LP は許容 1e-9 で行をそのまま解くので、右辺が 5e-8 ずれた行で
+/// 正しい点のノードを「実行不能」として刈っていた (lp_fuzz_wide `WIDE_EQ=all` の種 9201)。表が空なら何もしない
+fn relax_rowerr_rows(p: &mut MipProblem) {
+    use crate::presolve::rowerr;
+    if !rowerr::any() || tunable!("ENOMOTO_T_MIP_ROWERR_LP", 0usize, usize) == 0 {
+        return;
+    }
+    for i in 0..p.m {
+        let e = rowerr::get(p.rows[i].iter().copied());
+        if e > 0.0 {
+            if env_str!("ENOMOTO_DEBUG_ROWERR").is_some() {
+                eprintln!("ROWERR_LP: row {i} [{:e}, {:e}] relaxed by {e:e}", p.row_lo[i], p.row_up[i]);
+            }
+            p.row_lo[i] -= e;
+            p.row_up[i] += e;
+        }
+    }
+}
+
 /// 安全網 `ENOMOTO_MIP_FINALCHECK` を使うか (既定で使う。`0`・`off` で使わない)
 fn final_check_on() -> bool {
     env_def!("ENOMOTO_MIP_FINALCHECK", "1").is_some()
@@ -5320,6 +5340,9 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 linlearn::set_check_sol(&xd);
                 solver::DEBUG_SOL.with(|d| *d.borrow_mut() = Some(xd));
             }
+            let mut prob = prob;
+            relax_rowerr_rows(&mut prob);
+            let prob = prob;
             let outer_level = !params.submip && params.restarts == 0;
             // `ENOMOTO_MIP_HNFSUBST` で置き換えたら尺度だけでは元の空間に戻せないので渡さない (カットの共有をしない)
             if outer_level && hnf_subst_map.is_empty() {
