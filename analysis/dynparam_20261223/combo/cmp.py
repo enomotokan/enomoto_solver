@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """今の既定 (combo_new) と、分枝の束・前処理と解探しの束を両方とも前の形にした版 (combo_old) の比。使い方: cmp.py 結果.jsonl [腕 基準]
 比は (秒 + 10) の比の幾何平均 (1 未満なら腕が速い)、区間は問題を引き直す 95%。時間切れは制限時間の秒と数える。
-同じ道筋 (状態・ノード数・目的値・LP の反復が同じ。1T だけ) は比 1 とする (秒の揺れだけなので)。何も直さない比も出す。"""
+同じ道筋とみなす組 (状態・ノード数・目的値・根の下界・最初の解の値が同じ。1T だけ。0 ノードの問題では道筋の小さな違いを見落としうる) は比 1 とする (秒の揺れだけなので)。何も直さない比も出す。"""
 import json, math, random, sys
 A, D = (sys.argv[2:4] + ["combo_new", "combo_old"])[:2] if len(sys.argv) > 3 else ("combo_new", "combo_old")
 R = {}
@@ -10,7 +10,7 @@ for l in open(sys.argv[1]):
 def ok(r): return r["result"].get("status") == "optimal"
 def sec(r): return min(r["result"]["time"], r["tl"]) if ok(r) else r["tl"]
 def key(r):
-    x = r["result"]; return x.get("status"), x.get("nodes"), x.get("objective"), x.get("iterations"), x.get("bound") if ok(r) else None
+    x = r["result"]; return x.get("status"), x.get("nodes"), x.get("objective"), x.get("root_bound"), x.get("first_solution_objective")
 def ci(v):
     if not v: return "-"
     rnd = random.Random(0); m = sorted(sum(rnd.choices(v, k=len(v))) / len(v) for _ in range(4000))
