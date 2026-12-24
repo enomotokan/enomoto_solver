@@ -1,4 +1,4 @@
-//! 試作 `ENOMOTO_T_ROWERR` (既定は切、`=1` で入。P58 の ran14x18-disj-8 で発火する。analysis/widecoef_20261224 の 7 節): 代入で桁落ちした行の誤差の表 (MIP の前処理だけ)。
+//! `ENOMOTO_T_ROWERR` (2026-12-24 から既定、`=0` で切。analysis/widecoef_20261224 の 7 節): 代入で桁落ちした行の誤差の表 (MIP の前処理だけ)。
 //!
 //! 係数の範囲が広い問題では、代入 (`row -= factor * pivot`) で係数や右辺が 5e7 から 30 に縮んでも、丸めの誤差は元の量に比例したまま残る。
 //! 伝播はこの行の今の大きさから誤差を見積もる ([`super::propagate`] の `relax_rounding`) ので、締めすぎた境界が次の行の係数の比で広がり、
@@ -25,7 +25,7 @@ thread_local! {
 /// 登録するか (MIP の前処理の中だけ。LP の前処理では何もしない)
 #[inline]
 pub(crate) fn on() -> bool {
-    tunable!("ENOMOTO_T_ROWERR", 0usize, usize) != 0 && super::INT_MASK.with(|m| m.borrow().is_some())
+    tunable!("ENOMOTO_T_ROWERR", 1usize, usize) != 0 && super::INT_MASK.with(|m| m.borrow().is_some())
 }
 
 pub(crate) fn count(k: usize) {
