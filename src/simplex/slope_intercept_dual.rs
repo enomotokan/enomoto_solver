@@ -61,7 +61,7 @@ use crate::mip::dyncount_lp as dcl;
 use crate::params::simplex::{FT_CHECK_INTERVAL, FT_MIN_PIVOT, FT_RESIDUAL_TOL, HARRIS_RATIO_TOL, MAX_ITERS_FLOOR, PRIMAL_FEAS_TOL, RESIDUAL_CHECK_MULTIPLIER, STALL_PROGRESS_EPS, STEEPEST_EDGE_FLOOR, TOL};
 use crate::params::slope_intercept_dual::{CHUZC1_TOPK, CHUZC1_TOPK_MIN_CANDS, FLIP_TRACK_MIN_M, CHUZC1_FAST_PROBE, PREFETCH_DIST, PREFETCH_MIN_COLS, PRICE_DENSE_RESULT_RATIO, D_DRIFT_TOL, FT_BUMP_LU_RATIO, PLATEAU_OBJ_REL, PARTIAL_TAU_MIN_M, PIVOT_ESCALATION_STEP, SLOPE_TOL, STUCK_ROW_MIN_PIVOT, XB_CHECK_CADENCE, XB_CHECK_CADENCE_LARGE, XB_CHECK_CADENCE_LARGE_DIV, XB_CHECK_CADENCE_LARGE_M, X_B_SLOPE_NOISE, Z_SLOPE_TOL};
 use crate::params::slope_intercept_dual::{
-    CHUZR_HEAP_ADAPTIVE_MIN_M, CHUZR_HEAP_ADAPTIVE_RATIO, PAR_FTRAN_MIN_DENSITY, PAR_XB_MIN_M, PAR_XB_MIN_ROWS, PAR_XB_THREADS, ROW_ERR_CAP, ROW_ERR_MULT, ROW_ERR_POOL_FRAC, ROW_INFEAS_TOL, CHUZR_HEAP_MIN_M, COMPACT_ROWS_BLOCK, FTRAN_U_HYPER_DENSITY, FTRAN_U_HYPER_TAU_DENSITY,
+    PAR_FTRAN_MIN_DENSITY, PAR_XB_MIN_M, PAR_XB_MIN_ROWS, PAR_XB_THREADS, ROW_ERR_CAP, ROW_ERR_MULT, ROW_ERR_POOL_FRAC, ROW_INFEAS_TOL, CHUZR_HEAP_MIN_M, COMPACT_ROWS_BLOCK,
     GREATEST_IMPROVEMENT_STALL_DIVISOR, GREATEST_IMPROVEMENT_STALL_MIN, GREATEST_IMPROVEMENT_TOP_K, HANDOFF_MAX_ROUNDS, INFEASIBLE_PLATEAU_BUDGET_DIVISOR, INFEASIBLE_PLATEAU_STALL_MULT,
     LEX_REL_TOL, PRICE_COLUMN_DENSITY, PRICE_LIST_DENSITY, SCORE2_STALL_HALFLIFE, STALL_LIMIT_MIN, STALL_LIMIT_PER_ROW, STUCK_ROW_BOOST_FACTOR, STUCK_ROW_BOOST_THRESHOLD, 
     XB_LIST_DENSITY,
@@ -5955,13 +5955,12 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
     // 診断: 前反復の実行不能行プールの大きさ(増減の集計用)。
     let mut prev_pool_len: Option<usize> = None;
     // 離基行の選択 (chuzr) を、プール全行のスコアを持つ遅延最大ヒープで行うか (策7、stormG2 報告 §4: 実行不能行プールが数万〜十数万行になり、
-    // 毎反復の全走査が支配的になる)。行の数が `CHUZR_HEAP_MIN_M` 以上ならいつも、`CHUZR_HEAP_ADAPTIVE_MIN_M` 以上なら
+    // 毎反復の全走査が支配的になる)。行の数が `CHUZR_HEAP_MIN_M` 以上ならいつも、それ未満 (`BIG` の中だけ) なら
     // 反復ごとにヒープと全走査の安いほうを選ぶ (作業 #10 (A)、`chuzr_heap_adaptive`、下の主ループ参照)。
     // (ヒープの前の形の候補の短縮リスト (S11、`ENOMOTO_T_CHUZR_SHORTLIST`) は 2026-12-24 に消した。analysis/removeA_20261224)
-    let adaptive_min_m = tunable!("ENOMOTO_T_CHUZR_HEAP_ADAPTIVE_MIN_M", CHUZR_HEAP_ADAPTIVE_MIN_M, usize);
     let heap_min_m = tunable!("ENOMOTO_T_CHUZR_HEAP_MIN_M", crate::noconst::or(crate::noconst::Nc::Short, 0, CHUZR_HEAP_MIN_M), usize);
     let heap_always = heap_min_m > 0 && m >= heap_min_m;
-    let chuzr_heap_adaptive = BIG && !heap_always && adaptive_min_m > 0 && m >= adaptive_min_m;
+    let chuzr_heap_adaptive = BIG && !heap_always;
     // 逸脱か DSE 重みが変わった行(`x_B` 更新の一覧と `r`)は版番号 `chuzr_ver` を進めて新しい要素を積み、古い要素は
     // 取り出し時に捨てる (`ChuzrEntry`)。完全な再同期(再分解など)や一覧のない反復の後は作り直す。
     let chuzr_heap_mode = BIG && (heap_always || chuzr_heap_adaptive) && merge_flip_xb && score2_max_tol == LEX_REL_TOL && stuck_row_boost_factor == 1.0;
@@ -5976,11 +5975,10 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
     // 次に一覧のある反復が来たらヒープを作り直す。`ENOMOTO_T_CHUZR_DENSE_SCAN=0` で無効。
     let chuzr_dense_scan = chuzr_heap_mode && tunable!("ENOMOTO_T_CHUZR_DENSE_SCAN", 1u8, u8) != 0;
     let mut chuzr_scan_next = false;
-    // 作業 #10 (A): 適応モード (`chuzr_heap_adaptive`) で反復ごとにヒープを使うかの判定の係数と、
+    // 作業 #10 (A): 適応モード (`chuzr_heap_adaptive`) で反復ごとにヒープを使うかの判定に使う、
     // 前反復の `x_B` 更新の一覧の長さ (ヒープに積む要素数の見積り)。ヒープの 1 反復の手間は
     // 「積む要素数 × log2(プール)」、全走査は「プール行数」に比例するので、
-    // `プール >= CHUZR_HEAP_ADAPTIVE_RATIO * (一覧長 + 1) * log2(プール)` のときだけヒープを使う。
-    let chuzr_heap_ratio = if chuzr_heap_adaptive { tunable!("ENOMOTO_T_CHUZR_HEAP_ADAPTIVE_RATIO", CHUZR_HEAP_ADAPTIVE_RATIO, f64) } else { 0.0 };
+    // `プール >= (一覧長 + 1) * log2(プール)` のときだけヒープを使う (比較 1 回あたりの手間は同程度とみる)。
     let mut chuzr_prev_list_len: usize = usize::MAX;
     // `x_B(M)` のドリフト検査(と eta フィル検査)の反復間隔。策9: `m >= XB_CHECK_CADENCE_LARGE_M` の
     // 大きな問題では `max(XB_CHECK_CADENCE_LARGE, m / XB_CHECK_CADENCE_LARGE_DIV)` に伸ばす。
@@ -6273,7 +6271,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         // 作業 #10 (A): 適応モードでは、プールが小さい (または前反復の一覧が長い) 反復は全走査で選ぶ。
         if BIG && chuzr_heap_adaptive && !chuzr_scan_now {
             let pool = infeasible_rows.rows.len();
-            let heap_cost = chuzr_heap_ratio * (chuzr_prev_list_len.saturating_add(1)) as f64 * (pool.max(2) as f64).log2();
+            let heap_cost = chuzr_prev_list_len.saturating_add(1) as f64 * (pool.max(2) as f64).log2();
             lc.gate(dcl::HEAP, heap_cost, pool as f64);
             if (pool as f64) < heap_cost {
                 lc.add(dcl::HEAP + 3, 1);
@@ -7760,10 +7758,10 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                     sparse_base_buf.clear();
                     sparse_slope_buf.clear();
                     sparse_base_buf.extend(combined_touched.iter().map(|&i| (i, combined_base[i])));
-                    // 結果密度が低ければ `U` 段を超疎で解く(入る列の FTRAN と同じ `FTRAN_U_HYPER_DENSITY`、ビット同一)。
+                    // 結果密度が低ければ `U` 段を超疎で解く(入る列の FTRAN と同じ `HYPER_DENSITY`、ビット同一)。
                     // (大きな問題のみ。`solve_sparse_into_hyper`)
-                    let u_hyper_gate = tunable!("ENOMOTO_FTRAN_U_HYPER", FTRAN_U_HYPER_DENSITY, f64);
-                    gp_scratch.u_hyper = BIG && u_hyper_gate > 0.0 && density_bfrt.expected() < u_hyper_gate;
+                    let u_hyper_gate = sparse_lu::hyper_density();
+                    gp_scratch.u_hyper = BIG && density_bfrt.expected() < u_hyper_gate;
                     let base_nnz = if flip_solve_track {
                         lu.solve_sparse_into_hyper_tracked(&sparse_base_buf, &mut sparse_scratch, &mut gp_scratch, &mut combined_alpha_base, &mut cab_track)
                     } else if BIG {
@@ -7850,11 +7848,11 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         let mut alpha_nnz = m;
         // 融合 FTRAN が `tau` を求めたときの結果非ゼロ数。
         let mut tau_nnz: Option<usize> = None;
-        // C5: `tau` の結果密度がこの値未満なら `U` 段を超疎で解く(`ENOMOTO_FTRAN_U_HYPER_TAU`、0 でオフ)。
-        let u_hyper_tau_gate = tunable!("ENOMOTO_FTRAN_U_HYPER_TAU", FTRAN_U_HYPER_TAU_DENSITY, f64);
-        rho_steps.set_u_hyper(u_hyper_tau_gate > 0.0 && density_tau.expected() < u_hyper_tau_gate);
+        // C5: `tau` の結果密度がこの値未満なら `U` 段を超疎で解く(`HYPER_DENSITY`)。
+        let u_hyper_tau_gate = sparse_lu::hyper_density();
+        rho_steps.set_u_hyper(density_tau.expected() < u_hyper_tau_gate);
         lc.gate(dcl::UHT, density_tau.expected(), u_hyper_tau_gate);
-        lc.gate(dcl::UHC, kernel.density_col().expected(), tunable!("ENOMOTO_FTRAN_U_HYPER", FTRAN_U_HYPER_DENSITY, f64));
+        lc.gate(dcl::UHC, kernel.density_col().expected(), sparse_lu::hyper_density());
         lc.gate(dcl::DRHS, kernel.density_col().expected(), crate::params::lu::EXPECTED_DENSE_FRACTION);
         // 部分 `tau` は DSE 重み更新が入る列の非ゼロ行だけを読む場合(フリップ結果の併合なし)に限る。
         kernel.ftran_track().partial_tau = partial_tau && !combined_pending;

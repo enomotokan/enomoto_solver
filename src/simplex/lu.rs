@@ -29,7 +29,7 @@ use std::collections::BinaryHeap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 use crate::mip::dyncount_lp as dcl;
-use crate::params::lu::{BORDER_MAX_COUNT, BORDER_MAX_FRACTION, BTRAN_HYPER_FRACTION, BTRAN_L_SCATTER_FRACTION, BUCKET_POOL_MAX, DENSE_COL_FRACTION, DENSE_ETA_FRACTION, DENSE_INPUT_FRACTION, DENSE_RHS_FRACTION, DENSE_SWITCH_AUTO_FRACTION, DENSE_SWITCH_AUTO_LU_PER_ROW, DENSE_SWITCH_AUTO_MIN_M, DENSE_SWITCH_CHECK_INTERVAL, DENSE_SWITCH_FRACTION, DENSE_SWITCH_MIN_ROWS, DENSITY_AVERAGE_MULTIPLIER, EXPECTED_DENSE_FRACTION, KERNEL_LINEAR_SCAN_MAX, KERNEL_MIN_RUN_CAP, KERNEL_RESERVE_EXTRA, KERNEL_RESERVE_MULT, PIVOT_ROW_SEARCH_MAX_DEGREE, PIVOT_SEARCH_LIMIT, PIVOT_THRESHOLD_FACTOR, PIVOT_THRESHOLD_MAX, PIVOT_THRESHOLD_MIN, R_SPARSE_MIN_ETAS, REBUILD_FILL_LIMIT, SPARSE_PATH_MIN_M, REBUILD_MIN_PIVOT, REUSE_BACKOFF_SHIFT_CAP, REUSE_MAX_BACKOFF, STABILITY, TAU_GP_FRACTION, TICK_SOLVE_NNZ_COEF, TINY_DROP, U_HYPER_ABORT_FRACTION};
+use crate::params::lu::{BORDER_MAX_COUNT, BORDER_MAX_FRACTION, BUCKET_POOL_MAX, DENSE_COL_FRACTION, DENSE_ETA_FRACTION, DENSE_INPUT_FRACTION, DENSE_RHS_FRACTION, DENSE_SWITCH_AUTO_FRACTION, DENSE_SWITCH_AUTO_LU_PER_ROW, DENSE_SWITCH_AUTO_MIN_M, DENSE_SWITCH_CHECK_INTERVAL, DENSE_SWITCH_FRACTION, DENSE_SWITCH_MIN_ROWS, DENSITY_AVERAGE_MULTIPLIER, EXPECTED_DENSE_FRACTION, HYPER_DENSITY, KERNEL_LINEAR_SCAN_MAX, KERNEL_MIN_RUN_CAP, KERNEL_RESERVE_EXTRA, KERNEL_RESERVE_MULT, PIVOT_ROW_SEARCH_MAX_DEGREE, PIVOT_SEARCH_LIMIT, PIVOT_THRESHOLD_FACTOR, PIVOT_THRESHOLD_MAX, PIVOT_THRESHOLD_MIN, R_SPARSE_MIN_ETAS, REBUILD_FILL_LIMIT, SPARSE_PATH_MIN_M, REBUILD_MIN_PIVOT, REUSE_BACKOFF_SHIFT_CAP, REUSE_MAX_BACKOFF, STABILITY, TICK_SOLVE_NNZ_COEF, TINY_DROP};
 
 /// `L` の列 (および行優先ミラー) の圧縮格納 (密行列の分解の調査 #3)。添字 `u32` と値 `f64` を
 /// 別配列に持つ (1 要素 12 B。旧 [`CscMat`] は `(usize, f64)` の 16 B)。FTRAN/BTRAN の `L` 段は
@@ -412,7 +412,7 @@ pub(crate) static PROF_PIVOT_ESCALATIONS: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static PROF_COLMAX_RESCAN_ENTRIES: AtomicUsize = AtomicUsize::new(0);
 
 /// BTRAN の `L^{-T}` 段で行優先スキャッタ形式を使った回数
-/// ([`BTRAN_L_SCATTER_FRACTION`] 参照)。
+/// ([`HYPER_DENSITY`] 参照)。
 pub(crate) static PROF_BTRAN_L_SCATTER: AtomicUsize = AtomicUsize::new(0);
 /// BTRAN の `L^{-T}` 段で列優先ギャザー形式にフォールバックした回数。
 pub(crate) static PROF_BTRAN_L_GATHER: AtomicUsize = AtomicUsize::new(0);
@@ -2113,7 +2113,7 @@ fn factorize_dense_faer(m: usize, rows_in: &[Vec<(usize, f64)>]) -> Option<LuFac
         }
     }
 
-    let l_row = build_l_row(&l_col, m);
+    let l_row = l_col.transposed(m);
     Some(LuFactors { m, l_col, l_row, u_row, row_perm, col_perm, col_perm_inv, row_perm_inv, dense_s0: usize::MAX })
 }
 
@@ -2175,7 +2175,7 @@ pub fn factorize_diagonal(m: usize, rows_in: &[Vec<(usize, f64)>]) -> Option<LuF
     let identity: Vec<usize> = (0..m).collect();
     // `L` は単位行列: `m` 列すべて空。
     let l_col = LPack::empty(m);
-    let l_row = build_l_row(&l_col, m);
+    let l_row = l_col.transposed(m);
     Some(LuFactors {
         m,
         l_col,
@@ -3004,11 +3004,11 @@ fn factorize_flat_markowitz_routed(m: usize, rows_in: &[Vec<(usize, f64)>], dens
     let block = switched_at < m && dense_block_enabled();
     let (l_col, l_row, dense_s0) = if block {
         let s0 = switched_at;
-        let l_row = build_l_row(&l_col, m);
+        let l_row = l_col.transposed(m);
         let l_row = if l_row.nnz() > 0 { l_row.with_block(s0, |_| s0, |r| r) } else { l_row };
         (l_col.with_block(s0, |s| s + 1, |_| m), l_row, s0)
     } else {
-        let l_row = build_l_row(&l_col, m);
+        let l_row = l_col.transposed(m);
         (l_col, l_row, usize::MAX)
     };
     if debug_eliminate_cost {
@@ -3261,7 +3261,7 @@ fn factorize_bordered(m: usize, rows_in: &[Vec<(usize, f64)>], border: &[usize])
         }
     }
 
-    let l_row = build_l_row(&l_col, m);
+    let l_row = l_col.transposed(m);
     Some(LuFactors { m, l_col, l_row, u_row, row_perm, col_perm, col_perm_inv: col_perm_inv_full, row_perm_inv: row_perm_inv_full, dense_s0: usize::MAX })
 }
 
@@ -3606,7 +3606,7 @@ impl LuFactors {
     /// BTRAN の仕上げ (列優先ギャザー形式): `U^{-T}`/`R` 適用済みのステップ空間
     /// ベクトル `w` に `L^{-T}` をその場で適用し、元の行番号に戻して `y` に書く。
     ///
-    /// **`ENOMOTO_BTRAN_L_SCATTER=0` の A/B 用と単体テストの参照実装としてのみ
+    /// **単体テストの参照実装としてのみ
     /// 残している**。本番の BTRAN は [`Self::l_transpose_solve_scatter_into`] を使う。
     #[cfg_attr(not(test), allow(dead_code))]
     fn l_transpose_solve_gather_into(&self, w: &mut [f64], y: &mut [f64]) {
@@ -4209,16 +4209,6 @@ fn dot_lanes(a: &[f64], b: &[f64]) -> f64 {
     (acc[0] + acc[1]) + (acc[2] + acc[3]) + tail
 }
 
-/// [`LuFactors::l_row`] を作る。スキャッタ形式が無効
-/// (`ENOMOTO_BTRAN_L_SCATTER=0`) なら、同じ `m` 行で要素なしの空行列を返す
-/// (無効時に構築コストも払わないため。空でも `row(i)` は常に有効)。
-fn build_l_row(l_col: &LPack, m: usize) -> LPack {
-    if btran_l_scatter_gate() <= 0.0 {
-        return LPack::empty(m);
-    }
-    l_col.transposed(m)
-}
-
 /// FTRAN/BTRAN の結果や新しい eta 要素を厳密な 0 とみなす絶対値の閾値
 /// (環境変数 `ENOMOTO_TINY`、既定 [`TINY_DROP`] = 0 で切り捨てなし)。
 #[inline]
@@ -4371,7 +4361,7 @@ impl StepCapture {
         StepCapture {
             steps: Vec::new(),
             valid: false,
-            limit_frac: tunable!("ENOMOTO_T_TAU_GP_FRACTION", TAU_GP_FRACTION, f64),
+            limit_frac: hyper_density(),
             gp: GpScratch::new(m),
             buf: Vec::new(),
         }
@@ -4865,7 +4855,7 @@ fn permute_btran_out_zeroing(row_perm: &[usize], w: &mut [f64], y: &mut [f64]) {
 /// 非ゼロ位置の優先度付きキューで駆動し (全スロット・全ステップの走査をしない)、出力
 /// `out` も前回の非ゼロ位置だけを消して書く。処理するスロット・ステップの集合と順序は
 /// 全走査と同じ (値 0 の位置を飛ばすだけ) なので、`out`・`e_tilde_out`・記録は
-/// ビット一致 (tick も同じ。ただし [`unit_tick_on`] の間は超疎経路だけ固定の m を数えない)。非ゼロが [`BTRAN_HYPER_FRACTION`] `* m` を超えたらその位置から全走査に
+/// ビット一致 (tick も同じ。ただし [`unit_tick_on`] の間は超疎経路だけ固定の m を数えない)。非ゼロが [`HYPER_DENSITY`] `* m` を超えたらその位置から全走査に
 /// 切り替え、結果の非ゼロ率の移動平均がその半分以上なら最初から全走査にする。
 pub struct UnitBtranWork {
     /// ステップ空間の作業ベクトル (呼び出し間は全 0)。
@@ -4879,7 +4869,7 @@ pub struct UnitBtranWork {
     /// 超疎経路を使うか (`ENOMOTO_SPARSE_BTRAN`)。
     sparse: bool,
     /// 結果 (`out`) の非ゼロ率の移動平均 ([`FtranDensity`] と同じ重み)。
-    /// [`BTRAN_HYPER_FRACTION`] の半分未満のときだけ超疎経路を試す (途中で全走査に落ちる無駄を避ける)。
+    /// [`HYPER_DENSITY`] の半分未満のときだけ超疎経路を試す (途中で全走査に落ちる無駄を避ける)。
     density: f64,
     /// 超疎経路の「一覧に入った」印 (`U^T` 段と `L^T` 段で別のエポックを使う)。
     marks: EpochMarks,
@@ -4947,11 +4937,11 @@ impl UnitBtranWork {
     }
 }
 
-/// BTRAN `L^{-T}` 段のスキャッタ/ギャザー切替閾値 ([`BTRAN_L_SCATTER_FRACTION`]、
-/// 環境変数 `ENOMOTO_BTRAN_L_SCATTER` で上書き可。`0` でスキャッタ無効、`1` で常時)。
-/// 再分解ごとに 1 回読む。
-fn btran_l_scatter_gate() -> f64 {
-    env_str!("ENOMOTO_BTRAN_L_SCATTER").and_then(|v| v.parse::<f64>().ok()).unwrap_or(BTRAN_L_SCATTER_FRACTION)
+/// 結果の非ゼロが `m` のこの割合以下なら超疎とみなす境 ([`HYPER_DENSITY`]、`ENOMOTO_T_HYPER_DENSITY` で上書き可)。
+/// FTRAN の `U` 段・ピボット行の BTRAN・BTRAN の `L^{-T}` 段・`tau` の `L` 段の、一覧だけをたどる道と全走査の切り替えで共有する。
+#[inline]
+pub(crate) fn hyper_density() -> f64 {
+    tunable!("ENOMOTO_T_HYPER_DENSITY", HYPER_DENSITY, f64)
 }
 
 /// [`FtLu::u_solve_into`] がスロットをピボットで割る *前に* 0 判定するか
@@ -5105,7 +5095,7 @@ pub struct FtLu {
     /// `m` と `L`/`U` の非対角非ゼロ数から 1 回だけ計算する。`CLOCK` トリガは
     /// `tick` が `FACTOR * build_tick` に達したら再分解する。
     build_tick: u64,
-    /// [`btran_l_scatter_gate`] の値 (再分解ごとに 1 回取得)。
+    /// `L^{-T}` 段で散布形式を使う非ゼロ率の上限 ([`hyper_density`]。単体テストが 0・1 に替える)。
     btran_l_scatter: f64,
     /// [`u_zero_skip_enabled`] の値 (再分解ごとに 1 回取得、[`Self::u_solve_into`] 参照)。
     u_zero_skip: bool,
@@ -5286,7 +5276,7 @@ impl FtLu {
             lu_nnz: fill_baseline,
             reuse_fail_streak: 0,
             reuse_skips_left: 0,
-            btran_l_scatter: btran_l_scatter_gate(),
+            btran_l_scatter: hyper_density(),
             u_zero_skip: u_zero_skip_enabled(),
             bal_hist: BalHist::default(),
         }
@@ -5752,7 +5742,7 @@ impl FtLu {
     /// `u_seq` eta を **`u_seq` 位置の降順** に適用する。[`Self::u_solve_into`] の
     /// 逆順走査の部分列そのものなので、値も tick もビット一致。
     ///
-    /// 到達数が [`U_HYPER_ABORT_FRACTION`] `* m` を超えた場合、または `U` に密 eta が
+    /// 到達数が [`HYPER_DENSITY`] `* m` を超えた場合、または `U` に密 eta が
     /// ある場合は `x` に触れずに `false` を返す (呼び出し側が全走査する)。
     fn u_solve_hyper(&self, x: &mut [f64], gp: &mut GpScratch) -> bool {
         let tin = tiny_in();
@@ -5761,7 +5751,7 @@ impl FtLu {
             return false;
         }
         // 到達スロット数の上限
-        let limit = (tunable!("ENOMOTO_T_U_HYPER_ABORT", U_HYPER_ABORT_FRACTION, f64) * m as f64) as usize;
+        let limit = (hyper_density() * m as f64) as usize;
         gp.u_marks.begin();
         gp.u_list.clear();
         gp.u_pos.clear();
@@ -5822,7 +5812,7 @@ impl FtLu {
     /// eta だけを同じ順に適用するので、値も tick もビット一致 (策12: 以前の「DFS で構造的な
     /// 到達集合を集めてから位置をソートして適用」と同じ結果で、DFS・ソートを省く)。
     ///
-    /// - 一覧が [`U_HYPER_ABORT_FRACTION`] `* m` を超えたら、残り (より前の位置) を全走査で
+    /// - 一覧が [`HYPER_DENSITY`] `* m` を超えたら、残り (より前の位置) を全走査で
     ///   仕上げて [`UHyper::Full`] を返す (`x` は解き終わっているが非ゼロ位置は不明)。
     /// - `U` に密 eta がある場合は `x` に触れずに [`UHyper::NotTried`] を返す (呼び出し側が全走査する)。
     fn u_solve_hyper_heap(&self, x: &mut [f64], gp: &mut GpScratch) -> UHyper {
@@ -5832,7 +5822,7 @@ impl FtLu {
             return UHyper::NotTried;
         }
         // 一覧の長さの上限
-        let limit = (tunable!("ENOMOTO_T_U_HYPER_ABORT", U_HYPER_ABORT_FRACTION, f64) * m as f64) as usize;
+        let limit = (hyper_density() * m as f64) as usize;
         if tunable!("ENOMOTO_T_U_HYPER_BITQUEUE", 1u8, u8) != 0 {
             let r = self.u_solve_hyper_queue(x, gp, limit);
             if dcl::on() {
@@ -5981,7 +5971,7 @@ impl FtLu {
     /// ([`Self::u_solve_into`]) が同じスロットに加える演算と同じ値・同じ順序なので、求めた位置の
     /// 値はビット一致 (シングルトンの除算は出力時)。求めたスロットの閉包は `gp.u_list` に残る。
     ///
-    /// 閉包の辺数が [`U_HYPER_ABORT_FRACTION`] `* m` を超える、または `U` に密 eta がある場合は
+    /// 閉包の辺数が [`HYPER_DENSITY`] `* m` を超える、または `U` に密 eta がある場合は
     /// `x` に触れずに `false` を返す。CLOCK tick は集めた寄与の数だけ加える (全体の `U` 段とは違う)。
     fn u_solve_partial(&self, x: &mut [f64], alpha_x: &[f64], a_list: &[usize], gp: &mut GpScratch, tmp: &mut Vec<(usize, usize, f64)>, work_out: &mut u64) -> bool {
         let tin = tiny_in();
@@ -5991,7 +5981,7 @@ impl FtLu {
             return false;
         }
         // 閉包の辺数の上限
-        let limit = (tunable!("ENOMOTO_T_U_HYPER_ABORT", U_HYPER_ABORT_FRACTION, f64) * m as f64) as usize;
+        let limit = (hyper_density() * m as f64) as usize;
         let GpScratch { u_marks, u_list, u_queue, .. } = gp;
         u_marks.begin();
         u_list.clear();
@@ -7657,7 +7647,7 @@ impl FtLu {
         if work.marks.len() != m {
             work.marks = EpochMarks::new(m);
         }
-        let hyper = work.sparse && work.density < 0.5 * tunable!("ENOMOTO_T_BTRAN_HYPER_FRACTION", BTRAN_HYPER_FRACTION, f64) && tiny_drop() <= 0.0;
+        let hyper = work.sparse && work.density < 0.5 * hyper_density() && tiny_drop() <= 0.0;
         let UnitBtranWork { w, touch, e_touch, e_full, marks, uheap, uq, bitqueue, .. } = work;
 
         let s0 = self.base.col_perm_inv[i];
@@ -7709,10 +7699,10 @@ impl FtLu {
             work.marks = EpochMarks::new(m);
         }
         // 策2 の超疎経路を試すか (微小値切捨てがあるときは全走査の判定に任せる)。
-        let hyper = work.sparse && work.density < 0.5 * tunable!("ENOMOTO_T_BTRAN_HYPER_FRACTION", BTRAN_HYPER_FRACTION, f64) && tiny_drop() <= 0.0;
+        let hyper = work.sparse && work.density < 0.5 * hyper_density() && tiny_drop() <= 0.0;
         prof_btran(5, (work.density * 1e6) as usize);
         if work.sparse {
-            dcl::gate(dcl::BTH, work.density, 0.5 * tunable!("ENOMOTO_T_BTRAN_HYPER_FRACTION", BTRAN_HYPER_FRACTION, f64));
+            dcl::gate(dcl::BTH, work.density, 0.5 * hyper_density());
         }
         if !hyper {
             prof_btran(0, 1);
@@ -7831,7 +7821,7 @@ impl FtLu {
             prof_btran(4, 1);
             // `L^T` 段で非ゼロが増えすぎた: 全走査で出力済み。
             y.set_full();
-            record(tunable!("ENOMOTO_T_BTRAN_HYPER_FRACTION", BTRAN_HYPER_FRACTION, f64));
+            record(hyper_density());
             return;
         }
         y.set_full();
@@ -7850,7 +7840,7 @@ impl FtLu {
     /// 小さい順に取り出して処理し、新たに書いた位置をヒープと `touch` に加える
     /// (`marks` で重複除去)。スロット `p` に書く eta はすべて `p` よりキーが小さいので、
     /// 取り出した時点で `z[p]` は確定しており、全走査と同じスロットを同じ順に処理する
-    /// (値はビット一致。tick も同じだが、[`unit_tick_on`] の間は固定の m を数えない)。`touch` が [`BTRAN_HYPER_FRACTION`] `* m` を超えたら
+    /// (値はビット一致。tick も同じだが、[`unit_tick_on`] の間は固定の m を数えない)。`touch` が [`HYPER_DENSITY`] `* m` を超えたら
     /// 次のキーから全走査に切り替えて `false` を返す (`touch` は不完全になる)。
     fn u_transpose_sweep_heap<Q: PosQueue>(&self, z: &mut [f64], touch: &mut Vec<usize>, marks: &mut EpochMarks, heap: &mut Q) -> bool {
         let m = self.base.m;
@@ -7859,7 +7849,7 @@ impl FtLu {
         // 厳密な DSE 重みの計算の中 ([`unit_tick_on`]) では、超疎の経路の手間を走査した分だけにする (長さ m の固定の分を足さない)
         let unit_tick = unit_tick_on();
         let mut tk = if unit_tick { 0 } else { m as u64 };
-        let limit = (tunable!("ENOMOTO_T_BTRAN_HYPER_FRACTION", BTRAN_HYPER_FRACTION, f64) * m as f64) as usize;
+        let limit = (hyper_density() * m as f64) as usize;
         marks.begin();
         heap.qclear();
         for &p in touch.iter() {
@@ -7984,7 +7974,7 @@ impl FtLu {
             return false;
         }
         PROF_BTRAN_L_SCATTER.fetch_add(1, Ordering::Relaxed);
-        let abort = (tunable!("ENOMOTO_T_BTRAN_HYPER_FRACTION", BTRAN_HYPER_FRACTION, f64) * m as f64) as usize;
+        let abort = (hyper_density() * m as f64) as usize;
         marks.begin();
         heap.qclear();
         for &s in touch.iter() {
