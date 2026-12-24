@@ -3,6 +3,7 @@
 import json, os, re, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+T = os.environ.get("DRY_THREADS", "1")  # スレッド数
 D = Path(__file__).resolve().parent
 OUT, WT, INST, TL, SEED, W, PD = Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], int(sys.argv[7]), (sys.argv + ["0"] * 9)[8]
 def coll():
@@ -12,13 +13,13 @@ def coll():
 P = {"p58": lambda: json.loads((D.parents[1] / "analysis/lcggain_20261208/p58.json").read_text()), "coll": coll}.get(sys.argv[6], lambda: sys.argv[6].split(","))()
 done = {r["problem"] for r in map(json.loads, open(OUT))} if OUT.exists() else set()
 env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
-env.update(OPENBLAS_NUM_THREADS="1", PYTHONPATH=WT + "/python", ENOMOTO_MIP_LOG="1", ENOMOTO_MIP_THREADS="1", ENOMOTO_T_MIP_SEED=SEED, ENOMOTO_T_PRICE_DROP=PD, ENOMOTO_DEBUG_PRICE_DROP_DRY="1")
+env.update(OPENBLAS_NUM_THREADS="1", PYTHONPATH=WT + "/python", ENOMOTO_MIP_LOG="1", ENOMOTO_MIP_THREADS=T, ENOMOTO_T_MIP_SEED=SEED, ENOMOTO_T_PRICE_DROP=PD, ENOMOTO_DEBUG_PRICE_DROP_DRY="1")
 def run(p):
     if p in done: return
-    pr = subprocess.run([sys.executable, WT + "/scripts/run_miplib_benchmark.py", "--worker-ours", f"{INST}/{p}.mps.gz", "--time-limit", TL, "--threads", "1"], env=env, capture_output=True, text=True, cwd="/")
+    pr = subprocess.run([sys.executable, WT + "/scripts/run_miplib_benchmark.py", "--worker-ours", f"{INST}/{p}.mps.gz", "--time-limit", TL, "--threads", T], env=env, capture_output=True, text=True, cwd="/")
     res = next((json.loads(l) for l in reversed(pr.stdout.strip().splitlines()) if l.startswith("{")), {"status": "crash", "rc": pr.returncode})
     num = lambda pat: (lambda m: m and [int(x) for x in re.findall(r"\d+", m.group(0))])(re.search(pat, pr.stderr))
-    r = {"problem": p, "seed": int(SEED), "arm": PD, "fired": num(r"PRICEDROP fired: .*"), "pd": num(r"PRICEDROP: .*"), "it": num(r"RANGECHK: dual simplex iterations \d+ \(polish calls \d+, polish iterations \d+"), **{x: res.get(x) for x in ("status", "objective", "nodes", "time")}}
+    r = {"problem": p, "seed": int(SEED), "arm": PD, "fired": num(r"PRICEDROP fired: .*"), "pd": num(r"PRICEDROP: .*"), "it": num(r"RANGECHK: dual simplex iterations \d+ \(polish calls \d+, polish iterations \d+"), **{x: res.get(x) for x in ("status", "objective", "bound", "nodes", "time")}}
     with open(OUT, "a") as f: f.write(json.dumps(r) + "\n")
     print(p, r["status"], r["fired"], flush=True)
 with ThreadPoolExecutor(W) as ex: list(ex.map(run, P))
