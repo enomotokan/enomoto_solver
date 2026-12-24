@@ -24249,6 +24249,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         eprintln!("ENODE d={} r=int lp={node_obj} rows={}{}", node.depth, self.lp.num_rows(), self.tl_tail());
                     }
                     let took = self.try_lp_solution();
+                    // 下の 2 つの分枝は強分岐を通らないので、前のノードの強分岐の子の下界を消す ([`Self::branch_without_lp`] と同じ)。残すと、同じ列の別の
+                    // 値での下界が最適解を含む子に付いて刈る (scripts/lp_fuzz_wide.py の MIP の種 807。`ENOMOTO_T_MIP_STALE_SB=1` で前の動き)
+                    if tunable!("ENOMOTO_T_MIP_STALE_SB", 0usize, usize) == 0 && self.last_sb.take().is_some() {
+                        crate::presolve::rowerr::count(8);
+                    }
                     // HIGHSFIX (analysis/highsfix_20261211、HiGHS #3734 と同じ形): 整数の LP 解を受け取らなかった、または受け取った値が
                     // 研磨・元の問題での確かめ ([`super::origchk`]) で上がり、ノードの LP の値がまだ刈りの上限より下なら、この LP の点は
                     // ノードの下界を実現する解として確かめられていないので、ノードを閉じずに固定されていない整数列で分枝する
