@@ -2,8 +2,9 @@
 腕 (部品を足していく入れ子): def = 既定、p = 前処理の中の FJ だけ、nolp = p + 根の LP の後の trivial・FJ、all = PENTIER=1 (さらに LP + 丸め・RENS)。1T・300 秒 (環境変数 TL)。版は es_pen (同じ .so で環境変数だけ変える)。
 1 つの (問題, 種) の腕は同じ台で続けて回し、問題は 3 問ずつ並べる。pen = ログの PENTIER の行 (段・試し・当たり・手間)。
 inc = [起動からの実時間, 目的値, 出どころ] (成分に分けた問題では小さい成分の解も混ざる。最後の値は objective を見る)。
-環境変数 P58=1 なら P58 (mc11・timtab1・noswot 抜き 55 問) を def・nolp・all で → res_p58.jsonl。罰金の列がなく何も走らなかった nolp の問題では all を省く (既定と同じ道、nolp の行の pen が空)。
-腕の順は問題ごとに入れ替える。
+環境変数 P58=scan: P58 (mc11・timtab1・noswot 抜き 55 問) を nolp だけ 90 秒で → res_p58scan.jsonl (どの問題で試しが走るかを数える)。
+P58=1: そのうち pen の行がある問題だけを def・p・nolp で → res_p58.jsonl (残りは試作のコードを通らず道が同じ)。環境変数 ARMS=def,p,nolp で腕を絞る。
+P58=1 では腕の順は問題ごとに入れ替える。
 viol・intv・dobj = 返した解を元の MPS で確かめた違反・整数からのずれ・目的値の差 (w.py)。"""
 import atexit, json, os, re, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
@@ -15,15 +16,15 @@ GOOD = "supportcase42 neos-935234 neos-983171 neos-933966 neos-555424 trento1".s
 RISK = "core2536-691 nursesched-medium04 nursesched-medium-hint03 nursesched-sprint-late03".split()
 INF = "neos-5107597-kakapo neos-3216931-puriri neos-4532248-waihi dws008-01 neos-3665875-lesum neos-5182409-nasivi uct-subprob mad neos-5193246-nerang".split()
 ARMS = {"def": None, "p": "p", "nolp": "ptf", "all": "1"}
-P58 = os.environ.get("P58") == "1"
-if P58:
-    ARMS = {k: ARMS[k] for k in ("def", "nolp", "all")}
-    GOOD = [w for l in open(D.parent / "rowsymh_20261210/p58.txt") if l.strip() and not l.startswith("#") for w in l.split()[:1] if w not in ("mc11", "timtab1", "noswot")]; RISK = []; INF = []
+P58 = os.environ.get("P58"); SCAN = P58 == "scan"
+if P58: os.environ.setdefault("ARMS", "nolp" if SCAN else "def,p,nolp"); GOOD = P55 = [w for l in open(D.parent / "rowsymh_20261210/p58.txt") if l.strip() and not l.startswith("#") for w in l.split()[:1] if w not in ("mc11", "timtab1", "noswot")]; RISK = []; INF = []
+if P58 == "1": GOOD = [r["problem"] for r in map(json.loads, open(D / "res_p58scan.jsonl")) if r["pen"]]
+if os.environ.get("ARMS"): ARMS = {k: ARMS[k] for k in os.environ["ARMS"].split(",")}
 if __name__ == "__main__":
-    SEED = A[1]; TL = int(os.environ.get("TL", "300")); PS = A[2:] or GOOD + RISK + INF
+    SEED = A[1]; TL = int(os.environ.get("TL", "90" if SCAN else "300")); PS = A[2:] or GOOD + RISK + INF
     if V.MARK.exists(): sys.exit("ほかの計測中")
     V.MARK.write_text(f"pid {os.getpid()}\nwhat gapnow pentier cmp\n"); atexit.register(lambda: V.MARK.unlink(missing_ok=True))
-    WT = V.ROOT.parent / "es_pen"; W = V.FULL / "pentier"; W.mkdir(exist_ok=True); O = D / ("res_p58.jsonl" if P58 else "res_cmp.jsonl")
+    WT = V.ROOT.parent / "es_pen"; W = V.FULL / "pentier"; W.mkdir(exist_ok=True); O = D / ("res_p58scan.jsonl" if SCAN else "res_p58.jsonl" if P58 else "res_cmp.jsonl")
     so = next((WT / 'python/enomoto_solver').glob('_core*.so'))
     if so.read_bytes() != (WT / 'target/release/lib_core.so').read_bytes(): sys.exit('.so が target/release と違う')
     env = {k: v for k, v in V.env0.items() if not k.startswith("ENOMOTO_")}; env.update(PYTHONPATH=str(WT / "python"), ENOMOTO_MIP_LOG="1", ENOMOTO_T_MIP_SEED=SEED)
@@ -42,12 +43,10 @@ if __name__ == "__main__":
     def job(p):
         todo = [a for a in ARMS if (p, SEED, a, TL) not in done]
         if not todo or time.time() - V.T0 > V.MIN * 60: return
-        m, tmp = V.fetch(p); idle = False
-        if P58 and PS.index(p) % 2: todo = [a for a in todo if a != "def"] + [a for a in todo if a == "def"]
+        m, tmp = V.fetch(p)
+        if P58 == "1" and PS.index(p) % 2: todo = [a for a in todo if a != "def"] + [a for a in todo if a == "def"]
         for a in todo:
-            if a == "all" and idle: continue
             r = dict(problem=p, seed=SEED, arm=a, tl=TL, **arm(p, a, m))
-            idle = idle or (P58 and a == "nolp" and r["status"] != "crash" and not r["pen"])
             with V.LOCK:
                 open(O, "a").write(json.dumps(r) + "\n"); print(time.strftime("%H:%M:%S"), p, a, r["status"], r["objective"], r["time"], r["pen"][-1:] , flush=True)
         if tmp: m.unlink(missing_ok=True)
