@@ -86,7 +86,7 @@
 | G5 `LIFTSPP_ROWLEN` | pre | — | P2 (持ち上げたカットの使われた率) | 変わる | — | sweep_pre.md 6 節: 主 12 問だけ通り half 7.9% (11 問)、成果は未測 |
 | G5 `FOLD_MAX_RATIO` | pre | — | P2 | 変わる | — | 同: 当たり 70% (55 問)、half 27% |
 | G5 `SUBMIP_NODES_ROOT`・`_TREE` | pre | — | P2 (サブ MIP を成果で止める OUTCOME に含める) | 変わる | — | 同: 当たり 8 問・6 問 |
-| G5 `PRE1T_FJ` | pre | — | P2 (STAGEEFF の FJ の配分) | 変わる | — | 同: 64 回中 54 回で窓の内に解、当たり 10 問 |
+| G5 `PRE1T_FJ` (`ENOMOTO_T_MIP_PRE1T_FJ_MAX` 5.0 秒の窓) | pre | 5.0 | 残す (2026-12-24、CONFLEVELS) | 変わる | 「それまでの前処理の手間と同じだけ」の窓に替える形では外せない: P58 + coll2017 (1T 種 1) で段が回った 106 問のうち解あり 89 件の 49 件を失う (前処理が 0.1 秒以下の小さい問題が多い)。減るのは解の出ない 17 問の合計 26.2 → 10.2 CPU 秒だけ。机上の数えで、違反の減り方で止める形などは未試験 (analysis/tickscan_20261224/README.md 2 節・pre1t_ana.py) | 同: 64 回中 54 回で窓の内に解、当たり 10 問 |
 | G6 `TREE_SYNC_EVERY`・`TREE_PC_SYNC` (4T) | branch | 64・16 | P2 (同期の手間 ÷ 受け取った擬似費用・節で変わった分枝) | 変わる | — | sweep_branch.md 4T: half 92.8%/68.1% (26〜27 問)。4T だけで方針により後回し |
 | G6 `TREE_SHARE_PROOF_USES` (4T) | branch | 3 | P2 (CLAUSELEN の使われた回数) | 変わる | — | 同: 70.6%・56.8% (26 問) |
 | G6 `TREE_BALANCE_EVERY`・`_Q` (4T) | branch | 32・0.2 | P2 | 変わる | — | 同: 10% 以上 14 問・18 問 |
@@ -116,6 +116,8 @@
 ## 4. (3) 型 (d): なくす束
 
 ### 4.1 束 A: 消しても道筋が変わらない見込み (3A)
+
+注意 (SWEEP-BRANCH、2026-12-24): 数えが外側の木・主のスレッドだけ (`inc_main`・`main_on`・`b_*` など、サブ MIP を除く) の値は、0 回でも「外して同じ」の証拠にならない。A の値は消す前に、外した形を直接走らせて道筋 (ノード数) を比べること。この注意で `PLUNGE_DEPTH_MAX` を残す側へ、`PROP_FIXPOINT_PASSES` を B2 へ、`FIXMORE_ROUNDS`・`HO2_GOBJ_PASSES` を残す側 (停止の安全) へ移した。
 
 確かめ (A の全束で共通): check_default の 6 問の一致、P58 の早く解ける問題 (sweep_cuts の 34 問・sweep_branch の 41 問) で状態・ノード数・目的値の一致、fuzz 1T/4T。
 A2 (P58 で一度も効かない) は P58 の外の重い問題 (nw04・ex10・dano3_5・cvs16r128-89 など) を数問足し、1T でノード数の一致を見る。
@@ -185,10 +187,10 @@ A2 (P58 で一度も効かない) は P58 の外の重い問題 (nw04・ex10・d
 | `ROOT_OBJ_PROBE_GIVEUP` | pre | 200 | 同 | 変わらない見込み | — | dc.md J の訂正: 200・400 とも当たらない |
 | `CONFLICT_TIME_FRAC` | branch | 0.1 | 同 | 変わらない見込み | — | README §5 B・dc.md: 0/51、P58 で休み 0 |
 | 観測がないときの平均 1.0 (列・子の向き) | branch | 1.0 | 消す | 変わらない見込み | — | sweep_branch.md: 0.0%・0.0% |
-| `PLUNGE_DEPTH_MAX` | branch | 200 | 門ごと外す | 変わらない見込み | — | 同: half でも 0.0% |
-| `PROP_FIXPOINT_PASSES` | branch | 10 | 同 | 変わらない見込み | — | 同: 0.1%・0.0%、10% 以上 0 問 |
-| `FIXMORE_ROUNDS` | branch | 50 | 同 | 変わらない見込み | — | 同: 320 回で 0.0% |
-| `HO2_GOBJ_PASSES` | branch | 5 | 同 | 変わらない見込み | — | 同: 509 回で 0.0% |
+| `PLUNGE_DEPTH_MAX` | branch | 200 | 残す (A から外した) | 変わる (サブ MIP) | 停止の安全: 外側の木の数え (`b_*`) は 0 回だが、上限なしで直接走らせると 10teams が種 1/2/3 で 3.6/3.0/3.2 → 50.9/10.3/185.4 秒 (最適値は同じ)。サブ MIP では DFSBB が切れていて潜りのノード数の上限 100 が無いため (SWEEP-BRANCH、removable_branch.md) | 同: half でも 0.0% |
+| `PROP_FIXPOINT_PASSES` | branch | 10 | B2 へ移す (A から外した) | 変わる (swath1) | — (外すと swath1 の道筋が変わる、removable_branch.md) | 同: 0.1%・0.0%、10% 以上 0 問 |
+| `FIXMORE_ROUNDS` | branch | 50 | 残す (A から外した) | 変わらない (41 問) | 停止の安全: 範囲の広い整数列で伝播が終わらなくなるのを止める (removable_branch.md) | 同: 320 回で 0.0% |
+| `HO2_GOBJ_PASSES` | branch | 5 | 残す (A から外した) | 変わらない (41 問) | 停止の安全: 同上 | 同: 509 回で 0.0% |
 | 再帰の最小化の上限 20 × 組 + 100 | branch | — | 同 | 変わらない見込み | — | 同: 41602 回で 0.0% |
 | `PROOF_DENSITY` | branch | 0.5 × 列 + 20 | 同 | 変わらない見込み | — | 同: 判定 0 回 |
 | 学習の記録の長さ (4T) | branch | 20000 | 同 | 変わらない見込み | — | 同 4T: 溢れていない |
@@ -488,6 +490,8 @@ P58 1T・4T × 種 1〜3 で (秒 + 10) の相乗平均の比 (README §4: 区�
 | SWEEP-CUTS の初めの数え | — | sweep_cuts.md 2 節: `ticks::snap`/`restore` が DIAG を戻さず道筋を変えていた。直す前の数えは捨てた (採ったのは直した後) |
 
 ## 8. 試作に回す順
+
+更新 (2026-12-24 00:30): G4 のうち `est_of` の重み 0.5 と LCG の活動度の減衰 0.95 は SWEEP-BRANCH が天井を測って閉じた (両向きで同じくらい速い揺れ、sweep_branch_ceil.md)。成果型にせず、なくせるか試す側 (B5) に移す。`CW_RAMP_MID` も同じ (Eug)。
 
 担当の割り当て (HEAD5、2026-12-24): A1・A2 のカット以外は SBQUOT、カットの分 (A のカットと B6) は SWEEP-CUTS、B5 は SWEEP-BRANCH、B1〜B4・B9 は A が入った後に空いた 5.6 の子へ。`CUT_AGE_*` → ROWKEEP は推論なので B6 の中で確かめる。`D2B_AGE` は GGo5 のまとめを待つ。済んだら担当の欄を更新する。
 
