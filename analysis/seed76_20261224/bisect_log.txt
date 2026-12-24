@@ -1,0 +1,28 @@
+git bisect start '-q'
+# status: waiting for both good and bad commits
+# bad: [faf11d7535cb7539c35dbbad18d91e77e354521f] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+git bisect bad faf11d7535cb7539c35dbbad18d91e77e354521f
+# status: waiting for good commit(s), bad commit known
+# good: [1adf2216f916168c922ace78bfdea57ba1ababce] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+git bisect good 1adf2216f916168c922ace78bfdea57ba1ababce
+# good: [c1fd4d313c83745e03f2e21b95db8d7ecedb5301] essence: 表 b 段の種 9 (74 本)
+git bisect good c1fd4d313c83745e03f2e21b95db8d7ecedb5301
+# bad: [2b406e461f9733842be63689150789e5dcc227e9] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+git bisect bad 2b406e461f9733842be63689150789e5dcc227e9
+# bad: [e961f9d204f05ef133034aed1f2e8f6405b54c44] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+git bisect bad e961f9d204f05ef133034aed1f2e8f6405b54c44
+# good: [4b94a4e0fd9c10b6bcd30c722dd63eead46b7344] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into tmp_push
+git bisect good 4b94a4e0fd9c10b6bcd30c722dd63eead46b7344
+# bad: [36243724847a59fc2d8e2d5dadc8ad7e1ed4a1d1] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+git bisect bad 36243724847a59fc2d8e2d5dadc8ad7e1ed4a1d1
+# bad: [0cfbc25839e7e094f7b01b00a868e0c4cd1db3ae] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+git bisect bad 0cfbc25839e7e094f7b01b00a868e0c4cd1db3ae
+# bad: [824b2fb0cca16f860646ab0c91234b7d0538f393] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+git bisect bad 824b2fb0cca16f860646ab0c91234b7d0538f393
+# good: [3f8e682f1901515d7c152a941b7c80d68018b599] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+git bisect good 3f8e682f1901515d7c152a941b7c80d68018b599
+# bad: [e22d60fe951e54ce487353a0af460fa8d672d138] Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+git bisect bad e22d60fe951e54ce487353a0af460fa8d672d138
+# bad: [24b4072b4d43bd35d0ce4de93b331fd3782ba73f] widecoef: 桁落ちした行の誤差 (ENOMOTO_T_ROWERR) を既定にする (=0 で前の形)
+git bisect bad 24b4072b4d43bd35d0ce4de93b331fd3782ba73f
+# first bad commit: [24b4072b4d43bd35d0ce4de93b331fd3782ba73f] widecoef: 桁落ちした行の誤差 (ENOMOTO_T_ROWERR) を既定にする (=0 で前の形)
