@@ -1134,6 +1134,8 @@ pub(crate) fn rangechk_summary() {
     );
     let p: Vec<u64> = super::PRICE_DROP_DIAG.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
     eprintln!("PRICEDROP: pivot check failures {} (polish {}), dual solves with a failure {}, small rho rows kept {}, row max checks {}", p[0], p[1], p[2], p[3], p[4]);
+    let f: Vec<u64> = super::DROP_WATCH_DIAG.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
+    eprintln!("PRICEDROP fired: main {} polish {}; failures caused by dropped rows {} (polish {})", f[0], f[1], f[2], f[3]);
 }
 
 thread_local! {
@@ -5042,6 +5044,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
     if tunable!("ENOMOTO_T_DUAL_RANGE_CHECK", 1usize, usize) == 6 {
         DUAL_T0.with(|c| c.set(crate::ticks::total()));
     }
+    let mut drop_watch = super::DropWatch::new(false);
     // 試し分解がピボットを特異として却下したら、この求解の残りは安全モードにする(下の
     // `pivot_makes_singular` 参照)。
     let mut safe_pivot = safe_pivot;
@@ -6117,6 +6120,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
     let lc_skip = dcl::skip_on().then(dcl::CutSkip::new);
     for iter_idx in 0..max_iters {
         // 手間の単位 ([`crate::ticks`]): 1 反復 = 行の数 + 前の反復の BTRAN の非零 + 価格付けで触った数
+        drop_watch.iter();
         crate::ticks::add(crate::ticks::LP, (m + last_rho_nnz + last_price_entries) as u64);
         crate::ticks::add(crate::ticks::LPIT, 1);
         if let Some(l) = &luclock_log {
@@ -8084,6 +8088,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             }
             discards_since_pivot += 1;
             super::price_drop_note(0, 1);
+            let drop_caused = drop_watch.on && !pivot_makes_singular && super::price_drop_caused(std, &lu, q, &rho, alpha_full[r]);
             if !std::mem::replace(&mut any_discard, true) {
                 super::price_drop_note(2, 1);
             }
@@ -8140,6 +8145,23 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                     dse_age0 = u64::MAX;
                 }
             });
+            if drop_watch.on {
+                let mut obj = (0.0, 0.0);
+                for (pos, &v) in basis.iter().enumerate() {
+                    obj.0 += active_cost[v] * x_b_slope.get(pos).copied().unwrap_or(0.0);
+                    obj.1 += active_cost[v] * x_b_base[pos];
+                }
+                for j in 0..n_total {
+                    if let (Some(st), true) = (nb_status[j], active_cost[j] != 0.0) {
+                        let v = nb_value_affine(&cache, st, j)?;
+                        obj.0 += active_cost[j] * v.slope;
+                        obj.1 += active_cost[j] * v.base;
+                    }
+                }
+                if drop_watch.discard(obj, infeasible_rows.rows.len(), drop_caused) {
+                    price_drop.turn_on(m);
+                }
+            }
             for &j in &touched_cols {
                 a_p[j] = AP_EMPTY;
                 touched[j] = false;
@@ -9208,6 +9230,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
     xprof("pol_cost");
 
     let mut lu = lu;
+    let mut drop_watch = super::DropWatch::new(true);
     // 入る列の FTRAN・ピボット行の BTRAN・FT 更新・再分解トリガ (主単体法と共有する部品)。
     let mut price_drop = super::PriceDrop::new(m);
     let mut kernel = super::basis_kernel::BasisKernel::new(m, ft_max_updates(m));
@@ -9451,6 +9474,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
         if iter_idx & 63 == 0 && crate::cancel::is_cancelled() {
             return None; // 同時実行の相手が先に結論を出した
         }
+        drop_watch.iter();
         EXT_POLISH_ITERS.with(|x| x.set(x.get() + 1));
         rcd_add(2, 1);
         // `=6`: 反転の後の仕上げがこの LP の反復の上限 (分枝限定法が渡す既存の上限、[`ExtControl::iteration_limit`]) に当たったら、
@@ -10228,9 +10252,21 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
         // 不一致なら再分解・再同期してこの反復をやり直す。
         if !update_verify_disabled && super::basis_kernel::pivot_values_disagree(&lu, alpha_q, alpha_full[r]) {
             super::price_drop_note(1, 1);
+            let drop_caused = drop_watch.on && super::price_drop_caused(std, &lu, q, &rho, alpha_full[r]);
             lu = polish_refactor!();
             lu.solve_into(&compute_rhs_plain(std, nb_status), &mut lu_scratch, &mut x_b);
             infeasible_rows.rebuild(m, |i| row_infeasible_plain(std, basis, &x_b, &noise_feasible, i, tol_floor));
+            if drop_watch.on {
+                let nb = |j: usize| match nb_status[j] {
+                    Some(NbStatus::Lower) => std.lb[j],
+                    Some(NbStatus::Upper) => std.ub[j],
+                    _ => 0.0,
+                };
+                let obj = basis.iter().zip(&x_b).map(|(&v, x)| active_cost[v] * x).sum::<f64>() + (0..n_total).filter(|&j| active_cost[j] != 0.0).map(|j| active_cost[j] * nb(j)).sum::<f64>();
+                if drop_watch.discard((0.0, obj), infeasible_rows.rows.len(), drop_caused) {
+                    price_drop.turn_on(m);
+                }
+            }
             for &j in &touched_cols {
                 a_p[j] = 0.0;
                 touched[j] = false;
@@ -10763,6 +10799,36 @@ mod tests {
 
     /// 作業 #5 M1': 雑音水準 `thr ‖a_j‖∞` 以下の候補だけが外れ、順序が保たれることを確認する。
     /// 試作 `ENOMOTO_T_PRICE_DROP=1`: 飛ばすと `alpha` が `TOL` を超えてずれる行 (係数が大きい行) だけを残し、切なら何も残さない
+    #[test]
+    fn drop_watch_fires_only_on_caused_failures_without_progress() {
+        let mk = || super::super::DropWatch { on: true, polish: false, start: None, iter0: 0.0, win: None, best_obj: (0.0, 0.0), best_inf: usize::MAX };
+        // 1 回の反復 = 手間を足して捨てる
+        let step = |w: &mut super::super::DropWatch, obj: f64, inf: usize, caused: bool| {
+            w.iter();
+            crate::ticks::add(crate::ticks::LP, 1000);
+            w.discard((0.0, obj), inf, caused)
+        };
+        // 原因が飛ばした行で、進まない: 2 回目 (受け入れた反復なし) で発動する
+        let mut w = mk();
+        assert!(!step(&mut w, 1.0, 5, true));
+        assert!(step(&mut w, 1.0, 5, true));
+        assert!(!w.on);
+        // 原因が別なら発動しない
+        let mut w = mk();
+        assert!((0..50).all(|_| !step(&mut w, 1.0, 5, false)));
+        // 目的値か実行不能の行の数が進んでいれば発動しない
+        let mut w = mk();
+        assert!((0..50).all(|k| !step(&mut w, k as f64, 5, true)));
+        let mut w = mk();
+        assert!((0..50).all(|k| !step(&mut w, 1.0, 100 - k, true)));
+        // 受け入れた反復の手間が上回っている間は発動しない
+        let mut w = mk();
+        assert!(!step(&mut w, 1.0, 5, true));
+        crate::ticks::add(crate::ticks::LP, 5000);
+        assert!((0..3).all(|_| !step(&mut w, 1.0, 5, true)));
+        assert!((0..5).any(|_| step(&mut w, 1.0, 5, true)));
+    }
+
     #[test]
     fn price_drop_keeps_small_rho_only_on_rows_with_large_coefficients() {
         let inf = f64::INFINITY;
