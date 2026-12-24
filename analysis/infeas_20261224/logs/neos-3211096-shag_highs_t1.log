@@ -1,0 +1,93 @@
+MIP neos-3211096-shag has 10187 rows; 4379 cols; 31705 nonzeros; 4379 integer variables (4289 binary)
+Coefficient ranges:
+  Matrix  [1e+00, 5e+00]
+  Cost    [0e+00, 0e+00]
+  Bound   [1e+00, 5e+00]
+  RHS     [1e+00, 5e+00]
+Presolving model
+10187 rows, 4379 cols, 31705 nonzeros 0s
+9066 rows, 4111 cols, 27518 nonzeros 0s
+Presolve reductions: rows 9066(-1121); columns 4111(-268); nonzeros 27518(-4187) 
+Objective function is integral with scale 1
+
+Solving MIP model with:
+   9066 rows
+   4111 cols (4057 binary, 54 integer, 0 implied int., 0 continuous, 0 domain fixed)
+   27518 nonzeros
+   Thread count: 4 available cores, 4 logical processors, using up to 1 workers across 1 threads.
+
+Src: B => Branching; C => Central rounding; F => Feasibility pump; H => Heuristic;
+     I => Shifting; J => Feasibility jump; L => Sub-MIP; P => Empty MIP; R => Randomized rounding;
+     S => Solve LP; T => Evaluate node; U => Unbounded; X => User solution; Y => HiGHS solution;
+     Z => ZI Round; l => Trivial lower; p => Trivial point; u => Trivial upper; z => Trivial zero
+
+        Nodes      |    B&B Tree     |            Objective Bounds              |  Dynamic Constraints |       Work      
+Src  Proc. InQueue |  Leaves   Expl. | BestBound       BestSol              Gap |   Cuts   InLp Confl. | LpIters     Time
+
+         0       0         0   0.00%   0               inf                  inf        0      0      0         0     0.5s
+         0       0         0   0.00%   0               inf                  inf        0      0      7      4357     0.8s
+         0       0         0   0.00%   0               inf                  inf     8989    639    982     24461     8.4s
+
+3.5% inactive integer columns, restarting
+Model after restart has 8796 rows, 3967 cols (3913 bin., 54 int., 0 impl., 0 cont., 0 dom.fix.), and 26690 nonzeros
+
+         0       0         0   0.00%   0               inf                  inf      639      0      0     24461     8.5s
+         0       0         0   0.00%   0               inf                  inf      639    430     10     25528     8.7s
+         0       0         0   0.00%   0               inf                  inf     9506    840    452     62469    23.3s
+
+Symmetry detection completed in 1.5s
+Found 1213 generator(s)
+
+       215      24        63   4.30%   0               inf                  inf     9227    795    919     76594    28.3s
+       394      35       121   4.69%   0               inf                  inf    11881   1037   1485     91966    33.3s
+       590      35       192   4.69%   0               inf                  inf     8247    974   2082    116455    38.3s
+       726      46       239   4.70%   0               inf                  inf    11458   1175   2600    133597    43.6s
+       910      63       289   4.70%   0               inf                  inf     8734   1257   3320    152290    48.6s
+      1061      64       338   4.70%   0               inf                  inf    11440   1473   3870    171917    53.7s
+
+Restarting search from the root node
+Model after restart has 8796 rows, 3967 cols (3913 bin., 54 int., 0 impl., 0 cont., 0 dom.fix.), and 26690 nonzeros
+
+      1175       0         0   0.00%   0               inf                  inf     1717      0      0    185809    58.5s
+      1175       0         0   0.00%   0               inf                  inf     1717   1069     10    188042    59.2s
+      1175       0         0   0.00%   0               inf                  inf     8722   1408    518    239611    89.1s
+
+Symmetry detection completed in 1.2s
+Found 1213 generator(s)
+
+      1277      20        21   0.00%   0               inf                  inf    10103   1499    717    250533    94.1s
+      1344      15        39   0.00%   0               inf                  inf    11816   1566    905    261692    99.6s
+      1421      15        69   0.00%   0               inf                  inf    11816   1566   1143    272668   104.7s
+      1474      17        86   0.00%   0               inf                  inf    10933   1696   1279    282726   109.8s
+      1544      19       109   0.00%   0               inf                  inf    10933   1696   1484    292404   115.3s
+
+        Nodes      |    B&B Tree     |            Objective Bounds              |  Dynamic Constraints |       Work      
+Src  Proc. InQueue |  Leaves   Expl. | BestBound       BestSol              Gap |   Cuts   InLp Confl. | LpIters     Time
+
+      1545      20       110   0.00%   0               inf                  inf    11867   1810   1490    303865   120.0s
+
+Solving report
+  Model             neos-3211096-shag
+  Status            Time limit reached
+  Primal bound      inf
+  Dual bound        0
+  Gap               inf
+  P-D integral      120.01
+  Solution status   -
+  Timing            120.01
+                    7.74 (Presolve)
+                        MIP    time [calls] = 0.32 [1]
+                        subMIP time [calls] = 7.42 [28]
+                    112.27 (Solve)
+                        MIP    time [calls] = 83.50 [1]
+                        subMIP time [calls] = 28.77 [6]
+                    0.00 (Postsolve)
+                        MIP    time [calls] = 0.00 [1]
+                        subMIP time [calls] = 0.00 [28]
+  Max sub-MIP depth 4
+  Nodes             1545
+  Repair LPs        0
+  LP iterations     303865
+                    0 (strong br.)
+                    17883 (separation)
+                    109565 (heuristics)

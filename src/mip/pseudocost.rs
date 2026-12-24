@@ -94,12 +94,12 @@ pub struct Pseudocost {
     /// 写しは 1 スレッドでは LCG を回した後、複数スレッドでは LCG のスレッドが区切りごとに置いたものを木のスレッドが読む ([`super::solver`])
     pub lcg_act: Option<std::sync::Arc<Vec<f64>>>,
     pub lcg_act_avg: f64,
-    /// 試作 `ENOMOTO_MIP_HYNORM` ([`hynorm`]): 観測のある列 (分枝の観測か打ち切りが 1 つでもある列) の、打ち切りの率の両向きの積の和と、その列の数。
+    /// 試作 `ENOMOTO_MIP_HYNORM` ([`hynorm_mode`]): 観測のある列 (分枝の観測か打ち切りが 1 つでもある列) の、打ち切りの率の両向きの積の和と、その列の数。
     /// 観測・打ち切りを足すたびに差で直し、スレッドの間の共有・再スタートの写しの後は数え直す ([`Self::cut_recount`])
     cut_sum: f64,
     cut_cols: u64,
-    /// 試作 `ENOMOTO_MIP_HYNORM` ([`hynorm`]) を使うか (作るときに読む。テストで切り替える)
-    pub norm: bool,
+    /// 試作 `ENOMOTO_MIP_HYNORM` ([`hynorm_mode`]) の部品の文字。空なら使わない (作るときに読む。テストで切り替える)
+    pub norm: &'static str,
     /// 数え `ENOMOTO_MIP_DYNCOUNT` ([`super::dyncount_branch`]): 点数を付け直すとき、この番号の値にこの倍率を掛ける (ふだんは番号なしで倍率 1)
     pub(super) dcb: (u8, f64),
     /// 同: 衝突の点数の増し 1.02 を 1.01・1.04 にした影 (切なら `None`)
@@ -118,21 +118,16 @@ pub struct Pseudocost {
 /// `f` (平均の下限 0.1 をやめ、観測の向きの平均の積で割るだけ) に分けられる (`p` = `ef`)。`g` は `f` のうち下限 0.1 をやめるだけ
 /// (平均は今と同じ [`Pseudocost::avg_down`]・[`Pseudocost::avg_up`] (観測のない向きは 1.0) で、候補の見積り (`cost_down`・`cost_up`) と同じもの)。
 /// `h` は観測のない向きの平均を他方の向きの平均にする (見積りと正規化の両方で。下限 0.1 は今のまま)
-pub fn hynorm() -> bool {
-    !hynorm_mode().is_empty()
-}
-
-/// [`hynorm`] の部品の文字 (切なら空)
+/// 返り値は部品の文字 (切なら空)
 pub fn hynorm_mode() -> &'static str {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| match std::env::var("ENOMOTO_MIP_HYNORM") {
-        // 束 B5 ([`super::rmb5`]) の `f`・`s`: 床をなくす部品
-        _ if super::rmb5::on('f') || super::rmb5::on('s') => format!("{}{}", if super::rmb5::on('f') { "g" } else { "" }, if super::rmb5::on('s') { "ic" } else { "" }),
         Ok(v) if !v.is_empty() && v != "0" && v != "off" => {
             let m: String = v.chars().filter(|c| "pciefgh".contains(*c)).collect();
             if m.is_empty() { "pci".to_string() } else { m }
         }
-        _ => String::new(),
+        // 束 B5 ([`super::rmb5`]) の `f`・`s` (`s` は既定): 床をなくす部品。`ENOMOTO_MIP_HYNORM` で部品を選んだときはそちらを使う
+        _ => format!("{}{}", if super::rmb5::on('f') { "g" } else { "" }, if super::rmb5::on('s') { "ic" } else { "" }),
     })
 }
 
@@ -199,7 +194,7 @@ impl Pseudocost {
             lcg_act_avg: 0.0,
             cut_sum: 0.0,
             cut_cols: 0,
-            norm: hynorm(),
+            norm: hynorm_mode(),
             dcb: (u8::MAX, 1.0),
             dcb_conf: super::dyncount_branch::main_on().then(|| super::dyncount_branch::ConfShadow::pair(n)),
         }
@@ -763,8 +758,8 @@ impl Pseudocost {
             _ => 0.0,
         };
         let conf_term = conf_term + lcg_term;
-        // 試作 `ENOMOTO_MIP_HYNORM` ([`hynorm`]): 全部の項を s(v, 平均) の同じ形にする (絶対値の下限・定数で割るのをやめる。重みは同じ)
-        if self.norm {
+        // 試作 `ENOMOTO_MIP_HYNORM` ([`hynorm_mode`]): 全部の項を s(v, 平均) の同じ形にする (絶対値の下限・定数で割るのをやめる。重みは同じ)
+        if !self.norm.is_empty() {
             let sn = |v: f64, avg: f64| if avg > 0.0 && avg.is_finite() { 1.0 - 1.0 / (1.0 + v.max(0.0) / avg) } else { 0.0 };
             let ad = (self.total_n_down > 0).then(|| self.total_down / self.total_n_down as f64);
             let au = (self.total_n_up > 0).then(|| self.total_up / self.total_n_up as f64);
@@ -783,9 +778,8 @@ impl Pseudocost {
             // 衝突: `LCGACT` の `c` なら (conf, conf_avg) は合わせた値と m (どちらも平均で割った後)
             let conf_s = if lcgc || self.conflict_total > 0.0 { sn(conf, conf_avg * conf_avg) } else { 0.0 };
             let wcf = if a > 0.0 { wc + a * (1.0 - wc) } else { wc };
-            // 部品の文字 ([`hynorm_mode`]): 選ばれていない項は今の形のまま (テストで `norm` だけ立てたときは全部)
-            let m = hynorm_mode();
-            let has = |c: char| m.is_empty() || m.contains(c);
+            // 部品の文字 ([`hynorm_mode`]): 選ばれていない項は今の形のまま
+            let has = |c: char| self.norm.contains(c);
             let fl = if g1.contains('s') { 1e-6 } else { ps_floor };
             let inf_t = if has('i') { sn(infv, inf_n) } else { s(inf, inf_avg) };
             let cut_t = if has('c') { sn(cutv, cut_avg) } else { s(cut, 0.0) };
@@ -955,7 +949,7 @@ mod hynorm_tests {
     /// 試作 `ENOMOTO_MIP_HYNORM`: 目的を定数倍 (k = 1e-4・1e4) しても、点数の順位 (と値) が変わらない。今の形 (下限 0.1) では k = 1e-4 で変わる
     #[test]
     fn hynorm_score_is_scale_free() {
-        let build = |k: f64, norm: bool| {
+        let build = |k: f64, norm: &'static str| {
             let mut pc = Pseudocost::new(5);
             pc.norm = norm;
             let gains = [(0, 3.0, 1.0), (1, 0.5, 0.4), (2, 2.0, 2.0), (3, 0.1, 5.0), (4, 1.0, 0.2)];
@@ -980,17 +974,17 @@ mod hynorm_tests {
             ix.sort_by(|&a, &b| sc[b].total_cmp(&sc[a]));
             (ix, sc)
         };
-        let (r1, s1) = rank(&build(1.0, true));
+        let (r1, s1) = rank(&build(1.0, "pci"));
         for k in [1e-4, 1e4] {
-            let (rk, sk) = rank(&build(k, true));
+            let (rk, sk) = rank(&build(k, "pci"));
             assert_eq!(r1, rk, "rank changed with scale {k}");
             for (a, b) in s1.iter().zip(&sk) {
                 assert!((a - b).abs() <= 1e-9 * a.abs().max(1.0), "score changed with scale {k}: {a} vs {b}");
             }
         }
         // 今の形では、尺度を小さくすると擬似費用の項が下限 0.1 で潰れて点数が変わる (この試作の動機)
-        let (_, o1) = rank(&build(1.0, false));
-        let (_, ok) = rank(&build(1e-4, false));
+        let (_, o1) = rank(&build(1.0, ""));
+        let (_, ok) = rank(&build(1e-4, ""));
         assert!(o1.iter().zip(&ok).any(|(a, b)| (a - b).abs() > 1e-6));
     }
 }

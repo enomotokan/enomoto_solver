@@ -1,0 +1,54 @@
+MIP neos-3631363-vilnia has 15960 rows; 15755 cols; 112497 nonzeros; 755 integer variables (755 binary)
+Coefficient ranges:
+  Matrix  [2e-05, 3e+00]
+  Cost    [1e+00, 2e+00]
+  Bound   [0e+00, 0e+00] (continuous)
+  Bound   [1e+00, 1e+00] (non-continuous)
+  RHS     [1e+00, 1e+00]
+Presolving model
+15960 rows, 15755 cols, 112497 nonzeros 0s
+15051 rows, 13989 cols, 110620 nonzeros 0s
+Presolve reductions: rows 15051(-909); columns 13989(-1766); nonzeros 110620(-1877) 
+Objective function is integral with scale 10
+
+Solving MIP model with:
+   15051 rows
+   13989 cols (161 binary, 0 integer, 0 implied int., 13828 continuous, 0 domain fixed)
+   110620 nonzeros
+   Thread count: 4 available cores, 4 logical processors, using up to 1 workers across 1 threads.
+
+Src: B => Branching; C => Central rounding; F => Feasibility pump; H => Heuristic;
+     I => Shifting; J => Feasibility jump; L => Sub-MIP; P => Empty MIP; R => Randomized rounding;
+     S => Solve LP; T => Evaluate node; U => Unbounded; X => User solution; Y => HiGHS solution;
+     Z => ZI Round; l => Trivial lower; p => Trivial point; u => Trivial upper; z => Trivial zero
+
+        Nodes      |    B&B Tree     |            Objective Bounds              |  Dynamic Constraints |       Work      
+Src  Proc. InQueue |  Leaves   Expl. | BestBound       BestSol              Gap |   Cuts   InLp Confl. | LpIters     Time
+
+         0       0         0   0.00%   0               inf                  inf        0      0      0         0     1.3s
+         0       0         0   0.00%   38.62536531     inf                  inf        0      0      6      9181     8.8s
+         0       0         0   0.00%   38.88705636     inf                  inf     6277    168     14     29488    29.2s
+         0       0         0   0.00%   39.07098148     inf                  inf    11380    310     22     63510    66.1s
+         0       0         0   0.00%   39.24252917     inf                  inf    11580    465     30     82553    88.1s
+         0       0         0   0.00%   39.40121984     inf                  inf    14065    615     40     92870   102.9s
+         0       0         0   0.00%   39.40121984     inf                  inf    15709    760     55    106308   120.0s
+
+Solving report
+  Model             neos-3631363-vilnia
+  Status            Time limit reached
+  Primal bound      inf
+  Dual bound        39.5
+  Gap               inf
+  P-D integral      120.03
+  Solution status   -
+  Timing            120.03
+                    0.86 (Presolve)
+                    119.16 (Solve)
+                    0.00 (Postsolve)
+  Max sub-MIP depth 0
+  Nodes             0
+  Repair LPs        0
+  LP iterations     106308
+                    0 (strong br.)
+                    97127 (separation)
+                    0 (heuristics)
