@@ -1,0 +1,143 @@
+Number of BV entries in BOUNDS section is 481
+MIP fhnw-binpack4-4 has 620 rows; 520 cols; 2332 nonzeros; 481 integer variables (481 binary)
+Coefficient ranges:
+  Matrix  [1e+00, 6e+02]
+  Cost    [0e+00, 0e+00]
+  Bound   [7e+01, 4e+02] (continuous)
+  Bound   [1e+00, 1e+00] (non-continuous)
+  RHS     [5e+00, 4e+02]
+Presolving model
+620 rows, 520 cols, 2332 nonzeros 0s
+465 rows, 420 cols, 1608 nonzeros 0s
+Presolve reductions: rows 465(-155); columns 420(-100); nonzeros 1608(-724) 
+Objective function is integral with scale 1
+
+Solving MIP model with:
+   465 rows
+   420 cols (381 binary, 0 integer, 0 implied int., 39 continuous, 0 domain fixed)
+   1608 nonzeros
+   Thread count: 4 available cores, 4 logical processors, using up to 1 workers across 1 threads.
+
+Src: B => Branching; C => Central rounding; F => Feasibility pump; H => Heuristic;
+     I => Shifting; J => Feasibility jump; L => Sub-MIP; P => Empty MIP; R => Randomized rounding;
+     S => Solve LP; T => Evaluate node; U => Unbounded; X => User solution; Y => HiGHS solution;
+     Z => ZI Round; l => Trivial lower; p => Trivial point; u => Trivial upper; z => Trivial zero
+
+        Nodes      |    B&B Tree     |            Objective Bounds              |  Dynamic Constraints |       Work      
+Src  Proc. InQueue |  Leaves   Expl. | BestBound       BestSol              Gap |   Cuts   InLp Confl. | LpIters     Time
+
+         0       0         0   0.00%   0               inf                  inf        0      0      0         0     0.0s
+         0       0         0   0.00%   0               inf                  inf        0      0      5       410     0.0s
+
+Symmetry detection completed in 0.0s
+Found 6 generator(s)
+
+
+Restarting search from the root node
+Model after restart has 464 rows, 419 cols (380 bin., 0 int., 0 impl., 39 cont., 0 dom.fix.), and 1604 nonzeros
+
+      1308       0         0   0.00%   0               inf                  inf      214      0      0     38464     4.8s
+      1308       0         0   0.00%   0               inf                  inf      214    126      3     38681     4.8s
+
+Symmetry detection completed in 0.0s
+Found 3 generator(s)
+
+      3577      48       835   5.41%   0               inf                  inf     9581    247   9716     95677     9.8s
+
+Restarting search from the root node
+Model after restart has 464 rows, 419 cols (380 bin., 0 int., 0 impl., 39 cont., 0 dom.fix.), and 1604 nonzeros
+
+      4466       0         0   0.00%   0               inf                  inf      379      0      0    118789    11.9s
+      4466       0         0   0.00%   0               inf                  inf      379    187      5    119079    11.9s
+
+Symmetry detection completed in 0.0s
+Found 2 generator(s)
+
+      6895      68       886   3.39%   0               inf                  inf     9995    389   9915    176529    16.9s
+
+Restarting search from the root node
+Model after restart has 464 rows, 419 cols (380 bin., 0 int., 0 impl., 39 cont., 0 dom.fix.), and 1604 nonzeros
+
+      7734       0         0   0.00%   0               inf                  inf      385      0      0    200642    19.7s
+      7734       0         0   0.00%   0               inf                  inf      385    177      9    200918    19.7s
+
+Symmetry detection completed in 0.0s
+Found 2 generator(s)
+
+     10065      54       872   3.67%   0               inf                  inf    10602    419   9345    259864    24.8s
+
+Restarting search from the root node
+Model after restart has 464 rows, 419 cols (380 bin., 0 int., 0 impl., 39 cont., 0 dom.fix.), and 1604 nonzeros
+
+     12689       0         0   0.00%   0               inf                  inf      394      0      0    308242    28.7s
+     12689       0         0   0.00%   0               inf                  inf      394    200      7    308538    28.7s
+
+Symmetry detection completed in 0.0s
+Found 2 generator(s)
+
+     13639      23       361   1.42%   0               inf                  inf    10231    387   5129    343993    33.7s
+     16171      75      1310   8.05%   0               inf                  inf     9724    372   9699    394988    38.7s
+     18391     141      2126   8.12%   0               inf                  inf    10005    376   9994    445980    43.7s
+     20806     193      3040   8.94%   0               inf                  inf     9691    441   9989    500076    48.7s
+     22998     244      3833   9.06%   0               inf                  inf    10465    246   9706    551929    53.7s
+
+Restarting search from the root node
+Model after restart has 464 rows, 419 cols (380 bin., 0 int., 0 impl., 39 cont., 0 dom.fix.), and 1604 nonzeros
+
+     24837       0         0   0.00%   0               inf                  inf      279      0      0    594322    57.7s
+     24837       0         0   0.00%   0               inf                  inf      279    137      6    594544    57.7s
+
+Symmetry detection completed in 0.0s
+Found 2 generator(s)
+
+
+        Nodes      |    B&B Tree     |            Objective Bounds              |  Dynamic Constraints |       Work      
+Src  Proc. InQueue |  Leaves   Expl. | BestBound       BestSol              Gap |   Cuts   InLp Confl. | LpIters     Time
+
+     25233      11       147   1.77%   0               inf                  inf     9290    398   2730    623196    62.7s
+     28476     101      1368   1.97%   0               inf                  inf    10608    492   9725    685939    67.8s
+     29153     108      1629   1.98%   0               inf                  inf     9703    304   9942    732500    72.8s
+     30607     147      2164   2.08%   0               inf                  inf    10056    298   9821    765260    79.2s
+     31786     183      2611   2.08%   0               inf                  inf     9711    443   9583    811733    85.9s
+     33319     219      3181   2.09%   0               inf                  inf    10117    430   9681    892267    92.2s
+     35847     264      4147   2.95%   0               inf                  inf     9951    228   9979    947175    97.2s
+     38320     312      5092   2.97%   0               inf                  inf    10331    355   9643     1000k   104.3s
+
+Restarting search from the root node
+Model after restart has 464 rows, 419 cols (380 bin., 0 int., 0 impl., 39 cont., 0 dom.fix.), and 1604 nonzeros
+
+     40034       0         0   0.00%   0               inf                  inf      449      0      0     1066k   106.9s
+     40034       0         0   0.00%   0               inf                  inf      449    216      5     1067k   106.9s
+
+Symmetry detection completed in 0.0s
+Found 2 generator(s)
+
+     41544      33       575   9.44%   0               inf                  inf     9805    395   8236     1117k   112.0s
+     44153      96      1527   9.48%   0               inf                  inf     9410    247   9746     1171k   117.0s
+     45435     134      1980  12.63%   0               inf                  inf    10168    437   9658     1202k   120.0s
+
+Solving report
+  Model             fhnw-binpack4-4
+  Status            Time limit reached
+  Primal bound      inf
+  Dual bound        0
+  Gap               inf
+  P-D integral      120.00
+  Solution status   -
+  Timing            120.00
+                    3.70 (Presolve)
+                        MIP    time [calls] = 0.01 [1]
+                        subMIP time [calls] = 3.69 [1962]
+                    116.13 (Solve)
+                        MIP    time [calls] = 88.85 [1]
+                        subMIP time [calls] = 27.28 [358]
+                    0.00 (Postsolve)
+                        MIP    time [calls] = 0.00 [1]
+                        subMIP time [calls] = 0.00 [1962]
+  Max sub-MIP depth 12
+  Nodes             45435
+  Repair LPs        0
+  LP iterations     1202511
+                    0 (strong br.)
+                    105737 (separation)
+                    242817 (heuristics)
