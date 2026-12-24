@@ -156,3 +156,56 @@ s100 def_t4 1 time_limit 600.8531405779977 7237
 supportcase12 def_t4 1 time_limit 600.4897157090018 8007
 ns1760995 def_t4 1 time_limit 600.3785013470006 8427
 savsched1 def_t4 1 time_limit 600.5239319149987 7924
+版: {'cur': '0.3.0 /home/user/es_rel240f/python/enomoto_solver/__init__.py'} cur-6e171bfd5
+== 1. git の版・作業木
+  作業木 /home/user/es_rel240f
+  版 32d787f11be647162c698f0d97ab19927e22e1cb (2026-12-23 11:45:20 +0000)
+  ok: src・python・Cargo.*・pyproject.toml に未コミットの変更なし
+== 2. 読み込むソルバー
+  import enomoto_solver -> /home/user/es_rel240f/python/enomoto_solver/__init__.py (版 0.3.0)
+  ok: この作業木の python/ を読む
+  ok: .so (/home/user/es_rel240f/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so) は target/release/lib_core.so と同じ
+  ok: lib_core.so は src より新しい
+== 3. highspy
+  pip show highspy: 1.16.1、import した版: 1.16.1 (PYTHONPATH=/home/user/es_rel240f/python)
+  ok: import する highspy は 1.16.1
+== 4. ディスクの空き
+  /dev/vda        252G   32G   38G  46% /
+  ok: 空き 5 GB 以上
+== 5. 台の表示
+  ホスト名 vm
+  CPU(s):                                  4
+  Model name:                              Intel(R) Xeon(R) Processor @ 2.30GHz
+  Thread(s) per core:                      1
+  Core(s) per socket:                      4
+  Socket(s):                               1
+  /proc/cpuinfo: cpu MHz		: 2300.000
+  nproc 4
+  メモリ 15 GB (使用 0 GB、空き 15 GB)
+== 6. ほかの計測・ビルド
+  ok: 走っている計測・ビルドなし
+  ok: 計測中の印なし
+== 7. drop_caches
+  ok: 計測で動く台本に drop_caches への書き込みなし
+  注: 計測では使わない台本に drop_caches への書き込みがある (使わないこと): scripts/auto_bench/mitt_full.py
+
+preflight: OK
+
+map10 def_t4 1 time_limit 600.0911808209967 1579
+co-100 def_t4 1 time_limit 600.225958275998 4924
+proteindesign122trx11p8 def_t4 1 time_limit 600.2368344630013 6777
+radiationm40-10-02 def_t4 1 time_limit 600.122123400004 2909
+neos-4532248-waihi def_t4 1 time_limit 600.1365448770011 2847
+supportcase10 def_t4 1 time_limit 600.0925687630006 1482
+cryptanalysiskb128n5obj14 def_t4 1 time_limit 600.1006878629996 2205
+neos-873061 def_t4 1 time_limit 600.1989519799972 2338
+academictimetablesmall def_t4 1 time_limit 600.1274134069972 2520
+neos-3216931-puriri def_t4 1 time_limit 600.0687504740054 1013
+sp98ar def_t4 1 time_limit 600.1420684220066 2295
+Exception ignored in: <function Popen.__del__ at 0x7fc7df35a980>
+Traceback (most recent call last):
+  File "/usr/local/lib/python3.13/subprocess.py", line 1134, in __del__
+    def __del__(self, _maxsize=sys.maxsize, _warn=warnings.warn):
+  File "/home/user/es_rel240f/analysis/rel240f_20261223/run.py", line 162, in <lambda>
+    signal.signal(signal.SIGTERM, lambda *a: sys.exit(143))
+SystemExit: 143
