@@ -451,6 +451,16 @@ fn diag_weight() -> f64 {
 /// 試作 `ENOMOTO_MIP_SUBMIP_TICKS` の `d` なら、診断用の手間 ([`diag_add`]) も重み `ENOMOTO_T_TICKS_W_DIAG` で足す
 #[inline]
 pub fn total() -> f64 {
+    let t = total_quiet();
+    if PUB_ON.with(|o| o.get()) {
+        publish(t);
+    }
+    t
+}
+
+/// [`total`] と同じ値で、歩調合わせの置き場 ([`set_publish`]) には出さない (読むだけの所用)
+#[inline]
+pub fn total_quiet() -> f64 {
     let w = weights();
     let wd = diag_weight();
     let base: f64 = RAW.with(|r| (0..NK).map(|k| w[k] * r[k].get() as f64).sum());
@@ -459,11 +469,7 @@ pub fn total() -> f64 {
     let base = base + LX.with(|x| (0..LX_N).map(|k| lw[k] * x[k].get() as f64).sum::<f64>());
     // `ENOMOTO_MIP_TICKFILL` の `p` (既定は切) の前処理の段の数 (切なら 0)
     let base = base + px_total();
-    let t = if wd > 0.0 { base + wd * DIAG.with(|c| c.get()) as f64 } else { base };
-    if PUB_ON.with(|o| o.get()) {
-        publish(t);
-    }
-    t
+    if wd > 0.0 { base + wd * DIAG.with(|c| c.get()) as f64 } else { base }
 }
 
 thread_local! {

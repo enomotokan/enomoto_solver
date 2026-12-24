@@ -14,18 +14,18 @@ h = highspy.Highs(); h.setOptionValue("output_flag", False); h.readModel(sys.arg
 bad = float(sys.argv[2]); sg = -1.0 if "Max" in str(lp.sense_) else 1.0
 c = sg * np.array(lp.col_cost_); lo = np.array(lp.col_lower_); up = np.array(lp.col_upper_); rl = np.array(lp.row_lower_); ru = np.array(lp.row_upper_)
 I = np.array([int(t) == 1 for t in lp.integrality_]) if len(lp.integrality_) else np.zeros(n, bool)
-import scipy.sparse as sp
-a = lp.a_matrix_; M = (sp.csc_matrix if "Col" in str(a.format_) else sp.csr_matrix)((a.value_, a.index_, a.start_), shape=(m, n)).tocsr()
+a = lp.a_matrix_; st = np.array(a.start_); ind = np.array(a.index_); val = np.array(a.value_); maj = np.repeat(np.arange(len(st) - 1), np.diff(st))
+R_, C_ = (ind, maj) if "Col" in str(a.format_) else (maj, ind)
 # 目的の写しの行 (費用と同じ列をちょうど持つ行) を除く
-nzc = int((c != 0).sum()); keep = np.ones(m, bool); ln = np.diff(M.indptr)
+nzc = int((c != 0).sum()); keep = np.ones(m, bool); ln = np.bincount(R_, minlength=m)
 for i in np.where(ln == nzc)[0]:
-    j = M.indices[M.indptr[i]:M.indptr[i + 1]]; v = M.data[M.indptr[i]:M.indptr[i + 1]]
+    w = np.where(R_ == i)[0]; j, v = C_[w], val[w]
     if (c[j] != 0).all() and np.ptp(v / c[j]) <= 1e-6 * abs(v[0] / c[j[0]]): keep[i] = False
-C = M[keep].tocoo(); rl, ru = rl[keep], ru[keep]; hurt = np.zeros(n, bool); k = np.diff(M[keep].tocsc().indptr)
-x = ((C.data > 0) & np.isfinite(ru[C.row])) | ((C.data < 0) & np.isfinite(rl[C.row]))
-hurt[C.col[x]] = True
+w = keep[R_]; R_, C_, val = R_[w], C_[w], val[w]; hurt = np.zeros(n, bool); k = np.bincount(C_, minlength=n)
+x = ((val > 0) & np.isfinite(ru[R_])) | ((val < 0) & np.isfinite(rl[R_]))
+hurt[C_[x]] = True
 # 等式の行の緩め (trento1 の S22002 など): 行が 1 本だけの列は、上げても別の列で吸えるので緩めと数える
-e = rl[C.row] == ru[C.row]; ine = np.zeros(n, bool); ine[C.col[x & ~e]] = True
+e = rl[R_] == ru[R_]; ine = np.zeros(n, bool); ine[C_[x & ~e]] = True
 one = (k == 1) & (c > 0) & ~ine; pen = (c > 0) & np.isfinite(lo) & (~hurt | one)
 h.setOptionValue("time_limit", 120.0); h.setOptionValue("threads", 1)
 h.setOptionValue("solve_relaxation", True); h.run(); st = h.modelStatusToString(h.getModelStatus()); r = dict(n=n, m=m, status=st, pen=int(pen.sum()), pen_cont=int((pen & ~I).sum()))
@@ -70,5 +70,5 @@ if __name__ == "__main__":
             if tmp: m.unlink(missing_ok=True)
         except Exception as e: t["r"] = {"status": repr(e)[:150]}
         with V.LOCK: open(O, "a").write(json.dumps(t) + "\n"); print(time.strftime("%H:%M:%S"), t["problem"], t["r"], flush=True)
-    with ThreadPoolExecutor(3) as ex: list(ex.map(job, [t for t in T if t["problem"] not in done]))
+    with ThreadPoolExecutor(3) as ex: list(ex.map(job, [t for t in T if t["problem"] not in done and (len(ARG) < 2 or t["problem"] in ARG[1:])]))
     print("rest", len(T) - len({json.loads(l)["problem"] for l in open(O)}))

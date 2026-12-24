@@ -143,7 +143,8 @@ use self::lu as sparse_lu;
 /// 試作 `ENOMOTO_T_PRICE_DROP` (既定 0 = 前と同じ。analysis/lpstall_20261223): 行方向の PRICE は `|rho_i| <= TOL` の行を係数の大きさを
 /// 見ずに飛ばすので、係数が 1e6 台の行では `alpha_j` に `TOL * 1e6 = 1e-3` の誤差が入り、FTRAN の値との照合に落ち続ける。
 /// `1` = 飛ばす量の上界 `|rho_i| max_j |a_ij|` が `TOL` を超える行は飛ばさない (係数が 1 以下の行は前と同じ)。
-/// それ以外の正の値 = その絶対値を超える行を飛ばさない (HiGHS の `kHighsTiny` = 1e-14 と比べる用)。
+/// `2` = 飛ばした行が原因の照合落ちで進まなくなった求解だけ、その残りを `1` にする ([`DropWatch`])。
+/// `3` = `2` に、進まない間の手間がそれまでの手間も上回るという条件を足したもの。それ以外の正の値 = その絶対値を超える行を飛ばさない (HiGHS の `kHighsTiny` = 1e-14 と比べる用)。
 struct PriceDrop {
     /// 環境変数の値 (0 = 切)。
     mode: f64,
@@ -162,6 +163,83 @@ fn price_drop_note(k: usize, v: u64) {
     PRICE_DROP_DIAG[k].fetch_add(v, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// `ENOMOTO_T_PRICE_DROP=2` の数え (`PRICEDROP fired:` の行): [発動した求解 (双対の本体), 同じく仕上げ, 飛ばした行が原因と確かめた照合落ち (本体), 同じく仕上げ]。
+pub(crate) static DROP_WATCH_DIAG: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
+
+/// 試作 `ENOMOTO_T_PRICE_DROP=2` (analysis/lpstall_20261223 の 10 節): 飛ばした行が原因の照合落ちで進まなくなった求解だけ、残りを `1` ([`PriceDrop`]) にする。
+/// 回数の決め打ちはせず、手間 ([`crate::ticks`]、決定的) で決める: 基底から計算し直した目的値の最良も実行不能の行の数の最小も更新しないまま、
+/// 最後の更新から、原因を確かめた ([`price_drop_caused`]) 照合落ちで捨てた手間 (PRICE・FTRAN・分解し直し・再同期) が、受け入れた反復の手間を上回ったら入にする。
+/// 発動しない求解の道筋は切と同じ。
+struct DropWatch {
+    /// 見張っているか (`=2` で、まだ発動していない)。偽なら時計も読まない
+    on: bool,
+    polish: bool,
+    /// `=3` のときだけ、求解の始めの手間 (進まない間の手間が、最後の更新までの手間も上回ることを発動の条件に足す)
+    start: Option<f64>,
+    /// この反復の始めの手間
+    iter0: f64,
+    /// 最後に進んだ所の [手間の時計, その後に捨てた手間, そのうち飛ばした行が原因の分] (`None` = まだ捨てていない)
+    win: Option<[f64; 3]>,
+    /// 目的値の最良 (`M` の傾き, 定数項)
+    best_obj: (f64, f64),
+    /// 実行不能の行の数の最小
+    best_inf: usize,
+}
+
+impl DropWatch {
+    fn new(polish: bool) -> Self {
+        let mode = tunable!("ENOMOTO_T_PRICE_DROP", 0.0, f64);
+        DropWatch { on: mode == 2.0 || mode == 3.0, polish, start: (mode == 3.0).then(crate::ticks::total_quiet), iter0: 0.0, win: None, best_obj: (0.0, 0.0), best_inf: usize::MAX }
+    }
+
+    /// 反復の始め。
+    #[inline]
+    fn iter(&mut self) {
+        if self.on {
+            self.iter0 = crate::ticks::total_quiet();
+        }
+    }
+
+    /// 軸を捨てて再同期した後に呼ぶ。`obj` は今の基底解の目的値 (`M` の傾き, 定数項)、`inf` は実行不能の行の数、`caused` は飛ばした行が原因か。
+    /// 真なら入にする。
+    fn discard(&mut self, obj: (f64, f64), inf: usize, caused: bool) -> bool {
+        let now = crate::ticks::total_quiet();
+        let cost = now - self.iter0;
+        if caused {
+            DROP_WATCH_DIAG[2 + self.polish as usize].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        let better = |a: f64, b: f64| a > b + TOL * b.abs().max(1.0);
+        let up = self.win.is_none() || better(obj.0, self.best_obj.0) || (!better(self.best_obj.0, obj.0) && better(obj.1, self.best_obj.1));
+        if up {
+            self.best_obj = obj;
+        }
+        if up || inf < self.best_inf {
+            self.best_inf = self.best_inf.min(inf);
+            self.win = Some([now, 0.0, 0.0]);
+            return false;
+        }
+        let Some([t0, bad, bad_caused]) = &mut self.win else { return false };
+        *bad += cost;
+        if !caused {
+            return false;
+        }
+        *bad_caused += cost;
+        if *bad_caused > now - *t0 - *bad && self.start.is_none_or(|s| now - *t0 > *t0 - s) {
+            DROP_WATCH_DIAG[self.polish as usize].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.on = false;
+            return true;
+        }
+        false
+    }
+}
+
+/// 照合落ちの原因が、PRICE で飛ばした行 (`|rho_i| <= TOL`) か: 入る列の軸の値を飛ばさずに計算し直すと、FTRAN の値との照合に通るか
+/// (列の非零の数だけの手間)。
+fn price_drop_caused(std: &StdForm, lu: &sparse_lu::FtLu, q: usize, rho: &[f64], ftran: f64) -> bool {
+    let exact: f64 = std.cols.col(q).iter().map(|&(i, v)| v * rho[i]).sum();
+    !basis_kernel::pivot_grossly_inconsistent(exact, ftran) && !basis_kernel::pivot_values_disagree(lu, exact, ftran)
+}
+
 impl Drop for PriceDrop {
     fn drop(&mut self) {
         if self.kept > 0 {
@@ -174,7 +252,15 @@ impl PriceDrop {
     /// `m` 行の問題の判定を用意する (切なら何も確保しない)。
     fn new(m: usize) -> Self {
         let mode = tunable!("ENOMOTO_T_PRICE_DROP", 0.0, f64);
+        // 2・3 は「照合落ちで進まなくなった求解だけ入にする」形 ([`DropWatch`]) で、始めは切
+        let mode = if mode == 2.0 || mode == 3.0 { 0.0 } else { mode };
         PriceDrop { mode, row_max: if mode == 1.0 { vec![-1.0; m] } else { Vec::new() }, kept: 0 }
+    }
+
+    /// この求解の残りを入 (`1`) にする。
+    fn turn_on(&mut self, m: usize) {
+        self.mode = 1.0;
+        self.row_max = vec![-1.0; m];
     }
 
     /// `|rho_i| <= TOL` の行 `i` を、それでも PRICE に入れるか。
