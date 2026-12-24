@@ -610,6 +610,11 @@ impl CliqueGraph {
         out
     }
 
+    /// 隣の表 (`adj`) の要素の数の和 (`ENOMOTO_MIP_TICKFILL` の `p` の数)
+    pub(crate) fn adj_lits(&self) -> usize {
+        self.adj.iter().map(|a| a.len()).sum()
+    }
+
     /// 行の形で持つ長い行 (`crows`) の文字の数の和 (診断の表示用)
     pub(crate) fn long_rows_lits(&self) -> usize {
         self.crows.iter().map(|r| r.len()).sum()
@@ -710,6 +715,9 @@ impl CliqueGraph {
     pub(crate) fn retain_adjacent_rows_from(&self, u: u32, cands: &mut Vec<u32>, from: usize, keep: impl Fn(u32) -> bool, mk: &mut CrowMark) {
         let a = &self.adj[u as usize];
         let merge = a.len() <= 8 * (cands.len() - from);
+        // `ENOMOTO_MIP_TICKFILL` の `p` の数 ([`CrowMark::work`]): 見る候補の数と、突き合わせなら隣の表の長さ、二分探索なら候補ごとの段数
+        let nc = (cands.len() - from) as u64;
+        mk.work += nc + if merge { a.len() as u64 } else { nc * (usize::BITS - a.len().leading_zeros()) as u64 };
         let ur: &[u32] = if self.lit_crows.is_empty() { &[] } else { &self.lit_crows[u as usize] };
         if !ur.is_empty() {
             mk.mark(self.crows.len(), ur);
@@ -990,6 +998,8 @@ mod tests {
 pub(crate) struct CrowMark {
     stamp: Vec<u32>,
     gen: u32,
+    /// `ENOMOTO_MIP_TICKFILL` の `p` (既定は切) の手間の数 ([`CliqueGraph::retain_adjacent_rows_from`] が足す。呼び手が [`crate::ticks::pre_add`] に渡す)
+    pub(crate) work: u64,
 }
 
 impl CrowMark {
