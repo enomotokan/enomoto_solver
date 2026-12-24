@@ -88,6 +88,7 @@ mod subb;
 mod alns_cp;
 pub(crate) mod dyncount;
 pub(crate) mod dyncount_branch;
+pub(crate) mod rmb5;
 pub(crate) mod dyncount_cuts;
 pub(crate) mod dyncount_lp;
 pub(crate) mod dyncount_pre;
@@ -405,7 +406,7 @@ pub(crate) fn implbd_genint_for(is_int: &[bool], lo: &[f64], up: &[f64]) -> bool
     }
     let ngen = (0..is_int.len()).filter(|&k| is_int[k] && lo[k] < up[k] && !(lo[k] >= 0.0 && up[k] <= 1.0)).count();
     let nfree = (0..is_int.len()).filter(|&k| lo[k] < up[k]).count();
-    ngen > 0 && ngen as f64 >= tunable!("ENOMOTO_T_MIP_GR_AUTO_MIN_FRAC", 0.01, f64) * nfree as f64
+    ngen > 0 && (rmb5::on('q') || ngen as f64 >= tunable!("ENOMOTO_T_MIP_GR_AUTO_MIN_FRAC", 0.01, f64) * nfree as f64)
 }
 
 /// `ENOMOTO_MIP_GR_RESTART` (試作、inv/mzzv42z-r4-20261021、既定では使わない): 一般整数のある問題 ([`implbd_genint_for`] が真、
@@ -1432,6 +1433,16 @@ fn solve_mip_inner(
         Some(r) => r,
         None => dispatch(pr, left(params.time_limit)),
     };
+    // 係数の範囲が広い問題の「実行不能」は、元の問題の上の厳密な伝播 (丸めを外向きに取る) で証明できなければ、前処理なしで解き直して確かめる
+    // ([`unproved_infeasible`]。前処理の代入・境界の締めの丸めが増幅され、実行可能な問題を閉じることがある。analysis/widecoef_20261224)
+    if !params.submip && env_str!("ENOMOTO_MIP_NO_PRESOLVE").is_none() && r.status == MipStatus::Infeasible && r.x.is_none() && !params.cutoff.is_finite() && unproved_infeasible(pr) {
+        if params.verbose {
+            eprintln!("MIP: INFCHK: the infeasibility is not proved on the original wide-range problem: solving again without presolve ({:.2}s)", t_entry.elapsed().as_secs_f64());
+        }
+        let _careful = domain::Careful::new();
+        prelcg::forget();
+        r = dispatch_np(pr, left(params.time_limit));
+    }
     if let (Some((_, pairs)), Some(x)) = (&vub, r.x.as_mut()) {
         for &(j, y, _) in pairs {
             x[j] = x[y];
@@ -2529,6 +2540,17 @@ pub(super) fn polish_in_problem_warm_ext(p: &MipProblem, x: &mut Vec<f64>, z: f6
     }
     WARM_POLISH[4].fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
     out
+}
+
+/// 「実行不能」の答えを疑うべきか: 係数の範囲が広く ([`domain::wide_range`])、かつ元の行と境界だけの厳密な伝播
+/// ([`crate::simplex::lpcheck::proves_infeasible`]) では実行不能を証明できない。
+/// `ENOMOTO_T_MIP_INFCHK=0` で確かめない
+fn unproved_infeasible(p: &MipProblem) -> bool {
+    if tunable!("ENOMOTO_T_MIP_INFCHK", 1usize, usize) == 0 || !domain::wide_range(p) {
+        return false;
+    }
+    let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = (0..p.m).map(|i| (p.rows[i].clone(), p.row_lo[i], p.row_up[i])).collect();
+    !crate::simplex::lpcheck::proves_infeasible(&p.col_lo, &p.col_up, &|j| p.is_int[j], &rows)
 }
 
 fn polish_solution(variables: &[VariableData], objective: &Objective, constraints: &[ConstraintRow], p: &MipProblem, x: &mut Vec<f64>, lp: bool) -> f64 {
