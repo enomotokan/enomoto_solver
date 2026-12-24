@@ -400,25 +400,28 @@ pub(super) fn faceeff_on() -> bool {
 thread_local! {
     /// 根の分離の並列の部分 (表の行の集約・元の行と zerohalf と clique・経路集約) で、作業のスレッドが使った手間 ([`crate::ticks::total`]) の合計。
     /// 手間はスレッドごとに数えるので、主のスレッドの手間には載らない (載る量は仕事の割り振りで揺れる)。数えるだけで、道筋には使わない
-    /// (試作 `ENOMOTO_MIP_FACEEFF2` の `b` だけが読む)
+    /// (`ENOMOTO_MIP_FACEEFF2` の `b` と `ENOMOTO_MIP_SEPCLK` が読む)
     static SEP_PAR_TICKS: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
 }
 
-/// 試作 `ENOMOTO_MIP_FACEEFF2=<文字の並び>` (既定では使わない。analysis/shiftreg_20261223 の 13・14 節): [`faceeff_on`] の判定を揺れにくくする。
+/// `ENOMOTO_MIP_FACEEFF2=<文字の並び>` (既定 `ab`、`=0`・`off` で前の形。analysis/shiftreg_20261223 の 13・14 節、sepclk/sum_s123.txt): [`faceeff_on`] の判定を揺れにくくする。
+/// 既定にしたのは 2026-12-24 (利用者の承認): SEPCLK=pct と合わせて P58 4T 種 1〜3 で (秒+10) の比 0.995 [0.976, 1.015]、解けた数 157 → 158、
+/// 目的値の食い違いなし。nw04 の round 0 の 2 本対 2 本の判定が、前の形では種で off/keep と揺れたのが 3 種とも off にそろう。
 /// - `a`: 面の頂点の側に「1 本少なくても勝つ」ことを求める。keep は `(nf - 1) / 面の手間 >= nc / 今の手間` のときだけ (面の頂点の分離は
 ///   払わなくてもよい手間なので、本数の粒 (1 本) より小さい手間の差では続けない)。どちらも 0 本なら今までと同じ keep
 /// - `b`: 面の頂点・今の頂点の手間に、分離の並列の部分で作業のスレッドが使った手間 ([`SEP_PAR_TICKS`]) も足す (4T でも割り振りによらない)
 fn faceeff2(ch: char) -> bool {
-    env_str!("ENOMOTO_MIP_FACEEFF2").is_some_and(|v| v.contains(ch))
+    env_def!("ENOMOTO_MIP_FACEEFF2", "ab").is_some_and(|v| v.contains(ch))
 }
 
-/// 試作 `ENOMOTO_MIP_SEPCLK=<文字の並び>` (既定では使わない。analysis/shiftreg_20261223 の 15 節): [`faceeff_clock`] の `b` と同じく、根の分離の並列の部分で
+/// `ENOMOTO_MIP_SEPCLK=<文字の並び>` (既定 `pct`、`=0`・`off` で前の形。analysis/shiftreg_20261223 の 15 節。既定にした理由と数字は [`faceeff2`] と同じ、2026-12-24 利用者の承認):
+/// [`faceeff_clock`] の `b` と同じく、根の分離の並列の部分で
 /// 作業のスレッドが使った手間 ([`SEP_PAR_TICKS`]) も足した時計を、ほかの「成果 ÷ 手間」の判断にも使う。1T では作業のスレッドがないので値は変わらない。
 /// - `p`: カットの選びの比べ (CUTSEL_PROBE) の経過・予算 (`ENOMOTO_MIP_TICKS` の `c`・`ENOMOTO_MIP_CUTSEL_PROBE_SEPW` の手間の時計)
 /// - `c`: 根のカットのループの CPU の上限 (`cap_clock` が手間の秒のとき、`ENOMOTO_MIP_TICKS` の `w`)
 /// - `t`: 木の深さの見積もりに渡す根のカットの手間 (`treedepth::root_cuts`)
 fn sepclk(ch: char) -> bool {
-    env_str!("ENOMOTO_MIP_SEPCLK").is_some_and(|v| v.contains(ch))
+    env_def!("ENOMOTO_MIP_SEPCLK", "pct").is_some_and(|v| v.contains(ch))
 }
 
 fn sep_par_ticks() -> f64 {
@@ -4816,7 +4819,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 選びの式 (数え `ENOMOTO_MIP_DYNCOUNT` の影が同じ式を値を変えて回し直すので、閉じた形にしてある)
             let sel = |me: &mut Self, cands: Vec<Candidate>, max_cuts: usize| -> Vec<Candidate> {
                 if phase2 {
-                let maxpar = tunable!("ENOMOTO_T_MIP_CUT_PHASE2_MAXPAR", 0.3, f64);
+                let maxpar = tunable!("ENOMOTO_T_MIP_CUT_PHASE2_MAXPAR", crate::noconst_pre::or(crate::noconst_pre::Np::Ph2Par, 1.0001, 0.3), f64);
                 me.select_cuts_highs(cands, max_cuts, &x, maxpar)
             } else if ((env_str!("ENOMOTO_MIP_CUTSEL_HIGHS").is_some() || me.pool_part('S')) && !me.cutsel_guard_fc()) || me.cutsel_hscore_force() {
                 // `ENOMOTO_T_CUTSEL_HIGHS_MAXPAR` (平行度の上限): 2026-12-13 から既定は 0.5 (par05、`=0.1` で前の形)。HEAD5 の依頼・利用者の承認、
@@ -4968,7 +4971,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }).count();
                 let nc = chosen.len() - nf;
                 let (ef, ec) = (nf as f64 / fe_face_tk, nc as f64 / fe_cur_tk.max(1.0));
-                // 試作 `ENOMOTO_MIP_FACEEFF2` の `a` ([`faceeff2`]): 面の頂点の側は 1 本少なくても勝つときだけ keep
+                // `ENOMOTO_MIP_FACEEFF2` の `a` ([`faceeff2`]): 面の頂点の側は 1 本少なくても勝つときだけ keep
                 let off = if faceeff2('a') && nf + nc > 0 { (nf as f64 - 1.0) / fe_face_tk < ec } else { ef < ec };
                 if off {
                     self.sep.face_off_loop = true;
@@ -11652,7 +11655,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let mut nb = 0usize;
             // 試作 `ENOMOTO_MIP_PARHOLD` の `c` ([`super::fj::sep_hold`]): 根の段の主の分離の並列を区間に数える
             let _ph = super::fj::sep_hold(nth);
-            // 作業のスレッドの手間 ([`crate::ticks`] はスレッドごと) を主の [`SEP_PAR_TICKS`] に足す (試作 `ENOMOTO_MIP_FACEEFF2` の `b`)
+            // 作業のスレッドの手間 ([`crate::ticks`] はスレッドごと) を主の [`SEP_PAR_TICKS`] に足す (`ENOMOTO_MIP_FACEEFF2` の `b`・`ENOMOTO_MIP_SEPCLK`)
             let sep_wtk = std::sync::atomic::AtomicU64::new(0);
             let sep_wtk_ref = &sep_wtk;
             let cpus: Vec<f64> = std::thread::scope(|sc| {
@@ -12346,7 +12349,7 @@ fn sep_parallel_parts(c: &SepParCtx, row_m: usize, zh_on: bool, clique: Option<&
     let cutclq_ref = &cutclq_st;
     // 試作 `ENOMOTO_MIP_PARHOLD` の `c` ([`super::fj::sep_hold`]): 根の段の主の分離の並列を区間に数える
     let _ph = super::fj::sep_hold(nth);
-    // 作業のスレッドの手間 ([`crate::ticks`] はスレッドごと) を主の [`SEP_PAR_TICKS`] に足す (試作 `ENOMOTO_MIP_FACEEFF2` の `b`)
+    // 作業のスレッドの手間 ([`crate::ticks`] はスレッドごと) を主の [`SEP_PAR_TICKS`] に足す (`ENOMOTO_MIP_FACEEFF2` の `b`・`ENOMOTO_MIP_SEPCLK`)
     let sep_wtk = std::sync::atomic::AtomicU64::new(0);
     let sep_wtk_ref = &sep_wtk;
     let parts: Vec<(Vec<(usize, Vec<Candidate>)>, f64)> = std::thread::scope(|sc| {
@@ -12626,7 +12629,7 @@ fn gen_cuts_parallel(
     let dbg_ref = &dbg_x;
     // 試作 `ENOMOTO_MIP_PARHOLD` の `c` ([`super::fj::sep_hold`]): 根の段の主の分離の並列を区間に数える
     let _ph = super::fj::sep_hold(nth);
-    // 作業のスレッドの手間 ([`crate::ticks`] はスレッドごと) を主の [`SEP_PAR_TICKS`] に足す (試作 `ENOMOTO_MIP_FACEEFF2` の `b`)
+    // 作業のスレッドの手間 ([`crate::ticks`] はスレッドごと) を主の [`SEP_PAR_TICKS`] に足す (`ENOMOTO_MIP_FACEEFF2` の `b`・`ENOMOTO_MIP_SEPCLK`)
     let sep_wtk = std::sync::atomic::AtomicU64::new(0);
     let sep_wtk_ref = &sep_wtk;
     let parts: Vec<(Vec<(usize, Vec<Candidate>)>, f64)> = std::thread::scope(|sc| {
