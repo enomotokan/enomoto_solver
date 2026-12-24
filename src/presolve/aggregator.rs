@@ -349,7 +349,8 @@ pub fn eliminate_implied_free_columns_if_any(n: usize, a: &FaerCsr, b: &[f64], c
             }
             b[i2] -= factor * rhs_i;
             if let Some((r, h)) = old {
-                let _ = rowerr::note(&r, h, &pivot_row, rhs_i, factor, &a_rows[i2], b[i2], &lb[..], &ub[..]);
+                let e = rowerr::note(&r, h, &pivot_row, rhs_i, factor, &a_rows[i2], b[i2], &lb[..], &ub[..]);
+                rowerr::put_eq1(&a_rows[i2], b[i2], e);
             }
         }
         // 実不等式行へ同様に代入。
@@ -592,7 +593,8 @@ pub fn eliminate_implied_free_columns_xrow(n: usize, a: &FaerCsr, b: &[f64], c: 
             a_rows[i2] = axpy_row_safe(&mut accum, &a_rows[i2], &pivot_row, factor, j, TOL, &lb[..], &ub[..], None);
             b[i2] -= factor * rhs_i;
             if let Some((r, h)) = old {
-                let _ = rowerr::note(&r, h, &pivot_row, rhs_i, factor, &a_rows[i2], b[i2], &lb[..], &ub[..]);
+                let e = rowerr::note(&r, h, &pivot_row, rhs_i, factor, &a_rows[i2], b[i2], &lb[..], &ub[..]);
+                rowerr::put_eq1(&a_rows[i2], b[i2], e);
             }
             // 行の内容が変わったので活動量キャッシュを無効化。
             row_activity[i2] = None;
@@ -1147,7 +1149,8 @@ pub fn eliminate_implied_free_columns_v2_scaled(n: usize, a: &FaerCsr, b: &[f64]
             a_rows[i2] = axpy_row_safe(&mut accum, &a_rows[i2], &pivot_row, factor, j, TOL, &lb[..], &ub[..], None);
             b[i2] -= factor * rhs_i;
             if let Some((r, h)) = old {
-                let _ = rowerr::note(&r, h, &pivot_row, rhs_i, factor, &a_rows[i2], b[i2], &lb[..], &ub[..]);
+                let e = rowerr::note(&r, h, &pivot_row, rhs_i, factor, &a_rows[i2], b[i2], &lb[..], &ub[..]);
+                rowerr::put_eq1(&a_rows[i2], b[i2], e);
             }
             // 内容が変わったのでキャッシュを無効化し、新たに現れ得る列の索引へ追記。
             act_a[i2] = None;

@@ -154,6 +154,8 @@ fn rewrite_row(accum: &mut SparseAccum, row: &[(usize, f64)], rhs: f64, le: bool
         }
         if e > 0.0 && le {
             new_rhs += e;
+        } else {
+            super::rowerr::put_eq1(&out, new_rhs, e);
         }
     }
     (out, new_rhs)

@@ -55,7 +55,7 @@ def simplex(A, b, c):
     return ("optimal", v, x[:n]) if v is not None else ("unbounded", None, None)
 
 
-def fixed_lp(p, xi):
+def fixed_lp(p, xi, want_x=False):
     """整数列を xi に固定した LP。厳密な (状態, 目的値)"""
     lo, up, it, c, rows = p
     con = [j for j in range(len(lo)) if not it[j]]
@@ -78,7 +78,9 @@ def fixed_lp(p, xi):
         sl = [F(0)] * ns
         if s: sl[t] = F(s); t += 1
         M.append(row + sl)
-    st, v, _ = simplex(M, b, [F(c[j]) for j in con] + [F(0)] * ns)
+    st, v, y = simplex(M, b, [F(c[j]) for j in con] + [F(0)] * ns)
+    if want_x and st == "optimal":
+        return st, float(v + base), [F(xi[j]) if it[j] else F(lo[j]) + y[pos[j]] for j in range(len(lo))]
     return st, float(v + base) if st == "optimal" else float(v or 0)
 
 

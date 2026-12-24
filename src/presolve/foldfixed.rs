@@ -92,9 +92,11 @@ pub fn fold_fixed_columns(rows: &[Vec<(usize, f64)>], rhs: &[f64], lb: &[f64], u
             continue;
         }
         if live.len() < row.len() {
-            let e = super::rowerr::carry(row, &live);
+            let e = super::rowerr::fold(row, &live, folded, moved, lb, ub);
             if e > 0.0 && matches!(sense, RowSense::Le) {
                 folded += e;
+            } else if matches!(sense, RowSense::Eq) {
+                super::rowerr::put_eq1(&live, folded, e);
             }
         }
         new_rows.push(live);
