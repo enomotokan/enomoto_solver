@@ -11,8 +11,10 @@ use crate::fixhash::HashMap;
 use crate::params::presolve::PROPAGATE_EPS;
 use std::cell::{Cell, RefCell};
 
-/// 数え: [表に入れた行 (延べ), 緩めた境界の候補, 緩めて締めなくなった候補, 見送った固定・削除・実行不能, 緩めた係数の強化・正規化, `Domain` に渡した行 (延べ)]
-pub(crate) static STAT: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
+/// 数え: [表に入れた行 (延べ), 緩めた境界の候補, 緩めて締めなくなった候補, 見送った固定・削除・実行不能, 緩めた係数の強化・正規化, `Domain` に渡した行 (延べ),
+/// 丸めが整数列に効く行 (延べ、`domain::int_row_err`), 見送った行の疎化 (`mip::sparsify_rows_highs`),
+/// 消した古い強分岐の下界 (`ENOMOTO_T_MIP_STALE_SB`), 許容の内に戻ったので取り替えた研磨 (`ENOMOTO_T_POLISH_FEAS`)]
+pub(crate) static STAT: [std::sync::atomic::AtomicU64; 10] = [const { std::sync::atomic::AtomicU64::new(0) }; 10];
 
 thread_local! {
     static TAB: RefCell<HashMap<u64, f64>> = RefCell::new(HashMap::default());
@@ -142,7 +144,7 @@ pub(crate) fn carry(old: &[(usize, f64)], new: &[(usize, f64)]) -> f64 {
 pub(crate) fn report(tag: &str) {
     if env_str!("ENOMOTO_DEBUG_ROWERR").is_some() {
         let v: Vec<u64> = STAT.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
-        eprintln!("ROWERR {tag}: tagged {} relaxed {} blocked {} skipped {} coef {} domain {}", v[0], v[1], v[2], v[3], v[4], v[5]);
+        eprintln!("ROWERR {tag}: tagged {} relaxed {} blocked {} skipped {} coef {} domain {} introw {} sparsify {} stalesb {} cured {}", v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9]);
     }
 }
 
