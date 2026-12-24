@@ -10377,7 +10377,7 @@ fn represolve_tight_loop(prob: MipProblem, mut postsolve: Vec<crate::presolve::P
 
 /// 締め付けでのかけ直しの 1 周の成果: 直前の周の入口の問題 `prev` (列の下限, 上限, 行の数, 非零の数) から、今の周の入口の問題 `p` までに
 /// 有意に締まった境界の数と、減った行・非零の数の和。有意は外側の前処理の不動点の判定と同じ `FIXPOINT_RELTOL`
-/// (`|新 - 旧| > 1e-3 × (1 + |旧|)`、無限から有限は有意、固定は有意、整数列は 1 以上動くので有意)
+/// (`|新 - 旧| > 1e-9 × (1 + |旧|)`、無限から有限は有意、固定は有意、整数列は 1 以上動くので有意)
 fn prr_tight_gain(prev: &(Vec<f64>, Vec<f64>, usize, usize), p: &MipProblem) -> usize {
     let (lo0, up0, m0, nnz0) = prev;
     if lo0.len() != p.n {

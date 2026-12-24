@@ -1,0 +1,49 @@
+Number of LI entries in BOUNDS section is 5
+MIP 8div-n59k11 has 4114 rows; 12287 cols; 2126864 nonzeros; 12287 integer variables (12282 binary)
+Coefficient ranges:
+  Matrix  [1e+00, 1e+03]
+  Cost    [1e+00, 1e+00]
+  Bound   [1e+00, 1e+00]
+  RHS     [1e+00, 9e+05]
+Presolving model
+4114 rows, 12287 cols, 2126864 nonzeros 0s
+4102 rows, 12275 cols, 2113535 nonzeros 1s
+Presolve reductions: rows 4102(-12); columns 12275(-12); nonzeros 2113535(-13329) 
+Objective function is integral with scale 1
+
+Solving MIP model with:
+   4102 rows
+   12275 cols (12271 binary, 4 integer, 0 implied int., 0 continuous, 0 domain fixed)
+   2113535 nonzeros
+   Thread count: 4 available cores, 4 logical processors, using up to 1 workers across 1 threads.
+
+Src: B => Branching; C => Central rounding; F => Feasibility pump; H => Heuristic;
+     I => Shifting; J => Feasibility jump; L => Sub-MIP; P => Empty MIP; R => Randomized rounding;
+     S => Solve LP; T => Evaluate node; U => Unbounded; X => User solution; Y => HiGHS solution;
+     Z => ZI Round; l => Trivial lower; p => Trivial point; u => Trivial upper; z => Trivial zero
+
+        Nodes      |    B&B Tree     |            Objective Bounds              |  Dynamic Constraints |       Work      
+Src  Proc. InQueue |  Leaves   Expl. | BestBound       BestSol              Gap |   Cuts   InLp Confl. | LpIters     Time
+
+         0       0         0   0.00%   -1431           inf                  inf        0      0      0         0    14.7s
+         0       0         0   0.00%   -1431           inf                  inf        0      0      2      7253   122.7s
+
+Solving report
+  Model             8div-n59k11
+  Status            Time limit reached
+  Primal bound      inf
+  Dual bound        -1431
+  Gap               inf
+  P-D integral      122.65
+  Solution status   -
+  Timing            122.66
+                    6.96 (Presolve)
+                    115.70 (Solve)
+                    0.00 (Postsolve)
+  Max sub-MIP depth 0
+  Nodes             0
+  Repair LPs        0
+  LP iterations     7253
+                    0 (strong br.)
+                    0 (separation)
+                    0 (heuristics)
