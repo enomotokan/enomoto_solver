@@ -1,0 +1,94 @@
+MIP neos-2626858-aoos has 342 rows; 524 cols; 1690 nonzeros; 524 integer variables (209 binary)
+Coefficient ranges:
+  Matrix  [8e-02, 1e+04]
+  Cost    [5e-04, 6e-03]
+  Bound   [1e+00, 6e+03]
+  RHS     [5e-01, 1e+04]
+Presolving model
+342 rows, 524 cols, 1690 nonzeros 0s
+256 rows, 431 cols, 1459 nonzeros 0s
+178 rows, 358 cols, 1485 nonzeros 0s
+131 rows, 311 cols, 1629 nonzeros 0s
+131 rows, 311 cols, 1611 nonzeros 0s
+Presolve reductions: rows 131(-211); columns 311(-213); nonzeros 1611(-79) 
+
+Solving MIP model with:
+   131 rows
+   311 cols (135 binary, 176 integer, 0 implied int., 0 continuous, 0 domain fixed)
+   1611 nonzeros
+   Thread count: 4 available cores, 4 logical processors, using up to 4 workers across 4 threads.
+
+Src: B => Branching; C => Central rounding; F => Feasibility pump; H => Heuristic;
+     I => Shifting; J => Feasibility jump; L => Sub-MIP; P => Empty MIP; R => Randomized rounding;
+     S => Solve LP; T => Evaluate node; U => Unbounded; X => User solution; Y => HiGHS solution;
+     Z => ZI Round; l => Trivial lower; p => Trivial point; u => Trivial upper; z => Trivial zero
+
+        Nodes      |    B&B Tree     |            Objective Bounds              |  Dynamic Constraints |       Work      
+Src  Proc. InQueue |  Leaves   Expl. | BestBound       BestSol              Gap |   Cuts   InLp Confl. | LpIters     Time
+
+         0       0         0   0.00%   0               inf                  inf        0      0      0         0     0.0s
+         0       0         0   0.00%   3.540324439     inf                  inf        0      0      5       203     0.0s
+
+Restarting search from the root node
+Model after restart has 72 rows, 170 cols (104 bin., 66 int., 0 impl., 0 cont., 0 dom.fix.), and 849 nonzeros
+
+      1524       0         0   0.00%   25.0010518      inf                  inf       45      0      0     46575     3.0s
+      1524       0         0   0.00%   25.0010518      inf                  inf       45      9     17     46596     3.1s
+
+Restarting search from the root node
+Model after restart has 69 rows, 164 cols (101 bin., 63 int., 0 impl., 0 cont., 0 dom.fix.), and 843 nonzeros
+
+     10119       0         0   0.00%   25.0010518      inf                  inf       20      0      0    210860     7.6s
+     10119       0         0   0.00%   25.0010518      inf                  inf       20      4     14    210870     7.7s
+     20195     304      4454  34.83%   25.0010518      inf                  inf      691     26   9087    420213    13.7s
+     33408     611     10284  45.57%   25.0010518      inf                  inf      601     34   9505    681377    18.7s
+     39130     755     12812  46.90%   25.0010518      inf                  inf      635     20   9769    831322    23.7s
+     52311     978     18755  50.77%   25.0010518      inf                  inf      677     33   9435     1100k    28.8s
+     60412    1162     22373  51.77%   25.0010518      inf                  inf      604     38   9421     1292k    34.6s
+     73081    1396     28100  54.24%   25.0010518      inf                  inf      637     36   9169     1569k    39.7s
+     81485    1537     31887  55.06%   25.0010518      inf                  inf      729     27   9822     1766k    44.7s
+     92301    1734     36825  56.76%   25.0010518      inf                  inf      682     26   8626     2025k    49.8s
+     98845    1851     39811  57.28%   25.0010518      inf                  inf      666     53   9651     2201k    54.9s
+    108103    2007     43982  57.79%   25.0010518      inf                  inf      659     55   8757     2421k    60.1s
+    116225    2107     47650  58.18%   25.0010518      inf                  inf      694     45   9495     2625k    65.2s
+    123229    2184     50859  58.87%   25.0010518      inf                  inf      738     42   8443     2813k    70.3s
+    134346    2324     55946  59.47%   25.0010518      inf                  inf      711     42   8278     3060k    75.4s
+    138416    2368     57813  60.26%   25.0010518      inf                  inf      740     31   8893     3188k    80.5s
+
+        Nodes      |    B&B Tree     |            Objective Bounds              |  Dynamic Constraints |       Work      
+Src  Proc. InQueue |  Leaves   Expl. | BestBound       BestSol              Gap |   Cuts   InLp Confl. | LpIters     Time
+
+    150338    2438     63257  60.76%   25.0010518      inf                  inf      739     56   9996     3476k    85.6s
+    156422    2434     66068  61.00%   25.0010518      inf                  inf      821     44   9340     3664k    92.9s
+    167796    2514     71247  61.72%   25.0010518      inf                  inf      658     39   9240     3934k    98.0s
+    180472    2524     77058  62.39%   25.0010518      inf                  inf      604     45   8377     4228k   103.0s
+    186050    2588     79621  63.18%   25.0010518      inf                  inf      778     63   9606     4389k   108.0s
+    197819    2571     85027  64.86%   25.0010518      inf                  inf      691     44   9396     4660k   113.1s
+    206467    2652     88940  67.12%   25.0010518      inf                  inf      781     26   9372     4898k   119.3s
+    208493    2647     89866  67.22%   25.0010518      inf                  inf      702     33   9639     4942k   120.0s
+
+Solving report
+  Model             neos-2626858-aoos
+  Status            Time limit reached
+  Primal bound      inf
+  Dual bound        25.0010518
+  Gap               inf
+  P-D integral      120.00
+  Solution status   -
+  Timing            120.00
+                    1.35 (Presolve)
+                        MIP    time [calls] = 0.01 [1]
+                        subMIP time [calls] = 1.34 [562]
+                    118.61 (Solve)
+                        MIP    time [calls] = 105.23 [1]
+                        subMIP time [calls] = 13.38 [412]
+                    0.00 (Postsolve)
+                        MIP    time [calls] = 0.00 [1]
+                        subMIP time [calls] = 0.00 [562]
+  Max sub-MIP depth 10
+  Nodes             208493
+  Repair LPs        0
+  LP iterations     4942791
+                    38201 (strong br.)
+                    93776 (separation)
+                    319589 (heuristics)
