@@ -1,0 +1,53 @@
+MIP flugplinf has 19 rows; 18 cols; 64 nonzeros; 11 integer variables (0 binary)
+Coefficient ranges:
+  Matrix  [9e-01, 3e+03]
+  Cost    [3e+01, 3e+03]
+  Bound   [0e+00, 0e+00] (continuous)
+  Bound   [2e+01, 8e+01] (non-continuous)
+  RHS     [6e+01, 1e+06]
+WARNING: Problem has some excessively large bounds on constraints
+WARNING:    Consider scaling the    bounds by 1e-1, or setting the user_bound_scale option to -1
+WARNING: Problem is badly scaled, which may compromise the speed, accuracy and reliability of solvers in HiGHS
+Presolving model
+19 rows, 18 cols, 64 nonzeros 0s
+16 rows, 15 cols, 53 nonzeros 0s
+14 rows, 14 cols, 44 nonzeros 0s
+Presolve reductions: rows 14(-5); columns 14(-4); nonzeros 44(-20) 
+
+Solving MIP model with:
+   14 rows
+   14 cols (0 binary, 9 integer, 0 implied int., 5 continuous, 0 domain fixed)
+   44 nonzeros
+   Thread count: 4 available cores, 4 logical processors, using up to 1 workers across 1 threads.
+
+Src: B => Branching; C => Central rounding; F => Feasibility pump; H => Heuristic;
+     I => Shifting; J => Feasibility jump; L => Sub-MIP; P => Empty MIP; R => Randomized rounding;
+     S => Solve LP; T => Evaluate node; U => Unbounded; X => User solution; Y => HiGHS solution;
+     Z => ZI Round; l => Trivial lower; p => Trivial point; u => Trivial upper; z => Trivial zero
+
+        Nodes      |    B&B Tree     |            Objective Bounds              |  Dynamic Constraints |       Work      
+Src  Proc. InQueue |  Leaves   Expl. | BestBound       BestSol              Gap |   Cuts   InLp Confl. | LpIters     Time
+
+         0       0         0   0.00%   1018500         inf                  inf        0      0      0         0     0.0s
+         0       0         0   0.00%   1167875.166377  inf                  inf        0      0      3        10     0.0s
+         1       0         1 100.00%   inf             inf                  inf      169     26    217       281     0.0s
+
+Solving report
+  Model             flugplinf
+  Status            Infeasible
+  Primal bound      inf
+  Dual bound        inf
+  Gap               inf
+  P-D integral      0.02
+  Solution status   -
+  Timing            0.02
+                    0.00 (Presolve)
+                    0.02 (Solve)
+                    0.00 (Postsolve)
+  Max sub-MIP depth 0
+  Nodes             1
+  Repair LPs        0
+  LP iterations     281
+                    0 (strong br.)
+                    43 (separation)
+                    228 (heuristics)
