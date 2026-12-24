@@ -269,6 +269,39 @@ impl Pseudocost {
         self.cut_recount();
     }
 
+    /// 試作 `ENOMOTO_MIP_SUBCOMPACT` ([`super::subcompact`]): 列を `keep` (新しい列 -> 元の列) だけにする。落とした列にも観測はあったので、
+    /// 正規化に使う全体の平均は落とす前のままにする (列の数で割る衝突の合計だけ、平均が同じになるよう縮める)
+    pub fn select(&mut self, keep: &[usize]) {
+        fn s<T: Copy>(v: &mut Vec<T>, keep: &[usize]) {
+            *v = keep.iter().map(|&j| v[j]).collect();
+        }
+        let f = keep.len() as f64 / self.len().max(1) as f64;
+        for v in [&mut self.sum_up, &mut self.sum_down, &mut self.sq_up, &mut self.sq_down].into_iter().chain(&mut self.inf_sum).chain(&mut self.conflict) {
+            s(v, keep);
+        }
+        for v in [&mut self.n_up, &mut self.n_down, &mut self.cutoff_up, &mut self.cutoff_down].into_iter().chain(&mut self.inf_n) {
+            s(v, keep);
+        }
+        self.conflict_total *= f;
+        if let Some(sh) = self.dcb_conf.as_mut() {
+            for x in sh.iter_mut() {
+                x.c.iter_mut().for_each(|v| s(v, keep));
+                x.total *= f;
+            }
+        }
+        if let Some(a) = self.lcg_act.as_mut() {
+            *a = std::sync::Arc::new(keep.iter().map(|&j| a.get(j).copied().unwrap_or(0.0)).collect());
+        }
+        if let Some(g) = self.groups.as_mut() {
+            let col: Vec<u32> = keep.iter().map(|&j| g.0[j]).collect();
+            let mut m = vec![Vec::new(); g.1.len()];
+            for (k, &c) in col.iter().enumerate() {
+                m[c as usize].push(k as u32);
+            }
+            *g = std::sync::Arc::new((col, m));
+        }
+    }
+
     /// 試作 `ENOMOTO_MIP_HYNORM`: 列 `j` に観測 (分枝の観測か打ち切り) があるか
     fn cut_has(&self, j: usize) -> bool {
         self.n_up[j] + self.n_down[j] + self.cutoff_up[j] + self.cutoff_down[j] > 0
