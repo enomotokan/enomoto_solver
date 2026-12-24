@@ -1214,6 +1214,10 @@ fn pre1t_fj(prob: &MipProblem) {
     if cap <= 0.0 {
         return;
     }
+    // 試作 `ENOMOTO_MIP_HEURBAL` ([`super::heurbal`]): 解探しの手間を、ここまでの証明の側 (前処理) の手間までにする
+    let bal = super::heurbal::left(super::heurbal::Kind::Fj).map(|t| t * 1e-9).filter(|&t| t < cap);
+    let cap = bal.unwrap_or(cap);
+    let bal_t0 = crate::ticks::total_quiet();
     let stop = AtomicBool::new(false);
     let found: Mutex<Option<Vec<f64>>> = Mutex::new(None);
     let on_sol = |x: &[f64]| {
@@ -1230,6 +1234,8 @@ fn pre1t_fj(prob: &MipProblem) {
     crate::ticks::set_vclock(vprev);
     super::heuristics::MIX_STALL.with(|c| c.set(prev_stall));
     let x = found.into_inner().unwrap().filter(|x| prob.is_feasible(x, 1e-6));
+    super::heurbal::note(super::heurbal::Kind::Fj, bal_t0);
+    super::heurbal::set_fj_cut(bal.is_some() && x.is_none());
     crate::mip::dyncount_pre::rec(crate::mip::dyncount_pre::K::PRE1T_FJ, x.is_none(), x.is_none() || t.elapsed().as_secs_f64() >= 0.5 * cap, x.is_none(), x.is_none());
     LCGX.with(|c| c.borrow_mut().y_used += t.elapsed().as_secs_f64());
     if verbose {
