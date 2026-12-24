@@ -149,14 +149,41 @@ fn scale(row: &[(usize, f64)], rhs: f64, lb: &[f64], ub: &[f64]) -> f64 {
 /// 返り値は [`put`] と同じ
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn note(old: &[(usize, f64)], old_rhs: f64, pivot: &[(usize, f64)], pivot_rhs: f64, factor: f64, new: &[(usize, f64)], new_rhs: f64, lb: &[f64], ub: &[f64]) -> f64 {
-    let from = get(old.iter().copied()) + factor.abs() * get(pivot.iter().copied());
-    let op = f64::EPSILON * (scale(old, old_rhs, lb, ub) + factor.abs() * scale(pivot, pivot_rhs, lb, ub));
-    let err = from + op;
-    // 今の大きさから見た見積もり (`relax_rounding` の 4 ε) で足りる行は入れない
-    if err > 4.0 * f64::EPSILON * scale(new, new_rhs, lb, ub) {
-        put(new, err)
-    } else {
-        0.0
+    Rewrite::new(old, old_rhs, new, new_rhs, lb, ub).note(pivot, pivot_rhs, factor)
+}
+
+/// 1 行を何本ものピボット行でまとめて書き換えたとき ([`super::doubleton`]) の [`note`]。`old`・`new` の全体を読む量 (丸めの尺度・表の値) は
+/// ピボット行によらないので 1 回だけ計る (長い行に代入が何百本も入ると、毎回計ると行の長さ × 代入の数になる。neos-5157194-moruya で 40 秒。
+/// analysis/prespeed_20261224)
+pub(crate) struct Rewrite<'a> {
+    old: &'a [(usize, f64)],
+    new: &'a [(usize, f64)],
+    lb: &'a [f64],
+    ub: &'a [f64],
+    scale_old: f64,
+    scale_new: f64,
+    /// `old` の表の値。表に書いたら `None` に戻す
+    err_old: Option<f64>,
+}
+
+impl<'a> Rewrite<'a> {
+    pub(crate) fn new(old: &'a [(usize, f64)], old_rhs: f64, new: &'a [(usize, f64)], new_rhs: f64, lb: &'a [f64], ub: &'a [f64]) -> Self {
+        Rewrite { old, new, lb, ub, scale_old: scale(old, old_rhs, lb, ub), scale_new: scale(new, new_rhs, lb, ub), err_old: None }
+    }
+
+    pub(crate) fn note(&mut self, pivot: &[(usize, f64)], pivot_rhs: f64, factor: f64) -> f64 {
+        let old = self.old;
+        let err_old = *self.err_old.get_or_insert_with(|| get(old.iter().copied()));
+        let from = err_old + factor.abs() * get(pivot.iter().copied());
+        let op = f64::EPSILON * (self.scale_old + factor.abs() * scale(pivot, pivot_rhs, self.lb, self.ub));
+        let err = from + op;
+        // 今の大きさから見た見積もり (`relax_rounding` の 4 ε) で足りる行は入れない
+        if err > 4.0 * f64::EPSILON * self.scale_new {
+            self.err_old = None;
+            put(self.new, err)
+        } else {
+            0.0
+        }
     }
 }
 
