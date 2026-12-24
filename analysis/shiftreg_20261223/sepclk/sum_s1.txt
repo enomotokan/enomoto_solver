@@ -1,0 +1,53 @@
+== sepclk_ab / sepclk_def: 問題 58、組 58 (同じ道筋 24)
+比 (秒+10): 1.008 [0.975, 1.045]
+同じ道筋を 1 と数えた比: 1.007 [0.974, 1.044]
+mc11・timtab1・noswot を除いた比: 0.997 [0.965, 1.034]
+解けた数: sepclk_def 53、sepclk_ab 51
+目的値の食い違い: なし
+大きく動いた問題 (比、既定 状態 秒、案 状態 秒):
+  physiciansched6-2      種 1 0.69  optimal 17.3  optimal 8.8
+  neos5                  種 1 0.74  optimal 28.6  optimal 18.7
+  mas74                  種 1 0.80  optimal 85.1  optimal 65.7
+  qiu                    種 1 0.83  optimal 13.0  optimal 9.1
+  roll3000               種 1 0.84  optimal 23.3  optimal 18.1
+  30n20b8                種 1 0.94  optimal 9.5  optimal 8.3
+  mzzv42z                種 1 1.18  optimal 9.6  optimal 13.1
+  gen-ip002              種 1 1.20  optimal 249.1  time_limit 300.0
+  noswot                 種 1 1.20  optimal 6.6  optimal 10.0
+  neos-1456979           種 1 1.25  optimal 95.4  optimal 121.8
+  mc11                   種 1 1.39  optimal 11.1  optimal 19.3
+  ran14x18-disj-8        種 1 1.91  optimal 152.7  time_limit 300.0
+== sepclk_ab1 / sepclk_def: 問題 58、組 58 (同じ道筋 23)
+比 (秒+10): 0.988 [0.949, 1.029]
+同じ道筋を 1 と数えた比: 0.991 [0.952, 1.032]
+mc11・timtab1・noswot を除いた比: 0.976 [0.939, 1.016]
+解けた数: sepclk_def 53、sepclk_ab1 53
+目的値の食い違い: なし
+大きく動いた問題 (比、既定 状態 秒、案 状態 秒):
+  physiciansched6-2      種 1 0.61  optimal 17.3  optimal 6.8
+  supportcase26          種 1 0.65  time_limit 300.0  optimal 191.1
+  roll3000               種 1 0.76  optimal 23.3  optimal 15.5
+  swath1                 種 1 0.80  optimal 18.3  optimal 12.7
+  mas74                  種 1 0.81  optimal 85.1  optimal 67.0
+  qiu                    種 1 0.85  optimal 13.0  optimal 9.6
+  noswot                 種 1 1.11  optimal 6.6  optimal 8.3
+  mas76                  種 1 1.15  optimal 5.0  optimal 7.2
+  mc11                   種 1 1.27  optimal 11.1  optimal 16.7
+  timtab1                種 1 1.34  optimal 15.0  optimal 23.7
+  neos-1456979           種 1 1.38  optimal 95.4  optimal 135.2
+  ran14x18-disj-8        種 1 1.91  optimal 152.7  time_limit 300.0
+== log の数え (札ごとの合計)
+  FACEEFF off                  sepclk_def 2  sepclk_ab 2  sepclk_ab1 3
+  FACEEFF 判定                   sepclk_def 5  sepclk_ab 3  sepclk_ab1 3
+  phase 2 の上限                  sepclk_def 0  sepclk_ab 0  sepclk_ab1 0
+  上限で打ち切り                      sepclk_def 0  sepclk_ab 0  sepclk_ab1 0
+  試し after round 1             sepclk_def 19  sepclk_ab 19  sepclk_ab1 20
+  試し full                      sepclk_def 18  sepclk_ab 18  sepclk_ab1 18
+  試し pool stopped early        sepclk_def 5  sepclk_ab 5  sepclk_ab1 5
+  試し unaffordable              sepclk_def 8  sepclk_ab 8  sepclk_ab1 8
+== FACEEFF の判定が出た問題 (ラウンド, 面 本数, 他 本数, 判定)
+  eil33-2 種 1: def [(0, 8, 3, 'keep'), (13, 3, 1, 'keep')]; ab []; ab1 [(7, 1, 4, 'off')]
+  nw04 種 1: def [(0, 2, 2, 'off'), (0, 7, 2, 'keep'), (1, 1, 7, 'off')]; ab [(0, 2, 2, 'off'), (0, 7, 2, 'keep'), (1, 1, 7, 'off')]; ab1 [(0, 2, 2, 'off'), (0, 7, 6, 'off')]
+== カットの選び方の試しの終わり方が札で違う問題
+  drayage-100-23 種 1: def ((1, 'after round 1'), (1, 'after round 1')); ab ((1, 'after round 1'),); ab1 ((1, 'after round 1'), (1, 'after round 1'))
+  neos-960392 種 1: def (); ab ((1, 'after round 1'),); ab1 ((1, 'after round 1'),)
