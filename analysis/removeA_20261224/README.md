@@ -13,6 +13,9 @@ HEAD5 の依頼 (利用者の方針 2026-12-24「なくせる値はギリギリ�
 src は 24 ファイル、+503/−5790 行 (差し引き −5287 行)。src が読む `ENOMOTO_*` の名前は 142 個減り、1 個増えた (`ENOMOTO_T_CHUZR_HEAP_MIN_M`、
 `CHUZR_SHORTLIST_AUTO_MIN_M` の改名)。
 
+`removable.md` の行で数えると、A1 は 38 行のうち 32 行を消した (`*_SCALE_MIN_RANGE` は 4 つのうち 2 つだけ)。残りは、残した 5 行と、もう src になかった `HSTREE`。
+A2 は 23 行のうち 4 行を消し (`REPROBE_ROUNDS` は 2 か所のうち 1 か所だけ)、19 行を残した。
+
 | 組 | src の行 | 消した道 |
 |---|---|---|
 | 1. LP | +124/−1302 | LU の古い時計、chuzr の短縮リスト、x_B の標本の検査、部分 tau の適応、尺度の幅の mode 0、`run_phase` と部分価格付け |
