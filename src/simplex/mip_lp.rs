@@ -137,6 +137,8 @@ pub struct TwoStageLp {
     /// 試作 `ENOMOTO_MIP_ROOTLP_CRASH`: 基底のない次の求解の出発の基底 ([`Self::crash_singletons`])。基底 (`basis`) とは別に持ち、
     /// 冷えた求解の道の選び方 (G5SEQ・尺度つきの写し・同時実行) は変えない。1 回の [`Self::solve`] で外す
     start_basis: Option<Vec<usize>>,
+    /// `ENOMOTO_MIP_ROOTLP_CRASH=t`: 全スラックから始め、LP の手間がこれだけかかっても終わらなければ `start_basis` から解き直す (0 なら始めから使う)
+    start_after: f64,
     /// 基底 (基底列の番号、長さ m。構造列 j < n、スラック n + i)。`None` なら全スラック基底から。
     basis: Option<Vec<usize>>,
     /// 直近の解 (元の空間の構造列の値)、双対 (標準形の行)、状態。
@@ -1186,6 +1188,7 @@ impl TwoStageLp {
             shift,
             std: dummy.0,
             start_basis: None,
+            start_after: 0.0,
             basis: None,
             x: vec![0.0; n],
             y: vec![0.0; m],
@@ -2627,7 +2630,13 @@ impl TwoStageLp {
         lpscale_add(0, 1);
         let t = self.tw.as_mut().unwrap();
         let it0 = t.iters;
+        // 始めの基底 (`ENOMOTO_MIP_ROOTLP_CRASH`) は列の番号なので、双子にもそのまま渡す
+        if let Some(b) = &self.start_basis {
+            t.start_basis = Some(b.clone());
+            t.start_after = self.start_after;
+        }
         let st_t = t.solve_inner(lim);
+        t.start_basis = None;
         let it_t = t.iters - it0;
         t.status = Some(st_t);
         self.iters += it_t;
@@ -2942,7 +2951,7 @@ impl TwoStageLp {
     /// 費用 `× cs_j`。[`Self::attach_tw`]・[`Self::ipm_scale`]・[`Self::solve_scaled`] の共通部分 (analysis/unify_20261126 の 1 節の 11)
     fn scaled_copy(&self, rs: &[f64], cs: &[f64]) -> TwoStageLp {
         // 出発の基底は列の番号なので尺度によらない
-        TwoStageLp { start_basis: self.start_basis.clone(), ..scaled_copy_of(&self.lo, &self.up, &self.cost, &self.rows, &self.row_lo, &self.row_up, rs, cs) }
+        TwoStageLp { start_basis: self.start_basis.clone(), start_after: self.start_after, ..scaled_copy_of(&self.lo, &self.up, &self.cost, &self.rows, &self.row_lo, &self.row_up, rs, cs) }
     }
 
     /// 試作 `ENOMOTO_XO_MIP_SCALE` の写し ([`IpmScale`])。環境変数がなければ `None`。
@@ -3618,7 +3627,7 @@ impl TwoStageLp {
         let (tx, rx) = std::sync::mpsc::channel::<(Option<(Vec<usize>, Vec<f64>, u64, u64)>, [u64; crate::ticks::NK], LpStatus)>();
         {
             let (lo, up, cost, rows, row_lo, row_up) = (self.lo.clone(), self.up.clone(), self.cost.clone(), self.rows.clone(), self.row_lo.clone(), self.row_up.clone());
-            let start = self.start_basis.clone();
+            let (start, start_after) = (self.start_basis.clone(), self.start_after);
             let ir2 = ir.clone();
             let flags = sid::tl_flags();
             let sbk = safebd_sink();
@@ -3644,6 +3653,7 @@ impl TwoStageLp {
                         let (rs, cs) = ruiz_factors(lo.len(), &rows);
                         let mut sc = scaled_copy_of(&lo, &up, &cost, &rows, &row_lo, &row_up, &rs, &cs);
                         sc.start_basis = start;
+                        sc.start_after = start_after;
                         drop((lo, up, cost, rows, row_lo, row_up));
                         let (st, ks) = crate::cancel::with_iter_race(ir2.clone(), 1, || ih.run(|| sc.solve_inner(&lim2)));
                         crate::cancel::leave_work_race();
@@ -4064,7 +4074,7 @@ impl TwoStageLp {
     /// (ほかの行はスラック)。固定費用の行 `x <= u y` (y は費用が正で、この行にしか出ない) では LP の最適解で行が張り付いて `y = x / u` になる
     /// ので、HiGHS の LP の前処理が y を代入で消すのと同じ形になる。行の双対 `c_j / a_ij` の符号が行の向きに合う列だけを使い、候補が複数なら
     /// 比の絶対値が最小の列にする (同じ行のほかの候補の被約費用が負にならない)。戻り値は基底に入れた列の数 (0 なら何もしない)
-    pub fn crash_singletons(&mut self) -> usize {
+    pub fn crash_singletons(&mut self, after: f64) -> usize {
         let (n, m) = (self.n, self.rows.len());
         let mut cnt = vec![0u32; n];
         for r in &self.rows {
@@ -4097,12 +4107,19 @@ impl TwoStageLp {
                 })
             })
             .collect();
+        // `after` > 0 (値 `t`): 切り替えると、それまでの手間 W を捨てる。残りの手間も W と同じくらいとみると (どこまで続くか分からない求解の
+        // 普通の見積り)、作り直しで見込める減りは 2 W k / m なので、捨てる W を上回る (2 k > m) ときだけ用意する
+        if after > 0.0 && 2 * k <= m {
+            return 0;
+        }
         if k > 0 {
             // 値 `b`: 基底として渡す (冷えた求解の道に入らない、比べ用)
             if env_str!("ENOMOTO_MIP_ROOTLP_CRASH").is_some_and(|v| v.contains('b')) {
                 self.set_basis_cols(&b, None);
             } else {
                 self.start_basis = Some(b);
+                // 作り直しで見込める減りは手間の k / m (当てはまる行の割合) の分とみる。それが `after` に着くのは手間が `after` m / k のとき
+                self.start_after = after * m as f64 / k as f64;
             }
         }
         k
@@ -4375,6 +4392,29 @@ impl TwoStageLp {
     }
 
     fn solve_inner0(&mut self, lim: &SolveLimits) -> LpStatus {
+        // `ENOMOTO_MIP_ROOTLP_CRASH=t`: まず今までどおり全スラックから解く。手間が `start_after` に着く前に終われば道筋は今と同じ。
+        // 着いても終わらなければ進みを捨てて、始めの基底から解く (呼び手の G5SEQ・同時実行の比べは、合わせた反復で続く)
+        if self.start_after > 0.0 && self.basis.is_none() {
+            if let Some(b) = self.start_basis.take().filter(|b| b.len() == self.rows.len()) {
+                let it0 = self.iters;
+                let (st, hit) = crate::cancel::with_lp_work_cap(self.start_after, || self.solve_inner_std(lim));
+                if !hit || matches!(st, LpStatus::Optimal | LpStatus::Infeasible | LpStatus::Unbounded | LpStatus::ObjectiveBound) || crate::cancel::is_cancelled() || lim.deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+                    return st;
+                }
+                user_log!("Root LP: restarted from the singleton-column basis after {} iterations (work {:.3e})", self.iters - it0, self.start_after);
+                if env_str!("ENOMOTO_MIP_LOG").is_some() {
+                    eprintln!("ROOTLP_CRASH fired: restarted from the singleton-column basis after {} iterations ({:.3} tick-s)", self.iters - it0, self.start_after * 1e-9);
+                }
+                self.basis = None;
+                self.resume_nb = None;
+                self.basis_nb = None;
+                self.start_basis = Some(b);
+            }
+        }
+        self.solve_inner_std(lim)
+    }
+
+    fn solve_inner_std(&mut self, lim: &SolveLimits) -> LpStatus {
         let n = self.n;
         // 目的値の定数 (平行移動の分): c·x = c·x' + c·shift
         let const_obj: f64 = (0..n).map(|j| self.cost[j] * self.shift[j]).sum();

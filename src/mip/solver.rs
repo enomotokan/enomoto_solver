@@ -16373,9 +16373,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 入れた基底から始める ([`MipLp::crash_singletons`])。冷えた求解の道 (G5SEQ・尺度つきの写し・同時実行) はそのまま。値に `a` があれば
         // サブ MIP の根でも使う
         if root_kind.is_some_and(|k| k == 3 || k == 4 || env_str!("ENOMOTO_MIP_ROOTLP_CRASH").is_some_and(|v| v.contains('a'))) && !self.lp.has_warm_basis() && env_str!("ENOMOTO_MIP_ROOTLP_CRASH").is_some_and(|v| v != "0") {
-            let k = self.lp.crash_singletons();
+            // 値 `t`: 根の LP の手間のうち当てはまる行の割合の分 (作り直しで見込める減り) が、ここまでの LP 以外の手間 (前処理など) に着いても
+            // 終わらないときだけ使う。軽い根の LP の道筋は変えない
+            let v = env_str!("ENOMOTO_MIP_ROOTLP_CRASH").unwrap_or("");
+            // 値 `f` (検査用) を足すと、始めてすぐ (1e5 手間 ≒ 0.1 ミリ秒) で切り替える
+            let after = if !v.contains('t') { 0.0 } else if v.contains('f') { 1e5 } else { crate::mip::nonlp_since_start().max(1.0) };
+            let k = self.lp.crash_singletons(after);
             if self.params.verbose {
-                eprintln!("MIP: ROOTLP_CRASH: {k} singleton columns in the starting basis of {} rows", self.lp.num_rows());
+                eprintln!("MIP: ROOTLP_CRASH: {k} singleton columns in the starting basis of {} rows{}", self.lp.num_rows(), if after > 0.0 { format!(" (used when their share of the LP work reaches {:.3} tick-s)", after * 1e-9) } else { String::new() });
             }
             if k > 0 {
                 return None;
