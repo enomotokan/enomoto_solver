@@ -8,9 +8,10 @@
 //!   打ち切り値を超える) 成り立った所との間を二分する。固定を足すほど LP の値は悪くなるだけなので、成り立つかは段の数について単調。
 //! - **1 回の試し:** 固定と伝播 → `t` [`Solver::trivial`] の 4 種 → `f` FJ・Local-MIP (今の暫定解より良い最初の解まで。
 //!   連続列は整数列を固定した LP で解き直す。`l` もあれば上限の半分まで) → `l` 今の基底からの LP と丸め。最後に `r` = 成り立った最も多い段の LP 解で RENS を 1 回。値の文字で選び、`1` は全部。
-//! - **手間:** 決め打ちの秒はなく、手間の時計 ([`crate::ticks`]) で数える。試しを続けるかは [`super::outcome_pre::share_ok`] (手間の取り分 ≤ 当たる見込み)、
-//!   1 回の上限は根の LP の手間と、その取り分の残り ([`credit`]) の小さい方。RENS は取り分の残りだけ。
-//!   文字 `x` (確かめ用) は、取り分を見ずに 1 回 1 手間秒まで使う (fuzz の小さい問題でも全部の道を通すため)。
+//! - **手間:** 決め打ちの秒はなく、手間の時計 ([`crate::ticks`]) で数える。試しに使ってよい手間は、それまでの手間 × 当たる見込み × 重み ([`credit`])。
+//!   重み = 1 − 1 / (費用の隣の段との比の最大) ([`gap_weight`])。罰金らしい大きな隙間があれば 1 に近く、段が 1 つなら 0 で何もしない。
+//!   根の LP の後の 1 回の上限は、根の LP の手間とその残りの小さい方。RENS は残りだけ。
+//!   文字 `x` (確かめ用) は重みを見ない (根の LP の後は 1 回 1 手間秒まで使う。fuzz の小さい問題でも全部の道を通すため)。
 //! - **`p` (前処理の中):** 前処理の後・根の LP の前に、元の問題で同じ段の試しを FJ だけで回す ([`pre_fj`])。根の LP を待たず、前処理が消す高い費用の列も見える。
 //! - 見つけた解は暫定解に試すだけで、固定は試しごとに全部戻す (下界・枝刈りには使わない)。
 
@@ -109,12 +110,17 @@ pub(crate) fn pre_fj(p: &MipProblem, z_start: f64, cap: f64, seed: u64, verbose:
     if tiers.is_empty() {
         return None;
     }
+    let w = if on('x') { 1.0 } else { gap_weight(&tiers) };
+    if w <= 0.0 {
+        return None;
+    }
     let tk0 = crate::ticks::total();
     let (mut n, mut hit, mut ok, mut bad, mut best) = (0usize, 0usize, 0usize, None, None::<Vec<f64>>);
     let mut note: Vec<String> = Vec::new();
     // 最初は罰金と普通の費用の境目の段 ([`gap_k`])。そこからは倍に足すか二分する
     while let Some(k) = if n == 0 { Some(gap_k(&tiers)) } else { next_k(ok, bad, tiers.len()) } {
-        let left = credit(n, hit, crate::ticks::total() - tk0, tk0).min(cap * 1e9 - (crate::ticks::total() - tk0));
+        let tk = crate::ticks::total();
+        let left = credit(w, n, hit, tk - tk0, tk0).min(cap * 1e9 - (tk - tk0));
         if left <= 0.0 {
             note.push("budget".to_string());
             break;
@@ -126,22 +132,23 @@ pub(crate) fn pre_fj(p: &MipProblem, z_start: f64, cap: f64, seed: u64, verbose:
         let z = best.as_deref().map_or(z_start, |x| p.objective(x));
         let x = run_fj(p, &p.col_lo, &up, left * 1e-9, seed, z).filter(|x| p.is_feasible(x, 1e-6));
         n += 1;
+        let took = crate::ticks::total() - tk;
         match x {
             Some(x) => {
-                note.push(format!("{k}:{:.6e}", p.objective(&x)));
+                note.push(format!("{k}:{:.6e} ({took:.2e})", p.objective(&x)));
                 hit += 1;
                 ok = k;
                 best = Some(x);
             }
             None => {
-                note.push(format!("{k}:none"));
+                note.push(format!("{k}:none ({took:.2e})"));
                 bad = Some(k);
             }
         }
     }
     if verbose {
         eprintln!(
-            "MIP: PENTIER P: {} penalty columns in {} tiers (cost {:.4e} .. {:.4e}); trials {n} hits {hit} [{}]; objective {z_start:.6e} -> {:.6e}; ticks {:.3e} (before {tk0:.3e})",
+            "MIP: PENTIER P: {} penalty columns in {} tiers (cost {:.4e} .. {:.4e}, weight {w:.3}); trials {n} hits {hit} [{}]; objective {z_start:.6e} -> {:.6e}; ticks {:.3e} (before {tk0:.3e})",
             tiers.iter().map(|t| t.1.len()).sum::<usize>(),
             tiers.len(),
             tiers[0].0,
@@ -174,11 +181,15 @@ fn run_fj(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed: u64, z: f64) -
     found.into_inner().unwrap()
 }
 
-/// 当たり外れの試しにあと払ってよい手間: [`super::outcome_pre::share_ok`] の取り分 t / (t + t_other) ≤ (hit + ½) / (n + 1) を満たす最大の t から、
-/// 使った手間 `t` を引いたもの (負なら 0)
-fn credit(n: usize, hit: usize, t: f64, t_other: f64) -> f64 {
-    let q = (hit as f64 + 0.5) / (n as f64 + 1.0);
-    (q / (1.0 - q) * t_other.max(0.0) - t).max(0.0)
+/// 当たり外れの試しにあと払ってよい手間: `t_other` (それまでのほかの手間) × 当たる見込み (hit + ½) / (n + 1) × 重み `w` から、使った手間 `t` を
+/// 引いたもの (負なら 0)。最初の 1 回は `t_other` × `w` / 2、当たり続けても `t_other` × `w` を超えない
+fn credit(w: f64, n: usize, hit: usize, t: f64, t_other: f64) -> f64 {
+    (w * (hit as f64 + 0.5) / (n as f64 + 1.0) * t_other.max(0.0) - t).max(0.0)
+}
+
+/// 試しの手間の重み: 1 − 1 / (段の費用の隣との比の最大)。段が 1 つなら 0。境の値を置かず、比に応じて続けて変わる
+fn gap_weight(tiers: &[(f64, Vec<usize>)]) -> f64 {
+    1.0 - 1.0 / tiers.windows(2).map(|w| w[0].0 / w[1].0).fold(1.0, f64::max)
 }
 
 /// 次に試す段の数 (`ok` = 成り立った最大、`bad` = 成り立たなかった最小、なければ `None`)。もうなければ `None`
@@ -228,12 +239,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if tiers.is_empty() {
             return false;
         }
+        // `x`: 重みと取り分を見ない (確かめ用。`1` には入らない)
+        let free = env_str!("ENOMOTO_MIP_PENTIER").is_some_and(|v| v.contains('x'));
+        let w = gap_weight(&tiers);
+        if !free && w <= 0.0 {
+            return false;
+        }
         let ncol: usize = tiers.iter().map(|t| t.1.len()).sum();
         let ncont = tiers.iter().flat_map(|t| &t.1).filter(|&&j| !self.p.is_int[j]).count();
         let obj = |s: &Self| s.incumbent.as_ref().map(|(z, _)| *z);
         let z_start = obj(self);
-        // `x`: 取り分を見ない (確かめ用。`1` には入らない)
-        let free = env_str!("ENOMOTO_MIP_PENTIER").is_some_and(|v| v.contains('x'));
         let (tk0, unit) = (crate::ticks::total(), self.root_lp_ticks.max(1.0));
         let (mut n, mut hit, mut ok, mut bad) = (0usize, 0usize, 0usize, None);
         // 成り立った最も多い段の LP 解 (RENS に使う)
@@ -241,14 +256,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut note: Vec<String> = Vec::new();
         while let Some(k) = next_k(ok, bad, tiers.len()) {
             let used = crate::ticks::total() - tk0;
-            if self.time_up() || !(free || super::outcome_pre::share_ok(n, hit, used, tk0)) {
+            let left = if free { 1e9 } else { unit.min(credit(w, n, hit, used, tk0)) };
+            if self.time_up() || left <= 0.0 {
                 note.push("budget".to_string());
                 break;
             }
             let z0 = obj(self);
             let fix: Vec<usize> = tiers[..k].iter().flat_map(|t| t.1.iter().copied()).collect();
             let (r, xl) = {
-                let _b = crate::ticks::budget_guard(if free { 1e9 } else { unit.min(credit(n, hit, used, tk0)) });
+                let _b = crate::ticks::budget_guard(left);
                 self.pentier_trial(&fix)
             };
             n += 1;
@@ -266,7 +282,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 最後の形で RENS を 1 回 (今のスレッドで。固定は定義域に置くだけで、サブ MIP が自分の LP を作る)
         if let Some(xl) = x_ok.filter(|_| on('r') && !self.time_up()) {
-            let left = if free { 1e9 } else { credit(n, hit, crate::ticks::total() - tk0, tk0) };
+            let left = if free { 1e9 } else { credit(w, n, hit, crate::ticks::total() - tk0, tk0) };
             if left > 0.0 {
                 let (pos, z0) = (self.dom.stack_len(), obj(self));
                 if tiers[..ok].iter().all(|t| t.1.iter().all(|&j| self.pentier_fix(j))) && self.heur_propagate(pos, 'n') {
@@ -284,7 +300,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         if self.params.verbose {
             eprintln!(
-                "MIP: PENTIER: {ncol} penalty columns ({ncont} continuous) in {} tiers (cost {:.4e} .. {:.4e}); trials {n} hits {hit} [{}]; tiers fixed {ok}; incumbent {z_start:?} -> {:?}; ticks {:.3e} (root LP {:.3e}, before {:.3e}) ({:.2}s)",
+                "MIP: PENTIER: {ncol} penalty columns ({ncont} continuous) in {} tiers (cost {:.4e} .. {:.4e}, weight {w:.3}); trials {n} hits {hit} [{}]; tiers fixed {ok}; incumbent {z_start:?} -> {:?}; ticks {:.3e} (root LP {:.3e}, before {:.3e}) ({:.2}s)",
                 tiers.len(),
                 tiers[0].0,
                 tiers[tiers.len() - 1].0,
@@ -416,10 +432,14 @@ mod tests {
     }
 
     #[test]
-    fn credit_matches_share_ok() {
-        for (n, hit, t, o) in [(0, 0, 0.0, 10.0), (1, 0, 2.0, 10.0), (1, 0, 5.0, 10.0), (3, 2, 7.0, 4.0), (4, 0, 1.0, 100.0)] {
-            assert_eq!(credit(n, hit, t, o) > 0.0, super::super::outcome_pre::share_ok(n, hit, t, o), "{n} {hit} {t} {o}");
-        }
+    fn credit_scales_with_weight() {
+        assert_eq!(credit(1.0, 0, 0, 0.0, 10.0), 5.0);
+        assert_eq!(credit(0.5, 0, 0, 0.0, 10.0), 2.5);
+        assert_eq!(credit(0.0, 0, 0, 0.0, 10.0), 0.0);
+        assert_eq!(credit(1.0, 1, 0, 5.0, 10.0), 0.0); // 外れて使い切ったら終わり
+        assert_eq!(credit(1.0, 1, 1, 5.0, 10.0), 2.5); // 当たれば続ける
+        let t = |c: &[f64]| gap_weight(&c.iter().map(|&c| (c, vec![0])).collect::<Vec<_>>());
+        assert_eq!((t(&[]), t(&[7.0]), t(&[4.0, 2.0, 1.5]), t(&[1000.0, 1.0])), (0.0, 0.0, 0.5, 0.999));
     }
 
     /// 段は費用の大きい順。緩むだけの列・1 行だけの等式の列・余裕のある行だけが締まる列を入れ、詰まった行が締まる列・下限にない列・費用のない列は入れない
