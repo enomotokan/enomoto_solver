@@ -140,7 +140,7 @@ pub struct TwoStageLp {
     x: Vec<f64>,
     y: Vec<f64>,
     status: Option<LpStatus>,
-    /// 試作 `ENOMOTO_T_DUAL_TOL_NOISE`: 直近の求解の仕上げが緩めた許容で最適と受け入れたときの、c·x と安全なラグランジュの下界の差の上限
+    /// `ENOMOTO_T_DUAL_TOL_NOISE` (既定 16): 直近の求解の仕上げが緩めた許容で最適と受け入れたときの、c·x と安全なラグランジュの下界の差の上限
     /// ([`sid::take_polish_gap`])。[`Self::objective`] はこれを引いた値を返す (受け入れのない求解では 0 で、前と同じ)
     polish_gap: f64,
     /// 目的値の格子 ([`Self::set_objective_grid`]): 費用がこの写しと同じあいだ、整数解の c·x は刻み `.0` の倍数。
@@ -1107,6 +1107,9 @@ pub fn rebuild_diag_on() -> bool {
 /// [`rebuild_diag_on`] の数 (全部のスレッドの和): 標準形の作り直しの回数、そのときの行の非零の和、ナノ秒
 pub static REBUILD_DIAG: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
 
+/// 右辺の丸めの誤差の見積もり: 足し引きした項の一番大きいものに対する相対 (境界の更新で足し引きを繰り返す分の余裕を入れる)
+const RHS_ROUND: f64 = 16.0 * f64::EPSILON;
+
 impl TwoStageLp {
     /// MIP の LP を作る。試作 `ENOMOTO_MIP_LPSCALE=1` で条件 ([`Self::attach_tw`]) に当たれば、尺度をかけた双子も持つ。
     pub fn new(col_lo: &[f64], col_up: &[f64], cost: &[f64], rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64]) -> Self {
@@ -1238,6 +1241,7 @@ impl TwoStageLp {
         let n_total = n + m;
         let mut std_rows: Vec<Vec<(usize, f64)>> = Vec::with_capacity(m);
         let mut b = Vec::with_capacity(m);
+        let mut b_tol = Vec::with_capacity(m);
         let mut slb = vec![0.0; n_total];
         let mut sub = vec![0.0; n_total];
         let mut sigma = Vec::with_capacity(m);
@@ -1263,15 +1267,18 @@ impl TwoStageLp {
             };
             let mut r: Vec<(usize, f64)> = Vec::with_capacity(rows[i].len() + 1);
             let mut rhs = rhs;
+            let mut mag = rhs.abs();
             if !empty {
                 for &(j, v) in &rows[i] {
                     r.push((j, sg * v));
                     rhs -= sg * v * shift[j];
+                    mag = mag.max((v * shift[j]).abs());
                 }
             }
             r.push((n + i, 1.0));
             std_rows.push(r);
             b.push(rhs);
+            b_tol.push(RHS_ROUND * mag);
             if s_up == f64::NEG_INFINITY {
                 slb[n + i] = f64::NEG_INFINITY;
                 sub[n + i] = f64::INFINITY;
@@ -1284,7 +1291,7 @@ impl TwoStageLp {
         let mut c = vec![0.0; n_total];
         c[..n].copy_from_slice(cost);
         let (rows_m, cols_m) = freeze_std_matrices(&std_rows, n_total);
-        (StdForm { n_total, n_rows: m, c, rows: rows_m, cols: cols_m, b, lb: slb, ub: sub }, sigma)
+        (StdForm { n_total, n_rows: m, c, rows: rows_m, cols: cols_m, b, lb: slb, ub: sub, b_tol }, sigma)
     }
 
     fn rebuild(&mut self) {
@@ -1371,6 +1378,8 @@ impl TwoStageLp {
         if d != 0.0 {
             for &(i, v) in self.std.cols.col(j) {
                 self.std.b[i] -= v * d;
+                // 桁落ちの後も丸めの誤差は動かした量の大きさのまま残る ([`StdForm::b_tol`])
+                self.std.b_tol[i] = self.std.b_tol[i].max(RHS_ROUND * (v * d).abs());
             }
             self.shift[j] = ns;
         }
@@ -2341,6 +2350,7 @@ impl TwoStageLp {
     /// LP を解く。基底がなく (warm start できない)、このスレッドの [`set_cold_race_threads`] が 2 以上なら、
     /// 二段解法と内点法 + クロスオーバーで同時に解く ([`Self::solve_race`])。それ以外は二段解法だけ ([`Self::solve_once`])。
     pub fn solve(&mut self, lim: &SolveLimits) -> LpStatus {
+        let _tk = crate::mip::tkscan::span("lp");
         // 診断 `ENOMOTO_MIP_LPACCT` ([`lpacct_on`]): 一番外の呼び出しだけ、回数・反復・秒を数える
         if !lpacct_on() || LPACCT_DEPTH.with(|d| d.get()) > 0 {
             return self.solve_core(lim);
@@ -2388,7 +2398,7 @@ impl TwoStageLp {
                 // 診断 `ENOMOTO_MIP_DYNCOUNT` ([`crate::mip::dyncount_lp`])
                 dcl::add(dcl::SEQ, 1);
                 dcl::add(dcl::SEQ + 1 + [25_000, 50_000, 100_000].iter().filter(|&&b| size >= b).count(), 1);
-                if size as f64 >= tunable!("ENOMOTO_T_MIP_G5SEQ_SIZE", 50000.0, f64) {
+                if size as f64 >= tunable!("ENOMOTO_T_MIP_G5SEQ_SIZE", crate::noconst::or(crate::noconst::Nc::G5Size, 0.0, 50000.0), f64) {
                     let (it0, t0) = (self.iters, dcl::now());
                     let st = self.solve_seq_ipm(lim);
                     if dcl::on() {
@@ -2495,7 +2505,7 @@ impl TwoStageLp {
                 })
             });
             let duals = sid::take_duals();
-            // 試作 `ENOMOTO_T_DUAL_TOL_NOISE`: クロスオーバーの仕上げが緩めた許容で受け入れた分の差 (このスレッドの記録) を持ち帰る
+            // `ENOMOTO_T_DUAL_TOL_NOISE` (既定 16): クロスオーバーの仕上げが緩めた許容で受け入れた分の差 (このスレッドの記録) を持ち帰る
             let xg = sid::take_polish_gap();
             sid::request_duals(false);
             if debug {
@@ -2554,7 +2564,7 @@ impl TwoStageLp {
         } else if (scale_once && self.scale_once_applies())
             || (scale_cold_on()
                 && !matches!(&self.basis, Some(b) if b.len() == self.rows.len())
-                && self.rows.len() >= tunable!("ENOMOTO_T_SIMPLEX_SCALE_MIN_M", 10000usize, usize)
+                && self.rows.len() >= tunable!("ENOMOTO_T_SIMPLEX_SCALE_MIN_M", crate::noconst::or(crate::noconst::Nc::Scale, 0, 10000usize), usize)
                 && self.cold_scale_wanted())
         {
             dcl::add(dcl::SCL + 4, 1);
@@ -2910,7 +2920,9 @@ impl TwoStageLp {
                 hi_inf = true;
             }
         }
-        let tol = 1e-9 * (1.0 + mag);
+        // 右辺の丸めの分 ([`StdForm::b_tol`])
+        let rhs_err: f64 = std.b_tol.iter().zip(y).map(|(e, y)| e * y.abs()).sum();
+        let tol = (1e-9 * (1.0 + mag)).max(rhs_err);
         if env_str!("ENOMOTO_MIP_DEBUG_LPINF").is_some() {
             eprintln!("LPINF farkas: yb {yb:.10e} zlo {zlo:.10e} zhi {zhi:.10e} lo_inf {lo_inf} hi_inf {hi_inf} tol {tol:.3e} ymax {ymax:.3e} mag {mag:.3e}");
         }
@@ -2989,7 +3001,7 @@ impl TwoStageLp {
             return true;
         }
         // 値 `2` は行の数の条件 (`ENOMOTO_T_MIP_ROOTLP_SCALE_MIN_M`) も外し、改善の係数だけで決める
-        if mode != 2 && self.rows.len() < tunable!("ENOMOTO_T_MIP_ROOTLP_SCALE_MIN_M", 10000usize, usize) {
+        if mode != 2 && self.rows.len() < tunable!("ENOMOTO_T_MIP_ROOTLP_SCALE_MIN_M", crate::noconst::or(crate::noconst::Nc::Scale, 0, 10000usize), usize) {
             return false;
         }
         // `ENOMOTO_MIP_ROOTLP_SCALE_IMPROVE` (既定 1、2026-12-12 から。analysis/nslp_20261201 の 13 節・rootlp_iter_20261211 の 16 節): 係数の幅の閾値の代わりに、
@@ -3208,7 +3220,7 @@ impl TwoStageLp {
                 eprintln!("MIP root race: scaled copy {} (threads {threads}, ipm threads {ipm_threads})", if pair.is_some() { "started" } else { "not started (memguard or thread)" });
             }
         }
-        // 試作 `ENOMOTO_T_DUAL_TOL_NOISE`: 内点法側のクロスオーバーの仕上げが緩めた許容で受け入れた分の差 (そのスレッドの記録) を持ち帰る
+        // `ENOMOTO_T_DUAL_TOL_NOISE` (既定 16): 内点法側のクロスオーバーの仕上げが緩めた許容で受け入れた分の差 (そのスレッドの記録) を持ち帰る
         let ipm_gap = Arc::new(std::sync::atomic::AtomicU64::new(0));
         {
             let ipm_gap = ipm_gap.clone();
@@ -3943,7 +3955,7 @@ impl TwoStageLp {
             return if lim.deadline.is_some_and(|d| std::time::Instant::now() >= d) { LpStatus::TimeLimit } else { LpStatus::Error };
         };
         let st = self.adopt_ipm_vertex(&x, duals, lim, env_str!("ENOMOTO_DEBUG_RACE").is_some(), t0);
-        // 試作 `ENOMOTO_T_DUAL_TOL_NOISE`: クロスオーバーの仕上げが緩めた許容で受け入れた分の差も下界から引く
+        // `ENOMOTO_T_DUAL_TOL_NOISE` (既定 16): クロスオーバーの仕上げが緩めた許容で受け入れた分の差も下界から引く
         if st == LpStatus::Optimal {
             self.polish_gap = self.polish_gap.max(ipm_gap);
         }
@@ -4206,7 +4218,7 @@ impl TwoStageLp {
     }
 
     fn solve_inner(&mut self, lim: &SolveLimits) -> LpStatus {
-        // 試作 `ENOMOTO_T_DUAL_TOL_NOISE`: この求解の仕上げが緩めた許容で受け入れた分の差 (このスレッドで記録される) を拾う
+        // `ENOMOTO_T_DUAL_TOL_NOISE` (既定 16): この求解の仕上げが緩めた許容で受け入れた分の差 (このスレッドで記録される) を拾う
         sid::take_polish_gap();
         let st = self.solve_inner1(lim);
         let g = sid::take_polish_gap();
@@ -4682,6 +4694,45 @@ impl TwoStageLp {
         let t0 = std::time::Instant::now();
         let st = lp.solve(&SolveLimits::default());
         eprintln!("TSLP resolve_fresh_debug: {st:?} after {} iters ({:.3}s), obj {:.10e}", lp.total_iterations(), t0.elapsed().as_secs_f64(), lp.objective());
+    }
+
+    /// 診断 (`ENOMOTO_MIP_DEBUG_CUT_LP_RESOLVE=v`、analysis/tickscan_20261224 の 3 節): 求解の前に取った状態 `s` に戻し、引き継ぐものを
+    /// 1 つずつ外して解き直す (1 回 20 秒まで)。長い求解が、引き継いだどの状態から来るかの切り分け。終わりに呼ぶ前の状態に戻す
+    pub fn resolve_variants_debug(&mut self, s: &TwoStageState) {
+        let after = self.save_state();
+        for v in ["same", "nolu", "same", "f32", "newkey", "x1e-12", "nodse", "nonb", "same"] {
+            self.restore_state(s);
+            if v.contains("nolu") {
+                self.lu = None;
+                self.lu_cache = None;
+            }
+            if v.contains("nodse") {
+                self.dse_cache = None;
+            }
+            // 重みを f32 に丸める・解を 1e-12 だけ揺らす: 道筋がわずかな丸めの違いでどれだけ変わるか
+            if v == "f32" {
+                if let Some(c) = self.dse_cache.as_mut() {
+                    Arc::make_mut(c).1.iter_mut().for_each(|w| *w = *w as f32 as f64);
+                }
+            }
+            if v == "newkey" {
+                self.price_key = new_price_key();
+            }
+            if v == "x1e-12" {
+                if let Some(c) = self.dse_cache.as_mut() {
+                    Arc::make_mut(c).1.iter_mut().enumerate().for_each(|(i, w)| *w *= 1.0 + 1e-12 * (i % 7) as f64);
+                }
+            }
+            let lu = self.lu_cache.as_ref().map(|c| (Some(&c.basis) == self.basis.as_ref(), c.lu.update_count()));
+            let dse = self.dse_cache.as_deref().map(|c| (Some(&c.0) == self.basis.as_ref(), self.dse_age));
+            if v.contains("nonb") {
+                self.x = vec![0.0; self.n];
+            }
+            let (it0, t0) = (self.total_iterations(), std::time::Instant::now());
+            let st = self.solve(&SolveLimits { deadline: Some(t0 + std::time::Duration::from_secs(20)), ..Default::default() });
+            eprintln!("TSLP variant {v} (LU {lu:?}, DSE {dse:?}): {st:?} after {} iters {:.2}s, obj {:.10e}", self.total_iterations() - it0, t0.elapsed().as_secs_f64(), self.objective());
+        }
+        self.restore_state(&after);
     }
 
     /// 基底を捨てる (次の求解は基底のない求解になり、[`Self::solve`] の同時実行に入る)。試作 `ENOMOTO_MIP_PROBE_BASIS_GUARD`
@@ -5400,6 +5451,45 @@ impl TwoStageLp {
 mod tests {
     use super::*;
 
+    /// 書き出したカットの LP (`ENOMOTO_MIP_DEBUG_DUMP_CUT_LP`) をここだけで解き直す道具 (検査ではない。analysis/tickscan_20261224 の 3 節):
+    /// `ENOMOTO_REPLAY_LP=<.mps/.bas の前の部分>`、`ENOMOTO_REPLAY_MODE` = `warm` (書き出した基底・重み)・`warm:<e>/<種>` (重みを相対 1e-e で揺らす)・`nodse` (重みなし)・`slack` (全スラック基底)、
+    /// `ENOMOTO_REPLAY_FROM` = 進みの判定を始める反復 (`k`、窓は `k / 4`。0 で付けない)
+    #[test]
+    #[ignore]
+    fn replay_cut_lp() {
+        let Ok(prefix) = std::env::var("ENOMOTO_REPLAY_LP") else { return };
+        let mode = std::env::var("ENOMOTO_REPLAY_MODE").unwrap_or("warm".into());
+        let from: usize = std::env::var("ENOMOTO_REPLAY_FROM").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+        let d = crate::mps::parse_mps(&std::fs::read_to_string(format!("{prefix}.mps")).unwrap()).unwrap();
+        let s = std::fs::read_to_string(format!("{prefix}.bas")).unwrap();
+        let l: Vec<&str> = s.lines().collect();
+        let nums = |k: usize| -> Vec<f64> { l.get(k).map_or(Vec::new(), |t| t.split_whitespace().map(|v| v.parse().unwrap()).collect()) };
+        let b: Vec<usize> = nums(1).iter().map(|&v| v as usize).collect();
+        let (x, w) = (nums(2), nums(3));
+        let n = d.cost.len();
+        assert_eq!(b.len(), d.rows.len());
+        let mut lp = TwoStageLp::new(&d.col_lb, &d.col_ub, &d.cost, &d.rows, &d.row_lo, &d.row_hi);
+        if mode == "slack" {
+            lp.set_basis_cols(&(n..n + b.len()).collect::<Vec<_>>(), Some(&vec![0.0; n]));
+        } else {
+            lp.set_basis_cols(&b, Some(&x));
+            // 根のカットのループと同じく、前の重みを f64 のまま渡す (`warm:<e>` なら重みを相対 1e-e の大きさで揺らす)
+            if let Some(e) = mode.strip_prefix("warm").filter(|_| w.len() == b.len()) {
+                sid::WARM_DSE_ON.store(true, std::sync::atomic::Ordering::Relaxed);
+                let (k, h) = e.trim_start_matches(':').split_once('/').map_or((0.0, 0), |(a, b)| (10f64.powi(-a.parse::<i32>().unwrap()), b.parse::<u64>().unwrap()));
+                let w = w.iter().enumerate().map(|(i, v)| v * (1.0 + k * ((i as u64 * 7919 + h * 104729) % 1000) as f64 / 1000.0)).collect();
+                lp.dse_cache = Some(Arc::new((b.clone(), w)));
+                lp.dse_age = u64::MAX;
+            }
+        }
+        if from > 0 {
+            PROGRESS_STOP_ONCE.with(|c| c.set(Some((from, (from / 4).max(1), 0.0, 0.0))));
+        }
+        let t = std::time::Instant::now();
+        let st = lp.solve(&SolveLimits { deadline: Some(t + std::time::Duration::from_secs(60)), ..Default::default() });
+        eprintln!("REPLAY {mode}: {st:?} after {} iters {:.2}s, obj {:.10e}", lp.total_iterations(), t.elapsed().as_secs_f64(), lp.objective());
+    }
+
     #[test]
     fn small_lp_and_bound_change() {
         // min -x - y  s.t. x + 2y <= 4, 3x + y <= 6, x, y in [0, 10]
@@ -5450,7 +5540,7 @@ mod tests {
         assert!(ac.x[0] + ac.x[1] < 4.0 - 1e-3 && ac.x.iter().all(|&v| v > 1e-3 && v < 3.0 - 1e-3), "{:?}", ac.x);
     }
 
-    /// 試作 `ENOMOTO_T_DUAL_TOL_NOISE` の gap と目的値の格子 ([`TwoStageLp::set_objective_grid`]): c·x − gap を格子の点に切り上げ、
+    /// `ENOMOTO_T_DUAL_TOL_NOISE` (既定 16) の gap と目的値の格子 ([`TwoStageLp::set_objective_grid`]): c·x − gap を格子の点に切り上げ、
     /// c·x を越えない。格子がない・費用を変えたときは c·x − gap のまま。gap が 0 なら c·x
     #[test]
     fn objective_grid_rounds_polished_bound() {

@@ -50,6 +50,11 @@ fn clause_key(c: &[Lit]) -> Vec<(usize, bool, u64)> {
 /// 印付きの溜め・写しの溜めの節の数の上限 (学んだ節の溜めと同じ値)
 const POOL_CAP: usize = 10_000;
 
+/// [`POOL_CAP`] (試作 `ENOMOTO_MIP_NOCONST=pool` なら上限なし)
+fn pool_cap() -> usize {
+    crate::noconst::or(crate::noconst::Nc::Pool, usize::MAX, POOL_CAP)
+}
+
 /// 試作 `LCGSYM`: 全体の LCG の対称性の扱い (親の依頼、利用者の承認。analysis/lcg_20261202 31 節)。
 /// - 並び π: LCG がある整数列を初めて決めたとき末尾に足す (戻り・再スタートでも位置は変えない)。
 /// - 約束 (`lex`): 生成元 γ ごとに、π の順の辞書式で x ≥_lex γ(x) (γ(x)_v = x_{γ(v)}) を伝播する。π は延びるだけなので、
@@ -1338,7 +1343,7 @@ impl Engine {
             confirmed: 0,
             held: Vec::new(),
             hist: super::lcgwaste::on().then(Vec::new),
-            lin: super::linlearn::LinPool::new(n, POOL_CAP),
+            lin: super::linlearn::LinPool::new(n, pool_cap()),
             dup: lcgdup().then(|| Box::new(DupDiag::default())),
         };
         if e.dup.is_some() {
@@ -1496,7 +1501,7 @@ impl Engine {
     pub fn retain_clauses(&mut self, p: &MipProblem, keep: impl Fn(&[Lit]) -> bool) -> usize {
         self.to_base(p);
         let cl: Vec<Vec<Lit>> = self.pool.live().filter(|c| keep(c)).cloned().collect();
-        self.pool = LitConflictPool::new_with(p.n, POOL_CAP, true, true);
+        self.pool = LitConflictPool::new_with(p.n, pool_cap(), true, true);
         if self.dup.is_some() {
             self.pool.rm_why = Some(Default::default());
         }
@@ -1508,11 +1513,11 @@ impl Engine {
         }
         // 対称性の写しの節も捨てる (列が変わると約束が成り立つとは限らない)
         self.sym = None;
-        self.spool = LitConflictPool::new_with(p.n, POOL_CAP, true, true);
-        self.ipool = LitConflictPool::new_with(p.n, POOL_CAP, true, true);
+        self.spool = LitConflictPool::new_with(p.n, pool_cap(), true, true);
+        self.ipool = LitConflictPool::new_with(p.n, pool_cap(), true, true);
         // 試作 `ENOMOTO_MIP_LINLEARN`: 学んだ線形の行も捨てる (列が変わりうる)。打ち切り値に頼る印の向き (`dep_mode`) は引き継ぐ
         let dm = self.lin.dep_mode;
-        self.lin = super::linlearn::LinPool::new(p.n, POOL_CAP);
+        self.lin = super::linlearn::LinPool::new(p.n, pool_cap());
         self.lin.dep_mode = dm;
         // 試作 `ENOMOTO_MIP_EQLIT`: 同値の行も捨てる (溜めの節から出たもの。列も変わりうる)
         self.eq_clear(p);
@@ -1526,7 +1531,7 @@ impl Engine {
     /// 写しを始めまで戻し、伝播は記録の始めから流し直す
     pub fn reset_pool(&mut self, p: &MipProblem, clauses: &[Vec<Lit>]) {
         self.to_base(p);
-        self.pool = LitConflictPool::new_with(p.n, POOL_CAP, true, true);
+        self.pool = LitConflictPool::new_with(p.n, pool_cap(), true, true);
         if self.dup.is_some() {
             self.pool.rm_why = Some(Default::default());
         }
@@ -1534,8 +1539,8 @@ impl Engine {
             self.pool.add(c, false);
         }
         self.sym = None;
-        self.spool = LitConflictPool::new_with(p.n, POOL_CAP, true, true);
-        self.ipool = LitConflictPool::new_with(p.n, POOL_CAP, true, true);
+        self.spool = LitConflictPool::new_with(p.n, pool_cap(), true, true);
+        self.ipool = LitConflictPool::new_with(p.n, pool_cap(), true, true);
         self.tainted = false;
         self.taint_from = 0;
         self.unknown_leaves = 0;
@@ -2648,7 +2653,7 @@ impl Engine {
         s.moving = moving;
         s.gpos = gpos;
         s.pairs.clear();
-        self.spool = LitConflictPool::new_with(p.n, POOL_CAP, true, true);
+        self.spool = LitConflictPool::new_with(p.n, pool_cap(), true, true);
         if s.gens.is_empty() {
             self.sym = None;
             return 0;
@@ -2785,6 +2790,7 @@ impl Engine {
     /// - 仮定を全部満たす解が出たら [`Under::Sat`]。予算で止まれば [`Under::Budget`] (状態は残り、同じ仮定で続けられる)。
     /// - 仮定を変えて呼べば、学んだ節・活動度・phase・打ち切り値を残したまま、写しの始めから探し直す (逐次の呼び出し)。
     pub fn solve_under(&mut self, p: &MipProblem, logic: Option<&mut LogicView>, prm: &Params, host: &mut dyn Host, assum: &[Lit]) -> (Under, Out) {
+        let _tk = crate::mip::tkscan::span("lcg");
         let (out, u) = self.run_under(p, logic, prm, host, assum);
         (u, out)
     }
@@ -3382,7 +3388,7 @@ impl Engine {
                     }
                     heap.increased(j, &act);
                 }
-                inc /= tunable!("ENOMOTO_T_MIP_LCG_DECAY", 0.95, f64);
+                inc /= if super::rmb5::on('l') { 1.0 } else { tunable!("ENOMOTO_T_MIP_LCG_DECAY", 0.95, f64) };
                 // 学んだ節: 最後の段の 1-UIP (なければ決定の否定の組。ノードの中だけで使う)
                 let (learned, global) = match confs.into_iter().next() {
                     Some(c) if !c.is_empty() => (c, true),
@@ -3474,7 +3480,7 @@ impl Engine {
                 }
                 // 二本立て: 対の節 (大域的に正しい) を覚え、木に渡す (写しの節も作る)
                 if let (Some(w), Some(s)) = (weak.as_ref().filter(|_| global && marked), sym.as_deref_mut()) {
-                    if s.pairs.len() >= POOL_CAP {
+                    if s.pairs.len() >= pool_cap() {
                         s.pairs.clear();
                     }
                     s.pairs.insert(clause_key(&learned), w.clone());
