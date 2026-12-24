@@ -2,11 +2,11 @@
 python3 fit.py <scan の jsonl ...>。scan.py (analysis/tickscan_20261224) を `ENOMOTO_MIP_TICKFILL=csdp` (重み 0) で回した結果を読み、
 段ごとに「正味の CPU 秒 − 今の手間の秒」を段の数 (1〜2 種類) の重み付きの和で近づける (非負の最小二乗。reduce だけは負の 1 つの重み)。
 主の求解とサブ MIP (`s:`) の段を両方使う。重みは ns / 1 単位。出した重みで直した後の比 (CPU 秒 ÷ 手間の秒) も出す。"""
-import json, statistics, sys
+import json, os, statistics, sys
 
 # 段 → 数の種類 (ticks.rs の PX_NAMES の番号)
-STAGE = {"probe": [0, 7], "reduce": [1], "sym": [2, 8], "clqext": [3, 9], "build": [4], "coef_merge": [5], "hnfpre": [6]}
-NAMES = ["probe", "reduce", "sym", "clqext", "build", "coef", "hnf", "probe_n", "sym_n", "clqext_n"]
+STAGE = {"probe": [0, 7, 10], "reduce": [1], "sym": [2, 8], "clqext": [3, 9], "build": [4], "coef_merge": [5], "hnfpre": [6]}
+NAMES = ["probe", "reduce", "sym", "clqext", "build", "coef", "hnf", "probe_n", "sym_n", "clqext_n", "enum"]
 rows = {s: [] for s in STAGE}
 for f in sys.argv[1:]:
     for l in open(f):
@@ -17,29 +17,43 @@ for f in sys.argv[1:]:
                 rows[s].append((r["problem"] + (" (s)" if k.startswith("s:") else ""), v[1], v[2], [v[5 + i] for i in STAGE[s]]))
 
 
+def solve(A, b):
+    """小さい連立 1 次方程式 (ガウスの消去)。特異なら None"""
+    n = len(b); M = [row[:] + [b[i]] for i, row in enumerate(A)]
+    for c in range(n):
+        p = max(range(c, n), key=lambda r: abs(M[r][c]))
+        if abs(M[p][c]) < 1e-300:
+            return None
+        M[c], M[p] = M[p], M[c]
+        for r in range(n):
+            if r != c:
+                f = M[r][c] / M[c][c]
+                M[r] = [a - f * bb for a, bb in zip(M[r], M[c])]
+    return [M[i][n] / M[i][i] for i in range(n)]
+
+
 def fit(xs, nk, neg):
-    """Σ (y − Σ w x)² を最小にする w (非負、neg なら 1 つの重みの符号を問わない)。y = CPU − 手間 (秒)"""
+    """Σ q (y − Σ w x)² を最小にする w (非負。neg なら 1 つの重みの符号を問わない)。y = CPU − 手間 (秒)。
+    q は 1 件ごとの重み: 既定は 1 (秒の大きい問題が決める)、`REL=1` なら 1 / max(CPU, 0.05) (比のずれをそろえる)"""
+    rel = os.environ.get("REL") == "1"
     y = [x[1] - x[2] for x in xs]
     X = [x[3] for x in xs]
-    if nk == 1:
-        w = sum(a[0] * b for a, b in zip(X, y)) / max(sum(a[0] ** 2 for a in X), 1e-300)
-        return [w if neg else max(w, 0.0)]
-    s00 = sum(a[0] ** 2 for a in X); s11 = sum(a[1] ** 2 for a in X); s01 = sum(a[0] * a[1] for a in X)
-    b0 = sum(a[0] * b for a, b in zip(X, y)); b1 = sum(a[1] * b for a, b in zip(X, y))
-    det = s00 * s11 - s01 * s01
-    w = [(b0 * s11 - b1 * s01) / det, (b1 * s00 - b0 * s01) / det] if det > 0 else [-1, -1]
-    if w[0] >= 0 and w[1] >= 0:
-        return w
-    # 片方を 0 にした 2 つのうち、残りの二乗の小さい方
+    q = [1.0 / max(x[1], 0.05) if rel else 1.0 for x in xs]
     best = None
-    for k in (0, 1):
-        sk = s00 if k == 0 else s11; bk = b0 if k == 0 else b1
-        wk = max(bk / sk, 0.0) if sk > 0 else 0.0
-        ww = [0.0, 0.0]; ww[k] = wk
-        e = sum((b - ww[0] * a[0] - ww[1] * a[1]) ** 2 for a, b in zip(X, y))
+    for mask in range(1, 1 << nk):
+        ks = [k for k in range(nk) if mask >> k & 1]
+        A = [[sum(qi * a[i] * a[j] for qi, a in zip(q, X)) for j in ks] for i in ks]
+        b = [sum(qi * a[i] * yy for qi, a, yy in zip(q, X, y)) for i in ks]
+        w = solve(A, b)
+        if w is None or (not neg and any(v < 0 for v in w)):
+            continue
+        ww = [0.0] * nk
+        for k, v in zip(ks, w):
+            ww[k] = v
+        e = sum(qi * (yy - sum(wi * ai for wi, ai in zip(ww, a))) ** 2 for qi, a, yy in zip(q, X, y))
         if best is None or e < best[0]:
             best = (e, ww)
-    return best[1]
+    return best[1] if best else [0.0] * nk
 
 
 out = {}
