@@ -6288,16 +6288,18 @@ pub(crate) fn heur1t(c: char) -> bool {
     env_str!("ENOMOTO_MIP_HEUR1T").is_some_and(|v| v.contains(c))
 }
 
-/// 試作 `ENOMOTO_MIP_TREERR` (既定は切、analysis/dynparam_20261223/sweep_pre2.md): 木のランダム丸めの予算 (LP の反復 / 20 + 10000) をなくす。
-/// `o` = 外側の木では回さない、`s` = サブ MIP では予算なしで回す
+/// `ENOMOTO_MIP_TREERR` (既定 `os`、`=0`・`off` で前の形。analysis/dynparam_20261223/sweep_pre2.md): 木のランダム丸めの予算 (LP の反復 / 20 + 10000) をなくす。
+/// `o` = 外側の木では回さない、`s` = サブ MIP では予算なしで回す (サブ MIP では予算が尽きたことがなく、道筋は変わらない)。
+/// 既定にしたのは 2026-12-24 (利用者の承認): [`scipgate`]・`FIXPOINT_RELTOL` 1e-9・shift-and-propagate の後戻りの上限なしとの束で、
+/// P58 種 3・4 の (秒+10) の比 1T 0.990 [0.968, 1.012]・4T 0.986 [0.956, 1.016]、解けた数 96 → 96・102 → 102 (速さは変えずに値を減らす)
 fn treerr(c: char) -> bool {
-    env_str!("ENOMOTO_MIP_TREERR").is_some_and(|v| v.contains(c))
+    env_def!("ENOMOTO_MIP_TREERR", "os").is_some_and(|v| v.contains(c))
 }
 
-/// 試作 `ENOMOTO_MIP_SCIPGATE` (既定は切、同上): 根の locks・clique・vbounds を暫定解がないときだけ回す (根の LP との差 1% の門を使わない)。
+/// `ENOMOTO_MIP_SCIPGATE` (既定 `os`、`=0`・`off` で前の形。理由と数字は [`treerr`] と同じ、2026-12-24 利用者の承認): 根の locks・clique・vbounds を暫定解がないときだけ回す (根の LP との差 1% の門を使わない)。
 /// `o` = 外側の根、`s` = サブ MIP の根
 fn scipgate(c: char) -> bool {
-    env_str!("ENOMOTO_MIP_SCIPGATE").is_some_and(|v| v.contains(c))
+    env_def!("ENOMOTO_MIP_SCIPGATE", "os").is_some_and(|v| v.contains(c))
 }
 
 /// 試作 `ENOMOTO_MIP_HEUR_ADAPT=1` (既定では使わない。analysis/heuradapt_20261124/README.md): 1 スレッドの解探しの試作
@@ -16367,6 +16369,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// (`HighsMipSolverData::evaluateRootNode` の `presolve on`)。neos-873061 の根の LP は LP の前処理で行 9.3 万 → 数千に縮み、
     /// MIP の LP の 101 秒・43812 反復に対し LP の経路は 5.2 秒。LP の経路が最適を返さなければ `None` (従来どおり解く)。
     fn rootlp_presolve_solve(&mut self, root_kind: Option<usize>) -> Option<LpStatus> {
+        // 試作 `ENOMOTO_MIP_ROOTLP_CRASH=1` (既定では使わない、analysis/rootlp_20261224): 基底のない主の根の LP を、1 つの行にしか出ない列を
+        // 入れた基底から始める ([`MipLp::crash_singletons`])。冷えた求解の道 (G5SEQ・尺度つきの写し・同時実行) はそのまま。値に `a` があれば
+        // サブ MIP の根でも使う
+        if root_kind.is_some_and(|k| k == 3 || k == 4 || env_str!("ENOMOTO_MIP_ROOTLP_CRASH").is_some_and(|v| v.contains('a'))) && !self.lp.has_warm_basis() && env_str!("ENOMOTO_MIP_ROOTLP_CRASH").is_some_and(|v| v != "0") {
+            let k = self.lp.crash_singletons();
+            if self.params.verbose {
+                eprintln!("MIP: ROOTLP_CRASH: {k} singleton columns in the starting basis of {} rows", self.lp.num_rows());
+            }
+            if k > 0 {
+                return None;
+            }
+        }
         if !matches!(root_kind, Some(3) | Some(4)) || env_str!("ENOMOTO_MIP_ROOTLP_PRESOLVE").is_none_or(|v| v == "0") || self.lp.has_warm_basis() {
             return None;
         }
@@ -20644,7 +20658,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if self.noinc_like() && env_str!("ENOMOTO_MIP_NO_SHIFTPROP").is_none() {
                     heur!("shift-and-propagate", self.shift_and_propagate());
                 }
-                // SCIP 由来 (locks・clique・vbounds)。暫定解がないか、根の LP との差が 1% 以上なら使う
+                // SCIP 由来 (locks・clique・vbounds)。暫定解がないときだけ使う ([`scipgate`]。`=0` なら、根の LP との差が 1% 以上のときも)
                 let scip_heur_ok = |s: &Self| {
                     if let Some((z, _)) = s.incumbent.as_ref() {
                         crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::SCIP_HEUR_GAP, *z - root_obj, 0.01 * root_obj.abs().max(1.0));
