@@ -5,7 +5,7 @@
 //! 前処理後の問題が独立な連結成分に分かれる場合は成分ごとに解く
 //! ([`solve_std_form_decomposed`])。このモジュールが持つのは次の共通部品:
 //! 標準形 [`StdForm`] の構築と前処理との接続、基底状態 [`Tableau`]、
-//! 傾き・切片二段解法の仕上げ段階から引き継がれる主単体法 [`run_phase`]、
+//! 傾き・切片二段解法の仕上げ段階から引き継がれる主単体法 [`run_phase2_incremental`]、
 //! 双対最急辺 (DSE) の重み [`DseState`] など。傾き・切片二段解法が解を出せなかった場合は
 //! [`Status::NotSolved`] を返す。
 //!
@@ -65,7 +65,7 @@
 use crate::presolve::{self, scaling};
 use crate::sparse::{CscMat, CsrMat, csr_row_iter, sparse_axpy_dense, sparse_dot_dense};
 use crate::types::{ConstraintRow, Objective, RowSense, Sense, Status, VariableData};
-use crate::params::simplex::{COST_PERTURB_BASE, COST_PERTURB_BOXED_FRACTION, COST_PERTURB_ZERO_COST_SCALE, COST_PERTURB_FEW_BOXED_COST_CAP, COST_PERTURB_LARGE_COST, EXPAND_DELTA_0, EXPAND_DELTA_F, EXPAND_K, EXPAND_TAU, FT_BUMP_LIMIT_FACTOR, FT_CHECK_INTERVAL, FT_MAX_UPDATES, FT_MIN_PIVOT, FT_RESIDUAL_TOL, MAX_ITERS_CEILING, MAX_ITERS_FLOOR, MAX_ITERS_SCALE, PARALLEL_COMPONENT_MIN_VARS, PARTIAL_PRICING_GROUPS, PARTIAL_PRICING_THRESHOLD, PRESOLVE_ROUNDS, PRIMAL_HARRIS_TOL, PRIMAL_STALL_LIMIT_MIN, PRIMAL_STALL_LIMIT_PER_ROW, PROPAGATION_PASSES, RACE_MIN_ROWS, RAYON_SIZE_THRESHOLD, XO_SERIAL_NNZ, XO_SPLIT_MIN_VARS, ROWSINGLETON_COLSINGLETON_INNER_ROUNDS, RUIZ_ITERS, STALL_PROGRESS_EPS, STEEPEST_EDGE_FLOOR, TOL, UPDATE_VERIFY_TOL};
+use crate::params::simplex::{COST_PERTURB_BASE, COST_PERTURB_BOXED_FRACTION, COST_PERTURB_ZERO_COST_SCALE, COST_PERTURB_FEW_BOXED_COST_CAP, COST_PERTURB_LARGE_COST, EXPAND_DELTA_0, EXPAND_DELTA_F, EXPAND_K, EXPAND_TAU, FT_MAX_UPDATES, FT_MIN_PIVOT, FT_RESIDUAL_TOL, MAX_ITERS_CEILING, MAX_ITERS_FLOOR, MAX_ITERS_SCALE, PARALLEL_COMPONENT_MIN_VARS, PRESOLVE_ROUNDS, PRIMAL_HARRIS_TOL, PRIMAL_STALL_LIMIT_MIN, PRIMAL_STALL_LIMIT_PER_ROW, PROPAGATION_PASSES, RACE_MIN_ROWS, RAYON_SIZE_THRESHOLD, XO_SERIAL_NNZ, XO_SPLIT_MIN_VARS, ROWSINGLETON_COLSINGLETON_INNER_ROUNDS, RUIZ_ITERS, STALL_PROGRESS_EPS, STEEPEST_EDGE_FLOOR, TOL, UPDATE_VERIFY_TOL};
 
 /// 厳密な DSE の重み ([`DseState::from_basis`]) の行ごとの BTRAN を、期限で打ち切るかを返す関数 (32 行ごとに呼ぶ)。期限は単体法の打ち切り条件
 /// ([`slope_intercept_dual::ext_control`] の時刻の上限) とスレッドの期限・取り消し ([`crate::cancel::is_cancelled`])。
@@ -284,23 +284,6 @@ impl PrimalStallState {
     }
 }
 
-/// 部分価格付けの第 1 パスの標本に列 `j` が含まれるかを決定的に判定する。
-///
-/// およそ [`PARTIAL_PRICING_GROUPS`] 列に 1 列が標本に入る。`(seed, iter, j)` の純関数なので、
-/// 同じ呼び出しで「標本内か」(第 1 パス) と「標本外か」(第 2 パス、否定) の両方に使え、
-/// 実行ごとの再現性もある。`seed` は問題ごと、`iter` は反復ごとに標本を変える。
-/// ビット攪拌は splitmix64 の finalizer。
-#[inline]
-fn partial_pricing_sampled(seed: u64, iter: u64, j: usize) -> bool {
-    let mut z = seed ^ iter.wrapping_mul(0x9E3779B97F4A7C15) ^ (j as u64).wrapping_mul(0xBF58476D1CE4E5B9);
-    z ^= z >> 30;
-    z = z.wrapping_mul(0xBF58476D1CE4E5B9);
-    z ^= z >> 27;
-    z = z.wrapping_mul(0x94D049BB133111EB);
-    z ^= z >> 31;
-    z % PARTIAL_PRICING_GROUPS == 0
-}
-
 /// 主単体法の最急辺 (steepest edge) 重み (Forrest & Goldfarb 1992)。
 ///
 /// 非基底列 `j` について `gamma[j] = ||B^-1 A_j||^2`。入る変数は Dantzig の
@@ -325,25 +308,6 @@ impl SteepestEdgeState {
         SteepestEdgeState { gamma }
     }
 
-    /// ピボット後の Forrest-Goldfarb 重み更新。
-    ///
-    /// 引数はすべてピボット前の基底に対する値: `rho` = `B^-1` の第 `r` 行、
-    /// `w` = `B^-T alpha`、`gamma_t_old` = 入る列の旧重み、`pivot = alpha[r]`。
-    /// ただし `t` の基底/非基底状態はピボット後のものを渡すこと。
-    fn update_after_pivot(&mut self, t: &Tableau, std: &StdForm, rho: &[f64], w: &[f64], gamma_t_old: f64, pivot: f64) {
-        // 列ごとに独立な更新 (並列化可能だが呼び出しコストの都合で逐次)。
-        for (j, gamma_j) in self.gamma.iter_mut().enumerate() {
-            // 基底列と固定列 (入る変数に選ばれない) は更新不要。
-            if t.nb_status[j].is_none() || std.lb[j] == std.ub[j] {
-                continue;
-            }
-            let col = t.column_sparse(j);
-            let pivot_sj: f64 = col.iter().map(|&(i, v)| v * rho[i]).sum(); // ピボット行の j 成分 (rho・A_j)
-            let tau_j: f64 = col.iter().map(|&(i, v)| v * w[i]).sum();
-            let beta_j = pivot_sj / pivot;
-            *gamma_j = (*gamma_j + beta_j * beta_j * (1.0 + gamma_t_old) - 2.0 * beta_j * tau_j).max(tunable!("ENOMOTO_T_STEEPEST_EDGE_FLOOR", STEEPEST_EDGE_FLOOR, f64));
-        }
-    }
 }
 
 /// 非基底変数がどの値に置かれているか。
@@ -356,7 +320,7 @@ enum NbStatus {
     /// 値 0 に置かれた自由列 (論文の状態 `Z`, 3.1 節)。`lb == -inf` かつ `ub == +inf` の
     /// 列に限り、`slope_intercept_dual` だけが作る (費用 0 の自由列のクラッシュ、cleanup の場合 (A))。
     /// 被約費用がちょうど 0 のとき双対実行可能で、どちら向きにも入れ、フリップはしない。
-    /// [`run_phase`] も引き継ぎで受け取りうるので、すべての match で扱う。
+    /// 主単体法のループ も引き継ぎで受け取りうるので、すべての match で扱う。
     Zero,
 }
 
@@ -770,7 +734,7 @@ impl<'a> Tableau<'a> {
         self.std.n_total - self.std.n_rows
     }
 
-    /// 制約行列の列 `j` を密ベクトルで返す (テスト用、実運用は [`Self::column_into`])。
+    /// 制約行列の列 `j` を密ベクトルで返す (テスト用)。
     #[cfg(test)]
     fn column(&self, j: usize) -> Vec<f64> {
         let m = self.std.n_rows;
@@ -780,6 +744,7 @@ impl<'a> Tableau<'a> {
     }
 
     /// 列 `j` を呼び出し側のバッファ `out` (長さ `n_rows`) に密形式で書き込む。
+    #[cfg(test)]
     fn column_into(&self, j: usize, out: &mut [f64]) {
         for v in out.iter_mut() {
             *v = 0.0;
@@ -1044,359 +1009,9 @@ fn try_refactorize_repair(std: &StdForm, t: &mut Tableau, prev: Option<&sparse_l
     Some(lu)
 }
 
-/// 有界変数主単体法の 1 段階 (第 1 段階または第 2 段階) を実行する。
+/// 差分更新版の第 2 段階主単体法 (`slope_intercept_dual` の仕上げ → 主単体法引き継ぎ専用)。
 ///
-/// - `phase1`: 真なら第 1 段階 (合成目的関数と修正比率テスト)、偽なら第 2 段階 (`std.c`)。
-/// - `lu`, `since_check`: Forrest-Tomlin 基底表現と周期検査のカウンタ。両段階で引き継ぐ。
-/// - `expand`: EXPAND の作業許容誤差とリセット周期。両段階で引き継ぐ。
-/// - `se`: 最急辺重み。`stall`: 停滞検出/Bland モード。
-///
-/// 戻り値は段階の結果の状態。途中の再分解で基底が数値的に特異になった場合は `None`
-/// を返し、このとき `t` の内容は信用できないので呼び出し側は読んではならない
-/// (唯一の呼び出し元である `slope_intercept_dual` の仕上げ引き継ぎは `NotSolved` を報告する)。
-/// 反復上限に達した場合は最善努力として `Optimal` を返す。
-fn run_phase(
-    std: &StdForm,
-    t: &mut Tableau,
-    phase1: bool,
-    lu: &mut sparse_lu::FtLu,
-    since_check: &mut usize,
-    expand: &mut ExpandState,
-    se: &mut SteepestEdgeState,
-    stall: &mut PrimalStallState,
-    mut dse: Option<&mut DseState>,
-) -> Option<Status> {
-    let m = std.n_rows;
-    // 双対単体法から引き継いだ DSE 重みの更新用の `tau` ([`run_phase2_incremental`] と同じ)
-    let mut dse_tau: Vec<f64> = vec![0.0; if dse.is_some() { m } else { 0 }];
-    // 部分価格付けの乱数種 (固定値を n_total で変化させる: 再現性のため)。
-    let pricing_seed = 0x2545_F491_4F6C_DD1D_u64 ^ (std.n_total as u64);
-    // Bland 規則へ切り替えるまでの停滞ピボット回数の上限。
-    let stall_limit = (PRIMAL_STALL_LIMIT_PER_ROW * m).max(PRIMAL_STALL_LIMIT_MIN);
-
-    /// 比率テストでブロックしうる行の候補。
-    struct Candidate {
-        /// 基底内の行位置。
-        row: usize,
-        /// 正確な上下限に達するステップ長。
-        exact: f64,
-        /// `expand.delta` だけ緩めた上下限に達するステップ長。
-        relaxed: f64,
-        /// ピボット要素の絶対値 `|alpha[row]|`。
-        pivot_abs: f64,
-        /// 上限側でブロックするか。
-        hits_upper: bool,
-    }
-
-    // 反復ごとの作業バッファ (ループ外で一度だけ確保する)。
-    let mut cost_buf = vec![0.0; m]; // 基底変数の費用 c_B
-    let mut y_buf = vec![0.0; m]; // 双対変数 y = B^-T c_B
-    let mut a_enter_buf = vec![0.0; m]; // 入る列 A_q (密)
-    let mut alpha_buf = vec![0.0; m]; // alpha = B^-1 A_q
-    let mut scratch_buf = vec![0.0; m];
-    let mut rho_buf = vec![0.0; m]; // B^-1 の第 r 行
-    let mut w_buf = vec![0.0; m]; // B^-T alpha
-    let mut candidates_buf: Vec<Candidate> = Vec::with_capacity(m);
-
-    // 比率テストでブロック行とみなす |alpha_i| の下限 (これ以下の行は無視)。
-    let ratio_pivot_tol = if env_str!("ENOMOTO_PRIMAL_RATIO_PIVOT_TOL_OLD").is_some() { TOL } else { tunable!("ENOMOTO_T_FT_MIN_PIVOT", FT_MIN_PIVOT, f64) };
-    let max_iters = max_iters_for(m, std.n_total);
-    for iter_idx in 0..max_iters {
-        crate::ticks::add(crate::ticks::LP, (2 * m) as u64);
-        crate::ticks::add(crate::ticks::LPIT, 1);
-        // 分枝限定法の LP の時刻・反復の上限 (`ExtControl`)。打ち切りは `None` (理由は `ext_stop` に記録される)
-        if slope_intercept_dual::ext_primal_stop(iter_idx) {
-            return None;
-        }
-        if iter_idx & 63 == 0 && crate::cancel::is_cancelled() {
-            return None; // 同時実行の相手が先に結論を出した
-        }
-        prof_phases::RUN_PHASE_ITERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let rhs = t.recompute_basics(lu);
-
-        // 再分解トリガ (1)(3): 周期的な残差検査と eta ファイル fill 検査。
-        *since_check += 1;
-        if *since_check >= FT_CHECK_INTERVAL {
-            *since_check = 0;
-            let bump_too_big = lu.fill_count() > tunable!("ENOMOTO_T_FT_BUMP_LIMIT_FACTOR", FT_BUMP_LIMIT_FACTOR, usize) * m.max(1);
-            let residual_too_big = !bump_too_big && t.basis_residual_norm(&rhs) > FT_RESIDUAL_TOL;
-            if bump_too_big || residual_too_big {
-                // 特異なら panic せず None を返す (関数文書参照)。
-                let Some(l) = try_refactorize(std, t, Some(&*lu)) else {
-                    if env_str!("ENOMOTO_DEBUG_PHASES").is_some() {
-                        eprintln!("run_phase None@residual iter={iter_idx} phase1={phase1} bump={bump_too_big} residual={residual_too_big}");
-                    }
-                    return None;
-                };
-                *lu = l;
-            }
-        }
-        // 再分解トリガ (4): 更新回数の上限。
-        if lu.update_count() > FT_MAX_UPDATES {
-            let Some(l) = try_refactorize(std, t, Some(&*lu)) else {
-                if env_str!("ENOMOTO_DEBUG_PHASES").is_some() {
-                    eprintln!("run_phase None@ft_max_updates iter={iter_idx} phase1={phase1}");
-                }
-                return None;
-            };
-            *lu = l;
-        }
-
-        // EXPAND (Gill et al. 1989 §4.2): 作業許容誤差を毎反復増やし、EXPAND_K 反復ごとに
-        // 非基底値を上下限に戻して新しい拡大系列を始める。
-        expand.delta += EXPAND_TAU;
-        expand.iters_since_reset += 1;
-        if expand.iters_since_reset >= EXPAND_K {
-            expand.iters_since_reset = 0;
-            expand.delta = EXPAND_DELTA_0;
-            t.expand_reset_nonbasics();
-        }
-
-        // ---- この反復の基底費用ベクトル ----
-        // 第 1 段階では、現在の作業許容誤差 `expand.delta` を超えて上下限を外れた
-        // 基底変数に -1/+1 を割り当てる ((7.1)-(7.2))。第 2 段階は c_B。
-        if phase1 {
-            for i in 0..m {
-                let var = t.basis[i];
-                let v = t.x[var];
-                cost_buf[i] = if v < std.lb[var] - expand.delta {
-                    -1.0
-                } else if v > std.ub[var] + expand.delta {
-                    1.0
-                } else {
-                    0.0
-                };
-            }
-        } else {
-            for i in 0..m {
-                cost_buf[i] = std.c[t.basis[i]];
-            }
-        }
-        let cost: &[f64] = &cost_buf;
-
-        if phase1 && cost.iter().all(|&c| c == 0.0) {
-            return Some(Status::Optimal); // 第 1 段階: 実行可能になった
-        }
-
-        // y = B^-T cost_B、被約費用 d_j = c_j - y・a_j
-        lu.solve_transpose_into(cost, &mut scratch_buf, &mut y_buf);
-        let y: &[f64] = &y_buf;
-
-        // 入る変数の選択: 最急辺規則 (d_j^2 / gamma_j の最大)。列数が
-        // PARTIAL_PRICING_THRESHOLD 以上なら部分価格付け (まず約 1/PARTIAL_PRICING_GROUPS の
-        // 標本だけを調べ、改善候補がなければ残りを調べる)。
-        // `price_one(j)` は列 j が候補なら `(j, スコア, 移動方向 ±1, d_j)` を返す。
-        let price_one = |j: usize| -> Option<(usize, f64, f64, f64)> {
-            let st = t.nb_status[j]?;
-            // 固定列は入る変数になり得ないので内積の前に除外する。
-            if std.lb[j] == std.ub[j] {
-                return None;
-            }
-            let cj = if phase1 { 0.0 } else { std.c[j] };
-            let dot = sparse_dot_dense(t.column_sparse(j), y);
-            let dj = cj - dot;
-
-            let (eligible, dir) = match st {
-                NbStatus::Lower => (dj < -TOL, 1.0),
-                NbStatus::Upper => (dj > TOL, -1.0),
-                // 値 0 の自由列: 目的を下げる向きに動かす (幅無限なのでフリップはない)。
-                NbStatus::Zero => (true, if dj < 0.0 { 1.0 } else { -1.0 }),
-            };
-            if eligible && dj.abs() > TOL {
-                let score = dj * dj / se.gamma[j].max(tunable!("ENOMOTO_T_STEEPEST_EDGE_FLOOR", STEEPEST_EDGE_FLOOR, f64));
-                Some((j, score, dir, dj))
-            } else {
-                None
-            }
-        };
-
-        // Bland モードでは、全列を走査して最小添字の候補を選ぶ (部分価格付けは使わない)。
-        let best = if stall.bland_mode {
-            (0..std.n_total).filter_map(price_one).min_by_key(|&(j, ..)| j)
-        } else if std.n_total >= tunable!("ENOMOTO_T_PARTIAL_PRICING_THRESHOLD", PARTIAL_PRICING_THRESHOLD, usize) {
-            let iter_u64 = iter_idx as u64;
-            let sample_best = (0..std.n_total)
-                .filter(|&j| partial_pricing_sampled(pricing_seed, iter_u64, j))
-                .filter_map(price_one)
-                .max_by(|a, b| a.1.total_cmp(&b.1));
-            sample_best.or_else(|| {
-                (0..std.n_total)
-                    .filter(|&j| !partial_pricing_sampled(pricing_seed, iter_u64, j))
-                    .filter_map(price_one)
-                    .max_by(|a, b| a.1.total_cmp(&b.1))
-            })
-        } else {
-            (0..std.n_total).filter_map(price_one).max_by(|a, b| a.1.total_cmp(&b.1))
-        };
-
-        let Some((enter, _best_score, best_dir, dj_enter)) = best else {
-            // 改善方向なし。
-            return Some(if phase1 { Status::Infeasible } else { Status::Optimal });
-        };
-
-        // alpha = B^-1 a_enter
-        t.column_into(enter, &mut a_enter_buf);
-        lu.solve_into(&a_enter_buf, &mut scratch_buf, &mut alpha_buf);
-        let a_enter: &[f64] = &a_enter_buf;
-        let alpha: &[f64] = &alpha_buf;
-
-        // ---- 2 パスの Harris/EXPAND 比率テスト (Gill, Murray, Saunders & Wright 1989, §3.2, §4) ----
-        // パス 1: `expand.delta` だけ外側に緩めた上下限に最初に達するステップ `alpha1` を求める。
-        // パス 2: 正確な上下限へのステップが `alpha1` (+ PRIMAL_HARRIS_TOL) 以内の行のうち
-        // ピボットの絶対値が最大の行を選ぶ。最終ステップは `EXPAND_TAU / |pivot|` > 0 で
-        // 下から抑える (これが巡回を防ぐ)。出る変数は最大 `expand.delta` だけ上下限を外れうるが、
-        // 後で `expand_reset_nonbasics` が戻す。
-        let self_width = std.ub[enter] - std.lb[enter]; // 入る変数自身の幅 (フリップまでの距離)
-        let init_alpha1 = if self_width.is_finite() { self_width } else { f64::INFINITY };
-
-        // 各行のブロック判定 (逐次実行)。
-        candidates_buf.clear();
-        for i in 0..m {
-            let rate = -best_dir * alpha[i]; // x_Bi のステップあたりの変化率 d(x_Bi)/d(theta)
-            // |alpha_i| が小さすぎる行は、出す基底がほぼ特異になるのでブロック行とみなさない
-            // (許す上下限違反は高々 theta * ratio_pivot_tol)。
-            // `ENOMOTO_PRIMAL_RATIO_PIVOT_TOL_OLD` で旧値 TOL に戻せる (A/B 比較用)。
-            if rate.abs() <= ratio_pivot_tol {
-                continue;
-            }
-            let var = t.basis[i];
-            let val = t.x[var];
-            let infeasible_low = phase1 && val < std.lb[var] - expand.delta; // 第 1 段階で下限違反
-            let infeasible_high = phase1 && val > std.ub[var] + expand.delta; // 第 1 段階で上限違反
-
-            // この行をブロックする上下限: 実行可能な行は進行方向の上下限。違反している行
-            // (第 1 段階のみ) は実行可能側へ戻る向きの上下限だけでブロックされ、違反を
-            // 深める向きはブロックしない (Gill et al. 1989 §7.1)。実行可能へ戻る行は緩め幅なし (relaxed == exact)。
-            // `active` = この行がブロックしうるか、`returning_to_feasibility` = 違反から戻る途中か。
-            let (bound, is_upper, active, returning_to_feasibility) = if rate < 0.0 {
-                if infeasible_high {
-                    (std.ub[var], true, true, true)
-                } else if infeasible_low {
-                    (std.lb[var], false, false, false)
-                } else {
-                    (std.lb[var], false, true, false)
-                }
-            } else if infeasible_low {
-                (std.lb[var], false, true, true)
-            } else if infeasible_high {
-                (std.ub[var], true, false, false)
-            } else {
-                (std.ub[var], true, true, false)
-            };
-
-            if !active || !bound.is_finite() {
-                continue;
-            }
-            let exact = (bound - val) / rate;
-            let relaxed = if returning_to_feasibility {
-                exact
-            } else {
-                let relaxed_bound = if is_upper { bound + expand.delta } else { bound - expand.delta };
-                (relaxed_bound - val) / rate
-            };
-
-            candidates_buf.push(Candidate { row: i, exact, relaxed, pivot_abs: alpha[i].abs(), hits_upper: is_upper });
-        }
-        let candidates: &[Candidate] = &candidates_buf;
-
-        let alpha1 = candidates.iter().map(|c| c.relaxed).fold(init_alpha1, f64::min);
-
-        // パス 2 の受け入れ窓は alpha1 + PRIMAL_HARRIS_TOL。通常はピボット絶対値最大の行、
-        // Bland モードでは基底変数の添字が最小の行を出す行とする。
-        let admitted = candidates.iter().filter(|c| c.exact <= alpha1 + tunable!("ENOMOTO_T_PRIMAL_HARRIS_TOL", PRIMAL_HARRIS_TOL, f64));
-        let leaving = if stall.bland_mode {
-            admitted.min_by_key(|c| t.basis[c.row])
-        } else {
-            admitted.max_by(|a, b| a.pivot_abs.total_cmp(&b.pivot_abs))
-        };
-        // 出る行 (None ならフリップ)、上限側か、その正確なステップ alpha2、ピボット絶対値。
-        let (leaving_row, leaving_hits_upper, alpha2, best_pivot_mag) = match leaving {
-            Some(c) if c.pivot_abs > 0.0 => (Some(c.row), c.hits_upper, c.exact, c.pivot_abs),
-            _ => (None, false, 0.0, 0.0),
-        };
-
-        // 実際のステップ長 (出る行があれば EXPAND の最小ステップで下から抑える)。
-        let theta = match leaving_row {
-            None => {
-                if !alpha1.is_finite() {
-                    return Some(Status::Unbounded);
-                }
-                alpha1
-            }
-            Some(_) => alpha2.max(EXPAND_TAU / best_pivot_mag),
-        };
-
-        // 停滞検出: このピボットの目的への寄与 theta * d_q が小さければ数える。
-        if (theta * dj_enter).abs() < STALL_PROGRESS_EPS {
-            stall.stall_count += 1;
-            if stall.stall_count > stall_limit {
-                stall.bland_mode = true;
-            }
-        } else {
-            stall.stall_count = 0;
-        }
-
-        // ステップを適用する。
-        for i in 0..m {
-            let var = t.basis[i];
-            t.x[var] -= best_dir * alpha[i] * theta;
-        }
-        t.x[enter] += best_dir * theta;
-
-        match leaving_row {
-            None => {
-                // 境界フリップ: 入る変数は反対側の上下限へ移り、非基底のまま。
-                let new_status = if best_dir > 0.0 { NbStatus::Upper } else { NbStatus::Lower };
-                t.nb_status[enter] = Some(new_status);
-                t.x[enter] = if best_dir > 0.0 { std.ub[enter] } else { std.lb[enter] };
-            }
-            Some(r) => {
-                // 最急辺重み更新に必要な rho = B^-1 の第 r 行と w = B^-T alpha を、
-                // 基底入れ替え前の LU で計算しておく。
-                lu.solve_transpose_unit(r, &mut scratch_buf, &mut rho_buf);
-                lu.solve_transpose_into(alpha, &mut scratch_buf, &mut w_buf);
-                let rho: &[f64] = &rho_buf;
-                let w: &[f64] = &w_buf;
-                let gamma_t_old = se.gamma[enter];
-                let pivot = alpha[r];
-                if let Some(dse) = dse.as_deref_mut() {
-                    lu.solve_into(rho, &mut scratch_buf, &mut dse_tau);
-                    dse.update_after_pivot(r, alpha, &dse_tau, rho);
-                }
-
-                let leaving_var = t.basis[r];
-                t.nb_status[leaving_var] = Some(if leaving_hits_upper { NbStatus::Upper } else { NbStatus::Lower });
-                // EXPAND では出る変数を上下限に丸めない (最大 expand.delta の違反を許し、
-                // 後で expand_reset_nonbasics が戻す)。
-                t.basis_pos[leaving_var] = None;
-                t.basis[r] = enter;
-                t.basis_pos[enter] = Some(r);
-                t.nb_status[enter] = None;
-
-                // 入れ替え後の全非基底列 (出た変数を含み、入った変数を除く) の重みを更新する。
-                se.update_after_pivot(t, std, rho, w, gamma_t_old, pivot);
-
-                // 再分解トリガ (2): FT 更新のピボットが小さすぎれば再分解する。
-                if !lu.try_update(r, a_enter, tunable!("ENOMOTO_T_FT_MIN_PIVOT", FT_MIN_PIVOT, f64)) {
-                    let Some(l) = try_refactorize(std, t, Some(&*lu)) else {
-                        if env_str!("ENOMOTO_DEBUG_PHASES").is_some() {
-                            eprintln!("run_phase None@ft_update iter={iter_idx} phase1={phase1} pivot={pivot}");
-                        }
-                        return None;
-                    };
-                    *lu = l;
-                }
-            }
-        }
-    }
-
-    Some(Status::Optimal) // 反復上限に到達 (最善努力)
-}
-
-/// 差分更新版の第 2 段階主単体法 (`slope_intercept_dual` の仕上げ → 主単体法引き継ぎ専用、
-/// 既定で有効、`ENOMOTO_HANDOFF_INCREMENTAL=0` で無効)。
-///
-/// [`run_phase`] が毎反復すべてを作り直すのに対し、`x_B` と被約費用 `d` を差分更新する:
+/// 毎反復すべてを作り直す前の形 (`run_phase`、2026-12-24 に部分価格付けごと消した。analysis/removeA_20261224) と違い、`x_B` と被約費用 `d` を差分更新する:
 ///
 /// - `x_B` は比率テストのステップで動かし、リフレッシュ時点でだけ作り直す。
 /// - `d` はピボット行から更新する: `rho = B^-T e_r`, `alpha_r = rho^T A` (rho の非零行に
@@ -1407,7 +1022,7 @@ fn run_phase(
 /// リフレッシュ (`recompute_basics` と残差/fill 検査による再分解、`c_B` の BTRAN による `d` の
 /// 作り直し) は、最初の反復、EXPAND リセット時、再分解後、そして「入る候補なし」(Optimal)
 /// または「ブロック行なし」(Unbounded) を確定する前に行う (差分値は提案のみ、確定は新しい値で)。
-/// 戻り値の意味は [`run_phase`] と同じ。
+/// 戻り値は終わりの状態 (最適・非有界)。基底が特異で続けられなければ `None`。
 /// `dse`: 双対単体法から引き継いだ DSE 重み (あれば)。ピボットごとに更新し (`tau = B^-1 rho` の FTRAN 1 回)、
 /// 次の双対単体法の warm start に渡せるようにする (HiGHS の主単体法も双対の重みを保つ)。特異な基底の修復をしたら
 /// 基底と合わなくなるので未知 (`NaN`) にする。
@@ -1449,7 +1064,7 @@ fn run_phase2_incremental(std: &StdForm, t: &mut Tableau, lu: &mut sparse_lu::Ft
     let mut touched = vec![false; n]; // pivot_row/w_row に書き込んだ列の印
     let mut touched_cols: Vec<usize> = Vec::new(); // 書き込んだ列の一覧 (後でゼロに戻す)
 
-    /// 比率テストでブロックしうる行の候補 ([`run_phase`] と同じ)。
+    /// 比率テストでブロックしうる行の候補 (主単体法のループ と同じ)。
     struct Candidate {
         /// 基底内の行位置。
         row: usize,
@@ -1829,7 +1444,7 @@ fn run_phase2_incremental(std: &StdForm, t: &mut Tableau, lu: &mut sparse_lu::Ft
         }
     }
 
-    Some(Status::Optimal) // 反復上限に到達 (最善努力、`run_phase` と同じ)
+    Some(Status::Optimal) // 反復上限に到達 (最善努力)
 }
 
 /// `std` の構造変数を連結成分に分ける (同じ行に構造変数として現れる 2 変数を連結とみなす)。
@@ -2534,7 +2149,7 @@ impl InfeasibleRows {
 /// `slope_intercept_dual` の診断出力が読むプロセス全体のカウンタ。
 mod prof_phases {
     use std::sync::atomic::AtomicUsize;
-    /// 主単体法ループ ([`super::run_phase`] 等) の累計反復数 (プロセス全体)。
+    /// 主単体法ループ ([`super::run_phase2_incremental`] 等) の累計反復数 (プロセス全体)。
     /// `ENOMOTO_DEBUG_EXT_ITERS` の診断が前後差で読む。
     pub(crate) static RUN_PHASE_ITERS: AtomicUsize = AtomicUsize::new(0);
 }
@@ -3629,62 +3244,6 @@ mod tests {
         let ipm_obj = ipm_res.objective.unwrap();
 
         assert!((obj_val - ipm_obj).abs() < 1e-4, "simplex_obj={obj_val} ipm_obj={ipm_obj} x={x:?}");
-    }
-
-    /// `SteepestEdgeState::update_after_pivot` の差分更新が、ピボット後の基底を新たに分解して
-    /// 直接計算した `||B_new^-1 A_j||^2` と一致することを確認する (手で追える非退化ピボット 1 回)。
-    #[test]
-    fn steepest_edge_weights_match_brute_force_recompute() {
-        let vars = vec![var(0.0, 10.0), var(0.0, 10.0), var(0.0, 10.0)];
-        let obj = Objective { expr: expr(&[(0, 1.0), (1, 1.0), (2, 1.0)]), sense: Sense::Maximize };
-        let cons = vec![
-            row(&[(0, 1.0), (1, 1.0), (2, 1.0)], RowSense::Le, 10.0),
-            row(&[(0, 1.0), (1, -1.0), (2, 2.0)], RowSense::Le, 8.0),
-        ];
-        let std = build_std_form(&vars, &obj, &cons);
-        let mut t = Tableau::new(&std);
-        let lu = refactorize(&std, &t, None);
-        t.recompute_basics(&lu);
-        let mut se = SteepestEdgeState::new(&std);
-
-        let enter = 0usize; // x0 が入る
-        let a_enter = t.column(enter);
-        let alpha = lu.solve(&a_enter);
-        let r = 1usize; // 行 1 (s1) が theta=8 で先にブロックする
-
-        let mut e_r = vec![0.0; std.n_rows];
-        e_r[r] = 1.0;
-        let rho = lu.solve_transpose(&e_r);
-        let w = lu.solve_transpose(&alpha);
-        let gamma_t_old = se.gamma[enter];
-        let pivot = alpha[r];
-
-        // run_phase と同じ手順でピボットを適用する (s1 は下限 0 で出る)。
-        let leaving_var = t.basis[r];
-        t.nb_status[leaving_var] = Some(NbStatus::Lower);
-        t.basis_pos[leaving_var] = None;
-        t.basis[r] = enter;
-        t.basis_pos[enter] = Some(r);
-        t.nb_status[enter] = None;
-
-        se.update_after_pivot(&t, &std, &rho, &w, gamma_t_old, pivot);
-
-        // 新しい基底を分解し直し、全非基底列で ||B_new^-1 A_j||^2 を直接計算して比較する。
-        let fresh_lu = refactorize(&std, &t, None);
-        for j in 0..std.n_total {
-            if t.nb_status[j].is_none() {
-                continue;
-            }
-            let col = t.column(j);
-            let brute = fresh_lu.solve(&col);
-            let brute_norm_sq: f64 = brute.iter().map(|v| v * v).sum();
-            assert!(
-                (se.gamma[j] - brute_norm_sq).abs() < 1e-6 * brute_norm_sq.max(1.0),
-                "j={j} incremental={} brute_force={}",
-                se.gamma[j],
-                brute_norm_sq
-            );
-        }
     }
 
     /// lp1 と同じ LP。双対クラッシュが x=y=10 (主実行不能・双対実行可能) から始まる本物の双対ピボット。

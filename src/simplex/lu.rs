@@ -29,7 +29,7 @@ use std::collections::BinaryHeap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 use crate::mip::dyncount_lp as dcl;
-use crate::params::lu::{BORDER_MAX_COUNT, BORDER_MAX_FRACTION, BTRAN_HYPER_FRACTION, BTRAN_L_SCATTER_FRACTION, BUCKET_POOL_MAX, DENSE_COL_FRACTION, DENSE_ETA_FRACTION, DENSE_INPUT_FRACTION, DENSE_RHS_FRACTION, DENSE_BLOCK_TICK_FRACTION, DENSE_SWITCH_AUTO_FRACTION, DENSE_SWITCH_AUTO_LU_PER_ROW, DENSE_SWITCH_AUTO_MIN_M, DENSE_SWITCH_CHECK_INTERVAL, DENSE_SWITCH_FRACTION, DENSE_SWITCH_MIN_ROWS, DENSITY_AVERAGE_MULTIPLIER, EXPECTED_DENSE_FRACTION, KERNEL_LINEAR_SCAN_MAX, KERNEL_MIN_RUN_CAP, KERNEL_RESERVE_EXTRA, KERNEL_RESERVE_MULT, PIVOT_ROW_SEARCH_MAX_DEGREE, PIVOT_SEARCH_LIMIT, PIVOT_THRESHOLD_FACTOR, PIVOT_THRESHOLD_MAX, PIVOT_THRESHOLD_MIN, R_SPARSE_MIN_ETAS, REBUILD_FILL_LIMIT, SPARSE_PATH_MIN_M, REBUILD_MIN_PIVOT, REUSE_BACKOFF_SHIFT_CAP, REUSE_MAX_BACKOFF, STABILITY, TAU_GP_FRACTION, TICK_BUILD_FLOP_COEF, TICK_BUILD_LU_COEF, TICK_BUILD_M_COEF, TICK_SOLVE_NNZ_COEF, TINY_DROP, U_HYPER_ABORT_FRACTION, PARTIAL_TAU_COST_EMA, PARTIAL_TAU_PROBE, PARTIAL_TAU_PROBE_MAX};
+use crate::params::lu::{BORDER_MAX_COUNT, BORDER_MAX_FRACTION, BTRAN_HYPER_FRACTION, BTRAN_L_SCATTER_FRACTION, BUCKET_POOL_MAX, DENSE_COL_FRACTION, DENSE_ETA_FRACTION, DENSE_INPUT_FRACTION, DENSE_RHS_FRACTION, DENSE_SWITCH_AUTO_FRACTION, DENSE_SWITCH_AUTO_LU_PER_ROW, DENSE_SWITCH_AUTO_MIN_M, DENSE_SWITCH_CHECK_INTERVAL, DENSE_SWITCH_FRACTION, DENSE_SWITCH_MIN_ROWS, DENSITY_AVERAGE_MULTIPLIER, EXPECTED_DENSE_FRACTION, KERNEL_LINEAR_SCAN_MAX, KERNEL_MIN_RUN_CAP, KERNEL_RESERVE_EXTRA, KERNEL_RESERVE_MULT, PIVOT_ROW_SEARCH_MAX_DEGREE, PIVOT_SEARCH_LIMIT, PIVOT_THRESHOLD_FACTOR, PIVOT_THRESHOLD_MAX, PIVOT_THRESHOLD_MIN, R_SPARSE_MIN_ETAS, REBUILD_FILL_LIMIT, SPARSE_PATH_MIN_M, REBUILD_MIN_PIVOT, REUSE_BACKOFF_SHIFT_CAP, REUSE_MAX_BACKOFF, STABILITY, TAU_GP_FRACTION, TICK_SOLVE_NNZ_COEF, TINY_DROP, U_HYPER_ABORT_FRACTION};
 
 /// `L` の列 (および行優先ミラー) の圧縮格納 (密行列の分解の調査 #3)。添字 `u32` と値 `f64` を
 /// 別配列に持つ (1 要素 12 B。旧 [`CscMat`] は `(usize, f64)` の 16 B)。FTRAN/BTRAN の `L` 段は
@@ -4494,75 +4494,14 @@ pub struct FtranTrack {
     tau_partial: bool,
     /// 部分 `tau` の作業領域 (`(u_seq 位置, スロット, 値)`)。
     owners_tmp: Vec<(usize, usize, f64)>,
-    /// 作業 #10 (B): 部分 `tau` の手間の移動平均 (未計測なら `None`)。
-    pt_cost_partial: Option<f64>,
-    /// 作業 #10 (B): 通常の `tau` の `U` 段 (と置換) の手間の移動平均 (未計測なら `None`)。
-    pt_cost_full: Option<f64>,
-    /// 作業 #10 (B): 前回の測り直しからの選択回数。
-    pt_since_probe: u32,
-    /// 作業 #10 (B): 手間で選ぶか (`ENOMOTO_T_PARTIAL_TAU_ADAPTIVE`、0 = 旧版の常に部分 `tau`)、移動平均の重み、測り直しの間隔。
-    pt_adaptive: bool,
-    pt_ema: f64,
-    pt_probe: u32,
-    /// 作業 #10 (B): 現在の測り直しの間隔と、直近の選択。
-    pt_interval: u32,
-    pt_last_pick: bool,
-    /// 作業 #10 (B): 部分 `tau` が安い間も通常の `tau` を試して測り直すか (`ENOMOTO_T_PARTIAL_TAU_PROBE_FULL`、既定 0)。
-    pt_probe_full: bool,
 }
 
 impl FtranTrack {
     /// 全記録が無効な状態で作る。
     pub fn new() -> Self {
         Self {
-            // 既定 0 (取り下げ): 経路が変わり、irish-electricity (旧前処理、作業 #5 の試験) が特異基底の解き直しに入って
-            // 1800 s で終わらなくなった (ken-13 -26%、ken-18 -37% は `=1` で再現できる)。
-            pt_adaptive: tunable!("ENOMOTO_T_PARTIAL_TAU_ADAPTIVE", 0u8, u8) != 0,
-            pt_ema: tunable!("ENOMOTO_T_PARTIAL_TAU_COST_EMA", PARTIAL_TAU_COST_EMA, f64),
-            pt_probe: tunable!("ENOMOTO_T_PARTIAL_TAU_PROBE", PARTIAL_TAU_PROBE, u32),
-            pt_probe_full: tunable!("ENOMOTO_T_PARTIAL_TAU_PROBE_FULL", 0u8, u8) != 0,
             ..Self::default()
         }
-    }
-
-    /// 作業 #10 (B): この反復の `tau` を部分 `tau` で求めるか。手間の移動平均が小さいほうを選び、
-    /// `pt_probe` 回ごとにもう一方を選んで測り直す。部分 `tau` が未計測なら部分 `tau` (旧版と同じ出だし)、
-    /// 通常の `tau` が未計測なら通常の `tau` を選ぶ。
-    fn pt_choose_partial(&mut self) -> bool {
-        if !self.pt_adaptive {
-            return true;
-        }
-        let (Some(p), Some(f)) = (self.pt_cost_partial, self.pt_cost_full) else {
-            // 未計測なら部分 `tau` (旧版と同じ)。`pt_probe_full` なら通常の `tau` を 1 回試して測る。
-            return self.pt_cost_partial.is_none() || !self.pt_probe_full;
-        };
-        let pick = p <= f;
-        // 部分 `tau` が安い間は (`pt_probe_full` でなければ) 通常の `tau` を試さない: 通常の `tau` の手間は部分 `tau` を
-        // 選べない反復で測れるので、部分 `tau` が安い問題 (stormG2_1000・pds-100 など) の経路は旧版とほぼ同じに保つ
-        // (tick の数え方が違うので、通常の `tau` を試すと再分解の時期が変わる)。
-        if pick && !self.pt_probe_full {
-            return true;
-        }
-        // 測り直しの間隔: 選択が前回の測り直しの時と同じなら倍に (上限 `PARTIAL_TAU_PROBE_MAX`)、変わったら初期値に戻す。
-        if pick != self.pt_last_pick {
-            self.pt_last_pick = pick;
-            self.pt_interval = self.pt_probe;
-        }
-        self.pt_since_probe += 1;
-        if self.pt_probe > 0 && self.pt_since_probe >= self.pt_interval.max(self.pt_probe) {
-            self.pt_since_probe = 0;
-            self.pt_interval = (self.pt_interval.max(self.pt_probe) * 2).min(PARTIAL_TAU_PROBE_MAX);
-            return !pick;
-        }
-        pick
-    }
-
-    /// 作業 #10 (B): 手間の移動平均を更新する。
-    fn pt_record(slot: &mut Option<f64>, w: f64, cost: f64) {
-        *slot = Some(match *slot {
-            Some(old) => old + w * (cost - old),
-            None => cost,
-        });
     }
 
     /// 直前の融合 FTRAN が `tau` を部分的に求めたか ([`Self::partial_tau`])。
@@ -5166,9 +5105,6 @@ pub struct FtLu {
     /// `m` と `L`/`U` の非対角非ゼロ数から 1 回だけ計算する。`CLOCK` トリガは
     /// `tick` が `FACTOR * build_tick` に達したら再分解する。
     build_tick: u64,
-    /// 試作 `ENOMOTO_LU_REFAC_BAL=t`: 分解 1 回の実際の秒 ([`super::basis_kernel::factorize_basis`] が測る) と分解し終えた時刻。
-    build_secs: f64,
-    built_at: std::time::Instant,
     /// [`btran_l_scatter_gate`] の値 (再分解ごとに 1 回取得)。
     btran_l_scatter: f64,
     /// [`u_zero_skip_enabled`] の値 (再分解ごとに 1 回取得、[`Self::u_solve_into`] 参照)。
@@ -5227,41 +5163,15 @@ impl FtLu {
         // `u_countX` と同じく非対角だけを数える)。
         let u_off: u64 = base.u_row.iter().map(|v| v.len().saturating_sub(1) as u64).sum();
         LU_BUILDS.with(|c| c.set(c.get() + 1));
-        let mut build_tick = tunable!("ENOMOTO_T_TICK_BUILD_M_COEF", TICK_BUILD_M_COEF, u64) * m as u64 + tunable!("ENOMOTO_T_TICK_BUILD_LU_COEF", TICK_BUILD_LU_COEF, u64) * (l_nnz + u_off);
-        if s0 < m {
-            // 密行列の分解 #7: 密ブロック (k x k) の分解は稠密 LU で疎な消去より桁違いに安いので、構築 tick の
-            // ブロック分 (k^2 要素) を `DENSE_BLOCK_TICK_FRACTION` 倍に数える (再分解を早めて eta の蓄積を抑える)。
-            let frac = tunable!("ENOMOTO_T_DENSE_BLOCK_TICK_FRACTION", DENSE_BLOCK_TICK_FRACTION, f64);
-            let k = (m - s0) as f64;
-            let block = (k * k).min((l_nnz + u_off) as f64);
-            let cut = ((1.0 - frac.clamp(0.0, 1.0)) * block) as u64 * tunable!("ENOMOTO_T_TICK_BUILD_LU_COEF", TICK_BUILD_LU_COEF, u64);
-            build_tick = build_tick.saturating_sub(cut);
-        }
-        // S16 (既定 off): 消去の積和回数 `Σ_s |L 列 s| · |U 行 s の非対角|`
-        // (完成した因子から復元した古典的 LU 演算数) を構築 tick に加える。
-        let flop_coef = tunable!("ENOMOTO_T_TICK_BUILD_FLOP_COEF", TICK_BUILD_FLOP_COEF, u64);
-        if flop_coef > 0 {
-            let flops: u64 = (0..m).map(|s| base.l_col.seg(s).len() as u64 * owner_count[s] as u64).sum();
-            build_tick += flop_coef * flops;
-        }
-        // `ENOMOTO_LU_REFAC_BAL` (2026-11-27 から既定 `k`) ([`super::basis_kernel`] の `refac_bal_due`): 構築の手間を見積りの係数でなく演算の数で数える
-        // (行の走査 m + 因子の非零 + 消去の積和 Σ_s |L 列 s| · |U 行 s|。密なブロックも割り引かない)
-        // `kr`: ticks の時計 ([`crate::ticks`] の LU) には既定の見積りを入れ、再分解の判定だけ下の数え方にする
-        let est_tick = build_tick;
-        if super::basis_kernel::refac_bal_on() || lu_cal_on() {
-            let flops: u64 = (0..m).map(|s| base.l_col.seg(s).len() as u64 * owner_count[s] as u64).sum();
-            if lu_cal_on() {
-                LU_CAL.with(|c| c.set([m as u64, l_nnz + u_off, flops, build_tick]));
-            }
-            if super::basis_kernel::refac_bal_ticks() {
-                // `k`: 実際の秒に合わせて較正した数え方 (密なブロックも割り引かない)。ticks の時計 ([`crate::ticks`] の LU) にもこの値が入る
-                use crate::params::lu::{CAL_BUILD_FLOP_COEF, CAL_BUILD_LU_COEF, CAL_BUILD_M_COEF};
-                build_tick = tunable!("ENOMOTO_T_CAL_BUILD_M_COEF", CAL_BUILD_M_COEF, u64) * m as u64
-                    + tunable!("ENOMOTO_T_CAL_BUILD_LU_COEF", CAL_BUILD_LU_COEF, u64) * (l_nnz + u_off)
-                    + tunable!("ENOMOTO_T_CAL_BUILD_FLOP_COEF", CAL_BUILD_FLOP_COEF, u64) * flops;
-            } else if super::basis_kernel::refac_bal_on() {
-                build_tick = m as u64 + l_nnz + u_off + flops;
-            }
+        // 構築の手間は、実際の秒に合わせて較正した演算の数で数える (行の走査 m + 因子の非零 + 消去の積和 Σ_s |L 列 s| · |U 行 s|。密な
+        // ブロックも割り引かない)。再分解の釣り合い ([`super::basis_kernel`] の `refac_bal_due`) と ticks の時計 ([`crate::ticks`] の LU) に使う
+        let flops: u64 = (0..m).map(|s| base.l_col.seg(s).len() as u64 * owner_count[s] as u64).sum();
+        use crate::params::lu::{CAL_BUILD_FLOP_COEF, CAL_BUILD_LU_COEF, CAL_BUILD_M_COEF};
+        let build_tick = tunable!("ENOMOTO_T_CAL_BUILD_M_COEF", CAL_BUILD_M_COEF, u64) * m as u64
+            + tunable!("ENOMOTO_T_CAL_BUILD_LU_COEF", CAL_BUILD_LU_COEF, u64) * (l_nnz + u_off)
+            + tunable!("ENOMOTO_T_CAL_BUILD_FLOP_COEF", CAL_BUILD_FLOP_COEF, u64) * flops;
+        if lu_cal_on() {
+            LU_CAL.with(|c| c.set([m as u64, l_nnz + u_off, flops, build_tick]));
         }
         // fill 基準は対角も含めた全格納要素数 (`factorize_reusing_order` の数え方と一致)。
         let fill_baseline = (l_nnz + u_off) as usize + m;
@@ -5366,15 +5276,12 @@ impl FtLu {
             fill,
             tick: TickCell::new({
                 // 手間の単位 ([`crate::ticks`]): 分解の構築の手間
-                let bt = if super::basis_kernel::refac_bal_ticks_est() { est_tick } else { build_tick };
-                crate::ticks::add(crate::ticks::LU, bt);
+                crate::ticks::add(crate::ticks::LU, build_tick);
                 // LCG の間の組み立ては別にも数える (LCG の葉の LP の分解し直し、[`crate::ticks::LX_LUB`])
-                crate::ticks::lcg_count(crate::ticks::LX_LUB, bt);
+                crate::ticks::lcg_count(crate::ticks::LX_LUB, build_tick);
                 0
             }),
             build_tick,
-            build_secs: 0.0,
-            built_at: std::time::Instant::now(),
             fill_baseline,
             lu_nnz: fill_baseline,
             reuse_fail_streak: 0,
@@ -5476,22 +5383,6 @@ impl FtLu {
     /// この分解自体の構築コスト ([`Self::synth_tick`] と同じ単位)。
     pub fn build_tick(&self) -> u64 {
         self.build_tick
-    }
-
-    /// 試作 `ENOMOTO_LU_REFAC_BAL=t`: 分解 1 回の秒を記録し、経過の起点をいまにする。
-    pub fn set_build_secs(&mut self, secs: f64) {
-        self.build_secs = secs;
-        self.built_at = std::time::Instant::now();
-    }
-
-    /// 試作 `ENOMOTO_LU_REFAC_BAL=t`: 分解 1 回の秒。
-    pub fn build_secs(&self) -> f64 {
-        self.build_secs
-    }
-
-    /// 試作 `ENOMOTO_LU_REFAC_BAL=t`: 分解し終えてからの経過 (ナノ秒)。
-    pub fn secs_since_build_ns(&self) -> u64 {
-        self.built_at.elapsed().as_nanos() as u64
     }
 
     /// 求解段の非ゼロ数 `n` を tick に加える (係数 [`TICK_SOLVE_NNZ_COEF`])。
@@ -7238,26 +7129,16 @@ impl FtLu {
         self.add_tick_m(2 * m);
         let a_u = self.try_u_hyper(scratch_a, gp_a.as_deref_mut());
         // 策12: 要求があり `a` が超疎に解けたら、`tau` は `a` の非ゼロのスロットでだけ求める。
-        // 作業 #10 (B): 部分 `tau` と通常の `tau` の手間 (決定的な作業量) の移動平均を比べて安いほうを選ぶ
-        // (`FtranTrack::pt_choose_partial`)。部分 `tau` の閉包は値によらず依存する `U` 行を全部たどるので、
-        // `tau` が疎な問題 (ken-13: 1.5%) では通常の超疎 `U` 段のほうが安く、密な問題では部分 `tau` が安い。
         let partial_eligible = matches!((a_u, gp_a.as_deref(), gp_b.as_deref(), track.as_deref()), (UHyper::Hyper, Some(_), Some(gb), Some(t)) if t.partial_tau && self.u_hyper_ok(gb));
         let mut b_partial = false;
         if partial_eligible {
             let (ga, gb, t) = (gp_a.as_deref().unwrap(), gp_b.as_deref_mut().unwrap(), track.as_deref_mut().unwrap());
-            if t.pt_choose_partial() {
-                let mut work = 0u64;
-                b_partial = self.u_solve_partial(scratch_b, scratch_a, &ga.u_list, gb, &mut t.owners_tmp, &mut work);
-                let w = t.pt_ema;
-                FtranTrack::pt_record(&mut t.pt_cost_partial, w, work as f64);
-            }
+            let mut work = 0u64;
+            b_partial = self.u_solve_partial(scratch_b, scratch_a, &ga.u_list, gb, &mut t.owners_tmp, &mut work);
         }
-        let tick_b0 = self.tick.get();
         let b_u = if b_partial { UHyper::Hyper } else { self.try_u_hyper(scratch_b, gp_b.as_deref_mut()) };
         // 融合走査に含めるか (超疎段を試さなかったベクトルだけ)
         let (a_scan, b_scan) = (a_u == UHyper::NotTried, b_u == UHyper::NotTried);
-        // 作業 #10 (B): 全走査での `tau` 側の eta の非ゼロ数 (手間の計測用)。
-        let mut b_scan_work = 0usize;
         if a_scan || b_scan {
             // 手間はループの中で局所にためて、抜けた直後に 1 回足す (原子的な足し算・スレッド局所の参照を毎回しない。合計は同じ)
             let mut tk_batch = 0u64;
@@ -7272,29 +7153,11 @@ impl FtLu {
                 if b_scan && scratch_b[p] != 0.0 && !u_drop(&mut scratch_b[p], tin) {
                     scratch_b[p] /= self.u_seq.pivot[eta.k];
                     let xp = scratch_b[p];
-                    let nz = self.u_seq.nnz(eta.k);
-                    b_scan_work += nz;
-                    tk_batch += nz as u64;
+                    tk_batch += self.u_seq.nnz(eta.k) as u64;
                     self.u_seq.axpy(eta.k, -xp, scratch_b);
                 }
             }
             self.add_tick(tk_batch);
-        }
-        // 通常の `tau` の手間は、部分 `tau` を選べない反復 (入る列が超疎に解けない・フリップ結果の併合がある) でも測る。
-        if !b_partial && track.as_deref().is_some_and(|t| t.pt_adaptive) {
-            // 通常の `tau` の手間: 超疎なら触れた eta の非ゼロ数 + ヒープの比較 (一覧長 × log2)、
-            // 全走査 (超疎を諦めた場合を含む) なら `U` のヘッダ走査と置換の `2m` を加える。
-            let cost = match b_u {
-                UHyper::Hyper => {
-                    let n = gp_b.as_deref().map_or(0, |g| g.u_list.len());
-                    (self.tick.get() - tick_b0) as f64 / TICK_SOLVE_NNZ_COEF as f64 + (n * ceil_log2(n)) as f64
-                }
-                UHyper::Full => (self.tick.get() - tick_b0) as f64 / TICK_SOLVE_NNZ_COEF as f64 + 2.0 * m as f64,
-                UHyper::NotTried => b_scan_work as f64 + 2.0 * m as f64,
-            };
-            let t = track.as_deref_mut().unwrap();
-            let w = t.pt_ema;
-            FtranTrack::pt_record(&mut t.pt_cost_full, w, cost);
         }
         // シングルトンの除算は `permute_out` が行う (`single_piv` 参照)。
         let a_list = if a_u == UHyper::Hyper { gp_a.as_deref().map(|g| g.u_list.as_slice()) } else { None };
