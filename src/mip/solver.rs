@@ -38759,7 +38759,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let mut cand: Vec<u32> = Vec::new();
         let mut ok = true;
-        for _ in 0..passes {
+        for pass in 0..passes {
+            crate::noconst::see_pass(pass);
             let diag_t = diag_cutprop().then(std::time::Instant::now);
             self.cpp_apply_changes();
             if let Some(t) = diag_t {
@@ -48119,6 +48120,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let cb: Vec<u64> = super::domain::CUT_BUDGET.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
                 eprintln!("MIP: lit explain budget (all threads): resolved {}, analyses cut by the budget {}, arena rows {}, per analysis (0,1,2,3-4,5-8,9-16,17-32,33-64,65-) {:?}", cb[0], cb[1], self.cut_arena.len(), self.lx_hist);
             }
+            crate::noconst::report();
             let cf: Vec<u64> = super::domain::CONFLICT_FAIL.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
             eprintln!("MIP: conflict analysis failures (all calls): no decision {}, too long midway {}, reason row lacks column {}, empty {}, too long at the end {} (total length {}), max length {}", cf[0], cf[1], cf[2], cf[3], cf[4], cf[5], self.conflict_max_len());
             if super::domain::conflict_lev_diag() {
