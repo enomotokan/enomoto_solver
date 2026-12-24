@@ -6995,12 +6995,10 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         let mut rho_list_len: Option<usize> = None;
         // square41 報告の策3: 前反復の PRICE 要素数が `price_dense_ratio · n_total` を超えたら密結果モード
         // (`rho` が密で、ほぼ全列に触れる)。PRICE の各要素での初到達判定 (`a_p` の読みに依存する分岐) と
-        // `touched_cols` への積み込みをやめ、加算後に `a_p` を 1 回順に走査して「触れた」列 (`a_p` のビットが
-        // `+0.0` でない列) を列番号の昇順で一覧にする。`a_p` の値と触れた列の集合は同じで、
+        // `touched_cols` への積み込みをやめ、加算後に `a_p` を 1 回順に走査して「触れた」列を列番号の昇順で一覧にする
+        // ([`price_dense_collect`]、analysis/memlp_20261224 の 7 節)。`a_p` の値と触れた列の集合は同じで、
         // 一覧の順序は後段 (chuzc1 の候補は `(ratio, j)` の全順序で並べる、`d` 更新は列ごとに独立) に
-        // 影響しないのでビット一致。加算の結果がちょうど 0 になった列は `-0.0` を置いて「触れた」印を残す
-        // (`-0.0 + x` は `+0.0 + x` と同じ値。`-0.0` を読むのは chuzc1 (`|alpha_j| <= TOL` で落ちる) と
-        // `d` 更新 (`+ 0.0` で戻す) だけ)。このモードでは `touched` は立てない (消去で `false` を書くのは無害)。
+        // 影響しないのでビット一致。このモードでは `touched` は立てない (消去で `false` を書くのは無害)。
         let price_dense_now = BIG && !price_by_col_now && price_dense_ratio > 0.0 && last_price_entries as f64 > price_dense_ratio * n_total as f64;
         if BIG && !price_by_col_now && price_dense_ratio > 0.0 {
             lc.gate(dcl::PDENSE, last_price_entries as f64, price_dense_ratio * n_total as f64);
@@ -7011,6 +7009,9 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         timed!(profile_phases, prof_phases::PRICE, {
             // この反復で PRICE した(非ゼロの)行数。
             let mut n_priced = 0usize;
+            if price_dense_now {
+                a_p.fill(-0.0);
+            }
             // 1 行分の PRICE。両ループに展開するためクロージャではなくマクロにしている。
             macro_rules! price_row {
                 ($i:expr) => {{
@@ -7065,11 +7066,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             }
             last_rho_nnz = n_priced;
             if price_dense_now {
-                for (j, v) in a_p.iter().enumerate() {
-                    if v.to_bits() != 0 {
-                        touched_cols.push(j);
-                    }
-                }
+                price_dense_collect(&mut a_p, &mut touched_cols);
             }
         });
         last_price_entries = n_entries;
@@ -8881,13 +8878,11 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         timed!(profile_phases, prof_phases::DUAL_UPDATE, {
             // 更新と `a_p` のクリアを 1 パスで行う。
             if BIG {
-                // 策3 の密結果モードで打ち消しに置いた `-0.0` は `+ 0.0` で `+0.0` に戻す (従来と同じ `d` の
-                // ビット。通常の PRICE では `a_p` は `-0.0` にならないので恒等)。
                 if prefetch_on {
                     dual_update_prefetch(&touched_cols, &mut d, &mut a_p, &mut touched, theta_d, prefetch_dist);
                 } else {
                     for &j in &touched_cols {
-                        d[j] -= theta_d * (a_p[j] + 0.0);
+                        d[j] -= theta_d * a_p[j];
                         a_p[j] = 0.0;
                         touched[j] = false;
                     }
@@ -10692,13 +10687,48 @@ fn dual_update_prefetch(tc: &[usize], d: &mut [f64], a_p: &mut [f64], touched: &
             prefetch_read(a_p.as_ptr().wrapping_add(jn));
         }
         let j = tc[idx];
-        d[j] -= theta_d * (a_p[j] + 0.0);
+        d[j] -= theta_d * a_p[j];
         a_p[j] = 0.0;
         touched[j] = false;
     }
 }
 
 /// 列数の多い問題用 (`prefetch_on`): `dist` 要素先の列の `a_p`・`touched` を先読みしながら行う
+#[cfg(test)]
+mod price_dense_tests {
+    use super::*;
+
+    /// 密結果モードの `a_p` のビットと触れた列の集合が、初到達を見る形と同じで、並びが列番号の昇順か (打ち消しの 0 を含む)
+    #[test]
+    fn dense_result_matches_first_touch() {
+        let mut s = 12345u64;
+        let mut rnd = |n: u64| {
+            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (s >> 33) % n
+        };
+        for _ in 0..300 {
+            let n = 1 + rnd(40) as usize;
+            let rows: Vec<(f64, Vec<u32>, Vec<f64>)> = (0..1 + rnd(12))
+                .map(|_| {
+                    let cols: Vec<u32> = (0..n as u32).filter(|_| rnd(3) == 0).collect();
+                    let vals = cols.iter().map(|_| [1.0, -1.0, 2.0, -0.5, 0.1][rnd(5) as usize]).collect();
+                    ([1.0, -1.0, 0.5, 0.3][rnd(4) as usize], cols, vals)
+                })
+                .collect();
+            let (mut a, mut touched, mut list) = (vec![0.0; n], vec![false; n], Vec::new());
+            let (mut b, mut list_d) = (vec![-0.0; n], vec![7usize]);
+            for (rv, cols, vals) in &rows {
+                price_row_prefetch(&mut a, &mut touched, &mut list, cols, vals, *rv, 4);
+                price_row_dense(&mut b, cols, vals, *rv);
+            }
+            price_dense_collect(&mut b, &mut list_d);
+            list.sort_unstable();
+            assert_eq!(list, list_d);
+            assert!(a.iter().zip(&b).all(|(x, y)| x.to_bits() == y.to_bits()), "{a:?} {b:?}");
+        }
+    }
+}
+
 /// 行方向 PRICE の 1 行分 (主ループの通常経路と同じ演算・同じ `touched_cols` の順)。
 #[inline(never)]
 fn price_row_prefetch(a_p: &mut [f64], touched: &mut [bool], touched_cols: &mut Vec<usize>, cols: &[u32], vals: &[f64], rv: f64, dist: usize) {
@@ -10718,15 +10748,36 @@ fn price_row_prefetch(a_p: &mut [f64], touched: &mut [bool], touched_cols: &mut 
     }
 }
 
-/// square41 報告の策3 (PRICE の密結果モード) の 1 行分: 初到達の判定をせず `a_p` に加算だけ行い、
-/// 加算の結果がちょうど 0 になった列には `-0.0` を置いて「触れた」印を残す。
+/// square41 報告の策3 (PRICE の密結果モード) の 1 行分: 初到達の判定をせず `a_p` に加算だけ行う。
+/// `a_p` は始めに全部 `-0.0` にしてある ([`price_dense_collect`] を参照)。
 #[inline(never)]
 fn price_row_dense(a_p: &mut [f64], cols: &[u32], vals: &[f64], rv: f64) {
+    debug_assert!(cols.iter().all(|&j| (j as usize) < a_p.len()));
     for (&j, &v) in cols.iter().zip(vals) {
-        let j = j as usize;
-        let new = a_p[j] + rv * v;
-        a_p[j] = if new == 0.0 { -0.0 } else { new };
+        // SAFETY: `cols` は [`PriceMat`] の列番号で、作るときの `n_total` 未満。`a_p` の長さは `n_total` で、
+        // 使い回す行列は [`PriceMat::fits`] で列数が同じことを確かめてある
+        unsafe { *a_p.get_unchecked_mut(j as usize) += rv * v };
     }
+}
+
+/// PRICE の密結果モードの終わり: 触れた列を列番号の昇順で `touched_cols` に積み、触れていない列を `+0.0` に戻す。
+///
+/// 始めに全部を `-0.0` にしておくと、`-0.0 + x` は `+0.0 + x` とビットまで同じ (`x != 0`) で、足し込みがちょうど打ち消し
+/// 合った列は `+0.0` になるので、`-0.0` のまま残るのは触れていない列だけ。要素ごとの初到達の判定も 0 の判定も要らず、
+/// 触れた列の値は通常のモードと同じになる。
+#[inline(never)]
+fn price_dense_collect(a_p: &mut [f64], touched_cols: &mut Vec<usize>) {
+    const UNTOUCHED: u64 = (-0.0f64).to_bits();
+    touched_cols.clear();
+    touched_cols.resize(a_p.len(), 0);
+    let mut k = 0usize;
+    for (j, v) in a_p.iter_mut().enumerate() {
+        let hit = v.to_bits() != UNTOUCHED;
+        touched_cols[k] = j;
+        k += hit as usize;
+        *v = if hit { *v } else { 0.0 };
+    }
+    touched_cols.truncate(k);
 }
 
 /// 2 つの同長ベクトルの内積 `Σ a_i b_i`(先頭から順に加算)。
