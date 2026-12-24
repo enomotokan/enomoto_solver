@@ -1,0 +1,77 @@
+MIP neos-2656603-coxs has 342 rows; 524 cols; 1690 nonzeros; 524 integer variables (186 binary)
+Coefficient ranges:
+  Matrix  [8e-02, 5e+04]
+  Cost    [5e-04, 6e-03]
+  Bound   [1e+00, 6e+03]
+  RHS     [1e+00, 1e+04]
+Presolving model
+342 rows, 524 cols, 1690 nonzeros 0s
+256 rows, 431 cols, 1459 nonzeros 0s
+176 rows, 356 cols, 1490 nonzeros 0s
+132 rows, 312 cols, 1625 nonzeros 0s
+128 rows, 308 cols, 1645 nonzeros 0s
+Presolve reductions: rows 128(-214); columns 308(-216); nonzeros 1645(-45) 
+
+Solving MIP model with:
+   128 rows
+   308 cols (120 binary, 188 integer, 0 implied int., 0 continuous, 0 domain fixed)
+   1645 nonzeros
+   Thread count: 4 available cores, 4 logical processors, using up to 1 workers across 1 threads.
+
+Src: B => Branching; C => Central rounding; F => Feasibility pump; H => Heuristic;
+     I => Shifting; J => Feasibility jump; L => Sub-MIP; P => Empty MIP; R => Randomized rounding;
+     S => Solve LP; T => Evaluate node; U => Unbounded; X => User solution; Y => HiGHS solution;
+     Z => ZI Round; l => Trivial lower; p => Trivial point; u => Trivial upper; z => Trivial zero
+
+        Nodes      |    B&B Tree     |            Objective Bounds              |  Dynamic Constraints |       Work      
+Src  Proc. InQueue |  Leaves   Expl. | BestBound       BestSol              Gap |   Cuts   InLp Confl. | LpIters     Time
+
+         0       0         0   0.00%   0               inf                  inf        0      0      0         0     0.0s
+         0       0         0   0.00%   0               inf                  inf        0      0      7        97     0.1s
+        96       0        30   0.00%   0               inf                  inf      492     17   5889     11655     5.1s
+       284      41       112   0.00%   0               inf                  inf      584     22   8545     28562    10.4s
+       625      73       247   0.00%   0               inf                  inf      623     43   5923     50895    15.4s
+
+Restarting search from the root node
+Model after restart has 128 rows, 308 cols (120 bin., 188 int., 0 impl., 0 cont., 0 dom.fix.), and 1641 nonzeros
+
+      1107       0         0   0.00%   0               inf                  inf       39      0      0     74039    19.9s
+      1107       0         0   0.00%   0               inf                  inf       39     13      7     74095    20.0s
+      1577      51       194   0.08%   0               inf                  inf     1091     82   6655     87802    25.0s
+
+Restarting search from the root node
+Model after restart has 127 rows, 307 cols (119 bin., 188 int., 0 impl., 0 cont., 0 dom.fix.), and 1649 nonzeros
+
+      2764       0         0   0.00%   0               inf                  inf       93      0      0    112518    27.4s
+      2764       0         0   0.00%   0               inf                  inf       93     13      6    112562    27.4s
+      4496      70       789   9.31%   0               inf                  inf     1390     83   7245    156294    32.4s
+      6248     139      1581  32.98%   0               inf                  inf     1073    111   7499    213494    37.4s
+      7832     192      2308  54.02%   0               inf                  inf     1339     94   9866    278881    42.4s
+      9129     185      2882  84.84%   2.692378953     inf                  inf     1560     76   9625    339672    47.5s
+     10199       0      3461 100.00%   inf             inf                  inf     1611     73   9804    380438    51.3s
+
+Solving report
+  Model             neos-2656603-coxs
+  Status            Infeasible
+  Primal bound      inf
+  Dual bound        inf
+  Gap               inf
+  P-D integral      51.31
+  Solution status   -
+  Timing            51.31
+                    0.80 (Presolve)
+                        MIP    time [calls] = 0.01 [1]
+                        subMIP time [calls] = 0.78 [178]
+                    50.50 (Solve)
+                        MIP    time [calls] = 34.21 [1]
+                        subMIP time [calls] = 16.28 [101]
+                    0.00 (Postsolve)
+                        MIP    time [calls] = 0.00 [1]
+                        subMIP time [calls] = 0.00 [178]
+  Max sub-MIP depth 8
+  Nodes             10199
+  Repair LPs        0
+  LP iterations     380438
+                    36221 (strong br.)
+                    15949 (separation)
+                    35166 (heuristics)

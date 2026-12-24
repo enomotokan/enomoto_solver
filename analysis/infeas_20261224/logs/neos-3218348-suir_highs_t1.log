@@ -1,0 +1,54 @@
+MIP neos-3218348-suir has 1320 rows; 7022 cols; 221881 nonzeros; 7006 integer variables (7006 binary)
+Coefficient ranges:
+  Matrix  [5e-02, 8e+02]
+  Cost    [1e+00, 1e+00]
+  Bound   [0e+00, 0e+00] (continuous)
+  Bound   [1e+00, 1e+00] (non-continuous)
+  RHS     [1e+00, 8e+02]
+Presolving model
+1320 rows, 7022 cols, 221881 nonzeros 0s
+1190 rows, 5379 cols, 131274 nonzeros 0s
+1190 rows, 3686 cols, 89835 nonzeros 1s
+1189 rows, 2666 cols, 65757 nonzeros 1s
+1188 rows, 1665 cols, 40829 nonzeros 1s
+1188 rows, 898 cols, 21344 nonzeros 1s
+1172 rows, 769 cols, 8042 nonzeros 1s
+Presolve reductions: rows 1172(-148); columns 769(-6253); nonzeros 8042(-213839) 
+
+Solving MIP model with:
+   1172 rows
+   769 cols (753 binary, 0 integer, 0 implied int., 16 continuous, 0 domain fixed)
+   8042 nonzeros
+   Thread count: 4 available cores, 4 logical processors, using up to 1 workers across 1 threads.
+
+Src: B => Branching; C => Central rounding; F => Feasibility pump; H => Heuristic;
+     I => Shifting; J => Feasibility jump; L => Sub-MIP; P => Empty MIP; R => Randomized rounding;
+     S => Solve LP; T => Evaluate node; U => Unbounded; X => User solution; Y => HiGHS solution;
+     Z => ZI Round; l => Trivial lower; p => Trivial point; u => Trivial upper; z => Trivial zero
+
+        Nodes      |    B&B Tree     |            Objective Bounds              |  Dynamic Constraints |       Work      
+Src  Proc. InQueue |  Leaves   Expl. | BestBound       BestSol              Gap |   Cuts   InLp Confl. | LpIters     Time
+
+         0       0         0   0.00%   209.77          inf                  inf        0      0      0         0     1.7s
+         0       0         0   0.00%   219.16924       inf                  inf        0      0      2       157     1.7s
+         1       0         1 100.00%   inf             inf                  inf     2061    119    104       954     2.0s
+
+Solving report
+  Model             neos-3218348-suir
+  Status            Infeasible
+  Primal bound      inf
+  Dual bound        inf
+  Gap               inf
+  P-D integral      2.01
+  Solution status   -
+  Timing            2.01
+                    1.70 (Presolve)
+                    0.31 (Solve)
+                    0.00 (Postsolve)
+  Max sub-MIP depth 0
+  Nodes             1
+  Repair LPs        0
+  LP iterations     954
+                    0 (strong br.)
+                    797 (separation)
+                    0 (heuristics)
