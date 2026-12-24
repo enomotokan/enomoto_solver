@@ -117,6 +117,8 @@
 
 ### 4.1 束 A: 消しても道筋が変わらない見込み (3A)
 
+注意 (SWEEP-BRANCH、2026-12-24): 数えが外側の木・主のスレッドだけ (`inc_main`・`main_on`・`b_*` など、サブ MIP を除く) の値は、0 回でも「外して同じ」の証拠にならない。A の値は消す前に、外した形を直接走らせて道筋 (ノード数) を比べること。この注意で `PLUNGE_DEPTH_MAX` を残す側へ、`PROP_FIXPOINT_PASSES` を B2 へ、`FIXMORE_ROUNDS`・`HO2_GOBJ_PASSES` を残す側 (停止の安全) へ移した。
+
 確かめ (A の全束で共通): check_default の 6 問の一致、P58 の早く解ける問題 (sweep_cuts の 34 問・sweep_branch の 41 問) で状態・ノード数・目的値の一致、fuzz 1T/4T。
 A2 (P58 で一度も効かない) は P58 の外の重い問題 (nw04・ex10・dano3_5・cvs16r128-89 など) を数問足し、1T でノード数の一致を見る。
 
@@ -185,10 +187,10 @@ A2 (P58 で一度も効かない) は P58 の外の重い問題 (nw04・ex10・d
 | `ROOT_OBJ_PROBE_GIVEUP` | pre | 200 | 同 | 変わらない見込み | — | dc.md J の訂正: 200・400 とも当たらない |
 | `CONFLICT_TIME_FRAC` | branch | 0.1 | 同 | 変わらない見込み | — | README §5 B・dc.md: 0/51、P58 で休み 0 |
 | 観測がないときの平均 1.0 (列・子の向き) | branch | 1.0 | 消す | 変わらない見込み | — | sweep_branch.md: 0.0%・0.0% |
-| `PLUNGE_DEPTH_MAX` | branch | 200 | 門ごと外す | 変わらない見込み | — | 同: half でも 0.0% |
-| `PROP_FIXPOINT_PASSES` | branch | 10 | 同 | 変わらない見込み | — | 同: 0.1%・0.0%、10% 以上 0 問 |
-| `FIXMORE_ROUNDS` | branch | 50 | 同 | 変わらない見込み | — | 同: 320 回で 0.0% |
-| `HO2_GOBJ_PASSES` | branch | 5 | 同 | 変わらない見込み | — | 同: 509 回で 0.0% |
+| `PLUNGE_DEPTH_MAX` | branch | 200 | 残す (A から外した) | 変わる (サブ MIP) | 停止の安全: 外側の木の数え (`b_*`) は 0 回だが、上限なしで直接走らせると 10teams が種 1/2/3 で 3.6/3.0/3.2 → 50.9/10.3/185.4 秒 (最適値は同じ)。サブ MIP では DFSBB が切れていて潜りのノード数の上限 100 が無いため (SWEEP-BRANCH、removable_branch.md) | 同: half でも 0.0% |
+| `PROP_FIXPOINT_PASSES` | branch | 10 | B2 へ移す (A から外した) | 変わる (swath1) | — (外すと swath1 の道筋が変わる、removable_branch.md) | 同: 0.1%・0.0%、10% 以上 0 問 |
+| `FIXMORE_ROUNDS` | branch | 50 | 残す (A から外した) | 変わらない (41 問) | 停止の安全: 範囲の広い整数列で伝播が終わらなくなるのを止める (removable_branch.md) | 同: 320 回で 0.0% |
+| `HO2_GOBJ_PASSES` | branch | 5 | 残す (A から外した) | 変わらない (41 問) | 停止の安全: 同上 | 同: 509 回で 0.0% |
 | 再帰の最小化の上限 20 × 組 + 100 | branch | — | 同 | 変わらない見込み | — | 同: 41602 回で 0.0% |
 | `PROOF_DENSITY` | branch | 0.5 × 列 + 20 | 同 | 変わらない見込み | — | 同: 判定 0 回 |
 | 学習の記録の長さ (4T) | branch | 20000 | 同 | 変わらない見込み | — | 同 4T: 溢れていない |
