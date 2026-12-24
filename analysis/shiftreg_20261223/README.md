@@ -365,3 +365,18 @@ dfl001 は `r` が要る。shiftreg2-7 は 3 つすべてが要る。
 どれか 1 つ・2 つを外した形で、mzzv42z・rocI-4-11・shiftreg2-7・dfl001 の得がすべて残るものはない (shiftreg2-7 は全部のときだけ根の LP が
 2 秒で解ける)。neos-911970 の損は種を増やすと続かず (種 1〜10 で約 1.08)、根は既定と一致して木の揺れによるので、外す必要のある損とは
 みない。A'' は作らず、A' (全部) のままを勧める。`ENOMOTO_T_DUAL_TOL_NOISE_PARTS` は切り分け用に残す (既定 `dpr` で今までと同じ)。
+
+## 12. 既定化 (利用者の承認 2026-12-24、HEAD5 の依頼。f397866ff = 9c25b7e99 の上)
+
+`ENOMOTO_T_DUAL_TOL_NOISE` の既定を 16 にした (`=0` で前の既定)。3 か所 (d・p・r) をすべて使う形で、11 節の切り分けのつまみ
+`ENOMOTO_T_DUAL_TOL_NOISE_PARTS` は外した。根拠: P58 の (秒+10) の比 1T 種 3 0.989 (HJZ2)・4T 種 1・2 0.994、mzzv42z 0.71、
+dfl001 は時間切れ → 1.5 秒、shiftreg2-7 は根の LP が解けない → 2 秒 (10・11 節)。
+
+確かめ (es_tip = f397866ff、`tipchk/`):
+- check_default: 既定・`=0` とも 6 問一致 (基準は変えない。この 6 問は k=16 でも道筋が同じ)。
+- 1T の決定性 (`p58.py`、60 秒、2 回ずつ。misc07・rout・neos5・mik-250-20-75-4・fiber・nu25-pr12・mzzv42z・10teams): 既定・`=0`・前の先端
+  (9c25b7e99) のどれも 2 回の記録が一致 (`p58_tip{new,noise0,old}.jsonl`)。`=0` は前の先端とノード数が一致 (時間切れの neos5 を除く 7 問)。
+  先端では mzzv42z は既定・`=0` とも 0 ノード 16.5〜16.8 秒で差がない (10.5 節の 27.8 秒は前の版。先端の PRICE の側の変更などで根の反転が出なくなったとみる)。
+- lp_fuzz (simplex・auto 各 3000 問): bad 0。lp_fuzz_wide (lp 5000・mip 300): 既定・`=0` とも lp bad 0、mip bad 1 (同じ 1 問。既定化の前からある)。
+- fuzz 一式 (`fuzzthreads_20261207/fuzz_default.sh`) 1T・4T: 15 本ずつ rc 0・bad 0。THREADS-SEEN は渡したスレッド数と一致。
+- WIDECOEF の LP の出口の確かめ (15ebd660b)・PRICE の側の変更・MEMLP の表の使い回し (2c2ff5149) は先端に入っていて、その上で回した。
