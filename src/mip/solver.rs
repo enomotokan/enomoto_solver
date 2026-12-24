@@ -5720,8 +5720,8 @@ fn gredundant_on() -> bool {
 
 /// 際どい LP の実行不能 ([`lp_farkas_marginal`]) の数 (全スレッド・サブ MIP 込みの累計): [一から作った LP で確かめた (ノード・根),
 /// 確かめても結論が出ず LP 値なしで分枝した (根では安全網へ), 強分枝の子を不明扱いにした, 根の LP・LP のプロービングで信用しなかった,
-/// 一から作った LP が実行可能だった]
-pub(super) static LPINF_RETRY: [std::sync::atomic::AtomicU64; 5] = [const { std::sync::atomic::AtomicU64::new(0) }; 5];
+/// 一から作った LP が実行可能だった, LCG の葉を結論なしにした ([`leaf_farkas_marginal`])]
+pub(super) static LPINF_RETRY: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
 
 /// 診断: [`lp_farkas_marginal`] が見た「実行可能になる最小の破り幅」の分布 (log10 の 1 刻み、[-13, -12) .. [-5, -4)・>= -4、最後は NaN・無限・負)
 const LPINF_HIST_N: usize = 11;
@@ -5750,6 +5750,29 @@ pub(super) fn lp_farkas_marginal<L: MipLp>(lp: &L, n: usize) -> bool {
 
 /// 直前の LP の実行不能の証明が、実行可能になるのに要する最小の一様な破り幅 (隙間 / (Σ|y_i| + Σ|z_j|))。証明にならないときは NaN・負・無限。
 pub(super) fn lp_farkas_ratio<L: MipLp>(lp: &L, n: usize) -> f64 {
+    farkas_ratio(lp, n, false)
+}
+
+/// LCG の葉 (整数列を全部固めた定義域) の LP の実行不能の証明が際どいか ([`lp_farkas_marginal`] と同じ)。固めた列の値は厳密なので、
+/// 破ってよい幅には数えない (大 M の行の葉を際どいとしないため)。際どい証明は「実行不能」とせず、結論なしの葉にする: 以前は葉だけがこの
+/// 確かめを通らず、隙間が行 1 本あたり 1e-10 の (実行可能な) 葉を閉じて、実行可能な問題を実行不能としていた (scripts/lp_fuzz_wide.py の
+/// MIP の種 86・295、analysis/widecoef_20261224)。`ENOMOTO_T_MIP_LEAFINF`: 0 で確かめない、1 (既定) で慎重な解き直し
+/// ([`super::domain::Careful`]) の間だけ、2 で常に
+///
+/// 係数の範囲が広い問題 ([`super::domain::wide_range`]) だけで効かせる
+pub(super) fn leaf_farkas_marginal<L: MipLp>(lp: &L, p: &MipProblem) -> bool {
+    if !lpinf_check_on() || !super::domain::careful(tunable!("ENOMOTO_T_MIP_LEAFINF", 1usize, usize)) {
+        return false;
+    }
+    let r = farkas_ratio(lp, p.n, true);
+    let m = !(r.is_finite() && r > tunable!("ENOMOTO_T_MIP_LPINF_EPS", super::domain::FEASTOL, f64)) && super::domain::wide_range(p);
+    if m {
+        lpinf_count(5);
+    }
+    m
+}
+
+fn farkas_ratio<L: MipLp>(lp: &L, n: usize, fixed_exact: bool) -> f64 {
     let Some(y) = lp.farkas_ray() else { return f64::NAN };
     let m = lp.num_rows().min(y.len());
     let ymax = y[..m].iter().fold(0.0f64, |a, v| a.max(v.abs()));
@@ -5782,8 +5805,10 @@ pub(super) fn lp_farkas_ratio<L: MipLp>(lp: &L, n: usize) -> f64 {
         if zj.abs() <= tiny {
             continue;
         }
-        zsum += zj.abs();
         let (lo, up) = lp.col_bounds(j);
+        if !(fixed_exact && lo == up) {
+            zsum += zj.abs();
+        }
         let (a, b) = if zj > 0.0 { (zj * lo, zj * up) } else { (zj * up, zj * lo) };
         zlo += a;
         zhi += b;
@@ -14636,6 +14661,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let st = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
         let r = match st {
+            LpStatus::Infeasible if leaf_farkas_marginal(&self.lp, p) => None,
             LpStatus::Infeasible => Some(super::lcg::Leaf::Infeasible(self.lp.farkas_ray().and_then(|y| {
                 let neg: Vec<f64> = y.iter().map(|v| -v).collect();
                 self.lcg_proof_row(&y, false, limit, d).or_else(|| self.lcg_proof_row(&neg, false, limit, d))
@@ -48318,12 +48344,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 );
             }
             eprintln!(
-                "MIP: marginal LP infeasibility (all threads, cumulative): checked with a fresh LP {} no conclusion {} strong branching children unknown {} root and LP probing {} fresh LP feasible {}",
+                "MIP: marginal LP infeasibility (all threads, cumulative): checked with a fresh LP {} no conclusion {} strong branching children unknown {} root and LP probing {} fresh LP feasible {} LCG leaves left unknown {}",
                 LPINF_RETRY[0].load(std::sync::atomic::Ordering::Relaxed),
                 LPINF_RETRY[1].load(std::sync::atomic::Ordering::Relaxed),
                 LPINF_RETRY[2].load(std::sync::atomic::Ordering::Relaxed),
                 LPINF_RETRY[3].load(std::sync::atomic::Ordering::Relaxed),
-                LPINF_RETRY[4].load(std::sync::atomic::Ordering::Relaxed)
+                LPINF_RETRY[4].load(std::sync::atomic::Ordering::Relaxed),
+                LPINF_RETRY[5].load(std::sync::atomic::Ordering::Relaxed)
             );
             eprintln!(
                 "MIP: leaves with all integer columns fixed and no LP result (all threads, cumulative): {}; closed by a fresh LP: infeasible {} at the prune limit {} new incumbent {}; left unresolved {}",
