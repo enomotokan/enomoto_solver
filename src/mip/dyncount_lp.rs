@@ -79,17 +79,18 @@ pub(crate) const XB: usize = 36;
 pub(crate) const DD: usize = 40;
 /// 打ち切り値の検査 (`EXT_CUTOFF_EVERY`) の回 / 止めた回 / 微秒
 pub(crate) const CUTOFF: usize = 43;
-/// 行選びのヒープと走査の選び (`CHUZR_HEAP_ADAPTIVE_RATIO`): 判定 / 2 倍・半分なら変わる (判定の式の向きで並びが逆) / 走査にした
+/// 行選びのヒープと走査の選び (手間の見込みの比): 判定 / 2 倍・半分なら変わる (判定の式の向きで並びが逆) / 走査にした
 pub(crate) const HEAP: usize = 46;
-/// `PRICE_LIST_DENSITY`
+/// (欠番。前は `PRICE_LIST_DENSITY`、門ごと外した)
+#[allow(dead_code)]
 pub(crate) const PLIST: usize = 50;
-/// `PRICE_DENSE_RESULT_RATIO` (最後は密結果にした反復)
+/// PRICE を密結果モードにする門 (前反復の要素数が列の数を超えたか。最後は密結果にした反復)
 pub(crate) const PDENSE: usize = 53;
-/// `XB_LIST_DENSITY`
+/// `EXPECTED_DENSE_FRACTION` (`x_B` の更新の一覧)
 pub(crate) const XBL: usize = 57;
-/// 入る列の `FTRAN_U_HYPER_DENSITY`
+/// 入る列の FTRAN の超疎の `U` 段の `HYPER_DENSITY`
 pub(crate) const UHC: usize = 60;
-/// `tau` の `FTRAN_U_HYPER_TAU_DENSITY`
+/// `tau` の超疎の `U` 段の `HYPER_DENSITY`
 pub(crate) const UHT: usize = 63;
 /// `CHUZC1_TOPK`: 使った回 / 止まった位置が 64 以上 / 128 以上 (次の組へ) / 256 以上。`_MIN_CANDS`: 候補が 512〜1023 (半分なら使う) / 1024〜2047 (2 倍なら使わない)
 pub(crate) const TOPK: usize = 66;
@@ -109,11 +110,11 @@ pub(crate) const REUUS: usize = 96;
 pub(crate) const ROUTE: usize = 98;
 /// `EXPECTED_DENSE_FRACTION` (入る列の FTRAN の密の判定)
 pub(crate) const DRHS: usize = 103;
-/// `U_HYPER_ABORT_FRACTION`: 超疎の U 段の回 / 一覧が上限の半分を超えた (打ち切りを含む) / 打ち切った
+/// 超疎の `U` 段の打ち切り (`HYPER_DENSITY`): 超疎の U 段の回 / 一覧が上限の半分を超えた (打ち切りを含む) / 打ち切った
 pub(crate) const UAB: usize = 106;
-/// `BTRAN_HYPER_FRACTION` (超疎の BTRAN を試すかの密度)
+/// BTRAN の `HYPER_DENSITY` (超疎の BTRAN を試すかの密度)
 pub(crate) const BTH: usize = 109;
-/// `BTRAN_L_SCATTER_FRACTION`
+/// BTRAN の `L^{-T}` 段の `HYPER_DENSITY`
 pub(crate) const BLS: usize = 112;
 /// `R_SPARSE_MIN_ETAS`
 pub(crate) const RSP: usize = 115;
