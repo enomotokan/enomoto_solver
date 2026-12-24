@@ -76,6 +76,7 @@ pub(crate) mod fj;
 pub(crate) mod localmip;
 pub(crate) mod lsunify;
 pub(crate) mod fjsub;
+mod heurbal;
 mod heuristics;
 pub(crate) mod origchk;
 pub(crate) mod outcome_pre;
@@ -1327,6 +1328,7 @@ fn solve_mip_inner(
     // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): 外側の求解で、写し 1 つの見積りと木の従のスレッドの予定の本数を置く
     if !params.submip {
         crate::memguard::begin(p.m, p.n, p.nnz, params.threads.saturating_sub(1));
+        heurbal::begin();
         // `ENOMOTO_MIP_MEMCAP` の段階 3 で止めたかの印を戻す (返す状態を `memory_limit` にするかに使う)
         solver::MEMCAP_STOPPED.store(false, std::sync::atomic::Ordering::Relaxed);
     }
@@ -1439,13 +1441,24 @@ fn solve_mip_inner(
     };
     // 係数の範囲が広い問題の「実行不能」は、元の問題の上の厳密な伝播 (丸めを外向きに取る) で証明できなければ、前処理なしで解き直して確かめる
     // ([`unproved_infeasible`]。前処理の代入・境界の締めの丸めが増幅され、実行可能な問題を閉じることがある。analysis/widecoef_20261224)
-    if !params.submip && env_str!("ENOMOTO_MIP_NO_PRESOLVE").is_none() && r.status == MipStatus::Infeasible && r.x.is_none() && !params.cutoff.is_finite() && unproved_infeasible(pr) {
+    // 試験用 `ENOMOTO_MIP_DEBUG_INFCHK_FORCE` (analysis/infeas_20261224): 1 回目の答えが誤って「実行不能」だったものとして、必ず解き直す
+    // (解き直しだけで正しい答えに着くかの fuzz 用)
+    let force = !params.submip && env_str!("ENOMOTO_MIP_DEBUG_INFCHK_FORCE").is_some();
+    if force || !params.submip && env_str!("ENOMOTO_MIP_NO_PRESOLVE").is_none() && r.status == MipStatus::Infeasible && r.x.is_none() && !params.cutoff.is_finite() && unproved_infeasible(pr) {
         if params.verbose {
             eprintln!("MIP: INFCHK: the infeasibility is not proved on the original wide-range problem: solving again without presolve ({:.2}s)", t_entry.elapsed().as_secs_f64());
         }
         let _careful = domain::Careful::new();
         prelcg::forget();
-        r = dispatch_np(pr, left(params.time_limit));
+        // 試作 `ENOMOTO_MIP_INFCHK_NOHEUR`: 解のない間の根の解探しを省いて解き直す。証明にも最適にも着かなければ (葉の際どい LP を「結論なし」に
+        // するので、解探しがないと解を持たないまま木が尽きることがある。scripts/lp_fuzz_wide.py の MIP の種 212・274)、省かずにもう 1 度解く
+        r = solver::with_infchk_noheur(|| dispatch_np(pr, left(params.time_limit)));
+        if solver::infchk_noheur_on() && r.status == MipStatus::NotSolved {
+            if params.verbose {
+                eprintln!("MIP: INFCHK_NOHEUR: no conclusion without the root heuristics: solving again with them ({:.2}s)", t_entry.elapsed().as_secs_f64());
+            }
+            r = dispatch_np(pr, left(params.time_limit));
+        }
     }
     if let (Some((_, pairs)), Some(x)) = (&vub, r.x.as_mut()) {
         for &(j, y, _) in pairs {
@@ -1772,14 +1785,29 @@ pub(super) fn needs_polish(p: &MipProblem, x: &[f64], est: f64) -> bool {
     if tunable!("ENOMOTO_T_POLISH_NEED", 1usize, usize) == 0 {
         return false;
     }
+    let why = polish_reason(p, x, est);
+    // 診断 `ENOMOTO_MIP_POLISH_STATS` の `v`: どの判定が研磨を求めたか (見積り・列・行、番号、量、境界または右辺、計算の大きさ)
+    if let Some((k, i, v, b, mag)) = why {
+        if env_str!("ENOMOTO_MIP_POLISH_STATS").is_some_and(|s| s.contains('v')) {
+            eprintln!("MIP: POLISH_NEED: {k} {i} amount {v:.3e} bound {b:.6e} magnitude {mag:.3e}");
+        }
+    }
+    why.is_some()
+}
+
+/// [`needs_polish`] の判定の本体: 研磨の要る最初の理由 (種類, 番号, 量, 境界または右辺, 計算の大きさ)
+fn polish_reason(p: &MipProblem, x: &[f64], est: f64) -> Option<(&'static str, usize, f64, f64, f64)> {
     let eps4 = 4.0 * f64::EPSILON;
     let obj_mag = p.offset.abs() + (0..p.n).map(|j| (p.cost[j] * x[j]).abs()).sum::<f64>();
     if est > eps4 * obj_mag {
-        return true;
+        return Some(("estimate", 0, est, 0.0, obj_mag));
     }
     for j in 0..p.n {
-        if x[j] < p.col_lo[j] - eps4 * p.col_lo[j].abs() || x[j] > p.col_up[j] + eps4 * p.col_up[j].abs() {
-            return true;
+        if x[j] < p.col_lo[j] - eps4 * p.col_lo[j].abs() {
+            return Some(("column lower", j, p.col_lo[j] - x[j], p.col_lo[j], x[j].abs()));
+        }
+        if x[j] > p.col_up[j] + eps4 * p.col_up[j].abs() {
+            return Some(("column upper", j, x[j] - p.col_up[j], p.col_up[j], x[j].abs()));
         }
     }
     for i in 0..p.m {
@@ -1790,11 +1818,14 @@ pub(super) fn needs_polish(p: &MipProblem, x: &[f64], est: f64) -> bool {
         }
         let lo = p.row_lo[i];
         let up = p.row_up[i];
-        if (lo.is_finite() && act < lo - eps4 * (lo.abs() + mag)) || (up.is_finite() && act > up + eps4 * (up.abs() + mag)) {
-            return true;
+        if lo.is_finite() && act < lo - eps4 * (lo.abs() + mag) {
+            return Some(("row lower", i, lo - act, lo, mag));
+        }
+        if up.is_finite() && act > up + eps4 * (up.abs() + mag) {
+            return Some(("row upper", i, act - up, up, mag));
         }
     }
-    false
+    None
 }
 
 /// [`needs_polish`] の集計: [0] 受け取る場で研磨した解の数
@@ -3468,7 +3499,7 @@ fn patch_user_cutoff(mut r: solver::MipResult, cutoff: f64, verbose: bool) -> so
 }
 
 pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: bool) -> solver::MipResult {
-    // 試作 `ENOMOTO_MIP_SUBCOMPACT` ([`subcompact`]): サブ MIP は固定された列を落とした問題にして解く (詰めた問題でもう一度ここに入る)
+    // `ENOMOTO_MIP_SUBCOMPACT` (既定、[`subcompact`]): サブ MIP は固定された列を落とした問題にして解く (詰めた問題でもう一度ここに入る)
     if params.submip && params.restarts == 0 && subcompact::on() {
         if let Some(r) = subcompact::solve(p, &params, use_presolve) {
             return r;
@@ -12593,7 +12624,7 @@ thread_local! {
 fn enum_row_key(prob: &MipProblem, dom: &domain::Domain, i: usize) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    // 試作 `ENOMOTO_MIP_SUBCOMPACT` ([`subcompact`]): 固定された列を落としたサブ MIP でも外側と同じ鍵になるように、列は外側の番号で、
+    // `ENOMOTO_MIP_SUBCOMPACT` (既定、[`subcompact`]): 固定された列を落としたサブ MIP でも外側と同じ鍵になるように、列は外側の番号で、
     // 両辺は固定された列の分を引いた値 (足し引きの順の丸めの差を消すため単精度) で作る
     if subcompact::on() {
         let km = subcompact::key_map(prob.n);
