@@ -905,7 +905,8 @@ enum BranchAction {
 
 /// 試作 `ENOMOTO_MIP_POLISH_ROOT` (既定では使わない、analysis/polishroot_20261224): 受け取る場の研磨 ([`super::needs_polish`]) の LP を、温めた単体法の前に
 /// LP の前処理つきで解いてみる ([`super::polish_presolved_ext`]。整数を固定すると行の多くが 1 列の境界になる問題で LP が大きく縮む)。
-/// neos-873061 で根の LP の前の研磨 2 本が 278 秒かかり、根の LP が時間切れになっていた。`p` = 主の根の LP が解ける前だけ、`a` = いつも
+/// neos-873061 で根の LP の前の研磨 2 本が 278 秒かかり、根の LP が時間切れになっていた。`p` = 主の根の LP が解ける前だけ、`a` = いつも、
+/// `e` = 破れが丸めの差だけの解は研磨しない ([`super::clamp_roundoff`])
 pub(super) fn polish_root(c: char) -> bool {
     env_str!("ENOMOTO_MIP_POLISH_ROOT").is_some_and(|v| v.contains(c))
 }
@@ -13301,7 +13302,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         // 目的値の丸めを越える解、または行・境界を丸めを越えて破る解は、受け取るこの場で研磨し、研磨した値で受け取るかを決める
                         // ([`super::needs_polish`])。許容の内で行を破り目的が良く見える解 (fuzz_smallcoef 種 1463: −11.73、研磨すると 988) が、
                         // 厳密に実行可能な −8 に代わって暫定解になり、最後の研磨で 988 を返していた。`ENOMOTO_T_POLISH_NEED=0` で以前の形
-                        let need = warm == 3 && super::needs_polish(&self.p, &x, est);
+                        let mut need = warm == 3 && super::needs_polish(&self.p, &x, est);
+                        // 試作 `ENOMOTO_MIP_POLISH_ROOT` の `e`: 破れが丸めの差だけなら、境界に切り詰めて研磨しない
+                        if need && polish_root('e') {
+                            if let Some(y) = super::clamp_roundoff(&self.p, &x, est) {
+                                if self.params.verbose {
+                                    eprintln!("MIP: POLISH_ROOT e: solution {z:.10e}: only roundoff, not polished");
+                                }
+                                x = y;
+                                z = self.p.objective(&x);
+                                need = false;
+                            }
+                        }
                         if need {
                             super::NEED_POLISH[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         }
