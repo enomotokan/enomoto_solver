@@ -244,3 +244,61 @@ academictimetablesmall def_t1 1 time_limit 600.0709738929945 838
 academictimetablesmall def_t4 1 time_limit 600.1294520180018 2029
 cryptanalysiskb128n5obj14 def_t4 1 time_limit 600.3014245779996 2097
 cryptanalysiskb128n5obj14 highs_t4 1 Time limit reached 600.1215331380008 861
+版: {'cur': '0.3.0 /home/user/es_sbs/python/enomoto_solver/__init__.py', 'highs': '1.16.1'} cur-a705edf3b
+boot 22ac2a8a-4ad1-47ff-96b4-cbdbdb1049c5 起動 2026-12-24 04:24:06 UTC
+== 1. git の版・作業木
+  作業木 /home/user/es_sbs
+  版 a705edf3b944c59bbdbe1f1f83879a61677c14b6 (2026-12-24 04:46:56 +0000)
+  ok: src・python・Cargo.*・pyproject.toml に未コミットの変更なし
+== 2. 読み込むソルバー
+  import enomoto_solver -> /home/user/es_sbs/python/enomoto_solver/__init__.py (版 0.3.0)
+  ok: この作業木の python/ を読む
+  ok: .so (/home/user/es_sbs/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so) は target/release/lib_core.so と同じ
+  ok: lib_core.so は src より新しい
+== 3. highspy
+  pip show highspy: 1.16.1、import した版: 1.16.1 (PYTHONPATH=/home/user/es_sbs/python)
+  ok: import する highspy は 1.16.1
+== 4. ディスクの空き
+  /dev/vda        252G   37G   33G  53% /
+  ok: 空き 5 GB 以上
+== 5. 台の表示
+  ホスト名 vm
+  CPU(s):                                  4
+  Model name:                              Intel(R) Xeon(R) Processor @ 2.80GHz
+  Thread(s) per core:                      1
+  Core(s) per socket:                      4
+  Socket(s):                               1
+  /proc/cpuinfo: cpu MHz		: 2800.000
+  nproc 4
+  メモリ 15 GB (使用 0 GB、空き 15 GB)
+== 6. ほかの計測・ビルド
+  ok: 走っている計測・ビルドなし
+  ok: 計測中の印なし
+== 7. drop_caches
+  ok: 計測で動く台本に drop_caches への書き込みなし
+  注: 計測では使わない台本に drop_caches への書き込みがある (使わないこと): scripts/auto_bench/mitt_full.py
+
+preflight: OK
+
+cryptanalysiskb128n5obj14 highs_t1 1 Time limit reached 600.1890130440006 493
+cryptanalysiskb128n5obj14 def_t1 1 time_limit 600.0614649109993 642
+neos-5093327-huahum highs_t1 1 Time limit reached 600.19067163 901
+neos-5093327-huahum def_t4 1 time_limit 600.1364453129936 1670
+neos-5093327-huahum def_t1 1 time_limit 600.0958835980055 612
+neos-5093327-huahum highs_t4 1 Time limit reached 600.2607364609939 3002
+proteindesign121hz512p9 highs_t4 1 Time limit reached 610.8970406799999 3776
+proteindesign121hz512p9 def_t4 1 time_limit 600.4968340190026 6258
+proteindesign121hz512p9 highs_t1 1 Time limit reached 601.9600315490025 1836
+proteindesign121hz512p9 def_t1 1 time_limit 600.2195905450062 2191
+h80x6320d def_t1 1 optimal 52.24956078900141 279
+h80x6320d highs_t1 1 Optimal 39.863705159004894 369
+h80x6320d def_t4 1 optimal 81.46494877900113 844
+h80x6320d highs_t4 1 Optimal 36.11480978799955 380
+nw04 highs_t1 1 Optimal 62.69223711100494 320
+nw04 def_t1 1 optimal 31.64686402100051 718
+nw04 def_t4 1 optimal 28.456617186006042 1426
+nw04 highs_t4 1 Optimal 58.47940373000165 377
+neos-1582420 highs_t4 1 Optimal 34.81966971899965 256
+neos-1582420 def_t1 1 optimal 50.22366819000308 151
+neos-1582420 def_t4 1 optimal 41.14844816600089 409
+neos-1582420 highs_t1 1 Optimal 87.91627213399624 170
