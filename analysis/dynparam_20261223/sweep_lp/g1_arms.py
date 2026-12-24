@@ -20,6 +20,9 @@ ends("chr", "ENOMOTO_T_CHUZR_HEAP_ADAPTIVE_RATIO", "1e18", "0")  # 1e18: いつ�
 ends("deta", "ENOMOTO_T_DENSE_ETA_FRACTION", "1", "0")    # 1: 密 eta を作らない
 ends("tgp", "ENOMOTO_T_TAU_GP_FRACTION", "0", "1")
 A["drh0"] = {"ENOMOTO_T_DENSE_RHS_FRACTION": "1"}         # 右辺の門なし
+# 命令数のふるいの腕 (道筋が 12 問で同じだったものと、その組み合わせ)
+A["uhg1"] = {**A["uhc1"], **A["uht1"]}; A["uhg1a"] = {**A["uhg1"], **A["uab1"]}; A["uhg0"] = {**A["uhc0"], **A["uht0"]}  # 超疎の U 段: いつも試す / 打ち切りもなし / 使わない
+A["m01"] = {"ENOMOTO_T_U_HYPER_ABORT": "0.1"}  # 打ち切りを密度の門と同じ値に
 NL = {"ran14x18-disj-8": 400, "neos-1456979": 100, "neos-860300": 100, "neos-911970": 1000, "roll3000": 400, "qiu": 500, "noswot": 2000, "binkar10_1": 800}
 P = ["neos-860300", "ran14x18-disj-8", "neos-911970", "dcmulti", "30n20b8", "roll3000", "binkar10_1", "rout", "qiu", "mzzv42z", "noswot", "neos-1456979"]
 def run(a):
@@ -39,4 +42,6 @@ if __name__ == "__main__":
             print(n, f"秒の合計 {sum(R[p, n][1] for p in P):.0f}", "道筋が違う", len(bad), *bad, flush=True)
     else:
         sel = sys.argv[2].split(",") if len(sys.argv) > 2 else list(A)
+        NL.update({"neos-860300": 30, "ran14x18-disj-8": 130, "roll3000": 130, "neos-1456979": 30})  # ふるいは短く
+        P = [p for p in P if p not in ("30n20b8", "mzzv42z")]  # 長いので最後の確かめだけ
         print(json.dumps([[p, 1, 300, n, 1, {**A[n], **({"ENOMOTO_MIP_NODE_LIMIT": str(NL[p])} if p in NL else {})}] for p in P for n in sel]))
