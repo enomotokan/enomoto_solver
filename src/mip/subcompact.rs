@@ -1,5 +1,8 @@
-//! 試作 `ENOMOTO_MIP_SUBCOMPACT` (既定は切、analysis/subcompact_20261224、利用者の承認 2026-12-23): サブ MIP から固定された列
-//! (下限 = 上限) を取り除き、列の番号を詰めた問題を解いて、解を元の番号に戻す。
+//! `ENOMOTO_MIP_SUBCOMPACT` (2026-12-24 から既定、利用者の承認「固定列の除去を既定化」。`=0`・`off` で前の形。analysis/subcompact_20261224):
+//! サブ MIP から固定された列 (下限 = 上限) を取り除き、列の番号を詰めた問題を解いて、解を元の番号に戻す。
+//!
+//! 根拠 (P58・300 秒、(秒+10) の比 入/切): 1T 種 1・2 は 0.979 [0.955, 1.004]、4T 種 1〜5 は 1.005 [0.984, 1.027]。解けた数は 1T 99 → 98
+//! (mas74 の種 2 が時間切れ)、4T 261 → 260、目的値の食い違い 0。4T では得は見えない。
 //!
 //! サブ MIP は親の問題の境界を締めただけのもので、固定した列 (親の前処理で固定されて番号だけ残った列を含む) が行列・LP・列ごとの表に
 //! 残ったまま解いていた。前処理も列の番号を保つので消えない。再スタートの側には同じことをする [`super::restart_drop_fixed`] がもうある。
@@ -19,7 +22,7 @@ use super::solver::{self, MipParams, MipResult};
 use std::sync::Arc;
 
 pub(crate) fn on() -> bool {
-    env_str!("ENOMOTO_MIP_SUBCOMPACT").is_some_and(|v| v != "0" && v != "off")
+    !env_str!("ENOMOTO_MIP_SUBCOMPACT").is_some_and(|v| v == "0" || v == "off")
 }
 
 /// 詰めた問題の点を元の番号に戻す写し: 詰めた列 `k` は元の列 `keep[k]`、ほかの列は `base` の値
