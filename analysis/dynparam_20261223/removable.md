@@ -434,50 +434,68 @@ P58 1T・4T × 種 1〜3 で (秒 + 10) の相乗平均の比 (README §4: 区�
 | `WC_SHIFTPROP`・伝播の手間の上限 `work_cap:20×非零+1e6` | pre | — | — | — | 安全網 (§3 で SHIFTPROP の唯一の上限にする) | 同 |
 | `DOMCOL_PAIRS`・`DOMCOL_PRED`・`DOMCOL_REV` | pre | — | — | — | 外すと nw04 の組が 4.9 億になり 18 秒 → 30 秒で終わらない | sweep_pre.md 3 節 |
 
-## 6. なくす・成果型の候補 (根拠の記録なし、30 行)
+## 6. 根拠の記録がなかった値 (30 行、2026-12-24 に数えて外した形も走らせた)
 
-方針により残す側に入れない。数えてから (3A)/(3B) か (1) に振り分ける。
+数え・腕・束の記録は `analysis/removeC_20261224/README.md`。判断は (a) 外しても道筋が同じ → 消す、(b) 道筋が変わるが悪くない → 束で比べる、(c) 残す。
+「手間」は 1T の tick の合計の比 (外した形 ÷ 既定、300 秒・種 1、かっこは問題数)。「回」は P58 種 1 の判定の回数 (主 + サブ MIP)。
 
-| 値 | 領域 | 今の値 | 外した形 | 道筋が変わるか | 残す理由 | 根拠の記録 |
-|---|---|---|---|---|---|---|
-| `HEUR_ROLE_MIN_THREADS`・`_PATIENCE`・`_COOLDOWN` (4T) | pre | 4・20・5.0 | 数えてから決める | 未確認 | — | unhandled.tsv「4T だけ」、sweep_pre.md 5 節で数えていない |
-| `HEUR_MU_HYST`・`_PRIMAL`・`_KAPPA`・`_STAGNANT`・`_MIN_OBS`・`_ROLE_MIN_OBS` (4T) | pre | — | 同 (既に成果で動く仕組みの中の定数) | 未確認 | — | 同・queue.md「既に成果で動くもの」 |
-| `LMBOOST_MIN_SECS`・`_GAP`・`_THREADS`・`_FRAC`・`_STALL` (4T) | pre | — | 同 | 未確認 | — | 同 |
-| `TREE_HEUR_DIV_NOINC`・`HEUR_TRIG_WARM_FRAC`・`HEUR_TRIG_NODES` (4T) | pre | 2・0.05・100 | 同 | 未確認 | — | 同 |
-| `FEAS_EARLY_LMIP_THREADS`・`FEAS_EARLY_LMIP_SLICE` | pre | — | 同 | 未確認 | — | 同・sweep_pre.md 5 節 |
-| `TREE_SPAWN_NODES`・`take_used_unshared:1` (4T) | branch | 2・1 | 同 | 未確認 | — | sweep_branch.md 末尾: 数えずに外した |
-| `hnf_presolve:3` | pre | 3 | 同 | 未確認 | — | sweep_pre.md 5 節: まだ数えていない |
-| `rens_hs:0.5・0.1` | pre | — | 同 | 未確認 | — | unhandled.tsv、数えなし |
-| `subfix_dive_with:0.1`・SUBFIX の幅 0.1・反復 20 倍以外の内側の値 | pre | 0.1 | 同 | 未確認 | — | sweep_pre.md 5 節 |
-| `root_reduced_cost_inner:10` | pre | 1/10 | 同 (`RRC_RATE` と一緒に) | 未確認 | — | unhandled.tsv |
-| `interior_rounding:α` | pre | 1.0〜0.2 | 同 (写し違いの直しの後) | 未確認 | — | unhandled.tsv |
-| `local_search_heur:200×非零`・`fj2_search_from` の 1024・256 | pre | — | 同 | 未確認 | — | unhandled.tsv |
-| `LOCALMIP_SAMPLE_ROWS`・`_COLS`・`_SP`・`_CHAIN_DEPTH`・`LMIP_SWAP` | pre | 3・64・3e-4・32 | 同 | 未確認 (手の選び方で (c) の見込み) | — | sweep_pre.md 5 節 |
-| `FJ_MIX_SLICE`・`_LEAD` | pre | — | 同 | 未確認 | — | 同 |
-| `OBJPROBE_RR_WORK`・`_RR_TRIES` | pre | 200・2 | 同 (`RR_TRIES_OBJP` と同じ値かを確かめる) | 未確認 | — | unhandled.tsv |
-| `MAX_FILLIN` | pre | — | 腕の比べで (c) か確かめる | 変わる | — | sweep_pre.md 6 節: 当たり 64% (8 問)、「c の見込み」 |
-| `TWOOPT_CANDS` | pre | — | 同 | 変わる | — | 同 |
-| `FJ_TOTAL`・`FJ_SINCE` | pre | — | 同 | 変わる | — | 同 |
-| `RSTCRIT_NNZ`・`MAX_RESTARTS` | pre | — | 数えてから決める | 未確認 | — | queue.md で Q に入れたが rstq.md に数えがない |
-| `CUT_PHASE2_MAXPAR` | cuts | 0.3 | 同 | 未確認 | — | unhandled.tsv (M の群に入れたが平行度は止め方でない) |
-| `IPM_PUSH`・`_PUSH_ITERS`・`_PUSH_STALL`・`GONDZIO_BIG_*` | lp | — | 同 | 未確認 | — | unhandled.tsv (内点法は P58 1T で呼ばれない) |
-| `CLIQUE_SIG_A`・`_SIG_B` | cuts | 1.8・0.41 | 半分・2 倍を数える | 未確認 | — | queue.md「既に成果で動くもの」の中の定数 |
-| `LNS_TIME_MIN`・`_FRAC`・`RENS_RATE`・`SUBFIX_RATE0` | pre | — | 同 | 未確認 | — | 同 |
-| LCGBANK・LCGTHREAD・LINLEARN の区切りの定数 | branch | — | 同 | 未確認 | — | 同 |
-| `select_branch_inner:20` (信頼度) | branch | 20 | D の `base_thr` と同じ判断かを確かめる | 未確認 | — | unhandled.tsv |
-| `RHBUDGET_OFS` の裸の 2 | pre | 2 | G と一緒に | 未確認 | — | stage1_HNG2.md の除外の表 |
-| `BB_EVERY_INC`・`PROOF_BB_EVERY` | branch | — | 同 | 未確認 | — | 同 |
-| `SPLIT_G`・`EXTRA_ROUNDS_LARGE`・`LARGE_PRESOLVE_MIN_ROWS` | pre | — | 同 | 未確認 | — | 同 |
-| `PRESOLVE_REL_TOL` | pre | — | 名前からは tol、確かめて (5) か | 未確認 | — | 同 |
-| 4T の役の入れ替え・区切りの中の定数 (LCGTHREAD `e`・`LCGTCLK` `a`) | branch | — | 数えてから決める | 未確認 | — | unhandled.tsv「4T だけ」 |
+| 値 | 今の値 | 数え | 外した形の結果 | 判断 |
+|---|---|---|---|---|
+| `PRESOLVE_EXTRA_ROUNDS_LARGE`・`PROPAGATION_PASSES_LARGE` | 20・20 | 当たり 0/176 + 0/4366 (既定の不動点モードでは通らない) | P58 の 48 問で一致 | **(a) 消した** |
+| `RSTCRIT_NNZ` | 0.05 | 39 回中 22 回止める (16 問) | 8 問では同じ、全問では swath1 が変わる (0.93) | (b) 束 B |
+| `root_reduced_cost_inner:10` (`RRC_LURK`) | 1/10 | 50 回中 37 回止める (32 問) | 8 問では同じ、全問では 4 問が変わる (手間はほぼ同じ) | (b) 束 B |
+| `TWOOPT_CANDS` | 256 | 7 問 | 9 問では同じ、全問では blp-ar98 が変わる | (b) 束 B |
+| `MAX_RESTARTS` | 4 | 1T は 0/1634、4T は 9/1656 (2 問) | 1T は同じ | (b) 束 B |
+| `CUT_PHASE2_MAXPAR` | 0.3 | 2 問 | 0.955 (4) | (b) 束 B |
+| `fj2_search_from:1024` (`FJ_TOTAL`) | 1024 | 14 + 13 問 | 1.002 (9) | (b) 束 B |
+| `LOCALMIP_SAMPLE_ROWS`・`_SP`・`_CHAIN_DEPTH` | 3・3e-4・32 | 20・6・19 問 | 1.000 (9)・1.001 (7)・0.997 (9) | (b) 束 B |
+| `subfix_dive_with` の列の選び (`SFCH`) 0.5・幅 0.1・16 列ごと | 0.5・0.1・16 | 7・36 問 | 0.947 (4)・1.000 (9)・1.006 (9) | (b) 束 B |
+| `OUTCOME_MIN_NODES` (6.1 から) | 50 | 1530 回中 882 回変わる (33 問) | 0.903 (9) | (b) 束 B |
+| `interior_rounding:α` | 1.0〜0.2 の 5 点 | 40 問 | 1.0 だけにして 0.943 (7) | (b) 束 B |
+| `BB_EVERY_INC` | 4 | 39 + 39 問 | 暫定解のない側と同じ 10 にして 1.024 (7) | (b) 束 B |
+| `select_branch_inner:20` | 20 | 988433 回中 31345、サブは大半 | 1.003 (7) | (b) 束 B |
+| `LNS_TIME_MIN` | 0.02 | 毎回 | 0.924 (9) | (b) 束 B |
+| `OBJPROBE_RR_TRIES` | 2 | 50 問 | 1 にして 0.985 (7) | (b) 束 B |
+| `HEUR_MU_HYST`・`_STAGNANT`・`_MIN_OBS`・`_ROLE_MIN_OBS` (4T) | 0.5・4・3・10 | 判断が変わる 22/207・254/1437・0/1437・67/1437 | 1・1・1・1 | (b) 束 T |
+| `HEUR_ROLE_PATIENCE` (4T) | 20 | 当たり 1/197 | 上限なし | (b) 束 T |
+| `HEUR_TRIG_WARM_FRAC`・`HEUR_TRIG_NODES` (4T) | 0.05・100 | 1735・1912 回 / 1982 | 0・0 | (b) 束 T |
+| `TREE_SPAWN_NODES`・`TREE_HEUR_DIV_NOINC` (4T) | 2・2 | 49/106、DIV は P58 で通らない | 1・1 | (b) 束 T |
+| `CLIQUE_SIG_A`・`_SIG_B` | 1.8・0.41 | 53 問 | A = 0 で 0.981 (8)、B = −1000 で同じ (8) | 未定: 8 問の一致だけでは決めない。全問が要る |
+| `SUBFIX_RATE0` | 0.6 | 35 問 | 0.95 で 0.962、0.3 で 0.986 (9) | (c) 出発の値。その後は成果で動く。半分・2 倍で差がない |
+| `NOINC_RENS_RATE` | 0.8 | 3 問 | 0.4・0.95 とも swath1・physiciansched6-2・ns1116954 の秒は大差なし | (c) 目標の固定率そのもので、外した形がない |
+| `rens_hs:0.5` (やり直しの倍率) | 0.5 | 3 問 | 0.8 で 1.005 (4) | (c) 倍々に下げる段の比。外した形がない |
+| `rens_hs:0.1`・`RENS_RATE`・`PROOF_BB_EVERY` | 0.1・0.6・1 | 既定では通らない (試作の中) | — | 試作 (`TREERENS`・`SUBA_RATE`・`PROOF_SWITCH`) を消すときに一緒に消す |
+| `hnf_presolve:3` | 3 | 1T 0/88、4T 0/100 | 1T は同じ | (c) 停止の安全: 1 巡ごとに前処理を丸ごとかけ直し、期限を見る所がない。範囲の広い整数列で巡りうる (`FIXMORE_ROUNDS` と同じ) |
+| `MAX_FILLIN` | — | 4 + 5 問 | 1.195 (6) | (c) 外すと悪い (h80x6320d 1.37・roll3000 1.44・neos17 1.43) |
+| `LOCALMIP_SAMPLE_COLS` | 64 | 16 問 | 1.354 (9) | (c) 外すと悪い (exp-1-500-5-5 2.99・nu25-pr12 2.36) |
+| `LMIP_SWAP` | — | 5 問 | 1.197 (5) | (c) 外すと悪い (physiciansched6-2 1.84) |
+| `run:2.0` (6.1 から) | 2.0 | 310 回中 265 (27 問) | 上限なしは 6 問が 300 秒で解けない。1 倍 0.974・4 倍 1.006 (8) | (c) 停止の安全。値には鈍い |
+| `fj2_search_from:256` (`FJ_SINCE`) | 256 | 57 + 13 問 | 1.001 (7) だが neos-827175 1.60・mc11 0.62 | (c) 停滞で止める役 |
+| `local_search_heur:200×非零` | 200 | 当たらない | 1T は同じ | (c) 停止の安全 (手間の上限) |
+| `OBJPROBE_RR_WORK` | 200 | 3 問 | 同じ (7) | (c) 停止の安全 (手間の上限) |
+| `IPM_PUSH_ITERS`・`_PUSH_STALL` | 15・2 | — | 同じ (7・7) | (c) 停止の安全 |
+| `IPM_PUSH` | 1e-3 | 41 問 | 1.000 (7) | (c) 数値の精度。第 43〜46 回の比較で決めた (docs/crossover.md) |
+| `GONDZIO_BIG_*` | 5e10・500・2 | 当たり 0/44 | P58 に届く問題がない | (c) neos-3025225 で 44 → 30 反復 (boxed.rs) |
+| `FJ_MIX_SLICE`・`_LEAD` | —・0.75 | 1T の LEAD は判断が変わらない、4T は 236/615 | SLICE 0.4 で同じ (7) | (c) スレッドの分け方。先導の入れ替わり自体は成果で動く |
+| `LNS_TIME_FRAC` | 0.08 | 毎回 | 1T は暫定解の後は `alns_budget_frac` に置き換わり、同じ (7) | (c) 1T では P58 に効かない。4T と暫定解のない間は使うので消せない |
+| `HEUR_MU_PRIMAL`・`_KAPPA` (4T) | 0.002・1.0 | 107・310 / 1437 | — | (c) 役を替える判断の基準そのもの。KAPPA 1 は釣り合いの点 |
+| `HEUR_ROLE_MIN_THREADS`・`_COOLDOWN` (4T) | 4・5.0 | 冷却 14 回 (10 問) | — | (c) 前者は 4T で常に真。後者は倍々に延ばす待ちの初項 (0 だと延びない) |
+| `LMBOOST_*` (4T) | 10・0.1・… | P58 では 0 問で発動 | — | (c) comp07-2idx を直す根拠がある (comp07_20261111.md)。P58 では決められない |
+| `FEAS_EARLY_LMIP_THREADS`・`_SLICE` | 1/4・0.2 | **数えていない** (印を置き忘れた) | — | 未定 |
+| `take_used_unshared:1` (4T) | 1 | 毎回 | 0 回は「使われた」の定義に反する | (c) 最小の回数で、外した形がない |
+| LCGBANK・LCGTHREAD `e`・`LCGTCLK` `a`・LINLEARN | — | — | — | (c) 調整の数はなく、倍々・1/2 の事前だけの成果型。LINLEARN は時刻を読む間隔 |
+| `RHBUDGET_OFS` の裸の 2 | — | — | — | 値がない: stage1_HNG2.md の「RHBUDGET_OFS 2」は値の個数で、裸の 2 という定数はない |
+| `LARGE_PRESOLVE_MIN_ROWS` | 10000 | 5 + 2 問 | — | (c) Netlib で退行した記録がある (params.rs の `INEQ_SINGLETON_LARGE`) |
+| `SPLIT_G` | — | — | 0.936 (7) | (c) 表現の切り替えで、調整の値でない |
+| `PRESOLVE_REL_TOL` | — | — | — | (5) 数値の安全 (ken-18 の誤判定) |
 
-### 6.1 未分類 (判断できない、3 行)
+### 6.1 未分類 (1 行)
 
-| 値 | 領域 | 今の値 | 外した形 | 道筋が変わるか | 残す理由 | 根拠の記録 |
-|---|---|---|---|---|---|---|
-| 内点法・クロスオーバーの値 (`IPM_*`・`XO_*`・`DUAL_TIME_FACTOR`・`DUAL_SKIP_FRAC`・`REFACTOR_WORK_FACTOR`・`MAX_BORDER`・`LI_*`・`MEGIDDO_*`) | lp | — | — | 未確認 | 判断できない: P58 1T では内点法の呼び出し 0 回。根の LP の重い別の組と 4T が要る | sweep_lp.md 4.3 |
-| `run:2.0` (外側の木の LNS 1 回の上限) | pre | 2.0 | — | 未確認 | 判断できない: queue.md は I の扱い済み、sweep_pre.md 5 節は「まだ数えていない」。lnscall.md で腕を動かしたかを確かめてから | queue.md・sweep_pre.md |
-| `OUTCOME_MIN_NODES` | pre | 50 | — | 変わる | 判断できない: 効いていて (d) ではないが、(a)〜(c) の記録も成果型の案もない | sweep_pre.md 4 節: 下限をなくすと改善 183 回中 64 回 (35%、22 問) を失う |
+| 値 | 状態 |
+|---|---|
+| 内点法・クロスオーバーの値 (`XO_*`・`DUAL_TIME_FACTOR`・`REFACTOR_WORK_FACTOR`・`MAX_BORDER`・`LI_*`・`MEGIDDO_*`) | 判断できない: 根の LP の重い別の組が要る。「P58 1T で内点法は 0 回」の記録は古く、今は中心の点の丸めで 43 問で呼ばれる |
+
+`run:2.0` と `OUTCOME_MIN_NODES` は 6 節へ移した。
 
 ## 7. 記録の食い違い (新しい記録を採った)
 
