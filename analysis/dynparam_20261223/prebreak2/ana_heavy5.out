@@ -1,0 +1,181 @@
+== neos-4805882-barwon: 見本 30534、前処理 26673 (26.70 秒相当)
+   99.6%  presolve_mip
+            61.1%  └ probe
+                     61.0%  └ prelcg::probe_replace
+            19.7%  └ represolve_after_probe
+                     19.6%  └ probe
+            17.9%  └ substitute_probe_equiv
+                     17.9%  └ presolve_mip
+  葉 (自身の時間):
+     39.6%  <domain::Domain>::update_activity_mark
+              23.7%  ← set_bound
+              15.8%  ← backtrack_to
+     31.3%  <domain::Domain>::propagate_impl
+              27.6%  ← enumerate_rows::rec
+               3.6%  ← probe_sweep
+      3.8%  <hashbrown::raw::RawTable<(u64, f64)>>::reserve_rehash::<hashbrown::map::make_hasher<u64, f64, core::hash::Bui
+               3.8%  ← enumerate_rows::rec
+      3.5%  enumerate_rows::rec
+               3.5%  ← enumerate_rows::rec
+      3.0%  <domain::Domain>::propose_upper
+               2.9%  ← propagate_impl
+      1.8%  <lcg::Engine>::probe_sweep
+               1.8%  ← prelcg::lcg_probe
+      1.8%  <hashbrown::map::HashMap<(u32, bool, u32, bool), f64, fixhash::DetState>>::rustc_entry
+               1.8%  ← prelcg::probe_replace
+      1.7%  <domain::Domain>::propose_lower
+               1.5%  ← propagate_impl
+      1.3%  prelcg::probe_replace
+               1.3%  ← probe
+      1.3%  core::slice::sort::stable::quicksort::quicksort::<(u32, bool, u32, bool, f64), <[(u32, bool, u32, bool, f64)]>
+               1.3%  ← prelcg::probe_replace
+      1.2%  <domain::Domain>::mark_changed
+      1.1%  <domain::Domain>::set_bound
+               1.0%  ← propagate_impl
+== ex10: 見本 49409、前処理 42899 (42.94 秒相当)
+   85.7%  probe
+            85.3%  └ prelcg::probe_replace
+                     85.3%  └ prelcg::lcg_probe
+    8.1%  prelcg::round
+             8.1%  └ prelcg::round_inner
+                      7.6%  └ run_under
+    2.0%  presolve::run_extended
+    1.7%  propagate_impl
+    0.8%  represolve_after_probe
+    0.5%  backtrack_to
+  葉 (自身の時間):
+     43.4%  <domain::Domain>::update_activity_mark
+              23.7%  ← set_bound
+              19.7%  ← backtrack_to
+     43.4%  <domain::Domain>::propagate_impl
+              37.4%  ← enumerate_rows::rec
+               2.4%  ← probe_sweep
+               2.3%  ← run_under_inner
+               1.0%  ← presolve_mip_depth
+      3.1%  <domain::Domain>::propose_lower
+               2.8%  ← propagate_impl
+      0.9%  ticks::total
+      0.7%  ceil
+      0.6%  <domain::Domain>::propose_upper
+      0.5%  <domain::Domain>::mark_changed
+      0.4%  <domain::Domain>::backtrack_to
+      0.4%  __memmove_avx512_unaligned_erms
+      0.3%  <alloc::collections::btree::map::BTreeMap<usize, alloc::collections::btree::set_val::SetValZST>>::insert
+      0.3%  presolve::aggregator::eliminate_implied_free_columns_v2_scaled
+      0.2%  <domain::Domain>::set_bound
+== ns1760995: 見本 204048、前処理 146950 (147.10 秒相当)
+   58.8%  probe
+            58.6%  └ prelcg::probe_replace
+                     58.6%  └ prelcg::lcg_probe
+   29.8%  represolve_after_probe
+            27.7%  └ probe
+                     27.4%  └ prelcg::probe_replace
+    4.6%  propagate_impl
+             2.5%  └ -
+                      2.5%  └ -
+    2.5%  prelcg::round
+             2.5%  └ prelcg::round_inner
+                      2.4%  └ run_under
+    2.3%  presolve_vbclq_e
+    1.0%  backtrack_to
+  葉 (自身の時間):
+     44.0%  <domain::Domain>::propagate_impl
+              40.3%  ← enumerate_rows::rec
+               2.5%  ← presolve_mip_depth
+     34.4%  <domain::Domain>::update_activity_mark
+              20.2%  ← set_bound
+              14.2%  ← backtrack_to
+      5.2%  <domain::Domain>::propose_lower
+               4.7%  ← propagate_impl
+      4.1%  <domain::Domain>::propose_upper
+               3.5%  ← propagate_impl
+      3.2%  ceil
+               3.2%  ← propagate_impl
+      2.0%  floor
+               1.9%  ← propagate_impl
+      0.4%  core::slice::sort::unstable::quicksort::quicksort::<u32, <u32 as core::cmp::PartialOrd>::lt>
+      0.3%  <domain::Domain>::mark_changed
+      0.3%  __memmove_avx512_unaligned_erms
+      0.3%  presolve::redundancy::find_opposite_equality_pairs
+      0.3%  ticks::total
+      0.3%  <core::hash::sip::Hasher<core::hash::sip::Sip13Rounds> as core::hash::Hasher>::write
+== cryptanalysiskb128n5obj14: 見本 47215、前処理 16346 (16.36 秒相当)
+   98.0%  presolve_mip
+            40.7%  └ represolve_after_probe
+                     26.4%  └ substitute_probe_equiv
+                     12.6%  └ probe
+            35.5%  └ probe
+                     35.4%  └ prelcg::probe_replace
+            19.3%  └ prelcg::round
+                     19.3%  └ prelcg::round_inner
+    1.7%  presolve::run_extended
+  葉 (自身の時間):
+     35.1%  <domain::Domain>::propagate_impl
+              23.9%  ← probe_sweep
+               6.4%  ← run_under_inner
+               3.6%  ← enumerate_rows::rec
+     25.5%  <domain::Domain>::update_activity_mark
+              15.8%  ← set_bound
+               9.6%  ← backtrack_to
+      7.4%  <lcg::Engine>::probe_sweep
+               7.4%  ← prelcg::lcg_probe
+      3.7%  prelcg::probe_replace
+               3.7%  ← probe
+      2.0%  ticks::total
+               2.0%  ← propagate_impl
+      2.0%  core::slice::sort::unstable::quicksort::quicksort::<(u32, u32), <(u32, u32) as core::cmp::PartialOrd>::lt>
+               2.0%  ← prelcg::probe_replace
+      1.3%  <domain::Domain>::propose_upper
+               1.2%  ← propagate_impl
+      1.3%  <domain::Domain>::propose_lower
+               1.1%  ← propagate_impl
+      1.1%  __memmove_avx512_unaligned_erms
+      1.1%  <hashbrown::map::HashMap<u64, (), core::hash::BuildHasherDefault<fixhash::MixU64Hasher>>>::insert
+               1.1%  ← probe_sweep
+      0.9%  <domain::Domain>::set_bound
+      0.8%  <domain::Domain>::add_implications
+== neos-4322846-ryton: 見本 73576、前処理 39328 (39.37 秒相当)
+   64.2%  presolve_vbclq_e
+            63.5%  └ solve_problem
+                     63.5%  └ solve_problem_inner
+   19.8%  prelcg::round
+            19.8%  └ prelcg::round_inner
+                     19.7%  └ run_under
+    6.7%  represolve_after_probe
+             4.4%  └ probe
+                      4.3%  └ prelcg::probe_replace
+    4.5%  probe
+             4.4%  └ prelcg::probe_replace
+                      4.4%  └ prelcg::lcg_probe
+    4.0%  propagate_impl
+             3.9%  └ -
+                      3.9%  └ -
+    0.5%  presolve::run_extended
+  葉 (自身の時間):
+     43.6%  <domain::Domain>::propagate_impl
+              19.6%  ← run_under_inner
+               6.6%  ← probe_sweep
+               4.3%  ← enumerate_rows::rec
+               3.9%  ← presolve_mip_depth
+               2.8%  ← heur_propagate
+               2.1%  ← solver::solve_with
+               2.0%  ← node_prop_fixpoint
+      3.9%  simplex::slope_intercept_dual::price_row_prefetch
+               3.9%  ← slope_intercept_dual::solve_slope_intercept_dual_impl
+      3.8%  simplex::slope_intercept_dual::solve_slope_intercept_dual_impl::<true: bool>
+               3.8%  ← slope_intercept_dual::solve_slope_intercept_dual
+      2.8%  simplex::slope_intercept_dual::dual_update_prefetch
+               2.8%  ← slope_intercept_dual::solve_slope_intercept_dual_impl
+      2.6%  __memset_avx512_unaligned_erms
+      2.6%  simplex::slope_intercept_dual::chuzc1_filter_prefetch
+               2.6%  ← slope_intercept_dual::solve_slope_intercept_dual_impl
+      2.1%  core::slice::sort::unstable::quicksort::quicksort::<usize, <usize as core::cmp::PartialOrd>::lt>
+      2.1%  __memmove_avx512_unaligned_erms
+      1.8%  <simplex::slope_intercept_dual::ColCache>::intercept_problem
+               1.8%  ← slope_intercept_dual::solve_slope_intercept_dual_impl
+      1.7%  <simplex::lu::FtLu>::u_solve_hyper_heap
+               1.5%  ← pair_r_u_permute_tracked
+      1.6%  <simplex::lu::FtLu>::permute_out
+               1.4%  ← pair_r_u_permute_tracked
+      1.4%  <simplex::lu::FtLu>::solve_transpose_unit_work_sparse
+               1.3%  ← slope_intercept_dual::solve_slope_intercept_dual_impl
