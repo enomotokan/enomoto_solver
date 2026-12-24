@@ -357,8 +357,8 @@ mod tests {
             let (vars, obj, cons) = load(name);
             let set = MipSettings { rel_gap: Some(0.0), threads: Some(threads), ..Default::default() };
             let r = crate::mip::solve_mip(&vars, &obj, &cons, crate::types::RootSolver::Simplex, LpOptions::default(), set);
-            // 種 804 は、ほかのテストと並ぶと 1 スレッドでもまれに「結論なし」になる (揺れの元は未特定)。元の問題を破る点を途中で暫定解に
-            // 受け取り、最後の磨き直しで目的値が上がって最適と言えなくなる (analysis/widecoef_20261224 の 9 節)。違う値を最適と答えないことだけを見る
+            // 種 804 は、ほかのテストと並んで道筋が変わると、整数が全部固定された葉の LP が丸めで解けずに「結論なし」になることがある
+            // (analysis/widecoef_20261224 の 11 節)。違う値を最適と答えないことだけを見る
             if name == "wide_mip_804" && r.status == Status::NotSolved {
                 continue;
             }
