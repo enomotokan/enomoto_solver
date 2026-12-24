@@ -1604,6 +1604,8 @@ fn solve_mip_inner(
     }
     let s = p.sense_sign;
     let mut r = r;
+    // 最後の研磨で値が上がり、「最適」の証明が崩れた回の、研磨の前の値 (下の `ENOMOTO_T_MIP_RISE_RESOLVE`)
+    let mut risen: Option<f64> = None;
     // 返す解を研磨し、目的値を誤差補償つきの和で計算し直す ([`polish_solution`])
     if r.status != MipStatus::Unbounded {
         if let Some(x) = r.x.as_mut() {
@@ -1624,6 +1626,7 @@ fn solve_mip_inner(
             // LP を基底なしの単体法で解くのに 16〜17 秒かかり、60 秒の上限を越えて 66〜69 秒で返っていた (analysis/ipmx_harm_20261106.md)
             let dl = (!strict && env_def!("ENOMOTO_MIP_POLISH_DEADLINE", "1").is_some() && params.time_limit.is_finite())
                 .then(|| t_entry + std::time::Duration::from_secs_f64(params.time_limit.clamp(0.0, 1e9)));
+            let z_tree = exact_objective(&p, x);
             let x0 = warm.then(|| x.clone());
             let mut z = crate::cancel::with_deadline(dl, || polish_solution(variables, objective, constraints, &p, x, !late));
             if let Some(x0) = x0 {
@@ -1676,6 +1679,9 @@ fn solve_mip_inner(
                 );
                 eprintln!("{}", origchk::stats_line());
             }
+            if r.status == MipStatus::Optimal && z - z_tree > proof_tol(&params, z_tree) {
+                risen = Some(z_tree);
+            }
             if r.status == MipStatus::Optimal {
                 r.best_bound = z;
             } else {
@@ -1683,6 +1689,36 @@ fn solve_mip_inner(
             }
             r.objective = Some(z);
         }
+    }
+    // `ENOMOTO_T_MIP_RISE_RESOLVE` (既定 1): 木は「これより良い解はない」を研磨の前の値で証明している。元の問題での研磨で値がギャップの許容を
+    // 越えて上がったら、その点は元の行を破って良く見えていただけで、間にもっと良い解がありうる。前処理なしで (丸めの余裕を数える慎重な形で)
+    // 解き直し、それも崩れるなら「最適」と言わない (fuzz_smallcoef 種 664: 成分ごとに解いた点をつなぐと元の行を 5.0 破り、研磨で
+    // 27625 -> 45853 に上がったまま「最適」と返していた。最適は 27648)
+    if let Some(zt) = risen.filter(|_| !params.submip && tunable!("ENOMOTO_T_MIP_RISE_RESOLVE", 1usize, usize) != 0) {
+        if params.verbose || env_str!("ENOMOTO_DEBUG_BESTGUARD").is_some() {
+            eprintln!("MIP: RISE_RESOLVE: the final polish raised the optimal objective {zt:.10e} -> {:.10e}: solving again without presolve ({:.2}s)", r.objective.unwrap_or(f64::NAN), t_entry.elapsed().as_secs_f64());
+        }
+        let _careful = domain::Careful::new();
+        prelcg::forget();
+        let mut r2 = patch_user_cutoff(dispatch_np(&p, left(params.time_limit)), params.cutoff, params.verbose);
+        let mut proved = r2.status == MipStatus::Optimal;
+        if let Some(x) = r2.x.as_mut() {
+            let zt2 = exact_objective(&p, x);
+            let z2 = polish_solution(variables, objective, constraints, &p, x, true);
+            proved &= z2 - zt2 <= proof_tol(&params, zt2) && p.is_feasible(x, domain::FEASTOL);
+            r2.objective = Some(z2);
+        }
+        let better = |a: &Option<f64>, b: &Option<f64>| a.unwrap_or(f64::INFINITY) < b.unwrap_or(f64::INFINITY);
+        let status = if matches!(r2.status, MipStatus::TimeLimit | MipStatus::NodeLimit) { r2.status } else { MipStatus::NotSolved };
+        let (nodes, lp_iterations) = (r.nodes + r2.nodes, r.lp_iterations + r2.lp_iterations);
+        // 解き直しの証明があり、前の解の方がそれより良いという矛盾もなければ、解き直しの答えを使う
+        r = if proved && r.objective.unwrap_or(f64::INFINITY) >= r2.objective.unwrap_or(f64::NAN) - proof_tol(&params, zt) {
+            solver::MipResult { best_bound: r2.objective.unwrap(), ..r2 }
+        } else {
+            let best_bound = r2.best_bound.min(zt);
+            solver::MipResult { status, best_bound, ..if better(&r2.objective, &r.objective) { r2 } else { r } }
+        };
+        (r.nodes, r.lp_iterations) = (nodes, lp_iterations);
     }
     if !params.submip {
         r = best_guard(&p, r, &params);
@@ -2791,6 +2827,15 @@ fn unproved_infeasible(p: &MipProblem) -> bool {
     !crate::simplex::lpcheck::proves_infeasible(&p.col_lo, &p.col_up, &|j| p.is_int[j], &rows)
 }
 
+/// 点 `x` が列の境界を厳密に守り、どの行の破れも行の値の計算の丸めの幅 `8ε Σ|a x|` の内か
+fn within_rounding(p: &MipProblem, x: &[f64]) -> bool {
+    (0..p.n).all(|j| x[j] >= p.col_lo[j] && x[j] <= p.col_up[j])
+        && (0..p.m).all(|i| {
+            let (a, mag) = p.rows[i].iter().fold((0.0f64, 0.0f64), |(a, m), &(j, c)| (a + c * x[j], m + (c * x[j]).abs()));
+            (p.row_lo[i] - a).max(a - p.row_up[i]) <= 8.0 * f64::EPSILON * mag
+        })
+}
+
 fn polish_solution(variables: &[VariableData], objective: &Objective, constraints: &[ConstraintRow], p: &MipProblem, x: &mut Vec<f64>, lp: bool) -> f64 {
     for j in 0..p.n {
         if p.is_int[j] {
@@ -2823,7 +2868,14 @@ fn polish_solution(variables: &[VariableData], objective: &Objective, constraint
         let scale = z.abs().max(1.0);
         // `ENOMOTO_MIP_POLISH_STRICT` (試作): 違反が真に減るなら目的値の悪化の大きさによらず採る。違反は行ごとに許容誤差以下でも、
         // 多くの行で積もると目的値を許容誤差よりずっと大きく動かす (neos-5188808-nattai: 112 行 × 9.5e-7 で 1e-4)
-        if (vn <= vo.max(1e-9) && zn <= z + 1e-9 * scale) || (vn < vo && (polish_strict() || zn <= z + 1e-6 * scale)) {
+        // ただし今の点の行の破れが丸めの幅 `8ε Σ|a x|` の内なら、直すべき破れはないので、値の悪くなる点とは取り替えない (係数の範囲が広い行では
+        // 丸めの幅が 1e-5 を越え、その破れを消すと値が 3.999 -> 4・27648 -> 45853 に悪くなった。fuzz_smallcoef 種 643・664)。
+        // `ENOMOTO_T_MIP_POLISH_ROUND=0` で前の形
+        let round_only = zn > z + 1e-9 * scale && tunable!("ENOMOTO_T_MIP_POLISH_ROUND", 1usize, usize) != 0 && within_rounding(p, x);
+        if round_only && env_str!("ENOMOTO_DEBUG_BESTGUARD").is_some() {
+            eprintln!("MIP: POLISH_ROUND: kept {z:.10e} (violation {vo:.2e} within rounding), the polish LP gives {zn:.10e} (violation {vn:.2e})");
+        }
+        if !round_only && ((vn <= vo.max(1e-9) && zn <= z + 1e-9 * scale) || (vn < vo && (polish_strict() || zn <= z + 1e-6 * scale))) {
             *x = xn;
             return zn;
         }
@@ -3556,6 +3608,11 @@ pub(crate) fn map_restart_lits(f: impl Fn(usize, bool, f64) -> Result<Option<(us
 /// 目的値 `z` が打ち切り値 `cutoff` (最小化形) 以上か (相対 1e-9 の余裕)。`cutoff` が無限なら偽。
 fn at_or_above(z: f64, cutoff: f64) -> bool {
     cutoff.is_finite() && z >= cutoff - 1e-9 * cutoff.abs().max(1.0)
+}
+
+/// 「最適」の証明が崩れたとみる値の差: ギャップの許容と、相対 1e-6 の大きい方
+fn proof_tol(params: &MipParams, z: f64) -> f64 {
+    params.abs_gap.max(params.rel_gap.max(1e-6) * z.abs().max(1.0))
 }
 
 /// 返す直前の守り: 途中で見つけて元の問題で確かめた一番良い解 ([`origchk::take_best`]) より悪い値を返さない。返す値がそれより悪ければ
