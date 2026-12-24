@@ -397,6 +397,26 @@ pub(super) fn faceeff_on() -> bool {
     env_def!("ENOMOTO_MIP_FACEEFF", "1").is_some()
 }
 
+thread_local! {
+    /// 根の分離の並列の部分 (表の行の集約・元の行と zerohalf と clique・経路集約) で、作業のスレッドが使った手間 ([`crate::ticks::total`]) の合計。
+    /// 手間はスレッドごとに数えるので、主のスレッドの手間には載らない (載る量は仕事の割り振りで揺れる)。数えるだけで、道筋には使わない
+    /// (試作 `ENOMOTO_MIP_FACEEFF2` の `b` だけが読む)
+    static SEP_PAR_TICKS: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+}
+
+/// 試作 `ENOMOTO_MIP_FACEEFF2=<文字の並び>` (既定では使わない。analysis/shiftreg_20261223 の 13・14 節): [`faceeff_on`] の判定を揺れにくくする。
+/// - `a`: 面の頂点の側に「1 本少なくても勝つ」ことを求める。keep は `(nf - 1) / 面の手間 >= nc / 今の手間` のときだけ (面の頂点の分離は
+///   払わなくてもよい手間なので、本数の粒 (1 本) より小さい手間の差では続けない)。どちらも 0 本なら今までと同じ keep
+/// - `b`: 面の頂点・今の頂点の手間に、分離の並列の部分で作業のスレッドが使った手間 ([`SEP_PAR_TICKS`]) も足す (4T でも割り振りによらない)
+fn faceeff2(ch: char) -> bool {
+    env_str!("ENOMOTO_MIP_FACEEFF2").is_some_and(|v| v.contains(ch))
+}
+
+/// [`faceeff_on`] の手間の時計: このスレッドの手間、`ENOMOTO_MIP_FACEEFF2` の `b` なら作業のスレッドの分も足す
+fn faceeff_clock() -> f64 {
+    crate::ticks::total() + if faceeff2('b') { SEP_PAR_TICKS.with(|c| c.get()) } else { 0.0 }
+}
+
 /// 試作 `ENOMOTO_MIP_SCIPAGG` (既定では使わない。analysis/cutgap_20261123 の 3 節): HiGHS の経路集約の移植 ([`Solver::path_aggregation_highs`]) を
 /// SCIP の sepa_aggregation の止め方・選び方にする。(1) 段の上限 (6) を外し、消せる連続変数 (境界から離れたもの) が無くなるか相手の行が無くなるまで足す
 /// (行は 1 本 1 度)。(2) 始点の行と相手の行を SCIP の行の点数 (`ENOMOTO_MIP_AGGRSEL` の点数に密度・すき間の項を足したもの) で選ぶ。(3) 境界から最も遠い
@@ -4389,7 +4409,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             // `ENOMOTO_MIP_FACEEFF` (既定) ([`faceeff_on`]): 今の頂点と面の頂点の分離の手間を分けて数える
             let fe = faceeff_on() && !self.params.submip && !self.sep.face_off_loop;
-            let (fe_tk0, fe_face0) = (crate::ticks::total(), self.sstat.face_ticks);
+            let (fe_tk0, fe_face0) = (faceeff_clock(), self.sstat.face_ticks);
             // 数え `ENOMOTO_MIP_DYNCOUNT` のカットの値の部 ([`super::dyncount_cuts`]): 分離の前の状態を写しておく
             super::dyncount_cuts::tk("begin");
             // 診断 `ENOMOTO_MIP_TKSCAN` の区切り: 次の区切りで開き直す
@@ -4419,7 +4439,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             };
             super::dyncount_cuts::tk("sep");
             let fe_face_tk = self.sstat.face_ticks - fe_face0;
-            let fe_cur_tk = (crate::ticks::total() - fe_tk0 - fe_face_tk).max(0.0);
+            let fe_cur_tk = (faceeff_clock() - fe_tk0 - fe_face_tk).max(0.0);
             let mut dcc_res = dcc_st.map(|s| self.dcc_sep(s, &x, round, &[&cands, &fcands]));
             super::dyncount_cuts::tk("sep_end");
             _lap = super::tkscan::span("root_cuts/pick");
@@ -4943,7 +4963,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }).count();
                 let nc = chosen.len() - nf;
                 let (ef, ec) = (nf as f64 / fe_face_tk, nc as f64 / fe_cur_tk.max(1.0));
-                if ef < ec {
+                // 試作 `ENOMOTO_MIP_FACEEFF2` の `a` ([`faceeff2`]): 面の頂点の側は 1 本少なくても勝つときだけ keep
+                let off = if faceeff2('a') && nf + nc > 0 { (nf as f64 - 1.0) / fe_face_tk < ec } else { ef < ec };
+                if off {
                     self.sep.face_off_loop = true;
                 }
                 if self.params.verbose {
@@ -4951,7 +4973,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         "MIP: cut round {round}: FACEEFF: chosen from the face vertices {nf} ({:.3e} ticks), others {nc} ({:.3e} ticks) -> {}",
                         fe_face_tk,
                         fe_cur_tk,
-                        if ef < ec { "face separation off for this loop" } else { "keep" }
+                        if off { "face separation off for this loop" } else { "keep" }
                     );
                 }
             }
@@ -9995,7 +10017,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let cands = if mode == "canon" { Vec::new() } else { self.separate(x, light) };
         self.sep.tab_memo_mode = 2;
         let t_face0 = std::time::Instant::now();
-        let tk_face0 = crate::ticks::total();
+        let tk_face0 = faceeff_clock();
         let mut fcands: Vec<Candidate> = Vec::new();
         let mut used = 0usize;
         // 面の LP 1 回の時間の上限 (カットを加えた LP と同じ、全体の 2%、最低 1 秒)。neos-3656078-kumeu・neos-933966 では
@@ -10055,7 +10077,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         self.sep.tab_memo_mode = 0;
         self.sstat.face_secs += t_face0.elapsed().as_secs_f64();
-        self.sstat.face_ticks += crate::ticks::total() - tk_face0;
+        self.sstat.face_ticks += faceeff_clock() - tk_face0;
         self.sstat.face_used += used;
         if env_str!("ENOMOTO_MIP_DEBUG_FACE").is_some() {
             eprintln!("FACE tab memo: checked {} rows, same as at the current vertex {}", self.sstat.tab_memo_stats.0, self.sstat.tab_memo_stats.1);
@@ -11629,6 +11651,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let mut nb = 0usize;
             // 試作 `ENOMOTO_MIP_PARHOLD` の `c` ([`super::fj::sep_hold`]): 根の段の主の分離の並列を区間に数える
             let _ph = super::fj::sep_hold(nth);
+            // 作業のスレッドの手間 ([`crate::ticks`] はスレッドごと) を主の [`SEP_PAR_TICKS`] に足す (試作 `ENOMOTO_MIP_FACEEFF2` の `b`)
+            let sep_wtk = std::sync::atomic::AtomicU64::new(0);
+            let sep_wtk_ref = &sep_wtk;
             let cpus: Vec<f64> = std::thread::scope(|sc| {
                 let hs: Vec<_> = (0..nth)
                     .map(|_| {
@@ -11637,6 +11662,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             let _hc = super::hnfcut::Guard::new(hnfcut_ref.clone());
                             let _cq = super::cutclq::Guard::new(cutclq_ref.clone());
                             let c0 = super::cap_clock();
+                            let sep_tk0 = crate::ticks::total();
                             loop {
                                 let job = job_rx_ref.lock().unwrap().recv();
                                 let Ok((k, base, side)) = job else { break };
@@ -11650,6 +11676,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                 drop(base);
                                 let _ = res_tx.send((k, side, cs));
                             }
+                            sep_wtk_ref.fetch_add((crate::ticks::total() - sep_tk0).max(0.0) as u64, std::sync::atomic::Ordering::Relaxed);
                             super::cap_clock() - c0
                         })
                     })
@@ -11806,6 +11833,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 hs.into_iter().map(|h| h.join().unwrap()).collect()
             });
+            SEP_PAR_TICKS.with(|c| c.set(c.get() + sep_wtk.load(std::sync::atomic::Ordering::Relaxed) as f64));
             merge(&mut pending, &mut next, nb, &mut exhausted, &mut cands);
             for cpu in cpus {
                 self.sstat.sep_par_cpu += cpu;
@@ -12317,6 +12345,9 @@ fn sep_parallel_parts(c: &SepParCtx, row_m: usize, zh_on: bool, clique: Option<&
     let cutclq_ref = &cutclq_st;
     // 試作 `ENOMOTO_MIP_PARHOLD` の `c` ([`super::fj::sep_hold`]): 根の段の主の分離の並列を区間に数える
     let _ph = super::fj::sep_hold(nth);
+    // 作業のスレッドの手間 ([`crate::ticks`] はスレッドごと) を主の [`SEP_PAR_TICKS`] に足す (試作 `ENOMOTO_MIP_FACEEFF2` の `b`)
+    let sep_wtk = std::sync::atomic::AtomicU64::new(0);
+    let sep_wtk_ref = &sep_wtk;
     let parts: Vec<(Vec<(usize, Vec<Candidate>)>, f64)> = std::thread::scope(|sc| {
         let hs: Vec<_> = (0..nth)
             .map(|_| {
@@ -12324,6 +12355,7 @@ fn sep_parallel_parts(c: &SepParCtx, row_m: usize, zh_on: bool, clique: Option<&
                     let _hc = super::hnfcut::Guard::new(hnfcut_st.clone());
                     let _cq = super::cutclq::Guard::new(cutclq_ref.clone());
                     let c0 = super::cap_clock();
+                    let sep_tk0 = crate::ticks::total();
                     let mut out: Vec<(usize, Vec<Candidate>)> = Vec::new();
                     loop {
                         let t = next.fetch_add(1, Ordering::Relaxed);
@@ -12380,12 +12412,14 @@ fn sep_parallel_parts(c: &SepParCtx, row_m: usize, zh_on: bool, clique: Option<&
                         }
                         out.push((t, cs));
                     }
+                    sep_wtk_ref.fetch_add((crate::ticks::total() - sep_tk0).max(0.0) as u64, std::sync::atomic::Ordering::Relaxed);
                     (out, super::cap_clock() - c0)
                 })
             })
             .collect();
         hs.into_iter().map(|h| h.join().unwrap()).collect()
     });
+    SEP_PAR_TICKS.with(|c| c.set(c.get() + sep_wtk.load(std::sync::atomic::Ordering::Relaxed) as f64));
     let mut by_task: Vec<Vec<Candidate>> = (0..ntask).map(|_| Vec::new()).collect();
     let mut cpu = 0.0;
     for (part, t) in parts {
@@ -12591,6 +12625,9 @@ fn gen_cuts_parallel(
     let dbg_ref = &dbg_x;
     // 試作 `ENOMOTO_MIP_PARHOLD` の `c` ([`super::fj::sep_hold`]): 根の段の主の分離の並列を区間に数える
     let _ph = super::fj::sep_hold(nth);
+    // 作業のスレッドの手間 ([`crate::ticks`] はスレッドごと) を主の [`SEP_PAR_TICKS`] に足す (試作 `ENOMOTO_MIP_FACEEFF2` の `b`)
+    let sep_wtk = std::sync::atomic::AtomicU64::new(0);
+    let sep_wtk_ref = &sep_wtk;
     let parts: Vec<(Vec<(usize, Vec<Candidate>)>, f64)> = std::thread::scope(|sc| {
         let hs: Vec<_> = (0..nth)
             .map(|t| {
@@ -12598,6 +12635,7 @@ fn gen_cuts_parallel(
                     let _hc = super::hnfcut::Guard::new(hnfcut_ref.clone());
                     let _cq = super::cutclq::Guard::new(cutclq_ref.clone());
                     let c0 = super::cap_clock();
+                    let sep_tk0 = crate::ticks::total();
                     let mut out = Vec::new();
                     let mut k = t;
                     // 求解の期限 ([`sep_deadline`]) を過ぎたら残りの行は作らない
@@ -12621,12 +12659,14 @@ fn gen_cuts_parallel(
                         out.push((k, cs));
                         k += nth;
                     }
+                    sep_wtk_ref.fetch_add((crate::ticks::total() - sep_tk0).max(0.0) as u64, std::sync::atomic::Ordering::Relaxed);
                     (out, super::cap_clock() - c0)
                 })
             })
             .collect();
         hs.into_iter().map(|h| h.join().unwrap()).collect()
     });
+    SEP_PAR_TICKS.with(|c| c.set(c.get() + sep_wtk.load(std::sync::atomic::Ordering::Relaxed) as f64));
     let mut by_row: Vec<Vec<Candidate>> = (0..nb).map(|_| Vec::new()).collect();
     let mut cpu = 0.0;
     for (part, c) in parts {

@@ -1370,7 +1370,7 @@ pub fn lp_fold_flags() -> Option<&'static str> {
 
 /// 細分化の設定を環境変数から (`ENOMOTO_T_FOLD_MAX_RATIO`: 縮みの割合の上限、既定 0.95)。
 pub fn opts_from_env(reflect: bool) -> FoldOpts {
-    FoldOpts { reflect, max_ratio: tunable!("ENOMOTO_T_FOLD_MAX_RATIO", 0.95, f64), naive: env_str!("ENOMOTO_T_FOLD_NAIVE").is_some(), ..Default::default() }
+    FoldOpts { reflect, max_ratio: tunable!("ENOMOTO_T_FOLD_MAX_RATIO", crate::noconst_pre::or(crate::noconst_pre::Np::FoldOne, 1.0 - f64::EPSILON, 0.95), f64), naive: env_str!("ENOMOTO_T_FOLD_NAIVE").is_some(), ..Default::default() }
 }
 
 /// `ENOMOTO_LP_FOLD`: LP を畳んで解き、解を配る。畳まない・安全網に外れたなら `None` (呼び出し側が元の LP を解く)。
