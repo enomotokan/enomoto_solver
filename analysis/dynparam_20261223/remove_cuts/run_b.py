@@ -1,6 +1,6 @@
-"""道筋の変わる束 (../remove_cuts.md 3 節) の計測: python3 run_b.py 作業木 分 種,種,... [スレッド=1] [腕,腕,...=def,b1,b2]
+"""道筋の変わる束 (../remove_cuts.md 3 節) の計測: python3 run_b.py 作業木 分 種,種,... [スレッド=1] [腕,腕,...=def,b1,b2] [問題,...=P58]
 腕 def・b1・b2 を P58 で、同じ (問題, 種) の全腕を続けて直列に ../run_dc.py で走らせ、res_b.jsonl に足す (続きから回る、決めた分を過ぎたら組の切れ目で止まる)。1T・300 秒。
-腕 def2 は既定のもう 1 回 (台の揺れの物差し)、b2n は b2 から D2B_AGE を抜いた形、b2x・b2y は b2 を半分に割った形。"""
+腕 def2・def3 は既定のもう 1 回 (台の揺れの物差し)、b2n は b2 から D2B_AGE を抜いた形、b1r は b1 から PATH_AGG_MAX_ROW_LEN を抜いた形、b2x・b2y は b2 を半分に割った形。"""
 import json, subprocess, sys, time
 from pathlib import Path
 D = Path(__file__).resolve().parent; WT = sys.argv[1]; T1 = time.time() + 60 * float(sys.argv[2]); SEEDS = [int(s) for s in sys.argv[3].split(",")]; TH = sys.argv[4] if len(sys.argv) > 4 else "1"
@@ -10,10 +10,11 @@ B1 = {T + "PATH_STARTS": H, T + "NODE_FC_PATH_STARTS": H, T + "MCF_MAX_AGGS": H,
 B2 = {"ENOMOTO_MIP_NODE_CUT_MAXLEN": "0", "ENOMOTO_T_CMIRDELTA_NK": H, T + "CMIR_NDELTA": H, T + "MPSEP_GATE_R": "0", T + "MPSEP_STALL_EPS": "0", T + "CUT_CLIQUE_EXTEND_MIN_FRAC": "0",
       T + "D2B_AGE": H, T + "ROOT_MAX_CUTS": H}
 X = {"ENOMOTO_MIP_NODE_CUT_MAXLEN", T + "MPSEP_STALL_EPS", T + "CUT_CLIQUE_EXTEND_MIN_FRAC", T + "ROOT_MAX_CUTS"}  # b2 の半分 (b2x)。残りの 4 つ (CMIR の倍率 2 つ・MPSEP_GATE_R・D2B_AGE) が b2y
-ALL = {"def": {}, "b1": B1, "b2": B2, "def2": {}, "b2n": {k: v for k, v in B2.items() if k != T + "D2B_AGE"},
-       "b2x": {k: v for k, v in B2.items() if k in X}, "b2y": {k: v for k, v in B2.items() if k not in X}}
+ALL = {"def": {}, "b1": B1, "b2": B2, "def2": {}, "def3": {}, "b2n": {k: v for k, v in B2.items() if k != T + "D2B_AGE"},
+       "b1r": {k: v for k, v in B1.items() if k != T + "PATH_AGG_MAX_ROW_LEN"}, "b2x": {k: v for k, v in B2.items() if k in X}, "b2y": {k: v for k, v in B2.items() if k not in X}}
 ARMS = [(a, ALL[a]) for a in (sys.argv[5] if len(sys.argv) > 5 else "def,b1,b2").split(",")]; OUT = D / "res_b.jsonl"; sfx = "" if TH == "1" else "_t" + TH
 P = list(dict.fromkeys(j[0] for j in json.load(open(D.parent / "jobs_dc2.json"))))
+if len(sys.argv) > 6: P = sys.argv[6].split(",")
 done = {(r["tag"], r["problem"], r["seed"]) for r in map(json.loads, open(OUT))} if OUT.exists() else set(); left = 0
 for s in SEEDS:
     for i, p in enumerate(P):

@@ -1,0 +1,52 @@
+Number of LI entries in BOUNDS section is 5
+MIP 8div-n59k12 has 8211 rows; 24575 cols; 8448017 nonzeros; 24575 integer variables (24570 binary)
+Coefficient ranges:
+  Matrix  [1e+00, 1e+03]
+  Cost    [1e+00, 1e+00]
+  Bound   [1e+00, 1e+00]
+  RHS     [1e+00, 2e+06]
+WARNING: Problem has some excessively large bounds on constraints
+WARNING:    Consider scaling the    bounds by 1e-1, or setting the user_bound_scale option to -1
+WARNING: Problem is badly scaled, which may compromise the speed, accuracy and reliability of solvers in HiGHS
+Presolving model
+8211 rows, 24575 cols, 8448017 nonzeros 0s
+8198 rows, 24562 cols, 8419327 nonzeros 6s
+Presolve reductions: rows 8198(-13); columns 24562(-13); nonzeros 8419327(-28690) 
+Objective function is integral with scale 27
+
+Solving MIP model with:
+   8198 rows
+   24562 cols (24558 binary, 4 integer, 0 implied int., 0 continuous, 0 domain fixed)
+   8419327 nonzeros
+   Thread count: 4 available cores, 4 logical processors, using up to 4 workers across 4 threads.
+
+Src: B => Branching; C => Central rounding; F => Feasibility pump; H => Heuristic;
+     I => Shifting; J => Feasibility jump; L => Sub-MIP; P => Empty MIP; R => Randomized rounding;
+     S => Solve LP; T => Evaluate node; U => Unbounded; X => User solution; Y => HiGHS solution;
+     Z => ZI Round; l => Trivial lower; p => Trivial point; u => Trivial upper; z => Trivial zero
+
+        Nodes      |    B&B Tree     |            Objective Bounds              |  Dynamic Constraints |       Work      
+Src  Proc. InQueue |  Leaves   Expl. | BestBound       BestSol              Gap |   Cuts   InLp Confl. | LpIters     Time
+
+         0       0         0   0.00%   -2886.407407    inf                  inf        0      0      0         0    55.9s
+         0       0         0   0.00%   -2886.407407    inf                  inf        0      0      2      6237   120.4s
+
+Solving report
+  Model             8div-n59k12
+  Status            Time limit reached
+  Primal bound      inf
+  Dual bound        -2886.40740741
+  Gap               inf
+  P-D integral      120.37
+  Solution status   -
+  Timing            120.38
+                    28.62 (Presolve)
+                    91.75 (Solve)
+                    0.00 (Postsolve)
+  Max sub-MIP depth 0
+  Nodes             0
+  Repair LPs        0
+  LP iterations     6237
+                    0 (strong br.)
+                    0 (separation)
+                    0 (heuristics)

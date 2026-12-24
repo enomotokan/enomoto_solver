@@ -497,9 +497,26 @@ impl MipProblem {
         self.offset + (0..self.n).map(|j| self.cost[j] * x[j]).sum::<f64>()
     }
 
+    /// 試作 `ENOMOTO_T_MIP_FEASABS` の解き直し ([`super::refine_fixed`]) に回す点か: 確かめに落ち、破れているのが右辺の大きい行 (許容の相対の項が
+    /// `tol` を越える行) だけ。ほかの落ちた候補は前と同じく捨てる (普通の問題の道筋を変えない)
+    pub fn only_big_rows_violated(&self, x: &[f64], tol: f64) -> bool {
+        if !feas_abs_on() || self.is_feasible(x, tol) {
+            return false;
+        }
+        (0..self.n).all(|j| {
+            let v = x[j];
+            v.is_finite() && v >= self.col_lo[j] - feas_tol(tol, self.col_lo[j]) && v <= self.col_up[j] + feas_tol(tol, self.col_up[j]) && !(self.is_int[j] && (v - v.round()).abs() > tol)
+        }) && (0..self.m).all(|i| {
+            let act: f64 = self.rows[i].iter().map(|&(j, a)| a * x[j]).sum();
+            let ok = |b: f64, d: f64| d <= feas_tol(tol, b) || 1e-9 * b.abs() > tol;
+            ok(self.row_lo[i], self.row_lo[i] - act) && ok(self.row_up[i], act - self.row_up[i])
+        })
+    }
+
     /// 点 `x` が許容誤差 `tol` で実行可能か (整数性も確かめる)。行・境界の許容誤差は
     /// 絶対値 `tol` に、右辺の大きさに比例する丸め誤差分 (`1e-9 |rhs|`) を足したもの。
     pub fn is_feasible(&self, x: &[f64], tol: f64) -> bool {
+        let abs = feas_abs_on();
         for j in 0..self.n {
             let v = x[j];
             if !v.is_finite() {
@@ -516,6 +533,15 @@ impl MipProblem {
             let act: f64 = self.rows[i].iter().map(|&(j, a)| a * x[j]).sum();
             if act < self.row_lo[i] - feas_tol(tol, self.row_lo[i]) || act > self.row_up[i] + feas_tol(tol, self.row_up[i]) {
                 return false;
+            }
+            // 相対の項 (1e-9 |右辺|) に頼って通る行だけ: 丸めの幅まで ([`feas_abs_on`])。右辺が 1000 以下の行 (相対の項が `tol` 以下) は前のまま
+            let b = if act < self.row_lo[i] { self.row_lo[i] } else { self.row_up[i] };
+            if abs && (act < self.row_lo[i] - tol || act > self.row_up[i] + tol) && 1e-9 * b.abs() > tol {
+                let w = tol + 8.0 * f64::EPSILON * self.rows[i].iter().map(|&(j, a)| (a * x[j]).abs()).sum::<f64>();
+                if act < self.row_lo[i] - w || act > self.row_up[i] + w {
+                    FEASABS_REJECT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    return false;
+                }
             }
         }
         true
@@ -671,6 +697,16 @@ fn gcd(a: i64, b: i64) -> i64 {
     }
     a
 }
+
+/// 試作 `ENOMOTO_T_MIP_FEASABS=1` (既定は切。analysis/widecoef_20261224 の 12 節): 行の破れを `tol` + 丸めの幅 8ε Σ|a x| までしか許さない。
+/// 相対の項 1e-9 |右辺| は、右辺 1e11 の行で 100 の破れを実行可能とみて、整数の組が実行不能な点を最適と返す (scripts/lp_fuzz_wide.py の MIP の
+/// 種 457・1445・2496 など)
+pub(crate) fn feas_abs_on() -> bool {
+    tunable!("ENOMOTO_T_MIP_FEASABS", 0usize, usize) != 0
+}
+
+/// `FEASABS` が落とした (相対の項だけで通っていた) 点の確かめの回数。診断 `ENOMOTO_DEBUG_FEASABS` で出す
+pub(crate) static FEASABS_REJECT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// 境界 `b` に対する実行可能性の許容誤差 (絶対 `tol` + 相対 1e-9)。
 #[inline]
