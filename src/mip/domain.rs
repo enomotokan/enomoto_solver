@@ -271,7 +271,7 @@ pub struct Domain {
     /// 行ごとの、最後に走査したときの境界での |係数| × 幅の最大。境界が締まる間は上から押さえる値の
     /// ままなので、余裕がこれ以上なら走査しても何も締まらない。境界が緩むのは [`Self::backtrack_to`] だけで、そのとき `dcap_log` で戻す (analysis/memtree_20261224)
     dcap: Vec<f64>,
-    /// 行ごとの |係数| の最小 (`dcap` を使ってよいかの判定用)
+    /// 行ごとの |係数| の最小 (`dcap` と早い見切りを使ってよいかの判定用)。整数列は丸めの余裕が連続列の 1000 倍 (1e-6 と 1e-9) なので、係数を 1000 倍して数える
     row_amin: std::sync::Arc<Vec<f64>>,
     /// `dcap` の変更の記録 (そのときの積み重ねの長さ, 行, 前の値)
     dcap_log: Vec<(u32, u32, f64)>,
@@ -447,7 +447,7 @@ impl Domain {
             cong: super::hnf::table_for(p),
             bigm: bigm_table(p),
             dcap: vec![f64::INFINITY; p.m],
-            row_amin: std::sync::Arc::new(p.rows.iter().map(|r| r.iter().map(|t| t.1.abs()).fold(f64::INFINITY, f64::min)).collect()),
+            row_amin: std::sync::Arc::new(p.rows.iter().map(|r| r.iter().map(|t| if p.is_int[t.0] { 1e3 * t.1.abs() } else { t.1.abs() }).fold(f64::INFINITY, f64::min)).collect()),
             dcap_log: Vec::new(),
             nonint: (0..p.n).any(|j| p.is_int[j] && (nonint(p.col_lo[j]) || nonint(p.col_up[j]))),
             row_cap: if env_str!("ENOMOTO_MIP_NO_ROWCAP").is_some() { vec![f64::INFINITY; p.m] } else { p.rows.iter().map(|r| r.iter().map(|&(j, a)| a.abs() * (p.col_up[j] - p.col_lo[j])).fold(0.0f64, f64::max)).collect() },
@@ -1564,23 +1564,35 @@ impl Domain {
         let mut cap = 0.0f64;
         // 締まらない列の早い見切り: |a| × 幅が走る側の余裕以下なら、候補の値は今の境界より緩いので、割り算も呼び出しもせずに飛ばす
         // (`dcap` と同じ理屈と条件。丸めの誤差が効きうる行・整数でない境界の整数列・大 M の行では使わない)。余裕は境界を動かしうる呼び出しの後で取り直す
-        let quick = !self.nonint && by == 0 && {
+        // 丸めの誤差は行全体で足りるか (`quick`) を先に見て、足りなければ列ごとに見る。
+        // 無限の項がある側は、その項が 1 つならその列だけ、2 つ以上ならどの列も締めない ([`act_fin`] でない項も無限と数えるので、項の大きさも見る)
+        let plain = !self.nonint && by == 0;
+        let err = {
             let fin = |b: f64| if b.is_finite() { b.abs() } else { 0.0 };
-            (2.0 * (self.min_act[i].abs() + self.max_act[i].abs()) + fin(up_r) + fin(lo_r)) * 1e-15 <= 1e-10 * self.row_amin[i]
+            (2.0 * (self.min_act[i].abs() + self.max_act[i].abs()) + fin(up_r) + fin(lo_r)) * 1e-15
         };
-        let room = |d: &Self| -> f64 {
-            if !quick {
-                return -1.0;
+        let quick = err <= 1e-10 * self.row_amin[i];
+        let frac = if quick { 0.0 } else { 0.1 * self.cont_frac.unwrap_or_else(cont_step_frac) };
+        let room = |d: &Self| -> (f64, bool) {
+            if !plain {
+                return (-1.0, false);
             }
-            let u = if !use_up { f64::INFINITY } else if d.min_inf[i] == 0 { up_r - d.min_act[i] } else { -1.0 };
-            let l = if !use_lo { f64::INFINITY } else if d.max_inf[i] == 0 { d.max_act[i] - lo_r } else { -1.0 };
-            u.min(l)
+            let u = if !use_up || d.min_inf[i] > 0 { f64::MAX } else { up_r - d.min_act[i] };
+            let l = if !use_lo || d.max_inf[i] > 0 { f64::MAX } else { d.max_act[i] - lo_r };
+            (u.min(l), (use_up && d.min_inf[i] > 0) || (use_lo && d.max_inf[i] > 0))
         };
-        let mut slack = room(self);
+        let (mut slack, mut inf) = room(self);
         for k in 0..row.len() {
             let (j, a) = row[k];
             let w = a.abs() * (self.up[j] - self.lo[j]);
-            if w <= slack {
+            if w <= slack
+                && (quick || {
+                    let e = err + a.abs() * (self.lo[j].abs() + self.up[j].abs()) * 1e-15;
+                    // 整数列は 1e-6 の余裕で丸め、連続列は幅の `cont_frac` 倍より締まるときだけ採る
+                    e <= if p.is_int[j] { 1e-7 * a.abs() } else { 1e-10 * a.abs() + frac * w }
+                })
+                && (!inf || (act_fin(a * self.lo[j]) && act_fin(a * self.up[j])))
+            {
                 cap = cap.max(w);
                 continue;
             }
@@ -1644,7 +1656,7 @@ impl Domain {
                 }
             }
             cap = cap.max(a.abs() * (self.up[j] - self.lo[j]));
-            slack = room(self);
+            (slack, inf) = room(self);
         }
         self.cont_frac = saved_frac;
         if by == 0 {
@@ -3249,59 +3261,64 @@ fn tagged_row_err(p: &MipProblem) -> Option<std::sync::Arc<Vec<f64>>> {
     (k > 0).then(|| std::sync::Arc::new(v))
 }
 
-/// 慎重な解き直しの中にいる呼び出しの数 ([`Careful`])
-static CAREFUL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+thread_local! {
+    /// このスレッドが働いている求解が、慎重な解き直しの中か ([`Careful`])。`None` は求解の外、または印を引き継がずに立てたスレッド ([`own`] の付け忘れ)
+    static CAREFUL: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
 
 /// 慎重な解き直しの印 (作ってから落とすまで)。証明できない「実行不能」を前処理なしで解き直す間 ([`super::solve_mip_inner`] の INFCHK) だけ、
 /// 行の伝播の丸め ([`row_round_err`]) と葉の LP の証明の余裕 (`leaf_farkas_marginal`) を確かめる。ふだんから効かせると、係数の範囲の広い
-/// 普通の問題 (P58 の ran14x18-disj-8、係数 3e-9〜264) の道筋が変わるため。前処理の途中や再スタートで作り直した問題・手伝いのスレッドにも
-/// 届くよう、問題の欄でなくプロセスで 1 つの数にする。求解を始めたスレッドは自分の数 ([`CarefulOwn`]) の方を見るので、並行する別の求解の
-/// 解き直しでは変わらない (途中で変わると道筋が別の求解に左右され、種 804 はまれに最適を外した)。手伝いのスレッドは今もプロセスの数を見る
-pub(crate) struct Careful(CarefulOwn);
-
-thread_local! {
-    static CAREFUL_OWN: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
-}
-
-/// このスレッドで始めた求解の範囲 ([`super::solve_mip`])。入れ子なら外側の数を引き継ぎ、一番外が終わると消す
-pub(crate) struct CarefulOwn(Option<usize>);
-
-impl CarefulOwn {
-    pub(crate) fn enter() -> Self {
-        CAREFUL_OWN.with(|c| {
-            let prev = c.get();
-            c.set(Some(prev.unwrap_or(0)));
-            CarefulOwn(prev)
-        })
-    }
-}
-
-impl Drop for CarefulOwn {
-    fn drop(&mut self) {
-        CAREFUL_OWN.with(|c| c.set(self.0));
-    }
-}
+/// 普通の問題 (P58 の ran14x18-disj-8、係数 3e-9〜264) の道筋が変わるため。
+///
+/// 印は求解の持ち物: 求解を始めたスレッドに置き、手伝いのスレッドには立てる時に [`own`] で写す。はじめはプロセスで 1 つの数だったので、同じ
+/// プロセスで並行する別の求解の解き直しで途中から値が変わり、答えが左右された (scripts/lp_fuzz_wide.py の MIP の種 650・804)
+pub(crate) struct Careful(Option<bool>);
 
 impl Careful {
+    /// 慎重な解き直しに入る
     pub(crate) fn new() -> Self {
-        let own = CarefulOwn::enter();
-        CAREFUL_OWN.with(|c| c.set(c.get().map(|k| k + 1)));
-        CAREFUL.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Careful(own)
+        Self::set(Some(true))
+    }
+    /// 求解の入口 ([`super::solve_mip`])。入れ子なら外側の印を引き継ぐ
+    pub(crate) fn enter_solve() -> Self {
+        Self::set(Some(CAREFUL.with(|c| c.get()).unwrap_or(false)))
+    }
+    fn set(v: Option<bool>) -> Self {
+        Careful(CAREFUL.with(|c| c.replace(v)))
     }
 }
 
 impl Drop for Careful {
     fn drop(&mut self) {
-        CAREFUL.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-        // 自分の数は `CarefulOwn` の drop が元に戻す
-        let _ = &self.0;
+        CAREFUL.with(|c| c.set(self.0));
+    }
+}
+
+/// 別のスレッドで走らせる仕事 `f` を包み、今のスレッドの求解の持ち物を引き継がせる: 印 ([`Careful`])、スレッド数、前処理で桁落ちした行の誤差の表の写し
+/// ([`crate::presolve::rowerr`]。空ならただの印。写さないと、手伝いのスレッドで作る `Domain` が誤差を知らない)。`mip` の中で `spawn`・`install` する時は必ず通す
+/// (付け忘れは診断 `ENOMOTO_DEBUG_ROWERR` の `unowned` に出る)
+pub(crate) fn own<R>(f: impl FnOnce() -> R) -> impl FnOnce() -> R {
+    let v = CAREFUL.with(|c| c.get());
+    let tab = crate::presolve::rowerr::snapshot();
+    let nth = super::solver::MIP_THREADS_SOLVE.with(|c| c.get());
+    move || {
+        let _c = Careful::set(v);
+        let _t = crate::presolve::rowerr::Carried::enter(tab);
+        let prev = super::solver::MIP_THREADS_SOLVE.with(|c| c.replace(nth));
+        let r = f();
+        super::solver::MIP_THREADS_SOLVE.with(|c| c.set(prev));
+        r
     }
 }
 
 /// 印の値 `mode` (0 使わない、1 解き直しの間だけ、2 常に) で、慎重な確かめを今するか
 pub(crate) fn careful(mode: usize) -> bool {
-    mode >= 2 || mode == 1 && CAREFUL_OWN.with(|c| c.get()).unwrap_or_else(|| CAREFUL.load(std::sync::atomic::Ordering::SeqCst)) > 0
+    mode >= 2
+        || mode == 1
+            && CAREFUL.with(|c| c.get()).unwrap_or_else(|| {
+                crate::presolve::rowerr::count(10);
+                false
+            })
 }
 
 /// 係数の範囲が広い問題か: 1 つの列の許容 [`FEASTOL`] の誤差が、行の連鎖でほかの列を 1 以上動かしうる (問題全体の係数の比が 1e6 以上)、
