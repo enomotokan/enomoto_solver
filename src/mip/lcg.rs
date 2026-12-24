@@ -3387,7 +3387,7 @@ impl Engine {
                     }
                     heap.increased(j, &act);
                 }
-                inc /= tunable!("ENOMOTO_T_MIP_LCG_DECAY", 0.95, f64);
+                inc /= if super::rmb5::on('l') { 1.0 } else { tunable!("ENOMOTO_T_MIP_LCG_DECAY", 0.95, f64) };
                 // 学んだ節: 最後の段の 1-UIP (なければ決定の否定の組。ノードの中だけで使う)
                 let (learned, global) = match confs.into_iter().next() {
                     Some(c) if !c.is_empty() => (c, true),
