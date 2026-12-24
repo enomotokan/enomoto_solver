@@ -1,5 +1,6 @@
 """RR2FIX の腕どうしの比べの集計。python3 ana_wsh.py <スレッド数> <腕 b> [<腕 b>...]  (例: 1 WSh WS、4 WShb WS)
-- 結果: ここの res_t{1,4}_FKBv.jsonl と、../rr2_20261223 の JCST の行 (res_wsh_JCST.jsonl・res_wsh_s45_GGo5.jsonl。札 wsh_{腕}_t{n}、版 1cab956e30)。
+- 結果: 1T はここの res_t1_FKBv.jsonl と、../rr2_20261223 の JCST の行 (res_wsh_JCST.jsonl・res_wsh_s45_GGo5.jsonl。札 wsh_{腕}_t{n}、版 1cab956e30)。
+  4T はここの res_t4_FKBv.jsonl (種 1・3) と res_t4_s2_JJTM.jsonl (種 2) だけ (0 / WS / WShb、1cab956e30 + diag_cand3_wshb.patch)。
   600 秒で回した行 (mushroom-best・turia) は、300 秒を超えたら時間切れとして数える。
 - mushroom-best・neos-4413714-turia は P58 に入っていない (JCST の 8 問から、参考として出す)。
 - 選んだ問題: 1T・4T の種 1 の選び (res_sel_FKBv.jsonl のログの `CAND3 ... DIFF`) で判断が分かれた問題 (README)。それ以外は比を 1 と数える。
@@ -13,7 +14,8 @@ P58 = set(json.load(open(D / "p58.json")))
 SEL = json.load(open(D / "selected.json"))[f"t{TH}"]
 SHOW = ["mik-250-20-75-4", "swath1", "h80x6320d", "mushroom-best", "neos-4413714-turia"]
 R = {}
-src = [D / f"res_t{TH}_FKBv.jsonl", D.parent / "rr2_20261223/res_wsh_JCST.jsonl", D.parent / "rr2_20261223/res_wsh_s45_GGo5.jsonl"]
+src = ([D / f"res_t{TH}_FKBv.jsonl", D.parent / "rr2_20261223/res_wsh_JCST.jsonl", D.parent / "rr2_20261223/res_wsh_s45_GGo5.jsonl"] if TH == 1
+       else [D / "res_t4_FKBv.jsonl", D / "res_t4_s2_JJTM.jsonl"])
 for f in src:
     if not f.exists(): continue
     for l in open(f):

@@ -1210,7 +1210,7 @@ pub fn solve_mip(
     if acct {
         crate::simplex::mip_lp::lpacct_reset();
     }
-    let _careful_own = domain::CarefulOwn::enter();
+    let _careful_own = domain::Careful::enter_solve();
     let r = solve_mip_inner(variables, objective, constraints, root_solver, opts, settings);
     if acct {
         let (a, b) = (crate::simplex::mip_lp::lpacct_thread(), crate::simplex::mip_lp::lpacct_all());
@@ -1318,6 +1318,7 @@ fn solve_mip_inner(
     // 根のサブ MIP・Feasibility Jump を別スレッドで回すかなどの判定 ([`solver::mip_threads`]) も、`ENOMOTO_MIP_THREADS` が
     // なければこのスレッド数にする
     let prev_mt = solver::MIP_THREADS_DEFAULT.swap(params.threads, std::sync::atomic::Ordering::Relaxed);
+    let prev_mts = solver::MIP_THREADS_SOLVE.with(|c| c.replace(params.threads));
     let t_solve = std::time::Instant::now();
     // 診断 ([`overrun`]): 外側の求解で上限を越えて返ったときに出す段の印を始める
     if !params.submip {
@@ -1541,6 +1542,7 @@ fn solve_mip_inner(
     crate::simplex::mip_lp::set_cold_race_threads(prev_race);
     crate::simplex::mip_lp::set_seq_ipm(prev_seq);
     solver::MIP_THREADS_DEFAULT.store(prev_mt, std::sync::atomic::Ordering::Relaxed);
+    solver::MIP_THREADS_SOLVE.with(|c| c.set(prev_mts));
     // (サブ MIP の終わりでは出さない: 同じスレッドの外側の計時の途中の値になる。analysis/proofprop_20261123)
     if env_str!("ENOMOTO_MIP_XPROF").is_some() && (!params.submip || env_str!("ENOMOTO_MIP_DEBUG_AS_SUBMIP").is_some()) {
         crate::simplex::slope_intercept_dual::xprof("tail");
@@ -1966,7 +1968,7 @@ pub(super) fn polish_race(p: &MipProblem, x: &mut Vec<f64>, z: f64, basis: &lp::
     let (r, xo, who) = std::thread::scope(|sc| {
         let x0 = x.clone();
         let (sig2, tp, tw, dp) = (sig.clone(), tok_pre.clone(), tok_warm.clone(), done_pre.clone());
-        let h = sc.spawn(move || {
+        let h = sc.spawn(crate::mip::domain::own(move || {
             let mut xp = x0;
             crate::simplex::PRESOLVE_GATE_SIGNAL.with(|g| *g.borrow_mut() = Some(sig2));
             let r = crate::cancel::with_token(Some(tp), || polish_presolved_ext(p, &mut xp, z, dl_pre, true));
@@ -1977,7 +1979,7 @@ pub(super) fn polish_race(p: &MipProblem, x: &mut Vec<f64>, z: f64, basis: &lp::
                 tw.store(true, Ordering::Relaxed);
             }
             (r, xp)
-        });
+        }));
         // 門の判定 (か、前処理つきの研磨の終わり) を待つ
         while sig.load(Ordering::Acquire) == 0 && !done_pre.load(Ordering::Acquire) {
             std::thread::sleep(std::time::Duration::from_micros(200));
@@ -2865,7 +2867,7 @@ fn solve_permrace(p: &MipProblem, params: MipParams) -> solver::MipResult {
                 let params = MipParams { verbose: params.verbose && k == 0, threads: th, ..params };
                 std::thread::Builder::new().name("e-race".into())
                     .stack_size(256 << 20)
-                    .spawn_scoped(sc, move || {
+                    .spawn_scoped(sc, crate::mip::domain::own(move || {
                         solver::MIP_THREADS_TL.with(|c| c.set(th));
                         solver::set_thread_portfolio(Some(shared.clone()));
                         let r = solve_problem(q, params, use_presolve);
@@ -2877,7 +2879,7 @@ fn solve_permrace(p: &MipProblem, params: MipParams) -> solver::MipResult {
                             shared.stop.store(true, Ordering::Relaxed);
                         }
                         r
-                    })
+                    }))
                     .expect("failed to spawn a PERMRACE thread")
             })
             .collect();
@@ -2962,17 +2964,17 @@ fn solve_portfolio(p: &MipProblem, params: MipParams) -> solver::MipResult {
         for &f0 in &fracs {
             let shared = shared.clone();
             let bis_result = &bis_result;
-            sc.spawn(move || {
+            sc.spawn(crate::mip::domain::own(move || {
                 let r = bisection_worker(p, params, use_presolve, shared, f0);
                 bis_result.lock().unwrap().push(r);
-            });
+            }));
         }
         let hs: Vec<_> = (0..ntrees)
             .map(|prof| {
                 let shared = shared.clone();
                 let proven = &proven;
                 let params = MipParams { verbose: params.verbose && prof == 0, ..params };
-                sc.spawn(move || {
+                sc.spawn(crate::mip::domain::own(move || {
                     crate::simplex::slope_intercept_dual::set_mip_profile(prof);
                     solver::set_thread_portfolio(Some(shared.clone()));
                     let r = solve_problem(p, params, use_presolve);
@@ -2985,7 +2987,7 @@ fn solve_portfolio(p: &MipProblem, params: MipParams) -> solver::MipResult {
                         shared.stop.store(true, Ordering::Relaxed);
                     }
                     r
-                })
+                }))
             })
             .collect();
         hs.into_iter().map(|h| h.join().unwrap()).collect()
@@ -3921,10 +3923,10 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         if let Some(g) = gate.as_ref() {
             tpre::set_gated(g.clone(), slot.clone());
         }
-        (std::thread::spawn(move || {
+        (std::thread::spawn(crate::mip::domain::own(move || {
             let _gg = gate.map(crate::ticks::install_gate);
             tpre::run(&q, safety, seed, st2, sl2)
-        }), stop, slot)
+        })), stop, slot)
     });
     // 試作 `ENOMOTO_MIP_PRECHAIN` ([`prechain`]): 最初の求解の前処理の途中で FJ・Local-MIP のスレッドを立てる用意をし、戻るときに止める
     struct Disarm(bool);
@@ -5603,7 +5605,7 @@ fn feas_fj_early(prob: &MipProblem, threads: usize, cap: f64, verbose: bool) -> 
     std::thread::scope(|s| {
         for t in 0..threads.max(1) {
             let (stop, tries, found) = (&stop, &tries, &found);
-            s.spawn(move || {
+            s.spawn(crate::mip::domain::own(move || {
                 let mut k = 0u64;
                 loop {
                     let left = cap - t0.elapsed().as_secs_f64();
@@ -5624,7 +5626,7 @@ fn feas_fj_early(prob: &MipProblem, threads: usize, cap: f64, verbose: bool) -> 
                     }
                     k += 1;
                 }
-            });
+            }));
         }
     });
     let r = found.into_inner().unwrap();
@@ -5735,7 +5737,7 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
     std::thread::scope(|s| {
         for t in 0..threads {
             let (fj_tries, lm_steps, done, over, stop) = (&fj_tries, &lm_steps, &done, &over, &stop);
-            s.spawn(move || {
+            s.spawn(crate::mip::domain::own(move || {
                 fj::SKIP_REPAIR_ON_STOP.with(|c| c.set(true));
                 let fj_seed = |k: u64| base.wrapping_add((t as u64 + k * n_fj as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
                 let fj_once = |k: u64| -> bool {
@@ -5857,7 +5859,7 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
                     }
                 }
                 fj::SKIP_REPAIR_ON_STOP.with(|c| c.set(false));
-            });
+            }));
         }
     });
     let r = found.into_inner().unwrap();
@@ -15174,8 +15176,8 @@ mod tests {
         let one = |p: &MipProblem| solve_problem(p, MipParams { rel_gap: 1e-9, threads: 1, ..MipParams::default() }, true).objective.unwrap();
         let (z1, z2) = (one(&p1), one(&p2));
         let (q1, q2) = (p1.clone(), p2.clone());
-        let h1 = std::thread::spawn(move || solve_problem(&q1, MipParams { rel_gap: 1e-9, threads: 4, ..MipParams::default() }, true));
-        let h2 = std::thread::spawn(move || solve_problem(&q2, MipParams { rel_gap: 1e-9, threads: 4, ..MipParams::default() }, true));
+        let h1 = std::thread::spawn(crate::mip::domain::own(move || solve_problem(&q1, MipParams { rel_gap: 1e-9, threads: 4, ..MipParams::default() }, true)));
+        let h2 = std::thread::spawn(crate::mip::domain::own(move || solve_problem(&q2, MipParams { rel_gap: 1e-9, threads: 4, ..MipParams::default() }, true)));
         let (r1, r2) = (h1.join().unwrap(), h2.join().unwrap());
         assert_eq!(r1.status, MipStatus::Optimal);
         assert_eq!(r2.status, MipStatus::Optimal);

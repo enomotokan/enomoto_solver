@@ -1606,7 +1606,7 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
                     .zip(hstops.iter())
                     .map(|(hp, hstop)| {
                         let obj = &obj;
-                        sc.spawn(move || {
+                        sc.spawn(crate::mip::domain::own(move || {
                             super::lcg::COUNT_OBJ_ROW.with(|c| c.set(true));
                             super::lcg::DEPTH_CAP.with(|c| c.set(cap));
                             hp.eng.lin_set_dep(dep_now);
@@ -1621,7 +1621,7 @@ fn round_inner(prob: &mut MipProblem, verbose: bool) -> Round {
                             let (_, o) = hp.eng.solve_under(pr, None, &hprm, &mut hh, &[]);
                             let closed = o.end == End::Closed && o.unknown_leaves == 0 && !hp.eng.is_tainted();
                             (o, hsol, closed)
-                        })
+                        }))
                     })
                     .collect();
                 // 試作の診断 `ENOMOTO_MIP_PRELCG_KNUTH` ([`super::lcg::knuth_dives`]): 主の探索役の呼び出しの間だけ潜る
@@ -2831,7 +2831,7 @@ fn prbpar_pass(pa: &MipProblem, dom: &Domain, phase: &[f64], eng: &mut Engine, c
                     let ctx = &ctx;
                     std::thread::Builder::new()
                         .stack_size(64 << 20)
-                        .spawn_scoped(s, move || {
+                        .spawn_scoped(s, crate::mip::domain::own(move || {
                             super::PresolveStopCtx::run(ctx, || {
                                 let mut e = eng_r.probe_fork(pa, dom, phase.to_vec());
                                 e.set_dup_who(2);
@@ -2851,7 +2851,7 @@ fn prbpar_pass(pa: &MipProblem, dom: &Domain, phase: &[f64], eng: &mut Engine, c
                                 let st = e.probe_cap.as_ref().map(|c| (c.probed, c.contingent, c.gained, c.stopped));
                                 (k, o, pw, ne, st)
                             })
-                        })
+                        }))
                         .expect("PRBPAR: スレッドを作れない")
                 })
                 .collect();
@@ -3375,10 +3375,10 @@ fn par_start(prob: &MipProblem, verbose: bool, stream: bool) {
     let q = has('q');
     let h = std::thread::Builder::new()
         .stack_size(256 << 20)
-        .spawn(move || {
+        .spawn(crate::mip::domain::own(move || {
             let _fin = ParStreamFin(sm2.clone());
             super::PresolveStopCtx::run(&ctx, || par_run(&p, &dom, &valid, sol, lim0, step, k, &epochs, &st2, &ctx, mode, dep0, w, q, sm2.as_deref(), slice))
-        })
+        }))
         .expect("PARLCG: スレッドを作れない");
     if verbose {
         if stream {
@@ -3812,12 +3812,12 @@ fn par_run(p: &MipProblem, dom: &Domain, valid: &[Vec<Lit>], sol0: Option<Vec<f6
                     let a = *a;
                     std::thread::Builder::new()
                         .stack_size(256 << 20)
-                        .spawn_scoped(sc, move || {
+                        .spawn_scoped(sc, crate::mip::domain::own(move || {
                             super::PresolveStopCtx::run(ctx, || {
                                 let assum: &[Lit] = a.map_or(&[], |c| &cubes[c]);
                                 par_slice(e, p, el, lim_e, step, obj, max_len, stop, dep0, assum, w, q)
                             })
-                        })
+                        }))
                         .expect("PARLCG: スレッドを作れない")
                 })
                 .collect();

@@ -1877,11 +1877,11 @@ fn spawn(q: Arc<MipProblem>, k: usize, deadline: (Instant, Instant), t0: Instant
         .map(|id| {
             let sh = sh.clone();
             let seed = base.wrapping_add((id as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
-            std::thread::spawn(move || {
+            std::thread::spawn(crate::mip::domain::own(move || {
                 let late = sh.late.clone();
                 super::localmip::HALT_STEP.with(|c| c.set(true));
                 crate::cancel::with_halt(Some(late), || worker(sh, id, seed))
-            })
+            }))
         })
         .collect();
     (sh, handles)
