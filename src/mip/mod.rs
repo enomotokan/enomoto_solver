@@ -88,6 +88,7 @@ mod subb;
 mod alns_cp;
 pub(crate) mod dyncount;
 pub(crate) mod dyncount_branch;
+pub(crate) mod rmb5;
 pub(crate) mod dyncount_cuts;
 pub(crate) mod dyncount_lp;
 pub(crate) mod dyncount_pre;
@@ -405,7 +406,7 @@ pub(crate) fn implbd_genint_for(is_int: &[bool], lo: &[f64], up: &[f64]) -> bool
     }
     let ngen = (0..is_int.len()).filter(|&k| is_int[k] && lo[k] < up[k] && !(lo[k] >= 0.0 && up[k] <= 1.0)).count();
     let nfree = (0..is_int.len()).filter(|&k| lo[k] < up[k]).count();
-    ngen > 0 && ngen as f64 >= tunable!("ENOMOTO_T_MIP_GR_AUTO_MIN_FRAC", 0.01, f64) * nfree as f64
+    ngen > 0 && (rmb5::on('q') || ngen as f64 >= tunable!("ENOMOTO_T_MIP_GR_AUTO_MIN_FRAC", 0.01, f64) * nfree as f64)
 }
 
 /// `ENOMOTO_MIP_GR_RESTART` (試作、inv/mzzv42z-r4-20261021、既定では使わない): 一般整数のある問題 ([`implbd_genint_for`] が真、
@@ -1432,6 +1433,16 @@ fn solve_mip_inner(
         Some(r) => r,
         None => dispatch(pr, left(params.time_limit)),
     };
+    // 係数の範囲が広い問題の「実行不能」は、元の問題の上の厳密な伝播 (丸めを外向きに取る) で証明できなければ、前処理なしで解き直して確かめる
+    // ([`unproved_infeasible`]。前処理の代入・境界の締めの丸めが増幅され、実行可能な問題を閉じることがある。analysis/widecoef_20261224)
+    if !params.submip && env_str!("ENOMOTO_MIP_NO_PRESOLVE").is_none() && r.status == MipStatus::Infeasible && r.x.is_none() && !params.cutoff.is_finite() && unproved_infeasible(pr) {
+        if params.verbose {
+            eprintln!("MIP: INFCHK: the infeasibility is not proved on the original wide-range problem: solving again without presolve ({:.2}s)", t_entry.elapsed().as_secs_f64());
+        }
+        let _careful = domain::Careful::new();
+        prelcg::forget();
+        r = dispatch_np(pr, left(params.time_limit));
+    }
     if let (Some((_, pairs)), Some(x)) = (&vub, r.x.as_mut()) {
         for &(j, y, _) in pairs {
             x[j] = x[y];
@@ -2529,6 +2540,17 @@ pub(super) fn polish_in_problem_warm_ext(p: &MipProblem, x: &mut Vec<f64>, z: f6
     }
     WARM_POLISH[4].fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
     out
+}
+
+/// 「実行不能」の答えを疑うべきか: 係数の範囲が広く ([`domain::wide_range`])、かつ元の行と境界だけの厳密な伝播
+/// ([`crate::simplex::lpcheck::proves_infeasible`]) では実行不能を証明できない。
+/// `ENOMOTO_T_MIP_INFCHK=0` で確かめない
+fn unproved_infeasible(p: &MipProblem) -> bool {
+    if tunable!("ENOMOTO_T_MIP_INFCHK", 1usize, usize) == 0 || !domain::wide_range(p) {
+        return false;
+    }
+    let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = (0..p.m).map(|i| (p.rows[i].clone(), p.row_lo[i], p.row_up[i])).collect();
+    !crate::simplex::lpcheck::proves_infeasible(&p.col_lo, &p.col_up, &|j| p.is_int[j], &rows)
 }
 
 fn polish_solution(variables: &[VariableData], objective: &Objective, constraints: &[ConstraintRow], p: &MipProblem, x: &mut Vec<f64>, lp: bool) -> f64 {
@@ -7285,11 +7307,11 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
     // ほかは動的なまま (van Doornmalen・Hojny の 5.1 節 (c)、SCIP の orbitope_pp)。オービトープどうしは列が交わらないので、成分ごとに
     // 違う規則の代表を残してよい (群が直積に分かれる)。graph20-20-1rand で SCIP は usesymmetry=0 だと解けず、静的な固定で 2183 列が 340 列になる
     if !static_orbitope && env_def!("ENOMOTO_MIP_ORBPP", "cond").is_some() {
-        let min_rows = tunable!("ENOMOTO_T_MIP_ORBPP_MIN_ROWS", 3usize, usize);
+        let min_rows = tunable!("ENOMOTO_T_MIP_ORBPP_MIN_ROWS", crate::noconst_pre::or(crate::noconst_pre::Np::OrbR, 1, 3usize), usize);
         // 列 (入れ替える組) の数の下限。列の少ないオービトープを静的にすると、固定は少ないのに動的な固定の柔らかさを失う
         // (neos-911970: 35x3 が 6 つと 35x6 が 1 つで 33 列の固定、P で 1.74 倍遅い。graph20-20-1rand は 37x37)。P・T・M の 106 問で ORBPP が
         // 働くのは 3・6 列 (neos-911970・misc07) と 37 列 (graph20) だけなので、間の 10 にする (analysis/vsscip_slow_20261118/g1/scan.txt)
-        let min_cols = tunable!("ENOMOTO_T_MIP_ORBPP_MIN_COLS", 10usize, usize);
+        let min_cols = tunable!("ENOMOTO_T_MIP_ORBPP_MIN_COLS", crate::noconst_pre::or(crate::noconst_pre::Np::OrbC, usize::MAX, 10usize), usize);
         for o in orbs.iter_mut() {
             let binary = o.vars.iter().flatten().all(|&j| prob.is_int[j] && prob.col_lo[j] >= 0.0 && prob.col_up[j] <= 1.0);
             // パッキング・分割の行に含まれる行だけのオービトープ (行の部分集合でも列の入れ替えは対称性。`ORBITOPE_STATIC` と同じく過半のときだけ)
@@ -7347,8 +7369,8 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
     // (MIN_COLS 列以上だけ静的、小さいものは動的)、`=0` で ORBPP を全て使わない。P (60 秒・種 1〜3) 0.997 [0.987, 1.008]・M (600 秒) 0.998 [0.973, 1.023]
     // 閾値は置かない (固定が増えるか否か)。neos-911970 (固定 0、遅くなる) と misc07 (45 列、2.3 倍速い) を分ける
     if !static_orbitope && env_def!("ENOMOTO_MIP_ORBPP", "cond") == Some("cond") && env_def!("ENOMOTO_MIP_ORBPP_REPROBE", "1").is_some() {
-        let min_rows = tunable!("ENOMOTO_T_MIP_ORBPP_MIN_ROWS", 3usize, usize);
-        let min_cols = tunable!("ENOMOTO_T_MIP_ORBPP_MIN_COLS", 10usize, usize);
+        let min_rows = tunable!("ENOMOTO_T_MIP_ORBPP_MIN_ROWS", crate::noconst_pre::or(crate::noconst_pre::Np::OrbR, 1, 3usize), usize);
+        let min_cols = tunable!("ENOMOTO_T_MIP_ORBPP_MIN_COLS", crate::noconst_pre::or(crate::noconst_pre::Np::OrbC, usize::MAX, 10usize), usize);
         let mut q = prob.clone();
         let mut o2 = orbs.clone();
         let mut add = 0usize;
@@ -7840,7 +7862,7 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
     let skip_fixed0 = rows_first.is_some();
     let g_rows = (rows_first.is_some_and(|v| v != "fix0") && !prob.conflict_edges.is_empty())
         .then(|| clique::CliqueGraph::build_with(n, &prob.rows, &prob.row_lo, &prob.row_up, &binary, &prob.col_lo, &prob.col_up, &[]));
-    let max_add = tunable!("ENOMOTO_T_MIP_CLIQUE_EXTEND_MAX", 1000usize, usize);
+    let max_add = tunable!("ENOMOTO_T_MIP_CLIQUE_EXTEND_MAX", crate::noconst_pre::or(crate::noconst_pre::Np::ClqExt, usize::MAX, 1000usize), usize);
     // `ENOMOTO_MIP_CLQEXT_CAP` ([`clqext_cap_on`]): 足す文字の数の全体の上限 = 拡張の前のモデルの非零の数 (HiGHS の `maxNewEntries`)
     let add_cap = if clqext_cap_on() { prob.rows.iter().map(|r| r.len()).sum::<usize>() } else { usize::MAX };
     let mut capped = false;
@@ -8376,7 +8398,7 @@ fn forceq_negligible(a: f64, lo: f64, up: f64, tol: f64) -> bool {
 /// 連続列が K 本) から連続列 18467 本を消し、根の LP が -24699 -> -18811 になる。連続列だけを対象にし、行の長さは
 /// `ENOMOTO_T_MIP_TREE2_FORCEQ_MAXLEN` (既定 1000) まで
 fn tree2_forceq_rows(rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], col_lo: &[f64], col_up: &[f64], is_int: &[bool]) -> Vec<(Vec<(usize, f64)>, f64)> {
-    let maxlen = tunable!("ENOMOTO_T_MIP_TREE2_FORCEQ_MAXLEN", 1000usize, usize);
+    let maxlen = tunable!("ENOMOTO_T_MIP_TREE2_FORCEQ_MAXLEN", crate::noconst_pre::or(crate::noconst_pre::Np::ForcEq, usize::MAX, 1000usize), usize);
     let mut out = Vec::new();
     let mut seen: crate::fixhash::HashSet<(usize, usize)> = crate::fixhash::HashSet::default();
     for (i, r) in rows.iter().enumerate() {
@@ -9510,7 +9532,7 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
         let represolve = match domcol_all() {
             Some('r') => !fix.is_empty(),
             Some(_) => false,
-            None => !fix.is_empty() && fix.len() as f64 >= tunable!("ENOMOTO_T_MIP_DOMCOL_REPRESOLVE_FRAC", 0.05, f64) * nfree as f64,
+            None => !fix.is_empty() && fix.len() as f64 >= tunable!("ENOMOTO_T_MIP_DOMCOL_REPRESOLVE_FRAC", crate::noconst_pre::or(crate::noconst_pre::Np::DomRep, 0.0, 0.05), f64) * nfree as f64,
         };
         if intsing_release || represolve {
             DOMCOL_REPRESOLVING.with(|f| f.set(true));
@@ -9603,7 +9625,7 @@ fn orbpp_reprobe(prob: &mut MipProblem, orbs: &[symmetry::Orbitope]) -> [usize; 
     st[4] = free_bin(prob);
     let max_rounds = tunable!("ENOMOTO_T_MIP_ORBPP_REPROBE_ROUNDS", 5usize, usize);
     let rows_only = env_str!("ENOMOTO_MIP_ORBPP_REPROBE") == Some("r");
-    let work_cap = (tunable!("ENOMOTO_T_MIP_ORBPP_REPROBE_WORK", 200.0, f64) * prob.nnz.max(1) as f64) as u64;
+    let work_cap = (tunable!("ENOMOTO_T_MIP_ORBPP_REPROBE_WORK", crate::noconst_pre::or(crate::noconst_pre::Np::RepW, f64::INFINITY, 200.0), f64) * prob.nnz.max(1) as f64) as u64;
     let mut dom = domain::Domain::new(prob);
     let w0 = dom.debug_work();
     let count_fixed = |d: &domain::Domain, p: &MipProblem| (0..p.n).filter(|&j| bin(p, j) && d.lo[j] == d.up[j]).count();
@@ -10379,9 +10401,9 @@ fn substitute_probe_equiv(prob: &MipProblem, mut postsolve: Vec<crate::presolve:
     // 時間の上限・止めの合図 ([`presolve_stop`]) を過ぎていれば、代入せずに (前処理をかけ直さずに) 返す (代入しない問題も正しい)。
     // FJ のスレッドの FJ_P3 の前処理が期限の後にかけ直しを 1 回 (遅い機械で 0.5〜1 秒) 回していた (analysis/overrun_crypt_20261101.md)
     if !equiv.is_empty() {
-        crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::PROBE_EQUIV_ROUNDS, depth as f64, tunable!("ENOMOTO_T_MIP_PROBE_EQUIV_ROUNDS", 2usize, usize) as f64);
+        crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::PROBE_EQUIV_ROUNDS, depth as f64, tunable!("ENOMOTO_T_MIP_PROBE_EQUIV_ROUNDS", crate::noconst_pre::or(crate::noconst_pre::Np::PEqR, usize::MAX, 2usize), usize) as f64);
     }
-    if !equiv.is_empty() && depth < tunable!("ENOMOTO_T_MIP_PROBE_EQUIV_ROUNDS", 2usize, usize) && !presolve_stop() {
+    if !equiv.is_empty() && depth < tunable!("ENOMOTO_T_MIP_PROBE_EQUIV_ROUNDS", crate::noconst_pre::or(crate::noconst_pre::Np::PEqR, usize::MAX, 2usize), usize) && !presolve_stop() {
         // `ENOMOTO_MIP_EQUIV_EXTEND_FIRST` (試作、既定では使わない): 組の等式を足す前に、プロービングの含意を含む衝突グラフで
         // クリーク行の拡張 ([`extend_clique_rows`]) をかける (HiGHS の探りは延長 (持ち上げ) を先に入れてから同値の列を代入する)。
         // physiciansched6-2 では代入を先にすると、その後の延長が弱く (HiGHS の探りでも持ち上げ 1745 -> 140〜580 個)、
@@ -10581,7 +10603,7 @@ fn represolve_after_probe(prob: MipProblem, mut postsolve: Vec<crate::presolve::
         let (g, secs, el) = ENUM_LOOP_LAST.with(|c| c.get());
         tight = enum_adapt_continue(g, prob.n, secs, el, verbose, "presolve again");
     }
-    let max = if tight { u32::MAX } else if prb_table('b') { tunable!("ENOMOTO_T_MIP_PRB_TABLE_ROUNDS", 8u32, u32) } else { tunable!("ENOMOTO_T_MIP_PROBE_REPRESOLVE_MAX", 2u32, u32) };
+    let max = if tight { u32::MAX } else if prb_table('b') { tunable!("ENOMOTO_T_MIP_PRB_TABLE_ROUNDS", 8u32, u32) } else { tunable!("ENOMOTO_T_MIP_PROBE_REPRESOLVE_MAX", crate::noconst_pre::or(crate::noconst_pre::Np::PrrMax, u32::MAX, 2u32), u32) };
     if !prr_active(submip) || depth >= max {
         return prr_early_return(prob, postsolve, scaling, verbose, submip);
     }
@@ -13324,7 +13346,7 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
     // 大きくすると (2000 倍・1 秒・3 秒) 30n20b8 は 7971 列を全部試して 3241 列を固定し根の LP が 43.3 -> 122.8
     // (HiGHS 123.0)、neos-860300 も 2035 -> 2210 になるが、40 問では 19 問 28.14 -> 18 問 28.08 (neos-860300 が
     // 2 回とも時間切れ、30n20b8 はそれでも解が見つからない) で既定にはしない
-    let work_cap = (tunable!("ENOMOTO_T_MIP_PROBE_WORK", 20.0, f64) * nnz as f64) as u64 + 100_000;
+    let work_cap = if crate::noconst_pre::np(crate::noconst_pre::Np::PWork) { u64::MAX } else { (tunable!("ENOMOTO_T_MIP_PROBE_WORK", 20.0, f64) * nnz as f64) as u64 + 100_000 };
     let time_cap = tunable!("ENOMOTO_T_MIP_PROBE_TIME", 0.5, f64);
     let time_cap_found = tunable!("ENOMOTO_T_MIP_PROBE_TIME_FOUND", 0.5, f64);
     let mut dom = Domain::new(prob);
@@ -15506,21 +15528,18 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
     // 重なりの多い行を外す
     let mut keep: Vec<(usize, Vec<usize>)> = Vec::new();
     let mut removed = vec![false; rows.len()];
-    // `ENOMOTO_MIP_ENUMSEL` (既定で使う、`=0` で前の形): 行どうしの重なりを全部の組で比べず (行の数の 2 乗)、列ごとの行の並びから
-    // 列を共有する後ろの行だけ数える。外れる行・残る行と、比べの手間の数 `sel_work` (`PRBENUM` の `b` の上限に使う) は前の形と同じ
-    // (後ろの残っている行の数と長さの和を Fenwick の木で持つ)。physiciansched3-4 で前処理の 4 割がこの比べ (analysis/dynparam_20261223/prebreak.md)
-    let sel_fast = env_def!("ENOMOTO_MIP_ENUMSEL", "1").is_some_and(|v| v != "0");
-    let (mut col_rows, mut ovc, mut touched, mut alive) = (Vec::<Vec<u32>>::new(), Vec::<u32>::new(), Vec::<usize>::new(), AliveSum::new(&[]));
-    if sel_fast {
-        col_rows = vec![Vec::new(); prob.n];
-        for (b, r) in rows.iter().enumerate() {
-            for &c in &r.2 {
-                col_rows[c].push(b as u32);
-            }
+    // 行どうしの重なりを全部の組で比べず (行の数の 2 乗)、列ごとの行の並びから列を共有する後ろの行だけ数える。
+    // 外れる行・残る行と、比べの手間の数 `sel_work` (`PRBENUM` の `b` の上限に使う) は全部の組で比べる形と同じ
+    // (後ろの残っている行の数と長さの和を Fenwick の木で持つ)。physiciansched3-4 で前処理の 4 割がこの比べだった (analysis/dynparam_20261223/prebreak.md)
+    let mut col_rows: Vec<Vec<u32>> = vec![Vec::new(); prob.n];
+    for (b, r) in rows.iter().enumerate() {
+        for &c in &r.2 {
+            col_rows[c].push(b as u32);
         }
-        ovc = vec![0; rows.len()];
-        alive = AliveSum::new(&rows.iter().map(|r| r.2.len() as u64).collect::<Vec<_>>());
     }
+    let mut ovc: Vec<u32> = vec![0; rows.len()];
+    let mut touched: Vec<usize> = Vec::new();
+    let mut alive = AliveSum::new(&rows.iter().map(|r| r.2.len() as u64).collect::<Vec<_>>());
     for a in 0..rows.len() {
         if removed[a] {
             continue;
@@ -15546,57 +15565,32 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
             break;
         }
         let va = &rows[a].2;
-        if sel_fast {
-            // 後ろの残っている行との比べの手間 (前の形で 1 組ごとに足していた |va| + |vb| の和) をまとめて足す
-            let (cnt, len) = alive.suffix(a + 1);
-            sel_work += va.len() as u64 * cnt + len;
-            // 列を共有する後ろの行だけ重なりを数える (共有しない行は重なり 0 で外れない)
-            for &c in va {
-                let lst = &col_rows[c];
-                for &b in &lst[lst.partition_point(|&b| b as usize <= a)..] {
-                    let b = b as usize;
-                    if removed[b] {
-                        continue;
-                    }
-                    if ovc[b] == 0 {
-                        touched.push(b);
-                    }
-                    ovc[b] += 1;
+        // 後ろの残っている行との比べの手間 (前の形で 1 組ごとに足していた |va| + |vb| の和) をまとめて足す
+        let (cnt, len) = alive.suffix(a + 1);
+        sel_work += va.len() as u64 * cnt + len;
+        // 列を共有する後ろの行だけ重なりを数える (共有しない行は重なり 0 で外れない)
+        for &c in va {
+            let lst = &col_rows[c];
+            for &b in &lst[lst.partition_point(|&b| b as usize <= a)..] {
+                let b = b as usize;
+                if removed[b] {
+                    continue;
                 }
-            }
-            for &b in &touched {
-                let ov = ovc[b] as usize;
-                ovc[b] = 0;
-                if 100 * ov / va.len().min(rows[b].2.len()) > 50 {
-                    removed[b] = true;
-                    alive.remove(b, rows[b].2.len() as u64);
+                if ovc[b] == 0 {
+                    touched.push(b);
                 }
+                ovc[b] += 1;
             }
-            touched.clear();
-            continue;
         }
-        for b in a + 1..rows.len() {
-            if removed[b] {
-                continue;
-            }
-            let vb = &rows[b].2;
-            sel_work += (va.len() + vb.len()) as u64;
-            let (mut ia, mut ib, mut ov) = (0, 0, 0);
-            while ia < va.len() && ib < vb.len() {
-                match va[ia].cmp(&vb[ib]) {
-                    std::cmp::Ordering::Less => ia += 1,
-                    std::cmp::Ordering::Greater => ib += 1,
-                    std::cmp::Ordering::Equal => {
-                        ia += 1;
-                        ib += 1;
-                        ov += 1;
-                    }
-                }
-            }
-            if 100 * ov / va.len().min(vb.len()) > 50 {
+        for &b in &touched {
+            let ov = ovc[b] as usize;
+            ovc[b] = 0;
+            if 100 * ov / va.len().min(rows[b].2.len()) > 50 {
                 removed[b] = true;
+                alive.remove(b, rows[b].2.len() as u64);
             }
         }
+        touched.clear();
     }
     drop(fs);
     // 列挙 (深さ優先、割り当てるたびに伝播)

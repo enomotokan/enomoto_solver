@@ -754,7 +754,8 @@ pub fn axpy_row(accum: &mut SparseAccum, row: &[(usize, f64)], pivot: &[(usize, 
 /// 寄与の幅 `|v| * max(|lb_k|, |ub_k|)` が [`AXPY_NEGLIGIBLE`] を超えるなら、右辺を安全側に緩める (`h -= min(v lb_k, v ub_k)`)。
 ///
 /// 従来は右辺を変えずに捨てていたので、打ち消しで 1e-10 ほど残った係数 (上限 5 の列) を捨てた不等式行が、係数 1e-8 の列の上限を
-/// 締めすぎ、伝播が実行可能な点を切っていた。等式行 (`None`) と境界が無限の列は従来どおり捨てる: 微小係数を残すと、等式の伝播が
+/// 締めすぎ、伝播が実行可能な点を切っていた。等式行 (`None`) では、境界が有限で項の大きさが `tol` を越え、丸めの残りでない係数は残し
+/// (下の `ENOMOTO_T_AXPY_KEEP`)、ほかは捨てる。境界が無限の列は従来どおり捨てる: 打ち消しの残りの微小係数を残すと、等式の伝播が
 /// 打ち消しの残り (丸めを含む) を微小係数で割って列を誤った値に固定する (種 855: 1e-10 の係数で c5 を固定し、実行可能な問題を不能とした)。
 /// `ENOMOTO_PRESOLVE_NEARPAR=0` で前の形 (右辺を動かさずに捨てる。時間の比べ用)
 pub fn axpy_row_safe(
@@ -772,7 +773,25 @@ pub fn axpy_row_safe(
     accum.axpy(-factor, pivot);
     accum.remove(drop_col);
     let Some(h) = ineq_rhs else {
-        return accum.take_sorted(tol);
+        // 等式行: 右辺を緩められないので、列の値で項が前処理の許容を越え、かつ係数が丸めの残り (打ち消した 2 項の大きさの数 ε) ではない
+        // 微小係数は残す (1e-9 以下の係数でも列が 1e5 まで動けば項は 1e-4 になり、落とすと別の問題になる。scripts/lp_fuzz_wide.py の LP の
+        // 誤り 31 件の半分がこれだった。analysis/widecoef_20261224)。`ENOMOTO_T_AXPY_KEEP=0` で従来どおり係数だけで落とす
+        if tunable!("ENOMOTO_T_AXPY_KEEP", 1usize, usize) == 0 {
+            return accum.take_sorted(tol);
+        }
+        let at = |r: &[(usize, f64)], k: usize| r.iter().find(|t| t.0 == k).map_or(0.0, |t| t.1.abs());
+        let mut out = accum.take_sorted(0.0);
+        out.retain(|&(k, v)| {
+            v.abs() > tol || {
+                let m = lb[k].abs().max(ub[k].abs());
+                let keep = m.is_finite() && v.abs() * m > tol && v.abs() > 8.0 * f64::EPSILON * (at(row, k) + factor.abs() * at(pivot, k));
+                if keep && env_str!("ENOMOTO_DEBUG_AXPY_KEEP").is_some() {
+                    eprintln!("AXPY_KEEP: {v:e} range [{:e}, {:e}] from {:e} {:e}", lb[k], ub[k], at(row, k), factor.abs() * at(pivot, k));
+                }
+                keep
+            }
+        });
+        return out;
     };
     let all = accum.take_sorted(0.0);
     let mut out = Vec::with_capacity(all.len());
@@ -1795,9 +1814,11 @@ mod tests {
         assert_eq!(r, vec![(3, 2.0)]);
         let v0 = (1.0f64 + 1e-10) - 1.0;
         assert_eq!(h, 7.0 - v0);
-        // 等式行: 従来どおり捨てる (残すと等式の伝播が微小係数で割る)
+        // 等式行: 項の大きさ (1e-10 × 5) が許容以下なら捨て、列が 1e5 まで動いて越えるなら残す (丸めの残り 1e-20 の列は捨てる)
         let r = axpy_row_safe(&mut accum, &row, &pivot, 1.0, 2, 1e-9, &lb, &ub, None);
         assert_eq!(r, vec![(3, 2.0)]);
+        let r = axpy_row_safe(&mut accum, &row, &pivot, 1.0, 2, 1e-9, &lb, &[1e5, 1e5, 1.0, 1.0], None);
+        assert_eq!(r, vec![(0, v0), (3, 2.0)]);
         // 境界が無限の列は右辺を動かさずに捨てる (従来どおり)
         let lb_inf = [f64::NEG_INFINITY, 0.0, 0.0, 0.0];
         let mut h = 7.0;
