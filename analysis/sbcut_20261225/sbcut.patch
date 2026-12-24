@@ -13,15 +13,19 @@ index 83cd5d025..250bf8b6b 100644
      }
 diff --git a/src/mip/sbcut.rs b/src/mip/sbcut.rs
 new file mode 100644
-index 000000000..20909fd7c
+index 000000000..c8c809be3
 --- /dev/null
 +++ b/src/mip/sbcut.rs
-@@ -0,0 +1,286 @@
+@@ -0,0 +1,340 @@
 +//! 診断 `ENOMOTO_MIP_DIAG_SBCUT=a|b|c` (既定は切、analysis/sbcut_20261225、利用者の発案 2026-12-25・HEAD5 の依頼): 根のカットが終わった所 (木に入る直前) から、
 +//! 同じ手間で 3 つの続け方を比べる。測り終えたらプロセスを終える (木には入らない。1 スレッド・外側の求解だけ)。
 +//! - `a`: 根のカットのループを続けるだけ (対照)
 +//! - `b`: 端数の列を強分枝し、両側の子に共通する締め (被約費用 → 伝播) を大域に置いて伝播し、LP を解き直す
 +//! - `c`: `b` の後に根のカットのループを回し、これを繰り返す
++//! - `t`: 既定のまま木に入り、同じ手間のぶんの下界の上がりを出す ([`Solver::sbcut_tree_tick`]。Rc の 1/8 ごと)
++//!
++//! 切り替えの判断の材料 (利用者の補足 2026-12-25) として、強分枝の候補ごとの「両側の子の下界の小さい方の上がり」の最良 (`rise`) と、上がりが 0 の
++//! 候補の数 (`zero`)、分からない候補 (反復の上限など、`unk`) も出す。余分な LP は解かない。
 +//!
 +//! 手間の上限は根のカットのループの手間 Rc の `ENOMOTO_MIP_DIAG_SBCUT_WORK` 倍 (既定 4)。強分枝の 1 回分は、試していない端数の列から順に Rc まで。
 +//! 途中の (手間, 下界) を 1 手ごとに出すので、どの手間でも比べられる。
@@ -34,7 +38,7 @@ index 000000000..20909fd7c
 +use crate::mip::sblpp::{hull, rc_bounds, rp_side};
 +
 +pub(super) fn mode() -> Option<char> {
-+    env_str!("ENOMOTO_MIP_DIAG_SBCUT").and_then(|v| v.chars().next()).filter(|c| "abc".contains(*c))
++    env_str!("ENOMOTO_MIP_DIAG_SBCUT").and_then(|v| v.chars().next()).filter(|c| "abct".contains(*c))
 +}
 +
 +/// 強分枝 1 回分の数え
@@ -50,9 +54,37 @@ index 000000000..20909fd7c
 +    common: usize,
 +    placed: usize,
 +    infeasible: bool,
++    /// 両側の子の下界の小さい方の上がり (閉じた側は数えない) の最良、その列、上がりが 0 の候補、値の分からない候補
++    rise: f64,
++    rise_col: usize,
++    zero: usize,
++    unk: usize,
++}
++
++thread_local! {
++    /// 腕 `t`: (木に入った時の手間, Rc, 手間の上限, 出した回数)
++    static TREE: std::cell::Cell<Option<(f64, f64, f64, u32)>> = const { std::cell::Cell::new(None) };
 +}
 +
 +impl<L: MipLp> Solver<'_, L> {
++    /// 腕 `t`: 待ち行列から取り出す前に呼ぶ。木の手間が Rc の 1/8 進むごとに全体の下界を出し、上限で終える
++    pub(super) fn sbcut_tree_tick(&mut self) {
++        let Some((tk0, rc, budget, k)) = TREE.with(|t| t.get()) else { return };
++        if self.params.submip {
++            return;
++        }
++        let w = crate::ticks::total() - tk0;
++        if w < rc * 0.125 * k as f64 && w < budget {
++            return;
++        }
++        eprintln!("SBCUT tree work {:.4} lb {:.10e} nodes {} open {}", w / rc, self.global_lower_bound(), self.nodes, self.queue.len());
++        TREE.with(|t| t.set(Some((tk0, rc, budget, (w / (rc * 0.125)) as u32 + 1))));
++        if w >= budget {
++            eprintln!("SBCUT end arm t why budget secs {:.2}", self.start.elapsed().as_secs_f64());
++            std::process::exit(0);
++        }
++    }
++
 +    fn sbcut_ub(&self) -> f64 {
 +        let u = env_str!("ENOMOTO_MIP_DIAG_SBCUT_UB").and_then(|v| v.parse::<f64>().ok()).map_or(f64::INFINITY, |v| {
 +            let v = self.p.sense_sign * v;
@@ -114,7 +146,6 @@ index 000000000..20909fd7c
 +        let half = |v: f64| (v - v.floor() - 0.5).abs();
 +        cands.sort_by(|a, b| seen[a.0].cmp(&seen[b.0]).then(half(a.1).total_cmp(&half(b.1))).then(a.0.cmp(&b.0)));
 +        let saved = self.lp.save_state();
-+        let _ = z;
 +        for (j, v) in cands {
 +            if crate::ticks::total() - tk0 >= cap || self.time_up() {
 +                break;
@@ -127,6 +158,7 @@ index 000000000..20909fd7c
 +            s.tried += 1;
 +            // 子ごと: Some(None) = 閉じた、Some(Some(締め))、None = 分からない (反復の上限など)
 +            let mut side: [Option<Option<Vec<(usize, f64, f64)>>>; 2] = [None, None];
++            let mut zc = [f64::NAN; 2];
 +            for k in 0..2 {
 +                let (l, u) = if k == 1 { (v.ceil(), up) } else { (lo, v.floor()) };
 +                self.lp.set_col_bounds(j, l, u);
@@ -137,7 +169,8 @@ index 000000000..20909fd7c
 +                side[k] = match st {
 +                    LpStatus::Infeasible if !self.lpinf_untrusted(st) => Some(None),
 +                    LpStatus::Optimal => {
-+                        let gap = ub - (self.lp.objective() + p.offset);
++                        zc[k] = self.lp.objective() + p.offset;
++                        let gap = ub - zc[k];
 +                        if gap < 0.0 {
 +                            Some(None)
 +                        } else {
@@ -156,7 +189,21 @@ index 000000000..20909fd7c
 +                    }
 +                    _ => None,
 +                };
++                if matches!(side[k], Some(None)) {
++                    zc[k] = f64::INFINITY;
++                }
 +                self.lp.restore_state(&saved);
++            }
++            // 分枝 1 回で確実に上がる量 (打ち切り値まで)
++            if zc[0].is_nan() || zc[1].is_nan() {
++                s.unk += 1;
++            } else {
++                let g = (zc[0].min(zc[1]).min(ub) - z).max(0.0);
++                s.zero += (g <= 1e-9 * z.abs().max(1.0)) as usize;
++                if g > s.rise {
++                    s.rise = g;
++                    s.rise_col = j;
++                }
 +            }
 +            let [dn, upv] = side;
 +            let list = match (dn, upv) {
@@ -204,6 +251,9 @@ index 000000000..20909fd7c
 +
 +    pub(super) fn sbcut_run(&mut self) {
 +        let Some(arm) = mode() else { return };
++        if TREE.with(|t| t.get().is_some()) {
++            return;
++        }
 +        if self.params.submip || self.params.threads > 1 || self.snap.is_some() || self.watch.is_some() || self.pool.is_some() {
 +            return;
 +        }
@@ -226,6 +276,10 @@ index 000000000..20909fd7c
 +            self.fractional(&self.lp.col_values()).len(),
 +            self.start.elapsed().as_secs_f64()
 +        );
++        if arm == 't' && rc > 0.0 {
++            TREE.with(|t| t.set(Some((crate::ticks::total(), rc, budget, 0))));
++            return;
++        }
 +        let why = match z0 {
 +            _ if rc <= 0.0 || rc_iters == 0 => "no root cut loop",
 +            None => "the root LP did not solve",
@@ -304,7 +358,7 @@ index 000000000..20909fd7c
 +    }
 +}
 diff --git a/src/mip/solver.rs b/src/mip/solver.rs
-index 019de5359..c9b8d3dd7 100644
+index 019de5359..a7178ef52 100644
 --- a/src/mip/solver.rs
 +++ b/src/mip/solver.rs
 @@ -32,6 +32,9 @@ pub(crate) mod tcutlazy;
@@ -326,3 +380,12 @@ index 019de5359..c9b8d3dd7 100644
          self.altroot_start();
          // 試作 `ENOMOTO_MIP_LU_EXTEND`: LU の延ばし・縮めは木のノードの LP だけで使う (根の LP・根のカットのループでは使わない)
          self.lp.set_lu_extend_tree(true);
+@@ -22997,6 +23002,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                     self.prune_queue(lim);
+                     // 試作 `ENOMOTO_MIP_QREPRUNE`: 新しい短い節を待ち行列のノードに当て、矛盾するノードを LP なしで捨てる
+                     self.qreprune_tick();
++                    // 診断 `ENOMOTO_MIP_DIAG_SBCUT=t` ([`sbcut`])
++                    self.sbcut_tree_tick();
+                     // 試作 `ENOMOTO_MIP_ALTROOT` ([`altroot`]): 開いたノードを残したまま、根のカットのループに戻る
+                     if !first && self.alt.is_some() {
+                         if let altroot::AltStep::Closed(lb) = self.altroot_tick() {

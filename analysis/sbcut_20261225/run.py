@@ -8,7 +8,7 @@ C15 = "neos-5107597-kakapo brazil3 thor50dday nursesched-medium-hint03 lotsize n
 T8 = "glass4 neos-4954672-berkel map10 traininstance2 csched008 reblock115 sct2 radiationm18-12-05".split()
 SOLU = {l.split()[1]: float(l.split()[2]) for l in open(M / "scripts/miplib2017-v31.solu") if len(l.split()) > 2 and l.split()[0] in ("=opt=", "=best=")}
 OUT, TL = D / sys.argv[2], sys.argv[3]; P = sys.argv[4].split(",") if len(sys.argv) > 4 and sys.argv[4] else C15 + T8
-ARMS = sys.argv[5] if len(sys.argv) > 5 else "abc"; UB = sys.argv[6].split(",") if len(sys.argv) > 6 else ["inc", "ub"]
+ARMS = sys.argv[5] if len(sys.argv) > 5 else "abct"; UB = sys.argv[6].split(",") if len(sys.argv) > 6 else ["inc", "ub"]
 done = {(r["problem"], r["arm"], r["ub"]) for r in map(json.loads, open(OUT))} if OUT.exists() else set(); (D / "logs").mkdir(exist_ok=True)
 F = r"(-?[\d.]+e[+-]?\d+|inf|NaN|-?[\d.]+)"
 def one(j):
@@ -18,12 +18,14 @@ def one(j):
     try: t = subprocess.run([sys.executable, f"{WT}/scripts/run_miplib_benchmark.py", "--worker-ours", str(M / ".miplib_cache" / f"{p}.mps"), "--time-limit", TL, "--threads", "1"], env=e, capture_output=True, text=True, errors="replace", timeout=float(TL) * 1.5 + 120, cwd="/").stderr
     except subprocess.TimeoutExpired as x: t = (x.stderr or b"").decode(errors="replace") + "\nTIMEOUT"
     with gzip.open(D / f"logs/{OUT.stem}_{p}_{a}_{u}.log.gz", "wt") as g: g.write(t)
-    r = {"problem": p, "arm": a, "ub": u, "best": SOLU.get(p), "steps": [], "start": None, "end": None}
+    r = {"problem": p, "arm": a, "ub": u, "best": SOLU.get(p), "steps": [], "tree": [], "rootlp": None, "start": None, "end": None}
     for l in t.splitlines():
         if l.startswith("SBCUT start"): r["start"] = {k: float(v) for k, v in re.findall(r"(rc|budget|z|ub|inc|sense|rows|frac|secs) " + F, l)}
         elif l.startswith("SBCUT end"): r["end"] = l.split("why ")[1]
         elif m := re.match(rf"SBCUT step (\d+) (sb|cut) work {F} sbwork {F} z {F} -> {F} tight \((\d+), (\d+), (\d+)\)(.*)", l):
             r["steps"].append(dict(round=int(m[1]), kind=m[2], work=float(m[3]), sbwork=float(m[4]), z0=float(m[5]), z1=float(m[6]), tight=[int(m[k]) for k in (7, 8, 9)], info=m[10].strip()))
+        elif m := re.match(rf"SBCUT tree work {F} lb {F} nodes (\d+) open (\d+)", l): r["tree"].append([float(m[1]), float(m[2]), int(m[3]), int(m[4])])
+        elif (m := re.match(rf"MIP: root LP {F} \(", l)) and r["rootlp"] is None: r["rootlp"] = float(m[1])
         elif l.startswith("SBCUT step"): r["steps"].append({"raw": l})
     r["tail"] = [] if r["end"] else t.splitlines()[-3:]
     with L, open(OUT, "a") as g: g.write(json.dumps(r) + "\n")
