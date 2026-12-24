@@ -48,9 +48,64 @@ fn mode_env() -> Option<Mode> {
     }
 }
 
-/// 列ごとの合同式 `x_j ≡ r_j (mod m_j)` (m_j <= 1 は無し)。行の指紋が同じ問題でだけ使う。
+/// 表 ([`CongTable`]・目的の格子 [`ObjLatEntry`]) を出すのに使った前提の全部。表は求解をまたいで残る ([`TABLES`]・[`OBJ_LATS`]) ので、
+/// 引くときは行の指紋 (速いふるい分け) に加えて、これが引く側の問題でも成り立つことを実物で照らす ([`Premises::hold`])。
+/// 指紋は係数しか見ないので、右辺・整数性・固定の値だけが違う問題を同じプロセスで続けて解くと、前の問題の合同式を使って
+/// 誤答していた (analysis/infeas_20261224 の「不具合 (a)」)。
+#[derive(Debug, Clone, Default)]
+struct Premises {
+    /// 使った (かもしれない) 等式: (行の番号, 係数, 右辺)
+    eqs: Vec<(usize, Vec<(usize, f64)>, f64)>,
+    /// 整数であることを使った、固定されていない列
+    ints: Vec<usize>,
+    /// 定数として右辺 (目的なら基点) へ移した、固定された列とその値
+    fixed: Vec<(usize, f64)>,
+    /// 目的の格子だけ: 目的の係数と定数項
+    cost: Option<(Vec<f64>, f64)>,
+}
+
+impl Premises {
+    /// `p` を [`int_eq_rows`] と同じ見方 (`as_int` は整数として扱う列) で読んだときの前提。分母・係数の大きさで使わなかった等式も
+    /// 含む (前提が多い側 = 引けない側にずれるだけ)。
+    fn of(p: &MipProblem, as_int: &[bool], with_cost: bool) -> Premises {
+        let free = |j: usize| p.col_lo[j] < p.col_up[j];
+        let mut used = vec![false; p.n];
+        let mut eqs = Vec::new();
+        for i in 0..p.m {
+            if p.row_lo[i] != p.row_up[i] || !p.row_lo[i].is_finite() || p.rows[i].iter().any(|&(j, _)| free(j) && !as_int[j]) {
+                continue;
+            }
+            for &(j, _) in &p.rows[i] {
+                used[j] = true;
+            }
+            eqs.push((i, p.rows[i].clone(), p.row_lo[i]));
+        }
+        if with_cost {
+            for j in 0..p.n {
+                used[j] |= p.cost[j] != 0.0;
+            }
+        }
+        Premises {
+            eqs,
+            ints: (0..p.n).filter(|&j| used[j] && free(j)).collect(),
+            fixed: (0..p.n).filter(|&j| used[j] && !free(j)).map(|j| (j, p.col_lo[j])).collect(),
+            cost: with_cost.then(|| (p.cost.clone(), p.offset)),
+        }
+    }
+
+    /// 前提が問題 `p` でも全部成り立つか。固定されていなかった列は `p` で固定されていてもよい (解の集合が狭まるだけ) が、整数列であること。
+    fn hold(&self, p: &MipProblem) -> bool {
+        self.eqs.iter().all(|(i, r, b)| *i < p.m && p.row_lo[*i] == *b && p.row_up[*i] == *b && p.rows[*i] == *r)
+            && self.ints.iter().all(|&j| j < p.n && p.is_int[j])
+            && self.fixed.iter().all(|&(j, v)| j < p.n && p.col_lo[j] == v && p.col_up[j] == v)
+            && self.cost.as_ref().is_none_or(|(c, o)| *c == p.cost && *o == p.offset)
+    }
+}
+
+/// 列ごとの合同式 `x_j ≡ r_j (mod m_j)` (m_j <= 1 は無し)。行の指紋が同じで、前提 ([`Premises`]) が成り立つ問題でだけ使う。
 #[derive(Debug)]
 pub(crate) struct CongTable {
+    premises: Premises,
     pub fp: u64,
     pub n: usize,
     pub r: Vec<i64>,
@@ -58,6 +113,10 @@ pub(crate) struct CongTable {
 }
 
 impl CongTable {
+    /// 登録しない (その場で使い終わる) 表。前提は持たない ([`register`] に渡さないこと)。
+    pub(super) fn local(n: usize, r: Vec<i64>, m: Vec<i64>) -> CongTable {
+        CongTable { premises: Premises::default(), fp: 0, n, r, m }
+    }
     /// `v` 以上で合同式に合う最小の値 (合同式がなければ `v` のまま)。`v` は整数に丸め済みであること。
     #[inline]
     pub fn round_up(&self, j: usize, v: f64) -> f64 {
@@ -84,7 +143,8 @@ impl CongTable {
 
 static TABLES: Mutex<Vec<Arc<CongTable>>> = Mutex::new(Vec::new());
 
-/// 合同式の表を登録する (同じ指紋の古いものは置き換える。多くても 8 個まで持つ)。
+/// 合同式の表を登録する (同じ指紋の古いものは置き換える。多くても 8 個まで持つ)。プロセスで 1 つ (別のスレッドのサブ MIP・再スタートも引く)
+/// なので、前の求解や並んで走るほかの求解の表も入っている。引く側 ([`table_for`]) が前提を照らす。
 pub(crate) fn register(t: CongTable) {
     let mut v = TABLES.lock().unwrap();
     v.retain(|x| !(x.fp == t.fp && x.n == t.n));
@@ -94,7 +154,13 @@ pub(crate) fn register(t: CongTable) {
     v.push(Arc::new(t));
 }
 
-/// 問題 `p` に合う合同式の表 (`Full` のときだけ。行の指紋と列の数で照らす)。
+/// 登録を全部捨てる (外側の求解の始め)。並んで走るほかの求解の表も消えるが、表がなければ丸めを使わないだけで答えは変わらない。
+pub(crate) fn clear() {
+    TABLES.lock().unwrap().clear();
+    OBJ_LATS.lock().unwrap().clear();
+}
+
+/// 問題 `p` に合う合同式の表 (`Full` のときだけ。行の指紋と列の数でふるい、前提 [`Premises::hold`] を照らす)。
 pub(crate) fn table_for(p: &MipProblem) -> Option<Arc<CongTable>> {
     if mode() != Some(Mode::Full) {
         return None;
@@ -104,7 +170,7 @@ pub(crate) fn table_for(p: &MipProblem) -> Option<Arc<CongTable>> {
         return None;
     }
     let fp = super::rows_fingerprint(&p.rows);
-    v.iter().rev().find(|t| t.fp == fp && t.n == p.n).cloned()
+    v.iter().rev().find(|t| t.fp == fp && t.n == p.n && t.premises.hold(p)).cloned()
 }
 
 /// 解析の結果。
@@ -501,8 +567,18 @@ pub(crate) fn analyze(p: &MipProblem, int_ok: &[bool]) -> HnfResult {
     r
 }
 
-/// 目的の格子の登録 (行の指紋・列の数・目的の係数と定数項の指紋 → (基点, 刻み))。多くても 8 個まで持つ
-static OBJ_LATS: Mutex<Vec<(u64, usize, u64, f64, f64)>> = Mutex::new(Vec::new());
+/// 目的の格子の登録 1 つ: 行の指紋・列の数・目的の係数と定数項の指紋 (ふるい分け)、前提、(基点, 刻み)
+struct ObjLatEntry {
+    fp: u64,
+    n: usize,
+    cf: u64,
+    premises: Premises,
+    base: f64,
+    step: f64,
+}
+
+/// 目的の格子の登録。多くても 8 個まで持つ ([`TABLES`] と同じく求解をまたいで残るので、引く側が前提を照らす)
+static OBJ_LATS: Mutex<Vec<ObjLatEntry>> = Mutex::new(Vec::new());
 
 fn cost_fingerprint(p: &MipProblem) -> u64 {
     use std::hash::{Hash, Hasher};
@@ -524,7 +600,7 @@ pub(crate) fn cached_objective_lattice(p: &MipProblem) -> Option<(f64, f64)> {
     let fp = super::rows_fingerprint(&p.rows);
     let cf = cost_fingerprint(p);
     let v = OBJ_LATS.lock().unwrap();
-    v.iter().rev().find(|e| e.0 == fp && e.1 == p.n && e.2 == cf).map(|e| (e.3, e.4))
+    v.iter().rev().find(|e| e.fp == fp && e.n == p.n && e.cf == cf && e.premises.hold(p)).map(|e| (e.base, e.step))
 }
 
 fn analyze_inner(p: &MipProblem, int_ok: &[bool], with_obj: bool) -> HnfResult {
@@ -662,13 +738,14 @@ fn analyze_inner(p: &MipProblem, int_ok: &[bool], with_obj: bool) -> HnfResult {
     st.secs = t0.elapsed().as_secs_f64();
     // 目的の格子を登録する (前処理の後に同じ行の問題を解くときに使う)
     if let Some((base, sv)) = obj_lat.filter(|_| !obj_gave_up && !st.infeasible) {
+        let premises = Premises::of(p, &as_int, true);
         let mut v = OBJ_LATS.lock().unwrap();
         let (fp, cf) = (super::rows_fingerprint(&p.rows), cost_fingerprint(p));
-        v.retain(|e| !(e.0 == fp && e.1 == p.n && e.2 == cf));
+        v.retain(|e| !(e.fp == fp && e.n == p.n && e.cf == cf));
         if v.len() >= 8 {
             v.remove(0);
         }
-        v.push((fp, p.n, cf, base, sv));
+        v.push(ObjLatEntry { fp, n: p.n, cf, premises, base, step: sv });
     }
     HnfResult { stats: st, info, obj_lat: obj_lat.filter(|_| !obj_gave_up), obj_gave_up }
 }
@@ -829,8 +906,8 @@ pub(crate) fn apply_bounds(col_lo: &mut [f64], col_up: &mut [f64], info: &[(usiz
     Ok(k)
 }
 
-/// 表を作る (合同式だけ。固定は上下限に入れてあるので要らない)。
-pub(crate) fn make_table(p: &MipProblem, info: &[(usize, i64, i64)]) -> Option<CongTable> {
+/// 表を作る (合同式だけ。固定は上下限に入れてあるので要らない)。`info` は同じ `p`・`int_ok` の [`analyze`] の結果。
+pub(crate) fn make_table(p: &MipProblem, int_ok: &[bool], info: &[(usize, i64, i64)]) -> Option<CongTable> {
     let mut r = vec![0i64; p.n];
     let mut m = vec![0i64; p.n];
     let mut any = false;
@@ -841,7 +918,8 @@ pub(crate) fn make_table(p: &MipProblem, info: &[(usize, i64, i64)]) -> Option<C
             any = true;
         }
     }
-    any.then(|| CongTable { fp: super::rows_fingerprint(&p.rows), n: p.n, r, m })
+    let as_int = |j: usize| p.is_int[j] && int_ok[j];
+    any.then(|| CongTable { premises: Premises::of(p, &(0..p.n).map(as_int).collect::<Vec<_>>(), false), fp: super::rows_fingerprint(&p.rows), n: p.n, r, m })
 }
 
 #[cfg(test)]
@@ -851,6 +929,31 @@ mod tests {
     fn run(rows: Vec<Vec<(usize, i128)>>, b: Vec<i128>, nc: usize) -> CompOut {
         let mut w = 1_000_000;
         solve_comp(&rows, &b, nc, &mut w)
+    }
+
+    /// 合同式の表と目的の格子は求解をまたいで残る。行の係数が同じでも、右辺・整数性・固定の値・目的が違う問題には使わない
+    /// (使っていたので、同じプロセスで続けて解くと誤答した。analysis/infeas_20261224 の「不具合 (a)」)。
+    #[test]
+    fn premises_reject_changed_problem() {
+        // 2x + 3y + w = 7 (w は 0 に固定)、目的 5x + 5y。指紋は全部同じ
+        let mk = |b: f64, xint: bool, w: f64, wup: f64, c: f64| {
+            MipProblem::from_rows(vec![0.0, 0.0, w], vec![9.0, 9.0, wup], vec![c, 5.0, 0.0], 0.0, 1.0, vec![xint, true, true], vec![vec![(0, 2.0), (1, 3.0), (2, 1.0)]], vec![b], vec![b])
+        };
+        let p = mk(7.0, true, 0.0, 0.0, 5.0);
+        let ok = [true; 3];
+        let t = make_table(&p, &ok, &analyze(&p, &ok).info).unwrap();
+        let cost = Premises::of(&p, &ok, true);
+        assert!(t.premises.hold(&p) && cost.hold(&p));
+        for q in [mk(8.0, true, 0.0, 0.0, 5.0), mk(7.0, false, 0.0, 0.0, 5.0), mk(7.0, true, 1.0, 1.0, 5.0), mk(7.0, true, 0.0, 1.0, 5.0)] {
+            assert_eq!(t.fp, crate::mip::rows_fingerprint(&q.rows));
+            assert!(!t.premises.hold(&q) && !cost.hold(&q));
+        }
+        // 目的だけの違いは格子の側だけが弾く。境界が締まっただけの問題 (サブ MIP) では使える
+        let q = mk(7.0, true, 0.0, 0.0, 4.0);
+        assert!(t.premises.hold(&q) && !cost.hold(&q));
+        let mut q = p.clone();
+        q.col_up[0] = 4.0;
+        assert!(t.premises.hold(&q) && cost.hold(&q));
     }
 
     #[test]
@@ -971,7 +1074,7 @@ mod tests {
 
     #[test]
     fn cong_round() {
-        let t = CongTable { fp: 0, n: 1, r: vec![2], m: vec![3] };
+        let t = CongTable::local(1, vec![2], vec![3]);
         assert_eq!(t.round_up(0, 3.0), 5.0);
         assert_eq!(t.round_up(0, 5.0), 5.0);
         assert_eq!(t.round_down(0, 4.0), 2.0);
