@@ -926,6 +926,13 @@ pub(crate) fn note_lpprobe_skipped() {
 
 /// 前処理の回の区切りで 1 回回す ([`super::presolve_mip_depth`] から)。`prob` の境界・行・衝突の組を変えうる
 pub(crate) fn round(prob: &mut MipProblem, verbose: bool) -> Round {
+    crate::presolve::debug_mip_witness("prelcg in", prob);
+    let r = round_all(prob, verbose);
+    crate::presolve::debug_mip_witness("prelcg out", prob);
+    r
+}
+
+fn round_all(prob: &mut MipProblem, verbose: bool) -> Round {
     let _tk = crate::mip::tkscan::span("prelcg");
     // 試作 `ENOMOTO_MIP_PARLCG` ([`parlcg`]): 裏で回した並列の LCG の結果を、この回の始め (決まった区切り) で受け取る
     let pj = par_join(prob, verbose);
