@@ -1,0 +1,64 @@
+MIP neos-952987 has 354 rows; 31329 cols; 90384 nonzeros; 31329 integer variables (31329 binary)
+Coefficient ranges:
+  Matrix  [1e+00, 1e+03]
+  Cost    [2e-01, 1e+05]
+  Bound   [1e+00, 1e+00]
+  RHS     [1e+00, 1e+03]
+Presolving model
+354 rows, 31329 cols, 90384 nonzeros 0s
+354 rows, 29736 cols, 88872 nonzeros 0s
+Presolve reductions: rows 354(-0); columns 29736(-1593); nonzeros 88872(-1512) 
+
+Solving MIP model with:
+   354 rows
+   29736 cols (29736 binary, 0 integer, 0 implied int., 0 continuous, 0 domain fixed)
+   88872 nonzeros
+   Thread count: 4 available cores, 4 logical processors, using up to 4 workers across 4 threads.
+
+Src: B => Branching; C => Central rounding; F => Feasibility pump; H => Heuristic;
+     I => Shifting; J => Feasibility jump; L => Sub-MIP; P => Empty MIP; R => Randomized rounding;
+     S => Solve LP; T => Evaluate node; U => Unbounded; X => User solution; Y => HiGHS solution;
+     Z => ZI Round; l => Trivial lower; p => Trivial point; u => Trivial upper; z => Trivial zero
+
+        Nodes      |    B&B Tree     |            Objective Bounds              |  Dynamic Constraints |       Work      
+Src  Proc. InQueue |  Leaves   Expl. | BestBound       BestSol              Gap |   Cuts   InLp Confl. | LpIters     Time
+
+         0       0         0   0.00%   0               inf                  inf        0      0      0         0     0.7s
+         0       0         0   0.00%   1327.33714      inf                  inf        0      0      5       574     0.9s
+         0       0         0   0.00%   2329.110927     inf                  inf     4657    967    240      4615     6.5s
+         0       0         0   0.00%   2644.750466     inf                  inf     7817   1746    256      9928    13.5s
+         0       0         0   0.00%   2775.115221     inf                  inf     9796   2274    268     14470    19.1s
+         0       0         0   0.00%   2836.76143      inf                  inf    11779   2717    277     19035    25.8s
+         0       0         0   0.00%   2889.389451     inf                  inf    13047   2819    282     23869    33.6s
+         0       0         0   0.00%   2911.362725     inf                  inf    12990   2986    284     26296    38.6s
+         0       0         0   0.00%   2927.690353     inf                  inf    12074   3129    288     28797    44.0s
+         0       0         0   0.00%   2951.314894     inf                  inf    13652   2968    297     33144    51.6s
+         0       0         0   0.00%   2965.754321     inf                  inf    12290   3171    306     36870    57.6s
+         0       0         0   0.00%   2976.355788     inf                  inf    13409   3348    313     40009    62.8s
+         0       0         0   0.00%   3004.30357      inf                  inf    11375   3125    322     46543    75.0s
+         0       0         0   0.00%   3023.783837     inf                  inf    12072   3393    326     50196    83.0s
+         0       0         0   0.00%   3040.389761     inf                  inf    12804   3629    331     54125    90.3s
+         0       0         0   0.00%   3057.593351     inf                  inf    13448   3401    337     57905    99.0s
+         0       0         0   0.00%   3071.749945     inf                  inf    12914   3629    341     62037   107.7s
+         0       0         0   0.00%   3081.98115      inf                  inf    13543   3825    347     65352   116.7s
+         0       0         0   0.00%   3081.98115      inf                  inf    12817   4015    350     66610   120.1s
+
+Solving report
+  Model             neos-952987
+  Status            Time limit reached
+  Primal bound      inf
+  Dual bound        3081.98115026
+  Gap               inf
+  P-D integral      120.11
+  Solution status   -
+  Timing            120.11
+                    0.48 (Presolve)
+                    119.64 (Solve)
+                    0.00 (Postsolve)
+  Max sub-MIP depth 0
+  Nodes             0
+  Repair LPs        0
+  LP iterations     66610
+                    0 (strong br.)
+                    66036 (separation)
+                    0 (heuristics)
