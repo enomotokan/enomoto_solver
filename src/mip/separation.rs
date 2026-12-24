@@ -4391,6 +4391,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let (fe_tk0, fe_face0) = (crate::ticks::total(), self.sstat.face_ticks);
             // 数え `ENOMOTO_MIP_DYNCOUNT` のカットの値の部 ([`super::dyncount_cuts`]): 分離の前の状態を写しておく
             super::dyncount_cuts::tk("begin");
+            // 診断 `ENOMOTO_MIP_TKSCAN` の区切り: 次の区切りで開き直す
+            let mut _lap = super::tkscan::span("root_cuts/sep");
             let dcc_st = if job.is_none() && pipe_spec.is_none() { self.dcc_begin(false, round) } else { None };
             let (mut cands, mut fcands) = match pipe_spec.take() {
                 Some((c1, c2)) => {
@@ -4419,6 +4421,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let fe_cur_tk = (crate::ticks::total() - fe_tk0 - fe_face_tk).max(0.0);
             let mut dcc_res = dcc_st.map(|s| self.dcc_sep(s, &x, round, &[&cands, &fcands]));
             super::dyncount_cuts::tk("sep_end");
+            _lap = super::tkscan::span("root_cuts/pick");
             // 面の頂点の候補の鍵 (右辺と係数のビット列から。選ばれたカットのうち面の頂点からのものを数える)
             let fe_key = |c: &Candidate| -> u64 {
                 use std::hash::{Hash, Hasher};
@@ -5007,6 +5010,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.dcc_mp_pick(dcc_mp, dcc_mp_base, &mp_extra_pool, &chosen, &x);
             }
             super::dyncount_cuts::tk("picked");
+            _lap = super::tkscan::span("root_cuts/add");
             if mp_quota && !mp_extra_pool.is_empty() {
                 // 別枠: 選んだカットと同じもの・平行度が `ENOMOTO_T_MIP_MPSEP_MAXPAR` (既定 0.3) を超えるものを除き、全部の点での効き目の順に
                 let q = tunable!("ENOMOTO_T_MIP_MPSEP_EXTRA", 5usize, usize);
@@ -5431,16 +5435,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 試作 `ENOMOTO_MIP_CUT_LP_CAP_ROBUST` の `d`・`p`: `d` は止まったところから続けるので、止まった基底を残させ、外すときのために
             // 加える前の状態を取っておく。`p` は上限の後を目的値の進みで打ち切る (反復の上限は安全網)
             let prev_lp_obj = self.lp.objective();
-            let cutlp_blind = rob_p && !ho4_cut0 && !self.params.submip && env_str!("ENOMOTO_MIP_CUTLP_BLIND").is_some_and(|v| v != "0" && v != "off");
-            let mut blind_prog = None;
+            // 試作 `ENOMOTO_MIP_CUTLP_BG` (既定は切、analysis/tickscan_20261224 の 3 節): カットを足した LP (打ち切りの後の解き直しを含む) の双対の比の
+            // テストを、木の重いノードの LP の既定 (`ENOMOTO_MIP_NODELP_BFRT_GROUP=h`) と同じ `gz` (Harris の組ごとの BFRT、組の |alpha| 最大を入れる) に
+            // する。既定の比のテストは |alpha| = 5e-9 の軸を採って特異に近い基底に入り、そこを渡り歩くことがある
+            // (nursesched-medium04 の 11 周目: 同じ出発の基底から既定 38654 反復、`gz` 27 反復)
+            _lap = super::tkscan::span("root_cuts/lp");
+            let cutlp_bg = env_str!("ENOMOTO_MIP_CUTLP_BG").is_some_and(|v| v != "0" && v != "off").then(crate::simplex::slope_intercept_dual::BfrtGroupScope::new);
             let solve_lim = if rob_p && !ho4_cut0 {
                 let w = ((tunable!("ENOMOTO_T_MIP_CUT_LP_CAP_ROBUST_WIN", 0.25, f64) * lim as f64) as usize).max(50);
                 let frac = tunable!("ENOMOTO_T_MIP_CUT_LP_CAP_ROBUST_FRAC", 0.01, f64);
                 crate::simplex::mip_lp::PROGRESS_STOP_ONCE.with(|c| c.set(Some((lim as usize, w, frac, prev_lp_obj))));
-                if cutlp_blind {
-                    blind_prog = Some((lim as usize, w, frac, prev_lp_obj));
-                    crate::simplex::slope_intercept_dual::ext_blind_once(true);
-                }
                 if super::dyncount::on() && !self.params.submip {
                     crate::simplex::slope_intercept_dual::prog_ser_begin(lim as usize / 2, w / 2);
                 }
@@ -5465,32 +5469,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 pipe_sl.1 = t.elapsed().as_secs_f64();
                 st
             };
-            // 試作 `ENOMOTO_MIP_CUTLP_BLIND` (既定は切、analysis/tickscan_20261224 の 3 節): 反復の上限 (`lim`、根の LP の反復が目安) に達しても下界が
-            // 測れない LP は、進みの判定 (`p`) が働かず、反復の安全網 (`lim` の 10 倍) か時間の上限まで走ってカットごと捨てられる
-            // (nursesched-medium04 の 11 周目は 4.5 万反復・60 秒。同じ LP は初めから解けば約 1.1 万反復で、下界は出発の値と同じ)。そこで温かい
-            // 基底をやめ、カットを残したまま全スラック基底から同じ上限で解き直す。初めから解く手間の目安が根の LP なので、合わせて高々その 2 倍ほど
-            if cutlp_blind {
-                crate::simplex::slope_intercept_dual::ext_blind_once(false);
-                if let Some((it, stage_b)) = crate::simplex::slope_intercept_dual::ext_blind_take() {
-                    if st == LpStatus::IterationLimit && !self.time_up() && !stopped(&job) {
-                        let (it1, t1) = (self.lp.total_iterations(), std::time::Instant::now());
-                        let (n, m) = (self.lp.basis().col.len(), self.lp.num_rows());
-                        let cols: Vec<usize> = (n..n + m).collect();
-                        self.lp.set_basis_cols(&cols, Some(&vec![0.0; n]));
-                        crate::simplex::mip_lp::PROGRESS_STOP_ONCE.with(|c| c.set(blind_prog));
-                        st = self.lp.solve(&SolveLimits { iteration_limit: solve_lim, cutoff: cut_cutoff, deadline: lp_deadline });
-                        if self.params.verbose {
-                            eprintln!(
-                                "MIP: cut round {round}: CUTLP_BLIND: no bound at iter {it} (stage {}); re-solved from the slack basis: {st:?} after {} iters {:.2}s, obj {:.10e}",
-                                if stage_b { "B" } else { "A" },
-                                self.lp.total_iterations() - it1,
-                                t1.elapsed().as_secs_f64(),
-                                self.lp.objective()
-                            );
-                        }
-                    }
-                }
-            }
             // 試作 `ENOMOTO_MIP_HO5_CUTLP_GAIN` ([`ho5_cutlp_gain`]): 上限 (進みの判定) で止まったカットの LP が、出発の目的値から
             // 大きく伸びていたら、外さずに止まったところから続けて解き切る
             if ho5_gain > 0.0 && rob_p && matches!(st, LpStatus::IterationLimit) && !self.time_up() && !stopped(&job) {
@@ -5759,6 +5737,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     pts.join(",")
                 );
             }
+            drop(cutlp_bg);
+            _lap = super::tkscan::span("root_cuts/post");
             self.sb_iters += 0;
             loop_iters += self.lp.total_iterations() - it0;
             lp_tot += t_lp0.elapsed().as_secs_f64();
@@ -6562,6 +6542,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // `ENOMOTO_T_MIP_ROOT_CUT_AGE` > 0: HiGHS と同じく、効いていないラウンドが続いたカットだけを外す
             // (HiGHS の mip_lp_age_limit = 10)
             let root_age = if self.cutsel_guard_fc() { 0 } else { tunable!("ENOMOTO_T_MIP_ROOT_CUT_AGE", if self.pool_part('G') { 10u32 } else { 0 }, u32) };
+            _lap = super::tkscan::span("root_cuts/remove");
             let t_rm0 = std::time::Instant::now();
             let rows_before = self.lp.num_rows();
             // 診断 `ENOMOTO_MIP_DEBUG_ROWDEG` ([`super::rowdeg`]): 外す前のカットの行の内訳 (張り付き・緩い・退化)
@@ -6742,6 +6723,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let ps = crate::simplex::mip_lp::PROGRESS_STOP_ONCE.with(|c| c.take());
         let fr = crate::simplex::mip_lp::FORCE_RESUME_ONCE.with(|c| c.replace(false));
         let ds = crate::simplex::slope_intercept_dual::DSE_SAMPLE_ONCE.with(|c| c.take());
+        let bg = crate::simplex::slope_intercept_dual::BFRT_GROUP_SCOPE.with(|c| c.get());
         let raw0 = crate::ticks::raw();
         let left = crate::ticks::left();
         let vc = crate::ticks::vclock();
@@ -6758,6 +6740,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     crate::simplex::mip_lp::PROGRESS_STOP_ONCE.with(|c| c.set(ps));
                     crate::simplex::mip_lp::FORCE_RESUME_ONCE.with(|c| c.set(fr));
                     crate::simplex::slope_intercept_dual::DSE_SAMPLE_ONCE.with(|c| c.set(ds));
+                    crate::simplex::slope_intercept_dual::BFRT_GROUP_SCOPE.with(|c| c.set(bg));
                     let t1 = std::time::Instant::now();
                     let st = lp.solve(&lim);
                     let t_lp = t1.elapsed().as_secs_f64();
