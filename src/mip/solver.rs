@@ -2439,7 +2439,7 @@ pub(super) struct Solver<'a, L: MipLp> {
     symdyn: Option<Rc<super::symdyn::DynSym>>,
     symdyn_stats: super::symdyn::DynStats,
     /// 対称性の行・固定を加える前の問題 (なければ `None`)。ヒューリスティクスの解の判定・局所探索に使う。
-    pub(super) orig: Option<Rc<MipProblem>>,
+    pub(super) orig: Option<std::sync::Arc<MipProblem>>,
     /// 試作 `ENOMOTO_MIP_DEPDROP` の `h` (既定オフ、analysis/candabl_20261202 9 節): 局所探索 (FJ・Local-MIP) に渡す、消した従属な等式を
     /// 足した問題 ([`MipProblem::with_dep_rows`])。始めて要るときに 1 つだけ作り、局所探索で共有する ([`Self::heur_problem`])
     heur_p: std::cell::OnceCell<Option<std::sync::Arc<MipProblem>>>,
@@ -10179,8 +10179,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         symdyn_stats: [0; 4],
         heur_p: std::cell::OnceCell::new(),
         orig: match &snap {
-            // 試作 `ENOMOTO_MIP_GAP4` の `o`: 含意を除いて写す (`orig` の含意は使わない)
-            Some(sn) => sn.orig.as_ref().map(|o| Rc::new(if gap4('o') { o.clone_without_implications() } else { (**o).clone() })),
+            // 作った後は書き換えないので、木のスレッドは写さずに同じものを指す (analysis/memtree_20261224 の 5.2 節)
+            Some(sn) => sn.orig.clone(),
             None if (params.submip && !super::subb::sub_tables()) || env_str!("ENOMOTO_MIP_SYM_NO_ORIG").is_some() => None,
             None => super::SYM_ORIG.with(|t| t.borrow().clone()),
         },
@@ -44382,7 +44382,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             .collect();
         // 伝播専用の行 (`pool_prop`) は渡さない (木のスレッドは始めに自分で入れる)
         let pool: Vec<(PoolCoefs, f64)> = self.cut_pool.iter().zip(&self.pool_prop).filter(|(_, &pr)| !pr).map(|((c, r, _), _)| (if pool_share_on() { c.clone() } else { c.to_vec().into() }, *r)).collect();
-        let orig = self.orig.as_ref().map(|o| std::sync::Arc::new(if gap4('o') { o.clone_without_implications() } else { (**o).clone() }));
+        // 除く含意がなければ写さない
+        let orig = self.orig.as_ref().map(|o| if gap4('o') && !(o.conflict_edges.is_empty() && o.implied_bounds.is_empty()) { std::sync::Arc::new(o.clone_without_implications()) } else { o.clone() });
         let root_basis = if tree_root_basis() { Some(self.lp.basis()) } else { None };
         let snap = TreeSnapshot { serial, p, lo: self.dom.global_lo.clone(), up: self.dom.global_up.clone(), rows, pool, pc: self.pc.clone(), nodes: snodes, valid_below: self.prune_limit(), hcm_auto: self.sep.hcm_auto, sep_node_off: self.sep.sep_adapt.node_off, vb_impl_rootx: self.smat.vb_impl_rootx.clone(), ls_root_x: self.ls_root_x.clone(), sepl: self.sep.sl.for_tree(), orbitopes: (*self.orbitopes).clone(), orig, lex_gens: (*self.lex_gens).clone(), sst_chain: (*self.sst_chain).clone(), of_gens: self.of_gens.gens.clone(), refl_gens: self.symdyn.as_ref().map(|d| d.refl()).unwrap_or_default(), root_basis, clq_lazy: self.clq_lazy.clone(), gen_lazy: self.gen_lazy.clone() };
         if self.params.verbose && env_str!("ENOMOTO_MIP_BISECT_VERBOSE").is_some() {
