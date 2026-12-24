@@ -51,7 +51,9 @@ def main(path):
     rows = [json.loads(l) for l in open(path)]
     res = {}
     for r in rows:
-        arm, rep = re.match(r"rep_(\w+?)_r(\d+)", r["tag"]).groups()
+        if not re.match(r"r(?:ep|sync)_", r["tag"]):
+            continue
+        arm, rep = re.match(r"r(?:ep|sync)_(\w+?)_r(\d+)", r["tag"]).groups()
         res.setdefault((r["problem"], r["seed"], arm), []).append((int(rep), r))
     keys = ["first", "bound", "done", "dec", "rounds", "all"]
     tot = {}

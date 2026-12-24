@@ -54,3 +54,22 @@ eil33-2・timtab1・binkar10_1 も揺れ、fiber (1,45) は 4 回とも同じ。
 solver.rs の `rootlpp_sync` を見よ。次の 4 つを入れる: 次の区切りで待って join、根の終わりで止めの旗を立てない、
 手伝いの中の `tmax` を手伝いのスレッドの手間で数える、空いたコアの数を根ごとの最初の判定で固定する。
 待った秒は `ROOTLPP t` の行の終わりの "ROOTLPP_SYNC waited" に出る。
+
+## 4. 試作 ENOMOTO_MIP_ROOTLPP_SYNC の測定 (2026-12-24、JJTM)
+
+jobs_rootlpp_sync.json (40 本)、結果 res_rootlpp_sync_JJTM.jsonl、揃い方 sepclk/rep4_sync.txt、待ち sepclk/sync_wait.txt。
+build は main の HEAD (worktree /home/user/es_sync)。種 1、300 秒。
+
+- 1T: 4 問 (nw04・eil33-2・timtab1・binkar10_1) とも SYNC の有無で節点数・目的値が同じ (秒も ±1%)。
+- 4T・4 回ずつの揃い (一致した対 / 24、def → SYNC):
+  first 0.50 → 0.75、dec 0.54 → 0.75、bound 0.17 → 0.25、done・rounds・all 0.08 → 0.25、pre 0.81 → 0.83。
+  ROOTLPP の行 (helpers 数・根の下界) は、eil33-2・timtab1 で 4/4、nw04・binkar10_1 で 3/4 が同じになった。
+  残った分かれは ROOTLPP 以外: nw04 r3 は既定の FACEEFF の round 0 の反転 (面 2 本対 他 2 本。ab で消える型)、
+  binkar10_1 は Local-MIP の暫定解の違い、eil33-2 r4 は再始動前の Local-MIP / 木の暫定解の違い。
+- 待ち (ROOTLPP_SYNC waited の合計 / 全体の秒): nw04 約 21%、binkar10_1 約 17%、eil33-2 約 6%、timtab1 約 0.7%。
+  4 問合わせて 18.98 / 185.75 秒 = 10.2%。1% を超えたのは nw04・binkar10_1・eil33-2。
+- 秒の平均 (def → SYNC): nw04 11.0 → 14.4、eil33-2 13.2 → 13.4、timtab1 17.5 → 13.7、binkar10_1 3.4 → 4.9。
+  (秒+10) の比の幾何平均 1.030。
+- 遅れの元: 止めの旗を立てないので、助け手が毎回最後まで回り、それを次の区切りで待つ。
+  助け手の数も増える (nw04 2〜5 → 11、binkar10_1 3 → 17、timtab1 58〜63 → 85)。
+  揃えるには、待ちを短くする手間の上限 (1 回の助け手の列の数や tick の上限を小さくする) が要る。
