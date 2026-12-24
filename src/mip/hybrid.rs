@@ -173,15 +173,6 @@ pub(crate) fn lcg_give_stop(c: char) -> bool {
     V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGGIVE").unwrap_or("").to_string()).contains(c)
 }
 
-/// LCG の成果の付け方の比 (analysis/lcgharm_20261210 の案 1、LCGTHREAD の `p`。1T の LCGBANK の直しと同じ物差しにする):
-/// 木で LCG の節が締めにだけ使われた (矛盾には使われなかった) 窓の重みの減りのうち、LCG に付ける割合。
-/// `used` は木の溜めに入れた LCG の節のうち一度でも使われた数 ([`super::conflict_pool::LitConflictPool::lcg_used_n`])、
-/// `added` は木の溜めに入れた LCG の節の数 (`lcg_stats[2]`)。残り (1 − 比) は木の成果に付ける。比 1 で今の既定、比 0 で `k` と同じ。
-/// 閾値は置かない (足す 1・2 は数が 0 のときの事前の値)
-pub(crate) fn lcg_use_share(used: u64, added: u64) -> f64 {
-    ((used as f64 + 1.0) / (added as f64 + 2.0)).min(1.0)
-}
-
 /// `ENOMOTO_MIP_LCGBANK` (既定 `pieqo6R` (2026-12-11 から、利用者の判断、analysis/lcgbank1t_20261210。`pieqo` で前の既定 (2026-12-06 から、38 節)、`pi` でその前)、`0`・`off` で切。利用者の発案・親の依頼、analysis/lcg_20261202 24・25 節): LCG の探索役だけを、木が行き詰まっている兆しで
 /// 決めた取り分で回す (`HYBRID` の腕の Thompson も、最初に各腕を 1 回ずつ引く段も使わない)。値の文字:
 /// - `p`: q = f · d · c (既定の `pi` はこれに `i` を足したもの)。`m`: q = f · max(d, c)。
@@ -208,9 +199,6 @@ pub(crate) fn lcg_use_share(used: u64, added: u64) -> f64 {
 ///   半分ずつ両腕に付ける (2 者の協力の Shapley 値)。全部を LCG に付けると、木の成果が 0 のまま取り分が 1 に張り付き、木が測り直されない
 ///   (noswot 種 1・net12 種 1・wachplan 種 2・rocI-4-11 種 2 の 1T で、LCG が時間の 8〜9 割)。
 ///   `x` を足すと (試作、同上)、(b) をどちらの腕にも付けない (LCGTHREAD の `g` と同じ扱い)。bnatt500 のように LCG の成果がほぼ (b) だけの問題で LCG が回らなくなる。
-///   `y` を足すと (試作、同上。HEQ1 の LCGHARM の案 1、lcgpass の pass_p と同じ形)、締めだけ (矛盾に使われていない) の区切りの減りを (b) に付けるとき、
-///   (木で使われたことのある LCG の節の数 + 1) / (木に入れた LCG の節の数 + 2) を掛ける (入れた節がよく使われる問題ほど締めを LCG の手柄にする)。
-///   矛盾に使われた区切りは今までどおり全部 (b) に付ける。
 ///   `d` を足すと (試作、analysis/lcgbank1t_20261210。LCGTHREAD の e の試し直しと同じ仕組み)、取り分が 0 か 1 に張り付いた (成果 0 の腕が
 ///   締め出された) とき、締め出した時刻 (根の後からの秒) からの経過がその時刻を越えるか暫定解が変わったら (待ちは倍々)、締め出された腕を
 ///   1 区切り試し直す (LCG は最初の 1 回と同じ秒、木は前の LCG の 1 回と同じ秒だけ LCG を止める)。
@@ -432,8 +420,6 @@ pub(super) struct LcgBank {
     /// 前のノードの区切りの開いた重みと、木の衝突のプールの LCG の節の使われた数
     pub(super) e_prev_w: f64,
     pub(super) e_cnt: u64,
-    /// `y`: 前のノードの区切りの、LCG の節が矛盾に使われた数 (`lcg_stats[0]`)
-    pub(super) e_cnt0: u64,
     /// `d`: LCG・木の腕を締め出した (取り分 0・1 に張り付いた) 根の後からの秒とそのときの暫定解の値、木に回す窓の終わり (秒)
     pub(super) d_park_l: Option<(f64, Option<f64>)>,
     pub(super) d_park_t: Option<(f64, Option<f64>)>,
