@@ -11,11 +11,11 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 /// 値の数
-pub(crate) const NK: usize = 44;
+pub(crate) const NK: usize = 40;
 
 pub(crate) const NAMES: [&str; NK] = [
     // 影で見る値 (分離)
-    "GEN_TOP3_N", "CLIQUE_MAX", "PATH_STARTS", "PATH_AGG_MAX_LEN", "PATH_AGG_MAX_ROW_LEN", "NODE_FC_PATH_STARTS", "MCF_MAX_AGGS", "MCF_CLUSTERS", "MCF_MAX_CUTS",
+    "CLIQUE_MAX", "PATH_STARTS", "PATH_AGG_MAX_LEN", "PATH_AGG_MAX_ROW_LEN", "NODE_FC_PATH_STARTS", "MCF_MAX_AGGS", "MCF_CLUSTERS",
     "NODE_TAB_ROWS", "ZH_MIN_VIOL", "MUSHAGG_COLS", "MUSHAGG_ROWS", "MUSHAGG_PAIRS", "CMIR_NDELTA", "CMIR_NDIV", "CMIRDELTA_NK", "CMIRDELTA_N", "CMIRDELTA_QMAX",
     "W_OBJPAR", "W_INTSUP",
     // 影で見る値 (選びだけ)
@@ -23,58 +23,54 @@ pub(crate) const NAMES: [&str; NK] = [
     // 影で見る値 (MPSEP・ノードの長さ)
     "MPSEP_P0", "MPSEP_NV", "MPSEP_EXTRA", "MPSEP_MAXPAR", "NODE_CUT_MAXLEN_MIN", "NODE_CUT_MAXLEN_DIV",
     // その場の数だけで決まる値
-    "MPSEP_STALL_EPS", "MPSEP_GATE_K", "MPSEP_GATE_R", "CLIQUE_EXTEND_MIN_FRAC", "CLIQUE_EXTEND_MAX", "STALL_NFRAC", "LP_FAILS", "NODE_CUT_ADAPT_DENSITY",
+    "MPSEP_STALL_EPS", "MPSEP_GATE_R", "CLIQUE_EXTEND_MIN_FRAC", "STALL_NFRAC", "LP_FAILS", "NODE_CUT_ADAPT_DENSITY",
     "TREE_SEP_DENSITY_COLS", "POOL_ROUNDS", "D2B_AGE", "VBLIFT_PAIRS",
     // 裏のカット (4 スレッドだけ)
     "BG_CUTS_STALL",
 ];
 
-pub(crate) const TOP3_N: usize = 0;
-pub(crate) const CLIQUE_MAX: usize = 1;
-pub(crate) const PATH_STARTS: usize = 2;
-pub(crate) const PATH_LEN: usize = 3;
-pub(crate) const PATH_ROW_LEN: usize = 4;
-pub(crate) const NODE_FC_STARTS: usize = 5;
-pub(crate) const MCF_AGGS: usize = 6;
-pub(crate) const MCF_CLUSTERS: usize = 7;
-pub(crate) const MCF_CUTS: usize = 8;
-pub(crate) const NODE_TAB_ROWS: usize = 9;
-pub(crate) const ZH_VIOL: usize = 10;
-pub(crate) const MUSH_COLS: usize = 11;
-pub(crate) const MUSH_ROWS: usize = 12;
-pub(crate) const MUSH_PAIRS: usize = 13;
-pub(crate) const CMIR_NDELTA: usize = 14;
-pub(crate) const CMIR_NDIV: usize = 15;
-pub(crate) const CD_NK: usize = 16;
-pub(crate) const CD_N: usize = 17;
-pub(crate) const CD_QMAX: usize = 18;
-pub(crate) const W_OBJPAR: usize = 19;
-pub(crate) const W_INTSUP: usize = 20;
+pub(crate) const CLIQUE_MAX: usize = 0;
+pub(crate) const PATH_STARTS: usize = 1;
+pub(crate) const PATH_LEN: usize = 2;
+pub(crate) const PATH_ROW_LEN: usize = 3;
+pub(crate) const NODE_FC_STARTS: usize = 4;
+pub(crate) const MCF_AGGS: usize = 5;
+pub(crate) const MCF_CLUSTERS: usize = 6;
+pub(crate) const NODE_TAB_ROWS: usize = 7;
+pub(crate) const ZH_VIOL: usize = 8;
+pub(crate) const MUSH_COLS: usize = 9;
+pub(crate) const MUSH_ROWS: usize = 10;
+pub(crate) const MUSH_PAIRS: usize = 11;
+pub(crate) const CMIR_NDELTA: usize = 12;
+pub(crate) const CMIR_NDIV: usize = 13;
+pub(crate) const CD_NK: usize = 14;
+pub(crate) const CD_N: usize = 15;
+pub(crate) const CD_QMAX: usize = 16;
+pub(crate) const W_OBJPAR: usize = 17;
+pub(crate) const W_INTSUP: usize = 18;
 /// 分離の影で回す値の数 (0 からここまで)
-pub(crate) const NSEP: usize = 21;
-pub(crate) const HMAX_CUTS: usize = 21;
-pub(crate) const HMAXPAR: usize = 22;
-pub(crate) const FC_MIN_REL: usize = 23;
-pub(crate) const FC_MAXPAR: usize = 24;
-pub(crate) const MP_P0: usize = 25;
-pub(crate) const MP_NV: usize = 26;
-pub(crate) const MP_EXTRA: usize = 27;
-pub(crate) const MP_MAXPAR: usize = 28;
-pub(crate) const MAXLEN_MIN: usize = 29;
-pub(crate) const MAXLEN_DIV: usize = 30;
-pub(crate) const MP_STALL_EPS: usize = 31;
-pub(crate) const MP_GATE_K: usize = 32;
-pub(crate) const MP_GATE_R: usize = 33;
-pub(crate) const CLQEXT_FRAC: usize = 34;
-pub(crate) const CLQEXT_MAX: usize = 35;
-pub(crate) const STALL_NFRAC: usize = 36;
-pub(crate) const LP_FAILS: usize = 37;
-pub(crate) const NCA_DENSITY: usize = 38;
-pub(crate) const TS_DENSITY_COLS: usize = 39;
-pub(crate) const POOL_ROUNDS: usize = 40;
-pub(crate) const D2B_AGE: usize = 41;
-pub(crate) const VBLIFT_PAIRS: usize = 42;
-pub(crate) const BG_STALL: usize = 43;
+pub(crate) const NSEP: usize = 19;
+pub(crate) const HMAX_CUTS: usize = 19;
+pub(crate) const HMAXPAR: usize = 20;
+pub(crate) const FC_MIN_REL: usize = 21;
+pub(crate) const FC_MAXPAR: usize = 22;
+pub(crate) const MP_P0: usize = 23;
+pub(crate) const MP_NV: usize = 24;
+pub(crate) const MP_EXTRA: usize = 25;
+pub(crate) const MP_MAXPAR: usize = 26;
+pub(crate) const MAXLEN_MIN: usize = 27;
+pub(crate) const MAXLEN_DIV: usize = 28;
+pub(crate) const MP_STALL_EPS: usize = 29;
+pub(crate) const MP_GATE_R: usize = 30;
+pub(crate) const CLQEXT_FRAC: usize = 31;
+pub(crate) const STALL_NFRAC: usize = 32;
+pub(crate) const LP_FAILS: usize = 33;
+pub(crate) const NCA_DENSITY: usize = 34;
+pub(crate) const TS_DENSITY_COLS: usize = 35;
+pub(crate) const POOL_ROUNDS: usize = 36;
+pub(crate) const D2B_AGE: usize = 37;
+pub(crate) const VBLIFT_PAIRS: usize = 38;
+pub(crate) const BG_STALL: usize = 39;
 
 /// 印: [判定した回, 半分なら変わりうる回, 2 倍なら変わりうる回]。根 (0) と木 (1) を分ける
 static M: [[[AtomicU64; 3]; NK]; 2] = [const { [const { [const { AtomicU64::new(0) }; 3] }; NK] }; 2];
