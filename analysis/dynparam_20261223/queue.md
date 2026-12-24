@@ -19,7 +19,7 @@
 | 11 | `PATH_AGG_MAX_LEN` 6 (cuts) | sweep_cuts.md 3 節 | 6 | SWEEP-CUTS の数え (P58 種 1・1T 120 秒、版 50d897195) | 半分・2 倍で判断が変わる回 ÷ 判定 (3 節) | 成果は未測定 |
 | 12 | `NODE_CUT_MAXLEN_MIN` 50 | sweep_cuts.md 3 節 | 50 | 同 | 同 | 成果は未測定 |
 | 13 | `D2B_AGE` 5 | sweep_cuts.md 3 節 | 5 | 同 | ROWKEEP の物差しに含めるだけで済むかもしれない | 成果は未測定 |
-| 14 | `CUTSEL_HIGHS_MAXPAR` 0.5 | sweep_cuts.md 3 節 | 0.5 | 同 | 同 | 型 (c) の恐れ (F の CUTSEL_MAXPAR と同じ形) |
+| 14 | `CUTSEL_HIGHS_MAXPAR` 0.5 | sweep_cuts.md 3 節 | 0.5 | 同 | 同 | 型 (c) の恐れ (F の CUTSEL_MAXPAR と同じ形) → CONFLEVELS が型 (c) で閉じる案 (HEAD5 の判断待ち、highsmaxpar.md): 1T 300 秒 16 問 × 種 1〜3 (mc11・timtab1 を除く) で 0.25/0.5 0.996 [0.932, 1.050] (種ごと 0.970・0.998・1.020)、1.0/0.5 1.029 [0.993, 1.065] (1.046・1.038・1.003)。4T なし、試作なし |
 | 15 | MPSEP の `P0` 8・`NV` 1 | sweep_cuts.md 3 節 | 8・1 | 同 (通るのは 11 問だけ) | 同 | 当たる問題が少ない |
 | 16 | `DEGEN_BRANCH=l` の真ん中 0.8 (branch+prop) | sweep_branch.md | 0.8 | SWEEP-BRANCH の数え (P58 1T 120 秒・種 1、32 問 4T 120 秒) | 鍵 `b_<名>_j`/`_h`/`_d` | 既に成果で動く仕組みの中の定数 (前に「成果で動く」として外したが、真ん中の値は判断を変えていた) (Ei45 が天井を計測中: 判断がよく変わる 15 問 × 種 1〜3 × 1T 300 秒、analysis/brceil_20261223/) |
 | 17 | 次ノードの見積もり `est_of` の重み 0.5 | sweep_branch.md | 0.5 | 同 | 同 | 成果は未測定 |
