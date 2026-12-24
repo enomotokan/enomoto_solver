@@ -1700,7 +1700,7 @@ fn solve_mip_inner(
         }
         let _careful = domain::Careful::new();
         prelcg::forget();
-        let mut r2 = patch_user_cutoff(dispatch_np(&p, left(params.time_limit)), params.cutoff, params.verbose);
+        let mut r2 = patch_user_cutoff(solver::with_rise_resolve(|| dispatch_np(&p, left(params.time_limit))), params.cutoff, params.verbose);
         let mut proved = r2.status == MipStatus::Optimal;
         if let Some(x) = r2.x.as_mut() {
             let zt2 = exact_objective(&p, x);
