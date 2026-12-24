@@ -4754,6 +4754,9 @@ pub(crate) fn memlp_check() -> bool {
     env_str!("ENOMOTO_LP_MEMLP_CHECK").is_some_and(|v| v != "0")
 }
 
+/// [`memlp_check`] で、PRICE の密結果モードの選びを通常の並びでも確かめた反復の数 (2 の冪の回だけ stderr に出す)
+static MEMLP_ORDER_CHECKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// 列の境界 (`std.lb`・`std.ub`) と構造列の数だけで決まる表。分枝限定法の LP は求解の間に境界が少しの列しか変わらないので、
 /// 求解をまたいで持ち、前に作ったときの境界と違う列だけを直す ([`ColTables::take`])。
 struct ColTables {
@@ -5437,6 +5440,8 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
     let mut heap_buf: Vec<Reverse<Cand>> = Vec::new();
     // chuzc1 の分岐なしフィルタ用の書き込み領域と、非 bland 歩進でヒープから取り出した先頭部分。
     let mut cand_scratch: Vec<Cand> = Vec::new();
+    // 照合 `ENOMOTO_LP_MEMLP_CHECK` 用: 密結果モードの反復の、通常の形での触れた列の順 (密結果モードでない反復は空)
+    let mut price_chk_order: Vec<usize> = Vec::new();
     let mut sorted_prefix: Vec<Cand> = Vec::new();
     // 策8: chuzc1 の上位候補の選択数 (`BIG` のみ、0 = 全体ヒープ。`ENOMOTO_T_CHUZC1_TOPK`)、
     // 上限付き最大ヒープと並べた結果。
@@ -6999,11 +7004,20 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         // ([`price_dense_collect`]、analysis/memlp_20261224 の 7 節)。`a_p` の値と触れた列の集合は同じで、
         // 一覧の順序は後段 (chuzc1 の候補は `(ratio, j)` の全順序で並べる、`d` 更新は列ごとに独立) に
         // 影響しないのでビット一致。このモードでは `touched` は立てない (消去で `false` を書くのは無害)。
-        let price_dense_now = BIG && !price_by_col_now && price_dense_ratio > 0.0 && last_price_entries as f64 > price_dense_ratio * n_total as f64;
-        if BIG && !price_by_col_now && price_dense_ratio > 0.0 {
+        //
+        // 行の少ない LP (`!BIG`) の通常の並びは「触れた順」で、このモードでは列番号の昇順に変わる。並びを見るのは次の 2 つだけなので、
+        // それが働きうる反復では使わない (**並びを見る所が増えたらここに足す**):
+        // - HARRIS2 のパス 2: |alpha| が同点なら `cand_scratch` で先に来た候補を選ぶ
+        // - BFRT_GROUP・HARRIS_D: 組の中のフリップ容量を `cand_scratch` の順に足す (丸めが変わる)
+        // ほかは並びによらない: 停止候補・ヒープ・上位の選択は (比, 列番号の鍵) の全順序の最小、`Zero` 列は列番号 (か |alpha| と列番号)、
+        // 候補を外す検査・`d` の更新・後始末は列ごとに独立、数は個数だけ。`ENOMOTO_LP_MEMLP_CHECK=1` で両方の並びを照合する
+        let price_order_used = bfrt_group_on || (harris2_any && (harris2_trouble_only || !harris2_safe_only || safe_pivot));
+        let price_dense_now = (BIG || !price_order_used) && !price_by_col_now && price_dense_ratio > 0.0 && last_price_entries as f64 > price_dense_ratio * n_total as f64;
+        if (BIG || !price_order_used) && !price_by_col_now && price_dense_ratio > 0.0 {
             lc.gate(dcl::PDENSE, last_price_entries as f64, price_dense_ratio * n_total as f64);
             lc.add_if(dcl::PDENSE + 3, price_dense_now);
         }
+        price_chk_order.clear();
         // この反復の PRICE 要素数。
         let mut n_entries = 0usize;
         timed!(profile_phases, prof_phases::PRICE, {
@@ -7067,6 +7081,22 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             last_rho_nnz = n_priced;
             if price_dense_now {
                 price_dense_collect(&mut a_p, &mut touched_cols);
+                if !BIG && memlp_check() {
+                    // 照合: 通常の形で作り直した `a_p` のビットと触れた列の集合が同じか。触れた順は下の選びの照合で使う
+                    let (mut a2, mut t2) = (vec![0.0f64; n_total], vec![false; n_total]);
+                    price_chk_order.clear();
+                    for i in 0..m {
+                        let rv = rho[i];
+                        if rv.abs() > TOL || price_drop.keep(std, i, rv) {
+                            let (lo, hi) = (price_start[i], price_nb_end[i]);
+                            price_row_prefetch(&mut a2, &mut t2, &mut price_chk_order, &price_col[lo..hi], &price_val[lo..hi], rv, 1);
+                        }
+                    }
+                    let mut s = price_chk_order.clone();
+                    s.sort_unstable();
+                    assert!(s == touched_cols, "密結果モードの触れた列が違う (iter {iter_idx})");
+                    assert!(a_p.iter().zip(&a2).all(|(x, y)| x.to_bits() == y.to_bits()), "密結果モードの a_p が違う (iter {iter_idx})");
+                }
             }
         });
         last_price_entries = n_entries;
@@ -7571,6 +7601,44 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 lc.add_if(dcl::TOPK + 5, lc_topk_n >= chuzc1_topk_min_cands && lc_topk_n < 2 * chuzc1_topk_min_cands);
             }
         }
+        if !price_chk_order.is_empty() && !bland_mode && harris2_k > 0 {
+            // 照合 (密結果モード、行の少ない LP): 残った候補を触れた順に並べ直して選び直しても、`Zero` 列・歩進の取り出し列 (フリップする列と
+            // 入る列) が同じか。`stuck_row` などで外した候補は `cand_scratch[..harris2_k]` にないので、集合はそのまま使う
+            let mut at = vec![usize::MAX; n_total];
+            for (i, c) in cand_scratch[..harris2_k].iter().enumerate() {
+                at[c.j] = i;
+            }
+            let alt: Vec<Cand> = price_chk_order.iter().filter(|&&j| at[j] != usize::MAX).map(|&j| cand_scratch[at[j]]).collect();
+            assert_eq!(alt.len(), harris2_k);
+            let (mut z, mut stop): (Option<Cand>, Option<Cand>) = (None, None);
+            for c in &alt {
+                if nb_status[c.j] == Some(NbStatus::Zero) {
+                    let better = match z {
+                        None => true,
+                        Some(b) if zero_pick_alpha => c.hat_alpha.abs() > b.hat_alpha.abs() || (c.hat_alpha.abs() == b.hat_alpha.abs() && c.j < b.j),
+                        Some(b) => c.j < b.j,
+                    };
+                    if better {
+                        z = Some(*c);
+                    }
+                }
+                if width_inf[c.j] && stop.map_or(true, |s| *c < s) {
+                    stop = Some(*c);
+                }
+            }
+            assert!(z.map(|c| c.j) == zero_pick.map(|c| c.j), "並びで Zero 列の選びが違う (iter {iter_idx})");
+            if z.is_none() {
+                let mut heap: BinaryHeap<Reverse<Cand>> = alt.iter().filter(|c| stop.map_or(true, |s| **c <= s)).map(|c| Reverse(*c)).collect();
+                for c in &sorted_prefix {
+                    assert!(heap.pop().is_some_and(|h| h.0.j == c.j), "並びで入る列・フリップする列が違う (iter {iter_idx})");
+                }
+                assert!(k_star.is_some() || heap.is_empty());
+            }
+            let seen = MEMLP_ORDER_CHECKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            if seen.is_power_of_two() {
+                eprintln!("MEMLP_ORDER_CHECKS {seen}");
+            }
+        }
         harris2_skip.clear();
         if lc.on() && harris2_any && harris2_trouble_only && !safe_pivot {
             lc.add(dcl::H2, 1);
@@ -7580,6 +7648,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         }
         let harris2_on = harris2_any
             && if harris2_trouble_only { safe_pivot || numeric_trouble_count >= h2_trouble } else { !harris2_safe_only || safe_pivot };
+        assert!(price_chk_order.is_empty() || !(harris2_on || bfrt_group_on), "並びを見る選びが `price_order_used` に入っていない");
         if harris2_on && zero_pick.is_none() && !bland_mode && harris2_k > 0 {
             if let Some(ks) = k_star {
                 let kc = sorted_prefix[ks];
