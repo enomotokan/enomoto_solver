@@ -15034,5 +15034,6 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - check_default: qnet1 15 → 4、mik-250-20-75-4 4727 → 6579 ノード (目的値は同じ。2 回解いて同じ) なので `ref_default.json` を書き直した。`=0` は前の基準と全部一致 (`check_default_tip_*.txt`)。
   - fuzz 一式 1T・4T の 30 本: rc 0・bad 0・食い違い 0 (`fuzz_tip_t{1,4}.txt`)。
   - 8 問を 2 回ずつ (`res_det_tip.jsonl`): 1T は全部同じノード数・目的値。4T は目的値は同じで、ノード数は 10teams 以外で揺れる。前の形 (`=0`) の 4T でも 6 問とも揺れるので、この変更のせいではない。
-  - cargo test (push_checked)。
+  - cargo test (push_checked)。`hynorm_score_is_scale_free` が一度落ちた: 「部品の指定がなければ全部」を当てにしたテストで、既定が `ic` になり前提が崩れた (道筋の不具合ではない)。
+    部品の文字を `Pseudocost::norm` に持たせ、テストは全部 (`pci`) を明示する形に直した。確かめる中身は変えていない。
 - 戻すとき: `ENOMOTO_MIP_RMB5=0`。
