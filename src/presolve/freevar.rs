@@ -23,6 +23,7 @@
 //! 詳しい導出・経緯は改良履歴メモを参照。
 
 use crate::presolve::colsingleton::Substitution;
+use crate::presolve::rowerr;
 use crate::sparse::{FaerCsr, SparseAccum, axpy_row_safe, csr_from_rows, csr_rows};
 use crate::params::presolve::{SUBSTITUTION_PIVOT_RATIO, TOL};
 
@@ -144,8 +145,12 @@ pub fn eliminate_free_variables(n: usize, a: &FaerCsr, b: &[f64], c: &[f64], lb:
             }
             let a_i2j = a_rows[i2].iter().find(|&&(k, _)| k == j).unwrap().1;
             let factor = a_i2j / coeff;
+            let old = rowerr::on().then(|| (a_rows[i2].clone(), b[i2]));
             a_rows[i2] = axpy_row_safe(&mut accum, &a_rows[i2], &pivot_row, factor, j, TOL, &lb[..], &ub[..], None);
             b[i2] -= factor * rhs_i;
+            if let Some((r, h)) = old {
+                let _ = rowerr::note(&r, h, &pivot_row, rhs_i, factor, &a_rows[i2], b[i2], &lb[..], &ub[..]);
+            }
         }
 
         // j が現れる多変数不等式行へも同じ代入 (行は削除せず書き換えるだけ)。
@@ -154,8 +159,13 @@ pub fn eliminate_free_variables(n: usize, a: &FaerCsr, b: &[f64], c: &[f64], lb:
                 continue;
             };
             let factor = a_i2j / coeff;
+            let old = rowerr::on().then(|| (real_rows[i2].clone(), real_rhs[i2]));
             real_rows[i2] = axpy_row_safe(&mut accum, &real_rows[i2], &pivot_row, factor, j, TOL, &lb[..], &ub[..], Some(&mut real_rhs[i2]));
             real_rhs[i2] -= factor * rhs_i;
+            if let Some((r, h)) = old {
+                let e = rowerr::note(&r, h, &pivot_row, rhs_i, factor, &real_rows[i2], real_rhs[i2], &lb[..], &ub[..]);
+                real_rhs[i2] += e;
+            }
         }
 
         // 目的関数への代入: c_k -= c_j / coeff * a_ik、c_j = 0 (定数項は捨てる)
