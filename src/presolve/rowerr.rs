@@ -174,6 +174,10 @@ impl<'a> Rewrite<'a> {
     pub(crate) fn note(&mut self, pivot: &[(usize, f64)], pivot_rhs: f64, factor: f64) -> f64 {
         let old = self.old;
         let err_old = *self.err_old.get_or_insert_with(|| get(old.iter().copied()));
+        // 照合 `ENOMOTO_LP_MEMLP_CHECK=1`: 使い回した値が、今の表から計り直した値と同じか
+        if crate::simplex::slope_intercept_dual::memlp_check() {
+            assert_eq!(err_old.to_bits(), get(old.iter().copied()).to_bits(), "ROWERR: 使い回した行の誤差が表と違う");
+        }
         let from = err_old + factor.abs() * get(pivot.iter().copied());
         let op = f64::EPSILON * (self.scale_old + factor.abs() * scale(pivot, pivot_rhs, self.lb, self.ub));
         let err = from + op;
@@ -250,5 +254,52 @@ mod tests {
         assert_eq!(get([(0, 1.0), (2, -2.5)].into_iter()), 0.0);
         reset();
         assert_eq!(get(new.iter().copied()), 0.0);
+    }
+
+    /// 1 行を何本ものピボット行で書き換えるとき、[`Rewrite`] の使い回しが、代入ごとに全部計り直した式と、返り値も表も同じになる
+    #[test]
+    fn rewrite_matches_recomputing_for_every_pivot() {
+        let mut s = 0x9e37_79b9_7f4a_7c15u64;
+        let mut rnd = move |k: u64| {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            s % k
+        };
+        let mut tagged = 0;
+        for _ in 0..500 {
+            let n = 8;
+            let ub: Vec<f64> = (0..n).map(|_| [1.0, 1e7, f64::INFINITY][rnd(3) as usize]).collect();
+            let lb = vec![0.0; n];
+            let mut row = |a: usize, b: usize| -> Vec<(usize, f64)> { (a..b).filter_map(|j| (rnd(4) > 0).then(|| (j, [1.0, -3.0, 0.1, 1e6][rnd(4) as usize]))).collect() };
+            let (old, new) = (row(0, n), row(4, n));
+            let pivots: Vec<Vec<(usize, f64)>> = (0..5).map(|_| row(0, n)).collect();
+            let (old_rhs, new_rhs) = (1e9 + 30.0, 30.0);
+            let run = |reuse: bool| {
+                reset();
+                // 元の行とピボット行の 1 本に、前からの誤差を持たせる
+                let _ = (put(&old, 1e-3), put(&pivots[0], 1e-2));
+                let mut rw = Rewrite::new(&old, old_rhs, &new, new_rhs, &lb, &ub);
+                let r: Vec<u64> = pivots.iter().enumerate().map(|(k, p)| {
+                    let f = 0.5 + k as f64;
+                    let e = if reuse {
+                        rw.note(p, 1e8, f)
+                    } else {
+                        let from = get(old.iter().copied()) + f.abs() * get(p.iter().copied());
+                        let err = from + f64::EPSILON * (scale(&old, old_rhs, &lb, &ub) + f.abs() * scale(p, 1e8, &lb, &ub));
+                        if err > 4.0 * f64::EPSILON * scale(&new, new_rhs, &lb, &ub) { put(&new, err) } else { 0.0 }
+                    };
+                    e.to_bits()
+                }).collect();
+                let mut t: Vec<(u64, u64)> = TAB.with(|t| t.borrow().iter().map(|(&k, v)| (k, v.to_bits())).collect());
+                t.sort_unstable();
+                (r, t)
+            };
+            let (a, b) = (run(true), run(false));
+            assert_eq!(a, b);
+            tagged += (a.1.len() > 2) as usize;
+        }
+        reset();
+        assert!(tagged > 50, "表に入った書き換えが {tagged} 回だけ");
     }
 }
