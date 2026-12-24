@@ -296,6 +296,13 @@ pub(crate) fn rows_for(p: &MipProblem) -> Arc<Vec<PropRow>> {
     v
 }
 
+/// 前の求解の行と書き留めを捨てる。残っていれば真 ([`super::solvestate::begin`])
+pub(crate) fn clear() -> bool {
+    let a = !std::mem::take(&mut *CACHE.lock().unwrap_or_else(|e| e.into_inner())).is_empty();
+    let b = !std::mem::take(&mut *REC.lock().unwrap_or_else(|e| e.into_inner())).is_empty();
+    a || b
+}
+
 /// `sum a x <= rhs` の形の行 (上限があれば `a x <= up`、下限があれば `-a x <= -lo`)
 pub(crate) fn le_rows(rows: &[PropRow]) -> Vec<(Vec<(usize, f64)>, f64)> {
     let mut out = Vec::new();
