@@ -143,12 +143,13 @@ fn rewrite_row(accum: &mut SparseAccum, row: &[(usize, f64)], rhs: f64, le: bool
     if super::rowerr::on() {
         // 使った代入の式を 1 本のピボット行とみなして誤差を付ける (何段も続いた代入は、元の行の項の分だけ数える)
         let mut e = 0.0f64;
+        let mut rw = super::rowerr::Rewrite::new(row, rhs, &out, new_rhs, lb, ub);
         for &(j, v) in row {
             if let Some(idx) = by_var[j] {
                 let sub = &subs[idx];
                 let mut pivot = sub.terms.clone();
                 pivot.push((j, sub.coeff));
-                e += super::rowerr::note(row, rhs, &pivot, sub.rhs, v / sub.coeff, &out, new_rhs, lb, ub);
+                e += rw.note(&pivot, sub.rhs, v / sub.coeff);
             }
         }
         if e > 0.0 && le {
