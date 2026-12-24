@@ -361,7 +361,7 @@ pub struct LitConflictPool {
     /// 試作 `ENOMOTO_MIP_LCG1` の `w`: 2 watched literal の伝播 ([`Self::propagate_watch`])。`watches[2j + 上限か]` はその (列, 側) の文字を
     /// 見張る枠 (古い項目は見るときに外す)、`slot_w[枠]` は見張る 2 つの文字の衝突の中の位置
     wmode: bool,
-    watches: Vec<Vec<u32>>,
+    watches: super::listmap::ListMap,
     slot_w: Vec<[u32; 2]>,
     /// 試作 `ENOMOTO_MIP_LCG1` の `b`: 枠ごとの LBD (作ったときの、文字の決定の段の種類の数)。枠が埋まったら LBD の大きい半分を捨てる
     /// (Glucose の reduceDB。上書きの代わり)
@@ -491,7 +491,7 @@ impl LitConflictPool {
             deep: Vec::new(),
             calls: 0,
             wmode: super::lcg1('w') || (tpool() && !tpool_c()),
-            watches: if super::lcg1('w') || tpool() { vec![Vec::new(); 2 * n] } else { Vec::new() },
+            watches: super::listmap::ListMap::new(2 * n),
             slot_w: Vec::new(),
             lbdmode: super::lcg1('b') || tpool(),
             lbd: Vec::new(),
@@ -588,7 +588,7 @@ impl LitConflictPool {
         for &t in &neww {
             let k = Self::wkey(&c[t as usize]);
             if !oldkeys.contains(&k) {
-                self.watches[k].push(s as u32);
+                self.watches.push(k, s as u32);
             }
         }
         self.slot_w[s] = neww;
@@ -690,7 +690,6 @@ impl LitConflictPool {
         s.col_index = if wmode { Vec::new() } else { vec![Vec::new(); n] };
         s.lbdmode = lbdmode;
         s.part_mode = false;
-        s.watches = if wmode { vec![Vec::new(); 2 * n] } else { Vec::new() };
         s
     }
 
@@ -701,9 +700,7 @@ impl LitConflictPool {
         if !self.wmode && self.col_index.len() < n {
             self.col_index.resize(n, Vec::new());
         }
-        if !self.watches.is_empty() && self.watches.len() < 2 * n {
-            self.watches.resize(2 * n, Vec::new());
-        }
+        self.watches.grow(2 * n);
     }
 
     fn wkey(&(j, upper, _): &Lit) -> usize {
@@ -816,7 +813,7 @@ impl LitConflictPool {
             for &t in &neww {
                 let k = Self::wkey(&c[t as usize]);
                 if !oldkeys.contains(&k) {
-                    self.watches[k].push(s as u32);
+                    self.watches.push(k, s as u32);
                 }
             }
             self.slot_w[s] = neww;
@@ -908,7 +905,7 @@ impl LitConflictPool {
             b += c.capacity() * lit;
         }
         b += self.col_index.iter().map(|v| v.capacity() * 4 + 24).sum::<usize>();
-        b += self.watches.iter().map(|v| v.capacity() * 4 + 24).sum::<usize>();
+        b += self.watches.bytes();
         b += self.keys.capacity() * 16;
         b += self.used_buf.iter().map(|v| v.capacity() * lit + 24).sum::<usize>();
         b += (self.slot_key.capacity() + self.seen.capacity() * 4 / 8 + self.ages.capacity() * 4 / 8 + self.lbd.capacity() * 4 / 8) * 8;
@@ -1028,9 +1025,9 @@ impl LitConflictPool {
         if self.wmode {
             let w1 = u32::from(l.len() > 1);
             self.slot_w[slot] = [0, w1];
-            self.watches[Self::wkey(&l[0])].push(slot as u32);
+            self.watches.push(Self::wkey(&l[0]), slot as u32);
             if w1 == 1 && Self::wkey(&l[1]) != Self::wkey(&l[0]) {
-                self.watches[Self::wkey(&l[1])].push(slot as u32);
+                self.watches.push(Self::wkey(&l[1]), slot as u32);
             }
         }
         self.lbd[slot] = l.len() as u32;
@@ -1329,11 +1326,12 @@ impl LitConflictPool {
             for (j, up) in changed {
                 let key = 2 * j + usize::from(up);
                 let mut i = 0usize;
-                crate::ticks::add(crate::ticks::PROP, self.watches[key].len() as u64 + 1);
-                while i < self.watches[key].len() {
-                    let s = self.watches[key][i] as usize;
+                crate::ticks::add(crate::ticks::PROP, self.watches.get(key).len() as u64 + 1);
+                let Some(wl) = self.watches.slot(key) else { continue };
+                while i < self.watches.list(wl).len() {
+                    let s = self.watches.list(wl)[i] as usize;
                     let Some(c) = self.slots[s].as_ref() else {
-                        self.watches[key].swap_remove(i);
+                        self.watches.list_mut(wl).swap_remove(i);
                         continue;
                     };
                     let [w0, w1] = self.slot_w[s];
@@ -1343,7 +1341,7 @@ impl LitConflictPool {
                     } else if Self::wkey(&c[w1 as usize]) == key {
                         1
                     } else {
-                        self.watches[key].swap_remove(i);
+                        self.watches.list_mut(wl).swap_remove(i);
                         continue;
                     };
                     let (me, other) = if w == 0 { (w0 as usize, w1 as usize) } else { (w1 as usize, w0 as usize) };
@@ -1367,8 +1365,8 @@ impl LitConflictPool {
                         let nk = Self::wkey(&c[t]);
                         self.slot_w[s][w] = t as u32;
                         if nk != key {
-                            self.watches[nk].push(s as u32);
-                            self.watches[key].swap_remove(i);
+                            self.watches.push(nk, s as u32);
+                            self.watches.list_mut(wl).swap_remove(i);
                         } else {
                             i += 1;
                         }
