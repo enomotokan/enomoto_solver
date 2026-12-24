@@ -23,7 +23,7 @@ items! {
     Tau "tau",          // 部分 tau を行の数によらず使う (`PARTIAL_TAU_MIN_M`)
     Flip "flip",        // 合成フリップ列の非零の記録を行の数によらず使う (`FLIP_TRACK_MIN_M`)
     Xb "xb",            // `x_B` のずれの検査の間隔を行の数によらず同じにする (`XB_CHECK_CADENCE_LARGE_*`)
-    Short "short",      // chuzr の遅延ヒープと全走査の切り替えを行の数によらず同じにする (`CHUZR_SHORTLIST_AUTO_MIN_M`)
+    Short "short",      // chuzr の遅延ヒープと全走査の切り替えを行の数によらず同じにする (`CHUZR_HEAP_MIN_M`)
     Scale "scale",      // 尺度の行の数の下限なし (`*_SCALE_MIN_M`)。遅いので束に入れない
     G5Size "g5",        // 二段解法 → 内点法の順の大きさの下限なし (`G5SEQ_SIZE`)
     Heavy "heavy",      // 重いノードの LP の印の反復の下限なし (`NODELP_HEAVY`)。遅いので束に入れない
