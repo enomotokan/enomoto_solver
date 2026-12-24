@@ -320,6 +320,18 @@ P58 1T・4T × 種 1〜3 で (秒 + 10) の相乗平均の比 (README §4: 区�
 `FIXPOINT_RELTOL` (5/3548 回) と木のランダム丸め (外側の成功 7/14785) が最も危なくないので先。`D2B_AGE`・`CUT_AGE_*`・`CUT_MIN_ROUNDS`・`CUT_TIME_FRAC` はカットなので SWEEP-CUTS へ。
 
 
+### 4.3 カットの行の訂正 (SWEEP-CUTS、2026-12-24 02:44。外した形を直接走らせて分かったもの、上の表より優先)
+
+1. 「変わらない見込み」(A2) から外す: P58 では一度も届かないが、lectsched-5-obj (1T・90 秒) で上限に届く。
+   `ROOT_CUT_HIGHS_MAX_CUTS` 1000 → B6 (道筋の変わる束) へ。`MUSHAGG_PAIRS` 3000・`MUSHAGG_ROWS` 200 → 残す (組の数の爆発を止める上限)。
+2. 今回は消さない: ROBUST の `WIN`/`FRAC`・`CUTLPCAP_AMIN`・`CUT_LP_WORK_PREV` の「`CMULT` に一本化」。打ち切りの回数は 0 だが、neos-3216931-puriri (150 秒) で上限の 94% まで使い、
+   長く走らせれば届きそう。カットの LP の時間の上限で止まった問題もあり、そこでは `AMIN` が働く。
+3. 残す: `W_INTSUP`・`W_OBJPAR` (0 にすると 27 問・種 1 の目安で 1.15・1.07)、`VBLIFT_PAIRS` (s250r10 で上限を超える組が多く、外すと組の数が際限なく増える)、
+   `CMIRDELTA_N` (格子の次元の上限)、`PATH_AGG_MAX_LEN` (ceil_cuts.md)。
+4. 束 A として消した (確かめ中、未 push): `GEN_TOP3_N`・`CUT_CLIQUE_EXTEND_MAX` (カットの側だけ)・`MCF_MAX_CUTS`・`CUTLPCAP_CMULT` (倍率 1 を消し、下限そのものは残る)・`CUT_LP_WORK`・`MPSEP_GATE_K`。
+   1T の 97 問で道筋が一致。4T と fuzz は確かめ中。
+- 教訓: P58 で一度も届かない上限でも、P58 の外の問題 (lectsched-5-obj・neos-3216931-puriri・s250r10) では届く。A の確かめには P58 の外の重い問題を足すこと (§4.1 の注意と同じ)。
+
 ## 5. (4) 残す: 型 (a)・(b)・(c)
 
 | 値 | 領域 | 今の値 | 外した形 | 道筋が変わるか | 残す理由 | 根拠の記録 |
@@ -490,6 +502,8 @@ P58 1T・4T × 種 1〜3 で (秒 + 10) の相乗平均の比 (README §4: 区�
 | SWEEP-CUTS の初めの数え | — | sweep_cuts.md 2 節: `ticks::snap`/`restore` が DIAG を戻さず道筋を変えていた。直す前の数えは捨てた (採ったのは直した後) |
 
 ## 8. 試作に回す順
+
+更新 (2026-12-24 02:40): G4 の残り `DEGEN_BRANCH` の真ん中 0.8・`HY_DYNW_MULT` 1 も Ei45 の天井 (brceil、d6d32be1e6) で揺れとして閉じた (0.968〜0.996)。G4 は成果型の群として残らず、どれも B5 (なくせるか試す) へ。
 
 更新 (2026-12-24 00:30): G4 のうち `est_of` の重み 0.5 と LCG の活動度の減衰 0.95 は SWEEP-BRANCH が天井を測って閉じた (両向きで同じくらい速い揺れ、sweep_branch_ceil.md)。成果型にせず、なくせるか試す側 (B5) に移す。`CW_RAMP_MID` も同じ (Eug)。
 
