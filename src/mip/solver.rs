@@ -29,6 +29,10 @@ pub(crate) mod genlazy;
 #[path = "tcutlazy.rs"]
 pub(crate) mod tcutlazy;
 
+/// 試作 `ENOMOTO_MIP_ALTROOT` (開いたノードを残して根のカットのループに戻る、analysis/alternate_20261225)
+#[path = "altroot.rs"]
+mod altroot;
+
 /// 診断 `ENOMOTO_MIP_DIAG_RECUTDUMP`・`ENOMOTO_MIP_DIAG_RECUTEVAL` (下界の停滞時のカットの作り直しの見込み、analysis/recut_20261222)
 #[path = "recutdiag.rs"]
 pub(crate) mod recutdiag;
@@ -1358,6 +1362,10 @@ struct RcExplRow {
 }
 
 pub(super) struct Solver<'a, L: MipLp> {
+    /// 試作 `ENOMOTO_MIP_ALTROOT` ([`altroot`]): 根に戻るための控え、根のカットのループの (手間, LP の反復, 根の LP の反復)、根に戻って得た問題全体の下界
+    alt: Option<Box<altroot::AltRoot>>,
+    alt_rc: (f64, u64, u64),
+    alt_floor: f64,
     pub(super) p: &'a MipProblem,
     pub(super) params: MipParams,
     pub(super) dom: Domain,
@@ -8571,6 +8579,11 @@ pub(crate) fn bg_determ_mode() -> Option<&'static str> {
 }
 
 impl BgDeterm {
+    /// 停滞の判定の (窓のラウンド数, 相対の伸びの下限)
+    fn stall_window() -> (usize, f64) {
+        (tunable!("ENOMOTO_T_MIP_BG_DETERM_WIN", 5usize, usize).max(1), tunable!("ENOMOTO_T_MIP_BG_DETERM_EPS", 1e-4, f64))
+    }
+
     fn new(root_iters: u64) -> Option<Self> {
         let v = bg_determ_mode()?;
         let unit = root_iters.max(tunable!("ENOMOTO_T_MIP_BG_DETERM_MIN_ITERS", 1000u64, u64)).max(1);
@@ -9838,6 +9851,9 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         node_sep_stats: [0; 2],
         ncl_stats: [0; 3],
         ncl_tree_id0: u64::MAX,
+        alt: None,
+        alt_rc: (0.0, 0, 0),
+        alt_floor: f64::NEG_INFINITY,
         cutorig_root: None,
         tcutpin_stats: [0; 2],
         ncl_removed_now: false,
@@ -17291,7 +17307,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             for k in 0..self.cut_ids.len().min(mr - m0) {
                 let id = self.cut_ids[k];
-                if (!rk && id < id0) || self.merged_cuts.contains(&id) || (prot && self.queue.is_protected(id)) {
+                if (!rk && (id < id0 || self.altroot_row(id))) || self.merged_cuts.contains(&id) || (prot && self.queue.is_protected(id)) {
                     continue;
                 }
                 if b.row[m0 + k] == VarStatus::Basic {
@@ -18227,6 +18243,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             for sl in &pool.slots {
                 lb = lb.min(f64::from_bits(sl.lb.load(std::sync::atomic::Ordering::Relaxed)));
             }
+        }
+        // 試作 `ENOMOTO_MIP_ALTROOT`: 根に戻って得た下界 (打ち切り値より良い解だけについての下界なので、打ち切り値で抑える)
+        if self.alt_floor > lb {
+            lb = lb.max(self.alt_floor.min(self.prune_limit()));
         }
         lb
     }
@@ -19831,6 +19851,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 };
                 let t_cut = Instant::now();
                 let tk_cut = crate::ticks::total();
+                let it_cut = self.lp.total_iterations();
                 super::wc_mark("root LP and setup", self.params.submip);
                 let mut cut_ok = env_str!("ENOMOTO_MIP_NO_CUTS").is_some() || self.root_cut_loop(root_iters);
                 // `ENOMOTO_MIP_RR2_RESUME` ([`rr2_resume_on`]、既定は入): `m` でループを抜けたら、根の終わりの判定 (`e` の式) をここで当て、
@@ -19861,6 +19882,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     rr_main = Some((it0, o0, self.rr_hist.take().unwrap_or_default()));
                 }
                 super::wc_mark("root cut loop", self.params.submip);
+                self.altroot_note_cuts(crate::ticks::total() - tk_cut, self.lp.total_iterations() - it_cut, root_iters);
                 // 試作 `ENOMOTO_MIP_LCGTHREAD`: カットのループの間に専用のスレッドの LCG が閉じていたら、根のヒューリスティクス・背景のカットを待たずに終える
                 if self.lcgt.is_some() && self.lcgt_drain() {
                     self.join_fj_thread();
@@ -22226,6 +22248,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if cutorigin_on() && self.params.verbose && !self.params.submip {
             self.cutorig_root = Some(self.cut_pool.iter().map(|(c, r, _)| row_hash(c, f64::NEG_INFINITY, *r)).collect());
         }
+        // 試作 `ENOMOTO_MIP_ALTROOT` ([`altroot`]): 根の LP に戻るための控え
+        self.altroot_start();
         // 試作 `ENOMOTO_MIP_LU_EXTEND`: LU の延ばし・縮めは木のノードの LP だけで使う (根の LP・根のカットのループでは使わない)
         self.lp.set_lu_extend_tree(true);
         // 試作 `ENOMOTO_MIP_LCG2` (analysis/lcg_20261202 の段 2): 木に入る前に、根のノードで LCG の探索役を回す (役の枠ができるまでの試しの入口)
@@ -22973,6 +22997,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.prune_queue(lim);
                     // 試作 `ENOMOTO_MIP_QREPRUNE`: 新しい短い節を待ち行列のノードに当て、矛盾するノードを LP なしで捨てる
                     self.qreprune_tick();
+                    // 試作 `ENOMOTO_MIP_ALTROOT` ([`altroot`]): 開いたノードを残したまま、根のカットのループに戻る
+                    if !first && self.alt.is_some() {
+                        if let altroot::AltStep::Closed(lb) = self.altroot_tick() {
+                            return self.finish_root_gap("root bound after returning to the root cuts (ALTROOT)", lb);
+                        }
+                        let lim = self.prune_limit();
+                        self.prune_queue(lim);
+                    }
                     // 下界最小のノードを選ぶ頻度: 暫定解があれば上げる (下界を押し上げる)
                     self.proof_phase_check();
                     let bb_every = if self.in_proof_phase() {
