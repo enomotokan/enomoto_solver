@@ -1,0 +1,51 @@
+Running HiGHS 1.16.1 (git hash: ae2dc9e): Copyright (c) 2026 under MIT licence terms
+Includes third-party software components, see THIRD_PARTY_NOTICES.md for full details
+MIP stein9inf has 14 rows; 9 cols; 54 nonzeros; 9 integer variables (9 binary)
+Coefficient ranges:
+  Matrix  [1e+00, 1e+00]
+  Cost    [1e+00, 1e+00]
+  Bound   [1e+00, 1e+00]
+  RHS     [1e+00, 4e+00]
+Presolving model
+14 rows, 9 cols, 54 nonzeros 0s
+13 rows, 9 cols, 45 nonzeros 0s
+Presolve reductions: rows 13(-1); columns 9(-0); nonzeros 45(-9) 
+Objective function is integral with scale 1
+
+Solving MIP model with:
+   13 rows
+   9 cols (9 binary, 0 integer, 0 implied int., 0 continuous, 0 domain fixed)
+   45 nonzeros
+   Thread count: 4 available cores, 4 logical processors, using up to 4 workers across 4 threads.
+
+Src: B => Branching; C => Central rounding; F => Feasibility pump; H => Heuristic;
+     I => Shifting; J => Feasibility jump; L => Sub-MIP; P => Empty MIP; R => Randomized rounding;
+     S => Solve LP; T => Evaluate node; U => Unbounded; X => User solution; Y => HiGHS solution;
+     Z => ZI Round; l => Trivial lower; p => Trivial point; u => Trivial upper; z => Trivial zero
+
+        Nodes      |    B&B Tree     |            Objective Bounds              |  Dynamic Constraints |       Work      
+Src  Proc. InQueue |  Leaves   Expl. | BestBound       BestSol              Gap |   Cuts   InLp Confl. | LpIters     Time
+
+         0       0         0   0.00%   0               inf                  inf        0      0      0         0     0.0s
+         0       0         0   0.00%   4               inf                  inf        0      0      4         6     0.0s
+         1       0         1 100.00%   inf             inf                  inf       73      7     31        36     0.0s
+
+Solving report
+  Model             stein9inf
+  Status            Infeasible
+  Primal bound      inf
+  Dual bound        inf
+  Gap               inf
+  P-D integral      0.02
+  Solution status   -
+  Timing            0.02
+                    0.00 (Presolve)
+                    0.02 (Solve)
+                    0.00 (Postsolve)
+  Max sub-MIP depth 0
+  Nodes             1
+  Repair LPs        0
+  LP iterations     36
+                    0 (strong br.)
+                    18 (separation)
+                    12 (heuristics)
