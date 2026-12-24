@@ -1153,7 +1153,7 @@ impl Drop for Chain {
 #[derive(Default)]
 struct LcgX {
     /// 1 スレッド: 最初の LCG の回の前に回す FJ の用意 (時間上限, 始めの時刻, ログ, 種)
-    pre1t: Option<(f64, Instant, bool, u64)>,
+    pre1t: Option<(f64, f64, Instant, bool, u64)>,
     /// 試作 `ENOMOTO_MIP_PRE1T_INFFIRST` の `o` ([`pre1t_at_presolve_end`]): 前処理の最初の LCG の回の時点の問題 (前の既定で FJ を回していた問題)
     pre1t_prob: Option<MipProblem>,
     /// 前処理の中で知った最良の解 (前処理の途中の問題の列。列の番号は前処理で変わらない)
@@ -1205,11 +1205,13 @@ fn mapped(q: &MipProblem, x: &[f64]) -> Option<(f64, Vec<f64>)> {
 /// 1 スレッドの `L`: 最初の LCG の回の前に FJ・Local-MIP を短く回す (ROOTFJ p の窓: 0.05 × 時間上限・5 秒まで。最初の解で止める)
 fn pre1t_fj(prob: &MipProblem) {
     let _tk = crate::mip::tkscan::span("pre1t_fj");
-    let Some((tl, t0, verbose, seed)) = LCGX.with(|c| c.borrow_mut().pre1t.take()) else { return };
+    let Some((tl, base, t0, verbose, seed)) = LCGX.with(|c| c.borrow_mut().pre1t.take()) else { return };
     if super::heuristics::fj_feas_extend(prob) || prob.n == 0 {
         return;
     }
-    let win = if tl.is_finite() { (tunable!("ENOMOTO_T_MIP_FJ_TIME_FRAC", 0.05, f64) * tl).min(tunable!("ENOMOTO_T_MIP_PRE1T_FJ_MAX", 5.0, f64)) } else { tunable!("ENOMOTO_T_MIP_PRE1T_FJ_MAX", 5.0, f64) };
+    // 枠は元の制限時間 `base` の割合で決める。前は残りの壁時計の秒 `tl` の割合で、残りが 100 秒を切ると枠が走りごとに変わり、1 スレッドでも
+    // 道筋が揺れた (physiciansched6-2 の 100 秒、analysis/memtree_20261224/clock.md)。残りの秒は制限時間を越えないための上限にだけ使う
+    let win = if base.is_finite() { (tunable!("ENOMOTO_T_MIP_FJ_TIME_FRAC", 0.05, f64) * base).min(tunable!("ENOMOTO_T_MIP_PRE1T_FJ_MAX", 5.0, f64)) } else { tunable!("ENOMOTO_T_MIP_PRE1T_FJ_MAX", 5.0, f64) };
     let cap = if tl.is_finite() { win.min((tl - t0.elapsed().as_secs_f64()).max(0.0)) } else { win };
     if cap <= 0.0 {
         return;
@@ -1313,7 +1315,7 @@ pub(crate) fn inffirst_begin() -> bool {
 pub(crate) fn inffirst_end(prob: &MipProblem, infeasible: bool) {
     PRE1T_DEFER.with(|c| c.set(false));
     if infeasible {
-        let v = LCGX.with(|c| c.borrow_mut().pre1t.take()).is_some_and(|p| p.2);
+        let v = LCGX.with(|c| c.borrow_mut().pre1t.take()).is_some_and(|p| p.3);
         if v {
             eprintln!("MIP: PRE1T_INFFIRST: the first presolve LCG round proved infeasibility; the 1-thread FJ + Local-MIP is skipped");
         }
@@ -1775,7 +1777,8 @@ pub(crate) fn chain_state() -> Option<(usize, u64)> {
 }
 
 /// 最初の求解の始めに呼ぶ ([`super::solve_problem_inner`])
-pub(crate) fn arm(threads: usize, time_limit: f64, verbose: bool, seed: u64) {
+/// `base` は割合で決める量の基準の秒 ([`super::solver::MipParams::frac_tl`]、既定では元の制限時間)
+pub(crate) fn arm(threads: usize, time_limit: f64, base: f64, verbose: bool, seed: u64) {
     LCGX.with(|c| *c.borrow_mut() = LcgX { verbose, t0: Some(Instant::now()), ..Default::default() });
     if on() && threads >= 2 {
         PENDING.with(|p| p.set(Some((threads, time_limit, Instant::now(), verbose, seed))));
@@ -1783,7 +1786,7 @@ pub(crate) fn arm(threads: usize, time_limit: f64, verbose: bool, seed: u64) {
     if on() && threads < 2 && has('L') {
         LCGX.with(|c| {
             let mut c = c.borrow_mut();
-            c.pre1t = Some((time_limit, Instant::now(), verbose, seed));
+            c.pre1t = Some((time_limit, base, Instant::now(), verbose, seed));
             if has('Y') {
                 c.y1t = Some((time_limit, Instant::now(), seed));
                 c.y_rng = seed ^ 0x2545_F491_4F6C_DD1D;
