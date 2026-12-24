@@ -5,8 +5,9 @@
 //! 傾き・切片二段解法)。`Simplex`、`IpmCrossover`、`Interior` (IP-PMM 内点法、前処理も独立) は明示指定時。
 
 use crate::interior_point;
+use crate::params::simplex::PRIMAL_FEAS_TOL;
 use crate::simplex;
-use crate::types::{ConstraintRow, LpOptions, Objective, RootSolver, SolveResult, Status, VariableData};
+use crate::types::{ConstraintRow, LpOptions, Objective, RootSolver, RowSense, SolveResult, Status, VariableData};
 
 /// LP を 1 回解き、状態・目的関数値・解ベクトルを `SolveResult` で返す。
 /// `Optimal` 以外では `objective`/`x` は `None`。`node_limit_hit` は常に `false`
@@ -23,6 +24,44 @@ pub fn solve_lp(
         return r;
     }
     solve_lp_plain(variables, objective, constraints, root_solver, opts)
+}
+
+/// 行の破れの許容: 行の最大係数 (1 未満は 1) に対する相対。単体法は尺度をかけた後の行 (最大係数が 1 前後) で [`PRIMAL_FEAS_TOL`] まで
+/// 破れを認め、尺度を戻すとその数倍になりうるので 1 桁の余裕を置く
+const ROW_TOL: f64 = 10.0 * PRIMAL_FEAS_TOL;
+
+/// 点 `x` が元の行・境界を許容 [`ROW_TOL`] の内で守っているか (内点法 `lp_solver="interior"` の出口の確かめ用)
+fn point_ok(variables: &[VariableData], constraints: &[ConstraintRow], x: &[f64]) -> bool {
+    row_violation(variables, constraints, x) <= ROW_TOL
+}
+
+/// 点 `x` が元の行・境界を破る量の最大 (行は最大係数、境界はその値に対する相対。行の値の計算の丸めの分は引く)。行の破れは、`x` のままと
+/// 境界の中へ寄せた点との大きい方を見る: 境界を許容の内で破って行を守る点は、係数が大きいと目的値を許容よりずっと良く見せる
+/// (scripts/lp_fuzz_wide.py の LP の種 104594: 上限 10 の列の 8e-6 のはみ出しで目的値が 0.047 ずれた)
+fn row_violation(variables: &[VariableData], constraints: &[ConstraintRow], x: &[f64]) -> f64 {
+    let mut worst = 0.0f64;
+    for (v, &xj) in variables.iter().zip(x) {
+        worst = worst.max((v.lb - xj) / v.lb.abs().max(1.0)).max((xj - v.ub) / v.ub.abs().max(1.0));
+    }
+    for r in constraints {
+        let (mut act, mut abs, mut big) = (r.expr.constant, r.expr.constant.abs() + r.rhs.abs(), 1.0f64);
+        let mut inside = act;
+        for (&j, &v) in r.expr.coeffs.iter() {
+            act += v * x[j];
+            inside += v * x[j].max(variables[j].lb).min(variables[j].ub);
+            abs += (v * x[j]).abs();
+            big = big.max(v.abs());
+        }
+        for a in [act, inside] {
+            let d = match r.sense {
+                RowSense::Le => a - r.rhs,
+                RowSense::Ge => r.rhs - a,
+                RowSense::Eq => (a - r.rhs).abs(),
+            };
+            worst = worst.max((d - 4.0 * f64::EPSILON * abs) / big);
+        }
+    }
+    if x.iter().any(|v| !v.is_finite()) { f64::INFINITY } else { worst }
 }
 
 fn solve_lp_plain(
@@ -47,7 +86,19 @@ fn solve_lp_plain(
         }
         RootSolver::Interior => {
             let result = interior_point::solve_lp(variables, objective, constraints);
-            (result.status, result.x)
+            let ok = result.status == Status::Optimal && result.x.as_ref().is_some_and(|x| point_ok(variables, constraints, x));
+            if ok {
+                (Status::Optimal, result.x)
+            } else if crate::cancel::is_cancelled() {
+                (Status::NotSolved, None)
+            } else {
+                // 結論なし (実行不能・非有界の見込み、停滞など) か、最適の点が元の行を破る: 二段解法で解く
+                if std::env::var_os("ENOMOTO_DEBUG_IPM").is_some() {
+                    eprintln!("IPM interior: no conclusion, solving with the simplex method");
+                }
+                let result = simplex::solve_lp_dual_with(variables, objective, constraints, opts);
+                (result.status, result.x)
+            }
         }
     };
 

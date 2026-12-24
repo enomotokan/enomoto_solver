@@ -1183,7 +1183,7 @@ pub(crate) mod interior_point {
     pub(crate) const MAX_ITERS: usize = 100;
 
     /// 正則化が下限に張り付いたまま残差が改善しない反復がこの回数続いたら停滞とみなし、
-    /// 残差の大小で実行不能/非有界を推定して打ち切る。
+    /// 結論なしで打ち切る (呼び出し側が単体法で解く)。
     pub(crate) const STALL_ITERS: usize = 8;
 
     /// 前処理 (`presolve::run_extended`) に渡す Ruiz 平衡化の反復回数。
@@ -1207,10 +1207,6 @@ pub(crate) mod interior_point {
 
     /// Farkas 証明の判定許容誤差 (正規化後の残差がこれ未満、かつ目的の改善がこれ超なら成立)。
     pub(crate) const CERT_TOL: f64 = 1e-5;
-
-    /// 不等式が 1 本もない (`m == 0`) 場合、初期化系の双対残差の無限大ノルムが
-    /// これを超えたら非有界と判定する。
-    pub(crate) const NO_INEQ_DUAL_RES_TOL: f64 = 1e-4;
 
     /// 初期点のシフト量 `0.5 * (-min) * この値` に使う倍率 (PIQP の初期化式)。
     pub(crate) const INIT_SHIFT_MULTIPLIER: f64 = 3.0;
