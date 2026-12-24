@@ -25,8 +25,11 @@ def one(p):
             red = next((l for l in L if "reduced objective" in l), None)
             chk = [tuple(map(int, re.search(r"checked (\d+) violated (\d+) .* (\d+) \(outside\)", l).groups())) for l in L if "candidates checked" in l]
             v = [l for l in L if "violated by the debug solution" in l]
+            # 学習の行 (pool row) は、打ち切り値がデバッグ解の目的より良くなった後ならデバッグ解を外してよい (それより良い解だけを探すため)。別に数える
+            m = [re.search(r"pool row .*debug obj (\S+), prune limit ([^)\s]+)", l) for l in v]
+            pr = [l for l, q in zip(v, m) if q and float(q[1]) >= float(q[2])]; v = [l for l in v if l not in pr]
             js = [l for l in r.stdout.splitlines() if l.startswith("{")]; q = json.loads(js[-1]) if js else {"status": "crash"}
-            row = dict(p=p, arm=a, highs=st, red=red, checked=max((c[0] for c in chk), default=0), outside=max((c[2] for c in chk), default=0), viol=len(v), ex=v[:3], status=q.get("status"), obj=q.get("objective"))
+            row = dict(p=p, arm=a, highs=st, red=red, checked=max((c[0] for c in chk), default=0), outside=max((c[2] for c in chk), default=0), viol=len(v), pruned_rows=len(pr), ex=v[:3], status=q.get("status"), obj=q.get("objective"))
             with open(OUT, "a") as o: o.write(json.dumps(row, ensure_ascii=False) + "\n")
             print(p, a, st, (red or "")[-16:], row["checked"], row["outside"], "viol", len(v), q.get("status"), q.get("objective"), flush=True)
 with ThreadPoolExecutor(int(sys.argv[2])) as ex: list(ex.map(one, P))
