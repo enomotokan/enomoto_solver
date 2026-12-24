@@ -303,9 +303,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.rr_lp_iter_min = (2 * self.root_lp_iters).max(10_000);
         }
         let mut found = false;
-        let alphas = [1.0, 0.8, 0.6, 0.4, 0.2];
+        let alphas: &[f64] = crate::noconst_pre::or(crate::noconst_pre::Np::Alpha1, &[1.0], &[1.0, 0.8, 0.6, 0.4, 0.2]);
         for (_, xc) in &centers {
-            for &a in &alphas {
+            for &a in alphas {
                 if found || self.time_up() || past() {
                     break;
                 }
