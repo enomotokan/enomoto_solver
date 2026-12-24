@@ -369,10 +369,11 @@ pub(crate) fn dom_base_ok(p: &MipProblem) -> bool {
     ok
 }
 
-/// 試作 `ENOMOTO_MIP_DOMROWMAP` (既定は切、`1` で入。analysis/domcutfix_20261223): G_row の検出の後で行が外れて番号がずれた木の問題でも、
-/// 外れた行が残りから出ると確かめられれば支配のカットを使う ([`base_ok_dropped`])
+/// `ENOMOTO_MIP_DOMROWMAP` (既定で入、`0`・`off` で切 = 前の動き。analysis/domcutfix_20261223): G_row の検出の後で行が外れて番号がずれた木の
+/// 問題でも、外れた行が残りから出ると確かめられれば支配のカットを使う ([`base_ok_dropped`])。2026-12-23 に利用者の承認で既定にした:
+/// P58 の時間の比は 1T 0.992・4T 1.000 で中立、従属な等式を消した後に支配のカットが使えなくなっていた misc07 は 1T の秒が 0.65
 fn domrowmap() -> bool {
-    env_str!("ENOMOTO_MIP_DOMROWMAP").is_some_and(|v| v != "0" && v != "off")
+    env_def!("ENOMOTO_MIP_DOMROWMAP", "1").is_some()
 }
 
 /// 行 (係数・左の辺・右の辺)
