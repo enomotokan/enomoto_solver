@@ -207,7 +207,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut branch_pos: Vec<usize> = Vec::new();
         // 段の始めの `branch_pos` の長さ
         let mut stages: Vec<usize> = Vec::new();
-        let mut step = 0.1f64;
+        let mut step = crate::noconst_pre::or(crate::noconst_pre::Np::SfStep, 1.0, 0.1f64);
         let mut found = false;
         let mut tries = 0usize;
         let mut need_lp = false;
@@ -296,7 +296,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         conflict = true;
                         break;
                     }
-                    if branched % 16 == 0 && rate(self) >= stop_rate {
+                    if branched % crate::noconst_pre::or(crate::noconst_pre::Np::Sf16, 1, 16) == 0 && rate(self) >= stop_rate {
                         break;
                     }
                 }
@@ -329,7 +329,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             break;
                         }
                         change += d;
-                        if change >= 0.5 {
+                        if change >= crate::noconst_pre::or(crate::noconst_pre::Np::SfCh, f64::INFINITY, 0.5) {
                             break;
                         }
                     }
