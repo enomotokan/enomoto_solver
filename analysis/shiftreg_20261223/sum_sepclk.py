@@ -84,6 +84,8 @@ def main(paths):
             nsame += sp
             per.setdefault(p, []).append((x, 0.0 if sp else x))
             moves.append((x, p, s, a["result"]["status"], ta, b["result"]["status"], tb))
+        if not per:
+            continue
         lr = {p: sum(x for x, _ in v) / len(v) for p, v in per.items()}
         ls = {p: sum(y for _, y in v) / len(v) for p, v in per.items()}
         print(f"== {B} / {A}: 問題 {len(per)}、組 {sum(len(v) for v in per.values())} (同じ道筋 {nsame})")
