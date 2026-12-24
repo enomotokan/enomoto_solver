@@ -1200,7 +1200,7 @@ fn cmir_terms_fast(vars: &CutVars, terms: Vec<Term>, beta: f64) -> Option<RawCut
     let scipd = cmirgen('d');
     let mut deltas: Vec<f64> = if scipd { scip_deltas(&terms, beta) } else { Vec::new() };
     if !scipd {
-        let max_deltas = super::dyncount_cuts::val(super::dyncount_cuts::CMIR_NDELTA, 8usize);
+        let max_deltas = super::dyncount_cuts::val(super::dyncount_cuts::CMIR_NDELTA, tunable!("ENOMOTO_T_MIP_CMIR_NDELTA", 8usize, usize));
         for t in &terms {
             if t.int && t.yv > 1e-6 && t.yv < t.yu - 1e-6 && t.a.abs() > 1e-6 {
                 let d = t.a.abs();

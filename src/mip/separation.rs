@@ -9040,7 +9040,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         F: FnMut(Option<RawCut>, &mut Vec<Candidate>, &Solver<L>),
     {
         let path_max_len: usize = super::dyncount_cuts::val(super::dyncount_cuts::PATH_LEN, tunable!("ENOMOTO_T_MIP_PATH_AGG_MAX_LEN", 6usize, usize)).max(1);
-        let max_row_len: usize = super::dyncount_cuts::val(super::dyncount_cuts::PATH_ROW_LEN, PATH_AGG_MAX_ROW_LEN);
+        let max_row_len: usize = super::dyncount_cuts::val(super::dyncount_cuts::PATH_ROW_LEN, tunable!("ENOMOTO_T_MIP_PATH_AGG_MAX_ROW_LEN", 500usize, usize));
         let p = self.p;
         let n = p.n;
         // 元の行だけでなく LP に入っているカットの行も集約に使う (HiGHS と同じ)。再スタート後はカットが元の行になり
