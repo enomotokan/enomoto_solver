@@ -266,7 +266,7 @@ impl Pseudocost {
         self.cut_recount();
     }
 
-    /// 試作 `ENOMOTO_MIP_SUBCOMPACT` ([`super::subcompact`]): 列を `keep` (新しい列 -> 元の列) だけにする。落とした列にも観測はあったので、
+    /// `ENOMOTO_MIP_SUBCOMPACT` (既定、[`super::subcompact`]): 列を `keep` (新しい列 -> 元の列) だけにする。落とした列にも観測はあったので、
     /// 正規化に使う全体の平均は落とす前のままにする (列の数で割る衝突の合計だけ、平均が同じになるよう縮める)
     pub fn select(&mut self, keep: &[usize]) {
         fn s<T: Copy>(v: &mut Vec<T>, keep: &[usize]) {

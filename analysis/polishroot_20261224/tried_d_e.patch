@@ -1,0 +1,198 @@
+diff --git a/src/mip/mod.rs b/src/mip/mod.rs
+index debb3a85d..d7dd6d60a 100644
+--- a/src/mip/mod.rs
++++ b/src/mip/mod.rs
+@@ -1772,14 +1772,37 @@ pub(super) fn needs_polish(p: &MipProblem, x: &[f64], est: f64) -> bool {
+     if tunable!("ENOMOTO_T_POLISH_NEED", 1usize, usize) == 0 {
+         return false;
+     }
++    let why = polish_reason(p, x, est, false);
++    // 診断 `ENOMOTO_MIP_POLISH_STATS` の `v`: どの判定が研磨を求めたか (見積り・列・行、番号、量、境界または右辺、計算の大きさ)
++    if let Some((k, i, v, b, mag)) = why {
++        if env_str!("ENOMOTO_MIP_POLISH_STATS").is_some_and(|s| s.contains('v')) {
++            eprintln!("MIP: POLISH_NEED: {k} {i} amount {v:.3e} bound {b:.6e} magnitude {mag:.3e}");
++        }
++    }
++    why.is_some()
++}
++
++/// 試作 `ENOMOTO_MIP_POLISH_ROOT` の `e` ([`solver::polish_root`]): 破れが丸めの差だけなら研磨の LP を解かずに済ませる。連続列の値を境界に切り詰め
++/// (境界 0 の列の −1.7e-17 など)、行は `k` 項の和の丸めの標準の上界 `(k + 4) ε (|右辺| + Σ|a_j x_j|)` で見る (4 ε の幅は項の多い行の丸めより狭い)。
++/// 切り詰めた点が [`needs_polish`] の判定に掛からなければ、その点を返す
++pub(super) fn clamp_roundoff(p: &MipProblem, x: &[f64], est: f64) -> Option<Vec<f64>> {
++    let y: Vec<f64> = (0..p.n).map(|j| if p.is_int[j] { x[j] } else { x[j].max(p.col_lo[j]).min(p.col_up[j]) }).collect();
++    polish_reason(p, &y, est, true).is_none().then_some(y)
++}
++
++/// [`needs_polish`] の判定の本体: 研磨の要る最初の理由 (種類, 番号, 量, 境界または右辺, 計算の大きさ)。`by_len` なら行の丸めの幅を項の数で広げる
++fn polish_reason(p: &MipProblem, x: &[f64], est: f64, by_len: bool) -> Option<(&'static str, usize, f64, f64, f64)> {
+     let eps4 = 4.0 * f64::EPSILON;
+     let obj_mag = p.offset.abs() + (0..p.n).map(|j| (p.cost[j] * x[j]).abs()).sum::<f64>();
+     if est > eps4 * obj_mag {
+-        return true;
++        return Some(("estimate", 0, est, 0.0, obj_mag));
+     }
+     for j in 0..p.n {
+-        if x[j] < p.col_lo[j] - eps4 * p.col_lo[j].abs() || x[j] > p.col_up[j] + eps4 * p.col_up[j].abs() {
+-            return true;
++        if x[j] < p.col_lo[j] - eps4 * p.col_lo[j].abs() {
++            return Some(("column lower", j, p.col_lo[j] - x[j], p.col_lo[j], x[j].abs()));
++        }
++        if x[j] > p.col_up[j] + eps4 * p.col_up[j].abs() {
++            return Some(("column upper", j, x[j] - p.col_up[j], p.col_up[j], x[j].abs()));
+         }
+     }
+     for i in 0..p.m {
+@@ -1790,11 +1813,15 @@ pub(super) fn needs_polish(p: &MipProblem, x: &[f64], est: f64) -> bool {
+         }
+         let lo = p.row_lo[i];
+         let up = p.row_up[i];
+-        if (lo.is_finite() && act < lo - eps4 * (lo.abs() + mag)) || (up.is_finite() && act > up + eps4 * (up.abs() + mag)) {
+-            return true;
++        let eps4 = if by_len { eps4 + p.rows[i].len() as f64 * f64::EPSILON } else { eps4 };
++        if lo.is_finite() && act < lo - eps4 * (lo.abs() + mag) {
++            return Some(("row lower", i, lo - act, lo, mag));
++        }
++        if up.is_finite() && act > up + eps4 * (up.abs() + mag) {
++            return Some(("row upper", i, act - up, up, mag));
+         }
+     }
+-    false
++    None
+ }
+ 
+ /// [`needs_polish`] の集計: [0] 受け取る場で研磨した解の数
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index 7b3336261..ee5a5cea8 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -881,6 +881,14 @@ enum BranchAction {
+     Prune,
+ }
+ 
++/// 試作 `ENOMOTO_MIP_POLISH_ROOT` (既定では使わない、analysis/polishroot_20261224): 受け取る場の研磨 ([`super::needs_polish`]) を、主の根の LP が
++/// 解ける前にどうするか。neos-873061 で根の LP の前の研磨 2 本が 278 秒かかり、根の LP が時間切れになっていた。値の文字で選ぶ:
++/// `d` = 根の LP の後まで預かる、`p` = 前処理つきで解く、`q` = 根の LP の後でも温める基底がなければ前処理つきで解く、
++/// `e` = 破れが丸めの差だけの解は研磨しない ([`super::clamp_roundoff`])
++pub(super) fn polish_root(c: char) -> bool {
++    env_str!("ENOMOTO_MIP_POLISH_ROOT").is_some_and(|v| v.contains(c))
++}
++
+ /// `ENOMOTO_MIP_POLISH_WARM`: 木の中の研磨 (`ENOMOTO_MIP_POLISH_STRICT=2`) で受け入れた暫定解の印
+ #[derive(Clone, Copy, PartialEq, Debug)]
+ pub(super) enum WarmMark {
+@@ -2150,6 +2158,10 @@ pub(super) struct Solver<'a, L: MipLp> {
+     /// `ENOMOTO_MIP_POLISH_WARM`: 研磨で値を確かめた暫定解のうち最良のもの (目的値は整数を固定した LP の値)。返す暫定解の値が確かでない
+     /// ([`WarmMark::Unknown`]、または印がない) まま時間切れになったとき、こちらを返す (analysis/nattai_20261125 の 10 節)
+     warm_verified: Option<(f64, Vec<f64>)>,
++    /// 試作 `ENOMOTO_MIP_POLISH_ROOT` ([`polish_root`]): 主の根の LP が解けたか (解けるまで LP の基底は研磨を温めるのに使えない)
++    root_lp_done: bool,
++    /// 試作 `ENOMOTO_MIP_POLISH_ROOT` の `d`: 根の LP の前に見つかった研磨の要る解 (目的値, 解)。根の LP の直後に受け取り直す
++    polish_held: Vec<(f64, Vec<f64>)>,
+     /// 試作 `ENOMOTO_MIP_ROOTPAR_PH` の `b` ([`Solver::rph_join_polish`]): 根で別スレッドで回している研磨 (結果, 研磨した解) と、研磨にかけた解・見積りを足す前の目的値
+     rph_bg: Option<(std::thread::JoinHandle<(super::WarmPolish, Vec<f64>)>, Vec<f64>, f64)>,
+     /// 試作 `ENOMOTO_MIP_ROOTPAR_PH` の `i` ([`Solver::rph_inlp_polish`]): `resolve_continuous` の LP の中で続けて研磨した結果 (結果, 研磨した解, 研磨にかけた解)
+@@ -10011,6 +10023,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
+         warm_rc: None,
+         warm_mark: None,
+         warm_verified: None,
++        root_lp_done: false,
++        polish_held: Vec::new(),
+         rph_bg: None,
+         rph_inlp: None,
+         rph_sb: None,
+@@ -12776,6 +12790,21 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         }
+     }
+ 
++    /// 試作 `ENOMOTO_MIP_POLISH_ROOT` の `d`: 根の LP の前に預かった解を、良い順に受け取り直す。1 つ採れたら、それより悪い残りは捨てる
++    fn polish_take_held(&mut self) {
++        let mut held = std::mem::take(&mut self.polish_held);
++        held.sort_by(|a, b| a.0.total_cmp(&b.0));
++        for (z, x) in held {
++            if self.incumbent.as_ref().is_some_and(|(zi, _)| z >= *zi) {
++                break;
++            }
++            let ok = self.try_incumbent(x);
++            if self.params.verbose {
++                eprintln!("MIP: POLISH_ROOT d: held solution {z:.10e}: accepted {ok} ({:.2}s)", self.start.elapsed().as_secs_f64());
++            }
++        }
++    }
++
+     /// 解 `x` (整数列は丸める) を暫定解として試す。採用したら真。
+     pub(super) fn try_incumbent(&mut self, mut x: Vec<f64>) -> bool {
+         // 試作 `ENOMOTO_MIP_TUBR` の `l`・`s`: I' が丸めで行に反するなら、I' 以外を固定した繊維の LP で I' を整数の頂点にする
+@@ -13054,12 +13083,49 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                         // 目的値の丸めを越える解、または行・境界を丸めを越えて破る解は、受け取るこの場で研磨し、研磨した値で受け取るかを決める
+                         // ([`super::needs_polish`])。許容の内で行を破り目的が良く見える解 (fuzz_smallcoef 種 1463: −11.73、研磨すると 988) が、
+                         // 厳密に実行可能な −8 に代わって暫定解になり、最後の研磨で 988 を返していた。`ENOMOTO_T_POLISH_NEED=0` で以前の形
+-                        let need = warm == 3 && super::needs_polish(&self.p, &x, est);
++                        let mut need = warm == 3 && super::needs_polish(&self.p, &x, est);
++                        // 試作 `ENOMOTO_MIP_POLISH_ROOT` の `e`: 破れが丸めの差だけなら、境界に切り詰めて研磨しない
++                        if need && polish_root('e') {
++                            if let Some(y) = super::clamp_roundoff(&self.p, &x, est) {
++                                if self.params.verbose {
++                                    eprintln!("MIP: POLISH_ROOT e: solution {z:.10e}: only roundoff, not polished");
++                                }
++                                x = y;
++                                z = self.p.objective(&x);
++                                need = false;
++                            }
++                        }
+                         if need {
+                             super::NEED_POLISH[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                         }
++                        // 試作 `ENOMOTO_MIP_POLISH_ROOT` ([`polish_root`]): 主の根の LP がまだ解けていない間の研磨。
++                        // `d`: 研磨せず、暫定解にもせずに預かり、根の LP の直後に根の基底から温めて研磨する ([`Self::polish_take_held`])。研磨の前の値は
++                        // 許容の漏れで本当より良く見えることがあるので、打ち切り値には使わない
++                        let pre_root = need && !self.root_lp_done && !self.params.submip && self.snap.is_none();
++                        if pre_root && polish_root('d') {
++                            if self.params.verbose {
++                                eprintln!("MIP: POLISH_ROOT d: solution {z:.10e} held until the root LP is solved ({:.2}s) [{}]", self.start.elapsed().as_secs_f64(), self.heur_label);
++                            }
++                            self.polish_held.push((z, x));
++                            return false;
++                        }
++                        // `p`: 前処理つきで解く (最後の研磨の既定と同じ道)。前処理の後の LP が小さくならなければ、下の温めた単体法。`q`: 根の LP の後でも、
++                        // その点を出した LP の基底がなければ同じ
++                        let presolved = if need && !diag_u && ((pre_root && polish_root('p')) || (rb.is_none() && polish_root('q'))) {
++                            let t = Instant::now();
++                            let r = super::polish_presolved_ext(&self.p, &mut x, z, self.deadline, true);
++                            if self.params.verbose {
++                                let how = match r { super::WarmPolish::Replaced(_) => "replaced", super::WarmPolish::Kept => "kept", super::WarmPolish::NotSolved => "not solved" };
++                                eprintln!("MIP: POLISH_ROOT p: presolved polish of {z:.10e}: {how} {:.3}s", t.elapsed().as_secs_f64());
++                            }
++                            Some(r).filter(|r| !matches!(r, super::WarmPolish::NotSolved))
++                        } else {
++                            None
++                        };
+                         let r = if (warm == 3 && !need) || diag_u {
+                             super::WarmPolish::NotSolved
++                        } else if let Some(r) = presolved {
++                            r
+                         } else if let Some((r, xn, _)) = inlp {
+                             if let super::WarmPolish::Replaced(_) = r {
+                                 x = xn;
+@@ -19317,6 +19383,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         if self.snap.is_none() && !self.params.submip {
+             super::phase_inc("root_lp", None);
+         }
++        self.root_lp_done = true;
++        self.polish_take_held();
+         if self.params.verbose {
+             eprintln!("MIP: root LP {:.10e} ({} iters, {:.2}s)", root_obj, self.lp.total_iterations(), self.start.elapsed().as_secs_f64());
+             // 根の LP の大きさ (PRESOLVE2 の比べ用、記録だけ): 行、固定でない列、それらの非零
+@@ -47359,6 +47427,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         }
+         self.rph_join_polish();
+         self.subcap_drain_deferred("finish");
++        // 試作 `ENOMOTO_MIP_POLISH_ROOT` の `d`: 根の LP が解けないまま終わるときも、預かった解を受け取る (期限を過ぎていれば研磨せずに受け取り、
++        // 下の最後の研磨が値を確かめる)
++        if !self.polish_held.is_empty() {
++            self.root_lp_done = true;
++            self.polish_take_held();
++        }
+         if tubr_on() && !self.params.submip && matches!(self.tubr_mask, Some(Some(_))) {
+             eprintln!(
+                 "MIP: TUBR: nodes with only I' fractional {}, solved by the fiber LP {}, branched on I' {} ({:.2}s in the fiber LP); check: integral {} fractional {}",
