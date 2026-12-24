@@ -726,6 +726,7 @@ impl LinPool {
         }
         self.clock += 1;
         let r = self.rows.len() as u32;
+        crate::noconst::see_pool(1, self.rows.len() + 1);
         for &(j, _) in &coefs {
             self.cols[j].push(r);
         }

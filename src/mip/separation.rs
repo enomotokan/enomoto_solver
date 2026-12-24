@@ -6756,7 +6756,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let halt = crate::cancel::inherit().flag();
         let _hold = super::fj::ParHold::enter(1);
         let (lp, st, d, spec, sl) = std::thread::scope(|sc| {
-            let h = sc.spawn(move || {
+            let h = sc.spawn(crate::mip::domain::own(move || {
                 crate::cancel::with_halt(halt, || {
                     crate::ticks::add_raw(&raw0);
                     crate::ticks::set_vclock(vc);
@@ -6774,7 +6774,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let d: [u64; crate::ticks::NK] = std::array::from_fn(|k| r1[k].saturating_sub(raw0[k]));
                     (lp, st, d, t_lp)
                 })
-            });
+            }));
             let t1 = std::time::Instant::now();
             let spec = self.separate_face_split(x, false);
             let t_sep = t1.elapsed().as_secs_f64();
@@ -11659,7 +11659,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let hs: Vec<_> = (0..nth)
                     .map(|_| {
                         let res_tx = res_tx.clone();
-                        sc.spawn(move || {
+                        sc.spawn(crate::mip::domain::own(move || {
                             let _hc = super::hnfcut::Guard::new(hnfcut_ref.clone());
                             let _cq = super::cutclq::Guard::new(cutclq_ref.clone());
                             let c0 = super::cap_clock();
@@ -11679,7 +11679,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             }
                             sep_wtk_ref.fetch_add((crate::ticks::total() - sep_tk0).max(0.0) as u64, std::sync::atomic::Ordering::Relaxed);
                             super::cap_clock() - c0
-                        })
+                        }))
                     })
                     .collect();
                 drop(res_tx);
@@ -12352,7 +12352,7 @@ fn sep_parallel_parts(c: &SepParCtx, row_m: usize, zh_on: bool, clique: Option<&
     let parts: Vec<(Vec<(usize, Vec<Candidate>)>, f64)> = std::thread::scope(|sc| {
         let hs: Vec<_> = (0..nth)
             .map(|_| {
-                sc.spawn(|| {
+                sc.spawn(crate::mip::domain::own(|| {
                     let _hc = super::hnfcut::Guard::new(hnfcut_st.clone());
                     let _cq = super::cutclq::Guard::new(cutclq_ref.clone());
                     let c0 = super::cap_clock();
@@ -12415,7 +12415,7 @@ fn sep_parallel_parts(c: &SepParCtx, row_m: usize, zh_on: bool, clique: Option<&
                     }
                     sep_wtk_ref.fetch_add((crate::ticks::total() - sep_tk0).max(0.0) as u64, std::sync::atomic::Ordering::Relaxed);
                     (out, super::cap_clock() - c0)
-                })
+                }))
             })
             .collect();
         hs.into_iter().map(|h| h.join().unwrap()).collect()
@@ -12632,7 +12632,7 @@ fn gen_cuts_parallel(
     let parts: Vec<(Vec<(usize, Vec<Candidate>)>, f64)> = std::thread::scope(|sc| {
         let hs: Vec<_> = (0..nth)
             .map(|t| {
-                sc.spawn(move || {
+                sc.spawn(crate::mip::domain::own(move || {
                     let _hc = super::hnfcut::Guard::new(hnfcut_ref.clone());
                     let _cq = super::cutclq::Guard::new(cutclq_ref.clone());
                     let c0 = super::cap_clock();
@@ -12662,7 +12662,7 @@ fn gen_cuts_parallel(
                     }
                     sep_wtk_ref.fetch_add((crate::ticks::total() - sep_tk0).max(0.0) as u64, std::sync::atomic::Ordering::Relaxed);
                     (out, super::cap_clock() - c0)
-                })
+                }))
             })
             .collect();
         hs.into_iter().map(|h| h.join().unwrap()).collect()

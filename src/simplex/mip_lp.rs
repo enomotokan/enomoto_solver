@@ -4391,7 +4391,7 @@ impl TwoStageLp {
                 if let Some(h) = self.resume_nb.take() {
                     sid::set_warm_nb(Some(h));
                 } else if env_str!("ENOMOTO_MIP_NO_NB_HINT").is_none() {
-                    let mut h = self.nb_hint();
+                    let mut h = self.nb_hint(if self.nb_diag.is_some() || sid::warm_sing_repair() { None } else { Some(&b) });
                     if let Some(p) = self.nb_diag.as_deref_mut() {
                         p.compare(&h, &b, &self.std.lb, &self.std.ub);
                     }
@@ -4600,7 +4600,10 @@ impl TwoStageLp {
     }
 
     /// 前回の解での非基底列の位置 (標準形の列ごと: -1 下限、+1 上限、0 不明)。
-    fn nb_hint(&self) -> Vec<i8> {
+    ///
+    /// `basis` を渡すと、スラックが基底にある行は 0 のまま活動量も計らない (warm start が希望を見るのは非基底の列だけ。
+    /// 基底の列が非基底に回りうる特異の修復 ([`sid::warm_sing_repair`]) では渡さない)。
+    fn nb_hint(&self, basis: Option<&[usize]>) -> Vec<i8> {
         let n = self.n;
         let m = self.rows.len();
         let mut h = vec![0i8; n + m];
@@ -4610,9 +4613,23 @@ impl TwoStageLp {
             h[j] = if at(v, lo) { -1 } else if at(v, up) { 1 } else { 0 };
         }
         // スラック s_i = b_i - σ_i a_i x (元の空間で): 0 なら下限、上限 (範囲行の幅) なら上限
-        let acts = self.row_activities_ref();
+        // 求解の間に誰かが計った活動量があれば使い、なければ要る行だけ同じ式で計る
+        const SKIP: i8 = 2;
+        for &v in basis.unwrap_or(&[]) {
+            if v >= n && v < n + m {
+                h[v] = SKIP;
+            }
+        }
+        let acts = if basis.is_some() { self.act_memo.get().map(|a| a.as_slice()) } else { Some(self.row_activities_ref()) };
         for i in 0..m {
-            let act = acts[i];
+            if h[n + i] == SKIP {
+                h[n + i] = 0;
+                continue;
+            }
+            let act = match acts {
+                Some(a) => a[i],
+                None => self.rows[i].iter().map(|&(j, a)| a * self.x[j]).sum(),
+            };
             let (l, u) = (self.row_lo[i], self.row_up[i]);
             let sl = if self.sigma[i] > 0.0 { u - act } else { act - l };
             let su = self.std.ub[n + i];

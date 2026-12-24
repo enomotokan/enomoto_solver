@@ -665,10 +665,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         };
         let steps = (200 * nnz).clamp(200_000, 100_000_000);
         let mw = self.ls_max_work();
-        self.ls_thread = Some(std::thread::spawn(move || {
+        self.ls_thread = Some(std::thread::spawn(crate::mip::domain::own(move || {
             super::heuristics::LS_MAX_WORK.with(|c| c.set(mw));
             super::heuristics::local_search(&q, &lo, &up, cap, steps, seed)
-        }));
+        })));
     }
 
     /// 局所探索の時間の枠 (上限の `ENOMOTO_T_MIP_LS_TIME_FRAC` (0.05) 倍、最大 5 秒)。`ENOMOTO_MIP_OVERRUN3` の `h` (試作): 期限までの残りで
