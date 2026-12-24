@@ -214,7 +214,7 @@ pub(super) fn spawn_mix(q: Arc<MipProblem>, lo: Vec<f64>, up: Vec<f64>, seed: u6
     let handle = std::thread::Builder::new()
         .name("t1primal".into())
         .stack_size(64 << 20)
-        .spawn(move || {
+        .spawn(crate::mip::domain::own(move || {
             // 試作 `ENOMOTO_MIP_HYBRID` の `k`: このスレッドの時計を手間にする (FJ・Local-MIP の止まる点と、切れ端の長さを手間で数える。
             // 1 スレッドの副の流れは主が返事を待つ間だけ回るので、止まる点が決まれば全体が決定的になる)
             if super::hybrid::has('k') {
@@ -232,7 +232,7 @@ pub(super) fn spawn_mix(q: Arc<MipProblem>, lo: Vec<f64>, up: Vec<f64>, seed: u6
                     break;
                 }
             }
-        })
+        }))
         .expect("failed to spawn the T1PRIMAL thread");
     (tx, rx, stop, handle)
 }
