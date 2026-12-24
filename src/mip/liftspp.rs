@@ -146,6 +146,19 @@ fn compute(p: &MipProblem, verbose: bool) -> (Vec<(usize, Vec<(usize, f64)>)>, V
     let grow = tunable!("ENOMOTO_T_MIP_LIFTSPP_GROW", 1.0, f64);
     let nnz0: usize = p.rows.iter().map(|r| r.len()).sum();
     let budget = (grow * nnz0 as f64) as usize;
+    // 外側の求解の時間の上限 ([`crate::mip::overrun::past_limit`]) を過ぎていれば持ち上げない。行ごとにも見て、途中で過ぎたら
+    // それまでの持ち上げも捨てる (持ち上げた後の平行な行の併合と列の作り直しも重い)。uc720-7-4-4-8 (355 万行) でこの段が期限の後に
+    // 7.6 秒回り、時間の上限を 13 秒越えていた (analysis/infeas_20261224/README.md 9 節)。期限の内側では何も変えない
+    let stopped = |what: &str| {
+        crate::mip::overrun::guard();
+        if verbose {
+            eprintln!("MIP: LIFTSPP: stopped {what} (past the time limit, {:.2}s); nothing lifted", t0.elapsed().as_secs_f64());
+        }
+        (Vec::new(), vec![false; m], 0, 0)
+    };
+    if crate::mip::overrun::past_limit() {
+        return stopped("before the start");
+    }
     // 集合詰めの行: 全部 0-1 列で係数が同じ正の c、row_up = c (Σ x ≤ 1)。係数が同じ負なら row_lo = c (−Σ x ≥ −1) も同じ
     let mut spp_of: Vec<Vec<u32>> = vec![Vec::new(); n];
     let mut is_spp = vec![false; m];
@@ -193,6 +206,9 @@ fn compute(p: &MipProblem, verbose: bool) -> (Vec<(usize, Vec<(usize, f64)>)>, V
             continue;
         }
         let Some(s) = side(p, i) else { continue };
+        if crate::mip::overrun::past_limit() {
+            return stopped(&format!("at row {i} of {m}"));
+        }
         if minmax_only() && !is_minmax_row(p, i, s) {
             continue;
         }

@@ -256,6 +256,10 @@ pub fn find_dominated_sides(n: usize, rows: &[Vec<(usize, f64)>], row_lo: &[f64]
         return (Vec::new(), 0);
     }
     let steps = std::cell::Cell::new(0f64);
+    // 行の全部の列が 0 をまたぐ (l <= 0 <= u) か。q・p とも真なら、下の和の各項 max(−d_k x_k) は 0 以上 (x_k = 0 が取れる) で、和は項を足すたびに
+    // 減らない (0 以上の数を足す丸めは単調)。途中で右辺を越えたら終わりの答えも「支配しない」なので、そこでやめる (答えも歩数の数えも同じ)。
+    // neos-2075418-temuka は 1467 万組を終わりまで足して 15 秒かけていた (analysis/prespeed_20261224 の 4 節)
+    let straddle: Vec<bool> = (0..m).map(|i| qual(i) && rows[i].iter().all(|&(j, _)| col_lo[j] <= 0.0 && col_up[j] >= 0.0)).collect();
     // 側 q が側 p を支配するか。両方の行の列を、行の中で列の番号の順に並べて合わせる (係数 0 の項は飛ばす)
     let dominates = |q: (usize, bool), p: (usize, bool)| -> bool {
         let (sq, sp) = (if q.1 { 1.0 } else { -1.0 }, if p.1 { 1.0 } else { -1.0 });
@@ -263,8 +267,12 @@ pub fn find_dominated_sides(n: usize, rows: &[Vec<(usize, f64)>], row_lo: &[f64]
         let hp = if p.1 { row_up[p.0] } else { -row_lo[p.0] };
         // h_q + Σ max(−d_k x_k) <= h_p
         let mut lhs = hq;
+        let early = straddle[q.0] && straddle[p.0];
         let (rq, rp) = (row_of(q.0), row_of(p.0));
         steps.set(steps.get() + (rq.len() + rp.len()) as f64);
+        if early && lhs > hp + TOL {
+            return false;
+        }
         let (mut a, mut b) = (0, 0);
         loop {
             while a < rq.len() && rq[a].1 == 0.0 {
@@ -305,7 +313,7 @@ pub fn find_dominated_sides(n: usize, rows: &[Vec<(usize, f64)>], row_lo: &[f64]
                 return false;
             }
             lhs -= d * bnd;
-            if !lhs.is_finite() {
+            if !lhs.is_finite() || (early && lhs > hp + TOL) {
                 return false;
             }
         }
