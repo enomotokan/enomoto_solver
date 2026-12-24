@@ -4925,8 +4925,8 @@ fn permute_btran_out_zeroing(row_perm: &[usize], w: &mut [f64], y: &mut [f64]) {
 /// 超疎経路 (stormG2 報告 §4 策2、`ENOMOTO_SPARSE_BTRAN=0` で無効): `U^T`/`L^T` の両段を
 /// 非ゼロ位置の優先度付きキューで駆動し (全スロット・全ステップの走査をしない)、出力
 /// `out` も前回の非ゼロ位置だけを消して書く。処理するスロット・ステップの集合と順序は
-/// 全走査と同じ (値 0 の位置を飛ばすだけ) なので、`out`・`e_tilde_out`・記録・tick は
-/// ビット一致。非ゼロが [`BTRAN_HYPER_FRACTION`] `* m` を超えたらその位置から全走査に
+/// 全走査と同じ (値 0 の位置を飛ばすだけ) なので、`out`・`e_tilde_out`・記録は
+/// ビット一致 (tick も同じ。ただし [`unit_tick_on`] の間は超疎経路だけ固定の m を数えない)。非ゼロが [`BTRAN_HYPER_FRACTION`] `* m` を超えたらその位置から全走査に
 /// 切り替え、結果の非ゼロ率の移動平均がその半分以上なら最初から全走査にする。
 pub struct UnitBtranWork {
     /// ステップ空間の作業ベクトル (呼び出し間は全 0)。
@@ -7987,7 +7987,7 @@ impl FtLu {
     /// 小さい順に取り出して処理し、新たに書いた位置をヒープと `touch` に加える
     /// (`marks` で重複除去)。スロット `p` に書く eta はすべて `p` よりキーが小さいので、
     /// 取り出した時点で `z[p]` は確定しており、全走査と同じスロットを同じ順に処理する
-    /// (値・tick ともビット一致)。`touch` が [`BTRAN_HYPER_FRACTION`] `* m` を超えたら
+    /// (値はビット一致。tick も同じだが、[`unit_tick_on`] の間は固定の m を数えない)。`touch` が [`BTRAN_HYPER_FRACTION`] `* m` を超えたら
     /// 次のキーから全走査に切り替えて `false` を返す (`touch` は不完全になる)。
     fn u_transpose_sweep_heap<Q: PosQueue>(&self, z: &mut [f64], touch: &mut Vec<usize>, marks: &mut EpochMarks, heap: &mut Q) -> bool {
         let m = self.base.m;
