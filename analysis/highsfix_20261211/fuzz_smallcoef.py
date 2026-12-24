@@ -1,5 +1,6 @@
 """HIGHSFIX の fuzz (HiGHS #3507・#3468 の形): 定義域の大きい連続列に小さい係数、ほかの列に大きい係数を混ぜた小さい MIP で、
-HiGHS と最適値を突き合わせる。python fuzz_smallcoef.py 問題数 [開始の種]
+HiGHS と最適値を突き合わせる。python fuzz_smallcoef.py 問題数 [開始の種 [秒の上限]]
+秒の上限を渡すと、作った点で判定する厳しい形 (`strict`) で回す。
 - 整数列 3〜8 本 (0-1 か 0..10)、連続列 2〜5 本 (上限 1e3・1e6・1e9 のどれか)。行 3〜8 本 (≤・≥・等式)。
 - 係数は「ふつう (±1〜±5)」「大きい (±1e3〜±1e6、大 M)」「小さい (±1e-9〜±1e-5)」を混ぜる。小さい係数は連続列に多く置く。
 - 行の右辺は乱数の整数点 (連続列は 0 か上限の何割か) での活動量から作るので、実行可能な点が必ず 1 つある。
@@ -65,19 +66,19 @@ def feasible(lp, x, tol=1e-6):
     return True
 
 
-def highs(lp):
+def highs(lp, with_x=False):
     """比べ先を子プロセスで解く (HiGHS 1.16.1 は種 374 で落ちる。落ちたら状態 "HiGHS crash" を返し、比べない)"""
     import multiprocessing as mp
     ctx = mp.get_context("fork")
     q = ctx.Queue()
-    pr = ctx.Process(target=lambda: q.put(_highs(lp)))
+    pr = ctx.Process(target=lambda: q.put(_highs(lp, with_x)))
     pr.start(); pr.join()
     if pr.exitcode != 0:
-        return "HiGHS crash", None
+        return ("HiGHS crash", None, None) if with_x else ("HiGHS crash", None)
     return q.get()
 
 
-def _highs(lp):
+def _highs(lp, with_x=False):
     lo, up, c, it, rows, rlo, rup = lp
     h = highspy.Highs(); h.setOptionValue("output_flag", False); h.setOptionValue("mip_rel_gap", 1e-9)
     K = highspy.kHighsInf
@@ -88,10 +89,11 @@ def _highs(lp):
     for r, l, u in zip(rows, rlo, rup):
         h.addRow(l if l > -inf else -K, u if u < inf else K, len(r), [a for a, _ in r], [b for _, b in r])
     h.run()
-    return h.modelStatusToString(h.getModelStatus()), h.getInfo().objective_function_value
+    st, v = h.modelStatusToString(h.getModelStatus()), h.getInfo().objective_function_value
+    return (st, v, list(h.getSolution().col_value)) if with_x else (st, v)
 
 
-def ours(lp):
+def ours(lp, tl=None):
     lo, up, c, it, rows, rlo, rup = lp
     M = Model(); xs = [M.add_variable(int if it[j] else float, lo[j], up[j]) for j in range(len(lo))]
     M.set_objective(sum(cc * x for cc, x in zip(c, xs)))
@@ -104,10 +106,30 @@ def ours(lp):
                 M.add_constraint(e >= l)
             if u < inf:
                 M.add_constraint(e <= u)
-    s = M.solve(mip_rel_gap=1e-9, threads=THREADS)
+    s = M.solve(mip_rel_gap=1e-9, threads=THREADS, **({"time_limit": tl} if tl else {}))
     return s.status, s.objective, [x.value for x in xs] if s.status == "optimal" else None
 
 
+def strict(N, s0, tl):
+    """作った点 x0 と「行を満たす HiGHS の解」で判定する (比べ先の「実行不能」は使わない。どの問題も x0 で実行可能)。時間切れ・結論なしも失敗。
+    BAD: 「実行不能」・行を満たさない解・知られた点より悪い「最適」。UNSOLVED: 最適と言えずに終わった (時間切れ・結論なしなど)"""
+    bad = uns = 0; t0 = time.time()
+    for s in range(s0, s0 + N):
+        lp, x0 = gen(s, True)
+        obj = lambda x: sum(a * b for a, b in zip(lp[2], x))
+        _, _, hx = highs(lp, True)
+        hx = hx and [round(v) if i else v for v, i in zip(hx, lp[3])]
+        best = min([obj(x) for x in (x0, hx) if x and feasible(lp, x, 1e-9)] or [obj(x0)])
+        st, v, x = ours(lp, tl)
+        if st == "infeasible" or (st == "optimal" and (not feasible(lp, x) or v > best + 1e-6 * (1 + abs(best)))):
+            bad += 1; print("BAD", s, st, v, "best", best, "" if x is None else feasible(lp, x), flush=True)
+        elif st != "optimal":
+            uns += 1; print("UNSOLVED", s, st, v, "best", best, flush=True)
+    print(f"bad {bad} unsolved {uns} of {N} time {time.time() - t0:.1f}")
+
+
+if len(sys.argv) > 3:  # python fuzz_smallcoef.py 問題数 開始の種 秒の上限
+    strict(int(sys.argv[1]), int(sys.argv[2]), float(sys.argv[3])); sys.exit()
 N = int(sys.argv[1]); s0 = int(sys.argv[2]) if len(sys.argv) > 2 else 0
 bad = refbad = 0; st = {}; t0 = time.time()
 for s in range(s0, s0 + N):
