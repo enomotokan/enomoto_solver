@@ -47,14 +47,17 @@ fn solve_lp_plain(
         }
         RootSolver::Interior => {
             let result = interior_point::solve_lp(variables, objective, constraints);
-            if result.status == Status::NotSolved && !crate::cancel::is_cancelled() {
-                // 結論なし (非有界の疑い・停滞など): 推定せずに二段解法で解く
+            let ok = result.status == Status::Optimal && result.x.as_ref().is_some_and(|x| simplex::lpcheck::point_ok(variables, constraints, x));
+            if ok {
+                (Status::Optimal, result.x)
+            } else if crate::cancel::is_cancelled() {
+                (Status::NotSolved, None)
+            } else {
+                // 結論なし (実行不能・非有界の見込み、停滞など) か、最適の点が元の行を破る: 二段解法で解く
                 if std::env::var_os("ENOMOTO_DEBUG_IPM").is_some() {
                     eprintln!("IPM interior: no conclusion, solving with the simplex method");
                 }
                 let result = simplex::solve_lp_dual_with(variables, objective, constraints, opts);
-                (result.status, result.x)
-            } else {
                 (result.status, result.x)
             }
         }

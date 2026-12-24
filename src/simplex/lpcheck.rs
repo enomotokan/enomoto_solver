@@ -17,6 +17,11 @@ use crate::types::LpOptions;
 /// 破れを認め、尺度を戻すとその数倍になりうるので 1 桁の余裕を置く
 const ROW_TOL: f64 = 10.0 * PRIMAL_FEAS_TOL;
 
+/// 点 `x` が元の行・境界を許容 [`ROW_TOL`] の内で守っているか (内点法 `lp_solver="interior"` の出口の確かめ用)
+pub(crate) fn point_ok(variables: &[VariableData], constraints: &[ConstraintRow], x: &[f64]) -> bool {
+    row_violation(variables, constraints, x) <= ROW_TOL
+}
+
 /// 点 `x` が元の行・境界を破る量の最大 (行は最大係数、境界はその値に対する相対。行の値の計算の丸めの分は引く)。行の破れは、`x` のままと
 /// 境界の中へ寄せた点との大きい方を見る: 境界を許容の内で破って行を守る点は、係数が大きいと目的値を許容よりずっと良く見せる
 /// (scripts/lp_fuzz_wide.py の LP の種 104594: 上限 10 の列の 8e-6 のはみ出しで目的値が 0.047 ずれた)
