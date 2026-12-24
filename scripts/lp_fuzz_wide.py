@@ -95,7 +95,7 @@ def ours(p):
             M.add_constraint(e >= l)
         else:
             M.add_constraint(e <= u)
-    kw = dict(threads=int(os.environ.get("ENOMOTO_MIP_THREADS", "1")), mip_rel_gap=0.0, time_limit=30.0) if any(it) else dict(lp_solver="simplex")
+    kw = dict(threads=int(os.environ.get("ENOMOTO_MIP_THREADS", "1")), mip_rel_gap=0.0, time_limit=30.0) if any(it) else dict(lp_solver=os.environ.get("WIDE_SOLVER", "simplex"))
     s = M.solve(**kw)
     x = [v.value for v in xs] if s.status == "optimal" else None
     return s.status, s.objective, x
