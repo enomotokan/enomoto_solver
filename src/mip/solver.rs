@@ -21081,7 +21081,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // (RINS はやり直しの結果を待たずに今の暫定解で作る)
                 let par_late = mip_threads() > 1 && !self.params.submip && env_str!("ENOMOTO_MIP_PAR_LATE_SUBMIPS").is_some();
                 self.parallel_submips = par_late;
-                // 根の RENS のサブ MIP がノード上限で止まり、根のヒューリスティクスの後も差が大きい (既定 0.5% 超) なら、
+                // 根の RENS のサブ MIP がノード上限で止まり、根のヒューリスティクスの後も差が残っていれば、
                 // ノード上限を 4 倍にして RENS をやり直す (`ENOMOTO_MIP_NO_RENS_MORE_NODES` で無効)。binkar10_1 は 500 ノードの
                 // RENS が 7182 で止まり、根の暫定解 6822.81 から木が 60 秒進まない (被約費用固定が効かず再スタートもしない)。
                 // 約 1600 ノードで RENS が 6754.85 を見つけ、再スタートして最適値 6742.2 に届く
@@ -21091,8 +21091,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if self.rens_node_limited && !sub_off && env_str!("ENOMOTO_MIP_NO_RENS_MORE_NODES").is_none() {
                     let gap = self.incumbent.as_ref().map(|(z, _)| (z - (self.lp.objective() + self.p.offset)) / z.abs().max(1.0));
                     if let Some(gap) = gap {
-                        crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::RENS_MORE_GAP, gap, tunable!("ENOMOTO_T_MIP_RENS_MORE_NODES_GAP", crate::noconst_pre::or(crate::noconst_pre::Np::RmGap, 0.0, 0.005), f64));
-                        if gap > tunable!("ENOMOTO_T_MIP_RENS_MORE_NODES_GAP", crate::noconst_pre::or(crate::noconst_pre::Np::RmGap, 0.0, 0.005), f64) {
+                        if gap > 0.0 {
                             let mult = tunable!("ENOMOTO_T_MIP_RENS_MORE_NODES_MULT", crate::noconst_pre::or(crate::noconst_pre::Np::RmMult, 1e12, 4.0), f64);
                             self.submip_node_mult = if self.params.submip { tunable!("ENOMOTO_T_MIP_RENS_MORE_NODES_SUB_MULT", mult, f64) } else { mult };
                             // `ENOMOTO_MIP_RENS_RESUME` ([`rens_resume_on`]): 一時停止している 1 回目のサブ MIP があれば、最初から解き直さずに続きから
@@ -38090,7 +38089,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
             giveup: tunable!("ENOMOTO_T_MIP_ROOT_OBJ_PROBE_GIVEUP", 200usize, usize),
             max_gap: tunable!("ENOMOTO_T_MIP_ROOT_OBJ_PROBE_MAX_GAP", 0.05, f64),
             min_cands: tunable!("ENOMOTO_T_MIP_ROOT_OBJ_PROBE_MIN_CANDS", crate::noconst_pre::or(crate::noconst_pre::Np::RopMin, 0, 500usize), usize),
-            passes: tunable!("ENOMOTO_T_MIP_ROOT_OBJ_PROBE_PASSES", crate::noconst_pre::or(crate::noconst_pre::Np::RopPass, usize::MAX, 3usize), usize).max(1),
             redo: Some(root),
         };
         let t0 = Instant::now();
@@ -38111,7 +38109,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
             giveup: tunable!("ENOMOTO_T_MIP_ROOT_OBJ_PROBE_GIVEUP", 200usize, usize),
             max_gap: tunable!("ENOMOTO_T_MIP_ROOT_OBJ_PROBE_MAX_GAP", 0.05, f64),
             min_cands: tunable!("ENOMOTO_T_MIP_ROOT_OBJ_PROBE_MIN_CANDS", crate::noconst_pre::or(crate::noconst_pre::Np::RopMin, 0, 500usize), usize),
-            passes: tunable!("ENOMOTO_T_MIP_ROOT_OBJ_PROBE_PASSES", crate::noconst_pre::or(crate::noconst_pre::Np::RopPass, usize::MAX, 3usize), usize).max(1),
             redo: None,
         };
         // 試作 `ENOMOTO_MIP_OBJPROP_REDO` の `p`: 木の中のかけ直しのために、根の LP の解と値・この回の打ち切り値・時間を控える
@@ -38536,11 +38533,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let mut new_edges: Vec<(u32, u32)> = Vec::new();
         let mut n_edges = 0usize;
-        // `ENOMOTO_T_MIP_ROOT_OBJ_PROBE_PASSES` (試作、既定 1): 候補を一回りして、固定が出たのに証明に届かなければ、同じ候補を
+        // 候補を一回りして、固定が出たのに証明に届かなければ、固定が出なくなるか時間の枠が尽きるまで、同じ候補を
         // もう一回り試す (前の回りの固定と含意が後の回りの伝播に効く)。hypothyroid-k1 では根のカットの組によって、
         // 1 回りで 351〜482 列を試して両側矛盾で証明する回と、全 2300〜2440 列を試して 17〜37 列を固定するだけで終わり、
         // 再スタートして 15〜35 秒遅れる回がある
-        let passes = o.passes;
         // 試作 `ENOMOTO_MIP_ROBUST` の `p` ([`robust`]): 外側の根では見切りを候補の数の割合まで延ばす
         // 試作 `ENOMOTO_MIP_ROBUST` の `q` ([`robust`]): 外側の根では候補を 0.5 に近い (LP で迷っている) 順に並べる。列の番号の順は
         // 列の並べ替えで変わり、見切りまでに試す列が回ごとに入れ替わる
@@ -38576,7 +38572,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut hull_cols: Vec<bool> = if hull { vec![false; p.n] } else { Vec::new() };
         let mut hull_ch: [Vec<(usize, bool, f64)>; 2] = [Vec::new(), Vec::new()];
         let mut npass = 0usize;
-        for _ in 0..passes {
+        loop {
             npass += 1;
             let fixed0 = fixed + hull_fixint;
             for &j in &cands {
@@ -49315,7 +49311,6 @@ struct ObjProbeOpts {
     giveup: usize,
     max_gap: f64,
     min_cands: usize,
-    passes: usize,
     /// 試作 `ENOMOTO_MIP_OBJPROP_REDO` の `p`: 木の中で根の定義域に戻ったときのかけ直し。根の LP の解と値 (控え) を使い、
     /// 今の LP (ノードの LP) は見ない。カットの行も使わない (ノードの LP の行は根と違う)
     redo: Option<std::rc::Rc<(Vec<f64>, f64)>>,
