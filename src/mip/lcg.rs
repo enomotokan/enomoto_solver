@@ -431,6 +431,21 @@ impl Out {
     }
 }
 
+/// [`Engine::probe_sweep`] の作業の置き場。呼び手は列を 256 本ずつに分けて呼ぶので、呼ぶたびに列の数だけの配列を作り直すと、
+/// 列の多い問題 (supportcase19: 131 万列、5122 回) で探りの 41.6 秒のうち約 37 秒がゼロ埋めと写しになっていた
+/// (analysis/prespeed_20261224 の 4 節)
+#[derive(Default)]
+struct ProbeScratch {
+    /// 列ごとの印 (`stamp` と同じ値の列だけ有効) と、x_j = 1 の側の境界 (印の有効な列だけ読む)
+    marks: Vec<u32>,
+    side_b: Vec<(f64, f64)>,
+    stamp: u32,
+    /// 前の呼び出しの終わりの根の境界 (下限, 上限) と、そのうち探索役の始め (`Engine::base`) から変わっていた列。
+    /// 始めを置き直したら捨てる ([`Engine::reset_domain`] など)
+    root: Option<(Vec<f64>, Vec<f64>)>,
+    root_cols: Vec<usize>,
+}
+
 /// 試作 `ENOMOTO_MIP_PRELCG` の手 [`Engine::probe_sweep`] の結果 (呼び出しをまたいで足す)
 #[derive(Default, Debug, Clone)]
 pub struct ProbeOut {
@@ -451,7 +466,8 @@ pub struct ProbeOut {
     /// [`Engine::probe_full`] のとき: 片側の含意 (j, v, k, 上限か, 値): x_j = v なら列 k (一般整数・連続) の境界がその値に締まる
     /// ([`super::problem::MipProblem::implied_bounds`] と同じ形)
     pub implied: Vec<(u32, bool, u32, bool, f64)>,
-    /// [`Engine::probe_full`] のとき: 呼び出しの終わりの根の境界 (見つけた長さ 1 の衝突と組で伝播した後。下限, 上限)
+    /// [`Engine::probe_full`] のとき: 最後の呼び出しの終わりの根の境界 (見つけた長さ 1 の衝突と組で伝播した後。下限, 上限)。
+    /// 呼び手 (`lcg_probe`) が終わりに [`Engine::take_probe_root`] から入れる
     pub root: Option<(Vec<f64>, Vec<f64>)>,
     /// 診断 (`probe_full`): 壁時計の秒の内訳 [両側の伝播の 1 段目, 2 段目 (細かい締め), 列挙, 呼び出し全体]
     pub secs: [f64; 4],
@@ -676,6 +692,8 @@ pub struct Engine {
     pub probe_cap: Option<ProbeCap>,
     /// `probe_full`: プロービングの手が見つけた長さ 1 の衝突 (次の呼び出しの始めに当てる)
     probe_units: Vec<Lit>,
+    /// [`Self::probe_sweep`] の作業の置き場 (呼び出しをまたいで使い回す。[`ProbeScratch`])
+    probe_scratch: ProbeScratch,
     /// `probe_full`: 見つけた連続列の両側に共通の境界 (列, 下限, 上限)。呼び出しの始めに当て直す
     probe_cont: Vec<(usize, f64, f64)>,
     /// [`Self::add_conflict_pairs`]・`probe_full` のプロービングの手が定義域の含意の表に入れた組
@@ -1281,6 +1299,7 @@ impl Engine {
             enum_clauses: Vec::new(),
             probe_cap: None,
             probe_units: Vec::new(),
+            probe_scratch: ProbeScratch::default(),
             probe_cont: Vec::new(),
             impl_edges: Vec::new(),
             impl_seen: crate::fixhash::U64Set::default(),
@@ -1963,9 +1982,13 @@ impl Engine {
         let mut lvl0 = d.stack_len();
         let mut done = 0usize;
         // 列ごとの印 (重複を除く) と、x_j = 1 の側の境界の密な配列
-        let mut marks: Vec<u32> = vec![0; p.n];
-        let mut side_b: Vec<(f64, f64)> = vec![(0.0, 0.0); p.n];
-        let mut stamp = 0u32;
+        // (前の呼び出しの配列を使い回す。印は前の続きの値なので消さなくてよい。列の数が違うか、印の値を使い切りそうなら作り直す)
+        let (mut marks, mut side_b, mut stamp) = (std::mem::take(&mut self.probe_scratch.marks), std::mem::take(&mut self.probe_scratch.side_b), self.probe_scratch.stamp);
+        if marks.len() != p.n || side_b.len() != p.n || stamp > u32::MAX / 2 {
+            marks = vec![0; p.n];
+            side_b = vec![(0.0, 0.0); p.n];
+            stamp = 0;
+        }
         // 片側の含意の数の上限 ([`prbimpl_cap`]、HiGHS と同じ値。普通のプロービングで最も多い unitcal_7 の 50 万本より大きい)
         let imp_cap = prbimpl_cap(p.n);
         if let Some(c) = self.probe_cap.as_mut() {
@@ -2338,16 +2361,49 @@ impl Engine {
             out.secs[1] += ps[1];
             out.secs[3] += sweep_t0.elapsed().as_secs_f64();
         }
-        if self.probe_full && !out.infeasible {
-            out.root = Some((d.lo.clone(), d.up.clone()));
-        }
+        self.probe_scratch.marks = marks;
+        self.probe_scratch.side_b = side_b;
+        self.probe_scratch.stamp = stamp;
+        // 根の境界: 始めの境界との違いは記録にある列だけなので、前の呼び出しの写しをその列だけ直す (全部の列は写さない)
+        let want_root = self.probe_full && !out.infeasible;
+        let mut rcols: Vec<usize> = if want_root { d.changes_since(self.base).map(|(k, _, _)| k).collect() } else { Vec::new() };
+        rcols.sort_unstable();
+        rcols.dedup();
+        let rvals: Vec<(f64, f64)> = rcols.iter().map(|&k| (d.lo[k], d.up[k])).collect();
+        let chk = (want_root && crate::simplex::slope_intercept_dual::memlp_check()).then(|| (d.lo.clone(), d.up.clone()));
         d.backtrack_to(p, self.base);
+        if want_root {
+            let sc = &mut self.probe_scratch;
+            match sc.root.as_mut().filter(|(l, _)| l.len() == d.lo.len()) {
+                // 前の呼び出しで変わっていた列を始めの境界に戻す
+                Some((l, u)) => {
+                    for &k in &sc.root_cols {
+                        (l[k], u[k]) = (d.lo[k], d.up[k]);
+                    }
+                }
+                None => sc.root = Some((d.lo.clone(), d.up.clone())),
+            }
+            let (l, u) = sc.root.as_mut().unwrap();
+            for (&k, &(a, b)) in rcols.iter().zip(&rvals) {
+                (l[k], u[k]) = (a, b);
+            }
+            sc.root_cols = rcols;
+            if let Some((l0, u0)) = chk {
+                let same = |a: &[f64], b: &[f64]| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits());
+                assert!(same(&l0, l) && same(&u0, u), "MEMLP_CHECK: 列の探りの根の境界が写しと違う");
+            }
+        }
         d.infeasible = false;
         d.conflict = None;
         d.cont_frac = cont_frac0;
         self.d = Some(d);
         self.prop_pos = 0;
         done
+    }
+
+    /// [`Self::probe_full`] の [`Self::probe_sweep`] の最後の呼び出しの終わりの根の境界 (下限, 上限) を取り出す
+    pub fn take_probe_root(&mut self) -> Option<(Vec<f64>, Vec<f64>)> {
+        self.probe_scratch.root.take()
     }
 
     /// 試作 `ENOMOTO_MIP_LCGSHARE` の `b`: 写しの始めを、木の根の定義域 `dom` (大域的な境界で伝播し直したもの) に置き直す。学んだ節・活動度・
@@ -2366,6 +2422,7 @@ impl Engine {
         d.cut_reason_budget = old.cut_reason_budget;
         d.proof_reason_budget = old.proof_reason_budget;
         self.base = d.stack_len();
+        self.probe_scratch.root = None;
         self.prop_pos = 0;
         self.decs.clear();
         self.table.clear();
@@ -2736,6 +2793,7 @@ impl Engine {
             self.closed = true;
         }
         self.base = d.stack_len();
+        self.probe_scratch.root = None;
         self.prop_pos = self.base;
         self.decs.clear();
         self.table.clear();
@@ -2955,12 +3013,14 @@ impl Engine {
                 // 壁時計の安全網 (`wall_net`) は 256 回に 1 回だけ読む (行ごとに呼ばれる)。期限も 64 回に 1 回だけ時刻を読む (行ごとの
                 // `Instant::now` が伝播の手間の何割かになっていた。analysis/wasteaudit_20261213 の 3 節。止まるのが高々 63 行遅れるだけで、
                 // 期限で止まるのはもともと壁時計しだい。手間の予算・止めの合図は毎回見る)
+                // 手間の合計も、伝播の間に増えうる量が残りに届くまでは読まない (止まる所は毎回読むのと同じ。[`crate::ticks::PropGate`])
+                let mut gate = crate::ticks::PropGate::new(tkx_w6);
                 let mut nh = 0u32;
                 let mut halt = || {
                     nh = nh.wrapping_add(1);
                     prm.stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed))
                         || (nh & 63 == 0 && prm.deadline.is_some_and(|dl| std::time::Instant::now() >= dl))
-                        || (prm.deadline.is_none() && used() > prm.budget_ticks)
+                        || (prm.deadline.is_none() && gate.over(prm.budget_ticks, &used))
                         || (nh & 255 == 0 && wall_net.get().is_some_and(|w| std::time::Instant::now() >= w))
                 };
                 match d.propagate_stop(p, &mut halt) {
