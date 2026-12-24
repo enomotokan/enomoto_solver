@@ -461,6 +461,9 @@ pub(crate) fn robust(c: char) -> bool {
     env_def!("ENOMOTO_MIP_ROBUST", "pgq").is_some_and(|v| v.contains(c))
 }
 
+/// [`Solver::restart_expected_rr2`] の札 (見込みを聞くだけで、再スタートの記録を残さない印)
+const RR2_EXPECT: &str = "expected";
+
 /// `ENOMOTO_MIP_S3GAP=<g>` (既定 0.002、`=0` で使わない。analysis/vsscip_slow_20261118/small3/、2026-11-18 に既定化): 外側の根で暫定解があり、
 /// 根の下界との相対の間隙 (|暫定解| と 1 の大きい方で割る) が g 未満なら、重い根のヒューリスティクス (RENS・RINS・ダイビングなど) を回さず、
 /// その間隙を返す。exp-1-500-5-5 は 3.1 秒で最適解 (間隙 8.8e-4) が出た後に RENS 2.2 秒・RINS 1.2 秒を回して何も見つけず、
@@ -469,7 +472,7 @@ fn s3_smallgap_skip<L: MipLp>(s: &Solver<'_, L>, root_obj: f64, name: &str) -> O
     if s.params.submip || !(name == "RENS" || name.starts_with("RENS (") || rootcap_heavy(name)) {
         return None;
     }
-    let g = tunable!("ENOMOTO_MIP_S3GAP", 0.002, f64);
+    let g = tunable!("ENOMOTO_MIP_S3GAP", crate::noconst_pre::or(crate::noconst_pre::Np::S3Gap, 0.0, 0.002), f64);
     if g <= 0.0 {
         return None;
     }
@@ -20711,9 +20714,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if self.rens_node_limited && !sub_off && env_str!("ENOMOTO_MIP_NO_RENS_MORE_NODES").is_none() {
                     let gap = self.incumbent.as_ref().map(|(z, _)| (z - (self.lp.objective() + self.p.offset)) / z.abs().max(1.0));
                     if let Some(gap) = gap {
-                        crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::RENS_MORE_GAP, gap, tunable!("ENOMOTO_T_MIP_RENS_MORE_NODES_GAP", 0.005, f64));
-                        if gap > tunable!("ENOMOTO_T_MIP_RENS_MORE_NODES_GAP", 0.005, f64) {
-                            let mult = tunable!("ENOMOTO_T_MIP_RENS_MORE_NODES_MULT", 4.0, f64);
+                        crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::RENS_MORE_GAP, gap, tunable!("ENOMOTO_T_MIP_RENS_MORE_NODES_GAP", crate::noconst_pre::or(crate::noconst_pre::Np::RmGap, 0.0, 0.005), f64));
+                        if gap > tunable!("ENOMOTO_T_MIP_RENS_MORE_NODES_GAP", crate::noconst_pre::or(crate::noconst_pre::Np::RmGap, 0.0, 0.005), f64) {
+                            let mult = tunable!("ENOMOTO_T_MIP_RENS_MORE_NODES_MULT", crate::noconst_pre::or(crate::noconst_pre::Np::RmMult, 1e12, 4.0), f64);
                             self.submip_node_mult = if self.params.submip { tunable!("ENOMOTO_T_MIP_RENS_MORE_NODES_SUB_MULT", mult, f64) } else { mult };
                             // `ENOMOTO_MIP_RENS_RESUME` ([`rens_resume_on`]): 一時停止している 1 回目のサブ MIP があれば、最初から解き直さずに続きから
                             if rens_resume_on() && self.rens_paused.is_some() {
@@ -37221,7 +37224,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let tk_lp0 = crate::ticks::total();
         let det = rr2_det();
         let el = move |t0: &Instant| if det { (crate::ticks::total() - tk_lp0) * 1e-9 } else { t0.elapsed().as_secs_f64() };
-        let max_rounds = tunable!("ENOMOTO_T_MIP_GAP1_PROBE_ROUNDS", 20usize, usize);
+        let max_rounds = tunable!("ENOMOTO_T_MIP_GAP1_PROBE_ROUNDS", crate::noconst_pre::or(crate::noconst_pre::Np::Gap1R, usize::MAX, 20usize), usize);
         let it_all = self.lp.total_iterations();
         let (mut probed, mut fixed_total, mut rounds, mut lps, mut itlim_hits) = (0usize, 0usize, 0usize, 0usize, 0usize);
         // `ENOMOTO_T_MIP_GAP1_PROBE_BOTH` = 1: 両側を試す (既定 0: 遠い側だけ)
@@ -37698,8 +37701,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             tmax: budget - self.objredo_secs,
             giveup: tunable!("ENOMOTO_T_MIP_ROOT_OBJ_PROBE_GIVEUP", 200usize, usize),
             max_gap: tunable!("ENOMOTO_T_MIP_ROOT_OBJ_PROBE_MAX_GAP", 0.05, f64),
-            min_cands: tunable!("ENOMOTO_T_MIP_ROOT_OBJ_PROBE_MIN_CANDS", 500usize, usize),
-            passes: tunable!("ENOMOTO_T_MIP_ROOT_OBJ_PROBE_PASSES", 3usize, usize).max(1),
+            min_cands: tunable!("ENOMOTO_T_MIP_ROOT_OBJ_PROBE_MIN_CANDS", crate::noconst_pre::or(crate::noconst_pre::Np::RopMin, 0, 500usize), usize),
+            passes: tunable!("ENOMOTO_T_MIP_ROOT_OBJ_PROBE_PASSES", crate::noconst_pre::or(crate::noconst_pre::Np::RopPass, usize::MAX, 3usize), usize).max(1),
             max_cols: usize::MAX,
             in_loop: false,
             redo: Some(root),
@@ -37721,8 +37724,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             tmax: tunable!("ENOMOTO_T_MIP_ROOT_OBJ_PROBE_TIME_FRAC", 0.2, f64) * if self.params.frac_tl().is_finite() { self.params.frac_tl() } else { 300.0 },
             giveup: tunable!("ENOMOTO_T_MIP_ROOT_OBJ_PROBE_GIVEUP", 200usize, usize),
             max_gap: tunable!("ENOMOTO_T_MIP_ROOT_OBJ_PROBE_MAX_GAP", 0.05, f64),
-            min_cands: tunable!("ENOMOTO_T_MIP_ROOT_OBJ_PROBE_MIN_CANDS", 500usize, usize),
-            passes: tunable!("ENOMOTO_T_MIP_ROOT_OBJ_PROBE_PASSES", 3usize, usize).max(1),
+            min_cands: tunable!("ENOMOTO_T_MIP_ROOT_OBJ_PROBE_MIN_CANDS", crate::noconst_pre::or(crate::noconst_pre::Np::RopMin, 0, 500usize), usize),
+            passes: tunable!("ENOMOTO_T_MIP_ROOT_OBJ_PROBE_PASSES", crate::noconst_pre::or(crate::noconst_pre::Np::RopPass, usize::MAX, 3usize), usize).max(1),
             max_cols: usize::MAX,
             in_loop: false,
             redo: None,
@@ -37817,7 +37820,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // C2: 乱択丸め (`h` があれば束の中で行う)
         if v.contains('r') && !v.contains('h') && crate::mip::dyncount_pre::on() {
-            let (rm, tm, gm) = (tunable!("ENOMOTO_T_MIP_OBJPROBE_RR_ROUNDS", 10usize, usize) as f64, tunable!("ENOMOTO_T_MIP_OBJPROBE_RR_TIME_FRAC", 0.02, f64) * tl, tunable!("ENOMOTO_T_MIP_OBJPROBE_RR_GAP", 0.02, f64));
+            let (rm, tm, gm) = (tunable!("ENOMOTO_T_MIP_OBJPROBE_RR_ROUNDS", 10usize, usize) as f64, tunable!("ENOMOTO_T_MIP_OBJPROBE_RR_TIME_FRAC", crate::noconst_pre::or(crate::noconst_pre::Np::OpT, f64::INFINITY, 0.02), f64) * tl, tunable!("ENOMOTO_T_MIP_OBJPROBE_RR_GAP", 0.02, f64));
             let gap = if self.incumbent.is_none() { f64::INFINITY } else { rel_gap(self) };
             let (a, b, c) = ((round as f64) < rm, self.objp.rr_secs < tm, gap > gm);
             if b && c {
@@ -37832,7 +37835,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         if v.contains('r') && !v.contains('h')
             && round < tunable!("ENOMOTO_T_MIP_OBJPROBE_RR_ROUNDS", 10usize, usize)
-            && self.objp.rr_secs < tunable!("ENOMOTO_T_MIP_OBJPROBE_RR_TIME_FRAC", 0.02, f64) * tl
+            && self.objp.rr_secs < tunable!("ENOMOTO_T_MIP_OBJPROBE_RR_TIME_FRAC", crate::noconst_pre::or(crate::noconst_pre::Np::OpT, f64::INFINITY, 0.02), f64) * tl
             && (self.incumbent.is_none() || rel_gap(self) > tunable!("ENOMOTO_T_MIP_OBJPROBE_RR_GAP", 0.02, f64))
         {
             let x = self.lp.col_values();
@@ -40682,6 +40685,28 @@ impl<'a, L: MipLp> Solver<'a, L> {
         newly > 0 && newly as f64 >= fac * denom as f64
     }
 
+    /// 試作 `ENOMOTO_MIP_NOCONST=rstexp` ([`crate::noconst_pre`]): [`Self::restart_expected`] の割合の閾値を、根の終わりの判定と同じ ROOTRESTART2 の式
+    /// ([`Self::rr2_tree_work`]・[`Self::rr2_value`]) に替えた形。見込みを聞くだけなので、前の再スタートの成果の記録 ([`rstprev`]) には触らない。
+    /// ROOTRESTART2 が決めないとき (切) は今の閾値のまま
+    pub(super) fn restart_expected_rr2(&mut self, would: usize) -> bool {
+        if !rootrestart2('e') {
+            return self.restart_expected(would);
+        }
+        let p = self.p;
+        if self.params.submip || self.snap.is_some() || self.params.sub_outer || self.params.restarts >= max_restarts(p) || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() || p.nint == 0 {
+            return false;
+        }
+        let newly = self.newly_fixed_ints() + would;
+        if newly == 0 {
+            return false;
+        }
+        let lb_keep = self.root_lb;
+        self.root_lb = self.lp.objective() + p.offset;
+        let w = self.rr2_tree_work();
+        self.root_lb = lb_keep;
+        self.rr2_value(w, newly as f64 / p.nint.saturating_sub(self.root_fixed0).max(1) as f64, RR2_EXPECT)
+    }
+
     /// 根の終わりの再スタートの割合の分母 ([`Self::maybe_restart`]・[`Self::restart_expected`]、`p` なら早めの再スタートの数の条件も):
     /// 既定は全部の整数列 (`p.nint`、根の始めに固定済みの列も含む)。`ENOMOTO_MIP_RESTART_FRAC_FREE`・[`super::gr_restart_ff_for`] なら
     /// 根の始めに自由だった整数列。試作 `ENOMOTO_MIP_RSTDEN` (analysis/rstden_20261113.md、既定では使わない) の文字:
@@ -41469,7 +41494,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             eprintln!("MIP: ROOTRESTART2 {tag}: next stage {w:.2}s x shrink {s:.4} vs restart cost {c:.2}s{} (cut loop {cut:.2}s): sigmoid {sig:.3} -> restart {}", if last.is_finite() { " (measured)" } else { " (estimated)" }, sig >= 0.5);
         }
         // `ENOMOTO_MIP_RSTPREV` (既定 `nr`、[`rstprev`]): 前の根の再スタートが成果を出していなければ通さない。通すなら今の根の記録を残す
-        if sig >= 0.5 && !self.params.submip && self.snap.is_none() && rstprev_any() {
+        if sig >= 0.5 && tag != RR2_EXPECT && !self.params.submip && self.snap.is_none() && rstprev_any() {
             if self.rstprev_block(tag) {
                 return false;
             }
