@@ -784,6 +784,7 @@ impl<'a> LocalMip<'a> {
 
     /// `net`: 手間で止めるとき (`tk_end`) にも見る壁時計の安全網 ([`Self::run_work_until`])
     fn run_to_net(&mut self, t_end: Instant, tk_end: Option<f64>, net: Option<Instant>, stop: Option<&std::sync::atomic::AtomicBool>, on_sol: &dyn Fn(&[f64])) {
+        let _tk = crate::mip::tkscan::span("localmip");
         let past_end = || match tk_end { Some(e) => crate::ticks::total() >= e || net.is_some_and(|t| super::fj::hold_now() >= t), None => super::fj::hold_now() >= t_end };
         if self.done {
             return;
@@ -809,6 +810,17 @@ impl<'a> LocalMip<'a> {
         // [`crate::ticks::tickfill`] の `s` も同じ
         let score_ticks = env_str!("ENOMOTO_MIP_LMIP_SCORE_TICKS").is_some_and(|v| v != "0") || crate::ticks::tickfill('s');
         let realticks = env_str!("ENOMOTO_MIP_LMIP_REALTICKS").is_some_and(|v| v != "0");
+        // [`crate::ticks::tickfill`] の `h`: 点の全体を見る仕事 (実行可能の確かめ・左辺の数え直し・解の写し) と lift の掃引も手間に足す。
+        // 目的の列が連続だけの問題では、最初の解の後の手がどれも実行可能な点になって目的値をわずかずつ良くし続け、1 手ごとに全部の行を
+        // 確かめる (neos-4359986-taipa では 12 万手のほぼ全部がこれで、手間の 1.2 秒に実際は 28 秒。analysis/tickscan_20261224)。配列を順に流す仕事なので
+        // 行の数に比例する分と同じ区分 ([`crate::ticks::LUM`]) で数える
+        let full_ticks = crate::ticks::tickfill('h');
+        let full_nnz: u64 = if full_ticks { self.s.p.rows.iter().map(|r| r.len() as u64 + 1).sum::<u64>() + self.s.p.n as u64 } else { 0 };
+        let full = |k: u64| {
+            if full_ticks {
+                crate::ticks::add(crate::ticks::LUM, k * full_nnz);
+            }
+        };
         let mut col_counted = self.s.col_work.get();
         // `ENOMOTO_MIP_LMIP2=文字` (試作、既定では使わない。本家 Local-MIP に寄せる): `b` = 暫定解の後、目的の行が違反していれば
         // 目的の全部の列の breakthrough move (目的の行の tight move) を毎回 BMS の候補に入れる (`ENOMOTO_T_MIP_LMIP2_BT_COLS` 本まで、
@@ -925,7 +937,7 @@ impl<'a> LocalMip<'a> {
                 }
                 // 門の付いたスレッド (試作 `ENOMOTO_MIP_TPRE` の `g` など) では lift の掃引の手間も数える (数えないと手間の進みが壁時計より
                 // ずっと遅く見え、門で主が待つ。10teams で 1 手 0.5 ms のうち大半が掃引)。門のないスレッドの数えは変えない
-                if crate::ticks::has_gate() && !realticks {
+                if (crate::ticks::has_gate() || full_ticks) && !realticks {
                     crate::ticks::add(crate::ticks::HEUR, s.lift_work - lift_counted);
                     lift_counted = s.lift_work;
                 }
@@ -964,8 +976,10 @@ impl<'a> LocalMip<'a> {
                     continue;
                 }
                 let mut z = s.act[m];
+                full(1);
                 if !p.is_feasible(&s.x, 1e-6) {
                     // 左辺の誤差で違反を見落とした: 数え直して、それでも違反がなければ止める
+                    full(1);
                     s.reset();
                     if s.vset.iter().any(|&r| r < m) {
                         continue;
@@ -991,6 +1005,7 @@ impl<'a> LocalMip<'a> {
                     if c.polish(p, &s.lo, &s.up, &mut s.x, z, best_obj, lp_end) {
                         // `LSBOOST` の `r`: 点を手の外で変えたので、ここをチェックポイントにする (違反は最良と同じ 0)
                         s.undo.clear();
+                        full(1);
                         s.reset();
                         if s.vset.iter().any(|&r| r < m) {
                             continue;
@@ -1002,6 +1017,9 @@ impl<'a> LocalMip<'a> {
                     best_obj = z;
                     *ot_since = 0;
                     res.best = Some(s.x.clone());
+                    if full_ticks {
+                        crate::ticks::add(crate::ticks::LUM, n as u64);
+                    }
                     on_sol(&s.x);
                     res.first_time.get_or_insert(t0.elapsed().as_secs_f64());
                     since_improve = 0;
@@ -1060,6 +1078,7 @@ impl<'a> LocalMip<'a> {
             if since_improve > restart_after {
                 // 再出発: 暫定解 (なければ出発点を乱数で崩した点) から、重みを戻す
                 restarts += 1;
+                full(1);
                 // `LSBOOST` の `r` (cuOpt の escape): 奇数回目は、重みを残したまま、この回の違反の最良点 (チェックポイント) へ戻す
                 if s.undo_on && restarts % 2 == 1 {
                     while let Some((j, v)) = s.undo.pop() {
