@@ -302,8 +302,8 @@ mod tests {
 
     /// 前処理の伝播 (30)・LCG の葉の LP の際どい証明 (86)・行の伝播の丸め (262・2291)・平行移動した右辺の桁落ち (295) で、実行不能としていた
     #[test]
-    fn wide_range_mips_are_solved_to_the_optimum() {
-        for (name, z) in [
+    fn wide_range_mips_are_not_declared_infeasible() {
+        check_mips(&[
             ("wide_mip_30", 14165.705),
             ("wide_mip_86", 113611.66375),
             ("wide_mip_262", 58353.364386127),
@@ -311,12 +311,22 @@ mod tests {
             ("wide_mip_2291", 582435.23),
             // 解き直しに、1 回目の前処理の LCG の誤った節が残っていた
             ("wide_eq_mip_1013", 217367.255),
-            // 代入で桁落ちした行の誤差で整数列の境界を 1 つ誤って丸め、最適でない値を最適と答えていた (presolve/rowerr.rs)
+        ]);
+    }
+
+    /// 代入で桁落ちした行の誤差で整数列の境界を 1 つ誤って丸め、最適でない値を最適と答える例 (presolve/rowerr.rs)。
+    #[test]
+    fn wide_range_mips_with_cancelled_rows_are_optimal() {
+        check_mips(&[
             ("wide_mip_650", -137940.00625),
             ("wide_mip_2895", 88911.9875),
             ("wide_mip_3048", -254499.47375),
             ("wide_mip_3866", 70958.145),
-        ] {
+        ]);
+    }
+
+    fn check_mips(cases: &[(&str, f64)]) {
+        for &(name, z) in cases {
             let (vars, obj, cons) = load(name);
             let set = MipSettings { rel_gap: Some(0.0), threads: Some(1), ..Default::default() };
             let r = crate::mip::solve_mip(&vars, &obj, &cons, crate::types::RootSolver::Simplex, LpOptions::default(), set);
