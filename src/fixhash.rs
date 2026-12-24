@@ -64,3 +64,7 @@ impl std::hash::Hasher for MixU64Hasher {
 
 /// [`MixU64Hasher`] を使う `u64` の集合 (挿入と問い合わせ用。種を持たず決定的)
 pub type U64Set = std::collections::HashSet<u64, std::hash::BuildHasherDefault<MixU64Hasher>>;
+
+/// [`MixU64Hasher`] を使う `u64` の鍵の表 (種を持たず決定的)。回す順は [`HashMap`] (SipHash) と違うので、
+/// 回した順が答えに効く所では使わない (使う所で順をそろえる。analysis/dynparam_20261223/prebreak.md)
+pub type U64Map<V> = std::collections::HashMap<u64, V, std::hash::BuildHasherDefault<MixU64Hasher>>;

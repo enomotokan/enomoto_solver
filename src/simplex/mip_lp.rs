@@ -2397,7 +2397,7 @@ impl TwoStageLp {
                 // 診断 `ENOMOTO_MIP_DYNCOUNT` ([`crate::mip::dyncount_lp`])
                 dcl::add(dcl::SEQ, 1);
                 dcl::add(dcl::SEQ + 1 + [25_000, 50_000, 100_000].iter().filter(|&&b| size >= b).count(), 1);
-                if size as f64 >= tunable!("ENOMOTO_T_MIP_G5SEQ_SIZE", 50000.0, f64) {
+                if size as f64 >= tunable!("ENOMOTO_T_MIP_G5SEQ_SIZE", crate::noconst::or(crate::noconst::Nc::G5Size, 0.0, 50000.0), f64) {
                     let (it0, t0) = (self.iters, dcl::now());
                     let st = self.solve_seq_ipm(lim);
                     if dcl::on() {
@@ -2563,7 +2563,7 @@ impl TwoStageLp {
         } else if (scale_once && self.scale_once_applies())
             || (scale_cold_on()
                 && !matches!(&self.basis, Some(b) if b.len() == self.rows.len())
-                && self.rows.len() >= tunable!("ENOMOTO_T_SIMPLEX_SCALE_MIN_M", 10000usize, usize)
+                && self.rows.len() >= tunable!("ENOMOTO_T_SIMPLEX_SCALE_MIN_M", crate::noconst::or(crate::noconst::Nc::Scale, 0, 10000usize), usize)
                 && self.cold_scale_wanted())
         {
             dcl::add(dcl::SCL + 4, 1);
@@ -3000,7 +3000,7 @@ impl TwoStageLp {
             return true;
         }
         // 値 `2` は行の数の条件 (`ENOMOTO_T_MIP_ROOTLP_SCALE_MIN_M`) も外し、改善の係数だけで決める
-        if mode != 2 && self.rows.len() < tunable!("ENOMOTO_T_MIP_ROOTLP_SCALE_MIN_M", 10000usize, usize) {
+        if mode != 2 && self.rows.len() < tunable!("ENOMOTO_T_MIP_ROOTLP_SCALE_MIN_M", crate::noconst::or(crate::noconst::Nc::Scale, 0, 10000usize), usize) {
             return false;
         }
         // `ENOMOTO_MIP_ROOTLP_SCALE_IMPROVE` (既定 1、2026-12-12 から。analysis/nslp_20261201 の 13 節・rootlp_iter_20261211 の 16 節): 係数の幅の閾値の代わりに、

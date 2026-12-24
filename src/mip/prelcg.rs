@@ -2821,9 +2821,9 @@ pub(crate) fn probe_replace(prob: &mut MipProblem, verbose: bool) -> (Option<boo
     // 同値: 両側で逆の値に固定 (`out.equiv`) と、組 (a, b)・(¬a, ¬b) がそろうもの (b = ¬a)
     let mut eq: Vec<(usize, usize, bool)> = out.equiv.iter().map(|&(a, b, s)| (a.min(b), a.max(b), s)).filter(|&(a, b, _)| a != b && free(a) && free(b)).collect();
     {
-        let set: HashSet<(u32, u32)> = edges.iter().copied().collect();
+        // `edges` は並べて重なりを除いてあるので、組があるかは二分探索で見る (ハッシュの集合を作らない。答えは同じ、analysis/dynparam_20261223/prebreak.md)
         for &(a, b) in &edges {
-            if set.contains(&norm(a ^ 1, b ^ 1)) {
+            if edges.binary_search(&norm(a ^ 1, b ^ 1)).is_ok() {
                 let (ja, jb) = ((a / 2) as usize, (b / 2) as usize);
                 eq.push((ja.min(jb), ja.max(jb), (a & 1) == (b & 1)));
             }
