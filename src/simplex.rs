@@ -919,7 +919,7 @@ fn cost_perturb_base(std: &StdForm) -> f64 {
 }
 
 thread_local! {
-    /// 試作 `ENOMOTO_T_DUAL_TOL_NOISE` ([`slope_intercept_dual`] の仕上げ): 主単体法への引き継ぎ ([`run_phase2_incremental`]) の入る列の許容の下限。
+    /// `ENOMOTO_T_DUAL_TOL_NOISE` (既定 16) ([`slope_intercept_dual`] の仕上げ): 主単体法への引き継ぎ ([`run_phase2_incremental`]) の入る列の許容の下限。
     /// 引き継ぎの間だけ、仕上げが基底の列の被約費用の残差 (丸めの雑音) から決めた値を置く (ほかのときは 0 = `TOL` のまま)
     pub(crate) static PRIMAL_PRICE_TOL_NOISE: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
 }
@@ -1445,7 +1445,7 @@ fn run_phase2_incremental(std: &StdForm, t: &mut Tableau, lu: &mut sparse_lu::Ft
     let min_pivot = tunable!("ENOMOTO_T_FT_MIN_PIVOT", FT_MIN_PIVOT, f64);
     let harris = tunable!("ENOMOTO_T_PRIMAL_HARRIS_TOL", PRIMAL_HARRIS_TOL, f64);
     // 試作 `ENOMOTO_T_PRIMAL_PRICE_TOL` (調べ用、既定は `TOL` で前と同じ。analysis/shiftreg_20261223): 入る列を選ぶ被約費用の許容。
-    // 試作 `ENOMOTO_T_DUAL_TOL_NOISE` のとき、呼び出し側 ([`slope_intercept_dual`] の仕上げ) が測った雑音からの許容 ([`PRIMAL_PRICE_TOL_NOISE`]) と大きい方
+    // `ENOMOTO_T_DUAL_TOL_NOISE` (既定 16) のとき、呼び出し側 ([`slope_intercept_dual`] の仕上げ) が測った雑音からの許容 ([`PRIMAL_PRICE_TOL_NOISE`]) と大きい方
     let price_tol = tunable!("ENOMOTO_T_PRIMAL_PRICE_TOL", TOL, f64).max(PRIMAL_PRICE_TOL_NOISE.with(|c| c.get()));
     // FTRAN・BTRAN・FT 更新・再分解トリガ (双対単体法と共有する部品)。
     let mut price_drop = PriceDrop::new(m);
