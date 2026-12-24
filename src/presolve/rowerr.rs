@@ -149,20 +149,77 @@ fn scale(row: &[(usize, f64)], rhs: f64, lb: &[f64], ub: &[f64]) -> f64 {
 /// 返り値は [`put`] と同じ
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn note(old: &[(usize, f64)], old_rhs: f64, pivot: &[(usize, f64)], pivot_rhs: f64, factor: f64, new: &[(usize, f64)], new_rhs: f64, lb: &[f64], ub: &[f64]) -> f64 {
-    let from = get(old.iter().copied()) + factor.abs() * get(pivot.iter().copied());
-    let op = f64::EPSILON * (scale(old, old_rhs, lb, ub) + factor.abs() * scale(pivot, pivot_rhs, lb, ub));
-    let err = from + op;
-    // 今の大きさから見た見積もり (`relax_rounding` の 4 ε) で足りる行は入れない
-    if err > 4.0 * f64::EPSILON * scale(new, new_rhs, lb, ub) {
-        put(new, err)
-    } else {
-        0.0
+    Rewrite::new(old, old_rhs, new, new_rhs, lb, ub).note(pivot, pivot_rhs, factor)
+}
+
+/// 1 行を何本ものピボット行でまとめて書き換えたとき ([`super::doubleton`]) の [`note`]。`old`・`new` の全体を読む量 (丸めの尺度・表の値) は
+/// ピボット行によらないので 1 回だけ計る (長い行に代入が何百本も入ると、毎回計ると行の長さ × 代入の数になる。neos-5157194-moruya で 40 秒。
+/// analysis/prespeed_20261224)
+pub(crate) struct Rewrite<'a> {
+    old: &'a [(usize, f64)],
+    new: &'a [(usize, f64)],
+    lb: &'a [f64],
+    ub: &'a [f64],
+    scale_old: f64,
+    scale_new: f64,
+    /// `old` の表の値。表に書いたら `None` に戻す
+    err_old: Option<f64>,
+}
+
+impl<'a> Rewrite<'a> {
+    pub(crate) fn new(old: &'a [(usize, f64)], old_rhs: f64, new: &'a [(usize, f64)], new_rhs: f64, lb: &'a [f64], ub: &'a [f64]) -> Self {
+        Rewrite { old, new, lb, ub, scale_old: scale(old, old_rhs, lb, ub), scale_new: scale(new, new_rhs, lb, ub), err_old: None }
+    }
+
+    pub(crate) fn note(&mut self, pivot: &[(usize, f64)], pivot_rhs: f64, factor: f64) -> f64 {
+        let old = self.old;
+        let err_old = *self.err_old.get_or_insert_with(|| get(old.iter().copied()));
+        // 照合 `ENOMOTO_LP_MEMLP_CHECK=1`: 使い回した値が、今の表から計り直した値と同じか
+        if crate::simplex::slope_intercept_dual::memlp_check() {
+            assert_eq!(err_old.to_bits(), get(old.iter().copied()).to_bits(), "ROWERR: 使い回した行の誤差が表と違う");
+        }
+        let from = err_old + factor.abs() * get(pivot.iter().copied());
+        let op = f64::EPSILON * (self.scale_old + factor.abs() * scale(pivot, pivot_rhs, self.lb, self.ub));
+        let err = from + op;
+        // 今の大きさから見た見積もり (`relax_rounding` の 4 ε) で足りる行は入れない
+        if err > 4.0 * f64::EPSILON * self.scale_new {
+            self.err_old = None;
+            put(self.new, err)
+        } else {
+            0.0
+        }
     }
 }
 
 /// 誤差のある行 `old` を `new` に書き換えたとき、誤差を引き継ぐ。返り値は [`put`] と同じ
 pub(crate) fn carry(old: &[(usize, f64)], new: &[(usize, f64)]) -> f64 {
     if any() { put(new, get(old.iter().copied())) } else { 0.0 }
+}
+
+/// 列の番号を付け替えた問題 (`mip::subcompact`) の行の表を作る。指紋は列の番号を含むので、元の番号の表のままでは引けない。
+/// `errs[i]` は付け替えた後の行 `rows[i]` の誤差 (元の行の誤差と、右辺へ移した量の丸めの和)。[`note`] と同じく、今の大きさから見た見積もりで足りる行・
+/// 境界への効きが小さい行は入れない。1 列だけの行は、不等式なら辺を誤差の分だけ緩める ([`carry`] の呼び手と同じ)。1 本も入らなければ `None`
+pub(crate) fn renumbered(rows: &[Vec<(usize, f64)>], errs: &[f64], row_lo: &mut [f64], row_up: &mut [f64], lb: &[f64], ub: &[f64]) -> Option<HashMap<u64, f64>> {
+    let mut tab: HashMap<u64, f64> = HashMap::default();
+    for (i, (r, &err)) in rows.iter().zip(errs).enumerate() {
+        if err == 0.0 {
+            continue;
+        }
+        let side = |b: f64| if b.is_finite() { b.abs() } else { 0.0 };
+        let small = r.iter().filter(|t| t.1 != 0.0).fold(f64::INFINITY, |m, t| m.min(t.1.abs()));
+        if !(err > PROPAGATE_EPS * small) || err <= 4.0 * f64::EPSILON * scale(r, side(row_lo[i]).max(side(row_up[i])), lb, ub) {
+            continue;
+        }
+        if r.len() > 1 {
+            count(0);
+            let e = tab.entry(key(r.iter().copied())).or_insert(0.0);
+            *e = e.max(err);
+        } else if row_lo[i] < row_up[i] {
+            row_lo[i] -= err;
+            row_up[i] += err;
+        }
+    }
+    (!tab.is_empty()).then_some(tab)
 }
 
 /// 診断 `ENOMOTO_DEBUG_ROWERR`: 数えを 1 行出す
@@ -197,5 +254,52 @@ mod tests {
         assert_eq!(get([(0, 1.0), (2, -2.5)].into_iter()), 0.0);
         reset();
         assert_eq!(get(new.iter().copied()), 0.0);
+    }
+
+    /// 1 行を何本ものピボット行で書き換えるとき、[`Rewrite`] の使い回しが、代入ごとに全部計り直した式と、返り値も表も同じになる
+    #[test]
+    fn rewrite_matches_recomputing_for_every_pivot() {
+        let mut s = 0x9e37_79b9_7f4a_7c15u64;
+        let mut rnd = move |k: u64| {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            s % k
+        };
+        let mut tagged = 0;
+        for _ in 0..500 {
+            let n = 8;
+            let ub: Vec<f64> = (0..n).map(|_| [1.0, 1e7, f64::INFINITY][rnd(3) as usize]).collect();
+            let lb = vec![0.0; n];
+            let mut row = |a: usize, b: usize| -> Vec<(usize, f64)> { (a..b).filter_map(|j| (rnd(4) > 0).then(|| (j, [1.0, -3.0, 0.1, 1e6][rnd(4) as usize]))).collect() };
+            let (old, new) = (row(0, n), row(4, n));
+            let pivots: Vec<Vec<(usize, f64)>> = (0..5).map(|_| row(0, n)).collect();
+            let (old_rhs, new_rhs) = (1e9 + 30.0, 30.0);
+            let run = |reuse: bool| {
+                reset();
+                // 元の行とピボット行の 1 本に、前からの誤差を持たせる
+                let _ = (put(&old, 1e-3), put(&pivots[0], 1e-2));
+                let mut rw = Rewrite::new(&old, old_rhs, &new, new_rhs, &lb, &ub);
+                let r: Vec<u64> = pivots.iter().enumerate().map(|(k, p)| {
+                    let f = 0.5 + k as f64;
+                    let e = if reuse {
+                        rw.note(p, 1e8, f)
+                    } else {
+                        let from = get(old.iter().copied()) + f.abs() * get(p.iter().copied());
+                        let err = from + f64::EPSILON * (scale(&old, old_rhs, &lb, &ub) + f.abs() * scale(p, 1e8, &lb, &ub));
+                        if err > 4.0 * f64::EPSILON * scale(&new, new_rhs, &lb, &ub) { put(&new, err) } else { 0.0 }
+                    };
+                    e.to_bits()
+                }).collect();
+                let mut t: Vec<(u64, u64)> = TAB.with(|t| t.borrow().iter().map(|(&k, v)| (k, v.to_bits())).collect());
+                t.sort_unstable();
+                (r, t)
+            };
+            let (a, b) = (run(true), run(false));
+            assert_eq!(a, b);
+            tagged += (a.1.len() > 2) as usize;
+        }
+        reset();
+        assert!(tagged > 50, "表に入った書き換えが {tagged} 回だけ");
     }
 }

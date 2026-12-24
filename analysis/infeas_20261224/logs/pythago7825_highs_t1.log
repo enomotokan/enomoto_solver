@@ -1,0 +1,56 @@
+MIP pythago7825 has 14672 rows; 3745 cols; 44016 nonzeros; 3745 integer variables (3745 binary)
+Coefficient ranges:
+  Matrix  [1e+00, 1e+00]
+  Cost    [0e+00, 0e+00]
+  Bound   [1e+00, 1e+00]
+  RHS     [1e+00, 2e+00]
+Presolving model
+14672 rows, 3745 cols, 44016 nonzeros 0s
+7336 rows, 3745 cols, 22008 nonzeros 0s
+7336 rows, 3745 cols, 22008 nonzeros 0s
+Presolve reductions: rows 7336(-7336); columns 3745(-0); nonzeros 22008(-22008) 
+Objective function is integral with scale 1
+
+Solving MIP model with:
+   7336 rows
+   3745 cols (3745 binary, 0 integer, 0 implied int., 0 continuous, 0 domain fixed)
+   22008 nonzeros
+   Thread count: 4 available cores, 4 logical processors, using up to 1 workers across 1 threads.
+
+Src: B => Branching; C => Central rounding; F => Feasibility pump; H => Heuristic;
+     I => Shifting; J => Feasibility jump; L => Sub-MIP; P => Empty MIP; R => Randomized rounding;
+     S => Solve LP; T => Evaluate node; U => Unbounded; X => User solution; Y => HiGHS solution;
+     Z => ZI Round; l => Trivial lower; p => Trivial point; u => Trivial upper; z => Trivial zero
+
+        Nodes      |    B&B Tree     |            Objective Bounds              |  Dynamic Constraints |       Work      
+Src  Proc. InQueue |  Leaves   Expl. | BestBound       BestSol              Gap |   Cuts   InLp Confl. | LpIters     Time
+
+         0       0         0   0.00%   0               inf                  inf        0      0      0         0     0.3s
+         0       0         0   0.00%   0               inf                  inf        0      0      4     39193    28.0s
+         0       0         0   0.00%   0               inf                  inf        2      2    176    209384   120.0s
+
+Solving report
+  Model             pythago7825
+  Status            Time limit reached
+  Primal bound      inf
+  Dual bound        0
+  Gap               inf
+  P-D integral      120.00
+  Solution status   -
+  Timing            120.00
+                    0.58 (Presolve)
+                        MIP    time [calls] = 0.11 [1]
+                        subMIP time [calls] = 0.47 [4]
+                    119.42 (Solve)
+                        MIP    time [calls] = 52.24 [1]
+                        subMIP time [calls] = 67.18 [1]
+                    0.00 (Postsolve)
+                        MIP    time [calls] = 0.00 [1]
+                        subMIP time [calls] = 0.00 [4]
+  Max sub-MIP depth 4
+  Nodes             0
+  Repair LPs        0
+  LP iterations     209384
+                    0 (strong br.)
+                    726 (separation)
+                    169465 (heuristics)

@@ -198,6 +198,16 @@ mik-250-20-75-4 (7039 → 10283) のノード数が変わった (目的値は同
 2026-12-24 (利用者の承認・HEAD5 の依頼、analysis/rr2_20261223 の 9.6・9.7 節): `ENOMOTO_MIP_RR2FIX` の既定を `WS` → `WShb` にした (最初の根の
 再スタートの判定の w の下限から、根の発見法と裏のカットの待ちの手間を除く)。mik-250-20-75-4 (11023 → 5483) のノード数が変わった (目的値は同じ。
 2 回解いて同じ。RR2FIX=0 と同じノード数) ので、`ref_default.json` を書き直した。ほかの 5 問は一致。`ENOMOTO_MIP_RR2FIX=WS` を引数で渡すと前の基準 (11023) と全部一致する。
+2026-12-24 (2 回目、利用者の承認・HEAD5 の依頼、analysis/dynparam_20261223/sweep_pre2.md): 前処理と解探しの決め打ちの値を減らす束 (`FIXPOINT_RELTOL` 1e-3 → 1e-9・
+`ENOMOTO_MIP_TREERR=os`・`ENOMOTO_MIP_SCIPGATE=os`・shift-and-propagate の後戻りの上限なし) を既定にした。mik-250-20-75-4 (5483 → 4727) のノード数が変わった
+(目的値は同じ。何度解いても同じ) ので、`ref_default.json` を書き直した。ほかの 5 問は一致。`ENOMOTO_T_FIXPOINT_RELTOL=1e-3 ENOMOTO_MIP_TREERR=0 ENOMOTO_MIP_SCIPGATE=0
+ENOMOTO_T_MIP_SHIFTPROP_BACKTRACKS=20` を引数で渡すと前の基準 (5483) と全部一致する。
+2026-12-24 (3 回目、利用者の承認・HEAD5 の依頼、analysis/dynparam_20261223/removable_b5.md の 11・12 節): `ENOMOTO_MIP_RMB5` を既定 `wtbsgcqe` にした
+(分枝の決め打ちの値 8 つをなくす束)。qnet1 (15 → 4)・mik-250-20-75-4 (4727 → 6579) のノード数が変わった (目的値は同じ。2 回解いて同じ) ので、
+`ref_default.json` を書き直した。ほかの 4 問は一致。`ENOMOTO_MIP_RMB5=0` を引数で渡すと前の基準 (15・4727) と全部一致する。
+2026-12-24 (利用者の承認「固定列の除去を既定化」・HEAD5 の依頼、analysis/subcompact_20261224): `ENOMOTO_MIP_SUBCOMPACT` を既定にした (サブ MIP から固定された
+列を取り除いてから解く)。mik-250-20-75-4 (6579 → 5669) のノード数が変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。
+ほかの 5 問は一致。`ENOMOTO_MIP_SUBCOMPACT=0` を引数で渡すと前の基準 (6579) と全部一致する。
 """
 import json, os, subprocess, sys
 from pathlib import Path

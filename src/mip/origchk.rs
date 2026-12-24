@@ -294,9 +294,21 @@ fn feasabs(op: &MipProblem, xo: &[f64]) {
     eprintln!("FEASABS: over viol {v:.3e} polished {v2:.3e} fixed {} obj {:.10e} -> {:.10e} {:.4}s", net2 <= tol, op.objective(xo), op.objective(&y), t.elapsed().as_secs_f64());
 }
 
+/// 試作 `ENOMOTO_T_MIP_FEASABS`: 受け取られなかった葉の点 `x` を元の問題へ写し、整数の組を決めて解き直す ([`super::refine_fixed`])。
+/// 返す 2 つ目は、実行可能なときの元の問題での目的値。写せなければ `None`
+pub(super) fn leaf_refine(id: u64, x: &[f64]) -> Option<(super::Refined, f64)> {
+    let (op, xo) = to_orig(id, x)?;
+    let r = super::refine_fixed(&op, &xo);
+    let z = if let super::Refined::Feas(y) = &r { op.objective(y) } else { f64::NAN };
+    Some((r, z))
+}
+
 fn check_inner(id: u64, tp: &MipProblem, x: &[f64], z: f64) -> Check {
     let Some((op, mut xo)) = to_orig(id, x) else {
         STATS[4].fetch_add(1, Ordering::Relaxed);
+        if env_str!("ENOMOTO_DEBUG_FEASABS").is_some() {
+            eprintln!("FEASABS: unmapped");
+        }
         return Check::Ok;
     };
     capture_push(&op, &xo);
@@ -304,11 +316,23 @@ fn check_inner(id: u64, tp: &MipProblem, x: &[f64], z: f64) -> Check {
         feasabs(&op, &xo);
     }
     let zo = op.objective(&xo);
-    // 写しの確かめ: 元の問題での目的値が木の問題の値と丸めの内で合わなければ、写しが確かでないとみて確かめない
+    // 元の問題での目的値が木から渡された値 `z` と丸めの内で合わない場合。`z` には許容の漏れの見積りが乗っていることがあり、合わなくても
+    // 写しは正しいことが多い (広い係数の種 804: 元の問題の行を絶対 9.9 破る点が、ここを確かめなしで通って木を刈っていた。
+    // analysis/widecoef_20261224 の 11 節)。元の問題で実行可能ならそのまま受け取り、破っていれば下の研磨に回し、直らなければ拒む。
+    // `ENOMOTO_T_MIP_ORIGCHK_MIS=0` で前の形 (どちらも確かめずに受け取る)
     let mag = op.offset.abs() + (0..op.n).map(|j| (op.cost[j] * xo[j]).abs()).sum::<f64>();
     if (zo - z).abs() > 1e-9 * mag.max(1.0) {
         STATS[4].fetch_add(1, Ordering::Relaxed);
-        return Check::Ok;
+        if env_str!("ENOMOTO_DEBUG_FEASABS").is_some() {
+            let (v, net) = abs_viol(&op, &xo);
+            eprintln!(
+                "FEASABS: mismatch z {z:.10e} tree {:.10e} orig {zo:.10e} mag {mag:.3e} viol {v:.3e} net {net:.3e} rel {:.3e} feasible {} n {} {}",
+                tp.objective(x), rel_viol(&op, &xo), op.is_feasible(&xo, super::domain::FEASTOL), tp.n, op.n
+            );
+        }
+        if tunable!("ENOMOTO_T_MIP_ORIGCHK_MIS", 1usize, usize) == 0 || op.is_feasible(&xo, super::domain::FEASTOL) {
+            return Check::Ok;
+        }
     }
     // 元の問題での破れが、木の問題での破れに丸めを足した量以内なら、前処理は破れを増やしていない
     let (vt, vo) = (rel_viol(tp, x), rel_viol(&op, &xo));
