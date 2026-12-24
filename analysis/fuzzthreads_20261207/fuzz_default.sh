@@ -34,3 +34,5 @@ run fuzz_genlazy scripts/mip_fuzz_genlazy.py 500 0
 run fuzz_symmetric scripts/mip_fuzz_symmetric.py 200 0
 run fuzz_components scripts/mip_fuzz_components.py 200 0
 run fuzz_mcf scripts/mip_fuzz_mcf.py 200 0
+# 短い時間の上限 (0.05〜2 秒) の周りの正しさ: optimal の値・下界・解・上限の超え (analysis/tlopt_20261224)
+run fuzz_timelimit scripts/mip_fuzz_timelimit.py 400 0
