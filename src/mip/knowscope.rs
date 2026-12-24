@@ -47,17 +47,15 @@ pub(crate) enum Store {
     RestartCuts,
     /// 再スタートで持ち越す長さ 2 の節 (`learned2` → `conflict_edges`・等式の行・SCCEQ)
     RestartEdges,
-    /// 前処理のプロービングの衝突の組 (`conflict_edges`)
-    ProbeEdges,
     /// 条件つきの下界の溜めから取り出した節・固定 (試作 `ENOMOTO_MIP_REGPROBE` の `l`、[`super::condlb`])
     CondLb,
     /// GAP1 の LP プロービングの子の証明の行から作った節 (試作 `ENOMOTO_MIP_REGPROBE` の `u`)
     Gap1Lits,
 }
-const NS: usize = 17;
+const NS: usize = 16;
 const NAMES: [&str; NS] = [
     "tree_lits", "lit_bound", "learned2", "objprobe_impl", "dual_proof", "cut_pool", "ring_lits", "ring_proof", "ring_cut", "lcg_out", "lcg_closed", "restart_lits", "restart_cuts",
-    "restart_edges", "probe_edges", "cond_lb", "gap1_lits",
+    "restart_edges", "cond_lb", "gap1_lits",
 ];
 
 /// 印の種類 (数えの列)

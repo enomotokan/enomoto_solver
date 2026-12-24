@@ -360,6 +360,27 @@ pub fn clause_key(lits: &[Lit]) -> u64 {
     hs.finish()
 }
 
+/// 成り立たないと分かった 2 文字: 列 × 2 + (上限の文字なら 1) と、許容を足した後の境目 ([`LitConflictPool`] の `open2`)
+#[derive(Clone, Copy)]
+struct OpenPair {
+    e: [u32; 2],
+    th: [f64; 2],
+}
+
+impl OpenPair {
+    const NONE: OpenPair = OpenPair { e: [u32::MAX; 2], th: [0.0; 2] };
+
+    /// 2 つともまだ成り立たないか (比べは節を読むときと同じ)
+    #[inline]
+    fn still_open(&self, dom: &Domain) -> bool {
+        let open = |k: usize| {
+            let j = (self.e[k] >> 1) as usize;
+            if self.e[k] & 1 == 1 { !(dom.up[j] <= self.th[k]) } else { !(dom.lo[j] >= self.th[k]) }
+        };
+        self.e[0] != u32::MAX && open(0) && open(1)
+    }
+}
+
 #[derive(Clone)]
 pub struct LitConflictPool {
     /// 試作 `ENOMOTO_MIP_CLSIMP` ([`super::clause_simp`]): 前に簡単にしてから、この溜めの持ち主が探索に使った手間 (持ち主が足す)と、
@@ -487,6 +508,8 @@ pub struct LitConflictPool {
     flat_j: Vec<u32>,
     flat_v: Vec<f64>,
     span: Vec<(u32, u32)>,
+    /// 枠ごとの、前に調べて成り立たなかった 2 文字 ([`OpenPair`])。2 つともまだ成り立たなければ、節を読まずに「2 つ以上」とわかる
+    open2: Vec<OpenPair>,
     /// 写しを使うか (作ったときの `c` の値)
     flat_on: bool,
     /// 試作 `ENOMOTO_MIP_LCGSHARE` (analysis/lcg_20261202 の 29 節): 足した衝突の通し番号 (1 から) と、枠ごとのその番号 ([`Self::since`])
@@ -586,6 +609,7 @@ impl LitConflictPool {
             flat_j: Vec::new(),
             flat_v: Vec::new(),
             span: Vec::new(),
+            open2: Vec::new(),
             flat_on: super::solver::treefast('c'),
             seq: 0,
             slot_seq: Vec::new(),
@@ -695,6 +719,7 @@ impl LitConflictPool {
     fn flat_put(&mut self, slot: usize) {
         if self.span.len() < self.slots.len() {
             self.span.resize(self.slots.len(), (0, 0));
+            self.open2.resize(self.slots.len(), OpenPair::NONE);
         }
         if self.flat_j.len() > 2 * self.live_lits + 1024 {
             self.flat_j.clear();
@@ -713,6 +738,7 @@ impl LitConflictPool {
             }
         }
         let c = self.slots[slot].as_ref().unwrap();
+        self.open2[slot] = OpenPair::NONE;
         self.span[slot] = (self.flat_j.len() as u32, c.len() as u32);
         for &(j, up, v) in c {
             self.flat_j.push(2 * j as u32 + u32::from(up));
@@ -1568,6 +1594,8 @@ impl LitConflictPool {
             // 診断 `ENOMOTO_MIP_NODEPROF`: 見た変更の数と、見たリテラルの数
             let npc = super::nodeprof::on();
             let tf_check = self.flat_on && super::solver::treefast_check();
+            // 見たリテラルの数を使う診断・試作があるときは、`open2` を使わず前と同じだけ読む
+            let use_pair = self.flat_on && !npc && !tf_check && self.agefit.is_none() && !deep_on() && !agediag();
             let mut nlit = 0u64;
             let mut nchg = 0u64;
             for (j, up, _) in changed {
@@ -1599,7 +1627,12 @@ impl LitConflictPool {
                         let (st, ln) = self.span[s];
                         let (st, ln) = (st as usize, ln as usize);
                         let mut open_t = usize::MAX;
-                        for t in st..st + ln {
+                        let mut first = (u32::MAX, 0.0f64);
+                        let known = use_pair && self.open2[s].still_open(dom);
+                        if known {
+                            nopen = 2;
+                        }
+                        for t in if known { st..st } else { st..st + ln } {
                             nlit += 1;
                             let e = self.flat_j[t];
                             let (j, v) = ((e >> 1) as usize, self.flat_v[t]);
@@ -1607,9 +1640,14 @@ impl LitConflictPool {
                             let h = if e & 1 == 1 { dom.up[j] <= v + tol } else { dom.lo[j] >= v - tol };
                             if !h {
                                 nopen += 1;
+                                let th = if e & 1 == 1 { v + tol } else { v - tol };
                                 if nopen > 1 {
+                                    if use_pair {
+                                        self.open2[s] = OpenPair { e: [first.0, e], th: [first.1, th] };
+                                    }
                                     break;
                                 }
+                                first = (e, th);
                                 open_t = t - st;
                             }
                         }

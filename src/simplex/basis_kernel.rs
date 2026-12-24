@@ -12,7 +12,7 @@
 //!   FT 更新用の中間値 `e_tilde` を記録する。
 //! - [`BasisKernel::update_and_check`]: 記録した `a_tilde`/`e_tilde` で FT 更新し
 //!   ([`sparse_lu::FtLu::try_update`] のように同じ求解をやり直さない)、続けて再分解トリガ
-//!   (更新回数の上限・合成クロック・eta の fill) を判定する。
+//!   (更新回数の上限・分解と求解の手間の釣り合い) を判定する。
 //!
 //! 行数が [`sparse_lu::sparse_path_min_m`] 以上 (双対単体法の主ループの `BIG` と同じ境) なら疎経路を使う: FTRAN は
 //! 結果密度が低い間 `U` 段を超疎に解いて非ゼロの位置だけを書き、BTRAN は超疎版、FT 更新は両方の非ゼロ位置の記録から
@@ -27,14 +27,14 @@
 use super::{sparse_lu, StdForm};
 use crate::params::lu::DENSE_RHS_FRACTION;
 use crate::params::simplex::{FT_BUMP_LIMIT_FACTOR, FT_CHECK_INTERVAL, FT_MIN_PIVOT};
-use crate::params::slope_intercept_dual::{FTRAN_U_HYPER_DENSITY, FT_MAX_UPDATES_FACTOR, FT_MAX_UPDATES_FLOOR, SYNTH_CLOCK_FACTOR, SYNTH_CLOCK_LARGE_M, SYNTH_CLOCK_LARGE_REF_M, SYNTH_CLOCK_MID_REF_MULT, SYNTH_CLOCK_MIN_UPDATES};
+use crate::params::slope_intercept_dual::{FTRAN_U_HYPER_DENSITY, FT_MAX_UPDATES_FACTOR, FT_MAX_UPDATES_FLOOR};
 use crate::params::slope_intercept_dual::{
-    D_GROSS_MISMATCH_REL_TOL, GROSS_MISMATCH_SCALE_FLOOR, XB_CHECK_FULL_EVERY, XB_CHECK_INTERVAL, XB_DRIFT_ESCALATION_FACTOR, XB_DRIFT_ESCALATION_STEP, XB_DRIFT_FRESH_FLOOR_FACTOR,
-    XB_DRIFT_FRESH_FLOOR_FRAC, XB_DRIFT_MIN_UPDATES, XB_DRIFT_MIN_UPDATES_MULT, XB_DRIFT_REL_K, XB_DRIFT_REL_TOL, XB_DRIFT_SAMPLE_GUARD, XB_DRIFT_SAMPLE_K, XB_DRIFT_TOL, XB_DRIFT_TOL_MAX,
+    D_GROSS_MISMATCH_REL_TOL, GROSS_MISMATCH_SCALE_FLOOR, XB_CHECK_INTERVAL, XB_DRIFT_ESCALATION_FACTOR, XB_DRIFT_ESCALATION_STEP, XB_DRIFT_FRESH_FLOOR_FACTOR,
+    XB_DRIFT_FRESH_FLOOR_FRAC, XB_DRIFT_MIN_UPDATES, XB_DRIFT_MIN_UPDATES_MULT, XB_DRIFT_REL_K, XB_DRIFT_REL_TOL, XB_DRIFT_TOL, XB_DRIFT_TOL_MAX,
 };
 use std::sync::OnceLock;
 
-/// [`BasisKernel::update_and_check_with`] の判定結果 (どのトリガで再分解が要るか)。
+/// [`BasisKernel::update_and_check`] の判定結果 (どのトリガで再分解が要るか)。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum RefactorDue {
     /// 再分解は不要。
@@ -46,11 +46,8 @@ pub(super) enum RefactorDue {
     Rejected,
     /// トリガ (4): FT 更新回数が上限を超えた。
     MaxUpdates,
-    /// トリガ (5): 合成クロック。
+    /// トリガ (5): 分解の手間と求解の手間の釣り合い ([`refac_bal_due`])。
     Clock,
-    /// トリガ (3): 周期検査で eta の fill が上限を超えた (周期検査の時点なので、[`Self::Periodic`] と
-    /// 同じく呼び出し側の周期の数え上げを進めること)。
-    Fill,
 }
 
 impl RefactorDue {
@@ -63,7 +60,7 @@ impl RefactorDue {
     /// 周期検査の時点だったか ([`Self::Periodic`] または [`Self::Fill`])。
     #[inline]
     pub(super) fn is_periodic(self) -> bool {
-        matches!(self, RefactorDue::Periodic | RefactorDue::Fill)
+        matches!(self, RefactorDue::Periodic)
     }
 }
 
@@ -76,7 +73,7 @@ impl RefactorDue {
 ///
 /// 双対単体法の主ループは `ftran_col` の代わりに、DSE の `tau` などを同じ因子の走査に融合する
 /// [`Self::ftran_fused`] を使い、BTRAN は融合 FTRAN 用の非ゼロステップの記録付きの [`Self::btran_row_steps`]、FT 更新は
-/// 合成クロックの密度区分を渡す [`Self::update_and_check_with`] を使う。どの経路 (密・疎・超疎、書き出し位置の記録) を
+/// 同じく [`Self::update_and_check`] を使う。どの経路 (密・疎・超疎、書き出し位置の記録) を
 /// 使うかは [`SparsePaths`] で決まり、アルゴリズムごとに [`Self::with_paths`] で変えられる。
 pub(super) struct BasisKernel {
     /// 行数。
@@ -102,9 +99,7 @@ pub(super) struct BasisKernel {
     e_tilde_row: Option<usize>,
     /// 周期検査までの反復数。
     since_check: usize,
-    /// 試作 `ENOMOTO_SIMPLEX_LUCLOCK=g` ([`luclock_mode`]): 今の分解の FT 更新ごとの eta の fill ([`sparse_lu::FtLu::fill_count`]) の和。
-    fill_sum: u64,
-    /// 試作 `ENOMOTO_LU_REFAC_BAL` ([`refac_bal_due`]): 分解してから i 回目の更新の後の求解の手間の累計 (`synth_tick`)。
+    /// [`refac_bal_due`]: 分解してから i 回目の更新の後の求解の手間の累計 (`synth_tick`)。
     bal_hist: Vec<u64>,
     /// 周期検査の間隔 (既定 [`FT_CHECK_INTERVAL`]、[`Self::with_periodic_check`])。
     check_interval: usize,
@@ -193,7 +188,6 @@ impl BasisKernel {
             a_tilde_ready: false,
             e_tilde_row: None,
             since_check: 0,
-            fill_sum: 0,
             bal_hist: Vec::new(),
             check_interval: FT_CHECK_INTERVAL,
             bump_lu_ratio: 0.0,
@@ -364,7 +358,7 @@ impl BasisKernel {
         r
     }
 
-    /// 入る列の FTRAN の結果密度の移動平均 (密/疎の切り替えと超疎 `U` 段の判定、合成クロックの密度区分に使う)。
+    /// 入る列の FTRAN の結果密度の移動平均 (密/疎の切り替えと超疎 `U` 段の判定に使う)。
     #[inline]
     pub(super) fn density_col(&self) -> &sparse_lu::FtranDensity {
         &self.density_col
@@ -476,22 +470,16 @@ impl BasisKernel {
         self.btran_work.invalidate_out();
     }
 
-    /// [`Self::update_and_check_with`] の合成クロックの密度区分 [`SynthDensity::Sparse`] 版 (主単体法・仕上げ・押し出し)。
-    #[inline]
-    pub(super) fn update_and_check(&mut self, lu: &mut sparse_lu::FtLu, r: usize) -> RefactorDue {
-        self.update_and_check_with(lu, r, SynthDensity::Sparse)
-    }
-
     /// 基底位置 `r` の列を直前の FTRAN ([`Self::ftran_col`] / [`Self::ftran_fused`]) の入る列で置き換える FT 更新を、
     /// 記録した `a_tilde`/`e_tilde` で行い (記録はこの呼び出しで使い切る)、続けて再分解トリガを判定する。
     /// 疎経路 ([`SparsePaths::sparse`]) では FTRAN・BTRAN の非ゼロ位置の記録から eta を作る
-    /// ([`sparse_lu::FtLu::try_update_tracked`]、結果はビット一致)。`density` は合成クロックの係数の区分。
+    /// ([`sparse_lu::FtLu::try_update_tracked`]、結果はビット一致)。
     /// 判定の順序 (どれかが当たったら残りは見ない): (2) 更新が退けられた (または記録が揃って
-    /// いない)、(4) 更新回数が `max_updates` ([`Self::new`]) を超えた、(5) 合成クロック
+    /// いない)、(4) 更新回数が `max_updates` ([`Self::new`]) を超えた、(5) 分解と求解の手間の釣り合い
     /// ([`synth_clock_should_refactor_density`])、(3) 周期検査 (既定 [`FT_CHECK_INTERVAL`] 反復ごと) で eta の fill が
     /// 上限を超えた ([`Self::fill_too_big`])。周期の数え上げは更新の成否によらず毎回進め、周期検査に達したときだけ 0 に戻す。
     #[inline]
-    pub(super) fn update_and_check_with(&mut self, lu: &mut sparse_lu::FtLu, r: usize, density: SynthDensity) -> RefactorDue {
+    pub(super) fn update_and_check(&mut self, lu: &mut sparse_lu::FtLu, r: usize) -> RefactorDue {
         self.since_check += 1;
         let captured = self.a_tilde_ready && self.e_tilde_row == Some(r);
         debug_assert!(captured, "BasisKernel::update_and_check without an FTRAN/BTRAN for row {r}");
@@ -503,7 +491,7 @@ impl BasisKernel {
             } else {
                 lu.try_update_precomputed(r, &self.a_tilde, &self.e_tilde, self.min_pivot)
             };
-        self.check_after_update(lu, updated, density)
+        self.check_after_update(lu, updated)
     }
 
     /// ピボットの 2 通りの値の照合 (HiGHS `updateVerify` 相当、[`super::pivot_values_agree`])。`col` は入る列、`rho` は
@@ -518,16 +506,16 @@ impl BasisKernel {
 
     /// FT 更新の後の再分解トリガ (2)(4)(5)(3) ([`Self::update_and_check`] の説明の順)。
     #[inline]
-    fn check_after_update(&mut self, lu: &sparse_lu::FtLu, updated: bool, density: SynthDensity) -> RefactorDue {
-        let due = self.check_after_update0(lu, updated, density);
+    fn check_after_update(&mut self, lu: &sparse_lu::FtLu, updated: bool) -> RefactorDue {
+        let due = self.check_after_update0(lu, updated);
         // 診断 `ENOMOTO_DEBUG_REFAC_DUE=1` (振る舞いは変えない): 再分解のきっかけと、その時点の更新の数・分解の手間を出す
         if due.is_due() && env_str!("ENOMOTO_DEBUG_REFAC_DUE").is_some() {
-            eprintln!("REFAC_DUE {due:?} m={} upd={} build_tick={} synth_tick={} fill={} build_secs={:.4}", self.m, lu.update_count(), lu.build_tick(), lu.synth_tick(), lu.fill_count(), lu.build_secs());
+            eprintln!("REFAC_DUE {due:?} m={} upd={} build_tick={} synth_tick={} fill={}", self.m, lu.update_count(), lu.build_tick(), lu.synth_tick(), lu.fill_count());
         }
         due
     }
 
-    fn check_after_update0(&mut self, lu: &sparse_lu::FtLu, updated: bool, density: SynthDensity) -> RefactorDue {
+    fn check_after_update0(&mut self, lu: &sparse_lu::FtLu, updated: bool) -> RefactorDue {
         if !updated {
             return RefactorDue::Rejected;
         }
@@ -540,39 +528,18 @@ impl BasisKernel {
             luclock_count(1);
             return RefactorDue::MaxUpdates;
         }
-        let clock = if refac_bal_on() {
-            refac_bal_due(lu, &mut self.bal_hist)
-        } else if luclock_mode() == b'g' {
-            if lu.update_count() <= 1 {
-                self.fill_sum = 0;
-            }
-            self.fill_sum += lu.fill_count() as u64;
-            luclock_growth_due(lu, self.fill_sum)
-        } else {
-            synth_clock_should_refactor_density(lu, density)
-        };
-        if clock {
+        if refac_bal_due(lu, &mut self.bal_hist) {
             luclock_count(0);
-            if refac_bal_on() {
-                // 診断 `ENOMOTO_MIP_DYNCOUNT` (候補 U): 釣り合いで再分解した回数 (数えるだけ)
-                crate::mip::dyncount::inc(crate::mip::dyncount::REFAC_BAL);
-            }
+            // 診断 `ENOMOTO_MIP_DYNCOUNT` (候補 U): 釣り合いで再分解した回数 (数えるだけ)
+            crate::mip::dyncount::inc(crate::mip::dyncount::REFAC_BAL);
             return RefactorDue::Clock;
         }
         if self.since_check >= self.check_interval {
             self.since_check = 0;
-            // 試作 `ENOMOTO_LU_REFAC_BAL`: eta の fill の上限 (`64·m` または `3·nnz(LU)`) では分解し直さない。fill が増えた分は求解の手間に
-            // 出るので、釣り合い ([`refac_bal_due`]) が拾う (cod105 のクロスオーバーでは、密な基底の FT 更新 1 回で fill が 2 万増え、
-            // 5 回ごとにこの上限で 0.19 秒の分解をしていた)。更新の回数の上限 (`max_updates`) は安全網として残す
-            if refac_bal_on() {
-                return RefactorDue::Periodic;
-            }
-            return if self.fill_too_big(lu) {
-                luclock_count(2);
-                RefactorDue::Fill
-            } else {
-                RefactorDue::Periodic
-            };
+            // eta の fill の上限では分解し直さない。fill が増えた分は求解の手間に出るので、釣り合い ([`refac_bal_due`]) が拾う
+            // (cod105 のクロスオーバーでは、密な基底の FT 更新 1 回で fill が 2 万増え、5 回ごとに上限で 0.19 秒の分解をしていた)。
+            // 更新の回数の上限 (`max_updates`) は安全網として残す
+            return RefactorDue::Periodic;
         }
         RefactorDue::No
     }
@@ -580,11 +547,6 @@ impl BasisKernel {
     /// 周期検査の数え上げを 0 に戻す (呼び出し側が自分の都合で検査をやり直すとき)。
     pub(super) fn reset_periodic(&mut self) {
         self.since_check = 0;
-    }
-
-    /// 周期検査の数え上げそのもの (同じ数え上げを使う旧経路 `run_phase` に渡す用)。
-    pub(super) fn periodic_counter_mut(&mut self) -> &mut usize {
-        &mut self.since_check
     }
 
     /// eta の fill が上限を超えているか (周期検査と、呼び出し側の任意の時点の検査用)。上限は
@@ -676,17 +638,11 @@ pub(super) fn pivot_makes_singular(basis_pos: &mut [Option<usize>], leaving: usi
 /// - 再分解直後の残差による下限 (`ENOMOTO_XB_DRIFT_REL_K`)、更新の少ない eta での緩和 (`ENOMOTO_XB_DRIFT_MIN_UPDATES`)、
 ///   新規残差の下限 (`ENOMOTO_XB_DRIFT_FRESH_FLOOR`) (どれも既定オフ)。
 /// - 丸め誤差の尺度に対する相対判定 ([`XB_DRIFT_REL_TOL`]、`ENOMOTO_XB_DRIFT_REL_TOL`)。
-/// - 巡回行の標本による事前検査 (`ENOMOTO_XB_DRIFT_SAMPLE`、既定オフ) と、その全体の検査の周期 (`ENOMOTO_T_XB_CHECK_FULL_EVERY`)。
 pub(super) struct XbDriftGuard {
     base_tol: f64,
     rel_tol: f64,
     trigger_count: usize,
     resid_after_refactor: f64,
-    sample_k: usize,
-    sample_guard: f64,
-    sample_offset: usize,
-    full_every: usize,
-    checks_since_full: usize,
     last_scale: (f64, f64),
     fresh_floor_factor: f64,
     fresh_floor_frac: f64,
@@ -701,11 +657,6 @@ impl XbDriftGuard {
             rel_tol: tunable!("ENOMOTO_XB_DRIFT_REL_TOL", XB_DRIFT_REL_TOL, f64),
             trigger_count: 0,
             resid_after_refactor: 0.0,
-            sample_k: tunable!("ENOMOTO_XB_DRIFT_SAMPLE", XB_DRIFT_SAMPLE_K, usize),
-            sample_guard: tunable!("ENOMOTO_XB_DRIFT_SAMPLE_GUARD", XB_DRIFT_SAMPLE_GUARD, f64),
-            sample_offset: 0,
-            full_every: tunable!("ENOMOTO_T_XB_CHECK_FULL_EVERY", XB_CHECK_FULL_EVERY, usize),
-            checks_since_full: 0,
             last_scale: (0.0, 0.0),
             fresh_floor_factor: tunable!("ENOMOTO_XB_DRIFT_FRESH_FLOOR", XB_DRIFT_FRESH_FLOOR_FACTOR, f64),
             fresh_floor_frac: tunable!("ENOMOTO_XB_DRIFT_FRESH_FLOOR_FRAC", XB_DRIFT_FRESH_FLOOR_FRAC, f64),
@@ -737,28 +688,6 @@ impl XbDriftGuard {
             tol = tol.max(self.fresh_floor);
         }
         tol
-    }
-
-    /// 標本の事前検査で全体の検査を省いてよいか。`estimate(k, offset)` は `1/k` の巡回行の標本による (基底, 傾き) の
-    /// 残差の推定。再分解後最初の検査と、`full_every` 回に 1 回は必ず全体の検査を行う。結果に応じて全体の検査の周期を数える。
-    pub(super) fn sample_clear(&mut self, updates: usize, tol: f64, estimate: impl FnOnce(usize, usize) -> (f64, f64), debug_iter: Option<usize>) -> bool {
-        let force_full = self.full_every > 0 && self.checks_since_full + 1 >= self.full_every;
-        let clear = self.sample_k >= 2 && updates > XB_CHECK_INTERVAL && !force_full && {
-            let (sb, ss) = estimate(self.sample_k, self.sample_offset);
-            self.sample_offset = (self.sample_offset + 1) % self.sample_k;
-            if let Some(it) = debug_iter {
-                eprintln!("DEBUG_XB_DRIFT_SAMPLE: iter={it} est_base={sb:.3e} est_slope={ss:.3e} effective_tol={tol:.3e}");
-            }
-            // 直近の全体検査で測った丸め誤差の尺度 (相対判定) も許容誤差に含める (ken-11)。
-            let (tb, ts) = if self.rel_tol > 0.0 { (tol.max(self.rel_tol * self.last_scale.0), tol.max(self.rel_tol * self.last_scale.1)) } else { (tol, tol) };
-            sb <= self.sample_guard * tb && ss <= self.sample_guard * ts
-        };
-        if clear {
-            self.checks_since_full += 1;
-        } else {
-            self.checks_since_full = 0;
-        }
-        clear
     }
 
     /// 全体の検査の判定: (基底, 傾き) の残差 `resid` が許容誤差 `tol` を超え、丸め誤差の尺度 `scale()` (絶対判定で
@@ -812,7 +741,7 @@ pub(super) fn factorize_basis(
     prev: Option<&sparse_lu::FtLu>,
 ) -> Option<sparse_lu::FtLu> {
     let m = std.n_rows;
-    let t_build = (refac_bal_secs() || sparse_lu::lu_cal_on()).then(std::time::Instant::now);
+    let t_build = sparse_lu::lu_cal_on().then(std::time::Instant::now);
     if let Some(p) = prev {
         if env_str!("ENOMOTO_DEBUG_FT_FILL").is_some() {
             let (u, r) = p.u_r_nnz();
@@ -857,15 +786,11 @@ pub(super) fn factorize_basis(
         .map(sparse_lu::FtLu::new)
         .or_else(|| sparse_lu::factorize_reusing(m, &rows, prev));
     ROWS.with(|r| *r.borrow_mut() = rows);
-    // 試作 `ENOMOTO_LU_REFAC_BAL=t` ([`refac_bal_due`]): 分解 1 回の実際の秒と、分解し終えた時刻を因子に残す
-    r.map(|mut lu| {
+    r.map(|lu| {
         if let Some(t0) = t_build {
             let secs = t0.elapsed().as_secs_f64();
-            lu.set_build_secs(secs);
-            if sparse_lu::lu_cal_on() {
-                let [mm, nnz, flops, bt] = sparse_lu::LU_CAL.with(|c| c.get());
-                eprintln!("LU_CAL m={mm} nnz={nnz} flops={flops} build_tick={bt} secs={secs:.6} prev_solve_tick={}", prev.map_or(0, |p| p.synth_tick()));
-            }
+            let [mm, nnz, flops, bt] = sparse_lu::LU_CAL.with(|c| c.get());
+            eprintln!("LU_CAL m={mm} nnz={nnz} flops={flops} build_tick={bt} secs={secs:.6} prev_solve_tick={}", prev.map_or(0, |p| p.synth_tick()));
         }
         lu
     })
@@ -952,18 +877,6 @@ pub(super) fn factorize_basis_repair(
     None
 }
 
-/// 試作 `ENOMOTO_SIMPLEX_LUCLOCK` (既定では使わない。analysis/luclock_20261111.md) の形: `0` = 既定 (合成クロック)、
-/// `b'b'` = 単体法の 1 歩に属さない計算 (下界の計算 `lower_bound_from_basis`) の FTRAN/BTRAN を合成クロックに数えない、
-/// `b'g'` = トリガ (5) を合成クロックでなく FT 更新の eta の増え方で決める ([`luclock_growth_due`]、下界の計算も数えない)。
-#[inline]
-pub(super) fn luclock_mode() -> u8 {
-    match env_str!("ENOMOTO_SIMPLEX_LUCLOCK") {
-        Some("b") => b'b',
-        Some("g") => b'g',
-        _ => 0,
-    }
-}
-
 thread_local! {
     /// 診断 `ENOMOTO_SIMPLEX_LUCLOCK_LOG` 用の、このスレッドの再分解トリガの累計 ([トリガ (5), トリガ (4), トリガ (3) の fill])。
     pub(super) static LUCLOCK_COUNTS: [std::cell::Cell<u64>; 3] = const { [std::cell::Cell::new(0), std::cell::Cell::new(0), std::cell::Cell::new(0)] };
@@ -972,48 +885,6 @@ thread_local! {
 #[inline]
 fn luclock_count(k: usize) {
     LUCLOCK_COUNTS.with(|c| c[k].set(c[k].get() + 1));
-}
-
-/// `ENOMOTO_LU_REFAC_BAL` の値 (2026-11-27 から既定 `k`、`=0`・`off` で使わない (従来の合成の時計と fill の上限)。
-/// analysis/lpgap_20261126/README.md 9 節)。
-#[inline]
-fn refac_bal_mode() -> Option<&'static str> {
-    env_def!("ENOMOTO_LU_REFAC_BAL", "k")
-}
-
-/// `ENOMOTO_LU_REFAC_BAL` (既定 `k`) が有効か。
-#[inline]
-pub(super) fn refac_bal_on() -> bool {
-    refac_bal_mode().is_some()
-}
-
-/// `ENOMOTO_LU_REFAC_BAL` (既定 `k`): 再分解するかを、分解 1 回の手間と更新で増える求解の手間の釣り合いで決める (係数・閾値なし)。
-/// 分解してから k 回の更新の間の 1 反復あたりの平均の手間 `(B + S_k) / k` (B = 分解の演算数 [`sparse_lu::FtLu::build_tick`]、
-/// `ENOMOTO_LU_REFAC_BAL` のときは m + nnz(L+U) + 消去の積和の数、S_k = 求解で触った非零の累計 `synth_tick`) は、直近の 1 反復の手間
-/// (後半 k/2 回の平均 `(S_k - S_{k/2}) / (k - k/2)`) が平均を上回った所で最小になる。そこで再分解する (古典的な再分解の周期の最適化)。
-/// 合成の時計 (`SYNTH_CLOCK_FACTOR` 16 × 見積り) は、疎な大きい LP で緩すぎ (uccase12: 更新が千回以上続く)、密な基底では見積りが
-/// 実際の分解 (k^3) より桁違いに軽く、分解し直しすぎる (cod105 のクロスオーバー: 5 回ごとに 1024 x 1024 の分解) という両側の外れがあった。
-/// `ENOMOTO_LU_REFAC_BAL` に `t` があれば、手間を演算の数でなく実際の秒で測る (分解 1 回の秒と、分解し終えてからの経過秒)。
-/// 1 スレッドでも再分解の時期が時間で揺れ、道筋が決定的でなくなる。
-#[inline]
-pub(super) fn refac_bal_secs() -> bool {
-    static V: OnceLock<bool> = OnceLock::new();
-    *V.get_or_init(|| refac_bal_mode().is_some_and(|v| v.contains('t')))
-}
-
-/// `ENOMOTO_LU_REFAC_BAL` に `k` があれば、分解の手間を ticks の時計 ([`crate::ticks`] の LU と同じ `build_tick`) で数える (決定的)。
-#[inline]
-pub(super) fn refac_bal_ticks() -> bool {
-    static V: OnceLock<bool> = OnceLock::new();
-    *V.get_or_init(|| refac_bal_mode().is_some_and(|v| v.contains('k')))
-}
-
-/// `ENOMOTO_LU_REFAC_BAL` に `r` があれば、ticks の時計 ([`crate::ticks`] の LU) には分解の手間の既定の見積りを足す
-/// (再分解の判定だけ `k`・`1` の数え方にし、ticks を使うほかの判定 (予算など) を既定と同じ数え方に保つ。`kr` の切り分け用)。
-#[inline]
-pub(super) fn refac_bal_ticks_est() -> bool {
-    static V: OnceLock<bool> = OnceLock::new();
-    *V.get_or_init(|| refac_bal_mode().is_some_and(|v| v.contains('r')))
 }
 
 /// 試作 `ENOMOTO_MIP_LUWARM=1` (既定は切、analysis/dynparam_20261223/lpspeed.md の候補 U): 再分解の釣り合い ([`refac_bal_due`]) の記録を
@@ -1025,11 +896,13 @@ pub(crate) fn luwarm_on() -> bool {
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_LUWARM").is_some_and(|v| v == "1"))
 }
 
+/// 再分解するかを、分解 1 回の手間と更新で増える求解の手間の釣り合いで決める (係数・閾値なし。analysis/lpgap_20261126/README.md 9 節)。
+/// 分解してから k 回の更新の間の 1 反復あたりの平均の手間 `(B + S_k) / k` (B = 分解の手間 [`sparse_lu::FtLu::build_tick`]、
+/// S_k = 求解の手間の累計 `synth_tick`) は、直近の 1 反復の手間 (後半 k/2 回の平均 `(S_k - S_{k/2}) / (k - k/2)`) が平均を上回った
+/// 所で最小になる。そこで再分解する (古典的な再分解の周期の最適化)。以前の合成の時計 (求解の手間が分解の見積りの 16 倍) と
+/// 旧い数え方 (`ENOMOTO_LU_REFAC_BAL=0`・`t`・`r`、`ENOMOTO_SIMPLEX_LUCLOCK`) は 2026-12-24 に消した (analysis/removeA_20261224)
 fn refac_bal_due(lu: &sparse_lu::FtLu, hist: &mut Vec<u64>) -> bool {
-    if refac_bal_secs() {
-        return refac_bal_due_secs(lu, hist);
-    }
-    if luwarm_on() && !refac_bal_secs() {
+    if luwarm_on() {
         // 記録は因子の中のものを使う (器の `hist` は使わない)
         let mut g = lu.bal_hist.0.lock().unwrap_or_else(|e| e.into_inner());
         return refac_bal_due_hist(lu, &mut g);
@@ -1059,45 +932,6 @@ fn refac_bal_due_hist(lu: &sparse_lu::FtLu, hist: &mut Vec<u64>) -> bool {
     recent * k as f64 >= lu.build_tick() as f64 + s_k
 }
 
-/// [`refac_bal_due`] の秒の版。`hist[i]` = 分解し終えてから i+1 回目の更新までの経過 (ナノ秒)。1 反復の時間のうち更新で増えない分
-/// (価格付け・比の判定など) は平均と直近の両方に同じだけ入るので打ち消し合い、判定は分解の秒と求解の伸びの釣り合いだけで決まる。
-fn refac_bal_due_secs(lu: &sparse_lu::FtLu, hist: &mut Vec<u64>) -> bool {
-    let k = lu.update_count();
-    if k == 0 {
-        hist.clear();
-        return false;
-    }
-    if hist.len() >= k {
-        hist.clear();
-    }
-    let now = lu.secs_since_build_ns();
-    hist.resize(k, now);
-    hist[k - 1] = now;
-    if k < 2 {
-        return false;
-    }
-    let s_k = now as f64 * 1e-9;
-    let h = k / 2;
-    let s_h = hist[h - 1] as f64 * 1e-9;
-    let recent = (s_k - s_h) / (k - h) as f64;
-    recent * k as f64 >= lu.build_secs() + s_k
-}
-
-/// `ENOMOTO_SIMPLEX_LUCLOCK=g` のトリガ (5): 分解の後 `k` 回目の FT 更新の後の eta の fill を `E_k`、その和を `S_k` とすると、
-/// 1 反復の求解の手間を「分解の手間 + `c` * `E_k`」と見て、分解の手間 (`build_tick`) を含めた 1 反復あたりの平均が最小になる
-/// 時点 (`c * (k * E_k - S_k) >= build_tick`、今の 1 反復の手間が平均を超えた時点) で分解し直す。`c` は 1 反復の
-/// FTRAN/BTRAN の本数 (`ENOMOTO_T_LUCLOCK_G_SOLVES`、既定 3) に係数 (`ENOMOTO_T_LUCLOCK_G_FACTOR`、既定 1) を掛けたもの。
-/// 道 (eta の大きさ) だけで決まり、求解の回数・密度 (下界の計算などの寄り道) によらない。更新が [`SYNTH_CLOCK_MIN_UPDATES`] 未満なら偽。
-#[inline]
-fn luclock_growth_due(lu: &sparse_lu::FtLu, fill_sum: u64) -> bool {
-    let k = lu.update_count() as f64;
-    if (k as usize) < tunable!("ENOMOTO_T_SYNTH_CLOCK_MIN_UPDATES", SYNTH_CLOCK_MIN_UPDATES, usize) {
-        return false;
-    }
-    let c = tunable!("ENOMOTO_T_LUCLOCK_G_SOLVES", 3.0, f64) * tunable!("ENOMOTO_T_LUCLOCK_G_FACTOR", 1.0, f64);
-    c * (k * lu.fill_count() as f64 - fill_sum as f64) >= lu.build_tick().max(1) as f64
-}
-
 /// トリガ (4) の閾値: FT 更新回数の上限 `max(FT_MAX_UPDATES_FACTOR * m, FT_MAX_UPDATES_FLOOR)`
 /// (`m` に比例させる。[`FT_MAX_UPDATES_FACTOR`] 参照)。
 #[inline]
@@ -1106,63 +940,4 @@ pub(super) fn ft_max_updates(m: usize) -> usize {
         return usize::MAX / 4;
     }
     ((tunable!("ENOMOTO_T_FT_MAX_UPDATES_FACTOR", FT_MAX_UPDATES_FACTOR, f64) * m as f64) as usize).max(FT_MAX_UPDATES_FLOOR)
-}
-
-/// [`SYNTH_CLOCK_FACTOR`](`ENOMOTO_SYNTH_CLOCK_FACTOR` で上書き可、一度だけ解析してキャッシュ)。
-/// 再較正のための調整つまみで、出荷時の挙動は [`SYNTH_CLOCK_FACTOR`] の値。
-fn synth_clock_factor() -> f64 {
-    static FACTOR: OnceLock<f64> = OnceLock::new();
-    *FACTOR.get_or_init(|| {
-        env_str!("ENOMOTO_SYNTH_CLOCK_FACTOR")
-            .and_then(|s| s.parse::<f64>().ok())
-            .filter(|f| f.is_finite() && *f > 0.0)
-            .unwrap_or(SYNTH_CLOCK_FACTOR)
-    })
-}
-
-/// 合成クロックの係数を選ぶための求解結果の密度の区分 (square41 / ex10 報告の策11 と pds-100 報告の策5(b))。
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum SynthDensity {
-    /// 求解結果が超疎 (stormG2_1000: DSE `tau` の非ゼロ率 1e-5 程度)。策10 の `sqrt(m / REF)` 倍をそのまま掛ける。
-    Sparse,
-    /// 中程度 (pds-100: `tau` の非ゼロ率 1〜5%)。基準行数を [`SYNTH_CLOCK_MID_REF_MULT`] 倍にして倍率を小さくする。
-    Mid,
-    /// 密 (ex10: 入る列の結果の 80% が非ゼロ)。倍率を掛けない。
-    Dense,
-}
-
-/// トリガ (5): 合成クロックによる再分解判定。FT 更新回数が [`SYNTH_CLOCK_MIN_UPDATES`] 以上で、
-/// 前回の分解以降に蓄積した求解側の tick が係数 `* build_tick` 以上なら真 (現在の分解に対する
-/// FTRAN/BTRAN の手間が再分解の手間に達したとみなす。毎ピボット呼べるほど安価)。係数は求解結果の
-/// 密度の区分 `density` で選ぶ ([`SynthDensity::Sparse`] が従来の判定)。策10 の `sqrt(m)` 倍は「求解の `O(m)`
-/// パスを消したので実際の求解の手間は `m` によらない」ことが前提で、結果が密になるほど前提が崩れる:
-/// 密なら掛けず (策11)、中程度なら基準行数を大きくして倍率を下げる (pds-100 は FT 更新が積もるにつれて
-/// `R` 段と `tau` の密な反復が重くなり、2,270 反復ごとの再分解では遅すぎた)。
-#[inline]
-pub(super) fn synth_clock_should_refactor_density(lu: &sparse_lu::FtLu, density: SynthDensity) -> bool {
-    let factor = match density {
-        SynthDensity::Sparse => synth_clock_factor_for(lu.dim()),
-        SynthDensity::Mid => synth_clock_factor_for_ref(lu.dim(), tunable!("ENOMOTO_T_SYNTH_CLOCK_MID_REF_MULT", SYNTH_CLOCK_MID_REF_MULT, f64)),
-        SynthDensity::Dense => synth_clock_factor(),
-    };
-    lu.update_count() >= tunable!("ENOMOTO_T_SYNTH_CLOCK_MIN_UPDATES", SYNTH_CLOCK_MIN_UPDATES, usize) && (lu.synth_tick() as f64) >= factor * (lu.build_tick().max(1) as f64)
-}
-
-/// 行数 `m` の問題に使う合成クロックの係数: [`synth_clock_factor`]、ただし策10 で
-/// `m >= SYNTH_CLOCK_LARGE_M` なら `sqrt(m / SYNTH_CLOCK_LARGE_REF_M)` 倍する。
-#[inline]
-fn synth_clock_factor_for(m: usize) -> f64 {
-    synth_clock_factor_for_ref(m, 1.0)
-}
-
-/// [`synth_clock_factor_for`] の基準行数 `SYNTH_CLOCK_LARGE_REF_M` を `ref_mult` 倍したもの。
-#[inline]
-fn synth_clock_factor_for_ref(m: usize, ref_mult: f64) -> f64 {
-    let large_m = tunable!("ENOMOTO_T_SYNTH_CLOCK_LARGE_M", SYNTH_CLOCK_LARGE_M, usize);
-    if large_m > 0 && m >= large_m {
-        let ref_m = tunable!("ENOMOTO_T_SYNTH_CLOCK_LARGE_REF_M", SYNTH_CLOCK_LARGE_REF_M, usize).max(1) as f64 * ref_mult;
-        synth_clock_factor() * (m as f64 / ref_m).sqrt().max(1.0)
-    } else {
-        synth_clock_factor()
-    }
 }
