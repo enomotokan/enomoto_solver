@@ -15506,21 +15506,18 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
     // 重なりの多い行を外す
     let mut keep: Vec<(usize, Vec<usize>)> = Vec::new();
     let mut removed = vec![false; rows.len()];
-    // `ENOMOTO_MIP_ENUMSEL` (既定で使う、`=0` で前の形): 行どうしの重なりを全部の組で比べず (行の数の 2 乗)、列ごとの行の並びから
-    // 列を共有する後ろの行だけ数える。外れる行・残る行と、比べの手間の数 `sel_work` (`PRBENUM` の `b` の上限に使う) は前の形と同じ
-    // (後ろの残っている行の数と長さの和を Fenwick の木で持つ)。physiciansched3-4 で前処理の 4 割がこの比べ (analysis/dynparam_20261223/prebreak.md)
-    let sel_fast = env_def!("ENOMOTO_MIP_ENUMSEL", "1").is_some_and(|v| v != "0");
-    let (mut col_rows, mut ovc, mut touched, mut alive) = (Vec::<Vec<u32>>::new(), Vec::<u32>::new(), Vec::<usize>::new(), AliveSum::new(&[]));
-    if sel_fast {
-        col_rows = vec![Vec::new(); prob.n];
-        for (b, r) in rows.iter().enumerate() {
-            for &c in &r.2 {
-                col_rows[c].push(b as u32);
-            }
+    // 行どうしの重なりを全部の組で比べず (行の数の 2 乗)、列ごとの行の並びから列を共有する後ろの行だけ数える。
+    // 外れる行・残る行と、比べの手間の数 `sel_work` (`PRBENUM` の `b` の上限に使う) は全部の組で比べる形と同じ
+    // (後ろの残っている行の数と長さの和を Fenwick の木で持つ)。physiciansched3-4 で前処理の 4 割がこの比べだった (analysis/dynparam_20261223/prebreak.md)
+    let mut col_rows: Vec<Vec<u32>> = vec![Vec::new(); prob.n];
+    for (b, r) in rows.iter().enumerate() {
+        for &c in &r.2 {
+            col_rows[c].push(b as u32);
         }
-        ovc = vec![0; rows.len()];
-        alive = AliveSum::new(&rows.iter().map(|r| r.2.len() as u64).collect::<Vec<_>>());
     }
+    let mut ovc: Vec<u32> = vec![0; rows.len()];
+    let mut touched: Vec<usize> = Vec::new();
+    let mut alive = AliveSum::new(&rows.iter().map(|r| r.2.len() as u64).collect::<Vec<_>>());
     for a in 0..rows.len() {
         if removed[a] {
             continue;
@@ -15546,57 +15543,32 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
             break;
         }
         let va = &rows[a].2;
-        if sel_fast {
-            // 後ろの残っている行との比べの手間 (前の形で 1 組ごとに足していた |va| + |vb| の和) をまとめて足す
-            let (cnt, len) = alive.suffix(a + 1);
-            sel_work += va.len() as u64 * cnt + len;
-            // 列を共有する後ろの行だけ重なりを数える (共有しない行は重なり 0 で外れない)
-            for &c in va {
-                let lst = &col_rows[c];
-                for &b in &lst[lst.partition_point(|&b| b as usize <= a)..] {
-                    let b = b as usize;
-                    if removed[b] {
-                        continue;
-                    }
-                    if ovc[b] == 0 {
-                        touched.push(b);
-                    }
-                    ovc[b] += 1;
+        // 後ろの残っている行との比べの手間 (前の形で 1 組ごとに足していた |va| + |vb| の和) をまとめて足す
+        let (cnt, len) = alive.suffix(a + 1);
+        sel_work += va.len() as u64 * cnt + len;
+        // 列を共有する後ろの行だけ重なりを数える (共有しない行は重なり 0 で外れない)
+        for &c in va {
+            let lst = &col_rows[c];
+            for &b in &lst[lst.partition_point(|&b| b as usize <= a)..] {
+                let b = b as usize;
+                if removed[b] {
+                    continue;
                 }
-            }
-            for &b in &touched {
-                let ov = ovc[b] as usize;
-                ovc[b] = 0;
-                if 100 * ov / va.len().min(rows[b].2.len()) > 50 {
-                    removed[b] = true;
-                    alive.remove(b, rows[b].2.len() as u64);
+                if ovc[b] == 0 {
+                    touched.push(b);
                 }
+                ovc[b] += 1;
             }
-            touched.clear();
-            continue;
         }
-        for b in a + 1..rows.len() {
-            if removed[b] {
-                continue;
-            }
-            let vb = &rows[b].2;
-            sel_work += (va.len() + vb.len()) as u64;
-            let (mut ia, mut ib, mut ov) = (0, 0, 0);
-            while ia < va.len() && ib < vb.len() {
-                match va[ia].cmp(&vb[ib]) {
-                    std::cmp::Ordering::Less => ia += 1,
-                    std::cmp::Ordering::Greater => ib += 1,
-                    std::cmp::Ordering::Equal => {
-                        ia += 1;
-                        ib += 1;
-                        ov += 1;
-                    }
-                }
-            }
-            if 100 * ov / va.len().min(vb.len()) > 50 {
+        for &b in &touched {
+            let ov = ovc[b] as usize;
+            ovc[b] = 0;
+            if 100 * ov / va.len().min(rows[b].2.len()) > 50 {
                 removed[b] = true;
+                alive.remove(b, rows[b].2.len() as u64);
             }
         }
+        touched.clear();
     }
     drop(fs);
     // 列挙 (深さ優先、割り当てるたびに伝播)
