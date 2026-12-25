@@ -4296,6 +4296,48 @@ mod drop_fixed_tests {
         assert_eq!(map(&[(2, 1.0)], 1.0), Some((vec![(2, 1.0)], 1.0)));
     }
 
+    /// 上の写しの端から端まで: 再スタートの後の求解に正しいカット x0 + y0 <= 3 (x0 <= 2) を LP の行として渡す。前処理が連続の平行列 x0・x1 を
+    /// 併合するので、そのまま写すと和 (最大 7) に掛かって最適解を切る (見つけ手が先に最適解を拾うと隠れるので、係数を変えて多数回す。
+    /// `ENOMOTO_MIP_MERGEMAP=0` では 60 問中 3 問が誤る)
+    #[test]
+    fn restart_cut_on_a_merged_column_keeps_the_optimum() {
+        let mut st = 7u64;
+        let mut rnd = |k: u64| -> f64 {
+            st = st.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((st >> 33) % k) as f64
+        };
+        const K: usize = 10;
+        let mut bad = Vec::new();
+        for t in 0..60 {
+            let (a, b, d, c): (Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>) = ((0..K).map(|_| 1.0 + rnd(20) / 10.0).collect(), (0..K).map(|_| 5.0 + rnd(60)).collect(), (0..K).map(|_| rnd(30) / 10.0 - 1.0).collect(), (0..K).map(|_| rnd(12) / 10.0).collect());
+            let cap = (b.iter().sum::<f64>() * 0.5).floor();
+            let row = |s: f64, y: &[f64], g: f64| -> Vec<(usize, f64)> { [(0, s), (1, s)].into_iter().chain((0..K).map(|k| (k + 2, g * y[k]))).filter(|t| t.1 != 0.0).collect() };
+            let mut cost = vec![-1.0, -1.0];
+            cost.extend(&c);
+            let (mut up, mut int) = (vec![2.0, 5.0], vec![false, false]);
+            up.extend([1.0; K]);
+            int.extend([true; K]);
+            let p = MipProblem::from_rows(vec![0.0; K + 2], up, cost, 0.0, 1.0, int, vec![row(1.0, &a, -1.0), row(0.0, &b, 1.0), row(1.0, &d, 1.0)], vec![f64::NEG_INFINITY; 3], vec![0.0, cap, 8.0]);
+            let mut best = f64::INFINITY;
+            for m in 0..1usize << K {
+                let dot = |v: &[f64]| -> f64 { (0..K).filter(|&k| m >> k & 1 == 1).map(|k| v[k]).sum() };
+                let z = dot(&a).min(7.0).min(8.0 - dot(&d));
+                if dot(&b) <= cap && z >= 0.0 {
+                    best = best.min(dot(&c) - z);
+                }
+            }
+            RESTART_CUTS.with(|s| *s.borrow_mut() = Some(vec![(vec![(0, 1.0), (2, 1.0)], 3.0)]));
+            RESTART_CUTS_READD.with(|f| f.set(true));
+            let r = solve_problem(&p, MipParams { restarts: 1, rel_gap: 1e-9, ..Default::default() }, true);
+            if (r.objective.unwrap_or(f64::INFINITY) - best).abs() > 1e-6 {
+                bad.push((t, r.objective, best));
+            }
+        }
+        RESTART_CUTS.with(|s| *s.borrow_mut() = None);
+        RESTART_CUTS_READD.with(|f| f.set(false));
+        assert!(bad.is_empty(), "{} {:?}", bad.len(), bad.first());
+    }
+
     #[test]
     fn restart_drop_fixed_carries_row_errors() {
         let inf = f64::INFINITY;
