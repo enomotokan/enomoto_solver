@@ -1877,6 +1877,25 @@ pub(crate) fn prepar_share(threads: usize) -> Option<usize> {
 /// `k` 本のスレッドを問題 `q` で立てる。`root` なら `q` を根の問題 (版 0) とする (`R` の再スタートの後の立て直し)。
 /// `salt` は種に混ぜる (再スタートの回数)。`seed` は求解の乱数の種 (`MipParams::seed`)
 #[allow(clippy::too_many_arguments)]
+/// 立てた連鎖 (メモリの見張りのスレッドから止めるため。[`mem_shed`])
+static LIVE: Mutex<Vec<std::sync::Weak<Shared>>> = Mutex::new(Vec::new());
+
+/// メモリの見張り (`ENOMOTO_MIP_MEMCAP` の段階 2 以上) が呼ぶ: 走っている FJ/Local-MIP のスレッドに止めの合図を出す (待たない)。
+/// それぞれが持つ問題の写しは、スレッドが終わると放される。まだ動いているスレッドの数を返す
+pub(crate) fn mem_shed() -> usize {
+    let Ok(g) = LIVE.lock() else { return 0 };
+    g.iter()
+        .filter_map(|w| w.upgrade())
+        .map(|sh| {
+            sh.stop.store(true, Ordering::Relaxed);
+            for w in &sh.wstop {
+                w.store(true, Ordering::Relaxed);
+            }
+            sh.running.load(Ordering::Acquire)
+        })
+        .sum()
+}
+
 fn spawn(q: Arc<MipProblem>, k: usize, deadline: (Instant, Instant), t0: Instant, verbose: bool, salt: u64, root: bool, seed: u64) -> (Arc<Shared>, Vec<std::thread::JoinHandle<()>>) {
     let sh = Arc::new(Shared {
         inc_ctx: super::inc_ctx(),
@@ -1919,6 +1938,10 @@ fn spawn(q: Arc<MipProblem>, k: usize, deadline: (Instant, Instant), t0: Instant
         verbose,
         ls: (lockstep() && !root && salt == 0).then(|| Lock::new(k, q.clone())),
     });
+    if let Ok(mut g) = LIVE.lock() {
+        g.retain(|w| w.strong_count() > 0);
+        g.push(Arc::downgrade(&sh));
+    }
     let base = seed.wrapping_mul(0xD1B5_4A32_D192_ED03) ^ 0x5851_F42D_4C95_7F2D ^ salt.wrapping_mul(0xA076_1D64_78BD_642F);
     let handles = (0..k)
         .map(|id| {

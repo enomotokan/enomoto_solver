@@ -43,6 +43,43 @@ pub fn ipm_add(n: f64) {
     IPM_EXTRA.with(|e| e.set(e.get() + weights()[HEUR] * n));
 }
 
+/// 双対単体法で触った数のうち、[`LP`] の「行の数 + ρ の非零 + 価格付けの要素」に入っていないもの ([`lp_touch`]、analysis/ticksec_20261225)。
+/// 0 ratio: 比のテストで見た列 (触れた列の一覧と、密な結果のときの全列)、1 dupd: 被約費用の更新で触った列、
+/// 2 row: `x_B` の更新・離基行の選択・DSE 重みの更新で見た行、3 chk: 残差の確かめと、右辺・被約費用の作り直しで見た非零・行・列、
+/// 4 setup: 求解 1 回ごとの用意と後始末で見た列・行・非零
+pub const LT_N: usize = 5;
+pub const LT_RATIO: usize = 0;
+pub const LT_DUPD: usize = 1;
+pub const LT_ROW: usize = 2;
+pub const LT_CHK: usize = 3;
+pub const LT_SETUP: usize = 4;
+
+thread_local! {
+    static LT: [Cell<u64>; LT_N] = const { [const { Cell::new(0) }; LT_N] };
+}
+
+fn lp_touch_mode() -> u8 {
+    static V: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *V.get_or_init(|| if tickfill('l') { 2 } else { crate::mip::tkscan::on2() as u8 })
+}
+
+/// 触った数を `n` 足す (診断 `ENOMOTO_MIP_TKSCAN=2` か [`tickfill`] の `l` のときだけ)。`l` なら [`LP`] にも足す (新しい重みはない)
+#[inline]
+pub fn lp_touch(k: usize, n: usize) {
+    let md = lp_touch_mode();
+    if md > 0 {
+        LT.with(|x| x[k].set(x[k].get().wrapping_add(n as u64)));
+        if md > 1 {
+            add(LP, n as u64);
+        }
+    }
+}
+
+/// [`lp_touch`] の今の値 (診断用)
+pub fn lp_touched() -> [u64; LT_N] {
+    LT.with(|x| std::array::from_fn(|k| x[k].get()))
+}
+
 thread_local! {
     static IPM_DIAG: Cell<f64> = const { Cell::new(0.0) };
 }
@@ -330,6 +367,8 @@ pub fn submip_ticks(c: char) -> bool {
 /// - `p` (試作、既定に入れない。analysis/dynparam_20261223/tickpre.md): 前処理の段 (プロービング・行の列挙・縮約・対称性・クリーク行の拡張・
 ///   行列の組み立て・係数の強化・Hermite 標準形) の手間を、段ごとの数と当てはめた重みで足す ([`tickfill_pre`])。前処理の道筋は
 ///   P58 と重い 5 問の 63 問中 30 問で変わる (PRELCG の回の予算など)。前処理の後の大きさは 63 問とも同じ
+/// - `l` (試作、既定に入れない。analysis/ticksec_20261225): 双対単体法の、価格付けの後の列の走査 (比のテスト・被約費用の更新)・行の走査・
+///   残差の確かめと作り直し・求解ごとの用意で触った数を LP の手間に足す ([`lp_touch`])
 pub fn tickfill(c: char) -> bool {
     env_def!("ENOMOTO_MIP_TICKFILL", "csd").is_some_and(|v| v.contains(c) || v.contains('1'))
 }
