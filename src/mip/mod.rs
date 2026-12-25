@@ -2831,15 +2831,6 @@ fn unproved_infeasible(p: &MipProblem) -> bool {
     !crate::simplex::lpcheck::proves_infeasible(&p.col_lo, &p.col_up, &|j| p.is_int[j], &rows)
 }
 
-/// 点 `x` が列の境界を厳密に守り、どの行の破れも行の値の計算の丸めの幅 `8ε Σ|a x|` の内か
-fn within_rounding(p: &MipProblem, x: &[f64]) -> bool {
-    (0..p.n).all(|j| x[j] >= p.col_lo[j] && x[j] <= p.col_up[j])
-        && (0..p.m).all(|i| {
-            let (a, mag) = p.rows[i].iter().fold((0.0f64, 0.0f64), |(a, m), &(j, c)| (a + c * x[j], m + (c * x[j]).abs()));
-            (p.row_lo[i] - a).max(a - p.row_up[i]) <= 8.0 * f64::EPSILON * mag
-        })
-}
-
 fn polish_solution(variables: &[VariableData], objective: &Objective, constraints: &[ConstraintRow], p: &MipProblem, x: &mut Vec<f64>, lp: bool) -> f64 {
     for j in 0..p.n {
         if p.is_int[j] {
@@ -2872,14 +2863,7 @@ fn polish_solution(variables: &[VariableData], objective: &Objective, constraint
         let scale = z.abs().max(1.0);
         // `ENOMOTO_MIP_POLISH_STRICT` (試作): 違反が真に減るなら目的値の悪化の大きさによらず採る。違反は行ごとに許容誤差以下でも、
         // 多くの行で積もると目的値を許容誤差よりずっと大きく動かす (neos-5188808-nattai: 112 行 × 9.5e-7 で 1e-4)
-        // ただし今の点の行の破れが丸めの幅 `8ε Σ|a x|` の内なら、直すべき破れはないので、値の悪くなる点とは取り替えない (係数の範囲が広い行では
-        // 丸めの幅が 1e-5 を越え、その破れを消すと値が 3.999 -> 4・27648 -> 45853 に悪くなった。fuzz_smallcoef 種 643・664)。
-        // `ENOMOTO_T_MIP_POLISH_ROUND=0` で前の形
-        let round_only = zn > z + 1e-9 * scale && tunable!("ENOMOTO_T_MIP_POLISH_ROUND", 1usize, usize) != 0 && within_rounding(p, x);
-        if round_only && env_str!("ENOMOTO_DEBUG_BESTGUARD").is_some() {
-            eprintln!("MIP: POLISH_ROUND: kept {z:.10e} (violation {vo:.2e} within rounding), the polish LP gives {zn:.10e} (violation {vn:.2e})");
-        }
-        if !round_only && ((vn <= vo.max(1e-9) && zn <= z + 1e-9 * scale) || (vn < vo && (polish_strict() || zn <= z + 1e-6 * scale))) {
+        if (vn <= vo.max(1e-9) && zn <= z + 1e-9 * scale) || (vn < vo && (polish_strict() || zn <= z + 1e-6 * scale)) {
             *x = xn;
             return zn;
         }
