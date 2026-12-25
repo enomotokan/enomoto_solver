@@ -12,7 +12,7 @@ index 58ee9b0e08..a9ebe26afb 100644
          for j in 0..self.p.n {
              let (l, u) = self.lp.col_bounds(j);
 diff --git a/src/mip/separation.rs b/src/mip/separation.rs
-index 822ea8f2cb..fc425f36be 100644
+index 822ea8f2cb..4803687a6f 100644
 --- a/src/mip/separation.rs
 +++ b/src/mip/separation.rs
 @@ -83,11 +83,54 @@ pub(super) fn cutflat(c: char) -> bool {
@@ -100,12 +100,15 @@ index 822ea8f2cb..fc425f36be 100644
          // `ENOMOTO_T_MIP_CUT_LP_WORK_PREV` = q (> 0、既定 5、2026-11-01 に cs2 として既定化。`0` で使わない): 1 回の LP の反復の上限を、このループで最適まで解けたカットの LP の
          // 反復の最大の q 倍より小さくしない (physiciansched6-2 は 0・1 ラウンドの LP が 900・808 反復で、2 ラウンド目の 1166 反復を
          // 上限 1000 で外していた。neos-960392 は 133・126 反復で、2 ラウンド目の密なカットの LP は 3447 反復)
-@@ -4473,7 +4523,40 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -4473,7 +4523,43 @@ impl<'a, L: MipLp> Solver<'a, L> {
                  hold
              };
              // 試作 `ENOMOTO_MIP_CUTPROG` ([`cutprog`]): 上限を越えても、直近のラウンドで伸びていれば上限で止めない
 +            if let Some(c) = &cp_more {
-+                // 前のループの時計を、このループの始めにつなぐ (間の発見法の手間は数えない)
++                // 前のループの時計を、このループの最初のラウンドの始めにつなぐ (間の発見法と、ループの準備の手間は数えない)
++                if ext_hist.len() == 1 {
++                    ext_t[0] = now;
++                }
 +                let d = ext_t[0] - c.now;
 +                let hist: Vec<f64> = c.hist.iter().chain(&ext_hist[1..]).copied().collect();
 +                let t: Vec<f64> = c.t.iter().map(|v| v + d).chain(ext_t[1..].iter().copied()).collect();
@@ -141,7 +144,7 @@ index 822ea8f2cb..fc425f36be 100644
                  if cutprog('n') {
                      return cutprog_n(&ext_hist, &ext_t, now, cp_half, self.start.elapsed().as_secs_f64(), t_loop_wall.elapsed().as_secs_f64(), self.params.frac_tl());
                  }
-@@ -4501,6 +4584,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -4501,6 +4587,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                      match why {
                          "" => "continue",
                          "prog_flat" => "cap (no recent progress)",
@@ -149,7 +152,7 @@ index 822ea8f2cb..fc425f36be 100644
                          "prog_phase2" => "cap (phase 2)",
                          "prog_even" => "cap (as much work without a rise as before the last rise)",
                          "prog_half" => "cap (half of the time limit)",
-@@ -4514,6 +4598,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -4514,6 +4601,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
              }
              if self.time_up() || (now - cap_base > time_cap && round >= min_rounds && !cap_hold) || (phase2 && now - t_loop0 > phase2_deadline && !heavy && !determ_job) || stopped(&job) || cont_stop {
                  cutstop = if self.time_up() { "time_limit" } else if now - cap_base > time_cap && round >= min_rounds && !cap_hold { cp_stop.unwrap_or("time_cap") } else if phase2 && now - t_loop0 > phase2_deadline && !heavy && !determ_job { "phase2_time" } else { "stopped" };
@@ -159,7 +162,7 @@ index 822ea8f2cb..fc425f36be 100644
                  break;
              }
              if phase2 && td_p && !heavy && !determ_job && cut_work(loop_iters, work_rounds) > p2_work_cap {
-@@ -14804,7 +14891,7 @@ fn base_term_keep(a: f64, k: usize, n: usize, vars: &super::cuts::CutVars, thr:
+@@ -14804,7 +14894,7 @@ fn base_term_keep(a: f64, k: usize, n: usize, vars: &super::cuts::CutVars, thr:
  
  #[cfg(test)]
  mod cutprog_tests {
@@ -168,7 +171,7 @@ index 822ea8f2cb..fc425f36be 100644
  
      /// 目的関数の定数項を足しても止める所が変わらず、上がらない手間が続いたとき・手間の半分・実時間の守りで止まる
      #[test]
-@@ -14827,4 +14914,18 @@ mod cutprog_tests {
+@@ -14827,4 +14917,18 @@ mod cutprog_tests {
          // 一度も上がらなければ続けない
          assert_eq!(cutprog_n(&[1.0, 1.0], &[100.0, 110.0], 110.0, 150.0, 60.0, 10.0, 300.0), "prog_even");
      }

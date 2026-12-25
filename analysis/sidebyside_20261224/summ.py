@@ -22,6 +22,8 @@ LINES = [l for g in sorted(glob.glob(str(D / "res_*.jsonl"))) for l in Path(g).r
 for l in LINES:
     if not l.strip(): continue
     r = json.loads(l)
+    # 上限 600 秒の行だけ (res_tl1800_Ei45.jsonl の 1800 秒の行は別の比べ、Ei45 12-25)
+    if r.get("tl", TL) != TL: continue
     if str(r["result"].get("status") or "").lower() in ("crash", "fetch_error") and r["result"].get("returncode") != -9: continue
     byb[(r["problem"], r.get("boot"))][r["cfg"]] = r
     if r.get("boot") not in bseq: bseq.append(r.get("boot"))
