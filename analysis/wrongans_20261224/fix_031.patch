@@ -1,0 +1,302 @@
+diff --git a/src/mip/compsplit.rs b/src/mip/compsplit.rs
+index 6c70226353..c6ed8a0dd1 100644
+--- a/src/mip/compsplit.rs
++++ b/src/mip/compsplit.rs
+@@ -434,6 +434,9 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult>
+     // 最適でない成分の木に配る (短い時間の上限で、どれかの成分が根を終えられずに下界が -inf になるのを避ける)
+     let root_first = val().is_some_and(|v| v.contains('r'));
+     // 段: 0 = 根だけ (`r` のとき)、1 = 全部 (根だけの段の後は、最適・実行不能でない成分)、2 = 1 で時間切れになった成分を前の暫定解から解き直す
++    // 許容の尺度 ([`Scale`]): 成分ごとの目的の定数
++    let scale = Scale { constant, rep: (0..k).map(|c| iso[c].as_ref().map_or(c, |(r, _)| *r)).collect(), tight: !root_first && env_def!("ENOMOTO_MIP_COMPSCALE", "1").is_some() };
++    let mut off = vec![0.0f64; k];
+     let phases: &[u8] = if root_first { &[0, 1, 2] } else { &[1, 2] };
+     let _hard = HardScope::enter(hard);
+     let mut todo: Vec<usize> = order.clone();
+@@ -454,6 +457,11 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult>
+             cur(usize::MAX);
+             let wsum: usize = todo.iter().map(|&c| size(c)).sum::<usize>().max(1);
+             let wall = wall_left(t0);
++            for &c in &todo {
++                off[c] = scale.offset(c, &res);
++                super::trace_inc_comp_off(c, off[c]);
++            }
++            let off = &off;
+             let items: Vec<(usize, f64, Option<Vec<f64>>)> = todo.iter().zip(starts).map(|(&c, st)| (c, ticks_left * size(c) as f64 / wsum as f64, st)).collect();
+             let sizes: Vec<usize> = todo.iter().map(|&c| size(c)).collect();
+             crate::simplex::par_components_dedicated(&items, &sizes, params.threads, |(c, b, st)| {
+@@ -466,8 +474,8 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult>
+                 let prev = LpTls { race: 1, seq: crate::simplex::mip_lp::g5seq_on() }.install();
+                 // 全体の暫定解の記録で、このスレッドの値がどの成分のものかを分かるようにする
+                 super::trace_inc_thread_cur(*c);
+-                let (r, used) = solve_child(&comps[*c].sub, child, Some(*b), st.clone());
+-                record_comp(&r, params.submip);
++                let (r, used) = solve_child(&comps[*c].sub, off[*c], child, Some(*b), st.clone());
++                record_comp(&r, off[*c], params.submip);
+                 super::trace_inc_thread_cur(usize::MAX);
+                 prev.install();
+                 (*c, r, used, *b)
+@@ -523,9 +531,13 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult>
+                         None => (res[c].clone().expect("the paused component has a result"), 0.0),
+                     }
+                 } else {
+-                    solve_child(&comps[c].sub, child, None, st)
++                    // 先に解いた成分の値 (`v`、この段でまだ `res` に入れていない) も使う
++                    let known = |d: usize| v.iter().rev().find(|t: &&(usize, MipResult, f64, f64)| t.0 == d).map(|t| &t.1).or(res[d].as_ref());
++                    off[c] = scale.offset_by(c, known);
++                    super::trace_inc_comp_off(c, off[c]);
++                    solve_child(&comps[c].sub, off[c], child, None, st)
+                 };
+-                record_comp(&r, params.submip);
++                record_comp(&r, off[c], params.submip);
+                 let stop = r.status == MipStatus::Infeasible;
+                 v.push((c, r, used, budget));
+                 if stop {
+@@ -582,6 +594,34 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult>
+             }
+         }
+     }
++    // 値の見当がつかずに自分の大きさの許容で解いた成分を、全成分の値がそろってから確かめる: 全体の目的値の大きさが成分のものより小さければ、
++    // 許容が緩すぎる。見つけた解から、全体の尺度で 1 回だけ解き直す
++    if !infeasible && scale.tight {
++        for &c in &order {
++            let o = scale.offset(c, &res);
++            if off[c] != 0.0 || o == 0.0 || res[c].as_ref().is_none_or(|r| r.status != MipStatus::Optimal) {
++                continue;
++            }
++            let old = res[c].take().expect("checked above");
++            let left = wall_left(t0);
++            off[c] = o;
++            super::trace_inc_comp_off(c, o);
++            cur(c);
++            let z = old.objective.expect("offset needs the value");
++            user_log!("Component {c}: solving again with the tolerances of the whole objective ({:e} instead of {:e})", z + o, z);
++            let child = MipParams { time_limit: left, tl_base: left, restarts: 0, cutoff: f64::INFINITY, ..params };
++            // 時間が残っていなければ、最適とは言わず、緩い許容で閉じた分だけ下げた下界を返す
++            let lb = z - (params.rel_gap * z.abs()).max(params.abs_gap).max(1e-9 * z.abs().max(1.0));
++            let old = MipResult { status: MipStatus::TimeLimit, best_bound: old.best_bound.min(lb), ..old };
++            res[c] = Some(if left > 0.0 {
++                let (r, _) = solve_child(&comps[c].sub, o, child, None, old.x.clone());
++                record_comp(&r, o, params.submip);
++                merge(Some(old), r)
++            } else {
++                old
++            });
++        }
++    }
+     // 写しに代表の解を写す。写した解が写した先で実行可能でなければ、その成分を残りの時間で解く
+     if !infeasible {
+         for d in 0..k {
+@@ -605,7 +645,7 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult>
+                     let left = wall_left(t0);
+                     let child = MipParams { time_limit: left, tl_base: left, restarts: 0, cutoff: f64::INFINITY, ..params };
+                     cur(d);
+-                    rd = solve_child(&comps[d].sub, child, None, None).0;
++                    rd = solve_child(&comps[d].sub, 0.0, child, None, None).0;
+                 }
+             }
+             res[d] = Some(rd);
+@@ -617,27 +657,72 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult>
+     Some(combine(p, &comps, res, constant, t0))
+ }
+ 
++/// 成分の求解の許容の尺度。求解の中の許容 (相対ギャップ、刈りの 1e-9 など) は、解く問題の目的値の大きさに比例する。成分だけの目的値で測ると、
++/// 定数やほかの成分と打ち消し合う問題で緩すぎる: scripts/lp_fuzz_wide.py の MIP の種 5155 (WIDE_EQ=all) は定数 −4.6e10 が前処理で出て、
++/// 目的値 4.6e10 の成分が差 43 を「閉じた」とみなし、最適値 194.1 の問題で 235.9 を最適と返していた (analysis/wrongans_20261224)。
++/// 定数とほかの成分の今の値の和を目的の定数として渡すと、成分の求解の目的値は全体の目的値になる。渡すのは許容が厳しくなるとき
++/// (全体の値の大きさが成分の値の大きさより小さいとき) だけなので、打ち消し合いのない問題では何も変わらない。
++/// `ENOMOTO_MIP_COMPSCALE=0` で前の形
++struct Scale {
++    constant: f64,
++    /// 成分ごとに値を取る成分 (自分、写しなら代表)
++    rep: Vec<usize>,
++    tight: bool,
++}
++
++impl Scale {
++    /// 成分 `c` に渡す目的の定数 (渡さないなら 0)。`known(d)` は成分 `d` の今までの結果
++    fn offset_by<'a>(&self, c: usize, known: impl Fn(usize) -> Option<&'a MipResult>) -> f64 {
++        if !self.tight {
++            return 0.0;
++        }
++        let val = |d: usize| known(self.rep[d]).and_then(|r| r.objective);
++        let Some(z) = val(c) else { return 0.0 };
++        let mut o = self.constant;
++        for d in (0..self.rep.len()).filter(|&d| d != c) {
++            let Some(v) = val(d) else { return 0.0 };
++            o += v;
++        }
++        if o.is_finite() && (z + o).abs().max(1.0) < z.abs() { o } else { 0.0 }
++    }
++
++    fn offset(&self, c: usize, res: &[Option<MipResult>]) -> f64 {
++        self.offset_by(c, |d| res[d].as_ref())
++    }
++}
++
+ /// 成分の求解の結果の値を、その成分の値として全体の暫定解の記録 ([`super::record_incumbent`]) に入れる (今の成分は呼び出し側が置いたもの)。
+ /// 前処理だけで閉じた成分などは成分の求解の中で暫定解を記録しないことがあり、そのままでは全成分がそろわず、全体の値が段の終わりまで
+ /// 記録されなかった (supportcase12 の 318 成分、analysis/hybrid_20261202 40 節)
+-fn record_comp(r: &MipResult, submip: bool) {
++fn record_comp(r: &MipResult, off: f64, submip: bool) {
+     if let (Some(z), false) = (r.objective, submip) {
+-        super::record_incumbent(z);
++        super::record_incumbent(z + off);
+     }
+ }
+ 
+ /// 成分を 1 つ解く (中では分け直さない)。`ticks` があればその手間を期限にする ([`crate::ticks::with_budget`])。`start` は最初の暫定解
+-/// (成分の空間。[`super::RESTART_SOL`] で渡す)。返す 2 つ目の値は使った手間
+-fn solve_child(sub: &MipProblem, child: MipParams, ticks: Option<f64>, start: Option<Vec<f64>>) -> (MipResult, f64) {
++/// (成分の空間。[`super::RESTART_SOL`] で渡す)。`off` が 0 でなければ目的の定数として足した問題を解き、結果からは引いて返す ([`Scale`])。
++/// 返す 2 つ目の値は使った手間
++fn solve_child(sub: &MipProblem, off: f64, child: MipParams, ticks: Option<f64>, start: Option<Vec<f64>>) -> (MipResult, f64) {
+     let _g = ChildScope::enter();
+     if let Some(x) = start {
+         super::RESTART_SOL.with(|s| *s.borrow_mut() = Some(x));
+     }
+     let t0 = crate::ticks::total();
+-    let r = match ticks {
++    let shifted = (off != 0.0).then(|| {
++        let mut q = sub.clone();
++        q.offset += off;
++        q
++    });
++    let sub = shifted.as_ref().unwrap_or(sub);
++    let mut r = match ticks {
+         Some(b) => crate::ticks::with_budget(b, || super::solve_problem(sub, child, true)),
+         None => super::solve_problem(sub, child, true),
+     };
++    if off != 0.0 {
++        r.objective = r.objective.map(|z| z - off);
++        r.best_bound -= off;
++    }
+     (r, crate::ticks::total() - t0)
+ }
+ 
+diff --git a/src/mip/mod.rs b/src/mip/mod.rs
+index a4547b4da1..7aa0a39279 100644
+--- a/src/mip/mod.rs
++++ b/src/mip/mod.rs
+@@ -800,6 +800,8 @@ pub(crate) struct CompTrace {
+     rep: Vec<usize>,
+     /// 成分ごとの最良の値 (成分の目的値)
+     best: Vec<f64>,
++    /// 成分の問題に目的の定数として渡した値 ([`trace_inc_comp_off`]。成分の求解の中から来る値から引く)
++    off: Vec<f64>,
+     /// この表の世代 ([`inc_ctx`]。表を置くたびに [`COMP_GEN`] から取る、1 から)
+     gen: u64,
+     /// 今解いている成分 (成分を並べて同時に解くときは `usize::MAX` で、各スレッドの [`COMP_CUR`] を見る)
+@@ -845,7 +847,7 @@ fn whole_value(ctx: u64, z: f64) -> Option<f64> {
+     if cur >= c.best.len() {
+         return None;
+     }
+-    c.best[cur] = c.best[cur].min(z);
++    c.best[cur] = c.best[cur].min(z - c.off[cur]);
+     let mut g = c.constant;
+     for d in 0..c.rep.len() {
+         // 写しは代表と同じ費用なので代表の値 (自分で解き直した写しは自分の値)
+@@ -875,11 +877,20 @@ pub(crate) fn trace_inc_comp(constant: f64, rep: Option<Vec<usize>>) {
+     if let Ok(mut s) = INC_TRACE.lock() {
+         s.comp = rep.map(|rep| {
+             let gen = COMP_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+-            CompTrace { constant, best: vec![f64::INFINITY; rep.len()], root_lp: vec![None; rep.len()], root_bound: vec![None; rep.len()], rep, gen, cur: usize::MAX }
++            CompTrace { constant, best: vec![f64::INFINITY; rep.len()], off: vec![0.0; rep.len()], root_lp: vec![None; rep.len()], root_bound: vec![None; rep.len()], rep, gen, cur: usize::MAX }
+         });
+     }
+ }
+ 
++/// 成分 `c` の問題に目的の定数として渡した値を置く ([`trace_inc_comp`] の中)
++pub(crate) fn trace_inc_comp_off(c: usize, off: f64) {
++    if let Ok(mut s) = INC_TRACE.lock() {
++        if let Some(o) = s.comp.as_mut().and_then(|t| t.off.get_mut(c)) {
++            *o = off;
++        }
++    }
++}
++
+ /// 今解いている成分 ([`trace_inc_comp`] の中。`usize::MAX` で受け取らない)
+ pub(crate) fn trace_inc_cur(c: usize) {
+     if let Ok(mut s) = INC_TRACE.lock() {
+@@ -963,7 +974,8 @@ pub(crate) fn root_submip_ref_secs() -> Option<f64> {
+ /// 最初の根の LP の目的値 `z` と秒 `secs` を記録する ([`RunStats::root_lp`]、最初の 1 回だけ)
+ pub(crate) fn record_root_lp(z: f64, secs: f64) {
+     if comp_root_record(|c, k| {
+-        c.root_lp[k].get_or_insert((z, secs));
++        let v = (z - c.off[k], secs);
++        c.root_lp[k].get_or_insert(v);
+     }) {
+         return;
+     }
+@@ -979,8 +991,10 @@ pub(crate) fn record_root_bound(z: f64) {
+     let clamp = env_str!("ENOMOTO_MIP_ROOT_BOUND_CLAMP").is_none_or(|v| v != "0");
+     if let Some(best) = cb {
+         // 成分分解の中: 成分の値として成分の表に置く (全体の値は [`comp_root_finish`] がまとめる)
+-        let v = if clamp && best.is_finite() { z.min(best) } else { z };
+-        if comp_root_record(|c, k| c.root_bound[k] = Some(v)) {
++        if comp_root_record(|c, k| {
++            let z = z - c.off[k];
++            c.root_bound[k] = Some(if clamp && best.is_finite() { z.min(best) } else { z });
++        }) {
+             return;
+         }
+     }
+@@ -16567,18 +16581,28 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
+ /// その組はまとめない (伝播・LP が検出する)。まとめた (消した) 行の数を返す。
+ fn merge_parallel_rows(rows: &mut Vec<Vec<(usize, f64)>>, row_lo: &mut Vec<f64>, row_up: &mut Vec<f64>) -> usize {
+     use std::collections::HashMap;
++    /// 行の形: (列, 比の格子の値, 比の仮数を丸めた値)
++    type RowForm = Vec<(usize, u64, u64)>;
+     let m = rows.len();
+-    let key_of = |r: &[(usize, f64)]| -> Option<(Vec<(usize, i64)>, f64)> {
++    // 係数の比 v = a / s の鍵: 絶対 1e-12 の格子の値と、仮数を 40 ビットに丸めた値 (相対約 1e-12) の組。両方が合うときだけ同じ形とみなす。
++    // - 格子の値は f64 のまま持つ。以前は `i64` に直していて、比が 9.2e6 を越えると最大値に張り付き、係数 1e7 と 9999998 の行を平行とみなして
++    //   まとめていた (scripts/mip_fuzz_bigm.py の種 8012: 行の下側が 2 ゆるみ、最適値 65 の問題で 71 を最適と返した。analysis/wrongans_20261224)
++    // - 最初の係数が大きい行 (1e7 y + x ...) では比が小さく、絶対の格子だけでは x の係数 1 と 1.000004 を見分けられない
++    let ratio_key = |v: f64| -> Option<(u64, u64)> {
++        let g = (v * 1e12).round() + 0.0; // -0 は 0 に揃える
++        g.is_finite().then(|| (g.to_bits(), (v + 0.0).to_bits().wrapping_add(1 << 11) >> 12))
++    };
++    let key_of = |r: &[(usize, f64)]| -> Option<(RowForm, f64)> {
+         let s = r.first()?.1;
+         if s == 0.0 {
+             return None;
+         }
+-        let mut k: Vec<(usize, i64)> = r.iter().map(|&(j, a)| (j, ((a / s) * 1e12).round() as i64)).collect();
++        let mut k: RowForm = r.iter().map(|&(j, a)| ratio_key(a / s).map(|(g, m)| (j, g, m))).collect::<Option<_>>()?;
+         k.sort_unstable();
+         Some((k, s))
+     };
+     // 形 -> (最初の行, その倍率, base x の下限, 上限)
+-    let mut groups: HashMap<Vec<(usize, i64)>, (usize, f64, f64, f64)> = HashMap::new();
++    let mut groups: HashMap<RowForm, (usize, f64, f64, f64)> = HashMap::new();
+     let mut keep = vec![true; m];
+     let mut merged = 0usize;
+     for i in 0..m {
+@@ -17177,6 +17201,27 @@ mod tests {
+         assert!((lo[i] - 1.0).abs() < 1e-12 && (up[i] - 5.0).abs() < 1e-12);
+     }
+ 
++    /// 比が大きい・小さい行でも、係数の違う行を平行とみなさないこと (mip_fuzz_bigm の種 8012 の 2 行と、最初の係数が大きい行)
++    #[test]
++    fn merge_parallel_rows_tells_large_and_small_ratios_apart() {
++        let inf = f64::INFINITY;
++        // -x0 + x1 - 9999998 y <= -3 と -x0 + x1 - 1e7 y >= -9999998 (y = 1 で x1 - x0 >= 2)
++        let mut rows = vec![vec![(0, -1.0), (1, 1.0), (2, -9999998.0)], vec![(0, -1.0), (1, 1.0), (2, -1e7)]];
++        let (mut lo, mut up) = (vec![-inf, -9999998.0], vec![-3.0, inf]);
++        assert_eq!(merge_parallel_rows(&mut rows, &mut lo, &mut up), 0);
++        // 1e7 y + x と 1e7 y + 1.000004 x
++        let mut rows = vec![vec![(0, 1e7), (1, 1.0)], vec![(0, 1e7), (1, 1.000004)]];
++        let (mut lo, mut up) = (vec![-inf, 0.0], vec![5.0, inf]);
++        assert_eq!(merge_parallel_rows(&mut rows, &mut lo, &mut up), 0);
++        // 本当に平行な行は、大きい比・小さい比でもまとめる
++        for c in [1e7, 3e-7] {
++            let mut rows = vec![vec![(0, 1.0), (1, c)], vec![(0, -3.0), (1, -3.0 * c)]];
++            let (mut lo, mut up) = (vec![-inf, -inf], vec![5.0, 0.0]);
++            assert_eq!(merge_parallel_rows(&mut rows, &mut lo, &mut up), 1);
++            assert_eq!((lo[0], up[0]), (0.0, 5.0));
++        }
++    }
++
+     /// 整数列の整数でない境界は問題を作るときに丸められること (伝播の走査省略やカットは整数の境界を前提にする。
+     /// 丸めないと不正なカットが出て最適解を切っていた)。
+     #[test]
