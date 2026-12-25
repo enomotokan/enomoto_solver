@@ -5,6 +5,67 @@ use crate::types::{ConstraintRow, Objective, RowSense, Sense, VarType, VariableD
 /// 整数変数の境界を丸めるときの許容誤差。
 pub const INT_ROUND_TOL: f64 = 1e-6;
 
+/// 写しの間で共有し、書くときに初めて分ける入れ物 (`Arc::make_mut`)。問題の行・列の表は求解の中で何枚も写す (元の問題の空間での確かめ・
+/// 対称性の行を足す前の問題・ヒューリスティクス・木のスレッド) のに、ほとんどの写しは読むだけなので、深く写すと大きい問題で 1 枚 数百 MB を
+/// 取っていた (neos-3402454-bohle の 4T で約 400 MB × 5 枚。analysis/memtree_20261224 の 5.17 節)。読み書きの仕方は中身と同じ
+#[derive(Default)]
+pub struct Shared<T>(std::sync::Arc<T>);
+
+impl<T> Clone for Shared<T> {
+    fn clone(&self) -> Self {
+        Shared(self.0.clone())
+    }
+}
+
+impl<T: std::fmt::Debug> std::fmt::Debug for Shared<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl<T> From<T> for Shared<T> {
+    fn from(v: T) -> Self {
+        Shared(std::sync::Arc::new(v))
+    }
+}
+
+impl<T> std::ops::Deref for Shared<T> {
+    type Target = T;
+    #[inline]
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
+impl<T: Clone> std::ops::DerefMut for Shared<T> {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut T {
+        std::sync::Arc::make_mut(&mut self.0)
+    }
+}
+
+impl<T: Clone> Shared<T> {
+    /// 中身を取り出す (ほかに写しがなければ写さない)
+    pub fn into_inner(self) -> T {
+        std::sync::Arc::unwrap_or_clone(self.0)
+    }
+}
+
+/// 同じものを共有していれば中身を見ずに等しい
+impl<T: PartialEq> PartialEq for Shared<T> {
+    fn eq(&self, o: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &o.0) || self.0 == o.0
+    }
+}
+
+impl<'a, T> IntoIterator for &'a Shared<Vec<T>> {
+    type Item = &'a T;
+    type IntoIter = std::slice::Iter<'a, T>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
 /// MIP の問題データ。目的は常に最小化 (`cost` は最大化なら符号反転済み)。
 #[derive(Debug, Clone)]
 pub struct MipProblem {
@@ -24,12 +85,12 @@ pub struct MipProblem {
     /// 整数列か。
     pub is_int: Vec<bool>,
     /// 行 (列番号の昇順の (列, 係数))。
-    pub rows: Vec<Vec<(usize, f64)>>,
+    pub rows: Shared<Vec<Vec<(usize, f64)>>>,
     /// 行の下限・上限。
     pub row_lo: Vec<f64>,
     pub row_up: Vec<f64>,
     /// 列方向の表現 (列 → (行, 係数))。
-    pub cols: Vec<Vec<(usize, f64)>>,
+    pub cols: Shared<Vec<Vec<(usize, f64)>>>,
     /// プロービングで見つけた 0-1 列の含意を、同時には真にならない文字の組として持つ (文字 `2j` は `x_j = 1`、
     /// `2j + 1` は `x_j = 0`)。衝突グラフ ([`super::clique::CliqueGraph`]) の辺に加える。
     pub conflict_edges: Vec<(u32, u32)>,
@@ -282,10 +343,11 @@ impl MipProblem {
         offset: f64,
         sense_sign: f64,
         is_int: Vec<bool>,
-        rows: Vec<Vec<(usize, f64)>>,
+        rows: impl Into<Shared<Vec<Vec<(usize, f64)>>>>,
         row_lo: Vec<f64>,
         row_up: Vec<f64>,
     ) -> Self {
+        let rows: Shared<Vec<Vec<(usize, f64)>>> = rows.into();
         let n = col_lo.len();
         let m = rows.len();
         // 整数列の境界は整数に丸める (伝播・カットは整数列の境界が整数であることを前提にする。前処理の伝播は
@@ -304,7 +366,7 @@ impl MipProblem {
         let cols = Self::columns_of(n, &rows);
         let nnz = rows.iter().map(|r| r.len()).sum();
         let nint = is_int.iter().filter(|&&b| b).count();
-        MipProblem { n, m, col_lo, col_up, cost, offset, sense_sign, is_int, rows, row_lo, row_up, cols, conflict_edges: Vec::new(), implied_bounds: Vec::new(), nnz, nint, pre: None }
+        MipProblem { n, m, col_lo, col_up, cost, offset, sense_sign, is_int, rows, row_lo, row_up, cols: cols.into(), conflict_edges: Vec::new(), implied_bounds: Vec::new(), nnz, nint, pre: None }
     }
 
     /// 整数列と暗黙の整数列 (連続列だが、整数解では必ず整数値になるもの) の印。カット生成で整数として扱う
@@ -888,4 +950,21 @@ pub(crate) fn dual_implint_multi() -> bool {
 /// [`dual_implint_multi`] の文字 `h` (2026-12-14 から既定): HiGHS と同じ範囲 (費用を問わず、全部の行の両側の辺が整数) の判定も使う
 pub(crate) fn dual_implint_multi_h() -> bool {
     env_def!("ENOMOTO_MIP_DUAL_IMPLINT_MULTI", "1h").is_some_and(|v| v.contains('h'))
+}
+
+#[cfg(test)]
+mod shared_tests {
+    use super::Shared;
+
+    /// 写しは書くまで同じ実体を指し、書いた側だけが分かれる
+    #[test]
+    fn clone_shares_until_written() {
+        let a: Shared<Vec<i32>> = vec![1, 2].into();
+        let mut b = a.clone();
+        assert!(std::ptr::eq(a.as_ptr(), b.as_ptr()));
+        b.push(3);
+        assert_eq!((a.len(), b.len()), (2, 3));
+        assert!(!std::ptr::eq(a.as_ptr(), b.as_ptr()));
+        assert_eq!(b.into_inner(), vec![1, 2, 3]);
+    }
 }

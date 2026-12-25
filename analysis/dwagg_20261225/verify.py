@@ -9,7 +9,7 @@ p, npz = sys.argv[1:3]
 if len(sys.argv) > 3 and sys.argv[3] == "orig":
     os.environ["DWAGG_ORIG"] = "1"
 f = next(r for r in map(json.loads, open(C.HERE / "find.jsonl")) if r["problem"] == p)["best"][0]
-d = dw.DW(p, 0, f["how"], False, True); Q = d.Q
+d = dw.DW(p, 0, f["how"], False, True, len(sys.argv) <= 3); Q = d.Q  # orig ではブロックも集約しない
 z = np.load(npz); assert np.array_equal(z["rows"], Q["rowidx"][d.lrows])
 rl, ru = Q["rl"][d.lrows], Q["ru"][d.lrows]
 isint = lambda a: np.all(a == np.round(a))
@@ -23,7 +23,7 @@ from enomoto_solver import benchmark_highs as bh
 from pathlib import Path
 sys.path.insert(0, str(C.HERE.parents[1] / "scripts")); import run_miplib_benchmark as b
 for k, B in enumerate(d.blocks):
-    o = -np.round(B["AB"].T @ pi).astype(int)
+    o = B["AB"].T @ pi; assert isint(o); o = -o.astype(int)  # 費用は丸めなしで整数 (係数は 2 進で正確に表せる値だけ)
     h = B["h"]; nv = len(o); h.changeColsCost(nv, np.arange(nv, dtype=np.int32), o.astype(float))
     h.setOptionValue("mip_rel_gap", 0.0); h.setOptionValue("mip_abs_gap", 0.0); h.setOptionValue("time_limit", 1e6); h.run()
     v1, l1 = h.getInfo().objective_function_value, h.getInfo().mip_dual_bound
@@ -31,6 +31,7 @@ for k, B in enumerate(d.blocks):
     r = b._read_our_model_compat(bh, Path(fn))[0].solve(None, False, 600.0, None, None, 1); os.unlink(fn)
     g = lambda a: r.get(a) if hasattr(r, "get") else getattr(r, a, None)
     v2 = g("objective")
-    print(f"ブロック {k}: K {B['K']} HiGHS {h.modelStatusToString(h.getModelStatus())} {v1} (下界 {l1}) ENOMOTO {g('status')} {v2}")
+    if k < 3 or v1 != v2 or v1 != l1:
+        print(f"ブロック {k}: K {B['K']} HiGHS {h.modelStatusToString(h.getModelStatus())} {v1} (下界 {l1}) ENOMOTO {g('status')} {v2}")
     tot["highs"] += B["K"] * int(round(v1)); tot["enomoto"] += B["K"] * int(round(v2))
-print("L(π) (整数) =", tot, "→ どちらも正なら実行不能")
+print("ブロック", len(d.blocks), "個"); print("L(π) (整数) =", tot, "→ どちらも正なら実行不能")

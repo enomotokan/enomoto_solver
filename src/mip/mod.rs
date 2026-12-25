@@ -1365,6 +1365,8 @@ fn solve_mip_inner(
         // `ENOMOTO_MIP_MEMCAP` の段階 3 で止めたかの印を戻す (返す状態を `memory_limit` にするかに使う)
         solver::MEMCAP_STOPPED.store(false, std::sync::atomic::Ordering::Relaxed);
     }
+    // 見張りは根から (前処理の前から) 回す。以前は木のノードのループで初めて立てていて、根の間は誰も見ていなかった
+    let _memcap = (!params.submip && solver::memcap()).then(solver::MemcapRun::new);
     // 診断用 (`ENOMOTO_MIP_NB_DIAG`): `set_basis` の置き場所と `nb_hint` の食い違いの集計 (analysis/basis_nb_diag_20261102.md)
     if crate::simplex::nb_diag::on() {
         crate::simplex::nb_diag::reset();
@@ -7140,7 +7142,7 @@ pub(crate) fn sym_twin_orbitope() -> bool {
 /// [`solver::START_SOL`]・[`solver::DEBUG_SOL`] があれば同じ写しで移す。
 fn merge_twin_classes(mut prob: MipProblem, classes: &[Vec<usize>], postsolve: &mut Vec<crate::presolve::PostsolveStep>) -> MipProblem {
     // 列の側は作り直すので先に返す
-    prob.cols = Vec::new();
+    prob.cols = Default::default();
     let MipProblem { mut col_lo, mut col_up, mut cost, offset, sense_sign, is_int, rows, row_lo, row_up, conflict_edges, implied_bounds, pre, .. } = prob;
     let mut removed = vec![false; col_lo.len()];
     let mut touched = vec![false; col_lo.len()];
@@ -7164,7 +7166,7 @@ fn merge_twin_classes(mut prob: MipProblem, classes: &[Vec<usize>], postsolve: &
         col_lo[kept] = cur_lb;
         col_up[kept] = cur_ub;
     }
-    let rows: Vec<Vec<(usize, f64)>> = rows.into_iter().map(|r| r.into_iter().filter(|&(j, _)| !removed[j]).collect()).collect();
+    let rows: Vec<Vec<(usize, f64)>> = rows.into_inner().into_iter().map(|r| r.into_iter().filter(|&(j, _)| !removed[j]).collect()).collect();
     // 併合した整数列の上限を行から締める (前処理はこの後に走らないので、集合分割の行の 0-1 列の双子が [0, 2] のまま残り、
     // 0-1 列向けの手法 (クリーク・衝突の辺) から外れていた。nw04)。行の最小・最大活動量 (無限の項の数つき) を 1 回作り、
     // 併合先の列ごとに他の項の活動量から上限を求める
@@ -7264,7 +7266,7 @@ fn dom_implication_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
     let t0 = std::time::Instant::now();
     let n = prob.n;
     let binary: Vec<bool> = (0..n).map(|j| prob.is_int[j] && prob.col_lo[j] == 0.0 && prob.col_up[j] == 1.0).collect();
-    let mut cols: Vec<Vec<(usize, f64)>> = prob.cols.clone();
+    let mut cols: Vec<Vec<(usize, f64)>> = prob.cols.to_vec();
     for c in cols.iter_mut() {
         c.sort_unstable_by_key(|e| e.0);
     }
@@ -8512,7 +8514,7 @@ fn drop_redundant_rows(prob: MipProblem, verbose: bool) -> MipProblem {
     }
     let MipProblem { col_lo, col_up, cost, offset, sense_sign, is_int, rows, row_lo, row_up, conflict_edges, implied_bounds, .. } = prob;
     let mut it = keep.iter();
-    let rows: Vec<_> = rows.into_iter().filter(|_| *it.next().unwrap()).collect();
+    let rows: Vec<_> = rows.into_inner().into_iter().filter(|_| *it.next().unwrap()).collect();
     let mut it = keep.iter();
     let row_lo: Vec<_> = row_lo.into_iter().filter(|_| *it.next().unwrap()).collect();
     let mut it = keep.iter();
@@ -9734,7 +9736,7 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
     let aug_rows: std::borrow::Cow<'_, Vec<Vec<(usize, f64)>>> = if forceq.is_empty() {
         std::borrow::Cow::Borrowed(&p.rows)
     } else {
-        let mut r = p.rows.clone();
+        let mut r = p.rows.to_vec();
         for (row, rhs) in &forceq {
             r.push(row.clone());
             p_row_lo.push(*rhs);
@@ -11086,7 +11088,7 @@ fn substitute_probe_equiv(prob: &MipProblem, mut postsolve: Vec<crate::presolve:
         let ext_first = env_str!("ENOMOTO_MIP_EQUIV_EXTEND_FIRST").is_some() && !submip && env_str!("ENOMOTO_MIP_NO_CLIQUE_EXTEND").is_none();
         let mut base = if ext_first { extend_clique_rows(prob.clone(), verbose) } else { prob.clone() };
         // 列の側は作り直す。取り出さずに残すと、下のかけ直しの間ずっと持ち続ける (neos-5114902-kasavu で 124 MB)
-        base.cols = Vec::new();
+        base.cols = Default::default();
         let MipProblem { col_lo, col_up, cost, offset, sense_sign, is_int, mut rows, mut row_lo, mut row_up, .. } = base;
         for &(j, k, neg) in &equiv {
             let (a, b) = (j.min(k), j.max(k));
@@ -12626,8 +12628,8 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
                 let m0 = prob.rows.len();
                 let merged = merge_parallel_rows(&mut prob.rows, &mut prob.row_lo, &mut prob.row_up);
                 prob.m = prob.rows.len();
-                prob.cols = Vec::new();
-                prob.cols = MipProblem::columns_of(prob.n, &prob.rows);
+                prob.cols = Default::default();
+                prob.cols = MipProblem::columns_of(prob.n, &prob.rows).into();
                 prob.nnz = prob.rows.iter().map(|row| row.len()).sum();
                 if verbose {
                     eprintln!("MIP: LIFTSPP: merged {merged} parallel rows after the lifting (rows {m0} -> {}, nonzeros {})", prob.m, prob.nnz);
@@ -14643,7 +14645,7 @@ fn dominated_binary_fixings_b(prob: &MipProblem, clo: &[f64], cup: &[f64], pred:
     let cols_own: Vec<Vec<(usize, f64)>> = if cols_sorted {
         Vec::new()
     } else {
-        let mut cols = prob.cols.clone();
+        let mut cols = prob.cols.to_vec();
         for c in cols.iter_mut() {
             c.sort_unstable_by_key(|e| e.0);
         }
