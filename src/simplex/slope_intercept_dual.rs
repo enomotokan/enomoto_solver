@@ -1138,7 +1138,7 @@ pub(crate) fn rangechk_summary() {
     eprintln!("PRICEDROP fired: main {} polish {}; failures caused by dropped rows {} (polish {})", f[0], f[1], f[2], f[3]);
     let b = super::mip_lp::back::stats();
     eprintln!("BASIS_BACK fired: singular warm bases {} (kept basis 0: {}, 1: {}, slack basis {})", b[0], b[1], b[2], b[3]);
-    if super::dse_lazy_on() {
+    if super::dse_lazy_mode() > 0 {
         let rd = |a: &[std::sync::atomic::AtomicU64; 3]| a.each_ref().map(|v| v.load(std::sync::atomic::Ordering::Relaxed));
         let (l, c) = (rd(&super::DSE_LAZY_STATS), rd(&super::DSE_LAZY_CHECK));
         eprintln!("DSE_LAZY: solves {} rows deferred {} filled {}; checked {} rows, off by more than 1e-6: {}, max rel diff {:.1e}", l[0], l[1], l[2], c[0], c[1], c[2] as f64 * 1e-12);
