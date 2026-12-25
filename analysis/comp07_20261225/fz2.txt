@@ -1,0 +1,66 @@
+== 4T 既定の上限 両方入り
+sym_infeas rc=0 panic 0 | bad 0 of 600 infeasible 315 time 12.7
+objint rc=0 panic 0 | bad 0 of 2000 status {'optimal': 1937, 'infeasible': 63} with nodes>0 90 new step 157 new step and nodes>0 0 c range with width 36 c and nodes>0 0 time 189.3
+binpack rc=0 panic 0 | bad 0 of 300 {'infeasible': 84, 'optimal': 216} time 42.0
+symmetric rc=0 panic 0 | bad 0 of 400 time 40.8
+slack rc=0 panic 0 | done 2000 (seeds 0..1999): mismatches 0, HiGHS statuses {'Infeasible': 1278, 'Optimal': 501, 'Primal infeasible or unbounded': 215, 'Unbounded': 6}
+tiny rc=0 panic 0 | bad 0 of 800 time 18.4 (strict 68: 値の一致だけの以前の判定) refbad 2
+highs rc=0 panic 0 | bad 0 of 600 time 24.3
+bigbound rc=0 panic 0 | bad 0 of 4000 (problems with a 9.2e17 bound 3499 ) time 86.7
+rcbig rc=0 panic 0 | bad 0 of 2000 time 30.3
+clique rc=0 panic 0 | bad 0 of 1000 time 35.3
+fixed_charge rc=0 panic 0 | bad 0 of 1000 {'optimal': 714, 'infeasible': 286} time 19.9
+genlazy rc=0 panic 0 | bad 0 of 1000 time 72.8
+components rc=0 panic 0 | bad 0 of 400 statuses {'optimal': 298, 'infeasible': 102} time 21.4
+mcf rc=0 panic 0 | bad 0 of 400 {'optimal': 379, 'infeasible': 21} time 37.5
+bigm rc=0 panic 0 | bad 0 of 400 {'optimal': 370, 'infeasible': 30} ref_bad 0 time 46.1
+symeq rc=0 panic 0 | bad 0 of 400 time 12.4
+objclq rc=0 panic 0 | bad 0 of 400 {'optimal': 382, 'infeasible': 18} time 31.1
+implint rc=0 panic 0 | bad 0 of 400 time 6.0
+== 1T 上限 30 両方入り
+objint rc=0 panic 0 | bad 0 of 2000 status {'optimal': 1937, 'infeasible': 63} with nodes>0 257 new step 159 new step and nodes>0 1 c range with width 36 c and nodes>0 0 time 151.8
+sym_infeas rc=0 panic 0 | bad 0 of 600 infeasible 315 time 163.9
+symmetric rc=0 panic 0 | bad 0 of 400 time 11.3
+binpack rc=0 panic 0 | bad 0 of 300 {'infeasible': 84, 'optimal': 216} time 162.0
+tiny rc=0 panic 0 | bad 0 of 800 time 10.4 (strict 68: 値の一致だけの以前の判定) refbad 2
+highs rc=0 panic 0 | bad 0 of 600 time 13.5
+slack rc=0 panic 0 | done 2000 (seeds 0..1999): mismatches 0, HiGHS statuses {'Infeasible': 1278, 'Optimal': 501, 'Primal infeasible or unbounded': 215, 'Unbounded': 6}
+rcbig rc=0 panic 0 | bad 0 of 2000 time 30.4
+bigbound rc=0 panic 0 | bad 0 of 4000 (problems with a 9.2e17 bound 3499 ) time 66.5
+clique rc=0 panic 0 | bad 0 of 1000 time 36.4
+fixed_charge rc=0 panic 0 | bad 0 of 1000 {'optimal': 714, 'infeasible': 286} time 32.2
+components rc=0 panic 0 | bad 0 of 400 statuses {'optimal': 298, 'infeasible': 102} time 18.5
+genlazy rc=0 panic 0 | bad 0 of 1000 time 59.3
+mcf rc=0 panic 0 | bad 0 of 400 {'optimal': 379, 'infeasible': 21} time 48.0
+bigm rc=0 panic 0 | bad 0 of 400 {'optimal': 370, 'infeasible': 30} ref_bad 0 time 33.5
+objclq rc=0 panic 0 | bad 0 of 400 {'optimal': 382, 'infeasible': 18} time 38.1
+implint rc=0 panic 0 | bad 0 of 400 time 5.6
+symeq rc=0 panic 0 | bad 0 of 400 time 45.1
+== 1T 既定の上限 両方入り
+objint rc=0 panic 0 | bad 0 of 2000 status {'optimal': 1937, 'infeasible': 63} with nodes>0 244 new step 159 new step and nodes>0 2 c range with width 36 c and nodes>0 0 time 123.9
+sym_infeas rc=0 panic 0 | bad 0 of 600 infeasible 315 time 142.3
+symmetric rc=0 panic 0 | bad 0 of 400 time 8.8
+binpack rc=0 panic 0 | bad 0 of 300 {'infeasible': 84, 'optimal': 216} time 136.1
+tiny rc=0 panic 0 | bad 0 of 800 time 9.2 (strict 68: 値の一致だけの以前の判定) refbad 2
+highs rc=0 panic 0 | bad 0 of 600 time 14.3
+slack rc=0 panic 0 | done 2000 (seeds 0..1999): mismatches 0, HiGHS statuses {'Infeasible': 1278, 'Optimal': 501, 'Primal infeasible or unbounded': 215, 'Unbounded': 6}
+rcbig rc=0 panic 0 | bad 0 of 2000 time 53.6
+bigbound rc=0 panic 0 | bad 0 of 4000 (problems with a 9.2e17 bound 3499 ) time 111.7
+clique rc=0 panic 0 | bad 0 of 1000 time 60.1
+fixed_charge rc=0 panic 0 | bad 0 of 1000 {'optimal': 714, 'infeasible': 286} time 44.8
+components rc=0 panic 0 | bad 0 of 400 statuses {'optimal': 298, 'infeasible': 102} time 33.5
+genlazy rc=0 panic 0 | bad 0 of 1000 time 86.7
+mcf rc=0 panic 0 | bad 0 of 400 {'optimal': 379, 'infeasible': 21} time 44.4
+bigm rc=0 panic 0 | bad 0 of 400 {'optimal': 370, 'infeasible': 30} ref_bad 0 time 31.4
+symeq rc=0 panic 0 | bad 0 of 400 time 42.4
+implint rc=0 panic 0 | bad 0 of 400 time 4.9
+objclq rc=0 panic 0 | bad 0 of 400 {'optimal': 382, 'infeasible': 18} time 31.8
+== 下界 4T 上限 30
+bad 0 optimal 880 stopped 75 infeasible 687 err 0
+== 下界 1T 上限 30
+bad 0 optimal 812 stopped 152 infeasible 687 err 0
+== 打ち切り値つき 4T 上限 30
+結果 {'n': 960, 'err': 0, 'bad': 0, 'both': 0, 'restarted': 202, 'work_cap>0': 0, 'dropped>0': 0, 'infeasible': 540, 'optimal': 420} time 443.8
+== 打ち切り値つき 1T 上限 30
+結果 {'n': 960, 'err': 0, 'bad': 0, 'both': 0, 'restarted': 340, 'work_cap>0': 0, 'dropped>0': 0, 'infeasible': 540, 'optimal': 420} time 457.3
+DONE
