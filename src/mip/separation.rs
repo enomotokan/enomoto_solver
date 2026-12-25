@@ -10430,7 +10430,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     p.offset,
                     p.sense_sign,
                     p.is_int.clone(),
-                    p.rows.iter().cloned().chain(aux.iter().map(|(r, _)| r.clone())).collect(),
+                    p.rows.iter().cloned().chain(aux.iter().map(|(r, _)| r.clone())).collect::<Vec<_>>(),
                     p.row_lo.iter().copied().chain(aux.iter().map(|&(_, b)| b)).collect(),
                     p.row_up.iter().copied().chain(aux.iter().map(|&(_, b)| b)).collect(),
                 );
