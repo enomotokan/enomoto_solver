@@ -1,0 +1,232 @@
+元の先端: fb5b1e60b560b198c09caf75cc8d79408183e6c8 (ccr-1beed81b-ex0uhq)。20 個を既定にする差分。当て方: git apply analysis/removeC_20261224/default_on.patch
+
+diff --git a/analysis/dynparam_20261223/removable.md b/analysis/dynparam_20261223/removable.md
+index f703fc2c66..3b26cf8097 100644
+--- a/analysis/dynparam_20261223/removable.md
++++ b/analysis/dynparam_20261223/removable.md
+@@ -429,7 +429,7 @@ P58 1T・4T × 種 1〜3 で (秒 + 10) の相乗平均の比 (README §4: 区
+ ## 6. 根拠の記録がなかった値 (30 行、2026-12-24 に数えて外した形も走らせた)
+ 
+ 数え・腕・束の記録は `analysis/removeC_20261224/README.md`。判断は (a) 外しても道筋が同じ → 消す、(b) 道筋が変わるが悪くない → 束で比べる、(c) 残す。
+-束 `b6`・`b7` は `ENOMOTO_MIP_NOCONST` の札で、既定は切。比は `b6` が 1T 0.992 [0.947, 1.040] (手間)・4T 1.004 [0.986, 1.022] (秒)、`b7` が 4T 0.998 [0.978, 1.018]。**4T の秒は DYNCOUNT=1 付きで測っていたので判断に使わない** (removeC_20261224 の README 4.4 節。付けずに測り直した P58・300 秒・種 3・4 の (秒 + 10) の比は、1T の `b6` 0.996 [0.955, 1.038]、4T の `b6`+`b7` 0.986 [0.959, 1.013]。同 4.7 節)。既定にするかは未定。
++束 `b6`・`b7` は `ENOMOTO_MIP_NOCONST` の札で、2026-12-25 に 20 個を既定で入れた (残したのは `lmrow`・`sf16`・`spawn`)。比は `b6` が 1T 0.992 [0.947, 1.040] (手間)・4T 1.004 [0.986, 1.022] (秒)、`b7` が 4T 0.998 [0.978, 1.018]。**4T の秒は DYNCOUNT=1 付きで測っていたので判断に使わない** (removeC_20261224 の README 4.4 節。付けずに測り直した P58・300 秒・種 3・4 の (秒 + 10) の比は、1T の `b6` 0.996 [0.955, 1.038]、4T の `b6`+`b7` 0.986 [0.959, 1.013]。同 4.7 節)。既定にするかは未定。
+ 「手間」は 1T の tick の合計の比 (外した形 ÷ 既定、300 秒・種 1、かっこは問題数)。「回」は P58 種 1 の判定の回数 (主 + サブ MIP)。
+ 
+ | 値 | 今の値 | 数え | 外した形の結果 | 判断 |
+@@ -441,9 +441,9 @@ P58 1T・4T × 種 1〜3 で (秒 + 10) の相乗平均の比 (README §4: 区
+ | `MAX_RESTARTS` | 4 | 1T は 0/1634、4T は 9/1656 (2 問) | 1T は同じ | (b) 束 `b6` |
+ | `CUT_PHASE2_MAXPAR` | 0.3 | 2 問 | 0.955 (4) | (b) 束 `b6` |
+ | `fj2_search_from:1024` (`FJ_TOTAL`) | 1024 | 14 + 13 問 | 1.002 (9) | (b) 束 `b6` |
+-| `LOCALMIP_SAMPLE_ROWS` | 3 | 20 問 | 1.000 (9)、blend2 (1T、32 種) 1.31 で 4 本が 7.7〜15 倍 | (c) 外すと悪い: 前処理の FJ + Local-MIP が解を見つけられず上限まで回る (removeC_20261224 の 4.8 節。札は `b6` に残るので、比べるときは `b6-lmrow`) |
++| `LOCALMIP_SAMPLE_ROWS` | 3 | 20 問 | 1.000 (9)、blend2 (1T、32 種) 1.31 で 4 本が 7.7〜15 倍 | (c) 外すと悪い: 前処理の FJ + Local-MIP が解を見つけられず上限まで回る (removeC_20261224 の 4.8 節。札 `lmrow` は `b6` から外した) |
+ | `LOCALMIP_SP`・`_CHAIN_DEPTH` | 3e-4・32 | 6・19 問 | 1.001 (7)・0.997 (9) | (b) 束 `b6` |
+-| `subfix_dive_with` の列の選び (`SFCH`) 0.5・幅 0.1・16 列ごと | 0.5・0.1・16 | 7・36 問 | 0.947 (4)・1.000 (9)・1.006 (9) | (b) 束 `b6` |
++| `subfix_dive_with` の列の選び (`SFCH`) 0.5・幅 0.1・16 列ごと | 0.5・0.1・16 | 7・36 問 | 0.947 (4)・1.000 (9)・1.006 (9) | (b) 束 `b6`。16 列ごとの `sf16` は束から外して残した (removeC_20261224 の 4.14・4.15 節) |
+ | `OUTCOME_MIN_NODES` (6.1 から) | 50 | 1530 回中 882 回変わる (33 問) | 0.903 (9) | (c) 外すと悪い: nw04 が種 3・4 とも 1.5 倍 |
+ | `interior_rounding:α` | 1.0〜0.2 の 5 点 | 40 問 | 1.0 だけにして 0.943 (7) | (b) 束 `b6` |
+ | `BB_EVERY_INC` | 4 | 39 + 39 問 | 暫定解のない側と同じ 10 にして 1.024 (7) | (c) 外しても得がない (悪い問題の側で 1.013) |
+@@ -453,7 +453,7 @@ P58 1T・4T × 種 1〜3 で (秒 + 10) の相乗平均の比 (README §4: 区
+ | `HEUR_MU_HYST`・`_STAGNANT`・`_MIN_OBS`・`_ROLE_MIN_OBS` (4T) | 0.5・4・3・10 | 判断が変わる 22/207・254/1437・0/1437・67/1437 | 1・1・1・1 | (b) 束 `b7` |
+ | `HEUR_ROLE_PATIENCE` (4T) | 20 | 当たり 1/197 | 上限なし | (b) 束 `b7` |
+ | `HEUR_TRIG_WARM_FRAC`・`HEUR_TRIG_NODES` (4T) | 0.05・100 | 1735・1912 回 / 1982 | 0・0 | (b) 束 `b7` |
+-| `TREE_SPAWN_NODES`・`TREE_HEUR_DIV_NOINC` (4T) | 2・2 | 49/106、DIV は P58 で通らない | 1・1 | (b) 束 `b7` |
++| `TREE_SPAWN_NODES`・`TREE_HEUR_DIV_NOINC` (4T) | 2・2 | 49/106、DIV は P58 で通らない | 1・1 | DIV は (b) 束 `b7` (札 `hdiv`)。SPAWN は (c) 外すと根の強分枝をスレッドで分けられない (札 `spawn`、removeC_20261224 の 4.14 節) |
+ | `CLIQUE_SIG_A`・`_SIG_B` | 1.8・0.41 | 53 問 | A = 0 で 0.981 (8)、B = −1000 で同じ (8) | 未定: 8 問の一致だけでは決めない。全問が要る |
+ | `SUBFIX_RATE0` | 0.6 | 35 問 | 0.95 で 0.962、0.3 で 0.986 (9) | (c) 出発の値。その後は成果で動く。半分・2 倍で差がない |
+ | `NOINC_RENS_RATE` | 0.8 | 3 問 | 0.4・0.95 とも swath1・physiciansched6-2・ns1116954 の秒は大差なし | (c) 目標の固定率そのもので、外した形がない |
+diff --git a/analysis/protoscreen_20261124/check_default.py b/analysis/protoscreen_20261124/check_default.py
+index 3459c38ead..0d78a16ce8 100644
+--- a/analysis/protoscreen_20261124/check_default.py
++++ b/analysis/protoscreen_20261124/check_default.py
+@@ -215,6 +215,10 @@ ENOMOTO_T_MIP_SHIFTPROP_BACKTRACKS=20` を引数で渡すと前の基準 (5483)
+ 2026-12-25: `ENOMOTO_MIP_CUTINF`・`ENOMOTO_MIP_INFCHK_NOHEUR` の既定化でも 6 問とも基準と一致したので、`ref_default.json` は書き直していない (analysis/infeas_20261224 10 節)。
+ 2026-12-25: `ENOMOTO_MIP_PAIRROW=1` の既定化でも 6 問とも基準と一致した (6 問で足す組がない) ので、`ref_default.json` は書き直していない
+ (analysis/pairrow_20261225 5 節)。
++2026-12-25 (利用者の承認「2件とも既定化」・HEAD5 の依頼、analysis/removeC_20261224): `ENOMOTO_MIP_NOCONST` の束 b6・b7 を既定にした (前処理・解探しの決め打ちの
++値を 20 個なくす)。mik-250-20-75-4 (5295 → 4893) のノード数が変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。
++ほかの 5 問は一致。`ENOMOTO_MIP_NOCONST=0,b1,b2` を引数で渡すと、既定化の直前の先端と同じになる (mik-250-20-75-4 5295、exp-1-500-5-5 0)。
++exp-1-500-5-5 の 0 は前の基準 (1) と違うが、これは束の前から先端にあったずれ (README 4.16 節)。束を入れると 1 になる。
+ """
+ import json, os, subprocess, sys
+ from pathlib import Path
+diff --git a/analysis/protoscreen_20261124/ref_default.json b/analysis/protoscreen_20261124/ref_default.json
+index d909e436e6..acd682241b 100644
+--- a/analysis/protoscreen_20261124/ref_default.json
++++ b/analysis/protoscreen_20261124/ref_default.json
+@@ -23,7 +23,7 @@
+   },
+   "mik-250-20-75-4": {
+    "status": "optimal",
+-   "nodes": 5295,
++   "nodes": 4893,
+    "objective": -52300.99999999998
+   },
+   "markshare_4_0": {
+diff --git a/docs/improvement_history.md b/docs/improvement_history.md
+index 71f743e0d7..88e3f55c23 100644
+--- a/docs/improvement_history.md
++++ b/docs/improvement_history.md
+@@ -15369,3 +15369,17 @@ analysis/wrongans_20261224/README.md (直し 3・4、8be29760b)、analysis/inter
+   (fuzz_cutinf 6000 問・sym_infeas 600・広い係数 1400・smallcoef 2000、1T・4T) で新しい誤りなし。INFCHK_NOHEUR はふつうの fuzz では働かないので、
+   解き直しを強制 (`ENOMOTO_MIP_DEBUG_INFCHK_FORCE`) した fuzz 4 種でも確かめた。
+ - 戻すとき: `ENOMOTO_MIP_CUTINF=0`・`ENOMOTO_MIP_INFCHK_NOHEUR=0` (どちらか 1 つだけでも戻せる)。
++
++## 2026-12-25: 前処理・解探しの決め打ちの値を 20 個なくす (`ENOMOTO_MIP_NOCONST` の束 b6・b7 も既定に。`=0,b1,b2` でこの 20 個だけ前の形。利用者の承認 2026-12-25「2件とも既定化」、HEAD5 から伝達)
++
++- 目的: 速さを保って決め打ちの値を減らすため (b1・b2 と同じ方針)。元の値は、前の形に戻す口としてコードに残っている。
++- 中身 (`src/noconst_pre.rs`): b6 の 12 個 (`fjtot`・`lmdep`・`lmsp`・`sfch`・`sfstep`・`alpha1`・`lnsmin`・`tocand`・`ph2par`・`rstnnz`・`rstmax`・`rlurk`) と、
++  4T だけで効く b7 の 4 札・8 個 (`hmu`・`htrig`・`hdiv`・`hpat`)。
++- **残した 3 個:** `lmrow` (1T の blend2 が 1.31 倍、4 本は 7.7〜15 倍)、`sf16` (s250r10 が 4T・120 秒の上限を約 90 秒越えた。数え方の直しで消えたので、なくす案を別に出す)、
++  `spawn` (木のスレッドを先に起こすと、根の強分枝をスレッドで分けられない。app1-2 で 2 倍前後遅くなる)。
++- 根拠 (`analysis/removeC_20261224/README.md`):
++  - P58 4T・300 秒・種 3・4 (1 本ずつ、`sf16`・`spawn` も入れた 22 個の形): (秒 + 10) の比 1.011 [0.985, 1.038]、解けた数 102 → 102、目的値の違いなし。
++  - P58 1T・種 3 の手間 (20 個の形): 1.000 [0.964, 1.038]。
++  - 大きい 10 問 (4T・120 秒): 決まった害なし。physiciansched6-2 は種 10〜33 で 1.09 [0.91, 1.31] で、1 割ほどの遅れは否定できない。
++- 測っていないこと: 20 個ちょうどの P58 4T の秒。300 秒より長い求解。
++- 確かめ: cargo test 1T・4T、fuzz 1T・4T の誤り 0、時間の上限なしの 16 問が 1T・4T とも最適で終わる。check_default は mik-250-20-75-4 のノード数だけ変わり、基準を書き直した。
+diff --git a/src/mip/fj.rs b/src/mip/fj.rs
+index 7faf3e502c..200d5eac51 100644
+--- a/src/mip/fj.rs
++++ b/src/mip/fj.rs
+@@ -831,6 +831,11 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
+     fj2_search_shared(p, lo, up, start, time_cap, seed, stop, None)
+ }
+ 
++/// FJ2 の 1 回の手間の上限。既定では上限なし (最後の改善からの上限で止まる)、`ENOMOTO_MIP_NOCONST=0` で前の形の「非零の数 × 1024」([`crate::noconst_pre`] の `fjtot`)
++fn fj2_total_cap(nnz: u64, mult: u64) -> u64 {
++    crate::noconst_pre::or(crate::noconst_pre::Np::FjTot, u64::MAX, (nnz << 10) * mult)
++}
++
+ /// [`fj2_search_from`] で、同じ問題 `p` を探すほかのスレッドと行列を共有するもの (`share` は `p` ごとに 1 つ)
+ #[allow(clippy::too_many_arguments)]
+ pub(super) fn fj2_search_shared(p: &super::problem::MipProblem, lo: &[f64], up: &[f64], start: Option<&[f64]>, time_cap: f64, seed: u64, stop: Option<&std::sync::atomic::AtomicBool>, share: Option<&FjShare>) -> Option<Vec<f64>> {
+@@ -846,9 +851,9 @@ pub(super) fn fj2_search_shared(p: &super::problem::MipProblem, lo: &[f64], up:
+     let halt = || stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) || past_end();
+     let (mut s, mat, nnz, obj_ci) = fj_build(p, lo, up, start, seed, true, share, &halt)?;
+     let mat = &*mat;
+-    // 手間の上限 (非零の数 × 1024、最後の改善から × 256)。`ENOMOTO_T_MIP_FJ_EFFORT_MULT` 倍にする (診断用、既定 1)
++    // 手間の上限 (全体は [`fj2_total_cap`]、最後の改善からは非零の数 × 256)。`ENOMOTO_T_MIP_FJ_EFFORT_MULT` 倍にする (診断用、既定 1)
+     let mult = tunable!("ENOMOTO_T_MIP_FJ_EFFORT_MULT", 1u64, u64).max(1);
+-    let max_total = crate::noconst_pre::or(crate::noconst_pre::Np::FjTot, u64::MAX, (nnz.max(1) << 10) * mult);
++    let max_total = fj2_total_cap(nnz.max(1), mult);
+     let max_since = (nnz.max(1) << 8) * mult;
+     let start_viol = s.violated.len();
+     let (mut first_steps, mut first_effort) = (u64::MAX, u64::MAX);
+@@ -1399,7 +1404,7 @@ mod tests {
+             let halt = || false;
+             let b = super::FjEngine::new(&p, &col_lo, &col_up, None, seed, &halt).and_then(|mut e| {
+                 let nnz = e.nnz().max(1);
+-                e.run(nnz << 10, nnz << 8, &halt)
++                e.run(super::fj2_total_cap(nnz, 1), nnz << 8, &halt)
+             });
+             let bits = |v: &Option<Vec<f64>>| v.as_ref().map(|x| x.iter().map(|f| f.to_bits()).collect::<Vec<_>>());
+             assert_eq!(bits(&a), bits(&b), "case {case}");
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index c5d2172c88..622b19b60f 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -27712,7 +27712,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         if self.pool_tid == 0 || env_str!("ENOMOTO_MIP_TREE_HEUR_ALL").is_some() {
+             return true;
+         }
+-        let k = if self.has_cutoff_value() { pool.threads.div_ceil(tunable!("ENOMOTO_T_MIP_TREE_HEUR_DIV_INC", 2usize, usize).max(1)) } else { pool.threads.div_ceil(tunable!("ENOMOTO_T_MIP_TREE_HEUR_DIV_NOINC", crate::noconst_pre::or(crate::noconst_pre::Np::Spawn, 1, 2usize), usize).max(1)) };
++        let k = if self.has_cutoff_value() { pool.threads.div_ceil(tunable!("ENOMOTO_T_MIP_TREE_HEUR_DIV_INC", 2usize, usize).max(1)) } else { pool.threads.div_ceil(tunable!("ENOMOTO_T_MIP_TREE_HEUR_DIV_NOINC", crate::noconst_pre::or(crate::noconst_pre::Np::HDiv, 1, 2usize), usize).max(1)) };
+         (self.pool_tid as usize) < k
+     }
+ 
+diff --git a/src/noconst_pre.rs b/src/noconst_pre.rs
+index 01302adade..68c12e82a1 100644
+--- a/src/noconst_pre.rs
++++ b/src/noconst_pre.rs
+@@ -1,4 +1,6 @@
+-//! 試作 `ENOMOTO_MIP_NOCONST` (既定は切) の前処理・解探しの分 (analysis/noconst_20261224/pre.md)。印の読み方は [`crate::noconst`] と同じ:
++//! `ENOMOTO_MIP_NOCONST` の前処理・解探しの分 (analysis/noconst_20261224/pre.md)。印の読み方は [`crate::noconst`] と同じ:
++//! 束 [`B6`]・[`B7`] (20 個) は既定で入る (2026-12-25 に既定化、analysis/removeC_20261224)。`ENOMOTO_MIP_NOCONST=0` (または `off`) で前の形に戻る
++//! (LP・伝播の `b1`・`b2` を残してこの 20 個だけを戻すなら `0,b1,b2`)。ほかの値は書けば足され、`0` と並べれば書いた値だけになる。
+ //! `,` 区切りの名前で、束の名 `b3` (前処理)・`b4` (解探し)・`b6`・`b7` (根拠の記録がなかった値。`b7` は 4T だけ)・`b9` (片側に固定) は [`B3`]・[`B4`]・[`B6`]・[`B7`]・[`B9`] の組に開く。`b4-s3gap` のように
+ //! 束の名の後に `-名前` を続けると、束からその値を抜く。知らない名前は無視する (LP・伝播の名前は [`crate::noconst`] が読む)。
+ //! 値ごとの環境変数 (`ENOMOTO_T_*`) を明示すれば、そちらが勝つ (この印は既定の値だけを替える)。
+@@ -48,24 +50,25 @@ items! {
+     Gap1R "gap1r",      // 間隙 1 のプロービングの回りの上限なし (`GAP1_PROBE_ROUNDS`。固定が出なくなれば終わる)
+     RopMin "ropmin",    // 根の目的のプロービングの候補の数の下限なし (`ROOT_OBJ_PROBE_MIN_CANDS`)
+     FpIt "fpit",        // Feasibility Pump の回数 100 の上限なし (LP の反復の予算と循環の検査は残る)
+-    // B6 (removable.md 6 節: 根拠の記録がなかった値。analysis/removeC_20261224)
++    // B6 (既定で入る。removable.md 6 節: 根拠の記録がなかった値。analysis/removeC_20261224)
+     FjTot "fjtot",      // FJ2 の 1 回の手間の上限「非零の 1024 倍」なし (停滞の 256 倍で止まる)
+-    LmRow "lmrow",      // Local-MIP の破れた行の標本の上限なし (`LOCALMIP_SAMPLE_ROWS`。手の数の上限は残る)
++    LmRow "lmrow",      // Local-MIP の破れた行の標本の上限なし (`LOCALMIP_SAMPLE_ROWS`。手の数の上限は残る)。1T の blend2 が遅くなるので束に入れない
+     LmDep "lmdep",      // Local-MIP の続けて動かす深さの上限なし (`LOCALMIP_CHAIN_DEPTH`)
+     LmSp "lmsp",        // Local-MIP の重みをならす確率を 0 にする (`LOCALMIP_SP`)
+     SfCh "sfch",        // SUBFIX の丸め幅の和の上限 0.5 なし
+     SfStep "sfstep",    // SUBFIX の 1 段の幅を 0.1 でなく目標までにする
+-    Sf16 "sf16",        // SUBFIX の固定率を 16 列ごとでなく毎回見る
++    Sf16 "sf16",        // SUBFIX の固定率を 16 列ごとでなく毎回見る。整数列の多い s250r10 で時間の上限を 90 秒越えたので束に入れない
+     Alpha1 "alpha1",    // 内点の中心の丸めを中心だけにする (5 点の混ぜ方なし)
+     LnsMin "lnsmin",    // 大近傍探索の時間の割合の下限なし (`LNS_TIME_MIN`)
+     ToCand "tocand",    // 2 列の入れ替えの相手の数の上限なし (`TWOOPT_CANDS`)
+     Ph2Par "ph2par",    // カットの選びの 2 段目の平行度の上限なし (`CUT_PHASE2_MAXPAR`)
+     RstNnz "rstnnz",    // 再スタートの縮みの下限なし (`RSTCRIT_NNZ`。手間の比べ ROOTRESTART2 が決める)
+     RstMax "rstmax",    // 再スタートの回数の上限なし (`MAX_RESTARTS`)
+-    // B7 (同、4T だけの値)
++    // B7 (同、既定で入る。4T だけの値)
+     HMu "hmu",          // 解探し役の入れ替えの判断の余裕と観測の下限なし (`HEUR_MU_HYST`・`_STAGNANT` 1、`_MIN_OBS`・`_ROLE_MIN_OBS` 1)
+     HTrig "htrig",      // 解探し役を起こすまでの温まりなし (`HEUR_TRIG_WARM_FRAC`・`_NODES`。1 秒は残る)
+-    Spawn "spawn",      // 従を最初のノードから始める (`TREE_SPAWN_NODES`)、暫定解のないときの役の数を割らない (`TREE_HEUR_DIV_NOINC`)
++    Spawn "spawn",      // 従を最初のノードから始める (`TREE_SPAWN_NODES`)。根の強分枝を 4 スレッドで分けられなくなる (app1-2 で 4〜8 秒 → 16〜26 秒) ので束に入れない
++    HDiv "hdiv",        // 暫定解のないときの役の数を割らない (`TREE_HEUR_DIV_NOINC`)
+     HPat "hpat",        // 解探し役をやめるまでの失敗の回数の上限なし (`HEUR_ROLE_PATIENCE`)
+     // B9 (片側に固定・ほかの仕組みに含める)
+     Dens "dens",        // 等式の階数の判定をいつも疎な消去で行う (`DENSE_DENSITY_THRESHOLD`)
+@@ -79,14 +82,17 @@ items! {
+ /// `lrow0`・`lrow1` は MIP の前処理では通らず LP 単独と FJ だけに効くので入れない
+ const B3: &[&str] = &["pstk", "clqext", "forceq", "dstk"];
+ const B4: &[&str] = &["nrlow", "topass", "wcro", "lmr", "alns", "ropmin", "wcvb", "wcf", "sfretry", "fpit"];
+-const B6: &[&str] = &["fjtot", "lmrow", "lmdep", "lmsp", "sfch", "sfstep", "sf16", "alpha1", "lnsmin", "tocand", "ph2par", "rstnnz", "rstmax", "rlurk"];
+-const B7: &[&str] = &["hmu", "htrig", "spawn", "hpat"];
++const B6: &[&str] = &["fjtot", "lmdep", "lmsp", "sfch", "sfstep", "alpha1", "lnsmin", "tocand", "ph2par", "rstnnz", "rstmax", "rlurk"];
++const B7: &[&str] = &["hmu", "htrig", "hdiv", "hpat"];
+ const B9: &[&str] = &["rstexp"];
+ 
++/// 印の文字列から、外す値の組を作る。`b6`・`b7` は `0`・`off` がなければいつも入る
+ fn parse(v: &str) -> u64 {
+     let bit = |n: &str| NAMES.iter().filter(|e| e.0 == n).fold(0u64, |a, e| a | 1 << e.1 as u32);
+     let group = |g: &[&str]| g.iter().fold(0u64, |a, n| a | bit(n));
+-    v.split(',').map(str::trim).fold(0, |acc, item| {
++    let items = || v.split(',').map(str::trim);
++    let base = if items().any(|n| n == "0" || n == "off") { 0 } else { group(B6) | group(B7) };
++    items().fold(base, |acc, item| {
+         let mut parts = item.split('-').map(str::trim);
+         let head = match parts.next().unwrap_or("") {
+             "b3" => group(B3),
+@@ -104,7 +110,7 @@ fn parse(v: &str) -> u64 {
+ #[inline]
+ pub(crate) fn np(i: Np) -> bool {
+     static M: OnceLock<u64> = OnceLock::new();
+-    let m = *M.get_or_init(|| std::env::var("ENOMOTO_MIP_NOCONST").map_or(0, |v| parse(&v)));
++    let m = *M.get_or_init(|| parse(&std::env::var("ENOMOTO_MIP_NOCONST").unwrap_or_default()));
+     m >> (i as u32) & 1 != 0
+ }
+ 
+@@ -124,10 +130,17 @@ mod tests {
+         for g in [B3, B4, B6, B7, B9] {
+             assert!(g.iter().all(|n| NAMES.iter().any(|e| e.0 == *n)));
+         }
+-        assert_eq!(parse(""), 0);
+-        assert_eq!(parse("b1,ft"), 0);
+-        assert_eq!(parse("dens"), 1 << Np::Dens as u32);
+-        assert_eq!(parse("b3-pstk"), parse("b3") & !parse("pstk"));
+-        assert_eq!(parse("b3,s3gap"), parse("b3") | parse("s3gap"));
++        // 既定は b6・b7 だけ (lmrow・sf16・spawn は入らない)。知らない名前を書いても切れない
++        assert_eq!(parse(""), parse("0,b6,b7"));
++        assert_eq!(parse("").count_ones() as usize, B6.len() + B7.len());
++        assert_eq!(parse("") & (1u64 << Np::LmRow as u32 | 1 << Np::Sf16 as u32 | 1 << Np::Spawn as u32), 0);
++        assert_eq!(parse("b1,ft"), parse(""));
++        // 0・off で前の形、0 と並べれば書いた値だけ
++        assert_eq!(parse("0"), 0);
++        assert_eq!(parse("off"), 0);
++        assert_eq!(parse("0,b1"), 0);
++        assert_eq!(parse("0,dens"), 1 << Np::Dens as u32);
++        assert_eq!(parse("0,b3-pstk"), parse("0,b3") & !parse("0,pstk"));
++        assert_eq!(parse("0,b3,s3gap"), parse("0,b3") | parse("0,s3gap"));
+     }
+ }
