@@ -451,6 +451,12 @@ pub fn is_cancelled() -> bool {
     if YIELD_ON.with(|y| y.get()) {
         run_yield();
     }
+    // 試作 `ENOMOTO_MIP_SUMSIDE` ([`crate::mip::sumside`]): 本体は番を見る、子は許された手間で待つ
+    if crate::mip::sumside::turn_on() {
+        crate::mip::sumside::turn();
+    } else if crate::mip::sumside::child_on() && crate::mip::sumside::pause() {
+        return true;
+    }
     TOKEN.with(|t| t.borrow().as_ref().is_some_and(|a| a.load(Ordering::Relaxed))) || deadline_passed() || (HALT_CANCELS.with(|h| h.get()) && halted()) || lp_cap_over() || iter_race_over() || work_race_over()
 }
 
