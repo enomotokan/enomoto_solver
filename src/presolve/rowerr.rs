@@ -196,11 +196,11 @@ pub(crate) fn carry(old: &[(usize, f64)], new: &[(usize, f64)]) -> f64 {
     if any() { put(new, get(old.iter().copied())) } else { 0.0 }
 }
 
-/// 固定列の項を右辺へ移した行 (`old` → `new`、右辺 `new_rhs`) の誤差を引き継ぐ ([`carry`])。試作 `ENOMOTO_T_ROWERR_FOLD=1` では、移した量の和 `moved`
+/// 固定列の項を右辺へ移した行 (`old` → `new`、右辺 `new_rhs`) の誤差を引き継ぐ ([`carry`])。`ENOMOTO_T_ROWERR_FOLD` (既定 1、0 で以前の動き。analysis/widecoef_20261224 の 27 節) では、移した量の和 `moved`
 /// (元の右辺も含む) から見た丸めも足し、[`note`] と同じく今の大きさから見た見積もりを越えるときに入れる (右辺 5e5 が 2.4 に縮んだ行を係数 9e-8 で割る
 /// 代入で、整数列の上限を 1 つ誤って丸めていた。fuzz_smallcoef 種 1045)。返り値は [`put`] と同じ
 pub(crate) fn folded(old: &[(usize, f64)], new: &[(usize, f64)], new_rhs: f64, moved: f64, lb: &[f64], ub: &[f64]) -> f64 {
-    if moved == 0.0 || tunable!("ENOMOTO_T_ROWERR_FOLD", 0usize, usize) == 0 || !on() {
+    if moved == 0.0 || tunable!("ENOMOTO_T_ROWERR_FOLD", 1usize, usize) == 0 || !on() {
         return carry(old, new);
     }
     let from = get(old.iter().copied());

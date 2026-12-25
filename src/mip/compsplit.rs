@@ -39,7 +39,7 @@ fn val() -> Option<&'static str> {
 
 /// 成分分解を使うか (既定で使う。`ENOMOTO_MIP_COMPSPLIT=0` で前の形に戻す)
 pub(crate) fn on() -> bool {
-    val().is_some()
+    val().is_some() && !super::sumcut::lossless()
 }
 
 /// 成分の求解の中か
