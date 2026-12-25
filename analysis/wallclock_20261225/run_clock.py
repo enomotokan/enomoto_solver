@@ -20,14 +20,14 @@ def cmp(x,y):
         u,v=f(x),f(y); i=next((i for i,(p,q) in enumerate(zip(u,v)) if p!=q),None)
         r.append(None if i is None else dict(i=i,n=[len(u),len(v)],a=u[i][:400],b=v[i][:400]))
     return r
-def run(p,sc,out,wt,shim,wall,tl,rb,extra={}):
+def run(p,sc,out,wt,shim,wall,tl,rb,extra={},th='1'):
     g=out/f'{p}_{sc}{extra.get("_tag","")}.log.gz'
     if g.exists(): return g
     env={k:v for k,v in os.environ.items() if not k.startswith('ENOMOTO_')}
     env.update(PYTHONPATH=str(wt/'python'),OPENBLAS_NUM_THREADS='1',ENOMOTO_T_MIP_SEED='1',ENOMOTO_MIP_LOG='1',ENOMOTO_MIP_TRACE_INC='1',LD_PRELOAD=str(shim),CLKF_SCALE=str(sc)); env.update({k:v for k,v in extra.items() if k[0]!='_'})
     t=out/(g.name[:-3]+'.tmp')
     with open(t,'w') as f:
-        q=subprocess.Popen([sys.executable,str(wt/'scripts/run_miplib_benchmark.py'),'--worker-ours',str(rb.fetch(p,MAIN/'.miplib_cache')),'--time-limit',str(tl),'--threads','1'],cwd='/',env=env,stdout=f,stderr=f)
+        q=subprocess.Popen([sys.executable,str(wt/'scripts/run_miplib_benchmark.py'),'--worker-ours',str(rb.fetch(p,MAIN/'.miplib_cache')),'--time-limit',str(tl),'--threads',str(th)],cwd='/',env=env,stdout=f,stderr=f)
         try: q.wait(wall)
         except subprocess.TimeoutExpired: q.kill(); q.wait(); f.write('\nKILLED\n')
     with gzip.open(g,'wt') as z: z.write(t.read_text(errors='replace'))
