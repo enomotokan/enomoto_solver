@@ -572,6 +572,11 @@ impl Domain {
         self.stack.len()
     }
 
+    /// 記録の `pos` 番目から後の変更の列 (同じ列が何度も出る)
+    pub fn changed_since(&self, pos: usize) -> impl Iterator<Item = usize> + '_ {
+        self.stack[pos.min(self.stack.len())..].iter().map(|c| c.col)
+    }
+
     /// [`Self::mk_on`] を始める (列の数の印の表を用意する)
     pub fn mk_start(&mut self, n: usize) {
         if !self.mk_on {
@@ -579,6 +584,14 @@ impl Domain {
             self.mk_lo = vec![false; n];
             self.mk_up = vec![false; n];
         }
+    }
+
+    /// 印を全部消す (記録に残した前の印も)。`LCGBANK_DBL` の `d` で、新しい区切りの節の印だけを数え始めるとき
+    pub fn mk_reset(&mut self) {
+        self.mk_lo.fill(false);
+        self.mk_up.fill(false);
+        self.mk_old.fill(false);
+        self.mk_cnt = 0;
     }
 
     /// 列 `j` の境界 (`upper`) を今の理由で締めるときの印 ([`Self::mk_on`])
