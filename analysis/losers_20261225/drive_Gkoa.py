@@ -26,7 +26,7 @@ for i, p in enumerate(PROBS):
 for p in PROBS:
     rest = [f"def_{th}" for th in ("t1", "t4") if th not in lose(p)]
     if rest: JOBS.append((p, rest))
-JOBS = JOBS[18:]  # Gkoa の受け持ち (FVQq と 12-25 16:38 に分けた後ろ半分。前半 JOBS[:18] は FVQq)
+JOBS = JOBS[18:37]  # Gkoa の受け持ち (FVQq と 12-25 16:38 に分けた後ろ半分。前半 JOBS[:18] は FVQq。19:55 に JOBS[37:] (段 B の後ろ 9 本) を FVQq に戻した)
 def done():
     s = set()
     for l in OUT.read_text().splitlines() if OUT.exists() else []:
