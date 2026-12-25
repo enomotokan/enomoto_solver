@@ -43,6 +43,19 @@ pub fn ipm_add(n: f64) {
     IPM_EXTRA.with(|e| e.set(e.get() + weights()[HEUR] * n));
 }
 
+thread_local! {
+    static IPM_DIAG: Cell<f64> = const { Cell::new(0.0) };
+}
+
+/// 診断用 (`ENOMOTO_MIP_TKSCAN=2`): 内点法の手間を [`ipm_work`] によらず数えたもの (単位は [`ipm_add`] の `n`)。どの判定にも使わない
+pub fn ipm_diag_add(n: f64) {
+    IPM_DIAG.with(|e| e.set(e.get() + n));
+}
+
+pub fn ipm_diag() -> f64 {
+    IPM_DIAG.with(|e| e.get())
+}
+
 /// このスレッドの手間の合計 ([`total`]) に内点法の手間 ([`ipm_add`]) も足したもの (試作 `ENOMOTO_MIP_G5SEQ_CONT` の交互の受け渡しの単位)
 pub fn total_with_ipm() -> f64 {
     total() + IPM_EXTRA.with(|e| e.get())
