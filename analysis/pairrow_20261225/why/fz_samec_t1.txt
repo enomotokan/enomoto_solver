@@ -1,0 +1,16 @@
+mip_fuzz_bigbound.py ['150'] rc=0 9s | bad 0 of 300 (problems with a 9.2e17 bound 263 ) time 8.9
+mip_fuzz_bigm.py ['150'] rc=0 14s | Result: optimal, objective 7.560000006, best bound 7.560000001, gap 0.00%, nodes 0 (0.01s) / bad 0 of 150 {'optimal': 141, 'infeasible': 9} ref_bad 0 time 13.6
+mip_fuzz_binpack.py ['150'] rc=0 73s | bad 0 of 150 時間切れで飛ばした 0 {'infeasible': 47, 'optimal': 103} time 73.0
+mip_fuzz_clique.py ['150'] rc=0 7s | Result: optimal, objective -101.2771429, best bound -101.2771429, gap 0.00%, nodes 0 (0.01s) / bad 0 of 150 time 7.1
+mip_fuzz_components.py ['150'] rc=0 11s | bad 0 of 150 statuses {'optimal': 116, 'infeasible': 34} time 10.5
+mip_fuzz_fixed_charge.py ['150'] rc=0 4s | Result: infeasible, objective -, best bound inf, gap -, nodes 0 (0.00s) / bad 0 of 150 {'optimal': 109, 'infeasible': 41} time 3.4
+mip_fuzz_genlazy.py ['150'] rc=0 14s | Result: optimal, objective -230.069828, best bound -230.069828, gap 0.00%, nodes 0 (0.02s) / bad 0 of 150 time 13.5
+mip_fuzz_implint.py ['150'] rc=0 2s | Result: optimal, objective -10, best bound -10, gap 0.00%, nodes 0 (0.00s) / bad 0 of 150 time 2.1
+mip_fuzz_mcf.py ['150'] rc=0 20s | Result: optimal, objective 87, best bound 87, gap 0.00%, nodes 0 (0.02s) / bad 0 of 150 {'optimal': 140, 'infeasible': 10} time 19.7
+mip_fuzz_objclq.py ['150'] rc=0 14s | bad 0 of 150 {'optimal': 143, 'infeasible': 7} time 14.1
+mip_fuzz_pairrow.py ['150'] rc=0 7s | Result: optimal, objective -9.85, best bound -9.85, gap 0.00%, nodes 0 (0.01s) / bad 0 of 150 {'optimal': 101, 'infeasible': 49} ref_bad 0 time 6.7
+mip_fuzz_sym_infeas.py ['150'] rc=0 41s | bad 0 of 150 infeasible 84 time 40.6
+mip_fuzz_symeq.py ['150'] rc=0 17s | Result: optimal, objective 4, best bound 4, gap 0.00%, nodes 0 (0.01s) / bad 0 of 150 time 17.0
+mip_fuzz_symmetric.py ['150'] rc=0 4s | Result: optimal, objective -8.8, best bound -8.8, gap 0.00%, nodes 0 (0.01s) / bad 0 of 150 time 3.8
+mip_fuzz_timelimit.py ['150'] rc=0 15s | counts {'opt': 0, 'bound': 0, 'inf': 0, 'sol': 0, 'over': 0} limited 21 skipped 0 worst over 0.006 / bad 0 of 150 time 15.1
+mip_fuzz_vs_highs.py ['150'] rc=0 5s | Result: optimal, objective -8.7, best bound -8.7, gap 0.00%, nodes 0 (0.01s) / bad 0 of 150 time 4.5

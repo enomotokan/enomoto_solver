@@ -1,0 +1,165 @@
+diff --git a/src/mip/lcgthread.rs b/src/mip/lcgthread.rs
+index ceccf2e762..683d2bb7c0 100644
+--- a/src/mip/lcgthread.rs
++++ b/src/mip/lcgthread.rs
+@@ -273,9 +273,63 @@ pub(crate) struct Eff {
+     pub ga_tslice: f64,
+     /// 試作 `GAPALLOC` の `d`: 前に選んだ時の打ち切り値 (良くなったら成果 0 の腕を試し直す)
+     pub ga_zlast: Option<f64>,
++    /// 診断 [`effdiag_on`]
++    pub(crate) diag: EffDiag,
++}
++
++/// 診断 `ENOMOTO_MIP_LCGEFFDIAG` (解き方は変えない。analysis/lcgeff_20261225): 数え方の偏りを除いた勘定を影で並べ、役の判断が変わる回数と秒を数える
++pub(crate) fn effdiag_on() -> bool {
++    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGEFFDIAG").is_some())
++}
++
++/// [`effdiag_on`] の影の形の数: 0 = 今の形、1 = 木の役の間の LCG の成果を LCG に数えない、2 = 成果を LCG に付けた窓の木の秒を木に数えない、
++/// 3 = 1 と 2 の両方、4 = LCG は LCG の役の間の成果 ÷ LCG の秒、木は木の役の間の成果の全部 ÷ 木の役の間の木の秒 (木の役の秒がまだなければ今の形)
++const EFFD_N: usize = 5;
++
++#[derive(Default, Clone, Debug)]
++pub(crate) struct EffDiag {
++    /// LCG に付けた窓の成果 [LCG の役の間, 木の役の間]、木に付けた成果 [同]
++    p_l: [f64; 2],
++    p_t: [f64; 2],
++    /// 木の秒 (スレッドの数を掛けたもの) [LCG の役の間, 木の役の間]、そのうち成果を LCG に付けた窓の分
++    t_t: [f64; 2],
++    t_t_l: [f64; 2],
++    /// 壁時計の秒 [LCG の役, 木の役]
++    wall: [f64; 2],
++    /// LCG の秒 [木のスレッドを起こす前, 後]
++    t_seg: [f64; 2],
++    /// 区切りの終わりの判断: 数、影の形が木へと言った数、今の形と違った数
++    seg: u64,
++    seg_tree: [u64; EFFD_N],
++    seg_dis: [u64; EFFD_N],
++    /// 木の役の間のノードの判断: 数、影の形なら効率で LCG に戻す数、判断 (戻すか) が今と違った数
++    nd: u64,
++    nd_back: [u64; EFFD_N],
++    nd_dis: [u64; EFFD_N],
++    /// LCG に戻した訳: [効率, 打ち切り値が変わった, 待ちが倍になった]
++    why: [u64; 3],
++    /// 効率だけで LCG に戻した回のうち、影の形なら戻さなかった数
++    ret_dis: [u64; EFFD_N],
++    /// 壁時計の秒: LCG の役にいて影の形は木がよいと言う間、木の役にいて影の形は LCG がよいと言う間
++    w_lcg_dis: [f64; EFFD_N],
++    w_tree_dis: [f64; EFFD_N],
+ }
+ 
+ impl Eff {
++    /// 影の形 `k` での [`Eff::tree_better`]
++    fn shadow(&self, k: usize) -> bool {
++        let d = &self.diag;
++        let (pl, tl, pt, tt) = match k {
++            1 => (self.p_lcg - d.p_l[1], self.t_lcg, self.p_tree, self.t_tree),
++            2 => (self.p_lcg, self.t_lcg, self.p_tree, self.t_tree - d.t_t_l[0] - d.t_t_l[1]),
++            3 => (self.p_lcg - d.p_l[1], self.t_lcg, self.p_tree, self.t_tree - d.t_t_l[0] - d.t_t_l[1]),
++            4 if d.t_t[1] > 0.0 => (self.p_lcg - d.p_l[1], self.t_lcg, d.p_t[1] + d.p_l[1], d.t_t[1]),
++            _ => return self.tree_better(),
++        };
++        tl > 0.0 && tt > 0.0 && pt > 0.0 && pt / tt > pl / tl
++    }
++
+     /// 木の効率が LCG の効率より高いか (どちらも秒があり、木に成果があるときだけ比べる)
+     fn tree_better(&self) -> bool {
+         if self.t_lcg <= 0.0 || self.t_tree <= 0.0 || self.p_tree <= 0.0 {
+@@ -631,6 +685,19 @@ impl Shared {
+             let away = lcg_role || self.role.load(Ordering::Acquire) == ROLE_IMP;
+             let busy = if away && self.swing.load(Ordering::Relaxed) { n_tree.saturating_sub(1) } else { n_tree };
+             e.t_tree += (now - t0).max(0.0) * busy as f64;
++            if effdiag_on() {
++                let (r, dt) = (!lcg_role as usize, (now - t0).max(0.0));
++                e.diag.wall[r] += dt;
++                e.diag.t_t[r] += dt * busy as f64;
++                if !g && w < w0 {
++                    if cnt > c0 {
++                        e.diag.p_l[r] += w0 - w;
++                        e.diag.t_t_l[r] += dt * busy as f64;
++                    } else {
++                        e.diag.p_t[r] += w0 - w;
++                    }
++                }
++            }
+             if g {
+                 // `g`: 重みの減りは、それまでの最小より下がった分だけ数える (ノードがスレッドの間を渡る途中で重みが一時に増減する分を
+                 // 何度も数えない。全部で始めの重み (1) を越えない)。LCG の節が効いた間の減りは、節を学んだときに数えたので足さない
+@@ -661,6 +728,17 @@ impl Shared {
+             }
+             e.prev_gt = Some(gt);
+         }
++        if effdiag_on() {
++            let dt = e.prev.map_or(0.0, |p| (now - p.0).max(0.0));
++            for k in 0..EFFD_N {
++                let t = e.shadow(k);
++                if lcg_role && t {
++                    e.diag.w_lcg_dis[k] += dt;
++                } else if !lcg_role && !t {
++                    e.diag.w_tree_dis[k] += dt;
++                }
++            }
++        }
+         e.prev = Some((now, w, cnt));
+         // 試作 `GAPALLOC` の `m` (段 2 の始め、HEAD5 経由の利用者の方針): 木の役の間、木の切れ (LCG の区切りの手間の平均、0 番のスレッドの手間で
+         // 数える) ごとに、その切れの木の成果 (`p_tree` の増え) と木のスレッドの手間 (0 番のスレッドの手間 × 木のスレッドの数) を木の腕に記して、
+@@ -721,6 +799,19 @@ impl Shared {
+         // 木の役のとき: LCG の効率が高い、暫定解 (打ち切り値) が変わった、待ちが倍になったら LCG に戻す
+         if !lcg_role && !self.closed.load(Ordering::Relaxed) {
+             let back = !e.tree_better() || self.limit_z() != e.parked_z || now - e.parked_at >= e.parked_at;
++            if effdiag_on() {
++                let (z, late) = (self.limit_z() != e.parked_z, now - e.parked_at >= e.parked_at);
++                e.diag.nd += 1;
++                if back {
++                    e.diag.why[if z { 1 } else if late { 2 } else { 0 }] += 1;
++                }
++                for k in 0..EFFD_N {
++                    let b = !e.shadow(k);
++                    e.diag.nd_back[k] += b as u64;
++                    e.diag.nd_dis[k] += ((b || z || late) != back) as u64;
++                    e.diag.ret_dis[k] += (back && !b && !z && !late) as u64;
++                }
++            }
+             if back {
+                 e.flips[1] += 1;
+                 self.lcg_from_round.store(self.stat(3), Ordering::Release);
+@@ -843,6 +934,13 @@ fn report(sh: &Shared) {
+         let h: Vec<u64> = HARM.iter().map(|a| a.swap(0, Ordering::Relaxed)).collect();
+         eprintln!("LCGHARM flips: {{\"n\": {}, \"acct_n\": {}, \"acct_secs\": {:.4}, \"donate_ev\": {}, \"donate_nodes\": {}, \"held_back\": {}, \"held_then_donated\": {}, \"w_checks\": {}, \"w_maxrel\": {:.3e}, \"log\": [{}]}}", e.flip_log.len(), h[0], h[1] as f64 * 1e-9, h[2], h[3], h[4], h[5], h[6], f64::from_bits(h[7]), v.join(", "));
+     }
++    if effdiag_on() {
++        let d = &e.diag;
++        eprintln!(
++            "LCGEFFDIAG: {{\"p_l\": {:?}, \"p_t\": {:?}, \"t_t\": {:?}, \"t_t_l\": {:?}, \"wall\": {:?}, \"t_seg\": {:?}, \"seg\": {}, \"seg_tree\": {:?}, \"seg_dis\": {:?}, \"nd\": {}, \"nd_back\": {:?}, \"nd_dis\": {:?}, \"why\": {:?}, \"ret_dis\": {:?}, \"w_lcg_dis\": {:?}, \"w_tree_dis\": {:?}, \"p_lcg\": {:?}, \"p_tree\": {:?}, \"t_lcg\": {:?}, \"t_tree\": {:?}, \"flips\": {:?}}}",
++            d.p_l, d.p_t, d.t_t, d.t_t_l, d.wall, d.t_seg, d.seg, d.seg_tree, d.seg_dis, d.nd, d.nd_back, d.nd_dis, d.why, d.ret_dis, d.w_lcg_dis, d.w_tree_dis, e.p_lcg, e.p_tree, e.t_lcg, e.t_tree, e.flips
++        );
++    }
+     diag_log!(
+         "LCGTHREAD: {{\"lcg_secs\": {:.3}, \"conflicts\": {}, \"restarts\": {}, \"rounds\": {}, \"learned\": {}, \"solutions\": {}, \"closed_at\": {}, \"unknown_leaves\": {}, \"leaf_lps\": {}, \"leaf_lp_secs\": {:.3}, \"tree_clauses\": {}, \"tree_sols\": {}, \"ticks\": {}, \"leaf_proofs\": {}, \"leaf_closed_noproof\": {}, \"p_lcg\": {:.4e}, \"p_tree\": {:.4e}, \"t_lcg\": {:.3}, \"t_tree\": {:.3}, \"to_tree\": {}, \"to_lcg\": {}, \"root_wait_secs\": {:.3}, \"root_waits\": {}, \"q_jobs\": {}, \"q_helped\": {}, \"q_help_secs\": {:.3}, \"q_self\": {}, \"q_self_secs\": {:.3}, \"q_maxlen\": {}, \"q_delay_avg\": {:.4}, \"q_delay_max\": {:.4}, \"q_nogoods\": {}, \"q_nogood_len_avg\": {:.2}, \"q_unknown\": {}, \"q_wait_secs\": {:.3}, \"q_sols\": {}, \"lim_delays\": {}, \"lim_delay_avg\": {:.4}, \"lim_delay_max\": {:.4}, \"lim_overtaken\": {}, \"g_lcg\": [{:.4e}, {:.4e}], \"g_tree\": [{:.4e}, {:.4e}], \"g_dup\": {}, \"rc_made\": {}, \"rc_make_secs\": {:.3}, \"rc_added\": {}, \"rc_dup\": {}, \"rc_conflicts\": {}, \"rc_tightened\": {}, \"rc_retargets\": {}, \"rc_live\": {}, \"dropped\": {}, \"drop_at\": {}, \"work_cap\": {}}}",
+         s(0) as f64 * 1e-6,
+@@ -1793,6 +1891,9 @@ pub(crate) fn spawn(
+                 // 段 2: 区切りの終わりで、木の効率が高ければ木の役にする (入れ替わりのスレッドがいるときだけ)
+                 let mut e = sh.eff.lock().unwrap();
+                 e.t_lcg += secs;
++                if effdiag_on() {
++                    e.diag.t_seg[sh.swing.load(Ordering::Relaxed) as usize] += secs;
++                }
+                 e.p_lcg += lcgp_gain + ruin_gain;
+                 if gain_g {
+                     e.p_lcg += gain;
+@@ -1832,6 +1933,14 @@ pub(crate) fn spawn(
+                 } else {
+                     stage2 && sh.swing.load(Ordering::Relaxed) && e.tree_better()
+                 };
++                if effdiag_on() && stage2 && sh.swing.load(Ordering::Relaxed) {
++                    e.diag.seg += 1;
++                    for k in 0..EFFD_N {
++                        let t = e.shadow(k);
++                        e.diag.seg_tree[k] += t as u64;
++                        e.diag.seg_dis[k] += (t != to_tree) as u64;
++                    }
++                }
+                 if to_tree {
+                     let now = start.elapsed().as_secs_f64();
+                     e.parked_at = now;

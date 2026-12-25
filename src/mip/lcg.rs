@@ -269,10 +269,17 @@ pub(crate) fn taint_reopen() -> bool {
 }
 
 /// 試作 `ENOMOTO_MIP_TAINTANA=1` (既定は切、analysis/comp07_20261225): 衝突の解析が節を返さなかった (長さの上限を越えたなど) とき、代わりに
-/// 学ぶ決定全部の否定を、根から始めた探索役では大域的に正しい節として扱う (tainted にしない)
+/// 学ぶ決定全部の否定を、根から始めた探索役では大域的に正しい節として扱う (tainted にしない)。
+/// 値に `k` があれば、その否定の節は探索役の中 (後戻りと証明) だけで使い、木へは渡さない ([`taint_ana_keep`]。HEAD5 の案)
 pub(crate) fn taint_ana() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_TAINTANA").is_some_and(|v| v != "0" && v != "off"))
+}
+
+/// [`taint_ana`] の値の `k`: 決定全部の否定の節を木へ渡さない
+fn taint_ana_keep() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| taint_ana() && env_str!("ENOMOTO_MIP_TAINTANA").is_some_and(|v| v.contains('k')))
 }
 
 /// 葉 (整数列が全部決まった) の確かめの答え ([`search`] の `leaf`)
@@ -3503,9 +3510,12 @@ impl Engine {
                 }
                 inc /= if super::rmb5::on('l') { 1.0 } else { tunable!("ENOMOTO_T_MIP_LCG_DECAY", 0.95, f64) };
                 // 学んだ節: 最後の段の 1-UIP (なければ決定の否定の組。ノードの中だけで使う)
+                // `neg`: 学ぶ節が決定全部の否定か
+                let mut neg = false;
                 let (learned, global) = match confs.into_iter().next() {
                     Some(c) if !c.is_empty() => (c, true),
                     _ => {
+                        neg = true;
                         let c: Vec<Lit> = decs.iter().map(|&(k, _)| d.trail_entry(k)).map(|(j, up, v, _)| (j, up, v)).collect();
                         // 試作 `ENOMOTO_MIP_TAINTANA` ([`taint_ana`]): 根から始めた探索役が、大域的に正しい節・行と打ち切り値だけから矛盾に着いたなら
                         // (まだ tainted でなく、対称性の約束も使っていない)、決定全部の否定も大域的に正しい (`bounded_leaf` と同じ理屈)
@@ -3583,7 +3593,7 @@ impl Engine {
                         dd.note(p, &pool, &learned, false);
                     }
                 }
-                if global && !tainted && !marked && learned.len() <= prm.max_len {
+                if global && !tainted && !marked && learned.len() <= prm.max_len && !(neg && taint_ana_keep()) {
                     // 試作 `LCGLPARM`: 途中の段の LP の証明から学んだ節を覚える (木で使われた回数を数えるため。数えるだけ)
                     if conf_node && super::lcglparm::on() {
                         super::lcglparm::note_lp_clause(&learned);
@@ -4719,8 +4729,8 @@ fn prog_line(p: &MipProblem, d: &Domain, base: usize, out: &Out, i: &mut usize, 
     );
 }
 
-/// `ENOMOTO_MIP_LCGOBJSTEP` (既定は `o`、2026-12-11 に既定化。analysis/savsched_oom_20261211): LCG の探索役の伝播で、連続列を行の伝播と同じ締め幅の決まり
-/// ([`super::domain::Domain::cont_step`]) で締める。`0`・`off` は前の形 (締め幅の下限なし)。文字 (`1` は `o`、`l` は試作で既定は切):
+/// `ENOMOTO_MIP_LCGOBJSTEP` (既定は `og`。`o` は 2026-12-11 に既定化、analysis/savsched_oom_20261211。`g` は analysis/rootlp_20261224): LCG の探索役の伝播で、連続列を行の伝播と同じ締め幅の決まり
+/// ([`super::domain::Domain::cont_step`]) で締める。`0`・`off` は前の形 (締め幅の下限なし)。文字 (`1` は既定と同じ、`l` は試作で既定は切):
 /// - `o`: 目的の行 (savsched1 の 4T のメモリ不足の直し。1T の LCGBANK でも道筋が変わる: mik-250-20-75-4 のノード数)
 /// - `g`: 学んだ線形の行を、変更の記録が全列の上下限の数より長い間だけ (analysis/rootlp_20261224 の 15 節)
 /// - `l`: 学んだ線形の行 (`LINLEARN`、既定) と、試作 `LCGSHARE` の `p` の受け取った行 (HEAD5 の依頼でそろえる)
@@ -4728,7 +4738,7 @@ fn lcg_obj_step(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| match env_str!("ENOMOTO_MIP_LCGOBJSTEP") {
         Some("0") | Some("off") => String::new(),
-        None | Some("") | Some("1") => "o".to_string(),
+        None | Some("") | Some("1") => "og".to_string(),
         Some(v) => v.to_string(),
     })
     .contains(c)

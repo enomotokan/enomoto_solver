@@ -23,3 +23,12 @@ python3 summ.py 1 in ecn; python3 summ.py 4 in ecn                             #
 - 計測中はその台でビルド・cargo test・push をしない。
 - `ecn` が入と違う道筋になるのは、プロービングの組が上限に届く問題だけ。1T で状態・ノード数・目的値が同じ問題は、`summ.py` の「同じ道筋 = 1」の行で見る。
 - 出力は `res_ecn_t{1,4}.jsonl` と `logs/{in,ecn}{1,4}_*`。
+
+## 前処理が違う問題だけに縮める (2026-12-25、SWEEP-CUTS)
+`precount.py` で、最初のプロービングの直後の組・行・列の書き出し (`ENOMOTO_DEBUG_PAIRDUMP`) と、根の LP までの PAIRROW・PRELCG の行を 2 腕で比べた (`precount.jsonl`、種 1。違った 5 問は種 2・3 も同じ結果)。
+- 4T で違うのは 23 問のうち 5 問: neos-3209519-ruhr・ns2071214・satellites2-60-fs・swath2・swath3。1T で違うのは 3 問 (neos-3209519-ruhr・ns2071214・swath3)。
+- 残り (4T 18 問・1T 20 問) は書き出しもログの行も同じで、`ecn` は効いていない。
+- 4T はプロービングを塊に分け、上限も足した組の数も塊ごとに数えるので、swath2・satellites2-60-fs は 4T だけで上限に届く。1T の数えだけでは 4T の分は決められない。
+- 本走りは `jobs_ecn_t4_diff.json` (30 走) と `jobs_ecn_t1_diff.json` (18 走)。再スタートの後の前処理は、この数えでは見ていない。
+
+`python3 ecn23/all23.py <1|4>` が、縮めた走りから 23 問全体の比を出す。4T の 30 走は `res_ecn_t4.jsonl` に全部ある。1T は途中。
