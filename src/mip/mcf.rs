@@ -501,7 +501,7 @@ fn extract_repaired(p: &MipProblem) -> Option<(Vec<McfNetwork>, McfStats)> {
         p.offset,
         p.sense_sign,
         p.is_int.clone(),
-        p.rows.iter().cloned().chain(rows.iter().map(|r| r.0.clone())).collect(),
+        p.rows.iter().cloned().chain(rows.iter().map(|r| r.0.clone())).collect::<Vec<_>>(),
         p.row_lo.iter().copied().chain(rows.iter().map(|r| r.1)).collect(),
         p.row_up.iter().copied().chain(rows.iter().map(|r| r.2)).collect(),
     );
@@ -2273,7 +2273,7 @@ mod tests {
             0.0,
             1.0,
             p.is_int.clone(),
-            keep.iter().map(|&i| p.rows[i].clone()).collect(),
+            keep.iter().map(|&i| p.rows[i].clone()).collect::<Vec<_>>(),
             keep.iter().map(|&i| p.row_lo[i]).collect(),
             keep.iter().map(|&i| p.row_up[i]).collect(),
         );
