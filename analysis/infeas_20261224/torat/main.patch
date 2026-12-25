@@ -1,0 +1,165 @@
+diff --git a/src/mip/hnf.rs b/src/mip/hnf.rs
+index 0f4f31fa3..e65d5e8c3 100644
+--- a/src/mip/hnf.rs
++++ b/src/mip/hnf.rs
+@@ -215,14 +215,19 @@ pub(crate) struct HnfResult {
+     pub obj_gave_up: bool,
+ }
+ 
+-/// 浮動小数の値を小さい分母の有理数 (分子, 分母) にする。
+-fn to_rat(v: f64, maxden: i128) -> Option<(i128, i128)> {
++/// 浮動小数の値を小さい分母の有理数 (分子, 分母) にする。`err` は `v` に積もりうる丸めの大きさ。`v` から `err` より離れた分数は採らず、`err` の内に
++/// 分母 `maxden` 以下の分数が 2 つ以上ありうるとき (分母 k の分数とほかの分数は 1 / (k maxden) 以上離れる) も、決められないので `None`。
++/// 前は `v` の大きさの 1e-9 倍まで許し、前処理後の右辺 3957906.2962963 (端数 8/27) を 3/10 と取り違えて、解のある問題を「実行不能」と答えていた
++fn to_rat(v: f64, maxden: i128, err: f64) -> Option<(i128, i128)> {
+     if !v.is_finite() || v.abs() > 1e15 {
+         return None;
+     }
+-    let tol = 1e-9 * v.abs().max(1.0);
++    if v == v.round() {
++        return Some((v as i128, 1));
++    }
++    let near = |h: i128, k: i128| (v - h as f64 / k as f64).abs() <= err && 2.0 * err * k as f64 * (maxden as f64) < 1.0;
+     let r = v.round();
+-    if (v - r).abs() <= tol {
++    if near(r as i128, 1) {
+         return Some((r as i128, 1));
+     }
+     // 連分数
+@@ -243,7 +248,7 @@ fn to_rat(v: f64, maxden: i128) -> Option<(i128, i128)> {
+         h1 = h2;
+         k0 = k1;
+         k1 = k2;
+-        if (v - h1 as f64 / k1 as f64).abs() <= tol {
++        if near(h1, k1) {
+             return Some((h1, k1));
+         }
+         let f = x - a;
+@@ -494,6 +499,9 @@ fn int_eq_rows_b(p: &MipProblem, as_int: &[bool], (col_lo, col_up): (&[f64], &[f
+         }
+         st.eq_rows += 1;
+         let mut rhs = p.row_lo[i];
++        // 右辺に積もりうる丸めの大きさの元 (足した項の絶対値の和)。係数・右辺とも、丸めは 行の項の数 × ε × 大きさ とみる
++        let mut rhs_abs = rhs.abs();
++        let eps = (p.rows[i].len() + 1) as f64 * f64::EPSILON;
+         let mut any = false;
+         for &(j, a) in &p.rows[i] {
+             if free(j) {
+@@ -503,6 +511,7 @@ fn int_eq_rows_b(p: &MipProblem, as_int: &[bool], (col_lo, col_up): (&[f64], &[f
+                 any = true;
+             } else {
+                 rhs -= a * col_lo[j];
++                rhs_abs += (a * col_lo[j]).abs();
+             }
+         }
+         if !any {
+@@ -516,7 +525,7 @@ fn int_eq_rows_b(p: &MipProblem, as_int: &[bool], (col_lo, col_up): (&[f64], &[f
+             if !free(j) || a == 0.0 {
+                 continue;
+             }
+-            let Some((nu, de)) = to_rat(a, 1000) else {
++            let Some((nu, de)) = to_rat(a, 1000, eps * a.abs()) else {
+                 st.rat_skipped += 1;
+                 continue 'row;
+             };
+@@ -527,7 +536,7 @@ fn int_eq_rows_b(p: &MipProblem, as_int: &[bool], (col_lo, col_up): (&[f64], &[f
+             }
+             rat.push((j, nu, de));
+         }
+-        let Some((bn, bd)) = to_rat(rhs, 1000) else {
++        let Some((bn, bd)) = to_rat(rhs, 1000, eps * rhs_abs) else {
+             st.rat_skipped += 1;
+             continue 'row;
+         };
+@@ -1079,9 +1088,15 @@ mod tests {
+ 
+     #[test]
+     fn rat() {
+-        assert_eq!(to_rat(0.5, 1000), Some((1, 2)));
+-        assert_eq!(to_rat(-1.0 / 3.0, 1000), Some((-1, 3)));
+-        assert_eq!(to_rat(3.0, 1000), Some((3, 1)));
+-        assert_eq!(to_rat(std::f64::consts::PI, 1000), None);
++        let rat = |v: f64| to_rat(v, 1000, 20.0 * f64::EPSILON * v.abs());
++        assert_eq!(rat(0.5), Some((1, 2)));
++        assert_eq!(rat(-1.0 / 3.0), Some((-1, 3)));
++        assert_eq!(rat(3.0), Some((3, 1)));
++        assert_eq!(rat(std::f64::consts::PI), None);
++        // 大きい値の端数を、近くの小さい分母の分数と取り違えない (前は 3957906 + 3/10 とみていた)
++        assert_eq!(rat(3957906.0 + 8.0 / 27.0), Some((3957906 * 27 + 8, 27)));
++        // 丸めの内に分数が 2 つ以上ありうる大きさなら決めない。整数はそのまま
++        assert_eq!(rat(1e12 + 0.5), None);
++        assert_eq!(rat(1e12), Some((1_000_000_000_000, 1)));
+     }
+ }
+diff --git a/src/simplex/lpcheck.rs b/src/simplex/lpcheck.rs
+index 6e0261caf..6a21db542 100644
+--- a/src/simplex/lpcheck.rs
++++ b/src/simplex/lpcheck.rs
+@@ -303,6 +303,9 @@ mod tests {
+             ("wide_mip_2291", 582435.23),
+             // 解き直しに、1 回目の前処理の LCG の誤った節が残っていた
+             ("wide_eq_mip_1013", 217367.255),
++            // 前処理後の右辺 3957906.2962963 の端数 8/27 を 3/10 と取り違え、「整数解なし」と答えていた (`mip/hnf.rs` の `to_rat`)
++            ("cutinf_mip_901", 120.0),
++            ("frac_mip_56", 1177.755),
+         ] {
+             let (vars, obj, cons) = load(name);
+             let set = MipSettings { rel_gap: Some(0.0), threads: Some(1), ..Default::default() };
+diff --git a/tests/data/lp_bugs/cutinf_mip_901.txt b/tests/data/lp_bugs/cutinf_mip_901.txt
+new file mode 100644
+index 000000000..2c15f025d
+--- /dev/null
++++ b/tests/data/lp_bugs/cutinf_mip_901.txt
+@@ -0,0 +1,33 @@
++19 13
++0.0 1.0 5.0 i
++0.0 1.0 7.0 i
++0.0 5.0 6.0
++0.0 1.0 8.0 i
++0.0 2.0 9.0 i
++0.0 2.0 6.0 i
++0.0 1.0 -5.0 i
++0.0 20.0 6.0 i
++0.0 20.0 1.0 i
++0.0 1.0 -4.0 i
++0.0 20.0 4.0 i
++0.0 2.0 -2.0 i
++0.0 2.0 -5.0
++0.0 20.0 1.0 i
++0.0 2.0 -5.0
++0.0 2.0 3.0 i
++0.0 20.0 2.0 i
++0.0 5.0 -3.0 i
++0.0 5.0 1.0 i
++24.0 24.0 8 3 1.0 7 1.0 1 1.0 16 1.0 15 1.0 4 1.0 9 1.0 13 1.0
++-262373.0 -262373.0 10 5 1.0 16 4.0 11 7.0 8 4.0 9 1.0 10 4.0 15 9.0 18 7.0 4 9.0 14 -262552.0
++-295825.0 -295825.0 12 0 8.0 13 6.0 4 7.0 6 2.0 18 8.0 7 3.0 5 8.0 8 5.0 15 3.0 16 6.0 10 6.0 9 -296135.0
++43.0 inf 11 17 1.0 0 1.0 1 1.0 12 1.0 8 1.0 7 1.0 15 1.0 2 1.0 10 1.0 6 1.0 9 1.0
++58.0 inf 12 5 1.0 6 1.0 8 1.0 16 1.0 9 1.0 18 1.0 17 1.0 0 1.0 15 1.0 14 1.0 10 1.0 13 1.0
++868.0 868.0 7 4 27.0 17 20.0 14 54.0 13 60.0 15 4.0 1 38.0 7 58.0
++1290.0 1290.0 11 4 8.0 1 3.0 14 74.0 8 4.0 15 30.0 6 9.0 12 24.0 9 10.0 10 74.0 5 52.0 7 34.0
++-inf -470659.0 12 15 5.0 16 7.0 14 6.0 1 2.0 6 7.0 0 2.0 3 8.0 12 8.0 13 1.0 9 5.0 10 9.0 18 -235446.0
++981.0 981.0 9 2 4.0 16 11.0 10 38.0 9 15.0 8 15.0 4 68.0 5 7.0 1 25.0 13 7.0
++133.0 133.0 12 8 1.0 7 4.0 4 5.0 10 1.0 13 1.0 12 2.0 14 4.0 9 4.0 6 8.0 16 5.0 18 8.0 15 -31760.0
++34.0 34.0 12 16 1.0 7 1.0 11 1.0 12 1.0 17 1.0 15 1.0 5 1.0 3 1.0 1 1.0 10 1.0 6 1.0 0 1.0
++-inf 21.0 8 16 1.0 18 1.0 17 1.0 7 1.0 9 1.0 15 1.0 6 1.0 1 1.0
++928.0 928.0 10 8 3.0 7 18.0 18 44.0 10 40.0 4 26.0 12 34.0 14 33.0 6 42.0 9 23.0 2 14.0
+diff --git a/tests/data/lp_bugs/frac_mip_56.txt b/tests/data/lp_bugs/frac_mip_56.txt
+new file mode 100644
+index 000000000..93685c12d
+--- /dev/null
++++ b/tests/data/lp_bugs/frac_mip_56.txt
+@@ -0,0 +1,13 @@
++11 1
++0.0 5.0 12.25 i
++0.0 100.0 0.344 i
++0.0 20.0 -0.051
++0.0 2.0 39.25 i
++0.0 20.0 24.361 i
++0.0 5.0 2.888 i
++0.0 100.0 30.641 i
++0.0 1.0 37.5 i
++0.0 1.0 2.0 i
++0.0 2.0 32.75 i
++0.0 20.0 0.0 i
++21476641.14398 21476641.14398 8 4 931190.349 9 8911.0 6 39.75 3 -2257586.00001 5 -993726.5 0 1843553.75 10 1876444.25 7 -202.95
