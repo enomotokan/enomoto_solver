@@ -5897,6 +5897,13 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             let _oc = if params.submip { origchk::Guard::none() } else { origchk::push_level(params.chain_id, p, None, (compsplit::in_child() && !origchk::child_on()).then_some("component")) };
             install_resume_hook(p, params, None);
             let _mem3 = Mem3Level::push(p, &params, None);
+            // 診断用: 前処理なしの求解でもデバッグ解を置く
+            if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_SOL").filter(|_| !params.submip) {
+                let xd: Vec<f64> = std::fs::read_to_string(f).unwrap().lines().map(|l| l.trim().parse().unwrap()).collect();
+                eprintln!("MIP_DEBUG_SOL: (no presolve) objective {} feasible {}", p.objective(&xd), p.is_feasible(&xd, 1e-6));
+                linlearn::set_check_sol(&xd);
+                solver::DEBUG_SOL.with(|d| *d.borrow_mut() = Some(xd));
+            }
             let r = solver::solve(p, remaining(params));
             solver::RESUME_HOOK.with(|s| *s.borrow_mut() = None);
             r

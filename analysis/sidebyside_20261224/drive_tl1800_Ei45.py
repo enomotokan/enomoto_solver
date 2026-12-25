@@ -25,7 +25,9 @@ for i, p in enumerate(PROBS):
     if n >= N or time.time() - t0 > LIM * 60: break
     arms = ["def_t4", "highs_t4"] if i % 2 == 0 else ["highs_t4", "def_t4"]
     T = Path("/tmp") / f"shard_tl1800_Ei45_{os.getpid()}.json"; T.write_text(json.dumps({"shards": [[[p, a, 1, TL] for a in arms]]}))
-    r = subprocess.run([sys.executable, str(D / "run.py"), "0", str(T), str(OUT)], capture_output=True, text=True); T.unlink()
+    # --retake=tl1800: run.py が済んだ行を探すのを出力 (res_tl1800_Ei45.jsonl) だけにする。付けないと Gkoa の res_s0.jsonl の 600 秒の行を
+    # 済みとみなし、上限の違いを見ずに飛ばす (neos-3402454-bohle・eilA101-2・tbfp-network・cryptanalysiskb128n5obj14)。行には "retake": "tl1800" が付く
+    r = subprocess.run([sys.executable, str(D / "run.py"), "0", str(T), str(OUT), "--retake=tl1800"], capture_output=True, text=True); T.unlink()
     print(f"[{i + 1}]", "\n".join(l for l in r.stdout.splitlines() if l.startswith(p + " ") or "NG" in l), flush=True)
     if r.returncode: print("止まった", r.returncode, r.stderr[-1500:]); sys.exit(1)
     if not full(p): print(p, "は 2 本そろっていない (crash・取得失敗)", flush=True)

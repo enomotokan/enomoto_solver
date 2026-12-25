@@ -215,6 +215,10 @@ ENOMOTO_T_MIP_SHIFTPROP_BACKTRACKS=20` を引数で渡すと前の基準 (5483) 
 2026-12-25: `ENOMOTO_MIP_CUTINF`・`ENOMOTO_MIP_INFCHK_NOHEUR` の既定化でも 6 問とも基準と一致したので、`ref_default.json` は書き直していない (analysis/infeas_20261224 10 節)。
 2026-12-25: `ENOMOTO_MIP_PAIRROW=1` の既定化でも 6 問とも基準と一致した (6 問で足す組がない) ので、`ref_default.json` は書き直していない
 (analysis/pairrow_20261225 5 節)。
+2026-12-25 (利用者の承認「2件とも既定化」・HEAD5 の依頼、analysis/removeC_20261224): `ENOMOTO_MIP_NOCONST` の束 b6・b7 を既定にした (前処理・解探しの決め打ちの
+値を 20 個なくす)。mik-250-20-75-4 (5295 → 4893) のノード数が変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。
+ほかの 5 問は一致。`ENOMOTO_MIP_NOCONST=0,b1,b2` を引数で渡すと、既定化の直前の先端と同じになる (mik-250-20-75-4 5295、exp-1-500-5-5 0)。
+exp-1-500-5-5 の 0 は前の基準 (1) と違うが、これは束の前から先端にあったずれ (README 4.16 節)。束を入れると 1 になる。
 """
 import json, os, subprocess, sys
 from pathlib import Path
