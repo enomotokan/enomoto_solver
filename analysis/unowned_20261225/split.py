@@ -26,9 +26,9 @@ def highs(T):
     ev = []
     for l in T.splitlines():
         m = re.match(r"^ *([A-Za-z] )? *(\d+) +(\d+) +(\d+) +[\d.]+% +(\S+) .* ([\d.]+)s$", l)
-        if m: ev.append((int(m[2]), m[5], float(m[6])))
-    lp = next((t for n, b, t in ev if b not in ("-inf", "inf") and abs(float(b)) > 0), None)
-    root = max((t for n, b, t in ev if n == 0), default=None)
+        if m: ev.append((int(m[2]), m[5], float(m[6]), int(l.split()[-2])))
+    lp = next((t for n, b, t, i in ev if i > 0), None)
+    root = max((t for n, b, t, i in ev if n == 0), default=None)
     return dict(pre=first(r"^ +([\d.]+) \(Presolve\)", T), lp=lp, root=root, nd=last(r"^  Nodes +(\d+)", T), rs=T.count("Model after restart"))
 if __name__ == "__main__":
     R = {}
