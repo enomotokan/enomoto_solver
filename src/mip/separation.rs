@@ -7359,7 +7359,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let main_tree = self.snap.is_none() && self.nodes > 0 && !self.params.submip && super::solver::par4('m');
         if !self.importing && (self.snap.is_some() || main_tree) && super::solver::tree_share_cuts() {
             if let Some(pool) = &self.pool {
-                super::solver::learned_push(pool, self.pool_tid, self.prune_limit(), super::solver::LearnedItem::Cut(coefs.citer().collect(), rhs));
+                // 係数の確保は、いま入れた自分の溜めの写しと共有する
+                let c = if super::solver::pool_share_on() { self.cut_pool.last().unwrap().0.clone() } else { coefs.citer().collect() };
+                super::solver::learned_push(pool, self.pool_tid, self.prune_limit(), super::solver::LearnedItem::Cut(c, rhs));
             }
         }
     }
