@@ -1268,6 +1268,13 @@ pub(crate) fn spawn(
             if ar.is_some() {
                 eng.set_track_frac(true);
             }
+            // 診断 `ENOMOTO_MIP_TAINTDIAG` (analysis/taintspread_20261225): tainted な探索役の「閉じた」を捨てた記録 (最初に捨てた時刻、捨てた回数、
+            // 捨てた区切りの秒の和、最後に出した行の打ち切り値)
+            let taint_diag = env_str!("ENOMOTO_MIP_TAINTDIAG").is_some();
+            let mut td: Option<(Instant, u64, f64, f64)> = None;
+            // 再スタートの後の求解は時計を始め直すので、このプロセスの最初の求解の始めからの秒 (total) も出す
+            static TD_T0: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+            let td_t0 = *TD_T0.get_or_init(|| start);
             while !sh.stop.load(Ordering::Relaxed) && deadline.is_none_or(|d| Instant::now() < d) {
                 sh.step.store(1, Ordering::Relaxed);
                 super::fj::hold_point();
@@ -1717,6 +1724,32 @@ pub(crate) fn spawn(
                 // (正しさの直し、HEAD5 経由の利用者の方針)
                 if out.end == super::lcg::End::Closed && super::lcgprimal::taint_guard() && eng.is_tainted() {
                     out.end = super::lcg::End::Timeout;
+                    if taint_diag {
+                        let u = sh.limit().min(h.own_lim);
+                        let d = td.get_or_insert((Instant::now(), 0, 0.0, f64::NAN));
+                        d.1 += 1;
+                        d.2 += secs;
+                        // 打ち切り値が変わった回だけ 1 行出す (最初の回を含む)
+                        if d.3.to_bits() != u.to_bits() {
+                            d.3 = u;
+                            eprintln!(
+                                "MIP: TAINTDIAG drop {} at {:.3}s (LCG thread, total {:.3}s, sense {}, limit {:.12e}, with constant {:.12e}, from {}, engine closed {}, conflicts {}, call: unknown leaves {}, local anal {}, local leaf {}, {:.4}s)",
+                                d.1,
+                                start.elapsed().as_secs_f64(),
+                                td_t0.elapsed().as_secs_f64(),
+                                p.sense_sign,
+                                u,
+                                u + p.offset,
+                                eng.taint_from(),
+                                eng.closed(),
+                                eng.total_conflicts(),
+                                out.unknown_leaves,
+                                out.local_anal,
+                                out.local_leaf,
+                                secs
+                            );
+                        }
+                    }
                 }
                 if out.end == super::lcg::End::Closed {
                     if gain_g {
@@ -1785,6 +1818,16 @@ pub(crate) fn spawn(
                     }
                     sh.role.store(ROLE_TREE, Ordering::Release);
                 }
+            }
+            if let Some((t1, k, sec, _)) = td {
+                eprintln!(
+                    "MIP: TAINTDIAG end at {:.3}s (LCG thread, total {:.3}s, {k} drops, {:.3}s since the first drop, {sec:.3}s in dropped calls, closed later {}, tainted now {})",
+                    start.elapsed().as_secs_f64(),
+                    td_t0.elapsed().as_secs_f64(),
+                    t1.elapsed().as_secs_f64(),
+                    sh.closed.load(Ordering::Relaxed),
+                    eng.is_tainted()
+                );
             }
             // 試作 `LCGLPARM`: 腕ごとの選ばれた回数・成果・手間と途中の段の LP の数えを 1 行 (標準エラー) 出す
             if let Some(a) = lparm.as_ref() {
