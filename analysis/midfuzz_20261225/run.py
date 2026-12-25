@@ -3,6 +3,7 @@
 python3 run.py 出力.jsonl 真の値.jsonl スレッド 種 秒 MPS...
   真の値: HiGHS 1T・ギャップ 0・秒の上限 (同じ「秒」) で解き、解を整数に丸めて元の行で確かめた値。真の値.jsonl に貯めて使い回す。
   我々: 子プロセスで解く (ENOMOTO_MIP_THREADS=スレッド、ENOMOTO_T_MIP_SEED=種)。解も元の行で確かめる。
+  MF_LOG=1 なら ENOMOTO_MIP_LOG=1 で解き、再スタート・ORBHIDE・MERGEMAP・orbitope の行の数を log に書く。
   判定 (HiGHS が最適まで解けた問題だけ):
     worse   我々が最適と言った値が真の値より悪い
     infeas  実行不能の食い違い (どちらかだけが実行不能)
@@ -68,11 +69,15 @@ for f in sys.argv[6:]:
     h = T[n]
     env = {k: v for k, v in os.environ.items() if not k.startswith('ENOMOTO_')}
     env.update(OPENBLAS_NUM_THREADS='1', ENOMOTO_MIP_THREADS=th, ENOMOTO_T_MIP_SEED=seed)
+    if os.environ.get('MF_LOG') == '1': env['ENOMOTO_MIP_LOG'] = '1'  # 再スタート・ORBHIDE・MERGEMAP を通ったかを数える
     tmp = f'/tmp/claude-0/s/181840682839/scratchpad/mf_{os.getpid()}.json'
     if os.path.exists(tmp): os.remove(tmp)
     try:
         p = subprocess.run([sys.executable, __file__, '--one', f, str(tl), th, tmp], env=env, capture_output=True, text=True, timeout=tl + 300, cwd='/')
         r = json.load(open(tmp)); r['exit'] = p.returncode
+        if os.environ.get('MF_LOG') == '1':
+            L = (p.stderr or '') + (p.stdout or '')
+            r['log'] = {k: L.count(k) for k in ('MIP: restart check', 'ORBHIDE:', 'MERGEMAP:', 'orbitope')}
     except Exception as e:
         r = dict(status='crash', err=repr(e)[:300])
     x = r.pop('x', None); bad = []
