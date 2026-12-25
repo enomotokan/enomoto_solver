@@ -27809,7 +27809,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.hc_use('l') {
             let key = self.hc_at.map_or(0, |a| a.0);
             if self.hc_lm.as_ref().is_none_or(|(k, _)| *k != key) {
-                let cl: Vec<(Vec<super::conflict_pool::Lit>, f64)> = self.hc_pool.as_ref().map(|q| q.live().map(|c| (c.clone(), f64::INFINITY)).collect()).unwrap_or_default();
+                let cl: Vec<(Vec<super::conflict_pool::Lit>, f64)> = self.hc_pool.as_ref().map(|q| q.live().map(|c| (c.to_vec(), f64::INFINITY)).collect()).unwrap_or_default();
                 let k = 1usize.checked_shl(self.hc_lm_round.min(62) as u32).unwrap_or(usize::MAX);
                 self.hc_lm_round += 1;
                 self.hc_lm = super::prechain::clause_rows(p, &cl, f64::INFINITY, k).map(|q| (key, std::sync::Arc::new(q)));
@@ -37356,7 +37356,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let n_prob = edges.len();
         for c in self.lit_conflicts.live() {
             if c.len() == 2 {
-                if let (Some(a), Some(b)) = (code(&c[0]), code(&c[1])) {
+                if let (Some(a), Some(b)) = (code(&c.at(0)), code(&c.at(1))) {
                     edges.push((a, b));
                 }
             }
@@ -39641,17 +39641,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let p = self.p;
         let (arena, aidx) = (&mut self.cut_arena, &mut self.cut_arena_idx);
-        let mut tagger = |lits: &[super::conflict_pool::Lit], dom: &mut super::domain::Domain| {
+        let mut tagger = |lits: &super::conflict_pool::Clause, dom: &mut super::domain::Domain| {
             let mut row: Vec<(usize, f64)> = Vec::with_capacity(lits.len());
             let mut nlow = 0usize;
-            for &(j, upper, v) in lits {
+            for (j, upper, v) in lits.iter() {
                 let bin = p.is_int[j] && p.col_lo[j] >= 0.0 && p.col_up[j] <= 1.0;
                 if !bin || !((upper && v == 0.0) || (!upper && v == 1.0)) {
                     // 試作 `ENOMOTO_MIP_LIT_EXPLAIN=g` (analysis/slowm_20261119 §17): 一般整数の境界の文字を含む衝突は、文字の (列, 側) を
                     // 行の形 (上限の文字は −1、下限は +1) にし、右辺を NaN の印にして写しの表に入れる。衝突解析は、この理由の変更を
                     // ほかの文字を真にした最後の変更で説明する ([`super::domain::Domain::analyze_multi_bumps`])
                     if lit_explain_gen() {
-                        let row: Vec<(usize, f64)> = lits.iter().map(|&(k, up, _)| (k, if up { -1.0 } else { 1.0 })).collect();
+                        let row: Vec<(usize, f64)> = lits.iter().map(|(k, up, _)| (k, if up { -1.0 } else { 1.0 })).collect();
                         arena.push((row, f64::NAN));
                         dom.set_cut_tag(arena.len() - 1);
                         return;
@@ -40132,7 +40132,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else if ok && (super::lcg1('w') || super::lcg1('b') || super::conflict_pool::tpool() || super::conflict_pool::fixsort('b')) {
             // 試作 `ENOMOTO_MIP_LCG1` の `w`・`b` (と `TPOOL` の木の節): 見張る文字を最後に変わった 2 つにし、LBD を置く (今のノードの変更の記録から)
             if let Some(ll) = self.lit_conflicts.last_lits() {
-                let pl = self.dom.lit_pos_levels(ll);
+                let pl = self.dom.lit_pos_levels(&ll.to_vec());
                 self.lit_conflicts.rewatch_last(&pl);
             }
         }
@@ -42675,7 +42675,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             knowscope::read(knowscope::Store::RestartLits, self.prune_limit(), own_lim, n);
         }
         if super::lcg1('k') && !self.params.submip && env_str!("ENOMOTO_MIP_RESTART_NO_INCUMBENT").is_none() && !(self.prune_limit() < own_lim) {
-            let lits: Vec<Vec<super::conflict_pool::Lit>> = self.lit_conflicts.live().cloned().collect();
+            let lits: Vec<Vec<super::conflict_pool::Lit>> = self.lit_conflicts.live().map(|c| c.to_vec()).collect();
             let n0 = lits.len();
             super::RESTART_LITS.with(|s| *s.borrow_mut() = Some(lits));
             let (_, n1) = super::map_restart_lits(|j, u, v| {
