@@ -1782,7 +1782,15 @@ fn solve_mip_inner(
             let z2 = r2.objective.unwrap();
             solver::MipResult { best_bound: if params.gap_given() { r2.best_bound.min(z2) } else { z2 }, ..r2 }
         } else {
-            let best_bound = r2.best_bound.min(zt);
+            // 証明なしで終わった後の解き直しの下界は、それだけで証明できている (前の求解の下界で下げない)。解があるのに「実行不能」という
+            // 矛盾で終わった解き直しの下界 (+∞) は使わない
+            let best_bound = if !unproved {
+                r2.best_bound.min(zt)
+            } else if r2.best_bound < f64::INFINITY {
+                r2.best_bound.min(r.objective.unwrap_or(f64::INFINITY)).min(r2.objective.unwrap_or(f64::INFINITY))
+            } else {
+                f64::NEG_INFINITY
+            };
             solver::MipResult { status, best_bound, ..if better(&r2.objective, &r.objective) { r2 } else { r } }
         };
         (r.nodes, r.lp_iterations) = (nodes, lp_iterations);
