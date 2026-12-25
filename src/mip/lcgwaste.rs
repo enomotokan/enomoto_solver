@@ -122,7 +122,7 @@ impl Waste {
             self.pool.last_conflict = None;
             // 締めで定義域が空になった矛盾では最後の節が残らないので、締めに使った節を書き留め、最後のものを刈った節とする
             let mut lastc: Option<Vec<Lit>> = None;
-            let mut tg = |c: &[Lit], _: &mut Domain| lastc = Some(c.to_vec());
+            let mut tg = |c: &super::conflict_pool::Clause, _: &mut Domain| lastc = Some(c.to_vec());
             let r = self.pool.propagate_tag(p, d, s0, Some(&mut tg));
             match r {
                 Err(()) => Some(self.pool.last_conflict.take().or(lastc)),
