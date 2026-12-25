@@ -1482,11 +1482,11 @@ fn solve_mip_inner(
         let r = if resolve {
             solver::with_rise_resolve(|| dispatch_np(q, left(params.time_limit)))
         } else {
-            // 試作 `ENOMOTO_MIP_INFCHK_NOHEUR`: 解のない間の根の解探しを省いて解き直す。証明にも最適にも着かなければ (葉の際どい LP を「結論なし」に
+            // `ENOMOTO_MIP_INFCHK_NOHEUR`: 解のない間の根の解探しを省いて解き直す。証明にも最適にも着かなければ (葉の際どい LP を「結論なし」に
             // するので、解探しがないと解を持たないまま木が尽きることがある。scripts/lp_fuzz_wide.py の MIP の種 212・274)、省かずにもう 1 度解く
             let r = solver::with_infchk_noheur(|| dispatch_np(q, left(params.time_limit)));
             if solver::infchk_noheur_on() && r.status == MipStatus::NotSolved {
-                if params.verbose {
+                if params.verbose && crate::diag_on() {
                     eprintln!("MIP: INFCHK_NOHEUR: no conclusion without the root heuristics: solving again with them ({:.2}s)", t_entry.elapsed().as_secs_f64());
                 }
                 dispatch_np(q, left(params.time_limit))

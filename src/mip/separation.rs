@@ -6092,7 +6092,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     break;
                 }
             }
-            // 試作 `ENOMOTO_MIP_CUTINF` ([`Solver::cut_lp_proves_infeasible`]): 暫定解も打ち切り値もない間にカットの LP が実行不能なら、Farkas の射線を
+            // `ENOMOTO_MIP_CUTINF` ([`Solver::cut_lp_proves_infeasible`]): 暫定解も打ち切り値もない間にカットの LP が実行不能なら、Farkas の射線を
             // 外向きの丸めで確かめ、証明になれば根を閉じる (問題全体が実行不能)。確かめられなければ下の今までの道 (カットを外して続ける)。
             // 複数スレッドでは、別スレッドの FJ が見つけた解を先に受け取る (解があれば証明の方が誤りなので閉じない)
             if st == LpStatus::Infeasible && cs_outer && self.snap.is_none() && super::solver::cutinf_on() {
@@ -6104,7 +6104,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                 }
                 let ok = r.is_some() && self.incumbent.is_none() && !(self.prune_limit() < f64::INFINITY);
-                if self.params.verbose {
+                if self.params.verbose && crate::diag_on() {
                     eprintln!("MIP: cut round {round}: CUTINF: the cut LP is infeasible; {} (margin {r:?}, incumbent {}, {:.2}s)", if ok { "proved, root closed" } else { "not proved" }, self.incumbent.is_some(), self.start.elapsed().as_secs_f64());
                 }
                 if ok {
