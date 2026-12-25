@@ -81,9 +81,14 @@ pub static LIFT_NCONF: [[std::sync::atomic::AtomicU64; 2]; 2] = [const { [const 
 /// 2 そのほかの証明・カットの行の伝播、3 目的と打ち切り値の行の矛盾から始めた解析 (LCG の探索役が [`LIFT_OBJ_START`] を立てる)、
 /// 4 そのほかの証明の行の矛盾から始めた解析
 pub static LIFT_KIND: [[[std::sync::atomic::AtomicU64; 4]; 5]; 2] = [const { [const { [const { std::sync::atomic::AtomicU64::new(0) }; 4] }; 5] }; 2];
+/// 数え: LCG の探索役の衝突の解析が、手間の上限 (`CONFLICT_WORK`) に当たった回数 (プロセスの通算。サブ MIP も含む)
+pub static LCG_WORK_CAP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 thread_local! {
     /// [`LIFT_KIND`] の種類 3: 次の解析は目的と打ち切り値の行の矛盾から始まる (LCG の探索役が解析の前に立て、後で下ろす)
     pub static LIFT_OBJ_START: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// 衝突の解析が、手間・長さの上限のほかの理由で説明を作れなかった (活動量が巨大、理由の行がない、始点が空)。呼び手が解析の前に下ろす。
+    /// 試作 `ENOMOTO_MIP_TAINTANA` は、これが立った矛盾を大域的に正しいとは扱わない
+    pub static ANA_UNSURE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 /// 長さ・LBD の分布の区切り (この値以下の最初の箱。最後の箱はそれより大きいもの全部)
 pub const LIFT_BUCKETS: [usize; 7] = [1, 2, 3, 5, 10, 20, 50];
@@ -2450,6 +2455,9 @@ impl Domain {
             if budget.get() < n_terms {
                 if !budget_hit.replace(true) {
                     super::dyncount::inc_main(super::dyncount::CONF_WORK_CAP);
+                    if self.conf_src.min(1) == 1 {
+                        LCG_WORK_CAP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
                 }
                 return None;
             }
@@ -2488,6 +2496,7 @@ impl Domain {
                         } else {
                             // 今の値での寄与も巨大なら、確かな説明は作れない
                             if !act_fin(a * l) {
+                                ANA_UNSURE.with(|c| c.set(true));
                                 return None;
                             }
                             base += a * l;
@@ -2499,6 +2508,7 @@ impl Domain {
                     }
                     None => {
                         if !act_fin(a * g) {
+                            ANA_UNSURE.with(|c| c.set(true));
                             return None;
                         }
                         base += a * g;
@@ -2539,7 +2549,7 @@ impl Domain {
             res
         };
         // 伝播による変更 `k` の説明
-        let explain_change = |k: usize| -> Option<Vec<usize>> {
+        let explain_change0 = |k: usize| -> Option<Vec<usize>> {
             let c = &self.stack[k];
             // 理由の行 (問題の行、または試作では双対証明 `sum a_j x_j <= rhs`)
             let owned: Option<(Vec<(usize, f64)>, f64)>;
@@ -2626,6 +2636,14 @@ impl Domain {
             lkind.set(0);
             r
         };
+        // 手間の上限のほかで説明を作れなかったら、[`ANA_UNSURE`] を立てる
+        let explain_change = |k: usize| -> Option<Vec<usize>> {
+            let r = explain_change0(k);
+            if r.is_none() && !budget_hit.get() {
+                ANA_UNSURE.with(|c| c.set(true));
+            }
+            r
+        };
         let init: Vec<usize> = match start {
             ConflictStart::Src(ConflictSrc::Row(i, true)) => {
                 let u = p.row_up[i];
@@ -2652,7 +2670,10 @@ impl Domain {
                     }
                     match latest_before(j, upper, end) {
                         Some(k) => v.push(k),
-                        None => return Vec::new(),
+                        None => {
+                            ANA_UNSURE.with(|c| c.set(true));
+                            return Vec::new();
+                        }
                     }
                 }
                 v
@@ -2688,6 +2709,9 @@ impl Domain {
             trace.borrow_mut().push(format!("start {kind} decisions {} end {end}: {}", dec.len(), init.iter().map(|&k| desc(k)).collect::<Vec<_>>().join(" ")));
         }
         if init.is_empty() || init.len() > max_len {
+            if init.is_empty() {
+                ANA_UNSURE.with(|c| c.set(true));
+            }
             return Vec::new();
         }
         // 組の変更を (列, 側, 位置) の順に並べた列 (`to_lits`・`rec_minimize` の覆いの判定が引く)。INCRAUDIT 2026-12-11
