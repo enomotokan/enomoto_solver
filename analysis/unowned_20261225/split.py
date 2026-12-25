@@ -1,4 +1,4 @@
-"""時間の使い道の表: python split.py。logs/ のログと res.jsonl から。
+"""時間の使い道の表: python split.py。logs/ のログと res.jsonl・res_h0.jsonl から。
 当方 (秒): 前 = 最後の求解に入るまでの前処理など (TRSTAT の outer − solve。木に入らなければ、全体 − solve returned)、根LP = 最初の根の LP、カット = カットのループの終わり − 根の LP の終わり、
 根の解探し = 根のヒューリスティクスの終わり − カットの終わり、木 = 残り。LCG = LCGBANK が LCG に渡した秒 (木・根の中に含まれる)、強分枝・ノードLP = 木の中の秒。
 HiGHS (秒): 前処理・根の LP の終わり・根の終わり (最初のノードの前) と全体、ノード数。"""
@@ -26,13 +26,13 @@ def highs(T):
     ev = []
     for l in T.splitlines():
         m = re.match(r"^ *([A-Za-z] )? *(\d+) +(\d+) +(\d+) +[\d.]+% +(\S+) .* ([\d.]+)s$", l)
-        if m: ev.append((int(m[2]), m[5], float(m[6]), int(l.split()[-2])))
+        if m: ev.append((int(m[2]), m[5], float(m[6]), int(l.split()[-2].replace("k", "000"))))
     lp = next((t for n, b, t, i in ev if i > 0), None)
     root = max((t for n, b, t, i in ev if n == 0), default=None)
     return dict(pre=first(r"^ +([\d.]+) \(Presolve\)", T), lp=lp, root=root, nd=last(r"^  Nodes +(\d+)", T), rs=T.count("Model after restart"))
 if __name__ == "__main__":
     R = {}
-    for l in open(D / "res.jsonl"):
+    for l in (l for f in ("res.jsonl", "res_h0.jsonl") for l in open(D / f)):
         r = json.loads(l); R[r["problem"], r["threads"], r["solver"], r["seed"]] = r["result"]
     t = lambda r: "—" if r is None else (f"{r['time']:.1f}" if r["status"].lower()[:3] in ("opt", "inf") else f">{r['time']:.0f}")
     print("## 秒 (種ごと)\n\n| 問題 | 本 | 当方 種 1〜3 | HiGHS 種 0〜3 |\n|---|---|---|---|")
