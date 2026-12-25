@@ -84,6 +84,35 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
 
+thread_local! {
+    /// 根のヒューリスティクスの間だけ主のスレッドに置く、LCG の専用スレッドの閉じた印 ([`Shared::closed`])。同じスレッドで解くサブ MIP・局所探索も見る
+    static WATCH: std::cell::RefCell<Option<Arc<AtomicBool>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// [`watch`] の印を、落とすと前の値に戻す
+pub(crate) struct WatchGuard(Option<Arc<AtomicBool>>);
+
+impl Drop for WatchGuard {
+    fn drop(&mut self) {
+        WATCH.with(|w| *w.borrow_mut() = self.0.take());
+    }
+}
+
+/// このスレッドの長い段に、閉じた印 `c` を見せる (`None` なら今の印のまま)。戻り値を持っている間だけ
+pub(crate) fn watch(c: Option<Arc<AtomicBool>>) -> Option<WatchGuard> {
+    c.map(|c| WatchGuard(WATCH.with(|w| w.borrow_mut().replace(c))))
+}
+
+/// 今置いてある印の写し (子のスレッドを待つ側が見る)
+pub(crate) fn watched() -> Option<Arc<AtomicBool>> {
+    WATCH.with(|w| w.borrow().clone())
+}
+
+/// 印が置いてあって、LCG の専用スレッドが閉じたか
+pub(crate) fn watch_closed() -> bool {
+    WATCH.with(|w| w.borrow().as_ref().is_some_and(|c| c.load(Ordering::Acquire)))
+}
+
 /// 値 (既定 `efizow`。2026-12-10 に `efizo` から `w` を足した (親の依頼・利用者の承認、analysis/lcgharm_20261210 の 4 節)。
 /// `=efizo` で前の既定、`0`・`off` で切 = 前の形の取り分の LCG)
 fn val() -> &'static str {
