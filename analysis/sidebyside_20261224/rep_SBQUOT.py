@@ -1,4 +1,4 @@
-"""res_SBQUOT.jsonl の表とまとめ (数え方は summ.py と同じ。121 番目から、同じ boot で 4 本そろった問題)。引数 M: 終わりの M 問だけ表に出す"""
+"""res_SBQUOT.jsonl の表とまとめ (数え方は summ.py と同じ。回した番目の順、同じ boot で 4 本そろった問題)。引数 M: 終わりの M 問だけ表に出す"""
 import collections, json, math, sys
 from pathlib import Path
 D = Path(__file__).resolve().parent; A = ["def_t1", "highs_t1", "def_t4", "highs_t4"]
@@ -13,7 +13,7 @@ def st(r): s = str(r.get("status") or "").lower(); return "time_limit" if s == "
 def ok(r): return st(r) in ("optimal", "infeasible")
 def t(r): return min(r.get("time") or 600, 600) if ok(r) else 600.0
 def same(a, b): return abs(a - b) <= 1e-6 * max(1, abs(a), abs(b))
-P = [p for p in O[120:] if p in G]; M = int(sys.argv[1]) if len(sys.argv) > 1 else len(P)
+P = [p for p in O if p in G]; M = int(sys.argv[1]) if len(sys.argv) > 1 else len(P)
 print("| 番目 | 問題 | " + " | ".join(("当方" if a[0] == "d" else "HiGHS") + (" 1T" if a.endswith("1") else " 4T") for a in A) + " |\n|---:|---|---|---|---|---|")
 for p in P[-M:]: print(f"| {O.index(p) + 1} | {p} | " + " | ".join(f"{st(G[p][a])} {(G[p][a].get('time') or 0):.1f}" for a in A) + " |")
 print(f"\n{len(P)} 問:")
