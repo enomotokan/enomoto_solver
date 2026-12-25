@@ -283,7 +283,15 @@ impl MipProblem {
                 }
             }
         }
-        let mut cols: Vec<Vec<(usize, f64)>> = vec![Vec::new(); n];
+        // 列の長さを先に数えて、ちょうどの大きさで確保する (足しながら倍々に伸ばすと 3〜4 割の余白が残る)
+        let mut len = vec![0u32; n];
+        for r in &rows {
+            for &(j, _) in r {
+                len[j] += 1;
+            }
+        }
+        let mut cols: Vec<Vec<(usize, f64)>> = len.iter().map(|&k| Vec::with_capacity(k as usize)).collect();
+        drop(len);
         for (i, r) in rows.iter().enumerate() {
             for &(j, v) in r {
                 cols[j].push((i, v));

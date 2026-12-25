@@ -560,6 +560,18 @@ pub fn run_extended(
             }
         }};
     }
+    // 整数最適化の前処理 (`run_extended_mip`) の途中で外側の求解の時間の上限 (壁時計、[`crate::mip::overrun::past_limit`]) を過ぎたら、
+    // 重い段の前でやめて戻る。呼び手 (`presolve_mip_depth`) は `unbounded` を「変化なし」として扱い、縮約する前の問題をそのまま使う
+    // (上限の後では、縮約し終えても使わない)。上限の内側では必ず偽なので、道筋は変わらない。1 回りに数秒かかる問題
+    // (uc720-7-4-4-8) では、回りごとの見張りだけでは 2〜3 秒越えていた (analysis/memtree_20261224)
+    let mip = INT_MASK.with(|m| m.borrow().is_some());
+    macro_rules! bail_past_limit {
+        ($sc:expr, $a:expr, $b:expr, $c:expr) => {
+            if mip && crate::mip::overrun::past_limit() {
+                return extended_unbounded($sc, $a, $b, $c, n);
+            }
+        };
+    }
     // 前処理全体の開始時刻 (プロファイル表示用)。
     let wall_t0 = std::time::Instant::now();
 
@@ -587,6 +599,7 @@ pub fn run_extended(
             100.0 * trivial as f64 / total.max(1) as f64
         );
     }
+    bail_past_limit!(sc, a, b, c);
     let (ng, nh) = timed_step!("reduce_inequalities", redundancy::reduce_inequalities(&g, &h, n));
     g = ng;
     h = nh;
@@ -594,6 +607,7 @@ pub fn run_extended(
     // 注: parallelrows / rowdominance / dominatedcol / stuffing / sparsify / smallcoeff は
     // 実装済みだが接続していない (経緯は改良履歴メモを参照)。
 
+    bail_past_limit!(sc, a, b, c);
     // ラウンド開始前の上下限を凍結して保持する (`dualpropagate::propagate_dual_bounds` は伝播で
     // 狭める前の元の上下限を必要とする)。同じ抽出結果を最初のラウンドの伝播にも使う。
     let (first_lb, first_ub, first_rows, first_rhs) = propagate::extract_bounds(n, &g, &h);
@@ -1067,6 +1081,7 @@ pub fn run_extended(
         // 前回の内側パス終了時の (A の行数, G の行数)。
         let mut inner_prev_signature: Option<(usize, usize)> = None;
         for inner_idx in 0..inner_rounds.max(1) {
+            bail_past_limit!(sc, a, b, c);
             // 行シングルトン: 1 変数だけの等式行からその変数を固定する。
             let rs_scale = if inner_idx == 0 { a_fold_scale.as_deref() } else { None };
             let rs = timed_step!("rowsingleton", rowsingleton::fix_singleton_equalities(n, &a, &b, &lb, &ub, rs_scale));
@@ -1323,6 +1338,7 @@ pub fn run_extended(
                 set_g_from_split!("rebuild_g(sparsify)");
             }
         }
+        bail_past_limit!(sc, a, b, c);
         // Aggregator (HiGHS の `HPresolve::aggregator`): 等式行から implied-free と
         // 分かる列を代入消去する (境界保存行は不要)。HiGHS と同様、高速な
         // singleton/doubleton ループの後に置く。
@@ -1363,6 +1379,7 @@ pub fn run_extended(
 
         debug_presolve_dump(round_idx, "aggr", &lb, &ub);
         debug_presolve_witness(round_idx, "aggr", &sc.d, &a, &b, propagate::GView::Split { rows: &cur_real_rows, rhs: &cur_real_rhs, lb: &lb, ub: &ub }, &lb, &ub, &postsolve_log);
+        bail_past_limit!(sc, a, b, c);
         // 平行列の併合 (`parallelcols`)。aggregator の直後に置く (HiGHS と同様)。
         // `PARALLELCOLS_STRIKES` 回連続で空振りすると以降停止する。
         // `ENOMOTO_DISABLE_PARALLELCOLS` で無効化。
@@ -1512,6 +1529,7 @@ pub fn run_extended(
 
     // 手間の単位 ([`crate::ticks`]): 前処理のラウンドの手間
     crate::ticks::add(crate::ticks::PRE, work_used as u64);
+    bail_past_limit!(sc, a, b, c);
     // 最終の上下限伝播。
     let prop = timed_step!(
         "final propagate",
