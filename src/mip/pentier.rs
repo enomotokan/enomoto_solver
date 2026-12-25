@@ -114,7 +114,7 @@ pub(crate) fn pre_fj(p: &MipProblem, z_start: f64, cap: f64, seed: u64, verbose:
     if w <= 0.0 {
         return None;
     }
-    let tk0 = crate::ticks::total();
+    let (t0, tk0) = (std::time::Instant::now(), crate::ticks::total());
     let (mut n, mut hit, mut ok, mut bad, mut best) = (0usize, 0usize, 0usize, None, None::<Vec<f64>>);
     let mut note: Vec<String> = Vec::new();
     // 最初は罰金と普通の費用の境目の段 ([`gap_k`])。そこからは倍に足すか二分する
@@ -130,7 +130,7 @@ pub(crate) fn pre_fj(p: &MipProblem, z_start: f64, cap: f64, seed: u64, verbose:
             up[j] = p.col_lo[j];
         }
         let z = best.as_deref().map_or(z_start, |x| p.objective(x));
-        let x = run_fj(p, &p.col_lo, &up, left * 1e-9, seed, z).filter(|x| p.is_feasible(x, 1e-6));
+        let x = run_fj(p, &p.col_lo, &up, left * 1e-9, cap - t0.elapsed().as_secs_f64(), seed, z).filter(|x| p.is_feasible(x, 1e-6));
         n += 1;
         let took = crate::ticks::total() - tk;
         match x {
@@ -161,8 +161,9 @@ pub(crate) fn pre_fj(p: &MipProblem, z_start: f64, cap: f64, seed: u64, verbose:
     best
 }
 
-/// 範囲 `lo`・`up` で FJ・Local-MIP を、目的値 `z` より良い最初の解まで、手間の時計で `cap` 秒分まで回す
-fn run_fj(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed: u64, z: f64) -> Option<Vec<f64>> {
+/// 範囲 `lo`・`up` で FJ・Local-MIP を、目的値 `z` より良い最初の解まで、手間の時計で `cap` 秒分まで回す。手間の時計は実時間とずれる
+/// (buildingenergy では LP の約 1/8 の速さで進む) ので、今から実時間で `wall` 秒たったら見張りが止める (それまでは道筋に触らない)
+fn run_fj(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, wall: f64, seed: u64, z: f64) -> Option<Vec<f64>> {
     use std::sync::atomic::{AtomicBool, Ordering};
     let stop = AtomicBool::new(false);
     let found: std::sync::Mutex<Option<Vec<f64>>> = std::sync::Mutex::new(None);
@@ -175,7 +176,20 @@ fn run_fj(p: &MipProblem, lo: &[f64], up: &[f64], cap: f64, seed: u64, z: f64) -
     let stall = super::heuristics::MIX_STALL.with(|c| c.replace(0.0));
     let clock = crate::ticks::vclock();
     crate::ticks::set_vclock(true);
-    let _ = super::heuristics::fj_lmip_mix(p, lo, up, cap, seed ^ 0x9E37_79B9_7F4A_7C15, &stop, &on_sol);
+    std::thread::scope(|s| {
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        if wall.is_finite() {
+            let stop = &stop;
+            s.spawn(move || {
+                if rx.recv_timeout(crate::cancel::secs(wall)) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                    stop.store(true, Ordering::Relaxed);
+                }
+            });
+        }
+        let _ = super::heuristics::fj_lmip_mix(p, lo, up, cap, seed ^ 0x9E37_79B9_7F4A_7C15, &stop, &on_sol);
+        // 見張りを終わらせる
+        drop(tx);
+    });
     crate::ticks::set_vclock(clock);
     super::heuristics::MIX_STALL.with(|c| c.set(stall));
     found.into_inner().unwrap()
@@ -392,7 +406,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return;
         }
         let z = self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z);
-        let found = run_fj(p, &self.dom.lo.clone(), &self.dom.up.clone(), cap, self.params.seed, z);
+        let found = run_fj(p, &self.dom.lo.clone(), &self.dom.up.clone(), cap, self.secs_left(), self.params.seed, z);
         self.heur_label = "PENTIER FJ";
         let took = found.as_ref().map(|x| (p.objective(x), self.try_incumbent(x.clone())));
         if self.params.verbose {
@@ -457,5 +471,16 @@ mod tests {
         // LP の前: 解がなければ予算の行も止める行、目的値 1000 の解があれば予算の行 (係数 / 費用 = 1) は効かない。x5 は下限が分からないので入る
         assert_eq!(pen_tiers(&p, &p.col_lo, &p.col_up, None, f64::INFINITY), vec![(1.0, vec![5])]);
         assert_eq!(pen_tiers(&p, &p.col_lo, &p.col_up, None, 1000.0), vec![(100.0, vec![3]), (10.0, vec![1, 2]), (1.0, vec![5])]);
+    }
+
+    /// 手間の枠がいくら大きくても、実時間の期限で止まる (解のない問題: x + y = 1、x = y、x・y は 0-1)
+    #[test]
+    fn run_fj_stops_at_wall() {
+        let rows = vec![vec![(0, 1.0), (1, 1.0)], vec![(0, 1.0), (1, -1.0)]];
+        let p = MipProblem::from_rows(vec![0.0; 2], vec![1.0; 2], vec![1.0; 2], 0.0, 1.0, vec![true; 2], rows, vec![1.0, 0.0], vec![1.0, 0.0]);
+        let t = std::time::Instant::now();
+        assert!(run_fj(&p, &p.col_lo, &p.col_up, 1e6, 0.3, 1, f64::INFINITY).is_none());
+        let t = t.elapsed().as_secs_f64();
+        assert!((0.29..20.0).contains(&t), "{t}");
     }
 }

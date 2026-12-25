@@ -1,0 +1,24 @@
+//! `ENOMOTO_MIP_RMCUT` (2026-12-24 から既定、`=0` で前の形。analysis/dynparam_20261223/remove_cuts.md の 3 節): カットの決め打ちの値を 11 個なくす束 b1。
+//! P58 で既定なみ (1T 0.994・4T 0.999) で、速くするためでなく値を減らすために入れた。前の形に戻す口を残すので、元の値は呼び出しの場所に残っている。
+//! - 本数の上限をなくす: `PATH_STARTS` 1000・`NODE_FC_PATH_STARTS` 1000・`MCF_MAX_AGGS` 400・`ROOT_CUT_HIGHS_MAX_CUTS` 1000 (元の行の数の上限は残る)・
+//!   `CLIQUE_MAX` 100・`NODE_TAB_ROWS` 50・`NODE_MAX_CUTS` 20 (LP の行の空きの上限は残る)
+//! - 判定をなくす: `NODE_CUT_ADAPT_DENSITY` 10 (カットが密ならノードの分離を止める判定。`TREE_SEP_DENSITY_COLS` 0.05 も使わなくなる)・`CUT_MIN_ROUNDS` 8 (時間の上限で止めない最低のラウンド数)
+//! - ほかの値にそろえる: `FC_ROW_FRAC` 0.7 → ノードの側と同じ 0.5、`NODECNT_ROOT_PATH` 5 → 1 (根で経路集約のカットを 1 本でも採れば使う)
+//!
+//! `PATH_AGG_MAX_ROW_LEN` 500 は、外すと roll3000 が 1.61 倍遅いので残す。
+
+/// 上限なし。倍率を掛けても桁あふれしないよう `usize::MAX` にはしない (計測に使った値と同じ)
+pub(crate) const NO_CAP: usize = 1_000_000_000;
+
+/// 束を使うか
+#[inline]
+pub(crate) fn on() -> bool {
+    env_def!("ENOMOTO_MIP_RMCUT", "1").is_some()
+}
+
+/// [`tunable!`] と同じだが、既定の値を束の入/切で選ぶ (名前, 前の値, なくした形の値, 型)
+macro_rules! rmcut {
+    ($name:literal, $old:expr, $new:expr, $t:ty) => {
+        tunable!($name, if $crate::mip::rmcut::on() { $new } else { $old }, $t)
+    };
+}
