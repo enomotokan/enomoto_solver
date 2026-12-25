@@ -64,3 +64,56 @@ alt1 uccase12: MIP: restart check: newly fixed 7213, integer columns 9072, free 
 alt1 uccase12: MIP: ALTROOT turn 1: tree work 68.941 nodes 100 bound 1.1468489819e4 -> 1.1468568312e4; root work 2.004 LP 1.1468568312e4 -> 1.1468568344e4 -> 1.1468568344e4 (ok true), rows 86406 -> 86405, ids 67..67, open 99 -> 99, floor 1.1468568344e4, sum root work 2.004 iters 6 (226.94s)
 def uccase12: MIP: restart check: newly fixed 2967, integer columns 9072, free at the root 9072, threshold 90.7, root LP 5.07s
 def uccase12: MIP: restart check: newly fixed 7213, integer columns 9072, free at the root 9072, threshold 90.7, root LP 5.07s
+def neos-4954672-berkel: MIP: restart check: newly fixed 0, integer columns 630, free at the root 147, threshold 6.3, root LP 0.01s
+def neos-4954672-berkel: MIP: restart check: newly fixed 0, integer columns 630, free at the root 147, threshold 6.3, root LP 0.01s
+def neos-4954672-berkel: MIP: restart 1 (0 of 630 integer columns newly fixed at the root, 264 cuts kept) (11.16s)
+def neos-4954672-berkel: MIP: restart 1: pseudocost observations: columns up 147, down 147, both 147 (free integer columns 147); observations up 1399, down 2356; nodes 3200
+def neos-4954672-berkel: MIP: restart cuts mapped through the presolve by substitution: 7360 of 7360 kept (without substitution 7359)
+def neos-4954672-berkel: MIP: restart 1: started from the mapped pseudocost: columns up 147, down 147, both 147; observations up 1399, down 2356
+def neos-4954672-berkel: MIP: restart check: newly fixed 0, integer columns 630, free at the root 147, threshold 6.3, root LP 0.02s
+alt1 neos-4954672-berkel: MIP: restart check: newly fixed 0, integer columns 630, free at the root 147, threshold 6.3, root LP 0.01s
+alt1 neos-4954672-berkel: MIP: ALTROOT start: root cut loop work 1.263 LP iters 3693 (root LP iters 551)
+alt1 neos-4954672-berkel: MIP: ALTROOT turn 1: tree work 1.381 nodes 100 bound 1.3554444721e6 -> 1.8810628833e6; root work 1.246 LP 1.8663236821e6 -> 1.8663236821e6 -> 1.9756743731e6 (ok true), rows 763 -> 834, ids 1856..2818, open 99 -> 99, floor 1.9756743731e6, sum root work 1.246 iters 2868 (4.32s)
+alt1 neos-4954672-berkel: MIP: ALTROOT turn 2: tree work 2.703 nodes 900 bound 1.9756743731e6 -> 1.9756743731e6; root work 1.288 LP 1.9756743731e6 -> 1.9771151374e6 -> 2.0376235561e6 (ok true), rows 956 -> 881, ids 4000..4787, open 983 -> 983, floor 2.0376235561e6, sum root work 2.534 iters 5579 (7.98s)
+alt1 neos-4954672-berkel: MIP: restart check: newly fixed 0, integer columns 630, free at the root 147, threshold 6.3, root LP 0.01s
+alt1 neos-4954672-berkel: MIP: restart 1 (0 of 630 integer columns newly fixed at the root, 392 cuts kept) (12.25s)
+alt1 neos-4954672-berkel: MIP: restart 1: pseudocost observations: columns up 147, down 147, both 147 (free integer columns 147); observations up 1179, down 2046; nodes 2600
+alt1 neos-4954672-berkel: MIP: restart cuts mapped through the presolve by substitution: 12116 of 12116 kept (without substitution 12115)
+alt1 neos-4954672-berkel: MIP: restart 1: started from the mapped pseudocost: columns up 147, down 147, both 147; observations up 1179, down 2046
+alt1 neos-4954672-berkel: MIP: restart check: newly fixed 0, integer columns 630, free at the root 147, threshold 6.3, root LP 0.02s
+alt1 neos-4954672-berkel: MIP: ALTROOT start: root cut loop work 5.943 LP iters 13911 (root LP iters 1048)
+alt1 neos-4954672-berkel: MIP: ALTROOT turn 1: tree work 6.266 nodes 1000 bound 1.7445789264e6 -> 1.9253696028e6; root work 0.282 LP 1.9253696028e6 -> 1.9423283575e6 -> 2.0042703289e6 (ok true), rows 957 -> 866, ids 1017..1170, open 489 -> 489, floor 2.0042703289e6, sum root work 0.282 iters 855 (12.36s)
+alt1 neos-4954672-berkel: MIP: ALTROOT turn 2: tree work 12.148 nodes 2400 bound 2.0042703289e6 -> 2.0042703289e6; root work 0.297 LP 2.0042703289e6 -> 2.0139110252e6 -> 2.0337068463e6 (ok true), rows 1064 -> 903, ids 2777..2889, open 1347 -> 1347, floor 2.0337068463e6, sum root work 0.578 iters 1685 (29.63s)
+alt1 neos-4954672-berkel: MIP: ALTROOT turn 3: tree work 24.474 nodes 4200 bound 2.0337068463e6 -> 2.0337068463e6; root work 0.314 LP 2.0337068463e6 -> 2.0345658750e6 -> 2.0441909625e6 (ok true), rows 1118 -> 927, ids 6121..6225, open 2923 -> 2923, floor 2.0441909625e6, sum root work 0.893 iters 2572 (62.50s)
+alt1 neos-4954672-berkel: MIP: ALTROOT turn 4: tree work 48.109 nodes 5311 bound 2.0441909625e6 -> 2.0581001926e6; root work 0.351 LP 2.0441909625e6 -> 2.0810346017e6 -> 2.0953993195e6 (ok true), rows 1273 -> 981, ids 10878..11035, open 4448 -> 4448, floor 2.0953993195e6, sum root work 1.244 iters 3643 (118.88s)
+alt1 neos-4954672-berkel: MIP: ALTROOT turn 5: tree work 95.503 nodes 11666 bound 2.0953993195e6 -> 2.1121942332e6; root work 0.415 LP 2.0953993195e6 -> 2.1099296314e6 -> 2.1210560632e6 (ok true), rows 1424 -> 1020, ids 22297..22425, open 6101 -> 6101, floor 2.1210560632e6, sum root work 1.660 iters 4850 (239.58s)
+alt1 radiationm40-10-02: MIP: restart check: newly fixed 27, integer columns 109613, free at the root 20336, threshold 1096.1, root LP 2.50s
+alt1 radiationm40-10-02: MIP: ALTROOT start: root cut loop work 24.556 LP iters 18879 (root LP iters 13208)
+alt1 radiationm40-10-02: MIP: ALTROOT turn 1: tree work 32.997 nodes 200 bound 1.5531801825e5 -> 1.5532300000e5; root work 9.544 LP 1.5532300000e5 -> 1.5532300000e5 -> 1.5532300000e5 (ok true), rows 20507 -> 20728, ids 6127..7486, open 199 -> 199, floor 1.5532300000e5, sum root work 9.544 iters 7780 (125.90s)
+alt1 radiationm40-10-02: MIP: ALTROOT turn 2: tree work 50.673 nodes 400 bound 1.5532300000e5 -> 1.5532300000e5; root work 10.487 LP 1.5532300000e5 -> 1.5532300000e5 -> 1.5532300000e5 (ok true), rows 20908 -> 20901, ids 8686..9857, open 597 -> 597, floor 1.5532300000e5, sum root work 20.031 iters 14163 (206.30s)
+def radiationm40-10-02: MIP: restart check: newly fixed 27, integer columns 109613, free at the root 20336, threshold 1096.1, root LP 2.44s
+def neos-3024952-loue: MIP: restart check: newly fixed 0, integer columns 3255, free at the root 3255, threshold 32.5, root LP 0.55s
+alt1 neos-3024952-loue: MIP: restart check: newly fixed 0, integer columns 3255, free at the root 3255, threshold 32.5, root LP 0.57s
+alt1 neos-3024952-loue: MIP: ALTROOT start: root cut loop work 2.856 LP iters 2827 (root LP iters 5897)
+alt1 neos-3024952-loue: MIP: ALTROOT turn 1: tree work 6.715 nodes 100 bound 2.2882000000e4 -> 2.5460883555e4; root work 0.870 LP 2.5460392666e4 -> 2.5460392666e4 -> 2.5509867966e4 (ok true), rows 3850 -> 3859, ids 846..979, open 101 -> 101, floor 2.5509867966e4, sum root work 0.870 iters 389 (20.76s)
+alt1 neos-3024952-loue: MIP: ALTROOT turn 2: tree work 5.952 nodes 800 bound 2.5509867966e4 -> 2.5509867966e4; root work 0.800 LP 2.5509867966e4 -> 2.5530052721e4 -> 2.5645474511e4 (ok true), rows 3937 -> 3887, ids 1468..1556, open 899 -> 899, floor 2.5645474511e4, sum root work 1.669 iters 903 (27.72s)
+alt1 neos-3024952-loue: MIP: ALTROOT turn 3: tree work 11.443 nodes 1800 bound 2.5645474511e4 -> 2.5645474511e4; root work 0.734 LP 2.5645474511e4 -> 2.5667116101e4 -> 2.5726571461e4 (ok true), rows 3946 -> 3895, ids 2720..2815, open 2697 -> 2697, floor 2.5726571461e4, sum root work 2.403 iters 1465 (40.62s)
+alt1 neos-3024952-loue: MIP: ALTROOT turn 4: tree work 23.292 nodes 3400 bound 2.5726571461e4 -> 2.5726571461e4; root work 0.733 LP 2.5726571461e4 -> 2.5737503884e4 -> 2.5755396954e4 (ok true), rows 3966 -> 3910, ids 5062..5116, open 6093 -> 6093, floor 2.5755396954e4, sum root work 3.136 iters 1823 (69.56s)
+alt1 neos-3024952-loue: MIP: ALTROOT turn 5: tree work 46.043 nodes 6600 bound 2.5755396954e4 -> 2.5755396954e4; root work 1.959 LP 2.5755396954e4 -> 2.5774156807e4 -> 2.5945934090e4 (ok true), rows 3994 -> 3921, ids 9825..10135, open 12689 -> 12689, floor 2.5945934090e4, sum root work 5.095 iters 3415 (126.30s)
+alt1 neos-3024952-loue: MIP: ALTROOT turn 6: tree work 91.911 nodes 13100 bound 2.5945934090e4 -> 2.5945934090e4; root work 1.453 LP 2.5945934090e4 -> 2.5963661213e4 -> 2.6023691782e4 (ok true), rows 4022 -> 3929, ids 20383..20509, open 25789 -> 25789, floor 2.6023691782e4, sum root work 6.548 iters 4351 (232.28s)
+alt1 seymour: MIP: restart check: newly fixed 0, integer columns 893, free at the root 893, threshold 8.9, root LP 0.74s
+alt1 seymour: MIP: ALTROOT start: root cut loop work 4.030 LP iters 3567 (root LP iters 2993)
+alt1 seymour: MIP: ALTROOT turn 1: tree work 9.805 nodes 100 bound 2.2852510517e2 -> 2.3048817989e2; root work 0.456 LP 2.3048817989e2 -> 2.3048817989e2 -> 2.3049303865e2 (ok true), rows 4435 -> 4439, ids 43..49, open 53 -> 53, floor 2.3049303865e2, sum root work 0.456 iters 800 (15.23s)
+alt1 seymour: MIP: ALTROOT turn 2: tree work 9.592 nodes 300 bound 2.3049303865e2 -> 2.3060730480e2; root work 0.411 LP 2.3049303865e2 -> 2.3049303865e2 -> 2.3049409059e2 (ok true), rows 4439 -> 4442, ids 91..97, open 241 -> 241, floor 2.3049409059e2, sum root work 0.867 iters 1427 (23.09s)
+alt1 seymour: MIP: ALTROOT turn 3: tree work 16.383 nodes 900 bound 2.3060730480e2 -> 2.3060730480e2; root work 0.457 LP 2.3049409059e2 -> 2.3049409059e2 -> 2.3049441907e2 (ok true), rows 4443 -> 4446, ids 119..125, open 565 -> 565, floor 2.3049441907e2, sum root work 1.323 iters 2154 (37.80s)
+alt1 seymour: MIP: ALTROOT turn 4: tree work 32.293 nodes 1710 bound 2.3060730480e2 -> 2.3086564697e2; root work 0.739 LP 2.3049441907e2 -> 2.3054821385e2 -> 2.3063923013e2 (ok true), rows 4449 -> 4436, ids 164..172, open 1009 -> 1009, floor 2.3063923013e2, sum root work 2.063 iters 3630 (62.87s)
+alt1 seymour: MIP: ALTROOT turn 5: tree work 64.548 nodes 3257 bound 2.3086564697e2 -> 2.3120127531e2; root work 0.409 LP 2.3063923013e2 -> 2.3063923013e2 -> 2.3064800183e2 (ok true), rows 4440 -> 4439, ids 212..218, open 1628 -> 1628, floor 2.3064800183e2, sum root work 2.471 iters 4304 (117.40s)
+alt1 seymour: MIP: ALTROOT turn 6: tree work 129.103 nodes 6299 bound 2.3120127531e2 -> 2.3175282521e2; root work 0.446 LP 2.3064800183e2 -> 2.3065919607e2 -> 2.3068401559e2 (ok true), rows 4446 -> 4439, ids 283..289, open 2383 -> 2383, floor 2.3068401559e2, sum root work 2.917 iters 5133 (224.20s)
+def seymour: MIP: restart check: newly fixed 0, integer columns 893, free at the root 893, threshold 8.9, root LP 0.72s
+def netdiversion: MIP: restart check: newly fixed 987, integer columns 129180, free at the root 128957, threshold 1291.8, root LP 20.23s
+alt1 netdiversion: MIP: restart check: newly fixed 987, integer columns 129180, free at the root 128957, threshold 1291.8, root LP 21.77s
+alt1 netdiversion: MIP: ALTROOT start: root cut loop work 30.641 LP iters 1731 (root LP iters 30242)
+alt1 nursesched-medium-hint03: MIP: restart check: newly fixed 0, integer columns 34248, free at the root 33990, threshold 342.5, root LP 12.24s
+alt1 nursesched-medium-hint03: MIP: ALTROOT start: root cut loop work 97.225 LP iters 32524 (root LP iters 12384)
+alt1 nursesched-medium-hint03: MIP: ALTROOT: no more turns: rows that are not valid for every feasible solution are in the LP (turns 0, 256.81s)
+def nursesched-medium-hint03: MIP: restart check: newly fixed 0, integer columns 34248, free at the root 33990, threshold 342.5, root LP 12.09s

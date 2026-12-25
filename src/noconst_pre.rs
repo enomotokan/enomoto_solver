@@ -48,7 +48,6 @@ items! {
     Gap1R "gap1r",      // 間隙 1 のプロービングの回りの上限なし (`GAP1_PROBE_ROUNDS`。固定が出なくなれば終わる)
     RopMin "ropmin",    // 根の目的のプロービングの候補の数の下限なし (`ROOT_OBJ_PROBE_MIN_CANDS`)
     FpIt "fpit",        // Feasibility Pump の回数 100 の上限なし (LP の反復の予算と循環の検査は残る)
-    Fp3 "fp3",          // Feasibility Pump の第 3 段の 10 秒の上限なし (残り時間の 1 割は残る)
     // B6 (removable.md 6 節: 根拠の記録がなかった値。analysis/removeC_20261224)
     FjTot "fjtot",      // FJ2 の 1 回の手間の上限「非零の 1024 倍」なし (停滞の 256 倍で止まる)
     LmRow "lmrow",      // Local-MIP の破れた行の標本の上限なし (`LOCALMIP_SAMPLE_ROWS`。手の数の上限は残る)
@@ -76,10 +75,10 @@ items! {
 
 /// 束の中身 (P58 1T 種 3・4 で値を絞った後の形、analysis/noconst_20261224/README.md §5〜§8)。害の見えていない、秒をまだ測っていない値だけを入れる
 /// (どこでも道筋の変わらなかった 7 値は 2026-12-24 に消した)。
-/// 抜いた値の理由は README §2。`clqedge` は記憶の暴走止めとして残す (なくすと nw04 で 14 GB に膨らむ)。
+/// 抜いた値の理由は README §2・§9 (`peqr` は neos8 が道筋の同じまま 4.4 → 5.5 秒)。`clqedge` は記憶の暴走止めとして残す (なくすと nw04 で 14 GB に膨らむ)。
 /// `lrow0`・`lrow1` は MIP の前処理では通らず LP 単独と FJ だけに効くので入れない
-const B3: &[&str] = &["pstk", "clqext", "peqr", "forceq"];
-const B4: &[&str] = &["nrlow", "topass", "wcro", "lmr", "alns", "fp3"];
+const B3: &[&str] = &["pstk", "clqext", "forceq", "dstk"];
+const B4: &[&str] = &["nrlow", "topass", "wcro", "lmr", "alns", "ropmin", "wcvb", "wcf", "sfretry", "fpit"];
 const B6: &[&str] = &["fjtot", "lmrow", "lmdep", "lmsp", "sfch", "sfstep", "sf16", "alpha1", "lnsmin", "tocand", "ph2par", "rstnnz", "rstmax", "rlurk"];
 const B7: &[&str] = &["hmu", "htrig", "spawn", "hpat"];
 const B9: &[&str] = &["rstexp"];

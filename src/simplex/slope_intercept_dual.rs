@@ -1138,6 +1138,11 @@ pub(crate) fn rangechk_summary() {
     eprintln!("PRICEDROP fired: main {} polish {}; failures caused by dropped rows {} (polish {})", f[0], f[1], f[2], f[3]);
     let b = super::mip_lp::back::stats();
     eprintln!("BASIS_BACK fired: singular warm bases {} (kept basis 0: {}, 1: {}, slack basis {})", b[0], b[1], b[2], b[3]);
+    if super::dse_lazy_on() {
+        let rd = |a: &[std::sync::atomic::AtomicU64; 3]| a.each_ref().map(|v| v.load(std::sync::atomic::Ordering::Relaxed));
+        let (l, c) = (rd(&super::DSE_LAZY_STATS), rd(&super::DSE_LAZY_CHECK));
+        eprintln!("DSE_LAZY: solves {} rows deferred {} filled {}; checked {} rows, off by more than 1e-6: {}, max rel diff {:.1e}", l[0], l[1], l[2], c[0], c[1], c[2] as f64 * 1e-12);
+    }
 }
 
 thread_local! {
@@ -1827,7 +1832,7 @@ fn lpp_dse_exact(std: &StdForm, basis: &[usize], m: usize, lu: &sparse_lu::FtLu,
             }
             return fresh;
         }
-        return super::DseState { w, use_parallel: par };
+        return super::DseState { w, use_parallel: par, lazy: None };
     }
     let past = super::dse_past_deadline_fn();
     let tk0 = crate::ticks::raw();
@@ -2066,6 +2071,10 @@ pub(crate) struct DseSampleResult {
 #[allow(clippy::too_many_arguments)]
 fn dse_sample_check(lu: &sparse_lu::FtLu, dse: &mut super::DseState, inf: &[usize], k: usize, dev: f64, stat: u8, iter: usize) -> DseSampleResult {
     let m = dse.w.len();
+    // 標本は全部の行から取るので、後回しにした重み (`ENOMOTO_MIP_DSE_LAZY`) を先に埋める
+    if dse.lazy.is_some() {
+        dse.fill_missing(lu);
+    }
     let t0 = std::time::Instant::now();
     let all_rows: Vec<usize> = (0..m).collect();
     let all = dse_sample_deviation(lu, &dse.w, &all_rows, k, 0x9e37_79b9_7f4a_7c15);
@@ -5670,7 +5679,10 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 eprintln!("DEBUG_EXT: DSE weights: inherited ({} rows, {} unknown, age {})", s.w.len(), s.w.iter().filter(|v| v.is_nan()).count(), if warm_dse_age == u64::MAX { "exact".to_string() } else { warm_dse_age.to_string() });
             }
             // 重みが `NaN` の行 (MIP で加えた直後の行、`ENOMOTO_MIP_ROWS_DSE_EXACT`) は、この基底の厳密な値を BTRAN で埋める
-            if s.w.iter().any(|v| v.is_nan()) {
+            // (`ENOMOTO_MIP_DSE_LAZY` なら、離基行の候補に入ったときに要る行だけ埋める)
+            if super::dse_lazy_on() && s.w.iter().any(|v| v.is_nan()) {
+                s.defer(&lu);
+            } else if s.w.iter().any(|v| v.is_nan()) {
                 let t0 = std::time::Instant::now();
                 let k = s.fill_missing(&lu);
                 if env_str!("ENOMOTO_DEBUG_EXT_ITERS").is_some() {
@@ -5697,6 +5709,12 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         // あれば厳密な重みから始める (HiGHS の `HEkkDual::solve`: 全スラックでない基底では `computeDualSteepestEdgeWeights`)。
         // 重みの計算は超疎の単位 BTRAN ([`super::DseState::from_basis`]、`ENOMOTO_DSE_EXACT_SPARSE`)
         // 試作 `ENOMOTO_MIP_DSE_COST` ([`dse_cost_skip`]): 作り直しの手間がこの求解の見込みの手間を超えるなら作らない (単位重み)
+        // `ENOMOTO_MIP_DSE_LAZY`: 全部の行の重みを作らず、離基行の候補に入った行だけ作る ([`super::DseState::need`])。前処理の LP プロービングの
+        // 子の LP は、作った重みを使い回すので除く
+        _ if warm_started && dse_init_has('u') && basis.iter().any(|&j| j < n_orig) && super::dse_lazy_on() && !LPP_DSE_ON.with(|c| c.get()) => {
+            dse_kind = 2;
+            super::DseState::unknown(m, &lu)
+        }
         _ if warm_started && dse_init_has('u') && basis.iter().any(|&j| j < n_orig) && !dse_cost_skip(m) => {
             dse_kind = 2;
             lpp_dse_exact(std, &basis, m, &lu, lu_fresh)
@@ -6412,6 +6430,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 let mut rebuild = !chuzr_heap_was_valid || chuzr_heap.len() > 2 * pool + 1024;
                 loop {
                     if rebuild {
+                        dse.need(&lu, &infeasible_rows.rows);
                         let mut v = std::mem::take(&mut chuzr_heap).into_vec();
                         v.clear();
                         v.extend(infeasible_rows.rows.iter().map(|&i| ChuzrEntry { score: Score2::new(row_dev.dev[i], dse.weight(i)), row: i as u32, ver: chuzr_ver[i] }));
@@ -6444,6 +6463,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         // ヒープで決めなければプール全体を走査する。
         if !chuzr_heap_ready {
         timed!(profile_phases, prof_phases::CHUZR, {
+            dse.need(&lu, &infeasible_rows.rows);
             for &i in &infeasible_rows.rows {
                 // 行のメンバーシップを最後に判定した時点でキャッシュした逸脱(`RowDevCache`)。
                 let (d_dir, dev) = (row_dev.dir[i], row_dev.dev[i]);
@@ -8704,15 +8724,21 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         // スコアを積む。一覧が無い(全行走査した)反復は次の反復で作り直す。
         if BIG && chuzr_heap_ready {
             if let Some(k) = xb_list_len {
+                // 重みが未知の行が候補に入ったら、次の反復でヒープを作り直す (そこで重みを埋める。ここでは LU がまだ前の基底のもの)
+                let mut unknown = false;
                 timed!(profile_phases, prof_phases::CHUZR, {
                     for i in xb_rows[..k].iter().map(|&i| i as usize).chain(std::iter::once(r)) {
                         chuzr_ver[i] = chuzr_ver[i].wrapping_add(1);
                         if infeasible_rows.contains(i) {
+                            if dse.is_unknown(i) {
+                                unknown = true;
+                                continue;
+                            }
                             chuzr_heap.push(ChuzrEntry { score: Score2::new(row_dev.dev[i], dse.weight(i)), row: i as u32, ver: chuzr_ver[i] });
                         }
                     }
                 });
-                chuzr_heap_valid = true;
+                chuzr_heap_valid = !unknown;
             }
         }
         if chuzr_dense_scan && xb_list_len.is_none() {
