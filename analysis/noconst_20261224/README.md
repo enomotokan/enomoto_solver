@@ -203,4 +203,12 @@ irp は印での確かめ (版 244a73b2c) では変わらなかった。その�
 - neos8 の元は `peqr` だけ (`res_p10_neos8.jsonl`、3 回ずつ: `peqr` だけで 5.5 秒、b3 から `peqr` を抜くと 4.4 秒、ほかの 3 値は 4.3〜4.5 秒)。得をした問題は見えていないので、`PROBE_EQUIV_ROUNDS` = 2 は残し、b3 から抜く。
 
 この後の束: `b3` = `pstk`・`clqext`・`forceq`・`dstk`、`b4` = `nrlow`・`topass`・`wcro`・`lmr`・`alns`・`fp3`・`ropmin`・`wcvb`・`wcf`・`sfretry`・`fpit`、`b9` = `rstexp` (4T だけ)。
-束ごとの 1T の比はどれも 1.00 の近くなので、4T は 3 束を合わせた形 (`b3,b4,b9`、16 値) と既定の 2 腕で測り、遅ければ分ける。
+束ごとの 1T の比はどれも 1.00 の近くなので、4T は 3 束を合わせた形 (`b3,b4,b9`、`fp3` を消して 15 値。§9.1) と既定の 2 腕で測り、遅ければ分ける。
+
+### 9.1 束を入れた fuzz と 1T の決定性 (版 3384328b4、`b1` が既定になった後)
+
+- fuzz (`b3,b4,b9` の 16 値、`fuzz/b16_t1.txt`・`fuzz/b16_t4.txt`、印なしの 1T は `fuzz/b0_t1.txt`): 1T は印なしと同じで、`lp_fuzz_wide.py … mip` の 2 件だけ (前からの誤り)。
+- **4T で 7 本 (objint・bigbound・bigm・clique・genlazy・components・objclq) が落ちた** (`cannot convert float seconds to Duration`)。印を 1 つずつ入れると、clique と bigm では `fp3` だけで落ち、`b3`・`b9`・`lmr` では落ちない。FP の第 3 段の上限は「残り時間の 1 割と 10 秒の小さい方」で、時間の上限のない求解では 10 秒が唯一の止めになっている。外すと無限になる。
+- 有限に直しても第 3 段を止めるものがなくなるので、**10 秒は残す**。印 `fp3` は src から消した。P58 はどれも時間の上限があるので、この誤りは計測では見えなかった。
+- 1T の決定性 (`res_ndet.jsonl`、9 問を 2 回ずつ): 解けた 8 問は同じノード数・値・下界。gen-ip054 は 2 回とも時間切れで、止まった所が違うだけなので判定できない。
+- `fp3` を消した版 (9b1fbe667) で 15 値を入れ直した fuzz (`fuzz/b15_t1.txt`・`fuzz/b15_t4.txt`、印なしの 4T は `fuzz/b0_t4.txt`): 1T・4T とも 23 本が最後まで走り、`lp_fuzz_wide.py … mip` の 2 件だけで印なしと同じ数。§4 の `interior` の誤りは、ほかの担当の直しでこの版では 0 件。
