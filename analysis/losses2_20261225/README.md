@@ -12,7 +12,7 @@
   - 1 本ずつ直列で、OPENBLAS_NUM_THREADS=1、drop_caches はしない。
   - 当方は ENOMOTO_MIP_LOG=1・種、HiGHS は 1.16.1 で random_seed=種。
   - 上限: neos-911970 と kasai は 300 秒、fhnw-binpack4-4 と triptim1 は 600 秒 (並べ比べと同じ)。
-  - ログ (`logs/`) は gitignore で、コミットしていない。
+  - ログ (`logs/`、gz、計 1.2 MB) もコミットした。
 - 結果の置き場:
   - `res_a1.jsonl`: 先端の既定、種 1〜3。
   - `res_a2.jsonl`〜`res_a5.jsonl`: 環境変数で部品を切り替えた試し。
