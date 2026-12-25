@@ -1,0 +1,10 @@
+同じ exp-1-500-5-5 ('optimal', 1, 65887.0) ('optimal', 1, 65887.0) 行 175/175
+同じ p200x1188c ('optimal', 61, 15078.0) ('optimal', 61, 15078.0) 行 113/113
+同じ mas76 ('optimal', 51537, 40005.05414200001) ('optimal', 51537, 40005.05414200001) 行 89/89
+違い mas74 ('time_limit', 174693, 11857.371258200008) ('time_limit', 152345, 11857.371258200008) 行 143/124
+   旧 MIP: presolve: rows 23 -> 23, free columns 97 -> 97, nonzeros 2128 -> 1968, postsolve steps 0 (parallel columns merged: 0 integer, 0 continuous)
+   新 MIP: solve returned TimeLimit after # (time limit #; # from the entry of solve_mip)
+同じ gen-ip054 ('time_limit', 187593, 6856.231139501) ('time_limit', 183000, 6856.231139501) 行 38/38
+違い ns1116954 ('time_limit', 0, None) ('time_limit', 0, None) 行 13/15
+   旧 MIP: cut round 0: CUTLPCAP a: kept 25 of 50 cuts by efficacy and re-solved: Optimal after 982 iters, obj 0.0000000000e0
+   新 MIP: cut round 0: 50 cuts did not move the objective; up to 100 cuts per round from now
