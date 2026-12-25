@@ -110,13 +110,37 @@ impl SymLex {
     }
 }
 
+/// 理由の表の行の係数。学んだ線形の行は、締めるたびに写さずに溜め ([`super::linlearn::LinPool`]) の行を共有する (analysis/rootlp_20261224 の
+/// 15 節: neos-873061 の 4T で、同じ行の写しが 3 GB を越えていた)
+enum TCoefs {
+    Own(Vec<(usize, f64)>),
+    Shared(std::sync::Arc<[(usize, f64)]>),
+}
+
+/// 理由の表の行 (係数, 右辺か節の印)
+type TRow = (TCoefs, f64);
+
+/// 係数を持つ行
+fn own(r: (Vec<(usize, f64)>, f64)) -> TRow {
+    (TCoefs::Own(r.0), r.1)
+}
+
+/// 係数を写した行 (解析に渡す形)
+fn trow_vec(r: &TRow) -> (Vec<(usize, f64)>, f64) {
+    let c = match &r.0 {
+        TCoefs::Own(v) => v.clone(),
+        TCoefs::Shared(v) => v.to_vec(),
+    };
+    (c, r.1)
+}
+
 /// [`SymLex`] の約束の伝播 (生成元ごとに π の順で、先頭から両辺が等しく決まっている間は進み、最初に差が出うる位置で
 /// x_v ≥ x_{γ(v)} を締める)。締めた変更には、先頭が等しいことと相手の境界の文字からなる節を理由として付ける (印付き)。
 /// 戻り値は締めた数、矛盾なら全部の文字が成り立つ節 (印付きの始点)
 /// `ENOMOTO_MIP_LCGTBL` (既定) (analysis/lcg_20261202 34 節): 理由の表から、写しの始め `base` より上の記録が指さない行を除いて詰め、
 /// 記録の理由と決定の表の長さ (`decs` の 2 つ目) を付け替える。決定のない段で戻すと、後ろの生きた行の前に死んだ行が挟まり、末尾を
 /// 切るだけでは除けない。生きた行の数を返す
-fn compact_table(d: &mut Domain, base: usize, table: &mut Vec<(Vec<(usize, f64)>, f64)>, decs: &mut [(usize, usize)]) -> usize {
+fn compact_table(d: &mut Domain, base: usize, table: &mut Vec<TRow>, decs: &mut [(usize, usize)]) -> usize {
     let mut live = vec![false; table.len()];
     d.for_cut_tags_since(base, TAG_OFF, |i| {
         if let Some(l) = live.get_mut(i) {
@@ -149,7 +173,7 @@ fn compact_table(d: &mut Domain, base: usize, table: &mut Vec<(Vec<(usize, f64)>
     k as usize
 }
 
-fn sym_lex_prop(s: &SymLex, p: &MipProblem, d: &mut Domain, table: &mut Vec<(Vec<(usize, f64)>, f64)>) -> Result<usize, Vec<Lit>> {
+fn sym_lex_prop(s: &SymLex, p: &MipProblem, d: &mut Domain, table: &mut Vec<TRow>) -> Result<usize, Vec<Lit>> {
     let enc = |c: &[Lit]| -> (Vec<(usize, f64)>, f64) { (c.iter().map(|&(j, up, _)| (j, if up { -1.0 } else { 1.0 })).collect(), f64::from_bits(SYM_MARK)) };
     let mut changed = 0usize;
     let mut prefix: Vec<Lit> = Vec::new();
@@ -184,7 +208,7 @@ fn sym_lex_prop(s: &SymLex, p: &MipProblem, d: &mut Domain, table: &mut Vec<(Vec
                 let mut c = prefix.clone();
                 c.push((b, false, yl));
                 c.push((v, true, yl - 1.0));
-                table.push(enc(&c));
+                table.push(own(enc(&c)));
                 d.set_cut_tag(TAG_OFF + table.len() - 1);
                 d.tighten_lower(p, v, yl);
                 d.set_external(false);
@@ -195,7 +219,7 @@ fn sym_lex_prop(s: &SymLex, p: &MipProblem, d: &mut Domain, table: &mut Vec<(Vec
                 let mut c = prefix.clone();
                 c.push((v, true, xu));
                 c.push((b, false, xu + 1.0));
-                table.push(enc(&c));
+                table.push(own(enc(&c)));
                 d.set_cut_tag(TAG_OFF + table.len() - 1);
                 d.tighten_upper(p, b, xu);
                 d.set_external(false);
@@ -704,7 +728,7 @@ pub struct Engine {
     d: Option<Domain>,
     base: usize,
     pool: LitConflictPool,
-    table: Vec<(Vec<(usize, f64)>, f64)>,
+    table: Vec<TRow>,
     decs: Vec<(usize, usize)>,
     act: Vec<f64>,
     /// 決定の列の山 ([`VarHeap`])
@@ -2529,7 +2553,7 @@ impl Engine {
     pub fn mem_stats(&self) -> [u64; 14] {
         let (a, b, c) = (self.pool.mem_stats(), self.spool.mem_stats(), self.ipool.mem_stats());
         let (sl, sb) = self.d.as_ref().map_or((0, 0), |d| d.stack_mem());
-        let tb: usize = self.table.capacity() * std::mem::size_of::<(Vec<(usize, f64)>, f64)>() + self.table.iter().map(|(v, _)| v.capacity() * 16).sum::<usize>();
+        let tb: usize = self.table.capacity() * std::mem::size_of::<TRow>() + self.table.iter().map(|(v, _)| if let TCoefs::Own(v) = v { v.capacity() * 16 } else { 0 }).sum::<usize>();
         let mx = self.d.as_ref().and_then(|d| d.max_cut_tag_since(self.base, TAG_OFF)).map_or(0, |i| i as u64 + 1);
         let fin = self.table.iter().filter(|r| r.1.is_finite()).count();
         let mut refd = 0u64;
@@ -2950,6 +2974,7 @@ impl Engine {
         let mut rows = self.rows.clone();
         let mut row_cols = self.row_cols.clone();
         let mut rows_all = self.rows_all;
+        let mut lin_long = false; // `LCGOBJSTEP` の `g` が働いたか (診断)
         // 試作 `ENOMOTO_MIP_EQLIT`: 同値の行を置いている間は、写しの始めから伝播し直すたびに行を全部調べる (始めの段の締めは後戻りで消え、
         // 境界の変わった列を含む行だけを調べる形では、動かない列の固定・同値の行が働かないため)
         let mut eq_rows = !self.eq.rows.is_empty();
@@ -3088,7 +3113,7 @@ impl Engine {
                         // 理由の表には、締め始める前に空の行で番号だけ取り、締めたときだけ行の中身を入れる (締めなければ捨てる。
                         // 以前は調べる行ごとに行を複製して入れ、締めなければ捨てていた。analysis/copyaudit_20261213。表は解析でしか読まない)
                         match d.tighten_le_row(p, c.iter().copied(), rhs, cf, false, |dd| {
-                            tl.push((Vec::new(), rhs));
+                            tl.push((TCoefs::Own(Vec::new()), rhs));
                             dd.set_cut_tag(TAG_OFF + tl.len() - 1);
                         }) {
                             LeRowTighten::Infeasible => {
@@ -3099,7 +3124,7 @@ impl Engine {
                                 table.pop();
                             }
                             LeRowTighten::Done(nn) => {
-                                table.last_mut().unwrap().0.extend_from_slice(c);
+                                table.last_mut().unwrap().0 = TCoefs::Own(c.clone());
                                 self.row_stats[1] += nn as u64;
                             }
                             LeRowTighten::Skip => {}
@@ -3115,6 +3140,18 @@ impl Engine {
                 // 理由は表の行 (係数, 右辺) にする (受け取った行と同じ形。説明の持ち上げもそのまま使える)。破れていれば、その行から解析する
                 let tlin = lin_conf.then(|| super::linlearn::LinClock::start(super::linlearn::clock_kind::LIN_PROP));
                 if lin_on && lin.len() > 0 {
+                    // `ENOMOTO_MIP_LCGOBJSTEP` の `g`: 始めからの変更の記録が、全列の上下限の数 (2n) より長い間だけ、行の伝播と同じ締め幅の下限を
+                    // 当てる。0-1 の列は 1 度固定すれば終わりなので、この長さを越えるのは、成果 (列の固定) なしに同じ列を狭め直しているとき。
+                    // neos-873061 の 4T では、外から入れた 12 万項の行 2 本が、決定 1 回ごとに連続列 2〜4 万本をわずかに締め、整数列は 1 つも
+                    // 動かず、決定 1.4 万回で記録が 1.7 億項目 (数 GB) になっていた (analysis/rootlp_20261224 の 15 節)
+                    let long = lcg_obj_step('g') && d.stack_len().saturating_sub(base) > 2 * p.n;
+                    if long && !lin_long {
+                        lin_long = true;
+                        if super::hybrid::lcgmem() {
+                            eprintln!("MIP: LCGOBJSTEP g: change record {} > 2n {} after {} decisions", d.stack_len() - base, 2 * p.n, decs.len());
+                        }
+                    }
+                    let lin_step = if lcg_obj_step('l') || long { d.cont_step() } else { 0.0 };
                     let idx: Vec<u32> = if std::mem::take(&mut lin.all) {
                         lin.fresh.clear();
                         (0..lin.len() as u32).collect()
@@ -3132,15 +3169,15 @@ impl Engine {
                             let (c, rhs) = lin.row(r);
                             let tl = &mut table;
                             // `ENOMOTO_MIP_LCGOBJSTEP` の `l`: 学んだ線形の行も行の伝播と同じ締め幅の決まりで締める
-                            let cf = if lcg_obj_step('l') { d.cont_step() } else { 0.0 };
+                            let cf = lin_step;
                             // 理由の表の行の中身は、締めたときだけ下で入れる (受け取った行と同じ)
                             d.tighten_le_row(p, c.iter().copied(), rhs, cf, false, |dd| {
-                                tl.push((Vec::new(), rhs));
+                                tl.push((TCoefs::Own(Vec::new()), rhs));
                                 dd.set_cut_tag(TAG_OFF + tl.len() - 1);
                             })
                         };
                         if matches!(res, LeRowTighten::Done(nn) if nn > 0) {
-                            table.last_mut().unwrap().0.extend_from_slice(lin.row(r).0);
+                            table.last_mut().unwrap().0 = TCoefs::Shared(lin.row_shared(r));
                         }
                         lin.st[10] += 1;
                         lin.note_check(r, !matches!(res, LeRowTighten::Done(0) | LeRowTighten::Skip));
@@ -3175,7 +3212,7 @@ impl Engine {
                 let tcl = lin_conf.then(|| super::linlearn::LinClock::start(super::linlearn::clock_kind::CL_PROP));
                 let tl = &mut table;
                 let mut tagger = |c: &Clause, dd: &mut Domain| {
-                    tl.push(encode_cl(c, -f64::NAN));
+                    tl.push(own(encode_cl(c, -f64::NAN)));
                     dd.set_cut_tag(TAG_OFF + tl.len() - 1);
                 };
                 let pres = pool.propagate_tag(p, &mut d, prop_pos.min(s0), Some(&mut tagger));
@@ -3198,13 +3235,13 @@ impl Engine {
                         if let Some(pc) = pc {
                             let open: Vec<Lit> = c.iter().filter(|l| !lit_holds(p, dd, l)).collect();
                             if open.len() == 1 && pc.contains(&open[0]) && pc.iter().all(|l| *l == open[0] || lit_holds(p, dd, l)) {
-                                tl.push(encode_cl(c, f64::from_bits(SYM_MARK_PAIR)));
-                                tl.push(encode(pc));
+                                tl.push(own(encode_cl(c, f64::from_bits(SYM_MARK_PAIR))));
+                                tl.push(own(encode(pc)));
                                 dd.set_cut_tag(TAG_OFF + tl.len() - 2);
                                 return;
                             }
                         }
-                        tl.push(encode_cl(c, f64::from_bits(SYM_MARK)));
+                        tl.push(own(encode_cl(c, f64::from_bits(SYM_MARK))));
                         dd.set_cut_tag(TAG_OFF + tl.len() - 1);
                     };
                     if spool.propagate_tag(p, &mut d, prop_pos.min(s0), Some(&mut stagger)).is_err() {
@@ -3248,7 +3285,7 @@ impl Engine {
                         let tl = &mut table;
                         let mut ni = 0u64;
                         let mut itagger = |c: &Clause, dd: &mut Domain| {
-                            tl.push(encode_cl(c, -f64::NAN));
+                            tl.push(own(encode_cl(c, -f64::NAN)));
                             dd.set_cut_tag(TAG_OFF + tl.len() - 1);
                             ni += 1;
                         };
@@ -3322,7 +3359,7 @@ impl Engine {
                         return obj_lim.is_finite().then(|| (prm.obj.to_vec(), obj_lim));
                     }
                     // 下駄より小さい番号は木の求解の表 (この探索役の表ではない): 遡らない
-                    let row = super::domain::cut_reason_id(r).and_then(|i| i.checked_sub(TAG_OFF)).and_then(|i| table.get(i).cloned());
+                    let row = super::domain::cut_reason_id(r).and_then(|i| i.checked_sub(TAG_OFF)).and_then(|i| table.get(i).map(trow_vec));
                     if row.as_ref().is_some_and(|rw| is_sym_row(rw.1)) {
                         // 葉の形: さかのぼらない (変更の文字が節に残る)
                         if sym_leaf {
@@ -3376,7 +3413,7 @@ impl Engine {
                             return obj_lim.is_finite().then(|| (prm.obj.to_vec(), obj_lim));
                         }
                         let row = super::domain::cut_reason_id(r).and_then(|i| i.checked_sub(TAG_OFF)).and_then(|i| table.get(i))?;
-                        (!is_sym_row(row.1)).then(|| row.clone())
+                        (!is_sym_row(row.1)).then(|| trow_vec(row))
                     };
                     lin.analyze(p, &d, &start, &llook, prm.max_len, (prm.obj, obj_lim))
                 } else {
@@ -3393,12 +3430,12 @@ impl Engine {
                         let i = super::domain::cut_reason_id(r).and_then(|i| i.checked_sub(TAG_OFF))?;
                         let row = table.get(i)?;
                         if row.1.to_bits() == SYM_MARK_PAIR {
-                            return table.get(i + 1).cloned();
+                            return table.get(i + 1).map(trow_vec);
                         }
                         if is_sym_row(row.1) {
                             return None;
                         }
-                        Some(row.clone())
+                        Some(trow_vec(row))
                     };
                     let w = d.analyze_multi_bumps(p, start, prm.max_len, false, None, Some(&wlookup)).into_iter().next().filter(|c| !c.is_empty());
                     out.sym[7] += 1;
@@ -3568,7 +3605,7 @@ impl Engine {
                     spool.add(&c, false);
                     out.sym[2] += 1;
                     let (j, up, v) = dec_lits[keep];
-                    table.push(encode_sym(&c));
+                    table.push(own(encode_sym(&c)));
                     d.set_cut_tag(TAG_OFF + table.len() - 1);
                     let int = p.is_int[j];
                     if up {
@@ -3610,7 +3647,7 @@ impl Engine {
                     }
                     if op.len() == 1 {
                         let (j, up, v) = op[0];
-                        table.push(encode(&c));
+                        table.push(own(encode(&c)));
                         d.set_cut_tag(TAG_OFF + table.len() - 1);
                         if up {
                             d.tighten_lower(p, j, v.floor() + 1.0);
@@ -3621,7 +3658,7 @@ impl Engine {
                     }
                 } else if open.len() == 1 {
                     let (j, up, v) = *open[0];
-                    table.push(if marked { encode_sym(&learned) } else { encode(&learned) });
+                    table.push(own(if marked { encode_sym(&learned) } else { encode(&learned) }));
                     d.set_cut_tag(TAG_OFF + table.len() - 1);
                     let int = p.is_int[j];
                     if up {
@@ -3756,7 +3793,7 @@ impl Engine {
                         if r == OBJ_REASON {
                             return obj_lim.is_finite().then(|| (prm.obj.to_vec(), obj_lim));
                         }
-                        super::domain::cut_reason_id(r).and_then(|i| i.checked_sub(TAG_OFF)).and_then(|i| table.get(i).cloned())
+                        super::domain::cut_reason_id(r).and_then(|i| i.checked_sub(TAG_OFF)).and_then(|i| table.get(i).map(trow_vec))
                     };
                     d.final_mode = true;
                     let fin = d.analyze_multi_bumps(p, ConflictStart::Lits(&[neg]), usize::MAX / 8, false, None, Some(&lookup));
@@ -4147,7 +4184,7 @@ impl Engine {
                 }
                 let leaf_marked = sym_lex;
                 let (j2, up2, v2) = *c.last().unwrap();
-                table.push(if leaf_marked { encode_sym(&c) } else { encode(&c) });
+                table.push(own(if leaf_marked { encode_sym(&c) } else { encode(&c) }));
                 d.set_cut_tag(TAG_OFF + table.len() - 1);
                 let int = p.is_int[j2];
                 if up2 {
@@ -4635,6 +4672,7 @@ fn prog_line(p: &MipProblem, d: &Domain, base: usize, out: &Out, i: &mut usize, 
 /// `ENOMOTO_MIP_LCGOBJSTEP` (既定は `o`、2026-12-11 に既定化。analysis/savsched_oom_20261211): LCG の探索役の伝播で、連続列を行の伝播と同じ締め幅の決まり
 /// ([`super::domain::Domain::cont_step`]) で締める。`0`・`off` は前の形 (締め幅の下限なし)。文字 (`1` は `o`、`l` は試作で既定は切):
 /// - `o`: 目的の行 (savsched1 の 4T のメモリ不足の直し。1T の LCGBANK でも道筋が変わる: mik-250-20-75-4 のノード数)
+/// - `g`: 学んだ線形の行を、変更の記録が全列の上下限の数より長い間だけ (analysis/rootlp_20261224 の 15 節)
 /// - `l`: 学んだ線形の行 (`LINLEARN`、既定) と、試作 `LCGSHARE` の `p` の受け取った行 (HEAD5 の依頼でそろえる)
 fn lcg_obj_step(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();

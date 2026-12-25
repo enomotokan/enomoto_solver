@@ -5047,7 +5047,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             }
         }
     }
-    // 試作 `ENOMOTO_MIP_PENTIER` の `p` ([`pentier::pre_fj`]): 元の問題で罰金の列を費用の大きい段から下限に固定して FJ を回す。見つけた解は、前処理の後の
+    // `ENOMOTO_MIP_PENTIER` の `p` (既定。[`pentier::pre_fj`]): 元の問題で罰金の列を費用の大きい段から下限に固定して FJ を回す。見つけた解は、前処理の後の
     // 問題に写して実行可能なら開始解、そうでなければ下の `tpre_orig` の候補にする
     if outer_first(&params) && pentier::pre_on() && hnf_subst_map.is_empty() {
         let known = |q: &MipProblem| solver::START_SOL.with(|s| s.borrow().as_ref().filter(|y| y.len() == q.n).map(|y| q.objective(y)));
@@ -5065,7 +5065,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 }
                 _ => Some(y.clone()),
             };
-            if params.verbose {
+            if params.verbose && crate::diag_on() {
                 eprintln!("MIP: PENTIER P: the solution {:.10e} is {} in the presolved problem", p.objective(&y), if mapped.is_some() { "feasible (the start solution)" } else { "not feasible" });
             }
             if mapped.is_some() {
@@ -6339,9 +6339,10 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
     };
     let over = || stop.load(Ordering::Relaxed) || Instant::now() + Duration::from_millis(50) >= t_end || (tk_f && crate::ticks::over());
     std::thread::scope(|s| {
+        let mut hs = Vec::with_capacity(threads);
         for t in 0..threads {
             let (fj_tries, lm_steps, done, over, stop) = (&fj_tries, &lm_steps, &done, &over, &stop);
-            s.spawn(crate::mip::domain::own(move || {
+            hs.push(s.spawn(crate::mip::domain::own(move || {
                 fj::SKIP_REPAIR_ON_STOP.with(|c| c.set(true));
                 let fj_seed = |k: u64| base.wrapping_add((t as u64 + k * n_fj as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
                 let fj_once = |k: u64| -> bool {
@@ -6463,7 +6464,17 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
                     }
                 }
                 fj::SKIP_REPAIR_ON_STOP.with(|c| c.set(false));
-            }));
+            })));
+        }
+        // 根のヒューリスティクスの中なら、待つ間に LCG の専用スレッドが閉じたら止める
+        if let Some(c) = lcgthread::watched() {
+            while !hs.iter().all(|h| h.is_finished()) {
+                if c.load(Ordering::Acquire) {
+                    stop.store(true, Ordering::Relaxed);
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
         }
     });
     let r = found.into_inner().unwrap();
@@ -6989,7 +7000,9 @@ pub(crate) fn sym_twin_orbitope() -> bool {
 /// 双子の組 `classes` をそれぞれ先頭の列に併合した問題を返し、後処理の手順を `postsolve` に足す (`parallelcols` と同じ
 /// `z = x_kept + x_var`)。併合した列は境界 [0, 0]・費用 0 にして全ての行から除く。併合した列を含むプロービングの含意は捨てる。
 /// [`solver::START_SOL`]・[`solver::DEBUG_SOL`] があれば同じ写しで移す。
-fn merge_twin_classes(prob: MipProblem, classes: &[Vec<usize>], postsolve: &mut Vec<crate::presolve::PostsolveStep>) -> MipProblem {
+fn merge_twin_classes(mut prob: MipProblem, classes: &[Vec<usize>], postsolve: &mut Vec<crate::presolve::PostsolveStep>) -> MipProblem {
+    // 列の側は作り直すので先に返す
+    prob.cols = Vec::new();
     let MipProblem { mut col_lo, mut col_up, mut cost, offset, sense_sign, is_int, rows, row_lo, row_up, conflict_edges, implied_bounds, pre, .. } = prob;
     let mut removed = vec![false; col_lo.len()];
     let mut touched = vec![false; col_lo.len()];
@@ -10930,7 +10943,9 @@ fn substitute_probe_equiv(prob: &MipProblem, mut postsolve: Vec<crate::presolve:
         // physiciansched6-2 では代入を先にすると、その後の延長が弱く (HiGHS の探りでも持ち上げ 1745 -> 140〜580 個)、
         // HiGHS の根のカットも 49324 に届かない。延長を先にすると HiGHS は 13 ラウンドで 49324 に着く (analysis/phys_equiv_20261025.md)
         let ext_first = env_str!("ENOMOTO_MIP_EQUIV_EXTEND_FIRST").is_some() && !submip && env_str!("ENOMOTO_MIP_NO_CLIQUE_EXTEND").is_none();
-        let base = if ext_first { extend_clique_rows(prob.clone(), verbose) } else { prob.clone() };
+        let mut base = if ext_first { extend_clique_rows(prob.clone(), verbose) } else { prob.clone() };
+        // 列の側は作り直す。取り出さずに残すと、下のかけ直しの間ずっと持ち続ける (neos-5114902-kasavu で 124 MB)
+        base.cols = Vec::new();
         let MipProblem { col_lo, col_up, cost, offset, sense_sign, is_int, mut rows, mut row_lo, mut row_up, .. } = base;
         for &(j, k, neg) in &equiv {
             let (a, b) = (j.min(k), j.max(k));
@@ -12470,13 +12485,8 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
                 let m0 = prob.rows.len();
                 let merged = merge_parallel_rows(&mut prob.rows, &mut prob.row_lo, &mut prob.row_up);
                 prob.m = prob.rows.len();
-                let mut cols: Vec<Vec<(usize, f64)>> = vec![Vec::new(); prob.n];
-                for (i, row) in prob.rows.iter().enumerate() {
-                    for &(j, v) in row {
-                        cols[j].push((i, v));
-                    }
-                }
-                prob.cols = cols;
+                prob.cols = Vec::new();
+                prob.cols = MipProblem::columns_of(prob.n, &prob.rows);
                 prob.nnz = prob.rows.iter().map(|row| row.len()).sum();
                 if verbose {
                     eprintln!("MIP: LIFTSPP: merged {merged} parallel rows after the lifting (rows {m0} -> {}, nonzeros {})", prob.m, prob.nnz);
