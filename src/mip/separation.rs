@@ -12661,7 +12661,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         for j in 0..p.n {
             if p.cost[j] != 0.0 {
                 let k = p.cost[j] / g;
-                if (k - k.round()).abs() > 1e-9 * k.abs().max(1.0) {
+                if (k - k.round()).abs() > (1e-9 * k.abs().max(1.0)).min(1e-6) {
                     return None;
                 }
                 row.push((j, k.round()));
