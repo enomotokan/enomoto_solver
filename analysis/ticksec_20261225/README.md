@@ -79,7 +79,9 @@
 
 - check_default: 診断だけなら 6 問とも一致 (`check_default_tk2.txt`・`check_default_2.txt`)。
 - `csdl` は mik-250-20-75-4 のノード数だけ違う (4893 → 7685)。目的値は 6 問とも同じ (`check_default_csdl.txt`)。
-- `l` の fuzz と 1T の決定性の確かめは未実施。
+- `csdl` の fuzz 一式 (1T・4T、`fuzz_csdl.txt`): smallcoef 以外は誤答 0。smallcoef は bad 9・unsolved 8 で、同じ版の既定も 1T・4T とも 9・8
+  (前からの既知の数。種ごとの突き合わせはしていない)。
+- `csdl` の 1T の決定性: 7 問 × 2 回で状態・目的値・ノード数が一致 (`det1t_csdl.txt`)。
 
 ## 6. 残り
 

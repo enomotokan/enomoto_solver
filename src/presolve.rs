@@ -168,6 +168,11 @@ fn dbg_skip(name: &str) -> bool {
     }
 }
 
+/// 解を失う縮小を切る求解か (試作 `ENOMOTO_MIP_SUMCUT` の子、[`crate::mip::sumcut`])
+fn lossless() -> bool {
+    crate::mip::sumcut::lossless()
+}
+
 pub(crate) fn infeas_tol(base: f64, scale: f64) -> f64 {
     let tol = if tunable!("ENOMOTO_T_PRESOLVE_REL_TOL", crate::params::presolve::PRESOLVE_REL_TOL, usize) != 0 && scale.is_finite() {
         base * (1.0 + scale.abs())
@@ -665,7 +670,7 @@ pub fn run_extended(
     // 連続列は固定と等式化)。CBC の前処理 (CoinPresolve の `slack_singleton_action`・`implied_free` が不等式行の列シングルトンを
     // 大きさによらず扱う) にならう。`ENOMOTO_INEQ_SINGLETON=0` を付けたときは使わない
     let mip_ineq_all = int_mask().is_some() && env_str!("ENOMOTO_MIP_INEQ_SINGLETON_ALL").is_some() && env_str!("ENOMOTO_INEQ_SINGLETON") != Some("0");
-    let ineq_singleton_on = ineq_singleton_on || mip_ineq_all;
+    let ineq_singleton_on = (ineq_singleton_on || mip_ineq_all) && !lossless();
 
     // 全消去ステップの時系列ログ。
     let mut postsolve_log: Vec<PostsolveStep> = Vec::new();
@@ -842,7 +847,7 @@ pub fn run_extended(
         debug_presolve_dump(round_idx, "opp", &lb, &ub);
         debug_presolve_witness(round_idx, "opp", &sc.d, &a, &b, propagate::GView::Split { rows: &cur_real_rows, rhs: &cur_real_rhs, lb: &lb, ub: &ub }, &lb, &ub, &postsolve_log);
         // 双対による固定: 目的係数の向きを妨げる行がない変数を上下限に固定する。
-        let mut fixes = if dbg_skip("dualfix") { Vec::new() } else { timed_step!("dualfix", dualfix::fix_by_lock_count(n, &a, &cur_real_rows, &c, &lb, &ub)) };
+        let mut fixes = if dbg_skip("dualfix") || lossless() { Vec::new() } else { timed_step!("dualfix", dualfix::fix_by_lock_count(n, &a, &cur_real_rows, &c, &lb, &ub)) };
         // 診断 `ENOMOTO_DEBUG_DUALFIX`: 固定した列と値・費用
         if env_str!("ENOMOTO_DEBUG_DUALFIX").is_some() && !fixes.is_empty() {
             eprintln!("DUALFIX: round {round_idx} int_mask {} fixes {:?}", int_mask().is_some(), fixes.iter().map(|&(j, v)| (j, v, c[j])).collect::<Vec<_>>());
@@ -1383,7 +1388,7 @@ pub fn run_extended(
         // 平行列の併合 (`parallelcols`)。aggregator の直後に置く (HiGHS と同様)。
         // `PARALLELCOLS_STRIKES` 回連続で空振りすると以降停止する。
         // `ENOMOTO_DISABLE_PARALLELCOLS` で無効化。
-        let pc = if parallelcols_active && env_str!("ENOMOTO_DISABLE_PARALLELCOLS").is_none() {
+        let pc = if parallelcols_active && env_str!("ENOMOTO_DISABLE_PARALLELCOLS").is_none() && !lossless() {
             // 内側の `None` = 実行したが併合なし (問題のコピーは作らない)。
             Some(timed_step!("parallelcols", parallelcols::merge_parallel_columns_if_any(n, &a, &cur_real_rows, &c, &lb, &ub)))
         } else {
