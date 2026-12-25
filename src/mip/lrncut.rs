@@ -136,6 +136,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let inc = self.incumbent.as_ref().map(|(_, xi)| xi);
         let mut out = Vec::new();
         for (c, u) in self.lit_conflicts.live_tagged() {
+            let c = &c.to_vec();
             let global = u == f64::INFINITY;
             if !global && !(u.is_finite() && pl.is_finite() && pl <= u) {
                 continue;
@@ -198,6 +199,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut gen = [Acc::default(); 3];
         let tol = 1e-6;
         for (c, u) in self.lit_conflicts.live_tagged() {
+            let c = &c.to_vec();
             let k = if u == f64::INFINITY { 0 } else if u.is_finite() { 1 } else { 2 };
             let is_bin = c.iter().all(|&(j, upper, v)| j < n && p.is_int[j] && self.dom.global_lo[j] >= 0.0 && self.dom.global_up[j] <= 1.0 && ((upper && (0.0..1.0).contains(&v)) || (!upper && v > 0.0 && v <= 1.0)));
             if is_bin {
@@ -244,6 +246,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut vbc = [[0u64; 3]; 3];
         let mut vbi = [[0u64; 3]; 3];
         for (c, u) in self.lit_conflicts.live_tagged() {
+            let c = &c.to_vec();
             if c.len() != 2 {
                 continue;
             }

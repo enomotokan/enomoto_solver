@@ -2697,7 +2697,7 @@ mod tests {
 
     /// 係数リストから定数項 0 の線形式を作る。
     fn expr(terms: &[(usize, f64)]) -> LinearExpr {
-        LinearExpr { coeffs: terms.iter().cloned().collect::<BTreeMap<_, _>>(), constant: 0.0 }
+        LinearExpr { coeffs: terms.iter().cloned().collect(), constant: 0.0 }
     }
 
     /// 制約行 `terms (sense) rhs` を作る。
