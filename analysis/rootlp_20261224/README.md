@@ -325,4 +325,4 @@ neos-873061 1T の 3 腕 (`p` = `ENOMOTO_MIP_POLISH_ROOT=p`):
 **1T で根の LP を終わらせるのは `p` で、`t` だけでは効かない。`t` は `p` に足すと根の LP を 86〜88 秒から 8〜20 秒に縮め、解も下界も良くする。
 最もよいのは両方。** 根拠は 1 問・2 種だけ。
 
-P58 での発火の数 (1T・4T、`t` + `LCGOBJSTEP=og`) は計測中 (`jobs_tg1.json`・`jobs_tg4.json` → `res_tg.jsonl`)。
+P58 での発火の数は、`t` + `p` + `LCGOBJSTEP=og` の組の形 (`tpg`) で計測中 (`jobs_grpcnt4.json`・`jobs_grpcnt1.json` → `res_grpcnt.jsonl`)。

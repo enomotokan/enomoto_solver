@@ -572,6 +572,11 @@ impl Domain {
         self.stack.len()
     }
 
+    /// 記録の `pos` 番目から後の変更の列 (同じ列が何度も出る)
+    pub fn changed_since(&self, pos: usize) -> impl Iterator<Item = usize> + '_ {
+        self.stack[pos.min(self.stack.len())..].iter().map(|c| c.col)
+    }
+
     /// [`Self::mk_on`] を始める (列の数の印の表を用意する)
     pub fn mk_start(&mut self, n: usize) {
         if !self.mk_on {
