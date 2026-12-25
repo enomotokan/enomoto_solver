@@ -10,7 +10,7 @@ for l in (D / "res_SBQUOT.jsonl").read_text().splitlines():
     g[k][r["cfg"]] = r["result"]
     if len(g[k]) == 4: G[r["problem"]] = g[k]
 def st(r): s = str(r.get("status") or "").lower(); return "time_limit" if s == "time limit reached" else s
-def ok(r): return st(r) in ("optimal", "infeasible")
+def ok(r): return st(r) in ("optimal", "infeasible") and (r.get("time") or 0) <= 600  # 600 秒以内に終わった回だけを解けたと数える (HEAD5 12-25 13:34)
 def t(r): return min(r.get("time") or 600, 600) if ok(r) else 600.0
 def same(a, b): return abs(a - b) <= 1e-6 * max(1, abs(a), abs(b))
 P = [p for p in O if p in G]; M = int(sys.argv[1]) if len(sys.argv) > 1 else len(P)
@@ -32,4 +32,6 @@ for p in P:
     for h in ("t1", "t4"):
         x, y = G[p]["def_" + h], G[p]["highs_" + h]
         if {st(x), st(y)} == {"optimal", "infeasible"} or st(x) == st(y) == "optimal" and None not in (x.get("objective"), y.get("objective")) and not same(x["objective"], y["objective"]): bad.append((p, h, x.get("objective"), y.get("objective")))
+late = [(p, a, round(G[p][a]["time"], 2)) for p in P for a in A if st(G[p][a]) in ("optimal", "infeasible") and not ok(G[p][a])]
+print("- 600 秒を過ぎて終わった回 (解けていない扱い):", late or "なし")
 print("- 誤答・異常:", bad or "なし")
