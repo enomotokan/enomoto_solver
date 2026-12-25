@@ -423,11 +423,26 @@ impl Inherit {
     }
 }
 
+/// メモリの見張り (`ENOMOTO_MIP_MEMCAP`) が、使えるメモリを使い切る前に求解を終わらせる合図。どのスレッドの計算も「期限に達した」と
+/// 同じに扱い ([`halted`]・[`deadline_passed`])、外側の求解は暫定解と下界を持って返る (analysis/memtree_20261224 の 5.18 節)
+static MEM_HALT: AtomicBool = AtomicBool::new(false);
+
+/// [`MEM_HALT`] が立っているか
+#[inline]
+pub fn mem_halted() -> bool {
+    MEM_HALT.load(Ordering::Relaxed)
+}
+
+/// [`MEM_HALT`] を置く (見張りが立て、外側の求解の始めと終わりに戻す)
+pub fn set_mem_halt(v: bool) {
+    MEM_HALT.store(v, Ordering::Relaxed);
+}
+
 /// このスレッドの「止める合図」が立ったか ([`with_halt`])。MIP の LP の反復の確認 (`slope_intercept_dual::ext_check`) が
 /// 期限に達したのと同じに扱う (状態は `TimeLimit`)。トークン ([`is_cancelled`]) と違い、同時実行の負けの扱いにはならない。
 #[inline]
 pub fn halted() -> bool {
-    HALT.with(|h| h.borrow().as_ref().is_some_and(|a| a.load(Ordering::Relaxed)))
+    mem_halted() || HALT.with(|h| h.borrow().as_ref().is_some_and(|a| a.load(Ordering::Relaxed)))
 }
 
 /// `flag` をこのスレッドの止める合図にして `f` を実行し、元に戻す (木の探索の従のスレッドが主の止める合図を LP にも伝えるのに使う)。
@@ -521,7 +536,7 @@ pub fn deadline() -> Option<Instant> {
 /// このスレッドの期限を過ぎたか。
 #[inline]
 pub fn deadline_passed() -> bool {
-    deadline().is_some_and(|d| Instant::now() >= d)
+    mem_halted() || deadline().is_some_and(|d| Instant::now() >= d)
 }
 
 /// `deadline` (今の期限より早ければ) をこのスレッドの期限にして `f` を実行し、元に戻す。
