@@ -10,7 +10,7 @@ A = sys.argv[1:]; sys.argv[1:] = ["1"]; D = Path(__file__).resolve().parent
 sys.path.insert(0, str(D.parent / "gapnow_20261223/vbcount")); import vbcount as V
 WT = V.ROOT.parent / "es_zero"; O = D / os.environ.get("OUT", "res.jsonl"); L = V.FULL / "zeroside"; L.mkdir(exist_ok=True)
 MIN, SEED, PS = float(A[0]), A[1], A[2:]; TL = int(os.environ.get("TL", "300")); TH = int(os.environ.get("TH", "1")); ARMS = os.environ.get("ARMS", "def,z").split(",")
-ENV = {"def": {}, "z": {"ENOMOTO_MIP_ZEROSIDE": "1"}, "z2": {"ENOMOTO_MIP_ZEROSIDE": "1"}, "def2": {}}
+ENV = {"def": {}, "z": {"ENOMOTO_MIP_ZEROSIDE": "1"}, "z2": {"ENOMOTO_MIP_ZEROSIDE": "1"}, "v": {"ENOMOTO_MIP_ZEROSIDE": "1v"}, "v2": {"ENOMOTO_MIP_ZEROSIDE": "1v"}, "def2": {}}
 LIST = """germanrr neos-1354092 ns1644855 csched007 app1-2 bab2 bab6 cmflsp50-24-8-8 cryptanalysiskb128n5obj14 irish-electricity ns1952667 peg-solitaire-a3 physiciansched3-3
 neos-2075418-temuka neos-3988577-wolgan csched008 dano3_3 dano3_5 neos-3216931-puriri istanbul-no-cutoff dws008-01 neos-5093327-huahum s250r10 roi5alpha10n8 rail01""".split()
 W = '''
