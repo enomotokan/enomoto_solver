@@ -1,0 +1,17 @@
+mip_fuzz_bigbound.py rc=0 13s | bad 0 of 600 (problems with a 9.2e17 bound 536 ) time 12.6
+mip_fuzz_bigm.py rc=0 35s | Result: optimal, objective 162, best bound 162, gap 0.00%, nodes 0 (0.01s) / bad 0 of 300 {'optimal': 279, 'infeasible': 21} ref_bad 0 time 35.0
+mip_fuzz_binpack.py rc=0 24s | bad 0 of 300 {'infeasible': 84, 'optimal': 216} time 23.5
+mip_fuzz_clique.py rc=0 12s | Result: optimal, objective -90.41, best bound -90.41, gap 0.00%, nodes 0 (0.01s) / bad 0 of 300 time 11.5
+mip_fuzz_components.py rc=0 17s | bad 0 of 300 statuses {'optimal': 226, 'infeasible': 74} time 17.2
+mip_fuzz_fixed_charge.py rc=0 7s | Result: optimal, objective 15, best bound 15, gap 0.00%, nodes 0 (0.03s) / bad 0 of 300 {'optimal': 214, 'infeasible': 86} time 6.7
+mip_fuzz_genlazy.py rc=0 20s | Result: optimal, objective -304.2256295, best bound -304.2256295, gap 0.00%, nodes 0 (0.02s) / bad 0 of 300 time 20.3
+mip_fuzz_implint.py rc=0 4s | Result: optimal, objective -21.5, best bound -21.5, gap 0.00%, nodes 0 (0.01s) / bad 0 of 300 time 3.8
+mip_fuzz_mcf.py rc=0 25s | Result: optimal, objective 220, best bound 220, gap 0.00%, nodes 0 (0.02s) / bad 0 of 300 {'optimal': 282, 'infeasible': 18} time 25.0
+mip_fuzz_objclq.py rc=0 25s | bad 0 of 300 {'optimal': 288, 'infeasible': 12} time 24.7
+mip_fuzz_pairrow.py rc=0 5s | Result: optimal, objective 107, best bound 107, gap 0.00%, nodes 0 (0.02s) / bad 0 of 300 {'optimal': 206, 'infeasible': 94} ref_bad 0 time 5.1
+mip_fuzz_sym_infeas.py rc=0 6s | bad 0 of 300 infeasible 160 time 5.6
+mip_fuzz_symeq.py rc=0 9s | Result: infeasible, objective -, best bound inf, gap -, nodes 0 (0.00s) / bad 0 of 300 time 8.6
+mip_fuzz_symmetric.py rc=0 14s | Result: infeasible, objective -, best bound inf, gap -, nodes 0 (0.00s) / bad 0 of 300 time 14.1
+mip_fuzz_timelimit.py rc=0 39s | counts {'opt': 0, 'bound': 0, 'inf': 0, 'sol': 0, 'over': 0} limited 43 skipped 0 worst over 0.007 / bad 0 of 300 time 38.6
+mip_fuzz_vs_highs.py rc=0 7s | Result: optimal, objective -78.37836523, best bound -78.37836523, gap 0.00%, nodes 0 (0.01s) / bad 0 of 300 time 6.4
+bad 0 of 600 {'optimal': 591, 'infeasible': 9} 試しが走った 0 良くなった 0 部品 p: 走った 417 良くなった 280 time 22.2

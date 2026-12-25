@@ -5,7 +5,7 @@ import gzip, json, math, sys
 from collections import defaultdict
 from pathlib import Path
 from rate import solu
-T = sys.argv[4] if len(sys.argv) > 4 else "tq_p"
+T = sys.argv[4] if len(sys.argv) > 4 else "tq_p"; DD, HH = T[:3] + "d", T[:3] + "h"  # 直した形は tn_n (既定 tn_d・0.5 tn_h)
 D = defaultdict(dict)
 for f in sys.argv[1].split(",") + [sys.argv[2]]:
     for l in open(f):
@@ -29,10 +29,10 @@ M = {1: "良", 0: "同", -1: "悪"}; F = lambda x: f"{x:.4g}" if math.isfinite(x
 W = {n: [0, 0, 0] for n in ("0.5 下界", "0.5 解", "新 下界", "新 解")}; gain = {"0.5": 0.0, "新": 0.0}; n = 0
 print("| 問題 | 種 | 新しい形の根 | 下界 g 既定・0.5・新 | 0.5・新 | 解 g 既定・0.5・新 | 0.5・新 | ノード |\n|---|---|---|---|---|---|---|---|")
 for (p, s), x in sorted(D.items()):
-    if not {"tq_d", "tq_h", T} <= set(x): continue
-    n += 1; B = [g(p, x[t], "bound") for t in ("tq_d", "tq_h", T)]; O = [g(p, x[t], "objective") for t in ("tq_d", "tq_h", T)]
+    if not {DD, HH, T} <= set(x): continue
+    n += 1; B = [g(p, x[t], "bound") for t in (DD, HH, T)]; O = [g(p, x[t], "objective") for t in (DD, HH, T)]
     r = [sg(B[0], B[1]), sg(O[0], O[1]), sg(B[0], B[2]), sg(O[0], O[2])]
     for k, v in zip(W, r): W[k][1 - v] += 1
     if all(map(math.isfinite, B)): gain["0.5"] += B[0] - B[1]; gain["新"] += B[0] - B[2]
-    print(f"| {p} | {s} | {why(p, s)} | {'・'.join(map(F, B))} | {M[r[0]]}・{M[r[2]]} | {'・'.join(map(F, O))} | {M[r[1]]}・{M[r[3]]} | {'・'.join(str(x[t]['result'].get('nodes')) for t in ('tq_d', 'tq_h', T))} |")
+    print(f"| {p} | {s} | {why(p, s)} | {'・'.join(map(F, B))} | {M[r[0]]}・{M[r[2]]} | {'・'.join(map(F, O))} | {M[r[1]]}・{M[r[3]]} | {'・'.join(str(x[t]['result'].get('nodes')) for t in (DD, HH, T))} |")
 print(f"\n{n} 対。良・同・悪:", "、".join(f"{k} {v[0]}・{v[1]}・{v[2]}" for k, v in W.items())); print("下界の g の減りの合計:", {k: round(v, 4) for k, v in gain.items()})

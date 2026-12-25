@@ -1,6 +1,6 @@
 #!/bin/bash
 # 束の印を入れて fuzz 一式を回す (domcutfix_20261223/domfuzz.sh の写し): bash fuzz_pre.sh <スレッド数> <並べる数> <印の値 | off> <名札>
-# 環境変数 ENOMOTO_* は全部外してから回す。ログは logs_fuzz/<名札>_t<スレッド数>/ (コミットしない)。時間は比べないので並べて回す。
+# off は印を付けない (その版の既定のまま。LP の b1 は既定で入る)。環境変数 ENOMOTO_* は全部外してから回す。ログは logs_fuzz/<名札>_t<スレッド数>/ (コミットしない)。時間は比べないので並べて回す。
 set -u
 D="$(cd "$(dirname "$0")" && pwd)"; cd "$D/../.."; export PYTHONPATH="$PWD/python" OPENBLAS_NUM_THREADS=1
 for k in $(env | grep -o '^ENOMOTO_[A-Z0-9_]*'); do unset $k; done
