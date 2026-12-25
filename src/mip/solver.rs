@@ -13374,7 +13374,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 元の問題では実行可能だが、対称性の行・固定に反し、並べ替えても直らなかった解 (`ENOMOTO_MIP_SYM_ORIG_INC`)
         let mut orig_only = false;
-        // 試作 `ENOMOTO_T_MIP_FEASABS`: 整数の組は同じまま、連続列を解き直して絶対値の確かめを通る点にする
+        // `ENOMOTO_T_MIP_FEASABS`: 整数の組は同じまま、連続列を解き直して絶対値の確かめを通る点にする
         if self.p.is_int.iter().any(|&b| !b) && self.p.only_big_rows_violated(&x, FEASTOL) {
             if let super::Refined::Feas(y) = super::refine_fixed(self.p, &x) {
                 x = y;
@@ -25217,7 +25217,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             break Some(Some((j, x[j], node_obj, vec![(j, x[j])])));
                         }
                     }
-                    // 試作 `ENOMOTO_T_MIP_FEASABS`: 整数が全部固定された葉の LP 解を受け取らなかった。葉を閉じてよいのは、解き直しでも実行不能か、
+                    // `ENOMOTO_T_MIP_FEASABS`: 整数が全部固定された葉の LP 解を受け取らなかった。葉を閉じてよいのは、解き直しでも実行不能か、
                     // 値が刈りの上限以上のときだけ。どちらとも言えなければ未解決とする (捨てると正しい解を失う)
                     if super::problem::feas_abs_on() && !self.params.submip && node_obj < self.prune_limit() {
                         let open = self.leaf_still_open(&x);
