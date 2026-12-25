@@ -3,7 +3,7 @@ import glob, gzip, json, re
 from pathlib import Path
 D = Path(__file__).resolve().parent
 Z, V = {}, {}
-for f in sorted(D.glob("res*.jsonl")):
+for f in (D / n for n in ("res.jsonl", "res_h0.jsonl", "res_s.jsonl")):
     for l in open(f):
         r = json.loads(l); x = r["result"]
         if x["status"].lower() == "optimal": Z[r["problem"]] = x["objective"]
