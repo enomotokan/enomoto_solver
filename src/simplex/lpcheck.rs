@@ -362,6 +362,13 @@ mod tests {
         }
     }
 
+    /// 前処理後の右辺 3957906.2962963 の端数 8/27 を 3/10 と取り違え、Hermite 標準形の前処理が「整数解なし」と答えていた (`mip/hnf.rs` の `to_rat`、
+    /// fuzz_cutinf.py の種 901)。2 つ目は係数が 1e5〜1e6 台で端数のある等式 1 本 (fuzz_frac.py の種 56)
+    #[test]
+    fn fractions_of_large_rows_are_not_confused() {
+        check_mips(&[("cutinf_mip_901", 120.0), ("frac_mip_56", 1177.755)]);
+    }
+
     /// 最後の研磨で値が大きく悪くなった点を「最適」と返さない (直す前は 45853.4)。前処理なしで解き直す。行を少しも緩めない厳密な最適は 27648.303 で、
     /// ここの値は許容の内の破れの分だけ低い (analysis/widecoef_20261224 の 25 節)
     #[test]
