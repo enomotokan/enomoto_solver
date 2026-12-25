@@ -9748,6 +9748,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         path_offset: 0,
         path_bud: None,
         path_dry: [0; 2],
+        path_walk: 0,
         path_log: None,
         lasso_round: false,
         hcm_auto: snap.as_ref().is_some_and(|sn| sn.hcm_auto),

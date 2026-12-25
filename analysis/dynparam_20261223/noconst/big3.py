@@ -1,11 +1,14 @@
 """行・列の多い MIP での b2 の 3 個の害の確かめ (HEAD5): python3 big3.py [腕,腕] → res_big3.jsonl (続きから回る)。`python3 big3.py sum [腕,...]` で表。
 4T・120 秒・種 1〜3、直列、腕の順は組ごとに入れ替え。new = 既定、old = 3 個だけ前の形 (`0,b1`)。切り分けの腕は値の名 (`crow1` など) = b1 + その値だけ。
-根の終わりはログの `SHRINK root end`、解探しの終わりは `after root heuristics` (なければ「木に入らず」)、RSS は子の rusage の最大。"""
+`BIG_P=co-100,rail01 BIG_S=4,5` で問題・種を変える (種 4〜8 は種 1〜3 で新しい側の解が悪い組のあった 3 問の測り直し)。
+根の終わりはログの `SHRINK root end` (なければ「木に入らず」)、RSS は子の rusage の最大。"""
 import gzip, json, os, re, subprocess, sys
 from pathlib import Path
 D = Path(__file__).resolve().parent; W = D.parents[2]; OUT = D / "res_big3.jsonl"; L = D / "logs_big3"
 sys.path.insert(0, str(W / "scripts")); import run_miplib_benchmark as rb  # noqa: E402
 P = "app1-2 s250r10 map16715-04 uccase9 co-100 supportcase10 physiciansched6-2 uccase12 rail01".split(); S = (1, 2, 3)
+if os.environ.get("BIG_P"): P = os.environ["BIG_P"].split(",")
+if os.environ.get("BIG_S"): S = tuple(map(int, os.environ["BIG_S"].split(",")))
 R = [json.loads(l) for l in open(OUT)] if OUT.exists() else []
 SUM = sys.argv[1:2] == ["sum"]; AR = sys.argv[2 if SUM else 1:]; A = AR[0].split(",") if AR else ["new", "old"]
 if not SUM:
