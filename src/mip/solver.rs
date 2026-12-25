@@ -27712,7 +27712,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.pool_tid == 0 || env_str!("ENOMOTO_MIP_TREE_HEUR_ALL").is_some() {
             return true;
         }
-        let k = if self.has_cutoff_value() { pool.threads.div_ceil(tunable!("ENOMOTO_T_MIP_TREE_HEUR_DIV_INC", 2usize, usize).max(1)) } else { pool.threads.div_ceil(tunable!("ENOMOTO_T_MIP_TREE_HEUR_DIV_NOINC", crate::noconst_pre::or(crate::noconst_pre::Np::Spawn, 1, 2usize), usize).max(1)) };
+        let k = if self.has_cutoff_value() { pool.threads.div_ceil(tunable!("ENOMOTO_T_MIP_TREE_HEUR_DIV_INC", 2usize, usize).max(1)) } else { pool.threads.div_ceil(tunable!("ENOMOTO_T_MIP_TREE_HEUR_DIV_NOINC", crate::noconst_pre::or(crate::noconst_pre::Np::HDiv, 1, 2usize), usize).max(1)) };
         (self.pool_tid as usize) < k
     }
 
