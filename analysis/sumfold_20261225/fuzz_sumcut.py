@@ -16,7 +16,9 @@ E = {'ENOMOTO_MIP_FOLD': '0', 'ENOMOTO_MIP_LOG': '1', 'ENOMOTO_MIP_THREADS': TH}
 
 
 def go(f, nodes, env):
-    r = one(f, 60, nodes, {**E, **env}); t = r.stdout + r.stderr; j = [l for l in t.splitlines() if l.startswith('{"sense"')]
+    r = one(f, 60, nodes, {**E, **env}); t = r.stdout + r.stderr
+    if 'panicked' in t: return dict(status='crash', err=t[t.index('panicked'):][:300]), 0, 0
+    j = [l for l in t.splitlines() if l.startswith('{"sense"')]
     return (json.loads(j[-1]) if j else dict(status='crash', err=r.stderr[-300:])), sum(int(x) for x in re.findall(r'SUMCUT: (\d+) rows added', t)), len(re.findall('SUMCUT: the LP with the rows ended', t))
 
 
