@@ -35,6 +35,11 @@ pub(crate) fn past_limit() -> bool {
     LIMIT.with(|c| c.get()).is_some_and(|d| Instant::now() >= d)
 }
 
+/// 置いた上限を消す。上限は呼んだスレッドに残るので、求解の入口と出口で呼ぶ (同じスレッドで次に解く LP の前処理が見ないように)
+pub(crate) fn clear() {
+    LIMIT.with(|c| c.set(None));
+}
+
 /// 段の印 (外側の求解の中だけ。サブ MIP からは呼ばない)。`what` は段の名前
 pub(crate) fn mark(what: &str) {
     if let Ok(mut g) = STATE.lock() {
