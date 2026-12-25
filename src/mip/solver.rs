@@ -19305,6 +19305,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 super::fj::FJ_HOLD.store(true, std::sync::atomic::Ordering::Relaxed);
             }
         }
+        // LCG の専用スレッドが閉じたら (打ち切り値より良い解はない) 根の LP を止める: 印を主の止める合図に置き、同時実行の写し・内点法側にも
+        // 伝える。前は根の LP の終わりまで見ず、gfd-schedulen180f7d50m30k18 の 4T では 0.5 秒で閉じていたのに 72 秒続けていた
+        // (内点法の分解で 6 GB。analysis/memtree_20261224/README.md)。すでに合図があれば (外側から止められる求解) 置かない
+        let lcg_closed = self.lcgt.as_ref().map(|h| h.sh.closed.clone()).filter(|_| !self.params.submip && crate::cancel::inherit().flag().is_none());
         let mut root_st = if let Some(st) = self.rootlp3_solve(rootlp3.as_ref()) {
             st
         } else if let Some(st) = self.rootlp_presolve_solve(root_kind) {
@@ -19330,6 +19334,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else if super::hybrid::has('p') && mip_threads() == 1 && root_kind == Some(4) && !proof_only() && self.fj_thread.is_none() {
             // 試作 `ENOMOTO_MIP_HYBRID` の `p` ([`Self::with_root_lp_ls`]): 1 スレッドの根の LP の反復の合間に局所探索を時分けで回す
             self.with_root_lp_ls(|s| s.lp.solve(&SolveLimits { deadline: s.deadline, ..Default::default() }))
+        } else if let Some(c) = &lcg_closed {
+            crate::cancel::with_halt(Some(c.clone()), || self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() }))
         } else {
             self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() })
         };
@@ -19347,6 +19353,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
             crate::simplex::set_root_perturb_mult(p);
         }
         let safebd_lb = if safebd { crate::simplex::mip_lp::safebd_end().filter(|&(m, _)| m == self.lp.num_rows()).map(|(_, v)| v) } else { None };
+        if root_st == LpStatus::TimeLimit && !self.time_up() && lcg_closed.is_some_and(|c| c.load(std::sync::atomic::Ordering::Acquire)) {
+            if xo_int {
+                crate::simplex::set_xo_int_hint(None);
+            }
+            if sing_repair {
+                crate::simplex::slope_intercept_dual::SING_REPAIR_GLOBAL.store(false, std::sync::atomic::Ordering::Relaxed);
+            }
+            if self.root_lcg_tick("in the root LP") {
+                self.join_fj_thread();
+                return self.finish_root_gap("the LCG thread in the root LP", self.prune_limit());
+            }
+            // 閉じた打ち切り値が今と違うなどで根を閉じられなかった: 合図なしで続きを解く
+            root_st = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
+        }
         self.rootlp3_after(root_kind, rootlp3, root_st, self.lp.total_iterations() - root_it0, t_root_lp);
         let race_d = if xolazy_log || ipmrc_u { crate::simplex::mip_lp::take_race_diag() } else { None };
         if ipmrc_u && root_st == LpStatus::Optimal {
