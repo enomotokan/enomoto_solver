@@ -26,7 +26,7 @@ pub(crate) mod prelcg;
 pub(crate) mod liftspp;
 // 試作 `ENOMOTO_MIP_SCCEQ` (強連結成分による同値の代入、analysis/scceq_20261207)
 pub(crate) mod scceq;
-// 試作 `ENOMOTO_MIP_PAIRROW` (連続列の部分が同じ行の引き算、analysis/pairrow_20261225)
+// `ENOMOTO_MIP_PAIRROW` (連続列の部分が同じ行の引き算、analysis/pairrow_20261225)
 pub(crate) mod pairrow;
 pub(crate) mod eqlit;
 pub(crate) mod symkeep;
@@ -9862,7 +9862,7 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
             }
         }
     }
-    // 試作 `ENOMOTO_MIP_PAIRROW` (既定は切、[`pairrow`]): 連続列の部分が同じ行の引き算で出る同値・固定を足し、前処理をかけ直す (1 回だけ)。
+    // `ENOMOTO_MIP_PAIRROW` (既定で入、[`pairrow`]): 連続列の部分が同じ行の引き算で出る同値・固定を足し、前処理をかけ直す (1 回だけ)。
     // 衝突の組は `conflict_edges` に足す (かけ直した前処理は組を捨てるが、またここを通って作り直す)
     if !submip && !PRESOLVE_IN_SUBMIP.with(|f| f.get()) {
         match pairrow::run(&mut prob, verbose) {
