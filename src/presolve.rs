@@ -1581,23 +1581,19 @@ pub fn run_extended(
     // 一般の自由変数消去 (`freevar`)。出現回数に制限なし。
     // 上の固定の後に実行すること (消去済み列を新しい自由変数と誤認しないため)。
     // freevar を実行しない場合の、入力をそのまま返す結果。
-    let skipped_freevar = || freevar::FreeVarResult {
-        a: a.clone(),
-        b: b.clone(),
-        c: c.clone(),
-        substitutions: Vec::new(),
-        fixed: Vec::new(),
-        unbounded: false,
-        real_rows: prop.real_rows.clone(),
-        real_rhs: prop.real_rhs.clone(),
+    let unchanged = |a, b, c, mut real_rows: Vec<Vec<(usize, f64)>>, real_rhs| {
+        // 行は最後まで持つので、書き換えの間に残った余白を返す
+        real_rows.iter_mut().for_each(Vec::shrink_to_fit);
+        freevar::FreeVarResult { a, b, c, substitutions: Vec::new(), fixed: Vec::new(), unbounded: false, real_rows, real_rhs }
     };
-    let free = if env_str!("ENOMOTO_DISABLE_FREEVAR").is_some() {
-        skipped_freevar()
+    let free = if env_str!("ENOMOTO_DISABLE_FREEVAR").is_some() || !freevar::any_free(n, &lb, &ub) {
+        // 行列も行も写さずに移す (大きな問題では行だけで 0.1〜0.3 GB)
+        unchanged(a, b, c, prop.real_rows, prop.real_rhs)
     } else {
         let free = timed_step!("freevar", freevar::eliminate_free_variables(n, &a, &b, &c, &lb, &ub, &prop.real_rows, &prop.real_rhs));
         // freevar の「非有界」は改善方向の存在しか示さず、実行可能性は確認していない。
         // 実行不能と非有界を区別する必要がある呼び出し側では判定を採用せず、この段を飛ばす。
-        if free.unbounded && !allow_unbounded_verdict { skipped_freevar() } else { free }
+        if free.unbounded && !allow_unbounded_verdict { unchanged(a, b, c, prop.real_rows, prop.real_rhs) } else { free }
     };
     if env_str!("ENOMOTO_DEBUG_FREEVAR").is_some() {
         eprintln!("DEBUG_FREEVAR: eliminated={} fixed={} unbounded={}", free.substitutions.len(), free.fixed.len(), free.unbounded);
