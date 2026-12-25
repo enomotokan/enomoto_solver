@@ -1,7 +1,7 @@
 """1 走を解いてログを残す: run.py <版の置き場> <問題> <種> <腕 (ENOMOTO_MIP_PAIRROW の値)> <スレッド> <秒> <結果 jsonl>。済みの組は飛ばす"""
 import gzip,json,os,subprocess,sys
 from pathlib import Path
-V,p,s,a,t,tl,out=sys.argv[1:8]; R='/home/user/enomoto_solver'; D=Path(out).parent/'logs'; D.mkdir(exist_ok=True)
+V,p,s,a,t,tl,out=sys.argv[1:8]; R='/home/user/enomoto_solver'; D=Path(out).parent/('logs9' if Path(out).name=='res9.jsonl' else 'logs'); D.mkdir(exist_ok=True)
 if os.path.exists(out) and any((r['problem'],r['seed'],r['arm'],r['threads'])==(p,s,a,t) for r in map(json.loads,open(out))): sys.exit()
 env={k:v for k,v in os.environ.items() if not k.startswith('ENOMOTO_')}
 env.update(OPENBLAS_NUM_THREADS='1',PYTHONPATH=V,ENOMOTO_T_MIP_SEED=s,ENOMOTO_MIP_LOG='1',ENOMOTO_MIP_PAIRROW=a)

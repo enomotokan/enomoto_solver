@@ -35,7 +35,7 @@ def ours(lp, mx, gap):
     return s.status, None if s.objective is None else sg * s.objective, None if s.best_bound is None else sg * s.best_bound, s.mip_gap, s.nodes, getattr(s, "root_bound", None)
 
 
-n = 0; bad = {}; below = 0; t0 = time.time()
+n = 0; bad = {}; below = 0; nst = {}; fin = 0; worse = 0; t0 = time.time()
 with open(out, "w") as f:
     for seed in range(start, start + N):
         lp = gen(seed)
@@ -51,7 +51,15 @@ with open(out, "w") as f:
             st, z, b, g = r[:4]
             f.write(json.dumps([seed, gap, *r]) + "\n")
             why = []
-            if st != "optimal": why.append("status")
+            nst[st] = nst.get(st, 0) + 1
+            if st != "optimal":
+                # 捨てる札 (ENOMOTO_DEBUG_LEAFDROP) のとき: 最適と言わないのは正しい。下界が最適値を越えない・解の値を越えないことだけを見る
+                if not os.environ.get("ENOMOTO_DEBUG_LEAFDROP"): why.append("status")
+                worse += z is not None and z > ho + tol  # 前の形 (解の値を下界として返す) なら誤りになる回
+                if b is not None and b > -inf:
+                    fin += 1
+                    if b > ho + tol: why.append("bound")
+                    if z is not None and b > z + tol: why.append("bound>z")
             else:
                 if b > ho + tol: why.append("bound")
                 if z < ho - tol or z > ho + tol + gap * max(1, abs(z)): why.append("value")
@@ -60,4 +68,4 @@ with open(out, "w") as f:
             for w in why:
                 k = (gap, w); bad[k] = bad.get(k, 0) + 1
                 if bad[k] <= 3: print(w, "seed", seed, "gap", gap, "highs", ho, "ours", r, flush=True)
-print(name, "T", T, "問題", n, "違反", bad, "下界 < 値の回", below, "%.0fs" % (time.time() - t0))
+print(name, "T", T, "問題", n, "違反", bad, "下界 < 値の回", below, "返り", nst, "最適以外で下界が有限", fin, "最適以外で値が最適値より悪い", worse, "%.0fs" % (time.time() - t0))
