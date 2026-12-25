@@ -1939,18 +1939,100 @@ struct DseState {
     w: Vec<f64>,
     /// 重み更新を rayon で並列化するか (構築時に `m > RAYON_SIZE_THRESHOLD` で決める)。
     use_parallel: bool,
+    /// 未知 (`NaN`) の重みを、要る行だけ後で埋めるか ([`Self::need`])。`Some` なら `w` に `NaN` が残りうる
+    lazy: Option<Box<LazyDse>>,
+}
+
+/// [`DseState::need`] の作業領域 (長さ m の作業ベクトルは最初に要るときに作る)。
+struct LazyDse {
+    work: Option<(sparse_lu::UnitBtranWork, Vec<f64>, Vec<f64>)>,
+    /// 検査 `ENOMOTO_MIP_DSE_LAZY=check`: 出発の基底で全部の行を作り、同じ更新をしてきた重み
+    shadow: Option<DseState>,
+}
+
+/// 検査 `ENOMOTO_MIP_DSE_LAZY=check` の数え: [後で埋めた重みを照合した行, 相対差が 1e-6 を超えた行, 相対差の最大 (1e-12 単位)]
+pub(crate) static DSE_LAZY_CHECK: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+
+/// `ENOMOTO_MIP_DSE_LAZY` の数え ([`DseState::need`]、`ENOMOTO_MIP_LOG` で印字): [後回しにした求解, 後回しにした行, 後で埋めた行]
+pub(crate) static DSE_LAZY_STATS: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+
+/// 試作 `ENOMOTO_MIP_DSE_LAZY` (既定では使わない。analysis/dselazy_20261225): 出発の基底の厳密な DSE 重みを全部の行で作らず、
+/// 行が実行不能になって離基の候補に入ったときに、そのときの基底で作る。
+fn dse_lazy_on() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| dse_exact_sparse() && env_str!("ENOMOTO_MIP_DSE_LAZY").is_some_and(|v| v != "0"))
 }
 
 impl DseState {
     /// 初期基底 (符号付き単位行列) に対する重み `w[i] = 1` で作る。
     fn new(m: usize) -> Self {
-        DseState { w: vec![1.0; m], use_parallel: m > RAYON_SIZE_THRESHOLD }
+        DseState { w: vec![1.0; m], use_parallel: m > RAYON_SIZE_THRESHOLD, lazy: None }
     }
 
     /// 与えた重みで作る (前回の求解の最後の重みを引き継ぐとき)。
     fn from_weights(w: Vec<f64>) -> Self {
         let m = w.len();
-        DseState { w, use_parallel: m > RAYON_SIZE_THRESHOLD }
+        DseState { w, use_parallel: m > RAYON_SIZE_THRESHOLD, lazy: None }
+    }
+
+    /// 全部の行の重みを未知にして始める (`ENOMOTO_MIP_DSE_LAZY`)。離基行の候補にする前に [`Self::need`] を呼ぶこと。
+    fn unknown(m: usize, lu: &sparse_lu::FtLu) -> Self {
+        let mut s = Self::from_weights(vec![f64::NAN; m]);
+        s.defer(lu);
+        s
+    }
+
+    /// 未知 (`NaN`) の行を [`Self::fill_missing`] で全部埋める代わりに、[`Self::need`] で要る行だけ埋めることにする。
+    fn defer(&mut self, lu: &sparse_lu::FtLu) {
+        let shadow = (env_str!("ENOMOTO_MIP_DSE_LAZY") == Some("check")).then(|| {
+            let mut t = Self::from_weights(self.w.clone());
+            t.fill_missing(lu);
+            t
+        });
+        use std::sync::atomic::Ordering::Relaxed;
+        DSE_LAZY_STATS[0].fetch_add(1, Relaxed);
+        DSE_LAZY_STATS[1].fetch_add(self.w.iter().filter(|v| v.is_nan()).count() as u64, Relaxed);
+        self.lazy = Some(Box::new(LazyDse { work: None, shadow }));
+    }
+
+    /// `rows` のうち重みが未知の行を、今の基底の厳密な値 `||B^-T e_i||^2` で埋める。`lu` は今の基底の分解 (FT 更新があってもよい)。
+    ///
+    /// DSE の更新式は厳密な重みを厳密な重みに移すので、出発の基底で全部の行を作って更新してきた値と、数学的には同じ値になる
+    /// (違うのは丸めと、下限 `STEEPEST_EDGE_FLOOR` をかける時点だけ)。離基行の選択が読むのは実行不能な行の重みだけなので、
+    /// 候補に入らない行の重みは最後まで作らなくてよい。期限を過ぎたら、残りの行は [`Self::from_basis_sparse`] と同じく 1 にする。
+    fn need(&mut self, lu: &sparse_lu::FtLu, rows: &[usize]) {
+        let Some(lz) = self.lazy.as_mut() else { return };
+        if rows.iter().all(|&i| !self.w[i].is_nan()) {
+            return;
+        }
+        let m = self.w.len();
+        let _tick = DseTickGuard::new(lu);
+        let floor = tunable!("ENOMOTO_T_STEEPEST_EDGE_FLOOR", STEEPEST_EDGE_FLOOR, f64);
+        let past = dse_past_deadline_fn();
+        let (work, out, et) = lz.work.get_or_insert_with(|| (sparse_lu::UnitBtranWork::new(m), vec![0.0; m], vec![0.0; m]));
+        let (mut filled, mut stop) = (0u64, false);
+        for &i in rows {
+            if !self.w[i].is_nan() {
+                continue;
+            }
+            stop = stop || (filled & 31 == 0 && past());
+            self.w[i] = if stop { 1.0 } else { dse_exact_row_sparse(lu, i, out, et, work).0.max(floor) };
+            filled += 1;
+            if let Some(sh) = lz.shadow.as_ref().filter(|_| !stop) {
+                use std::sync::atomic::Ordering::Relaxed;
+                let d = (self.w[i] - sh.w[i]).abs() / self.w[i].max(sh.w[i]);
+                DSE_LAZY_CHECK[0].fetch_add(1, Relaxed);
+                DSE_LAZY_CHECK[1].fetch_add((d > 1e-6) as u64, Relaxed);
+                DSE_LAZY_CHECK[2].fetch_max((d * 1e12) as u64, Relaxed);
+            }
+        }
+        DSE_LAZY_STATS[2].fetch_add(filled, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// 行 `i` の重みが未知か。
+    #[inline]
+    fn is_unknown(&self, i: usize) -> bool {
+        self.lazy.is_some() && self.w[i].is_nan()
     }
 
     /// 基底の行 `i` の現在の重み。
@@ -2017,7 +2099,7 @@ impl DseState {
                 w[i] = norm_sq.max(tunable!("ENOMOTO_T_STEEPEST_EDGE_FLOOR", STEEPEST_EDGE_FLOOR, f64));
             }
         }
-        DseState { w, use_parallel: m > RAYON_SIZE_THRESHOLD }
+        DseState { w, use_parallel: m > RAYON_SIZE_THRESHOLD, lazy: None }
     }
 
     /// [`Self::from_basis`] の超疎の版 (`ENOMOTO_DSE_EXACT_SPARSE`)。FT 更新のある分解でも使える。
@@ -2048,7 +2130,7 @@ impl DseState {
             let d = lu.synth_tick().saturating_sub(tk0) as f64 * crate::ticks::weight(crate::ticks::LU);
             DSE_INIT_TICKS_PER_ROW.with(|c| c.set(Some(d / m as f64)));
         }
-        DseState { w, use_parallel: m > RAYON_SIZE_THRESHOLD }
+        DseState { w, use_parallel: m > RAYON_SIZE_THRESHOLD, lazy: None }
     }
 
     /// [`Self::from_basis`] と同じだが、`stop` が真を返したら途中でやめて `None` を返す (32 行ごとに見る)。
@@ -2071,7 +2153,7 @@ impl DseState {
                 }
                 w[i] = dse_exact_row_sparse(lu, i, &mut out, &mut et, &mut work).0.max(floor);
             }
-            return Some(DseState { w, use_parallel: m > RAYON_SIZE_THRESHOLD });
+            return Some(DseState { w, use_parallel: m > RAYON_SIZE_THRESHOLD, lazy: None });
         }
         for i in 0..m {
             if i & 31 == 0 && stop() {
@@ -2085,7 +2167,7 @@ impl DseState {
             let norm_sq: f64 = z.iter().map(|&v| v * v).sum();
             w[i] = norm_sq.max(floor);
         }
-        Some(DseState { w, use_parallel: m > RAYON_SIZE_THRESHOLD })
+        Some(DseState { w, use_parallel: m > RAYON_SIZE_THRESHOLD, lazy: None })
     }
 
     /// 重みが `NaN` (未知) の行だけ、[`Self::from_basis`] と同じ BTRAN でその基底の厳密な値にする。MIP で行 (カット) を
@@ -2143,6 +2225,20 @@ impl DseState {
         // 毎要素の分岐とベクトル化の妨げになっていた)。値は同じ。
         let floor = tunable!("ENOMOTO_T_STEEPEST_EDGE_FLOOR", STEEPEST_EDGE_FLOOR, f64);
         let wp_old = rho_p.iter().map(|v| v * v).sum::<f64>().max(floor);
+        // 未知の行は未知のまま残す (`NaN.max(floor)` は `floor` になるので、下の式に通さない)
+        if let Some(lz) = self.lazy.as_mut() {
+            if let Some(sh) = lz.shadow.as_mut() {
+                sh.update_after_pivot(p, alpha, tau, rho_p);
+            }
+            for i in 0..self.w.len() {
+                if !self.w[i].is_nan() {
+                    let ratio = alpha[i] / pivot;
+                    self.w[i] = (self.w[i] - 2.0 * ratio * tau[i] + ratio * ratio * wp_old).max(floor);
+                }
+            }
+            self.w[p] = (wp_old / (pivot * pivot)).max(floor);
+            return;
+        }
         let update_one = |i: usize, w_i: &mut f64| {
             if i == p {
                 return;
@@ -2173,8 +2269,16 @@ impl DseState {
         let floor = tunable!("ENOMOTO_T_STEEPEST_EDGE_FLOOR", STEEPEST_EDGE_FLOOR, f64);
         let pivot = alpha[p];
         let wp_old = wp_old.max(floor);
+        let lazy = self.lazy.is_some();
+        if let Some(sh) = self.lazy.as_mut().and_then(|l| l.shadow.as_mut()) {
+            sh.update_after_pivot_rows(p, alpha, tau, wp_old, rows);
+        }
         for &i in rows {
             let i = i as usize;
+            // 未知の行は未知のまま残す
+            if lazy && self.w[i].is_nan() {
+                continue;
+            }
             let ratio = alpha[i] / pivot;
             self.w[i] = (self.w[i] - 2.0 * ratio * tau[i] + ratio * ratio * wp_old).max(floor);
         }
