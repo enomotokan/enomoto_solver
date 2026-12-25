@@ -644,3 +644,9 @@ UNSOLVED は 5 のまま)。P58 の発火と広い種の数えはこれから。
 
 fuzz 一式の 1T (16 本): 発火は smallcoef だけ (RISE_RESOLVE 5、POLISH_ROUND 20、再スタートの戻り 2、BESTGUARD 0)。ほかの 15 本は 0。
 初めの数えは、台本が記録を末尾 20 万字に切るので使えず、発火の行だけを残して数え直した。
+
+fuzz 一式の 4T も smallcoef のほかは発火 0。P58 の 1T (300 秒、58 問、最適 47・時間切れ 11、再スタート 15 回) は 4 つとも発火 0 (`guard_p58_1t.jsonl`)。
+RISE_RESOLVE は「最適」の答えにしか起きないので、時間切れの 11 問については何も言えない。P58 の 4T は走行中。
+
+PROBE_EXACT を入れた数え: 広い種 0〜7999 の 1T は増えた種なし、fuzz 一式の 1T は食い違い 0 (smallcoef は BAD 6・UNSOLVED 5)、発火は smallcoef の
+7 回だけ。P58 の 1T と fuzz 一式の 4T はこれから。調べ終わった smallcoef の種の見分けは `fuzz_smallcoef.py` の `KNOWN` にも書いた。
