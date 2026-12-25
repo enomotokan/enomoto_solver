@@ -13388,7 +13388,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 元の問題では実行可能だが、対称性の行・固定に反し、並べ替えても直らなかった解 (`ENOMOTO_MIP_SYM_ORIG_INC`)
         let mut orig_only = false;
-        // 試作 `ENOMOTO_T_MIP_FEASABS`: 整数の組は同じまま、連続列を解き直して絶対値の確かめを通る点にする
+        // `ENOMOTO_T_MIP_FEASABS`: 整数の組は同じまま、連続列を解き直して絶対値の確かめを通る点にする
         if self.p.is_int.iter().any(|&b| !b) && self.p.only_big_rows_violated(&x, FEASTOL) {
             if let super::Refined::Feas(y) = super::refine_fixed(self.p, &x) {
                 x = y;
@@ -20281,7 +20281,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let lb = self.root_bound_now(root_obj);
                     return self.finish(MipStatus::NodeLimit, lb);
                 }
-                if cut_ok && super::sumcut::on() && !self.params.submip && self.snap.is_none() && self.params.restarts == 0 && !self.root_gap_closed() && (self.sumcut_add() || sc_first) {
+                // 子と行の足し込みの秒は、再スタートでやり直す手間 (`root_cut_secs`) に数えない (行はカットとして持ち越すので、やり直さない)
+                let mut sc_secs = 0.0;
+                if cut_ok && super::sumcut::on() && !self.params.submip && self.snap.is_none() && self.params.restarts == 0 && !self.root_gap_closed() && {
+                    let t = Instant::now();
+                    let k = self.sumcut_add();
+                    sc_secs = t.elapsed().as_secs_f64();
+                    k || sc_first
+                } {
                     cut_ok = self.root_cut_loop(root_iters);
                     if self.params.verbose {
                         eprintln!("MIP: SUMCUT: the cut loop after the rows: obj {:.10e} ({:.2}s)", self.lp.objective() + self.p.offset, self.start.elapsed().as_secs_f64());
@@ -20307,7 +20314,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // 試作 `ENOMOTO_MIP_ROWSYMH` の診断 `c` ([`Solver::rowsym_probe`]): 目的で崩れる行の対称性の不等式の数えと下界の伸び
                     self.rowsym_probe();
                 }
-                root_cut_secs = t_cut.elapsed().as_secs_f64();
+                root_cut_secs = t_cut.elapsed().as_secs_f64() - sc_secs;
                 if !self.params.submip && (rootrestart2('e') || rootrestart2('m')) {
                     let rr2_cut = if rr2_det() { (crate::ticks::total() - tk_cut) * 1e-9 } else { root_cut_secs };
                     RR2_CUT_SECS.with(|c| c.set(rr2_cut));
@@ -25231,7 +25238,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             break Some(Some((j, x[j], node_obj, vec![(j, x[j])])));
                         }
                     }
-                    // 試作 `ENOMOTO_T_MIP_FEASABS`: 整数が全部固定された葉の LP 解を受け取らなかった。葉を閉じてよいのは、解き直しでも実行不能か、
+                    // `ENOMOTO_T_MIP_FEASABS`: 整数が全部固定された葉の LP 解を受け取らなかった。葉を閉じてよいのは、解き直しでも実行不能か、
                     // 値が刈りの上限以上のときだけ。どちらとも言えなければ未解決とする (捨てると正しい解を失う)
                     if super::problem::feas_abs_on() && !self.params.submip && node_obj < self.prune_limit() {
                         let open = self.leaf_still_open(&x);
