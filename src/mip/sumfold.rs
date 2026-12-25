@@ -35,7 +35,7 @@ fn write(p: &MipProblem, path: &str) {
     let k: Vec<usize> = (0..p.m).filter(|&i| p.row_lo[i].is_finite() || p.row_up[i].is_finite()).collect();
     let q = MipProblem::from_rows(
         p.col_lo.clone(), p.col_up.clone(), p.cost.clone(), p.offset, p.sense_sign, p.is_int.clone(),
-        k.iter().map(|&i| p.rows[i].clone()).collect(), k.iter().map(|&i| p.row_lo[i]).collect(), k.iter().map(|&i| p.row_up[i]).collect(),
+        k.iter().map(|&i| p.rows[i].clone()).collect::<Vec<_>>(), k.iter().map(|&i| p.row_lo[i]).collect(), k.iter().map(|&i| p.row_up[i]).collect(),
     );
     if let Err(e) = q.write_mps(path) {
         eprintln!("SUMFOLD write {path}: {e}");
@@ -74,6 +74,35 @@ pub(super) fn read_rows(path: &str, n: usize) -> Vec<(Vec<(usize, f64)>, f64, f6
         (c, lo, up)
     })
     .collect()
+}
+
+/// 前処理の記録を書く (元の問題の行を前処理の後の問題の行に直す診断 translate.py 用。x = d ∘ x' の後、下の段を上から順に行へ代入する):
+/// `D j d` (1 でない尺度)、`S j 右辺 係数 下限 上限 k:a ...` (x_j = (右辺 − Σ a x_k) / 係数)、`P j 残す列 s j の下限 上限` (z = x_残す列 + s x_j)、
+/// `N j 下限 上限` (一次式で書けない: 強制列・スラック列)
+pub(super) fn write_log(steps: &[crate::presolve::PostsolveStep], d: &[f64], path: &str) {
+    use crate::presolve::PostsolveStep as P;
+    use std::fmt::Write as _;
+    let mut s = String::new();
+    for (j, d) in d.iter().enumerate().filter(|x| *x.1 != 1.0) {
+        let _ = writeln!(s, "D {j} {d:e}");
+    }
+    for t in steps {
+        let _ = match t {
+            P::Sub(b) => {
+                let _ = write!(s, "S {} {:e} {:e} {:e} {:e}", b.var, b.rhs, b.coeff, b.lb, b.ub);
+                for &(k, a) in &b.terms {
+                    let _ = write!(s, " {k}:{a:e}");
+                }
+                writeln!(s)
+            }
+            P::ParallelCol(b) => writeln!(s, "P {} {} {:e} {:e} {:e}", b.var, b.kept, b.s, b.var_lb, b.var_ub),
+            P::Forcing(b) => writeln!(s, "N {} {:e} {:e}", b.var, b.lb, b.ub),
+            P::Slack(b) => writeln!(s, "N {} {:e} {:e}", b.var, b.lb, b.ub),
+        };
+    }
+    if let Err(e) = std::fs::write(path, s) {
+        eprintln!("SUMFOLD write {path}: {e}");
+    }
 }
 
 /// 数を出し、前置きが `-` でなければ書き出す

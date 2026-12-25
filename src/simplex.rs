@@ -1126,6 +1126,7 @@ fn try_refactorize_repair(std: &StdForm, t: &mut Tableau, prev: Option<&sparse_l
 /// 次の双対単体法の warm start に渡せるようにする (HiGHS の主単体法も双対の重みを保つ)。特異な基底の修復をしたら
 /// 基底と合わなくなるので未知 (`NaN`) にする。
 fn run_phase2_incremental(std: &StdForm, t: &mut Tableau, lu: &mut sparse_lu::FtLu, stall: &mut PrimalStallState, mut dse: Option<&mut DseState>) -> Option<Status> {
+    let _tk = crate::mip::tkscan::span2("primal");
     // DSE 重みの更新用の `tau` (重みがあるときだけ使う)
     let mut dse_tau: Vec<f64> = Vec::new();
     use std::sync::atomic::Ordering::Relaxed;
@@ -2080,6 +2081,7 @@ impl DseState {
     /// (`B^T z = e_i`) を 1 回行い `w[i] = ||z||^2` とする (計 m 回)。`lu` は重みを
     /// 求めたい基底の分解でなければならない (`slope_intercept_dual` は再分解の直後に呼ぶ)。
     fn from_basis(m: usize, lu: &sparse_lu::FtLu) -> Self {
+        let _tk = crate::mip::tkscan::span2("dse");
         // `ENOMOTO_DSE_EXACT_SPARSE` (analysis/nodelp2_20261107.md、既定で使う。`=0` で下の従来の経路): 行ごとの BTRAN を反復の中と同じ超疎の
         // 単位 BTRAN ([`sparse_lu::FtLu::solve_transpose_unit_work`]) で行い、ノルムは非零の位置だけで足す (HiGHS の
         // `HEkk::computeDualSteepestEdgeWeight` と同じ形)。既定の経路は行ごとに密な掃引と長さ m の走査をするので m 回で O(m^2) 以上かかる
