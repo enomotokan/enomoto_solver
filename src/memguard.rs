@@ -411,6 +411,28 @@ fn trace_sampler() {
     });
 }
 
+/// 返却済みの領域を OS に返す (glibc の `malloc_trim`。ほかの環境では何もしない)。`ENOMOTO_MIP_TRIM=0` で切る。
+/// 4KB 以上の確保は glibc が持ち、スレッドごとの置き場 (64 MB の塊) の途中の空きは、返却しても OS に戻らない。splice1k1 の 4T では木の段の
+/// 最大 RSS 4.8 GB のうち 1.1〜1.5 GB がこの空きだった (1 回 0.05〜0.28 秒。analysis/memtree_20261224 の 5.14 節)。道筋は変わらない
+pub fn trim() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        extern "C" {
+            fn malloc_trim(pad: usize) -> i32;
+        }
+        static V: OnceLock<bool> = OnceLock::new();
+        if !*V.get_or_init(|| env_def!("ENOMOTO_MIP_TRIM", "1").is_some_and(|v| v != "0" && v != "off")) {
+            return;
+        }
+        let (t0, r0) = (std::time::Instant::now(), trace_on().then(current).flatten());
+        // SAFETY: 引数は残す余白の大きさだけで、使っている領域には触らない。どのスレッドから呼んでもよい
+        unsafe { malloc_trim(0) };
+        if let Some(r0) = r0 {
+            trace(&format!("malloc_trim: {:.3} GB before, {:.4}s", r0 as f64 / 1e9, t0.elapsed().as_secs_f64()));
+        }
+    }
+}
+
 // ---- 勘定 ----
 
 /// 外側の求解を始める (前処理の前): 写し 1 つの見積りと、木の従のスレッドの予定の本数 `tree` を置く。入れ子の求解では呼ばない
