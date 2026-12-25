@@ -1482,11 +1482,11 @@ fn solve_mip_inner(
         let r = if resolve {
             solver::with_rise_resolve(|| dispatch_np(q, left(params.time_limit)))
         } else {
-            // 試作 `ENOMOTO_MIP_INFCHK_NOHEUR`: 解のない間の根の解探しを省いて解き直す。証明にも最適にも着かなければ (葉の際どい LP を「結論なし」に
+            // `ENOMOTO_MIP_INFCHK_NOHEUR`: 解のない間の根の解探しを省いて解き直す。証明にも最適にも着かなければ (葉の際どい LP を「結論なし」に
             // するので、解探しがないと解を持たないまま木が尽きることがある。scripts/lp_fuzz_wide.py の MIP の種 212・274)、省かずにもう 1 度解く
             let r = solver::with_infchk_noheur(|| dispatch_np(q, left(params.time_limit)));
             if solver::infchk_noheur_on() && r.status == MipStatus::NotSolved {
-                if params.verbose {
+                if params.verbose && crate::diag_on() {
                     eprintln!("MIP: INFCHK_NOHEUR: no conclusion without the root heuristics: solving again with them ({:.2}s)", t_entry.elapsed().as_secs_f64());
                 }
                 dispatch_np(q, left(params.time_limit))
@@ -8920,7 +8920,7 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
 fn dual_row_equalities(rows: &[Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &mut [f64], cols: &[Vec<(usize, f64)>], cost: &[f64], is_int: &[bool], col_lo: &[f64], col_up: &[f64]) -> (usize, usize) {
     let m = rows.len();
     let n = cols.len().min(cost.len());
-    let integral = |v: f64| (v - v.round()).abs() <= 1e-9 * v.abs().max(1.0);
+    let integral = |v: f64| (v - v.round()).abs() <= (1e-9 * v.abs().max(1.0)).min(1e-6);
     // 等式にした行と、選んだ列が現れる行 (後で選ぶ行はこれらを含まない)
     let mut used_row = vec![false; m];
     let mut blocked_row = vec![false; m];
@@ -9440,7 +9440,7 @@ fn presolve_mip(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs: Opti
     // 固定を捨てた問題は、`o` なしとまったく同じ前処理になる
     // INTSING が働かない問題を変えないよう、元の問題に「費用を移すと費用 ≥ 0 の列の費用が負になる」整数列シングルトンがあるときだけ
     let cost_negating_singleton = |p: &MipProblem| {
-        let isint = |v: f64| (v - v.round()).abs() <= 1e-12 * (1.0 + v.abs());
+        let isint = |v: f64| (v - v.round()).abs() <= (1e-12 * (1.0 + v.abs())).min(1e-6);
         (0..p.n).any(|j| {
             if !p.is_int[j] || p.cols[j].len() != 1 || p.cost[j] == 0.0 || p.col_lo[j] >= p.col_up[j] {
                 return false;
@@ -11761,7 +11761,7 @@ pub(crate) fn int_census(p: &MipProblem, lo: &[f64], up: &[f64], base: Option<(&
             wide += 1
         }
     }
-    let integral = |v: f64| (v - v.round()).abs() <= 1e-9 * v.abs().max(1.0);
+    let integral = |v: f64| (v - v.round()).abs() <= (1e-9 * v.abs().max(1.0)).min(1e-6);
     // 暗黙の整数 ([`MipProblem::implied_integers`] と同じ規則)。`dual`: 双対側の規則も使う、`fixc`: 固定された列を定数として右辺に移す
     let implied = |dual: bool, fixc: bool| -> Vec<bool> {
         let mut mark = p.is_int.clone();

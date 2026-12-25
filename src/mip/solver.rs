@@ -2282,7 +2282,7 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) root_cut_lb: f64,
     /// ギャップの指定があるときの、根の LP の値のうち問題全体の下界と言えるもの ([`Solver::note_root_proven`])
     root_proven: f64,
-    /// 試作 `ENOMOTO_MIP_CUTINF` ([`Self::cut_lp_proves_infeasible`]): 暫定解も打ち切り値もない間に、根のカットの LP の実行不能を確かめて根を閉じた
+    /// `ENOMOTO_MIP_CUTINF` ([`Self::cut_lp_proves_infeasible`]): 暫定解も打ち切り値もない間に、根のカットの LP の実行不能を確かめて根を閉じた
     pub(super) root_cut_infeas: bool,
     /// 終わるときの下界 ([`Self::finish`] が決めたもの)。あれば最後の経過の行はこれを使う。
     final_lb: Option<f64>,
@@ -5868,10 +5868,10 @@ pub(super) fn leaf_farkas_marginal<L: MipLp>(lp: &L, p: &MipProblem) -> bool {
     m
 }
 
-/// 試作 `ENOMOTO_MIP_INFCHK_NOHEUR` (既定では使わない、analysis/infeas_20261224): 「実行不能」を確かめるための前処理なしの解き直し
+/// `ENOMOTO_MIP_INFCHK_NOHEUR` (既定で入、`=0`・`off` で前の形。analysis/infeas_20261224): 「実行不能」を確かめるための前処理なしの解き直し
 /// ([`super::domain::Careful`]) では、解のない間の根の解探し (FJ・根の発見法) を省くか
 pub(super) fn infchk_noheur_on() -> bool {
-    env_str!("ENOMOTO_MIP_INFCHK_NOHEUR").is_some_and(|v| v != "0" && v != "off")
+    env_def!("ENOMOTO_MIP_INFCHK_NOHEUR", "1").is_some()
 }
 
 thread_local! {
@@ -5901,9 +5901,9 @@ pub(super) fn with_rise_resolve<R>(f: impl FnOnce() -> R) -> R {
     r
 }
 
-/// 試作 `ENOMOTO_MIP_CUTINF` (既定では使わない、analysis/infeas_20261224): 根のカットの LP が実行不能になったとき、確かめて根を閉じるか
+/// `ENOMOTO_MIP_CUTINF` (既定で入、`=0`・`off` で前の形。analysis/infeas_20261224): 根のカットの LP が実行不能になったとき、確かめて根を閉じるか
 pub(super) fn cutinf_on() -> bool {
-    env_str!("ENOMOTO_MIP_CUTINF").is_some_and(|v| v != "0" && v != "off")
+    env_def!("ENOMOTO_MIP_CUTINF", "1").is_some()
 }
 
 /// 行の重み `y` が実行不能の証明になるかを、丸めを外向きに取って確かめる。`y` と `-y` のそれぞれで、`Σ y_i r_i` の下界 (行の境界から) と
@@ -11519,14 +11519,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
         (!self.params.submip && self.snap.is_none() && self.incumbent.is_none()).then(|| super::heurbal::left(super::heurbal::Kind::Heur)).flatten()
     }
 
-    /// 試作 `ENOMOTO_MIP_INFCHK_NOHEUR` ([`infchk_noheur_on`]): 確かめの解き直しの外側の求解で、まだ解がないか。1 回目の解きの同じ発見法が解を
+    /// `ENOMOTO_MIP_INFCHK_NOHEUR` ([`infchk_noheur_on`]): 確かめの解き直しの外側の求解で、まだ解がないか。1 回目の解きの同じ発見法が解を
     /// 見つけなかった後なので、証明を先に進める。1 回目の「実行不能」が誤りなら、解は根のカットの LP・木 (木の中の発見法を含む) が見つけ、
     /// 見つかった後は今までどおり全部の発見法を使う。結論が出なければ、省かずにもう 1 度解く (呼び手)
     fn infchk_noheur(&self) -> bool {
         INFCHK_NOHEUR.with(|c| c.get()) && !self.params.submip && self.incumbent.is_none()
     }
 
-    /// 試作 `ENOMOTO_MIP_CUTINF` ([`cutinf_on`]): 直前の根のカットの LP の実行不能が、問題全体の実行不能の証明になるか。Farkas の射線 y の足し合わせ
+    /// `ENOMOTO_MIP_CUTINF` ([`cutinf_on`]): 直前の根のカットの LP の実行不能が、問題全体の実行不能の証明になるか。Farkas の射線 y の足し合わせ
     /// `yᵀr` (行の境界から見た範囲) と `zᵀx` (`z = yᵀA`、大域の境界から見た範囲) が離れていることを、丸めを外向きに取って確かめる。
     /// - 行は、元の行 (番号 < m) は LP の写しでなく問題のものを使い、残りは LP のカットの行 (大域的に成り立つもの)。局所的な行が LP にあれば使わない
     /// - 暫定解・打ち切り値が 1 つでもあれば偽: そのときのカット・境界は「打ち切り値より良い解」にだけ成り立つことがあり、実行不能の証明にならない
@@ -20725,8 +20725,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         if proof_only() && !self.params.submip {
                             // 証明だけのスレッド: 根のヒューリスティクスは走らせない
                         } else if self.infchk_noheur() {
-                            // 試作 `ENOMOTO_MIP_INFCHK_NOHEUR`: 実行不能の確かめの解き直しで、解がまだない間は走らせない
-                            if self.params.verbose {
+                            // `ENOMOTO_MIP_INFCHK_NOHEUR`: 実行不能の確かめの解き直しで、解がまだない間は走らせない
+                            if self.params.verbose && crate::diag_on() {
                                 eprintln!("MIP: root heuristic {}: skipped (INFCHK_NOHEUR)", $name);
                             }
                         } else if self.heurbal_left().is_some_and(|l| l <= 0.0) {
