@@ -9,7 +9,7 @@ print('| 問題 | T | 種 | 腕 | 状態 | 秒 | 解 | 下界 | 根の下界 (1 
 print('|'+'---|'*16)
 for r in rows:
     if only and r['problem']!=only: continue
-    p=F.parent/'logs'/f"{r['problem']}_{r['arm']}_t{r['threads']}_s{r['seed']}.log.gz"
+    p=F.parent/('logs9' if F.name=='res9.jsonl' else 'logs')/f"{r['problem']}_{r['arm']}_t{r['threads']}_s{r['seed']}.log.gz"
     L=gzip.open(p,'rt').read()
     c=re.search(r'cut loop done: (\d+) cuts added, (\d+) in LP.*?-> ([\d.e+-]+)',L)
     cl=re.search(r'cut loop ([\d.]+)s',L)

@@ -1,8 +1,8 @@
 diff --git a/src/mip/pairrow.rs b/src/mip/pairrow.rs
-index bbff5884e0..db6e8dcdef 100644
+index bbff5884e0..e4f2cc97a5 100644
 --- a/src/mip/pairrow.rs
 +++ b/src/mip/pairrow.rs
-@@ -17,6 +17,72 @@ pub(crate) fn has(c: char) -> bool {
+@@ -17,6 +17,115 @@ pub(crate) fn has(c: char) -> bool {
      env_def!("ENOMOTO_MIP_PAIRROW", "1").is_some_and(|v| v.contains(c) || v.contains('1'))
  }
  
@@ -10,6 +10,7 @@ index bbff5884e0..db6e8dcdef 100644
 +/// `p` (`ecp`): 前処理と伝播だけ。木のソルバーの衝突グラフ (カットの分離など) からは外す。
 +/// `x` (`ex`): 木のソルバーの衝突グラフだけ。前処理では足さない
 +/// `l` (`ecl`): プロービングの前でなく後 ([`late`]) に足す (プロービングの組の本数の上限の中身を変えない)。`eclp` は、その組を前処理・伝播だけで使う
++/// `n` (`ecn`): 先に足した組も、プロービングの組の本数の上限に数える ([`take_added`])
 +pub(crate) fn diag_use(c: char) -> bool {
 +    env_def!("ENOMOTO_MIP_PAIRROW", "1").is_some_and(|v| v.contains(c))
 +}
@@ -52,11 +53,53 @@ index bbff5884e0..db6e8dcdef 100644
 +    Some(e)
 +}
 +
++thread_local! {
++    /// 直前の [`run`] が足した衝突の組の数
++    static ADDED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
++}
++
++/// 診断 `n`: 次のプロービングの上限に数える、[`run`] が足した組の数 (1 回だけ返す)。サブ MIP では 0
++pub(crate) fn take_added() -> usize {
++    if !diag_use('n') || super::PRESOLVE_IN_SUBMIP.with(|f| f.get()) {
++        return 0;
++    }
++    ADDED.with(|c| c.replace(0))
++}
++
++/// 診断 `ENOMOTO_DEBUG_PAIRDUMP=<ファイル>`: 前処理の後の衝突の組・行・列を書き出す (腕の間で組の中身を比べる)
++fn dump(p: &MipProblem) {
++    let Some(f) = env_str!("ENOMOTO_DEBUG_PAIRDUMP") else { return };
++    // 最初の 1 回だけ (後から走るサブ MIP のプロービングで上書きしない)
++    if std::path::Path::new(&f).exists() {
++        return;
++    }
++    let mut s = String::new();
++    for &(a, b) in &p.conflict_edges {
++        s += &format!("E {} {}\n", a.min(b), a.max(b));
++    }
++    for (i, r) in p.rows.iter().enumerate() {
++        s += &format!("R {} {} {}", i, p.row_lo[i], p.row_up[i]);
++        for &(j, a) in r {
++            s += &format!(" {j}:{a}");
++        }
++        s.push('\n');
++    }
++    for j in 0..p.n {
++        s += &format!("C {j} {} {} {} {}\n", p.is_int[j], p.col_lo[j], p.col_up[j], p.cost[j]);
++    }
++    let _ = std::fs::write(f, s);
++}
++
 +/// 診断 `l` で最後に足した組 (`eclp` が木のソルバーの衝突グラフから外す)
 +static LATE: std::sync::Mutex<Vec<(u32, u32)>> = std::sync::Mutex::new(Vec::new());
 +
 +/// 診断 `l`: プロービングの組が出そろった後で、まだ表にない衝突の組だけを足す
 +pub(crate) fn late(p: &mut MipProblem, verbose: bool) {
++    late_add(p, verbose);
++    dump(p);
++}
++
++fn late_add(p: &mut MipProblem, verbose: bool) {
 +    if !diag_use('l') {
 +        return;
 +    }
@@ -75,7 +118,7 @@ index bbff5884e0..db6e8dcdef 100644
  thread_local! {
      /// 同値を足した後のかけ直しの中か (2 項の等式が消えずに残っても、かけ直しを繰り返さない)
      static NESTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-@@ -281,7 +347,7 @@ pub(crate) fn run(p: &mut MipProblem, verbose: bool) -> Out {
+@@ -281,9 +390,10 @@ pub(crate) fn run(p: &mut MipProblem, verbose: bool) -> Out {
          *p = MipProblem::from_rows(p.col_lo.clone(), p.col_up.clone(), p.cost.clone(), p.offset, p.sense_sign, p.is_int.clone(), std::mem::take(&mut p.rows), std::mem::take(&mut p.row_lo), std::mem::take(&mut p.row_up));
          p.conflict_edges = ce;
          p.implied_bounds = ib;
@@ -83,9 +126,12 @@ index bbff5884e0..db6e8dcdef 100644
 +    } else if has('c') && !diag_use('l') {
          let (e, _, _) = new_edges(&ivs, &clique_graph(p), p.nnz);
          nc = e.len();
++        ADDED.with(|c| c.set(nc));
          p.conflict_edges.extend(e);
+     }
+     if verbose {
 diff --git a/src/mip/prelcg.rs b/src/mip/prelcg.rs
-index 85c1d03608..3e8a8868d6 100644
+index 85c1d03608..c6195c73fc 100644
 --- a/src/mip/prelcg.rs
 +++ b/src/mip/prelcg.rs
 @@ -2791,6 +2791,7 @@ pub(crate) fn probe_replace(prob: &mut MipProblem, verbose: bool) -> (Option<boo
@@ -96,6 +142,44 @@ index 85c1d03608..3e8a8868d6 100644
      if fixed == 0 && tightened == 0 {
          if half > 0 {
              prob.col_lo = lo;
+@@ -2839,10 +2840,10 @@ struct ParCap {
+ /// 試作 `ENOMOTO_MIP_PRBPAR` の 1 巡: `cols` を `kp` 個の塊 (列の並びで kp 番目ごと) に分けて写しの探索役で並べて調べ、結果を塊の順に `out` に
+ /// 合わせ、主の探索役 `eng` に取り込む。調べた列の数を返す
+ #[allow(clippy::too_many_arguments)]
+-fn prbpar_pass(pa: &MipProblem, dom: &Domain, phase: &[f64], eng: &mut Engine, cols: &[usize], kp: usize, caps: &mut Vec<ParCap>, nnz: usize, out: &mut ProbeOut, verbose: bool, tag: &str) -> usize {
++fn prbpar_pass(pa: &MipProblem, dom: &Domain, phase: &[f64], eng: &mut Engine, cols: &[usize], kp: usize, caps: &mut Vec<ParCap>, pair_added: usize, nnz: usize, out: &mut ProbeOut, verbose: bool, tag: &str) -> usize {
+     let blocks: Vec<Vec<usize>> = (0..kp).map(|b| cols.iter().copied().skip(b).step_by(kp).collect()).collect();
+     if caps.len() != kp {
+-        *caps = blocks.iter().map(|bl| ParCap { contingent: super::lcg::ProbeCap::new(bl.len()).contingent, ..Default::default() }).collect();
++        *caps = blocks.iter().map(|bl| ParCap { contingent: super::lcg::ProbeCap::new(bl.len()).contingent, edges: pair_added / kp, ..Default::default() }).collect();
+     }
+     let ctx = super::PresolveStopCtx::capture();
+     let tp = std::time::Instant::now();
+@@ -2991,6 +2992,7 @@ pub(crate) fn lcg_probe(p0: &MipProblem, verbose: bool, tag: &str) -> LcgProbe {
+         None
+     };
+     let reused = reuse.is_some();
++    let pair_added = super::pairrow::take_added();
+     if let Some(o) = reuse {
+         out = o;
+         if verbose {
+@@ -3016,6 +3018,7 @@ pub(crate) fn lcg_probe(p0: &MipProblem, verbose: bool, tag: &str) -> LcgProbe {
+         let max_pass = super::probe_cap_values().4;
+         if capped {
+             let mut c = super::lcg::ProbeCap::new(cols.len()).with_edge_cap(p0.nnz);
++            c.edge_cap = (c.edge_cap.0.saturating_sub(pair_added), c.edge_cap.1.saturating_sub(pair_added));
+             if super::lcg::prbclq_per_edge() {
+                 c.pre_eff = other_eff(p0);
+             }
+@@ -3049,7 +3052,7 @@ pub(crate) fn lcg_probe(p0: &MipProblem, verbose: bool, tag: &str) -> LcgProbe {
+                     eng.probe_sweep(pa, None, &[], f64::INFINITY, &mut out);
+                 }
+                 if !out.infeasible {
+-                    k += prbpar_pass(pa, &dom, &phase, &mut eng, &cols, par_k, &mut par_caps, p0.nnz, &mut out, verbose, tag);
++                    k += prbpar_pass(pa, &dom, &phase, &mut eng, &cols, par_k, &mut par_caps, pair_added, p0.nnz, &mut out, verbose, tag);
+                 }
+                 if out.infeasible || super::presolve_stop() {
+                     cut = !out.infeasible;
 diff --git a/src/mip/separation.rs b/src/mip/separation.rs
 index 55d5a915f9..eb532301ea 100644
 --- a/src/mip/separation.rs
