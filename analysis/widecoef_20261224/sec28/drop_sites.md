@@ -35,7 +35,7 @@
 2. `propagg.rs` を `base_term_keep` に替える (既定では使わない)。
 3. 経路の集約と tableau・mushagg で、落とす項を境界で右辺へ移す (境界が無限なら残す)。1 つの補助関数で済むが、カットの右辺がわずかに動くので P58 の道筋は変わりうる。
 
-## 直した所 (README 29 節。コードは秒の確かめの後に入れる)
+## 直した所 (README 29 節)
 
 双対証明の `dmax`、`base_term_keep` の 4 か所、tableau の 2 か所、mushagg、境界の置き換えと変数上下限の被覆、仕上げの打ち消しの残り。
 直していないのは、既定で使わない `propagg.rs`・`cuts.rs:1295`・`sparsify_rows_highs`・`objagg.rs` と、カットの正しさに効かない `mcf.rs`。

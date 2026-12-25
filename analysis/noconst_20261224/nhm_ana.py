@@ -1,14 +1,15 @@
 """python3 nhm_ana.py res_n1t_s1.jsonl res_n1t_s2.jsonl res_nhm_t1.jsonl → 問題ごとの 既定 / 15 値 の比 (秒+10 の相乗平均、種で引き直す bootstrap 10000 回の 95% 区間)。"""
 import json, math, random, sys
-R = {}
+R = {}; TL = {}
 for f in sys.argv[1:]:
     try:
         for l in open(f):
-            r = json.loads(l); R[(r["problem"], r["seed"], r["tag"][4:])] = r["result"]
+            r = json.loads(l); R[(r["problem"], r["seed"], r["tag"][4:])] = r["result"]; TL[r["problem"]] = r["tl"]
     except FileNotFoundError: pass
 OK = ("optimal", "infeasible")
-sec = lambda r: min(r["time"], 300) if r["status"] in OK else 300
+sec = lambda r: min(r["time"], TLP) if r["status"] in OK else TLP
 for p in sorted({k[0] for k in R}):
+    TLP = TL[p]
     v = []; sv = []
     for s in sorted({k[1] for k in R if k[0] == p}):
         if (p, s, "def") in R and (p, s, "all") in R:

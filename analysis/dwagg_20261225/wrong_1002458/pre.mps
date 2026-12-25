@@ -1,0 +1,462 @@
+NAME presolved
+ROWS
+ N OBJ
+ E R0
+ E R1
+ E R2
+ E R3
+ E R4
+ E R5
+ E R6
+ E R7
+ E R8
+ E R9
+ E R10
+ E R11
+ E R12
+ E R13
+ E R14
+ E R15
+ L R16
+ L R17
+ L R18
+ L R19
+ L R20
+ L R21
+ L R22
+ L R23
+ L R24
+ L R25
+COLUMNS
+    M0 'MARKER' 'INTORG'
+    C0 OBJ 2.2e1
+    C0 R0 1e0
+    C0 R16 2e1
+    C0 R17 1.8e1
+    C1 OBJ 3.5e1
+    C1 R1 1e0
+    C1 R16 2e1
+    C1 R17 5e0
+    C2 OBJ 2.2e1
+    C2 R2 1e0
+    C2 R16 2.4e1
+    C2 R17 1.4e1
+    C3 OBJ 1.4e1
+    C3 R3 1e0
+    C3 R16 2.4e1
+    C3 R17 2.2e1
+    C4 OBJ 2.7e1
+    C4 R4 1e0
+    C4 R16 2.1e1
+    C4 R17 1.2e1
+    C5 OBJ 2.7e1
+    C5 R5 1e0
+    C5 R16 2.1e1
+    C5 R17 1.2e1
+    C6 OBJ 2e1
+    C6 R6 1e0
+    C6 R16 2.1e1
+    C6 R17 1.9e1
+    C7 OBJ 2.9e1
+    C7 R7 1e0
+    C7 R16 1.9e1
+    C7 R17 1.2e1
+    C8 OBJ 2.9e1
+    C8 R8 1e0
+    C8 R16 1.8e1
+    C8 R17 1.3e1
+    C9 OBJ 2e1
+    C9 R9 1e0
+    C9 R16 2.3e1
+    C9 R17 1.7e1
+    C10 OBJ 3e1
+    C10 R10 1e0
+    C10 R16 1.4e1
+    C10 R17 1.6e1
+    C11 OBJ 3.7e1
+    C11 R11 1e0
+    C11 R16 1.3e1
+    C11 R17 1e1
+    C12 OBJ 1.7e1
+    C12 R12 1e0
+    C12 R16 1.8e1
+    C12 R17 2.5e1
+    C13 OBJ 1.8e1
+    C13 R13 1e0
+    C13 R16 2.5e1
+    C13 R17 1.7e1
+    C14 OBJ 2.3e1
+    C14 R14 1e0
+    C14 R16 1.3e1
+    C14 R17 2.4e1
+    C15 OBJ 2.8e1
+    C15 R15 1e0
+    C15 R16 1.8e1
+    C15 R17 1.4e1
+    C16 OBJ 3.4e1
+    C16 R0 1e0
+    C16 R18 7e0
+    C16 R19 2.2e1
+    C17 OBJ 4.8e1
+    C17 R1 1e0
+    C17 R18 1e1
+    C17 R19 5e0
+    C18 OBJ 4.1e1
+    C18 R2 1e0
+    C18 R18 1e1
+    C18 R19 1.2e1
+    C19 OBJ 3e1
+    C19 R3 1e0
+    C19 R18 2.3e1
+    C19 R19 1e1
+    C20 OBJ 4.1e1
+    C20 R4 1e0
+    C20 R18 1.6e1
+    C20 R19 6e0
+    C21 OBJ 4.2e1
+    C21 R5 1e0
+    C21 R18 6e0
+    C21 R19 1.5e1
+    C22 OBJ 4.3e1
+    C22 R6 1e0
+    C22 R18 9e0
+    C22 R19 1.1e1
+    C23 OBJ 4.8e1
+    C23 R7 1e0
+    C23 R18 1e1
+    C23 R19 5e0
+    C24 OBJ 5.1e1
+    C24 R8 1e0
+    C24 R18 7e0
+    C24 R19 5e0
+    C25 OBJ 3.9e1
+    C25 R9 1e0
+    C25 R18 1.4e1
+    C25 R19 1e1
+    C26 OBJ 5.1e1
+    C26 R10 1e0
+    C26 R18 7e0
+    C26 R19 5e0
+    C27 OBJ 3.6e1
+    C27 R11 1e0
+    C27 R18 2e1
+    C27 R19 7e0
+    C28 OBJ 2.5e1
+    C28 R12 1e0
+    C28 R18 2.4e1
+    C28 R19 1.4e1
+    C29 OBJ 3.3e1
+    C29 R13 1e0
+    C29 R18 1.6e1
+    C29 R19 1.4e1
+    C30 OBJ 3.7e1
+    C30 R14 1e0
+    C30 R18 2e1
+    C30 R19 6e0
+    C31 OBJ 2.8e1
+    C31 R15 1e0
+    C31 R18 2.2e1
+    C31 R19 1.3e1
+    C32 OBJ 2.2e1
+    C32 R0 1e0
+    C32 R20 2e1
+    C32 R21 1.8e1
+    C33 OBJ 3.5e1
+    C33 R1 1e0
+    C33 R20 2e1
+    C33 R21 5e0
+    C34 OBJ 2.2e1
+    C34 R2 1e0
+    C34 R20 2.4e1
+    C34 R21 1.4e1
+    C35 OBJ 1.4e1
+    C35 R3 1e0
+    C35 R20 2.4e1
+    C35 R21 2.2e1
+    C36 OBJ 2.7e1
+    C36 R4 1e0
+    C36 R20 2.1e1
+    C36 R21 1.2e1
+    C37 OBJ 2.7e1
+    C37 R5 1e0
+    C37 R20 2.1e1
+    C37 R21 1.2e1
+    C38 OBJ 2e1
+    C38 R6 1e0
+    C38 R20 2.1e1
+    C38 R21 1.9e1
+    C39 OBJ 2.9e1
+    C39 R7 1e0
+    C39 R20 1.9e1
+    C39 R21 1.2e1
+    C40 OBJ 2.9e1
+    C40 R8 1e0
+    C40 R20 1.8e1
+    C40 R21 1.3e1
+    C41 OBJ 2e1
+    C41 R9 1e0
+    C41 R20 2.3e1
+    C41 R21 1.7e1
+    C42 OBJ 3e1
+    C42 R10 1e0
+    C42 R20 1.4e1
+    C42 R21 1.6e1
+    C43 OBJ 3.7e1
+    C43 R11 1e0
+    C43 R20 1.3e1
+    C43 R21 1e1
+    C44 OBJ 1.7e1
+    C44 R12 1e0
+    C44 R20 1.8e1
+    C44 R21 2.5e1
+    C45 OBJ 1.8e1
+    C45 R13 1e0
+    C45 R20 2.5e1
+    C45 R21 1.7e1
+    C46 OBJ 2.3e1
+    C46 R14 1e0
+    C46 R20 1.3e1
+    C46 R21 2.4e1
+    C47 OBJ 2.8e1
+    C47 R15 1e0
+    C47 R20 1.8e1
+    C47 R21 1.4e1
+    C48 OBJ 3.4e1
+    C48 R0 1e0
+    C48 R22 7e0
+    C48 R23 2.2e1
+    C49 OBJ 4.8e1
+    C49 R1 1e0
+    C49 R22 1e1
+    C49 R23 5e0
+    C50 OBJ 4.1e1
+    C50 R2 1e0
+    C50 R22 1e1
+    C50 R23 1.2e1
+    C51 OBJ 3e1
+    C51 R3 1e0
+    C51 R22 2.3e1
+    C51 R23 1e1
+    C52 OBJ 4.1e1
+    C52 R4 1e0
+    C52 R22 1.6e1
+    C52 R23 6e0
+    C53 OBJ 4.2e1
+    C53 R5 1e0
+    C53 R22 6e0
+    C53 R23 1.5e1
+    C54 OBJ 4.3e1
+    C54 R6 1e0
+    C54 R22 9e0
+    C54 R23 1.1e1
+    C55 OBJ 4.8e1
+    C55 R7 1e0
+    C55 R22 1e1
+    C55 R23 5e0
+    C56 OBJ 5.1e1
+    C56 R8 1e0
+    C56 R22 7e0
+    C56 R23 5e0
+    C57 OBJ 3.9e1
+    C57 R9 1e0
+    C57 R22 1.4e1
+    C57 R23 1e1
+    C58 OBJ 5.1e1
+    C58 R10 1e0
+    C58 R22 7e0
+    C58 R23 5e0
+    C59 OBJ 3.6e1
+    C59 R11 1e0
+    C59 R22 2e1
+    C59 R23 7e0
+    C60 OBJ 2.5e1
+    C60 R12 1e0
+    C60 R22 2.4e1
+    C60 R23 1.4e1
+    C61 OBJ 3.3e1
+    C61 R13 1e0
+    C61 R22 1.6e1
+    C61 R23 1.4e1
+    C62 OBJ 3.7e1
+    C62 R14 1e0
+    C62 R22 2e1
+    C62 R23 6e0
+    C63 OBJ 2.8e1
+    C63 R15 1e0
+    C63 R22 2.2e1
+    C63 R23 1.3e1
+    C64 OBJ 2.2e1
+    C64 R0 1e0
+    C64 R24 2e1
+    C64 R25 1.8e1
+    C65 OBJ 3.5e1
+    C65 R1 1e0
+    C65 R24 2e1
+    C65 R25 5e0
+    C66 OBJ 2.2e1
+    C66 R2 1e0
+    C66 R24 2.4e1
+    C66 R25 1.4e1
+    C67 OBJ 1.4e1
+    C67 R3 1e0
+    C67 R24 2.4e1
+    C67 R25 2.2e1
+    C68 OBJ 2.7e1
+    C68 R4 1e0
+    C68 R24 2.1e1
+    C68 R25 1.2e1
+    C69 OBJ 2.7e1
+    C69 R5 1e0
+    C69 R24 2.1e1
+    C69 R25 1.2e1
+    C70 OBJ 2e1
+    C70 R6 1e0
+    C70 R24 2.1e1
+    C70 R25 1.9e1
+    C71 OBJ 2.9e1
+    C71 R7 1e0
+    C71 R24 1.9e1
+    C71 R25 1.2e1
+    C72 OBJ 2.9e1
+    C72 R8 1e0
+    C72 R24 1.8e1
+    C72 R25 1.3e1
+    C73 OBJ 2e1
+    C73 R9 1e0
+    C73 R24 2.3e1
+    C73 R25 1.7e1
+    C74 OBJ 3e1
+    C74 R10 1e0
+    C74 R24 1.4e1
+    C74 R25 1.6e1
+    C75 OBJ 3.7e1
+    C75 R11 1e0
+    C75 R24 1.3e1
+    C75 R25 1e1
+    C76 OBJ 1.7e1
+    C76 R12 1e0
+    C76 R24 1.8e1
+    C76 R25 2.5e1
+    C77 OBJ 1.8e1
+    C77 R13 1e0
+    C77 R24 2.5e1
+    C77 R25 1.7e1
+    C78 OBJ 2.3e1
+    C78 R14 1e0
+    C78 R24 1.3e1
+    C78 R25 2.4e1
+    C79 OBJ 2.8e1
+    C79 R15 1e0
+    C79 R24 1.8e1
+    C79 R25 1.4e1
+    MEND 'MARKER' 'INTEND'
+RHS
+    RHS R0 1e0
+    RHS R1 1e0
+    RHS R2 1e0
+    RHS R3 1e0
+    RHS R4 1e0
+    RHS R5 1e0
+    RHS R6 1e0
+    RHS R7 1e0
+    RHS R8 1e0
+    RHS R9 1e0
+    RHS R10 1e0
+    RHS R11 1e0
+    RHS R12 1e0
+    RHS R13 1e0
+    RHS R14 1e0
+    RHS R15 1e0
+    RHS R16 5.4e1
+    RHS R17 4.1e1
+    RHS R18 5.4e1
+    RHS R19 4.1e1
+    RHS R20 5.4e1
+    RHS R21 4.1e1
+    RHS R22 5.4e1
+    RHS R23 4.1e1
+    RHS R24 5.4e1
+    RHS R25 4.1e1
+RANGES
+BOUNDS
+ UP BND C0 1e0
+ UP BND C1 1e0
+ UP BND C2 1e0
+ UP BND C3 1e0
+ UP BND C4 1e0
+ UP BND C5 1e0
+ UP BND C6 1e0
+ UP BND C7 1e0
+ UP BND C8 1e0
+ UP BND C9 1e0
+ UP BND C10 1e0
+ UP BND C11 1e0
+ UP BND C12 1e0
+ UP BND C13 1e0
+ UP BND C14 1e0
+ UP BND C15 1e0
+ UP BND C16 1e0
+ UP BND C17 1e0
+ UP BND C18 1e0
+ UP BND C19 1e0
+ UP BND C20 1e0
+ UP BND C21 1e0
+ UP BND C22 1e0
+ UP BND C23 1e0
+ UP BND C24 1e0
+ UP BND C25 1e0
+ UP BND C26 1e0
+ UP BND C27 1e0
+ UP BND C28 1e0
+ UP BND C29 1e0
+ UP BND C30 1e0
+ UP BND C31 1e0
+ UP BND C32 1e0
+ UP BND C33 1e0
+ UP BND C34 1e0
+ UP BND C35 1e0
+ UP BND C36 1e0
+ UP BND C37 1e0
+ UP BND C38 1e0
+ UP BND C39 1e0
+ UP BND C40 1e0
+ UP BND C41 1e0
+ UP BND C42 1e0
+ UP BND C43 1e0
+ UP BND C44 1e0
+ UP BND C45 1e0
+ UP BND C46 1e0
+ UP BND C47 1e0
+ FX BND C48 -0e0
+ UP BND C49 1e0
+ UP BND C50 1e0
+ UP BND C51 1e0
+ UP BND C52 1e0
+ UP BND C53 1e0
+ UP BND C54 1e0
+ UP BND C55 1e0
+ UP BND C56 1e0
+ UP BND C57 1e0
+ UP BND C58 1e0
+ UP BND C59 1e0
+ UP BND C60 1e0
+ UP BND C61 1e0
+ UP BND C62 1e0
+ UP BND C63 1e0
+ UP BND C64 1e0
+ UP BND C65 1e0
+ UP BND C66 1e0
+ UP BND C67 1e0
+ UP BND C68 1e0
+ UP BND C69 1e0
+ UP BND C70 1e0
+ UP BND C71 1e0
+ UP BND C72 1e0
+ UP BND C73 1e0
+ UP BND C74 1e0
+ UP BND C75 1e0
+ UP BND C76 1e0
+ UP BND C77 1e0
+ UP BND C78 1e0
+ UP BND C79 1e0
+ENDATA
