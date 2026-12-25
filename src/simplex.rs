@@ -2261,6 +2261,7 @@ impl DseState {
         // 作業 #10 (J): 下限は関数の入口で 1 回だけ読む (ループ内の `tunable!` は `OnceLock` の atomic 読み出しで、
         // 毎要素の分岐とベクトル化の妨げになっていた)。値は同じ。
         let floor = tunable!("ENOMOTO_T_STEEPEST_EDGE_FLOOR", STEEPEST_EDGE_FLOOR, f64);
+        crate::ticks::lp_touch(crate::ticks::LT_ROW, self.w.len());
         let wp_old = rho_p.iter().map(|v| v * v).sum::<f64>().max(floor);
         // 未知の行は未知のまま残す (`NaN.max(floor)` は `floor` になるので、下の式に通さない)
         if let Some(lz) = self.lazy.as_mut() {
@@ -2310,6 +2311,7 @@ impl DseState {
         if let Some(sh) = self.lazy.as_mut().and_then(|l| l.shadow.as_mut()) {
             sh.update_after_pivot_rows(p, alpha, tau, wp_old, rows);
         }
+        crate::ticks::lp_touch(crate::ticks::LT_ROW, rows.len());
         for &i in rows {
             let i = i as usize;
             // 未知の行は未知のまま残す
