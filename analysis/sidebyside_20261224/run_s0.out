@@ -503,3 +503,62 @@ co-100 def_t1 1 time_limit 600.1808853259863 1160
 co-100 highs_t4 1 Time limit reached 600.5157230490004 2492
 co-100 def_t4 1 time_limit 600.270681738999 3807
 neos-4722843-widden highs_t4 1 Optimal 435.2826661540021 1861
+版: {'cur': '0.3.0 /home/user/es_sbs/python/enomoto_solver/__init__.py', 'highs': '1.16.1'} cur-a705edf3b
+boot 22ac2a8a-4ad1-47ff-96b4-cbdbdb1049c5 起動 2026-12-24 04:24:06 UTC
+== 1. git の版・作業木
+  作業木 /home/user/es_sbs
+  版 a705edf3b944c59bbdbe1f1f83879a61677c14b6 (2026-12-24 04:46:56 +0000)
+  ok: src・python・Cargo.*・pyproject.toml に未コミットの変更なし
+== 2. 読み込むソルバー
+  import enomoto_solver -> /home/user/es_sbs/python/enomoto_solver/__init__.py (版 0.3.0)
+  ok: この作業木の python/ を読む
+  ok: .so (/home/user/es_sbs/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so) は target/release/lib_core.so と同じ
+  ok: lib_core.so は src より新しい
+== 3. highspy
+  pip show highspy: 1.16.1、import した版: 1.16.1 (PYTHONPATH=/home/user/es_sbs/python)
+  ok: import する highspy は 1.16.1
+== 4. ディスクの空き
+  /dev/vda        252G   38G   32G  55% /
+  ok: 空き 5 GB 以上
+== 5. 台の表示
+  ホスト名 vm
+  CPU(s):                                  4
+  Model name:                              Intel(R) Xeon(R) Processor @ 2.80GHz
+  Thread(s) per core:                      1
+  Core(s) per socket:                      4
+  Socket(s):                               1
+  /proc/cpuinfo: cpu MHz		: 2800.000
+  nproc 4
+  メモリ 15 GB (使用 0 GB、空き 15 GB)
+== 6. ほかの計測・ビルド
+  ok: 走っている計測・ビルドなし
+  ok: 計測中の印なし
+== 7. drop_caches
+  ok: 計測で動く台本に drop_caches への書き込みなし
+  注: 計測では使わない台本に drop_caches への書き込みがある (使わないこと): scripts/auto_bench/mitt_full.py
+
+preflight: OK
+
+neos-4722843-widden def_t1 1 optimal 145.85220986600325 948
+neos-4722843-widden def_t4 1 optimal 115.9363545600063 1835
+neos-4722843-widden highs_t1 1 Optimal 389.70072726100625 950
+rmatr100-p10 def_t1 1 optimal 61.59405334800249 118
+rmatr100-p10 highs_t1 1 Optimal 81.0026386580139 135
+rmatr100-p10 def_t4 1 optimal 44.30550410298747 366
+rmatr100-p10 highs_t4 1 Optimal 51.64081853599055 236
+ex9 highs_t1 1 Optimal 6.097684417007258 124
+ex9 def_t1 1 optimal 36.980791723006405 240
+ex9 def_t4 1 optimal 46.45539804000873 308
+ex9 highs_t4 1 Optimal 6.862665680004284 126
+rococoB10-011000 def_t1 1 time_limit 600.0161107280001 179
+rococoB10-011000 highs_t4 1 Time limit reached 600.0601859679882 504
+rococoB10-011000 highs_t1 1 Time limit reached 600.0291247880086 181
+rococoB10-011000 def_t4 1 time_limit 600.051293106997 464
+mushroom-best def_t1 1 optimal 282.95952767599374 342
+mushroom-best highs_t4 1 Optimal 152.3602088970074 735
+mushroom-best def_t4 1 optimal 137.3581248519913 1092
+mushroom-best highs_t1 1 Optimal 303.4967460530024 232
+rail01 highs_t4 1 Time limit reached 600.1870782769984 1237
+rail01 def_t1 1 time_limit 600.0875715420116 2314
+rail01 def_t4 1 time_limit 600.1924341809936 6252
+rail01 highs_t1 1 Time limit reached 603.0591775840003 1176
