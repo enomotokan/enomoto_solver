@@ -930,13 +930,13 @@ enum BranchAction {
     Prune,
 }
 
-/// 試作 `ENOMOTO_MIP_POLISH_ROOT` (既定では使わない、analysis/polishroot_20261224): 受け取る場の研磨 ([`super::needs_polish`]) の LP を、温めた単体法の前に
+/// `ENOMOTO_MIP_POLISH_ROOT` (既定は `p`、`=0` で切る。analysis/polishroot_20261224): 受け取る場の研磨 ([`super::needs_polish`]) の LP を、温めた単体法の前に
 /// LP の前処理つきで解いてみる ([`super::polish_presolved_ext`]。整数を固定すると行の多くが 1 列の境界になる問題で LP が大きく縮む)。
 /// neos-873061 で根の LP の前の研磨 2 本が 278 秒かかり、根の LP が時間切れになっていた。`p` = 主の根の LP が解ける前だけ (いつも解く `a` は
 /// P58 で得がなく、解けた数が減ったので消した。README の 12・13 節)、
 /// `e` = 破れが丸めの差だけの解は研磨しない ([`super::clamp_roundoff`])
 pub(super) fn polish_root(c: char) -> bool {
-    env_str!("ENOMOTO_MIP_POLISH_ROOT").is_some_and(|v| v.contains(c))
+    env_def!("ENOMOTO_MIP_POLISH_ROOT", "p").is_some_and(|v| v.contains(c))
 }
 
 /// `ENOMOTO_MIP_POLISH_WARM`: 木の中の研磨 (`ENOMOTO_MIP_POLISH_STRICT=2`) で受け入れた暫定解の印
@@ -16970,13 +16970,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// (`HighsMipSolverData::evaluateRootNode` の `presolve on`)。neos-873061 の根の LP は LP の前処理で行 9.3 万 → 数千に縮み、
     /// MIP の LP の 101 秒・43812 反復に対し LP の経路は 5.2 秒。LP の経路が最適を返さなければ `None` (従来どおり解く)。
     fn rootlp_presolve_solve(&mut self, root_kind: Option<usize>) -> Option<LpStatus> {
-        // 試作 `ENOMOTO_MIP_ROOTLP_CRASH=1` (既定では使わない、analysis/rootlp_20261224): 基底のない主の根の LP を、1 つの行にしか出ない列を
+        // `ENOMOTO_MIP_ROOTLP_CRASH` (既定は `t`、`=0` で切る。analysis/rootlp_20261224): 基底のない主の根の LP を、1 つの行にしか出ない列を
         // 入れた基底から始める ([`MipLp::crash_singletons`])。冷えた求解の道 (G5SEQ・尺度つきの写し・同時実行) はそのまま。値に `a` があれば
         // サブ MIP の根でも使う
-        if root_kind.is_some_and(|k| k == 3 || k == 4 || env_str!("ENOMOTO_MIP_ROOTLP_CRASH").is_some_and(|v| v.contains('a'))) && !self.lp.has_warm_basis() && env_str!("ENOMOTO_MIP_ROOTLP_CRASH").is_some_and(|v| v != "0") {
+        if root_kind.is_some_and(|k| k == 3 || k == 4 || crate::simplex::mip_lp::rootlp_crash().is_some_and(|v| v.contains('a'))) && !self.lp.has_warm_basis() && crate::simplex::mip_lp::rootlp_crash().is_some() {
             // 値 `t`: 根の LP の手間のうち当てはまる行の割合の分 (作り直しで見込める減り) が、ここまでの LP 以外の手間 (前処理など) に着いても
             // 終わらないときだけ使う。軽い根の LP の道筋は変えない
-            let v = env_str!("ENOMOTO_MIP_ROOTLP_CRASH").unwrap_or("");
+            let v = crate::simplex::mip_lp::rootlp_crash().unwrap_or("");
             // 値 `f` (検査用) を足すと、始めてすぐ (1e5 手間 ≒ 0.1 ミリ秒) で切り替える
             // LP 以外の手間は主のスレッドの分だけなので、前処理の途中の FJ・Local-MIP を別のスレッドが回す 4 スレッドでは 1 スレッドの 1/10 になり、
             // 軽い根の LP でも着いていた (neos17・mc11 など P58 の 5 問)。LP 1 回の上限と同じ割合 (`ENOMOTO_T_MIP_INC_LP_TIME_FRAC` × 時間の上限、
