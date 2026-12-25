@@ -919,7 +919,8 @@ enum BranchAction {
 
 /// 試作 `ENOMOTO_MIP_POLISH_ROOT` (既定では使わない、analysis/polishroot_20261224): 受け取る場の研磨 ([`super::needs_polish`]) の LP を、温めた単体法の前に
 /// LP の前処理つきで解いてみる ([`super::polish_presolved_ext`]。整数を固定すると行の多くが 1 列の境界になる問題で LP が大きく縮む)。
-/// neos-873061 で根の LP の前の研磨 2 本が 278 秒かかり、根の LP が時間切れになっていた。`p` = 主の根の LP が解ける前だけ、`a` = いつも、
+/// neos-873061 で根の LP の前の研磨 2 本が 278 秒かかり、根の LP が時間切れになっていた。`p` = 主の根の LP が解ける前だけ (いつも解く `a` は
+/// P58 で得がなく、解けた数が減ったので消した。README の 12・13 節)、
 /// `e` = 破れが丸めの差だけの解は研磨しない ([`super::clamp_roundoff`])
 pub(super) fn polish_root(c: char) -> bool {
     env_str!("ENOMOTO_MIP_POLISH_ROOT").is_some_and(|v| v.contains(c))
@@ -13362,9 +13363,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             super::NEED_POLISH[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         }
                         // 試作 `ENOMOTO_MIP_POLISH_ROOT` ([`polish_root`]): まず前処理つきで解く (最後の研磨の既定と同じ道)。前処理の後の LP が研磨の LP より
-                        // 小さくならなければ解かずに戻り、下の温めた単体法で解く。`p` は主の根の LP が解ける前だけ、`a` はいつも
+                        // 小さくならなければ解かずに戻り、下の温めた単体法で解く。`p` は主の根の LP が解ける前だけ
                         let pre_root = !self.root_lp_done && !self.params.submip && self.snap.is_none();
-                        let presolved = if need && !diag_u && (polish_root('a') || (pre_root && polish_root('p'))) {
+                        let presolved = if need && !diag_u && pre_root && polish_root('p') {
                             let t = Instant::now();
                             let r = super::polish_presolved_ext(&self.p, &mut x, z, self.deadline, true);
                             if self.params.verbose {
