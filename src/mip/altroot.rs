@@ -4,11 +4,12 @@
 //! - 番の長さ: 木に入った後 (前に戻った後) の木の手間が 2^k × Rc に届いたら戻る。k は戻った回数、Rc はこの求解の根のカットのループの手間
 //!   ([`crate::ticks::total`])。根の番の上限も同じ 2^k × Rc で、LP の反復に直して (根のループの反復 × 2^k) `cut_cont` に渡す。停滞の窓と伸びの下限は
 //!   裏のカットの続きと同じ値 ([`super::BgDeterm`])。新しい決め打ちの値は置かない。根のループが LP を 1 回も解いていなければ戻らない。
+//! - 戻っても全体の下界が上がらなければ、その木では以後戻らない (analysis/alternate_20261225 の 7.5 節: 失う伸びは 1〜2%)。
 //! - 文字 (`1` はどれも付けない形):
-//!   - `e`: 根の番の (LP の値の伸び ÷ 手間) が、直前の木の番の (全体の下界の伸び ÷ 手間) 以下なら、以後は戻らない。
 //!   - `x`: 確かめ用。番を待たずに、待ち行列から取り出すたびに戻る (fuzz 用)。
 //! - 根の LP の値は、列の境界が大域の境界より狭くない (緩和になっている) ことを全部の列で照合してから、下界に使う。合わなければ根のループを回さず、
-//!   以後も戻らない。根のループは解けた LP の値を `root_cut_lb` に入れ、これは終わりの下界の報告にも使われるので、照合はループの前にもする。
+//!   以後も戻らない。根のループは解けた LP の値を `root_lb`・`root_cut_lb` に入れ、これは終わりの下界の報告にも使われるので、ループの後で前の値に戻す
+//!   (照合を通った値は床 `alt_floor` にだけ入れる。ループの途中で時間切れになると照合できず、その番の伸びは捨てる)。
 //! - 支配のカット (`ROWSYMH` の `g`)・局所カット・道筋の行が LP にある間は戻らない (そこから作ったカットがプールに入ると、再スタートやサブ MIP に漏れる)。
 
 use super::{rowscope_on, Solver};
@@ -30,11 +31,6 @@ pub(super) fn on() -> bool {
 
 fn has(c: char) -> bool {
     letters().contains(c)
-}
-
-/// 根の番の損得 (`e`): 根の (伸び, 手間) が木の (伸び, 手間) に見合わないか。根が伸びなければ、木が伸びていなくても見合わない
-fn not_worth(root: (f64, f64), tree: (f64, f64)) -> bool {
-    root.0 * tree.1 <= tree.0 * root.1
 }
 
 /// 次に戻るまでの木の手間と根の番の上限の倍率 2^k
@@ -211,7 +207,10 @@ impl<L: MipLp> Solver<'_, L> {
         let (win, eps) = super::BgDeterm::stall_window();
         let budget = if has('x') { self.alt_rc.1 as f64 } else { turn_mult(k) * self.alt_rc.1 as f64 };
         self.sep.cut_cont = Some((budget as u64, win, eps));
+        let lb_keep = (self.root_lb, self.root_cut_lb);
         let ok = self.root_cut_loop(self.alt_rc.2);
+        // ループの途中の LP の値は照合を通っていないので、終わりの下界の報告に残さない
+        (self.root_lb, self.root_cut_lb) = lb_keep;
         self.sep.cut_cont = None;
         (self.cur_lb, self.params.restarts, self.early_restart, self.rr2_m_left, self.rr2_m_off) = keep;
         let id1 = self.next_cut_id;
@@ -271,8 +270,9 @@ impl<L: MipLp> Solver<'_, L> {
         if self.root_gap_closed_at(self.alt_floor) {
             return AltStep::Closed(self.alt_floor);
         }
-        if has('e') && glb0.is_finite() && glb1.is_finite() && not_worth(((z2 - z0).max(0.0), root_w), ((glb1 - glb0).max(0.0), tree_w)) {
-            self.altroot_stop("the root turn gained less per work than the tree turn");
+        // 全体の下界が上がらなかったら、この木では以後戻らない (丸めの幅は上の被約費用の一覧と同じ)。`x` は戻り続ける
+        if !has('x') && glb1.is_finite() && self.global_lower_bound() <= glb1 + 1e-9 * glb1.abs().max(1.0) {
+            self.altroot_stop("the turn did not raise the global lower bound");
         }
         AltStep::Tree
     }
@@ -280,19 +280,7 @@ impl<L: MipLp> Solver<'_, L> {
 
 #[cfg(test)]
 mod tests {
-    use super::{not_worth, turn_mult};
-
-    #[test]
-    fn worth_compares_gain_per_work() {
-        // 根 2 / 手間 1 > 木 1 / 手間 1
-        assert!(!not_worth((2.0, 1.0), (1.0, 1.0)));
-        // 伸びが同じでも手間が倍なら見合わない
-        assert!(not_worth((1.0, 2.0), (1.0, 1.0)));
-        // 根が伸びなければ、木が伸びていなくても見合わない
-        assert!(not_worth((0.0, 1.0), (0.0, 1.0)));
-        // 木が伸びず根が伸びたら見合う
-        assert!(!not_worth((1e-9, 1e12), (0.0, 1.0)));
-    }
+    use super::turn_mult;
 
     #[test]
     fn turns_double() {
