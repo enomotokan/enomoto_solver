@@ -26,3 +26,18 @@ for how in ("obj", .2, .1, .05, .02, .01):
             if den > 1e-3 * (a[-1][0] - a[0][0]): Q[p].append((a[i][0] - a[base][0]) / den)
         M = {p: mean(q) for p, q in Q.items()}; A = [x for q in Q.values() for x in q]
         print(f"| {how if how == 'obj' else f'rise({how})'} | {lim} | {mean(A):.0%} ({len(A)}) | {mean(M.values()):.0%} | {sum(m >= .5 for m in M.values())} / {len(M)} | {ex / full:.0%} | {'・'.join(p for p, m in M.items() if m < .5)} |")
+# 値の要らない形 (HEAD5): 最後に上がった時までの手間と同じだけ、上がらない手間が続いたら止める。上がりは許容 tol × max(1, 始めからの伸び) を越えたときだけ数える
+print("\n| 上がりの許容 | 伸びの残り: 対の平均 | 問題ごとの平均の平均 | 半分以上残る問題 | 延長の手間 | 残らない問題 |\n|---|---|---|---|---|---|")
+for name, tol in (("1e-6 (LP の許容)", 1e-6), ("1e-9", 1e-9), ("1e-4", 1e-4)):
+    Q, ex, full = defaultdict(list), 0, 0
+    for p, a in runs:
+        base = next((i for i, x in enumerate(a) if x[1] > .1 * TL), None)
+        if base is None: continue
+        best, last = a[0][0], a[0][1]
+        for i, x in enumerate(a):
+            if x[0] - best > tol * max(1, x[0] - a[0][0]): best, last = x[0], x[1]
+            if i >= base and (x[1] - last >= last or x[1] > .5 * TL or x[3] > .9 * TL): break
+        ex += a[i][1] - a[base][1]; full += a[-1][1] - a[base][1]; den = a[-1][0] - a[base][0]
+        if den > 1e-3 * (a[-1][0] - a[0][0]): Q[p].append((a[i][0] - a[base][0]) / den)
+    M = {p: mean(q) for p, q in Q.items()}; A = [x for q in Q.values() for x in q]
+    print(f"| {name} | {mean(A):.0%} ({len(A)}) | {mean(M.values()):.0%} | {sum(m >= .5 for m in M.values())} / {len(M)} | {ex / full:.0%} | {'・'.join(p for p, m in M.items() if m < .5)} |")
