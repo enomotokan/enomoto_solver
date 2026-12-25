@@ -11655,6 +11655,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// `Infeasible` (信用する)。実行可能 (最適) なら、その基底を `self.lp` に移して解き直した状態を返す (それでも実行不能なら `Error`
     /// = 結論なし)。それ以外 (時間・反復の上限など) は `Error`。温め始動・全論理変数基底の双対単体法が実行不能と判定した LP でも、
     /// 一から作った LP は実行可能と出ることがある (analysis/wrong_widden_20261117 の 2 節)
+    ///
+    /// 「実行不能」を確かめる慎重な解き直し ([`super::domain::Careful`]) で係数の範囲が広い問題なら、一から作った LP の証明も際どいときは
+    /// 信用せず `Error` にする ([`leaf_farkas_marginal`] と同じ考え): 解が 1 点しかない LP では、カットの右辺の 1e-7 のずれだけで空になる
+    /// (scripts/lp_fuzz_wide.py の MIP の種 7900 (WIDE_EQ=all)、analysis/widecoef_20261224 の 30 節)。`ENOMOTO_T_MIP_NODEINF`: 0 で
+    /// 確かめない (以前の動き)、1 (既定) で慎重な解き直しの間だけ、2 で常に
     fn lpinf_fresh_check(&mut self, lim: &SolveLimits) -> LpStatus {
         lpinf_count(0);
         let n = self.p.n;
@@ -11667,6 +11672,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let st = fresh.solve(&SolveLimits { iteration_limit: lim.iteration_limit, deadline: lim.deadline, ..Default::default() });
         self.node_iters += fresh.total_iterations() - it0;
         match st {
+            LpStatus::Infeasible
+                if super::domain::careful(tunable!("ENOMOTO_T_MIP_NODEINF", 1usize, usize)) && super::domain::wide_range(self.p) && lp_farkas_marginal(&fresh, n) =>
+            {
+                lpinf_count(1);
+                LpStatus::Error
+            }
             LpStatus::Infeasible => LpStatus::Infeasible,
             LpStatus::Optimal => {
                 lpinf_count(4);
@@ -35337,6 +35348,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 swaps: Vec::new(),
                 local: false,
                 static_pp: o.static_pp,
+                hidden: o.hidden.clone(),
             };
             let ok = super::symmetry::orbitopal_fixing(&sub, &self.dom.lo, &self.dom.up).is_some_and(|f| f.iter().any(|&(k, w)| k == j && w == v));
             if ok {
@@ -35463,6 +35475,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             }
                         }
                     }
+                    // 再スタートの前処理が併合した列 (動く列との和になった列) での分枝も、1 行の値だけの分枝でないので同じ扱い
+                    let merged: Vec<usize> = o.merged_cols(|j| inside.contains(&j) || set.contains(&j)).collect();
+                    set.extend(merged);
                     set
                 })
                 .collect();
@@ -35542,6 +35557,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 return true;
             }
             self.orbitope_fixings += fixes.len() as u64;
+            self.dbg_orbitope_fixes(&subs, &fixes, changes, it);
             for (j, l, u, idx) in fixes {
                 match idx {
                     Some(i) => self.dom.set_cut_tag(i),
@@ -35563,6 +35579,27 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         true
+    }
+
+    /// 診断 (`ENOMOTO_MIP_DEBUG_SOL`): 定義域がデバッグ解を含むのに、オービトープの固定がそれを外すとき、オービトープの行の並び (行の先頭の列)・
+    /// 列の並び (1 行目)・デバッグ解の列ごとの最初の 1 の行を表示する (1 スレッドで 3 回まで)
+    fn dbg_orbitope_fixes(&self, subs: &[super::symmetry::Orbitope], fixes: &[(usize, f64, f64, Option<usize>)], changes: &[BoundChange], it: usize) {
+        if !self.dbg_on || self.params.submip || !self.dbg_contains() {
+            return;
+        }
+        thread_local!(static N: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
+        DEBUG_SOL.with(|d| {
+            let Some(x) = d.borrow().clone() else { return };
+            let Some(&(j, l, u, _)) = fixes.iter().find(|f| x[f.0] < f.1 - 1e-6 || x[f.0] > f.2 + 1e-6) else { return };
+            if N.with(|n| n.replace(n.get() + 1)) >= 3 {
+                return;
+            }
+            eprintln!("MIP_DEBUG_SOL: orbitope fixing x{j} in [{l}, {u}] (iteration {it}) cuts off the debug solution (node {} thread {}, restarts {}, {} branches in the path)", self.nodes, self.pool_tid, self.params.restarts, changes.len());
+            for o in subs.iter().filter(|o| o.vars.iter().flatten().any(|&k| k == j)) {
+                let first: Vec<Option<usize>> = (0..o.vars[0].len()).map(|c| (0..o.vars.len()).find(|&i| x[o.vars[i][c]] > 0.5)).collect();
+                eprintln!("MIP_DEBUG_SOL:   orbitope {}x{} static_pp {} packing {}; rows (first column) {:?}; columns (first row) {:?}; first 1 of the debug solution by column {:?}", o.vars.len(), o.vars[0].len(), o.static_pp, o.packing, o.vars.iter().map(|l| l[0]).collect::<Vec<_>>(), o.vars[0], first);
+            }
+        });
     }
 
     /// `ENOMOTO_MIP_SB_OF` (試作、既定では使わない): 強分岐の下の子 (0-1 列 `j` を 0 にする側) で、本当の子の
@@ -36172,6 +36209,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 常に移すと (=1) 証明が大域的に弱くなる: 移した列は、他のノードでその列の境界が締まっても証明に効かない
         // (mas76 で 11 秒 -> 35 秒)
         let side_mode = proof_side_reduce_mode();
+        // 極小とみなす係数の基準。大域で固定された列は右辺に入るだけなので数えない (大きい双対値が閾値だけを上げ、境界が無限の側の
+        // 小さくない係数を捨てる。analysis/widecoef_20261224 29 節)
+        let dmax = if super::cuts::small_term_relax(32) { (0..p.n).filter(|&j| self.dom.global_lo[j] != self.dom.global_up[j]).fold(0.0f64, |m, j| m.max(d[j].abs())) } else { dmax };
         let konst_rows = konst;
         let dense_len = tunable!("ENOMOTO_T_MIP_PROOF_DENSITY", 0.5, f64).mul_add(p.n as f64, 20.0) as usize;
         let mut side = side_mode == 1;
