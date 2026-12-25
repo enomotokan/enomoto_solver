@@ -463,6 +463,12 @@ pub(crate) fn restart_cuts_subst() -> bool {
     env_str!("ENOMOTO_MIP_NO_RESTART_CUTS_SUBST").is_none()
 }
 
+/// `ENOMOTO_MIP_MERGEMAP` (既定で使う。`=0` で前の形): 平行列・双子の併合で残した列は、番号はそのままで値の意味が和に変わる。併合の前に作った
+/// カット ([`map_restart_row`])・前処理の LCG の節 ([`prelcg::note_merged`]) を写すとき、この変化を見て、写せないものを捨てる
+pub(crate) fn mergemap() -> bool {
+    env_def!("ENOMOTO_MIP_MERGEMAP", "1").is_some()
+}
+
 /// 再スタート前のカット `c x <= r` (前処理前の空間) を、前処理後の問題 `prob` の列だけのカットに写す。尺度 (`x = d x'`) を
 /// 掛けた後、後処理の手順をログの順に代入する (後処理は逆順に当てるので、前の手順の式に出てくる列は後の手順で決まる):
 /// 代入 (`Sub`) は線形の式で置き換え、平行列の併合は `x_kept + s x_var` の形 (消した列の係数が残した列の係数の `s` 倍) の
@@ -473,6 +479,8 @@ fn map_restart_cut_subst(c: &[(usize, f64)], r: f64, p: &MipProblem, prob: &MipP
 
 /// [`map_restart_cut_subst`] の中身。写すと項が残らない行も `Some` (空の行) で返す (試作 `ENOMOTO_MIP_MCFCARRY` は空になった節点の行を
 /// 「品種がその節点を通らない」として扱う)。写せない (代入できない列を含む・右辺が有限でない) ときだけ None
+///
+/// 2026-12-25 までは、残した列だけを含むカットをそのまま通していた (和の値に対するカットになり、正しい解を切りうる)
 fn map_restart_row(c: &[(usize, f64)], r: f64, p: &MipProblem, prob: &MipProblem, post: &[crate::presolve::PostsolveStep], d: &[f64]) -> Option<(Vec<(usize, f64)>, f64)> {
     use crate::presolve::PostsolveStep;
     let mut coef: crate::fixhash::HashMap<usize, f64> = crate::fixhash::HashMap::default();
@@ -495,10 +503,11 @@ fn map_restart_row(c: &[(usize, f64)], r: f64, p: &MipProblem, prob: &MipProblem
             }
             PostsolveStep::ParallelCol(s) => {
                 let av = coef.get(&s.var).copied().unwrap_or(0.0);
-                if av == 0.0 {
+                let ak = coef.get(&s.kept).copied().unwrap_or(0.0);
+                // 残した列だけを含むカットも、形が合わない (残した列の値は和 `x_kept + s x_var` に変わる) ので捨てる
+                if av == 0.0 && (ak == 0.0 || !mergemap()) {
                     continue;
                 }
-                let ak = coef.get(&s.kept).copied().unwrap_or(0.0);
                 if (av - s.s * ak).abs() > 1e-9 * (1.0 + av.abs()) {
                     return None;
                 }
@@ -4274,6 +4283,63 @@ mod drop_fixed_tests {
     use crate::presolve::rowerr;
 
     /// 再スタートで列を詰めても、桁落ちした行の誤差が詰めた番号で引ける (前の形では表の外になり 0)
+    /// 併合で残した列だけを含むカットは写さない (残した列の値が和になり、正しい解を切る)。両方が比 s で入っていれば写す
+    #[test]
+    fn restart_cut_with_only_the_kept_parallel_column_is_dropped() {
+        use crate::presolve::{parallelcols::Substitution, PostsolveStep};
+        let mk = |up: Vec<f64>| MipProblem::from_rows(vec![0.0; 3], up, vec![0.0; 3], 0.0, 1.0, vec![false, false, true], vec![], vec![], vec![]);
+        let (p, q) = (mk(vec![2.0, 5.0, 1.0]), mk(vec![7.0, 0.0, 1.0]));
+        let post = [PostsolveStep::ParallelCol(Substitution { var: 1, kept: 0, s: 1.0, var_lb: 0.0, var_ub: 5.0, kept_lb: 0.0 })];
+        let map = |c: &[(usize, f64)], r: f64| map_restart_cut_subst(c, r, &p, &q, &post, &[1.0; 3]);
+        // x0 <= 2 x2 は正しいが、x0 が和 (最大 7) になった後の x0 <= 2 x2 は正しくない
+        assert_eq!(map(&[(0, 1.0), (2, -2.0)], 0.0), None);
+        assert_eq!(map(&[(1, 1.0), (2, -5.0)], 0.0), None);
+        assert_eq!(map(&[(0, 1.0), (1, 1.0), (2, -7.0)], 0.0), Some((vec![(0, 1.0), (2, -7.0)], 0.0)));
+        assert_eq!(map(&[(2, 1.0)], 1.0), Some((vec![(2, 1.0)], 1.0)));
+    }
+
+    /// 上の写しの端から端まで: 再スタートの後の求解に正しいカット x0 + y0 <= 3 (x0 <= 2) を LP の行として渡す。前処理が連続の平行列 x0・x1 を
+    /// 併合するので、そのまま写すと和 (最大 7) に掛かって最適解を切る (見つけ手が先に最適解を拾うと隠れるので、係数を変えて多数回す。
+    /// `ENOMOTO_MIP_MERGEMAP=0` では 60 問中 3 問が誤る)
+    #[test]
+    fn restart_cut_on_a_merged_column_keeps_the_optimum() {
+        let mut st = 7u64;
+        let mut rnd = |k: u64| -> f64 {
+            st = st.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((st >> 33) % k) as f64
+        };
+        const K: usize = 10;
+        let mut bad = Vec::new();
+        for t in 0..60 {
+            let (a, b, d, c): (Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>) = ((0..K).map(|_| 1.0 + rnd(20) / 10.0).collect(), (0..K).map(|_| 5.0 + rnd(60)).collect(), (0..K).map(|_| rnd(30) / 10.0 - 1.0).collect(), (0..K).map(|_| rnd(12) / 10.0).collect());
+            let cap = (b.iter().sum::<f64>() * 0.5).floor();
+            let row = |s: f64, y: &[f64], g: f64| -> Vec<(usize, f64)> { [(0, s), (1, s)].into_iter().chain((0..K).map(|k| (k + 2, g * y[k]))).filter(|t| t.1 != 0.0).collect() };
+            let mut cost = vec![-1.0, -1.0];
+            cost.extend(&c);
+            let (mut up, mut int) = (vec![2.0, 5.0], vec![false, false]);
+            up.extend([1.0; K]);
+            int.extend([true; K]);
+            let p = MipProblem::from_rows(vec![0.0; K + 2], up, cost, 0.0, 1.0, int, vec![row(1.0, &a, -1.0), row(0.0, &b, 1.0), row(1.0, &d, 1.0)], vec![f64::NEG_INFINITY; 3], vec![0.0, cap, 8.0]);
+            let mut best = f64::INFINITY;
+            for m in 0..1usize << K {
+                let dot = |v: &[f64]| -> f64 { (0..K).filter(|&k| m >> k & 1 == 1).map(|k| v[k]).sum() };
+                let z = dot(&a).min(7.0).min(8.0 - dot(&d));
+                if dot(&b) <= cap && z >= 0.0 {
+                    best = best.min(dot(&c) - z);
+                }
+            }
+            RESTART_CUTS.with(|s| *s.borrow_mut() = Some(vec![(vec![(0, 1.0), (2, 1.0)], 3.0)]));
+            RESTART_CUTS_READD.with(|f| f.set(true));
+            let r = solve_problem(&p, MipParams { restarts: 1, rel_gap: 1e-9, ..Default::default() }, true);
+            if (r.objective.unwrap_or(f64::INFINITY) - best).abs() > 1e-6 {
+                bad.push((t, r.objective, best));
+            }
+        }
+        RESTART_CUTS.with(|s| *s.borrow_mut() = None);
+        RESTART_CUTS_READD.with(|f| f.set(false));
+        assert!(bad.is_empty(), "{} {:?}", bad.len(), bad.first());
+    }
+
     #[test]
     fn restart_drop_fixed_carries_row_errors() {
         let inf = f64::INFINITY;
@@ -5309,8 +5375,10 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         // 代入で写さないとき (`ENOMOTO_MIP_NO_RESTART_CUTS_SUBST`)
         // 前処理で新たに固定された列を含むカットは捨てる。(試作だった `ENOMOTO_MIP_RESTART_CUTS_FIXED` (後処理が値を書き換えない固定列を
         // 含むカットは残す) は、代入で写す方がその範囲を全部含む (p200x1188c で 43/65 本 対 全部) ので消した)
-        (Some(Presolved::Reduced { prob, scaling, .. }), Some(cuts)) if prob.n == p.n && hnf_subst_map.is_empty() => {
-            let keep_col = |j: usize| p.col_lo[j] == p.col_up[j] || prob.col_lo[j] < prob.col_up[j];
+        (Some(Presolved::Reduced { prob, scaling, postsolve }), Some(cuts)) if prob.n == p.n && hnf_subst_map.is_empty() => {
+            // 併合で残した列は値の意味が変わるので、含むカットは捨てる
+            let merged: crate::fixhash::HashSet<usize> = if mergemap() { crate::presolve::merged_kept(postsolve).into_iter().collect() } else { Default::default() };
+            let keep_col = |j: usize| (p.col_lo[j] == p.col_up[j] || prob.col_lo[j] < prob.col_up[j]) && !merged.contains(&j);
             let mapped: Vec<(Vec<(usize, f64)>, f64)> = cuts
                 .into_iter()
                 .filter(|(c, _)| c.iter().all(|&(j, _)| j < p.n && keep_col(j)))
@@ -5320,6 +5388,20 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         }
         (None, Some(cuts)) => RESTART_CUTS.with(|s| *s.borrow_mut() = Some(cuts)),
         _ => {}
+    }
+    // `ENOMOTO_MIP_ORBHIDE` (既定で使う。`=0` で前の形): 再スタートの前処理が代入・併合などで消した列を、持ち越したオービトープに記す
+    // ([`symmetry::hide_eliminated`])。消した列の境界は仮の値で、そのまま読むと正しい解を切る (analysis/packalns_20261225 の bp59)
+    if params.restarts > 0 && (!params.submip || subb::sub_tables()) && env_def!("ENOMOTO_MIP_ORBHIDE", "1").is_some() {
+        if let (Some(Presolved::Reduced { prob, scaling, postsolve }), Some(orbs)) = (&presolved, ORBITOPES.with(|t| t.borrow().clone())) {
+            if prob.n == p.n {
+                if let Some((o, hit)) = symmetry::hide_eliminated(&orbs, p, postsolve, &scaling.d) {
+                    if params.verbose {
+                        eprintln!("MIP: symmetry: ORBHIDE: {hit} columns of the orbitopes eliminated by the presolve after the restart");
+                    }
+                    ORBITOPES.with(|t| *t.borrow_mut() = Some(std::rc::Rc::new(o)));
+                }
+            }
+        }
     }
     // 試作 `ENOMOTO_MIP_LCG1` の `k`: 再スタートで持ち越すリテラルの衝突を前処理の後の列へ写す。前処理は列の番号を保ち、尺度 d を掛ける
     // (x = d x') ので、前処理の後も自由な列の文字は値を d で割る (d <= 0、整数列で d != 1 なら捨てる)。前処理の前から固定されていた列の
@@ -5413,7 +5495,8 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             solver::MipResult { status: MipStatus::Infeasible, x: None, objective: None, best_bound: f64::INFINITY, nodes: 0, lp_iterations: 0 }
         }
         Some(Presolved::Reduced { mut prob, mut postsolve, scaling }) => {
-            if sumcut::lossless() {
+            // (子の中のサブ MIP の前処理は別の問題なので受け取らない)
+            if sumcut::lossless() && !params.submip && heuristics::SUBMIP_DEPTH.with(|d| d.get()) == 0 {
                 sumcut::child_scale(&scaling.d);
             }
             // [`premarg`] の `p`: 外側の最初の求解 (成分に分けた子でもない) の前処理の記録だけを FJ のスレッドに渡す ([`premarg_handoff`])
@@ -7147,6 +7230,10 @@ fn merge_twin_classes(mut prob: MipProblem, classes: &[Vec<usize>], postsolve: &
     let mut removed = vec![false; col_lo.len()];
     let mut touched = vec![false; col_lo.len()];
     let mut moves: Vec<(usize, usize)> = Vec::new();
+    // 前処理の LCG の節: 0-1 列どうしの双子は、入れ替えても同じ節が成り立つので、和の列の節としても正しい (和 >= 1 ならどれかが 1、和 <= 0 なら
+    // どれも 0)。ほかの列は正しくない (x >= 2 を含む節は、和 1 + 1 を禁じない)
+    let changed: Vec<usize> = classes.iter().map(|c| c[0]).filter(|&j| !(is_int[j] && col_lo[j] >= 0.0 && col_up[j] <= 1.0)).collect();
+    prelcg::note_merged(col_lo.len(), &changed);
     for c in classes {
         let kept = c[0];
         touched[kept] = true;
@@ -7772,7 +7859,7 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
                 if c.iter().any(|&j| moved[j]) {
                     keep.push(c);
                 } else if prob.is_int[c[0]] {
-                    twin_orbs.push(symmetry::Orbitope { vars: vec![c.clone()], packing: false, row_packing: vec![false], swaps: Vec::new(), local: true, static_pp: false });
+                    twin_orbs.push(symmetry::Orbitope { vars: vec![c.clone()], packing: false, row_packing: vec![false], swaps: Vec::new(), local: true, static_pp: false, hidden: Default::default() });
                 }
             } else if !c.iter().any(|&j| moved[j]) && mergeable(&c) {
                 merge.push(c);
@@ -9782,6 +9869,9 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
     if overrun::past_limit() {
         overrun::guard();
         return None;
+    }
+    if !submip {
+        prelcg::note_merged(n, &crate::presolve::merged_kept(&pre.postsolve_log));
     }
     let mut rows: Vec<Vec<(usize, f64)>> = Vec::new();
     let mut row_lo = Vec::new();
