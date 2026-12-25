@@ -1,0 +1,87 @@
+両方解けた 49 道筋が違う []
+片方・両方とも解けない [('assign1-5-8', ('time_limit', 318862, 212.00000000000003), ('time_limit', 308486, 212.00000000000003)), ('blp-ar98', ('time_limit', 9629, 6290.762759999999), ('time_limit', 9899, 6290.762759999999)), ('bppc4-08', ('time_limit', 83332, 54.0), ('time_limit', 82420, 54.0)), ('cvs16r128-89', ('time_limit', 5147, -96.0), ('time_limit', 4949, -96.0)), ('gen-ip002', ('time_limit', 1122835, -4774.6474389), ('time_limit', 1078098, -4774.6474389)), ('gen-ip054', ('time_limit', 1154317, 6849.146852632), ('time_limit', 1155298, 6849.146852632)), ('mas74', ('time_limit', 883250, 11801.185729000006), ('time_limit', 869270, 11801.185729000006)), ('ran14x18-disj-8', ('time_limit', 48324, 3736.0000001290205), ('time_limit', 45761, 3736.0000001290205)), ('supportcase26', ('time_limit', 136990, 1745.1241823460612), ('time_limit', 148874, 1745.1241823460612))]
+秒の比 (秒+1、並列の目安) 1.023
+    Finished `release` profile [optimized] target(s) in 5m 23s
+== fuzz 1 150 pkda
+
+mip_fuzz_bigbound rc=0 bad 0 of 300 
+mip_fuzz_bigm rc=0 bad 0 of 150 
+mip_fuzz_binpack rc=0 bad 0 of 150 
+mip_fuzz_clique rc=0 bad 0 of 150 
+mip_fuzz_components rc=0 bad 0 of 150 
+mip_fuzz_fixed_charge rc=0 bad 0 of 150 
+mip_fuzz_genlazy rc=0 bad 0 of 150 
+mip_fuzz_implint rc=0 bad 0 of 150 
+mip_fuzz_mcf rc=0 bad 0 of 150 
+mip_fuzz_objclq rc=0 bad 0 of 150 
+mip_fuzz_pairrow rc=0 bad 0 of 150 
+mip_fuzz_sym_infeas rc=0 bad 0 of 150 
+mip_fuzz_symeq rc=0 bad 0 of 150 
+mip_fuzz_symmetric rc=0 bad 0 of 150 
+mip_fuzz_timelimit rc=0 bad 0 of 150 
+mip_fuzz_vs_highs rc=0 bad 0 of 150
+== fuzz 4 60 pkda
+
+mip_fuzz_bigbound rc=0 bad 0 of 120 
+mip_fuzz_bigm rc=0 bad 0 of 60 
+mip_fuzz_binpack rc=0 bad 0 of 60 
+mip_fuzz_clique rc=0 bad 0 of 60 
+mip_fuzz_components rc=0 bad 0 of 60 
+mip_fuzz_fixed_charge rc=0 bad 0 of 60 
+mip_fuzz_genlazy rc=0 bad 0 of 60 
+mip_fuzz_implint rc=0 bad 0 of 60 
+mip_fuzz_mcf rc=0 bad 0 of 60 
+mip_fuzz_objclq rc=0 bad 0 of 60 
+mip_fuzz_pairrow rc=0 bad 0 of 60 
+mip_fuzz_sym_infeas rc=0 bad 0 of 60 
+mip_fuzz_symeq rc=0 bad 0 of 60 
+mip_fuzz_symmetric rc=0 bad 0 of 60 
+mip_fuzz_timelimit rc=0 bad 0 of 60 
+mip_fuzz_vs_highs rc=0 bad 0 of 60
+== fuzz 1 151 pkae2
+
+mip_fuzz_bigbound rc=0 bad 0 of 302 
+mip_fuzz_bigm rc=0 bad 0 of 151 
+mip_fuzz_binpack rc=0 bad 0 of 151 
+mip_fuzz_clique rc=0 bad 0 of 151 
+mip_fuzz_components rc=0 bad 0 of 151 
+mip_fuzz_fixed_charge rc=0 bad 0 of 151 
+mip_fuzz_genlazy rc=0 bad 0 of 151 
+mip_fuzz_implint rc=0 bad 0 of 151 
+mip_fuzz_mcf rc=0 bad 0 of 151 
+mip_fuzz_objclq rc=0 bad 0 of 151 
+mip_fuzz_pairrow rc=0 bad 0 of 151 
+mip_fuzz_sym_infeas rc=0 bad 0 of 151 
+mip_fuzz_symeq rc=0 bad 0 of 151 
+mip_fuzz_symmetric rc=0 bad 0 of 151 
+mip_fuzz_timelimit rc=0 bad 0 of 151 
+mip_fuzz_vs_highs rc=0 bad 0 of 151
+== fuzz 4 61 pkae2
+
+mip_fuzz_bigbound rc=0 bad 0 of 122 
+mip_fuzz_bigm rc=0 bad 0 of 61 
+mip_fuzz_binpack rc=0 bad 0 of 61 
+mip_fuzz_clique rc=0 bad 0 of 61 
+mip_fuzz_components rc=0 bad 0 of 61 
+mip_fuzz_fixed_charge rc=0 bad 0 of 61 
+mip_fuzz_genlazy rc=0 bad 0 of 61 
+mip_fuzz_implint rc=0 bad 0 of 61 
+mip_fuzz_mcf rc=0 bad 0 of 61 
+mip_fuzz_objclq rc=0 bad 0 of 61 
+mip_fuzz_pairrow rc=0 bad 0 of 61 
+mip_fuzz_sym_infeas rc=0 bad 0 of 61 
+mip_fuzz_symeq rc=0 bad 0 of 61 
+mip_fuzz_symmetric rc=0 bad 0 of 61 
+mip_fuzz_timelimit rc=0 bad 0 of 61 
+mip_fuzz_vs_highs rc=0 bad 0 of 61
+bad 0 of 300 {'infeasible': 85, 'optimal': 215} ref_bad 0 time 5.1
+bad 0 of 300 {'optimal': 210, 'infeasible': 90} ref_bad 0 time 5.7
+bad 0 of 300 {'infeasible': 85, 'optimal': 215} ref_bad 0 time 4.6
+bad 0 of 300 {'optimal': 210, 'infeasible': 90} ref_bad 0 time 4.4
+== check_default
+mik-250-20-75-4: optimal ノード 4893 目的値 -52300.99999999998 (5.1 秒) / 基準 optimal 4893 -52300.99999999998 → 一致
+markshare_4_0: optimal ノード 2815 目的値 1.0000000000000153 (0.0 秒) / 基準 optimal 2815 1.0000000000000153 → 一致
+全部一致 (既定の道筋は基準と同じ)
+終わり
+
+[exited with code 0]
