@@ -3324,13 +3324,18 @@ impl TwoStageLp {
                         sid::set_tl_flags(flags);
                         let _sbg = SafebdScope::enter(sbk.clone());
                         let ts = std::time::Instant::now();
-                        let (st, ks) = pool_c.install(|| crate::cancel::with_iter_race(ir2.clone(), 1, || crate::cancel::with_token(Some(pstop), || ih.run(|| sc.solve_inner(&lim)))));
+                        let ((st, _), ks) = pool_c.install(|| {
+                            let run = || {
+                                let st = crate::cancel::with_token(Some(pstop), || ih.run(|| sc.solve_inner(&lim)));
+                                (st, sc.basis.is_some())
+                            };
+                            crate::cancel::with_iter_race(ir2.clone(), 1, run, |&(st, b)| st == LpStatus::Optimal && b)
+                        });
                         if debug {
                             eprintln!("MIP root race: scaled copy ended {st:?} ({} iters, iteration work {ks}, {:.3}s, stopped {})", sc.iters, ts.elapsed().as_secs_f64(), ir2.stopped[1].load(Ordering::Acquire));
                         }
                         let r = match (st, sc.basis.take()) {
                             (LpStatus::Optimal, Some(b)) if !ir2.stopped[1].load(Ordering::Acquire) => {
-                                ir2.done[1].store(ks, Ordering::Release);
                                 cancel.store(true, Ordering::SeqCst);
                                 Some((RootWon::Scaled(b, (0..sc.n).map(|j| sc.x[j] * cs[j]).collect(), sc.iters), ks))
                             }
@@ -3406,9 +3411,8 @@ impl TwoStageLp {
             } else if td {
                 crate::cancel::with_bound(Some(bound), || ihs.clone().run(|| self.solve_once(&td_lim)))
             } else if let Some(ir) = ir0.as_ref() {
-                let (st, ju) = crate::cancel::with_iter_race(ir.clone(), 0, || crate::cancel::with_token(Some(pair_stop.clone()), || crate::cancel::with_bound(Some(bound), || ihs.clone().run(|| self.solve_once(lim)))));
+                let (st, _) = crate::cancel::with_iter_race(ir.clone(), 0, || crate::cancel::with_token(Some(pair_stop.clone()), || crate::cancel::with_bound(Some(bound), || ihs.clone().run(|| self.solve_once(lim)))), |st| st.concluded());
                 if matches!(st, LpStatus::Optimal | LpStatus::Infeasible | LpStatus::Unbounded | LpStatus::ObjectiveBound) && !ir.stopped[0].load(Ordering::Acquire) {
-                    ir.done[0].store(ju, Ordering::Release);
                     cancel.store(true, Ordering::SeqCst);
                 }
                 st
@@ -3769,14 +3773,17 @@ impl TwoStageLp {
                         sc.start_basis = start;
                         sc.start_after = start_after;
                         drop((lo, up, cost, rows, row_lo, row_up));
-                        let (st, ks) = crate::cancel::with_iter_race(ir2.clone(), 1, || ih.run(|| sc.solve_inner(&lim2)));
+                        let run_sc = || {
+                            let st = ih.run(|| sc.solve_inner(&lim2));
+                            (st, sc.basis.is_some())
+                        };
+                        let ((st, _), ks) = crate::cancel::with_iter_race(ir2.clone(), 1, run_sc, |&(st, b)| st == LpStatus::Optimal && b);
                         crate::cancel::leave_work_race();
                         if env_str!("ENOMOTO_DEBUG_RACE").is_some() {
                             eprintln!("MIP G5SEQ scale: the scaled copy ended {st:?} after {} iters (stopped {})", sc.iters, ir2.stopped[1].load(Ordering::Acquire));
                         }
                         let r = match (st, sc.basis.take()) {
                             (LpStatus::Optimal, Some(b)) if !ir2.stopped[1].load(Ordering::Acquire) => {
-                                ir2.done[1].store(ks, Ordering::Release);
                                 Some((b, (0..sc.n).map(|j| sc.x[j] * cs[j]).collect(), sc.iters, ks))
                             }
                             _ => None,
@@ -3801,13 +3808,10 @@ impl TwoStageLp {
             ir.skip_side0();
             (LpStatus::Error, 0)
         } else {
-            crate::cancel::with_iter_race(ir.clone(), 0, || self.solve_once(lim))
+            crate::cancel::with_iter_race(ir.clone(), 0, || self.solve_once(lim), |st| st.concluded())
         };
         let stopped0 = ir.stopped[0].load(Ordering::Acquire);
         let concl = matches!(st, LpStatus::Optimal | LpStatus::Infeasible | LpStatus::Unbounded | LpStatus::ObjectiveBound) && !stopped0;
-        if concl {
-            ir.done[0].store(ju0, Ordering::Release);
-        }
         let ju = if concl { ju0 } else { u64::MAX };
         let (got, tk, st_s) = rx.recv().unwrap_or((None, [0; crate::ticks::NK], LpStatus::Error));
         // 写しの手間をこのスレッドに数える (1 スレッドの手間の予算のため)
