@@ -1,0 +1,2 @@
+# 手元の MPS で詰め込みの形の検出だけを回す (前処理まで)。bash det.sh > det.txt
+cd /tmp; ls /home/user/enomoto_solver/.miplib_cache/*.mps | xargs -P 4 -I{} sh -c 'r=$(ENOMOTO_MIP_BINPACK_DETECT_ONLY=1 ENOMOTO_MIP_LOG=1 OPENBLAS_NUM_THREADS=1 ENOMOTO_MIP_THREADS=1 PYTHONPATH=/home/user/enomoto_solver/python timeout 200 python3 /home/user/enomoto_solver/scripts/run_miplib_benchmark.py --worker-ours {} --time-limit 150 --threads 1 2>&1 | grep -m1 BINPACK_DETECT); echo "$(basename {} .mps) ${r:-行なし}"'
