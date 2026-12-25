@@ -212,8 +212,8 @@ pub(crate) fn split(prob: &mut MipProblem, verbose: bool) -> usize {
         }
     }
     if k > 0 && dropped == 0 {
-        prob.cols = Vec::new();
-        prob.cols = MipProblem::columns_of(prob.n, &prob.rows);
+        prob.cols = Default::default();
+        prob.cols = MipProblem::columns_of(prob.n, &prob.rows).into();
         prob.nnz = prob.rows.iter().map(|r| r.len()).sum();
     }
     if verbose {
