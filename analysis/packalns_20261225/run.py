@@ -4,7 +4,7 @@ jobs.json は [[問題, 種, 時間の上限, スレッド, 札, {環境変数}]
 import json, os, re, subprocess, sys, threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-D = Path(__file__).resolve().parent; REPO = D.parents[1]; PKG = os.environ.get("PKG", "/home/user/pkg_pack"); OUT = Path(sys.argv[2]); lock = threading.Lock()
+D = Path(__file__).resolve().parent; REPO = D.parents[1]; PKG = os.environ.get("PKG", "/home/user/pkg_pack2"); OUT = Path(sys.argv[2]); lock = threading.Lock()
 key = lambda r: (r["tag"], r["problem"], r["seed"], r["nt"])
 done = {key(r) for r in map(json.loads, open(OUT))} if OUT.exists() else set()
 env0 = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}; env0.update(OPENBLAS_NUM_THREADS="1", PYTHONPATH=PKG)

@@ -44,7 +44,8 @@ pub(crate) fn root_on() -> bool {
 /// 試作 `ENOMOTO_MIP_PACKALNS` (既定は切、`1` で入。analysis/packalns_20261225、2026-12-25 に利用者の了解で試作): 詰め込みの形が見つかった
 /// 外側の求解でだけ、ALNS-CP の近傍 17 番 `packdp` と、試しの段の巡回の順 (回数 ÷ 重みの少ない腕から) を使う。形のない求解の道筋は変わらない
 pub(crate) fn alns_on() -> bool {
-    env_def!("ENOMOTO_MIP_PACKALNS", "0").is_some()
+    // `env_def!` は変数がないと既定の文字列をそのまま返す (`Some("0")`) ので、`is_some()` では既定が入になる (2026-12-25 に直した誤り)
+    env_def!("ENOMOTO_MIP_PACKALNS", "0").is_some_and(|v| v == "1")
 }
 
 /// 部分和の DP の手間の上限 (容量 + 1 と品目の数の積)。これを超える箱は DP を使わない
