@@ -32,7 +32,7 @@ pub(crate) fn on() -> bool {
     env_str!("ENOMOTO_MIP_SUMCUT").is_some_and(|v| v != "0" && v != "off")
 }
 
-pub(crate) fn has(c: char) -> bool {
+fn has(c: char) -> bool {
     env_str!("ENOMOTO_MIP_SUMCUT").is_some_and(|v| v.contains(c))
 }
 

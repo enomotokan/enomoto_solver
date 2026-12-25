@@ -13005,9 +13005,23 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let Some(rows) = super::sumcut::collect(self.p.n, lb.max(self.root_cut_lb), || self.time_up()) else { return false };
         let (m0, st0, it0, t0) = (self.lp.num_rows(), self.lp.save_state(), self.lp.total_iterations(), Instant::now());
         self.add_cut_rows(&rows);
-        let _bg = super::sumcut::has('g').then(crate::simplex::slope_intercept_dual::BfrtGroupScope::new);
+        // 足した後の LP は、カットを積んだ基底から始めると終わらないことがある (kumeu で 172 秒)。根の LP と同じ手間までで解けなければ、
+        // 全スラック基底 (根の LP と同じ出発) から、今までに使った手間と同じだけまで解き直す
         let lim = SolveLimits { deadline: self.deadline, ..Default::default() };
-        let st = if super::sumcut::has('r') { self.lp.solve_rescue(&lim) } else { self.lp.solve(&lim) };
+        let mut st = {
+            let _b = crate::ticks::budget_guard(self.root_lp_ticks.max(1e8));
+            self.lp.solve(&lim)
+        };
+        if st != LpStatus::Optimal && !self.time_up() {
+            let (n, m) = (self.p.n, self.lp.num_rows());
+            let it1 = self.lp.total_iterations();
+            self.lp.set_basis_cols(&(n..n + m).collect::<Vec<_>>(), Some(&vec![0.0; n]));
+            let _b = crate::ticks::budget_guard(crate::ticks::total());
+            let s1 = std::mem::replace(&mut st, self.lp.solve(&lim));
+            if self.params.verbose {
+                eprintln!("MIP: SUMCUT: the LP with the rows: {s1:?} after {} iters from the last basis, {st:?} after {} iters from the slack basis ({:.2}s)", it1 - it0, self.lp.total_iterations() - it1, t0.elapsed().as_secs_f64());
+            }
+        }
         if st != LpStatus::Optimal {
             let remove: Vec<bool> = (0..self.lp.num_rows()).map(|i| i >= m0).collect();
             self.delete_lp_rows(&remove);
