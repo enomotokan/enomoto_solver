@@ -91,6 +91,13 @@ pub enum LpStatus {
     Error,
 }
 
+impl LpStatus {
+    /// 結論 (最適・実行不能・非有界・打ち切り値の越え) が出たか
+    pub(crate) fn concluded(&self) -> bool {
+        matches!(self, LpStatus::Optimal | LpStatus::Infeasible | LpStatus::Unbounded | LpStatus::ObjectiveBound)
+    }
+}
+
 /// [`MipLp::solve`](super::lp_api::MipLp::solve) の打ち切り条件。
 #[derive(Debug, Clone, Copy)]
 pub struct SolveLimits {
