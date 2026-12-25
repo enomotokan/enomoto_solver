@@ -832,8 +832,8 @@ fn hat_upper(std: &StdForm, n_orig: usize, j: usize) -> Option<Affine1> {
 #[inline]
 fn nb_value_affine(cache: &ColCache, status: NbStatus, j: usize) -> Option<Affine1> {
     let r = match status {
-        NbStatus::Lower => cache.lower[j],
-        NbStatus::Upper => cache.upper[j],
+        NbStatus::Lower => cache.lower(j),
+        NbStatus::Upper => cache.upper(j),
         NbStatus::Zero => Some(Affine1::ZERO),
     };
     if r.is_none() && env_str!("ENOMOTO_DEBUG_EXT_ITERS").is_some() {
@@ -3689,7 +3689,7 @@ fn row_deviation(cache: &ColCache, basis: &[usize], x_b_base: &[f64], x_b_slope:
     let bv = basis[i];
     // Eligible 空の時点で「丸め誤差程度の実行不能」と判定済みの行(`noise_feasible`)は、
     // 以後実行可能として扱う(毎反復選び直して chuzc1 で失敗し続けないため)。
-    deviation_core(noise_feasible[bv], cache.lower[bv], cache.upper[bv], x_b_base[i], x_b_slope[i], tol)
+    deviation_core(noise_feasible[bv], cache.lower(bv), cache.upper(bv), x_b_base[i], x_b_slope[i], tol)
 }
 
 /// [`row_deviation`] の計算本体。基底変数の `noise_feasible` フラグと境界 `lower`/`upper`、
@@ -3790,9 +3790,9 @@ impl RowBounds {
     /// 現在の基底 `basis` から全行分を作る。
     fn new(cache: &ColCache, basis: &[usize], noise_feasible: &[bool]) -> Self {
         RowBounds {
-            lower: basis.iter().map(|&j| cache.lower[j]).collect(),
-            upper: basis.iter().map(|&j| cache.upper[j]).collect(),
-            flat: basis.iter().map(|&j| flat_pair(cache.lower[j], cache.upper[j], noise_feasible[j])).collect(),
+            lower: basis.iter().map(|&j| cache.lower(j)).collect(),
+            upper: basis.iter().map(|&j| cache.upper(j)).collect(),
+            flat: basis.iter().map(|&j| flat_pair(cache.lower(j), cache.upper(j), noise_feasible[j])).collect(),
             noise: basis.iter().map(|&j| noise_feasible[j]).collect(),
             tol: row_infeas_tol(),
         }
@@ -3801,9 +3801,9 @@ impl RowBounds {
     /// 行 `i` の基底変数が `j` になった(境界を差し替える)。
     #[inline]
     fn assign(&mut self, i: usize, j: usize, cache: &ColCache, noise_feasible: &[bool]) {
-        self.lower[i] = cache.lower[j];
-        self.upper[i] = cache.upper[j];
-        self.flat[i] = flat_pair(cache.lower[j], cache.upper[j], noise_feasible[j]);
+        self.lower[i] = cache.lower(j);
+        self.upper[i] = cache.upper(j);
+        self.flat[i] = flat_pair(cache.lower(j), cache.upper(j), noise_feasible[j]);
         self.noise[i] = noise_feasible[j];
     }
 
@@ -4551,37 +4551,78 @@ fn width_affine(lower: Option<Affine1>, upper: Option<Affine1>) -> Option<Affine
     }
 }
 
-/// 各列の [`hat_lower`]/[`hat_upper`]/[`width_affine`] のキャッシュ。主ループ開始前に一度だけ
+/// `Option<Affine1>` を 16 バイトに詰めたもの (`None` は傾きを NaN で表す。実際の傾きは有限)。`Option` のままだと 24 バイト
+#[derive(Clone, Copy)]
+struct PackedAffine(Affine1);
+
+impl PackedAffine {
+    #[inline]
+    fn new(a: Option<Affine1>) -> Self {
+        debug_assert!(a.is_none_or(|a| !a.slope.is_nan()));
+        PackedAffine(a.unwrap_or(Affine1 { base: 0.0, slope: f64::NAN }))
+    }
+
+    #[inline]
+    fn get(self) -> Option<Affine1> {
+        (!self.0.slope.is_nan()).then_some(self.0)
+    }
+}
+
+/// 各列の [`hat_lower`]/[`hat_upper`] のキャッシュ。主ループ開始前に一度だけ
 /// 作る。どれも `std.lb`/`std.ub` と `n_orig` だけで決まり `nb_status` に依存しないので、
-/// 求解中に無効化する必要が無い(chuzr/chuzc の内側ループでの再計算を避ける)。
+/// 求解中に無効化する必要が無い(chuzr/chuzc の内側ループでの再計算を避ける)。幅は両側からその場で引く
+/// (求解ごと・段階ごとに列の数だけ持つので、列の多い LP を並べて解くときに大きい。analysis/memtree_20261224/README.md)。
 struct ColCache {
-    /// 各列の(`Lower` に置いたときの)下側の値。真の無限なら `None`。
-    lower: Vec<Option<Affine1>>,
-    /// 各列の(`Upper` に置いたときの)上側の値。真の無限なら `None`。
-    upper: Vec<Option<Affine1>>,
-    /// 各列の幅 `upper - lower`。どちらかが `None` なら `None`。
-    width: Vec<Option<Affine1>>,
+    sides: Vec<[PackedAffine; 2]>,
 }
 
 impl ColCache {
-    /// 元問題(`M`-アフィン境界)のキャッシュを作る。
+    fn from_sides(it: impl Iterator<Item = (Option<Affine1>, Option<Affine1>)>) -> Self {
+        ColCache { sides: it.map(|(lo, up)| [PackedAffine::new(lo), PackedAffine::new(up)]).collect() }
+    }
+
+    /// 元問題(`M`-アフィン境界)のキャッシュ(テスト用。求解では [`ColTables`] が作る)。
+    #[cfg(test)]
     fn build(std: &StdForm, n_orig: usize) -> Self {
-        let n_total = std.n_total;
-        let lower: Vec<Option<Affine1>> = (0..n_total).map(|j| hat_lower(std, n_orig, j)).collect();
-        let upper: Vec<Option<Affine1>> = (0..n_total).map(|j| hat_upper(std, n_orig, j)).collect();
-        let width: Vec<Option<Affine1>> = (0..n_total).map(|j| width_affine(lower[j], upper[j])).collect();
-        ColCache { lower, upper, width }
+        Self::from_sides((0..std.n_total).map(|j| (hat_lower(std, n_orig, j), hat_upper(std, n_orig, j))))
+    }
+
+    /// 列 `j` の(`Lower` に置いたときの)下側の値。真の無限なら `None`。
+    #[inline]
+    fn lower(&self, j: usize) -> Option<Affine1> {
+        self.sides[j][0].get()
+    }
+
+    /// 列 `j` の(`Upper` に置いたときの)上側の値。真の無限なら `None`。
+    #[inline]
+    fn upper(&self, j: usize) -> Option<Affine1> {
+        self.sides[j][1].get()
+    }
+
+    /// 列 `j` の幅 `upper - lower`。どちらかが `None` なら `None`。
+    #[inline]
+    fn width(&self, j: usize) -> Option<Affine1> {
+        let [lo, up] = self.sides[j];
+        width_affine(lo.get(), up.get())
+    }
+
+    /// 照合用 ([`memlp_check`]): 全列の両側と幅のビット
+    fn bits(&self) -> Vec<[Option<(u64, u64)>; 3]> {
+        let b = |a: Option<Affine1>| a.map(|a| (a.base.to_bits(), a.slope.to_bits()));
+        (0..self.sides.len()).map(|j| [b(self.lower(j)), b(self.upper(j)), b(self.width(j))]).collect()
+    }
+
+    /// 列ごとの「幅が真の無限か」。
+    fn width_inf(&self) -> Vec<bool> {
+        self.sides.iter().map(|[lo, up]| lo.get().is_none() || up.get().is_none()).collect()
     }
 
     /// 段階 A(傾き問題、論文の式 (7))の境界: 各側の `M` 係数だけを残す(`l^1 ∈ {-1, 0}`、
     /// `u^1 ∈ {0, 1}`、有限側は 0)。真の無限(不等式行のスラック)は無いまま。幅はちょうど
     /// 傾きチャネルの BFRT フリップ容量 `s_j` になる。
     fn slope_problem(orig: &ColCache) -> Self {
-        let slope_only = |b: &Option<Affine1>| b.map(|a| Affine1::new(0.0, a.slope));
-        let lower: Vec<Option<Affine1>> = orig.lower.iter().map(slope_only).collect();
-        let upper: Vec<Option<Affine1>> = orig.upper.iter().map(slope_only).collect();
-        let width = lower.iter().zip(&upper).map(|(&lo, &hi)| width_affine(lo, hi)).collect();
-        ColCache { lower, upper, width }
+        let slope_only = |b: PackedAffine| b.get().map(|a| Affine1::new(0.0, a.slope));
+        Self::from_sides(orig.sides.iter().map(|&[lo, up]| (slope_only(lo), slope_only(up))))
     }
 
     /// 段階 B(切片問題、論文の式 (8))の境界を、段階 A の最適な傾きベクトル `x^1`(基底は
@@ -4591,27 +4632,25 @@ impl ColCache {
     /// `x^1` は変わらない(論文の命題 7.2 (ii))ので境界も固定。`orig` に無い側に非基底状態が
     /// あれば `None`(このモジュールのピボットでは起きない)。
     fn intercept_problem(orig: &ColCache, nb_status: &[Option<NbStatus>], basis: &[usize], x_b_slope: &[f64]) -> Option<Self> {
-        let n_total = orig.lower.len();
+        let n_total = orig.sides.len();
         // 段階 A の最適な傾きベクトル `x^1`(変数番号で添字付け)。
         let mut x1 = vec![0.0f64; n_total];
         for (j, s) in nb_status.iter().enumerate() {
             x1[j] = match s {
                 None | Some(NbStatus::Zero) => 0.0,
-                Some(NbStatus::Lower) => orig.lower[j]?.slope,
-                Some(NbStatus::Upper) => orig.upper[j]?.slope,
+                Some(NbStatus::Lower) => orig.lower(j)?.slope,
+                Some(NbStatus::Upper) => orig.upper(j)?.slope,
             };
         }
         for (pos, &j) in basis.iter().enumerate() {
             x1[j] = x_b_slope[pos];
         }
-        let lower: Vec<Option<Affine1>> = (0..n_total)
-            .map(|j| orig.lower[j].and_then(|lo| (x1[j] <= lo.slope + SLOPE_TOL).then_some(Affine1::new(lo.base, 0.0))))
-            .collect();
-        let upper: Vec<Option<Affine1>> = (0..n_total)
-            .map(|j| orig.upper[j].and_then(|hi| (x1[j] >= hi.slope - SLOPE_TOL).then_some(Affine1::new(hi.base, 0.0))))
-            .collect();
-        let width = lower.iter().zip(&upper).map(|(&lo, &hi)| width_affine(lo, hi)).collect();
-        Some(ColCache { lower, upper, width })
+        Some(Self::from_sides((0..n_total).map(|j| {
+            (
+                orig.lower(j).and_then(|lo| (x1[j] <= lo.slope + SLOPE_TOL).then_some(Affine1::new(lo.base, 0.0))),
+                orig.upper(j).and_then(|hi| (x1[j] >= hi.slope - SLOPE_TOL).then_some(Affine1::new(hi.base, 0.0))),
+            )
+        })))
     }
 }
 
@@ -4638,11 +4677,11 @@ struct ColTables {
     ub: Vec<f64>,
     /// 列ごとの [`delta_of`] (スラックは `MSide::None`)
     delta: std::rc::Rc<Vec<MSide>>,
-    /// 元問題の境界 ([`ColCache::build`])
+    /// 元問題の境界 ([`hat_lower`]・[`hat_upper`])
     orig: std::rc::Rc<ColCache>,
     /// 段階 A が空 (`x^1 = 0`) のときの切片問題の境界 ([`ColCache::intercept_problem`] で `x^1 = 0` としたもの): 有限の側だけが残る
     zero_b: std::rc::Rc<ColCache>,
-    /// `zero_b.width[j].is_none()`
+    /// [`ColCache::width_inf`] (`zero_b` の)
     zero_b_width_inf: std::rc::Rc<Vec<bool>>,
 }
 
@@ -4652,32 +4691,28 @@ thread_local! {
 }
 
 impl ColTables {
-    /// 列 `j` の表の値: (delta, 元の下・上・幅, 切片の下・上・幅)
+    /// 列 `j` の表の値: (delta, 元の下・上, 切片の下・上)
     #[inline]
     #[allow(clippy::type_complexity)]
-    fn column(std: &StdForm, n_orig: usize, j: usize) -> (MSide, [Option<Affine1>; 3], [Option<Affine1>; 3]) {
+    fn column(std: &StdForm, n_orig: usize, j: usize) -> (MSide, [PackedAffine; 2], [PackedAffine; 2]) {
         let delta = if j < n_orig { delta_of(std, j) } else { MSide::None };
         let (lo, up) = (hat_lower(std, n_orig, j), hat_upper(std, n_orig, j));
         // `x^1_j = 0` のときの [`ColCache::intercept_problem`] と同じ式
         let blo = lo.and_then(|v| (0.0 <= v.slope + SLOPE_TOL).then_some(Affine1::new(v.base, 0.0)));
         let bup = up.and_then(|v| (0.0 >= v.slope - SLOPE_TOL).then_some(Affine1::new(v.base, 0.0)));
-        (delta, [lo, up, width_affine(lo, up)], [blo, bup, width_affine(blo, bup)])
+        (delta, [lo, up].map(PackedAffine::new), [blo, bup].map(PackedAffine::new))
     }
 
     fn build(std: &StdForm, n_orig: usize) -> Self {
         let n = std.n_total;
-        let new_cache = || ColCache { lower: Vec::with_capacity(n), upper: Vec::with_capacity(n), width: Vec::with_capacity(n) };
+        let new_cache = || ColCache { sides: Vec::with_capacity(n) };
         let (mut delta, mut orig, mut zb, mut inf) = (Vec::with_capacity(n), new_cache(), new_cache(), Vec::with_capacity(n));
         for j in 0..n {
             let (d, o, b) = Self::column(std, n_orig, j);
             delta.push(d);
-            orig.lower.push(o[0]);
-            orig.upper.push(o[1]);
-            orig.width.push(o[2]);
-            zb.lower.push(b[0]);
-            zb.upper.push(b[1]);
-            zb.width.push(b[2]);
-            inf.push(b[2].is_none());
+            orig.sides.push(o);
+            zb.sides.push(b);
+            inf.push(zb.width(j).is_none());
         }
         ColTables { n_orig, lb: std.lb[..n].to_vec(), ub: std.ub[..n].to_vec(), delta: delta.into(), orig: orig.into(), zero_b: zb.into(), zero_b_width_inf: inf.into() }
     }
@@ -4711,9 +4746,9 @@ impl ColTables {
                 (self.lb[j], self.ub[j]) = (l, u);
                 let (d, o, b) = Self::column(std, n_orig, j);
                 delta[j] = d;
-                (orig.lower[j], orig.upper[j], orig.width[j]) = (o[0], o[1], o[2]);
-                (zb.lower[j], zb.upper[j], zb.width[j]) = (b[0], b[1], b[2]);
-                inf[j] = b[2].is_none();
+                orig.sides[j] = o;
+                zb.sides[j] = b;
+                inf[j] = zb.width(j).is_none();
             }
         }
         true
@@ -4727,15 +4762,7 @@ impl ColTables {
             t = Some(Box::new(Self::build(std, n_orig)));
         } else if memlp_check() {
             let (a, b) = (t.as_ref().unwrap(), Self::build(std, n_orig));
-            let same = |x: &[Option<Affine1>], y: &[Option<Affine1>]| {
-                x.len() == y.len()
-                    && x.iter().zip(y).all(|(p, q)| match (p, q) {
-                        (None, None) => true,
-                        (Some(p), Some(q)) => p.base.to_bits() == q.base.to_bits() && p.slope.to_bits() == q.slope.to_bits(),
-                        _ => false,
-                    })
-            };
-            let same_c = |x: &ColCache, y: &ColCache| same(&x.lower, &y.lower) && same(&x.upper, &y.upper) && same(&x.width, &y.width);
+            let same_c = |x: &ColCache, y: &ColCache| x.bits() == y.bits();
             assert!(
                 *a.delta == *b.delta && same_c(&a.orig, &b.orig) && same_c(&a.zero_b, &b.zero_b) && *a.zero_b_width_inf == *b.zero_b_width_inf,
                 "MEMLP CHECK: reused column tables differ from freshly built ones"
@@ -5178,8 +5205,8 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
     let mut cache: std::rc::Rc<ColCache> = if phase == Phase::A
         && nb_status.iter().enumerate().all(|(j, s)| {
             let side = match s {
-                Some(NbStatus::Lower) => &cache_orig.lower[j],
-                Some(NbStatus::Upper) => &cache_orig.upper[j],
+                Some(NbStatus::Lower) => cache_orig.lower(j),
+                Some(NbStatus::Upper) => cache_orig.upper(j),
                 Some(NbStatus::Zero) | None => return true,
             };
             nb_at_inf |= side.is_none();
@@ -5202,9 +5229,8 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         }
         if memlp_check() {
             let c = ColCache::intercept_problem(&cache_orig, &nb_status, &basis, &vec![0.0; m])?;
-            let bits = |v: &[Option<Affine1>]| -> Vec<Option<(u64, u64)>> { v.iter().map(|a| a.map(|a| (a.base.to_bits(), a.slope.to_bits()))).collect() };
             assert!(
-                bits(&c.lower) == bits(&zero_b.lower) && bits(&c.upper) == bits(&zero_b.upper) && bits(&c.width) == bits(&zero_b.width),
+                c.bits() == zero_b.bits(),
                 "MEMLP CHECK: intercept bounds for x^1 = 0 differ from intercept_problem"
             );
         }
@@ -5218,8 +5244,8 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
     if nl_diag {
         nodelp_set(5, (phase != Phase::B) as u32);
     }
-    // `cache.width[j].is_none()`(幅が真の無限)を 1 列 1 バイトで持つ。chuzc1 の停止候補判定用。
-    let mut width_inf: std::rc::Rc<Vec<bool>> = if std::rc::Rc::ptr_eq(&cache, &zero_b) { zero_b_width_inf } else { std::rc::Rc::new(cache.width.iter().map(|w| w.is_none()).collect()) };
+    // `cache.width(j).is_none()`(幅が真の無限)を 1 列 1 バイトで持つ。chuzc1 の停止候補判定用。
+    let mut width_inf: std::rc::Rc<Vec<bool>> = if std::rc::Rc::ptr_eq(&cache, &zero_b) { zero_b_width_inf } else { std::rc::Rc::new(cache.width_inf()) };
 
     // この求解のピボット閾値の段階的引き上げを既定値から始める(スレッドローカルなので
     // 前の求解が上げた閾値を引き継がないようリセットする)。
@@ -6090,7 +6116,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 let guard = infeas_guard!(r, w_r);
                 let certified = !guard
                     && phase != Phase::A
-                    && infeasibility_certified(std, &basis_pos, &nb_status, &rho, r, |j| (affine_bound_value(cache.lower[j], f64::NEG_INFINITY), affine_bound_value(cache.upper[j], f64::INFINITY)));
+                    && infeasibility_certified(std, &basis_pos, &nb_status, &rho, r, |j| (affine_bound_value(cache.lower(j), f64::NEG_INFINITY), affine_bound_value(cache.upper(j), f64::INFINITY)));
                 if !certified {
                     diag_infeas_guard += 1;
                     if noise_diag {
@@ -6343,7 +6369,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                     let flipped = flips.contains(&j);
                     eprintln!(
                         "  DBG j={j}: prev a_p[j]={} flipped_prev={flipped} n_flips={} n_cand={ncand} status={:?} d[j]={} delta={:?} lower={:?} upper={:?} is_slack={}",
-                        ap[j], flips.len(), nb_status[j], d[j], if j < n_orig { delta[j] } else { MSide::None }, cache.lower[j], cache.upper[j], j >= n_orig
+                        ap[j], flips.len(), nb_status[j], d[j], if j < n_orig { delta[j] } else { MSide::None }, cache.lower(j), cache.upper(j), j >= n_orig
                     );
                     let mut sumabs = 0.0f64;
                     for (i, &v) in ap.iter().enumerate() { if v.abs() > 1e3 { sumabs += 1.0; let _ = i; } }
@@ -6549,8 +6575,8 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                     .map(|j| {
                         let s = match (basis_pos[j], nb_status[j]) {
                             (Some(pos), _) => x_b_slope[pos],
-                            (None, Some(NbStatus::Lower)) => cache.lower[j].map_or(0.0, |a| a.slope),
-                            (None, Some(NbStatus::Upper)) => cache.upper[j].map_or(0.0, |a| a.slope),
+                            (None, Some(NbStatus::Lower)) => cache.lower(j).map_or(0.0, |a| a.slope),
+                            (None, Some(NbStatus::Upper)) => cache.upper(j).map_or(0.0, |a| a.slope),
                             _ => 0.0,
                         };
                         std.c[j] * s
@@ -6577,8 +6603,8 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                     let x1: Vec<f64> = (0..n_total)
                         .map(|j| match (basis_pos[j], nb_status[j]) {
                             (Some(pos), _) => x_b_slope[pos],
-                            (None, Some(NbStatus::Lower)) => cache.lower[j].map_or(0.0, |a| a.slope),
-                            (None, Some(NbStatus::Upper)) => cache.upper[j].map_or(0.0, |a| a.slope),
+                            (None, Some(NbStatus::Lower)) => cache.lower(j).map_or(0.0, |a| a.slope),
+                            (None, Some(NbStatus::Upper)) => cache.upper(j).map_or(0.0, |a| a.slope),
                             _ => 0.0,
                         })
                         .collect();
@@ -6588,10 +6614,10 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 }
                 cache = ColCache::intercept_problem(&cache_orig, &nb_status, &basis, &x_b_slope)?.into();
                 if z1 < -Z_SLOPE_TOL && WANT_INTERCEPT.with(|w| w.get()) {
-                    let bases = |b: &[Option<Affine1>]| b.iter().map(|a| a.map(|a| a.base)).collect::<Vec<_>>();
-                    LAST_INTERCEPT.with(|d| *d.borrow_mut() = Some((bases(&cache.lower), bases(&cache.upper))));
+                    let bases = |k: usize| cache.sides.iter().map(|s| s[k].get().map(|a| a.base)).collect::<Vec<_>>();
+                    LAST_INTERCEPT.with(|d| *d.borrow_mut() = Some((bases(0), bases(1))));
                 }
-                width_inf = std::rc::Rc::new(cache.width.iter().map(|w| w.is_none()).collect());
+                width_inf = std::rc::Rc::new(cache.width_inf());
                 row_bounds = RowBounds::new(&cache, &basis, &noise_feasible);
                 phase = Phase::B;
                 // 作業 #5 M3: 段階をまたいで巻き戻さない(境界 `cache` が替わるため)。
@@ -7072,7 +7098,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                     }
                 }
             }
-            // 幅が真の無限(`cache.width[j] == None`、片側行のスラック)の候補のうち `(ratio, j)`
+            // 幅が真の無限(`cache.width(j) == None`、片側行のスラック)の候補のうち `(ratio, j)`
             // 順で最小のもの(停止候補)。BFRT の歩進はそこで無条件に止まるので、それより後ろの
             // 候補は何にも影響しない。それらを捨てても選ばれる `q`・フリップ集合・浮動小数点値は
             // 不変で、ヒープの元になる候補数だけが減る(HiGHS `choosePossible` と同じ考え)。
@@ -7245,7 +7271,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             });
             timed!(profile_phases, prof_phases::BFRT, {
                 for (idx, cand) in candidates.iter().enumerate() {
-                    let Some(width) = cache.width[cand.j] else {
+                    let Some(width) = cache.width(cand.j) else {
                         k_star = Some(idx);
                         break;
                     };
@@ -7274,7 +7300,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                     let cand: Cand = $cand;
                     let idx = sorted_prefix.len();
                     sorted_prefix.push(cand);
-                    match cache.width[cand.j] {
+                    match cache.width(cand.j) {
                         None => {
                             k_star = Some(idx);
                             true
@@ -7349,7 +7375,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 while let Some(Reverse(cand)) = heap.pop() {
                     let idx = sorted_prefix.len();
                     sorted_prefix.push(cand);
-                    let Some(width) = cache.width[cand.j] else {
+                    let Some(width) = cache.width(cand.j) else {
                         k_star = Some(idx);
                         break;
                     };
@@ -7499,7 +7525,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                         let c = group_rest[e];
                         t = t.min(c.ratio + bg_td / c.hat_alpha.abs());
                         group_buf.push(c);
-                        match cache.width[c.j] {
+                        match cache.width(c.j) {
                             None => fin = true,
                             Some(w) => ncum = ncum.add(w.scale(c.hat_alpha.abs())),
                         }
@@ -7520,7 +7546,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                     for c in all {
                         if c.ratio > lo && c.ratio <= t {
                             group_buf.push(*c);
-                            match cache.width[c.j] {
+                            match cache.width(c.j) {
                                 None => fin = true,
                                 Some(w) => ncum = ncum.add(w.scale(c.hat_alpha.abs())),
                             }
@@ -7746,7 +7772,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             let mut slope_nonzero = false;
             for cand in &sorted[..best_idx] {
                 let old = nb_status[cand.j].unwrap();
-                let width = cache.width[cand.j].unwrap();
+                let width = cache.width(cand.j).unwrap();
                 debug_assert_ne!(old, NbStatus::Zero, "a `Zero` column is never flipped");
                 let sigma = if old == NbStatus::Lower { 1.0 } else { -1.0 };
                 let delta_x = width.scale(sigma);
@@ -8261,7 +8287,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         }
         let nb_val_q = nb_value_affine(&cache, old_status_q, q)?;
         // 離基変数 `basis[r]` の目標境界(`d_dir` が選んだ側。無限側が選ばれることは無い)。
-        let target = if d_dir > 0 { cache.lower[basis[r]]? } else { cache.upper[basis[r]]? };
+        let target = if d_dir > 0 { cache.lower(basis[r])? } else { cache.upper(basis[r])? };
         // 未反映のフリップ結果がある (`combined_pending`) 場合は、それを反映した後の行 `r` の値。
         let x_r = if combined_pending {
             let ca = combined_alpha_base[r];
@@ -8649,8 +8675,8 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         if debug_delta0 && delta0_iter.is_none() {
             let all_off_m_side = m_flagged_cols.iter().all(|&j| match nb_status[j] {
                 None | Some(NbStatus::Zero) => true,
-                Some(NbStatus::Lower) => cache_orig.lower[j].map_or(true, |a| a.slope == 0.0),
-                Some(NbStatus::Upper) => cache_orig.upper[j].map_or(true, |a| a.slope == 0.0),
+                Some(NbStatus::Lower) => cache_orig.lower(j).map_or(true, |a| a.slope == 0.0),
+                Some(NbStatus::Upper) => cache_orig.upper(j).map_or(true, |a| a.slope == 0.0),
             });
             if all_off_m_side {
                 delta0_iter = Some(iter_idx);
@@ -10633,7 +10659,7 @@ mod tests {
         assert_eq!(c.len(), n_total);
         assert_eq!(ub.len(), n_total);
         let cols = CscMat::from_rows(rows, n_total);
-        StdForm { n_total, n_rows, c, rows: CsrMat::from_rows(rows, n_total), cols, b, lb, ub, b_tol: Vec::new() }
+        StdForm { n_total, n_rows, c, rows: CsrMat::from_rows(rows, n_total).into(), cols: cols.into(), b, lb, ub, b_tol: Vec::new() }
     }
 
     /// 絶対誤差 `1e-6` 以内で等しいか(テスト用の近似比較)。

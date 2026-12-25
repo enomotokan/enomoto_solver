@@ -35,6 +35,7 @@ pub(crate) mod rowsym;
 pub(crate) mod clrsym;
 // 試作 `ENOMOTO_MIP_ROWFOLD` (行だけの色分けで畳んで対称な形の解を作る、analysis/rowfold_20261211)
 pub(crate) mod rowfold;
+mod sumfold;
 pub(crate) mod structype;
 pub(crate) mod carry;
 pub(crate) mod rcrow;
@@ -1462,6 +1463,11 @@ fn solve_mip_inner(
     // analysis/hang_20261117/README.md)。`ENOMOTO_MIP_NO_ENTRY_DEADLINE` で引かない (直す前と同じ、切り分け用)
     let entry_off = env_str!("ENOMOTO_MIP_NO_ENTRY_DEADLINE").is_none();
     let left = |tl: f64| if entry_off && tl.is_finite() { (tl - t_entry.elapsed().as_secs_f64()).max(0.0) } else { tl };
+    // 診断 `ENOMOTO_MIP_SUMFOLD_DUMP` ([`sumfold`]): 「和だけ整数」で畳んだ問題を書き出して、解かずに終わる
+    if let Some(f) = env_str!("ENOMOTO_MIP_SUMFOLD_DUMP") {
+        sumfold::dump(pr, f);
+        std::process::exit(0);
+    }
     let mut r = match fold::solve_folded_any(pr, left(params.time_limit), params.verbose, &dispatch, &dispatch_np) {
         Some(r) => r,
         None => dispatch(pr, left(params.time_limit)),
@@ -5380,6 +5386,10 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             // 試作 `ENOMOTO_MIP_DOMIMPL` (既定では使わない。analysis/cpsatpre_20261202 5 節): 0-1 列どうしの支配から含意の行 y_k ≤ y_j を足す
             // ([`dom_implication_rows`])。対称性の検出が足した行を見るよう、検出 (と成分分解) の前に置く
             let prob = if env_str!("ENOMOTO_MIP_DOMIMPL").is_some_and(|v| v != "0") && !early_sol && !params.submip { dom_implication_rows(prob, params.verbose) } else { prob };
+            // 診断 `ENOMOTO_MIP_SUMFOLD_LP` ([`sumfold::lp`]): 根の LP の畳みの数え (対称性の行を足す前と後)
+            if !params.submip && params.restarts == 0 {
+                sumfold::lp(&prob, "b");
+            }
             let comp_r = if !early_sol && !diag_predump_on() { compsplit::try_solve(&prob, remaining(params)) } else { None };
             let prob = if comp_r.is_none() && !early_sol && (!params.submip || subb::sub_tables()) && params.restarts == 0 && env_str!("ENOMOTO_MIP_NO_SYMMETRY").is_none() && !sym_late {
                 // 試作 `ENOMOTO_MIP_PRELCG` の段 1b: 軌道で広げた同値の行は対称性の処理の後に足す ([`prelcg::take_pending_rows`])
@@ -5432,6 +5442,9 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             } else {
                 prob
             };
+            if !params.submip && params.restarts == 0 && comp_r.is_none() {
+                sumfold::lp(&prob, "s");
+            }
             // 診断用: 対称性の行を加えた後の問題 (`ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED3=ファイル`)。`ENOMOTO_MIP_DEBUG_STOP_PRESOLVED` なら
             // 書き出した後にプロセスを終える (前処理の結果の再現性の確かめ用。前処理の時間は書き出しの前に出す)
             // 成分分解の子 ([`compsplit::in_child`]) と、成分に分けた外側の問題 (`comp_r`) では書かない (子が上書きしていた。analysis/lpstrong_20261218)
@@ -13161,6 +13174,13 @@ impl AliveSum {
     }
 }
 
+/// 試作 `ENOMOTO_MIP_ENUMCONF=1` (既定では使わない。analysis/ex9pre_20261225、HEAD5 の依頼): 行の列挙の伝播で、境界を動かした所で行の矛盾を
+/// すぐ見つけ、締まりえない行を待ち行列に積まない ([`domain::Domain::early_conf`])。今は矛盾した行が待ち行列から出るまで気づかず、その間も連鎖の伝播を続けている。
+/// 得られる関係は伝播が手間の上限で切れない限り同じだが、手間の数えが減るので、上限で止まる問題では道筋が変わる
+fn enumconf() -> bool {
+    env_str!("ENOMOTO_MIP_ENUMCONF").is_some_and(|v| v != "0" && v != "off")
+}
+
 /// [`enumerate_rows`] の葉の表の鍵: 列 `k` と上限か (`2 k + 上限`)
 #[inline]
 fn enum_key(k: usize, upper: bool) -> u64 {
@@ -13368,6 +13388,8 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
     }
     let mut out: Vec<(usize, bool, f64)> = Vec::new();
     let (mut done, mut nsol) = (0usize, 0usize);
+    // `dom` は呼び手が捨てる写しなので、印は戻さない
+    dom.early_conf = enumconf();
     // ログで、PRBEXT の延長で基準の上限を越えたことを出したか (1 回だけ出す)
     let mut enum_ext_logged = false;
     // `ENOMOTO_MIP_PRBEXT2` の `g`: この呼び出しで見つけた同値の列のまとまり (素集合。使うときだけ作る)
