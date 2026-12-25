@@ -180,7 +180,7 @@ impl<L: MipLp> Solver<'_, L> {
         self.sync_lp();
         let tight = self.altroot_tight_cols() + self.dom.stack_len();
         if tight > 0 {
-            eprintln!("MIP: ALTROOT WARNING: {tight} columns of the LP are tighter than the global bounds after the return to the root; not used");
+            diag_log!("MIP: ALTROOT WARNING: {tight} columns of the LP are tighter than the global bounds after the return to the root; not used");
             self.altroot_stop("bound check failed");
             return AltStep::Tree;
         }
@@ -226,7 +226,7 @@ impl<L: MipLp> Solver<'_, L> {
         // 大域の境界の方が締まっていれば、LP はそれより緩いだけなので下界として正しい。狭い列があれば使わない
         let tight = self.altroot_tight_cols();
         if tight > 0 {
-            eprintln!("MIP: ALTROOT WARNING: {tight} columns of the LP are tighter than the global bounds after the cut loop; the bound is not used");
+            diag_log!("MIP: ALTROOT WARNING: {tight} columns of the LP are tighter than the global bounds after the cut loop; the bound is not used");
             self.altroot_stop("bound check failed");
             return AltStep::Tree;
         }
