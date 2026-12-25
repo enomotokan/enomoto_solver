@@ -16720,7 +16720,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 終わらないときだけ使う。軽い根の LP の道筋は変えない
             let v = env_str!("ENOMOTO_MIP_ROOTLP_CRASH").unwrap_or("");
             // 値 `f` (検査用) を足すと、始めてすぐ (1e5 手間 ≒ 0.1 ミリ秒) で切り替える
-            let after = if !v.contains('t') { 0.0 } else if v.contains('f') { 1e5 } else { crate::mip::nonlp_since_start().max(1.0) };
+            // LP 以外の手間は主のスレッドの分だけなので、前処理の途中の FJ・Local-MIP を別のスレッドが回す 4 スレッドでは 1 スレッドの 1/10 になり、
+            // 軽い根の LP でも着いていた (neos17・mc11 など P58 の 5 問)。LP 1 回の上限と同じ割合 (`ENOMOTO_T_MIP_INC_LP_TIME_FRAC` × 時間の上限、
+            // 最低 1 秒) の手間より前には切り替えない (スレッド数によらない)
+            let floor = if self.params.frac_tl().is_finite() { (tunable!("ENOMOTO_T_MIP_INC_LP_TIME_FRAC", 0.02, f64) * self.params.frac_tl()).max(1.0) * 1e9 } else { 1e9 };
+            let after = if !v.contains('t') { 0.0 } else if v.contains('f') { 1e5 } else { crate::mip::nonlp_since_start().max(floor) };
             let k = self.lp.crash_singletons(after);
             if self.params.verbose {
                 eprintln!("MIP: ROOTLP_CRASH: {k} singleton columns in the starting basis of {} rows{}", self.lp.num_rows(), if after > 0.0 { format!(" (used when their share of the LP work reaches {:.3} tick-s)", after * 1e-9) } else { String::new() });

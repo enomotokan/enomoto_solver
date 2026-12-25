@@ -2974,6 +2974,7 @@ impl Engine {
         let mut rows = self.rows.clone();
         let mut row_cols = self.row_cols.clone();
         let mut rows_all = self.rows_all;
+        let mut lin_long = false; // `LCGOBJSTEP` の `g` が働いたか (診断)
         // 試作 `ENOMOTO_MIP_EQLIT`: 同値の行を置いている間は、写しの始めから伝播し直すたびに行を全部調べる (始めの段の締めは後戻りで消え、
         // 境界の変わった列を含む行だけを調べる形では、動かない列の固定・同値の行が働かないため)
         let mut eq_rows = !self.eq.rows.is_empty();
@@ -3139,6 +3140,18 @@ impl Engine {
                 // 理由は表の行 (係数, 右辺) にする (受け取った行と同じ形。説明の持ち上げもそのまま使える)。破れていれば、その行から解析する
                 let tlin = lin_conf.then(|| super::linlearn::LinClock::start(super::linlearn::clock_kind::LIN_PROP));
                 if lin_on && lin.len() > 0 {
+                    // `ENOMOTO_MIP_LCGOBJSTEP` の `g`: 始めからの変更の記録が、全列の上下限の数 (2n) より長い間だけ、行の伝播と同じ締め幅の下限を
+                    // 当てる。0-1 の列は 1 度固定すれば終わりなので、この長さを越えるのは、成果 (列の固定) なしに同じ列を狭め直しているとき。
+                    // neos-873061 の 4T では、外から入れた 12 万項の行 2 本が、決定 1 回ごとに連続列 2〜4 万本をわずかに締め、整数列は 1 つも
+                    // 動かず、決定 1.4 万回で記録が 1.7 億項目 (数 GB) になっていた (analysis/rootlp_20261224 の 15 節)
+                    let long = lcg_obj_step('g') && d.stack_len().saturating_sub(base) > 2 * p.n;
+                    if long && !lin_long {
+                        lin_long = true;
+                        if super::hybrid::lcgmem() {
+                            eprintln!("MIP: LCGOBJSTEP g: change record {} > 2n {} after {} decisions", d.stack_len() - base, 2 * p.n, decs.len());
+                        }
+                    }
+                    let lin_step = if lcg_obj_step('l') || long { d.cont_step() } else { 0.0 };
                     let idx: Vec<u32> = if std::mem::take(&mut lin.all) {
                         lin.fresh.clear();
                         (0..lin.len() as u32).collect()
@@ -3156,7 +3169,7 @@ impl Engine {
                             let (c, rhs) = lin.row(r);
                             let tl = &mut table;
                             // `ENOMOTO_MIP_LCGOBJSTEP` の `l`: 学んだ線形の行も行の伝播と同じ締め幅の決まりで締める
-                            let cf = if lcg_obj_step('l') { d.cont_step() } else { 0.0 };
+                            let cf = lin_step;
                             // 理由の表の行の中身は、締めたときだけ下で入れる (受け取った行と同じ)
                             d.tighten_le_row(p, c.iter().copied(), rhs, cf, false, |dd| {
                                 tl.push((TCoefs::Own(Vec::new()), rhs));
@@ -4659,6 +4672,7 @@ fn prog_line(p: &MipProblem, d: &Domain, base: usize, out: &Out, i: &mut usize, 
 /// `ENOMOTO_MIP_LCGOBJSTEP` (既定は `o`、2026-12-11 に既定化。analysis/savsched_oom_20261211): LCG の探索役の伝播で、連続列を行の伝播と同じ締め幅の決まり
 /// ([`super::domain::Domain::cont_step`]) で締める。`0`・`off` は前の形 (締め幅の下限なし)。文字 (`1` は `o`、`l` は試作で既定は切):
 /// - `o`: 目的の行 (savsched1 の 4T のメモリ不足の直し。1T の LCGBANK でも道筋が変わる: mik-250-20-75-4 のノード数)
+/// - `g`: 学んだ線形の行を、変更の記録が全列の上下限の数より長い間だけ (analysis/rootlp_20261224 の 15 節)
 /// - `l`: 学んだ線形の行 (`LINLEARN`、既定) と、試作 `LCGSHARE` の `p` の受け取った行 (HEAD5 の依頼でそろえる)
 fn lcg_obj_step(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
