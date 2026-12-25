@@ -1,0 +1,50 @@
+diff --git a/src/mip/mod.rs b/src/mip/mod.rs
+index 02fa172d71..9d8b998a9e 100644
+--- a/src/mip/mod.rs
++++ b/src/mip/mod.rs
+@@ -5662,7 +5662,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
+                 eprintln!("MIP_DEBUG_SOL: reduced objective {} feasible {}", prob.objective(&xd), prob.is_feasible(&xd, 1e-6));
+                 // 試作 `ENOMOTO_MIP_LINLEARN` の診断 (`ENOMOTO_MIP_LINLEARN_CHECK`): LCG のスレッドからも見えるように写す
+                 linlearn::set_check_sol(&xd);
+-                solver::DEBUG_SOL.with(|d| *d.borrow_mut() = Some(xd));
++                if env_str!("ENOMOTO_MIP_DEBUG_SOL_LATE").is_some() { solver::DEBUG_LATE.with(|d| *d.borrow_mut() = Some(xd)); } else { solver::DEBUG_SOL.with(|d| *d.borrow_mut() = Some(xd)); }
+             }
+             let mut prob = prob;
+             relax_rowerr_rows(&mut prob);
+@@ -5911,7 +5911,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
+                 let xd: Vec<f64> = std::fs::read_to_string(f).unwrap().lines().map(|l| l.trim().parse().unwrap()).collect();
+                 eprintln!("MIP_DEBUG_SOL: (no presolve) objective {} feasible {}", p.objective(&xd), p.is_feasible(&xd, 1e-6));
+                 linlearn::set_check_sol(&xd);
+-                solver::DEBUG_SOL.with(|d| *d.borrow_mut() = Some(xd));
++                if env_str!("ENOMOTO_MIP_DEBUG_SOL_LATE").is_some() { solver::DEBUG_LATE.with(|d| *d.borrow_mut() = Some(xd)); } else { solver::DEBUG_SOL.with(|d| *d.borrow_mut() = Some(xd)); }
+             }
+             let r = solver::solve(p, remaining(params));
+             solver::RESUME_HOOK.with(|s| *s.borrow_mut() = None);
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index fadefbc75e..e971f3d618 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -1378,6 +1378,10 @@ struct RcExplRow {
+     minact: f64,
+ }
+ 
++thread_local! {
++    pub(super) static DEBUG_LATE: std::cell::RefCell<Option<Vec<f64>>> = const { std::cell::RefCell::new(None) };
++}
++
+ pub(super) struct Solver<'a, L: MipLp> {
+     /// 試作 `ENOMOTO_MIP_ALTROOT` ([`altroot`]): 根に戻るための控え、根のカットのループの (手間, LP の反復, 根の LP の反復)、根に戻って得た問題全体の下界
+     alt: Option<Box<altroot::AltRoot>>,
+@@ -23926,6 +23930,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 }
+             }
+             self.log(false);
++            if !self.params.submip && self.nodes >= 2 {
++                if let Some(x) = DEBUG_LATE.with(|d| d.borrow_mut().take()) {
++                    DEBUG_SOL.with(|d| *d.borrow_mut() = Some(x));
++                    self.dbg_on = true;
++                }
++            }
+             let dn = self.dbg_changes(&node.changes);
+             // 診断用 (`ENOMOTO_MIP_DEBUG_TRACE`、デバッグ解のとき): デバッグ解を含むノードの処理の始まりを出す (どのスレッドのどのノードまで続いたか)
+             let trace_on = self.dbg_on && env_str!("ENOMOTO_MIP_DEBUG_TRACE").is_some() && !self.params.submip;
