@@ -1,0 +1,102 @@
+diff -ru ../orig_src/highs/mip/HighsMipSolver.cpp highs/mip/HighsMipSolver.cpp
+--- ../orig_src/highs/mip/HighsMipSolver.cpp	2026-12-25 20:37:06.860831796 +0000
++++ highs/mip/HighsMipSolver.cpp	2026-12-25 20:37:06.898932962 +0000
+@@ -26,6 +26,13 @@
+ #include "util/HighsCDouble.h"
+ #include "util/HighsIntegers.h"
+ 
++#include <atomic>
++namespace treestall {
++extern std::atomic<double> gmin;
++extern std::atomic<long long> n_minpop, n_pop;
++void report(const char* why);
++}  // namespace treestall
++
+ using std::fabs;
+ 
+ HighsMipSolver::HighsMipSolver(HighsCallback& callback,
+@@ -658,6 +665,8 @@
+   };
+ 
+   auto prepareNodes = [&](const std::vector<HighsInt>& indices) {
++    const double ts_g = mipdata_->nodequeue.getBestLowerBound();
++    if (!submip) treestall::gmin.store(ts_g);
+     const HighsInt numNodesPerWorker =
+         indices.size() > 1 &&
+                 static_cast<size_t>(mipdata_->nodequeue.numActiveNodes()) >=
+@@ -685,6 +694,12 @@
+             lastLbLeave = numQueueLeaves;
+         }
+         ++numQueueLeaves;
++        if (!submip) {
++          ++treestall::n_pop;
++          if (mipdata_->workers[i].preparedNodes.back().lower_bound <=
++              ts_g + 1e-9 * std::max(1.0, std::abs(ts_g)))
++            ++treestall::n_minpop;
++        }
+       }
+     }
+   };
+@@ -1268,6 +1283,7 @@
+   }
+   dual_bound_ += model_->offset_;
+   primal_bound_ = mipdata_->upper_bound + model_->offset_;
++  if (!submip) treestall::report("end");
+   node_count_ = mipdata_->num_nodes;
+   total_lp_iterations_ = mipdata_->total_lp_iterations;
+   dual_bound_ = std::min(dual_bound_, primal_bound_);
+diff -ru ../orig_src/highs/mip/HighsSearch.cpp highs/mip/HighsSearch.cpp
+--- ../orig_src/highs/mip/HighsSearch.cpp	2026-12-25 20:37:06.861362249 +0000
++++ highs/mip/HighsSearch.cpp	2026-12-25 20:37:06.898336048 +0000
+@@ -15,6 +15,23 @@
+ #include "mip/HighsDomainChange.h"
+ #include "mip/HighsMipSolverData.h"
+ 
++// --- 計装 (treestall_20261225、記録だけ、解き方は変えない) ---
++#include <atomic>
++#include <chrono>
++#include <cstdio>
++namespace treestall {
++std::atomic<double> gmin{-1e300};
++std::atomic<long long> n_eval{0}, n_min{0}, n_new{0}, n_up{0}, n_lpopt{0}, n_minpop{0}, n_pop{0};
++std::atomic<long long> lp_ns{0}, sb_ns{0};
++void report(const char* why) {
++  fprintf(stderr,
++          "HTS %s new %lld at_min %lld lpopt %lld up %lld pop %lld popmin %lld "
++          "eval %lld lp_s %.2f\n",
++          why, n_new.load(), n_min.load(), n_lpopt.load(), n_up.load(),
++          n_pop.load(), n_minpop.load(), n_eval.load(), lp_ns.load() * 1e-9);
++}
++}  // namespace treestall
++
+ HighsSearch::HighsSearch(HighsMipWorker& mipworker, HighsPseudocost& pseudocost)
+     : mipworker(mipworker),
+       mipsolver(mipworker.getMipSolver()),
+@@ -942,7 +959,27 @@
+     }
+ #endif
+     int64_t oldnumiters = lp->getNumLpIterations();
++    const bool ts_on = !inheuristic && !mipsolver.submip;
++    const bool ts_new = ts_on && currnode.lp_objective == -kHighsInf;
++    const double ts_plb = currnode.lower_bound;
++    const auto ts_t0 = std::chrono::steady_clock::now();
+     HighsLpRelaxation::Status status = lp->resolveLp(&localdom);
++    if (ts_on) {
++      treestall::lp_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(
++                              std::chrono::steady_clock::now() - ts_t0)
++                              .count();
++      ++treestall::n_eval;
++      if (ts_new) {
++        ++treestall::n_new;
++        const double g = treestall::gmin.load();
++        if (ts_plb <= g + 1e-9 * std::max(1.0, std::abs(g))) ++treestall::n_min;
++        if (!localdom.infeasible() && lp->scaledOptimal(status)) {
++          ++treestall::n_lpopt;
++          if (lp->getObjective() > ts_plb + 1e-6 * std::max(1.0, std::abs(ts_plb)))
++            ++treestall::n_up;
++        }
++      }
++    }
+     lpiterations += lp->getNumLpIterations() - oldnumiters;
+ 
+     currnode.lower_bound =
