@@ -1704,9 +1704,16 @@ fn solve_mip_inner(
     // 越えて上がったら、その点は元の行を破って良く見えていただけで、間にもっと良い解がありうる。前処理なしで (丸めの余裕を数える慎重な形で)
     // 解き直し、それも崩れるなら「最適」と言わない (fuzz_smallcoef 種 664: 成分ごとに解いた点をつなぐと元の行を 5.0 破り、研磨で
     // 27625 -> 45853 に上がったまま「最適」と返していた。最適は 27648)
+    // 試作 `ENOMOTO_T_MIP_FEASABS`: 解を持ったまま「結論なし」で終わったときも同じ道で解き直す。前処理の後の問題が元の問題と食い違い、確かめで
+    // 落ちた点が残って証明が閉じない (lp_fuzz_wide の MIP の種 325・1748。どちらも前処理なしなら正しい最適に着く)
+    let unproved = !params.submip && problem::feas_abs_on() && r.status == MipStatus::NotSolved && r.x.is_some() && left(params.time_limit) > 0.0;
+    if unproved && risen.is_none() {
+        risen = r.objective.map(|z| z.min(r.best_bound));
+    }
     if let Some(zt) = risen.filter(|_| !params.submip && tunable!("ENOMOTO_T_MIP_RISE_RESOLVE", 1usize, usize) != 0) {
         if params.verbose || env_str!("ENOMOTO_DEBUG_BESTGUARD").is_some() {
-            eprintln!("MIP: RISE_RESOLVE: the final polish raised the optimal objective {zt:.10e} -> {:.10e}: solving again without presolve ({:.2}s)", r.objective.unwrap_or(f64::NAN), t_entry.elapsed().as_secs_f64());
+            let why = if unproved { "the search ended without a proof" } else { "the final polish raised the optimal objective" };
+            eprintln!("MIP: RISE_RESOLVE: {why} {zt:.10e} -> {:.10e}: solving again without presolve ({:.2}s)", r.objective.unwrap_or(f64::NAN), t_entry.elapsed().as_secs_f64());
         }
         let _careful = domain::Careful::new();
         prelcg::forget();
@@ -1722,7 +1729,9 @@ fn solve_mip_inner(
         let status = if matches!(r2.status, MipStatus::TimeLimit | MipStatus::NodeLimit) { r2.status } else { MipStatus::NotSolved };
         let (nodes, lp_iterations) = (r.nodes + r2.nodes, r.lp_iterations + r2.lp_iterations);
         // 解き直しの証明があり、前の解の方がそれより良いという矛盾もなければ、解き直しの答えを使う
-        r = if proved && r.objective.unwrap_or(f64::INFINITY) >= r2.objective.unwrap_or(f64::NAN) - proof_tol(&params, zt) {
+        // (`FEASABS`: 前の解が元の行を絶対値で許容より大きく破る (丸めの幅の内で通った) なら、良く見えていても矛盾とみない)
+        let beyond_tol = unproved && r.x.as_ref().is_some_and(|x| max_violation(&p, x) > domain::FEASTOL);
+        r = if proved && (beyond_tol || r.objective.unwrap_or(f64::INFINITY) >= r2.objective.unwrap_or(f64::NAN) - proof_tol(&params, zt)) {
             solver::MipResult { best_bound: r2.objective.unwrap(), ..r2 }
         } else {
             let best_bound = r2.best_bound.min(zt);
@@ -2133,6 +2142,15 @@ pub(super) fn polish_in_problem(p: &MipProblem, x: &mut Vec<f64>, z: f64) -> Opt
         return None;
     }
     let t = std::time::Instant::now();
+    // 試作 `ENOMOTO_T_MIP_FEASABS`: 右辺の大きい行だけを破る点は、先にずれの LP で直す。ふつうの LP の研磨は許容が行の大きさに比例し、別の大きい行を
+    // 丸めの幅の内で大きく破って値だけ良く見える点に取り替えることがある (lp_fuzz_wide の MIP の種 1748: 破れ 2.8e-6 → 5.0e-5、値が 3 良く見え、正しい解を刈った)
+    if p.only_big_rows_violated(x, domain::FEASTOL) {
+        if let Refined::Feas(y) = refine_fixed(p, x) {
+            *x = y;
+            INC_POLISH[2].fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
+            return Some(exact_objective(p, x));
+        }
+    }
     let vars: Vec<VariableData> = (0..p.n)
         .map(|j| {
             let (lb, ub) = if p.is_int[j] { (x[j].round(), x[j].round()) } else { (p.col_lo[j], p.col_up[j]) };
@@ -5581,9 +5599,16 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                     }
                     // `ENOMOTO_MIP_POSTSOLVE_REPAIR` (試作、既定では使わない): 整数列を後処理した解の値に固定して `p` の LP を解き、
                     // 連続列を直す ([`repair_postsolved`])。直れば前処理なしで解き直さない
-                    match repair_postsolved(p, &x, remaining(params)) {
+                    // 試作 `ENOMOTO_T_MIP_FEASABS`: 右辺の大きい行の絶対値の確かめで落ちた点は、直しても答えにしない (前処理を疑う合図。下の `None` の注記。
+                    // fuzz_smallcoef 種 852: 直すと 29 のまま、最適は 26.0005)
+                    let doubt = !params.submip && p.only_big_rows_violated(&x, 1e-6);
+                    match if doubt { None } else { repair_postsolved(p, &x, remaining(params)) } {
                         Some(xn) => {
                             let z_orig = p.objective(&xn);
+                            // 直して値が許容を越えて上がったら、木の証明は直す前の値に対するもの (種 664: 27625 -> 45853)。最適と言わず、外側の解き直しに任せる
+                            if problem::feas_abs_on() && !params.submip && r.status == MipStatus::Optimal && z_orig - p.objective(&x) > proof_tol(&params, p.objective(&x)) {
+                                r.status = MipStatus::NotSolved;
+                            }
                             // 下界のずれは前処理後の問題と元の問題の目的値の定数の差で、後処理した (直す前の) 解 `x` で測る。
                             // 以前の式 (既定) は直した解 `xn` で測り、修復で目的値が上がった分まで下界を上げていた (根拠がなく、
                             // 木が閉じていると下界が最適値を越えうる)。`ENOMOTO_MIP_FZ3_REPAIR_BOUND` (2026-11-04 から既定、`=0` で以前の式) で
