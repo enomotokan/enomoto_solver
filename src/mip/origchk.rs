@@ -273,6 +273,12 @@ pub(crate) fn take_best(id: u64) -> Option<(f64, Vec<f64>)> {
     best().lock().unwrap().remove(&id)
 }
 
+/// 求解 `id` の控え (一番良い解・拒んだ数) を捨てる (内側の別の問題の求解が終わったとき)
+pub(crate) fn forget(id: u64) {
+    best().lock().unwrap().remove(&id);
+    rejects().lock().unwrap().remove(&id);
+}
+
 /// 確かめの結果
 pub(crate) enum Check {
     /// 元の問題でも破れは丸めの内 (または確かめなかった): そのまま受け取る
