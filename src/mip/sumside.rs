@@ -29,33 +29,70 @@ fn has(c: char) -> bool {
 }
 
 /// 折れ線の点: (始めからの手間, 下界)
-type Pt = (f64, f64);
+pub(super) type Pt = (f64, f64);
 
 #[derive(Default)]
-struct St {
+pub(super) struct St {
     /// 子に許した手間
-    granted: f64,
+    pub(super) granted: f64,
     /// 子が止まった (終わった) ときの手間
-    used: f64,
-    paused: bool,
-    done: bool,
+    pub(super) used: f64,
+    pub(super) paused: bool,
+    pub(super) done: bool,
     /// 子の下界の折れ線 (上がったときだけ足す)
-    hist: Vec<Pt>,
+    pub(super) hist: Vec<Pt>,
     /// 子の結論: 実行不能
-    infeasible: bool,
+    pub(super) infeasible: bool,
     /// 子の結論: 最適に解けた
-    solved: bool,
+    pub(super) solved: bool,
+    /// 試作 `ENOMOTO_MIP_SUMCUT` ([`super::sumcut`]): 子の一番良い回の行
+    pub(super) snap: Option<super::sumcut::Snap>,
+}
+
+/// 子のスレッドの始めと終わり: 受け渡しの箱と止めの合図を置き、番が来てから `f` を動かし、終わったら知らせる
+pub(super) fn run_child(sh: Arc<Share>, f: impl FnOnce()) {
+    struct Done(Arc<Share>);
+    impl Drop for Done {
+        fn drop(&mut self) {
+            CHILD_ON.with(|c| c.set(false));
+            let mut g = self.0.lock();
+            g.used = crate::ticks::total();
+            g.done = true;
+            self.0.cv.notify_all();
+        }
+    }
+    super::solver::MIP_THREADS_SOLVE.with(|c| c.set(1));
+    let _done = Done(sh.clone());
+    CHILD.with(|c| *c.borrow_mut() = Some(sh.clone()));
+    CHILD_ON.with(|c| c.set(true));
+    crate::cancel::install_halt(sh.stop.clone());
+    if !pause() {
+        f();
+    }
+}
+
+/// 子: 受け渡しの箱を渡す
+pub(super) fn with_share(f: impl FnOnce(&Share)) {
+    CHILD.with(|c| {
+        if let Some(sh) = c.borrow().as_ref() {
+            f(sh);
+        }
+    });
 }
 
 /// 本体と子が共有するもの
 pub(crate) struct Share {
     st: Mutex<St>,
-    cv: Condvar,
-    stop: Arc<AtomicBool>,
+    pub(super) cv: Condvar,
+    pub(super) stop: Arc<AtomicBool>,
 }
 
 impl Share {
-    fn lock(&self) -> std::sync::MutexGuard<'_, St> {
+    pub(super) fn new(st: St) -> Self {
+        Share { st: Mutex::new(st), cv: Condvar::new(), stop: Arc::new(AtomicBool::new(false)) }
+    }
+
+    pub(super) fn lock(&self) -> std::sync::MutexGuard<'_, St> {
         self.st.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
@@ -128,7 +165,7 @@ fn at(h: &[Pt], w: f64) -> f64 {
 }
 
 /// 手間の後ろ半分での伸び ÷ 手間 (半分の所で下界がまだなければ、最初の点から)
-fn rate(h: &[Pt], w: f64) -> Option<f64> {
+pub(super) fn rate(h: &[Pt], w: f64) -> Option<f64> {
     let first = h.first()?;
     let a = (w * 0.5).max(first.0);
     (w > a).then(|| (h[h.len() - 1].1 - at(h, a)) / (w - a))
@@ -170,11 +207,7 @@ pub(crate) fn start(p: &MipProblem, params: &MipParams) -> Option<Guard> {
     }
     drop(f);
     let par = params.threads >= 2;
-    let sh = Arc::new(Share {
-        st: Mutex::new(St { granted: if par { f64::INFINITY } else { 0.0 }, ..Default::default() }),
-        cv: Condvar::new(),
-        stop: Arc::new(AtomicBool::new(false)),
-    });
+    let sh = Arc::new(Share::new(St { granted: if par { f64::INFINITY } else { 0.0 }, ..Default::default() }));
     let child = MipParams {
         time_limit: (params.time_limit - secs).max(0.0),
         tl_base: f64::NAN,
@@ -195,24 +228,7 @@ pub(crate) fn start(p: &MipProblem, params: &MipParams) -> Option<Guard> {
         .name("enomoto-sumside".into())
         .stack_size(64 << 20)
         .spawn(super::domain::own(move || {
-            struct Done(Arc<Share>);
-            impl Drop for Done {
-                fn drop(&mut self) {
-                    CHILD_ON.with(|c| c.set(false));
-                    let mut g = self.0.lock();
-                    g.used = crate::ticks::total();
-                    g.done = true;
-                    self.0.cv.notify_all();
-                }
-            }
-            super::solver::MIP_THREADS_SOLVE.with(|c| c.set(1));
-            let _done = Done(sh2.clone());
-            CHILD.with(|c| *c.borrow_mut() = Some(sh2.clone()));
-            CHILD_ON.with(|c| c.set(true));
-            crate::cancel::install_halt(sh2.stop.clone());
-            if pause() {
-                return;
-            }
+            run_child(sh2.clone(), || {
             let r = super::compsplit::solve_side(&q, child, sh2.stop.clone());
             let (st, lb) = (r.status, r.best_bound);
             if log {
@@ -227,6 +243,7 @@ pub(crate) fn start(p: &MipProblem, params: &MipParams) -> Option<Guard> {
                 push(&sh2, r.objective.map_or(lb, |z| lb.min(z)));
                 sh2.lock().solved = st == MipStatus::Optimal;
             }
+            })
         }))
         .ok()?;
     reset_out();
@@ -378,7 +395,7 @@ pub(crate) fn solved() -> f64 {
     SOLVED.with(|c| c.get())
 }
 
-fn add(h: &mut Vec<Pt>, w: f64, lb: f64) {
+pub(super) fn add(h: &mut Vec<Pt>, w: f64, lb: f64) {
     if h.last().is_none_or(|p| lb > p.1) {
         h.push((w, lb));
     }
