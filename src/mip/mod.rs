@@ -37,6 +37,7 @@ pub(crate) mod clrsym;
 pub(crate) mod rowfold;
 mod sumfold;
 /// 試作 `ENOMOTO_MIP_SUMSIDE`: 「和だけ整数」で畳んだ問題を横で解いて下界に使う
+pub(crate) mod sumcut;
 pub(crate) mod sumside;
 pub(crate) mod structype;
 pub(crate) mod carry;
@@ -766,7 +767,8 @@ pub(crate) fn wc_mark(label: &str, submip: bool) {
 pub(crate) fn cap_clock() -> f64 {
     // 試作 `ENOMOTO_MIP_TICKS` の `w`: このスレッドの CPU 時間の代わりに手間の単位 ([`crate::ticks`]、1 手間 ≒ 1 ns) の秒を返す
     // (根のカットのループ・CUTSEL_PROBE・局所探索などの CPU 時間の上限がまとめて手間になる)
-    if ticks_on('w') {
+    // 試作 `ENOMOTO_MIP_SUMCUT` の子も手間で数える (走るたびに同じにするため)
+    if ticks_on('w') || sumcut::lossless() {
         return crate::ticks::total() * 1e-9;
     }
     #[cfg(target_os = "linux")]
@@ -1407,7 +1409,7 @@ fn solve_mip_inner(
     }
     // `ENOMOTO_MIP_VUBAGG` (既定で使う。`=0` で切る。analysis/vsscip_slow_20261118/g1): 双対の集約 ([`vub_dual_agg_pairs`])。畳み込み・前処理の前に
     // x_j を y に置き換えた問題を解き、解の x_j を y の値で埋める。畳み込み (既定) は平行な x を先に束ねて形を崩すので、その前に見る
-    let vub = if env_def!("ENOMOTO_MIP_VUBAGG", "1").is_some() && !params.submip {
+    let vub = if env_def!("ENOMOTO_MIP_VUBAGG", "1").is_some() && !params.submip && !sumcut::lossless() {
         let t0 = std::time::Instant::now();
         let pairs = vub_dual_agg_pairs(pr);
         if params.verbose {
@@ -5411,6 +5413,9 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             solver::MipResult { status: MipStatus::Infeasible, x: None, objective: None, best_bound: f64::INFINITY, nodes: 0, lp_iterations: 0 }
         }
         Some(Presolved::Reduced { mut prob, mut postsolve, scaling }) => {
+            if sumcut::lossless() {
+                sumcut::child_scale(&scaling.d);
+            }
             // [`premarg`] の `p`: 外側の最初の求解 (成分に分けた子でもない) の前処理の記録だけを FJ のスレッドに渡す ([`premarg_handoff`])
             PM_HANDOFF_OK.with(|f| f.set(outer_first(&params) && use_presolve && scaling.d.iter().all(|&d| d == 1.0)));
             if outer_solve(&params) {
@@ -5571,11 +5576,13 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             let comp_r = if !early_sol && !diag_predump_on() { compsplit::try_solve(&prob, remaining(params)) } else { None };
             // 試作 `ENOMOTO_MIP_SUMSIDE` ([`sumside`]): 前処理の後・対称性の行を足す前の問題を「和だけ整数」で畳み、横で解き始める (成分に分けた問題では使わない)
             let mut sumside = if outer_first(&params) && !early_sol && comp_r.is_none() { sumside::start(&prob, &remaining(params)) } else { None };
+            // 試作 `ENOMOTO_MIP_SUMCUT` ([`sumcut`]): 畳んだ問題の根のカットを戻して足す用意 (元の列への置き換えの記録が別にあるときは使わない)
+            let _sumcut = if outer_first(&params) && !early_sol && comp_r.is_none() && hnf_subst_map.is_empty() { sumcut::start(p, &prob, &postsolve, &scaling.d, &remaining(params)) } else { None };
             let params = match sumside.as_mut() {
                 Some(g) => MipParams { threads: g.main_threads(params.threads), ..params },
                 None => params,
             };
-            let prob = if comp_r.is_none() && !early_sol && (!params.submip || subb::sub_tables()) && params.restarts == 0 && env_str!("ENOMOTO_MIP_NO_SYMMETRY").is_none() && !sym_late {
+            let prob = if comp_r.is_none() && !early_sol && (!params.submip || subb::sub_tables()) && params.restarts == 0 && env_str!("ENOMOTO_MIP_NO_SYMMETRY").is_none() && !sumcut::lossless() && !sym_late {
                 // 試作 `ENOMOTO_MIP_PRELCG` の段 1b: 軌道で広げた同値の行は対称性の処理の後に足す ([`prelcg::take_pending_rows`])
                 prelcg::take_pending_rows(add_symmetry_rows(prob, &params, &mut postsolve, false))
             } else if sym_restart {
@@ -9567,7 +9574,7 @@ fn presolve_mip(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs: Opti
                 && row.iter().any(|&(k, v)| k != j && p.cost[k] >= 0.0 && p.cost[k] - p.cost[j] * v / aj < -1e-9 * (1.0 + p.cost[k].abs()))
         })
     };
-    if !submip && INTSING_HOLD.with(|h| h.get()) == 0 && !DOMCOL_REPRESOLVING.with(|f| f.get()) && env_def!("ENOMOTO_MIP_DOMCOL", "1").is_some() && intsing_domfirst() && cost_negating_singleton(p) {
+    if !submip && INTSING_HOLD.with(|h| h.get()) == 0 && !DOMCOL_REPRESOLVING.with(|f| f.get()) && domcol_on() && intsing_domfirst() && cost_negating_singleton(p) {
         let t0 = std::time::Instant::now();
         let mut fix = dominated_binary_fixings(p);
         knowscope::domsym_filter(0, &mut fix, |_| true);
@@ -9592,7 +9599,7 @@ fn presolve_mip(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs: Opti
             return r;
         }
     }
-    if !submip && INTSING_HOLD.with(|h| h.get()) == 0 && !DOMCOL_REPRESOLVING.with(|f| f.get()) && env_def!("ENOMOTO_MIP_DOMCOL", "1").is_some() && intsing_order() {
+    if !submip && INTSING_HOLD.with(|h| h.get()) == 0 && !DOMCOL_REPRESOLVING.with(|f| f.get()) && domcol_on() && intsing_order() {
         INTSING_HOLD.with(|h| h.set(1));
         INTSING_HELD.with(|h| h.set(0));
         let r = presolve_mip_depth(p, verbose, submip, lp_probe_secs, 0);
@@ -10170,7 +10177,7 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
         eprintln!("MIP: presolve: dominated binary fixings skipped (PREMARG d: the last one fixed nothing and only rows and narrower bounds changed since)");
     }
     // 外側の求解の時間の上限 (壁時計) を過ぎていれば探さない (uc720-7-4-4-8 で 1.5 秒かかる)
-    if env_def!("ENOMOTO_MIP_DOMCOL", "1").is_some() && !submip && !DOMCOL_REPRESOLVING.with(|f| f.get()) && !dom_skip && !overrun::past_limit() {
+    if domcol_on() && !submip && !DOMCOL_REPRESOLVING.with(|f| f.get()) && !dom_skip && !overrun::past_limit() {
         let t0 = std::time::Instant::now();
         let mut fix = dominated_binary_fixings(&prob);
         if verbose {
@@ -16289,16 +16296,21 @@ impl Drop for DebugSolScope {
     }
 }
 
+/// `ENOMOTO_MIP_DOMCOL` (既定で使う): 0-1 列の支配による固定を使うか (解を失うので [`sumcut`] の子では使わない)
+fn domcol_on() -> bool {
+    env_def!("ENOMOTO_MIP_DOMCOL", "1").is_some() && !sumcut::lossless()
+}
+
 /// `ENOMOTO_MIP_DUALEQ` の値 (2026-11-28 から既定 `1`: 前処理の最後に双対の議論で行を等式にし、かけ直しで縮んだときだけ使う。
 /// `=0`・`off` で使わない (前の既定)、`=early` は前処理の前にかける試作)。analysis/dualeq2_20261127
 pub(crate) fn dualeq() -> Option<&'static str> {
-    env_def!("ENOMOTO_MIP_DUALEQ", "1")
+    env_def!("ENOMOTO_MIP_DUALEQ", "1").filter(|_| !sumcut::lossless())
 }
 
 /// `ENOMOTO_MIP_DUALEQ_CS` の値 (2026-12-20 に既定 `1` にした (利用者の承認)、analysis/slow_coll_20261219/nsrand-ipx.md 6 節。
 /// 費用のある連続の列シングルトンの行も等式にする。`=0`・`off` で前の形 (使わない)、`=n` は数えるだけ。[`dual_row_equalities`])
 fn dualeq_cs() -> Option<&'static str> {
-    env_def!("ENOMOTO_MIP_DUALEQ_CS", "1")
+    env_def!("ENOMOTO_MIP_DUALEQ_CS", "1").filter(|_| !sumcut::lossless())
 }
 
 /// 試作 `ENOMOTO_MIP_SPARSIFY_TIE=a` を使うか ([`sparsify_rows_highs`] の同点の倍率の選び方。既定は切)
