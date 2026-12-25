@@ -650,3 +650,6 @@ RISE_RESOLVE は「最適」の答えにしか起きないので、時間切れ�
 
 PROBE_EXACT を入れた数え: 広い種 0〜7999 の 1T は増えた種なし、fuzz 一式の 1T は食い違い 0 (smallcoef は BAD 6・UNSOLVED 5)、発火は smallcoef の
 7 回だけ。P58 の 1T と fuzz 一式の 4T はこれから。調べ終わった smallcoef の種の見分けは `fuzz_smallcoef.py` の `KNOWN` にも書いた。
+
+P58 の 4T (300 秒、直列、58 問、最適 51・時間切れ 7、再スタート 17 回) も 4 つとも発火 0 (`guard_p58_4t.jsonl`)。1T と合わせて、RISE_RESOLVE は既定のままにする。
+数えた版は aed4289ec で、後から足した解き直しの手間の上限 (0a73ac1f0) は入っていない。上限は解き直しの間だけ働くので、発火 0 の問題には関わらない。
