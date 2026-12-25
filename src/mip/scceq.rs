@@ -392,7 +392,7 @@ pub(crate) fn analyze(p: &MipProblem, lo: &[f64], up: &[f64], pairs: &[(u32, u32
     (r, work)
 }
 
-/// 試作 `ENOMOTO_MIP_PAIRROW` ([`super::pairrow`]): 行・衝突の組に、「同じ量の範囲が交わらない文字は同時に真にならない」を足したグラフで
+/// `ENOMOTO_MIP_PAIRROW` ([`super::pairrow`]): 行・衝突の組に、「同じ量の範囲が交わらない文字は同時に真にならない」を足したグラフで
 /// 固定と同値を出す。`ivs` は量ごとの文字の範囲 (外向きに広げてあること)。範囲の端で整列した鎖で表すので辺は文字の数に比例する
 pub(crate) fn analyze_ivs(p: &MipProblem, ivs: &[Vec<super::pairrow::Iv>]) -> Result<Out, (usize, String)> {
     let n = p.n;
