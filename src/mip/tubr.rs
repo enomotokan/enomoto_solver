@@ -19,7 +19,7 @@
 use super::problem::MipProblem;
 
 fn integral(v: f64) -> bool {
-    (v - v.round()).abs() <= 1e-9 * (1.0 + v.abs())
+    (v - v.round()).abs() <= (1e-9 * (1.0 + v.abs())).min(1e-6)
 }
 
 /// 判定の数 (診断用)

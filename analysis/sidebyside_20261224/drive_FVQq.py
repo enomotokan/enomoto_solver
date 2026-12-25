@@ -15,7 +15,7 @@ def full(p):
         if r["problem"] == p and r["result"].get("status") not in ("crash", "fetch_error"): g[r.get("boot")].add(r["cfg"])
     return any(len(c) == 4 for c in g.values())
 t0, n = time.time(), 0
-for p in S["order"][60:93]:  # 94 番目から上は SBQUOT (HEAD5 12-25 10:05)
+for p in S["order"][60:90]:  # 91 番目から上は SBQUOT (SBQUOT 12-25 13:23)
     if full(p): continue
     if n >= N or time.time() - t0 > LIM * 60: break
     T = Path("/tmp") / f"shard_FVQq_{os.getpid()}.json"; T.write_text(json.dumps({"shards": [[r for r in S["shards"][0] if r[0] == p]]}))
