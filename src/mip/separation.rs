@@ -1168,6 +1168,8 @@ pub(super) struct SepState {
     pub(super) path_bud: Option<PathBud>,
     /// 同: 残りうるカットが 1 本も出ずに終わった回が続いた数 (根・木)
     pub(super) path_dry: [u32; 2],
+    /// 経路集約の走査の手間の通算 (`ENOMOTO_MIP_PROBE_SEPWORK` が差を読む)
+    pub(super) path_walk: u64,
     /// 診断 `ENOMOTO_MIP_PATHSTART_LOG`: [始点の数, 1000 本目までの秒, そのときの集約行の数・候補の数]
     pub(super) path_log: Option<(usize, f64, usize, usize)>,
     /// 試作 `ENOMOTO_MIP_LASSOAGG=s` ([`super::lassoagg`]): 次の分離のラウンドで lasso の集約を足す (伸びが鈍って止める判定が出たときだけ立てる)
@@ -2780,7 +2782,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return None;
         }
         run.tk_a = crate::ticks::raw();
-        let sep_c0 = sep_clock();
+        let (sep_c0, walk0) = (sep_clock(), self.sep.path_walk);
         let over = over.unwrap_or_else(|| {
             if run.td_c {
                 self.sep.tls.probe_work.1 >= self.sep.tls.probe_work.2 || self.probe_tk_over()
@@ -2851,7 +2853,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let d = if run.fit_d { d.min(run.deadline) } else { d };
         let d = Some(self.deadline.map_or(d, |g| g.min(d)));
         run.it_r0 = self.lp.total_iterations();
-        run.sep_tk = sep_clock() - sep_c0;
+        // 経路集約の走査は手間の単位に入っていない (app1-2 で 7 秒に対し 0.16 秒分)。配列を順に流す手間なので `LUM` の重みで足す
+        run.sep_tk = sep_clock() - sep_c0 + self.sep.path_walk.wrapping_sub(walk0) as f64 * crate::ticks::weight(crate::ticks::LUM);
         Some(SolveLimits { iteration_limit: 10 * self.avg_node_iters().max(1000) + 10_000, cutoff: f64::INFINITY, deadline: d })
     }
 
@@ -2870,6 +2873,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let w = (self.lp.total_iterations() - run.it_r0) as f64 * (self.lp.num_rows() as f64 / run.m0.max(1) as f64) / run.root_it + sw.max(0.05);
             run.w_side += w;
             self.sep.tls.probe_work.1 += w;
+            if env_str!("ENOMOTO_MIP_PATHSTART_LOG").is_some() {
+                eprintln!("PROBESEP round {r} sep {:.4}s share {:.4} work {w:.4}", run.sep_tk * 1e-9, run.sep_tk / (self.root_lp_ticks / self.root_lp_iters.max(1) as f64 * run.root_it).max(1.0));
+            }
         }
         if st != LpStatus::Optimal {
             run.done = true;
@@ -9560,6 +9566,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut touched: Vec<usize> = Vec::new();
         let mut used_row = vec![false; m];
         let mut starts = 0usize;
+        // 走査の手間 (触った行・列・非零の数。`ENOMOTO_MIP_PROBE_SEPWORK` だけが読む。`generate_cuts` の分は手間の単位の側で数えている)
+        let mut walk = (n + m + lp_rows[..m].iter().map(|r| r.len()).sum::<usize>()) as u64;
         // 始点の行 (既定は元の行だけ。カットの行は相手としてだけ使う)
         let m_start = if env_str!("ENOMOTO_MIP_PATH_START_CUTS").is_some() { m } else { p.m.min(m) };
         // `ENOMOTO_MIP_PATH_TIGHT_STARTS`: 始点は効いている行だけ (HiGHS)。`ENOMOTO_MIP_PATH_ROTATE`: 始点の行の順を
@@ -9676,6 +9684,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let mut weights: Vec<(usize, f64)> = init;
             for &(i, w) in &weights {
                 used_row[i] = true;
+                walk += lp_rows[i].len() as u64;
                 for &(j, a) in &lp_rows[i] {
                     if !in_agg[j] {
                         in_agg[j] = true;
@@ -9734,6 +9743,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         }
                     }
                 }
+                walk += touched.len() as u64;
                 // 打ち消す連続変数: 境界から最も離れたもの
                 let amax = touched.iter().fold(0.0f64, |mx, &j| mx.max(agg[j].abs()));
                 let mut best: Option<(usize, f64)> = None;
@@ -9756,9 +9766,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             continue;
                         }
                         let k0 = ((self.rand() * (b - a) as f64) as usize).min(b - a - 1);
-                        pick = (0..b - a).map(|k| col_rows[j][a + (k0 + k) % (b - a)]).find(|&i| !used_row[i]).map(|i| (i, 0.0));
+                        pick = (0..b - a).map(|k| col_rows[j][a + (k0 + k) % (b - a)]).inspect(|_| walk += 1).find(|&i| !used_row[i]).map(|i| (i, 0.0));
                     }
                 }
+                walk += if fastpick { 0 } else { col_rows[j].len() as u64 };
                 for &i in if fastpick { &[][..] } else { &col_rows[j][..] } {
                     if used_row[i] {
                         continue;
@@ -9769,6 +9780,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                 }
                 let Some((r, _)) = pick else { break };
+                walk += lp_rows[r].len() as u64;
                 let arj = lp_rows[r].iter().find(|&&(k, _)| k == j).map_or(0.0, |&(_, a)| a);
                 if arj.abs() < 1e-9 {
                     break;
@@ -9815,6 +9827,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         self.sep.path_bud = bud;
+        self.sep.path_walk = self.sep.path_walk.wrapping_add(walk);
         if let Some(t) = start_log {
             let (a, b, c) = log1000.unwrap_or((t.elapsed().as_secs_f64(), self.sep.path_collect.as_ref().map_or(0, |v| v.len()), cands.len()));
             self.sep.path_log = Some((starts, a, b, c));
