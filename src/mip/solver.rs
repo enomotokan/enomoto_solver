@@ -9748,6 +9748,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         path_offset: 0,
         path_bud: None,
         path_dry: [0; 2],
+        path_walk: 0,
         path_log: None,
         lasso_round: false,
         hcm_auto: snap.as_ref().is_some_and(|sn| sn.hcm_auto),
@@ -19278,6 +19279,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 試作 `ENOMOTO_MIP_ROOTLCG`: 根の LP の前 (FJ などの解が出た後) にも全体の LCG を回す
         self.shrink_note("presolve end");
+        self.trim_heap();
         if self.root_lcg_tick("before the root LP") {
             self.join_fj_thread();
             return self.finish_root_gap("global LCG before the root LP", self.prune_limit());
@@ -19852,6 +19854,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         self.shrink_note("root LP end");
+        self.trim_heap();
         // 試作 `ENOMOTO_MIP_ROOTLCG`: 根の LP の後 (カットの前) にも全体の LCG を回す
         if self.root_lcg_tick("after the root LP") {
             self.join_fj_thread();
@@ -21404,6 +21407,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if !self.params.submip && self.snap.is_none() && self.params.restarts == 0 && rr2fix('h') {
                     RR2_HEUR.with(|c| c.set((c.get().0, rr2_now().unwrap_or(f64::NAN))));
                 }
+                self.trim_heap();
                 if self.params.verbose {
                     eprintln!("MIP: after root heuristics: incumbent {:?} ({:.2}s)", self.incumbent.as_ref().map(|(z, _)| *z), self.start.elapsed().as_secs_f64());
                     // 診断 `ENOMOTO_MIP_ROOTCPU_DIAG` ([`super::rootcpu`]): 根のヒューリスティクスの終わりの CPU の数え
@@ -22655,6 +22659,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // `PARHOLD` の `c`: 根の段を終える (残った区間を下ろす)
                 super::fj::root_release_all();
                 self.shrink_note("root end");
+                self.trim_heap();
                 self.start_workers(&mut plunge);
             }
             if self.pool.is_some() && super::dyncount_branch::main_on() && !self.params.submip {
@@ -26990,6 +26995,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
             );
         }
         !matches!(st, Some(LpStatus::Infeasible))
+    }
+
+    /// 外側の根の主の求解の段の変わり目 (前処理・根の LP・根の発見法・根の終わり) で、返却済みの領域を OS に返す ([`crate::memguard::trim`])
+    fn trim_heap(&self) {
+        if !self.params.submip && self.snap.is_none() && self.pool_tid == 0 {
+            crate::memguard::trim();
+        }
     }
 
     /// 診断 `MIP: SHRINK` (verbose のときだけ、状態は変えない。HEAD5 経由の利用者の観点 2026-12-13、analysis/parlcg_20261213 7 節):
