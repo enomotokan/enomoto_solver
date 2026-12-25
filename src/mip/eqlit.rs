@@ -171,7 +171,7 @@ fn pairs_of(p: &MipProblem, pool: &LitConflictPool) -> Vec<(u32, u32)> {
     let mut v = Vec::new();
     for c in pool.live() {
         if c.len() == 2 {
-            if let (Some(a), Some(b)) = (lit01(p, &c[0]), lit01(p, &c[1])) {
+            if let (Some(a), Some(b)) = (lit01(p, &c.at(0)), lit01(p, &c.at(1))) {
                 if a / 2 != b / 2 {
                     v.push((a.min(b), a.max(b)));
                 }
@@ -528,7 +528,7 @@ mod tests {
         assert!(!r.contradiction);
         assert_eq!(r.equiv, vec![(0, 1, false)]);
         assert!(r.pool_changed && r.rows_changed);
-        let mut live: Vec<Vec<(usize, bool, u64)>> = pool.live().map(|c| key(c)).collect();
+        let mut live: Vec<Vec<(usize, bool, u64)>> = pool.live().map(|c| key(&c.to_vec())).collect();
         live.sort();
         let mut want: Vec<Vec<(usize, bool, u64)>> = [vec![one(0), zero(0)], vec![one(0), one(2), zero(3)]].iter().map(|c| key(c)).collect();
         // {x0 = 1, x1 = 0} と {x0 = 0, x1 = 1} はどちらも x0 と ¬x0 を含むので消える
@@ -555,7 +555,7 @@ mod tests {
         let mut st = State::default();
         let r = reduce(&p, &mut pool, &[(8, 1)], &mut st).expect("runs");
         assert!(!r.equiv.is_empty());
-        let after: Vec<Vec<Lit>> = pool.live().cloned().collect();
+        let after: Vec<Vec<Lit>> = pool.live().map(|c| c.to_vec()).collect();
         for m in 0..(1u32 << n) {
             let x: Vec<f64> = (0..n).map(|j| f64::from((m >> j) & 1)).collect();
             let rows_ok = (0..p.m).all(|i| {
