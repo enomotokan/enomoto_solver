@@ -1,5 +1,6 @@
 """既定化・直しをまとめた効果の測り直し (HEAD5、2026-12-25): P58 を新旧 2 つの版で解く。
 python3 total.py スレッド数 [種] → res_total.jsonl (続きから回る)。`python3 total.py sum` で表。
+`TOTAL_P=mas74,rout` で問題を絞る (種 1 で遅くなった問題の確かめ用。選んだ問題なので全体の比には混ぜない)。
 版は別の作業木 (NEW・OLD)。300 秒・直列、版の順は問題ごとに入れ替え。秒の比は (秒+10) の相乗平均、問題で引き直す bootstrap 95%。
 両方時間切れの組は 1。ログは logs/ (.gitignore)。計測中の印 <git dir>/measuring を置く。"""
 import atexit, collections, gzip, json, math, os, random, signal, subprocess, sys, time
@@ -8,6 +9,7 @@ D = Path(__file__).resolve().parent; W = D.parents[1]; OUT = D / "res_total.json
 TREE = {"new": Path("/home/user/es_new"), "old": Path("/home/user/es_a705")}
 P = sorted({j[0] for j in json.load(open(W / "analysis/dynparam_20261223/jobs_b5_p58.json"))}); OK = ("optimal", "infeasible")
 R = [json.loads(l) for l in open(OUT)] if OUT.exists() else []
+if os.environ.get("TOTAL_P"): P = os.environ["TOTAL_P"].split(",")
 def T(x): return min(x.get("time") or TL, TL) if x["status"] in OK else TL
 def run(th, s):
     sys.path.insert(0, str(W / "scripts")); import run_miplib_benchmark as rb

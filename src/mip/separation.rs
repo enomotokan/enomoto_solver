@@ -3159,7 +3159,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let cut_frac = if sub_agg { tunable!("ENOMOTO_T_MIP_SUBMIP_CUT_AGG_TIME_FRAC", 0.5, f64) } else { tunable!("ENOMOTO_T_MIP_CUT_TIME_FRAC", 0.1, f64) };
         let mut time_cap = if self.params.frac_tl().is_finite() { cut_frac * self.params.frac_tl() } else { f64::INFINITY };
         // 試作 `ENOMOTO_MIP_CUTCAP_OFF` の `t` ([`cutcap_off`]): 外側の根のループ (サブ MIP でない) の時間の上限を外す
-        if cutcap_off('t') && !self.params.submip {
+        // 試作 `ENOMOTO_MIP_SUMCUT` の子は、番を渡す側が手間で止める
+        if (cutcap_off('t') || super::sumcut::lossless()) && !self.params.submip {
             time_cap = f64::INFINITY;
         }
         // 根のヒューリスティクスの間にカットを強める求解: 止めの合図まで続ける (ラウンド数・時間の上限なし)
@@ -6159,6 +6160,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if job.is_none() && self.snap.is_none() {
                 self.root_cut_lb = self.root_cut_lb.max(obj + p.offset);
                 self.sumside_note(self.root_cut_lb);
+                if super::sumcut::lossless() && !self.params.submip {
+                    super::sumcut::child_rows(obj + p.offset, &self.lp.row_duals(), &self.lp.reduced_costs_ref(), |i| (self.lp.row_ref(i), self.lp.row_bounds(i).0, self.lp.row_bounds(i).1), |j| self.lp.col_bounds(j));
+                }
                 self.note_root_proven(obj + p.offset);
                 // `ENOMOTO_MIP_TREE4_RCUNION` (試作): このラウンドの LP の被約費用を根の被約費用による固定に足す
                 self.tree4_rc_add(obj + p.offset);
@@ -10430,7 +10434,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     p.offset,
                     p.sense_sign,
                     p.is_int.clone(),
-                    p.rows.iter().cloned().chain(aux.iter().map(|(r, _)| r.clone())).collect(),
+                    p.rows.iter().cloned().chain(aux.iter().map(|(r, _)| r.clone())).collect::<Vec<_>>(),
                     p.row_lo.iter().copied().chain(aux.iter().map(|&(_, b)| b)).collect(),
                     p.row_up.iter().copied().chain(aux.iter().map(|&(_, b)| b)).collect(),
                 );
