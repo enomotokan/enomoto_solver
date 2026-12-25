@@ -1,11 +1,11 @@
 #!/bin/bash
 # ENOMOTO_MIP_NOCONST=b1,b2 の fuzz 一式 (../prrfuzz.sh の写しに、ほかの scripts/*fuzz*.py を足したもの)。bash fuzz_nc.sh <スレッド数>
-# NC=… で印を替える (NC=0 で既定)。
+# NC=… で印を替える (NC= と空で渡すと環境変数を付けず今の既定、NC=0 で前の形)。
 set -u
 cd "${ROOT:-/home/user/es_nc}"; export PYTHONPATH="$PWD/python"
 for k in $(env | grep -o '^ENOMOTO_[A-Z0-9_]*'); do unset $k; done
 export ENOMOTO_MIP_THREADS=${1:?スレッド数}
-export ENOMOTO_MIP_NOCONST=${NC:-b1,b2}
+[ -n "${NC-b1,b2}" ] && export ENOMOTO_MIP_NOCONST="${NC-b1,b2}"
 L=/home/user/enomoto_solver/analysis/dynparam_20261223/noconst/logs_fuzz/${TAG:-b12}_t$ENOMOTO_MIP_THREADS; mkdir -p $L
 G="env ENOMOTO_MIP_REL_GAP=1e-9"
 # run 名前 台本 問題数 [残りの引数...]
