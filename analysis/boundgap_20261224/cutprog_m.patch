@@ -1,0 +1,335 @@
+diff --git a/src/mip/altroot.rs b/src/mip/altroot.rs
+index 58ee9b0e08..a9ebe26afb 100644
+--- a/src/mip/altroot.rs
++++ b/src/mip/altroot.rs
+@@ -112,7 +112,7 @@ impl<L: MipLp> Solver<'_, L> {
+     }
+ 
+     /// LP の列の境界が大域の境界より狭い列の数 (0 なら、この LP の値は問題全体の下界。行は大域のものだけなので)
+-    fn altroot_tight_cols(&self) -> usize {
++    pub(super) fn altroot_tight_cols(&self) -> usize {
+         let mut n = 0;
+         for j in 0..self.p.n {
+             let (l, u) = self.lp.col_bounds(j);
+diff --git a/src/mip/separation.rs b/src/mip/separation.rs
+index 822ea8f2cb..a57a7a5674 100644
+--- a/src/mip/separation.rs
++++ b/src/mip/separation.rs
+@@ -83,11 +83,53 @@ pub(super) fn cutflat(c: char) -> bool {
+ ///   同じだけ、上がらない手間が続いたら止める ([`cutprog_n`])。`p` は伸びを |目的値| と比べるので、定数項の大きい問題 (uccase9) で伸びを見落とした。
+ ///   手間の半分はループの始めから数え (`p` は求解の始めから数え、snp-02-004-104 で 1 ラウンドも延びなかった)、実時間の守りは次のラウンドを見込んで
+ ///   制限時間の (1 − 根のカットの割合) に置く
++/// - `m`: `n` の続きを、根の発見法を 1 回まわした後に回す ([`cutprog_m`]、呼び直しは [`Solver::cutprog_more`])。上限に着いた時は既定と同じにループを抜け、
++///   続ける値打ちがあれば伸びの記録を [`CpMore`] に残す
+ /// `p` では実時間が同じ割合を越えたら止める守りがある (手間と実時間の比が大きい問題のため。働くと道筋が台の速さで変わるので `wall guard` とログに出す)
+ pub(super) fn cutprog(c: char) -> bool {
+     env_str!("ENOMOTO_MIP_CUTPROG").is_some_and(|v| v != "0" && v != "off" && (v.contains(c) || (c == 'p' && v == "1")))
+ }
+ 
++/// `ENOMOTO_MIP_CUTPROG` の `m`: 上限で抜けた根のカットのループの記録 (根の発見法の後の続きに引き継ぐ)
++pub(super) struct CpMore {
++    /// ラウンドごとの LP の値と時計 (先頭はループの始め)
++    hist: Vec<f64>,
++    t: Vec<f64>,
++    /// 抜けた時の時計と、ループの実時間
++    now: f64,
++    wall: f64,
++    /// 根の発見法 1 回分の (手間の秒, 実時間の秒)。続きの後の発見法の分として残す
++    pub(super) heur: (f64, f64),
++}
++
++impl CpMore {
++    pub(super) fn rounds(&self) -> usize {
++        self.hist.len() - 1
++    }
++}
++
++/// `ENOMOTO_MIP_CUTPROG` の `m`: 根のカットのループを止める理由 (空なら続ける)。引数は [`cutprog_n`] と同じ形。待つ長さ (最後に上がった時までの手間) に
++/// 初めの 1 ラウンドの手間を数えない (s250r10 は重い 1 ラウンド目で一度だけ上がり、`n` は同じ手間がたまるまで 6〜7 ラウンド待った)。
++/// 1 ラウンド目だけで上がった時は、もう 1 ラウンド回して見る。記録がなければ (1 ラウンドも終えていない) 1 ラウンド回して測る
++fn cutprog_m(hist: &[f64], t: &[f64], now: f64, half: f64) -> &'static str {
++    if hist.len() < 2 {
++        return "";
++    }
++    let (mut best, mut last) = (hist[0], t[0]);
++    for (&z, &tz) in hist.iter().zip(t).skip(1) {
++        if z.is_finite() && (!best.is_finite() || z - best > 1e-9 * z.abs().max(1.0)) {
++            (best, last) = (z, tz);
++        }
++    }
++    if now - last > last - t[1] {
++        "prog_even"
++    } else if now - t[0] > half {
++        "prog_half"
++    } else {
++        ""
++    }
++}
++
+ /// `ENOMOTO_MIP_CUTPROG` の `n`: 根のカットのループを止める理由を返す (空なら続ける)。`hist`・`t` はラウンドごとの LP の値 (最小化の向き) と時計 (先頭はループの始め)、
+ /// `half` は手間の上限 (秒)、`wall` は求解の始めからの実時間、`loop_wall` はループの始めからの実時間、`tl` は制限時間
+ fn cutprog_n(hist: &[f64], t: &[f64], now: f64, half: f64, wall: f64, loop_wall: f64, tl: f64) -> &'static str {
+@@ -1201,6 +1243,8 @@ pub(super) struct SepState {
+     /// 手間の上限 (このループの LP の反復の合計の上限) と停滞の判定 (窓のラウンド数, 相対の伸び)。`Some` の間は [`Self::root_cut_loop`] が
+     /// カットの選び方の比べをせず、この手間の上限と停滞の判定で止まる
+     pub(super) cut_cont: Option<(u64, usize, f64)>,
++    /// 試作 `ENOMOTO_MIP_CUTPROG` の `m`: 根の発見法の後に続けるカットのループの記録
++    pub(super) cp_more: Option<CpMore>,
+     /// 試作 `ENOMOTO_MIP_MC11FIX2` の `c` ([`mc11fix2`]): `cut_cont` で主が続けるループを、初めから第 2 段階 (HiGHS のスコア) で
+     /// このラウンド数だけ回す (0 なら使わない)
+     pub(super) cut_cont_p2: usize,
+@@ -3664,7 +3708,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         let cut_hard = cs_outer && self.snap.is_none() && super::solver::cuthard();
+         // 試作 `ENOMOTO_MIP_CUTPROG` ([`cutprog`]): 最初の根だけ (再スタートの後の根は今の上限のまま)。ループの続き・木からの呼び直し
+         // (`cut_cont`、手間の上限と窓で別に止まる) では働かせない
+-        let cp_on = cs_outer && self.snap.is_none() && self.params.restarts == 0 && self.sep.cut_cont.is_none() && self.params.frac_tl().is_finite() && (cutprog('p') || cutprog('n'));
++        let cp_on = cs_outer && self.snap.is_none() && self.params.restarts == 0 && self.sep.cut_cont.is_none() && self.params.frac_tl().is_finite() && (cutprog('p') || cutprog('n') || cutprog('m'));
++        // `m` の続き: 前のループの記録 (止め方は [`cutprog_m`] だけで決め、時間の上限は外す)
++        let cp_more = self.sep.cp_more.take().filter(|_| self.sep.cut_cont.is_some());
+         let cp_half = tunable!("ENOMOTO_T_MIP_CUTPROG_HALF", 0.5, f64) * self.params.frac_tl();
+         let flat_stop = if cs_outer { tunable!("ENOMOTO_T_MIP_CUT_FLAT_STOP", 0usize, usize) } else { 0 };
+         let flat_eps = tunable!("ENOMOTO_T_MIP_CUT_FLAT_EPS", 1e-9, f64);
+@@ -3705,6 +3751,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         if work_cap > 0.0 {
+             time_cap *= tunable!("ENOMOTO_T_MIP_CUT_WORK_TIME_MULT", 2.0, f64);
+         }
++        if cp_more.is_some() {
++            time_cap = f64::INFINITY;
++        }
+         // `ENOMOTO_T_MIP_CUT_LP_WORK_PREV` = q (> 0、既定 5、2026-11-01 に cs2 として既定化。`0` で使わない): 1 回の LP の反復の上限を、このループで最適まで解けたカットの LP の
+         // 反復の最大の q 倍より小さくしない (physiciansched6-2 は 0・1 ラウンドの LP が 900・808 反復で、2 ラウンド目の 1166 反復を
+         // 上限 1000 で外していた。neos-960392 は 133・126 反復で、2 ラウンド目の密なカットの LP は 3447 反復)
+@@ -4473,7 +4522,40 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 hold
+             };
+             // 試作 `ENOMOTO_MIP_CUTPROG` ([`cutprog`]): 上限を越えても、直近のラウンドで伸びていれば上限で止めない
++            if let Some(c) = &cp_more {
++                // 前のループの時計を、このループの始めにつなぐ (間の発見法の手間は数えない)
++                let d = ext_t[0] - c.now;
++                let hist: Vec<f64> = c.hist.iter().chain(&ext_hist[1..]).copied().collect();
++                let t: Vec<f64> = c.t.iter().map(|v| v + d).chain(ext_t[1..].iter().copied()).collect();
++                let wall = c.wall + t_loop_wall.elapsed().as_secs_f64();
++                // 次のラウンドの見込み (直前のラウンドの手間。記録がなければ根の LP の手間) と発見法 1 回分が、残り時間に収まるか
++                let k = t.len();
++                let next = if k >= 2 { t[k - 1] - t[k - 2] } else { self.root_lp_ticks.max(0.0) * 1e-9 };
++                let (need, left) = match super::solver::det1t_left() {
++                    Some(l) => (next + c.heur.0, l),
++                    None => (if k >= 2 { next * wall / (now - t[0]).max(1e-6) } else { self.root_lp_secs } + c.heur.1, self.secs_left()),
++                };
++                let why = match cutprog_m(&hist, &t, now, cp_half) {
++                    "" if need > left => "prog_fit",
++                    w => w,
++                };
++                if self.params.verbose {
++                    eprintln!(
++                        "MIP: cut round {round}: CUTPROG m: continued loop, {:.3}s of loop work, next round and heuristics {need:.2}s of {left:.2}s left -> {}",
++                        now - t[0],
++                        if why.is_empty() { "continue" } else { why }
++                    );
++                }
++                if !why.is_empty() {
++                    cutstop = why;
++                    break;
++                }
++            }
+             let cp_stop: Option<&'static str> = (cp_on && now - cap_base > time_cap).then(|| {
++                if cutprog('m') {
++                    let w = cutprog_m(&ext_hist, &ext_t, now, cp_half);
++                    return if w.is_empty() { "prog_later" } else { w };
++                }
+                 if cutprog('n') {
+                     return cutprog_n(&ext_hist, &ext_t, now, cp_half, self.start.elapsed().as_secs_f64(), t_loop_wall.elapsed().as_secs_f64(), self.params.frac_tl());
+                 }
+@@ -4501,6 +4583,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                     match why {
+                         "" => "continue",
+                         "prog_flat" => "cap (no recent progress)",
++                        "prog_later" => "cap (to be continued after the root heuristics)",
+                         "prog_phase2" => "cap (phase 2)",
+                         "prog_even" => "cap (as much work without a rise as before the last rise)",
+                         "prog_half" => "cap (half of the time limit)",
+@@ -4514,6 +4597,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             }
+             if self.time_up() || (now - cap_base > time_cap && round >= min_rounds && !cap_hold) || (phase2 && now - t_loop0 > phase2_deadline && !heavy && !determ_job) || stopped(&job) || cont_stop {
+                 cutstop = if self.time_up() { "time_limit" } else if now - cap_base > time_cap && round >= min_rounds && !cap_hold { cp_stop.unwrap_or("time_cap") } else if phase2 && now - t_loop0 > phase2_deadline && !heavy && !determ_job { "phase2_time" } else { "stopped" };
++                if cutstop == "prog_later" {
++                    self.sep.cp_more = Some(CpMore { hist: std::mem::take(&mut ext_hist), t: std::mem::take(&mut ext_t), now, wall: t_loop_wall.elapsed().as_secs_f64(), heur: (0.0, 0.0) });
++                }
+                 break;
+             }
+             if phase2 && td_p && !heavy && !determ_job && cut_work(loop_iters, work_rounds) > p2_work_cap {
+@@ -14804,7 +14890,7 @@ fn base_term_keep(a: f64, k: usize, n: usize, vars: &super::cuts::CutVars, thr:
+ 
+ #[cfg(test)]
+ mod cutprog_tests {
+-    use super::cutprog_n;
++    use super::{cutprog_m, cutprog_n};
+ 
+     /// 目的関数の定数項を足しても止める所が変わらず、上がらない手間が続いたとき・手間の半分・実時間の守りで止まる
+     #[test]
+@@ -14827,4 +14913,18 @@ mod cutprog_tests {
+         // 一度も上がらなければ続けない
+         assert_eq!(cutprog_n(&[1.0, 1.0], &[100.0, 110.0], 110.0, 150.0, 60.0, 10.0, 300.0), "prog_even");
+     }
++
++    /// `m`: 初めの 1 ラウンドの手間は待つ長さに数えない。1 ラウンド目だけで上がったらもう 1 ラウンド、記録がなければ 1 ラウンド回す
++    #[test]
++    fn m_does_not_wait_for_the_first_round() {
++        assert_eq!(cutprog_m(&[0.0], &[100.0], 100.0, 150.0), "");
++        assert_eq!(cutprog_m(&[0.0, 5.0], &[100.0, 117.0], 117.0, 150.0), "");
++        assert_eq!(cutprog_m(&[0.0, 5.0, 5.0], &[100.0, 117.0, 121.5], 121.5, 150.0), "prog_even");
++        assert_eq!(cutprog_m(&[0.0, 0.0], &[100.0, 117.0], 117.0, 150.0), "prog_even");
++        // 3 ラウンド目の上がり (1 ラウンド目の後 20 秒) からは 20 秒まで待つ
++        let (h, t) = ([0.0, 5.0, 6.0, 7.0, 7.0], [100.0, 110.0, 120.0, 130.0, 145.0]);
++        assert_eq!(cutprog_m(&h, &t, 145.0, 150.0), "");
++        assert_eq!(cutprog_m(&h, &t, 151.0, 150.0), "prog_even");
++        assert_eq!(cutprog_m(&h, &t, 145.0, 30.0), "prog_half");
++    }
+ }
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index 0813498a58..e7cd8105ca 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -9765,6 +9765,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
+         dom_ready: 0,
+         last_cut_lp_secs: f64::INFINITY,
+         cut_cont: None,
++        cp_more: None,
+         cut_cont_p2: 0,
+         nc_root_cnt: [0; 2],
+         nca_cut_nnz: None,
+@@ -12909,6 +12910,85 @@ impl<'a, L: MipLp> Solver<'a, L> {
+     }
+ 
+     /// カットの後の根の LP の値 `root_obj` も使って根を閉じるか ([`Self::root_gap_closed_at`]。`ENOMOTO_MIP_NO_ROOT_CUT_GAP_EXIT` なら使わない)
++    /// 試作 `ENOMOTO_MIP_CUTPROG` の `m` (analysis/boundgap_20261224/design_cutprog.md): 時間の上限で抜けた根のカットのループを、根の発見法の後で続ける。
++    /// LP の値が上がったら、根の発見法の決め手になる解法をもう一度回す。`tot` は 1 回目の発見法の全体の枠。偽なら根で終わる (下界が打ち切り値に届いた・期限)
++    fn cutprog_more(&mut self, root_iters: u64, root_obj: &mut f64, tot: Option<f64>) -> bool {
++        let Some(c) = self.sep.cp_more.take() else { return true };
++        if self.early_restart || self.time_up() || self.root_gap_closed() || self.fractional(&self.lp.col_values()).is_empty() {
++            return true;
++        }
++        // LP の境界が大域の境界より狭ければ (発見法の後始末の漏れ)、根の LP でないので続けない
++        if self.dom.stack_len() > 0 || self.altroot_tight_cols() > 0 {
++            diag_log!("MIP: CUTPROG m WARNING: the LP is not the root LP after the root heuristics; not continued");
++            return true;
++        }
++        let (z0, t0, r0, heur) = (self.lp.objective() + self.p.offset, Instant::now(), c.rounds(), c.heur);
++        self.sep.cp_more = Some(c);
++        self.sep.cut_cont = Some((u64::MAX / 4, 1 << 40, 0.0));
++        let ok = self.root_cut_loop(root_iters);
++        self.sep.cut_cont = None;
++        self.sep.cp_more = None;
++        if !ok {
++            return false;
++        }
++        let z1 = self.lp.objective() + self.p.offset;
++        *root_obj = root_obj.max(z1);
++        let rose = z1 - z0 > 1e-9 * z1.abs().max(1.0);
++        if self.params.verbose {
++            eprintln!(
++                "MIP: CUTPROG m: cut loop continued after the root heuristics ({r0} rounds before, heuristics {:.2}s): obj {z0:.10e} -> {z1:.10e} ({:.2}s, {:.2}s)",
++                heur.1,
++                t0.elapsed().as_secs_f64(),
++                self.start.elapsed().as_secs_f64()
++            );
++        }
++        if !rose || self.early_restart || self.time_up() {
++            return true;
++        }
++        if super::early_redcost_on() {
++            self.store_root_redcost(*root_obj);
++            self.root_redcost_fixing();
++        }
++        super::record_root_bound(*root_obj);
++        // 1 回目と同じ枠 (残り時間の割合の上限はこの時点の残りで決め直す)
++        if let Some(tot) = tot {
++            let det = det1t_rootcap();
++            let rem = if det { det1t_left().unwrap_or(f64::INFINITY) } else { self.secs_left() };
++            let f = if self.incumbent.is_some() { tunable!("ENOMOTO_T_MIP_ROOTCAP_REM", 0.15, f64) } else { tunable!("ENOMOTO_T_MIP_ROOTCAP_REM_NOINC", 0.25, f64) };
++            let w = tot.min(f * rem);
++            self.rootcap_each = self.rootcap_each.min(w);
++            self.rootcap_until = Some(Instant::now() + std::time::Duration::from_secs_f64((if det { 10.0 * w } else { w }).min(1e6)));
++            self.rootcap_tk = det.then(|| crate::ticks::total() + w.min(1e6) * 1e9);
++        }
++        let x = self.lp.col_values();
++        for name in ["simple rounding", "ZI round", "randomized rounding", "root reduced cost", "LP face", "RENS", "RINS"] {
++            if self.time_up() || self.root_cut_gap_closed(*root_obj) || self.fractional(&x).is_empty() {
++                break;
++            }
++            if (self.rootcap_over() && rootcap_heavy(name)) || (name == "RINS" && self.incumbent.is_none()) {
++                continue;
++            }
++            let t = Instant::now();
++            self.heur_label = name;
++            let found = match name {
++                "simple rounding" => self.simple_rounding(&x),
++                "ZI round" => self.zi_round(&x),
++                "randomized rounding" => self.randomized_rounding(&x, 3),
++                "root reduced cost" => self.root_reduced_cost(),
++                "LP face" => self.lp_face(),
++                "RENS" => self.rens(&x),
++                _ => self.rins(&x),
++            };
++            self.heur_label = "";
++            if self.params.verbose {
++                eprintln!("MIP: root heuristic (after CUTPROG m) {name}: {} ({:.2}s), incumbent {:?}", if found { "found" } else { "none" }, t.elapsed().as_secs_f64(), self.incumbent.as_ref().map(|(z, _)| *z));
++            }
++        }
++        self.rootcap_until = None;
++        self.rootcap_tk = None;
++        true
++    }
++
+     fn root_cut_gap_closed(&self, root_obj: f64) -> bool {
+         env_str!("ENOMOTO_MIP_NO_ROOT_CUT_GAP_EXIT").is_none() && self.root_gap_closed_at(self.root_bound_now(root_obj))
+     }
+@@ -20495,6 +20575,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         // `ENOMOTO_MIP_BG_CUTS_SHARE_X`: カットを強める求解の途中の LP 解を、各ヒューリスティクスの前に受け取って使う
+         let share_x = bg_cuts.is_some() && env_str!("ENOMOTO_MIP_BG_CUTS_SHARE_X").is_some();
+         let mut shared_x_used = 0usize;
++        // 試作 `ENOMOTO_MIP_CUTPROG` の `m`: 根の発見法 1 回分の手間・実時間と、その全体の枠
++        let cp_h0 = (crate::ticks::total(), Instant::now());
++        let mut cp_tot = None;
+         {
+             #[allow(unused_mut)]
+             let mut x = self.lp.col_values();
+@@ -20660,6 +20743,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                     self.rootcap_each = each;
+                     self.rootcap_until = Some(Instant::now() + std::time::Duration::from_secs_f64((if det { 10.0 * tot } else { tot }).min(1e6)));
+                     self.rootcap_tk = det.then(|| crate::ticks::total() + tot.min(1e6) * 1e9);
++                    cp_tot = Some(tot);
+                     if self.params.verbose {
+                         eprintln!("MIP: ROOTCAP h: root heuristics budget {tot:.2}s, {each:.2}s each (root LP {t_lp:.2}s{}, remaining {rem:.2}s, {:.2}s)", if smooth { format!(" in ticks, weight {rc_w:.3}") } else { String::new() }, self.start.elapsed().as_secs_f64());
+                     }
+@@ -21410,6 +21494,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 }
+             }
+         }
++        if let Some(c) = self.sep.cp_more.as_mut() {
++            c.heur = ((crate::ticks::total() - cp_h0.0) * 1e-9, cp_h0.1.elapsed().as_secs_f64());
++        }
+         // 木の中のヒューリスティクス (ランダム丸め) の反復の予算は、根で使った分を除いて数える (根のサブ MIP の反復が
+         // h80x6320d・assign1-5-8・graph20 で 5-6 万あり、木の予算 (LP 反復の 1/20 + 1 万) を最初から超えて木の中で
+         // 一度も動かなかった)。`ENOMOTO_MIP_HEUR_BUDGET_ALL` なら以前どおり根の分も数える
+@@ -22054,6 +22141,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 RR2_BGW.with(|c| c.set(c.get() + d));
+             }
+         }
++        // 試作 `ENOMOTO_MIP_CUTPROG` の `m` ([`Self::cutprog_more`])
++        if self.sep.cp_more.is_some() {
++            if !self.cutprog_more(root_iters, &mut root_obj, cp_tot) {
++                self.join_fj_thread();
++                if self.root_gap_closed() {
++                    return self.finish_root_gap("root bound after the cut loop", self.root_bound_now(root_obj));
++                }
++                let st = if self.time_up() { MipStatus::TimeLimit } else { MipStatus::NotSolved };
++                return self.finish(st, root_obj);
++            }
++            if env_str!("ENOMOTO_MIP_HEUR_BUDGET_ALL").is_none() {
++                self.heur_iters_root = self.heur_iters;
++            }
++        }
+         if env_str!("ENOMOTO_MIP_DEBUG_BOUNDS").is_some() {
+             DEBUG_SOL.with(|d| {
+                 if let Some(x) = d.borrow().as_ref() {
