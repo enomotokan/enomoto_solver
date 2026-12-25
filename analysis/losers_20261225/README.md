@@ -86,3 +86,16 @@
 負けが消えた 9: neos-933966 t1, neos-1171448 t1, fiball t1, ex9 t1, qap10 t1, dano3_3 t1, dano3_5 t1, dano3_5 t4, swath3 t4
 残る負け 31: neos-933966 t4, neos-4413714-turia t1, neos-4413714-turia t4, csched008 t1, csched007 t4, neos-911970 t1, neos-911970 t4, unitcal_7 t1, unitcal_7 t4 (新), nexp-150-20-8-5 t1, nexp-150-20-8-5 t4, ex9 t4, ex10 t1 (新), ex10 t4, tr12-30 t1, supportcase33 t1, supportcase7 t4, satellites2-60-fs t1, satellites2-60-fs t4, swath3 t1, fast0507 t1, traininstance6 t1, sct2 t1, net12 t1, k1mushroom t1, k1mushroom t4, neos-2075418-temuka t1, neos-2075418-temuka t4, neos-3216931-puriri t4, neos-873061 t4, brazil3 t4
 負けの側で、秒そのものでまだ HiGHS より遅い 35: neos-933966 t4, neos-4413714-turia t1, neos-4413714-turia t4, csched008 t1, csched007 t4, neos-911970 t1, neos-911970 t4, unitcal_7 t1, nexp-150-20-8-5 t1, nexp-150-20-8-5 t4, ex9 t1, ex9 t4, ex10 t4, qap10 t1, tr12-30 t1, supportcase33 t1, supportcase7 t4, satellites2-60-fs t1, satellites2-60-fs t4, dano3_3 t1, dano3_5 t1, dano3_5 t4, swath3 t1, swath3 t4, fast0507 t1, traininstance6 t1, sct2 t1, net12 t1, k1mushroom t1, k1mushroom t4, neos-2075418-temuka t1, neos-2075418-temuka t4, neos-3216931-puriri t4, neos-873061 t4, brazil3 t4
+
+## 旧版より遅く出た qap10・swath3 の 1T の種 1〜4 (drive_seeds.py → res_seeds.jsonl、FVQq の台)
+
+種ごとに 2 版を続けて回し、先に回す版を種の偶奇で入れ替えた (奇数の種は旧版が先)。秒は 旧版 a705edf3b9 → 先端 57caf001f1。
+
+| 問題 | 種 1 | 種 2 | 種 3 | 種 4 | 先端/旧版 (秒+10) 相乗平均 |
+|---|---|---|---|---|---:|
+| qap10 1T | 82 → 84 | 96 → 55 | 64 → 62 | 93 → 83 | 0.860 |
+| swath3 1T | 230 → 555 | 327 → 403 | 426 → 551 | 282 → 時間切れ | 1.669 |
+
+- qap10 1T の遅れ (種 1 で 86 → 113) は運の幅だった。種 1 もこの台で測り直すと 82 → 84。
+- swath3 1T は 4 種とも先端が遅く、本当の後退に見える (1.67 倍)。4T は種 1 で 235 → 107 と速くなっているので、1T だけの後退。
+  57caf001f1 までに入った既定化・直しのどれが効いているかは、まだ切り分けていない。
