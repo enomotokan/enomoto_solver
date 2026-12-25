@@ -11,10 +11,10 @@ index 7bdcc0b4c3..3459c38ead 100644
  (analysis/pairrow_20261225 5 節)。
  """
 diff --git a/docs/improvement_history.md b/docs/improvement_history.md
-index ec84dc1e90..de3eaee36d 100644
+index 51bf00e429..30193524d0 100644
 --- a/docs/improvement_history.md
 +++ b/docs/improvement_history.md
-@@ -15329,3 +15329,17 @@ analysis/wrongans_20261224/README.md (直し 3・4、8be29760b)、analysis/inter
+@@ -15341,3 +15341,17 @@ analysis/wrongans_20261224/README.md (直し 3・4、8be29760b)、analysis/inter
  - 分母のある大きい係数の fuzz (`fuzz_frac.py`、必ず解のある 4600 問) で、HNFPRE の誤った「実行不能」は 1T 36 → 0・4T 35 → 0、答えの誤りは 1T・4T とも 22 → 2。
    0.3.3 と同じ src でも 1T 9 問・4T 22 問が誤答する。残る 2 問は HNFPRE と関係のない前からの誤り。
  - P58 と解のない問題の計 104 問 (1T、30 秒) では、終わった問題の答えとノード数はすべて同じ。
