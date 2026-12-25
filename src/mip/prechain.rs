@@ -1344,7 +1344,7 @@ pub(crate) fn inffirst_end(prob: &MipProblem, infeasible: bool) {
     if infeasible {
         let v = LCGX.with(|c| c.borrow_mut().pre1t.take()).is_some_and(|p| p.3);
         if v {
-            eprintln!("MIP: PRE1T_INFFIRST: the first presolve LCG round proved infeasibility; the 1-thread FJ + Local-MIP is skipped");
+            diag_log!("MIP: PRE1T_INFFIRST: the first presolve LCG round proved infeasibility; the 1-thread FJ + Local-MIP is skipped");
         }
         return;
     }
