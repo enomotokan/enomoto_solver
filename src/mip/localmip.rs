@@ -651,6 +651,13 @@ impl<'a> LocalMip<'a> {
         })
     }
 
+    /// 「整数を固定した LP」([`contlp`]) の行列を、同じ問題を探すほかの Local-MIP と共有する (解き方は変わらない)
+    pub(super) fn set_lp_share(&mut self, s: &std::sync::Arc<crate::simplex::mip_lp::LpShare>) {
+        if let Some(c) = self.clp.as_mut() {
+            c.share = Some(s.clone());
+        }
+    }
+
     /// 出発点を `x` (整数列は四捨五入、境界の中に収める) にする。やり直し (restart) もこの点から始める。
     /// 戻り値は出発点で破られている行の数 (`ENOMOTO_MIP_DEBUG_LMIP_FROM_LP`、LP 解から始める Local-MIP の調査)
     pub(super) fn set_start(&mut self, x: &[f64]) -> usize {
