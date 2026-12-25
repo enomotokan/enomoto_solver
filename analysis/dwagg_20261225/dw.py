@@ -49,6 +49,10 @@ def match(Q, B1, B2, link):
     return False
 
 
+class Ray(np.ndarray):
+    """極方向の列 (凸結合の行に入れない)"""
+
+
 class DW:
     def __init__(self, p, rank, how, lp, phase1, aggregate=True, seed=0):
         self.t0 = time.time(); self.seed = seed; self.best_pi = None
@@ -121,7 +125,7 @@ class DW:
         if st == MS.kInfeasible:
             raise ArithmeticError("block infeasible")
         if st in (MS.kUnbounded, MS.kUnboundedOrInfeasible):
-            raise ArithmeticError("block unbounded")
+            return -np.inf, self.ray(B, obj)
         if st == MS.kTimeLimit:
             self.tl_hits += 1
         x = np.array(h.getSolution().col_value) if info.primal_solution_status == 2 else None
@@ -132,6 +136,18 @@ class DW:
         else:
             lb = info.objective_function_value if st == MS.kOptimal else -np.inf
         return (lb if np.isfinite(lb) else -np.inf), x
+
+    def ray(self, B, obj):
+        """非有界のブロックの、費用が下がる極方向 (後退錐を [-1, 1] の箱で切った LP の解)。列の型 Ray で返す。"""
+        l = B["h"].getLp(); g = highspy.Highs(); g.setOptionValue("output_flag", False); g.setOptionValue("threads", 1)
+        z = lambda v: np.where(np.isfinite(v) & (np.abs(v) < 1e30), 0.0, 1.0)
+        l.integrality_ = []; l.col_cost_ = obj.astype(float)
+        l.col_lower_ = -z(np.array(l.col_lower_)); l.col_upper_ = z(np.array(l.col_upper_))
+        l.row_lower_ = np.where(z(np.array(l.row_lower_)) == 0, 0.0, -INF); l.row_upper_ = np.where(z(np.array(l.row_upper_)) == 0, 0.0, INF)
+        g.passModel(l); g.run(); self.nray = getattr(self, "nray", 0) + 1
+        if g.getModelStatus() != highspy.HighsModelStatus.kOptimal or g.getInfo().objective_function_value > -1e-9:
+            raise ArithmeticError("block unbounded, no ray")
+        return np.array(g.getSolution().col_value).view(Ray)
 
     def run(self, tl):
         Q, t0 = self.Q, self.t0
@@ -163,11 +179,13 @@ class DW:
 
         def add(k, x):
             nonlocal ncol
-            key = np.round(x, 9).tobytes()
+            ray = isinstance(x, Ray); x = np.asarray(x)
+            key = (b"r" if ray else b"") + np.round(x, 9).tobytes()
             if key in seen[k]:
                 return False
             seen[k].add(key); B = self.blocks[k]; a = B["AB"] @ x; nz = np.nonzero(a)[0]
-            h.addCol(float(Q["cost"][B["cols"]] @ x), 0.0, INF, len(nz) + 1, np.append(nz, nL + k).astype(np.int32), np.append(a[nz], 1.0))
+            e = 0 if ray else 1
+            h.addCol(float(Q["cost"][B["cols"]] @ x), 0.0, INF, len(nz) + e, np.append(nz, [nL + k] * e).astype(np.int32), np.append(a[nz], [1.0] * e))
             ncol += 1; return True
 
         def lagr(pi, gap, cur=None):
@@ -191,13 +209,16 @@ class DW:
                     if cur is None:
                         na += add(k, x)
                     else:
-                        z = float(Q["cost"][B["cols"]] @ x - (B["AB"] @ x) @ cur[:nL]) - cur[nL + k]
+                        w1 = np.asarray(x)
+                        z = float(Q["cost"][B["cols"]] @ w1 - (B["AB"] @ w1) @ cur[:nL]) - (0.0 if isinstance(x, Ray) else cur[nL + k])
                         if z < -1e-7 * max(1.0, abs(cur[nL + k])):
                             na += add(k, x)
             return L, na
 
         best, gap, it, raised, status, z, art = -np.inf, 5e-3, 0, 0, "time", np.inf, None
-        best, _ = lagr(center, gap); ev(best)
+        best, _ = lagr(center, gap)
+        if np.isfinite(best):
+            ev(best)
         lagr(np.zeros(nL), gap)
         w = 0.8; miss = 0
         while time.time() - t0 < tl:
@@ -230,7 +251,7 @@ class DW:
                         status = "no column"; break
         return dict(status=status, dw=best + self.off, dw_int=(math.ceil((best + self.off) / self.g - 1e-6) * self.g if self.g and self.off == round(self.off) and not self.phase1 and np.isfinite(best) else None),
                     master=z + self.off, art=art, lp=None if lpval is None else lpval + self.off, t_lp=round(t_lp, 2), iters=it, columns=ncol, raised=raised,
-                    secs=round(time.time() - t0, 1), prices=self.nprice, t_price=round(self.tprice, 1), t_master=round(self.tmaster, 1), price_tl_hits=self.tl_hits, hist=hist)
+                    secs=round(time.time() - t0, 1), prices=self.nprice, t_price=round(self.tprice, 1), t_master=round(self.tmaster, 1), price_tl_hits=self.tl_hits, rays=getattr(self, "nray", 0), hist=hist)
 
 
 def main():
