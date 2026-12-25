@@ -241,7 +241,7 @@ impl MipProblem {
         let mut row_lo = Vec::with_capacity(constraints.len());
         let mut row_up = Vec::with_capacity(constraints.len());
         for c in constraints {
-            let row: Vec<(usize, f64)> = c.expr.coeffs.iter().filter(|&(_, &v)| v != 0.0).map(|(&j, &v)| (j, v)).collect();
+            let row = crate::sparse::collect_with_capacity(c.expr.coeffs.len(), c.expr.coeffs.iter().filter(|&(_, &v)| v != 0.0).map(|(&j, &v)| (j, v)));
             let rhs = c.rhs - c.expr.constant;
             let (lo, up) = match c.sense {
                 RowSense::Le => (f64::NEG_INFINITY, rhs),
@@ -253,6 +253,24 @@ impl MipProblem {
             row_up.push(up);
         }
         Self::from_rows(col_lo, col_up, cost, offset, sense_sign, is_int, rows, row_lo, row_up)
+    }
+
+    /// 行データの列方向の表現 (列 → (行, 係数)、行の昇順)。列の長さを先に数えて、ちょうどの大きさで確保する
+    /// (足しながら倍々に伸ばすと 3〜4 割の余白が残る)
+    pub(crate) fn columns_of(n: usize, rows: &[Vec<(usize, f64)>]) -> Vec<Vec<(usize, f64)>> {
+        let mut len = vec![0u32; n];
+        for r in rows {
+            for &(j, _) in r {
+                len[j] += 1;
+            }
+        }
+        let mut cols: Vec<Vec<(usize, f64)>> = len.iter().map(|&k| Vec::with_capacity(k as usize)).collect();
+        for (i, r) in rows.iter().enumerate() {
+            for &(j, v) in r {
+                cols[j].push((i, v));
+            }
+        }
+        cols
     }
 
     /// 行データから作る (列方向の表現をここで作る)。
@@ -283,20 +301,7 @@ impl MipProblem {
                 }
             }
         }
-        // 列の長さを先に数えて、ちょうどの大きさで確保する (足しながら倍々に伸ばすと 3〜4 割の余白が残る)
-        let mut len = vec![0u32; n];
-        for r in &rows {
-            for &(j, _) in r {
-                len[j] += 1;
-            }
-        }
-        let mut cols: Vec<Vec<(usize, f64)>> = len.iter().map(|&k| Vec::with_capacity(k as usize)).collect();
-        drop(len);
-        for (i, r) in rows.iter().enumerate() {
-            for &(j, v) in r {
-                cols[j].push((i, v));
-            }
-        }
+        let cols = Self::columns_of(n, &rows);
         let nnz = rows.iter().map(|r| r.len()).sum();
         let nint = is_int.iter().filter(|&&b| b).count();
         MipProblem { n, m, col_lo, col_up, cost, offset, sense_sign, is_int, rows, row_lo, row_up, cols, conflict_edges: Vec::new(), implied_bounds: Vec::new(), nnz, nint, pre: None }
