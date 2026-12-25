@@ -2034,6 +2034,7 @@ impl IpmKkt {
 
     /// 上段 `top`、下段 `-delta` で分解する。
     pub fn factor(&mut self, top: &[f64], delta: f64, mid_buf: &mut [f64]) -> bool {
+        let _tk = crate::mip::tkscan::span2("ipm_fac");
         // 試作 `ENOMOTO_MIP_PARHOLD` の `r` ([`crate::mip::fj::ParHold`]): 並列の分解の間は解探しのスレッドを休ませる
         // 分解は rayon のプールの全部を使う (主のほか プールの数 − 1 本)
         let _hold = crate::mip::fj::ParHold::enter(if !inner_seq() && crate::mip::fj::parhold('r') { rayon::current_num_threads().saturating_sub(1) } else { 0 });
@@ -2067,6 +2068,7 @@ impl IpmKkt {
     /// 反復改良付きで解く (`top`, `delta` は直近の分解のもの)。
     /// 戻り値は最後の (改良後の) 相対残差の目安 `‖b - K x‖∞ / max(1, ‖b‖∞)`。
     pub fn solve_refined(&mut self, a: &FaerCsr, at: &FaerCsr, top: &[f64], delta: f64, rhs: &mut [f64], refine: usize, work: &mut Vec<f64>) -> f64 {
+        let _tk = crate::mip::tkscan::span2("ipm_sol");
         let n = top.len();
         let dim = rhs.len();
         work.resize(3 * dim, 0.0);

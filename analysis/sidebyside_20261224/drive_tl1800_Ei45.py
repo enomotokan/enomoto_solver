@@ -13,6 +13,9 @@ TL = 1800
 PROBS = ["neos-2657525-crna", "cost266-UUE", "neos-3402454-bohle", "savsched1", "supportcase22", "supportcase12", "neos-5107597-kakapo", "eilA101-2",
          "neos-2746589-doon", "ns1952667", "tbfp-network", "sp98ar", "neos-5114902-kasavu", "cryptanalysiskb128n5obj14", "neos-3754480-nidda", "roi5alpha10n8"]
 OUT = D / "res_tl1800_Ei45.jsonl"
+# 後ろの 6 問 (11〜16 問目: tbfp-network・sp98ar・neos-5114902-kasavu・cryptanalysiskb128n5obj14・neos-3754480-nidda・roi5alpha10n8) は GGo5 が回す (HEAD5 の割り振り 12-25)。
+# こちらは 1〜10 問目だけ (環境変数 LAST で変えられる、1 始まり)
+LAST = int(os.environ.get("LAST", "10"))
 def full(p):
     g = collections.defaultdict(set)
     for l in OUT.read_text().splitlines() if OUT.exists() else []:
@@ -21,6 +24,7 @@ def full(p):
     return any(len(c) == 2 for c in g.values())
 t0, n = time.time(), 0
 for i, p in enumerate(PROBS):
+    if i >= LAST: break
     if full(p): continue
     if n >= N or time.time() - t0 > LIM * 60: break
     arms = ["def_t4", "highs_t4"] if i % 2 == 0 else ["highs_t4", "def_t4"]
