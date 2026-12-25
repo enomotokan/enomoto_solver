@@ -261,6 +261,20 @@ pub(crate) fn taint_sol() -> bool {
     *V.get_or_init(|| !matches!(env_str!("ENOMOTO_MIP_TAINTSOL"), Some("0") | Some("off")))
 }
 
+/// 試作 `ENOMOTO_MIP_TAINTREOPEN=1` (既定は切、analysis/comp07_20261225): tainted のまま閉じた (呼び手が「閉じた」を捨てる) 探索役を、次の呼び出しの
+/// 頭で、tainted になる前に学んだ大域の節だけの溜めから開き直す。前の開き直しから新しい節が増えていなければ、同じ探索のくり返しになるので開かない
+pub(crate) fn taint_reopen() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_TAINTREOPEN").is_some_and(|v| v != "0" && v != "off") && super::lcgprimal::taint_guard())
+}
+
+/// 試作 `ENOMOTO_MIP_TAINTANA=1` (既定は切、analysis/comp07_20261225): 衝突の解析が節を返さなかった (長さの上限を越えたなど) とき、代わりに
+/// 学ぶ決定全部の否定を、根から始めた探索役では大域的に正しい節として扱う (tainted にしない)
+pub(crate) fn taint_ana() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_TAINTANA").is_some_and(|v| v != "0" && v != "off"))
+}
+
 /// 葉 (整数列が全部決まった) の確かめの答え ([`search`] の `leaf`)
 pub enum Leaf {
     /// 実行可能な解 (元の問題の列の数の値)
@@ -742,6 +756,11 @@ pub struct Engine {
     tainted: bool,
     /// 診断: 最初に tainted にした元 (0 なし・1 答えの出ない LP・2 局所の解析・3 確かめられない葉・4 打ち切りを締めない解の葉・5 根からでない探索役の葉)
     taint_from: u8,
+    /// 試作 `ENOMOTO_MIP_TAINTREOPEN` ([`taint_reopen`]): tainted になる前に学んだ大域の節 (新しい方から [`pool_cap`] 本まで) とその鍵、
+    /// 前に開き直してから足した数
+    valid: std::collections::VecDeque<Vec<Lit>>,
+    valid_seen: crate::fixhash::HashSet<u64>,
+    valid_new: u64,
     restart_i: u64,
     next_restart: u64,
     /// 再スタートの間隔の単位 (衝突の数、Luby 列に掛ける。既定 100。試作 PRELCG の `N` の補助の探索役で変える)
@@ -1343,6 +1362,9 @@ impl Engine {
             prop_pos: base,
             tainted: false,
             taint_from: 0,
+            valid: Default::default(),
+            valid_seen: Default::default(),
+            valid_new: 0,
             restart_i: 1,
             next_restart: 100 * luby(1),
             restart_unit: 100,
@@ -2531,6 +2553,11 @@ impl Engine {
         self.conflicts
     }
 
+    /// 試作 `ENOMOTO_MIP_TAINTREOPEN`: 捨てられる「閉じた」の後、次の呼び出しで開き直せるか
+    pub fn can_reopen(&self) -> bool {
+        taint_reopen() && self.closed && self.tainted && self.root && !self.leafq && self.sym.is_none() && self.d.is_some() && self.valid_new > 0
+    }
+
     /// 閉じたか
     pub fn closed(&self) -> bool {
         self.closed
@@ -2899,6 +2926,12 @@ impl Engine {
     fn run_under_inner(&mut self, p: &MipProblem, mut logic: Option<&mut LogicView>, prm: &Params, host: &mut dyn Host, assum: &[Lit]) -> (Out, Under) {
         let n = p.n;
         let _ = n;
+        if self.can_reopen() {
+            let v: Vec<Vec<Lit>> = self.valid.iter().cloned().collect();
+            self.reset_pool(p, &v);
+            self.closed = false;
+            self.valid_new = 0;
+        }
         if self.closed {
             let u = Under::Unsat { core: Vec::new(), cutoff: (self.obj_dep).then_some(self.cutoff) };
             return (Out { end: End::Closed, learned: Vec::new(), conflicts: 0, decisions: 0, restarts: 0, solutions: 0, unknown_leaves: 0, proof_leaves: 0, node_lp_proofs: 0, local_anal: 0, local_leaf: 0, max_step: 0.0, prop_halts: 0, sym: [0; 15], learned_img: Vec::new(), fj: [0; 4], learned_lbd: Vec::new() }, u);
@@ -3397,7 +3430,9 @@ impl Engine {
                 // LINLEARN の門 (段 5) に渡す節の解析の手間 ([`super::linlearn::LinClock`]。`ENOMOTO_MIP_DET1T` の `w` なら触った項の数)
                 let ta_lin = super::linlearn::LinClock::start(super::linlearn::clock_kind::CL_ANAL);
                 super::domain::LIFT_OBJ_START.with(|c| c.set(obj_start));
+                super::domain::ANA_UNSURE.with(|c| c.set(false));
                 let confs = d.analyze_multi_bumps(p, start, prm.max_len, false, Some(&mut bumps), Some(&lookup));
+                let ana_unsure = super::domain::ANA_UNSURE.with(|c| c.get());
                 super::domain::LIFT_OBJ_START.with(|c| c.set(false));
                 out.sym[9] += ta.elapsed().as_micros() as u64;
                 // 試作 `ENOMOTO_MIP_LINLEARN` の段 2 (`c`): 同じ衝突を線形の制約のままでも解析する (大域的に正しい節だけの溜めのとき。
@@ -3472,7 +3507,10 @@ impl Engine {
                     Some(c) if !c.is_empty() => (c, true),
                     _ => {
                         let c: Vec<Lit> = decs.iter().map(|&(k, _)| d.trail_entry(k)).map(|(j, up, v, _)| (j, up, v)).collect();
-                        (c, false)
+                        // 試作 `ENOMOTO_MIP_TAINTANA` ([`taint_ana`]): 根から始めた探索役が、大域的に正しい節・行と打ち切り値だけから矛盾に着いたなら
+                        // (まだ tainted でなく、対称性の約束も使っていない)、決定全部の否定も大域的に正しい (`bounded_leaf` と同じ理屈)
+                        // 解析が手間・長さの上限で止まったときだけ (行の説明を確かに作れなかったときは、矛盾そのものを疑って今までどおり汚す)
+                        (c, taint_ana() && self.root && !tainted && sym.is_none() && !ana_unsure)
                     }
                 };
                 let mut replaced = false;
@@ -4252,6 +4290,18 @@ impl Engine {
         self.tainted = tainted;
         self.taint_from = taint_from;
         self.issued = issued;
+        // 試作 `ENOMOTO_MIP_TAINTREOPEN`: 外に出す節 (tainted になる前のものだけ) を覚える
+        if taint_reopen() && self.root && !leafq {
+            for c in out.learned.iter().chain(out.learned_img.iter()) {
+                if self.valid_seen.insert(super::conflict_pool::clause_key(c)) {
+                    self.valid.push_back(c.clone());
+                    self.valid_new += 1;
+                }
+            }
+            while self.valid.len() > pool_cap() {
+                self.valid.pop_front();
+            }
+        }
         // `q`: 答えの揃っていない仮の節があれば、この呼び出しで学んだ節は番号を付けて待たせる
         if leafq && issued > self.confirmed {
             out.learned_lbd.clear();
@@ -4669,8 +4719,8 @@ fn prog_line(p: &MipProblem, d: &Domain, base: usize, out: &Out, i: &mut usize, 
     );
 }
 
-/// `ENOMOTO_MIP_LCGOBJSTEP` (既定は `o`、2026-12-11 に既定化。analysis/savsched_oom_20261211): LCG の探索役の伝播で、連続列を行の伝播と同じ締め幅の決まり
-/// ([`super::domain::Domain::cont_step`]) で締める。`0`・`off` は前の形 (締め幅の下限なし)。文字 (`1` は `o`、`l` は試作で既定は切):
+/// `ENOMOTO_MIP_LCGOBJSTEP` (既定は `og`。`o` は 2026-12-11 に既定化、analysis/savsched_oom_20261211。`g` は analysis/rootlp_20261224): LCG の探索役の伝播で、連続列を行の伝播と同じ締め幅の決まり
+/// ([`super::domain::Domain::cont_step`]) で締める。`0`・`off` は前の形 (締め幅の下限なし)。文字 (`1` は既定と同じ、`l` は試作で既定は切):
 /// - `o`: 目的の行 (savsched1 の 4T のメモリ不足の直し。1T の LCGBANK でも道筋が変わる: mik-250-20-75-4 のノード数)
 /// - `g`: 学んだ線形の行を、変更の記録が全列の上下限の数より長い間だけ (analysis/rootlp_20261224 の 15 節)
 /// - `l`: 学んだ線形の行 (`LINLEARN`、既定) と、試作 `LCGSHARE` の `p` の受け取った行 (HEAD5 の依頼でそろえる)
@@ -4678,7 +4728,7 @@ fn lcg_obj_step(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| match env_str!("ENOMOTO_MIP_LCGOBJSTEP") {
         Some("0") | Some("off") => String::new(),
-        None | Some("") | Some("1") => "o".to_string(),
+        None | Some("") | Some("1") => "og".to_string(),
         Some(v) => v.to_string(),
     })
     .contains(c)

@@ -13,6 +13,9 @@ TL = 1800
 PROBS = ["neos-2657525-crna", "cost266-UUE", "neos-3402454-bohle", "savsched1", "supportcase22", "supportcase12", "neos-5107597-kakapo", "eilA101-2",
          "neos-2746589-doon", "ns1952667", "tbfp-network", "sp98ar", "neos-5114902-kasavu", "cryptanalysiskb128n5obj14", "neos-3754480-nidda", "roi5alpha10n8"]
 OUT = D / "res_tl1800_Ei45.jsonl"
+# 後ろの 6 問 (11〜16 問目: tbfp-network・sp98ar・neos-5114902-kasavu・cryptanalysiskb128n5obj14・neos-3754480-nidda・roi5alpha10n8) は GGo5 が回す (HEAD5 の割り振り 12-25)。
+# こちらは 1〜10 問目だけ (環境変数 LAST で変えられる、1 始まり)
+LAST = int(os.environ.get("LAST", "10"))
 def full(p):
     g = collections.defaultdict(set)
     for l in OUT.read_text().splitlines() if OUT.exists() else []:
@@ -21,11 +24,14 @@ def full(p):
     return any(len(c) == 2 for c in g.values())
 t0, n = time.time(), 0
 for i, p in enumerate(PROBS):
+    if i >= LAST: break
     if full(p): continue
     if n >= N or time.time() - t0 > LIM * 60: break
     arms = ["def_t4", "highs_t4"] if i % 2 == 0 else ["highs_t4", "def_t4"]
     T = Path("/tmp") / f"shard_tl1800_Ei45_{os.getpid()}.json"; T.write_text(json.dumps({"shards": [[[p, a, 1, TL] for a in arms]]}))
-    r = subprocess.run([sys.executable, str(D / "run.py"), "0", str(T), str(OUT)], capture_output=True, text=True); T.unlink()
+    # --retake=tl1800: run.py が済んだ行を探すのを出力 (res_tl1800_Ei45.jsonl) だけにする。付けないと Gkoa の res_s0.jsonl の 600 秒の行を
+    # 済みとみなし、上限の違いを見ずに飛ばす (neos-3402454-bohle・eilA101-2・tbfp-network・cryptanalysiskb128n5obj14)。行には "retake": "tl1800" が付く
+    r = subprocess.run([sys.executable, str(D / "run.py"), "0", str(T), str(OUT), "--retake=tl1800"], capture_output=True, text=True); T.unlink()
     print(f"[{i + 1}]", "\n".join(l for l in r.stdout.splitlines() if l.startswith(p + " ") or "NG" in l), flush=True)
     if r.returncode: print("止まった", r.returncode, r.stderr[-1500:]); sys.exit(1)
     if not full(p): print(p, "は 2 本そろっていない (crash・取得失敗)", flush=True)

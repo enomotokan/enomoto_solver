@@ -35,7 +35,7 @@ fn write(p: &MipProblem, path: &str) {
     let k: Vec<usize> = (0..p.m).filter(|&i| p.row_lo[i].is_finite() || p.row_up[i].is_finite()).collect();
     let q = MipProblem::from_rows(
         p.col_lo.clone(), p.col_up.clone(), p.cost.clone(), p.offset, p.sense_sign, p.is_int.clone(),
-        k.iter().map(|&i| p.rows[i].clone()).collect(), k.iter().map(|&i| p.row_lo[i]).collect(), k.iter().map(|&i| p.row_up[i]).collect(),
+        k.iter().map(|&i| p.rows[i].clone()).collect::<Vec<_>>(), k.iter().map(|&i| p.row_lo[i]).collect(), k.iter().map(|&i| p.row_up[i]).collect(),
     );
     if let Err(e) = q.write_mps(path) {
         eprintln!("SUMFOLD write {path}: {e}");
@@ -52,6 +52,53 @@ fn write_map(f: &Fold, path: &str) {
             s += &format!(" {w}:{:e}:{:e}", f.col_sign[w as usize], f.col_off[w as usize]);
         }
         s.push('\n');
+    }
+    if let Err(e) = std::fs::write(path, s) {
+        eprintln!("SUMFOLD write {path}: {e}");
+    }
+}
+
+/// 診断 `ENOMOTO_MIP_DEBUG_ROOT_ROWS` の行 (pullback.py が書く): 1 行目は列の数、続きは 1 行に 1 本 `下限 上限 j:a ...`。
+/// 列の番号は解く問題のもの。前処理が代入で消した列は番号だけ残って値に意味がないので、前処理の後の問題 (`.p.mps`) を
+/// `ENOMOTO_MIP_NO_PRESOLVE=1` で解くときだけ使う (そうでなければ止める)
+pub(super) fn read_rows(path: &str, n: usize) -> Vec<(Vec<(usize, f64)>, f64, f64)> {
+    assert!(env_str!("ENOMOTO_MIP_NO_PRESOLVE").is_some(), "ENOMOTO_MIP_DEBUG_ROOT_ROWS は ENOMOTO_MIP_NO_PRESOLVE=1 と一緒に使う");
+    let s = std::fs::read_to_string(path).expect("ROOT_ROWS");
+    let mut it = s.lines();
+    assert_eq!(it.next().and_then(|v| v.trim().parse::<usize>().ok()), Some(n), "ROOT_ROWS: 列の数が違う");
+    it.map(|l| {
+        let mut t = l.split_whitespace();
+        let mut num = || t.next().and_then(|v| v.parse::<f64>().ok()).expect("ROOT_ROWS: 境界");
+        let (lo, up) = (num(), num());
+        let c = t.map(|e| e.split_once(':').and_then(|(j, a)| Some((j.parse().ok()?, a.parse().ok()?))).expect("ROOT_ROWS: 項")).collect();
+        (c, lo, up)
+    })
+    .collect()
+}
+
+/// 前処理の記録を書く (元の問題の行を前処理の後の問題の行に直す診断 translate.py 用。x = d ∘ x' の後、下の段を上から順に行へ代入する):
+/// `D j d` (1 でない尺度)、`S j 右辺 係数 下限 上限 k:a ...` (x_j = (右辺 − Σ a x_k) / 係数)、`P j 残す列 s j の下限 上限` (z = x_残す列 + s x_j)、
+/// `N j 下限 上限` (一次式で書けない: 強制列・スラック列)
+pub(super) fn write_log(steps: &[crate::presolve::PostsolveStep], d: &[f64], path: &str) {
+    use crate::presolve::PostsolveStep as P;
+    use std::fmt::Write as _;
+    let mut s = String::new();
+    for (j, d) in d.iter().enumerate().filter(|x| *x.1 != 1.0) {
+        let _ = writeln!(s, "D {j} {d:e}");
+    }
+    for t in steps {
+        let _ = match t {
+            P::Sub(b) => {
+                let _ = write!(s, "S {} {:e} {:e} {:e} {:e}", b.var, b.rhs, b.coeff, b.lb, b.ub);
+                for &(k, a) in &b.terms {
+                    let _ = write!(s, " {k}:{a:e}");
+                }
+                writeln!(s)
+            }
+            P::ParallelCol(b) => writeln!(s, "P {} {} {:e} {:e} {:e}", b.var, b.kept, b.s, b.var_lb, b.var_ub),
+            P::Forcing(b) => writeln!(s, "N {} {:e} {:e}", b.var, b.lb, b.ub),
+            P::Slack(b) => writeln!(s, "N {} {:e} {:e}", b.var, b.lb, b.ub),
+        };
     }
     if let Err(e) = std::fs::write(path, s) {
         eprintln!("SUMFOLD write {path}: {e}");

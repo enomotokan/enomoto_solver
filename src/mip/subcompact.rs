@@ -339,7 +339,7 @@ mod tests {
         let _outer = rowerr::Carried::enter(t);
         assert_eq!(rowerr::get(r[0].iter().copied()), 1e-7);
         let (q, _, tab) = build(&p).unwrap();
-        r = q.rows.clone();
+        r = q.rows.to_vec();
         let _inner = rowerr::Carried::enter(tab);
         assert!((rowerr::get(r[0].iter().copied()) - 1e-7).abs() < 1e-12);
         let e = rowerr::get(r[1].iter().copied());

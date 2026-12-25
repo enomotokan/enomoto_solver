@@ -930,13 +930,13 @@ enum BranchAction {
     Prune,
 }
 
-/// 試作 `ENOMOTO_MIP_POLISH_ROOT` (既定では使わない、analysis/polishroot_20261224): 受け取る場の研磨 ([`super::needs_polish`]) の LP を、温めた単体法の前に
+/// `ENOMOTO_MIP_POLISH_ROOT` (既定は `p`、`=0` で切る。analysis/polishroot_20261224): 受け取る場の研磨 ([`super::needs_polish`]) の LP を、温めた単体法の前に
 /// LP の前処理つきで解いてみる ([`super::polish_presolved_ext`]。整数を固定すると行の多くが 1 列の境界になる問題で LP が大きく縮む)。
 /// neos-873061 で根の LP の前の研磨 2 本が 278 秒かかり、根の LP が時間切れになっていた。`p` = 主の根の LP が解ける前だけ (いつも解く `a` は
 /// P58 で得がなく、解けた数が減ったので消した。README の 12・13 節)、
 /// `e` = 破れが丸めの差だけの解は研磨しない ([`super::clamp_roundoff`])
 pub(super) fn polish_root(c: char) -> bool {
-    env_str!("ENOMOTO_MIP_POLISH_ROOT").is_some_and(|v| v.contains(c))
+    env_def!("ENOMOTO_MIP_POLISH_ROOT", "p").is_some_and(|v| v.contains(c))
 }
 
 /// `ENOMOTO_MIP_POLISH_WARM`: 木の中の研磨 (`ENOMOTO_MIP_POLISH_STRICT=2`) で受け入れた暫定解の印
@@ -4952,6 +4952,18 @@ mod cgroup_avail_tests {
     }
 }
 
+/// 今の残り [バイト]: cgroup で使える量 ([`cgroup_avail`]) と MemAvailable の小さい方 (どちらも読めなければ `None`)
+fn mem_avail() -> Option<f64> {
+    let avail = std::fs::read_to_string("/proc/meminfo")
+        .ok()
+        .and_then(|t| t.lines().find(|l| l.starts_with("MemAvailable:")).and_then(|l| l.split_whitespace().nth(1)).and_then(|v| v.parse::<f64>().ok()))
+        .map(|kb| kb * 1024.0);
+    match (cgroup_avail(), avail) {
+        (Some(c), Some(v)) => Some(c.min(v)),
+        (a, b) => a.or(b),
+    }
+}
+
 /// `ENOMOTO_MIP_MEMCAP` の使えるメモリ [バイト]: `ENOMOTO_T_MIP_MEMCAP_MB` (> 0) があればその値、なければ最初に呼んだときの
 /// (cgroup で使える量 ([`cgroup_avail`]、返せるページキャッシュを除く) と MemAvailable の小さい方) + 自分の RSS (自分の今の持ち物も使える分に数える)。
 pub(super) fn memcap_limit() -> u64 {
@@ -4961,37 +4973,137 @@ pub(super) fn memcap_limit() -> u64 {
         if mb > 0.0 {
             return (mb * 1048576.0) as u64;
         }
-        let avail = std::fs::read_to_string("/proc/meminfo")
-            .ok()
-            .and_then(|t| t.lines().find(|l| l.starts_with("MemAvailable:")).and_then(|l| l.split_whitespace().nth(1)).and_then(|v| v.parse::<f64>().ok()))
-            .map(|kb| kb * 1024.0);
-        let cg = cgroup_avail();
-        let a = match (cg, avail) {
-            (Some(c), Some(v)) => c.min(v),
-            (Some(c), None) => c,
-            (None, Some(v)) => v,
-            (None, None) => 4.0 * 1073741824.0,
-        };
+        let a = mem_avail().unwrap_or(4.0 * 1073741824.0);
         (a.max(256.0 * 1048576.0) + rss_bytes().unwrap_or(0) as f64) as u64
     })
 }
 
-/// `ENOMOTO_MIP_MEMCAP` の見張りのスレッドを (まだなら) 立てる。プロセスが終わるまで回る。
+/// 走っている外側の求解の数 (見張りが求解を終わらせてよいのは、1 以上の間だけ)
+static MEMCAP_RUNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// 外側の求解の間、メモリの見張りに「求解中」と知らせる。落とすと止めの合図 ([`crate::cancel::set_mem_halt`]) も戻す
+pub(super) struct MemcapRun;
+
+impl MemcapRun {
+    pub(super) fn new() -> Self {
+        crate::cancel::set_mem_halt(false);
+        MEMCAP_RUNS.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        memcap_start();
+        MemcapRun
+    }
+}
+
+impl Drop for MemcapRun {
+    fn drop(&mut self) {
+        if MEMCAP_RUNS.fetch_sub(1, std::sync::atomic::Ordering::AcqRel) == 1 {
+            crate::cancel::set_mem_halt(false);
+        }
+    }
+}
+
+/// 走っている木の従のスレッドの数 (見張りが、従が退くのを待つかを決める)
+static TREE_THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// 木の従のスレッド 1 本を [`TREE_THREADS`] に数える (落とすと減らす)
+struct TreeLive;
+
+impl TreeLive {
+    fn new() -> Self {
+        TREE_THREADS.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        TreeLive
+    }
+}
+
+impl Drop for TreeLive {
+    fn drop(&mut self) {
+        TREE_THREADS.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+    }
+}
+
+/// 段階の決め方: 使用量 `rss` の使えるメモリ `limit` に対する割合が境 `fr` をいくつ越えたか。さらに増え方を見る: 直近の 1 回分 (`short`) の
+/// 増えがもう 1 回続くと使い切るなら 3 (2 つ目の値も真)。直近の 4 回分 (`long`) の増えがもう一度、または段階 1 以上で 5 度続くと使い切るなら 2 以上
+fn memcap_judge(rss: f64, short: f64, long: f64, limit: f64, fr: &[f64; 3]) -> (u8, bool) {
+    if rss + short > limit {
+        return (3, true);
+    }
+    let lv = fr.iter().filter(|&&f| rss > f * limit).count() as u8;
+    let soon = rss + long > limit || (lv >= 1 && rss + 5.0 * long > limit);
+    (if soon { lv.max(2) } else { lv }, false)
+}
+
+/// `ENOMOTO_MIP_MEMCAP` の見張りのスレッドを (まだなら) 立てる。プロセスが終わるまで回る。段階が上がると、次の順に減らす:
+/// 1. 返却済みの領域を OS に返す ([`crate::memguard::trim`]。道筋は変わらない)。0.5 秒と、かけた時間の 50 倍 (手間を 2% までに抑える) がたつまで次はしない
+/// 2. 段階 2 から、根の FJ/Local-MIP のスレッドを止める ([`super::prechain::mem_shed`])。木の側は開いたノードの持ち物を捨てる ([`Solver::memcap_check`])
+/// 3. 段階 3 が 4 回続くか、次の 1 回までに使い切る勢いなら、求解を終わらせる ([`crate::cancel::set_mem_halt`])。FJ のスレッド・木の従がいる間は、
+///    退くのを待つ ([`Solver::memcap_stop`]) 分だけ遅らせる (20 回)
 pub(super) fn memcap_start() {
     static STARTED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
     STARTED.get_or_init(|| {
-        let limit = memcap_limit() as f64;
+        let limit0 = memcap_limit() as f64;
+        let fixed = tunable!("ENOMOTO_T_MIP_MEMCAP_MB", 0.0, f64) > 0.0;
         let fr = memcap_fracs();
         let secs = tunable!("ENOMOTO_T_MIP_MEMCAP_SECS", 0.5, f64).max(0.01);
         let t0 = Instant::now();
         let _ = std::thread::Builder::new().name("memcap".into()).spawn(crate::mip::domain::own(move || {
             use std::sync::atomic::Ordering;
+            let mut hist = std::collections::VecDeque::<(Instant, u64)>::new();
+            let every = std::time::Duration::from_secs_f64(secs);
+            let (mut trim_at, mut tick_at) = (Instant::now(), Instant::now());
+            let (mut high, mut limit) = (0u32, limit0);
             loop {
-                if let Some(rss) = rss_bytes() {
-                    let r = rss as f64 / limit;
-                    let lv = fr.iter().filter(|&&f| r > f).count() as u8;
+                let t = Instant::now();
+                let Some(mut rss) = rss_bytes() else {
+                    std::thread::sleep(every);
+                    continue;
+                };
+                // 使えるメモリの半分を越えている間は 10 倍細かく読む (増え方を短い間で見て、使い切る直前まで続けられるように)。
+                // 段階の書き出し・残りの読み直しは `secs` ごと
+                let tick = t >= tick_at;
+                if tick {
+                    tick_at = t + every;
+                    // 使えるメモリは始めの値と、今の残り + 自分の使用量の小さい方 (ほかのプログラムが後から使った分を除く)
+                    limit = if fixed || (rss as f64) < 0.5 * limit0 { limit0 } else { mem_avail().map_or(limit0, |a| limit0.min(a + rss as f64)) };
+                }
+                let on = MEMCAP_RUNS.load(Ordering::Acquire) > 0;
+                MEMCAP_STATS[0].fetch_max(rss, Ordering::Relaxed);
+                hist.retain(|h| t.duration_since(h.0) <= every * 4);
+                let judge = |rss: u64| {
+                    let up = |d: std::time::Duration| rss.saturating_sub(hist.iter().filter(|h| t.duration_since(h.0) <= d).map(|h| h.1).min().unwrap_or(rss)) as f64;
+                    memcap_judge(rss as f64, up(every), up(every * 4), limit, &fr)
+                };
+                let (mut lv, mut now) = judge(rss);
+                if lv >= 1 && on && t >= trim_at {
+                    crate::memguard::trim();
+                    let t1 = Instant::now();
+                    trim_at = t1 + ((t1 - t) * 50).max(every);
+                    if let Some(r) = rss_bytes() {
+                        rss = r;
+                        (lv, now) = judge(rss);
+                    }
+                }
+                hist.push_back((t, rss));
+                if tick || lv >= 2 {
                     MEMCAP_LEVEL.store(lv, Ordering::Relaxed);
-                    MEMCAP_STATS[0].fetch_max(rss, Ordering::Relaxed);
+                }
+                let helpers = if lv >= 2 && on { super::prechain::mem_shed() } else { 0 };
+                if lv < 3 {
+                    high = 0;
+                } else if tick {
+                    high += 1;
+                }
+                let wait = if helpers > 0 || TREE_THREADS.load(Ordering::Relaxed) > 0 { 20 } else { 4 };
+                if on && (now || high >= wait) && !crate::cancel::mem_halted() {
+                    MEMCAP_STOPPED.store(true, Ordering::Relaxed);
+                    crate::cancel::set_mem_halt(true);
+                    diag_log!(
+                        "MIP: MEMCAP: stopping the solve: RSS {:.2} GB of {:.2} GB usable, {} ({:.1}s)",
+                        rss as f64 / 1e9,
+                        limit / 1e9,
+                        if now { "would run out at the current growth" } else { "level 3 persists" },
+                        t0.elapsed().as_secs_f64()
+                    );
+                }
+                if tick {
                     for k in 1..=lv as usize {
                         MEMCAP_STATS[k].fetch_add(1, Ordering::Relaxed);
                         if MEMCAP_STATS[3 + k].load(Ordering::Relaxed) == 0 {
@@ -5000,10 +5112,32 @@ pub(super) fn memcap_start() {
                     }
                     MEMCAP_SEQ.fetch_add(1, Ordering::Relaxed);
                 }
-                std::thread::sleep(std::time::Duration::from_secs_f64(secs));
+                std::thread::sleep(if rss as f64 > 0.5 * limit { every / 10 } else { every });
             }
         }));
     });
+}
+
+#[cfg(test)]
+mod memcap_judge_tests {
+    use super::memcap_judge;
+
+    /// 増えていなければ割合だけで決まり、増えていれば使い切るまでの区間の数で段階が上がる。
+    #[test]
+    fn level_from_share_and_growth() {
+        let fr = [0.7, 0.8, 0.9];
+        let j = |rss: f64, short: f64, long: f64| memcap_judge(rss, short, long, 100.0, &fr);
+        assert_eq!(j(60.0, 0.0, 0.0), (0, false));
+        assert_eq!(j(75.0, 0.0, 0.0), (1, false));
+        assert_eq!(j(85.0, 0.0, 0.0), (2, false));
+        assert_eq!(j(95.0, 0.0, 0.0), (3, false));
+        // 4 回分の増えが 5 度続くと使い切る: 段階 1 からは 2 に上げ、段階 0 では何もしない。1 度で使い切るなら段階 0 からでも 2
+        assert_eq!(j(75.0, 1.0, 6.0), (2, false));
+        assert_eq!(j(60.0, 2.0, 10.0), (0, false));
+        assert_eq!(j(60.0, 10.0, 45.0), (2, false));
+        // 1 回分の増えがもう 1 回で使い切る勢いなら終わらせる
+        assert_eq!(j(75.0, 26.0, 30.0), (3, true));
+    }
 }
 
 /// `ENOMOTO_MIP_MEMCAP` の段階 1・2・3 の境 (使えるメモリ [`memcap_limit`] に対する RSS の割合)
@@ -5294,13 +5428,53 @@ struct Learned {
     first: u64,
     /// (作ったスレッド, 作ったスレッドの刈りの上限 (印、[`super::knowscope`]), 証明 (係数, 定数, 目的関数の証明か) か、衝突 (リテラルの組))
     items: std::collections::VecDeque<(u32, f64, LearnedItem)>,
+    /// スレッド (`pool_tid`) ごとの、読み終えた通し番号。全員が読み終えた記録は放す ([`Learned::release`])。前は
+    /// `ENOMOTO_T_MIP_TREE_LEARNED_MAX` 件まで残していて、行の長い問題では読まれない写しがたまり続けた (sp98ar 4T の 600 秒で 1.5 GB。
+    /// analysis/memtree_20261224 の 5.16 節)
+    cur: Vec<u64>,
+}
+
+impl Learned {
+    /// スレッド `tid` が `end` まで読んだと記し、全員が読み終えた記録を抜き取って返す (捨てるのは錠を放してから)。
+    /// 読み手は木のスレッド (主と従、始めに `cur` の長さだけ決まる) で、後から増えない
+    fn release(&mut self, tid: u32, end: u64) -> Vec<(u32, f64, LearnedItem)> {
+        let Some(c) = self.cur.get_mut(tid as usize) else { return Vec::new() };
+        *c = end;
+        let m = self.cur.iter().copied().min().unwrap_or(0);
+        let k = (m.saturating_sub(self.first) as usize).min(self.items.len());
+        self.first += k as u64;
+        self.items.drain(..k).collect()
+    }
+}
+
+#[cfg(test)]
+mod learned_tests {
+    use super::*;
+
+    /// 全員が読み終えた記録だけが放され、遅い読み手の分は残る
+    #[test]
+    fn release_waits_for_the_slowest_reader() {
+        let mut l = Learned { cur: vec![0; 3], ..Default::default() };
+        for i in 0..10 {
+            l.items.push_back((0, i as f64, LearnedItem::Lits(Vec::new())));
+        }
+        assert!(l.release(0, 10).is_empty() && l.release(1, 7).is_empty());
+        let out: Vec<f64> = l.release(2, 4).iter().map(|t| t.1).collect();
+        assert_eq!((out, l.first, l.items.len()), (vec![0.0, 1.0, 2.0, 3.0], 4, 6));
+        assert_eq!((l.release(2, 10).len(), l.first), (3, 7));
+        // 上限で先に捨てた後 (先頭が読み終えた番号より先) でも数え違えない
+        l.items.clear();
+        l.first = 20;
+        assert!(l.release(1, 10).is_empty() && l.first == 20);
+    }
 }
 
 pub(super) enum LearnedItem {
     Proof(Vec<(usize, f64)>, f64, bool),
     Lits(Vec<(usize, bool, f64)>),
     /// カットプールのカット (係数 x <= 右辺)。`ENOMOTO_MIP_TREE_SHARE_CUTS`。
-    Cut(Vec<(usize, f64)>, f64),
+    /// 係数は作った側の溜めと確保を共有する ([`pool_share_on`])
+    Cut(PoolCoefs, f64),
 }
 
 /// 木を分け合うスレッドごとの、利用者向けのログに使う値 (ノードごとに書くので錠を取らず、キャッシュラインを分ける)。
@@ -7370,7 +7544,7 @@ impl WorkPool {
             nra_sh_gain: std::sync::Mutex::new([0.0; 2]),
             nc_rdec: std::sync::atomic::AtomicU8::new(0),
             rcs_root: Default::default(),
-            learned: std::sync::Mutex::new(Learned::default()),
+            learned: std::sync::Mutex::new(Learned { cur: vec![0; threads], ..Default::default() }),
             next_tid: std::sync::atomic::AtomicU32::new(0),
             threads,
             racing: std::sync::atomic::AtomicBool::new(false),
@@ -9046,7 +9220,7 @@ pub(super) fn depeq_sym_view(p: &MipProblem, params: &MipParams) -> Option<MipPr
         p.offset,
         p.sense_sign,
         p.is_int.clone(),
-        keep.iter().map(|&i| p.rows[i].clone()).collect(),
+        keep.iter().map(|&i| p.rows[i].clone()).collect::<Vec<_>>(),
         keep.iter().map(|&i| p.row_lo[i]).collect(),
         keep.iter().map(|&i| p.row_up[i]).collect(),
     );
@@ -9320,7 +9494,7 @@ fn depdrop(p: &MipProblem, params: &MipParams) -> Option<MipProblem> {
         p.offset,
         p.sense_sign,
         p.is_int.clone(),
-        keep.iter().map(|&i| p.rows[i].clone()).collect(),
+        keep.iter().map(|&i| p.rows[i].clone()).collect::<Vec<_>>(),
         keep.iter().map(|&i| p.row_lo[i]).collect(),
         keep.iter().map(|&i| p.row_up[i]).collect(),
     );
@@ -9412,8 +9586,8 @@ pub(super) fn drop_rows(mut p: MipProblem, drop: &[bool], to_aux: bool) -> MipPr
     }
     // 行は写さずに動かし、古い列方向の表現は先に捨てる (288 万行の neos-3402454-bohle で、問題 2 つ分の行と列を同時に持たないように。
     // analysis/rowdom_mem_20261203)。`to_aux` で消す行は網の集約の材料に回すので、先に取り出しておく
-    p.cols = Vec::new();
-    let all_rows = std::mem::take(&mut p.rows);
+    p.cols = Default::default();
+    let all_rows = std::mem::take(&mut p.rows).into_inner();
     let mut dropped_rows: Vec<(Vec<(usize, f64)>, f64)> = Vec::new();
     let mut kept_rows: Vec<Vec<(usize, f64)>> = Vec::with_capacity(mq);
     for (i, r) in all_rows.into_iter().enumerate() {
@@ -9746,10 +9920,6 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         sep_pass: 0,
         sep_last_gain: f64::INFINITY,
         path_offset: 0,
-        path_bud: None,
-        path_dry: [0; 2],
-        path_walk: 0,
-        path_log: None,
         lasso_round: false,
         hcm_auto: snap.as_ref().is_some_and(|sn| sn.hcm_auto),
         nc_rdec: 0,
@@ -12398,6 +12568,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 return false;
             }
         }
+        // 根の FJ/Local-MIP のスレッドが止まり切るまでは続ける (止まれば写しが放される。間に合わなければ見張りが終わらせる)
+        if super::prechain::running() {
+            return false;
+        }
         MEMCAP_STOPPED.store(true, std::sync::atomic::Ordering::Relaxed);
         true
     }
@@ -12428,6 +12602,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             || self.subcap_heavy()
             || self.subcap_t_up()
             || self.sublb_reached()
+            || crate::cancel::mem_halted()
             || (memcap_level() >= 3 && self.memcap_stop())
             || (self.snap.is_some() && FIND_STOP.with(|f| f.borrow().as_ref().is_some_and(|s| s.load(std::sync::atomic::Ordering::Relaxed))))
             || (self.p4s_active && self.pending_submips.iter().all(|it| it.0.is_finished() || it.7.as_ref().is_some_and(|l| l.paused())))
@@ -16795,13 +16970,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// (`HighsMipSolverData::evaluateRootNode` の `presolve on`)。neos-873061 の根の LP は LP の前処理で行 9.3 万 → 数千に縮み、
     /// MIP の LP の 101 秒・43812 反復に対し LP の経路は 5.2 秒。LP の経路が最適を返さなければ `None` (従来どおり解く)。
     fn rootlp_presolve_solve(&mut self, root_kind: Option<usize>) -> Option<LpStatus> {
-        // 試作 `ENOMOTO_MIP_ROOTLP_CRASH=1` (既定では使わない、analysis/rootlp_20261224): 基底のない主の根の LP を、1 つの行にしか出ない列を
+        // `ENOMOTO_MIP_ROOTLP_CRASH` (既定は `t`、`=0` で切る。analysis/rootlp_20261224): 基底のない主の根の LP を、1 つの行にしか出ない列を
         // 入れた基底から始める ([`MipLp::crash_singletons`])。冷えた求解の道 (G5SEQ・尺度つきの写し・同時実行) はそのまま。値に `a` があれば
         // サブ MIP の根でも使う
-        if root_kind.is_some_and(|k| k == 3 || k == 4 || env_str!("ENOMOTO_MIP_ROOTLP_CRASH").is_some_and(|v| v.contains('a'))) && !self.lp.has_warm_basis() && env_str!("ENOMOTO_MIP_ROOTLP_CRASH").is_some_and(|v| v != "0") {
+        if root_kind.is_some_and(|k| k == 3 || k == 4 || crate::simplex::mip_lp::rootlp_crash().is_some_and(|v| v.contains('a'))) && !self.lp.has_warm_basis() && crate::simplex::mip_lp::rootlp_crash().is_some() {
             // 値 `t`: 根の LP の手間のうち当てはまる行の割合の分 (作り直しで見込める減り) が、ここまでの LP 以外の手間 (前処理など) に着いても
             // 終わらないときだけ使う。軽い根の LP の道筋は変えない
-            let v = env_str!("ENOMOTO_MIP_ROOTLP_CRASH").unwrap_or("");
+            let v = crate::simplex::mip_lp::rootlp_crash().unwrap_or("");
             // 値 `f` (検査用) を足すと、始めてすぐ (1e5 手間 ≒ 0.1 ミリ秒) で切り替える
             // LP 以外の手間は主のスレッドの分だけなので、前処理の途中の FJ・Local-MIP を別のスレッドが回す 4 スレッドでは 1 スレッドの 1/10 になり、
             // 軽い根の LP でも着いていた (neos17・mc11 など P58 の 5 問)。LP 1 回の上限と同じ割合 (`ENOMOTO_T_MIP_INC_LP_TIME_FRAC` × 時間の上限、
@@ -20002,6 +20177,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             eprintln!("MIP: MPSEP_START: no moved vertex ({cands} candidates)");
                         }
                     }
+                }
+                // 診断 `ENOMOTO_MIP_DEBUG_ROOT_ROWS=ファイル` ([`super::sumfold::read_rows`]): 根のカットのループの前に、妥当と分かっている行をカットとして足して解き直す
+                if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_ROOT_ROWS").filter(|_| !self.params.submip && self.snap.is_none() && self.params.restarts == 0) {
+                    let rows = super::sumfold::read_rows(f, self.p.n);
+                    let (o0, it0, tk0, t0) = (self.lp.objective(), self.lp.total_iterations(), crate::ticks::total(), Instant::now());
+                    self.add_cut_rows(&rows);
+                    let st = self.lp.solve(&SolveLimits { iteration_limit: u64::MAX, cutoff: f64::INFINITY, deadline: self.deadline });
+                    eprintln!(
+                        "MIP: ROOT_ROWS {} rows: LP {st:?} obj {:.10e} -> {:.10e}, {} iters, {:.2}s, {:.3e} ticks",
+                        rows.len(), o0 + self.p.offset, self.lp.objective() + self.p.offset, self.lp.total_iterations() - it0, t0.elapsed().as_secs_f64(), crate::ticks::total() - tk0
+                    );
                 }
                 let rr_start = if rootrace_on() && cut_job.is_none() && !self.time_up() {
                     rr_bg = self.rootrace_spawn(root_iters);
@@ -27712,7 +27898,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.pool_tid == 0 || env_str!("ENOMOTO_MIP_TREE_HEUR_ALL").is_some() {
             return true;
         }
-        let k = if self.has_cutoff_value() { pool.threads.div_ceil(tunable!("ENOMOTO_T_MIP_TREE_HEUR_DIV_INC", 2usize, usize).max(1)) } else { pool.threads.div_ceil(tunable!("ENOMOTO_T_MIP_TREE_HEUR_DIV_NOINC", crate::noconst_pre::or(crate::noconst_pre::Np::Spawn, 1, 2usize), usize).max(1)) };
+        let k = if self.has_cutoff_value() { pool.threads.div_ceil(tunable!("ENOMOTO_T_MIP_TREE_HEUR_DIV_INC", 2usize, usize).max(1)) } else { pool.threads.div_ceil(tunable!("ENOMOTO_T_MIP_TREE_HEUR_DIV_NOINC", crate::noconst_pre::or(crate::noconst_pre::Np::HDiv, 1, 2usize), usize).max(1)) };
         (self.pool_tid as usize) < k
     }
 
@@ -40458,8 +40644,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     fn sync_learned(&mut self) {
         let Some(pool) = self.pool.clone() else { return };
-        let got: Vec<(f64, LearnedItem)> = {
-            let g = pool.learned.lock().unwrap();
+        let (got, read): (Vec<(f64, LearnedItem)>, _) = {
+            let mut g = pool.learned.lock().unwrap();
             let start = self.learned_cursor.max(g.first);
             let end = g.first + g.items.len() as u64;
             if super::dyncount_branch::main_on() {
@@ -40485,8 +40671,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 })
                 .collect();
             self.learned_cursor = end;
-            out
+            let read = g.release(self.pool_tid, end);
+            (out, read)
         };
+        drop(read);
         self.importing = true;
         // 診断 `ENOMOTO_MIP_KNOWSCOPE`: 取り込む知識の印と自分の刈りの上限を比べる (同じ求解の中なので、緩い読みでも、その印の元の解は
         // どこかのスレッドが持っている。数えるだけで落とさない。analysis/knowstore_20261208)
@@ -40517,7 +40705,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         self.learned_stats[1] += 1;
                     }
                 }
-                LearnedItem::Cut(c, r) => self.add_to_pool(&c, r),
+                LearnedItem::Cut(c, r) => self.add_to_pool_shared(&c, r),
             }
         }
         self.know_imp_u = None;
@@ -45903,10 +46091,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         for _ in 0..n {
             let (snap, pool, shared, dbg, halt) = (snap.clone(), pool.clone(), shared.clone(), dbg.clone(), halt.clone());
             let mg_tok = mg_tokens.pop();
+            let live = TreeLive::new();
             let h = std::thread::Builder::new().name("e-tree".into())
                 .stack_size(64 << 20)
                 .spawn(crate::mip::domain::own(move || {
                     let _mg_tok = mg_tok;
+                    let _live = live;
                     crate::simplex::slope_intercept_dual::set_mip_profile(prof);
                     set_thread_portfolio(Some(shared));
                     DEBUG_SOL.with(|d| *d.borrow_mut() = dbg);
@@ -49806,7 +49996,15 @@ pub(crate) fn objprobe_flags() -> Option<&'static str> {
     env_def!("ENOMOTO_MIP_OBJPROBE", "rpc")
 }
 
+/// 診断 `ENOMOTO_MIP_DEBUG_NO_OWN_CUTOFF` (既定では使わない。analysis/sumfold_20261225 の P6): 自分の暫定解を打ち切り値に使わない。
+/// 畳んだ問題 (緩和) の解は元の問題の解とは限らず、元の最適値より良いことがある。その値で締めた境界・カットを元の問題に戻すと
+/// 元の最適解を切りうるので、戻すカットを作る子はこの札を付けて解く (外から渡す打ち切り値 `ENOMOTO_MIP_CUTOFF` はそのまま使う)
+fn debug_no_own_cutoff() -> bool {
+    env_str!("ENOMOTO_MIP_DEBUG_NO_OWN_CUTOFF").is_some()
+}
+
 pub(super) fn prune_limit_of(eff: Option<f64>, outer: f64, obj_step: Option<f64>, lat: Option<ObjLat>, off: f64, rel_gap: f64, abs_gap: f64, cutoff: f64) -> f64 {
+    let eff = eff.filter(|_| !debug_no_own_cutoff());
     let lim = match eff.as_ref() {
         None => cutoff,
         Some(z) => {
