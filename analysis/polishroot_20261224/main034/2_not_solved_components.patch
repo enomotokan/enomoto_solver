@@ -1,0 +1,160 @@
+diff --git a/src/mip/compsplit.rs b/src/mip/compsplit.rs
+index 11780d3178..8271c78561 100644
+--- a/src/mip/compsplit.rs
++++ b/src/mip/compsplit.rs
+@@ -622,6 +622,42 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult>
+             });
+         }
+     }
++    // 利用者のギャップは全体の値についての約束。成分ごとに同じ相対ギャップを使うと、値が打ち消し合う問題で残りの差の合計が全体の許容を越える
++    // (指定 0.1 で 0.108)。越えていれば、差の大きい成分から、全体の許容 (絶対値) からほかの成分の差を引いた分を許容にして解き直す
++    // (解き直しで全体の値が下がると許容も縮むので、収まるまで繰り返す。ギャップ 0 で解いた成分 (`done`) は繰り返さない)
++    if !infeasible && !params.submip && params.gap_given() {
++        let mult = |c: usize| 1.0 + (0..k).filter(|&d| iso[d].as_ref().is_some_and(|(r, _)| *r == c)).count() as f64;
++        let mut done = vec![false; k];
++        while order.iter().all(|&c| res[c].as_ref().is_some_and(|r| r.status == MipStatus::Optimal && r.objective.is_some())) {
++            let gap = |c: usize| {
++                let r = res[c].as_ref().expect("checked above");
++                mult(c) * (r.objective.unwrap_or(0.0) - r.best_bound).max(0.0)
++            };
++            let z = constant + order.iter().map(|&c| mult(c) * res[c].as_ref().and_then(|r| r.objective).unwrap_or(0.0)).sum::<f64>();
++            let scale = z.abs().max(1.0);
++            let tol = params.abs_gap.max(params.rel_gap * scale);
++            let total: f64 = order.iter().map(|&c| gap(c)).sum();
++            if total <= tol + 1e-9 * scale {
++                break;
++            }
++            let Some(c) = order.iter().copied().filter(|&c| !done[c] && gap(c) > 0.0).max_by(|&a, &b| gap(a).total_cmp(&gap(b))) else { break };
++            let allow = ((tol - (total - gap(c))) / mult(c)).max(1e-9);
++            done[c] = allow <= 1e-9;
++            let left = wall_left(t0);
++            user_log!("Component {c}: the gaps of the components add up to {total:e} (allowed {tol:e}); solving again with the absolute gap {allow:e}");
++            let old = res[c].take().expect("checked above");
++            let old = MipResult { status: MipStatus::TimeLimit, ..old };
++            res[c] = Some(if left > 0.0 {
++                cur(c);
++                let child = MipParams { time_limit: left, tl_base: left, restarts: 0, cutoff: f64::INFINITY, rel_gap: 0.0, abs_gap: allow, ..params };
++                let (r, _) = solve_child(&comps[c].sub, off[c], child, None, old.x.clone());
++                record_comp(&r, off[c], params.submip);
++                merge(Some(old), r)
++            } else {
++                old
++            });
++        }
++    }
+     // 写しに代表の解を写す。写した解が写した先で実行可能でなければ、その成分を残りの時間で解く
+     if !infeasible {
+         for d in 0..k {
+diff --git a/src/mip/mod.rs b/src/mip/mod.rs
+index c19cca102b..89fe1d16e4 100644
+--- a/src/mip/mod.rs
++++ b/src/mip/mod.rs
+@@ -1564,7 +1564,8 @@ fn solve_mip_inner(
+     // 解き直し、それも崩れるなら「最適」と言わない (fuzz_smallcoef 種 664: 成分ごとに解いた点をつなぐと元の行を 5.0 破り、研磨で
+     // 27625 -> 45853 に上がったまま「最適」と返していた。最適は 27648)
+     // 研磨で上がって木の求解の終わりに「最適」を取り下げた回 (「結論なし」で解がある) も同じに扱う (種 193・1100。慎重な解き直しの答えなら繰り返さない)
+-    if r.status == MipStatus::NotSolved && r.x.is_some() && !careful_done && tunable!("ENOMOTO_T_MIP_RISE_RESOLVE", 1usize, usize) >= 1 {
++    let unproved = r.status == MipStatus::NotSolved && r.x.is_some() && !careful_done;
++    if unproved && tunable!("ENOMOTO_T_MIP_RISE_RESOLVE", 1usize, usize) >= 1 {
+         risen = Some(r.best_bound);
+     }
+     if let Some(zt) = risen.filter(|_| !params.submip && tunable!("ENOMOTO_T_MIP_RISE_RESOLVE", 1usize, usize) != 0) {
+@@ -1587,7 +1588,15 @@ fn solve_mip_inner(
+             let z2 = r2.objective.unwrap();
+             solver::MipResult { best_bound: if params.gap_given() { r2.best_bound.min(z2) } else { z2 }, ..r2 }
+         } else {
+-            let best_bound = r2.best_bound.min(zt);
++            // 証明なしで終わった後の解き直しの下界は、それだけで証明できている (前の求解の下界で下げない)。解があるのに「実行不能」という
++            // 矛盾で終わった解き直しの下界 (+∞) は使わない
++            let best_bound = if !unproved {
++                r2.best_bound.min(zt)
++            } else if r2.best_bound < f64::INFINITY {
++                r2.best_bound.min(r.objective.unwrap_or(f64::INFINITY)).min(r2.objective.unwrap_or(f64::INFINITY))
++            } else {
++                f64::NEG_INFINITY
++            };
+             solver::MipResult { status, best_bound, ..if better(&r2.objective, &r.objective) { r2 } else { r } }
+         };
+         (r.nodes, r.lp_iterations) = (nodes, lp_iterations);
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index b37badcfdc..c5d104d6e5 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -2056,6 +2056,8 @@ pub(super) struct Solver<'a, L: MipLp> {
+     pub(super) ticks0: f64,
+     /// 解けなかったノード (LP が失敗し、分枝もできなかった)。最適性を主張できなくなる。
+     unresolved: bool,
++    /// 閉じられずに取りこぼしたノード (`unresolved`) の下界の最小。なければ +∞。報告の下界はこれを越えない
++    unres_lb: f64,
+     last_log: Instant,
+     /// 診断用 `ENOMOTO_MIP_TREE4_TRACE` ([`Self::tree4_trace`]): 前に出した時刻 (開始からの秒) と、被約費用による局所的な固定の
+     /// 回数・締めた境界の数
+@@ -9534,6 +9536,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
+         node_lp_ticks: 0.0,
+         ticks0: crate::ticks::total(),
+         unresolved: false,
++        unres_lb: f64::INFINITY,
+         last_log: start,
+         t4_last: 0.0,
+         t4_rc: [0; 2],
+@@ -16938,7 +16941,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             self.user_log_header = true;
+             user_log!("{:>9} {:>10} {:>9} {:>17} {:>17} {:>9}", "time", "nodes", "open", "best bound", "incumbent", "gap");
+         }
+-        let lb = self.final_lb.unwrap_or_else(|| self.step_lb(self.global_lower_bound())).min(ub);
++        let lb = self.final_lb.unwrap_or_else(|| self.step_lb(self.global_lower_bound().min(self.unres_lb))).min(ub);
+         let lb = if ub.is_finite() { lb.min(self.closed_bound(ub)) } else { lb };
+         let fmt = |v: f64| if v.is_finite() { format!("{:.9e}", s * v) } else { "-".to_string() };
+         let gap = if ub.is_finite() && lb.is_finite() { format!("{:.2}%", 100.0 * (ub - lb).max(0.0) / ub.abs().max(1.0)) } else { "-".to_string() };
+@@ -22848,7 +22851,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                     LpStatus::TimeLimit => return self.finish_limit(MipStatus::TimeLimit, Some(&node)),
+                     _ => {
+                         // LP が解けない: LP 値なしで分枝する (正しさは保たれる)
+-                        break Some(self.branch_without_lp());
++                        break Some(self.branch_without_lp(node.lower_bound));
+                     }
+                 }
+                 xp("m_lpstat");
+@@ -24673,8 +24676,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             }
+         }
+         if self.unresolved {
+-            let lb = self.incumbent.as_ref().map(|(z, _)| *z).unwrap_or(f64::NEG_INFINITY);
+-            return self.finish(MipStatus::NotSolved, lb);
++            // 閉じたノードには打ち切り値より良い解はないので、証明できているのは、取りこぼしたノードの下界と従・共有の待ち行列の下界 (`wlb`) まで
++            // (前は暫定解の値を証明した下界として返していた)。どれも有限でなければ下界なし
++            let lb = self.incumbent.as_ref().map_or(self.prune_limit(), |(z, _)| *z);
++            let lb = lb.min(self.unres_lb).min(wlb);
++            return self.finish(MipStatus::NotSolved, if lb < f64::INFINITY { lb } else { f64::NEG_INFINITY });
+         }
+         match &self.incumbent {
+             Some((z, _)) => {
+@@ -27368,8 +27374,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         if self.node_lps == 0 { 1000 } else { self.node_iters / self.node_lps + 1 }
+     }
+ 
+-    /// LP が解けなかったノードを、定義域の広い整数列の中点で分ける。分けられる列がなければ未解決として印を付ける。
+-    fn branch_without_lp(&mut self) -> Option<(usize, f64, f64, Vec<(usize, f64)>)> {
++    /// LP が解けなかったノードを、定義域の広い整数列の中点で分ける。分けられる列がなければ未解決として印を付ける
++    /// (`node_lb` はそのノードの下界)。
++    fn branch_without_lp(&mut self, node_lb: f64) -> Option<(usize, f64, f64, Vec<(usize, f64)>)> {
+         // 強分岐を通らないので、前のノードの強分岐の子の下界 (`last_sb`) を消す。残すと、同じ列で分けた子に別のノードの下界が付き、
+         // 最適解を含む子を刈る (試作 NODELPTS の LP なしの分枝の fuzz で見つけた。analysis/nodelpts_20261211 の 2 節)
+         self.last_sb = None;
+@@ -27393,6 +27400,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 }
+                 LEAF_NOLP[4].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                 self.unresolved = true;
++                self.unres_lb = self.unres_lb.min(node_lb);
+             }
+             return None;
+         };
+@@ -45122,6 +45130,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         // 上限で終わるときの下界 (暫定解で抑える前。下の上限で終わるときの判定に使う)
+         // 目的値の二分探索・試作 `ENOMOTO_MIP_OBJSHAVE` が示した「`bisect_lb` 未満の解はない」も問題全体の下界として正しいので、従の下界で下げない
+         // (試作を使わなければ `bisect_lb` は -inf で変わらない)
++        // 取りこぼしたノードの下界 (従の分は `wlb` に入っている)
++        let best_bound = if matches!(status, MipStatus::Optimal | MipStatus::Infeasible) { best_bound } else { best_bound.min(self.unres_lb) };
+         let raw_bound = best_bound.min(wlb).max(self.root_lb).max(self.root_cut_lb).max(self.bisect_lb);
+         let best_bound = if matches!(status, MipStatus::Optimal | MipStatus::Infeasible) {
+             best_bound

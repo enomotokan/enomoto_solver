@@ -123,7 +123,7 @@ impl Drop for RcsState {
 /// ([`super::implint_tu::implied_integers_tu2_opt`]、整数の最適解が 1 つは残る) を足す。返すのは連続列で印の付いたものだけ真の列と、
 /// (等式行の規則の数, TU2 で足した数)。
 pub(crate) fn primal_implint_mask(p: &MipProblem) -> (Vec<bool>, (usize, usize)) {
-    let integral = |v: f64| (v - v.round()).abs() <= 1e-9 * v.abs().max(1.0);
+    let integral = |v: f64| (v - v.round()).abs() <= (1e-9 * v.abs().max(1.0)).min(1e-6);
     let mut mark = p.is_int.clone();
     loop {
         let mut changed = false;
