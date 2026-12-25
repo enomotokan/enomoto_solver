@@ -1,7 +1,7 @@
 # clqcover: 既にあるクリークに含まれる行の拡張の手間を省く (2026-12-24〜25、HEAD5 の依頼)
 
 **結論**: 前処理が重い一部の問題 (ns1760995・sorrell3・neos-3555904-turama) で前処理が 9〜28 秒短くなり、sorrell3 は根の LP と下界が良くなる。P58 の 1T の秒は変わらない (0.998)。
-既定にする差分 `default_on.patch` は確かめ済みで、src の既定はまだ切 (8 節)。
+2026-12-25 に既定にした (`default_on.patch`、確かめは 8 節)。
 
 ## 1. 何の無駄か
 
@@ -86,7 +86,7 @@ ns1116954 (8.6〜13.6 秒) と drayage-25-23 の得は再現しない。neos-960
 
 ## 8. 既定にする差分の確かめ (2026-12-25、`default_on.patch` = src と docs。`=1` を既定に、`=0`・`off` で前の形)
 
-**この版の src の既定は切のまま。** 差分は先端 5709d9d677 に `git apply analysis/clqcover_20261224/default_on.patch` でそのまま当たる。
+差分は 2026-12-25 に HEAD5 が当てた (src の既定は `1`)。差分は先端 5709d9d677 に `git apply analysis/clqcover_20261224/default_on.patch` でそのまま当たる。
 確かめは 9c97e702f + この差分で行った。以下の「既定」は差分を当てた後の既定。当てて push するときは cargo test (push_checked) をもう一度通す。
 
 - cargo test: 1T 全部・4T の `mip::` とも通過。
