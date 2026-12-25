@@ -23,7 +23,7 @@ for n, a in D.items():
     tag = 'def時間切れ ' if d['status'] == 'time_limit' else ''
     if not vs: C[tag + '畳んだ形なし'].append((n, d['status'])); continue
     v = max(vs); info = (n, 'def', d['status'], db, round(d.get('time', 0), 1), row, k, z)
-    if d['status'] == 'optimal': C[tag + '既定が根で解いた'].append(info); continue
+    if d['status'] in ('optimal', 'infeasible'): C[tag + '既定が根で解いた'].append(info); continue
     if db is None: C['既定の下界なし'].append(info); continue
     tol = 1e-6 * (1 + abs(db)); g = None if z is None else z - db
     if v > db + tol:

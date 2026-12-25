@@ -2954,14 +2954,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
     fn root_cut_loop_tdd(&mut self, root_iters: u64) -> bool {
         // 診断 `ENOMOTO_MIP_TREEDEPTH_DIAG`: 呼び出しごとに前後の LP の値と手間を残す ([`super::treedepth`])
         if self.sstat.tdd.is_none() {
-            return self.root_cut_loop_inner(root_iters);
+            return self.root_cut_loop_back(root_iters);
         }
         let (o0, tk0) = (self.lp.objective() + self.p.offset, root_cuts_clock());
-        let ok = self.root_cut_loop_inner(root_iters);
+        let ok = self.root_cut_loop_back(root_iters);
         let o1 = self.lp.objective() + self.p.offset;
         if let Some(t) = self.sstat.tdd.as_mut() {
             t.root_cuts(o0, o1, root_cuts_clock() - tk0, ok);
         }
+        ok
+    }
+
+    /// 本体の間だけ、分解できた基底の控え ([`crate::simplex::mip_lp::back`]) を持つ
+    fn root_cut_loop_back(&mut self, root_iters: u64) -> bool {
+        self.lp.set_basis_back(true);
+        let ok = self.root_cut_loop_inner(root_iters);
+        self.lp.set_basis_back(false);
         ok
     }
 
@@ -3640,12 +3648,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_ROOTRESTART2` の `m` ([`Solver::rr2_cut_restart_due`]): ラウンドの頭ごとに、残りのラウンドの縮む分と再スタートの手間を比べる
         let rr2_m = !self.params.submip && job.is_none() && self.snap.is_none() && super::solver::rootrestart2('m') && super::early_restart_on();
         let t_rr2 = std::time::Instant::now();
-        // 診断 `ENOMOTO_MIP_DIAG_LOOPOBJ` ([`super::solver::Solver::diag_loopobj`])
-        let diag_lo = self.params.verbose && env_str!("ENOMOTO_MIP_DIAG_LOOPOBJ").is_some();
-        let mut lo_st = (f64::NAN, Vec::new());
-        // 試作 `ENOMOTO_MIP_LOOPOBJ` ([`super::solver::Solver::loopobj_prop`]): 最後に伝播した打ち切り値、このループで固めた列があるか
-        let loopobj = rr2_m && env_str!("ENOMOTO_MIP_LOOPOBJ").is_some();
-        let (mut lo_cut, mut lo_any) = (f64::INFINITY, false);
         let tk_rr2 = crate::ticks::total();
         let l63_min = tunable!("ENOMOTO_T_MIP_LOSE6_3_CUTRESTART_MIN", 3usize, usize);
         // 試作 `ENOMOTO_MIP_CUTPIPE` ([`cutpipe_mode`]): 前のラウンドの LP の間に先回りで分離した候補 (今の頂点, 面の頂点) と、数 (使ったラウンド, 先回りの候補, 使えた候補)
@@ -3662,24 +3664,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 cutstop = "gap_closed";
                 break;
             }
-            if rr2_m && diag_lo && !self.early_restart && !self.rr2_m_off {
-                let el = if super::solver::rr2_det() { (crate::ticks::total_quiet() - tk_rr2) * 1e-9 } else { t_rr2.elapsed().as_secs_f64() };
-                self.diag_loopobj(&mut lo_st, round_ctr, el / round_ctr.max(1) as f64 * max_rounds.saturating_sub(round_ctr) as f64);
-            }
-            // 受け取る点 (ラウンドの頭) で、打ち切り値が下がっていたときだけ 1 度
-            let mut lo_new = 0usize;
-            if loopobj && !self.early_restart && !self.rr2_m_off && self.incumbent.is_some() && self.prune_limit() < lo_cut {
-                lo_cut = self.prune_limit();
-                lo_new = self.loopobj_prop();
-                lo_any |= lo_new > 0;
-            }
             if rr2_m && round_ctr >= 1 && !self.early_restart && !self.rr2_m_off {
                 // 残りのラウンドの見込み: ここまでの 1 ラウンドの平均の秒 × 残りのラウンドの数
                 // 1 スレッドの決定的な時計 ([`super::solver::rr2_det`]) なら手間の秒
                 let el = if super::solver::rr2_det() { (crate::ticks::total() - tk_rr2) * 1e-9 } else { t_rr2.elapsed().as_secs_f64() };
                 let per = el / round_ctr as f64;
                 let w = per * max_rounds.saturating_sub(round_ctr) as f64;
-                if let Some(nw) = self.rr2_cut_restart_due(w, lo_any) {
+                if let Some(nw) = self.rr2_cut_restart_due(w) {
                     self.early_restart = true;
                     self.er_at.get_or_insert_with(std::time::Instant::now);
                     self.l63_cut_left = true;
@@ -3688,13 +3679,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         eprintln!("MIP: early restart: {nw} integer columns fixable by reduced costs at cut round {round_ctr} (newly fixed {}), leaving the cut loop (ENOMOTO_MIP_ROOTRESTART2 m, {:.2}s)", self.newly_fixed_ints(), self.start.elapsed().as_secs_f64());
                     }
                     cutstop = "early_restart";
-                    break;
-                }
-            }
-            if lo_new > 0 {
-                self.loopobj_lp();
-                if self.root_gap_closed() {
-                    cutstop = "gap_closed";
                     break;
                 }
             }

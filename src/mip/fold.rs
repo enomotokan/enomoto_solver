@@ -377,6 +377,7 @@ pub fn try_fold_with(p: &MipProblem, verbose: bool, fl: &str) -> Option<MipFold>
                         }
                     }
                 }
+                COUNT_GROUPS.with(|c| c.set([ok_g, vr_fail, pm1_fail, tu_fail]));
                 if log {
                     eprintln!(
                         "MIP_FOLD: integer groups: {} accepted, {} rejected (V_R rows {}; rejected for V_R {}, non-±1 {}, TU {}; net {} accepted by net {} work {} over {}, panics {}, cert fails {})",
@@ -1002,6 +1003,49 @@ fn solve_folded_pre(
     Some(r)
 }
 
+thread_local! {
+    /// 診断 `ENOMOTO_MIP_FOLD_COUNT`: 直前の [`try_fold_with`] で認めた整数の組の数と、外した数の理由ごとの内訳 (V_R の行が残る・±1 でない係数・TU)
+    static COUNT_GROUPS: std::cell::Cell<[usize; 4]> = const { std::cell::Cell::new([0; 4]) };
+    /// 同: いま入っているサブ MIP の番号の列 (入れ子なら後ろが内側)、番号の続き、数えに使った秒の和
+    static COUNT_STACK: std::cell::RefCell<(Vec<usize>, usize, f64)> = const { std::cell::RefCell::new((Vec::new(), 0, 0.0)) };
+}
+
+/// 診断 `ENOMOTO_MIP_FOLD_COUNT`: サブ MIP 1 回の区間。終わりに番号・入れ子の深さ・秒 (数えに使った秒を除く)・手間を 1 行出す。
+pub struct CountSpan {
+    t0: std::time::Instant,
+    tk0: f64,
+    c0: f64,
+}
+
+impl CountSpan {
+    pub fn enter() -> Option<CountSpan> {
+        env_str!("ENOMOTO_MIP_FOLD_COUNT")?;
+        let c0 = COUNT_STACK.with(|c| {
+            let mut c = c.borrow_mut();
+            c.1 += 1;
+            let id = c.1;
+            c.0.push(id);
+            c.2
+        });
+        Some(CountSpan { t0: std::time::Instant::now(), tk0: crate::ticks::total(), c0 })
+    }
+}
+
+impl Drop for CountSpan {
+    fn drop(&mut self) {
+        COUNT_STACK.with(|c| {
+            let mut c = c.borrow_mut();
+            let id = c.0.pop().unwrap_or(0);
+            eprintln!(
+                "MIP_FOLD_COUNT span: id {id} depth {} secs {:.4} work {:.4}",
+                c.0.len(),
+                self.t0.elapsed().as_secs_f64() - (c.2 - self.c0),
+                crate::ticks::total() - self.tk0
+            );
+        });
+    }
+}
+
 /// 試作 `ENOMOTO_MIP_FOLD_COUNT` (診断、既定では使わない。analysis/drcr2_20261111.md の (3)): 分枝・固定の後のノード、サブ MIP、再スタートの後の
 /// 問題で、畳める構造がどれだけ出るかを数えて 1 行出す (畳みはしない)。固定された列は右辺に移してから、規則 (平行な列・行だけなら畳まない)
 /// を外した `rip` の手順で畳んだときの大きさを数える。`tag` は場所 (`node d=10`・`submip`・`restart 1` など)。
@@ -1041,16 +1085,26 @@ pub fn count_hook(p: &MipProblem, lo: &[f64], up: &[f64], tag: &str) {
     }
     let pick = |v: &[f64]| -> Vec<f64> { (0..p.n).filter(|&j| keep[j]).map(|j| v[j]).collect() };
     let q = MipProblem::from_rows(pick(lo), pick(up), pick(&p.cost), 0.0, p.sense_sign, (0..p.n).filter(|&j| keep[j]).map(|j| p.is_int[j]).collect(), rows, rlo, rup);
-    let r = try_fold_with(&q, false, "ripq");
+    COUNT_GROUPS.with(|c| c.set([0; 4]));
+    // 今の既定 (`rinq`) と同じ TU の判定に `p` を足す
+    let r = try_fold_with(&q, false, "ripnq");
+    let g = COUNT_GROUPS.with(|c| c.get());
+    let secs = t0.elapsed().as_secs_f64();
+    let id = COUNT_STACK.with(|c| {
+        let mut c = c.borrow_mut();
+        c.2 += secs;
+        c.0.last().copied().unwrap_or(0)
+    });
+    let tail = format!("in {secs:.4}s; id {id}, groups ok {} vr {} pm1 {} tu {}", g[0], g[1], g[2], g[3]);
     match r {
         Some(f) => {
             let st = &f.fold.stats;
             eprintln!(
-                "MIP_FOLD_COUNT {tag}: free n {} m {} (of n {}) -> n {} m {} (int groups {} with {} cols, bip cols {}, bip rows {}) in {:.3}s",
-                q.n, q.m, p.n, st.n_red, st.m_red, st.int_groups, st.int_grouped_cols, st.bip_cols, st.bip_rows, t0.elapsed().as_secs_f64()
+                "MIP_FOLD_COUNT {tag}: free n {} m {} (of n {}) -> n {} m {} (int groups {} with {} cols, bip cols {}, bip rows {}) {tail}",
+                q.n, q.m, p.n, st.n_red, st.m_red, st.int_groups, st.int_grouped_cols, st.bip_cols, st.bip_rows
             );
         }
-        None => eprintln!("MIP_FOLD_COUNT {tag}: free n {} m {} (of n {}) -> no fold in {:.3}s", q.n, q.m, p.n, t0.elapsed().as_secs_f64()),
+        None => eprintln!("MIP_FOLD_COUNT {tag}: free n {} m {} (of n {}) -> no fold {tail}", q.n, q.m, p.n),
     }
 }
 
