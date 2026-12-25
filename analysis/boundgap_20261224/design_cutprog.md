@@ -197,3 +197,11 @@ uccase9 種 1 0%、種 2 -0%、種 3 0%
 
 `screen.py` の続き (候補の並びは同じ乱数、`screen2.jsonl`、23 問を見た) で、既定が時間の上限で止まる問題を先頭から 10 問: tbfp-network・neos-5049753-cuanza・bab2・sing44・
 neos-4532248-waihi・cryptanalysiskb128n5obj14 (実行可能か未知で比べに使えない)・k1mushroom・buildingenergy・irish-electricity・eilA101-2。種 6、`jobs_progn_ext_s6.json`。
+
+### `n` の閉じる条件 (3): P58 (2026-12-25、FMjE、`scanp58.py`・`scanp58_t1.jsonl`・`scanp58_t4.jsonl`)
+
+300 秒の制限で、P58 の最初の根のカットが時間の上限に着くかを、1T・4T の種 1・2 (計 232 走) で調べた。**着いた問題は 0。**
+
+- 上限 30 tick 秒に対し、手間が一番大きいのは 1T で blp-ar98 の 20.3、4T で physiciansched6-2 の 8.4。
+- `n` は最初の根のカットが上限に着いた後だけ働くので、P58 の道筋は変わらない (小さい 7 問で一致を確かめてある)。道の変わる問題が無いので条件 (3) には当たらない。
+- 言えるのは 300 秒の制限だけ。上限は制限の割合なので、制限が短い (60 秒なら上限 6 秒) と P58 でも着く問題が出る。
