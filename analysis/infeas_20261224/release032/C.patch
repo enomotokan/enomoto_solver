@@ -1,7 +1,7 @@
-From f7149266f35a5e56c42e470f925255d887232633 Mon Sep 17 00:00:00 2001
+From cea159718842c1ddefc6c85055b2ad895b60ed5f Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 24 Dec 2026 15:43:56 +0000
-Subject: [PATCH 1/8] =?UTF-8?q?hnf:=20=E5=90=88=E5=90=8C=E5=BC=8F=E3=81=AE?=
+Subject: [PATCH 1/7] =?UTF-8?q?hnf:=20=E5=90=88=E5=90=8C=E5=BC=8F=E3=81=AE?=
  =?UTF-8?q?=E8=A1=A8=E3=81=A8=E7=9B=AE=E7=9A=84=E3=81=AE=E6=A0=BC=E5=AD=90?=
  =?UTF-8?q?=E3=82=92=E3=80=81=E5=89=8D=E6=8F=90=20(=E7=AD=89=E5=BC=8F?=
  =?UTF-8?q?=E3=83=BB=E5=8F=B3=E8=BE=BA=E3=83=BB=E6=95=B4=E6=95=B0=E6=80=A7?=
@@ -308,10 +308,10 @@ index a4547b4da..9bbaf4f4f 100644
 2.43.0
 
 
-From 38dc24f80985bd55953b3487f95c77b405e18b56 Mon Sep 17 00:00:00 2001
+From 13f01a946fe8e79eeeb602ea5765b6429988b05a Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 24 Dec 2026 16:18:42 +0000
-Subject: [PATCH 2/8] =?UTF-8?q?=E5=89=8D=E5=87=A6=E7=90=86:=20=E8=A6=8B?=
+Subject: [PATCH 2/7] =?UTF-8?q?=E5=89=8D=E5=87=A6=E7=90=86:=20=E8=A6=8B?=
  =?UTF-8?q?=E3=81=A4=E3=81=91=E3=81=9F=E8=A7=A3=E3=82=92=E6=8D=A8=E3=81=A6?=
  =?UTF-8?q?=E3=81=A6=E3=80=8C=E5=AE=9F=E8=A1=8C=E4=B8=8D=E8=83=BD=E3=80=8D?=
  =?UTF-8?q?=E3=81=A8=E7=AD=94=E3=81=88=E3=82=8B=E4=B8=8D=E5=85=B7=E5=90=88?=
@@ -480,10 +480,10 @@ index 9bbaf4f4f..d4b5d6f9a 100644
 2.43.0
 
 
-From 85b20a892c8770471f19a1f66cea897365d34f06 Mon Sep 17 00:00:00 2001
+From 82cbeed0103bec4541b27790ccc5629e7895a15c Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 24 Dec 2026 21:26:29 +0000
-Subject: [PATCH 3/8] =?UTF-8?q?version=200.3.2=20(0.3.1=20=E3=81=AB?=
+Subject: [PATCH 3/7] =?UTF-8?q?version=200.3.2=20(0.3.1=20=E3=81=AB?=
  =?UTF-8?q?=E3=80=81=E7=B6=9A=E3=81=91=E3=81=A6=E8=A7=A3=E3=81=8F=E3=81=A8?=
  =?UTF-8?q?=E3=81=8D=E3=81=AE=E8=AA=A4=E7=AD=94=E3=81=A8=E3=80=81=E5=AE=9F?=
  =?UTF-8?q?=E8=A1=8C=E5=8F=AF=E8=83=BD=E3=81=AA=E3=81=AE=E3=81=AB=E3=80=8C?=
@@ -531,7 +531,7 @@ index de4e94a77..fe374f9fe 100644
  license = "MIT"
  authors = ["Kan Enomoto"]
 diff --git a/docs/improvement_history.md b/docs/improvement_history.md
-index 8f22fa0a3..dcf8bcffd 100644
+index 8f22fa0a3..aa9b0a9a9 100644
 --- a/docs/improvement_history.md
 +++ b/docs/improvement_history.md
 @@ -14273,3 +14273,17 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作
@@ -550,16 +550,16 @@ index 8f22fa0a3..dcf8bcffd 100644
 +  - 前処理で幅のごく小さい列を固定するとき、固定済みの列の項を右辺に入れずに、行の余裕を測っていた。
 +  - 右辺へ移してから測る (`src/mip/mod.rs` の `fix_tiny_width_columns`)。
 +  - さらに、前処理が元の問題で確かめた解を持っているのに実行不能と出たときは、前処理なしで解き直す。
-+  - 必ず実行可能な問題の fuzz (1T) の誤答: 0.3.1 は 4000 問で 3、直した後は 0。
++  - 実行可能な点から作った問題の fuzz (fuzz_corr、1T) の誤答: 0.3.1 は 4000 問で 3、直した後は 0。
 +- 係数・許容誤差・環境変数の既定は変えていない。
 -- 
 2.43.0
 
 
-From ca6ab5193414b21c856c341b0a371f28b4afbaf1 Mon Sep 17 00:00:00 2001
+From e209cea44701ca6bb2a8023b1c29c3854aec58fa Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 24 Dec 2026 19:23:00 +0000
-Subject: [PATCH 4/8] =?UTF-8?q?=E8=AA=A4=E7=AD=94=202=20=E4=BB=B6=E3=82=92?=
+Subject: [PATCH 4/7] =?UTF-8?q?=E8=AA=A4=E7=AD=94=202=20=E4=BB=B6=E3=82=92?=
  =?UTF-8?q?=E7=9B=B4=E3=81=99:=20=E5=B9=B3=E8=A1=8C=E3=81=AA=E8=A1=8C?=
  =?UTF-8?q?=E3=81=AE=E4=BD=B5=E5=90=88=E3=81=AE=E9=8D=B5=E3=81=AE=E5=BC=B5?=
  =?UTF-8?q?=E3=82=8A=E4=BB=98=E3=81=8D=E3=81=A8=E3=80=81=E6=88=90=E5=88=86?=
@@ -888,10 +888,10 @@ index d4b5d6f9a..0d21c2fa0 100644
 2.43.0
 
 
-From 20c3cf9f0ac443898da556fb30619c6aa5873763 Mon Sep 17 00:00:00 2001
+From 1486040ccbbdd7192f2c8a92345795c1d577a9ce Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 24 Dec 2026 23:03:06 +0000
-Subject: [PATCH 5/8] =?UTF-8?q?lp=5Fsolver=3D"interior"=20=E3=81=8C?=
+Subject: [PATCH 5/7] =?UTF-8?q?lp=5Fsolver=3D"interior"=20=E3=81=8C?=
  =?UTF-8?q?=E8=A7=A3=E3=81=AE=E3=81=82=E3=82=8B=20LP=20=E3=82=92=E3=80=8C?=
  =?UTF-8?q?=E5=AE=9F=E8=A1=8C=E4=B8=8D=E8=83=BD=E3=80=8D=E3=81=A8=E7=AD=94?=
  =?UTF-8?q?=E3=81=88=E3=82=8B=E4=B8=8D=E5=85=B7=E5=90=88=E3=82=92=E7=9B=B4?=
@@ -1285,10 +1285,10 @@ index 406d793a6..87e58af16 100644
 2.43.0
 
 
-From d2c6a6207b4667a33111ca21efafa16a23bd83df Mon Sep 17 00:00:00 2001
+From 5ef1a51cd99d9bfd84a0e73dcd029b3963e500a3 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 24 Dec 2026 23:15:19 +0000
-Subject: [PATCH 6/8] =?UTF-8?q?=E5=86=8D=E3=82=B9=E3=82=BF=E3=83=BC?=
+Subject: [PATCH 6/7] =?UTF-8?q?=E5=86=8D=E3=82=B9=E3=82=BF=E3=83=BC?=
  =?UTF-8?q?=E3=83=88=E3=81=AE=E5=BE=8C=E3=81=AE=E5=81=BD=E3=81=AE=E5=80=A4?=
  =?UTF-8?q?=E3=81=AE=E8=A7=A3=E3=81=A7=E3=80=81=E6=AD=A3=E3=81=97=E3=81=84?=
  =?UTF-8?q?=E8=A7=A3=E3=82=92=E6=8D=A8=E3=81=A6=E3=82=8B=E4=B8=8D=E5=85=B7?=
@@ -1308,13 +1308,13 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01HrNYnFgLfCeavbste4dCiH
 ---
- docs/improvement_history.md | 25 ++++++++++++++++++++++---
+ docs/improvement_history.md | 27 ++++++++++++++++++++++++---
  src/mip/mod.rs              | 31 +++++++++++++++++++++++++++++++
  src/mip/solver.rs           | 20 +++++++++++++++++++-
- 3 files changed, 72 insertions(+), 4 deletions(-)
+ 3 files changed, 74 insertions(+), 4 deletions(-)
 
 diff --git a/docs/improvement_history.md b/docs/improvement_history.md
-index dcf8bcffd..608015418 100644
+index aa9b0a9a9..0ee67cd59 100644
 --- a/docs/improvement_history.md
 +++ b/docs/improvement_history.md
 @@ -14274,9 +14274,11 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作
@@ -1331,10 +1331,10 @@ index dcf8bcffd..608015418 100644
  - 直し 1: 同じプロセスで続けて解くと、前の問題の情報が次の問題に残り、誤答することがあった。
    - 整数の等式から作った合同式の表と、目的値の格子を、別の問題にもそのまま使っていた (合同式の表は 2026-11-07、目的の格子は 2026-12-03 から)。
    - 求解の始めに表を消す。使う前には、もとの前提 (等式・右辺・整数性・固定値・目的) がいまの問題で成り立つかも確かめる (`src/mip/hnf.rs` の `Premises`)。
-@@ -14286,4 +14288,21 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作
+@@ -14286,4 +14288,23 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作
    - 右辺へ移してから測る (`src/mip/mod.rs` の `fix_tiny_width_columns`)。
    - さらに、前処理が元の問題で確かめた解を持っているのに実行不能と出たときは、前処理なしで解き直す。
-   - 必ず実行可能な問題の fuzz (1T) の誤答: 0.3.1 は 4000 問で 3、直した後は 0。
+   - 実行可能な点から作った問題の fuzz (fuzz_corr、1T) の誤答: 0.3.1 は 4000 問で 3、直した後は 0。
 -- 係数・許容誤差・環境変数の既定は変えていない。
 +- 直し 3: 平行でない 2 本の行を 1 本にまとめ、行をゆるめて誤答することがあった。
 +  - 係数の比が 9.2e6 を越えると、比を整数に直した鍵が最大値に張り付いていた (`src/mip/mod.rs` の `merge_parallel_rows`)。
@@ -1350,9 +1350,11 @@ index dcf8bcffd..608015418 100644
 +  - 解き直しで出た解を、元の問題では成り立たない低い値のまま、先に見つけた解と比べていた。元の問題で値を確かめてから比べる (`src/mip/solver.rs`)。
 +  - 例: 係数のとても小さい fuzz (fuzz_smallcoef) の種 1111 (正しい値 −12.999 に対し 99981)。2T・4T とも、切で 40 回中 38 回が誤答、入で 0 回。
 +    `ENOMOTO_T_MIP_ORIGCHK_RST=0` で前の形。
-+- まだ残る誤り: 係数がとても小さい問題や、係数の大きさの幅が広い問題では、解があるのに「実行不能」と答えることがある。
-+  fuzz_smallcoef の 2000 問 (どれも必ず実行可能) の誤答は 1T・4T とも 59 で、大半がこの型 (0.3.1 は 60・58)。最適値がずれる型も少し残る。
-+  直しは作業ブランチにあり (f6bb2b603・fcef2c838)、変更が大きいのでこの版には入れていない。
++- まだ残る型: 係数がとても小さい問題や、係数の大きさの幅が広い問題では、解があるのに「実行不能」と答えることがある。最適でない値を返すことも少しある。
++  - fuzz_smallcoef の 2000 問で、有理数だけの計算で確かめた本当の誤りは、1T が 7 (0.3.1 は 8)、4T が 8 (0.3.1 も 8)。4T は走りで少し変わる。
++  - これとは別に、厳密には解がないが、右辺を丸め 1 つ分緩めれば解がある問題に「実行不能」と答えたものが 42 (1T・4T とも。0.3.1 も同じ)。許容 1e-6 なら
++    解を返すのが望ましい。
++  - 分け方は analysis/widecoef_20261224/exact032/README.md。直しは作業ブランチにあり (f6bb2b603・fcef2c838)、変更が大きいのでこの版には入れていない。
 +- 係数と許容誤差の既定は変えていない。直しを切る環境変数を 2 つ足した (上の `ENOMOTO_MIP_COMPSCALE` と `ENOMOTO_T_MIP_ORIGCHK_RST`)。
 diff --git a/src/mip/mod.rs b/src/mip/mod.rs
 index 0d21c2fa0..a3e150b85 100644
@@ -1432,10 +1434,10 @@ index 711104bc4..f64d15416 100644
 2.43.0
 
 
-From 5509959fdb5eb70b4d29f61ed3b3e69cb67f83c4 Mon Sep 17 00:00:00 2001
+From 3132fb0f04c0acd526f329c838ff15593ecb2804 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 25 Dec 2026 00:33:22 +0000
-Subject: [PATCH 7/8] =?UTF-8?q?lp=5Fsolver=3D"interior":=20=E7=9B=AE?=
+Subject: [PATCH 7/7] =?UTF-8?q?lp=5Fsolver=3D"interior":=20=E7=9B=AE?=
  =?UTF-8?q?=E7=9A=84=E5=80=A4=E3=81=AE=E8=AA=A4=E5=B7=AE=E3=82=92=E3=80=81?=
  =?UTF-8?q?=E5=85=83=E3=81=AE=E5=95=8F=E9=A1=8C=E3=81=AE=E7=9B=AE=E7=9A=84?=
  =?UTF-8?q?=E5=80=A4=E3=81=AB=E5=AF=BE=E3=81=99=E3=82=8B=E7=9B=B8=E5=AF=BE?=
@@ -1454,7 +1456,7 @@ Claude-Session: https://claude.ai/code/session_01HrNYnFgLfCeavbste4dCiH
  2 files changed, 16 insertions(+), 2 deletions(-)
 
 diff --git a/docs/improvement_history.md b/docs/improvement_history.md
-index 608015418..0cad5073c 100644
+index 0ee67cd59..ab26d54da 100644
 --- a/docs/improvement_history.md
 +++ b/docs/improvement_history.md
 @@ -14277,7 +14277,7 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作
@@ -1507,41 +1509,6 @@ index 4f91bc5d6..11e2b0d9a 100644
          }
  
          // ρ と δ が両方とも下限に達しているか
--- 
-2.43.0
-
-
-From fa8ed41fdd80012586cbfec28312b62f1aef0eaa Mon Sep 17 00:00:00 2001
-From: Claude <noreply@anthropic.com>
-Date: Fri, 25 Dec 2026 01:38:16 +0000
-Subject: [PATCH 8/8] =?UTF-8?q?=E5=A4=89=E6=9B=B4=E5=B1=A5=E6=AD=B4:=20?=
- =?UTF-8?q?=E6=AE=8B=E3=82=8B=E5=9E=8B=E3=81=AE=E4=BB=B6=E6=95=B0=E3=81=AF?=
- =?UTF-8?q?=E6=95=B0=E3=81=88=E7=9B=B4=E3=81=97=E4=B8=AD=E3=81=AA=E3=81=AE?=
- =?UTF-8?q?=E3=81=A7=E6=9B=B8=E3=81=8B=E3=81=AA=E3=81=84?=
-MIME-Version: 1.0
-Content-Type: text/plain; charset=UTF-8
-Content-Transfer-Encoding: 8bit
-
-Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01HrNYnFgLfCeavbste4dCiH
----
- docs/improvement_history.md | 5 ++---
- 1 file changed, 2 insertions(+), 3 deletions(-)
-
-diff --git a/docs/improvement_history.md b/docs/improvement_history.md
-index 0cad5073c..e7d8cf253 100644
---- a/docs/improvement_history.md
-+++ b/docs/improvement_history.md
-@@ -14303,7 +14303,6 @@ analysis/wrongans_20261224/README.md (直し 3・4、8be29760b)、analysis/inter
-   - 解き直しで出た解を、元の問題では成り立たない低い値のまま、先に見つけた解と比べていた。元の問題で値を確かめてから比べる (`src/mip/solver.rs`)。
-   - 例: 係数のとても小さい fuzz (fuzz_smallcoef) の種 1111 (正しい値 −12.999 に対し 99981)。2T・4T とも、切で 40 回中 38 回が誤答、入で 0 回。
-     `ENOMOTO_T_MIP_ORIGCHK_RST=0` で前の形。
--- まだ残る誤り: 係数がとても小さい問題や、係数の大きさの幅が広い問題では、解があるのに「実行不能」と答えることがある。
--  fuzz_smallcoef の 2000 問 (どれも必ず実行可能) の誤答は 1T・4T とも 59 で、大半がこの型 (0.3.1 は 60・58)。最適値がずれる型も少し残る。
--  直しは作業ブランチにあり (f6bb2b603・fcef2c838)、変更が大きいのでこの版には入れていない。
-+- まだ残る型: 係数がとても小さい問題や、係数の大きさの幅が広い問題では、許容の内で行を満たす解があるのに「実行不能」と答えることがある
-+  (fuzz_smallcoef・lp_fuzz_wide で見つかっている)。直しは作業ブランチにあり (f6bb2b603・fcef2c838)、変更が大きいのでこの版には入れていない。
- - 係数と許容誤差の既定は変えていない。直しを切る環境変数を 2 つ足した (上の `ENOMOTO_MIP_COMPSCALE` と `ENOMOTO_T_MIP_ORIGCHK_RST`)。
 -- 
 2.43.0
 
