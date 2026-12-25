@@ -5695,7 +5695,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 eprintln!("MIP: stopped after the symmetry detection (ENOMOTO_MIP_DEBUG_STOP_AFTER_SYM, {:.2}s)", t_pre.elapsed().as_secs_f64());
                 std::process::exit(0);
             }
-            if !params.submip && params.restarts > 0 && !sym_restart {
+            if (!params.submip || subb::sub_tables()) && params.restarts > 0 && !sym_restart {
                 sym_of_reverify(&prob, &params);
             }
             // `ENOMOTO_MIP_DEPDROP=sa` (2026-12-21 に既定にした (利用者の承認)、analysis/slow_coll_20261219/neos-1324574.md。`=s` で前の既定): 対称性の検出の後に消す (対称性の生成元は列の置換なので、含意される行を消しても使える)
@@ -5979,7 +5979,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             if params.submip && debug_submip_components() && heuristics::SUBMIP_DEPTH.with(|d| d.get()) == 1 {
                 report_submip_components(p, "after presolve (no reduction)");
             }
-            if !params.submip && params.restarts > 0 {
+            if (!params.submip || subb::sub_tables()) && params.restarts > 0 {
                 sym_of_reverify(p, &params);
             }
             if outer_first(&params) && diag_predump_on() {

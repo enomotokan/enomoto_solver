@@ -35514,7 +35514,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     match super::symmetry::orbitopal_fixing(o, &self.dom.lo, &self.dom.up) {
                         None => return false,
                         Some(f) => {
-                            let reason_ok = with_reason && (!dynamic || o.static_pp);
+                            // 再スタートで消えた列があると、固定は代入の式の列の境界にも頼る。理由の組 (成分の列だけ) に入らないので理由を付けない
+                            let reason_ok = with_reason && (!dynamic || o.static_pp) && !o.has_hidden();
                             // 全体の組 (大きい) は小さい組で導けない固定のときだけ作る
                             let mut all: Option<Option<Vec<(usize, bool)>>> = None;
                             for (j, v) in f {
