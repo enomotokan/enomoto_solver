@@ -1711,6 +1711,10 @@ fn solve_mip_inner(
                     );
                 }
             }
+            if (solver::end_diag() || params.verbose) && polish_keep_on() {
+                let c: Vec<u64> = POLISH_KEEP_STATS.iter().map(|c| c.load(std::sync::atomic::Ordering::Relaxed)).collect();
+                eprintln!("MIP: POLISH_KEEP: given {}, fell back {}, fixed columns kept in the basis {}, tight cut rows exchanged {}", c[0], c[1], c[2], c[3]);
+            }
             if (solver::end_diag() || params.verbose) && solver::FINALCHK_STATS.iter().any(|c| c.load(std::sync::atomic::Ordering::Relaxed) > 0) {
                 let c: Vec<u64> = solver::FINALCHK_STATS.iter().map(|c| c.load(std::sync::atomic::Ordering::Relaxed)).collect();
                 eprintln!("MIP: FINALCHK: returned the unverified solution after a direct check {} (within rounding) + {} (within the tolerance), capped polish LPs {}", c[0], c[1], c[2]);
@@ -2497,7 +2501,7 @@ pub(super) fn polish_warm_capped(p: &MipProblem, x: &mut Vec<f64>, z: f64, basis
     WARM_CAP.with(|c| c.set(Some(polish_iter_cap(p.m, p.n))));
     WARM_HIT_CAP.with(|c| c.set(false));
     WARM_OUT_BASIS.with(|c| *c.borrow_mut() = None);
-    let r = polish_in_problem_warm_ext(p, x, z, Some(basis), deadline, false);
+    let r = polish_in_problem_warm_ext(p, x, z, Some(basis), deadline, false, None);
     WARM_CAP.with(|c| c.set(None));
     let hit = WARM_HIT_CAP.with(|c| c.replace(false));
     let nb = WARM_OUT_BASIS.with(|c| c.borrow_mut().take());
@@ -2650,7 +2654,7 @@ pub(super) enum WarmPolish {
 /// `ENOMOTO_MIP_POLISH_WARM=1` (試作): 暫定解 `x` (問題 `p` の空間、目的値 `z`) の整数列を固定した `p` を、B&B の LP の基底 `basis`
 /// (カットの行の分は捨てる) から温めて単体法で解く。前処理はしない。`deadline` を過ぎたら打ち切る。採り方は [`polish_in_problem`] と同じ
 pub(super) fn polish_in_problem_warm(p: &MipProblem, x: &mut Vec<f64>, z: f64, basis: Option<&lp::Basis>, deadline: Option<std::time::Instant>) -> WarmPolish {
-    polish_in_problem_warm_ext(p, x, z, basis, deadline, false)
+    polish_in_problem_warm_ext(p, x, z, basis, deadline, false, None)
 }
 
 thread_local! {
@@ -2689,11 +2693,41 @@ pub(super) fn polish_iter_cap(rows: usize, cols: usize) -> u64 {
     (tunable!("ENOMOTO_T_MIP_G5SEQ_C", 0.5, f64) * (rows + cols) as f64).max(100.0) as u64
 }
 
+/// 試作 `ENOMOTO_MIP_POLISH_KEEP=1` (既定は切、利用者の了解 2026-12-25、analysis/unowned_20261225 の 7 節): 温めた研磨の LP に、固定した整数列を
+/// 基底に残したまま渡す ([`polish_keep_basis`])
+pub(super) fn polish_keep_on() -> bool {
+    env_def!("ENOMOTO_MIP_POLISH_KEEP", "0").is_some_and(|v| v != "0")
+}
+
+/// [`polish_keep_on`] の数 (全スレッド): [渡した回数, 作れずに前の渡し方に戻した回数, 基底に残した固定列の計, 列を入れ替えたカットの行の計]
+pub(super) static POLISH_KEEP_STATS: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
+
+/// 木の LP (問題の行 `p.m` 本 + カットの行) の基底 `b` を、研磨の LP (問題の行だけ、整数列は固定) の基底にする。固定した整数列は基底から外さない
+/// (列の固定は境界が動くだけなので、基底は正則のまま。主の破れは双対単体法が直す)。カットの行は、スラックが基底にいれば行ごと除き、非基底
+/// (効いている行) なら `cut_row` で取った中身を使って、入れ替えて外す列を軸の大きさで選ぶ ([`crate::simplex::mip_lp::back::drop_rows`])。
+/// 作れなければ `None` (前の渡し方に戻す)。戻り値は (標準形の列番号の基底, 残した固定列の数, 入れ替えた行の数)
+fn polish_keep_basis(p: &MipProblem, b: &lp::Basis, cut_row: Option<&dyn Fn(usize) -> Vec<(usize, f64)>>) -> Option<(Vec<usize>, usize, usize)> {
+    if b.col.len() != p.n || b.row.len() < p.m {
+        return None;
+    }
+    let basic = |s: &lp::VarStatus| *s == lp::VarStatus::Basic;
+    let mut cols: Vec<usize> = (0..p.n).filter(|&j| basic(&b.col[j])).collect();
+    let kept = cols.iter().filter(|&&j| p.is_int[j]).count();
+    cols.extend((0..p.m).filter(|&i| basic(&b.row[i])).map(|i| p.n + i));
+    let tight: Vec<usize> = (p.m..b.row.len()).filter(|&i| !basic(&b.row[i])).collect();
+    let gone: Vec<Vec<(usize, f64)>> = match cut_row {
+        Some(f) => tight.iter().map(|&i| f(i)).collect(),
+        None if tight.is_empty() => Vec::new(),
+        None => return None,
+    };
+    crate::simplex::mip_lp::back::drop_rows(p.n, &p.rows, &gone, cols).map(|c| (c, kept, gone.len()))
+}
+
 /// [`polish_in_problem_warm`] の本体。`cold` なら基底を使わず、基底のない求解の既存の入口 (`solve_cold_entry`: 空いたスレッドがあれば同時実行、
 /// なければ二段解法 → 内点法 + クロスオーバー) で解く。試作 `ROOTPAR_PH` の `j` ([`solver::rootpar_ph`]) では、温めた単体法に反復の上限
 /// [`polish_iter_cap`] を付け、上限に当たれば基底を捨てて同じ入口で解き直す (基底が当てにならない扱い)。このスレッドに同時実行のスレッドが
 /// 2 本以上あれば、上限を付けずに温めた単体法と内点法 + クロスオーバーを同時に解く (`solve_race_warm`)
-pub(super) fn polish_in_problem_warm_ext(p: &MipProblem, x: &mut Vec<f64>, z: f64, basis: Option<&lp::Basis>, deadline: Option<std::time::Instant>, cold: bool) -> WarmPolish {
+pub(super) fn polish_in_problem_warm_ext(p: &MipProblem, x: &mut Vec<f64>, z: f64, basis: Option<&lp::Basis>, deadline: Option<std::time::Instant>, cold: bool, cut_row: Option<&dyn Fn(usize) -> Vec<(usize, f64)>>) -> WarmPolish {
     use std::sync::atomic::Ordering;
     if p.is_int.iter().all(|&b| b) {
         return WarmPolish::Kept;
@@ -2719,7 +2753,28 @@ pub(super) fn polish_in_problem_warm_ext(p: &MipProblem, x: &mut Vec<f64>, z: f6
     // 診断 `ENOMOTO_MIP_POLISH_STATS` の `e` (analysis/overrun240_20261127): 基底を捨てて基底のない求解の入口 (`solve_cold_entry`) で解く
     let cold = cold || env_str!("ENOMOTO_MIP_POLISH_STATS").is_some_and(|v| v.contains('e'));
     let basis = basis.filter(|_| !cold);
-    if let Some(b) = basis {
+    // 試作 `ENOMOTO_MIP_POLISH_KEEP`: 固定した整数列を基底に残して渡す。作れなければ下の前の渡し方
+    let keep = basis.filter(|_| polish_keep_on()).map(|b| {
+        let tk = std::time::Instant::now();
+        let r = polish_keep_basis(p, b, cut_row);
+        match &r {
+            Some((_, k, g)) => {
+                POLISH_KEEP_STATS[0].fetch_add(1, Ordering::Relaxed);
+                POLISH_KEEP_STATS[2].fetch_add(*k as u64, Ordering::Relaxed);
+                POLISH_KEEP_STATS[3].fetch_add(*g as u64, Ordering::Relaxed);
+            }
+            None => {
+                POLISH_KEEP_STATS[1].fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        if env_str!("ENOMOTO_MIP_POLISH_STATS").is_some_and(|v| v.contains('v')) {
+            eprintln!("MIP: POLISH_KEEP: {:?} (fixed columns kept in the basis, tight cut rows exchanged) of {} rows, {:.4}s", r.as_ref().map(|r| (r.1, r.2)), b.row.len(), tk.elapsed().as_secs_f64());
+        }
+        r
+    });
+    if let Some(Some((cols, _, _))) = &keep {
+        lp.set_basis_cols(cols, Some(x));
+    } else if let Some(b) = basis {
         let mut b = b.clone();
         for j in 0..p.n.min(b.col.len()) {
             if p.is_int[j] && b.col[j] == lp::VarStatus::Basic {
