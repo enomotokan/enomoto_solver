@@ -85,7 +85,8 @@ def refine(col, row, val, ccol0, rcol0, n, m, eps, iters=100):
     return cc, rc, iters
 
 
-def coarse(P, eps):
+def coarse(P, eps, cc0=None):
+    """cc0 を渡すと、それも初めの列の色に混ぜる (段階的な細分で使う)。"""
     n, m = P['n'], P['m']
     sg, d, free = shift(P)
     val = P['val'] * sg[P['col']]
@@ -99,6 +100,7 @@ def coarse(P, eps):
     e0 = max(eps, 1e-9)
     ccol0 = relabel(isint.astype(np.int64), np.where(free, np.arange(n) + 1, 0), quant(c, e0), quant(np.where(np.isfinite(upx), upx, 0), e0), np.isfinite(upx).astype(np.int64))
     rcol0 = relabel(np.isfinite(rlo).astype(np.int64), np.isfinite(rup).astype(np.int64), quant(np.where(np.isfinite(rlo), rlo, 0), e0), quant(np.where(np.isfinite(rup), rup, 0), e0))
+    if cc0 is not None: ccol0 = relabel(ccol0, np.asarray(cc0, dtype=np.int64))
     keep = np.isfinite(rlo) | np.isfinite(rup)
     cc, rc, it = refine(P['col'], P['row'], val, ccol0, rcol0, n, m, eps)
     Q, R = cc.max() + 1, rc.max() + 1
@@ -146,7 +148,7 @@ def coarse(P, eps):
         ri.append(np.full(nz.sum(), k)); ci.append(Q2s[a:b][nz]); vi.append(vv[nz]); lo_l.append(lo_); up_l.append(up_)
     ri = np.concatenate(ri) if ri else np.zeros(0, np.int64); ci = np.concatenate(ci) if ci else np.zeros(0, np.int64); vi = np.concatenate(vi) if vi else np.zeros(0)
     return dict(Q=Q, R=R, rows=len(rows), it=it, exact_rows=int(exact[rkeep].sum()), c=qc, off=off, lo=qlo, up=qup, isint=qint,
-                ri=ri, ci=ci, vi=vi, rlo=np.array(lo_l), rup=np.array(up_l), n_free_cols=int(((P['up'] - P['lo']) > 0).sum()))
+                ri=ri, ci=ci, vi=vi, rlo=np.array(lo_l), rup=np.array(up_l), cc=cc, sg=sg, d=d, n_free_cols=int(((P['up'] - P['lo']) > 0).sum()))
 
 
 def build(C, integer):
