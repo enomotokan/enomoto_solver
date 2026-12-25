@@ -36,6 +36,8 @@ pub(crate) mod clrsym;
 // 試作 `ENOMOTO_MIP_ROWFOLD` (行だけの色分けで畳んで対称な形の解を作る、analysis/rowfold_20261211)
 pub(crate) mod rowfold;
 mod sumfold;
+/// 試作 `ENOMOTO_MIP_SUMSIDE`: 「和だけ整数」で畳んだ問題を横で解いて下界に使う
+pub(crate) mod sumside;
 pub(crate) mod structype;
 pub(crate) mod carry;
 pub(crate) mod rcrow;
@@ -910,7 +912,8 @@ const INC_CTX_SUB: u64 = u64::MAX;
 /// 試作 `ENOMOTO_MIP_SUBOUTER` が入っていて、サブ MIP の中か ([`record_root_bound`]・[`record_root_lp`]・[`record_root_heur_start`] は
 /// 記録しない。`submip` が偽のサブ MIP も入れ子の深さで外す)。試作が切なら今までどおり (既定の記録は変えない)
 fn in_submip() -> bool {
-    heuristics::subouter_on() && heuristics::SUBMIP_DEPTH.with(|d| d.get()) > 0
+    // 試作 `ENOMOTO_MIP_SUMSIDE` の子の値も主の求解の値ではない
+    sumside::child_on() || heuristics::subouter_on() && heuristics::SUBMIP_DEPTH.with(|d| d.get()) > 0
 }
 
 pub(crate) static INC_TRACE: std::sync::Mutex<IncTrace> = std::sync::Mutex::new(IncTrace { best: f64::INFINITY, comp: None });
@@ -1732,7 +1735,8 @@ fn solve_mip_inner(
             if r.status == MipStatus::Optimal && z - z_tree > proof_tol(&params, z_tree) {
                 risen = Some(z_tree);
             }
-            if r.status == MipStatus::Optimal {
+            // ギャップの指定があれば、最適でも下界は木が証明した値のまま ([`solver::Solver::closed_bound`])
+            if r.status == MipStatus::Optimal && !params.gap_given() {
                 r.best_bound = z;
             } else {
                 r.best_bound = r.best_bound.min(z);
@@ -1771,7 +1775,8 @@ fn solve_mip_inner(
         // (`FEASABS`: 前の解が元の行を絶対値で許容より大きく破る (丸めの幅の内で通った) なら、良く見えていても矛盾とみない)
         let beyond_tol = unproved && problem::feas_abs_on() && r.x.as_ref().is_some_and(|x| max_violation(&p, x) > domain::FEASTOL);
         r = if proved && (beyond_tol || r.objective.unwrap_or(f64::INFINITY) >= r2.objective.unwrap_or(f64::NAN) - proof_tol(&params, r2.objective.unwrap_or(f64::NAN))) {
-            solver::MipResult { best_bound: r2.objective.unwrap(), ..r2 }
+            let z2 = r2.objective.unwrap();
+            solver::MipResult { best_bound: if params.gap_given() { r2.best_bound.min(z2) } else { z2 }, ..r2 }
         } else {
             let best_bound = r2.best_bound.min(zt);
             solver::MipResult { status, best_bound, ..if better(&r2.objective, &r.objective) { r2 } else { r } }
@@ -3247,7 +3252,7 @@ fn solve_permrace(p: &MipProblem, params: MipParams) -> solver::MipResult {
                 eprintln!("MIP: WARNING: PERMRACE: the shared best value {sb:.10e} (c^T x {sbc:.10e}) is better than the best returned solution {z:.10e} (c^T x {zc:.10e}); not reporting optimality");
                 return solver::MipResult { status: MipStatus::NotSolved, x: b.x.clone(), objective: Some(z), best_bound: tree_bound.min(z), nodes, lp_iterations };
             }
-            solver::MipResult { status: MipStatus::Optimal, x: b.x.clone(), objective: Some(z), best_bound: z, nodes, lp_iterations }
+            solver::MipResult { status: MipStatus::Optimal, x: b.x.clone(), objective: Some(z), best_bound: portfolio_bound(&params, z), nodes, lp_iterations }
         }
         (None, Some(_)) => {
             let r = results.iter().find(|r| matches!(r.status, MipStatus::Infeasible | MipStatus::Optimal)).unwrap();
@@ -3362,7 +3367,7 @@ fn solve_portfolio(p: &MipProblem, params: MipParams) -> solver::MipResult {
                 eprintln!("MIP: WARNING: the shared best value {sb:.10e} (c^T x {sbc:.10e}) is better than the best returned solution {z:.10e} (c^T x {zc:.10e}); not reporting optimality");
                 return solver::MipResult { status: MipStatus::NotSolved, x: b.x.clone(), objective: Some(z), best_bound: sb, nodes, lp_iterations };
             }
-            solver::MipResult { status: MipStatus::Optimal, x: b.x.clone(), objective: Some(z), best_bound: z, nodes, lp_iterations }
+            solver::MipResult { status: MipStatus::Optimal, x: b.x.clone(), objective: Some(z), best_bound: portfolio_bound(&params, z), nodes, lp_iterations }
         }
         (None, Some(_)) => {
             // どちらも解がなく、片方が探索を終えた
@@ -3659,6 +3664,11 @@ pub(crate) fn map_restart_lits(f: impl Fn(usize, bool, f64) -> Result<Option<(us
 /// 目的値 `z` が打ち切り値 `cutoff` (最小化形) 以上か (相対 1e-9 の余裕)。`cutoff` が無限なら偽。
 fn at_or_above(z: f64, cutoff: f64) -> bool {
     cutoff.is_finite() && z >= cutoff - 1e-9 * cutoff.abs().max(1.0)
+}
+
+/// 並列に解いて誰かが閉じたときの下界: どのスレッドも最良の解 `z` からギャップの許容の分より先は刈っていない。ギャップの指定がなければ `z`
+fn portfolio_bound(params: &MipParams, z: f64) -> f64 {
+    if params.gap_given() { z - params.abs_gap.max(params.rel_gap * z.abs().max(1.0)) } else { z }
 }
 
 /// 「最適」の証明が崩れたとみる値の差: ギャップの許容と、相対 1e-6 の大きい方
@@ -5106,11 +5116,15 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     let tpre_patch = |mut r: solver::MipResult| -> solver::MipResult {
         if let Some((u, x)) = tpre_orig.as_ref() {
             if r.objective.is_none_or(|z| z > *u + 1e-9 * u.abs().max(1.0)) || r.x.is_none() {
+                let best_kept = r.status == MipStatus::Optimal;
                 r.x = Some(x.clone());
                 r.objective = Some(*u);
                 if matches!(r.status, MipStatus::Infeasible | MipStatus::Optimal | MipStatus::InfeasibleOrUnbounded) {
                     r.status = MipStatus::Optimal;
-                    r.best_bound = *u;
+                    // 最適 (打ち切り値 U の下でギャップで閉じた) なら下界は木の値のまま。下で U に抑える
+                    if !(params.gap_given() && best_kept) {
+                        r.best_bound = *u;
+                    }
                 }
             }
             r.best_bound = r.best_bound.min(*u);
@@ -5449,6 +5463,12 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 sumfold::lp(&prob, "b");
             }
             let comp_r = if !early_sol && !diag_predump_on() { compsplit::try_solve(&prob, remaining(params)) } else { None };
+            // 試作 `ENOMOTO_MIP_SUMSIDE` ([`sumside`]): 前処理の後・対称性の行を足す前の問題を「和だけ整数」で畳み、横で解き始める (成分に分けた問題では使わない)
+            let mut sumside = if outer_first(&params) && !early_sol && comp_r.is_none() { sumside::start(&prob, &remaining(params)) } else { None };
+            let params = match sumside.as_mut() {
+                Some(g) => MipParams { threads: g.main_threads(params.threads), ..params },
+                None => params,
+            };
             let prob = if comp_r.is_none() && !early_sol && (!params.submip || subb::sub_tables()) && params.restarts == 0 && env_str!("ENOMOTO_MIP_NO_SYMMETRY").is_none() && !sym_late {
                 // 試作 `ENOMOTO_MIP_PRELCG` の段 1b: 軌道で広げた同値の行は対称性の処理の後に足す ([`prelcg::take_pending_rows`])
                 prelcg::take_pending_rows(add_symmetry_rows(prob, &params, &mut postsolve, false))
