@@ -303,8 +303,8 @@ fn relax_rounding_now(c: f64, upper: bool, b: f64, ak: f64, scale: impl FnOnce()
 /// 行から出した整数列の境界の候補 `c` (上限なら `upper`) を、内側の整数に丸めるべきなら丸める。整数列の境界は後で許容 1e-6 を足して丸める
 /// ([`crate::presolve::round_int_bounds`]) ので、`z <= 0.99999936` は `z <= 1` に戻る。ところが行の方は `z <= 0.99999936` でいつも満たされるとみて
 /// 落とすので、係数 1e7 の行では 6.42 の破れを止めるものがなくなり、木が元の問題で実行不能な点を拾っては捨て続けていた
-/// (mip_fuzz_bigm の種 11990・12761、analysis/bigmround_20261225)。外側の整数にすると行を絶対の許容 1e-6 (と行の丸めの幅) より大きく破るときだけ
-/// 内側の整数にする。破れが許容の内なら今までどおり外側に丸まる。`ENOMOTO_T_PRESOLVE_INT_INWARD=0` で使わない
+/// (mip_fuzz_bigm の種 11990・12761、analysis/bigmround_20261225)。外側の整数にすると行を解の受け取りの許容 (`max(1e-6, 1e-9 × 行の大きさ)`) より
+/// 大きく破るときだけ内側の整数にする (絶対の 1e-6 だけだと、右辺 5e10 が桁落ちした行の丸め 9e-6 で正しい点を切った。lp_fuzz_wide の種 802・2430)。破れが許容の内なら今までどおり外側に丸まる。`ENOMOTO_T_PRESOLVE_INT_INWARD=0` で使わない
 #[inline]
 fn int_inward(mask: Option<&Vec<bool>>, k: usize, c: f64, upper: bool, b: f64, ak: f64, row_err: f64, scale: impl FnOnce() -> f64) -> f64 {
     if !mask.is_some_and(|m| m.get(k).copied().unwrap_or(false)) || !c.is_finite() {
@@ -318,7 +318,7 @@ fn int_inward(mask: Option<&Vec<bool>>, k: usize, c: f64, upper: bool, b: f64, a
     }
     let sc = scale();
     let sc = if sc.is_finite() { sc } else { 0.0 };
-    if d * ak.abs() <= 1e-6 + row_err + 8.0 * f64::EPSILON * (b.abs() + sc + (ak * c).abs()) {
+    if d * ak.abs() <= row_err + (1e-9 * (b.abs() + sc + (ak * c).abs())).max(1e-6) {
         return c;
     }
     if upper { out - 1.0 } else { out + 1.0 }
@@ -812,6 +812,8 @@ mod tests {
         assert_eq!(f(0, 1e-6, false, 1.0, -1e6), 1.0);
         // 係数が小さく、破れが許容の内
         assert_eq!(f(0, 0.9999995, true, 0.9999995, 1.0), 0.9999995);
+        // 行の大きさの 1e-9 倍の内 (桁落ちした行の丸め)
+        assert_eq!(f(0, 1.0 - 2e-9, true, 4410.0, 4410.0), 1.0 - 2e-9);
         // 丸め誤差の内
         assert_eq!(f(0, 1.0 - 1e-15, true, 1e7, 1e7), 1.0 - 1e-15);
         // 連続列・ふつうの端数はそのまま
