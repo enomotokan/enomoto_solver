@@ -716,3 +716,101 @@ milo-v12-6-r2-40-1 def_t1 1 time_limit 600.0147201780055 158
 50v-10 def_t1 1 time_limit 600.1455916819978 1293
 opm2-z10-s4 highs_t4 1 Time limit reached 602.8933300210047 1116
 opm2-z10-s4 def_t4 1 time_limit 600.4371051839989 4249
+版: {'cur': '0.3.0 /home/user/es_sbs/python/enomoto_solver/__init__.py', 'highs': '1.16.1'} cur-a705edf3b
+boot 22ac2a8a-4ad1-47ff-96b4-cbdbdb1049c5 起動 2026-12-24 04:24:06 UTC
+== 1. git の版・作業木
+  作業木 /home/user/es_sbs
+  版 a705edf3b944c59bbdbe1f1f83879a61677c14b6 (2026-12-24 04:46:56 +0000)
+  ok: src・python・Cargo.*・pyproject.toml に未コミットの変更なし
+== 2. 読み込むソルバー
+  import enomoto_solver -> /home/user/es_sbs/python/enomoto_solver/__init__.py (版 0.3.0)
+  ok: この作業木の python/ を読む
+  ok: .so (/home/user/es_sbs/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so) は target/release/lib_core.so と同じ
+  ok: lib_core.so は src より新しい
+== 3. highspy
+  pip show highspy: 1.16.1、import した版: 1.16.1 (PYTHONPATH=/home/user/es_sbs/python)
+  ok: import する highspy は 1.16.1
+== 4. ディスクの空き
+  /dev/vda        252G   38G   31G  56% /
+  ok: 空き 5 GB 以上
+== 5. 台の表示
+  ホスト名 vm
+  CPU(s):                                  4
+  Model name:                              Intel(R) Xeon(R) Processor @ 2.80GHz
+  Thread(s) per core:                      1
+  Core(s) per socket:                      4
+  Socket(s):                               1
+  /proc/cpuinfo: cpu MHz		: 2800.000
+  nproc 4
+  メモリ 15 GB (使用 0 GB、空き 15 GB)
+== 6. ほかの計測・ビルド
+  ok: 走っている計測・ビルドなし
+  ok: 計測中の印なし
+== 7. drop_caches
+  ok: 計測で動く台本に drop_caches への書き込みなし
+  注: 計測では使わない台本に drop_caches への書き込みがある (使わないこと): scripts/auto_bench/mitt_full.py
+
+preflight: OK
+
+opm2-z10-s4 def_t1 1 time_limit 600.099790880995 1920
+opm2-z10-s4 highs_t1 1 Time limit reached 604.2175465559994 610
+cryptanalysiskb128n5obj16 highs_t1 1 Time limit reached 600.1201285269926 760
+cryptanalysiskb128n5obj16 highs_t4 1 Time limit reached 600.0683735759958 997
+cryptanalysiskb128n5obj16 def_t1 1 time_limit 600.0270008450025 647
+cryptanalysiskb128n5obj16 def_t4 1 time_limit 600.0474919469998 2094
+ic97_potential highs_t1 1 Time limit reached 600.0128401320108 136
+ic97_potential def_t4 1 time_limit 600.0407045689935 405
+ic97_potential highs_t4 1 Time limit reached 600.2079781369976 403
+ic97_potential def_t1 1 time_limit 600.0338579870004 166
+beasleyC3 def_t4 1 optimal 28.89216892400873 302
+beasleyC3 highs_t1 1 Optimal 31.79405413499626 74
+beasleyC3 def_t1 1 optimal 25.922376103990246 89
+beasleyC3 highs_t4 1 Optimal 29.45793673400476 172
+app1-1 highs_t1 1 Optimal 31.87979205000738 111
+app1-1 def_t4 1 optimal 21.15757466899231 207
+app1-1 def_t1 1 optimal 40.058561840996845 87
+app1-1 highs_t4 1 Optimal 18.45642943799612 159
+fhnw-binpack4-4 def_t4 1 infeasible 72.66120085399598 62
+版: {'cur': '0.3.0 /home/user/es_sbs/python/enomoto_solver/__init__.py', 'highs': '1.16.1'} cur-a705edf3b
+boot 22ac2a8a-4ad1-47ff-96b4-cbdbdb1049c5 起動 2026-12-24 04:24:06 UTC
+== 1. git の版・作業木
+  作業木 /home/user/es_sbs
+  版 a705edf3b944c59bbdbe1f1f83879a61677c14b6 (2026-12-24 04:46:56 +0000)
+  ok: src・python・Cargo.*・pyproject.toml に未コミットの変更なし
+== 2. 読み込むソルバー
+  import enomoto_solver -> /home/user/es_sbs/python/enomoto_solver/__init__.py (版 0.3.0)
+  ok: この作業木の python/ を読む
+  ok: .so (/home/user/es_sbs/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so) は target/release/lib_core.so と同じ
+  ok: lib_core.so は src より新しい
+== 3. highspy
+  pip show highspy: 1.16.1、import した版: 1.16.1 (PYTHONPATH=/home/user/es_sbs/python)
+  ok: import する highspy は 1.16.1
+== 4. ディスクの空き
+  /dev/vda        252G   38G   31G  56% /
+  ok: 空き 5 GB 以上
+== 5. 台の表示
+  ホスト名 vm
+  CPU(s):                                  4
+  Model name:                              Intel(R) Xeon(R) Processor @ 2.80GHz
+  Thread(s) per core:                      1
+  Core(s) per socket:                      4
+  Socket(s):                               1
+  /proc/cpuinfo: cpu MHz		: 2800.000
+  nproc 4
+  メモリ 15 GB (使用 0 GB、空き 15 GB)
+== 6. ほかの計測・ビルド
+  ok: 走っている計測・ビルドなし
+  ok: 計測中の印なし
+== 7. drop_caches
+  ok: 計測で動く台本に drop_caches への書き込みなし
+  注: 計測では使わない台本に drop_caches への書き込みがある (使わないこと): scripts/auto_bench/mitt_full.py
+
+preflight: OK
+
+fhnw-binpack4-4 highs_t1 1 Time limit reached 600.0069894659973 104
+fhnw-binpack4-4 highs_t4 1 Time limit reached 600.0706195609964 375
+fhnw-binpack4-4 def_t1 1 infeasible 10.921509905005223 61
+chromaticindex1024-7 highs_t4 1 Time limit reached 681.2478109499934 505
+chromaticindex1024-7 highs_t1 1 Time limit reached 616.6349395970028 390
+chromaticindex1024-7 def_t4 1 optimal 16.927103112000623 576
+chromaticindex1024-7 def_t1 1 optimal 24.526216787999147 479

@@ -1953,14 +1953,49 @@ struct LazyDse {
 /// 検査 `ENOMOTO_MIP_DSE_LAZY=check` の数え: [後で埋めた重みを照合した行, 相対差が 1e-6 を超えた行, 相対差の最大 (1e-12 単位)]
 pub(crate) static DSE_LAZY_CHECK: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
 
-/// `ENOMOTO_MIP_DSE_LAZY` の数え ([`DseState::need`]、`ENOMOTO_MIP_LOG` で印字): [後回しにした求解, 後回しにした行, 後で埋めた行]
+/// `ENOMOTO_MIP_DSE_LAZY` の数え ([`DseState::need`]、`ENOMOTO_MIP_LOG` で印字): [後回しにした求解, その始めに未知だった行 (前の求解から未知のまま引き継いだ行も重ねて数える), 後で埋めた行]
 pub(crate) static DSE_LAZY_STATS: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
 
 /// 試作 `ENOMOTO_MIP_DSE_LAZY` (既定では使わない。analysis/dselazy_20261225): 出発の基底の厳密な DSE 重みを全部の行で作らず、
-/// 行が実行不能になって離基の候補に入ったときに、そのときの基底で作る。
+/// 行が実行不能になって離基の候補に入ったときに、そのときの基底で作る。`1`・`check` (照合つき) は全部の求解、
+/// `t`・`tcheck` は双子の LP の後に本体で仕上げる求解 ([`DseLazyScope`]) の中だけ。
+fn dse_lazy_mode() -> u8 {
+    static V: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *V.get_or_init(|| match env_str!("ENOMOTO_MIP_DSE_LAZY") {
+        None | Some("0") => 0,
+        _ if !dse_exact_sparse() => 0,
+        Some("t" | "tcheck") => 1,
+        Some(_) => 2,
+    })
+}
+
+thread_local! {
+    static DSE_LAZY_SCOPE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// 今の求解で重みを後回しにするか ([`dse_lazy_mode`])。
 fn dse_lazy_on() -> bool {
-    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| dse_exact_sparse() && env_str!("ENOMOTO_MIP_DSE_LAZY").is_some_and(|v| v != "0"))
+    match dse_lazy_mode() {
+        0 => false,
+        1 => DSE_LAZY_SCOPE.with(|c| c.get()),
+        _ => true,
+    }
+}
+
+/// 置いてから落とすまで、このスレッドの求解を「双子の後の仕上げ」とみなす ([`dse_lazy_mode`] の `t`)。
+/// 外に出た後に残った未知の重みは、次の求解の始めに `DseState::fill_missing` が全部埋める。
+struct DseLazyScope(bool);
+
+impl DseLazyScope {
+    fn new() -> Self {
+        DseLazyScope(DSE_LAZY_SCOPE.with(|c| c.replace(true)))
+    }
+}
+
+impl Drop for DseLazyScope {
+    fn drop(&mut self) {
+        DSE_LAZY_SCOPE.with(|c| c.set(self.0));
+    }
 }
 
 impl DseState {
@@ -1984,7 +2019,7 @@ impl DseState {
 
     /// 未知 (`NaN`) の行を [`Self::fill_missing`] で全部埋める代わりに、[`Self::need`] で要る行だけ埋めることにする。
     fn defer(&mut self, lu: &sparse_lu::FtLu) {
-        let shadow = (env_str!("ENOMOTO_MIP_DSE_LAZY") == Some("check")).then(|| {
+        let shadow = matches!(env_str!("ENOMOTO_MIP_DSE_LAZY"), Some("check" | "tcheck")).then(|| {
             let mut t = Self::from_weights(self.w.clone());
             t.fill_missing(lu);
             t
