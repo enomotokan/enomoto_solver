@@ -3999,6 +3999,15 @@ pub(super) struct TcQ {
     secs: f64,
 }
 
+/// `ENOMOTO_MIP_ORBROWS` (誤答の直しなので既定で使う、`=0` で前の形。analysis/packalns_20261225/): 動的なオービトープの固定で行の順を決めるのは
+/// 本物の分枝だけにする。引き継いだ固定 (`sym`: 被約費用・強分枝・LCG の締め付け) は、`TC` の `s` では鎖で子に渡り、[`flat_changes`] で
+/// 並びの後ろに新しい順につながる。親では先だった行が子では新しい分枝の行の後ろに回るので、親と子が別々の代表を残し、解の像が全て消える
+/// (fuzz_dw の種 1002458 で 525 の問題を 529 と答えた)。引き継いだ固定は定義域には入っているので、固定には今までどおり効く
+fn orders_orbitope_row(c: &BoundChange) -> bool {
+    static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    !c.sym || !*F.get_or_init(|| env_def!("ENOMOTO_MIP_ORBROWS", "1").is_some())
+}
+
 /// ノードの境界の変更の全部 (並び + 引き継ぎの鎖)。鎖がなければ並びをそのまま (写さない) 返す。`TC` の `s` で鎖に移した固定も、
 /// `b` と同じく伝播・オービトープ・木の中の再スタートの共通の境界などに見せるために使う (既定では鎖がないので今までと同じ)
 fn full_changes(n: &OpenNode) -> std::borrow::Cow<'_, [BoundChange]> {
@@ -4006,6 +4015,46 @@ fn full_changes(n: &OpenNode) -> std::borrow::Cow<'_, [BoundChange]> {
         std::borrow::Cow::Owned(flat_changes(n))
     } else {
         std::borrow::Cow::Borrowed(&n.changes)
+    }
+}
+
+/// オービトープごとの分枝した行 (分枝した順、[`orders_orbitope_row`])。`at(列)` は (オービトープ, 行)、`k` はオービトープの数
+fn branched_orbitope_rows(changes: &[BoundChange], at: impl Fn(usize) -> Option<(usize, usize)>, k: usize) -> Vec<Vec<usize>> {
+    let mut rows: Vec<Vec<usize>> = vec![Vec::new(); k];
+    for c in changes.iter().filter(|c| orders_orbitope_row(c)) {
+        if let Some((k, i)) = at(c.col) {
+            if !rows[k].contains(&i) {
+                rows[k].push(i);
+            }
+        }
+    }
+    rows
+}
+
+#[cfg(test)]
+mod orbrows_tests {
+    use super::*;
+
+    /// 親の行の順は子の行の順の先頭に一致しないといけない (分枝した行の順の辞書式の代表が親子で同じになる条件)。
+    /// 引き継ぎの鎖は並びの後ろに新しい順につながるので、鎖の固定の行を数えると崩れる (fuzz_dw の種 1002458 の節点 1357 と 1359 の形)
+    #[test]
+    fn inherited_fixings_do_not_reorder_orbitope_rows() {
+        let br = |col| BoundChange { col, upper: true, value: 0.0, sym: false };
+        let fx = |col| BoundChange { col, upper: true, value: 0.0, sym: true };
+        let node = |changes: Vec<BoundChange>, inh: Option<std::sync::Arc<InhChain>>| {
+            let snap = SnapNode { changes, lower_bound: 0.0, estimate: 0.0, depth: 0, branch: None, basis: None, cut_basis: None, dse: None, mem: 0, pbasis: None, changes_p: None, basis_p: None, inh, cwm: None };
+            snap.into_open()
+        };
+        let c1 = std::sync::Arc::new(InhChain { parent: None, fixes: vec![fx(11), fx(1)] });
+        let c2 = std::sync::Arc::new(InhChain { parent: Some(c1.clone()), fixes: vec![fx(7)] });
+        let parent = node(vec![br(15), br(14)], Some(c1));
+        let child = node(vec![br(15), br(14), br(9)], Some(c2));
+        let rows = |n: &OpenNode| branched_orbitope_rows(&full_changes(n), |j| Some((0, j)), 1).remove(0);
+        let (a, b) = (rows(&parent), rows(&child));
+        assert!(b.starts_with(&a), "{a:?} {b:?}");
+        assert_eq!(b, vec![15, 14, 9]);
+        // 鎖の固定そのものは定義域に入れるために残っている
+        assert_eq!(full_changes(&child).len(), 6);
     }
 }
 
@@ -35423,14 +35472,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let check_others = env_str!("ENOMOTO_MIP_ORBITOPE_IGNORE_OTHERS").is_none();
         // オービトープごとの分枝した行 (分枝した順)
         let subs: Vec<super::symmetry::Orbitope> = if dynamic {
-            let mut rows: Vec<Vec<usize>> = vec![Vec::new(); orbs.len()];
+            let rows = branched_orbitope_rows(changes, |j| self.orb_col.get(&j).copied(), orbs.len());
             let mut broken = vec![false; orbs.len()];
             for c in changes {
-                if let Some(&(k, i)) = self.orb_col.get(&c.col) {
-                    if !rows[k].contains(&i) {
-                        rows[k].push(i);
-                    }
-                }
                 if check_others {
                     for (k, o) in others.iter().enumerate() {
                         if o.contains(&c.col) {
