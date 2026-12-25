@@ -8,7 +8,7 @@ for f in sys.argv[1].split(","):
     for r in map(json.loads, open(f)): D[r["problem"], r["seed"]][r["tag"]] = r["result"]
 Q = defaultdict(list)
 for (p, s), x in sorted(D.items()):
-    if {"tq_d", "tq_h", "tq_p"} <= set(x) and p in solu and all(x[t].get("bound") is not None for t in x):
+    if {"tq_d", "tq_h", "tq_p"} <= set(x) and p in solu and solu[p].get("value") is not None and all(x[t].get("bound") is not None for t in x):
         v = float(solu[p]["value"]); a, b, c = [abs(v - float(x[t]["bound"])) / max(1, abs(v)) for t in ("tq_d", "tq_h", "tq_p")]
         if a - b > max(1e-6, .01 * max(a, b)): Q[p].append((s, (a - c) / (a - b)))
 for p, q in Q.items(): print(p, "、".join(f"種 {s} {k:.0%}" for s, k in q))
