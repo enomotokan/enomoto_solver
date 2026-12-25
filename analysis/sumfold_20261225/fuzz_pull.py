@@ -1,11 +1,12 @@
 """P6 (子の根のカットを元の問題に戻す) の正しさを、対称な乱数の小さな MIP で確かめる: 戻した行を足しても最適値が変わらない、戻した後の LP の値 >= 子の値。
 
-python fuzz_pull.py 戻した行のある問題の数 [開始の種]     (PYTHONPATH は .map を書く版の enomoto_solver)
+python fuzz_pull.py 戻した行のある問題の数 [開始の種] [own]     (PYTHONPATH は .map を書く版の enomoto_solver)
 作り方: 係数がばらばらの小さな問題の写し 2〜4 個を共通の行でつなぐ (畳んでも列が残り、子のカットが働く)。1 割は fuzz_sumside.py のもの。元の形 (.o/.of) と前処理の後 (.p/.pf) の両方。子の設定は timeline.py の ND と平行列の併合なし。
 """
 import glob, json, os, random, subprocess, sys, tempfile
 import numpy as np, highspy
 N = int(sys.argv[1]); seed = int(sys.argv[2]) if len(sys.argv) > 2 else 0
+OWN = 'own' in sys.argv  # 子の暫定解を打ち切り値に使う (誤った行が戻りうる)。対照用
 A = os.path.dirname(os.path.abspath(__file__)); sys.argv = ['x']
 sys.path.insert(0, A)
 from timeline import ND
@@ -55,7 +56,7 @@ while ran < N:
         for b in 'op':
             if not os.path.exists(f'{d}/x.{b}f.map'): continue
             c = f'{d}/{b}'; os.mkdir(c)
-            one(f'{d}/x.{b}f.mps', 20, 1, {**ND, 'ENOMOTO_DISABLE_PARALLELCOLS': '1', 'ENOMOTO_MIP_FOLD': '0', 'ENOMOTO_MIP_DEBUG_DUMP_CUT_LP': c})
+            one(f'{d}/x.{b}f.mps', 20, 1, {**ND, **({} if OWN else {'ENOMOTO_MIP_DEBUG_NO_OWN_CUTOFF': '1'}), 'ENOMOTO_DISABLE_PARALLELCOLS': '1', 'ENOMOTO_MIP_FOLD': '0', 'ENOMOTO_MIP_DEBUG_DUMP_CUT_LP': c})
             l = sorted(glob.glob(c + '/*Optimal.mps'), key=os.path.getmtime)
             if not l: continue
             r = subprocess.run([sys.executable, '-B', A + '/pullback.py', f'{d}/x.{b}.mps', f'{d}/x.{b}f.mps', f'{d}/x.{b}f.map', l[-1], c + '/out.mps'], capture_output=True, text=True)
