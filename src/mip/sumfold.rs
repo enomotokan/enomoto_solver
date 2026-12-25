@@ -58,6 +58,24 @@ fn write_map(f: &Fold, path: &str) {
     }
 }
 
+/// 診断 `ENOMOTO_MIP_DEBUG_ROOT_ROWS` の行 (pullback.py が書く): 1 行目は列の数、続きは 1 行に 1 本 `下限 上限 j:a ...`。
+/// 列の番号は解く問題のもの。前処理が代入で消した列は番号だけ残って値に意味がないので、前処理の後の問題 (`.p.mps`) を
+/// `ENOMOTO_MIP_NO_PRESOLVE=1` で解くときだけ使う (そうでなければ止める)
+pub(super) fn read_rows(path: &str, n: usize) -> Vec<(Vec<(usize, f64)>, f64, f64)> {
+    assert!(env_str!("ENOMOTO_MIP_NO_PRESOLVE").is_some(), "ENOMOTO_MIP_DEBUG_ROOT_ROWS は ENOMOTO_MIP_NO_PRESOLVE=1 と一緒に使う");
+    let s = std::fs::read_to_string(path).expect("ROOT_ROWS");
+    let mut it = s.lines();
+    assert_eq!(it.next().and_then(|v| v.trim().parse::<usize>().ok()), Some(n), "ROOT_ROWS: 列の数が違う");
+    it.map(|l| {
+        let mut t = l.split_whitespace();
+        let mut num = || t.next().and_then(|v| v.parse::<f64>().ok()).expect("ROOT_ROWS: 境界");
+        let (lo, up) = (num(), num());
+        let c = t.map(|e| e.split_once(':').and_then(|(j, a)| Some((j.parse().ok()?, a.parse().ok()?))).expect("ROOT_ROWS: 項")).collect();
+        (c, lo, up)
+    })
+    .collect()
+}
+
 /// 数を出し、前置きが `-` でなければ書き出す
 pub(crate) fn dump(p: &MipProblem, prefix: &str) {
     let one = |p: &MipProblem, tag: &str| {
