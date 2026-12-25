@@ -5,7 +5,7 @@
 //! 組の和 y_Q = Σ λ_w (x_w − δ_w) は、組の全員が整数列で δ_w も整数なら整数なので、和だけを整数にした問題は元の MIP の緩和になる。
 //! 既定の `ENOMOTO_MIP_FOLD` と違い、和を元の列に配れるか (TU) は見ないので、解は戻せず下界にだけ使える。
 //!
-//! 書き出すのは最小化の形で、`<前置き>.o` 元の問題、`.of` 元の問題を畳んだもの、`.p` 前処理の後 (対称性を崩す行を足す前)、`.pf` それを畳んだもの
+//! 書き出すのは最小化の形で、`<前置き>.o` 元の問題、`.of` 元の問題を畳んだもの (列の対応は `.of.map`、`.pf` も同じ)、`.p` 前処理の後 (対称性を崩す行を足す前)、`.pf` それを畳んだもの
 //! (どれも `.mps`)。数は標準エラーの `SUMFOLD` の行。
 
 use super::problem::MipProblem;
@@ -42,6 +42,22 @@ fn write(p: &MipProblem, path: &str) {
     }
 }
 
+/// 畳んだ列から元の列への対応: 1 行に 1 つの畳んだ列 `q 倍率 w:λ:δ ...` (y_q = 倍率 × Σ λ_w (x_w − δ_w)。整数の組は和なので 1、連続の組は平均)。
+/// 畳んだ問題の不等式 Σ g_q y_q ≤ h は、これを代入すれば元の問題でも成り立つ (analysis/sumfold_20261225/pullback.py)
+fn write_map(f: &Fold, path: &str) {
+    let mut s = String::new();
+    for (q, mem) in f.red_members.iter().enumerate() {
+        s += &format!("{q} {:e}", f.red_scale[q] / mem.len().max(1) as f64);
+        for &w in mem {
+            s += &format!(" {w}:{:e}:{:e}", f.col_sign[w as usize], f.col_off[w as usize]);
+        }
+        s.push('\n');
+    }
+    if let Err(e) = std::fs::write(path, s) {
+        eprintln!("SUMFOLD write {path}: {e}");
+    }
+}
+
 /// 数を出し、前置きが `-` でなければ書き出す
 pub(crate) fn dump(p: &MipProblem, prefix: &str) {
     let one = |p: &MipProblem, tag: &str| {
@@ -57,6 +73,7 @@ pub(crate) fn dump(p: &MipProblem, prefix: &str) {
                 );
                 if prefix != "-" {
                     write(&q, &format!("{prefix}.{tag}f.mps"));
+                    write_map(&f, &format!("{prefix}.{tag}f.map"));
                 }
             }
             None => eprintln!("SUMFOLD {tag}: sense {} n {} m {} nint {} free {} -> no fold; default fold {def:?}; {:.2}s", p.sense_sign, p.n, p.m, p.nint, free(p), t.elapsed().as_secs_f64()),

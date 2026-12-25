@@ -1,0 +1,602 @@
+diff --git a/src/mip/cmirdelta.rs b/src/mip/cmirdelta.rs
+index e8f53119c0..0143f43b47 100644
+--- a/src/mip/cmirdelta.rs
++++ b/src/mip/cmirdelta.rs
+@@ -399,13 +399,13 @@ pub(crate) fn common_denominator(alphas: &[f64], qmax: i64) -> Option<i64> {
+     let mut q: i64 = 1;
+     for &a in alphas {
+         let v = q as f64 * a;
+-        if (v - v.round()).abs() <= 1e-9 * v.abs().max(1.0) {
++        if (v - v.round()).abs() <= (1e-9 * v.abs().max(1.0)).min(1e-6) {
+             continue;
+         }
+         // 連続分数で、v の端数を整数にする分母
+         let d = convergent_denominators(v, qmax).into_iter().find(|&d| {
+             let w = d as f64 * v;
+-            (w - w.round()).abs() <= 1e-9 * w.abs().max(1.0)
++            (w - w.round()).abs() <= (1e-9 * w.abs().max(1.0)).min(1e-6)
+         })?;
+         q = q.checked_mul(d)?;
+         if q > qmax {
+@@ -415,7 +415,7 @@ pub(crate) fn common_denominator(alphas: &[f64], qmax: i64) -> Option<i64> {
+     // 検算
+     for &a in alphas {
+         let v = q as f64 * a;
+-        if (v - v.round()).abs() > 1e-9 * v.abs().max(1.0) {
++        if (v - v.round()).abs() > (1e-9 * v.abs().max(1.0)).min(1e-6) {
+             return None;
+         }
+     }
+diff --git a/src/mip/factor.rs b/src/mip/factor.rs
+index 860704a787..6438500d6d 100644
+--- a/src/mip/factor.rs
++++ b/src/mip/factor.rs
+@@ -314,7 +314,7 @@ fn normalize(blk: &mut Block, is_int: &[bool]) -> bool {
+     let s0 = if blk.cols[0].1 < 0.0 { -bmin } else { bmin };
+     let scaled: Vec<f64> = blk.cols.iter().map(|&(_, b)| b / s0).collect();
+     let all_int = blk.cols.iter().all(|&(j, _)| is_int[j]);
+-    let integral = all_int && scaled.iter().all(|&v| (v - v.round()).abs() <= 1e-9 * v.abs().max(1.0) && v.abs() < 1e9);
++    let integral = all_int && scaled.iter().all(|&v| (v - v.round()).abs() <= (1e-9 * v.abs().max(1.0)).min(1e-6) && v.abs() < 1e9);
+     let s = if integral {
+         let g = scaled.iter().fold(0i64, |g, &v| gcd(g, v.round() as i64));
+         for (e, &v) in blk.cols.iter_mut().zip(&scaled) {
+diff --git a/src/mip/fold.rs b/src/mip/fold.rs
+index f6cd29abb5..265ba89b7a 100644
+--- a/src/mip/fold.rs
++++ b/src/mip/fold.rs
+@@ -40,7 +40,7 @@ pub struct MipFold {
+ }
+ 
+ fn integral(v: f64) -> bool {
+-    (v - v.round()).abs() <= 1e-9 * (1.0 + v.abs())
++    (v - v.round()).abs() <= (1e-9 * (1.0 + v.abs())).min(1e-6)
+ }
+ 
+ fn fold_in<'a>(p: &'a MipProblem, int_key: Option<&'a [u64]>, single: Option<&'a [bool]>) -> FoldIn<'a> {
+diff --git a/src/mip/mod.rs b/src/mip/mod.rs
+index b6daea02a5..aac2c09674 100644
+--- a/src/mip/mod.rs
++++ b/src/mip/mod.rs
+@@ -7989,7 +7989,7 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
+ fn dual_row_equalities(rows: &[Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &mut [f64], cols: &[Vec<(usize, f64)>], cost: &[f64], is_int: &[bool], col_lo: &[f64], col_up: &[f64]) -> usize {
+     let m = rows.len();
+     let n = cols.len().min(cost.len());
+-    let integral = |v: f64| (v - v.round()).abs() <= 1e-9 * v.abs().max(1.0);
++    let integral = |v: f64| (v - v.round()).abs() <= (1e-9 * v.abs().max(1.0)).min(1e-6);
+     // 等式にした行と、選んだ列が現れる行 (後で選ぶ行はこれらを含まない)
+     let mut used_row = vec![false; m];
+     let mut blocked_row = vec![false; m];
+@@ -8578,7 +8578,7 @@ fn presolve_mip(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs: Opti
+     // 固定を捨てた問題は、`o` なしとまったく同じ前処理になる
+     // INTSING が働かない問題を変えないよう、元の問題に「費用を移すと費用 ≥ 0 の列の費用が負になる」整数列シングルトンがあるときだけ
+     let cost_negating_singleton = |p: &MipProblem| {
+-        let isint = |v: f64| (v - v.round()).abs() <= 1e-12 * (1.0 + v.abs());
++        let isint = |v: f64| (v - v.round()).abs() <= (1e-12 * (1.0 + v.abs())).min(1e-6);
+         (0..p.n).any(|j| {
+             if !p.is_int[j] || p.cols[j].len() != 1 || p.cost[j] == 0.0 || p.col_lo[j] >= p.col_up[j] {
+                 return false;
+@@ -11554,7 +11554,7 @@ pub(crate) fn int_census(p: &MipProblem, lo: &[f64], up: &[f64], base: Option<(&
+             wide += 1
+         }
+     }
+-    let integral = |v: f64| (v - v.round()).abs() <= 1e-9 * v.abs().max(1.0);
++    let integral = |v: f64| (v - v.round()).abs() <= (1e-9 * v.abs().max(1.0)).min(1e-6);
+     // 暗黙の整数 ([`MipProblem::implied_integers`] と同じ規則)。`dual`: 双対側の規則も使う、`fixc`: 固定された列を定数として右辺に移す
+     let implied = |dual: bool, fixc: bool| -> Vec<bool> {
+         let mut mark = p.is_int.clone();
+diff --git a/src/mip/problem.rs b/src/mip/problem.rs
+index 6c2d0dd830..7ea0a14159 100644
+--- a/src/mip/problem.rs
++++ b/src/mip/problem.rs
+@@ -307,7 +307,7 @@ impl MipProblem {
+ 
+     /// [`Self::implied_integers`] の本体 (`dual` で双対側の判定を使うか。診断で主側だけの本数を数えるのにも使う)。
+     pub fn implied_integers_opt(&self, dual: bool) -> Vec<bool> {
+-        let integral = |v: f64| (v - v.round()).abs() <= 1e-9 * v.abs().max(1.0);
++        let integral = |v: f64| (v - v.round()).abs() <= (1e-9 * v.abs().max(1.0)).min(1e-6);
+         let mut mark = self.is_int.clone();
+         loop {
+             let mut changed = false;
+@@ -375,7 +375,7 @@ impl MipProblem {
+     /// だけ。csched008 の目的関数の列 (メイクスパン、8 行) は HiGHS では暗に整数 (「Objective function is integral with scale 1」)
+     /// だが、こちらでは刻みが付かない。印を付けた列を前提に繰り返す (HiGHS と同じ)。
+     pub fn implied_integers_ho2(&self) -> Vec<bool> {
+-        let integral = |v: f64| (v - v.round()).abs() <= 1e-9 * v.abs().max(1.0);
++        let integral = |v: f64| (v - v.round()).abs() <= (1e-9 * v.abs().max(1.0)).min(1e-6);
+         let mut mark = self.implied_integers();
+         loop {
+             let mut changed = false;
+@@ -413,7 +413,7 @@ impl MipProblem {
+     /// 長い行 Σ s_k − z ≤ 0 の 2 本) と z の 434 本がこれに当たる (1 列ずつの判定では互いを前提にし合って 0 本)。HiGHS は前処理で
+     /// z を消して s_k を 1 行の暗に整数の列にする (424 本) (analysis/highstree_phys_20261024.md)
+     pub fn implied_integers_tu(&self, base: &[bool]) -> Vec<bool> {
+-        let integral = |v: f64| (v - v.round()).abs() <= 1e-9 * v.abs().max(1.0);
++        let integral = |v: f64| (v - v.round()).abs() <= (1e-9 * v.abs().max(1.0)).min(1e-6);
+         let n = self.n;
+         let mut cand: Vec<bool> = (0..n)
+             .map(|j| !base[j] && self.col_lo[j] < self.col_up[j] && [self.col_lo[j], self.col_up[j]].iter().all(|&v| !v.is_finite() || integral(v)))
+@@ -596,7 +596,7 @@ fn step_of_coefs_table(coefs: &[f64]) -> Option<f64> {
+     // 有理数の刻みを小さな分母で探す (1, 2, ..., 1000 倍して整数になるか)。
+     for mult in [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 100.0, 1000.0] {
+         let scaled: Vec<f64> = coefs.iter().map(|&c| c * mult).collect();
+-        if scaled.iter().all(|&s| (s - s.round()).abs() <= 1e-9 * s.max(1.0)) {
++        if scaled.iter().all(|&s| (s - s.round()).abs() <= (1e-9 * s.max(1.0)).min(1e-6)) {
+             let mut g = 0i64;
+             for s in &scaled {
+                 let v = s.round() as i64;
+@@ -658,7 +658,7 @@ fn step_of_coefs_dec(coefs: &[f64]) -> Option<f64> {
+     let s = g as f64 / 10f64.powi(kmax as i32);
+     coefs.iter().all(|&c| {
+         let q = c / s;
+-        (q - q.round()).abs() <= 1e-9 * q.abs().max(1.0)
++        (q - q.round()).abs() <= (1e-9 * q.abs().max(1.0)).min(1e-6)
+     }).then_some(s)
+ }
+ 
+diff --git a/src/mip/rcstrong.rs b/src/mip/rcstrong.rs
+index 871d31fdcf..e04187a16f 100644
+--- a/src/mip/rcstrong.rs
++++ b/src/mip/rcstrong.rs
+@@ -123,7 +123,7 @@ impl Drop for RcsState {
+ /// ([`super::implint_tu::implied_integers_tu2_opt`]、整数の最適解が 1 つは残る) を足す。返すのは連続列で印の付いたものだけ真の列と、
+ /// (等式行の規則の数, TU2 で足した数)。
+ pub(crate) fn primal_implint_mask(p: &MipProblem) -> (Vec<bool>, (usize, usize)) {
+-    let integral = |v: f64| (v - v.round()).abs() <= 1e-9 * v.abs().max(1.0);
++    let integral = |v: f64| (v - v.round()).abs() <= (1e-9 * v.abs().max(1.0)).min(1e-6);
+     let mut mark = p.is_int.clone();
+     loop {
+         let mut changed = false;
+diff --git a/src/mip/separation.rs b/src/mip/separation.rs
+index 5e682302bb..5183d6e112 100644
+--- a/src/mip/separation.rs
++++ b/src/mip/separation.rs
+@@ -10987,7 +10987,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         for j in 0..p.n {
+             if p.cost[j] != 0.0 {
+                 let k = p.cost[j] / g;
+-                if (k - k.round()).abs() > 1e-9 * k.abs().max(1.0) {
++                if (k - k.round()).abs() > (1e-9 * k.abs().max(1.0)).min(1e-6) {
+                     return None;
+                 }
+                 row.push((j, k.round()));
+diff --git a/src/mip/tubr.rs b/src/mip/tubr.rs
+index 7447858f2b..67661a6804 100644
+--- a/src/mip/tubr.rs
++++ b/src/mip/tubr.rs
+@@ -19,7 +19,7 @@
+ use super::problem::MipProblem;
+ 
+ fn integral(v: f64) -> bool {
+-    (v - v.round()).abs() <= 1e-9 * (1.0 + v.abs())
++    (v - v.round()).abs() <= (1e-9 * (1.0 + v.abs())).min(1e-6)
+ }
+ 
+ /// 判定の数 (診断用)
+diff --git a/src/presolve/aggregator.rs b/src/presolve/aggregator.rs
+index 2dcb630c96..32719fed7c 100644
+--- a/src/presolve/aggregator.rs
++++ b/src/presolve/aggregator.rs
+@@ -715,7 +715,7 @@ fn pivot_col_on() -> bool {
+ /// 等式行 `row · x = rhs` を整数列 `j` (係数 `coeff`) のピボットに使って、代入式 `x_j = (rhs - Σ a_k x_k) / coeff` が
+ /// 整数解で必ず整数になるか (残りが全て整数列、`a_k / coeff` と `rhs / coeff` が整数)
+ fn int_pivot_row(row: &[(usize, f64)], j: usize, coeff: f64, rhs: f64, int_mask: &[bool]) -> bool {
+-    let is_intv = |v: f64| (v - v.round()).abs() <= 1e-9 * v.abs().max(1.0);
++    let is_intv = |v: f64| (v - v.round()).abs() <= (1e-9 * v.abs().max(1.0)).min(1e-6);
+     is_intv(rhs / coeff) && row.iter().all(|&(k, v)| k == j || v == 0.0 || (int_mask.get(k).copied().unwrap_or(false) && is_intv(v / coeff)))
+ }
+ 
+diff --git a/src/presolve/colsingleton.rs b/src/presolve/colsingleton.rs
+index 4aa55d31b0..dff43129bf 100644
+--- a/src/presolve/colsingleton.rs
++++ b/src/presolve/colsingleton.rs
+@@ -227,7 +227,7 @@ pub fn eliminate_singleton_equalities_view(n: usize, a: &FaerCsr, b: &[f64], gv:
+     // (supportcase33・air03・traininstance6 の損はこの形だけ。M・P の 1g で解けた数 −3・air03 の素の時間 1.3〜1.5 倍。README §11.6〜§12)
+     let int_sing_same = env_def!("ENOMOTO_MIP_INTSING", "1go").is_some_and(|v| v.contains('s'));
+     let int_sing_hold = int_sing && INTSING_HOLD.with(|h| h.get()) == 1;
+-    let is_integral = |v: f64| (v - v.round()).abs() <= 1e-12 * (1.0 + v.abs());
++    let is_integral = |v: f64| (v - v.round()).abs() <= (1e-12 * (1.0 + v.abs())).min(1e-6);
+     let intsing_log = int_sing && env_str!("ENOMOTO_MIP_INTSING_LOG").is_some();
+     let mut intsing_stats: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+     let mut intsing_len = 0usize;
+diff --git a/src/presolve/doubleton.rs b/src/presolve/doubleton.rs
+index 6f3590bb83..eb0ea569f1 100644
+--- a/src/presolve/doubleton.rs
++++ b/src/presolve/doubleton.rs
+@@ -200,7 +200,7 @@ fn eliminate_doubleton_equalities_full(n: usize, a: &FaerCsr, b: &[f64], gv: GVi
+     let is_int = |j: usize| int_mask.as_ref().is_some_and(|m| m[j]);
+     let int_pairs = env_str!("ENOMOTO_PRESOLVE_NO_INT_DOUBLETON").is_none();
+     let snap_int_pairs = env_str!("ENOMOTO_PRESOLVE_NO_INT_DOUBLETON_SNAP").is_none();
+-    let is_integral = |v: f64| (v - v.round()).abs() <= 1e-9 * v.abs().max(1.0);
++    let is_integral = |v: f64| (v - v.round()).abs() <= (1e-9 * v.abs().max(1.0)).min(1e-6);
+     // 試作 `ENOMOTO_MIP_ORDINV` の `d` ([`super::ordkey`]): 行を見る順と、係数の絶対値が同じときにどちらを消すかを、列番号でなく
+     // 列の鍵で決める (鍵が同じなら従来どおり列番号)。切なら行の番号の順・行の中の列番号の順で従来と同じ
+     let okeys = if super::ordkey::ordinv('d') { super::ordkey::keys() } else { None };
+diff --git a/src/presolve/dualtightineq.rs b/src/presolve/dualtightineq.rs
+index bc74649a72..1b2516c2c2 100644
+--- a/src/presolve/dualtightineq.rs
++++ b/src/presolve/dualtightineq.rs
+@@ -42,7 +42,7 @@ pub fn find_dual_tight_inequalities(n: usize, a_rows: &[Vec<(usize, f64)>], real
+             }
+         }
+     }
+-    let is_integral = |x: f64| (x - x.round()).abs() <= TOL * (1.0 + x.abs());
++    let is_integral = |x: f64| (x - x.round()).abs() <= (TOL * (1.0 + x.abs())).min(1e-6);
+     let mut out = Vec::new();
+     for (ri, row) in real_rows.iter().enumerate() {
+         let h = real_rhs[ri];
+diff --git a/src/simplex/lpcheck.rs b/src/simplex/lpcheck.rs
+index 6e0261cafb..19beb9fca8 100644
+--- a/src/simplex/lpcheck.rs
++++ b/src/simplex/lpcheck.rs
+@@ -303,6 +303,11 @@ mod tests {
+             ("wide_mip_2291", 582435.23),
+             // 解き直しに、1 回目の前処理の LCG の誤った節が残っていた
+             ("wide_eq_mip_1013", 217367.255),
++            // 右辺 -632303529.5 (相対 1e-9 の許容では 0.63 の幅) を整数とみて、半整数になる連続列を暗黙の整数にしていた
++            ("wide_mip_8653", 412867.4151714),
++            // 近道で終わった双対単体法が、被約費用の符号の違う基底を最適と返し、高すぎる下界で刈っていた (`fast_finish_dual_bad`)
++            ("wide_mip_12943", -40664.488631738),
++            ("wide_mip_14195", 22534.150321807),
+         ] {
+             let (vars, obj, cons) = load(name);
+             let set = MipSettings { rel_gap: Some(0.0), threads: Some(1), ..Default::default() };
+diff --git a/src/simplex/slope_intercept_dual.rs b/src/simplex/slope_intercept_dual.rs
+index aaf0f43e6e..8131b8090d 100644
+--- a/src/simplex/slope_intercept_dual.rs
++++ b/src/simplex/slope_intercept_dual.rs
+@@ -1392,6 +1392,148 @@ pub(crate) fn set_fast_reopt(on: bool) {
+     FAST_REOPT.with(|f| f.set(on));
+ }
+ 
++/// [`fast_finish`] が双対の符号の誤りで通常の終わりの処理に回した回数 (全スレッドの累計)
++pub(crate) static FAST_FINISH_BAD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++
++thread_local! {
++    /// 診断 `ENOMOTO_DEBUG_FAST_FINISH`: 双対の確かめに落ちた基底の目的値 (直した後の値と比べる)
++    static FAST_FINISH_OBJ: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
++}
++
++/// 主の点 `x` (A x = b の上) と乗数 `y` (被約費用 `d = c - A^T y`) について、c·x と、乗数 (1 - θ) y からのラグランジュの下界
++/// L = b·y' + Σ_j min_{l_j <= x_j <= u_j} d'_j x_j の差の上限
++/// Σ_j (d'_j x_j - min d'_j x_j) + Σ_i |y'_i| |(A x - b)_i| (d' = (1 - θ) d + θ c、θ = 0, 1e-12, 1e-10, 1e-8, 1e-6 の最小)。
++/// 無限の境界の向きに d' が掛かる列は、行 (A x = b) とほかの列の有限の上下限からの含意の上下限 (相対・絶対 1e-9 で外へ広げる) を使い、
++/// それもなければその θ は無限。和には丸めの分 (項の数 + 2) ε Σ|項| を足す。真の LP の値は c·x − (返す値) 以上。
++/// 返す値は (差の上限, それを与えた θ)
++fn noise_accept_gap(std: &super::StdForm, x: &[f64], y: &[f64], d: &[f64]) -> (f64, f64) {
++    let n = std.n_total;
++    let m = std.n_rows;
++    let eps = f64::EPSILON;
++    // A x - b
++    let mut res = vec![0.0f64; m];
++    for i in 0..m {
++        let mut a = -std.b[i];
++        for &(j, v) in std.rows.row(i) {
++            a += v * x[j];
++        }
++        res[i] = a;
++    }
++    // 列ごとの含意の上下限 (要る列だけ作る)
++    let mut implied: Vec<Option<(f64, f64)>> = vec![None; n];
++    let mut implied_of = |j: usize| -> (f64, f64) {
++        *implied[j].get_or_insert_with(|| {
++            let widen = |v: f64, up: bool| if up { v + 1e-9 * v.abs() + 1e-9 } else { v - 1e-9 * v.abs() - 1e-9 };
++            let (mut lo, mut hi) = (f64::NEG_INFINITY, f64::INFINITY);
++            for &(i, a) in std.cols.col(j) {
++                if a == 0.0 {
++                    continue;
++                }
++                let (mut omin, mut omax, mut sabs) = (0.0f64, 0.0f64, std.b[i].abs());
++                for &(k, v) in std.rows.row(i) {
++                    if k == j {
++                        continue;
++                    }
++                    let (p, q) = if v > 0.0 { (v * std.lb[k], v * std.ub[k]) } else { (v * std.ub[k], v * std.lb[k]) };
++                    omin += p;
++                    omax += q;
++                    sabs += p.abs().min(f64::MAX) + q.abs().min(f64::MAX);
++                }
++                let margin = 1e-9 * sabs + 1e-9;
++                // a x_j = b_i - (ほかの列) ∈ [b_i - omax, b_i - omin]
++                let (r1, r2) = ((std.b[i] - omax - margin) / a, (std.b[i] - omin + margin) / a);
++                let (l1, u1) = if a > 0.0 { (r1, r2) } else { (r2, r1) };
++                if l1.is_finite() {
++                    lo = lo.max(widen(l1, false));
++                }
++                if u1.is_finite() {
++                    hi = hi.min(widen(u1, true));
++                }
++            }
++            (lo, hi)
++        })
++    };
++    let ymax_res: f64 = (0..m).map(|i| y[i].abs() * res[i].abs()).sum();
++    let mut best = (f64::INFINITY, 0.0f64);
++    for th in [0.0, 1e-12, 1e-10, 1e-8, 1e-6] {
++        let (mut gap, mut mag, mut terms) = (0.0f64, 0.0f64, 0usize);
++        let mut finite = true;
++        for j in 0..n {
++            let dj = (1.0 - th) * d[j] + th * std.c[j];
++            if dj == 0.0 {
++                continue;
++            }
++            let (mut l, mut u) = (std.lb[j], std.ub[j]);
++            if (dj > 0.0 && !l.is_finite()) || (dj < 0.0 && !u.is_finite()) {
++                let (il, iu) = implied_of(j);
++                if !l.is_finite() {
++                    l = il;
++                }
++                if !u.is_finite() {
++                    u = iu;
++                }
++            }
++            let t = if dj > 0.0 { dj * (x[j] - l) } else { dj * (x[j] - u) };
++            if !t.is_finite() {
++                finite = false;
++                break;
++            }
++            gap += t.max(0.0);
++            mag += t.abs();
++            terms += 1;
++        }
++        if !finite {
++            continue;
++        }
++        let g = gap + (1.0 - th) * ymax_res + (terms as f64 + 2.0) * eps * mag;
++        if g < best.0 {
++            best = (g, th);
++        }
++    }
++    best
++}
++
++/// [`fast_finish`] の双対の確かめ: 乗数 `y` から計算し直した被約費用の符号が違い、それによる目的値の誤差の上限 ([`noise_accept_gap`]) が
++/// 相対 1e-6 (最適と言うときのギャップの許容と同じ) を越えるか。越えた基底の目的値は下界にならない。
++///
++/// 主ループが更新してきた被約費用は使わない。PRICE は `|rho_i| <= TOL` の行を飛ばすので、係数 5e6 の行と歩み 3e4 で被約費用が 40 ずれたまま
++/// 主ループが終わることがある (lp_fuzz_wide の MIP の種 12943: カットの LP が 51.8 高い)。照合に落ちて捨てた軸の列は比のテストで飛ばされるので、
++/// その後の歩みで符号が逆転することもある (種 14195: 2.56 高い)。誤った下界は、被約費用の固定や刈りで正しい解を落としていた。`finish` は主単体法で直す
++fn fast_finish_dual_bad(std: &StdForm, basis_pos: &[Option<usize>], nb_status: &[Option<NbStatus>], x: &[f64], y: &[f64]) -> bool {
++    let round_k = 64.0 * f64::EPSILON;
++    let mut dj = vec![0.0; std.n_total];
++    let mut worst = 0.0f64;
++    for j in 0..std.n_total {
++        let (None, Some(st)) = (basis_pos[j], nb_status[j]) else { continue };
++        if std.lb[j] == std.ub[j] {
++            continue;
++        }
++        let v = std.c[j] - std.cols.col(j).iter().map(|&(i, v)| v * y[i]).sum::<f64>();
++        dj[j] = v;
++        let bad = match st {
++            NbStatus::Lower => -v,
++            NbStatus::Upper => v,
++            NbStatus::Zero => v.abs(),
++        };
++        if bad > TOL && bad > round_k * (std.c[j].abs() + std.cols.col(j).iter().map(|&(i, v)| (v * y[i]).abs()).sum::<f64>()) {
++            worst = worst.max(bad);
++        }
++    }
++    if worst == 0.0 {
++        return false;
++    }
++    let obj: f64 = (0..std.n_total).map(|j| std.c[j] * x[j]).sum();
++    let (gap, _) = noise_accept_gap(std, x, y, &dj);
++    let bad = if gap.is_finite() { gap > 1e-6 * obj.abs().max(1.0) } else { worst > 1e-6 };
++    if bad {
++        FAST_FINISH_OBJ.with(|c| c.set(Some(obj)));
++    }
++    if env_str!("ENOMOTO_DEBUG_FAST_FINISH").is_some() {
++        eprintln!("FAST_FINISH: wrong-sign reduced cost {worst:.3e}, objective gap bound {gap:.3e} (objective {obj:.6e}) -> {}", if bad { "cleanup" } else { "accepted" });
++    }
++    bad
++}
++
+ /// 再最適化の近道の終わり: 主ループが真の費用 (摂動・ずらしなし) で最適になった基底から、そのまま解を作る。
+ /// `M` 側に置かれた列があるか、基底解が真の境界から外れていれば `None` (通常の `finish` に任せる)。
+ fn fast_finish(std: &StdForm, basis_pos: &[Option<usize>], nb_status: &[Option<NbStatus>], cache: &ColCache, n_orig: usize, lu: sparse_lu::FtLu, d: &[f64]) -> Result<SimplexResult, sparse_lu::FtLu> {
+@@ -1434,6 +1576,10 @@ fn fast_finish(std: &StdForm, basis_pos: &[Option<usize>], nb_status: &[Option<N
+             let mut scratch = vec![0.0; m];
+             lu.solve_transpose_into(&c_b, &mut scratch, &mut y);
+         }
++        if tunable!("ENOMOTO_T_FAST_FINISH_DUAL", 1usize, usize) != 0 && fast_finish_dual_bad(std, basis_pos, nb_status, &x, &y) {
++            FAST_FINISH_BAD.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++            return Err(lu);
++        }
+         LAST_DUALS.with(|d| *d.borrow_mut() = Some((y, basis_pos.to_vec())));
+     }
+     if WANT_LU.with(|w| w.get()) {
+@@ -6386,7 +6532,16 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
+             let res = if fast_reopt && warm_started && cost_is_true(&active_cost) {
+                 match fast_finish(std, &basis_pos, &nb_status, &cache_orig, n_orig, lu, &d) {
+                     Ok(r) => Some(r),
+-                    Err(l) => finish(std, &mut basis, &mut basis_pos, &mut nb_status, &delta, &cache_orig, n_orig, l, want_dse.then_some(&mut dse)),
++                    Err(l) => {
++                        let bad = FAST_FINISH_OBJ.with(|c| c.take());
++                        let it0 = ext_polish_iterations();
++                        let r = finish(std, &mut basis, &mut basis_pos, &mut nb_status, &delta, &cache_orig, n_orig, l, want_dse.then_some(&mut dse));
++                        if let (Some(z), true) = (bad, env_str!("ENOMOTO_DEBUG_FAST_FINISH").is_some()) {
++                            let z1 = r.as_ref().and_then(|r| r.x.as_ref()).map(|x| x.iter().zip(&std.c).map(|(x, c)| x * c).sum::<f64>());
++                            eprintln!("FAST_FINISH: after the cleanup {:?}: objective {z:.9e} -> {z1:?} ({} polish iterations)", r.as_ref().map(|r| r.status.clone()), ext_polish_iterations() - it0);
++                        }
++                        r
++                    }
+                 }
+             } else {
+                 finish(std, &mut basis, &mut basis_pos, &mut nb_status, &delta, &cache_orig, n_orig, lu, want_dse.then_some(&mut dse))
+diff --git a/tests/data/lp_bugs/wide_mip_12943.txt b/tests/data/lp_bugs/wide_mip_12943.txt
+new file mode 100644
+index 0000000000..322054638e
+--- /dev/null
++++ b/tests/data/lp_bugs/wide_mip_12943.txt
+@@ -0,0 +1,52 @@
++32 19
++0.0 7.0 3.51
++0.0 100000.0 -0.72
++0.0 1.0 -0.06 i
++0.0 9.0 6.47
++0.0 1000.0 3.15 i
++0.0 3.0 -2.37
++0.0 16.0 3.39 i
++0.0 10000.0 -1.66
++0.0 1.0 -2.03 i
++0.0 1.0 4.68 i
++0.0 1.0 -0.81 i
++0.0 1.0 -0.39 i
++0.0 10000.0 1.77 i
++0.0 1000.0 4.99
++0.0 1000.0 2.13
++0.0 100000.0 3.78
++0.0 1.0 0.4 i
++0.0 100.0 6.59 i
++0.0 1.0 6.29 i
++0.0 10.0 6.38
++0.0 5.0 5.38 i
++0.0 1.0 -2.2 i
++0.0 5.0 5.29 i
++0.0 1.0 3.44 i
++0.0 1.0 1.92 i
++0.0 17.0 6.19
++0.0 1.0 1.22 i
++0.0 10000.0 6.34
++0.0 10.0 1.18 i
++0.0 10.0 -2.88
++0.0 1.0 4.38 i
++0.0 14.0 -0.89
++26.25 26.25 4 5 -1.0 6 -5.0 11 3.0 31 3.0
++21581.771625 inf 3 12 5.0 27 -9.0 29 -4.0
++-inf 4.004 2 10 -2.0 18 6.0
++30.625 inf 2 2 5.0 3 5.0
++89.375 inf 7 6 6.0 10 3.0 16 3.0 19 5.0 20 4.0 25 5.0 28 -6.0
++7558963.0 inf 3 0 5026403.0 6 -304414.125 25 -9.0
++4174.07175 inf 6 4 3.0 11 -5.0 25 -7.0 27 5.0 29 -2.0 31 -1.0
++-439869.125 -439869.125 6 1 -8.0 2 104662.0 6 1.0 18 5.0 25 3131.0 30 9.0
++-2859878.875 inf 7 6 -7.0 8 46484.875 14 -10144.0 17 3.0 25 -3.0 28 7.0 31 1431.0
++28.0 inf 2 6 -4.0 31 3.0
++-inf 4145.266125 6 0 -7.0 3 -5.0 13 3.0 14 6.0 19 -6.0 20 -1.0
++-inf -170439429535.82812 5 1 -2334518.875 3 -3.0 24 18052.0 29 -8.0 30 5884.375
++45586951822.75 45586951822.75 8 0 -7.0 1 -7.0 11 3.0 12 9351299.5 17 -1656.375 18 -82102.875 19 -9.0 27 -1.0
++-inf 40153.0 8 0 -4.0 3 -6.0 4 -4.0 8 -8.0 9 6.0 11 9.0 12 9.0 23 4.0
++-inf 378158.625 4 1 5.0 2 -3.0 7 9.0 24 2.0
++14.0 14.0 4 11 8.0 24 -5.0 28 -5.0 29 4.0
++-3367.4875 inf 6 3 -5.0 9 5.0 17 8.0 24 -7.0 26 2.0 27 -9.0
++-989.125 -989.125 6 14 1.0 20 -9.0 21 1.0 24 5.0 27 -4.0 29 -1.0
++442172.25 442172.25 4 1 6.0 13 5.0 17 -2.0 30 -3.0
+diff --git a/tests/data/lp_bugs/wide_mip_14195.txt b/tests/data/lp_bugs/wide_mip_14195.txt
+new file mode 100644
+index 0000000000..eeff08f147
+--- /dev/null
++++ b/tests/data/lp_bugs/wide_mip_14195.txt
+@@ -0,0 +1,50 @@
++22 27
++0.0 12.0 4.93
++0.0 1.0 4.54 i
++0.0 1.0 2.51 i
++0.0 1.0 0.39 i
++0.0 10.0 4.22
++0.0 12.0 -1.87
++0.0 100000.0 0.74
++0.0 1.0 -0.65 i
++0.0 100.0 4.87
++0.0 1.0 0.32 i
++0.0 1.0 5.33 i
++0.0 20.0 2.24
++0.0 100000.0 0.46 i
++0.0 1.0 2.12 i
++0.0 1000.0 0.78 i
++0.0 10.0 -1.03
++0.0 10000.0 -0.77
++0.0 15.0 2.9
++0.0 1.0 4.37 i
++0.0 10000.0 -1.13 i
++0.0 1000.0 2.79 i
++0.0 1000.0 5.94 i
++-15607.875 -15607.875 6 0 5.0 2 4.0 3 -5.0 5 -1.0 8 -1.0 10 -15597.375
++-inf -426455.8375 5 0 3.0 7 -3.0 10 -98285.0 14 -2471.0 19 -7.0
++-inf -76149.375 7 3 -5.0 4 3.0 9 -4.0 10 4.0 16 -8.0 17 -3.0 20 9.0
++-209060876007.125 -209060876007.125 3 5 3036729.0 12 -9336345.5 17 4247.0
++-64735349.75 -64735349.75 4 9 8.0 10 1390.25 13 -42112.5 19 -6849.0
++-inf -44896.875 2 8 -5.0 12 -2.0
++-23.0 -23.0 3 5 -1.0 11 -5.0 18 -3.0
++-170379.125 -170379.125 6 0 -2.0 6 -5.0 14 1.0 15 6.0 18 -6.0 21 7.0
++-2914617.125 inf 4 1 -1403330.0 11 -582100.0 12 -9.0 17 -3.0
++-inf 73216199.6190625 3 10 100963.625 16 7494.75 21 1019.625
++-inf -3183383127.203125 7 1 -9.0 5 -4.0 6 -91104.125 9 916541.0 11 3636596.25 14 1.0 17 -4.0
++-inf 86984.14725 4 2 -4.0 3 7.0 16 9.0 18 -5.0
++-inf 113082.125 4 5 8.0 7 2.0 10 8.0 16 9.0
++-inf -79215.9375 8 5 7.0 9 3.0 10 -2.0 12 -5.0 14 -5.0 17 3.0 18 6.0 20 -3.0
++-176123.625 -176123.625 8 1 -9.0 6 -5.0 7 4.0 10 -7.0 15 9.0 17 -7.0 18 5.0 20 -8.0
++-inf -178852.843125 8 1 -4.0 5 -7.0 8 3.0 9 -5.0 10 3.0 12 -5.0 14 3.0 16 -7.0
++-28492.25 -28492.25 7 2 -2.0 6 -2.0 9 -9.0 12 -2.0 18 9.0 19 9.0 21 2.0
++568.575 inf 4 4 9.0 9 1.0 14 8.0 21 -1.0
++2392909.25 inf 2 2 3.0 5 273475.0
++-inf 67662.720125 8 0 -5.0 2 -7.0 4 -1.0 7 6.0 10 4.0 11 5.0 16 7.0 18 6.0
++67820471417.47275 inf 3 12 3031407.0 17 6.0 18 -2.0
++27051.237500000003 inf 7 0 -9.0 3 -3.0 8 2.0 9 1.0 10 4.0 13 -1968.875 16 4.0
++-inf -962271843.875 7 2 -6.0 3 -4.0 4 5.0 8 -3.0 10 6.0 14 -5345949.0 20 -8.0
++-inf 3.5 4 1 -7.0 4 6.0 10 -9.0 13 -9.0
++57.925 inf 8 0 3.0 2 -3.0 3 1.0 4 4.0 5 8.0 10 3.0 13 8.0 15 -1.0
++-inf -33.75 5 0 6.0 3 -5.0 7 -5.0 8 -2.0 17 -2.0
++-inf 14715316.6875 8 0 1.0 1 -4.0 3 -6.0 4 -7.0 5 -5.0 7 -4.0 14 1.0 15 1176038.0
+diff --git a/tests/data/lp_bugs/wide_mip_8653.txt b/tests/data/lp_bugs/wide_mip_8653.txt
+new file mode 100644
+index 0000000000..1803adbd45
+--- /dev/null
++++ b/tests/data/lp_bugs/wide_mip_8653.txt
+@@ -0,0 +1,58 @@
++40 17
++0.0 1.0 -0.35 i
++0.0 100000.0 5.7
++0.0 100.0 3.62
++0.0 10.0 0.41
++0.0 1.0 2.41 i
++0.0 1.0 -1.75 i
++0.0 10.0 -0.17
++0.0 1.0 0.48 i
++0.0 100000.0 -0.13 i
++0.0 100000.0 6.52
++0.0 12.0 4.58
++0.0 10000.0 4.93 i
++0.0 1.0 4.78 i
++0.0 10000.0 -2.97
++0.0 1.0 -1.36 i
++0.0 1.0 3.97 i
++0.0 100.0 1.88 i
++0.0 100000.0 1.21
++0.0 1.0 4.48 i
++0.0 1.0 3.54 i
++0.0 10000.0 1.97
++0.0 100000.0 5.01
++0.0 1.0 1.07 i
++0.0 100.0 -0.13
++0.0 3.0 0.45
++0.0 1.0 -1.35 i
++0.0 10000.0 1.92
++0.0 100000.0 0.48 i
++0.0 1.0 3.4 i
++0.0 1.0 -0.81 i
++0.0 15.0 4.38 i
++0.0 1.0 0.39 i
++0.0 16.0 -1.12 i
++0.0 1.0 0.95 i
++0.0 1.0 4.27 i
++0.0 8.0 6.61
++0.0 1.0 4.62 i
++0.0 1.0 6.98 i
++0.0 10000.0 -0.14 i
++0.0 4.0 4.44
++-0.001 inf 3 19 4.0 25 -8.0 34 5.0
++20222.5 20222.5 4 12 -1.0 13 8.0 26 2.0 34 1.0
++49332.25 49332.25 4 6 -1.0 10 9.0 26 7.0 33 -8.0
++-153408.5 -153408.5 5 4 -7.0 7 -2.0 19 -6.0 21 -4.0 37 2.0
++-inf -15557824.5 4 5 -6.0 20 -2634.0 22 -4.0 23 7413.0
++-9.0 inf 2 25 -2.0 37 -9.0
++-632303529.5 -632303529.5 4 1 1.0 30 198548.0 31 56449.0 38 -64355.0
++2.0 inf 3 12 2.0 31 -9.0 35 1.0
++-inf -13826.3125 4 3 -7.0 28 -5.0 31 -7.0 38 -2.0
++-32200.5 inf 8 4 7.0 9 4.0 10 -8.0 18 -5.0 22 6.0 34 -8.0 37 9.0 38 -7.0
++195281460.063 inf 2 1 12302.0 32 67161.375
++-inf 628.25 3 4 -2.0 23 7.0 25 3.0
++-inf -34572.65 6 0 7.0 6 -6.0 10 9.0 11 -5.0 14 4.0 33 -8.0
++19683.625 19683.625 5 2 -1.0 7 2.0 11 2.0 36 -2.0 37 -9.0
++71790.75 71790.75 7 0 9.0 10 7.0 17 7.0 28 3.0 34 -5.0 35 3.0 39 -1.0
++948450.375 948450.375 4 1 1.0 8 9.0 21 3.0 30 -1.0
++244.825 inf 6 2 8.0 3 -8.0 16 -8.0 23 8.0 35 -6.0 39 -6.0
