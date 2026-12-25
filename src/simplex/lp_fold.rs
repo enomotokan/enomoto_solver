@@ -1448,7 +1448,7 @@ pub fn try_solve_lp(
             oc.insert(q, c);
         }
     }
-    let obj = Objective { expr: LinearExpr { coeffs: oc, constant: 0.0 }, sense: Sense::Minimize };
+    let obj = Objective { expr: LinearExpr { coeffs: oc.into_iter().collect(), constant: 0.0 }, sense: Sense::Minimize };
     let mut cons = Vec::new();
     for (i, row) in r.rows.iter().enumerate() {
         let expr = LinearExpr { coeffs: row.iter().copied().collect(), constant: 0.0 };
