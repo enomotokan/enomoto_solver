@@ -344,6 +344,18 @@ mod tests {
         check_mips(&[("wide_mip_804", 377766.14703125), ("wide_mip_807", 18361.868426424), ("wide_mip_3545", 250161.24375)]);
     }
 
+    /// 右辺 -632303529.5 (相対 1e-9 の許容では 0.63 の幅) を整数とみて、半整数になる連続列を暗黙の整数にし、カットが最適解を切っていた
+    #[test]
+    fn half_integers_with_large_values_are_not_integers() {
+        check_mips(&[("wide_mip_8653", 412867.4151714)]);
+    }
+
+    /// 近道で終わった双対単体法が、被約費用の符号の違う基底を最適と返し、最適値より高い下界で刈っていた (`fast_finish_dual_bad`)
+    #[test]
+    fn fast_reoptimization_checks_the_dual_signs() {
+        check_mips(&[("wide_mip_12943", -40664.488631738), ("wide_mip_14195", 22534.150321807)]);
+    }
+
     /// 2 スレッドの求解を同じプロセスで並べても、片方の慎重な解き直しがもう片方の答えに効かない (`domain::own`)
     #[test]
     fn concurrent_wide_range_mips_do_not_interfere() {

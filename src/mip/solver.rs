@@ -13492,7 +13492,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             } else {
                                 self.deadline
                             };
-                            let r = super::polish_in_problem_warm_ext(&self.p, &mut x, z, b.as_ref(), deadline, inlp_cold);
+                            let r = {
+                                // 試作 `ENOMOTO_MIP_POLISH_KEEP`: 基底の行が今の LP の行と同じ数のときだけ、カットの行の中身を渡す
+                                let lp = &self.lp;
+                                let same = b.as_ref().is_some_and(|b| b.row.len() == lp.num_rows());
+                                let cut_row = |i: usize| lp.row(i);
+                                super::polish_in_problem_warm_ext(&self.p, &mut x, z, b.as_ref(), deadline, inlp_cold, same.then_some(&cut_row as &dyn Fn(usize) -> Vec<(usize, f64)>))
+                            };
                             // 診断 `ENOMOTO_MIP_POLISH_STATS` の `v`: 見積りと、解き直しで実際に上がった目的値を並べて出す
                             if env_str!("ENOMOTO_MIP_POLISH_STATS").is_some_and(|v| v.contains('v')) {
                                 let got = if let super::WarmPolish::Replaced(zn) = r { format!("{:.3e}", zn - z) } else { "-".into() };
