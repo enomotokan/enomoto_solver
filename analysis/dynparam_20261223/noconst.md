@@ -163,3 +163,4 @@ b2 の 3 個も入れた形 (版 34ec94bc1、`noconst/default_b2/`):
 
 - check_default は全部一致 (基準は変えていない)。1T の決定性は 6 問で一致。b1 だけの形とは rout (8539 → 7931 ノード)・eil33-2 (9618 → 8964)・neos-911970 (9751 → 9506) で道筋が変わり、目的値は同じ。
 - fuzz 24 本 1T・4T: `lp_fuzz_wide mip` の bad 2 (前からの 2 件) のほかは bad 0。
+- push した先端 (3933d81b5) でも cargo test 1T・4T が通り、check_default は全部一致 (`check_default_tip.txt`)。
