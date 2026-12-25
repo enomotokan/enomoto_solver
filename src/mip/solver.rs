@@ -5294,13 +5294,53 @@ struct Learned {
     first: u64,
     /// (作ったスレッド, 作ったスレッドの刈りの上限 (印、[`super::knowscope`]), 証明 (係数, 定数, 目的関数の証明か) か、衝突 (リテラルの組))
     items: std::collections::VecDeque<(u32, f64, LearnedItem)>,
+    /// スレッド (`pool_tid`) ごとの、読み終えた通し番号。全員が読み終えた記録は放す ([`Learned::release`])。前は
+    /// `ENOMOTO_T_MIP_TREE_LEARNED_MAX` 件まで残していて、行の長い問題では読まれない写しがたまり続けた (sp98ar 4T の 600 秒で 1.5 GB。
+    /// analysis/memtree_20261224 の 5.16 節)
+    cur: Vec<u64>,
+}
+
+impl Learned {
+    /// スレッド `tid` が `end` まで読んだと記し、全員が読み終えた記録を抜き取って返す (捨てるのは錠を放してから)。
+    /// 読み手は木のスレッド (主と従、始めに `cur` の長さだけ決まる) で、後から増えない
+    fn release(&mut self, tid: u32, end: u64) -> Vec<(u32, f64, LearnedItem)> {
+        let Some(c) = self.cur.get_mut(tid as usize) else { return Vec::new() };
+        *c = end;
+        let m = self.cur.iter().copied().min().unwrap_or(0);
+        let k = (m.saturating_sub(self.first) as usize).min(self.items.len());
+        self.first += k as u64;
+        self.items.drain(..k).collect()
+    }
+}
+
+#[cfg(test)]
+mod learned_tests {
+    use super::*;
+
+    /// 全員が読み終えた記録だけが放され、遅い読み手の分は残る
+    #[test]
+    fn release_waits_for_the_slowest_reader() {
+        let mut l = Learned { cur: vec![0; 3], ..Default::default() };
+        for i in 0..10 {
+            l.items.push_back((0, i as f64, LearnedItem::Lits(Vec::new())));
+        }
+        assert!(l.release(0, 10).is_empty() && l.release(1, 7).is_empty());
+        let out: Vec<f64> = l.release(2, 4).iter().map(|t| t.1).collect();
+        assert_eq!((out, l.first, l.items.len()), (vec![0.0, 1.0, 2.0, 3.0], 4, 6));
+        assert_eq!((l.release(2, 10).len(), l.first), (3, 7));
+        // 上限で先に捨てた後 (先頭が読み終えた番号より先) でも数え違えない
+        l.items.clear();
+        l.first = 20;
+        assert!(l.release(1, 10).is_empty() && l.first == 20);
+    }
 }
 
 pub(super) enum LearnedItem {
     Proof(Vec<(usize, f64)>, f64, bool),
     Lits(Vec<(usize, bool, f64)>),
     /// カットプールのカット (係数 x <= 右辺)。`ENOMOTO_MIP_TREE_SHARE_CUTS`。
-    Cut(Vec<(usize, f64)>, f64),
+    /// 係数は作った側の溜めと確保を共有する ([`pool_share_on`])
+    Cut(PoolCoefs, f64),
 }
 
 /// 木を分け合うスレッドごとの、利用者向けのログに使う値 (ノードごとに書くので錠を取らず、キャッシュラインを分ける)。
@@ -7370,7 +7410,7 @@ impl WorkPool {
             nra_sh_gain: std::sync::Mutex::new([0.0; 2]),
             nc_rdec: std::sync::atomic::AtomicU8::new(0),
             rcs_root: Default::default(),
-            learned: std::sync::Mutex::new(Learned::default()),
+            learned: std::sync::Mutex::new(Learned { cur: vec![0; threads], ..Default::default() }),
             next_tid: std::sync::atomic::AtomicU32::new(0),
             threads,
             racing: std::sync::atomic::AtomicBool::new(false),
@@ -9748,6 +9788,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         path_offset: 0,
         path_bud: None,
         path_dry: [0; 2],
+        path_walk: 0,
         path_log: None,
         lasso_round: false,
         hcm_auto: snap.as_ref().is_some_and(|sn| sn.hcm_auto),
@@ -27711,7 +27752,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.pool_tid == 0 || env_str!("ENOMOTO_MIP_TREE_HEUR_ALL").is_some() {
             return true;
         }
-        let k = if self.has_cutoff_value() { pool.threads.div_ceil(tunable!("ENOMOTO_T_MIP_TREE_HEUR_DIV_INC", 2usize, usize).max(1)) } else { pool.threads.div_ceil(tunable!("ENOMOTO_T_MIP_TREE_HEUR_DIV_NOINC", crate::noconst_pre::or(crate::noconst_pre::Np::Spawn, 1, 2usize), usize).max(1)) };
+        let k = if self.has_cutoff_value() { pool.threads.div_ceil(tunable!("ENOMOTO_T_MIP_TREE_HEUR_DIV_INC", 2usize, usize).max(1)) } else { pool.threads.div_ceil(tunable!("ENOMOTO_T_MIP_TREE_HEUR_DIV_NOINC", crate::noconst_pre::or(crate::noconst_pre::Np::HDiv, 1, 2usize), usize).max(1)) };
         (self.pool_tid as usize) < k
     }
 
@@ -40457,8 +40498,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     fn sync_learned(&mut self) {
         let Some(pool) = self.pool.clone() else { return };
-        let got: Vec<(f64, LearnedItem)> = {
-            let g = pool.learned.lock().unwrap();
+        let (got, read): (Vec<(f64, LearnedItem)>, _) = {
+            let mut g = pool.learned.lock().unwrap();
             let start = self.learned_cursor.max(g.first);
             let end = g.first + g.items.len() as u64;
             if super::dyncount_branch::main_on() {
@@ -40484,8 +40525,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 })
                 .collect();
             self.learned_cursor = end;
-            out
+            let read = g.release(self.pool_tid, end);
+            (out, read)
         };
+        drop(read);
         self.importing = true;
         // 診断 `ENOMOTO_MIP_KNOWSCOPE`: 取り込む知識の印と自分の刈りの上限を比べる (同じ求解の中なので、緩い読みでも、その印の元の解は
         // どこかのスレッドが持っている。数えるだけで落とさない。analysis/knowstore_20261208)
@@ -40516,7 +40559,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         self.learned_stats[1] += 1;
                     }
                 }
-                LearnedItem::Cut(c, r) => self.add_to_pool(&c, r),
+                LearnedItem::Cut(c, r) => self.add_to_pool_shared(&c, r),
             }
         }
         self.know_imp_u = None;
