@@ -344,6 +344,18 @@ mod tests {
         check_mips(&[("wide_mip_804", 377766.14703125), ("wide_mip_807", 18361.868426424), ("wide_mip_3545", 250161.24375)]);
     }
 
+    /// 右辺 -632303529.5 (相対 1e-9 の許容では 0.63 の幅) を整数とみて、半整数になる連続列を暗黙の整数にし、カットが最適解を切っていた
+    #[test]
+    fn half_integers_with_large_values_are_not_integers() {
+        check_mips(&[("wide_mip_8653", 412867.4151714)]);
+    }
+
+    /// 近道で終わった双対単体法が、被約費用の符号の違う基底を最適と返し、最適値より高い下界で刈っていた (`fast_finish_dual_bad`)
+    #[test]
+    fn fast_reoptimization_checks_the_dual_signs() {
+        check_mips(&[("wide_mip_12943", -40664.488631738), ("wide_mip_14195", 22534.150321807)]);
+    }
+
     /// 2 スレッドの求解を同じプロセスで並べても、片方の慎重な解き直しがもう片方の答えに効かない (`domain::own`)
     #[test]
     fn concurrent_wide_range_mips_do_not_interfere() {
@@ -360,6 +372,13 @@ mod tests {
         for _ in 0..20 {
             check_mips_t(&[("smallcoef_mip_1111", -12.999)], 4);
         }
+    }
+
+    /// 前処理後の右辺 3957906.2962963 の端数 8/27 を 3/10 と取り違え、Hermite 標準形の前処理が「整数解なし」と答えていた (`mip/hnf.rs` の `to_rat`、
+    /// fuzz_cutinf.py の種 901)。2 つ目は係数が 1e5〜1e6 台で端数のある等式 1 本 (fuzz_frac.py の種 56)
+    #[test]
+    fn fractions_of_large_rows_are_not_confused() {
+        check_mips(&[("cutinf_mip_901", 120.0), ("frac_mip_56", 1177.755)]);
     }
 
     /// 最後の研磨で値が大きく悪くなった点を「最適」と返さない (直す前は 45853.4)。前処理なしで解き直す。行を少しも緩めない厳密な最適は 27648.303 で、

@@ -40,7 +40,7 @@ pub struct MipFold {
 }
 
 fn integral(v: f64) -> bool {
-    (v - v.round()).abs() <= 1e-9 * (1.0 + v.abs())
+    (v - v.round()).abs() <= (1e-9 * (1.0 + v.abs())).min(1e-6)
 }
 
 fn fold_in<'a>(p: &'a MipProblem, int_key: Option<&'a [u64]>, single: Option<&'a [bool]>) -> FoldIn<'a> {
