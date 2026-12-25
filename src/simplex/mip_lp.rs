@@ -454,6 +454,12 @@ fn g5seq_keep_on() -> bool {
     env_def!("ENOMOTO_MIP_G5SEQ_KEEP", "1").is_some()
 }
 
+/// `ENOMOTO_MIP_ROOTLP_CRASH` の値 (既定は `t`、`0`・`off` で切る (`None`)): 根の LP の手間が基準に着いても終わらないとき、1 つの行にしか出ない列の基底から
+/// 解き直す ([`MipLp::crash_singletons`]、analysis/rootlp_20261224)
+pub(crate) fn rootlp_crash() -> Option<&'static str> {
+    env_def!("ENOMOTO_MIP_ROOTLP_CRASH", "t")
+}
+
 /// `ENOMOTO_MIP_G5SEQ` が有効か (既定で有効、`0`・`off` で無効)。
 pub(crate) fn g5seq_on() -> bool {
     env_def!("ENOMOTO_MIP_G5SEQ", "1").is_some()
@@ -4234,7 +4240,7 @@ impl TwoStageLp {
         }
         if k > 0 {
             // 値 `b`: 基底として渡す (冷えた求解の道に入らない、比べ用)
-            if env_str!("ENOMOTO_MIP_ROOTLP_CRASH").is_some_and(|v| v.contains('b')) {
+            if rootlp_crash().is_some_and(|v| v.contains('b')) {
                 self.set_basis_cols(&b, None);
             } else {
                 self.start_basis = Some(b);
