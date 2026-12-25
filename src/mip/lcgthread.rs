@@ -302,6 +302,9 @@ pub(crate) struct Shared {
     pub closed: Arc<AtomicBool>,
     /// 閉じたときの LCG の打ち切り値 (`f64` のビット、定数項を除く)。閉じた印の印 ([`super::knowscope`]、木の側で自分の刈りの上限と比べる)
     pub closed_u: AtomicU64,
+    /// 数え: tainted なので捨てた「閉じた」の回数と、初めに捨てた時刻 (求解の始めからの ms。0 はなし)
+    pub(crate) dropped: AtomicU64,
+    pub(crate) drop_at: AtomicU64,
     /// 段 2 の役 ([`ROLE_LCG`]・[`ROLE_TREE`])
     pub role: AtomicU8,
     /// 段 2: 入れ替わりのスレッドがいる (木のスレッドを起こした後に立つ)
@@ -841,7 +844,7 @@ fn report(sh: &Shared) {
         eprintln!("LCGHARM flips: {{\"n\": {}, \"acct_n\": {}, \"acct_secs\": {:.4}, \"donate_ev\": {}, \"donate_nodes\": {}, \"held_back\": {}, \"held_then_donated\": {}, \"w_checks\": {}, \"w_maxrel\": {:.3e}, \"log\": [{}]}}", e.flip_log.len(), h[0], h[1] as f64 * 1e-9, h[2], h[3], h[4], h[5], h[6], f64::from_bits(h[7]), v.join(", "));
     }
     diag_log!(
-        "LCGTHREAD: {{\"lcg_secs\": {:.3}, \"conflicts\": {}, \"restarts\": {}, \"rounds\": {}, \"learned\": {}, \"solutions\": {}, \"closed_at\": {}, \"unknown_leaves\": {}, \"leaf_lps\": {}, \"leaf_lp_secs\": {:.3}, \"tree_clauses\": {}, \"tree_sols\": {}, \"ticks\": {}, \"leaf_proofs\": {}, \"leaf_closed_noproof\": {}, \"p_lcg\": {:.4e}, \"p_tree\": {:.4e}, \"t_lcg\": {:.3}, \"t_tree\": {:.3}, \"to_tree\": {}, \"to_lcg\": {}, \"root_wait_secs\": {:.3}, \"root_waits\": {}, \"q_jobs\": {}, \"q_helped\": {}, \"q_help_secs\": {:.3}, \"q_self\": {}, \"q_self_secs\": {:.3}, \"q_maxlen\": {}, \"q_delay_avg\": {:.4}, \"q_delay_max\": {:.4}, \"q_nogoods\": {}, \"q_nogood_len_avg\": {:.2}, \"q_unknown\": {}, \"q_wait_secs\": {:.3}, \"q_sols\": {}, \"lim_delays\": {}, \"lim_delay_avg\": {:.4}, \"lim_delay_max\": {:.4}, \"lim_overtaken\": {}, \"g_lcg\": [{:.4e}, {:.4e}], \"g_tree\": [{:.4e}, {:.4e}], \"g_dup\": {}, \"rc_made\": {}, \"rc_make_secs\": {:.3}, \"rc_added\": {}, \"rc_dup\": {}, \"rc_conflicts\": {}, \"rc_tightened\": {}, \"rc_retargets\": {}, \"rc_live\": {}}}",
+        "LCGTHREAD: {{\"lcg_secs\": {:.3}, \"conflicts\": {}, \"restarts\": {}, \"rounds\": {}, \"learned\": {}, \"solutions\": {}, \"closed_at\": {}, \"unknown_leaves\": {}, \"leaf_lps\": {}, \"leaf_lp_secs\": {:.3}, \"tree_clauses\": {}, \"tree_sols\": {}, \"ticks\": {}, \"leaf_proofs\": {}, \"leaf_closed_noproof\": {}, \"p_lcg\": {:.4e}, \"p_tree\": {:.4e}, \"t_lcg\": {:.3}, \"t_tree\": {:.3}, \"to_tree\": {}, \"to_lcg\": {}, \"root_wait_secs\": {:.3}, \"root_waits\": {}, \"q_jobs\": {}, \"q_helped\": {}, \"q_help_secs\": {:.3}, \"q_self\": {}, \"q_self_secs\": {:.3}, \"q_maxlen\": {}, \"q_delay_avg\": {:.4}, \"q_delay_max\": {:.4}, \"q_nogoods\": {}, \"q_nogood_len_avg\": {:.2}, \"q_unknown\": {}, \"q_wait_secs\": {:.3}, \"q_sols\": {}, \"lim_delays\": {}, \"lim_delay_avg\": {:.4}, \"lim_delay_max\": {:.4}, \"lim_overtaken\": {}, \"g_lcg\": [{:.4e}, {:.4e}], \"g_tree\": [{:.4e}, {:.4e}], \"g_dup\": {}, \"rc_made\": {}, \"rc_make_secs\": {:.3}, \"rc_added\": {}, \"rc_dup\": {}, \"rc_conflicts\": {}, \"rc_tightened\": {}, \"rc_retargets\": {}, \"rc_live\": {}, \"dropped\": {}, \"drop_at\": {}, \"work_cap\": {}}}",
         s(0) as f64 * 1e-6,
         s(1),
         s(2),
@@ -894,7 +897,10 @@ fn report(sh: &Shared) {
         r(4),
         r(5),
         r(6),
-        r(7)
+        r(7),
+        sh.dropped.load(Ordering::Relaxed),
+        sh.drop_at.load(Ordering::Relaxed) as f64 * 1e-3,
+        super::domain::LCG_WORK_CAP.load(Ordering::Relaxed)
     );
 }
 
@@ -1748,6 +1754,25 @@ pub(crate) fn spawn(
                                 out.local_leaf,
                                 secs
                             );
+                        }
+                    }
+                    // 試作 `ENOMOTO_MIP_TAINTREOPEN`: 開き直せない探索役はもう何もしないので、空回りさせずにコアを木へ返す
+                    // (根の段は休む。止める合図 ([`Handle::stop_join`]) で起きる)
+                    if sh.dropped.fetch_add(1, Ordering::Relaxed) == 0 {
+                        sh.drop_at.store(start.elapsed().as_millis().max(1) as u64, Ordering::Relaxed);
+                    }
+                    if super::lcg::taint_reopen() {
+                        if !eng.can_reopen() {
+                            if stage2 && sh.swing.load(Ordering::Relaxed) {
+                                let mut e = sh.eff.lock().unwrap();
+                                e.parked_at = start.elapsed().as_secs_f64();
+                                e.parked_z = sh.limit_z();
+                                e.flips[0] += 1;
+                                sh.role.store(ROLE_TREE, Ordering::Release);
+                            } else {
+                                std::thread::park_timeout(std::time::Duration::from_millis(10));
+                            }
+                            continue;
                         }
                     }
                 }
