@@ -5716,6 +5716,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 (Some(a), Some(b)) => Some(a.min(b)),
                 (a, b) => a.or(b),
             };
+            // `ENOMOTO_MIP_LPCAPTICK` の `c` ([`super::solver::lpcaptick`]): 上限を手間で数え、秒は番人だけにする (下の `CUTLPCAP` の `a` の解き直しも)
+            let lp_tick = cs_outer && cap.is_finite() && hard_dl.is_none() && super::solver::lpcaptick('c');
             let lp_deadline = hd(if cap.is_finite() {
                 Some(self.deadline_in(cap))
             } else {
@@ -5789,7 +5791,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 st
             } else {
                 let t = std::time::Instant::now();
-                let st = self.lp.solve(&SolveLimits { iteration_limit: solve_lim, cutoff: cut_cutoff, deadline: lp_deadline });
+                let tick = lp_tick;
+                let st = {
+                    let _budget = tick.then(|| crate::ticks::budget_guard(cap * 1e9));
+                    let deadline = if tick { Some(self.deadline_in(10.0 * cap)) } else { lp_deadline };
+                    self.lp.solve(&SolveLimits { iteration_limit: solve_lim, cutoff: cut_cutoff, deadline })
+                };
                 pipe_sl.1 = t.elapsed().as_secs_f64();
                 st
             };
@@ -6024,8 +6031,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         let frac = tunable!("ENOMOTO_T_MIP_CUT_LP_CAP_ROBUST_FRAC", 0.01, f64);
                         crate::simplex::mip_lp::PROGRESS_STOP_ONCE.with(|c| c.set(Some((lim as usize, w, frac, prev_lp_obj))));
                     }
+                    let _budget = lp_tick.then(|| crate::ticks::budget_guard(cap * 1e9));
                     let d = hd(if cap.is_finite() {
-                        Some(self.deadline_in(cap))
+                        Some(self.deadline_in(if lp_tick { 10.0 * cap } else { cap }))
                     } else {
                         self.deadline
                     });
@@ -11570,7 +11578,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if env_str!("ENOMOTO_MIP_NO_PATH_AGG").is_none() {
             // 固定費用ネットワーク型ではノードでも経路集約の始点を使う (`ENOMOTO_T_MIP_NODE_FC_PATH_STARTS`、[`Solver::node_cuts_due`])
             let max_starts = if !light {
-                super::dyncount_cuts::val(super::dyncount_cuts::PATH_STARTS, rmcut!("ENOMOTO_T_MIP_PATH_STARTS", 1000usize, crate::mip::rmcut::NO_CAP, usize))
+                super::dyncount_cuts::val(super::dyncount_cuts::PATH_STARTS, tunable!("ENOMOTO_T_MIP_PATH_STARTS", 1000usize, usize))
             } else if (self.smat.tree_sep_fc && !(self.sep.nc_path_forced && super::solver::nodecnt('r') && !self.nc_root_decide())) || self.sep.sep_local {
                 // `ENOMOTO_MIP_LOCALCUT` の局所の分離でも、固定費用網型のノードと同じ始点の数で経路集約を回す
                 super::dyncount_cuts::val(super::dyncount_cuts::NODE_FC_STARTS, rmcut!("ENOMOTO_T_MIP_NODE_FC_PATH_STARTS", 1000usize, crate::mip::rmcut::NO_CAP, usize))
@@ -11598,7 +11606,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             };
             let lasso_rep = matches!(lasso, Some('1' | 'g'));
             if lasso.is_some() && (lasso_s_round || alloc_run(sepprof::SRC_PATHH) && self.sep_src_on(sepprof::SRC_PATHH, light)) {
-                let st = if light { rmcut!("ENOMOTO_T_MIP_PATH_STARTS", 1000usize, crate::mip::rmcut::NO_CAP, usize) } else { max_starts };
+                let st = if light { tunable!("ENOMOTO_T_MIP_PATH_STARTS", 1000usize, usize) } else { max_starts };
                 self.path_aggregation_lasso(&vars, lp_rows, &mut cands, &mut push, st);
                 if super::lassoagg::log_on() && lasso_s_round {
                     eprintln!("LASSOAGG s round (light {light})");
