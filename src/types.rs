@@ -4,7 +4,6 @@
 
 use pyo3::exceptions::PyValueError;
 use pyo3::PyResult;
-use std::collections::BTreeMap;
 
 /// 決定変数の種類。二値変数専用の種類はなく、二値変数は境界 `[0, 1]` の `Integer` で表す。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -133,17 +132,72 @@ pub struct VariableData {
     pub ub: f64,
 }
 
+/// 式の係数: (変数番号, 係数) を番号の昇順に、番号の重なりなく並べた配列。作った後は読むだけ。
+///
+/// 前は `BTreeMap<usize, f64>` だった。節点の大きさが決まっているので、係数が 2〜3 個の行でも 1 行に約 200 バイト使い、
+/// 行 405 万の uc720-7-4-4-8 ではモデルだけで 1.1 GB になった (analysis/memtree_20261224/README.md)。読む形 (`(&番号, &係数)` を
+/// 昇順に返す `iter`) と、同じ番号を何度も入れたら最後の値が残ることは `BTreeMap` と同じ
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Coeffs(Box<[(usize, f64)]>);
+
+impl Coeffs {
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn iter(&self) -> CoeffsIter<'_> {
+        self.0.iter().map(|(j, v)| (j, v))
+    }
+
+    pub fn keys(&self) -> impl Iterator<Item = &usize> + '_ {
+        self.0.iter().map(|(j, _)| j)
+    }
+}
+
+type CoeffsIter<'a> = std::iter::Map<std::slice::Iter<'a, (usize, f64)>, fn(&'a (usize, f64)) -> (&'a usize, &'a f64)>;
+
+impl FromIterator<(usize, f64)> for Coeffs {
+    fn from_iter<I: IntoIterator<Item = (usize, f64)>>(it: I) -> Self {
+        let mut v: Vec<(usize, f64)> = it.into_iter().collect();
+        if !v.windows(2).all(|w| w[0].0 < w[1].0) {
+            v.sort_by_key(|e| e.0);
+            // 同じ番号は最後の値を残す
+            let mut k = 0;
+            for i in 0..v.len() {
+                if i + 1 == v.len() || v[i + 1].0 != v[i].0 {
+                    v[k] = v[i];
+                    k += 1;
+                }
+            }
+            v.truncate(k);
+        }
+        Coeffs(v.into_boxed_slice())
+    }
+}
+
+impl<'a> IntoIterator for &'a Coeffs {
+    type Item = (&'a usize, &'a f64);
+    type IntoIter = CoeffsIter<'a>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
 /// 変数の疎な線形結合と定数項: `sum(coeffs[j] * x_j) + constant`。
 /// Python の `Function` の `{index: coeff}` 表現を `model.rs::to_linear_expr` で
 /// 組み立て直したもの。
 ///
-/// `HashMap` ではなく `BTreeMap` を使うのは、行の項の並び順を実行ごとに固定する
+/// `HashMap` ではなく番号順の [`Coeffs`] を使うのは、行の項の並び順を実行ごとに固定する
 /// ため。退化した問題では項の順序がタイブレークを左右し、ピボット列や実行時間が
 /// 実行ごとに変わりうる (経緯は `docs/improvement_history.md`)。
 #[derive(Debug, Clone)]
 pub struct LinearExpr {
     /// 変数番号 → 係数 (番号の昇順に並ぶ)。
-    pub coeffs: BTreeMap<usize, f64>,
+    pub coeffs: Coeffs,
     /// 定数項。
     pub constant: f64,
 }
