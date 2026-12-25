@@ -20043,6 +20043,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         }
                     }
                 }
+                // 診断 `ENOMOTO_MIP_DEBUG_ROOT_ROWS=ファイル` ([`super::sumfold::read_rows`]): 根のカットのループの前に、妥当と分かっている行をカットとして足して解き直す
+                if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_ROOT_ROWS").filter(|_| !self.params.submip && self.snap.is_none() && self.params.restarts == 0) {
+                    let rows = super::sumfold::read_rows(f, self.p.n);
+                    let (o0, it0, tk0, t0) = (self.lp.objective(), self.lp.total_iterations(), crate::ticks::total(), Instant::now());
+                    self.add_cut_rows(&rows);
+                    let st = self.lp.solve(&SolveLimits { iteration_limit: u64::MAX, cutoff: f64::INFINITY, deadline: self.deadline });
+                    eprintln!(
+                        "MIP: ROOT_ROWS {} rows: LP {st:?} obj {:.10e} -> {:.10e}, {} iters, {:.2}s, {:.3e} ticks",
+                        rows.len(), o0 + self.p.offset, self.lp.objective() + self.p.offset, self.lp.total_iterations() - it0, t0.elapsed().as_secs_f64(), crate::ticks::total() - tk0
+                    );
+                }
                 let rr_start = if rootrace_on() && cut_job.is_none() && !self.time_up() {
                     rr_bg = self.rootrace_spawn(root_iters);
                     rr_bg.as_ref().map(|b| {
@@ -49848,7 +49859,15 @@ pub(crate) fn objprobe_flags() -> Option<&'static str> {
     env_def!("ENOMOTO_MIP_OBJPROBE", "rpc")
 }
 
+/// 診断 `ENOMOTO_MIP_DEBUG_NO_OWN_CUTOFF` (既定では使わない。analysis/sumfold_20261225 の P6): 自分の暫定解を打ち切り値に使わない。
+/// 畳んだ問題 (緩和) の解は元の問題の解とは限らず、元の最適値より良いことがある。その値で締めた境界・カットを元の問題に戻すと
+/// 元の最適解を切りうるので、戻すカットを作る子はこの札を付けて解く (外から渡す打ち切り値 `ENOMOTO_MIP_CUTOFF` はそのまま使う)
+fn debug_no_own_cutoff() -> bool {
+    env_str!("ENOMOTO_MIP_DEBUG_NO_OWN_CUTOFF").is_some()
+}
+
 pub(super) fn prune_limit_of(eff: Option<f64>, outer: f64, obj_step: Option<f64>, lat: Option<ObjLat>, off: f64, rel_gap: f64, abs_gap: f64, cutoff: f64) -> f64 {
+    let eff = eff.filter(|_| !debug_no_own_cutoff());
     let lim = match eff.as_ref() {
         None => cutoff,
         Some(z) => {
