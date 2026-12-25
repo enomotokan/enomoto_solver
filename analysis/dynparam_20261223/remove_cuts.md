@@ -39,6 +39,20 @@
 | `VBLIFT_PAIRS`・`CMIRDELTA_N`・`CMIRDELTA_QMAX`・`MCF_CLUSTERS` | 組・格子・列挙の大きさを止める上限。QMAX は 10^6 で 27 問の目安 1.034 |
 | `CUT_LP_WORK_PREV`・`CUTLP_ROBUST` の WIN・FRAC・HARD・`CUTLPCAP_AMIN`・最低 1000・`BG_CUTS_LP_WORK_MIN` | カットの LP の暴走を止める上限。打ち切りは 0 回だが neos-3216931-puriri で上限の 94%、neos-3656078-kumeu で 83% まで使う |
 
+### 2.1 既定で通らない枝の値 (コードは消さない)
+
+removable.md で「枝ごと消す」としていた値。どれも既定では読まれない (sweep_cuts.md 1・4 節で 0 回) ので、消しても既定で効いている値は減らない。
+消すには、前の形に戻す口や試作の切り替え口ごと消すことになり、これまでの計測をやり直せなくなる。値を減らす目的に合わないので残し、「既定で効いている値」の数からは外す。
+
+| 値 | 使われる所 |
+|---|---|
+| `CUTSEL_FC_MIN_REL`・`CUTSEL_FC_MAXPAR` | HiGHS の点数 (`CUTSEL_HSCORE`) を切ったときの選び方と、試作 `FC_TABSEL`・`FCMIX`・cutmix |
+| zerohalf の `MIN_VIOL` | `ENOMOTO_MIP_NO_ZEROHALF=0` で zerohalf を使うとき |
+| `MPSEP_ALPHA` | `ENOMOTO_MIP_MPSEP` に内点の文字 (`c`・`a`) を入れたとき |
+| `TAB_FILL_MULT` | tableau 行の選び方を HiGHS の規則にしたとき |
+| `BG_CUTS_STALL` (4T) | `BG_CUTS=heavy` の写し |
+| `BG_CUTS_WAIT_WIN`・`_EPS`・`_MULT`・`_FRAC` (4T) | `ENOMOTO_MIP_BG_CUTS_DETERM=0` で前の待ち方に戻したとき |
+
 ## 3. 道筋の変わる束 (束 B)
 
 環境変数だけで組む (版 f2acf5a2c)。1 本ずつの試しは 27 問・種 1・100 秒・1T を 3 本並列で走らせた目安で、秒の比には台の揺れが入る (res_screen.jsonl.gz)。
