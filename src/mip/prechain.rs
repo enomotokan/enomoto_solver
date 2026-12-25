@@ -617,6 +617,9 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
         };
         let (lo0, up0) = (sp.col_lo.clone(), sp.col_up.clone());
         let mut lm = super::localmip::LocalMip::new(sp, &lo0, &up0, seed ^ 0x6A09_E667_F3BC_C909 ^ ver, true);
+        if let (Some(l), Some(s)) = (lm.as_mut(), fj_share.as_ref()) {
+            l.set_lp_share(&s.lp);
+        }
         // `Y`: 版を替えて探し始めるまでの秒 (乗り換えの手間の見積もり、[`refresh`])
         sh.setup_ns.fetch_max(t_setup.elapsed().as_nanos().min(u64::MAX as u128) as u64, Ordering::Relaxed);
         let (mut fj_lo, mut fj_up) = (lo0.clone(), up0.clone());
@@ -883,6 +886,9 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
                 }
                 if pol_lm.is_none() {
                     pol_lm = super::localmip::LocalMip::new(sp, &lo0, &up0, seed ^ 0x504F_4C49_5348_4C4D ^ ver, true);
+                    if let (Some(l), Some(s)) = (pol_lm.as_mut(), fj_share.as_ref()) {
+                        l.set_lp_share(&s.lp);
+                    }
                 }
                 if let Some(l) = pol_lm.as_mut() {
                     l.set_start(&cur.1);
