@@ -4031,6 +4031,61 @@ fn branched_orbitope_rows(changes: &[BoundChange], at: impl Fn(usize) -> Option<
     rows
 }
 
+/// 検査 `ENOMOTO_MIP_ORBROWS_CHECK=1` (試験・fuzz のときだけ、解き方は変えない): 動的なオービトープの固定に使う行の順が、親のノードで使った順の
+/// 先頭からの続きになっているか。ノードは本物の分枝の並びで見分ける (最後の分枝を除いた並びが親)。違えば `MIP_ORBROWS_CHECK: BAD` を出す。
+/// 表は過程全体で 1 つ (ノードを渡し合うスレッドの間も調べる)
+mod orbrows_check {
+    use super::{BoundChange, MipProblem};
+    use crate::fixhash::HashMap;
+    use std::sync::Mutex;
+    static SEEN: Mutex<Option<HashMap<u64, Vec<Vec<usize>>>>> = Mutex::new(None);
+    /// 調べたノード・食い違い・親が表にないノードの数
+    static CNT: Mutex<[u64; 3]> = Mutex::new([0; 3]);
+
+    pub(super) fn on() -> bool {
+        static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *F.get_or_init(|| env_str!("ENOMOTO_MIP_ORBROWS_CHECK").is_some_and(|v| v != "0"))
+    }
+
+    pub(super) fn check(p: &MipProblem, orbs: &[crate::mip::symmetry::Orbitope], changes: &[BoundChange], rows: &[Vec<usize>]) {
+        let mix = |h: u64, x: u64| (h ^ x).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(29);
+        // 別の問題・再スタートの前後の表と混ざらないように、問題とオービトープの中身も鍵に入れる
+        let mut h = mix(p.n as u64, p.rows.len() as u64);
+        for j in 0..p.n {
+            h = mix(mix(mix(h, p.cost[j].to_bits()), p.col_lo[j].to_bits()), p.col_up[j].to_bits());
+        }
+        for j in orbs.iter().flat_map(|o| o.vars.iter().flatten()) {
+            h = mix(h, *j as u64);
+        }
+        let mut parent = None;
+        for c in changes.iter().filter(|c| !c.sym) {
+            parent = Some(h);
+            h = mix(mix(h, (c.col as u64) << 1 | c.upper as u64), c.value.to_bits());
+        }
+        let mut seen = SEEN.lock().unwrap();
+        let seen = seen.get_or_insert_with(Default::default);
+        let mut cnt = CNT.lock().unwrap();
+        if let Some(q) = parent {
+            cnt[0] += 1;
+            match seen.get(&q) {
+                Some(r) => {
+                    if let Some(k) = (0..rows.len()).find(|&k| !rows[k].starts_with(&r[k])) {
+                        cnt[1] += 1;
+                        if cnt[1] <= 5 {
+                            eprintln!("MIP_ORBROWS_CHECK: BAD orbitope {k}: parent rows {:?}, node rows {:?}", r[k], rows[k]);
+                        }
+                    }
+                }
+                None => cnt[2] += 1,
+            }
+        }
+        if cnt[0].is_power_of_two() {
+            eprintln!("MIP_ORBROWS_CHECK: {} checked, {} bad, {} without a known parent", cnt[0], cnt[1], cnt[2]);
+        }
+        seen.insert(h, rows.to_vec());
+    }
+}
+
 #[cfg(test)]
 mod orbrows_tests {
     use super::*;
@@ -35473,6 +35528,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // オービトープごとの分枝した行 (分枝した順)
         let subs: Vec<super::symmetry::Orbitope> = if dynamic {
             let rows = branched_orbitope_rows(changes, |j| self.orb_col.get(&j).copied(), orbs.len());
+            if orbrows_check::on() {
+                orbrows_check::check(self.p, &orbs, changes, &rows);
+            }
             let mut broken = vec![false; orbs.len()];
             for c in changes {
                 if check_others {
@@ -41889,6 +41947,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 締めた列の数を返す。
     fn tighten_by_open_nodes(&mut self, plunge: Option<&OpenNode>) -> usize {
         let p = self.p;
+        // 対称性の表があるときは使わない: 開いたノードは古い木の行の順で選んだ代表に寄っていて、
+        // 別の順で始まる再スタートの後の木へ持ち越すと、その木の代表を切りうる (analysis/packalns_20261225/)
+        if !self.orbitopes.is_empty() || !self.of_gens.gens.is_empty() {
+            return 0;
+        }
         let nodes: Vec<&OpenNode> = self.queue.iter().chain(plunge).collect();
         if nodes.is_empty() {
             return 0;
@@ -42112,6 +42175,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// ([`OpenNode::changes`]) だけ (HiGHS はノードの伝播の結果も持つ)。手間は変更の総数に比例する
     fn tc_open_tighten(&mut self, plunge: Option<&OpenNode>) -> bool {
         let p = self.p;
+        // 対称性の表があるときは使わない: 開いたノードは古い木の行の順で選んだ代表に寄っていて、
+        // 別の順で始まる再スタートの後の木へ持ち越すと、その木の代表を切りうる (analysis/packalns_20261225/)
+        if !self.orbitopes.is_empty() || !self.of_gens.gens.is_empty() {
+            return false;
+        }
         let u = self.prune_limit();
         if !u.is_finite() {
             return false;
