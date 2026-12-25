@@ -4409,7 +4409,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let mut any = false;
             let _ = crate::memguard::take_denied();
             loop {
-                let k = super::alns_cp::pick_with(self.lcgnbr_ok());
+                let pack = self.packalns_weight();
+                let k = super::alns_cp::pick_with(self.lcgnbr_ok(), pack);
                 let z0 = self.incumbent.as_ref().map(|(z, _)| *z).unwrap();
                 self.heur_label = super::alns_cp::TREE_LABELS[k];
                 let ok = if split {
