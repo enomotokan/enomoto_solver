@@ -8329,12 +8329,12 @@ fn clqext_rows_on() -> bool {
     env_def!("ENOMOTO_MIP_CLQEXT_ROWS", "1").is_some()
 }
 
-/// 試作 `ENOMOTO_MIP_CLQEXT_COVERED` (既定では使わない。analysis/clqcover_20261224、HEAD5 の依頼): 片側のクリーク行の元の文字が、既にある
+/// `ENOMOTO_MIP_CLQEXT_COVERED` (既定 `1`、`0`・`off` で前の形。analysis/clqcover_20261224、HEAD5 の依頼): 片側のクリーク行の元の文字が、既にある
 /// (拡張した後の) クリーク行に全部含まれるなら、その行は冗長なので、拡張せずに消す。上限 ([`clqext_cap_on`]) に着いた後の行も、拡張はしないが
 /// 含まれるなら消す。既定の判定は拡張した後の文字の集合で見るので、別の文字を足して残る行や、上限の後の行は消えない。
 /// 1 = 使う、`n` = 数えるだけ (道筋は変えない。含まれる行の数と、その行の拡張にかかった秒を出す)
 fn clqext_covered() -> Option<bool> {
-    env_str!("ENOMOTO_MIP_CLQEXT_COVERED").filter(|v| *v != "0" && *v != "off").map(|v| v != "n")
+    env_def!("ENOMOTO_MIP_CLQEXT_COVERED", "1").map(|v| v != "n")
 }
 
 fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
@@ -8464,7 +8464,7 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
             continue;
         }
         let lits: Vec<u32> = r.iter().map(|&(j, a)| if sg * a > 0.0 { 2 * j as u32 } else { 2 * j as u32 + 1 }).collect();
-        // 試作 `ENOMOTO_MIP_CLQEXT_COVERED` ([`clqext_covered`])
+        // `ENOMOTO_MIP_CLQEXT_COVERED` ([`clqext_covered`])
         let mut is_cov = false;
         if covered_mode.is_some() && !eq {
             is_cov = lits.iter().min_by_key(|x| inc_by_lit.get(x).map_or(0, |v| v.len())).and_then(|x0| inc_by_lit.get(x0)).is_some_and(|v| {
@@ -8780,7 +8780,7 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
             keep[k - 1]
         });
     }
-    if covered_mode.is_some() && verbose {
+    if covered_mode.is_some() && verbose && crate::diag_on() {
         eprintln!(
             "MIP: CLQEXT_COVERED: clique rows {} covered {} (removed after the extension anyway {}); after the cap {} covered {}; extension {:.3}s, of covered rows {:.3}s; total {:.3}s, capped {}",
             cov.0, cov.1, cov.2, cov.3, cov.4, cov.5, cov.6, t0.elapsed().as_secs_f64(), capped
