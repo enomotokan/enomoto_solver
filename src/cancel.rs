@@ -349,14 +349,21 @@ fn lpit() -> u64 {
     crate::ticks::raw_one(crate::ticks::LPIT)
 }
 
-/// `f` を組 `r` の側 `side` として解く。返すのは `f` の結果と、その間の反復の数
-pub fn with_iter_race<R>(r: Arc<IterRace>, side: usize, f: impl FnOnce() -> R) -> (R, u64) {
+/// `f` を組 `r` の側 `side` として解く。返すのは `f` の結果と、その間の反復の数。`concluded(&結果)` が真で、相手に止められていなければ、
+/// 結論を出した反復の数 (`done`) を番を渡す前に書く。前は呼び手が戻った後に書いていて、番を受けた相手がそれより先に次の確認をすると、
+/// 余分に反復していた (1 スレッドの G5SEQ で根の LP の反復と手間が走るたびに変わり、mas76 の木が 80439 と 111117 ノードに割れていた。
+/// analysis/memtree_20261224 の 5.12 節)
+pub fn with_iter_race<R>(r: Arc<IterRace>, side: usize, f: impl FnOnce() -> R, concluded: impl FnOnce(&R) -> bool) -> (R, u64) {
     let base = lpit();
     let prev = ITER_RACE.with(|t| std::mem::replace(&mut *t.borrow_mut(), Some((r.clone(), side, base))));
     let out = f();
     ITER_RACE.with(|t| *t.borrow_mut() = prev);
+    let its = lpit().wrapping_sub(base);
+    if concluded(&out) && !r.stopped[side].load(Ordering::Acquire) {
+        r.done[side].store(its, Ordering::Release);
+    }
     r.finish(side);
-    (out, lpit().wrapping_sub(base))
+    (out, its)
 }
 
 #[inline]
@@ -607,4 +614,44 @@ pub fn with_bound<R>(bound: Option<SharedBound>, f: impl FnOnce() -> R) -> R {
 /// `Duration::from_secs_f64` は負・NaN・無限・大きすぎる値で落ちるので、時間の上限から期限を作るときはこれを使う
 pub fn secs(secs: f64) -> std::time::Duration {
     std::time::Duration::from_secs_f64(if secs > 0.0 { secs.min(1e6) } else { 0.0 })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// バトンの組で側 1 が先に結論を出したとき、側 0 が止まる反復の数が毎回同じ (番を渡す前に結論の印を書く)
+    #[test]
+    fn baton_race_stops_the_loser_at_the_same_iteration() {
+        for _ in 0..2000 {
+            let r = IterRace::new_baton(10);
+            let r1 = r.clone();
+            let h = std::thread::spawn(move || {
+                r1.wait_turn(1);
+                with_iter_race(
+                    r1.clone(),
+                    1,
+                    || {
+                        for _ in 0..5 {
+                            crate::ticks::add(crate::ticks::LPIT, 1);
+                            assert!(!is_cancelled());
+                        }
+                    },
+                    |_| true,
+                )
+                .1
+            });
+            let run = || {
+                let mut k = 0u64;
+                while k < 100_000 && !is_cancelled() {
+                    crate::ticks::add(crate::ticks::LPIT, 1);
+                    k += 1;
+                }
+                k
+            };
+            let (k, _) = with_iter_race(r.clone(), 0, run, |_| false);
+            assert_eq!(h.join().unwrap(), 5);
+            assert_eq!(k, 11);
+        }
+    }
 }
