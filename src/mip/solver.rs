@@ -19799,8 +19799,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let x_root0 = self.lp.col_values();
         // 試作 `ENOMOTO_MIP_ROOTLP_BOTH`: 2 つ目の頂点と比べる根の LP の基底
         let root_basis0 = if both_loser.is_some() { self.lp.basis_cols() } else { None };
-        // 試作 `ENOMOTO_MIP_PENTIER` ([`super::pentier`]): 罰金の列を費用の大きい段から下限に固定した短い試し (外側の最初の根で 1 回)
-        if super::pentier::enabled() && !self.params.submip && self.snap.is_none() && self.pool_tid == 0 && self.params.restarts == 0 && !proof_only() {
+        // 試作 `ENOMOTO_MIP_PENTIER` の根の部品 ([`super::pentier`]、既定では使わない): 罰金の列を費用の大きい段から下限に固定した短い試し (外側の最初の根で 1 回)
+        if super::pentier::root_on() && !self.params.submip && self.snap.is_none() && self.pool_tid == 0 && self.params.restarts == 0 && !proof_only() {
             self.poll_fj_thread();
             self.pentier(&x_root0);
         }

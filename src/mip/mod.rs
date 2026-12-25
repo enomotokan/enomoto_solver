@@ -5047,7 +5047,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             }
         }
     }
-    // 試作 `ENOMOTO_MIP_PENTIER` の `p` ([`pentier::pre_fj`]): 元の問題で罰金の列を費用の大きい段から下限に固定して FJ を回す。見つけた解は、前処理の後の
+    // `ENOMOTO_MIP_PENTIER` の `p` (既定。[`pentier::pre_fj`]): 元の問題で罰金の列を費用の大きい段から下限に固定して FJ を回す。見つけた解は、前処理の後の
     // 問題に写して実行可能なら開始解、そうでなければ下の `tpre_orig` の候補にする
     if outer_first(&params) && pentier::pre_on() && hnf_subst_map.is_empty() {
         let known = |q: &MipProblem| solver::START_SOL.with(|s| s.borrow().as_ref().filter(|y| y.len() == q.n).map(|y| q.objective(y)));
@@ -5065,7 +5065,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 }
                 _ => Some(y.clone()),
             };
-            if params.verbose {
+            if params.verbose && crate::diag_on() {
                 eprintln!("MIP: PENTIER P: the solution {:.10e} is {} in the presolved problem", p.objective(&y), if mapped.is_some() { "feasible (the start solution)" } else { "not feasible" });
             }
             if mapped.is_some() {
