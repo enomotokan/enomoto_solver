@@ -919,7 +919,8 @@ enum BranchAction {
 
 /// 試作 `ENOMOTO_MIP_POLISH_ROOT` (既定では使わない、analysis/polishroot_20261224): 受け取る場の研磨 ([`super::needs_polish`]) の LP を、温めた単体法の前に
 /// LP の前処理つきで解いてみる ([`super::polish_presolved_ext`]。整数を固定すると行の多くが 1 列の境界になる問題で LP が大きく縮む)。
-/// neos-873061 で根の LP の前の研磨 2 本が 278 秒かかり、根の LP が時間切れになっていた。`p` = 主の根の LP が解ける前だけ、`a` = いつも、
+/// neos-873061 で根の LP の前の研磨 2 本が 278 秒かかり、根の LP が時間切れになっていた。`p` = 主の根の LP が解ける前だけ (いつも解く `a` は
+/// P58 で得がなく、解けた数が減ったので消した。README の 12・13 節)、
 /// `e` = 破れが丸めの差だけの解は研磨しない ([`super::clamp_roundoff`])
 pub(super) fn polish_root(c: char) -> bool {
     env_str!("ENOMOTO_MIP_POLISH_ROOT").is_some_and(|v| v.contains(c))
@@ -13362,9 +13363,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             super::NEED_POLISH[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         }
                         // 試作 `ENOMOTO_MIP_POLISH_ROOT` ([`polish_root`]): まず前処理つきで解く (最後の研磨の既定と同じ道)。前処理の後の LP が研磨の LP より
-                        // 小さくならなければ解かずに戻り、下の温めた単体法で解く。`p` は主の根の LP が解ける前だけ、`a` はいつも
+                        // 小さくならなければ解かずに戻り、下の温めた単体法で解く。`p` は主の根の LP が解ける前だけ
                         let pre_root = !self.root_lp_done && !self.params.submip && self.snap.is_none();
-                        let presolved = if need && !diag_u && (polish_root('a') || (pre_root && polish_root('p'))) {
+                        let presolved = if need && !diag_u && pre_root && polish_root('p') {
                             let t = Instant::now();
                             let r = super::polish_presolved_ext(&self.p, &mut x, z, self.deadline, true);
                             if self.params.verbose {
@@ -35477,7 +35478,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         let z1 = self.incumbent.as_ref().map(|(z, _)| *z);
-        eprintln!(
+        diag_log!(
             "EARLYHEUR: ran [{}] found {} objective {} ticks {:.6e} (solve so far {:.6e}) secs {:.4} at {:.3}s",
             ran.join(","),
             found.unwrap_or("none"),
@@ -37901,7 +37902,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::GAP1_ROUNDS, rounds as f64, max_rounds as f64);
         let _ = it_all;
         if rlpp && super::rlppu::on() && rlppu_st[0] > 0 {
-            eprintln!(
+            diag_log!(
                 "MIP: RLPPU {tag}: rounds {}, objective propagation would fix {} (tightened {}), reduced costs of the current LP would fix {}, applied: fixed {} (LP re-solves {}), cutoff {:.10e}, thread {}",
                 rlppu_st[0], rlppu_st[1], rlppu_st[2], rlppu_st[3], rlppu_st[4], rlppu_st[5], self.prune_limit(), self.pool_tid
             );
@@ -47868,7 +47869,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             use std::sync::atomic::Ordering;
             let g: Vec<u64> = MEMCAP_STATS.iter().map(|x| x.load(Ordering::Relaxed)).collect();
             let m = self.memcap_stats;
-            eprintln!(
+            diag_log!(
                 "MIP: MEMCAP: tid {} limit {:.0} MB peak rss {:.0} MB level-reads {}/{}/{} first-at {:.1}/{:.1}/{:.1} s; strips {} local dse {} basis {} pool dse {} basis {} siblu {}",
                 self.pool_tid,
                 memcap_limit() as f64 / 1048576.0,
@@ -49074,7 +49075,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // W は W_mip (MIP の実行可能性の許容の水準)。e の木は研磨しない暫定解をこの許容で受け取って刈りに使うので、刈りの誤りもこの水準まである
             // (W_lp = `d` の水準では fuzz_objint の 5 回が越えた。README 5.7 節)
             (MipStatus::Optimal, Some((z0, dz, (w_lp, w)))) if dz > self.params.abs_gap.max(self.params.rel_gap * (z0 + dz).abs()).max(1e-9 * z0.abs().max(1.0)).max(w) && !same_limit(z0, z0 + dz) => {
-                eprintln!("MIP: ROOTPAR_PH f: the final polish raised the objective by {dz:.3e} beyond the gap tolerance and the tolerance leak bound {w:.3e} (LP level {w_lp:.3e}); not reporting optimality (bound {z0:.10e})");
+                diag_log!("MIP: ROOTPAR_PH f: the final polish raised the objective by {dz:.3e} beyond the gap tolerance and the tolerance leak bound {w:.3e} (LP level {w_lp:.3e}); not reporting optimality (bound {z0:.10e})");
                 (MipStatus::NotSolved, best_bound.min(z0))
             }
             (s, _) => (s, best_bound),
