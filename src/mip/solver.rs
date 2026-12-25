@@ -20281,7 +20281,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let lb = self.root_bound_now(root_obj);
                     return self.finish(MipStatus::NodeLimit, lb);
                 }
-                if cut_ok && super::sumcut::on() && !self.params.submip && self.snap.is_none() && self.params.restarts == 0 && !self.root_gap_closed() && (self.sumcut_add() || sc_first) {
+                // 子と行の足し込みの秒は、再スタートでやり直す手間 (`root_cut_secs`) に数えない (行はカットとして持ち越すので、やり直さない)
+                let mut sc_secs = 0.0;
+                if cut_ok && super::sumcut::on() && !self.params.submip && self.snap.is_none() && self.params.restarts == 0 && !self.root_gap_closed() && {
+                    let t = Instant::now();
+                    let k = self.sumcut_add();
+                    sc_secs = t.elapsed().as_secs_f64();
+                    k || sc_first
+                } {
                     cut_ok = self.root_cut_loop(root_iters);
                     if self.params.verbose {
                         eprintln!("MIP: SUMCUT: the cut loop after the rows: obj {:.10e} ({:.2}s)", self.lp.objective() + self.p.offset, self.start.elapsed().as_secs_f64());
@@ -20307,7 +20314,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // 試作 `ENOMOTO_MIP_ROWSYMH` の診断 `c` ([`Solver::rowsym_probe`]): 目的で崩れる行の対称性の不等式の数えと下界の伸び
                     self.rowsym_probe();
                 }
-                root_cut_secs = t_cut.elapsed().as_secs_f64();
+                root_cut_secs = t_cut.elapsed().as_secs_f64() - sc_secs;
                 if !self.params.submip && (rootrestart2('e') || rootrestart2('m')) {
                     let rr2_cut = if rr2_det() { (crate::ticks::total() - tk_cut) * 1e-9 } else { root_cut_secs };
                     RR2_CUT_SECS.with(|c| c.set(rr2_cut));
