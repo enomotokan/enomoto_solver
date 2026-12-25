@@ -1,7 +1,7 @@
 """中くらいの乱数の MIP を作る (数秒〜1 分、数千〜数万ノードを狙う)。誤答の検査 (run.py) 用。
 
 python3 gen.py 置き場 型 種の始め 個数 [大きさの倍率]
-型: bp (箱詰め、対称) / gapi (同じ機械の一般化割り当て、対称) / gapu (違う機械の一般化割り当て) /
+型: bp (箱詰め、対称) / bp2 (bp59 と同じ型の箱詰め、FFD が下限より多いものだけ) / gapi (同じ機械の一般化割り当て、対称) / gapu (違う機械の一般化割り当て) /
     col (彩色、対称) / pcmax (同じ機械の並列機械 Cmax、対称) / rcmax (違う機械の並列機械 Cmax) /
     cfl (容量つき施設配置、単一の供給) / mkp (多次元ナップサック) / fcnf (固定費つきの流れ) / seq (大 M の順序づけ、1 機械・到着時刻・重みつき完了時刻)
 みな最小化。種は random.Random(型の名前 + 種) で決まる。
@@ -49,6 +49,18 @@ def bp(g, f):
     n = g.randint(25, 45); cap = g.choice([1000, 10000, 100000]); a, b = g.choice([(.2, .65), (.1, .5), (.05, .35), (.25, .5)])
     sz = [g.randint(int(a * cap), int(b * cap)) for _ in range(n)]; K = ffd(sz, cap)
     m = M('bp'); y = [m.var(c=1) for _ in range(K)]; x = [[m.var() for _ in range(K)] for _ in range(n)]
+    for i in range(n): m.row([(x[i][k], 1) for k in range(K)], 1, 1)
+    for k in range(K): m.row([(x[i][k], sz[i]) for i in range(n)] + [(y[k], -cap)], hi=0)
+    return m
+
+
+def bp2(g, f):
+    """bp59 (packalns_20261225/gen2.py) と同じ型: 容量 1 万〜10 万で大きさがほとんど重ならず、FFD が下限より多いものだけ (当たるまで引き直す)。"""
+    while True:
+        n = g.randint(30, 45); cap = g.choice([10000, 30000, 100000]); a, b = g.choice([(.2, .65), (.1, .5), (.05, .35), (.25, .5)])
+        sz = [g.randint(int(a * cap), int(b * cap)) for _ in range(n)]; K = ffd(sz, cap)
+        if K > -(-sum(sz) // cap): break
+    m = M('bp2'); y = [m.var(c=1) for _ in range(K)]; x = [[m.var() for _ in range(K)] for _ in range(n)]
     for i in range(n): m.row([(x[i][k], 1) for k in range(K)], 1, 1)
     for k in range(K): m.row([(x[i][k], sz[i]) for i in range(n)] + [(y[k], -cap)], hi=0)
     return m
@@ -147,7 +159,7 @@ def seq(g, f):
     return m
 
 
-T = dict(bp=bp, gapi=lambda g, f: gap(g, f, True), gapu=lambda g, f: gap(g, f, False), col=col,
+T = dict(bp=bp, bp2=bp2, gapi=lambda g, f: gap(g, f, True), gapu=lambda g, f: gap(g, f, False), col=col,
          pcmax=lambda g, f: cmax(g, f, True), rcmax=lambda g, f: cmax(g, f, False), cfl=cfl, mkp=mkp, fcnf=fcnf, seq=seq)
 if __name__ == '__main__':
     D = Path(sys.argv[1]); D.mkdir(parents=True, exist_ok=True); t = sys.argv[2]; s0, k = int(sys.argv[3]), int(sys.argv[4])
