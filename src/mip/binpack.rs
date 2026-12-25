@@ -137,11 +137,14 @@ impl BinPack {
         let mut item_of_row: Vec<Option<usize>> = vec![None; p.m];
         let mut nitem = 0usize;
         for (i, r) in p.rows.iter().enumerate() {
-            let d = p.row_up[i];
-            let one = p.row_lo[i] == 1.0 && d == 1.0;
-            // 個数の行: 右辺は正の整数で、展開した数が DP の手間の上限に収まるもの
-            let many = cnt && p.row_lo[i] == d && d > 1.0 && d == d.round() && d <= DP_WORK as f64;
-            if r.len() >= 2 && (one || many) && r.iter().all(|&(j, a)| a == 1.0 && packable(j)) {
+            if r.len() < 2 || p.row_lo[i] != p.row_up[i] || !r.iter().all(|&(j, a)| a == r[0].1 && packable(j)) {
+                continue;
+            }
+            // 前処理は個数の行を右辺 1 に割って書く (`Σ_b (1/d) z_kb = 1`) ので、個数は右辺と係数の比で読む。展開した数は DP の手間の上限まで
+            let (a, q) = (r[0].1, p.row_up[i] / r[0].1);
+            let d = q.round();
+            let one = a == 1.0 && q == 1.0;
+            if one || (cnt && d >= 1.0 && (q - d).abs() <= 1e-9 * d && d <= DP_WORK as f64) {
                 item_of_row[i] = Some(nitem);
                 demand.push(d as usize);
                 nitem += 1;
@@ -845,6 +848,28 @@ mod tests {
         assert!(p.is_feasible(&y, 1e-9));
         assert_eq!(p.objective(&y), 3.0);
         assert!(bp.at_bin_bound(&p, &y));
+    }
+
+    #[test]
+    fn binpack_counts_scaled_rows() {
+        // 前処理が書く形: 個数の行を個数で割って右辺を 1 にしたもの (d = 3 の 1/3 も)
+        let q = csp(&[7.0, 5.0, 4.0, 3.0, 2.0], &[1.0, 2.0, 3.0, 1.0, 1.0], 10.0, 7);
+        let mut rows: Vec<Vec<(usize, f64)>> = q.rows.iter().map(|r| r.to_vec()).collect();
+        let (mut lo, mut up) = (q.row_lo.clone(), q.row_up.clone());
+        for i in 0..rows.len() {
+            if lo[i] == up[i] {
+                let d = up[i];
+                rows[i].iter_mut().for_each(|e| e.1 /= d);
+                (lo[i], up[i]) = (1.0, 1.0);
+            }
+        }
+        let p = MipProblem::from_rows(q.col_lo.clone(), q.col_up.clone(), q.cost.clone(), 0.0, 1.0, q.is_int.clone(), rows, lo, up);
+        assert!(BinPack::detect_with(&p, &p.col_lo, &p.col_up, false).is_none());
+        let bp = BinPack::detect_with(&p, &p.col_lo, &p.col_up, true).expect("形");
+        assert_eq!(bp.dims(), (8, 7));
+        let x = bp.construct(&p, &p.col_lo, &p.col_up).expect("解");
+        assert!(p.is_feasible(&x, 1e-9) && q.is_feasible(&x, 1e-9));
+        assert_eq!(p.objective(&x), 4.0);
     }
 
     #[test]
