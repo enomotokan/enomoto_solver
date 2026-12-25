@@ -25,7 +25,12 @@ git fetch -q origin "$B" || { echo "push_checked: fetch に失敗"; exit 1; }
 git merge --no-edit FETCH_HEAD || { echo "push_checked: merge に失敗 (衝突を直してからもう一度)"; exit 1; }
 T="$(git rev-parse --git-dir)/push_checked_tested"
 last=$(cat "$T" 2>/dev/null || true)
-if [ -z "$last" ] || ! git cat-file -e "$last^{commit}" 2>/dev/null || ! git diff --quiet "$last" HEAD -- src Cargo.toml Cargo.lock; then
+# merge の後の src/・Cargo.* が遠隔の先端と全く同じなら、この push は計測の結果や記録だけ。src は先に push した側がテスト済みなので cargo test を省く
+# (計測の台が、ほかの push のたびにテストをやり直して 25 分止まった。HEAD5、2026-12-25)
+same_src() { git diff --quiet FETCH_HEAD HEAD -- src Cargo.toml Cargo.lock; }
+if same_src; then
+  echo "push_checked: src は遠隔の先端と同じ (結果・記録だけの push なので cargo test を省く)"
+elif [ -z "$last" ] || ! git cat-file -e "$last^{commit}" 2>/dev/null || ! git diff --quiet "$last" HEAD -- src Cargo.toml Cargo.lock; then
   out=$(mktemp)
   LD_LIBRARY_PATH=/usr/local/lib cargo test --release --config 'target.x86_64-unknown-linux-gnu.rustflags=["-C","link-arg=-L/usr/local/lib","-C","link-arg=-lpython3.13"]' > "$out" 2>&1
   rc=$?
@@ -58,6 +63,11 @@ git symbolic-ref -q HEAD > /dev/null && up="-u"
 for i in 1 2 3 4; do
   git push -q $up origin "HEAD:$B" && { git log --oneline -1; exit 0; }
   sleep $((2 ** i))
+  # 先に別の push が入って弾かれたとき: 結果・記録だけの push なら、取り込み直してそのまま出し直す (src を変える push は、上のテストからやり直す)
+  if same_src; then
+    git fetch -q origin "$B" && git merge -q --no-edit FETCH_HEAD || { echo "push_checked: merge に失敗 (衝突を直してからもう一度)"; exit 1; }
+    same_src || { echo "push_checked: merge の後の src が遠隔と違う"; exit 1; }
+  fi
 done
 echo "push_checked: push に失敗"
 exit 1
