@@ -330,7 +330,7 @@ pub(crate) fn reform(p: &MipProblem, verbose: bool) -> Option<LatReform> {
     }
     let q = MipProblem::from_rows(col_lo, col_up, cost, p.offset, p.sense_sign, is_int, rows, row_lo, row_up);
     let lll_secs = t0.elapsed().as_secs_f64();
-    if verbose || env_str!("ENOMOTO_MIP_HNFPRE_QUIET").is_none() {
+    if verbose || (crate::diag_on() && env_str!("ENOMOTO_MIP_HNFPRE_QUIET").is_none()) {
         let umax = u.iter().flatten().map(|v| v.abs()).max().unwrap_or(0);
         eprintln!("HNFPRE_LAT: {ni} integer columns, {} equality rows, kernel {ker}, max |U| {umax}, N {nw}, {:.3}s", aeq.len(), lll_secs);
     }

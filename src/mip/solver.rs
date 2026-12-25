@@ -35478,7 +35478,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         let z1 = self.incumbent.as_ref().map(|(z, _)| *z);
-        eprintln!(
+        diag_log!(
             "EARLYHEUR: ran [{}] found {} objective {} ticks {:.6e} (solve so far {:.6e}) secs {:.4} at {:.3}s",
             ran.join(","),
             found.unwrap_or("none"),
@@ -37902,7 +37902,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::GAP1_ROUNDS, rounds as f64, max_rounds as f64);
         let _ = it_all;
         if rlpp && super::rlppu::on() && rlppu_st[0] > 0 {
-            eprintln!(
+            diag_log!(
                 "MIP: RLPPU {tag}: rounds {}, objective propagation would fix {} (tightened {}), reduced costs of the current LP would fix {}, applied: fixed {} (LP re-solves {}), cutoff {:.10e}, thread {}",
                 rlppu_st[0], rlppu_st[1], rlppu_st[2], rlppu_st[3], rlppu_st[4], rlppu_st[5], self.prune_limit(), self.pool_tid
             );
@@ -47869,7 +47869,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             use std::sync::atomic::Ordering;
             let g: Vec<u64> = MEMCAP_STATS.iter().map(|x| x.load(Ordering::Relaxed)).collect();
             let m = self.memcap_stats;
-            eprintln!(
+            diag_log!(
                 "MIP: MEMCAP: tid {} limit {:.0} MB peak rss {:.0} MB level-reads {}/{}/{} first-at {:.1}/{:.1}/{:.1} s; strips {} local dse {} basis {} pool dse {} basis {} siblu {}",
                 self.pool_tid,
                 memcap_limit() as f64 / 1048576.0,
@@ -49075,7 +49075,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // W は W_mip (MIP の実行可能性の許容の水準)。e の木は研磨しない暫定解をこの許容で受け取って刈りに使うので、刈りの誤りもこの水準まである
             // (W_lp = `d` の水準では fuzz_objint の 5 回が越えた。README 5.7 節)
             (MipStatus::Optimal, Some((z0, dz, (w_lp, w)))) if dz > self.params.abs_gap.max(self.params.rel_gap * (z0 + dz).abs()).max(1e-9 * z0.abs().max(1.0)).max(w) && !same_limit(z0, z0 + dz) => {
-                eprintln!("MIP: ROOTPAR_PH f: the final polish raised the objective by {dz:.3e} beyond the gap tolerance and the tolerance leak bound {w:.3e} (LP level {w_lp:.3e}); not reporting optimality (bound {z0:.10e})");
+                diag_log!("MIP: ROOTPAR_PH f: the final polish raised the objective by {dz:.3e} beyond the gap tolerance and the tolerance leak bound {w:.3e} (LP level {w_lp:.3e}); not reporting optimality (bound {z0:.10e})");
                 (MipStatus::NotSolved, best_bound.min(z0))
             }
             (s, _) => (s, best_bound),
