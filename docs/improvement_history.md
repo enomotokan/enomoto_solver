@@ -15131,3 +15131,9 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
   - fuzz 一式 1T・4T の 30 本: rc 0・bad 0・食い違い 0 (`fuzz_t{1,4}.txt`)。refbad は fuzz_tiny の既知の 1 件ずつ。短い時間の上限の fuzz (400 問) も 1T・4T とも bad 0 (`fuzz_timelimit.txt`)。
   - cargo test (push_checked)。
 - 戻すとき: `ENOMOTO_MIP_RMCUT=0`。
+
+## 非有界の見分けの求解が外側の確かめの番号を受け継いで終わらない件の直し (2026-12-25)
+
+- 根の LP が非有界のときに解く別の問題 (切片問題) の正しい解を、`origchk` が元の問題の行で確かめて拒み続け、4 スレッドで 1 問に 35 秒・8 GB 以上
+  使うことがあった (fuzz_slack の種 5224)。切片問題の求解に自分の `chain_id` を振る。
+- 根の LP が非有界でない問題の道筋は変わらない。詳細は `analysis/mem4t_20261224/README.md`。
