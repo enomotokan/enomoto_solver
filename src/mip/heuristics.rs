@@ -1399,7 +1399,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             remaining
         };
         let wall_left = self.secs_left();
-        (fa * (0.1 * remaining).min(crate::noconst_pre::or(crate::noconst_pre::Np::Fp3, f64::INFINITY, 10.0)), tk_f, wall_left, fa)
+        // 10 秒は、時間の上限のない求解で第 3 段を止める唯一の値なので残す (外すと秒が無限になる。analysis/noconst_20261224 §9.1)
+        (fa * (0.1 * remaining).min(10.0), tk_f, wall_left, fa)
     }
 
     /// `ENOMOTO_MIP_FP_STAGE3` (2026-11-29 に `m` で既定化 [`fp_stage3_val`]。もとは試作、analysis/presym_20261123): Feasibility Pump が解を出さずに終わったら、
