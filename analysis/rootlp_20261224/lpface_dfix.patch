@@ -1,0 +1,76 @@
+diff --git a/src/mip/heur_scip.rs b/src/mip/heur_scip.rs
+index 73db2b24d..8558fc4cc 100644
+--- a/src/mip/heur_scip.rs
++++ b/src/mip/heur_scip.rs
+@@ -563,6 +563,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             lo[j] = fixv;
+             up[j] = fixv;
+         }
++        // 試作 `ENOMOTO_MIP_LPFACE_DFIX` (既定は切、analysis/rootlp_20261224 の 11 節): 被約費用で固定した列だけで足りないとき、
++        // 固定の後の境界で費用の良い向きに動かしても行が破れない整数列も、その端に固定する。最適面の双対の解の選び方
++        // (列とその行のスラックのどちらが基底か) で数が変わらないようにする
++        if env_str!("ENOMOTO_MIP_LPFACE_DFIX").is_some_and(|v| !v.is_empty() && v != "0") && (nfix as f64) < tunable!("ENOMOTO_T_MIP_LPFACE_RATE", 0.3, f64) * nint as f64 {
++            let add = dual_fix_on_face(p, &mut lo, &mut up);
++            if self.params.verbose && self.nodes <= 1 {
++                eprintln!("MIP:   LP face: {nfix} integer columns fixed by reduced costs, {add} more by their costs and rows");
++            }
++            nfix += add;
++        }
+         if nint == 0 || (nfix as f64) < tunable!("ENOMOTO_T_MIP_LPFACE_RATE", 0.3, f64) * nint as f64 {
+             if self.params.verbose && self.nodes <= 1 {
+                 eprintln!("MIP:   LP face: only {nfix} of {nint} integer columns fixed");
+@@ -1173,6 +1183,54 @@ mod tests {
+     }
+ }
+ 
++/// 境界 `lo`・`up` のもとで、費用の良い端に動かしても、ほかの列がどこにあっても行が破れない整数列をその端に固定する (dual fixing)。
++/// 行の活動量は始めの境界で 1 回だけ数える (固定で狭まる分は使わない)。固定した数を返す
++fn dual_fix_on_face(p: &MipProblem, lo: &mut [f64], up: &mut [f64]) -> usize {
++    // 行ごとの [最小の活動量の有限の和, 無限の数, 最大の活動量の有限の和, 無限の数]
++    let act: Vec<(f64, u32, f64, u32)> = p
++        .rows
++        .iter()
++        .map(|r| {
++            let mut t = (0.0, 0, 0.0, 0);
++            for &(j, a) in r {
++                let (l, u) = if a > 0.0 { (a * lo[j], a * up[j]) } else { (a * up[j], a * lo[j]) };
++                if l.is_finite() { t.0 += l } else { t.1 += 1 }
++                if u.is_finite() { t.2 += u } else { t.3 += 1 }
++            }
++            t
++        })
++        .collect();
++    let mut n = 0;
++    for j in 0..p.n {
++        if !p.is_int[j] || lo[j] >= up[j] || p.cost[j] == 0.0 {
++            continue;
++        }
++        let v = if p.cost[j] > 0.0 { lo[j] } else { up[j] };
++        if !v.is_finite() {
++            continue;
++        }
++        let ok = p.cols[j].iter().all(|&(i, a)| {
++            let (l, u) = if a > 0.0 { (a * lo[j], a * up[j]) } else { (a * up[j], a * lo[j]) };
++            let (smin, nmin, smax, nmax) = act[i];
++            let tol = |b: f64| 1e-9 * (1.0 + b.abs());
++            // 端に動かすと活動量が増えるなら上側、減るなら下側だけを見る
++            if (p.cost[j] > 0.0) == (a < 0.0) {
++                let (s, k) = if u.is_finite() { (smax - u, nmax) } else { (smax, nmax - 1) };
++                p.row_up[i] == f64::INFINITY || (k == 0 && s + a * v <= p.row_up[i] + tol(p.row_up[i]))
++            } else {
++                let (s, k) = if l.is_finite() { (smin - l, nmin) } else { (smin, nmin - 1) };
++                p.row_lo[i] == f64::NEG_INFINITY || (k == 0 && s + a * v >= p.row_lo[i] - tol(p.row_lo[i]))
++            }
++        });
++        if ok {
++            lo[j] = v;
++            up[j] = v;
++            n += 1;
++        }
++    }
++    n
++}
++
+ /// 診断用 `ENOMOTO_MIP_LPFACE_COUNT=<ファイル>`: 試作 `ENOMOTO_MIP_LPFACE` のサブ MIP の結果を 1 行ずつ足す (fuzz で `r` の道を通る回数を数える)
+ pub(super) fn lpface_count(line: &str) {
+     if let Some(f) = env_str!("ENOMOTO_MIP_LPFACE_COUNT") {
