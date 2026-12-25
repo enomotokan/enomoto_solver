@@ -28,7 +28,7 @@ index 087f6fa70..43a030fea 100644
      }
  
 diff --git a/src/mip/lcg.rs b/src/mip/lcg.rs
-index ce6c490fa..6096e4d93 100644
+index ce6c490fa..b4176dd44 100644
 --- a/src/mip/lcg.rs
 +++ b/src/mip/lcg.rs
 @@ -110,13 +110,37 @@ impl SymLex {
@@ -115,16 +115,15 @@ index ce6c490fa..6096e4d93 100644
          let mx = self.d.as_ref().and_then(|d| d.max_cut_tag_since(self.base, TAG_OFF)).map_or(0, |i| i as u64 + 1);
          let fin = self.table.iter().filter(|r| r.1.is_finite()).count();
          let mut refd = 0u64;
-@@ -2950,6 +2974,8 @@ impl Engine {
+@@ -2950,6 +2974,7 @@ impl Engine {
          let mut rows = self.rows.clone();
          let mut row_cols = self.row_cols.clone();
          let mut rows_all = self.rows_all;
-+        // `ENOMOTO_MIP_LCGOBJSTEP` の `g`: 前に学んだ線形の行を伝播した始めの記録の長さ (`usize::MAX` はまだ)
-+        let mut lin_mark = usize::MAX;
++        let mut lin_long = false; // `LCGOBJSTEP` の `g` が働いたか (診断)
          // 試作 `ENOMOTO_MIP_EQLIT`: 同値の行を置いている間は、写しの始めから伝播し直すたびに行を全部調べる (始めの段の締めは後戻りで消え、
          // 境界の変わった列を含む行だけを調べる形では、動かない列の固定・同値の行が働かないため)
          let mut eq_rows = !self.eq.rows.is_empty();
-@@ -3088,7 +3114,7 @@ impl Engine {
+@@ -3088,7 +3113,7 @@ impl Engine {
                          // 理由の表には、締め始める前に空の行で番号だけ取り、締めたときだけ行の中身を入れる (締めなければ捨てる。
                          // 以前は調べる行ごとに行を複製して入れ、締めなければ捨てていた。analysis/copyaudit_20261213。表は解析でしか読まない)
                          match d.tighten_le_row(p, c.iter().copied(), rhs, cf, false, |dd| {
@@ -133,7 +132,7 @@ index ce6c490fa..6096e4d93 100644
                              dd.set_cut_tag(TAG_OFF + tl.len() - 1);
                          }) {
                              LeRowTighten::Infeasible => {
-@@ -3099,7 +3125,7 @@ impl Engine {
+@@ -3099,7 +3124,7 @@ impl Engine {
                                  table.pop();
                              }
                              LeRowTighten::Done(nn) => {
@@ -142,21 +141,26 @@ index ce6c490fa..6096e4d93 100644
                                  self.row_stats[1] += nn as u64;
                              }
                              LeRowTighten::Skip => {}
-@@ -3115,6 +3141,13 @@ impl Engine {
+@@ -3115,6 +3140,18 @@ impl Engine {
                  // 理由は表の行 (係数, 右辺) にする (受け取った行と同じ形。説明の持ち上げもそのまま使える)。破れていれば、その行から解析する
                  let tlin = lin_conf.then(|| super::linlearn::LinClock::start(super::linlearn::clock_kind::LIN_PROP));
                  if lin_on && lin.len() > 0 {
-+                    // `ENOMOTO_MIP_LCGOBJSTEP` の `g`: 学んだ行の伝播をもう 1 回りする前に、前の回りの始めからの変更が連続列だけ (整数列の締めも
-+                    // 決定もない) なら、この回りは行の伝播と同じ締め幅の下限を当てる。成果 (整数列の締め) が出ている間は今までどおり下限なし。
-+                    // neos-873061 の 4T では、12 万項の行 10 本ほどが同じ連続列を少しずつ締め続け、変更の記録だけで数 GB になっていた
-+                    let now = d.stack_len();
-+                    let idle = lcg_obj_step('g') && lin_mark < now && !d.changes_since(lin_mark).any(|(j, _, _)| p.is_int[j]);
-+                    lin_mark = now;
-+                    let lin_step = if lcg_obj_step('l') || idle { d.cont_step() } else { 0.0 };
++                    // `ENOMOTO_MIP_LCGOBJSTEP` の `g`: 始めからの変更の記録が、全列の上下限の数 (2n) より長い間だけ、行の伝播と同じ締め幅の下限を
++                    // 当てる。0-1 の列は 1 度固定すれば終わりなので、この長さを越えるのは、成果 (列の固定) なしに同じ列を狭め直しているとき。
++                    // neos-873061 の 4T では、外から入れた 12 万項の行 2 本が、決定 1 回ごとに連続列 2〜4 万本をわずかに締め、整数列は 1 つも
++                    // 動かず、決定 1.4 万回で記録が 1.7 億項目 (数 GB) になっていた (analysis/rootlp_20261224 の 15 節)
++                    let long = lcg_obj_step('g') && d.stack_len().saturating_sub(base) > 2 * p.n;
++                    if long && !lin_long {
++                        lin_long = true;
++                        if super::hybrid::lcgmem() {
++                            eprintln!("MIP: LCGOBJSTEP g: change record {} > 2n {} after {} decisions", d.stack_len() - base, 2 * p.n, decs.len());
++                        }
++                    }
++                    let lin_step = if lcg_obj_step('l') || long { d.cont_step() } else { 0.0 };
                      let idx: Vec<u32> = if std::mem::take(&mut lin.all) {
                          lin.fresh.clear();
                          (0..lin.len() as u32).collect()
-@@ -3132,15 +3165,15 @@ impl Engine {
+@@ -3132,15 +3169,15 @@ impl Engine {
                              let (c, rhs) = lin.row(r);
                              let tl = &mut table;
                              // `ENOMOTO_MIP_LCGOBJSTEP` の `l`: 学んだ線形の行も行の伝播と同じ締め幅の決まりで締める
@@ -175,7 +179,7 @@ index ce6c490fa..6096e4d93 100644
                          }
                          lin.st[10] += 1;
                          lin.note_check(r, !matches!(res, LeRowTighten::Done(0) | LeRowTighten::Skip));
-@@ -3175,7 +3208,7 @@ impl Engine {
+@@ -3175,7 +3212,7 @@ impl Engine {
                  let tcl = lin_conf.then(|| super::linlearn::LinClock::start(super::linlearn::clock_kind::CL_PROP));
                  let tl = &mut table;
                  let mut tagger = |c: &Clause, dd: &mut Domain| {
@@ -184,7 +188,7 @@ index ce6c490fa..6096e4d93 100644
                      dd.set_cut_tag(TAG_OFF + tl.len() - 1);
                  };
                  let pres = pool.propagate_tag(p, &mut d, prop_pos.min(s0), Some(&mut tagger));
-@@ -3198,13 +3231,13 @@ impl Engine {
+@@ -3198,13 +3235,13 @@ impl Engine {
                          if let Some(pc) = pc {
                              let open: Vec<Lit> = c.iter().filter(|l| !lit_holds(p, dd, l)).collect();
                              if open.len() == 1 && pc.contains(&open[0]) && pc.iter().all(|l| *l == open[0] || lit_holds(p, dd, l)) {
@@ -201,7 +205,7 @@ index ce6c490fa..6096e4d93 100644
                          dd.set_cut_tag(TAG_OFF + tl.len() - 1);
                      };
                      if spool.propagate_tag(p, &mut d, prop_pos.min(s0), Some(&mut stagger)).is_err() {
-@@ -3248,7 +3281,7 @@ impl Engine {
+@@ -3248,7 +3285,7 @@ impl Engine {
                          let tl = &mut table;
                          let mut ni = 0u64;
                          let mut itagger = |c: &Clause, dd: &mut Domain| {
@@ -210,7 +214,7 @@ index ce6c490fa..6096e4d93 100644
                              dd.set_cut_tag(TAG_OFF + tl.len() - 1);
                              ni += 1;
                          };
-@@ -3322,7 +3355,7 @@ impl Engine {
+@@ -3322,7 +3359,7 @@ impl Engine {
                          return obj_lim.is_finite().then(|| (prm.obj.to_vec(), obj_lim));
                      }
                      // 下駄より小さい番号は木の求解の表 (この探索役の表ではない): 遡らない
@@ -219,7 +223,7 @@ index ce6c490fa..6096e4d93 100644
                      if row.as_ref().is_some_and(|rw| is_sym_row(rw.1)) {
                          // 葉の形: さかのぼらない (変更の文字が節に残る)
                          if sym_leaf {
-@@ -3376,7 +3409,7 @@ impl Engine {
+@@ -3376,7 +3413,7 @@ impl Engine {
                              return obj_lim.is_finite().then(|| (prm.obj.to_vec(), obj_lim));
                          }
                          let row = super::domain::cut_reason_id(r).and_then(|i| i.checked_sub(TAG_OFF)).and_then(|i| table.get(i))?;
@@ -228,7 +232,7 @@ index ce6c490fa..6096e4d93 100644
                      };
                      lin.analyze(p, &d, &start, &llook, prm.max_len, (prm.obj, obj_lim))
                  } else {
-@@ -3393,12 +3426,12 @@ impl Engine {
+@@ -3393,12 +3430,12 @@ impl Engine {
                          let i = super::domain::cut_reason_id(r).and_then(|i| i.checked_sub(TAG_OFF))?;
                          let row = table.get(i)?;
                          if row.1.to_bits() == SYM_MARK_PAIR {
@@ -243,7 +247,7 @@ index ce6c490fa..6096e4d93 100644
                      };
                      let w = d.analyze_multi_bumps(p, start, prm.max_len, false, None, Some(&wlookup)).into_iter().next().filter(|c| !c.is_empty());
                      out.sym[7] += 1;
-@@ -3568,7 +3601,7 @@ impl Engine {
+@@ -3568,7 +3605,7 @@ impl Engine {
                      spool.add(&c, false);
                      out.sym[2] += 1;
                      let (j, up, v) = dec_lits[keep];
@@ -252,7 +256,7 @@ index ce6c490fa..6096e4d93 100644
                      d.set_cut_tag(TAG_OFF + table.len() - 1);
                      let int = p.is_int[j];
                      if up {
-@@ -3610,7 +3643,7 @@ impl Engine {
+@@ -3610,7 +3647,7 @@ impl Engine {
                      }
                      if op.len() == 1 {
                          let (j, up, v) = op[0];
@@ -261,7 +265,7 @@ index ce6c490fa..6096e4d93 100644
                          d.set_cut_tag(TAG_OFF + table.len() - 1);
                          if up {
                              d.tighten_lower(p, j, v.floor() + 1.0);
-@@ -3621,7 +3654,7 @@ impl Engine {
+@@ -3621,7 +3658,7 @@ impl Engine {
                      }
                  } else if open.len() == 1 {
                      let (j, up, v) = *open[0];
@@ -270,7 +274,7 @@ index ce6c490fa..6096e4d93 100644
                      d.set_cut_tag(TAG_OFF + table.len() - 1);
                      let int = p.is_int[j];
                      if up {
-@@ -3756,7 +3789,7 @@ impl Engine {
+@@ -3756,7 +3793,7 @@ impl Engine {
                          if r == OBJ_REASON {
                              return obj_lim.is_finite().then(|| (prm.obj.to_vec(), obj_lim));
                          }
@@ -279,7 +283,7 @@ index ce6c490fa..6096e4d93 100644
                      };
                      d.final_mode = true;
                      let fin = d.analyze_multi_bumps(p, ConflictStart::Lits(&[neg]), usize::MAX / 8, false, None, Some(&lookup));
-@@ -4147,7 +4180,7 @@ impl Engine {
+@@ -4147,7 +4184,7 @@ impl Engine {
                  }
                  let leaf_marked = sym_lex;
                  let (j2, up2, v2) = *c.last().unwrap();
@@ -288,11 +292,11 @@ index ce6c490fa..6096e4d93 100644
                  d.set_cut_tag(TAG_OFF + table.len() - 1);
                  let int = p.is_int[j2];
                  if up2 {
-@@ -4635,6 +4668,7 @@ fn prog_line(p: &MipProblem, d: &Domain, base: usize, out: &Out, i: &mut usize,
+@@ -4635,6 +4672,7 @@ fn prog_line(p: &MipProblem, d: &Domain, base: usize, out: &Out, i: &mut usize,
  /// `ENOMOTO_MIP_LCGOBJSTEP` (既定は `o`、2026-12-11 に既定化。analysis/savsched_oom_20261211): LCG の探索役の伝播で、連続列を行の伝播と同じ締め幅の決まり
  /// ([`super::domain::Domain::cont_step`]) で締める。`0`・`off` は前の形 (締め幅の下限なし)。文字 (`1` は `o`、`l` は試作で既定は切):
  /// - `o`: 目的の行 (savsched1 の 4T のメモリ不足の直し。1T の LCGBANK でも道筋が変わる: mik-250-20-75-4 のノード数)
-+/// - `g`: 学んだ線形の行のうち、前の回りの成果 (整数列の締め) がなかった回りだけ (analysis/rootlp_20261224 の 15 節)
++/// - `g`: 学んだ線形の行を、変更の記録が全列の上下限の数より長い間だけ (analysis/rootlp_20261224 の 15 節)
  /// - `l`: 学んだ線形の行 (`LINLEARN`、既定) と、試作 `LCGSHARE` の `p` の受け取った行 (HEAD5 の依頼でそろえる)
  fn lcg_obj_step(c: char) -> bool {
      static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
