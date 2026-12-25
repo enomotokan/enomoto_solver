@@ -11403,7 +11403,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if env_str!("ENOMOTO_MIP_NO_PATH_AGG").is_none() {
             // 固定費用ネットワーク型ではノードでも経路集約の始点を使う (`ENOMOTO_T_MIP_NODE_FC_PATH_STARTS`、[`Solver::node_cuts_due`])
             let max_starts = if !light {
-                super::dyncount_cuts::val(super::dyncount_cuts::PATH_STARTS, rmcut!("ENOMOTO_T_MIP_PATH_STARTS", 1000usize, crate::mip::rmcut::NO_CAP, usize))
+                super::dyncount_cuts::val(super::dyncount_cuts::PATH_STARTS, tunable!("ENOMOTO_T_MIP_PATH_STARTS", 1000usize, usize))
             } else if (self.smat.tree_sep_fc && !(self.sep.nc_path_forced && super::solver::nodecnt('r') && !self.nc_root_decide())) || self.sep.sep_local {
                 // `ENOMOTO_MIP_LOCALCUT` の局所の分離でも、固定費用網型のノードと同じ始点の数で経路集約を回す
                 super::dyncount_cuts::val(super::dyncount_cuts::NODE_FC_STARTS, rmcut!("ENOMOTO_T_MIP_NODE_FC_PATH_STARTS", 1000usize, crate::mip::rmcut::NO_CAP, usize))
@@ -11431,7 +11431,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             };
             let lasso_rep = matches!(lasso, Some('1' | 'g'));
             if lasso.is_some() && (lasso_s_round || alloc_run(sepprof::SRC_PATHH) && self.sep_src_on(sepprof::SRC_PATHH, light)) {
-                let st = if light { rmcut!("ENOMOTO_T_MIP_PATH_STARTS", 1000usize, crate::mip::rmcut::NO_CAP, usize) } else { max_starts };
+                let st = if light { tunable!("ENOMOTO_T_MIP_PATH_STARTS", 1000usize, usize) } else { max_starts };
                 self.path_aggregation_lasso(&vars, lp_rows, &mut cands, &mut push, st);
                 if super::lassoagg::log_on() && lasso_s_round {
                     eprintln!("LASSOAGG s round (light {light})");
