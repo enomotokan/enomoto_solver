@@ -15355,3 +15355,17 @@ analysis/wrongans_20261224/README.md (直し 3・4、8be29760b)、analysis/inter
 - 分母のある大きい係数の fuzz (`fuzz_frac.py`、必ず解のある 4600 問) で、HNFPRE の誤った「実行不能」は 1T 36 → 0・4T 35 → 0、答えの誤りは 1T・4T とも 22 → 2。
   0.3.3 と同じ src でも 1T 9 問・4T 22 問が誤答する。残る 2 問は HNFPRE と関係のない前からの誤り。
 - P58 と解のない問題の計 104 問 (1T、30 秒) では、終わった問題の答えとノード数はすべて同じ。
+
+## 2026-12-25: カットを加えた根の LP の「実行不能」を確かめて根を閉じ、実行不能の確かめの解き直しでは根の解探しを省く (`ENOMOTO_MIP_CUTINF`・`ENOMOTO_MIP_INFCHK_NOHEUR` を既定に。`=0`・`off` で前の形。利用者の承認・HEAD5 の依頼)
+
+記録: analysis/infeas_20261224/README.md の 10 節。
+- `ENOMOTO_MIP_CUTINF` (`src/mip/solver.rs` の `cut_lp_proves_infeasible`): 暫定解も打ち切り値もない間に根のカットの LP が実行不能になったら、Farkas の射線を外向きの丸めで
+  確かめ、証明になれば根を閉じる。前は必ずカットを外して続けていた。確かめられなければ前と同じ。
+- `ENOMOTO_MIP_INFCHK_NOHEUR` (`infchk_noheur_on`): 係数の範囲が広い問題の「実行不能」を確かめる前処理なしの解き直しで、解がない間は根の解探しを省く。
+  「結論なし」に終われば、省かずにもう 1 度解く。
+- 解のない 46 問 (120 秒、(秒 + 10) の比): 1T 種 1 は 0.936 [0.878, 0.982]・種 2 は 0.936 [0.880, 0.982]、4T 種 1 は 0.928 [0.859, 0.994]。実行不能と示した数は同じ。
+- P58 (300 秒、種 1・2): 1T 0.994・4T 0.986、解けた数は同じ。1 度も働かず、差は揺れ。
+- 確かめ: check_default は 6 問とも基準と一致 (基準は書き直していない)。fuzz 一式 16 本は 1T・4T とも bad 0。入と切の突き合わせ
+  (fuzz_cutinf 6000 問・sym_infeas 600・広い係数 1400・smallcoef 2000、1T・4T) で新しい誤りなし。INFCHK_NOHEUR はふつうの fuzz では働かないので、
+  解き直しを強制 (`ENOMOTO_MIP_DEBUG_INFCHK_FORCE`) した fuzz 4 種でも確かめた。
+- 戻すとき: `ENOMOTO_MIP_CUTINF=0`・`ENOMOTO_MIP_INFCHK_NOHEUR=0` (どちらか 1 つだけでも戻せる)。
