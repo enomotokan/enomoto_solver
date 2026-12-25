@@ -7,11 +7,12 @@ if "--trim" in sys.argv:
     K = [l for l in L for r in [json.loads(l)] if all((r["problem"], r["seed"], t) in D for t in ("def", "csdhp"))]
     print("行", len(L), "->", len(K)); open(F, "w").write("\n".join(K) + "\n")
 P = sorted({k[:2] for k in D if all(k[:2] + (t,) in D for t in ("def", "csdhp"))})
+C = 10 if "--ten" in sys.argv else 1  # --ten: tickscan_20261224/ana_ab.py と同じ (秒 + 10)
 S = ("optimal", "infeasible"); t = lambda r: min(r["time"], 300) if r["status"] in S else 300
 def show(name, Q):
     if not Q: return
     G = {}
-    for q in Q: G.setdefault(q[0], []).append(math.log((t(D[q + ("csdhp",)]) + 1) / (t(D[q + ("def",)]) + 1)))
+    for q in Q: G.setdefault(q[0], []).append(math.log((t(D[q + ("csdhp",)]) + C) / (t(D[q + ("def",)]) + C)))
     g = list(G.values()); f = lambda h: math.exp(sum(map(sum, h)) / sum(map(len, h))); rnd = random.Random(1)
     b = sorted(f(rnd.choices(g, k=len(g))) for _ in range(4000))
     print(f"{name}: {len(Q)} 組、{f(g):.3f} [{b[100]:.3f}, {b[3899]:.3f}]、解けた 既定 {sum(D[q+('def',)]['status'] in S for q in Q)} / csdhp {sum(D[q+('csdhp',)]['status'] in S for q in Q)}")

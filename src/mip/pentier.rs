@@ -242,6 +242,10 @@ enum Trial {
 impl<'a, L: MipLp> Solver<'a, L> {
     /// 根の LP の直後に 1 回呼ぶ (`x` = 根の LP の解)。暫定解が良くなったら真
     pub(super) fn pentier(&mut self, x: &[f64]) -> bool {
+        // 根の部品が 1 つもない (`p` だけ) なら何もしない (固定と伝播だけでも手間を数え、`p` の試しが走らない問題の道を変えうる)
+        if !['t', 'f', 'l', 'r'].iter().any(|&c| on(c)) {
+            return false;
+        }
         self.hs_run("pentier", |s| s.pentier_hs(x))
     }
 
