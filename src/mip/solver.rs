@@ -47606,7 +47606,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // (上限のない整数列の木の探索が終わらないことがある)
         let capped = !self.params.distinguish;
         let remaining = if capped { remaining.min(tunable!("ENOMOTO_T_MIP_UNB_FEAS_SECS", 60.0, f64)) } else { remaining };
-        let params = MipParams { time_limit: remaining, distinguish: false, restarts: 0, skip_heurs: 0, cutoff: f64::INFINITY, ..self.params };
+        // 切片問題は目的も行・列の境界も元の問題と違うので、暫定解の確かめ ([`super::origchk`]) の番号は別に振る。外側の番号のままだと、
+        // 切片問題の正しい解を元の問題の行で確かめて拒み続け、木が終わらない (fuzz_slack の種 5224 の 4T: 1 問で 35 秒、LCG の伝播の記録で
+        // 8 GB 以上。analysis/mem4t_20261224)
+        let chain_id = super::origchk::new_id();
+        let params = MipParams { time_limit: remaining, distinguish: false, restarts: 0, skip_heurs: 0, cutoff: f64::INFINITY, chain_id, ..self.params };
         if self.params.verbose {
             eprintln!("MIP: root relaxation unbounded; solving the intercept problem with integrality ({:.2}s)", self.start.elapsed().as_secs_f64());
         }
@@ -47614,6 +47618,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let prev = super::UNB_CHECK.with(|f| f.replace(feas));
         let r = crate::log::suspend(|| super::solve_problem(&sub, params, env_str!("ENOMOTO_MIP_NO_PRESOLVE").is_none()));
         super::UNB_CHECK.with(|f| f.set(prev));
+        super::origchk::forget(chain_id);
         if self.params.verbose {
             eprintln!("MIP: intercept problem {:?} ({:.2}s)", r.status, self.start.elapsed().as_secs_f64());
         }
