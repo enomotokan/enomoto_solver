@@ -1,10 +1,10 @@
-"""1T の決定性: python3 det_nc.py → 束 b1,b2 を入れて同じ問題を 2 回ずつ解き、ノード数・解・下界が一致するかを見る。"""
+"""1T の決定性: python3 det_nc.py [印] → 印 (省くと既定) で同じ問題を 2 回ずつ解き、ノード数・解・下界が一致するかを見る。"""
 import json, os, subprocess, sys
 from pathlib import Path
 D = Path(__file__).resolve().parent; MAIN = D.parents[2]
 sys.path.insert(0, str(MAIN / "scripts")); import run_miplib_benchmark as rb  # noqa: E402
 env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
-env |= {"OPENBLAS_NUM_THREADS": "1", "PYTHONPATH": str(MAIN / "python"), "ENOMOTO_MIP_THREADS": "1", "ENOMOTO_T_MIP_SEED": "3", "ENOMOTO_MIP_NOCONST": "b1,b2"}
+env |= {"OPENBLAS_NUM_THREADS": "1", "PYTHONPATH": str(MAIN / "python"), "ENOMOTO_MIP_THREADS": "1", "ENOMOTO_T_MIP_SEED": "3", **({"ENOMOTO_MIP_NOCONST": sys.argv[1]} if len(sys.argv) > 1 else {})}
 for p in ["qiu", "roll3000", "rout", "swath1", "eil33-2", "neos-911970"]:
     v = []
     for _ in range(2):
