@@ -25,7 +25,7 @@ pub(crate) fn load(path: &str) -> (Vec<VariableData>, Objective, Vec<ConstraintR
         for q in 0..k {
             e.insert(t[3 + 2 * q].parse::<usize>().unwrap(), p(t[4 + 2 * q]));
         }
-        let expr = LinearExpr { coeffs: e, constant: 0.0 };
+        let expr = LinearExpr { coeffs: e.into_iter().collect(), constant: 0.0 };
         if lo == up {
             cons.push(ConstraintRow { expr, sense: RowSense::Eq, rhs: lo });
         } else {
@@ -37,7 +37,7 @@ pub(crate) fn load(path: &str) -> (Vec<VariableData>, Objective, Vec<ConstraintR
             }
         }
     }
-    (vars, Objective { expr: LinearExpr { coeffs, constant: 0.0 }, sense: Sense::Minimize }, cons)
+    (vars, Objective { expr: LinearExpr { coeffs: coeffs.into_iter().collect(), constant: 0.0 }, sense: Sense::Minimize }, cons)
 }
 
 #[test]
