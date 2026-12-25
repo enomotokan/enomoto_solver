@@ -7,6 +7,8 @@
 //! - [`pseudocost`]: pseudocost と分枝スコア。
 //! - [`solver`]: 探索の本体 (reliability 分岐、plunge、暫定解による枝刈り)。
 
+#[macro_use]
+pub(crate) mod rmcut;
 /// 分枝切除法の LP とやり取りする型 (基底・結果・打ち切り条件)。
 pub(crate) mod lp;
 pub(crate) mod idxset;
@@ -12831,6 +12833,9 @@ fn quick_probe_fixings(prob: &mut MipProblem, verbose: bool, submip: bool) -> Op
     cands.sort_by_key(|&j| std::cmp::Reverse(prob.cols[j].len()));
     let max_cands = tunable!("ENOMOTO_T_MIP_PROBE_EARLY_CANDS", 64usize, usize);
     crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::PROBE_EARLY_CANDS, cands.len() as f64, max_cands as f64 + 0.5);
+    let wide = tunable!("ENOMOTO_T_MIP_PROBE_EXACT", 0usize, usize) != 0 && domain::wide_range_at(prob, 1e-6);
+    let mut exact_rows = None;
+    let mut unproved = 0usize;
     let mut probed = 0usize;
     for &j in &cands {
         if probed >= max_cands {
@@ -12859,6 +12864,18 @@ fn quick_probe_fixings(prob: &mut MipProblem, verbose: bool, submip: bool) -> Op
             (false, false) => return None,
             (false, true) | (true, false) => {
                 let v = if ok1 { 1.0 } else { 0.0 };
+                // 係数の範囲が広い問題では、丸めの大きさの矛盾で正しい側を捨てることがある (fuzz_smallcoef 種 633: 1e11 級の行で x1 = 0 を捨て、
+                // 497 が正しいのに 501 を最適と返した)。丸めを外向きに取る厳密な伝播でも証明できるときだけ固定する。試作、既定は切
+                // `ENOMOTO_T_MIP_PROBE_EXACT=1` で使う (analysis/widecoef_20261224 の 25 節)
+                if wide {
+                    let rows = exact_rows.get_or_insert_with(|| (0..prob.m).map(|i| (prob.rows[i].clone(), prob.row_lo[i], prob.row_up[i])).collect::<Vec<_>>());
+                    let (mut lo, mut up) = (dom.lo.to_vec(), dom.up.to_vec());
+                    (lo[j], up[j]) = (1.0 - v, 1.0 - v);
+                    if !crate::simplex::lpcheck::proves_infeasible(&lo, &up, &|k| prob.is_int[k], rows) {
+                        unproved += 1;
+                        continue;
+                    }
+                }
                 dom.tighten_lower(prob, j, v);
                 dom.tighten_upper(prob, j, v);
                 if !dom.propagate(prob) {
@@ -12903,6 +12920,9 @@ fn quick_probe_fixings(prob: &mut MipProblem, verbose: bool, submip: bool) -> Op
     let newly = (0..n).filter(|&j| prob.col_lo[j] < prob.col_up[j] && dom.lo[j] == dom.up[j]).count();
     if newly > 0 {
         crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::PROBE_EARLY_FRAC, newly as f64, tunable!("ENOMOTO_T_MIP_PROBE_EARLY_FRAC", 0.1, f64) * free0 as f64);
+    }
+    if unproved > 0 && (verbose || env_str!("ENOMOTO_DEBUG_BESTGUARD").is_some()) {
+        eprintln!("MIP: early probing: PROBE_EXACT: {unproved} one-sided results not proved beyond rounding; not fixed");
     }
     let use_it = newly > 0 && newly as f64 >= tunable!("ENOMOTO_T_MIP_PROBE_EARLY_FRAC", 0.1, f64) * free0 as f64;
     if verbose {
