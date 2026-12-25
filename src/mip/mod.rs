@@ -1761,7 +1761,7 @@ fn solve_mip_inner(
     // 27625 -> 45853 に上がったまま「最適」と返していた。最適は 27648)
     // 解を持ったまま「結論なし」で終わったときも同じ道で解き直す: 研磨で値が上がって木の求解の終わりに「最適」を取り下げた回 (fuzz_smallcoef の種 193・1100)
     // や、前処理の後の問題が元の問題と食い違い、確かめで落ちた点が残って証明が閉じない回 (lp_fuzz_wide の MIP の種 325・1748)。
-    // 慎重な解き直しの答えなら繰り返さない (試作 `ENOMOTO_T_MIP_FEASABS` では繰り返す)
+    // 慎重な解き直しの答えなら繰り返さない (`ENOMOTO_T_MIP_FEASABS` では繰り返す)
     let unproved = !params.submip && r.status == MipStatus::NotSolved && r.x.is_some() && left(params.time_limit) > 0.0 && (!careful_done || problem::feas_abs_on());
     if unproved && risen.is_none() {
         risen = r.objective.map(|z| z.min(r.best_bound));
@@ -2098,7 +2098,7 @@ pub(super) enum Refined {
     Unknown,
 }
 
-/// 試作 `ENOMOTO_T_MIP_FEASABS` の葉の解き直し: 整数を `x` の値に決め、連続列は `x` からのずれ `d` を変数にした LP を解く。行の右辺は
+/// `ENOMOTO_T_MIP_FEASABS` の葉の解き直し: 整数を `x` の値に決め、連続列は `x` からのずれ `d` を変数にした LP を解く。行の右辺は
 /// `b - a x` (積と和の誤差を足し戻した 2 倍の精度) になるので、右辺 1e11 の行でも LP の許容が絶対値で効く (反復改良)。3 回まで。
 /// 2 回目からは、行を許容 (丸めの幅を含む) の半分だけ緩めたうえで、ずれと右辺を `k` 倍に拡大して解く (LP の許容は行の係数の大きさで割り引かれるので、
 /// 係数 1e6 の行では拡大しないと 1e-5 の破れが残る)。「実行不能」は 3 回目の答えだけ信じる
@@ -2205,7 +2205,7 @@ pub(super) fn polish_in_problem(p: &MipProblem, x: &mut Vec<f64>, z: f64) -> Opt
         return None;
     }
     let t = std::time::Instant::now();
-    // 試作 `ENOMOTO_T_MIP_FEASABS`: 右辺の大きい行だけを破る点は、先にずれの LP で直す。ふつうの LP の研磨は許容が行の大きさに比例し、別の大きい行を
+    // `ENOMOTO_T_MIP_FEASABS`: 右辺の大きい行だけを破る点は、先にずれの LP で直す。ふつうの LP の研磨は許容が行の大きさに比例し、別の大きい行を
     // 丸めの幅の内で大きく破って値だけ良く見える点に取り替えることがある (lp_fuzz_wide の MIP の種 1748: 破れ 2.8e-6 → 5.0e-5、値が 3 良く見え、正しい解を刈った)
     if p.only_big_rows_violated(x, domain::FEASTOL) {
         if let Refined::Feas(y) = refine_fixed(p, x) {
@@ -2225,7 +2225,7 @@ pub(super) fn polish_in_problem(p: &MipProblem, x: &mut Vec<f64>, z: f64) -> Opt
     let r = solve_lp(&vars, &objective, &cons, RootSolver::Simplex, LpOptions::default());
     INC_POLISH[0].fetch_add(1, Ordering::Relaxed);
     let mut out = None;
-    // 研磨した点が、右辺の大きい行だけを破って確かめに落ちるか (試作 `ENOMOTO_T_MIP_FEASABS`)
+    // 研磨した点が、右辺の大きい行だけを破って確かめに落ちるか (`ENOMOTO_T_MIP_FEASABS`)
     let mut big_only = false;
     if let (Status::Optimal, Some(mut xn)) = (r.status, r.x) {
         for j in 0..p.n {
@@ -2250,7 +2250,7 @@ pub(super) fn polish_in_problem(p: &MipProblem, x: &mut Vec<f64>, z: f64) -> Opt
             INC_POLISH[1].fetch_add(1, Ordering::Relaxed);
         }
     }
-    // 試作 `ENOMOTO_T_MIP_FEASABS`: 研磨しても行を絶対値で破るなら、ずれの LP で解き直す
+    // `ENOMOTO_T_MIP_FEASABS`: 研磨しても行を絶対値で破るなら、ずれの LP で解き直す
     if (big_only || p.only_big_rows_violated(x, domain::FEASTOL)) && !p.is_feasible(x, domain::FEASTOL) {
         let rf = refine_fixed(p, x);
         if env_str!("ENOMOTO_DEBUG_FEASABS").is_some() && !matches!(rf, Refined::Feas(_)) {
@@ -4110,7 +4110,7 @@ fn rawobj_on() -> bool {
     env_def!("ENOMOTO_MIP_RAWOBJ", "1").is_some()
 }
 
-/// 試作 `ENOMOTO_T_MIP_ROWERR_LP=1` (analysis/widecoef_20261224 の 21 節): 前処理で桁落ちした行 (`presolve::rowerr` の表にある行) の両辺を、
+/// `ENOMOTO_T_MIP_ROWERR_LP` (既定 1、0 で以前の動き。analysis/widecoef_20261224 の 21・27 節): 前処理で桁落ちした行 (`presolve::rowerr` の表にある行) の両辺を、
 /// 木に渡す前に誤差の分だけ緩める。表は伝播しか見ておらず、ノードの LP は許容 1e-9 で行をそのまま解くので、右辺が 5e-8 ずれた行で
 /// 正しい点のノードを「実行不能」として刈っていた (lp_fuzz_wide `WIDE_EQ=all` の種 9201)。表が空なら何もしない
 fn relax_rowerr_rows(p: &mut MipProblem) {
@@ -4122,7 +4122,7 @@ fn relax_rowerr_rows(p: &mut MipProblem) {
 /// [`relax_rowerr_rows`] の両辺。緩める行がなければ (印が切・表が空) `None`
 fn rowerr_sides(p: &MipProblem) -> Option<(Vec<f64>, Vec<f64>)> {
     use crate::presolve::rowerr;
-    if !rowerr::any() || tunable!("ENOMOTO_T_MIP_ROWERR_LP", 0usize, usize) == 0 {
+    if !rowerr::any() || tunable!("ENOMOTO_T_MIP_ROWERR_LP", 1usize, usize) == 0 {
         return None;
     }
     let mut r: Option<(Vec<f64>, Vec<f64>)> = None;
@@ -5771,7 +5771,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                     }
                     // `ENOMOTO_MIP_POSTSOLVE_REPAIR` (試作、既定では使わない): 整数列を後処理した解の値に固定して `p` の LP を解き、
                     // 連続列を直す ([`repair_postsolved`])。直れば前処理なしで解き直さない
-                    // 試作 `ENOMOTO_T_MIP_FEASABS`: 右辺の大きい行の絶対値の確かめで落ちた点は、直しても答えにしない (前処理を疑う合図。下の `None` の注記。
+                    // `ENOMOTO_T_MIP_FEASABS`: 右辺の大きい行の絶対値の確かめで落ちた点は、直しても答えにしない (前処理を疑う合図。下の `None` の注記。
                     // fuzz_smallcoef 種 852: 直すと 29 のまま、最適は 26.0005)
                     let doubt = !params.submip && p.only_big_rows_violated(&x, 1e-6);
                     match if doubt { None } else { repair_postsolved(p, &x, remaining(params)) } {
@@ -5807,7 +5807,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                         }
                         None => {
                             ok = false;
-                            // 試作 `ENOMOTO_T_MIP_FEASABS`: ずれの LP で直した点 ([`refine_fixed`]、値が目的値の許容を越えて変わらないときだけ) を控える。
+                            // `ENOMOTO_T_MIP_FEASABS`: ずれの LP で直した点 ([`refine_fixed`]、値が目的値の許容を越えて変わらないときだけ) を控える。
                             // 元の問題に落ちたのは前処理を疑う合図なので、答えにはせず、前処理なしの解き直しが最適まで着かないときに使う
                             // (fuzz_smallcoef 種 1858 は解き直しでは解けず、lp_fuzz_wide 種 5155 は解き直しで正しい値に着く)
                             if problem::feas_abs_on() && !params.submip {
