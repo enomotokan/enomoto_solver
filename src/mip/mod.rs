@@ -2729,8 +2729,8 @@ pub(super) fn polish_keep_on() -> bool {
 /// [`polish_keep_on`] の値の `w`・`r`: 温めた研磨を反復の決め打ちの上限でなく、冷たく解く手間と比べて止める ([`crate::simplex::slope_intercept_dual::ExtRace`])。
 /// `w` = 使った手間が冷たく解く手間に着いたら止める、`r` = 加えて、残りの手間の見込みが冷たく解く手間を越えたら止める。`None` は今の上限
 fn polish_race_mode() -> Option<bool> {
-    let v = env_def!("ENOMOTO_MIP_POLISH_KEEP", "0")?;
-    if v.contains('r') { Some(true) } else if v.contains('w') { Some(false) } else { None }
+    let has = |c: char| env_def!("ENOMOTO_MIP_POLISH_KEEP", "0").is_some_and(|v| v.contains(c));
+    if has('r') { Some(true) } else if has('w') { Some(false) } else { None }
 }
 
 thread_local! {
