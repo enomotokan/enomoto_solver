@@ -94,7 +94,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let frac = tunable!("ENOMOTO_T_MIP_IPM_TIME_FRAC", 0.05, f64);
         let mut budget = if self.params.frac_tl().is_finite() { frac * self.params.frac_tl() } else { 10.0 };
         if let Some(d) = self.deadline {
-            budget = budget.min(0.5 * d.saturating_duration_since(Instant::now()).as_secs_f64());
+            let left = d.saturating_duration_since(Instant::now()).as_secs_f64();
+            // `ENOMOTO_MIP_DET1T` の `R` ([`super::solver::det1t_rootcap`]): 残り時間も手間の側で数える (壁時計の残りは番人)
+            let det = if super::solver::det1t_rootcap() { super::solver::det1t_left() } else { None };
+            budget = budget.min(det.map_or(0.5 * left, |l| (0.5 * l).min(left)));
         }
         // 試作 `ENOMOTO_MIP_ROOTCAP` の `h`: 根のヒューリスティクスの 1 本の上限と全体の期限まで
         if let Some(l) = self.rootcap_left() {

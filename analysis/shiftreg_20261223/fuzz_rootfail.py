@@ -65,7 +65,9 @@ for seed, kind in cases:
         if b is not None and b > -inf:
             finite += 1
             gaps.append(ho - b)
-    ok = (b is None or b <= ho + tol) and (z is None or z >= ho - tol)
+    # ギャップで閉じて optimal と言うときの best_bound は暫定解の値 (`Solver::finish_root_gap` の前からの決まり) なので、その分は許す
+    tb = tol + (GAP * max(1.0, abs(z)) if st == "optimal" else 0.0)
+    ok = (b is None or b <= ho + tb) and (z is None or z >= ho - tol)
     # optimal と言ったら、値は最適値 + ギャップの中
     ok = ok and (st != "optimal" or z <= ho + tol + GAP * max(1.0, abs(z))) and st != "infeasible"
     if not ok:
