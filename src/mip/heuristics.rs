@@ -4246,7 +4246,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return false;
         }
         let cost = self.lp.costs();
-        let (_, _, y) = self.with_fixed_int_lp(x, true, cost, |s, j| (s.dom.global_lo[j], s.dom.global_up[j]), self.deadline, |_, y| y);
+        let (_, _, y) = self.with_fixed_int_lp(x, true, cost, |s, j| (s.dom.global_lo[j], s.dom.global_up[j]), self.deadline, None, |_, y| y);
         y.is_some_and(|y| self.try_incumbent(y))
     }
 

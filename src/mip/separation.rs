@@ -5699,7 +5699,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 st
             } else {
                 let t = std::time::Instant::now();
-                let st = self.lp.solve(&SolveLimits { iteration_limit: solve_lim, cutoff: cut_cutoff, deadline: lp_deadline });
+                // `ENOMOTO_MIP_LPCAPTICK` の `c` ([`super::solver::lpcaptick`]): 上限を手間で数え、秒は番人だけにする
+                let tick = cs_outer && cap.is_finite() && hard_dl.is_none() && super::solver::lpcaptick('c');
+                let st = {
+                    let _budget = tick.then(|| crate::ticks::budget_guard(cap * 1e9));
+                    let deadline = if tick { Some(self.deadline_in(10.0 * cap)) } else { lp_deadline };
+                    self.lp.solve(&SolveLimits { iteration_limit: solve_lim, cutoff: cut_cutoff, deadline })
+                };
                 pipe_sl.1 = t.elapsed().as_secs_f64();
                 st
             };

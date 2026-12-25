@@ -194,6 +194,14 @@ impl MipParams {
     }
 }
 
+/// `ENOMOTO_MIP_LPCAPTICK` (既定 `ic`、`=0`・`off` で前の形の秒の上限。analysis/rootlp_20261224 の 14 節): LP 1 回の上限を、秒でなく同じ秒の
+/// 手間 (手間 × 1e-9 秒) で数え、秒は番人 (上限の 10 倍と求解の期限の早い方) だけにする。秒で切ると、止まる反復が走りごと・台の混み具合で変わる。
+/// - `i`: 見つけた解の整数を固定した LP ([`Solver::resolve_continuous`]。thor50dday の 1T、200 秒の走)
+/// - `c`: 外側の求解の根のカットのラウンドの LP (sing326 の 1T、100 秒の走)
+pub(super) fn lpcaptick(c: char) -> bool {
+    env_def!("ENOMOTO_MIP_LPCAPTICK", "ic").is_some_and(|v| v.contains(c))
+}
+
 /// `ENOMOTO_MIP_UNB_FEAS` (2026-11-12 から既定、`=0` で以前の形): 根の緩和が非有界のとき、区別を求められていなくても実行可能性の
 /// 問題を解いて実行不能と非有界を分ける ([`Solver::resolve_unbounded_root`])
 pub(super) fn unb_feas_on() -> bool {
@@ -10759,7 +10767,7 @@ pub(crate) fn det1t_guard() -> bool {
     det1t('G') && mip_threads() == 1
 }
 
-/// 試作 `ENOMOTO_MIP_DET1T` の `R` (既定では使わない、analysis/dynparam_20261223/sweep_pre2.md の 6 節): 1 スレッドで、根のヒューリスティクスの枠
+/// `ENOMOTO_MIP_DET1T` の `R` (analysis/dynparam_20261223/sweep_pre2.md の 6 節、analysis/rootlp_20261224 の 14 節で既定化): 1 スレッドで、根のヒューリスティクスの枠
 /// (`ENOMOTO_MIP_ROOTCAP` の `h`) を、壁時計の秒でなく手間の秒で数える (枠を決める残り時間・全体の期限・1 本の上限)。壁時計だと、
 /// ns1116954 1T では台の速さだけで、解を出す Feasibility Pump が枠に入る・入らないが走りごとに変わった
 pub(super) fn det1t_rootcap() -> bool {
@@ -15119,14 +15127,24 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // (0.02、最低 1 秒) にする。uccase12 で DUAL_UB + CS_OBJ_PIVOT のとき、根の LP の直後に FJ の解 (865106) を受け取り、
         // この LP が 8.4 秒から 56 秒まで止まらず、根のカット・ヒューリスティクスが 1 つも回らなかった
         // `ENOMOTO_MIP_FJ_P3` のときも使う (FJ の解は境界を締めた問題のもので、uccase12 では同じくこの LP が長引く)
+        // `ENOMOTO_MIP_LPCAPTICK` の `i` ([`lpcaptick`]): この上限を、秒でなく同じ秒の手間
+        // (手間 × 1e-9 秒) で数え、秒は番人 (上限の 10 倍と求解の期限の早い方) だけにする。秒で切ると、止まる反復が走りごとに変わり、
+        // その後の道筋 (使った手間で決まる予算) も変わる (thor50dday の 1T、200 秒の走)。
+        // 基底がなく、LP が別のスレッドで同時に解かれる形 (手間の期限はスレッドごと) では前の形のまま
+        let mut lp_ticks = None;
         let deadline = if (env_str!("ENOMOTO_MIP_INC_LP_CAP").is_some() || super::fj_p3_on()) && self.params.frac_tl().is_finite() {
             let cap = (tunable!("ENOMOTO_T_MIP_INC_LP_TIME_FRAC", 0.02, f64) * self.params.frac_tl()).max(1.0);
-            Some(self.deadline_in(cap))
+            if lpcaptick('i') && (self.lp.has_warm_basis() || self.params.threads <= 1) {
+                lp_ticks = Some(cap * 1e9);
+                Some(self.deadline_in(10.0 * cap))
+            } else {
+                Some(self.deadline_in(cap))
+            }
         } else {
             self.deadline
         };
         let z0 = *z;
-        let (st, iters, r) = self.with_fixed_int_lp(x, false, cost, |s, j| (s.p.col_lo[j], s.p.col_up[j]), deadline, |s, y| {
+        let (st, iters, r) = self.with_fixed_int_lp(x, false, cost, |s, j| (s.p.col_lo[j], s.p.col_up[j]), deadline, lp_ticks, |s, y| {
             let zy = s.p.objective(&y);
             let better = better_obj(zy, z0, z0) && s.p.is_feasible(&y, FEASTOL);
             if better && s.params.verbose {
@@ -15166,6 +15184,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// 今の B&B の LP の上で、整数列を `x` の値 (`round` なら丸めた値) に固定し、連続列 `j` を `cont(self, j)` の範囲にして、
     /// 元の費用 (`self.p.cost`) で解く。`cost` は今の LP の費用 (`self.lp.costs()`。Feasibility Pump の距離の費用のこともある)。
+    /// `ticks` があれば、この LP だけの手間の上限にする ([`crate::ticks::budget_guard`]、着いたら `TimeLimit`)。
     /// 最適なら、整数列を固定値に置き直した点を `on_opt` に渡す (LP は解けた状態のままなので、双対値・基底を読める)。
     /// 戻る前に LP の状態と費用を戻し、解き直しの反復は LP の反復の累計に入れない (累計を基準にするヒューリスティクスの予算などを
     /// 動かさないため)。返り値は (LP の状態、解き直しの反復、`on_opt` の返り値)。
@@ -15177,6 +15196,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         cost: Vec<f64>,
         cont: impl Fn(&Self, usize) -> (f64, f64),
         deadline: Option<Instant>,
+        ticks: Option<f64>,
         on_opt: impl FnOnce(&mut Self, Vec<f64>) -> R,
     ) -> (LpStatus, u64, Option<R>) {
         let p = self.p;
@@ -15192,7 +15212,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.lp.set_col_bounds(j, lo, up);
         }
         let t_lp = lcgleaf_diag().then(Instant::now);
-        let st = self.lp.solve(&SolveLimits { deadline, ..Default::default() });
+        let st = {
+            let _budget = ticks.map(crate::ticks::budget_guard);
+            self.lp.solve(&SolveLimits { deadline, ..Default::default() })
+        };
         let iters = self.lp.total_iterations() - it0;
         if let Some(t) = t_lp {
             LCGLEAF_LP.with(|c| c.set(Some((st, iters, t.elapsed().as_secs_f64()))));
@@ -15347,7 +15370,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if unify_fix('t') {
             let x = self.lp.col_values();
             let cost = self.lp.costs();
-            let (_, _, ok) = self.with_fixed_int_lp(&x, true, cost, |s, j| s.lp.col_bounds(j), self.deadline, |s, y| s.try_incumbent(y));
+            let (_, _, ok) = self.with_fixed_int_lp(&x, true, cost, |s, j| s.lp.col_bounds(j), self.deadline, None, |s, y| s.try_incumbent(y));
             return ok.unwrap_or(false);
         }
         let saved = self.lp.save_state();
@@ -49766,12 +49789,12 @@ pub(super) fn inf_all() -> bool {
 /// `W` (2026-12-09 に既定化、利用者の承認): `w` を求解のスレッド数が 1 のときだけ効かせる ([`det1t_lin_work`])。
 /// `F` (2026-12-22 に既定化): 根のカットのループの止め方 CUTFLAT の速さの秒を 1 スレッドで手間の秒で数える ([`det1t_cutflat`])。
 /// `G` (2026-12-22 に既定化): 木の中の再スタートのガード KR の木の秒・根の秒を 1 スレッドで手間の秒で数える ([`det1t_guard`])。
-/// `R` (試作、既定では使わない): 根のヒューリスティクスの枠 (`ENOMOTO_MIP_ROOTCAP` の `h`) を 1 スレッドで手間の秒で数える ([`det1t_rootcap`])。
+/// `R` (analysis/rootlp_20261224 の 14 節で既定化): 根のヒューリスティクスの枠 (`ENOMOTO_MIP_ROOTCAP` の `h`) を 1 スレッドで手間の秒で数える ([`det1t_rootcap`])。
 /// `w` (試作、既定から外した。analysis/det1t_20261208 の 6 版目): `ENOMOTO_MIP_LINLEARN` の門と溜めの判定の時間 (`us[0..3]`) を、壁時計のマイクロ秒でなく
 /// 手間の時計 ([`crate::ticks::work_clock`]) で数える ([`super::linlearn::LinClock`])。これがないと graph20-20-1rand が 1 スレッドで分かれた。
 /// 今の形では節の解析の手間がほぼ 0 に数えられ、LINLEARN の線形の解析がほぼ止まる (misc07 4T で 1514 → 1 回、H7if の知らせ)
 pub(super) fn det1t(c: char) -> bool {
-    env_def!("ENOMOTO_MIP_DET1T", "onilkWPFG").is_some_and(|v| v.contains(c))
+    env_def!("ENOMOTO_MIP_DET1T", "onilkWPFGR").is_some_and(|v| v.contains(c))
 }
 
 /// 試作 (`ENOMOTO_MIP_LCGBANK` の `H`・`K`・`3`、analysis/lcgbank1t_20261210。HEAD5 の依頼・利用者の案): ノード単位で、閉じたノードの重み 0.5^深さ を
