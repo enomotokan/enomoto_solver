@@ -13174,6 +13174,13 @@ impl AliveSum {
     }
 }
 
+/// 試作 `ENOMOTO_MIP_ENUMCONF=1` (既定では使わない。analysis/ex9pre_20261225、HEAD5 の依頼): 行の列挙の伝播で、境界を動かした所で行の矛盾を
+/// すぐ見つけ、締まりえない行を待ち行列に積まない ([`domain::Domain::early_conf`])。今は矛盾した行が待ち行列から出るまで気づかず、その間も連鎖の伝播を続けている。
+/// 得られる関係は伝播が手間の上限で切れない限り同じだが、手間の数えが減るので、上限で止まる問題では道筋が変わる
+fn enumconf() -> bool {
+    env_str!("ENOMOTO_MIP_ENUMCONF").is_some_and(|v| v != "0" && v != "off")
+}
+
 /// [`enumerate_rows`] の葉の表の鍵: 列 `k` と上限か (`2 k + 上限`)
 #[inline]
 fn enum_key(k: usize, upper: bool) -> u64 {
@@ -13381,6 +13388,8 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
     }
     let mut out: Vec<(usize, bool, f64)> = Vec::new();
     let (mut done, mut nsol) = (0usize, 0usize);
+    // `dom` は呼び手が捨てる写しなので、印は戻さない
+    dom.early_conf = enumconf();
     // ログで、PRBEXT の延長で基準の上限を越えたことを出したか (1 回だけ出す)
     let mut enum_ext_logged = false;
     // `ENOMOTO_MIP_PRBEXT2` の `g`: この呼び出しで見つけた同値の列のまとまり (素集合。使うときだけ作る)
