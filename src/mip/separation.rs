@@ -79,9 +79,38 @@ pub(super) fn cutflat(c: char) -> bool {
 ///   値は今の停滞の決まりと同じ (相対 1e-4、停滞の上限 10 で進みのないラウンドは 2 と数える = 5 ラウンド)。最後の止めは、求解の始めからの手間
 ///   (上限と同じ時計) が制限時間の `ENOMOTO_T_MIP_CUTPROG_HALF` (0.5) 倍に着いたとき (根と木に半分ずつ)
 /// - `2`: 第 2 段階 (HiGHS の点で選ぶ追加のラウンド) では延ばさない (今の上限のまま。`p2` のように重ねる)
-/// 実時間が同じ割合を越えたら止める守りがある (手間と実時間の比が大きい問題のため。働くと道筋が台の速さで変わるので `wall guard` とログに出す)
+/// - `n`: `p` の直し (analysis/boundgap_20261224/design_cutprog.md)。伸びの割合・ラウンドの数を使わず、最後に LP の値が上がった時までのループの手間と
+///   同じだけ、上がらない手間が続いたら止める ([`cutprog_n`])。`p` は伸びを |目的値| と比べるので、定数項の大きい問題 (uccase9) で伸びを見落とした。
+///   手間の半分はループの始めから数え (`p` は求解の始めから数え、snp-02-004-104 で 1 ラウンドも延びなかった)、実時間の守りは次のラウンドを見込んで
+///   制限時間の (1 − 根のカットの割合) に置く
+/// `p` では実時間が同じ割合を越えたら止める守りがある (手間と実時間の比が大きい問題のため。働くと道筋が台の速さで変わるので `wall guard` とログに出す)
 pub(super) fn cutprog(c: char) -> bool {
     env_str!("ENOMOTO_MIP_CUTPROG").is_some_and(|v| v != "0" && v != "off" && (v.contains(c) || (c == 'p' && v == "1")))
+}
+
+/// `ENOMOTO_MIP_CUTPROG` の `n`: 根のカットのループを止める理由を返す (空なら続ける)。`hist`・`t` はラウンドごとの LP の値 (最小化の向き) と時計 (先頭はループの始め)、
+/// `half` は手間の上限 (秒)、`wall` は求解の始めからの実時間、`loop_wall` はループの始めからの実時間、`tl` は制限時間
+fn cutprog_n(hist: &[f64], t: &[f64], now: f64, half: f64, wall: f64, loop_wall: f64, tl: f64) -> &'static str {
+    let t0 = t[0];
+    let (mut best, mut last) = (hist[0], t0);
+    for (&z, &tz) in hist.iter().zip(t).skip(1) {
+        // 数値の揺れ (LP の許容) より大きい上がりだけ数える。初めの値が有限でなければ、初めの有限の値から数える
+        if z.is_finite() && (!best.is_finite() || z - best > 1e-9 * z.abs().max(1.0)) {
+            (best, last) = (z, tz);
+        }
+    }
+    let keep = tunable!("ENOMOTO_T_MIP_CUT_TIME_FRAC", 0.1, f64);
+    // 次のラウンドの実時間は、直前のラウンドの手間で見込む (手間 → 実時間はこのループの比)
+    let next = (now - t[t.len().saturating_sub(2)]).max(0.0) * loop_wall / (now - t0).max(1e-6);
+    if now - last >= last - t0 {
+        "prog_even"
+    } else if now - t0 > half {
+        "prog_half"
+    } else if wall + next > (1.0 - keep) * tl {
+        "prog_wall"
+    } else {
+        ""
+    }
 }
 
 thread_local! {
@@ -3545,7 +3574,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let cut_hard = cs_outer && self.snap.is_none() && super::solver::cuthard();
         // 試作 `ENOMOTO_MIP_CUTPROG` ([`cutprog`]): 最初の根だけ (再スタートの後の根は今の上限のまま)。ループの続き・木からの呼び直し
         // (`cut_cont`、手間の上限と窓で別に止まる) では働かせない
-        let cp_on = cs_outer && self.snap.is_none() && self.params.restarts == 0 && self.sep.cut_cont.is_none() && self.params.frac_tl().is_finite() && cutprog('p');
+        let cp_on = cs_outer && self.snap.is_none() && self.params.restarts == 0 && self.sep.cut_cont.is_none() && self.params.frac_tl().is_finite() && (cutprog('p') || cutprog('n'));
         let cp_half = tunable!("ENOMOTO_T_MIP_CUTPROG_HALF", 0.5, f64) * self.params.frac_tl();
         let flat_stop = if cs_outer { tunable!("ENOMOTO_T_MIP_CUT_FLAT_STOP", 0usize, usize) } else { 0 };
         let flat_eps = tunable!("ENOMOTO_T_MIP_CUT_FLAT_EPS", 1e-9, f64);
@@ -4355,6 +4384,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             };
             // 試作 `ENOMOTO_MIP_CUTPROG` ([`cutprog`]): 上限を越えても、直近のラウンドで伸びていれば上限で止めない
             let cp_stop: Option<&'static str> = (cp_on && now - cap_base > time_cap).then(|| {
+                if cutprog('n') {
+                    return cutprog_n(&ext_hist, &ext_t, now, cp_half, self.start.elapsed().as_secs_f64(), t_loop_wall.elapsed().as_secs_f64(), self.params.frac_tl());
+                }
                 let k = ext_hist.len();
                 let eps = tunable!("ENOMOTO_T_MIP_CUTPROG_EPS", 1e-4, f64);
                 let from = k.saturating_sub(tunable!("ENOMOTO_T_MIP_CUTPROG_WIN", 5usize, usize)).max(1);
@@ -4380,6 +4412,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         "" => "continue",
                         "prog_flat" => "cap (no recent progress)",
                         "prog_phase2" => "cap (phase 2)",
+                        "prog_even" => "cap (as much work without a rise as before the last rise)",
                         "prog_half" => "cap (half of the time limit)",
                         _ => "cap (wall guard)",
                     }
@@ -6775,7 +6808,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             prev_obj = obj;
             obj_hist.push(obj);
             ext_hist.push(obj);
-            ext_t.push(super::cap_clock());
+            ext_t.push(cap_clock_sep()); // 先頭の値・`now` と同じ時計
             // 効いていないカットを外す (論理変数が基底にあり、行が緩んでいるもの)。`ENOMOTO_T_MIP_CUT_REMOVE_EVERY` ラウンドごと
             // `ENOMOTO_T_MIP_ROOT_CUT_AGE` > 0: HiGHS と同じく、効いていないラウンドが続いたカットだけを外す
             // (HiGHS の mip_lp_age_limit = 10)
@@ -14541,4 +14574,31 @@ fn base_term_keep(a: f64, k: usize, n: usize, vars: &super::cuts::CutVars, thr: 
     }
     let m = vars.lo[k].abs().max(vars.up[k].abs());
     !(a.abs() * m <= thr)
+}
+
+#[cfg(test)]
+mod cutprog_tests {
+    use super::cutprog_n;
+
+    /// 目的関数の定数項を足しても止める所が変わらず、上がらない手間が続いたとき・手間の半分・実時間の守りで止まる
+    #[test]
+    fn stops_after_as_much_work_without_a_rise() {
+        let t = [100.0, 110.0, 120.0, 130.0, 135.0];
+        for shift in [0.0, -3.79e6] {
+            let z = |a: [f64; 5]| a.map(|v| v + shift);
+            // 最後の上がりは 20 秒の所: 40 秒まで続ける
+            let h = z([0.0, 5.0, 6.0, 6.0, 6.0]);
+            assert_eq!(cutprog_n(&h, &t, 135.0, 150.0, 60.0, 35.0, 300.0), "");
+            assert_eq!(cutprog_n(&h, &t, 140.0, 150.0, 60.0, 40.0, 300.0), "prog_even");
+            // 上がり続けていれば手間の半分まで
+            let h = z([0.0, 5.0, 6.0, 7.0, 8.0]);
+            assert_eq!(cutprog_n(&h, &t, 135.0, 150.0, 60.0, 35.0, 300.0), "");
+            assert_eq!(cutprog_n(&h, &t, 135.0, 30.0, 60.0, 35.0, 300.0), "prog_half");
+            // 次のラウンド (手間 5 秒、実時間は手間の 2 倍で 10 秒) で制限の 9 割を越えるなら止める
+            assert_eq!(cutprog_n(&h, &t, 135.0, 150.0, 259.0, 70.0, 300.0), "");
+            assert_eq!(cutprog_n(&h, &t, 135.0, 150.0, 261.0, 70.0, 300.0), "prog_wall");
+        }
+        // 一度も上がらなければ続けない
+        assert_eq!(cutprog_n(&[1.0, 1.0], &[100.0, 110.0], 110.0, 150.0, 60.0, 10.0, 300.0), "prog_even");
+    }
 }
