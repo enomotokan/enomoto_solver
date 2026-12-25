@@ -55,6 +55,11 @@ fn appears_in(real_rows: &[Vec<(usize, f64)>], j: usize) -> bool {
     real_rows.iter().any(|row| row.iter().any(|&(k, v)| k == j && v != 0.0))
 }
 
+/// 消去の対象になる自由変数があるか (なければ呼び出し側は入力をそのまま使い、写しを作らない)。
+pub fn any_free(n: usize, lb: &[f64], ub: &[f64]) -> bool {
+    (0..n).any(|j| lb[j] == f64::NEG_INFINITY && ub[j] == f64::INFINITY && !crate::presolve::is_int_col(j))
+}
+
 /// 自由変数の消去を行う (モジュール doc の手順 1, 2)。
 ///
 /// - `n`: 構造変数の数。`lb`/`ub` が両方無限の変数が自由変数。

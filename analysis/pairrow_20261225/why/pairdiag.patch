@@ -1,0 +1,121 @@
+diff --git a/src/mip/pairrow.rs b/src/mip/pairrow.rs
+index bbff5884e0..db6e8dcdef 100644
+--- a/src/mip/pairrow.rs
++++ b/src/mip/pairrow.rs
+@@ -17,6 +17,72 @@ pub(crate) fn has(c: char) -> bool {
+     env_def!("ENOMOTO_MIP_PAIRROW", "1").is_some_and(|v| v.contains(c) || v.contains('1'))
+ }
+ 
++/// 診断の文字 (既定の `1` は当たらない、analysis/pairrow_20261225 7 節)。衝突の組をどこで使うかを分ける:
++/// `p` (`ecp`): 前処理と伝播だけ。木のソルバーの衝突グラフ (カットの分離など) からは外す。
++/// `x` (`ex`): 木のソルバーの衝突グラフだけ。前処理では足さない
++/// `l` (`ecl`): プロービングの前でなく後 ([`late`]) に足す (プロービングの組の本数の上限の中身を変えない)。`eclp` は、その組を前処理・伝播だけで使う
++pub(crate) fn diag_use(c: char) -> bool {
++    env_def!("ENOMOTO_MIP_PAIRROW", "1").is_some_and(|v| v.contains(c))
++}
++
++/// 診断 `p`・`x` の、木のソルバーの衝突グラフに使う組。どちらでもなければ `None`
++pub(crate) fn solver_edges(p: &MipProblem) -> Option<Vec<(u32, u32)>> {
++    let (hide, only) = (diag_use('p'), diag_use('x'));
++    if !hide && !only {
++        return None;
++    }
++    let ivs: Vec<Vec<Iv>> = groups(p).iter().map(|g| intervals(p, g)).filter(|v| !v.is_empty()).collect();
++    let mut e = p.conflict_edges.clone();
++    let n0 = e.len();
++    {
++        // 数え上げ: 今の問題で行の引き算から出る組のうち、前処理の組にあるもの・行のグラフから見えるもの・どちらにもないもの
++        let g0 = |ex: &[(u32, u32)]| super::clique::CliqueGraph::build_with(p.n, &p.rows, &p.row_lo, &p.row_up, &(0..p.n).map(|j| p.is_int[j] && p.col_lo[j] >= 0.0 && p.col_up[j] <= 1.0).collect::<Vec<_>>(), &p.col_lo, &p.col_up, ex);
++        let empty = super::clique::CliqueGraph::build_with(p.n, &[], &[], &[], &vec![false; p.n], &p.col_lo, &p.col_up, &[]);
++        let all = new_edges(&ivs, &empty, usize::MAX).0;
++        let have: crate::fixhash::HashSet<(u32, u32)> = e.iter().map(|&(a, b)| (a.min(b), a.max(b))).collect();
++        let g = g0(&[]);
++        let (mut c, mut r, mut n) = (0usize, 0usize, 0usize);
++        for t in &all {
++            let (x, y) = (have.contains(t), g.adjacent_rows(t.0, t.1));
++            c += usize::from(x);
++            r += usize::from(y);
++            n += usize::from(!x && !y);
++        }
++        let pr = have.iter().filter(|t| g.adjacent_rows(t.0, t.1)).count();
++        eprintln!("MIP: PAIRROW diag: pairs from the subtracted rows {}: in the presolve pairs {c}, in the row graph {r}, in neither {n}; presolve pairs {} of which in the row graph {pr}", all.len(), have.len());
++    }
++    if only {
++        e.extend(new_edges(&ivs, &clique_graph(p), usize::MAX).0);
++    } else {
++        // 行だけから見える組は行の側でグラフに入るので、ここで外しても残る
++        let empty = super::clique::CliqueGraph::build_with(p.n, &[], &[], &[], &vec![false; p.n], &p.col_lo, &p.col_up, &[]);
++        let own: crate::fixhash::HashSet<(u32, u32)> = if diag_use('l') { LATE.lock().unwrap().clone() } else { new_edges(&ivs, &empty, usize::MAX).0 }.into_iter().collect();
++        e.retain(|&(a, b)| !own.contains(&(a.min(b), a.max(b))));
++    }
++    eprintln!("MIP: PAIRROW diag: solver clique graph pairs {n0} -> {}", e.len());
++    Some(e)
++}
++
++/// 診断 `l` で最後に足した組 (`eclp` が木のソルバーの衝突グラフから外す)
++static LATE: std::sync::Mutex<Vec<(u32, u32)>> = std::sync::Mutex::new(Vec::new());
++
++/// 診断 `l`: プロービングの組が出そろった後で、まだ表にない衝突の組だけを足す
++pub(crate) fn late(p: &mut MipProblem, verbose: bool) {
++    if !diag_use('l') {
++        return;
++    }
++    let ivs: Vec<Vec<Iv>> = groups(p).iter().map(|g| intervals(p, g)).filter(|v| !v.is_empty()).collect();
++    let (e, _, _) = new_edges(&ivs, &clique_graph(p), p.nnz);
++    if e.is_empty() {
++        return;
++    }
++    if verbose {
++        eprintln!("MIP: PAIRROW diag: {} conflict pairs added after the probing", e.len());
++    }
++    p.conflict_edges.extend(e.iter().copied());
++    *LATE.lock().unwrap() = e;
++}
++
+ thread_local! {
+     /// 同値を足した後のかけ直しの中か (2 項の等式が消えずに残っても、かけ直しを繰り返さない)
+     static NESTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+@@ -281,7 +347,7 @@ pub(crate) fn run(p: &mut MipProblem, verbose: bool) -> Out {
+         *p = MipProblem::from_rows(p.col_lo.clone(), p.col_up.clone(), p.cost.clone(), p.offset, p.sense_sign, p.is_int.clone(), std::mem::take(&mut p.rows), std::mem::take(&mut p.row_lo), std::mem::take(&mut p.row_up));
+         p.conflict_edges = ce;
+         p.implied_bounds = ib;
+-    } else if has('c') {
++    } else if has('c') && !diag_use('l') {
+         let (e, _, _) = new_edges(&ivs, &clique_graph(p), p.nnz);
+         nc = e.len();
+         p.conflict_edges.extend(e);
+diff --git a/src/mip/prelcg.rs b/src/mip/prelcg.rs
+index 85c1d03608..3e8a8868d6 100644
+--- a/src/mip/prelcg.rs
++++ b/src/mip/prelcg.rs
+@@ -2791,6 +2791,7 @@ pub(crate) fn probe_replace(prob: &mut MipProblem, verbose: bool) -> (Option<boo
+     }
+     prob.conflict_edges = edges;
+     prob.implied_bounds = implied;
++    super::pairrow::late(prob, verbose);
+     if fixed == 0 && tightened == 0 {
+         if half > 0 {
+             prob.col_lo = lo;
+diff --git a/src/mip/separation.rs b/src/mip/separation.rs
+index 55d5a915f9..eb532301ea 100644
+--- a/src/mip/separation.rs
++++ b/src/mip/separation.rs
+@@ -2024,14 +2024,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         } else {
+             Vec::new()
+         };
+-        if self.smat.clique_graph.is_none() && learned.is_empty() {
++        // 診断 `ENOMOTO_MIP_PAIRROW` の `p`・`x`: 組をカットの側で使うかを分ける (前処理の最後の表は使わない)
++        let pairs = if self.smat.clique_graph.is_none() && learned.is_empty() && !self.params.submip { super::pairrow::solver_edges(p) } else { None };
++        if self.smat.clique_graph.is_none() && learned.is_empty() && pairs.is_none() {
+             if let Some(g) = p.pre.as_ref().and_then(|s| s.clique.clone()) {
+                 self.smat.clique_graph = Some(g);
+             }
+         }
+         if self.smat.clique_graph.is_none() {
+             let binary: Vec<bool> = (0..p.n).map(|j| p.is_int[j] && self.dom.global_lo[j] >= 0.0 && self.dom.global_up[j] <= 1.0).collect();
+-            let g = super::clique::CliqueGraph::build_with(p.n, &p.rows, &p.row_lo, &p.row_up, &binary, &self.dom.global_lo, &self.dom.global_up, if learned.is_empty() { &p.conflict_edges } else { &learned });
++            let g = super::clique::CliqueGraph::build_with(p.n, &p.rows, &p.row_lo, &p.row_up, &binary, &self.dom.global_lo, &self.dom.global_up, if let Some(e) = &pairs { e } else if learned.is_empty() { &p.conflict_edges } else { &learned });
+             if !learned.is_empty() && self.params.verbose {
+                 // 学んだ節のうち、グラフに無かった辺 (列が大域で固定・0-1 でないものは build_with が飛ばす)
+                 let newe = self.learned2.iter().filter(|&&(a, b)| a / 2 != b / 2 && !p.conflict_edges.contains(&(a, b)) && !g0_adjacent(p, &self.dom, a, b)).count();

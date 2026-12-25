@@ -2764,17 +2764,26 @@ pub(crate) fn probe_replace(prob: &mut MipProblem, verbose: bool) -> (Option<boo
     eq.sort_unstable();
     eq.dedup();
     // 片側の含意: 今までの含意と LCG の含意を合わせ、(j, v, k, 上限か) ごとに強い方。前提の列・相手の列が固定のもの、相手の今の境界より弱いものは除く
-    let mut best: crate::fixhash::HashMap<(u32, bool, u32, bool), f64> = crate::fixhash::HashMap::default();
-    for &(j, v, k, upper, val) in prob.implied_bounds.iter().chain(out.implied.iter()) {
-        let (ju, ku) = (j as usize, k as usize);
-        if !free(ju) || !free(ku) || (upper && val >= up[ku] - tol(up[ku])) || (!upper && val <= lo[ku] + tol(lo[ku])) {
-            continue;
-        }
-        let e = best.entry((j, v, k, upper)).or_insert(val);
-        *e = if upper { e.min(val) } else { e.max(val) };
-    }
-    let mut implied: Vec<(u32, bool, u32, bool, f64)> = best.into_iter().map(|((j, v, k, u), val)| (j, v, k, u, val)).collect();
+    // 並べ替えて隣どうしで畳む (ハッシュ表を作らない: neos-5114902-kasavu の含意 377 万本で 250 MB あった)。安定な並べ替えなので畳む順は入力の順のまま
+    let mut implied: Vec<(u32, bool, u32, bool, f64)> = prob
+        .implied_bounds
+        .iter()
+        .chain(out.implied.iter())
+        .filter(|&&(j, _, k, upper, val)| {
+            let (ju, ku) = (j as usize, k as usize);
+            free(ju) && free(ku) && !(upper && val >= up[ku] - tol(up[ku])) && !(!upper && val <= lo[ku] + tol(lo[ku]))
+        })
+        .copied()
+        .collect();
     implied.sort_by(|a, b| (a.0, a.1, a.2, a.3).cmp(&(b.0, b.1, b.2, b.3)));
+    implied.dedup_by(|x, e| {
+        let same = (x.0, x.1, x.2, x.3) == (e.0, e.1, e.2, e.3);
+        if same {
+            e.4 = if e.3 { e.4.min(x.4) } else { e.4.max(x.4) };
+        }
+        same
+    });
+    implied.shrink_to_fit();
     if verbose {
         eprintln!(
             "MIP: PRELCG P: probing by the LCG engine: {} of {} binaries probed ({} passes{}), {fixed} fixed, {tightened} bounds tightened, {} pairs, {} equivalences, {} implied bounds ({:.2}s, ticks {:.3e})",

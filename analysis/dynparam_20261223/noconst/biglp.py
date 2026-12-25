@@ -13,6 +13,7 @@ m=rd(bh,Path(sys.argv[1]))[0]; t=time.perf_counter(); o=m.solve(lp_solver=sys.ar
 # (印は `0,…` で渡す: 2026-12-25 の既定化の後は、0 がないと 7 個がいつも入る)。b1 は抜く前の 9 個
 B1 = ["ft", "nit", "topk", "pf1", "flip", "xb", "short", "g5", "bgmin"]
 NC = {"def": "0", "b1": ",".join(B1), "nx": ",".join(x for x in B1 if x != "xb"), "nxs": ",".join(x for x in B1 if x not in ("xb", "short"))}
+NC["b2r"] = NC["nxs"] + ",crow1,kfrac,kmax"  # 既定の 7 個 (nxs) に b2 の 3 個を足した形
 def mps(p):
     k = W / f".kennington_cache/mps/{p}.mps"
     return str(k if k.exists() else W / f".mittelmann_cache/mps/{p}.mps")
