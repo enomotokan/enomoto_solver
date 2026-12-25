@@ -57,14 +57,14 @@ pub(crate) fn end(secs: f64, limit: f64, status: &dyn std::fmt::Debug) {
     let marks = STATE.lock().ok().and_then(|mut g| g.take()).map(|(_, v)| v).unwrap_or_default();
     let g = GUARD.swap(0, std::sync::atomic::Ordering::Relaxed);
     if g > 0 {
-        eprintln!("MIP: LATEGUARD: the time limit guards fired {g} times ({secs:.2}s of {limit:.2}s)");
+        diag_log!("MIP: LATEGUARD: the time limit guards fired {g} times ({secs:.2}s of {limit:.2}s)");
     }
     let thr = tunable!("ENOMOTO_T_MIP_OVERRUN_WARN", 2.0, f64);
     if !(limit.is_finite() && secs > limit + thr) {
         return;
     }
     let s: Vec<String> = marks.iter().map(|(w, t)| format!("{w} {t:.2}")).collect();
-    eprintln!("MIP: WARNING: OVERRUN {:?} returned {:.2}s after the time limit ({secs:.2}s of {limit:.2}s); marks [{}]", status, secs - limit, s.join(", "));
+    diag_log!("MIP: WARNING: OVERRUN {:?} returned {:.2}s after the time limit ({secs:.2}s of {limit:.2}s); marks [{}]", status, secs - limit, s.join(", "));
 }
 
 /// 前処理の段の終わりの印: この求解の前処理の期限 ([`super::presolve_secs_left`]) を過ぎてから終わった段だけ印を置く

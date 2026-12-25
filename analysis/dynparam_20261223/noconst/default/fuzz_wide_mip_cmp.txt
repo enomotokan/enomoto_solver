@@ -1,0 +1,17 @@
+lp_fuzz_wide.py 500 0 mip の bad を既定と前の形 (NOCONST=0) で比べる (標準出力のうち台本の行だけ)
+== t1 印 def
+seed 76 ours not_solved -216713.70021326712 checked None highs [-216855.5851138147]
+seed 121 ours optimal -326615.2485773961 checked None highs [-326614.1143072988, -326614.1143072986]
+bad 2 of 500 (HiGHS の確かめた点なし 1、当方の方が良い 1)
+== t1 印 0
+seed 76 ours not_solved -216713.70021326712 checked None highs [-216855.5851138147]
+seed 121 ours optimal -326615.2485773961 checked None highs [-326614.1143072988, -326614.1143072986]
+bad 2 of 500 (HiGHS の確かめた点なし 1、当方の方が良い 1)
+== t4 印 def
+seed 76 ours optimal -216879.72916346096 checked None highs [-216855.5851138147]
+seed 121 ours optimal -326615.24857481784 checked None highs [-326614.1143072988, -326614.1143072986]
+bad 2 of 500 (HiGHS の確かめた点なし 1、当方の方が良い 3)
+== t4 印 0
+seed 76 ours optimal -216874.09530111367 checked None highs [-216855.5851138147]
+seed 121 ours optimal -326615.24857481784 checked None highs [-326614.1143072988, -326614.1143072986]
+bad 2 of 500 (HiGHS の確かめた点なし 1、当方の方が良い 2)
