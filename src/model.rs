@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 
 use crate::mip::solve_mip;
 
-use crate::types::{ConstraintRow, LinearExpr, LpOptions, Objective, RootSolver, RowSense, Sense, VarType, VariableData, MipSettings};
+use crate::types::{Coeffs, ConstraintRow, LinearExpr, LpOptions, Objective, RootSolver, RowSense, Sense, VarType, VariableData, MipSettings};
 
 /// モデルの蓄積状態: 登録済みの全変数、(1 つだけの) 目的関数、全制約。
 /// `add_variable` / `set_objective` / `add_constraint` で追加・更新され、
@@ -30,7 +30,7 @@ pub struct PyModel {
 }
 
 /// FFI 境界から渡された `(変数番号, 係数)` の列 (Python の `Function.coeffs.items()`) を
-/// `LinearExpr` (`BTreeMap` 形) に変換する。同じ番号の係数は合算し
+/// `LinearExpr` (番号の昇順の [`Coeffs`]) に変換する。同じ番号の係数は合算し
 /// (`x + x` と `2*x` が同じになる)、登録済み変数の範囲外の番号は `ValueError` にする。
 fn to_linear_expr(coeffs: Vec<(usize, f64)>, constant: f64, n_vars: usize) -> PyResult<LinearExpr> {
     let mut map: BTreeMap<usize, f64> = BTreeMap::new();
@@ -42,7 +42,7 @@ fn to_linear_expr(coeffs: Vec<(usize, f64)>, constant: f64, n_vars: usize) -> Py
         }
         *map.entry(j).or_insert(0.0) += v;
     }
-    Ok(LinearExpr { coeffs: map, constant })
+    Ok(LinearExpr { coeffs: map.into_iter().collect(), constant })
 }
 
 #[pymethods]
@@ -167,13 +167,17 @@ impl PyModel {
                 continue;
             }
             if hi.is_finite() {
+                if !lo.is_finite() {
+                    cons.push(ConstraintRow { expr, sense: RowSense::Le, rhs: hi });
+                    continue;
+                }
                 cons.push(ConstraintRow { expr: expr.clone(), sense: RowSense::Le, rhs: hi });
             }
             if lo.is_finite() {
                 cons.push(ConstraintRow { expr, sense: RowSense::Ge, rhs: lo });
             }
         }
-        let coeffs: BTreeMap<usize, f64> = d.cost.iter().enumerate().filter(|(_, &c)| c != 0.0).map(|(j, &c)| (j, c)).collect();
+        let coeffs: Coeffs = d.cost.iter().enumerate().filter(|(_, &c)| c != 0.0).map(|(j, &c)| (j, c)).collect();
         let sense = if d.maximize { Sense::Maximize } else { Sense::Minimize };
         self.variables = vars;
         self.constraints = cons;

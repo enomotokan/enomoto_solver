@@ -96,16 +96,21 @@ struct Fj {
     obj_sign: f64,
 }
 
+/// [`FjMat`] の 1 要素 (列または FJ の行の番号, 係数)。12 バイト (`(u32, f64)` は詰め物で 16 バイト)
+#[derive(Clone, Copy)]
+#[repr(C, packed(4))]
+struct Ent(u32, f64);
+
 /// FJ の行列: 問題の行を不等式の行 (等式・範囲の行は 2 本) に分けた形。境界・種・出発点に依らないので、同じ問題を探すスレッドの間で
 /// 1 つを共有できる ([`FjShare`])。前はスレッドごと・呼び出しごとに、行 1 本・列 1 本ずつの `Vec` で持っていた
 /// (uc720-7-4-4-8 の 4T で 1 スレッド約 0.9 GB、analysis/memtree_20261224/README.md)
 pub(crate) struct FjMat {
     /// 問題の行 i の非零の係数は `ent[ebeg[i]..ebeg[i + 1]]` (2 本に分けた行も係数は 1 組)。目的の行 (`OBJTARGET`) は最後に続く
     ebeg: Vec<u32>,
-    ent: Vec<(u32, f64)>,
+    ent: Vec<Ent>,
     /// 列 j の (FJ の行, 係数) は `cent[cbeg[j]..cbeg[j + 1]]` (FJ の行の番号の順)
     cbeg: Vec<usize>,
-    cent: Vec<(u32, f64)>,
+    cent: Vec<Ent>,
     /// 問題の行 i の FJ の行は `rcon[i]..rcon[i + 1]` (0〜2 本)
     rcon: Vec<u32>,
     /// FJ の行 → 問題の行 (目的の行は `u32::MAX`)
@@ -114,12 +119,12 @@ pub(crate) struct FjMat {
 
 impl FjMat {
     #[inline]
-    fn col(&self, j: usize) -> &[(u32, f64)] {
+    fn col(&self, j: usize) -> &[Ent] {
         &self.cent[self.cbeg[j]..self.cbeg[j + 1]]
     }
 
     #[inline]
-    fn row(&self, c: &Cons) -> &[(u32, f64)] {
+    fn row(&self, c: &Cons) -> &[Ent] {
         &self.ent[c.beg as usize..c.beg as usize + c.len as usize]
     }
 
@@ -133,7 +138,7 @@ impl FjMat {
     fn build(p: &super::problem::MipProblem, obj: &[(u32, f64)], halt: &dyn Fn() -> bool) -> Option<FjMat> {
         let z: usize = p.rows.iter().map(|r| r.len()).sum::<usize>() + obj.len();
         let mut ebeg: Vec<u32> = Vec::with_capacity(p.m + 2);
-        let mut ent: Vec<(u32, f64)> = Vec::with_capacity(z);
+        let mut ent: Vec<Ent> = Vec::with_capacity(z);
         let mut rcon: Vec<u32> = Vec::with_capacity(p.m + 1);
         let mut cbeg = vec![0usize; p.n + 1];
         ebeg.push(0);
@@ -144,7 +149,7 @@ impl FjMat {
                 return None;
             }
             let b = ent.len();
-            ent.extend(p.rows[i].iter().filter(|&&(_, a)| a != 0.0).map(|&(j, a)| (j as u32, a)));
+            ent.extend(p.rows[i].iter().filter(|&&(_, a)| a != 0.0).map(|&(j, a)| Ent(j as u32, a)));
             let sides = u32::from(p.row_lo[i].is_finite()) + u32::from(p.row_up[i].is_finite());
             if ent.len() == b {
                 if (p.row_lo[i].is_finite() && !(1e-9 >= p.row_lo[i])) || (p.row_up[i].is_finite() && !(0.0 <= p.row_up[i] + 1e-9)) {
@@ -153,7 +158,7 @@ impl FjMat {
             } else if sides == 0 {
                 ent.truncate(b);
             } else {
-                for &(j, _) in &ent[b..] {
+                for &Ent(j, _) in &ent[b..] {
                     cbeg[j as usize + 1] += sides as usize;
                 }
                 nc += sides;
@@ -168,7 +173,7 @@ impl FjMat {
             }
         }
         if !obj.is_empty() {
-            ent.extend_from_slice(obj);
+            ent.extend(obj.iter().map(|&(j, a)| Ent(j, a)));
             for &(j, _) in obj {
                 cbeg[j as usize + 1] += 1;
             }
@@ -179,12 +184,12 @@ impl FjMat {
             cbeg[j + 1] += cbeg[j];
         }
         let mut pos = cbeg.clone();
-        let mut cent = vec![(0u32, 0.0f64); cbeg[p.n]];
+        let mut cent = vec![Ent(0, 0.0); cbeg[p.n]];
         for (ci, &r) in cons_row.iter().enumerate() {
             let i = if r == u32::MAX { p.m } else { r as usize };
-            for &(j, a) in &ent[ebeg[i] as usize..ebeg[i + 1] as usize] {
+            for &Ent(j, a) in &ent[ebeg[i] as usize..ebeg[i + 1] as usize] {
                 let q = &mut pos[j as usize];
-                cent[*q] = (ci as u32, a);
+                cent[*q] = Ent(ci as u32, a);
                 *q += 1;
             }
         }
@@ -237,7 +242,7 @@ impl Fj {
         self.objective = (0..self.x.len()).map(|j| self.obj[j] * self.x[j]).sum();
         self.violated.clear();
         for (ci, c) in self.cons.iter_mut().enumerate() {
-            c.lhs = m.row(c).iter().map(|&(j, a)| a * self.x[j as usize]).sum();
+            c.lhs = m.row(c).iter().map(|&Ent(j, a)| a * self.x[j as usize]).sum();
             if c.score(c.lhs) < -self.viol_tol {
                 c.viol_idx = self.violated.len() as i32;
                 self.violated.push(ci as u32);
@@ -254,7 +259,7 @@ impl Fj {
         let (lower, upper) = (self.lb[v], self.ub[v]);
         let mut cur_value = lower;
         let mut slope = 0.0;
-        for &(ci, a) in m.col(v) {
+        for &Ent(ci, a) in m.col(v) {
             let c = &self.cons[ci as usize];
             let (blo, bup) = match c.sense {
                 Sense::Lte => (f64::NEG_INFINITY, c.rhs),
@@ -334,7 +339,7 @@ impl Fj {
         let mv = self.moves[v].value;
         let d = mv - self.x[v];
         let mut s = self.obj_sign * self.obj_weight * self.obj_scale * self.obj[v] * d;
-        for &(ci, a) in m.col(v) {
+        for &Ent(ci, a) in m.col(v) {
             let c = &self.cons[ci as usize];
             s += c.weight * (c.score(c.lhs + a * d) - c.score(c.lhs));
         }
@@ -366,7 +371,7 @@ impl Fj {
                 }
                 let c = self.cons[ci];
                 dt += c.len as u64;
-                for &(j, a) in m.row(&c) {
+                for &Ent(j, a) in m.row(&c) {
                     let j = j as usize;
                     let cand = c.lhs + a * (self.moves[j].value - self.x[j]);
                     self.moves[j].score += inc * (c.score(cand) - c.score(c.lhs));
@@ -415,7 +420,7 @@ impl Fj {
             // ほかの列の動きで古くなる (turia の目的の列 z は、最初の 0 のまま min-max の行を満たす値へ跳ばない)。違反の行から選ぶときに、
             // その行の列の跳び先と点数を今の点で計算し直す (手間は行の列の列の長さの和)
             if self.fresh {
-                for &(j, _) in m.row(&self.cons[ci]) {
+                for &Ent(j, _) in m.row(&self.cons[ci]) {
                     self.reset_moves(m, j as usize);
                 }
             }
@@ -425,7 +430,7 @@ impl Fj {
                 return row[k].0 as usize;
             }
             let mut best = (f64::NEG_INFINITY, usize::MAX);
-            for &(j, _) in row {
+            for &Ent(j, _) in row {
                 let s = self.moves[j as usize].score;
                 if s > best.0 || (self.age_tie && s == best.0 && self.last[j as usize] < self.last[best.1]) {
                     best = (s, j as usize);
@@ -461,7 +466,7 @@ impl Fj {
             self.last[v] = self.nmoves;
         }
         self.objective += self.obj[v] * delta;
-        for &(ci, a) in m.col(v) {
+        for &Ent(ci, a) in m.col(v) {
             let ci = ci as usize;
             let old_lhs = self.cons[ci].lhs;
             let new_lhs = old_lhs + a * delta;
@@ -485,7 +490,7 @@ impl Fj {
             self.effort += c.len as u64;
             // `ENOMOTO_MIP_EFFFIX` の `j`: 行の重みと、行の今と前の左辺の点数は、行の中で変わらないので 1 度だけ計る (式は同じでビットで同じ値)
             let (w0, so, sn) = if self.jfast { (c.weight, c.score(old_lhs), c.score(new_lhs)) } else { (0.0, 0.0, 0.0) };
-            for &(j, b) in m.row(&c) {
+            for &Ent(j, b) in m.row(&c) {
                 let j = j as usize;
                 if j == v {
                     continue;
@@ -512,11 +517,12 @@ impl Fj {
 
 /// 行の重みの単位: 試作 `ENOMOTO_MIP_LSBOOST` の `w` (NuPBO の制約の重みの正規化、analysis/pbls_20261202 の 6・7 節) なら 1 / 係数の絶対値の平均、ほかは 1。
 /// 重みに掛けるので、行の違反を係数の平均で割って数えるのと同じ (違反かどうかの判定は変えない)
-fn row_wscale(row: &[(u32, f64)]) -> f64 {
-    if !super::lsboost('w') || row.is_empty() {
+fn row_wscale(row: impl ExactSizeIterator<Item = f64>) -> f64 {
+    let len = row.len();
+    if !super::lsboost('w') || len == 0 {
         return 1.0;
     }
-    let mean = row.iter().map(|e| e.1.abs()).sum::<f64>() / row.len() as f64;
+    let mean = row.map(|a| a.abs()).sum::<f64>() / len as f64;
     if mean > 0.0 && mean.is_finite() { 1.0 / mean } else { 1.0 }
 }
 
@@ -592,7 +598,7 @@ fn fj_build(p: &super::problem::MipProblem, lo: &[f64], up: &[f64], start: Optio
             continue;
         }
         let (beg, len) = (mat.ebeg[i], mat.ebeg[i + 1] - mat.ebeg[i]);
-        let ws = row_wscale(&mat.ent[beg as usize..mat.ebeg[i + 1] as usize]);
+        let ws = row_wscale(mat.ent[beg as usize..mat.ebeg[i + 1] as usize].iter().map(|e| e.1));
         for (sense, rhs) in [(Sense::Gte, p.row_lo[i]), (Sense::Lte, p.row_up[i])] {
             if rhs.is_finite() {
                 cons.push(Cons { sense, beg, len, rhs, weight: ws, lhs: 0.0, viol_idx: -1, wscale: ws });
@@ -603,7 +609,7 @@ fn fj_build(p: &super::problem::MipProblem, lo: &[f64], up: &[f64], start: Optio
     if let Some((row, t)) = &obj_row {
         // 連鎖の手 (`ENOMOTO_MIP_FJ_CHAIN`) では問題の行でないので選ばない (`cons_row` が `u32::MAX`)
         obj_ci = Some(cons.len() as u32);
-        let ws = row_wscale(row);
+        let ws = row_wscale(row.iter().map(|e| e.1));
         cons.push(Cons { sense: Sense::Lte, beg: mat.ebeg[p.m], len: row.len() as u32, rhs: *t, weight: ws, lhs: 0.0, viol_idx: -1, wscale: ws });
     }
     let nnz = mat.cent.len() as u64;
@@ -924,7 +930,7 @@ pub(super) fn fj2_search_shared(p: &super::problem::MipProblem, lo: &[f64], up: 
                         fj_restarts += 1;
                         let mut x = x.clone();
                         for &ci in viol {
-                            let cs: Vec<usize> = mat.row(&s.cons[ci as usize]).iter().map(|&(j, _)| j as usize).filter(|&j| s.is_int[j] && s.lb[j].is_finite() && s.ub[j].is_finite() && s.lb[j] < s.ub[j]).collect();
+                            let cs: Vec<usize> = mat.row(&s.cons[ci as usize]).iter().map(|&Ent(j, _)| j as usize).filter(|&j| s.is_int[j] && s.lb[j].is_finite() && s.ub[j].is_finite() && s.lb[j] < s.ub[j]).collect();
                             if cs.is_empty() {
                                 continue;
                             }
@@ -1018,7 +1024,7 @@ pub(super) fn fj2_search_shared(p: &super::problem::MipProblem, lo: &[f64], up: 
         let mut kinds: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
         for &ci in &s.violated {
             let c = &s.cons[ci as usize];
-            let nc = mat.row(c).iter().filter(|&&(j, _)| !s.is_int[j as usize]).count();
+            let nc = mat.row(c).iter().filter(|&&Ent(j, _)| !s.is_int[j as usize]).count();
             let k = format!("{} len {} cont {} rhs {:.4}", if c.sense == Sense::Lte { "<=" } else { ">=" }, c.len, nc, c.rhs);
             *kinds.entry(k).or_insert(0) += 1;
         }
@@ -1161,7 +1167,7 @@ impl FjEngine {
             self.s.cons[ci].weight += inc;
             let c = self.s.cons[ci];
             self.s.effort += c.len as u64;
-            for &(j, a) in self.mat.row(&c) {
+            for &Ent(j, a) in self.mat.row(&c) {
                 let j = j as usize;
                 let cand = c.lhs + a * (self.s.moves[j].value - self.s.x[j]);
                 self.s.moves[j].score += inc * (c.score(cand) - c.score(c.lhs));
