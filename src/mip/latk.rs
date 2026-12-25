@@ -387,12 +387,11 @@ fn ext_gcd(a: i64, b: i64) -> (i64, i64, i64) {
     if r0 < 0 { (-r0, -s0, -t0) } else { (r0, s0, t0) }
 }
 
-fn build_lat(mk: &Mk) -> Option<Lat> {
+fn build_lat(mk: &Mk, deadline: std::time::Instant) -> Option<Lat> {
     let ni = mk.int_cols.len();
     let m = mk.a.len();
     let ai: Vec<Vec<i128>> = mk.a.iter().map(|r| r.iter().map(|&v| v as i128).collect()).collect();
     let rank = rank_i128(ai.clone())?;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs_f64(tunable!("ENOMOTO_T_MIP_HNFPRE_LAT_SECS", 2.0, f64));
     let mut found = None;
     for &nw in &[10_000i128, 1_000_000, 100_000_000] {
         let mut b: Vec<Vec<i128>> = (0..ni)
@@ -798,14 +797,20 @@ fn compositions(sl: &[Slack], k: i64, f: &mut dyn FnMut(&[i64]) -> bool) -> bool
 
 /// 層の本体。最適 (または実行不能) を証明できれば結果を返す。手間切れ・型に合わない・確かめに落ちたら `None`。
 pub(crate) fn solve(p: &MipProblem, time_limit: f64, verbose: bool) -> Option<MipResult> {
-    let t0 = std::time::Instant::now();
-    let mk = detect(p)?;
-    // 層の行は verbose か `ENOMOTO_MIP_LOG` のときだけ出す (既定で入るので、普段は黙る)。`ENOMOTO_MIP_HNFPRE_QUIET` で消える
-    let quiet = !verbose && (env_str!("ENOMOTO_MIP_LOG").is_none() || env_str!("ENOMOTO_MIP_HNFPRE_QUIET").is_some());
     let frac = tunable!("ENOMOTO_T_MIP_HNFPRE_LAT_K_FRAC", 0.5, f64);
     // 時間の上限がない (無限・とても大きい) ときは `ENOMOTO_T_MIP_HNFPRE_LAT_K_NOTL_SECS` 秒 (既定 600) を上限の代わりにする
     let tl = if time_limit.is_finite() && time_limit < 1e6 { time_limit } else { tunable!("ENOMOTO_T_MIP_HNFPRE_LAT_K_NOTL_SECS", 600.0, f64) };
     let cap = (frac * tl * 1e9).max(0.0) as u64;
+    solve_within(p, cap, tl, tunable!("ENOMOTO_T_MIP_HNFPRE_LAT_SECS", 2.0, f64), verbose)
+}
+
+/// [`solve`] の本体。`cap` は手間 (演算数) の上限、`tl` は全体の、`lat_tl` は格子の準備の、実時間の期限 (秒)。
+/// 期限を長く取れば、諦めるかどうかは手間だけで決まり、台の混み具合で変わらない (テスト用)
+fn solve_within(p: &MipProblem, cap: u64, tl: f64, lat_tl: f64, verbose: bool) -> Option<MipResult> {
+    let t0 = std::time::Instant::now();
+    let mk = detect(p)?;
+    // 層の行は verbose か `ENOMOTO_MIP_LOG` のときだけ出す (既定で入るので、普段は黙る)。`ENOMOTO_MIP_HNFPRE_QUIET` で消える
+    let quiet = !verbose && (env_str!("ENOMOTO_MIP_LOG").is_none() || env_str!("ENOMOTO_MIP_HNFPRE_QUIET").is_some());
     // 格子を作る手間 (LLL のおよその演算数 n_I² (n_I + m) の数十倍) と記憶 (同じ量の i128) が手間の上限に収まらなければ作らない
     let (ni, m) = (mk.int_cols.len() as f64, mk.a.len() as f64);
     if ni * ni * (ni + m) * 50.0 > cap as f64 {
@@ -814,7 +819,7 @@ pub(crate) fn solve(p: &MipProblem, time_limit: f64, verbose: bool) -> Option<Mi
         }
         return None;
     }
-    let lat = match build_lat(&mk) {
+    let lat = match build_lat(&mk, std::time::Instant::now() + std::time::Duration::from_secs_f64(lat_tl)) {
         Some(l) => l,
         None => {
             if !quiet {
@@ -1000,7 +1005,9 @@ mod tests {
 
     #[test]
     fn small_markshare_matches_brute_force() {
-        // 手間の上限は小さく (0.2 秒分)。諦めた (None) のは数えるだけ、答えを出したものは総当たりと一致すること
+        // 手間の上限は小さく (0.2 秒分の演算数)。実時間の期限は届かない長さ (1 日) にして、諦めるかどうかを手間だけで決める
+        // (期限が 0.4 秒だったときは、混んだ台で解き切る数が足りずに落ちた)。諦めた (None) のは数えるだけ、答えを出したものは
+        // 総当たりと一致すること
         let mut done = 0;
         let mut total = 0;
         for seed in 0..60u64 {
@@ -1009,7 +1016,7 @@ mod tests {
                 let p = gen(m, n, seed, two);
                 let want = brute(m, n, &p, two);
                 total += 1;
-                let Some(r) = solve(&p, 0.4, false) else { continue };
+                let Some(r) = solve_within(&p, 200_000_000, 86400.0, 86400.0, false) else { continue };
                 done += 1;
                 if want.is_finite() {
                     assert!(matches!(r.status, MipStatus::Optimal), "seed {seed} two {two}");
@@ -1020,6 +1027,7 @@ mod tests {
                 }
             }
         }
+        eprintln!("finished {done} of {total}");
         assert!(done * 10 >= total * 7, "finished {done} of {total}");
     }
 
