@@ -56,7 +56,7 @@ while ran < N:
         for b in 'op':
             if not os.path.exists(f'{d}/x.{b}f.map'): continue
             c = f'{d}/{b}'; os.mkdir(c)
-            one(f'{d}/x.{b}f.mps', 20, 1, {**ND, **({} if OWN else {'ENOMOTO_MIP_DEBUG_NO_OWN_CUTOFF': '1'}), 'ENOMOTO_DISABLE_PARALLELCOLS': '1', 'ENOMOTO_MIP_FOLD': '0', 'ENOMOTO_MIP_DEBUG_DUMP_CUT_LP': c})
+            one(f'{d}/x.{b}f.mps', 20, 1, {**ND, **({} if OWN else {'ENOMOTO_MIP_DEBUG_NO_OWN_CUTOFF': '1', 'ENOMOTO_MIP_COMPSPLIT': '0', 'ENOMOTO_MIP_RESTART_DROP_FIXED': '0'}), 'ENOMOTO_DISABLE_PARALLELCOLS': '1', 'ENOMOTO_MIP_FOLD': '0', 'ENOMOTO_MIP_DEBUG_DUMP_CUT_LP': c})
             l = sorted(glob.glob(c + '/*Optimal.mps'), key=os.path.getmtime)
             if not l: continue
             r = subprocess.run([sys.executable, '-B', A + '/pullback.py', f'{d}/x.{b}.mps', f'{d}/x.{b}f.mps', f'{d}/x.{b}f.map', l[-1], c + '/out.mps'], capture_output=True, text=True)
