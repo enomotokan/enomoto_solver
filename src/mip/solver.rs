@@ -30273,7 +30273,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.nl.own = false;
         self.nl.expl = None;
         self.nl.expl_open = false;
-        self.nl.c0 = self.lit_conflicts.lcg_stats[0];
+        // 試作 `LCGBANK_DBL` の `d`: 最後の LCG の回で作った節だけで数える (親から受け継いだ数は前の回の節の分なので使わない)
+        let new_only = self.lit_conflicts.lcg_new_only;
+        self.nl.k = if new_only { 0 } else { k };
+        self.nl.c0 = if new_only { self.lit_conflicts.lcg_new[0] } else { self.lit_conflicts.lcg_stats[0] };
         self.nl.tl.clear();
         self.nl.mk = None;
         self.lit_conflicts.lcg_tlog.clear();
@@ -30376,7 +30379,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         self.lit_conflicts.lcg_tlog_on = false;
         self.nl.tl = std::mem::take(&mut self.lit_conflicts.lcg_tlog);
-        self.nl.conf = self.lit_conflicts.lcg_stats[0] > self.nl.c0;
+        let new_only = self.lit_conflicts.lcg_new_only;
+        self.nl.conf = if new_only { self.lit_conflicts.lcg_new[0] } else { self.lit_conflicts.lcg_stats[0] } > self.nl.c0;
         // `H`・`K`: 締めがあれば数える。`3` は LP の後に決める
         self.nl.c = u16::from(!matches!(node_lcg_mode(), Some('3' | '4' | '5' | '6')) && !self.nl.tl.is_empty());
     }
@@ -31090,6 +31094,42 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let b = self.lcgb.as_ref().unwrap();
         // `e`: 効率の比 (事前は `q` なら q、なければ 1/2)
         let share = if eff { b.eff_share(prior) } else { share };
+        // 試作 `ENOMOTO_MIP_LCGBANK_DBL` の `b` ([`super::hybrid::lcgbank_dbl`]): 最後の回で足した分の成果だけで取り分を決める
+        let mut db_wait = false;
+        let share = match b.db {
+            Some((a, used, hit)) if eff && super::hybrid::lcgbank_dbl('b') => {
+                let tree_secs = now - b.win_t;
+                if a <= 0.0 && !hit && tree_secs < used {
+                    db_wait = true;
+                    share
+                } else {
+                    let closed = node.map_or(0.0, |nd| self.lcg_closed_weight(nd));
+                    let dp = (b.e_weff - (w_open - closed)).max(0.0);
+                    let bw = b.e_bwin.min(dp);
+                    let s = if a + bw > 0.0 {
+                        let el = (a + bw) / used.max(f64::MIN_POSITIVE);
+                        let et = (b.e_pt + dp - bw) / (b.e_tt + tree_secs).max(f64::MIN_POSITIVE);
+                        el / (el + et)
+                    } else if hit || b.e_pl + b.e_pt + dp <= 0.0 {
+                        share
+                    } else {
+                        0.0
+                    };
+                    if self.params.verbose && !b.db_said {
+                        let c = [self.lit_conflicts.lcg_stats[0] + self.lit_conflicts.lcg_stats[1], self.lit_conflicts.lcg_new[0] + self.lit_conflicts.lcg_new[1]];
+                        eprintln!(
+                            "MIP: LCGBANK dbl: last run {used:.3}s a {a:.3e} hit {hit}, tree {tree_secs:.3}s dp {dp:.3e} b {bw:.3e}; clause uses all {} new {}; share {share:.4} -> {s:.4} ({now:.2}s)",
+                            c[0] - b.db_cnt[0],
+                            c[1] - b.db_cnt[1]
+                        );
+                        self.lcgb.as_mut().unwrap().db_said = true;
+                    }
+                    s
+                }
+            }
+            _ => share,
+        };
+        let b = self.lcgb.as_ref().unwrap();
         // `d` (試作、analysis/lcgbank1t_20261210。LCGTHREAD の e の試し直しと同じ仕組み): 取り分が 0 か 1 に張り付いた (成果 0 の腕が
         // 締め出された) とき、締め出した時刻 (根の後からの秒) を覚え、そこからの経過がその時刻を越えるか暫定解が変わったら (待ちは倍々に伸びる)、
         // 締め出された腕を 1 区切り試し直す。LCG なら最初の 1 回 (自然な単位) と同じ秒だけ回し、木なら前の LCG の 1 回と同じ秒だけ LCG を止める
@@ -31172,7 +31212,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if retry_t && now - b.win_t < b.last_used {
             return false;
         }
+        if db_wait && force_l.is_none() {
+            return false;
+        }
         let left = if let Some(u) = force_l { u } else if retry_l { now - b.win_t } else { share * el - b.spent };
+        // 試作 `LCGBANK_DBL` の `a`: 1 回の長さは、それまでに LCG が使った秒まで
+        let left = if force_l.is_none() && b.spent > 0.0 && super::hybrid::lcgbank_dbl('a') { left.min(b.spent) } else { left };
         if left <= 0.0 || (!retry_l && force_l.is_none() && left < b.last_used) {
             return false;
         }
@@ -31199,6 +31244,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
         };
         // 木の窓 (前の LCG の 1 回の後から今まで) の当たり: 暫定解か下界が良くなったか、大域的な境界が締まった
         let sig0 = self.global_sig();
+        // 試作 `LCGBANK_DBL`: この回から後に足した節を「最後の回の節」とみる
+        if super::hybrid::lcgbank_dbl('*') {
+            self.lit_conflicts.lcg_epoch = self.lit_conflicts.seq();
+            if super::hybrid::lcgbank_dbl('d') {
+                self.lit_conflicts.lcg_new_only = true;
+                self.dom.mk_reset();
+            }
+        }
+        let b = self.lcgb.as_ref().unwrap();
         // `ENOMOTO_MIP_LCGBANK_FIX` の `c`: 開いたノードの重みが減った (証明が進んだ) のも当たり
         // 試作 `ENOMOTO_MIP_PRELCG`: 窓の間に LCG の節 (前処理から持ち越した節を含む) が木の中で矛盾・締め付けに使われていれば、大域の境界の
         // 変わり (sig) は木の当たりに数えない (LCG の節の成果を木の手柄にすると w = LCG の当たり率 / 木の当たり率が下がり、LCG に時間が
@@ -31317,6 +31371,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 b.e_qt = [b.e_qt[0] + pt * pt, b.e_qt[1] + pt * tree_secs, b.e_qt[2] + tree_secs * tree_secs];
                 b.e_a += a;
                 b.e_b += bpart;
+                if super::hybrid::lcgbank_dbl('*') {
+                    b.db = Some((a + lcgp_g, used, hit));
+                    b.db_cnt = [self.lit_conflicts.lcg_stats[0] + self.lit_conflicts.lcg_stats[1], self.lit_conflicts.lcg_new[0] + self.lit_conflicts.lcg_new[1]];
+                    b.db_said = false;
+                }
                 b.e_tl += used;
                 b.e_tt += tree_secs;
                 b.e_n += 1.0;
