@@ -4,7 +4,7 @@
   (a) 両方 600 秒以内に解けた: 秒は変わらない。
   (b) 片方だけ解けた: 解けなかった側が 600〜T 秒のどこで解けるかは測っていないので、2 つの端で数える。
       下の端 = 600 秒のまま (T までに解けない、秒は T に延びる)、上の端 = 600 秒を過ぎてすぐ解ける (秒 600)。解けた数も 2 つの端。
-  (c) 両方時間切れ: res_tl1800_Ei45.jsonl の標本 (600 秒で両方時間切れの問題から HEAD5 が無作為に選んだもの) の比と解けた割合を、(c) の問題数に引き伸ばす。
+  (c) 両方時間切れ: res_tl1800_*.jsonl (Ei45・GGo5) の標本 (600 秒で両方時間切れの問題から HEAD5 が無作為に選んだもの) の比と解けた割合を、(c) の問題数に引き伸ばす。
 - 比は def / highs の (秒 + 10) の相乗平均 (時間切れは T 秒)。区間は (a)(b) の問題と (c) の標本をそれぞれ引き直す bootstrap の 95%。"""
 import collections, glob, json, math, random
 from pathlib import Path
@@ -43,7 +43,7 @@ for p in done:
     (A if sd and shh else B if sd or shh else C).append((p, d, h))
 # (c) の標本 (1800 秒)
 S = {}
-for l in (D / "res_tl1800_Ei45.jsonl").read_text().splitlines() if (D / "res_tl1800_Ei45.jsonl").exists() else []:
+for l in [l for g in sorted(glob.glob(str(D / "res_tl1800_*.jsonl"))) for l in Path(g).read_text().splitlines() if l.strip()]:  # Ei45 (1〜10 問目) と GGo5 (11〜16 問目)
     r = json.loads(l); S.setdefault(r["problem"], {})[r["cfg"]] = r
 S = {p: g for p, g in S.items() if "def_t4" in g and "highs_t4" in g}
 print(f"600 秒の標本 {len(done)} 問 (4T): 両方解けた {len(A)}、片方だけ {len(B)}、両方時間切れ {len(C)}。1800 秒の標本 {len(S)} 問: {sorted(S)}")
