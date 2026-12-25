@@ -35,6 +35,7 @@ pub(crate) mod rowsym;
 pub(crate) mod clrsym;
 // 試作 `ENOMOTO_MIP_ROWFOLD` (行だけの色分けで畳んで対称な形の解を作る、analysis/rowfold_20261211)
 pub(crate) mod rowfold;
+mod sumfold;
 pub(crate) mod structype;
 pub(crate) mod carry;
 pub(crate) mod rcrow;
@@ -1462,6 +1463,11 @@ fn solve_mip_inner(
     // analysis/hang_20261117/README.md)。`ENOMOTO_MIP_NO_ENTRY_DEADLINE` で引かない (直す前と同じ、切り分け用)
     let entry_off = env_str!("ENOMOTO_MIP_NO_ENTRY_DEADLINE").is_none();
     let left = |tl: f64| if entry_off && tl.is_finite() { (tl - t_entry.elapsed().as_secs_f64()).max(0.0) } else { tl };
+    // 診断 `ENOMOTO_MIP_SUMFOLD_DUMP` ([`sumfold`]): 「和だけ整数」で畳んだ問題を書き出して、解かずに終わる
+    if let Some(f) = env_str!("ENOMOTO_MIP_SUMFOLD_DUMP") {
+        sumfold::dump(pr, f);
+        std::process::exit(0);
+    }
     let mut r = match fold::solve_folded_any(pr, left(params.time_limit), params.verbose, &dispatch, &dispatch_np) {
         Some(r) => r,
         None => dispatch(pr, left(params.time_limit)),
