@@ -35271,6 +35271,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 swaps: Vec::new(),
                 local: false,
                 static_pp: o.static_pp,
+                hidden: o.hidden.clone(),
             };
             let ok = super::symmetry::orbitopal_fixing(&sub, &self.dom.lo, &self.dom.up).is_some_and(|f| f.iter().any(|&(k, w)| k == j && w == v));
             if ok {
@@ -35397,6 +35398,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             }
                         }
                     }
+                    // 再スタートの前処理が併合した列 (動く列との和になった列) での分枝も、1 行の値だけの分枝でないので同じ扱い
+                    let merged: Vec<usize> = o.merged_cols(|j| inside.contains(&j) || set.contains(&j)).collect();
+                    set.extend(merged);
                     set
                 })
                 .collect();
@@ -35476,6 +35480,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 return true;
             }
             self.orbitope_fixings += fixes.len() as u64;
+            self.dbg_orbitope_fixes(&subs, &fixes, changes, it);
             for (j, l, u, idx) in fixes {
                 match idx {
                     Some(i) => self.dom.set_cut_tag(i),
@@ -35497,6 +35502,27 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         true
+    }
+
+    /// 診断 (`ENOMOTO_MIP_DEBUG_SOL`): 定義域がデバッグ解を含むのに、オービトープの固定がそれを外すとき、オービトープの行の並び (行の先頭の列)・
+    /// 列の並び (1 行目)・デバッグ解の列ごとの最初の 1 の行を表示する (1 スレッドで 3 回まで)
+    fn dbg_orbitope_fixes(&self, subs: &[super::symmetry::Orbitope], fixes: &[(usize, f64, f64, Option<usize>)], changes: &[BoundChange], it: usize) {
+        if !self.dbg_on || self.params.submip || !self.dbg_contains() {
+            return;
+        }
+        thread_local!(static N: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
+        DEBUG_SOL.with(|d| {
+            let Some(x) = d.borrow().clone() else { return };
+            let Some(&(j, l, u, _)) = fixes.iter().find(|f| x[f.0] < f.1 - 1e-6 || x[f.0] > f.2 + 1e-6) else { return };
+            if N.with(|n| n.replace(n.get() + 1)) >= 3 {
+                return;
+            }
+            eprintln!("MIP_DEBUG_SOL: orbitope fixing x{j} in [{l}, {u}] (iteration {it}) cuts off the debug solution (node {} thread {}, restarts {}, {} branches in the path)", self.nodes, self.pool_tid, self.params.restarts, changes.len());
+            for o in subs.iter().filter(|o| o.vars.iter().flatten().any(|&k| k == j)) {
+                let first: Vec<Option<usize>> = (0..o.vars[0].len()).map(|c| (0..o.vars.len()).find(|&i| x[o.vars[i][c]] > 0.5)).collect();
+                eprintln!("MIP_DEBUG_SOL:   orbitope {}x{} static_pp {} packing {}; rows (first column) {:?}; columns (first row) {:?}; first 1 of the debug solution by column {:?}", o.vars.len(), o.vars[0].len(), o.static_pp, o.packing, o.vars.iter().map(|l| l[0]).collect::<Vec<_>>(), o.vars[0], first);
+            }
+        });
     }
 
     /// `ENOMOTO_MIP_SB_OF` (試作、既定では使わない): 強分岐の下の子 (0-1 列 `j` を 0 にする側) で、本当の子の

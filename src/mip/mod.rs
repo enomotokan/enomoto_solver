@@ -5319,6 +5319,20 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         (None, Some(cuts)) => RESTART_CUTS.with(|s| *s.borrow_mut() = Some(cuts)),
         _ => {}
     }
+    // `ENOMOTO_MIP_ORBHIDE` (既定で使う。`=0` で前の形): 再スタートの前処理が代入・併合などで消した列を、持ち越したオービトープに記す
+    // ([`symmetry::hide_eliminated`])。消した列の境界は仮の値で、そのまま読むと正しい解を切る (analysis/packalns_20261225 の bp59)
+    if params.restarts > 0 && (!params.submip || subb::sub_tables()) && env_def!("ENOMOTO_MIP_ORBHIDE", "1").is_some() {
+        if let (Some(Presolved::Reduced { prob, scaling, postsolve }), Some(orbs)) = (&presolved, ORBITOPES.with(|t| t.borrow().clone())) {
+            if prob.n == p.n {
+                if let Some((o, hit)) = symmetry::hide_eliminated(&orbs, p, postsolve, &scaling.d) {
+                    if params.verbose {
+                        eprintln!("MIP: symmetry: ORBHIDE: {hit} columns of the orbitopes eliminated by the presolve after the restart");
+                    }
+                    ORBITOPES.with(|t| *t.borrow_mut() = Some(std::rc::Rc::new(o)));
+                }
+            }
+        }
+    }
     // 試作 `ENOMOTO_MIP_LCG1` の `k`: 再スタートで持ち越すリテラルの衝突を前処理の後の列へ写す。前処理は列の番号を保ち、尺度 d を掛ける
     // (x = d x') ので、前処理の後も自由な列の文字は値を d で割る (d <= 0、整数列で d != 1 なら捨てる)。前処理の前から固定されていた列の
     // 文字は固定の値で判定し、前処理で新たに固定・消去された列 (別の列で置き換えられたものを含む) の文字を持つ衝突は捨てる。
@@ -7765,7 +7779,7 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
                 if c.iter().any(|&j| moved[j]) {
                     keep.push(c);
                 } else if prob.is_int[c[0]] {
-                    twin_orbs.push(symmetry::Orbitope { vars: vec![c.clone()], packing: false, row_packing: vec![false], swaps: Vec::new(), local: true, static_pp: false });
+                    twin_orbs.push(symmetry::Orbitope { vars: vec![c.clone()], packing: false, row_packing: vec![false], swaps: Vec::new(), local: true, static_pp: false, hidden: Default::default() });
                 }
             } else if !c.iter().any(|&j| moved[j]) && mergeable(&c) {
                 merge.push(c);
