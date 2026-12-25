@@ -1,0 +1,188 @@
+diff --git a/src/simplex.rs b/src/simplex.rs
+index cc34c746ff..d9317d5003 100644
+--- a/src/simplex.rs
++++ b/src/simplex.rs
+@@ -233,6 +233,53 @@ impl DropWatch {
+     }
+ }
+ 
++/// 試作 `ENOMOTO_SIMPLEX_TINY_SKIP` の数え (`TINY_SKIP fired:` の行): [`s` が発動した求解, 候補を外した反復, 外した反復のある求解]。
++pub(crate) static TINY_SKIP_DIAG: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
++
++fn tiny_skip_note(k: usize, v: u64) {
++    TINY_SKIP_DIAG[k].fetch_add(v, std::sync::atomic::Ordering::Relaxed);
++}
++
++/// 試作 `ENOMOTO_SIMPLEX_TINY_SKIP` の `s` の見張り: 軸を捨てた所で見て、目的値の最良も実行不能の行の数の最小も更新しないまま、最後の更新からの手間
++/// ([`crate::ticks`]、決定的) が、求解の始めから最後の更新までの手間を上回ったら発動する ([`DropWatch`] から原因の条件を除いた形)。
++struct StallWatch {
++    /// 見張っているか (発動したら偽)
++    on: bool,
++    fired: bool,
++    start: f64,
++    /// 最後に進んだ所の手間の時計
++    last: Option<f64>,
++    best_obj: (f64, f64),
++    best_inf: usize,
++}
++
++impl StallWatch {
++    fn new(on: bool) -> Self {
++        StallWatch { on, fired: false, start: if on { crate::ticks::total_quiet() } else { 0.0 }, last: None, best_obj: (0.0, 0.0), best_inf: usize::MAX }
++    }
++
++    /// 軸を捨てて再同期した後に呼ぶ。引数は [`DropWatch::discard`] と同じ。
++    fn discard(&mut self, obj: (f64, f64), inf: usize) {
++        if !self.on {
++            return;
++        }
++        let now = crate::ticks::total_quiet();
++        let better = |a: f64, b: f64| a > b + TOL * b.abs().max(1.0);
++        let up = self.last.is_none() || better(obj.0, self.best_obj.0) || (!better(self.best_obj.0, obj.0) && better(obj.1, self.best_obj.1));
++        if up {
++            self.best_obj = obj;
++        }
++        if up || inf < self.best_inf {
++            self.best_inf = self.best_inf.min(inf);
++            self.last = Some(now);
++        } else if self.last.is_some_and(|t| now - t > t - self.start) {
++            self.on = false;
++            self.fired = true;
++            tiny_skip_note(0, 1);
++        }
++    }
++}
++
+ /// 照合落ちの原因が、PRICE で飛ばした行 (`|rho_i| <= TOL`) か: 入る列の軸の値を飛ばさずに計算し直すと、FTRAN の値との照合に通るか
+ /// (列の非零の数だけの手間)。
+ fn price_drop_caused(std: &StdForm, lu: &sparse_lu::FtLu, q: usize, rho: &[f64], ftran: f64) -> bool {
+diff --git a/src/simplex/slope_intercept_dual.rs b/src/simplex/slope_intercept_dual.rs
+index 1be339b641..3c4ede02ea 100644
+--- a/src/simplex/slope_intercept_dual.rs
++++ b/src/simplex/slope_intercept_dual.rs
+@@ -1137,6 +1137,10 @@ pub(crate) fn rangechk_summary() {
+     eprintln!("PRICEDROP: pivot check failures {} (polish {}), dual solves with a failure {}, small rho rows kept {}, row max checks {}", p[0], p[1], p[2], p[3], p[4]);
+     let f: Vec<u64> = super::DROP_WATCH_DIAG.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
+     eprintln!("PRICEDROP fired: main {} polish {}; failures caused by dropped rows {} (polish {})", f[0], f[1], f[2], f[3]);
++    let t: Vec<u64> = super::TINY_SKIP_DIAG.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
++    if env_str!("ENOMOTO_SIMPLEX_TINY_SKIP").is_some() {
++        eprintln!("TINY_SKIP fired: stalled solves {}, iterations with a skipped candidate {}, solves with one {}", t[0], t[1], t[2]);
++    }
+     let b = super::mip_lp::back::stats();
+     eprintln!("BASIS_BACK fired: singular warm bases {} (kept basis 0: {}, 1: {}, slack basis {})", b[0], b[1], b[2], b[3]);
+     if super::dse_lazy_mode() > 0 {
+@@ -5167,6 +5171,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
+     let mut drop_watch = super::DropWatch::new(false);
+     // 試し分解がピボットを特異として却下したら、この求解の残りは安全モードにする(下の
+     // `pivot_makes_singular` 参照)。
++    let safe_start = safe_pivot;
+     let mut safe_pivot = safe_pivot;
+     xprof("outside");
+     struct ImplDone;
+@@ -5440,6 +5445,8 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
+     let mut price_drop = super::PriceDrop::new();
+     // 診断: この求解で軸の照合に落ちたことがあるか
+     let mut any_discard = false;
++    // 試作 `ENOMOTO_SIMPLEX_TINY_SKIP` の `s`: 進まない間の見張り
++    let mut tiny_watch = super::StallWatch::new(env_str!("ENOMOTO_SIMPLEX_TINY_SKIP").is_some_and(|v| v.contains('s') || (v.contains('r') && !safe_pivot)));
+     let price_nonbasic_only = env_str!("ENOMOTO_PRICE_NONBASIC_ONLY").map_or(true, |v| v != "0");
+     // PRICE 専用の `A` の行優先コピー ([`PriceMat`])。分枝限定法の LP が行列の識別子を渡していれば
+     // ([`set_price_key`])、前回の求解の終わりの行列を受け取り、価格付けする列の集合が変わった列だけ入れ替える
+@@ -5908,6 +5915,13 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
+     let tiny_skip_on = env_str!("ENOMOTO_SIMPLEX_TINY_SKIP").is_some_and(|v| v != "0");
+     // `e`: |alpha_j| の境目を決め打ちの `TINY_ALPHA` でなく、行の逸脱と丸め誤差から決める (主ループの chuzc1 の説明)
+     let tiny_skip_e = env_str!("ENOMOTO_SIMPLEX_TINY_SKIP").is_some_and(|v| v.contains('e'));
++    // `d`: この求解で軸を照合で破棄した後だけ働かせる。`s`: 破棄した上で、進まない間が進んだ分より長く続いた後だけ ([`super::StallWatch`])
++    let tiny_skip_d = env_str!("ENOMOTO_SIMPLEX_TINY_SKIP").is_some_and(|v| v.contains('d'));
++    let tiny_skip_s = env_str!("ENOMOTO_SIMPLEX_TINY_SKIP").is_some_and(|v| v.contains('s'));
++    // `r`: `s` と同じ合図で求解をやめ、出発の基底からの解き直し (安全モード) でだけ始めから働かせる
++    let tiny_skip_r = env_str!("ENOMOTO_SIMPLEX_TINY_SKIP").is_some_and(|v| v.contains('r'));
++    let tiny_skip_on = tiny_skip_on && (!tiny_skip_r || safe_start);
++    let mut tiny_used = false;
+     let tiny_alpha = tunable!("ENOMOTO_T_SIMPLEX_TINY_ALPHA", 1e-7, f64);
+     let tiny_td = tunable!("ENOMOTO_T_SIMPLEX_TINY_TD", 1e-7, f64);
+     // 試作 `ENOMOTO_SIMPLEX_HARRIS2` (既定では使わない): 前向きの Harris (パス 2)
+@@ -7090,7 +7104,8 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
+             // `ENOMOTO_SIMPLEX_TINY_SKIP=e`: 境目を「その軸の歩み `逸脱 / |alpha_j|` の丸め誤差 (`eps` 倍) が行の許容誤差を超える」`|alpha_j|` にし、
+             // 歩みの後の符号の誤りの許し `Td` をほかの Harris の比の判定と同じ `HARRIS_RATIO_TOL` にする (この試作だけの決め打ちの値はない。
+             // 仕上げの双対の許容誤差 `TOL` では狭く、小さい軸を採って時間切れになる LP が残る。analysis/tickscan_20261224 の 7 節)
+-            if tiny_skip_on && k > 1 {
++            // `d`・`s` を足すと、始めは切で、`d` は軸を破棄した後、`s` は破棄した上で足踏みが続いた後からだけ使う
++            if tiny_skip_on && k > 1 && (!tiny_skip_d || any_discard) && (!tiny_skip_s || tiny_watch.fired) {
+                 let (tiny_alpha, tiny_td) = if tiny_skip_e { (w_r.base.abs() * f64::EPSILON / row_infeas_tol(), HARRIS_RATIO_TOL) } else { (tiny_alpha, tiny_td) };
+                 let mut stop_ratio = f64::INFINITY;
+                 for c in &cand_scratch[..k] {
+@@ -7108,8 +7123,14 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
+                             w += 1;
+                         }
+                     }
+-                    if pivlog_on && w < k {
+-                        pivlog_tiny_skip(k - w);
++                    if w < k {
++                        super::tiny_skip_note(1, 1);
++                        if !std::mem::replace(&mut tiny_used, true) {
++                            super::tiny_skip_note(2, 1);
++                        }
++                        if pivlog_on {
++                            pivlog_tiny_skip(k - w);
++                        }
+                     }
+                     k = w;
+                 }
+@@ -8290,7 +8311,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
+                     dse_age0 = u64::MAX;
+                 }
+             });
+-            if drop_watch.on {
++            if drop_watch.on || tiny_watch.on {
+                 let mut obj = (0.0, 0.0);
+                 for (pos, &v) in basis.iter().enumerate() {
+                     obj.0 += active_cost[v] * x_b_slope.get(pos).copied().unwrap_or(0.0);
+@@ -8303,9 +8324,17 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
+                         obj.1 += active_cost[j] * v.base;
+                     }
+                 }
+-                if drop_watch.discard(obj, infeasible_rows.rows.len(), drop_caused) {
++                if drop_watch.on && drop_watch.discard(obj, infeasible_rows.rows.len(), drop_caused) {
+                     price_drop.turn_on(m);
+                 }
++                tiny_watch.discard(obj, infeasible_rows.rows.len());
++                if tiny_skip_r && tiny_watch.fired {
++                    RESTART_BAILOUT.with(|f| f.set(true));
++                    if env_str!("ENOMOTO_DEBUG_EXT_ITERS").is_some() {
++                        eprintln!("DEBUG_EXT_BAILOUT: stalled at iter={iter_idx} (TINY_SKIP=r) -> retry");
++                    }
++                    return None;
++                }
+             }
+             for &j in &touched_cols {
+                 a_p[j] = AP_EMPTY;
+@@ -10993,6 +11022,28 @@ mod tests {
+         assert!((0..5).any(|_| step(&mut w, 1.0, 5, true)));
+     }
+ 
++    /// `ENOMOTO_SIMPLEX_TINY_SKIP=s` の見張り: 最後に進んでからの手間が、それまでの手間を上回ったときだけ発動し、そのまま続く
++    #[test]
++    fn stall_watch_fires_only_when_the_stall_outlasts_the_progress() {
++        let mk = || super::super::StallWatch { on: true, fired: false, start: crate::ticks::total_quiet(), last: None, best_obj: (0.0, 0.0), best_inf: usize::MAX };
++        let step = |w: &mut super::super::StallWatch, obj: f64, inf: usize| {
++            crate::ticks::add(crate::ticks::LP, 1000);
++            w.discard((0.0, obj), inf);
++            w.fired
++        };
++        let mut w = mk();
++        assert!(!step(&mut w, 1.0, 5));
++        assert!(!step(&mut w, 1.0, 5));
++        assert!(step(&mut w, 1.0, 5));
++        assert!(step(&mut w, 2.0, 4) && !w.on);
++        let mut w = mk();
++        assert!((0..50).all(|k| !step(&mut w, k as f64, 5)));
++        assert!((0..50).all(|_| !step(&mut w, 49.0, 5)));
++        assert!(step(&mut w, 49.0, 5));
++        let mut w = mk();
++        assert!((0..50).all(|k| !step(&mut w, 1.0, 100 - k)));
++    }
++
+     /// 使い始めた後は、飛ばすと `alpha` が `TOL` を超えてずれる行 (係数が大きい行) だけを残し、その前は何も残さない
+     #[test]
+     fn price_drop_keeps_small_rho_only_on_rows_with_large_coefficients() {

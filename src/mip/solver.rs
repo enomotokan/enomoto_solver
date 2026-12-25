@@ -930,13 +930,13 @@ enum BranchAction {
     Prune,
 }
 
-/// 試作 `ENOMOTO_MIP_POLISH_ROOT` (既定では使わない、analysis/polishroot_20261224): 受け取る場の研磨 ([`super::needs_polish`]) の LP を、温めた単体法の前に
+/// `ENOMOTO_MIP_POLISH_ROOT` (既定は `p`、`=0` で切る。analysis/polishroot_20261224): 受け取る場の研磨 ([`super::needs_polish`]) の LP を、温めた単体法の前に
 /// LP の前処理つきで解いてみる ([`super::polish_presolved_ext`]。整数を固定すると行の多くが 1 列の境界になる問題で LP が大きく縮む)。
 /// neos-873061 で根の LP の前の研磨 2 本が 278 秒かかり、根の LP が時間切れになっていた。`p` = 主の根の LP が解ける前だけ (いつも解く `a` は
 /// P58 で得がなく、解けた数が減ったので消した。README の 12・13 節)、
 /// `e` = 破れが丸めの差だけの解は研磨しない ([`super::clamp_roundoff`])
 pub(super) fn polish_root(c: char) -> bool {
-    env_str!("ENOMOTO_MIP_POLISH_ROOT").is_some_and(|v| v.contains(c))
+    env_def!("ENOMOTO_MIP_POLISH_ROOT", "p").is_some_and(|v| v.contains(c))
 }
 
 /// `ENOMOTO_MIP_POLISH_WARM`: 木の中の研磨 (`ENOMOTO_MIP_POLISH_STRICT=2`) で受け入れた暫定解の印
@@ -12993,6 +12993,55 @@ impl<'a, L: MipLp> Solver<'a, L> {
         dense
     }
 
+    /// 試作 `ENOMOTO_MIP_SUMCUT` の `y`: 子を先に回し、本体のカットのループは行を足した後にだけ回すか
+    fn sumcut_first(&self) -> bool {
+        super::sumcut::first() && !self.params.submip && self.snap.is_none() && self.params.restarts == 0
+    }
+
+    /// 試作 `ENOMOTO_MIP_SUMCUT` ([`super::sumcut`]): 子の根のカットを戻した行を、本体のカットとして根の LP に足して解き直す。最適に解けなければ外す。
+    /// 足したら真
+    fn sumcut_add(&mut self) -> bool {
+        let lb = self.lp.objective() + self.p.offset;
+        let Some(rows) = super::sumcut::collect(self.p.n, lb.max(self.root_cut_lb), || self.time_up()) else { return false };
+        let (m0, st0, it0, t0) = (self.lp.num_rows(), self.lp.save_state(), self.lp.total_iterations(), Instant::now());
+        self.add_cut_rows(&rows);
+        // 足した後の LP は、カットを積んだ基底から始めると終わらないことがある (kumeu で 172 秒)。根の LP と同じ手間までで解けなければ、
+        // 全スラック基底 (根の LP と同じ出発) から、今までに使った手間と同じだけまで解き直す
+        let lim = SolveLimits { deadline: self.deadline, ..Default::default() };
+        let mut st = {
+            let _b = crate::ticks::budget_guard(self.root_lp_ticks.max(1e8));
+            self.lp.solve(&lim)
+        };
+        if st != LpStatus::Optimal && !self.time_up() {
+            let (n, m) = (self.p.n, self.lp.num_rows());
+            let it1 = self.lp.total_iterations();
+            self.lp.set_basis_cols(&(n..n + m).collect::<Vec<_>>(), Some(&vec![0.0; n]));
+            let _b = crate::ticks::budget_guard(crate::ticks::total());
+            let s1 = std::mem::replace(&mut st, self.lp.solve(&lim));
+            if self.params.verbose {
+                eprintln!("MIP: SUMCUT: the LP with the rows: {s1:?} after {} iters from the last basis, {st:?} after {} iters from the slack basis ({:.2}s)", it1 - it0, self.lp.total_iterations() - it1, t0.elapsed().as_secs_f64());
+            }
+        }
+        if st != LpStatus::Optimal {
+            let remove: Vec<bool> = (0..self.lp.num_rows()).map(|i| i >= m0).collect();
+            self.delete_lp_rows(&remove);
+            self.lp.restore_state(&st0);
+            let s2 = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
+            if self.params.verbose {
+                eprintln!("MIP: SUMCUT: the LP with the rows ended {st:?}; rows removed ({s2:?}, {:.2}s)", t0.elapsed().as_secs_f64());
+            }
+            return false;
+        }
+        let z = self.lp.objective() + self.p.offset;
+        self.root_cut_lb = self.root_cut_lb.max(z);
+        self.sumside_note(self.root_cut_lb);
+        self.note_root_proven(z);
+        if self.params.verbose {
+            eprintln!("MIP: SUMCUT: {} rows added: obj {lb:.10e} -> {z:.10e}, {} iters ({:.2}s)", rows.len(), self.lp.total_iterations() - it0, t0.elapsed().as_secs_f64());
+        }
+        true
+    }
+
     /// 試作 `ENOMOTO_MIP_SUMSIDE` ([`super::sumside`]): 今の下界を折れ線に足す。子なら渡し (暫定解の値で抑える)、本体なら子の下界を `bisect_lb` に入れる
     pub(super) fn sumside_note(&mut self, lb: f64) {
         if self.params.submip || self.snap.is_some() || self.watch.is_some() {
@@ -13008,6 +13057,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return;
         }
         super::sumside::main_note(lb);
+        super::sumcut::main_note(lb);
         let mut v = super::sumside::proven();
         if self.incumbent.is_some() && super::sumside::solved() >= self.prune_limit() {
             v = v.max(super::sumside::solved());
@@ -13338,7 +13388,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 元の問題では実行可能だが、対称性の行・固定に反し、並べ替えても直らなかった解 (`ENOMOTO_MIP_SYM_ORIG_INC`)
         let mut orig_only = false;
-        // 試作 `ENOMOTO_T_MIP_FEASABS`: 整数の組は同じまま、連続列を解き直して絶対値の確かめを通る点にする
+        // `ENOMOTO_T_MIP_FEASABS`: 整数の組は同じまま、連続列を解き直して絶対値の確かめを通る点にする
         if self.p.is_int.iter().any(|&b| !b) && self.p.only_big_rows_violated(&x, FEASTOL) {
             if let super::Refined::Feas(y) = super::refine_fixed(self.p, &x) {
                 x = y;
@@ -16970,13 +17020,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// (`HighsMipSolverData::evaluateRootNode` の `presolve on`)。neos-873061 の根の LP は LP の前処理で行 9.3 万 → 数千に縮み、
     /// MIP の LP の 101 秒・43812 反復に対し LP の経路は 5.2 秒。LP の経路が最適を返さなければ `None` (従来どおり解く)。
     fn rootlp_presolve_solve(&mut self, root_kind: Option<usize>) -> Option<LpStatus> {
-        // 試作 `ENOMOTO_MIP_ROOTLP_CRASH=1` (既定では使わない、analysis/rootlp_20261224): 基底のない主の根の LP を、1 つの行にしか出ない列を
+        // `ENOMOTO_MIP_ROOTLP_CRASH` (既定は `t`、`=0` で切る。analysis/rootlp_20261224): 基底のない主の根の LP を、1 つの行にしか出ない列を
         // 入れた基底から始める ([`MipLp::crash_singletons`])。冷えた求解の道 (G5SEQ・尺度つきの写し・同時実行) はそのまま。値に `a` があれば
         // サブ MIP の根でも使う
-        if root_kind.is_some_and(|k| k == 3 || k == 4 || env_str!("ENOMOTO_MIP_ROOTLP_CRASH").is_some_and(|v| v.contains('a'))) && !self.lp.has_warm_basis() && env_str!("ENOMOTO_MIP_ROOTLP_CRASH").is_some_and(|v| v != "0") {
+        if root_kind.is_some_and(|k| k == 3 || k == 4 || crate::simplex::mip_lp::rootlp_crash().is_some_and(|v| v.contains('a'))) && !self.lp.has_warm_basis() && crate::simplex::mip_lp::rootlp_crash().is_some() {
             // 値 `t`: 根の LP の手間のうち当てはまる行の割合の分 (作り直しで見込める減り) が、ここまでの LP 以外の手間 (前処理など) に着いても
             // 終わらないときだけ使う。軽い根の LP の道筋は変えない
-            let v = env_str!("ENOMOTO_MIP_ROOTLP_CRASH").unwrap_or("");
+            let v = crate::simplex::mip_lp::rootlp_crash().unwrap_or("");
             // 値 `f` (検査用) を足すと、始めてすぐ (1e5 手間 ≒ 0.1 ミリ秒) で切り替える
             // LP 以外の手間は主のスレッドの分だけなので、前処理の途中の FJ・Local-MIP を別のスレッドが回す 4 スレッドでは 1 スレッドの 1/10 になり、
             // 軽い根の LP でも着いていた (neos17・mc11 など P58 の 5 問)。LP 1 回の上限と同じ割合 (`ENOMOTO_T_MIP_INC_LP_TIME_FRAC` × 時間の上限、
@@ -20203,7 +20253,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let tk_cut = crate::ticks::total();
                 let it_cut = self.lp.total_iterations();
                 super::wc_mark("root LP and setup", self.params.submip);
-                let mut cut_ok = env_str!("ENOMOTO_MIP_NO_CUTS").is_some() || self.root_cut_loop(root_iters);
+                let sc_first = self.sumcut_first();
+                let mut cut_ok = env_str!("ENOMOTO_MIP_NO_CUTS").is_some() || sc_first || self.root_cut_loop(root_iters);
                 // `ENOMOTO_MIP_RR2_RESUME` ([`rr2_resume_on`]、既定は入): `m` でループを抜けたら、根の終わりの判定 (`e` の式) をここで当て、
                 // 再スタートしないなら早めの再スタートを取り消し、この根では `m` を止めてカットのループを続け直す
                 if cut_ok && rr2_resume_on() && self.rr2_m_left && self.early_restart && !self.time_up() {
@@ -20222,6 +20273,25 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                 self.start.elapsed().as_secs_f64()
                             );
                         }
+                    }
+                }
+                // 試作 `ENOMOTO_MIP_SUMCUT` ([`super::sumcut`]): 子は根のカットのループまでで終える。本体は子の行を足して、もう一度カットのループを回す
+                if super::sumcut::lossless() && !self.params.submip && self.snap.is_none() {
+                    self.join_fj_thread();
+                    let lb = self.root_bound_now(root_obj);
+                    return self.finish(MipStatus::NodeLimit, lb);
+                }
+                // 子と行の足し込みの秒は、再スタートでやり直す手間 (`root_cut_secs`) に数えない (行はカットとして持ち越すので、やり直さない)
+                let mut sc_secs = 0.0;
+                if cut_ok && super::sumcut::on() && !self.params.submip && self.snap.is_none() && self.params.restarts == 0 && !self.root_gap_closed() && {
+                    let t = Instant::now();
+                    let k = self.sumcut_add();
+                    sc_secs = t.elapsed().as_secs_f64();
+                    k || sc_first
+                } {
+                    cut_ok = self.root_cut_loop(root_iters);
+                    if self.params.verbose {
+                        eprintln!("MIP: SUMCUT: the cut loop after the rows: obj {:.10e} ({:.2}s)", self.lp.objective() + self.p.offset, self.start.elapsed().as_secs_f64());
                     }
                 }
                 if let Some((it0, o0)) = rr_start {
@@ -20244,7 +20314,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // 試作 `ENOMOTO_MIP_ROWSYMH` の診断 `c` ([`Solver::rowsym_probe`]): 目的で崩れる行の対称性の不等式の数えと下界の伸び
                     self.rowsym_probe();
                 }
-                root_cut_secs = t_cut.elapsed().as_secs_f64();
+                root_cut_secs = t_cut.elapsed().as_secs_f64() - sc_secs;
                 if !self.params.submip && (rootrestart2('e') || rootrestart2('m')) {
                     let rr2_cut = if rr2_det() { (crate::ticks::total() - tk_cut) * 1e-9 } else { root_cut_secs };
                     RR2_CUT_SECS.with(|c| c.set(rr2_cut));
@@ -25168,7 +25238,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             break Some(Some((j, x[j], node_obj, vec![(j, x[j])])));
                         }
                     }
-                    // 試作 `ENOMOTO_T_MIP_FEASABS`: 整数が全部固定された葉の LP 解を受け取らなかった。葉を閉じてよいのは、解き直しでも実行不能か、
+                    // `ENOMOTO_T_MIP_FEASABS`: 整数が全部固定された葉の LP 解を受け取らなかった。葉を閉じてよいのは、解き直しでも実行不能か、
                     // 値が刈りの上限以上のときだけ。どちらとも言えなければ未解決とする (捨てると正しい解を失う)
                     if super::problem::feas_abs_on() && !self.params.submip && node_obj < self.prune_limit() {
                         let open = self.leaf_still_open(&x);
@@ -50000,7 +50070,7 @@ pub(crate) fn objprobe_flags() -> Option<&'static str> {
 /// 畳んだ問題 (緩和) の解は元の問題の解とは限らず、元の最適値より良いことがある。その値で締めた境界・カットを元の問題に戻すと
 /// 元の最適解を切りうるので、戻すカットを作る子はこの札を付けて解く (外から渡す打ち切り値 `ENOMOTO_MIP_CUTOFF` はそのまま使う)
 fn debug_no_own_cutoff() -> bool {
-    env_str!("ENOMOTO_MIP_DEBUG_NO_OWN_CUTOFF").is_some()
+    env_str!("ENOMOTO_MIP_DEBUG_NO_OWN_CUTOFF").is_some() || super::sumcut::lossless()
 }
 
 pub(super) fn prune_limit_of(eff: Option<f64>, outer: f64, obj_step: Option<f64>, lat: Option<ObjLat>, off: f64, rel_gap: f64, abs_gap: f64, cutoff: f64) -> f64 {
