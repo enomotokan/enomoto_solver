@@ -436,6 +436,27 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
     // スレッドが多ければ早く終わる)
     let mut ticks_left = wall_left(t0) * 1e9;
     let mut res: Vec<Option<MipResult>> = vec![None; k];
+    // 行のない成分 (どの列も 1 列だけの成分になる) は費用の符号と境界で最適値が決まるので、解探しも求解もせずに直接置く ([`rowless_optimum`])。
+    // 求解に回すと、持ち分の時間が 0.01 秒に満たず、前処理の後の FJ まで進むか (手間 830 万) が実時間で決まって、後の成分の手間の時計が
+    // 走りごとにずれた (uccase9・uccase12 の 1T、analysis/rootlp_20261224 の 18 節)
+    let mut exact = vec![false; k];
+    for &c in &order {
+        if let Some(x) = rowless_optimum(&comps[c].sub) {
+            let z = comps[c].sub.objective(&x);
+            let r = MipResult { status: MipStatus::Optimal, x: Some(x), objective: Some(z), best_bound: z, nodes: 0, lp_iterations: 0 };
+            cur(c);
+            record_comp(&r, 0.0, params.submip);
+            res[c] = Some(r);
+            exact[c] = true;
+        }
+    }
+    let n_exact = exact.iter().filter(|&&e| e).count();
+    if n_exact > 0 {
+        user_log!("Components: {n_exact} components without rows solved directly from the costs and the bounds");
+        if params.verbose {
+            eprintln!("MIP: COMPSPLIT: {n_exact} of {} components to solve have no rows, solved directly", order.len());
+        }
+    }
     // 値に `f` があれば (2026-12-04 から既定 `1f`)、成分を解き始める前に、解く成分 (代表) ごとに FJ2 を 1 回 (自然な単位: FJ2 が自分で止まるまで、外側の期限まで) 回し、
     // 見つけた実行可能な点をその成分の暫定解 (成分の求解の開始解) にする。全成分にそろえば、その時点で全体の暫定解が組み上がる
     // (時間切れで解いていない成分が残っても、全体の解を返せる)。これがないと、各成分の FJ は成分の求解の始めに解を出すのに、全体の暫定解は
@@ -443,7 +464,7 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
     if val().is_some_and(|v| v.contains('f')) {
         let tf = std::time::Instant::now();
         let mut got = 0usize;
-        for &c in &order {
+        for &c in order.iter().filter(|&&c| !exact[c]) {
             let left = wall_left(t0);
             if left <= 0.0 {
                 break;
@@ -460,7 +481,7 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
             got += 1;
         }
         if params.verbose {
-            eprintln!("MIP: COMPSPLIT f: FJ2 found solutions for {got} of {} components to solve ({:.2}s)", order.len(), tf.elapsed().as_secs_f64());
+            eprintln!("MIP: COMPSPLIT f: FJ2 found solutions for {got} of {} components to solve ({:.2}s)", order.len() - n_exact, tf.elapsed().as_secs_f64());
         }
     }
     // 値に `r` があれば、先に全成分の根だけを解く (ノードの上限 0 = 根の処理を終えたら止める)。全成分の下界をそろえてから、残りの時間を
@@ -472,7 +493,7 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
     let mut off = vec![0.0f64; k];
     let phases: &[u8] = if root_first { &[0, 1, 2] } else { &[1, 2] };
     let _hard = HardScope::enter(hard);
-    let mut todo: Vec<usize> = order.clone();
+    let mut todo: Vec<usize> = order.iter().copied().filter(|&c| !exact[c]).collect();
     let mut infeasible = false;
     // 根だけの段の結果のまま (木を探していない) 成分
     let mut root_only = vec![false; k];
@@ -632,7 +653,7 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
     if !infeasible && scale.tight {
         for &c in &order {
             let o = scale.offset(c, &res);
-            if off[c] != 0.0 || o == 0.0 || res[c].as_ref().is_none_or(|r| r.status != MipStatus::Optimal) {
+            if exact[c] || off[c] != 0.0 || o == 0.0 || res[c].as_ref().is_none_or(|r| r.status != MipStatus::Optimal) {
                 continue;
             }
             let old = res[c].take().expect("checked above");
@@ -771,6 +792,28 @@ fn record_comp(r: &MipResult, off: f64, submip: bool) {
     if let (Some(z), false) = (r.objective, submip) {
         super::record_incumbent(z + off);
     }
+}
+
+/// 行のない成分の最適解: 列ごとに、費用が正なら下限、負なら上限、0 なら境界の中で 0 に最も近い値。整数列の境界は丸め済み
+/// ([`MipProblem::col_lo`]) なので値も整数になる。行があるか、選ぶ境界が無限 (非有界) なら `None` (いつもの求解に任せる)
+fn rowless_optimum(sub: &MipProblem) -> Option<Vec<f64>> {
+    if sub.m > 0 {
+        return None;
+    }
+    let x: Vec<f64> = (0..sub.n)
+        .map(|j| {
+            let (lo, up, c) = (sub.col_lo[j], sub.col_up[j], sub.cost[j]);
+            if c > 0.0 {
+                lo
+            } else if c < 0.0 {
+                up
+            } else {
+                0.0f64.max(lo).min(up)
+            }
+        })
+        .collect();
+    // 境界が食い違う・整数でないときも、いつもの求解に任せる
+    sub.is_feasible(&x, 0.0).then_some(x)
 }
 
 /// 成分を 1 つ解く (中では分け直さない)。`ticks` があればその手間を期限にする ([`crate::ticks::with_budget`])。`start` は最初の暫定解
@@ -948,4 +991,98 @@ fn combine(p: &MipProblem, comps: &[Comp], res: Vec<Option<MipResult>>, constant
         user_log!("Components: combined {:?} objective {:?} bound {:e} nodes {} ({:.2}s)", out.status, out.objective, out.best_bound, out.nodes, t0.elapsed().as_secs_f64());
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rowless(col: &[(f64, f64, f64, bool)]) -> MipProblem {
+        let v = |f: fn(&(f64, f64, f64, bool)) -> f64| col.iter().map(f).collect::<Vec<f64>>();
+        MipProblem::from_rows(v(|c| c.0), v(|c| c.1), v(|c| c.2), 0.0, 1.0, col.iter().map(|c| c.3).collect(), Vec::new(), Vec::new(), Vec::new())
+    }
+
+    #[test]
+    fn rowless_component_is_solved_from_costs_and_bounds() {
+        let inf = f64::INFINITY;
+        // (下限, 上限, 費用, 整数か)
+        let p = rowless(&[(-2.0, 5.0, 3.0, true), (-2.5, 5.5, -1.0, false), (1.0, 4.0, 0.0, true), (-inf, inf, 0.0, false), (-inf, -3.0, 0.0, true), (0.0, inf, 1.0, false)]);
+        let x = rowless_optimum(&p).expect("bounded");
+        assert_eq!(x, vec![-2.0, 5.5, 1.0, 0.0, -3.0, 0.0]);
+        assert_eq!(p.objective(&x), -11.5);
+        // 非有界は任せる
+        assert!(rowless_optimum(&rowless(&[(0.0, inf, -1.0, false)])).is_none());
+        assert!(rowless_optimum(&rowless(&[(-inf, 0.0, 1.0, true)])).is_none());
+        // 整数列の境界は `from_rows` が丸める
+        assert_eq!(rowless_optimum(&rowless(&[(0.5, 3.0, 1.0, true)])), Some(vec![1.0]));
+    }
+    /// 行のある成分 1〜2 個 (0〜3 の整数列 3 本、総当たり) に、行のない列 (同じ列の写し・費用 0 を含む) と打ち消し合う定数を混ぜ、総当たりの値と比べる
+    /// (scripts/mip_fuzz_components.py の問題では行のない成分が前処理の後に残らず、この道を通らない)
+    #[test]
+    fn components_without_rows_match_enumeration() {
+        let mut s = 20261225u64;
+        let mut rnd = |n: u64| {
+            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (s >> 33) % n
+        };
+        let mut solved = 0;
+        for case in 0..120 {
+            let (mut lo, mut up, mut cost, mut int) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+            let (mut rows, mut rlo, mut rup) = (Vec::new(), Vec::new(), Vec::new());
+            let (mut best, mut feas) = (0.0f64, true);
+            for _ in 0..1 + rnd(2) {
+                let b = lo.len();
+                let a: Vec<f64> = (0..3).map(|_| 1.0 + rnd(5) as f64).collect();
+                let c: Vec<f64> = (0..3).map(|_| rnd(13) as f64 - 6.0).collect();
+                let (l, u) = (rnd(12) as f64, 8.0 + rnd(12) as f64);
+                let mut z = f64::INFINITY;
+                for t in 0..64usize {
+                    let x = [(t & 3) as f64, (t >> 2 & 3) as f64, (t >> 4) as f64];
+                    let act: f64 = (0..3).map(|k| a[k] * x[k]).sum();
+                    if act >= l && act <= u {
+                        z = z.min((0..3).map(|k| c[k] * x[k]).sum());
+                    }
+                }
+                feas &= z.is_finite();
+                best += z;
+                for k in 0..3 {
+                    lo.push(0.0);
+                    up.push(3.0);
+                    cost.push(c[k]);
+                    int.push(true);
+                }
+                rows.push((0..3).map(|k| (b + k, a[k])).collect::<Vec<_>>());
+                rlo.push(l);
+                rup.push(u);
+            }
+            for _ in 0..1 + rnd(4) {
+                let l = rnd(9) as f64 - 4.0;
+                let (u, c, i) = (l + 1.0 + rnd(5) as f64, rnd(5) as f64 - 2.0, rnd(2) == 0);
+                for _ in 0..1 + rnd(2) {
+                    lo.push(l);
+                    up.push(u);
+                    cost.push(c);
+                    int.push(i);
+                    best += (c * l).min(c * u);
+                }
+            }
+            if !feas {
+                continue;
+            }
+            // 3 回に 1 回は、定数で全体の値を 1 にする (許容の尺度 [`Scale`] の道)
+            let off = if rnd(3) == 0 { 1.0 - best } else { 0.0 };
+            let p = MipProblem::from_rows(lo, up, cost, off, 1.0, int, rows, rlo, rup);
+            for threads in [1, 4] {
+                let r = try_solve(&p, MipParams { threads, time_limit: 60.0, ..MipParams::default() }).expect("two or more components");
+                assert_eq!(r.status, MipStatus::Optimal, "case {case}");
+                let x = r.x.expect("solution");
+                assert!(p.is_feasible(&x, 1e-6), "case {case}");
+                let z = r.objective.expect("value");
+                assert!((z - best - off).abs() <= 1e-6 && (p.objective(&x) - z).abs() <= 1e-6 && r.best_bound <= z + 1e-9, "case {case}: {z} / {}", best + off);
+                assert!(r.best_bound >= z - 1e-6, "case {case}: bound {}", r.best_bound);
+            }
+            solved += 1;
+        }
+        assert!(solved >= 60, "{solved}");
+    }
 }
