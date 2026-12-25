@@ -8,6 +8,7 @@
 //!   2026-12-20 に利用者の判断で `ENOMOTO_MIP_ALNS_ARMS` の既定が `0` (腕なし) になったので、既定では使わない
 //!   (`ENOMOTO_MIP_ALNS_ARMS=cdp` で使う。analysis/alnsarm_recheck_20261219/README.md)。サブ MIP を使わず、DP で直した
 //!   解をそのまま渡す。成果 ÷ 手間は ALNS-CP の UCB が他の近傍と同じに数える。
+//!   試作 `ENOMOTO_MIP_PACKALNS=1` ([`alns_on`]) は、形が見つかった求解でだけこれを使う (形のない求解は既定と同じ道筋)。
 //! - FJLCG の腕 6 `BINPACK` (`ENOMOTO_MIP_FJLCG` の文字 `f`、[`xarm`]): GZRx の口 ([`super::fjlcg::XArm`]) で、FJLCG のスレッドの
 //!   成果 ÷ 秒の Thompson 抽出に入る。暫定解がなくても選ばれ、初めの 1 回は作る方、その後はスレッドの最良の解からの直し。
 //! - 型の割合 ([`super::structype`] の `knap`・`assign`) のどちらかが 0 の問題では形を探さない (腕を作らない)。
@@ -38,6 +39,12 @@ use std::time::Instant;
 /// analysis/structheur_20261218/binpack.md)
 pub(crate) fn root_on() -> bool {
     env_str!("ENOMOTO_MIP_BINPACK").is_none_or(|v| v != "0" && v != "off")
+}
+
+/// 試作 `ENOMOTO_MIP_PACKALNS` (既定は切、`1` で入。analysis/packalns_20261225、2026-12-25 に利用者の了解で試作): 詰め込みの形が見つかった
+/// 外側の求解でだけ、ALNS-CP の近傍 17 番 `packdp` と、試しの段の巡回の順 (回数 ÷ 重みの少ない腕から) を使う。形のない求解の道筋は変わらない
+pub(crate) fn alns_on() -> bool {
+    env_def!("ENOMOTO_MIP_PACKALNS", "0").is_some()
 }
 
 /// 部分和の DP の手間の上限 (容量 + 1 と品目の数の積)。これを超える箱は DP を使わない
@@ -445,12 +452,13 @@ impl BinPack {
     /// `kfree` は 1 から始め、1 の試しが尽きたら 2、3 と増やす (`kfree_max` まで)。
     /// 詰める列でない列 (前処理がまとめた列など) で置かれた品目は動かさず、その重さは箱の容量から引く。
     pub(crate) fn improve(&self, p: &MipProblem, lo: &[f64], up: &[f64], x: &[f64], until: Instant, seed: u64) -> Option<Vec<f64>> {
-        self.improve_k(p, lo, up, x, until, seed, 3)
+        self.improve_k(p, lo, up, x, until, seed, 3, false)
     }
 
-    /// [`Self::improve`] の本体 (空ける箱の数の上限 `kfree_max`)
+    /// [`Self::improve`] の本体 (空ける箱の数の上限 `kfree_max`)。`count` が真なら、手間 (部分和の DP の升目と、品目・候補をなめた数) を
+    /// [`crate::ticks::LUM`] (配列の要素 1 つの操作の重み) に足し、手間の期限 ([`crate::ticks::left`]) が尽きたら止める (ALNS-CP の近傍 `packdp` だけ。ほかの呼び出しの時計は変えない)
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn improve_k(&self, p: &MipProblem, lo: &[f64], up: &[f64], x: &[f64], until: Instant, seed: u64, kfree_max: usize) -> Option<Vec<f64>> {
+    pub(crate) fn improve_k(&self, p: &MipProblem, lo: &[f64], up: &[f64], x: &[f64], until: Instant, seed: u64, kfree_max: usize, count: bool) -> Option<Vec<f64>> {
         let _ = up;
         if !self.int_sizes {
             return None;
@@ -481,7 +489,14 @@ impl BinPack {
         let size = |k: usize, b: usize| self.cand(k, b).map_or(0.0, |c| c.size);
         let mut fails_in_row = 0usize;
         let mut kfree = 1usize;
-        while Instant::now() < until {
+        let spend = |n: usize| {
+            if count {
+                crate::ticks::add(crate::ticks::LUM, n as u64);
+            }
+        };
+        let over = || count && crate::ticks::left() <= 0.0;
+        while Instant::now() < until && !over() {
+            spend(2 * asg.len() + 2 * self.bins.len());
             let mut members: Vec<Vec<usize>> = vec![Vec::new(); self.bins.len()];
             for (k, a) in asg.iter().enumerate() {
                 if let Some(b) = *a {
@@ -523,7 +538,7 @@ impl BinPack {
                     others.swap(i, j);
                 }
                 for &b in &others {
-                    if free.is_empty() || Instant::now() >= until {
+                    if free.is_empty() || Instant::now() >= until || over() {
                         break;
                     }
                     let inb: Vec<usize> = (0..cur.len()).filter(|&k| cur[k] == Some(b)).collect();
@@ -533,6 +548,8 @@ impl BinPack {
                     if pool.len() == inb.len() {
                         continue;
                     }
+                    // 升目 (容量 + 1) × 品目と、箱の候補の線形探索 ([`Self::cand`])
+                    spend(cur.len() + pool.len() * (cap[b].max(0.0) as usize + 1) + pool.iter().map(|&k| 3 * self.items[k].cands.len()).sum::<usize>());
                     let Some(fill) = self.dp_fill(b, &pool, cap[b], None) else { continue };
                     let fs: f64 = fill.iter().map(|&k| size(k, b)).sum();
                     if fs <= ld + 1e-9 {
@@ -547,7 +564,7 @@ impl BinPack {
                     free = nf;
                 }
                 let fs2: f64 = free.iter().map(|&k| self.items[k].size).sum();
-                if free.is_empty() || fs2 >= free_sz - 1e-9 || Instant::now() >= until {
+                if free.is_empty() || fs2 >= free_sz - 1e-9 || Instant::now() >= until || over() {
                     break;
                 }
                 free_sz = fs2;
@@ -575,6 +592,7 @@ impl BinPack {
                 fails_in_row += 1;
                 continue;
             }
+            spend(p.nnz + p.n);
             let y = self.rewrite(p, lo, x, &cur, &fixed);
             if !p.is_feasible(&y, 1e-6) {
                 fails_in_row += 1;
@@ -596,6 +614,65 @@ impl BinPack {
             }
         }
         best.map(|(_, x)| x)
+    }
+
+    /// 暫定解 `x` の開けた箱の費用が、容量から決まる下限に着いているか (着いていれば、箱を減らす直しに得はない)。
+    /// 費用が正で、閉じられる箱だけを数える (`forced_open`・費用が 0 以下・動かさない重さのある箱は、開いている前提で空きを先に引く)。
+    /// 残りの重さを入れるのに要る費用の下限は、箱の連続緩和 (費用 ÷ 容量の小さい順に、最後の 1 つは端数で) と、費用がみな同じときの
+    /// 費用 × 箱の数 (容量の大きい順) の大きい方
+    pub(crate) fn at_bin_bound(&self, p: &MipProblem, x: &[f64]) -> bool {
+        let asg = self.read(x);
+        let fixed = self.fixed_load(p, x);
+        let mut used = vec![false; self.bins.len()];
+        let mut need = 0.0f64;
+        for (it, a) in self.items.iter().zip(&asg) {
+            if let Some(b) = *a {
+                used[b] = true;
+                need += it.cands.iter().map(|c| c.size).fold(f64::INFINITY, f64::min);
+            }
+        }
+        let mut cur = 0.0f64;
+        let mut pay: Vec<(f64, f64)> = Vec::new();
+        for (b, bin) in self.bins.iter().enumerate() {
+            let cap = bin.cap_open - fixed[b];
+            if bin.forced_closed || cap <= 0.0 {
+                continue;
+            }
+            if bin.forced_open || bin.cost <= 0.0 || fixed[b] > 1e-9 {
+                need -= cap;
+            } else {
+                pay.push((bin.cost, cap));
+                if used[b] {
+                    cur += bin.cost;
+                }
+            }
+        }
+        if need <= 1e-9 || cur <= 0.0 {
+            return cur <= 0.0;
+        }
+        pay.sort_by(|a, b| (a.0 * b.1).total_cmp(&(b.0 * a.1)));
+        let (mut lb, mut left) = (0.0f64, need);
+        for &(c, cap) in &pay {
+            let f = (left / cap).min(1.0);
+            lb += c * f;
+            left -= cap * f;
+            if left <= 1e-9 {
+                break;
+            }
+        }
+        if pay.iter().all(|&(c, _)| c == pay[0].0) {
+            // 費用が同じ: 上の順は容量の大きい順
+            let (mut k, mut left) = (0usize, need);
+            for &(_, cap) in &pay {
+                if left <= 1e-9 {
+                    break;
+                }
+                left -= cap;
+                k += 1;
+            }
+            lb = lb.max(pay[0].0 * k as f64);
+        }
+        cur <= lb + 1e-9 * lb.abs().max(1.0)
     }
 }
 
@@ -661,6 +738,17 @@ mod tests {
         let x = bp.improve(&p, &p.col_lo, &p.col_up, &x0, Instant::now() + std::time::Duration::from_secs(5), 1).expect("良くなる");
         assert!(p.is_feasible(&x, 1e-9));
         assert_eq!(p.objective(&x), 3.0);
+    }
+
+    #[test]
+    fn binpack_bin_bound() {
+        // 大きさの和 12、容量 5: 下限は 3 箱
+        let p = bpp(&[4.0, 4.0, 2.0, 2.0], 5.0, 4);
+        let bp = BinPack::detect(&p, &p.col_lo, &p.col_up).expect("形が見つかる");
+        let four = bp.to_point(&p, &p.col_lo, &p.col_up, &[0, 1, 2, 3]);
+        let three = bp.to_point(&p, &p.col_lo, &p.col_up, &[0, 1, 2, 2]);
+        assert!(!bp.at_bin_bound(&p, &four));
+        assert!(bp.at_bin_bound(&p, &three));
     }
 
     #[test]
@@ -805,6 +893,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let p = self.p;
         let (glo, gup) = (self.dom.global_lo.clone(), self.dom.global_up.clone());
         let until = self.deadline_in(self.alns_secs_cap.unwrap_or(f64::INFINITY));
-        Some(bp.improve(p, &glo, &gup, inc, until, seed))
+        Some(bp.improve_k(p, &glo, &gup, inc, until, seed, 3, true))
+    }
+
+    /// 試作 `ENOMOTO_MIP_PACKALNS` ([`alns_on`]): ALNS-CP の近傍 `packdp` をこの回の候補に入れるか。入れるなら腕の重み (詰める列の割合)。
+    /// 詰め込みの形がない・大きさが整数でない・暫定解の箱がもう下限 ([`BinPack::at_bin_bound`]) なら `None` (その回の選び方は今までと同じ)
+    pub(super) fn packalns_weight(&mut self) -> Option<f64> {
+        if !alns_on() || self.params.submip {
+            return None;
+        }
+        let bp = self.binpack_get()?;
+        if !bp.int_sizes() || self.incumbent.as_ref().is_none_or(|(_, x)| bp.at_bin_bound(self.p, x)) {
+            return None;
+        }
+        Some(bp.share())
     }
 }
