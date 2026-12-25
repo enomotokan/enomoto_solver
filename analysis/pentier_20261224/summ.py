@@ -21,7 +21,7 @@ if "p58" not in f:
     sys.exit()
 T = lambda r: r["time"] if r["status"] == "optimal" else r["tl"]
 scan = [json.loads(l) for l in open(D / "res_p58scan.jsonl")]; seeds = sorted({s for _, s in d})
-for a in ("p", "nolp"):
+for a in ("p", "t", "nolp"):
     q = [(0.0, r["problem"], r, r) for s in seeds for r in scan if not r["pen"] and not ("x" in A[1:] and r["problem"] == "10teams")]; same = 0; idle = len(q)
     for (p, s), v in d.items():
         if "def" not in v or a not in v or ("x" in A[1:] and p == "10teams"): continue
