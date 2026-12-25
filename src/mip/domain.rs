@@ -581,6 +581,14 @@ impl Domain {
         }
     }
 
+    /// 印を全部消す (記録に残した前の印も)。`LCGBANK_DBL` の `d` で、新しい区切りの節の印だけを数え始めるとき
+    pub fn mk_reset(&mut self) {
+        self.mk_lo.fill(false);
+        self.mk_up.fill(false);
+        self.mk_old.fill(false);
+        self.mk_cnt = 0;
+    }
+
     /// 列 `j` の境界 (`upper`) を今の理由で締めるときの印 ([`Self::mk_on`])
     fn mark_of(&mut self, p: &MipProblem, j: usize, upper: bool) -> bool {
         if self.lcg_cur {
