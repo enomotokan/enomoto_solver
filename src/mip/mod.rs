@@ -4554,7 +4554,10 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     let _prechain = Disarm(outer_first(&params) && prechain::on());
     // 試作 `ENOMOTO_MIP_ROOTRESTART2`: 1 スレッドの決定的な時計の起点と時間の上限 ([`solver::rr2_arm`])
     if outer_first(&params) {
-        solver::rr2_arm(params.time_limit);
+        // 上限は元の時間の上限 (`tl_base`)。`time_limit` はここまでにかかった壁時計の秒 (問題の組み立て、同型の行・列をまとめる段) を引いた残りで、
+        // 手間の残り ([`solver::det1t_left`]) と、そこから決まる量 (根の発見法の枠・成分の基準) が 1 スレッドでも走りごとに変わっていた
+        // (physiciansched6-2・uccase12、analysis/wallclock_20261225)。期限は今までどおり `time_limit` の壁時計で守る
+        solver::rr2_arm(if params.tl_base.is_finite() { params.tl_base } else { params.time_limit });
     }
     if _prechain.0 {
         prechain::arm(params.threads, params.time_limit, params.frac_tl(), params.verbose, params.seed);
@@ -11443,7 +11446,8 @@ fn tighten_vubs(prob: &mut MipProblem, verbose: bool) -> Option<usize> {
     let (mut k, mut solved) = (0usize, 0usize);
     'cols: for &j in &list {
         for up in [false, true] {
-            if std::time::Instant::now() > deadline {
+            crate::mip::dyncount_pre::wall(crate::mip::dyncount_pre::K::TIGHTEN_VUBS_TIME, t0, Some(deadline), std::time::Instant::now() > deadline);
+        if std::time::Instant::now() > deadline {
                 break 'cols;
             }
             c[j] = if up { -1.0 } else { 1.0 };

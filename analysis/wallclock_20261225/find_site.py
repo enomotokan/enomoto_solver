@@ -1,4 +1,4 @@
-"""道筋を変えた時計の読みの行を二分で探す: python3 bisect.py <作業木 (行番地つき)> <shim.so> <置き場> <問題> <scale> [--wall 90]
+"""道筋を変えた時計の読みの行を二分で探す: python3 find_site.py <作業木 (行番地つき)> <shim.so> <置き場> <問題> <scale> [--wall 90]
 1 回目に CLKF_REC で読みの番地を集め、addr2line で src の行にまとめる。その行の集まりだけ時計を scale 倍にして解き、最初の違いの行番号が
 全体を変えたときと同じ所に出る最小の集まり (1 行ずつ) を探す。結果は標準出力 1 行ずつ。"""
 import argparse,re,subprocess,sys
@@ -7,14 +7,20 @@ D=Path(__file__).resolve().parent; MAIN=D.parents[1]
 a=argparse.ArgumentParser(); [a.add_argument(x) for x in ('wt','shim','out','p','scale')]; a.add_argument('--wall',type=float,default=90); a.add_argument('--tl',type=float,default=300); A=a.parse_args(); av=sys.argv; sys.argv=['x']
 sys.path[:0]=[str(D),str(Path(A.wt)/'scripts')]
 import run_clock as rc, run_miplib_benchmark as rb
-from recmp_lib import lines,first
+from recmp_lib import lines,first,SK
 wt=Path(A.wt).resolve(); out=Path(A.out).resolve(); out.mkdir(parents=True,exist_ok=True); shim=Path(A.shim).resolve()
 so=next((wt/'python/enomoto_solver').glob('_core*.so'))
-def go(tag,sc,**ex): return lines(rc.run(A.p,sc,out,wt,shim,A.wall,A.tl,rb,dict(_tag=tag,**ex)))
+NL=[None]
+def go(tag,sc,**ex): return lines(rc.run(A.p,sc,out,wt,shim,A.wall,A.tl,rb,dict(_tag=tag,_lines=NL[0],**ex)))
 rec=out/f'{A.p}_{A.scale}.rec'
 base=go('_b','1'); full=go('_rec',A.scale,CLKF_REC=str(rec))
 i0=first(base,full)
 if i0 is None: print(A.p,A.scale,'同じ'); sys.exit()
+rl=rc.read(out/f'{A.p}_1_b.log.gz'); c=0
+for k,l in enumerate(rl):
+    if l.strip() and not SK.search(l): c+=1
+    if c>i0+1: break
+NL[0]=k+3
 print('##',A.p,A.scale,'最初の違い',i0,'\n   ',base[i0][:200],'\n   ',full[i0][:200],flush=True)
 R=[l.split() for l in open(rec)]; ad=sorted({x for r in R for x in r[1:] if x!='0'})
 res=subprocess.run(['addr2line','-i','-a','-e',str(so)],input='\n'.join(hex(int(x,16)-1) for x in ad),capture_output=True,text=True).stdout
