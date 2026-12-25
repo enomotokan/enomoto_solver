@@ -110,6 +110,25 @@ def ours(lp, tl=None):
     return s.status, s.objective, [x.value for x in xs] if s.status == "optimal" else None
 
 
+# 調べ終わった種 (2026-12-24、有理数の LP で確かめた。analysis/widecoef_20261224 の 24・25 節)。BAD・UNSOLVED の行に書き添えるだけで、数えは変えない
+KNOWN = {
+    744: "当方が正しい (厳密な最適 7.0001。比べ先は HiGHS の許容の分だけ低い)",
+    1230: "当方が正しい (厳密な最適 0.000499978)",
+    1672: "当方が正しい (厳密な最適 -1055.0)",
+    224: "値は正しい (1000002)。返した点が判定の許容に掛かる",
+    787: "許容の取り方で最適が変わる (緩め 1e-16 で -20.5005)",
+    118: "許容の取り方で最適が変わる (0・-6 は等式行を 1e-6・1.4e-9 破る点、厳密には 7)",
+    1045: "丸め 1 つで最適が変わる (16 か 12)",
+    887: "丸め 1 つで最適が変わる (係数 2e-7 の列が 1.5e14 級の等式行だけで決まる)",
+    857: "丸め 1 つで最適が変わる (25 か 490.68)。以前の「最適」は証明が崩れていた",
+    633: "本当の誤り (最適 497)。早いプロービングの偽の固定。ENOMOTO_T_MIP_PROBE_EXACT=1 で直る",
+}
+
+
+def note(s):
+    return ["| 調べ済み: " + KNOWN[s]] if s in KNOWN else []
+
+
 def strict(N, s0, tl):
     """作った点 x0 と「行を満たす HiGHS の解」で判定する (比べ先の「実行不能」は使わない。どの問題も x0 で実行可能)。時間切れ・結論なしも失敗。
     BAD: 「実行不能」・行を満たさない解・知られた点より悪い「最適」。UNSOLVED: 最適と言えずに終わった (時間切れ・結論なしなど)"""
@@ -122,9 +141,9 @@ def strict(N, s0, tl):
         best = min([obj(x) for x in (x0, hx) if x and feasible(lp, x, 1e-9)] or [obj(x0)])
         st, v, x = ours(lp, tl)
         if st == "infeasible" or (st == "optimal" and (not feasible(lp, x) or v > best + 1e-6 * (1 + abs(best)))):
-            bad += 1; print("BAD", s, st, v, "best", best, "" if x is None else feasible(lp, x), flush=True)
+            bad += 1; print("BAD", s, st, v, "best", best, "" if x is None else feasible(lp, x), *note(s), flush=True)
         elif st != "optimal":
-            uns += 1; print("UNSOLVED", s, st, v, "best", best, flush=True)
+            uns += 1; print("UNSOLVED", s, st, v, "best", best, *note(s), flush=True)
     print(f"bad {bad} unsolved {uns} of {N} time {time.time() - t0:.1f}")
 
 
