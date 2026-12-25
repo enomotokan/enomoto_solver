@@ -270,7 +270,7 @@ pub(crate) struct Shared {
     /// 5 = 区切りの LCG の解き)。止める合図の後に待った秒が長いとき [`Handle::stop_join`] が出す
     pub(crate) step: AtomicU8,
     /// LCG が閉じた (打ち切り値より良い解がない、または実行不能)
-    pub closed: AtomicBool,
+    pub closed: Arc<AtomicBool>,
     /// 閉じたときの LCG の打ち切り値 (`f64` のビット、定数項を除く)。閉じた印の印 ([`super::knowscope`]、木の側で自分の刈りの上限と比べる)
     pub closed_u: AtomicU64,
     /// 段 2 の役 ([`ROLE_LCG`]・[`ROLE_TREE`])

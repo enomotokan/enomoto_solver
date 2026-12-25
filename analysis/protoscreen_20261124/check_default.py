@@ -211,6 +211,8 @@ ENOMOTO_T_MIP_SHIFTPROP_BACKTRACKS=20` を引数で渡すと前の基準 (5483) 
 2026-12-24 (利用者の承認「既定化」2026-12-25・HEAD5 の依頼、analysis/dynparam_20261223/remove_cuts.md の 3 節): `ENOMOTO_MIP_RMCUT` を既定にした (カットの
 決め打ちの値 11 個をなくす束)。mik-250-20-75-4 (5669 → 5295) のノード数が変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。
 ほかの 5 問は一致。`ENOMOTO_MIP_RMCUT=0` を引数で渡すと前の基準 (5669) と全部一致する。
+2026-12-25: `ENOMOTO_MIP_PAIRROW=1` の既定化でも 6 問とも基準と一致した (6 問で足す組がない) ので、`ref_default.json` は書き直していない
+(analysis/pairrow_20261225 5 節)。
 """
 import json, os, subprocess, sys
 from pathlib import Path
