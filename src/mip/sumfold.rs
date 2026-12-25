@@ -71,3 +71,60 @@ pub(crate) fn dump(p: &MipProblem, prefix: &str) {
         None => eprintln!("SUMFOLD p: presolve changed nothing or proved infeasibility"),
     }
 }
+
+/// 診断 `ENOMOTO_MIP_SUMFOLD_LP=前置き` (既定では使わない): 根の LP (整数性は無視、固定列は右辺へ移す) がどれだけ畳めるかと細分化の秒を出す。
+/// 対称性を崩す行を足す前 (`b`) と後 (`s`) で呼び、後の回で終わる。前置きが `-` でなければ LP と畳んだ LP を書き出す。
+pub(crate) fn lp(p: &MipProblem, tag: &str) {
+    let Some(prefix) = env_str!("ENOMOTO_MIP_SUMFOLD_LP") else { return };
+    let mut id = vec![usize::MAX; p.n];
+    let keep: Vec<usize> = (0..p.n).filter(|&j| p.col_lo[j] < p.col_up[j]).collect();
+    for (k, &j) in keep.iter().enumerate() {
+        id[j] = k;
+    }
+    let mut offset = p.offset;
+    for j in 0..p.n {
+        if id[j] == usize::MAX {
+            offset += p.cost[j] * p.col_lo[j];
+        }
+    }
+    let (mut rows, mut lo, mut up) = (Vec::new(), Vec::new(), Vec::new());
+    for i in 0..p.m {
+        let mut sh = 0.0;
+        let mut r = Vec::new();
+        for &(j, a) in &p.rows[i] {
+            if id[j] == usize::MAX {
+                sh += a * p.col_lo[j];
+            } else {
+                r.push((id[j], a));
+            }
+        }
+        if !r.is_empty() && (p.row_lo[i].is_finite() || p.row_up[i].is_finite()) {
+            rows.push(r);
+            lo.push(p.row_lo[i] - sh);
+            up.push(p.row_up[i] - sh);
+        }
+    }
+    let pick = |v: &[f64]| -> Vec<f64> { keep.iter().map(|&j| v[j]).collect() };
+    let q = MipProblem::from_rows(pick(&p.col_lo), pick(&p.col_up), pick(&p.cost), offset, p.sense_sign, vec![false; keep.len()], rows, lo, up);
+    let fin = FoldIn { col_lo: &q.col_lo, col_up: &q.col_up, cost: &q.cost, is_int: &q.is_int, rows: &q.rows, row_lo: &q.row_lo, row_up: &q.row_up, int_key: None, single: None };
+    let t = std::time::Instant::now();
+    let f = Fold::build(&fin, opts_from_env(true));
+    let secs = t.elapsed().as_secs_f64();
+    if prefix != "-" {
+        write(&q, &format!("{prefix}.L{tag}.mps"));
+    }
+    match f {
+        Some(f) => {
+            let r = &f.red;
+            let rq = MipProblem::from_rows(r.col_lo.clone(), r.col_up.clone(), r.cost.clone(), q.offset + r.offset, q.sense_sign, r.is_int.clone(), r.rows.clone(), r.row_lo.clone(), r.row_up.clone());
+            eprintln!("SUMFOLD_LP {tag}: n {} m {} nnz {} -> n {} m {} nnz {} rounds {} refine {secs:.4}s", q.n, q.m, q.nnz, rq.n, rq.m, rq.nnz, f.stats.rounds);
+            if prefix != "-" {
+                write(&rq, &format!("{prefix}.L{tag}f.mps"));
+            }
+        }
+        None => eprintln!("SUMFOLD_LP {tag}: n {} m {} nnz {} -> no fold refine {secs:.4}s", q.n, q.m, q.nnz),
+    }
+    if tag == "s" {
+        std::process::exit(0);
+    }
+}
