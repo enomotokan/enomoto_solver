@@ -246,7 +246,7 @@ fn detect(p: &MipProblem, r: &Rows, cap: f64) -> Option<(u16, Split)> {
         // s はつなぐ行にする型
         let nl: usize = kinds.iter().enumerate().filter(|(t, _)| s >> t & 1 == 1).map(|(_, &k)| cnt[k as usize]).sum();
         let lnz: usize = kinds.iter().enumerate().filter(|(t, _)| s >> t & 1 == 1).map(|(_, &k)| knz[k as usize]).sum();
-        if 2 * nl > m || 2 * lnz > nnz {
+        if (2 * nl > m || 2 * lnz > nnz) && !has('x') {
             continue;
         }
         if crate::ticks::total() - tk0 > cap {
@@ -280,7 +280,7 @@ fn detect(p: &MipProblem, r: &Rows, cap: f64) -> Option<(u16, Split)> {
         ops += p.m;
         crate::ticks::add(crate::ticks::HEUR, ops as u64);
         let nb = nr.iter().filter(|&&v| v > 0).count();
-        if nb < 2 || 2 * nz.iter().max().unwrap() > nnz {
+        if nb < 2 || (2 * nz.iter().max().unwrap() > nnz && !has('x')) {
             continue;
         }
         let mut nc = vec![0u32; p.n];
@@ -289,7 +289,7 @@ fn detect(p: &MipProblem, r: &Rows, cap: f64) -> Option<(u16, Split)> {
         }
         let area: f64 = (0..p.n).filter(|&c| nr[c] > 0).map(|c| nr[c] as f64 * nc[c] as f64).sum::<f64>() + nl as f64 * p.n as f64;
         let white = 1.0 - area / (m as f64 * p.n as f64);
-        if white > 0.0 {
+        if white > 0.0 || has('x') {
             cand.push((white, keep));
         }
     }
@@ -319,7 +319,7 @@ fn detect(p: &MipProblem, r: &Rows, cap: f64) -> Option<(u16, Split)> {
         }
         // 仲間がいて、下界が LP 緩和を越えうるブロックの非零の数が、つなぐ行の非零の数以上
         let good = |b: &(Vec<usize>, Vec<usize>)| b.1.iter().any(|&j| p.is_int[j]) && (b.0.len() >= 2 || !easy(r.kind[b.0[0]]));
-        let tw: usize = sp.blocks.iter().zip(&sig).filter(|(b, s)| c[s] >= 2 && good(b)).map(|(b, _)| b.0.iter().map(|&i| r.rows[i].len()).sum::<usize>()).sum();
+        let tw: usize = sp.blocks.iter().zip(&sig).filter(|(b, s)| (c[s] >= 2 || has('x')) && good(b)).map(|(b, _)| b.0.iter().map(|&i| r.rows[i].len()).sum::<usize>()).sum();
         let ln: usize = sp.link.iter().map(|&i| r.rows[i].len()).sum();
         if tw > 0 && (tw >= ln || has('x')) {
             if has('v') {
@@ -764,6 +764,11 @@ impl Dw {
         let tk = crate::ticks::total();
         let _b = crate::ticks::budget_guard(budget);
         let r = solver::solve_exact_isolated(&q, params, pre);
+        // 診断 `ENOMOTO_MIP_DWBOUND_DUMP=置き場`: 価格付けの問題と答えを書き出す (外の解き手との突き合わせ用)
+        if let Some(d) = env_str!("ENOMOTO_MIP_DWBOUND_DUMP") {
+            super::super::dump_mps(&q, &format!("{d}/p{}.mps", self.stats[0]));
+            eprintln!("DWPRICE\t{}\t{k}\t{pre}\t{:?}\t{:?}\t{:?}\t{gap}", self.stats[0], r.status, r.objective, r.best_bound);
+        }
         self.stats[0] += 1;
         self.max_price = self.max_price.max(crate::ticks::total() - tk);
         let lb = match r.status {
@@ -771,7 +776,10 @@ impl Dw {
                 if r.status != MipStatus::Optimal {
                     self.stats[1] += 1;
                 }
-                r.objective.map_or(r.best_bound, |z| r.best_bound.min(z))
+                // ギャップを許した求解が「最適」で返るとき、サブ MIP の `best_bound` は解の値のまま (証明した下界ではない) ことがあるので、
+                // 解の値からギャップの分を引いた値までしか認めない (fuzz の 1003399 で 96 回中 10 回、最適値を越えていた)
+                let g = if r.status == MipStatus::Optimal && gap > 0.0 { gap } else { 0.0 };
+                r.objective.map_or(r.best_bound, |z| r.best_bound.min(z - g * z.abs().max(1.0)))
             }
             MipStatus::Infeasible => INF,
             _ => -INF,
