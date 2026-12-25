@@ -2414,17 +2414,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let mut add: Vec<(Vec<(usize, f64)>, f64)> = Vec::new();
             if let Some(pool) = self.hc_pool.as_ref() {
                 for c in pool.live() {
-                    if c.iter().all(|l| holds(l)) {
+                    if c.iter().all(|l| holds(&l)) {
                         dead = true;
                         break;
                     }
-                    if c.iter().any(|l| never(l)) {
+                    if c.iter().any(|l| never(&l)) {
                         continue;
                     }
                     let mut row: Vec<(usize, f64)> = Vec::with_capacity(c.len());
                     let mut n1 = 0.0;
                     let mut ok = true;
-                    for &(j, upper, v) in c {
+                    for (j, upper, v) in c.iter() {
                         if !(p.is_int[j] && p.col_lo[j] >= 0.0 && p.col_up[j] <= 1.0) {
                             ok = false;
                             break;
