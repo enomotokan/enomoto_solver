@@ -268,6 +268,11 @@ impl Workspace {
     }
 }
 
+/// `Σ |a_i b_i|` (足す順は決まっている)
+fn abs_dot(a: &[f64], b: &[f64]) -> f64 {
+    a.iter().zip(b).map(|(x, y)| (x * y).abs()).sum()
+}
+
 /// 前処理で消去された変数 (`doubleton`/`colsingleton`/平行列など) の値を、後処理ログを
 /// **逆順**にたどって復元し、最後にスケーリングを戻して元の変数空間の解を返す。
 /// `x` はスケーリング後の空間の値 (各 `Substitution` もその空間で記録されている)。
@@ -412,7 +417,15 @@ pub fn solve(qp: &QpStd) -> IpmResult {
         let bnd_g = EPS_ABS + EPS_REL * cx.abs().max(by.abs()).max(hz.abs());
 
         if primal_res_inf <= bnd_p && dual_res_inf <= bnd_d && gap <= bnd_g {
-            return IpmResult { status: Status::Optimal, x: Some(unscale_with_substitutions(&x, &sc, &postsolve_log)) };
+            // 目的値の誤差の見積りを、元の問題の目的値に対する相対でも見る。前処理の代入は目的関数に大きな定数を移し、縮小後の
+            // `c·x` が元の目的値より何桁も大きいことがある (scripts/lp_fuzz_wide.py の種 228: 1.5e10 と 1.8e5) ので、縮小後の
+            // 大きさに対する相対だけでは、元の目的値が 1e-4 ずれた点も通る。見積りは `c·x` のずれを作る 4 つの項を絶対値で足す。
+            // だめなら反復を続け、停滞したら結論なし (単体法に渡す)
+            let err = dot(&s, &z) + abs_dot(&y, &ws.primal_res[..p]) + abs_dot(&z, &ws.primal_res[p..]) + abs_dot(&x, &ws.dual_res);
+            let x_orig = unscale_with_substitutions(&x, &sc, &postsolve_log);
+            if err <= EPS_ABS + EPS_REL * dot(&qp.c, &x_orig).abs() {
+                return IpmResult { status: Status::Optimal, x: Some(x_orig) };
+            }
         }
 
         // ρ と δ が両方とも下限に達しているか
