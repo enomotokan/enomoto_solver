@@ -9,10 +9,14 @@ R=$(cd "$(dirname "$0")" && pwd); pkg=$1; mb=$2; w=$3; n=$4; b=$5; T=$6; seeds=$
 ND=$(python3 -B -c "import sys; sys.argv=['x']; sys.path.insert(0,'$R'); import timeline; print(' '.join(f'{k}={v}' for k,v in timeline.ND.items()))") || exit 1
 bash $R/dump.sh $pkg $mb $D $n; [ -e $D/$n.${b}f.map ] || { echo "$n $b: 畳めない"; exit; }
 q=$w/$n.$b; c=$w/$n.$b.cut; rm -rf $c; mkdir -p $c
-env PYTHONPATH=$pkg $ND ENOMOTO_MIP_DEBUG_NO_OWN_CUTOFF=1 ENOMOTO_DISABLE_PARALLELCOLS=1 ENOMOTO_MIP_FOLD=0 ENOMOTO_MIP_LOG=1 ENOMOTO_MIP_DEBUG_DUMP_CUT_LP=$c python3 $R/bounds.py --one $D/$n.${b}f.mps $T 1 > $q.child.log 2>&1
+env PYTHONPATH=$pkg $ND ENOMOTO_MIP_DEBUG_NO_OWN_CUTOFF=1 ENOMOTO_MIP_COMPSPLIT=0 ENOMOTO_MIP_RESTART_DROP_FIXED=0 ENOMOTO_DISABLE_PARALLELCOLS=1 ENOMOTO_MIP_FOLD=0 ENOMOTO_MIP_LOG=1 ENOMOTO_MIP_DEBUG_DUMP_CUT_LP=$c python3 $R/bounds.py --one $D/$n.${b}f.mps $T 1 > $q.child.log 2>&1
 f=$(ls -t $c/*Optimal.mps 2>/dev/null | head -1); [ -n "$f" ] || { echo "$n $b: 子のカットの LP がない"; exit; }
 P=$D/$n.P-$b.mps; timeout 1800 python3 -B $R/pullback.py $D/$n.$b.mps $D/$n.${b}f.mps $D/$n.${b}f.map $f $P > $q.pull 2>&1 || { echo "$n $b: 戻しに失敗"; tail -2 $q.pull; exit; }
 find $c -type f ! -path "$f" -delete
+# 保証: 戻した後の LP の値 >= 子の最後のカットの回の値 (ログの obj)。.pull の child_lp_dumped は子の前処理が動かした定数項を知らないのでずれることがある
+grep -hE "MIP: cut round [0-9]+: [0-9]+ cuts \(of" $q.child.log | tail -1 | python3 -c "
+import json,re,sys; z=float(re.search(r'obj ([-+0-9.e]+)', sys.stdin.read())[1]); v=json.loads(open('$q.pull').read().splitlines()[-1])['orig_plus'][0]
+print('$n $b 保証', 'OK' if v >= z - 1e-6 * (1 + abs(z)) else 'NG', '子', z, '戻した後', v)"
 if [ -n "$sol" ]; then python3 -B $R/check_sol.py $mb/$n.mps.gz $sol $D/$n.$b.mps $P > $q.check 2>&1; cat $q.check; fi
 cs=$(grep -E "MIP: cut round [0-9]+: [0-9]+ cuts \(of" $q.child.log | tail -1 | sed -E 's/.*\(([0-9]+)\.[0-9]+s\)$/\1/'); cs=${cs:-0}
 one() { # 腕 MPS 上限 種
