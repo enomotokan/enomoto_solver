@@ -433,7 +433,8 @@ fn gcd(a: i128, b: i128) -> i128 {
 
 /// 学んだ線形の行
 struct Row {
-    coefs: Vec<(usize, f64)>,
+    /// 理由の表 ([`super::lcg`]) と共有する (入れた後は変えない)
+    coefs: std::sync::Arc<[(usize, f64)]>,
     rhs: f64,
     lbd: u32,
     uses: u32,
@@ -553,6 +554,11 @@ impl LinPool {
     pub(crate) fn row(&self, r: u32) -> (&[(usize, f64)], f64) {
         let w = &self.rows[r as usize];
         (&w.coefs, w.rhs)
+    }
+
+    /// 行 `r` の係数の共有の参照 (理由の表が写さずに持つ)
+    pub(crate) fn row_shared(&self, r: u32) -> std::sync::Arc<[(usize, f64)]> {
+        self.rows[r as usize].coefs.clone()
     }
 
     /// 列 `j` を含む行
@@ -696,7 +702,7 @@ impl LinPool {
 
     /// 打ち切り値に頼らない行 (印のない行。外の行を除く) を、(係数, 右辺, 一度でも使われたか) で返す (試作 `ENOMOTO_MIP_LINPRE`)
     pub(crate) fn feas_rows(&self) -> Vec<(Vec<(usize, f64)>, f64, bool)> {
-        self.rows.iter().filter(|w| !w.dep && w.ext.is_none()).map(|w| (w.coefs.clone(), w.rhs, w.used_ever)).collect()
+        self.rows.iter().filter(|w| !w.dep && w.ext.is_none()).map(|w| (w.coefs.to_vec(), w.rhs, w.used_ever)).collect()
     }
 
     fn add(&mut self, p: &MipProblem, coefs: Vec<(usize, f64)>, rhs: f64, lbd: u32) {
@@ -730,7 +736,7 @@ impl LinPool {
         }
         let card = ext.is_none() && card_k(p, &coefs, rhs).is_some();
         let dep = self.dep_mode || ext.is_some();
-        self.rows.push(Row { coefs, rhs, lbd, uses: 0, age: self.clock, used_ever: false, card, ext, dep });
+        self.rows.push(Row { coefs: coefs.into(), rhs, lbd, uses: 0, age: self.clock, used_ever: false, card, ext, dep });
         self.st[1] += 1;
         if !self.all {
             self.fresh.push(r);
@@ -756,7 +762,7 @@ impl LinPool {
             }
             use std::hash::{Hash, Hasher};
             let mut hs = std::collections::hash_map::DefaultHasher::new();
-            for &(j, a) in &w.coefs {
+            for &(j, a) in w.coefs.iter() {
                 (j, a.to_bits()).hash(&mut hs);
             }
             match w.ext {
@@ -769,7 +775,7 @@ impl LinPool {
         }
         self.cols = super::listmap::ListMap::new(n);
         for (r, w) in self.rows.iter().enumerate() {
-            for &(j, _) in &w.coefs {
+            for &(j, _) in w.coefs.iter() {
                 self.cols.push(j, r as u32);
             }
         }

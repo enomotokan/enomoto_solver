@@ -212,13 +212,8 @@ pub(crate) fn split(prob: &mut MipProblem, verbose: bool) -> usize {
         }
     }
     if k > 0 && dropped == 0 {
-        let mut cols: Vec<Vec<(usize, f64)>> = vec![Vec::new(); prob.n];
-        for (i, r) in prob.rows.iter().enumerate() {
-            for &(j, v) in r {
-                cols[j].push((i, v));
-            }
-        }
-        prob.cols = cols;
+        prob.cols = Vec::new();
+        prob.cols = MipProblem::columns_of(prob.n, &prob.rows);
         prob.nnz = prob.rows.iter().map(|r| r.len()).sum();
     }
     if verbose {
