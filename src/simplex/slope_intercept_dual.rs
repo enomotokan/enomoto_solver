@@ -1788,15 +1788,15 @@ pub(crate) fn xprof_enable(on: bool) {
 
 thread_local! {
     /// 試作 `ENOMOTO_MIP_LPPROBE_FIX` の `d` (analysis/lpprobe_20261126): 前処理の LP プロービングの子の LP の間 (このスレッドで
-    /// [`lpprobe_dse_scope`] で立てた間) だけ、厳密な DSE 重みを (行列の場所, 行の数, 基底) ごとに覚えて使い回す
+    /// [`lpprobe_dse_scope`] で立てた間) だけ、厳密な DSE 重みを (行列, 行の数, 基底) ごとに覚えて使い回す
     static LPP_DSE_ON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    static LPP_DSE: std::cell::RefCell<Option<(usize, usize, Vec<usize>, Vec<f64>, bool, [u64; crate::ticks::NK])>> = const { std::cell::RefCell::new(None) };
+    static LPP_DSE: std::cell::RefCell<Option<(std::sync::Weak<super::CscMat>, usize, Vec<usize>, Vec<f64>, bool, [u64; crate::ticks::NK])>> = const { std::cell::RefCell::new(None) };
     /// 診断: [使い回した回数, 作った回数, 検査で値が違った回数]
     static LPP_DSE_STATS: std::cell::Cell<[u64; 3]> = const { std::cell::Cell::new([0; 3]) };
 }
 
 /// 厳密な DSE 重み ([`super::DseState::from_basis`]) を作る。`ENOMOTO_MIP_LPPROBE_FIX` の `d` の間 ([`lpprobe_dse_scope`]) は、
-/// 同じ行列 (`std` の場所・行の数) の同じ基底を一から分解した直後 (`lu_fresh`、前の分解を使わない [`refactorize`]) なら、前に作った重みを
+/// 同じ行列 (`cols` の実体・行の数) の同じ基底を一から分解した直後 (`lu_fresh`、前の分解を使わない [`refactorize`]) なら、前に作った重みを
 /// そのまま返す。一から分解した LU は基底だけで決まるので、重みは作り直した値とビット単位で同じ (前処理の LP プロービングの子の LP は
 /// どれも同じ基底から始まり、LU の更新が 64 回を超えているので毎回一から分解し、m 回の BTRAN で重みを作り直していた。
 /// cvs16r128-89 では子の LP 1 本に約 0.12 秒)。期限で途中まで作った重み (残りは単位重み) は覚えない。
@@ -1806,8 +1806,10 @@ fn lpp_dse_exact(std: &StdForm, basis: &[usize], m: usize, lu: &sparse_lu::FtLu,
     if !LPP_DSE_ON.with(|c| c.get()) || lu.update_count() != 0 {
         return super::DseState::from_basis(m, lu);
     }
-    let key = (std as *const StdForm as usize, m);
-    let hit = LPP_DSE.with(|c| c.borrow().as_ref().filter(|e| e.0 == key.0 && e.1 == key.1 && e.2 == basis).map(|e| (e.3.clone(), e.4, e.5)));
+    // 行列の同一性は列の行列 (`cols`) の `Weak` で見る (持っている間は番地が使い回されない)。前は `std` の番地で見ていたので、前の行列を捨てた後に別の行列が同じ番地に置かれて
+    // 行の数と基底も同じとき、前の行列の重みを使う作りだった (analysis/memtree_20261224 の 5.12 節)
+    let same = |e: &std::sync::Weak<super::CscMat>| std::ptr::eq(e.as_ptr(), std::sync::Arc::as_ptr(&std.cols));
+    let hit = LPP_DSE.with(|c| c.borrow().as_ref().filter(|e| same(&e.0) && e.1 == m && e.2 == basis).map(|e| (e.3.clone(), e.4, e.5)));
     let check = env_str!("ENOMOTO_MIP_LPPROBE_DIAG") == Some("dsecheck");
     let bump = |k: usize| {
         LPP_DSE_STATS.with(|c| {
@@ -1839,7 +1841,7 @@ fn lpp_dse_exact(std: &StdForm, basis: &[usize], m: usize, lu: &sparse_lu::FtLu,
     let tk: [u64; crate::ticks::NK] = std::array::from_fn(|k| tk1[k].wrapping_sub(tk0[k]));
     bump(1);
     if !past() {
-        LPP_DSE.with(|c| *c.borrow_mut() = Some((key.0, key.1, basis.to_vec(), r.w.clone(), r.use_parallel, tk)));
+        LPP_DSE.with(|c| *c.borrow_mut() = Some((std::sync::Arc::downgrade(&std.cols), m, basis.to_vec(), r.w.clone(), r.use_parallel, tk)));
     }
     r
 }
