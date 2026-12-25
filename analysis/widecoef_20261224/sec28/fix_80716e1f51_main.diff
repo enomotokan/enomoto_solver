@@ -1,0 +1,78 @@
+diff --git a/src/mip/separation.rs b/src/mip/separation.rs
+index 5e68230..ac7f7d7 100644
+--- a/src/mip/separation.rs
++++ b/src/mip/separation.rs
+@@ -7739,7 +7739,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                     }
+                     // カットを作る (集約行と、その符号を反転したもの)
+                     let n_before = cands.len();
+-                    let amax = touched.iter().fold(0.0f64, |mx, &k| mx.max(agg[k].abs()));
++                    let amax = base_amax(&touched, &agg, vars);
+                     let base: Vec<(usize, f64)> = touched.iter().filter(|&&k| base_term_keep(agg[k], k, n, vars, 1e-9 * amax.max(1.0)) || k >= n && agg[k] != 0.0).map(|&k| (k, agg[k])).collect();
+                     if super::lassoagg::log_on() {
+                         super::lassoagg::note(0, base.iter().filter(|&&(k, _)| k < n && !vars.is_int[k] && bound_dist(k) > 0.0).count(), path.len());
+@@ -8035,7 +8035,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 }
+                 agg[n + i] -= wt;
+             }
+-            let amax = touched.iter().fold(0.0f64, |mx, &k| mx.max(agg[k].abs()));
++            let amax = base_amax(&touched, &agg, vars);
+             let base: Vec<(usize, f64)> = touched.iter().filter(|&&k| base_term_keep(agg[k], k, n, vars, 1e-9 * amax.max(1.0)) || k >= n && agg[k] != 0.0).map(|&k| (k, agg[k])).collect();
+             if log {
+                 la::note(2, base.iter().filter(|&&(k, _)| k < n && bdd[k] > 0.0).count(), sup.len());
+@@ -8211,7 +8211,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 if step > 0 || extra {
+                     let n_before = cands.len();
+                     let mut base: Vec<(usize, f64)> = Vec::with_capacity(touched.len() + weights.len());
+-                    let amax = touched.iter().fold(0.0f64, |mx, &j| mx.max(agg[j].abs()));
++                    let amax = base_amax(&touched, &agg, vars);
+                     for &j in &touched {
+                         if base_term_keep(agg[j], j, n, vars, 1e-9 * amax.max(1.0)) {
+                             base.push((j, agg[j]));
+@@ -10152,7 +10152,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                         }
+                     }
+                     touched.sort_unstable();
+-                    let amax = touched.iter().fold(0.0f64, |mx, &j| mx.max(agg[j].abs()));
++                    let amax = base_amax(&touched, &agg, &vars);
+                     let mut base: Vec<(usize, f64)> = touched.iter().filter(|&&j| base_term_keep(agg[j], j, n, &vars, 1e-9 * amax.max(1.0))).map(|&j| (j, agg[j])).collect();
+                     let mut slk: Vec<(usize, f64)> = wts.iter().filter(|&&(i, _)| aux.is_none() || i < m0).map(|&(i, w)| (n + i, -w)).collect();
+                     slk.sort_unstable_by_key(|&(k, _)| k);
+@@ -12982,6 +12982,15 @@ pub(super) fn g0_adjacent(p: &super::problem::MipProblem, dom: &super::domain::D
+     false
+ }
+ 
++/// [`base_term_keep`] の閾値に使う最大の |係数|。固定された列 (lo = up) は数えない: 固定の列は定数として右辺に入り、カットの大きさ (δ) を
++/// 決めないので、その係数が大きいと閾値だけが大きくなり、カットの係数に比べて小さくない項を右辺を緩めずに落とす。lp_fuzz_wide mip 種 2864:
++/// 0 に固定した列の係数 9.0e13 で閾値が 9.0e4 になり、値が数百の項を落として、δ = 1.05e8 のカットが最適解を 8.5e-6 切った
++/// (analysis/widecoef_20261224 28 節)。`ENOMOTO_T_PATH_BASE_AMAX_FREE=0` で従来どおり固定の列も数える
++fn base_amax(touched: &[usize], agg: &[f64], vars: &super::cuts::CutVars) -> f64 {
++    let free = tunable!("ENOMOTO_T_PATH_BASE_AMAX_FREE", 1usize, usize) != 0;
++    touched.iter().filter(|&&k| !free || vars.lo[k] != vars.up[k]).fold(0.0f64, |mx, &k| mx.max(agg[k].abs()))
++}
++
+ /// 集約した基底の行 (`Σ a_k x_k - Σ w_i s_i = 0`、右辺 0 のまま CMIR などに渡す) に項 `a x_k` を残すか (HIGHSFIX、analysis/highsfix_20261211)。
+ /// 係数が `thr` (= 1e-9 × 最大の |係数|) を越えれば残す。越えなくても、列の取りうる値で項 `|a| max(|lo|, |up|)` が `thr` を越えるなら残す
+ /// (落とすと右辺を緩めずに基底が |a x| だけずれ、MIR の丸めで有効でないカットになる。HiGHS #3507 と同じ形)。残した小さい係数は
+@@ -12997,3 +13006,21 @@ fn base_term_keep(a: f64, k: usize, n: usize, vars: &super::cuts::CutVars, thr:
+     let m = vars.lo[k].abs().max(vars.up[k].abs());
+     !(a.abs() * m <= thr)
+ }
++
++#[cfg(test)]
++mod base_amax_tests {
++    use super::{base_amax, base_term_keep};
++
++    /// 0 に固定した列の大きい係数は閾値を上げない: カットの係数 (1e8) に比べて小さくない項 (48 x、x <= 7) を落とさない
++    #[test]
++    fn fixed_column_does_not_raise_the_drop_threshold() {
++        let (lo, up, x) = ([0.0; 3], [0.0, 10.0, 7.0], [0.0; 3]);
++        let is_int = [true; 3];
++        let vars = super::super::cuts::CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: None, imp: None };
++        let agg = [9.0e13, 1.0e8, 48.0];
++        let amax = base_amax(&[0, 1, 2], &agg, &vars);
++        assert_eq!(amax, 1.0e8);
++        assert!(base_term_keep(agg[2], 2, 3, &vars, 1e-9 * amax));
++        assert!(!base_term_keep(agg[2], 2, 3, &vars, 1e-9 * agg[0]));
++    }
++}
