@@ -826,7 +826,7 @@ mod tests {
                 cu[nb + k * nb + b] = dk.min((cap / sizes[k]).floor());
             }
         }
-        MipProblem::from_rows(p.col_lo.clone(), cu, p.cost.clone(), 0.0, 1.0, p.is_int.clone(), p.rows.iter().map(|r| r.to_vec()).collect(), lo, up)
+        MipProblem::from_rows(p.col_lo.clone(), cu, p.cost.clone(), 0.0, 1.0, p.is_int.clone(), p.rows.iter().map(|r| r.to_vec()).collect::<Vec<_>>(), lo, up)
     }
 
     #[test]
