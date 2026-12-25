@@ -146,6 +146,25 @@ impl Back {
     }
 }
 
+/// 試作 `ENOMOTO_MIP_POLISH_KEEP` (src/mip/mod.rs の `polish_keep_basis`): 行 `rows` + 外す行からなる LP の正則な基底から、外す行を除いた基底を作る。
+/// `cols` は外す行のスラックを除いた基底の列 (構造列 `j < n`、行 `n + i`)、`gone` は外す行のうちスラックが非基底 (効いている) もの。
+/// スラックが基底にいる外す行は、その行と列を一緒に除くだけなので正則のまま。効いている行の分だけ列が余るので [`surplus`] で外す。
+/// 列の数が合わない・外せないときは `None`
+pub(crate) fn drop_rows(n: usize, rows: &[Vec<(usize, f64)>], gone: &[Vec<(usize, f64)>], mut cols: Vec<usize>) -> Option<Vec<usize>> {
+    if cols.len() != rows.len() + gone.len() || cols.iter().any(|&v| v >= n + rows.len()) {
+        return None;
+    }
+    if !gone.is_empty() {
+        let drop = surplus(n, rows, gone, &cols)?;
+        let mut p = 0;
+        cols.retain(|_| {
+            p += 1;
+            !drop[p - 1]
+        });
+    }
+    Some(cols)
+}
+
 /// `rows` と外した行 `gone` を合わせた (m + k) 次の基底 `cols` から、`gone` の各行のスラックと入れ替えて外す k 列の印。
 /// 入れ替えの軸は B^-1 e の絶対値が最大の位置 (0 でなければ入れ替えた後も正則)。元の基底が特異なら `None`
 fn surplus(n: usize, rows: &[Vec<(usize, f64)>], gone: &[Vec<(usize, f64)>], cols: &[usize]) -> Option<Vec<bool>> {
@@ -228,6 +247,37 @@ mod tests {
             .enumerate()
             .map(|(i, r)| b.iter().map(|&v| if v < n { r.iter().filter(|e| e.0 == v).map(|e| e.1).sum() } else { (v - n == i) as u8 as f64 }).collect())
             .collect()
+    }
+
+    /// 正則な基底から行を除いた基底 ([`drop_rows`]) は正則で、列が残る行の数だけある
+    #[test]
+    fn dropped_rows_leave_a_regular_basis() {
+        let mut s = 777u64;
+        let mut rnd = |k: usize| {
+            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (s >> 33) as usize % k
+        };
+        let mut tight = 0;
+        for _ in 0..400 {
+            let (n, m, k) = (4 + rnd(5), 2 + rnd(4), 1 + rnd(3));
+            let rows: Vec<Vec<(usize, f64)>> = (0..m + k).map(|_| (0..n).filter_map(|j| (rnd(3) > 0).then(|| (j, rnd(9) as f64 - 4.0))).filter(|e| e.1 != 0.0).collect()).collect();
+            let mut b: Vec<usize> = (n..n + m + k).collect();
+            for _ in 0..12 {
+                let (p, v) = (rnd(m + k), rnd(n));
+                if !b.contains(&v) {
+                    let o = std::mem::replace(&mut b[p], v);
+                    if det(dense(n, &rows, &b)).abs() < 1e-6 {
+                        b[p] = o;
+                    }
+                }
+            }
+            let gone: Vec<Vec<(usize, f64)>> = (m..m + k).filter(|&i| !b.contains(&(n + i))).map(|i| rows[i].clone()).collect();
+            tight += !gone.is_empty() as usize;
+            let c = drop_rows(n, &rows[..m], &gone, b.iter().copied().filter(|&v| v < n + m).collect()).expect("行を除けない");
+            assert_eq!(c.len(), m);
+            assert!(det(dense(n, &rows[..m], &c)).abs() > 1e-9);
+        }
+        assert!(tight > 100, "効いている行を除く形を十分に試していない: {tight}");
     }
 
     /// 行の追加・削除を重ねても、控えを今の行に合わせた基底は正則で、列が行の数だけある
