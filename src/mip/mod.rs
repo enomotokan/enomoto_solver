@@ -5495,7 +5495,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                     solver::solve(&prob, remaining(params))
                 }
             } };
-            if outer_level && hnfcut::on() && env_str!("ENOMOTO_MIP_HNFPRE_QUIET").is_none() {
+            if outer_level && hnfcut::on() && crate::diag_on() && env_str!("ENOMOTO_MIP_HNFPRE_QUIET").is_none() {
                 eprintln!("{}", hnfcut::stats_line());
             }
             solver::RESUME_HOOK.with(|s| *s.borrow_mut() = None);
@@ -6596,7 +6596,7 @@ fn rowdom(p: MipProblem, mode: &str, _verbose: bool) -> MipProblem {
     };
     let (sides, npairs) = crate::presolve::rowdominance::find_dominated_sides(p.n, &p.rows, &p.row_lo, &p.row_up, &p.col_lo, &p.col_up, &protect, &mut stop);
     if let Some(w) = why {
-        eprintln!("MIP: ROWDOM: stopped by {w} after {npairs} pairs ({:.3}s, expected {est_secs:?}s by the measured seconds per tick, time left {:?})", t0.elapsed().as_secs_f64(), presolve_secs_left());
+        diag_log!("MIP: ROWDOM: stopped by {w} after {npairs} pairs ({:.3}s, expected {est_secs:?}s by the measured seconds per tick, time left {:?})", t0.elapsed().as_secs_f64(), presolve_secs_left());
         return p;
     }
     // 探している間に期限を過ぎたら、見つけた分も使わない (変化なし)
@@ -6612,7 +6612,7 @@ fn rowdom(p: MipProblem, mode: &str, _verbose: bool) -> MipProblem {
     let ndrop = drop.iter().filter(|&&d| d).count();
     let nhalf = sides.len() - (0..p.m).filter(|&i| drop[i]).map(|i| up_off[i] as usize + lo_off[i] as usize).sum::<usize>();
     // 段階 1 の数え (既定オフの試作なので verbose に依らず出す)
-    eprintln!("MIP: ROWDOM: {} dominated sides of {} rows ({} rows dropped, {} ranged rows lose one side), {} pairs compared ({:.3}s{})", sides.len(), p.m, ndrop, nhalf, npairs, t0.elapsed().as_secs_f64(), if mode == "c" { ", count only" } else { "" });
+    diag_log!("MIP: ROWDOM: {} dominated sides of {} rows ({} rows dropped, {} ranged rows lose one side), {} pairs compared ({:.3}s{})", sides.len(), p.m, ndrop, nhalf, npairs, t0.elapsed().as_secs_f64(), if mode == "c" { ", count only" } else { "" });
     if mode == "c" || sides.is_empty() {
         return p;
     }
@@ -9151,7 +9151,7 @@ fn hnf_register_final(prob: &MipProblem, d: &[f64]) {
     let int_ok: Vec<bool> = (0..prob.n).map(|j| d.get(j).is_none_or(|&d| d == 1.0)).collect();
     let res = hnf::analyze(prob, &int_ok);
     let t = if res.stats.infeasible { None } else { hnf::make_table(prob, &int_ok, &res.info) };
-    if env_str!("ENOMOTO_MIP_HNFPRE_QUIET").is_none() {
+    if crate::diag_on() && env_str!("ENOMOTO_MIP_HNFPRE_QUIET").is_none() {
         eprintln!("HNFPRE: final table: {} congruences ({:.3}s)", t.as_ref().map_or(0, |t| t.m.iter().filter(|&&m| m > 1).count()), res.stats.secs);
     }
     if let Some(t) = t {
@@ -9165,7 +9165,7 @@ fn hnf_register_final(prob: &MipProblem, d: &[f64]) {
 fn hnf_presolve(mut prob: MipProblem, mut postsolve: Vec<crate::presolve::PostsolveStep>, scaling: crate::presolve::scaling::Scaling, pre_submip: bool) -> Option<Presolved> {
     // `ENOMOTO_MIP_HNFSUBST` だけなら `bounds` と同じ (実行不能・固定・上下限の丸め) をしてから置き換える
     let mode = hnf::mode().or(hnfsubst::on().then_some(hnf::Mode::Bounds))?;
-    let quiet = env_str!("ENOMOTO_MIP_HNFPRE_QUIET").is_some();
+    let quiet = !crate::diag_on() || env_str!("ENOMOTO_MIP_HNFPRE_QUIET").is_some();
     for round in 0..4 {
         let int_ok: Vec<bool> = (0..prob.n).map(|j| scaling.d.get(j).is_none_or(|&d| d == 1.0)).collect();
         let res = hnf::analyze(&prob, &int_ok);
