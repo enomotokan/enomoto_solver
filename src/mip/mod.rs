@@ -5413,7 +5413,8 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             solver::MipResult { status: MipStatus::Infeasible, x: None, objective: None, best_bound: f64::INFINITY, nodes: 0, lp_iterations: 0 }
         }
         Some(Presolved::Reduced { mut prob, mut postsolve, scaling }) => {
-            if sumcut::lossless() {
+            // (子の中のサブ MIP の前処理は別の問題なので受け取らない)
+            if sumcut::lossless() && !params.submip && heuristics::SUBMIP_DEPTH.with(|d| d.get()) == 0 {
                 sumcut::child_scale(&scaling.d);
             }
             // [`premarg`] の `p`: 外側の最初の求解 (成分に分けた子でもない) の前処理の記録だけを FJ のスレッドに渡す ([`premarg_handoff`])

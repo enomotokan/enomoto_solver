@@ -13002,7 +13002,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 足したら真
     fn sumcut_add(&mut self) -> bool {
         let lb = self.lp.objective() + self.p.offset;
-        let Some(rows) = super::sumcut::collect(self.p.n, lb.max(self.root_cut_lb), || self.time_up()) else { return false };
+        let Some(rows) = super::sumcut::collect(self.p.n, lb.max(self.root_cut_lb), || self.secs_left()) else { return false };
         let (m0, st0, it0, t0) = (self.lp.num_rows(), self.lp.save_state(), self.lp.total_iterations(), Instant::now());
         self.add_cut_rows(&rows);
         // 足した後の LP は、カットを積んだ基底から始めると終わらないことがある (kumeu で 172 秒)。根の LP と同じ手間までで解けなければ、
@@ -13012,7 +13012,43 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let _b = crate::ticks::budget_guard(self.root_lp_ticks.max(1e8));
             self.lp.solve(&lim)
         };
-        if st != LpStatus::Optimal && !self.time_up() {
+        if st != LpStatus::Optimal && !self.time_up() && super::sumcut::has('w') {
+            let cap = crate::ticks::total();
+            let (it1, mut left, mut added, mut rounds) = (self.lp.total_iterations(), rows.clone(), 0, 0);
+            let drop_from = |s: &mut Self, m: usize, st: &_| {
+                let remove: Vec<bool> = (0..s.lp.num_rows()).map(|i| i >= m).collect();
+                s.delete_lp_rows(&remove);
+                s.lp.restore_state(st);
+                s.lp.solve(&SolveLimits { deadline: s.deadline, ..Default::default() })
+            };
+            st = drop_from(self, m0, &st0);
+            while st == LpStatus::Optimal && !self.time_up() {
+                let x = self.lp.col_values();
+                let (v, rest): (Vec<_>, Vec<_>) = left.into_iter().partition(|(c, lo, up)| {
+                    let a: f64 = c.iter().map(|&(j, a)| a * x[j]).sum();
+                    let e = 1e-6 * (1.0 + a.abs());
+                    a < lo - e || a > up + e
+                });
+                left = rest;
+                if v.is_empty() {
+                    break;
+                }
+                let (m1, s1) = (self.lp.num_rows(), self.lp.save_state());
+                self.add_cut_rows(&v);
+                let r = {
+                    let _b = crate::ticks::budget_guard((2.0 * cap - crate::ticks::total()).max(1.0));
+                    self.lp.solve(&lim)
+                };
+                if r != LpStatus::Optimal {
+                    st = drop_from(self, m1, &s1);
+                    break;
+                }
+                (added, rounds) = (added + v.len(), rounds + 1);
+            }
+            if self.params.verbose {
+                eprintln!("MIP: SUMCUT: violated rows only: {added} rows in {rounds} rounds ({} left), {st:?} obj {:.10e}, {} iters ({:.2}s)", left.len(), self.lp.objective() + self.p.offset, self.lp.total_iterations() - it1, t0.elapsed().as_secs_f64());
+            }
+        } else if st != LpStatus::Optimal && !self.time_up() {
             let (n, m) = (self.p.n, self.lp.num_rows());
             let it1 = self.lp.total_iterations();
             self.lp.set_basis_cols(&(n..n + m).collect::<Vec<_>>(), Some(&vec![0.0; n]));
