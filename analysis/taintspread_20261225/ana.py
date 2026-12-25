@@ -8,6 +8,8 @@ solu = {}
 for l in open("scripts/miplib2017-v31.solu"):
     t = l.split()
     if len(t) >= 2: solu[t[1]] = (t[0], float(t[2]) if len(t) > 2 else None)
+# .solu の 204.08170701 は整数のずれ 3.7e-6 を含む値。整数を丸めて LP を解き直した値を使う (chk_istanbul.py)
+solu["istanbul-no-cutoff"] = ("=opt=", 204.08174924146226)
 D = re.compile(r"TAINTDIAG drop (\d+) at \S+s \(LCG thread, total ([\d.]+)s, sense (\S+), limit (\S+), with constant (\S+), from (\d+), engine closed (\w+), conflicts (\d+)")
 E = re.compile(r"TAINTDIAG end at \S+ \(LCG thread, total ([\d.]+)s, (\d+) drops, (\S+)s since the first drop, (\S+)s in dropped calls, closed later (\w+)")
 rows = [json.loads(l) for l in open(A + "res_td.jsonl")]
@@ -35,7 +37,7 @@ for r in rows:
         else:
             v = ref; k = k or x
         ref1 = v
-        b += any(s * v < s * c - 1e-6 * max(1, abs(c)) for v in ref1)
+        b += any(s * v < s * c - 1e-9 * max(1, abs(c)) for v in ref1)
     bad += b > 0
     print(f"| {q} | {R['status']} | {R['time']:.1f} | {R['objective']} | {solu.get(q, ('', None))[1]} | {k and k[1]} | {k and k[4]} | {','.join(sorted({x[5] for x in d}))} | {n}{' (成分だけ)' if sub and not k else ''} | {R['time']-float(k[1]) if k else 0:.1f} | {'あり ' + str(b) if b else 'なし'} |")
 print(f"\n{len(rows)} 問 {dict(st)}、捨てた回のある問題 {hit}、食い違い {bad}")
