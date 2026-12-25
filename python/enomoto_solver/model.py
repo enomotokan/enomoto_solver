@@ -305,6 +305,7 @@ class Model:
         - ``"ipm_crossover"``: 内点法 + クロスオーバー (Liu & Lu 2024) だけ。内点法が収束しなければ
           二段解法で解き直す。
         - ``"interior"``: 前処理も独立の IP-PMM 内点法 (基底解ではない。突き合わせ検証用)。
+          自分で答えるのは最適だけで、ほか (実行不能・非有界・収束しない) は二段解法で解く。
 
         ``distinguish_infeasible_unbounded``: 単体法の結果状態は既定では ``"optimal"``、
         ``"infeasible"``、``"infeasible_or_unbounded"`` のいずれか。拡張双対単体法の
