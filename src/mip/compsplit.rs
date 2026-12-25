@@ -854,7 +854,7 @@ fn combine(p: &MipProblem, comps: &[Comp], res: Vec<Option<MipResult>>, constant
                     out.objective = Some(z);
                     out.x = Some(x);
                 } else {
-                    eprintln!("MIP: COMPSPLIT: the combined solution is infeasible in the presolved problem (dropped)");
+                    diag_log!("MIP: COMPSPLIT: the combined solution is infeasible in the presolved problem (dropped)");
                     if out.status == MipStatus::Optimal {
                         out.status = MipStatus::NotSolved;
                     }

@@ -180,6 +180,11 @@ fn rel_viol(p: &MipProblem, x: &[f64]) -> f64 {
     v
 }
 
+/// 求解 `id` の控え (拒んだ数) を捨てる (内側の別の問題の求解が終わったとき)
+pub(crate) fn forget(id: u64) {
+    rejects().lock().unwrap().remove(&id);
+}
+
 /// 確かめの結果
 pub(crate) enum Check {
     /// 元の問題でも破れは丸めの内 (または確かめなかった): そのまま受け取る
@@ -214,11 +219,16 @@ fn check_inner(id: u64, tp: &MipProblem, x: &[f64], z: f64) -> Check {
         return Check::Ok;
     };
     let zo = op.objective(&xo);
-    // 写しの確かめ: 元の問題での目的値が木の問題の値と丸めの内で合わなければ、写しが確かでないとみて確かめない
+    // 元の問題での目的値が木から渡された値 `z` と丸めの内で合わない場合。`z` には許容の漏れの見積りが乗っていることがあり、合わなくても
+    // 写しは正しいことが多い (広い係数の種 804: 元の問題の行を絶対 9.9 破る点が、ここを確かめなしで通って木を刈っていた。
+    // analysis/widecoef_20261224 の 11 節)。元の問題で実行可能ならそのまま受け取り、破っていれば下の研磨に回し、直らなければ拒む。
+    // `ENOMOTO_T_MIP_ORIGCHK_MIS=0` で前の形 (どちらも確かめずに受け取る)
     let mag = op.offset.abs() + (0..op.n).map(|j| (op.cost[j] * xo[j]).abs()).sum::<f64>();
     if (zo - z).abs() > 1e-9 * mag.max(1.0) {
         STATS[4].fetch_add(1, Ordering::Relaxed);
-        return Check::Ok;
+        if tunable!("ENOMOTO_T_MIP_ORIGCHK_MIS", 1usize, usize) == 0 || op.is_feasible(&xo, super::domain::FEASTOL) {
+            return Check::Ok;
+        }
     }
     // 元の問題での破れが、木の問題での破れに丸めを足した量以内なら、前処理は破れを増やしていない
     let (vt, vo) = (rel_viol(tp, x), rel_viol(&op, &xo));

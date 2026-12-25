@@ -76,6 +76,21 @@ macro_rules! env_def {
     }};
 }
 
+/// 開発用の診断の行 (標準エラー) を出すか: `ENOMOTO_MIP_LOG` を付けたときだけ
+pub(crate) fn diag_on() -> bool {
+    env_str!("ENOMOTO_MIP_LOG").is_some()
+}
+
+/// 既定で入っている機能の診断の行を標準エラーに出す ([`diag_on`] のときだけ。書式は `eprintln!` と同じ)。
+/// 前は環境変数なしでも、`Model.solve(log=False)` でも画面に出ていた
+macro_rules! diag_log {
+    ($($t:tt)*) => {{
+        if $crate::diag_on() {
+            eprintln!($($t)*);
+        }
+    }};
+}
+
 /// 利用者向けのログを 1 行出す ([`log::line`]。`Model.solve(log=True)` のときだけ。書式は `format!` と同じ)。
 macro_rules! user_log {
     ($($t:tt)*) => {{

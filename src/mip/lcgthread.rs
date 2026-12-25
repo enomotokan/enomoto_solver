@@ -811,7 +811,7 @@ fn report(sh: &Shared) {
         let h: Vec<u64> = HARM.iter().map(|a| a.swap(0, Ordering::Relaxed)).collect();
         eprintln!("LCGHARM flips: {{\"n\": {}, \"acct_n\": {}, \"acct_secs\": {:.4}, \"donate_ev\": {}, \"donate_nodes\": {}, \"held_back\": {}, \"held_then_donated\": {}, \"w_checks\": {}, \"w_maxrel\": {:.3e}, \"log\": [{}]}}", e.flip_log.len(), h[0], h[1] as f64 * 1e-9, h[2], h[3], h[4], h[5], h[6], f64::from_bits(h[7]), v.join(", "));
     }
-    eprintln!(
+    diag_log!(
         "LCGTHREAD: {{\"lcg_secs\": {:.3}, \"conflicts\": {}, \"restarts\": {}, \"rounds\": {}, \"learned\": {}, \"solutions\": {}, \"closed_at\": {}, \"unknown_leaves\": {}, \"leaf_lps\": {}, \"leaf_lp_secs\": {:.3}, \"tree_clauses\": {}, \"tree_sols\": {}, \"ticks\": {}, \"leaf_proofs\": {}, \"leaf_closed_noproof\": {}, \"p_lcg\": {:.4e}, \"p_tree\": {:.4e}, \"t_lcg\": {:.3}, \"t_tree\": {:.3}, \"to_tree\": {}, \"to_lcg\": {}, \"root_wait_secs\": {:.3}, \"root_waits\": {}, \"q_jobs\": {}, \"q_helped\": {}, \"q_help_secs\": {:.3}, \"q_self\": {}, \"q_self_secs\": {:.3}, \"q_maxlen\": {}, \"q_delay_avg\": {:.4}, \"q_delay_max\": {:.4}, \"q_nogoods\": {}, \"q_nogood_len_avg\": {:.2}, \"q_unknown\": {}, \"q_wait_secs\": {:.3}, \"q_sols\": {}, \"lim_delays\": {}, \"lim_delay_avg\": {:.4}, \"lim_delay_max\": {:.4}, \"lim_overtaken\": {}, \"g_lcg\": [{:.4e}, {:.4e}], \"g_tree\": [{:.4e}, {:.4e}], \"g_dup\": {}, \"rc_made\": {}, \"rc_make_secs\": {:.3}, \"rc_added\": {}, \"rc_dup\": {}, \"rc_conflicts\": {}, \"rc_tightened\": {}, \"rc_retargets\": {}, \"rc_live\": {}}}",
         s(0) as f64 * 1e-6,
         s(1),
@@ -964,6 +964,8 @@ pub(crate) fn solve_leaf(lp_slot: &mut Option<crate::simplex::mip_lp::TwoStageLp
                     return LeafLp::Inf(proof_row(lp, p, &lp.row_duals(), true, limit, lo, up));
                 }
             }
+            // 際どい実行不能は信用しない ([`super::solver::leaf_farkas_marginal`])
+            LpStatus::Infeasible if fp && super::solver::leaf_farkas_marginal(&*lp, p) => return LeafLp::Unk,
             LpStatus::Infeasible if fp => {
                 let r = lp.farkas_ray().and_then(|y| {
                     let neg: Vec<f64> = y.iter().map(|v| -v).collect();

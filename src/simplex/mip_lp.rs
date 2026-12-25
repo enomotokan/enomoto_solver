@@ -1068,6 +1068,9 @@ pub fn rebuild_diag_on() -> bool {
 /// [`rebuild_diag_on`] の数 (全部のスレッドの和): 標準形の作り直しの回数、そのときの行の非零の和、ナノ秒
 pub static REBUILD_DIAG: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
 
+/// 右辺の丸めの誤差の見積もり: 足し引きした項の一番大きいものに対する相対 (境界の更新で足し引きを繰り返す分の余裕を入れる)
+const RHS_ROUND: f64 = 16.0 * f64::EPSILON;
+
 impl TwoStageLp {
     /// MIP の LP を作る。試作 `ENOMOTO_MIP_LPSCALE=1` で条件 ([`Self::attach_tw`]) に当たれば、尺度をかけた双子も持つ。
     pub fn new(col_lo: &[f64], col_up: &[f64], cost: &[f64], rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64]) -> Self {
@@ -1196,6 +1199,7 @@ impl TwoStageLp {
         let n_total = n + m;
         let mut std_rows: Vec<Vec<(usize, f64)>> = Vec::with_capacity(m);
         let mut b = Vec::with_capacity(m);
+        let mut b_tol = Vec::with_capacity(m);
         let mut slb = vec![0.0; n_total];
         let mut sub = vec![0.0; n_total];
         let mut sigma = Vec::with_capacity(m);
@@ -1221,15 +1225,18 @@ impl TwoStageLp {
             };
             let mut r: Vec<(usize, f64)> = Vec::with_capacity(rows[i].len() + 1);
             let mut rhs = rhs;
+            let mut mag = rhs.abs();
             if !empty {
                 for &(j, v) in &rows[i] {
                     r.push((j, sg * v));
                     rhs -= sg * v * shift[j];
+                    mag = mag.max((v * shift[j]).abs());
                 }
             }
             r.push((n + i, 1.0));
             std_rows.push(r);
             b.push(rhs);
+            b_tol.push(RHS_ROUND * mag);
             if s_up == f64::NEG_INFINITY {
                 slb[n + i] = f64::NEG_INFINITY;
                 sub[n + i] = f64::INFINITY;
@@ -1242,7 +1249,7 @@ impl TwoStageLp {
         let mut c = vec![0.0; n_total];
         c[..n].copy_from_slice(cost);
         let (rows_m, cols_m) = freeze_std_matrices(&std_rows, n_total);
-        (StdForm { n_total, n_rows: m, c, rows: rows_m, cols: cols_m, b, lb: slb, ub: sub }, sigma)
+        (StdForm { n_total, n_rows: m, c, rows: rows_m, cols: cols_m, b, lb: slb, ub: sub, b_tol }, sigma)
     }
 
     fn rebuild(&mut self) {
@@ -1314,6 +1321,8 @@ impl TwoStageLp {
         if d != 0.0 {
             for &(i, v) in self.std.cols.col(j) {
                 self.std.b[i] -= v * d;
+                // 桁落ちの後も丸めの誤差は動かした量の大きさのまま残る ([`StdForm::b_tol`])
+                self.std.b_tol[i] = self.std.b_tol[i].max(RHS_ROUND * (v * d).abs());
             }
             self.shift[j] = ns;
         }
@@ -2822,7 +2831,9 @@ impl TwoStageLp {
                 hi_inf = true;
             }
         }
-        let tol = 1e-9 * (1.0 + mag);
+        // 右辺の丸めの分 ([`StdForm::b_tol`])
+        let rhs_err: f64 = std.b_tol.iter().zip(y).map(|(e, y)| e * y.abs()).sum();
+        let tol = (1e-9 * (1.0 + mag)).max(rhs_err);
         if env_str!("ENOMOTO_MIP_DEBUG_LPINF").is_some() {
             eprintln!("LPINF farkas: yb {yb:.10e} zlo {zlo:.10e} zhi {zhi:.10e} lo_inf {lo_inf} hi_inf {hi_inf} tol {tol:.3e} ymax {ymax:.3e} mag {mag:.3e}");
         }

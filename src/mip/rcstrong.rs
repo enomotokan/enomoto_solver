@@ -90,7 +90,7 @@ impl Drop for RcsState {
     /// 数を 1 行出す (再スタートで求解の途中で捨てるものも出す。ノードの数は全スレッド・全ての求解の累計)。
     fn drop(&mut self) {
         if kroot_all() && self.kroot_done {
-            eprintln!("MIP: RCSTRONG KROOT: continuous columns tightened at the first root fixing {}", self.kroot_cnt);
+            diag_log!("MIP: RCSTRONG KROOT: continuous columns tightened at the first root fixing {}", self.kroot_cnt);
         }
         if !self.report {
             return;
@@ -99,7 +99,7 @@ impl Drop for RcsState {
         let n: Vec<u64> = NODE_CNT.iter().map(|a| a.load(Relaxed)).collect();
         if flag('k') {
             let k: Vec<u64> = K_CNT.iter().map(|a| a.load(Relaxed)).collect();
-            eprintln!(
+            diag_log!(
                 "MIP: RCSTRONG: knapsack row (all threads, cumulative): calls {}, pruned {}, tightened {}, built {} (mean length {:.1})",
                 k[0],
                 k[1],
@@ -111,7 +111,7 @@ impl Drop for RcsState {
         if self.mask.is_none() {
             return;
         }
-        eprintln!(
+        diag_log!(
             "MIP: RCSTRONG: implint {}+{}; root: in rc list {}, tightened without rounding {}, tighter by rounding {}, fixed by rounding {}; nodes (cumulative): tighter by rounding {}, fixed by rounding {}, tightened without rounding {} (columns looked at {})",
             self.nmark.0, self.nmark.1, c[0], c[1], c[2], c[3], n[1], n[2], n[3], n[0]
         );
@@ -272,7 +272,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.rcs.nmark = nm;
         self.rcs.root_seen = vec![0; self.p.n];
         if self.pool_tid == 0 {
-            eprintln!("MIP: RCSTRONG: implied integer columns {} by equality rows, +{} by TU2 ({:.3}s)", nm.0, nm.1, t0.elapsed().as_secs_f64());
+            diag_log!("MIP: RCSTRONG: implied integer columns {} by equality rows, +{} by TU2 ({:.3}s)", nm.0, nm.1, t0.elapsed().as_secs_f64());
         }
         self.rcs.mask = Some(m);
         self.rcs.report = self.pool_tid == 0;

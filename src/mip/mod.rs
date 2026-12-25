@@ -1317,10 +1317,53 @@ fn solve_mip_inner(
     // analysis/hang_20261117/README.md)。`ENOMOTO_MIP_NO_ENTRY_DEADLINE` で引かない (直す前と同じ、切り分け用)
     let entry_off = env_str!("ENOMOTO_MIP_NO_ENTRY_DEADLINE").is_none();
     let left = |tl: f64| if entry_off && tl.is_finite() { (tl - t_entry.elapsed().as_secs_f64()).max(0.0) } else { tl };
+    // 前処理なし・丸めの余裕を数える慎重な形での解き直し (答えを疑うときだけ使う)。「結論なし」に終わったら、残りの時間で、見つけた解を始めの解にして
+    // 1 スレッドでもう一度解く: 1 スレッドは根の LP の前に LCG が全体を見るので、根の LP が解けない問題でも「それより良い解はない」の証明が付くことがある
+    // (fuzz_smallcoef の種 1564・1742 など。4 スレッドの LCG は別のスレッドにあり、根の LP が解けないとそこで終わっていた)。`ENOMOTO_T_MIP_CAREFUL_1T=0` で 2 回目をしない
+    let careful_np = |q: &MipProblem, start: Option<Vec<f64>>| {
+        let _careful = domain::Careful::new();
+        prelcg::forget();
+        RESTART_SOL.with(|s| *s.borrow_mut() = start);
+        let r = dispatch_np(q, left(params.time_limit));
+        // 取り出されずに残った解を次の求解へ持ち越さない
+        RESTART_SOL.with(|s| *s.borrow_mut() = None);
+        if r.status != MipStatus::NotSolved || (params.threads <= 1 && r.x.is_none()) || left(params.time_limit) <= 0.0 || tunable!("ENOMOTO_T_MIP_CAREFUL_1T", 1usize, usize) == 0 {
+            return r;
+        }
+        if params.verbose {
+            eprintln!("MIP: CAREFUL_1T: the careful solve without presolve ended without a conclusion: solving once more with 1 thread ({:.2}s)", t_entry.elapsed().as_secs_f64());
+        }
+        prelcg::forget();
+        RESTART_SOL.with(|s| *s.borrow_mut() = r.x.clone());
+        let r1 = solve_problem(q, MipParams { time_limit: left(params.time_limit), threads: 1, ..params }, false);
+        RESTART_SOL.with(|s| *s.borrow_mut() = None);
+        let (nodes, lp_iterations) = (r.nodes + r1.nodes, r.lp_iterations + r1.lp_iterations);
+        // 2 回目の結論を使う。それが前の回の解と食い違う (解が要るのに実行不能・悪い値の最適) か、結論がなければ、良い方の解を「結論なし」のまま返す
+        let (z, z1) = (r.objective.unwrap_or(f64::INFINITY), r1.objective.unwrap_or(f64::INFINITY));
+        let proved = match r1.status {
+            MipStatus::Optimal => z >= z1 - proof_tol(&params, z1),
+            MipStatus::Infeasible => r.x.is_none(),
+            _ => false,
+        };
+        let best = if proved || z1 < z { r1 } else { r };
+        let status = if proved || best.status == MipStatus::TimeLimit { best.status } else { MipStatus::NotSolved };
+        solver::MipResult { status, nodes, lp_iterations, ..best }
+    };
+    // 慎重な解き直しを済ませたか
+    let mut careful_done = false;
     let mut r = match fold::solve_folded_any(pr, left(params.time_limit), params.verbose, &dispatch, &dispatch_np) {
         Some(r) => r,
         None => dispatch(pr, left(params.time_limit)),
     };
+    // 係数の範囲が広い問題の「実行不能」は、元の問題の上の厳密な伝播 (丸めを外向きに取る) で証明できなければ、前処理なしで解き直して確かめる
+    // ([`unproved_infeasible`]。前処理の代入・境界の締めの丸めが増幅され、実行可能な問題を閉じることがある。analysis/widecoef_20261224)
+    if !params.submip && env_str!("ENOMOTO_MIP_NO_PRESOLVE").is_none() && r.status == MipStatus::Infeasible && r.x.is_none() && !params.cutoff.is_finite() && unproved_infeasible(pr) {
+        if params.verbose {
+            eprintln!("MIP: INFCHK: the infeasibility is not proved on the original wide-range problem: solving again without presolve ({:.2}s)", t_entry.elapsed().as_secs_f64());
+        }
+        r = careful_np(pr, None);
+        careful_done = true;
+    }
     if let (Some((_, pairs)), Some(x)) = (&vub, r.x.as_mut()) {
         for &(j, y, _) in pairs {
             x[j] = x[y];
@@ -1435,6 +1478,8 @@ fn solve_mip_inner(
     }
     let s = p.sense_sign;
     let mut r = r;
+    // 最後の研磨で値が上がり、「最適」の証明が崩れた回の、研磨の前の値 (下の `ENOMOTO_T_MIP_RISE_RESOLVE`)
+    let mut risen: Option<f64> = None;
     // 返す解を研磨し、目的値を誤差補償つきの和で計算し直す ([`polish_solution`])
     if r.status != MipStatus::Unbounded {
         if let Some(x) = r.x.as_mut() {
@@ -1455,6 +1500,7 @@ fn solve_mip_inner(
             // LP を基底なしの単体法で解くのに 16〜17 秒かかり、60 秒の上限を越えて 66〜69 秒で返っていた (analysis/ipmx_harm_20261106.md)
             let dl = (!strict && env_def!("ENOMOTO_MIP_POLISH_DEADLINE", "1").is_some() && params.time_limit.is_finite())
                 .then(|| t_entry + std::time::Duration::from_secs_f64(params.time_limit.clamp(0.0, 1e9)));
+            let z_tree = exact_objective(&p, x);
             let x0 = warm.then(|| x.clone());
             let mut z = crate::cancel::with_deadline(dl, || polish_solution(variables, objective, constraints, &p, x, !late));
             if let Some(x0) = x0 {
@@ -1501,6 +1547,9 @@ fn solve_mip_inner(
                 );
                 eprintln!("{}", origchk::stats_line());
             }
+            if r.status == MipStatus::Optimal && z - z_tree > proof_tol(&params, z_tree) {
+                risen = Some(z_tree);
+            }
             if r.status == MipStatus::Optimal {
                 r.best_bound = z;
             } else {
@@ -1508,6 +1557,38 @@ fn solve_mip_inner(
             }
             r.objective = Some(z);
         }
+    }
+    // `ENOMOTO_T_MIP_RISE_RESOLVE` (既定 1): 木は「これより良い解はない」を研磨の前の値で証明している。元の問題での研磨で値がギャップの許容を
+    // 越えて上がったら、その点は元の行を破って良く見えていただけで、間にもっと良い解がありうる。前処理なしで (丸めの余裕を数える慎重な形で)
+    // 解き直し、それも崩れるなら「最適」と言わない (fuzz_smallcoef 種 664: 成分ごとに解いた点をつなぐと元の行を 5.0 破り、研磨で
+    // 27625 -> 45853 に上がったまま「最適」と返していた。最適は 27648)
+    // 研磨で上がって木の求解の終わりに「最適」を取り下げた回 (「結論なし」で解がある) も同じに扱う (種 193・1100。慎重な解き直しの答えなら繰り返さない)
+    if r.status == MipStatus::NotSolved && r.x.is_some() && !careful_done && tunable!("ENOMOTO_T_MIP_RISE_RESOLVE", 1usize, usize) >= 1 {
+        risen = Some(r.best_bound);
+    }
+    if let Some(zt) = risen.filter(|_| !params.submip && tunable!("ENOMOTO_T_MIP_RISE_RESOLVE", 1usize, usize) != 0) {
+        if params.verbose || env_str!("ENOMOTO_DEBUG_RISE_RESOLVE").is_some() {
+            eprintln!("MIP: RISE_RESOLVE: the final polish broke the optimality proof ({zt:.10e} -> {:.10e}): solving again without presolve ({:.2}s)", r.objective.unwrap_or(f64::NAN), t_entry.elapsed().as_secs_f64());
+        }
+        let mut r2 = patch_user_cutoff(careful_np(&p, r.x.clone()), params.cutoff, params.verbose);
+        let mut proved = r2.status == MipStatus::Optimal;
+        if let Some(x) = r2.x.as_mut() {
+            let zt2 = exact_objective(&p, x);
+            let z2 = polish_solution(variables, objective, constraints, &p, x, true);
+            proved &= z2 - zt2 <= proof_tol(&params, zt2) && p.is_feasible(x, domain::FEASTOL);
+            r2.objective = Some(z2);
+        }
+        let better = |a: &Option<f64>, b: &Option<f64>| a.unwrap_or(f64::INFINITY) < b.unwrap_or(f64::INFINITY);
+        let status = if matches!(r2.status, MipStatus::TimeLimit | MipStatus::NodeLimit) { r2.status } else { MipStatus::NotSolved };
+        let (nodes, lp_iterations) = (r.nodes + r2.nodes, r.lp_iterations + r2.lp_iterations);
+        // 解き直しの証明があり、前の解の方がそれより良いという矛盾もなければ、解き直しの答えを使う
+        r = if proved && r.objective.unwrap_or(f64::INFINITY) >= r2.objective.unwrap_or(f64::NAN) - proof_tol(&params, r2.objective.unwrap_or(f64::NAN)) {
+            solver::MipResult { best_bound: r2.objective.unwrap(), ..r2 }
+        } else {
+            let best_bound = r2.best_bound.min(zt);
+            solver::MipResult { status, best_bound, ..if better(&r2.objective, &r.objective) { r2 } else { r } }
+        };
+        (r.nodes, r.lp_iterations) = (nodes, lp_iterations);
     }
     // `ENOMOTO_MIP_BOUND_STEP` (試作、既定では使わない): 元の問題の目的値が刻みの格子 (`offset + k * step`) にしか乗らなければ、
     // 報告の下界を格子の点に切り上げる (木の中の切り上げ [`solver::Solver::step_lb`] は前処理後の問題の刻みで行う。こちらは
@@ -2389,6 +2470,17 @@ pub(super) fn polish_in_problem_warm_ext(p: &MipProblem, x: &mut Vec<f64>, z: f6
     out
 }
 
+/// 「実行不能」の答えを疑うべきか: 係数の範囲が広く ([`domain::wide_range`])、かつ元の行と境界だけの厳密な伝播
+/// ([`crate::simplex::lpcheck::proves_infeasible`]) では実行不能を証明できない。
+/// `ENOMOTO_T_MIP_INFCHK=0` で確かめない
+fn unproved_infeasible(p: &MipProblem) -> bool {
+    if tunable!("ENOMOTO_T_MIP_INFCHK", 1usize, usize) == 0 || !domain::wide_range(p) {
+        return false;
+    }
+    let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = (0..p.m).map(|i| (p.rows[i].clone(), p.row_lo[i], p.row_up[i])).collect();
+    !crate::simplex::lpcheck::proves_infeasible(&p.col_lo, &p.col_up, &|j| p.is_int[j], &rows)
+}
+
 fn polish_solution(variables: &[VariableData], objective: &Objective, constraints: &[ConstraintRow], p: &MipProblem, x: &mut Vec<f64>, lp: bool) -> f64 {
     for j in 0..p.n {
         if p.is_int[j] {
@@ -3148,6 +3240,11 @@ pub(crate) fn map_restart_lits(f: impl Fn(usize, bool, f64) -> Result<Option<(us
 /// 目的値 `z` が打ち切り値 `cutoff` (最小化形) 以上か (相対 1e-9 の余裕)。`cutoff` が無限なら偽。
 fn at_or_above(z: f64, cutoff: f64) -> bool {
     cutoff.is_finite() && z >= cutoff - 1e-9 * cutoff.abs().max(1.0)
+}
+
+/// 「最適」の証明が崩れたとみる値の差: ギャップの許容と、相対 1e-6 の大きい方
+fn proof_tol(params: &MipParams, z: f64) -> f64 {
+    params.abs_gap.max(params.rel_gap.max(1e-6) * z.abs().max(1.0))
 }
 
 /// 一番外側の結果に利用者の打ち切り値 (`ENOMOTO_MIP_CUTOFF`、最小化形) を当てる: 打ち切り値は「これ以上の解は要らない」なので、返す解の値が
@@ -4788,7 +4885,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                     solver::solve(&prob, remaining(params))
                 }
             } };
-            if outer_level && hnfcut::on() && env_str!("ENOMOTO_MIP_HNFPRE_QUIET").is_none() {
+            if outer_level && hnfcut::on() && crate::diag_on() && env_str!("ENOMOTO_MIP_HNFPRE_QUIET").is_none() {
                 eprintln!("{}", hnfcut::stats_line());
             }
             solver::RESUME_HOOK.with(|s| *s.borrow_mut() = None);
@@ -5836,7 +5933,7 @@ fn rowdom(p: MipProblem, mode: &str, _verbose: bool) -> MipProblem {
     };
     let (sides, npairs) = crate::presolve::rowdominance::find_dominated_sides(p.n, &p.rows, &p.row_lo, &p.row_up, &p.col_lo, &p.col_up, &protect, &mut stop);
     if let Some(w) = why {
-        eprintln!("MIP: ROWDOM: stopped by {w} after {npairs} pairs ({:.3}s, expected {est_secs:?}s by the measured seconds per tick, time left {:?})", t0.elapsed().as_secs_f64(), presolve_secs_left());
+        diag_log!("MIP: ROWDOM: stopped by {w} after {npairs} pairs ({:.3}s, expected {est_secs:?}s by the measured seconds per tick, time left {:?})", t0.elapsed().as_secs_f64(), presolve_secs_left());
         return p;
     }
     // 探している間に期限を過ぎたら、見つけた分も使わない (変化なし)
@@ -5852,7 +5949,7 @@ fn rowdom(p: MipProblem, mode: &str, _verbose: bool) -> MipProblem {
     let ndrop = drop.iter().filter(|&&d| d).count();
     let nhalf = sides.len() - (0..p.m).filter(|&i| drop[i]).map(|i| up_off[i] as usize + lo_off[i] as usize).sum::<usize>();
     // 段階 1 の数え (既定オフの試作なので verbose に依らず出す)
-    eprintln!("MIP: ROWDOM: {} dominated sides of {} rows ({} rows dropped, {} ranged rows lose one side), {} pairs compared ({:.3}s{})", sides.len(), p.m, ndrop, nhalf, npairs, t0.elapsed().as_secs_f64(), if mode == "c" { ", count only" } else { "" });
+    diag_log!("MIP: ROWDOM: {} dominated sides of {} rows ({} rows dropped, {} ranged rows lose one side), {} pairs compared ({:.3}s{})", sides.len(), p.m, ndrop, nhalf, npairs, t0.elapsed().as_secs_f64(), if mode == "c" { ", count only" } else { "" });
     if mode == "c" || sides.is_empty() {
         return p;
     }
@@ -8191,7 +8288,7 @@ fn hnf_register_final(prob: &MipProblem, d: &[f64]) {
     let int_ok: Vec<bool> = (0..prob.n).map(|j| d.get(j).is_none_or(|&d| d == 1.0)).collect();
     let res = hnf::analyze(prob, &int_ok);
     let t = if res.stats.infeasible { None } else { hnf::make_table(prob, &int_ok, &res.info) };
-    if env_str!("ENOMOTO_MIP_HNFPRE_QUIET").is_none() {
+    if crate::diag_on() && env_str!("ENOMOTO_MIP_HNFPRE_QUIET").is_none() {
         eprintln!("HNFPRE: final table: {} congruences ({:.3}s)", t.as_ref().map_or(0, |t| t.m.iter().filter(|&&m| m > 1).count()), res.stats.secs);
     }
     if let Some(t) = t {
@@ -8205,7 +8302,7 @@ fn hnf_register_final(prob: &MipProblem, d: &[f64]) {
 fn hnf_presolve(mut prob: MipProblem, mut postsolve: Vec<crate::presolve::PostsolveStep>, scaling: crate::presolve::scaling::Scaling, pre_submip: bool) -> Option<Presolved> {
     // `ENOMOTO_MIP_HNFSUBST` だけなら `bounds` と同じ (実行不能・固定・上下限の丸め) をしてから置き換える
     let mode = hnf::mode().or(hnfsubst::on().then_some(hnf::Mode::Bounds))?;
-    let quiet = env_str!("ENOMOTO_MIP_HNFPRE_QUIET").is_some();
+    let quiet = !crate::diag_on() || env_str!("ENOMOTO_MIP_HNFPRE_QUIET").is_some();
     for round in 0..4 {
         let int_ok: Vec<bool> = (0..prob.n).map(|j| scaling.d.get(j).is_none_or(|&d| d == 1.0)).collect();
         let res = hnf::analyze(&prob, &int_ok);

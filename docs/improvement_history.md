@@ -14309,3 +14309,22 @@ analysis/wrongans_20261224/README.md (直し 3・4、8be29760b)、analysis/inter
     解を返すのが望ましい。
   - 分け方は analysis/widecoef_20261224/exact032/README.md。直しは作業ブランチにあり (f6bb2b603・fcef2c838)、変更が大きいのでこの版には入れていない。
 - 係数と許容誤差の既定は変えていない。直しを切る環境変数を 2 つ足した (上の `ENOMOTO_MIP_COMPSCALE` と `ENOMOTO_T_MIP_ORIGCHK_RST`)。
+
+## 2026-12-25: 版 0.3.3。解があるのに「実行不能」と答える不具合などの直し (0.3.2 にこの直しだけを入れた版)
+
+記録: 作業ブランチの analysis/infeas_20261224/release033/README.md、analysis/widecoef_20261224/README.md、analysis/bigmround_20261225/README.md、analysis/mem4t_20261224/README.md。
+- 直し 1: 係数の大きさの幅が広い問題で、解があるのに「実行不能」と答えることがあった (作業ブランチの f6bb2b603・fcef2c838)。
+  - LP は、答えを元の行で確かめ、疑わしければ前処理なしで解き直す (`src/simplex/lpcheck.rs`)。実行不能の証明には、右辺の丸めの誤差の余裕を求める。
+  - MIP は、元の問題の上で証明できない「実行不能」を、前処理なし・丸めの余裕を数える慎重な形で解き直す (`ENOMOTO_T_MIP_INFCHK=0` で前の形)。
+- 直し 2: 最後の研磨で目的値が悪くなった点を、証明が崩れたまま「最適」と返すことがあった (aed4289ec の RISE_RESOLVE)。
+  - 前処理なしで解き直し、それでも崩れるなら「最適」と言わない。`ENOMOTO_T_MIP_RISE_RESOLVE=0` で前の形。
+- 直し 3: 木から渡された目的値と元の問題での値が合わない解を、確かめずに受け取っていた (e69209304 の ORIGCHK_MIS)。
+  - 元の問題の行を破っていれば直し、直らなければ受け取らない。`ENOMOTO_T_MIP_ORIGCHK_MIS=0` で前の形。
+  - 非有界の見分けの求解には、別の番号を振る (dc2761cca)。同じ番号だと正しい解を拒み続け、4T でメモリを使い切る。
+- 直し 4: 大 M の行から出した整数列の境界を外側に丸め、行を破る点が残って終わらないことがあった (`src/presolve/propagate.rs` の `int_inward`、6ef228753)。
+  - 例: big-M の fuzz の種 11990・12761。`ENOMOTO_T_PRESOLVE_INT_INWARD=0` で前の形。
+  - 引き換えに、行を丸めの分 (2e-16) だけ破る点を落とすことがある。fuzz_smallcoef の種 28 は −3 から −2 に変わる (有理数の計算での最適は −2)。
+    前処理で固定した連続列の誤差が右辺に畳まれ、係数を掛けた 1.8e-4 の破れに見えるため。
+- 直し 5: 直し 1・2 の解き直しが「結論なし」に終わったら、見つけた解から始めて 1 スレッドでもう一度解く (`src/mip/mod.rs` の `careful_np`)。
+  - 研磨で「最適」を取り下げた回も同じに扱う。答えが出ている問題では働かない。`ENOMOTO_T_MIP_CAREFUL_1T=0` で 2 回目をしない。
+- 直し 6: 開発用の診断の行 (HNFPRE・LCGTHREAD・MEMCAP など) が、`log=False` でも標準エラーに出ていた。`ENOMOTO_MIP_LOG` を付けたときだけ出す。

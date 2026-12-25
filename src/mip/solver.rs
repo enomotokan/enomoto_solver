@@ -5432,8 +5432,8 @@ fn gredundant_on() -> bool {
 
 /// 際どい LP の実行不能 ([`lp_farkas_marginal`]) の数 (全スレッド・サブ MIP 込みの累計): [一から作った LP で確かめた (ノード・根),
 /// 確かめても結論が出ず LP 値なしで分枝した (根では安全網へ), 強分枝の子を不明扱いにした, 根の LP・LP のプロービングで信用しなかった,
-/// 一から作った LP が実行可能だった]
-pub(super) static LPINF_RETRY: [std::sync::atomic::AtomicU64; 5] = [const { std::sync::atomic::AtomicU64::new(0) }; 5];
+/// 一から作った LP が実行可能だった, LCG の葉を結論なしにした ([`leaf_farkas_marginal`])]
+pub(super) static LPINF_RETRY: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
 
 /// 診断: [`lp_farkas_marginal`] が見た「実行可能になる最小の破り幅」の分布 (log10 の 1 刻み、[-13, -12) .. [-5, -4)・>= -4、最後は NaN・無限・負)
 const LPINF_HIST_N: usize = 11;
@@ -5462,6 +5462,29 @@ pub(super) fn lp_farkas_marginal<L: MipLp>(lp: &L, n: usize) -> bool {
 
 /// 直前の LP の実行不能の証明が、実行可能になるのに要する最小の一様な破り幅 (隙間 / (Σ|y_i| + Σ|z_j|))。証明にならないときは NaN・負・無限。
 pub(super) fn lp_farkas_ratio<L: MipLp>(lp: &L, n: usize) -> f64 {
+    farkas_ratio(lp, n, false)
+}
+
+/// LCG の葉 (整数列を全部固めた定義域) の LP の実行不能の証明が際どいか ([`lp_farkas_marginal`] と同じ)。固めた列の値は厳密なので、
+/// 破ってよい幅には数えない (大 M の行の葉を際どいとしないため)。際どい証明は「実行不能」とせず、結論なしの葉にする: 以前は葉だけがこの
+/// 確かめを通らず、隙間が行 1 本あたり 1e-10 の (実行可能な) 葉を閉じて、実行可能な問題を実行不能としていた (scripts/lp_fuzz_wide.py の
+/// MIP の種 86・295、analysis/widecoef_20261224)。`ENOMOTO_T_MIP_LEAFINF`: 0 で確かめない、1 (既定) で慎重な解き直し
+/// ([`super::domain::Careful`]) の間だけ、2 で常に
+///
+/// 係数の範囲が広い問題 ([`super::domain::wide_range`]) だけで効かせる
+pub(super) fn leaf_farkas_marginal<L: MipLp>(lp: &L, p: &MipProblem) -> bool {
+    if !lpinf_check_on() || !super::domain::careful(tunable!("ENOMOTO_T_MIP_LEAFINF", 1usize, usize)) {
+        return false;
+    }
+    let r = farkas_ratio(lp, p.n, true);
+    let m = !(r.is_finite() && r > tunable!("ENOMOTO_T_MIP_LPINF_EPS", super::domain::FEASTOL, f64)) && super::domain::wide_range(p);
+    if m {
+        lpinf_count(5);
+    }
+    m
+}
+
+fn farkas_ratio<L: MipLp>(lp: &L, n: usize, fixed_exact: bool) -> f64 {
     let Some(y) = lp.farkas_ray() else { return f64::NAN };
     let m = lp.num_rows().min(y.len());
     let ymax = y[..m].iter().fold(0.0f64, |a, v| a.max(v.abs()));
@@ -5494,8 +5517,10 @@ pub(super) fn lp_farkas_ratio<L: MipLp>(lp: &L, n: usize) -> f64 {
         if zj.abs() <= tiny {
             continue;
         }
-        zsum += zj.abs();
         let (lo, up) = lp.col_bounds(j);
+        if !(fixed_exact && lo == up) {
+            zsum += zj.abs();
+        }
         let (a, b) = if zj > 0.0 { (zj * lo, zj * up) } else { (zj * up, zj * lo) };
         zlo += a;
         zhi += b;
@@ -13895,6 +13920,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let st = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
         let r = match st {
+            LpStatus::Infeasible if leaf_farkas_marginal(&self.lp, p) => None,
             LpStatus::Infeasible => Some(super::lcg::Leaf::Infeasible(self.lp.farkas_ray().and_then(|y| {
                 let neg: Vec<f64> = y.iter().map(|v| -v).collect();
                 self.lcg_proof_row(&y, false, limit, d).or_else(|| self.lcg_proof_row(&neg, false, limit, d))
@@ -33057,7 +33083,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         let z1 = self.incumbent.as_ref().map(|(z, _)| *z);
-        eprintln!(
+        diag_log!(
             "EARLYHEUR: ran [{}] found {} objective {} ticks {:.6e} (solve so far {:.6e}) secs {:.4} at {:.3}s",
             ran.join(","),
             found.unwrap_or("none"),
@@ -35411,7 +35437,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let _ = it_all;
         if rlpp && super::rlppu::on() && rlppu_st[0] > 0 {
-            eprintln!(
+            diag_log!(
                 "MIP: RLPPU {tag}: rounds {}, objective propagation would fix {} (tightened {}), reduced costs of the current LP would fix {}, applied: fixed {} (LP re-solves {}), cutoff {:.10e}, thread {}",
                 rlppu_st[0], rlppu_st[1], rlppu_st[2], rlppu_st[3], rlppu_st[4], rlppu_st[5], self.prune_limit(), self.pool_tid
             );
@@ -44744,7 +44770,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // (上限のない整数列の木の探索が終わらないことがある)
         let capped = !self.params.distinguish;
         let remaining = if capped { remaining.min(tunable!("ENOMOTO_T_MIP_UNB_FEAS_SECS", 60.0, f64)) } else { remaining };
-        let params = MipParams { time_limit: remaining, distinguish: false, restarts: 0, skip_heurs: 0, cutoff: f64::INFINITY, ..self.params };
+        // 切片問題は目的も行・列の境界も元の問題と違うので、暫定解の確かめ ([`super::origchk`]) の番号は別に振る。外側の番号のままだと、
+        // 切片問題の正しい解を元の問題の行で確かめて拒み続け、木が終わらない (fuzz_slack の種 5224 の 4T: 1 問で 35 秒、LCG の伝播の記録で
+        // 8 GB 以上)
+        let chain_id = super::origchk::new_id();
+        let params = MipParams { time_limit: remaining, distinguish: false, restarts: 0, skip_heurs: 0, cutoff: f64::INFINITY, chain_id, ..self.params };
         if self.params.verbose {
             eprintln!("MIP: root relaxation unbounded; solving the intercept problem with integrality ({:.2}s)", self.start.elapsed().as_secs_f64());
         }
@@ -44752,6 +44782,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let prev = super::UNB_CHECK.with(|f| f.replace(feas));
         let r = crate::log::suspend(|| super::solve_problem(&sub, params, env_str!("ENOMOTO_MIP_NO_PRESOLVE").is_none()));
         super::UNB_CHECK.with(|f| f.set(prev));
+        super::origchk::forget(chain_id);
         if self.params.verbose {
             eprintln!("MIP: intercept problem {:?} ({:.2}s)", r.status, self.start.elapsed().as_secs_f64());
         }
@@ -44996,7 +45027,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             use std::sync::atomic::Ordering;
             let g: Vec<u64> = MEMCAP_STATS.iter().map(|x| x.load(Ordering::Relaxed)).collect();
             let m = self.memcap_stats;
-            eprintln!(
+            diag_log!(
                 "MIP: MEMCAP: tid {} limit {:.0} MB peak rss {:.0} MB level-reads {}/{}/{} first-at {:.1}/{:.1}/{:.1} s; strips {} local dse {} basis {} pool dse {} basis {} siblu {}",
                 self.pool_tid,
                 memcap_limit() as f64 / 1048576.0,
@@ -45847,12 +45878,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 );
             }
             eprintln!(
-                "MIP: marginal LP infeasibility (all threads, cumulative): checked with a fresh LP {} no conclusion {} strong branching children unknown {} root and LP probing {} fresh LP feasible {}",
+                "MIP: marginal LP infeasibility (all threads, cumulative): checked with a fresh LP {} no conclusion {} strong branching children unknown {} root and LP probing {} fresh LP feasible {} LCG leaves left unknown {}",
                 LPINF_RETRY[0].load(std::sync::atomic::Ordering::Relaxed),
                 LPINF_RETRY[1].load(std::sync::atomic::Ordering::Relaxed),
                 LPINF_RETRY[2].load(std::sync::atomic::Ordering::Relaxed),
                 LPINF_RETRY[3].load(std::sync::atomic::Ordering::Relaxed),
-                LPINF_RETRY[4].load(std::sync::atomic::Ordering::Relaxed)
+                LPINF_RETRY[4].load(std::sync::atomic::Ordering::Relaxed),
+                LPINF_RETRY[5].load(std::sync::atomic::Ordering::Relaxed)
             );
             eprintln!(
                 "MIP: leaves with all integer columns fixed and no LP result (all threads, cumulative): {}; closed by a fresh LP: infeasible {} at the prune limit {} new incumbent {}; left unresolved {}",
@@ -46121,7 +46153,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // W は W_mip (MIP の実行可能性の許容の水準)。e の木は研磨しない暫定解をこの許容で受け取って刈りに使うので、刈りの誤りもこの水準まである
             // (W_lp = `d` の水準では fuzz_objint の 5 回が越えた。README 5.7 節)
             (MipStatus::Optimal, Some((z0, dz, (w_lp, w)))) if dz > self.params.abs_gap.max(self.params.rel_gap * (z0 + dz).abs()).max(1e-9 * z0.abs().max(1.0)).max(w) && !same_limit(z0, z0 + dz) => {
-                eprintln!("MIP: ROOTPAR_PH f: the final polish raised the objective by {dz:.3e} beyond the gap tolerance and the tolerance leak bound {w:.3e} (LP level {w_lp:.3e}); not reporting optimality (bound {z0:.10e})");
+                diag_log!("MIP: ROOTPAR_PH f: the final polish raised the objective by {dz:.3e} beyond the gap tolerance and the tolerance leak bound {w:.3e} (LP level {w_lp:.3e}); not reporting optimality (bound {z0:.10e})");
                 (MipStatus::NotSolved, best_bound.min(z0))
             }
             (s, _) => (s, best_bound),

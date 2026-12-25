@@ -152,6 +152,7 @@ pub(crate) use crossover::set_xo_int_hint;
 mod race;
 mod sifting;
 mod dualize;
+pub(crate) mod lpcheck;
 /// 主単体法 (試作 `ENOMOTO_LP_PRIMAL`・`ENOMOTO_MIP_PRIMAL_DEL`)
 pub(crate) mod primal;
 /// 分枝限定法から二段解法を使うためのラッパー (前処理なしの標準形を保持し、warm start で解く)。
@@ -331,6 +332,11 @@ struct StdForm {
     lb: Vec<f64>,
     /// 各列の上限。
     ub: Vec<f64>,
+    /// 行ごとの、右辺 `b` の誤差の見積もり (空なら 0)。境界が 1e9 級の列を平行移動すると `b` は桁落ちして小さくなるが、誤差は足し引きした
+    /// 元の量 (`|平行移動の前の右辺| + Σ|係数 × 平行移動量|`) に比例したまま残る。LP の前処理の後の形では元の量 × [`PRIMAL_FEAS_TOL`]
+    /// (前処理の代入の誤差を含む)、MIP の LP ([`mip_lp`]) では丸めの分だけ。実行不能の証明 ([`slope_intercept_dual`] の
+    /// `infeasibility_certified`) はこの分の余裕を求める (analysis/widecoef_20261224)
+    b_tol: Vec<f64>,
 }
 
 /// 行リスト `rows` から [`StdForm`] 用の行形式/列形式の行列対を作る。
@@ -399,7 +405,7 @@ fn build_std_form(variables: &[VariableData], objective: &Objective, constraints
     }
 
     let (rows, cols) = freeze_std_matrices(&rows, n_total);
-    StdForm { n_total, n_rows, c, rows, cols, b, lb, ub }
+    StdForm { n_total, n_rows, c, rows, cols, b, lb, ub, b_tol: Vec::new() }
 }
 
 /// [`build_std_form_presolved`] の戻り値: 前処理・圧縮済みの [`StdForm`] と、
@@ -472,6 +478,7 @@ fn build_std_form_presolved(
         eprintln!("DEBUG_PRESOLVE: infeasible={} unbounded={}", pre.infeasible, pre.unbounded);
     }
     if pre.infeasible {
+        presolve::note_infeasible_verdict();
         return Err(Status::Infeasible);
     }
     if pre.unbounded {
@@ -566,6 +573,7 @@ fn build_std_form_presolved(
     new_ub[..n_kept].copy_from_slice(&slot_ub);
 
     let mut b_out = Vec::with_capacity(n_rows);
+    let mut b_tol = Vec::with_capacity(n_rows);
     // 行は 1 本の平坦な CSR バッファに直接書き込む (行 `k` = `entries[offsets[k]..offsets[k + 1]]`)。
     // 固定列の寄与は右辺へ、平行移動量は `rhs -= a * sign * shift` で右辺へ畳み込む。
     let nnz_bound = pre.a.as_ref().compute_nnz() + g_rows.iter().map(|r| r.len()).sum::<usize>() + n_rows;
@@ -576,13 +584,18 @@ fn build_std_form_presolved(
     for i in 0..n_eq {
         let slack = n_kept + i;
         let mut rhs_i = pre.b[i];
+        let mut mag_i = rhs_i.abs();
         for (j, v) in csr_row_iter(&pre.a, i) {
             match new_index[j] {
                 Some(nj) => {
                     entries.push((nj, v * sign[nj]));
                     rhs_i -= v * sign[nj] * shift[j];
+                    mag_i += (v * shift[j]).abs();
                 }
-                None => rhs_i -= v * lb[j],
+                None => {
+                    rhs_i -= v * lb[j];
+                    mag_i += (v * lb[j]).abs();
+                }
             }
         }
         new_lb[slack] = 0.0;
@@ -590,17 +603,23 @@ fn build_std_form_presolved(
         entries.push((slack, 1.0));
         offsets.push(entries.len());
         b_out.push(rhs_i);
+        b_tol.push(crate::params::simplex::PRIMAL_FEAS_TOL * mag_i);
     }
     for (k, row) in g_rows.into_iter().enumerate() {
         let slack = n_kept + n_eq + k;
         let mut rhs_k = g_rhs[k];
+        let mut mag_k = rhs_k.abs();
         for (j, v) in row {
             match new_index[j] {
                 Some(nj) => {
                     entries.push((nj, v * sign[nj]));
                     rhs_k -= v * sign[nj] * shift[j];
+                    mag_k += (v * shift[j]).abs();
                 }
-                None => rhs_k -= v * lb[j],
+                None => {
+                    rhs_k -= v * lb[j];
+                    mag_k += (v * lb[j]).abs();
+                }
             }
         }
         new_lb[slack] = 0.0;
@@ -608,6 +627,7 @@ fn build_std_form_presolved(
         entries.push((slack, 1.0));
         offsets.push(entries.len());
         b_out.push(rhs_k);
+        b_tol.push(crate::params::simplex::PRIMAL_FEAS_TOL * mag_k);
     }
 
     debug_assert!(
@@ -618,7 +638,7 @@ fn build_std_form_presolved(
     let cols = rows.to_csc();
     let shift_of_kept: Vec<f64> = orig_of_kept.iter().map(|&j| shift[j]).collect();
     Ok(PresolvedForm {
-        std: StdForm { n_total, n_rows, c, rows, cols, b: b_out, lb: new_lb, ub: new_ub },
+        std: StdForm { n_total, n_rows, c, rows, cols, b: b_out, lb: new_lb, ub: new_ub, b_tol },
         scaling: pre.scaling,
         postsolve_log: pre.postsolve_log,
         orig_of_kept,
@@ -1808,6 +1828,7 @@ fn split_std_form(std: &StdForm, components: &[Vec<usize>]) -> Vec<StdForm> {
     // 成分ごとに蓄積する行・右辺・上下限・費用。
     let mut rows_acc: Vec<Vec<Vec<(usize, f64)>>> = vec![Vec::new(); components.len()];
     let mut b_acc: Vec<Vec<f64>> = vec![Vec::new(); components.len()];
+    let mut mag_acc: Vec<Vec<f64>> = vec![Vec::new(); components.len()];
     let mut lb_acc: Vec<Vec<f64>> = components.iter().map(|c| c.iter().map(|&j| std.lb[j]).collect()).collect();
     let mut ub_acc: Vec<Vec<f64>> = components.iter().map(|c| c.iter().map(|&j| std.ub[j]).collect()).collect();
     let mut c_acc: Vec<Vec<f64>> = components.iter().map(|c| c.iter().map(|&j| std.c[j]).collect()).collect();
@@ -1835,6 +1856,9 @@ fn split_std_form(std: &StdForm, components: &[Vec<usize>]) -> Vec<StdForm> {
         }
         rows_acc[cid].push(row);
         b_acc[cid].push(std.b[i]);
+        if let Some(&g) = std.b_tol.get(i) {
+            mag_acc[cid].push(g);
+        }
         lb_acc[cid].push(slack_lb);
         ub_acc[cid].push(slack_ub);
         c_acc[cid].push(0.0);
@@ -1856,6 +1880,7 @@ fn split_std_form(std: &StdForm, components: &[Vec<usize>]) -> Vec<StdForm> {
             b: std::mem::take(&mut b_acc[cid]),
             lb: std::mem::take(&mut lb_acc[cid]),
             ub: std::mem::take(&mut ub_acc[cid]),
+            b_tol: std::mem::take(&mut mag_acc[cid]),
         });
     }
     result
@@ -2469,7 +2494,7 @@ pub fn solve_lp_dual(variables: &[VariableData], objective: &Objective, constrai
 /// `opts.distinguish_infeasible_unbounded` が偽なら `InfeasibleOrUnbounded` にまとめる。
 /// 傾き・切片二段解法が解を出せなければ [`Status::NotSolved`]。
 pub fn solve_lp_dual_with(variables: &[VariableData], objective: &Objective, constraints: &[ConstraintRow], opts: crate::types::LpOptions) -> SimplexResult {
-    let result = solve_lp_dual_full_status(variables, objective, constraints, opts);
+    let result = lpcheck::solve(variables, objective, constraints, opts);
     if result.status == Status::Unbounded && !opts.distinguish_infeasible_unbounded {
         return SimplexResult { status: Status::InfeasibleOrUnbounded, x: None };
     }
@@ -2646,7 +2671,7 @@ fn post_scale(std: &StdForm, mode: u8) -> Option<(StdForm, Vec<f64>)> {
         ub[ns + i] *= dr[i];
     }
     let b = (0..m).map(|i| std.b[i] * dr[i]).collect();
-    Some((StdForm { n_total: n, n_rows: m, c, rows: rows_m, cols: cols_m, b, lb, ub }, dc))
+    Some((StdForm { n_total: n, n_rows: m, c, rows: rows_m, cols: cols_m, b, lb, ub, b_tol: std.b_tol.iter().zip(&dr).map(|(g, r)| g * r).collect() }, dc))
 }
 
 /// 前処理後の標準形を、`opts` で選ばれた 1 つのエンジンで解く (同時実行しない場合)。
@@ -3439,7 +3464,7 @@ mod tests {
         let lb = vec![0.0; n_total];
         let mut ub = vec![1.0; n_orig];
         ub.extend([f64::INFINITY, f64::INFINITY]);
-        StdForm { n_total, n_rows: 2, c, rows, cols, b: caps.to_vec(), lb, ub }
+        StdForm { n_total, n_rows: 2, c, rows, cols, b: caps.to_vec(), lb, ub, b_tol: Vec::new() }
     }
 
     /// 各 250 変数の 2 ブロック (`PARALLEL_COMPONENT_MIN_VARS` 以上) を rayon 並列の傾き・切片二段解法で解くこと。
