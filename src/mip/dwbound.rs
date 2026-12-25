@@ -511,7 +511,7 @@ impl Dw {
                 0.0,
                 1.0,
                 c.iter().map(|&j| p.is_int[j]).collect(),
-                b.0.iter().map(|&i| r.rows[i].iter().map(|&(j, a)| (q[&j], a)).collect()).collect(),
+                b.0.iter().map(|&i| r.rows[i].iter().map(|&(j, a)| (q[&j], a)).collect()).collect::<Vec<Vec<(usize, f64)>>>(),
                 b.0.iter().map(|&i| r.lo[i]).collect(),
                 b.0.iter().map(|&i| r.up[i]).collect(),
             );
