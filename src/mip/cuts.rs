@@ -559,6 +559,37 @@ thread_local! {
     static CMIR_WS: std::cell::Cell<CmirWs> = std::cell::Cell::new(CmirWs::default());
 }
 
+/// 右辺を緩めずに小さい項を落とす所を直したか (analysis/widecoef_20261224 29 節)。`ENOMOTO_T_SMALL_TERM_RELAX` のビット (既定は全部入り、0 で以前の動き):
+/// 1 = 経路・網の集約、2 = tableau、4 = mushagg、8 = 境界の置き換え (CMIR など) と変数上下限の被覆、16 = 仕上げの打ち消しの残り、32 = 双対証明の閾値
+pub(crate) fn small_term_relax(bit: usize) -> bool {
+    tunable!("ENOMOTO_T_SMALL_TERM_RELAX", 63usize, usize) & bit != 0
+}
+
+/// 列の打ち消しの残りを丸めの誤差とみなす幅 (打ち消す前の大きさに対する相対)
+pub(crate) const NOISE_REL: f64 = 64.0 * f64::EPSILON;
+
+/// 行 `Σ a x <= rhs` から小さい項 `a x` (`l <= x <= u`) を消すとき、右辺から引く量 (項の最小値)。その側の境界が無限なら消せないので
+/// `None`。ただし `|a|` が丸めの誤差の幅 `noise` 以下なら係数 0 とみなして 0 を返す (ずれは、残した項の係数の丸めの誤差と同じ大きさ)
+pub(crate) fn small_term_min(a: f64, l: f64, u: f64, noise: f64) -> Option<f64> {
+    if a.abs() <= noise {
+        return Some(0.0);
+    }
+    let m = if a > 0.0 { a * l } else { a * u };
+    m.is_finite().then_some(m)
+}
+
+/// [`small_term_min`] の `noise`: 行の最大の |係数| (1 以上とみる) の [`NOISE_REL`] 倍
+fn row_noise(base: &[(usize, f64)]) -> f64 {
+    NOISE_REL * base.iter().fold(1.0f64, |m, &(_, a)| m.max(a.abs()))
+}
+
+/// 項 `a x` (`l <= x <= u`) の値が、行に残る係数 (1e-6 より大きいもの。カットの δ はここから選ぶ) の最小の 1e-9 倍以下で、右辺を緩めずに
+/// 落としてもカットに効かないか
+fn negligible_term(a: f64, l: f64, u: f64, row: &[(usize, f64)]) -> bool {
+    let amin = row.iter().filter(|t| t.1.abs() > 1e-6).fold(f64::INFINITY, |m, t| m.min(t.1.abs()));
+    amin < f64::INFINITY && a.abs() * l.abs().max(u.abs()) <= 1e-9 * amin
+}
+
 /// 空の項の列を取り出す ([`terms_put`] で戻したものを使い回す)
 fn terms_take() -> Vec<Term> {
     TERM_POOL.with(|p| p.borrow_mut().pop()).unwrap_or_default()
@@ -610,10 +641,17 @@ fn substitute_with(vars: &CutVars, base: &[(usize, f64)], terms: &mut Vec<Term>,
     let beta_ref = beta;
     let mut beta = *beta_ref;
     for &(k, a) in base {
-        if a.abs() < 1e-12 {
-            continue;
-        }
         let (l, u, x) = (vars.lo[k], vars.up[k], vars.x[k]);
+        if a.abs() < 1e-12 {
+            if a == 0.0 || !small_term_relax(8) || negligible_term(a, l, u, base) {
+                continue;
+            }
+            // 小さい項は境界で右辺に移す。境界が無限なら普通の項として扱う
+            if let Some(m) = small_term_min(a, l, u, row_noise(base)) {
+                beta -= m;
+                continue;
+            }
+        }
         if l == u {
             beta -= a * l;
             continue;
@@ -902,10 +940,16 @@ fn substitute_finish(vars: &CutVars, mut terms: Vec<Term>, mut beta: f64, int_co
         }
     }
     for &(k, a) in int_coef.iter() {
-        if a.abs() < 1e-12 {
-            continue;
-        }
         let (l, u, x) = (vars.lo[k], vars.up[k], vars.x[k]);
+        if a.abs() < 1e-12 {
+            if a == 0.0 || !small_term_relax(8) || negligible_term(a, l, u, int_coef) {
+                continue;
+            }
+            if let Some(m) = small_term_min(a, l, u, row_noise(int_coef)) {
+                beta -= m;
+                continue;
+            }
+        }
         if l == u {
             beta -= a * l;
             continue;
@@ -1934,6 +1978,26 @@ fn mir_efficacy(terms: &[Term], beta: f64, delta: f64) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 係数 -9e-13 でも上限 1e12 なら値は -0.9。境界で右辺に移すので、CMIR は実行可能な整数点を切らない
+    #[test]
+    fn tiny_coefficient_of_a_wide_column_is_moved_to_the_rhs() {
+        let (lo, up, x) = ([0.0, 0.0], [10.0, 1.0e12], [0.5, 0.0]);
+        for wide_int in [false, true] {
+            let is_int = [true, wide_int];
+            let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: None, imp: None };
+            let base = [(0, 1.0), (1, -9.0e-13)];
+            let (_, beta) = substitute(&vars, &base, 0.5).unwrap();
+            assert!((beta - 1.4).abs() < 1e-9, "beta {beta}");
+            // x0 = 1、x1 = 1e12 は 1 - 0.9 <= 0.5 を満たす
+            if let Some(c) = cmir(&vars, &base, 0.5) {
+                let a: f64 = c.coefs.iter().map(|&(j, v)| v * [1.0, 1.0e12][j]).sum();
+                assert!(a <= c.rhs + 1e-6, "{:?} {}", c.coefs, c.rhs);
+            }
+        }
+        assert_eq!(small_term_min(1e-14, f64::NEG_INFINITY, 0.0, NOISE_REL), Some(0.0));
+        assert_eq!(small_term_min(1e-12, f64::NEG_INFINITY, 0.0, NOISE_REL), None);
+    }
 
     #[test]
     fn cover_on_knapsack() {
@@ -3749,10 +3813,13 @@ pub fn vb_cover_cut(vars: &CutVars, base: &[(usize, f64)], rhs: f64) -> Option<R
     let mut lits: Vec<(f64, usize, bool)> = Vec::new();
     let mut minact = 0.0f64;
     for &(k, a) in base {
+        let (l, u) = (vars.lo[k], vars.up[k]);
         if a.abs() < 1e-12 {
+            if a != 0.0 && small_term_relax(8) {
+                minact += small_term_min(a, l, u, row_noise(base))?;
+            }
             continue;
         }
-        let (l, u) = (vars.lo[k], vars.up[k]);
         let m0 = if a > 0.0 { a * l } else { a * u };
         if !m0.is_finite() {
             return None;
