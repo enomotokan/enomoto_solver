@@ -4,7 +4,7 @@
 //! 手間の数え漏れは「正味の CPU 秒 ÷ 手間の秒」の大きい段に出る。
 //! `=2` (analysis/ticksec_20261225): LP の中の段 (`dual` 双対単体法、`primal` 主単体法、`dse` 厳密な DSE 重み、`xover` クロスオーバー、`ipm` 内点法、
 //! `ipm_fac`・`ipm_sol` その分解と求解) も分け、分枝の選択 (強分枝) の中の段は名前の頭に `b:` を付け、値の最後に部分ごとの生の数 ([`crate::ticks::NAMES`] の順、
-//! 正味) と内点法の手間 ([`crate::ticks::ipm_diag`]、正味) の並びを足す。
+//! 正味) と内点法の手間 ([`crate::ticks::ipm_diag`]、正味)・双対の触った数 ([`crate::ticks::lp_touched`]、正味) の並びを足す。
 //! `ENOMOTO_MIP_TICKFILL` の `p` のときは、5 つの値の後に前処理の段の数 ([`crate::ticks::px_raw`]、込み) の増えも並べる (重みの当てはめ用)。
 
 use std::cell::RefCell;
@@ -25,12 +25,17 @@ pub(crate) fn span2(name: &'static str) -> Span {
     if on2() { span(name) } else { Span(0) }
 }
 
-const NR: usize = crate::ticks::NK + 1;
+const NR: usize = crate::ticks::NK + 1 + crate::ticks::LT_N;
 
 /// このスレッドの部分ごとの生の数と内点法の手間
 fn raws() -> [f64; NR] {
     let r = crate::ticks::raw();
-    std::array::from_fn(|k| if k < crate::ticks::NK { r[k] as f64 } else { crate::ticks::ipm_diag() })
+    let lt = crate::ticks::lp_touched();
+    std::array::from_fn(|k| match k.checked_sub(crate::ticks::NK) {
+        None => r[k] as f64,
+        Some(0) => crate::ticks::ipm_diag(),
+        Some(i) => lt[i - 1] as f64,
+    })
 }
 
 struct Frame {
