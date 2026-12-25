@@ -191,7 +191,7 @@ index 822ea8f2cb..4803687a6f 100644
 +    }
  }
 diff --git a/src/mip/solver.rs b/src/mip/solver.rs
-index 0813498a58..e7cd8105ca 100644
+index 0813498a58..787449c323 100644
 --- a/src/mip/solver.rs
 +++ b/src/mip/solver.rs
 @@ -9765,6 +9765,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
@@ -202,10 +202,10 @@ index 0813498a58..e7cd8105ca 100644
          cut_cont_p2: 0,
          nc_root_cnt: [0; 2],
          nca_cut_nnz: None,
-@@ -12909,6 +12910,85 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -12908,6 +12909,102 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         }
      }
  
-     /// カットの後の根の LP の値 `root_obj` も使って根を閉じるか ([`Self::root_gap_closed_at`]。`ENOMOTO_MIP_NO_ROOT_CUT_GAP_EXIT` なら使わない)
 +    /// 試作 `ENOMOTO_MIP_CUTPROG` の `m` (analysis/boundgap_20261224/design_cutprog.md): 時間の上限で抜けた根のカットのループを、根の発見法の後で続ける。
 +    /// LP の値が上がったら、根の発見法の決め手になる解法をもう一度回す。`tot` は 1 回目の発見法の全体の枠。偽なら根で終わる (下界が打ち切り値に届いた・期限)
 +    fn cutprog_more(&mut self, root_iters: u64, root_obj: &mut f64, tot: Option<f64>) -> bool {
@@ -213,9 +213,26 @@ index 0813498a58..e7cd8105ca 100644
 +        if self.early_restart || self.time_up() || self.root_gap_closed() || self.fractional(&self.lp.col_values()).is_empty() {
 +            return true;
 +        }
-+        // LP の境界が大域の境界より狭ければ (発見法の後始末の漏れ)、根の LP でないので続けない
-+        if self.dom.stack_len() > 0 || self.altroot_tight_cols() > 0 {
-+            diag_log!("MIP: CUTPROG m WARNING: the LP is not the root LP after the root heuristics; not continued");
++        // 1 回目の発見法の間に根で積んだ変更 (被約費用の固定の伝播など) が残っていれば、根に戻して LP に写し、解き直す ([`Self::altroot_turn`] と同じ手順)
++        let stack = self.dom.stack_len();
++        if stack > 0 || self.dom.has_changed() {
++            self.dom.reset_to_root(self.p);
++            if self.dom.infeasible || self.dom.root_dead {
++                return true;
++            }
++            self.sync_lp();
++            let st = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
++            if self.params.verbose {
++                eprintln!("MIP: CUTPROG m: back to the root bounds ({stack} recorded changes), LP {st:?} obj {:.10e}", self.lp.objective() + self.p.offset);
++            }
++            if st != LpStatus::Optimal || self.fractional(&self.lp.col_values()).is_empty() {
++                return true;
++            }
++        }
++        // それでも LP の境界が大域の境界より狭ければ、根の LP でないので続けない
++        let (stack, tight) = (self.dom.stack_len(), self.altroot_tight_cols());
++        if stack + tight > 0 {
++            diag_log!("MIP: CUTPROG m WARNING: the LP is not the root LP after the root heuristics (stack {stack}, tighter columns {tight}); not continued");
 +            return true;
 +        }
 +        let (z0, t0, r0, heur) = (self.lp.objective() + self.p.offset, Instant::now(), c.rounds(), c.heur);
@@ -285,10 +302,10 @@ index 0813498a58..e7cd8105ca 100644
 +        true
 +    }
 +
+     /// カットの後の根の LP の値 `root_obj` も使って根を閉じるか ([`Self::root_gap_closed_at`]。`ENOMOTO_MIP_NO_ROOT_CUT_GAP_EXIT` なら使わない)
      fn root_cut_gap_closed(&self, root_obj: f64) -> bool {
          env_str!("ENOMOTO_MIP_NO_ROOT_CUT_GAP_EXIT").is_none() && self.root_gap_closed_at(self.root_bound_now(root_obj))
-     }
-@@ -20495,6 +20575,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -20495,6 +20592,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
          // `ENOMOTO_MIP_BG_CUTS_SHARE_X`: カットを強める求解の途中の LP 解を、各ヒューリスティクスの前に受け取って使う
          let share_x = bg_cuts.is_some() && env_str!("ENOMOTO_MIP_BG_CUTS_SHARE_X").is_some();
          let mut shared_x_used = 0usize;
@@ -298,7 +315,7 @@ index 0813498a58..e7cd8105ca 100644
          {
              #[allow(unused_mut)]
              let mut x = self.lp.col_values();
-@@ -20660,6 +20743,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -20660,6 +20760,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                      self.rootcap_each = each;
                      self.rootcap_until = Some(Instant::now() + std::time::Duration::from_secs_f64((if det { 10.0 * tot } else { tot }).min(1e6)));
                      self.rootcap_tk = det.then(|| crate::ticks::total() + tot.min(1e6) * 1e9);
@@ -306,7 +323,7 @@ index 0813498a58..e7cd8105ca 100644
                      if self.params.verbose {
                          eprintln!("MIP: ROOTCAP h: root heuristics budget {tot:.2}s, {each:.2}s each (root LP {t_lp:.2}s{}, remaining {rem:.2}s, {:.2}s)", if smooth { format!(" in ticks, weight {rc_w:.3}") } else { String::new() }, self.start.elapsed().as_secs_f64());
                      }
-@@ -21410,6 +21494,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -21410,6 +21511,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                  }
              }
          }
@@ -316,7 +333,7 @@ index 0813498a58..e7cd8105ca 100644
          // 木の中のヒューリスティクス (ランダム丸め) の反復の予算は、根で使った分を除いて数える (根のサブ MIP の反復が
          // h80x6320d・assign1-5-8・graph20 で 5-6 万あり、木の予算 (LP 反復の 1/20 + 1 万) を最初から超えて木の中で
          // 一度も動かなかった)。`ENOMOTO_MIP_HEUR_BUDGET_ALL` なら以前どおり根の分も数える
-@@ -22054,6 +22141,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -22054,6 +22158,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
                  RR2_BGW.with(|c| c.set(c.get() + d));
              }
          }
