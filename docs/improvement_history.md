@@ -15369,3 +15369,11 @@ analysis/wrongans_20261224/README.md (直し 3・4、8be29760b)、analysis/inter
   (fuzz_cutinf 6000 問・sym_infeas 600・広い係数 1400・smallcoef 2000、1T・4T) で新しい誤りなし。INFCHK_NOHEUR はふつうの fuzz では働かないので、
   解き直しを強制 (`ENOMOTO_MIP_DEBUG_INFCHK_FORCE`) した fuzz 4 種でも確かめた。
 - 戻すとき: `ENOMOTO_MIP_CUTINF=0`・`ENOMOTO_MIP_INFCHK_NOHEUR=0` (どちらか 1 つだけでも戻せる)。
+
+## 同一ブロックを集約した列生成 (DW) の下界: 閉じる案 (測っただけ、2026-12-25)
+
+- 既定の 300 秒の下界 (1T・4T) を DW が 300 秒以内に抜いたのは brazil3 (20 → 24 = 最適値、22 秒)・cvs16r128-89 (-121 → 300 秒で -100.4、収束 -97.59)・
+  neos-3988577-wolgan (実行不能を 37 秒で証明)・neos-4300652-rahue (0 → 0.512) の 4 問。先に決めた目安の 5 問に届かない。
+- rahue は列生成によらず、ブロックを 1 つずつ解いた和で出た値。集約が効いたのは cvs16r128-89 と wolgan の 2 問だけ。
+- 多くの問題では、DW の下界が LP 緩和と同じか、上がっても既定のカットに負けるか、価格付けの MIP が重すぎる。
+- ソルバーの動きは変えていない。詳細は `analysis/dwagg_20261225/README.md`。
