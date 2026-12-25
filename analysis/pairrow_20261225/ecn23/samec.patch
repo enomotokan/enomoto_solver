@@ -1,0 +1,30 @@
+diff --git a/src/mip/heur_subfix.rs b/src/mip/heur_subfix.rs
+index 6785c8ac9f..3a0b502d5c 100644
+--- a/src/mip/heur_subfix.rs
++++ b/src/mip/heur_subfix.rs
+@@ -216,6 +216,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         // 戻った後の段が同じ並びになったら、同じ LP で同じく実行不能になる (決まった失敗の繰り返し) ので、そこで潜りを終える。
+         // chromaticindex512-7 の根の RENS では、深さ 11707 → 11748 の同じ 41 列の段を 10 回繰り返し、1 回 2 秒の LP (1186 反復) で約 20 秒使っていた
+         let same_stop = env_def!("ENOMOTO_MIP_SUBFIX_SAME", "1").is_some();
++        let samec = same_stop && env_def!("ENOMOTO_MIP_SUBFIX_SAMEC", "1").is_some();
+         let mut failed_stage: Option<Vec<(usize, f64, f64)>> = None;
+         let mut cur_stage: Vec<(usize, f64, f64)> = Vec::new();
+         'retry: loop {
+@@ -341,7 +342,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                     stages.pop();
+                     break;
+                 }
+-                if same_stop && !conflict && failed_stage.as_ref().is_some_and(|f| *f == cur_stage) {
++                // 伝播の矛盾で最後の列を外す段も、残りの列の並びで比べる (`ENOMOTO_MIP_SUBFIX_SAMEC`、`0`・`off` で切る)。残りだけの LP が実行不能なら、
++                // 戻った後も同じ列で矛盾して同じ段になる。前は下の比べを矛盾のとき通していなかったので、時間か LP の反復の上限まで繰り返していた
++                // (neos-1456979 の種 12 の根の RENS で同じ段を 14499 回・292 秒。analysis/pairrow_20261225 の 8 節)
++                if samec && conflict {
++                    cur_stage.pop();
++                }
++                if same_stop && (!conflict || (samec && !cur_stage.is_empty())) && failed_stage.as_ref().is_some_and(|f| *f == cur_stage) {
++                    if conflict {
++                        diag_log!("MIP:   SUBFIX {label}: the same stage ({} columns) again after a conflict; stop the dive ({nback} backtracks)", cur_stage.len());
++                    }
+                     // 捨てた段と同じ固定: 同じく実行不能になるので、この段を捨てて潜りを終える (戻した所の LP を解き直して終える)
+                     let s0 = stages.pop().unwrap();
+                     self.dom.backtrack_to(p, branch_pos[s0]);

@@ -25,7 +25,20 @@ def blocks(g):
         for k in pk: rows.append([(q * n + j, float(a)) for q in k for j, a in r]); rlo.append(cap if sg > 0 else -inf); rup.append(inf if sg > 0 else cap)
     for _ in range(g.randint(1, 3)): add([(j, g.randint(3, 45)) for j in range(n) if g.random() < 0.8] or [(0, 1)], 1, g.uniform(0.3, 0.7), [[k] for k in range(t)])
     for _ in range(g.randint(1, 3)): add([(j, g.randint(3, 45)) for j in range(n) if g.random() < 0.7] or [(0, 1)], t, g.uniform(0.3, 0.7), [list(range(t))])
-    return lo, up, c, it * t, rows, rlo, rup
+    it = it * t
+    if g.random() < 0.6:
+        # 写しごとに、消せる列 (等式で決まる連続列・スラック・平行な列) を足す
+        w = [(j, float(g.randint(1, 9))) for j in g.sample(range(n), min(3, n))]; kc = float(g.randint(1, 5)); fr = g.random() < 0.5; par = g.random() < 0.5; cc = sg * g.randint(1, 6); jp = g.randrange(n)
+        for k in range(t):
+            y = len(lo); lo.append(0.0); up.append(inf if fr else sum(a * u[j] for j, a in w)); c.append(float(cc)); it.append(False)
+            rows.append([(k * n + j, a) for j, a in w] + [(y, -kc)]); rlo.append(0.0); rup.append(0.0)
+            rows[0 + k].append((y, 1.0 if sg > 0 else 2.0))
+            if par:
+                z = len(lo); lo.append(0.0); up.append(3.0); c.append(c[k * n + jp]); it.append(True)
+                for r in rows:
+                    a = dict(r).get(k * n + jp)
+                    if a: r.append((z, a))
+    return lo, up, c, it, rows, rlo, rup
 
 
 def mip(f):
@@ -48,6 +61,7 @@ def write(lp, f):
 def one(f, t, nodes, env): return subprocess.run([sys.executable, '-B', A + '/bounds.py', '--one', f, str(t), str(nodes)], env={**env0, **env}, capture_output=True, text=True)
 
 
+TR = dict.fromkeys(['問題', '行', '緩めた', '捨てた', 'S', 'P', 'N'], 0)
 ran = bad = tried = rows = gain = err = 0; kinds = {}
 while ran < N:
     g = random.Random(seed * 7919 + 13); t = g.random(); tried += 1; lp = blocks(g) if t < 0.9 else binpack(g) if t < 0.95 else color(g); seed += 1
@@ -66,4 +80,10 @@ while ran < N:
             ran += 1; rows += j['pull_rows']; kinds[b] = kinds.get(b, 0) + 1; gain += j['orig_plus'][0] > j['orig_lp'][0] + 1e-6
             u, v = mip(f'{d}/x.{b}.mps'), mip(c + '/out.mps')
             if u[0] != v[0] or u[0] == 'Optimal' and abs(u[1] - v[1]) > 1e-6 * (1 + abs(u[1])) or not j['guarantee']: bad += 1; print('BAD 種', seed - 1, b, u, v, j, flush=True)
-print(f'戻した行のある問題 {ran} {kinds} (試し {tried}、種の終わり {seed})、食い違い {bad}、台本の失敗 {err}、戻した行 {rows}、LP の値が上がった {gain}')
+            # 案 (A): 前処理の前で畳んだ行を前処理の記録で直し、前処理の後の問題に足しても最適値が変わらない
+            if b == 'o' and os.path.exists(f'{d}/x.p.log') and os.path.exists(f'{d}/x.p.mps'):
+                r = subprocess.run([sys.executable, '-B', A + '/translate.py', f'{d}/x.o.mps', c + '/out.mps', f'{d}/x.p.mps', f'{d}/x.p.log', c + '/A.mps'], capture_output=True, text=True)
+                if r.returncode: err += 1; print('ERR 直し 種', seed - 1, r.stderr[-300:], flush=True); continue
+                k = json.loads(r.stdout.splitlines()[-1]); u, v = mip(f'{d}/x.p.mps'), mip(c + '/A.mps'); TR['問題'] += 1; TR['行'] += k['rows']; TR['緩めた'] += k['relaxed']; TR['捨てた'] += k['none']; TR['S'] += any(l[0] == 'S' for l in open(f'{d}/x.p.log')); TR['P'] += any(l[0] == 'P' for l in open(f'{d}/x.p.log')); TR['N'] += any(l[0] == 'N' for l in open(f'{d}/x.p.log'))
+                if u[0] != v[0] or u[0] == 'Optimal' and abs(u[1] - v[1]) > 1e-6 * (1 + abs(u[1])): bad += 1; print('BAD 直し 種', seed - 1, u, v, k, flush=True)
+print(f'戻した行のある問題 {ran} {kinds} (試し {tried}、種の終わり {seed})、食い違い {bad}、台本の失敗 {err}、戻した行 {rows}、LP の値が上がった {gain}、案 A の直し {TR}')
