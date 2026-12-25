@@ -1,0 +1,51 @@
+    0.09 Running HiGHS 1.16.1 (git hash: ae2dc9e): Copyright (c) 2026 under MIT licence terms
+    0.09 Includes third-party software components, see THIRD_PARTY_NOTICES.md for full details
+    1.12 MIP ex10 has 69608 rows; 17680 cols; 1162000 nonzeros; 17680 integer variables (17680 binary)
+    1.12 Coefficient ranges:
+    1.12   Matrix  [1e+00, 1e+00]
+    1.12   Cost    [1e+00, 1e+00]
+    1.12   Bound   [1e+00, 1e+00]
+    1.12   RHS     [1e+00, 1e+00]
+    1.15 Presolving model
+    1.15 69608 rows, 17680 cols, 1162000 nonzeros 0s
+    3.75 58610 rows, 15368 cols, 985292 nonzeros 2s
+   14.75 53407 rows, 10907 cols, 748403 nonzeros 13s
+   14.86 41971 rows, 10787 cols, 663703 nonzeros 13s
+   16.89 41564 rows, 29 cols, 12833 nonzeros 15s
+   16.90 308 rows, 27 cols, 1147 nonzeros 15s
+   16.91 151 rows, 21 cols, 429 nonzeros 15s
+   16.91 50 rows, 19 cols, 195 nonzeros 15s
+   16.91 33 rows, 9 cols, 171 nonzeros 15s
+   16.91 23 rows, 8 cols, 148 nonzeros 15s
+   16.91 1 rows, 8 cols, 8 nonzeros 15s
+   16.91 Presolve reductions: rows 0(-69608); columns 0(-17680); nonzeros 0(-1162000) - Reduced to empty
+   16.91 Presolve: Optimal
+   16.92 
+   16.92 Src: B => Branching; C => Central rounding; F => Feasibility pump; H => Heuristic;
+   16.92      I => Shifting; J => Feasibility jump; L => Sub-MIP; P => Empty MIP; R => Randomized rounding;
+   16.92      S => Solve LP; T => Evaluate node; U => Unbounded; X => User solution; Y => HiGHS solution;
+   16.92      Z => ZI Round; l => Trivial lower; p => Trivial point; u => Trivial upper; z => Trivial zero
+   16.92 
+   16.92         Nodes      |    B&B Tree     |            Objective Bounds              |  Dynamic Constraints |       Work      
+   16.92 Src  Proc. InQueue |  Leaves   Expl. | BestBound       BestSol              Gap |   Cuts   InLp Confl. | LpIters     Time
+   16.92 
+   16.92          0       0         0   0.00%   100             100                0.00%        0      0      0         0    15.8s
+   16.92 
+   16.92 Solving report
+   16.92   Model             ex10
+   16.92   Status            Optimal
+   16.92   Primal bound      100
+   16.92   Dual bound        100
+   16.92   Gap               0%
+   16.92   P-D integral      15.78
+   16.92   Solution status   feasible
+   16.92                     100 (objective)
+   16.92   Timing            15.78
+   16.92                     15.77 (Presolve)
+   16.92                     0.00 (Solve)
+   16.92                     0.00 (Postsolve)
+   16.92   Max sub-MIP depth 0
+   16.92   Nodes             0
+   16.92   Repair LPs        0
+   16.92   LP iterations     0
+   16.93 {"status": "Optimal", "objective": 100.0, "bound": 100.0, "nodes": 0, "time": 15.805552473997523}

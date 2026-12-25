@@ -1,0 +1,49 @@
+    0.12 Running HiGHS 1.16.1 (git hash: ae2dc9e): Copyright (c) 2026 under MIT licence terms
+    0.12 Includes third-party software components, see THIRD_PARTY_NOTICES.md for full details
+    0.52 MIP ex9 has 40962 rows; 10404 cols; 517112 nonzeros; 10404 integer variables (10404 binary)
+    0.52 Coefficient ranges:
+    0.52   Matrix  [1e+00, 1e+00]
+    0.52   Cost    [1e+00, 1e+00]
+    0.52   Bound   [1e+00, 1e+00]
+    0.52   RHS     [1e+00, 1e+00]
+    0.53 Presolving model
+    0.53 40962 rows, 10404 cols, 517112 nonzeros 0s
+    0.91 33841 rows, 8555 cols, 403122 nonzeros 0s
+    3.40 29360 rows, 16 cols, 8620 nonzeros 2s
+    3.41 93 rows, 12 cols, 357 nonzeros 2s
+    3.41 29 rows, 11 cols, 104 nonzeros 2s
+    3.41 23 rows, 10 cols, 94 nonzeros 2s
+    3.41 16 rows, 9 cols, 81 nonzeros 2s
+    3.41 9 rows, 8 cols, 68 nonzeros 2s
+    3.41 0 rows, 1 cols, 0 nonzeros 2s
+    3.41 Presolve reductions: rows 0(-40962); columns 0(-10404); nonzeros 0(-517112) - Reduced to empty
+    3.41 Presolve: Optimal
+    3.42 
+    3.42 Src: B => Branching; C => Central rounding; F => Feasibility pump; H => Heuristic;
+    3.42      I => Shifting; J => Feasibility jump; L => Sub-MIP; P => Empty MIP; R => Randomized rounding;
+    3.42      S => Solve LP; T => Evaluate node; U => Unbounded; X => User solution; Y => HiGHS solution;
+    3.42      Z => ZI Round; l => Trivial lower; p => Trivial point; u => Trivial upper; z => Trivial zero
+    3.42 
+    3.42         Nodes      |    B&B Tree     |            Objective Bounds              |  Dynamic Constraints |       Work      
+    3.42 Src  Proc. InQueue |  Leaves   Expl. | BestBound       BestSol              Gap |   Cuts   InLp Confl. | LpIters     Time
+    3.42 
+    3.42          0       0         0   0.00%   81              81                 0.00%        0      0      0         0     2.9s
+    3.42 
+    3.42 Solving report
+    3.42   Model             ex9
+    3.42   Status            Optimal
+    3.42   Primal bound      81
+    3.42   Dual bound        81
+    3.42   Gap               0%
+    3.42   P-D integral      2.89
+    3.42   Solution status   feasible
+    3.42                     81 (objective)
+    3.42   Timing            2.89
+    3.42                     2.88 (Presolve)
+    3.42                     0.00 (Solve)
+    3.42                     0.00 (Postsolve)
+    3.42   Max sub-MIP depth 0
+    3.42   Nodes             0
+    3.42   Repair LPs        0
+    3.42   LP iterations     0
+    3.42 {"status": "Optimal", "objective": 81.0, "bound": 81.0, "nodes": 0, "time": 2.900169556000037}

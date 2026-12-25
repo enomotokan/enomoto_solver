@@ -39,6 +39,8 @@ pub trait MipLp: Clone + Send + 'static {
     fn matrix_key(&self) -> Option<u64> {
         None
     }
+    /// 分解できた基底の控えを始める・やめる ([`TwoStageLp::set_basis_back`]、根のカットのループの間だけ)
+    fn set_basis_back(&mut self, _on: bool) {}
     fn basis(&self) -> Basis;
     fn set_basis(&mut self, b: &Basis);
     /// 試作 (`ENOMOTO_MIP_BASIS_NB`): 基底と一緒に非基底の上限・下限の置き場所も次の求解に渡す ([`TwoStageLp::set_basis_nb`])。
@@ -369,5 +371,8 @@ forward_impl!(
     },
     fn matrix_key(&self) -> Option<u64> {
         Some(TwoStageLp::matrix_key(self))
+    },
+    fn set_basis_back(&mut self, on: bool) {
+        TwoStageLp::set_basis_back(self, on)
     }
 );

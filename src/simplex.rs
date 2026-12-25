@@ -425,10 +425,10 @@ struct StdForm {
     n_rows: usize,
     /// 最小化形の目的関数係数 (長さ `n_total`、スラックは 0)。
     c: Vec<f64>,
-    /// 制約行列の行形式 (各行は列番号昇順)。
-    rows: CsrMat,
+    /// 制約行列の行形式 (各行は列番号昇順)。求解中に変わらないので、写し (同時実行・尺度つきの写しなど) とは中身を共有する。
+    rows: std::sync::Arc<CsrMat>,
     /// `rows` の転置 (列形式)。`cols.col(j)` は列 `j` の `(行, 値)`。
-    cols: CscMat,
+    cols: std::sync::Arc<CscMat>,
     /// 右辺 `b`。
     b: Vec<f64>,
     /// 各列の下限。
@@ -447,12 +447,12 @@ struct StdForm {
 /// 前提: 各行は列番号の厳密な昇順 (`debug_assert` で確認)。列形式からの走査が
 /// 行形式と同じ要素順を再現し、LU のピボット順や残差の加算順がビット単位で
 /// 一致することがこれに依存している。
-fn freeze_std_matrices(rows: &[Vec<(usize, f64)>], n_total: usize) -> (CsrMat, CscMat) {
+fn freeze_std_matrices(rows: &[Vec<(usize, f64)>], n_total: usize) -> (std::sync::Arc<CsrMat>, std::sync::Arc<CscMat>) {
     debug_assert!(
         rows.iter().all(|r| r.windows(2).all(|w| w[0].0 < w[1].0)),
         "StdForm rows must be strictly column-ascending"
     );
-    (CsrMat::from_rows(rows, n_total), CscMat::from_rows(rows, n_total))
+    (CsrMat::from_rows(rows, n_total).into(), CscMat::from_rows(rows, n_total).into())
 }
 
 /// モデルの変数/目的/制約から前処理なしで直接 [`StdForm`] を作る (テスト用)。
@@ -741,7 +741,7 @@ fn build_std_form_presolved(
     let cols = rows.to_csc();
     let shift_of_kept: Vec<f64> = orig_of_kept.iter().map(|&j| shift[j]).collect();
     Ok(PresolvedForm {
-        std: StdForm { n_total, n_rows, c, rows, cols, b: b_out, lb: new_lb, ub: new_ub, b_tol },
+        std: StdForm { n_total, n_rows, c, rows: rows.into(), cols: cols.into(), b: b_out, lb: new_lb, ub: new_ub, b_tol },
         scaling: pre.scaling,
         postsolve_log: pre.postsolve_log,
         orig_of_kept,
