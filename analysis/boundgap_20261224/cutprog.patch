@@ -1,0 +1,80 @@
+diff --git a/src/mip/separation.rs b/src/mip/separation.rs
+index d4e52a9624..bb61d4d503 100644
+--- a/src/mip/separation.rs
++++ b/src/mip/separation.rs
+@@ -72,6 +72,18 @@ pub(super) fn cutflat(c: char) -> bool {
+     env_def!("ENOMOTO_MIP_CUTFLAT", "af").is_some_and(|v| v.contains(c))
+ }
+ 
++/// 試作 `ENOMOTO_MIP_CUTPROG=<文字の並び>` (既定では使わない、`1` は `p` と同じ。設計は analysis/boundgap_20261224/design_cutprog.md):
++/// 外側の最初の根のカットのループで、時間の上限 (`ENOMOTO_T_MIP_CUT_TIME_FRAC`) に着いた後も、伸びている間だけ続ける。延ばす方向にだけ効き、
++/// 上限に着かない求解の道筋は変えない。
++/// - `p`: 直近 `ENOMOTO_T_MIP_CUTPROG_WIN` (5) ラウンドのどれかで LP の値が相対 `ENOMOTO_T_MIP_CUTPROG_EPS` (1e-4) を超えて上がっていれば続ける。
++///   値は今の停滞の決まりと同じ (相対 1e-4、停滞の上限 10 で進みのないラウンドは 2 と数える = 5 ラウンド)。最後の止めは、求解の始めからの手間
++///   (上限と同じ時計) が制限時間の `ENOMOTO_T_MIP_CUTPROG_HALF` (0.5) 倍に着いたとき (根と木に半分ずつ)
++/// - `2`: 第 2 段階 (HiGHS の点で選ぶ追加のラウンド) では延ばさない (今の上限のまま。`p2` のように重ねる)
++/// 実時間が同じ割合を越えたら止める守りがある (手間と実時間の比が大きい問題のため。働くと道筋が台の速さで変わるので `wall guard` とログに出す)
++pub(super) fn cutprog(c: char) -> bool {
++    env_str!("ENOMOTO_MIP_CUTPROG").is_some_and(|v| v != "0" && v != "off" && (v.contains(c) || (c == 'p' && v == "1")))
++}
++
+ thread_local! {
+     /// `ENOMOTO_MIP_CLIQUE_CUTS=auto` の、最初の求解 (再スタート前) の判定。再スタートの後の求解が引き継ぐ
+     static CLIQUE_AUTO_FIRST: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+@@ -3523,6 +3535,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         // neos-5104907-jarama は 0 ラウンド目の解き直しが TimeLimit を 4 回繰り返して 350 秒、ns1644855 は上限 60 秒に対して 370 秒回り、
+         // 根の解探しに着かないまま 600 秒が過ぎていた
+         let cut_hard = cs_outer && self.snap.is_none() && super::solver::cuthard();
++        // 試作 `ENOMOTO_MIP_CUTPROG` ([`cutprog`]): 最初の根だけ (再スタートの後の根は今の上限のまま)。ループの続き・木からの呼び直し
++        // (`cut_cont`、手間の上限と窓で別に止まる) では働かせない
++        let cp_on = cs_outer && self.snap.is_none() && self.params.restarts == 0 && self.sep.cut_cont.is_none() && self.params.frac_tl().is_finite() && cutprog('p');
++        let cp_half = tunable!("ENOMOTO_T_MIP_CUTPROG_HALF", 0.5, f64) * self.params.frac_tl();
+         let flat_stop = if cs_outer { tunable!("ENOMOTO_T_MIP_CUT_FLAT_STOP", 0usize, usize) } else { 0 };
+         let flat_eps = tunable!("ENOMOTO_T_MIP_CUT_FLAT_EPS", 1e-9, f64);
+         let flat_fail = env_str!("ENOMOTO_MIP_CUT_FLAT_NO_FAIL").is_none();
+@@ -4329,11 +4345,44 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 }
+                 hold
+             };
++            // 試作 `ENOMOTO_MIP_CUTPROG` ([`cutprog`]): 上限を越えても、直近のラウンドで伸びていれば上限で止めない
++            let cp_stop: Option<&'static str> = (cp_on && now - cap_base > time_cap).then(|| {
++                let k = ext_hist.len();
++                let eps = tunable!("ENOMOTO_T_MIP_CUTPROG_EPS", 1e-4, f64);
++                let from = k.saturating_sub(tunable!("ENOMOTO_T_MIP_CUTPROG_WIN", 5usize, usize)).max(1);
++                let prog = (from..k).any(|i| ext_hist[i] - ext_hist[i - 1] > eps * ext_hist[i].abs().max(1.0));
++                if !prog {
++                    "prog_flat"
++                } else if phase2 && cutprog('2') {
++                    "prog_phase2"
++                } else if now - self.cpu0 > cp_half {
++                    "prog_half"
++                } else if self.start.elapsed().as_secs_f64() > cp_half {
++                    "prog_wall"
++                } else {
++                    ""
++                }
++            });
++            if let (Some(why), true) = (cp_stop, self.params.verbose) {
++                eprintln!(
++                    "MIP: cut round {round}: CUTPROG: past the root cut time cap ({:.3}s of {time_cap:.2}s, {:.3}s of {cp_half:.2}s from the start) -> {}",
++                    now - cap_base,
++                    now - self.cpu0,
++                    match why {
++                        "" => "continue",
++                        "prog_flat" => "cap (no recent progress)",
++                        "prog_phase2" => "cap (phase 2)",
++                        "prog_half" => "cap (half of the time limit)",
++                        _ => "cap (wall guard)",
++                    }
++                );
++            }
++            let cap_hold = cap_hold || cp_stop == Some("");
+             if cut_hard && self.params.verbose && now - cap_base > time_cap && round >= 1 && round < min_rounds0 {
+                 eprintln!("MIP: cut round {round}: CUTHARD: root cut time cap reached ({:.3}s of {time_cap:.2}s) before the minimum rounds {min_rounds0} -> stop", now - cap_base);
+             }
+             if self.time_up() || (now - cap_base > time_cap && round >= min_rounds && !cap_hold) || (phase2 && now - t_loop0 > phase2_deadline && !heavy && !determ_job) || stopped(&job) || cont_stop {
+-                cutstop = if self.time_up() { "time_limit" } else if now - cap_base > time_cap && round >= min_rounds { "time_cap" } else if phase2 && now - t_loop0 > phase2_deadline && !heavy && !determ_job { "phase2_time" } else { "stopped" };
++                cutstop = if self.time_up() { "time_limit" } else if now - cap_base > time_cap && round >= min_rounds && !cap_hold { cp_stop.unwrap_or("time_cap") } else if phase2 && now - t_loop0 > phase2_deadline && !heavy && !determ_job { "phase2_time" } else { "stopped" };
+                 break;
+             }
+             if phase2 && td_p && !heavy && !determ_job && cut_work(loop_iters, work_rounds) > p2_work_cap {
