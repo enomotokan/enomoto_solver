@@ -353,3 +353,103 @@ rmatr200-p5 def_t1 1 time_limit 600.0318878719991 385
 bab2 highs_t4 1 Time limit reached 601.6138952779947 2072
 bab2 def_t4 1 time_limit 600.3899085910016 3950
 bab2 highs_t1 1 Time limit reached 601.1788790959981 1942
+版: {'cur': '0.3.0 /home/user/es_sbs/python/enomoto_solver/__init__.py', 'highs': '1.16.1'} cur-a705edf3b
+boot 22ac2a8a-4ad1-47ff-96b4-cbdbdb1049c5 起動 2026-12-24 04:24:06 UTC
+== 1. git の版・作業木
+  作業木 /home/user/es_sbs
+  版 a705edf3b944c59bbdbe1f1f83879a61677c14b6 (2026-12-24 04:46:56 +0000)
+  ok: src・python・Cargo.*・pyproject.toml に未コミットの変更なし
+== 2. 読み込むソルバー
+  import enomoto_solver -> /home/user/es_sbs/python/enomoto_solver/__init__.py (版 0.3.0)
+  ok: この作業木の python/ を読む
+  ok: .so (/home/user/es_sbs/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so) は target/release/lib_core.so と同じ
+  ok: lib_core.so は src より新しい
+== 3. highspy
+  pip show highspy: 1.16.1、import した版: 1.16.1 (PYTHONPATH=/home/user/es_sbs/python)
+  ok: import する highspy は 1.16.1
+== 4. ディスクの空き
+  /dev/vda        252G   37G   33G  53% /
+  ok: 空き 5 GB 以上
+== 5. 台の表示
+  ホスト名 vm
+  CPU(s):                                  4
+  Model name:                              Intel(R) Xeon(R) Processor @ 2.80GHz
+  Thread(s) per core:                      1
+  Core(s) per socket:                      4
+  Socket(s):                               1
+  /proc/cpuinfo: cpu MHz		: 2800.000
+  nproc 4
+  メモリ 15 GB (使用 0 GB、空き 15 GB)
+== 6. ほかの計測・ビルド
+  ok: 走っている計測・ビルドなし
+  ok: 計測中の印なし
+== 7. drop_caches
+  ok: 計測で動く台本に drop_caches への書き込みなし
+  注: 計測では使わない台本に drop_caches への書き込みがある (使わないこと): scripts/auto_bench/mitt_full.py
+
+preflight: OK
+
+bab2 def_t1 1 time_limit 600.1576893960009 2286
+peg-solitaire-a3 highs_t1 1 Time limit reached 600.0180326699992 258
+peg-solitaire-a3 def_t4 1 time_limit 600.0855130800046 709
+peg-solitaire-a3 highs_t4 1 Time limit reached 600.0200751609955 513
+peg-solitaire-a3 def_t1 1 time_limit 600.0406943830021 462
+markshare_4_0 def_t1 1 optimal 0.01499412499833852 0
+markshare_4_0 highs_t1 1 Optimal 395.4242422009993 66
+markshare_4_0 highs_t4 1 Optimal 117.72114558699832 156
+markshare_4_0 def_t4 1 optimal 0.03596375000051921 0
+neos-4387871-tavua def_t4 1 time_limit 600.0625895029953 491
+neos-4387871-tavua highs_t4 1 Time limit reached 600.0688068119998 869
+neos-4387871-tavua highs_t1 1 Time limit reached 600.0250340860002 247
+neos-4387871-tavua def_t1 1 time_limit 600.0353522289952 155
+square41 highs_t1 1 Time limit reached 612.9574059229999 1597
+版: {'cur': '0.3.0 /home/user/es_sbs/python/enomoto_solver/__init__.py', 'highs': '1.16.1'} cur-a705edf3b
+boot 22ac2a8a-4ad1-47ff-96b4-cbdbdb1049c5 起動 2026-12-24 04:24:06 UTC
+== 1. git の版・作業木
+  作業木 /home/user/es_sbs
+  版 a705edf3b944c59bbdbe1f1f83879a61677c14b6 (2026-12-24 04:46:56 +0000)
+  ok: src・python・Cargo.*・pyproject.toml に未コミットの変更なし
+== 2. 読み込むソルバー
+  import enomoto_solver -> /home/user/es_sbs/python/enomoto_solver/__init__.py (版 0.3.0)
+  ok: この作業木の python/ を読む
+  ok: .so (/home/user/es_sbs/python/enomoto_solver/_core.cpython-313-x86_64-linux-gnu.so) は target/release/lib_core.so と同じ
+  ok: lib_core.so は src より新しい
+== 3. highspy
+  pip show highspy: 1.16.1、import した版: 1.16.1 (PYTHONPATH=/home/user/es_sbs/python)
+  ok: import する highspy は 1.16.1
+== 4. ディスクの空き
+  /dev/vda        252G   37G   32G  54% /
+  ok: 空き 5 GB 以上
+== 5. 台の表示
+  ホスト名 vm
+  CPU(s):                                  4
+  Model name:                              Intel(R) Xeon(R) Processor @ 2.80GHz
+  Thread(s) per core:                      1
+  Core(s) per socket:                      4
+  Socket(s):                               1
+  /proc/cpuinfo: cpu MHz		: 2800.000
+  nproc 4
+  メモリ 15 GB (使用 0 GB、空き 15 GB)
+== 6. ほかの計測・ビルド
+  ok: 走っている計測・ビルドなし
+  ok: 計測中の印なし
+== 7. drop_caches
+  ok: 計測で動く台本に drop_caches への書き込みなし
+  注: 計測では使わない台本に drop_caches への書き込みがある (使わないこと): scripts/auto_bench/mitt_full.py
+
+preflight: OK
+
+square41 highs_t4 1 Time limit reached 603.7929645429977 1872
+square41 def_t4 1 time_limit 600.4201753360103 3981
+square41 def_t1 1 time_limit 600.2447395969939 2956
+qap10 highs_t4 1 Optimal 70.18658317800146 94
+qap10 highs_t1 1 Optimal 65.67452536299243 89
+qap10 def_t1 1 optimal 194.38832814700436 175
+qap10 def_t4 1 optimal 62.94682388100773 288
+neos-3402454-bohle highs_t1 1 Time limit reached 613.6817151970026 5533
+neos-3402454-bohle def_t4 1 time_limit 600.5617570540053 11801
+neos-3402454-bohle def_t1 1 time_limit 601.4283738259983 10334
+neos-3402454-bohle highs_t4 1 Time limit reached 604.2210095429909 7695
+ns1644855 def_t4 1 time_limit 600.2384396499983 2953
+ns1644855 highs_t4 1 Time limit reached 612.568049783993 802
+ns1644855 def_t1 1 time_limit 600.1374086639989 1571

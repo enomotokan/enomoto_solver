@@ -26,10 +26,13 @@ enum Sense {
     Gte,
 }
 
+#[derive(Clone, Copy)]
 struct Cons {
     sense: Sense,
+    /// 係数の並びの、[`FjMat::ent`] の中の始まりと長さ
+    beg: u32,
+    len: u32,
     rhs: f64,
-    coeffs: Vec<(u32, f64)>,
     weight: f64,
     lhs: f64,
     viol_idx: i32,
@@ -59,7 +62,6 @@ struct Fj {
     ub: Vec<f64>,
     is_int: Vec<bool>,
     obj: Vec<f64>,
-    vcols: Vec<Vec<(u32, f64)>>,
     cons: Vec<Cons>,
     x: Vec<f64>,
     objective: f64,
@@ -94,6 +96,129 @@ struct Fj {
     obj_sign: f64,
 }
 
+/// FJ の行列: 問題の行を不等式の行 (等式・範囲の行は 2 本) に分けた形。境界・種・出発点に依らないので、同じ問題を探すスレッドの間で
+/// 1 つを共有できる ([`FjShare`])。前はスレッドごと・呼び出しごとに、行 1 本・列 1 本ずつの `Vec` で持っていた
+/// (uc720-7-4-4-8 の 4T で 1 スレッド約 0.9 GB、analysis/memtree_20261224/README.md)
+pub(crate) struct FjMat {
+    /// 問題の行 i の非零の係数は `ent[ebeg[i]..ebeg[i + 1]]` (2 本に分けた行も係数は 1 組)。目的の行 (`OBJTARGET`) は最後に続く
+    ebeg: Vec<u32>,
+    ent: Vec<(u32, f64)>,
+    /// 列 j の (FJ の行, 係数) は `cent[cbeg[j]..cbeg[j + 1]]` (FJ の行の番号の順)
+    cbeg: Vec<usize>,
+    cent: Vec<(u32, f64)>,
+    /// 問題の行 i の FJ の行は `rcon[i]..rcon[i + 1]` (0〜2 本)
+    rcon: Vec<u32>,
+    /// FJ の行 → 問題の行 (目的の行は `u32::MAX`)
+    cons_row: Vec<u32>,
+}
+
+impl FjMat {
+    #[inline]
+    fn col(&self, j: usize) -> &[(u32, f64)] {
+        &self.cent[self.cbeg[j]..self.cbeg[j + 1]]
+    }
+
+    #[inline]
+    fn row(&self, c: &Cons) -> &[(u32, f64)] {
+        &self.ent[c.beg as usize..c.beg as usize + c.len as usize]
+    }
+
+    /// 問題の行 `r` の FJ の行の番号
+    #[inline]
+    fn cons_of(&self, r: usize) -> std::ops::Range<usize> {
+        self.rcon[r] as usize..self.rcon[r + 1] as usize
+    }
+
+    /// 組み立てる。`obj` は最後に足す目的の行 (試作 `OBJTARGET` の `f`)。係数のない行が右辺に反するか、`halt` が立てば `None`
+    fn build(p: &super::problem::MipProblem, obj: &[(u32, f64)], halt: &dyn Fn() -> bool) -> Option<FjMat> {
+        let z: usize = p.rows.iter().map(|r| r.len()).sum::<usize>() + obj.len();
+        let mut ebeg: Vec<u32> = Vec::with_capacity(p.m + 2);
+        let mut ent: Vec<(u32, f64)> = Vec::with_capacity(z);
+        let mut rcon: Vec<u32> = Vec::with_capacity(p.m + 1);
+        let mut cbeg = vec![0usize; p.n + 1];
+        ebeg.push(0);
+        rcon.push(0);
+        let mut nc = 0u32;
+        for i in 0..p.m {
+            if halt() {
+                return None;
+            }
+            let b = ent.len();
+            ent.extend(p.rows[i].iter().filter(|&&(_, a)| a != 0.0).map(|&(j, a)| (j as u32, a)));
+            let sides = u32::from(p.row_lo[i].is_finite()) + u32::from(p.row_up[i].is_finite());
+            if ent.len() == b {
+                if (p.row_lo[i].is_finite() && !(1e-9 >= p.row_lo[i])) || (p.row_up[i].is_finite() && !(0.0 <= p.row_up[i] + 1e-9)) {
+                    return None;
+                }
+            } else if sides == 0 {
+                ent.truncate(b);
+            } else {
+                for &(j, _) in &ent[b..] {
+                    cbeg[j as usize + 1] += sides as usize;
+                }
+                nc += sides;
+            }
+            ebeg.push(ent.len() as u32);
+            rcon.push(nc);
+        }
+        let mut cons_row: Vec<u32> = Vec::with_capacity(nc as usize + 1);
+        for i in 0..p.m {
+            for _ in rcon[i]..rcon[i + 1] {
+                cons_row.push(i as u32);
+            }
+        }
+        if !obj.is_empty() {
+            ent.extend_from_slice(obj);
+            for &(j, _) in obj {
+                cbeg[j as usize + 1] += 1;
+            }
+            ebeg.push(ent.len() as u32);
+            cons_row.push(u32::MAX);
+        }
+        for j in 0..p.n {
+            cbeg[j + 1] += cbeg[j];
+        }
+        let mut pos = cbeg.clone();
+        let mut cent = vec![(0u32, 0.0f64); cbeg[p.n]];
+        for (ci, &r) in cons_row.iter().enumerate() {
+            let i = if r == u32::MAX { p.m } else { r as usize };
+            for &(j, a) in &ent[ebeg[i] as usize..ebeg[i + 1] as usize] {
+                let q = &mut pos[j as usize];
+                cent[*q] = (ci as u32, a);
+                *q += 1;
+            }
+        }
+        Some(FjMat { ebeg, ent, cbeg, cent, rcon, cons_row })
+    }
+}
+
+/// 同じ問題を探すスレッドの間で [`FjMat`] を 1 つにするための置き場所。最初に要ったスレッドが組み立て、ほかはそれを待って使う
+#[derive(Default)]
+pub(crate) struct FjShare(std::sync::Mutex<Option<std::sync::Arc<FjMat>>>);
+
+impl FjShare {
+    fn get(&self, p: &super::problem::MipProblem, halt: &dyn Fn() -> bool) -> Option<std::sync::Arc<FjMat>> {
+        loop {
+            match self.0.try_lock() {
+                Ok(mut g) => {
+                    if g.is_none() {
+                        *g = FjMat::build(p, &[], halt).map(std::sync::Arc::new);
+                    }
+                    return g.clone();
+                }
+                // ほかのスレッドが組み立てている間も、自分の止めの合図は見る
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    if halt() {
+                        return None;
+                    }
+                    std::thread::sleep(std::time::Duration::from_micros(200));
+                }
+                Err(std::sync::TryLockError::Poisoned(_)) => return FjMat::build(p, &[], halt).map(std::sync::Arc::new),
+            }
+        }
+    }
+}
+
 impl Fj {
     #[inline]
     fn next_u64(&mut self) -> u64 {
@@ -108,11 +233,11 @@ impl Fj {
         ((self.next_u64() >> 11) as f64) / ((1u64 << 53) as f64)
     }
 
-    fn reset_incumbent(&mut self) {
+    fn reset_incumbent(&mut self, m: &FjMat) {
         self.objective = (0..self.x.len()).map(|j| self.obj[j] * self.x[j]).sum();
         self.violated.clear();
         for (ci, c) in self.cons.iter_mut().enumerate() {
-            c.lhs = c.coeffs.iter().map(|&(j, a)| a * self.x[j as usize]).sum();
+            c.lhs = m.row(c).iter().map(|&(j, a)| a * self.x[j as usize]).sum();
             if c.score(c.lhs) < -self.viol_tol {
                 c.viol_idx = self.violated.len() as i32;
                 self.violated.push(ci as u32);
@@ -123,13 +248,13 @@ impl Fj {
     }
 
     /// 変数 `v` の跳び先の値を計算し直す (HiGHS の `JumpMove::updateValue`)。
-    fn update_value(&mut self, v: usize) {
+    fn update_value(&mut self, m: &FjMat, v: usize) {
         self.shift_buf.clear();
         let xi = self.x[v];
         let (lower, upper) = (self.lb[v], self.ub[v]);
         let mut cur_value = lower;
         let mut slope = 0.0;
-        for &(ci, a) in &self.vcols[v] {
+        for &(ci, a) in m.col(v) {
             let c = &self.cons[ci as usize];
             let (blo, bup) = match c.sense {
                 Sense::Lte => (f64::NEG_INFINITY, c.rhs),
@@ -203,13 +328,13 @@ impl Fj {
         }
     }
 
-    fn reset_moves(&mut self, v: usize) {
-        self.effort += self.vcols[v].len() as u64;
-        self.update_value(v);
+    fn reset_moves(&mut self, m: &FjMat, v: usize) {
+        self.effort += m.col(v).len() as u64;
+        self.update_value(m, v);
         let mv = self.moves[v].value;
         let d = mv - self.x[v];
         let mut s = self.obj_sign * self.obj_weight * self.obj_scale * self.obj[v] * d;
-        for &(ci, a) in &self.vcols[v] {
+        for &(ci, a) in m.col(v) {
             let c = &self.cons[ci as usize];
             s += c.weight * (c.score(c.lhs + a * d) - c.score(c.lhs));
         }
@@ -217,7 +342,7 @@ impl Fj {
         self.update_good(v);
     }
 
-    fn update_weights(&mut self) {
+    fn update_weights(&mut self, m: &FjMat) {
         let mut rescale = false;
         let mut dt = 0u64;
         let inc = self.weight_inc;
@@ -239,11 +364,10 @@ impl Fj {
                 if self.cons[ci].weight > 1e20 {
                     rescale = true;
                 }
-                dt += self.cons[ci].coeffs.len() as u64;
-                for k in 0..self.cons[ci].coeffs.len() {
-                    let (j, a) = self.cons[ci].coeffs[k];
+                let c = self.cons[ci];
+                dt += c.len as u64;
+                for &(j, a) in m.row(&c) {
                     let j = j as usize;
-                    let c = &self.cons[ci];
                     let cand = c.lhs + a * (self.moves[j].value - self.x[j]);
                     self.moves[j].score += inc * (c.score(cand) - c.score(c.lhs));
                     self.update_good(j);
@@ -258,13 +382,13 @@ impl Fj {
             }
             dt += self.cons.len() as u64;
             for v in 0..self.x.len() {
-                self.reset_moves(v);
+                self.reset_moves(m, v);
             }
         }
         self.effort += dt;
     }
 
-    fn select_variable(&mut self) -> usize {
+    fn select_variable(&mut self, m: &FjMat) -> usize {
         if !self.good.is_empty() {
             if self.uniform() < 0.001 {
                 let k = (self.next_u64() % self.good.len() as u64) as usize;
@@ -283,7 +407,7 @@ impl Fj {
             }
             return best.1;
         }
-        self.update_weights();
+        self.update_weights(m);
         if !self.violated.is_empty() {
             let k = (self.next_u64() % self.violated.len() as u64) as usize;
             let ci = self.violated[k] as usize;
@@ -291,17 +415,17 @@ impl Fj {
             // ほかの列の動きで古くなる (turia の目的の列 z は、最初の 0 のまま min-max の行を満たす値へ跳ばない)。違反の行から選ぶときに、
             // その行の列の跳び先と点数を今の点で計算し直す (手間は行の列の列の長さの和)
             if self.fresh {
-                for k in 0..self.cons[ci].coeffs.len() {
-                    let j = self.cons[ci].coeffs[k].0 as usize;
-                    self.reset_moves(j);
+                for &(j, _) in m.row(&self.cons[ci]) {
+                    self.reset_moves(m, j as usize);
                 }
             }
+            let row = m.row(&self.cons[ci]);
             if self.uniform() < 0.01 {
-                let k = (self.next_u64() % self.cons[ci].coeffs.len() as u64) as usize;
-                return self.cons[ci].coeffs[k].0 as usize;
+                let k = (self.next_u64() % row.len() as u64) as usize;
+                return row[k].0 as usize;
             }
             let mut best = (f64::NEG_INFINITY, usize::MAX);
-            for &(j, _) in &self.cons[ci].coeffs {
+            for &(j, _) in row {
                 let s = self.moves[j as usize].score;
                 if s > best.0 || (self.age_tie && s == best.0 && self.last[j as usize] < self.last[best.1]) {
                     best = (s, j as usize);
@@ -327,7 +451,7 @@ impl Fj {
         (self.next_u64() % self.x.len() as u64) as usize
     }
 
-    fn do_move(&mut self, v: usize) {
+    fn do_move(&mut self, m: &FjMat, v: usize) {
         let new_value = self.moves[v].value;
         let old = self.x[v];
         let delta = new_value - old;
@@ -337,8 +461,7 @@ impl Fj {
             self.last[v] = self.nmoves;
         }
         self.objective += self.obj[v] * delta;
-        for k in 0..self.vcols[v].len() {
-            let (ci, a) = self.vcols[v][k];
+        for &(ci, a) in m.col(v) {
             let ci = ci as usize;
             let old_lhs = self.cons[ci].lhs;
             let new_lhs = old_lhs + a * delta;
@@ -357,17 +480,17 @@ impl Fj {
                 }
                 self.cons[ci].viol_idx = -1;
             }
-            self.effort += self.cons[ci].coeffs.len() as u64;
+            // 行の中では変わらない (左辺はもう新しい値)
+            let c = self.cons[ci];
+            self.effort += c.len as u64;
             // `ENOMOTO_MIP_EFFFIX` の `j`: 行の重みと、行の今と前の左辺の点数は、行の中で変わらないので 1 度だけ計る (式は同じでビットで同じ値)
-            let (w0, so, sn) = if self.jfast { (self.cons[ci].weight, self.cons[ci].score(old_lhs), self.cons[ci].score(new_lhs)) } else { (0.0, 0.0, 0.0) };
-            for kk in 0..self.cons[ci].coeffs.len() {
-                let (j, b) = self.cons[ci].coeffs[kk];
+            let (w0, so, sn) = if self.jfast { (c.weight, c.score(old_lhs), c.score(new_lhs)) } else { (0.0, 0.0, 0.0) };
+            for &(j, b) in m.row(&c) {
                 let j = j as usize;
                 if j == v {
                     continue;
                 }
                 // 行 ci の左辺の変化を、変数 j の手のスコアに反映する (HiGHS の `modifyMove`)
-                let c = &self.cons[ci];
                 let mv = self.moves[j].value - self.x[j];
                 let (old_term, new_term) = if self.jfast {
                     let t = (w0 * (c.score(old_lhs + b * mv) - so), w0 * (c.score(new_lhs + b * mv) - sn));
@@ -383,7 +506,7 @@ impl Fj {
                 self.update_good(j);
             }
         }
-        self.reset_moves(v);
+        self.reset_moves(m, v);
     }
 }
 
@@ -417,7 +540,7 @@ thread_local! {
 /// [`fj2_search_from`] の組み立て (行の 2 本化・重み・左辺・全列の跳び先とスコア) を切り出したもの。順と式は前と同じ。
 /// `objtarget` が偽なら試作 `ENOMOTO_MIP_OBJTARGET` の `f` の目的の行は足さない ([`FjEngine`] から)。`halt` が立てば `None`
 #[allow(clippy::type_complexity)]
-fn fj_build(p: &super::problem::MipProblem, lo: &[f64], up: &[f64], start: Option<&[f64]>, seed: u64, objtarget: bool, halt: &dyn Fn() -> bool) -> Option<(Fj, Vec<Vec<u32>>, Vec<u32>, u64, Option<u32>)> {
+fn fj_build(p: &super::problem::MipProblem, lo: &[f64], up: &[f64], start: Option<&[f64]>, seed: u64, objtarget: bool, share: Option<&FjShare>, halt: &dyn Fn() -> bool) -> Option<(Fj, std::sync::Arc<FjMat>, u64, Option<u32>)> {
     let n = p.n;
     let feastol = 1e-6;
     let mut lb = vec![0.0; n];
@@ -442,72 +565,53 @@ fn fj_build(p: &super::problem::MipProblem, lo: &[f64], up: &[f64], start: Optio
         }).collect(),
         _ => (0..n).map(|j| if lb[j].is_finite() { lb[j] } else if ub[j].is_finite() { ub[j] } else { 0.0 }).collect(),
     };
-    let mut cons: Vec<Cons> = Vec::new();
-    // 問題の行 → FJ の行 (等式は 2 本)、FJ の行 → 問題の行 (連鎖の手で使う)
-    let mut row_cons: Vec<Vec<u32>> = vec![Vec::new(); p.m];
-    let mut cons_row: Vec<u32> = Vec::new();
-    let mut vcols: Vec<Vec<(u32, f64)>> = vec![Vec::new(); n];
-    let mut nnz = 0u64;
-    // 準備 (行の組み立てと手の点数の初期化、どちらも O(非零)) の間も止めの合図と時間の上限を見る (行・列ごと)。見ないと、大きな問題では
-    // 合図から止まるまで準備の分だけ待たせる (square47 の 4T・60 秒: FJ のスレッドを待つのに 1.61 秒かかり、上限を 1.9 秒越えた。
-    // analysis/hybrid_20261202 41 節)。止まったら解なし (準備の途中の点は使わない)
-    for i in 0..p.m {
-        if halt() {
-            return None;
-        }
-        let row: Vec<(u32, f64)> = p.rows[i].iter().filter(|&&(_, a)| a != 0.0).map(|&(j, a)| (j as u32, a)).collect();
-        for (sense, rhs) in [(Sense::Gte, p.row_lo[i]), (Sense::Lte, p.row_up[i])] {
-            if !rhs.is_finite() {
-                continue;
-            }
-            if row.is_empty() {
-                let ok = match sense {
-                    Sense::Lte => 0.0 <= rhs + 1e-9,
-                    Sense::Gte => 1e-9 >= rhs,
-                };
-                if !ok {
-                    return None;
-                }
-                continue;
-            }
-            let ci = cons.len() as u32;
-            for &(j, a) in &row {
-                vcols[j as usize].push((ci, a));
-            }
-            nnz += row.len() as u64;
-            let ws = row_wscale(&row);
-            row_cons[i].push(ci);
-            cons_row.push(i as u32);
-            cons.push(Cons { sense, rhs, coeffs: row.clone(), weight: ws, lhs: 0.0, viol_idx: -1, wscale: ws });
-        }
-    }
     // 試作 `ENOMOTO_MIP_OBJTARGET` の `f` (analysis/objtarget_20261119/): 目的の行 `c x <= T` を固い行として足す (違反として数える)。
     // T = U − α (U − L) (U = 全体の最良の暫定解、なければ T = L、L = 根の LP の値。外側の目的値から定数項を引く)。根より前 (L がない) では足さない。
     // 目的の行だけに反する点も解として記録する (目標は道案内で、届かなくても解を失わない)
-    let mut obj_ci: Option<u32> = None;
+    let mut obj_row: Option<(Vec<(u32, f64)>, f64)> = None;
     if objtarget && super::objtarget('f') && p.cost.iter().any(|&c| c != 0.0) {
         if let Some((l, u)) = super::objtarget_bounds() {
             let alpha = tunable!("ENOMOTO_T_MIP_OBJTARGET_ALPHA", 0.5, f64);
             let t = if u.is_finite() && u > l { u - alpha * (u - l) } else { l } - p.offset;
-            let row: Vec<(u32, f64)> = (0..n).filter(|&j| p.cost[j] != 0.0).map(|j| (j as u32, p.cost[j])).collect();
-            let ci = cons.len() as u32;
-            for &(j, a) in &row {
-                vcols[j as usize].push((ci, a));
-            }
-            nnz += row.len() as u64;
-            obj_ci = Some(ci);
-            // 連鎖の手 (`ENOMOTO_MIP_FJ_CHAIN`) では問題の行でないので選ばない (下の `u32::MAX`)
-            cons_row.push(u32::MAX);
-            let ws = row_wscale(&row);
-            cons.push(Cons { sense: Sense::Lte, rhs: t, coeffs: row, weight: ws, lhs: 0.0, viol_idx: -1, wscale: ws });
+            obj_row = Some(((0..n).filter(|&j| p.cost[j] != 0.0).map(|j| (j as u32, p.cost[j])).collect(), t));
         }
     }
+    // 準備 (行の組み立てと手の点数の初期化、どちらも O(非零)) の間も止めの合図と時間の上限を見る (行・列ごと)。見ないと、大きな問題では
+    // 合図から止まるまで準備の分だけ待たせる (square47 の 4T・60 秒: FJ のスレッドを待つのに 1.61 秒かかり、上限を 1.9 秒越えた。
+    // analysis/hybrid_20261202 41 節)。止まったら解なし (準備の途中の点は使わない)
+    let mat = match (share, &obj_row) {
+        (Some(sh), None) => sh.get(p, halt)?,
+        _ => std::sync::Arc::new(FjMat::build(p, obj_row.as_ref().map_or(&[], |o| &o.0), halt)?),
+    };
+    let mut cons: Vec<Cons> = Vec::with_capacity(mat.cons_row.len());
+    for i in 0..p.m {
+        if halt() {
+            return None;
+        }
+        if mat.cons_of(i).is_empty() {
+            continue;
+        }
+        let (beg, len) = (mat.ebeg[i], mat.ebeg[i + 1] - mat.ebeg[i]);
+        let ws = row_wscale(&mat.ent[beg as usize..mat.ebeg[i + 1] as usize]);
+        for (sense, rhs) in [(Sense::Gte, p.row_lo[i]), (Sense::Lte, p.row_up[i])] {
+            if rhs.is_finite() {
+                cons.push(Cons { sense, beg, len, rhs, weight: ws, lhs: 0.0, viol_idx: -1, wscale: ws });
+            }
+        }
+    }
+    let mut obj_ci: Option<u32> = None;
+    if let Some((row, t)) = &obj_row {
+        // 連鎖の手 (`ENOMOTO_MIP_FJ_CHAIN`) では問題の行でないので選ばない (`cons_row` が `u32::MAX`)
+        obj_ci = Some(cons.len() as u32);
+        let ws = row_wscale(row);
+        cons.push(Cons { sense: Sense::Lte, beg: mat.ebeg[p.m], len: row.len() as u32, rhs: *t, weight: ws, lhs: 0.0, viol_idx: -1, wscale: ws });
+    }
+    let nnz = mat.cent.len() as u64;
     let mut s = Fj {
         lb,
         ub,
         is_int: p.is_int.clone(),
         obj: p.cost.clone(),
-        vcols,
         cons,
         x,
         objective: 0.0,
@@ -541,15 +645,15 @@ fn fj_build(p: &super::problem::MipProblem, lo: &[f64], up: &[f64], start: Optio
         // (Spoorendonk 2026 が報告した HiGHS の FJ の符号の誤り。参照実装 sintef/feasibilityjump は −c d)。`=0`・`off` で前の向き
         obj_sign: if env_def!("ENOMOTO_MIP_FJ_OBJSIGN", "1").is_some() { -1.0 } else { 1.0 },
     };
-    s.reset_incumbent();
+    s.reset_incumbent(&mat);
     s.effort += nnz;
     for v in 0..n {
         if halt() {
             return None;
         }
-        s.reset_moves(v);
+        s.reset_moves(&mat, v);
     }
-    Some((s, row_cons, cons_row, nnz, obj_ci))
+    Some((s, mat, nnz, obj_ci))
 }
 
 /// [`fj2_search`] で、出発点を `start` にするもの (整数列は四捨五入、境界に収める。`None` なら各列の下限 (なければ上限、なければ 0))
@@ -714,6 +818,12 @@ pub(crate) fn hold_now() -> Instant {
 }
 
 pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[f64], start: Option<&[f64]>, time_cap: f64, seed: u64, stop: Option<&std::sync::atomic::AtomicBool>) -> Option<Vec<f64>> {
+    fj2_search_shared(p, lo, up, start, time_cap, seed, stop, None)
+}
+
+/// [`fj2_search_from`] で、同じ問題 `p` を探すほかのスレッドと行列を共有するもの (`share` は `p` ごとに 1 つ)
+#[allow(clippy::too_many_arguments)]
+pub(super) fn fj2_search_shared(p: &super::problem::MipProblem, lo: &[f64], up: &[f64], start: Option<&[f64]>, time_cap: f64, seed: u64, stop: Option<&std::sync::atomic::AtomicBool>, share: Option<&FjShare>) -> Option<Vec<f64>> {
     let _tk = crate::mip::tkscan::span("fj2");
     let n = p.n;
     if n == 0 {
@@ -724,7 +834,8 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
     let tk_end = crate::ticks::vclock().then(|| crate::ticks::total() + time_cap.max(0.0) * 1e9);
     let past_end = || match tk_end { Some(e) => crate::ticks::total() >= e, None => hold_now() >= t_end };
     let halt = || stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) || past_end();
-    let (mut s, row_cons, cons_row, nnz, obj_ci) = fj_build(p, lo, up, start, seed, true, &halt)?;
+    let (mut s, mat, nnz, obj_ci) = fj_build(p, lo, up, start, seed, true, share, &halt)?;
+    let mat = &*mat;
     // 手間の上限 (非零の数 × 1024、最後の改善から × 256)。`ENOMOTO_T_MIP_FJ_EFFORT_MULT` 倍にする (診断用、既定 1)
     let mult = tunable!("ENOMOTO_T_MIP_FJ_EFFORT_MULT", 1u64, u64).max(1);
     let max_total = crate::noconst_pre::or(crate::noconst_pre::Np::FjTot, u64::MAX, (nnz.max(1) << 10) * mult);
@@ -813,7 +924,7 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
                         fj_restarts += 1;
                         let mut x = x.clone();
                         for &ci in viol {
-                            let cs: Vec<usize> = s.cons[ci as usize].coeffs.iter().map(|&(j, _)| j as usize).filter(|&j| s.is_int[j] && s.lb[j].is_finite() && s.ub[j].is_finite() && s.lb[j] < s.ub[j]).collect();
+                            let cs: Vec<usize> = mat.row(&s.cons[ci as usize]).iter().map(|&(j, _)| j as usize).filter(|&j| s.is_int[j] && s.lb[j].is_finite() && s.ub[j].is_finite() && s.lb[j] < s.ub[j]).collect();
                             if cs.is_empty() {
                                 continue;
                             }
@@ -821,14 +932,14 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
                             x[j] = (s.lb[j] + ((s.ub[j] - s.lb[j] + 1.0) * s.uniform()).floor()).min(s.ub[j]);
                         }
                         s.x = x;
-                        s.reset_incumbent();
+                        s.reset_incumbent(mat);
                         let mut halted = false;
                         for v in 0..n {
                             if halt() {
                                 halted = true;
                                 break;
                             }
-                            s.reset_moves(v);
+                            s.reset_moves(mat, v);
                         }
                         if halted {
                             why = "time/stop";
@@ -850,18 +961,18 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
         }
         if chain && s.good.is_empty() && !s.violated.is_empty() {
             let k = (s.next_u64() % s.violated.len() as u64) as usize;
-            let r = cons_row[s.violated[k] as usize];
+            let r = mat.cons_row[s.violated[k] as usize];
             if r == u32::MAX {
-                let v = s.select_variable();
+                let v = s.select_variable(mat);
                 if v == usize::MAX {
                     break;
                 }
-                s.do_move(v);
+                s.do_move(mat, v);
                 continue;
             }
             let r = r as usize;
             chain_tries += 1;
-            let mut view = FjView { fj: &mut s, p, row_cons: &row_cons };
+            let mut view = FjView { fj: &mut s, p, mat };
             let abort = || {
                 if tk_end.is_some() && crate::ticks::over() {
                     return true;
@@ -891,24 +1002,24 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
                 chain_cols += mv.len() as u64;
                 for (k, val) in mv {
                     s.moves[k].value = val;
-                    s.do_move(k);
+                    s.do_move(mat, k);
                 }
                 continue;
             }
         }
-        let v = s.select_variable();
+        let v = s.select_variable(mat);
         if v == usize::MAX {
             break;
         }
-        s.do_move(v);
+        s.do_move(mat, v);
     }
     if env_str!("ENOMOTO_MIP_FJ_DEBUG").is_some_and(|v| v == "2") && best_x.is_none() {
         // 終わったときに違反している行の形 (向き・長さ・連続列の数・右辺) を数える
         let mut kinds: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
         for &ci in &s.violated {
             let c = &s.cons[ci as usize];
-            let nc = c.coeffs.iter().filter(|&&(j, _)| !s.is_int[j as usize]).count();
-            let k = format!("{} len {} cont {} rhs {:.4}", if c.sense == Sense::Lte { "<=" } else { ">=" }, c.coeffs.len(), nc, c.rhs);
+            let nc = mat.row(c).iter().filter(|&&(j, _)| !s.is_int[j as usize]).count();
+            let k = format!("{} len {} cont {} rhs {:.4}", if c.sense == Sense::Lte { "<=" } else { ">=" }, c.len, nc, c.rhs);
             *kinds.entry(k).or_insert(0) += 1;
         }
         eprintln!("MIP:   FJ2 violated rows at the end: {kinds:?}");
@@ -963,7 +1074,7 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
 /// - 行の重みは問題の行ごとに足し引きできる ([`FjEngine::add_row_weight`]、Local-MIP と重みを分け合う)。
 pub(super) struct FjEngine {
     s: Fj,
-    row_cons: Vec<Vec<u32>>,
+    mat: std::sync::Arc<FjMat>,
     nnz: u64,
     /// これまでに記録した最良の目的値 (前処理の後の問題の `c x`、定数項なし)。これより相対 1e-4 以上良い実行可能な点だけを解とする
     best_obj: f64,
@@ -976,8 +1087,8 @@ impl FjEngine {
         if p.n == 0 {
             return None;
         }
-        let (s, row_cons, _cons_row, nnz, _) = fj_build(p, lo, up, start, seed, false, halt)?;
-        Some(FjEngine { s, row_cons, nnz, best_obj: f64::INFINITY, effort_last_check: 0 })
+        let (s, mat, nnz, _) = fj_build(p, lo, up, start, seed, false, None, halt)?;
+        Some(FjEngine { s, mat, nnz, best_obj: f64::INFINITY, effort_last_check: 0 })
     }
 
     /// 非零の数 (FJ の行、等式は 2 本で数える)
@@ -1024,36 +1135,34 @@ impl FjEngine {
             let v = v.clamp(self.s.lb[j], self.s.ub[j]);
             if v != self.s.x[j] {
                 self.s.moves[j].value = v;
-                self.s.do_move(j);
+                self.s.do_move(&self.mat, j);
             }
         }
     }
 
     /// 問題の行 `r` の重み (等式・両側の行は 2 本の和)
     pub(super) fn row_weight(&self, r: usize) -> f64 {
-        self.row_cons[r].iter().map(|&ci| self.s.cons[ci as usize].weight).sum()
+        self.mat.cons_of(r).map(|ci| self.s.cons[ci].weight).sum()
     }
 
     /// 問題の行 `r` の重みを `dw` 増やす。2 本の行は今の重みの比で分ける。手のスコアをその行の列の分だけ差分で直す
     pub(super) fn add_row_weight(&mut self, r: usize, dw: f64) {
-        if dw == 0.0 || self.row_cons[r].is_empty() {
+        if dw == 0.0 || self.mat.cons_of(r).is_empty() {
             return;
         }
         let tot = self.row_weight(r);
-        let k = self.row_cons[r].len() as f64;
-        for idx in 0..self.row_cons[r].len() {
-            let ci = self.row_cons[r][idx] as usize;
+        let k = self.mat.cons_of(r).len() as f64;
+        for ci in self.mat.cons_of(r) {
             let share = if tot > 0.0 { self.s.cons[ci].weight / tot } else { 1.0 / k };
             let inc = dw * share;
             if inc == 0.0 {
                 continue;
             }
             self.s.cons[ci].weight += inc;
-            self.s.effort += self.s.cons[ci].coeffs.len() as u64;
-            for kk in 0..self.s.cons[ci].coeffs.len() {
-                let (j, a) = self.s.cons[ci].coeffs[kk];
+            let c = self.s.cons[ci];
+            self.s.effort += c.len as u64;
+            for &(j, a) in self.mat.row(&c) {
                 let j = j as usize;
-                let c = &self.s.cons[ci];
                 let cand = c.lhs + a * (self.s.moves[j].value - self.s.x[j]);
                 self.s.moves[j].score += inc * (c.score(cand) - c.score(c.lhs));
                 self.s.update_good(j);
@@ -1065,7 +1174,7 @@ impl FjEngine {
     /// または実行可能解の目的値の相対 1e-4 以上の改善) してからの手間が `max_since` を超えるか、`halt` が立つまで回す。
     /// 見つけた最良の実行可能解を返す (なければ `None`)。手間は FJ2 と同じく 50 万ごとと改善のときに [`crate::ticks`] に足す
     pub(super) fn run(&mut self, limit: u64, max_since: u64, halt: &dyn Fn() -> bool) -> Option<Vec<f64>> {
-        let s = &mut self.s;
+        let (s, mat) = (&mut self.s, &*self.mat);
         let mut best_viol = usize::MAX;
         let mut effort_last_improve = s.effort;
         let mut best_x: Option<Vec<f64>> = None;
@@ -1094,11 +1203,11 @@ impl FjEngine {
                     break;
                 }
             }
-            let v = s.select_variable();
+            let v = s.select_variable(mat);
             if v == usize::MAX {
                 break;
             }
-            s.do_move(v);
+            s.do_move(mat, v);
         }
         crate::ticks::add(crate::ticks::HEUR, s.effort.saturating_sub(self.effort_last_check));
         self.effort_last_check = s.effort;
@@ -1167,7 +1276,7 @@ fn lp_repair(p: &super::problem::MipProblem, lb: &[f64], ub: &[f64], x: &[f64]) 
 struct FjView<'a> {
     fj: &'a mut Fj,
     p: &'a super::problem::MipProblem,
-    row_cons: &'a [Vec<u32>],
+    mat: &'a FjMat,
 }
 
 impl super::localmip::ChainView for FjView<'_> {
@@ -1184,13 +1293,13 @@ impl super::localmip::ChainView for FjView<'_> {
         self.fj.ub[j]
     }
     fn act(&self, r: usize) -> f64 {
-        self.row_cons[r].first().map_or(0.0, |&c| self.fj.cons[c as usize].lhs)
+        self.mat.cons_of(r).next().map_or(0.0, |c| self.fj.cons[c].lhs)
     }
     fn weight(&self, r: usize) -> f64 {
-        self.row_cons[r].iter().map(|&c| self.fj.cons[c as usize].weight).sum()
+        self.mat.cons_of(r).map(|c| self.fj.cons[c].weight).sum()
     }
     fn viol_at(&self, r: usize, a: f64) -> f64 {
-        if self.row_cons[r].is_empty() {
+        if self.mat.cons_of(r).is_empty() {
             return 0.0;
         }
         let (l, u) = (self.p.row_lo[r], self.p.row_up[r]);

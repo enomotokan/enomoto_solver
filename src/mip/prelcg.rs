@@ -581,7 +581,7 @@ impl Host for PHost<'_> {
                 return Leaf::Unknown;
             }
             crate::ticks::add(crate::ticks::PRE, (self.p.nnz + self.p.n + self.p.m) as u64);
-            let mut lp = crate::simplex::mip_lp::TwoStageLp::new(&self.p.col_lo, &self.p.col_up, &self.p.cost, &self.p.rows, &self.p.row_lo, &self.p.row_up);
+            let mut lp = super::presolve_lp(self.p, &self.p.col_lo, &self.p.col_up, &self.p.cost);
             lp.set_basis(&b);
             nd.lp = Some(lp);
         }
@@ -776,7 +776,7 @@ fn leaf_lp(prob: &MipProblem, basis: Option<(usize, usize, super::lp::Basis)>, w
     // LP を作る手間 (写す非零の数) も前処理の LCG の手間に数える (単体法の反復・LU の手間は解くときに数える)
     let full = || {
         crate::ticks::add(crate::ticks::PRE, (prob.nnz + prob.n + prob.m) as u64);
-        crate::simplex::mip_lp::TwoStageLp::new(&prob.col_lo, &prob.col_up, &prob.cost, &prob.rows, &prob.row_lo, &prob.row_up)
+        super::presolve_lp(prob, &prob.col_lo, &prob.col_up, &prob.cost)
     };
     if let Some((_, _, b)) = basis.filter(|(n, m, _)| *n == prob.n && *m == prob.m) {
         let mut lp = full();
@@ -795,8 +795,10 @@ fn leaf_lp(prob: &MipProblem, basis: Option<(usize, usize, super::lp::Basis)>, w
     nrows[0] += keep.len();
     let rows: Vec<Vec<(usize, f64)>> = keep.iter().map(|&i| prob.rows[i].clone()).collect();
     crate::ticks::add(crate::ticks::PRE, (prob.m + prob.n + rows.iter().map(|r| r.len()).sum::<usize>()) as u64);
-    let rlo: Vec<f64> = keep.iter().map(|&i| prob.row_lo[i]).collect();
-    let rup: Vec<f64> = keep.iter().map(|&i| prob.row_up[i]).collect();
+    let sides = super::rowerr_sides(prob);
+    let (lo, up) = sides.as_ref().map_or((&prob.row_lo, &prob.row_up), |(l, u)| (l, u));
+    let rlo: Vec<f64> = keep.iter().map(|&i| lo[i]).collect();
+    let rup: Vec<f64> = keep.iter().map(|&i| up[i]).collect();
     Some(crate::simplex::mip_lp::TwoStageLp::new(&prob.col_lo, &prob.col_up, &prob.cost, &rows, &rlo, &rup))
 }
 
