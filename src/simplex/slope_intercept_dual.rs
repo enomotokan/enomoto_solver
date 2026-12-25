@@ -1136,6 +1136,8 @@ pub(crate) fn rangechk_summary() {
     eprintln!("PRICEDROP: pivot check failures {} (polish {}), dual solves with a failure {}, small rho rows kept {}, row max checks {}", p[0], p[1], p[2], p[3], p[4]);
     let f: Vec<u64> = super::DROP_WATCH_DIAG.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
     eprintln!("PRICEDROP fired: main {} polish {}; failures caused by dropped rows {} (polish {})", f[0], f[1], f[2], f[3]);
+    let b = super::mip_lp::back::stats();
+    eprintln!("BASIS_BACK fired: singular warm bases {} (kept basis 0: {}, 1: {}, slack basis {})", b[0], b[1], b[2], b[3]);
 }
 
 thread_local! {
@@ -2262,6 +2264,32 @@ pub(crate) fn set_warm_nb(nb: Option<Vec<i8>>) {
 }
 
 thread_local! {
+    /// 渡した基底が特異なら全スラック基底から始めずに返す求解か ([`arm_warm_sing`])、そうして返したか、出発の基底を一から分解できたか
+    static WARM_SING_ARMED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static WARM_SING_HIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static WARM_FACTORED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// 次の [`solve_slope_intercept_dual_from_basis`] で、渡した基底が特異なら全スラック基底から始めずに `None` を返させる
+/// (返したかは [`take_warm_sing`]。`mip_lp::back` の基底の控えが使う)
+pub(super) fn arm_warm_sing(on: bool) {
+    WARM_SING_ARMED.with(|c| c.set(on));
+    if on {
+        WARM_SING_HIT.with(|c| c.set(false));
+        WARM_FACTORED.with(|c| c.set(false));
+    }
+}
+
+pub(super) fn take_warm_sing() -> bool {
+    WARM_SING_HIT.with(|c| c.replace(false))
+}
+
+/// 直前の求解が、渡された基底を一から分解して始めたか
+pub(super) fn take_warm_factored() -> bool {
+    WARM_FACTORED.with(|c| c.replace(false))
+}
+
+thread_local! {
     /// 次の [`solve_slope_intercept_dual`] の 1 回だけ、全スラック基底の代わりに使う基底 (列番号、長さ `m`)。
     static WARM_BASIS: std::cell::RefCell<Option<Vec<usize>>> = const { std::cell::RefCell::new(None) };
 }
@@ -2478,6 +2506,7 @@ fn warm_start_basis(
             let Some(l) = refactorize(std, &pos, None) else {
                 return false;
             };
+            WARM_FACTORED.with(|c| c.set(true));
             l
         }
     };
@@ -5116,6 +5145,12 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
     let warm_started = WARM_BASIS.with(|w| w.borrow_mut().take()).is_some_and(|wb| {
         warm_start_basis(std, n_orig, &wb, &mut active_cost, &mut basis, &mut basis_pos, &mut nb_status, &mut warm_d)
     });
+    if !warm_started && WARM_SING_ARMED.with(|c| c.get()) && SINGULAR_BAILOUT.with(|f| f.get()) {
+        // 渡した基底が特異: 全スラック基底からは始めずに呼び出し側 (`mip_lp` の基底の控え) へ返す
+        SINGULAR_BAILOUT.with(|f| f.set(false));
+        WARM_SING_HIT.with(|c| c.set(true));
+        return None;
+    }
     let nl_diag = nodelp_diag();
     if nl_diag {
         NODELP_REC.with(|c| c.set([0; 8]));

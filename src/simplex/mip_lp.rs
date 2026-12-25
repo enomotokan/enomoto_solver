@@ -19,6 +19,7 @@ use std::cell::OnceCell;
 use std::sync::Arc;
 
 // 試作 `ENOMOTO_MIP_ROOTLP3=3` の 3 本同時 (analysis/rootlp3_20261111.md)
+pub(crate) mod back;
 mod pdlrc;
 mod race3;
 pub use pdlrc::{PdlrcBest, PdlrcJob};
@@ -207,6 +208,8 @@ pub struct TwoStageLp {
     dc_last_it: Option<u64>,
     dc_ticks: f64,
     dc_iters: u64,
+    /// 分解できた基底の控え ([`back`]、根のカットのループの間だけ持つ。[`Self::set_basis_back`])
+    back: Option<Box<back::Back>>,
 }
 
 /// 試作 `ENOMOTO_MIP_LPSCALE` の双子の状態 ([`TwoStageState`]・[`LuSnapshot`] に付ける)。
@@ -1205,6 +1208,7 @@ impl TwoStageLp {
             dc_last_it: None,
             dc_ticks: 0.0,
             dc_iters: 0,
+            back: None,
             iters: 0,
             price_key: new_price_key(),
             ray: None,
@@ -1583,6 +1587,9 @@ impl TwoStageLp {
             self.row_lo.push(*l);
             self.row_up.push(*u);
         }
+        if let Some(b) = self.back.as_mut() {
+            b.add_rows(new_rows.len());
+        }
         if rebuild {
             self.rebuild();
         }
@@ -1740,6 +1747,14 @@ impl TwoStageLp {
         }
     }
 
+    /// 分解できた基底の控え ([`back`]) を始める・やめる (やめるときは控えを捨てる)
+    pub fn set_basis_back(&mut self, on: bool) {
+        self.back = (on && back::on()).then(|| Box::new(back::Back::new(self.rows.len())));
+        if let Some(t) = self.tw.as_mut() {
+            t.set_basis_back(on);
+        }
+    }
+
     /// 行列 (行の集合) の識別子 ([`Self::price_key`]。行の追加・削除・行の境界の変更で変わる。写しは同じ値を持つ)。
     pub fn matrix_key(&self) -> u64 {
         self.price_key
@@ -1751,6 +1766,9 @@ impl TwoStageLp {
         let m = self.rows.len();
         // 試作 `ENOMOTO_MIP_LU_EXTEND`: 外す前の基底の分解の順 (外した行のスラックが基底にあった位置と、その行を順から抜く)
         let ext = self.lu_ext_start();
+        if let Some(b) = self.back.as_mut() {
+            b.delete_rows(self.n, remove, &self.rows);
+        }
         let mut new_index = vec![usize::MAX; m];
         let mut k = 0;
         for i in 0..m {
@@ -4518,7 +4536,7 @@ impl TwoStageLp {
                 }
                 let dc_t0 = if dc { crate::ticks::total() } else { 0.0 };
                 let dc_it0 = sid::ext_iterations();
-                let r = sid::solve_slope_intercept_dual_from_basis(&self.std, &opts, b);
+                let r = if self.back.is_some() { self.solve_from_basis_back(&opts, b) } else { sid::solve_slope_intercept_dual_from_basis(&self.std, &opts, b) };
                 if dc {
                     sid::set_dse_cost_hint(None);
                     let it = (sid::ext_iterations() - dc_it0) as u64;
@@ -4701,6 +4719,56 @@ impl TwoStageLp {
                 }
             }
         }
+    }
+
+    /// 基底 `b` からの求解 ([`sid::solve_slope_intercept_dual_from_basis`])。`b` が特異で受け取れなければ、分解できた基底の控え
+    /// ([`back`]) を新しい順に試し、どれも使えなければ今までどおり全スラック基底から解く。`b` を受け取れたときの経路は変わらない
+    fn solve_from_basis_back(&mut self, opts: &LpOptions, b: Vec<usize>) -> Option<super::SimplexResult> {
+        let depth = self.back.as_ref().map_or(0, |k| k.len());
+        // 検査 `ENOMOTO_T_MIP_BASIS_BACK_TEST` = k (既定 0 で使わない): 控えのある求解の k 回に 1 回、特異だったことにする (誤答の検査だけに使う)
+        let test = match tunable!("ENOMOTO_T_MIP_BASIS_BACK_TEST", 0u64, u64) {
+            k if k > 0 && depth > 0 => back::test_tick() % k == 0,
+            _ => false,
+        };
+        sid::arm_warm_sing(depth > 0);
+        let mut out = if test { None } else { sid::solve_slope_intercept_dual_from_basis(&self.std, opts, b.clone()) };
+        sid::arm_warm_sing(false);
+        let mut used = Some(b);
+        if sid::take_warm_sing() || test {
+            let mut hit = None;
+            // 前の求解の LU・被約費用・DSE 重みは `b` のもの
+            sid::set_warm_lu(None);
+            sid::set_warm_d(None);
+            sid::set_warm_dse(None);
+            sid::set_warm_dse_age(0);
+            for k in 0..depth {
+                let Some(c) = self.back.as_ref().and_then(|s| s.basis(k, self.n, &self.rows)) else { continue };
+                sid::set_warm_nb(Some(self.nb_hint(None)));
+                sid::arm_warm_sing(true);
+                out = sid::solve_slope_intercept_dual_from_basis(&self.std, opts, c.clone());
+                sid::arm_warm_sing(false);
+                if !sid::take_warm_sing() {
+                    hit = Some(k);
+                    used = Some(c);
+                    break;
+                }
+            }
+            if hit.is_none() {
+                // 受け取れない基底を今までどおり渡す (全スラック基底から始まる)
+                out = sid::solve_slope_intercept_dual_from_basis(&self.std, opts, used.clone().unwrap_or_default());
+            }
+            back::count(hit);
+            if env_str!("ENOMOTO_MIP_LOG").is_some() {
+                eprintln!("MIP: BASIS_BACK: singular warm basis ({} rows); {}", self.rows.len(), hit.map_or("no kept basis usable, slack basis".to_string(), |k| format!("continued from kept basis {k}")));
+            }
+        }
+        // 出発の基底を一から分解できたときだけ控える (前の求解の LU を引き継いだ基底は、分解できるか分からない)
+        if sid::take_warm_factored() {
+            if let (Some(c), Some(s)) = (used, self.back.as_mut()) {
+                s.remember(self.n, &c);
+            }
+        }
+        out
     }
 
     /// 前回の解での非基底列の位置 (標準形の列ごと: -1 下限、+1 上限、0 不明)。

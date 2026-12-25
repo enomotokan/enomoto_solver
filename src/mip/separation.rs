@@ -2942,14 +2942,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
     fn root_cut_loop_tdd(&mut self, root_iters: u64) -> bool {
         // 診断 `ENOMOTO_MIP_TREEDEPTH_DIAG`: 呼び出しごとに前後の LP の値と手間を残す ([`super::treedepth`])
         if self.sstat.tdd.is_none() {
-            return self.root_cut_loop_inner(root_iters);
+            return self.root_cut_loop_back(root_iters);
         }
         let (o0, tk0) = (self.lp.objective() + self.p.offset, root_cuts_clock());
-        let ok = self.root_cut_loop_inner(root_iters);
+        let ok = self.root_cut_loop_back(root_iters);
         let o1 = self.lp.objective() + self.p.offset;
         if let Some(t) = self.sstat.tdd.as_mut() {
             t.root_cuts(o0, o1, root_cuts_clock() - tk0, ok);
         }
+        ok
+    }
+
+    /// 本体の間だけ、分解できた基底の控え ([`crate::simplex::mip_lp::back`]) を持つ
+    fn root_cut_loop_back(&mut self, root_iters: u64) -> bool {
+        self.lp.set_basis_back(true);
+        let ok = self.root_cut_loop_inner(root_iters);
+        self.lp.set_basis_back(false);
         ok
     }
 
