@@ -6249,6 +6249,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if job.is_none() && self.snap.is_none() {
                 self.root_cut_lb = self.root_cut_lb.max(obj + p.offset);
                 self.sumside_note(self.root_cut_lb);
+                self.note_root_proven(obj + p.offset);
                 // `ENOMOTO_MIP_TREE4_RCUNION` (試作): このラウンドの LP の被約費用を根の被約費用による固定に足す
                 self.tree4_rc_add(obj + p.offset);
             }
