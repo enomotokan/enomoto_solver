@@ -82,7 +82,7 @@ impl<L: MipLp> Solver<'_, L> {
         let inc = self.incumbent.as_ref().map(|(_, v)| v.clone());
         let maxpar = tunable!("ENOMOTO_T_CUTSEL_MAXPAR", 0.3, f64);
         // 始点の数は経路集約と同じ上限
-        let max_starts = tunable!("ENOMOTO_T_MIP_PATH_STARTS", 1000usize, usize);
+        let max_starts = rmcut!("ENOMOTO_T_MIP_PATH_STARTS", 1000usize, crate::mip::rmcut::NO_CAP, usize);
         let mut agg = vec![0.0f64; n];
         let mut in_agg = vec![false; n];
         let mut touched: Vec<usize> = Vec::new();
