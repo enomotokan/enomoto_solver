@@ -115,6 +115,7 @@ pub(crate) fn pre_fj(p: &MipProblem, z_start: f64, cap: f64, seed: u64, verbose:
     if w <= 0.0 {
         return None;
     }
+    let snap = crate::ticks::snap();
     let (t0, tk0) = (std::time::Instant::now(), crate::ticks::total());
     let (mut n, mut hit, mut ok, mut bad, mut best) = (0usize, 0usize, 0usize, None, None::<Vec<f64>>);
     let mut note: Vec<String> = Vec::new();
@@ -149,16 +150,20 @@ pub(crate) fn pre_fj(p: &MipProblem, z_start: f64, cap: f64, seed: u64, verbose:
     }
     if verbose && crate::diag_on() {
         eprintln!(
-            "MIP: PENTIER P: {} penalty columns in {} tiers (cost {:.4e} .. {:.4e}, weight {w:.3}); trials {n} hits {hit} [{}]; objective {z_start:.6e} -> {:.6e}; ticks {:.3e} (before {tk0:.3e})",
+            "MIP: PENTIER P: {} penalty columns in {} tiers (cost {:.4e} .. {:.4e}, weight {w:.3}); trials {n} hits {hit} [{}]; objective {z_start:.6e} -> {:.6e}; ticks {:.3e} (before {tk0:.3e}) {:.3}s",
             tiers.iter().map(|t| t.1.len()).sum::<usize>(),
             tiers.len(),
             tiers[0].0,
             tiers[tiers.len() - 1].0,
             note.join(" "),
             best.as_deref().map_or(z_start, |x| p.objective(x)),
-            crate::ticks::total() - tk0
+            crate::ticks::total() - tk0,
+            t0.elapsed().as_secs_f64()
         );
     }
+    // 試しの手間は、このスレッドの手間の合計に残さない。残すと、「ここまでの手間」に対する割合で決める枠 (LCG の出番など) がずれ、
+    // 試しが外れても後の道が変わる (30n20b8 の種 1。analysis/pentier_20261224 の 10 節)
+    crate::ticks::restore(&snap);
     best
 }
 
