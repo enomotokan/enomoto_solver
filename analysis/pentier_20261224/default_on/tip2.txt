@@ -1,0 +1,54 @@
+元の先端 67ac598ed
+1T: test result: ok. 614 passed; 0 failed; 22 ignored; 0 measured; 0 filtered out; finished in 40.08s
+1T: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+4T: test result: ok. 276 passed; 0 failed; 3 ignored; 0 measured; 357 filtered out; finished in 40.01s
+check_default 
+air03: optimal ノード 0 目的値 340160.0 (2.9 秒) / 基準 optimal 0 340160.0 → 一致
+neos8: optimal ノード 0 目的値 -3719.0 (4.9 秒) / 基準 optimal 0 -3719.0 → 一致
+exp-1-500-5-5: optimal ノード 1 目的値 65887.0 (3.3 秒) / 基準 optimal 1 65887.0 → 一致
+qnet1: optimal ノード 4 目的値 16029.692681 (2.1 秒) / 基準 optimal 4 16029.692681 → 一致
+mik-250-20-75-4: optimal ノード 5295 目的値 -52300.99999999998 (6.3 秒) / 基準 optimal 5295 -52300.99999999998 → 一致
+markshare_4_0: optimal ノード 2815 目的値 1.0000000000000153 (0.0 秒) / 基準 optimal 2815 1.0000000000000153 → 一致
+全部一致 (既定の道筋は基準と同じ)
+check_default ENOMOTO_MIP_PENTIER=0
+air03: optimal ノード 0 目的値 340160.0 (2.9 秒) / 基準 optimal 0 340160.0 → 一致
+neos8: optimal ノード 0 目的値 -3719.0 (4.7 秒) / 基準 optimal 0 -3719.0 → 一致
+exp-1-500-5-5: optimal ノード 1 目的値 65887.0 (3.3 秒) / 基準 optimal 1 65887.0 → 一致
+qnet1: optimal ノード 4 目的値 16029.692681 (2.0 秒) / 基準 optimal 4 16029.692681 → 一致
+mik-250-20-75-4: optimal ノード 5295 目的値 -52300.99999999998 (6.2 秒) / 基準 optimal 5295 -52300.99999999998 → 一致
+markshare_4_0: optimal ノード 2815 目的値 1.0000000000000153 (0.0 秒) / 基準 optimal 2815 1.0000000000000153 → 一致
+全部一致 (既定の道筋は基準と同じ)
+mip_fuzz_bigbound.py rc=0 14s | bad 0 of 600 (problems with a 9.2e17 bound 536 ) time 14.3
+mip_fuzz_bigm.py rc=0 29s | Result: optimal, objective 162, best bound 162, gap 0.00%, nodes 0 (0.01s) / bad 0 of 300 {'optimal': 279, 'infeasible': 21} ref_bad 0 time 28.9
+mip_fuzz_binpack.py rc=0 157s | bad 0 of 300 {'infeasible': 84, 'optimal': 216} time 156.6
+mip_fuzz_clique.py rc=0 15s | Result: optimal, objective -90.41, best bound -90.41, gap 0.00%, nodes 0 (0.02s) / bad 0 of 300 time 14.6
+mip_fuzz_components.py rc=0 19s | bad 0 of 300 statuses {'optimal': 226, 'infeasible': 74} time 19.0
+mip_fuzz_fixed_charge.py rc=0 9s | Result: optimal, objective 15, best bound 15, gap 0.00%, nodes 0 (0.01s) / bad 0 of 300 {'optimal': 214, 'infeasible': 86} time 8.9
+mip_fuzz_genlazy.py rc=0 26s | Result: optimal, objective -304.2256295, best bound -304.2256295, gap 0.00%, nodes 0 (0.04s) / bad 0 of 300 time 25.7
+mip_fuzz_implint.py rc=0 4s | Result: optimal, objective -21.5, best bound -21.5, gap 0.00%, nodes 0 (0.01s) / bad 0 of 300 time 3.9
+mip_fuzz_mcf.py rc=0 39s | Result: optimal, objective 220, best bound 220, gap 0.00%, nodes 0 (0.02s) / bad 0 of 300 {'optimal': 282, 'infeasible': 18} time 39.3
+mip_fuzz_objclq.py rc=0 28s | bad 0 of 300 {'optimal': 288, 'infeasible': 12} time 27.4
+mip_fuzz_pairrow.py rc=0 12s | Result: optimal, objective 107, best bound 107, gap 0.00%, nodes 0 (0.01s) / bad 0 of 300 {'optimal': 206, 'infeasible': 94} ref_bad 0 time 12.0
+mip_fuzz_sym_infeas.py rc=0 74s | bad 0 of 300 infeasible 160 time 74.0
+mip_fuzz_symeq.py rc=0 30s | Result: infeasible, objective -, best bound inf, gap -, nodes 0 (0.00s) / bad 0 of 300 time 29.9
+mip_fuzz_symmetric.py rc=0 7s | Result: infeasible, objective -, best bound inf, gap -, nodes 0 (0.00s) / bad 0 of 300 time 7.0
+mip_fuzz_timelimit.py rc=0 39s | counts {'opt': 0, 'bound': 0, 'inf': 0, 'sol': 0, 'over': 0} limited 50 skipped 0 worst over 0.005 / bad 0 of 300 time 38.8
+mip_fuzz_vs_highs.py rc=0 8s | Result: optimal, objective -78.37836523, best bound -78.37836523, gap 0.00%, nodes 0 (0.00s) / bad 0 of 300 time 7.6
+bad 0 of 600 {'optimal': 595, 'infeasible': 5} 試しが走った 0 良くなった 0 部品 p: 走った 418 良くなった 90 time 16.7
+mip_fuzz_bigbound.py rc=0 10s | bad 0 of 600 (problems with a 9.2e17 bound 536 ) time 9.7
+mip_fuzz_bigm.py rc=0 25s | Result: optimal, objective 162, best bound 162, gap 0.00%, nodes 0 (0.01s) / bad 0 of 300 {'optimal': 279, 'infeasible': 21} ref_bad 0 time 24.4
+mip_fuzz_binpack.py rc=0 22s | bad 0 of 300 {'infeasible': 84, 'optimal': 216} time 21.5
+mip_fuzz_clique.py rc=0 11s | Result: optimal, objective -90.41, best bound -90.41, gap 0.00%, nodes 0 (0.01s) / bad 0 of 300 time 10.8
+mip_fuzz_components.py rc=0 14s | bad 0 of 300 statuses {'optimal': 226, 'infeasible': 74} time 13.7
+mip_fuzz_fixed_charge.py rc=0 5s | Result: optimal, objective 15, best bound 15, gap 0.00%, nodes 0 (0.03s) / bad 0 of 300 {'optimal': 214, 'infeasible': 86} time 5.1
+mip_fuzz_genlazy.py rc=0 16s | Result: optimal, objective -304.2256295, best bound -304.2256295, gap 0.00%, nodes 0 (0.02s) / bad 0 of 300 time 16.3
+mip_fuzz_implint.py rc=0 3s | Result: optimal, objective -21.5, best bound -21.5, gap 0.00%, nodes 0 (0.02s) / bad 0 of 300 time 3.2
+mip_fuzz_mcf.py rc=0 22s | Result: optimal, objective 220, best bound 220, gap 0.00%, nodes 0 (0.02s) / bad 0 of 300 {'optimal': 282, 'infeasible': 18} time 21.5
+mip_fuzz_objclq.py rc=0 19s | bad 0 of 300 {'optimal': 288, 'infeasible': 12} time 18.9
+mip_fuzz_pairrow.py rc=0 4s | Result: optimal, objective 107, best bound 107, gap 0.00%, nodes 0 (0.01s) / bad 0 of 300 {'optimal': 206, 'infeasible': 94} ref_bad 0 time 4.1
+mip_fuzz_sym_infeas.py rc=0 7s | bad 0 of 300 infeasible 160 time 6.6
+mip_fuzz_symeq.py rc=0 5s | Result: infeasible, objective -, best bound inf, gap -, nodes 0 (0.00s) / bad 0 of 300 time 4.7
+mip_fuzz_symmetric.py rc=0 12s | Result: infeasible, objective -, best bound inf, gap -, nodes 0 (0.00s) / bad 0 of 300 time 11.6
+mip_fuzz_timelimit.py rc=0 35s | counts {'opt': 0, 'bound': 0, 'inf': 0, 'sol': 0, 'over': 0} limited 35 skipped 0 worst over 0.005 / bad 0 of 300 time 34.6
+mip_fuzz_vs_highs.py rc=0 5s | Result: optimal, objective -78.37836523, best bound -78.37836523, gap 0.00%, nodes 0 (0.01s) / bad 0 of 300 time 5.2
+bad 0 of 600 {'optimal': 595, 'infeasible': 5} 試しが走った 0 良くなった 0 部品 p: 走った 408 良くなった 273 time 20.5

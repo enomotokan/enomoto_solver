@@ -359,13 +359,8 @@ pub(crate) fn lift(p: &mut MipProblem, verbose: bool) -> (usize, usize) {
         p.m = k;
     }
     if lifted_rows > 0 {
-        let mut cols: Vec<Vec<(usize, f64)>> = vec![Vec::new(); n];
-        for (i, r) in p.rows.iter().enumerate() {
-            for &(j, v) in r {
-                cols[j].push((i, v));
-            }
-        }
-        p.cols = cols;
+        p.cols = Vec::new();
+        p.cols = MipProblem::columns_of(n, &p.rows);
         p.nnz = p.rows.iter().map(|r| r.len()).sum();
     }
     (lifted_rows, added)
