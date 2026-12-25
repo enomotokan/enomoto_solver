@@ -1,4 +1,4 @@
-//! 試作 `ENOMOTO_MIP_PAIRROW` (既定は切、記録は analysis/pairrow_20261225): 連続列の部分が同じ (正負の倍率を除いて) 行どうしを
+//! `ENOMOTO_MIP_PAIRROW` (既定で入、`0`・`off` で前の形。記録は analysis/pairrow_20261225): 連続列の部分が同じ (正負の倍率を除いて) 行どうしを
 //! 引き算して連続列を消し、0-1 列だけの関係 (同値・固定・衝突の組) を取り出す。
 //!
 //! - 例 (neos-5107597-kakapo): `s_j − s_i − 8000 y1 ∈ [−7924, −52]` と `s_i − s_j − 8000 y2 ∈ [−7974, −38]` は、足すと `y1 + y2 = 1` になる。
@@ -14,7 +14,7 @@ use crate::fixhash::HashMap;
 
 /// 値の文字: `e` 同値と固定、`c` 衝突の組。`1` は両方
 pub(crate) fn has(c: char) -> bool {
-    env_str!("ENOMOTO_MIP_PAIRROW").is_some_and(|v| v != "0" && v != "off" && (v.contains(c) || v.contains('1')))
+    env_def!("ENOMOTO_MIP_PAIRROW", "1").is_some_and(|v| v.contains(c) || v.contains('1'))
 }
 
 thread_local! {
