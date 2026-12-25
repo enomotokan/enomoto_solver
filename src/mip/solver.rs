@@ -18517,6 +18517,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     fn run(&mut self) -> MipResult {
+        // 試作 `ENOMOTO_MIP_DWBOUND`: 列生成の役の従は、自分の根の LP を解く前に役に就く (wolgan では従の根の LP の解き直しが数分かかり、
+        // その間は木のループに着かない)
+        if dwbound::on() && self.snap.is_some() && !self.params.submip && self.dw_role_mine() {
+            let _ = self.dw_role_run();
+        }
         if incsrc_on() && !self.params.submip && self.snap.is_none() {
             let p = self.p;
             let cont = |j: usize| !p.is_int[j] && p.col_lo[j] < p.col_up[j];
@@ -22975,7 +22980,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     return r;
                 }
             }
-            if dwbound::on() && plunge.is_none() && !first && self.dw_role_mine() {
+            if dwbound::on() && plunge.is_none() && self.dw_role_mine() {
                 match self.dw_role_run() {
                     Some(true) => break,
                     Some(false) => return self.finish_limit(MipStatus::TimeLimit, None),
@@ -47749,6 +47754,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             if self.time_up() {
                 break Err(());
+            }
+            // 試作 `ENOMOTO_MIP_DWBOUND`: 列生成の役の従は、最初のノードを待っている間でも役に就く (wolgan は根の後、主がノードを渡さないまま潜り続ける)
+            if dwbound::on() && !self.pool_busy && self.dw_role_mine() {
+                let _ = self.dw_role_run();
+                continue;
             }
             // 試作 `ENOMOTO_MIP_POLISH_BG` の `i` ([`polish_bg`]): ノードを待っている従のスレッドは、取られていない研磨の頼みがあれば研磨する。
             // 研磨の間は待っている数 (`idle`、渡すかどうかの目安) から外し、ほかのスレッドがここへノードを渡さないようにする

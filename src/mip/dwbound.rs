@@ -16,7 +16,7 @@
 //! - 複数スレッド: 木の従 1 本が役に就き、終わったら木に戻る。
 //! - 文字 (`1` はどれも付けない形): `r` = 根の LP の前にも行う (実行不能の形だけ)。`v` = 経過を出す。`x` = 確かめ用に、検出の条件を緩める。
 
-use super::solver::{self, MipParams, MipResult, MipStatus, Solver};
+use super::{self as solver, MipParams, MipResult, MipStatus, Solver};
 use crate::mip::lp_api::MipLp;
 use crate::mip::lp::{LpStatus, SolveLimits};
 use crate::mip::problem::MipProblem;
@@ -577,6 +577,11 @@ impl Dw {
     /// 全体の下界になる値 (定数項こみ)。費用 0 の形の間は -∞
     pub(super) fn bound(&self) -> f64 {
         if self.zero { -INF } else { self.best }
+    }
+
+    /// 解の候補は、値がこれより良いものだけ出す
+    fn want_below(&mut self, z: Option<f64>) {
+        self.cand_best = z.map_or(self.cand_best, |z| self.cand_best.min(z));
     }
 
     pub(super) fn limit_value(&self) -> f64 {
@@ -1305,6 +1310,7 @@ impl<L: MipLp> Solver<'_, L> {
         let end = loop {
             let (g, lim) = (self.global_lower_bound().max(self.bisect_lb), self.prune_limit());
             let w1 = d.work;
+            d.want_below(self.incumbent.as_ref().map(|(z, _)| *z));
             let st = d.run(left, &|| (g, lim), deadline, &|| false);
             left -= d.work - w1;
             self.dw_take_points(std::mem::take(&mut d.out));
@@ -1376,6 +1382,7 @@ impl<L: MipLp> Solver<'_, L> {
         let t0 = Instant::now();
         let look = || (f64::from_bits(sh.tree_lb.load(Relaxed)).max(f64::from_bits(sh.lb.load(Relaxed))), f64::from_bits(sh.lim.load(Relaxed)).min(best()));
         let end = loop {
+            d.want_below(Some(best()));
             let st = d.run(INF, &look, deadline, stop);
             sh.out.lock().unwrap().append(&mut d.out);
             match st {
