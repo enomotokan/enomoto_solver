@@ -1,7 +1,7 @@
 //! 決め打ちの値を「上限なし・下限なし・片方の道に固定」に置く印 `ENOMOTO_MIP_NOCONST` (analysis/dynparam_20261223/noconst.md)。
-//! 束 `b1` ([`B1`]、LP の 7 個) は既定で入る (2026-12-25 に既定化)。`ENOMOTO_MIP_NOCONST=0` (または `off`) で前の形に戻る。
-//! ほかの値は `,` 区切りの名前 ([`NAMES`]、束 `b2` は [`B2`] の組) で足す。`0` と並べれば書いた値だけになる (`0,b2` は b2 だけ)。
-//! 足す形にしたのは、[`crate::noconst_pre`] の `b3` なども同じ環境変数で読むので、それを書いただけで `b1` が切れないようにするため。
+//! 束 `b1` ([`B1`]、LP の 7 個) と `b2` ([`B2`]、伝播・衝突の 3 個) は既定で入る (2026-12-25 に既定化)。`ENOMOTO_MIP_NOCONST=0` (または `off`) で前の形に戻る。
+//! ほかの値は `,` 区切りの名前 ([`NAMES`]) で足す。`0` と並べれば書いた値だけになる (`0,b1` は b1 だけ)。
+//! 足す形にしたのは、[`crate::noconst_pre`] の `b3` なども同じ環境変数で読むので、それを書いただけで既定の束が切れないようにするため。
 //! 知らない名前は無視する。値ごとの環境変数 (`ENOMOTO_T_*`) を明示すれば、そちらが勝つ (この印は既定の値だけを替える)。
 
 use std::sync::OnceLock;
@@ -38,25 +38,26 @@ items! {
     CRow0 "crow0",      // 旧形の衝突を行にせず、いつもリテラルで持つ (`CONFLICT_ROW_MAXLEN`)
     CRow1 "crow1",      // 旧形の衝突をいつも行にする (同)
     Cpp1 "cpp1",        // カットの池の伝播を止めない (`CUTPOOL_PROP_TRIAL`・`_MIN_RATE`・刈りの重み)
-    CppZ "cppz",        // 同、効き目がちょうど 0 のときだけ止める (`_MIN_RATE`・刈りの重み)
+    CppZ "cppz",        // 同、効き目がちょうど 0 のときだけ止める (`_MIN_RATE`・刈りの重み)。束から抜いた (gen-ip002 の 1 ノードの秒が増える)
     CPass "cpass",      // カットの池の伝播の周回の上限なし (`CUTPOOL_PROP_PASSES`)。4T 種 1 で b2 が遅かったのと glass4 の遅れ (1T 種 3) で束から抜いた (元かどうかは分けていない)
     KFrac "kfrac",      // 被約費用の行に入れる列の下限なし (`RCSTRONG_KFRAC`)
     KMax "kmax",        // 被約費用の行の列の数の上限なし (`RCSTRONG_KMAX`)
     Pool "pool",        // LCG の節の溜めの上限なし (`POOL_CAP`)。束から抜いた。残す理由: 4T で 1 万を超えて溜まる問題がある
 }
 
-/// 束 `b1` (既定で入る)・`b2` (試作) の中身 (値ごとの確かめで決めた。2 倍を超えて遅くなった `scale`・`heavy`・`cset` は抜く)。
+/// 束 `b1`・`b2` (どちらも既定で入る) の中身 (値ごとの確かめで決めた。2 倍を超えて遅くなった `scale`・`heavy`・`cset` は抜く)。
 /// `tau`・`cwork`・`clen` は切り分け (qiu・eil33-2 の種 3〜7) で遅れの元と分かって抜いた (noconst/res3.jsonl)。
-/// `xb`・`short` は大きい純粋な LP の切り分けで抜いた (noconst/res_biglp.jsonl)
+/// `xb`・`short` は大きい純粋な LP の切り分けで抜いた (noconst/res_biglp.jsonl)。
+/// `cppz` は gen-ip002 の切り分けで抜いた (noconst/res_genip.jsonl)
 const B1: &[&str] = &["ft", "nit", "topk", "pf1", "flip", "g5", "bgmin"];
-const B2: &[&str] = &["crow1", "cppz", "kfrac", "kmax"];
+const B2: &[&str] = &["crow1", "kfrac", "kmax"];
 
-/// 印の文字列から、外す値の組を作る。`b1` は `0`・`off` がなければいつも入る
+/// 印の文字列から、外す値の組を作る。`b1`・`b2` は `0`・`off` がなければいつも入る
 fn mask(v: &str) -> u64 {
     let bit = |n: &str| NAMES.iter().filter(|e| e.0 == n).fold(0u64, |a, e| a | 1 << e.1 as u32);
     let set = |b: &[&str]| b.iter().fold(0, |a, n| a | bit(n));
     let names = || v.split(',').map(str::trim);
-    let base = if names().any(|n| n == "0" || n == "off") { 0 } else { set(B1) };
+    let base = if names().any(|n| n == "0" || n == "off") { 0 } else { set(B1) | set(B2) };
     names().fold(base, |a, n| {
         a | match n {
             "b1" => set(B1),
@@ -126,17 +127,19 @@ mod tests {
     #[test]
     fn mask_default_and_off() {
         let has = |v: &str, i: Nc| mask(v) >> (i as u32) & 1 != 0;
-        // 既定は b1 だけ。抜いた xb・short と b2 は入らない
-        assert_eq!(mask("").count_ones() as usize, B1.len());
-        assert!(has("", Nc::Ft) && has("", Nc::BgMin) && !has("", Nc::Xb) && !has("", Nc::Short) && !has("", Nc::CppZ));
+        // 既定は b1 と b2。抜いた xb・short・cppz は入らない
+        assert_eq!(mask("").count_ones() as usize, B1.len() + B2.len());
+        assert!(has("", Nc::Ft) && has("", Nc::BgMin) && has("", Nc::CRow1) && has("", Nc::KFrac) && has("", Nc::KMax) && !has("", Nc::Xb) && !has("", Nc::Short) && !has("", Nc::CppZ));
         // 0・off で前の形
         assert_eq!(mask("0"), 0);
         assert_eq!(mask("off"), 0);
-        // ほかの束 (知らない名前) を書いても b1 は切れない
+        // ほかの束 (知らない名前) を書いても既定の束は切れない
         assert_eq!(mask("b3"), mask(""));
-        assert_eq!(mask("b2").count_ones() as usize, B1.len() + B2.len());
+        assert_eq!(mask("b1"), mask(""));
+        assert_eq!(mask("cppz").count_ones(), mask("").count_ones() + 1);
         // 0 と並べれば書いた値だけ
         assert_eq!(mask("0, b2").count_ones() as usize, B2.len());
-        assert_eq!(mask("0,b1"), mask(""));
+        assert_eq!(mask("0,b1,b2"), mask(""));
+        assert_eq!(mask("0,b1").count_ones() as usize, B1.len());
     }
 }
