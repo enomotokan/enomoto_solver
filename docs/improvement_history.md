@@ -15372,7 +15372,7 @@ analysis/wrongans_20261224/README.md (直し 3・4、8be29760b)、analysis/inter
   解き直しを強制 (`ENOMOTO_MIP_DEBUG_INFCHK_FORCE`) した fuzz 4 種でも確かめた。
 - 戻すとき: `ENOMOTO_MIP_CUTINF=0`・`ENOMOTO_MIP_INFCHK_NOHEUR=0` (どちらか 1 つだけでも戻せる)。
 
-## 同一ブロックを集約した列生成 (DW) の下界: 閉じる案 (測っただけ、2026-12-25)
+## 同一ブロックを集約した列生成 (DW) の下界: 目安に届かず、扱いは保留 (測っただけ、2026-12-25)
 
 - 既定の 300 秒の下界 (1T・4T) を DW が 300 秒以内に抜いたのは brazil3 (20 → 24 = 最適値、22 秒)・cvs16r128-89 (-121 → 300 秒で -100.4、収束 -97.59)・
   neos-3988577-wolgan (実行不能を 37 秒で証明)・neos-4300652-rahue (0 → 0.512) の 4 問。先に決めた目安の 5 問に届かない。
@@ -15400,3 +15400,10 @@ analysis/wrongans_20261224/README.md (直し 3・4、8be29760b)、analysis/inter
 - 元の行の上の誤差つきの伝播で証明できなければ、前処理なしで解き直す。係数・右辺・列がすべて整数の問題と、前処理の中の探索 (プロービング・LCG) が示した答えは除く。
 - 解のない 25 問の (秒 + 10) の比は 1T 0.999・4T 1.007、状態は全問同じ。
 - 残る隙間: 前処理の中の探索・根・木が示した「実行不能」は、これまでどおり係数の範囲がとても広い問題だけを確かめる (fuzz_frac.py の種 8804 は今も誤答)。
+
+## 2026-12-26: 根の LP まわりの 3 つを既定に (`ENOMOTO_MIP_ROOTLP_CRASH=t`・`ENOMOTO_MIP_POLISH_ROOT=p`・`ENOMOTO_MIP_LCGOBJSTEP=og`、利用者の承認)
+
+記録: analysis/rootlp_20261224/README.md の 19 節。`ENOMOTO_MIP_ROOTLP_CRASH=0 ENOMOTO_MIP_POLISH_ROOT=0 ENOMOTO_MIP_LCGOBJSTEP=o` で前の形。
+- 大きく効くのは 3 問 (300 秒・種 1〜3): supportcase42 1T は根の LP が終わらない → 20〜25 秒で解 40 → 8、neos-873061 1T は解 約 6500 → 約 115、thor50dday は下界が 1T で約 14%・4T で約 6% 上がる。
+- P58 の 24 問・種 1〜3: 1T 1.012 [0.988, 1.051]、4T 1.000 [0.976, 1.026]、解けた回は 64 → 64・66 → 66。
+- 残る疑い: thor50dday の解が 6 組中 4 組で 1〜3% 悪い、neos17 1T の種 2 が 12 → 39 秒、swath1 4T (種で向きが割れる)。

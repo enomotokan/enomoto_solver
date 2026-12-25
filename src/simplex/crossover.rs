@@ -809,6 +809,7 @@ pub(super) fn ipm_feasibility(std: &StdForm) -> Option<bool> {
 /// 内点法でも双対 LP を解き (Newton 系の次元が行数から構造列数に減る)、仕上げの単体法の最適基底の行の双対から
 /// 元の解を戻す。双対 LP で解けなかったら元の問題で解く (`ENOMOTO_T_XO_DUALIZE=0` で双対化しない)。
 pub(super) fn solve_ipm_crossover(std: &StdForm) -> Option<SimplexResult> {
+    let _tk = crate::mip::tkscan::span2("xover");
     if tunable!("ENOMOTO_T_XO_DUALIZE", 1u8, u8) != 0 {
         XO_GAVE_UP.with(|g| g.set(false));
         if let Some(r) = solve_ipm_crossover_dualized(std) {
