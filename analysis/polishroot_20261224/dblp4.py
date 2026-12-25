@@ -10,6 +10,7 @@ def bank(k, g):
     u = [(float(m[1]), m[2]) for l in gzip.open(f"logs/{g}_{k[0]}_t{D[*k, g]['th']}_s{k[1]}.log.gz", "rt", errors="replace") if (m := R.search(l))]
     return sum(x for x, h in u if h == "false"), sum(x for x, h in u if h == "true"), len(u)
 def ci(v):
+    if not v: return "なし"
     random.seed(1); b = sorted(sum(random.choices(v, k=len(v))) / len(v) for _ in range(10000)); return "%.3f [%.3f, %.3f]" % tuple(math.exp(x) for x in (sum(v) / len(v), b[250], b[9750]))
 P = {}; tot = [0.0] * 4; sol = [0, 0]; bad = []; nb = 0
 for k in K:
