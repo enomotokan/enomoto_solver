@@ -35,6 +35,7 @@ pub(crate) mod rowsym;
 pub(crate) mod clrsym;
 // 試作 `ENOMOTO_MIP_ROWFOLD` (行だけの色分けで畳んで対称な形の解を作る、analysis/rowfold_20261211)
 pub(crate) mod rowfold;
+mod sumfold;
 pub(crate) mod structype;
 pub(crate) mod carry;
 pub(crate) mod rcrow;
@@ -1233,7 +1234,9 @@ pub fn solve_mip(
         crate::simplex::mip_lp::lpacct_reset();
     }
     let _careful_own = domain::Careful::enter_solve();
+    overrun::clear();
     let r = solve_mip_inner(variables, objective, constraints, root_solver, opts, settings);
+    overrun::clear();
     if acct {
         let (a, b) = (crate::simplex::mip_lp::lpacct_thread(), crate::simplex::mip_lp::lpacct_all());
         eprintln!("MIP: LPACCT main thread: {} solves, {} iters, {:.3}s; all threads: {} solves, {} iters, {:.3}s", a.0, a.1, a.2, b.0, b.1, b.2);
@@ -1460,6 +1463,11 @@ fn solve_mip_inner(
     // analysis/hang_20261117/README.md)。`ENOMOTO_MIP_NO_ENTRY_DEADLINE` で引かない (直す前と同じ、切り分け用)
     let entry_off = env_str!("ENOMOTO_MIP_NO_ENTRY_DEADLINE").is_none();
     let left = |tl: f64| if entry_off && tl.is_finite() { (tl - t_entry.elapsed().as_secs_f64()).max(0.0) } else { tl };
+    // 診断 `ENOMOTO_MIP_SUMFOLD_DUMP` ([`sumfold`]): 「和だけ整数」で畳んだ問題を書き出して、解かずに終わる
+    if let Some(f) = env_str!("ENOMOTO_MIP_SUMFOLD_DUMP") {
+        sumfold::dump(pr, f);
+        std::process::exit(0);
+    }
     let mut r = match fold::solve_folded_any(pr, left(params.time_limit), params.verbose, &dispatch, &dispatch_np) {
         Some(r) => r,
         None => dispatch(pr, left(params.time_limit)),
@@ -2829,15 +2837,6 @@ fn unproved_infeasible(p: &MipProblem) -> bool {
     !crate::simplex::lpcheck::proves_infeasible(&p.col_lo, &p.col_up, &|j| p.is_int[j], &rows)
 }
 
-/// 点 `x` が列の境界を厳密に守り、どの行の破れも行の値の計算の丸めの幅 `8ε Σ|a x|` の内か
-fn within_rounding(p: &MipProblem, x: &[f64]) -> bool {
-    (0..p.n).all(|j| x[j] >= p.col_lo[j] && x[j] <= p.col_up[j])
-        && (0..p.m).all(|i| {
-            let (a, mag) = p.rows[i].iter().fold((0.0f64, 0.0f64), |(a, m), &(j, c)| (a + c * x[j], m + (c * x[j]).abs()));
-            (p.row_lo[i] - a).max(a - p.row_up[i]) <= 8.0 * f64::EPSILON * mag
-        })
-}
-
 fn polish_solution(variables: &[VariableData], objective: &Objective, constraints: &[ConstraintRow], p: &MipProblem, x: &mut Vec<f64>, lp: bool) -> f64 {
     for j in 0..p.n {
         if p.is_int[j] {
@@ -2870,14 +2869,7 @@ fn polish_solution(variables: &[VariableData], objective: &Objective, constraint
         let scale = z.abs().max(1.0);
         // `ENOMOTO_MIP_POLISH_STRICT` (試作): 違反が真に減るなら目的値の悪化の大きさによらず採る。違反は行ごとに許容誤差以下でも、
         // 多くの行で積もると目的値を許容誤差よりずっと大きく動かす (neos-5188808-nattai: 112 行 × 9.5e-7 で 1e-4)
-        // ただし今の点の行の破れが丸めの幅 `8ε Σ|a x|` の内なら、直すべき破れはないので、値の悪くなる点とは取り替えない (係数の範囲が広い行では
-        // 丸めの幅が 1e-5 を越え、その破れを消すと値が 3.999 -> 4・27648 -> 45853 に悪くなった。fuzz_smallcoef 種 643・664)。
-        // `ENOMOTO_T_MIP_POLISH_ROUND=0` で前の形
-        let round_only = zn > z + 1e-9 * scale && tunable!("ENOMOTO_T_MIP_POLISH_ROUND", 1usize, usize) != 0 && within_rounding(p, x);
-        if round_only && env_str!("ENOMOTO_DEBUG_BESTGUARD").is_some() {
-            eprintln!("MIP: POLISH_ROUND: kept {z:.10e} (violation {vo:.2e} within rounding), the polish LP gives {zn:.10e} (violation {vn:.2e})");
-        }
-        if !round_only && ((vn <= vo.max(1e-9) && zn <= z + 1e-9 * scale) || (vn < vo && (polish_strict() || zn <= z + 1e-6 * scale))) {
+        if (vn <= vo.max(1e-9) && zn <= z + 1e-9 * scale) || (vn < vo && (polish_strict() || zn <= z + 1e-6 * scale)) {
             *x = xn;
             return zn;
         }
@@ -5509,7 +5501,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                     solver::solve(&prob, remaining(params))
                 }
             } };
-            if outer_level && hnfcut::on() && env_str!("ENOMOTO_MIP_HNFPRE_QUIET").is_none() {
+            if outer_level && hnfcut::on() && crate::diag_on() && env_str!("ENOMOTO_MIP_HNFPRE_QUIET").is_none() {
                 eprintln!("{}", hnfcut::stats_line());
             }
             solver::RESUME_HOOK.with(|s| *s.borrow_mut() = None);
@@ -6610,7 +6602,7 @@ fn rowdom(p: MipProblem, mode: &str, _verbose: bool) -> MipProblem {
     };
     let (sides, npairs) = crate::presolve::rowdominance::find_dominated_sides(p.n, &p.rows, &p.row_lo, &p.row_up, &p.col_lo, &p.col_up, &protect, &mut stop);
     if let Some(w) = why {
-        eprintln!("MIP: ROWDOM: stopped by {w} after {npairs} pairs ({:.3}s, expected {est_secs:?}s by the measured seconds per tick, time left {:?})", t0.elapsed().as_secs_f64(), presolve_secs_left());
+        diag_log!("MIP: ROWDOM: stopped by {w} after {npairs} pairs ({:.3}s, expected {est_secs:?}s by the measured seconds per tick, time left {:?})", t0.elapsed().as_secs_f64(), presolve_secs_left());
         return p;
     }
     // 探している間に期限を過ぎたら、見つけた分も使わない (変化なし)
@@ -6626,7 +6618,7 @@ fn rowdom(p: MipProblem, mode: &str, _verbose: bool) -> MipProblem {
     let ndrop = drop.iter().filter(|&&d| d).count();
     let nhalf = sides.len() - (0..p.m).filter(|&i| drop[i]).map(|i| up_off[i] as usize + lo_off[i] as usize).sum::<usize>();
     // 段階 1 の数え (既定オフの試作なので verbose に依らず出す)
-    eprintln!("MIP: ROWDOM: {} dominated sides of {} rows ({} rows dropped, {} ranged rows lose one side), {} pairs compared ({:.3}s{})", sides.len(), p.m, ndrop, nhalf, npairs, t0.elapsed().as_secs_f64(), if mode == "c" { ", count only" } else { "" });
+    diag_log!("MIP: ROWDOM: {} dominated sides of {} rows ({} rows dropped, {} ranged rows lose one side), {} pairs compared ({:.3}s{})", sides.len(), p.m, ndrop, nhalf, npairs, t0.elapsed().as_secs_f64(), if mode == "c" { ", count only" } else { "" });
     if mode == "c" || sides.is_empty() {
         return p;
     }
@@ -9165,7 +9157,7 @@ fn hnf_register_final(prob: &MipProblem, d: &[f64]) {
     let int_ok: Vec<bool> = (0..prob.n).map(|j| d.get(j).is_none_or(|&d| d == 1.0)).collect();
     let res = hnf::analyze(prob, &int_ok);
     let t = if res.stats.infeasible { None } else { hnf::make_table(prob, &int_ok, &res.info) };
-    if env_str!("ENOMOTO_MIP_HNFPRE_QUIET").is_none() {
+    if crate::diag_on() && env_str!("ENOMOTO_MIP_HNFPRE_QUIET").is_none() {
         eprintln!("HNFPRE: final table: {} congruences ({:.3}s)", t.as_ref().map_or(0, |t| t.m.iter().filter(|&&m| m > 1).count()), res.stats.secs);
     }
     if let Some(t) = t {
@@ -9179,7 +9171,7 @@ fn hnf_register_final(prob: &MipProblem, d: &[f64]) {
 fn hnf_presolve(mut prob: MipProblem, mut postsolve: Vec<crate::presolve::PostsolveStep>, scaling: crate::presolve::scaling::Scaling, pre_submip: bool) -> Option<Presolved> {
     // `ENOMOTO_MIP_HNFSUBST` だけなら `bounds` と同じ (実行不能・固定・上下限の丸め) をしてから置き換える
     let mode = hnf::mode().or(hnfsubst::on().then_some(hnf::Mode::Bounds))?;
-    let quiet = env_str!("ENOMOTO_MIP_HNFPRE_QUIET").is_some();
+    let quiet = !crate::diag_on() || env_str!("ENOMOTO_MIP_HNFPRE_QUIET").is_some();
     for round in 0..4 {
         let int_ok: Vec<bool> = (0..prob.n).map(|j| scaling.d.get(j).is_none_or(|&d| d == 1.0)).collect();
         let res = hnf::analyze(&prob, &int_ok);
@@ -9545,28 +9537,40 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
     let mut pre = crate::presolve::run_extended_mip(n, &a, &b, &g, &h, &p.cost, &p.is_int, PROPAGATION_PASSES, PRESOLVE_ROUNDS, ROWSINGLETON_COLSINGLETON_INNER_ROUNDS);
     drop(pw_red);
     drop(pt_red);
+    // 縮約の前の行列はもう読まない。この後のプロービングなどの間 (前処理のメモリの山) まで持たない
+    drop((a, b, g, h));
     if pre.infeasible {
         return Some(Presolved::Infeasible);
     }
     if pre.unbounded {
         return None;
     }
+    // 外側の求解の時間の上限 (壁時計) を過ぎていれば、この縮約は使わずに戻る。`None` は「変化なし」で、呼び手は今の問題をそのまま使う
+    // (上の `presolve_stop` と同じ)。この後の係数の締め・行の併合・プロービング・支配を上限の後に回さない
+    if overrun::past_limit() {
+        overrun::guard();
+        return None;
+    }
     let mut rows: Vec<Vec<(usize, f64)>> = Vec::new();
     let mut row_lo = Vec::new();
     let mut row_up = Vec::new();
-    for (i, r) in crate::sparse::csr_rows(&pre.a).into_iter().enumerate() {
+    // 縮約の結果の行列も、行に写したら (不等式の行は移したら) 返す
+    let (pre_a, pre_b) = (std::mem::replace(&mut pre.a, crate::sparse::csr_from_rows(&[], 0)), std::mem::take(&mut pre.b));
+    let a_rows = crate::sparse::csr_rows(&pre_a);
+    drop(pre_a);
+    for (i, r) in a_rows.into_iter().enumerate() {
         if r.is_empty() {
             continue;
         }
         rows.push(r);
-        row_lo.push(pre.b[i]);
-        row_up.push(pre.b[i]);
+        row_lo.push(pre_b[i]);
+        row_up.push(pre_b[i]);
     }
-    for (r, &rhs) in pre.real_rows.iter().zip(&pre.real_rhs) {
+    for (r, rhs) in std::mem::take(&mut pre.real_rows).into_iter().zip(std::mem::take(&mut pre.real_rhs)) {
         if r.is_empty() {
             continue;
         }
-        rows.push(r.clone());
+        rows.push(r);
         row_lo.push(f64::NEG_INFINITY);
         row_up.push(rhs);
     }
@@ -9940,7 +9944,8 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
     if dom_skip && verbose {
         eprintln!("MIP: presolve: dominated binary fixings skipped (PREMARG d: the last one fixed nothing and only rows and narrower bounds changed since)");
     }
-    if env_def!("ENOMOTO_MIP_DOMCOL", "1").is_some() && !submip && !DOMCOL_REPRESOLVING.with(|f| f.get()) && !dom_skip {
+    // 外側の求解の時間の上限 (壁時計) を過ぎていれば探さない (uc720-7-4-4-8 で 1.5 秒かかる)
+    if env_def!("ENOMOTO_MIP_DOMCOL", "1").is_some() && !submip && !DOMCOL_REPRESOLVING.with(|f| f.get()) && !dom_skip && !overrun::past_limit() {
         let t0 = std::time::Instant::now();
         let mut fix = dominated_binary_fixings(&prob);
         if verbose {
@@ -12833,9 +12838,6 @@ fn quick_probe_fixings(prob: &mut MipProblem, verbose: bool, submip: bool) -> Op
     cands.sort_by_key(|&j| std::cmp::Reverse(prob.cols[j].len()));
     let max_cands = tunable!("ENOMOTO_T_MIP_PROBE_EARLY_CANDS", 64usize, usize);
     crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::PROBE_EARLY_CANDS, cands.len() as f64, max_cands as f64 + 0.5);
-    let wide = tunable!("ENOMOTO_T_MIP_PROBE_EXACT", 0usize, usize) != 0 && domain::wide_range_at(prob, 1e-6);
-    let mut exact_rows = None;
-    let mut unproved = 0usize;
     let mut probed = 0usize;
     for &j in &cands {
         if probed >= max_cands {
@@ -12864,18 +12866,6 @@ fn quick_probe_fixings(prob: &mut MipProblem, verbose: bool, submip: bool) -> Op
             (false, false) => return None,
             (false, true) | (true, false) => {
                 let v = if ok1 { 1.0 } else { 0.0 };
-                // 係数の範囲が広い問題では、丸めの大きさの矛盾で正しい側を捨てることがある (fuzz_smallcoef 種 633: 1e11 級の行で x1 = 0 を捨て、
-                // 497 が正しいのに 501 を最適と返した)。丸めを外向きに取る厳密な伝播でも証明できるときだけ固定する。試作、既定は切
-                // `ENOMOTO_T_MIP_PROBE_EXACT=1` で使う (analysis/widecoef_20261224 の 25 節)
-                if wide {
-                    let rows = exact_rows.get_or_insert_with(|| (0..prob.m).map(|i| (prob.rows[i].clone(), prob.row_lo[i], prob.row_up[i])).collect::<Vec<_>>());
-                    let (mut lo, mut up) = (dom.lo.to_vec(), dom.up.to_vec());
-                    (lo[j], up[j]) = (1.0 - v, 1.0 - v);
-                    if !crate::simplex::lpcheck::proves_infeasible(&lo, &up, &|k| prob.is_int[k], rows) {
-                        unproved += 1;
-                        continue;
-                    }
-                }
                 dom.tighten_lower(prob, j, v);
                 dom.tighten_upper(prob, j, v);
                 if !dom.propagate(prob) {
@@ -12920,9 +12910,6 @@ fn quick_probe_fixings(prob: &mut MipProblem, verbose: bool, submip: bool) -> Op
     let newly = (0..n).filter(|&j| prob.col_lo[j] < prob.col_up[j] && dom.lo[j] == dom.up[j]).count();
     if newly > 0 {
         crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::PROBE_EARLY_FRAC, newly as f64, tunable!("ENOMOTO_T_MIP_PROBE_EARLY_FRAC", 0.1, f64) * free0 as f64);
-    }
-    if unproved > 0 && (verbose || env_str!("ENOMOTO_DEBUG_BESTGUARD").is_some()) {
-        eprintln!("MIP: early probing: PROBE_EXACT: {unproved} one-sided results not proved beyond rounding; not fixed");
     }
     let use_it = newly > 0 && newly as f64 >= tunable!("ENOMOTO_T_MIP_PROBE_EARLY_FRAC", 0.1, f64) * free0 as f64;
     if verbose {

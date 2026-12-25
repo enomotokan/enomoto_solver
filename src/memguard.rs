@@ -583,5 +583,5 @@ pub fn summary() {
         return;
     }
     let parts: Vec<String> = (0..NK).filter(|&k| s[k] > 0).map(|k| format!("{} {}", NAMES[k], s[k])).collect();
-    eprintln!("MIP: memory guard: copies not made: {} (limit {:.2} GB)", parts.join(", "), limit().map_or(f64::NAN, |v| v as f64 / 1e9));
+    diag_log!("MIP: memory guard: copies not made: {} (limit {:.2} GB)", parts.join(", "), limit().map_or(f64::NAN, |v| v as f64 / 1e9));
 }

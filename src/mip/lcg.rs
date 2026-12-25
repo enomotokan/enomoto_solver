@@ -19,7 +19,7 @@
 //! - **木に渡す節:** 解析で作った節だけ。ノードの中だけで正しい節 (解析できなかったときの決定の否定、確かめられない葉を外す節) を
 //!   足した後は、学ぶ節がそれを理由に使いうるので渡さない。
 //! - 新しい閾値はない。Luby の単位 100 衝突と活動度の減衰 0.95 は CDCL の既定の値 (Exact・MiniSat) を持ち込んだもの。
-use super::conflict_pool::{Lit, LitConflictPool};
+use super::conflict_pool::{Clause, Lit, LitConflictPool};
 use super::domain::{ConflictStart, Domain, LeRowTighten, OBJ_REASON};
 use super::logic::LogicView;
 use super::problem::MipProblem;
@@ -1513,7 +1513,7 @@ impl Engine {
     /// (前処理で消えた列に触れる節を捨てる)。写しを始めまで戻し、伝播は記録の始めから流し直す。残した本数を返す
     pub fn retain_clauses(&mut self, p: &MipProblem, keep: impl Fn(&[Lit]) -> bool) -> usize {
         self.to_base(p);
-        let cl: Vec<Vec<Lit>> = self.pool.live().filter(|c| keep(c)).cloned().collect();
+        let cl: Vec<Vec<Lit>> = self.pool.live().map(|c| c.to_vec()).filter(|c| keep(c)).collect();
         self.pool = LitConflictPool::new_with(p.n, pool_cap(), true, true);
         if self.dup.is_some() {
             self.pool.rm_why = Some(Default::default());
@@ -1566,7 +1566,7 @@ impl Engine {
     /// 試作 `ENOMOTO_MIP_PRELCG`: 生きている学んだ節 (衝突) の写し
     /// 学んだ節の順位 ([`LitConflictPool::live_ranked`]、節の鍵 → 順位)
     pub fn clause_ranks(&self) -> Vec<(Vec<Lit>, f64)> {
-        self.pool.live_ranked().into_iter().map(|(c, r)| (c.clone(), r)).collect()
+        self.pool.live_ranked().into_iter().map(|(c, r)| (c.to_vec(), r)).collect()
     }
 
     /// 試作 `ENOMOTO_MIP_CLSIMP` ([`super::clause_simp::run`]): 学んだ節の溜めを包摂・vivification で簡単にする。写しを始めまで戻し、
@@ -1584,7 +1584,7 @@ impl Engine {
     }
 
     pub fn live_clauses(&self) -> Vec<Vec<Lit>> {
-        self.pool.live().cloned().collect()
+        self.pool.live().map(|c| c.to_vec()).collect()
     }
 
     /// 試作 `ENOMOTO_MIP_PRELCG` (analysis/prelcg_20261206): プロービングを探索役の手として行う。`cols` の 0-1 列を順に、写しの始めの
@@ -2942,6 +2942,8 @@ impl Engine {
         let prog_t0 = crate::ticks::total();
         // 表の行: 文字の側を係数の符号で (上限の文字は負)、右辺は負の NaN (探索役の節の印。`explain_change` が同じ列の文字も説明に入れる)
         let encode = |c: &[Lit]| -> (Vec<(usize, f64)>, f64) { (c.iter().map(|&(j, up, _)| (j, if up { -1.0 } else { 1.0 })).collect(), -f64::NAN) };
+        // 溜めの節 (詰めた形) から直に作るもの
+        let encode_cl = |c: &Clause, mark: f64| -> (Vec<(usize, f64)>, f64) { (c.iter().map(|(j, up, _)| (j, if up { -1.0 } else { 1.0 })).collect(), mark) };
         let cutoff = self.cutoff;
         let mut obj_dep = self.obj_dep;
         // 試作 `ENOMOTO_MIP_LCGSHARE` の `p`: 受け取った行 (共有の参照なので写さない)
@@ -3172,8 +3174,8 @@ impl Engine {
                 }
                 let tcl = lin_conf.then(|| super::linlearn::LinClock::start(super::linlearn::clock_kind::CL_PROP));
                 let tl = &mut table;
-                let mut tagger = |c: &[Lit], dd: &mut Domain| {
-                    tl.push(encode(c));
+                let mut tagger = |c: &Clause, dd: &mut Domain| {
+                    tl.push(encode_cl(c, -f64::NAN));
                     dd.set_cut_tag(TAG_OFF + tl.len() - 1);
                 };
                 let pres = pool.propagate_tag(p, &mut d, prop_pos.min(s0), Some(&mut tagger));
@@ -3190,21 +3192,19 @@ impl Engine {
                 if sym.is_some() {
                     let tl = &mut table;
                     let sy = sym.as_deref();
-                    let mut stagger = |c: &[Lit], dd: &mut Domain| {
+                    let mut stagger = |c: &Clause, dd: &mut Domain| {
                         // 二本立て: 対の節が今の記録で同じ文字を伝播するなら、印付きの行のすぐ後ろに対の節の行を置く
-                        let pc = sy.filter(|s| s.dual && !s.pairs.is_empty()).and_then(|s| s.pairs.get(&clause_key(c)));
+                        let pc = sy.filter(|s| s.dual && !s.pairs.is_empty()).and_then(|s| s.pairs.get(&clause_key(&c.to_vec())));
                         if let Some(pc) = pc {
-                            let open: Vec<&Lit> = c.iter().filter(|l| !lit_holds(p, dd, l)).collect();
-                            if open.len() == 1 && pc.contains(open[0]) && pc.iter().all(|l| l == open[0] || lit_holds(p, dd, l)) {
-                                let mut row = encode_sym(c);
-                                row.1 = f64::from_bits(SYM_MARK_PAIR);
-                                tl.push(row);
+                            let open: Vec<Lit> = c.iter().filter(|l| !lit_holds(p, dd, l)).collect();
+                            if open.len() == 1 && pc.contains(&open[0]) && pc.iter().all(|l| *l == open[0] || lit_holds(p, dd, l)) {
+                                tl.push(encode_cl(c, f64::from_bits(SYM_MARK_PAIR)));
                                 tl.push(encode(pc));
                                 dd.set_cut_tag(TAG_OFF + tl.len() - 2);
                                 return;
                             }
                         }
-                        tl.push(encode_sym(c));
+                        tl.push(encode_cl(c, f64::from_bits(SYM_MARK)));
                         dd.set_cut_tag(TAG_OFF + tl.len() - 1);
                     };
                     if spool.propagate_tag(p, &mut d, prop_pos.min(s0), Some(&mut stagger)).is_err() {
@@ -3247,8 +3247,8 @@ impl Engine {
                     if sym.as_deref().is_some_and(|s| s.images) {
                         let tl = &mut table;
                         let mut ni = 0u64;
-                        let mut itagger = |c: &[Lit], dd: &mut Domain| {
-                            tl.push(encode(c));
+                        let mut itagger = |c: &Clause, dd: &mut Domain| {
+                            tl.push(encode_cl(c, -f64::NAN));
                             dd.set_cut_tag(TAG_OFF + tl.len() - 1);
                             ni += 1;
                         };
