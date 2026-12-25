@@ -5,7 +5,7 @@ inc = [起動からの実時間, 目的値, 出どころ] (成分に分けた問
 環境変数 P58=scan: P58 (mc11・timtab1・noswot 抜き 55 問) を nolp だけ 90 秒で → res_p58scan.jsonl (どの問題で試しが走るかを数える)。
 P58=1: そのうち pen の行がある問題だけを def・p・nolp で → res_p58.jsonl (残りは試作のコードを通らず道が同じ)。環境変数 ARMS=def,p,nolp で腕を絞る。
 P58=1 では腕の順は問題ごとに入れ替える。
-環境変数 TH=4 なら 4 スレッドで 1 問ずつ → res_cmp_t4.jsonl・res_p58_t4.jsonl。WT = ビルド済みの作業木 (省けば ../es_pen)。
+環境変数 JOBS = 並べる問題の数 (既定は 1T 3・4T 1)。TH=4 なら 4 スレッドで 1 問ずつ → res_cmp_t4.jsonl・res_p58_t4.jsonl。WT = ビルド済みの作業木 (省けば ../es_pen)。
 TAG=名前: 出力とログの名前に足す (版や組を分ける。例 TAG=_w → res_cmp_w.jsonl)。
 viol・intv・dobj = 返した解を元の MPS で確かめた違反・整数からのずれ・目的値の差 (w.py)。"""
 import atexit, json, os, re, subprocess, sys, threading, time
@@ -52,4 +52,4 @@ if __name__ == "__main__":
             with V.LOCK:
                 open(O, "a").write(json.dumps(r) + "\n"); print(time.strftime("%H:%M:%S"), p, a, r["status"], r["objective"], r["time"], r["pen"][-1:] , flush=True)
         if tmp: m.unlink(missing_ok=True)
-    with ThreadPoolExecutor(3 if TH == "1" else 1) as ex: list(ex.map(job, PS))
+    with ThreadPoolExecutor(int(os.environ.get("JOBS", "3" if TH == "1" else "1"))) as ex: list(ex.map(job, PS))

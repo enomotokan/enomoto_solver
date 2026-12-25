@@ -277,6 +277,8 @@ pub struct Domain {
     dcap_log: Vec<(u32, u32, f64)>,
     /// 整数列に整数でない境界が入ったことがある (丸めだけで締まりうるので `dcap` を使わない)
     nonint: bool,
+    /// 試作 `ENOMOTO_MIP_ENUMCONF` ([`super::enumconf`]): 境界を動かした所で、活動量が右辺を越えた行をすぐ矛盾にし、締まりえない行を待ち行列に積まない ([`Self::update_activity_early`])
+    pub early_conf: bool,
     /// 試作 `ENOMOTO_MIP_BIGMPROP` ([`bigmprop`]、analysis/bigm_20261209): 行ごとの大 M の 0-1 列 y (列の番号 + 1、大 M の行でなければ 0)
     bigm: Option<std::sync::Arc<Vec<u32>>>,
     /// `ENOMOTO_MIP_HNFPRE` (既定 `full`。`=bounds`・`=0` では `None`): 整数列の合同式 (上下限の丸めに使う、[`super::hnf::CongTable`])。
@@ -449,6 +451,7 @@ impl Domain {
             dcap: vec![f64::INFINITY; p.m],
             row_amin: std::sync::Arc::new(p.rows.iter().map(|r| r.iter().map(|t| if p.is_int[t.0] { 1e3 * t.1.abs() } else { t.1.abs() }).fold(f64::INFINITY, f64::min)).collect()),
             dcap_log: Vec::new(),
+            early_conf: false,
             nonint: (0..p.n).any(|j| p.is_int[j] && (nonint(p.col_lo[j]) || nonint(p.col_up[j]))),
             row_cap: if env_str!("ENOMOTO_MIP_NO_ROWCAP").is_some() { vec![f64::INFINITY; p.m] } else { p.rows.iter().map(|r| r.iter().map(|&(j, a)| a.abs() * (p.col_up[j] - p.col_lo[j])).fold(0.0f64, f64::max)).collect() },
         };
@@ -936,6 +939,50 @@ impl Domain {
         ACT_RECOMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 
+    /// `early_conf` の [`Self::update_activity`]: 活動量を直すのと同じ回しで、
+    /// - 活動量が右辺を許容を越えて外れた行があれば矛盾にする (判定は [`Self::propagate_row`] の始めと同じ。その行が待ち行列から出るのを待たない)
+    /// - 走査しても何も締まらない行 ([`Self::row_sides`] と `dcap` の判定) は待ち行列に積まない。活動量がこの後に変われば、その更新のときに見直す
+    /// 締める境界の行き着く先は行を見る順によらないので、手間の上限で切れない限り結果は同じ。理由 (`reason`) と順は変わるので、衝突解析を使う伝播では使わない
+    fn update_activity_early(&mut self, p: &MipProblem, j: usize, upper: bool, old: f64, new: f64) {
+        self.update_activity_mark(p, j, upper, old, new, false);
+        if self.infeasible {
+            return;
+        }
+        for &(i, a) in &p.cols[j] {
+            let err = self.row_err(i);
+            if (a > 0.0) != upper {
+                let up_r = p.row_up[i] + err;
+                if up_r.is_finite() && self.min_inf[i] == 0 && self.min_act[i] > up_r + row_tol(up_r, self.min_act[i]) {
+                    self.conflict = Some(ConflictSrc::Row(i, true));
+                    self.infeasible = true;
+                    return;
+                }
+            } else {
+                let lo_r = p.row_lo[i] - err;
+                if lo_r.is_finite() && self.max_inf[i] == 0 && self.max_act[i] < lo_r - row_tol(lo_r, self.max_act[i]) {
+                    self.conflict = Some(ConflictSrc::Row(i, false));
+                    self.infeasible = true;
+                    return;
+                }
+            }
+            if self.in_queue[i] {
+                continue;
+            }
+            let (use_up, use_lo) = self.row_sides(p, i);
+            if !use_up && !use_lo {
+                continue;
+            }
+            if !self.nonint {
+                let cap = self.dcap[i];
+                let up_ok = !use_up || (self.min_inf[i] == 0 && p.row_up[i] - self.min_act[i] >= cap);
+                if up_ok && (!use_lo || (self.max_inf[i] == 0 && self.max_act[i] - p.row_lo[i] >= cap)) {
+                    continue;
+                }
+            }
+            self.mark_row(i);
+        }
+    }
+
     fn set_bound(&mut self, p: &MipProblem, j: usize, upper: bool, v: f64, record: bool) {
         // 反対側の境界を許容誤差の範囲で越えるだけなら、反対側の境界にそろえる (下限 > 上限のまま残すと、
         // `x.clamp(lo, up)` が panic する。h80x6320d で下限 12.000000000000014、上限 12.0 になった)。
@@ -975,7 +1022,11 @@ impl Domain {
             }
         }
         self.n_set += 1;
-        self.update_activity(p, j, upper, old, v);
+        if self.early_conf {
+            self.update_activity_early(p, j, upper, old, v);
+        } else {
+            self.update_activity(p, j, upper, old, v);
+        }
         self.mark_changed(j);
         if self.impl_adj.is_some() && self.lo[j] == self.up[j] && (self.lo[j] == 0.0 || self.lo[j] == 1.0) && p.is_int[j] {
             self.impl_queue.push(j);
