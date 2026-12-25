@@ -1,0 +1,67 @@
+== check_default
+air03: optimal ノード 0 目的値 340160.0 (2.9 秒) / 基準 optimal 0 340160.0 → 一致
+neos8: optimal ノード 0 目的値 -3719.0 (4.9 秒) / 基準 optimal 0 -3719.0 → 一致
+exp-1-500-5-5: optimal ノード 1 目的値 65887.0 (3.1 秒) / 基準 optimal 1 65887.0 → 一致
+qnet1: optimal ノード 4 目的値 16029.692681 (2.0 秒) / 基準 optimal 4 16029.692681 → 一致
+mik-250-20-75-4: optimal ノード 5295 目的値 -52300.99999999998 (6.1 秒) / 基準 optimal 5295 -52300.99999999998 → 一致
+markshare_4_0: optimal ノード 2815 目的値 1.0000000000000153 (0.0 秒) / 基準 optimal 2815 1.0000000000000153 → 一致
+全部一致 (既定の道筋は基準と同じ)
+== fuzz 1T
+
+mip_fuzz_bigbound rc=0 bad 0 of 300 
+mip_fuzz_bigm rc=0 bad 0 of 150 
+mip_fuzz_binpack rc=0 bad 0 of 150 
+mip_fuzz_clique rc=0 bad 0 of 150 
+mip_fuzz_components rc=0 bad 0 of 150 
+mip_fuzz_fixed_charge rc=0 bad 0 of 150 
+mip_fuzz_genlazy rc=0 bad 0 of 150 
+mip_fuzz_implint rc=0 bad 0 of 150 
+mip_fuzz_mcf rc=0 bad 0 of 150 
+mip_fuzz_objclq rc=0 bad 0 of 150 
+mip_fuzz_pairrow rc=0 bad 0 of 150 
+mip_fuzz_sym_infeas rc=0 bad 0 of 150 
+mip_fuzz_symeq rc=0 bad 0 of 150 
+mip_fuzz_symmetric rc=0 bad 0 of 150 
+mip_fuzz_timelimit rc=0 bad 0 of 150 
+mip_fuzz_vs_highs rc=0 bad 0 of 150
+== fuzz 4T
+
+mip_fuzz_bigbound rc=0 bad 0 of 120 
+mip_fuzz_bigm rc=0 bad 0 of 60 
+mip_fuzz_binpack rc=0 bad 0 of 60 
+mip_fuzz_clique rc=0 bad 0 of 60 
+mip_fuzz_components rc=0 bad 0 of 60 
+mip_fuzz_fixed_charge rc=0 bad 0 of 60 
+mip_fuzz_genlazy rc=0 bad 0 of 60 
+mip_fuzz_implint rc=0 bad 0 of 60 
+mip_fuzz_mcf rc=0 bad 0 of 60 
+mip_fuzz_objclq rc=0 bad 0 of 60 
+mip_fuzz_pairrow rc=0 bad 0 of 60 
+mip_fuzz_sym_infeas rc=0 bad 0 of 60 
+mip_fuzz_symeq rc=0 bad 0 of 60 
+mip_fuzz_symmetric rc=0 bad 0 of 60 
+mip_fuzz_timelimit rc=0 bad 0 of 60 
+mip_fuzz_vs_highs rc=0 bad 0 of 60
+== 専用 1T 1000・4T 400
+bad 0 of 250 {'optimal': 177, 'infeasible': 73} ref_bad 0 time 4.6
+bad 0 of 250 {'optimal': 166, 'infeasible': 84} ref_bad 0 time 5.7
+bad 0 of 250 {'infeasible': 88, 'optimal': 162} ref_bad 0 time 5.8
+bad 0 of 250 {'optimal': 173, 'infeasible': 77} ref_bad 0 time 6.3
+bad 0 of 200 {'optimal': 118, 'infeasible': 82} ref_bad 0 time 2.6
+bad 0 of 200 {'optimal': 127, 'infeasible': 73} ref_bad 0 time 2.6
+== LP fuzz
+1500 ipm_crossover: bad 0 of 1500 {}
+2000 auto: bad 0 of 2000 {}
+3000 simplex: bad 0 of 3000 {}
+wide mip 1T: bad 2 of 400 (HiGHS の確かめた点なし 1、当方の方が良い 1)
+wide mip 4T: bad 2 of 400 (HiGHS の確かめた点なし 1、当方の方が良い 2)
+wide lp: bad 0 of 1000 (HiGHS の確かめた点なし 1、当方の方が良い 1)
+== P58 1T の道筋
+58 問、ログが違う 0 [] 縮約が違う []
+== cargo test (es_ex9n)
+test result: ok. 611 passed; 0 failed; 22 ignored; 0 measured; 0 filtered out; finished in 30.07s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+test result: ok. 275 passed; 0 failed; 3 ignored; 0 measured; 355 filtered out; finished in 30.01s
+== 終わり
+
+[exited with code 0]
