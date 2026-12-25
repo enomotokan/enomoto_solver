@@ -2807,7 +2807,9 @@ impl TwoStageLp {
                 let it1 = self.iters;
                 // 仕上げの反復の上限: 残り (双子が使い切っていても仕上げは少しは回す)
                 let left = lim.iteration_limit.saturating_sub(it_t).max(50);
+                let lazy = super::DseLazyScope::new();
                 let st = self.solve_inner(&SolveLimits { iteration_limit: left, ..*lim });
+                drop(lazy);
                 let it_p = self.iters - it1;
                 lpscale_add(2, it_p);
                 // 反復の数は最適の確かめの 1 回を含む (ピボットなしでも 1)
