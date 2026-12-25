@@ -9638,6 +9638,9 @@ pub(crate) fn presolve_for_fold(p: &MipProblem, verbose: bool) -> Option<(MipPro
         Presolved::Infeasible => None,
         Presolved::Reduced { prob, postsolve, scaling } => {
             let n = p.n;
+            if let Some(f) = env_str!("ENOMOTO_MIP_SUMFOLD_DUMP").filter(|f| *f != "-") {
+                sumfold::write_log(&postsolve, &scaling.d, &format!("{f}.p.log"));
+            }
             let f = move |xr: &[f64]| -> Vec<f64> {
                 let mut x = xr.to_vec();
                 for step in postsolve.iter().rev() {

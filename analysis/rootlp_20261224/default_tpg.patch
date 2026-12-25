@@ -1,0 +1,87 @@
+diff --git a/src/mip/lcg.rs b/src/mip/lcg.rs
+index 7af123e572..e026fd37f2 100644
+--- a/src/mip/lcg.rs
++++ b/src/mip/lcg.rs
+@@ -4719,8 +4719,8 @@ fn prog_line(p: &MipProblem, d: &Domain, base: usize, out: &Out, i: &mut usize,
+     );
+ }
+ 
+-/// `ENOMOTO_MIP_LCGOBJSTEP` (既定は `o`、2026-12-11 に既定化。analysis/savsched_oom_20261211): LCG の探索役の伝播で、連続列を行の伝播と同じ締め幅の決まり
+-/// ([`super::domain::Domain::cont_step`]) で締める。`0`・`off` は前の形 (締め幅の下限なし)。文字 (`1` は `o`、`l` は試作で既定は切):
++/// `ENOMOTO_MIP_LCGOBJSTEP` (既定は `og`。`o` は 2026-12-11 に既定化、analysis/savsched_oom_20261211。`g` は analysis/rootlp_20261224): LCG の探索役の伝播で、連続列を行の伝播と同じ締め幅の決まり
++/// ([`super::domain::Domain::cont_step`]) で締める。`0`・`off` は前の形 (締め幅の下限なし)。文字 (`1` は既定と同じ、`l` は試作で既定は切):
+ /// - `o`: 目的の行 (savsched1 の 4T のメモリ不足の直し。1T の LCGBANK でも道筋が変わる: mik-250-20-75-4 のノード数)
+ /// - `g`: 学んだ線形の行を、変更の記録が全列の上下限の数より長い間だけ (analysis/rootlp_20261224 の 15 節)
+ /// - `l`: 学んだ線形の行 (`LINLEARN`、既定) と、試作 `LCGSHARE` の `p` の受け取った行 (HEAD5 の依頼でそろえる)
+@@ -4728,7 +4728,7 @@ fn lcg_obj_step(c: char) -> bool {
+     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+     V.get_or_init(|| match env_str!("ENOMOTO_MIP_LCGOBJSTEP") {
+         Some("0") | Some("off") => String::new(),
+-        None | Some("") | Some("1") => "o".to_string(),
++        None | Some("") | Some("1") => "og".to_string(),
+         Some(v) => v.to_string(),
+     })
+     .contains(c)
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index d8e1e5b26b..e834b893f7 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -930,13 +930,13 @@ enum BranchAction {
+     Prune,
+ }
+ 
+-/// 試作 `ENOMOTO_MIP_POLISH_ROOT` (既定では使わない、analysis/polishroot_20261224): 受け取る場の研磨 ([`super::needs_polish`]) の LP を、温めた単体法の前に
++/// `ENOMOTO_MIP_POLISH_ROOT` (既定は `p`、`=0` で切る。analysis/polishroot_20261224): 受け取る場の研磨 ([`super::needs_polish`]) の LP を、温めた単体法の前に
+ /// LP の前処理つきで解いてみる ([`super::polish_presolved_ext`]。整数を固定すると行の多くが 1 列の境界になる問題で LP が大きく縮む)。
+ /// neos-873061 で根の LP の前の研磨 2 本が 278 秒かかり、根の LP が時間切れになっていた。`p` = 主の根の LP が解ける前だけ (いつも解く `a` は
+ /// P58 で得がなく、解けた数が減ったので消した。README の 12・13 節)、
+ /// `e` = 破れが丸めの差だけの解は研磨しない ([`super::clamp_roundoff`])
+ pub(super) fn polish_root(c: char) -> bool {
+-    env_str!("ENOMOTO_MIP_POLISH_ROOT").is_some_and(|v| v.contains(c))
++    env_def!("ENOMOTO_MIP_POLISH_ROOT", "p").is_some_and(|v| v.contains(c))
+ }
+ 
+ /// `ENOMOTO_MIP_POLISH_WARM`: 木の中の研磨 (`ENOMOTO_MIP_POLISH_STRICT=2`) で受け入れた暫定解の印
+@@ -16835,13 +16835,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
+     /// (`HighsMipSolverData::evaluateRootNode` の `presolve on`)。neos-873061 の根の LP は LP の前処理で行 9.3 万 → 数千に縮み、
+     /// MIP の LP の 101 秒・43812 反復に対し LP の経路は 5.2 秒。LP の経路が最適を返さなければ `None` (従来どおり解く)。
+     fn rootlp_presolve_solve(&mut self, root_kind: Option<usize>) -> Option<LpStatus> {
+-        // 試作 `ENOMOTO_MIP_ROOTLP_CRASH=1` (既定では使わない、analysis/rootlp_20261224): 基底のない主の根の LP を、1 つの行にしか出ない列を
++        // `ENOMOTO_MIP_ROOTLP_CRASH` (既定は `t`、`=0` で切る。analysis/rootlp_20261224): 基底のない主の根の LP を、1 つの行にしか出ない列を
+         // 入れた基底から始める ([`MipLp::crash_singletons`])。冷えた求解の道 (G5SEQ・尺度つきの写し・同時実行) はそのまま。値に `a` があれば
+         // サブ MIP の根でも使う
+-        if root_kind.is_some_and(|k| k == 3 || k == 4 || env_str!("ENOMOTO_MIP_ROOTLP_CRASH").is_some_and(|v| v.contains('a'))) && !self.lp.has_warm_basis() && env_str!("ENOMOTO_MIP_ROOTLP_CRASH").is_some_and(|v| v != "0") {
++        if root_kind.is_some_and(|k| k == 3 || k == 4 || crate::simplex::mip_lp::rootlp_crash().is_some_and(|v| v.contains('a'))) && !self.lp.has_warm_basis() && crate::simplex::mip_lp::rootlp_crash().is_some() {
+             // 値 `t`: 根の LP の手間のうち当てはまる行の割合の分 (作り直しで見込める減り) が、ここまでの LP 以外の手間 (前処理など) に着いても
+             // 終わらないときだけ使う。軽い根の LP の道筋は変えない
+-            let v = env_str!("ENOMOTO_MIP_ROOTLP_CRASH").unwrap_or("");
++            let v = crate::simplex::mip_lp::rootlp_crash().unwrap_or("");
+             // 値 `f` (検査用) を足すと、始めてすぐ (1e5 手間 ≒ 0.1 ミリ秒) で切り替える
+             // LP 以外の手間は主のスレッドの分だけなので、前処理の途中の FJ・Local-MIP を別のスレッドが回す 4 スレッドでは 1 スレッドの 1/10 になり、
+             // 軽い根の LP でも着いていた (neos17・mc11 など P58 の 5 問)。LP 1 回の上限と同じ割合 (`ENOMOTO_T_MIP_INC_LP_TIME_FRAC` × 時間の上限、
+diff --git a/src/simplex/mip_lp.rs b/src/simplex/mip_lp.rs
+index 7592998278..0a0b99b1a2 100644
+--- a/src/simplex/mip_lp.rs
++++ b/src/simplex/mip_lp.rs
+@@ -454,6 +454,12 @@ fn g5seq_keep_on() -> bool {
+     env_def!("ENOMOTO_MIP_G5SEQ_KEEP", "1").is_some()
+ }
+ 
++/// `ENOMOTO_MIP_ROOTLP_CRASH` の値 (既定は `t`、`0`・`off` で切る (`None`)): 根の LP の手間が基準に着いても終わらないとき、1 つの行にしか出ない列の基底から
++/// 解き直す ([`MipLp::crash_singletons`]、analysis/rootlp_20261224)
++pub(crate) fn rootlp_crash() -> Option<&'static str> {
++    env_def!("ENOMOTO_MIP_ROOTLP_CRASH", "t")
++}
++
+ /// `ENOMOTO_MIP_G5SEQ` が有効か (既定で有効、`0`・`off` で無効)。
+ pub(crate) fn g5seq_on() -> bool {
+     env_def!("ENOMOTO_MIP_G5SEQ", "1").is_some()
+@@ -4234,7 +4240,7 @@ impl TwoStageLp {
+         }
+         if k > 0 {
+             // 値 `b`: 基底として渡す (冷えた求解の道に入らない、比べ用)
+-            if env_str!("ENOMOTO_MIP_ROOTLP_CRASH").is_some_and(|v| v.contains('b')) {
++            if rootlp_crash().is_some_and(|v| v.contains('b')) {
+                 self.set_basis_cols(&b, None);
+             } else {
+                 self.start_basis = Some(b);
