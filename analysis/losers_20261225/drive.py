@@ -25,6 +25,7 @@ for i, p in enumerate(PROBS):
 for p in PROBS:
     rest = [f"def_{th}" for th in ("t1", "t4") if th not in lose(p)]
     if rest: JOBS.append((p, rest))
+JOBS = JOBS[:18]  # JOBS の 18 番から後 (段 A の swath3〜brazil3 と段 B 全部) は Gkoa が res_Gkoa.jsonl に回す (HEAD5・Gkoa 12-25 16:38)
 def done():
     s = set()
     for l in OUT.read_text().splitlines() if OUT.exists() else []:
