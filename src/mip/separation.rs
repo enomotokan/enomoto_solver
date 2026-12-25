@@ -5626,6 +5626,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 (Some(a), Some(b)) => Some(a.min(b)),
                 (a, b) => a.or(b),
             };
+            // `ENOMOTO_MIP_LPCAPTICK` の `c` ([`super::solver::lpcaptick`]): 上限を手間で数え、秒は番人だけにする (下の `CUTLPCAP` の `a` の解き直しも)
+            let lp_tick = cs_outer && cap.is_finite() && hard_dl.is_none() && super::solver::lpcaptick('c');
             let lp_deadline = hd(if cap.is_finite() {
                 Some(self.deadline_in(cap))
             } else {
@@ -5699,8 +5701,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 st
             } else {
                 let t = std::time::Instant::now();
-                // `ENOMOTO_MIP_LPCAPTICK` の `c` ([`super::solver::lpcaptick`]): 上限を手間で数え、秒は番人だけにする
-                let tick = cs_outer && cap.is_finite() && hard_dl.is_none() && super::solver::lpcaptick('c');
+                let tick = lp_tick;
                 let st = {
                     let _budget = tick.then(|| crate::ticks::budget_guard(cap * 1e9));
                     let deadline = if tick { Some(self.deadline_in(10.0 * cap)) } else { lp_deadline };
@@ -5940,8 +5941,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         let frac = tunable!("ENOMOTO_T_MIP_CUT_LP_CAP_ROBUST_FRAC", 0.01, f64);
                         crate::simplex::mip_lp::PROGRESS_STOP_ONCE.with(|c| c.set(Some((lim as usize, w, frac, prev_lp_obj))));
                     }
+                    let _budget = lp_tick.then(|| crate::ticks::budget_guard(cap * 1e9));
                     let d = hd(if cap.is_finite() {
-                        Some(self.deadline_in(cap))
+                        Some(self.deadline_in(if lp_tick { 10.0 * cap } else { cap }))
                     } else {
                         self.deadline
                     });
