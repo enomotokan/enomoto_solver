@@ -1138,7 +1138,7 @@ pub(crate) fn rangechk_summary() {
     eprintln!("PRICEDROP fired: main {} polish {}; failures caused by dropped rows {} (polish {})", f[0], f[1], f[2], f[3]);
     let b = super::mip_lp::back::stats();
     eprintln!("BASIS_BACK fired: singular warm bases {} (kept basis 0: {}, 1: {}, slack basis {})", b[0], b[1], b[2], b[3]);
-    if super::dse_lazy_on() {
+    if super::dse_lazy_mode() > 0 {
         let rd = |a: &[std::sync::atomic::AtomicU64; 3]| a.each_ref().map(|v| v.load(std::sync::atomic::Ordering::Relaxed));
         let (l, c) = (rd(&super::DSE_LAZY_STATS), rd(&super::DSE_LAZY_CHECK));
         eprintln!("DSE_LAZY: solves {} rows deferred {} filled {}; checked {} rows, off by more than 1e-6: {}, max rel diff {:.1e}", l[0], l[1], l[2], c[0], c[1], c[2] as f64 * 1e-12);
@@ -1807,7 +1807,7 @@ fn lpp_dse_exact(std: &StdForm, basis: &[usize], m: usize, lu: &sparse_lu::FtLu,
         return super::DseState::from_basis(m, lu);
     }
     // 行列の同一性は列の行列 (`cols`) の `Weak` で見る (持っている間は番地が使い回されない)。前は `std` の番地で見ていたので、前の行列を捨てた後に別の行列が同じ番地に置かれて
-    // (行の数と基底も同じとき) 前の行列の重みを使い、道筋が番地 (= ビルド) で変わっていた (mas76 の 1T、analysis/memtree_20261224 の 5.12 節)
+    // 行の数と基底も同じとき、前の行列の重みを使う作りだった (analysis/memtree_20261224 の 5.12 節)
     let same = |e: &std::sync::Weak<super::CscMat>| std::ptr::eq(e.as_ptr(), std::sync::Arc::as_ptr(&std.cols));
     let hit = LPP_DSE.with(|c| c.borrow().as_ref().filter(|e| same(&e.0) && e.1 == m && e.2 == basis).map(|e| (e.3.clone(), e.4, e.5)));
     let check = env_str!("ENOMOTO_MIP_LPPROBE_DIAG") == Some("dsecheck");
