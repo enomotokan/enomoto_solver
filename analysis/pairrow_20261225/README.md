@@ -1,7 +1,7 @@
 # pairrow: 連続列の部分が打ち消し合う 2 行から、0-1 列の同値・衝突の組を出す前処理 (2026-12-25、HEAD5 の依頼、PAIRROW)
 
-出どころは ../boundgap_20261224/README.md の 9 節 (neos-5107597-kakapo)。試作は `ENOMOTO_MIP_PAIRROW` (既定は切、`e` 同値と固定・`c` 衝突の組・`1` 両方)、
-コードは `src/mip/pairrow.rs`。既定化はしていない。
+出どころは ../boundgap_20261224/README.md の 9 節 (neos-5107597-kakapo)。`ENOMOTO_MIP_PAIRROW` (2026-12-25 から既定で入 = `1`、`0`・`off` で前の形、`e` 同値と固定・`c` 衝突の組だけ)、
+コードは `src/mip/pairrow.rs`。既定化の確かめは 5 節。
 
 ## 1. 数え上げ (試作の前、`count.py` → `count.jsonl`、表は `tab.py` → `count.txt`)
 
