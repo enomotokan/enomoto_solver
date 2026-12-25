@@ -224,7 +224,7 @@ blend2 の 4T (種 13〜28、手間、`jobs_bl4.json`) は `b6` 0.93 [0.53, 1.60
 
 ### 4.17 渡すもの
 
-- `default_on.patch`: 20 個を既定にする差分 (基準の書き直しと docs の記録を含む。元の先端は冒頭に書いた)。確かめは `default/check_default_fin20_*.txt`・`default/check_default_back.txt`。
+- `default_on.patch`: 20 個を既定にする差分 (基準の書き直しと removable.md を含む。元の先端は冒頭に書いた)。`docs/improvement_history.md` の節は `default_on_history.md` を末尾に足す。確かめは `default/check_default_fin20_*.txt`・`default/check_default_back.txt`。
 - `default_on_sf16.patch`: その上に当てる案。`sf16` もなくして 21 個にする。確かめは 4.15 節と `default/check_default_sf16_*.txt`。
 
 ## 5. 残っていること
