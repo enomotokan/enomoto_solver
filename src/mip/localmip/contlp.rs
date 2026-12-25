@@ -28,7 +28,7 @@
 use crate::mip::lp::{LpStatus, SolveLimits};
 use crate::mip::lp_api::MipLp;
 use crate::mip::problem::MipProblem;
-use crate::simplex::mip_lp::TwoStageLp;
+use crate::simplex::mip_lp::{LpShare, TwoStageLp};
 use crate::interior_point::pdlp::{solve_pdlp_from, PdlpOptions};
 use std::time::Instant;
 
@@ -51,6 +51,8 @@ pub(super) fn mode() -> Option<&'static str> {
 
 pub(super) struct ContLp {
     lp: Option<TwoStageLp>,
+    /// 同じ問題を探すほかのスレッドと LP の行列を共有する置き場所
+    pub share: Option<std::sync::Arc<LpShare>>,
     /// 連続の列の割合 (LP に回してよい手間の割合)
     pub frac: f64,
     /// このスレッドの手間の、作った時の値
@@ -91,7 +93,7 @@ impl ContLp {
         if ncont == 0 {
             return None;
         }
-        Some(ContLp { lp: None, frac: ncont as f64 / free as f64, t0: crate::ticks::total(), cost: 0.0, calls: 0, improved: 0, skipped: 0, failed: 0, verbose: v.contains('v'), pdlp: None, use_pdlp: v.contains('p'), check: v.contains('c'), simplex_secs: 0.0, pdlp_secs: 0.0, simplex_calls: 0, pdlp_calls: 0, pdlp_iters: 0, pdlp_reject: 0, pdlp_accept: 0, miss_reject: 0, miss_accept: 0, pdlp_unsolved: 0, last_val: None })
+        Some(ContLp { lp: None, share: None, frac: ncont as f64 / free as f64, t0: crate::ticks::total(), cost: 0.0, calls: 0, improved: 0, skipped: 0, failed: 0, verbose: v.contains('v'), pdlp: None, use_pdlp: v.contains('p'), check: v.contains('c'), simplex_secs: 0.0, pdlp_secs: 0.0, simplex_calls: 0, pdlp_calls: 0, pdlp_iters: 0, pdlp_reject: 0, pdlp_accept: 0, miss_reject: 0, miss_accept: 0, pdlp_unsolved: 0, last_val: None })
     }
 
     /// 実行可能な点 `x` (目的値 `z`、定数項なし) の連続の列を、整数の列を固定した LP の最適値に置き換える。良くなったら真。
@@ -240,6 +242,7 @@ impl ContLp {
     }
 
     fn simplex_eval0(&mut self, p: &MipProblem, lo: &[f64], up: &[f64], x: &mut [f64], z: f64, t_end: Instant) -> bool {
+        let share = &self.share;
         let lp = self.lp.get_or_insert_with(|| {
             let (mut l, mut u) = (lo.to_vec(), up.to_vec());
             for j in 0..p.n {
@@ -248,7 +251,7 @@ impl ContLp {
                     u[j] = x[j];
                 }
             }
-            TwoStageLp::new(&l, &u, &p.cost, &p.rows, &p.row_lo, &p.row_up)
+            TwoStageLp::new_shared(&l, &u, &p.cost, &p.rows, &p.row_lo, &p.row_up, share.clone())
         });
         for j in 0..p.n {
             if p.is_int[j] {

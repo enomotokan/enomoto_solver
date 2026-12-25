@@ -11,7 +11,8 @@
 //! [`super::slope_intercept_dual::set_ext_control`] で渡す。
 
 use super::slope_intercept_dual::{self as sid, ExtControl, ExtStop};
-use super::{freeze_std_matrices, StdForm};
+use super::StdForm;
+use crate::sparse::{CscMat, CsrMat};
 use crate::mip::dyncount_lp as dcl;
 use crate::mip::lp::{Basis, LpStatus, SolveLimits, VarStatus};
 use crate::types::{LpOptions, Status};
@@ -111,9 +112,28 @@ pub struct OptFaceStats {
     pub secs: f64,
 }
 
+/// 行だけで決まる LP の行列 (列の境界・費用によらない): 正規化した行と、標準形の行形式・列形式
+#[derive(Clone)]
+struct LpMats {
+    rows: Arc<Vec<Vec<(usize, f64)>>>,
+    std_rows: Arc<CsrMat>,
+    std_cols: Arc<CscMat>,
+}
+
+/// 同じ問題 (同じ行と行の境界) の LP を作る所どうしで [`LpMats`] を 1 つにするための置き場所。最初に要った所が組み立て、ほかはそれを
+/// 待って使う。中身は組み立てる所によらず同じなので、解き方は変わらない (analysis/memtree_20261224/README.md)
+#[derive(Default)]
+pub(crate) struct LpShare {
+    plain: std::sync::Mutex<Option<LpMats>>,
+    /// 尺度つきの写し ([`TwoStageLp::scaled_copy`]) と、その行・列の尺度
+    scaled: std::sync::Mutex<Option<(Vec<f64>, Vec<f64>, LpMats)>>,
+}
+
 /// 二段解法を使う MIP 用の LP。
 #[derive(Clone)]
 pub struct TwoStageLp {
+    /// 行列をほかの LP と共有しているときの置き場所 (行か行の境界を変えたら外す)
+    share: Option<Arc<LpShare>>,
     /// 直近の求解の最後の DSE 重み (基底位置順) と、そのときの基底。次の求解の基底が同じなら引き継ぐ
     /// (行を加えたら新しい行の重みを 1 で足す)。状態の保存と共有する。
     dse_cache: Option<Arc<(Vec<usize>, Vec<f64>)>>,
@@ -122,7 +142,7 @@ pub struct TwoStageLp {
     dse_age: u64,
     n: usize,
     /// 元の行 (列番号の昇順) と行の境界。
-    rows: Vec<Vec<(usize, f64)>>,
+    rows: Arc<Vec<Vec<(usize, f64)>>>,
     row_lo: Vec<f64>,
     row_up: Vec<f64>,
     /// 元の費用と列の境界。
@@ -971,15 +991,36 @@ pub(crate) fn race_same_1t() -> bool {
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_RACE_SCALED_FRESH") == Some("s"))
 }
 
-fn scaled_copy_of(lo: &[f64], up: &[f64], cost: &[f64], rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], rs: &[f64], cs: &[f64]) -> TwoStageLp {
+fn scaled_copy_of(lo: &[f64], up: &[f64], cost: &[f64], rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], rs: &[f64], cs: &[f64], share: Option<&LpShare>) -> TwoStageLp {
     let n = lo.len();
-    let srows: Vec<Vec<(usize, f64)>> = rows.iter().enumerate().map(|(i, r)| r.iter().map(|&(j, v)| (j, v * rs[i] * cs[j])).collect()).collect();
     let slo: Vec<f64> = (0..rs.len()).map(|i| row_lo[i] * rs[i]).collect();
     let sup: Vec<f64> = (0..rs.len()).map(|i| row_up[i] * rs[i]).collect();
     let clo: Vec<f64> = (0..n).map(|j| lo[j] / cs[j]).collect();
     let cup: Vec<f64> = (0..n).map(|j| up[j] / cs[j]).collect();
     let ccost: Vec<f64> = (0..n).map(|j| cost[j] * cs[j]).collect();
-    TwoStageLp::new_raw(&clo, &cup, &ccost, &srows, &slo, &sup)
+    let build = || {
+        let srows: Vec<Vec<(usize, f64)>> = rows.iter().enumerate().map(|(i, r)| r.iter().map(|&(j, v)| (j, v * rs[i] * cs[j])).collect()).collect();
+        TwoStageLp::new_raw(&clo, &cup, &ccost, &srows, &slo, &sup)
+    };
+    let Some(s) = share else { return build() };
+    let mut g = s.scaled.lock().unwrap_or_else(|e| e.into_inner());
+    match g.as_ref() {
+        // 尺度まで同じときだけ共有する (尺度の決め方は環境変数で変わる)
+        Some((r, c, m)) if r == rs && c == cs => {
+            let m = m.clone();
+            drop(g);
+            TwoStageLp::new_mats(&clo, &cup, &ccost, m.rows.clone(), &slo, &sup, Some(&m))
+        }
+        Some(_) => {
+            drop(g);
+            build()
+        }
+        None => {
+            let lp = build();
+            *g = Some((rs.to_vec(), cs.to_vec(), lp.mats()));
+            lp
+        }
+    }
 }
 
 /// `ENOMOTO_MIP_G5SEQ_SCALE` (2026-12-02 から既定、`=0`・`off` で使わない。analysis/scalerace_20261201): G5SEQ (1 スレッドの基底のない大きい求解) で、二段解法が上限 L に
@@ -1117,7 +1158,29 @@ const RHS_ROUND: f64 = 16.0 * f64::EPSILON;
 impl TwoStageLp {
     /// MIP の LP を作る。試作 `ENOMOTO_MIP_LPSCALE=1` で条件 ([`Self::attach_tw`]) に当たれば、尺度をかけた双子も持つ。
     pub fn new(col_lo: &[f64], col_up: &[f64], cost: &[f64], rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64]) -> Self {
-        let mut lp = Self::new_raw(col_lo, col_up, cost, rows, row_lo, row_up);
+        Self::new_shared(col_lo, col_up, cost, rows, row_lo, row_up, None)
+    }
+
+    /// [`Self::new`] と同じ LP を、行列を `share` のほかの LP と共有して作る。`share` は同じ `rows`・`row_lo`・`row_up` にだけ使う
+    pub(crate) fn new_shared(col_lo: &[f64], col_up: &[f64], cost: &[f64], rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], share: Option<Arc<LpShare>>) -> Self {
+        let mut lp = match &share {
+            None => Self::new_raw(col_lo, col_up, cost, rows, row_lo, row_up),
+            Some(s) => {
+                let mut g = s.plain.lock().unwrap_or_else(|e| e.into_inner());
+                match g.clone() {
+                    Some(m) => {
+                        drop(g);
+                        Self::new_mats(col_lo, col_up, cost, m.rows.clone(), row_lo, row_up, Some(&m))
+                    }
+                    None => {
+                        let lp = Self::new_raw(col_lo, col_up, cost, rows, row_lo, row_up);
+                        *g = Some(lp.mats());
+                        lp
+                    }
+                }
+            }
+        };
+        lp.share = share;
         match lpscale_mode() {
             1 => lp.attach_tw(),
             2 if LPSCALE_ARMED.load(std::sync::atomic::Ordering::Relaxed) => lp.attach_tw(),
@@ -1156,27 +1219,40 @@ impl TwoStageLp {
 
     /// 双子を作らずに LP を作る (尺度をかけた写し・双子そのもの)
     fn new_raw(col_lo: &[f64], col_up: &[f64], cost: &[f64], rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64]) -> Self {
-        let n = col_lo.len();
-        let mut sorted: Vec<Vec<(usize, f64)>> = rows.iter().map(|r| {
-            let mut r: Vec<(usize, f64)> = r.iter().filter(|&&(_, v)| v != 0.0).cloned().collect();
-            r.sort_unstable_by_key(|&(j, _)| j);
-            r
-        }).collect();
-        // 同じ列の重複を足し合わせる
-        for r in sorted.iter_mut() {
-            let mut out: Vec<(usize, f64)> = Vec::with_capacity(r.len());
-            for &(j, v) in r.iter() {
+        let sorted: Vec<Vec<(usize, f64)>> = rows.iter().map(|r| {
+            let mut s: Vec<(usize, f64)> = Vec::with_capacity(r.len());
+            s.extend(r.iter().filter(|&&(_, v)| v != 0.0));
+            // 既に昇順で重複がなければ (ほとんどの行) そのまま使う
+            if s.windows(2).all(|w| w[0].0 < w[1].0) {
+                return s;
+            }
+            s.sort_unstable_by_key(|&(j, _)| j);
+            // 同じ列の重複を足し合わせる
+            let mut out: Vec<(usize, f64)> = Vec::with_capacity(s.len());
+            for &(j, v) in s.iter() {
                 match out.last_mut() {
                     Some(last) if last.0 == j => last.1 += v,
                     _ => out.push((j, v)),
                 }
             }
-            *r = out;
-        }
+            out
+        }).collect();
+        Self::new_mats(col_lo, col_up, cost, Arc::new(sorted), row_lo, row_up, None)
+    }
+
+    /// ほかの LP と共有できる行列
+    fn mats(&self) -> LpMats {
+        LpMats { rows: self.rows.clone(), std_rows: self.std.rows.clone(), std_cols: self.std.cols.clone() }
+    }
+
+    /// 正規化した行 `sorted` から LP を作る。`mats` は同じ行・行の境界の標準形の行列 (あれば組み立てない)
+    fn new_mats(col_lo: &[f64], col_up: &[f64], cost: &[f64], sorted: Arc<Vec<Vec<(usize, f64)>>>, row_lo: &[f64], row_up: &[f64], mats: Option<&LpMats>) -> Self {
+        let n = col_lo.len();
         let m = sorted.len();
         let shift: Vec<f64> = (0..n).map(|j| shift_of(col_lo[j], col_up[j])).collect();
-        let dummy = Self::build_std(n, &sorted, row_lo, row_up, cost, col_lo, col_up, &shift);
+        let dummy = Self::build_std(n, &sorted, row_lo, row_up, cost, col_lo, col_up, &shift, mats);
         TwoStageLp {
+            share: None,
             n,
             rows: sorted,
             row_lo: row_lo.to_vec(),
@@ -1240,12 +1316,19 @@ impl TwoStageLp {
         self.tw_sync = false;
     }
 
-    /// 標準形を作る。戻り値は (標準形, 行の符号)。
+    /// 標準形を作る。戻り値は (標準形, 行の符号)。行列は `mats` があればそれを使う
     #[allow(clippy::too_many_arguments)]
-    fn build_std(n: usize, rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], cost: &[f64], lo: &[f64], up: &[f64], shift: &[f64]) -> (StdForm, Vec<f64>) {
+    fn build_std(n: usize, rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], cost: &[f64], lo: &[f64], up: &[f64], shift: &[f64], mats: Option<&LpMats>) -> (StdForm, Vec<f64>) {
         let m = rows.len();
         let n_total = n + m;
-        let mut std_rows: Vec<Vec<(usize, f64)>> = Vec::with_capacity(m);
+        // 行形式を直接組み立てる (行ごとの `Vec` を経ない)
+        let (mut offsets, mut entries) = match mats {
+            Some(_) => (Vec::new(), Vec::new()),
+            None => (Vec::with_capacity(m + 1), Vec::with_capacity(rows.iter().map(|r| r.len() + 1).sum())),
+        };
+        if mats.is_none() {
+            offsets.push(0usize);
+        }
         let mut b = Vec::with_capacity(m);
         let mut b_tol = Vec::with_capacity(m);
         let mut slb = vec![0.0; n_total];
@@ -1271,18 +1354,21 @@ impl TwoStageLp {
                 // 制約のない行: 空の行 (0 = 0) にする
                 (1.0, 0.0, 0.0, true)
             };
-            let mut r: Vec<(usize, f64)> = Vec::with_capacity(rows[i].len() + 1);
             let mut rhs = rhs;
             let mut mag = rhs.abs();
             if !empty {
+                if mats.is_none() {
+                    entries.extend(rows[i].iter().map(|&(j, v)| (j, sg * v)));
+                }
                 for &(j, v) in &rows[i] {
-                    r.push((j, sg * v));
                     rhs -= sg * v * shift[j];
                     mag = mag.max((v * shift[j]).abs());
                 }
             }
-            r.push((n + i, 1.0));
-            std_rows.push(r);
+            if mats.is_none() {
+                entries.push((n + i, 1.0));
+                offsets.push(entries.len());
+            }
             b.push(rhs);
             b_tol.push(RHS_ROUND * mag);
             if s_up == f64::NEG_INFINITY {
@@ -1296,11 +1382,21 @@ impl TwoStageLp {
         }
         let mut c = vec![0.0; n_total];
         c[..n].copy_from_slice(cost);
-        let (rows_m, cols_m) = freeze_std_matrices(&std_rows, n_total);
+        let (rows_m, cols_m) = match mats {
+            Some(s) => (s.std_rows.clone(), s.std_cols.clone()),
+            None => {
+                debug_assert!(offsets.windows(2).all(|w| entries[w[0]..w[1]].windows(2).all(|e: &[(usize, f64)]| e[0].0 < e[1].0)), "StdForm rows must be strictly column-ascending");
+                let a = CsrMat::from_flat(n_total, offsets, entries);
+                let c = a.to_csc();
+                (Arc::new(a), Arc::new(c))
+            }
+        };
         (StdForm { n_total, n_rows: m, c, rows: rows_m, cols: cols_m, b, lb: slb, ub: sub, b_tol }, sigma)
     }
 
     fn rebuild(&mut self) {
+        // 行か行の境界が変わった: ほかの LP と共有していた行列はもう使えない
+        self.share = None;
         sid::xcount("n_rebuild");
         // 診断 `ENOMOTO_MIP_REBUILD_DIAG` (analysis/deadline_20261213 の 10 節、解き方は変えない): 全部のスレッドの標準形の作り直しの回数・行の非零・秒
         let t_rb = rebuild_diag_on().then(std::time::Instant::now);
@@ -1309,7 +1405,7 @@ impl TwoStageLp {
             crate::mip::nodeprof::count("lp_rebuild", self.rows.iter().map(|r| r.len() as u64).sum());
         }
         self.lu_cache = None;
-        let (std, sigma) = Self::build_std(self.n, &self.rows, &self.row_lo, &self.row_up, &self.cost, &self.lo, &self.up, &self.shift);
+        let (std, sigma) = Self::build_std(self.n, &self.rows, &self.row_lo, &self.row_up, &self.cost, &self.lo, &self.up, &self.shift, None);
         self.std = std;
         self.sigma = sigma;
         self.price_key = new_price_key();
@@ -1444,7 +1540,7 @@ impl TwoStageLp {
         for (i, r, lo, up) in ch {
             let mut r: Vec<(usize, f64)> = r.iter().filter(|&&(_, v)| v != 0.0).cloned().collect();
             r.sort_unstable_by_key(|&(j, _)| j);
-            self.rows[*i] = r;
+            Arc::make_mut(&mut self.rows)[*i] = r;
             self.row_lo[*i] = *lo;
             self.row_up[*i] = *up;
         }
@@ -1579,7 +1675,7 @@ impl TwoStageLp {
         for (r, l, u) in new_rows {
             let mut r: Vec<(usize, f64)> = r.iter().filter(|&&(_, v)| v != 0.0).cloned().collect();
             r.sort_unstable_by_key(|&(j, _)| j);
-            self.rows.push(r);
+            Arc::make_mut(&mut self.rows).push(r);
             self.row_lo.push(*l);
             self.row_up.push(*u);
         }
@@ -1770,7 +1866,7 @@ impl TwoStageLp {
         keep(&mut self.row_up);
         keep(&mut self.y);
         let mut i = 0;
-        self.rows.retain(|_| {
+        Arc::make_mut(&mut self.rows).retain(|_| {
             i += 1;
             !remove[i - 1]
         });
@@ -2951,7 +3047,7 @@ impl TwoStageLp {
     /// 費用 `× cs_j`。[`Self::attach_tw`]・[`Self::ipm_scale`]・[`Self::solve_scaled`] の共通部分 (analysis/unify_20261126 の 1 節の 11)
     fn scaled_copy(&self, rs: &[f64], cs: &[f64]) -> TwoStageLp {
         // 出発の基底は列の番号なので尺度によらない
-        TwoStageLp { start_basis: self.start_basis.clone(), start_after: self.start_after, ..scaled_copy_of(&self.lo, &self.up, &self.cost, &self.rows, &self.row_lo, &self.row_up, rs, cs) }
+        TwoStageLp { start_basis: self.start_basis.clone(), start_after: self.start_after, ..scaled_copy_of(&self.lo, &self.up, &self.cost, &self.rows, &self.row_lo, &self.row_up, rs, cs, self.share.as_deref()) }
     }
 
     /// 試作 `ENOMOTO_XO_MIP_SCALE` の写し ([`IpmScale`])。環境変数がなければ `None`。
@@ -3651,7 +3747,7 @@ impl TwoStageLp {
                         sid::set_tl_flags(flags);
                         let _sbg = SafebdScope::enter(sbk.clone());
                         let (rs, cs) = ruiz_factors(lo.len(), &rows);
-                        let mut sc = scaled_copy_of(&lo, &up, &cost, &rows, &row_lo, &row_up, &rs, &cs);
+                        let mut sc = scaled_copy_of(&lo, &up, &cost, &rows, &row_lo, &row_up, &rs, &cs, None);
                         sc.start_basis = start;
                         sc.start_after = start_after;
                         drop((lo, up, cost, rows, row_lo, row_up));
@@ -4077,7 +4173,7 @@ impl TwoStageLp {
     pub fn crash_singletons(&mut self, after: f64) -> usize {
         let (n, m) = (self.n, self.rows.len());
         let mut cnt = vec![0u32; n];
-        for r in &self.rows {
+        for r in self.rows.iter() {
             for &(j, _) in r.iter() {
                 cnt[j] = cnt[j].saturating_add(1);
             }
@@ -4622,7 +4718,7 @@ impl TwoStageLp {
                     if env_str!("ENOMOTO_MIP_DEBUG_LPINF").is_some() {
                         let ok = ray.as_ref().filter(|r| r.len() >= self.rows.len()).map(|r| self.std_farkas_ok(&r[..self.rows.len()]));
                         // 今の行・境界から標準形を作り直して比べる (増分の更新のずれ・同期漏れを見る)
-                        let (f, _) = Self::build_std(self.n, &self.rows, &self.row_lo, &self.row_up, &self.cost, &self.lo, &self.up, &self.shift);
+                        let (f, _) = Self::build_std(self.n, &self.rows, &self.row_lo, &self.row_up, &self.cost, &self.lo, &self.up, &self.shift, None);
                         let db = f.b.iter().zip(&self.std.b).enumerate().map(|(i, (a, b))| ((a - b).abs(), i)).fold((0.0f64, 0), |m, v| if v.0 > m.0 { v } else { m });
                         let dl = (0..f.n_total).filter(|&j| f.lb[j] != self.std.lb[j] || f.ub[j] != self.std.ub[j]).count();
                         let fresh_ok = ray.as_ref().filter(|r| r.len() >= self.rows.len()).map(|r| {
@@ -5014,7 +5110,7 @@ impl TwoStageLp {
         use std::fmt::Write as _;
         let n = self.n;
         let m = self.rows.len();
-        let p = crate::mip::problem::MipProblem::from_rows(self.lo.clone(), self.up.clone(), self.cost.clone(), 0.0, 1.0, vec![false; n], self.rows.clone(), self.row_lo.clone(), self.row_up.clone());
+        let p = crate::mip::problem::MipProblem::from_rows(self.lo.clone(), self.up.clone(), self.cost.clone(), 0.0, 1.0, vec![false; n], self.rows.to_vec(), self.row_lo.clone(), self.row_up.clone());
         p.write_mps(&format!("{prefix}.mps"))?;
         let mut o = String::new();
         let _ = writeln!(o, "{n} {m}");
