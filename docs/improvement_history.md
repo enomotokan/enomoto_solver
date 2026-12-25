@@ -15146,3 +15146,9 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - P58 (1T): 有無で道筋の違いが見つからないので、戻す損はない。時間切れの問題は根の下界まで比べた。
 - 確かめ: `analysis/dynparam_20261223/remove_cuts/default10/`。CHECKS
 - 詳細: `analysis/dynparam_20261223/remove_cuts.md` の 3.3 節。上限なしに戻すには `ENOMOTO_T_MIP_CLIQUE_MAX=1000000000`。
+
+## 整数の丸めが大 M の行を緩める件の直し (2026-12-25)
+
+- 前処理の伝播が 0-1 列の上限を 0.99999936 に締めて行を落とした後、丸めが 1 に戻し、係数 1e7 の行の 6.42 の破れが通っていた。木は元の問題で実行不能な点を
+  拾っては拒み続けた (mip_fuzz_bigm の種 11990・12761 が終わらない)。外側の整数にすると行を許容より大きく破るときは内側の整数にする。
+- P58 は 58 問とも同じ道筋。戻すとき: `ENOMOTO_T_PRESOLVE_INT_INWARD=0`。詳細は `analysis/bigmround_20261225/README.md`。
