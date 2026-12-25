@@ -12804,6 +12804,30 @@ impl<'a, L: MipLp> Solver<'a, L> {
         dense
     }
 
+    /// 試作 `ENOMOTO_MIP_SUMSIDE` ([`super::sumside`]): 今の下界を折れ線に足す。子なら渡し (暫定解の値で抑える)、本体なら子の下界を `bisect_lb` に入れる
+    pub(super) fn sumside_note(&mut self, lb: f64) {
+        if self.params.submip || self.snap.is_some() || self.watch.is_some() {
+            return;
+        }
+        let lb = lb.max(self.root_lb).max(self.root_cut_lb).min(self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z));
+        if super::sumside::child_on() {
+            super::sumside::child_note(lb);
+            return;
+        }
+        // 成分の子・外側の形のサブ MIP は目的の空間が違う
+        if self.params.sub_outer || super::compsplit::in_child() {
+            return;
+        }
+        super::sumside::main_note(lb);
+        let mut v = super::sumside::proven();
+        if self.incumbent.is_some() && super::sumside::solved() >= self.prune_limit() {
+            v = v.max(super::sumside::solved());
+        }
+        if v > self.bisect_lb {
+            self.bisect_lb = v;
+        }
+    }
+
     /// 根の LP が打ち切り値に届いたら根で終える (既定で使う。`ENOMOTO_MIP_NO_ROOT_GAP_EXIT` で使わない): 根 (写しから解く求解でない) で、根の LP の値 (`cur_lb`、カット前の値で常に正しい下界) が暫定解の打ち切り値 ([`Self::prune_limit`]) に
     /// 届いたか。届いていれば根のカット・ヒューリスティクスを続けずに最適で終える。ns1116954 (目的関数が全部 0) では FJ が
     /// 14.5 秒に 0 を見つけても、カットのループ・根のヒューリスティクス (内点法の丸め 17 秒)・裏のカットを回して 52 秒で終わっていた
@@ -12816,7 +12840,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// physiciansched6-2 では再スタート前の暫定解 49324 が再スタート後の問題の前処理で捨てられ、再スタート後の根のカットで
     /// 下界が 49324 に届いても止まらず時間切れになっていた
     pub(super) fn root_gap_closed(&self) -> bool {
-        let lb = if env_str!("ENOMOTO_MIP_NO_ROOT_CUT_GAP_EXIT").is_some() { self.cur_lb } else { self.cur_lb.max(self.root_lb).max(self.root_cut_lb) };
+        let lb = if env_str!("ENOMOTO_MIP_NO_ROOT_CUT_GAP_EXIT").is_some() { self.cur_lb } else { self.cur_lb.max(self.root_lb).max(self.root_cut_lb).max(self.bisect_lb) };
         self.root_gap_closed_at(lb)
     }
 
@@ -19604,6 +19628,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             LpStatus::Optimal => {
                 self.cur_lb = self.lp.objective() + self.p.offset;
                 self.root_lb = self.cur_lb;
+                self.sumside_note(self.cur_lb);
                 // `ENOMOTO_MIP_RCROW` (既定 `re`): 根の LP (カットの前) の被約費用の行
                 self.rcrow_offer();
                 if !self.params.submip && rootrestart2('e') {
@@ -22810,6 +22835,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 試作 `ENOMOTO_MIP_LBBOARD`: 役が示した下界を受け取り、主は木の下界を書く
             if self.board.is_some() {
                 self.lbboard_poll();
+            }
+            // 試作 `ENOMOTO_MIP_SUMSIDE`: 木の下界を渡し、畳んだ問題の下界を受け取る。子が実行不能なら、元も (暫定解がなければ) 実行不能
+            if super::sumside::turn_on() || super::sumside::child_on() || super::sumside::proven().max(super::sumside::solved()) > self.bisect_lb {
+                self.sumside_note(self.global_lower_bound().min(plunge.as_ref().map_or(f64::INFINITY, |n| n.lower_bound)));
+                if self.incumbent.is_none() && self.bisect_lb == f64::INFINITY && !self.params.submip && self.snap.is_none() {
+                    return self.finish(MipStatus::Infeasible, f64::INFINITY);
+                }
             }
             // 試作 `ENOMOTO_MIP_OBJSHAVE=d`: 主が役に回すと決めたら、決まった番号の従が下界の専任の役に就く
             if plunge.is_none() && !first && self.shave_role_mine() {
