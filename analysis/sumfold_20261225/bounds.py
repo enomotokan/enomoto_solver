@@ -8,6 +8,8 @@ python bounds.py --one MPS 秒 ノードの上限 (0 = なし)
 """
 import json, os, subprocess, sys
 if sys.argv[1] == '--one':
+    # スレッド数は求解の引数だけで渡す (環境変数が残ると LP の本数だけに効く、混ざった設定になる)
+    TH = int(os.environ.pop('ENOMOTO_MIP_THREADS', '') or 1)
     sys.path.append(os.path.dirname(os.path.abspath(__file__)) + '/../../scripts')
     from pathlib import Path
     import time
@@ -16,7 +18,7 @@ if sys.argv[1] == '--one':
     m = b._read_our_model_compat(bh, Path(sys.argv[2]))[0]
     sense = str(m.objective_terms()[2])
     t = time.perf_counter()
-    r = m.solve(None, False, float(sys.argv[3]), None, int(sys.argv[4]) or None, 1)
+    r = m.solve(None, False, float(sys.argv[3]), None, int(sys.argv[4]) or None, TH)
     t = time.perf_counter() - t
     g = lambda k: r.get(k) if hasattr(r, 'get') else getattr(r, k, None)
     keys = ('status', 'objective', 'mip_bound', 'bound', 'best_bound', 'nodes', 'mip_nodes', 'root_bound', 'root_lp_value', 'mip_root_bound', 'mip_root_lp_value')

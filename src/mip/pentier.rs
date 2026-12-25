@@ -1,5 +1,5 @@
-//! 試作 `ENOMOTO_MIP_PENTIER` (既定では使わない、analysis/trento1_highs_20261224、利用者の案): 罰金の列を費用の大きい段から下限に固定して、
-//! 根の LP の直後 (カットの前) に短い試しをする主ヒューリスティクス。
+//! `ENOMOTO_MIP_PENTIER` (既定 `p`、`0`・`off` で前の形。analysis/pentier_20261224、利用者の案): 罰金の列を費用の大きい段から下限に固定して、
+//! 短い試しをする主ヒューリスティクス。既定は前処理の後・根の LP の前の FJ (`p`) だけで、根の LP の直後 (カットの前) の試し (`t`・`f`・`l`・`r`) は試作。
 //!
 //! 罰金の列 = 費用が正 (最小化形) で根の LP が下限に置き、上げると緩む行があって、上げるのを止める行がない列 ([`pen_tiers`])。連続・一般整数・0-1 を問わない。
 //! 解探しは、連続の罰金の列を最後の LP に任せるか LP 解の値に引かれるので、罰金を払った悪い解に落ちやすい (trento1)。
@@ -20,14 +20,15 @@ use super::lp_api::MipLp;
 use super::problem::MipProblem;
 use super::solver::Solver;
 
-/// `ENOMOTO_MIP_PENTIER` が付いているか
-pub(crate) fn enabled() -> bool {
-    env_str!("ENOMOTO_MIP_PENTIER").is_some_and(|v| v != "0" && v != "off")
+/// `ENOMOTO_MIP_PENTIER` の文字 `c` が入っているか (既定 `p`。`1` は `x` のほか全部、`0`・`off` は何も入らない)
+fn on(c: char) -> bool {
+    env_def!("ENOMOTO_MIP_PENTIER", "p").is_some_and(|v| v.contains(c) || (v == "1" && c != 'x'))
 }
 
-/// `ENOMOTO_MIP_PENTIER` の文字 `c` が入っているか (`1` は全部)
-fn on(c: char) -> bool {
-    env_str!("ENOMOTO_MIP_PENTIER").is_some_and(|v| v == "1" || v.contains(c))
+/// 根の LP の直後の部品 (`t`・`f`・`l`・`r`) を使うか。既定 (`p` だけ) では、根の LP の後は何もしない
+/// (固定と伝播だけでも手間を数え、`p` の試しが走らない問題の道を変えうる)
+pub(crate) fn root_on() -> bool {
+    ['t', 'f', 'l', 'r'].iter().any(|&c| on(c))
 }
 
 /// 罰金の列の段 (費用の大きい順。各段は列の番号の昇順)。`lo`・`up` は今の境界、`x` は根の LP の解。
@@ -99,7 +100,7 @@ fn cost_implied(p: &MipProblem, lo: &[f64], i: usize, dz: f64) -> bool {
 
 /// 部品 `p` を使うか
 pub(crate) fn pre_on() -> bool {
-    enabled() && on('p')
+    on('p')
 }
 
 /// 部品 `p`: 前処理の後・根の LP の前に、元の問題 `p` で罰金の列を費用の大きい段から下限に固定して FJ・Local-MIP を回す (固定した問題の解は元の問題の解)。
@@ -114,6 +115,7 @@ pub(crate) fn pre_fj(p: &MipProblem, z_start: f64, cap: f64, seed: u64, verbose:
     if w <= 0.0 {
         return None;
     }
+    let snap = crate::ticks::snap();
     let (t0, tk0) = (std::time::Instant::now(), crate::ticks::total());
     let (mut n, mut hit, mut ok, mut bad, mut best) = (0usize, 0usize, 0usize, None, None::<Vec<f64>>);
     let mut note: Vec<String> = Vec::new();
@@ -146,18 +148,22 @@ pub(crate) fn pre_fj(p: &MipProblem, z_start: f64, cap: f64, seed: u64, verbose:
             }
         }
     }
-    if verbose {
+    if verbose && crate::diag_on() {
         eprintln!(
-            "MIP: PENTIER P: {} penalty columns in {} tiers (cost {:.4e} .. {:.4e}, weight {w:.3}); trials {n} hits {hit} [{}]; objective {z_start:.6e} -> {:.6e}; ticks {:.3e} (before {tk0:.3e})",
+            "MIP: PENTIER P: {} penalty columns in {} tiers (cost {:.4e} .. {:.4e}, weight {w:.3}); trials {n} hits {hit} [{}]; objective {z_start:.6e} -> {:.6e}; ticks {:.3e} (before {tk0:.3e}) {:.3}s",
             tiers.iter().map(|t| t.1.len()).sum::<usize>(),
             tiers.len(),
             tiers[0].0,
             tiers[tiers.len() - 1].0,
             note.join(" "),
             best.as_deref().map_or(z_start, |x| p.objective(x)),
-            crate::ticks::total() - tk0
+            crate::ticks::total() - tk0,
+            t0.elapsed().as_secs_f64()
         );
     }
+    // 試しの手間は、このスレッドの手間の合計に残さない。残すと、「ここまでの手間」に対する割合で決める枠 (LCG の出番など) がずれ、
+    // 試しが外れても後の道が変わる (30n20b8 の種 1。analysis/pentier_20261224 の 10 節)
+    crate::ticks::restore(&snap);
     best
 }
 
@@ -242,10 +248,6 @@ enum Trial {
 impl<'a, L: MipLp> Solver<'a, L> {
     /// 根の LP の直後に 1 回呼ぶ (`x` = 根の LP の解)。暫定解が良くなったら真
     pub(super) fn pentier(&mut self, x: &[f64]) -> bool {
-        // 根の部品が 1 つもない (`p` だけ) なら何もしない (固定と伝播だけでも手間を数え、`p` の試しが走らない問題の道を変えうる)
-        if !['t', 'f', 'l', 'r'].iter().any(|&c| on(c)) {
-            return false;
-        }
         self.hs_run("pentier", |s| s.pentier_hs(x))
     }
 
@@ -258,7 +260,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return false;
         }
         // `x`: 重みと取り分を見ない (確かめ用。`1` には入らない)
-        let free = env_str!("ENOMOTO_MIP_PENTIER").is_some_and(|v| v.contains('x'));
+        let free = on('x');
         let w = gap_weight(&tiers);
         if !free && w <= 0.0 {
             return false;
