@@ -5159,6 +5159,7 @@ pub(crate) fn set_price_key(key: Option<u64>) {
 
 /// [`solve_slope_intercept_dual_with`] の本体。`BIG` は新しい疎経路 (stormG2 報告 §4 の策) を使うか。
 fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate::types::LpOptions, safe_pivot: bool) -> Option<SimplexResult> {
+    let _tk = crate::mip::tkscan::span2("dual");
     // `ENOMOTO_T_DUAL_RANGE_CHECK=6` ([`polish_with_true_bounds`]): 反転するまでの手間を測る起点
     if tunable!("ENOMOTO_T_DUAL_RANGE_CHECK", 1usize, usize) == 6 {
         DUAL_T0.with(|c| c.set(crate::ticks::total()));
