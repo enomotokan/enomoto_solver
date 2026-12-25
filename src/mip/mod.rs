@@ -3764,7 +3764,8 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
             return r;
         }
     }
-    // 試作 `ENOMOTO_MIP_FOLD_COUNT` (診断): サブ MIP・再スタートの後の問題で畳める構造を数える
+    // 試作 `ENOMOTO_MIP_FOLD_COUNT` (診断): サブ MIP・再スタートの後の問題で畳める構造を数える (サブ MIP は秒と手間も)
+    let _fc_span = if params.submip { fold::CountSpan::enter() } else { None };
     if params.submip || params.restarts > 0 {
         fold::count_hook(p, &p.col_lo, &p.col_up, &if params.submip { "submip".to_string() } else { format!("restart {}", params.restarts) });
     }
@@ -5455,6 +5456,10 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                     eprintln!("MIP: stopped after the presolve (ENOMOTO_MIP_DEBUG_STOP_PRESOLVED)");
                     std::process::exit(0);
                 }
+            }
+            // 試作 `ENOMOTO_MIP_FOLD_COUNT` (診断): サブ MIP の前処理の後でも数える
+            if params.submip {
+                fold::count_hook(&prob, &prob.col_lo, &prob.col_up, "submip_pre");
             }
             // 診断 `ENOMOTO_MIP_BINPACK_DETECT_ONLY` (既定は切): 前処理の後で詰め込みの形の検出だけを出して終える
             if !params.submip && params.restarts == 0 && env_str!("ENOMOTO_MIP_BINPACK_DETECT_ONLY").is_some() {
