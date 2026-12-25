@@ -1,0 +1,3 @@
+# supportcase18: 1T・4T、種 1〜3、300 秒、ログつき
+O=/home/user/enomoto_solver/analysis/sc18_20261225/logs; mkdir -p $O; cd /tmp
+for st in "2 1" "3 4" "3 1"; do set -- $st; s=$1; t=$2; ENOMOTO_MIP_LOG=1 OPENBLAS_NUM_THREADS=1 PYTHONPATH=/home/user/es_bis/python ENOMOTO_MIP_THREADS=$t ENOMOTO_T_MIP_SEED=$s python3 /home/user/es_bis/scripts/run_miplib_benchmark.py --worker-ours /home/user/enomoto_solver/.miplib_cache/supportcase18.mps --time-limit 300 --threads $t > $O/t${t}_s$s.log 2>&1; echo "t$t s$s $(tail -1 $O/t${t}_s$s.log | grep -oE '"(status|objective|bound|nodes|time)": [^,]*' | tr '\n' ' ')"; grep "new incumbent" $O/t${t}_s$s.log | tail -3; done
