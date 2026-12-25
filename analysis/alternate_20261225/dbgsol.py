@@ -32,7 +32,7 @@ def one(p):
             m = [re.search(r"pool row .*debug obj (\S+), prune limit ([^)\s]+)", l) for l in v]
             pr = [l for l, q in zip(v, m) if q and float(q[1]) >= float(q[2])]; v = [l for l in v if l not in pr]
             js = [l for l in r.stdout.splitlines() if l.startswith("{")]; q = json.loads(js[-1]) if js else {"status": "crash"}
-            row = dict(p=p, arm=a, highs=st, red=red, turns=sum("ALTROOT turn" in l for l in L), warn=sum("ALTROOT WARNING" in l for l in L), dbg=[l for l in L if "MIP_DEBUG_SOL:" in l and "reduced objective" not in l][:5], checked=max((c[0] for c in chk), default=0), outside=max((c[2] for c in chk), default=0), viol=len(v), pruned_rows=len(pr), after_lost=late, ex=v[:3], status=q.get("status"), obj=q.get("objective"))
+            row = dict(p=p, arm=a, highs=st, red=red, turns=sum("ALTROOT turn" in l for l in L), warn=sum("ALTROOT WARNING" in l for l in L), dbg=(B := [l for l in L if "MIP_DEBUG_SOL" in l and "reduced objective" not in l and "INTVUB_CHECK" not in l])[:20], ndbg=len(B), checked=max((c[0] for c in chk), default=0), outside=max((c[2] for c in chk), default=0), viol=len(v), pruned_rows=len(pr), after_lost=late, ex=v[:3], status=q.get("status"), obj=q.get("objective"))
             with open(OUT, "a") as o: o.write(json.dumps(row, ensure_ascii=False) + "\n")
-            print(p, a, st, (red or "")[-16:], row["checked"], row["outside"], "viol", len(v), "turns", row["turns"], "warn", row["warn"], "dbg", len(row["dbg"]), q.get("status"), q.get("objective"), flush=True)
+            print(p, a, st, (red or "")[-16:], row["checked"], row["outside"], "viol", len(v), "turns", row["turns"], "warn", row["warn"], "dbg", row["ndbg"], q.get("status"), q.get("objective"), flush=True)
 with ThreadPoolExecutor(int(sys.argv[2])) as ex: list(ex.map(one, P))

@@ -104,6 +104,7 @@ pub fn extract_bounds(n: usize, g: &FaerCsr, h: &[f64]) -> (Vec<f64>, Vec<f64>, 
     let mut rows: Vec<Vec<(usize, f64)>> = Vec::new();
     let mut rhs: Vec<f64> = Vec::new();
 
+    let ints = crate::presolve::int_mask();
     let gr = g.as_ref();
     for i in 0..gr.nrows() {
         // 境界行は CSR スライスから直接読む (所有コピーが要るのは多変数行だけ)。
@@ -111,7 +112,7 @@ pub fn extract_bounds(n: usize, g: &FaerCsr, h: &[f64]) -> (Vec<f64>, Vec<f64>, 
         if cols.len() == 1 {
             let (j, v) = (cols[0], gr.values_of_row(i)[0]);
             // v * x_j <= h_i を x_j の境界値に直したもの
-            let bound = h[i] / v;
+            let bound = int_inward(ints.as_deref(), j, h[i] / v, v > 0.0, h[i], v, 0.0, || 0.0);
             if v > 0.0 {
                 if bound < ub[j] {
                     ub[j] = bound;
@@ -131,12 +132,13 @@ pub fn extract_bounds(n: usize, g: &FaerCsr, h: &[f64]) -> (Vec<f64>, Vec<f64>, 
 pub fn extract_bounds_only(n: usize, g: &FaerCsr, h: &[f64]) -> (Vec<f64>, Vec<f64>) {
     let mut lb = vec![f64::NEG_INFINITY; n];
     let mut ub = vec![f64::INFINITY; n];
+    let ints = crate::presolve::int_mask();
     let gr = g.as_ref();
     for i in 0..gr.nrows() {
         let cols = gr.col_indices_of_row_raw(i);
         if cols.len() == 1 {
             let (j, v) = (cols[0], gr.values_of_row(i)[0]);
-            let bound = h[i] / v;
+            let bound = int_inward(ints.as_deref(), j, h[i] / v, v > 0.0, h[i], v, 0.0, || 0.0);
             if v > 0.0 {
                 if bound < ub[j] {
                     ub[j] = bound;
@@ -298,6 +300,30 @@ fn relax_rounding_now(c: f64, upper: bool, b: f64, ak: f64, scale: impl FnOnce()
     if upper { c + err } else { c - err }
 }
 
+/// 行から出した整数列の境界の候補 `c` (上限なら `upper`) を、内側の整数に丸めるべきなら丸める。整数列の境界は後で許容 1e-6 を足して丸める
+/// ([`crate::presolve::round_int_bounds`]) ので、`z <= 0.99999936` は `z <= 1` に戻る。ところが行の方は `z <= 0.99999936` でいつも満たされるとみて
+/// 落とすので、係数 1e7 の行では 6.42 の破れを止めるものがなくなり、木が元の問題で実行不能な点を拾っては捨て続けていた
+/// (mip_fuzz_bigm の種 11990・12761、analysis/bigmround_20261225)。外側の整数にすると行を解の受け取りの許容 (`max(1e-6, 1e-9 × 行の大きさ)`) より
+/// 大きく破るときだけ内側の整数にする (絶対の 1e-6 だけだと、右辺 5e10 が桁落ちした行の丸め 9e-6 で正しい点を切った。lp_fuzz_wide の種 802・2430)。破れが許容の内なら今までどおり外側に丸まる。`ENOMOTO_T_PRESOLVE_INT_INWARD=0` で使わない
+#[inline]
+fn int_inward(mask: Option<&Vec<bool>>, k: usize, c: f64, upper: bool, b: f64, ak: f64, row_err: f64, scale: impl FnOnce() -> f64) -> f64 {
+    if !mask.is_some_and(|m| m.get(k).copied().unwrap_or(false)) || !c.is_finite() {
+        return c;
+    }
+    let out = if upper { c.ceil() } else { c.floor() };
+    let d = (out - c).abs();
+    // 外側の整数まで 1e-6 を越えるなら、後の丸めが内側にする
+    if d == 0.0 || d > 1e-6 || d * ak.abs() <= 1e-6 || tunable!("ENOMOTO_T_PRESOLVE_INT_INWARD", 1usize, usize) == 0 {
+        return c;
+    }
+    let sc = scale();
+    let sc = if sc.is_finite() { sc } else { 0.0 };
+    if d * ak.abs() <= row_err + (1e-9 * (b.abs() + sc + (ak * c).abs())).max(1e-6) {
+        return c;
+    }
+    if upper { out - 1.0 } else { out + 1.0 }
+}
+
 /// [`abs_activity`] の、読む境界が無限の項と締める列 `skip` の項を飛ばす版 ([`relax_rounding`] の尺度)。
 /// `skip` の項は候補の計算に入らない (`finite_sum - a_k bound_k` の桁落ちは [`refine_candidate`] が k を除いた和を直接求めて避ける) ので、
 /// 尺度に入れると誤差を過大に見積もる (`dominant_term_bound_avoids_cancellation`: a_k bound_k = -1e12 で下限が 0.9 緩みすぎた)
@@ -445,6 +471,7 @@ pub fn propagate_split(n: usize, mut lb: Vec<f64>, mut ub: Vec<f64>, mut rows: V
     // 整数列は境界が整数に丸められるので削り続けは起きず、閾値をかけると小さな締めを失って遅くなる (noswot が 2 倍遅い)
     let reltol_cont = tunable!("ENOMOTO_T_PROP_RELTOL_CONT", PROP_RELTOL_CONT, f64);
     let imask = if reltol_cont > 0.0 { crate::presolve::int_mask() } else { None };
+    let ints = crate::presolve::int_mask();
     let rt_of = |k: usize| if reltol > 0.0 { reltol } else if reltol_cont > 0.0 && !imask.as_ref().is_some_and(|m| m.get(k).copied().unwrap_or(false)) { reltol_cont } else { 0.0 };
     // 桁落ち回避の閾値 (`ENOMOTO_T_PROP_CANCEL_GUARD`、0 で無効)
     let cancel_guard = tunable!("ENOMOTO_T_PROP_CANCEL_GUARD", PROP_CANCEL_GUARD, f64);
@@ -607,6 +634,7 @@ pub fn propagate_split(n: usize, mut lb: Vec<f64>, mut ub: Vec<f64>, mut rows: V
                     if tightens_ub(ub[k], candidate) {
                         let candidate = refine_candidate(candidate, b, aik, bound_abs, coeff, || activity_excluding(row.iter().copied(), k, &lb, &ub, false));
                         let candidate = relax_rounding(candidate, true, b, aik, row_err, || finite_abs_activity(row.iter().copied(), k, &lb, &ub, false));
+                        let candidate = int_inward(ints.as_deref(), k, candidate, true, b, aik, row_err, || finite_abs_activity(row.iter().copied(), k, &lb, &ub, false));
                         if tightens_ub(ub[k], candidate) {
                             significant |= significant_change(ub[k], candidate, limit.sig_reltol);
                             ub[k] = candidate;
@@ -620,6 +648,7 @@ pub fn propagate_split(n: usize, mut lb: Vec<f64>, mut ub: Vec<f64>, mut rows: V
                     if tightens_lb(lb[k], candidate) {
                         let candidate = refine_candidate(candidate, b, aik, bound_abs, coeff, || activity_excluding(row.iter().copied(), k, &lb, &ub, false));
                         let candidate = relax_rounding(candidate, false, b, aik, row_err, || finite_abs_activity(row.iter().copied(), k, &lb, &ub, false));
+                        let candidate = int_inward(ints.as_deref(), k, candidate, false, b, aik, row_err, || finite_abs_activity(row.iter().copied(), k, &lb, &ub, false));
                         if tightens_lb(lb[k], candidate) {
                             significant |= significant_change(lb[k], candidate, limit.sig_reltol);
                             lb[k] = candidate;
@@ -774,6 +803,24 @@ mod tests {
     use crate::sparse::csr_from_rows;
 
     /// 最小活動度が右辺に一致する強制行で、全変数が下限に固定され行が削除されることを確認。
+    /// 外側の整数にすると大 M の行を大きく破るときだけ、整数列の境界を内側の整数にする
+    #[test]
+    fn int_inward_only_when_the_row_would_break() {
+        let m = vec![true, false];
+        let f = |k, c, up, b, a| int_inward(Some(&m), k, c, up, b, a, 0.0, || 1e7);
+        assert_eq!(f(0, 0.999999358, true, 9999993.58, 1e7), 0.0);
+        assert_eq!(f(0, 1e-6, false, 1.0, -1e6), 1.0);
+        // 係数が小さく、破れが許容の内
+        assert_eq!(f(0, 0.9999995, true, 0.9999995, 1.0), 0.9999995);
+        // 行の大きさの 1e-9 倍の内 (桁落ちした行の丸め)
+        assert_eq!(f(0, 1.0 - 2e-9, true, 4410.0, 4410.0), 1.0 - 2e-9);
+        // 丸め誤差の内
+        assert_eq!(f(0, 1.0 - 1e-15, true, 1e7, 1e7), 1.0 - 1e-15);
+        // 連続列・ふつうの端数はそのまま
+        assert_eq!(f(1, 0.999999358, true, 9999993.58, 1e7), 0.999999358);
+        assert_eq!(f(0, 0.5, true, 5e6, 1e7), 0.5);
+    }
+
     #[test]
     fn forcing_row_fixes_every_variable_to_its_minimum_bound() {
         // x0 in [1,3], x1 in [2,4], 行 x0 + x1 <= 3。最小活動度 1+2=3 が右辺と一致。
@@ -885,6 +932,7 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
     let limit: PassLimit = passes.into();
     let ar = a.as_ref();
     // 相対改善閾値 (`ENOMOTO_T_EQPROP_RELTOL`、0 で無効)。
+    let ints = crate::presolve::int_mask();
     let reltol = tunable!("ENOMOTO_T_EQPROP_RELTOL", EQPROP_RELTOL, f64);
     // 桁落ち回避の閾値 (`ENOMOTO_T_PROP_CANCEL_GUARD`、0 で無効)
     let cancel_guard = tunable!("ENOMOTO_T_PROP_CANCEL_GUARD", PROP_CANCEL_GUARD, f64);
@@ -1060,6 +1108,7 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
                         if tightens_ub(ub[k], candidate) {
                             let candidate = refine_candidate(candidate, bi, aik, bound_abs, coeff, || activity_excluding(csr_row_iter(a, i), k, lb, ub, false));
                             let candidate = relax_rounding(candidate, true, bi, aik, row_err, || finite_abs_activity(csr_row_iter(a, i), k, lb, ub, false));
+                            let candidate = int_inward(ints.as_deref(), k, candidate, true, bi, aik, row_err, || finite_abs_activity(csr_row_iter(a, i), k, lb, ub, false));
                             if tightens_ub(ub[k], candidate) {
                                 significant |= significant_change(ub[k], candidate, limit.sig_reltol);
                                 ub[k] = candidate;
@@ -1072,6 +1121,7 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
                     } else if tightens_lb(lb[k], candidate) {
                         let candidate = refine_candidate(candidate, bi, aik, bound_abs, coeff, || activity_excluding(csr_row_iter(a, i), k, lb, ub, false));
                         let candidate = relax_rounding(candidate, false, bi, aik, row_err, || finite_abs_activity(csr_row_iter(a, i), k, lb, ub, false));
+                        let candidate = int_inward(ints.as_deref(), k, candidate, false, bi, aik, row_err, || finite_abs_activity(csr_row_iter(a, i), k, lb, ub, false));
                         if tightens_lb(lb[k], candidate) {
                             significant |= significant_change(lb[k], candidate, limit.sig_reltol);
                             lb[k] = candidate;
@@ -1097,6 +1147,7 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
                         if tightens_lb(lb[k], candidate) {
                             let candidate = refine_candidate(candidate, bi, aik, bound_abs, coeff, || activity_excluding(csr_row_iter(a, i), k, lb, ub, true));
                             let candidate = relax_rounding(candidate, false, bi, aik, row_err, || finite_abs_activity(csr_row_iter(a, i), k, lb, ub, true));
+                            let candidate = int_inward(ints.as_deref(), k, candidate, false, bi, aik, row_err, || finite_abs_activity(csr_row_iter(a, i), k, lb, ub, true));
                             if tightens_lb(lb[k], candidate) {
                                 significant |= significant_change(lb[k], candidate, limit.sig_reltol);
                                 lb[k] = candidate;
@@ -1109,6 +1160,7 @@ pub fn propagate_equalities(a: &FaerCsr, b: &[f64], lb: &mut [f64], ub: &mut [f6
                     } else if tightens_ub(ub[k], candidate) {
                         let candidate = refine_candidate(candidate, bi, aik, bound_abs, coeff, || activity_excluding(csr_row_iter(a, i), k, lb, ub, true));
                         let candidate = relax_rounding(candidate, true, bi, aik, row_err, || finite_abs_activity(csr_row_iter(a, i), k, lb, ub, true));
+                        let candidate = int_inward(ints.as_deref(), k, candidate, true, bi, aik, row_err, || finite_abs_activity(csr_row_iter(a, i), k, lb, ub, true));
                         if tightens_ub(ub[k], candidate) {
                             significant |= significant_change(ub[k], candidate, limit.sig_reltol);
                             ub[k] = candidate;

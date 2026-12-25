@@ -110,6 +110,26 @@ def ours(lp, tl=None):
     return s.status, s.objective, [x.value for x in xs] if s.status == "optimal" else None
 
 
+# 調べ終わった種 (2026-12-25 に直した。analysis/widecoef_20261224 の 25 節、有理数だけの smallcoef_exact.py)。BAD・UNSOLVED の行に書き添えるだけで、数えは変えない。
+# 「厳密」は行を少しも緩めないとき。本当の誤りと確かめた種は、この中にはない
+KNOWN = {
+    633: "当方の 501 が厳密な最適 (整数の組を総当たり)。497 は 2.3e11 級の行を丸め 1 つ分 (8.6e-6) 破る",
+    744: "当方が厳密に正しい (7.0001。HiGHS の点は許容の分だけ低い)",
+    1045: "当方の 16 が厳密な最適 (総当たり)。12 は行を丸め 1 つ分緩めたとき",
+    887: "当方の 499881.62 が厳密な最適 (総当たり)。右辺 1.5e14 の等式行の丸め 1 つで 75 動く",
+    1230: "当方の 0.000499978 が、比べた組の中で厳密に最良 (総当たりは未完)",
+    118: "厳密には実行不能 (総当たり)。許容で最適が変わる (7・0・-6)",
+    224: "厳密には実行不能 (総当たり)。丸め 1 つ分緩めると当方の値。返した点が判定の許容に掛かる",
+    857: "厳密には実行不能 (総当たり)。許容で最適が変わる (520.8・25)",
+    1672: "厳密には実行不能 (総当たり)。丸め 1 つ分緩めると当方の値",
+    787: "厳密には知っている組で -20.51081。1T は結論なし (値 -20.51037)、4T は -20.51091 を最適と返す",
+}
+
+
+def note(s):
+    return ["| 調べ済み: " + KNOWN[s]] if s in KNOWN else []
+
+
 def strict(N, s0, tl):
     """作った点 x0 と「行を満たす HiGHS の解」で判定する (比べ先の「実行不能」は使わない。どの問題も x0 で実行可能)。時間切れ・結論なしも失敗。
     BAD: 「実行不能」・行を満たさない解・知られた点より悪い「最適」。UNSOLVED: 最適と言えずに終わった (時間切れ・結論なしなど)"""
@@ -122,9 +142,9 @@ def strict(N, s0, tl):
         best = min([obj(x) for x in (x0, hx) if x and feasible(lp, x, 1e-9)] or [obj(x0)])
         st, v, x = ours(lp, tl)
         if st == "infeasible" or (st == "optimal" and (not feasible(lp, x) or v > best + 1e-6 * (1 + abs(best)))):
-            bad += 1; print("BAD", s, st, v, "best", best, "" if x is None else feasible(lp, x), flush=True)
+            bad += 1; print("BAD", s, st, v, "best", best, "" if x is None else feasible(lp, x), *note(s), flush=True)
         elif st != "optimal":
-            uns += 1; print("UNSOLVED", s, st, v, "best", best, flush=True)
+            uns += 1; print("UNSOLVED", s, st, v, "best", best, *note(s), flush=True)
     print(f"bad {bad} unsolved {uns} of {N} time {time.time() - t0:.1f}")
 
 

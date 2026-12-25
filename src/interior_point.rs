@@ -34,7 +34,7 @@ use crate::presolve::{self, scaling};
 use crate::types::{ConstraintRow, Objective, Sense, Status, VariableData};
 use crate::params::interior_point::{
     CERT_SCALE_MIN, CERT_TOL, DELTA0, DELTA_MIN, EPS_ABS, EPS_REL, GAP_DIV_GUARD, INIT_DIV_GUARD, INIT_POSITIVE_FLOOR,
-    INIT_SHIFT_MULTIPLIER, MAX_ITERS, NO_INEQ_DUAL_RES_TOL, PRESOLVE_ROUNDS, PROPAGATION_PASSES, REG_FLOOR_SLACK,
+    INIT_SHIFT_MULTIPLIER, MAX_ITERS, PRESOLVE_ROUNDS, PROPAGATION_PASSES, REG_FLOOR_SLACK,
     RES_DECREASE_RATIO, RHO0, RHO_MIN, ROWSINGLETON_COLSINGLETON_INNER_ROUNDS, RUIZ_ITERS, SLOW_DECREASE_DIVISOR,
     STALL_ITERS, STALL_PROGRESS_RATIO, TAU,
 };
@@ -50,10 +50,9 @@ pub struct IpmResult {
 // 以下の要素ごと演算・リダクションの補助関数は、添字ごとに独立 (または結合的な
 // リダクション) でヒープ確保もしないので、rayon で並列化している。
 
-/// 内積 `a · b`。
-fn dot(a: &[f64], b: &[f64]) -> f64 {
-    a.par_iter().zip(b.par_iter()).map(|(x, y)| x * y).sum()
-}
+/// 内積 `a · b`。rayon の `sum()` は足す順が走りごとに変わり、停滞する問題で結論まで変わったので、足す順の決まった
+/// [`boxed::dot`] を使う。
+use self::boxed::dot;
 
 /// 無限大ノルム `max |v_i|` (空なら 0)。
 fn norm_inf(v: &[f64]) -> f64 {
@@ -75,11 +74,11 @@ fn write_add_scaled(out: &mut [f64], a: &[f64], alpha: f64, d: &[f64]) {
     out.par_iter_mut().zip(a.par_iter()).zip(d.par_iter()).for_each(|((o, &ai), &di)| *o = ai + alpha * di);
 }
 
-/// 主問題の実行不能性の Farkas 証明を判定する: `A^T y + G^T z ≈ 0` かつ
-/// `b·y + h·z > 0` を満たす `(y, z)` があれば `{Ax=b, Gx<=h}` は空。
-/// `(y, z)` は無限大ノルムで正規化してから判定する。正則化が下限に達したとき
-/// (まれ) だけ呼ばれるので、メモリ確保してよい。
-fn primal_infeasibility_certificate(a: &FaerCsr, g: &FaerCsr, n: usize, b: &[f64], h: &[f64], y: &[f64], z: &[f64]) -> bool {
+/// 主問題の実行不能性の Farkas 証明の見込みを判定する: `z >= 0`、`A^T y + G^T z ≈ 0`、`b·y + h·z < 0` を満たす
+/// `(y, z)` があれば `{Ax=b, Gx<=h}` は空 (実行可能な `x` では `0 ≈ (A^T y + G^T z)·x <= b·y + h·z`)。`z` は反復の間つねに正。
+/// `(y, z)` は無限大ノルムで正規化してから判定する。近似の判定なので答えには使わず、反復を早めに切り上げて単体法に
+/// 渡す印にする。正則化が下限に達したとき (まれ) だけ呼ばれるので、メモリ確保してよい。
+fn primal_infeasibility_suspected(a: &FaerCsr, g: &FaerCsr, n: usize, b: &[f64], h: &[f64], y: &[f64], z: &[f64]) -> bool {
     let scale = norm_inf(y).max(norm_inf(z));
     if scale < CERT_SCALE_MIN {
         return false;
@@ -89,12 +88,14 @@ fn primal_infeasibility_certificate(a: &FaerCsr, g: &FaerCsr, n: usize, b: &[f64
     // 定常性残差 A^T ŷ + G^T ẑ
     let mut stat = csr_mat_t_vec(a, n, &yhat);
     axpy(&mut stat, 1.0, &csr_mat_t_vec(g, n, &zhat));
-    norm_inf(&stat) < CERT_TOL && dot(b, &yhat) + dot(h, &zhat) > CERT_TOL
+    norm_inf(&stat) < CERT_TOL && dot(b, &yhat) + dot(h, &zhat) < -CERT_TOL
 }
 
-/// 双対の実行不能性 (主問題の非有界性) の Farkas 証明を判定する:
+/// 双対の実行不能性 (主問題の非有界性) の Farkas 証明の見込みを判定する:
 /// `Ax ≈ 0`, `Gx <= 0`, `c·x < 0` を満たす `x` は目的関数を減らし続ける非有界な方向。
-fn dual_infeasibility_certificate(a: &FaerCsr, g: &FaerCsr, c: &[f64], x: &[f64]) -> bool {
+/// 近似の判定で、実行可能な点があることも調べていないので、これだけで「非有界」とは答えない (反復を早めに切り上げて
+/// 単体法に渡す印に使う)。
+fn dual_infeasibility_suspected(a: &FaerCsr, g: &FaerCsr, c: &[f64], x: &[f64]) -> bool {
     let scale = norm_inf(x);
     if scale < CERT_SCALE_MIN {
         return false;
@@ -267,6 +268,11 @@ impl Workspace {
     }
 }
 
+/// `Σ |a_i b_i|` (足す順は決まっている)
+fn abs_dot(a: &[f64], b: &[f64]) -> f64 {
+    a.iter().zip(b).map(|(x, y)| (x * y).abs()).sum()
+}
+
 /// 前処理で消去された変数 (`doubleton`/`colsingleton`/平行列など) の値を、後処理ログを
 /// **逆順**にたどって復元し、最後にスケーリングを戻して元の変数空間の解を返す。
 /// `x` はスケーリング後の空間の値 (各 `Substitution` もその空間で記録されている)。
@@ -283,23 +289,23 @@ fn unscale_with_substitutions(x: &[f64], sc: &scaling::Scaling, postsolve_log: &
 
 /// 標準形 `qp` を IP-PMM で解く。前処理 → 初期点の計算 → Newton 反復
 /// (停止判定・Farkas 証明・停滞判定を含む) → 解の復元、の順に行う。
+///
+/// 答えるのは収束した `Optimal` だけ。実行不能・非有界の見込み、前処理の「実行不能」「非有界」、停滞、反復の上限、制限時間は
+/// どれも `NotSolved` を返し、[`crate::solver::solve_lp`] が、元の問題で答えを確かめる単体法 (`simplex::lpcheck`) に渡す。
+/// (前は残差の大小で「実行不能」「非有界」を推測し、実行可能な問題を実行不能と答えていた。前処理の結論も、係数の幅の広い
+/// 問題では丸めで誤ることがある。)
 pub fn solve(qp: &QpStd) -> IpmResult {
     let n = qp.n;
 
     if n == 0 {
-        return IpmResult { status: Status::Optimal, x: Some(vec![]) };
+        return IpmResult { status: Status::NotSolved, x: None }; // 列のない行 (`0 <= -1` など) は単体法の側で調べる
     }
 
     // 共通の前処理を一度だけ実行する。以降はスケーリング・縮小後の問題を扱い、
     // 各 return で `unscale_with_substitutions` により元の変数空間に戻す。
     let pre = presolve::run_extended(n, &qp.a, &qp.b, &qp.g, &qp.h, &qp.c, RUIZ_ITERS, PROPAGATION_PASSES, PRESOLVE_ROUNDS, ROWSINGLETON_COLSINGLETON_INNER_ROUNDS, true);
-    if pre.infeasible {
-        return IpmResult { status: Status::Infeasible, x: None };
-    }
-    if pre.unbounded {
-        // 前処理 (`presolve::freevar`) が、どの行にも現れず費用が非零の自由変数を見つけた:
-        // どのエンジンで解いても非有界。
-        return IpmResult { status: Status::Unbounded, x: None };
+    if pre.infeasible || pre.unbounded {
+        return IpmResult { status: Status::NotSolved, x: None };
     }
     let (g, h) = pre.g_h();
     let sc = pre.scaling;
@@ -343,15 +349,8 @@ pub fn solve(qp: &QpStd) -> IpmResult {
     };
 
     if m == 0 {
-        // 不等式・境界が 1 つもない: xi が既に ρ 正則化付きの定常条件を満たすので、
-        // 双対残差の大きさだけで分類する。
-        let aty = csr_mat_t_vec(a, n, &y0_init);
-        let mut dual_res = c.clone();
-        axpy(&mut dual_res, 1.0, &aty);
-        if norm_inf(&dual_res) > NO_INEQ_DUAL_RES_TOL {
-            return IpmResult { status: Status::Unbounded, x: None };
-        }
-        return IpmResult { status: Status::Optimal, x: Some(unscale_with_substitutions(&xi, &sc, &postsolve_log)) };
+        // 不等式・境界が 1 つもない: 内点法の反復がなく、上の解は正則化つきで `Ax = b` を満たさないので、答えに使わない。
+        return IpmResult { status: Status::NotSolved, x: None };
     }
 
     // スラック s と双対 z が厳密に正になるよう、暫定値をシフトして初期点を作る
@@ -418,17 +417,22 @@ pub fn solve(qp: &QpStd) -> IpmResult {
         let bnd_g = EPS_ABS + EPS_REL * cx.abs().max(by.abs()).max(hz.abs());
 
         if primal_res_inf <= bnd_p && dual_res_inf <= bnd_d && gap <= bnd_g {
-            return IpmResult { status: Status::Optimal, x: Some(unscale_with_substitutions(&x, &sc, &postsolve_log)) };
+            // 目的値の誤差の見積りを、元の問題の目的値に対する相対でも見る。前処理の代入は目的関数に大きな定数を移し、縮小後の
+            // `c·x` が元の目的値より何桁も大きいことがある (scripts/lp_fuzz_wide.py の種 228: 1.5e10 と 1.8e5) ので、縮小後の
+            // 大きさに対する相対だけでは、元の目的値が 1e-4 ずれた点も通る。見積りは `c·x` のずれを作る 4 つの項を絶対値で足す。
+            // だめなら反復を続け、停滞したら結論なし (単体法に渡す)
+            let err = dot(&s, &z) + abs_dot(&y, &ws.primal_res[..p]) + abs_dot(&z, &ws.primal_res[p..]) + abs_dot(&x, &ws.dual_res);
+            let x_orig = unscale_with_substitutions(&x, &sc, &postsolve_log);
+            if err <= EPS_ABS + EPS_REL * dot(&qp.c, &x_orig).abs() {
+                return IpmResult { status: Status::Optimal, x: Some(x_orig) };
+            }
         }
 
         // ρ と δ が両方とも下限に達しているか
         let at_floor = rho <= RHO_MIN * REG_FLOOR_SLACK && delta <= DELTA_MIN * REG_FLOOR_SLACK;
         if at_floor {
-            if primal_infeasibility_certificate(a, g, n, b, h, &y, &z) {
-                return IpmResult { status: Status::Infeasible, x: None };
-            }
-            if dual_infeasibility_certificate(a, g, c, &x) {
-                return IpmResult { status: Status::Unbounded, x: None };
+            if primal_infeasibility_suspected(a, g, n, b, h, &y, &z) || dual_infeasibility_suspected(a, g, c, &x) {
+                return IpmResult { status: Status::NotSolved, x: None };
             }
         }
 
@@ -440,12 +444,8 @@ pub fn solve(qp: &QpStd) -> IpmResult {
         prev_primal_res = primal_res_inf;
         prev_dual_res = dual_res_inf;
         if stall >= STALL_ITERS {
-            // 正則化は下限、残差は改善せず、Farkas 証明も成立しなかった:
-            // 相対的に小さいほうの残差から最善の推定で分類する。
-            if dual_res_inf <= primal_res_inf {
-                return IpmResult { status: Status::Infeasible, x: None };
-            }
-            return IpmResult { status: Status::Unbounded, x: None };
+            // 正則化は下限、残差は改善しない: 結論なし。
+            return IpmResult { status: Status::NotSolved, x: None };
         }
 
         // ---- IP-PMM の Newton 反復 1 回 (Mehrotra の予測子・修正子) ----
@@ -575,32 +575,8 @@ pub fn solve(qp: &QpStd) -> IpmResult {
         std::mem::swap(&mut z, &mut ws.z_new);
     }
 
-    // 反復上限に達した (収束していれば上で return 済みなので Optimal は返さない)。
-    // 正則化が下限に達したかどうかに関係なく Farkas 証明をもう一度試し、だめなら
-    // 停滞時と同じ「残差の大小」で推定する。
-    if primal_infeasibility_certificate(a, g, n, b, h, &y, &z) {
-        return IpmResult { status: Status::Infeasible, x: None };
-    }
-    if dual_infeasibility_certificate(a, g, c, &x) {
-        return IpmResult { status: Status::Unbounded, x: None };
-    }
-    let ax = csr_mat_vec(a, &x);
-    let gx = csr_mat_vec(g, &x);
-    let mut primal_res_vec = ax.iter().zip(b).map(|(x, y)| x - y).collect::<Vec<_>>();
-    let mut ineq_res: Vec<f64> = (0..m).map(|i| gx[i] - h[i] + s[i]).collect();
-    primal_res_vec.append(&mut ineq_res);
-    let primal_res_inf = norm_inf(&primal_res_vec);
-    let aty = csr_mat_t_vec(a, n, &y);
-    let gtz = csr_mat_t_vec(g, n, &z);
-    let mut dual_res_vec = c.clone();
-    axpy(&mut dual_res_vec, 1.0, &aty);
-    axpy(&mut dual_res_vec, 1.0, &gtz);
-    let dual_res_inf = norm_inf(&dual_res_vec);
-    if dual_res_inf <= primal_res_inf {
-        IpmResult { status: Status::Infeasible, x: None }
-    } else {
-        IpmResult { status: Status::Unbounded, x: None }
-    }
+    // 反復の上限に着いた (収束していれば上で返している): 結論なし。
+    IpmResult { status: Status::NotSolved, x: None }
 }
 
 /// モデルの変数・目的関数・制約から標準形 (`qp::build`) を作って `solve` で解く。
@@ -614,4 +590,38 @@ pub fn solve_lp(variables: &[VariableData], objective: &Objective, constraints: 
     };
     let built = qp::build(variables, &obj_coeffs_for_min, constraints);
     solve(&built)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sparse::csr_from_rows;
+
+    /// `x0 + x1 <= u`、`x0 + x1 >= l`、`x >= 0` と乗数 `z` (境界の行は 0) で、実行不能の見込みの判定を直接呼ぶ。
+    fn suspected(u: f64, l: f64, z: [f64; 2]) -> bool {
+        let a = csr_from_rows(&[], 2);
+        let g = csr_from_rows(&[vec![(0, 1.0), (1, 1.0)], vec![(0, -1.0), (1, -1.0)], vec![(0, -1.0)], vec![(1, -1.0)]], 2);
+        primal_infeasibility_suspected(&a, &g, 2, &[], &[u, -l, 0.0, 0.0], &[], &[z[0], z[1], 0.0, 0.0])
+    }
+
+    /// 証明の向き (`b·y + h·z < 0`)。前は符号が逆で、実行可能な問題で大きい乗数が出ると成り立っていた
+    #[test]
+    fn farkas_sign() {
+        assert!(suspected(1.0, 2.0, [1e6, 1e6]));
+        assert!(!suspected(2.0, 1.0, [1e6, 1e6]));
+        assert!(!suspected(1.0, 1.0, [1e6, 1e6]));
+        assert!(!suspected(1.0, 2.0, [1e6, 2e6]));
+    }
+
+    /// 実行不能・非有界の問題と、不等式のない問題では、結論を出さない (推測しない)
+    #[test]
+    fn only_optimal_is_concluded() {
+        let q = |a: &[Vec<(usize, f64)>], b: &[f64], g: &[Vec<(usize, f64)>], h: &[f64]| {
+            solve(&QpStd { n: 2, c: vec![1.0, 1.0], a: csr_from_rows(a, 2), b: b.to_vec(), g: csr_from_rows(g, 2), h: h.to_vec() }).status
+        };
+        let row = |v: f64| vec![(0, v), (1, v)];
+        assert!(q(&[], &[], &[row(1.0), row(-1.0)], &[1.0, -2.0]) == Status::NotSolved);
+        assert!(q(&[], &[], &[row(1.0)], &[1.0]) == Status::NotSolved);
+        assert!(q(&[vec![(0, 1.0), (1, 2.0)]], &[3.0], &[], &[]) == Status::NotSolved);
+    }
 }
