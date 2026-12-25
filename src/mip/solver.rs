@@ -2282,7 +2282,7 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) root_cut_lb: f64,
     /// ギャップの指定があるときの、根の LP の値のうち問題全体の下界と言えるもの ([`Solver::note_root_proven`])
     root_proven: f64,
-    /// 試作 `ENOMOTO_MIP_CUTINF` ([`Self::cut_lp_proves_infeasible`]): 暫定解も打ち切り値もない間に、根のカットの LP の実行不能を確かめて根を閉じた
+    /// `ENOMOTO_MIP_CUTINF` ([`Self::cut_lp_proves_infeasible`]): 暫定解も打ち切り値もない間に、根のカットの LP の実行不能を確かめて根を閉じた
     pub(super) root_cut_infeas: bool,
     /// 終わるときの下界 ([`Self::finish`] が決めたもの)。あれば最後の経過の行はこれを使う。
     final_lb: Option<f64>,
@@ -5868,10 +5868,10 @@ pub(super) fn leaf_farkas_marginal<L: MipLp>(lp: &L, p: &MipProblem) -> bool {
     m
 }
 
-/// 試作 `ENOMOTO_MIP_INFCHK_NOHEUR` (既定では使わない、analysis/infeas_20261224): 「実行不能」を確かめるための前処理なしの解き直し
+/// `ENOMOTO_MIP_INFCHK_NOHEUR` (既定で入、`=0`・`off` で前の形。analysis/infeas_20261224): 「実行不能」を確かめるための前処理なしの解き直し
 /// ([`super::domain::Careful`]) では、解のない間の根の解探し (FJ・根の発見法) を省くか
 pub(super) fn infchk_noheur_on() -> bool {
-    env_str!("ENOMOTO_MIP_INFCHK_NOHEUR").is_some_and(|v| v != "0" && v != "off")
+    env_def!("ENOMOTO_MIP_INFCHK_NOHEUR", "1").is_some()
 }
 
 thread_local! {
@@ -5901,9 +5901,9 @@ pub(super) fn with_rise_resolve<R>(f: impl FnOnce() -> R) -> R {
     r
 }
 
-/// 試作 `ENOMOTO_MIP_CUTINF` (既定では使わない、analysis/infeas_20261224): 根のカットの LP が実行不能になったとき、確かめて根を閉じるか
+/// `ENOMOTO_MIP_CUTINF` (既定で入、`=0`・`off` で前の形。analysis/infeas_20261224): 根のカットの LP が実行不能になったとき、確かめて根を閉じるか
 pub(super) fn cutinf_on() -> bool {
-    env_str!("ENOMOTO_MIP_CUTINF").is_some_and(|v| v != "0" && v != "off")
+    env_def!("ENOMOTO_MIP_CUTINF", "1").is_some()
 }
 
 /// 行の重み `y` が実行不能の証明になるかを、丸めを外向きに取って確かめる。`y` と `-y` のそれぞれで、`Σ y_i r_i` の下界 (行の境界から) と
@@ -11519,14 +11519,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
         (!self.params.submip && self.snap.is_none() && self.incumbent.is_none()).then(|| super::heurbal::left(super::heurbal::Kind::Heur)).flatten()
     }
 
-    /// 試作 `ENOMOTO_MIP_INFCHK_NOHEUR` ([`infchk_noheur_on`]): 確かめの解き直しの外側の求解で、まだ解がないか。1 回目の解きの同じ発見法が解を
+    /// `ENOMOTO_MIP_INFCHK_NOHEUR` ([`infchk_noheur_on`]): 確かめの解き直しの外側の求解で、まだ解がないか。1 回目の解きの同じ発見法が解を
     /// 見つけなかった後なので、証明を先に進める。1 回目の「実行不能」が誤りなら、解は根のカットの LP・木 (木の中の発見法を含む) が見つけ、
     /// 見つかった後は今までどおり全部の発見法を使う。結論が出なければ、省かずにもう 1 度解く (呼び手)
     fn infchk_noheur(&self) -> bool {
         INFCHK_NOHEUR.with(|c| c.get()) && !self.params.submip && self.incumbent.is_none()
     }
 
-    /// 試作 `ENOMOTO_MIP_CUTINF` ([`cutinf_on`]): 直前の根のカットの LP の実行不能が、問題全体の実行不能の証明になるか。Farkas の射線 y の足し合わせ
+    /// `ENOMOTO_MIP_CUTINF` ([`cutinf_on`]): 直前の根のカットの LP の実行不能が、問題全体の実行不能の証明になるか。Farkas の射線 y の足し合わせ
     /// `yᵀr` (行の境界から見た範囲) と `zᵀx` (`z = yᵀA`、大域の境界から見た範囲) が離れていることを、丸めを外向きに取って確かめる。
     /// - 行は、元の行 (番号 < m) は LP の写しでなく問題のものを使い、残りは LP のカットの行 (大域的に成り立つもの)。局所的な行が LP にあれば使わない
     /// - 暫定解・打ち切り値が 1 つでもあれば偽: そのときのカット・境界は「打ち切り値より良い解」にだけ成り立つことがあり、実行不能の証明にならない
@@ -12814,6 +12814,30 @@ impl<'a, L: MipLp> Solver<'a, L> {
         dense
     }
 
+    /// 試作 `ENOMOTO_MIP_SUMSIDE` ([`super::sumside`]): 今の下界を折れ線に足す。子なら渡し (暫定解の値で抑える)、本体なら子の下界を `bisect_lb` に入れる
+    pub(super) fn sumside_note(&mut self, lb: f64) {
+        if self.params.submip || self.snap.is_some() || self.watch.is_some() {
+            return;
+        }
+        let lb = lb.max(self.root_lb).max(self.root_cut_lb).min(self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z));
+        if super::sumside::child_on() {
+            super::sumside::child_note(lb);
+            return;
+        }
+        // 成分の子・外側の形のサブ MIP は目的の空間が違う
+        if self.params.sub_outer || super::compsplit::in_child() {
+            return;
+        }
+        super::sumside::main_note(lb);
+        let mut v = super::sumside::proven();
+        if self.incumbent.is_some() && super::sumside::solved() >= self.prune_limit() {
+            v = v.max(super::sumside::solved());
+        }
+        if v > self.bisect_lb {
+            self.bisect_lb = v;
+        }
+    }
+
     /// 根の LP が打ち切り値に届いたら根で終える (既定で使う。`ENOMOTO_MIP_NO_ROOT_GAP_EXIT` で使わない): 根 (写しから解く求解でない) で、根の LP の値 (`cur_lb`、カット前の値で常に正しい下界) が暫定解の打ち切り値 ([`Self::prune_limit`]) に
     /// 届いたか。届いていれば根のカット・ヒューリスティクスを続けずに最適で終える。ns1116954 (目的関数が全部 0) では FJ が
     /// 14.5 秒に 0 を見つけても、カットのループ・根のヒューリスティクス (内点法の丸め 17 秒)・裏のカットを回して 52 秒で終わっていた
@@ -12826,7 +12850,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// physiciansched6-2 では再スタート前の暫定解 49324 が再スタート後の問題の前処理で捨てられ、再スタート後の根のカットで
     /// 下界が 49324 に届いても止まらず時間切れになっていた
     pub(super) fn root_gap_closed(&self) -> bool {
-        let lb = if env_str!("ENOMOTO_MIP_NO_ROOT_CUT_GAP_EXIT").is_some() { self.cur_lb } else { self.cur_lb.max(self.root_lb).max(self.root_cut_lb) };
+        let lb = if env_str!("ENOMOTO_MIP_NO_ROOT_CUT_GAP_EXIT").is_some() { self.cur_lb } else { self.cur_lb.max(self.root_lb).max(self.root_cut_lb).max(self.bisect_lb) };
         self.root_gap_closed_at(lb)
     }
 
@@ -13468,7 +13492,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             } else {
                                 self.deadline
                             };
-                            let r = super::polish_in_problem_warm_ext(&self.p, &mut x, z, b.as_ref(), deadline, inlp_cold);
+                            let r = {
+                                // 試作 `ENOMOTO_MIP_POLISH_KEEP`: 基底の行が今の LP の行と同じ数のときだけ、カットの行の中身を渡す
+                                let lp = &self.lp;
+                                let same = b.as_ref().is_some_and(|b| b.row.len() == lp.num_rows());
+                                let cut_row = |i: usize| lp.row(i);
+                                super::polish_in_problem_warm_ext(&self.p, &mut x, z, b.as_ref(), deadline, inlp_cold, same.then_some(&cut_row as &dyn Fn(usize) -> Vec<(usize, f64)>))
+                            };
                             // 診断 `ENOMOTO_MIP_POLISH_STATS` の `v`: 見積りと、解き直しで実際に上がった目的値を並べて出す
                             if env_str!("ENOMOTO_MIP_POLISH_STATS").is_some_and(|v| v.contains('v')) {
                                 let got = if let super::WarmPolish::Replaced(zn) = r { format!("{:.3e}", zn - z) } else { "-".into() };
@@ -19639,6 +19669,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             LpStatus::Optimal => {
                 self.cur_lb = self.lp.objective() + self.p.offset;
                 self.root_lb = self.cur_lb;
+                self.sumside_note(self.cur_lb);
                 self.note_root_proven(self.cur_lb);
                 // `ENOMOTO_MIP_RCROW` (既定 `re`): 根の LP (カットの前) の被約費用の行
                 self.rcrow_offer();
@@ -20700,8 +20731,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         if proof_only() && !self.params.submip {
                             // 証明だけのスレッド: 根のヒューリスティクスは走らせない
                         } else if self.infchk_noheur() {
-                            // 試作 `ENOMOTO_MIP_INFCHK_NOHEUR`: 実行不能の確かめの解き直しで、解がまだない間は走らせない
-                            if self.params.verbose {
+                            // `ENOMOTO_MIP_INFCHK_NOHEUR`: 実行不能の確かめの解き直しで、解がまだない間は走らせない
+                            if self.params.verbose && crate::diag_on() {
                                 eprintln!("MIP: root heuristic {}: skipped (INFCHK_NOHEUR)", $name);
                             }
                         } else if self.heurbal_left().is_some_and(|l| l <= 0.0) {
@@ -22847,6 +22878,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 試作 `ENOMOTO_MIP_LBBOARD`: 役が示した下界を受け取り、主は木の下界を書く
             if self.board.is_some() {
                 self.lbboard_poll();
+            }
+            // 試作 `ENOMOTO_MIP_SUMSIDE`: 木の下界を渡し、畳んだ問題の下界を受け取る。子が実行不能なら、元も (暫定解がなければ) 実行不能
+            if super::sumside::turn_on() || super::sumside::child_on() || super::sumside::proven().max(super::sumside::solved()) > self.bisect_lb {
+                self.sumside_note(self.global_lower_bound().min(plunge.as_ref().map_or(f64::INFINITY, |n| n.lower_bound)));
+                if self.incumbent.is_none() && self.bisect_lb == f64::INFINITY && !self.params.submip && self.snap.is_none() {
+                    return self.finish(MipStatus::Infeasible, f64::INFINITY);
+                }
             }
             // 試作 `ENOMOTO_MIP_OBJSHAVE=d`: 主が役に回すと決めたら、決まった番号の従が下界の専任の役に就く
             if plunge.is_none() && !first && self.shave_role_mine() {
