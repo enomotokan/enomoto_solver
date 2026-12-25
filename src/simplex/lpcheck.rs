@@ -381,6 +381,14 @@ mod tests {
         check_mips(&[("cutinf_mip_901", 120.0), ("frac_mip_56", 1177.755)]);
     }
 
+    /// 係数の範囲が 1e6 倍に届かない問題でも、前処理の縮約が言った「実行不能」は確かめる (`mip/mod.rs` の `unproved_infeasible`、fuzz_frac.py の種 1852・2102)
+    #[test]
+    fn presolve_infeasibility_is_checked_on_the_original_rows() {
+        for threads in [1, 4] {
+            check_mips_t(&[("frac_mip_1852", 261299.96), ("frac_mip_2102", 5.75)], threads);
+        }
+    }
+
     /// 最後の研磨で値が大きく悪くなった点を「最適」と返さない (直す前は 45853.4)。前処理なしで解き直す。行を少しも緩めない厳密な最適は 27648.303 で、
     /// ここの値は許容の内の破れの分だけ低い (analysis/widecoef_20261224 の 25 節)
     #[test]
