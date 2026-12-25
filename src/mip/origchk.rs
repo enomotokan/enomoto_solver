@@ -339,7 +339,7 @@ fn feasabs(op: &MipProblem, xo: &[f64]) {
     eprintln!("FEASABS: over viol {v:.3e} polished {v2:.3e} fixed {} obj {:.10e} -> {:.10e} {:.4}s", net2 <= tol, op.objective(xo), op.objective(&y), t.elapsed().as_secs_f64());
 }
 
-/// 試作 `ENOMOTO_T_MIP_FEASABS`: 受け取られなかった葉の点 `x` を元の問題へ写し、整数の組を決めて解き直す ([`super::refine_fixed`])。
+/// `ENOMOTO_T_MIP_FEASABS`: 受け取られなかった葉の点 `x` を元の問題へ写し、整数の組を決めて解き直す ([`super::refine_fixed`])。
 /// 返す 2 つ目は、実行可能なときの元の問題での目的値。写せなければ `None`
 pub(super) fn leaf_refine(id: u64, x: &[f64]) -> Option<(super::Refined, f64)> {
     let (op, xo) = to_orig(id, x)?;

@@ -274,20 +274,6 @@ pub(super) fn lcgbank_fix(c: char) -> bool {
     env_def!("ENOMOTO_MIP_LCGBANK_FIX", "ac").is_some_and(|v| v.contains(c))
 }
 
-/// 試作 `ENOMOTO_MIP_LCGBANK_DBL` (既定は切。HEAD5 の依頼・利用者の了承 2026-12-25、analysis/polishroot_20261224 の 18・20 節): [`lcgbank`] の `e` で、
-/// 1 回の観測から取り分が 1 近くへ跳ね、始めからの全経過にさかのぼった貯えを 1 回で使い切る形 (neos17 1T 種 2 で 8.66 秒の空振り 2 回) を直す。
-/// 決め打ちの値は足さない。値の文字:
-/// - `a`: 1 回の長さを、それまでに LCG が使った秒までにする (証拠を倍にするまで。成果が続けば倍々に伸びる)。
-/// - `b`: 取り分を、最後の回で足した分の成果 / その秒 (と木の始めからの速さ) で決める。最後の回が直接の成果も当たりも出していなければ、
-///   木がその回と同じ秒だけ回るまで次を待ち、その間に節が木で効いた分 ((b)) を見る。それも 0 なら取り分 0 (`R` の倍々の試し直しに任せる)。
-///   当たり (暫定解・大域の境界) は成果の重みに出ないので、当たった回の後は今までの取り分のまま (30n20b8 の長い回は全部この形)。
-///   どちらの腕にも成果がない間も今までの取り分 (事前) のまま。
-/// - `d`: `b` の (b) を、最後の回で作った節が効いた分だけにする (分母の秒とその節を作った秒をそろえる)。道筋で親から受け継いだ数は使わない
-pub(super) fn lcgbank_dbl(c: char) -> bool {
-    static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGBANK_DBL").filter(|v| !v.is_empty() && *v != "0" && *v != "off").map(|v| v.to_string())).as_deref().is_some_and(|v| c == '*' || v.contains(c))
-}
-
 /// 診断 `ENOMOTO_MIP_DIAG_LCGB` (既定は切。解き方は変えない、analysis/lcgbankb_20261222): [`lcgbank`] の LCG の 1 回ごとに
 /// `LCGB {...}` の 1 行 (根の後からの秒・配った秒・使った秒・当たり・取り分・使った秒の累計・回数・当たりの数) を標準エラーに出す
 pub(super) fn diag_lcgb() -> bool {
@@ -474,10 +460,6 @@ pub(super) struct LcgBank {
     pub(super) e_chg: bool,
     pub(super) e_rl: f64,
     pub(super) e_rt: f64,
-    /// [`lcgbank_dbl`]: 最後の回の (直接の成果, 秒, 当たり)、その回の後の節の使われた数の始まり [全部, 最後の回の節]、判断のログを出したか
-    pub(super) db: Option<(f64, f64, bool)>,
-    pub(super) db_cnt: [u64; 2],
-    pub(super) db_said: bool,
 }
 
 impl LcgBank {

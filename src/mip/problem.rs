@@ -572,7 +572,7 @@ impl MipProblem {
         self.offset + (0..self.n).map(|j| self.cost[j] * x[j]).sum::<f64>()
     }
 
-    /// 試作 `ENOMOTO_T_MIP_FEASABS` の解き直し ([`super::refine_fixed`]) に回す点か: 確かめに落ち、破れているのが右辺の大きい行 (許容の相対の項が
+    /// `ENOMOTO_T_MIP_FEASABS` の解き直し ([`super::refine_fixed`]) に回す点か: 確かめに落ち、破れているのが右辺の大きい行 (許容の相対の項が
     /// `tol` を越える行) だけ。ほかの落ちた候補は前と同じく捨てる (普通の問題の道筋を変えない)
     pub fn only_big_rows_violated(&self, x: &[f64], tol: f64) -> bool {
         if !feas_abs_on() || self.is_feasible(x, tol) {
@@ -773,11 +773,11 @@ fn gcd(a: i64, b: i64) -> i64 {
     a
 }
 
-/// 試作 `ENOMOTO_T_MIP_FEASABS=1` (既定は切。analysis/widecoef_20261224 の 12 節): 行の破れを `tol` + 丸めの幅 8ε Σ|a x| までしか許さない。
+/// `ENOMOTO_T_MIP_FEASABS` (既定 1、0 で以前の動き。analysis/widecoef_20261224 の 12・27 節): 行の破れを `tol` + 丸めの幅 8ε Σ|a x| までしか許さない。
 /// 相対の項 1e-9 |右辺| は、右辺 1e11 の行で 100 の破れを実行可能とみて、整数の組が実行不能な点を最適と返す (scripts/lp_fuzz_wide.py の MIP の
 /// 種 457・1445・2496 など)
 pub(crate) fn feas_abs_on() -> bool {
-    tunable!("ENOMOTO_T_MIP_FEASABS", 0usize, usize) != 0
+    tunable!("ENOMOTO_T_MIP_FEASABS", 1usize, usize) != 0
 }
 
 /// `FEASABS` が落とした (相対の項だけで通っていた) 点の確かめの回数。診断 `ENOMOTO_DEBUG_FEASABS` で出す
