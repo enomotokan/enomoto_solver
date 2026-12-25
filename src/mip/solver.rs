@@ -17039,11 +17039,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// - `b`: LP の経路で根の LP の主と双対を解き ([`Self::root_lp_by_lp_path`]・[`Self::rootlp_dual_by_lp_path`])、双対から丸めに安全な
     ///   ラグランジュの下界 ([`Self::lagrange_bound_safe`]) を作る。目的の定数を足した値を返す (暫定解の値を超えない)
     /// - `h`: 期限まで LP を使わない解探し (Feasibility Jump と Local-MIP を交互。出発点は暫定解、なければ LP の経路の点) を続ける
-    fn rootfail_rescue(&mut self) -> Option<f64> {
+    /// `b` の下界が打ち切り値に届いていれば ([`Self::root_gap_closed_at`]。根の LP が解けたときと同じ判定)、`h` に入らず (途中で届けば止めて)
+    /// 2 つ目の値にその下界を返す (呼び出し側が [`Self::finish_root_gap`] で終える)。前は見ずに期限まで回り、画面のギャップが 0.00% でも
+    /// 時間切れで返していた (smallcoef の種 275、analysis/polishroot_20261224 17 節)
+    fn rootfail_rescue(&mut self) -> (Option<f64>, Option<f64>) {
         let t0 = Instant::now();
         let x_lp = if rootfail('b') || rootfail('h') { self.root_lp_by_lp_path() } else { None };
         let t_lp = t0.elapsed().as_secs_f64();
         let mut bound = None;
+        // 暫定解で抑える前のラグランジュの下界。列の境界は打ち切り値でも締まっているので、正しくは「この値か、締めたときの打ち切り値の小さい方」が
+        // 下界。打ち切り値は下がるだけなので、この値が今の打ち切り値以上なら閉じている
+        let mut raw = None;
         if rootfail('b') {
             if let Some(x) = x_lp.as_deref() {
                 let cost = self.lp.costs();
@@ -17054,6 +17060,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let off = self.p.offset;
                     let mut z = lag + off;
                     z -= 2.0 * f64::EPSILON * (lag.abs() + off.abs());
+                    raw = Some(z);
                     if let Some((zi, _)) = self.incumbent.as_ref() {
                         z = z.min(*zi);
                     }
@@ -17072,7 +17079,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("MIP: ROOTFAIL b: the LP path gave no optimum ({t_lp:.2}s); no bound");
             }
         }
-        if rootfail('h') {
+        let closed = |s: &Self| raw.is_some_and(|z| s.root_gap_closed_at(z));
+        if rootfail('h') && !closed(self) {
             let t2 = Instant::now();
             let p = self.p;
             let (lo, up) = (self.dom.global_lo.clone(), self.dom.global_up.clone());
@@ -17089,7 +17097,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let budget = tk_h - self.ticks0;
             let end = self.deadline.unwrap_or_else(|| t2 + std::time::Duration::from_secs_f64(if by_work { 1e9 } else { notl_secs }));
             let left = |_: &Self| end.saturating_duration_since(Instant::now()).as_secs_f64();
-            while !self.time_up() && left(self) > 0.0 && !crate::cancel::is_cancelled() && !(by_work && rounds > 0 && crate::ticks::total() - tk_h >= budget) {
+            while !closed(self) && !self.time_up() && left(self) > 0.0 && !crate::cancel::is_cancelled() && !(by_work && rounds > 0 && crate::ticks::total() - tk_h >= budget) {
                 let tk_fj = crate::ticks::total();
                 let start = self.incumbent.as_ref().map(|(_, x)| x.clone()).or_else(|| x_lp.clone());
                 if let Some(y) = super::fj::fj2_search_from(p, &lo, &up, start.as_deref(), if by_work { left(self) } else { fj_secs.min(left(self)) }, seed, None) {
@@ -17097,7 +17105,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         found += 1;
                     }
                 }
-                if self.time_up() {
+                if self.time_up() || closed(self) {
                     break;
                 }
                 if let Some(mut lm) = super::localmip::LocalMip::new(p, &lo, &up, seed ^ 0x6A09_E667_F3BC_C909, true) {
@@ -17117,6 +17125,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         if let Some(x) = lm.res.best.take() {
                             if p.is_feasible(&x, 1e-6) && self.try_incumbent(x) {
                                 found += 1;
+                                if closed(self) {
+                                    break;
+                                }
                             }
                         }
                     }
@@ -17132,7 +17143,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 );
             }
         }
-        bound
+        (bound, raw.filter(|_| closed(self)))
     }
 
     fn rootlp_simplex_diag(&mut self) {
@@ -19608,7 +19619,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     return self.finish(MipStatus::NotSolved, fb);
                 }
                 if rootfail('*') && fb == f64::NEG_INFINITY && first {
-                    let lb = self.rootfail_rescue();
+                    let (lb, closed) = self.rootfail_rescue();
+                    if let Some(z) = closed {
+                        return self.finish_root_gap("Lagrangian bound of the unsolved root LP", z);
+                    }
                     let st = if self.time_up() { MipStatus::TimeLimit } else { MipStatus::NotSolved };
                     if let Some(z) = lb {
                         return self.finish(st, z);

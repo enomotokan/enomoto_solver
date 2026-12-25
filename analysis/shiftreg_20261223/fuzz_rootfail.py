@@ -15,6 +15,10 @@ from enomoto_solver import Model
 assert "f" in os.environ.get("ENOMOTO_MIP_ROOTFAIL", ""), "ENOMOTO_MIP_ROOTFAIL=bf で回す"
 
 
+# 返った解の値が最適値からこの相対ギャップの中であることも、optimal で返ったときに確かめる (既定 1e-9)
+GAP = float(os.environ.get("FUZZ_GAP", "1e-9"))
+
+
 def ours(lp, maximize, upb=None):
     lo, up, c, it, rows, rlo, rup = lp
     up = upb or up
@@ -29,7 +33,7 @@ def ours(lp, maximize, upb=None):
         else:
             if l > -inf: M.add_constraint(e >= l)
             if u < inf: M.add_constraint(e <= u)
-    s = M.solve(mip_rel_gap=1e-9, time_limit=20.0, log=False, threads=int(os.environ.get("ENOMOTO_MIP_THREADS", "0") or 0) or None)
+    s = M.solve(mip_rel_gap=GAP, time_limit=20.0, log=False, threads=int(os.environ.get("ENOMOTO_MIP_THREADS", "0") or 0) or None)
     return s.status, s.objective, s.best_bound
 
 
@@ -61,7 +65,11 @@ for seed, kind in cases:
         if b is not None and b > -inf:
             finite += 1
             gaps.append(ho - b)
-    ok = (b is None or b <= ho + tol) and (z is None or z >= ho - tol)
+    # ギャップで閉じて optimal と言うときの best_bound は暫定解の値 (`Solver::finish_root_gap` の前からの決まり) なので、その分は許す
+    tb = tol + (GAP * max(1.0, abs(z)) if st == "optimal" else 0.0)
+    ok = (b is None or b <= ho + tb) and (z is None or z >= ho - tol)
+    # optimal と言ったら、値は最適値 + ギャップの中
+    ok = ok and (st != "optimal" or z <= ho + tol + GAP * max(1.0, abs(z))) and st != "infeasible"
     if not ok:
         bad += 1
         if bad <= 10:
