@@ -75,3 +75,5 @@
 - 計測用の版 (a954f5c9b) でも thor50dday (200 秒)・sing326 (100 秒) に違いが出た。sing326 は差分のない版の 2 回でも出る
   (カットのラウンドの LP が実時間の上限で止まり、反復 619 と 380)。thor50dday の元は、整数を固定した LP の実時間の上限 (制限時間の 0.02 倍、`resolve_continuous`)。
   どちらも短い制限と混んだ台で上限に着いた時の話で、差分の有無によらない。ログ `logs/singrep_*.log.gz`・`logs/thorrep_*.log.gz`。
+- cargo test 603 通過 (切)・`mip::` 274 通過 (`=p`)。fuzz 15 本を 1T・4T、`=p`・割合 1e-9 (毎回上限に着く) で誤答 0 (`fuzz_cutprog_t1.txt`・`fuzz_cutprog_t4.txt`)。
+  ログつきの 4 本で、延長は 1T 1034 回・4T 690 回通っていた。4T の揺れ (SEPCLK の `c` の有無) はまだ。
