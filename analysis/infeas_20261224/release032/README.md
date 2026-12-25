@@ -54,6 +54,25 @@
   - 1 つも載っていなければ「Re-run failed jobs」でやり直せます。
   - 一部が載っていれば、載っている物と同じ名前のファイルは登録し直せず、やり直しは失敗します。workflow の全体をやり直しても、版が PyPI にあると見なされて登録は飛ばされます。0.3.2 を yank し、0.3.3 として出し直します。
 
+### すぐ使える形 (run 51707589908、main の db7d32ef9d)
+まず、どの段が落ちたかを見ます。
+
+```
+R=repos/enomotokan/enomoto_solver
+gh api "$R/actions/runs/51707589908/jobs?per_page=100" --jq '.jobs[]|[.id,.name,.status,.conclusion]|@tsv'
+gh api $R/actions/jobs/<ジョブの id>/logs | tail -80          # 落ちたジョブの記録
+curl -s https://pypi.org/pypi/enomoto-solver/0.3.2/json | python3 -c "import json,sys; print(*[u['filename'] for u in json.load(sys.stdin)['urls']],sep='\n')"
+```
+
+| 落ちた段 | PyPI の様子 | すること |
+|---|---|---|
+| linux・windows・macos・sdist・test、通信や機械の都合 | 0.3.2 は載っていない | `gh api -X POST $R/actions/runs/51707589908/rerun-failed-jobs` |
+| 同じ段、ソースかテストが原因 | 0.3.2 は載っていない | 直したコミットを main に push する (版は 0.3.2 のまま)。中身が変わるので、利用者の了解を取り直す |
+| publish、認証や通信の都合 | 0.3.2 は載っていない | `rerun-failed-jobs` |
+| publish の途中 | 一部のファイルだけ載っている | 0.3.2 を yank し、0.3.3 として出し直す (利用者の了解が要る) |
+
+やり直しは「落ちたジョブだけ」にします。
+
 ## 戻し方
 - PyPI は同じ版を二度登録できません。**公開した後に消して同じ番号で出し直すことはできません。**
 - push の後、登録の前に止めたいとき: Actions の画面で実行を取り消す。
