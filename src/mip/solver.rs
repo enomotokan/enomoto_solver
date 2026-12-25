@@ -41269,7 +41269,158 @@ impl<'a, L: MipLp> Solver<'a, L> {
         go
     }
 
-    pub(super) fn rr2_cut_restart_due(&self, w: f64) -> Option<usize> {
+    /// [`Self::rr2_value`] の再スタートの手間 (秒) と、そのうちのカットのループの秒
+    fn rr2_cost(&self) -> (f64, f64) {
+        let (_, last) = RR2_STATE.with(|c| c.get());
+        let cut = RR2_CUT_SECS.with(|c| c.get());
+        let cut = if cut.is_finite() { cut.max(0.0) } else { 0.0 };
+        let c = if last.is_finite() && last > 0.0 {
+            last + cut
+        } else {
+            let (pre, root_lp) = if rr2_det() {
+                (((self.ticks0 - RR2_TK0.with(|c| c.get().0)) * 1e-9).max(0.0), self.root_lp_ticks * 1e-9)
+            } else {
+                (super::outer_elapsed().map_or(0.0, |o| (o - self.start.elapsed().as_secs_f64()).max(0.0)), self.root_lp_secs)
+            };
+            (pre + root_lp + cut).max(1e-3)
+        };
+        (c, cut)
+    }
+
+    /// 試作 `ENOMOTO_MIP_LOOPOBJ` (既定では使わない、analysis/turia_20261225): 根のカットのループの途中で暫定解が変わったら、打ち切り値による
+    /// 目的の伝播 (`ENOMOTO_MIP_OBJPROP_REDO` の `g` と同じ [`Self::global_obj_prop_ex`]) を回し、大域の境界を締める。新しく固まった整数列の数を返す
+    pub(super) fn loopobj_prop(&mut self) -> usize {
+        if !objprop_redo('g') || self.dom.infeasible {
+            return 0;
+        }
+        let r = self.global_obj_prop_ex(true, "LOOPOBJ", false);
+        self.objredo_g[0] += 1;
+        self.objredo_g[1] += r[0] as u64 + r[1] as u64;
+        self.objredo_g[2] += r[2] as u64;
+        r[2]
+    }
+
+    /// [`Self::loopobj_prop`] の後、ループを続けるときに LP を締めた境界で解き直す ([`Self::objprobe_round`] の `c` と同じ扱い)
+    pub(super) fn loopobj_lp(&mut self) {
+        let p = self.p;
+        let z0 = self.lp.objective() + p.offset;
+        let mut none = !self.dom.propagate(p);
+        let mut st = None;
+        if !none {
+            self.sync_lp();
+            let s = self.lp.solve(&self.limits(u64::MAX));
+            st = Some(s);
+            if self.lpinf_untrusted(s) {
+                lpinf_count(3);
+            } else if matches!(s, LpStatus::Infeasible | LpStatus::ObjectiveBound) {
+                none = true;
+            }
+        }
+        if none {
+            // 打ち切り値より良い解はない: 根の下界を打ち切り値にする
+            self.root_cut_lb = self.root_cut_lb.max(self.prune_limit());
+            self.objp.proved = true;
+        }
+        if self.params.verbose {
+            eprintln!("MIP: LOOPOBJ: LP {z0:.10e} -> {:.10e} ({st:?}{}, {:.2}s)", self.lp.objective() + p.offset, if none { ", no solution better than the cutoff" } else { "" }, self.start.elapsed().as_secs_f64());
+        }
+    }
+
+    /// 診断 `ENOMOTO_MIP_DIAG_LOOPOBJ` (analysis/turia_20261225、動きは変えない): 根のカットのループの頭で、今の打ち切り値による目的の伝播
+    /// ([`Self::global_obj_prop_ex`] と同じ手順) を写しの定義域で回し、新しく固まる整数列の数と、それも数えたときに再スタートの判定
+    /// ([`Self::rr2_cut_restart_due`]) を満たすかを出す。伝播は打ち切り値が変わったラウンドだけ (`st` = 打ち切り値と固まる列)。手間の数は戻す
+    pub(super) fn diag_loopobj(&self, st: &mut (f64, Vec<bool>), round: usize, w: f64) {
+        let p = self.p;
+        let u = self.prune_limit() - p.offset;
+        if !u.is_finite() || self.dom.infeasible {
+            return;
+        }
+        let snap = crate::ticks::snap();
+        let t0 = Instant::now();
+        let mut secs = 0.0;
+        let mut state = "same";
+        if u != st.0 || st.1.is_empty() {
+            state = "new";
+            let obj: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect();
+            let mut d = Domain::new(p);
+            for j in 0..p.n {
+                if self.dom.global_lo[j] > d.lo[j] {
+                    d.tighten_lower(p, j, self.dom.global_lo[j]);
+                }
+                if self.dom.global_up[j] < d.up[j] {
+                    d.tighten_upper(p, j, self.dom.global_up[j]);
+                }
+            }
+            let mut ok = !d.infeasible && d.propagate(p);
+            for _ in 0..tunable!("ENOMOTO_T_MIP_HO2_GOBJ_PASSES", 5usize, usize) {
+                let s0 = d.stack_len();
+                if !ok || obj.is_empty() || d.tighten_le_row_rest(p, &obj, u, false).is_none() || d.stack_len() == s0 {
+                    break;
+                }
+                ok = d.propagate(p);
+            }
+            if ok && super::objclq::on() {
+                // クリーク表は作らない (後の道筋を変えないため)。分け方がまだなければ行のクリークだけで数える
+                let r = match &self.objclq_part {
+                    Some(q) => super::objclq::deduce_part(p, q, &d.lo, &d.up, u).map(|r| (r.fix0, r.fix1)),
+                    None => super::objclq::deduce(p, &d.lo, &d.up, u).map(|r| (r.fix0, r.fix1)),
+                };
+                if let Some((fix0, fix1)) = r {
+                    for &j in &fix0 {
+                        if d.up[j] > d.lo[j] {
+                            d.tighten_upper(p, j, d.lo[j]);
+                        }
+                    }
+                    for &j in &fix1 {
+                        if d.lo[j] < d.up[j] {
+                            d.tighten_lower(p, j, d.up[j]);
+                        }
+                    }
+                    ok = !d.infeasible && d.propagate(p);
+                }
+            }
+            if !ok {
+                state = "infeasible";
+            }
+            *st = (u, (0..p.n).map(|j| ok && p.is_int[j] && d.lo[j] >= d.up[j]).collect());
+            secs = t0.elapsed().as_secs_f64();
+        }
+        let free = |j: usize| p.is_int[j] && self.dom.global_lo[j] < self.dom.global_up[j];
+        let prop = (0..p.n).filter(|&j| free(j) && st.1[j]).count();
+        // 被約費用で固まる列 ([`Self::redcost_fixable_now`] と同じ式) のうち、伝播で固まらないもの
+        let gap = self.prune_limit() - (self.lp.objective() + p.offset);
+        let (mut rc, mut rc_only) = (0usize, 0usize);
+        if gap >= 0.0 {
+            let (b, d) = (self.lp.basis_ref(), self.lp.reduced_costs_ref());
+            for j in (0..p.n).filter(|&j| free(j)) {
+                let fixes = match b.col[j] {
+                    VarStatus::Lower if d[j] > 1e-7 => (gap / d[j]).floor() < 1.0,
+                    VarStatus::Upper if d[j] < -1e-7 => (gap / -d[j]).floor() < 1.0,
+                    _ => false,
+                };
+                rc += fixes as usize;
+                rc_only += (fixes && !st.1[j]) as usize;
+            }
+        }
+        let nfree = p.nint.saturating_sub(self.root_fixed0).max(1) as f64;
+        let newly = self.newly_fixed_ints();
+        let (s0, s1) = ((newly + rc) as f64 / nfree, (newly + prop + rc_only) as f64 / nfree);
+        let c = self.rr2_cost().0;
+        let can = round >= 1 && self.incumbent.is_some() && !self.params.sub_outer && self.params.restarts < max_restarts(p);
+        let go0 = can && rc > 0 && w * s0 >= c;
+        let go1 = can && prop + rc_only > 0 && w * s1 >= c && !(rstprev_any() && self.rstprev_block("LOOPOBJ"));
+        eprintln!(
+            "MIP: LOOPOBJ restart {} round {round} t {:.2} cutoff {:.8e} {state}: prop {prop} rc {rc} union {} newly {newly} of {nfree}; next {w:.2} cost {c:.2} share {s0:.4} -> {s1:.4} go {go0} -> {go1} ({secs:.4}s)",
+            self.params.restarts,
+            self.start.elapsed().as_secs_f64(),
+            u + p.offset,
+            prop + rc_only
+        );
+        crate::ticks::restore(&snap);
+    }
+
+    /// `looped` ([`Self::loopobj_prop`] がこのループで固めた): 被約費用で固まる列がなくても判定する (固めた列は大域の固定に数えてある)
+    pub(super) fn rr2_cut_restart_due(&self, w: f64, looped: bool) -> Option<usize> {
         if self.params.submip || self.snap.is_some() || self.incumbent.is_none() || self.time_up() || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() {
             return None;
         }
@@ -41279,7 +41430,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let would = self.redcost_fixable_now()?;
         let free = self.p.nint.saturating_sub(self.root_fixed0);
         let s = (self.newly_fixed_ints() + would) as f64 / free.max(1) as f64;
-        (would > 0 && self.rr2_value(w, s, "cut round")).then_some(would)
+        ((would > 0 || looped) && self.rr2_value(w, s, "cut round")).then_some(would)
     }
 
     /// 今の LP (根) の被約費用と打ち切り値で、新たに固定できる整数列の数 (`lose6_3_cut_restart_due` と同じ数え方)。打ち切り値がなければ None
@@ -41836,18 +41987,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 重ねてカットの仕事を捨て、ノードが 3 → 193 に増えた。P の分担の集計、README の 7 節)
     pub(super) fn rr2_value(&self, w: f64, s: f64, tag: &str) -> bool {
         let (_, last) = RR2_STATE.with(|c| c.get());
-        let cut = RR2_CUT_SECS.with(|c| c.get());
-        let cut = if cut.is_finite() { cut.max(0.0) } else { 0.0 };
-        let c = if last.is_finite() && last > 0.0 {
-            last + cut
-        } else {
-            let (pre, root_lp) = if rr2_det() {
-                (((self.ticks0 - RR2_TK0.with(|c| c.get().0)) * 1e-9).max(0.0), self.root_lp_ticks * 1e-9)
-            } else {
-                (super::outer_elapsed().map_or(0.0, |o| (o - self.start.elapsed().as_secs_f64()).max(0.0)), self.root_lp_secs)
-            };
-            (pre + root_lp + cut).max(1e-3)
-        };
+        let (c, cut) = self.rr2_cost();
         let g = if s > 0.0 && w > 0.0 { (w * s / c).ln() } else { f64::NEG_INFINITY };
         let sig = 1.0 / (1.0 + (-g).exp());
         if self.params.verbose {
