@@ -234,13 +234,6 @@ const POOL_MIN: usize = 1 << 14;
 #[derive(Clone, Copy)]
 struct SyncPtr(*mut f64);
 
-/// [`Multifrontal::commit`] の状態: 次に足す子の塊の番号、先に終わって順を待つ塊の更新行列、足す役がいるか、親の更新行列。
-struct Commit {
-    next: usize,
-    pending: std::collections::BTreeMap<usize, Vec<(usize, Option<Vec<f64>>)>>,
-    busy: bool,
-    u: Option<Vec<f64>>,
-}
 unsafe impl Send for SyncPtr {}
 unsafe impl Sync for SyncPtr {}
 impl SyncPtr {
@@ -685,6 +678,12 @@ impl Multifrontal {
         self.stream_par = on;
     }
 
+    /// 試験用: 更新行列を足すのを並列にする手間の下限 (`ENOMOTO_T_MF_EA_PAR`)。
+    #[cfg(test)]
+    pub fn set_ea_par(&mut self, work: f64) {
+        self.ea_par = work;
+    }
+
     /// 試験用: 置き場に足りる配列がなければ一番大きいものを広げて使うか (`ENOMOTO_T_MF_POOL_GROW`)。
     #[cfg(test)]
     pub fn set_pool_grow(&mut self, on: bool) {
@@ -809,34 +808,31 @@ impl Multifrontal {
         }
         let bottom = *chain.last().unwrap();
         let mut u = if self.stream && self.stream_par {
-            // 親の前線を先に用意し、子の更新行列を子の順に足していく ([`Self::commit`])
+            // 親の前線を先に用意し、子の更新行列を子の順に足していく ([`Self::add_children`])
             self.prepare(bottom, values, lp);
             let mut ub: Option<Vec<f64>> = None;
             self.ensure_u(bottom, &mut ub);
-            let st = std::sync::Mutex::new(Commit { next: 0, pending: std::collections::BTreeMap::new(), busy: false, u: ub });
-            // 子を連続した塊に分ける: 塊の中の子の更新行列の大きさの和が、親の前線 (L のかたまり + 更新行列) の大きさを
-            // 超えない範囲 (少なくとも 1 本)。足すのを待つ更新行列は、塊 1 つあたり親の前線と同じ程度に収まる。子 1 本ずつ
-            // 錠を通すと、子が多く軽い節点 (waihi の根: 子 83340 本) で錠と順待ちが分解の手間を上回った (分解 3.5 → 7.6 秒)。
+            // 子を連続した区切りに分け、区切りの中を並列に計算しては、親へ足して置き場に返す。足すのを待つ更新行列の上限は、
+            // 「スレッドの数 × 親の前線 (L のかたまり + 更新行列)」と因子の配列 (どのみち持つ) の大きい方。前は子を全部並列に計算し、
+            // 足す役を 1 本だけにしていたので、足す役が追いつかないと待つ更新行列に上限がなかった (splice1k1 の 4T: 因子 70 MB に対して
+            // 2012 本・2.9 GB。analysis/memtree_20261224 の 5.14 節)。親の前線だけで区切ると、前線が小さく子が多い節点 (子 8 万本の LP)
+            // で区切りが細かくなりすぎ、待ち合わせで内点法が 2 割遅くなった
             let kids = &self.children[bottom];
             let pr = self.pat_ptr[bottom + 1] - self.pat_ptr[bottom];
-            let cap = (self.end[bottom] - self.begin[bottom] + pr) * (self.end[bottom] - self.begin[bottom]) + u_len(pr, self.pack_bw);
-            let mut blocks: Vec<std::ops::Range<usize>> = Vec::new();
-            let (mut b0, mut acc) = (0usize, 0usize);
-            for (i, &c) in kids.iter().enumerate() {
-                let sz = u_len(self.pat_ptr[c + 1] - self.pat_ptr[c], self.pack_bw);
-                if i > b0 && acc + sz > cap {
-                    blocks.push(b0..i);
-                    b0 = i;
-                    acc = 0;
+            let nc = self.end[bottom] - self.begin[bottom];
+            let cap = (rayon::current_num_threads() * ((nc + pr) * nc + u_len(pr, self.pack_bw))).max(self.l.len());
+            let size = |c: usize| u_len(self.pat_ptr[c + 1] - self.pat_ptr[c], self.pack_bw);
+            let mut b0 = 0;
+            while b0 < kids.len() {
+                let (mut b1, mut acc) = (b0 + 1, size(kids[b0]));
+                while b1 < kids.len() && acc + size(kids[b1]) <= cap {
+                    acc += size(kids[b1]);
+                    b1 += 1;
                 }
-                acc += sz;
+                let vs: Vec<(usize, Option<Vec<f64>>)> = kids[b0..b1].par_iter().map(|&c| (c, self.run(c, values, reg, lp, ok))).collect();
+                self.add_children(bottom, &mut ub, lp, vs.into_iter().filter_map(|(c, v)| v.map(|v| (c, v))).collect());
+                b0 = b1;
             }
-            blocks.push(b0..kids.len());
-            blocks.par_iter().enumerate().for_each(|(bi, rg)| {
-                let vs: Vec<(usize, Option<Vec<f64>>)> = kids[rg.clone()].par_iter().map(|&c| (c, self.run(c, values, reg, lp, ok))).collect();
-                self.commit(bottom, &st, bi, vs, lp);
-            });
-            let ub = st.into_inner().unwrap().u;
             self.finish(bottom, Vec::new(), ub, None, reg, lp, ok)
         } else {
             let ups: Vec<(usize, Vec<f64>)> = self.children[bottom].par_iter().filter_map(|&c| self.run(c, values, reg, lp, ok).map(|u| (c, u))).collect();
@@ -852,33 +848,59 @@ impl Multifrontal {
         u
     }
 
-    /// `ENOMOTO_T_MF_STREAM` の並列の部分: 親 `p` の `i` 番目の子の塊の更新行列 `vs` (子の順) を受け取り、塊の順で次の番の
-    /// ものから親の前線へ足す。足す役は同時に 1 本だけ (`busy`) で、足している間は錠を離す (足すときの rayon の並列の中で、ほかの子の
-    /// 仕事を拾ってここへ戻ってきても、待たせるだけで行き詰まらない)。
-    fn commit(&self, p: usize, st: &std::sync::Mutex<Commit>, i: usize, vs: Vec<(usize, Option<Vec<f64>>)>, lp: SyncPtr) {
-        let mut g = st.lock().unwrap();
-        g.pending.insert(i, vs);
-        if g.busy {
-            return;
-        }
-        g.busy = true;
-        loop {
-            let next = g.next;
-            let Some(vs) = g.pending.remove(&next) else {
-                g.busy = false;
-                return;
-            };
-            g.next += 1;
-            let mut u = g.u.take();
-            drop(g);
-            for (c, v) in vs {
-                if let Some(v) = v {
-                    self.extend_add(p, &mut u, lp, c, &v);
-                    self.give_back(v);
+    /// `ENOMOTO_T_MF_STREAM` の並列の部分: 子の更新行列 `vs` (子の順) を親 `p` の前線へ足し、配列を置き場に返す。前線の列を区切って並列に
+    /// 足す (区切りの中は子の順なので、各要素に足す順は 1 本ずつ足すのと同じ)。
+    fn add_children(&self, p: usize, pu: &mut Option<Vec<f64>>, lp: SyncPtr, vs: Vec<(usize, Vec<f64>)>) {
+        let f = self.end[p] - self.begin[p] + self.pat_ptr[p + 1] - self.pat_ptr[p];
+        let parts = 4 * rayon::current_num_threads();
+        let work: f64 = vs.iter().map(|(c, _)| (self.child_map[*c].len() as f64).powi(2)).sum();
+        // 小さな子が多いとき (waihi の根) は、区切りごとに子の列の範囲を探す手間の方が大きいので、1 本ずつ足す
+        let search = (parts * vs.len()) as f64 * (f.max(2) as f64).log2();
+        if vs.len() > 1 && work > self.ea_par.max(search) && !super::kkt::inner_seq() {
+            self.ensure_u(p, pu);
+            let dst = self.front(p, lp, pu);
+            (0..parts).into_par_iter().for_each(|k| {
+                let (lo, hi) = (k * f / parts, (k + 1) * f / parts);
+                for (c, uc) in &vs {
+                    let map = &self.child_map[*c];
+                    let j0 = map.partition_point(|&i| (i as usize) < lo);
+                    let j1 = j0 + map[j0..].partition_point(|&i| (i as usize) < hi);
+                    for j in j0..j1 {
+                        self.extend_add_col(&dst, map, uc, j);
+                    }
                 }
+            });
+            vs.into_iter().for_each(|(_, v)| self.give_back(v));
+        } else {
+            for (c, v) in vs {
+                self.extend_add(p, pu, lp, c, &v);
+                self.give_back(v);
             }
-            g = st.lock().unwrap();
-            g.u = u;
+        }
+    }
+
+    /// 子の更新行列 `uc` (行・列の写像 `map`) の列 `j` を、親の前線 `dst` の列 `map[j]` に足す (列ごとに書き先が重ならない)。
+    #[inline]
+    fn extend_add_col(&self, dst: &Front, map: &[u32], uc: &[f64], j: usize) {
+        let rc = map.len();
+        let src = Front::u_only(uc.as_ptr() as *mut f64, rc, self.pack_bw);
+        let mj = map[j] as usize;
+        let mi = &map[j..];
+        let last = mi[rc - j - 1] as usize;
+        // SAFETY: 子の配列の列 j の対角から下 (`rc - j` 個) を読むだけ。map は単射なので列 j ごとに書き先の列が違い、
+        // 前線の列 mj の行 mj..=last は前線の中。
+        let (col, dst) = unsafe {
+            (std::slice::from_raw_parts(src.col(j).0 as *const f64, rc - j), std::slice::from_raw_parts_mut(dst.col(mj).0, last - mj + 1))
+        };
+        // 行の写像が連続な部分は、まとめて足す。
+        if last - mj == rc - j - 1 {
+            for (d, &v) in dst.iter_mut().zip(col) {
+                *d += v;
+            }
+        } else {
+            for (t, &v) in col.iter().enumerate() {
+                dst[mi[t] as usize - mj] += v;
+            }
         }
     }
 
@@ -998,28 +1020,7 @@ impl Multifrontal {
             self.ensure_u(p, pu);
         }
         let dst = self.front(p, lp, pu);
-        let src = Front::u_only(uc.as_ptr() as *mut f64, rc, self.pack_bw);
-        // 子の更新行列の列 j を親の前線の列 map[j] に足す (列ごとに書き先が重ならない)。
-        let add_col = |j: usize| {
-            let mj = map[j] as usize;
-            let mi = &map[j..];
-            let last = mi[rc - j - 1] as usize;
-            // SAFETY: 子の配列の列 j の対角から下 (`rc - j` 個) を読むだけ。map は単射なので列 j ごとに書き先の列が違い、
-            // 前線の列 mj の行 mj..=last は前線の中。
-            let (col, dst) = unsafe {
-                (std::slice::from_raw_parts(src.col(j).0 as *const f64, rc - j), std::slice::from_raw_parts_mut(dst.col(mj).0, last - mj + 1))
-            };
-            // 行の写像が連続な部分は、まとめて足す。
-            if last - mj == rc - j - 1 {
-                for (d, &v) in dst.iter_mut().zip(col) {
-                    *d += v;
-                }
-            } else {
-                for (t, &v) in col.iter().enumerate() {
-                    dst[mi[t] as usize - mj] += v;
-                }
-            }
-        };
+        let add_col = |j: usize| self.extend_add_col(&dst, map, uc, j);
         if (rc as f64) * (rc as f64) > self.ea_par && !super::kkt::inner_seq() {
             (0..rc).into_par_iter().with_min_len(16).for_each(add_col);
         } else {
