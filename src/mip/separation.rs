@@ -2680,7 +2680,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         });
         // 試作 `ENOMOTO_MIP_CUTSEL_PROBE_FIT` の `d` ([`cutsel_probe_fit`]): 1 ラウンド目の前にも期限を見る
-        if self.time_up() || ((r > 0 || run.fit_d) && over) {
+        if self.time_up() || self.lcgt_closed_hint() || ((r > 0 || run.fit_d) && over) {
             run.done = true;
             return None;
         }

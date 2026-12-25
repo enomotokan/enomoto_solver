@@ -8895,7 +8895,7 @@ impl BgCuts {
     /// 直近 `ENOMOTO_T_MIP_BG_CUTS_WAIT_WIN` ラウンド (既定 5) の目的値の上がり幅が相対 `ENOMOTO_T_MIP_BG_CUTS_WAIT_EPS` (既定 1e-4。
     /// ラウンドがまだ窓より少なければ、そのラウンド数の割合に縮める) 以下になる (停滞)、裏のスレッドが自分で終わる、目的値が `cutoff`
     /// (暫定解) に届く、待ちが `cap` 秒に達する、のどれかでやめる。戻り値は (待った秒数, 待ち終えた理由)
-    fn wait_progress(&self, cap: f64, cutoff: f64) -> (f64, &'static str) {
+    fn wait_progress(&self, cap: f64, cutoff: f64, lcg: Option<&std::sync::atomic::AtomicBool>) -> (f64, &'static str) {
         let t0 = Instant::now();
         let win = tunable!("ENOMOTO_T_MIP_BG_CUTS_WAIT_WIN", 5usize, usize).max(1);
         let eps = tunable!("ENOMOTO_T_MIP_BG_CUTS_WAIT_EPS", 1e-4, f64);
@@ -8908,6 +8908,9 @@ impl BgCuts {
         let why = loop {
             if self.handle.as_ref().is_none_or(|h| h.is_finished()) {
                 break "done";
+            }
+            if lcg.is_some_and(|c| c.load(std::sync::atomic::Ordering::Acquire)) {
+                break "LCG closed";
             }
             let rising = {
                 let h = self.job.prog.lock().unwrap();
@@ -8936,7 +8939,7 @@ impl BgCuts {
 
     /// 試作 `ENOMOTO_MIP_BG_CUTS_DETERM` ([`BgDeterm`]): 裏のカットが自分で終わる (停滞・手間の上限・伸びが遅い、または今までの停滞の判定) まで待つ。
     /// 目的値が `cutoff` に届くか、待ちが安全網の `cap` 秒に達したらやめる。戻り値は (待った秒数, 待ち終えた理由)
-    fn wait_determ(&self, cap: f64, cutoff: f64) -> (f64, &'static str) {
+    fn wait_determ(&self, cap: f64, cutoff: f64, lcg: Option<&std::sync::atomic::AtomicBool>) -> (f64, &'static str) {
         let t0 = Instant::now();
         let s0 = f64::from_bits(self.job.start_bits.load(std::sync::atomic::Ordering::Relaxed));
         // `ENOMOTO_MIP_S4_BGZERO` = r (2026-11-06 から既定 2、`=0` で止める。analysis/highs_slow_20261106/S4.md): 裏のカットが r ラウンド (既定 2) 回っても
@@ -8946,6 +8949,9 @@ impl BgCuts {
         let why = loop {
             if self.handle.as_ref().is_none_or(|h| h.is_finished()) {
                 break "done";
+            }
+            if lcg.is_some_and(|c| c.load(std::sync::atomic::Ordering::Acquire)) {
+                break "LCG closed";
             }
             if let Some(r) = zero_r {
                 let h = self.job.prog.lock().unwrap();
@@ -12371,6 +12377,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         true
     }
 
+    /// LCG の専用スレッドが閉じた (まだ受け取っていなくてもよい)。根の途中の比べ・探りを早めに切り上げる目安で、答えには使わない
+    pub(super) fn lcgt_closed_hint(&self) -> bool {
+        self.lcgt.as_ref().is_some_and(|h| h.sh.closed.load(std::sync::atomic::Ordering::Acquire))
+    }
+
     pub(super) fn time_up(&self) -> bool {
         // `ENOMOTO_MIP_LCGTCLK` ([`super::lcgthread::tclk`]): 木のスレッドが自分の手間を、この求解の専用スレッドの受け渡し箱に書く
         // (サブ MIP・写しの外、複数スレッドのとき。主は自分の持つ箱、従は待ち行列に主が置いた箱)
@@ -12386,6 +12397,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             || crate::ticks::over()
             || self.heur_stop.is_some_and(|d| Instant::now() >= d)
             || ((self.bg_watch.is_some() || self.root_submip.is_some()) && self.bg_proved())
+            || super::lcgthread::watch_closed()
             || (self.incumbent.is_none() && self.root_submip.as_ref().is_some_and(|c| c.nosol_deadline.is_some_and(|d| Instant::now() >= d)))
             || self.root_submip.as_ref().is_some_and(|c| c.abort.load(std::sync::atomic::Ordering::Relaxed))
             || self.subcap_heavy()
@@ -20369,6 +20381,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
         }
+        // LCG の専用スレッドが閉じたら、根のヒューリスティクスと裏のカットの待ちを切り上げ ([`Self::time_up`] などが見る)、[`Self::root_lcg_tick`] の
+        // 受け取りで根を閉じる。閉じられなければそのまま続ける (前は木の始めまで閉じたことを見なかった。CMS750_4 の 4T で約 10 秒)
+        let lcg_closed = self.lcgt.as_ref().map(|h| h.sh.closed.clone()).filter(|_| self.lcgt_active() && !proof_only());
+        let lcg_watch = super::lcgthread::watch(lcg_closed.clone());
         // 根のヒューリスティクス
         // `ENOMOTO_MIP_BG_CUTS_SHARE_X`: カットを強める求解の途中の LP 解を、各ヒューリスティクスの前に受け取って使う
         let share_x = bg_cuts.is_some() && env_str!("ENOMOTO_MIP_BG_CUTS_SHARE_X").is_some();
@@ -21308,6 +21324,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.bg_watch = None;
         self.bg_proved_seen.set(false);
         self.join_submips(0);
+        drop(lcg_watch);
+        if lcg_closed.as_ref().is_some_and(|c| c.load(std::sync::atomic::Ordering::Acquire)) && self.root_lcg_tick("in the root heuristics") {
+            // 裏のカットは LP の途中でも止める (結果は使わない)
+            for b in bg_cuts.iter().chain(&bg_extra) {
+                b.job.halt.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            self.join_fj_thread();
+            return self.finish_root_gap("the LCG thread in the root heuristics", self.prune_limit());
+        }
         // 試作 `ENOMOTO_MIP_FJKEEP`: 根のヒューリスティクスの間も続けた FJ のスレッドをここで止める (受け渡し箱の解も受け取る)
         if self.fj_thread.is_some() && fjkeep_on() {
             if self.params.verbose {
@@ -21327,7 +21352,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if self.early_restart && erwait('b') && er_keep && !self.params.submip {
                 let cutoff = self.prune_limit();
                 let cap = tunable!("ENOMOTO_T_MIP_ERWAIT_BGWAIT", 2.0, f64);
-                let (w, why) = if bg.job.determ.is_some() { bg.wait_determ(cap, cutoff) } else { bg.wait_progress(cap, cutoff) };
+                let (w, why) = if bg.job.determ.is_some() { bg.wait_determ(cap, cutoff, lcg_closed.as_deref()) } else { bg.wait_progress(cap, cutoff, lcg_closed.as_deref()) };
                 if self.params.verbose {
                     eprintln!("MIP: ERWAIT: waited {w:.2}s for the background cuts before halting ({why}, {} rounds)", bg.job.prog.lock().unwrap().len());
                 }
@@ -21409,7 +21434,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let cutoff = if env_def!("ENOMOTO_MIP_BG_CUTS_PROOF_STOP", "1").is_some() { self.prune_limit() } else { self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z) };
                 let z = self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z);
                 bg.job.cutoff_bits.store(z.to_bits(), std::sync::atomic::Ordering::Relaxed);
-                let (w, why) = bg.wait_determ(cap, cutoff);
+                let (w, why) = bg.wait_determ(cap, cutoff, lcg_closed.as_deref());
                 wait_why = why;
                 if self.params.verbose {
                     let h = bg.job.prog.lock().unwrap();
@@ -21447,7 +21472,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         eprintln!("MIP: background cuts: not waiting (remaining {remaining:.2}s, cap {cap:.2}s, minimum left {min_left:.2}s, {:.2}s)", self.start.elapsed().as_secs_f64());
                     }
                 } else {
-                    let (w, why) = bg.wait_progress(cap, cutoff);
+                    let (w, why) = bg.wait_progress(cap, cutoff, lcg_closed.as_deref());
                     if self.params.verbose {
                         let h = bg.job.prog.lock().unwrap();
                         eprintln!("MIP: background cuts: waited {w:.2}s for progress (cap {cap:.2}s, {why}), {} rounds, obj {:?} ({:.2}s)", h.len(), h.last(), self.start.elapsed().as_secs_f64());
@@ -21483,6 +21508,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
             super::overrun::mark("bg cuts stop");
+            // 待つ間に LCG の専用スレッドが閉じた: 裏のカットを LP の途中でも止め、結果を使わずに終える
+            if lcg_closed.as_ref().is_some_and(|c| c.load(std::sync::atomic::Ordering::Acquire)) && self.root_lcg_tick("while waiting for the background cuts") {
+                for b in std::iter::once(&bg).chain(&bg_extra) {
+                    b.job.halt.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                return self.finish_root_gap("the LCG thread while waiting for the background cuts", self.prune_limit());
+            }
             let res = bg.finish();
             super::overrun::mark("bg cuts joined");
             self.er_diag("background cuts joined");
@@ -21532,9 +21564,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 for e in &bg_extra {
                     let left = (cap - tw.elapsed().as_secs_f64()).max(0.0);
                     if e.job.determ.is_some() {
-                        e.wait_determ(left, cutoff);
+                        e.wait_determ(left, cutoff, lcg_closed.as_deref());
                     } else {
-                        e.wait_progress(left, cutoff);
+                        e.wait_progress(left, cutoff, lcg_closed.as_deref());
                     }
                 }
             }
@@ -43401,7 +43433,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         );
                     }
                 }
-                let z = if l63_stopped { f64::NEG_INFINITY } else { self.prune_limit() };
+                let z = if l63_stopped || super::lcgthread::watch_closed() { f64::NEG_INFINITY } else { self.prune_limit() };
                 for it in &self.pending_submips {
                     if let Some(c) = &it.5 {
                         if z.is_finite() || it.7.is_none() {
