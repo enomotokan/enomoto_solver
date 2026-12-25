@@ -1314,8 +1314,9 @@ fn pre1t_orig_on() -> bool {
 /// `ENOMOTO_MIP_PRE1T_INFFIRST=p`・`po` (既定は `po`): 前処理が実行不能を示さずに終わった後 (前処理の後の問題 `prob`) に呼ぶ。1 スレッドの FJ の用意が残っていれば
 /// ここで回す (解は [`take_presolve_solution`] で開始解の候補になる)
 pub(crate) fn pre1t_at_presolve_end(prob: &MipProblem) {
-    // 前処理で全部の列が決まったら、解は 1 つしかないので FJ は要らない (ex9 1T で 2.25 秒を使い、解も使われなかった、analysis/ex9pre_20261225)
-    if (0..prob.n).all(|j| prob.col_lo[j] == prob.col_up[j]) {
+    // 前処理の後に、決まっていない列を含む行がなければ、最適解は列ごとに境界で決まるので FJ は要らない
+    // (ex9・ex10 1T で 2.3・2.4 秒を使い、解も使われなかった、analysis/ex9pre_20261225)
+    if (0..prob.n).all(|j| prob.col_lo[j] == prob.col_up[j] || prob.cols[j].is_empty()) {
         LCGX.with(|c| {
             let mut c = c.borrow_mut();
             c.pre1t = None;
