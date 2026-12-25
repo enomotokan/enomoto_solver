@@ -655,6 +655,42 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
             });
         }
     }
+    // 利用者のギャップは全体の値についての約束。成分ごとに同じ相対ギャップを使うと、値が打ち消し合う問題で残りの差の合計が全体の許容を越える
+    // (指定 0.1 で 0.108)。越えていれば、差の大きい成分から、全体の許容 (絶対値) からほかの成分の差を引いた分を許容にして解き直す
+    // (解き直しで全体の値が下がると許容も縮むので、収まるまで繰り返す。ギャップ 0 で解いた成分 (`done`) は繰り返さない)
+    if !infeasible && !params.submip && params.gap_given() {
+        let mult = |c: usize| 1.0 + (0..k).filter(|&d| iso[d].as_ref().is_some_and(|(r, _)| *r == c)).count() as f64;
+        let mut done = vec![false; k];
+        while order.iter().all(|&c| res[c].as_ref().is_some_and(|r| r.status == MipStatus::Optimal && r.objective.is_some())) {
+            let gap = |c: usize| {
+                let r = res[c].as_ref().expect("checked above");
+                mult(c) * (r.objective.unwrap_or(0.0) - r.best_bound).max(0.0)
+            };
+            let z = constant + order.iter().map(|&c| mult(c) * res[c].as_ref().and_then(|r| r.objective).unwrap_or(0.0)).sum::<f64>();
+            let scale = z.abs().max(1.0);
+            let tol = params.abs_gap.max(params.rel_gap * scale);
+            let total: f64 = order.iter().map(|&c| gap(c)).sum();
+            if total <= tol + 1e-9 * scale {
+                break;
+            }
+            let Some(c) = order.iter().copied().filter(|&c| !done[c] && gap(c) > 0.0).max_by(|&a, &b| gap(a).total_cmp(&gap(b))) else { break };
+            let allow = ((tol - (total - gap(c))) / mult(c)).max(1e-9);
+            done[c] = allow <= 1e-9;
+            let left = wall_left(t0);
+            user_log!("Component {c}: the gaps of the components add up to {total:e} (allowed {tol:e}); solving again with the absolute gap {allow:e}");
+            let old = res[c].take().expect("checked above");
+            let old = MipResult { status: MipStatus::TimeLimit, ..old };
+            res[c] = Some(if left > 0.0 {
+                cur(c);
+                let child = MipParams { time_limit: left, tl_base: left, restarts: 0, cutoff: f64::INFINITY, rel_gap: 0.0, abs_gap: allow, ..params };
+                let (r, _) = solve_child(&comps[c].sub, off[c], child, None, old.x.clone());
+                record_comp(&r, off[c], params.submip);
+                merge(Some(old), r)
+            } else {
+                old
+            });
+        }
+    }
     // 写しに代表の解を写す。写した解が写した先で実行可能でなければ、その成分を残りの時間で解く
     if !infeasible {
         for d in 0..k {
@@ -761,6 +797,13 @@ fn solve_child(sub: &MipProblem, off: f64, child: MipParams, ticks: Option<f64>,
         r.best_bound -= off;
     }
     (r, crate::ticks::total() - t0)
+}
+
+/// 試作 `ENOMOTO_MIP_SUMSIDE` ([`super::sumside`]) の子を、このスレッドで 1 スレッドの求解の設定にして解く (成分の子と同じく、一番外の求解だけの部品は使わない)
+pub(super) fn solve_side(p: &MipProblem, params: MipParams, stop: std::sync::Arc<std::sync::atomic::AtomicBool>) -> MipResult {
+    let _g = ChildScope::enter();
+    LpTls { race: 1, seq: crate::simplex::mip_lp::g5seq_on() }.install();
+    crate::cancel::with_token(Some(stop), || super::solve_problem(p, params, true))
 }
 
 /// 基底のない LP の求解のスレッドローカルの設定 (同時実行の本数、1 スレッドの二段解法 → 内点法の順)
