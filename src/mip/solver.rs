@@ -47941,7 +47941,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 上限で終わるときの下界 (暫定解で抑える前。下の上限で終わるときの判定に使う)
         // 目的値の二分探索・試作 `ENOMOTO_MIP_OBJSHAVE` が示した「`bisect_lb` 未満の解はない」も問題全体の下界として正しいので、従の下界で下げない
         // (試作を使わなければ `bisect_lb` は -inf で変わらない)
-        let raw_bound = best_bound.min(wlb).max(self.root_lb).max(self.root_cut_lb).max(self.bisect_lb);
+        // 試作 `ENOMOTO_MIP_ALTROOT` の床も同じ (打ち切り値より良い解だけについての下界なので、`global_lower_bound` と同じく打ち切り値で抑える。
+        // 使わなければ -inf)。木の下界 (`best_bound`) は床を含まないので、ここで入れないと時間切れの報告から床が落ちる
+        let alt_lb = self.alt_floor.min(self.prune_limit());
+        let raw_bound = best_bound.min(wlb).max(self.root_lb).max(self.root_cut_lb).max(self.bisect_lb).max(alt_lb);
         let best_bound = if matches!(status, MipStatus::Optimal | MipStatus::Infeasible) {
             best_bound
         } else {
@@ -47950,7 +47953,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 5.19e4 を 4.509e4 と報告、analysis/hybrid_20261202 の 8.2 節)。終わりの判定 (`raw_bound`) はもとから使っている。
             // `ENOMOTO_MIP_NO_ROOT_CUT_LB_REPORT` で以前どおり
             let rcl = if env_str!("ENOMOTO_MIP_NO_ROOT_CUT_LB_REPORT").is_some() { f64::NEG_INFINITY } else { self.root_cut_lb };
-            best_bound.min(wlb).max(self.root_lb).max(rcl).max(self.bisect_lb).min(self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z))
+            best_bound.min(wlb).max(self.root_lb).max(rcl).max(self.bisect_lb).max(alt_lb).min(self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z))
         };
         if let Some(pool) = self.pool.clone() {
             if self.unresolved && self.snap.is_some() {
