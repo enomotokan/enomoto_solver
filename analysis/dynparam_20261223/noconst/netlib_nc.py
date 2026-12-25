@@ -21,7 +21,7 @@ for i in range(4):
     for a in (["def", "nxs"] if i % 2 == 0 else ["nxs", "def"]):
         if any(r["a"] == a and r["i"] == i for r in R): continue
         e = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
-        e.update(OPENBLAS_NUM_THREADS="1", RAYON_NUM_THREADS="1", PYTHONPATH=str(W / "python"), ENOMOTO_MIP_NOCONST="0" if a == "def" else "ft,nit,topk,pf1,flip,g5,bgmin")
+        e.update(OPENBLAS_NUM_THREADS="1", RAYON_NUM_THREADS="1", PYTHONPATH=str(W / "python"), ENOMOTO_MIP_NOCONST="0" if a == "def" else "0,ft,nit,topk,pf1,flip,g5,bgmin")
         q = subprocess.run([sys.executable, "-c", C, str(W)], env=e, capture_output=True, text=True, cwd="/")
         r = {"a": a, "i": i, "rows": [json.loads(l) for l in q.stdout.splitlines() if l.startswith("[")], "rc": q.returncode}; R.append(r)
         with open(OUT, "a") as f: f.write(json.dumps(r) + "\n")

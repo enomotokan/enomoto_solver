@@ -1,6 +1,7 @@
 """res*.jsonl の集計: python3 summ.py <1|4> [def の札] [pr の札]。比は pr ÷ def の (秒 + 10)、種の幾何平均 → 問題の幾何平均、
 区間は問題で引き直す bootstrap (1 万回、種 0) の 95%。P58 は道筋の変わらない 51 問を比 1 と数えた値も出す。
-「同じ道筋 = 1」は、両腕とも解けて状態・ノード数・目的値が同じ組を比 1 としたもの。時間切れは上限の秒で数える"""
+「同じ道筋 = 1」は、両腕とも解けて状態・ノード数・目的値が同じ組を比 1 としたもの。時間切れは上限の秒で数える。
+一部の問題だけに足した種は選びの偏りになるので、全問にそろった種だけの行を主に見る"""
 import glob,json,math,os,random,sys
 D=os.path.dirname(os.path.abspath(__file__)); th=sys.argv[1]; A=sys.argv[2] if len(sys.argv)>2 else 'def'; B=sys.argv[3] if len(sys.argv)>3 else 'pr'
 R={}
@@ -34,4 +35,5 @@ for eq in (False,True):
     line('P58 の変わる問題'+e,q); line('P58 全体に直す'+e,q,58-len(q) if q else 0)
     x={p:v for p,v in q.items() if p not in('mc11','timtab1','noswot')}; line('P58 全体、mc11・timtab1・noswot 抜き'+e,x,55-len(x) if x else 0)
     x={p:v for p,v in q.items() if p!='10teams'}; line('P58 全体、10teams 抜き'+e,x,57-len(x) if x else 0)
-    line('当てはまる問題 (P58 以外)'+e,per([k for k in K if k[0] not in P58],eq))
+    X=[k for k in K if k[0] not in P58]; C=set.intersection(*[{s for p,s in X if p==q} for q in {p for p,_ in X}]) if X else set()
+    line('当てはまる問題 (P58 以外)'+e,per(X,eq)); line(f'同、全問にそろった種 {sorted(C)} だけ'+e,per([k for k in X if k[1] in C],eq) if C else {})
