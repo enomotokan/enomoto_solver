@@ -1520,6 +1520,9 @@ fn solve_mip_inner(
     };
     // 慎重な解き直しを済ませたか
     let mut careful_done = false;
+    if !params.submip {
+        PRESOLVE_INFEAS.with(|f| f.set(0));
+    }
     let mut r = match fold::solve_folded_any(pr, left(params.time_limit), params.verbose, &dispatch, &dispatch_np) {
         Some(r) => r,
         None => dispatch(pr, left(params.time_limit)),
@@ -1529,9 +1532,9 @@ fn solve_mip_inner(
     // 試験用 `ENOMOTO_MIP_DEBUG_INFCHK_FORCE` (analysis/infeas_20261224): 1 回目の答えが誤って「実行不能」だったものとして、必ず解き直す
     // (解き直しだけで正しい答えに着くかの fuzz 用)
     let force = !params.submip && env_str!("ENOMOTO_MIP_DEBUG_INFCHK_FORCE").is_some();
-    if force || !params.submip && env_str!("ENOMOTO_MIP_NO_PRESOLVE").is_none() && r.status == MipStatus::Infeasible && r.x.is_none() && !params.cutoff.is_finite() && unproved_infeasible(pr) {
+    if force || !params.submip && env_str!("ENOMOTO_MIP_NO_PRESOLVE").is_none() && r.status == MipStatus::Infeasible && r.x.is_none() && !params.cutoff.is_finite() && unproved_infeasible(pr, PRESOLVE_INFEAS.with(|f| f.get()) == 1) {
         if params.verbose {
-            eprintln!("MIP: INFCHK: the infeasibility is not proved on the original wide-range problem: solving again without presolve ({:.2}s)", t_entry.elapsed().as_secs_f64());
+            eprintln!("MIP: INFCHK: the infeasibility is not proved on the original problem: solving again without presolve ({:.2}s)", t_entry.elapsed().as_secs_f64());
         }
         r = careful_np(pr, None, false);
         careful_done = true;
@@ -2951,11 +2954,46 @@ pub(super) fn polish_in_problem_warm_ext(p: &MipProblem, x: &mut Vec<f64>, z: f6
     out
 }
 
+thread_local! {
+    /// 今の外側の求解で、前処理が「実行不能」と言ったか: 0 言っていない、1 縮約 (行・列の消去、境界の締め、HNFPRE) が言った、
+    /// 2 中の探索 (プロービング・LCG) が示した ([`searched_infeasible`]、[`unproved_infeasible`])
+    static PRESOLVE_INFEAS: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+
+/// 前処理の中の探索が示した「実行不能」。外側の求解なら、縮約の答えと分けるために印を付ける
+fn searched_infeasible(submip: bool) -> Option<Presolved> {
+    if !submip && !PRESOLVE_IN_SUBMIP.with(|f| f.get()) {
+        PRESOLVE_INFEAS.with(|f| f.set(2));
+    }
+    Some(Presolved::Infeasible)
+}
+
+/// すべての列が整数列で、係数・右辺・境界も整数、どの行も項の絶対値の和が f64 で整数を正確に表せる大きさ (2^53) までか。前処理の足し引きに丸めが出ない。無限の境界の項は
+/// 除く ([`domain::row_round_err`] と同じ。列の上限が無限の enlight11 を疑うと、合同式で 0.01 秒で済む証明に、前処理なしで 5 秒かかる)
+fn exact_integer_data(p: &MipProblem) -> bool {
+    let int = |v: f64| v == v.round();
+    let side = |b: f64| if b.is_finite() { b.abs() } else { 0.0 };
+    let lim = 1.0 / f64::EPSILON * 2.0;
+    (0..p.n).all(|j| p.is_int[j] && int(p.col_lo[j]) && int(p.col_up[j]))
+        && (0..p.m).all(|i| {
+            let s: f64 = p.rows[i].iter().map(|&(j, a)| a.abs() * side(p.col_lo[j]).max(side(p.col_up[j]))).sum();
+            p.rows[i].iter().all(|&(_, a)| int(a)) && int(p.row_lo[i]) && int(p.row_up[i]) && s + side(p.row_lo[i]).max(side(p.row_up[i])) <= lim
+        })
+}
+
 /// 「実行不能」の答えを疑うべきか: 係数の範囲が広く ([`domain::wide_range`])、かつ元の行と境界だけの厳密な伝播
 /// ([`crate::simplex::lpcheck::proves_infeasible`]) では実行不能を証明できない。
-/// `ENOMOTO_T_MIP_INFCHK=0` で確かめない
-fn unproved_infeasible(p: &MipProblem) -> bool {
-    if tunable!("ENOMOTO_T_MIP_INFCHK", 1usize, usize) == 0 || !domain::wide_range_at(p, tunable!("ENOMOTO_T_MIP_INFCHK_RANGE", 1e-6, f64)) {
+/// `ENOMOTO_T_MIP_INFCHK=0` で確かめない。
+/// `presolve` ([`PRESOLVE_INFEAS`]: 前処理の縮約が言った答え) なら、係数の範囲によらず疑う: 連続列を消した 1e-11 の丸めが別の行の係数 3.4e6 で
+/// 拡大され、係数の比 7.6e5 の問題を実行不能としていた (fuzz_frac.py の種 2102、analysis/infeas_20261224 の 13 節)。ただし前処理の足し引きが厳密な問題
+/// ([`exact_integer_data`]) は除く。前処理の中の探索 (プロービング・衝突の学習) が示した答えは、木の証明と同じく範囲の広い問題だけを疑う
+/// (前処理なしでは maritime-jg3d9 が 17 秒 → 120 秒で終わらず、neos-3218348-suir が 2.6 → 22 秒になる)。`ENOMOTO_T_MIP_INFCHK_PRE=0` で範囲の広い問題だけを疑う (前の形)
+fn unproved_infeasible(p: &MipProblem, presolve: bool) -> bool {
+    if tunable!("ENOMOTO_T_MIP_INFCHK", 1usize, usize) == 0 {
+        return false;
+    }
+    let pre = presolve && tunable!("ENOMOTO_T_MIP_INFCHK_PRE", 1usize, usize) != 0 && !exact_integer_data(p);
+    if !pre && !domain::wide_range_at(p, tunable!("ENOMOTO_T_MIP_INFCHK_RANGE", 1e-6, f64)) {
         return false;
     }
     let rows: Vec<(Vec<(usize, f64)>, f64, f64)> = (0..p.m).map(|i| (p.rows[i].clone(), p.row_lo[i], p.row_up[i])).collect();
@@ -4835,7 +4873,10 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             Some(Presolved::Reduced { prob, .. }) => {
                 user_log!("Presolve: {} rows, {} columns -> {} rows, {} columns ({:.2}s)", p.m, free(p), prob.m, free(prob), t_pre.elapsed().as_secs_f64())
             }
-            Some(Presolved::Infeasible) => user_log!("Presolve: the problem is infeasible ({:.2}s)", t_pre.elapsed().as_secs_f64()),
+            Some(Presolved::Infeasible) => {
+                PRESOLVE_INFEAS.with(|f| f.set(f.get().max(1)));
+                user_log!("Presolve: the problem is infeasible ({:.2}s)", t_pre.elapsed().as_secs_f64())
+            }
             None => {}
         }
     }
@@ -5856,6 +5897,13 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             let _oc = if params.submip { origchk::Guard::none() } else { origchk::push_level(params.chain_id, p, None, (compsplit::in_child() && !origchk::child_on()).then_some("component")) };
             install_resume_hook(p, params, None);
             let _mem3 = Mem3Level::push(p, &params, None);
+            // 診断用: 前処理なしの求解でもデバッグ解を置く
+            if let Some(f) = env_str!("ENOMOTO_MIP_DEBUG_SOL").filter(|_| !params.submip) {
+                let xd: Vec<f64> = std::fs::read_to_string(f).unwrap().lines().map(|l| l.trim().parse().unwrap()).collect();
+                eprintln!("MIP_DEBUG_SOL: (no presolve) objective {} feasible {}", p.objective(&xd), p.is_feasible(&xd, 1e-6));
+                linlearn::set_check_sol(&xd);
+                solver::DEBUG_SOL.with(|d| *d.borrow_mut() = Some(xd));
+            }
             let r = solver::solve(p, remaining(params));
             solver::RESUME_HOOK.with(|s| *s.borrow_mut() = None);
             r
@@ -9588,6 +9636,9 @@ pub(crate) fn presolve_for_fold(p: &MipProblem, verbose: bool) -> Option<(MipPro
         Presolved::Infeasible => None,
         Presolved::Reduced { prob, postsolve, scaling } => {
             let n = p.n;
+            if let Some(f) = env_str!("ENOMOTO_MIP_SUMFOLD_DUMP").filter(|f| *f != "-") {
+                sumfold::write_log(&postsolve, &scaling.d, &format!("{f}.p.log"));
+            }
             let f = move |xr: &[f64]| -> Vec<f64> {
                 let mut x = xr.to_vec();
                 for step in postsolve.iter().rev() {
@@ -10049,7 +10100,7 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
     // 同値の等式を足したら、前処理をかけ直す (かけ直しもここを通り、成果があった間は次の回を回す)
     if !submip && !PRESOLVE_IN_SUBMIP.with(|f| f.get()) {
         match prelcg::round(&mut prob, verbose) {
-            prelcg::Round::Infeasible => return Some(Presolved::Infeasible),
+            prelcg::Round::Infeasible => return searched_infeasible(submip),
             prelcg::Round::Changed => match presolve_mip_depth(&prob, verbose, submip, lp_probe_secs, depth) {
                 Some(Presolved::Infeasible) => return Some(Presolved::Infeasible),
                 Some(Presolved::Reduced { prob: prob2, postsolve: post2, scaling: sc2 }) => {
@@ -10074,7 +10125,7 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
     // LP による固定・被約費用の固定を取り込む)。境界を締めたか同値の等式を足したら前処理をかけ直す (LP による固定はもうしない)
     if lp_probe_secs.is_some() && !submip && !PRESOLVE_IN_SUBMIP.with(|f| f.get()) && !prelcg::has('l') {
         match prelcg::round(&mut prob, verbose) {
-            prelcg::Round::Infeasible => return Some(Presolved::Infeasible),
+            prelcg::Round::Infeasible => return searched_infeasible(submip),
             prelcg::Round::Changed => match presolve_mip_depth(&prob, verbose, submip, None, depth) {
                 Some(Presolved::Infeasible) => return Some(Presolved::Infeasible),
                 Some(Presolved::Reduced { prob: prob2, postsolve: post2, scaling: sc2 }) => {
@@ -10104,7 +10155,7 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
     let skip_probe2 = DOMCOL_REPRESOLVING.with(|f| f.get()) && env_def!("ENOMOTO_MIP_DOMCOL_NOPROBE2", "1").is_some();
     if env_str!("ENOMOTO_MIP_NO_PROBING").is_none() && !skip_probe2 {
         match pre_staged("probe", &mut prob, |q| probe(q, verbose, submip)) {
-            Some(false) => return Some(Presolved::Infeasible),
+            Some(false) => return searched_infeasible(submip),
             Some(true) => return represolve_after_probe(prob, pre.postsolve_log, pre.scaling, verbose, submip, depth),
             _ => {}
         }

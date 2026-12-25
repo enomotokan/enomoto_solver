@@ -43,6 +43,19 @@ pub fn ipm_add(n: f64) {
     IPM_EXTRA.with(|e| e.set(e.get() + weights()[HEUR] * n));
 }
 
+thread_local! {
+    static IPM_DIAG: Cell<f64> = const { Cell::new(0.0) };
+}
+
+/// 診断用 (`ENOMOTO_MIP_TKSCAN=2`): 内点法の手間を [`ipm_work`] によらず数えたもの (単位は [`ipm_add`] の `n`)。どの判定にも使わない
+pub fn ipm_diag_add(n: f64) {
+    IPM_DIAG.with(|e| e.set(e.get() + n));
+}
+
+pub fn ipm_diag() -> f64 {
+    IPM_DIAG.with(|e| e.get())
+}
+
 /// このスレッドの手間の合計 ([`total`]) に内点法の手間 ([`ipm_add`]) も足したもの (試作 `ENOMOTO_MIP_G5SEQ_CONT` の交互の受け渡しの単位)
 pub fn total_with_ipm() -> f64 {
     total() + IPM_EXTRA.with(|e| e.get())
@@ -655,7 +668,9 @@ impl Gate {
     /// 主: スレッドが門で止まるか終わるまで待ち、その時点の状態を返す
     pub fn wait_paused(&self) -> GateState {
         let mut g = self.st.lock().unwrap();
-        while !(g.paused || g.done) {
+        // 止まった印だけでは足りない: [`Gate::grant`] の後、スレッドが起きて印を下ろすまでの間は前の印が残っていて、許した手間まで
+        // 進む前の状態を読んでしまう (analysis/memtree_20261224 の 5.15 節)。止まるときの手間は許した手間以上なので、それも見る
+        while !(g.done || (g.paused && g.progress >= g.granted)) {
             g = self.cv.wait(g).unwrap();
         }
         *g
@@ -809,4 +824,31 @@ pub fn restore(s: &Snap) {
     LX.with(|x| (0..LX_N).for_each(|k| x[k].set(s.1[k])));
     LXA.with(|x| (0..LX_N).for_each(|k| x[k].set(s.2[k])));
     DIAG.with(|c| c.set(s.3));
+}
+
+#[cfg(test)]
+mod gate_tests {
+    use super::*;
+
+    /// 許した直後に待っても、前に止まったときの状態ではなく、許した手間まで進んだ状態が返る
+    #[test]
+    fn wait_after_grant_sees_the_new_stop() {
+        let g = Gate::new(0.0);
+        let g2 = g.clone();
+        let h = std::thread::spawn(move || {
+            let _guard = install_gate(g2);
+            while !over() {
+                add(LPIT, 1);
+            }
+        });
+        let mut last = g.wait_paused();
+        for _ in 0..2000 {
+            g.grant(5e4); // LPIT 1 つの手間より大きく
+            let st = g.wait_paused();
+            assert!(st.progress >= st.granted && st.progress > last.progress, "{} {} {}", st.progress, st.granted, last.progress);
+            last = st;
+        }
+        g.stop();
+        h.join().unwrap();
+    }
 }

@@ -831,6 +831,11 @@ pub(super) fn fj2_search_from(p: &super::problem::MipProblem, lo: &[f64], up: &[
     fj2_search_shared(p, lo, up, start, time_cap, seed, stop, None)
 }
 
+/// FJ2 の 1 回の手間の上限。既定では上限なし (最後の改善からの上限で止まる)、`ENOMOTO_MIP_NOCONST=0` で前の形の「非零の数 × 1024」([`crate::noconst_pre`] の `fjtot`)
+fn fj2_total_cap(nnz: u64, mult: u64) -> u64 {
+    crate::noconst_pre::or(crate::noconst_pre::Np::FjTot, u64::MAX, (nnz << 10) * mult)
+}
+
 /// [`fj2_search_from`] で、同じ問題 `p` を探すほかのスレッドと行列を共有するもの (`share` は `p` ごとに 1 つ)
 #[allow(clippy::too_many_arguments)]
 pub(super) fn fj2_search_shared(p: &super::problem::MipProblem, lo: &[f64], up: &[f64], start: Option<&[f64]>, time_cap: f64, seed: u64, stop: Option<&std::sync::atomic::AtomicBool>, share: Option<&FjShare>) -> Option<Vec<f64>> {
@@ -846,9 +851,9 @@ pub(super) fn fj2_search_shared(p: &super::problem::MipProblem, lo: &[f64], up: 
     let halt = || stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) || past_end();
     let (mut s, mat, nnz, obj_ci) = fj_build(p, lo, up, start, seed, true, share, &halt)?;
     let mat = &*mat;
-    // 手間の上限 (非零の数 × 1024、最後の改善から × 256)。`ENOMOTO_T_MIP_FJ_EFFORT_MULT` 倍にする (診断用、既定 1)
+    // 手間の上限 (全体は [`fj2_total_cap`]、最後の改善からは非零の数 × 256)。`ENOMOTO_T_MIP_FJ_EFFORT_MULT` 倍にする (診断用、既定 1)
     let mult = tunable!("ENOMOTO_T_MIP_FJ_EFFORT_MULT", 1u64, u64).max(1);
-    let max_total = crate::noconst_pre::or(crate::noconst_pre::Np::FjTot, u64::MAX, (nnz.max(1) << 10) * mult);
+    let max_total = fj2_total_cap(nnz.max(1), mult);
     let max_since = (nnz.max(1) << 8) * mult;
     let start_viol = s.violated.len();
     let (mut first_steps, mut first_effort) = (u64::MAX, u64::MAX);
@@ -1399,7 +1404,7 @@ mod tests {
             let halt = || false;
             let b = super::FjEngine::new(&p, &col_lo, &col_up, None, seed, &halt).and_then(|mut e| {
                 let nnz = e.nnz().max(1);
-                e.run(nnz << 10, nnz << 8, &halt)
+                e.run(super::fj2_total_cap(nnz, 1), nnz << 8, &halt)
             });
             let bits = |v: &Option<Vec<f64>>| v.as_ref().map(|x| x.iter().map(|f| f.to_bits()).collect::<Vec<_>>());
             assert_eq!(bits(&a), bits(&b), "case {case}");
