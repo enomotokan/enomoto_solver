@@ -6192,6 +6192,8 @@ pub(crate) fn frag_diag() -> bool {
 /// `w`: 起動の判定の「温まった」の条件 (木の探索の経過が全体の時間の 5%) を `ENOMOTO_T_MIP_ROBUST_WARM_SECS` (既定 10) 秒で頭打ちにする
 /// (時間の上限が長いほど就くのが遅れるのを避ける)。
 /// `l`: 木の中の大近傍探索を、潜りの途中のノードでも呼べるようにする (既定は潜りの始めのノードだけ)。
+/// `L`: `l` に加えて `LNS_FREQ` (50) ノードおきの条件も外し、手間の貯えがあればどのノードでも呼ぶ。外側の木だけ (サブ MIP の中は変えない)。
+/// 1 ノードが重く、数百ノードしか進まない問題の診断用 (analysis/divelns_20261225)。
 pub(crate) fn robust_stall(c: char) -> bool {
     env_str!("ENOMOTO_MIP_ROBUST_STALL").is_some_and(|v| v.contains(c))
 }
@@ -25108,7 +25110,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let ga_slice = if self.gab.is_some() { self.gab_lns_budget } else { self.ga.as_ref().map_or(0.0, |g| g.slice()) };
                     let lns_avail_tk = if ga_lns { 0.5 * ga_slice } else { lns_avail_tk };
                     let lns_avail = if ga_lns { 0.5 * ga_slice * 1e-9 } else { lns_avail };
-                    if heur_ok && node.depth > 0 && self.incumbent.is_some() && if ga_on { ga_lns } else { (plunge_depth == 0 || robust_stall('l')) && self.nodes >= self.last_rins + lns_freq && lns_ok } {
+                    if heur_ok && node.depth > 0 && self.incumbent.is_some() && if ga_on { ga_lns } else { ((plunge_depth == 0 || robust_stall('l')) && self.nodes >= self.last_rins + lns_freq || !self.params.submip && robust_stall('L')) && lns_ok } {
                         if ga_lns {
                             if let Some(g) = self.ga.as_mut() {
                                 g.lns_grant = false;
