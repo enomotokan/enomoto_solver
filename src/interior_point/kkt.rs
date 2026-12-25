@@ -2376,6 +2376,10 @@ mod mf_variants {
                     let mut b = make();
                     b.set_variant(pack_bw, false, 0, 128, par_flops, seq_flops);
                     b.set_stream(true);
+                    if par_flops == 0.0 {
+                        // 子の更新行列を親の列で区切って並列に足す道 (小さな試験の行列では既定の下限に届かない) も通す
+                        b.set_ea_par(0.0);
+                    }
                     b.set_pool_grow(pack_bw != 5);
                     for rep in 0..2 {
                         let xa = solve(&mut a, seq);

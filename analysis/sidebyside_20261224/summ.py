@@ -5,6 +5,8 @@
 - 20 問ごと (と今そろっている所まで) に、def / highs の (秒 + 10) の相乗平均の比、問題ごとの log の比の 95% 区間 (1.96 × 標準誤差)、
   解けた数、片方だけ解けた問題を 1T・4T で出す。N を渡せば初めの N 問だけ。
 - 状態: highs の "Time limit reached" は時間切れ。killed・crash・not_solved は解けない回として上限 600 秒で数える (rel240d と同じ)。
+- 解けた数え方 (HEAD5 12-25 13:34): 600 秒以内に終わった回だけを解けたと数える (両ソルバーとも同じ)。過ぎて optimal・infeasible を返した回は
+  解けていない扱いで、「600 秒を過ぎて終わった回」の行に出す。
 - 食い違い: solu.json (rel240c) との不一致と、同じ問題・スレッドの def と highs の最適値の不一致・最適と実行不能の衝突。"""
 import collections, json, math, sys
 from pathlib import Path
@@ -43,7 +45,7 @@ done = [p for seg in runs for p in seg]
 def st(r):
     s = str(r["result"].get("status") or "").lower()
     return "time_limit" if s == "time limit reached" else s
-def solved(r): return st(r) in ("optimal", "infeasible")
+def solved(r): return st(r) in ("optimal", "infeasible") and (r["result"].get("time") or 0) <= TL
 def t(r): return min(r["result"].get("time") or TL, TL) if solved(r) else TL
 def num(v): return v if isinstance(v, (int, float)) and math.isfinite(v) else None
 def obj(r): return num(r["result"].get("objective"))
@@ -65,6 +67,8 @@ vers = collections.Counter(G[p][1][a].get("ver") for p in done for a in ARMS)
 print(f"  版 {dict(vers)}")
 odd = [(p, a, st(G[p][1][a])) for p in done for a in ARMS if st(G[p][1][a]) in ("", "crash", "killed", "error", "not_solved")]
 print(f"  crash・killed・not_solved {len(odd)} (解けない回として数える): {odd}")
+late = [(p, a, round(G[p][1][a]["result"]["time"], 2)) for p in done for a in ARMS if st(G[p][1][a]) in ("optimal", "infeasible") and not solved(G[p][1][a])]
+print(f"  600 秒を過ぎて終わった回 (解けていない扱い) {len(late)}: {late}")
 Ns = [int(sys.argv[1])] if len(sys.argv) > 1 else sorted({n for n in range(20, len(done) + 1, 20)} | ({len(done)} if done else set()))
 print("\n| 問題数 | 1T 比 [95% 区間] | 1T 解けた数 (当方 対 HiGHS) | 4T 比 [95% 区間] | 4T 解けた数 |\n|---:|---|---|---|---|")
 for n in Ns:
