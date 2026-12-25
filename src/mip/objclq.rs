@@ -24,7 +24,7 @@ use super::problem::MipProblem;
 
 /// `ENOMOTO_MIP_OBJCLQ` が入っているか。2026-12-20 に既定にした (利用者の承認)、analysis/slow_coll_20261219/pigeon.md 5 節。`0`・`off` で切 (前の形)
 pub(crate) fn on() -> bool {
-    env_def!("ENOMOTO_MIP_OBJCLQ", "1").is_some()
+    env_def!("ENOMOTO_MIP_OBJCLQ", "1").is_some() && !super::sumcut::lossless()
 }
 
 thread_local! {
