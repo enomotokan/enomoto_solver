@@ -414,7 +414,7 @@ pub(super) struct Dw {
     lp: TwoStageLp,
     nl: usize,
     cols: Vec<Col>,
-    seen: std::collections::HashSet<(usize, bool, Vec<u64>)>,
+    seen: crate::fixhash::HashSet<(usize, bool, Vec<u64>)>,
     /// 費用 0 の形 (実行不能の証明)
     zero: bool,
     big: f64,
