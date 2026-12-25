@@ -8910,7 +8910,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let n = self.p.n;
         let m = lp_rows.len();
         let feastol = PATHH_FEASTOL;
-        let bound_dist = |j: usize| -> f64 { pathh_bound_dist(vars, j) };
+        // 列ごとに 1 度だけ計る ([`Solver::path_aggregation`] と同じ)
+        let bdist: Vec<f64> = (0..n).map(|j| if vars.is_int[j] { 0.0 } else { pathh_bound_dist(vars, j) }).collect();
+        let bound_dist = |j: usize| -> f64 { bdist[j] };
         let (rtype, cont, col_rows, subst) = pathh_row_types(vars, lp_rows, n);
         // 試作 `ENOMOTO_MIP_AGGRSEL` (既定では使わない。analysis/aggrsel_20261121): 消す連続変数の相手の行を、乱数の位置から最初に
         // 使えるものでなく、SCIP の sepa_aggregation.c の行の点数 (|双対値| × 分数の活動量 / 行のノルム) が最も高いものにする。
@@ -9486,7 +9488,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 経路の候補が大きく増えて根の下界が伸びたので、再スタートを待たずに使う
         let m = if env_str!("ENOMOTO_MIP_PATH_ORIG_ONLY").is_some() { p.m } else { lp_rows.len() };
         // 連続変数の LP 値の、最も近い境界 (単純な上下限・変数上下限) までの距離
-        let bound_dist = |j: usize| -> f64 {
+        // 列ごとに 1 度だけ計る (LP の点はこの呼び出しの間変わらない。変数上下限が数千本ある列 (app1-2) では、段ごとに計り直すと分離の時間の大半を使っていた)
+        let dist = |j: usize| -> f64 {
             let xj = vars.x[j];
             let mut d = (xj - vars.lo[j]).min(vars.up[j] - xj);
             if let Some(vb) = vars.vb {
@@ -9499,6 +9502,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             d.max(0.0)
         };
+        let bdist: Vec<f64> = (0..n).map(|j| if vars.is_int[j] { 0.0 } else { dist(j) }).collect();
+        let bound_dist = |j: usize| -> f64 { bdist[j] };
         // 列 → 元の行 (短い行だけ)
         let mut col_rows: Vec<Vec<usize>> = vec![Vec::new(); n];
         if super::dyncount_cuts::recording() {
@@ -9515,10 +9520,30 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         // 行が LP で効いているか (活動量が上下限に近い)
-        let tight = |i: usize| -> bool {
+        let is_tight = |i: usize| -> bool {
             let r = vars.x[n + i];
             let (l, u) = (vars.lo[n + i], vars.up[n + i]);
             (r - l).abs() <= 1e-6 * (1.0 + l.abs()) || (u - r).abs() <= 1e-6 * (1.0 + u.abs())
+        };
+        // 行ごとに 1 度だけ計る (多くの行に出る連続列では、相手の行を選ぶたびに全部の行を見る)
+        let tightv: Vec<bool> = (0..m).map(is_tight).collect();
+        let tight = |i: usize| -> bool { tightv[i] };
+        // 試作 `ENOMOTO_MIP_PATHPICK=1` (既定は切、analysis/nearsolve_20261225/README.md): 相手の行を、列の行を全部見て乱数の点数で選ぶ代わりに、
+        // 効いている行を前に寄せた並びの中の乱数の位置から、最初の未使用の行を取る (効いている行を優先するのは同じ。乱数の使う数が変わる)
+        let fastpick = env_str!("ENOMOTO_MIP_PATHPICK").is_some_and(|v| v != "0");
+        let ntight: Vec<usize> = if fastpick {
+            col_rows
+                .iter_mut()
+                .map(|v| {
+                    let (mut a, b): (Vec<usize>, Vec<usize>) = v.iter().partition(|&&i| tightv[i]);
+                    let k = a.len();
+                    a.extend(b);
+                    *v = a;
+                    k
+                })
+                .collect()
+        } else {
+            Vec::new()
         };
         let mut agg = vec![0.0f64; n];
         let mut in_agg = vec![false; n];
@@ -9714,7 +9739,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let Some((j, _)) = best else { break };
                 // 相手の行: 未使用で j を含むもの。効いている行を優先し、同じ組では乱数で選ぶ
                 let mut pick: Option<(usize, f64)> = None;
-                for &i in &col_rows[j] {
+                if fastpick {
+                    let (t, all) = (ntight[j], col_rows[j].len());
+                    for (a, b) in [(0, t), (t, all)] {
+                        if pick.is_some() || a == b {
+                            continue;
+                        }
+                        let k0 = ((self.rand() * (b - a) as f64) as usize).min(b - a - 1);
+                        pick = (0..b - a).map(|k| col_rows[j][a + (k0 + k) % (b - a)]).find(|&i| !used_row[i]).map(|i| (i, 0.0));
+                    }
+                }
+                for &i in if fastpick { &[][..] } else { &col_rows[j][..] } {
                     if used_row[i] {
                         continue;
                     }
