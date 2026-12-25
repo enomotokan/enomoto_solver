@@ -30,3 +30,5 @@ python3 summ.py 1 in ecn; python3 summ.py 4 in ecn                             #
 - 残り (4T 18 問・1T 20 問) は書き出しもログの行も同じで、`ecn` は効いていない。
 - 4T はプロービングを塊に分け、上限も足した組の数も塊ごとに数えるので、swath2・satellites2-60-fs は 4T だけで上限に届く。1T の数えだけでは 4T の分は決められない。
 - 本走りは `jobs_ecn_t4_diff.json` (30 走) と `jobs_ecn_t1_diff.json` (18 走)。再スタートの後の前処理は、この数えでは見ていない。
+
+`python3 ecn23/all23.py <1|4>` が、縮めた走りから 23 問全体の比を出す。4T の 30 走は `res_ecn_t4.jsonl` に全部ある。1T は途中。

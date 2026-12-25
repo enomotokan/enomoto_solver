@@ -1,0 +1,92 @@
+"""中くらいの乱数の MIP で、我々の答えを HiGHS (ギャップ 0) と比べる。
+
+python3 run.py 出力.jsonl 真の値.jsonl スレッド 種 秒 MPS...
+  真の値: HiGHS 1T・ギャップ 0・秒の上限 (同じ「秒」) で解き、解を整数に丸めて元の行で確かめた値。真の値.jsonl に貯めて使い回す。
+  我々: 子プロセスで解く (ENOMOTO_MIP_THREADS=スレッド、ENOMOTO_T_MIP_SEED=種)。解も元の行で確かめる。
+  判定 (HiGHS が最適まで解けた問題だけ):
+    worse   我々が最適と言った値が真の値より悪い
+    infeas  実行不能の食い違い (どちらかだけが実行不能)
+    bound   我々の下界が真の値を越えた (時間切れでも)
+    solviol 我々の解が元の行を破る
+python3 run.py --one MPS 秒 スレッド 出力.json   (子プロセスの中身)
+"""
+import json, os, subprocess, sys, time
+import numpy as np
+HERE = os.path.dirname(os.path.abspath(__file__))
+TOL = 1e-6
+
+
+def check(lp, x):
+    """解 x の、元の行・境界・整数性の破れの最大と目的値。"""
+    x = np.asarray(x, float); A = lp.a_matrix_; ac = np.zeros(lp.num_row_)
+    st, ix, vl = np.array(A.start_), np.array(A.index_), np.array(A.value_)
+    for j in range(lp.num_col_): ac[ix[st[j]:st[j + 1]]] += vl[st[j]:st[j + 1]] * x[j]
+    v = max(0.0, float(np.max(np.array(lp.row_lower_) - ac, initial=0)), float(np.max(ac - np.array(lp.row_upper_), initial=0)),
+            float(np.max(np.array(lp.col_lower_) - x, initial=0)), float(np.max(x - np.array(lp.col_upper_), initial=0)))
+    it = [j for j, t in enumerate(lp.integrality_) if int(t) == 1]
+    if it: v = max(v, float(np.max(np.abs(x[it] - np.round(x[it])))))
+    return v, float(np.dot(lp.col_cost_, x) + lp.offset_)
+
+
+def highs(f, tl):
+    import highspy
+    h = highspy.Highs(); h.setOptionValue('output_flag', False); h.setOptionValue('threads', 1)
+    h.setOptionValue('time_limit', tl); h.setOptionValue('mip_rel_gap', 0.0); h.setOptionValue('mip_abs_gap', 0.0)
+    h.readModel(f); t = time.perf_counter(); h.run(); t = time.perf_counter() - t
+    st = h.modelStatusToString(h.getModelStatus()); i = h.getInfo(); lp = h.getLp()
+    r = dict(status=st, time=t, objective=i.objective_function_value, bound=i.mip_dual_bound, nodes=i.mip_node_count, version=h.version())
+    if st == 'Optimal':
+        x = np.array(h.getSolution().col_value); it = [j for j, q in enumerate(lp.integrality_) if int(q) == 1]
+        x[it] = np.round(x[it]); v, o = check(lp, x)
+        r.update(viol=v, true=o if v < 1e-6 else None)  # 丸めて行を破るなら真の値にしない
+    return r
+
+
+if sys.argv[1] == '--one':
+    sys.path.append(HERE + '/../../scripts')
+    from pathlib import Path
+    import run_miplib_benchmark as b
+    from enomoto_solver import benchmark_highs as bh
+    f, tl, th, o = sys.argv[2], float(sys.argv[3]), int(sys.argv[4]), sys.argv[5]
+    m = b._read_our_model_compat(bh, Path(f))[0]
+    t = time.perf_counter(); r = m.solve(None, False, tl, None, None, th); t = time.perf_counter() - t
+    g = lambda k: r.get(k) if hasattr(r, 'get') else getattr(r, k, None)
+    x = g('x')
+    json.dump(dict(status=g('status'), time=t, objective=g('objective'), bound=g('best_bound'), nodes=g('nodes'),
+                   x=None if x is None else [float(v) for v in x]), open(o, 'w'))
+    sys.exit()
+
+out, tru, th, seed, tl = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], float(sys.argv[5])
+T = {r['name']: r for r in map(json.loads, open(tru))} if os.path.exists(tru) else {}
+done = {(r['name'], r['th'], r['seed']) for r in map(json.loads, open(out))} if os.path.exists(out) else set()
+import highspy
+for f in sys.argv[6:]:
+    n = os.path.basename(f).rsplit('.mps', 1)[0]
+    if (n, th, seed) in done: continue
+    if n not in T:
+        T[n] = dict(name=n, **highs(f, tl)); open(tru, 'a').write(json.dumps(T[n]) + '\n')
+    h = T[n]
+    env = {k: v for k, v in os.environ.items() if not k.startswith('ENOMOTO_')}
+    env.update(OPENBLAS_NUM_THREADS='1', ENOMOTO_MIP_THREADS=th, ENOMOTO_T_MIP_SEED=seed)
+    tmp = f'/tmp/claude-0/s/181840682839/scratchpad/mf_{os.getpid()}.json'
+    if os.path.exists(tmp): os.remove(tmp)
+    try:
+        p = subprocess.run([sys.executable, __file__, '--one', f, str(tl), th, tmp], env=env, capture_output=True, text=True, timeout=tl + 300, cwd='/')
+        r = json.load(open(tmp)); r['exit'] = p.returncode
+    except Exception as e:
+        r = dict(status='crash', err=repr(e)[:300])
+    x = r.pop('x', None); bad = []
+    rd = highspy.Highs(); rd.setOptionValue('output_flag', False); rd.readModel(f); lp = rd.getLp()
+    if x is not None and r.get('status') in ('optimal', 'time_limit', 'node_limit'):
+        v, o = check(lp, x); r['viol'] = v
+        if v > 1e-5: bad.append('solviol')
+    tv = h.get('true'); st = str(r.get('status')).lower()
+    if h['status'] == 'Optimal' and tv is not None:
+        sc = max(1.0, abs(tv))
+        if st == 'optimal' and r['objective'] is not None and r['objective'] > tv + TOL * sc: bad.append('worse')
+        if st == 'infeasible': bad.append('infeas')
+        if r.get('bound') is not None and r['bound'] > tv + TOL * sc: bad.append('bound')
+    elif h['status'] == 'Infeasible' and st == 'optimal': bad.append('infeas')
+    rec = dict(name=n, th=th, seed=seed, tl=tl, highs=h['status'], true=tv, bad=bad, **r)
+    open(out, 'a').write(json.dumps(rec) + '\n')
+    print(n, th, seed, h['status'], f"{h['time']:.1f}s", tv, '|', r.get('status'), r.get('objective'), r.get('bound'), r.get('nodes'), f"{r.get('time', 0):.1f}s", bad or '', flush=True)
