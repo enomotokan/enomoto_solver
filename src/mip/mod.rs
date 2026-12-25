@@ -6815,16 +6815,22 @@ fn rowdom(p: MipProblem, mode: &str, _verbose: bool) -> MipProblem {
             why = Some("the presolve stop or deadline");
         } else if done == 0.0 {
             t_run = std::time::Instant::now();
-            let spt = premarg::secs_per_tick();
-            est_secs = spt.map(|s| est * wpre * s);
-            if est_secs.zip(presolve_secs_left()).is_some_and(|(e, left)| e > left) {
+            let el = premarg::expect_left(est * wpre);
+            est_secs = el.map(|e| e.0);
+            if el.is_some_and(|(e, left)| e > left) {
                 why = Some("the expected seconds exceed the presolve time left");
             } else if est > 0.0 && marg.is_some_and(|m| gain_ub / (est * wpre) < m) {
                 why = Some("the efficiency bound is below the presolve marginal efficiency");
             }
         } else {
-            let el = t_run.elapsed().as_secs_f64();
-            if presolve_secs_left().is_some_and(|left| el * ((est - done).max(0.0) / done) > left) {
+            // 1 スレッドの手間の時計では、残りの見込みも手間の秒で数える (壁時計の期限は上の `presolve_stop` が守る)
+            let over = if solver::rr2_det() {
+                premarg::work_left().is_some_and(|left| (est - done).max(0.0) * wpre * 1e-9 > left)
+            } else {
+                let el = t_run.elapsed().as_secs_f64();
+                presolve_secs_left().is_some_and(|left| el * ((est - done).max(0.0) / done) > left)
+            };
+            if over {
                 why = Some("the projected seconds exceed the presolve time left");
             }
         }

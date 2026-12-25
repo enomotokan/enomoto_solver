@@ -9412,7 +9412,7 @@ fn dependent_equalities(p: &MipProblem, params: &MipParams) -> Option<Vec<bool>>
             }
             if super::presolve_stop() {
                 why = Some("the presolve stop or deadline");
-            } else if dense_once && w > 0 && super::premarg::secs_per_tick().zip(super::presolve_secs_left()).is_some_and(|(spt, left)| w as f64 * crate::ticks::weight(crate::ticks::PRE) * spt > left) {
+            } else if dense_once && w > 0 && super::premarg::expect_left(w as f64 * crate::ticks::weight(crate::ticks::PRE)).is_some_and(|(e, left)| e > left) {
                 why = Some("the expected seconds of the dense QR exceed the time left");
             } else if dense_once && w > 0 && dense_bytes > 0 && crate::memguard::on() && crate::memguard::limit().zip(crate::memguard::current()).is_some_and(|(l, c)| dense_bytes > l.saturating_sub(c)) {
                 why = Some("the dense QR matrix does not fit in the free memory");
