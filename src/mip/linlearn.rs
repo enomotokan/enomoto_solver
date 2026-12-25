@@ -507,7 +507,7 @@ impl Drop for LinPool {
             let e = &self.ext_st;
             let live = self.rows.iter().filter(|w| w.ext.is_some()).count();
             let (ck, bad) = check_stats();
-            eprintln!("LINLEARN_EXT: added {} dup {} conflicts {} tightened {} retargets {} live {live} checked {ck} bad {bad}", e[0], e[1], e[2], e[3], e[4]);
+            diag_log!("LINLEARN_EXT: added {} dup {} conflicts {} tightened {} retargets {} live {live} checked {ck} bad {bad}", e[0], e[1], e[2], e[3], e[4]);
         }
         // 既定で入った後は、数えの行は環境変数を明示したとき (と LINLEARN_CHECK のとき) だけ出す (既定の実行の標準エラーを汚さない)
         if (env_str!("ENOMOTO_MIP_LINLEARN").is_some() || check_on()) && (self.st[0] > 0 || self.s2[s2::CALLS] > 0) {

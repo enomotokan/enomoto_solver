@@ -199,12 +199,16 @@ impl FjMat {
 
 /// 同じ問題を探すスレッドの間で [`FjMat`] を 1 つにするための置き場所。最初に要ったスレッドが組み立て、ほかはそれを待って使う
 #[derive(Default)]
-pub(crate) struct FjShare(std::sync::Mutex<Option<std::sync::Arc<FjMat>>>);
+pub(crate) struct FjShare {
+    mat: std::sync::Mutex<Option<std::sync::Arc<FjMat>>>,
+    /// 同じ問題の Local-MIP の「整数を固定した LP」(`localmip/contlp.rs`) の行列
+    pub(crate) lp: std::sync::Arc<crate::simplex::mip_lp::LpShare>,
+}
 
 impl FjShare {
     fn get(&self, p: &super::problem::MipProblem, halt: &dyn Fn() -> bool) -> Option<std::sync::Arc<FjMat>> {
         loop {
-            match self.0.try_lock() {
+            match self.mat.try_lock() {
                 Ok(mut g) => {
                     if g.is_none() {
                         *g = FjMat::build(p, &[], halt).map(std::sync::Arc::new);

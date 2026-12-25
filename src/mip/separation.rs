@@ -2100,7 +2100,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.smat.lcgclq_graph = Some((std::sync::Arc::new(g), ge.len()));
         }
         let g = self.smat.lcgclq_graph.as_ref().unwrap().0.clone();
-        let raws = g.separate(x, rmcut!("ENOMOTO_T_MIP_CLIQUE_MAX", 100usize, crate::mip::rmcut::NO_CAP, usize));
+        let raws = g.separate(x, tunable!("ENOMOTO_T_MIP_CLIQUE_MAX", 100usize, usize));
         st[5].fetch_add(raws.len() as u64, Relaxed);
         let mut out = Vec::new();
         for raw in raws {
@@ -2154,7 +2154,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     fn clique_trial_lp_cap(&mut self, root_iters: u64, cap: Option<(u64, f64)>, min_eff: f64) -> Option<(f64, f64, usize, usize, usize)> {
         let g = self.clique_graph_use('d');
         let x = self.lp.col_values();
-        let cuts = g.separate(&x, rmcut!("ENOMOTO_T_MIP_CLIQUE_MAX", 100usize, crate::mip::rmcut::NO_CAP, usize));
+        let cuts = g.separate(&x, tunable!("ENOMOTO_T_MIP_CLIQUE_MAX", 100usize, usize));
         if cuts.is_empty() {
             return None;
         }
@@ -2418,7 +2418,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// `sigmoid`・`sigmoid_a` の 1 ラウンドの clique カットの本数の上限 (それ以外は `None`)
     fn clique_sig_max(&self) -> Option<usize> {
         let f = self.smat.clique_sig.filter(|_| clique_sig_mode())?;
-        Some((f * rmcut!("ENOMOTO_T_MIP_CLIQUE_MAX", 100usize, crate::mip::rmcut::NO_CAP, usize) as f64).round() as usize)
+        Some((f * tunable!("ENOMOTO_T_MIP_CLIQUE_MAX", 100usize, usize) as f64).round() as usize)
     }
 
     /// 試作 `sigmoid_a` (適応): 根のループの `ENOMOTO_T_MIP_CLIQUE_SIG_ADAPT_ROUND` (3) ラウンド目の始めに、今の LP 解で破れる clique カットだけを
@@ -3640,6 +3640,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_ROOTRESTART2` の `m` ([`Solver::rr2_cut_restart_due`]): ラウンドの頭ごとに、残りのラウンドの縮む分と再スタートの手間を比べる
         let rr2_m = !self.params.submip && job.is_none() && self.snap.is_none() && super::solver::rootrestart2('m') && super::early_restart_on();
         let t_rr2 = std::time::Instant::now();
+        // 診断 `ENOMOTO_MIP_DIAG_LOOPOBJ` ([`super::solver::Solver::diag_loopobj`])
+        let diag_lo = self.params.verbose && env_str!("ENOMOTO_MIP_DIAG_LOOPOBJ").is_some();
+        let mut lo_st = (f64::NAN, Vec::new());
+        // 試作 `ENOMOTO_MIP_LOOPOBJ` ([`super::solver::Solver::loopobj_prop`]): 最後に伝播した打ち切り値、このループで固めた列があるか
+        let loopobj = rr2_m && env_str!("ENOMOTO_MIP_LOOPOBJ").is_some();
+        let (mut lo_cut, mut lo_any) = (f64::INFINITY, false);
         let tk_rr2 = crate::ticks::total();
         let l63_min = tunable!("ENOMOTO_T_MIP_LOSE6_3_CUTRESTART_MIN", 3usize, usize);
         // 試作 `ENOMOTO_MIP_CUTPIPE` ([`cutpipe_mode`]): 前のラウンドの LP の間に先回りで分離した候補 (今の頂点, 面の頂点) と、数 (使ったラウンド, 先回りの候補, 使えた候補)
@@ -3656,13 +3662,24 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 cutstop = "gap_closed";
                 break;
             }
+            if rr2_m && diag_lo && !self.early_restart && !self.rr2_m_off {
+                let el = if super::solver::rr2_det() { (crate::ticks::total_quiet() - tk_rr2) * 1e-9 } else { t_rr2.elapsed().as_secs_f64() };
+                self.diag_loopobj(&mut lo_st, round_ctr, el / round_ctr.max(1) as f64 * max_rounds.saturating_sub(round_ctr) as f64);
+            }
+            // 受け取る点 (ラウンドの頭) で、打ち切り値が下がっていたときだけ 1 度
+            let mut lo_new = 0usize;
+            if loopobj && !self.early_restart && !self.rr2_m_off && self.incumbent.is_some() && self.prune_limit() < lo_cut {
+                lo_cut = self.prune_limit();
+                lo_new = self.loopobj_prop();
+                lo_any |= lo_new > 0;
+            }
             if rr2_m && round_ctr >= 1 && !self.early_restart && !self.rr2_m_off {
                 // 残りのラウンドの見込み: ここまでの 1 ラウンドの平均の秒 × 残りのラウンドの数
                 // 1 スレッドの決定的な時計 ([`super::solver::rr2_det`]) なら手間の秒
                 let el = if super::solver::rr2_det() { (crate::ticks::total() - tk_rr2) * 1e-9 } else { t_rr2.elapsed().as_secs_f64() };
                 let per = el / round_ctr as f64;
                 let w = per * max_rounds.saturating_sub(round_ctr) as f64;
-                if let Some(nw) = self.rr2_cut_restart_due(w) {
+                if let Some(nw) = self.rr2_cut_restart_due(w, lo_any) {
                     self.early_restart = true;
                     self.er_at.get_or_insert_with(std::time::Instant::now);
                     self.l63_cut_left = true;
@@ -3671,6 +3688,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         eprintln!("MIP: early restart: {nw} integer columns fixable by reduced costs at cut round {round_ctr} (newly fixed {}), leaving the cut loop (ENOMOTO_MIP_ROOTRESTART2 m, {:.2}s)", self.newly_fixed_ints(), self.start.elapsed().as_secs_f64());
                     }
                     cutstop = "early_restart";
+                    break;
+                }
+            }
+            if lo_new > 0 {
+                self.loopobj_lp();
+                if self.root_gap_closed() {
+                    cutstop = "gap_closed";
                     break;
                 }
             }
@@ -11070,7 +11094,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             cands.append(&mut pp.clique);
         } else if clique_on {
             let g = self.clique_graph_use('d');
-            let clq_lim = super::dyncount_cuts::val(super::dyncount_cuts::CLIQUE_MAX, self.clique_sig_max().unwrap_or_else(|| rmcut!("ENOMOTO_T_MIP_CLIQUE_MAX", 100usize, crate::mip::rmcut::NO_CAP, usize)));
+            let clq_lim = super::dyncount_cuts::val(super::dyncount_cuts::CLIQUE_MAX, self.clique_sig_max().unwrap_or_else(|| tunable!("ENOMOTO_T_MIP_CLIQUE_MAX", 100usize, usize)));
             let clq_raws = g.separate(x, clq_lim);
             super::dyncount_cuts::mark(super::dyncount_cuts::CLIQUE_MAX, clq_raws.len() > clq_lim / 2, clq_raws.len() >= clq_lim);
             for raw in clq_raws {
@@ -12636,7 +12660,7 @@ fn sep_parallel_parts(c: &SepParCtx, row_m: usize, zh_on: bool, clique: Option<&
                             }
                             1 => {
                                 if let Some(g) = clique {
-                                    for raw in g.separate(c.x, rmcut!("ENOMOTO_T_MIP_CLIQUE_MAX", 100usize, crate::mip::rmcut::NO_CAP, usize)) {
+                                    for raw in g.separate(c.x, tunable!("ENOMOTO_T_MIP_CLIQUE_MAX", 100usize, usize)) {
                                         fin(raw, &mut cs);
                                     }
                                 }

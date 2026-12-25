@@ -617,6 +617,9 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
         };
         let (lo0, up0) = (sp.col_lo.clone(), sp.col_up.clone());
         let mut lm = super::localmip::LocalMip::new(sp, &lo0, &up0, seed ^ 0x6A09_E667_F3BC_C909 ^ ver, true);
+        if let (Some(l), Some(s)) = (lm.as_mut(), fj_share.as_ref()) {
+            l.set_lp_share(&s.lp);
+        }
         // `Y`: 版を替えて探し始めるまでの秒 (乗り換えの手間の見積もり、[`refresh`])
         sh.setup_ns.fetch_max(t_setup.elapsed().as_nanos().min(u64::MAX as u128) as u64, Ordering::Relaxed);
         let (mut fj_lo, mut fj_up) = (lo0.clone(), up0.clone());
@@ -883,6 +886,9 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
                 }
                 if pol_lm.is_none() {
                     pol_lm = super::localmip::LocalMip::new(sp, &lo0, &up0, seed ^ 0x504F_4C49_5348_4C4D ^ ver, true);
+                    if let (Some(l), Some(s)) = (pol_lm.as_mut(), fj_share.as_ref()) {
+                        l.set_lp_share(&s.lp);
+                    }
                 }
                 if let Some(l) = pol_lm.as_mut() {
                     l.set_start(&cur.1);
@@ -1314,6 +1320,16 @@ fn pre1t_orig_on() -> bool {
 /// `ENOMOTO_MIP_PRE1T_INFFIRST=p`・`po` (既定は `po`): 前処理が実行不能を示さずに終わった後 (前処理の後の問題 `prob`) に呼ぶ。1 スレッドの FJ の用意が残っていれば
 /// ここで回す (解は [`take_presolve_solution`] で開始解の候補になる)
 pub(crate) fn pre1t_at_presolve_end(prob: &MipProblem) {
+    // 前処理の後に、決まっていない列を含む行がなければ、最適解は列ごとに境界で決まるので FJ は要らない
+    // (ex9・ex10 1T で 2.3・2.4 秒を使い、解も使われなかった、analysis/ex9pre_20261225)
+    if (0..prob.n).all(|j| prob.col_lo[j] == prob.col_up[j] || prob.cols[j].is_empty()) {
+        LCGX.with(|c| {
+            let mut c = c.borrow_mut();
+            c.pre1t = None;
+            c.pre1t_prob = None;
+        });
+        return;
+    }
     if has('L') && pre1t_inffirst_mode() == 2 {
         // `o`: 最初の LCG の回の時点の問題を取っておいたなら、それで回す
         match LCGX.with(|c| c.borrow_mut().pre1t_prob.take()) {
@@ -1344,7 +1360,7 @@ pub(crate) fn inffirst_end(prob: &MipProblem, infeasible: bool) {
     if infeasible {
         let v = LCGX.with(|c| c.borrow_mut().pre1t.take()).is_some_and(|p| p.3);
         if v {
-            eprintln!("MIP: PRE1T_INFFIRST: the first presolve LCG round proved infeasibility; the 1-thread FJ + Local-MIP is skipped");
+            diag_log!("MIP: PRE1T_INFFIRST: the first presolve LCG round proved infeasibility; the 1-thread FJ + Local-MIP is skipped");
         }
         return;
     }
