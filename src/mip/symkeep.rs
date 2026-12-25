@@ -62,7 +62,7 @@ struct State {
 }
 
 struct RowsMemo {
-    rows: Vec<Vec<(usize, f64)>>,
+    rows: super::problem::Shared<Vec<Vec<(usize, f64)>>>,
     row_lo: Vec<f64>,
     row_up: Vec<f64>,
     /// 生成元ごとに、行が行に写るか (確かめていなければ `None`)

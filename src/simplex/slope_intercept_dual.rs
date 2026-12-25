@@ -1603,6 +1603,7 @@ fn fast_finish_dual_bad(std: &StdForm, basis_pos: &[Option<usize>], nb_status: &
 fn fast_finish(std: &StdForm, basis: &[usize], basis_pos: &[Option<usize>], nb_status: &[Option<NbStatus>], cache: &ColCache, n_orig: usize, lu: sparse_lu::FtLu, d: &[f64]) -> Result<SimplexResult, sparse_lu::FtLu> {
     xprof("main");
     let Some((x_b_base, x_b_slope)) = solve_x_b(std, &lu, nb_status, cache) else { return Err(lu) };
+    crate::ticks::lp_touch(crate::ticks::LT_SETUP, std.n_total + std.n_rows);
     if x_b_slope.iter().any(|&v| v != 0.0) {
         return Err(lu);
     }
@@ -2519,6 +2520,7 @@ fn warm_start_basis(
 ) -> bool {
     let m = std.n_rows;
     let n_total = std.n_total;
+    crate::ticks::lp_touch(crate::ticks::LT_SETUP, n_total + m);
     let warm_d = WARM_D.with(|w| w.borrow_mut().take()).filter(|d| d.len() == n_total);
     if wb.len() != m {
         return false;
@@ -3471,6 +3473,7 @@ fn residual_norm_affine(
     scratch_slope: &mut [f64],
 ) -> (f64, f64) {
     debug_assert!(scratch_base.iter().all(|&v| v == 0.0));
+    crate::ticks::lp_touch(crate::ticks::LT_CHK, std.n_rows + basis.iter().map(|&j| std.cols.col(j).len()).sum::<usize>());
     // `rhs_slope` が空なのは `delta = 0` の合図で、そのとき `x_b_slope` も正確に 0 なので、
     // 傾きチャネルの残差は正確に `0.0`。計算せずに直接返す(全経路の値とビット同一)。
     if rhs_slope.is_empty() {
@@ -3566,6 +3569,7 @@ fn residual_scale_affine(
 /// ([`resolve_x_b_into`]・[`residual_norm_affine`]・`solve_x_b`)への「`M` 係数はもう無い」
 /// という 1 語の合図になる。非基底列の値が得られなければ `None`。
 fn compute_rhs_affine(std: &StdForm, cache: &ColCache, nb_status: &[Option<NbStatus>]) -> Option<(Vec<f64>, Vec<f64>)> {
+    crate::ticks::lp_touch(crate::ticks::LT_CHK, std.n_total + std.cols.nnz());
     let m = std.n_rows;
     let mut rhs_base = std.b.clone();
     let mut rhs_slope: Vec<f64> = Vec::new();
@@ -4311,6 +4315,7 @@ fn width_plain(std: &StdForm, j: usize) -> f64 {
 /// 引数: `active_cost` は摂動済みコスト、`cb_buf`/`scratch`/`y_buf` は長さ `m` の作業領域
 /// (`y_buf` には `y = B^-T c_B` が残る)、`d` は出力(長さ `n_total`)。
 fn fresh_d_into(std: &StdForm, lu: &sparse_lu::FtLu, basis: &[usize], basis_pos: &[Option<usize>], active_cost: &[f64], cb_buf: &mut [f64], scratch: &mut [f64], y_buf: &mut [f64], d: &mut [f64]) {
+    crate::ticks::lp_touch(crate::ticks::LT_CHK, std.n_total + std.cols.nnz());
     for i in 0..std.n_rows {
         cb_buf[i] = active_cost[basis[i]];
     }
@@ -5019,6 +5024,7 @@ impl PriceMat {
     }
 
     fn build(std: &StdForm, nb_status: &[Option<NbStatus>], nonbasic_only: bool) -> Option<PriceMat> {
+        crate::ticks::lp_touch(crate::ticks::LT_SETUP, std.n_total + std.rows.nnz());
         let m = std.n_rows;
         let n_total = std.n_total;
         let mut start: Vec<usize> = Vec::with_capacity(m + 1);
@@ -5159,6 +5165,8 @@ pub(crate) fn set_price_key(key: Option<u64>) {
 
 /// [`solve_slope_intercept_dual_with`] の本体。`BIG` は新しい疎経路 (stormG2 報告 §4 の策) を使うか。
 fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate::types::LpOptions, safe_pivot: bool) -> Option<SimplexResult> {
+    let _tk = crate::mip::tkscan::span2("dual");
+    crate::ticks::lp_touch(crate::ticks::LT_SETUP, std.n_total + std.n_rows);
     // `ENOMOTO_T_DUAL_RANGE_CHECK=6` ([`polish_with_true_bounds`]): 反転するまでの手間を測る起点
     if tunable!("ENOMOTO_T_DUAL_RANGE_CHECK", 1usize, usize) == 6 {
         DUAL_T0.with(|c| c.set(crate::ticks::total()));
@@ -6518,6 +6526,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         if !chuzr_heap_ready {
         timed!(profile_phases, prof_phases::CHUZR, {
             dse.need(&lu, &infeasible_rows.rows);
+            crate::ticks::lp_touch(crate::ticks::LT_ROW, infeasible_rows.rows.len());
             for &i in &infeasible_rows.rows {
                 // 行のメンバーシップを最後に判定した時点でキャッシュした逸脱(`RowDevCache`)。
                 let (d_dir, dev) = (row_dev.dir[i], row_dev.dev[i]);
@@ -6975,6 +6984,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             last_rho_nnz = n_priced;
             if price_dense_now {
                 price_dense_collect(&a_p, &mut touched_cols);
+                crate::ticks::lp_touch(crate::ticks::LT_RATIO, n_total);
                 if !BIG && memlp_check() {
                     // 照合: 通常の形で作り直した `a_p` のビットと触れた列の集合が同じか。触れた順は下の選びの照合で使う
                     let (mut a2, mut t2) = (vec![AP_EMPTY; n_total], vec![false; n_total]);
@@ -7046,6 +7056,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             if cand_scratch.len() < touched_cols.len() {
                 cand_scratch.resize(touched_cols.len(), Cand { j: 0, hat_alpha: 0.0, ratio: 0.0 });
             }
+            crate::ticks::lp_touch(crate::ticks::LT_RATIO, touched_cols.len());
             let d_dir_f = d_dir as f64;
             // 残した候補数。
             let mut k: usize;
@@ -8580,6 +8591,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                     }
                 }
             }
+            crate::ticks::lp_touch(crate::ticks::LT_ROW, xb_list_len.unwrap_or(m));
             x_b_base[r] = nb_val_q.base + theta_base;
             x_b_slope[r] = snap_slope(nb_val_q.slope + theta_slope);
         });
@@ -8839,6 +8851,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         }
         timed!(profile_phases, prof_phases::DUAL_UPDATE, {
             // 更新と `a_p` のクリアを 1 パスで行う。
+            crate::ticks::lp_touch(crate::ticks::LT_DUPD, touched_cols.len());
             if BIG {
                 if prefetch_on {
                     dual_update_prefetch(&touched_cols, &mut d, &mut a_p, &mut touched, theta_d, prefetch_dist);
