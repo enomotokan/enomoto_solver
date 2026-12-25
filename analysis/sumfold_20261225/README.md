@@ -162,3 +162,15 @@ neos-3656078-kumeu (1T、元 = 前処理の後の `.p`、非零 47344):
   bab6 の既定は 28 回で止まり、子の 32 回より 4000 低い。同じ回数でも後の回ほど差が開く。
 - square41 も `pf` の縮小なしなら完走し (常駐 9.7 GB)、既定の根を上回る。P3c の条件は 6 問中 4 問になった。
 - 子の前処理は 3 問とも要る。
+
+## 残り 39 問 (JJTM、`tl_JJTM.jsonl`、版 5e0f9adb12 の release、1T・直列)
+
+`rest_jobs.lst` の 76 走 (38 問 × 既定・子の縮小なし、どちらも 300 秒。neos-5107597-kakapo は畳めないので外した)。表は `summ_tl.py` の出力 `sum_tl_JJTM.md`。
+前の 66 問の表 (既定をノード 1 で止めた秒と同じ秒だけ子を回す) とは比べ方が違うので混ぜない。
+
+- 下界が最適値を越えた誤りは 0 (joes・roll3000・supportcase12・cygnet は最適値の表の丸めの差、相対 1e-9 以内)。crash・hang なし (s100 も 300 秒で終わった)。
+- 子の根のカット後が既定の根のカット後より上: 38 組中 11 (swath3・swath1・neos-4954672-berkel・nw04・roll3000・var-smallemery-m6j6・sct2・
+  physiciansched3-3・uct-subprob・neos-3627168-kasai・neos-860300)。300 秒の終わりで上: 4 (berkel・sct2・physiciansched3-3・netdiversion)。
+- 子が大きく下: neos-3046615-murg (既定は 37 秒で最適 1600、子は 300 秒で 473.8)、neos-5093327-huahum (子は 2.5 秒で最適 3934、既定の根 4408.5)、
+  map10・map16715-04 (子の根が既定の根より 1〜4 下)。
+- 既定の手間を 6 倍にした根 (`+lc`) との比べはこの 39 問では測っていない。
