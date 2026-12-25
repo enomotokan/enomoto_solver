@@ -8,7 +8,7 @@ python bounds.py --one MPS 秒 ノードの上限 (0 = なし)
 """
 import json, os, subprocess, sys
 if sys.argv[1] == '--one':
-    sys.path.append('/home/user/enomoto_solver/scripts')
+    sys.path.append(os.path.dirname(os.path.abspath(__file__)) + '/../../scripts')
     from pathlib import Path
     import time
     import run_miplib_benchmark as b
@@ -41,10 +41,14 @@ def run(n, arm, f, tl, nl):
 
 for n in open(lst).read().split():
     if (n, 'end') in done: continue
-    T = run(n, 'def', f'{mb}/{n}.mps.gz', 300, 1).get('time') or 300
+    d = run(n, 'def', f'{mb}/{n}.mps.gz', 300, 1); T = d.get('time') or 300; best = -float('inf')
     for arm in ('of', 'pf'):
         f = f'{dd}/{n}.{arm}.mps'
         if not os.path.exists(f): continue
         r = run(n, arm, f, min(max(T, 0.05), 300), 0)
+        best = max(best, float('inf') if r.get('status') == 'infeasible' else r['best_bound'] if r.get('best_bound') is not None else best)
         if r.get('status') == 'time_limit' and not (r.get('nodes') or 0) > 1: run(n, arm + 'r', f, 300, 1)
+    # 対照: 畳んだ形が上回ったら、既定も同じ秒だけノードの制限なしで解く (畳みの得と探索の得を分ける)
+    b = d.get('best_bound'); b = -float('inf') if b is None else -b if 'max' in d.get('sense', '') else b
+    if d.get('status') != 'optimal' and best > b + 1e-6 * (1 + abs(b) if abs(b) < 1e300 else 1): run(n, 'dt', f'{mb}/{n}.mps.gz', min(max(T, 0.05), 300), 0)
     with open(out, 'a') as h: h.write(json.dumps(dict(n=n, arm='end')) + '\n')

@@ -2805,6 +2805,13 @@ pub(crate) fn probe_replace(prob: &mut MipProblem, verbose: bool) -> (Option<boo
     (Some(true), eq, fixed, tightened)
 }
 
+/// 試作 `ENOMOTO_MIP_PRBSHRINK=1` (既定では使わない。analysis/ex9pre_20261225、HEAD5 の依頼): `P` の巡の後、固定した 0-1 列の非零が残りの列の非零より
+/// 多ければ、次の巡を回さずに前処理のかけ直しへ戻る。次の巡は固定した列を含む元の行列の上で回るので、縮めた後の問題で回し直すほうが安い
+/// (ex9 4T: 8476 列中 8168 列を固定した後の 2 巡目に 2.7 秒、縮めた後の 1 巡は 0.1 秒)
+fn prbshrink() -> bool {
+    env_str!("ENOMOTO_MIP_PRBSHRINK").is_some_and(|v| v != "0" && v != "off")
+}
+
 /// `ENOMOTO_MIP_PRBPAR` (2026-12-13 から既定は入、`=0`・`off` で前の形。analysis/parlcg_20261213・combo_20261213、HEAD5 の割り当て・利用者の承認。
 /// 根拠は [`super::fj::parhold`] と同じ cmb の比べ):並列 (`ENOMOTO_MIP_THREADS` > 1) の
 /// PRELCG `P` の探り ([`lcg_probe`]) で、巡の列を K = min(スレッドの数, 256 列の塊の数) 個に分け (列の並びで k 番目ごと)、それぞれを
@@ -3094,6 +3101,18 @@ pub(crate) fn lcg_probe(p0: &MipProblem, verbose: bool, tag: &str) -> LcgProbe {
             };
             if capped && (eng.probe_cap.as_ref().is_some_and(|c| c.stopped) || par_stopped || passes as usize >= max_pass || few) {
                 break;
+            }
+            if prbshrink() {
+                // 固定した列の非零と残りの列の非零
+                let fixed: HashSet<usize> = out.units.iter().map(|u| u.0).filter(|&j| j < n && p0.is_int[j] && p0.col_lo[j] == 0.0 && p0.col_up[j] == 1.0).collect();
+                let dead: usize = fixed.iter().map(|&j| p0.cols[j].len()).sum();
+                let all: usize = (0..n).filter(|&j| p0.col_lo[j] < p0.col_up[j]).map(|j| p0.cols[j].len()).sum();
+                if 2 * dead > all {
+                    if verbose {
+                        eprintln!("MIP: {tag}: PRBSHRINK: {} columns fixed with {dead} of {all} nonzeros; back to the presolve before the next pass", fixed.len());
+                    }
+                    break;
+                }
             }
         }
         out.root = eng.take_probe_root();
