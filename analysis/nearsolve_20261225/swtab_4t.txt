@@ -1,0 +1,92 @@
+そろった問題 58、解けた数: {'def': 50, 'sw': 52}
+異常: なし
+sw/def 全部 (n=54): 0.989 [0.954, 1.023]
+sw/def どちらかが解けた (n=48): 0.988 [0.948, 1.027]
+問題                             def      ノード        sw      ノード
+neos-1456979                 146.3    10301      81.4     6507
+gen-ip054                       TL  4275338     189.1  2438514
+10teams                        3.8        0      10.9    11105
+physiciansched6-2             18.6        0      29.3       85
+swath1                        12.6      209      19.9      232
+noswot                        13.9    28080       8.6    30625
+drayage-25-23                  0.9        0       3.6      575
+timtab1                       25.1    34672      31.4    45857
+qiu                           11.2     3721      15.0     6271
+h80x6320d                     27.5        4      22.2       17
+roll3000                      22.8     5862      28.1     6912
+neos-911970                   22.4    10563      18.1    15746
+p200x1188c                     3.3        1       1.5        1
+eil33-2                       24.3     9518      20.4     7811
+nw04                          18.1        1      15.1        0
+neos-960392                    1.2        0       2.4        0
+mas74                        135.2  1389515     121.2  1233044
+30n20b8                       10.8        0      13.0        0
+rout                           3.8     1056       5.2     3877
+binkar10_1                     7.5     2940       9.1     3961
+mas76                         13.6   168919      11.8   143821
+air03                          3.2        0       2.2        0
+mzzv42z                       16.5        0      14.6        0
+supportcase26                   TL   301143     279.2   267361
+mc11                          32.5     3899      35.5     2436
+blend2                         0.4      868       1.0      826
+neos-3083819-nubu              2.1       51       1.7       50
+fiber                          0.9        9       0.6        5
+qnet1                          1.5        1       1.3        1
+neos17                         5.1     1847       4.8     1479
+ns1116954                      3.1        0       3.3        0
+dcmulti                        1.4        7       1.5        7
+misc07                         2.1      437       1.9      527
+nu25-pr12                      3.4       21       3.2       21
+pk1                           14.9   246057      14.7   225379
+mik-250-20-75-4                2.9     3974       3.0     4932
+p0201                          0.8       13       0.7       11
+drayage-100-23                 0.6        0       0.6        0
+neos-860300                   13.8      115      13.6       33
+neos5                         65.2   323563      65.0   335304
+beavma                         0.3        1       0.3        1
+graph20-20-1rand               3.7      717       3.8      801
+gt2                            0.1        0       0.1        0
+neos-827175                    6.0        0       6.0        0
+exp-1-500-5-5                  4.1        1       4.1        1
+neos8                          4.1        0       4.1        0
+khb05250                       0.6        1       0.6        1
+flugpl                         0.0        0       0.0        0
+gr4x6                          0.1        0       0.0        0
+hypothyroid-k1                 0.8        0       0.8        0
+markshare_4_0                  0.0     2815       0.0     2815
+sp150x300d                     0.2        0       0.2        0
+gen-ip002                       TL  3521390        TL  3342934
+assign1-5-8                     TL  1257256        TL  1423056
+blp-ar98                        TL    13657        TL    37053
+ran14x18-disj-8                 TL   201443        TL   252783
+bppc4-08                        TL   129390        TL   230559
+cvs16r128-89                    TL    28491        TL    25239
+drayage-100-23         def [(1, 'after round 1')] 0.0s 手間 [(0.474, 5.0)] | sw [(1, 'after round 1'), (1, 'after round 1')] 0.1s 手間 [(1.519, 5.0), (1.464, 5.0)] | 0.6 → 0.6 秒 optimal
+    ['default'] → ['default', 'default']
+drayage-25-23          def [(2, 'pool stopped early')] 0.1s 手間 [(1.457, 5.0)] | sw [(1, 'after round 1')] 0.0s 手間 [(1.723, 5.0)] | 0.9 → 3.6 秒 optimal
+    ['default'] → ['pool']
+exp-1-500-5-5          def [(6, 'full')] 0.2s 手間 [(3.407, 5.0)] | sw [(1, 'unaffordable')] 0.0s 手間 [(0.805, 5.0)] | 4.1 → 4.1 秒 optimal
+mzzv42z                def [(1, 'after round 1'), (6, 'full')] 3.8s 手間 [(1.238, 5.0), (3.601, 5.0)] | sw [(1, 'after round 1'), (1, 'unaffordable')] 0.8s 手間 [(2.167, 5.0), (0.827, 5.0)] | 16.5 → 14.6 秒 optimal
+    ['default', 'default'] → ['default', 'pool']
+neos-3083819-nubu      def [(6, 'full')] 0.3s 手間 [(1.829, 5.0)] | sw [(1, 'unaffordable')] 0.0s 手間 [(3.438, 5.0)] | 2.1 → 1.7 秒 optimal
+neos-860300            def [(6, 'full')] 0.8s 手間 [(4.526, 5.0)] | sw [(1, 'unaffordable')] 0.1s 手間 [(3.609, 5.0)] | 13.8 → 13.6 秒 optimal
+neos17                 def [(1, 'after round 1')] 0.1s 手間 [(0.628, 5.0)] | sw [(1, 'unaffordable')] 0.1s 手間 [(3.342, 5.0)] | 5.1 → 4.8 秒 optimal
+gen-ip002              def [(6, 'full')] 0.1s 手間 [(3.456, 5.0)] | sw [(1, 'unaffordable')] 0.0s 手間 [(2.567, 5.0)] | 300.0 → 300.0 秒 time_limit
+gen-ip054              def [(6, 'full')] 0.0s 手間 [(2.129, 5.0)] | sw [(1, 'unaffordable')] 0.0s 手間 [(1.609, 5.0)] | 300.0 → 189.1 秒 optimal
+    ['pool'] → ['default']
+mas74                  def [(6, 'full')] 0.0s 手間 [(1.56, 5.0)] | sw [(1, 'unaffordable')] 0.0s 手間 [(3.636, 5.0)] | 135.2 → 121.2 秒 optimal
+mas76                  def [(6, 'full')] 0.1s 手間 [(1.849, 5.0)] | sw [(1, 'unaffordable')] 0.0s 手間 [(2.953, 5.0)] | 13.6 → 11.8 秒 optimal
+neos5                  def [(2, 'pool stopped early')] 0.0s 手間 [(1.076, 5.0)] | sw [(1, 'unaffordable')] 0.0s 手間 [(2.543, 5.0)] | 65.2 → 65.0 秒 optimal
+misc07                 def [(6, 'full')] 0.1s 手間 [(3.344, 5.0)] | sw [(1, 'unaffordable')] 0.0s 手間 [(1.983, 5.0)] | 2.1 → 1.9 秒 optimal
+flugpl                 def [(1, 'pool stopped early')] 0.0s 手間 [(2.218, 5.0)] | sw [(1, 'unaffordable')] 0.0s 手間 [(1.285, 5.0)] | 0.0 → 0.0 秒 optimal
+dcmulti                def [(6, 'full')] 0.1s 手間 [(1.892, 5.0)] | sw [(1, 'after round 1')] 0.0s 手間 [(3.271, 5.0)] | 1.4 → 1.5 秒 optimal
+khb05250               def [(6, 'full')] 0.1s 手間 [(2.889, 5.0)] | sw [(1, 'unaffordable')] 0.0s 手間 [(4.706, 5.0)] | 0.6 → 0.6 秒 optimal
+qnet1                  def [(6, 'full')] 0.2s 手間 [(3.021, 5.0)] | sw [(1, 'unaffordable')] 0.0s 手間 [(3.671, 5.0)] | 1.5 → 1.3 秒 optimal
+fiber                  def [(6, 'full'), (6, 'full')] 0.1s 手間 [(2.376, 5.0), (2.249, 5.0)] | sw [(1, 'unaffordable')] 0.0s 手間 [(1.845, 5.0)] | 0.9 → 0.6 秒 optimal
+    ['pool', 'default'] → ['pool']
+qiu                    def [(1, 'after round 1')] 0.2s 手間 [(0.215, 5.0)] | sw [(1, 'work budget')] 0.2s 手間 [(10.625, 5.0)] | 11.2 → 15.0 秒 optimal
+eil33-2                def [(6, 'full')] 1.2s 手間 [(4.035, 5.0)] | sw [(1, 'after round 1')] 0.1s 手間 [(3.61, 5.0)] | 24.3 → 20.4 秒 optimal
+blp-ar98               def [(6, 'full')] 3.6s 手間 [(2.088, 5.0)] | sw [(1, 'work budget')] 0.5s 手間 [(8.511, 5.0)] | 300.1 → 300.1 秒 time_limit
+bppc4-08               def [(2, 'pool stopped early')] 0.1s 手間 [(0.79, 5.0)] | sw [(1, 'unaffordable')] 0.1s 手間 [(2.798, 5.0)] | 300.0 → 300.0 秒 time_limit
+mik-250-20-75-4        def [(1, 'unaffordable')] 0.0s 手間 [(4.002, 5.0)] | sw [(1, 'work budget')] 0.0s 手間 [(18.608, 5.0)] | 2.9 → 3.0 秒 optimal
+58 問中、試しの回数か止まり方が変わった問題 23
