@@ -369,6 +369,22 @@ mod tests {
         check_mips(&[("smallcoef_mip_664", 27647.89345959)]);
     }
 
+    /// 「結論なし」に終わった回の解き直し (`mip/mod.rs` の `careful_np`)。193・1100 は研磨で値が上がって「最適」を取り下げていた。1742 は解き直しの根の LP が
+    /// 解けず、4 スレッドでは LCG の証明が付かなかった。1100 の 1006.001 は、行を絶対値で 1e-9 緩めたときの最適 (厳密には 1009.001)
+    #[test]
+    fn unresolved_solves_are_repeated_carefully() {
+        for (name, z) in [("smallcoef_mip_193", [-118.00049018739104; 2]), ("smallcoef_mip_1100", [1009.001, 1006.001]), ("smallcoef_mip_1742", [5.001; 2])] {
+            let (vars, obj, cons) = load(name);
+            for threads in [1, 4] {
+                let set = MipSettings { rel_gap: Some(1e-9), threads: Some(threads), ..Default::default() };
+                let r = crate::mip::solve_mip(&vars, &obj, &cons, crate::types::RootSolver::Simplex, LpOptions::default(), set);
+                assert_eq!(r.status, Status::Optimal, "{name} {threads}T");
+                let got = value(&obj, &r.x.unwrap());
+                assert!(z.iter().any(|z| (got - z).abs() <= 1e-6 * z.abs()), "{name} {threads}T: {got} != {z:?}");
+            }
+        }
+    }
+
     /// 厳密な最適は 4.0。3.999 は行を丸めの分だけ破る点なので、それを「最適」とは返さない (結論なしは可)
     #[test]
     fn rounding_level_violation_is_not_reported_optimal() {
