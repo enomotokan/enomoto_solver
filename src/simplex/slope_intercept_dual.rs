@@ -1119,8 +1119,9 @@ fn rcd_add(k: usize, v: u64) {
 pub(crate) fn rangechk_summary() {
     let v: Vec<u64> = RANGECHK_DIAG.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
     eprintln!(
-        "RANGECHK: dual simplex iterations {} (polish calls {}, polish iterations {}); range-check flips: polish calls with flips {}, columns flipped {}, polish iterations after a flip {}, of those calls ended by a limit {}",
-        v[0], v[1], v[2], v[3], v[4], v[5], v[6]
+        "RANGECHK: dual simplex iterations {} (polish calls {}, polish iterations {}); range-check flips: polish calls with flips {}, columns flipped {}, polish iterations after a flip {}, of those calls ended by a limit {}; FAST_FINISH: wrong-sign reduced costs sent to the cleanup {}",
+        v[0], v[1], v[2], v[3], v[4], v[5], v[6],
+        FAST_FINISH_BAD.load(std::sync::atomic::Ordering::Relaxed)
     );
     let z: Vec<u64> = RANGECHK_SLACK.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
     eprintln!(
@@ -1138,7 +1139,7 @@ pub(crate) fn rangechk_summary() {
     eprintln!("PRICEDROP fired: main {} polish {}; failures caused by dropped rows {} (polish {})", f[0], f[1], f[2], f[3]);
     let b = super::mip_lp::back::stats();
     eprintln!("BASIS_BACK fired: singular warm bases {} (kept basis 0: {}, 1: {}, slack basis {})", b[0], b[1], b[2], b[3]);
-    if super::dse_lazy_on() {
+    if super::dse_lazy_mode() > 0 {
         let rd = |a: &[std::sync::atomic::AtomicU64; 3]| a.each_ref().map(|v| v.load(std::sync::atomic::Ordering::Relaxed));
         let (l, c) = (rd(&super::DSE_LAZY_STATS), rd(&super::DSE_LAZY_CHECK));
         eprintln!("DSE_LAZY: solves {} rows deferred {} filled {}; checked {} rows, off by more than 1e-6: {}, max rel diff {:.1e}", l[0], l[1], l[2], c[0], c[1], c[2] as f64 * 1e-12);
@@ -1548,8 +1549,57 @@ pub(crate) fn set_fast_reopt(on: bool) {
     FAST_REOPT.with(|f| f.set(on));
 }
 
+/// [`fast_finish`] が双対の符号の誤りで通常の終わりの処理に回した回数 (全スレッドの累計)
+pub(crate) static FAST_FINISH_BAD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+thread_local! {
+    /// 診断 `ENOMOTO_DEBUG_FAST_FINISH`: 双対の確かめに落ちた基底の目的値 (直した後の値と比べる)
+    static FAST_FINISH_OBJ: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
+}
+
+/// [`fast_finish`] の双対の確かめ: 乗数 `y` から計算し直した被約費用の符号が違い、それによる目的値の誤差の上限 ([`noise_accept_gap`]) が
+/// 相対 1e-6 (最適と言うときのギャップの許容と同じ) を越えるか。越えた基底の目的値は下界にならない。
+///
+/// 主ループが更新してきた被約費用は使わない。PRICE は `|rho_i| <= TOL` の行を飛ばすので、係数 5e6 の行と歩み 3e4 で被約費用が 40 ずれたまま
+/// 主ループが終わることがある (lp_fuzz_wide の MIP の種 12943: カットの LP が 51.8 高い)。照合に落ちて捨てた軸の列は比のテストで飛ばされるので、
+/// その後の歩みで符号が逆転することもある (種 14195: 2.56 高い)。誤った下界は、被約費用の固定や刈りで正しい解を落としていた。`finish` は主単体法で直す
+fn fast_finish_dual_bad(std: &StdForm, basis_pos: &[Option<usize>], nb_status: &[Option<NbStatus>], x: &[f64], y: &[f64]) -> bool {
+    let round_k = 64.0 * f64::EPSILON;
+    let mut dj = vec![0.0; std.n_total];
+    let mut worst = 0.0f64;
+    for j in 0..std.n_total {
+        let (None, Some(st)) = (basis_pos[j], nb_status[j]) else { continue };
+        if std.lb[j] == std.ub[j] {
+            continue;
+        }
+        let v = std.c[j] - std.cols.col(j).iter().map(|&(i, v)| v * y[i]).sum::<f64>();
+        dj[j] = v;
+        let bad = match st {
+            NbStatus::Lower => -v,
+            NbStatus::Upper => v,
+            NbStatus::Zero => v.abs(),
+        };
+        if bad > TOL && bad > round_k * (std.c[j].abs() + std.cols.col(j).iter().map(|&(i, v)| (v * y[i]).abs()).sum::<f64>()) {
+            worst = worst.max(bad);
+        }
+    }
+    if worst == 0.0 {
+        return false;
+    }
+    let obj: f64 = (0..std.n_total).map(|j| std.c[j] * x[j]).sum();
+    let (gap, _) = noise_accept_gap(std, x, y, &dj);
+    let bad = if gap.is_finite() { gap > 1e-6 * obj.abs().max(1.0) } else { worst > 1e-6 };
+    if bad {
+        FAST_FINISH_OBJ.with(|c| c.set(Some(obj)));
+    }
+    if env_str!("ENOMOTO_DEBUG_FAST_FINISH").is_some() {
+        eprintln!("FAST_FINISH: wrong-sign reduced cost {worst:.3e}, objective gap bound {gap:.3e} (objective {obj:.6e}) -> {}", if bad { "cleanup" } else { "accepted" });
+    }
+    bad
+}
+
 /// 再最適化の近道の終わり: 主ループが真の費用 (摂動・ずらしなし) で最適になった基底から、そのまま解を作る。
-/// `M` 側に置かれた列があるか、基底解が真の境界から外れていれば `None` (通常の `finish` に任せる)。
+/// `M` 側に置かれた列があるか、基底解が真の境界から外れているか、被約費用の符号が違えば `Err` (通常の `finish` に任せる)。
 fn fast_finish(std: &StdForm, basis: &[usize], basis_pos: &[Option<usize>], nb_status: &[Option<NbStatus>], cache: &ColCache, n_orig: usize, lu: sparse_lu::FtLu, d: &[f64]) -> Result<SimplexResult, sparse_lu::FtLu> {
     xprof("main");
     let Some((x_b_base, x_b_slope)) = solve_x_b(std, &lu, nb_status, cache) else { return Err(lu) };
@@ -1584,6 +1634,10 @@ fn fast_finish(std: &StdForm, basis: &[usize], basis_pos: &[Option<usize>], nb_s
             let c_b: Vec<f64> = basis.iter().map(|&j| std.c[j]).collect();
             let mut scratch = vec![0.0; m];
             lu.solve_transpose_into(&c_b, &mut scratch, &mut y);
+        }
+        if tunable!("ENOMOTO_T_FAST_FINISH_DUAL", 1usize, usize) != 0 && fast_finish_dual_bad(std, basis_pos, nb_status, &x, &y) {
+            FAST_FINISH_BAD.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            return Err(lu);
         }
         LAST_DUALS.with(|d| *d.borrow_mut() = Some((y, basis_pos.to_vec())));
     }
@@ -1807,7 +1861,7 @@ fn lpp_dse_exact(std: &StdForm, basis: &[usize], m: usize, lu: &sparse_lu::FtLu,
         return super::DseState::from_basis(m, lu);
     }
     // 行列の同一性は列の行列 (`cols`) の `Weak` で見る (持っている間は番地が使い回されない)。前は `std` の番地で見ていたので、前の行列を捨てた後に別の行列が同じ番地に置かれて
-    // (行の数と基底も同じとき) 前の行列の重みを使い、道筋が番地 (= ビルド) で変わっていた (mas76 の 1T、analysis/memtree_20261224 の 5.12 節)
+    // 行の数と基底も同じとき、前の行列の重みを使う作りだった (analysis/memtree_20261224 の 5.12 節)
     let same = |e: &std::sync::Weak<super::CscMat>| std::ptr::eq(e.as_ptr(), std::sync::Arc::as_ptr(&std.cols));
     let hit = LPP_DSE.with(|c| c.borrow().as_ref().filter(|e| same(&e.0) && e.1 == m && e.2 == basis).map(|e| (e.3.clone(), e.4, e.5)));
     let check = env_str!("ENOMOTO_MIP_LPPROBE_DIAG") == Some("dsecheck");
@@ -6693,7 +6747,16 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             let res = if fast_reopt && warm_started && cost_is_true(&active_cost) {
                 match fast_finish(std, &basis, &basis_pos, &nb_status, &cache_orig, n_orig, lu, &d) {
                     Ok(r) => Some(r),
-                    Err(l) => finish(std, &mut basis, &mut basis_pos, &mut nb_status, &delta, &cache_orig, n_orig, l, want_dse.then_some(&mut dse)),
+                    Err(l) => {
+                        let bad = FAST_FINISH_OBJ.with(|c| c.take());
+                        let it0 = ext_polish_iterations();
+                        let r = finish(std, &mut basis, &mut basis_pos, &mut nb_status, &delta, &cache_orig, n_orig, l, want_dse.then_some(&mut dse));
+                        if let (Some(z), true) = (bad, env_str!("ENOMOTO_DEBUG_FAST_FINISH").is_some()) {
+                            let z1 = r.as_ref().and_then(|r| r.x.as_ref()).map(|x| x.iter().zip(&std.c).map(|(x, c)| x * c).sum::<f64>());
+                            eprintln!("FAST_FINISH: after the cleanup {:?}: objective {z:.9e} -> {z1:?} ({} polish iterations)", r.as_ref().map(|r| r.status.clone()), ext_polish_iterations() - it0);
+                        }
+                        r
+                    }
                 }
             } else {
                 finish(std, &mut basis, &mut basis_pos, &mut nb_status, &delta, &cache_orig, n_orig, lu, want_dse.then_some(&mut dse))
@@ -9976,6 +10039,14 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
                     t.recompute_basics(&lu);
                     if env_str!("ENOMOTO_DEBUG_EXT_ITERS").is_some() {
                         eprintln!("DEBUG_EXT: polish handoff skipped (only fixed-column/sub-tolerance dual infeasibilities)");
+                        for j in (0..n_total).filter(|&j| match nb_status[j] {
+                            None => false,
+                            Some(NbStatus::Lower) => true_d[j] < -TOL,
+                            Some(NbStatus::Upper) => true_d[j] > TOL,
+                            Some(NbStatus::Zero) => true_d[j].abs() > TOL,
+                        }) {
+                            eprintln!("DEBUG_EXT:   skipped j={j} (n_total {n_total}, rows {m}) {:?} d={:.3e} lb={:e} ub={:e} mag={:.3e}", nb_status[j], true_d[j], std.lb[j], std.ub[j], d_mag[j]);
+                        }
                     }
                     let bp = std::mem::take(&mut t.basis_pos);
                     let x = t.x[0..t.n_structural()].to_vec();

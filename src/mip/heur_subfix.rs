@@ -28,7 +28,7 @@
 //! 戻ってやり直す (深さの半分が 1 以下になるか、`ENOMOTO_T_MIP_SUBFIX_TRIES` (既定 5) 回でやめる)。
 //! 固定率が 0.1 未満ならサブ MIP にしない (HiGHS は深さ優先の探索 10 回。ここでは何もしない)。
 
-use super::domain::FEASTOL;
+use super::domain::{Domain, FEASTOL};
 use super::lp::LpStatus;
 use super::lp_api::MipLp;
 use super::solver::{MipStatus, Solver};
@@ -177,7 +177,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         idx.sort_by(|&a, &b| sc[b].total_cmp(&sc[a]));
         let order: Vec<usize> = idx.into_iter().map(|k| ints[k]).collect();
         let nint = ints.len() as f64;
-        let rate = |s: &Self| ints.iter().filter(|&&j| s.dom.lo[j] == s.dom.up[j]).count() as f64 / nint;
+        // 固定率の分子は、定義域の変更の記録から差分で持つ (1 列締めるたびに見ても、整数列を全部は数え直さない)。定義域を戻した所では `undo` を呼ぶ
+        let mut fixed = FixCount::new(p.n, &ints, self.dom.stack_len());
         let root_x = STATS.lock().ok().and_then(|s| s.root_x.clone()).filter(|r| r.len() == p.n);
         let fixval = |j: usize, v: f64, lo: f64, up: f64| -> f64 {
             let rc = root_x.as_ref().map_or(0.0, |r| v - r[j]);
@@ -240,13 +241,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         }
                         let Some(s0) = stages.pop() else { break };
                         self.dom.backtrack_to(p, branch_pos[s0]);
+                        fixed.undo(&self.dom);
                         branch_pos.truncate(s0);
                         step *= 0.5;
                         need_lp = true;
                         continue;
                     }
                 }
-                let fr = rate(self);
+                let fr = fixed.rate(&self.dom, nint);
                 if fr >= target {
                     break;
                 }
@@ -290,7 +292,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         conflict = true;
                         break;
                     }
-                    if branched % crate::noconst_pre::or(crate::noconst_pre::Np::Sf16, 1, 16) == 0 && rate(self) >= stop_rate {
+                    if branched % crate::noconst_pre::or(crate::noconst_pre::Np::Sf16, 1, 16) == 0 && fixed.rate(&self.dom, nint) >= stop_rate {
+                        break;
+                    }
+                    // 列の多い問題ではこのループだけで何十秒もかかりうるので、時間切れは 1 列ごとに見る (s250r10 で 90 秒越えた。analysis/removeC_20261224)
+                    if self.time_up() {
                         break;
                     }
                 }
@@ -319,7 +325,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             conflict = true;
                             break;
                         }
-                        if rate(self) >= target {
+                        if fixed.rate(&self.dom, nint) >= target {
+                            break;
+                        }
+                        if self.time_up() {
                             break;
                         }
                         change += d;
@@ -336,6 +345,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // 捨てた段と同じ固定: 同じく実行不能になるので、この段を捨てて潜りを終える (戻した所の LP を解き直して終える)
                     let s0 = stages.pop().unwrap();
                     self.dom.backtrack_to(p, branch_pos[s0]);
+                    fixed.undo(&self.dom);
                     branch_pos.truncate(s0);
                     self.sync_lp();
                     let _ = self.lp.solve(&self.limits_k(budget.saturating_sub(self.lp.total_iterations() - it_start).max(500), 2));
@@ -346,6 +356,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // 伝播の矛盾: 最後に締めた列だけ戻す (その段の残りは LP で確かめる)
                     let bp = branch_pos.pop().unwrap();
                     self.dom.backtrack_to(p, bp);
+                    fixed.undo(&self.dom);
                     if branch_pos.len() == *stages.last().unwrap() {
                         stages.pop();
                         nback += 1;
@@ -360,7 +371,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 need_lp = false;
             }
             crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::SUBFIX_ITERS, (self.lp.total_iterations() - it_start) as f64, budget as f64);
-            let fr = rate(self);
+            let fr = fixed.rate(&self.dom, nint);
             let depth = branch_pos.len();
             let nfree = ints.iter().filter(|&&j| self.dom.lo[j] < self.dom.up[j]).count();
             crate::mip::dyncount_pre::gate(crate::mip::dyncount_pre::K::SUBFIX_LOW, fr, 0.1);
@@ -442,6 +453,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     target = 0.5 * fr;
                     last_fr = fr;
                     self.dom.backtrack_to(p, branch_pos[td]);
+                    fixed.undo(&self.dom);
                     branch_pos.truncate(td);
                     stages.retain(|&s| s < td);
                     step = 0.1;
@@ -455,5 +467,107 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.sync_lp();
         self.lp.restore_state(&saved);
         found
+    }
+}
+
+/// 潜りの間に固定された整数列の数。定義域の変更の記録 ([`Domain::changed_since`]) の新しい分だけを見て足し、戻したら取り消す
+struct FixCount {
+    /// 記録のここまでを見た
+    pos: usize,
+    /// 列ごとの状態: 0 = 数えない列、1 = まだ固定されていない、2 = 固定された (数えた)
+    st: Vec<u8>,
+    /// 数えた列と、数えたときの記録の長さ (小さい順)
+    log: Vec<(usize, usize)>,
+}
+
+impl FixCount {
+    /// `ints` は今固定されていない列、`pos` は今の記録の長さ
+    fn new(n: usize, ints: &[usize], pos: usize) -> Self {
+        let mut st = vec![0u8; n];
+        for &j in ints {
+            st[j] = 1;
+        }
+        FixCount { pos, st, log: Vec::new() }
+    }
+
+    fn rate(&mut self, dom: &Domain, nint: f64) -> f64 {
+        let len = dom.stack_len();
+        debug_assert!(self.pos <= len, "戻した後に undo を呼んでいない");
+        for j in dom.changed_since(self.pos) {
+            if self.st[j] == 1 && dom.lo[j] == dom.up[j] {
+                self.st[j] = 2;
+                self.log.push((j, len));
+            }
+        }
+        self.pos = len;
+        self.log.len() as f64 / nint
+    }
+
+    /// 定義域を戻した直後に呼ぶ: 戻した所より後で数えた列を見直す
+    fn undo(&mut self, dom: &Domain) {
+        let len = dom.stack_len();
+        if self.pos <= len {
+            return;
+        }
+        let k = self.log.partition_point(|e| e.1 <= len);
+        // 数えたときの記録の長さは固定された時点より後ろにありうるので、まだ固定されている列は残す
+        let mut w = k;
+        for i in k..self.log.len() {
+            let j = self.log[i].0;
+            if dom.lo[j] == dom.up[j] {
+                self.log[w] = (j, len);
+                w += 1;
+            } else {
+                self.st[j] = 1;
+            }
+        }
+        self.log.truncate(w);
+        self.pos = len;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::domain::Domain;
+    use super::super::problem::MipProblem;
+    use super::FixCount;
+
+    /// 乱数で締める・戻すをくり返し、差分で持つ固定率がいつも全部の数え直しと同じこと (数えずに何回か進めてから戻す場合も含む)
+    #[test]
+    fn fix_count_matches_recount() {
+        let mut s = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = move |k: usize| {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            (s % k as u64) as usize
+        };
+        let n = 30;
+        let is_int: Vec<bool> = (0..n).map(|j| j % 5 != 0).collect();
+        let p = MipProblem::from_rows(vec![0.0; n], vec![3.0; n], vec![1.0; n], 0.0, 1.0, is_int.clone(), vec![vec![(0, 1.0)]], vec![f64::NEG_INFINITY], vec![1e6]);
+        let mut dom = Domain::new(&p);
+        let ints: Vec<usize> = (0..n).filter(|&j| is_int[j]).collect();
+        let mut fc = FixCount::new(n, &ints, dom.stack_len());
+        let base = dom.stack_len();
+        let (mut backs, mut top) = (0, 0.0f64);
+        for _ in 0..5000 {
+            if next(12) == 0 && dom.stack_len() > base {
+                let pos = base + next(dom.stack_len() - base);
+                dom.backtrack_to(&p, pos);
+                fc.undo(&dom);
+                backs += 1;
+            } else {
+                let j = next(n);
+                if dom.lo[j] < dom.up[j] {
+                    let _ = if next(2) == 0 { dom.tighten_lower(&p, j, dom.lo[j] + 1.0) } else { dom.tighten_upper(&p, j, dom.up[j] - 1.0) };
+                }
+            }
+            if next(3) == 0 {
+                let full = ints.iter().filter(|&&j| dom.lo[j] == dom.up[j]).count() as f64 / ints.len() as f64;
+                assert_eq!(fc.rate(&dom, ints.len() as f64), full);
+                top = top.max(full);
+            }
+        }
+        assert!(backs > 100 && top > 0.5, "戻す回数 {backs}・固定率の最大 {top} が小さい (試験の作りを見直す)");
     }
 }
