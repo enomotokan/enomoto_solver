@@ -153,6 +153,11 @@ pub fn default_seed() -> u64 {
 }
 
 impl MipParams {
+    /// 利用者がギャップを指定しているか (既定は相対 0・絶対 1e-9)。指定があるときだけ、最適で終えても下界は暫定解の値に届かないことがある
+    pub(super) fn gap_given(&self) -> bool {
+        self.rel_gap > 0.0 || self.abs_gap > 1e-9
+    }
+
     /// サブ MIP (ヒューリスティクスの中で解く補助の MIP) の設定の土台: 時間の上限 `time_limit`、ノードの上限 `node_limit`、乱数の種 `seed`
     /// (親のものを渡す)。ギャップ 0 (絶対 1e-9)、打ち切り値なし、再スタートの記録なし、1 スレッド、経過は出さない。
     /// ほかの値は `MipParams { cutoff: .., ..MipParams::submip_base(..) }` の形で上書きする
@@ -2275,6 +2280,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     restart_tree_lb: f64,
     /// 根のカットのループで最適に解けた LP の値の最大 (カットは大域的に成り立つので問題全体の下界。後でカットを外しても正しい)
     pub(super) root_cut_lb: f64,
+    /// ギャップの指定があるときの、根の LP の値のうち問題全体の下界と言えるもの ([`Solver::note_root_proven`])
+    root_proven: f64,
     /// 試作 `ENOMOTO_MIP_CUTINF` ([`Self::cut_lp_proves_infeasible`]): 暫定解も打ち切り値もない間に、根のカットの LP の実行不能を確かめて根を閉じた
     pub(super) root_cut_infeas: bool,
     /// 終わるときの下界 ([`Self::finish`] が決めたもの)。あれば最後の経過の行はこれを使う。
@@ -6192,6 +6199,8 @@ pub(crate) fn frag_diag() -> bool {
 /// `w`: 起動の判定の「温まった」の条件 (木の探索の経過が全体の時間の 5%) を `ENOMOTO_T_MIP_ROBUST_WARM_SECS` (既定 10) 秒で頭打ちにする
 /// (時間の上限が長いほど就くのが遅れるのを避ける)。
 /// `l`: 木の中の大近傍探索を、潜りの途中のノードでも呼べるようにする (既定は潜りの始めのノードだけ)。
+/// `L`: `l` に加えて `LNS_FREQ` (50) ノードおきの条件も外し、手間の貯えがあればどのノードでも呼ぶ。外側の木だけ (サブ MIP の中は変えない)。
+/// 1 ノードが重く、数百ノードしか進まない問題の診断用 (analysis/divelns_20261225)。
 pub(crate) fn robust_stall(c: char) -> bool {
     env_str!("ENOMOTO_MIP_ROBUST_STALL").is_some_and(|v| v.contains(c))
 }
@@ -10240,6 +10249,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         root_end_cuts: Vec::new(),
         restart_tree_lb: f64::NEG_INFINITY,
         root_cut_lb: f64::NEG_INFINITY,
+        root_proven: f64::NEG_INFINITY,
         root_cut_infeas: false,
         final_lb: None,
         pool3_force: false,
@@ -12847,6 +12857,30 @@ impl<'a, L: MipLp> Solver<'a, L> {
         match self.incumbent.as_ref().map(|(z, _)| *z) {
             Some(z) => self.finish(MipStatus::Optimal, z),
             None => self.finish(MipStatus::Infeasible, f64::INFINITY),
+        }
+    }
+
+    /// 探索を終えたときに証明できている下界: 刈った所に、打ち切り値 ([`Self::prune_limit`]) より良い解はない。`z` は暫定解の値。
+    /// 利用者のギャップ (`rel_gap`・`abs_gap`) が打ち切り値を決めていなければ (目的値の格子・丸めの余裕だけなら)、`z` より良い解はないので `z`。
+    /// 途中の打ち切り値は今の値以上なので、今の値で足りる。前は暫定解の値をいつも最適値の下界として返していて、ギャップの中で
+    /// 真の最適値を越えることがあった (analysis/polishroot_20261224 の 19 節)
+    fn closed_bound(&self, z: f64) -> f64 {
+        if !self.params.gap_given() {
+            return z;
+        }
+        let lim = self.prune_limit();
+        let strict = prune_limit_of(Some(z), f64::INFINITY, self.obj_step, self.obj_lat, self.p.offset, 0.0, 0.0, f64::INFINITY);
+        if lim >= strict || z - lim <= 1e-9 * z.abs().max(1.0) {
+            return z;
+        }
+        self.step_lb(lim.max(self.root_proven)).min(z)
+    }
+
+    /// 根の LP の値 `lb` を、[`Self::closed_bound`] で使える下界として覚える。それまでに打ち切り値で除いた解は今の打ち切り値以上なので
+    /// (打ち切り値は下がるだけ)、小さい方が問題全体の下界になる。後で打ち切り値がギャップの分まで下がっても、この値は残る
+    pub(super) fn note_root_proven(&mut self, lb: f64) {
+        if self.params.gap_given() {
+            self.root_proven = self.root_proven.max(lb.min(self.prune_limit()));
         }
     }
 
@@ -18352,6 +18386,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             user_log!("{:>9} {:>10} {:>9} {:>17} {:>17} {:>9}", "time", "nodes", "open", "best bound", "incumbent", "gap");
         }
         let lb = self.final_lb.unwrap_or_else(|| self.step_lb(self.global_lower_bound())).min(ub);
+        let lb = if ub.is_finite() { lb.min(self.closed_bound(ub)) } else { lb };
         let fmt = |v: f64| if v.is_finite() { format!("{:.9e}", s * v) } else { "-".to_string() };
         let gap = if ub.is_finite() && lb.is_finite() { format!("{:.2}%", 100.0 * (ub - lb).max(0.0) / ub.abs().max(1.0)) } else { "-".to_string() };
         let (done, open) = if self.final_lb.is_some() { (self.nodes + self.worker_totals.0, 0) } else { self.global_node_counts() };
@@ -19604,6 +19639,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             LpStatus::Optimal => {
                 self.cur_lb = self.lp.objective() + self.p.offset;
                 self.root_lb = self.cur_lb;
+                self.note_root_proven(self.cur_lb);
                 // `ENOMOTO_MIP_RCROW` (既定 `re`): 根の LP (カットの前) の被約費用の行
                 self.rcrow_offer();
                 if !self.params.submip && rootrestart2('e') {
@@ -20087,6 +20123,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 root_obj = self.lp.objective() + self.p.offset;
                 self.root_lb = root_obj;
+                self.note_root_proven(root_obj);
                 // `ENOMOTO_MIP_RCROW` (既定 `re`): 根の LP (カットの後) の被約費用の行
                 self.rcrow_offer();
                 if self.snap.is_none() {
@@ -25108,7 +25145,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let ga_slice = if self.gab.is_some() { self.gab_lns_budget } else { self.ga.as_ref().map_or(0.0, |g| g.slice()) };
                     let lns_avail_tk = if ga_lns { 0.5 * ga_slice } else { lns_avail_tk };
                     let lns_avail = if ga_lns { 0.5 * ga_slice * 1e-9 } else { lns_avail };
-                    if heur_ok && node.depth > 0 && self.incumbent.is_some() && if ga_on { ga_lns } else { (plunge_depth == 0 || robust_stall('l')) && self.nodes >= self.last_rins + lns_freq && lns_ok } {
+                    if heur_ok && node.depth > 0 && self.incumbent.is_some() && if ga_on { ga_lns } else { ((plunge_depth == 0 || robust_stall('l')) && self.nodes >= self.last_rins + lns_freq || !self.params.submip && robust_stall('L')) && lns_ok } {
                         if ga_lns {
                             if let Some(g) = self.ga.as_mut() {
                                 g.lns_grant = false;
@@ -42870,6 +42907,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             (q, super::RESTART_SOL.with(|s| s.borrow().clone()))
         });
         let t_child = Instant::now();
+        let cut_child = params.cutoff;
         super::RESTART_ROOT_LP_FAILED.with(|f| f.set(false));
         // 成分分解 (`ENOMOTO_MIP_COMPSPLIT` の `r`) の成分の求解: 一時停止の手続きを捨て、合図をスレッドに戻す (再スタートの後の求解が
         // 自分の後処理で置き直す。`super::install_resume_hook`)。サブ MIP では今までどおり持ったまま
@@ -42973,6 +43011,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let (status, best_bound) = match r.status {
             // 打ち切り値より良い解が無い/最適: 暫定解があれば最適
             MipStatus::Optimal | MipStatus::Infeasible => match objective {
+                // ギャップの指定があるとき: 子は打ち切り値 `cut_child` より良い解を残らず調べた。子の下界がそれに届いていれば (実行不能も)
+                // こちらの打ち切り値まで、届いていなければ (子が自分の暫定解のギャップで閉じた) 子の下界まで
+                Some(z) if self.params.gap_given() => {
+                    let own = self.incumbent.as_ref().is_some_and(|(z0, _)| *z0 <= z);
+                    let lb = if own && (r.status == MipStatus::Infeasible || r.best_bound >= cut_child) { self.closed_bound(z) } else { r.best_bound.max(self.root_proven) };
+                    (MipStatus::Optimal, lb.min(z))
+                }
                 Some(z) => (MipStatus::Optimal, z),
                 None => (MipStatus::Infeasible, f64::INFINITY),
             },
@@ -48045,6 +48090,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 木の写しから解いた求解が見つけた解を受け取る (止める合図で終わるときも)
         let best_bound = if self.take_inbox() { best_bound.min(self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z)) } else { best_bound };
+        // ギャップの指定があるとき、証明できているのは打ち切り値まで ([`Self::closed_bound`])。最後の研磨で暫定解の値が上がる前の値で取る。
+        // 木の従 (`snap`) の下界は主が打ち切り値と比べるだけ、サブ MIP の下界は報告しないので、今までどおり
+        let closed_lb = if self.params.gap_given() && !self.params.submip && self.snap.is_none() { self.incumbent.as_ref().map(|(z, _)| self.closed_bound(*z)) } else { None };
+        let best_bound = closed_lb.map_or(best_bound, |l| best_bound.min(l));
         // `ENOMOTO_MIP_POLISH_WARM` (`ENOMOTO_MIP_POLISH_STRICT` と組): 返す暫定解を、この問題の空間で B&B の LP の基底から温めて研磨する。
         // 解き直せなければ漏れの見積りを [`super::WARM_LEAK`] に置き、返す前の研磨 (元の問題の空間) が取り替えなければ目的値に足す
         // 研磨で上げた目的値の幅 (共有の最良値は研磨の前の値のままなので、最後の守りではこの幅を引いて比べる)
@@ -49116,7 +49165,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("MIP: stopped by {status:?} with the lower bound {raw_bound:.10e} at the prune limit {:.10e}; reporting the search as complete", self.prune_limit());
             }
             match &self.incumbent {
-                Some((z, _)) => (MipStatus::Optimal, *z),
+                Some((z, _)) => (MipStatus::Optimal, closed_lb.map_or(*z, |l| l.min(*z))),
                 None => (MipStatus::Infeasible, f64::INFINITY),
             }
         } else {
@@ -49148,7 +49197,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if missed(sb, z) && self.snap.is_none() && env_str!("ENOMOTO_MIP_NO_FINAL_SHARED_CHECK").is_none() =>
             {
                 eprintln!("MIP: WARNING: the shared best value {sb:.10e} (c^T x {sb_raw:.10e}) is better than the returned solution {z:.10e} (c^T x {raw_ret:.10e}) at the end; not reporting optimality");
-                (MipStatus::NotSolved, sb)
+                (MipStatus::NotSolved, closed_lb.map_or(sb, |l| l.min(sb)))
             }
             // 見張り (道筋は変えない。analysis/notsolved4t_20261212 の 2 節、HEAD5 の依頼): 最適でない終わり方 (時間切れ・木の終わりの確かめの
             // not_solved など) でも、従が知らせた最良値より悪い解を返すなら 1 行出す (rel240d の ran14x18 4T で、主が従の解を受け取れないまま
