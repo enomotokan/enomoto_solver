@@ -1,0 +1,537 @@
+dl cancel.rs:146 wait_turn | t = b.cv.wait_timeout(t, std::time::Duration::from_millis(50)).unwrap().0;
+dl cancel.rs:231 wait_gate | t = self.cv.wait_timeout(t, std::time::Duration::from_millis(50)).unwrap().0;
+dl cancel.rs:244 wait_turn | t = self.cv.wait_timeout(t, std::time::Duration::from_millis(50)).unwrap().0;
+cmp cancel.rs:524 deadline_passed | deadline().is_some_and(|d| Instant::now() >= d)
+dl cancel.rs:616 secs | std::time::Duration::from_secs_f64(if secs > 0.0 { secs.min(1e6) } else { 0.0 })
+dl interior_point/kkt.rs:186 symbolic_with_ordering_inner | match rx.recv_timeout(std::time::Duration::from_millis(5)) {
+cmp interior_point/pdlp.rs:418 solve_pdlp_from | if crate::cancel::is_cancelled() || t0.elapsed().as_secs_f64() > opts.time_limit {
+dl memguard.rs:410 trace_sampler | std::thread::sleep(std::time::Duration::from_millis(500));
+var mip/alns_cp.rs:546 alns_cp_timed | if self.params.submip || secs <= 0.0 || x.len() != self.p.n {
+cmp mip/alns_cp.rs:564 alns_cp_timed | Some((w0.elapsed().as_secs_f64(), ok && z1 < z0))
+var mip/altroot.rs:143 altroot_tick | if self.queue.len() == 0 || self.time_up() || (!has('x') && w < turn_mult(a.k) * self.alt_rc.0) {
+cmp mip/binpack.rs:562 improve_k | while Instant::now() < until && !over() {
+cmp mip/binpack.rs:605 improve_k | if free.is_empty() || Instant::now() >= until || over() {
+cmp mip/binpack.rs:631 improve_k | if free.is_empty() || fs2 >= free_sz - 1e-9 || Instant::now() >= until || over() {
+dl mip/binpack.rs:950 run | let until = cx.t_end.min(Instant::now() + std::time::Duration::from_secs_f64(cx.secs.max(0.0)));
+dl mip/binpack.rs:1015 binpack_heur | let until = self.deadline_in(f64::INFINITY);
+dl mip/binpack.rs:1028 binpack_direct | let until = self.deadline_in(self.alns_secs_cap.unwrap_or(f64::INFINITY));
+var mip/blocklns.rs:778 step | if self.axes.is_empty() || secs <= 0.0 {
+dl mip/blocklns.rs:951 blk_tick | lm.run(Instant::now() + std::time::Duration::from_secs_f64(0.5 * left), None, &|_| {});
+dl mip/compsplit.rs:352 try_solve | let hard = params.time_limit.is_finite().then(|| t0 + std::time::Duration::from_secs_f64(params.time_limit.max(0.0)));
+cmp mip/compsplit.rs:359 try_solve | if hard.is_some_and(|d| std::time::Instant::now() >= d) {
+cmp mip/compsplit.rs:433 try_solve | let wall_left = |t0: std::time::Instant| (params.time_limit - t0.elapsed().as_secs_f64()).max(0.0);
+cmp mip/corerole.rs:309 pull | while !self.done && std::time::Instant::now() < deadline {
+dl mip/fj.rs:223 get | std::thread::sleep(std::time::Duration::from_micros(200));
+dl mip/fj.rs:812 hold_point | std::thread::sleep(std::time::Duration::from_millis(1));
+dl mip/fjlcg.rs:431 under | let deadline = Some(t_end.min(Instant::now() + Duration::from_secs_f64((10.0 * work * 1e-9).clamp(0.0, 1e9))));
+dl mip/fjlcg.rs:449 infer | ruin.wall_end = Some(t_end.min(Instant::now() + Duration::from_secs_f64((10.0 * secs).clamp(0.0, 1e9))));
+dl mip/fjlcg.rs:489 run | let deadline = Some(t_end.min(Instant::now() + Duration::from_secs_f64((10.0 * secs).clamp(0.0, 1e9))));
+cmp mip/fjsub.rs:79 run | has && if half { t_sub <= t_all } else { last_imp.elapsed().as_secs_f64() >= stall }
+cmp mip/fjsub.rs:90 run | let left = (budget - t.elapsed().as_secs_f64()).max(slice);
+dl mip/fjsub.rs:91 run | ls.run(Instant::now() + Duration::from_secs_f64(left), Some(stop), &|_| {});
+dl mip/fjsub.rs:110 run | lm.run(Instant::now() + Duration::from_secs_f64(slice), Some(stop), &|_| {});
+cmp mip/fold.rs:127 try_fold_with | if t0.elapsed().as_secs_f64() > opts.max_secs {
+cmp mip/fold.rs:215 find | if t0.elapsed().as_secs_f64() > opts.max_secs {
+cmp mip/fold.rs:240 find | if t0.elapsed().as_secs_f64() > opts.max_secs {
+cmp mip/fold.rs:275 find | if t0.elapsed().as_secs_f64() > opts.max_secs {
+cmp mip/fold.rs:285 find | if t0.elapsed().as_secs_f64() > opts.max_secs {
+cmp mip/fold.rs:400 find | Fold::build(&fold_in(p, Some(&keys), Some(&single)), FoldOpts { max_secs: (opts.max_secs - t0.elapsed().as_secs_f64()).max(0.0), ..opts })
+cmp mip/fold.rs:732 solve_folded_mf | let left = || (time_limit - mf.secs - t0.elapsed().as_secs_f64()).max(0.0);
+cmp mip/fold.rs:829 solve_folded_any_inner | None => solve(q, (t - t1.elapsed().as_secs_f64()).max(0.0)),
+cmp mip/fold.rs:838 solve_folded_any_inner | None => solve(p, (time_limit - t1.elapsed().as_secs_f64()).max(0.0)),
+cmp mip/fold.rs:854 solve_folded_any_inner | None => solve(q, (t - t1.elapsed().as_secs_f64()).max(0.0)),
+cmp mip/fold.rs:870 solve_folded_any_inner | None => solve(q, (t - t1.elapsed().as_secs_f64()).max(0.0)),
+cmp mip/fold.rs:892 pre_rec | return solve(q, (t - t1.elapsed().as_secs_f64()).max(0.0));
+cmp mip/fold.rs:947 solve_folded_gated | let mut r = solve_folded_mf(&prob, mf, (time_limit - t0.elapsed().as_secs_f64()).max(0.0), verbose, solve);
+cmp mip/fold.rs:961 solve_folded_gated | let left = (time_limit - t0.elapsed().as_secs_f64()).max(0.0);
+cmp mip/fold.rs:998 solve_folded_pre | let left = (time_limit - t0.elapsed().as_secs_f64()).max(0.0);
+var mip/heur_ipm.rs:121 interior_rounding | if !centralrnd('g') && (env_str!("ENOMOTO_MIP_IPM_HEUR_LPGATE").is_some() || (super::solver::rootcap('k') && self.snap.is_none() && self.rootcap_until.is_some())) && root_lp_secs_g > tunable!("ENOMOTO_T_MIP_IPM_HEUR_LPGATE_MULT", 
+dl mip/heur_ipm.rs:132 interior_rounding | self.acfix_dual(Instant::now() + Duration::from_secs_f64(budget));
+dl mip/heur_ipm.rs:139 interior_rounding | let deadline = Instant::now() + Duration::from_secs_f64(if det_i { 10.0 * budget } else { budget });
+cmp mip/heur_ipm.rs:148 interior_rounding | let past0 = || Instant::now() >= deadline || (det_i && crate::ticks::ipm_over());
+cmp mip/heur_ipm.rs:155 interior_rounding | Some(u) => Instant::now() >= u,
+dl mip/heur_ipm.rs:219 interior_rounding | let vd = deadline.max(Instant::now() + Duration::from_secs_f64((tunable!("ENOMOTO_T_MIP_HO4_ACFIX_LP_MULT", 2.0, f64) * self.root_lp_secs).min(1e6)));
+cmp mip/heur_ipm.rs:221 interior_rounding | while rounds < max_rounds && !cands.is_empty() && Instant::now() < vd {
+dl mip/heur_ipm.rs:293 interior_rounding | let u = Instant::now() + Duration::from_secs_f64(f * budget);
+cmp mip/heur_ipm.rs:324 interior_rounding | crate::mip::dyncount_pre::rec(crate::mip::dyncount_pre::K::IPM_TIME, past(), past() || t0.elapsed().as_secs_f64() >= 0.5 * budget, past(), past());
+var mip/heur_scip.rs:203 fix_then_submip_hs | if k % 64 == 0 && (self.time_up() || self.dom.debug_work() - work0 > work_cap) {
+var mip/heur_scip.rs:246 fix_then_submip_hs | if !why || self.time_up() || self.dom.debug_work() - work0 > work_cap {
+var mip/heur_scip.rs:339 locks_retry | if self.time_up() || 0.5 * fr < 0.3 {
+cmp mip/heur_scip.rs:492 vbounds01_heur_hs | let stop = || deadline.is_some_and(|d| std::time::Instant::now() >= d);
+cmp mip/heur_scip.rs:695 ls_time_cap | Some(d) => cap.min(d.saturating_duration_since(std::time::Instant::now()).as_secs_f64()),
+cmp mip/heur_scip.rs:731 local_search_heur | crate::mip::dyncount_pre::rec(crate::mip::dyncount_pre::K::LS_TIME, bt, bt || t_dc.elapsed().as_secs_f64() >= 0.5 * cap, bt, bt);
+dl mip/heur_scip.rs:1153 vbounds01_on_problem | params.wall_end = Some(std::time::Instant::now() + std::time::Duration::from_secs_f64(wall));
+cmp mip/heur_scip.rs:1160 vbounds01_on_problem | let by = if crate::ticks::over() { "ticks" } else if t_sub.elapsed().as_secs_f64() >= params.wall_end.map_or(params.time_limit, |w| w.saturating_duration_since(t_sub).as_secs_f64()) { "wall" } else { "no" };
+var mip/heur_subfix.rs:142 subfix_par_retry | if self.time_up() || 0.5 * fr < 0.1 {
+var mip/heur_subfix.rs:224 subfix_dive_with | if self.time_up() || self.lp.total_iterations() - it_start > budget {
+var mip/heur_subfix.rs:445 subfix_dive_with | Some((MipStatus::Infeasible, false)) if nodes <= 1 && fr < last_fr && !self.time_up() && !(on('q') && 0.5 * fr < tunable!("ENOMOTO_T_MIP_SUBFIX_RETRY_MIN", crate::noconst_pre::or(crate::noconst_pre::Np::SfRetry, 0.0, 0.2), f64)) =
+var mip/heuristics.rs:256 propagate_rounding_from | if cnt % 64 == 0 && (self.time_up() || self.dom.debug_work() - work0 > work_cap) {
+var mip/heuristics.rs:466 shift_and_propagate_hs | if steps % 64 == 0 && (self.time_up() || self.dom.debug_work() - work0 > work_cap) {
+var mip/heuristics.rs:491 shift_and_propagate_hs | if backtracks >= max_bt || (backtracks % 64 == 63 && (self.time_up() || self.dom.debug_work() - work0 > work_cap)) {
+var mip/heuristics.rs:721 dive_hs | if self.time_up() || self.lp.total_iterations() - it_start > budget || self.poll_found_solution() {
+var mip/heuristics.rs:983 obj_pscost_dive | if steps > 4 * n + 10 || self.time_up() || self.lp.total_iterations() - it_start > budget {
+cmp mip/heuristics.rs:1160 dive_try | let past = env_str!("ENOMOTO_MIP_DIVE_NO_DEADLINE").is_none() && self.deadline.is_some_and(|d| Instant::now() >= d);
+var mip/heuristics.rs:1209 feasibility_pump_hs | if self.time_up() || self.lp.total_iterations() - it_start > budget || self.poll_found_solution() {
+cmp mip/heuristics.rs:1686 local_search | if step % 128 == 0 && Instant::now() >= t_end {
+cmp mip/heuristics.rs:1852 fj_search_fb | let left = |cap: f64| (cap - (crate::ticks::clock_secs(t0) - c0)).max(0.0);
+var mip/heuristics.rs:1863 fj_search_fb | while best.is_none() && left(time_cap) > 0.05 && !stopped() {
+var mip/heuristics.rs:1880 fj_search_fb | while best.is_none() && k < fails && left(time_cap) > 0.05 && !stopped() {
+var mip/heuristics.rs:1899 fj_search_fb | if left(time_cap) > 0.0 && !stopped() {
+cmp mip/heuristics.rs:1983 fj_search_old | } else if step % 256 == 0 && (Instant::now() >= t_end || stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed))) {
+var mip/heuristics.rs:2156 submip_time_limit | let time_highs = hs_on('t') && !self.params.submip && self.nodes <= 1 && !(super::solver::heurgap('r') && self.in_heur_role);
+var mip/heuristics.rs:2170 submip_time_limit | let time_limit = if super::solver::subcap('t') && !self.params.submip && self.snap.is_none() && self.nodes <= 1 {
+var mip/heuristics.rs:2181 submip_time_limit | let time_limit = match self.rootcap_left().filter(|_| !self.params.submip && self.snap.is_none() && self.nodes <= 1) {
+var mip/heuristics.rs:2852 rens_resume | if secs <= 0.0 || node_limit <= ps.nodes {
+var mip/heuristics.rs:2874 rens_resume | let secs = if iters > 0 { secs * 10.0 } else { secs };
+var mip/heuristics.rs:2992 propagated_fixings | if k % 64 == 0 && (self.time_up() || self.dom.debug_work() - work0 > work_cap) {
+dl mip/heuristics.rs:3124 subheur_local_mip_hs | let mut until = Instant::now() + std::time::Duration::from_secs_f64(slice);
+var mip/heuristics.rs:3542 dive_fix | if self.time_up() || self.lp.total_iterations() - it_start > budget {
+var mip/heuristics.rs:3825 capped_fixings | if k % 64 == 0 && (self.time_up() || self.dom.debug_work() - work0 > work_cap) {
+var mip/heuristics.rs:3981 rins_hs | if dt >= secs || self.time_up() {
+var mip/heuristics.rs:4635 root_reduced_cost_inner | if k % 64 == 0 && (self.time_up() || self.dom.debug_work() - work0 > work_cap) {
+dl mip/heuristics.rs:4723 fjlcg_polish_rounds | let t_end = if tl.is_finite() { self.start + std::time::Duration::from_secs_f64(tl.max(0.0)) } else { Instant::now() + std::time::Duration::from_secs(86_400) };
+cmp mip/hnf.rs:411 solve_comp_dl | if *work < 0 || (ops % 256 == 0 && deadline.is_some_and(|d| std::time::Instant::now() > d)) {
+dl mip/hnf.rs:662 find | let deadline = Some(t0 + std::time::Duration::from_secs_f64(tunable!("ENOMOTO_T_MIP_HNFPRE_SECS", 1.0, f64)));
+dl mip/hnf.rs:867 find | let deadline = Some(t0 + std::time::Duration::from_secs_f64(tunable!("ENOMOTO_T_MIP_HNFPRE_SECS", 1.0, f64)));
+cmp mip/hnflat.rs:88 lll | if steps > max_steps || (steps % 64 == 0 && std::time::Instant::now() > deadline) {
+dl mip/hnflat.rs:236 reform | let deadline = t0 + std::time::Duration::from_secs_f64(tunable!("ENOMOTO_T_MIP_HNFPRE_LAT_SECS", 2.0, f64));
+var mip/hybrid.rs:122 due | (bank > 0.0 && secs > 0.0 && bank >= self.last_used).then_some(secs)
+cmp mip/latk.rs:220 spend | !(self.nodes % 4096 == 0 && std::time::Instant::now() > self.deadline)
+cmp mip/latk.rs:320 bkz | if std::time::Instant::now() > deadline || nodes > cap {
+var mip/latk.rs:802 solve | let tl = if time_limit.is_finite() && time_limit < 1e6 { time_limit } else { tunable!("ENOMOTO_T_MIP_HNFPRE_LAT_K_NOTL_SECS", 600.0, f64) };
+dl mip/latk.rs:822 solve_within | let lat = match build_lat(&mk, std::time::Instant::now() + std::time::Duration::from_secs_f64(lat_tl)) {
+dl mip/latk.rs:832 solve_within | let mut bud = Budget { used: 0, cap, deadline: t0 + std::time::Duration::from_secs_f64(tl.clamp(0.0, 1e7)), nodes: 0, leaves: 0 };
+cmp mip/lcg.rs:1234 over_cap | if dl.saturating_duration_since(now) < now.duration_since(at) {
+dl mip/lcg.rs:2954 run_under_inner | let wall_net = std::cell::Cell::new(prm.deadline.is_none().then(|| std::time::Instant::now() + std::time::Duration::from_secs_f64((10.0 * prm.budget_ticks * 1e-9).clamp(1.0, 1e6))));
+cmp mip/lcg.rs:3082 run_under_inner | || (nh & 63 == 0 && prm.deadline.is_some_and(|dl| std::time::Instant::now() >= dl))
+cmp mip/lcg.rs:3084 run_under_inner | || (nh & 255 == 0 && wall_net.get().is_some_and(|w| std::time::Instant::now() >= w))
+cmp mip/lcg.rs:3092 run_under_inner | out.max_step = out.max_step.max(last.elapsed().as_secs_f64());
+cmp mip/lcg.rs:3954 run_under_inner | let cap = prm.deadline.map_or(credit, |dl| credit.min(dl.saturating_duration_since(now).as_secs_f64()));
+cmp mip/lcglparm.rs:214 run | if deadline.is_some_and(|t| Instant::now() >= t) {
+var mip/lcgthread.rs:545 rc_allow | spent <= (used + 1.0) / (used + conf + 1.0) * budget_secs
+dl mip/lcgthread.rs:1252 spawn | let mut wait = std::time::Duration::from_micros(500);
+cmp mip/lcgthread.rs:1284 spawn | while !sh.stop.load(Ordering::Relaxed) && deadline.is_none_or(|d| Instant::now() < d) {
+dl mip/lcgthread.rs:1290 spawn | std::thread::sleep(std::time::Duration::from_micros(500));
+cmp mip/lcgthread.rs:1300 spawn | let nap = deadline.map_or(wait, |d| wait.min(d.saturating_duration_since(t)));
+dl mip/lcgthread.rs:1617 spawn | wait = t.elapsed().max(std::time::Duration::from_micros(500));
+cmp mip/lcgthread.rs:1720 spawn | if sh.stop.load(Ordering::Relaxed) || deadline.is_some_and(|d| Instant::now() >= d) {
+cmp mip/lcgthread.rs:1762 spawn | sh.drop_at.store(start.elapsed().as_millis().max(1) as u64, Ordering::Relaxed);
+dl mip/lcgthread.rs:1773 spawn | std::thread::park_timeout(std::time::Duration::from_millis(10));
+cmp mip/lcgthread.rs:1788 spawn | st[6].store(start.elapsed().as_millis().max(1) as u64, Ordering::Relaxed);
+cmp mip/lcgthread.rs:1886 leafq_sync | while sh.q.inflight.load(Ordering::Acquire) > 0 && !sh.stop.load(Ordering::Relaxed) && deadline.is_none_or(|d| Instant::now() < d) {
+dl mip/lcgthread.rs:1887 leafq_sync | g = sh.q.cv.wait_timeout(g, std::time::Duration::from_millis(1)).unwrap().0;
+cmp mip/linlearn.rs:205 past | std::time::Instant::now() >= dl
+dl mip/localmip/contlp.rs:132 polish | let dl = if go { t_end.max(Instant::now() + pd) } else { t_end.max(Instant::now() + std::time::Duration::from_secs(3600)) };
+dl mip/localmip.rs:771 run_secs | self.run_to(Instant::now() + std::time::Duration::from_secs_f64(secs), tk_end, stop, on_sol);
+dl mip/localmip.rs:778 run_work | self.run_to(Instant::now() + std::time::Duration::from_secs(86_400), Some(tk_end), stop, on_sol);
+dl mip/localmip.rs:1008 run_to_net | (Instant::now() + std::time::Duration::from_secs_f64((10.0 * left * 1e-9).clamp(1.0, 1e6)), Some(crate::ticks::budget_guard(left)))
+cmp mip/lpbox.rs:145 lpbox_heur_hs | cap = cap.min(d.saturating_duration_since(Instant::now()).as_secs_f64());
+dl mip/lpbox.rs:189 lpbox_heur_hs | lm.run(Instant::now() + Duration::from_secs_f64((cap - now).min(0.2)), Some(&stop), &|_| {});
+dl mip/lsunify.rs:189 mix_impl | l.run(Instant::now() + Duration::from_secs_f64(sl), Some(stop), &|_| {});
+dl mip/mod.rs:1263 solve_mip_inner | let deadline = settings.time_limit.filter(|t| t.is_finite()).map(|t| std::time::Instant::now() + std::time::Duration::from_secs_f64(t.max(0.0)));
+cmp mip/mod.rs:1265 solve_mip_inner | if r.status == Status::NotSolved && deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+cmp mip/mod.rs:1468 solve_mip_inner | let left = |tl: f64| if entry_off && tl.is_finite() { (tl - t_entry.elapsed().as_secs_f64()).max(0.0) } else { tl };
+var mip/mod.rs:1499 solve_mip_inner | if r.status != MipStatus::NotSolved || (params.threads <= 1 && r.x.is_none()) || left(params.time_limit) <= 0.0 || tunable!("ENOMOTO_T_MIP_CAREFUL_1T", 1usize, usize) == 0 {
+cmp mip/mod.rs:1679 solve_mip_inner | let late = !strict && env_def!("ENOMOTO_MIP_LATE_NO_RESOLVE", "1").is_some() && t_entry.elapsed().as_secs_f64() >= params.time_limit;
+dl mip/mod.rs:1684 solve_mip_inner | .then(|| t_entry + std::time::Duration::from_secs_f64(params.time_limit.clamp(0.0, 1e9)));
+var mip/mod.rs:1761 solve_mip_inner | let unproved = !params.submip && r.status == MipStatus::NotSolved && r.x.is_some() && left(params.time_limit) > 0.0 && (!careful_done || problem::feas_abs_on());
+dl mip/mod.rs:2331 polish_race | std::thread::sleep(std::time::Duration::from_micros(200));
+dl mip/mod.rs:2409 polish_ipm | let dl = deadline.unwrap_or_else(|| std::time::Instant::now() + std::time::Duration::from_secs(1 << 30));
+cmp mip/mod.rs:2530 polish_presolved_ext | if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+cmp mip/mod.rs:2749 polish_in_problem_warm_ext | if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+dl mip/mod.rs:3531 bisection_worker | std::thread::sleep(std::time::Duration::from_millis(50));
+dl mip/mod.rs:3542 bisection_worker | std::thread::sleep(std::time::Duration::from_millis(50));
+cmp mip/mod.rs:3571 bisection_worker | while w0.elapsed().as_secs_f64() < wait && !shared.stop.load(Ordering::Relaxed) && t0.elapsed().as_secs_f64() < tl - 0.5 {
+dl mip/mod.rs:3576 bisection_worker | std::thread::sleep(std::time::Duration::from_millis(5));
+cmp mip/mod.rs:3908 solve_problem | params.time_limit = (params.time_limit - t_k.elapsed().as_secs_f64()).max(0.0);
+cmp mip/mod.rs:3925 solve_problem | let left = (params.time_limit - lr.lll_secs - t1.elapsed().as_secs_f64()).max(0.0);
+var mip/mod.rs:5841 drop | if !ok && r.status == MipStatus::TimeLimit && remaining(params).time_limit <= 0.0 && env_def!("ENOMOTO_MIP_LATE_NO_RESOLVE", "1").is_some() {
+cmp mip/mod.rs:6347 feas_fj_early | if stop.load(Ordering::Relaxed) || left <= 0.05 || deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+dl mip/mod.rs:6453 feas_fj_lmip_early_from | let safe = t0 + Duration::from_secs_f64(10.0 * cap.max(0.0));
+dl mip/mod.rs:6459 feas_fj_lmip_early_from | deadline.map_or(t0 + Duration::from_secs_f64(cap.max(0.0)), |d| d.min(t0 + Duration::from_secs_f64(cap.max(0.0))))
+dl mip/mod.rs:6471 feas_fj_lmip_early_from | let over = || stop.load(Ordering::Relaxed) || Instant::now() + Duration::from_millis(50) >= t_end || (tk_f && crate::ticks::over());
+dl mip/mod.rs:6546 feas_fj_lmip_early_from | let until = if tk_f { t_end } else { Instant::now() + Duration::from_secs_f64(slice) };
+dl mip/mod.rs:6580 feas_fj_lmip_early_from | let piece = |now: Instant| if salt == 0 { t_end } else { now + Duration::from_secs_f64(slice) };
+dl mip/mod.rs:6607 feas_fj_lmip_early_from | std::thread::sleep(Duration::from_millis(2));
+var mip/mod.rs:6808 rowdom | if est_secs.zip(presolve_secs_left()).is_some_and(|(e, left)| e > left) {
+var mip/mod.rs:6815 rowdom | if presolve_secs_left().is_some_and(|left| el * ((est - done).max(0.0) / done) > left) {
+dl mip/mod.rs:6995 repair_postsolved | std::time::Duration::try_from_secs_f64(secs).ok().and_then(|d| t0.checked_add(d))
+dl mip/mod.rs:6997 repair_postsolved | Some(t0 + std::time::Duration::from_secs_f64(secs))
+cmp mip/mod.rs:8303 presolve_stop | (crate::cancel::halted() || crate::ticks::over() || PRESOLVE_DEADLINE.with(|d| d.get()).is_some_and(|d| std::time::Instant::now() >= d)) && env_str!("ENOMOTO_MIP_NO_PRESOLVE_STOP").is_none()
+cmp mip/mod.rs:8338 past_presolve_deadline | env_str!("ENOMOTO_MIP_NO_FJ_P3_DEADLINE").is_none() && deadline.is_some_and(|d| std::time::Instant::now() >= d)
+cmp mip/mod.rs:10038 presolve_mip_depth | crate::mip::dyncount_pre::rec(crate::mip::dyncount_pre::K::FEAS_FJ_EARLY, r.is_none(), r.is_none() || t_dc.elapsed().as_secs_f64() >= 0.5 * cap, r.is_none(), r.is_none());
+var mip/mod.rs:10760 bigmcyc_note_sep | if e.tree_sep > sh * elapsed * threads.max(1) as f64 {
+dl mip/mod.rs:11426 tighten_vubs | let deadline = t0 + std::time::Duration::from_secs_f64(tunable!("ENOMOTO_T_MIP_TIGHTEN_VUBS_TIME", 1.0, f64));
+cmp mip/mod.rs:11437 tighten_vubs | if std::time::Instant::now() > deadline {
+cmp mip/mod.rs:12145 clqtab_census | if t2.elapsed().as_secs_f64() > tmax {
+cmp mip/mod.rs:12771 probe | if (cnt % 16 == 0 && (dom.debug_work() - work0 > work_cap || cap_clock() - c0 > cap || presolve_stop())) || (presolve_stop_fine() && presolve_stop()) {
+cmp mip/mod.rs:12885 probe | crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::PROBE_TIME_SUB, cap_clock() - c0, if fixed + tightened > 0 { time_cap_found } else { time_cap });
+dl mip/mod.rs:14394 diag_costshift | let deadline = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
+dl mip/mod.rs:14436 diag_costshift | st_l = lp2.solve(&SolveLimits { deadline: Some(std::time::Instant::now() + std::time::Duration::from_secs(60)), ..Default::default() });
+dl mip/objagg.rs:212 diag_objagg | match lp.solve(&SolveLimits { deadline: Some(Instant::now() + std::time::Duration::from_secs(60)), ..Default::default() }) {
+dl mip/overrun.rs:29 begin | LIMIT.with(|c| c.set((time_limit.is_finite() && time_limit >= 0.0).then(|| now + std::time::Duration::from_secs_f64(time_limit))));
+cmp mip/overrun.rs:35 past_limit | LIMIT.with(|c| c.get()).is_some_and(|d| Instant::now() >= d)
+var mip/overrun.rs:63 end | if !(limit.is_finite() && secs > limit + thr) {
+var mip/pentier.rs:280 pentier_hs | if self.time_up() || left <= 0.0 {
+dl mip/prechain.rs:286 sync | std::thread::sleep(Duration::from_micros(50));
+cmp mip/prechain.rs:369 quit | self.stop.load(Ordering::Relaxed) || id >= self.active.load(Ordering::Relaxed) || Instant::now() >= self.deadline() || crate::cancel::is_cancelled()
+cmp mip/prechain.rs:624 drop | sh.setup_ns.fetch_max(t_setup.elapsed().as_nanos().min(u64::MAX as u128) as u64, Ordering::Relaxed);
+dl mip/prechain.rs:679 drop | std::thread::sleep(Duration::from_millis(2));
+dl mip/prechain.rs:907 drop | l.run((Instant::now() + Duration::from_secs_f64(sl)).min(t_end), Some(&*sh.wstop[id]), &cb);
+cmp mip/prechain.rs:990 drop | let secs = blk_due.max(sl).min(t_end.saturating_duration_since(t).as_secs_f64());
+dl mip/prechain.rs:1009 drop | l.run((t + Duration::from_secs_f64(sl)).min(t_end), Some(&*sh.wstop[id]), &|_| {});
+cmp mip/prechain.rs:1087 drop | if lm.as_ref().is_none_or(|l| l.done) && t_end.saturating_duration_since(Instant::now()).as_secs_f64() < 1e-3 {
+cmp mip/prechain.rs:1138 stop_join | if self.sh.solve_dl.is_some_and(|d| Instant::now() >= d) {
+cmp mip/prechain.rs:1242 pre1t_fj | let cap = if tl.is_finite() { win.min((tl - t0.elapsed().as_secs_f64()).max(0.0)) } else { win };
+cmp mip/prechain.rs:1268 pre1t_fj | crate::mip::dyncount_pre::rec(crate::mip::dyncount_pre::K::PRE1T_FJ, x.is_none(), x.is_none() || t.elapsed().as_secs_f64() >= 0.5 * cap, x.is_none(), x.is_none());
+cmp mip/prechain.rs:1590 y1t_slice | secs = secs.min((tl - t0.elapsed().as_secs_f64()).max(0.0));
+var mip/prechain.rs:1592 y1t_slice | if secs <= 1e-3 {
+dl mip/prechain.rs:1948 start | let far = if tl.is_finite() { t0 + Duration::from_secs_f64(tl.max(0.0)) } else { t0 + Duration::from_secs(1 << 30) };
+cmp mip/prechain.rs:2013 attach | let (sh, handles) = spawn(q.clone(), k, (t_end, t_ext.max(t_end)), Instant::now(), verbose, restarts as u64, true, seed);
+var mip/prelcg.rs:534 past_deadline | crate::cancel::halted() || super::presolve_secs_left().is_some_and(|t| t <= 0.0)
+cmp mip/premarg.rs:33 secs_per_tick | (c > 0.0).then(|| t0.elapsed().as_secs_f64() / c)
+dl mip/propcut.rs:224 diag_propcut | match lp.solve(&SolveLimits { deadline: Some(Instant::now() + std::time::Duration::from_secs(60)), ..Default::default() }) {
+var mip/rowsym.rs:350 tree_line | t.w[0], t.w[1], t.w[2], t.w[3], t.w[4], t.w[5], t.how[0], t.how[1], t.how[2], t.max_v, if viol > 0 { t.sum_v / viol as f64 } else { 0.0 }, t.secs, t.tried, by_depth.join(" ")
+cmp mip/separation.rs:1369 sep_src_on | if sep_deadline(self.deadline).is_some_and(|d| std::time::Instant::now() >= d) || crate::cancel::halt_requested() {
+cmp mip/separation.rs:1683 dcc_select | if d::over_budget(false) || t0.elapsed().as_secs_f64() > 5.0 {
+dl mip/separation.rs:2219 clique_trial_lp_cap | Some(self.deadline_in(secs))
+dl mip/separation.rs:2222 clique_trial_lp_cap | Some(self.deadline_in(secs))
+dl mip/separation.rs:2258 clique_probe | let deadline = t_all + std::time::Duration::from_secs_f64(budget.min(1e6));
+cmp mip/separation.rs:2708 probe_pre | std::time::Instant::now() >= run.deadline
+var mip/separation.rs:2712 probe_pre | if self.time_up() || self.lcgt_closed_hint() || ((r > 0 || run.fit_d) && over) {
+dl mip/separation.rs:2768 probe_pre | let d = std::time::Instant::now() + std::time::Duration::from_secs_f64(cap.min(1e6) * if run.tk_c { 10.0 } else { 1.0 });
+dl mip/separation.rs:3172 root_cut_loop_inner | std::thread::sleep(std::time::Duration::from_millis(1));
+var mip/separation.rs:3333 root | && root_lp_secs_p > tunable!("ENOMOTO_T_MIP_GAP4_PROBE_FRAC", 0.25, f64) * tunable!("ENOMOTO_T_MIP_CUTSEL_PROBE_TIME_FRAC", 0.05, f64) * self.params.frac_tl()
+var mip/separation.rs:3345 root | && root_lp_secs_p > 0.5 * tunable!("ENOMOTO_T_MIP_CUTSEL_PROBE_TIME_FRAC", 0.05, f64) * self.params.frac_tl()
+var mip/separation.rs:3375 root | && self.root_lp_secs < tunable!("ENOMOTO_T_MIP_MPSEP_GATE_SECS", 0.5, f64)
+cmp mip/separation.rs:3541 root | let mut ext_t: Vec<f64> = vec![cap_clock_sep()];
+dl mip/separation.rs:3854 root | std::thread::sleep(std::time::Duration::from_millis(2));
+dl mip/separation.rs:3994 root | let deadline = t_probe0 + std::time::Duration::from_secs_f64(budget.min(1e6));
+cmp mip/separation.rs:4010 root | let probe_over = |me: &Self| if td_c { me.sep.tls.probe_work.1 >= me.sep.tls.probe_work.2 || me.probe_tk_over() } else { std::time::Instant::now() >= deadline };
+dl mip/separation.rs:4059 root | let dl2 = t_probe0 + std::time::Duration::from_secs_f64((bmult * budget).min(1e6));
+cmp mip/separation.rs:4069 root | > if td_c { (self.sep.tls.probe_work.2 - self.sep.tls.probe_work.1).max(0.0) } else { deadline.saturating_duration_since(std::time::Instant::now()).as_secs_f64() }
+var mip/separation.rs:4281 root | if extend_on && now - cap_base > time_cap && !self.time_up() && !phase2 && !stopped(&job) && time_cap + 1e-9 < extend_max {
+var mip/separation.rs:4303 root | if now - cap_base > time_cap && round >= min_rounds { " -> stop" } else { "" }
+var mip/separation.rs:4361 root | let min_rounds = if cs_outer && cutflat('a') && ext_hist.len() >= 2 && now - cap_base > time_cap && round >= 1 && {
+var mip/separation.rs:4374 root | let cap_hold = cs_outer && cutflat('g') && now - cap_base > time_cap && ext_hist.len() >= 2 && {
+var mip/separation.rs:4398 root | } else if now - self.cpu0 > cp_half {
+cmp mip/separation.rs:4400 root | } else if self.start.elapsed().as_secs_f64() > cp_half {
+var mip/separation.rs:4422 root | if cut_hard && self.params.verbose && now - cap_base > time_cap && round >= 1 && round < min_rounds0 {
+var mip/separation.rs:4425 root | if self.time_up() || (now - cap_base > time_cap && round >= min_rounds && !cap_hold) || (phase2 && now - t_loop0 > phase2_deadline && !heavy && !determ_job) || stopped(&job) || cont_stop {
+var mip/separation.rs:4426 root | cutstop = if self.time_up() { "time_limit" } else if now - cap_base > time_cap && round >= min_rounds && !cap_hold { cp_stop.unwrap_or("time_cap") } else if phase2 && now - t_loop0 > phase2_deadline && !heavy && !determ_job { "pha
+cmp mip/separation.rs:4719 root | let mp_go = mp_go && !(sep_deadline(self.deadline).is_some_and(|d| std::time::Instant::now() >= d) || crate::cancel::halt_requested());
+cmp mip/separation.rs:4739 root | if sep_deadline(self.deadline).is_some_and(|d| std::time::Instant::now() >= d) || crate::cancel::halt_requested() {
+var mip/separation.rs:5587 root | let s6_tcap = if job.is_none() && !self.params.submip && self.snap.is_none() && ok_lp_secs > 0.0 {
+var mip/separation.rs:5597 root | let cap = if cs_outer && cutflat('b') && ok_lp_secs > 0.0 {
+dl mip/separation.rs:5632 root | Some(self.deadline_in(cap))
+var mip/separation.rs:5696 root | let pipe_go = cutpipe.is_some() && dump_dir.is_none() && super::fj::free_cores() >= 1 && !crate::ticks::has_gate() && !self.sep.tls.probe_tk.1.is_finite() && !self.time_up() && pipe_sl.1 >= pipe_sl.0;
+dl mip/separation.rs:5707 root | let deadline = if tick { Some(self.deadline_in(10.0 * cap)) } else { lp_deadline };
+dl mip/separation.rs:5721 root | Some(self.deadline_in(mult * cap))
+var mip/separation.rs:5777 root | let root_rate = if root_iters >= 1000 && self.root_lp_secs > 0.0 { self.root_lp_secs / root_iters as f64 } else { 0.0 };
+cmp mip/separation.rs:5808 root | let r2 = t2.elapsed().as_secs_f64() / (self.lp.total_iterations() - i2).max(1) as f64;
+cmp mip/separation.rs:5809 root | if t1.elapsed().as_secs_f64() > cold_secs {
+dl mip/separation.rs:5844 root | let d = hd(if cap.is_finite() { Some(self.deadline_in(2.0 * cap)) } else { self.deadline });
+dl mip/separation.rs:5889 root | let d = hd(Some(self.deadline_in(cap)));
+dl mip/separation.rs:5909 root | let d = hd(Some(self.deadline_in(retry * cap)));
+cmp mip/separation.rs:5924 root | while matches!(st, LpStatus::IterationLimit | LpStatus::TimeLimit) && keep / 2 >= amin && !self.time_up() && !stopped(&job) && hard_dl.is_none_or(|h| std::time::Instant::now() < h) {
+dl mip/separation.rs:5946 root | Some(self.deadline_in(if lp_tick { 10.0 * cap } else { cap }))
+cmp mip/separation.rs:6123 root | ok_lp_secs = ok_lp_secs.max(t_lp0.elapsed().as_secs_f64());
+cmp mip/separation.rs:6287 root | 1e6 * t_lp0.elapsed().as_secs_f64() / (self.lp.total_iterations() - it0).max(1) as f64
+cmp mip/separation.rs:6733 root | let cr_one = cutrnd_main && cutrnd('f') && super::cap_clock() - t_loop0 < cr_budget;
+cmp mip/separation.rs:6853 root | super::bigmcyc_root_end(t_loop_wall.elapsed().as_secs_f64(), (self.lp.objective() - cut_lp0).max(0.0), self.params.verbose);
+dl mip/separation.rs:9961 cutrobust_gain | let stop = if cap.is_finite() { Some(t0 + std::time::Duration::from_secs_f64(cap)) } else { None };
+cmp mip/separation.rs:9979 cutrobust_gain | if deadline.is_some_and(|d| std::time::Instant::now() >= d) || self.time_up() {
+dl mip/separation.rs:10150 mpsep_extra | let dl = std::time::Instant::now() + std::time::Duration::from_secs_f64(secs);
+dl mip/separation.rs:10343 separate_face_split | Some(self.deadline_in(cap))
+dl mip/separation.rs:11070 separate | let mut dl = t0 + std::time::Duration::from_secs_f64(tunable!("ENOMOTO_T_MIP_SNFMODK_TIME", 0.3f64, f64));
+cmp mip/separation.rs:11944 separate | let late_now = || deadline.is_some_and(|d| std::time::Instant::now() >= d) || halt_flag.as_ref().is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed));
+cmp mip/separation.rs:11980 separate | let late = deadline.is_some_and(|d| std::time::Instant::now() >= d) || halt_ref.as_ref().is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed));
+var mip/separation.rs:11996 separate | if self.time_up() || n_rows_used >= limit {
+cmp mip/separation.rs:12708 sep_parallel_parts | if i % 64 == 0 && (timed.load(Ordering::Relaxed) || c.deadline.is_some_and(|d| std::time::Instant::now() >= d)) {
+cmp mip/separation.rs:12972 gen_cuts_parallel | while k < nb && !deadline.is_some_and(|d| std::time::Instant::now() >= d) && !halt_ref.as_ref().is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) {
+var mip/seplearn.rs:356 observe | let ran = self.call_cands[k] > 0 || self.call_secs[k] > 0.0 || self.call_ticks[k] > 0.0;
+var mip/seplearn.rs:402 report | if e.cands == 0 && e.chosen == 0 && e.skipped == 0 && e.ticks <= 0.0 && e.secs <= 0.0 {
+dl mip/sideflow.rs:88 run | let deadline = Some(t0 + std::time::Duration::from_secs_f64(wall.clamp(0.0, 1e9)));
+var mip/sideflow.rs:224 hook | if secs <= 0.0 || secs.is_nan() {
+var mip/sideflow.rs:233 hook | let secs = if first_lcg && s.max_pull > 0.0 { secs.min(s.max_pull) } else { secs };
+dl mip/sideflow.rs:282 finish | let deadline = self.time_limit.is_finite().then(|| self.t0 + std::time::Duration::from_secs_f64(self.time_limit.max(0.0)));
+cmp mip/sideflow.rs:289 finish | if deadline.is_some_and(|d| Instant::now() >= d) {
+dl mip/sideflow.rs:294 finish | std::thread::sleep(std::time::Duration::from_millis(1));
+var mip/sideflow.rs:456 mt_ctl | let secs = if max_pull > 0.0 { max_pull.min(0.5 * left) } else { 0.5 * left };
+cmp mip/snfmodk.rs:121 snf_group | if cnt % 32 == 0 && std::time::Instant::now() >= deadline {
+cmp mip/snfmodk.rs:224 snf_group | if std::time::Instant::now() >= deadline {
+cmp mip/snfmodk.rs:607 snfmodk_cg_cuts | if std::time::Instant::now() >= deadline {
+dl mip/solver.rs:188 deadline_from | self.wall_end.or_else(|| self.time_limit.is_finite().then(|| start + Duration::from_secs_f64(self.time_limit.max(0.0))))
+cmp mip/solver.rs:1220 expand_ok | t.elapsed().as_secs_f64() <= (dead as f64 + 1.0).min(self.cap) * self.root_secs.max(0.01) && !self.s.time_up()
+cmp mip/solver.rs:4277 maybe_run_busy | if LAST.with(|l| l.get()).is_some_and(|t| now.duration_since(t).as_secs_f64() < est) {
+cmp mip/solver.rs:4283 maybe_run_busy | let rem = dl.saturating_duration_since(now).as_secs_f64().max(1e-3);
+cmp mip/solver.rs:4493 parsb_pipe_work | || (g.next < g.items.len() && super::dlstrict('p') && super::compsplit::dl_override(g.items[g.next].3.deadline).is_some_and(|d| Instant::now() >= d));
+dl mip/solver.rs:4731 gap4_rss_start | std::thread::sleep(std::time::Duration::from_secs_f64(secs));
+cmp mip/solver.rs:4998 memcap_start | MEMCAP_STATS[3 + k].store(t0.elapsed().as_millis().max(1) as u64, Ordering::Relaxed);
+dl mip/solver.rs:5003 memcap_start | std::thread::sleep(std::time::Duration::from_secs_f64(secs));
+var mip/solver.rs:5109 pool2_take | if t.secs > 0.0 {
+cmp mip/solver.rs:8160 found_within | f != u64::MAX && self.t0.elapsed().as_secs_f64() - f as f64 * 1e-9 < secs
+var mip/solver.rs:8167 with_subcap | let root_lp_secs = if root_lp_secs > 0.0 { root_lp_secs.max(f64::from_bits(SUBCAP_PROBE_SECS.load(std::sync::atomic::Ordering::Relaxed))) } else { 0.0 };
+var mip/solver.rs:8168 with_subcap | if (subcap('w') || subcap('W')) && root_lp_secs > 0.0 {
+dl mip/solver.rs:8205 with_nosol | self.nosol_deadline = secs.filter(|s| s.is_finite() && *s >= 0.0).map(|s| Instant::now() + std::time::Duration::from_secs_f64(s));
+var mip/solver.rs:8444 solve | if super::dlstrict('z') && !params.submip && params.time_limit <= 0.0 && !super::compsplit::in_child() {
+cmp mip/solver.rs:8991 wait_progress | if t0.elapsed().as_secs_f64() >= cap {
+dl mip/solver.rs:8994 wait_progress | std::thread::sleep(Duration::from_millis(5));
+cmp mip/solver.rs:9026 wait_determ | if t0.elapsed().as_secs_f64() >= cap {
+dl mip/solver.rs:9029 wait_determ | std::thread::sleep(Duration::from_millis(2));
+var mip/solver.rs:9281 dependent_equalities | } else if dense_once && w > 0 && super::premarg::secs_per_tick().zip(super::presolve_secs_left()).is_some_and(|(spt, left)| w as f64 * crate::ticks::weight(crate::ticks::PRE) * spt > left) {
+var mip/solver.rs:10860 rr2_arm | RR2_TK0.with(|c| c.set((crate::ticks::total(), if time_limit.is_finite() && time_limit > 0.0 { time_limit } else { f64::INFINITY })));
+dl mip/solver.rs:11864 root_both_vertex | let far = Instant::now() + std::time::Duration::from_secs(86400);
+dl mip/solver.rs:11945 root_both_vertex | let dl = Instant::now() + std::time::Duration::from_secs_f64(cap);
+dl mip/solver.rs:11953 root_both_vertex | let dl = Instant::now() + std::time::Duration::from_secs_f64(cap);
+var mip/solver.rs:12041 rootrace_spawn | let bg_nb = crate::simplex::mip_lp::basis_nb_on('w') && self.root_lp_secs >= tunable!("ENOMOTO_T_MIP_BG_CUTS_BASIS_X_SECS", 1.0, f64);
+var mip/solver.rs:12043 rootrace_spawn | let bx = bg_cuts_basis_x_on() && (env_def!("ENOMOTO_MIP_BG_CUTS_BASIS_X", "lpw") != Some("lpw") || self.root_lp_secs >= tunable!("ENOMOTO_T_MIP_BG_CUTS_BASIS_X_SECS", 1.0, f64));
+dl mip/solver.rs:12087 optface_alt_ext | let d = Duration::try_from_secs_f64(cap.max(0.0) * if tk_m { 10.0 } else { 1.0 }).ok().and_then(|x| Instant::now().checked_add(x));
+var mip/solver.rs:12288 subcap_heavy | if c.cap_node_secs <= 0.0 {
+var mip/solver.rs:12293 subcap_heavy | let heavy = el > tunable!("ENOMOTO_T_MIP_SUBCAP_W_SECS", 1.0, f64).max(c.cap_node_secs * dn as f64);
+cmp mip/solver.rs:12305 rootcap_left | let left = self.rootcap_tk.map_or_else(|| d.saturating_duration_since(Instant::now()).as_secs_f64(), |t| ((t - crate::ticks::total()) * 1e-9).max(0.0));
+cmp mip/solver.rs:12312 rootcap_over | self.rootcap_until.is_some_and(|d| Instant::now() >= d) || self.rootcap_tk.is_some_and(|t| crate::ticks::total() >= t)
+dl mip/solver.rs:12392 deadline_in | pub(super) fn deadline_in(&self, secs: f64) -> Instant {
+cmp mip/solver.rs:12455 time_up | self.deadline.is_some_and(|d| Instant::now() >= d)
+cmp mip/solver.rs:12459 time_up | || self.heur_stop.is_some_and(|d| Instant::now() >= d)
+cmp mip/solver.rs:12462 time_up | || (self.incumbent.is_none() && self.root_submip.as_ref().is_some_and(|c| c.nosol_deadline.is_some_and(|d| Instant::now() >= d)))
+cmp mip/solver.rs:12475 time_up | (s.best() < trig || s.proven() >= target) && self.start.elapsed().as_secs_f64() >= tunable!("ENOMOTO_T_MIP_BISECT_MIN_RUN", 1.0, f64)
+cmp mip/solver.rs:12753 tree_sep_budget_ok_raw | self.node_cut_secs < tunable!("ENOMOTO_T_MIP_TREE_SEP_TIME_FRAC", 0.1, f64) * self.start.elapsed().as_secs_f64()
+var mip/solver.rs:12754 tree_sep_budget_ok_raw | && (f <= 0.0 || self.node_cut_secs < f * self.node_lp_secs.max(0.05))
+cmp mip/solver.rs:12771 node_cut_frac_ok | self.node_cut_secs < frac * self.start.elapsed().as_secs_f64()
+cmp mip/solver.rs:12779 node_cut_adapt_due | self.node_cut_secs >= tunable!("ENOMOTO_T_MIP_NODE_CUT_ADAPT_FRAC", 0.1, f64) * self.start.elapsed().as_secs_f64()
+var mip/solver.rs:12800 nca_lp_budget_ok | f <= 0.0 || self.node_cut_secs < f * self.node_lp_secs
+cmp mip/solver.rs:13180 robust_fj_retry | crate::mip::dyncount_pre::rec(crate::mip::dyncount_pre::K::ROBUST_FJ, r.is_none(), r.is_none() || t_dc.elapsed().as_secs_f64() >= 0.5 * cap, r.is_none(), r.is_none());
+cmp mip/solver.rs:13391 try_incumbent | let past = self.deadline.is_some_and(|d| Instant::now() >= d);
+dl mip/solver.rs:13531 try_incumbent | Some(self.deadline_in(cap))
+dl mip/solver.rs:13915 lcg_engine_run_under | let dl = Instant::now() + Duration::from_secs_f64(secs.clamp(0.0, 1e9));
+var mip/solver.rs:14294 hybrid_lcg_run_tk | let secs = if first && self.hy_max_pull > 0.0 { secs.min(self.hy_max_pull) } else { secs };
+cmp mip/solver.rs:14327 hybrid_lcg_run_tk | if left <= 0.0 || (tk && t0.elapsed().as_secs_f64() >= net(secs)) {
+dl mip/solver.rs:14342 hybrid_lcg_run_tk | let we = t0 + Duration::from_secs_f64(if tk { net(secs) } else { secs }.clamp(0.0, 1e9));
+cmp mip/solver.rs:14390 hybrid_lcg_run_tk | if left <= 0.0 || (tk && t0.elapsed().as_secs_f64() >= net(secs)) {
+cmp mip/solver.rs:14440 hybrid_lcg_run_tk | if left <= 0.0 || (tk && t0.elapsed().as_secs_f64() >= net(secs)) {
+cmp mip/solver.rs:14444 hybrid_lcg_run_tk | let ws = if tk { ws.min(net(secs) - t0.elapsed().as_secs_f64()).max(0.0) } else { ws };
+var mip/solver.rs:14699 hybrid_core_run | let secs = if first && self.hy_max_pull > 0.0 { secs.min(self.hy_max_pull) } else { secs };
+dl mip/solver.rs:14744 hybrid_core_run | let dl = Instant::now() + Duration::from_secs_f64(secs.clamp(0.0, 1e9));
+dl mip/solver.rs:15258 resolve_continuous | Some(self.deadline_in(10.0 * cap))
+dl mip/solver.rs:15260 resolve_continuous | Some(self.deadline_in(cap))
+dl mip/solver.rs:15284 resolve_continuous | Some(s.deadline_in((tunable!("ENOMOTO_T_MIP_INC_LP_TIME_FRAC", 0.02, f64) * s.params.frac_tl()).max(1.0)))
+cmp mip/solver.rs:16143 diag_hidden_cliques | if n_p > 0 { ksum_p as f64 / n_p as f64 } else { 0.0 }, if n_p > 0 { len_p as f64 / n_p as f64 } else { 0.0 }, obj0 + p.offset, gains.join("; "), t0.elapsed().as_secs_f64(),
+cmp mip/solver.rs:16258 diag_clqrows | if t0.elapsed().as_secs_f64() > tunable!("ENOMOTO_T_MIP_DIAG_CLQROWS_SECS", 60.0, f64) {
+cmp mip/solver.rs:16331 diag_clqrows | (obj1 - obj0) / (obj0 + p.offset).abs().max(1.0), g.num_edges(), if stopped { ", stopped by the time cap" } else { "" }, t0.elapsed().as_secs_f64()
+cmp mip/solver.rs:16552 log | if !force && self.last_log.elapsed().as_secs_f64() < every {
+dl mip/solver.rs:16715 probe_basis_diag | let d = Instant::now() + std::time::Duration::from_secs_f64(cap);
+var mip/solver.rs:17241 rootfail_rescue | let by_work = (self.deadline.is_none() || RISE_RESOLVE.with(|c| c.get())) && notl_secs <= 0.0;
+dl mip/solver.rs:17244 rootfail_rescue | let end = self.deadline.unwrap_or_else(|| t2 + std::time::Duration::from_secs_f64(if by_work { 1e9 } else { notl_secs }));
+var mip/solver.rs:17246 rootfail_rescue | while !closed(self) && !self.time_up() && left(self) > 0.0 && !crate::cancel::is_cancelled() && !(by_work && rounds > 0 && crate::ticks::total() - tk_h >= budget) {
+dl mip/solver.rs:17261 rootfail_rescue | let until = Instant::now() + std::time::Duration::from_secs_f64(if by_work { left(self) } else { lm_secs.min(left(self)) }.max(0.0));
+cmp mip/solver.rs:17264 rootfail_rescue | while !lm.done && Instant::now() < until && !self.time_up() && !crate::cancel::is_cancelled() && !(by_work && crate::ticks::total() >= work_end) {
+dl mip/solver.rs:17269 rootfail_rescue | lm.run((Instant::now() + std::time::Duration::from_millis(50)).min(until), None, &|_| {});
+cmp mip/solver.rs:18238 pool3_diag_line | if self.params.submip || self.snap.is_some() || self.pool3_diag_at.is_some_and(|t| t.elapsed().as_secs_f64() < 10.0) {
+var mip/solver.rs:18350 localcut_gate | let s = if self.node_lps > 0 { self.node_lp_secs / self.node_lps as f64 } else { 0.0 };
+var mip/solver.rs:18363 localcut_gate | self.lc_secs == 0.0 || self.lc_gain > 0.0
+cmp mip/solver.rs:19392 run | let rest = self.deadline.map_or(1e9, |d| d.saturating_duration_since(Instant::now()).as_secs_f64()).min(1e9);
+cmp mip/solver.rs:19627 run | let stop = || dl.is_some_and(|d| Instant::now() >= d) || crate::cancel::is_cancelled() || job.stop.load(std::sync::atomic::Ordering::Relaxed);
+cmp mip/solver.rs:19767 run | if first && super::ROOTFAIL_RETRY.with(|f| f.get()) == 1 && self.start.elapsed().as_secs_f64() <= 0.05 * self.params.time_limit {
+dl mip/solver.rs:19850 run | self.acfix_dual(Instant::now() + std::time::Duration::from_secs(10));
+dl mip/solver.rs:20158 run | let d = self.deadline_in(cap);
+dl mip/solver.rs:20169 run | let dl = Instant::now() + std::time::Duration::from_secs_f64(cap.max(0.5));
+var mip/solver.rs:20394 run | let bg_nb = crate::simplex::mip_lp::basis_nb_on('w') && self.root_lp_secs >= tunable!("ENOMOTO_T_MIP_BG_CUTS_BASIS_X_SECS", 1.0, f64);
+var mip/solver.rs:20397 run | let bx = bg_cuts_basis_x_on() && (env_def!("ENOMOTO_MIP_BG_CUTS_BASIS_X", "lpw") != Some("lpw") || self.root_lp_secs >= tunable!("ENOMOTO_T_MIP_BG_CUTS_BASIS_X_SECS", 1.0, f64));
+dl mip/solver.rs:20720 run | self.rootcap_until = Some(Instant::now() + std::time::Duration::from_secs_f64((if det { 10.0 * tot } else { tot }).min(1e6)));
+dl mip/solver.rs:20754 run | let xi = base.as_ref().and_then(|b| bp.improve(p, &glo, &gup, b, t1 + std::time::Duration::from_secs(2), 0x5EED));
+cmp mip/solver.rs:20771 run | && rh_t0.elapsed().as_secs_f64() > if s.incumbent.is_some() { rh_frac } else { rh_frac_noinc } * s.params.time_limit
+dl mip/solver.rs:20864 run | self.heur_stop = Some(Instant::now() + std::time::Duration::from_secs_f64(cap * self.params.frac_tl()));
+dl mip/solver.rs:20871 run | let d = Instant::now() + std::time::Duration::from_secs_f64(secs.min(1e6));
+dl mip/solver.rs:20883 run | let d = Instant::now() + std::time::Duration::from_secs_f64((if det { 10.0 * l } else { l }).min(1e6));
+cmp mip/solver.rs:20921 run | if self.rootcap_until.is_some() && self.params.verbose && (rc_stopped || self.heur_stop.is_some_and(|d| Instant::now() >= d)) {
+cmp mip/solver.rs:20924 run | if tree3_divecap() && self.params.verbose && self.heur_stop.is_some_and(|d| Instant::now() >= d) {
+cmp mip/solver.rs:20954 run | self.root_mu_obs.push((((z0 - z1) / gap).clamp(0.0, 1.0), t.elapsed().as_secs_f64().max(1e-3)));
+dl mip/solver.rs:21019 run | lm.run(t + std::time::Duration::from_secs_f64(secs), None, &|_| {});
+cmp mip/solver.rs:21578 run | let left = e.saturating_duration_since(Instant::now()).as_secs_f64().max(tunable!("ENOMOTO_T_MIP_ROOTCAP_BGWAIT_MIN", 1.0, f64));
+dl mip/solver.rs:21670 run | std::thread::sleep(Duration::from_millis(2));
+cmp mip/solver.rs:21731 run | let left = (cap - tw.elapsed().as_secs_f64()).max(0.0);
+dl mip/solver.rs:21893 run | Some(self.deadline_in(secs))
+cmp mip/solver.rs:22138 run | if self.time_up() || t0.elapsed().as_secs_f64() >= tmax || fails >= patience {
+cmp mip/solver.rs:22526 run | && self.start.elapsed().as_secs_f64() >= tunable!("ENOMOTO_T_MIP_DIAG_ROWTYPES_SECS", 60.0, f64) {
+var mip/solver.rs:22608 run | let time_ok = !(now - self.tr_outer0 < tunable!("ENOMOTO_T_MIP_TREE_RESTART_INC2_TREEMULT", 0.0, f64) * self.tr_outer0);
+cmp mip/solver.rs:22621 run | Some(d) => d.saturating_duration_since(Instant::now()).as_secs_f64() >= tunable!("ENOMOTO_T_MIP_TREE_RESTART_MIN_LEFT", 0.1, f64) * self.params.frac_tl(),
+cmp mip/solver.rs:22705 run | if parallel_tree && self.pool.is_none() && self.queue.len() + plunge.is_some() as usize >= spawn_at && !(super::dlstrict('w') && super::compsplit::dl_override(self.deadline).is_some_and(|d| Instant::now() >= d)) {
+dl mip/solver.rs:22776 run | std::thread::sleep(Duration::from_micros(200));
+var mip/solver.rs:22843 run | if half_secs > 0.0 && self.race_done && self.queue.len() >= 2 {
+cmp mip/solver.rs:22844 run | let due = self.donate_half_at.is_none_or(|t| t.elapsed().as_secs_f64() >= half_secs);
+var mip/solver.rs:22856 run | if pool1_diag_secs() > 0.0 {
+var mip/solver.rs:22868 run | if pool3_best_secs() > 0.0 {
+var mip/solver.rs:22887 run | if self.pool.is_none() && !self.params.submip && pool3_best_secs() > 0.0 {
+var mip/solver.rs:22984 run | if self.subcap_t1.is_none() && c.cap_node_secs > 0.0 {
+var mip/solver.rs:23034 run | let force3 = !first && replay.is_none() && (pool3_best_secs() > 0.0 || pool3_taken()) && {
+dl mip/solver.rs:23437 run | std::thread::sleep(Duration::from_millis(ms));
+cmp mip/solver.rs:23871 run | if self.tc_q.secs < tunable!("ENOMOTO_T_MIP_TC_Q_FRAC", 0.05, f64) * self.start.elapsed().as_secs_f64() {
+dl mip/solver.rs:24067 run | let cap = Duration::from_secs_f64((50.0 * self.node_lp_secs / self.node_lps.max(1) as f64).max(0.5));
+dl mip/solver.rs:24074 run | cap.max(Duration::from_secs_f64((tunable!("ENOMOTO_T_MIP_HO4_NODECAP_MULT", 1.0, f64) * r).min(1e6)))
+dl mip/solver.rs:24087 run | (cap.max(Duration::from_secs_f64((50.0 * self.root_lp_secs.max(0.0)).min(1e6))), cap_tk.max(50.0 * self.root_lp_ticks.max(0.0)))
+cmp mip/solver.rs:24096 run | Some(d) => d.min(Instant::now() + cap),
+var mip/solver.rs:25157 run | super::secs_since_last_incumbent().is_some_and(|d| d >= need)
+var mip/solver.rs:25213 run | let lns_ok = if tk_n { lns_avail_tk > 0.0 } else if td_n { lns_avail_it > 0.0 } else if lns_time { lns_avail > 0.0 } else { self.heur_iters - self.heur_iters_root < budget };
+cmp mip/solver.rs:25389 run | && self.bisect_secs < tunable!("ENOMOTO_T_MIP_BISECT_TIME_FRAC", 0.25, f64) * self.start.elapsed().as_secs_f64()
+cmp mip/solver.rs:25460 run | if noinc && spaced && !tree_busy && self.noinc_secs < time_frac * self.start.elapsed().as_secs_f64() {
+dl mip/solver.rs:26774 diag_obbt | let deadline = t0 + std::time::Duration::from_secs_f64(tunable!("ENOMOTO_T_MIP_DIAG_OBBT_SECS", 120.0, f64));
+cmp mip/solver.rs:26781 diag_obbt | if Instant::now() > deadline {
+dl mip/solver.rs:26872 diag_obbt | let lam_deadline = Instant::now() + std::time::Duration::from_secs_f64(tunable!("ENOMOTO_T_MIP_DIAG_OBBT_LAMSECS", 120.0, f64));
+cmp mip/solver.rs:26878 diag_obbt | if Instant::now() > lam_deadline {
+dl mip/solver.rs:26911 diag_obbt | if let Some(ip) = lpp.interior_point(false, false, lam_deadline.max(Instant::now() + std::time::Duration::from_secs(30))) {
+cmp mip/solver.rs:26968 diag_obbt | let us_per = t_apply.elapsed().as_secs_f64() * 1e6 / napply.max(1) as f64;
+cmp mip/solver.rs:27613 robust_tstall_tick | if now.duration_since(self.robust_ts_best.1).as_secs_f64() < wait || self.robust_ts_call.is_some_and(|t| now.duration_since(t).as_secs_f64() < gap_wait) {
+cmp mip/solver.rs:27670 proof_phase_check | if self.proof_eval_at.is_some_and(|t| t.elapsed().as_secs_f64() < 0.5) {
+cmp mip/solver.rs:27789 heur_role_mine | return self.heur_role_retired.is_none_or(|(t, _, cool)| t.elapsed().as_secs_f64() >= cool);
+cmp mip/solver.rs:27792 heur_role_mine | if self.trig_eval_at.is_some_and(|t| t.elapsed().as_secs_f64() < 0.25) || self.heur_role_retired.is_some_and(|(t, _, cool)| t.elapsed().as_secs_f64() < cool) {
+cmp mip/solver.rs:27818 heur_role_mine | && (self.shared.as_ref().is_some_and(|s| better_obj(s.best(), best, best)) || t.elapsed().as_secs_f64() >= cool)
+dl mip/solver.rs:28070 role_lmip_slice | let mut t_end = Instant::now() + Duration::from_secs_f64(slice);
+dl mip/solver.rs:28100 role_lmip_slice | let mut t_end = Instant::now() + Duration::from_secs_f64(slice);
+cmp mip/solver.rs:28129 restchain_w | let mut secs = (tunable!("ENOMOTO_T_MIP_PRECHAIN_W_FRAC", 0.1, f64) * self.start.elapsed().as_secs_f64()).min(tunable!("ENOMOTO_T_MIP_PRECHAIN_W_SECS", 1.0, f64));
+dl mip/solver.rs:28140 restchain_w | let mut t_end = t + Duration::from_secs_f64(secs.max(0.0));
+dl mip/solver.rs:28182 root_lmip | let mut t_end = Instant::now() + Duration::from_secs_f64(secs.max(0.0));
+cmp mip/solver.rs:28209 parord_c_mode | if !parord('g') || self.heur_role_retired.is_some_and(|(t, _, cool)| t.elapsed().as_secs_f64() < cool) {
+cmp mip/solver.rs:28315 heur_role_run | if cap > 0.0 && self.parord_c_secs + t_role.elapsed().as_secs_f64() >= cap {
+dl mip/solver.rs:28411 heur_role_run | std::thread::sleep(Duration::from_millis(1));
+var mip/solver.rs:30211 leaf | if secs <= 0.0 {
+dl mip/solver.rs:30228 leaf | let dl = Instant::now() + Duration::from_secs_f64((if det_k { 10.0 * left2 } else { left2 }).clamp(0.0, 1e9));
+cmp mip/solver.rs:30247 leaf | if first || deadline.is_some_and(|d| Instant::now() >= d) {
+dl mip/solver.rs:30708 gab_run_imp | let t_end = self.deadline.unwrap_or_else(|| Instant::now() + Duration::from_secs(86_400));
+dl mip/solver.rs:30932 gap_tick_b | let t_end = self.deadline.unwrap_or_else(|| Instant::now() + Duration::from_secs(86_400));
+var mip/solver.rs:31185 lcg_bank_tick | if a <= 0.0 && !hit && tree_secs < used {
+var mip/solver.rs:31318 lcg_bank_tick | if secs <= 0.0 {
+cmp mip/solver.rs:32052 sbcand_full | if t0.elapsed().as_secs_f64() > tmax || self.time_up() {
+cmp mip/solver.rs:32282 parsb_batch | if super::dlstrict('p') && super::compsplit::dl_override(lim_c.deadline).is_some_and(|d| Instant::now() >= d) {
+cmp mip/solver.rs:32752 select_branch_inner | let sb_time_ok = sb_frac <= 0.0 || self.sb_secs <= sb_frac * self.start.elapsed().as_secs_f64();
+var mip/solver.rs:32956 select_branch_inner | if is_reliable || !allow_sb || tried >= max_tried || la_stop(self, &mut plsb) || self.time_up() || (self.sb_iters as f64) > maxsb {
+cmp mip/solver.rs:34420 submip_nosol_stop | (nodes == 0 || self.nodes >= nodes) && (!frac_on || self.start.elapsed().as_secs_f64() >= frac * self.params.frac_tl())
+dl mip/solver.rs:34477 resume_pause | self.deadline = secs.is_finite().then(|| Instant::now() + Duration::from_secs_f64(secs));
+cmp mip/solver.rs:34511 finish_limit | && self.deadline.is_some_and(|d| Instant::now() >= d)
+var mip/solver.rs:35781 early_heurs | if found.is_none() && self.incumbent.is_none() && earlyheur('s') && env_str!("ENOMOTO_MIP_NO_SHIFTPROP").is_none() && !self.time_up() && k_t <= k0 && !self.dom.infeasible {
+cmp mip/solver.rs:36788 cube_diag_run | if t_all.elapsed().as_secs_f64() >= cap {
+dl mip/solver.rs:36798 cube_diag_run | let deadline = Some(Instant::now() + Duration::from_secs_f64(per));
+cmp mip/solver.rs:36997 add_conflicts_multi_body | let rest = if rr2_det() && env_str!("ENOMOTO_MIP_CONFLICT_REST_WALL").is_none_or(|v| v == "0") { self.multi_ticks > frac * (crate::ticks::work_clock() - self.wclock0) + 0.05e9 } else { self.multi_secs > frac * self.start.elapsed()
+cmp mip/solver.rs:37187 add_cutconf | if super::cutconf::secs() > tunable!("ENOMOTO_T_MIP_CUTCONF_TIME_FRAC", 0.1, f64) * self.start.elapsed().as_secs_f64() + 0.05 {
+var mip/solver.rs:38067 lp_probe_cutoff | if self.time_up() || el(&t0) > tmax || stage_stop {
+var mip/solver.rs:38449 objprop_redo_tree | if self.objredo_secs >= budget {
+var mip/solver.rs:38571 objprobe_round | let (a, b, c) = ((round as f64) < rm, self.objp.rr_secs < tm, gap > gm);
+var mip/solver.rs:38595 objprobe_round | && self.objp.rr_secs < tunable!("ENOMOTO_T_MIP_OBJPROBE_RR_TIME_FRAC", crate::noconst_pre::or(crate::noconst_pre::Np::OpT, f64::INFINITY, 0.02), f64) * tl
+var mip/solver.rs:38603 objprobe_round | if !v.contains('p') || round % every != 0 || self.objp.secs >= budget || !self.prune_limit().is_finite() {
+var mip/solver.rs:38708 objprobe_heur_bundle | if self.objp.h_secs > allow || self.objp.h_secs > tunable!("ENOMOTO_T_MIP_OBJPROBE_H_TIME_FRAC", 0.03, f64) * tl {
+cmp mip/solver.rs:38945 obj_probe_core | if self.time_up() || t0.elapsed().as_secs_f64() > tmax || (fixed + hull_fixint == 0 && probed >= giveup) {
+cmp mip/solver.rs:39126 obj_probe_core | if both || fixed + hull_fixint == fixed0 || self.time_up() || t0.elapsed().as_secs_f64() > tmax {
+cmp mip/solver.rs:39139 obj_probe_core | if self.time_up() || t0.elapsed().as_secs_f64() > tmax {
+cmp mip/solver.rs:42156 rr2_value | (super::outer_elapsed().map_or(0.0, |o| (o - self.start.elapsed().as_secs_f64()).max(0.0)), self.root_lp_secs)
+var mip/solver.rs:42331 maybe_restart | if rem < (2.0 * self.root_lp_secs).max(1.0) {
+var mip/solver.rs:42424 maybe_restart | let heavy = self.root_lp_secs >= tunable!("ENOMOTO_T_MIP_RESTART_FIRST_LPW_SECS", 2.0, f64);
+var mip/solver.rs:43288 spawn_submip | let c = SubmipCtl::new(self.prune_limit()).with_fj_calls(self.fj_calls.clone()).with_nosol(nosol).with_subcap(if self.nodes <= 1 { self.root_lp_secs } else { 0.0 }).with_subcap_t(if self.nodes <= 1 { self.params.frac_tl() } else {
+cmp mip/solver.rs:43346 spawn_submip | (Some((row, cutoff)), Some(mut p2)) if r.status == MipStatus::Infeasible && r.nodes < p2.node_limit && t_thread.elapsed().as_secs_f64() < p2.time_limit => {
+cmp mip/solver.rs:43398 join_submips | let l63_wait = tunable!("ENOMOTO_T_MIP_LOSE6_3_JOINSTOP_MIN", 0.1, f64).max(tunable!("ENOMOTO_T_MIP_LOSE6_3_JOINSTOP_MULT", 0.25, f64) * self.start.elapsed().as_secs_f64());
+cmp mip/solver.rs:43447 join_submips | if se_on && !se_sent && se_last.elapsed().as_secs_f64() >= 0.02 {
+cmp mip/solver.rs:43489 join_submips | if jb && l63_t0.elapsed().as_secs_f64() >= jb_cap {
+cmp mip/solver.rs:43513 join_submips | if t3 && !t3_stopped && l63_t0.elapsed().as_secs_f64() >= t3_wait {
+cmp mip/solver.rs:43536 join_submips | if l63 && !l63_stopped && l63_t0.elapsed().as_secs_f64() >= l63_wait && self.proto_restart_ok(0.0) {
+dl mip/solver.rs:43609 join_submips | None => std::thread::sleep(std::time::Duration::from_millis(1)),
+cmp mip/solver.rs:43632 abort_submips_after_grace | while !self.pending_submips.is_empty() && t0.elapsed().as_secs_f64() < grace && !self.time_up() {
+dl mip/solver.rs:43634 abort_submips_after_grace | std::thread::sleep(std::time::Duration::from_millis(2));
+cmp mip/solver.rs:44162 rowfold_fj_1t | cap = cap.min(d.saturating_duration_since(Instant::now()).as_secs_f64());
+dl mip/solver.rs:44293 attach_prechain | let t_end = now + std::time::Duration::from_secs_f64(fjl_cap.max(cap));
+dl mip/solver.rs:44297 attach_prechain | self.start + std::time::Duration::from_secs_f64((nosol_frac * self.params.frac_tl()).max(0.0))
+dl mip/solver.rs:44312 attach_prechain | std::thread::sleep(std::time::Duration::from_millis(2));
+var mip/solver.rs:44372 lmboost_bg_tick | } else if time_up || elapsed >= bg.cap {
+cmp mip/solver.rs:44374 lmboost_bg_tick | } else if bg.last_imp.elapsed().as_secs_f64() >= bg.stall {
+cmp mip/solver.rs:44407 t1_fj_lmip_mix | cap = cap.min(d.saturating_duration_since(Instant::now()).as_secs_f64());
+cmp mip/solver.rs:44470 rootfj_pre | cap = cap.min(d.saturating_duration_since(Instant::now()).as_secs_f64());
+dl mip/solver.rs:44576 lmip_boost | lm.run(Instant::now() + Duration::from_secs_f64(0.2), Some(&stop), &|_| {});
+dl mip/solver.rs:44611 lmip_boost | std::thread::sleep(Duration::from_millis(20));
+cmp mip/solver.rs:44621 lmip_boost | if self.time_up() || self.start.elapsed().as_secs_f64() >= cap {
+cmp mip/solver.rs:44624 lmip_boost | if last_imp.elapsed().as_secs_f64() >= (stall_k * t_now).max(2.0) {
+cmp mip/solver.rs:44727 join_fj_thread | if self.params.verbose && tj.elapsed().as_secs_f64() >= 0.05 {
+dl mip/solver.rs:44736 join_fj_thread | let far = self.deadline.unwrap_or_else(|| Instant::now() + std::time::Duration::from_secs(1 << 30));
+var mip/solver.rs:45404 hybrid_ts_tick | let (used, hit) = if secs <= 0.0 {
+dl mip/solver.rs:45581 make_shave_shared | let deadline = Instant::now() + Duration::from_secs_f64(if remaining.is_finite() { remaining.max(0.0) } else { 1e9 });
+cmp mip/solver.rs:45638 spawn_objshave | while !st2.stop.load(std::sync::atomic::Ordering::Relaxed) && Instant::now() < st2.deadline {
+dl mip/solver.rs:45641 spawn_objshave | std::thread::sleep(Duration::from_millis(50));
+cmp mip/solver.rs:45768 shave_role_mine | self.snap.is_some() && self.race_done && tid > 0 && self.pool_tid as usize == tid && st.active.load(std::sync::atomic::Ordering::Relaxed) && Instant::now() < st.deadline
+cmp mip/solver.rs:46036 pool1_diag_line | if self.pool1_diag_at.is_some_and(|t| t.elapsed().as_secs_f64() < pool1_diag_secs()) {
+var mip/solver.rs:46116 pool_donate_n | if pool1_diag_secs() > 0.0 {
+cmp mip/solver.rs:46714 race_step | let timeup = self.snap.is_none() && pool.t0.elapsed().as_secs_f64() >= tunable!("ENOMOTO_T_MIP_TREE_RACE_SECS", 5.0, f64);
+cmp mip/solver.rs:46802 pool2_balance | let forced = p2.secs > 0.0 && self.pool2_at.is_none_or(|t| t.elapsed().as_secs_f64() >= p2.secs);
+cmp mip/solver.rs:46883 pool3_tick | let due = self.pool3_diag_at_best.is_none_or(|t| t.elapsed().as_secs_f64() >= pool3_best_secs());
+cmp mip/solver.rs:47262 tree_restart_due | Some(d) => d.saturating_duration_since(Instant::now()).as_secs_f64() >= tunable!("ENOMOTO_T_MIP_TREE_RESTART_MIN_LEFT", 0.1, f64) * self.params.frac_tl(),
+dl mip/solver.rs:47721 pool_acquire | std::thread::sleep(Duration::from_micros(200));
+cmp mip/solver.rs:47757 join_workers | if !self.params.submip && t_stop.elapsed().as_secs_f64() >= 1.0 {
+cmp mip/solver.rs:48314 finish | let past_deadline = self.deadline.is_some_and(|d| Instant::now() >= d);
+cmp mip/solver.rs:48485 finish | let dl2 = if overrun240('p') && self.deadline.is_some_and(|d| Instant::now() >= d) { self.deadline } else { None };
+cmp mip/solver.rs:48489 finish | let fc2 = finalchk_on() && verified.as_ref().is_some_and(|(zv, _)| *zv > z + tol) && dl2.is_some_and(|d| Instant::now() >= d);
+dl mip/solver.rs:48495 finish | Some(Instant::now() + std::time::Duration::from_secs_f64(s / n as f64))
+var mip/solver.rs:48574 finish | if (self.params.verbose || pool3_diag()) && (pool3_best_secs() > 0.0 || pool3_taken()) && !self.params.submip {
+var mip/submipbank.rs:237 smb_tree_tick | if !on('t') || !self.smb_counted() || self.time_up() || x.len() < self.p.n {
+cmp mip/symmetry.rs:1127 detect_inner | let ptime = (time_cap - t0.elapsed().as_secs_f64()).max(0.0) * frac;
+cmp mip/symmetry.rs:1139 detect_inner | if ext > time_cap && t0.elapsed().as_secs_f64() > time_cap && generators.len() >= ext_min.max(1) && generators.len() as f64 >= ext_rate * tries as f64 {
+cmp mip/symmetry.rs:1142 detect_inner | if tries >= max_tries || t0.elapsed().as_secs_f64() > time_cap || over(work_end) {
+cmp mip/symmetry.rs:1313 search_part | if t0.elapsed().as_secs_f64() > time_cap || over(work_end) {
+cmp mip/symmetry.rs:1415 search | if t0.elapsed().as_secs_f64() > time_cap || over(work_end) {
+cmp mip/symmetry.rs:1507 rec | if *nodes > max_nodes || t0.elapsed().as_secs_f64() > time_cap || over(work_end) {
+cmp mip/symmetry.rs:1568 rec | if *nodes > max_nodes || t0.elapsed().as_secs_f64() > time_cap || over(work_end) {
+cmp mip/sympre.rs:444 probe | if t0.elapsed().as_secs_f64() > time_cap || symmetry::over(work_end) {
+cmp mip/sympre.rs:457 probe | if t0.elapsed().as_secs_f64() > time_cap || symmetry::over(work_end) {
+cmp mip/sympre.rs:533 probe_part | if t0.elapsed().as_secs_f64() > time_cap || symmetry::over(work_end) {
+cmp mip/sympre.rs:542 probe_part | if t0.elapsed().as_secs_f64() > time_cap || symmetry::over(work_end) {
+var mip/t1primal.rs:111 run | while now() < secs && !stop.load(Ordering::Relaxed) {
+dl mip/t1primal.rs:126 run | l.run(Instant::now() + Duration::from_secs_f64(slice.min(left)), Some(stop), &|_| {});
+var mip/t1primal.rs:157 run | if self.lm.as_ref().is_none_or(|l| l.done) && secs - now() < 1e-3 {
+var mip/t1primal.rs:303 with_root_lp_ls | if secs <= 0.0 {
+var mip/t1primal.rs:400 t1primal_tick | if secs <= 0.0 || secs < min {
+dl mip/t1primal.rs:429 t1primal_run | match self.t1p.as_ref().unwrap().rx.recv_timeout(Duration::from_millis(10)) {
+dl mip/tpre.rs:118 start_diag | lm.run(std::time::Instant::now() + std::time::Duration::from_secs_f64(lmip_secs), None, &|_| {});
+dl mip/tpre.rs:486 pdlp_start | lm.run(std::time::Instant::now() + std::time::Duration::from_secs_f64(safety), Some(stop), &|x| {
+dl mip/tpre.rs:727 pt_worker | lm.run(std::time::Instant::now() + std::time::Duration::from_secs(1_000_000), None, &|x| put(x));
+var mip/treefix.rs:124 treefix_due | if st.secs > tunable!("ENOMOTO_T_MIP_TREEFIX_FRAC", 0.2, f64) * el {
+cmp mip/zerohalf.rs:75 zh_past_deadline | ZH_DEADLINE.with(|d| d.get()).is_some_and(|d| std::time::Instant::now() >= d) || crate::cancel::halted()
+cmp simplex/crossover.rs:1854 solve_ipm_crossover_with | if time_factor > 0.0 && t_dual0.elapsed().as_secs_f64() > time_factor * ipm_secs {
+var simplex/crossover.rs:2357 solve_ipm_crossover_with | let secs = if in_race && mfac <= 0.0 { 1e6 } else { mfac * ipm_secs + if mfac > 0.0 { 1.0 } else { 0.0 } };
+dl simplex/crossover.rs:2358 solve_ipm_crossover_with | let deadline = Instant::now() + std::time::Duration::from_secs_f64(secs.clamp(0.0, 1e6));
+dl simplex/crossover.rs:2455 solve_ipm_crossover_with | let repair_deadline = (rfac > 0.0).then(|| Instant::now() + std::time::Duration::from_secs_f64((rfac * t0.elapsed().as_secs_f64()).clamp(10.0, 1e6)));
+dl simplex/crossover.rs:2479 solve_ipm_crossover_with | let repair_deadline = (rfac > 0.0).then(|| Instant::now() + std::time::Duration::from_secs_f64((rfac * t0.elapsed().as_secs_f64()).clamp(10.0, 1e6)));
+var simplex/crossover.rs:2697 solve_ipm_crossover_with | let secs = if no_limit { 1e6 } else { (mfac * ipm_secs + if mfac > 0.0 { 1.0 } else { 0.0 }).clamp(0.0, 1e6) };
+dl simplex/crossover.rs:2698 solve_ipm_crossover_with | let deadline = Instant::now() + std::time::Duration::from_secs_f64(secs);
+cmp simplex/crossover.rs:3718 megiddo_push | if si % 16 == 0 && Instant::now() > deadline {
+cmp simplex/crossover.rs:4051 megiddo_dual_push | if Instant::now() > deadline {
+cmp simplex/crossover.rs:4251 megiddo_dual_push | if ci % 16 == 0 && Instant::now() > deadline {
+cmp simplex/crossover.rs:4409 megiddo_dual_push | t_push.elapsed().as_secs_f64(), prof[0], prof[1], prof[2], prof[3], prof_u[0], prof_u[1], prof_u[2], nzr_sum as f64 / pushed.max(1) as f64, touched_sum as f64 / pushed.max(1) as f64,
+dl simplex/cut_lp_debug.rs:195 cut_lp_debug | let deadline = time.map(|t| std::time::Instant::now() + std::time::Duration::from_secs_f64(t));
+cmp simplex/lp_fold.rs:376 refine_fast | if t0.elapsed().as_secs_f64() > opts.max_secs {
+cmp simplex/lp_fold.rs:536 build | if rounds > opts.max_rounds || t0.elapsed().as_secs_f64() > opts.max_secs {
+dl simplex/mip_lp/race3.rs:27 head_wait | let end = std::time::Instant::now() + std::time::Duration::from_secs_f64(head.max(0.0));
+cmp simplex/mip_lp/race3.rs:28 head_wait | while std::time::Instant::now() < end {
+dl simplex/mip_lp/race3.rs:32 head_wait | std::thread::sleep(std::time::Duration::from_millis(2));
+cmp simplex/mip_lp.rs:520 try_take | if std::time::Instant::now() < self.give_up {
+cmp simplex/mip_lp.rs:2159 interior_point | if std::time::Instant::now() >= deadline || abort.as_ref().is_some_and(|f| f()) {
+dl simplex/mip_lp.rs:2163 interior_point | std::thread::sleep(std::time::Duration::from_millis(5));
+cmp simplex/mip_lp.rs:2504 solve_core | if crate::mip::dlstrict('e') && crate::mip::compsplit::dl_override(lim.deadline).is_some_and(|d| std::time::Instant::now() >= d) {
+cmp simplex/mip_lp.rs:2650 solve_seq_ipm_ext | if lim.deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+var simplex/mip_lp.rs:2710 solve_once | if failed || secs >= tunable!("ENOMOTO_T_MIP_LPSCALE_HEAVY_SECS", 1.0f64, f64) {
+cmp simplex/mip_lp.rs:3493 solve_race_ext | if lim.deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+cmp simplex/mip_lp.rs:3520 solve_race_ext | if sp.lock().map(|a| a.y_ipm.is_some()).unwrap_or(true) || cancel.load(Ordering::SeqCst) || rx.try_recv().is_ok() || tw.elapsed().as_secs_f64() >= cap || lim.deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+dl simplex/mip_lp.rs:3523 solve_race_ext | std::thread::sleep(std::time::Duration::from_millis(1));
+cmp simplex/mip_lp.rs:3540 solve_race_ext | None if lim.deadline.is_some_and(|d| std::time::Instant::now() >= d) => return LpStatus::TimeLimit,
+cmp simplex/mip_lp.rs:3592 solve_race_ext | None => return if lim.deadline.is_some_and(|d| std::time::Instant::now() >= d) { LpStatus::TimeLimit } else { st },
+cmp simplex/mip_lp.rs:3736 seq_scale_cont | if lim.deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+dl simplex/mip_lp.rs:4015 solve_race_both | let give_up = std::time::Instant::now() + std::time::Duration::from_secs_f64(wait);
+dl simplex/mip_lp.rs:4039 solve_race_both | std::thread::sleep(std::time::Duration::from_secs_f64(wait));
+dl simplex/mip_lp.rs:4065 solve_race_both | std::thread::sleep(std::time::Duration::from_secs_f64(wait));
+cmp simplex/mip_lp.rs:4091 solve_ipm_rescue | return if lim.deadline.is_some_and(|d| std::time::Instant::now() >= d) { LpStatus::TimeLimit } else { LpStatus::Error };
+cmp simplex/mip_lp.rs:4521 solve_inner0 | if !hit || matches!(st, LpStatus::Optimal | LpStatus::Infeasible | LpStatus::Unbounded | LpStatus::ObjectiveBound) || crate::cancel::is_cancelled() || lim.deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+dl simplex/mip_lp.rs:5015 resolve_variants_debug | let st = self.solve(&SolveLimits { deadline: Some(t0 + std::time::Duration::from_secs(20)), ..Default::default() });
+cmp simplex/mip_lp.rs:5321 optface_move | if deadline.is_some_and(|d| std::time::Instant::now() >= d) || crate::ticks::over() {
+dl simplex/race.rs:200 solve_race_groups | let Ok((g, engine, r)) = rx.recv_timeout(std::time::Duration::from_millis(50)) else {
+cmp simplex/slope_intercept_dual.rs:877 refac_deadline_stop | let past = c.deadline.is_some_and(|d| std::time::Instant::now() >= d) || crate::cancel::halted();
+cmp simplex/slope_intercept_dual.rs:1443 ext_check | let slow = dl_slow_on() && DL_BLOCK.with(|b| b.replace(Some(now))).is_some_and(|t0| iter_idx > 0 && now.duration_since(t0).as_secs_f64() >= 0.032);
+cmp simplex/slope_intercept_dual.rs:1451 ext_check | if std::time::Instant::now() >= d {
+cmp simplex/slope_intercept_dual.rs:1459 ext_check | if std::time::Instant::now() >= d {
+cmp simplex/slope_intercept_dual.rs:2151 dse_sample_check | let stop = || dl.is_some_and(|d| std::time::Instant::now() >= d) || crate::cancel::is_cancelled() || DSE_EXACT_STOP.with(|h| h.borrow().as_ref().is_some_and(|f| f()));
+cmp simplex/slope_intercept_dual.rs:4892 solve_slope_intercept_dual_retrying | let past = EXT_CTRL.with(|x| x.get()).and_then(|c| c.deadline).is_some_and(|d| std::time::Instant::now() >= d)
+cmp simplex/slope_intercept_dual.rs:5705 drop | let stop = || dl.is_some_and(|d| std::time::Instant::now() >= d) || crate::cancel::is_cancelled() || DSE_EXACT_STOP.with(|h| h.borrow().as_ref().is_some_and(|f| f()));
+cmp simplex.rs:79 dse_past_deadline_fn | move || on && (dl.is_some_and(|d| std::time::Instant::now() >= d) || crate::cancel::is_cancelled())

@@ -24,7 +24,7 @@ use crate::fixhash::{HashMap, HashSet};
 
 /// `ENOMOTO_MIP_CLRSYM` (既定で入。`0`・`off` で切)
 pub(crate) fn on() -> bool {
-    env_str!("ENOMOTO_MIP_CLRSYM").map_or(true, |v| v != "0" && v != "off")
+    env_str!("ENOMOTO_MIP_CLRSYM").map_or(true, |v| v != "0" && v != "off") && !super::sumcut::lossless()
 }
 
 thread_local! {
