@@ -28,7 +28,7 @@ for tag, prob, sol, seed, tl, envx in jobs:
     env.update(envx)
     t0 = time.time()
     try:
-        p = subprocess.run([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), f"--worker-{sol}", str(mps), "--time-limit", str(tl), "--threads", "1"],
+        p = subprocess.run([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), f"--worker-{sol}", str(mps), "--time-limit", str(tl), "--threads", os.environ.get("RUN_TH", "1")],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, timeout=tl * 1.5 + 200)
         txt, rc = p.stdout.decode(errors="replace"), p.returncode
     except subprocess.TimeoutExpired as e:

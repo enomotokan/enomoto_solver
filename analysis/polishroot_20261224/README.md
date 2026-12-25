@@ -459,7 +459,13 @@ smallcoef 2000 問・5 秒 (bad / unsolved、前 → 後): 1T 印なし 9/8 → 
 **確かめ**:
 
 - `not_solved` はめったに起きないので、診断 `ENOMOTO_DEBUG_LEAFDROP=k` (k ノードに 1 つを捨てる) で起こした。`fuzz_gapbound.py` の components・fixed_charge・binpack・bigm 各 60 問 × ギャップ 4 通り × k = 1〜3:
-  `not_solved` は 1T 90 回・4T 21 回、下界が最適値や解の値を越えた回は 0。解の値が最適値より悪かった (前の形なら誤った下界を返した) 回は 1T 18・4T 3。どの回も下界は有限。
+  `not_solved` は 1T 117 回・4T 26 回、下界が最適値や解の値を越えた回は 0。解の値が最適値より悪かった (前の形なら誤った下界を返した) 回は 1T 22・4T 3。どの回も下界は有限。
   bigm の種 5 の食い違いは直しの前の版でも同じ値で、19 節の「HiGHS の点が big-M の行を破る種」。
 - 成分: components 300 問 × ギャップ 4 通りで、mip_gap が指定を越えた回が 1T 62 → 0、4T 45 → 0。1T でそれ以外に変わった回は 0 (ギャップ 0 は全項目一致)。
 - check_default は 6 問一致。
+
+**公開版 main (`fa02a539c6`) 向けの差分** (0.3.4 の候補。`main034/`、`git apply` を番号の順に): `1_best_bound.patch` (19 節)、`2_not_solved_components.patch` (この節。診断 LEAFDROP は入れていない)。
+
+- main の上でビルドして、差分の前と後を components・vs_highs・implint 各 200 問の種 × ギャップ 4 通りで比べた。下界が最適値を越えた回は 1T 169 → 0・4T 101 → 0、
+  mip_gap が指定を越えた回は後で 0。1T は状態・値・ノードが全部同じで、ギャップ 0 は全項目一致。LEAFDROP の形 (components・binpack・bigm) も下界の違反 0 (上に書いた bigm の種 5 を除く)。cargo test 1T 566・4T 243 通過。
+- 17 節 (根の LP が解けないときの終わり方) の差分は要らない。main には期限まで解探しを続ける `ROOTFAIL` がない。
