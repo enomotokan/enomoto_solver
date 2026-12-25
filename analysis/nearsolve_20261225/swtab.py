@@ -8,7 +8,8 @@ for r in map(json.loads, open(sys.argv[1])): T.setdefault(r["p"], {})[r["arm"]] 
 def probe(r):
     s = gzip.open(D / "logs" / f"{r['p']}_{r['arm']}_s{r['seed']}_t{r['threads']}_tl{r['tl']}.log.gz", "rt", errors="replace").read()
     c = re.findall(r"cut selection probe: compared at (\d+) rounds(?: \(([^)]*)\))?.*?probe wall ([\d.]+)s", s); w = re.findall(r"TIMEDEP c: probe work ([\d.]+) of budget ([\d.]+)", s)
-    f = re.findall(r"^MIP: cut selection probe: (?!compared)(.*)$", s, re.M)
+    # 選んだ側 (「cut selection probe (6 rounds): default … -> pool (rule …)」)。秒の入らない所だけ
+    f = re.findall(r"^MIP: cut selection probe.*?-> (\w+)", s, re.M)
     return [(int(n), y) for n, y, _ in c], sum(float(x[2]) for x in c), [(float(x), float(y)) for x, y in w], f
 n = ch = 0
 for p, d in T.items():
