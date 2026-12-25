@@ -35,7 +35,7 @@ fn write(p: &MipProblem, path: &str) {
     let k: Vec<usize> = (0..p.m).filter(|&i| p.row_lo[i].is_finite() || p.row_up[i].is_finite()).collect();
     let q = MipProblem::from_rows(
         p.col_lo.clone(), p.col_up.clone(), p.cost.clone(), p.offset, p.sense_sign, p.is_int.clone(),
-        k.iter().map(|&i| p.rows[i].clone()).collect(), k.iter().map(|&i| p.row_lo[i]).collect(), k.iter().map(|&i| p.row_up[i]).collect(),
+        k.iter().map(|&i| p.rows[i].clone()).collect::<Vec<_>>(), k.iter().map(|&i| p.row_lo[i]).collect(), k.iter().map(|&i| p.row_up[i]).collect(),
     );
     if let Err(e) = q.write_mps(path) {
         eprintln!("SUMFOLD write {path}: {e}");
