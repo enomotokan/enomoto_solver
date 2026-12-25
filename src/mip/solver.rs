@@ -32,6 +32,9 @@ pub(crate) mod tcutlazy;
 /// 試作 `ENOMOTO_MIP_ALTROOT` (開いたノードを残して根のカットのループに戻る、analysis/alternate_20261225)
 #[path = "altroot.rs"]
 mod altroot;
+/// 試作 `ENOMOTO_MIP_DWBOUND` (同じ形のブロックの列生成の下界、analysis/dwagg_20261225)
+#[path = "dwbound.rs"]
+mod dwbound;
 
 /// 診断 `ENOMOTO_MIP_DIAG_RECUTDUMP`・`ENOMOTO_MIP_DIAG_RECUTEVAL` (下界の停滞時のカットの作り直しの見込み、analysis/recut_20261222)
 #[path = "recutdiag.rs"]
@@ -1378,6 +1381,9 @@ struct RcExplRow {
 pub(super) struct Solver<'a, L: MipLp> {
     /// 試作 `ENOMOTO_MIP_ALTROOT` ([`altroot`]): 根に戻るための控え、根のカットのループの (手間, LP の反復, 根の LP の反復)、根に戻って得た問題全体の下界
     alt: Option<Box<altroot::AltRoot>>,
+    /// 試作 `ENOMOTO_MIP_DWBOUND` ([`dwbound`]): 列生成の下界の受け渡しと、1 スレッドの時分け
+    dw: Option<std::sync::Arc<dwbound::DwShared>>,
+    dw_turn: Option<dwbound::DwTurn>,
     alt_rc: (f64, u64, u64),
     alt_floor: f64,
     pub(super) p: &'a MipProblem,
@@ -4101,6 +4107,8 @@ pub(crate) struct WorkPool {
     heur_k: usize,
     /// 試作 `ENOMOTO_MIP_OBJSHAVE=d`: 下界の専任の共有の状態 (主が木に入るときに置く。役に就く木のスレッドが使う)
     shave: std::sync::OnceLock<std::sync::Arc<ShaveShared>>,
+    /// 試作 `ENOMOTO_MIP_DWBOUND`: 列生成の受け渡し (主が木に入るときに置く。役に就く従が使う)
+    dw: std::sync::OnceLock<std::sync::Arc<dwbound::DwShared>>,
     /// 全てのスレッドで最良の解 (目的値, 解)。ヒューリスティクス役のスレッドが近傍の中心に使う。`has_x` はそれがあるか。
     best_x: std::sync::Mutex<Option<(f64, std::sync::Arc<Vec<f64>>)>>,
     has_x: std::sync::atomic::AtomicBool,
@@ -6983,6 +6991,28 @@ pub(super) struct ShaveShared {
     out: std::sync::Mutex<Vec<Vec<f64>>>,
 }
 
+/// 診断のログ (`ENOMOTO_MIP_LOG`) を出すか
+pub(super) fn log_env() -> bool {
+    env_str!("ENOMOTO_MIP_LOG").is_some()
+}
+
+/// 試作 `ENOMOTO_MIP_DWBOUND` の価格付け: サブ MIP を解き切る形 (発見法の打ち切りなし、[`NODEPRE_EXACT`]) で、呼び手のスレッドの共有の値
+/// (ポートフォリオ・止める合図・デバッグ解・根のサブ MIP の制御) を持ち込まずに解く
+pub(super) fn solve_exact_isolated(p: &MipProblem, params: MipParams, use_presolve: bool) -> MipResult {
+    let pf = thread_portfolio();
+    set_thread_portfolio(None);
+    let dbg = DEBUG_SOL.with(|d| d.borrow_mut().take());
+    let d0 = super::heuristics::SUBMIP_DEPTH.with(|d| d.get());
+    super::heuristics::SUBMIP_DEPTH.with(|d| d.set(d0 + 1));
+    let e0 = NODEPRE_EXACT.with(|c| c.replace(Some(d0 + 1)));
+    let r = crate::cancel::with_halt(None, || crate::log::suspend(|| super::solve_problem(p, params, use_presolve)));
+    NODEPRE_EXACT.with(|c| c.set(e0));
+    super::heuristics::SUBMIP_DEPTH.with(|d| d.set(d0));
+    DEBUG_SOL.with(|d| *d.borrow_mut() = dbg);
+    set_thread_portfolio(pf);
+    r
+}
+
 impl ShaveShared {
     fn summary(&self) -> String {
         let s: Vec<u64> = self.stats.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
@@ -7419,6 +7449,7 @@ impl WorkPool {
             prof: std::sync::Mutex::new(Vec::new()),
             heur_k: heur_role_count(threads),
             shave: std::sync::OnceLock::new(),
+            dw: std::sync::OnceLock::new(),
             best_x: std::sync::Mutex::new(None),
             has_x: std::sync::atomic::AtomicBool::new(false),
             lp_x: std::sync::Mutex::new(None),
@@ -9938,6 +9969,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         alt: None,
         alt_rc: (0.0, 0, 0),
         alt_floor: f64::NEG_INFINITY,
+        dw: None,
+        dw_turn: None,
         cutorig_root: None,
         tcutpin_stats: [0; 2],
         ncl_removed_now: false,
@@ -10339,7 +10372,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         tr_pool_root: usize::MAX,
         tr_stats: [0; 12],
         // 試作 `ENOMOTO_MIP_OBJSHAVE`: 同じ一番外の求解の前の求解 (再スタートの前) で下界の専任が示した値を引き継ぐ
-        bisect_lb: if !params.submip && snap.is_none() && (objshave_on() || super::hybrid::has('s')) { OBJSHAVE_CARRY.with(|c| c.get()) } else { f64::NEG_INFINITY },
+        bisect_lb: if !params.submip && snap.is_none() && (objshave_on() || super::hybrid::has('s') || dwbound::on()) { OBJSHAVE_CARRY.with(|c| c.get()) } else { f64::NEG_INFINITY },
         bisect_frac: 0.5,
         bisect_last: 0,
         bisect_secs: 0.0,
@@ -22487,6 +22520,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 試作 `ENOMOTO_MIP_ALTROOT` ([`altroot`]): 根の LP に戻るための控え
         self.altroot_start();
+        // 試作 `ENOMOTO_MIP_DWBOUND` ([`dwbound`]): ブロックを探し、あれば列生成の下界を木と並べて進める
+        self.dw_start();
         // 試作 `ENOMOTO_MIP_LU_EXTEND`: LU の延ばし・縮めは木のノードの LP だけで使う (根の LP・根のカットのループでは使わない)
         self.lp.set_lu_extend_tree(true);
         // 試作 `ENOMOTO_MIP_LCG2` (analysis/lcg_20261202 の段 2): 木に入る前に、根のノードで LCG の探索役を回す (役の枠ができるまでの試しの入口)
@@ -22933,6 +22968,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 試作 `ENOMOTO_MIP_OBJSHAVE`: 下界の専任が示した「この値未満の解はない」(二分探索と同じ `bisect_lb` に入れる) と見つけた解を受け取る
             if self.shave.is_some() {
                 self.objshave_poll();
+            }
+            // 試作 `ENOMOTO_MIP_DWBOUND`: 1 スレッドは潜りの切れ目で番を回し、複数スレッドの主は従の示した下界を受け取る
+            if self.dw.is_some() && (plunge.is_none() || self.pool.is_some()) {
+                if let Some(r) = self.dw_tick() {
+                    return r;
+                }
+            }
+            if dwbound::on() && plunge.is_none() && !first && self.dw_role_mine() {
+                match self.dw_role_run() {
+                    Some(true) => break,
+                    Some(false) => return self.finish_limit(MipStatus::TimeLimit, None),
+                    None => continue,
+                }
             }
             // 試作 `ENOMOTO_MIP_LBBOARD`: 役が示した下界を受け取り、主は木の下界を書く
             if self.board.is_some() {
@@ -45772,13 +45820,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.snap.is_some() && self.race_done && tid > 0 && self.pool_tid as usize == tid && st.active.load(std::sync::atomic::Ordering::Relaxed) && Instant::now() < st.deadline
     }
 
-    /// 試作 `ENOMOTO_MIP_OBJSHAVE=d`: 下界の専任の役 (ヒューリスティクス役 [`Self::heur_role_run`] と同じく、手持ちのノードを共有の待ち行列に
-    /// 返してから役に就く)。主が役を外し、直前の試しが当たっていなければ木に戻る (`None`)。木の探索が終われば `Some(true)`、時間切れなら `Some(false)`
-    fn shave_role_run(&mut self) -> Option<bool> {
+    /// 役に就く前に、手持ちのノードを共有の待ち行列に返し、働いている数から抜ける
+    fn role_give_back(&mut self, pool: &std::sync::Arc<WorkPool>) {
         use std::sync::atomic::Ordering;
-        let pool = self.pool.clone()?;
-        let st = pool.shave.get()?.clone();
-        st.stats[4].fetch_add(1, Ordering::Relaxed);
         let mut out = Vec::with_capacity(self.queue.len());
         while let Some(n) = self.queue.pop_best() {
             out.push(self.snap_of(&n));
@@ -45806,6 +45850,44 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         self.dom.reset_to_root(self.p);
         self.sync_lp();
+    }
+
+    /// 試作 `ENOMOTO_MIP_DWBOUND`: このスレッドが列生成の役に就くか (ヒューリスティクス役の 1 つ下の従で、まだ終わっていないとき)
+    fn dw_role_mine(&self) -> bool {
+        let Some(pool) = &self.pool else { return false };
+        let Some(sh) = pool.dw.get() else { return false };
+        let tid = pool.threads.saturating_sub(1 + pool.heur_k);
+        self.snap.is_some() && self.race_done && tid > 0 && self.pool_tid as usize == tid && !sh.done.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// 試作 `ENOMOTO_MIP_DWBOUND`: 列生成の役。終われば木に戻る (`None`)。木の探索が終われば `Some(true)`、時間切れなら `Some(false)`
+    fn dw_role_run(&mut self) -> Option<bool> {
+        use std::sync::atomic::Ordering;
+        let pool = self.pool.clone()?;
+        let sh = pool.dw.get()?.clone();
+        self.role_give_back(&pool);
+        ROLE_POOL.with(|r| *r.borrow_mut() = Some(pool.clone()));
+        let best = || pool.best_x.lock().unwrap().as_ref().map_or(f64::INFINITY, |(z, _)| *z);
+        let halt = pool.halt.clone();
+        Self::dw_role(&sh, &best, self.deadline, &|| pool.stop.load(Ordering::Relaxed) || pool.fin.load(Ordering::Relaxed) || halt.load(Ordering::Relaxed));
+        ROLE_POOL.with(|r| *r.borrow_mut() = None);
+        if pool.fin.load(Ordering::Acquire) {
+            Some(true)
+        } else if self.time_up() {
+            Some(false)
+        } else {
+            None
+        }
+    }
+
+    /// 試作 `ENOMOTO_MIP_OBJSHAVE=d`: 下界の専任の役 (ヒューリスティクス役 [`Self::heur_role_run`] と同じく、手持ちのノードを共有の待ち行列に
+    /// 返してから役に就く)。主が役を外し、直前の試しが当たっていなければ木に戻る (`None`)。木の探索が終われば `Some(true)`、時間切れなら `Some(false)`
+    fn shave_role_run(&mut self) -> Option<bool> {
+        use std::sync::atomic::Ordering;
+        let pool = self.pool.clone()?;
+        let st = pool.shave.get()?.clone();
+        st.stats[4].fetch_add(1, Ordering::Relaxed);
+        self.role_give_back(&pool);
         // 写しの求解は、木の探索が終われば止まる ([`Self::time_up`] の `ROLE_POOL`)
         ROLE_POOL.with(|r| *r.borrow_mut() = Some(pool.clone()));
         let res = loop {
@@ -45890,6 +45972,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             *shared.lcgt.lock().unwrap() = Some(h.sh.clone());
         }
         let pool = std::sync::Arc::new(WorkPool::new(tt, self.dom.global_lo.clone(), self.dom.global_up.clone(), self.pc.clone()));
+        if let Some(d) = &self.dw {
+            d.tree_lb.store(self.global_lower_bound().max(self.bisect_lb).to_bits(), std::sync::atomic::Ordering::Relaxed);
+            d.lim.store(self.prune_limit().to_bits(), std::sync::atomic::Ordering::Relaxed);
+            let _ = pool.dw.set(d.clone());
+        }
         // 試作 `ENOMOTO_MIP_LCGTHREAD` の `e`: 入れ替わりのスレッドは番号の最後 (主は 0)
         if let Some(h) = self.lcgt.as_ref().filter(|_| super::lcgthread::has('e') && tt >= 2) {
             let _ = pool.lcgt_swing.set((h.sh.clone(), (tt - 1) as u32));
@@ -48115,6 +48202,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if self.params.verbose {
                 eprintln!("MIP: OBJSHAVE: {} (bisect_lb {:.10e})", sh.st.summary(), self.bisect_lb);
             }
+        }
+        // 試作 `ENOMOTO_MIP_DWBOUND`: 終わる前に従の示した下界をもう一度受け取る (打ち切り値で抑える)
+        if let Some(sh) = self.dw.take() {
+            self.bisect_lb = self.bisect_lb.max(f64::from_bits(sh.lb.load(std::sync::atomic::Ordering::Acquire)).min(self.prune_limit()));
         }
         // 試作 `ENOMOTO_MIP_LBBOARD`: 終わる前に役が示した下界をもう一度受け取る
         if let Some(b) = self.board.clone() {
