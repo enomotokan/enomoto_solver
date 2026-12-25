@@ -1,6 +1,6 @@
 """粗く畳んでから、必要な組だけ細かくする (診断。既定の道筋は変えない)。
 
-python steps.py 出力.jsonl 書き出しの置き場 規則 段の数 1 段で分ける組の数 秒 MPS [名前]
+python steps.py 出力.jsonl 書き出しの置き場 規則 段の数 1 段で分ける組の数 (1 未満なら、分けられる組のうちのその割合) 秒 MPS [名前]
   段 0 は DRCR の畳み (丸めなしの色の細分化、coarse.py の粗さ 0 と同じ)。段ごとに、選んだ組を 2 つに分けてから細分化し直し
   (等しい分け方を保つ)、和だけ整数の子を本体のソルバー (1T・直列) で「秒」だけ解く。分けるほど緩和は強くなる。
   規則 (分ける組の選び方):
@@ -89,7 +89,7 @@ def split(cc, Q, picks, upm):
 
 
 if __name__ == '__main__':
-    out, dd, rule, K, per, tl, f = sys.argv[1:8]; K, per, tl = int(K), int(per), float(tl)
+    out, dd, rule, K, per, tl, f = sys.argv[1:8]; K, per, tl = int(K), float(per), float(tl)
     name = sys.argv[8] if len(sys.argv) > 8 else os.path.basename(f).split('.mps')[0]
     os.makedirs(dd, exist_ok=True)
     P = C.load(f); cc = None; tmp = f'{dd}/{name}.{rule}.sol.json'
@@ -102,7 +102,8 @@ if __name__ == '__main__':
                    **{kk: r.get(kk) for kk in ('status', 'time', 'objective', 'best_bound', 'root_bound', 'nodes', 'err')})
         if y is None and rule == 'c': y = np.zeros(Cc['Q'])
         if k < K and y is not None and len(y) == Cc['Q']:
-            s, upm = scores(P, Cc, y, rule); picks = [q for q in np.argsort(-s)[:per] if s[q] > 0]
+            s, upm = scores(P, Cc, y, rule); k_ = int(per) if per >= 1 else max(1, int(per * int((s > 0).sum())))
+            picks = [q for q in np.argsort(-s)[:k_] if s[q] > 0]
             rec['picks'] = len(picks)
         else:
             picks = []
