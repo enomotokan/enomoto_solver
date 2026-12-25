@@ -8,7 +8,7 @@ python bounds.py --one MPS 秒 ノードの上限 (0 = なし)
 """
 import json, os, subprocess, sys
 if sys.argv[1] == '--one':
-    sys.path.append('/home/user/enomoto_solver/scripts')
+    sys.path.append(os.path.dirname(os.path.abspath(__file__)) + '/../../scripts')
     from pathlib import Path
     import time
     import run_miplib_benchmark as b
