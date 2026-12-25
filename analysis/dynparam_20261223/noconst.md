@@ -129,3 +129,8 @@ P58 では 9 個の害が見えなかった (`xb`・`short` は行 1 万以上�
   `lp_fuzz_wide mip` は 1T・4T とも bad 2 (種 76・121)。同じ版の既定でも同じ番号で出るので、束のせいではない。
   1T の種 76 は抜く前の版 (a31a2cbfd) では出なかった (今は既定も not_solved で終わる)。この間に既定の側で変わっている。
 - 1T の決定性 (`noconst/det_nc.py`、束入りで 2 回ずつ): qiu・roll3000・rout・swath1・eil33-2・neos-911970 でノード数・解・下界が一致。
+
+既定化した形 (b1 の 7 個、カットの 11 個が入った版の上、`noconst/default/`):
+
+- check_default は既定 (2 回)・`=0` とも全部一致 (基準は変えていない)。1T の決定性は上の 6 問で一致。
+- fuzz 24 本 1T・4T と短い時間の上限の fuzz: `lp_fuzz_wide mip` の種 76・121 のほかは bad 0。この 2 件は `=0` でも同じ (`fuzz_wide_mip_cmp.txt`)。
