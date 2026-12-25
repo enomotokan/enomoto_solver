@@ -50,8 +50,8 @@ def match(Q, B1, B2, link):
 
 
 class DW:
-    def __init__(self, p, rank, how, lp, phase1, aggregate=True):
-        self.t0 = time.time()
+    def __init__(self, p, rank, how, lp, phase1, aggregate=True, seed=0):
+        self.t0 = time.time(); self.seed = seed; self.best_pi = None
         self.lp, self.phase1 = lp, phase1
         Q = self.Q = C.load(p)
         # 目的の係数がすべて整数の列にだけあり、g の倍数なら、下界は g の倍数に切り上げられる
@@ -98,7 +98,7 @@ class DW:
 
     def make_sub(self, B):
         Q = self.Q; c, r = B["cols"], B["rows"]; nv = len(c)
-        h = highspy.Highs(); h.setOptionValue("output_flag", False); h.setOptionValue("threads", 1)
+        h = highspy.Highs(); h.setOptionValue("output_flag", False); h.setOptionValue("threads", 1); h.setOptionValue("random_seed", self.seed)
         h.addVars(nv, fin(Q["lb"][c], -1), fin(Q["ub"][c], 1))
         I = np.nonzero(Q["isint"][c])[0].astype(np.int32)
         B["mip"] = len(I) > 0 and not self.lp
@@ -140,7 +140,7 @@ class DW:
         rl, ru = np.concatenate([Q["rl"][self.lrows], K]), np.concatenate([Q["ru"][self.lrows], K])
         hist = []; ev = lambda lb: hist.append((round(time.time() - t0, 2), lb + self.off))
         # 元の LP 緩和の双対 (つなぐ行)
-        h = lp_model(Q); h.setOptionValue("time_limit", float(tl)); t = time.time(); h.run()
+        h = lp_model(Q); h.setOptionValue("random_seed", self.seed); h.setOptionValue("time_limit", float(tl)); t = time.time(); h.run()
         t_lp = time.time() - t
         lp_ok = h.getModelStatus() == highspy.HighsModelStatus.kOptimal
         lpval = h.getInfo().objective_function_value if lp_ok else None
@@ -148,7 +148,7 @@ class DW:
         M = 1.0 if self.phase1 else 10 * max(1.0, np.abs(center).max(initial=0), np.abs(Q["cost"]).max(initial=0))
         if self.phase1:
             center = np.clip(center, -1, 1)
-        h = highspy.Highs(); h.setOptionValue("output_flag", False); h.setOptionValue("threads", 1)
+        h = highspy.Highs(); h.setOptionValue("output_flag", False); h.setOptionValue("threads", 1); h.setOptionValue("random_seed", self.seed)
         E0, F0 = np.zeros(0, np.int32), np.zeros(0)
         h.addRows(nR, fin(rl, -1), fin(ru, 1), 0, E0, E0, F0)
         ii = np.repeat(np.arange(nR), 2).astype(np.int32); sg = np.tile([1.0, -1.0], nR)
@@ -218,7 +218,7 @@ class DW:
             pi = a * center + (1 - a) * y[:nL]
             L, na = lagr(pi, gap, y)
             if L > best + 1e-9 * max(1.0, abs(best)):
-                best = L; center = pi; ev(best)
+                best = L; center = pi; self.best_pi = pi.copy(); ev(best)
             if na:
                 miss = 0
             else:
@@ -235,15 +235,17 @@ class DW:
 
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("prob"); ap.add_argument("--rank", type=int, default=0); ap.add_argument("--tl", type=float, default=600)
-    ap.add_argument("--phase1", action="store_true"); ap.add_argument("--lp", action="store_true"); ap.add_argument("--noagg", action="store_true"); ap.add_argument("--out", default="dw.jsonl")
+    ap.add_argument("--phase1", action="store_true"); ap.add_argument("--lp", action="store_true"); ap.add_argument("--noagg", action="store_true"); ap.add_argument("--seed", type=int, default=0); ap.add_argument("--savepi"); ap.add_argument("--out", default="dw.jsonl")
     a = ap.parse_args()
     f = next(r for r in map(json.loads, open(C.HERE / "find.jsonl")) if r["problem"] == a.prob)["best"][a.rank]
-    r = dict(problem=a.prob, rank=a.rank, how=f["how"], phase1=a.phase1, lp_pricing=a.lp, noagg=a.noagg, tl=a.tl)
+    r = dict(problem=a.prob, rank=a.rank, how=f["how"], seed=a.seed, phase1=a.phase1, lp_pricing=a.lp, noagg=a.noagg, tl=a.tl)
     try:
-        d = DW(a.prob, a.rank, f["how"], a.lp, a.phase1, not a.noagg)
+        d = DW(a.prob, a.rank, f["how"], a.lp, a.phase1, not a.noagg, a.seed)
         r.update(nblocks=d.nb, pricing=len(d.blocks), K=sorted((B["K"] for B in d.blocks), reverse=True)[:5], link_rows=d.nL, master_cols=len(d.mcols),
                  blk=[int(np.median([len(B["rows"]) for B in d.blocks])), int(np.median([len(B["cols"]) for B in d.blocks]))], t_setup=round(d.t_setup, 1))
         r.update(d.run(a.tl))
+        if a.savepi and d.best_pi is not None:
+            np.savez(a.savepi, pi=d.best_pi, rows=d.Q["rowidx"][d.lrows])
     except Exception as e:  # noqa: BLE001
         import traceback
         r.update(status="error", error=repr(e)[:200], tb=traceback.format_exc()[-500:])
