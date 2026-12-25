@@ -1,4 +1,5 @@
 """試作 ENOMOTO_MIP_PENTIER の比べ: python3 cmp.py 分 種 [問題...] → res_cmp.jsonl (続きから)
+腕 tk0 = p の試しの手間を全体の手間の合計に残す形 (`PENTIER_TK=0`、10 節)。
 腕 (部品を足していく入れ子): def = 切 (`PENTIER=0`。2026-12-25 に p が既定になる前の既定)、on = 環境変数なし (既定)、t = 根の LP の後の trivial だけ (入れ子の外)、p = 前処理の中の FJ だけ、nolp = p + 根の LP の後の trivial・FJ、all = PENTIER=1 (さらに LP + 丸め・RENS)。1T・300 秒 (環境変数 TL)。版は es_pen (同じ .so で環境変数だけ変える)。
 1 つの (問題, 種) の腕は同じ台で続けて回し、問題は 3 問ずつ並べる。pen = ログの PENTIER の行 (段・試し・当たり・手間)。
 inc = [起動からの実時間, 目的値, 出どころ] (成分に分けた問題では小さい成分の解も混ざる。最後の値は objective を見る)。
@@ -17,7 +18,7 @@ import vbcount as V
 GOOD = "supportcase42 neos-935234 neos-983171 neos-933966 neos-555424 trento1".split()
 RISK = "core2536-691 nursesched-medium04 nursesched-medium-hint03 nursesched-sprint-late03".split()
 INF = "neos-5107597-kakapo neos-3216931-puriri neos-4532248-waihi dws008-01 neos-3665875-lesum neos-5182409-nasivi uct-subprob mad neos-5193246-nerang".split()
-ARMS = {"def": "0", "on": None, "p": "p", "t": "t", "nolp": "ptf", "all": "1"}
+ARMS = {"def": "0", "on": None, "p": "p", "t": "t", "nolp": "ptf", "all": "1", "tk0": "p"}
 P58 = os.environ.get("P58"); SCAN = P58 == "scan"
 if P58: os.environ.setdefault("ARMS", "nolp" if SCAN else "def,p,nolp"); GOOD = P55 = [w for l in open(D.parent / "rowsymh_20261210/p58.txt") if l.strip() and not l.startswith("#") for w in l.split()[:1] if w not in ("mc11", "timtab1", "noswot")]; RISK = []; INF = []
 if P58 == "1": GOOD = [r["problem"] for r in map(json.loads, open(D / "res_p58scan.jsonl")) if r["pen"]]
@@ -32,7 +33,7 @@ if __name__ == "__main__":
     env = {k: v for k, v in V.env0.items() if not k.startswith("ENOMOTO_")}; env.update(PYTHONPATH=str(WT / "python"), ENOMOTO_MIP_LOG="1", ENOMOTO_T_MIP_SEED=SEED)
     done = {(r["problem"], r["seed"], r["arm"], r["tl"]) for r in map(json.loads, open(O))} if O.exists() else set()
     def arm(p, a, f):
-        t0 = time.time(); inc = []; pen = []; en = dict(env, **({"ENOMOTO_MIP_PENTIER": ARMS[a]} if ARMS[a] else {}))
+        t0 = time.time(); inc = []; pen = []; en = dict(env, **({"ENOMOTO_MIP_PENTIER": ARMS[a]} if ARMS[a] else {}), **({"ENOMOTO_MIP_PENTIER_TK": "0"} if a == "tk0" else {}))
         q = subprocess.Popen([sys.executable, str(D / "w.py"), str(f), str(TL), TH], env=en, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", cwd="/")
         out = []; th = threading.Thread(target=lambda: out.append(q.stdout.read())); th.start()
         with open(W / f"{p}_{a}_s{SEED}_t{TL}{TAG}{"" if TH == "1" else "_th" + TH}.err", "w") as g:
