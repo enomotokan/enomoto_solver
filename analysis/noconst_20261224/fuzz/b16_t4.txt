@@ -1,0 +1,24 @@
+tiny | benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0 | rc=0 | bad 0 of 400 time 6.3 (strict 29: 値の一致だけの以前の判定) refbad 1 | bad 0 of 400 time 6.3 (strict 29: 値の一致だけの以前の判定) refbad 1
+highs | scripts/mip_fuzz_vs_highs.py 300 0 | rc=0 | bad 0 of 300 time 7.3 | bad 0 of 300 time 7.3
+objint | analysis/objint_20261112/fuzz_objint.py 1000 0 | rc=1 |  | pyo3_runtime.PanicException: cannot convert float seconds to Duration: value is either too big or NaN
+slack | analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 0 | rc=0 | done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3} | done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+rcbig | analysis/prelcg_20261206/fuzz_rcbig.py 1000 0 big | rc=0 | bad 0 of 1000 time 18.3 | bad 0 of 1000 time 18.3
+bigbound | scripts/mip_fuzz_bigbound.py 1000 0 | rc=1 |  | pyo3_runtime.PanicException: cannot convert float seconds to Duration: value is either too big or NaN
+bigm | scripts/mip_fuzz_bigm.py 300 0 | rc=1 |  | pyo3_runtime.PanicException: cannot convert float seconds to Duration: value is either too big or NaN
+fixed_charge | scripts/mip_fuzz_fixed_charge.py 500 0 | rc=0 | bad 0 of 500 {'optimal': 363, 'infeasible': 137} time 10.8 | bad 0 of 500 {'optimal': 363, 'infeasible': 137} time 10.8
+clique | scripts/mip_fuzz_clique.py 500 0 | rc=1 |  | pyo3_runtime.PanicException: cannot convert float seconds to Duration: value is either too big or NaN
+genlazy | scripts/mip_fuzz_genlazy.py 500 0 | rc=1 |  | pyo3_runtime.PanicException: cannot convert float seconds to Duration: value is either too big or NaN
+implint | scripts/mip_fuzz_implint.py 300 0 | rc=0 | bad 0 of 300 time 5.9 | bad 0 of 300 time 5.9
+components | scripts/mip_fuzz_components.py 200 0 | rc=1 |  | pyo3_runtime.PanicException: cannot convert float seconds to Duration: value is either too big or NaN
+objclq | scripts/mip_fuzz_objclq.py 300 0 | rc=1 |  | pyo3_runtime.PanicException: cannot convert float seconds to Duration: value is either too big or NaN
+symmetric | scripts/mip_fuzz_symmetric.py 400 0 | rc=0 | bad 0 of 400 time 19.8 | bad 0 of 400 time 19.8
+mcf | scripts/mip_fuzz_mcf.py 200 0 | rc=0 | bad 0 of 200 {'optimal': 189, 'infeasible': 11} time 25.5 | bad 0 of 200 {'optimal': 189, 'infeasible': 11} time 25.5
+sym_infeas | scripts/mip_fuzz_sym_infeas.py 500 0 | rc=0 | bad 0 of 500 infeasible 258 time 9.8 | bad 0 of 500 infeasible 258 time 9.8
+symeq | scripts/mip_fuzz_symeq.py 600 0 | rc=0 | bad 0 of 600 time 21.3 | bad 0 of 600 time 21.3
+binpack | scripts/mip_fuzz_binpack.py 300 0 | rc=0 | bad 0 of 300 {'infeasible': 84, 'optimal': 216} time 27.1 | bad 0 of 300 {'infeasible': 84, 'optimal': 216} time 27.1
+lp_simplex | scripts/lp_fuzz_vs_highs.py 1000 simplex | rc=0 | bad 0 of 1000 {} | bad 0 of 1000 {}
+lp_ipm | scripts/lp_fuzz_vs_highs.py 500 interior | rc=0 | bad 0 of 500 {} | bad 0 of 500 {}
+lp_wide | scripts/lp_fuzz_wide.py 1000 0 | rc=0 | bad 0 of 1000 (HiGHS の確かめた点なし 1、当方の方が良い 1) | bad 0 of 1000 (HiGHS の確かめた点なし 1、当方の方が良い 1)
+symeq2 | scripts/mip_fuzz_symeq.py 200 0 2 | rc=0 | bad 0 of 200 time 12.6 | bad 0 of 200 time 12.6
+lp_wide_mip | scripts/lp_fuzz_wide.py 500 0 mip | rc=0 | bad 2 of 500 (HiGHS の確かめた点なし 1、当方の方が良い 3) | bad 2 of 500 (HiGHS の確かめた点なし 1、当方の方が良い 3)
+DONE
