@@ -12,7 +12,8 @@ U = np.uint64
 
 def load(p):
     """clean した問題 Q。固定列・空の列の寄与を左右辺と定数項に移し、値を元の (最小化の) 問題と同じにする。"""
-    P = S.read_mps(S.PRE / f"{p}.mps.gz")
+    # DWAGG_ORIG があれば、前処理をしない元の問題を読む (verify.py 用)
+    P = S.read_mps(S.WT / ".miplib_cache" / f"{p}.mps" if os.environ.get("DWAGG_ORIG") else S.PRE / f"{p}.mps.gz")
     Q = S.clean(P)
     fixed = P["lb"] == P["ub"]
     off = P["offset"] + float((P["cost"][fixed] * P["lb"][fixed]).sum())
