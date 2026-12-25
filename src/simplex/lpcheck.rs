@@ -362,12 +362,25 @@ mod tests {
         }
     }
 
-    /// 最後の研磨で値が大きく悪くなった点を「最適」と返さない: 643 は丸めの内の破れなので元の点のまま、664 は前処理なしで解き直す
-    /// (直す前は 4 と 45853.4)
-    /// 行を少しも緩めない厳密な最適は 4.0 と 27648.303 で、ここの値は丸めの内の破れを認めたときのもの (analysis/widecoef_20261224 の 25 節)
+    /// 最後の研磨で値が大きく悪くなった点を「最適」と返さない (直す前は 45853.4)。前処理なしで解き直す。行を少しも緩めない厳密な最適は 27648.303 で、
+    /// ここの値は許容の内の破れの分だけ低い (analysis/widecoef_20261224 の 25 節)
     #[test]
     fn final_polish_does_not_break_the_optimality_proof() {
-        check_mips(&[("smallcoef_mip_643", 3.999), ("smallcoef_mip_664", 27647.89345959)]);
+        check_mips(&[("smallcoef_mip_664", 27647.89345959)]);
+    }
+
+    /// 厳密な最適は 4.0。3.999 は行を丸めの分だけ破る点なので、それを「最適」とは返さない (結論なしは可)
+    #[test]
+    fn rounding_level_violation_is_not_reported_optimal() {
+        let (vars, obj, cons) = load("smallcoef_mip_643");
+        for threads in [1, 4] {
+            let set = MipSettings { rel_gap: Some(0.0), threads: Some(threads), ..Default::default() };
+            let r = crate::mip::solve_mip(&vars, &obj, &cons, crate::types::RootSolver::Simplex, LpOptions::default(), set);
+            if r.status == Status::Optimal {
+                let got = value(&obj, &r.x.unwrap());
+                assert!((got - 4.0).abs() <= 4e-6, "{got} != 4");
+            }
+        }
     }
 
     fn check_mips(cases: &[(&str, f64)]) {
