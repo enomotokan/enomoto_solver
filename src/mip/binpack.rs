@@ -19,6 +19,9 @@
 //!   `y = 1` のときの容量は `r + C`、`y = 0` (または `y` がない) ときは `r`。
 //! - 詰める列: 品目の行にちょうど 1 本、箱の行にちょうど 1 本入る 0-1 列。ほかの行に入っていてもよい (できた解は問題全体で確かめる)。
 //!
+//! - 試作 `ENOMOTO_MIP_PACKCNT=1` ([`count_on`]、既定は切): 前処理が同じ大きさの品目を整数列にまとめた行 `Σ_b z_kb = d_k` も品目の行と読み、
+//!   同じ列を指す品目を `d_k` 個並べて、下の作り方・直し方をそのまま使う。箱の行の正の係数の列も 0 以上の整数でよい。
+//!
 //! 作り方 ([`BinPack::construct`]): 次の 3 つを試し、問題全体で実行可能なものの最良を返す。
 //! - FFD (Johnson 1974): 品目を大きい順に、開いた箱のうち番号の若いものから入る最初の箱へ。入らなければ、費用の安い (同じなら番号の若い)
 //!   閉じた箱を開ける。
@@ -48,6 +51,19 @@ pub(crate) fn alns_on() -> bool {
     env_def!("ENOMOTO_MIP_PACKALNS", "0").is_some_and(|v| v == "1")
 }
 
+/// 試作 `ENOMOTO_MIP_PACKCNT` (既定は切、`1` で入。analysis/packalns_20261225、2026-12-25 に承認済みの箱詰めの試作の範囲として HEAD5 の依頼):
+/// 同じ大きさの品目を前処理が 1 本の整数列 (個数) にまとめた形 `Σ_b z_kb = d_k` も品目の行と読む。[`BinPack::detect`] を使う所
+/// (根の `binpack`・`packdp`・FJLCG の腕 `BINPACK`) すべてで同じ
+pub(crate) fn count_on() -> bool {
+    env_def!("ENOMOTO_MIP_PACKCNT", "0").is_some_and(|v| v == "1")
+}
+
+/// 形を探す前の型の割合の門: `knap`・`assign` のどちらも 0 でないこと。[`count_on`] なら `assign` は見ない
+/// (品目が全部個数の列になると `assign` (0-1 列の割り当て) は 0 になるため)
+fn gate(st: &super::structype::StructType) -> bool {
+    st.shares.knap > 0.0 && (st.shares.assign > 0.0 || count_on())
+}
+
 /// 部分和の DP の手間の上限 (容量 + 1 と品目の数の積)。これを超える箱は DP を使わない
 const DP_WORK: usize = 50_000_000;
 
@@ -65,8 +81,10 @@ struct Cand {
 
 #[derive(Clone, Debug)]
 struct Item {
-    /// 置ける箱と列 (固定で 0 の列は除く)
-    cands: Vec<Cand>,
+    /// 置ける箱と列 (固定で 0 の列は除く)。個数の列にまとまった品目 ([`count_on`]) は、同じ列を指す品目を個数だけ並べる
+    cands: Arc<Vec<Cand>>,
+    /// 品目の行の番号 (同じ行の品目は続けて並ぶ。まとまっていなければ 1 行に 1 つ)
+    grp: usize,
     /// 並べるときの大きさ (候補の大きさの最大)
     size: f64,
 }
@@ -105,13 +123,27 @@ pub(crate) struct BinPack {
 impl BinPack {
     /// 形を探す。品目 2 つ以上・箱 2 つ以上・詰める列 1 本以上がなければ `None`
     pub(crate) fn detect(p: &MipProblem, lo: &[f64], up: &[f64]) -> Option<BinPack> {
+        Self::detect_with(p, lo, up, count_on())
+    }
+
+    /// [`Self::detect`] の本体。`cnt` なら個数の列にまとまった品目 (`Σ_b z_kb = d_k`、`z` は 0 以上の整数) も数える
+    fn detect_with(p: &MipProblem, lo: &[f64], up: &[f64], cnt: bool) -> Option<BinPack> {
         let n = p.n;
+        // 詰める列になりうる列
+        let packable = |j: usize| is_bin(p, lo, up, j) || (cnt && p.is_int[j] && lo[j] >= 0.0 && up[j].is_finite());
+        // 品目の行の個数 (まとまっていなければ 1)
+        let mut demand: Vec<usize> = Vec::new();
         // 品目の行
         let mut item_of_row: Vec<Option<usize>> = vec![None; p.m];
         let mut nitem = 0usize;
         for (i, r) in p.rows.iter().enumerate() {
-            if r.len() >= 2 && p.row_lo[i] == 1.0 && p.row_up[i] == 1.0 && r.iter().all(|&(j, a)| a == 1.0 && is_bin(p, lo, up, j)) {
+            let d = p.row_up[i];
+            let one = p.row_lo[i] == 1.0 && d == 1.0;
+            // 個数の行: 右辺は正の整数で、展開した数が DP の手間の上限に収まるもの
+            let many = cnt && p.row_lo[i] == d && d > 1.0 && d == d.round() && d <= DP_WORK as f64;
+            if r.len() >= 2 && (one || many) && r.iter().all(|&(j, a)| a == 1.0 && packable(j)) {
                 item_of_row[i] = Some(nitem);
+                demand.push(d as usize);
                 nitem += 1;
             }
         }
@@ -126,7 +158,7 @@ impl BinPack {
         let mut bins: Vec<Bin> = Vec::new();
         let mut bin_of_row: Vec<Option<(usize, f64)>> = vec![None; p.m];
         for (i, r) in p.rows.iter().enumerate() {
-            if item_of_row[i].is_some() || r.len() < 2 || !r.iter().all(|&(j, _)| is_bin(p, lo, up, j)) {
+            if item_of_row[i].is_some() || r.len() < 2 || !r.iter().all(|&(j, _)| packable(j)) {
                 continue;
             }
             let (sg, rhs) = if p.row_up[i].is_finite() && !p.row_lo[i].is_finite() {
@@ -138,7 +170,7 @@ impl BinPack {
             };
             let neg: Vec<(usize, f64)> = r.iter().filter(|&&(_, a)| sg * a < 0.0).map(|&(j, a)| (j, sg * a)).collect();
             let npos = r.len() - neg.len();
-            if neg.len() > 1 || npos < 2 || rhs < -1e-9 {
+            if neg.len() > 1 || npos < 2 || rhs < -1e-9 || neg.iter().any(|&(j, _)| !is_bin(p, lo, up, j)) {
                 continue;
             }
             // 集合詰めの行 (係数が全部 1、右辺 1 以下、開閉の列なし: 同じ箱に入れられない組・クリーク) は容量の行に数えない
@@ -162,12 +194,12 @@ impl BinPack {
             return None;
         }
         // 詰める列: 品目の行 1 本、箱の行 1 本 (正の係数)
-        let mut items: Vec<Item> = (0..nitem).map(|_| Item { cands: Vec::new(), size: 0.0 }).collect();
+        let mut cands: Vec<Vec<Cand>> = vec![Vec::new(); nitem];
         let mut packed = 0usize;
         let mut int_sizes = true;
         let mut is_pack = vec![false; n];
         for j in 0..n {
-            if !is_bin(p, lo, up, j) {
+            if !packable(j) {
                 continue;
             }
             let mut it: Option<usize> = None;
@@ -189,29 +221,42 @@ impl BinPack {
                 }
             }
             if let (true, Some(k), Some((b, a))) = (ok, it, bn) {
+                // 個数の列の上限が、行の個数と箱の容量から決まる数より小さい列は詰める列に数えない (動かさない重さとして扱う)
+                let most = (demand[k] as f64).min(((bins[b].cap_open + 1e-9) / a).floor());
+                if demand[k] > 1 && up[j] > 0.0 && up[j] < most {
+                    continue;
+                }
                 packed += 1;
                 is_pack[j] = true;
                 if up[j] > 0.0 {
                     if (a - a.round()).abs() > 1e-9 {
                         int_sizes = false;
                     }
-                    items[k].cands.push(Cand { bin: b, col: j, size: a });
+                    cands[k].push(Cand { bin: b, col: j, size: a });
                 }
             }
         }
         // 候補のない品目 (詰める列のない品目) は動かさない品目として扱う ([`BinPack::improve`] では固定の重さ、作り方では作れない)。
         // 全部の品目に候補がなければ形なし
-        if packed == 0 || items.iter().all(|it| it.cands.is_empty()) {
+        let none = cands.iter().filter(|c| c.is_empty()).count();
+        if packed == 0 || none == nitem {
             if dbg {
-                eprintln!("BINPACK detect: {nitem} item rows, {} bin rows, {packed} packing columns, {} items without a candidate", bins.len(), items.iter().filter(|it| it.cands.is_empty()).count());
+                eprintln!("BINPACK detect: {nitem} item rows, {} bin rows, {packed} packing columns, {none} items without a candidate", bins.len());
             }
             return None;
         }
-        for it in &mut items {
-            it.size = it.cands.iter().map(|c| c.size).fold(0.0, f64::max);
+        // 個数の行は、同じ列を指す品目を個数だけ並べる。並べた品目 × 候補の数が DP の手間の上限を超えるなら使わない
+        if cands.iter().zip(&demand).filter(|&(_, &d)| d > 1).map(|(c, &d)| d.saturating_mul(c.len().max(1))).fold(0usize, usize::saturating_add) > DP_WORK {
+            return None;
+        }
+        let mut items: Vec<Item> = Vec::with_capacity(nitem);
+        for (grp, c) in cands.into_iter().enumerate() {
+            let size = c.iter().map(|c| c.size).fold(0.0, f64::max);
+            let it = Item { cands: Arc::new(c), grp, size };
+            items.resize(items.len() + demand[grp], it);
         }
         if dbg {
-            eprintln!("BINPACK detect: {nitem} item rows, {} bin rows, {packed} packing columns, {} items without a candidate", bins.len(), items.iter().filter(|it| it.cands.is_empty()).count());
+            eprintln!("BINPACK detect: {nitem} item rows, {} bin rows, {packed} packing columns, {none} items without a candidate", bins.len());
         }
         if int_sizes {
             int_sizes = bins.iter().all(|b| (b.cap_open - b.cap_open.round()).abs() <= 1e-9);
@@ -245,16 +290,19 @@ impl BinPack {
     fn to_point(&self, p: &MipProblem, lo: &[f64], up: &[f64], asg: &[usize]) -> Vec<f64> {
         let mut x: Vec<f64> = (0..p.n).map(|j| 0.0f64.max(lo[j]).min(up[j])).collect();
         for it in &self.items {
-            for c in &it.cands {
-                x[c.col] = 0.0f64.max(lo[c.col]);
+            for c in it.cands.iter() {
+                x[c.col] = 0.0;
             }
         }
         let mut open = vec![false; self.bins.len()];
         for (k, &b) in asg.iter().enumerate() {
             if let Some(c) = self.cand(k, b) {
-                x[c.col] = 1.0;
+                x[c.col] += 1.0;
                 open[b] = true;
             }
+        }
+        for c in self.items.iter().flat_map(|it| it.cands.iter()) {
+            x[c.col] = x[c.col].max(lo[c.col]);
         }
         for (b, bin) in self.bins.iter().enumerate() {
             if let Some(y) = bin.y {
@@ -404,8 +452,17 @@ impl BinPack {
     }
 
     /// 点 `x` の割り当てを読む: 品目ごとに 1 の詰める列の箱 (詰める列でない列で置かれた品目は `None` で、動かさない)
+    /// 個数の列は、列の値の数だけ同じ行の品目を順にその箱へ割り当てる
     fn read(&self, x: &[f64]) -> Vec<Option<usize>> {
-        self.items.iter().map(|it| it.cands.iter().find(|c| x[c.col] > 0.5).map(|c| c.bin)).collect()
+        let mut asg = Vec::with_capacity(self.items.len());
+        let mut k = 0;
+        while k < self.items.len() {
+            let it = &self.items[k];
+            let len = self.items[k..].iter().take_while(|o| o.grp == it.grp).count();
+            asg.extend(it.cands.iter().flat_map(|c| std::iter::repeat_n(Some(c.bin), x[c.col].round().max(0.0) as usize)).chain(std::iter::repeat(None)).take(len));
+            k += len;
+        }
+        asg
     }
 
     /// 点 `x` で、箱ごとの詰める列でない列 (開閉の列を除く) の重さ
@@ -423,17 +480,20 @@ impl BinPack {
             if asg[k].is_none() {
                 continue;
             }
-            for c in &it.cands {
-                y[c.col] = 0.0f64.max(lo[c.col]);
+            for c in it.cands.iter() {
+                y[c.col] = 0.0;
             }
         }
         let mut open: Vec<bool> = fixed.iter().map(|&f| f > 1e-9).collect();
         for (k, a) in asg.iter().enumerate() {
             if let Some(b) = *a {
                 let c = self.cand(k, b).unwrap();
-                y[c.col] = 1.0;
+                y[c.col] += 1.0;
                 open[b] = true;
             }
+        }
+        for c in self.items.iter().zip(asg).filter(|(_, a)| a.is_some()).flat_map(|(it, _)| it.cands.iter()) {
+            y[c.col] = y[c.col].max(lo[c.col]);
         }
         for (b, bin) in self.bins.iter().enumerate() {
             if let Some(j) = bin.y {
@@ -752,6 +812,53 @@ mod tests {
         assert!(bp.at_bin_bound(&p, &three));
     }
 
+    /// 個数の列にまとまった形: 大きさ `sizes[k]` の品目が `d[k]` 個、列は y_b、z_kb の順
+    fn csp(sizes: &[f64], d: &[f64], cap: f64, nb: usize) -> MipProblem {
+        let p = bpp(sizes, cap, nb);
+        let (mut lo, mut up, mut cu) = (p.row_lo.clone(), p.row_up.clone(), p.col_up.clone());
+        for (k, &dk) in d.iter().enumerate() {
+            lo[k] = dk;
+            up[k] = dk;
+            for b in 0..nb {
+                cu[nb + k * nb + b] = dk.min((cap / sizes[k]).floor());
+            }
+        }
+        MipProblem::from_rows(p.col_lo.clone(), cu, p.cost.clone(), 0.0, 1.0, p.is_int.clone(), p.rows.iter().map(|r| r.to_vec()).collect(), lo, up)
+    }
+
+    #[test]
+    fn binpack_counts_merged_items() {
+        // binpack_improve_empties_a_bin と同じ品目 (7, 5×2, 4×2, 3, 2) を個数の列にまとめた形
+        let p = csp(&[7.0, 5.0, 4.0, 3.0, 2.0], &[1.0, 2.0, 2.0, 1.0, 1.0], 10.0, 7);
+        assert!(BinPack::detect_with(&p, &p.col_lo, &p.col_up, false).is_none());
+        let bp = BinPack::detect_with(&p, &p.col_lo, &p.col_up, true).expect("形");
+        assert_eq!(bp.dims(), (7, 7));
+        let x = bp.construct(&p, &p.col_lo, &p.col_up).expect("解");
+        assert!(p.is_feasible(&x, 1e-9));
+        assert_eq!(p.objective(&x), 3.0);
+        let x0 = bp.to_point(&p, &p.col_lo, &p.col_up, &[0, 1, 1, 2, 2, 3, 3]);
+        assert!(p.is_feasible(&x0, 1e-9));
+        assert_eq!(p.objective(&x0), 4.0);
+        assert_eq!(bp.read(&x0), [0, 1, 1, 2, 2, 3, 3].map(Some).to_vec());
+        assert!(!bp.at_bin_bound(&p, &x0));
+        let y = bp.improve(&p, &p.col_lo, &p.col_up, &x0, Instant::now() + std::time::Duration::from_secs(5), 1).expect("良くなる");
+        assert!(p.is_feasible(&y, 1e-9));
+        assert_eq!(p.objective(&y), 3.0);
+        assert!(bp.at_bin_bound(&p, &y));
+    }
+
+    #[test]
+    fn binpack_counts_skip_tight_upper() {
+        // 1 箱に 1 個までという上限のある個数の行は、詰める列に数えない (展開すると上限を破る詰め方を作るため)
+        let mut p = csp(&[7.0, 5.0, 4.0, 3.0, 2.0], &[1.0, 2.0, 2.0, 1.0, 1.0], 10.0, 7);
+        for b in 0..7 {
+            p.col_up[7 + 7 + b] = 1.0;
+        }
+        let bp = BinPack::detect_with(&p, &p.col_lo, &p.col_up, true).expect("形");
+        assert!((0..7).all(|b| !bp.is_pack[14 + b]));
+        assert!(bp.is_pack[7] && bp.is_pack[21]);
+    }
+
     #[test]
     fn binpack_rejects_plain_rows() {
         // 品目の行がない問題は形なし
@@ -785,7 +892,7 @@ mod tests {
 /// FJLCG の腕 6 `BINPACK` を作る ([`super::fjlcg::xarms`] から)。`ENOMOTO_MIP_FJLCG` に文字 `f` がなければ、型の割合 (`knap`・`assign`)
 /// のどちらかが 0 なら、形がなければ `None`。重みは詰める列の割合
 pub(crate) fn xarm(sp: &MipProblem, st: &super::structype::StructType, _seed: u64) -> Option<(Box<dyn super::fjlcg::XArm>, f64)> {
-    if !super::fjlcg::has('f') || st.shares.knap <= 0.0 || st.shares.assign <= 0.0 {
+    if !super::fjlcg::has('f') || !gate(st) {
         return None;
     }
     let bp = BinPack::detect(sp, &sp.col_lo, &sp.col_up)?;
@@ -833,7 +940,7 @@ impl super::fjlcg::XArm for PackArm {
 pub(crate) fn detect_report(p: &MipProblem) {
     let t0 = std::time::Instant::now();
     let st = super::structype::analyze(p);
-    let gate = st.shares.knap > 0.0 && st.shares.assign > 0.0;
+    let gate = gate(&st);
     let bp = if gate { BinPack::detect(p, &p.col_lo, &p.col_up) } else { None };
     match bp {
         Some(b) => {
@@ -850,7 +957,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.bpk.is_none() {
             let p = self.p;
             let st = super::structype::analyze(p);
-            let bp = if st.shares.knap > 0.0 && st.shares.assign > 0.0 { BinPack::detect(p, &self.dom.global_lo, &self.dom.global_up).map(Arc::new) } else { None };
+            let bp = if gate(&st) { BinPack::detect(p, &self.dom.global_lo, &self.dom.global_up).map(Arc::new) } else { None };
             if self.params.verbose && !self.params.submip {
                 match &bp {
                     Some(b) => {
