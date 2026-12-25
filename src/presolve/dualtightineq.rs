@@ -42,7 +42,7 @@ pub fn find_dual_tight_inequalities(n: usize, a_rows: &[Vec<(usize, f64)>], real
             }
         }
     }
-    let is_integral = |x: f64| (x - x.round()).abs() <= TOL * (1.0 + x.abs());
+    let is_integral = |x: f64| (x - x.round()).abs() <= (TOL * (1.0 + x.abs())).min(1e-6);
     let mut out = Vec::new();
     for (ri, row) in real_rows.iter().enumerate() {
         let h = real_rhs[ri];
