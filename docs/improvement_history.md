@@ -15144,7 +15144,10 @@ CBC との比較 (`analysis/cbc_comparison_20261029.md`) から作った試作�
 - 理由: mzzv11 (1T・300 秒・種 1〜6) が 11 個の形で 1.42 倍 [1.02, 2.02] 遅く、種 6 は時間切れになった。1 個ずつ戻すと、道筋が変わったのは `CLIQUE_MAX` だけ。
   根の下界は良くなるが、選ばれるカットが変わって根のループが長引き、木も長くなる。
 - P58 (1T): 有無で道筋の違いが見つからないので、戻す損はない。時間切れの問題は根の下界まで比べた。
-- 確かめ: `analysis/dynparam_20261223/remove_cuts/default10/`。CHECKS
+- 確かめ: `analysis/dynparam_20261223/remove_cuts/default10/`。
+  - check_default 6 問一致 (基準は変えていない)。1T の決定性 20 問 × 2 回と、環境変数で組んだ形 (`ENOMOTO_MIP_RMCUT=0` + 10 個) が全部一致。4T の同じ 20 問は目的値が 1T と同じ。
+  - mzzv11 (1T、戻した後の版): 種 1 が 109 秒、種 6 が 77 秒 (上限なしでは時間切れ)。
+  - fuzz 一式 1T・4T の 30 本と短い時間の上限の fuzz: rc 0・bad 0 (refbad は fuzz_tiny の既知の 1 件ずつ)。cargo test (push_checked)。
 - 詳細: `analysis/dynparam_20261223/remove_cuts.md` の 3.3 節。上限なしに戻すには `ENOMOTO_T_MIP_CLIQUE_MAX=1000000000`。
 
 ## 整数の丸めが大 M の行を緩める件の直し (2026-12-25)
