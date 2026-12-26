@@ -1,4 +1,4 @@
-"""res.jsonl の表: python3 table.py [スレッド] [種]。問題ごとに def / z の最初の解の秒・終わりの値・下界・終わり方・秒と、目的 0 の解を受け取った秒。"""
+"""res.jsonl (版 2) の表: python3 table.py [スレッド] [種]。問題ごとに def / z の最初の解の秒・終わりの値・下界・終わり方・秒と、目的 0 の解を受け取った秒。"""
 import json, sys
 from pathlib import Path
 R = {(r["th"], r["seed"], r["problem"], r["arm"]): r for r in map(json.loads, open(Path(__file__).with_name("res.jsonl")))}
