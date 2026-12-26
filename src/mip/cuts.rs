@@ -583,11 +583,34 @@ fn row_noise(base: &[(usize, f64)]) -> f64 {
     NOISE_REL * base.iter().fold(1.0f64, |m, &(_, a)| m.max(a.abs()))
 }
 
-/// 項 `a x` (`l <= x <= u`) の値が、行に残る係数 (1e-6 より大きいもの。カットの δ はここから選ぶ) の最小の 1e-9 倍以下で、右辺を緩めずに
-/// 落としてもカットに効かないか
-fn negligible_term(a: f64, l: f64, u: f64, row: &[(usize, f64)]) -> bool {
-    let amin = row.iter().filter(|t| t.1.abs() > 1e-6).fold(f64::INFINITY, |m, t| m.min(t.1.abs()));
-    amin < f64::INFINITY && a.abs() * l.abs().max(u.abs()) <= 1e-9 * amin
+/// 1 つの行について、[`RowScan::negligible`] と [`RowScan::noise`] が行全体をなめて求める値を、初めて要るときに 1 度だけ計って持つ。
+/// 小さい項のたびに行をなめると、長い行に小さい項が多いとき行の長さの 2 乗の手間になり、しかも手間の時計に数えられない
+/// (neos-873061 の 1T で根のカットの 1 ラウンドの分離が 36〜46 秒、手間の時計では 1〜2 秒。analysis/rootwaste_20261226)。
+/// 値は毎回なめるのと同じ (同じ順に畳む)
+struct RowScan<'a> {
+    row: &'a [(usize, f64)],
+    amin: Option<f64>,
+    noise: Option<f64>,
+}
+
+impl<'a> RowScan<'a> {
+    fn new(row: &'a [(usize, f64)]) -> Self {
+        RowScan { row, amin: None, noise: None }
+    }
+
+    /// 項 `a x` (`l <= x <= u`) の値が、行に残る係数 (1e-6 より大きいもの。カットの δ はここから選ぶ) の最小の 1e-9 倍以下で、右辺を緩めずに
+    /// 落としてもカットに効かないか
+    fn negligible(&mut self, a: f64, l: f64, u: f64) -> bool {
+        let row = self.row;
+        let amin = *self.amin.get_or_insert_with(|| row.iter().filter(|t| t.1.abs() > 1e-6).fold(f64::INFINITY, |m, t| m.min(t.1.abs())));
+        amin < f64::INFINITY && a.abs() * l.abs().max(u.abs()) <= 1e-9 * amin
+    }
+
+    /// [`row_noise`] の値
+    fn noise(&mut self) -> f64 {
+        let row = self.row;
+        *self.noise.get_or_insert_with(|| row_noise(row))
+    }
 }
 
 /// 空の項の列を取り出す ([`terms_put`] で戻したものを使い回す)
@@ -640,14 +663,15 @@ fn substitute_with(vars: &CutVars, base: &[(usize, f64)], terms: &mut Vec<Term>,
     };
     let beta_ref = beta;
     let mut beta = *beta_ref;
+    let mut scan = RowScan::new(base);
     for &(k, a) in base {
         let (l, u, x) = (vars.lo[k], vars.up[k], vars.x[k]);
         if a.abs() < 1e-12 {
-            if a == 0.0 || !small_term_relax(8) || negligible_term(a, l, u, base) {
+            if a == 0.0 || !small_term_relax(8) || scan.negligible(a, l, u) {
                 continue;
             }
             // 小さい項は境界で右辺に移す。境界が無限なら普通の項として扱う
-            if let Some(m) = small_term_min(a, l, u, row_noise(base)) {
+            if let Some(m) = small_term_min(a, l, u, scan.noise()) {
                 beta -= m;
                 continue;
             }
@@ -939,13 +963,14 @@ fn substitute_finish(vars: &CutVars, mut terms: Vec<Term>, mut beta: f64, int_co
             cmirclq_subst(vars, &g, &bin, &mut terms, &mut beta, int_coef);
         }
     }
+    let mut scan = RowScan::new(int_coef);
     for &(k, a) in int_coef.iter() {
         let (l, u, x) = (vars.lo[k], vars.up[k], vars.x[k]);
         if a.abs() < 1e-12 {
-            if a == 0.0 || !small_term_relax(8) || negligible_term(a, l, u, int_coef) {
+            if a == 0.0 || !small_term_relax(8) || scan.negligible(a, l, u) {
                 continue;
             }
-            if let Some(m) = small_term_min(a, l, u, row_noise(int_coef)) {
+            if let Some(m) = small_term_min(a, l, u, scan.noise()) {
                 beta -= m;
                 continue;
             }
@@ -3812,11 +3837,12 @@ pub fn vb_cover_cut(vars: &CutVars, base: &[(usize, f64)], rhs: f64) -> Option<R
     // (最小の活動量の上がり, リテラルの列, 1 - x の形か)
     let mut lits: Vec<(f64, usize, bool)> = Vec::new();
     let mut minact = 0.0f64;
+    let mut scan = RowScan::new(base);
     for &(k, a) in base {
         let (l, u) = (vars.lo[k], vars.up[k]);
         if a.abs() < 1e-12 {
             if a != 0.0 && small_term_relax(8) {
-                minact += small_term_min(a, l, u, row_noise(base))?;
+                minact += small_term_min(a, l, u, scan.noise())?;
             }
             continue;
         }
