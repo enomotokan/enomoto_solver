@@ -5149,7 +5149,9 @@ fn memcap_judge(rss: f64, short: f64, long: f64, limit: f64, fr: &[f64; 3]) -> (
 }
 
 /// `ENOMOTO_MIP_MEMCAP` の見張りのスレッドを (まだなら) 立てる。プロセスが終わるまで回る。段階が上がると、次の順に減らす:
-/// 1. 返却済みの領域を OS に返す ([`crate::memguard::trim`]。道筋は変わらない)。0.5 秒と、かけた時間の 50 倍 (手間を 2% までに抑える) がたつまで次はしない
+/// 1. 返却済みの領域を OS に返す ([`crate::memguard::trim`]。道筋は変わらない)。段階 1 からのほか、使えるメモリの 1 割を越えて、前に返した後より
+///    2 割育ったときにも返す (スレッドごとの置き場に空きがたまる。splice1k1 の 4T では RSS 4.3 GB のうち使用中は約 2 GB)。かけた時間と返した分を
+///    取り直す時間の 50 倍 (手間を 2% までに抑える) と 0.5 秒がたつまで次はしない
 /// 2. 段階 2 から、根の FJ/Local-MIP のスレッドを止める ([`super::prechain::mem_shed`])。木の側は開いたノードの持ち物を捨てる ([`Solver::memcap_check`])
 /// 3. 段階 3 が 4 回続くか、次の 1 回までに使い切る勢いなら、求解を終わらせる ([`crate::cancel::set_mem_halt`])。FJ のスレッド・木の従がいる間は、
 ///    退くのを待つ ([`Solver::memcap_stop`]) 分だけ遅らせる (20 回)
@@ -5166,7 +5168,7 @@ pub(super) fn memcap_start() {
             let mut hist = std::collections::VecDeque::<(Instant, u64)>::new();
             let every = std::time::Duration::from_secs_f64(secs);
             let (mut trim_at, mut tick_at) = (Instant::now(), Instant::now());
-            let (mut high, mut limit) = (0u32, limit0);
+            let (mut high, mut limit, mut trimmed) = (0u32, limit0, 0u64);
             loop {
                 let t = Instant::now();
                 let Some(mut rss) = rss_bytes() else {
@@ -5189,14 +5191,20 @@ pub(super) fn memcap_start() {
                     memcap_judge(rss as f64, up(every), up(every * 4), limit, &fr)
                 };
                 let (mut lv, mut now) = judge(rss);
-                if lv >= 1 && on && t >= trim_at {
+                // 使えるメモリの 1 割を越えたら、前に返した後より 2 割育つたびに空きを返す (段階 1 からは育ちを見ない)
+                let grown = tick && rss as f64 > 0.1 * limit && rss as f64 > 1.2 * trimmed as f64;
+                if (lv >= 1 || grown) && on && t >= trim_at {
                     crate::memguard::trim();
                     let t1 = Instant::now();
-                    trim_at = t1 + ((t1 - t) * 50).max(every);
+                    let mut cost = t1 - t;
                     if let Some(r) = rss_bytes() {
+                        // 返した分は、また使うときに OS から取り直す手間がかかる (1 GB に約 0.25 秒と見る)
+                        cost += std::time::Duration::from_secs_f64(rss.saturating_sub(r) as f64 / 4e9);
                         rss = r;
                         (lv, now) = judge(rss);
                     }
+                    trimmed = rss;
+                    trim_at = t1 + (cost * 50).max(every);
                 }
                 hist.push_back((t, rss));
                 if tick || lv >= 2 {
@@ -7817,6 +7825,7 @@ impl Portfolio {
     /// 目的値 `z` (刈りに使う値、漏れの見積りが入りうる) と、同じ解の見積りのない目的値 `raw` (c^T x) を知らせる
     pub(crate) fn publish_raw(&self, z: f64, raw: f64) {
         use std::sync::atomic::Ordering;
+        super::tjit(2);
         let mut pair = self.best_pair.lock().unwrap();
         if z < f64::from_bits(self.best.load(Ordering::Acquire)) {
             self.best.store(z.to_bits(), Ordering::Release);
@@ -13587,6 +13596,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// 解 `x` (整数列は丸める) を暫定解として試す。採用したら真。
     pub(super) fn try_incumbent(&mut self, mut x: Vec<f64>) -> bool {
+        super::tjit(3);
         // 試作 `ENOMOTO_MIP_TUBR` の `l`・`s`: I' が丸めで行に反するなら、I' 以外を固定した繊維の LP で I' を整数の頂点にする
         if tubr_on() {
             if let Some(y) = self.tubr_lift(&x) {
