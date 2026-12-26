@@ -1551,6 +1551,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) lns_need: f64,
     /// 最後のサブ MIP が、根の LP を終えないまま上限で止まったか
     pub(super) submip_root_undone: bool,
+    /// `ENOMOTO_MIP_LNSNEED`: 最後の近傍のサブ MIP の自由な列の過半が、難しさ d で固定できない列 (連続列など) か
+    pub(super) lns_floor: bool,
     /// `ENOMOTO_MIP_SUBB_DIV` (試作): 近傍の多様化の状態 ([`super::subb::DivState`])
     pub(super) subb: super::subb::DivState,
     /// `ENOMOTO_MIP_MEMBQ_LNSGROW` (試作、analysis/membq_path_20261105.md): ALNS の腕ごとの、サブ MIP の時間の上限の倍率。
@@ -10085,6 +10087,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
     // (`p`・`params`・`snap` だけを読むので、構造体の前で作っても値は変わらない)
     let smat = super::separation::SepMats {
         clique_graph: None,
+        clqstart: None,
         clique_graph_alt: None,
         cut_clique_adj: crate::fixhash::HashMap::default(),
         lcgclq_graph: None,
@@ -10282,6 +10285,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         alns_bank: None,
         lns_need: 0.0,
         submip_root_undone: false,
+        lns_floor: false,
         subb: Default::default(),
         lns_grow: [1.0; 6],
         submip_nosol_timeout: false,
@@ -11110,7 +11114,9 @@ fn tree_heur_off() -> bool {
 /// 試作 `ENOMOTO_MIP_LNSNEED=1` (既定では使わない、analysis/unowned_20261225 の 7 節の終わり): 木の大近傍探索のサブ MIP が根の LP を終えないまま手間の上限で
 /// 止まったら、次の 1 回に要る手間を使った手間の倍にし、予算の貯えがそこに届くまで始めない (暫定解のない木の RENS の [`TreeRens::need`] と同じ形)。
 /// 1 回の下限 `ENOMOTO_T_MIP_LNS_CALL_MIN` に LP の準備と根の LP が収まらない問題 (snp-02-004-104・eilA101-2・dano3_5 など) では、何も返さない
-/// サブ MIP を予算の続くかぎり繰り返していた
+/// サブ MIP を予算の続くかぎり繰り返していた。
+/// ただし難しさ d を下げればサブ MIP が小さくなる問題 (緩めた整数列が自由な列の半分以上。eilA101-2・sorrell3) では使わない: d が合うまで下がれば
+/// 下限の手間で解が出るので、1 回を長くすると本数が減って損をする (eilA101-2 は 3 種とも悪化した)
 pub(super) fn lnsneed_on() -> bool {
     env_def!("ENOMOTO_MIP_LNSNEED", "0").is_some_and(|v| v == "1")
 }
