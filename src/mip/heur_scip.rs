@@ -516,7 +516,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let n = p.n;
         let sub = slack_relaxed(p, self.dom.global_lo.clone(), self.dom.global_up.clone(), |_| true);
-        let time_limit = (tunable!("ENOMOTO_T_MIP_MINREL_TIME_FRAC", 0.1, f64) * self.secs_left()).min(10.0);
+        let time_limit = (tunable!("ENOMOTO_T_MIP_MINREL_TIME_FRAC", 0.1, f64) * self.frac_left()).min(10.0);
         let r = self.solve_slack_relaxed(&sub, time_limit, 1000);
         let Some(xs) = r.x else {
             if self.params.verbose {
@@ -788,7 +788,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         let sub = slack_relaxed(p, col_lo, col_up, |i| violated[i]);
-        let r = self.solve_slack_relaxed(&sub, (0.07 * self.secs_left()).min(6.0), 500);
+        let r = self.solve_slack_relaxed(&sub, (0.07 * self.frac_left()).min(6.0), 500);
         let Some(xs) = r.x else {
             if self.params.verbose && self.nodes <= 1 {
                 eprintln!("MIP:   repair: {nviol} violated rows, no point ({:?})", r.status);
@@ -805,7 +805,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 違反量の列を足した補助 MIP ([`slack_relaxed`]) を、サブ MIP の設定 (時間の上限 `time_limit`、ノードの上限 `node_limit`) で解く。
     /// [`Self::min_relaxation`] と [`Self::repair`] の共通部分
     fn solve_slack_relaxed(&mut self, sub: &MipProblem, time_limit: f64, node_limit: u64) -> super::solver::MipResult {
-        let params = super::solver::MipParams::submip_base(time_limit, node_limit, self.params.seed);
+        let mut params = super::solver::MipParams::submip_base(time_limit, node_limit, self.params.seed);
+        // 1 スレッドの手間の時計では、枠を手間で数え、秒は番人 (全体の残りと枠の 10 倍の短い方) だけにする (`ENOMOTO_MIP_VB01TICK` と同じ形)。
+        // 壁時計の枠だと、irish-electricity 1T (枠 6 秒のうち 2.7 秒) のような問題で、台の速さで補助 MIP の終わりが変わる (analysis/wallclock_20261225)
+        let _budget = (super::solver::rr2_det() && time_limit.is_finite()).then(|| {
+            let wall = self.secs_left().min((10.0 * time_limit).clamp(1.0, 1e6));
+            params.wall_end = Some(std::time::Instant::now() + std::time::Duration::from_secs_f64(wall));
+            crate::ticks::budget_guard(time_limit * 1e9)
+        });
         let r = super::solve_problem(sub, params, env_str!("ENOMOTO_MIP_SUBMIP_NO_PRESOLVE").is_none());
         self.heur_iters += r.lp_iterations;
         r
