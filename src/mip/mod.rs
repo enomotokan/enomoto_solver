@@ -102,6 +102,7 @@ pub(crate) mod fjlcg;
 pub(crate) mod gapalloc;
 mod subb;
 mod alns_cp;
+pub(crate) mod subdup;
 pub(crate) mod dyncount;
 pub(crate) mod dyncount_branch;
 pub(crate) mod rmb5;
@@ -109,6 +110,7 @@ pub(crate) mod dyncount_cuts;
 pub(crate) mod dyncount_lp;
 pub(crate) mod dyncount_pre;
 pub(crate) mod poolcount;
+mod qlpshadow;
 mod s3shadow;
 mod sblpp;
 mod lcgnbr;
@@ -4067,6 +4069,8 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     if outer && prbord::on() {
         prbord::reset();
     }
+    let real_frac = if outer { problem::split_real_fractions(p) } else { None };
+    let p = real_frac.as_ref().unwrap_or(p);
     let t0 = std::time::Instant::now();
     let tk_all = outer.then(|| tkscan::span("rest"));
     let objub_o = objub::has('o') && objub::has('c') && objub::pre_on() && use_presolve && outer && !compsplit::in_child();

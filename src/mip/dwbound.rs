@@ -1366,11 +1366,12 @@ impl<L: MipLp> Solver<'_, L> {
         let lb1 = self.global_lower_bound().max(self.bisect_lb);
         let ub1 = self.dw_ub();
         let turn = self.dw_turn.as_mut().unwrap();
+        let tree_tk = tk - turn.tree0.0;
         turn.settle(tk, (lb0, ub0), (lb1, ub1), used);
         if self.params.verbose {
             eprintln!(
-                "MIP: DWBOUND turn {}: work {:.3} (sum {:.3}, {:.2}s), bound {lb0:.10e} -> {lb1:.10e}, own {:.10e}, limit {:.10e}, zero {}, next weight {}, credit {:.3}, prices {} (cut {}) columns {} rays {} passes {} LPs {}{} ({:.2}s)",
-                turn.turns, used * 1e-9, turn.work * 1e-9, t0.elapsed().as_secs_f64(), d.bound(), d.limit_value(), d.zero(), turn.w, turn.credit * 1e-9,
+                "MIP: DWBOUND turn {}: work {:.3} (sum {:.3}, {:.2}s), tree work {:.3} weight {:.6e}, bound {lb0:.10e} -> {lb1:.10e}, own {:.10e}, limit {:.10e}, zero {}, next weight {}, credit {:.3}, prices {} (cut {}) columns {} rays {} passes {} LPs {}{} ({:.2}s)",
+                turn.turns, used * 1e-9, turn.work * 1e-9, t0.elapsed().as_secs_f64(), tree_tk * 1e-9, self.queue.weight_exact([]), d.bound(), d.limit_value(), d.zero(), turn.w, turn.credit * 1e-9,
                 d.stats[0], d.stats[1], d.stats[2], d.stats[3], d.stats[4], d.stats[5], if done { ", finished" } else { "" }, self.start.elapsed().as_secs_f64()
             );
         }
@@ -1403,6 +1404,13 @@ impl<L: MipLp> Solver<'_, L> {
         if self.nodes % 64 == 0 {
             sh.tree_lb.store(self.global_lower_bound().max(self.bisect_lb).to_bits(), Relaxed);
             sh.lim.store(self.prune_limit().to_bits(), Relaxed);
+            // 数えるだけ: 列生成に従を 1 本使う間の、木の残りの重みの減り (役が続いている間)
+            if self.params.verbose && !sh.done.load(Acquire) {
+                eprintln!(
+                    "MIP: DWBOUND tree: weight {:.6e}, bound {:.10e}, limit {:.10e}, nodes {} ({:.2}s)",
+                    self.lcg_open_weight(2000), self.global_lower_bound().max(self.bisect_lb), self.prune_limit(), self.nodes, self.start.elapsed().as_secs_f64()
+                );
+            }
         }
         if closed {
             return Some(self.finish_root_gap("column generation bound (DWBOUND)", self.bisect_lb));
