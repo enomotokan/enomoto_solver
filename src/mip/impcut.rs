@@ -7,6 +7,8 @@
 //! - y: 目的の列 z (z ≥ c x の行を足した写しの上で作る。刻みがあれば刻みで割って整数列にする) と、伝播で動いた列。上側 (y ≤ …) も同じ。
 //! - 文字: `p` 伝播だけ、`l` 伝播と LCG、`s` 強分枝の子の LP の値 (z だけ)。並べれば場合ごとに良い方をとる。`u` 打ち切り値を使う
 //!   (付けなければ使わず、問題のどの解でも成り立つ含意だけ)。`z` y を目的だけにする。`v` 1 本ずつ出す。
+//! - `d` LCG に、今の LP と強分枝の子の LP の双対から作った行 c x ≥ K + Σ d_j x_j を渡す (`s` と一緒に使う)。LCG は LP の下界を自分では
+//!   持たないので、目的についての含意はこの行がないと伝播だけでは示せない。
 //! - 含意は問題 (前処理の後) の境界と行だけから作る。木の固定・根の被約費用の固定は使わない。`s` だけは今の LP (その固定を含む) を使う。
 use super::conflict_pool::Lit;
 use super::fjlcg::PLcg;
@@ -55,7 +57,7 @@ struct Stat {
 }
 
 /// 目的の列 z (番号 n) と行 c x / 刻み ≤ z を足した写し。返すのは (写し, 刻み)
-fn with_z(p: &MipProblem, step: Option<f64>) -> (MipProblem, f64, bool) {
+fn with_z(p: &MipProblem, step: Option<f64>, u: f64, extra: &[(Vec<(usize, f64)>, f64)]) -> (MipProblem, f64, bool) {
     let s = step.unwrap_or(1.0);
     let mut row: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j] / s)).collect();
     let (mut lo, mut up) = (0.0, 0.0);
@@ -73,6 +75,12 @@ fn with_z(p: &MipProblem, step: Option<f64>) -> (MipProblem, f64, bool) {
     // 境界は外側へ
     col_lo.push(if int { (lo - 1e-6 * (1.0 + lo.abs())).floor() } else { lo - 1e-6 * (1.0 + lo.abs()) });
     col_up.push(if int { (up + 1e-6 * (1.0 + up.abs())).ceil() } else { up + 1e-6 * (1.0 + up.abs()) });
+    // 打ち切り値を使うなら z ≤ u (z = c x と取れるので、u 以下の解を失わない)
+    if u.is_finite() {
+        let z = u / s + 1e-6 * (1.0 + (u / s).abs());
+        let k = col_up.len() - 1;
+        col_up[k] = col_up[k].min(if int { z.floor() } else { z });
+    }
     cost.push(0.0);
     is_int.push(int);
     let mut rows: Vec<Vec<(usize, f64)>> = p.rows.iter().cloned().collect();
@@ -80,10 +88,29 @@ fn with_z(p: &MipProblem, step: Option<f64>) -> (MipProblem, f64, bool) {
     let (mut rl, mut ru) = (p.row_lo.clone(), p.row_up.clone());
     rl.push(f64::NEG_INFINITY);
     ru.push(0.0);
+    // 双対から作った行 c x − Σ d_j x_j ≥ K を z で書く (c x ≤ s z なので s z − Σ d_j x_j ≥ K も正しい)
+    for (d, k) in extra {
+        let mut w: Vec<(usize, f64)> = d.iter().map(|&(j, a)| (j, -a)).collect();
+        w.push((p.n, s));
+        rows.push(w);
+        rl.push(*k);
+        ru.push(f64::INFINITY);
+    }
     let mut q = MipProblem::from_rows(col_lo, col_up, cost, p.offset, p.sense_sign, is_int, rows, rl, ru);
     q.conflict_edges = p.conflict_edges.clone();
     q.implied_bounds = p.implied_bounds.clone();
     (q, s, int)
+}
+
+/// LP の双対から作る行 c x − Σ d_j x_j ≥ K の (d, K)。K = Σ (c_j − d_j) x*_j (行の側の値の和)。K は外側へ少し緩める
+fn dual_row(p: &MipProblem, d: &[f64], x: &[f64]) -> (Vec<(usize, f64)>, f64) {
+    let (mut k, mut big) = (0.0, 0.0f64);
+    for j in 0..p.n {
+        let a = (p.cost[j] - d[j]) * x[j];
+        k += a;
+        big = big.max(a.abs());
+    }
+    ((0..p.n).filter(|&j| d[j].abs() > 1e-9).map(|j| (j, d[j])).collect(), k - 1e-7 * (1.0 + big.max(k.abs())))
 }
 
 impl<L: MipLp> Solver<'_, L> {
@@ -92,9 +119,8 @@ impl<L: MipLp> Solver<'_, L> {
         let n = p.n;
         let t_all = Instant::now();
         let tk_all = crate::ticks::total();
-        let (q, step, z_int) = with_z(p, self.obj_step.or_else(|| p.objective_step()).filter(|s| *s > 0.0));
-        let use_u = has('u');
         let (arm_p, arm_l, arm_s, only_z) = (has('p') || has('l'), has('l'), has('s'), has('z'));
+        let use_u = has('u');
         let qwork = tunable!("ENOMOTO_T_MIP_IMPCUT_Q", 0.02, f64) * 1e9;
         let round_tk = tunable!("ENOMOTO_T_MIP_IMPCUT_ROUND", 5.0, f64) * 1e9;
         let max_rounds = tunable!("ENOMOTO_T_MIP_IMPCUT_ROUNDS", 20, usize);
@@ -103,6 +129,11 @@ impl<L: MipLp> Solver<'_, L> {
         let u = if use_u { self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z) } else { f64::INFINITY };
         let z0 = self.lp.objective();
         let off = p.offset;
+        let step0 = self.obj_step.or_else(|| p.objective_step()).filter(|s| *s > 0.0);
+        let (mut q, step, z_int) = with_z(p, step0, u - off, &[]);
+        // `d`: 今の LP と強分枝の子の LP の双対から作った行 (場合ごとに 1 本)
+        let arm_d = has('d');
+        let mut drow: HashMap<Case, (Vec<(usize, f64)>, f64)> = HashMap::default();
         eprintln!("IMPCUT: start obj {:.10e} incumbent {:?} n {n} step {step} z_int {z_int} arms {:?} cutoff {u:.6e}", z0 + off, self.incumbent.as_ref().map(|(z, _)| *z), val());
         let mut d0 = super::domain::Domain::new(&q);
         if !d0.propagate(&q) {
@@ -267,6 +298,9 @@ impl<L: MipLp> Solver<'_, L> {
                         st.sb += 1;
                         let v = match r {
                             LpStatus::Optimal => {
+                                if arm_d {
+                                    drow.insert(c, dual_row(p, &self.lp.reduced_costs(), &self.lp.col_values()));
+                                }
                                 let o = self.lp.objective() / step;
                                 if z_int { (o - 1e-6 * (1.0 + o.abs())).ceil() } else { o - 1e-7 * (1.0 + o.abs()) }
                             }
@@ -287,6 +321,28 @@ impl<L: MipLp> Solver<'_, L> {
                 self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
             }
             st.tk_s += crate::ticks::total() - t0;
+            if arm_d {
+                let mut ex: Vec<(Case, (Vec<(usize, f64)>, f64))> = drow.iter().map(|(c, r)| (*c, r.clone())).collect();
+                ex.sort_by_key(|(c, _)| match *c { Case::Lit(j, b) => (j, b as usize), Case::NoneOf(i) => (n + i, 0) });
+                let mut ex: Vec<(Vec<(usize, f64)>, f64)> = ex.into_iter().map(|e| e.1).collect();
+                ex.push(dual_row(p, &self.lp.reduced_costs(), &self.lp.col_values()));
+                if let Some((_, xi)) = self.incumbent.as_ref() {
+                    let cx: f64 = (0..n).map(|j| p.cost[j] * xi[j]).sum();
+                    let bad = ex.iter().filter(|(d, k)| cx - d.iter().map(|&(j, a)| a * xi[j]).sum::<f64>() < k - 1e-5 * (1.0 + k.abs())).count();
+                    if bad > 0 {
+                        eprintln!("IMPCUT: ERROR the incumbent violates {bad} dual rows of {}", ex.len());
+                    }
+                }
+                q = with_z(p, step0, u - off, &ex).0;
+                match PLcg::new(&q, &q.col_lo, &q.col_up, self.params.seed ^ 0x51) {
+                    Some(e) => eng = e,
+                    None => {
+                        eprintln!("IMPCUT: the dual rows closed the problem in round {round} (cutoff {u:.6e})");
+                        break;
+                    }
+                }
+                fail.clear();
+            }
             // 3. (組, y, 側) の候補
             let mut cand: Vec<(f64, usize, usize, bool)> = Vec::new();
             for (gi, g) in groups.iter().enumerate().take(if arm_p { n_done } else { groups.len() }) {

@@ -2664,6 +2664,8 @@ impl TwoStageLp {
             eprintln!("MEMGUARD: race copy not held; sequential fallback (G5SEQ order, rows {}, columns {})", self.rows.len(), self.n);
         }
         let l = (tunable!("ENOMOTO_T_MIP_G5SEQ_C", 0.5, f64) * (self.rows.len() + self.n) as f64).max(100.0) as u64;
+        // 診断の値 `f` (fuzz 用、`ENOMOTO_MIP_G5SEQ_LEAD`): 上限を 1 反復にして、小さな問題でも番の受け渡しを必ず通す
+        let l = if env_str!("ENOMOTO_MIP_G5SEQ_LEAD") == Some("f") { 1 } else { l };
         let it_dc = self.total_iterations();
         let cap = SolveLimits { iteration_limit: lim.iteration_limit.min(l), ..*lim };
         let t0 = std::time::Instant::now();

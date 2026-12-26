@@ -1,0 +1,15 @@
+LEAD=f benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0: rc 0 bad 0 of 400 time 3.2 (strict 29: 値の一致だけの以前の判定) refbad 1 | 比べ 889 写し勝ち 3
+LEAD=f benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 1000: rc 0 bad 0 of 400 time 3.3 (strict 30: 値の一致だけの以前の判定) refbad 1 | 比べ 930 写し勝ち 9
+LEAD=f scripts/mip_fuzz_vs_highs.py 1000: rc 0 bad 0 of 1000 time 19.9 | 比べ 4657 写し勝ち 4358
+LEAD=f scripts/mip_fuzz_fixed_charge.py 200: rc 0 bad 0 of 200 {'optimal': 141, 'infeasible': 59} time 4.9 | 比べ 546 写し勝ち 415
+LEAD=f scripts/mip_fuzz_mcf.py 100: rc 0 bad 0 of 100 {'optimal': 96, 'infeasible': 4} time 11.9 | 比べ 562 写し勝ち 318
+LEAD=1 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0: rc 0 bad 0 of 400 time 3.3 (strict 29: 値の一致だけの以前の判定) refbad 1 | 比べ 889 写し勝ち 0
+LEAD=1 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 1000: rc 0 bad 0 of 400 time 3.8 (strict 30: 値の一致だけの以前の判定) refbad 1 | 比べ 930 写し勝ち 0
+LEAD=1 scripts/mip_fuzz_vs_highs.py 1000: rc 0 bad 0 of 1000 time 21.6 | 比べ 4845 写し勝ち 0
+LEAD=1 scripts/mip_fuzz_fixed_charge.py 200: rc 0 bad 0 of 200 {'optimal': 141, 'infeasible': 59} time 5.7 | 比べ 549 写し勝ち 0
+LEAD=1 scripts/mip_fuzz_mcf.py 100: rc 0 bad 0 of 100 {'optimal': 96, 'infeasible': 4} time 11.9 | 比べ 561 写し勝ち 2
+LEAD=0 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0: rc 0 bad 0 of 400 time 3.6 (strict 29: 値の一致だけの以前の判定) refbad 1 | 比べ 889 写し勝ち 0
+LEAD=0 benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 1000: rc 0 bad 0 of 400 time 3.7 (strict 30: 値の一致だけの以前の判定) refbad 1 | 比べ 930 写し勝ち 0
+LEAD=0 scripts/mip_fuzz_vs_highs.py 1000: rc 0 bad 0 of 1000 time 19.3 | 比べ 4845 写し勝ち 0
+LEAD=0 scripts/mip_fuzz_fixed_charge.py 200: rc 0 bad 0 of 200 {'optimal': 141, 'infeasible': 59} time 5.3 | 比べ 549 写し勝ち 0
+LEAD=0 scripts/mip_fuzz_mcf.py 100: rc 0 bad 0 of 100 {'optimal': 96, 'infeasible': 4} time 10.8 | 比べ 561 写し勝ち 2
