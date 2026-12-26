@@ -61,6 +61,10 @@ pub trait MipLp: Clone + Send + 'static {
     fn solve_rescue(&mut self, _lim: &SolveLimits) -> LpStatus {
         LpStatus::Error
     }
+    /// 根の LP の最後の手 ([`TwoStageLp::solve_noise_rescue`])。対応しない実装は `None`。
+    fn solve_noise_rescue(&mut self, _lim: &SolveLimits) -> Option<LpStatus> {
+        None
+    }
     /// 試作 `ENOMOTO_MIP_ROOTLP_PRESOLVE`: 元の空間の点 `xo` (LP の経路で解いた最適解) から基底を作って解き直す
     /// ([`TwoStageLp::solve_from_point`])。対応しない実装は `None`。
     fn solve_from_point(&mut self, _xo: &[f64], _lim: &SolveLimits) -> Option<LpStatus> {
@@ -277,6 +281,9 @@ forward_impl!(
     },
     fn solve_rescue(&mut self, lim: &SolveLimits) -> LpStatus {
         TwoStageLp::solve_ipm_rescue(self, lim)
+    },
+    fn solve_noise_rescue(&mut self, lim: &SolveLimits) -> Option<LpStatus> {
+        TwoStageLp::solve_noise_rescue(self, lim)
     },
     fn solve_scaled_rescue(&mut self, lim: &SolveLimits) -> Option<LpStatus> {
         TwoStageLp::solve_scaled_rescue(self, lim)
