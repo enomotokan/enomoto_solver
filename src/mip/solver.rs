@@ -42984,13 +42984,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
         [&self.incumbent, &self.orig_best].into_iter().flatten().map(|(z, _)| *z).fold(self.params.cutoff, f64::min)
     }
 
-    /// 試作 `ENOMOTO_MIP_OBJUB` の `c`: 良くなった解の値を目的の列の境界に入れると大きく縮むか ([`super::objub::worth_restart`])
+    /// 試作 `ENOMOTO_MIP_OBJUB` の `c`: 良くなった解の値を目的の列の境界に入れると大きく縮むか ([`super::objub::new_shrink`])
     fn objub_restart_due(&mut self) -> bool {
         if !super::objub::has('c') || self.params.submip || self.params.sub_outer || self.snap.is_some() || self.pool_tid != 0 || self.params.restarts >= max_restarts(self.p) {
             return false;
         }
         let z = self.objub_z();
-        z.is_finite() && super::objub::worth_restart(self.p, &self.dom.global_lo, &self.dom.global_up, z, self.params.verbose)
+        let Some((f, cols, rows)) = Some(z).filter(|z| z.is_finite()).and_then(|z| super::objub::new_shrink(self.p, &self.dom.global_lo, &self.dom.global_up, z)) else { return false };
+        // 残りの手間を今までの秒と同じと見て、再スタートの損得の式に通す。`ENOMOTO_T_MIP_OBJUB_C_ALL=1` は見合わなくても再スタートする (fuzz 用)
+        let go = tunable!("ENOMOTO_T_MIP_OBJUB_C_ALL", 0usize, usize) != 0 || (f > 0.0 && rr2_now().is_some_and(|w| self.rr2_value(w, f, "objub")));
+        if self.params.verbose {
+            eprintln!("MIP: OBJUB c: new solution {z:.10e}: estimated reduction {f:.4} of the nonzeros ({cols} columns fixed, {rows} rows redundant); {}", if go { "restart" } else { "no restart" });
+        }
+        go
     }
 
     fn maybe_restart(&mut self) -> Option<MipResult> {
