@@ -1393,6 +1393,62 @@ fn cutoff_skip() -> (bool, bool) {
     })
 }
 
+/// 非基底列の真の目的値の和 `Σ c_j x_j` (打ち切り値の検査で、必ず落ちるかを列の全走査なしに見分ける。analysis/waste2_20261226 の 3 節)
+#[derive(Clone, Copy)]
+enum NbObj {
+    /// まだ作っていない (か、差で直せない変更があった)
+    Unknown,
+    /// `mass` は足した項の絶対値の和 (丸めの余裕用)
+    Known { sum: f64, mass: f64 },
+    /// 費用のある列が M の傾きを持つ境界にある (この求解では使わない)
+    Unusable,
+}
+
+impl NbObj {
+    /// 全部の列から作る
+    fn build(std: &StdForm, cache: &ColCache, n_orig: usize, nb_status: &[Option<NbStatus>]) -> NbObj {
+        let (mut sum, mut mass) = (0.0f64, 0.0f64);
+        for j in 0..n_orig {
+            let c = std.c[j];
+            let (true, Some(st)) = (c != 0.0, nb_status[j]) else { continue };
+            match nb_value_affine(cache, st, j) {
+                Some(a) if a.slope == 0.0 => {
+                    sum += c * a.base;
+                    mass += (c * a.base).abs();
+                }
+                _ => return NbObj::Unusable,
+            }
+        }
+        NbObj::Known { sum, mass }
+    }
+
+    /// 列 `j` の置き場所が `from` から `to` に変わった (`None` は基底)
+    #[inline]
+    fn moved(this: &std::cell::Cell<NbObj>, std: &StdForm, cache: &ColCache, n_orig: usize, j: usize, from: Option<NbStatus>, to: Option<NbStatus>) {
+        let NbObj::Known { mut sum, mut mass } = this.get() else { return };
+        if j >= n_orig || std.c[j] == 0.0 {
+            return;
+        }
+        for (st, sg) in [(from, -1.0), (to, 1.0)] {
+            let Some(st) = st else { continue };
+            match nb_value_affine(cache, st, j) {
+                Some(a) if a.slope == 0.0 => {
+                    sum += sg * std.c[j] * a.base;
+                    mass += (std.c[j] * a.base).abs();
+                }
+                _ => return this.set(NbObj::Unusable),
+            }
+        }
+        this.set(NbObj::Known { sum, mass });
+    }
+}
+
+/// `ENOMOTO_MIP_LBSCAN_SKIP` (既定で使う。`0`・`off` で検査のたびに全列から作る): 打ち切り値の検査を下界の列の走査なしで落とすための目的値を、
+/// 前の検査からの差だけで直す ([`NbObj`]。analysis/waste2_20261226・analysis/lbskip_20261226)
+fn lb_scan_skip() -> bool {
+    env_def!("ENOMOTO_MIP_LBSCAN_SKIP", "1").is_some()
+}
+
 fn ext_check(iter_idx: usize, stage_b: bool, bound: impl FnOnce() -> f64) -> bool {
     EXT_ITERS.with(|x| x.set(x.get() + 1));
     rcd_add(0, 1);
@@ -1955,6 +2011,7 @@ pub(crate) fn xprof(label: &'static str) {
                 Some(e) => e.1 += ns,
                 None => acc.push((label, ns)),
             }
+            crate::mip::nodeprof::kind_add(label, ns);
         }
     });
 }
@@ -3021,6 +3078,20 @@ fn lower_bound_from_basis(std: &StdForm, basis: &[usize], lu: &sparse_lu::FtLu) 
         }
     }
     let _bd = BoundDone;
+    let y = bound_duals(std, basis, lu);
+    if env_str!("ENOMOTO_DEBUG_LB_BAD").is_some() {
+        lb_bad_report(std, basis, &y);
+    }
+    lower_bound_at(std, &y)
+}
+
+/// 下界の値そのものを、打ち切り値との比べのほかにも使うか (進みの見張り [`ExtProgress`]・差し替えの試作 [`ExtLive`]・数え [`ProgSer`])
+fn bound_value_needed() -> bool {
+    EXT_PROG.with(|x| x.get()).is_some() || EXT_LIVE_ON.with(|x| x.get()) || PROG_SER_ON.with(|x| x.get()) || dcl::on()
+}
+
+/// 今の基底の双対 `y = B^{-T} c_B` (真の費用)。打ち切りで止めたときに双対証明に使えるよう [`BOUND_DUALS`] に残す
+fn bound_duals(std: &StdForm, basis: &[usize], lu: &sparse_lu::FtLu) -> Vec<f64> {
     // この計算の分を診断 `ENOMOTO_SIMPLEX_LUCLOCK_LOG` 用に [`LUCLOCK_BOUND`] に数える
     struct TickCount<'a>(&'a sparse_lu::FtLu, u64);
     impl Drop for TickCount<'_> {
@@ -3041,12 +3112,14 @@ fn lower_bound_from_basis(std: &StdForm, basis: &[usize], lu: &sparse_lu::FtLu) 
     }
     // 打ち切りで止めたときに双対証明に使えるよう、この双対を残す
     BOUND_DUALS.with(|b| b.borrow_mut().clone_from(&y));
-    if env_str!("ENOMOTO_DEBUG_LB_BAD").is_some() {
-        lb_bad_report(std, basis, &y);
-    }
+    y
+}
+
+/// 双対 `y` での下界 `L(y)` (式は [`lower_bound_from_basis`])
+fn lower_bound_at(std: &StdForm, y: &[f64]) -> f64 {
     let ymax = y.iter().fold(0.0f64, |a, v| a.max(v.abs()));
     let tiny = 1e-9 * (1.0 + ymax);
-    let mut lb: f64 = std.b.iter().zip(&y).map(|(b, y)| b * y).sum();
+    let mut lb: f64 = std.b.iter().zip(y).map(|(b, y)| b * y).sum();
     // 診断 `ENOMOTO_MIP_NODECUT_STAT` ([`ExtLive`] を付けた求解): 下界が -inf になる列 (境界が無限で被約費用の符号が逆) を
     // 飛ばした値 (正しい下界ではない) を [`LB_RELAXED`] に残す (その列がなければ途中で止まっていた反復の見積もり用)
     let diag = EXT_LIVE_ON.with(|x| x.get());
@@ -5712,6 +5785,8 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
     let mut diag_rollbacks = 0usize;
     // 作業 #5 M3: 直近の成功した再分解以降に確定したピボットと BFRT フリップの記録([`rollback_pivots`])。
     let pivot_rollback = tunable!("ENOMOTO_T_PIVOT_ROLLBACK", 1u8, u8) != 0;
+    // 打ち切り値の検査 (下の `quick_obj`) 用の、非基底列の真の目的値の和。検査で初めて作り、反転と基底の入れ替えの分だけ直す
+    let nb_obj = std::cell::Cell::new(NbObj::Unknown);
     let mut pivot_log: Vec<PivotRec> = Vec::new();
     let mut pivot_flips: Vec<usize> = Vec::new();
     // 巻き戻したピボットの禁止: 禁止を持つ行の印と `(r, q)` の一覧。
@@ -6264,6 +6339,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                         &mut n_zero_nonbasic,
                         &lu,
                     )?;
+                    nb_obj.set(NbObj::Unknown);
                     diag_rollbacks += 1;
                     let (r0, q0) = bans[0];
                     if noise_diag {
@@ -6413,18 +6489,62 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             }
             Some(z)
         };
+        // 上と同じ目的値を、前の検査からの差だけで作る (丸めの分だけ違う)。打ち切り値に、丸めの余裕を見ても届かないときだけ返す
+        let quick_obj = || -> Option<f64> {
+            if !lb_scan_skip() || bound_value_needed() || x_b_slope.iter().any(|&s| s != 0.0) {
+                return None;
+            }
+            if let NbObj::Unknown = nb_obj.get() {
+                nb_obj.set(NbObj::build(std, &cache, n_orig, &nb_status));
+            }
+            let NbObj::Known { sum: mut z, mut mass } = nb_obj.get() else { return None };
+            for (&j, &x) in basis.iter().zip(&x_b_base) {
+                if j < n_orig {
+                    let t = std.c[j] * x;
+                    z += t;
+                    mass += t.abs();
+                }
+            }
+            let c = ext_cutoff();
+            debug_assert!(cur_obj().is_some_and(|e| (e - z).abs() <= 1e-6 * (1.0 + c.abs()) + 1e-12 * mass), "差で直した目的値が作り直しと違う");
+            (z <= c - 1e-6 * (1.0 + c.abs()) - 1e-12 * mass).then_some(z)
+        };
         let (cut_noclock, cut_skip) = cutoff_skip();
         let ext_bound0 = || {
             // 近道 (真の費用、双対実行可能な基底、M 側の列なし) では今の基底解の目的値が双対目的値 (下界) に
             // 等しいので、まずそれで比べる。超えたときだけ厳密な L(y) を計算し直す (双対証明用の y も残る)。
             // 試作 [`cutoff_skip`]: 近道でなくても目的値は下界以上なので、打ち切り値以下なら検査は必ず落ちる
             let fast = fast_reopt && warm_started && cost_is_true(&active_cost);
+            // 必ず落ちると分かれば、近道ではそのまま返し、近道でなければ時計に関わる求解 (BTRAN) だけして列の走査を省く
+            // (道筋は同じ。analysis/waste2_20261226 の 3 節)
+            let quick = if cut_noclock { None } else { quick_obj() };
+            if let Some(z) = quick {
+                if fast {
+                    return (z, true);
+                }
+                let _y = bound_duals(std, &basis, &lu);
+                debug_assert!(lower_bound_at(std, &_y) <= ext_cutoff(), "省いた検査の下界が打ち切り値を越える (z {z})");
+                return (z, false);
+            }
             if fast || (cut_skip && x_b_slope.iter().all(|&s| s == 0.0)) {
                 if let Some(z) = cur_obj().filter(|&z| z <= ext_cutoff()) {
                     return (z, fast);
                 }
             }
             if !cut_noclock {
+                // 今の基底解の真の目的値 `z = c·x` は、費用をずらしている間も下界 `L(y)` 以上 (弱双対)。`z` が打ち切り値に届かなければ検査は
+                // 必ず落ちるので、下界の値を使う所がほかになければ、全部の列の被約費用の計算を省く。BTRAN は手間の時計と再分解の時計を
+                // 進めるので残す (量が値の疎らさで決まり、解かずには同じ分を足せない)。`z` の丸めの分だけ余裕を見る。
+                // 近道 (`fast`) で落ちなかった検査は、同じ `z` をもう見ているので飛ばす。`quick_obj` が使えたときも同じ
+                // (ここに来るのは `ENOMOTO_MIP_LBSCAN_SKIP=0` か、差で直す目的値が使えないとき)
+                if !fast && !matches!(nb_obj.get(), NbObj::Known { .. }) && !bound_value_needed() && x_b_slope.iter().all(|&s| s == 0.0) {
+                    let cut = ext_cutoff();
+                    if let Some(z) = cur_obj().filter(|&z| z + 1e-9 * (1.0 + z.abs()) <= cut) {
+                        let _y = bound_duals(std, &basis, &lu);
+                        debug_assert!(lower_bound_at(std, &_y) <= cut, "省いた検査の下界が打ち切り値 {cut} を越える (z {z})");
+                        return (z, false);
+                    }
+                }
                 return (lower_bound_from_basis(std, &basis, &lu), false);
             }
             let (tk, st) = (crate::ticks::snap(), lu.synth_tick());
@@ -6818,6 +6938,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 row_bounds = RowBounds::new(&cache, &basis, &noise_feasible);
                 phase = Phase::B;
                 // 作業 #5 M3: 段階をまたいで巻き戻さない(境界 `cache` が替わるため)。
+                nb_obj.set(NbObj::Unknown);
                 pivot_log.clear();
                 pivot_flips.clear();
                 x_b_slope.fill(0.0);
@@ -8113,6 +8234,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                     }
                 }
                 nb_status[cand.j] = Some(new);
+                NbObj::moved(&nb_obj, std, &cache, n_orig, cand.j, Some(old), Some(new));
                 pivot_flips.push(cand.j);
             }
         });
@@ -8824,6 +8946,8 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         basis[r] = q;
         basis_pos[q] = Some(r);
         nb_status[q] = None;
+        NbObj::moved(&nb_obj, std, &cache, n_orig, leaving_var, None, nb_status[leaving_var]);
+        NbObj::moved(&nb_obj, std, &cache, n_orig, q, Some(old_status_q), None);
         row_bounds.assign(r, q, &cache, &noise_feasible);
         pivot_log.push(PivotRec { r, q, leaving: leaving_var, old_status_q, flips_end: pivot_flips.len() });
         // `rhs_inc_*`(`b - N x_N(M)`)の更新: `q` は `N` を離れ(その項を足し戻す)、
