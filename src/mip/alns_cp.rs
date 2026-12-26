@@ -38,6 +38,11 @@ pub(crate) fn sr_tree_prior() -> bool {
     env_str!("ENOMOTO_MIP_ALNSSR").is_some_and(|v| v.contains('t'))
 }
 
+/// 試作 `ENOMOTO_MIP_ALNSSR` の `s`: 両側 (r_lns・r_tree) に同じ大きさの仮の成果を 1 回ずつ足す (`t` より先に見る)
+pub(crate) fn sr_sym_prior() -> bool {
+    env_str!("ENOMOTO_MIP_ALNSSR").is_some_and(|v| v.contains('s'))
+}
+
 pub(crate) fn budget_on() -> bool {
     val().is_some_and(|v| v.contains('b'))
 }
