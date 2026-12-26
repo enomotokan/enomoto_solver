@@ -7035,6 +7035,11 @@ impl Drop for RlppGuard {
     }
 }
 
+/// 今の外側の求解の通し番号 ([`RlppGuard`])。スレッドの欄に置いた列番号つきの控えが、この求解のものかを照らすのに使う
+pub(super) fn solve_serial() -> u64 {
+    RLPP_OWNER.with(|c| c.get())
+}
+
 /// この求解が置いた箱を取り出す (違う求解の箱なら手伝いを止めて捨てる)
 fn rlpp_own_box() -> Option<RlppMain> {
     RLPP_MAIN.with(|c| c.borrow_mut().take()).filter(|m| m.owner == RLPP_OWNER.with(|c| c.get()))

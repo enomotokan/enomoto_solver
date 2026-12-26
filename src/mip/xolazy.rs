@@ -102,8 +102,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
 }
 
 thread_local! {
-    /// 試作 `ENOMOTO_MIP_IPMRC` の `t`: 木に入るまで取っておく (再スタートの回数, 下界, 被約費用の一覧)
-    static IPMRC_DEFER: RefCell<Option<(u32, f64, Vec<(usize, bool, f64, f64)>)>> = const { RefCell::new(None) };
+    /// 試作 `ENOMOTO_MIP_IPMRC` の `t`: 木に入るまで取っておく (求解の通し番号 [`super::solver::solve_serial`], 下界, 被約費用の一覧)
+    static IPMRC_DEFER: RefCell<Option<(u64, f64, Vec<(usize, bool, f64, f64)>)>> = const { RefCell::new(None) };
 }
 
 impl<'a, L: MipLp> Solver<'a, L> {
@@ -111,7 +111,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// [`Self::t4_rc_extra`] に足して締める (木の中の再スタートの判断には効く)
     pub(super) fn ipmrc_tree_start(&mut self) {
         let Some((r, lb, v)) = IPMRC_DEFER.with(|d| d.borrow_mut().take()) else { return };
-        if r != self.params.restarts {
+        // 再スタートの後・成分に分けたときの次の成分は、列の番号が違う
+        if r != super::solver::solve_serial() {
             return;
         }
         let fixed0 = self.newly_fixed_ints();
@@ -173,7 +174,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let nv = v.len();
         // `t`: 再スタートの判断には使わない。木に入るとき ([`Self::ipmrc_tree_start`]) に足す
         if crate::simplex::mip_lp::ipmrc_has('t') {
-            IPMRC_DEFER.with(|d| *d.borrow_mut() = Some((self.params.restarts, lb, v)));
+            IPMRC_DEFER.with(|d| *d.borrow_mut() = Some((super::solver::solve_serial(), lb, v)));
             return;
         }
         self.t4_rc_extra.push((lb, v));
@@ -194,8 +195,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
 }
 
 thread_local! {
-    /// 試作 `ENOMOTO_MIP_PDLRC` の裏の PDLP の仕事 (再スタートの回数, 仕事)。落とすと PDLP が止まる
-    static PDLRC_JOB: RefCell<Option<(u32, std::sync::Arc<crate::simplex::mip_lp::PdlrcJob>)>> = const { RefCell::new(None) };
+    /// 試作 `ENOMOTO_MIP_PDLRC` の裏の PDLP の仕事 (求解の通し番号 [`super::solver::solve_serial`], 仕事)。落とすと PDLP が止まる
+    static PDLRC_JOB: RefCell<Option<(u64, std::sync::Arc<crate::simplex::mip_lp::PdlrcJob>)>> = const { RefCell::new(None) };
 }
 
 /// 試作 `ENOMOTO_MIP_PDLRC` (analysis/pdlrc_20261111.md) に文字 `c` が入っているか。`u`: 根の終わりに PDLP の双対の固定を足す。
@@ -211,7 +212,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return;
         }
         let job = self.lp.pdlrc_start();
-        PDLRC_JOB.with(|j| *j.borrow_mut() = job.map(|job| (self.params.restarts, job)));
+        PDLRC_JOB.with(|j| *j.borrow_mut() = job.map(|job| (super::solver::solve_serial(), job)));
     }
 
     /// 試作 `ENOMOTO_MIP_PDLRC`: 根の終わり (`ev` = `root_end` 再スタートの判断の前・`tree` 木に入るとき) に、裏の PDLP の一番良い
@@ -221,7 +222,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return;
         }
         let Some((r, job)) = PDLRC_JOB.with(|j| j.borrow().clone()) else { return };
-        if r != self.params.restarts {
+        if r != super::solver::solve_serial() {
             return;
         }
         if ev == "tree" {
