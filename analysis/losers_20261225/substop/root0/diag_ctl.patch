@@ -1,0 +1,30 @@
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index 0c84edb2fb..8010fe0a6b 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -10457,7 +10457,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
+         subcap_t1: None,
+         subcap_leaves0: None,
+         subcap_deferred: std::collections::VecDeque::new(),
+-        root_submip: if params.submip || params.sub_outer { ROOT_SUBMIP_CTL.with(|c| c.borrow_mut().take()) } else { None },
++        root_submip: if params.submip || params.sub_outer { ROOT_SUBMIP_CTL.with(|c| { eprintln!("SSDIAG new depth {} ctl {} restarts {} n {}", super::heuristics::SUBMIP_DEPTH.with(|d| d.get()), c.borrow().is_some(), params.restarts, p.n); c.borrow_mut().take() }) } else { None },
+         last_improve_node: None,
+         submip_basis: None,
+         submip_pc: None,
+@@ -12615,6 +12615,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
+     ///   (根の LP が終わる前には止めない)
+     /// - 見つけた: 最後に見つけてからの手間が、始めから最後に見つけるまでの手間 (このサブ MIP の根の LP の手間より小さければそれ) を超えたら止める
+     fn substop_up(&self) -> bool {
++        if self.params.submip && self.snap.is_none() {
++            // 診断 (この作業木だけ)
++            thread_local! { static LAST: std::cell::Cell<f64> = const { std::cell::Cell::new(-1e30) }; }
++            let now = crate::ticks::total();
++            if now - LAST.with(|l| l.get()) > 1e10 {
++                LAST.with(|l| l.set(now));
++                let c = self.root_submip.as_ref();
++                eprintln!("SSDIAG depth {} ctl {} nosol {:.2} t0 {:.2} found {:.2} now {:.2} rootlp {:.3} nodes {} restarts {} m {} n {}", super::heuristics::SUBMIP_DEPTH.with(|d| d.get()), c.is_some(), c.map_or(-1.0, |c| c.substop_nosol * 1e-9), c.map_or(-1.0, |c| f64::from_bits(c.substop_t0.load(std::sync::atomic::Ordering::Relaxed)) * 1e-9), c.map_or(-1.0, |c| f64::from_bits(c.substop_found.load(std::sync::atomic::Ordering::Relaxed)) * 1e-9), now * 1e-9, self.root_lp_ticks * 1e-9, self.nodes, self.params.restarts, self.p.m, self.p.n);
++            }
++        }
+         let Some(c) = self.root_submip.as_ref() else { return false };
+         if c.substop_nosol <= 0.0 || !self.params.submip {
+             return false;

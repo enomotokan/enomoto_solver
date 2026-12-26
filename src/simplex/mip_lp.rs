@@ -329,7 +329,8 @@ pub(crate) fn rootlp_safebd_on() -> bool {
 
 /// [`rootlp_safebd_on`] の下界の置き場 (行の数, 下界 (LP の座標、定数を含む)) の最大。同じ LP の写し (尺度つき・同時実行の別スレッドの二段解法
 /// など) の下界はどれも同じ LP の最適値の下界なので、最大を採ってよい。写しを解く別スレッドにも [`SafebdScope`] で渡す
-pub(crate) type SafebdSink = Arc<std::sync::Mutex<Option<(usize, f64)>>>;
+/// 3 つ目は、行の右辺の丸めで下界が動きうる幅 ([`TwoStageLp::rhs_round`])
+pub(crate) type SafebdSink = Arc<std::sync::Mutex<Option<(usize, f64, f64)>>>;
 
 thread_local! {
     /// [`rootlp_safebd_on`]: このスレッドの求解が時間・反復の上限で止まったら下界を記録する置き場 (なければ記録しない)
@@ -357,13 +358,13 @@ pub(crate) fn take_stop_rc() -> Option<(usize, f64, Vec<f64>)> {
     STOP_RC.with(|c| c.borrow_mut().take())
 }
 
-/// [`safebd_push`] の記録をやめて前の置き場に戻し、記録した下界の最大 (行の数, 下界 (LP の座標、定数を含む)) を返す
-pub(crate) fn safebd_pop(prev: Option<SafebdSink>) -> Option<(usize, f64)> {
+/// [`safebd_push`] の記録をやめて前の置き場に戻し、記録した下界の最大 (行の数, 下界 (LP の座標、定数を含む), 右辺の丸めの幅) を返す
+pub(crate) fn safebd_pop(prev: Option<SafebdSink>) -> Option<(usize, f64, f64)> {
     SAFEBD_SINK.with(|c| c.replace(prev)).and_then(|s| *s.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
-/// [`rootlp_safebd_on`]: 記録をやめ、記録した下界の最大 (行の数, 下界) を返す (別スレッドの写しが後から書いても、もう読まない)
-pub(crate) fn safebd_end() -> Option<(usize, f64)> {
+/// [`rootlp_safebd_on`]: 記録をやめ、記録した下界の最大 (行の数, 下界, 右辺の丸めの幅) を返す (別スレッドの写しが後から書いても、もう読まない)
+pub(crate) fn safebd_end() -> Option<(usize, f64, f64)> {
     SAFEBD_SINK.with(|c| c.borrow_mut().take()).and_then(|s| *s.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
@@ -391,10 +392,10 @@ impl Drop for SafebdScope {
 }
 
 /// 置き場に下界を足す (同じ行の数の値との最大)
-fn safebd_record(s: &SafebdSink, m: usize, lb: f64) {
+fn safebd_record(s: &SafebdSink, m: usize, lb: f64, round: f64) {
     let mut g = s.lock().unwrap_or_else(|e| e.into_inner());
-    if !g.is_some_and(|(m0, v0)| m0 == m && v0 >= lb) {
-        *g = Some((m, lb));
+    if !g.is_some_and(|(m0, v0, _)| m0 == m && v0 >= lb) {
+        *g = Some((m, lb, round));
     }
 }
 
@@ -3110,6 +3111,15 @@ impl TwoStageLp {
         lb - (terms as f64 + 1.0) * eps * mag
     }
 
+    /// 行の右辺に乗る丸めで、双対値 `y` の下界が動きうる幅 `4ε Σ |y_i b_i|` (`crate::mip::solver` の `lp_bound_rounded` と同じ見積り)
+    fn rhs_round(&self, y: &[f64]) -> f64 {
+        let s: f64 = (0..self.rows.len().min(y.len()))
+            .map(|i| (y[i] * if y[i] > 0.0 { self.row_lo[i] } else { self.row_up[i] }).abs())
+            .filter(|t| t.is_finite())
+            .sum();
+        4.0 * f64::EPSILON * s
+    }
+
     /// 本体の標準形 `A x = b, lb <= x <= ub` で、行の乗数 `y` が実行不能を示すか (Farkas: `y·b` が箱の上の `(A^T y)·x` の範囲の外)。
     /// 無限の境界の向きの `A^T y` の成分は `1e-9 (1 + max |y|)` 以下なら 0 とみなす ([`Self::std_lower_bound`] と同じ)
     fn std_farkas_ok(&self, y: &[f64]) -> bool {
@@ -4895,7 +4905,7 @@ impl TwoStageLp {
                         eprintln!("SAFEBD: {stop:?} after {} iterations; Lagrangian bound {lb:.10e} (duals {})", self.iters, yb.len());
                     }
                     if lb.is_finite() {
-                        safebd_record(sink, self.rows.len(), lb);
+                        safebd_record(sink, self.rows.len(), lb, self.rhs_round(&yb));
                         // 試作 `ENOMOTO_MIP_SBLPP` (既定は切): 下界を作った y の被約費用を、強分枝の共通の締めに渡す ([`take_stop_rc`])
                         if env_str!("ENOMOTO_MIP_SBLPP").is_some() && yb.len() == self.rows.len() {
                             let d = self.reduced_costs_for(&yb);
@@ -6036,7 +6046,7 @@ mod tests {
                     continue;
                 }
                 checks += 1;
-                if let Some((mm, v)) = lb {
+                if let Some((mm, v, _)) = lb {
                     assert_eq!(mm, m);
                     finite += 1;
                     assert!(v <= z + 1e-9 * (1.0 + z.abs()), "bound {v:.12e} above the optimum {z:.12e} (n {n}, m {m}, cap {k})");
