@@ -9,6 +9,7 @@
 
 #[macro_use]
 pub(crate) mod rmcut;
+pub(crate) mod dropmap;
 pub(crate) mod clqstr;
 /// 分枝切除法の LP とやり取りする型 (基底・結果・打ち切り条件)。
 pub(crate) mod lp;
@@ -3390,6 +3391,7 @@ fn solve_permrace(p: &MipProblem, params: MipParams) -> solver::MipResult {
                 std::thread::Builder::new().name("e-race".into())
                     .stack_size(256 << 20)
                     .spawn_scoped(sc, crate::mip::domain::own(move || {
+                        crate::solvestack::enter(256 << 20);
                         solver::MIP_THREADS_TL.with(|c| c.set(th));
                         solver::set_thread_portfolio(Some(shared.clone()));
                         let r = solve_problem(q, params, use_presolve);
@@ -3790,6 +3792,8 @@ thread_local! {
     /// 試作 `ENOMOTO_MIP_VBCLQ` の `e`: この求解の前処理で、最初の LP (LP による固定) の前の VB01 と pseudoobj を回したか。
     /// 回していなければ (再スタートの後・LP による固定のない道)、Solver が根の LP (その求解の最初の LP) の前に回す
     pub(crate) static VBCLQ_E_RAN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// `ENOMOTO_MIP_VBCLQ_E_ONCE` ([`vbclq_e_once`]): この求解の前処理で VBCLQ e を回して、VB01 の解も与えた打ち切り値もなかったか
+    pub(crate) static VBCLQ_E_NONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// 再スタート前のカット (`係数 x <= 右辺`)。再スタートが [`solve_problem`] に渡す問題の空間で置き、前処理後の空間に
     /// 移して置き直し、求解の開始時にカットプールに入れる (static TLS の領域が足りないので 1 つで済ませる)。
     pub(crate) static RESTART_CUTS: std::cell::RefCell<Option<Vec<(Vec<(usize, f64)>, f64)>>> = const { std::cell::RefCell::new(None) };
@@ -3936,6 +3940,7 @@ fn patch_user_cutoff(mut r: solver::MipResult, cutoff: f64, verbose: bool) -> so
 }
 
 pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: bool) -> solver::MipResult {
+    crate::solvestack::touch();
     // `ENOMOTO_MIP_SUBCOMPACT` (既定、[`subcompact`]): サブ MIP は固定された列を落とした問題にして解く (詰めた問題でもう一度ここに入る)
     if params.submip && params.restarts == 0 && subcompact::on() {
         if let Some(r) = subcompact::solve(p, &params, use_presolve) {
@@ -4299,6 +4304,8 @@ pub(crate) struct DropFixed {
     base: Vec<f64>,
     /// 子の求解の間だけ詰めた問題に置き換えた [`SYM_ORIG`] の元の値 (戻すため)
     saved_orig: Option<Option<std::sync::Arc<MipProblem>>>,
+    /// 詰める前の対称性の表 (写したときだけ。戻すため)
+    saved_tables: Option<dropmap::Tables>,
     /// [`RESTART_NINT_BASE`] の元の値 (戻すため)
     prev_base: usize,
     /// `q` の番号に写した行の誤差の表 ([`drop_fixed_rowerr`])。`q` の求解の間だけ置く
@@ -4314,6 +4321,9 @@ impl DropFixed {
     pub(crate) fn expand(&mut self, mut r: solver::MipResult) -> solver::MipResult {
         if let Some(o) = self.saved_orig.take() {
             SYM_ORIG.with(|t| *t.borrow_mut() = o);
+        }
+        if let Some(t) = self.saved_tables.take() {
+            t.store();
         }
         RESTART_NINT_BASE.with(|c| c.set(self.prev_base));
         if let Some(y) = r.x.take() {
@@ -4457,30 +4467,35 @@ pub(crate) fn restart_drop_fixed(p: &MipProblem, verbose: bool) -> Option<DropFi
     if !restart_drop_fixed_on() {
         return None;
     }
-    let empty = |v: Option<usize>| v.is_none_or(|k| k == 0);
-    let why = if RESTART_PC.with(|s| s.borrow().is_some()) {
-        Some("pseudocosts carried")
-    } else if !p.conflict_edges.is_empty() || !p.implied_bounds.is_empty() {
-        Some("implications carried")
-    } else if !(empty(ORBITOPES.with(|t| t.borrow().as_ref().map(|o| o.len())))
-        && empty(SYM_OF_GENS.with(|t| t.borrow().as_ref().map(|g| g.len())))
-        && empty(SYM_LEX_GENS.with(|t| t.borrow().as_ref().map(|g| g.len())))
-        && empty(SYM_SST_CHAIN.with(|t| t.borrow().as_ref().map(|g| g.len())))
-        && empty(SYM_CUT_GENS.with(|t| t.borrow().as_ref().map(|g| g.len())))
-        && SYM_ORIG.with(|t| t.borrow().as_ref().is_none_or(|o| o.n == p.n))
-        && symdyn::refl_gens().is_empty())
-    {
-        Some("symmetry tables")
-    } else {
-        None
-    };
-    if let Some(w) = why {
+    // 次の求解へ渡すもの。詰めた番号に写せる ([`dropmap`] の文字がある) もの以外が 1 つでもあれば見送る (理由は全部出す)
+    let mut tables = dropmap::Tables::load();
+    let has_pc = RESTART_PC.with(|s| s.borrow().is_some());
+    let has_imp = !p.conflict_edges.is_empty() || !p.implied_bounds.is_empty();
+    let has_sym = !tables.is_empty();
+    let mut why: Vec<&str> = Vec::new();
+    if has_pc && !(dropmap::has('p') && RESTART_PC.with(|s| s.borrow().as_ref().is_some_and(|c| c.len() == p.n))) {
+        why.push("pseudocosts carried");
+    }
+    if has_imp && !dropmap::has('i') {
+        why.push("implications carried");
+    }
+    if has_sym && !(dropmap::has('s') && tables.fits(p.n)) || !SYM_ORIG.with(|t| t.borrow().as_ref().is_none_or(|o| o.n == p.n)) {
+        why.push("symmetry tables");
+    }
+    let bounds = if has_imp && why.is_empty() { dropmap::implied(p) } else { Some((p.col_lo.clone(), p.col_up.clone())) };
+    if bounds.is_none() {
+        why.push("implications contradict the fixings");
+    }
+    if !why.is_empty() {
         if verbose {
-            eprintln!("MIP: RESTART_DROP_FIXED: not used ({w})");
+            eprintln!("MIP: RESTART_DROP_FIXED: not used ({}; {} fixed columns of {})", why.join(", "), (0..p.n).filter(|&j| p.col_lo[j] == p.col_up[j]).count(), p.n);
         }
         return None;
     }
-    let keep: Vec<usize> = (0..p.n).filter(|&j| p.col_lo[j] < p.col_up[j]).collect();
+    let (lo, up) = bounds?;
+    let saved_tables = tables.clone();
+    let (need, sym_st) = if has_sym { tables.needed(&lo, &up) } else { ((0..p.n).map(|j| lo[j] < up[j]).collect(), Default::default()) };
+    let keep: Vec<usize> = (0..p.n).filter(|&j| need[j]).collect();
     if keep.len() == p.n {
         return None;
     }
@@ -4492,8 +4507,8 @@ pub(crate) fn restart_drop_fixed(p: &MipProblem, verbose: bool) -> Option<DropFi
     let mut offset = p.offset;
     for j in 0..p.n {
         if map[j] == usize::MAX {
-            base[j] = p.col_lo[j];
-            offset += p.cost[j] * p.col_lo[j];
+            base[j] = lo[j];
+            offset += p.cost[j] * lo[j];
         }
     }
     // 問題 `a` (列の並びは `p` と同じ) の列を詰める (固定された列は `base` の値で行の両辺・目的の定数へ移す)
@@ -4521,6 +4536,13 @@ pub(crate) fn restart_drop_fixed(p: &MipProblem, verbose: bool) -> Option<DropFi
     };
     let nnz0 = p.nnz;
     let mut q = squeeze(p, offset);
+    if has_imp {
+        for (k, &j) in keep.iter().enumerate() {
+            q.col_lo[k] = lo[j];
+            q.col_up[k] = up[j];
+        }
+        subcompact::map_implications(p, &mut q, |j| (map[j] != usize::MAX).then_some(map[j] as u32));
+    }
     let rowerr = if tunable!("ENOMOTO_T_MIP_DROPFIXED_ROWERR", 1usize, usize) == 0 {
         crate::presolve::rowerr::snapshot()
     } else {
@@ -4536,6 +4558,15 @@ pub(crate) fn restart_drop_fixed(p: &MipProblem, verbose: bool) -> Option<DropFi
         });
         *t.borrow_mut() = o2;
         o
+    });
+    let saved_tables = has_sym.then(|| {
+        tables.renumber(&keep, &map).store();
+        saved_tables
+    });
+    RESTART_PC.with(|s| {
+        if let Some(pc) = s.borrow_mut().as_mut() {
+            pc.select(&keep);
+        }
     });
     RESTART_SOL.with(|s| {
         if let Some(x) = s.borrow_mut().as_mut() {
@@ -4589,9 +4620,23 @@ pub(crate) fn restart_drop_fixed(p: &MipProblem, verbose: bool) -> Option<DropFi
     });
     if verbose {
         eprintln!("MIP: RESTART_DROP_FIXED: columns {} -> {}, nonzeros {} -> {}, pool cuts {} -> {}, literal conflicts {} -> {}", p.n, q.n, nnz0, q.nnz, ncuts.0, ncuts.1, nlits.0, nlits.1);
+        if has_pc || has_imp || has_sym {
+            let nfix = |l: &[f64], u: &[f64]| (0..p.n).filter(|&j| l[j] == u[j]).count();
+            eprintln!(
+                "MIP: DROPFIXED_CARRY: pseudocosts {}, implications {} -> {} (fixed {} more columns), symmetry {}: held {} fixed columns, dropped {} of {} broken generators",
+                has_pc,
+                p.conflict_edges.len() + p.implied_bounds.len(),
+                q.conflict_edges.len() + q.implied_bounds.len(),
+                nfix(&lo, &up) - nfix(&p.col_lo, &p.col_up),
+                has_sym,
+                sym_st.held,
+                sym_st.dead,
+                sym_st.gens
+            );
+        }
     }
     let prev_base = RESTART_NINT_BASE.with(|c| c.replace(c.get().max(p.nint)));
-    Some(DropFixed { q, keep, base, rowerr, saved_orig: Some(saved_orig), prev_base })
+    Some(DropFixed { q, keep, base, rowerr, saved_orig: Some(saved_orig), saved_tables, prev_base })
 }
 
 /// 行の並び (列番号と係数) の指紋 ([`solver::ROOT_BASIS_ROWS`] で、基底を作った LP と根の LP の行が同じかを見る)。
@@ -4730,6 +4775,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     if !params.submip {
         // 試作 `ENOMOTO_MIP_VBCLQ` の `e`: この求解の前処理で回したかの印を消す (前の求解の残りを持ち越さない)
         VBCLQ_E_RAN.with(|f| f.set(false));
+        VBCLQ_E_NONE.with(|f| f.set(false));
     }
     let t_pre = std::time::Instant::now();
     // 試作 `ENOMOTO_MIP_FACTOR` ([`factor_step`]): 前処理の始めの手間 (前処理のほかの段の効率を測る)
@@ -10374,7 +10420,12 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
     // `ENOMOTO_MIP_VBCLQ` の `e` (既定、`=0` で使わない。[`presolve_vbclq_e`]、analysis/scipgate_20261120): LP による固定の前に、暫定解の値を上限にした
     // pseudoobj の固定をかける。固定したら前処理をかけ直し (固定した列と冗長になった行を消す)、その問題で LP による固定を回す
     // 診断 `R` (値 `eR`): 前処理の中では回さず、根の LP の前の道 (前処理で回らなかった求解の道) だけで回す (fuzz でその道を確かめる)
-    if lp_probe_secs.is_some() && !submip && !VBCLQ_E_ACTIVE.with(|f| f.get()) && solver::vbclq().is_some_and(|v| v.contains('e') && !v.contains('R')) {
+    // `ENOMOTO_MIP_VBCLQ_E_ONCE` ([`vbclq_e_once`]): 同じ求解の前処理で一度回して解なしだったら、かけ直し (PRELCG の回が境界を締めた後など) では回さない
+    let e_skip = vbclq_e_once() && VBCLQ_E_NONE.with(|f| f.get());
+    if e_skip && verbose && lp_probe_secs.is_some() && !submip {
+        eprintln!("MIP: VBCLQ e: skipped in the repeated presolve (no solution in the earlier run of this solve, VBCLQ_E_ONCE)");
+    }
+    if lp_probe_secs.is_some() && !submip && !e_skip && !VBCLQ_E_ACTIVE.with(|f| f.get()) && solver::vbclq().is_some_and(|v| v.contains('e') && !v.contains('R')) {
         // 固定の前の問題を取っておく: 固定の後のかけ直しが実行不能と言ったら、それは信じずに (VB01 の解は許容誤差 1e-6 の内で実行可能で、
         // 厳密な最適より良い値のことがある。その値を上限にした固定で厳密に実行可能な点が全て消える: fuzz_tiny の種 64・362)、
         // 固定の前の問題で続ける (VB01 の解は開始解としてそのまま渡す)
@@ -11810,6 +11861,14 @@ fn tighten_vubs(prob: &mut MipProblem, verbose: bool) -> Option<usize> {
 /// - 診断 `ENOMOTO_MIP_VBCLQ_PRE_CUTOFF=<値>` (元の問題の目的の値。解は持たない、上限だけ。VB01 の解より良ければこちら)。
 /// 解があれば [`VBCLQ_E_SOL`] に置き、前処理の後で開始解にする。境界を変えた列の数を返す。解が目的の最小値に届いて最適と証明できたら
 /// [`FEAS_FJ_SOL`] に置いて `usize::MAX` を返す (問題は変えない)
+/// `ENOMOTO_MIP_VBCLQ_E_ONCE` (2026-12-26 から既定、`=0` で前の形。analysis/rootwaste_20261226 の 5 節、HEAD5 の依頼): 同じ求解の前処理で
+/// [`presolve_vbclq_e`] を一度回して解なし (VB01 の解も与えた打ち切り値もない) だったら、前処理のかけ直しでは回さない。
+/// neos-4532248-waihi 1T では、PRELCG の 1 回目が境界を 1 つ締めた後のかけ直しで VB01 がもう一度 21.5 秒回り、また解なしだった
+/// (1 回目 26.7 秒、固定の数 15464 と 15461 でほとんど同じ問題)
+fn vbclq_e_once() -> bool {
+    env_def!("ENOMOTO_MIP_VBCLQ_E_ONCE", "1").is_some()
+}
+
 fn presolve_vbclq_e(prob: &mut MipProblem, verbose: bool, secs: f64) -> usize {
     let t0 = std::time::Instant::now();
     // VB01 (SCIP-VB の Solver の外の版、[`heur_scip::vbounds01_on_problem`]) の解。サブ MIP 1 本の時間の上限は `secs` (前処理の
@@ -11824,6 +11883,7 @@ fn presolve_vbclq_e(prob: &mut MipProblem, verbose: bool, secs: f64) -> usize {
             if verbose {
                 eprintln!("MIP: VBCLQ e: before the LP probing: no solution ({:.2}s)", t0.elapsed().as_secs_f64());
             }
+            VBCLQ_E_NONE.with(|f| f.set(true));
             return 0;
         }
     };

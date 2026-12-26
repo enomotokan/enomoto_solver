@@ -1,0 +1,37 @@
+diff --git a/docs/improvement_history.md b/docs/improvement_history.md
+index 6116b70f88..6818042865 100644
+--- a/docs/improvement_history.md
++++ b/docs/improvement_history.md
+@@ -15491,3 +15491,17 @@ analysis/wrongans_20261224/README.md (直し 3・4、8be29760b)、analysis/inter
+ - P58 1T (種 1〜3、`h`): 秒の比は noswot 0.181、neos-911970 0.780。害は rout 1.057 と neos-1456979 (解けた種 1・2 で 1.04・1.18。種 3 は既定も試作も 300 秒で切れ、試作の方が解・下界とも悪い)。
+   58 問中 48 問はブロックが見つからず、種 1 の道筋は同じ。
+ - 確かめ: fuzz は 1T 3300 件・4T 400 件で、食い違いは既定の誤答 1 件だけ。4T の P58 は測っていない。
++
++## 2026-12-XX: 根の早めの再スタートの前に、見込みが合えばサブ MIP の解探しを先に回す (`ENOMOTO_MIP_ERRENS`、既定 `ra`。`=0`・`off` で前の形。利用者の承認)
++
++- きっかけ: neos-4413714-turia は HiGHS 1.16.1 に 1T 300 対 40 秒、4T 267 対 30 秒で負けていた (analysis/losers_20261225/diag)。
++  当方は内点の丸めの暫定解 (下界との差 47%・6%) のたびに早めの再スタートに入り、RENS・根の被約費用のサブ MIP・LP face を飛ばして根を 3 回やり直していた。
++  HiGHS は根のカットの直後にサブ MIP で 45.43 を見つけてから 96.6% を固定し、根で閉じる。
++- 形: 早めの再スタートに入った後も、根の被約費用のサブ MIP・LP face・RENS を主のスレッドで回してから再スタートする。回すのは次の 2 つがそろうときだけ (決め打ちの割合は置かない)。
++  - 被約費用の表のまだ自由な整数列 (打ち切り値が根の下界まで下がれば固定できる列) が、再スタートの閾値以上ある。
++  - 再スタート 1 回の手間 (ROOTRESTART2 の見積もり) が、サブ MIP の手間の見積もり (根の手間 × 分数の整数列の割合、時間の上限で抑える) より大きい。
++  - 先に回したサブ MIP が暫定解を良くしなければ、後の段では使わない。
++- 計測 (analysis/losers_20261225/errens/README.md): turia 種 1〜3 で 1T 0.80・4T 0.70 (相乗平均 秒+10)。
++  根で早めの再スタートをする 7 問では 1T 0.983・4T 0.991。P58 全体の確かめは同じ README の節。
++- コード: `src/mip/solver.rs` の `errens`・`Solver::errens_allow`・`errens_decide`・`errens_note`、根のヒューリスティクスのマクロの「skipped (early restart)」の分岐。
++
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index b2b762917c..0a4b1861be 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -8261,8 +8261,9 @@ pub(crate) fn substop() -> bool {
+     env_str!("ENOMOTO_MIP_SUBSTOP").is_some_and(|v| v != "0" && v != "off")
+ }
+ 
++/// [`errens`] の既定は `ra` (利用者の承認。`=0`・`off` で前の形)
+ pub(crate) fn errens(c: char) -> bool {
+-    env_str!("ENOMOTO_MIP_ERRENS").is_some_and(|v| v != "0" && v != "off" && v.contains(c))
++    env_def!("ENOMOTO_MIP_ERRENS", "ra").is_some_and(|v| v.contains(c))
+ }
+ 
+ /// [`errens`] で先に回したサブ MIP が暫定解を良くしなかった (外側の求解の始めに [`errens_reset`] で消す)

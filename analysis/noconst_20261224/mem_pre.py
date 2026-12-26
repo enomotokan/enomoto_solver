@@ -12,7 +12,7 @@ mps = rb.fetch(p, MAIN / ".miplib_cache")
 for mark in sys.argv[6:]:
     env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
     env.update(OPENBLAS_NUM_THREADS="1", PYTHONPATH=str(wt / "python"), ENOMOTO_MIP_LOG="1", ENOMOTO_T_MIP_SEED=seed, ENOMOTO_MIP_THREADS="1")
-    if mark != "def": env["ENOMOTO_MIP_NOCONST"] = mark
+    if mark != "def": env["ENOMOTO_MIP_NOCONST"] = mark; env.update(kv.split("=", 1) for kv in os.environ.get("XENV", "").split())  # ほかの印
     with tempfile.TemporaryFile("w+") as fo, tempfile.TemporaryFile("w+") as fe:
         t0 = time.time(); hwm = 0; cap = False
         pr = subprocess.Popen([sys.executable, str(wt / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(mps), "--time-limit", tl, "--threads", "1"], env=env, stdout=fo, stderr=fe, cwd="/")
