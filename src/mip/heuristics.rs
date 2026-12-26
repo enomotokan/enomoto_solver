@@ -2684,6 +2684,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 cutoff.unwrap_or_else(|| self.prune_limit())
             },
             fc_submip: self.fc_submip,
+            // 試作 `ENOMOTO_MIP_SUBSTOP`: 上限を残り時間にしたサブ MIP の、時間の割合で決まる量 (根のカットの時間の上限など、[`MipParams::frac_tl`]) は、
+            // 解のないうちの手間 (外側の根をやり直す手間) を基準にする。残り時間を基準にすると、supportcase7 1T では SUBFIX の RENS の
+            // サブ MIP が根のカットだけで 76 手間秒を使い、0 ノードで止まっていた
+            tl_base: if super::solver::substop() && !self.params.submip && self.snap.is_none() && self.nodes <= 1 && super::solver::submip_outcome_stop() { self.rr2_restart_cost().0 } else { f64::NAN },
             // 時間・ノードの上限は上で与えた (土台の値は使わない)
             ..super::solver::MipParams::submip_base(time_limit, 0, self.params.seed)
         };
