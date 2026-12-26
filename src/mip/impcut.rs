@@ -15,6 +15,7 @@ use super::problem::MipProblem;
 use super::solver::Solver;
 use crate::fixhash::{HashMap, HashSet};
 use super::lp::{LpStatus, SolveLimits};
+use super::lp_api::MipLp;
 use std::time::{Duration, Instant};
 
 pub(crate) fn val() -> Option<&'static str> {
@@ -86,7 +87,7 @@ fn with_z(p: &MipProblem) -> (MipProblem, f64, bool) {
     (q, s, int)
 }
 
-impl Solver<'_> {
+impl<L: MipLp> Solver<'_, L> {
     pub(super) fn impcut_diag(&mut self) {
         let p = self.p;
         let n = p.n;
@@ -141,7 +142,8 @@ impl Solver<'_> {
             let zlp = self.lp.objective() / step;
             // LP の下界はどの場合でも成り立つ (今の LP が打ち切り値に頼る固定を含めば、その範囲で。診断なので印は付けない)
             let zbase = if z_int { (zlp - 1e-6 * (1.0 + zlp.abs())).ceil() } else { zlp - 1e-9 * (1.0 + zlp.abs()) };
-            let val_of = |j: usize| if j == n { zlp } else { x[j] };
+            // 目的は、刻みの切り上げだけで届く値 (zbase) より上がる分だけを切れたと数える (切り上げはどの腕でもただで得られる)
+            let val_of = |j: usize| -> f64 { if j == n { zlp.max(zbase) } else { x[j] } };
             let mut groups: Vec<Group> = Vec::new();
             for &(i, eq) in &groups_rows {
                 let r = &p.rows[i];
@@ -153,7 +155,7 @@ impl Solver<'_> {
                 let mut w: Vec<f64> = cases.iter().map(|c| if let Case::Lit(j, _) = c { x[*j].max(0.0) } else { 0.0 }).collect();
                 if !eq {
                     cases.push(Case::NoneOf(i));
-                    w.push((1.0 - s).max(0.0));
+                    w.push(f64::max(1.0 - s, 0.0));
                 }
                 groups.push(Group { cases, w });
             }
@@ -239,7 +241,7 @@ impl Solver<'_> {
             };
             let scale = |y: usize| -> f64 {
                 let r = gup[y] - glo[y];
-                if y == n || !r.is_finite() { (1e-2 * val_of(y).abs()).max(1.0) } else { r.max(1e-9) }
+                if y == n || !r.is_finite() { f64::max(1e-2 * val_of(y).abs(), 1.0) } else { r.max(1e-9) }
             };
             // 2. 強分枝の子
             let t0 = crate::ticks::total();
