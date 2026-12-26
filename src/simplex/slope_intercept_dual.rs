@@ -1280,6 +1280,41 @@ pub(crate) fn ext_progress_stopped() -> Option<(usize, f64, f64)> {
     EXT_PROG_STOPPED.with(|x| x.get())
 }
 
+/// 試作 `ENOMOTO_MIP_POLISH_KEEP=w` (研磨の LP、[`set_ext_race`]、analysis/unowned_20261225 の 7 節): 温めた求解を続けるか、止めて冷たく解き直すかを
+/// 手間 ([`crate::ticks::lp_work`]、決定的) で決める。使った手間が冷たく解く手間 `cold` に着いたら、反復の上限と同じに止める (余分は `cold` まで)
+#[derive(Clone, Debug)]
+pub(crate) struct ExtRace {
+    pub cold: f64,
+    w0: f64,
+    /// 止めたときに使っていた手間
+    pub stopped: Option<f64>,
+}
+
+impl ExtRace {
+    pub fn new(cold: f64) -> Self {
+        ExtRace { cold, w0: crate::ticks::lp_work(), stopped: None }
+    }
+    /// 一度止めたら、求解の中で解き直しが始まってもすぐ止める
+    fn stop(&mut self) -> bool {
+        if self.stopped.is_none() {
+            let w = crate::ticks::lp_work() - self.w0;
+            self.stopped = (w >= self.cold).then_some(w);
+        }
+        self.stopped.is_some()
+    }
+}
+
+thread_local! {
+    static EXT_RACE_ON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static EXT_RACE: std::cell::RefCell<Option<ExtRace>> = const { std::cell::RefCell::new(None) };
+}
+
+/// [`ExtRace`] を設定する (`None` で解除)。前の値を返す。解除するまで、このスレッドの求解の全部に効く
+pub(crate) fn set_ext_race(r: Option<ExtRace>) -> Option<ExtRace> {
+    EXT_RACE_ON.with(|x| x.set(r.is_some()));
+    EXT_RACE.with(|x| std::mem::replace(&mut *x.borrow_mut(), r))
+}
+
 /// 試作 `ENOMOTO_MIP_NODECUT_LIVE`・診断 `ENOMOTO_MIP_NODECUT_STAT` (analysis/nodecutoff_20261106.md): 求解の途中で打ち切り値を
 /// 読み直す口。`f` は分枝限定法の刈り込みの上限 (`prune_limit` と同じ刻み・ギャップの扱い、`SolveLimits::cutoff` と同じ空間) を
 /// その時点の共有の最良値で計算し直して返す。`shift` を引いて標準形の費用の空間にする。`every` 反復ごとに読む。
@@ -1391,6 +1426,11 @@ fn ext_check(iter_idx: usize, stage_b: bool, bound: impl FnOnce() -> f64) -> boo
         return true;
     }
     let mut bound = Some(bound);
+    // `ENOMOTO_MIP_POLISH_KEEP=w` ([`ExtRace`]): 既定では偽で何もしない
+    if EXT_RACE_ON.with(|x| x.get()) && EXT_RACE.with(|x| x.borrow_mut().as_mut().is_some_and(|r| r.stop())) {
+        EXT_STOP.with(|x| x.set(ExtStop::IterationLimit));
+        return true;
+    }
     let mut bval: Option<f64> = None;
     // 数え `ENOMOTO_MIP_DYNCOUNT` ([`ProgSer`]): 打ち切りの窓より細かい間隔で下界を記録する (判定には使わない)
     let mut pre: Option<f64> = None;
