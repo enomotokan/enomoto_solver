@@ -38891,7 +38891,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             tmax: budget - self.objredo_secs,
             giveup: tunable!("ENOMOTO_T_MIP_ROOT_OBJ_PROBE_GIVEUP", 200usize, usize),
             max_gap: tunable!("ENOMOTO_T_MIP_ROOT_OBJ_PROBE_MAX_GAP", 0.05, f64),
-            min_cands: tunable!("ENOMOTO_T_MIP_ROOT_OBJ_PROBE_MIN_CANDS", crate::noconst_pre::or(crate::noconst_pre::Np::RopMin, 0, 500usize), usize),
+            min_cands: tunable!("ENOMOTO_T_MIP_ROOT_OBJ_PROBE_MIN_CANDS", rop_min_cands(), usize),
             redo: Some(root),
         };
         let t0 = Instant::now();
@@ -38911,7 +38911,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             tmax: tunable!("ENOMOTO_T_MIP_ROOT_OBJ_PROBE_TIME_FRAC", 0.2, f64) * if self.params.frac_tl().is_finite() { self.params.frac_tl() } else { 300.0 },
             giveup: tunable!("ENOMOTO_T_MIP_ROOT_OBJ_PROBE_GIVEUP", 200usize, usize),
             max_gap: tunable!("ENOMOTO_T_MIP_ROOT_OBJ_PROBE_MAX_GAP", 0.05, f64),
-            min_cands: tunable!("ENOMOTO_T_MIP_ROOT_OBJ_PROBE_MIN_CANDS", crate::noconst_pre::or(crate::noconst_pre::Np::RopMin, 0, 500usize), usize),
+            min_cands: tunable!("ENOMOTO_T_MIP_ROOT_OBJ_PROBE_MIN_CANDS", rop_min_cands(), usize),
             redo: None,
         };
         // 試作 `ENOMOTO_MIP_OBJPROP_REDO` の `p`: 木の中のかけ直しのために、根の LP の解と値・この回の打ち切り値・時間を控える
@@ -39336,6 +39336,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let mut new_edges: Vec<(u32, u32)> = Vec::new();
         let mut n_edges = 0usize;
+        // `ENOMOTO_MIP_NOCONST` の `ropkeep`: 含意は後の列の試しには使うが、固定も証明も出なければ最後に表を戻す (成果のない回は道筋を変えない)
+        let keep_if_fixed = crate::noconst_pre::np(crate::noconst_pre::Np::RopKeep).then(|| self.dom.implications_snapshot());
         // 候補を一回りして、固定が出たのに証明に届かなければ、固定が出なくなるか時間の枠が尽きるまで、同じ候補を
         // もう一回り試す (前の回りの固定と含意が後の回りの伝播に効く)。hypothyroid-k1 では根のカットの組によって、
         // 1 回りで 351〜482 列を試して両側矛盾で証明する回と、全 2300〜2440 列を試して 17〜37 列を固定するだけで終わり、
@@ -39650,14 +39652,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 [self.dom.bimpl_stats[0] - bimpl0[0], self.dom.bimpl_stats[1] - bimpl0[1]],
             );
         }
+        let dropped = keep_if_fixed.is_some() && !both && fixed + hull_fixint + gi_tight == 0;
+        if let Some(t) = keep_if_fixed.filter(|_| dropped) {
+            self.dom.implications_restore(t);
+        }
         self.hull2_bimpl_at_probe = self.dom.bimpl_stats;
         self.root_obj_probe_stats = [probed as u64, fixed as u64];
         if self.params.verbose || (self.params.submip && env_str!("ENOMOTO_MIP_ROOT_OBJ_PROBE_LOG").is_some()) {
             eprintln!(
-                "MIP: {}root objective probing: gap {:.3e}, {} fractional binaries, {probed} probed ({npass} passes), {fixed} fixed, {n_edges} implications{} (cutoff {:.10e}, redcost row {}, {} cut rows, {:.2}s)",
+                "MIP: {}root objective probing: gap {:.3e}, {} fractional binaries, {probed} probed ({npass} passes), {fixed} fixed, {n_edges} implications{}{} (cutoff {:.10e}, redcost row {}, {} cut rows, {:.2}s)",
                 if o.redo.is_some() { "redo (OBJPROP_REDO p) " } else if self.params.submip { "sub-MIP " } else { "" },
                 rel_gap,
                 cands.len(),
+                if dropped { " (dropped: nothing fixed)" } else { "" },
                 if both { ", both sides infeasible" } else { "" },
                 self.prune_limit(),
                 rc_row.as_ref().map_or(0, |(r, _)| r.len()),
@@ -50288,6 +50295,12 @@ pub(super) fn nodecnt(c: char) -> bool {
 
 fn nodecnt_on() -> bool {
     nodecnt('d')
+}
+
+/// 根の目的のプロービングの候補の数の下限の既定 (`ENOMOTO_MIP_NOCONST` の `ropmin`・`ropkeep` では下限なし)
+fn rop_min_cands() -> usize {
+    use crate::noconst_pre::{Np, np};
+    if np(Np::RopMin) || np(Np::RopKeep) { 0 } else { 500 }
 }
 
 /// [`Solver::obj_probe_core`] の設定。
