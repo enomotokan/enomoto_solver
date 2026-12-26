@@ -3058,6 +3058,8 @@ impl Engine {
         let mut rows = self.rows.clone();
         let mut row_cols = self.row_cols.clone();
         let mut rows_all = self.rows_all;
+        // `ENOMOTO_MIP_LCGSEEN` (既定): 前に調べてから効く側の境界が変わっていない行 (目的の行・学んだ線形の行) を調べ直さない ([`RowSeen`])
+        let mut seen_rows = lcg_seen().then(|| RowSeen::new(p.n, prm.obj));
         let mut lin_long = false; // `LCGOBJSTEP` の `g` が働いたか (診断)
         // 試作 `ENOMOTO_MIP_EQLIT`: 同値の行を置いている間は、写しの始めから伝播し直すたびに行を全部調べる (始めの段の締めは後戻りで消え、
         // 境界の変わった列を含む行だけを調べる形では、動かない列の固定・同値の行が働かないため)
@@ -3156,7 +3158,19 @@ impl Engine {
                     // ([`super::domain::Domain::cont_step`]) で締める。`=0` の前の形は締め幅の下限なしで、目的に連続列の多い
                     // savsched1 では決定ごとに連続列のほぼ全部 (3 万列) を少しずつ締め、探索役の記録が 1 区切りで 1 億項目 (数 GB) を越えた
                     let cf = if lcg_obj_step('o') { d.cont_step() } else { 0.0 };
-                    match d.tighten_le_row(p, prm.obj.iter().copied(), u, cf, false, |dd| dd.set_obj_tag()) {
+                    let skip = seen_rows.as_mut().is_some_and(|s| s.obj_skip(&mut d, u, cf));
+                    let q = d.stack_len();
+                    let res = if skip {
+                        debug_assert!(matches!(d.clone().tighten_le_row(p, prm.obj.iter().copied(), u, cf, false, |_| {}), LeRowTighten::Done(0) | LeRowTighten::Skip));
+                        crate::ticks::lcg_count(7, prm.obj.len() as u64 + 1);
+                        LeRowTighten::Skip
+                    } else {
+                        d.tighten_le_row(p, prm.obj.iter().copied(), u, cf, false, |dd| dd.set_obj_tag())
+                    };
+                    if let Some(s) = seen_rows.as_mut().filter(|_| !skip) {
+                        s.obj_note(q, u, cf, matches!(res, LeRowTighten::Done(0) | LeRowTighten::Skip));
+                    }
+                    match res {
                         LeRowTighten::Infeasible => {
                             self.obj_stats[0] += 1;
                             if lin_obj {
@@ -3240,19 +3254,38 @@ impl Engine {
                         }
                     }
                     let lin_step = if lcg_obj_step('l') || long { d.cont_step() } else { 0.0 };
-                    let idx: Vec<u32> = if std::mem::take(&mut lin.all) {
+                    let all = std::mem::take(&mut lin.all);
+                    if let Some(s) = seen_rows.as_mut() {
+                        s.begin(&mut d, &lin, all);
+                    }
+                    let idx: Vec<u32> = if all {
                         lin.fresh.clear();
                         (0..lin.len() as u32).collect()
                     } else {
                         let mut v: Vec<u32> = std::mem::take(&mut lin.fresh);
                         for (j, _, _) in d.changes_since(prop_pos.min(s0)) {
-                            v.extend_from_slice(lin.rows_of(j));
+                            v.extend(lin.rows_of(j).iter().map(|&e| e >> 1));
                         }
                         v.sort_unstable();
                         v.dedup();
                         v
                     };
                     for r in idx {
+                        // 調べても前と同じく何も起きない行: 数え (手間も) だけ、調べたときと同じに足す
+                        let known = seen_rows.as_mut().and_then(|s| {
+                            s.scan(&d, &lin);
+                            s.row_skip(r, lin.row(r).1, lin_step)
+                        });
+                        if let Some(skipped) = known {
+                            debug_assert!(matches!(d.clone().tighten_le_row(p, lin.row(r).0.iter().copied(), lin.row(r).1, lin_step, false, |_| {}), LeRowTighten::Done(0) | LeRowTighten::Skip));
+                            crate::ticks::lcg_count(7, lin.row(r).0.len() as u64 + 1);
+                            lin.st[10] += 1;
+                            lin.st[11] += 1;
+                            lin.st[12] += u64::from(skipped);
+                            lin.note_check(r, false);
+                            continue;
+                        }
+                        let q = d.stack_len();
                         let res = {
                             let (c, rhs) = lin.row(r);
                             let tl = &mut table;
@@ -3266,6 +3299,9 @@ impl Engine {
                         };
                         if matches!(res, LeRowTighten::Done(nn) if nn > 0) {
                             table.last_mut().unwrap().0 = TCoefs::Shared(lin.row_shared(r));
+                        }
+                        if let Some(s) = seen_rows.as_mut() {
+                            s.row_note(r, q, lin.row(r).1, lin_step, &res);
                         }
                         lin.st[10] += 1;
                         lin.note_check(r, !matches!(res, LeRowTighten::Done(0) | LeRowTighten::Skip));
@@ -4784,6 +4820,131 @@ fn prog_line(p: &MipProblem, d: &Domain, base: usize, out: &Out, i: &mut usize, 
         hist[1],
         fixed
     );
+}
+
+/// `ENOMOTO_MIP_LCGSEEN` (既定で使う。`0`・`off` で毎回調べる): [`RowSeen`] で、調べても何も起きない行を飛ばす (道筋も手間の数えも変わらない)
+fn lcg_seen() -> bool {
+    env_def!("ENOMOTO_MIP_LCGSEEN", "1").is_some()
+}
+
+/// 前に調べた行の覚え (LCG の伝播の繰り返しの中、[`Domain::tighten_le_row`] で締める行 `Σ c x ≤ u` のためのもの)。
+///
+/// 行を調べた結果は、最小活動度に効く側の境界 (`c > 0` なら下限、`c < 0` なら上限) と右辺だけで決まる。締めうるのは反対の側で、
+/// 反対の側の境界は狭まるほど締まりにくい。だから、前に調べて何も起きなかった行は、その後の変更が反対の側だけで、
+/// 記録がその位置より短く巻き戻されていなければ、調べ直しても何も起きない。
+/// 伝播の周は「前の周の始めからの変更」に触れた行を調べるので、同じ変更で同じ行を 2 度調べることが多い
+/// (cost266-UUE 1T で時間の 25%。analysis/waste2_20261226)
+struct RowSeen {
+    /// 目的の行の列ごとの係数の符号 (目的に入らない列は 0)
+    sign: Vec<i8>,
+    /// 目的の行を調べた (何も起きなかった) 位置・右辺・締め幅の割合と、そのときの巻き戻しの通し番号
+    obj: Option<(usize, u64, u64, u64)>,
+    /// 学んだ行ごとの同じもの (位置は `usize::MAX` なら覚えなし) と、無限の項が 2 つ以上だったか
+    rows: Vec<Seen>,
+    /// 学んだ行ごとの、効く側の境界が最後に変わった記録の位置 + 1
+    rel: Vec<usize>,
+    /// `rel` を直し終えた記録の位置
+    scanned: usize,
+    /// 巻き戻しの記録 (通し番号, その後の最も短い長さ)。番号も長さも昇順
+    lows: Vec<(u64, usize)>,
+    now: u64,
+}
+
+#[derive(Clone, Copy)]
+struct Seen {
+    at: usize,
+    rhs: u64,
+    cf: u64,
+    no: u64,
+    skip: bool,
+}
+
+const NOT_SEEN: Seen = Seen { at: usize::MAX, rhs: 0, cf: 0, no: 0, skip: false };
+
+impl RowSeen {
+    fn new(n: usize, obj: &[(usize, f64)]) -> Self {
+        let mut sign = vec![0i8; if obj.is_empty() { 0 } else { n }];
+        for &(j, c) in obj {
+            sign[j] = if c > 0.0 { 1 } else { -1 };
+        }
+        RowSeen { sign, obj: None, rows: Vec::new(), rel: Vec::new(), scanned: 0, lows: Vec::new(), now: 0 }
+    }
+
+    /// 前に見てからの巻き戻しを取り込む
+    fn sync(&mut self, d: &mut Domain) {
+        let low = d.take_low_water_seen();
+        self.now += 1;
+        while self.lows.last().is_some_and(|l| l.1 >= low) {
+            self.lows.pop();
+        }
+        self.lows.push((self.now, low));
+        self.scanned = self.scanned.min(low);
+    }
+
+    /// 通し番号 `no` の時に長さ `at` だった記録が、そのまま今の記録の始めの部分か
+    fn intact(&self, no: u64, at: usize) -> bool {
+        self.lows.get(self.lows.partition_point(|l| l.0 <= no)).is_none_or(|l| l.1 >= at)
+    }
+
+    /// 目的の行を飛ばしてよいか
+    fn obj_skip(&mut self, d: &mut Domain, u: f64, cf: f64) -> bool {
+        self.sync(d);
+        let Some((at, u0, cf0, no)) = self.obj else { return false };
+        if u0 != u.to_bits() || cf0 != cf.to_bits() || !self.intact(no, at) || d.changes_since(at).any(|(j, up, _)| self.sign[j] == if up { -1 } else { 1 }) {
+            self.obj = None;
+            return false;
+        }
+        // 効く側は変わっていないので、今の位置で調べたのと同じ
+        self.obj = Some((d.stack_len(), u0, cf0, self.now));
+        true
+    }
+
+    fn obj_note(&mut self, at: usize, u: f64, cf: f64, none: bool) {
+        self.obj = none.then(|| (at, u.to_bits(), cf.to_bits(), self.now));
+    }
+
+    /// 学んだ行を調べる前に 1 回: 変更に触れた行の `rel` を直す。`all` は行の番号が変わったとき (覚えを捨てる)
+    fn begin(&mut self, d: &mut Domain, lin: &super::linlearn::LinPool, all: bool) {
+        self.sync(d);
+        if all {
+            self.rows.clear();
+            self.rel.clear();
+        }
+        self.rows.resize(lin.len(), NOT_SEEN);
+        self.rel.resize(lin.len(), 0);
+        if all {
+            // 覚えがないので、今までの変更は見なくてよい
+            self.scanned = d.stack_len();
+        }
+        self.scan(d, lin);
+    }
+
+    /// 前に見た所から後の変更で `rel` を直す (周の中で前の行が締めた分も、次の行を飛ばす前に見る)
+    fn scan(&mut self, d: &Domain, lin: &super::linlearn::LinPool) {
+        let from = self.scanned;
+        if from == d.stack_len() {
+            return;
+        }
+        for (k, (j, up, _)) in d.changes_since(from).enumerate() {
+            for &e in lin.rows_of(j) {
+                if (e & 1 == 1) == up {
+                    self.rel[(e >> 1) as usize] = from + k + 1;
+                }
+            }
+        }
+        self.scanned = d.stack_len();
+    }
+
+    /// 学んだ行 `r` を飛ばしてよいか (よければ、前の結果が「無限の項が 2 つ以上」だったか)
+    fn row_skip(&self, r: u32, rhs: f64, cf: f64) -> Option<bool> {
+        let s = &self.rows[r as usize];
+        (s.at != usize::MAX && self.rel[r as usize] <= s.at && s.rhs == rhs.to_bits() && s.cf == cf.to_bits() && self.intact(s.no, s.at)).then_some(s.skip)
+    }
+
+    fn row_note(&mut self, r: u32, at: usize, rhs: f64, cf: f64, res: &LeRowTighten) {
+        let none = matches!(res, LeRowTighten::Done(0) | LeRowTighten::Skip);
+        self.rows[r as usize] = if none { Seen { at, rhs: rhs.to_bits(), cf: cf.to_bits(), no: self.now, skip: matches!(res, LeRowTighten::Skip) } } else { NOT_SEEN };
+    }
 }
 
 /// `ENOMOTO_MIP_LCGOBJSTEP` (既定は `og`。`o` は 2026-12-11 に既定化、analysis/savsched_oom_20261211。`g` は analysis/rootlp_20261224): LCG の探索役の伝播で、連続列を行の伝播と同じ締め幅の決まり
