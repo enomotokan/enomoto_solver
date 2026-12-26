@@ -9347,7 +9347,9 @@ impl BgCuts {
             }
             std::thread::sleep(Duration::from_millis(2));
         };
-        (t0.elapsed().as_secs_f64(), why)
+        let w = t0.elapsed().as_secs_f64();
+        super::dyncount_pre::rec(super::dyncount_pre::K::BG_WAIT_WALL, why == "cap", w >= 0.5 * cap, why == "cap", why == "cap");
+        (w, why)
     }
 
     fn finish(&mut self) -> Option<(Vec<(Vec<(usize, f64)>, f64, f64)>, f64, usize)> {
@@ -12374,6 +12376,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let params = MipParams { time_limit: remaining, node_limit: u64::MAX, verbose: env_str!("ENOMOTO_MIP_BG_CUTS_LOG").is_some(), threads, ..self.params };
         let rls = self.root_lp_secs;
+        super::dyncount_pre::gate(super::dyncount_pre::K::BGX_SECS, self.root_lp_secs, tunable!("ENOMOTO_T_MIP_BG_CUTS_BASIS_X_SECS", 1.0, f64));
         let bg_nb = crate::simplex::mip_lp::basis_nb_on('w') && self.root_lp_secs >= tunable!("ENOMOTO_T_MIP_BG_CUTS_BASIS_X_SECS", 1.0, f64);
         let bg_tab_sig = self.sep.tab_sig;
         let bx = bg_cuts_basis_x_on() && (env_def!("ENOMOTO_MIP_BG_CUTS_BASIS_X", "lpw") != Some("lpw") || self.root_lp_secs >= tunable!("ENOMOTO_T_MIP_BG_CUTS_BASIS_X_SECS", 1.0, f64));
@@ -20919,7 +20922,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 写しの根の LP は基底なしで解き直しになり、uccase12 (88600 行) では 38 秒たっても終わらず、主がその終わりを
                 // 待って 23〜27 秒止まっていた (LP は止めの合図を見ない)
                 let bg_basis = if env_str!("ENOMOTO_MIP_NO_BG_CUTS_BASIS").is_none() { Some(self.lp.basis()) } else { None };
-                let bg_nb = crate::simplex::mip_lp::basis_nb_on('w') && self.root_lp_secs >= tunable!("ENOMOTO_T_MIP_BG_CUTS_BASIS_X_SECS", 1.0, f64);
+                super::dyncount_pre::gate(super::dyncount_pre::K::BGX_SECS, self.root_lp_secs, tunable!("ENOMOTO_T_MIP_BG_CUTS_BASIS_X_SECS", 1.0, f64));
+        let bg_nb = crate::simplex::mip_lp::basis_nb_on('w') && self.root_lp_secs >= tunable!("ENOMOTO_T_MIP_BG_CUTS_BASIS_X_SECS", 1.0, f64);
                 let bg_tab_sig = self.sep.tab_sig;
                 // `lpw` なら、根の LP (カットの前) を解くのに `ENOMOTO_T_MIP_BG_CUTS_BASIS_X_SECS` (既定 1 秒) 以上かかった問題だけ
                 let bx = bg_cuts_basis_x_on() && (env_def!("ENOMOTO_MIP_BG_CUTS_BASIS_X", "lpw") != Some("lpw") || self.root_lp_secs >= tunable!("ENOMOTO_T_MIP_BG_CUTS_BASIS_X_SECS", 1.0, f64));
@@ -28346,6 +28350,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return self.heur_role_retired.is_none_or(|(t, _, cool)| t.elapsed().as_secs_f64() >= cool);
         }
         if heur_trigger_mode() {
+            if super::dyncount_pre::on() {
+                use super::dyncount_pre::{rec, K};
+                let (e, c) = (self.trig_eval_at.is_some_and(|t| t.elapsed().as_secs_f64() < 0.25), self.heur_role_retired.is_some_and(|(t, _, cool)| t.elapsed().as_secs_f64() < cool));
+                rec(K::ROLE_EVERY_SECS, e, e, e, e);
+                if !e {
+                    rec(K::ROLE_COOL_SECS, c, c, c, c);
+                }
+            }
             if self.trig_eval_at.is_some_and(|t| t.elapsed().as_secs_f64() < 0.25) || self.heur_role_retired.is_some_and(|(t, _, cool)| t.elapsed().as_secs_f64() < cool) {
                 return false;
             }
@@ -44270,6 +44282,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.poll_submips();
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
+        {
+            let hit = !self.pending_submips.is_empty();
+            super::dyncount_pre::rec(super::dyncount_pre::K::GRACE_WALL, hit, hit || t0.elapsed().as_secs_f64() >= 0.5 * grace, hit, hit);
+        }
         let mut n = 0;
         // 試作 `ENOMOTO_MIP_PRIMAL` の `s` ([`super::heuristics::primal`]): 暫定解と根の LP の値の差 / max(1, |暫定解|) が
         // `ENOMOTO_T_MIP_PRIMAL_KEEP_GAP` (0.02) を超える間は、RENS のサブ MIP は止めずに受け取りまで待つ
@@ -45169,8 +45185,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             && self.inc_only_fj
             && imps >= 2
             && last >= tunable!("ENOMOTO_T_MIP_LMBOOST_RECENT", 0.5, f64) * t_now
-            && t_now >= tunable!("ENOMOTO_T_MIP_LMBOOST_MIN_SECS", 10.0, f64)
             && gap >= tunable!("ENOMOTO_T_MIP_LMBOOST_GAP", 0.1, f64);
+        if ok {
+            super::dyncount_pre::gate(super::dyncount_pre::K::LMBOOST_SECS, t_now, tunable!("ENOMOTO_T_MIP_LMBOOST_MIN_SECS", 10.0, f64));
+        }
+        let ok = ok && t_now >= tunable!("ENOMOTO_T_MIP_LMBOOST_MIN_SECS", 10.0, f64);
         if self.params.verbose {
             eprintln!("MIP: LMBOOST: {} (Local-MIP improvements {imps}, last at {last:.2}s, incumbent only from the FJ thread {}, gap {gap:.3}, {t_now:.2}s)", if ok { "boosting" } else { "not used" }, self.inc_only_fj);
         }
