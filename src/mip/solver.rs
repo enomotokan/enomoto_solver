@@ -8574,6 +8574,13 @@ pub(crate) fn substop_c() -> bool {
     substop() && env_str!("ENOMOTO_MIP_SUBSTOP").is_some_and(|v| v.contains('c'))
 }
 
+/// [`substop`] の文字 `m` (FMjE 12-26): 解のないうちの予算に、既定の根のサブ MIP の時間の上限 (残り時間の 7%・最大 6 秒) を下限として置く
+/// ([`Solver::substop_budget`])。外側の根のやり直しが軽い問題で、既定なら解けていたサブ MIP を既定より先に止めない。
+/// 10teams 1T では予算が 1.09 秒しかなく、`f` が根の被約費用のサブ MIP を 68 ノードで止めた (既定は 221 ノード・1.06 秒で最適解 924)。2.89 秒 → 132.5 秒
+pub(crate) fn substop_m() -> bool {
+    substop() && env_str!("ENOMOTO_MIP_SUBSTOP").is_some_and(|v| v.contains('m'))
+}
+
 pub(crate) fn substop_b() -> bool {
     substop() && env_str!("ENOMOTO_MIP_SUBSTOP").is_some_and(|v| v.contains('b'))
 }
@@ -44588,7 +44595,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let fg_l = findgate('l') && self.heur_label == "locks" && params.cutoff == f64::INFINITY;
         let ctl = (submip_outcome_stop() && !self.params.submip && self.snap.is_none() && !fg_l).then(|| {
             let c = SubmipCtl::new(self.prune_limit()).with_fj_calls(self.fj_calls.clone()).with_nosol(nosol).with_subcap(if self.nodes <= 1 { self.root_lp_secs } else { 0.0 }).with_subcap_t(if self.nodes <= 1 { self.params.frac_tl() } else { 0.0 });
-            let c = if self.nodes <= 1 { c.with_substop(self.rr2_restart_cost().0 * 1e9) } else { c };
+            let c = if self.nodes <= 1 { c.with_substop(self.substop_budget()) } else { c };
             // 試作 `ENOMOTO_MIP_LOSE6_2_SUBLB`: 目的関数を変えないサブ MIP に外側の下界を渡す
             let c = if lose6_2_sublb() && same_obj { c.with_outer_lb(self.root_lb_now(), self.bg_watch.clone()) } else { c };
             std::sync::Arc::new(c)

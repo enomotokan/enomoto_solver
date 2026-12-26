@@ -2171,6 +2171,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
         (c as u64).max(1)
     }
 
+    /// 試作 `ENOMOTO_MIP_SUBSTOP` の解のないうちの予算 (thread ticks): 外側の根のやり直しの手間 ([`Self::rr2_restart_cost`])。
+    /// 文字 `m` ([`super::solver::substop_m`]) では、既定の根のサブ MIP の時間の上限 (残り時間の割合と最大の小さい方、`TICKS` の `w` では手間の秒) を下限にする
+    pub(super) fn substop_budget(&self) -> f64 {
+        let b = self.rr2_restart_cost().0;
+        let b = if super::solver::substop_m() {
+            let remaining = self.tk_s_left().unwrap_or_else(|| self.secs_left());
+            b.max((self.submip_time_frac * remaining).min(self.submip_time_max))
+        } else {
+            b
+        };
+        b * 1e9
+    }
+
     pub(super) fn submip_time_limit(&self) -> (f64, Option<f64>) {
         let remaining = self.secs_left();
         // 試作 `ENOMOTO_MIP_TICKS` の `s`: 手間の期限の中のサブ MIP では、残り時間を手間の残り (秒に直したもの) にする
@@ -2392,7 +2405,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_SUBSTOP` の `c` ([`super::solver::substop_c`]): 外側の暫定解が最後に良くなってからの根のサブ MIP の手間の通算が、
         // 解のないうちの予算 (外側の根のやり直し 1 回分) に届いていれば、このサブ MIP は始めない
         let ss_c = super::solver::substop_c() && super::solver::submip_outcome_stop() && !self.params.submip && self.snap.is_none() && self.nodes <= 1 && !self.parallel_submips;
-        let ss_c_left = if ss_c { self.rr2_restart_cost().0 * 1e9 - self.substop_spent } else { f64::INFINITY };
+        let ss_c_left = if ss_c { self.substop_budget() - self.substop_spent } else { f64::INFINITY };
         if ss_c_left <= 0.0 {
             if self.params.verbose {
                 eprintln!("MIP: SUBSTOP: skipping a root sub-MIP ({}): {:.3}s of sub-MIP work since the last improvement reached the no-solution budget", self.heur_label, self.substop_spent * 1e-9);
@@ -2806,7 +2819,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_HEUR4` の `o`: `r` で足した既定の形の RENS だけは成果連動で打ち切らない ([`heur4_on`])
         if super::solver::submip_outcome_stop() && !self.params.submip && self.snap.is_none() && self.nodes <= 1 && !HEUR4_NO_OUTCOME.with(|c| c.get()) {
             let c = super::solver::SubmipCtl::new(self.prune_limit()).with_nosol(nosol).with_subcap(self.root_lp_secs).with_subcap_t(self.params.time_limit)
-                .with_substop(if ss_c { ss_c_left } else { self.rr2_restart_cost().0 * 1e9 })
+                .with_substop(if ss_c { ss_c_left } else { self.substop_budget() })
                 .with_fj_calls(self.fj_calls.clone())
                 .with_outer_t1(super::solver::heur1t('n') && self.params.threads <= 1 && self.pool.is_none());
             // 試作 `ENOMOTO_MIP_LOSE6_2_SUBLB`: 目的関数を変えないサブ MIP に外側の下界を渡す
