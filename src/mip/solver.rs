@@ -9422,7 +9422,9 @@ impl BgCuts {
             }
             std::thread::sleep(Duration::from_millis(2));
         };
-        (t0.elapsed().as_secs_f64(), why)
+        let w = t0.elapsed().as_secs_f64();
+        super::dyncount_pre::rec(super::dyncount_pre::K::BG_WAIT_WALL, why == "cap", w >= 0.5 * cap, why == "cap", why == "cap");
+        (w, why)
     }
 
     fn finish(&mut self) -> Option<(Vec<(Vec<(usize, f64)>, f64, f64)>, f64, usize)> {
@@ -12488,6 +12490,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let params = MipParams { time_limit: remaining, node_limit: u64::MAX, verbose: env_str!("ENOMOTO_MIP_BG_CUTS_LOG").is_some(), threads, ..self.params };
         let rls = self.root_lp_secs;
+        super::dyncount_pre::gate(super::dyncount_pre::K::BGX_SECS, self.root_lp_secs, tunable!("ENOMOTO_T_MIP_BG_CUTS_BASIS_X_SECS", 1.0, f64));
         let bg_nb = crate::simplex::mip_lp::basis_nb_on('w') && self.root_lp_secs >= tunable!("ENOMOTO_T_MIP_BG_CUTS_BASIS_X_SECS", 1.0, f64);
         let bg_tab_sig = self.sep.tab_sig;
         let bx = bg_cuts_basis_x_on() && (env_def!("ENOMOTO_MIP_BG_CUTS_BASIS_X", "lpw") != Some("lpw") || self.root_lp_secs >= tunable!("ENOMOTO_T_MIP_BG_CUTS_BASIS_X_SECS", 1.0, f64));
@@ -20770,6 +20773,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         eprintln!("MIP: SUMCUT: the cut loop after the rows: obj {:.10e} ({:.2}s)", self.lp.objective() + self.p.offset, self.start.elapsed().as_secs_f64());
                     }
                 }
+                // 診断 `ENOMOTO_MIP_IMPCUT_DIAG` ([`super::impcut`]): 含意をまとめたカットの下界の伸びを測って終える
+                if cut_ok && super::impcut::val().is_some() && !self.params.submip && self.snap.is_none() {
+                    self.join_fj_thread();
+                    self.impcut_diag();
+                    let lb = self.root_bound_now(root_obj);
+                    return self.finish(MipStatus::NodeLimit, lb);
+                }
                 if let Some((it0, o0)) = rr_start {
                     // 主のループが 1 ラウンドも記録せずに終わっても写しを始めさせる
                     if let Some(j) = self.rr_signal.take() {
@@ -21076,7 +21086,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 写しの根の LP は基底なしで解き直しになり、uccase12 (88600 行) では 38 秒たっても終わらず、主がその終わりを
                 // 待って 23〜27 秒止まっていた (LP は止めの合図を見ない)
                 let bg_basis = if env_str!("ENOMOTO_MIP_NO_BG_CUTS_BASIS").is_none() { Some(self.lp.basis()) } else { None };
-                let bg_nb = crate::simplex::mip_lp::basis_nb_on('w') && self.root_lp_secs >= tunable!("ENOMOTO_T_MIP_BG_CUTS_BASIS_X_SECS", 1.0, f64);
+                super::dyncount_pre::gate(super::dyncount_pre::K::BGX_SECS, self.root_lp_secs, tunable!("ENOMOTO_T_MIP_BG_CUTS_BASIS_X_SECS", 1.0, f64));
+        let bg_nb = crate::simplex::mip_lp::basis_nb_on('w') && self.root_lp_secs >= tunable!("ENOMOTO_T_MIP_BG_CUTS_BASIS_X_SECS", 1.0, f64);
                 let bg_tab_sig = self.sep.tab_sig;
                 // `lpw` なら、根の LP (カットの前) を解くのに `ENOMOTO_T_MIP_BG_CUTS_BASIS_X_SECS` (既定 1 秒) 以上かかった問題だけ
                 let bx = bg_cuts_basis_x_on() && (env_def!("ENOMOTO_MIP_BG_CUTS_BASIS_X", "lpw") != Some("lpw") || self.root_lp_secs >= tunable!("ENOMOTO_T_MIP_BG_CUTS_BASIS_X_SECS", 1.0, f64));
@@ -28529,6 +28540,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return self.heur_role_retired.is_none_or(|(t, _, cool)| t.elapsed().as_secs_f64() >= cool);
         }
         if heur_trigger_mode() {
+            if super::dyncount_pre::on() {
+                use super::dyncount_pre::{rec, K};
+                let (e, c) = (self.trig_eval_at.is_some_and(|t| t.elapsed().as_secs_f64() < 0.25), self.heur_role_retired.is_some_and(|(t, _, cool)| t.elapsed().as_secs_f64() < cool));
+                rec(K::ROLE_EVERY_SECS, e, e, e, e);
+                if !e {
+                    rec(K::ROLE_COOL_SECS, c, c, c, c);
+                }
+            }
             if self.trig_eval_at.is_some_and(|t| t.elapsed().as_secs_f64() < 0.25) || self.heur_role_retired.is_some_and(|(t, _, cool)| t.elapsed().as_secs_f64() < cool) {
                 return false;
             }
@@ -44549,6 +44568,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.poll_submips();
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
+        {
+            let hit = !self.pending_submips.is_empty();
+            super::dyncount_pre::rec(super::dyncount_pre::K::GRACE_WALL, hit, hit || t0.elapsed().as_secs_f64() >= 0.5 * grace, hit, hit);
+        }
         let mut n = 0;
         // 試作 `ENOMOTO_MIP_PRIMAL` の `s` ([`super::heuristics::primal`]): 暫定解と根の LP の値の差 / max(1, |暫定解|) が
         // `ENOMOTO_T_MIP_PRIMAL_KEEP_GAP` (0.02) を超える間は、RENS のサブ MIP は止めずに受け取りまで待つ
@@ -45510,8 +45533,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             && self.inc_only_fj
             && imps >= 2
             && last >= tunable!("ENOMOTO_T_MIP_LMBOOST_RECENT", 0.5, f64) * t_now
-            && t_now >= tunable!("ENOMOTO_T_MIP_LMBOOST_MIN_SECS", 10.0, f64)
             && gap >= tunable!("ENOMOTO_T_MIP_LMBOOST_GAP", 0.1, f64);
+        if ok {
+            super::dyncount_pre::gate(super::dyncount_pre::K::LMBOOST_SECS, t_now, tunable!("ENOMOTO_T_MIP_LMBOOST_MIN_SECS", 10.0, f64));
+        }
+        let ok = ok && t_now >= tunable!("ENOMOTO_T_MIP_LMBOOST_MIN_SECS", 10.0, f64);
         if self.params.verbose {
             eprintln!("MIP: LMBOOST: {} (Local-MIP improvements {imps}, last at {last:.2}s, incumbent only from the FJ thread {}, gap {gap:.3}, {t_now:.2}s)", if ok { "boosting" } else { "not used" }, self.inc_only_fj);
         }
@@ -49019,12 +49045,24 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // `ENOMOTO_T_MIP_UNB_FEAS_SECS` (既定 60 秒) までにし、結論が出なければ以前どおり `InfeasibleOrUnbounded` にする
         // (上限のない整数列の木の探索が終わらないことがある)
         let capped = !self.params.distinguish;
-        let remaining = if capped { remaining.min(tunable!("ENOMOTO_T_MIP_UNB_FEAS_SECS", 60.0, f64)) } else { remaining };
+        let unb_secs = tunable!("ENOMOTO_T_MIP_UNB_FEAS_SECS", 60.0, f64);
+        // 1 スレッドの手間の時計 ([`rr2_det`]) では、同じ量の手間でも止める。壁時計だけの際では、返事が「実行不能」・「非有界」と
+        // `InfeasibleOrUnbounded` の間で走るたびに変わりうる。ほかの直しと違い、壁時計の番人は 10 倍にせず同じ秒のままにする: ここは
+        // 手間に出ない仕事とメモリの伸び (1 秒に 0.15 GB) が同時に起き、10 倍では 89 秒・13.6 GB で OS に落とされた (analysis/wallclock_20261225 の 6 節)
+        // 上限のない整数列では境界の変更の鎖が長く、競合の解析がそれを遡る仕事が大半になる。普段は数えない手間なので、ここだけ LCG の間と同じ数え
+        // ([`crate::ticks::lcg_count`]) も合計に入れる (入れないと手間が実時間の 1/5 以下で、手間では止まらない)
+        let _unb_extra = (capped && rr2_det()).then(|| crate::ticks::lcg_extra_guard(true));
+        let _unb_budget = _unb_extra.is_some().then(|| crate::ticks::budget_guard(unb_secs * 1e9));
+        let (remaining, wall_end) = if _unb_budget.is_some() {
+            (unb_secs, Some(self.deadline_in(unb_secs)))
+        } else {
+            (if capped { remaining.min(unb_secs) } else { remaining }, self.params.wall_end)
+        };
         // 切片問題は目的も行・列の境界も元の問題と違うので、暫定解の確かめ ([`super::origchk`]) の番号は別に振る。外側の番号のままだと、
         // 切片問題の正しい解を元の問題の行で確かめて拒み続け、木が終わらない (fuzz_slack の種 5224 の 4T: 1 問で 35 秒、LCG の伝播の記録で
         // 8 GB 以上。analysis/mem4t_20261224)
         let chain_id = super::origchk::new_id();
-        let params = MipParams { time_limit: remaining, distinguish: false, restarts: 0, skip_heurs: 0, cutoff: f64::INFINITY, chain_id, ..self.params };
+        let params = MipParams { time_limit: remaining, wall_end, distinguish: false, restarts: 0, skip_heurs: 0, cutoff: f64::INFINITY, chain_id, ..self.params };
         if self.params.verbose {
             eprintln!("MIP: root relaxation unbounded; solving the intercept problem with integrality ({:.2}s)", self.start.elapsed().as_secs_f64());
         }
