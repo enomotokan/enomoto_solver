@@ -105,6 +105,8 @@ pub(crate) mod gapalloc;
 mod subb;
 mod alns_cp;
 pub(crate) mod subdup;
+/// 試作 `ENOMOTO_MIP_POOLBACK` (根のループで選ばれずプールに残った、破られたカットを LP に戻す)
+pub(crate) mod poolback;
 pub(crate) mod dyncount;
 pub(crate) mod dyncount_branch;
 pub(crate) mod rmb5;
