@@ -4562,6 +4562,7 @@ impl TwoStageLp {
         let safebd = safebd_sink().0;
         sid::request_stop_duals(safebd.is_some());
         sid::set_ext_progress(PROGRESS_STOP_ONCE.with(|c| c.take()).map(|(from, window, frac, start)| sid::ExtProgress { from, window, frac, start: start - const_obj }));
+        sid::ext_race_shift(const_obj);
         sid::set_fast_reopt(env_str!("ENOMOTO_MIP_NO_FAST_REOPT").is_none());
         sid::request_duals(true);
         sid::request_lu(true);
