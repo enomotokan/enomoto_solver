@@ -6,6 +6,7 @@ D = Path(__file__).resolve().parent; W = Path(sys.argv[1]); T = sys.argv[2]
 C = "import sys,json\nfrom pathlib import Path\nsys.path.insert(0,sys.argv[1]+'/scripts')\nfrom run_mittelmann_benchmark import _read_our_model_compat as rd\nfrom enomoto_solver import benchmark_highs as bh\no=rd(bh,Path(sys.argv[2]))[0].solve(threads=int(sys.argv[3])); print(json.dumps([o['status'],o.get('objective')]))"
 e = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}; e.update(OPENBLAS_NUM_THREADS="1", PYTHONPATH=str(W / "python"), ENOMOTO_MIP_THREADS=T)
 if len(sys.argv) > 3: e["ENOMOTO_MIP_NOCONST"] = sys.argv[3]
+e.update(kv.split("=", 1) for kv in os.environ.get("XENV", "").split())  # ほかの印 (空白区切りの 名=値)
 for l in open(D.parent / "removeC_20261224/default/notl_t1.txt"):
     p, st, ob = l.split()[:3]; t = time.time()
     try:
