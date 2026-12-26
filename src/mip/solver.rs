@@ -20636,6 +20636,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             root_st = self.lp.solve_rescue(&SolveLimits { deadline: self.deadline, ..Default::default() });
         }
+        // それでも結論がなければ、丸めの見積もり以下の違反を消しにいかない双対単体法で解く ([`TwoStageLp::solve_noise_rescue`]、
+        // 既定で使う。`ENOMOTO_MIP_ROOTLP_NOISE_RESCUE=0` で使わない、analysis/lpperiter_20261225/README.md 5 節)
+        if matches!(root_st, LpStatus::Error | LpStatus::IterationLimit) && !self.time_up() && env_def!("ENOMOTO_MIP_ROOTLP_NOISE_RESCUE", "1").is_some() {
+            let t_r = Instant::now();
+            let st = self.lp.solve_noise_rescue(&SolveLimits { deadline: self.deadline, ..Default::default() });
+            if self.params.verbose {
+                eprintln!("MIP: root LP {root_st:?}, re-solved treating row violations below the rounding error as feasible: {st:?} ({:.3}s)", t_r.elapsed().as_secs_f64());
+            }
+            // 際どい実行不能は、上と同じく信用しない
+            if let Some(st) = st.filter(|&st| !self.lpinf_untrusted(st)) {
+                root_st = st;
+            }
+        }
         // 試作 `ENOMOTO_MIP_ROOTFAIL` の `f` (試験用): 主の最初の求解の根の LP を解けなかったものとして扱う (下界の正しさの fuzz 用)
         if rootfail('f') && !self.params.submip && self.params.restarts == 0 && self.snap.is_none() {
             root_st = LpStatus::Error;
