@@ -522,7 +522,9 @@ impl Fold {
         // 細分化。既定は待ち行列で割る側の組だけ処理する速い形 ([`refine_fast`])、`naive` なら行 → 列を止まるまで全部やり直す形
         let mut rounds = 0;
         if !opts.naive {
-            match refine_fast(n, m, &p.rows, &cols, &mut row_cls, &mut row_sg, &mut rcls_bip, &mut col_cls, &mut col_sg, &mut ccls_bip, opts, t0) {
+            let r = refine_fast(n, m, &p.rows, &cols, &mut row_cls, &mut row_sg, &mut rcls_bip, &mut col_cls, &mut col_sg, &mut ccls_bip, opts, t0);
+            crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::FOLD_WALL, t0.elapsed().as_secs_f64(), opts.max_secs);
+            match r {
                 Ok(r) => rounds = r,
                 Err(()) => nope!(),
             }
