@@ -1532,6 +1532,10 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) alns_win: (f64, (f64, f64), (f64, f64)),
     /// `ENOMOTO_MIP_ALNS` の `i` ([`super::alns_cp::budget_integrate`]): (前に積んだ時の手間の合計, 積んだ予算の手間)
     pub(super) alns_bank: Option<(f64, f64)>,
+    /// 試作 `ENOMOTO_MIP_LNSNEED` ([`lnsneed_on`]): 木の大近傍探索の 1 回に要る手間 (0 = まだ下限で足りないと分かっていない)
+    pub(super) lns_need: f64,
+    /// 最後のサブ MIP が、根の LP を終えないまま上限で止まったか
+    pub(super) submip_root_undone: bool,
     /// `ENOMOTO_MIP_SUBB_DIV` (試作): 近傍の多様化の状態 ([`super::subb::DivState`])
     pub(super) subb: super::subb::DivState,
     /// `ENOMOTO_MIP_MEMBQ_LNSGROW` (試作、analysis/membq_path_20261105.md): ALNS の腕ごとの、サブ MIP の時間の上限の倍率。
@@ -9907,6 +9911,14 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         None => L::new(&dom.lo, &dom.up, &p.cost, &p.rows, &p.row_lo, &p.row_up),
     };
     let mut lp = lp;
+    // 試作 `ENOMOTO_MIP_OBJUB` ([`super::objub`]): 目的の列の境界に入れた解の値を LP から外す
+    let objub_hide = if params.submip || !super::objub::on() { None } else { super::objub::lp_hide(p, params.cutoff) };
+    if let Some(h) = objub_hide {
+        lp.hide_bound(h);
+        if params.verbose {
+            eprintln!("MIP: OBJUB: column {} [{}, {}] is the objective; its bound in the LP is {}", h.0, p.col_lo[h.0], p.col_up[h.0], h.2);
+        }
+    }
     let pool_tid = pool.as_ref().map_or(0, |p| p.next_tid.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
     // racing ramp-up の競争中に始めた従か (主は start_workers で決める)
     let racing0 = pool.as_ref().is_some_and(|pl| pl.racing.load(std::sync::atomic::Ordering::Relaxed));
@@ -10228,6 +10240,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         alns_w: 1.0,
         alns_win: (f64::NAN, (0.0, 0.0), (0.0, 0.0)),
         alns_bank: None,
+        lns_need: 0.0,
+        submip_root_undone: false,
         subb: Default::default(),
         lns_grow: [1.0; 6],
         submip_nosol_timeout: false,
@@ -11049,6 +11063,14 @@ fn noinc_root_arm(name: &str) -> Option<usize> {
 /// 二分探索のスレッド `ENOMOTO_MIP_BISECT_ROOT_HEUR`)。
 fn tree_heur_off() -> bool {
     matches!(crate::simplex::slope_intercept_dual::mip_profile(), 2 | 3)
+}
+
+/// 試作 `ENOMOTO_MIP_LNSNEED=1` (既定では使わない、analysis/unowned_20261225 の 7 節の終わり): 木の大近傍探索のサブ MIP が根の LP を終えないまま手間の上限で
+/// 止まったら、次の 1 回に要る手間を使った手間の倍にし、予算の貯えがそこに届くまで始めない (暫定解のない木の RENS の [`TreeRens::need`] と同じ形)。
+/// 1 回の下限 `ENOMOTO_T_MIP_LNS_CALL_MIN` に LP の準備と根の LP が収まらない問題 (snp-02-004-104・eilA101-2・dano3_5 など) では、何も返さない
+/// サブ MIP を予算の続くかぎり繰り返していた
+pub(super) fn lnsneed_on() -> bool {
+    env_def!("ENOMOTO_MIP_LNSNEED", "0").is_some_and(|v| v == "1")
 }
 
 /// `ENOMOTO_MIP_ALNS_TREE0` (2026-12-04 に既定化、`0`・`off` で切る。candp2_20261203): 1 スレッドの木の大近傍探索の予算を積む起点を木の始まりにする ([`Solver`] の `alns_bank`)
@@ -25779,6 +25801,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             Some(m) => tunable!("ENOMOTO_T_MIP_LNS_CALL_MULT", 2.0, f64) * lns_avail >= m,
                             None => true,
                         };
+                    // `ENOMOTO_MIP_LNSNEED`: 1 回の上限 (貯えの 2 倍) が、要ると分かった手間に届くまで貯める
+                    let lns_ok = lns_ok && (self.lns_need == 0.0 || !tk_n || 2.0 * lns_avail_tk >= self.lns_need);
                     let lns_freq = if lns_time { tunable!("ENOMOTO_T_MIP_LNS_FREQ", 50u64, u64) } else { 100 };
                     let lns_freq = if stalled { lns_freq.min(tunable!("ENOMOTO_T_MIP_ROBUST_LNSFREQ_NODES", 10u64, u64).max(1)) } else { lns_freq };
                     // 木を分け合うときは一部のスレッドだけが大近傍探索・ダイビングを回す ([`Solver::tree_heur_allowed`])
@@ -25860,7 +25884,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         if tk_n {
                             // 1 回の上限 = max(2 x 予算の残り, `LNS_CALL_MIN` 秒に当たる手間)。サブ MIP は手間の期限で止め、時間の上限は 10 倍の安全網
                             let cap = (2.0 * lns_avail_tk).max(tunable!("ENOMOTO_T_MIP_LNS_CALL_MIN", 0.3, f64) * 1e9);
-                            self.submip_time_max = self.submip_time_max.min(10.0 * cap * 1e-9);
+                            // (`LNSNEED` で要る手間が分かっていれば、時間の上限もそれに合わせて延ばす)
+                            self.submip_time_max = if self.lns_need > 0.0 { 10.0 * cap * 1e-9 } else { self.submip_time_max.min(10.0 * cap * 1e-9) };
                             tk_prev = Some(crate::ticks::push_budget(cap));
                         } else if td_n {
                             // 下限: `ENOMOTO_T_MIP_TIMEDEP_LNS_FLOOR_WORK` = K (> 0) なら問題の大きさの関数 K / (行 + 非零) 反復 (1 反復の重さを行 + 非零と見て、
@@ -39922,7 +39947,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if tag {
             self.objprop_umin = self.objprop_umin.min(u);
         }
-        self.propagate_le_row_tag(&obj, u, conflicts, obj_prop_int(), tag)
+        // 試作 `ENOMOTO_MIP_OBJUB` の `n`: 目的が連続の列 1 本なら、その列も締めて行へ伝える (LP には見せない: `TwoStageLp::hide_bound`)
+        let int_only = obj_prop_int() && !(super::objub::has('n') && !self.params.submip && obj.len() == 1);
+        self.propagate_le_row_tag(&obj, u, conflicts, int_only, tag)
     }
 
     /// [`prop_fixpoint`] の本体: ノードの伝播の各段を、境界の変更の記録が伸びなくなるまで回し直す。矛盾なら偽。
@@ -42949,8 +42976,28 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
     }
 
+    /// 試作 `ENOMOTO_MIP_OBJUB`: 知っている一番良い解の値
+    fn objub_z(&self) -> f64 {
+        [&self.incumbent, &self.orig_best].into_iter().flatten().map(|(z, _)| *z).fold(self.params.cutoff, f64::min)
+    }
+
+    /// 試作 `ENOMOTO_MIP_OBJUB` の `c`: 良くなった解の値を目的の列の境界に入れると大きく縮むか ([`super::objub::worth_restart`])
+    fn objub_restart_due(&mut self) -> bool {
+        if !super::objub::has('c') || self.params.submip || self.params.sub_outer || self.snap.is_some() || self.pool_tid != 0 || self.params.restarts >= max_restarts(self.p) {
+            return false;
+        }
+        let z = self.objub_z();
+        z.is_finite() && super::objub::worth_restart(self.p, &self.dom.global_lo, &self.dom.global_up, z, self.params.verbose)
+    }
+
     fn maybe_restart(&mut self) -> Option<MipResult> {
         let p = self.p;
+        if !self.force_restart && self.objub_restart_due() {
+            self.force_restart = true;
+            let r = self.maybe_restart();
+            self.force_restart = false;
+            return r;
+        }
         if self.params.restarts == 0 && !self.params.submip {
             RCLOOP_PREV_ROOT_LB.with(|c| c.set(f64::NAN));
         }
@@ -43456,6 +43503,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 if self.params.verbose {
                     eprintln!("MIP: OBJCLQ g: restart {}: {} covering cliques passed as equalities, fixed {} to 0 and {} to 1", self.params.restarts + 1, r.cover.len(), r.fix0.len(), r.fix1.len());
+                }
+            }
+        }
+        // 試作 `ENOMOTO_MIP_OBJUB` の `a`・`k`: 解の値を目的の列の境界にして渡す (刈りの上限でなく解の値そのもの。暫定解を外さないため)
+        if super::objub::pre_on() && !self.params.submip {
+            if let Some(j) = super::objub::sole(p) {
+                let z = self.objub_z();
+                super::objub::note(z);
+                if super::objub::clamp(p.cost[j], &mut glo[j], &mut gup[j], super::objub::col_value(p, j, z)) && self.params.verbose {
+                    eprintln!("MIP: OBJUB: restart {}: the objective column {j} is bounded by the solution value {z:.10e}", self.params.restarts + 1);
                 }
             }
         }
@@ -47828,6 +47885,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 木を分け合うスレッドが同じ木を別々に解く間 (`race_done` の前) は重みが重なるので数えない
         if self.pool.is_some() && !self.race_done {
             return false;
+        }
+        if self.objub_restart_due() {
+            return true;
         }
         // 全体のノード数は錠を取らずに数える ([`Self::global_node_counts`] は共有の待ち行列の錠を取る。毎ノード取ると、ほかのスレッドの
         // 受け渡しと競り、試作の 2 版までは再スタートのない qiu・roll3000 が 1.4〜1.5 倍遅くなっていた)
