@@ -26,3 +26,10 @@ dump("scr2", [[p, s, 120, t, e] for s in range(17, 21) for p in P if any(p in v 
 BA = {V: "ropkeep,eqr,gap1r,dens", **A["k_lit"], **A["k_age"], **A["k_tab"]}; BB = {**BA, **AS}
 for s in range(45, 49): dump(f"b{s}", [[p, s, 120, t, e] for p in P for t, e in (("k0", {}), ("k_bA", BA), ("k_bB", BB))])
 for n, e in (("A", BA), ("B", BB)): dump(f"b4t{n}", [[p, s, 300, t, {**x, "THREADS": "4"}] for s in (5, 6) for p in P for t, x in (("k04", {}), (f"k_b{n}4", e))])
+# HEAD5 の追加の確かめ (next.md 5 節)。jobs_k_out.json = P58 の外 (240 問の記録 def_t1 で 5〜180 秒に解けた問題)、jobs_k_big.json = 大きい問題 (run_pre_rss.py の形)
+R = [json.loads(l) for l in open("../lpstrong_20261218/res240_all.jsonl")]
+BIG = "neos-3402294-bobin gfd-schedulen180f7d50m30k18 neos-631710 ex10 supportcase7 neos-4413714-turia netdiversion neos-5052403-cygnet bab2 roi5alpha10n8 savsched1 buildingenergy supportcase19 neos-5104907-jarama neos-2075418-temuka square41".split()
+OUT = [r["problem"] for r in R if r["cfg"] == "def_t1" and r["problem"] not in P and r["problem"] not in BIG and r["result"]["status"] in ("optimal", "infeasible") and 5 < r["result"]["time"] < 180]
+AB = (("k0", {}), ("k_bA", BA), ("k_bB", BB))
+dump("out", [[p, 1, 120, t, e] for p in OUT for t, e in AB]); print(len(OUT), OUT)
+dump("big", [[p, "ours", 1, 300, "g" + t, e] for p in BIG for t, e in AB])

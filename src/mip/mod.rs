@@ -11,7 +11,9 @@
 pub(crate) mod rmcut;
 pub(crate) mod dropmap;
 pub(crate) mod symcut;
+pub(crate) mod finaldrop;
 pub(crate) mod clqstr;
+pub(crate) mod viagg;
 /// 分枝切除法の LP とやり取りする型 (基底・結果・打ち切り条件)。
 pub(crate) mod lp;
 pub(crate) mod idxset;
@@ -102,6 +104,7 @@ pub(crate) mod fjlcg;
 pub(crate) mod gapalloc;
 mod subb;
 mod alns_cp;
+pub(crate) mod subdup;
 pub(crate) mod dyncount;
 pub(crate) mod dyncount_branch;
 pub(crate) mod rmb5;
@@ -109,6 +112,7 @@ pub(crate) mod dyncount_cuts;
 pub(crate) mod dyncount_lp;
 pub(crate) mod dyncount_pre;
 pub(crate) mod poolcount;
+mod qlpshadow;
 mod s3shadow;
 mod sblpp;
 mod lcgnbr;
@@ -4067,9 +4071,51 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     if outer && prbord::on() {
         prbord::reset();
     }
+    let real_frac = if outer { problem::split_real_fractions(p) } else { None };
+    let p = real_frac.as_ref().unwrap_or(p);
     let t0 = std::time::Instant::now();
     let tk_all = outer.then(|| tkscan::span("rest"));
+    let objub_o = objub::has('o') && objub::has('c') && objub::pre_on() && use_presolve && outer && !compsplit::in_child();
+    if objub_o {
+        objub::set_orig(Some(p));
+    }
     let mut r = solve_problem_inner(p, params, use_presolve);
+    // 試作 `ENOMOTO_MIP_OBJUB` の `o`: 良くなった解の値を元の問題に入れて、前処理からやり直す。それまでの下界は残す
+    while objub_o && objub::take_again() {
+        // やり直すと決めた後に解き終わっていれば、そのまま返す
+        if matches!(r.status, MipStatus::Optimal | MipStatus::Infeasible | MipStatus::Unbounded | MipStatus::InfeasibleOrUnbounded) {
+            break;
+        }
+        let (lb, nodes, left) = (r.best_bound, r.nodes, (params.time_limit - t0.elapsed().as_secs_f64()).max(0.0));
+        let (Some(u), Some(x)) = (r.objective, r.x.clone()) else {
+            // 解を元の空間に戻せなかった: 途中で打ち切ったままにせず、`o` なしで残りの時間を解く
+            objub::set_orig(None);
+            r = solve_problem_inner(p, MipParams { time_limit: left, node_limit: params.node_limit.saturating_sub(nodes), ..params }, use_presolve);
+            r.nodes += nodes;
+            r.best_bound = r.best_bound.max(lb);
+            break;
+        };
+        let mut q = p.clone();
+        objub::put_kept(&mut q, u);
+        if objub::has('p') {
+            objub::tighten(&mut q, u, params.verbose);
+        }
+        objub::note(u);
+        if params.verbose {
+            eprintln!("MIP: OBJUB o: solving again from the original problem with the solution {u:.10e}, bound {lb:.10e} ({:.2}s)", t0.elapsed().as_secs_f64());
+        }
+        RESTART_SOL.with(|s| *s.borrow_mut() = Some(x.clone()));
+        objub::AGAIN.with(|f| f.set(true));
+        let sub = MipParams { time_limit: left, node_limit: params.node_limit.saturating_sub(nodes), cutoff: params.cutoff.min(u), ..params };
+        let r2 = solve_problem_inner(&q, sub, use_presolve);
+        objub::AGAIN.with(|f| f.set(false));
+        r = objub_patch(p, r2, u, x, &params);
+        r.nodes += nodes;
+        r.best_bound = r.best_bound.max(lb.min(r.objective.unwrap_or(u)));
+    }
+    if objub_o {
+        objub::set_orig(None);
+    }
     if outer {
         drop(tk_all);
         tkscan::report();
@@ -4466,24 +4512,55 @@ mod drop_fixed_tests {
     }
 }
 
+/// 問題 `a` の列を詰める (残す列 `keep`、元の列 -> 新しい列 `map`。落とす列は `base` の値で行の両辺へ移す。目的の定数は `offset`)
+pub(crate) fn squeeze_fixed(a: &MipProblem, offset: f64, keep: &[usize], map: &[usize], base: &[f64]) -> MipProblem {
+    let (mut rows, mut row_lo, mut row_up) = (Vec::with_capacity(a.m), Vec::with_capacity(a.m), Vec::with_capacity(a.m));
+    for i in 0..a.m {
+        let mut c = 0.0;
+        let r: Vec<(usize, f64)> = a.rows[i]
+            .iter()
+            .filter_map(|&(j, v)| {
+                if map[j] == usize::MAX {
+                    c += v * base[j];
+                    None
+                } else {
+                    Some((map[j], v))
+                }
+            })
+            .collect();
+        rows.push(r);
+        row_lo.push(a.row_lo[i] - c);
+        row_up.push(a.row_up[i] - c);
+    }
+    let sel = |v: &[f64]| keep.iter().map(|&j| v[j]).collect::<Vec<f64>>();
+    MipProblem::from_rows(sel(&a.col_lo), sel(&a.col_up), sel(&a.cost), offset, a.sense_sign, keep.iter().map(|&j| a.is_int[j]).collect(), rows, row_lo, row_up)
+}
+
 /// [`DropFixed`] を作る (落とせないとき・落とす列がないときは `None`)。[`RESTART_SOL`]・[`RESTART_CUTS`] はここで詰めた番号に写す
 pub(crate) fn restart_drop_fixed(p: &MipProblem, verbose: bool) -> Option<DropFixed> {
     if !restart_drop_fixed_on() {
         return None;
     }
+    drop_fixed(p, verbose, false)
+}
+
+/// [`restart_drop_fixed`] の本体。`carry` なら [`dropmap`] の文字によらず、写せるものは全部写す ([`finaldrop`])
+pub(crate) fn drop_fixed(p: &MipProblem, verbose: bool, carry: bool) -> Option<DropFixed> {
+    let has = |c: char| carry || dropmap::has(c);
+    let tag = if carry { "FINALDROP" } else { "RESTART_DROP_FIXED" };
     // 次の求解へ渡すもの。詰めた番号に写せる ([`dropmap`] の文字がある) もの以外が 1 つでもあれば見送る (理由は全部出す)
     let mut tables = dropmap::Tables::load();
     let has_pc = RESTART_PC.with(|s| s.borrow().is_some());
     let has_imp = !p.conflict_edges.is_empty() || !p.implied_bounds.is_empty();
     let has_sym = !tables.is_empty();
     let mut why: Vec<&str> = Vec::new();
-    if has_pc && !(dropmap::has('p') && RESTART_PC.with(|s| s.borrow().as_ref().is_some_and(|c| c.len() == p.n))) {
+    if has_pc && !(has('p') && RESTART_PC.with(|s| s.borrow().as_ref().is_some_and(|c| c.len() == p.n))) {
         why.push("pseudocosts carried");
     }
-    if has_imp && !dropmap::has('i') {
+    if has_imp && !has('i') {
         why.push("implications carried");
     }
-    if has_sym && !(dropmap::has('s') && tables.fits(p.n)) || !SYM_ORIG.with(|t| t.borrow().as_ref().is_none_or(|o| o.n == p.n)) {
+    if has_sym && !(has('s') && tables.fits(p.n)) || !SYM_ORIG.with(|t| t.borrow().as_ref().is_none_or(|o| o.n == p.n)) {
         why.push("symmetry tables");
     }
     let bounds = if has_imp && why.is_empty() { dropmap::implied(p) } else { Some((p.col_lo.clone(), p.col_up.clone())) };
@@ -4492,7 +4569,7 @@ pub(crate) fn restart_drop_fixed(p: &MipProblem, verbose: bool) -> Option<DropFi
     }
     if !why.is_empty() {
         if verbose {
-            eprintln!("MIP: RESTART_DROP_FIXED: not used ({}; {} fixed columns of {})", why.join(", "), (0..p.n).filter(|&j| p.col_lo[j] == p.col_up[j]).count(), p.n);
+            eprintln!("MIP: {tag}: not used ({}; {} fixed columns of {})", why.join(", "), (0..p.n).filter(|&j| p.col_lo[j] == p.col_up[j]).count(), p.n);
         }
         return None;
     }
@@ -4515,29 +4592,7 @@ pub(crate) fn restart_drop_fixed(p: &MipProblem, verbose: bool) -> Option<DropFi
             offset += p.cost[j] * lo[j];
         }
     }
-    // 問題 `a` (列の並びは `p` と同じ) の列を詰める (固定された列は `base` の値で行の両辺・目的の定数へ移す)
-    let squeeze = |a: &MipProblem, offset: f64| -> MipProblem {
-        let (mut rows, mut row_lo, mut row_up) = (Vec::with_capacity(a.m), Vec::with_capacity(a.m), Vec::with_capacity(a.m));
-        for i in 0..a.m {
-            let mut c = 0.0;
-            let r: Vec<(usize, f64)> = a.rows[i]
-                .iter()
-                .filter_map(|&(j, v)| {
-                    if map[j] == usize::MAX {
-                        c += v * base[j];
-                        None
-                    } else {
-                        Some((map[j], v))
-                    }
-                })
-                .collect();
-            rows.push(r);
-            row_lo.push(a.row_lo[i] - c);
-            row_up.push(a.row_up[i] - c);
-        }
-        let sel = |v: &[f64]| keep.iter().map(|&j| v[j]).collect::<Vec<f64>>();
-        MipProblem::from_rows(sel(&a.col_lo), sel(&a.col_up), sel(&a.cost), offset, a.sense_sign, keep.iter().map(|&j| a.is_int[j]).collect(), rows, row_lo, row_up)
-    };
+    let squeeze = |a: &MipProblem, offset: f64| squeeze_fixed(a, offset, &keep, &map, &base);
     let nnz0 = p.nnz;
     let mut q = squeeze(p, offset);
     if has_imp {
@@ -4624,7 +4679,7 @@ pub(crate) fn restart_drop_fixed(p: &MipProblem, verbose: bool) -> Option<DropFi
         Ok(Some((map[j], u, v)))
     });
     if verbose {
-        eprintln!("MIP: RESTART_DROP_FIXED: columns {} -> {}, nonzeros {} -> {}, pool cuts {} -> {}, literal conflicts {} -> {}", p.n, q.n, nnz0, q.nnz, ncuts.0, ncuts.1, nlits.0, nlits.1);
+        eprintln!("MIP: {tag}: columns {} -> {}, nonzeros {} -> {}, pool cuts {} -> {}, literal conflicts {} -> {}", p.n, q.n, nnz0, q.nnz, ncuts.0, ncuts.1, nlits.0, nlits.1);
         if has_pc || has_imp || has_sym {
             let nfix = |l: &[f64], u: &[f64]| (0..p.n).filter(|&j| l[j] == u[j]).count();
             eprintln!(
@@ -4701,15 +4756,17 @@ fn objub_problem(p: &MipProblem, params: &MipParams, presolved: &Option<Presolve
     }
     // 縮みの見積もり: かけ直すのと同じ、元の問題で測る。waihi では、前処理の後の問題からでは大 M の行をまとめ直せず、縮みが見えない
     // (元の問題からなら 84204 行 → 7455 行、前処理の後の問題からでは非零の 2% だけ)
+    let te = std::time::Instant::now();
     let est = match presolved {
         Some(Presolved::Reduced { prob, .. }) => Some(objub::estimate(prob, p.clone(), Some(u))),
         _ => Some(objub::estimate(p, p.clone(), Some(u))),
     };
+    let te = te.elapsed().as_secs_f64();
     // `k`: これまでの手間 (前処理) と同じだけは後に続くと見て、減る分 (割合 f) がかけ直しの手間 (残る 1 − f) に見合うときだけ
     let go = !objub::has('k') || est.is_some_and(|(f, ..)| f >= 1.0 - f);
     if params.verbose {
         eprintln!(
-            "MIP: OBJUB: solution {u:.10e} after the presolve ({secs:.2}s); estimated reduction {}; {}",
+            "MIP: OBJUB: solution {u:.10e} after the presolve ({secs:.2}s); estimated reduction {} (estimate {te:.3}s); {}",
             est.map_or("unknown".to_string(), |(f, c, r)| format!("{:.4} of the nonzeros ({c} columns fixed, {r} rows redundant)", f)),
             if go { "presolving again with the bound on the objective" } else { "not used" }
         );
@@ -6021,8 +6078,14 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             let _oc = if params.submip { origchk::Guard::none() } else { origchk::push_level(params.chain_id, p, Some((&ps.0, &ps.1)), if compsplit::in_child() && !origchk::child_on() { Some("component") } else { (!hnf_subst_map.is_empty()).then_some("hnf") }) };
             install_resume_hook(p, params, Some(ps.clone()));
             let _mem3 = Mem3Level::push(p, &params, Some(ps.clone()));
+            // 試作 `ENOMOTO_MIP_FINALDROP` ([`finaldrop`]): 固定された列を取り除いた問題 (解く直前の 1 か所)
+            let fin = if comp_r.is_none() && early.is_none() && sumside.is_none() && _sumcut.is_none() { finaldrop::prepare(&prob, &params, &ps.1.d) } else { None };
+            if fin.is_some() && outer_level && hnf_subst_map.is_empty() {
+                solver::set_thread_scale(fin.as_ref().map(|f| f.d().to_vec()));
+            }
             if HNF_PENDING.with(|f| f.replace(false)) {
-                hnf_register_final(&prob, &ps.1.d);
+                let (q, d) = fin.as_ref().map_or((&prob, &ps.1.d[..]), |f| (f.q(), f.d()));
+                hnf_register_final(q, d);
             }
             if outer_first(&params) {
                 diag_predump(Some((&prob, &ps.0, &ps.1.d)), if early.is_some() { "early" } else { "reduced" }, t_pre.elapsed().as_secs_f64(), crate::ticks::total() - tk_pre, !hnf_subst_map.is_empty());
@@ -6043,7 +6106,10 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                     if !params.submip && (params.restarts == 0 || pretime::restart_on()) {
                         pretime::report(prob.m, prob.n, prob.nnz, (0..prob.n).filter(|&j| prob.col_lo[j] < prob.col_up[j]).count());
                     }
-                    solver::solve(&prob, remaining(params))
+                    match fin {
+                        Some(f) => f.run(&prob, remaining(params)),
+                        None => solver::solve(&prob, remaining(params)),
+                    }
                 }
             } };
             if outer_level && hnfcut::on() && crate::diag_on() && env_str!("ENOMOTO_MIP_HNFPRE_QUIET").is_none() {
@@ -10061,12 +10127,20 @@ pub(crate) fn presolve_for_fold(p: &MipProblem, verbose: bool) -> Option<(MipPro
     }
 }
 
+thread_local! {
+    /// [`light_presolve`] の間: LP の秒がなくても早めのプロービング ([`quick_probe_fixings`]) を通す
+    static LIGHT_PROBE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// [`objub::estimate`] 用: 軽い前処理 (プロービング・LP・解探しなし) を 1 回かけた問題 (何も減らなければ `q` のまま)。列の番号は変わらない。
 /// 実行不能なら `None`。手間は、前処理の巡の上限 × 非零で数える
 fn light_presolve(q: MipProblem) -> Option<MipProblem> {
     crate::ticks::add(crate::ticks::PRE, (crate::params::simplex::PRESOLVE_ROUNDS * q.nnz) as u64);
     let size = (q.m, q.n, q.nnz);
+    // 早めのプロービングは本物の前処理と同じ位置で通す (後から別にかけると、間の段で形が変わって何も決まらないことがある: waihi の解 167 で 0 列と 52360 列)
+    let prev = LIGHT_PROBE.with(|f| f.replace(true));
     let r = presolve_mip(&q, false, false, None);
+    LIGHT_PROBE.with(|f| f.set(prev));
     crate::memguard::set_copy(size.0, size.1, size.2);
     match r {
         Some(Presolved::Infeasible) => None,
@@ -10431,7 +10505,7 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
     if env_str!("ENOMOTO_MIP_DEBUG_INTCENSUS").is_some() && lp_probe_secs.is_some() && !submip && depth == 0 && !RESTART_PRESOLVE.with(|f| f.get()) && !QUICK_PROBE_ACTIVE.with(|f| f.get()) {
         int_census(&prob, &prob.col_lo, &prob.col_up, None, "a_presolve");
     }
-    if lp_probe_secs.is_some() && !submip && env_str!("ENOMOTO_MIP_NO_PROBE_EARLY_REPRESOLVE").is_none() && !QUICK_PROBE_ACTIVE.with(|f| f.get()) {
+    if (lp_probe_secs.is_some() || LIGHT_PROBE.with(|f| f.get())) && !submip && env_str!("ENOMOTO_MIP_NO_PROBE_EARLY_REPRESOLVE").is_none() && !QUICK_PROBE_ACTIVE.with(|f| f.get()) {
         match pre_staged("quick_probe", &mut prob, |q| quick_probe_fixings(q, verbose, submip)) {
             None => return Some(Presolved::Infeasible),
             Some(k) if k > 0 => {
