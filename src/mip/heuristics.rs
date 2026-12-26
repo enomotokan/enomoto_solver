@@ -2613,17 +2613,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
             None
         };
         let time_limit = match tk_u_budget {
-            Some(b) => {
-                let remaining = self.secs_left();
-                (10.0 * b * 1e-9).min(remaining)
-            }
+            Some(b) => self.tick_net(b * 1e-9),
             None => time_limit,
         };
         // `ENOMOTO_MIP_DET1T` (既定 `onil`) の `n` (analysis/det1t_20261120): 手間の期限の中 (木の大近傍探索の `ENOMOTO_MIP_TICKS` の `n` など) で解く
         // サブ MIP は、時間の上限を 10 倍の安全網にする (手間の期限より先に壁時計で止まり、同じ種でも止まる所が回ごとに変わっていた。neos-1456979)
         let time_limit = if super::solver::det1t('n') && tk_u_budget.is_none() && crate::ticks::has_budget() && !self.parallel_submips {
-            let remaining = self.secs_left();
-            (10.0 * time_limit).min(remaining)
+            self.tick_net(time_limit)
         } else {
             time_limit
         };
@@ -3119,6 +3115,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
     pub(super) fn nested_rens_ok(&self) -> bool {
         let d = SUBMIP_DEPTH.with(|d| d.get());
         (env_str!("ENOMOTO_MIP_SUBMIP_RENS").is_some() || super::submip_highs('h')) && d >= 1 && d as usize <= tunable!("ENOMOTO_T_MIP_SUBMIP_RENS_DEPTH", 2usize, usize)
+    }
+
+    /// 手間の期限 `secs` (秒に直したもの) で止めるサブ MIP に渡す時間の上限 = 壁時計の番人。10 倍と残りの短い方。
+    /// 1 スレッドの手間の時計 ([`super::solver::rr2_det`]) では、ほかの番人と同じく 1 秒以上にし、比べる残りも壁時計の期限までにする
+    /// ([`Self::secs_left`] は手間の番人を持つ求解では手間の残りを返すので、残りが 30 ミリ秒ぶんの手間なら番人も 30 ミリ秒になり、手間より先に
+    /// 当たって道筋が走るたびに変わった。rocII-5-11、analysis/wallclock_20261225)
+    fn tick_net(&self, secs: f64) -> f64 {
+        if super::solver::rr2_det() {
+            let wall = self.deadline.map_or(f64::INFINITY, |d| d.saturating_duration_since(Instant::now()).as_secs_f64());
+            (10.0 * secs).max(1.0).min(wall)
+        } else {
+            (10.0 * secs).min(self.secs_left())
+        }
     }
 
     /// 試作 `ENOMOTO_MIP_TICKS` の `s`: 手間の期限の中で解いているサブ MIP なら、このスレッドの手間の残り (秒に直したもの)
@@ -4495,10 +4504,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if z1 < z0 {
                     // Φ ([`Self::alns_rates`]) の減り: 主ギャップの減り × 未処理の重み (相対改善でなく、Φ と同じ式で測る)
                     let lb = self.global_lower_bound();
-                    // 試作 `ENOMOTO_MIP_ALNSSR` の `z`: [`Self::alns_rates`] と同じ固定の大きさで割る (まだ決まっていなければ今の形)
-                    let sc = self.alns_scale;
-                    let fixed = super::alns_cp::sr_fixed_scale() && !sc.is_nan();
-                    let gap = |z: f64| ((z - lb) / if fixed { sc } else { z.abs().max(1.0) }).max(0.0);
+                    // 試作 `ENOMOTO_MIP_ALNSSR` の `l`: 改善 1 回の成果 ln(gap(z0)/gap(z1)) (割らない主ギャップ、同じ下界)。z1 が下界なら終わりなので数えない
+                    if super::alns_cp::sr_log() && z1 - lb > 0.0 && z0 - lb > 0.0 {
+                        self.alns_lgain += ((z0 - lb) / (z1 - lb)).ln();
+                    }
+                    // 試作 `ENOMOTO_MIP_ALNSSR` の `z`: [`Self::alns_rates`] と同じく割らない
+                    let fixed = super::alns_cp::sr_fixed_scale();
+                    let gap = |z: f64| ((z - lb) / if fixed { 1.0 } else { z.abs().max(1.0) }).max(0.0);
                     self.alns_lns_gain += (gap(z0) - gap(z1)).max(0.0) * self.alns_w;
                     // `ENOMOTO_MIP_ALNS_BUDGET_LOG` (記録だけ): 改善 1 回ごとの手柄 (主ギャップの減り × その時の重み)
                     if env_str!("ENOMOTO_MIP_ALNS_BUDGET_LOG").is_some() {
