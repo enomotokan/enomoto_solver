@@ -1,0 +1,53 @@
+neos-3402454-bohle 標本 80829
+== 自前 (一番内側の関数)
+ 15.7% src/mip/domain.rs                      comp_add
+ 12.7% src/mip/domain.rs                      Domain::row_sides
+  8.0% src/mip/fj.rs                          Fj::do_move ()
+  6.7% src/mps.rs                             parse_mps_with ()
+  5.1% src/mip/symmetry.rs                    Part::refine
+  2.6% src/mip/domain.rs                      Domain::update_activity_mark
+  2.3% src/mip/fj.rs                          update_value
+  2.2% src/presolve/redundancy.rs             redundancy::find_opposite_equality_pairs
+  1.8% src/mip/mod.rs                         merge_parallel_rows
+  1.8% src/simplex/lp_fold.rs                 refine_fast
+  1.7% src/mip/domain.rs                      propagate_row
+  1.7% src/mip/mod.rs                         extend_clique_rows
+  1.6% src/mip/symmetry.rs                    {closure#0}
+  1.5% src/mip/domain.rs                      Domain::propagate_impl ()
+  1.4% src/mip/symmetry.rs                    symmetry::detect_inner ()
+  1.3% src/simplex/lp_fold.rs                 Fold::build
+  1.2% src/mip/fj.rs                          score
+  1.1% src/mip/domain.rs                      row_tol
+  1.1% src/mip/mod.rs                         sparsify_rows_highs
+  1.0% src/mip/symmetry.rs                    Part::from_colors
+  0.9% src/presolve/redundancy.rs             redundancy::reduce_inequalities
+  0.8% src/mip/symmetry.rs                    symmetry::verify_generators
+  0.8% src/mip/lcg.rs                         Engine::run_under_inner::{closure#14}
+  0.8% src/mip/symmetry.rs                    {closure#1}
+  0.7% src/mip/fold.rs                        fold::try_fold_with
+== 呼び元 (一番内側の src/mip/ の関数)
+ 15.7% src/mip/domain.rs                      comp_add
+ 12.7% src/mip/domain.rs                      Domain::row_sides
+  8.2% -                                      -
+  8.0% src/mip/fj.rs                          Fj::do_move ()
+  7.3% src/mip/mod.rs                         presolve_mip_depth
+  5.1% src/mip/symmetry.rs                    Part::refine
+  4.9% src/mip/fold.rs                        fold::try_fold_with
+  2.6% src/mip/domain.rs                      Domain::update_activity_mark
+  2.6% src/mip/lp_api.rs                      solve
+  2.3% src/mip/fj.rs                          update_value
+  1.9% src/mip/mod.rs                         merge_parallel_rows
+  1.7% src/mip/mod.rs                         extend_clique_rows
+  1.7% src/mip/domain.rs                      propagate_row
+  1.6% src/mip/symmetry.rs                    {closure#0}
+  1.5% src/mip/domain.rs                      Domain::propagate_impl ()
+  1.4% src/mip/symmetry.rs                    symmetry::detect_inner ()
+  1.2% src/mip/fj.rs                          score
+  1.1% src/mip/domain.rs                      row_tol
+  1.1% src/mip/mod.rs                         sparsify_rows_highs
+  1.0% src/mip/symmetry.rs                    Part::from_colors
+  0.8% src/mip/symmetry.rs                    symmetry::verify_generators
+  0.8% src/mip/lcg.rs                         Engine::run_under_inner::{closure#14}
+  0.8% src/mip/symmetry.rs                    {closure#1}
+  0.6% src/mip/domain.rs                      mark_row
+  0.6% src/mip/fj.rs                          update_good

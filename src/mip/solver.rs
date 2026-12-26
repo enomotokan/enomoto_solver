@@ -1054,6 +1054,9 @@ thread_local! {
     /// 次に始めるサブ MIP が根のサブ MIP なら、その成果連動の打ち切りの情報 ([`SubmipCtl`]、`ENOMOTO_MIP_SUBMIP_OUTCOME_STOP`)。
     /// サブ MIP の最初の求解が取り出す (入れ子のサブ MIP には渡らない)
     pub(crate) static ROOT_SUBMIP_CTL: std::cell::RefCell<Option<std::sync::Arc<SubmipCtl>>> = const { std::cell::RefCell::new(None) };
+    /// 試作 `ENOMOTO_MIP_SUBSTOP`: このスレッドで次に解くのが、成分に分けた根のサブ MIP の 1 成分か ([`super::compsplit`] の `solve_child` が立てる)。
+    /// 成分の目的値は外側の全体の上限と比べられないので、成分の中では「外側より良い解を見つけた」を記さない ([`Solver::substop_comp`])
+    pub(crate) static SUBSTOP_COMP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// `ENOMOTO_MIP_RENS_RESUME` (試作): このスレッドで次に解くサブ MIP を、ノード上限で一時停止できるものにする合図 ([`ResumeChild`])。
     /// サブ MIP のスレッドの [`super::solve_problem`] が取り出し、後処理を付けた一時停止の手続き ([`RESUME_HOOK`]) にする
     pub(crate) static RESUME_LINK: std::cell::RefCell<Option<ResumeChild>> = const { std::cell::RefCell::new(None) };
@@ -1867,6 +1870,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     errens_dec: Option<bool>,
     /// 試作 `ENOMOTO_MIP_SUBSTOP` の `f` ([`substop_f`]): 解のないうちの木の重みの見本 (最初の見本の (手間, 重み)、前の見本の手間)。NaN ならまだ
     substop_phi: std::cell::Cell<(f64, f64, f64)>,
+    /// 試作 `ENOMOTO_MIP_SUBSTOP`: 成分に分けた根のサブ MIP の 1 成分を解いているか ([`SUBSTOP_COMP`])。立っていれば
+    /// `substop_found` を記さず、解のないうちの予算 (サブ MIP の始めから成分を通して数える) だけで止める
+    substop_comp: bool,
     errens_z0: Option<f64>,
     /// 試作 `ENOMOTO_MIP_ERWAIT` ([`erwait`]) と診断 `ENOMOTO_MIP_ERWAIT_DIAG` ([`erwait_diag`]): 早めの再スタートを決めた時刻
     pub(super) er_at: Option<Instant>,
@@ -9886,7 +9892,8 @@ fn dependent_equalities(p: &MipProblem, params: &MipParams) -> Option<Vec<bool>>
         let marg = if nostop_v == Some("e") { None } else { marg };
         // 密 QR は `stop` を始める前に 1 回だけ呼ぶ (見込みの手間を渡す)。疎な消去の最初の呼び出し (手間 0) とは手間の値で分ける
         let nnz_eq: usize = eq_rows.iter().map(|r| r.0.len()).sum();
-        let dense_once = nnz_eq as f64 / (eq_rows.len() as f64 * p.n.max(1) as f64) > tunable!("ENOMOTO_T_DENSE_DENSITY_THRESHOLD", crate::params::presolve::DENSE_DENSITY_THRESHOLD, f64);
+        // 印 `dens` ([`crate::noconst_pre`]) では密 QR を使わないので、密 QR 用の止めの条件もかけない
+        let dense_once = !crate::noconst_pre::np(crate::noconst_pre::Np::Dens) && nnz_eq as f64 / (eq_rows.len() as f64 * p.n.max(1) as f64) > tunable!("ENOMOTO_T_DENSE_DENSITY_THRESHOLD", crate::params::presolve::DENSE_DENSITY_THRESHOLD, f64);
         // 密 QR の行列 ((列 + 1) × 行 の f64) の大きさ。始める前に、メモリの上限 ([`crate::memguard::limit`]) と今の使用量の差 (空き) と比べる
         let dense_bytes = if dense_once { ((p.n as u64) + 1).saturating_mul(eq_rows.len() as u64).saturating_mul(8) } else { 0 };
         let mut stop = |w: u64| {
@@ -10620,6 +10627,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         objub_due: false,
         errens_dec: None,
         substop_phi: std::cell::Cell::new((f64::NAN, f64::NAN, f64::NAN)),
+        substop_comp: params.submip && SUBSTOP_COMP.with(|c| c.get()),
         errens_z0: None,
         er_at: None,
         l63_cut_left: false,
@@ -14566,7 +14574,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let lim = self.params.cutoff.min(c.best());
                 if !lim.is_finite() || better_obj(z, lim, lim) {
                     c.note_found();
-                    if c.substop_nosol > 0.0 {
+                    // 成分の中の z は成分だけの目的値で、全体の上限と比べると小さい成分でもほぼ必ず「良い」になる (netdiversion 1T で
+                    // 大きい成分が根の LP の直後に 0 ノードで止まった。SWEEP-CUTS の調べ)。成分の中では記さない
+                    if c.substop_nosol > 0.0 && !self.substop_comp {
                         c.substop_found.store(crate::ticks::total().to_bits(), std::sync::atomic::Ordering::Relaxed);
                     }
                 }
@@ -43434,7 +43444,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return false;
         }
         let z = self.objub_z();
-        let Some((f, cols, rows)) = Some(z).filter(|z| z.is_finite()).and_then(|z| super::objub::new_shrink(self.p, &self.dom.global_lo, &self.dom.global_up, z)) else { return false };
+        let (t0, k0, m0) = (std::time::Instant::now(), crate::ticks::total(), if self.params.verbose { rss_bytes() } else { None });
+        let Some((f, cols, rows)) = Some(z).filter(|z| z.is_finite()).and_then(|z| super::objub::new_shrink(self.p, &self.dom.global_lo, &self.dom.global_up, z, || rr2_now().unwrap_or(0.0))) else { return false };
+        if self.params.verbose {
+            let mb = |b: Option<u64>| b.map_or(f64::NAN, |b| b as f64 / 1048576.0);
+            eprintln!("MIP: OBJUB c: estimate {:.3}s, {:.3} tick-s, rss {:.0} -> {:.0} MB", t0.elapsed().as_secs_f64(), (crate::ticks::total() - k0) * 1e-9, mb(m0), mb(rss_bytes()));
+        }
         // 残りの手間を今までの秒と同じと見て、再スタートの損得の式に通す。`ENOMOTO_T_MIP_OBJUB_C_ALL=1` は見合わなくても再スタートする (fuzz 用)
         let go = tunable!("ENOMOTO_T_MIP_OBJUB_C_ALL", 0usize, usize) != 0 || (f > 0.0 && rr2_now().is_some_and(|w| self.rr2_value(w, f, "objub")));
         if self.params.verbose {

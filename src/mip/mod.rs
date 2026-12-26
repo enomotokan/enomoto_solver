@@ -15152,8 +15152,31 @@ fn dominated_binary_fixings_b(prob: &MipProblem, clo: &[f64], cup: &[f64], pred:
             }
         }
     };
+    // 支配しないことを列を読まずに見分ける印 (行の番号を 64 個に散らしたビットの和)。`have[j]` は列 j のある行、`help[2 j + (s < 0)]` は文字 (j, s) を
+    // 1 にすると助かる行 (下限側で係数が正、上限側で負)。支配するには、y_k の助ける行の全部に y_j があり、y_j の害する行 (= 逆の文字の助ける行) の
+    // 全部に y_k がなければならない (係数 0 と比べて、下の `dominates` の許容を越える項だけを印に入れるので、答えは同じ)。
+    // proteindesign122trx11p8 のサブ MIP の前処理で、合わない組の列の突き合わせが時間の 15% だった (analysis/waste2_20261226)
+    let (mut have, mut help) = (vec![0u64; n], vec![0u64; 2 * n]);
+    for j in 0..n {
+        for &(i, a) in &cols[j] {
+            let bit = 1u64 << ((i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 58);
+            have[j] |= bit;
+            if a.abs() > 1e-9 * (1.0 + a.abs()) {
+                let (up, lo) = (prob.row_up[i].is_finite(), prob.row_lo[i].is_finite());
+                if (lo && a > 0.0) || (up && a < 0.0) {
+                    help[2 * j] |= bit;
+                }
+                if (lo && a < 0.0) || (up && a > 0.0) {
+                    help[2 * j + 1] |= bit;
+                }
+            }
+        }
+    }
     // 文字 (j, sj) が (k, sk) を支配するか
     let dominates = |j: usize, sj: f64, k: usize, sk: f64| -> bool {
+        if help[2 * k + (sk < 0.0) as usize] & !have[j] != 0 || help[2 * j + (sj > 0.0) as usize] & !have[k] != 0 {
+            return false;
+        }
         if prob.is_int[j] && !prob.is_int[k] {
             return false;
         }

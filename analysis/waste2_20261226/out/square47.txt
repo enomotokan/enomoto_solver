@@ -1,0 +1,53 @@
+square47 標本 130794
+== 自前 (一番内側の関数)
+ 22.4% src/simplex/slope_intercept_dual.rs    slope_intercept_dual::price_row_dense
+  3.7% src/mip/hnf.rs                         axpy
+  3.2% src/mip/symmetry.rs                    Part::refine
+  3.2% src/mip/domain.rs                      tighten_le_row<core::iter::adapters::copied::Copied<core::slice::iter::Iter<(usi
+  2.9% src/mps.rs                             parse_mps_with ()
+  2.4% src/simplex/lu.rs                      axpy
+  2.2% src/mip/clique.rs                      {closure#0}
+  1.8% src/mip/domain.rs                      Domain::update_activity_mark
+  1.8% src/mip/domain.rs                      propagate_row
+  1.7% src/simplex/lp_fold.rs                 Fold::build
+  1.7% src/mip/linlearn.rs                    analyze_in
+  1.6% src/mip/domain.rs                      {closure#1}
+  1.5% src/mip/mod.rs                         sparsify_rows_highs
+  1.5% src/mip/linlearn.rs                    run2
+  1.4% src/simplex/lp_fold.rs                 refine_fast
+  1.4% src/mip/fj.rs                          Fj::do_move ()
+  1.4% src/mip/domain.rs                      Domain::analyze_multi_bumps
+  1.3% src/mip/hnf.rs                         get
+  1.2% src/mip/linlearn.rs                    Work::div_round
+  1.1% src/mip/domain.rs                      {closure#2}
+  1.0% src/mip/fj.rs                          update_good
+  0.9% src/simplex/slope_intercept_dual.rs    slope_intercept_dual::price_row_prefetch
+  0.9% src/mip/clique.rs                      degree_rows
+  0.9% src/mip/domain.rs                      act_fin
+  0.8% src/mip/fold.rs                        {closure#0}
+== 呼び元 (一番内側の src/mip/ の関数)
+ 34.6% src/mip/lp_api.rs                      solve
+  4.3% -                                      -
+  4.2% src/mip/fold.rs                        fold::try_fold_with
+  3.7% src/mip/hnf.rs                         axpy
+  3.2% src/mip/symmetry.rs                    Part::refine
+  3.2% src/mip/domain.rs                      tighten_le_row<core::iter::adapters::copied::Copied<core::slice::iter::Iter<(usi
+  2.2% src/mip/clique.rs                      {closure#0}
+  2.1% src/mip/mod.rs                         presolve_mip_depth
+  1.8% src/mip/domain.rs                      Domain::update_activity_mark
+  1.8% src/mip/domain.rs                      propagate_row
+  1.7% src/mip/linlearn.rs                    analyze_in
+  1.6% src/mip/domain.rs                      {closure#1}
+  1.5% src/mip/mod.rs                         sparsify_rows_highs
+  1.5% src/mip/linlearn.rs                    run2
+  1.4% src/mip/fj.rs                          Fj::do_move ()
+  1.4% src/mip/domain.rs                      Domain::analyze_multi_bumps
+  1.3% src/mip/hnf.rs                         get
+  1.2% src/mip/linlearn.rs                    Work::div_round
+  1.1% src/mip/domain.rs                      {closure#2}
+  1.0% src/mip/fj.rs                          update_good
+  0.9% src/mip/fold.rs                        {closure#0}
+  0.9% src/mip/clique.rs                      degree_rows
+  0.9% src/mip/domain.rs                      act_fin
+  0.8% src/mip/hnf.rs                         hnf::solve_comp_dl
+  0.8% src/mip/tu.rs                          tu::tu_shape
