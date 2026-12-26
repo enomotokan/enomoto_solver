@@ -1,11 +1,12 @@
 """試作 ENOMOTO_MIP_IMPLBTOL の fuzz: 値が 100〜1e5 の境界に本物の端数 (1e-3〜1e-6) を持つ連続列で、目的がその端数で得をする小さな MIP。
-    python fuzz_fracbound.py 問題数 [開始の種] [腕 (カンマ区切り、0 か 1)] [スレッド数]
+    python scripts/mip_fuzz_fracbound.py 問題数 [開始の種] [腕 (カンマ区切り、0 か 1)] [スレッド数 (なければ FUZZ_THREADS、1)]
+(analysis/objub_20261226 の 9.1 節)
 小さい整数列の全部の組を調べ、列 z の最適値を有理数で厳密に出して、当方の値・下界と比べる (z は 1 本なので、整数を決めれば境界の計算だけで済む)。
 絶対の誤差で見る: 端数の 2 割より大きくずれたら「端数を切った」と数える (相対 1e-6 の普通の判定では見えない)。"""
 import itertools, json, os, random, subprocess, sys, tempfile, collections
 from fractions import Fraction as F
 from concurrent.futures import ThreadPoolExecutor
-N = int(sys.argv[1]); s0 = int(sys.argv[2]) if len(sys.argv) > 2 else 0; ARMS = (sys.argv[3] if len(sys.argv) > 3 else '0,1').split(','); TH = sys.argv[4] if len(sys.argv) > 4 else '1'
+N = int(sys.argv[1]); s0 = int(sys.argv[2]) if len(sys.argv) > 2 else 0; ARMS = (sys.argv[3] if len(sys.argv) > 3 else '0,1').split(','); TH = sys.argv[4] if len(sys.argv) > 4 else os.environ.get('FUZZ_THREADS', '1')
 A = os.path.dirname(os.path.abspath(__file__)); env0 = {k: v for k, v in os.environ.items() if not k.startswith('ENOMOTO_')}
 env0.update(OPENBLAS_NUM_THREADS='1', ENOMOTO_MIP_LOG='1', ENOMOTO_MIP_IMPLBTOL_LOG='1', ENOMOTO_MIP_THREADS=TH)
 
@@ -92,7 +93,7 @@ def one(s):
     with tempfile.TemporaryDirectory() as d:
         write(p, d + '/a.mps')
         for a in ARMS:
-            e = dict(env0, ENOMOTO_MIP_IMPLBTOL=a); r = subprocess.run([sys.executable, A + '/../sumfold_20261225/bounds.py', '--one', d + '/a.mps', '5', '0'], env=e, capture_output=True, text=True, timeout=120); t = r.stdout + r.stderr
+            e = dict(env0, ENOMOTO_MIP_IMPLBTOL=a); r = subprocess.run([sys.executable, A + '/../analysis/sumfold_20261225/bounds.py', '--one', d + '/a.mps', '5', '0'], env=e, capture_output=True, text=True, timeout=120); t = r.stdout + r.stderr
             j = [l for l in t.splitlines() if l.startswith('{"sense"')]; r = json.loads(j[-1]) if j else dict(status='crash')
             if z is None: bad = r['status'] != 'infeasible'; cut = False
             else:
@@ -111,4 +112,5 @@ with ThreadPoolExecutor(4 if TH == '1' else 1) as ex:
         for r in o:
             C[r[1], '問'] += 1; C[r[1], '誤り'] += r[3]; C[r[1], '端数を切った'] += r[4]; C[r[1], '働いた'] += r[5]; C[r[1], '端数が最適値に出る'] += r[6] is not None and r[6] != round(r[6])
             if (r[3] or r[4]) and shown < 8: shown += 1; print(r, flush=True)
-for a in ARMS: print('IMPLBTOL', a, {k[1]: v for k, v in C.items() if k[0] == a})
+for a in ARMS: print('bad', C[a, '誤り'] + C[a, '端数を切った'], 'IMPLBTOL', a, {k[1]: v for k, v in C.items() if k[0] == a})
+sys.exit(any(C[a, k] for a in ARMS for k in ('誤り', '端数を切った')))

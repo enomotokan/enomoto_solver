@@ -165,6 +165,29 @@ fn check_cliques(n: usize, rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &
 }
 
 impl CliqueGraph {
+    /// 列を詰めた問題の番号にする ([`super::finaldrop`])。落とした列の文字は外す (クリークの部分もクリーク)
+    pub(crate) fn renumber(&self, c: &super::finaldrop::Cols) -> Self {
+        let lit = |l: u32| Some(c.map[(l / 2) as usize]).filter(|&k| k != usize::MAX).map(|k| 2 * k as u32 + l % 2);
+        let lits = |v: &[u32]| v.iter().filter_map(|&l| lit(l)).collect::<Vec<u32>>();
+        let per_lit = |v: &[Vec<u32>]| -> Vec<Vec<u32>> { if v.is_empty() { Vec::new() } else { c.keep.iter().flat_map(|&j| [lits(&v[2 * j]), lits(&v[2 * j + 1])]).collect() } };
+        let (mut crows, mut ccompat) = (Vec::new(), Vec::new());
+        for (k, r) in self.crows.iter().enumerate() {
+            let r = lits(r);
+            if r.len() > 1 {
+                crows.push(r);
+                ccompat.extend(self.ccompat.get(k));
+            }
+        }
+        let mut lit_crows = if self.lit_crows.is_empty() { Vec::new() } else { vec![Vec::new(); 2 * c.keep.len()] };
+        if !lit_crows.is_empty() {
+            for (k, r) in crows.iter().enumerate() {
+                r.iter().for_each(|&l| lit_crows[l as usize].push(k as u32));
+            }
+        }
+        let exp = if self.exp.is_empty() { Vec::new() } else { (0..2 * c.keep.len()).map(|_| std::sync::OnceLock::new()).collect() };
+        CliqueGraph { adj: per_lit(&self.adj), crows, lit_crows, tab: self.tab, exp, ccompat }
+    }
+
     /// 行 `row_lo <= sum a_j x_j <= row_up` から作る。`binary[j]` は 2 値列か、`lo`/`up` は列の境界 (大域的)。
     pub fn build(n: usize, rows: &[Vec<(usize, f64)>], row_lo: &[f64], row_up: &[f64], binary: &[bool], lo: &[f64], up: &[f64]) -> Self {
         Self::build_with(n, rows, row_lo, row_up, binary, lo, up, &[])

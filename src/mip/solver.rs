@@ -1875,6 +1875,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 試作 `ENOMOTO_MIP_SUBSTOP`: 成分に分けた根のサブ MIP の 1 成分を解いているか ([`SUBSTOP_COMP`])。立っていれば
     /// `substop_found` を記さず、解のないうちの予算 (サブ MIP の始めから成分を通して数える) だけで止める
     substop_comp: bool,
+    /// [`substop_c`]: 外側の暫定解が最後に良くなってから、外側の根の主のスレッドのサブ MIP が使った手間の通算 (thread ticks)
+    pub(super) substop_spent: f64,
     errens_z0: Option<f64>,
     /// 試作 `ENOMOTO_MIP_ERWAIT` ([`erwait`]) と診断 `ENOMOTO_MIP_ERWAIT_DIAG` ([`erwait_diag`]): 早めの再スタートを決めた時刻
     pub(super) er_at: Option<Instant>,
@@ -7212,6 +7214,11 @@ impl Drop for RlppGuard {
     }
 }
 
+/// 今の外側の求解の通し番号 ([`RlppGuard`])。スレッドの欄に置いた列番号つきの控えが、この求解のものかを照らすのに使う
+pub(super) fn solve_serial() -> u64 {
+    RLPP_OWNER.with(|c| c.get())
+}
+
 /// この求解が置いた箱を取り出す (違う求解の箱なら手伝いを止めて捨てる)
 fn rlpp_own_box() -> Option<RlppMain> {
     RLPP_MAIN.with(|c| c.borrow_mut().take()).filter(|m| m.owner == RLPP_OWNER.with(|c| c.get()))
@@ -8557,6 +8564,14 @@ pub(crate) fn substop() -> bool {
 /// [`substop`] の文字 `f` (HEAD5 12-26 の (a)): 解のないうちのサブ MIP を、木の重みの減りから片づかない見込みなら早くやめる ([`Solver::substop_phi_hopeless`])
 pub(crate) fn substop_f() -> bool {
     substop() && env_str!("ENOMOTO_MIP_SUBSTOP").is_some_and(|v| v.contains('f'))
+}
+
+/// [`substop`] の文字 `c` (SWEEP-CUTS 12-26): 解のないうちの予算 (外側の根のやり直し 1 回分) を、サブ MIP 1 本ごとでなく、外側の暫定解が
+/// 最後に良くなってからの外側の根の (主のスレッドで解く) サブ MIP の手間の通算で数える ([`Solver::substop_spent`])。通算が予算に届いたら、
+/// 外側の暫定解が良くなるまで根の次のサブ MIP を始めない。外側の暫定解を良くしたサブ MIP の手間 (見つけた後の続きも) は通算に残らない
+/// (良くなった所で 0 に戻す)。k1mushroom 1T では root reduced cost と LP face が 86.7 秒ずつ回り、どちらも外側より良い解がなかった
+pub(crate) fn substop_c() -> bool {
+    substop() && env_str!("ENOMOTO_MIP_SUBSTOP").is_some_and(|v| v.contains('c'))
 }
 
 pub(crate) fn substop_b() -> bool {
@@ -10640,6 +10655,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         errens_dec: None,
         substop_phi: std::cell::Cell::new((f64::NAN, f64::NAN, f64::NAN)),
         substop_comp: params.submip && SUBSTOP_COMP.with(|c| c.get()),
+        substop_spent: 0.0,
         errens_z0: None,
         er_at: None,
         l63_cut_left: false,
@@ -14574,6 +14590,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if !self.proof_first_z.is_finite() {
                 self.proof_first_z = z;
             }
+            // [`substop_c`]: 暫定解が良くなったので、解のないうちのサブ MIP の手間の通算を 0 に戻す
+            self.substop_spent = 0.0;
             // 診断用 (`ENOMOTO_MIP_MEM3_DEBUG_INC`、一時): 暫定解を各段の後処理で元の問題まで戻し、段ごとの違反を出す
             if !self.params.submip && self.snap.is_none() && super::mem3_debug_inc_on() {
                 super::mem3_debug_inc(self.p, &x, z, if self.heur_label.is_empty() { "tree" } else { self.heur_label }, self.nodes);
@@ -20617,6 +20635,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("MIP: root LP {root_st:?} ({:.2}s), re-solving with the interior-point method + crossover", self.start.elapsed().as_secs_f64());
             }
             root_st = self.lp.solve_rescue(&SolveLimits { deadline: self.deadline, ..Default::default() });
+        }
+        // それでも結論がなければ、丸めの見積もり以下の違反を消しにいかない双対単体法で解く ([`TwoStageLp::solve_noise_rescue`]、
+        // 既定で使う。`ENOMOTO_MIP_ROOTLP_NOISE_RESCUE=0` で使わない、analysis/lpperiter_20261225/README.md 5 節)
+        if matches!(root_st, LpStatus::Error | LpStatus::IterationLimit) && !self.time_up() && env_def!("ENOMOTO_MIP_ROOTLP_NOISE_RESCUE", "1").is_some() {
+            let t_r = Instant::now();
+            let st = self.lp.solve_noise_rescue(&SolveLimits { deadline: self.deadline, ..Default::default() });
+            if self.params.verbose {
+                eprintln!("MIP: root LP {root_st:?}, re-solved treating row violations below the rounding error as feasible: {st:?} ({:.3}s)", t_r.elapsed().as_secs_f64());
+            }
+            // 際どい実行不能は、上と同じく信用しない
+            if let Some(st) = st.filter(|&st| !self.lpinf_untrusted(st)) {
+                root_st = st;
+            }
         }
         // 試作 `ENOMOTO_MIP_ROOTFAIL` の `f` (試験用): 主の最初の求解の根の LP を解けなかったものとして扱う (下界の正しさの fuzz 用)
         if rootfail('f') && !self.params.submip && self.params.restarts == 0 && self.snap.is_none() {
