@@ -10,6 +10,7 @@
 #[macro_use]
 pub(crate) mod rmcut;
 pub(crate) mod dropmap;
+pub(crate) mod clqstr;
 /// 分枝切除法の LP とやり取りする型 (基底・結果・打ち切り条件)。
 pub(crate) mod lp;
 pub(crate) mod idxset;
@@ -3791,6 +3792,8 @@ thread_local! {
     /// 試作 `ENOMOTO_MIP_VBCLQ` の `e`: この求解の前処理で、最初の LP (LP による固定) の前の VB01 と pseudoobj を回したか。
     /// 回していなければ (再スタートの後・LP による固定のない道)、Solver が根の LP (その求解の最初の LP) の前に回す
     pub(crate) static VBCLQ_E_RAN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// `ENOMOTO_MIP_VBCLQ_E_ONCE` ([`vbclq_e_once`]): この求解の前処理で VBCLQ e を回して、VB01 の解も与えた打ち切り値もなかったか
+    pub(crate) static VBCLQ_E_NONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// 再スタート前のカット (`係数 x <= 右辺`)。再スタートが [`solve_problem`] に渡す問題の空間で置き、前処理後の空間に
     /// 移して置き直し、求解の開始時にカットプールに入れる (static TLS の領域が足りないので 1 つで済ませる)。
     pub(crate) static RESTART_CUTS: std::cell::RefCell<Option<Vec<(Vec<(usize, f64)>, f64)>>> = const { std::cell::RefCell::new(None) };
@@ -4666,7 +4669,7 @@ fn outer_first(params: &MipParams) -> bool {
 /// 試作 `ENOMOTO_MIP_OBJUB`: 前処理の終わりに知っている一番良い解 (開始解と `kept` の良い方) の値を、元の問題 `p` の目的の列の境界に
 /// 入れた問題と、その値・解 (元の空間)。対象でない・見合わないなら `None`
 fn objub_problem(p: &MipProblem, params: &MipParams, presolved: &Option<Presolved>, kept: Option<&(f64, Vec<f64>)>, plain: bool, secs: f64) -> Option<(MipProblem, f64, Vec<f64>)> {
-    if objub::sole(p).is_none() && !objub::has('m') {
+    if objub::sole(p).is_none() && !objub::any_objective() {
         return None;
     }
     let start = solver::START_SOL.with(|s| s.borrow().clone()).filter(|_| plain).and_then(|x| {
@@ -4687,12 +4690,12 @@ fn objub_problem(p: &MipProblem, params: &MipParams, presolved: &Option<Presolve
     }
     objub::note(u);
     let mut q = p.clone();
-    if !objub::put(&mut q, u) {
+    if !objub::has('p') && !objub::put(&mut q, u) {
         return None;
     }
     // 縮みの見積もりは前処理の後の問題で (なければ元の問題で)。1 列だった目的が別の形になっていたら (`m` でなければ) 測れないので、`k` では採らない
     let est = match presolved {
-        Some(Presolved::Reduced { prob, .. }) => (objub::sole(prob).is_some() || objub::has('m')).then(|| objub::estimate(prob, prob.clone(), Some(u))),
+        Some(Presolved::Reduced { prob, .. }) => (objub::sole(prob).is_some() || objub::any_objective()).then(|| objub::estimate(prob, prob.clone(), Some(u))),
         _ => Some(objub::estimate(p, p.clone(), Some(u))),
     };
     // `k`: これまでの手間 (前処理) と同じだけは後に続くと見て、減る分 (割合 f) がかけ直しの手間 (残る 1 − f) に見合うときだけ
@@ -4703,6 +4706,10 @@ fn objub_problem(p: &MipProblem, params: &MipParams, presolved: &Option<Presolve
             est.map_or("unknown".to_string(), |(f, c, r)| format!("{:.4} of the nonzeros ({c} columns fixed, {r} rows redundant)", f)),
             if go { "presolving again with the bound on the objective" } else { "not used" }
         );
+    }
+    // `p`: 見合うときだけ、決まる境界を元の問題で求めて写す (何も締まらなければかけ直さない)
+    if go && objub::has('p') && !objub::tighten(&mut q, u, params.verbose) {
+        return None;
     }
     go.then_some((q, u, x))
 }
@@ -4768,6 +4775,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     if !params.submip {
         // 試作 `ENOMOTO_MIP_VBCLQ` の `e`: この求解の前処理で回したかの印を消す (前の求解の残りを持ち越さない)
         VBCLQ_E_RAN.with(|f| f.set(false));
+        VBCLQ_E_NONE.with(|f| f.set(false));
     }
     let t_pre = std::time::Instant::now();
     // 試作 `ENOMOTO_MIP_FACTOR` ([`factor_step`]): 前処理の始めの手間 (前処理のほかの段の効率を測る)
@@ -10412,7 +10420,12 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
     // `ENOMOTO_MIP_VBCLQ` の `e` (既定、`=0` で使わない。[`presolve_vbclq_e`]、analysis/scipgate_20261120): LP による固定の前に、暫定解の値を上限にした
     // pseudoobj の固定をかける。固定したら前処理をかけ直し (固定した列と冗長になった行を消す)、その問題で LP による固定を回す
     // 診断 `R` (値 `eR`): 前処理の中では回さず、根の LP の前の道 (前処理で回らなかった求解の道) だけで回す (fuzz でその道を確かめる)
-    if lp_probe_secs.is_some() && !submip && !VBCLQ_E_ACTIVE.with(|f| f.get()) && solver::vbclq().is_some_and(|v| v.contains('e') && !v.contains('R')) {
+    // `ENOMOTO_MIP_VBCLQ_E_ONCE` ([`vbclq_e_once`]): 同じ求解の前処理で一度回して解なしだったら、かけ直し (PRELCG の回が境界を締めた後など) では回さない
+    let e_skip = vbclq_e_once() && VBCLQ_E_NONE.with(|f| f.get());
+    if e_skip && verbose && lp_probe_secs.is_some() && !submip {
+        eprintln!("MIP: VBCLQ e: skipped in the repeated presolve (no solution in the earlier run of this solve, VBCLQ_E_ONCE)");
+    }
+    if lp_probe_secs.is_some() && !submip && !e_skip && !VBCLQ_E_ACTIVE.with(|f| f.get()) && solver::vbclq().is_some_and(|v| v.contains('e') && !v.contains('R')) {
         // 固定の前の問題を取っておく: 固定の後のかけ直しが実行不能と言ったら、それは信じずに (VB01 の解は許容誤差 1e-6 の内で実行可能で、
         // 厳密な最適より良い値のことがある。その値を上限にした固定で厳密に実行可能な点が全て消える: fuzz_tiny の種 64・362)、
         // 固定の前の問題で続ける (VB01 の解は開始解としてそのまま渡す)
@@ -11848,6 +11861,14 @@ fn tighten_vubs(prob: &mut MipProblem, verbose: bool) -> Option<usize> {
 /// - 診断 `ENOMOTO_MIP_VBCLQ_PRE_CUTOFF=<値>` (元の問題の目的の値。解は持たない、上限だけ。VB01 の解より良ければこちら)。
 /// 解があれば [`VBCLQ_E_SOL`] に置き、前処理の後で開始解にする。境界を変えた列の数を返す。解が目的の最小値に届いて最適と証明できたら
 /// [`FEAS_FJ_SOL`] に置いて `usize::MAX` を返す (問題は変えない)
+/// `ENOMOTO_MIP_VBCLQ_E_ONCE` (2026-12-26 から既定、`=0` で前の形。analysis/rootwaste_20261226 の 5 節、HEAD5 の依頼): 同じ求解の前処理で
+/// [`presolve_vbclq_e`] を一度回して解なし (VB01 の解も与えた打ち切り値もない) だったら、前処理のかけ直しでは回さない。
+/// neos-4532248-waihi 1T では、PRELCG の 1 回目が境界を 1 つ締めた後のかけ直しで VB01 がもう一度 21.5 秒回り、また解なしだった
+/// (1 回目 26.7 秒、固定の数 15464 と 15461 でほとんど同じ問題)
+fn vbclq_e_once() -> bool {
+    env_def!("ENOMOTO_MIP_VBCLQ_E_ONCE", "1").is_some()
+}
+
 fn presolve_vbclq_e(prob: &mut MipProblem, verbose: bool, secs: f64) -> usize {
     let t0 = std::time::Instant::now();
     // VB01 (SCIP-VB の Solver の外の版、[`heur_scip::vbounds01_on_problem`]) の解。サブ MIP 1 本の時間の上限は `secs` (前処理の
@@ -11862,6 +11883,7 @@ fn presolve_vbclq_e(prob: &mut MipProblem, verbose: bool, secs: f64) -> usize {
             if verbose {
                 eprintln!("MIP: VBCLQ e: before the LP probing: no solution ({:.2}s)", t0.elapsed().as_secs_f64());
             }
+            VBCLQ_E_NONE.with(|f| f.set(true));
             return 0;
         }
     };
