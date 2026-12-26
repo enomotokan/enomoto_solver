@@ -1873,6 +1873,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 試作 `ENOMOTO_MIP_SUBSTOP`: 成分に分けた根のサブ MIP の 1 成分を解いているか ([`SUBSTOP_COMP`])。立っていれば
     /// `substop_found` を記さず、解のないうちの予算 (サブ MIP の始めから成分を通して数える) だけで止める
     substop_comp: bool,
+    /// [`substop_c`]: 外側の暫定解が最後に良くなってから、外側の根の主のスレッドのサブ MIP が使った手間の通算 (thread ticks)
+    pub(super) substop_spent: f64,
     errens_z0: Option<f64>,
     /// 試作 `ENOMOTO_MIP_ERWAIT` ([`erwait`]) と診断 `ENOMOTO_MIP_ERWAIT_DIAG` ([`erwait_diag`]): 早めの再スタートを決めた時刻
     pub(super) er_at: Option<Instant>,
@@ -8548,6 +8550,14 @@ pub(crate) fn substop_f() -> bool {
     substop() && env_str!("ENOMOTO_MIP_SUBSTOP").is_some_and(|v| v.contains('f'))
 }
 
+/// [`substop`] の文字 `c` (SWEEP-CUTS 12-26): 解のないうちの予算 (外側の根のやり直し 1 回分) を、サブ MIP 1 本ごとでなく、外側の暫定解が
+/// 最後に良くなってからの外側の根の (主のスレッドで解く) サブ MIP の手間の通算で数える ([`Solver::substop_spent`])。通算が予算に届いたら、
+/// 外側の暫定解が良くなるまで根の次のサブ MIP を始めない。外側の暫定解を良くしたサブ MIP の手間 (見つけた後の続きも) は通算に残らない
+/// (良くなった所で 0 に戻す)。k1mushroom 1T では root reduced cost と LP face が 86.7 秒ずつ回り、どちらも外側より良い解がなかった
+pub(crate) fn substop_c() -> bool {
+    substop() && env_str!("ENOMOTO_MIP_SUBSTOP").is_some_and(|v| v.contains('c'))
+}
+
 pub(crate) fn substop_b() -> bool {
     substop() && env_str!("ENOMOTO_MIP_SUBSTOP").is_some_and(|v| v.contains('b'))
 }
@@ -10627,6 +10637,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         errens_dec: None,
         substop_phi: std::cell::Cell::new((f64::NAN, f64::NAN, f64::NAN)),
         substop_comp: params.submip && SUBSTOP_COMP.with(|c| c.get()),
+        substop_spent: 0.0,
         errens_z0: None,
         er_at: None,
         l63_cut_left: false,
@@ -14558,6 +14569,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if !self.proof_first_z.is_finite() {
                 self.proof_first_z = z;
             }
+            // [`substop_c`]: 暫定解が良くなったので、解のないうちのサブ MIP の手間の通算を 0 に戻す
+            self.substop_spent = 0.0;
             // 診断用 (`ENOMOTO_MIP_MEM3_DEBUG_INC`、一時): 暫定解を各段の後処理で元の問題まで戻し、段ごとの違反を出す
             if !self.params.submip && self.snap.is_none() && super::mem3_debug_inc_on() {
                 super::mem3_debug_inc(self.p, &x, z, if self.heur_label.is_empty() { "tree" } else { self.heur_label }, self.nodes);
