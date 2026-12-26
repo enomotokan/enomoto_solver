@@ -524,7 +524,7 @@ struct Term {
 /// 連続変数は単純な上下限と変数上下限のうち LP 値に近いものを使う (変数上下限なら整数変数の係数が増える)。
 fn substitute(vars: &CutVars, base: &[(usize, f64)], rhs: f64) -> Option<(Vec<Term>, f64)> {
     let mut terms: Vec<Term> = terms_take();
-    let mut beta = rhs;
+    let mut beta = rhs + base_rhs_noise(vars, base);
     // 整数変数の係数 (変数上下限の置き換えで増える分を含む)。base の順を保つ。
     // 作業用の Vec はスレッドごとに使い回す (置き換えのたびに作り直していた。analysis/copyaudit_20261213)。入れ子で呼ばれても空の Vec になるだけ
     let mut int_coef: Vec<(usize, f64)> = SUBST_INT.with(|c| c.take());
@@ -569,13 +569,43 @@ pub(crate) fn small_term_relax(bit: usize) -> bool {
 pub(crate) const NOISE_REL: f64 = 64.0 * f64::EPSILON;
 
 /// 行 `Σ a x <= rhs` から小さい項 `a x` (`l <= x <= u`) を消すとき、右辺から引く量 (項の最小値)。その側の境界が無限なら消せないので
-/// `None`。ただし `|a|` が丸めの誤差の幅 `noise` 以下なら係数 0 とみなして 0 を返す (ずれは、残した項の係数の丸めの誤差と同じ大きさ)
+/// `None`。ただし `|a|` が丸めの誤差の幅 `noise` 以下なら係数 0 とみなして 0 を返す (ずれは、残した項の係数の丸めの誤差と同じ大きさ)。
+/// 境界が有限で項の最小値が 1e-9 を越えるなら、係数が `noise` 以下でもそれを返す: 大きさが違いすぎる行を足した行の余裕は、係数が 4e-15 でも境界が 5.8e13 なら値は 0.24 あり、
+/// 誤差ではない (fuzz_smallcoef 種 5365: 等式の行の余裕を落として右辺が 0.24 ずれ、解のある問題を実行不能と返していた。`ENOMOTO_T_CUT_RHS_NOISE` の 4)
 pub(crate) fn small_term_min(a: f64, l: f64, u: f64, noise: f64) -> Option<f64> {
-    if a.abs() <= noise {
+    let m = if a > 0.0 { a * l } else { a * u };
+    if a.abs() <= noise && !(m.is_finite() && m.abs() > 1e-9 && rhs_noise_on(4)) {
         return Some(0.0);
     }
-    let m = if a > 0.0 { a * l } else { a * u };
     m.is_finite().then_some(m)
+}
+
+/// `ENOMOTO_T_CUT_RHS_NOISE` (既定 7、0 で以前の動き。analysis/widecoef_20261224 の 33 節) のビット: 1 = 1 行の緩和を作る所、2 = カットの仕上げで、
+/// 右辺を足し合わせた値の丸めの分だけ緩める、4 = [`small_term_min`] で、有限の境界を持つ項を係数が小さいだけで落とさない
+pub(crate) fn rhs_noise_on(bit: usize) -> bool {
+    tunable!("ENOMOTO_T_CUT_RHS_NOISE", 7usize, usize) & bit != 0
+}
+
+/// 足し合わせた項の絶対値の和が `mag` の値の丸めの誤差の幅。残す係数 (最小の大きさ `amin`) の 1e-7 倍 (行の許容 1e-6 より小さい) 以下なら
+/// 効かないので 0。1e-9 倍では、桁の広くないふつうの問題でも緩めてしまい、P58 の道筋が大きく動いた (1e-7〜1e-4 倍なら、直したい 2 問は直ったまま)
+pub(crate) fn sum_noise(mag: f64, amin: impl FnOnce() -> f64) -> f64 {
+    let e = 4.0 * f64::EPSILON * mag;
+    if e > 1e-15 && e.is_finite() && e > 1e-7 * amin() {
+        e
+    } else {
+        0.0
+    }
+}
+
+/// 集約した行 `Σ a_k v_k <= rhs` から 1 行の緩和を作るときに右辺を緩める幅 ([`sum_noise`])。右辺は `a × 境界` の足し合わせで作るので、1e13 級の等式の行
+/// どうしを足し引きすると、打ち消した後の小さい右辺に 1e-3 級の丸めが残る。CMIR は右辺の小数部を使うので、そのずれが整数 1 つ分のカットの誤りになる
+/// (fuzz_smallcoef 種 2606・5365: 解のある問題を実行不能と返していた)
+fn base_rhs_noise(vars: &CutVars, base: &[(usize, f64)]) -> f64 {
+    if !rhs_noise_on(1) {
+        return 0.0;
+    }
+    let mag: f64 = base.iter().map(|&(k, a)| (a * vars.x[k]).abs()).sum();
+    sum_noise(mag, || base.iter().filter(|&&(k, a)| a.abs() > 1e-6 && vars.lo[k] != vars.up[k]).fold(f64::INFINITY, |m, t| m.min(t.1.abs())))
 }
 
 /// [`small_term_min`] の `noise`: 行の最大の |係数| (1 以上とみる) の [`NOISE_REL`] 倍
@@ -2022,6 +2052,7 @@ mod tests {
         }
         assert_eq!(small_term_min(1e-14, f64::NEG_INFINITY, 0.0, NOISE_REL), Some(0.0));
         assert_eq!(small_term_min(1e-12, f64::NEG_INFINITY, 0.0, NOISE_REL), None);
+        assert_eq!(small_term_min(-4e-15, 0.0, 5.8e13, 6e-14), Some(-4e-15 * 5.8e13));
     }
 
     #[test]
@@ -2513,7 +2544,7 @@ thread_local! {
 
 fn lifted_flow_cover_impl(vars: &CutVars, base: &[(usize, f64)], rhs: f64) -> Option<RawCut> {
     const FEAS: f64 = 1e-6;
-    let Some((items, b)) = snf_relaxation(vars, base, rhs) else {
+    let Some((items, b)) = snf_relaxation(vars, base, rhs + base_rhs_noise(vars, base)) else {
         if env_str!("ENOMOTO_MIP_DEBUG_FC").is_some() {
             FC_STATS.with(|s| s.borrow_mut().2 += 1);
         }
