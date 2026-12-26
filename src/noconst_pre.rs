@@ -49,6 +49,7 @@ items! {
     OpT "opt",          // OBJPROBE の乱択丸めの時間の上限なし (`OBJPROBE_RR_TIME_FRAC`)
     Gap1R "gap1r",      // 間隙 1 のプロービングの回りの上限なし (`GAP1_PROBE_ROUNDS`。固定が出なくなれば終わる)
     RopMin "ropmin",    // 根の目的のプロービングの候補の数の下限なし (`ROOT_OBJ_PROBE_MIN_CANDS`)
+    RopKeep "ropkeep",  // 同、下限をなくし、学んだ含意は固定か証明が出たときだけ残す (どちらもなければ表を元に戻す)
     FpIt "fpit",        // Feasibility Pump の回数 100 の上限なし (LP の反復の予算と循環の検査は残る)
     // B6 (既定で入る。removable.md 6 節: 根拠の記録がなかった値。analysis/removeC_20261224)
     FjTot "fjtot",      // FJ2 の 1 回の手間の上限「非零の 1024 倍」なし (停滞の 256 倍で止まる)
