@@ -2580,17 +2580,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
             None
         };
         let time_limit = match tk_u_budget {
-            Some(b) => {
-                let remaining = self.secs_left();
-                (10.0 * b * 1e-9).min(remaining)
-            }
+            Some(b) => self.tick_net(b * 1e-9),
             None => time_limit,
         };
         // `ENOMOTO_MIP_DET1T` (既定 `onil`) の `n` (analysis/det1t_20261120): 手間の期限の中 (木の大近傍探索の `ENOMOTO_MIP_TICKS` の `n` など) で解く
         // サブ MIP は、時間の上限を 10 倍の安全網にする (手間の期限より先に壁時計で止まり、同じ種でも止まる所が回ごとに変わっていた。neos-1456979)
         let time_limit = if super::solver::det1t('n') && tk_u_budget.is_none() && crate::ticks::has_budget() && !self.parallel_submips {
-            let remaining = self.secs_left();
-            (10.0 * time_limit).min(remaining)
+            self.tick_net(time_limit)
         } else {
             time_limit
         };
@@ -3078,6 +3074,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
     pub(super) fn nested_rens_ok(&self) -> bool {
         let d = SUBMIP_DEPTH.with(|d| d.get());
         (env_str!("ENOMOTO_MIP_SUBMIP_RENS").is_some() || super::submip_highs('h')) && d >= 1 && d as usize <= tunable!("ENOMOTO_T_MIP_SUBMIP_RENS_DEPTH", 2usize, usize)
+    }
+
+    /// 手間の期限 `secs` (秒に直したもの) で止めるサブ MIP に渡す時間の上限 = 壁時計の番人。10 倍と残りの短い方。
+    /// 1 スレッドの手間の時計 ([`super::solver::rr2_det`]) では、ほかの番人と同じく 1 秒以上にし、比べる残りも壁時計の期限までにする
+    /// ([`Self::secs_left`] は手間の番人を持つ求解では手間の残りを返すので、残りが 30 ミリ秒ぶんの手間なら番人も 30 ミリ秒になり、手間より先に
+    /// 当たって道筋が走るたびに変わった。rocII-5-11、analysis/wallclock_20261225)
+    fn tick_net(&self, secs: f64) -> f64 {
+        if super::solver::rr2_det() {
+            let wall = self.deadline.map_or(f64::INFINITY, |d| d.saturating_duration_since(Instant::now()).as_secs_f64());
+            (10.0 * secs).max(1.0).min(wall)
+        } else {
+            (10.0 * secs).min(self.secs_left())
+        }
     }
 
     /// 試作 `ENOMOTO_MIP_TICKS` の `s`: 手間の期限の中で解いているサブ MIP なら、このスレッドの手間の残り (秒に直したもの)
