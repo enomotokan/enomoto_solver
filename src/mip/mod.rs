@@ -110,6 +110,7 @@ pub(crate) mod dyncount_cuts;
 pub(crate) mod dyncount_lp;
 pub(crate) mod dyncount_pre;
 pub(crate) mod poolcount;
+mod qlpshadow;
 mod s3shadow;
 mod sblpp;
 mod lcgnbr;

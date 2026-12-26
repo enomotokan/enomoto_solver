@@ -2523,6 +2523,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) row_log: Vec<RowEdit>,
     /// [`Self::row_log`] を空にした回数 ([`Self::row_orig_map`] の控えの鍵。記録は末尾に足すか空にするだけなので、(長さ, この数) で中身が決まる)
     row_log_gen: u64,
+    /// 診断 `ENOMOTO_MIP_QLPSHADOW` ([`super::qlpshadow`])
+    qs: Option<Box<super::qlpshadow::Qs<L>>>,
     /// 行の通し番号の表 ([`RowSerials`]、[`Self::row_orig_map`] が使う)
     row_serials: RowSerials,
     /// [`Self::row_orig_map`] の控え: ((epoch, 保存した行数, 記録の長さ, 記録を空にした回数), 写した番号)
@@ -11109,6 +11111,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         row_log: Vec::new(),
         row_log_gen: 0,
         row_serials: RowSerials::default(),
+        qs: None,
         row_orig_memo: None,
         cut_pool: Vec::new(),
         cut_arena: Vec::new(),
@@ -24367,6 +24370,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         xp("q_dom");
                         if ok {
                             self.rowscope_sync(&n.scope);
+                            if let Some(q) = self.qs.as_mut() {
+                                q.popped(&self.lp, &self.cut_ids, super::qlpshadow::key(n.changes.iter()));
+                            }
                             self.restore_why = 5;
                             if let Some(b) = &n.basis {
                                 self.restore_node_basis(b, n.basis_epoch, n.dse.as_ref().map(|d| d.pairs(b)).as_deref(), &full_changes(&n), n.prot.as_deref().map(|v| v.as_slice()));
@@ -25245,6 +25251,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     .then(crate::simplex::slope_intercept_dual::BfrtGroupScope::new);
                 // 区間計時: LP を解く直前までの準備 (摂動・重み・書き出しなど)
                 xp("nl_pre");
+                // 診断 `ENOMOTO_MIP_QLPSHADOW` ([`super::qlpshadow`]): 待ち行列から取ったノードなら、本物の前に影を解く
+                let qs_line = if resolves == 0 && super::qlpshadow::period() > 0 && self.pool_tid == 0 && !self.params.submip {
+                    self.sync_cut_age();
+                    let mut q = self.qs.take().or_else(|| super::qlpshadow::Qs::new().map(Box::new));
+                    let lim = capped(self, iter_limit);
+                    let r = q.as_mut().and_then(|q| q.before_lp(&self.lp, &self.cut_ids, self.p.m, super::qlpshadow::key(node.changes.iter()), node.changes.last(), plunge_depth == 0 && !self.nodelp_sib && self.tp_kind == 1, lim, self.nodes, node.depth));
+                    self.qs = q;
+                    r.map(|l| (l, Instant::now()))
+                } else {
+                    None
+                };
                 let rs_mode = crate::simplex::slope_intercept_dual::range_slack_mode() && !self.params.submip;
                 if rs_mode {
                     let _ = crate::simplex::slope_intercept_dual::take_range_slack();
@@ -25252,6 +25269,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 let s3_k0 = s3_shadow.is_some().then(crate::ticks::work_clock);
                 let mut st = { let _g = det_l_guard(); self.lp.solve(&capped(self, iter_limit)) };
+                if let Some((l, t)) = qs_line {
+                    eprintln!("{l} act {}/{}/{st:?}", self.lp.total_iterations() - it0, t.elapsed().as_micros());
+                }
                 if let (Some(r), Some(k0)) = (s3_shadow.take(), s3_k0) {
                     let w = crate::ticks::work_clock() - k0;
                     let opt = st == LpStatus::Optimal;
@@ -27482,6 +27502,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // `ENOMOTO_MIP_GAP1_FFADAPT`: 分枝の選択で記した種類を子に付ける (同点の並びは強分岐で調べる順も決めるので、
             // 強分岐で先頭と別の列になっても同じ種類に数える)
             let ff_cat = self.ff_sel.take().map_or(0, |(_, k)| k);
+            if self.qs.as_ref().is_some_and(|q| q.due) {
+                self.sync_cut_age();
+                let keys = [first_c, second_c].map(|c| super::qlpshadow::key(node.changes.iter().chain(of_fixes.iter()).chain([&c])));
+                self.qs.as_mut().unwrap().save(&self.lp, &self.cut_ids, col, keys, self.nodes);
+            }
             let mk = |c: BoundChange| {
                 let mut ch = node.changes.clone();
                 ch.extend_from_slice(&of_fixes);
@@ -34416,6 +34441,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     crate::simplex::mip_lp::take_stop_rc();
                 }
                 let st = self.lp.solve(&self.limits_k(sb_iter_limit, 1));
+                if let Some(q) = self.qs.as_mut() {
+                    q.note_sb(&self.lp, &self.cut_ids, j, is_up, st, self.lp.total_iterations() - it0);
+                }
                 // 診断 `ENOMOTO_MIP_SBLPP_DIAG`: 最適まで解けた子の被約費用で締まる境界を置く (打ち切り値を越えた子は置かない)
                 if let Some(t0) = sblpp_t0 {
                     super::sblpp::add_time(depth == 0, 0, t0.elapsed().as_nanos() as u64);
