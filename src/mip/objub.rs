@@ -433,6 +433,6 @@ mod tests {
         // 緩い上限は、上限なしと同じ縮み (この問題は軽い前処理の双対の固定だけでも縮むので、0 にはならない)
         assert_eq!(estimate(&p, p.clone(), Some(20.0)), estimate(&p, p.clone(), None));
         // 整数列は 4 本とも決まる
-        assert_eq!(estimate_int(&p, p.clone(), Some(5.0)).3, 1.0);
+        assert_eq!(estimate_int(&p, p.clone(), Some(5.0), true).3, 1.0);
     }
 }
