@@ -124,7 +124,7 @@ fn dual_row(p: &MipProblem, d: &[f64], x: &[f64]) -> (Vec<(usize, f64)>, f64) {
 impl<L: MipLp> Solver<'_, L> {
     /// `live` = (カットのループに入る前の LP の値, その時の手間の時計): 行をカットとして残す。`None` なら診断。
     /// 止め方 (`live`): 全部の手間は根のカットのループに使った分まで。1 ラウンドの「伸び ÷ 手間」が、カットのループの始めから今までの
-    /// 平均の「伸び ÷ 手間」を下回ったら終える
+    /// 平均の「伸び ÷ 手間」を下回ったら終える (`x`: これを見ずに手間の上限まで回す、確かめ用)
     pub(super) fn impcut_run(&mut self, live: Option<(f64, f64)>) {
         let say = live.is_none() || self.params.verbose;
         let p = self.p;
@@ -579,7 +579,7 @@ impl<L: MipLp> Solver<'_, L> {
             if n_add > 0 {
                 let st0 = live.map(|_| self.lp.save_state());
                 self.add_cut_rows(&add);
-                let _b = live.map(|_| crate::ticks::budget_guard(self.root_lp_ticks.max(1e8)));
+                let _b = live.map(|_| crate::ticks::budget_guard(self.root_lp_ticks.max(cap)));
                 r = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
                 drop(_b);
                 if let Some(st0) = st0.filter(|_| r != LpStatus::Optimal) {
@@ -607,7 +607,7 @@ impl<L: MipLp> Solver<'_, L> {
                 }
                 let now = crate::ticks::total();
                 let avg = (za - o0).max(0.0) / (now - tk0).max(1.0);
-                if n_add == 0 || (za - zb) / (now - tk_round).max(1.0) < avg || za - zb <= 1e-9 * (1.0 + zb.abs()) {
+                if n_add == 0 || (!has('x') && (za - zb) / (now - tk_round).max(1.0) < avg) || za - zb <= 1e-9 * (1.0 + zb.abs()) {
                     break;
                 }
             }
