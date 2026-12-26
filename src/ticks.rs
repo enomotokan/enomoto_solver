@@ -668,8 +668,35 @@ pub fn set_vclock(on: bool) {
     VCLOCK.with(|v| v.set(on));
 }
 
+thread_local! {
+    /// [`with_fj_clock`] の手間の ns と、壁時計の番人
+    static FJ_CLOCK: std::cell::Cell<Option<(f64, std::time::Instant)>> = const { std::cell::Cell::new(None) };
+}
+
+/// `f` の間、FJ の時計 ([`fj_clock`]) を手間にする (`ENOMOTO_MIP_DET1T` の `J`、1 スレッドの根の FJ)。`net` は壁時計の番人。
+/// 手間の合計 [`total`] とは別に数える ([`total`] への足し方を変えると、上限に当たらない問題でも後の判定がずれる)
+pub fn with_fj_clock<R>(net: std::time::Instant, f: impl FnOnce() -> R) -> R {
+    let c0 = FJ_CLOCK.with(|c| c.replace(Some((0.0, net))));
+    let r = f();
+    FJ_CLOCK.with(|c| c.set(c0));
+    r
+}
+
+/// [`with_fj_clock`] の中なら、始めからの手間の ns (番人の時刻を過ぎたら無限大 = どの上限も過ぎている)
+pub fn fj_clock() -> Option<f64> {
+    FJ_CLOCK.with(|c| c.get()).map(|(ns, net)| if std::time::Instant::now() >= net { f64::INFINITY } else { ns })
+}
+
+/// FJ の時計を `ns` 進める ([`with_fj_clock`] の外では何もしない)
+pub fn fj_clock_add(ns: f64) {
+    FJ_CLOCK.with(|c| if let Some((t, net)) = c.get() { c.set(Some((t + ns, net))) });
+}
+
 /// [`vclock`] なら手間の秒 ([`total`] × 1e-9)、そうでなければ `t0` からの壁時計の秒 (経過の比べに使う。基準は呼ぶ側で引く)。
 pub fn clock_secs(t0: std::time::Instant) -> f64 {
+    if let Some(ns) = fj_clock() {
+        return ns * 1e-9;
+    }
     if vclock() { total() * 1e-9 } else { t0.elapsed().as_secs_f64() }
 }
 
