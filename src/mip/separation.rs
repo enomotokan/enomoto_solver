@@ -4875,10 +4875,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 期限を過ぎていれば別の点の分離もしない (下でこのラウンドを捨てる)
             let mp_go = mp_go && !(sep_deadline(self.deadline).is_some_and(|d| std::time::Instant::now() >= d) || crate::cancel::halt_requested());
             let dcc_mp0 = (mp_go && dcc_res.as_ref().is_some_and(|r| r.shadow)).then(|| self.dcc_save(false));
+            // 診断 `ENOMOTO_MIP_MPSEP_LOG` (既定は切、解き方は変えない。analysis/rootwaste_20261226 の 14 節): mpsep を回したラウンドに印を出す
+            // (回す前の目的値、足した点・候補の数、mpsep の秒と手間)。そのラウンドの伸びは、続く `cut round {round}: ... obj` の行と比べて読む
+            let mp_log = (mp_go && self.params.verbose && env_str!("ENOMOTO_MIP_MPSEP_LOG").is_some()).then(|| (self.lp.objective() + p.offset, mp_stats.5, crate::ticks::total()));
             let mp_pts: Vec<Vec<f64>> = match &mpsep {
                 Some(f) if mp_go => self.mpsep_extra(f, &x, round, &mut mp_cands, &mut mp_center, &mut mp_center_tried, &mut mp_stats),
                 _ => Vec::new(),
             };
+            if let Some((o0, s0, t0)) = mp_log {
+                eprintln!(
+                    "MIP: cut round {round}: MPSEP_ROUND obj before {o0:.10e}, points {}, extra candidates {}, secs {:.4}, ticks {:.4e}",
+                    mp_pts.len(),
+                    mp_cands.len(),
+                    mp_stats.5 - s0,
+                    crate::ticks::total() - t0
+                );
+            }
             let mp_quota = mpsep.as_ref().is_some_and(|f| f.contains('q'));
             // 数えの影: 点を動かす入れ替えの数・点の数を変えて別の点の分離を回し直す (結果は下の別枠の選びで比べる)
             let dcc_mp: Vec<(usize, usize, Vec<Candidate>, Vec<Vec<f64>>)> = match (&mpsep, dcc_mp0) {

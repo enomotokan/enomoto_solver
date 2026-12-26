@@ -1101,6 +1101,17 @@ fn sb_fresh_after() {
 /// `ENOMOTO_MIP_G5SEQ_SCALE` (2026-12-02 から既定、`=0`・`off` で使わない。analysis/scalerace_20261201): G5SEQ (1 スレッドの基底のない大きい求解) で、二段解法が上限 L に
 /// 着いた後、内点法 + クロスオーバーの代わりに、尺度なしの続きと修正 Ruiz の尺度つきの写しを 1 本ずつ交互に (反復の数で交代して) 解く。
 /// 値 `f` は fuzz 用の診断 (尺度なしを解かず、写しだけで解いて受け渡す)
+/// 診断 `ENOMOTO_MIP_RUIZ_ONE_DIAG` (既定は切、解き方は変えない。analysis/rootwaste_20261226 の 13 節): 根の LP の尺度の競争 (`where`) に入るとき、
+/// 修正 Ruiz の係数のうち 1 でない数を `RUIZ_ONE {where} k of n` で出す。値に `x` があれば出したところで処理を終える (多くの問題で数えるため)
+fn ruiz_one_diag(at: &str, rs: &[f64], cs: &[f64]) {
+    let Some(v) = env_str!("ENOMOTO_MIP_RUIZ_ONE_DIAG") else { return };
+    let k = rs.iter().chain(cs).filter(|&&x| x != 1.0).count();
+    eprintln!("RUIZ_ONE {at} {k} of {}", rs.len() + cs.len());
+    if v.contains('x') {
+        std::process::exit(0);
+    }
+}
+
 /// 試作 `ENOMOTO_MIP_G5SEQ_SAME` (既定は切、analysis/rootwaste_20261226 の 13 節): [`g5seq_scale_on`] の交互の解きで、修正 Ruiz の尺度の係数が全部 1
 /// (尺度つきの写しが元と同じ LP) なら写しを解かない
 fn g5seq_same_on() -> bool {
@@ -3422,6 +3433,7 @@ impl TwoStageLp {
             // 写しの二段解法も 1 スレッドの専用プールで解く (並列区間が大域のプールを使わないように)
             if let (Some(tok), Ok(pool_c)) = (crate::memguard::acquire(crate::memguard::Kind::Race, crate::memguard::est_lp(self.rows.len(), self.n, nnz)), build(1, "scaled")) {
                 let (rs, cs) = ruiz_factors(self.n, &self.rows);
+                ruiz_one_diag("ROOTLP_SCALE_RACE", &rs, &cs);
                 let mut sc = self.scaled_copy(&rs, &cs);
                 let ir = crate::cancel::IterRace::new();
                 let (tx_s, rx_s) = mpsc::channel::<Option<(RootWon, u64)>>();
@@ -3853,6 +3865,10 @@ impl TwoStageLp {
     }
 
     fn seq_scale_race_cont(&mut self, lim: &SolveLimits, l: u64, debug: bool, t0: std::time::Instant, cont: Option<Arc<crate::cancel::WorkRace>>) -> Result<LpStatus, LpStatus> {
+        if env_str!("ENOMOTO_MIP_RUIZ_ONE_DIAG").is_some() {
+            let (rs, cs) = ruiz_factors(self.lo.len(), &self.rows);
+            ruiz_one_diag("G5SEQ_SCALE", &rs, &cs);
+        }
         use std::sync::atomic::Ordering;
         let ir = crate::cancel::IterRace::new_baton_cont(l, cont.clone());
         let (tx, rx) = std::sync::mpsc::channel::<(Option<(Vec<usize>, Vec<f64>, u64, u64)>, [u64; crate::ticks::NK], LpStatus)>();
@@ -5745,6 +5761,22 @@ impl TwoStageLp {
                 }
             }
         }
+        if self.lu.is_none() && env_str!("ENOMOTO_MIP_BINV_FACT_LOG").is_some() {
+            // 診断 `ENOMOTO_MIP_BINV_FACT_LOG` (既定は切、解き方は変えない。analysis/rootwaste_20261226 の 11 節): tableau 行のために一から分解する訳。
+            // 控えの基底と今の基底の長さ・共通の変数の数・控えにだけある変数のうちスラック (列番号 n 以上) の数
+            match (&self.lu_cache, &self.basis) {
+                (Some(c), Some(b)) => {
+                    let cs: std::collections::HashSet<usize> = c.basis.iter().copied().collect();
+                    let common = b.iter().filter(|v| cs.contains(v)).count();
+                    let bs: std::collections::HashSet<usize> = b.iter().copied().collect();
+                    let only_c = c.basis.iter().filter(|v| !bs.contains(v)).count();
+                    let only_c_slack = c.basis.iter().filter(|&&v| !bs.contains(&v) && v >= self.n).count();
+                    eprintln!("BINV_FACT: m {m}, cache basis {} (n then {}), current basis {}, common {common}, only in the cache {only_c} (slacks {only_c_slack}), only now {}", c.basis.len(), c.lu.dim(), b.len(), b.len() - common);
+                }
+                (None, Some(b)) => eprintln!("BINV_FACT: m {m}, no cache, current basis {}", b.len()),
+                _ => eprintln!("BINV_FACT: m {m}, no basis"),
+            }
+        }
         if self.lu.is_none() {
             let n_total = self.n + m;
             let mut pos: Vec<Option<usize>> = vec![None; n_total];
@@ -5784,6 +5816,22 @@ impl TwoStageLp {
                 if c.basis == *b {
                     self.lu = Some(c.lu.clone());
                 }
+            }
+        }
+        if self.lu.is_none() && env_str!("ENOMOTO_MIP_BINV_FACT_LOG").is_some() {
+            // 診断 `ENOMOTO_MIP_BINV_FACT_LOG` (既定は切、解き方は変えない。analysis/rootwaste_20261226 の 11 節): tableau 行のために一から分解する訳。
+            // 控えの基底と今の基底の長さ・共通の変数の数・控えにだけある変数のうちスラック (列番号 n 以上) の数
+            match (&self.lu_cache, &self.basis) {
+                (Some(c), Some(b)) => {
+                    let cs: std::collections::HashSet<usize> = c.basis.iter().copied().collect();
+                    let common = b.iter().filter(|v| cs.contains(v)).count();
+                    let bs: std::collections::HashSet<usize> = b.iter().copied().collect();
+                    let only_c = c.basis.iter().filter(|v| !bs.contains(v)).count();
+                    let only_c_slack = c.basis.iter().filter(|&&v| !bs.contains(&v) && v >= self.n).count();
+                    eprintln!("BINV_FACT: m {m}, cache basis {} (n then {}), current basis {}, common {common}, only in the cache {only_c} (slacks {only_c_slack}), only now {}", c.basis.len(), c.lu.dim(), b.len(), b.len() - common);
+                }
+                (None, Some(b)) => eprintln!("BINV_FACT: m {m}, no cache, current basis {}", b.len()),
+                _ => eprintln!("BINV_FACT: m {m}, no basis"),
             }
         }
         if self.lu.is_none() {
