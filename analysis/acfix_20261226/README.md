@@ -100,3 +100,30 @@
 - satellites2-40 は 4 組とも `me` が良い。wachplan は 3 組とも `me` が大きく悪い。
 - wachplan の害は、以前の「再スタートの積み重ね」ではない。`me` でも再スタートは各 1 回で、2 回目は種 1・3 では RSTPREV が止めている。再スタートの費用の見積もりも約 0.8 秒しかない。遅いのは再スタートした後の木で、なぜ遅くなるかは調べていない。
 - 種 2 は 473 本 (縮み 21%) 固定して再スタートしても 98.7 → 580.9 秒なので、縮みを正しく量るだけではこの害は避けられない。
+
+## 6. 再スタートで対称性の生成元が消える原因 (`ENOMOTO_MIP_SYMBRK_DIAG=1`、src/mip/symbrk.rs)
+
+根だけ (`ENOMOTO_MIP_NODE_LIMIT=1`) の走か短い走で、再スタートの直前の固定と軌道固定の生成元を数えた。解き方は変えない診断。
+組は `jobs_symbrk_{a,b,c}.json`、結果は `res_symbrk.jsonl`、ログは `logs_symbrk/`。版は e62d2089c0 + この診断。
+
+1 回目の再スタートの直前:
+
+| 問題 | 固定した整数列 | 軌道で広げると | 固定の後に残る生成元 | 渡す問題で成り立つ数 | カットの行を除くと |
+|---|---|---|---|---|---|
+| wachplan 1T 種 1〜3、4T 種 3 | 473 | +0 | 5/5 | 0 | 5 |
+| wachplan 4T 種 1・2 | 29 | +22 | 4/5 (広げれば 5/5) | 0 | 4 |
+| mushroom-best 1T 種 1 | 8124 | +0 | 8/8 | 1 | 8 |
+| mas74 1T 種 1 (対照) | 46 | +0 | 2/2 | 2 | 2 |
+
+- 生成元が消える主な原因は、片側だけの固定ではなく、残したカットを問題の行にして渡すこと。
+- satellites2-40 (1T 種 1・4T 種 2) は軌道固定の生成元がもともと 0 個。neos-3627168-kasai・sct2・uccase12 (1T 種 1、`mew`) は再スタートせず、数えられていない。
+- `ENOMOTO_MIP_HO6_SYMRESTART=c` はカットの行が残るので、探し直しても wachplan (1T・4T 種 1) では 0 個。`ENOMOTO_MIP_RESTART_CUTS_READD=1` は今の版では働かず、カットは行のまま。
+- `ENOMOTO_MIP_RESTART_CUTS_TO_POOL=1` なら 1T で 5/5、4T で 4/5 残る。ただし 4T 種 1 は再スタートを繰り返し、途中から固定で 5 → 4 → 4 → 3 → 2 → 0 と減った。
+- 広げてよい根拠と、広げない側に数えるもの (木に入った後・他スレッドから・その段にそれらがあるときの伝播) は symbrk.rs の頭に書いた。
+
+ログの行 (`ENOMOTO_MIP_LOG=1` と一緒に使う。読み取りの正規表現は `scan240.py` の S0〜S3):
+
+- `MIP: SYMBRK restart K (nodes N): generators G (hold at the start of the stage H), generators of symmetry rows L, orbitopes O, …; generators left A; extended (safe sources) +X columns, clash C, generators left B; extended (all sources) …`: H 直前の生成元、A 固定の後に残る数、B 広げてよい固定を広げた後の数、O オービトープの数。A・B は境界だけの確かめで、行 (カット) は見ない。
+- `MIP: SYMBRK passed problem: rows m -> M; generators G: hold P, without the added rows Q, with the rows of the stage R`: P 渡す問題で成り立つ数、Q カットなど足した行を除いた数。
+- `MIP: SYMBRK   source 場所: …`: 出どころごとの列の数。`MIP: SYMBRK   generator k broken …`: 固定で崩れた生成元と原因の列。
+- `MIP: symmetry: orbital fixing after the restart keeps K of G generators`: 前処理の後に実際に残った数 (既存の行)。

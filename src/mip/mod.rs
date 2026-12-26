@@ -31,6 +31,7 @@ pub(crate) mod scceq;
 // `ENOMOTO_MIP_PAIRROW` (連続列の部分が同じ行の引き算、analysis/pairrow_20261225)
 pub(crate) mod pairrow;
 pub(crate) mod eqlit;
+pub(crate) mod symbrk;
 pub(crate) mod symkeep;
 mod rowidxchk;
 pub(crate) mod rowsym;
