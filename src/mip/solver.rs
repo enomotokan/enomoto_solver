@@ -11615,7 +11615,7 @@ thread_local! {
     static RSTPREV: std::cell::Cell<(Option<RstPrevRec>, Option<RstPrevRec>, f64)> = const { std::cell::Cell::new((None, None, f64::NAN)) };
 }
 
-fn rr2_now() -> Option<f64> {
+pub(super) fn rr2_now() -> Option<f64> {
     if rr2_det() {
         Some((crate::ticks::total() - RR2_TK0.with(|c| c.get().0)) * 1e-9)
     } else {
@@ -23507,7 +23507,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if self.params.verbose {
                     eprintln!("MIP: TREE restart: {} newly fixed integer columns at node {} ({:.2}s)", self.newly_fixed_ints(), self.nodes, self.start.elapsed().as_secs_f64());
                 }
-                if restart_root_cuts('l') || treeeff('p') {
+                if restart_root_cuts('l') || treeeff('p') || super::objub::from_orig() {
                     self.restart_tree_lb = self.global_lower_bound().min(plunge.as_ref().map_or(f64::INFINITY, |n| n.lower_bound));
                 }
                 // `ENOMOTO_MIP_RESTART_ROOT_CUTS` の `f` (試作): 未処理のノードの全てで締まっている整数列の境界を大域的な境界にする
@@ -43416,6 +43416,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             });
         }
         if self.params.submip || self.params.restarts == 0 {
+            if !self.params.submip && self.snap.is_none() {
+                if let Some(t) = rr2_now() {
+                    super::objub::note_root(t);
+                }
+            }
             if !self.params.submip {
                 RR2_STATE.with(|c| c.set((f64::NAN, f64::NAN)));
                 RR2_CUT_SECS.with(|c| c.set(f64::NAN));
@@ -43445,7 +43450,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let z = self.objub_z();
         let (t0, k0, m0) = (std::time::Instant::now(), crate::ticks::total(), if self.params.verbose { rss_bytes() } else { None });
-        let Some((f, cols, rows)) = Some(z).filter(|z| z.is_finite()).and_then(|z| super::objub::new_shrink(self.p, &self.dom.global_lo, &self.dom.global_up, z, || rr2_now().unwrap_or(0.0))) else { return false };
+        let Some(((f, cols, rows), orig)) = Some(z).filter(|z| z.is_finite()).and_then(|z| super::objub::new_shrink(self.p, &self.dom.global_lo, &self.dom.global_up, z, || rr2_now().unwrap_or(0.0))) else { return false };
         if self.params.verbose {
             let mb = |b: Option<u64>| b.map_or(f64::NAN, |b| b as f64 / 1048576.0);
             eprintln!("MIP: OBJUB c: estimate {:.3}s, {:.3} tick-s, rss {:.0} -> {:.0} MB", t0.elapsed().as_secs_f64(), (crate::ticks::total() - k0) * 1e-9, mb(m0), mb(rss_bytes()));
@@ -43455,12 +43460,31 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.verbose {
             eprintln!("MIP: OBJUB c: new solution {z:.10e}: estimated reduction {f:.4} of the nonzeros ({cols} columns fixed, {rows} rows redundant); {}", if go { "restart" } else { "no restart" });
         }
+        // `o`: 元の問題からのやり直し。見合って ([`super::objub::again_value`])、今の問題からの再スタートより縮むとき
+        if let Some(fo) = orig {
+            let all = tunable!("ENOMOTO_T_MIP_OBJUB_C_ALL", 0usize, usize) != 0;
+            let again = self.incumbent.is_some() && (all || (rr2_now().is_some_and(|w| super::objub::again_value(fo, w)) && !(go && f >= fo)));
+            if self.params.verbose {
+                eprintln!("MIP: OBJUB o: from the original problem the reduction would be {fo:.4}, work so far {:.2}s vs {:.2}s up to the root LP; {} (estimates {:.2}s)", rr2_now().unwrap_or(f64::NAN), super::objub::again_cost(), if again { "solving again from the original problem" } else { "no" }, t0.elapsed().as_secs_f64());
+            }
+            if again {
+                super::objub::ask_again();
+                return true;
+            }
+        }
         go
     }
 
     fn maybe_restart(&mut self) -> Option<MipResult> {
         let p = self.p;
-        if !self.force_restart && (std::mem::take(&mut self.objub_due) || self.objub_restart_due()) {
+        let due = !self.force_restart && (std::mem::take(&mut self.objub_due) || self.objub_restart_due());
+        // 試作 `ENOMOTO_MIP_OBJUB` の `o`: 元の問題からやり直すと決めたら、ここで打ち切って返る (木の中からは `force_restart` つきで来る)
+        if !self.params.submip && super::objub::from_orig() {
+            // 木の中なら呼び出し側が置いた大域の下界、根なら根の下界
+            let lb = if self.restart_tree_lb.is_finite() { self.restart_tree_lb } else { self.root_lb_now() };
+            return Some(self.finish(MipStatus::NodeLimit, lb));
+        }
+        if due {
             self.force_restart = true;
             let r = self.maybe_restart();
             self.force_restart = false;
