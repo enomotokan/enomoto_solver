@@ -382,6 +382,22 @@ impl MipProblem {
 
     /// [`Self::implied_integers`] の本体 (`dual` で双対側の判定を使うか。診断で主側だけの本数を数えるのにも使う)。
     pub fn implied_integers_opt(&self, dual: bool) -> Vec<bool> {
+        let loose = implbtol();
+        let mark = self.implied_integers_tol(dual, loose);
+        // 診断 `ENOMOTO_MIP_IMPLBTOL_LOG`: 許容を合わせたことで増えた列 (と、そのうち費用のある列) の数
+        if loose && env_str!("ENOMOTO_MIP_IMPLBTOL_LOG").is_some() {
+            let old = self.implied_integers_tol(dual, false);
+            let new: Vec<usize> = (0..self.n).filter(|&j| mark[j] && !old[j]).collect();
+            if !new.is_empty() {
+                let j = new[0];
+                eprintln!("IMPLBTOL: n {} new {} costed {} (e.g. column {j} [{:?}, {:?}])", self.n, new.len(), new.iter().filter(|&&j| self.cost[j] != 0.0).count(), self.col_lo[j], self.col_up[j]);
+            }
+        }
+        mark
+    }
+
+    /// [`Self::implied_integers_opt`] の中身。`loose` なら、伝播が緩めた分までの境界を整数とみなす ([`integral_bound`])
+    fn implied_integers_tol(&self, dual: bool, loose: bool) -> Vec<bool> {
         let integral = |v: f64| (v - v.round()).abs() <= (1e-9 * v.abs().max(1.0)).min(1e-6);
         let mut mark = self.is_int.clone();
         loop {
@@ -399,7 +415,7 @@ impl MipProblem {
                     // 列の入る全部の行の有限の両側の辺が side / a で整数、他の列が (暗黙の) 整数で係数の比も整数、列の境界も整数なら暗黙の整数
                     // (他の列を整数に決めると x_j のとれる範囲の両端は整数なので、x_j を整数に動かした解が必ずある。費用が 0 でもよい)
                     let ok = !self.cols[j].is_empty()
-                        && [self.col_lo[j], self.col_up[j]].iter().all(|&v| !v.is_finite() || integral_bound(v))
+                        && [self.col_lo[j], self.col_up[j]].iter().all(|&v| !v.is_finite() || integral_bound(v, loose))
                         && self.cols[j].iter().all(|&(i, a)| {
                             [self.row_lo[i], self.row_up[i]].iter().all(|&side| !side.is_finite() || integral(side / a))
                                 && self.rows[i].iter().all(|&(k, b)| k == j || (mark[k] && integral(b / a)))
@@ -413,7 +429,7 @@ impl MipProblem {
                     // 成り立つ形に広げる。費用を下げる向きに x_j を動かすのを止める側 (行ごとに上の `side` と同じ) が、どの行でも無限か
                     // 整数 (side / a が整数) で、他の列が (暗黙の) 整数で係数の比も整数なら、最適解の x_j は境界か、ある行の側を等号に
                     // する値なので整数。assign1-5-8 の超過分の列 (5 本の行に入る) を HiGHS は implied integer と見なす
-                    let ok = [self.col_lo[j], self.col_up[j]].iter().all(|&v| !v.is_finite() || integral_bound(v))
+                    let ok = [self.col_lo[j], self.col_up[j]].iter().all(|&v| !v.is_finite() || integral_bound(v, loose))
                         && self.cols[j].iter().all(|&(i, a)| {
                             let side = if (self.cost[j] > 0.0) == (a > 0.0) { self.row_lo[i] } else { self.row_up[i] };
                             (!side.is_finite() || integral(side / a)) && self.rows[i].iter().all(|&(k, b)| k == j || (mark[k] && integral(b / a)))
@@ -428,7 +444,7 @@ impl MipProblem {
                     // 費用を下げる向きに x_j を動かすのを止める行の側: c > 0 なら x_j を減らすので、a > 0 なら行の値が
                     // 減って下側、a < 0 なら上側で止まる (c < 0 なら逆)
                     let side = if (self.cost[j] > 0.0) == (a > 0.0) { self.row_lo[i] } else { self.row_up[i] };
-                    [self.col_lo[j], self.col_up[j]].iter().all(|&v| !v.is_finite() || integral_bound(v))
+                    [self.col_lo[j], self.col_up[j]].iter().all(|&v| !v.is_finite() || integral_bound(v, loose))
                         && (!side.is_finite() || integral(side / a))
                         && self.rows[i].iter().all(|&(k, b)| k == j || (mark[k] && integral(b / a)))
                 });
@@ -451,6 +467,7 @@ impl MipProblem {
     /// だが、こちらでは刻みが付かない。印を付けた列を前提に繰り返す (HiGHS と同じ)。
     pub fn implied_integers_ho2(&self) -> Vec<bool> {
         let integral = |v: f64| (v - v.round()).abs() <= (1e-9 * v.abs().max(1.0)).min(1e-6);
+        let loose = implbtol();
         let mut mark = self.implied_integers();
         loop {
             let mut changed = false;
@@ -458,7 +475,7 @@ impl MipProblem {
                 if mark[j] || self.cols[j].is_empty() {
                     continue;
                 }
-                if ![self.col_lo[j], self.col_up[j]].iter().all(|&v| !v.is_finite() || integral_bound(v)) {
+                if ![self.col_lo[j], self.col_up[j]].iter().all(|&v| !v.is_finite() || integral_bound(v, loose)) {
                     continue;
                 }
                 let ok = self.cols[j].iter().all(|&(i, a)| {
@@ -681,11 +698,17 @@ impl MipProblem {
     }
 }
 
-/// 列の境界が整数か。伝播は連続列の境界を `1e-9 (1 + |v|)` 緩めて入れる (82 → 81.999999917) が、普通の判定の許容は `1e-9 |v|` で、その差の分だけ
-/// 毎回外れて暗黙の整数 (目的の刻み) を見落とす。試作 `ENOMOTO_MIP_IMPLBTOL=1` (既定は切) は緩めた分までを整数とみなす (桁の丸めの分の余裕で 2 倍)
-fn integral_bound(v: f64) -> bool {
-    let k = if env_str!("ENOMOTO_MIP_IMPLBTOL").is_some_and(|v| v != "0" && v != "off") { 2e-9 * (1.0 + v.abs()) } else { 1e-9 * v.abs().max(1.0) };
-    (v - v.round()).abs() <= k.min(1e-6)
+/// 試作 `ENOMOTO_MIP_IMPLBTOL=1` (既定は切): 暗黙の整数の判定で、伝播が緩めた分までの列の境界を整数とみなす ([`integral_bound`])
+fn implbtol() -> bool {
+    env_str!("ENOMOTO_MIP_IMPLBTOL").is_some_and(|v| v != "0" && v != "off")
+}
+
+/// 列の境界が整数か。伝播は連続列の境界を `1e-9 (1 + |v|)` 緩めて入れる (82 → 81.999999917) が、行の係数と同じ許容は `1e-9 |v|` で、その差の分だけ
+/// 毎回外れて暗黙の整数 (目的の刻み) を見落とす。`loose` なら緩めた分までを整数とみなす (丸めの余裕で 2 倍)。
+/// 緩める幅は値とともに増える (5000 で 5e-6) ので上限は 1e-3 (|v| 約 50 万) に置く。取り違えても値の差は相対 2e-9 以内
+fn integral_bound(v: f64, loose: bool) -> bool {
+    let k = if loose { (2e-9 * (1.0 + v.abs())).min(1e-3) } else { (1e-9 * v.abs().max(1.0)).min(1e-6) };
+    (v - v.round()).abs() <= k
 }
 
 /// 係数 (絶対値) の共通の刻み: 1〜1000 倍 (11 通り) して全部整数になれば、その gcd を倍率で割ったもの ([`step_of_coefs_table`])。
@@ -883,6 +906,18 @@ mod tests {
             vec![7.0, 4.0, 1.0],
         );
         assert_eq!(p.implied_integers(), vec![true, true, true, false, true]);
+    }
+
+    #[test]
+    fn integral_bound_accepts_the_propagation_slack() {
+        // 伝播が入れる緩めた境界は `loose` でだけ整数と見る。本当の端数はどちらでも見ない
+        for v in [1.0f64, 7.0, 82.0, 93.0, 410.0, 123456.0, 1e8] {
+            let slack = 1e-9 * (1.0 + v.abs());
+            assert_eq!(super::integral_bound(v - slack, true), slack <= 1e-3, "{v}");
+            assert!(super::integral_bound(v, false) && super::integral_bound(v, true));
+            assert!(!super::integral_bound(v - 2e-3, true) && !super::integral_bound(v + 0.5, true));
+        }
+        assert!(!super::integral_bound(82.0 - 1e-9 * 83.0, false));
     }
 
     #[test]
