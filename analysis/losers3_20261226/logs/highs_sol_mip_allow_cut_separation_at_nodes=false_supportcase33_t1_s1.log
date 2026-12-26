@@ -1,0 +1,41 @@
+Running HiGHS 1.16.1 (git hash: ae2dc9e): Copyright (c) 2026 under MIT licence terms
+Includes third-party software components, see THIRD_PARTY_NOTICES.md for full details
+MIP supportcase33 has 20489 rows; 20203 cols; 211915 nonzeros; 20203 integer variables (20095 binary)
+Coefficient ranges:
+  Matrix  [1e+00, 1e+06]
+  Cost    [1e+01, 4e+01]
+  Bound   [1e+00, 5e+02]
+  RHS     [1e+00, 1e+06]
+Assessing feasibility of MIP solution using primal feasibility and integrality tolerances of 1e-06: feasible
+Presolving model
+20489 rows, 20203 cols, 211915 nonzeros 0s
+5880 rows, 10563 cols, 92390 nonzeros 0s
+3598 rows, 7380 cols, 59686 nonzeros 0s
+2946 rows, 6308 cols, 49886 nonzeros 3s
+   Considered 6177 / 6203 binaries; 6177 probed  (rate 0/ms => expected probing finish time 8s) 8s
+   Considered 5100 / 6014 binaries; 5100 probed  (rate 0/ms => expected probing finish time 15s) 14s
+2283 rows, 6092 cols, 46502 nonzeros 8s
+Presolve reductions: rows 2283(-18206); columns 6092(-14111); nonzeros 46502(-165413) 
+Objective function is integral with scale 0.2
+
+Solving MIP model with:
+   2283 rows
+   6092 cols (6012 binary, 80 integer, 0 implied int., 0 continuous, 0 domain fixed)
+   46502 nonzeros
+   Thread count: 4 available cores, 4 logical processors, using up to 1 workers across 1 threads.
+
+Src: B => Branching; C => Central rounding; F => Feasibility pump; H => Heuristic;
+     I => Shifting; J => Feasibility jump; L => Sub-MIP; P => Empty MIP; R => Randomized rounding;
+     S => Solve LP; T => Evaluate node; U => Unbounded; X => User solution; Y => HiGHS solution;
+     Z => ZI Round; l => Trivial lower; p => Trivial point; u => Trivial upper; z => Trivial zero
+
+        Nodes      |    B&B Tree     |            Objective Bounds              |  Dynamic Constraints |       Work      
+Src  Proc. InQueue |  Leaves   Expl. | BestBound       BestSol              Gap |   Cuts   InLp Confl. | LpIters     Time
+
+         0       0         0   0.00%   -535            -345              55.07%        0      0      0         0    16.2s
+         0       0         0   0.00%   -462.5          -345              34.06%        0      0      1      1079    16.3s
+         0       0         0   0.00%   -427.1428571    -345              23.81%      966     69    296     17123    31.2s
+        16       0         3   0.12%   -427.1428571    -345              23.81%      945     69    745     46149    36.3s
+       107      10        44   0.48%   -425            -345              23.19%      954     69   1590     48347    44.5s
+       209      17        88   0.87%   -425            -345              23.19%      959     69   2469     59294    53.3s
+       306      22       134   2.63%   -425            -345              23.19%      925     69   3227     67621    66.6s
