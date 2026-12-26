@@ -34,10 +34,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let (mut nlo, mut nup, mut nlt, mut nut) = (0usize, 0usize, 0usize, 0usize);
         // LP の境界が大域の境界を含むときだけ (LP の境界が狭い列があれば、示せるのは今の LP の領域の中での固定)。証明は LP の境界で
         // 書かれる (`x_j - LP の下限 <= -L / d_j`) ので、固定・締めも LP の境界から測る (大域の境界より広くても正しい)
-        let same = (0..p.n).all(|j| {
+        let same = if super::dualstack::on('c') { self.lp_covers_dom() } else { (0..p.n).all(|j| {
             let (l, u) = self.lp.col_bounds(j);
             l <= self.dom.global_lo[j] && u >= self.dom.global_up[j]
-        });
+        }) };
         let mut gap = f64::NAN;
         // 固定の前から範囲の外にある暫定解の列 (被約費用の固定は暫定解そのものを切ることがある)
         let inc_out0 = if self.params.verbose { self.incumbent.as_ref().map_or(0, |(_, x)| (0..p.n).filter(|&j| p.is_int[j] && (x[j] < self.dom.global_lo[j] - 1e-5 || x[j] > self.dom.global_up[j] + 1e-5)).count() as i64) } else { 0 };
@@ -348,5 +348,5 @@ pub(super) fn centralrnd(c: char) -> bool {
 
 /// 試作 `ENOMOTO_MIP_HO4_ACFIX` の `d` ([`Solver::acfix_dual`])
 pub(super) fn acfix_d() -> bool {
-    env_str!("ENOMOTO_MIP_HO4_ACFIX").is_some_and(|v| v.contains('d')) || super::solver::rootrestart2('a')
+    env_str!("ENOMOTO_MIP_HO4_ACFIX").is_some_and(|v| v.contains('d')) || super::solver::rootrestart2('a') || super::dualstack::on('c')
 }
