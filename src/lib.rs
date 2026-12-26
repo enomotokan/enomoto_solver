@@ -116,6 +116,7 @@ mod phase_timing;
 mod presolve;
 mod simplex;
 mod solver;
+mod solvestack;
 mod sparse;
 mod ticks;
 mod types;
