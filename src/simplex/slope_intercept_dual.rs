@@ -1437,7 +1437,7 @@ fn ext_check(iter_idx: usize, stage_b: bool, bound: impl FnOnce() -> f64) -> boo
     if PROG_SER_ON.with(|x| x.get()) {
         PROG_SER.with(|x| {
             if let Some(s) = x.borrow_mut().as_mut().filter(|s| iter_idx >= s.from && (iter_idx - s.from) % s.step == 0 && s.pts.len() < 2000) {
-                let b = bound.take().map_or(f64::NEG_INFINITY, |f| f());
+                let b = (bound.take().unwrap())();
                 pre = Some(b);
                 s.start = EXT_PROG.with(|x| x.get()).map_or(f64::NAN, |p| p.0.start);
                 s.pts.push((iter_idx, if stage_b { b } else { f64::NEG_INFINITY }));
