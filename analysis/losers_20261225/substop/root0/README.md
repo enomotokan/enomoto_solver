@@ -5,7 +5,7 @@ HEAD5 の依頼。試作 `ENOMOTO_MIP_SUBSTOP` (既定は切、9d2b3b8036) は�
 - 問題: supportcase7 (1T だけ、4T は FVQq)・unitcal_7・roi5alpha10n8・uccase12・sing326・highschool1-aigio・seymour1・cmflsp50-24-8-8・net12・netdiversion・k1mushroom・neos-848589。
 - 走り: `python3 drive.py <区切りの分> <種> [問題,...]` → `res.jsonl`、ログは `logs/`。
 
-## 途中の結果 (種 1、6 問 = 22 走、09:30 UTC)
+## 途中の結果 (種 1、6 問 = 22 走、09:00 UTC、v2)
 
 全体の表は `python3 summ.py` → `table.txt`。下の「手間」は `sub-MIP` の行の `TICKS cpu` の合計 (重み付きの手間の秒)。
 
@@ -31,3 +31,15 @@ HEAD5 の依頼。試作 `ENOMOTO_MIP_SUBSTOP` (既定は切、9d2b3b8036) は�
   診断の行を足した版 (`diag_ctl.patch`、f6832bbe4a に当てる) で同じ道筋を回して確かめた。今までの成果連動の打ち切りも同じ `ctl` を使うので、既定でも成分に分かれたサブ MIP には効いていない。
 - **時間の上限で道筋が変わる**: supportcase7 1T 種 1 の既定は FVQq の値が 149 ノード、こちらは 159 ノード。上限の違い (600 秒と 300 秒) で、根のカットの時間の上限が
   60 秒と 30 秒になるため。同じビルドを 600 秒で回すと 149 ノード・根の下界 −1197.5987 で一致した。
+
+## v3 への切り替え (09:20 UTC)
+
+v3 (c5b3ab6b53・3fcced9d92) は、入のとき外側の根のサブ MIP でノードの上限・成果連動・停滞・NOSOL_CAP も使わない。v2 の 6 問はほとんどがその打ち切り (NodeLimit) で
+止まっていたので、入の側は v3 (札 `sv`) で測り直す。作業木 es_sub は f6832bbe4a に v3 の 2 コミットと診断の行 `SSCTL taken: …` だけを足したもの
+(res.jsonl の src は手元だけのコミット 8212df5479)。切のときの道筋は変わらないので、済んだ既定の走はそのまま使う。このため先の 6 問は既定と入が交互でなく、約 2 時間離れている。
+v2 の入 (札 `ss`) は 6 問で終わり。成分に分かれたときの不具合は v3 にも残っている。
+
+## 台の再起動 (09:30 UTC)
+
+再起動で台の CPU が 2.60GHz から 2.10GHz に変わった。前の台 (札 def・ss・sv) で v3 の組がそろったのは supportcase7 1T と unitcal_7 1T・4T だけ。
+残りの 10 問は、台をまたいで秒を比べないように、既定も今の台で測り直す (札 `bdef`・`bsv`)。
