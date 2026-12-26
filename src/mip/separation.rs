@@ -3841,6 +3841,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 cutstop = "gap_closed";
                 break;
             }
+            // 試作 `ENOMOTO_MIP_OBJUB` の `c`: 解が良くなっていて縮みが見合うなら、カットのループを抜けて再スタートへ
+            if !self.params.submip && job.is_none() && !self.early_restart && self.objub_restart_due() {
+                self.objub_due = true;
+                self.early_restart = true;
+                self.er_at.get_or_insert_with(std::time::Instant::now);
+                self.l63_cut_left = true;
+                cutstop = "early_restart";
+                break;
+            }
             if rr2_m && round_ctr >= 1 && !self.early_restart && !self.rr2_m_off {
                 // 残りのラウンドの見込み: ここまでの 1 ラウンドの平均の秒 × 残りのラウンドの数
                 // 1 スレッドの決定的な時計 ([`super::solver::rr2_det`]) なら手間の秒

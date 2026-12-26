@@ -3358,6 +3358,11 @@ fn diag_predump(prob: Option<(&MipProblem, &[crate::presolve::PostsolveStep], &[
     std::process::exit(0);
 }
 
+/// 求解を回すスレッドのスタックの大きさ。再スタートは求解の入れ子の呼び出し (1 段で約 0.2 MB) で、回数の上限は既定で外してある
+/// (NOCONST の `rstmax`) ので、rayon の既定の 2 MB では約 10 回の再スタートであふれて落ちていた (analysis/objub_20261226 の 5 節)。
+/// 使った分しか実メモリは取られない
+pub(crate) const SOLVE_STACK: usize = 256 << 20;
+
 /// 試作 `ENOMOTO_MIP_PERMRACE` (既定では使わない。analysis/robust2_20261114.md の「4」): スレッドを半分ずつに分け、元の問題と
 /// 行・列を並べ替えた同値な問題 ([`permuted_problem`]) を同時に解く。並べ替えると前処理の後の列の順・同点の崩し方・候補の順が
 /// 変わり、流れ (崖のどちら側に落ちるか) が別になる (analysis/robust_20261114.md: 揺れの元は種より並べ替えのほうが大きい)。

@@ -51,11 +51,11 @@ pub(crate) fn note(z: f64) {
     LAST.with(|c| c.set((c.get().0.min(z), c.get().1)));
 }
 
-/// `c`: 解の値 `z` が前に見積もった値より良ければ、今の大域的な境界 `lo`・`up` にそれを足した縮みを見積もって返す (前と同じ値なら `None`)。
+/// `c`: 解の値 `z` が前に見積もった値より良ければ、今の大域的な境界 `lo`・`up` にそれを足した縮みを見積もって返す (許容誤差の分しか良くなっていなければ `None`)。
 /// 見積もりの手間の合計は全体の 1/20 まで (届かなければ後の機会に回す)
 pub(crate) fn new_shrink(p: &MipProblem, lo: &[f64], up: &[f64], z: f64) -> Option<(f64, usize, usize)> {
     let (last, work) = LAST.with(|c| c.get());
-    if !(z < last - 1e-9 * z.abs().max(1.0)) || work * 20.0 > crate::ticks::total() {
+    if !(z < last - super::domain::FEASTOL * z.abs().max(1.0)) || work * 20.0 > crate::ticks::total() {
         return None;
     }
     if sole(p).is_none() && !has('m') {
