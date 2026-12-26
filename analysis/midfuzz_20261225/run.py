@@ -42,6 +42,9 @@ FEAT = dict(
     dwlb=r'MIP: DWBOUND: lower bound',                                  # DWBOUND: 下界を返した
     dwsol=r'MIP: DWBOUND: solution offered: accepted true',             # DWBOUND: 解を渡して受け入れられた
     dwpr=r'MIP: DWBOUND: the column generation proves',                 # DWBOUND: 列生成で (より良い) 解が無いと示した
+    dwturn=r'MIP: DWBOUND turn \d+:',                                    # DWBOUND: 1T で列生成の番が回った
+    dwrole=r'MIP: DWBOUND role (?!rests)',                              # DWBOUND: 4T で従が役を終えた
+    dwrest=r'MIP: DWBOUND role rests',                                  # DWBOUND e: 4T で役が一時木に戻った
     dstk=r'MIP: DUALSTACK: LP ',                                        # DUALSTACK を使った
     acfx=r'interior rounding: ENOMOTO_MIP_HO4_ACFIX=d: LP bounds',      # HO4_ACFIX=d で固定を試した
     errens=r'MIP: ERRENS: the sub-MIP heuristics before the early restart improved', # ERRENS で解が良くなった
