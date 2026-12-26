@@ -6,7 +6,7 @@ for p in sys.argv[4:]:
         for v in (("hf", "hd") if k % 2 == 0 else ("hd", "hf")):
             e = {a: b for a, b in os.environ.items() if not a.startswith("ENOMOTO_")}
             e.update(OPENBLAS_NUM_THREADS="1", ENOMOTO_MIP_THREADS="1", ENOMOTO_T_MIP_SEED="1", PYTHONPATH=W + "/python")
-            if v == "hd": e["ENOMOTO_MIP_CUTSEL_PROBE_SEP1"] = "1"
+            e["ENOMOTO_MIP_CUTSEL_PROBE_SEP1"] = "1" if v == "hd" else "0"
             a = resource.getrusage(resource.RUSAGE_CHILDREN).ru_utime
             r = subprocess.run(["python3", W + "/scripts/run_miplib_benchmark.py", "--worker-ours", f"/home/user/enomoto_solver/.miplib_cache/{p}.mps", "--time-limit", "300", "--threads", "1"], env=e, cwd="/", capture_output=True, text=True).stdout
             u = resource.getrusage(resource.RUSAGE_CHILDREN).ru_utime - a
