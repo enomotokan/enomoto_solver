@@ -82,6 +82,7 @@ struct Fj {
     fresh: bool,
     weight_inc: f64,
     effort: u64,
+    rows: FjRows,
     eq_tol: f64,
     viol_tol: f64,
     rng: u64,
@@ -95,6 +96,20 @@ struct Fj {
     /// 目的の項の符号 (既定 −1 = 目的が下がる手のスコアが正)。`ENOMOTO_MIP_FJ_OBJSIGN=0` で +1 (HiGHS の写しの誤った向き。[`fj2_search_from`])
     obj_sign: f64,
 }
+
+/// FJ の仕事の秒の見積もり (`ENOMOTO_MIP_DET1T` の `J` の時計 [`crate::ticks::fj_clock`]) のための、触った行の数。手間 `effort` (触った非零) だけでは
+/// 1 手間の秒が問題により 2〜19 ns とぶれる: 短い行をたくさん触る問題では、行の見出しの読み出しが重い (analysis/det1tfj_20261225)
+#[derive(Clone, Copy, Default)]
+struct FjRows {
+    /// 重みを上げた行 ([`Fj::update_weights`])
+    weight: u64,
+    /// 動いた列の行 ([`Fj::do_move`])
+    moved: u64,
+}
+
+/// 見積もりの重み (ns): 触った非零 1 つ、重みを上げた行 1 本、動いた列の行 1 本、組み立ての非零 1 つ。0.3 秒を超えた FJ2 102 回・44 問の実測に
+/// 相対誤差で合わせた (analysis/det1tfj_20261225/fit.py。見積もり ÷ 実測は 0.34〜1.98)
+const FJ_NS: [f64; 4] = [3.7, 94.0, 24.0, 38.0];
 
 /// [`FjMat`] の 1 要素 (列または FJ の行の番号, 係数)。12 バイト (`(u32, f64)` は詰め物で 16 バイト)
 #[derive(Clone, Copy)]
@@ -337,6 +352,11 @@ impl Fj {
         }
     }
 
+    /// ここまでの仕事の秒の見積もり (ns、[`FJ_NS`])
+    fn ns(&self) -> f64 {
+        FJ_NS[0] * self.effort as f64 + FJ_NS[1] * self.rows.weight as f64 + FJ_NS[2] * self.rows.moved as f64
+    }
+
     fn reset_moves(&mut self, m: &FjMat, v: usize) {
         self.effort += m.col(v).len() as u64;
         self.update_value(m, v);
@@ -375,6 +395,7 @@ impl Fj {
                 }
                 let c = self.cons[ci];
                 dt += c.len as u64;
+                self.rows.weight += 1;
                 for &Ent(j, a) in m.row(&c) {
                     let j = j as usize;
                     let cand = c.lhs + a * (self.moves[j].value - self.x[j]);
@@ -492,6 +513,7 @@ impl Fj {
             // 行の中では変わらない (左辺はもう新しい値)
             let c = self.cons[ci];
             self.effort += c.len as u64;
+            self.rows.moved += 1;
             // `ENOMOTO_MIP_EFFFIX` の `j`: 行の重みと、行の今と前の左辺の点数は、行の中で変わらないので 1 度だけ計る (式は同じでビットで同じ値)
             let (w0, so, sn) = if self.jfast { (c.weight, c.score(old_lhs), c.score(new_lhs)) } else { (0.0, 0.0, 0.0) };
             for &Ent(j, b) in m.row(&c) {
@@ -644,6 +666,7 @@ fn fj_build(p: &super::problem::MipProblem, lo: &[f64], up: &[f64], start: Optio
         weight_inc: 1.0,
         fresh: env_str!("ENOMOTO_MIP_FJ_FRESH").is_some(),
         effort: 0,
+        rows: FjRows::default(),
         eq_tol: 1e-9,
         viol_tol: feastol,
         rng: seed | 1,
@@ -840,6 +863,7 @@ fn fj2_total_cap(nnz: u64, mult: u64) -> u64 {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn fj2_search_shared(p: &super::problem::MipProblem, lo: &[f64], up: &[f64], start: Option<&[f64]>, time_cap: f64, seed: u64, stop: Option<&std::sync::atomic::AtomicBool>, share: Option<&FjShare>) -> Option<Vec<f64>> {
     let _tk = crate::mip::tkscan::span("fj2");
+    let t_b = Instant::now();
     let n = p.n;
     if n == 0 {
         return None;
@@ -847,7 +871,9 @@ pub(super) fn fj2_search_shared(p: &super::problem::MipProblem, lo: &[f64], up: 
     let t_end = Instant::now() + crate::cancel::secs(time_cap);
     // 試作 `ENOMOTO_MIP_TICKS` の `j` ([`crate::ticks::vclock`]): 終わりを手間で数える
     let tk_end = crate::ticks::vclock().then(|| crate::ticks::total() + time_cap.max(0.0) * 1e9);
-    let past_end = || match tk_end { Some(e) => crate::ticks::total() >= e, None => hold_now() >= t_end };
+    // `ENOMOTO_MIP_DET1T` の `J` ([`crate::ticks::with_fj_clock`]): 終わりを FJ の仕事の ns ([`Fj::ns`]) で数える
+    let fj_end = crate::ticks::fj_clock().map(|t| t + time_cap.max(0.0) * 1e9);
+    let past_end = || if let (Some(e), Some(t)) = (fj_end, crate::ticks::fj_clock()) { t >= e } else { match tk_end { Some(e) => crate::ticks::total() >= e, None => hold_now() >= t_end } };
     let halt = || stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) || past_end();
     let (mut s, mat, nnz, obj_ci) = fj_build(p, lo, up, start, seed, true, share, &halt)?;
     let mat = &*mat;
@@ -871,6 +897,8 @@ pub(super) fn fj2_search_shared(p: &super::problem::MipProblem, lo: &[f64], up: 
     let mut best_pt: Option<Vec<f64>> = None;
     let mut effort_last_improve = 0u64;
     let mut effort_last_check = 0u64;
+    crate::ticks::fj_clock_add(FJ_NS[3] * nnz as f64);
+    let (ns0, mut ns_last) = (s.ns(), s.ns());
     let t0 = Instant::now();
     let mut why = "select";
     let mut steps = 0u64;
@@ -932,6 +960,9 @@ pub(super) fn fj2_search_shared(p: &super::problem::MipProblem, lo: &[f64], up: 
         if check {
             // 手間の単位 ([`crate::ticks`]): 前の確認からの effort を足す (手間の期限も見る)
             crate::ticks::add(crate::ticks::HEUR, s.effort - effort_last_check);
+            let ns = s.ns();
+            crate::ticks::fj_clock_add(ns - ns_last);
+            ns_last = ns;
             effort_last_check = s.effort;
             if s.effort - effort_last_improve > max_since || (s.effort > max_total && !no_total_cap) {
                 if lv_restart && best_x.is_none() && s.effort <= max_total {
@@ -1062,6 +1093,7 @@ pub(super) fn fj2_search_shared(p: &super::problem::MipProblem, lo: &[f64], up: 
         }
     }
     crate::ticks::add(crate::ticks::HEUR, s.effort.saturating_sub(effort_last_check));
+    crate::ticks::fj_clock_add(s.ns() - ns_last);
     crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::FJ_TOTAL, s.effort as f64, max_total as f64);
     crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::FJ_SINCE, (s.effort - effort_last_improve) as f64, max_since as f64);
     FJ_LAST.with(|c| c.set((start_viol, first_steps, first_effort, steps)));
@@ -1070,11 +1102,16 @@ pub(super) fn fj2_search_shared(p: &super::problem::MipProblem, lo: &[f64], up: 
     }
     if env_str!("ENOMOTO_MIP_FJ_DEBUG").is_some() {
         eprintln!(
-            "MIP:   FJ2{repaired}: {} rows (as inequalities), {} nonzeros, {steps} steps, effort {} (max {max_total}), least violated rows {best_viol}, found {} (objective {best_obj:.6e}), stopped by {why}, restarts {fj_restarts}, chain {chain_ok}/{chain_tries} ({chain_cols} columns, check same {chain_same} differ {chain_diff}), {:.2}s",
+            "MIP:   FJ2{repaired}: {} rows (as inequalities), {} nonzeros, {steps} steps, effort {} (max {max_total}), least violated rows {best_viol}, found {} (objective {best_obj:.6e}), stopped by {why}, restarts {fj_restarts}, chain {chain_ok}/{chain_tries} ({chain_cols} columns, check same {chain_same} differ {chain_diff}), rows touched {}+{}, estimated {:.3}s + build {:.3}s, build {:.3}s, {:.3}s",
             s.cons.len(),
             nnz,
             s.effort,
             best_x.is_some(),
+            s.rows.weight,
+            s.rows.moved,
+            (s.ns() - ns0) * 1e-9,
+            FJ_NS[3] * nnz as f64 * 1e-9,
+            (t0 - t_b).as_secs_f64(),
             t0.elapsed().as_secs_f64()
         );
     }

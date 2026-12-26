@@ -196,6 +196,23 @@ impl<'a> Rewrite<'a> {
     }
 }
 
+/// 2 項の等式行 `pivot` (右辺 `rhs`) で列を消したとき ([`super::doubleton`])、その列の境界の項 (`係数 × 境界` = `side`) を右辺に移した不等式 `new` の誤差:
+/// 等式行の誤差と、その引き算の丸め。返り値は [`put`] と同じ。等式行に誤差がなければ何もしない (丸めだけで緩めると、正しく解けていた
+/// fuzz_smallcoef 種 887 が結論なしになった)。引き継がないと、誤差 0.037 の行から作った整数列の下限が 3 から 4 に丸まり、最適解を切った
+/// (種 3749、analysis/widecoef_20261224 の 33 節)。1 列だけの列の消去 ([`super::colsingleton`]) では効く種がなく、入れていない。
+/// `ENOMOTO_T_ROWERR_BOUNDROW=0` で以前の動き
+pub(crate) fn bound_row(pivot: &[(usize, f64)], rhs: f64, side: f64, new: &[(usize, f64)]) -> f64 {
+    if tunable!("ENOMOTO_T_ROWERR_BOUNDROW", 1usize, usize) == 0 || !on() {
+        return 0.0;
+    }
+    let from = get(pivot.iter().copied());
+    if from == 0.0 {
+        return 0.0;
+    }
+    let err = from + f64::EPSILON * (rhs.abs() + side.abs());
+    put(new, err, true)
+}
+
 /// 誤差のある行 `old` を `new` に書き換えたとき、誤差を引き継ぐ。返り値は [`put`] と同じ
 pub(crate) fn carry(old: &[(usize, f64)], new: &[(usize, f64)]) -> f64 {
     if any() { put(new, get(old.iter().copied()), true) } else { 0.0 }

@@ -41,7 +41,7 @@ def solve(p, mps, c, env_add, seed, log):
 
 try:
     for seed in SEEDS:
-        OUT = D / f"res_p58_s{seed}_{a}_{b}.jsonl"
+        OUT = D / f"res_p58{os.environ.get('TAG', '')}_s{seed}_{a}_{b}.jsonl"
         done = {}
         if OUT.exists():
             for l in OUT.read_text().splitlines():
@@ -51,7 +51,7 @@ try:
         for i in range(a, b):
             p = probs[i]
             need = [c for c in cfgs if (p, c) not in done]
-            if not need:
+            if not need or p in os.environ.get("SKIP", "").split():
                 continue
             if STOP is not None and time.time() - t_start > STOP:
                 print("区切りの時間を過ぎたので止める"); raise SystemExit

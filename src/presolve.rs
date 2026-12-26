@@ -67,22 +67,6 @@ use crate::params::presolve::{
 /// 消さず、境界の伝播で得た整数列の境界を丸める (計画書 §7)。
 thread_local! {
     static INT_MASK: std::cell::RefCell<Option<std::rc::Rc<Vec<bool>>>> = const { std::cell::RefCell::new(None) };
-    static HELD: std::cell::RefCell<Option<std::rc::Rc<Vec<bool>>>> = const { std::cell::RefCell::new(None) };
-}
-
-/// 試作 `ENOMOTO_MIP_ORBHIDE` の `k`: 代入で消さない列の印を置き、前の印を返す。整数最適化の前処理 ([`int_mask`] のある間) だけで効く
-pub(crate) fn set_held(m: Option<Vec<bool>>) -> Option<std::rc::Rc<Vec<bool>>> {
-    HELD.with(|h| h.replace(m.map(std::rc::Rc::new)))
-}
-
-/// [`set_held`] の返した前の印を戻す
-pub(crate) fn put_held(m: Option<std::rc::Rc<Vec<bool>>>) {
-    HELD.with(|h| *h.borrow_mut() = m);
-}
-
-/// 列 `j` を代入で消さないか ([`set_held`])。`n` は今の問題の列の数 (前処理の中で解く別の問題には当てない)
-pub(crate) fn held(j: usize, n: usize) -> bool {
-    HELD.with(|h| h.borrow().as_ref().is_some_and(|v| v.len() == n && v[j])) && int_mask().is_some()
 }
 
 /// 現在の整数列の印 (整数最適化の前処理中でなければ `None`)。
