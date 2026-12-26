@@ -3,7 +3,8 @@
 python objrange.py パッケージ MPS の置き場 作業の置き場 出力.jsonl [並列] [問題 ...]
   L・U は analysis/ の記録 (sidebyside_20261224 など、既定の設定) の root_bound と、60 秒までの最良の解の値 (なければ終わりの解)。
   base 何も足さない / U 上限だけ / L 下限だけ / LU 両方。目的が 1 列ならその列の境界、2 列以上なら行 L <= c x <= U を足す。どちらも 1e-6 (相対) 緩める。
-  値は前処理の後の (行, 固定でない列, 非零)。足した目的の行も数に入る (U・L・LU で共通)。
+  値は本番の前処理の後の根の LP の (行, 固定でない列, 非零)。初めの版は畳み込みの判定用の簡易版 (presolve_for_fold) の数で、誤りだった。
+  足した目的の行も数に入る (U・L・LU で共通)。
 """
 import glob, json, os, re, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
@@ -32,15 +33,17 @@ def read(f):
 
 
 def pre(f, tag):
+    """本番の道で解き始め、最初の `root LP size` の行 (前処理・対称性の行の後) が出たら止める"""
     e = {k: v for k, v in os.environ.items() if not k.startswith('ENOMOTO_')}
-    e.update(OPENBLAS_NUM_THREADS='1', PYTHONPATH=pkg, ENOMOTO_MIP_SUMFOLD_DUMP=tag, ENOMOTO_MIP_THREADS='1', ENOMOTO_MIP_LOG='1'); t = time.time()
-    try: r = subprocess.run([sys.executable, '-B', R + '/bounds.py', '--one', f, '300', '1'], env=e, capture_output=True, text=True, cwd='/', timeout=400)
-    except subprocess.TimeoutExpired: return dict(st='timeout')
-    s = round(time.time() - t, 1); g = r.stdout + r.stderr
-    if not os.path.exists(tag + '.p.mps'):
-        j = [l for l in g.splitlines() if l.startswith('{"sense"')]; return dict(st=json.loads(j[-1])['status'] if j else 'none', s=s)
-    h = read(tag + '.p.mps'); lp = h.getLp()
-    return dict(p=[h.getNumRow(), int((np.array(lp.col_lower_) < np.array(lp.col_upper_)).sum()), h.getNumNz()], coef=sum(map(int, re.findall(r'tightened (\d+) coefficients', g))), s=s)
+    e.update(OPENBLAS_NUM_THREADS='1', PYTHONPATH=pkg, ENOMOTO_MIP_THREADS='1', ENOMOTO_MIP_LOG='1'); t = time.time(); coef = 0; j = None; P = None
+    q = subprocess.Popen([sys.executable, '-B', R + '/bounds.py', '--one', f, '300', '0'], env=e, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace', cwd='/')
+    for l in q.stdout:
+        if P is None and (m := re.search(r'presolve: tightened (\d+) coefficients', l)): coef += int(m[1])
+        if m := re.search(r'MIP: root LP size: rows (\d+), free columns (\d+), nonzeros (\d+)', l):
+            P = [int(x) for x in m.groups()]; q.kill(); break
+        if l.startswith('{"sense"'): j = json.loads(l)
+    q.wait(); s = round(time.time() - t, 1)
+    return dict(p=P, coef=coef, s=s) if P else dict(st=j['status'] if j else 'none', s=s)
 
 
 def one(n, L, U, F):
