@@ -194,7 +194,7 @@ impl MipParams {
     /// 割合で決める量 (時間の上限の x 倍) の基準。`ENOMOTO_MIP_TIMEDEP` の `b` (既定、analysis/timedep_20261114.md・det1t_20261120) なら外側の求解では
     /// 元の時間上限 `tl_base` (前処理・再スタートに使った壁時計の秒で変わらない)、それ以外は `time_limit` (残り時間)。期限は `time_limit` のまま
     pub fn frac_tl(&self) -> f64 {
-        if !self.submip && self.tl_base.is_finite() && super::timedep('b') {
+        if self.tl_base.is_finite() && ((!self.submip && super::timedep('b')) || (self.submip && substop())) {
             self.tl_base
         } else {
             self.time_limit
@@ -43533,7 +43533,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_OBJUB` の `a`・`k`: 解の値を目的の列の境界にして渡す (刈りの上限でなく解の値そのもの。暫定解を外さないため)
         if super::objub::pre_on() && !self.params.submip {
             let z = self.objub_z();
-            let put = if let Some(j) = super::objub::sole(p) {
+            let put = if super::objub::has('p') {
+                let k = super::objub::apply_to_restart(p, &mut glo, &mut gup, z, self.params.verbose);
+                if self.params.verbose {
+                    eprintln!("MIP: OBJUB p: restart {}: {k} columns tightened by the solution value {z:.10e}", self.params.restarts + 1);
+                }
+                false
+            } else if let Some(j) = super::objub::sole(p) {
                 super::objub::clamp(p.cost[j], &mut glo[j], &mut gup[j], super::objub::col_value(p, j, z))
             } else if let Some((r, b)) = super::objub::row(p, z) {
                 rows.push(r);
@@ -44578,7 +44584,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.alns_srwin = (self.alns_srwin.1, (self.lns_ticks, self.alns_lns_gain));
             }
             let (wl, wg) = self.alns_srwin.0;
-            let r_lns = (self.alns_lns_gain - wg + r_tree * piece) / ((self.lns_ticks - wl).max(0.0) + piece) * self.alns_sr_frac();
+            let lns_w = (self.lns_ticks - wl).max(0.0) + piece;
+            // `t` ([`super::alns_cp::sr_tree_prior`]): 木の側にも ALNS-CP と同じ仮の 1 回 (手間 `LNS_CALL_MIN`、仮の 1 回を足さない r_lns の速さ) を足す。
+            // qiu では木の初めに Φ が減らず r_tree が 0 に張り付き、成功の割合が 0.005 でも share = 1 (割合 1.0) のままだった
+            let r_tree = if super::alns_cp::sr_tree_prior() {
+                let r_lns0 = (self.alns_lns_gain - wg) / lns_w * self.alns_sr_frac();
+                (((p0 - phi) - self.alns_lns_gain).max(0.0) + r_lns0 * piece) / (tree_tk + piece)
+            } else {
+                r_tree
+            };
+            let r_lns = (self.alns_lns_gain - wg + r_tree * piece) / lns_w * self.alns_sr_frac();
             return Some((r_lns, r_tree));
         }
         let (wl, wg) = self.alns_win.1;
