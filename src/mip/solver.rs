@@ -24377,6 +24377,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                 }
                                 if self.nodes.saturating_sub(k) >= k.max(tunable!("ENOMOTO_T_MIP_SUBMIP_OUTCOME_MIN_NODES", 50u64, u64)) {
                                     self.dbg_submip_stop("outcome");
+                                    // 診断 `ENOMOTO_MIP_SUBAE_DIAG` (既定は切): 外側の根のサブ MIP が成果連動の打ち切りで止まるとき、手元の解が外側の
+                                    // 打ち切り値より悪い (`SUBA_STOP=e` なら打ち切りが始まらず、止まらなかった) かを 1 行出す (analysis/hloss_20261226)
+                                    if env_str!("ENOMOTO_MIP_SUBAE_DIAG").is_some() {
+                                        let outer = self.root_submip.as_ref().map_or(f64::INFINITY, |c| c.best());
+                                        let lim = self.params.cutoff.min(outer);
+                                        let z = self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z);
+                                        let worse = lim.is_finite() && !(z <= lim + 1e-9 * lim.abs().max(1.0));
+                                        eprintln!("MIP: SUBAE_DIAG: outcome stop at {} nodes (last improvement {k}), sub-MIP best {z:.10e}, outer limit {lim:.10e}, worse {worse}", self.nodes);
+                                    }
                                     return self.finish_limit(MipStatus::NodeLimit, Some(&n));
                                 }
                             }
