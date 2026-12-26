@@ -2837,6 +2837,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let hdiag = env_str!("ENOMOTO_MIP_MEMBQ_HDIAG").is_some() && !self.params.submip && self.nodes > 1;
         let hdiag_obj = r.objective;
         self.submip_nosol_timeout = r.status == super::solver::MipStatus::TimeLimit && r.x.is_none();
+        self.submip_root_undone = self.submip_nosol_timeout && r.nodes == 0 && r.best_bound == f64::NEG_INFINITY;
         self.heur_iters += r.lp_iterations;
         let acc = match r.x {
             Some(x) => {
@@ -4446,8 +4447,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let piece = tunable!("ENOMOTO_T_MIP_LNS_CALL_MIN", 0.3, f64) * 1e9;
             let split = crate::ticks::has_budget() && super::alns_cp::split_on();
             let mut any = false;
+            let lnsneed = split && super::solver::lnsneed_on();
             let _ = crate::memguard::take_denied();
             loop {
+                let piece = piece.max(self.lns_need);
+                self.submip_root_undone = false;
+                let tk_call = crate::ticks::total();
                 let pack = self.packalns_weight();
                 let k = super::alns_cp::pick_with(self.lcgnbr_ok(), pack);
                 let z0 = self.incumbent.as_ref().map(|(z, _)| *z).unwrap();
@@ -4459,12 +4464,24 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.alns_cp_run(k, x)
                 };
                 self.heur_label = "";
+                // `ENOMOTO_MIP_LNSNEED`: 根の LP に収まらなかったら、次に要る手間を使った手間の倍にする
+                if lnsneed && self.submip_root_undone {
+                    self.lns_need = self.lns_need.max(2.0 * (crate::ticks::total() - tk_call));
+                    if self.params.verbose {
+                        eprintln!("MIP: LNSNEED: node {} the sub-MIP did not finish its root LP in {:.3} tick-s, next need {:.3}", self.nodes, (crate::ticks::total() - tk_call) * 1e-9, self.lns_need * 1e-9);
+                    }
+                }
                 let z1 = self.incumbent.as_ref().map(|(z, _)| *z).unwrap();
                 // 試作の近傍 (k ≥ 3) の分も、呼ぶ時期・予算の決め方 (腕の合計だけを使う) に足す
                 let ka = k.min(self.alns_count.len() - 1);
                 self.alns_count[ka] += 1;
                 self.alns_reward[ka] += if ok && z1 < z0 { 1.0 + ((z0 - z1) / z0.abs().max(1.0)).min(1.0) } else { 0.0 };
                 any |= ok;
+                // 試作 `ENOMOTO_MIP_ALNSSR` ([`super::alns_cp::sr_on`]): 成功の割合の数え (呼んだ回, 改善した回)
+                if super::alns_cp::sr_on() {
+                    self.alns_sr.0 += 1;
+                    self.alns_sr.1 += (z1 < z0) as u32;
+                }
                 if z1 < z0 {
                     // Φ ([`Self::alns_rates`]) の減り: 主ギャップの減り × 未処理の重み (相対改善でなく、Φ と同じ式で測る)
                     let lb = self.global_lower_bound();
@@ -4473,7 +4490,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): サブ MIP の写しを持てなかったなら止める (手間を使わないので、続けると予算が尽きない)
                 // 木が閉じた (`root_dead`: 打ち切り値より良い解がどこにもない) なら止める (近傍は全部すぐ実行不能になり、手間を使わない)
-                if !split || ok || crate::ticks::left() <= 0.0 || self.time_up() || self.incumbent.is_none() || crate::memguard::take_denied() || self.dom.root_dead {
+                if !split || ok || crate::ticks::left() <= 0.0 || crate::ticks::left() < self.lns_need || self.time_up() || self.incumbent.is_none() || crate::memguard::take_denied() || self.dom.root_dead {
                     break;
                 }
             }
