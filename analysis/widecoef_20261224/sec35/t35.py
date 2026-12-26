@@ -1,4 +1,4 @@
-"""main の P58 の秒 (直列): libm4 = 0.3.4、libk4 = 0.3.5 向けの差分。問題ごとに 2 版を続けて (順は問題ごとに入れ替え)。t35.py スレッド 秒 出力。途中から続けられる"""
+"""main の P58 の秒 (直列): libm4 = 0.3.4、libk5 = 0.3.5 向けの差分 B。問題ごとに 2 版を続けて (順は問題ごとに入れ替え)。t35.py スレッド 秒 出力。途中から続けられる"""
 import sys,json,os,subprocess
 S="/tmp/claude-0/s/690987479085/scratchpad"; R="/home/user/enomoto_solver"; T,TL,out=sys.argv[1:4]
 ns=[]
@@ -6,7 +6,7 @@ for x in json.load(open(R+"/analysis/turia_20261225/jobs5.json"))[:68]:
     if x[0] not in ns: ns.append(x[0])
 done={tuple(json.loads(l)[:2]) for l in open(out)} if os.path.exists(out) else set()
 for i,n in enumerate(ns):
-    for a in ("libm4","libk4")[::1 if i%2 else -1]:
+    for a in ("libm4","libk5")[::1 if i%2 else -1]:
         if (n,a) in done: continue
         e={k:v for k,v in os.environ.items() if not k.startswith("ENOMOTO_")}
         e.update(PYTHONPATH=f"{S}/{a}/python",OPENBLAS_NUM_THREADS="1",ENOMOTO_MIP_THREADS=T,ENOMOTO_MIP_LOG="1")
