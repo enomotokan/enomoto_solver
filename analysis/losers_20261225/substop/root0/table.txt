@@ -298,6 +298,49 @@ def: time_limit 300.1s 解 1666 下界 3.768413066e-15 ノード 7 | サブ MIP 
 ss: time_limit 300.1s 解 1676 下界 3.768413066e-15 ノード 0 | サブ MIP 2 回 手間 76.9s (大きい順 76.9 0.0) | 停止 0 | 再スタート 0/0
      > MIP:   SUBFIX RENS try 1: target 0.60, fixing rate 0.60, depth 9714, 0 backtracks, 11898 free integer columns of 29747, status Some(NodeLimit), nodes 250, accepted false, 115.95s (dive+sub 115.99s)
      最後の解: MIP: new incumbent 1.6760000000e3 at node 0 (0.21s) [tree]
+bdef: time_limit 300.1s 解 1666 下界 3.768413066e-15 ノード 13 | サブ MIP 3 回 手間 6.4s (大きい順 6.1 0.3 0.0) | 停止 0 | 再スタート 0/0
+     > MIP:   SUBFIX RENS try 1: target 0.60, fixing rate 0.60, depth 9714, 0 backtracks, 11898 free integer columns of 29747, status Some(TimeLimit), nodes 0, accepted false, 13.28s (dive+sub 13.33s)
+     > MIP: root heuristic RINS: found (0.37s)
+     最後の解: MIP: new incumbent 1.6660000000e3 at node 0 (152.34s) [RINS]
+bfx: time_limit 300.1s 解 1666 下界 3.768413066e-15 ノード 8 | サブ MIP 3 回 手間 7.3s (大きい順 7.0 0.3 0.0) | 停止 1 | 再スタート 0/0
+     MIP: SUBSTOP: stopping a root sub-MIP (no improvement): 0.000s of work, last improvement at -3.176s, nodes 0, root LP 3.027s, no-solution budget 108.159s
+     > SSCTL taken: rows 0 cols 3 budget 108.16s
+     > SSCTL taken: rows 0 cols 6 budget 108.16s
+     > SSCTL taken: rows 0 cols 9 budget 108.16s
+     > SSCTL taken: rows 0 cols 9 budget 108.16s
+     > SSCTL taken: rows 5221 cols 8457 budget 108.16s
+     > SSCTL taken: rows 5221 cols 8457 budget 108.16s
+     > MIP:   SUBFIX RENS try 1: target 0.60, fixing rate 0.60, depth 9714, 0 backtracks, 11898 free integer columns of 29747, status Some(TimeLimit), nodes 0, accepted false, 21.68s (dive+sub 21.73s)
+     > SSCTL taken: rows 0 cols 1 budget 108.16s
+     > SSCTL taken: rows 0 cols 1 budget 108.16s
+     > SSCTL taken: rows 0 cols 1 budget 108.16s
+     > SSCTL taken: rows 0 cols 1 budget 108.16s
+     > SSCTL taken: rows 0 cols 3 budget 108.16s
+     > SSCTL taken: rows 0 cols 3 budget 108.16s
+     > SSCTL taken: rows 0 cols 3 budget 108.16s
+     > SSCTL taken: rows 0 cols 3 budget 108.16s
+     > SSCTL taken: rows 0 cols 3 budget 108.16s
+     > SSCTL taken: rows 0 cols 3 budget 108.16s
+     > SSCTL taken: rows 0 cols 3 budget 108.16s
+     > SSCTL taken: rows 0 cols 3 budget 108.16s
+     > SSCTL taken: rows 0 cols 3 budget 108.16s
+     > SSCTL taken: rows 0 cols 3 budget 108.16s
+     > SSCTL taken: rows 0 cols 3 budget 108.16s
+     > SSCTL taken: rows 0 cols 3 budget 108.16s
+     > SSCTL taken: rows 0 cols 4 budget 108.16s
+     > SSCTL taken: rows 0 cols 4 budget 108.16s
+     > SSCTL taken: rows 0 cols 4 budget 108.16s
+     > SSCTL taken: rows 0 cols 4 budget 108.16s
+     > SSCTL taken: rows 0 cols 4 budget 108.16s
+     > SSCTL taken: rows 0 cols 4 budget 108.16s
+     > SSCTL taken: rows 0 cols 4 budget 108.16s
+     > SSCTL taken: rows 0 cols 5 budget 108.16s
+     > SSCTL taken: rows 0 cols 4 budget 108.16s
+     > SSCTL taken: rows 0 cols 5 budget 108.16s
+     > SSCTL taken: rows 0 cols 5 budget 108.16s
+     > SSCTL taken: rows 0 cols 15 budget 108.16s
+     > MIP: root heuristic RINS: found (0.39s)
+     最後の解: MIP: new incumbent 1.6660000000e3 at node 0 (166.29s) [RINS]
 
 ## highschool1-aigio 4T 種 1
 def: time_limit 300.2s 解 1998 下界 8.881784197e-14 ノード 85 | サブ MIP 2 回 手間 6.2s (大きい順 6.0 0.2) | 停止 0 | 再スタート 0/0
@@ -309,6 +352,37 @@ def: time_limit 300.2s 解 1998 下界 8.881784197e-14 ノード 85 | サブ MIP
 ss: time_limit 300.2s 解 1816 下界 8.881784197e-14 ノード 0 | サブ MIP 1 回 手間 150.3s (大きい順 150.3) | 停止 0 | 再スタート 0/0
      > MIP:   SUBFIX RENS try 1: target 0.60, fixing rate 0.60, depth 10276, 0 backtracks, 12512 free integer columns of 31282, status Some(TimeLimit), nodes 205, accepted false, 204.64s (dive+sub 204.68s)
      最後の解: MIP: new incumbent 1.8160000000e3 at node 0 (33.70s) [tree (LCG thread)]
+bdef: time_limit 300.1s 解 1710 下界 8.881784197e-14 ノード 170 | サブ MIP 8 回 手間 7.7s (大きい順 6.0 0.3 0.3 0.3) | 停止 0 | 再スタート 0/0
+     > MIP:   SUBFIX RENS try 1: target 0.60, fixing rate 0.60, depth 10276, 0 backtracks, 12512 free integer columns of 31282, status Some(TimeLimit), nodes 0, accepted false, 9.08s (dive+sub 9.16s)
+     > MIP:   parallel sub-MIP started (RENS): 5505 free columns of 320404
+     > MIP: PAR4ROLE s: fractional diving while waiting for 1 parallel sub-MIPs: none (0.09s), incumbent Some(1816.0) -> Some(1816.0) (71.84s)
+     > MIP:   parallel sub-MIP (RENS): status Infeasible, nodes 0, objective None, 0.09s
+     最後の解: MIP: new incumbent 1.7100000000e3 at node 103 (257.55s) [other thread: tree ALNS-CP graph]
+bfx: time_limit 300.1s 解 1912 下界 8.881784197e-14 ノード 191 | サブ MIP 13 回 手間 2.7s (大きい順 0.3 0.3 0.3 0.3) | 停止 0 | 再スタート 0/0
+     > MIP:   parallel sub-MIP started (RENS): 6255 free columns of 320404
+     > MIP: PAR4ROLE s: fractional diving while waiting for 1 parallel sub-MIPs: none (0.07s), incumbent Some(1956.0) -> Some(1956.0) (64.41s)
+     > MIP:   parallel sub-MIP (RENS): status Infeasible, nodes 0, objective None, 0.08s
+     > SSCTL taken: rows 0 cols 1 budget 83.15s
+     > SSCTL taken: rows 0 cols 1 budget 83.15s
+     > SSCTL taken: rows 0 cols 1 budget 83.15s
+     > SSCTL taken: rows 0 cols 1 budget 83.15s
+     > SSCTL taken: rows 0 cols 1 budget 83.15s
+     > SSCTL taken: rows 0 cols 1 budget 83.15s
+     > SSCTL taken: rows 0 cols 2 budget 83.15s
+     > SSCTL taken: rows 0 cols 3 budget 83.15s
+     > SSCTL taken: rows 0 cols 3 budget 83.15s
+     > SSCTL taken: rows 0 cols 4 budget 83.15s
+     > SSCTL taken: rows 0 cols 3 budget 83.15s
+     > SSCTL taken: rows 0 cols 3 budget 83.15s
+     > SSCTL taken: rows 0 cols 3 budget 83.15s
+     > SSCTL taken: rows 0 cols 4 budget 83.15s
+     > SSCTL taken: rows 0 cols 4 budget 83.15s
+     > SSCTL taken: rows 0 cols 4 budget 83.15s
+     > SSCTL taken: rows 0 cols 4 budget 83.15s
+     > SSCTL taken: rows 0 cols 4 budget 83.15s
+     > SSCTL taken: rows 0 cols 4 budget 83.15s
+     > MIP: root heuristic RINS: found (0.29s)
+     最後の解: MIP: new incumbent 1.9120000000e3 at node 101 (224.70s) [tree ALNS-CP graph]
 
 ## seymour1 1T 種 1
 bdef: optimal 117.3s 解 410.7637014 下界 410.7637014 ノード 2553 | サブ MIP 27 回 手間 18.8s (大きい順 6.1 6.0 0.3 0.3) | 停止 0 | 再スタート 0/0
@@ -399,6 +473,58 @@ bsv: time_limit 300.1s 解 242 下界 233 ノード 3 | サブ MIP 2 回 手間 
      > MIP:   SUBFIX RENS try 1: target 0.45, fixing rate 0.45, depth 28275, 0 backtracks, 70986 free integer columns of 127970, status Some(NodeLimit), nodes 102, accepted true, 32.62s (dive+sub 32.70s)
      > MIP: root heuristic RENS: found (32.72s)
      最後の解: MIP: new incumbent 2.4200000000e2 at node 0 (114.32s) [RENS]
+bfx: time_limit 300.1s 解 290 下界 233 ノード 9 | サブ MIP 3 回 手間 15.3s (大きい順 14.2 0.8 0.2) | 停止 1 | 再スタート 0/1
+     MIP: SUBSTOP: stopping a root sub-MIP (no improvement): 0.000s of work, last improvement at -6.115s, nodes 0, root LP 5.947s, no-solution budget 105.305s
+     > SSCTL taken: rows 0 cols 2 budget 105.30s
+     > SSCTL taken: rows 0 cols 3 budget 105.30s
+     > SSCTL taken: rows 0 cols 3 budget 105.30s
+     > SSCTL taken: rows 0 cols 3 budget 105.30s
+     > SSCTL taken: rows 0 cols 4 budget 105.30s
+     > SSCTL taken: rows 0 cols 4 budget 105.30s
+     > SSCTL taken: rows 0 cols 4 budget 105.30s
+     > SSCTL taken: rows 0 cols 4 budget 105.30s
+     > SSCTL taken: rows 0 cols 4 budget 105.30s
+     > SSCTL taken: rows 0 cols 4 budget 105.30s
+     > SSCTL taken: rows 0 cols 4 budget 105.30s
+     > SSCTL taken: rows 0 cols 4 budget 105.30s
+     > SSCTL taken: rows 0 cols 4 budget 105.30s
+     > SSCTL taken: rows 0 cols 4 budget 105.30s
+     > SSCTL taken: rows 0 cols 4 budget 105.30s
+     > SSCTL taken: rows 0 cols 4 budget 105.30s
+     > SSCTL taken: rows 0 cols 6 budget 105.30s
+     > SSCTL taken: rows 0 cols 8 budget 105.30s
+     > SSCTL taken: rows 0 cols 8 budget 105.30s
+     > SSCTL taken: rows 0 cols 10 budget 105.30s
+     > SSCTL taken: rows 0 cols 8 budget 105.30s
+     > SSCTL taken: rows 39747 cols 38600 budget 105.30s
+     > SSCTL taken: rows 39747 cols 38600 budget 105.30s
+     > MIP:   SUBFIX RENS try 1: target 0.45, fixing rate 0.45, depth 28275, 0 backtracks, 70986 free integer columns of 127970, status Some(TimeLimit), nodes 0, accepted true, 7.21s (dive+sub 7.29s)
+     > MIP: root heuristic RENS: found (7.31s)
+     > SSCTL taken: rows 0 cols 1 budget 105.30s
+     > SSCTL taken: rows 0 cols 1 budget 105.30s
+     > SSCTL taken: rows 0 cols 1 budget 105.30s
+     > SSCTL taken: rows 0 cols 1 budget 105.30s
+     > SSCTL taken: rows 0 cols 1 budget 105.30s
+     > SSCTL taken: rows 0 cols 1 budget 105.30s
+     > SSCTL taken: rows 0 cols 1 budget 105.30s
+     > SSCTL taken: rows 0 cols 1 budget 105.30s
+     > SSCTL taken: rows 0 cols 1 budget 105.30s
+     > SSCTL taken: rows 0 cols 1 budget 105.30s
+     > SSCTL taken: rows 0 cols 2 budget 105.30s
+     > SSCTL taken: rows 0 cols 2 budget 105.30s
+     > SSCTL taken: rows 0 cols 2 budget 105.30s
+     > SSCTL taken: rows 0 cols 2 budget 105.30s
+     > SSCTL taken: rows 0 cols 2 budget 105.30s
+     > SSCTL taken: rows 0 cols 4 budget 105.30s
+     > SSCTL taken: rows 0 cols 3 budget 105.30s
+     > SSCTL taken: rows 0 cols 4 budget 105.30s
+     > SSCTL taken: rows 0 cols 4 budget 105.30s
+     > SSCTL taken: rows 0 cols 6 budget 105.30s
+     > SSCTL taken: rows 12 cols 13 budget 105.30s
+     > SSCTL taken: rows 0 cols 13 budget 105.30s
+     > SSCTL taken: rows 105 cols 160 budget 105.30s
+     > MIP: root heuristic RINS: found (0.29s)
+     最後の解: MIP: new incumbent 2.9000000000e2 at node 0 (83.29s) [RINS]
 
 ## netdiversion 4T 種 1
 bdef: time_limit 300.1s 解 242 下界 233 ノード 20 | サブ MIP 1 回 手間 0.2s (大きい順 0.2) | 停止 0 | 再スタート 0/1
@@ -418,3 +544,345 @@ bsv: time_limit 300.1s 解 242 下界 233 ノード 17 | サブ MIP 1 回 手間
      > SSCTL taken: rows 0 cols 1 budget 92.84s
      > MIP: root heuristic RINS: found (0.51s)
      最後の解: MIP: new incumbent 2.4200000000e2 at node 11 (282.37s) [other thread (tree)]
+bfx: time_limit 300.1s 解 242 下界 233 ノード 18 | サブ MIP 1 回 手間 0.2s (大きい順 0.2) | 停止 0 | 再スタート 0/1
+     > MIP:   parallel sub-MIP started (root reduced cost): 64658 free columns of 129180
+     > MIP:   parallel sub-MIP started (RENS): 25579 free columns of 129180
+     > MIP:   parallel sub-MIP (root reduced cost): status Infeasible, nodes 0, objective None, 1.94s
+     > MIP: PAR4ROLE s: fractional diving while waiting for 1 parallel sub-MIPs: none (0.81s), incumbent Some(623.0) -> Some(623.0) (65.29s)
+     > MIP:   parallel sub-MIP (RENS): status Infeasible, nodes 0, objective None, 0.81s
+     > SSCTL taken: rows 0 cols 1 budget 70.16s
+     > SSCTL taken: rows 0 cols 1 budget 70.16s
+     > SSCTL taken: rows 0 cols 1 budget 70.16s
+     > SSCTL taken: rows 0 cols 1 budget 70.16s
+     > SSCTL taken: rows 0 cols 1 budget 70.16s
+     > SSCTL taken: rows 0 cols 1 budget 70.16s
+     > SSCTL taken: rows 0 cols 1 budget 70.16s
+     > SSCTL taken: rows 0 cols 1 budget 70.16s
+     > SSCTL taken: rows 0 cols 1 budget 70.16s
+     > SSCTL taken: rows 0 cols 1 budget 70.16s
+     > SSCTL taken: rows 0 cols 2 budget 70.16s
+     > SSCTL taken: rows 0 cols 2 budget 70.16s
+     > SSCTL taken: rows 14 cols 15 budget 70.16s
+     > SSCTL taken: rows 568 cols 627 budget 70.16s
+     > MIP: root heuristic RINS: found (0.39s)
+     最後の解: MIP: new incumbent 2.4200000000e2 at node 11 (240.76s) [other thread (tree)]
+
+## k1mushroom 1T 種 1
+bdef: time_limit 300.2s 解 -2688 下界 -4072 ノード 0 | サブ MIP 3 回 手間 12.1s (大きい順 6.0 6.0 0.0) | 停止 0 | 再スタート 0/0
+     > MIP:   SUBFIX RENS try 1: target 0.60, fixing rate 0.48, depth 3807, 48 backtracks, 4164 free integer columns of 7971, status Some(TimeLimit), nodes 0, accepted false, 0.05s (dive+sub 231.70s)
+     最後の解: MIP: new incumbent -2.6880000000e3 at node 0 (21.49s) [tree]
+bfx: time_limit 300.2s 解 -2688 下界 -4072 ノード 0 | サブ MIP 3 回 手間 173.5s (大きい順 86.7 86.7 0.0) | 停止 2 | 再スタート 0/0
+     MIP: SUBSTOP: stopping a root sub-MIP (no solution better than the outer bound): 78.043s of work, last improvement at -, nodes 516, root LP 4.894s, no-solution budget 78.042s
+     MIP: SUBSTOP: stopping a root sub-MIP (no solution better than the outer bound): 78.043s of work, last improvement at -, nodes 516, root LP 4.894s, no-solution budget 78.042s
+     > SSCTL taken: rows 8545 cols 4147 budget 78.04s
+     > SSCTL taken: rows 8545 cols 4147 budget 78.04s
+     > SSCTL taken: rows 15970 cols 4136 budget 78.04s
+     > MIP:   SUBFIX RENS try 1: target 0.60, fixing rate 0.48, depth 3807, 25 backtracks, 4164 free integer columns of 7971, status Some(TimeLimit), nodes 0, accepted false, 0.05s (dive+sub 117.30s)
+     最後の解: MIP: new incumbent -2.6880000000e3 at node 0 (20.38s) [tree]
+
+## k1mushroom 4T 種 1
+bdef: optimal 26.6s 解 -3288 下界 -3288 ノード 0 | サブ MIP 0 回 手間 0.0s (大きい順 ) | 停止 0 | 再スタート 0/0
+     最後の解: MIP: new incumbent -3.2880000000e3 at node 0 (18.63s) [tree (LCG thread)]
+bfx: optimal 30.3s 解 -3288 下界 -3288 ノード 0 | サブ MIP 0 回 手間 0.0s (大きい順 ) | 停止 0 | 再スタート 0/0
+     最後の解: MIP: new incumbent -3.2880000000e3 at node 0 (20.39s) [tree (LCG thread)]
+
+## neos-848589 1T 種 1
+bdef: time_limit 300.1s 解 4084.6102 下界 1814.126822 ノード 80 | サブ MIP 3 回 手間 18.3s (大きい順 6.1 6.1 6.0) | 停止 0 | 再スタート 0/0
+     > MIP:   SUBFIX RENS try 1: target 0.60, fixing rate 0.60, depth 449, 0 backtracks, 298 free integer columns of 747, status Some(TimeLimit), nodes 0, accepted false, 6.76s (dive+sub 7.26s)
+     最後の解: MIP: new incumbent 4.0846102000e3 at node 0 (5.98s) [tree (feasibility jump (sync))]
+bfx: time_limit 300.2s 解 4084.6102 下界 1811.963304 ノード 7 | サブ MIP 3 回 手間 54.2s (大きい順 49.2 2.6 2.4) | 停止 3 | 再スタート 0/0
+     MIP: SUBSTOP: stopping a root sub-MIP (no improvement): 0.168s of work, last improvement at 0.002s, nodes 0, root LP 0.030s, no-solution budget 43.878s
+     MIP: SUBSTOP: stopping a root sub-MIP (no improvement): 0.179s of work, last improvement at 0.002s, nodes 0, root LP 0.029s, no-solution budget 43.878s
+     MIP: SUBSTOP: stopping a root sub-MIP (no solution better than the outer bound): 44.152s of work, last improvement at -, nodes 110, root LP 0.052s, no-solution budget 43.878s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 1 cols 6 budget 43.88s
+     > SSCTL taken: rows 1 cols 6 budget 43.88s
+     > SSCTL taken: rows 1 cols 6 budget 43.88s
+     > SSCTL taken: rows 1 cols 6 budget 43.88s
+     > SSCTL taken: rows 1 cols 6 budget 43.88s
+     > SSCTL taken: rows 1 cols 6 budget 43.88s
+     > SSCTL taken: rows 1 cols 6 budget 43.88s
+     > SSCTL taken: rows 1 cols 6 budget 43.88s
+     > SSCTL taken: rows 1 cols 6 budget 43.88s
+     > SSCTL taken: rows 1 cols 6 budget 43.88s
+     > SSCTL taken: rows 1 cols 6 budget 43.88s
+     > SSCTL taken: rows 1 cols 13 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 961 cols 59890 budget 43.88s
+     > SSCTL taken: rows 961 cols 59890 budget 43.88s
+     > MIP:   SUBFIX RENS try 1: target 0.60, fixing rate 0.60, depth 449, 0 backtracks, 298 free integer columns of 747, status Some(TimeLimit), nodes 0, accepted false, 3.05s (dive+sub 3.53s)
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 1 cols 6 budget 43.88s
+     > SSCTL taken: rows 1 cols 6 budget 43.88s
+     > SSCTL taken: rows 1 cols 6 budget 43.88s
+     > SSCTL taken: rows 1 cols 6 budget 43.88s
+     > SSCTL taken: rows 1 cols 6 budget 43.88s
+     > SSCTL taken: rows 1 cols 6 budget 43.88s
+     > SSCTL taken: rows 1 cols 6 budget 43.88s
+     > SSCTL taken: rows 1 cols 6 budget 43.88s
+     > SSCTL taken: rows 1 cols 6 budget 43.88s
+     > SSCTL taken: rows 1 cols 6 budget 43.88s
+     > SSCTL taken: rows 1 cols 6 budget 43.88s
+     > SSCTL taken: rows 1 cols 13 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 953 cols 58769 budget 43.88s
+     > SSCTL taken: rows 953 cols 58769 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 0 cols 1 budget 43.88s
+     > SSCTL taken: rows 1 cols 6 budget 43.88s
+     > SSCTL taken: rows 1 cols 6 budget 43.88s
+     > SSCTL taken: rows 1 cols 6 budget 43.88s
+     > SSCTL taken: rows 1 cols 6 budget 43.88s
+     > SSCTL taken: rows 1 cols 6 budget 43.88s
+     > SSCTL taken: rows 1 cols 6 budget 43.88s
+     > SSCTL taken: rows 1 cols 6 budget 43.88s
+     > SSCTL taken: rows 1 cols 6 budget 43.88s
+     > SSCTL taken: rows 1 cols 6 budget 43.88s
+     > SSCTL taken: rows 1 cols 6 budget 43.88s
+     > SSCTL taken: rows 1 cols 6 budget 43.88s
+     > SSCTL taken: rows 1 cols 13 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1 cols 14 budget 43.88s
+     > SSCTL taken: rows 1063 cols 550126 budget 43.88s
+     最後の解: MIP: new incumbent 4.0846102000e3 at node 0 (6.09s) [tree (feasibility jump (sync))]
+
+## neos-848589 4T 種 1
+bdef: time_limit 300.5s 解 3494.1078 下界 1709.631702 ノード 0 | サブ MIP 0 回 手間 0.0s (大きい順 ) | 停止 0 | 再スタート 0/0
+     > MIP:   parallel sub-MIP (RENS): time limit 170.05s cut to the remaining 170.04s
+     > MIP:   parallel sub-MIP started (RENS): 550098 free columns of 550539
+     > MIP: PAR4ROLE s: fractional diving while waiting for 1 parallel sub-MIPs: none (115.05s), incumbent Some(3494.1078000000007) -> Some(3494.1078000000007) (234.47s)
+     > MIP: PAR4ROLE s: vector length diving while waiting for 1 parallel sub-MIPs: none (55.00s), incumbent Some(3494.1078000000007) -> Some(3494.1078000000007) (289.47s)
+     > MIP:   parallel sub-MIP (RENS): status TimeLimit, nodes 128, objective Some(3899.542520424457), 170.11s
+     最後の解: MIP: new incumbent 3.4941078000e3 at node 0 (88.73s) [Local-MIP]
+bfx: time_limit 300.6s 解 2724.663216 下界 1709.631702 ノード 0 | サブ MIP 1 回 手間 60.7s (大きい順 60.7) | 停止 1 | 再スタート 0/0
+     MIP: SUBSTOP: stopping a root sub-MIP (no improvement): 0.269s of work, last improvement at 0.000s, nodes 0, root LP 0.028s, no-solution budget 86.056s
+     > MIP:   parallel sub-MIP started (RENS): 550098 free columns of 550539
+     > SSCTL taken: rows 0 cols 1 budget 86.06s
+     > SSCTL taken: rows 0 cols 1 budget 86.06s
+     > SSCTL taken: rows 0 cols 1 budget 86.06s
+     > SSCTL taken: rows 0 cols 1 budget 86.06s
+     > SSCTL taken: rows 0 cols 1 budget 86.06s
+     > SSCTL taken: rows 0 cols 1 budget 86.06s
+     > SSCTL taken: rows 0 cols 1 budget 86.06s
+     > SSCTL taken: rows 0 cols 1 budget 86.06s
+     > SSCTL taken: rows 0 cols 1 budget 86.06s
+     > SSCTL taken: rows 0 cols 1 budget 86.06s
+     > SSCTL taken: rows 0 cols 1 budget 86.06s
+     > SSCTL taken: rows 0 cols 1 budget 86.06s
+     > SSCTL taken: rows 0 cols 1 budget 86.06s
+     > SSCTL taken: rows 0 cols 1 budget 86.06s
+     > SSCTL taken: rows 0 cols 1 budget 86.06s
+     > SSCTL taken: rows 0 cols 1 budget 86.06s
+     > SSCTL taken: rows 0 cols 1 budget 86.06s
+     > SSCTL taken: rows 0 cols 1 budget 86.06s
+     > SSCTL taken: rows 0 cols 1 budget 86.06s
+     > SSCTL taken: rows 0 cols 1 budget 86.06s
+     > SSCTL taken: rows 0 cols 2 budget 86.06s
+     > SSCTL taken: rows 0 cols 2 budget 86.06s
+     > SSCTL taken: rows 0 cols 2 budget 86.06s
+     > SSCTL taken: rows 0 cols 2 budget 86.06s
+     > SSCTL taken: rows 0 cols 2 budget 86.06s
+     > SSCTL taken: rows 0 cols 2 budget 86.06s
+     > SSCTL taken: rows 0 cols 2 budget 86.06s
+     > SSCTL taken: rows 1 cols 6 budget 86.06s
+     > SSCTL taken: rows 1 cols 6 budget 86.06s
+     > SSCTL taken: rows 1 cols 6 budget 86.06s
+     > SSCTL taken: rows 1 cols 6 budget 86.06s
+     > SSCTL taken: rows 1 cols 6 budget 86.06s
+     > SSCTL taken: rows 1 cols 6 budget 86.06s
+     > SSCTL taken: rows 1 cols 6 budget 86.06s
+     > SSCTL taken: rows 1 cols 6 budget 86.06s
+     > SSCTL taken: rows 1 cols 6 budget 86.06s
+     > SSCTL taken: rows 1 cols 6 budget 86.06s
+     > SSCTL taken: rows 1 cols 6 budget 86.06s
+     > SSCTL taken: rows 993 cols 130672 budget 86.06s
+     > SSCTL taken: rows 993 cols 130672 budget 86.06s
+     > MIP: PAR4ROLE s: fractional diving while waiting for 1 parallel sub-MIPs: none (5.66s), incumbent Some(3454.679400000002) -> Some(3454.679400000002) (122.59s)
+     > MIP:   parallel sub-MIP (RENS): status TimeLimit, nodes 0, objective Some(858881.7485229367), 5.66s (stopped 0.71s after the stop request)
+     > SSCTL taken: rows 1078 cols 550145 budget 86.06s
+     > MIP: root heuristic RINS: found (167.15s)
+     最後の解: MIP: new incumbent 2.7246632161e3 at node 0 (289.77s) [RINS]
+
+## seymour1 1T 種 2
+bdef: optimal 95.1s 解 410.7637014 下界 410.7637014 ノード 1852 | サブ MIP 18 回 手間 16.6s (大きい順 6.0 6.0 0.3 0.3) | 停止 0 | 再スタート 0/0
+     > MIP:   SUBFIX RENS try 1: target 0.60, fixing rate 0.60, depth 113, 0 backtracks, 81 free integer columns of 204, status Some(TimeLimit), nodes 0, accepted false, 3.72s (dive+sub 3.81s)
+     最後の解: MIP: new incumbent 2.3476370139e2 at node 1516 (80.11s) [tree]
+bfx: optimal 119.4s 解 410.7637014 下界 410.7637014 ノード 1801 | サブ MIP 11 回 手間 56.6s (大きい順 38.8 15.0 0.3 0.3) | 停止 1 | 再スタート 0/0
+     MIP: SUBSTOP: stopping a root sub-MIP (no solution better than the outer bound): 14.246s of work, last improvement at -, nodes 115, root LP 0.783s, no-solution budget 14.224s
+     > SSCTL taken: rows 3903 cols 781 budget 14.22s
+     > MIP:   SUBFIX RENS try 1: target 0.60, fixing rate 0.60, depth 113, 0 backtracks, 81 free integer columns of 204, status Some(Optimal), nodes 741, accepted true, 31.23s (dive+sub 31.33s)
+     > MIP: root heuristic RENS: found (31.33s)
+     > SSCTL taken: rows 4269 cols 796 budget 14.22s
+     最後の解: MIP: new incumbent 2.3476370139e2 at node 1357 (105.30s) [tree]
+
+## seymour1 4T 種 2
+bdef: optimal 49.1s 解 410.7637014 下界 410.7637014 ノード 1696 | サブ MIP 9 回 手間 8.2s (大きい順 6.0 0.3 0.3 0.3) | 停止 0 | 再スタート 0/0
+     > MIP:   SUBFIX RENS try 1: target 0.60, fixing rate 0.60, depth 116, 0 backtracks, 81 free integer columns of 204, status Some(TimeLimit), nodes 0, accepted false, 3.46s (dive+sub 3.61s)
+     最後の解: MIP: new incumbent 2.3476370139e2 at node 181 (37.20s) [other thread (tree)]
+bfx: optimal 72.9s 解 410.7637014 下界 410.7637014 ノード 1865 | サブ MIP 18 回 手間 45.4s (大きい順 30.6 10.0 0.3 0.3) | 停止 1 | 再スタート 0/0
+     MIP: SUBSTOP: stopping a root sub-MIP (no solution better than the outer bound): 9.223s of work, last improvement at -, nodes 53, root LP 0.783s, no-solution budget 9.184s
+     > SSCTL taken: rows 3903 cols 781 budget 9.18s
+     > MIP:   SUBFIX RENS try 1: target 0.60, fixing rate 0.60, depth 113, 0 backtracks, 81 free integer columns of 204, status Some(Optimal), nodes 625, accepted true, 25.74s (dive+sub 25.85s)
+     > MIP: root heuristic RENS: found (25.85s)
+     > SSCTL taken: rows 4269 cols 796 budget 9.18s
+     最後の解: MIP: new incumbent 2.3476370139e2 at node 421 (69.24s) [other thread (tree)]
+
+## cmflsp50-24-8-8 1T 種 2
+bdef: time_limit 300.0s 解 - 下界 54777507.28 ノード 3162 | サブ MIP 3 回 手間 26.0s (大きい順 20.0 6.0 0.0) | 停止 0 | 再スタート 0/0
+bfx: time_limit 300.0s 解 57885289.08 下界 54688113.14 ノード 834 | サブ MIP 69 回 手間 173.6s (大きい順 157.1 0.4 0.3 0.3) | 停止 1 | 再スタート 0/0
+     MIP: SUBSTOP: stopping a root sub-MIP (no improvement): 156.895s of work, last improvement at 78.441s, nodes 5790, root LP 0.120s, no-solution budget 72.283s
+     > SSCTL taken: rows 1915 cols 14868 budget 72.28s
+     > MIP: root heuristic RENS: found (160.09s)
+     最後の解: MIP: new incumbent 5.7885289080e7 at node 701 (285.42s) [tree ALNS-CP random]
+
+## cmflsp50-24-8-8 4T 種 2
+bdef: time_limit 300.0s 解 57673534.56 下界 54915308.97 ノード 11179 | サブ MIP 12 回 手間 3.2s (大きい順 0.3 0.3 0.3 0.3) | 停止 0 | 再スタート 0/0
+     > MIP:   parallel sub-MIP started (RENS): 14857 free columns of 16392
+     > MIP:   parallel sub-MIP started (RENS (LP before cuts)): 15079 free columns of 16392
+     > MIP:   parallel sub-MIP started (locks): 15054 free columns of 16392
+     > MIP:   parallel sub-MIP (locks): status Infeasible, nodes 0, objective None, 0.38s
+     > MIP: PAR4ROLE s: fractional diving while waiting for 2 parallel sub-MIPs: none (10.83s), incumbent None -> None (49.40s)
+     > MIP: PAR4ROLE s: vector length diving while waiting for 2 parallel sub-MIPs: none (11.38s), incumbent None -> None (60.78s)
+     > MIP:   parallel sub-MIP (RENS): status NodeLimit, nodes 500, objective None, 28.90s
+     > MIP: PAR4ROLE s: coefficient diving while waiting for 1 parallel sub-MIPs: none (10.27s), incumbent None -> None (71.05s)
+     > MIP:   parallel sub-MIP (RENS (LP before cuts)): paused at the node limit (500 nodes, objective None)
+     > MIP:   parallel sub-MIP (RENS (LP before cuts)): status NodeLimit, nodes 500, objective None, 36.16s
+     最後の解: MIP: new incumbent 5.7673534558e7 at node 3198 (288.91s) [tree]
+bfx: time_limit 300.1s 解 58361546.73 下界 54880439.42 ノード 10701 | サブ MIP 31 回 手間 8.9s (大きい順 0.3 0.3 0.3 0.3) | 停止 2 | 再スタート 0/0
+     MIP: SUBSTOP: stopping a root sub-MIP (no solution better than the outer bound): 32.335s of work, last improvement at -, nodes 259, root LP 0.105s, no-solution budget 32.311s
+     MIP: SUBSTOP: stopping a root sub-MIP (no solution better than the outer bound): 32.323s of work, last improvement at -, nodes 127, root LP 0.293s, no-solution budget 32.311s
+     > MIP:   parallel sub-MIP started (RENS): 14857 free columns of 16392
+     > MIP:   parallel sub-MIP started (RENS (LP before cuts)): 15079 free columns of 16392
+     > MIP:   parallel sub-MIP started (locks): 15054 free columns of 16392
+     > SSCTL taken: rows 1899 cols 14857 budget 32.31s
+     > SSCTL taken: rows 2227 cols 15079 budget 32.31s
+     > MIP:   parallel sub-MIP (locks): status Infeasible, nodes 0, objective None, 0.30s
+     > MIP: PAR4ROLE s: fractional diving while waiting for 2 parallel sub-MIPs: none (10.76s), incumbent None -> None (49.54s)
+     > MIP:   parallel sub-MIP (RENS): status TimeLimit, nodes 259, objective None, 22.27s (stopped 0.52s after the stop request)
+     > MIP: PAR4ROLE s: vector length diving while waiting for 1 parallel sub-MIPs: none (8.89s), incumbent None -> None (58.43s)
+     > MIP:   parallel sub-MIP (RENS (LP before cuts)): status TimeLimit, nodes 127, objective None, 23.18s (stopped 0.23s after the stop request)
+     最後の解: MIP: new incumbent 5.8361546730e7 at node 2522 (243.47s) [other thread: tree ALNS-CP random]
