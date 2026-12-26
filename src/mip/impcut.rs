@@ -26,7 +26,8 @@ pub(crate) fn diag() -> Option<&'static str> {
 }
 /// 試作 `ENOMOTO_MIP_IMPCUT` (既定は切): 根のカットのループの後で同じ行を作り、カットとして残して木へ進む。`1` は `ps`
 pub(crate) fn live() -> Option<&'static str> {
-    env_def!("ENOMOTO_MIP_IMPCUT", "0").filter(|v| *v != "0" && *v != "off").map(|v| if v == "1" { "ps" } else { v })
+    let on = env_def!("ENOMOTO_MIP_IMPCUT", "0").is_some_and(|v| v != "0" && v != "off");
+    if on { env_str!("ENOMOTO_MIP_IMPCUT").map(|v| if v == "1" { "ps" } else { v }) } else { None }
 }
 fn val() -> Option<&'static str> {
     diag().or_else(live)
