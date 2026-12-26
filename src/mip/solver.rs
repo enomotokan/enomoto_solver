@@ -30522,7 +30522,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// `ENOMOTO_MIP_LCGBANK_FIX` の `c` ([`super::hybrid::lcgbank_fix`]): 開いたノードの重み Σ 0.5^深さ (今のノード `depth` を含む)。
     /// 木を分け合うときは、共有の待ち行列のノードと、各スレッドが書いた自分の待ち行列の重み (`wopen`、64 ノードおき) を足す
-    fn lcg_open_weight(&self, depth: usize) -> f64 {
+    pub(super) fn lcg_open_weight(&self, depth: usize) -> f64 {
         use std::sync::atomic::Ordering;
         let wt = |d: usize| crate::mip::half_pow(d.min(2000) as i32);
         // `ENOMOTO_MIP_QWEIGHT_EXACT` (既定) ([`super::queue::ExactWeight`]): 待ち行列の重みを差分に持った正確な和から読む
