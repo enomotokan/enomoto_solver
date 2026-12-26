@@ -442,11 +442,34 @@ def ibe(g, f, v=None):
     return m
 
 
+# ---- ENOMOTO_MIP_SYMCUT・SYMFIXW の検査用 (HEAD5 の依頼、2026-12-26): 群が巡回 (輪) なのでオービトープにならず、根で再スタートする形
+def symr(g, f, v=None):
+    """K 個の同じ塊を、塊 i と i+1 にまたがる行で輪につなぐ (memtree の cxgen.py を大きくしたもの)。v は種 % 3 (__main__ で渡す):
+    0 = 集合被覆の塊 (費用 1〜3、隙間が小さく根で多く固定される) / 1 = 集合分割を混ぜた被覆 / 2 = ナップサックの塊 (2 値、輪の隣と同じ品を両方は取れない)"""
+    K = g.randint(5, 9); m = M('symr')
+    if v == 2:
+        n = g.randint(8, 14); w = [g.randint(3, 20) for _ in range(n)]; p = [g.randint(5, 30) for _ in range(n)]; cap = int(sum(w) * g.uniform(0.35, 0.55))
+        x = [[m.var(c=-p[j]) for j in range(n)] for _ in range(K)]; L = g.sample(range(n), n // 2)  # 輪の隣と取り合う品 (どの塊も同じ)
+        for i in range(K):
+            m.row([(x[i][j], w[j]) for j in range(n)], hi=cap)
+            for j in L: m.row([(x[i][j], 1), (x[(i + 1) % K][j], 1)], hi=1)
+        return m
+    n = g.randint(10, 18); u = g.random() < 0.6; c = [g.randint(1, 3) if u else g.randint(5, 20) for _ in range(n)]
+    x = [[m.var(c=c[j]) for j in range(n)] for _ in range(K)]
+    rows = [set(g.sample(range(n), g.randint(2, 5))) for _ in range(g.randint(n // 2, n))]
+    eq = [v == 1 and g.random() < 0.3 for _ in rows]
+    link = [({j for j in g.sample(range(n), g.randint(1, 3))}, {j for j in g.sample(range(n), g.randint(1, 3))}) for _ in range(g.randint(2, 5))]
+    for i in range(K):
+        for S, e in zip(rows, eq): m.row([(x[i][j], 1) for j in S], 1, 1 if e else INF)
+        for A, B in link: m.row([(x[i][j], 1) for j in A] + [(x[(i + 1) % K][j], 1) for j in B], lo=1)
+    return m
+
+
 T = dict(bp=bp, bp2=bp2, gapi=lambda g, f: gap(g, f, True), gapu=lambda g, f: gap(g, f, False), col=col,
          pcmax=lambda g, f: cmax(g, f, True), rcmax=lambda g, f: cmax(g, f, False), cfl=cfl, mkp=mkp, fcnf=fcnf, seq=seq,
-         bpc=bpc, bpo=bpo, bpi=bpi, bpp=bpp, mkpd=mkpd, cfls=cfls, mmx=mmx, mmo=None, dwb=None, ibf=ibf, ibd=ibd, ibt=ibt, ibc=ibc, ibe=None, dwc=None)
+         bpc=bpc, bpo=bpo, bpi=bpi, bpp=bpp, mkpd=mkpd, cfls=cfls, mmx=mmx, mmo=None, dwb=None, ibf=ibf, ibd=ibd, ibt=ibt, ibc=ibc, ibe=None, dwc=None, symr=None)
 if __name__ == '__main__':
     D = Path(sys.argv[1]); D.mkdir(parents=True, exist_ok=True); t = sys.argv[2]; s0, k = int(sys.argv[3]), int(sys.argv[4])
     f = int(sys.argv[5]) if len(sys.argv) > 5 else 1
     for s in range(s0, s0 + k):
-        (mmo(random.Random(f'{t}{s}'), f, s % 6) if t == 'mmo' else dwb(random.Random(f'{t}{s}'), f, s % 6) if t == 'dwb' else ibe(random.Random(f'{t}{s}'), f, s) if t == 'ibe' else dwc(random.Random(f'{t}{s}'), f, s % 4) if t == 'dwc' else T[t](random.Random(f'{t}{s}'), f)).write(D / f'{t}_{s}.mps'); print(f'{t}_{s}')
+        (mmo(random.Random(f'{t}{s}'), f, s % 6) if t == 'mmo' else dwb(random.Random(f'{t}{s}'), f, s % 6) if t == 'dwb' else ibe(random.Random(f'{t}{s}'), f, s) if t == 'ibe' else dwc(random.Random(f'{t}{s}'), f, s % 4) if t == 'dwc' else symr(random.Random(f'{t}{s}'), f, s % 3) if t == 'symr' else T[t](random.Random(f'{t}{s}'), f)).write(D / f'{t}_{s}.mps'); print(f'{t}_{s}')
