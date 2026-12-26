@@ -1280,7 +1280,7 @@ pub(crate) fn ext_progress_stopped() -> Option<(usize, f64, f64)> {
     EXT_PROG_STOPPED.with(|x| x.get())
 }
 
-/// 試作 `ENOMOTO_MIP_POLISH_KEEP=w` (研磨の LP、[`set_ext_race`]、analysis/unowned_20261225 の 7 節): 温めた求解を続けるか、止めて冷たく解き直すかを
+/// `ENOMOTO_MIP_POLISH_KEEP=w` (既定) (研磨の LP、[`set_ext_race`]、analysis/unowned_20261225 の 7 節): 温めた求解を続けるか、止めて冷たく解き直すかを
 /// 手間 ([`crate::ticks::lp_work`]、決定的) で決める。使った手間が冷たく解く手間 `cold` に着いたら、反復の上限と同じに止める (余分は `cold` まで)
 #[derive(Clone, Debug)]
 pub(crate) struct ExtRace {
@@ -1426,7 +1426,7 @@ fn ext_check(iter_idx: usize, stage_b: bool, bound: impl FnOnce() -> f64) -> boo
         return true;
     }
     let mut bound = Some(bound);
-    // `ENOMOTO_MIP_POLISH_KEEP=w` ([`ExtRace`]): 既定では偽で何もしない
+    // `ENOMOTO_MIP_POLISH_KEEP=w` ([`ExtRace`]、既定): 研磨の外では偽で何もしない
     if EXT_RACE_ON.with(|x| x.get()) && EXT_RACE.with(|x| x.borrow_mut().as_mut().is_some_and(|r| r.stop())) {
         EXT_STOP.with(|x| x.set(ExtStop::IterationLimit));
         return true;
