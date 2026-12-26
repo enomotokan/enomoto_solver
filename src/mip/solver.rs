@@ -43502,11 +43502,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
             });
         }
         if self.params.submip || self.params.restarts == 0 {
-            if !self.params.submip && self.snap.is_none() {
-                if let Some(t) = rr2_now() {
-                    super::objub::note_root(t);
-                }
-            }
             if !self.params.submip {
                 RR2_STATE.with(|c| c.set((f64::NAN, f64::NAN)));
                 RR2_CUT_SECS.with(|c| c.set(f64::NAN));
@@ -43549,9 +43544,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // `o`: 元の問題からのやり直し。見合って ([`super::objub::again_value`])、今の問題からの再スタートより縮むとき
         if let Some(fo) = orig {
             let all = tunable!("ENOMOTO_T_MIP_OBJUB_C_ALL", 0usize, usize) != 0;
-            let again = self.incumbent.is_some() && (all || (rr2_now().is_some_and(|w| super::objub::again_value(fo, w)) && !(go && f >= fo)));
+            let again = self.incumbent.is_some() && (all || (super::objub::again_value(fo) && !(go && f >= fo)));
             if self.params.verbose {
-                eprintln!("MIP: OBJUB o: from the original problem the reduction would be {fo:.4}, work so far {:.2}s vs {:.2}s up to the root LP; {} (estimates {:.2}s)", rr2_now().unwrap_or(f64::NAN), super::objub::again_cost(), if again { "solving again from the original problem" } else { "no" }, t0.elapsed().as_secs_f64());
+                eprintln!("MIP: OBJUB o: from the original problem the reduction would be {fo:.4}, work so far {:.2}s; {} (estimates {:.2}s)", rr2_now().unwrap_or(f64::NAN), if again { "solving again from the original problem" } else { "no" }, t0.elapsed().as_secs_f64());
             }
             if again {
                 super::objub::ask_again();
