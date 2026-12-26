@@ -351,6 +351,7 @@ mod tests {
         let (f, c, r) = estimate(&p, p.clone(), Some(5.0));
         assert_eq!((f, r), (1.0, 4));
         assert!(c >= 4);
-        assert_eq!(estimate(&p, p.clone(), Some(20.0)).0, 0.0);
+        // 緩い上限は、上限なしと同じ縮み (この問題は軽い前処理の双対の固定だけでも縮むので、0 にはならない)
+        assert_eq!(estimate(&p, p.clone(), Some(20.0)), estimate(&p, p.clone(), None));
     }
 }
