@@ -2,7 +2,7 @@
 `sub-MIP:` の行のうち、status TimeLimit・nodes 0・objective None・bound -inf・LP の反復 > 0 を数える。1 つのログ = 1 走"""
 import collections, glob, gzip, os, re, sys
 P = re.compile(r"sub-MIP: (\d+) free columns of (\d+), status (\w+), nodes (\d+), objective (\S+), bound (\S+), ([\d.]+)s, (\d+) LP.*? lp (\d+)")
-for d in sys.argv[1:]:
+for d in sys.argv[1:] if __name__ == "__main__" else []:
     for f in sorted(glob.glob(d + "/*.gz")):
         n = k = 0; s = ks = 0.0; end = 0.0
         try:
