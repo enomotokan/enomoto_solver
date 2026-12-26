@@ -8591,7 +8591,9 @@ pub(crate) fn substop_n() -> bool {
 }
 
 /// [`substop`] の文字 `t` (HEAD5 12-26): 外側の根の SUBSTOP のサブ MIP の、時間の割合で決まる量 (根のカットの上限など) の基準 (`tl_base`、
-/// [`MipParams::frac_tl`]) を、外側の根のやり直しの手間でなく、既定ならこのサブ MIP に与えた時間の上限 (残り時間の 7% と 6 秒の小さい方など) にする。
+/// [`MipParams::frac_tl`]) を、外側の根のやり直しの手間でなく、既定ならこのサブ MIP を止めていた枠 (1 スレッドでは `TICKS` の `u` の手間の期限、
+/// 残りの 7% と 6 秒の小さい方。[`Solver::substop_default_frame`]) にする。
+/// (最初の形は `submip_time_limit` の値を使ったが、`SUBMIP_HIGHS` の `t` で根のサブ MIP の時間の上限は残り時間なので、何も変えていなかった)
 /// swath1 1T では基準が大きくなってサブ MIP の根のカットが長くなり (sep 369M → 523M)、0 ノードのまま解のないうちの予算で止まった
 /// (既定は 86 ノード・13.2 手間秒で 408)。v1 で基準を残り時間にしたときの supportcase7 4T の害 (根のカットが 76 手間秒) も、既定の枠なら起きない
 /// [`substop`] の文字 `g` (HEAD5 12-26): 外側の上限より良い解を見つけた後の続きを、外側の木の手間の見込みまでにする ([`Solver::substop_up`])。
@@ -40581,6 +40583,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             last = s0;
             let s3p = s3propstat();
+            let wc0 = super::domain::work_cuts();
             if !self.dom.propagate(self.p) {
                 if s3p {
                     S3PROP[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -40588,6 +40591,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.add_conflict();
                 return false;
             }
+            // 押し上げが終わらないなら、この周の残りの伝播だけして止める
+            let creep = self.dom.creeping(self.p, s0, wc0, "node");
             if s3p {
                 for (j, _, _) in self.dom.changes_since(s0) {
                     S3PROP[if self.p.is_int[j] { 1 } else { 2 }].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -40648,7 +40653,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if !self.orbital_fixing_checked(changes) {
                 return false;
             }
-            if self.dom.stack_len() == s0 {
+            if creep || self.dom.stack_len() == s0 {
                 break;
             }
             dcb.1 += (dcb.1 == passes) as usize;

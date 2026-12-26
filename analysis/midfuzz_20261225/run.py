@@ -51,6 +51,9 @@ FEAT = dict(
     errens0=r'MIP: ERRENS: the sub-MIP heuristics',                     # ERRENS を通った
     substop=r'SUBSTOP: stopping a root sub-MIP',                        # SUBSTOP で根の sub-MIP を止めた
     dropc=r'MIP: DROPFIXED_CARRY: ',                                    # DROPFIXED_CARRY で固定列を落とした
+    pba=r'MIP: POOLBACK a: round \d+: \d+ pool cuts, obj',             # POOLBACK a: プールのカットが LP に残って働いた
+    pbarm=r'MIP: POOLBACK a: round \d+: LP with \d+ pool cuts ended',  # POOLBACK a: 足して戻した回
+    pbr=r'MIP: POOLBACK r: round \d+: \d+ violated pool cuts put first', # POOLBACK r: 破られたカットを先に入れた
 )
 
 
