@@ -1543,8 +1543,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) alns_win: (f64, (f64, f64), (f64, f64)),
     /// 試作 `ENOMOTO_MIP_ALNSSR` ([`super::alns_cp::sr_on`]): (ALNS-CP を呼んだ回, 改善した回, 窓を切り替えた時の改善した回)
     pub(super) alns_sr: (u32, u32, u32),
-    /// 試作 `ENOMOTO_MIP_ALNSSR` の `z`: 主ギャップを割る大きさ (測り始めの max(|暫定解|, 1)。まだなら NaN)
-    pub(super) alns_scale: f64,
+    /// 試作 `ENOMOTO_MIP_ALNSSR` の `l`: 測り始めの (暫定解 − 下界) × 重みと、ALNS-CP の改善の成果 ln(gap(z0)/gap(z1)) の合計
+    pub(super) alns_p0l: Option<f64>,
+    pub(super) alns_lgain: f64,
     /// 同じ試作の r_lns の窓: (1 つ前に ALNS-CP が改善した時の (大近傍探索の手間, ALNS-CP の改善の合計), 最後に改善した時の同じ組)
     pub(super) alns_srwin: ((f64, f64), (f64, f64)),
     /// `ENOMOTO_MIP_ALNS` の `i` ([`super::alns_cp::budget_integrate`]): (前に積んだ時の手間の合計, 積んだ予算の手間)
@@ -10310,7 +10311,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         alns_w: 1.0,
         alns_win: (f64::NAN, (0.0, 0.0), (0.0, 0.0)),
         alns_sr: (0, 0, 0),
-        alns_scale: f64::NAN,
+        alns_p0l: None,
+        alns_lgain: 0.0,
         alns_srwin: ((0.0, 0.0), (0.0, 0.0)),
         alns_bank: None,
         lns_need: 0.0,
@@ -44743,13 +44745,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // `ENOMOTO_MIP_QWEIGHT_EXACT` (既定) ([`super::queue::ExactWeight`]): 待ち行列の重みを差分に持った正確な和から読む
         let w = if super::queue::qweight_exact() { self.queue.weight_exact([depth]) } else { crate::mip::half_pow(depth.min(2000) as i32) + self.queue.iter().map(|n| crate::mip::half_pow(n.depth.min(2000) as i32)).sum::<f64>() };
         self.alns_w = w;
-        // 試作 `ENOMOTO_MIP_ALNSSR` の `z` ([`super::alns_cp::sr_fixed_scale`]): 主ギャップを割る大きさを、測り始めの max(|暫定解|, 1) に固定する。
+        // 試作 `ENOMOTO_MIP_ALNSSR` の `z` ([`super::alns_cp::sr_fixed_scale`]): 主ギャップを、改善のたびに変わる大きさで割らない。
         // 今の |暫定解| で割ると、暫定解が 0 をまたぐ qiu では改善で主ギャップが増えたり (99.6 → 82.0 で 10.3 → 12.3)、1 回の改善の手柄が
         // 測り始めの Φ の 6 倍 (11.2 対 1.8) に数えられたりして、木の分 (Φ の減り − ALNS の分) が 0 に張り付いた
-        if super::alns_cp::sr_fixed_scale() && self.alns_scale.is_nan() {
-            self.alns_scale = z.abs().max(1.0);
-        }
-        let scale = if super::alns_cp::sr_fixed_scale() { self.alns_scale } else { z.abs().max(1.0) };
+        // 割る大きさは r_lns と r_tree の両方に同じ値で掛かり、share = r_lns / (r_lns + r_tree) で約分されて消える (HEAD5) ので、割らない
+        // (暫定解 − 下界をそのまま使う)。max(|暫定解|, 1) の 1 も要らない
+        let scale = if super::alns_cp::sr_fixed_scale() { 1.0 } else { z.abs().max(1.0) };
         let phi = ((z - self.global_lower_bound()) / scale).max(0.0) * w;
         let tk = crate::ticks::total();
         let (p0, t0, l0) = *self.alns_bud0.get_or_insert((phi, tk, self.lns_ticks));
@@ -44759,6 +44760,27 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let piece = tunable!("ENOMOTO_T_MIP_LNS_CALL_MIN", 0.3, f64) * 1e9;
         let lns_tk = (self.lns_ticks - l0).max(0.0);
         let tree_tk = (tk - t0 - lns_tk).max(piece);
+        // 試作 `ENOMOTO_MIP_ALNSSR` の `l` ([`super::alns_cp::sr_log`]、利用者の案): 成果を「直前の Φ に対する割合」の対数で数える。
+        // Φ = (暫定解 − 下界) × 重み (割らない)。ALNS-CP の改善 1 回の成果は ln(gap(z0)/gap(z1)) (同じ下界)、木の成果は
+        // ln(Φ_始め/Φ_今) − ALNS-CP の成果の合計 (下界の上がりと重みの減り)。対数は区間の刻み方によらず足し合わせられるので、累計の差で正確に分かれる。
+        // 初めの粗い解の大きな改善が、後々まで木の成果を小さく見せない。割る大きさも max(…, 1) も要らない。Φ が 0 なら証明の終わりなので下限の割合
+        if super::alns_cp::sr_log() {
+            let lb = self.global_lower_bound();
+            let phi_l = (z - lb).max(0.0) * w;
+            let p0l = *self.alns_p0l.get_or_insert(phi_l);
+            if !(phi_l > 0.0) || !(p0l > 0.0) {
+                return Some((0.0, 1.0));
+            }
+            if self.alns_sr.1 != self.alns_sr.2 {
+                self.alns_sr.2 = self.alns_sr.1;
+                self.alns_srwin = (self.alns_srwin.1, (self.lns_ticks, self.alns_lgain));
+            }
+            let (wl, wg) = self.alns_srwin.0;
+            let lns_w = (self.lns_ticks - wl).max(0.0) + piece;
+            let r_tree = ((p0l / phi_l).ln() - self.alns_lgain).max(0.0) / tree_tk;
+            let r_lns = (self.alns_lgain - wg + r_tree * piece) / lns_w * self.alns_sr_frac();
+            return Some((r_lns, r_tree));
+        }
         let r_tree = ((p0 - phi) - self.alns_lns_gain).max(0.0) / tree_tk;
         // 試作 `ENOMOTO_MIP_ALNSSR` ([`super::alns_cp::sr_on`]): 窓は ALNS-CP が改善した時に切り替え、成功の割合を掛ける
         if super::alns_cp::sr_on() {
