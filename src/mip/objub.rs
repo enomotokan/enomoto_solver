@@ -9,6 +9,8 @@
 //! - `m`: 目的がほかの形の問題にも広げる: 行 Σ c x <= U を足して前処理をかけ、前処理の終わりに外す ([`drop_row`]。`l` なら残す)
 //! - `p`: 目的の形を問わず、一時の写しに行 Σ c x <= U (1 列なら境界) を足して伝播とプロービングをかけ、決まった列の境界
 //!   だけを問題に写す ([`bounds`])。非零は増えず、外す行もない。目的が連続の列 1 本なら、その境界にも U を入れる ([`put_kept`])
+//! - `o`: `c` の見積もりを一番外の元の問題でも測り、そちらで見合えば (`k` と同じ式) 今の求解を打ち切って元の問題からやり直す ([`take_again`])。
+//!   前処理の済んだ問題では行をまとめ直せないので、同じ解でも縮みが見えない (neos-4532248-waihi の解 167: 0.02 と 0.6)
 //!
 //! LP から外してよいのは z 自身の境界だけ (z から締まったほかの列の境界は、それを根拠に消えた行があるので残す)。外した LP の点が
 //! z > U なら目的の値が打ち切り値を超えるので、刈られる。前処理が目的をほかの列へ移した問題では [`sole`] が `None` になり、外さない。
@@ -47,6 +49,61 @@ thread_local! {
     /// `p`: 見積もりで求めた境界 (問題の列・行・非零の数, 下限, 上限)。再スタートがそのまま使う。小さい解の値で求め直すまで正しい
     /// (U より良い解だけを残す境界は、より小さい U に対しても正しい)
     static FOUND: std::cell::RefCell<Option<([usize; 3], Vec<f64>, Vec<f64>)>> = const { std::cell::RefCell::new(None) };
+}
+
+thread_local! {
+    /// `o`: 一番外の元の問題
+    static ORIG: std::cell::RefCell<Option<std::rc::Rc<MipProblem>>> = const { std::cell::RefCell::new(None) };
+    /// `o`: 元の問題からやり直すと決めた印
+    static FROM_ORIG: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `o`: 一番外の求解の始めに元の問題を置く (終わりに `None` を渡して外す)
+pub(crate) fn set_orig(p: Option<&MipProblem>) {
+    FROM_ORIG.with(|f| f.set(false));
+    note_start(0.0);
+    ORIG.with(|c| *c.borrow_mut() = p.map(|p| std::rc::Rc::new(p.clone())));
+}
+
+thread_local! {
+    /// `o`: (今の求解を元の問題から始めた時刻, そこから根の LP が解けるまでの手間) (時計は再スタートの判定と同じ)
+    static SPENT: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((0.0, f64::NAN)) };
+}
+
+/// `o`: 元の問題からの求解を始めた時刻を置く
+pub(crate) fn note_start(t: f64) {
+    SPENT.with(|c| c.set((t, f64::NAN)));
+}
+
+/// `o`: 最初の根の LP が解けた
+pub(crate) fn note_root(t: f64) {
+    SPENT.with(|c| c.set((c.get().0, (t - c.get().0).max(0.0))));
+}
+
+/// `o`: 元の問題からのやり直しが見合うか。縮みの割合 `f`、今までの手間 `w` (同じだけ後に続くと見る)。減る分 `w f` が、やり直しの前処理と根の LP の
+/// 手間 (前にかかった分のうち残る `1 − f`) を超えるとき。前処理の終わり (`w` = 前処理の手間) なら `k` の「f ≥ 1 − f」と同じ
+pub(crate) fn again_value(f: f64, w: f64) -> bool {
+    let c = SPENT.with(|c| c.get()).1;
+    c.is_finite() && f > 0.0 && w * f > c * (1.0 - f)
+}
+
+/// `o`: 最初の根の LP までの手間 (ログ用)
+pub(crate) fn again_cost() -> f64 {
+    SPENT.with(|c| c.get()).1
+}
+
+/// `o`: 元の問題からやり直すと決めたか (決めたら、求解はそのまま打ち切って返る)
+pub(crate) fn from_orig() -> bool {
+    FROM_ORIG.with(|f| f.get())
+}
+
+pub(crate) fn ask_again() {
+    FROM_ORIG.with(|f| f.set(true));
+}
+
+/// 印を読んで下ろす
+pub(crate) fn take_again() -> bool {
+    FROM_ORIG.with(|f| f.replace(false))
 }
 
 /// 一番外の求解の始めに呼ぶ
@@ -98,7 +155,10 @@ pub(crate) fn bounds(p: &MipProblem, z: f64, verbose: bool) -> Option<Option<(Ve
 
 /// `p`: 解の値 `z` で決まる境界を問題 `q` に写す。締まった列があれば真
 pub(crate) fn tighten(q: &mut MipProblem, z: f64, verbose: bool) -> bool {
-    let Some(Some((lo, up))) = bounds(q, z, verbose) else { return false };
+    // 見積もりで求めた境界があれば使う (同じ問題・同じ値)
+    let id = [q.n, q.m, q.nnz];
+    let b = FOUND.with(|c| c.borrow_mut().take()).filter(|f| f.0 == id).map(|(_, l, u)| (l, u)).or_else(|| bounds(q, z, verbose).flatten());
+    let Some((lo, up)) = b else { return false };
     let k = (0..q.n).filter(|&j| lo[j] > q.col_lo[j] || up[j] < q.col_up[j]).count();
     let fx = (0..q.n).filter(|&j| q.col_lo[j] < q.col_up[j] && lo[j] >= up[j]).count();
     if verbose {
@@ -140,7 +200,7 @@ pub(crate) fn note(z: f64) {
 
 /// `c`: 解の値 `z` が前に見積もった値より良ければ、今の大域的な境界 `lo`・`up` にそれを足した縮みを見積もって返す (許容誤差の分しか良くなっていなければ `None`)。
 /// 見積もりの手間の合計は全体の 1/20 まで (届かなければ後の機会に回す)
-pub(crate) fn new_shrink(p: &MipProblem, lo: &[f64], up: &[f64], z: f64) -> Option<(f64, usize, usize)> {
+pub(crate) fn new_shrink(p: &MipProblem, lo: &[f64], up: &[f64], z: f64) -> Option<((f64, usize, usize), Option<f64>)> {
     let (last, work) = LAST.with(|c| c.get());
     if !(z < last - super::domain::FEASTOL * z.abs().max(1.0)) || work * 20.0 > crate::ticks::total() {
         return None;
@@ -152,9 +212,11 @@ pub(crate) fn new_shrink(p: &MipProblem, lo: &[f64], up: &[f64], z: f64) -> Opti
     let mut q = p.clone();
     q.col_lo.copy_from_slice(lo);
     q.col_up.copy_from_slice(up);
+    // `o`: 元の問題からやり直したときの縮みも、今の問題に対して測る (プロービングは重いので、軽い前処理だけで)
+    let orig = ORIG.with(|c| c.borrow().clone()).map(|o| estimate_with(&q, (*o).clone(), Some(z), false).0);
     let r = estimate(p, q, Some(z));
     LAST.with(|c| c.set((z, work + (crate::ticks::total() - t0))));
-    Some(r)
+    Some((r, orig))
 }
 
 /// 目的が決まっていない連続の列 1 本だけなら、その列。決まった列の費用は定数なので見ない
@@ -283,7 +345,12 @@ pub(crate) fn lp_hide(p: &MipProblem, cutoff: f64) -> Option<(usize, bool, f64)>
 /// 大 M の係数を U まで締めて (8.8 万個) 行をまとめた後のプロービングで初めて 76187 列が決まる (締める前は LCG のプロービングでも 1750 列)
 /// `q` は前処理をかけ直すことになる問題 (再スタートなら `p` の境界を今の大域的なものにした写し、前処理の終わりなら元の問題)。減る割合は
 /// 今の問題 `p` に対して数える (元の問題のほうが大きければ負にもなる)
-pub(crate) fn estimate(p: &MipProblem, mut q: MipProblem, z: Option<f64>) -> (f64, usize, usize) {
+pub(crate) fn estimate(p: &MipProblem, q: MipProblem, z: Option<f64>) -> (f64, usize, usize) {
+    estimate_with(p, q, z, true)
+}
+
+/// [`estimate`]。`probe` が偽なら `p` のプロービング ([`bounds`]) をしない
+fn estimate_with(p: &MipProblem, mut q: MipProblem, z: Option<f64>, probe: bool) -> (f64, usize, usize) {
     // 今の境界で残る非零・行・列の数 (決まった列と、いつも成り立つ行を除く)
     let live = |q: &MipProblem| {
         let mut d = super::domain::Domain::new(q);
@@ -312,7 +379,7 @@ pub(crate) fn estimate(p: &MipProblem, mut q: MipProblem, z: Option<f64>) -> (f6
     let Some(a) = live(p) else { return (1.0, p.n, p.m) };
     let share = |b: (usize, usize, usize)| (1.0 - b.0 as f64 / a.0.max(1) as f64, a.2.saturating_sub(b.2), a.1.saturating_sub(b.1));
     // `p`: 実際に写す境界を求めて、再スタートのために取っておく
-    if let (true, Some(z)) = (has('p'), z) {
+    if let (true, Some(z)) = (has('p') && probe, z) {
         match bounds(&q, z, false) {
             Some(Some((lo, up))) => {
                 FOUND.with(|c| *c.borrow_mut() = Some(([q.n, q.m, q.nnz], lo.clone(), up.clone())));

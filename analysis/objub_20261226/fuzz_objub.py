@@ -90,7 +90,7 @@ def go(f, a):
     try: r = subprocess.run([sys.executable, A + '/../sumfold_20261225/bounds.py', '--one', f, '15', '0'], env=e, capture_output=True, text=True, timeout=200)
     except subprocess.TimeoutExpired: return dict(status='hang'), {}
     t = r.stdout + r.stderr; j = [l for l in t.splitlines() if l.startswith('{"sense"')]
-    k = {w: len(re.findall(p, t)) for w, p in dict(again='OBJUB: solution.*presolving again', c='OBJUB c: .*; restart', rst='OBJUB: restart|OBJUB p: restart', p='OBJUB p: the solution value|OBJUB p: restart [0-9]+: [1-9]', hide='bound in the LP is|OBJUB m: [1-9]', kept='OBJUB m: 0').items()}
+    k = {w: len(re.findall(p, t)) for w, p in dict(again='OBJUB: solution.*presolving again', c='OBJUB c: .*; restart', o='OBJUB o: solving again', rst='OBJUB: restart|OBJUB p: restart', p='OBJUB p: the solution value|OBJUB p: restart [0-9]+: [1-9]', hide='bound in the LP is|OBJUB m: [1-9]', kept='OBJUB m: 0').items()}
     return (dict(status='crash', err=t[-400:]) if 'panicked' in t or not j else json.loads(j[-1])), k
 
 
@@ -121,4 +121,4 @@ if __name__ == '__main__':
                 for w, v in k.items(): C[a, w] += v > 0
                 if not ok: bad += 1; print('BAD 種', s, a, h, {q: r.get(q) for q in ('status', 'objective', 'best_bound', 'err')}, flush=True)
     print(f'{N} 問 × {len(ARMS)} 腕 ({TH}T)、食い違い {bad}、HiGHS の状態 {dict(st)}')
-    for a in ARMS: print(' ', a or '(札なし)', {w: C[a, w] for w in ('again', 'c', 'rst', 'hide', 'kept', 'p', 'tl', 'rep', 'diff')})
+    for a in ARMS: print(' ', a or '(札なし)', {w: C[a, w] for w in ('again', 'c', 'o', 'rst', 'hide', 'kept', 'p', 'tl', 'rep', 'diff')})
