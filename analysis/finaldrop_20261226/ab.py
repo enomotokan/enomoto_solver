@@ -1,7 +1,7 @@
 """試作 `ENOMOTO_MIP_FINALDROP` の切・入を同じ版で比べる (1 本ずつ、同じ問題・種の切・入を続けて、順は種ごとに入れ替える)。
 python3 analysis/finaldrop_20261226/ab.py 出力.jsonl 版の python の置き場 スレッド 秒 種(カンマ区切り) 問題...   続きから回る。
 rss は子のプロセスの最大の常駐メモリ (MB)、cpu は子の利用者 + システムの秒。"""
-import ast, json, os, resource, subprocess, sys, time
+import json, os, resource, subprocess, sys, time
 from pathlib import Path
 out, V, th, tl, seeds = Path(sys.argv[1]), sys.argv[2], sys.argv[3], float(sys.argv[4]), sys.argv[5].split(","); P = sys.argv[6:]
 WT = Path(__file__).resolve().parents[2]; sys.path.insert(0, str(WT / "scripts"))
@@ -22,7 +22,7 @@ for s in seeds:
             if fd: env["ENOMOTO_MIP_FINALDROP"] = "1"
             try:
                 pr = subprocess.run([sys.executable, "-c", CODE, str(WT / "scripts"), mps(p), str(tl), th], env=env, capture_output=True, text=True, timeout=tl * 2 + 300)
-                r = next((ast.literal_eval(l) for l in reversed(pr.stdout.splitlines()) if l.startswith("{")), {"status": "crash", "err": pr.stderr[-400:]})
+                r = next((eval(l, {"inf": float("inf"), "nan": float("nan")}) for l in reversed(pr.stdout.splitlines()) if l.startswith("{")), {"status": "crash", "err": pr.stderr[-400:]})
             except Exception as e:
                 r = {"status": "error", "err": repr(e)[:300]}
             rec = {"problem": p, "seed": s, "th": th, "fd": fd, **{k: r.get(k) for k in ("status", "objective", "best_bound", "nodes", "lp_iterations", "root_lp_time", "sec", "rss", "cpu", "err")}}
