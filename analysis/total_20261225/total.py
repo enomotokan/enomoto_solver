@@ -1,7 +1,7 @@
 """既定化・直しをまとめた効果の測り直し (HEAD5、2026-12-25): P58 を新旧 2 つの版で解く。
 python3 total.py スレッド数 [種] → res_total.jsonl (続きから回る)。`python3 total.py sum` で表。
 `TOTAL_P=mas74,rout` で問題を絞る (種 1 で遅くなった問題の確かめ用。選んだ問題なので全体の比には混ぜない)。
-`TOTAL_A=nc0` で腕を選ぶ (nc0 = 新の版で決め打ちの値をなくす束 10 個を前の形に、tip = 12-26 の先端)。`TOTAL_TL=600` で時間の上限を変える (res_total600.jsonl)。
+`TOTAL_A=nc0` で腕を選ぶ (nc0 = 新の版で決め打ちの値をなくす束 10 個を前の形に、tip = 12-26 の先端)。`TOTAL_A="tip;tip:K=V+K2=V2"` (; 区切り) で作業木に環境変数を足した腕。`TOTAL_TL=600` で時間の上限を変える (res_total600.jsonl)。
 版は別の作業木 (NEW・OLD)。300 秒・直列、版の順は問題ごとに入れ替え。秒の比は (秒+10) の相乗平均、問題で引き直す bootstrap 95%。
 両方時間切れの組は 1。ログは logs/ (.gitignore)。計測中の印 <git dir>/measuring を置く。"""
 import atexit, collections, gzip, json, math, os, random, signal, subprocess, sys, time
@@ -20,16 +20,17 @@ def run(th, s):
     atexit.register(lambda: M.exists() and M.read_text().startswith(f"pid {os.getpid()}\n") and M.unlink()); signal.signal(signal.SIGTERM, lambda *a: sys.exit(143))
     L.mkdir(exist_ok=True); done = {(r["p"], r["s"], r["th"], r["a"]) for r in R}
     for i, p in enumerate(P):
-        for a in os.environ["TOTAL_A"].split(",") if os.environ.get("TOTAL_A") else ("new", "old") if i % 2 else ("old", "new"):
+        for a in os.environ["TOTAL_A"].split(";" if ";" in os.environ["TOTAL_A"] or ":" in os.environ["TOTAL_A"] else ",") if os.environ.get("TOTAL_A") else ("new", "old") if i % 2 else ("old", "new"):
             if (p, s, th, a) in done: continue
-            env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")} | {"OPENBLAS_NUM_THREADS": "1", "PYTHONPATH": str(TREE[a] / "python"),
-                "ENOMOTO_MIP_LOG": "1", "ENOMOTO_MIP_THREADS": str(th), "ENOMOTO_T_MIP_SEED": str(s)} | EXTRA.get(a, {})
-            c = [sys.executable, str(TREE[a] / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(rb.fetch(p, W / ".miplib_cache")), "--time-limit", str(TL), "--threads", str(th)]
+            b, _, kv = a.partition(":")
+            env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")} | {"OPENBLAS_NUM_THREADS": "1", "PYTHONPATH": str(TREE[b] / "python"),
+                "ENOMOTO_MIP_LOG": "1", "ENOMOTO_MIP_THREADS": str(th), "ENOMOTO_T_MIP_SEED": str(s)} | EXTRA.get(b, {}) | dict(x.split("=", 1) for x in kv.split("+") if x)
+            c = [sys.executable, str(TREE[b] / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(rb.fetch(p, W / ".miplib_cache")), "--time-limit", str(TL), "--threads", str(th)]
             try: q = subprocess.run(c, env=env, capture_output=True, text=True, errors="replace", timeout=TL * 1.5 + 120, cwd="/"); o, e, rc = q.stdout, q.stderr, q.returncode
             except subprocess.TimeoutExpired: o, e, rc = "", "", "timeout"
             ls = o.strip().splitlines(); x = json.loads(ls[-1]) if ls and ls[-1].startswith("{") else {"status": "crash", "rc": rc}
             with gzip.open(L / f"{p}_{a}_s{s}_t{th}{'' if TL == 300 else f'_{TL}'}.log.gz", "wt") as f: f.write(o + "\n" + e)
-            with open(OUT, "a") as f: f.write(json.dumps({"p": p, "s": s, "th": th, "a": a, "src": src[a], "at": time.strftime("%m-%d %H:%M"), "result": x}) + "\n")
+            with open(OUT, "a") as f: f.write(json.dumps({"p": p, "s": s, "th": th, "a": a, "src": src[b], "at": time.strftime("%m-%d %H:%M"), "result": x}) + "\n")
             print(p, s, f"{th}T", a, x["status"], x.get("time"), x.get("nodes"), x.get("objective"), x.get("bound"), flush=True)
     print(f"total {th}T 種 {s} 全部終わり")
 def summ():

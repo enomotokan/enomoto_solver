@@ -1677,6 +1677,9 @@ pub(super) struct Solver<'a, L: MipLp> {
     tubr_lift_stats: [u64; 2],
     /// 早めの再スタート ([`super::early_restart_on`]): 根のヒューリスティクスの途中で再スタートの判定が通った (残りの根のヒューリスティクスを飛ばす)。
     pub(super) early_restart: bool,
+    /// 試作 `ENOMOTO_MIP_ERRENS` ([`errens`]): 早めの再スタートに入った後に、サブ MIP の解探しを先に回すかの判定 (この段で 1 回だけ決める) と、決めたときの暫定解
+    errens_dec: Option<bool>,
+    errens_z0: Option<f64>,
     /// 試作 `ENOMOTO_MIP_ERWAIT` ([`erwait`]) と診断 `ENOMOTO_MIP_ERWAIT_DIAG` ([`erwait_diag`]): 早めの再スタートを決めた時刻
     pub(super) er_at: Option<Instant>,
     /// `ENOMOTO_MIP_LOSE6_3_CUTRESTART` (試作): 根のカットのループを再スタートの判定で抜けた
@@ -4007,6 +4010,15 @@ pub(super) struct TcQ {
     secs: f64,
 }
 
+/// `ENOMOTO_MIP_ORBROWS` (誤答の直しなので既定で使う、`=0` で前の形。analysis/packalns_20261225/): 動的なオービトープの固定で行の順を決めるのは
+/// 本物の分枝だけにする。引き継いだ固定 (`sym`: 被約費用・強分枝・LCG の締め付け) は、`TC` の `s` では鎖で子に渡り、[`flat_changes`] で
+/// 並びの後ろに新しい順につながる。親では先だった行が子では新しい分枝の行の後ろに回るので、親と子が別々の代表を残し、解の像が全て消える
+/// (fuzz_dw の種 1002458 で 525 の問題を 529 と答えた)。引き継いだ固定は定義域には入っているので、固定には今までどおり効く
+fn orders_orbitope_row(c: &BoundChange) -> bool {
+    static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    !c.sym || !*F.get_or_init(|| env_def!("ENOMOTO_MIP_ORBROWS", "1").is_some())
+}
+
 /// ノードの境界の変更の全部 (並び + 引き継ぎの鎖)。鎖がなければ並びをそのまま (写さない) 返す。`TC` の `s` で鎖に移した固定も、
 /// `b` と同じく伝播・オービトープ・木の中の再スタートの共通の境界などに見せるために使う (既定では鎖がないので今までと同じ)
 fn full_changes(n: &OpenNode) -> std::borrow::Cow<'_, [BoundChange]> {
@@ -4014,6 +4026,101 @@ fn full_changes(n: &OpenNode) -> std::borrow::Cow<'_, [BoundChange]> {
         std::borrow::Cow::Owned(flat_changes(n))
     } else {
         std::borrow::Cow::Borrowed(&n.changes)
+    }
+}
+
+/// オービトープごとの分枝した行 (分枝した順、[`orders_orbitope_row`])。`at(列)` は (オービトープ, 行)、`k` はオービトープの数
+fn branched_orbitope_rows(changes: &[BoundChange], at: impl Fn(usize) -> Option<(usize, usize)>, k: usize) -> Vec<Vec<usize>> {
+    let mut rows: Vec<Vec<usize>> = vec![Vec::new(); k];
+    for c in changes.iter().filter(|c| orders_orbitope_row(c)) {
+        if let Some((k, i)) = at(c.col) {
+            if !rows[k].contains(&i) {
+                rows[k].push(i);
+            }
+        }
+    }
+    rows
+}
+
+/// 検査 `ENOMOTO_MIP_ORBROWS_CHECK=1` (試験・fuzz のときだけ、解き方は変えない): 動的なオービトープの固定に使う行の順が、親のノードで使った順の
+/// 先頭からの続きになっているか。ノードは本物の分枝の並びで見分ける (最後の分枝を除いた並びが親)。違えば `MIP_ORBROWS_CHECK: BAD` を出す。
+/// 表は過程全体で 1 つ (ノードを渡し合うスレッドの間も調べる)
+mod orbrows_check {
+    use super::{BoundChange, MipProblem};
+    use crate::fixhash::HashMap;
+    use std::sync::Mutex;
+    static SEEN: Mutex<Option<HashMap<u64, Vec<Vec<usize>>>>> = Mutex::new(None);
+    /// 調べたノード・食い違い・親が表にないノードの数
+    static CNT: Mutex<[u64; 3]> = Mutex::new([0; 3]);
+
+    pub(super) fn on() -> bool {
+        static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *F.get_or_init(|| env_str!("ENOMOTO_MIP_ORBROWS_CHECK").is_some_and(|v| v != "0"))
+    }
+
+    pub(super) fn check(p: &MipProblem, orbs: &[crate::mip::symmetry::Orbitope], changes: &[BoundChange], rows: &[Vec<usize>]) {
+        let mix = |h: u64, x: u64| (h ^ x).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(29);
+        // 別の問題・再スタートの前後の表と混ざらないように、問題とオービトープの中身も鍵に入れる
+        let mut h = mix(p.n as u64, p.rows.len() as u64);
+        for j in 0..p.n {
+            h = mix(mix(mix(h, p.cost[j].to_bits()), p.col_lo[j].to_bits()), p.col_up[j].to_bits());
+        }
+        for j in orbs.iter().flat_map(|o| o.vars.iter().flatten()) {
+            h = mix(h, *j as u64);
+        }
+        let mut parent = None;
+        for c in changes.iter().filter(|c| !c.sym) {
+            parent = Some(h);
+            h = mix(mix(h, (c.col as u64) << 1 | c.upper as u64), c.value.to_bits());
+        }
+        let mut seen = SEEN.lock().unwrap();
+        let seen = seen.get_or_insert_with(Default::default);
+        let mut cnt = CNT.lock().unwrap();
+        if let Some(q) = parent {
+            cnt[0] += 1;
+            match seen.get(&q) {
+                Some(r) => {
+                    if let Some(k) = (0..rows.len()).find(|&k| !rows[k].starts_with(&r[k])) {
+                        cnt[1] += 1;
+                        if cnt[1] <= 5 {
+                            eprintln!("MIP_ORBROWS_CHECK: BAD orbitope {k}: parent rows {:?}, node rows {:?}", r[k], rows[k]);
+                        }
+                    }
+                }
+                None => cnt[2] += 1,
+            }
+        }
+        if cnt[0].is_power_of_two() {
+            eprintln!("MIP_ORBROWS_CHECK: {} checked, {} bad, {} without a known parent", cnt[0], cnt[1], cnt[2]);
+        }
+        seen.insert(h, rows.to_vec());
+    }
+}
+
+#[cfg(test)]
+mod orbrows_tests {
+    use super::*;
+
+    /// 親の行の順は子の行の順の先頭に一致しないといけない (分枝した行の順の辞書式の代表が親子で同じになる条件)。
+    /// 引き継ぎの鎖は並びの後ろに新しい順につながるので、鎖の固定の行を数えると崩れる (fuzz_dw の種 1002458 の節点 1357 と 1359 の形)
+    #[test]
+    fn inherited_fixings_do_not_reorder_orbitope_rows() {
+        let br = |col| BoundChange { col, upper: true, value: 0.0, sym: false };
+        let fx = |col| BoundChange { col, upper: true, value: 0.0, sym: true };
+        let node = |changes: Vec<BoundChange>, inh: Option<std::sync::Arc<InhChain>>| {
+            let snap = SnapNode { changes, lower_bound: 0.0, estimate: 0.0, depth: 0, branch: None, basis: None, cut_basis: None, dse: None, mem: 0, pbasis: None, changes_p: None, basis_p: None, inh, cwm: None };
+            snap.into_open()
+        };
+        let c1 = std::sync::Arc::new(InhChain { parent: None, fixes: vec![fx(11), fx(1)] });
+        let c2 = std::sync::Arc::new(InhChain { parent: Some(c1.clone()), fixes: vec![fx(7)] });
+        let parent = node(vec![br(15), br(14)], Some(c1));
+        let child = node(vec![br(15), br(14), br(9)], Some(c2));
+        let rows = |n: &OpenNode| branched_orbitope_rows(&full_changes(n), |j| Some((0, j)), 1).remove(0);
+        let (a, b) = (rows(&parent), rows(&child));
+        assert!(b.starts_with(&a), "{a:?} {b:?}");
+        assert_eq!(b, vec![15, 14, 9]);
+        // 鎖の固定そのものは定義域に入れるために残っている
+        assert_eq!(full_changes(&child).len(), 6);
     }
 }
 
@@ -5042,7 +5149,9 @@ fn memcap_judge(rss: f64, short: f64, long: f64, limit: f64, fr: &[f64; 3]) -> (
 }
 
 /// `ENOMOTO_MIP_MEMCAP` の見張りのスレッドを (まだなら) 立てる。プロセスが終わるまで回る。段階が上がると、次の順に減らす:
-/// 1. 返却済みの領域を OS に返す ([`crate::memguard::trim`]。道筋は変わらない)。0.5 秒と、かけた時間の 50 倍 (手間を 2% までに抑える) がたつまで次はしない
+/// 1. 返却済みの領域を OS に返す ([`crate::memguard::trim`]。道筋は変わらない)。段階 1 からのほか、使えるメモリの 1 割を越えて、前に返した後より
+///    2 割育ったときにも返す (スレッドごとの置き場に空きがたまる。splice1k1 の 4T では RSS 4.3 GB のうち使用中は約 2 GB)。かけた時間と返した分を
+///    取り直す時間の 50 倍 (手間を 2% までに抑える) と 0.5 秒がたつまで次はしない
 /// 2. 段階 2 から、根の FJ/Local-MIP のスレッドを止める ([`super::prechain::mem_shed`])。木の側は開いたノードの持ち物を捨てる ([`Solver::memcap_check`])
 /// 3. 段階 3 が 4 回続くか、次の 1 回までに使い切る勢いなら、求解を終わらせる ([`crate::cancel::set_mem_halt`])。FJ のスレッド・木の従がいる間は、
 ///    退くのを待つ ([`Solver::memcap_stop`]) 分だけ遅らせる (20 回)
@@ -5059,7 +5168,7 @@ pub(super) fn memcap_start() {
             let mut hist = std::collections::VecDeque::<(Instant, u64)>::new();
             let every = std::time::Duration::from_secs_f64(secs);
             let (mut trim_at, mut tick_at) = (Instant::now(), Instant::now());
-            let (mut high, mut limit) = (0u32, limit0);
+            let (mut high, mut limit, mut trimmed) = (0u32, limit0, 0u64);
             loop {
                 let t = Instant::now();
                 let Some(mut rss) = rss_bytes() else {
@@ -5082,14 +5191,20 @@ pub(super) fn memcap_start() {
                     memcap_judge(rss as f64, up(every), up(every * 4), limit, &fr)
                 };
                 let (mut lv, mut now) = judge(rss);
-                if lv >= 1 && on && t >= trim_at {
+                // 使えるメモリの 1 割を越えたら、前に返した後より 2 割育つたびに空きを返す (段階 1 からは育ちを見ない)
+                let grown = tick && rss as f64 > 0.1 * limit && rss as f64 > 1.2 * trimmed as f64;
+                if (lv >= 1 || grown) && on && t >= trim_at {
                     crate::memguard::trim();
                     let t1 = Instant::now();
-                    trim_at = t1 + ((t1 - t) * 50).max(every);
+                    let mut cost = t1 - t;
                     if let Some(r) = rss_bytes() {
+                        // 返した分は、また使うときに OS から取り直す手間がかかる (1 GB に約 0.25 秒と見る)
+                        cost += std::time::Duration::from_secs_f64(rss.saturating_sub(r) as f64 / 4e9);
                         rss = r;
                         (lv, now) = judge(rss);
                     }
+                    trimmed = rss;
+                    trim_at = t1 + (cost * 50).max(every);
                 }
                 hist.push_back((t, rss));
                 if tick || lv >= 2 {
@@ -7710,6 +7825,7 @@ impl Portfolio {
     /// 目的値 `z` (刈りに使う値、漏れの見積りが入りうる) と、同じ解の見積りのない目的値 `raw` (c^T x) を知らせる
     pub(crate) fn publish_raw(&self, z: f64, raw: f64) {
         use std::sync::atomic::Ordering;
+        super::tjit(2);
         let mut pair = self.best_pair.lock().unwrap();
         if z < f64::from_bits(self.best.load(Ordering::Acquire)) {
             self.best.store(z.to_bits(), Ordering::Release);
@@ -8129,6 +8245,20 @@ pub(crate) fn rstloose(c: char) -> bool {
 /// 再スタートに要る固定の割合 (場面によらず同じ)。初回だけの値だった `RESTART_FIRST_FAC` に、2 回目以降の `RESTART_FAC` 0.025・早めの
 /// `EARLY_RESTART_FRAC` 0.025・木の中の `TREE_RESTART_FRAC` 0.05・`TREE_RESTART_INC2_FRAC` 0.1 もそろえた (もとは RSTLOOSE の `t`。
 /// 2026-12-24 に前の形を消した。analysis/removeA_20261224)
+/// 試作 `ENOMOTO_MIP_ERRENS` (既定は切、analysis/losers_20261225/errens): 根の早めの再スタートに入った後でも、見込みが合えばサブ MIP の解探しを
+/// 先に回してから再スタートする ([`Solver::errens_allow`])。文字: `r` RENS を回す、`a` (`r` と合わせて) 根の被約費用のサブ MIP と LP face も回す。
+/// neos-4413714-turia では内点の丸めの暫定解 (差 47%・6%) のたびに再スタートし、RENS などを飛ばして根を 3 回やり直していた
+pub(crate) fn errens(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_ERRENS").is_some_and(|v| v != "0" && v != "off" && v.contains(c))
+}
+
+/// [`errens`] で先に回したサブ MIP が暫定解を良くしなかった (外側の求解の始めに [`errens_reset`] で消す)
+pub(super) static ERRENS_FAIL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn errens_reset() {
+    ERRENS_FAIL.store(false, std::sync::atomic::Ordering::Relaxed);
+}
+
 fn restart_fac() -> f64 {
     tunable!("ENOMOTO_T_MIP_RESTART_FIRST_FAC", 0.01, f64)
 }
@@ -10150,6 +10280,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         tubr_check: [0; 2],
         tubr_lift_stats: [0; 2],
         early_restart: false,
+        errens_dec: None,
+        errens_z0: None,
         er_at: None,
         l63_cut_left: false,
         rr2_m_left: false,
@@ -13480,6 +13612,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// 解 `x` (整数列は丸める) を暫定解として試す。採用したら真。
     pub(super) fn try_incumbent(&mut self, mut x: Vec<f64>) -> bool {
+        super::tjit(3);
         // 試作 `ENOMOTO_MIP_TUBR` の `l`・`s`: I' が丸めで行に反するなら、I' 以外を固定した繊維の LP で I' を整数の頂点にする
         if tubr_on() {
             if let Some(y) = self.tubr_lift(&x) {
@@ -21137,7 +21270,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             if self.params.verbose {
                                 eprintln!("MIP: root heuristic {}: skipped (STAGEEFF h)", $name);
                             }
-                        } else if self.early_restart {
+                        } else if self.early_restart && !self.errens_allow($name) {
                             if self.params.verbose {
                                 eprintln!("MIP: root heuristic {}: skipped (early restart)", $name);
                             }
@@ -21218,7 +21351,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             let hb_t0 = crate::ticks::total_quiet();
                             let hb = self.heurbal_left().map(crate::ticks::push_budget);
                             let tk = super::tkscan::span($name);
+                            // 試作 `ENOMOTO_MIP_ERRENS`: 早めの再スタートの前に回すサブ MIP は、結果を待ってから再スタートするので主のスレッドで解く
+                            let er_par = (self.early_restart && self.errens_dec == Some(true)).then(|| std::mem::replace(&mut self.parallel_submips, false));
                             let found = $e;
+                            if let Some(par) = er_par {
+                                self.parallel_submips = par;
+                                self.errens_note($name);
+                            }
                             drop(tk);
                             if let Some(b) = hb {
                                 crate::ticks::pop_budget(b);
@@ -35557,14 +35696,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let check_others = env_str!("ENOMOTO_MIP_ORBITOPE_IGNORE_OTHERS").is_none();
         // オービトープごとの分枝した行 (分枝した順)
         let subs: Vec<super::symmetry::Orbitope> = if dynamic {
-            let mut rows: Vec<Vec<usize>> = vec![Vec::new(); orbs.len()];
+            let rows = branched_orbitope_rows(changes, |j| self.orb_col.get(&j).copied(), orbs.len());
+            if orbrows_check::on() {
+                orbrows_check::check(self.p, &orbs, changes, &rows);
+            }
             let mut broken = vec![false; orbs.len()];
             for c in changes {
-                if let Some(&(k, i)) = self.orb_col.get(&c.col) {
-                    if !rows[k].contains(&i) {
-                        rows[k].push(i);
-                    }
-                }
                 if check_others {
                     for (k, o) in others.iter().enumerate() {
                         if o.contains(&c.col) {
@@ -35604,7 +35741,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     match super::symmetry::orbitopal_fixing(o, &self.dom.lo, &self.dom.up) {
                         None => return false,
                         Some(f) => {
-                            let reason_ok = with_reason && (!dynamic || o.static_pp);
+                            // 再スタートで消えた列があると、固定は代入の式の列の境界にも頼る。理由の組 (成分の列だけ) に入らないので理由を付けない
+                            let reason_ok = with_reason && (!dynamic || o.static_pp) && !o.has_hidden();
                             // 全体の組 (大きい) は小さい組で導けない固定のときだけ作る
                             let mut all: Option<Option<Vec<(usize, bool)>>> = None;
                             for (j, v) in f {
@@ -41988,6 +42126,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 締めた列の数を返す。
     fn tighten_by_open_nodes(&mut self, plunge: Option<&OpenNode>) -> usize {
         let p = self.p;
+        // 対称性の表があるときは使わない: 開いたノードは古い木の行の順で選んだ代表に寄っていて、
+        // 別の順で始まる再スタートの後の木へ持ち越すと、その木の代表を切りうる (analysis/packalns_20261225/)
+        if !self.orbitopes.is_empty() || !self.of_gens.gens.is_empty() {
+            return 0;
+        }
         let nodes: Vec<&OpenNode> = self.queue.iter().chain(plunge).collect();
         if nodes.is_empty() {
             return 0;
@@ -42211,6 +42354,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// ([`OpenNode::changes`]) だけ (HiGHS はノードの伝播の結果も持つ)。手間は変更の総数に比例する
     fn tc_open_tighten(&mut self, plunge: Option<&OpenNode>) -> bool {
         let p = self.p;
+        // 対称性の表があるときは使わない: 開いたノードは古い木の行の順で選んだ代表に寄っていて、
+        // 別の順で始まる再スタートの後の木へ持ち越すと、その木の代表を切りうる (analysis/packalns_20261225/)
+        if !self.orbitopes.is_empty() || !self.of_gens.gens.is_empty() {
+            return false;
+        }
         let u = self.prune_limit();
         if !u.is_finite() {
             return false;
@@ -42465,7 +42613,81 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 初回を外側の経過秒にすると根のヒューリスティクス (satellites2-40 の RINS 174 秒) まで手間に入り、再スタートを見送る (cmp6)。
     /// `C` には今の根のカットのループの秒も足す (次の根でやり直す仕事。前処理 + 根の LP だけだと、h80x6320d で固定 3〜5% の再スタートを
     /// 重ねてカットの仕事を捨て、ノードが 3 → 193 に増えた。P の分担の集計、README の 7 節)
-    pub(super) fn rr2_value(&self, w: f64, s: f64, tag: &str) -> bool {
+    /// 試作 `ENOMOTO_MIP_ERRENS` ([`errens`]): 早めの再スタートに入った後でも、根のヒューリスティクス `name` (RENS、`a` なら根の被約費用と LP face も) を
+    /// 先に回すか。この段で最初に聞かれたときに [`Self::errens_decide`] で 1 回だけ決める
+    fn errens_allow(&mut self, name: &str) -> bool {
+        if !errens('r') || self.params.submip || self.snap.is_some() || ERRENS_FAIL.load(std::sync::atomic::Ordering::Relaxed) {
+            return false;
+        }
+        if !(name == "RENS" || (errens('a') && (name == "root reduced cost" || name == "LP face"))) {
+            return false;
+        }
+        if let Some(d) = self.errens_dec {
+            return d;
+        }
+        let d = self.errens_decide();
+        self.errens_dec = Some(d);
+        if d {
+            self.errens_z0 = self.incumbent.as_ref().map(|(z, _)| *z);
+        }
+        d
+    }
+
+    /// [`Self::errens_allow`] の判定 (見込みの比べで、決め打ちの割合は置かない):
+    /// - 固定の見込み: 根の被約費用の表 (`root_redcost`) で、まだ固定されていない整数列は、打ち切り値が根の下界まで下がればどれも固定できる。
+    ///   その本数が再スタートの判定の閾値 ([`Self::restart_expected`] と同じ `ENOMOTO_T_MIP_RESTART_FIRST_FAC` × 分母) 以上なら、
+    ///   今の暫定解で再スタートしても、良い解が出たときにもう一度再スタートする見込みがある。
+    /// - 手間の比べ: その「もう一度の再スタート」の手間 (ROOTRESTART2 の見積もり、[`Self::rr2_restart_cost`]) が、先に回すサブ MIP の手間の上限
+    ///   の見積もり (この根の手間を、自由な整数列のうち根の LP 解で分数の列の割合で縮めたもの。サブ MIP の時間の上限 [`Self::submip_time_limit`]
+    ///   で抑え、回す本数を掛ける) より大きいときだけ回す。
+    fn errens_decide(&self) -> bool {
+        let p = self.p;
+        let Some((_, list)) = &self.root_redcost else { return false };
+        let more = list.iter().filter(|&&(j, ..)| p.is_int[j] && self.dom.global_lo[j] < self.dom.global_up[j]).count();
+        let need = restart_fac() * self.restart_denom() as f64;
+        let k = if errens('a') { 3.0 } else { 1.0 };
+        let (c, measured) = self.rr2_restart_cost();
+        // サブ MIP の手間の見積もり: RENS は根の LP 解で整数値の整数列を固定し、分数の整数列だけを残す。サブ MIP の手間は主にその根なので、
+        // この根の手間 (再スタートの手間と同じ量) を自由な整数列のうち分数の列の割合で縮め、サブ MIP の時間の上限で抑える
+        let free = (0..p.n).filter(|&j| p.is_int[j] && self.dom.global_lo[j] < self.dom.global_up[j]).count().max(1);
+        let share = (self.noinc_root_frac as f64 / free as f64).min(1.0);
+        let b = k * self.submip_time_limit().0.min(c * share);
+        let d = more as f64 >= need && b < c;
+        if self.params.verbose {
+            eprintln!(
+                "MIP: ERRENS: early restart with {} newly fixed; {more} more integer columns fixable by the root reduced costs if the cutoff reached the root bound (restart threshold {need:.0}); sub-MIP cost {b:.2}s (fractional integer columns {} of {free} free) vs restart cost {c:.2}s{} -> {}",
+                self.newly_fixed_ints(),
+                self.noinc_root_frac,
+                if measured { " (measured)" } else { " (estimated)" },
+                if d { "run the sub-MIP heuristics first" } else { "restart now" }
+            );
+        }
+        d
+    }
+
+    /// [`Self::errens_allow`] で回した 1 本の後: RENS (先に回す中で最後のもの) が終わって、決めたときから暫定解が良くなっていなければ、
+    /// 以後の段では先に回さない (同じ形を繰り返さない)
+    fn errens_note(&mut self, name: &str) {
+        if name != "RENS" {
+            return;
+        }
+        let z = self.incumbent.as_ref().map(|(z, _)| *z);
+        let improved = match (z, self.errens_z0) {
+            (Some(a), Some(b)) => a < b,
+            (Some(_), None) => true,
+            _ => false,
+        };
+        if !improved {
+            ERRENS_FAIL.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        if self.params.verbose {
+            eprintln!("MIP: ERRENS: the sub-MIP heuristics before the early restart {} the incumbent ({:?} -> {:?}){}", if improved { "improved" } else { "did not improve" }, self.errens_z0, z, if improved { "" } else { "; not used again in this solve" });
+        }
+    }
+
+    /// [`Self::rr2_value`] の再スタートの手間 `C` 秒 (前の再スタートで実際にかかった秒 + 今の根のカットのループの秒。初回は前処理 + 根の LP + カットのループの見積もり)
+    /// と、それが測った値か
+    pub(super) fn rr2_restart_cost(&self) -> (f64, bool) {
         let (_, last) = RR2_STATE.with(|c| c.get());
         let cut = RR2_CUT_SECS.with(|c| c.get());
         let cut = if cut.is_finite() { cut.max(0.0) } else { 0.0 };
@@ -42479,6 +42701,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
             };
             (pre + root_lp + cut).max(1e-3)
         };
+        (c, last.is_finite() && last > 0.0)
+    }
+
+    pub(super) fn rr2_value(&self, w: f64, s: f64, tag: &str) -> bool {
+        let (_, last) = RR2_STATE.with(|c| c.get());
+        let cut = RR2_CUT_SECS.with(|c| c.get());
+        let cut = if cut.is_finite() { cut.max(0.0) } else { 0.0 };
+        let (c, _) = self.rr2_restart_cost();
         let g = if s > 0.0 && w > 0.0 { (w * s / c).ln() } else { f64::NEG_INFINITY };
         let sig = 1.0 / (1.0 + (-g).exp());
         if self.params.verbose {
