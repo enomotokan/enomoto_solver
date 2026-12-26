@@ -37,6 +37,19 @@ pub struct VarBounds {
     pub ivlb: Vec<Vec<(usize, f64, f64)>>,
 }
 
+impl VarBounds {
+    /// 列を詰めた問題の番号にする ([`super::finaldrop`])。0-1 列を落としたものは外す (列の境界になっている)
+    pub(crate) fn renumber(&self, c: &super::finaldrop::Cols) -> Self {
+        let f = |v: &[Vec<(usize, f64, f64)>]| -> Vec<Vec<(usize, f64, f64)>> {
+            if v.is_empty() {
+                return Vec::new();
+            }
+            c.keep.iter().map(|&j| v[j].iter().filter(|t| c.map[t.0] != usize::MAX).map(|&(z, d, e)| (c.map[z], d, e)).collect()).collect()
+        };
+        VarBounds { vub: f(&self.vub), vlb: f(&self.vlb), ivub: f(&self.ivub), ivlb: f(&self.ivlb) }
+    }
+}
+
 thread_local! {
     /// [`intvub_mode`] を決める (単体テストと、試作 `ENOMOTO_MIP_MUSHAGG` の集約行の分離 [`with_intvub_mode`])。既定では `None` (= 0)
     static INTVUB_FORCE: std::cell::Cell<Option<u8>> = const { std::cell::Cell::new(None) };

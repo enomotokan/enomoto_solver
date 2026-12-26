@@ -2413,6 +2413,59 @@ pub(crate) fn take_for_solver(p: &MipProblem, dom: &Domain, verbose: bool) -> Op
     Some((eng, cl))
 }
 
+/// 試作 `ENOMOTO_MIP_FINALDROP` ([`super::finaldrop`]): 求解へ渡す前の状態を、列を詰めた問題 `q` の番号へ写す (`p` は詰める前の問題)。
+/// [`take_for_solver`] が捨てる節 (前処理の間に固定・代入で消えた列に触れるもの) はここで捨て、初めから固定の列の文字は固定の値で決める
+pub(crate) fn renumber(p: &MipProblem, q: &MipProblem, c: &super::finaldrop::Cols, verbose: bool) {
+    if !on() {
+        return;
+    }
+    // 再スタートの前処理への持ち越し (`Z`) は番号を写さないので捨てる
+    CARRY.with(|x| *x.borrow_mut() = None);
+    if PAR.with(|c| c.borrow().is_some()) {
+        let mut q = p.clone();
+        let _ = par_join_inner(&mut q, verbose, false);
+    }
+    let Some(mut s) = ST.with(|c| c.borrow_mut().take()) else { return };
+    let mut dom = Domain::new(q);
+    if s.n != p.n || s.st.infeasible || !dom.propagate(q) {
+        // 渡せない (列の数が合わないので [`take_for_solver`] も受け取らない)。数えだけ残す
+        s.n = usize::MAX;
+        ST.with(|c| *c.borrow_mut() = Some(s));
+        return;
+    }
+    dom.commit_root();
+    dom.take_changed();
+    let newfix = |j: usize| (s.lo.get(j).is_some_and(|&l| l < s.up[j]) && p.col_lo[j] >= p.col_up[j]) || s.gone.get(j).copied().unwrap_or(false);
+    let map = |cl: &Vec<Lit>| -> Option<Vec<Lit>> {
+        let mut v = Vec::with_capacity(cl.len());
+        for &(j, up, b) in cl {
+            if j >= p.n || newfix(j) {
+                return None;
+            }
+            match c.map[j] {
+                usize::MAX if (if up { c.base[j] <= b } else { c.base[j] >= b }) => {}
+                usize::MAX => return None,
+                k => v.push((k, up, b)),
+            }
+        }
+        (!v.is_empty()).then_some(v)
+    };
+    let valid: Vec<Vec<Lit>> = s.valid.iter().filter_map(map).collect();
+    if verbose {
+        eprintln!("MIP: FINALDROP: PRELCG conflicts {} -> {}", s.valid.len(), valid.len());
+    }
+    s.valid = valid;
+    s.eng = s.eng.renumbered(q, &dom, c.keep);
+    s.n = q.n;
+    s.lo = q.col_lo.clone();
+    s.up = q.col_up.clone();
+    s.gone = Vec::new();
+    s.sol = None;
+    s.helpers.clear();
+    s.first_basis = None;
+    ST.with(|c| *c.borrow_mut() = Some(s));
+}
+
 thread_local! {
     /// 試作 `ENOMOTO_MIP_HEURCL`: [`take_for_solver`] で渡した節が打ち切り値に頼る状態で学ばれたか (頼るなら Below、頼らなければ Global)
     static TAKEN_OBJ_DEP: Cell<bool> = const { Cell::new(true) };
