@@ -4471,7 +4471,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 };
                 self.heur_label = "";
                 // `ENOMOTO_MIP_LNSNEED`: 根の LP に収まらなかったら、次に要る手間を使った手間の倍にする
-                if lnsneed && self.submip_root_undone {
+                // (d を下げればサブ MIP が小さくなるなら、手間を増やさず d に任せる)
+                if lnsneed && self.submip_root_undone && self.lns_floor {
                     self.lns_need = self.lns_need.max(2.0 * (crate::ticks::total() - tk_call));
                     if self.params.verbose {
                         eprintln!("MIP: LNSNEED: node {} the sub-MIP did not finish its root LP in {:.3} tick-s, next need {:.3}", self.nodes, (crate::ticks::total() - tk_call) * 1e-9, self.lns_need * 1e-9);
