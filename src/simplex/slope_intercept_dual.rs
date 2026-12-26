@@ -1392,6 +1392,148 @@ pub(crate) fn set_fast_reopt(on: bool) {
     FAST_REOPT.with(|f| f.set(on));
 }
 
+/// [`fast_finish`] が双対の符号の誤りで通常の終わりの処理に回した回数 (全スレッドの累計)
+pub(crate) static FAST_FINISH_BAD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+thread_local! {
+    /// 診断 `ENOMOTO_DEBUG_FAST_FINISH`: 双対の確かめに落ちた基底の目的値 (直した後の値と比べる)
+    static FAST_FINISH_OBJ: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
+}
+
+/// 主の点 `x` (A x = b の上) と乗数 `y` (被約費用 `d = c - A^T y`) について、c·x と、乗数 (1 - θ) y からのラグランジュの下界
+/// L = b·y' + Σ_j min_{l_j <= x_j <= u_j} d'_j x_j の差の上限
+/// Σ_j (d'_j x_j - min d'_j x_j) + Σ_i |y'_i| |(A x - b)_i| (d' = (1 - θ) d + θ c、θ = 0, 1e-12, 1e-10, 1e-8, 1e-6 の最小)。
+/// 無限の境界の向きに d' が掛かる列は、行 (A x = b) とほかの列の有限の上下限からの含意の上下限 (相対・絶対 1e-9 で外へ広げる) を使い、
+/// それもなければその θ は無限。和には丸めの分 (項の数 + 2) ε Σ|項| を足す。真の LP の値は c·x − (返す値) 以上。
+/// 返す値は (差の上限, それを与えた θ)
+fn noise_accept_gap(std: &super::StdForm, x: &[f64], y: &[f64], d: &[f64]) -> (f64, f64) {
+    let n = std.n_total;
+    let m = std.n_rows;
+    let eps = f64::EPSILON;
+    // A x - b
+    let mut res = vec![0.0f64; m];
+    for i in 0..m {
+        let mut a = -std.b[i];
+        for &(j, v) in std.rows.row(i) {
+            a += v * x[j];
+        }
+        res[i] = a;
+    }
+    // 列ごとの含意の上下限 (要る列だけ作る)
+    let mut implied: Vec<Option<(f64, f64)>> = vec![None; n];
+    let mut implied_of = |j: usize| -> (f64, f64) {
+        *implied[j].get_or_insert_with(|| {
+            let widen = |v: f64, up: bool| if up { v + 1e-9 * v.abs() + 1e-9 } else { v - 1e-9 * v.abs() - 1e-9 };
+            let (mut lo, mut hi) = (f64::NEG_INFINITY, f64::INFINITY);
+            for &(i, a) in std.cols.col(j) {
+                if a == 0.0 {
+                    continue;
+                }
+                let (mut omin, mut omax, mut sabs) = (0.0f64, 0.0f64, std.b[i].abs());
+                for &(k, v) in std.rows.row(i) {
+                    if k == j {
+                        continue;
+                    }
+                    let (p, q) = if v > 0.0 { (v * std.lb[k], v * std.ub[k]) } else { (v * std.ub[k], v * std.lb[k]) };
+                    omin += p;
+                    omax += q;
+                    sabs += p.abs().min(f64::MAX) + q.abs().min(f64::MAX);
+                }
+                let margin = 1e-9 * sabs + 1e-9;
+                // a x_j = b_i - (ほかの列) ∈ [b_i - omax, b_i - omin]
+                let (r1, r2) = ((std.b[i] - omax - margin) / a, (std.b[i] - omin + margin) / a);
+                let (l1, u1) = if a > 0.0 { (r1, r2) } else { (r2, r1) };
+                if l1.is_finite() {
+                    lo = lo.max(widen(l1, false));
+                }
+                if u1.is_finite() {
+                    hi = hi.min(widen(u1, true));
+                }
+            }
+            (lo, hi)
+        })
+    };
+    let ymax_res: f64 = (0..m).map(|i| y[i].abs() * res[i].abs()).sum();
+    let mut best = (f64::INFINITY, 0.0f64);
+    for th in [0.0, 1e-12, 1e-10, 1e-8, 1e-6] {
+        let (mut gap, mut mag, mut terms) = (0.0f64, 0.0f64, 0usize);
+        let mut finite = true;
+        for j in 0..n {
+            let dj = (1.0 - th) * d[j] + th * std.c[j];
+            if dj == 0.0 {
+                continue;
+            }
+            let (mut l, mut u) = (std.lb[j], std.ub[j]);
+            if (dj > 0.0 && !l.is_finite()) || (dj < 0.0 && !u.is_finite()) {
+                let (il, iu) = implied_of(j);
+                if !l.is_finite() {
+                    l = il;
+                }
+                if !u.is_finite() {
+                    u = iu;
+                }
+            }
+            let t = if dj > 0.0 { dj * (x[j] - l) } else { dj * (x[j] - u) };
+            if !t.is_finite() {
+                finite = false;
+                break;
+            }
+            gap += t.max(0.0);
+            mag += t.abs();
+            terms += 1;
+        }
+        if !finite {
+            continue;
+        }
+        let g = gap + (1.0 - th) * ymax_res + (terms as f64 + 2.0) * eps * mag;
+        if g < best.0 {
+            best = (g, th);
+        }
+    }
+    best
+}
+
+/// [`fast_finish`] の双対の確かめ: 乗数 `y` から計算し直した被約費用の符号が違い、それによる目的値の誤差の上限 ([`noise_accept_gap`]) が
+/// 相対 1e-6 (最適と言うときのギャップの許容と同じ) を越えるか。越えた基底の目的値は下界にならない。
+///
+/// 主ループが更新してきた被約費用は使わない。PRICE は `|rho_i| <= TOL` の行を飛ばすので、係数 5e6 の行と歩み 3e4 で被約費用が 40 ずれたまま
+/// 主ループが終わることがある (lp_fuzz_wide の MIP の種 12943: カットの LP が 51.8 高い)。照合に落ちて捨てた軸の列は比のテストで飛ばされるので、
+/// その後の歩みで符号が逆転することもある (種 14195: 2.56 高い)。誤った下界は、被約費用の固定や刈りで正しい解を落としていた。`finish` は主単体法で直す
+fn fast_finish_dual_bad(std: &StdForm, basis_pos: &[Option<usize>], nb_status: &[Option<NbStatus>], x: &[f64], y: &[f64]) -> bool {
+    let round_k = 64.0 * f64::EPSILON;
+    let mut dj = vec![0.0; std.n_total];
+    let mut worst = 0.0f64;
+    for j in 0..std.n_total {
+        let (None, Some(st)) = (basis_pos[j], nb_status[j]) else { continue };
+        if std.lb[j] == std.ub[j] {
+            continue;
+        }
+        let v = std.c[j] - std.cols.col(j).iter().map(|&(i, v)| v * y[i]).sum::<f64>();
+        dj[j] = v;
+        let bad = match st {
+            NbStatus::Lower => -v,
+            NbStatus::Upper => v,
+            NbStatus::Zero => v.abs(),
+        };
+        if bad > TOL && bad > round_k * (std.c[j].abs() + std.cols.col(j).iter().map(|&(i, v)| (v * y[i]).abs()).sum::<f64>()) {
+            worst = worst.max(bad);
+        }
+    }
+    if worst == 0.0 {
+        return false;
+    }
+    let obj: f64 = (0..std.n_total).map(|j| std.c[j] * x[j]).sum();
+    let (gap, _) = noise_accept_gap(std, x, y, &dj);
+    let bad = if gap.is_finite() { gap > 1e-6 * obj.abs().max(1.0) } else { worst > 1e-6 };
+    if bad {
+        FAST_FINISH_OBJ.with(|c| c.set(Some(obj)));
+    }
+    if env_str!("ENOMOTO_DEBUG_FAST_FINISH").is_some() {
+        eprintln!("FAST_FINISH: wrong-sign reduced cost {worst:.3e}, objective gap bound {gap:.3e} (objective {obj:.6e}) -> {}", if bad { "cleanup" } else { "accepted" });
+    }
+    bad
+}
+
 /// 再最適化の近道の終わり: 主ループが真の費用 (摂動・ずらしなし) で最適になった基底から、そのまま解を作る。
 /// `M` 側に置かれた列があるか、基底解が真の境界から外れていれば `None` (通常の `finish` に任せる)。
 fn fast_finish(std: &StdForm, basis_pos: &[Option<usize>], nb_status: &[Option<NbStatus>], cache: &ColCache, n_orig: usize, lu: sparse_lu::FtLu, d: &[f64]) -> Result<SimplexResult, sparse_lu::FtLu> {
@@ -1433,6 +1575,10 @@ fn fast_finish(std: &StdForm, basis_pos: &[Option<usize>], nb_status: &[Option<N
             }
             let mut scratch = vec![0.0; m];
             lu.solve_transpose_into(&c_b, &mut scratch, &mut y);
+        }
+        if tunable!("ENOMOTO_T_FAST_FINISH_DUAL", 1usize, usize) != 0 && fast_finish_dual_bad(std, basis_pos, nb_status, &x, &y) {
+            FAST_FINISH_BAD.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            return Err(lu);
         }
         LAST_DUALS.with(|d| *d.borrow_mut() = Some((y, basis_pos.to_vec())));
     }
@@ -6386,7 +6532,16 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             let res = if fast_reopt && warm_started && cost_is_true(&active_cost) {
                 match fast_finish(std, &basis_pos, &nb_status, &cache_orig, n_orig, lu, &d) {
                     Ok(r) => Some(r),
-                    Err(l) => finish(std, &mut basis, &mut basis_pos, &mut nb_status, &delta, &cache_orig, n_orig, l, want_dse.then_some(&mut dse)),
+                    Err(l) => {
+                        let bad = FAST_FINISH_OBJ.with(|c| c.take());
+                        let it0 = ext_polish_iterations();
+                        let r = finish(std, &mut basis, &mut basis_pos, &mut nb_status, &delta, &cache_orig, n_orig, l, want_dse.then_some(&mut dse));
+                        if let (Some(z), true) = (bad, env_str!("ENOMOTO_DEBUG_FAST_FINISH").is_some()) {
+                            let z1 = r.as_ref().and_then(|r| r.x.as_ref()).map(|x| x.iter().zip(&std.c).map(|(x, c)| x * c).sum::<f64>());
+                            eprintln!("FAST_FINISH: after the cleanup {:?}: objective {z:.9e} -> {z1:?} ({} polish iterations)", r.as_ref().map(|r| r.status.clone()), ext_polish_iterations() - it0);
+                        }
+                        r
+                    }
                 }
             } else {
                 finish(std, &mut basis, &mut basis_pos, &mut nb_status, &delta, &cache_orig, n_orig, lu, want_dse.then_some(&mut dse))

@@ -127,6 +127,11 @@ pub fn default_seed() -> u64 {
 }
 
 impl MipParams {
+    /// 利用者がギャップを指定しているか (既定は相対 0・絶対 1e-9)。指定があるときだけ、最適で終えても下界は暫定解の値に届かないことがある
+    pub(super) fn gap_given(&self) -> bool {
+        self.rel_gap > 0.0 || self.abs_gap > 1e-9
+    }
+
     /// サブ MIP (ヒューリスティクスの中で解く補助の MIP) の設定の土台: 時間の上限 `time_limit`、ノードの上限 `node_limit`、乱数の種 `seed`
     /// (親のものを渡す)。ギャップ 0 (絶対 1e-9)、打ち切り値なし、再スタートの記録なし、1 スレッド、経過は出さない。
     /// ほかの値は `MipParams { cutoff: .., ..MipParams::submip_base(..) }` の形で上書きする
@@ -2051,6 +2056,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) ticks0: f64,
     /// 解けなかったノード (LP が失敗し、分枝もできなかった)。最適性を主張できなくなる。
     unresolved: bool,
+    /// 閉じられずに取りこぼしたノード (`unresolved`) の下界の最小。なければ +∞。報告の下界はこれを越えない
+    unres_lb: f64,
     last_log: Instant,
     /// 診断用 `ENOMOTO_MIP_TREE4_TRACE` ([`Self::tree4_trace`]): 前に出した時刻 (開始からの秒) と、被約費用による局所的な固定の
     /// 回数・締めた境界の数
@@ -2079,6 +2086,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     restart_tree_lb: f64,
     /// 根のカットのループで最適に解けた LP の値の最大 (カットは大域的に成り立つので問題全体の下界。後でカットを外しても正しい)
     pub(super) root_cut_lb: f64,
+    /// ギャップの指定があるときの、根の LP の値のうち問題全体の下界と言えるもの ([`Solver::note_root_proven`])
+    root_proven: f64,
     /// 終わるときの下界 ([`Self::finish`] が決めたもの)。あれば最後の経過の行はこれを使う。
     final_lb: Option<f64>,
     /// `ENOMOTO_MIP_POOL3_BEST` (試作): 次のノードは潜り・兄弟をやめて自分の待ち行列の下界最小を取る。
@@ -3713,6 +3722,15 @@ pub(super) struct TcQ {
     secs: f64,
 }
 
+/// `ENOMOTO_MIP_ORBROWS` (誤答の直しなので既定で使う、`=0` で前の形。analysis/packalns_20261225/): 動的なオービトープの固定で行の順を決めるのは
+/// 本物の分枝だけにする。引き継いだ固定 (`sym`: 被約費用・強分枝・LCG の締め付け) は、`TC` の `s` では鎖で子に渡り、[`flat_changes`] で
+/// 並びの後ろに新しい順につながる。親では先だった行が子では新しい分枝の行の後ろに回るので、親と子が別々の代表を残し、解の像が全て消える
+/// (fuzz_dw の種 1002458 で 525 の問題を 529 と答えた)。引き継いだ固定は定義域には入っているので、固定には今までどおり効く
+fn orders_orbitope_row(c: &BoundChange) -> bool {
+    static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    !c.sym || !*F.get_or_init(|| env_def!("ENOMOTO_MIP_ORBROWS", "1").is_some())
+}
+
 /// ノードの境界の変更の全部 (並び + 引き継ぎの鎖)。鎖がなければ並びをそのまま (写さない) 返す。`TC` の `s` で鎖に移した固定も、
 /// `b` と同じく伝播・オービトープ・木の中の再スタートの共通の境界などに見せるために使う (既定では鎖がないので今までと同じ)
 fn full_changes(n: &OpenNode) -> std::borrow::Cow<'_, [BoundChange]> {
@@ -3720,6 +3738,46 @@ fn full_changes(n: &OpenNode) -> std::borrow::Cow<'_, [BoundChange]> {
         std::borrow::Cow::Owned(flat_changes(n))
     } else {
         std::borrow::Cow::Borrowed(&n.changes)
+    }
+}
+
+/// オービトープごとの分枝した行 (分枝した順、[`orders_orbitope_row`])。`at(列)` は (オービトープ, 行)、`k` はオービトープの数
+fn branched_orbitope_rows(changes: &[BoundChange], at: impl Fn(usize) -> Option<(usize, usize)>, k: usize) -> Vec<Vec<usize>> {
+    let mut rows: Vec<Vec<usize>> = vec![Vec::new(); k];
+    for c in changes.iter().filter(|c| orders_orbitope_row(c)) {
+        if let Some((k, i)) = at(c.col) {
+            if !rows[k].contains(&i) {
+                rows[k].push(i);
+            }
+        }
+    }
+    rows
+}
+
+#[cfg(test)]
+mod orbrows_tests {
+    use super::*;
+
+    /// 親の行の順は子の行の順の先頭に一致しないといけない (分枝した行の順の辞書式の代表が親子で同じになる条件)。
+    /// 引き継ぎの鎖は並びの後ろに新しい順につながるので、鎖の固定の行を数えると崩れる (fuzz_dw の種 1002458 の節点 1357 と 1359 の形)
+    #[test]
+    fn inherited_fixings_do_not_reorder_orbitope_rows() {
+        let br = |col| BoundChange { col, upper: true, value: 0.0, sym: false };
+        let fx = |col| BoundChange { col, upper: true, value: 0.0, sym: true };
+        let node = |changes: Vec<BoundChange>, inh: Option<std::sync::Arc<InhChain>>| {
+            let snap = SnapNode { changes, lower_bound: 0.0, estimate: 0.0, depth: 0, branch: None, basis: None, cut_basis: None, dse: None, mem: 0, pbasis: None, changes_p: None, basis_p: None, inh, cwm: None };
+            snap.into_open()
+        };
+        let c1 = std::sync::Arc::new(InhChain { parent: None, fixes: vec![fx(11), fx(1)] });
+        let c2 = std::sync::Arc::new(InhChain { parent: Some(c1.clone()), fixes: vec![fx(7)] });
+        let parent = node(vec![br(15), br(14)], Some(c1));
+        let child = node(vec![br(15), br(14), br(9)], Some(c2));
+        let rows = |n: &OpenNode| branched_orbitope_rows(&full_changes(n), |j| Some((0, j)), 1).remove(0);
+        let (a, b) = (rows(&parent), rows(&child));
+        assert!(b.starts_with(&a), "{a:?} {b:?}");
+        assert_eq!(b, vec![15, 14, 9]);
+        // 鎖の固定そのものは定義域に入れるために残っている
+        assert_eq!(full_changes(&child).len(), 6);
     }
 }
 
@@ -9527,6 +9585,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         node_lp_ticks: 0.0,
         ticks0: crate::ticks::total(),
         unresolved: false,
+        unres_lb: f64::INFINITY,
         last_log: start,
         t4_last: 0.0,
         t4_rc: [0; 2],
@@ -9540,6 +9599,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         root_end_cuts: Vec::new(),
         restart_tree_lb: f64::NEG_INFINITY,
         root_cut_lb: f64::NEG_INFINITY,
+        root_proven: f64::NEG_INFINITY,
         final_lb: None,
         pool3_force: false,
         pool3_stats: [0; 3],
@@ -11818,6 +11878,30 @@ impl<'a, L: MipLp> Solver<'a, L> {
         match self.incumbent.as_ref().map(|(z, _)| *z) {
             Some(z) => self.finish(MipStatus::Optimal, z),
             None => self.finish(MipStatus::Infeasible, f64::INFINITY),
+        }
+    }
+
+    /// 探索を終えたときに証明できている下界: 刈った所に、打ち切り値 ([`Self::prune_limit`]) より良い解はない。`z` は暫定解の値。
+    /// 利用者のギャップ (`rel_gap`・`abs_gap`) が打ち切り値を決めていなければ (目的値の格子・丸めの余裕だけなら)、`z` より良い解はないので `z`。
+    /// 途中の打ち切り値は今の値以上なので、今の値で足りる。前は暫定解の値をいつも最適値の下界として返していて、ギャップの中で
+    /// 真の最適値を越えることがあった (analysis/polishroot_20261224 の 19 節)
+    fn closed_bound(&self, z: f64) -> f64 {
+        if !self.params.gap_given() {
+            return z;
+        }
+        let lim = self.prune_limit();
+        let strict = prune_limit_of(Some(z), f64::INFINITY, self.obj_step, self.obj_lat, self.p.offset, 0.0, 0.0, f64::INFINITY);
+        if lim >= strict || z - lim <= 1e-9 * z.abs().max(1.0) {
+            return z;
+        }
+        self.step_lb(lim.max(self.root_proven)).min(z)
+    }
+
+    /// 根の LP の値 `lb` を、[`Self::closed_bound`] で使える下界として覚える。それまでに打ち切り値で除いた解は今の打ち切り値以上なので
+    /// (打ち切り値は下がるだけ)、小さい方が問題全体の下界になる。後で打ち切り値がギャップの分まで下がっても、この値は残る
+    pub(super) fn note_root_proven(&mut self, lb: f64) {
+        if self.params.gap_given() {
+            self.root_proven = self.root_proven.max(lb.min(self.prune_limit()));
         }
     }
 
@@ -16906,7 +16990,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.user_log_header = true;
             user_log!("{:>9} {:>10} {:>9} {:>17} {:>17} {:>9}", "time", "nodes", "open", "best bound", "incumbent", "gap");
         }
-        let lb = self.final_lb.unwrap_or_else(|| self.step_lb(self.global_lower_bound())).min(ub);
+        let lb = self.final_lb.unwrap_or_else(|| self.step_lb(self.global_lower_bound().min(self.unres_lb))).min(ub);
+        let lb = if ub.is_finite() { lb.min(self.closed_bound(ub)) } else { lb };
         let fmt = |v: f64| if v.is_finite() { format!("{:.9e}", s * v) } else { "-".to_string() };
         let gap = if ub.is_finite() && lb.is_finite() { format!("{:.2}%", 100.0 * (ub - lb).max(0.0) / ub.abs().max(1.0)) } else { "-".to_string() };
         let (done, open) = if self.final_lb.is_some() { (self.nodes + self.worker_totals.0, 0) } else { self.global_node_counts() };
@@ -18145,6 +18230,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             LpStatus::Optimal => {
                 self.cur_lb = self.lp.objective() + self.p.offset;
                 self.root_lb = self.cur_lb;
+                self.note_root_proven(self.cur_lb);
                 // `ENOMOTO_MIP_RCROW` (既定 `re`): 根の LP (カットの前) の被約費用の行
                 self.rcrow_offer();
                 if !self.params.submip && rootrestart2('e') {
@@ -18601,6 +18687,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 root_obj = self.lp.objective() + self.p.offset;
                 self.root_lb = root_obj;
+                self.note_root_proven(root_obj);
                 // `ENOMOTO_MIP_RCROW` (既定 `re`): 根の LP (カットの後) の被約費用の行
                 self.rcrow_offer();
                 if self.snap.is_none() {
@@ -22813,7 +22900,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     LpStatus::TimeLimit => return self.finish_limit(MipStatus::TimeLimit, Some(&node)),
                     _ => {
                         // LP が解けない: LP 値なしで分枝する (正しさは保たれる)
-                        break Some(self.branch_without_lp());
+                        break Some(self.branch_without_lp(node.lower_bound));
                     }
                 }
                 xp("m_lpstat");
@@ -24638,8 +24725,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         if self.unresolved {
-            let lb = self.incumbent.as_ref().map(|(z, _)| *z).unwrap_or(f64::NEG_INFINITY);
-            return self.finish(MipStatus::NotSolved, lb);
+            // 閉じたノードには打ち切り値より良い解はないので、証明できているのは、取りこぼしたノードの下界と従・共有の待ち行列の下界 (`wlb`) まで
+            // (前は暫定解の値を証明した下界として返していた)。どれも有限でなければ下界なし
+            let lb = self.incumbent.as_ref().map_or(self.prune_limit(), |(z, _)| *z);
+            let lb = lb.min(self.unres_lb).min(wlb);
+            return self.finish(MipStatus::NotSolved, if lb < f64::INFINITY { lb } else { f64::NEG_INFINITY });
         }
         match &self.incumbent {
             Some((z, _)) => {
@@ -27333,8 +27423,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.node_lps == 0 { 1000 } else { self.node_iters / self.node_lps + 1 }
     }
 
-    /// LP が解けなかったノードを、定義域の広い整数列の中点で分ける。分けられる列がなければ未解決として印を付ける。
-    fn branch_without_lp(&mut self) -> Option<(usize, f64, f64, Vec<(usize, f64)>)> {
+    /// LP が解けなかったノードを、定義域の広い整数列の中点で分ける。分けられる列がなければ未解決として印を付ける
+    /// (`node_lb` はそのノードの下界)。
+    fn branch_without_lp(&mut self, node_lb: f64) -> Option<(usize, f64, f64, Vec<(usize, f64)>)> {
         // 強分岐を通らないので、前のノードの強分岐の子の下界 (`last_sb`) を消す。残すと、同じ列で分けた子に別のノードの下界が付き、
         // 最適解を含む子を刈る (試作 NODELPTS の LP なしの分枝の fuzz で見つけた。analysis/nodelpts_20261211 の 2 節)
         self.last_sb = None;
@@ -27358,6 +27449,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 LEAF_NOLP[4].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 self.unresolved = true;
+                self.unres_lb = self.unres_lb.min(node_lb);
             }
             return None;
         };
@@ -32492,6 +32584,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 swaps: Vec::new(),
                 local: false,
                 static_pp: o.static_pp,
+                hidden: o.hidden.clone(),
             };
             let ok = super::symmetry::orbitopal_fixing(&sub, &self.dom.lo, &self.dom.up).is_some_and(|f| f.iter().any(|&(k, w)| k == j && w == v));
             if ok {
@@ -32572,6 +32665,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             }
                         }
                     }
+                    // 再スタートの前処理が併合した列 (動く列との和になった列) での分枝も、1 行の値だけの分枝でないので同じ扱い
+                    let merged: Vec<usize> = o.merged_cols(|j| inside.contains(&j) || set.contains(&j)).collect();
+                    set.extend(merged);
                     set
                 })
                 .collect();
@@ -32581,14 +32677,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let check_others = env_str!("ENOMOTO_MIP_ORBITOPE_IGNORE_OTHERS").is_none();
         // オービトープごとの分枝した行 (分枝した順)
         let subs: Vec<super::symmetry::Orbitope> = if dynamic {
-            let mut rows: Vec<Vec<usize>> = vec![Vec::new(); orbs.len()];
+            let rows = branched_orbitope_rows(changes, |j| self.orb_col.get(&j).copied(), orbs.len());
             let mut broken = vec![false; orbs.len()];
             for c in changes {
-                if let Some(&(k, i)) = self.orb_col.get(&c.col) {
-                    if !rows[k].contains(&i) {
-                        rows[k].push(i);
-                    }
-                }
                 if check_others {
                     for (k, o) in others.iter().enumerate() {
                         if o.contains(&c.col) {
@@ -39958,6 +40049,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             (q, super::RESTART_SOL.with(|s| s.borrow().clone()))
         });
         let t_child = Instant::now();
+        let cut_child = params.cutoff;
         super::RESTART_ROOT_LP_FAILED.with(|f| f.set(false));
         // 成分分解 (`ENOMOTO_MIP_COMPSPLIT` の `r`) の成分の求解: 一時停止の手続きを捨て、合図をスレッドに戻す (再スタートの後の求解が
         // 自分の後処理で置き直す。`super::install_resume_hook`)。サブ MIP では今までどおり持ったまま
@@ -40054,6 +40146,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let (status, best_bound) = match r.status {
             // 打ち切り値より良い解が無い/最適: 暫定解があれば最適
             MipStatus::Optimal | MipStatus::Infeasible => match objective {
+                // ギャップの指定があるとき: 子は打ち切り値 `cut_child` より良い解を残らず調べた。子の下界がそれに届いていれば (実行不能も)
+                // こちらの打ち切り値まで、届いていなければ (子が自分の暫定解のギャップで閉じた) 子の下界まで
+                Some(z) if self.params.gap_given() => {
+                    let own = self.incumbent.as_ref().is_some_and(|(z0, _)| *z0 <= z);
+                    let lb = if own && (r.status == MipStatus::Infeasible || r.best_bound >= cut_child) { self.closed_bound(z) } else { r.best_bound.max(self.root_proven) };
+                    (MipStatus::Optimal, lb.min(z))
+                }
                 Some(z) => (MipStatus::Optimal, z),
                 None => (MipStatus::Infeasible, f64::INFINITY),
             },
@@ -45079,6 +45178,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 上限で終わるときの下界 (暫定解で抑える前。下の上限で終わるときの判定に使う)
         // 目的値の二分探索・試作 `ENOMOTO_MIP_OBJSHAVE` が示した「`bisect_lb` 未満の解はない」も問題全体の下界として正しいので、従の下界で下げない
         // (試作を使わなければ `bisect_lb` は -inf で変わらない)
+        // 取りこぼしたノードの下界 (従の分は `wlb` に入っている)
+        let best_bound = if matches!(status, MipStatus::Optimal | MipStatus::Infeasible) { best_bound } else { best_bound.min(self.unres_lb) };
         let raw_bound = best_bound.min(wlb).max(self.root_lb).max(self.root_cut_lb).max(self.bisect_lb);
         let best_bound = if matches!(status, MipStatus::Optimal | MipStatus::Infeasible) {
             best_bound
@@ -45104,6 +45205,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 木の写しから解いた求解が見つけた解を受け取る (止める合図で終わるときも)
         let best_bound = if self.take_inbox() { best_bound.min(self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z)) } else { best_bound };
+        // ギャップの指定があるとき、証明できているのは打ち切り値まで ([`Self::closed_bound`])。最後の研磨で暫定解の値が上がる前の値で取る。
+        // 木の従 (`snap`) の下界は主が打ち切り値と比べるだけ、サブ MIP の下界は報告しないので、今までどおり
+        let closed_lb = if self.params.gap_given() && !self.params.submip && self.snap.is_none() { self.incumbent.as_ref().map(|(z, _)| self.closed_bound(*z)) } else { None };
+        let best_bound = closed_lb.map_or(best_bound, |l| best_bound.min(l));
         // `ENOMOTO_MIP_POLISH_WARM` (`ENOMOTO_MIP_POLISH_STRICT` と組): 返す暫定解を、この問題の空間で B&B の LP の基底から温めて研磨する。
         // 解き直せなければ漏れの見積りを [`super::WARM_LEAK`] に置き、返す前の研磨 (元の問題の空間) が取り替えなければ目的値に足す
         // 研磨で上げた目的値の幅 (共有の最良値は研磨の前の値のままなので、最後の守りではこの幅を引いて比べる)
@@ -46102,7 +46207,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("MIP: stopped by {status:?} with the lower bound {raw_bound:.10e} at the prune limit {:.10e}; reporting the search as complete", self.prune_limit());
             }
             match &self.incumbent {
-                Some((z, _)) => (MipStatus::Optimal, *z),
+                Some((z, _)) => (MipStatus::Optimal, closed_lb.map_or(*z, |l| l.min(*z))),
                 None => (MipStatus::Infeasible, f64::INFINITY),
             }
         } else {
@@ -46127,7 +46232,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if sb < z - warm_raise - (1e-9 * z.abs().max(1.0)).max(rph_f_raise.map_or(0.0, |(_, _, (_, w))| w)) && self.snap.is_none() && env_str!("ENOMOTO_MIP_NO_FINAL_SHARED_CHECK").is_none() =>
             {
                 eprintln!("MIP: WARNING: the shared best value {sb:.10e} is better than the returned solution {z:.10e} at the end; not reporting optimality");
-                (MipStatus::NotSolved, sb)
+                (MipStatus::NotSolved, closed_lb.map_or(sb, |l| l.min(sb)))
             }
             // 見張り (道筋は変えない。analysis/notsolved4t_20261212 の 2 節、HEAD5 の依頼): 最適でない終わり方 (時間切れ・木の終わりの確かめの
             // not_solved など) でも、従が知らせた最良値より悪い解を返すなら 1 行出す (rel240d の ran14x18 4T で、主が従の解を受け取れないまま

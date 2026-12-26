@@ -883,6 +883,42 @@ pub(crate) fn stash_for_restart(p: &MipProblem, main: bool) {
     CARRY.with(|x| *x.borrow_mut() = c);
 }
 
+/// 併合で値の意味が和に変わった列 `cols` (番号は同じで自由なまま) に触れる節を捨てる。固定された列と違って境界からは見分けられないので、
+/// 併合した所 ([`super::merge_twin_classes`]・前処理の平行列の併合) から知らせる ([`super::mergemap`])。`gone` の印は次の写し直しで読む
+pub(crate) fn note_merged(n: usize, cols: &[usize]) {
+    if cols.is_empty() || !super::mergemap() {
+        return;
+    }
+    let mut mask = vec![false; n];
+    cols.iter().for_each(|&j| mask[j] = true);
+    let hit = |j: usize| mask.get(j).copied().unwrap_or(false);
+    let mut k = 0usize;
+    ST.with(|c| {
+        if let Some(s) = c.borrow_mut().as_mut().filter(|s| s.n == n) {
+            s.gone.resize(n, false);
+            for &j in cols {
+                s.gone[j] = true;
+            }
+            k = s.valid.len();
+            s.valid.retain(|c| !c.iter().any(|&(j, _, _)| hit(j)));
+            k -= s.valid.len();
+            s.feas_units.retain(|&(j, _, _)| !hit(j));
+            s.feas_equiv.retain(|&(a, b, _)| !hit(a) && !hit(b));
+            s.linpre_acc.retain(|(c, _, _)| !c.iter().any(|&(j, _)| hit(j)));
+        }
+    });
+    for t in [&CARRY, &PENDING] {
+        t.with(|c| {
+            if let Some(c) = c.borrow_mut().as_mut().filter(|c| c.n == n) {
+                c.cl.retain(|c| !c.iter().any(|&(j, _, _)| hit(j)));
+            }
+        });
+    }
+    if k > 0 && env_str!("ENOMOTO_MIP_LOG").is_some() {
+        eprintln!("MIP: PRELCG: MERGEMAP: {k} learned conflicts dropped ({} merged columns)", cols.len());
+    }
+}
+
 /// `Z`: 再スタートの直前に呼ぶ (木の主のスレッド)。持ち込む節の境界を、再スタートの後の問題 `newp` (根の固定が入った境界) に置き直す。
 /// 根の固定は (打ち切り値の下で) 正しいので、節はそのまま正しい
 pub(crate) fn note_restart(newp: &MipProblem) {

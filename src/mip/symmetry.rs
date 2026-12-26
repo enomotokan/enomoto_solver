@@ -1568,6 +1568,113 @@ pub struct Orbitope {
     /// `ENOMOTO_MIP_ORBPP` (既定で使う。`=0` で切る) で静的と決めたオービトープ (構築時は偽): このオービトープだけを静的に扱う (全ての行を固定の順で使い、根で x_{i,c} = 0 (c > i) を
     /// 固定し、オービトープの分枝はしない)。パッキング・分割の行が 3 行以上のオービトープに付ける (van Doornmalen・Hojny の 5.1 節、SCIP の orbitope_pp)。
     pub static_pp: bool,
+    /// 再スタートの前処理が消した列 ([`Hidden`])。問題の境界は仮の値なので、固定を導くときは境界の代わりに本当の値の範囲を使う。
+    pub hidden: std::sync::Arc<std::collections::BTreeMap<usize, Hidden>>,
+}
+
+/// 再スタートの前処理が代入・併合などで消した (または意味を変えた) 列。前処理は消した列の番号を残して仮の値に固定するので、オービトープの固定が
+/// 問題の境界をそのまま読むと、本当の値と違う値を信じて正しい解を切る (箱詰め bp59 の 4T で 18 を最適と返した。真の値は 17。
+/// analysis/packalns_20261225 の README)。
+#[derive(Clone, Debug)]
+pub struct Hidden {
+    /// 消える前の境界
+    lo: f64,
+    up: f64,
+    /// 代入の式 (`coeff x + sum a_j x_j = rhs`)。ほかの消し方・列の尺度が 1 でないときは `None`
+    expr: Option<std::sync::Arc<crate::presolve::colsingleton::Substitution>>,
+    /// 平行列の併合で残した列なら、足し込まれた列 (今の値はそれらとの和)
+    mates: Vec<usize>,
+}
+
+impl Orbitope {
+    /// 列の入れ替えが動かす列か、動かす列を併合で足し込んだ列のうち、この列での分枝が 1 行の値だけの分枝にならないもの (動的な固定で、分枝した道では
+    /// 固定をやめる列)。`moved(j)`: 入れ替えが列 j を動かすか (オービトープの成分を含む)。
+    pub(crate) fn merged_cols<'a>(&'a self, moved: impl Fn(usize) -> bool + 'a) -> impl Iterator<Item = usize> + 'a {
+        self.hidden.iter().filter(move |(&j, h)| !h.mates.is_empty() && (moved(j) || h.mates.iter().any(|&k| moved(k)))).map(|(&j, _)| j)
+    }
+}
+
+/// 消えた列 `j` の本当の値の範囲。式があれば、式の列の今の範囲 (その列も消えていればその範囲) から計算して、消える前の境界と合わせる。
+fn hidden_range(h: &std::collections::BTreeMap<usize, Hidden>, j: usize, lo: &[f64], up: &[f64]) -> (f64, f64) {
+    let Some(e) = h.get(&j) else { return (lo[j], up[j]) };
+    let Some(s) = &e.expr else { return (e.lo, e.up) };
+    let (mut a, mut b) = (s.rhs, s.rhs);
+    for &(k, v) in &s.terms {
+        let (l, u) = hidden_range(h, k, lo, up);
+        let (x, y) = if v > 0.0 { (v * u, v * l) } else { (v * l, v * u) };
+        a -= x;
+        b -= y;
+    }
+    let (a, b) = if s.coeff > 0.0 { (a / s.coeff, b / s.coeff) } else { (b / s.coeff, a / s.coeff) };
+    // 範囲が決まらない (NaN) ときは消える前の境界
+    (if a > e.lo { a } else { e.lo }, if b < e.up { b } else { e.up })
+}
+
+/// 再スタートの前処理 (`p` から、後処理の段 `steps`・列の尺度 `d`) で消えた列・意味の変わった列を、オービトープに記す。
+/// 対象の列がなければ `None` (表はそのまま使える)。
+pub(crate) fn hide_eliminated(orbs: &[Orbitope], p: &MipProblem, steps: &[crate::presolve::PostsolveStep], d: &[f64]) -> Option<(Vec<Orbitope>, usize)> {
+    use crate::presolve::PostsolveStep;
+    let scaled = |j: usize| d.get(j).is_some_and(|&v| v != 1.0);
+    // 式の列に出る列も要る (消えた列の式が、さらに消えた列を含みうる) ので、オービトープの外の列も全部入れてから数える
+    let mut map: std::collections::BTreeMap<usize, Hidden> = orbs.iter().flat_map(|o| o.hidden.iter().map(|(&j, h)| (j, h.clone()))).collect();
+    // 前の再スタートの式は `p` の列で書かれている。その列の尺度が変わったら式は使えない
+    for h in map.values_mut() {
+        if h.expr.as_ref().is_some_and(|s| s.terms.iter().any(|&(k, _)| scaled(k))) {
+            h.expr = None;
+        }
+    }
+    // 前の再スタートで意味・目盛りが変わったまま残っている列は、式の列としても読めない
+    let before: std::collections::BTreeSet<usize> = map.keys().copied().collect();
+    for st in steps {
+        for j in st.cols() {
+            if j >= p.n || map.contains_key(&j) {
+                continue;
+            }
+            let expr = match st {
+                PostsolveStep::Sub(s) if !scaled(j) && s.coeff != 0.0 && s.terms.iter().all(|&(k, _)| k < p.n && !scaled(k) && !before.contains(&k)) => Some(std::sync::Arc::new(s.clone())),
+                _ => None,
+            };
+            map.insert(j, Hidden { lo: p.col_lo[j], up: p.col_up[j], expr, mates: Vec::new() });
+        }
+    }
+    for st in steps {
+        if let PostsolveStep::ParallelCol(s) = st {
+            // 足し込まれた列がそれまでに足し込んだ列も含める
+            let mut add = map.get(&s.var).map_or_else(Vec::new, |h| h.mates.clone());
+            add.push(s.var);
+            if let Some(h) = map.get_mut(&s.kept) {
+                h.mates.extend(add);
+            }
+        }
+    }
+    // 平行列の併合で残した列は、併合の前と後で意味が違う (後は 2 列の和)。その列を含む式は範囲を計算できないので使わない
+    let merged: std::collections::BTreeSet<usize> = steps.iter().filter_map(|st| if let PostsolveStep::ParallelCol(s) = st { Some(s.kept) } else { None }).collect();
+    if !merged.is_empty() {
+        for h in map.values_mut() {
+            if h.expr.as_ref().is_some_and(|s| s.terms.iter().any(|(k, _)| merged.contains(k))) {
+                h.expr = None;
+            }
+        }
+    }
+    // 尺度の変わった列は境界の目盛りが違うので、同じく本当の範囲だけを使う
+    for j in orbs.iter().flat_map(|o| o.vars.iter().flatten().copied()) {
+        if j < p.n && scaled(j) {
+            map.entry(j).or_insert_with(|| Hidden { lo: p.col_lo[j], up: p.col_up[j], expr: None, mates: Vec::new() });
+        }
+    }
+    let mut moved = vec![false; p.n];
+    for o in orbs {
+        o.vars.iter().flatten().for_each(|&j| moved[j] = true);
+        for (_, _, perm) in &o.swaps {
+            (0..perm.len().min(p.n)).filter(|&j| perm[j] != j).for_each(|j| moved[j] = true);
+        }
+    }
+    let hit = map.iter().filter(|(&j, h)| moved[j] || h.mates.iter().any(|&k| moved[k])).count();
+    if hit == 0 {
+        return None;
+    }
+    let map = std::sync::Arc::new(map);
+    Some((orbs.iter().map(|o| Orbitope { hidden: map.clone(), ..o.clone() }).collect(), hit))
 }
 
 /// 置換 `perm` (`perm[j] = σ(j)`) で解を写す: `y[σ(j)] = x[j]`。
@@ -1589,6 +1696,7 @@ impl Orbitope {
             swaps: Vec::new(),
             local: self.local,
             static_pp: self.static_pp,
+            hidden: self.hidden.clone(),
         }
     }
 
@@ -1789,7 +1897,7 @@ pub fn find_orbitopes(p: &MipProblem, sym: &Symmetry) -> (Vec<Orbitope>, Vec<boo
             }
             used[k] = true;
             let nrows = mat.len();
-            out.push(Orbitope { vars: mat, packing: false, row_packing: vec![false; nrows], swaps: vec![(0, 1, std::sync::Arc::new(g.clone()))], local: false, static_pp: false });
+            out.push(Orbitope { vars: mat, packing: false, row_packing: vec![false; nrows], swaps: vec![(0, 1, std::sync::Arc::new(g.clone()))], local: false, static_pp: false, hidden: Default::default() });
             continue;
         }
         // 列 c (1 行目の c 番目) を動かす生成元の組
@@ -1901,7 +2009,7 @@ pub fn find_orbitopes(p: &MipProblem, sym: &Symmetry) -> (Vec<Orbitope>, Vec<boo
                 eprintln!("SYM orbitope other row: {} cols {:?} int {:?} col positions {:?}", v.len(), v, v.iter().map(|&j| p.is_int[j]).collect::<Vec<_>>(), sigs);
             }
         }
-        out.push(Orbitope { vars: mat, packing: false, row_packing: vec![false; nrows], swaps, local: false, static_pp: false });
+        out.push(Orbitope { vars: mat, packing: false, row_packing: vec![false; nrows], swaps, local: false, static_pp: false, hidden: Default::default() });
     }
     (out, used)
 }
@@ -2367,7 +2475,7 @@ pub fn find_orbitopes_grp(p: &MipProblem, sym: &Symmetry, used: &[bool], work_ca
         }
         let nrows = mat.len();
         used_new.extend(gens.iter().copied());
-        out.push(Orbitope { vars: mat, packing: false, row_packing: vec![false; nrows], swaps, local: false, static_pp: false });
+        out.push(Orbitope { vars: mat, packing: false, row_packing: vec![false; nrows], swaps, local: false, static_pp: false, hidden: Default::default() });
     }
     (out, used_new)
 }
@@ -2457,9 +2565,8 @@ pub fn orbitopal_fixing_int(orb: &Orbitope, lo: &[f64], up: &[f64]) -> Option<Ve
     let r = orb.vars.len();
     let s = orb.vars[0].len();
     let dom = |c: usize| -> (Vec<f64>, Vec<f64>) {
-        let l = (0..r).map(|i| (lo[orb.vars[i][c]] - 1e-6).ceil()).collect();
-        let u = (0..r).map(|i| (up[orb.vars[i][c]] + 1e-6).floor()).collect();
-        (l, u)
+        let b: Vec<(f64, f64)> = (0..r).map(|i| hidden_range(&orb.hidden, orb.vars[i][c], lo, up)).collect();
+        (b.iter().map(|b| (b.0 - 1e-6).ceil()).collect(), b.iter().map(|b| (b.1 + 1e-6).floor()).collect())
     };
     let doms: Vec<(Vec<f64>, Vec<f64>)> = (0..s).map(dom).collect();
     let mut maxv: Vec<Vec<f64>> = Vec::with_capacity(s);
@@ -2491,6 +2598,8 @@ pub fn orbitopal_fixing_int(orb: &Orbitope, lo: &[f64], up: &[f64]) -> Option<Ve
             }
         }
     }
+    // 消えた列への固定は当てる先がない
+    out.retain(|f| !orb.hidden.contains_key(&f.0));
     Some(out)
 }
 
@@ -2500,10 +2609,10 @@ pub fn orbitopal_fixing(orb: &Orbitope, lo: &[f64], up: &[f64]) -> Option<Vec<(u
     let fix_of = |c: usize| -> Vec<Option<u8>> {
         (0..r)
             .map(|i| {
-                let j = orb.vars[i][c];
-                if lo[j] >= 0.5 {
+                let (l, u) = hidden_range(&orb.hidden, orb.vars[i][c], lo, up);
+                if l >= 0.5 {
                     Some(1)
-                } else if up[j] <= 0.5 {
+                } else if u <= 0.5 {
                     Some(0)
                 } else {
                     None
@@ -2537,6 +2646,8 @@ pub fn orbitopal_fixing(orb: &Orbitope, lo: &[f64], up: &[f64]) -> Option<Vec<(u
             }
         }
     }
+    // 消えた列への固定は当てる先がない
+    out.retain(|f| !orb.hidden.contains_key(&f.0));
     Some(out)
 }
 
@@ -3428,7 +3539,7 @@ mod tests {
     #[test]
     fn local_orbitope_canonicalize_sorts_twins_in_place() {
         // 双子の組 {1, 3, 4} の 1x3 のオービトープ: 値を降順に並べ替え、組の外の列は動かさない
-        let orb = Orbitope { vars: vec![vec![1, 3, 4]], packing: false, row_packing: vec![false], swaps: Vec::new(), local: true, static_pp: false };
+        let orb = Orbitope { vars: vec![vec![1, 3, 4]], packing: false, row_packing: vec![false], swaps: Vec::new(), local: true, static_pp: false, hidden: Default::default() };
         let mut x = vec![7.0, 0.0, 9.0, 1.0, 1.0];
         assert!(orb.canonicalize(&mut x));
         assert_eq!(x, vec![7.0, 1.0, 9.0, 1.0, 0.0]);
@@ -3535,7 +3646,7 @@ mod tests {
     #[test]
     fn orbitopal_fixing_small_cases() {
         // 2 行 3 列。何も固定がなければ: 最大 [11,11,11]、最小 [00,00,00] で固定なし
-        let orb = Orbitope { vars: vec![vec![0, 1, 2], vec![3, 4, 5]], packing: false, row_packing: vec![false; 2], swaps: Vec::new(), local: false, static_pp: false };
+        let orb = Orbitope { vars: vec![vec![0, 1, 2], vec![3, 4, 5]], packing: false, row_packing: vec![false; 2], swaps: Vec::new(), local: false, static_pp: false, hidden: Default::default() };
         let (lo, up) = (vec![0.0; 6], vec![1.0; 6]);
         assert_eq!(orbitopal_fixing(&orb, &lo, &up), Some(vec![]));
         // x_{0,1} = 1 (列 1 の 1 行目): 列 0 >=_lex 列 1 なので x_{0,0} = 1 に固定される
@@ -3564,7 +3675,7 @@ mod tests {
             let r = 1 + (rnd() * 3.0) as usize;
             let s = 2 + (rnd() * 2.0) as usize;
             let vars: Vec<Vec<usize>> = (0..r).map(|i| (0..s).map(|c| i * s + c).collect()).collect();
-            let orb = Orbitope { vars: vars.clone(), packing: false, row_packing: vec![false; r], swaps: Vec::new(), local: false, static_pp: false };
+            let orb = Orbitope { vars: vars.clone(), packing: false, row_packing: vec![false; r], swaps: Vec::new(), local: false, static_pp: false, hidden: Default::default() };
             let nv = r * s;
             let mut lo = vec![0.0; nv];
             let mut up = vec![1.0; nv];
@@ -3600,6 +3711,48 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// 再スタートの前処理が代入で消した列 (仮の 0 に固定) を、オービトープの固定が本当の値と読まない (bp59 の誤答)
+    #[test]
+    fn orbitope_ignores_placeholder_of_eliminated_columns() {
+        use crate::presolve::{colsingleton::Substitution, PostsolveStep};
+        // 行 0: x0 x1 / 行 1: x2 x3、パッキング。外の列 y = x4。x0 = 1 - y で x0 が消えた (仮の 0)
+        let vars = vec![vec![0, 1], vec![2, 3]];
+        let orb = Orbitope { vars, packing: true, row_packing: vec![true; 2], swaps: Vec::new(), local: false, static_pp: true, hidden: Default::default() };
+        let p = MipProblem::from_rows(vec![0.0; 5], vec![1.0; 5], vec![0.0; 5], 0.0, 1.0, vec![true; 5], Vec::new(), Vec::new(), Vec::new());
+        let step = |kept: Option<usize>| match kept {
+            None => PostsolveStep::Sub(Substitution { var: 0, terms: vec![(4, 1.0)], rhs: 1.0, coeff: 1.0, lb: 0.0, ub: 1.0 }),
+            Some(k) => PostsolveStep::ParallelCol(crate::presolve::parallelcols::Substitution { var: 0, kept: k, s: 1.0, var_lb: 0.0, var_ub: 1.0, kept_lb: 0.0 }),
+        };
+        // x1 = 0 は静的な固定。x2 = 0 (品目 1 は列 1 か外)
+        let (lo, mut up) = (vec![0.0; 5], vec![0.0, 0.0, 0.0, 1.0, 1.0]);
+        // 印がなければ、列 0 が全部 0 とみて x3 = 0 と誤って固定する
+        assert!(orbitopal_fixing(&orb, &lo, &up).unwrap().contains(&(3, 0.0)));
+        let (h, hit) = hide_eliminated(std::slice::from_ref(&orb), &p, &[step(None)], &[1.0; 5]).unwrap();
+        assert_eq!(hit, 1);
+        // y が決まらなければ x3 は残る。y = 0 (x0 = 1) でも残る
+        assert!(!orbitopal_fixing(&h[0], &lo, &up).unwrap().iter().any(|f| f.0 == 3 || f.0 == 0));
+        up[4] = 0.0;
+        assert!(!orbitopal_fixing(&h[0], &lo, &up).unwrap().iter().any(|f| f.0 == 3 || f.0 == 0));
+        // y = 1 (x0 = 0) なら正しく x3 = 0
+        up[4] = 1.0;
+        let lo1 = vec![0.0, 0.0, 0.0, 0.0, 1.0];
+        assert!(orbitopal_fixing(&h[0], &lo1, &up).unwrap().contains(&(3, 0.0)));
+        // 整数版も同じ
+        assert!(!orbitopal_fixing_int(&h[0], &lo, &up).unwrap().iter().any(|f| f.0 == 3 || f.0 == 0));
+        assert!(orbitopal_fixing_int(&h[0], &lo1, &up).unwrap().iter().any(|f| f.0 == 3 && f.2 == 0.0));
+        // 尺度が 1 でない・併合で意味が変わった列は、式を使わず範囲だけ (y = 1 でも x3 は残る)
+        for (steps, d) in [(vec![step(None)], vec![1.0, 1.0, 1.0, 1.0, 2.0]), (vec![step(Some(4)), step(None)], vec![1.0; 5]), (vec![step(None), step(Some(4))], vec![1.0; 5])] {
+            let (h, _) = hide_eliminated(std::slice::from_ref(&orb), &p, &steps, &d).unwrap();
+            assert!(!orbitopal_fixing(&h[0], &lo1, &up).unwrap().iter().any(|f| f.0 == 3 || f.0 == 0));
+        }
+        // 動かない列 4 に動く列 0 を足し込んだら、列 4 での分枝は 1 行の値だけの分枝でない
+        let (h, _) = hide_eliminated(std::slice::from_ref(&orb), &p, &[step(Some(4))], &[1.0; 5]).unwrap();
+        assert_eq!(h[0].merged_cols(|j| j < 4).collect::<Vec<_>>(), vec![4]);
+        assert_eq!(h[0].merged_cols(|_| false).count(), 0);
+        // オービトープの列が消えていなければ表はそのまま
+        assert!(hide_eliminated(std::slice::from_ref(&orb), &p, &[], &[1.0; 5]).is_none());
     }
 
     /// 試作 `ENOMOTO_MIP_ORBITOPE_STATIC=r` の小さい理由 (src/mip/solver.rs の `orbitope_reason_small`) の正しさ: 行の前の部分 (0..p) と
@@ -3647,7 +3800,7 @@ mod tests {
                 for c0 in 0..s {
                     for c1 in c0 + 2..=s {
                         let sv: Vec<Vec<usize>> = (0..p).map(|i| vars[i][c0..c1].to_vec()).collect();
-                        let sub = Orbitope { vars: sv.clone(), packing, row_packing: vec![packing; p], swaps: Vec::new(), local: false, static_pp: false };
+                        let sub = Orbitope { vars: sv.clone(), packing, row_packing: vec![packing; p], swaps: Vec::new(), local: false, static_pp: false, hidden: Default::default() };
                         let inside: Vec<usize> = sv.iter().flatten().copied().collect();
                         let agree = |x: &Vec<u8>| inside.iter().all(|&j| (x[j] as f64) >= lo[j] && (x[j] as f64) <= up[j]);
                         let sols: Vec<&Vec<u8>> = all.iter().filter(|x| agree(x)).collect();
@@ -3685,7 +3838,7 @@ mod tests {
             let r = 1 + (rnd() * 4.0) as usize;
             let s = 2 + (rnd() * 2.0) as usize;
             let vars: Vec<Vec<usize>> = (0..r).map(|i| (0..s).map(|c| i * s + c).collect()).collect();
-            let orb = Orbitope { vars: vars.clone(), packing: true, row_packing: vec![true; r], swaps: Vec::new(), local: false, static_pp: false };
+            let orb = Orbitope { vars: vars.clone(), packing: true, row_packing: vec![true; r], swaps: Vec::new(), local: false, static_pp: false, hidden: Default::default() };
             let nv = r * s;
             let mut lo = vec![0.0; nv];
             let mut up = vec![1.0; nv];
@@ -3960,6 +4113,7 @@ pub fn packing_orbisacks(p: &MipProblem, sym: &Symmetry, skip: &[bool], orbitope
                 swaps: vec![(0, 1, std::sync::Arc::new(perms[t].clone()))],
                 local: false,
                 static_pp: true,
+                hidden: Default::default(),
             });
         }
     }

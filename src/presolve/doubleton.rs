@@ -200,7 +200,7 @@ fn eliminate_doubleton_equalities_full(n: usize, a: &FaerCsr, b: &[f64], gv: GVi
     let is_int = |j: usize| int_mask.as_ref().is_some_and(|m| m[j]);
     let int_pairs = env_str!("ENOMOTO_PRESOLVE_NO_INT_DOUBLETON").is_none();
     let snap_int_pairs = env_str!("ENOMOTO_PRESOLVE_NO_INT_DOUBLETON_SNAP").is_none();
-    let is_integral = |v: f64| (v - v.round()).abs() <= 1e-9 * v.abs().max(1.0);
+    let is_integral = |v: f64| (v - v.round()).abs() <= (1e-9 * v.abs().max(1.0)).min(1e-6);
     // 試作 `ENOMOTO_MIP_ORDINV` の `d` ([`super::ordkey`]): 行を見る順と、係数の絶対値が同じときにどちらを消すかを、列番号でなく
     // 列の鍵で決める (鍵が同じなら従来どおり列番号)。切なら行の番号の順・行の中の列番号の順で従来と同じ
     let okeys = if super::ordkey::ordinv('d') { super::ordkey::keys() } else { None };

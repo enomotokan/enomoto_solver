@@ -715,7 +715,7 @@ fn pivot_col_on() -> bool {
 /// 等式行 `row · x = rhs` を整数列 `j` (係数 `coeff`) のピボットに使って、代入式 `x_j = (rhs - Σ a_k x_k) / coeff` が
 /// 整数解で必ず整数になるか (残りが全て整数列、`a_k / coeff` と `rhs / coeff` が整数)
 fn int_pivot_row(row: &[(usize, f64)], j: usize, coeff: f64, rhs: f64, int_mask: &[bool]) -> bool {
-    let is_intv = |v: f64| (v - v.round()).abs() <= 1e-9 * v.abs().max(1.0);
+    let is_intv = |v: f64| (v - v.round()).abs() <= (1e-9 * v.abs().max(1.0)).min(1e-6);
     is_intv(rhs / coeff) && row.iter().all(|&(k, v)| k == j || v == 0.0 || (int_mask.get(k).copied().unwrap_or(false) && is_intv(v / coeff)))
 }
 

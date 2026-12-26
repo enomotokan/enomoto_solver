@@ -314,7 +314,7 @@ fn normalize(blk: &mut Block, is_int: &[bool]) -> bool {
     let s0 = if blk.cols[0].1 < 0.0 { -bmin } else { bmin };
     let scaled: Vec<f64> = blk.cols.iter().map(|&(_, b)| b / s0).collect();
     let all_int = blk.cols.iter().all(|&(j, _)| is_int[j]);
-    let integral = all_int && scaled.iter().all(|&v| (v - v.round()).abs() <= 1e-9 * v.abs().max(1.0) && v.abs() < 1e9);
+    let integral = all_int && scaled.iter().all(|&v| (v - v.round()).abs() <= (1e-9 * v.abs().max(1.0)).min(1e-6) && v.abs() < 1e9);
     let s = if integral {
         let g = scaled.iter().fold(0i64, |g, &v| gcd(g, v.round() as i64));
         for (e, &v) in blk.cols.iter_mut().zip(&scaled) {

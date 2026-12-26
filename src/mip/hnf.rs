@@ -215,14 +215,19 @@ pub(crate) struct HnfResult {
     pub obj_gave_up: bool,
 }
 
-/// 浮動小数の値を小さい分母の有理数 (分子, 分母) にする。
-fn to_rat(v: f64, maxden: i128) -> Option<(i128, i128)> {
+/// 浮動小数の値を小さい分母の有理数 (分子, 分母) にする。`err` は `v` に積もりうる丸めの大きさ。`v` から `err` より離れた分数は採らず、`err` の内に
+/// 分母 `maxden` 以下の分数が 2 つ以上ありうるとき (分母 k の分数とほかの分数は 1 / (k maxden) 以上離れる) も、決められないので `None`。
+/// 前は `v` の大きさの 1e-9 倍まで許し、前処理後の右辺 3957906.2962963 (端数 8/27) を 3/10 と取り違えて、解のある問題を「実行不能」と答えていた
+fn to_rat(v: f64, maxden: i128, err: f64) -> Option<(i128, i128)> {
     if !v.is_finite() || v.abs() > 1e15 {
         return None;
     }
-    let tol = 1e-9 * v.abs().max(1.0);
+    if v == v.round() {
+        return Some((v as i128, 1));
+    }
+    let near = |h: i128, k: i128| (v - h as f64 / k as f64).abs() <= err && 2.0 * err * k as f64 * (maxden as f64) < 1.0;
     let r = v.round();
-    if (v - r).abs() <= tol {
+    if near(r as i128, 1) {
         return Some((r as i128, 1));
     }
     // 連分数
@@ -243,7 +248,7 @@ fn to_rat(v: f64, maxden: i128) -> Option<(i128, i128)> {
         h1 = h2;
         k0 = k1;
         k1 = k2;
-        if (v - h1 as f64 / k1 as f64).abs() <= tol {
+        if near(h1, k1) {
             return Some((h1, k1));
         }
         let f = x - a;
@@ -494,6 +499,9 @@ fn int_eq_rows_b(p: &MipProblem, as_int: &[bool], (col_lo, col_up): (&[f64], &[f
         }
         st.eq_rows += 1;
         let mut rhs = p.row_lo[i];
+        // 右辺に積もりうる丸めの大きさの元 (足した項の絶対値の和)。係数・右辺とも、丸めは 行の項の数 × ε × 大きさ とみる
+        let mut rhs_abs = rhs.abs();
+        let eps = (p.rows[i].len() + 1) as f64 * f64::EPSILON;
         let mut any = false;
         for &(j, a) in &p.rows[i] {
             if free(j) {
@@ -503,6 +511,7 @@ fn int_eq_rows_b(p: &MipProblem, as_int: &[bool], (col_lo, col_up): (&[f64], &[f
                 any = true;
             } else {
                 rhs -= a * col_lo[j];
+                rhs_abs += (a * col_lo[j]).abs();
             }
         }
         if !any {
@@ -516,7 +525,7 @@ fn int_eq_rows_b(p: &MipProblem, as_int: &[bool], (col_lo, col_up): (&[f64], &[f
             if !free(j) || a == 0.0 {
                 continue;
             }
-            let Some((nu, de)) = to_rat(a, 1000) else {
+            let Some((nu, de)) = to_rat(a, 1000, eps * a.abs()) else {
                 st.rat_skipped += 1;
                 continue 'row;
             };
@@ -527,7 +536,7 @@ fn int_eq_rows_b(p: &MipProblem, as_int: &[bool], (col_lo, col_up): (&[f64], &[f
             }
             rat.push((j, nu, de));
         }
-        let Some((bn, bd)) = to_rat(rhs, 1000) else {
+        let Some((bn, bd)) = to_rat(rhs, 1000, eps * rhs_abs) else {
             st.rat_skipped += 1;
             continue 'row;
         };
@@ -1079,9 +1088,15 @@ mod tests {
 
     #[test]
     fn rat() {
-        assert_eq!(to_rat(0.5, 1000), Some((1, 2)));
-        assert_eq!(to_rat(-1.0 / 3.0, 1000), Some((-1, 3)));
-        assert_eq!(to_rat(3.0, 1000), Some((3, 1)));
-        assert_eq!(to_rat(std::f64::consts::PI, 1000), None);
+        let rat = |v: f64| to_rat(v, 1000, 20.0 * f64::EPSILON * v.abs());
+        assert_eq!(rat(0.5), Some((1, 2)));
+        assert_eq!(rat(-1.0 / 3.0), Some((-1, 3)));
+        assert_eq!(rat(3.0), Some((3, 1)));
+        assert_eq!(rat(std::f64::consts::PI), None);
+        // 大きい値の端数を、近くの小さい分母の分数と取り違えない (前は 3957906 + 3/10 とみていた)
+        assert_eq!(rat(3957906.0 + 8.0 / 27.0), Some((3957906 * 27 + 8, 27)));
+        // 丸めの内に分数が 2 つ以上ありうる大きさなら決めない。整数はそのまま
+        assert_eq!(rat(1e12 + 0.5), None);
+        assert_eq!(rat(1e12), Some((1_000_000_000_000, 1)));
     }
 }

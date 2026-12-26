@@ -399,13 +399,13 @@ pub(crate) fn common_denominator(alphas: &[f64], qmax: i64) -> Option<i64> {
     let mut q: i64 = 1;
     for &a in alphas {
         let v = q as f64 * a;
-        if (v - v.round()).abs() <= 1e-9 * v.abs().max(1.0) {
+        if (v - v.round()).abs() <= (1e-9 * v.abs().max(1.0)).min(1e-6) {
             continue;
         }
         // 連続分数で、v の端数を整数にする分母
         let d = convergent_denominators(v, qmax).into_iter().find(|&d| {
             let w = d as f64 * v;
-            (w - w.round()).abs() <= 1e-9 * w.abs().max(1.0)
+            (w - w.round()).abs() <= (1e-9 * w.abs().max(1.0)).min(1e-6)
         })?;
         q = q.checked_mul(d)?;
         if q > qmax {
@@ -415,7 +415,7 @@ pub(crate) fn common_denominator(alphas: &[f64], qmax: i64) -> Option<i64> {
     // 検算
     for &a in alphas {
         let v = q as f64 * a;
-        if (v - v.round()).abs() > 1e-9 * v.abs().max(1.0) {
+        if (v - v.round()).abs() > (1e-9 * v.abs().max(1.0)).min(1e-6) {
             return None;
         }
     }

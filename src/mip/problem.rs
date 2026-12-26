@@ -307,7 +307,7 @@ impl MipProblem {
 
     /// [`Self::implied_integers`] の本体 (`dual` で双対側の判定を使うか。診断で主側だけの本数を数えるのにも使う)。
     pub fn implied_integers_opt(&self, dual: bool) -> Vec<bool> {
-        let integral = |v: f64| (v - v.round()).abs() <= 1e-9 * v.abs().max(1.0);
+        let integral = |v: f64| (v - v.round()).abs() <= (1e-9 * v.abs().max(1.0)).min(1e-6);
         let mut mark = self.is_int.clone();
         loop {
             let mut changed = false;
@@ -375,7 +375,7 @@ impl MipProblem {
     /// だけ。csched008 の目的関数の列 (メイクスパン、8 行) は HiGHS では暗に整数 (「Objective function is integral with scale 1」)
     /// だが、こちらでは刻みが付かない。印を付けた列を前提に繰り返す (HiGHS と同じ)。
     pub fn implied_integers_ho2(&self) -> Vec<bool> {
-        let integral = |v: f64| (v - v.round()).abs() <= 1e-9 * v.abs().max(1.0);
+        let integral = |v: f64| (v - v.round()).abs() <= (1e-9 * v.abs().max(1.0)).min(1e-6);
         let mut mark = self.implied_integers();
         loop {
             let mut changed = false;
@@ -413,7 +413,7 @@ impl MipProblem {
     /// 長い行 Σ s_k − z ≤ 0 の 2 本) と z の 434 本がこれに当たる (1 列ずつの判定では互いを前提にし合って 0 本)。HiGHS は前処理で
     /// z を消して s_k を 1 行の暗に整数の列にする (424 本) (analysis/highstree_phys_20261024.md)
     pub fn implied_integers_tu(&self, base: &[bool]) -> Vec<bool> {
-        let integral = |v: f64| (v - v.round()).abs() <= 1e-9 * v.abs().max(1.0);
+        let integral = |v: f64| (v - v.round()).abs() <= (1e-9 * v.abs().max(1.0)).min(1e-6);
         let n = self.n;
         let mut cand: Vec<bool> = (0..n)
             .map(|j| !base[j] && self.col_lo[j] < self.col_up[j] && [self.col_lo[j], self.col_up[j]].iter().all(|&v| !v.is_finite() || integral(v)))
@@ -596,7 +596,7 @@ fn step_of_coefs_table(coefs: &[f64]) -> Option<f64> {
     // 有理数の刻みを小さな分母で探す (1, 2, ..., 1000 倍して整数になるか)。
     for mult in [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 100.0, 1000.0] {
         let scaled: Vec<f64> = coefs.iter().map(|&c| c * mult).collect();
-        if scaled.iter().all(|&s| (s - s.round()).abs() <= 1e-9 * s.max(1.0)) {
+        if scaled.iter().all(|&s| (s - s.round()).abs() <= (1e-9 * s.max(1.0)).min(1e-6)) {
             let mut g = 0i64;
             for s in &scaled {
                 let v = s.round() as i64;
@@ -658,7 +658,7 @@ fn step_of_coefs_dec(coefs: &[f64]) -> Option<f64> {
     let s = g as f64 / 10f64.powi(kmax as i32);
     coefs.iter().all(|&c| {
         let q = c / s;
-        (q - q.round()).abs() <= 1e-9 * q.abs().max(1.0)
+        (q - q.round()).abs() <= (1e-9 * q.abs().max(1.0)).min(1e-6)
     }).then_some(s)
 }
 

@@ -19,7 +19,7 @@ use crate::params::presolve::{IMPLIED_TOL, SUBSTITUTION_PIVOT_RATIO, TOL};
 
 /// 代入式 `x[var] = (rhs - Σ terms[k].1 * x[terms[k].0]) / coeff`。
 /// 後処理で他変数の解から消去変数の値を復元するのに使う。
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Substitution {
     /// 消去された変数の列番号。
     pub var: usize,
@@ -227,7 +227,7 @@ pub fn eliminate_singleton_equalities_view(n: usize, a: &FaerCsr, b: &[f64], gv:
     // (supportcase33・air03・traininstance6 の損はこの形だけ。M・P の 1g で解けた数 −3・air03 の素の時間 1.3〜1.5 倍。README §11.6〜§12)
     let int_sing_same = env_def!("ENOMOTO_MIP_INTSING", "1go").is_some_and(|v| v.contains('s'));
     let int_sing_hold = int_sing && INTSING_HOLD.with(|h| h.get()) == 1;
-    let is_integral = |v: f64| (v - v.round()).abs() <= 1e-12 * (1.0 + v.abs());
+    let is_integral = |v: f64| (v - v.round()).abs() <= (1e-12 * (1.0 + v.abs())).min(1e-6);
     let intsing_log = int_sing && env_str!("ENOMOTO_MIP_INTSING_LOG").is_some();
     let mut intsing_stats: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
     let mut intsing_len = 0usize;

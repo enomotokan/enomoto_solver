@@ -456,6 +456,11 @@ pub enum PostsolveStep {
     Slack(slackcol::SlackCol),
 }
 
+/// 平行列の併合で残した列 (番号は同じで、値の意味が和に変わる)
+pub(crate) fn merged_kept(log: &[PostsolveStep]) -> Vec<usize> {
+    log.iter().filter_map(|s| if let PostsolveStep::ParallelCol(c) = s { Some(c.kept) } else { None }).collect()
+}
+
 impl PostsolveStep {
     /// この段で値の決まり方が変わる列 (消去した列と、平行列の併合で残した列。残した列は 2 列の和の意味になる)
     pub fn cols(&self) -> Vec<usize> {
