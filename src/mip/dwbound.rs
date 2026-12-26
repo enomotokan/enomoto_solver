@@ -1467,6 +1467,7 @@ mod tests {
     #[test]
     fn weight_follows_the_better_rate() {
         let mut t = DwTurn::new(5.0, 0.0, 0.0, INF);
+        (t.half, t.gap) = (false, false); // 環境変数・既定の形によらず、文字なしの動きを見る
         assert_eq!(t.due(4.0, 1.0), None); // 1 番目は、木が根の手間 (5) に届いてから
         assert_eq!(t.due(5.0, 1.0), Some(5.0));
         t.settle(10.0, (1.0, INF), (5.0, INF), 10.0); // 木 0.1、DW 0.4
