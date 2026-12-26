@@ -162,9 +162,11 @@ fn fix(p: &MipProblem, d: &mut Domain, pool: &mut LitConflictPool, logic: &mut O
     loop {
         let s0 = d.stack_len();
         d.set_external(false);
+        let wc0 = super::domain::work_cuts();
         match d.propagate_stop(p, &mut halt) {
             None => return None,
             Some(false) => return Some(false),
+            Some(true) if d.creeping(p, s0, wc0, "clause simplification") => return None,
             Some(true) => {}
         }
         if pool.propagate_tag(p, d, pos.min(s0), None).is_err() {
