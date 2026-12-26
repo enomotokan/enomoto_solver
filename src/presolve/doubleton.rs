@@ -128,12 +128,19 @@ fn rewrite_row(accum: &mut SparseAccum, row: &[(usize, f64)], rhs: f64, le: bool
     let mut new_rhs = rhs;
     // 未処理の項 (代入で新たに生じた項もここに積む)
     let mut queue: Vec<(usize, f64)> = row.to_vec();
+    // 代入で生じた項に続けて使った代入 (消した列, 掛けた係数)。行の誤差の表 ([`super::rowerr`]) を使うときだけ集める
+    let mut chained: Vec<(usize, f64)> = Vec::new();
+    let track = super::rowerr::on() && tunable!("ENOMOTO_T_ROWERR_CHAIN", 1usize, usize) != 0;
     while let Some((j, v)) = queue.pop() {
         if let Some(idx) = by_var[j] {
             let sub = &subs[idx];
             new_rhs -= v * sub.rhs / sub.coeff;
             for &(k, term_v) in &sub.terms {
-                queue.push((k, -v * term_v / sub.coeff));
+                let t = -v * term_v / sub.coeff;
+                if track && by_var[k].is_some() {
+                    chained.push((k, t));
+                }
+                queue.push((k, t));
             }
         } else {
             accum.add(j, v);
@@ -141,10 +148,12 @@ fn rewrite_row(accum: &mut SparseAccum, row: &[(usize, f64)], rhs: f64, le: bool
     }
     let out: Vec<(usize, f64)> = accum.take_sorted(0.0).into_iter().filter(|&(j, v)| keep(j, v)).collect();
     if super::rowerr::on() {
-        // 使った代入の式を 1 本のピボット行とみなして誤差を付ける (何段も続いた代入は、元の行の項の分だけ数える)
+        // 使った代入の式を 1 本のピボット行とみなして誤差を付ける。代入で生じた項への代入 (`chained`) も数える: 数えないと、右辺 6.7e10 の行の
+        // 丸め 3e-5 が、係数 9.4e-6 の列を消す式を通って 1.6e-4 に広がったことを見落とし、最適解を切った (fuzz_smallcoef 種 4476、
+        // analysis/widecoef_20261224 の 37 節)。`ENOMOTO_T_ROWERR_CHAIN=0` で以前の動き
         let mut e = 0.0f64;
         let mut rw = super::rowerr::Rewrite::new(row, rhs, &out, new_rhs, lb, ub);
-        for &(j, v) in row {
+        for &(j, v) in row.iter().chain(&chained) {
             if let Some(idx) = by_var[j] {
                 let sub = &subs[idx];
                 let mut pivot = sub.terms.clone();
