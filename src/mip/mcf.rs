@@ -209,6 +209,11 @@ impl McfNetwork {
         self.rows().into_iter()
     }
 
+    /// 列 `keep` だけを残した問題の番号にする (行の番号は変えない。[`super::finaldrop`])
+    pub(super) fn select_cols(&self, keep: &[usize]) -> Self {
+        McfNetwork { col_com: keep.iter().map(|&j| self.col_com[j]).collect(), ..self.clone() }
+    }
+
     /// 参照する行の番号を、持っている順のまま (重なりも) 並べたもの (診断 [`super::rowidxchk`])
     pub fn row_refs(&self) -> Vec<usize> {
         let node = self.node_rows.iter().flatten().filter(|t| t.0 & VIRT == 0).map(|t| t.0);
