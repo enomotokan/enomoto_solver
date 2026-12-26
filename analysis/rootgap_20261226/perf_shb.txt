@@ -1,0 +1,81 @@
+標本 43910 = 220.7 秒
+  218.2 std::sys::thread::unix::Thread::new::thread_start
+  208.3   mip::solver::solve
+   76.3     renssimplex::mip_lp::TwoStageLp
+   39.6       simplex::mip_lp::TwoStageLp::solve
+    9.4         simplex::basis_kernel::BasisKernel::ftran_fused::true
+    5.3           simplex::lu::FtLu::solve_into_pair_capture_tracked
+    4.4             simplex::lu::FtLu::pair_r_u_permute_tracked
+    3.5           simplex::lu::FtLu::solve_sparse_into_pair_capture_tracked
+    3.3             simplex::lu::FtLu::pair_r_u_permute_tracked
+    3.7         simplex::slope_intercept_dual::finish
+    3.5           simplex::slope_intercept_dual::polish_with_true_bounds
+    3.3         simplex::lu::FtLu::solve_transpose_unit_work_sparse
+    3.2         simplex::slope_intercept_dual::refactorize
+    2.9           or_elsesimplex::lu::FtLu, simplex::basis_kernel::factorize_basis::{closure_env#3}
+    2.9         is_some_andalloc::vec::Vecusize, alloc::alloc::Global, simplex::slope_intercept_dual::solv
+    2.7           simplex::basis_kernel::factorize_basis_repair
+    2.4             or_elsesimplex::lu::FtLu, simplex::basis_kernel::factorize_basis::{closure_env#3}
+   18.4       mip::solver::Solversimplex::mip_lp::TwoStageLp::root_cut_loop
+   15.2         mip::solver::Solversimplex::mip_lp::TwoStageLp::separate_face_split
+   14.3           mip::solver::Solversimplex::mip_lp::TwoStageLp::path_aggregation_highs::mip::solver::Solve
+   10.7             mip::cuts::generate_cuts
+    5.9               mip::cuts::substitute
+    4.2                 withcore::cell::RefCellalloc::vec::Vecu32, alloc::alloc::Global, mip::cuts::substitute::{c
+    3.7               lifted_flow_cover
+    2.3                 lifted_flow_cover_impl
+    3.0         simplex::mip_lp::TwoStageLp::solve
+   10.8       randomized_roundingsimplex::mip_lp::TwoStageLp
+   10.3         simplex::mip_lp::TwoStageLp::solve
+    2.8           simplex::basis_kernel::BasisKernel::ftran_fused::true
+   66.6     mip::solver::Solversimplex::mip_lp::TwoStageLp::rootlpp_probe
+   18.3       simplex::basis_kernel::BasisKernel::ftran_fused::true
+   12.4         simplex::lu::FtLu::solve_into_pair_capture_tracked
+   10.4           simplex::lu::FtLu::pair_r_u_permute_tracked
+    6.1             axpy
+    3.4         simplex::lu::FtLu::solve_into_triple_capture_tracked
+    2.6           simplex::lu::FtLu::triple_r_u_permute_tracked
+    7.5       simplex::slope_intercept_dual::refactorize
+    6.7         or_elsesimplex::lu::FtLu, simplex::basis_kernel::factorize_basis::{closure_env#3}
+    4.1           simplex::lu::factorize_routed
+    6.6       simplex::lu::FtLu::solve_transpose_unit_work_sparse
+    3.2         simplex::lu::FtLu::l_transpose_solve_into_ext::true
+    5.2       simplex::slope_intercept_dual::price_row_prefetch
+    2.4       simplex::basis_kernel::BasisKernel::update_and_check
+   41.3     mip::solver::Solversimplex::mip_lp::TwoStageLp::root_cut_loop
+   18.2       mip::solver::Solversimplex::mip_lp::TwoStageLp::separate_face_split
+   16.0         mip::solver::Solversimplex::mip_lp::TwoStageLp::path_aggregation_highs::mip::solver::Solve
+   11.5           mip::cuts::generate_cuts
+    6.2             mip::cuts::substitute
+    4.3               withcore::cell::RefCellalloc::vec::Vecu32, alloc::alloc::Global, mip::cuts::substitute::{c
+    4.4             lifted_flow_cover
+    2.7               lifted_flow_cover_impl
+    2.3                 mip::cuts::lifted_flow_cover
+   11.7       mip::solver::Solversimplex::mip_lp::TwoStageLp::objprobe_rr
+    3.7         simplex::basis_kernel::BasisKernel::ftran_fused::true
+    7.0       simplex::mip_lp::TwoStageLp::solve
+    3.9       probe_cut_mode_rsimplex::mip_lp::TwoStageLp
+   12.5     mip::solver::Solversimplex::mip_lp::TwoStageLp::select_branch
+    3.6       simplex::basis_kernel::BasisKernel::ftran_fused::true
+    2.5         simplex::lu::FtLu::solve_into_pair_capture_tracked
+    5.8     with_ipm_abortbool, mip::solver::{impl#55}::run::{closure_env#788}simplex::mip_lp::TwoStag
+    5.6       interior_point::boxed::solve_box_lp_warm
+    3.1         interior_point::kkt::IpmKkt::factor
+    2.3     simplex::mip_lp::TwoStageLp::solve
+    5.9   mip::presolve_mip
+    2.8     pre_stagedcore::option::Optionbool, mip::presolve_mip_depth::{closure_env#64}
+    2.7       mip::prelcg::probe_replace
+    2.5         mip::prelcg::lcg_probe
+-- 自前
+   19.6 axpy
+   12.4 simplex::slope_intercept_dual::solve_slope_intercept_dual_impl::true
+    9.3 simplex::slope_intercept_dual::price_row_prefetch
+    7.7 mip::cuts::substitute_with
+    7.5 simplex::lu::FtLu::permute_out
+    5.8 simplex::slope_intercept_dual::refresh_row
+    5.5 simplex::lu::FtLu::pair_r_u_permute_tracked
+    5.1 min
+    3.9 ?__memmove_avx512_unaligned_erms
+    3.7 simplex::slope_intercept_dual::residual_norm_affine
+    3.7 nextcore::slice::iter::Iteru32, core::slice::iter::Iterf64
+    3.5 simplex::slope_intercept_dual::chuzc1_filter::true

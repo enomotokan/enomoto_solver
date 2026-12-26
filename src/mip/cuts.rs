@@ -605,7 +605,15 @@ fn base_rhs_noise(vars: &CutVars, base: &[(usize, f64)]) -> f64 {
         return 0.0;
     }
     let mag: f64 = base.iter().map(|&(k, a)| (a * vars.x[k]).abs()).sum();
-    sum_noise(mag, || base.iter().filter(|&&(k, a)| a.abs() > 1e-6 && vars.lo[k] != vars.up[k]).fold(f64::INFINITY, |m, t| m.min(t.1.abs())))
+    // [`sum_noise`] に最小の |係数| を渡すのと同じ判定。`e > 1e-7 * 最小` は「`e > 1e-7 * |a|` の項が 1 つでもある」と同じ (掛け算の丸めは単調)
+    // なので、列の境界はそれが成り立つ項でだけ読む (ふつうは 1 つもない。supportcase7 1T の根のカット 40 秒のうち約 3.5 秒が、1 本の行に 2 回、
+    // 全部の項の境界を読むこの判定だった。analysis/rootgap_20261226)
+    let e = 4.0 * f64::EPSILON * mag;
+    if e > 1e-15 && e.is_finite() && base.iter().any(|&(k, a)| e > 1e-7 * a.abs() && a.abs() > 1e-6 && vars.lo[k] != vars.up[k]) {
+        e
+    } else {
+        0.0
+    }
 }
 
 /// [`small_term_min`] の `noise`: 行の最大の |係数| (1 以上とみる) の [`NOISE_REL`] 倍
@@ -2035,6 +2043,35 @@ mod tests {
     use super::*;
 
     /// 係数 -9e-13 でも上限 1e12 なら値は -0.9。境界で右辺に移すので、CMIR は実行可能な整数点を切らない
+    /// [`base_rhs_noise`] が、最小の |係数| を畳んで [`sum_noise`] に渡す元の形と、ビットまで同じ値を返すこと (乱数の行、係数と点の桁は広く取る)
+    #[test]
+    fn base_rhs_noise_same_as_min_fold() {
+        let mut s = 0x9e37_79b9_7f4a_7c15u64;
+        let mut rnd = || {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            (s >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let mut hit = 0;
+        for _ in 0..20000 {
+            let n = 1 + (rnd() * 12.0) as usize;
+            let wide = rnd() * 14.0;
+            let lo = vec![0.0; n];
+            let up: Vec<f64> = (0..n).map(|_| if rnd() < 0.3 { 0.0 } else { 1.0 }).collect();
+            let x: Vec<f64> = (0..n).map(|_| rnd() * 10f64.powf(rnd() * wide)).collect();
+            let base: Vec<(usize, f64)> = (0..n).map(|k| (k, (rnd() - 0.5) * 10f64.powf(rnd() * 12.0 - 8.0))).collect();
+            let is_int = vec![false; n];
+            let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: None, imp: None };
+            let mag: f64 = base.iter().map(|&(k, a)| (a * x[k]).abs()).sum();
+            let old = sum_noise(mag, || base.iter().filter(|&&(k, a)| a.abs() > 1e-6 && lo[k] != up[k]).fold(f64::INFINITY, |m, t| m.min(t.1.abs())));
+            let new = base_rhs_noise(&vars, &base);
+            assert_eq!(old.to_bits(), new.to_bits());
+            hit += (new > 0.0) as usize;
+        }
+        assert!(hit > 100 && hit < 19900, "両方の側が出ていない: {hit}");
+    }
+
     #[test]
     fn tiny_coefficient_of_a_wide_column_is_moved_to_the_rhs() {
         let (lo, up, x) = ([0.0, 0.0], [10.0, 1.0e12], [0.5, 0.0]);

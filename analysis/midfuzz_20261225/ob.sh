@@ -1,5 +1,5 @@
 #!/bin/bash
-# OBJUB (WIDECOEF の試作) の腕を順に回す: bash ob.sh 腕... (腕: base / ib (ENOMOTO_MIP_IMPLBTOL=1) / acn / an / acnl / kcn / acnC。末尾の A は ENOMOTO_T_MIP_OBJUB_C_ALL=1 を足す (解が良くなるたびに再スタート))
+# OBJUB (WIDECOEF の試作) の腕を順に回す: bash ob.sh 腕... (腕: base / ib (ENOMOTO_MIP_IMPLBTOL=1) / dw (DWBOUND=1h) / acfix (HO4_ACFIX=d) / dstk (DUALSTACK=gica) / errens (ERRENS=ra + SUBSTOP=1) / dropc (DROPFIXED_CARRY=1) / acn / an / acnl / kcn / acnC。末尾の A は ENOMOTO_T_MIP_OBJUB_C_ALL=1 を足す (解が良くなるたびに再スタート))
 # 問題: mmx 20・mmo 30 (/home/user/mf_mps4) と pcmax・rcmax 各 30 (/home/user/mf_mps)。4T、種 0、60 秒、ジッター 1,20
 D=$(cd "$(dirname "$0")" && pwd)
 P=$(ls /home/user/mf_mps4/*.mps /home/user/mf_mps/pcmax_*.mps /home/user/mf_mps/rcmax_*.mps); O=ob; TR=trueob
@@ -10,7 +10,9 @@ if [ "$SET" = m ]; then P=$(python3 -c "import json;print(' '.join(('/home/user/
 if [ "$SET" = p ]; then P=$(ls /home/user/mf_mps/pcmax_*.mps); O=obp; fi
 TH=${TH:-4}
 for a in "$@"; do
-  case $a in base) E="";; ib) E="ENOMOTO_MIP_IMPLBTOL=1 ENOMOTO_MIP_IMPLBTOL_LOG=1";; *A) E="ENOMOTO_MIP_OBJUB=${a%A} ENOMOTO_T_MIP_OBJUB_C_ALL=1";; *) E="ENOMOTO_MIP_OBJUB=$a";; esac
+  case $a in base) E="";; ib) E="ENOMOTO_MIP_IMPLBTOL=1 ENOMOTO_MIP_IMPLBTOL_LOG=1";;
+    dw) E="ENOMOTO_MIP_DWBOUND=1h";; acfix) E="ENOMOTO_MIP_HO4_ACFIX=d";; dstk) E="ENOMOTO_MIP_DUALSTACK=gica";;
+    errens) E="ENOMOTO_MIP_ERRENS=ra ENOMOTO_MIP_SUBSTOP=1";; dropc) E="ENOMOTO_MIP_DROPFIXED_CARRY=1";; *A) E="ENOMOTO_MIP_OBJUB=${a%A} ENOMOTO_T_MIP_OBJUB_C_ALL=1";; *) E="ENOMOTO_MIP_OBJUB=$a";; esac
   MF_ENV="ENOMOTO_T_MIP_JITTER=1,20 $E" MF_LOG=1 OPENBLAS_NUM_THREADS=1 PYTHONPATH=${PYP:-/home/user/es_fx/python} \
     python3 $D/run.py $D/${O}_${a}${SUF}_${TH}T_JJTM.jsonl $D/${TR}_JJTM.jsonl $TH 0 60 $P
 done
