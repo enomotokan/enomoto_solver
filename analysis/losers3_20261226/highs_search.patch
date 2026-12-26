@@ -1,0 +1,137 @@
+diff --git a/highs/mip/HighsSearch.cpp b/highs/mip/HighsSearch.cpp
+index 5db0ca0..f43ec96 100644
+--- a/highs/mip/HighsSearch.cpp
++++ b/highs/mip/HighsSearch.cpp
+@@ -1,3 +1,4 @@
++#include <set>
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+ /*                                                                       */
+ /*    This file is part of the HiGHS linear optimization suite           */
+@@ -192,8 +193,9 @@ void HighsSearch::addBoundExceedingConflict() {
+       HighsCutGeneration cutGen(*lp, getCutPool());
+       mipsolver.mipdata_->debugSolution.checkCut(inds.data(), vals.data(),
+                                                  inds.size(), rhs);
+-      cutGen.generateConflict(localdom, mipworker.getGlobalDomain(), inds, vals,
+-                              rhs);
++      if (!getenv("HIGHS_NO_GENCONF"))
++        cutGen.generateConflict(localdom, mipworker.getGlobalDomain(), inds,
++                                vals, rhs);
+     }
+   }
+ }
+@@ -224,8 +226,9 @@ void HighsSearch::addInfeasibleConflict() {
+     HighsCutGeneration cutGen(*lp, getCutPool());
+     mipsolver.mipdata_->debugSolution.checkCut(inds.data(), vals.data(),
+                                                inds.size(), rhs);
+-    cutGen.generateConflict(localdom, mipworker.getGlobalDomain(), inds, vals,
+-                            rhs);
++    if (!getenv("HIGHS_NO_GENCONF"))
++      cutGen.generateConflict(localdom, mipworker.getGlobalDomain(), inds,
++                              vals, rhs);
+ 
+     // if (cutpool.getNumCuts() > oldnumcuts) {
+     //  printf(
+@@ -1082,6 +1085,84 @@ HighsSearch::NodeResult HighsSearch::evaluateNode() {
+     }
+   }
+ 
++  if (!inheuristic && !mipsolver.submip && getenv("HIGHS_TREE_LOG"))
++    fprintf(stderr, "HNODE d=%d r=%d lp=%.9g lb=%.9g rows=%d inbr=%d\n",
++            (int)getCurrentDepth(), (int)result, currnode.lp_objective,
++            currnode.lower_bound, (int)lp->numRows(), (int)inbranching);
++  if (!inheuristic && !mipsolver.submip && getenv("HIGHS_PATH_LOG")) {
++    static long hpSeq = 0;
++    const auto& stk = localdom.getDomainChangeStack();
++    const auto& bp = localdom.getBranchingPositions();
++    const auto& ps = mipsolver.mipdata_->postSolveStack;
++    HighsInt nfix = 0;
++    for (HighsInt c : mipsolver.mipdata_->integral_cols)
++      if (localdom.col_lower_[c] == localdom.col_upper_[c]) ++nfix;
++    fprintf(stderr, "HP %ld %d %d %.10g %.10g %d %d %d %d", hpSeq++,
++            (int)getCurrentDepth(), (int)result, currnode.lp_objective,
++            currnode.lower_bound, (int)lp->numRows(), (int)inbranching,
++            (int)nfix, (int)mipsolver.mipdata_->numRestarts);
++    for (HighsInt pos : bp) {
++      const HighsDomainChange& dc = stk[pos];
++      HighsInt oc = dc.column;
++      oc = ps.getOrigColIndex(dc.column);
++      fprintf(stderr, " %d%c%g", (int)oc,
++              dc.boundtype == HighsBoundType::kLower ? 'u' : 'd', dc.boundval);
++    }
++    {
++      // reasons of the bound changes on integral columns in the local stack
++      long cnt[11] = {0};
++      const auto& rs = localdom.getDomainChangeReason();
++      HighsInt ncp = (HighsInt)mipsolver.mipdata_->cutpools.size();
++      for (size_t k = 0; k < stk.size(); ++k) {
++        if (mipsolver.variableType(stk[k].column) == HighsVarType::kContinuous) continue;
++        HighsInt t = rs[k].type;
++        int c = t == HighsDomain::Reason::kBranching ? 0
++              : (t == HighsDomain::Reason::kModelRowUpper || t == HighsDomain::Reason::kModelRowLower) ? 1
++              : t == HighsDomain::Reason::kCliqueTable ? 2
++              : t == HighsDomain::Reason::kConflictingBounds ? 3
++              : t == HighsDomain::Reason::kObjective ? 4
++              : t == HighsDomain::Reason::kUnknown ? (rs[k].index == 1 ? 9 : rs[k].index == 2 ? 10 : 5)
++              : t >= 0 && t < ncp ? 6 : t >= ncp ? 7 : 8;
++        cnt[c]++;
++        if (c == 6 && getenv("HIGHS_CUTREASON_DUMP")) {
++          static std::set<std::pair<int,int>> dumped;
++          HighsInt cp = t, ci = rs[k].index;
++          if (dumped.insert({(int)cp, (int)ci}).second) {
++            const HighsCutPool& pool = mipsolver.mipdata_->cutpools[cp];
++            HighsInt st = pool.getMatrix().getRowStart(ci), en = pool.getMatrix().getRowEnd(ci);
++            const HighsInt* ix = pool.getMatrix().getARindex();
++            const double* vx = pool.getMatrix().getARvalue();
++            int ni = 0, nc = 0;
++            for (HighsInt q = st; q < en; ++q) {
++              if (mipsolver.variableType(ix[q]) == HighsVarType::kContinuous) ++nc; else ++ni;
++            }
++            fprintf(stderr, "HCUT %ld %d %d len %d int %d cont %d rhs %.10g :", hpSeq - 1, (int)cp, (int)ci, (int)(en - st), ni, nc, pool.getRhs()[ci]);
++            for (HighsInt q = st; q < en; ++q)
++              fprintf(stderr, " %d:%.6g", (int)ps.getOrigColIndex(ix[q]), vx[q]);
++            fprintf(stderr, "\n");
++          }
++        }
++      }
++      fprintf(stderr, " #B%ld,R%ld,Q%ld,X%ld,O%ld,U%ld,C%ld,F%ld,Z%ld,L%ld,Y%ld", cnt[0], cnt[1], cnt[2], cnt[3], cnt[4], cnt[5], cnt[6], cnt[7], cnt[8], cnt[9], cnt[10]);
++      if (getenv("HIGHS_PATH_DETAIL") && hpSeq - 1 < atol(getenv("HIGHS_PATH_DETAIL"))) {
++        static const char* nm = "BRQXOUCFZLY";
++        fprintf(stderr, "\nHPD %ld", hpSeq - 1);
++        for (size_t k = 0; k < stk.size(); ++k) {
++          if (mipsolver.variableType(stk[k].column) == HighsVarType::kContinuous) continue;
++          HighsInt t = rs[k].type;
++          int c = t == HighsDomain::Reason::kBranching ? 0
++                : (t == HighsDomain::Reason::kModelRowUpper || t == HighsDomain::Reason::kModelRowLower) ? 1
++                : t == HighsDomain::Reason::kCliqueTable ? 2
++                : t == HighsDomain::Reason::kConflictingBounds ? 3
++                : t == HighsDomain::Reason::kObjective ? 4
++                : t == HighsDomain::Reason::kUnknown ? (rs[k].index == 1 ? 9 : rs[k].index == 2 ? 10 : 5)
++                : t >= 0 && t < ncp ? 6 : t >= ncp ? 7 : 8;
++          fprintf(stderr, " %d%c%g%c", (int)ps.getOrigColIndex(stk[k].column), stk[k].boundtype == HighsBoundType::kLower ? 'u' : 'd', stk[k].boundval, nm[c]);
++        }
++      }
++    }
++    fprintf(stderr, "\n");
++  }
+   if (result != NodeResult::kOpen) {
+     mipsolver.mipdata_->debugSolution.nodePruned(localdom);
+     treeweight += std::ldexp(1.0, 1 - getCurrentDepth());
+@@ -1328,6 +1409,18 @@ HighsSearch::NodeResult HighsSearch::branch() {
+         }
+       }
+       result = NodeResult::kBranched;
++      if (!inheuristic && !mipsolver.submip && getenv("HIGHS_PATH_LOG"))
++        fprintf(stderr, "HB %d %.10g %d %.4g %.10g %.10g\n",
++                (int)mipsolver.mipdata_->postSolveStack.getOrigColIndex(col),
++                currnode.branching_point,
++                (int)(currnode.branchingdecision.boundtype ==
++                      HighsBoundType::kLower),
++                degeneracyFac, downNodeLb, upNodeLb);
++      if (!inheuristic && !mipsolver.submip && getenv("HIGHS_TREE_LOG"))
++        fprintf(stderr, "HBR d=%d col=%d val=%.6g up=%d degen=%.3g\n",
++                (int)getCurrentDepth(), (int)col, currnode.branching_point,
++                (int)(currnode.branchingdecision.boundtype ==
++                      HighsBoundType::kLower), degeneracyFac);
+       break;
+     }
+ 
