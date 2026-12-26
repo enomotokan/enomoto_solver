@@ -1955,6 +1955,8 @@ struct ChainScratch {
     dl: Vec<f64>,
     dl_mark: Vec<u32>,
     dl_rows: Vec<usize>,
+    /// 今の連鎖で直そうとした行の印 (前は行の表を頭から探していて、触った行の数 × 連鎖の深さになっていた。analysis/waste2_20261226)
+    tried_mark: Vec<u32>,
     /// 連鎖の中の列の新しい値 (`newv`)
     nv: Vec<f64>,
     nv_mark: Vec<u32>,
@@ -1980,6 +1982,7 @@ impl ChainScratch {
         if self.dl.len() < rows {
             self.dl.resize(rows, 0.0);
             self.dl_mark.resize(rows, 0);
+            self.tried_mark.resize(rows, 0);
             self.loc.resize(rows, 0.0);
             self.loc_mark.resize(rows, 0);
             self.cb.resize(rows, 0.0);
@@ -1992,6 +1995,7 @@ impl ChainScratch {
         self.stamp = self.stamp.wrapping_add(1);
         if self.stamp == 0 {
             self.dl_mark.iter_mut().for_each(|t| *t = 0);
+            self.tried_mark.iter_mut().for_each(|t| *t = 0);
             self.nv_mark.iter_mut().for_each(|t| *t = 0);
             self.stamp = 1;
         }
@@ -2173,7 +2177,6 @@ pub(super) fn chain_move_fast<V: ChainView + ?Sized>(v: &mut V, i: usize, max_de
         let (mut score, j0, v0) = first?;
         push(v, sc, &mut moves, j0, v0);
         let mut best = (score, moves.len());
-        let mut tried_rows: Vec<usize> = Vec::new();
         for _ in 0..max_depth {
             if use_abort && abort() {
                 return None;
@@ -2183,7 +2186,7 @@ pub(super) fn chain_move_fast<V: ChainView + ?Sized>(v: &mut V, i: usize, max_de
             for q in 0..sc.dl_rows.len() {
                 let r = sc.dl_rows[q];
                 let d = sc.dl[r];
-                if r >= m || tried_rows.contains(&r) {
+                if r >= m || sc.tried_mark[r] == sc.stamp {
                     continue;
                 }
                 if v.viol_at(r, v.act(r) + d) > v.viol_at(r, v.act(r)) + 1e-12 {
@@ -2195,7 +2198,7 @@ pub(super) fn chain_move_fast<V: ChainView + ?Sized>(v: &mut V, i: usize, max_de
                 }
             }
             let Some((_, _, r, d)) = pick else { break };
-            tried_rows.push(r);
+            sc.tried_mark[r] = sc.stamp;
             let na = v.act(r) + d;
             let (need_lo, need_up) = (p.row_lo[r] - na, p.row_up[r] - na);
             sc.cand.clear();
