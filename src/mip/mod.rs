@@ -11,6 +11,7 @@
 pub(crate) mod rmcut;
 pub(crate) mod dropmap;
 pub(crate) mod clqstr;
+pub(crate) mod viagg;
 /// 分枝切除法の LP とやり取りする型 (基底・結果・打ち切り条件)。
 pub(crate) mod lp;
 pub(crate) mod idxset;
