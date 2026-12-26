@@ -48852,11 +48852,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // (上限のない整数列の木の探索が終わらないことがある)
         let capped = !self.params.distinguish;
         let unb_secs = tunable!("ENOMOTO_T_MIP_UNB_FEAS_SECS", 60.0, f64);
-        // 1 スレッドの手間の時計 ([`rr2_det`]) では、同じ量の手間で止め、壁時計は 10 倍 (求解の期限まで) の番人にする。壁時計の際では、返事が
-        // 「実行不能」・「非有界」と `InfeasibleOrUnbounded` の間で走るたびに変わりうる (analysis/wallclock_20261225)
-        let _unb_budget = (capped && rr2_det()).then(|| crate::ticks::budget_guard(unb_secs * 1e9));
+        // 1 スレッドの手間の時計 ([`rr2_det`]) では、同じ量の手間でも止める。壁時計だけの際では、返事が「実行不能」・「非有界」と
+        // `InfeasibleOrUnbounded` の間で走るたびに変わりうる。ほかの直しと違い、壁時計の番人は 10 倍にせず同じ秒のままにする: ここは
+        // 手間に出ない仕事とメモリの伸び (1 秒に 0.15 GB) が同時に起き、10 倍では 89 秒・13.6 GB で OS に落とされた (analysis/wallclock_20261225 の 6 節)
+        // 上限のない整数列では境界の変更の鎖が長く、競合の解析がそれを遡る仕事が大半になる。普段は数えない手間なので、ここだけ LCG の間と同じ数え
+        // ([`crate::ticks::lcg_count`]) も合計に入れる (入れないと手間が実時間の 1/5 以下で、手間では止まらない)
+        let _unb_extra = (capped && rr2_det()).then(|| crate::ticks::lcg_extra_guard(true));
+        let _unb_budget = _unb_extra.is_some().then(|| crate::ticks::budget_guard(unb_secs * 1e9));
         let (remaining, wall_end) = if _unb_budget.is_some() {
-            (unb_secs, Some(self.deadline_in(10.0 * unb_secs)))
+            (unb_secs, Some(self.deadline_in(unb_secs)))
         } else {
             (if capped { remaining.min(unb_secs) } else { remaining }, self.params.wall_end)
         };
