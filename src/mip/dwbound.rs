@@ -1233,27 +1233,34 @@ impl DwShared {
 struct DwRate {
     /// 番ごとの累計: 木の手間、列生成の手間、閉じた重み、木の上げた下界、列生成の上げた下界
     h: Vec<[f64; 5]>,
+    /// 伸びがなくて重みを最後に半分にした時の、列生成の手間の累計 (伸びがあれば 0 に戻す)
+    cut: f64,
 }
 
 impl DwRate {
     /// 1 番の結果 (木の手間 `tw`・列生成の手間 `used`・木の残りの重み `open`・木と列生成の上げた下界・始めの隙間) を足し、次の重みを返す
+    /// (列生成だけ止まっていれば、伸びのないまま列生成の手間が 2 倍になるごとに半分にし、どちらも止まっていれば 1 に戻す。
+    /// 番ごとに半分にすると、番の短い 4 スレッドでは手間が 4 割増えただけで 1/64 になり、brazil3 の 20 → 24 が出なかった)
     fn step(&mut self, w: f64, tw: f64, used: f64, open: f64, up: (f64, f64), gap: f64) -> f64 {
         if self.h.is_empty() {
             self.h.push([0.0; 5]);
         }
         let l = *self.h.last().unwrap();
-        // 木の重みは、再スタートなどで増えることがある: 閉じた分は減らさない
-        let c = [l[0] + tw, l[1] + used, l[2].max(1.0 - open), l[3] + up.0, l[4] + up.1];
+        // 木の重みは増えることもある (複数スレッドでは、潜っている途中のノードが数えから漏れて一時少なく見える)。
+        // 今の数えをそのまま使い、一度の数え漏れを木の進みとして残さない
+        let c = [l[0] + tw, l[1] + used, 1.0 - open, l[3] + up.0, l[4] + up.1];
         self.h.push(c);
         // 手間が半分だった時 (それ以前で最後の番) からの差
         let half = |k: usize| self.h[self.h.partition_point(|x| x[k] <= 0.5 * c[k]).max(1) - 1];
         let (a, b) = (half(0), half(1));
         let part = |d: f64| if gap > 0.0 && gap.is_finite() { d / gap } else { 0.0 };
-        let rt = if c[0] > a[0] { (c[2] - a[2] + part(c[3] - a[3])) / (c[0] - a[0]) } else { 0.0 };
+        let rt = if c[0] > a[0] { ((c[2] - a[2]).max(0.0) + part(c[3] - a[3])) / (c[0] - a[0]) } else { 0.0 };
         let rd = if c[1] > b[1] { part(c[4] - b[4]) / (c[1] - b[1]) } else { 0.0 };
-        if rd > 0.0 {
+        if rd > 0.0 || rt <= 0.0 {
+            self.cut = 0.0;
             if rt > 0.0 { (rd / rt).min(1.0) } else { 1.0 }
-        } else if rt > 0.0 {
+        } else if c[1] >= 2.0 * self.cut {
+            self.cut = c[1];
             0.5 * w
         } else {
             w
@@ -1504,7 +1511,8 @@ impl<L: MipLp> Solver<'_, L> {
         let Some(mut d) = sh.dw.lock().unwrap().take() else { return };
         d.role = true;
         let ex = has('e');
-        let first = d.work == 0.0;
+        // 初めて役に就いたか (`d.work` は探す手間などで 0 とは限らない)
+        let first = sh.rate.lock().unwrap().0.h.is_empty();
         // 木に戻っていた間は、この従も木の手間を使った
         let mut tw = if first { 0.0 } else { (crate::ticks::total() - f64::from_bits(sh.left_at.load(Relaxed))).max(0.0) * threads as f64 };
         let t0 = Instant::now();
@@ -1615,13 +1623,16 @@ mod tests {
         let mut r = DwRate::default();
         // 木は動かず、列生成が隙間 100 のうち 20 を詰めた
         assert_eq!(r.step(1.0, 10.0, 10.0, 1.0, (0.0, 20.0), 100.0), 1.0);
-        // 両方とも動かない: 直近の半分 (10 → 20) に列生成の伸びがなく、重みは変わらない
-        assert_eq!(r.step(1.0, 10.0, 10.0, 1.0, (0.0, 0.0), 100.0), 1.0);
+        // 両方とも動かない (直近の半分は 10 → 20): 下がっていた重みは 1 に戻る
+        assert_eq!(r.step(0.25, 10.0, 10.0, 1.0, (0.0, 0.0), 100.0), 1.0);
         // 木が重みの半分を閉じ、列生成は 5 だけ: 列生成 5/100 ÷ 20 (手間 15 以前の最後は 10)、木 0.5 ÷ 20
         assert!((r.step(1.0, 10.0, 10.0, 0.5, (0.0, 5.0), 100.0) - 0.1).abs() < 1e-12);
         // 列生成が動かず木が進めば半分ずつ (隙間が決まらないときも同じ)
         let mut r = DwRate::default();
         assert_eq!(r.step(1.0, 10.0, 10.0, 0.9, (0.0, 5.0), INF), 0.5);
+        // 次に半分にするのは、列生成の手間が 10 の 2 倍になってから
+        assert_eq!(r.step(0.5, 10.0, 5.0, 0.8, (0.0, 0.0), INF), 0.5);
+        assert_eq!(r.step(0.5, 10.0, 5.0, 0.7, (0.0, 0.0), INF), 0.25);
     }
 
     /// 文字 `h` と `g`
