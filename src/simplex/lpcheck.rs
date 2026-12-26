@@ -87,6 +87,14 @@ fn exact_form(variables: &[VariableData], objective: &Objective, constraints: &[
         (std.lb[j], std.ub[j]) = if dc[j] < 0.0 { (u, l) } else { (l, u) };
         std.c[j] *= dc[j];
     }
+    // 費用も 2 の冪でそろえる (動ける列の最大が 1 前後)。単体法の被約費用の許容は絶対値なので、費用が 1e-3 しかない問題では、範囲 1e9 の列の
+    // 小さい被約費用 1.7e-15 を見落とし、目的値が 1.7e-6 悪い点を最適と返した (fuzz_smallcoef 種 3112、analysis/widecoef_20261224 の 37 節)。
+    // 1 より大きい費用は縮めない (許容が緩む)。最適点は変わらない。`ENOMOTO_T_LPCHECK_COST=0` で以前の動き
+    let cost = (0..ns).filter(|&j| std.lb[j] < std.ub[j]).fold(0.0f64, |a, j| a.max(std.c[j].abs()));
+    if cost < 1.0 && tunable!("ENOMOTO_T_LPCHECK_COST", 1usize, usize) != 0 {
+        let k = pow2_inv(cost);
+        std.c.iter_mut().for_each(|c| *c *= k);
+    }
     // スラックの列は係数を ±1 のままにする (境界は 0 か無限なので縮尺で変わらない)
     let rows: Vec<Vec<(usize, f64)>> = (0..m).map(|i| std.rows.row(i).iter().map(|&(j, v)| (j, if j < ns { v * dc[j] * dr[i] } else { v })).collect()).collect();
     (std.rows, std.cols) = freeze_std_matrices(&rows, n);
@@ -388,6 +396,28 @@ mod tests {
     fn bound_rows_inherit_the_error_of_the_equation() {
         for threads in [1, 4] {
             check_mips_t(&[("smallcoef_mip_3749", -3.4)], threads);
+        }
+    }
+
+    /// 2 項の等式の代入が重なったとき、2 本目の式の誤差を数えず、最適解を切って -984 を返していた (`presolve/doubleton.rs` の `rewrite_row`)。
+    /// 厳密には実行不能で、行を丸め 1 つ分緩めた最適が -988
+    #[test]
+    fn chained_substitutions_carry_every_row_error() {
+        for threads in [1, 4] {
+            check_mips_t(&[("smallcoef_mip_4476", -988.0)], threads);
+        }
+    }
+
+    /// 解き直しの標準形の費用が小さすぎて、最適でない点が被約費用の許容を通っていた ([`exact_form`])
+    #[test]
+    fn small_costs_are_scaled_in_the_exact_form() {
+        for threads in [1, 4] {
+            let (vars, obj, cons) = load("smallcoef_mip_3112");
+            let set = MipSettings { rel_gap: Some(0.0), threads: Some(threads), ..Default::default() };
+            let r = crate::mip::solve_mip(&vars, &obj, &cons, crate::types::RootSolver::Simplex, LpOptions::default(), set);
+            assert_eq!(r.status, Status::Optimal);
+            let got = value(&obj, &r.x.unwrap());
+            assert!((got - 0.5999937982504854).abs() <= 1e-9, "{got}");
         }
     }
 
