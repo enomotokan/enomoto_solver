@@ -1,0 +1,111 @@
+From 18057746b669fa14f3a3cd9bcf2cfdd9bfdb26e9 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 23:22:22 +0000
+Subject: [PATCH] =?UTF-8?q?=E8=AA=A4=E7=AD=94=E3=81=AE=E7=9B=B4=E3=81=97:?=
+ =?UTF-8?q?=20=E5=8B=95=E7=9A=84=E3=81=AA=E3=82=AA=E3=83=BC=E3=83=93?=
+ =?UTF-8?q?=E3=83=88=E3=83=BC=E3=83=97=E3=81=AE=E8=A1=8C=E3=81=AE=E9=A0=86?=
+ =?UTF-8?q?=E3=81=AB=E3=80=81=E5=BC=95=E3=81=8D=E7=B6=99=E3=81=84=E3=81=A0?=
+ =?UTF-8?q?=E5=9B=BA=E5=AE=9A=E3=81=AE=E8=A1=8C=E3=82=92=E6=95=B0=E3=81=88?=
+ =?UTF-8?q?=E3=81=A6=E3=81=84=E3=81=A6=E3=80=81=E8=A6=AA=E3=81=A8=E5=AD=90?=
+ =?UTF-8?q?=E3=81=A7=E9=A0=86=E3=81=8C=E9=A3=9F=E3=81=84=E9=81=95=E3=81=A3?=
+ =?UTF-8?q?=E3=81=A6=E3=81=84=E3=81=9F?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+被約費用・強分枝の固定の引き継ぎ (TC の既定 bs) は鎖で子に渡り、読むときに分枝の並びの後ろへつながる。親で先だった行が子では新しい分枝の行の
+後ろに回り、親と子が別々の代表を残して解の像を全部切る (fuzz_dw の種 1002458、1T で 525 の問題を 529 と答えた。節点 1357 の順 15,14,11,1 が
+子の 1359 で 15,14,9,11,1 になる)。行の順は本物の分枝だけから作る。ENOMOTO_MIP_ORBROWS=0 で前の形。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01HrNYnHeLQoUdePm6i4DRmy
+---
+ src/mip/solver.rs | 56 ++++++++++++++++++++++++++++++++++++++++++-----
+ 1 file changed, 50 insertions(+), 6 deletions(-)
+
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index 906216d6a5..91cbb55ea5 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -3713,6 +3713,15 @@ pub(super) struct TcQ {
+     secs: f64,
+ }
+ 
++/// `ENOMOTO_MIP_ORBROWS` (誤答の直しなので既定で使う、`=0` で前の形。analysis/packalns_20261225/): 動的なオービトープの固定で行の順を決めるのは
++/// 本物の分枝だけにする。引き継いだ固定 (`sym`: 被約費用・強分枝・LCG の締め付け) は、`TC` の `s` では鎖で子に渡り、[`flat_changes`] で
++/// 並びの後ろに新しい順につながる。親では先だった行が子では新しい分枝の行の後ろに回るので、親と子が別々の代表を残し、解の像が全て消える
++/// (fuzz_dw の種 1002458 で 525 の問題を 529 と答えた)。引き継いだ固定は定義域には入っているので、固定には今までどおり効く
++fn orders_orbitope_row(c: &BoundChange) -> bool {
++    static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    !c.sym || !*F.get_or_init(|| env_def!("ENOMOTO_MIP_ORBROWS", "1").is_some())
++}
++
+ /// ノードの境界の変更の全部 (並び + 引き継ぎの鎖)。鎖がなければ並びをそのまま (写さない) 返す。`TC` の `s` で鎖に移した固定も、
+ /// `b` と同じく伝播・オービトープ・木の中の再スタートの共通の境界などに見せるために使う (既定では鎖がないので今までと同じ)
+ fn full_changes(n: &OpenNode) -> std::borrow::Cow<'_, [BoundChange]> {
+@@ -3723,6 +3732,46 @@ fn full_changes(n: &OpenNode) -> std::borrow::Cow<'_, [BoundChange]> {
+     }
+ }
+ 
++/// オービトープごとの分枝した行 (分枝した順、[`orders_orbitope_row`])。`at(列)` は (オービトープ, 行)、`k` はオービトープの数
++fn branched_orbitope_rows(changes: &[BoundChange], at: impl Fn(usize) -> Option<(usize, usize)>, k: usize) -> Vec<Vec<usize>> {
++    let mut rows: Vec<Vec<usize>> = vec![Vec::new(); k];
++    for c in changes.iter().filter(|c| orders_orbitope_row(c)) {
++        if let Some((k, i)) = at(c.col) {
++            if !rows[k].contains(&i) {
++                rows[k].push(i);
++            }
++        }
++    }
++    rows
++}
++
++#[cfg(test)]
++mod orbrows_tests {
++    use super::*;
++
++    /// 親の行の順は子の行の順の先頭に一致しないといけない (分枝した行の順の辞書式の代表が親子で同じになる条件)。
++    /// 引き継ぎの鎖は並びの後ろに新しい順につながるので、鎖の固定の行を数えると崩れる (fuzz_dw の種 1002458 の節点 1357 と 1359 の形)
++    #[test]
++    fn inherited_fixings_do_not_reorder_orbitope_rows() {
++        let br = |col| BoundChange { col, upper: true, value: 0.0, sym: false };
++        let fx = |col| BoundChange { col, upper: true, value: 0.0, sym: true };
++        let node = |changes: Vec<BoundChange>, inh: Option<std::sync::Arc<InhChain>>| {
++            let snap = SnapNode { changes, lower_bound: 0.0, estimate: 0.0, depth: 0, branch: None, basis: None, cut_basis: None, dse: None, mem: 0, pbasis: None, changes_p: None, basis_p: None, inh, cwm: None };
++            snap.into_open()
++        };
++        let c1 = std::sync::Arc::new(InhChain { parent: None, fixes: vec![fx(11), fx(1)] });
++        let c2 = std::sync::Arc::new(InhChain { parent: Some(c1.clone()), fixes: vec![fx(7)] });
++        let parent = node(vec![br(15), br(14)], Some(c1));
++        let child = node(vec![br(15), br(14), br(9)], Some(c2));
++        let rows = |n: &OpenNode| branched_orbitope_rows(&full_changes(n), |j| Some((0, j)), 1).remove(0);
++        let (a, b) = (rows(&parent), rows(&child));
++        assert!(b.starts_with(&a), "{a:?} {b:?}");
++        assert_eq!(b, vec![15, 14, 9]);
++        // 鎖の固定そのものは定義域に入れるために残っている
++        assert_eq!(full_changes(&child).len(), 6);
++    }
++}
++
+ impl SnapNode {
+     /// 変更の並びを空にした [`Self::of`] (呼び手が並びを入れる。`G5FIN` 用)
+     fn of_thin(n: &OpenNode) -> Self {
+@@ -32585,14 +32634,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         let check_others = env_str!("ENOMOTO_MIP_ORBITOPE_IGNORE_OTHERS").is_none();
+         // オービトープごとの分枝した行 (分枝した順)
+         let subs: Vec<super::symmetry::Orbitope> = if dynamic {
+-            let mut rows: Vec<Vec<usize>> = vec![Vec::new(); orbs.len()];
++            let rows = branched_orbitope_rows(changes, |j| self.orb_col.get(&j).copied(), orbs.len());
+             let mut broken = vec![false; orbs.len()];
+             for c in changes {
+-                if let Some(&(k, i)) = self.orb_col.get(&c.col) {
+-                    if !rows[k].contains(&i) {
+-                        rows[k].push(i);
+-                    }
+-                }
+                 if check_others {
+                     for (k, o) in others.iter().enumerate() {
+                         if o.contains(&c.col) {
+-- 
+2.43.0
+
