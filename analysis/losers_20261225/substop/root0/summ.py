@@ -10,7 +10,7 @@ def log(r):
     return gzip.open(D / "logs" / n, "rt", errors="replace").read().splitlines()
 for p, s, t in sorted({k[:3] for k in R}, key=lambda k: (k[1], list(dict.fromkeys(q[0] for q in R)).index(k[0]), k[2])):
     print(f"\n## {p} {t}T 種 {s}")
-    for a in ("def", "ss", "sv"):
+    for a in ("def", "ss", "sv", "bdef", "bsv", "bfx"):
         r = R.get((p, s, t, a))
         if not r: continue
         x = r["result"]; L = log(r)
