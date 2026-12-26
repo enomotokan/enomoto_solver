@@ -11362,6 +11362,10 @@ struct RstPrevRec {
     nnz: f64,
     /// その根の再スタートの回数 (`restarts`)
     r: u32,
+    /// 決めたときの解の値 ([`Solver::objub_z`])
+    z: f64,
+    /// 決めたときの縮みの見積もり
+    s: f64,
 }
 
 thread_local! {
@@ -42958,16 +42962,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // `ENOMOTO_MIP_RSTPREV` (既定 `nr`、[`rstprev`]): 前の根の再スタートが成果を出していなければ通さない。通すなら今の根の記録を残す
         if sig >= 0.5 && tag != RR2_EXPECT && !self.params.submip && self.snap.is_none() && rstprev_any() {
-            if self.rstprev_block(tag) {
+            if self.rstprev_block(tag, s) {
                 return false;
             }
-            self.rstprev_note(w);
+            self.rstprev_note(w, s);
         }
         sig >= 0.5
     }
 
     /// [`rstprev`]: 根 k (k ≥ 1、前の根 k−1 で再スタートを決めた記録があるとき) の判定で、前の再スタートの成果が `n`・`b`・`r` のどれかに当たれば真
-    fn rstprev_block(&self, tag: &str) -> bool {
+    fn rstprev_block(&self, tag: &str, s: f64) -> bool {
         let (prev, _, nnz) = RSTPREV.with(|c| c.get());
         let Some(pv) = prev.filter(|pv| self.params.restarts >= 1 && pv.r + 1 == self.params.restarts) else { return false };
         let lb = self.root_lb_now();
@@ -42988,17 +42992,25 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 組ごと: 文字のある組の条件がすべて当たったら通さない (LP の組 n、下界の組 b・r)
         let lp_grp = !rstprev('n') || n;
         let lb_grp = !(rstprev('b') || rstprev('r')) || b || r;
-        lp_grp && lb_grp
+        let block = lp_grp && lb_grp;
+        // 試作 `ENOMOTO_MIP_OBJUB` の `v`: 前の成果は、解が良くなって見積もりの縮みも前より大きいときは次の見込みを表さないので、止めない
+        if block && super::objub::has('v') && self.objub_z() < pv.z && s > pv.s {
+            if self.params.verbose {
+                eprintln!("MIP: OBJUB v: RSTPREV does not block: solution {:.10e} -> {:.10e}, shrink {:.4} -> {s:.4}", pv.z, self.objub_z(), pv.s);
+            }
+            return false;
+        }
+        block
     }
 
     /// [`rstprev`]: 今の根で再スタートを決めた記録を残す (次の根の LP が解けたら [`Self::rr2_root_done`] が前の根の記録に移す)
-    fn rstprev_note(&self, w: f64) {
+    fn rstprev_note(&self, w: f64, s: f64) {
         let lb = self.root_lb_now();
         let gap = self.incumbent.as_ref().map_or(f64::NAN, |(z, _)| *z - lb);
         let t = rr2_now().unwrap_or(f64::NAN);
         RSTPREV.with(|c| {
             let (prev, _, nnz) = c.get();
-            c.set((prev, Some(RstPrevRec { lb, gap, w, t, nnz, r: self.params.restarts }), nnz));
+            c.set((prev, Some(RstPrevRec { lb, gap, w, t, nnz, r: self.params.restarts, z: self.objub_z(), s }), nnz));
         });
     }
 
