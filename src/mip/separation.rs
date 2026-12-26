@@ -6527,7 +6527,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 最適に解けたカットの LP の値は問題全体の下界 (根を閉じる判定 [`Solver::root_gap_closed`] に使う)
             if job.is_none() && self.snap.is_none() {
                 self.root_cut_lb = self.root_cut_lb.max(obj + p.offset);
-                self.sumside_note(self.root_cut_lb);
+                self.sumcut_note(self.root_cut_lb);
                 if super::sumcut::lossless() && !self.params.submip {
                     super::sumcut::child_rows(obj + p.offset, &self.lp.row_duals(), &self.lp.reduced_costs_ref(), |i| (self.lp.row_ref(i), self.lp.row_bounds(i).0, self.lp.row_bounds(i).1), |j| self.lp.col_bounds(j));
                 }
