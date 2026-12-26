@@ -13,6 +13,7 @@ python3 run.py --one MPS 秒 スレッド 出力.json   (子プロセスの中�
 """
 import json, os, re, subprocess, sys, time
 import numpy as np
+from judge import check  # 解の行の破れ
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOL = 1e-6
 # 機能が実際に働いたかの目印 (ENOMOTO_MIP_LOG=1 の行)。値は当たった行の数
@@ -31,18 +32,6 @@ FEAT = dict(
     tpre=r'TPRE: keeping the solution',
     tjit=r'MIP_TJIT: on',
 )
-
-
-def check(lp, x):
-    """解 x の、元の行・境界・整数性の破れの最大と目的値。"""
-    x = np.asarray(x, float); A = lp.a_matrix_; ac = np.zeros(lp.num_row_)
-    st, ix, vl = np.array(A.start_), np.array(A.index_), np.array(A.value_)
-    for j in range(lp.num_col_): ac[ix[st[j]:st[j + 1]]] += vl[st[j]:st[j + 1]] * x[j]
-    v = max(0.0, float(np.max(np.array(lp.row_lower_) - ac, initial=0)), float(np.max(ac - np.array(lp.row_upper_), initial=0)),
-            float(np.max(np.array(lp.col_lower_) - x, initial=0)), float(np.max(x - np.array(lp.col_upper_), initial=0)))
-    it = [j for j, t in enumerate(lp.integrality_) if int(t) == 1]
-    if it: v = max(v, float(np.max(np.abs(x[it] - np.round(x[it])))))
-    return v, float(np.dot(lp.col_cost_, x) + lp.offset_)
 
 
 def highs(f, tl):
