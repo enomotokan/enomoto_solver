@@ -1,6 +1,7 @@
 """bab6 の同じ LP で、当方の札と HiGHS の種・摂動を振り、反復の数の幅を比べる (1 スレッド、反復だけを見るので並列可)。
 python3 sweep.py <LP の置き場> <テストのバイナリ> <秒> <並列> <出力.jsonl> <LP 名> ... 。続きから回る。
 当方は TwoStageLp の冷えた始動 (cut_lp_debug)、HiGHS は前処理なし・双対単体法 (rootlp_iter_20261211/hlp.py)。
+環境変数 ARMS=<腕,…> で腕を絞る。
 札 t:* は屑捨て (LU_TINY_HS=1i・LU_BTRAN_TINY=1) つき、d:* はなし。"""
 import json, os, re, subprocess, sys, threading
 from concurrent.futures import ThreadPoolExecutor
@@ -24,4 +25,4 @@ def one(x):
         d.update(json.loads(t.stdout.strip().splitlines()[-1])) if t.stdout.strip() else d.update(err=t.stderr[-300:])
     with lk:
         open(OUT, "a").write(json.dumps(d) + "\n"); print(d, flush=True)
-with ThreadPoolExecutor(J) as ex: list(ex.map(one, [(p, a) for p in sys.argv[6:] for a in (*O, *H) if (p, a) not in done]))
+with ThreadPoolExecutor(J) as ex: list(ex.map(one, [(p, a) for p in sys.argv[6:] for a in (os.environ["ARMS"].split(",") if "ARMS" in os.environ else (*O, *H)) if (p, a) not in done]))
