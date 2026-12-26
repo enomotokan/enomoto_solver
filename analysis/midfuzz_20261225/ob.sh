@@ -2,9 +2,12 @@
 # OBJUB (WIDECOEF の試作) の腕を順に回す: bash ob.sh 腕... (腕: base / acn / an / acnl / kcn / acnC。末尾の A は ENOMOTO_T_MIP_OBJUB_C_ALL=1 を足す (解が良くなるたびに再スタート))
 # 問題: mmx 20・mmo 30 (/home/user/mf_mps4) と pcmax・rcmax 各 30 (/home/user/mf_mps)。4T、種 0、60 秒、ジッター 1,20
 D=$(cd "$(dirname "$0")" && pwd)
-P=$(ls /home/user/mf_mps4/*.mps /home/user/mf_mps/pcmax_*.mps /home/user/mf_mps/rcmax_*.mps)
+P=$(ls /home/user/mf_mps4/*.mps /home/user/mf_mps/pcmax_*.mps /home/user/mf_mps/rcmax_*.mps); O=ob; TR=trueob
+# SET=m なら目的が 2 列以上の 150 問 (旧 9 型・新 6 型の各 10 問、truem_JJTM.jsonl)。出力は obm_腕_JJTM.jsonl
+if [ "$SET" = m ]; then P=$(python3 -c "import json;print(' '.join(('/home/user/mf_mps3/' if json.loads(l)['name'].split('_')[0] in ('bpc','bpo','bpi','bpp','mkpd','cfls') else '/home/user/mf_mps/')+json.loads(l)['name']+'.mps' for l in open('$D/truem_JJTM.jsonl')))"); O=obm; TR=truem
+  export MF_TRUE_EXTRA=$D/../packalns_20261225/bp_true.json,$D/bpx_JJTM.json,$D/long_JJTM.json; fi
 for a in "$@"; do
   case $a in base) E="";; *A) E="ENOMOTO_MIP_OBJUB=${a%A} ENOMOTO_T_MIP_OBJUB_C_ALL=1";; *) E="ENOMOTO_MIP_OBJUB=$a";; esac
   MF_ENV="ENOMOTO_T_MIP_JITTER=1,20 $E" MF_LOG=1 OPENBLAS_NUM_THREADS=1 PYTHONPATH=${PYP:-/home/user/es_fx/python} \
-    python3 $D/run.py $D/ob_${a}_JJTM.jsonl $D/trueob_JJTM.jsonl 4 0 60 $P
+    python3 $D/run.py $D/${O}_${a}_JJTM.jsonl $D/${TR}_JJTM.jsonl 4 0 60 $P
 done

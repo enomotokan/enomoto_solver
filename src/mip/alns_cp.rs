@@ -33,6 +33,16 @@ pub(crate) fn sr_on() -> bool {
     env_str!("ENOMOTO_MIP_ALNSSR").is_some()
 }
 
+/// 試作 `ENOMOTO_MIP_ALNSSR` の `t`: r_tree にも仮の 1 回を足し、木の Φ が減らない間に share が 1 に張り付かないようにする
+pub(crate) fn sr_tree_prior() -> bool {
+    env_str!("ENOMOTO_MIP_ALNSSR").is_some_and(|v| v.contains('t'))
+}
+
+/// 試作 `ENOMOTO_MIP_ALNSSR` の `s`: 両側 (r_lns・r_tree) に同じ大きさの仮の成果を 1 回ずつ足す (`t` より先に見る)
+pub(crate) fn sr_sym_prior() -> bool {
+    env_str!("ENOMOTO_MIP_ALNSSR").is_some_and(|v| v.contains('s'))
+}
+
 pub(crate) fn budget_on() -> bool {
     val().is_some_and(|v| v.contains('b'))
 }
@@ -782,6 +792,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             Nbhd::Problem { sub, size } => (sub, size),
             Nbhd::Direct(_) => unreachable!(),
         };
+        // 試作 `ENOMOTO_MIP_LNSNEED`: 緩めた列が自由な列の半分より少なければ、d を下げてもサブ MIP はほとんど小さくならない
+        if super::solver::lnsneed_on() {
+            let nfree = (0..p.n).filter(|&j| sub.col_lo[j] < sub.col_up[j]).count();
+            self.lns_floor = 2 * size < nfree;
+        }
         let t0 = crate::ticks::total();
         let w0 = std::time::Instant::now();
         if let Some(h) = flip_hint {
