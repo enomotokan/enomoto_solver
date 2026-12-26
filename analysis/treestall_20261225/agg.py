@@ -7,7 +7,7 @@ NUM = r"([-+0-9.eE]+|-?inf|nan)"
 print("| 問題 | 種 | 解法 | 根の下界 | 終わりの下界 | 解 | ノード | LP 秒 (全スレッド) | min% | 列% | 上% | 内訳 (潜り/兄弟/列min/列est/共有) |\n|---|--:|---|--:|--:|--:|--:|--:|--:|--:|--:|---|")
 for l in open(sys.argv[1]):
     r = json.loads(l); q = r["result"]
-    f = os.path.join(sys.argv[2], f"{r['tag']}_{r['problem']}_{r['solver']}.log.gz")
+    f = os.path.join(sys.argv[2], f"{r['tag']}_{r['problem']}_{r['solver']}{'' if r['seed'] == 1 else '_s%d' % r['seed']}.log.gz")
     cnt = {k: [0, 0, 0.0] for k in KINDS}; up = tot = 0; hts = None
     if os.path.exists(f):
         for s in gzip.open(f, "rt", errors="replace"):
