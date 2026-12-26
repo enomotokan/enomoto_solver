@@ -1118,7 +1118,7 @@ pub(crate) mod crossover {
     /// 押し出しの FTRAN の結果の非零行の一覧を、位置の記録が行数のこの割合を超えたら記録を並べ替えずに走査で作る
     /// (`ENOMOTO_T_XO_MEGIDDO_ROWS_DENSE`、0 で常に並べ替える (既定)。結果はビット一致。ex10 の押し出しでは並べ替えも走査も 3.5 秒で差がなかった)。
     pub(crate) const MEGIDDO_ROWS_DENSE: f64 = 0.0;
-    /// 押し出しで、求解の時間が再分解の時間に届かない間は FT 更新を `ENOMOTO_T_XO_MEGIDDO_FT_MAX` のこの倍まで続ける
+    /// 押し出しで、求解の手間が再分解の手間 (LU の手間の数え) に届かない間は FT 更新を `ENOMOTO_T_XO_MEGIDDO_FT_MAX` のこの倍まで続ける
     /// (`ENOMOTO_T_XO_MEGIDDO_FT_ADAPT`、1 以下で従来どおり)。
     pub(crate) const MEGIDDO_FT_ADAPT: f64 = 4.0;
 }
