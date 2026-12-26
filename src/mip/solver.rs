@@ -1981,6 +1981,10 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) trens: TreeRens,
     /// 試作 `ENOMOTO_MIP_HEUR1T` の `d` ([`heur1t`]): この求解の外側の根で主のスレッドで解いたサブ MIP の問題の指紋
     pub(super) heur1t_seen: Vec<u64>,
+    /// 試作 `ENOMOTO_MIP_SUBDUP` ([`super::subdup`]): この求解で解いたサブ MIP の控え
+    pub(super) subdup: super::subdup::Store,
+    /// 直前の [`Solver::spawn_submip`] がスレッドを始めたか (`ENOMOTO_MIP_SUBDUP` だけが見る)
+    pub(super) submip_spawned: bool,
     /// 試作 `ENOMOTO_MIP_HEUR1T` の `r` ([`heur1t`]): 外側の根のカットの各回の LP の被約費用からためた lurking bound
     /// (列ごとに [上限を下限に締める, 下限を上限に締める] の「その固定が正しくなる打ち切り値」= LP の値 + |被約費用| の最大。なければ -inf)
     pub(super) heur1t_lurk: Vec<[f64; 2]>,
@@ -10688,6 +10692,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         rens_node_limited: false,
         trens: TreeRens::default(),
         heur1t_seen: Vec::new(),
+        subdup: Default::default(),
+        submip_spawned: false,
         heur1t_lurk: Vec::new(),
         heur_adapt_ft: (0, 0.0),
         heur_adapt_extra: (0.0, 0.0),
@@ -44522,6 +44528,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else {
             (0, None)
         };
+        self.submip_spawned = true;
         self.pending_submips.push_back((
             std::thread::spawn(crate::mip::domain::own(move || {
                 let _mg_tok = mg_tok;
