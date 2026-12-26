@@ -588,8 +588,13 @@ pub(crate) fn knuth_dives(p: &MipProblem, d0: &Domain, base: usize, pool0: &LitC
         loop {
             let s0 = d.stack_len();
             d.set_external(false);
+            let wc0 = super::domain::work_cuts();
             if d.propagate_stop(p, &mut || false) != Some(true) {
                 return false;
+            }
+            // 見積もりだけなので、固定点の手前で次の決定へ進んでよい
+            if d.creeping(p, s0, wc0, "size estimate") {
+                return true;
             }
             if u.is_finite() && !obj.is_empty() {
                 let cf = d.cont_step();
@@ -1870,6 +1875,9 @@ impl Engine {
                 }
                 if full && super::domain::work_cuts() != wc0 {
                     return Some(true);
+                }
+                if d.creeping(p, s0, wc0, "probing") {
+                    return None;
                 }
                 if pool.propagate_tag(p, d, pos.min(s0), None).is_err() {
                     d.set_external(false);
@@ -3156,7 +3164,19 @@ impl Engine {
                         || (prm.deadline.is_none() && gate.over(prm.budget_ticks, &used))
                         || (nh & 255 == 0 && wall_net.get().is_some_and(|w| std::time::Instant::now() >= w))
                 };
+                let wc0 = super::domain::work_cuts();
                 match d.propagate_stop(p, &mut halt) {
+                    // 試作 `ENOMOTO_MIP_LCGCREEP` ([`lcg_creep`]): 上限のない整数列どうしの押し上げが終わらない。この回をやめ、記録を捨てる
+                    Some(true) if d.creeping(p, s0, wc0, "search") => {
+                        heap_reinsert(&mut heap, p, &d, base, &act);
+                        d.backtrack_to(p, base);
+                        let tlen = if lcgtbl { 0 } else { decs.first().map_or(table.len(), |&(_, t)| t) };
+                        decs.clear();
+                        table.truncate(tlen);
+                        prop_pos = base;
+                        out.end = End::Timeout;
+                        break 'main;
+                    }
                     Some(true) => {}
                     Some(false) => break 'prop Some(Start::Src),
                     None => {
@@ -4962,6 +4982,14 @@ impl RowSeen {
         let none = matches!(res, LeRowTighten::Done(0) | LeRowTighten::Skip);
         self.rows[r as usize] = if none { Seen { at, rhs: rhs.to_bits(), cf: cf.to_bits(), no: self.now, skip: matches!(res, LeRowTighten::Skip) } } else { NOT_SEEN };
     }
+}
+
+/// 試作 `ENOMOTO_MIP_LCGCREEP` (既定は切、analysis/wallclock_20261225 の 9 節): 上限のない整数列どうしが境界を 1 ずつ押し上げ合う問題では
+/// 伝播が固定点に着かず、記録だけが伸びる (7〜9 列の問題で 1 分に 1.9 億件・8 GB)。伝播をくり返す所で、押し上げと分かったら ([`Domain::creeping`])
+/// くり返しをやめる (答えには使わない)。LCG の探索はその回の決定だけ捨て、学んだ節は残す。片側の無限な整数列が動かなければ働かない
+pub(crate) fn lcg_creep() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGCREEP").is_some_and(|v| v != "0" && v != "off"))
 }
 
 /// `ENOMOTO_MIP_LCGOBJSTEP` (既定は `og`。`o` は 2026-12-11 に既定化、analysis/savsched_oom_20261211。`g` は analysis/rootlp_20261224): LCG の探索役の伝播で、連続列を行の伝播と同じ締め幅の決まり

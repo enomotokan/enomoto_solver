@@ -282,11 +282,171 @@ def mmo(g, f, v=None):
     return m
 
 
+def dwb(g, f, v=None):
+    """ENOMOTO_MIP_DWBOUND の検査用 (HEAD5 の依頼): K 個の塊 (塊ごとに一般整数 x と 2 値 y、整数の行 3〜8 本) を、y だけに掛かる少数の結ぶ行でつなぐ。
+    塊の行は x を含む (全整数・混合の型)、結ぶ行は 2 値だけ (個数・ナップサック・集合分割の型) なので、型の組で塊に分かれる。
+    同じ型の塊は右辺・係数・上下限が同じ (仲間)。v は種 % 6 (__main__ で渡す):
+    0 = 型 2〜3 種、塊ごとに費用が違う / 1 = 全部同じ塊・同じ費用 (対称、noswot 型) / 2 = 全部の塊を動かす要求 + 塊の中のきつい下限 (実行不能が混じる、wolgan 型)
+    3 = 上限のない整数列と連続列 (資源の買い足し) 入り / 4 = 結ぶ行が等式 / 5 = 型 0 の塊は費用が全部 0 (ほかの塊は普通)"""
+    K = g.randint(5, 10); NT = 1 if v == 1 else g.randint(2, 3); Q = g.randint(2, 3)
+    ty = []
+    for _ in range(NT):
+        n = g.randint(6, 10); R = g.randint(3, 8); U = [g.randint(2, 5) for _ in range(n)]
+        A = [[g.choice([0, 1, 2, 3, 5, 7, 9]) for _ in range(n)] for _ in range(R)]
+        for i in range(R):
+            while sum(1 for a in A[i] if a) < 3: A[i][g.randrange(n)] = g.randint(1, 9)
+        cap = [max(max(A[i]), int(sum(a * u for a, u in zip(A[i], U)) * g.uniform(0.3, 0.55))) for i in range(R)]
+        B = [[g.choice([0, 2, 3, 4]) for _ in range(Q)] for _ in range(R)]  # y が資源を足す量
+        p = [g.randint(5, 30) for _ in range(n)]
+        e = dict(inf=g.randrange(n) if v == 3 else -1, r2=g.uniform(0.25, 0.45), r5=g.uniform(0.5, 0.9))  # 型ごとに決める (塊ごとに変えると仲間でなくなる)
+        ty.append((n, R, U, A, cap, B, p, e))
+    m = M('dwb'); Y = []
+    for k in range(K):
+        n, R, U, A, cap, B, p, e = ty[k % NT]
+        d = 0 if v == 1 else k  # v=1 以外は費用を塊ごとにずらす
+        inf_j = e['inf']
+        z0 = v == 5 and k % NT == 0  # v=5: 型 0 の塊は費用が全部 0
+        x = [m.var(0, INF if j == inf_j else U[j], 0.0 if z0 else -(p[j] + (d * 7 + j) % 5), True) for j in range(n)]
+        y = [m.var(0, 1, 0.0 if z0 else 4 + q + (d % 3), True) for q in range(Q)]
+        s = m.var(0, INF, 6.5, False) if v == 3 else None
+        for i in range(R):
+            t = [(x[j], A[i][j]) for j in range(n) if A[i][j]] + [(y[q], -B[i][q]) for q in range(Q) if B[i][q]]
+            if s is not None and i == 0: t.append((s, -1.0))
+            if inf_j >= 0 and i == 0 and not A[i][inf_j]: t.append((x[inf_j], 1))
+            m.row(t, hi=cap[i])
+        m.row([(x[j], 1) for j in range(n)] + [(y[0], -sum(U) // 2)], hi=sum(U) // 3)  # y0 が無いと x はあまり使えない
+        if v == 2: m.row([(x[j], A[0][j] + 1) for j in range(n)] + [(y[0], -int(sum((A[0][j] + 1) * U[j] for j in range(n)) * e['r2']))], lo=0)  # y0 を立てたら多く作る
+        if v == 5: m.row([(x[j], p[j]) for j in range(n)] + [(y[1], -int(sum(p) * e['r5']))], lo=0)  # y1 を立てたら価値の下限
+        Y.append(y)
+    w = [g.randint(2, 9) for _ in range(K)]
+    if v == 4:
+        for q in range(Q): d = g.randint(1, K - 1); m.row([(Y[k][q], 1) for k in range(K)], d, d)
+    elif v == 2:
+        m.row([(Y[k][0], 1) for k in range(K)], lo=K)  # 全部の塊で y0 = 1
+        m.row([(Y[k][1], w[k]) for k in range(K)], hi=sum(w) // 2)
+    else:
+        m.row([(Y[k][0], 1) for k in range(K)], hi=g.randint(max(1, K // 2), K - 1))
+        m.row([(Y[k][1], w[k]) for k in range(K)], hi=sum(w) // 2)
+        if v == 5: m.row([(Y[k][1], 1) for k in range(K)], lo=max(1, K // 3))  # 費用のある y1 を少しは立てる
+    return m
+
+
+def _bknap(a, b, U, cap):
+    """有界ナップサック: max Σ a x、Σ b x <= cap、0 <= x <= U (整数) の最大値 (DP)。LP の最大値も返す (比の順に詰める)"""
+    best = [0] + [-1] * cap
+    for aj, bj, uj in zip(a, b, U):
+        for _ in range(uj):
+            for c in range(cap, bj - 1, -1):
+                if best[c - bj] >= 0 and best[c - bj] + aj > best[c]: best[c] = best[c - bj] + aj
+    ip = max(best); lp = 0.0; left = float(cap)
+    for aj, bj, uj in sorted(zip(a, b, U), key=lambda t: -t[0] / t[1]):
+        t = min(uj, left / bj); lp += aj * t; left -= bj * t
+    return ip, lp
+
+
+def dwc(g, f, v=None):
+    """ENOMOTO_MIP_DWBOUND の「列生成が閉じる」道の検査用 (SUBCOMPACT の依頼)。v は種 % 4 (__main__ で渡す):
+    0・1 = noswot 型: 同じ塊を K 個、Σ y_k <= L で結ぶ。塊は x <= U y と、奇数の容量のナップサック 2〜4 本。目的は −Σ p x (整数の刻み 1)。
+          列生成の下界は L × (塊の整数の最良) で最適値に届き、LP の下界はナップサックの隙間の分だけ下。v=1 は塊ごとに費用を少しずらす
+    2・3 = wolgan 型: 塊は x のナップサックで「作る量」を決め、2 値 y_kq (q < Q) を c Σ y <= Σ a x で立てる。結ぶ行 Σ y >= D は、
+          整数の最大 K × floor(ip / c) より 1 大きく、LP の最大以下なので、LP は実行可能・整数では実行不能。v=2 は費用 0、v=3 は x に費用"""
+    if v in (0, 1):
+        K = g.randint(5, 9); L = g.randint(2, K - 2); n = g.randint(6, 9); R = g.randint(2, 4); U = [g.randint(1, 3) for _ in range(n)]
+        A = [[g.choice([3, 4, 5, 6, 7, 9, 11]) for _ in range(n)] for _ in range(R)]
+        cap = [int(sum(A[i][j] * U[j] for j in range(n)) * g.uniform(0.3, 0.5)) | 1 for i in range(R)]
+        p = [g.randint(3, 15) for _ in range(n)]
+        m = M('dwc'); Y = []
+        for k in range(K):
+            d = (k % 3) if v == 1 else 0
+            x = [m.var(0, U[j], -(p[j] + (d if j == 0 else 0)), True) for j in range(n)]; y = m.var(0, 1, 0.0, True)
+            for i in range(R): m.row([(x[j], A[i][j]) for j in range(n)] + [(y, -cap[i])], hi=0)
+            m.row([(x[j], 1) for j in range(n)] + [(y, -sum(U))], hi=0)
+            Y.append(y)
+        m.row([(y, 1) for y in Y], hi=L)
+        return m
+    for _ in range(200):
+        K = g.randint(4, 8); n = g.randint(5, 8); U = [g.randint(1, 3) for _ in range(n)]; Q = g.randint(3, 6)
+        a = [g.randint(3, 12) for _ in range(n)]; b = [g.randint(3, 12) for _ in range(n)]
+        cap = int(sum(bj * uj for bj, uj in zip(b, U)) * g.uniform(0.3, 0.5)); c = g.randint(5, 15)
+        ip, lp = _bknap(a, b, U, cap); qi, ql = min(Q, ip // c), min(Q, lp / c)
+        D = K * qi + 1
+        if D <= K * ql - 0.5: break
+    m = M('dwc'); Y = []
+    for k in range(K):
+        x = [m.var(0, U[j], g.randint(1, 9) if v == 3 else 0.0, True) for j in range(n)]; y = [m.var(0, 1, 0.0, True) for _ in range(Q)]
+        m.row([(x[j], b[j]) for j in range(n)], hi=cap)
+        m.row([(q, c) for q in y] + [(x[j], -a[j]) for j in range(n)], hi=0)
+        m.row([(x[j], 1) for j in range(n)] + [(y[0], -1)], lo=0)  # x を少しは使う (塊の行を 3 本に)
+        Y += y
+    m.row([(q, 1) for q in Y], lo=D)
+    return m
+
+
+# ---- ENOMOTO_MIP_IMPLBTOL の検査用 (WIDECOEF の案、2026-12-26): 目的に連続列が 2 本以上あり、整数の係数の行 z >= Σ a x で下から押さえられる形
+def ibf(g, f):
+    """工場ごとの最小最大の和: min Σ w_k z_k。仕事を工場 k とその中の機械へ割り当て、z_k >= 各機械の負荷。w は 1〜5、工場 2〜4、機械は各 2〜3"""
+    F = g.randint(2, 4); Mk = [g.randint(2, 3) for _ in range(F)]; n = g.randint(8, 14); p = [g.randint(5, 60) for _ in range(n)]
+    m = M('ibf'); z = [m.var(0, INF, g.randint(1, 5), False) for _ in range(F)]
+    x = [[[m.var() for _ in range(Mk[k])] for k in range(F)] for _ in range(n)]
+    for j in range(n): m.row([(x[j][k][i], 1) for k in range(F) for i in range(Mk[k])], 1, 1)
+    for k in range(F):
+        for i in range(Mk[k]): m.row([(x[j][k][i], p[j]) for j in range(n)] + [(z[k], -1)], hi=0)
+    for k in range(F): m.row([(x[j][k][i], 1) for j in range(n) for i in range(Mk[k])], lo=1)  # どの工場も 1 つは仕事を持つ
+    return m
+
+
+def ibd(g, f):
+    """最大と最小の差: min zmax − zmin。各機械の負荷を zmin 以上 zmax 以下に (2 本の向きが逆)。機械 3〜5"""
+    K = g.randint(3, 5); n = g.randint(8, 16); p = [g.randint(5, 60) for _ in range(n)]
+    m = M('ibd'); zx = m.var(0, INF, 1, False); zn = m.var(0, INF, -1, False); x = [[m.var() for _ in range(K)] for _ in range(n)]
+    for j in range(n): m.row([(x[j][k], 1) for k in range(K)], 1, 1)
+    for k in range(K):
+        m.row([(x[j][k], p[j]) for j in range(n)] + [(zx, -1)], hi=0); m.row([(x[j][k], p[j]) for j in range(n)] + [(zn, -1)], lo=0)
+    return m
+
+
+def ibt(g, f):
+    """遅れの和: min Σ w_j T_j。1 台の機械、時刻の番号つきの 0/1 (x_jt = 仕事 j を t に始める)。T_j >= Σ_t (t + p_j − d_j) x_jt、T_j >= 0 (連続)"""
+    n = g.randint(5, 8); p = [g.randint(1, 6) for _ in range(n)]; H = sum(p); d = [g.randint(p[j], max(p[j], int(H * 0.7))) for j in range(n)]
+    m = M('ibt'); T = [m.var(0, INF, g.randint(1, 5), False) for _ in range(n)]
+    x = [[m.var() for _ in range(H - p[j] + 1)] for j in range(n)]
+    for j in range(n):
+        m.row([(x[j][t], 1) for t in range(H - p[j] + 1)], 1, 1)
+        m.row([(x[j][t], t + p[j] - d[j]) for t in range(H - p[j] + 1) if t + p[j] - d[j]] + [(T[j], -1)], hi=0)
+    for t in range(H): m.row([(x[j][u], 1) for j in range(n) for u in range(max(0, t - p[j] + 1), min(t, H - p[j]) + 1)], hi=1)
+    return m
+
+
+def ibc(g, f):
+    """最小最大 + 整数の費用: min 10 z + Σ c x (rcmax に割り当ての費用を足す)。機械 3〜5、処理時間は機械ごと"""
+    K = g.randint(3, 5); n = g.randint(8, 16)
+    m = M('ibc'); z = m.var(0, INF, 10, False); x = [[m.var(c=g.randint(0, 9)) for _ in range(K)] for _ in range(n)]
+    pt = [[g.randint(5, 60) for _ in range(K)] for _ in range(n)]
+    for j in range(n): m.row([(x[j][k], 1) for k in range(K)], 1, 1)
+    for k in range(K): m.row([(x[j][k], pt[j][k]) for j in range(n)] + [(z, -1)], hi=0)
+    return m
+
+
+def ibe(g, f, v=None):
+    """端数つき (正しさの本命): ちょうど等分できる重さを K 台に分ける min 10 z + Σ c x。z の下限 (v 偶数) か 1 本の行 (v 奇数) に base + δ の本物の端数。
+    δ は 0.5・1/3・1e-3〜1e-6。目的の定数 −10 base で値を 0 近くに打ち消す (z を整数と取り違えると 10 ずれる)。c は 0/1"""
+    K = g.randint(2, 4); mm = g.randint(3, 6); base = g.randint(50, 2000); dl = g.choice([0.5, 1 / 3, 1e-3, 1e-4, 1e-5, 1e-6]); w = []
+    for _ in range(K):
+        c = sorted(g.sample(range(base // (4 * mm), base - base // (4 * mm)), mm - 1)); w += [b - a for a, b in zip([0] + c, c + [base])]
+    g.shuffle(w); n = len(w)
+    m = M('ibe'); m.off = -10.0 * base; z = m.var(base + dl if v % 2 == 0 else 0, INF, 10, False)
+    x = [[m.var(c=g.choice([0, 0, 1])) for _ in range(K)] for _ in range(n)]
+    for j in range(n): m.row([(x[j][k], 1) for k in range(K)], 1, 1)
+    for k in range(K): m.row([(x[j][k], w[j]) for j in range(n)] + [(z, -1)], hi=0)
+    if v % 2: m.row([(z, 1)], lo=base + dl)
+    return m
+
+
 T = dict(bp=bp, bp2=bp2, gapi=lambda g, f: gap(g, f, True), gapu=lambda g, f: gap(g, f, False), col=col,
          pcmax=lambda g, f: cmax(g, f, True), rcmax=lambda g, f: cmax(g, f, False), cfl=cfl, mkp=mkp, fcnf=fcnf, seq=seq,
-         bpc=bpc, bpo=bpo, bpi=bpi, bpp=bpp, mkpd=mkpd, cfls=cfls, mmx=mmx, mmo=None)
+         bpc=bpc, bpo=bpo, bpi=bpi, bpp=bpp, mkpd=mkpd, cfls=cfls, mmx=mmx, mmo=None, dwb=None, ibf=ibf, ibd=ibd, ibt=ibt, ibc=ibc, ibe=None, dwc=None)
 if __name__ == '__main__':
     D = Path(sys.argv[1]); D.mkdir(parents=True, exist_ok=True); t = sys.argv[2]; s0, k = int(sys.argv[3]), int(sys.argv[4])
     f = int(sys.argv[5]) if len(sys.argv) > 5 else 1
     for s in range(s0, s0 + k):
-        (mmo(random.Random(f'{t}{s}'), f, s % 6) if t == 'mmo' else T[t](random.Random(f'{t}{s}'), f)).write(D / f'{t}_{s}.mps'); print(f'{t}_{s}')
+        (mmo(random.Random(f'{t}{s}'), f, s % 6) if t == 'mmo' else dwb(random.Random(f'{t}{s}'), f, s % 6) if t == 'dwb' else ibe(random.Random(f'{t}{s}'), f, s) if t == 'ibe' else dwc(random.Random(f'{t}{s}'), f, s % 4) if t == 'dwc' else T[t](random.Random(f'{t}{s}'), f)).write(D / f'{t}_{s}.mps'); print(f'{t}_{s}')

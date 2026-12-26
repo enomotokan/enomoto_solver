@@ -646,6 +646,13 @@ pub fn add_raw(d: &[u64; NK]) {
 thread_local! {
     /// [`waited`] のうち、手間の合計に足さなかった分
     static WAITED: Cell<f64> = const { Cell::new(0.0) };
+    /// 待った手間の、文字 `a`・`b`・`c` ごとの和 (足したかどうかによらない。診断用)
+    static WAITS: Cell<[f64; 3]> = const { Cell::new([0.0; 3]) };
+}
+
+/// このスレッドが [`add_wait`] に渡した手間の、文字 `a`・`b`・`c` ごとの和 (診断用)
+pub fn waits() -> [f64; 3] {
+    WAITS.with(|w| w.get())
 }
 
 /// 試作 `ENOMOTO_MIP_TICKPAR=<文字の並び>` (既定は切、analysis/objub_20261226/leak_4t.md): 2 スレッド以上で、別のスレッドに任せて待った手間を
@@ -663,6 +670,13 @@ pub fn tickpar(c: char) -> bool {
 pub fn add_wait(c: char, k: usize, ns: f64) {
     if !(ns > 0.0) {
         return;
+    }
+    if let Some(i) = "abc".find(c) {
+        WAITS.with(|w| {
+            let mut v = w.get();
+            v[i] += ns;
+            w.set(v);
+        });
     }
     if tickpar(c) {
         add(k, (ns / weights()[k]).round() as u64);
