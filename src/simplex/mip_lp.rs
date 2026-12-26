@@ -5804,9 +5804,9 @@ impl TwoStageLp {
             // 控えの基底と今の基底の長さ・共通の変数の数・控えにだけある変数のうちスラック (列番号 n 以上) の数
             match (&self.lu_cache, &self.basis) {
                 (Some(c), Some(b)) => {
-                    let cs: std::collections::HashSet<usize> = c.basis.iter().copied().collect();
+                    let cs: crate::fixhash::HashSet<usize> = c.basis.iter().copied().collect();
                     let common = b.iter().filter(|v| cs.contains(v)).count();
-                    let bs: std::collections::HashSet<usize> = b.iter().copied().collect();
+                    let bs: crate::fixhash::HashSet<usize> = b.iter().copied().collect();
                     let only_c = c.basis.iter().filter(|v| !bs.contains(v)).count();
                     let only_c_slack = c.basis.iter().filter(|&&v| !bs.contains(&v) && v >= self.n).count();
                     eprintln!("BINV_FACT: m {m}, cache basis {} (n then {}), current basis {}, common {common}, only in the cache {only_c} (slacks {only_c_slack}), only now {}", c.basis.len(), c.lu.dim(), b.len(), b.len() - common);
@@ -5861,9 +5861,9 @@ impl TwoStageLp {
             // 控えの基底と今の基底の長さ・共通の変数の数・控えにだけある変数のうちスラック (列番号 n 以上) の数
             match (&self.lu_cache, &self.basis) {
                 (Some(c), Some(b)) => {
-                    let cs: std::collections::HashSet<usize> = c.basis.iter().copied().collect();
+                    let cs: crate::fixhash::HashSet<usize> = c.basis.iter().copied().collect();
                     let common = b.iter().filter(|v| cs.contains(v)).count();
-                    let bs: std::collections::HashSet<usize> = b.iter().copied().collect();
+                    let bs: crate::fixhash::HashSet<usize> = b.iter().copied().collect();
                     let only_c = c.basis.iter().filter(|v| !bs.contains(v)).count();
                     let only_c_slack = c.basis.iter().filter(|&&v| !bs.contains(&v) && v >= self.n).count();
                     eprintln!("BINV_FACT: m {m}, cache basis {} (n then {}), current basis {}, common {common}, only in the cache {only_c} (slacks {only_c_slack}), only now {}", c.basis.len(), c.lu.dim(), b.len(), b.len() - common);
