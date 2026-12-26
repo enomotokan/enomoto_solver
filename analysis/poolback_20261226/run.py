@@ -5,8 +5,10 @@ from pathlib import Path
 D = Path(__file__).resolve().parent; R = D.parents[1]; WT, TH, TL = sys.argv[1], sys.argv[2], sys.argv[3]; SD, AR, PB = (a.split(",") for a in sys.argv[4:7]); (D / "logs").mkdir(exist_ok=True)
 ENV = {"def": {}, "a": {"ENOMOTO_MIP_POOLBACK": "a"}, "aw": {"ENOMOTO_MIP_POOLBACK": "aw"}, "r": {"ENOMOTO_MIP_POOLBACK": "r"}, "ar": {"ENOMOTO_MIP_POOLBACK": "ar"}}; OUT = D / os.environ.get("PB_OUT", "res.jsonl")
 done = {(r["p"], r["s"], r["th"], r["arm"]) for r in map(json.loads, open(OUT))} if OUT.exists() else set()
+T0 = time.time()
 for s in SD:
     for pb in PB:
+        if time.time() - T0 > float(os.environ.get("PB_STOP", "1e9")): sys.exit("区切り")  # (問題, 種) の途中では止めない
         for a in (AR if int(s) % 2 else AR[::-1]):
             if (pb, int(s), int(TH), a) in done: continue
             f = glob.glob(f"{R}/.miplib_cache/{pb}.mps*")[0]; env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}

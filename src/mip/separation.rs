@@ -470,9 +470,10 @@ fn sepclk(ch: char) -> bool {
 /// (両方を足した時計 ([`probe_clock`] など) の値は変わらない)。待った長さは、割り振りが決まっていれば一番長いスレッドの手間 `longest`、
 /// 早い者勝ちで取るなら平均 `sum / nth` から、その間に主のスレッドが使った手間 `main` を引いたもの
 fn sep_par_done(sum: f64, nth: usize, longest: Option<f64>, main: f64) {
-    let wait = if crate::ticks::tickpar('c') { (longest.unwrap_or(sum / nth.max(1) as f64) - main).max(0.0) } else { 0.0 };
+    let wait = (longest.unwrap_or(sum / nth.max(1) as f64) - main).max(0.0);
     crate::ticks::add_wait('c', crate::ticks::SEP, wait);
-    SEP_PAR_TICKS.with(|c| c.set(c.get() + sum - wait));
+    let counted = if crate::ticks::tickpar('c') { wait } else { 0.0 };
+    SEP_PAR_TICKS.with(|c| c.set(c.get() + sum - counted));
 }
 
 fn sep_par_ticks() -> f64 {
@@ -15067,18 +15068,51 @@ fn keep_tiny(base: &mut Vec<(usize, f64)>, tiny: &mut Vec<(usize, f64)>, n: usiz
     if tiny.is_empty() {
         return;
     }
-    let mut mag: ColMag = tiny.iter().map(|&(k, _)| (k, 0.0)).collect();
+    let mut mag = COL_MAG.with(|c| std::mem::take(&mut *c.borrow_mut()));
+    mag.start(tiny);
     mags(&mut mag);
-    base.extend(tiny.iter().filter(|&&(k, a)| a.abs() > super::cuts::NOISE_REL * mag[&k]));
+    base.extend(tiny.iter().filter(|&&(k, a)| a.abs() > super::cuts::NOISE_REL * mag.mag[mag.pos[k] as usize - 1]));
+    mag.end(tiny);
+    COL_MAG.with(|c| *c.borrow_mut() = mag);
 }
 
-/// 列 → 打ち消す前の大きさ `Σ |w_i a_ij|` (求める列だけを 0 で入れておく)
-type ColMag = crate::fixhash::HashMap<usize, f64>;
+/// 列 → 打ち消す前の大きさ `Σ |w_i a_ij|` (求める列だけを 0 で入れておく)。行の全部の項で引くので、ハッシュの表でなく列の番号で引く配列にして使い回す
+/// (SipHash の表では air05 1T の時間の 10%。analysis/waste2_20261226 の 7 節)
+#[derive(Default)]
+struct ColMag {
+    /// 列 → `mag` の中の位置 + 1 (求めない列は 0)。使い終わったら [`Self::end`] で 0 に戻す
+    pos: Vec<u32>,
+    mag: Vec<f64>,
+}
+
+thread_local! {
+    static COL_MAG: std::cell::RefCell<ColMag> = std::cell::RefCell::default();
+}
+
+impl ColMag {
+    /// `tiny` の列を求める列にする
+    fn start(&mut self, tiny: &[(usize, f64)]) {
+        self.mag.clear();
+        for &(k, _) in tiny {
+            if k >= self.pos.len() {
+                self.pos.resize(k + 1, 0);
+            }
+            self.mag.push(0.0);
+            self.pos[k] = self.mag.len() as u32;
+        }
+    }
+
+    fn end(&mut self, tiny: &[(usize, f64)]) {
+        for &(k, _) in tiny {
+            self.pos[k] = 0;
+        }
+    }
+}
 
 fn add_col_mag(mag: &mut ColMag, w: f64, row: &[(usize, f64)]) {
     for &(j, a) in row {
-        if let Some(m) = mag.get_mut(&j) {
-            *m += (w * a).abs();
+        if let Some(&q) = mag.pos.get(j).filter(|&&q| q > 0) {
+            mag.mag[q as usize - 1] += (w * a).abs();
         }
     }
 }
@@ -15152,7 +15186,7 @@ mod base_amax_tests {
         let vars = vars_of(&lo, &up, &is_int, &x);
         let mut base = vec![(0, 1.0)];
         let mut tiny = vec![(1, 1.0e-11), (2, 1.0e-12), (3, 1.0e-14), (4, 1.0e-12)];
-        super::keep_tiny(&mut base, &mut tiny, 5, &vars, |g| g.values_mut().for_each(|m| *m = 1.0));
+        super::keep_tiny(&mut base, &mut tiny, 5, &vars, |g| g.mag.iter_mut().for_each(|m| *m = 1.0));
         assert_eq!(base, vec![(0, 1.0), (1, 1.0e-11), (4, 1.0e-12)]);
     }
 
