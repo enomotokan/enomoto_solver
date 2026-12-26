@@ -1530,6 +1530,10 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) alns_w: f64,
     /// r_lns の窓: (最後に見た暫定解の値, 1 つ前に暫定解が変わった時の (大近傍探索の手間, ALNS-CP の改善の合計), 最後に変わった時の同じ組)
     pub(super) alns_win: (f64, (f64, f64), (f64, f64)),
+    /// 試作 `ENOMOTO_MIP_ALNSSR` ([`super::alns_cp::sr_on`]): (ALNS-CP を呼んだ回, 改善した回, 窓を切り替えた時の改善した回)
+    pub(super) alns_sr: (u32, u32, u32),
+    /// 同じ試作の r_lns の窓: (1 つ前に ALNS-CP が改善した時の (大近傍探索の手間, ALNS-CP の改善の合計), 最後に改善した時の同じ組)
+    pub(super) alns_srwin: ((f64, f64), (f64, f64)),
     /// `ENOMOTO_MIP_ALNS` の `i` ([`super::alns_cp::budget_integrate`]): (前に積んだ時の手間の合計, 積んだ予算の手間)
     pub(super) alns_bank: Option<(f64, f64)>,
     /// 試作 `ENOMOTO_MIP_LNSNEED` ([`lnsneed_on`]): 木の大近傍探索の 1 回に要る手間 (0 = まだ下限で足りないと分かっていない)
@@ -10239,6 +10243,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         alns_lns_gain: 0.0,
         alns_w: 1.0,
         alns_win: (f64::NAN, (0.0, 0.0), (0.0, 0.0)),
+        alns_sr: (0, 0, 0),
+        alns_srwin: ((0.0, 0.0), (0.0, 0.0)),
         alns_bank: None,
         lns_need: 0.0,
         submip_root_undone: false,
@@ -44533,7 +44539,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let lo = tunable!("ENOMOTO_T_MIP_LNS_TIME_MIN", crate::noconst_pre::or(crate::noconst_pre::Np::LnsMin, 0.0, 0.02), f64);
         let hi = tunable!("ENOMOTO_T_MIP_HEUR_ROLE_FRAC", 0.25, f64).max(lo);
         let Some((r_lns, r_tree)) = self.alns_rates(depth) else { return lo };
-        let share = if r_lns + r_tree > 0.0 { r_lns / (r_lns + r_tree) } else { 0.5 };
+        // 試作 `ENOMOTO_MIP_ALNSSR`: 率が測れない間も成功の割合 (呼ぶ前は (0 + 1)/(0 + 2) = 0.5 で今と同じ)
+        let none = if super::alns_cp::sr_on() { self.alns_sr_frac() } else { 0.5 };
+        let share = if r_lns + r_tree > 0.0 { r_lns / (r_lns + r_tree) } else { none };
         lo + (hi - lo) * share
     }
 
@@ -44554,9 +44562,24 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let lns_tk = (self.lns_ticks - l0).max(0.0);
         let tree_tk = (tk - t0 - lns_tk).max(piece);
         let r_tree = ((p0 - phi) - self.alns_lns_gain).max(0.0) / tree_tk;
+        // 試作 `ENOMOTO_MIP_ALNSSR` ([`super::alns_cp::sr_on`]): 窓は ALNS-CP が改善した時に切り替え、成功の割合を掛ける
+        if super::alns_cp::sr_on() {
+            if self.alns_sr.1 != self.alns_sr.2 {
+                self.alns_sr.2 = self.alns_sr.1;
+                self.alns_srwin = (self.alns_srwin.1, (self.lns_ticks, self.alns_lns_gain));
+            }
+            let (wl, wg) = self.alns_srwin.0;
+            let r_lns = (self.alns_lns_gain - wg + r_tree * piece) / ((self.lns_ticks - wl).max(0.0) + piece) * self.alns_sr_frac();
+            return Some((r_lns, r_tree));
+        }
         let (wl, wg) = self.alns_win.1;
         let r_lns = (self.alns_lns_gain - wg + r_tree * piece) / ((self.lns_ticks - wl).max(0.0) + piece);
         Some((r_lns, r_tree))
+    }
+
+    /// 試作 `ENOMOTO_MIP_ALNSSR`: ALNS-CP の成功の割合 (改善した回 + 1)/(呼んだ回 + 2)
+    fn alns_sr_frac(&self) -> f64 {
+        (self.alns_sr.1 as f64 + 1.0) / (self.alns_sr.0 as f64 + 2.0)
     }
 
     /// 試作 `ENOMOTO_MIP_HEUR_ADAPT` ([`heur_adapt`]) の f_t (1 スレッドの外側の木、64 ノードおきに測り直す)。`cur` は今のノード
