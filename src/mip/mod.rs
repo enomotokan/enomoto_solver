@@ -8434,6 +8434,9 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
             }
         }
     }
+    if !orbs.is_empty() {
+        symcut::taint();
+    }
     if verbose && static_fix > 0 {
         eprintln!("MIP: symmetry: packing orbitopes fixed {static_fix} columns to 0");
     }

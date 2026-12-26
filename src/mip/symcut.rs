@@ -11,8 +11,11 @@
 //!    行が全部、P の行か既に信じた行のときだけ: 支配で足した行を元に広げた行まで信じると、片側だけの制限を見逃す)
 //! 3. 前処理が消した・意味を変えた列 (後処理の段に出る列) を g が動かさない
 //!
+//! 根のノード (分枝なし) の orbital fixing は使っていてよい: 軌道の 1 列が F(P0) の全部の点で 0 なら、g で写した列も全部の点で 0 なので、
+//! 軌道をまとめた固定は推論だけで F(P0) を変えない (GLOBALFIX の `a` がこれを大域に入れても同じ)。
+//!
 //! カットや締めが対称性を崩す推論に頼っていれば F(P) = F(P0) が言えない。そこで、外側の求解がまだ一度も木に入っていない再スタートで、オービトープも lex の行もなく、
-//! 生成元が P0 で確かめられている (か、前の再スタートでこの確かめを通った) ときだけ使う ([`arm`])。
+//! (一度でもあれば、以後ずっと。[`taint`]) 生成元が P0 で確かめられている (か、前の再スタートでこの確かめを通った) ときだけ使う ([`arm`])。
 use super::problem::MipProblem;
 use super::symmetry::row_hash;
 use crate::fixhash::{HashMap, HashSet};
@@ -96,6 +99,16 @@ pub(crate) fn reset() {
 fn other_sym_flags() -> bool {
     let set = |v: Option<&str>| v.is_some_and(|v| !matches!(v, "" | "0" | "off"));
     set(env_str!("ENOMOTO_MIP_SYMDYN")) || set(env_str!("ENOMOTO_MIP_LCGSYM")) || set(env_str!("ENOMOTO_MIP_SUBB_SYM")) || set(env_str!("ENOMOTO_MIP_ORBITOPE_REASON"))
+        // 強分枝の下の子で軌道をまとめて 0 にする: 「下が空」から出る x_j = 1 は、軌道の代表を選んだ片側だけの固定
+        || env_str!("ENOMOTO_MIP_SB_OF").is_some()
+}
+
+/// 対称性の選び (オービトープ・lex の行・色の組の固定) を外側の求解で使った。以後この求解では使わない: 後でオービトープが消えても、
+/// それに頼った固定・節・カットを引き継いでいるかもしれない (GLOBALFIX の `a` は根のノードの固定を印なしで大域に入れる)
+pub(crate) fn taint() {
+    if super::heuristics::SUBMIP_DEPTH.with(|d| d.get()) == 0 {
+        TREE.with(|t| t.set(true));
+    }
 }
 
 /// 再スタートの直前に呼ぶ。`p` は解いていた問題、`root` は木に入る前か
@@ -105,8 +118,11 @@ pub(crate) fn arm(p: &MipProblem, root: bool) {
     STAGES.with(|s| s.borrow_mut().clear());
     let some = |t: &'static std::thread::LocalKey<RefCell<Option<std::rc::Rc<Vec<Vec<usize>>>>>>| t.with(|t| t.borrow().clone()).filter(|g| !g.is_empty());
     let orb = super::ORBITOPES.with(|t| t.borrow().as_ref().is_some_and(|o| !o.is_empty()));
+    if orb || some(&super::SYM_LEX_GENS).is_some() || super::clrsym::applied() {
+        TREE.with(|t| t.set(true));
+    }
     let Some(gens) = some(&super::SYM_OF_GENS) else { return };
-    if !on() || TREE.with(|t| t.get()) || other_sym_flags() || orb || some(&super::SYM_LEX_GENS).is_some() || super::clrsym::applied() {
+    if !on() || TREE.with(|t| t.get()) || other_sym_flags() {
         return;
     }
     let ok: Vec<bool> = PASSED.with(|q| {
@@ -375,6 +391,20 @@ mod tests {
         TREE.with(|t| assert!(t.get()));
         reset();
         TREE.with(|t| assert!(!t.get()));
+    }
+
+    /// オービトープを一度使ったら、それが消えて生成元が今の行で確かめられても使わない
+    #[test]
+    fn not_armed_after_an_orbitope_is_gone() {
+        reset();
+        taint();
+        let p = prob(vec![1.0; 2], vec![(vec![(0, 1.0), (1, 1.0)], 1.0)]);
+        crate::mip::SYM_OF_GENS.with(|t| *t.borrow_mut() = Some(std::rc::Rc::new(vec![vec![1, 0]])));
+        arm(&p, true);
+        crate::mip::SYM_OF_GENS.with(|t| *t.borrow_mut() = None);
+        ARMED.with(|a| assert!(a.borrow().is_none()));
+        TREE.with(|t| assert!(t.get()));
+        reset();
     }
 
     #[test]
