@@ -15,7 +15,7 @@ for (p, s, a) in sorted(R):
     x, y = R[(p, s, "def")], R[(p, s, "acd")]; lx, ly = log(x), log(y)
     tk = [float((re.findall(r"^TICKSUM builds=\d+ total=(\S+)", l, re.M) or ["nan"])[-1]) * 1e-9 for l in (lx, ly)]
     ac = re.findall(r"ACFIX=d: LP bounds global (\w+), dual (\w+), -L (\S+); fixed (\d+) .*? and (\d+) at .*?tightened (\d+)\+(\d+) .*?, ([\d.]+)s\)", ly)
-    fail = [float(v) for v in re.findall(r"ACFIX=d: the zero-cost IPM failed \(([\d.]+)s\)", ly)]
+    fail = [float(v) for v in re.findall(r"ACFIX=d: the zero-cost IPM failed \((?:work [\d.]+, )?([\d.]+)s\)", ly)]
     sec = sum(float(a[7]) for a in ac) + sum(fail); fx = sum(int(a[3]) + int(a[4]) for a in ac)
     rows.append((p, s, x["result"], y["result"], tk, len(ac) + len(fail), len(fail), sum(a[0] == "false" for a in ac), fx, sum(int(a[5]) + int(a[6]) for a in ac), sec))
 print("問題 種 | 既定 秒 状態 | d 秒 状態 | 秒の比 手間の比 | 中心 回 失敗 境界狭 固定 締め 秒")

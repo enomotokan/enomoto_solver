@@ -1,0 +1,24 @@
+tiny | benchmarks/equiv2_bug_20261022/fuzz_tiny.py 400 0 | rc=0 | bad 0 of 400 time 3.8 (strict 29: 値の一致だけの以前の判定) refbad 1 | bad 0 of 400 time 3.8 (strict 29: 値の一致だけの以前の判定) refbad 1
+highs | scripts/mip_fuzz_vs_highs.py 300 0 | rc=0 | bad 0 of 300 time 6.3 | bad 0 of 300 time 6.3
+rcbig | analysis/prelcg_20261206/fuzz_rcbig.py 1000 0 big | rc=0 | bad 0 of 1000 time 20.1 | bad 0 of 1000 time 20.1
+bigm | scripts/mip_fuzz_bigm.py 300 0 | rc=0 | bad 0 of 300 {'optimal': 279, 'infeasible': 21} ref_bad 0 time 22.0 | bad 0 of 300 {'optimal': 279, 'infeasible': 21} ref_bad 0 time 22.0
+bigbound | scripts/mip_fuzz_bigbound.py 1000 0 | rc=0 | bad 0 of 2000 (problems with a 9.2e17 bound 1748 ) time 41.3 | bad 0 of 2000 (problems with a 9.2e17 bound 1748 ) time 41.3
+slack | analysis/wrongans_20261112/seed14/fuzz_slack.py 1000 0 | rc=0 | done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3} | done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}
+fixed_charge | scripts/mip_fuzz_fixed_charge.py 500 0 | rc=0 | bad 0 of 500 {'optimal': 363, 'infeasible': 137} time 11.1 | bad 0 of 500 {'optimal': 363, 'infeasible': 137} time 11.1
+implint | scripts/mip_fuzz_implint.py 300 0 | rc=0 | bad 0 of 300 time 3.2 | bad 0 of 300 time 3.2
+objint | analysis/objint_20261112/fuzz_objint.py 1000 0 | rc=0 | bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 111 new step 87 new step and nodes>0 0 c range with width 21 c and nodes>0 0 time 63.0 | bad 0 of 1000 status {'optimal': 967, 'infeasible': 33} with nodes>0 111 new step 87 new step and nodes>0 0 c range with width 21 c and nodes>0 0 time 63.0
+clique | scripts/mip_fuzz_clique.py 500 0 | rc=0 | bad 0 of 500 time 16.7 | bad 0 of 500 time 16.7
+components | scripts/mip_fuzz_components.py 200 0 | rc=0 | bad 0 of 200 statuses {'optimal': 150, 'infeasible': 50} time 12.9 | bad 0 of 200 statuses {'optimal': 150, 'infeasible': 50} time 12.9
+mcf | scripts/mip_fuzz_mcf.py 200 0 | rc=0 | bad 0 of 200 {'optimal': 189, 'infeasible': 11} time 21.4 | bad 0 of 200 {'optimal': 189, 'infeasible': 11} time 21.4
+objclq | scripts/mip_fuzz_objclq.py 300 0 | rc=0 | bad 0 of 300 {'optimal': 288, 'infeasible': 12} time 22.4 | bad 0 of 300 {'optimal': 288, 'infeasible': 12} time 22.4
+symmetric | scripts/mip_fuzz_symmetric.py 400 0 | rc=0 | bad 0 of 400 time 9.0 | bad 0 of 400 time 9.0
+genlazy | scripts/mip_fuzz_genlazy.py 500 0 | rc=0 | bad 0 of 500 time 52.4 | bad 0 of 500 time 52.4
+symeq2 | scripts/mip_fuzz_symeq.py 200 0 2 | rc=0 | bad 0 of 200 time 11.9 | bad 0 of 200 time 11.9
+lp_simplex | scripts/lp_fuzz_vs_highs.py 1000 simplex | rc=0 | bad 0 of 1000 {} | bad 0 of 1000 {}
+lp_ipm | scripts/lp_fuzz_vs_highs.py 500 interior | rc=0 | bad 0 of 500 {} | bad 0 of 500 {}
+lp_wide | scripts/lp_fuzz_wide.py 1000 0 | rc=0 | bad 0 of 1000 (HiGHS の確かめた点なし 1、当方の方が良い 1) | bad 0 of 1000 (HiGHS の確かめた点なし 1、当方の方が良い 1)
+symeq | scripts/mip_fuzz_symeq.py 600 0 | rc=0 | bad 0 of 600 time 50.5 | bad 0 of 600 time 50.5
+sym_infeas | scripts/mip_fuzz_sym_infeas.py 500 0 | rc=0 | bad 0 of 500 infeasible 258 time 93.1 | bad 0 of 500 infeasible 258 time 93.1
+binpack | scripts/mip_fuzz_binpack.py 300 0 | rc=0 | bad 0 of 300 時間切れで飛ばした 0 {'infeasible': 84, 'optimal': 216} time 115.4 | bad 0 of 300 時間切れで飛ばした 0 {'infeasible': 84, 'optimal': 216} time 115.4
+lp_wide_mip | scripts/lp_fuzz_wide.py 500 0 mip | rc=0 | bad 2 of 500 (HiGHS の確かめた点なし 1、当方の方が良い 1) | bad 2 of 500 (HiGHS の確かめた点なし 1、当方の方が良い 1)
+DONE
