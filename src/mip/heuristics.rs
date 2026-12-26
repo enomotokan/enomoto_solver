@@ -2682,6 +2682,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }) as u64;
                 // 試作 `ENOMOTO_MIP_SUBSTOP` (v3): 外側の根のサブ MIP はノードの上限を置かず、手間と成果の判定で止める
                 if super::solver::substop() && !self.params.submip && self.snap.is_none() && self.nodes <= 1 && super::solver::submip_outcome_stop() {
+                    self.substop_nl.set(nl);
                     u64::MAX
                 } else if super::solver::subcap('n') && !self.params.submip && self.snap.is_none() && self.nodes <= 1 {
                     nl.min(tunable!("ENOMOTO_T_MIP_SUBCAP_NODES", 200u64, u64) + self.nodes / 20)
@@ -2820,6 +2821,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if super::solver::submip_outcome_stop() && !self.params.submip && self.snap.is_none() && self.nodes <= 1 && !HEUR4_NO_OUTCOME.with(|c| c.get()) {
             let c = super::solver::SubmipCtl::new(self.prune_limit()).with_nosol(nosol).with_subcap(self.root_lp_secs).with_subcap_t(self.params.time_limit)
                 .with_substop(if ss_c { ss_c_left } else { self.substop_budget() })
+                .with_substop_nodes(self.substop_nl.get())
                 .with_fj_calls(self.fj_calls.clone())
                 .with_outer_t1(super::solver::heur1t('n') && self.params.threads <= 1 && self.pool.is_none());
             // 試作 `ENOMOTO_MIP_LOSE6_2_SUBLB`: 目的関数を変えないサブ MIP に外側の下界を渡す
