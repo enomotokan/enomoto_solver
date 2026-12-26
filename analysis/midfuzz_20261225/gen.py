@@ -287,26 +287,27 @@ def dwb(g, f, v=None):
     塊の行は x を含む (全整数・混合の型)、結ぶ行は 2 値だけ (個数・ナップサック・集合分割の型) なので、型の組で塊に分かれる。
     同じ型の塊は右辺・係数・上下限が同じ (仲間)。v は種 % 6 (__main__ で渡す):
     0 = 型 2〜3 種、塊ごとに費用が違う / 1 = 全部同じ塊・同じ費用 (対称、noswot 型) / 2 = 全部の塊を動かす要求 + 塊の中のきつい下限 (実行不能が混じる、wolgan 型)
-    3 = 上限のない整数列と連続列 (資源の買い足し) 入り / 4 = 結ぶ行が等式 / 5 = x の費用 0 (目的は y だけ)"""
-    K = g.randint(4, 8); NT = 1 if v == 1 else g.randint(2, 3); Q = g.randint(2, 3)
+    3 = 上限のない整数列と連続列 (資源の買い足し) 入り / 4 = 結ぶ行が等式 / 5 = 型 0 の塊は費用が全部 0 (ほかの塊は普通)"""
+    K = g.randint(5, 10); NT = 1 if v == 1 else g.randint(2, 3); Q = g.randint(2, 3)
     ty = []
     for _ in range(NT):
-        n = g.randint(4, 7); R = g.randint(3, 8); U = [g.randint(2, 4) for _ in range(n)]
+        n = g.randint(6, 10); R = g.randint(3, 8); U = [g.randint(2, 5) for _ in range(n)]
         A = [[g.choice([0, 1, 2, 3, 5, 7, 9]) for _ in range(n)] for _ in range(R)]
         for i in range(R):
             while sum(1 for a in A[i] if a) < 3: A[i][g.randrange(n)] = g.randint(1, 9)
         cap = [max(max(A[i]), int(sum(a * u for a, u in zip(A[i], U)) * g.uniform(0.3, 0.55))) for i in range(R)]
         B = [[g.choice([0, 2, 3, 4]) for _ in range(Q)] for _ in range(R)]  # y が資源を足す量
         p = [g.randint(5, 30) for _ in range(n)]
-        e = dict(inf=g.randrange(n) if v == 3 else -1, r2=g.uniform(0.45, 0.7), r5=g.uniform(0.8, 1.3))  # 型ごとに決める (塊ごとに変えると仲間でなくなる)
+        e = dict(inf=g.randrange(n) if v == 3 else -1, r2=g.uniform(0.25, 0.45), r5=g.uniform(0.5, 0.9))  # 型ごとに決める (塊ごとに変えると仲間でなくなる)
         ty.append((n, R, U, A, cap, B, p, e))
     m = M('dwb'); Y = []
     for k in range(K):
         n, R, U, A, cap, B, p, e = ty[k % NT]
         d = 0 if v == 1 else k  # v=1 以外は費用を塊ごとにずらす
         inf_j = e['inf']
-        x = [m.var(0, INF if j == inf_j else U[j], 0.0 if v == 5 else -(p[j] + (d * 7 + j) % 5), True) for j in range(n)]
-        y = [m.var(0, 1, (3 + (d * 5 + q * 3) % 10 if v == 5 else 4 + q + (d % 3)), True) for q in range(Q)]
+        z0 = v == 5 and k % NT == 0  # v=5: 型 0 の塊は費用が全部 0
+        x = [m.var(0, INF if j == inf_j else U[j], 0.0 if z0 else -(p[j] + (d * 7 + j) % 5), True) for j in range(n)]
+        y = [m.var(0, 1, 0.0 if z0 else 4 + q + (d % 3), True) for q in range(Q)]
         s = m.var(0, INF, 6.5, False) if v == 3 else None
         for i in range(R):
             t = [(x[j], A[i][j]) for j in range(n) if A[i][j]] + [(y[q], -B[i][q]) for q in range(Q) if B[i][q]]
