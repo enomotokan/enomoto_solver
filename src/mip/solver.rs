@@ -7953,6 +7953,7 @@ thread_local! {
 pub(crate) fn rootpar2(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| env_str!("ENOMOTO_MIP_ROOTPAR2").filter(|v| *v != "0" && *v != "off").map(|v| v.to_string()).unwrap_or_default()).contains(c)
+        || (c == 'w' && substop_b())
 }
 
 /// 試作 `ENOMOTO_MIP_RINS_PAR` (analysis/rootpar_20261122、既定では使わない): 外側の根の RINS を並列のサブ MIP で出して待たずに木へ進む
@@ -8297,6 +8298,13 @@ pub(crate) fn rstloose(c: char) -> bool {
 /// supportcase7 4T では SUBFIX の RENS のサブ MIP が 6 秒の手間の上限で根のカットの途中 (0 ノード) で止まり、続く並列の RENS は 123 秒回った
 pub(crate) fn substop() -> bool {
     env_str!("ENOMOTO_MIP_SUBSTOP").is_some_and(|v| v != "0" && v != "off")
+}
+
+/// [`substop`] の文字 `b` (HEAD5 12-26): 2 スレッド以上の外側の求解で、根の SUBFIX の RENS の 1 回目を並列のサブ MIP で出し
+/// (`ENOMOTO_MIP_SUBFIX` の `p` と同じ道)、根の終わりで並列のサブ MIP を待たずに後回しの列に移して木へ進む (`ENOMOTO_MIP_ROOTPAR2` の `w` と同じ道)。
+/// 待ちの損がなくなるので、解に届くサブ MIP かどうかを見分けなくてよい。1 スレッドの動きは変えない (並列のサブ MIP がない)
+pub(crate) fn substop_b() -> bool {
+    substop() && env_str!("ENOMOTO_MIP_SUBSTOP").is_some_and(|v| v.contains('b'))
 }
 
 pub(crate) fn errens(c: char) -> bool {
@@ -10089,7 +10097,6 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
     // (`p`・`params`・`snap` だけを読むので、構造体の前で作っても値は変わらない)
     let smat = super::separation::SepMats {
         clique_graph: None,
-        clqstart: None,
         clique_graph_alt: None,
         cut_clique_adj: crate::fixhash::HashMap::default(),
         lcgclq_graph: None,
@@ -30741,6 +30748,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             p_keys: crate::fixhash::HashSet<u64>,
             // 試作 `ENOMOTO_MIP_LCGZERO` の `l` ([`super::lcgzero`]): 外れの回の数 (学んだ節の重みで減る、実数)
             z_miss: f64,
+            // 診断のログ用: この根の LP の間の区切りの壁時計の秒と、数えに使った秒 (`det_k` なら手間の秒)
+            lp_wall: f64,
+            lp_used: f64,
         }
         struct H<'a> {
             p: &'a MipProblem,
@@ -30780,7 +30790,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         let bank = self.lcgb.clone().unwrap();
-        let st = Rc::new(RefCell::new(St { eng, logic, bank, sol: None, n_sol: 0, learned: Vec::new(), best: limit0, closed: false, calls: 0 , p_gain: super::prelcg::last_gain(), p_last: crate::ticks::total(), p_keys: crate::fixhash::HashSet::default(), z_miss: 0.0 }));
+        let st = Rc::new(RefCell::new(St { eng, logic, bank, sol: None, n_sol: 0, learned: Vec::new(), best: limit0, closed: false, calls: 0 , p_gain: super::prelcg::last_gain(), p_last: crate::ticks::total(), p_keys: crate::fixhash::HashSet::default(), z_miss: 0.0, lp_wall: 0.0, lp_used: 0.0 }));
         let halt = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (st2, halt2) = (st.clone(), halt.clone());
         let (start, deadline) = (self.start, self.deadline);
@@ -30917,6 +30927,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // LP の合間の LCG で閉じる問題で、閉じた回・解の回だけを成果にすると取り分が縮んで 22 秒 → 時間切れになった
             let g_learn: f64 = learned[n_learn0..].iter().map(|c| crate::mip::half_pow(c.len().min(2000) as i32)).sum();
             g.calls += 1;
+            g.lp_wall += t0.elapsed().as_secs_f64();
+            g.lp_used += used;
             g.closed = closed;
             let t_end = clk();
             let zm = g.z_miss;
@@ -30949,7 +30961,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let st = Rc::try_unwrap(st).ok().expect("ROOTLCG state still shared").into_inner();
         self.hy_lcg = Some(st.eng);
         self.logic = st.logic;
-        let (n_sol, n_cl, calls, closed) = (st.n_sol, st.learned.len(), st.calls, st.closed);
+        let (n_sol, n_cl, calls, closed, lp_wall, lp_used) = (st.n_sol, st.learned.len(), st.calls, st.closed, st.lp_wall, st.lp_used);
         self.lcgb = Some(st.bank);
         if let Some(x) = st.sol {
             self.heur_label = "ROOTLCG";
@@ -30967,7 +30979,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.verbose {
             let b = self.lcgb.as_ref().unwrap();
             eprintln!(
-                "MIP: ROOTLCG l: in the root LP: {calls} LCG runs, {:.2}s, closed {closed}, solutions {n_sol}, learned {n_cl}; LCG hits/n {}/{} ({:.2}s)",
+                "MIP: ROOTLCG l: in the root LP: {calls} LCG runs, {:.2}s, closed {closed}, solutions {n_sol}, learned {n_cl}; LCG hits/n {}/{} ({:.2}s); this LP only: wall {lp_wall:.2}s, counted {lp_used:.2}s",
                 b.spent, b.lcg.hits, b.lcg.n, self.start.elapsed().as_secs_f64()
             );
         }
