@@ -173,6 +173,8 @@ pub struct Domain {
     min_act: Vec<f64>,
     /// `ENOMOTO_MIP_ACTCOMP` ([`actcomp_on`]、既定で使う): 最小・最大の活動量の丸めの誤差 (補償の項)。切ってあれば空
     min_err: Vec<f64>,
+    /// 活動量の足し引きに丸めが起きない問題での、境界の大きさの上限 ([`act_exact_bound`])。起きうる問題では負
+    act_exact: f64,
     max_err: Vec<f64>,
     /// 慎重な解き直し ([`careful`]) の間、係数の範囲が広い問題だけ: 行ごとの活動量の丸めの大きさの上界 ([`row_round_err`])。ふだんは、前処理の代入で桁落ちした行があるときだけその誤差 ([`tagged_row_err`])、なければ空 (伝播は変わらない)。
     /// `ENOMOTO_T_MIP_ROUND_ERR`: 0 で使わない、1 (既定) で解き直しの間だけ、2 で常に
@@ -398,6 +400,7 @@ impl Domain {
             lo: p.col_lo.clone(),
             up: p.col_up.clone(),
             min_act: vec![0.0; p.m],
+            act_exact: if env_def!("ENOMOTO_MIP_ACTEXACT", "1").is_some() { act_exact_bound(p) } else { -1.0 },
             min_err: if actcomp_on() { vec![0.0; p.m] } else { Vec::new() },
             max_err: if actcomp_on() { vec![0.0; p.m] } else { Vec::new() },
             round_err: max_row_err(careful(tunable!("ENOMOTO_T_MIP_ROUND_ERR", 1usize, usize)).then(|| row_round_err(p)).flatten(), int_row_err(p, tagged_row_err(p))),
@@ -589,14 +592,6 @@ impl Domain {
             self.mk_lo = vec![false; n];
             self.mk_up = vec![false; n];
         }
-    }
-
-    /// 印を全部消す (記録に残した前の印も)。`LCGBANK_DBL` の `d` で、新しい区切りの節の印だけを数え始めるとき
-    pub fn mk_reset(&mut self) {
-        self.mk_lo.fill(false);
-        self.mk_up.fill(false);
-        self.mk_old.fill(false);
-        self.mk_cnt = 0;
     }
 
     /// 列 `j` の境界 (`upper`) を今の理由で締めるときの印 ([`Self::mk_on`])
@@ -880,6 +875,22 @@ impl Domain {
         CHG_COUNT.with(|w| w.set(w.get() + 1));
         // `ENOMOTO_MIP_ACTCOMP` (既定で使う): 活動量を補償つきで足し引きし (two-sum)、大きい項を外したときの一からの計算 (`ACTRECOMP`) をしない
         let comp = !self.min_err.is_empty();
+        // 係数も境界も整数で和が 2^53 に収まるなら、足し引きは正確で補償の項はいつも 0 なので、補償つきの形と同じ値を 1 回の足し算で出せる
+        if comp && !self.nonint && old.abs() <= self.act_exact && new.abs() <= self.act_exact {
+            let dv = new - old;
+            for &(i, a) in &p.cols[j] {
+                debug_assert!(self.min_err[i] == 0.0 && self.max_err[i] == 0.0);
+                if (a > 0.0) != upper {
+                    self.min_act[i] += a * dv;
+                } else {
+                    self.max_act[i] += a * dv;
+                }
+                if mark {
+                    self.mark_row(i);
+                }
+            }
+            return;
+        }
         for &(i, a) in &p.cols[j] {
             // a > 0 なら下限は最小活動量、上限は最大活動量に効く (a < 0 なら逆)。
             let affects_min = (a > 0.0) != upper;
@@ -3659,6 +3670,20 @@ fn actcomp_on() -> bool {
 }
 
 /// 補償つきの足し算 (two-sum): `act + err` に `x` を足し、`act` に主の値、`err` に丸めの誤差を残す
+/// 全部の列が整数列で境界が有限の整数、係数も全部整数で、どの行も |係数| の和 × 境界の大きさの最大 B × 2 が 2^53 に収まるなら B。そうでなければ −1。
+/// この B 以下の境界の間の足し引きは浮動小数で正確 ([`Domain::update_activity_mark`]。ex9 1T では求解の時間の 3 割強がこの足し引きだった、
+/// analysis/ex9pre_20261225)
+fn act_exact_bound(p: &MipProblem) -> f64 {
+    let int = |v: f64| v.is_finite() && v == v.trunc();
+    if !(0..p.n).all(|j| p.is_int[j] && int(p.col_lo[j]) && int(p.col_up[j])) {
+        return -1.0;
+    }
+    let b = (0..p.n).fold(1.0f64, |b, j| b.max(p.col_lo[j].abs()).max(p.col_up[j].abs()));
+    let lim = (2.0f64.powi(53)).min(HUGE_ACT);
+    let ok = p.rows.iter().all(|r| r.iter().all(|t| int(t.1)) && 2.0 * b * r.iter().map(|t| t.1.abs()).sum::<f64>() < lim);
+    if ok { b } else { -1.0 }
+}
+
 #[inline]
 fn comp_add(act: &mut f64, err: &mut f64, x: f64) {
     // 0 を足すだけなら (0-1 列の片側はいつもそう)、主の値に誤差が畳み込まれている限り下の計算は何も変えない
