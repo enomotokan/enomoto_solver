@@ -71,3 +71,59 @@
 動作の確かめ (根だけ、1T、種 1。秒の計測ではない):
 - swath3: 新しい固定 1498 → 1769 列 (狙った LP 674 本、5.4 秒)、早い再スタートをした。
 - neos-911970: 2 回の呼び出しで 0 → 13 列、25 → 27 列。再スタートはしない。
+
+## 4. P58 1T 種 1 (300 秒、00aec583f5、58 問)
+
+`tab_p58_t1.txt` に全部。`python3 tab_p58.py res_p58.jsonl _t1` で作る。
+
+- 秒 (+10) の比 1.002 [1.001, 1.004]、手間の比 1.001 [0.999, 1.005]、解けた数 49 → 49、目的値の食い違い 0。
+- 固定があったのは nw04 (857 本)・mzzv42z (676 本)・fiber (11 本) の 3 問だけ。この 3 問で秒 1.004 [0.995, 1.016]、手間 0.990 [0.977, 1.002]。
+- 残り 55 問は秒 1.002 [1.001, 1.004]。中心を求める秒は最大 0.56 (mzzv42z)。
+- この表の手間には中心を求める内点法の手間が入っていない (計数に入れる直しは、この計測の後に入れた)。
+- 4T は、固定のある 3 問と、中心に 0.1 秒以上かかる問題 (合わせて 9 問、`pairs_p58_t4sel.json`) だけを種 1〜3 で測る。残りの問題は固定が 0 本で、中心も 0.1 秒未満なので、差が 4T の揺れに埋もれる。
+
+## 5. 再スタートの見込み: `mew` (既定) と `me` の比べ
+
+`pairs_me.json`・`res_me.jsonl`・`logs_me/`。どちらの腕も ACFIX=d、600 秒、00aec583f5。`me` は根の下界が動かないときの木の手間を「残り時間いっぱい」と見る形、`mew` は「経過秒」と見る形。satellites2-40 1T 種 3 は未計測。
+
+| 問題 | スレッド | 種 | mew | me |
+|---|---|---|---|---|
+| satellites2-40 | 1T | 1 | 時間切れ (解 −6、下界 −29) | 時間切れ (解 −19、下界 −26) |
+| satellites2-40 | 1T | 2 | 時間切れ (解 79、下界 −29) | 時間切れ (解 −19、下界 −29) |
+| satellites2-40 | 4T | 2 | 282.9 | 215.2 |
+| satellites2-40 | 4T | 3 | 365.3 | 183.7 |
+| satellites2-60-fs | 4T | 2 | 141.5 | 162.4 |
+| wachplan | 4T | 1 | 114.0 | 600 (時間切れ) |
+| wachplan | 4T | 2 | 98.7 | 580.9 |
+| wachplan | 4T | 3 | 144.6 | 600 (時間切れ) |
+
+- satellites2-40 は 4 組とも `me` が良い。wachplan は 3 組とも `me` が大きく悪い。
+- wachplan の害は、以前の「再スタートの積み重ね」ではない。`me` でも再スタートは各 1 回で、2 回目は種 1・3 では RSTPREV が止めている。再スタートの費用の見積もりも約 0.8 秒しかない。遅いのは再スタートした後の木で、なぜ遅くなるかは調べていない。
+- 種 2 は 473 本 (縮み 21%) 固定して再スタートしても 98.7 → 580.9 秒なので、縮みを正しく量るだけではこの害は避けられない。
+
+## 6. 再スタートで対称性の生成元が消える原因 (`ENOMOTO_MIP_SYMBRK_DIAG=1`、src/mip/symbrk.rs)
+
+根だけ (`ENOMOTO_MIP_NODE_LIMIT=1`) の走か短い走で、再スタートの直前の固定と軌道固定の生成元を数えた。解き方は変えない診断。
+組は `jobs_symbrk_{a,b,c}.json`、結果は `res_symbrk.jsonl`、ログは `logs_symbrk/`。版は e62d2089c0 + この診断。
+
+1 回目の再スタートの直前:
+
+| 問題 | 固定した整数列 | 軌道で広げると | 固定の後に残る生成元 | 渡す問題で成り立つ数 | カットの行を除くと |
+|---|---|---|---|---|---|
+| wachplan 1T 種 1〜3、4T 種 3 | 473 | +0 | 5/5 | 0 | 5 |
+| wachplan 4T 種 1・2 | 29 | +22 | 4/5 (広げれば 5/5) | 0 | 4 |
+| mushroom-best 1T 種 1 | 8124 | +0 | 8/8 | 1 | 8 |
+| mas74 1T 種 1 (対照) | 46 | +0 | 2/2 | 2 | 2 |
+
+- 生成元が消える主な原因は、片側だけの固定ではなく、残したカットを問題の行にして渡すこと。
+- satellites2-40 (1T 種 1・4T 種 2) は軌道固定の生成元がもともと 0 個。neos-3627168-kasai・sct2・uccase12 (1T 種 1、`mew`) は再スタートせず、数えられていない。
+- `ENOMOTO_MIP_HO6_SYMRESTART=c` はカットの行が残るので、探し直しても wachplan (1T・4T 種 1) では 0 個。`ENOMOTO_MIP_RESTART_CUTS_READD=1` は今の版では働かず、カットは行のまま。
+- `ENOMOTO_MIP_RESTART_CUTS_TO_POOL=1` なら 1T で 5/5、4T で 4/5 残る。ただし 4T 種 1 は再スタートを繰り返し、途中から固定で 5 → 4 → 4 → 3 → 2 → 0 と減った。
+- 広げてよい根拠と、広げない側に数えるもの (木に入った後・他スレッドから・その段にそれらがあるときの伝播) は symbrk.rs の頭に書いた。
+
+ログの行 (`ENOMOTO_MIP_LOG=1` と一緒に使う。読み取りの正規表現は `scan240.py` の S0〜S3):
+
+- `MIP: SYMBRK restart K (nodes N): generators G (hold at the start of the stage H), generators of symmetry rows L, orbitopes O, …; generators left A; extended (safe sources) +X columns, clash C, generators left B; extended (all sources) …`: H 直前の生成元、A 固定の後に残る数、B 広げてよい固定を広げた後の数、O オービトープの数。A・B は境界だけの確かめで、行 (カット) は見ない。
+- `MIP: SYMBRK passed problem: rows m -> M; generators G: hold P, without the added rows Q, with the rows of the stage R`: P 渡す問題で成り立つ数、Q カットなど足した行を除いた数。
+- `MIP: SYMBRK   source 場所: …`: 出どころごとの列の数。`MIP: SYMBRK   generator k broken …`: 固定で崩れた生成元と原因の列。
+- `MIP: symmetry: orbital fixing after the restart keeps K of G generators`: 前処理の後に実際に残った数 (既存の行)。

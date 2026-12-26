@@ -529,11 +529,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// ランダム丸め: しきい値を乱数にして丸めた点を fix_and_propagate で試す (整数に近い列から固定)。
-    pub(super) fn randomized_rounding(&mut self, x: &[f64], tries: usize) -> bool {
-        self.hs_run("randomized_rounding", |s| s.randomized_rounding_hs(x, tries))
+    pub(super) fn randomized_rounding(&mut self, x: &[f64]) -> bool {
+        self.hs_run("randomized_rounding", |s| s.randomized_rounding_hs(x))
     }
 
-    fn randomized_rounding_hs(&mut self, x: &[f64], tries: usize) -> bool {
+    fn randomized_rounding_hs(&mut self, x: &[f64]) -> bool {
         let p = self.p;
         let mut order: Vec<usize> = (0..p.n).filter(|&j| p.is_int[j]).collect();
         order.sort_by(|&a, &b| {
@@ -541,7 +541,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let fb = (x[b] - x[b].round()).abs();
             fa.total_cmp(&fb)
         });
-        let tries = if crate::noconst_pre::np(crate::noconst_pre::Np::RrOne) { 1 } else { tunable!("ENOMOTO_T_MIP_RR_TRIES", tries, usize) };
+        // 呼び手が 1〜3 回を渡していたが、`tunable!` が最初の呼び手の値を覚えていたので、ほとんどの求解では根の目的のプロービングの 2 回が全部に
+        // 効いていた。続けて解くと前の問題の値が残って道筋が変わるので、効いていた 2 に固定する (analysis/widecoef_20261224 の 34 節)
+        let tries = if crate::noconst_pre::np(crate::noconst_pre::Np::RrOne) { 1 } else { tunable!("ENOMOTO_T_MIP_RR_TRIES", 2usize, usize) };
         let k_dc = if self.objp.work_mult > 0 { crate::mip::dyncount_pre::K::RR_TRIES_OBJP } else { crate::mip::dyncount_pre::K::RR_TRIES };
         for t in 0..tries {
             let t0 = std::time::Instant::now();
@@ -2684,6 +2686,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 cutoff.unwrap_or_else(|| self.prune_limit())
             },
             fc_submip: self.fc_submip,
+            // 試作 `ENOMOTO_MIP_SUBSTOP`: 上限を残り時間にしたサブ MIP の、時間の割合で決まる量 (根のカットの時間の上限など、[`MipParams::frac_tl`]) は、
+            // 解のないうちの手間 (外側の根をやり直す手間) を基準にする。残り時間を基準にすると、supportcase7 1T では SUBFIX の RENS の
+            // サブ MIP が根のカットだけで 76 手間秒を使い、0 ノードで止まっていた
+            tl_base: if super::solver::substop() && !self.params.submip && self.snap.is_none() && self.nodes <= 1 && super::solver::submip_outcome_stop() { self.rr2_restart_cost().0 } else { f64::NAN },
             // 時間・ノードの上限は上で与えた (土台の値は使わない)
             ..super::solver::MipParams::submip_base(time_limit, 0, self.params.seed)
         };

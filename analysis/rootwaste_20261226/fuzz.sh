@@ -8,7 +8,7 @@ cd "$(dirname "$0")/../.."
 for k in $(env | grep -o '^ENOMOTO_[A-Z0-9_]*'); do unset $k; done
 export ENOMOTO_MIP_THREADS=${1:?スレッド数}
 
-L=analysis/rootwaste_20261226/fuzz_logs/t$ENOMOTO_MIP_THREADS; mkdir -p $L
+L=analysis/rootwaste_20261226/fuzz_logs/${FZTAG:-}t$ENOMOTO_MIP_THREADS; mkdir -p $L
 G="env ENOMOTO_MIP_REL_GAP=1e-9"
 # run 名前 台本 問題数 [残りの引数...]
 run() {
