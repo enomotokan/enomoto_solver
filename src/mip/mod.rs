@@ -1732,7 +1732,7 @@ fn solve_mip_inner(
             }
             if (solver::end_diag() || params.verbose) && polish_keep_on() {
                 let c: Vec<u64> = POLISH_KEEP_STATS.iter().map(|c| c.load(std::sync::atomic::Ordering::Relaxed)).collect();
-                eprintln!("MIP: POLISH_KEEP: given {}, fell back {}, fixed columns kept in the basis {}, tight cut rows exchanged {}", c[0], c[1], c[2], c[3]);
+                eprintln!("MIP: POLISH_KEEP: given {}, fell back {}, fixed columns kept in the basis {}, tight cut rows exchanged {}, stopped against the cold work {}", c[0], c[1], c[2], c[3], c[4]);
             }
             if (solver::end_diag() || params.verbose) && solver::FINALCHK_STATS.iter().any(|c| c.load(std::sync::atomic::Ordering::Relaxed) > 0) {
                 let c: Vec<u64> = solver::FINALCHK_STATS.iter().map(|c| c.load(std::sync::atomic::Ordering::Relaxed)).collect();
@@ -2726,8 +2726,22 @@ pub(super) fn polish_keep_on() -> bool {
     env_def!("ENOMOTO_MIP_POLISH_KEEP", "0").is_some_and(|v| v != "0")
 }
 
-/// [`polish_keep_on`] の数 (全スレッド): [渡した回数, 作れずに前の渡し方に戻した回数, 基底に残した固定列の計, 列を入れ替えたカットの行の計]
-pub(super) static POLISH_KEEP_STATS: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
+/// [`polish_keep_on`] の値の `w`: 温めた研磨を反復の決め打ちの上限でなく、使った手間が冷たく解く手間に着いたら止める
+/// ([`crate::simplex::slope_intercept_dual::ExtRace`])。偽は今の上限
+fn polish_race_on() -> bool {
+    env_def!("ENOMOTO_MIP_POLISH_KEEP", "0").is_some_and(|v| v.contains('w'))
+}
+
+thread_local! {
+    /// 次の研磨の「冷たく解く手間」の見積り (0 = 分からない)。呼び手 (`Solver::polish_cold_ref`) が研磨の前に入れ、後で 0 に戻す
+    pub(super) static POLISH_COLD: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+    /// 直前の研磨で冷たく解いた手間 (0 = 冷たく解かなかった)。呼び手が取り出して平均に入れる
+    pub(super) static POLISH_COLD_SEEN: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+}
+
+/// [`polish_keep_on`] の数 (全スレッド): [渡した回数, 作れずに前の渡し方に戻した回数, 基底に残した固定列の計, 列を入れ替えたカットの行の計,
+/// 冷たく解く手間と比べて止めた回数]
+pub(super) static POLISH_KEEP_STATS: [std::sync::atomic::AtomicU64; 5] = [const { std::sync::atomic::AtomicU64::new(0) }; 5];
 
 /// 木の LP (問題の行 `p.m` 本 + カットの行) の基底 `b` を、研磨の LP (問題の行だけ、整数列は固定) の基底にする。固定した整数列は基底から外さない
 /// (列の固定は境界が動くだけなので、基底は正則のまま。主の破れは双対単体法が直す)。カットの行は、スラックが基底にいれば行ごと除き、非基底
@@ -2882,6 +2896,8 @@ pub(super) fn polish_in_problem_warm_ext(p: &MipProblem, x: &mut Vec<f64>, z: f6
     let lim = lp::SolveLimits { deadline, ..Default::default() };
     let jcap = solver::polish_final('j');
     let mut how = "";
+    let mut race_out: Option<crate::simplex::slope_intercept_dual::ExtRace> = None;
+    let w_all = crate::ticks::lp_work();
     let reuse_cap = WARM_CAP.with(|c| c.get());
     let st = crate::ticks::without_budget(|| {
         if let Some(k) = reuse_cap.filter(|_| basis.is_some()) {
@@ -2899,11 +2915,27 @@ pub(super) fn polish_in_problem_warm_ext(p: &MipProblem, x: &mut Vec<f64>, z: f6
             how = " (warm race)";
             lp.solve_race_warm(&lim, crate::simplex::mip_lp::cold_race_threads())
         } else if jcap && basis.is_some() {
-            let cap = polish_iter_cap(p.m, p.n);
-            let st = lp.solve(&lp::SolveLimits { iteration_limit: cap, ..lim });
+            // `POLISH_KEEP=w` ([`polish_race_on`]): 反復の決め打ちの上限の代わりに、冷たく解く手間と比べて止める。冷たく解く手間が
+            // 分からない (根の LP の前、別スレッドの研磨) か、固定列を残した基底を作れなかったときは今の上限のまま
+            let cold_ref = POLISH_COLD.with(|c| c.get()) * tunable!("ENOMOTO_T_MIP_POLISH_RACE_C", 1.0, f64);
+            let race = polish_race_on() && cold_ref > 0.0 && matches!(keep, Some(Some(_)));
+            let st = if race {
+                let prev = crate::simplex::slope_intercept_dual::set_ext_race(Some(crate::simplex::slope_intercept_dual::ExtRace::new(cold_ref)));
+                let st = lp.solve(&lim);
+                race_out = crate::simplex::slope_intercept_dual::set_ext_race(prev);
+                st
+            } else {
+                lp.solve(&lp::SolveLimits { iteration_limit: polish_iter_cap(p.m, p.n), ..lim })
+            };
             if st == lp::LpStatus::IterationLimit {
-                how = " (warm hit the cap, then cold entry)";
-                lp.solve_cold_entry(&lim)
+                how = if race { " (warm stopped against the cold work, then cold entry)" } else { " (warm hit the cap, then cold entry)" };
+                POLISH_KEEP_STATS[4].fetch_add(race as u64, Ordering::Relaxed);
+                let w0 = crate::ticks::lp_work();
+                let st = lp.solve_cold_entry(&lim);
+                if st == lp::LpStatus::Optimal {
+                    POLISH_COLD_SEEN.with(|c| c.set(crate::ticks::lp_work() - w0));
+                }
+                st
             } else {
                 st
             }
@@ -2911,6 +2943,16 @@ pub(super) fn polish_in_problem_warm_ext(p: &MipProblem, x: &mut Vec<f64>, z: f6
             lp.solve(&lim)
         }
     });
+    // 診断 `ENOMOTO_MIP_POLISH_STATS` の `v`: 手間の比べの記録 (手間は tick 秒)
+    if let Some(r) = race_out.filter(|_| env_str!("ENOMOTO_MIP_POLISH_STATS").is_some_and(|v| v.contains('v'))) {
+        eprintln!(
+            "MIP: POLISH_RACE: cold {:.3} tick-s, stopped at {:?}, whole {:.3} tick-s, cold solve seen {:.3}",
+            r.cold * 1e-9,
+            r.stopped.map(|s| s * 1e-9),
+            (crate::ticks::lp_work() - w_all) * 1e-9,
+            POLISH_COLD_SEEN.with(|c| c.get()) * 1e-9
+        );
+    }
     WARM_POLISH[0].fetch_add(1, Ordering::Relaxed);
     WARM_POLISH[5].fetch_add(lp.total_iterations(), Ordering::Relaxed);
     // 診断 `ENOMOTO_MIP_POLISH_STATS` の `r` (`ENOMOTO_MIP_XOLAZY_LOG` と組): 同時実行の記録 (勝った側と時刻)。1 反復あたりの秒も出す
@@ -5696,7 +5738,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 eprintln!("MIP: stopped after the symmetry detection (ENOMOTO_MIP_DEBUG_STOP_AFTER_SYM, {:.2}s)", t_pre.elapsed().as_secs_f64());
                 std::process::exit(0);
             }
-            if !params.submip && params.restarts > 0 && !sym_restart {
+            if (!params.submip || subb::sub_tables()) && params.restarts > 0 && !sym_restart {
                 sym_of_reverify(&prob, &params);
             }
             // `ENOMOTO_MIP_DEPDROP=sa` (2026-12-21 に既定にした (利用者の承認)、analysis/slow_coll_20261219/neos-1324574.md。`=s` で前の既定): 対称性の検出の後に消す (対称性の生成元は列の置換なので、含意される行を消しても使える)
@@ -5980,7 +6022,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             if params.submip && debug_submip_components() && heuristics::SUBMIP_DEPTH.with(|d| d.get()) == 1 {
                 report_submip_components(p, "after presolve (no reduction)");
             }
-            if !params.submip && params.restarts > 0 {
+            if (!params.submip || subb::sub_tables()) && params.restarts > 0 {
                 sym_of_reverify(p, &params);
             }
             if outer_first(&params) && diag_predump_on() {
