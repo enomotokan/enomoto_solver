@@ -25,6 +25,20 @@ _NONLINEAR_MSG = (
 )
 
 
+def add_term(coeffs: Dict[int, float], j: int, c: float) -> None:
+    """``coeffs[j]`` に ``c`` を足す。打ち消し合って丸めの残りだけになった係数は 0 にする。
+
+    ``0.1*x + 0.2*x - 0.3*x`` の x の係数は浮動小数では 5.6e-17 になる。残すと ``5.6e-17*x <= 0`` が x を 0 に固定し、
+    恒等的に成り立つはずの制約で最適解を失う (2026-12-26、analysis/viagg_20261226)。残りとみなすのは、和の大きさが足す前の 2 つの
+    大きいほうの 1e-12 倍以下のときだけで、もともと小さい係数 (1 度しか現れないもの) はそのまま。"""
+    old = coeffs.get(j)
+    if old is None:
+        coeffs[j] = c
+        return
+    v = old + c
+    coeffs[j] = 0.0 if abs(v) <= 1e-12 * max(abs(old), abs(c)) else v
+
+
 class Function:
     """線形式 ``sum(coeffs[j] * x_j) + constant``。
 
@@ -73,7 +87,7 @@ class Function:
             return NotImplemented
         coeffs = dict(self.coeffs)
         for j, c in rhs.coeffs.items():
-            coeffs[j] = coeffs.get(j, 0.0) + c
+            add_term(coeffs, j, c)
         return Function(self.model, coeffs, self.constant + rhs.constant)
 
     __radd__ = __add__
@@ -87,7 +101,7 @@ class Function:
             return NotImplemented
         coeffs = self.coeffs
         for j, c in rhs.coeffs.items():
-            coeffs[j] = coeffs.get(j, 0.0) + c
+            add_term(coeffs, j, c)
         self.constant += rhs.constant
         return self
 
@@ -98,7 +112,7 @@ class Function:
             return NotImplemented
         coeffs = self.coeffs
         for j, c in rhs.coeffs.items():
-            coeffs[j] = coeffs.get(j, 0.0) - c
+            add_term(coeffs, j, -c)
         self.constant -= rhs.constant
         return self
 

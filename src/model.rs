@@ -31,7 +31,8 @@ pub struct PyModel {
 
 /// FFI 境界から渡された `(変数番号, 係数)` の列 (Python の `Function.coeffs.items()`) を
 /// `LinearExpr` (番号の昇順の [`Coeffs`]) に変換する。同じ番号の係数は合算し
-/// (`x + x` と `2*x` が同じになる)、登録済み変数の範囲外の番号は `ValueError` にする。
+/// (`x + x` と `2*x` が同じになる)、打ち消し合って丸めの残りだけになったもの (足す前の大きさの 1e-12 倍以下、Python の `function.add_term` と同じ)
+/// は 0 にする。登録済み変数の範囲外の番号は `ValueError` にする。
 fn to_linear_expr(coeffs: Vec<(usize, f64)>, constant: f64, n_vars: usize) -> PyResult<LinearExpr> {
     let mut map: BTreeMap<usize, f64> = BTreeMap::new();
     for (j, v) in coeffs {
@@ -40,7 +41,12 @@ fn to_linear_expr(coeffs: Vec<(usize, f64)>, constant: f64, n_vars: usize) -> Py
                 "variable index {j} out of range (model has {n_vars} variables)"
             )));
         }
-        *map.entry(j).or_insert(0.0) += v;
+        map.entry(j)
+            .and_modify(|e| {
+                let t = *e + v;
+                *e = if t.abs() <= 1e-12 * e.abs().max(v.abs()) { 0.0 } else { t };
+            })
+            .or_insert(v);
     }
     Ok(LinearExpr { coeffs: map.into_iter().collect(), constant })
 }
