@@ -554,7 +554,7 @@ impl Domain {
         self.stack[pos.min(self.stack.len())..].iter().map(|c| (c.col, c.upper, c.new))
     }
 
-    /// 試作 `ENOMOTO_MIP_LCGCREEP` ([`super::lcg::lcg_creep`]) の守り。固定点まで伝播をくり返す所 (LCG の探索・空間の見積もり・プロービング・
+    /// `ENOMOTO_MIP_LCGCREEP` ([`super::lcg::lcg_creep`]) の守り。固定点まで伝播をくり返す所 (LCG の探索・空間の見積もり・プロービング・
     /// 節の簡単化・節の溜めと論理の制約の伝播・木のノード) で共通に使う: 1 回の伝播が手間の上限で打ち切られ (`cuts0` は前の [`work_cuts`])、記録の位置 `from` より後に動いた列が
     /// 1 つ以上あり、全部が今も片側の無限な整数列なら真。上限のない整数列どうしの押し上げは固定点に着かないので、呼ぶ側はくり返しをやめる
     pub fn creeping(&self, p: &MipProblem, from: usize, cuts0: u64, site: &str) -> bool {
