@@ -52,8 +52,8 @@ e (拡張してから消す) は savsched1 で =0 と同じになったので外
 
 ## まとめ
 
-- =1 で根が弱くなる問題: savsched1、physiciansched3-3、neos-3216931-puriri、neos-4722843-widden、neos-1445765 は逆、それに neos-960392 (枝分かれ)。
-- =1 で根が強くなる問題: sorrell3、irish-electricity、roll3000、mzzv11、atlanta-ip、neos-1445765。
+- =1 で根が弱くなる問題: savsched1、physiciansched3-3、neos-3216931-puriri、neos-4722843-widden、neos-1445765、それに neos-960392 (枝分かれ)。
+- =1 で根が強くなる問題: sorrell3、irish-electricity、roll3000、mzzv11、atlanta-ip。
 - k3 は savsched1・physiciansched3-3・physiciansched6-2・widden・neos-960392 で =0 以上に戻る。ただし puriri では下界がカットで上がらず、root LP の秒は savsched1 で 1.6 倍、ns1760995 で拡張が 2.57 秒から 19.44 秒になる。
 - =0 は ns1760995 で拡張が 27.6 秒と長く、300 秒で root LP が終わらない。
 - どちらか一方が全部の問題で良い、という形にはなっていない。
