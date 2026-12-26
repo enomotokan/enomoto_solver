@@ -44237,6 +44237,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let gens = super::SYM_OF_GENS.with(|t| t.borrow().as_ref().map(|g| (**g).clone())).unwrap_or_default();
             super::symbrk::passed(p, &newp, &gens);
         }
+        if !self.params.submip {
+            super::symcut::dump(p, &newp, self.params.restarts as usize + 1, self.nodes as u64, self.prune_limit().min(self.params.cutoff));
+        }
         // 試作 `ENOMOTO_MIP_SYMFIXW` ([`super::symcut::widen`]): 木に入る前なら、根の締めを対称性の軌道で広げて渡す
         if super::symcut::widen_on() && !self.params.submip {
             let w = super::symcut::widen(p, &mut newp, self.nodes == 0 && self.pool_tid == 0);
