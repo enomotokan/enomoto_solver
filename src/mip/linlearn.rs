@@ -452,7 +452,7 @@ struct Row {
 /// 学んだ線形の行の溜め (LCG の探索役が持つ)
 pub(crate) struct LinPool {
     rows: Vec<Row>,
-    /// 列 → その列を含む行の番号
+    /// 列 → その列を含む行 (番号 × 2 + 係数が負なら 1)
     cols: super::listmap::ListMap,
     cap: usize,
     keys: crate::fixhash::HashSet<u64>,
@@ -561,7 +561,7 @@ impl LinPool {
         self.rows[r as usize].coefs.clone()
     }
 
-    /// 列 `j` を含む行
+    /// 列 `j` を含む行 (番号 × 2 + 係数が負なら 1)
     pub(crate) fn rows_of(&self, j: usize) -> &[u32] {
         self.cols.get(j)
     }
@@ -731,8 +731,8 @@ impl LinPool {
         self.clock += 1;
         let r = self.rows.len() as u32;
         crate::noconst::see_pool(1, self.rows.len() + 1);
-        for &(j, _) in &coefs {
-            self.cols.push(j, r);
+        for &(j, a) in &coefs {
+            self.cols.push(j, r << 1 | u32::from(a < 0.0));
         }
         let card = ext.is_none() && card_k(p, &coefs, rhs).is_some();
         let dep = self.dep_mode || ext.is_some();
@@ -775,8 +775,8 @@ impl LinPool {
         }
         self.cols = super::listmap::ListMap::new(n);
         for (r, w) in self.rows.iter().enumerate() {
-            for &(j, _) in w.coefs.iter() {
-                self.cols.push(j, r as u32);
+            for &(j, a) in w.coefs.iter() {
+                self.cols.push(j, (r as u32) << 1 | u32::from(a < 0.0));
             }
         }
         self.all = true;
