@@ -44584,7 +44584,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.alns_srwin = (self.alns_srwin.1, (self.lns_ticks, self.alns_lns_gain));
             }
             let (wl, wg) = self.alns_srwin.0;
-            let r_lns = (self.alns_lns_gain - wg + r_tree * piece) / ((self.lns_ticks - wl).max(0.0) + piece) * self.alns_sr_frac();
+            let lns_w = (self.lns_ticks - wl).max(0.0) + piece;
+            // `t` ([`super::alns_cp::sr_tree_prior`]): 木の側にも ALNS-CP と同じ仮の 1 回 (手間 `LNS_CALL_MIN`、仮の 1 回を足さない r_lns の速さ) を足す。
+            // qiu では木の初めに Φ が減らず r_tree が 0 に張り付き、成功の割合が 0.005 でも share = 1 (割合 1.0) のままだった
+            let r_tree = if super::alns_cp::sr_tree_prior() {
+                let r_lns0 = (self.alns_lns_gain - wg) / lns_w * self.alns_sr_frac();
+                (((p0 - phi) - self.alns_lns_gain).max(0.0) + r_lns0 * piece) / (tree_tk + piece)
+            } else {
+                r_tree
+            };
+            let r_lns = (self.alns_lns_gain - wg + r_tree * piece) / lns_w * self.alns_sr_frac();
             return Some((r_lns, r_tree));
         }
         let (wl, wg) = self.alns_win.1;
