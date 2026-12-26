@@ -104,6 +104,19 @@ ss: time_limit 300.1s 解 -44.21938857 下界 -74.70541404 ノード 626 | サ�
      > MIP:   SUBFIX RENS try 1: target 0.57, fixing rate 0.57, depth 12834, 0 backtracks, 12542 free integer columns of 29239, status Some(Infeasible), nodes 0, accepted false, 6.09s (dive+sub 25.28s)
      > MIP:   SUBFIX RENS try 2: target 0.29, fixing rate 0.32, depth 6417, 0 backtracks, 19938 free integer columns of 29239, status Some(NodeLimit), nodes 55, accepted false, 18.98s (dive+sub 44.63s)
      最後の解: MIP: new incumbent -4.4219388572e1 at node 401 (207.86s) [tree ALNS-CP graph]
+bdef: time_limit 300.1s 解 -36.90801758 下界 -74.55039426 ノード 734 | サブ MIP 39 回 手間 31.1s (大きい順 6.0 6.0 4.9 0.8) | 停止 0 | 再スタート 0/0
+     > MIP:   SUBFIX RENS try 1: target 0.60, fixing rate 0.60, depth 13681, 0 backtracks, 11695 free integer columns of 29239, status Some(TimeLimit), nodes 0, accepted false, 5.24s (dive+sub 30.59s)
+     > MIP: root heuristic RINS: found (8.13s)
+     最後の解: MIP: new incumbent -3.6908017583e1 at node 301 (179.25s) [tree ALNS-CP graph]
+bsv: time_limit 300.5s 解 -31.68501797 下界 -75.85788264 ノード 0 | サブ MIP 4 回 手間 146.5s (大きい順 89.1 49.7 7.7 0.0) | 停止 1 | 再スタート 0/0
+     MIP: SUBSTOP: stopping a root sub-MIP (no improvement): 45.488s of work, last improvement at 22.723s, nodes 767, root LP 0.895s, no-solution budget 125.665s
+     > SSCTL taken: rows 901 cols 14502 budget 125.66s
+     > MIP: root heuristic root reduced cost: found (58.88s)
+     > SSCTL taken: rows 1174 cols 12742 budget 125.66s
+     > MIP:   SUBFIX RENS try 1: target 0.57, fixing rate 0.57, depth 12834, 0 backtracks, 12542 free integer columns of 29239, status Some(Infeasible), nodes 0, accepted false, 5.95s (dive+sub 24.35s)
+     > SSCTL taken: rows 1215 cols 20138 budget 125.66s
+     > MIP:   SUBFIX RENS try 2: target 0.29, fixing rate 0.32, depth 6417, 0 backtracks, 19938 free integer columns of 29239, status Some(TimeLimit), nodes 346, accepted false, 85.97s (dive+sub 110.73s)
+     最後の解: MIP: new incumbent -3.1685017974e1 at node 0 (117.31s) [root reduced cost]
 
 ## roi5alpha10n8 4T 種 1
 def: time_limit 300.1s 解 -36.42836688 下界 -73.67788748 ノード 26 | サブ MIP 2 回 手間 12.0s (大きい順 6.0 6.0) | 停止 0 | 再スタート 0/0
@@ -129,6 +142,31 @@ ss: time_limit 300.2s 解 -37.56058148 下界 -73.66604347 ノード 36 | サブ
      > MIP: PAR4ROLE s: vector length diving while waiting for 1 parallel sub-MIPs: none (12.22s), incumbent Some(-37.56058147743) -> Some(-37.56058147743) (125.76s)
      > MIP:   parallel sub-MIP (root reduced cost): status NodeLimit, nodes 500, objective None, 64.54s
      最後の解: MIP: new incumbent -3.7560581477e1 at node 0 (113.52s) [fractional diving]
+bdef: time_limit 300.1s 解 -40.2627197 下界 -73.75235258 ノード 383 | サブ MIP 7 回 手間 10.1s (大きい順 6.0 2.3 0.6 0.5) | 停止 0 | 再スタート 0/0
+     > MIP:   parallel sub-MIP started (root reduced cost): 14125 free columns of 106150
+     > MIP:   parallel sub-MIP started (LP face): 1183 free columns of 106150
+     > MIP:   SUBFIX RENS try 1: target 0.60, fixing rate 0.60, depth 16302, 0 backtracks, 11661 free integer columns of 29239, status Some(TimeLimit), nodes 0, accepted false, 6.92s (dive+sub 32.72s)
+     > MIP:   parallel sub-MIP started (RENS): 577 free columns of 106150
+     > MIP:   parallel sub-MIP (LP face): status Infeasible, nodes 0, objective None, 32.74s
+     > MIP: PAR4ROLE s: fractional diving while waiting for 2 parallel sub-MIPs: none (6.14s), incumbent Some(-13.69731787454) -> Some(-13.69731787454) (100.97s)
+     > MIP:   parallel sub-MIP (root reduced cost): status TimeLimit, nodes 285, objective None, 38.90s
+     > MIP:   RENS (more nodes) skipped: the parallel sub-MIP stopped at 27 of 500 nodes
+     > MIP:   parallel sub-MIP (RENS): status NodeLimit, nodes 27, objective Some(-34.11156349771), 6.15s
+     最後の解: MIP: new incumbent -4.0262719697e1 at node 201 (215.63s) [tree ALNS-CP random]
+bsv: time_limit 300.2s 解 -34.25341287 下界 -73.70933381 ノード 7 | サブ MIP 2 回 手間 27.4s (大きい順 21.7 5.7) | 停止 1 | 再スタート 0/0
+     MIP: SUBSTOP: stopping a root sub-MIP (no improvement): 18.401s of work, last improvement at 9.191s, nodes 124, root LP 0.170s, no-solution budget 113.042s
+     > MIP:   parallel sub-MIP started (root reduced cost): 14125 free columns of 106150
+     > MIP:   parallel sub-MIP started (LP face): 1183 free columns of 106150
+     > SSCTL taken: rows 880 cols 14125 budget 113.04s
+     > SSCTL taken: rows 1222 cols 11860 budget 113.04s
+     > MIP:   SUBFIX RENS try 1: target 0.60, fixing rate 0.60, depth 16302, 0 backtracks, 11661 free integer columns of 29239, status Some(TimeLimit), nodes 124, accepted true, 23.76s (dive+sub 46.76s)
+     > MIP: root heuristic RENS: found (46.78s)
+     > MIP:   parallel sub-MIP (LP face): status Infeasible, nodes 0, objective None, 46.78s
+     > MIP: PAR4ROLE s: fractional diving while waiting for 1 parallel sub-MIPs: none (6.94s), incumbent Some(-28.39036516841) -> Some(-28.39036516841) (112.46s)
+     > MIP:   parallel sub-MIP (root reduced cost): status TimeLimit, nodes 356, objective None, 53.72s
+     > SSCTL taken: rows 281 cols 450 budget 113.04s
+     > MIP: root heuristic RINS: found (9.85s)
+     最後の解: MIP: new incumbent -3.4253412875e1 at node 0 (122.31s) [RINS]
 
 ## uccase12 1T 種 1
 def: time_limit 300.0s 解 11507.40981 下界 11507.36991 ノード 257 | サブ MIP 41 回 手間 24.1s (大きい順 6.0 6.0 0.3 0.3) | 停止 0 | 再スタート 0/2
@@ -138,6 +176,17 @@ ss: time_limit 300.1s 解 11507.40506 下界 11507.3699 ノード 139 | サブ M
      > MIP: root heuristic randomized rounding: found (0.57s)
      > MIP: root heuristic root reduced cost: found (12.97s)
      最後の解: MIP: new incumbent 1.1468603492e4 at node 0 (28.78s) [root reduced cost]
+bdef: time_limit 300.1s 解 11507.40981 下界 11507.36991 ノード 269 | サブ MIP 41 回 手間 24.1s (大きい順 6.0 6.0 0.3 0.3) | 停止 0 | 再スタート 0/2
+     > MIP: root heuristic randomized rounding: found (0.50s)
+     最後の解: MIP: new incumbent 1.1468608241e4 at node 0 (14.59s) [randomized rounding]
+bsv: time_limit 300.1s 解 11507.40506 下界 11507.3699 ノード 139 | サブ MIP 47 回 手間 136.4s (大きい順 72.0 50.7 0.3 0.3) | 停止 2 | 再スタート 0/2
+     MIP: SUBSTOP: stopping a root sub-MIP (no improvement): 30.056s of work, last improvement at 9.591s, nodes 635, root LP 20.442s, no-solution budget 67.983s
+     MIP: SUBSTOP: stopping a root sub-MIP (no solution better than the outer bound): 67.985s of work, last improvement at -, nodes 3910, root LP 3.828s, no-solution budget 67.983s
+     > MIP: root heuristic randomized rounding: found (0.54s)
+     > SSCTL taken: rows 56270 cols 35716 budget 67.98s
+     > MIP: root heuristic root reduced cost: found (26.54s)
+     > SSCTL taken: rows 18443 cols 16135 budget 67.98s
+     最後の解: MIP: new incumbent 1.1468603492e4 at node 0 (41.35s) [root reduced cost]
 
 ## uccase12 4T 種 1
 def: time_limit 300.2s 解 11507.40506 下界 11507.37468 ノード 5466 | サブ MIP 58 回 手間 55.7s (大きい順 5.9 5.9 5.6 5.5) | 停止 0 | 再スタート 1/6
@@ -158,6 +207,26 @@ ss: time_limit 300.2s 解 11507.40506 下界 11507.38126 ノード 6390 | サブ
      > MIP: PAR4ROLE s: vector length diving while waiting for 1 parallel sub-MIPs: none (3.60s), incumbent Some(11468.603491635) -> Some(11468.603491635) (42.27s)
      > MIP:   parallel sub-MIP (root reduced cost): status NodeLimit, nodes 63, objective Some(11469.097936810307), 11.19s
      最後の解: MIP: new incumbent 1.1468603492e4 at node 0 (0.45s) [tree]
+bdef: time_limit 300.1s 解 11507.40506 下界 11507.37534 ノード 9908 | サブ MIP 60 回 手間 53.8s (大きい順 6.0 6.0 5.5 5.5) | 停止 0 | 再スタート 1/6
+     > MIP: root heuristic randomized rounding: found (0.71s)
+     > MIP:   parallel sub-MIP started (root reduced cost): 35716 free columns of 40305
+     > MIP:   parallel sub-MIP started (LP face): 18802 free columns of 40305
+     > MIP: PAR4ROLE s: fractional diving while waiting for 2 parallel sub-MIPs: found (8.70s), incumbent Some(11469.10380431) -> Some(11469.10239656) (36.17s)
+     > MIP:   parallel sub-MIP (LP face): status NodeLimit, nodes 500, objective Some(11468.6034916351), 8.71s
+     > MIP: PAR4ROLE s: vector length diving while waiting for 1 parallel sub-MIPs: none (6.11s), incumbent Some(11468.603491635) -> Some(11468.603491635) (42.71s)
+     > MIP:   parallel sub-MIP (root reduced cost): status NodeLimit, nodes 68, objective Some(11468.749510935311), 15.24s
+     最後の解: MIP: new incumbent 1.1468603492e4 at node 0 (0.45s) [tree]
+bsv: time_limit 300.7s 解 11507.40561 下界 11507.37313 ノード 21855 | サブ MIP 17 回 手間 24.3s (大きい順 5.9 5.9 3.2 2.9) | 停止 0 | 再スタート 3/5
+     > MIP: root heuristic randomized rounding: found (0.58s)
+     > MIP: root heuristic randomized rounding: found (0.63s)
+     > MIP: root heuristic interior rounding: found (3.41s)
+     > SSCTL taken: rows 18218 cols 12233 budget 9.67s
+     > SSCTL taken: rows 25735 cols 12248 budget 9.67s
+     > SSCTL taken: rows 19194 cols 12233 budget 9.67s
+     > SSCTL taken: rows 18327 cols 12248 budget 9.67s
+     > SSCTL taken: rows 25702 cols 12233 budget 9.67s
+     > MIP: root heuristic randomized rounding: found (0.31s)
+     最後の解: MIP: new incumbent 1.1468604018e4 at node 6789 (232.45s) [other thread (tree)]
 
 ## sing326 1T 種 1
 def: time_limit 300.0s 解 9583686.045 下界 7732832.224 ノード 104 | サブ MIP 40 回 手間 26.2s (大きい順 6.0 6.0 1.3 1.3) | 停止 0 | 再スタート 0/0
@@ -169,6 +238,19 @@ ss: time_limit 300.0s 解 7789557.78 下界 7732832.224 ノード 104 | サブ M
      > MIP:   SUBFIX RENS try 1: target 0.55, fixing rate 0.55, depth 4784, 0 backtracks, 16755 free integer columns of 37430, status Some(NodeLimit), nodes 84, accepted true, 18.59s (dive+sub 18.63s)
      > MIP: root heuristic RENS: found (18.64s)
      最後の解: MIP: new incumbent 7.7895577797e6 at node 101 (197.51s) [tree ALNS-CP random]
+bdef: time_limit 300.1s 解 9583686.045 下界 7732832.224 ノード 104 | サブ MIP 40 回 手間 26.2s (大きい順 6.0 6.0 1.3 1.3) | 停止 0 | 再スタート 0/0
+     > MIP:   SUBFIX RENS try 1: target 0.60, fixing rate 0.60, depth 4894, 0 backtracks, 14954 free integer columns of 37430, status Some(TimeLimit), nodes 0, accepted false, 2.70s (dive+sub 2.77s)
+     > MIP: root heuristic RENS: found (7.83s)
+     最後の解: MIP: new incumbent 9.5836860449e6 at node 0 (86.87s) [RENS]
+bsv: time_limit 300.0s 解 7789557.78 下界 7732832.224 ノード 103 | サブ MIP 26 回 手間 58.4s (大きい順 25.6 24.9 0.6 0.6) | 停止 2 | 再スタート 0/1
+     MIP: SUBSTOP: stopping a root sub-MIP (no improvement): 21.110s of work, last improvement at 10.474s, nodes 247, root LP 3.795s, no-solution budget 76.657s
+     MIP: SUBSTOP: stopping a root sub-MIP (no improvement): 19.999s of work, last improvement at 9.971s, nodes 216, root LP 4.468s, no-solution budget 76.657s
+     > SSCTL taken: rows 24856 cols 33831 budget 76.66s
+     > MIP: root heuristic root reduced cost: found (32.29s)
+     > SSCTL taken: rows 24167 cols 31901 budget 76.66s
+     > MIP:   SUBFIX RENS try 1: target 0.55, fixing rate 0.55, depth 4784, 0 backtracks, 16755 free integer columns of 37430, status Some(TimeLimit), nodes 216, accepted true, 28.77s (dive+sub 28.83s)
+     > MIP: root heuristic RENS: found (28.83s)
+     最後の解: MIP: new incumbent 7.7895577797e6 at node 101 (222.52s) [tree ALNS-CP random]
 
 ## sing326 4T 種 1
 def: time_limit 300.1s 解 9054412.832 下界 7740333.98 ノード 6 | サブ MIP 2 回 手間 6.5s (大きい順 6.0 0.5) | 停止 0 | 再スタート 0/0
@@ -189,6 +271,24 @@ ss: time_limit 300.1s 解 7787202.993 下界 7739442.156 ノード 107 | サブ 
      > MIP:   parallel sub-MIP (root reduced cost): status NodeLimit, nodes 112, objective Some(9599613.009292126), 17.72s
      > MIP: root heuristic RINS: found (3.16s)
      最後の解: MIP: new incumbent 7.7872029931e6 at node 0 (91.56s) [RINS]
+bdef: time_limit 300.1s 解 9054412.832 下界 7739442.156 ノード 40 | サブ MIP 2 回 手間 6.5s (大きい順 6.0 0.5) | 停止 0 | 再スタート 0/0
+     > MIP:   parallel sub-MIP started (root reduced cost): 33823 free columns of 55156
+     > MIP:   SUBFIX RENS try 1: target 0.60, fixing rate 0.60, depth 4866, 0 backtracks, 14968 free integer columns of 37433, status Some(TimeLimit), nodes 0, accepted false, 5.27s (dive+sub 5.33s)
+     > MIP:   parallel sub-MIP started (RENS): 16189 free columns of 55156
+     > MIP: PAR4ROLE s: fractional diving while waiting for 2 parallel sub-MIPs: none (17.10s), incumbent Some(311933004.20835733) -> Some(311933004.20835733) (111.09s)
+     > MIP:   parallel sub-MIP (root reduced cost): status TimeLimit, nodes 4, objective None, 22.45s
+     > MIP:   parallel sub-MIP (RENS): status Optimal, nodes 0, objective Some(9054412.831849355), 17.10s
+     最後の解: MIP: new incumbent 9.0544128319e6 at node 0 (114.89s) [RENS]
+bsv: time_limit 300.1s 解 9442670.208 下界 7739955.403 ノード 322 | サブ MIP 41 回 手間 41.5s (大きい順 28.3 0.6 0.5 0.4) | 停止 1 | 再スタート 0/0
+     MIP: SUBSTOP: stopping a root sub-MIP (no improvement): 24.159s of work, last improvement at 12.074s, nodes 404, root LP 3.986s, no-solution budget 51.870s
+     > MIP: root heuristic interior rounding: found (15.61s)
+     > MIP:   parallel sub-MIP started (root reduced cost): 33766 free columns of 55156
+     > SSCTL taken: rows 22774 cols 30053 budget 51.87s
+     > SSCTL taken: rows 27034 cols 33751 budget 51.87s
+     > MIP:   SUBFIX RENS try 1: target 0.60, fixing rate 0.60, depth 4914, 0 backtracks, 14907 free integer columns of 37433, status Some(TimeLimit), nodes 404, accepted true, 34.55s (dive+sub 34.59s)
+     > MIP: root heuristic RENS: found (34.60s)
+     > MIP:   parallel sub-MIP (root reduced cost): status TimeLimit, nodes 158, objective Some(9963125.371626567), 34.60s
+     最後の解: MIP: new incumbent 9.4426702081e6 at node 0 (113.01s) [RENS]
 
 ## highschool1-aigio 1T 種 1
 def: time_limit 300.1s 解 1666 下界 3.768413066e-15 ノード 7 | サブ MIP 3 回 手間 6.4s (大きい順 6.1 0.3 0.0) | 停止 0 | 再スタート 0/0
@@ -209,3 +309,112 @@ def: time_limit 300.2s 解 1998 下界 8.881784197e-14 ノード 85 | サブ MIP
 ss: time_limit 300.2s 解 1816 下界 8.881784197e-14 ノード 0 | サブ MIP 1 回 手間 150.3s (大きい順 150.3) | 停止 0 | 再スタート 0/0
      > MIP:   SUBFIX RENS try 1: target 0.60, fixing rate 0.60, depth 10276, 0 backtracks, 12512 free integer columns of 31282, status Some(TimeLimit), nodes 205, accepted false, 204.64s (dive+sub 204.68s)
      最後の解: MIP: new incumbent 1.8160000000e3 at node 0 (33.70s) [tree (LCG thread)]
+
+## seymour1 1T 種 1
+bdef: optimal 117.3s 解 410.7637014 下界 410.7637014 ノード 2553 | サブ MIP 27 回 手間 18.8s (大きい順 6.1 6.0 0.3 0.3) | 停止 0 | 再スタート 0/0
+     > MIP:   SUBFIX RENS try 1: target 0.60, fixing rate 0.60, depth 113, 0 backtracks, 81 free integer columns of 204, status Some(TimeLimit), nodes 0, accepted false, 3.33s (dive+sub 3.39s)
+     最後の解: MIP: new incumbent 2.3476370139e2 at node 1524 (75.05s) [tree]
+bsv: optimal 130.8s 解 410.7637014 下界 410.7637014 ノード 2091 | サブ MIP 18 回 手間 60.8s (大きい順 46.7 9.6 0.3 0.3) | 停止 1 | 再スタート 0/0
+     MIP: SUBSTOP: stopping a root sub-MIP (no solution better than the outer bound): 8.891s of work, last improvement at -, nodes 37, root LP 0.690s, no-solution budget 8.836s
+     > SSCTL taken: rows 4025 cols 781 budget 8.84s
+     > MIP:   SUBFIX RENS try 1: target 0.60, fixing rate 0.60, depth 113, 0 backtracks, 81 free integer columns of 204, status Some(Optimal), nodes 972, accepted true, 38.45s (dive+sub 38.51s)
+     > MIP: root heuristic RENS: found (38.51s)
+     > SSCTL taken: rows 4230 cols 791 budget 8.84s
+     最後の解: MIP: new incumbent 2.3476370139e2 at node 2040 (128.02s) [tree]
+
+## seymour1 4T 種 1
+bdef: optimal 54.3s 解 410.7637014 下界 410.7637014 ノード 3284 | サブ MIP 7 回 手間 7.7s (大きい順 6.0 0.3 0.3 0.3) | 停止 0 | 再スタート 0/0
+     > MIP:   SUBFIX RENS try 1: target 0.60, fixing rate 0.60, depth 118, 0 backtracks, 81 free integer columns of 204, status Some(TimeLimit), nodes 0, accepted false, 3.45s (dive+sub 3.60s)
+     最後の解: MIP: new incumbent 2.3476370139e2 at node 1001 (51.25s) [other thread (tree)]
+bsv: optimal 78.2s 解 410.7637014 下界 410.7637014 ノード 3177 | サブ MIP 15 回 手間 41.1s (大きい順 30.5 6.6 0.3 0.3) | 停止 2 | 再スタート 0/0
+     MIP: SUBSTOP: stopping a root sub-MIP (no improvement): 29.942s of work, last improvement at 14.949s, nodes 320, root LP 0.592s, no-solution budget 5.859s
+     MIP: SUBSTOP: stopping a root sub-MIP (no solution better than the outer bound): 5.909s of work, last improvement at -, nodes 26, root LP 0.690s, no-solution budget 5.859s
+     > SSCTL taken: rows 4025 cols 781 budget 5.86s
+     > MIP:   SUBFIX RENS try 1: target 0.60, fixing rate 0.60, depth 113, 0 backtracks, 81 free integer columns of 204, status Some(TimeLimit), nodes 320, accepted true, 26.78s (dive+sub 26.83s)
+     > MIP: root heuristic RENS: found (26.83s)
+     > SSCTL taken: rows 4230 cols 791 budget 5.86s
+     最後の解: MIP: new incumbent 2.3476370139e2 at node 769 (71.16s) [tree]
+
+## cmflsp50-24-8-8 1T 種 1
+bdef: time_limit 300.0s 解 - 下界 54777507.28 ノード 3187 | サブ MIP 3 回 手間 26.3s (大きい順 20.1 6.1 0.0) | 停止 0 | 再スタート 0/0
+bsv: time_limit 300.0s 解 57693605.75 下界 54688113.14 ノード 772 | サブ MIP 20 回 手間 195.5s (大きい順 190.0 0.3 0.3 0.3) | 停止 1 | 再スタート 0/0
+     MIP: SUBSTOP: stopping a root sub-MIP (no improvement): 189.729s of work, last improvement at 94.852s, nodes 4889, root LP 0.120s, no-solution budget 71.834s
+     > SSCTL taken: rows 1962 cols 14901 budget 71.83s
+     > MIP: root heuristic RENS: found (169.49s)
+     最後の解: MIP: new incumbent 5.7693605753e7 at node 0 (211.97s) [RENS]
+
+## cmflsp50-24-8-8 4T 種 1
+bdef: time_limit 300.0s 解 60634932.09 下界 54796329.69 ノード 7549 | サブ MIP 30 回 手間 14.7s (大きい順 6.1 0.3 0.3 0.3) | 停止 0 | 再スタート 0/0
+     > MIP:   parallel sub-MIP started (RENS): 14860 free columns of 16392
+     > MIP:   parallel sub-MIP started (RENS (LP before cuts)): 15079 free columns of 16392
+     > MIP:   parallel sub-MIP started (locks): 15054 free columns of 16392
+     > MIP:   parallel sub-MIP (locks): status Infeasible, nodes 0, objective None, 0.55s
+     > MIP: PAR4ROLE s: fractional diving while waiting for 2 parallel sub-MIPs: none (7.84s), incumbent None -> None (49.37s)
+     > MIP: PAR4ROLE s: vector length diving while waiting for 2 parallel sub-MIPs: found (5.45s), incumbent None -> Some(60634932.08860001) (54.82s)
+     > MIP: PAR4ROLE s: coefficient diving while waiting for 2 parallel sub-MIPs: none (7.81s), incumbent Some(60634932.08860001) -> Some(60634932.08860001) (62.63s)
+     > MIP: PAR4ROLE s: feasibility pump while waiting for 2 parallel sub-MIPs: none (10.31s), incumbent Some(60634932.08860001) -> Some(60634932.08860001) (72.95s)
+     > MIP:   parallel sub-MIP (RENS): status NodeLimit, nodes 500, objective None, 35.54s
+     > MIP:   parallel sub-MIP (RENS (LP before cuts)): paused at the node limit (500 nodes, objective None)
+     > MIP:   parallel sub-MIP (RENS (LP before cuts)): status NodeLimit, nodes 500, objective None, 35.53s
+     > MIP:   RENS (more nodes): resuming the paused parallel sub-MIP at 500 nodes (objective None, held 0.00s): node limit 500 -> 2000, time limit 52.71s, cutoff 6.0634932028e7
+     最後の解: MIP: new incumbent 6.0634932089e7 at node 0 (54.82s) [vector length diving]
+bsv: time_limit 300.0s 解 - 下界 54887611.71 ノード 10637 | サブ MIP 0 回 手間 0.0s (大きい順 ) | 停止 2 | 再スタート 0/0
+     MIP: SUBSTOP: stopping a root sub-MIP (no solution better than the outer bound): 31.760s of work, last improvement at -, nodes 103, root LP 0.293s, no-solution budget 31.752s
+     MIP: SUBSTOP: stopping a root sub-MIP (no solution better than the outer bound): 31.758s of work, last improvement at -, nodes 213, root LP 0.103s, no-solution budget 31.752s
+     > MIP:   parallel sub-MIP started (RENS): 14844 free columns of 16392
+     > MIP:   parallel sub-MIP started (RENS (LP before cuts)): 15079 free columns of 16392
+     > MIP:   parallel sub-MIP started (locks): 15054 free columns of 16392
+     > MIP:   parallel sub-MIP (locks): status Infeasible, nodes 0, objective None, 0.16s
+     > SSCTL taken: rows 1864 cols 14844 budget 31.75s
+     > SSCTL taken: rows 2227 cols 15079 budget 31.75s
+     > MIP: PAR4ROLE s: fractional diving while waiting for 2 parallel sub-MIPs: none (10.89s), incumbent None -> None (49.25s)
+     > MIP: PAR4ROLE s: vector length diving while waiting for 2 parallel sub-MIPs: none (7.59s), incumbent None -> None (56.84s)
+     > MIP:   parallel sub-MIP (RENS): status TimeLimit, nodes 213, objective None, 22.18s (stopped 0.04s after the stop request)
+     > MIP:   parallel sub-MIP (RENS (LP before cuts)): status TimeLimit, nodes 103, objective None, 22.18s (stopped 0.39s after the stop request)
+
+## net12 1T 種 1
+bdef: time_limit 300.0s 解 214 下界 131 ノード 316 | サブ MIP 66 回 手間 20.8s (大きい順 6.0 0.3 0.3 0.3) | 停止 0 | 再スタート 0/0
+     > MIP:   SUBFIX RENS try 1: target 0.28, fixing rate 0.28, depth 263, 0 backtracks, 800 free integer columns of 1107, status Some(TimeLimit), nodes 25, accepted false, 6.55s (dive+sub 6.56s)
+     最後の解: MIP: new incumbent 2.1400000000e2 at node 0 (12.48s) [tree (LCG)]
+bsv: time_limit 300.0s 解 214 下界 131 ノード 305 | サブ MIP 67 回 手間 39.6s (大きい順 24.7 0.3 0.3 0.3) | 停止 1 | 再スタート 0/0
+     MIP: SUBSTOP: stopping a root sub-MIP (no solution better than the outer bound): 23.183s of work, last improvement at -, nodes 96, root LP 1.464s, no-solution budget 22.971s
+     > SSCTL taken: rows 7973 cols 12122 budget 22.97s
+     > MIP:   SUBFIX RENS try 1: target 0.28, fixing rate 0.28, depth 263, 0 backtracks, 800 free integer columns of 1107, status Some(TimeLimit), nodes 96, accepted false, 25.86s (dive+sub 25.87s)
+     最後の解: MIP: new incumbent 2.1400000000e2 at node 0 (10.24s) [tree (LCG)]
+
+## net12 4T 種 1
+bdef: optimal 5.0s 解 214 下界 214 ノード 0 | サブ MIP 0 回 手間 0.0s (大きい順 ) | 停止 0 | 再スタート 0/0
+     最後の解: MIP: new incumbent 2.1400000000e2 at node 0 (1.99s) [Local-MIP]
+bsv: optimal 4.1s 解 214 下界 214 ノード 0 | サブ MIP 0 回 手間 0.0s (大きい順 ) | 停止 0 | 再スタート 0/0
+     最後の解: MIP: new incumbent 2.1400000000e2 at node 0 (1.83s) [Local-MIP]
+
+## netdiversion 1T 種 1
+bdef: time_limit 300.1s 解 290 下界 233 ノード 9 | サブ MIP 3 回 手間 7.0s (大きい順 6.0 0.8 0.2) | 停止 0 | 再スタート 0/1
+     > MIP:   SUBFIX RENS try 1: target 0.45, fixing rate 0.45, depth 28275, 0 backtracks, 70986 free integer columns of 127970, status Some(TimeLimit), nodes 0, accepted true, 3.37s (dive+sub 3.44s)
+     > MIP: root heuristic RENS: found (3.46s)
+     > MIP: root heuristic RINS: found (0.29s)
+     最後の解: MIP: new incumbent 2.9000000000e2 at node 0 (77.95s) [RINS]
+bsv: time_limit 300.1s 解 242 下界 233 ノード 3 | サブ MIP 2 回 手間 36.8s (大きい順 35.9 0.8) | 停止 0 | 再スタート 0/1
+     > SSCTL taken: rows 0 cols 2 budget 105.30s
+     > MIP:   SUBFIX RENS try 1: target 0.45, fixing rate 0.45, depth 28275, 0 backtracks, 70986 free integer columns of 127970, status Some(NodeLimit), nodes 102, accepted true, 32.62s (dive+sub 32.70s)
+     > MIP: root heuristic RENS: found (32.72s)
+     最後の解: MIP: new incumbent 2.4200000000e2 at node 0 (114.32s) [RENS]
+
+## netdiversion 4T 種 1
+bdef: time_limit 300.1s 解 242 下界 233 ノード 20 | サブ MIP 1 回 手間 0.2s (大きい順 0.2) | 停止 0 | 再スタート 0/1
+     > MIP:   parallel sub-MIP started (root reduced cost): 64658 free columns of 129180
+     > MIP:   parallel sub-MIP started (RENS): 25579 free columns of 129180
+     > MIP:   parallel sub-MIP (root reduced cost): status Infeasible, nodes 0, objective None, 1.74s
+     > MIP: PAR4ROLE s: fractional diving while waiting for 1 parallel sub-MIPs: none (0.81s), incumbent Some(623.0) -> Some(623.0) (72.70s)
+     > MIP:   parallel sub-MIP (RENS): status Infeasible, nodes 0, objective None, 0.82s
+     > MIP: root heuristic RINS: found (0.39s)
+     最後の解: MIP: new incumbent 2.4200000000e2 at node 11 (250.32s) [other thread (tree)]
+bsv: time_limit 300.1s 解 242 下界 233 ノード 17 | サブ MIP 1 回 手間 0.2s (大きい順 0.2) | 停止 0 | 再スタート 0/1
+     > MIP:   parallel sub-MIP started (root reduced cost): 64658 free columns of 129180
+     > MIP:   parallel sub-MIP started (RENS): 25579 free columns of 129180
+     > MIP:   parallel sub-MIP (root reduced cost): status Infeasible, nodes 0, objective None, 1.63s
+     > MIP: PAR4ROLE s: fractional diving while waiting for 1 parallel sub-MIPs: none (0.86s), incumbent Some(623.0) -> Some(623.0) (84.34s)
+     > MIP:   parallel sub-MIP (RENS): status Infeasible, nodes 0, objective None, 0.86s
+     > SSCTL taken: rows 0 cols 1 budget 92.84s
+     > MIP: root heuristic RINS: found (0.51s)
+     最後の解: MIP: new incumbent 2.4200000000e2 at node 11 (282.37s) [other thread (tree)]

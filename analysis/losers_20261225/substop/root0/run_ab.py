@@ -24,6 +24,7 @@ def _unmark(*_):
 atexit.register(_unmark); signal.signal(signal.SIGTERM, lambda *a: sys.exit(143))
 env0 = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
 env0["OPENBLAS_NUM_THREADS"] = "1"; env0["PYTHONPATH"] = str(WT / "python")
+CPU = next(l.split(":", 1)[1].strip() for l in open("/proc/cpuinfo") if l.startswith("model name"))  # 台が再起動で変わることがある
 for p, solver, seed, tl, tag, extra in JOBS:
     if (tag, Path(p).stem if p.endswith(".mps") else p, seed, solver) in done: continue
     mps = Path(p) if p.endswith(".mps") else rb.fetch(p, MAIN / ".miplib_cache")
@@ -54,5 +55,5 @@ for p, solver, seed, tl, tag, extra in JOBS:
     dc = next((json.loads(l[9:]) for l in errs.splitlines() if l.startswith("DYNCOUNT {")), None)
     with gzip.open(LOGS / f"{tag}_{p}_s{seed}{'' if th == '1' else '_t' + th}_{solver}.log.gz", "wt") as f: f.write(out + "\n" + errs)
     with open(OUT, "a") as f:
-        f.write(json.dumps({"tag": tag, "problem": p, "solver": solver, "seed": seed, "tl": tl, "env": extra, "threads": int(th), "src": SRC, "result": res, "dyncount": dc, "wall": round(time.time() - t0, 1), "at": time.strftime("%m-%d %H:%M:%S")}) + "\n")
+        f.write(json.dumps({"tag": tag, "problem": p, "solver": solver, "seed": seed, "tl": tl, "env": extra, "threads": int(th), "src": SRC, "cpu": CPU, "result": res, "dyncount": dc, "wall": round(time.time() - t0, 1), "at": time.strftime("%m-%d %H:%M:%S")}) + "\n")
     print(tag, p, seed, solver, res.get("status"), res.get("time"), res.get("bound"), flush=True)

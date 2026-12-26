@@ -2396,6 +2396,53 @@ pub(super) fn take_warm_factored() -> bool {
 }
 
 thread_local! {
+    /// `ENOMOTO_MIP_SB_FRESH_LU` ([`super::mip_lp::sb_fresh_on`]): 次の warm start で渡された基底を一から分解したら、分解したての LU・分解の手間・
+    /// 基底の列の中身の鍵を控える ([`take_fresh_out`] で取り出す)
+    static FRESH_CAPTURE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static FRESH_OUT: std::cell::RefCell<Option<FreshLu>> = const { std::cell::RefCell::new(None) };
+    /// 次の warm start で、一から分解する代わりに使う分解したての LU (鍵が合うときだけ)
+    static FRESH_IN: std::cell::RefCell<Option<FreshLu>> = const { std::cell::RefCell::new(None) };
+    /// 数え (診断): (控えた回数, 使い回した回数)
+    static FRESH_STATS: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+/// `ENOMOTO_MIP_SB_FRESH_LU` の数え (このスレッドの、控えた回数と使い回した回数)
+pub(crate) fn fresh_stats() -> (u64, u64) {
+    FRESH_STATS.with(|c| c.get())
+}
+
+/// 分解したての LU ([`FRESH_OUT`]・[`FRESH_IN`]): (基底の列, LU, 分解で増えた手間 ([`crate::ticks::raw`] の差), 基底の列の中身の鍵)
+pub(crate) type FreshLu = (Vec<usize>, std::sync::Arc<sparse_lu::FtLu>, [u64; crate::ticks::NK], u64);
+
+pub(crate) fn set_fresh_capture(on: bool) {
+    FRESH_CAPTURE.with(|c| c.set(on));
+}
+
+pub(crate) fn take_fresh_out() -> Option<FreshLu> {
+    FRESH_OUT.with(|f| f.borrow_mut().take())
+}
+
+pub(crate) fn set_fresh_in(f: Option<FreshLu>) {
+    FRESH_IN.with(|x| *x.borrow_mut() = f);
+}
+
+/// 基底の列 `wb` の中身 (行の数・列の番号・各列の非零の行と値のビット) の鍵。同じ鍵なら同じ基底の行列とみなす (手間は数えない)
+fn fresh_key(std: &StdForm, wb: &[usize]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (std.n_rows, std.n_total).hash(&mut h);
+    for &j in wb {
+        j.hash(&mut h);
+        if j < std.n_total {
+            for &(i, v) in std.cols.col(j) {
+                (i, v.to_bits()).hash(&mut h);
+            }
+        }
+    }
+    h.finish()
+}
+
+thread_local! {
     /// 次の [`solve_slope_intercept_dual`] の 1 回だけ、全スラック基底の代わりに使う基底 (列番号、長さ `m`)。
     static WARM_BASIS: std::cell::RefCell<Option<Vec<usize>>> = const { std::cell::RefCell::new(None) };
 }
@@ -2610,8 +2657,32 @@ fn warm_start_basis(
             }
         }
         _ => {
-            let Some(l) = refactorize(std, &pos, None) else {
-                return false;
+            // `ENOMOTO_MIP_SB_FRESH_LU`: 同じ基底の行列を前に一から分解した LU が渡されていれば、分解の代わりにその写しを使い、
+            // 分解の手間を同じだけ数える (`refactorize(std, &pos, None)` は基底と行列だけで決まるので LU は同じ。道筋を変えない)
+            let fresh = FRESH_IN.with(|f| f.borrow_mut().take()).filter(|f| f.0.as_slice() == wb && f.3 == fresh_key(std, wb));
+            let l = match fresh {
+                Some((_, l, tk, _)) => {
+                    if refac_deadline_stop() {
+                        return false;
+                    }
+                    crate::ticks::add_raw(&tk);
+                    FRESH_STATS.with(|c| c.set((c.get().0, c.get().1 + 1)));
+                    sparse_lu::FtLu::clone(&l)
+                }
+                None => {
+                    let cap = FRESH_CAPTURE.with(|c| c.replace(false));
+                    let tk0 = cap.then(crate::ticks::raw);
+                    let Some(l) = refactorize(std, &pos, None) else {
+                        return false;
+                    };
+                    if let Some(t0) = tk0 {
+                        let t1 = crate::ticks::raw();
+                        let d: [u64; crate::ticks::NK] = std::array::from_fn(|k| t1[k].wrapping_sub(t0[k]));
+                        FRESH_OUT.with(|f| *f.borrow_mut() = Some((wb.to_vec(), std::sync::Arc::new(l.clone()), d, fresh_key(std, wb))));
+                        FRESH_STATS.with(|c| c.set((c.get().0 + 1, c.get().1)));
+                    }
+                    l
+                }
             };
             WARM_FACTORED.with(|c| c.set(true));
             l
@@ -2950,6 +3021,20 @@ fn lower_bound_from_basis(std: &StdForm, basis: &[usize], lu: &sparse_lu::FtLu) 
         }
     }
     let _bd = BoundDone;
+    let y = bound_duals(std, basis, lu);
+    if env_str!("ENOMOTO_DEBUG_LB_BAD").is_some() {
+        lb_bad_report(std, basis, &y);
+    }
+    lower_bound_at(std, &y)
+}
+
+/// 下界の値そのものを、打ち切り値との比べのほかにも使うか (進みの見張り [`ExtProgress`]・差し替えの試作 [`ExtLive`]・数え [`ProgSer`])
+fn bound_value_needed() -> bool {
+    EXT_PROG.with(|x| x.get()).is_some() || EXT_LIVE_ON.with(|x| x.get()) || PROG_SER_ON.with(|x| x.get()) || dcl::on()
+}
+
+/// 今の基底の双対 `y = B^{-T} c_B` (真の費用)。打ち切りで止めたときに双対証明に使えるよう [`BOUND_DUALS`] に残す
+fn bound_duals(std: &StdForm, basis: &[usize], lu: &sparse_lu::FtLu) -> Vec<f64> {
     // この計算の分を診断 `ENOMOTO_SIMPLEX_LUCLOCK_LOG` 用に [`LUCLOCK_BOUND`] に数える
     struct TickCount<'a>(&'a sparse_lu::FtLu, u64);
     impl Drop for TickCount<'_> {
@@ -2970,12 +3055,14 @@ fn lower_bound_from_basis(std: &StdForm, basis: &[usize], lu: &sparse_lu::FtLu) 
     }
     // 打ち切りで止めたときに双対証明に使えるよう、この双対を残す
     BOUND_DUALS.with(|b| b.borrow_mut().clone_from(&y));
-    if env_str!("ENOMOTO_DEBUG_LB_BAD").is_some() {
-        lb_bad_report(std, basis, &y);
-    }
+    y
+}
+
+/// 双対 `y` での下界 `L(y)` (式は [`lower_bound_from_basis`])
+fn lower_bound_at(std: &StdForm, y: &[f64]) -> f64 {
     let ymax = y.iter().fold(0.0f64, |a, v| a.max(v.abs()));
     let tiny = 1e-9 * (1.0 + ymax);
-    let mut lb: f64 = std.b.iter().zip(&y).map(|(b, y)| b * y).sum();
+    let mut lb: f64 = std.b.iter().zip(y).map(|(b, y)| b * y).sum();
     // 診断 `ENOMOTO_MIP_NODECUT_STAT` ([`ExtLive`] を付けた求解): 下界が -inf になる列 (境界が無限で被約費用の符号が逆) を
     // 飛ばした値 (正しい下界ではない) を [`LB_RELAXED`] に残す (その列がなければ途中で止まっていた反復の見積もり用)
     let diag = EXT_LIVE_ON.with(|x| x.get());
@@ -6354,6 +6441,18 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 }
             }
             if !cut_noclock {
+                // 今の基底解の真の目的値 `z = c·x` は、費用をずらしている間も下界 `L(y)` 以上 (弱双対)。`z` が打ち切り値に届かなければ検査は
+                // 必ず落ちるので、下界の値を使う所がほかになければ、全部の列の被約費用の計算を省く。BTRAN は手間の時計と再分解の時計を
+                // 進めるので残す (量が値の疎らさで決まり、解かずには同じ分を足せない)。`z` の丸めの分だけ余裕を見る。
+                // 近道 (`fast`) で落ちなかった検査は、同じ `z` をもう見ているので飛ばす
+                if !fast && !bound_value_needed() && x_b_slope.iter().all(|&s| s == 0.0) {
+                    let cut = ext_cutoff();
+                    if let Some(z) = cur_obj().filter(|&z| z + 1e-9 * (1.0 + z.abs()) <= cut) {
+                        let _y = bound_duals(std, &basis, &lu);
+                        debug_assert!(lower_bound_at(std, &_y) <= cut, "省いた検査の下界が打ち切り値 {cut} を越える (z {z})");
+                        return (z, false);
+                    }
+                }
                 return (lower_bound_from_basis(std, &basis, &lu), false);
             }
             let (tk, st) = (crate::ticks::snap(), lu.synth_tick());

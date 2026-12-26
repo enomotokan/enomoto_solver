@@ -43,9 +43,14 @@ pub(crate) fn sr_sym_prior() -> bool {
     env_str!("ENOMOTO_MIP_ALNSSR").is_some_and(|v| v.contains('s'))
 }
 
-/// 試作 `ENOMOTO_MIP_ALNSSR` の `z`: Φ と ALNS-CP の手柄で、主ギャップを割る大きさを測り始めの max(|暫定解|, 1) に固定する
+/// 試作 `ENOMOTO_MIP_ALNSSR` の `z`: Φ と ALNS-CP の手柄で、主ギャップを割らない (暫定解 − 下界をそのまま使う。割る大きさは share で約分される)
 pub(crate) fn sr_fixed_scale() -> bool {
     env_str!("ENOMOTO_MIP_ALNSSR").is_some_and(|v| v.contains('z'))
+}
+
+/// 試作 `ENOMOTO_MIP_ALNSSR` の `l`: 成果を直前の Φ に対する割合の対数で数える (`z`・`s`・`t` より先に見る)
+pub(crate) fn sr_log() -> bool {
+    env_str!("ENOMOTO_MIP_ALNSSR").is_some_and(|v| v.contains('l'))
 }
 
 pub(crate) fn budget_on() -> bool {

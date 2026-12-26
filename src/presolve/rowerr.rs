@@ -20,6 +20,8 @@ pub(crate) static STAT: [std::sync::atomic::AtomicU64; 12] = [const { std::sync:
 
 thread_local! {
     static TAB: RefCell<HashMap<u64, f64>> = RefCell::new(HashMap::default());
+    /// 桁落ちしたが、その行の境界への効きが小さいので表に入れなかった行の誤差 ([`from_err`])
+    static SMALL: RefCell<HashMap<u64, f64>> = RefCell::new(HashMap::default());
     /// 表が空でないか
     static ANY: Cell<bool> = const { Cell::new(false) };
     /// 入れ子の求解の深さ ([`Scope`])
@@ -41,6 +43,7 @@ fn reset() {
     if ANY.with(|a| a.replace(false)) {
         TAB.with(|t| t.borrow_mut().clear());
     }
+    SMALL.with(|t| t.borrow_mut().clear());
 }
 
 /// MIP の求解の範囲。このスレッドで一番外のものの始めと終わりに表を空にする (後で解く別の問題に前の問題の行を残さない。
@@ -71,12 +74,12 @@ pub(crate) fn snapshot() -> Option<HashMap<u64, f64>> {
 
 /// 手伝いのスレッドで、親の表の写し ([`snapshot`]) を使う範囲。中のサブ MIP の [`Scope`] に消されないよう深さを 1 にし、終わりに元へ戻す
 /// (スレッドプールの使い回しや、待ちの間に別の求解の仕事を引き受けた時に混ざらない)
-pub(crate) struct Carried(HashMap<u64, f64>, bool, usize);
+pub(crate) struct Carried(HashMap<u64, f64>, bool, usize, HashMap<u64, f64>);
 
 impl Carried {
     pub(crate) fn enter(tab: Option<HashMap<u64, f64>>) -> Self {
         let any = tab.is_some();
-        Carried(TAB.with(|t| t.replace(tab.unwrap_or_default())), ANY.with(|a| a.replace(any)), DEPTH.with(|d| d.replace(1)))
+        Carried(TAB.with(|t| t.replace(tab.unwrap_or_default())), ANY.with(|a| a.replace(any)), DEPTH.with(|d| d.replace(1)), SMALL.with(|t| t.take()))
     }
 }
 
@@ -85,6 +88,7 @@ impl Drop for Carried {
         TAB.with(|t| t.replace(std::mem::take(&mut self.0)));
         ANY.with(|a| a.set(self.1));
         DEPTH.with(|d| d.set(self.2));
+        SMALL.with(|t| t.replace(std::mem::take(&mut self.3)));
     }
 }
 
@@ -115,6 +119,19 @@ pub(crate) fn get(row: impl Iterator<Item = (usize, f64)> + Clone) -> f64 {
     TAB.with(|t| t.borrow().get(&k).copied().unwrap_or(0.0))
 }
 
+/// 代入・畳み込みで元の行 (ピボット行) の誤差として伝える値。表の値に加えて、小さいので表に入れなかった誤差 (`SMALL`) も読む: その行だけを見る伝播には
+/// 効かなくても、ピボットの比が大きい行へ代入すると `比 × 誤差` に広がる。fuzz_frac の種 8804 は、右辺が 2.2e6 から 121.5 に縮んだ行の誤差 1e-9 が
+/// 比 7e4 の代入で 7e-5 になり、整数だけが残ったその行を LCG が「解なし」と閉じた (analysis/infeas_20261224 の 14 節)。
+/// `ENOMOTO_T_ROWERR_SMALL=0` で以前の動き
+fn from_err(row: impl Iterator<Item = (usize, f64)> + Clone) -> f64 {
+    if SMALL.with(|t| t.borrow().is_empty()) {
+        return get(row);
+    }
+    let k = key(row);
+    let f = |t: &RefCell<HashMap<u64, f64>>| t.borrow().get(&k).copied().unwrap_or(0.0);
+    TAB.with(f).max(SMALL.with(f))
+}
+
 /// 行の誤差を表に入れる。境界の候補への効き `err / min|a_j|` が [`PROPAGATE_EPS`] 以下の行は入れない (`relax_rounding` の
 /// 「見積もりが `PROPAGATE_EPS` 以下なら何もしない」と同じ決まり。ふつうの問題の 1e-13 ほどの桁落ちはここで落ちる)。
 /// ただし、元の行から引き継いだ誤差があるとき (`known`) は小さくても捨てない: 係数の比が 1e5 の次の行がその境界を読むと、6.8e-10 のずれが
@@ -126,6 +143,14 @@ fn put(row: &[(usize, f64)], err: f64, known: bool) -> f64 {
     let small = row.iter().filter(|t| t.1 != 0.0).fold(f64::INFINITY, |m, t| m.min(t.1.abs()));
     let keep = known && err > 0.0 && tunable!("ENOMOTO_T_ROWERR_KEEP", 1usize, usize) & if row.len() == 1 { 1 } else { 2 } != 0;
     if row.is_empty() || !(keep || err > PROPAGATE_EPS * small) {
+        if row.len() > 1 && err > 0.0 && tunable!("ENOMOTO_T_ROWERR_SMALL", 1usize, usize) != 0 {
+            let k = key(row.iter().copied());
+            SMALL.with(|t| {
+                let mut t = t.borrow_mut();
+                let e = t.entry(k).or_insert(0.0);
+                *e = e.max(err);
+            });
+        }
         return 0.0;
     }
     count(if err > PROPAGATE_EPS * small { 0 } else { 11 });
@@ -167,8 +192,8 @@ pub(crate) struct Rewrite<'a> {
     ub: &'a [f64],
     scale_old: f64,
     scale_new: f64,
-    /// `old` の表の値。表に書いたら `None` に戻す
-    err_old: Option<f64>,
+    /// `old` の誤差 ([`from_err`]) と、表の値があるか。表に書いたら `None` に戻す
+    err_old: Option<(f64, bool)>,
 }
 
 impl<'a> Rewrite<'a> {
@@ -178,18 +203,18 @@ impl<'a> Rewrite<'a> {
 
     pub(crate) fn note(&mut self, pivot: &[(usize, f64)], pivot_rhs: f64, factor: f64) -> f64 {
         let old = self.old;
-        let err_old = *self.err_old.get_or_insert_with(|| get(old.iter().copied()));
+        let (err_old, known_old) = *self.err_old.get_or_insert_with(|| (from_err(old.iter().copied()), get(old.iter().copied()) > 0.0));
         // 照合 `ENOMOTO_LP_MEMLP_CHECK=1`: 使い回した値が、今の表から計り直した値と同じか
         if crate::simplex::slope_intercept_dual::memlp_check() {
-            assert_eq!(err_old.to_bits(), get(old.iter().copied()).to_bits(), "ROWERR: 使い回した行の誤差が表と違う");
+            assert_eq!(err_old.to_bits(), from_err(old.iter().copied()).to_bits(), "ROWERR: 使い回した行の誤差が表と違う");
         }
-        let from = err_old + factor.abs() * get(pivot.iter().copied());
+        let from = err_old + factor.abs() * from_err(pivot.iter().copied());
         let op = f64::EPSILON * (self.scale_old + factor.abs() * scale(pivot, pivot_rhs, self.lb, self.ub));
         let err = from + op;
         // 今の大きさから見た見積もり (`relax_rounding` の 4 ε) で足りる行は入れない
         if err > 4.0 * f64::EPSILON * self.scale_new {
             self.err_old = None;
-            put(self.new, err, from > 0.0)
+            put(self.new, err, known_old || get(pivot.iter().copied()) > 0.0)
         } else {
             0.0
         }
@@ -213,9 +238,15 @@ pub(crate) fn bound_row(pivot: &[(usize, f64)], rhs: f64, side: f64, new: &[(usi
     put(new, err, true)
 }
 
+/// 誤差が `err` と分かっている行 `new` を表に入れる (MIP 側の疎化 `mip::sparsify_rows_highs`)。返り値は [`put`] と同じ
+pub(crate) fn tag(new: &[(usize, f64)], err: f64) -> f64 {
+    if err > 0.0 { put(new, err, true) } else { 0.0 }
+}
+
 /// 誤差のある行 `old` を `new` に書き換えたとき、誤差を引き継ぐ。返り値は [`put`] と同じ
 pub(crate) fn carry(old: &[(usize, f64)], new: &[(usize, f64)]) -> f64 {
-    if any() { put(new, get(old.iter().copied()), true) } else { 0.0 }
+    let known = get(old.iter().copied()) > 0.0;
+    put(new, from_err(old.iter().copied()), known)
 }
 
 /// 固定列の項を右辺へ移した行 (`old` → `new`、右辺 `new_rhs`) の誤差を引き継ぐ ([`carry`])。`ENOMOTO_T_ROWERR_FOLD` (既定 1、0 で以前の動き。analysis/widecoef_20261224 の 27 節) では、移した量の和 `moved`
@@ -225,9 +256,9 @@ pub(crate) fn folded(old: &[(usize, f64)], new: &[(usize, f64)], new_rhs: f64, m
     if moved == 0.0 || tunable!("ENOMOTO_T_ROWERR_FOLD", 1usize, usize) == 0 || !on() {
         return carry(old, new);
     }
-    let from = get(old.iter().copied());
-    let err = from + f64::EPSILON * moved;
-    if err > 4.0 * f64::EPSILON * scale(new, new_rhs, lb, ub) || from > 0.0 { put(new, err, from > 0.0) } else { 0.0 }
+    let known = get(old.iter().copied()) > 0.0;
+    let err = from_err(old.iter().copied()) + f64::EPSILON * moved;
+    if err > 4.0 * f64::EPSILON * scale(new, new_rhs, lb, ub) || known { put(new, err, known) } else { 0.0 }
 }
 
 /// 列の番号を付け替えた問題 (`mip::subcompact`) の行の表を作る。指紋は列の番号を含むので、元の番号の表のままでは引けない。
@@ -304,6 +335,27 @@ mod tests {
         reset();
     }
 
+    /// 境界への効きが小さい誤差は表に入らず (伝播は読まない)、比の大きい代入でほかの行へ移ると表に入る
+    #[test]
+    fn small_errors_reach_the_next_row_through_a_steep_pivot() {
+        reset();
+        let (lb, ub) = ([0.0; 4], [20.0; 4]);
+        // [`folded`] が誤差を数えるのは MIP の前処理の中だけ
+        crate::presolve::INT_MASK.with(|m| *m.borrow_mut() = Some(std::rc::Rc::new(vec![true, false, true, true])));
+        // 右辺 2.2e6 -> 121.5: 誤差 1e-9 は係数 11 の行の境界には効かない
+        let piv = [(0, 11.5), (1, 11.0)];
+        assert_eq!(folded(&[(0, 11.5), (1, 11.0), (2, 744063.25)], &piv, 121.5, 4.5e6, &lb, &ub), 0.0);
+        assert!(!any() && from_err(piv.iter().copied()) > 9e-10);
+        // 比 7e4 の代入
+        let f = 764594.0 / 11.0;
+        let new = [(0, -11.5 * f), (3, 23.5)];
+        let _ = note(&[(1, 764594.0), (3, 23.5)], 7.6e6, &piv, 121.5, f, &new, 7.6e6 - 121.5 * f, &lb, &ub);
+        assert!(get(new.iter().copied()) > 6e-5);
+        crate::presolve::INT_MASK.with(|m| *m.borrow_mut() = None);
+        reset();
+        assert_eq!(from_err(piv.iter().copied()), 0.0);
+    }
+
     /// 固定列を右辺へ移して桁落ちした行の誤差は、印を入れたときだけ表に入る (既定は前と同じ)
     #[test]
     fn folded_rows_are_not_tagged_by_default() {
@@ -341,9 +393,10 @@ mod tests {
                     let e = if reuse {
                         rw.note(p, 1e8, f)
                     } else {
-                        let from = get(old.iter().copied()) + f.abs() * get(p.iter().copied());
+                        let from = from_err(old.iter().copied()) + f.abs() * from_err(p.iter().copied());
+                        let known = get(old.iter().copied()) > 0.0 || get(p.iter().copied()) > 0.0;
                         let err = from + f64::EPSILON * (scale(&old, old_rhs, &lb, &ub) + f.abs() * scale(p, 1e8, &lb, &ub));
-                        if err > 4.0 * f64::EPSILON * scale(&new, new_rhs, &lb, &ub) { put(&new, err, from > 0.0) } else { 0.0 }
+                        if err > 4.0 * f64::EPSILON * scale(&new, new_rhs, &lb, &ub) { put(&new, err, known) } else { 0.0 }
                     };
                     e.to_bits()
                 }).collect();
