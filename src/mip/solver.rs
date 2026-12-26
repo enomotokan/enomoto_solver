@@ -50286,6 +50286,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.verbose && self.snap.is_none() && !self.params.submip && self.pool_tid == 0 {
             let r = crate::ticks::raw();
             eprintln!("MIP: TICKS cpu {:.3} total {:.0} {}", super::cap_clock(), crate::ticks::total(), (0..crate::ticks::NK).map(|k| format!("{} {}", crate::ticks::NAMES[k], r[k])).collect::<Vec<_>>().join(" "));
+            // 別スレッドを待った手間 (札 `ENOMOTO_MIP_TICKPAR` で足す量。足していなくても出す)
+            let w = crate::ticks::waits();
+            eprintln!("MIP: TICKPAR waits a {:.4e} b {:.4e} c {:.4e}", w[0], w[1], w[2]);
         }
         // 試作 `ENOMOTO_MIP_GEN_LAZY` の数 (詳しい表示でなくても診断 `ENOMOTO_MIP_DIAG_GENLAZY` なら出す。計測の台本が拾う)
         if genlazy::on() && !self.params.verbose && env_str!("ENOMOTO_MIP_DIAG_GENLAZY").is_some() && self.gen_lazy_stats[0] > 0 && !self.params.submip {
