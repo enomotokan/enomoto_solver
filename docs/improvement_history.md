@@ -15544,3 +15544,11 @@ analysis/wrongans_20261224/README.md (直し 3・4、8be29760b)、analysis/inter
   cost266-UUE・turama・eilA101-2 は効きなし。初めに書いた 0.81・0.85・0.86 は 1 回ずつの測定の揺れで、取り消し (analysis/waste2_20261226 の 5 節)。
   (1 回だけの測定では、supportcase12 の同じ反復数の強分枝で 0.54、解ける 25 問で 0.969。)
 - 確かめ: 25 問で状態・ノード数・目的値が一致、check_default 一致、fuzz 15 本は 1T・4T とも誤り 0。
+- 命令数 (cachegrind、cost266-UUE 1T、ノード 300 まで、反復数は同じ) は直し前の 0.989。
+
+## 2026-12-26: カットの小さい項の打ち消し前の大きさを、ハッシュの表でなく列の番号で引く (道筋は同じ、札なし)
+
+記録: analysis/waste2_20261226/README.md の 7 節。
+- `separation.rs` の `add_col_mag` が、集約した行の全部の項で SipHash の表を引いていた (air05 1T の CPU の 10%、nursesched-sprint02 の 8%)。使い回しの配列に替えた。
+- 1T・交互に 3 回の秒の中央値: air05 36.2 → 28.7 (0.79)、nursesched-sprint02 28.3 → 27.4 (揺れの範囲)。
+- 確かめ: 25 問で状態・ノード数・目的値が一致。fuzz 15 本は 1T・4T とも誤り 0、check_default 一致。
