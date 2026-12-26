@@ -4,6 +4,7 @@ python3 gen.py 置き場 型 種の始め 個数 [大きさの倍率]
 型: bp (箱詰め、対称) / bp2 (bp59 と同じ型の箱詰め、FFD が下限より多いものだけ) / gapi (同じ機械の一般化割り当て、対称) / gapu (違う機械の一般化割り当て) /
     bpc (独立な bp2 を 2〜3 個、成分分解) / bpo (bp2 + 連続のはみ出し) / bpi (需要つき、一般整数) / bpp (容量 2〜3 種、部分的な対称) /
     mkpd (mkp の品を写した平行な列) / cfls (同じ施設を並べた施設配置、連続の割り当て) /
+    mmx (最小最大: 目的は連続列 T 1 本、速さの違う機械 + 同じ機械に置けない組) /
     col (彩色、対称) / pcmax (同じ機械の並列機械 Cmax、対称) / rcmax (違う機械の並列機械 Cmax) /
     cfl (容量つき施設配置、単一の供給) / mkp (多次元ナップサック) / fcnf (固定費つきの流れ) / seq (大 M の順序づけ、1 機械・到着時刻・重みつき完了時刻)
 みな最小化。種は random.Random(型の名前 + 種) で決まる。
@@ -245,9 +246,23 @@ def cfls(g, f):
     return m
 
 
+def mmx(g, f):
+    """目的が連続列 1 本の最小最大: 仕事を K 台に割り当て、各機械の負荷 / 速さ の最大 T を小さく。速さは 2〜3 種 (部分的な対称)、同じ機械に置けない組つき。"""
+    n = g.randint(24, 40); K = g.randint(4, 7)
+    sp = g.sample([1, 1.5, 2, 3], g.randint(2, 3)); s = sorted(g.choice(sp) for _ in range(K))
+    p = [g.randint(10, 99) for _ in range(n)]
+    E = {tuple(sorted(g.sample(range(n), 2))) for _ in range(n // 2)}
+    m = M('mmx'); T = m.var(0, INF, 1, False); x = [[m.var() for _ in range(K)] for _ in range(n)]
+    for j in range(n): m.row([(x[j][k], 1) for k in range(K)], 1, 1)
+    for k in range(K): m.row([(x[j][k], p[j]) for j in range(n)] + [(T, -s[k])], hi=0)
+    for a, b in E:
+        for k in range(K): m.row([(x[a][k], 1), (x[b][k], 1)], hi=1)
+    return m
+
+
 T = dict(bp=bp, bp2=bp2, gapi=lambda g, f: gap(g, f, True), gapu=lambda g, f: gap(g, f, False), col=col,
          pcmax=lambda g, f: cmax(g, f, True), rcmax=lambda g, f: cmax(g, f, False), cfl=cfl, mkp=mkp, fcnf=fcnf, seq=seq,
-         bpc=bpc, bpo=bpo, bpi=bpi, bpp=bpp, mkpd=mkpd, cfls=cfls)
+         bpc=bpc, bpo=bpo, bpi=bpi, bpp=bpp, mkpd=mkpd, cfls=cfls, mmx=mmx)
 if __name__ == '__main__':
     D = Path(sys.argv[1]); D.mkdir(parents=True, exist_ok=True); t = sys.argv[2]; s0, k = int(sys.argv[3]), int(sys.argv[4])
     f = int(sys.argv[5]) if len(sys.argv) > 5 else 1
