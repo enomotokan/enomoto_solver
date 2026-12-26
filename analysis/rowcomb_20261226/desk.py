@@ -391,6 +391,7 @@ if PD:
         return False
     X0 = lpsolve(lo0, up0)[1]; val = lambda z: 0.0 if X0 is None else (X0[z // 2] if z % 2 == 0 else 1 - X0[z // 2])
     out = dict(p=P, m=m, n=n, x0=X0 is not None, graph=len(G), implied=len(IB), skipped=skipped, nbin=int(BIN.sum()), okbin=int(sum(BIN[j] for j in OKC)), arms={})
+    NEW = defaultdict(set)
     BUD = float(os.environ.get("DESK_PDT", "300"))
     for k in ("pre", "pres", "pagg", "learn", "proof", "prea"):
         t = time.time(); L = {}; cutl = 0
@@ -405,6 +406,7 @@ if PD:
         if len(NS) > 0:
             for v, b, _ in ARMS[k].raw:
                 q["rows_new"] += any(tuple(sorted((code(a), code(c)))) in NS for a, c in lits2(v, b))
+        for (a, c), _ in N: NEW[k].add((a, c))
         random.Random(SEED).shuffle(N)
         new = []
         for (a, c), pr in N:
@@ -419,6 +421,23 @@ if PD:
             st_ = lpsolve(lo, up)[0]; q["lp"][0] += st_ == "inf"; q["lp"][1] += st_ == "ok"
         q["cols"] = len({z // 2 for e in new for z in e}); q["ex"] = new[:3]
         q["secs"] = round(time.time() - t, 1); out["arms"][k] = q; print(P, k, q, flush=True)
+    # クリークのカット: 根の LP の解 (カットの前) で値が正の文字の貪欲なクリーク (各文字から、値の大きい順)。重みが 1 を越えた異なるクリークの数と最大の重み。表だけ → 表 + 各腕の組
+    FR = sorted((q for j in range(n) if BIN[j] for q in (2 * j, 2 * j + 1) if 1e-6 < val(q)), key=lambda q: -val(q)) if X0 is not None else []
+    FF = [q for q in FR if val(q) < 1 - 1e-6][:1500]; old = {}
+    def adj(a, c):
+        e = (a, c) if a < c else (c, a)
+        if e not in old: old[e] = a // 2 != c // 2 and (e in G or inrow(*e))
+        return old[e]
+    def cliques(extra):
+        o = set(); w = 0.0
+        for a in FF:
+            C = [a]
+            for c in FF:
+                if c not in C and all(adj(c, z) or ((c, z) if c < z else (z, c)) in extra for z in C): C.append(c)
+            t = sum(map(val, C)); w = max(w, t)
+            if t > 1 + 1e-6: o.add(tuple(sorted(C)))
+        return [len(o), round(w, 4)]
+    out["frac"] = len(FF) // 2; out["clq0"] = cliques(set()); out["clq"] = {k: cliques(z) for k, z in NEW.items() if z}; print(P, "clq", out["frac"], out["clq0"], out["clq"], flush=True)
     open(Path(__file__).with_name(os.environ.get("DESK_OUT", "confcmp.jsonl")), "a").write(json.dumps(out, default=float) + "\n"); sys.exit()
 E1 = set()
 for i in range(m):
