@@ -12257,6 +12257,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// [`Self::optface_alt`] の本体。入れ替えの上限 `k`、時間の上限 `cap` 秒 (そのまま使う)、`verbose` なら 1 行の記録を出す。
     pub(super) fn optface_alt_ext(&self, tag: &str, mode: char, seed: u64, cap: f64, k: usize, verbose: bool) -> (Option<L>, usize) {
+        let t0_dc = Instant::now();
         let mut alt = self.lp.clone();
         // `q` (試作 `ENOMOTO_MIP_CUTVERT`) は候補を全部比べる
         let sample = if mode == 'q' { usize::MAX } else { tunable!("ENOMOTO_T_MIP_OPTFACE_SAMPLE", 8usize, usize) };
@@ -12278,6 +12279,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if s0 == LpStatus::Optimal {
                 st = alt.optface_move(k, sample, mode, seed, &self.p.is_int, dl);
             }
+        }
+        if tag == "mpsep" {
+            super::dyncount_pre::wall(super::dyncount_pre::K::MPSEP_WALL, t0_dc, d, d.is_some_and(|d| Instant::now() >= d));
         }
         let Some(st) = st else {
             if verbose {
@@ -39146,7 +39150,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return (false, 0, 0);
         }
         let t0 = Instant::now();
-        let tmax = o.tmax;
+        // 時間の上限 `o.tmax`: 1 スレッドの手間の時計 ([`rr2_det`]) では手間の秒で数え、壁時計は 10 倍の番人にする (固定する列が走るたびに
+        // 変わらないように。analysis/wallclock_20261225)
+        let (tmax, tk0) = (o.tmax, crate::ticks::total());
+        let late = || {
+            let w = t0.elapsed().as_secs_f64();
+            if rr2_det() { (crate::ticks::total() - tk0) * 1e-9 > tmax || w > 10.0 * tmax } else { w > tmax }
+        };
         let giveup = o.giveup;
         let x = match &o.redo {
             Some(r) => r.0.clone(),
@@ -39253,7 +39263,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             npass += 1;
             let fixed0 = fixed + hull_fixint;
             for &j in &cands {
-                if self.time_up() || t0.elapsed().as_secs_f64() > tmax || (fixed + hull_fixint == 0 && probed >= giveup) {
+                if self.time_up() || late() || (fixed + hull_fixint == 0 && probed >= giveup) {
                     break;
                 }
                 if self.dom.lo[j] == self.dom.up[j] {
@@ -39434,7 +39444,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     _ => {}
                 }
             }
-            if both || fixed + hull_fixint == fixed0 || self.time_up() || t0.elapsed().as_secs_f64() > tmax {
+            if both || fixed + hull_fixint == fixed0 || self.time_up() || late() {
                 break;
             }
         }
@@ -39447,7 +39457,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 .filter(|&j| p.is_int[j] && self.dom.lo[j].is_finite() && self.dom.up[j].is_finite() && self.dom.up[j] - self.dom.lo[j] >= 2.0)
                 .collect();
             'cols: for &j in &gcands {
-                if self.time_up() || t0.elapsed().as_secs_f64() > tmax {
+                if self.time_up() || late() {
                     break;
                 }
                 gi_probed += 1;
@@ -39526,6 +39536,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         self.hull2_bimpl_at_probe = self.dom.bimpl_stats;
         self.root_obj_probe_stats = [probed as u64, fixed as u64];
+        super::dyncount_pre::rec(super::dyncount_pre::K::OBJPROBE_TIME, late(), late() || t0.elapsed().as_secs_f64() >= 0.5 * tmax, late(), late());
         if self.params.verbose || (self.params.submip && env_str!("ENOMOTO_MIP_ROOT_OBJ_PROBE_LOG").is_some()) {
             eprintln!(
                 "MIP: {}root objective probing: gap {:.3e}, {} fractional binaries, {probed} probed ({npass} passes), {fixed} fixed, {n_edges} implications{} (cutoff {:.10e}, redcost row {}, {} cut rows, {:.2}s)",
