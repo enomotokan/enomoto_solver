@@ -1,0 +1,112 @@
+diff --git a/highs/mip/HighsMipSolverData.cpp b/highs/mip/HighsMipSolverData.cpp
+index 5757596..f9a34ed 100644
+--- a/highs/mip/HighsMipSolverData.cpp
++++ b/highs/mip/HighsMipSolverData.cpp
+@@ -410,6 +410,22 @@ HighsModelStatus HighsMipSolverData::trivialHeuristics() {
+   return HighsModelStatus::kNotset;
+ }
+ 
++// HFIXDBG
++extern long long g_hfix[6];
++static HighsInt hfixCount2(const HighsMipSolver& m) {
++  HighsInt k = 0;
++  for (HighsInt c : m.mipdata_->integral_cols)
++    if (m.mipdata_->getDomain().col_lower_[c] == m.mipdata_->getDomain().col_upper_[c]) ++k;
++  return k;
++}
++static void hfixPrint(const HighsMipSolver& m, const char* tag) {
++  if (m.submip) return;
++  printf("HFIX %s: ints %d fixed %d | redcost %lld prop %lld | center %lld prop %lld | lb %.10g ub_limit %.10g\n", tag,
++         (int)m.mipdata_->integral_cols.size(), (int)hfixCount2(m), g_hfix[0], g_hfix[1], g_hfix[2], g_hfix[3],
++         m.mipdata_->lower_bound, m.mipdata_->upper_limit);
++  fflush(stdout);
++  for (auto& v : g_hfix) v = 0;
++}
+ void HighsMipSolverData::startAnalyticCenterComputation(
+     const highs::parallel::TaskGroup& taskGroup) {
+   taskGroup.spawn([&]() {
+@@ -539,7 +555,9 @@ void HighsMipSolverData::finishAnalyticCenterComputation(
+                   "Fixing %d columns (%d integers) sitting at bound at "
+                   "analytic center\n",
+                   int(nfixed), int(nintfixed));
++    HighsInt hc = mipsolver.submip ? 0 : hfixCount2(mipsolver);
+     mipsolver.mipdata_->getDomain().propagate();
++    if (!mipsolver.submip) { g_hfix[2] += nintfixed; g_hfix[3] += hfixCount2(mipsolver) - hc; }
+     if (mipsolver.mipdata_->getDomain().infeasible()) return;
+   }
+ }
+@@ -2341,6 +2359,7 @@ restart:
+   if (mipsolver.options_mip_->mip_allow_restart &&
+       mipsolver.options_mip_->presolve != kHighsOffString) {
+     double fixingRate = percentageInactiveIntegers();
++    hfixPrint(mipsolver, "firstlp");
+     if (fixingRate >= 10.0) {
+       tg.cancel();
+       highsLogUser(mipsolver.options_mip_->log_options, HighsLogType::kInfo,
+@@ -2395,7 +2414,8 @@ restart:
+     if (!mipsolver.submip &&
+         mipsolver.options_mip_->presolve != kHighsOffString) {
+       double fixingRate = percentageInactiveIntegers();
+-      if (fixingRate >= 10.0) {
++      hfixPrint(mipsolver, "firstlp");
++    if (fixingRate >= 10.0) {
+         stall = -1;
+         break;
+       }
+@@ -2707,6 +2727,7 @@ restart:
+         profiling->stop(kMipClockFinishAnalyticCentreComputation);
+       }
+       double fixingRate = percentageInactiveIntegers();
++      hfixPrint(mipsolver, "rootend");
+       if (fixingRate >= 2.5 + 7.5 * mipsolver.submip ||
+           (!mipsolver.submip && fixingRate > 0 && numRestarts == 0)) {
+         tg.cancel();
+diff --git a/highs/mip/HighsRedcostFixing.cpp b/highs/mip/HighsRedcostFixing.cpp
+index 2c7e7db..ec4e6af 100644
+--- a/highs/mip/HighsRedcostFixing.cpp
++++ b/highs/mip/HighsRedcostFixing.cpp
+@@ -8,6 +8,15 @@
+ #include "mip/HighsRedcostFixing.h"
+ 
+ #include "mip/HighsMipSolverData.h"
++#include <cstdlib>
++// HFIXDBG: 根の固定の出どころの数え (求解の動きは変えない)
++long long g_hfix[6] = {0, 0, 0, 0, 0, 0};  // 0 被約費用 直接, 1 その伝播, 2 解析的中心 直接, 3 その伝播
++static HighsInt hfixCount(const HighsMipSolver& m) {
++  HighsInt k = 0;
++  for (HighsInt c : m.mipdata_->integral_cols)
++    if (m.mipdata_->getDomain().col_lower_[c] == m.mipdata_->getDomain().col_upper_[c]) ++k;
++  return k;
++}
+ 
+ std::vector<std::pair<double, HighsDomainChange>>
+ HighsRedcostFixing::getLurkingBounds(const HighsMipSolver& mipsolver,
+@@ -36,6 +45,8 @@ HighsRedcostFixing::getLurkingBounds(const HighsMipSolver& mipsolver,
+ 
+ void HighsRedcostFixing::propagateRootRedcost(const HighsMipSolver& mipsolver) {
+   if (lurkingColLower.empty()) return;
++  const bool hd = !mipsolver.submip;
++  HighsInt h0 = hd ? hfixCount(mipsolver) : 0;
+ 
+   for (HighsInt col : mipsolver.mipdata_->integral_cols) {
+     lurkingColLower[col].erase(
+@@ -68,7 +79,9 @@ void HighsRedcostFixing::propagateRootRedcost(const HighsMipSolver& mipsolver) {
+     }
+   }
+ 
++  HighsInt h1 = hd ? hfixCount(mipsolver) : 0;
+   mipsolver.mipdata_->getDomain().propagate();
++  if (hd) { g_hfix[0] += h1 - h0; g_hfix[1] += hfixCount(mipsolver) - h1; }
+ }
+ 
+ void HighsRedcostFixing::propagateRedCost(const HighsMipSolver& mipsolver,
+@@ -199,7 +212,8 @@ void HighsRedcostFixing::addRootRedcost(const HighsMipSolver& mipsolver,
+   lurkingColUpper.resize(mipsolver.numCol());
+ 
+   // Provided domains won't be used (only used for dual proof)
+-  mipsolver.mipdata_->getLp().computeBasicDegenerateDuals(
++  static const bool nobdd = std::getenv("HFIX_NOBDD") != nullptr;
++  if (!nobdd) mipsolver.mipdata_->getLp().computeBasicDegenerateDuals(
+       mipsolver.mipdata_->feastol, mipsolver.mipdata_->getDomain(),
+       mipsolver.mipdata_->getDomain(), mipsolver.mipdata_->getConflictPool(),
+       mipsolver.mipdata_->getPseudoCost(), false);
