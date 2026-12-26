@@ -11,10 +11,26 @@ python3 run.py 出力.jsonl 真の値.jsonl スレッド 種 秒 MPS...
     solviol 我々の解が元の行を破る
 python3 run.py --one MPS 秒 スレッド 出力.json   (子プロセスの中身)
 """
-import json, os, subprocess, sys, time
+import json, os, re, subprocess, sys, time
 import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOL = 1e-6
+# 機能が実際に働いたかの目印 (ENOMOTO_MIP_LOG=1 の行)。値は当たった行の数
+FEAT = dict(
+    restart=r'MIP: restart \d+ \(',
+    newfix=r'MIP: restart \d+ \([1-9]\d* of',                      # 再スタートで根の固定が新たに入った
+    drop=r'RESTART_DROP_FIXED: columns',                              # 再スタートで列が消えた
+    lcgcarry=r'literal conflicts carried to the restart: [1-9]|learned conflicts carried|of \d+ literal conflicts from before the restart added',
+    cutcarry=r'[1-9]\d* cuts from before the restart (put in the cut pool|added back)',
+    merge=r'MERGEMAP:|merged \d+ parallel rows|twins as orbitopes',
+    comp=r'COMPSPLIT: [2-9]\d* components|COMPSPLIT: \d\d+ components|solving it separately',
+    sym=r'MIP: symmetry: \d+ generators',
+    orbitope=r'full orbitopes|ORBGRP: [1-9]',
+    orbfix=r'orbital fixing \(\d+ generators\): fixed [1-9]|MIP: orbitopes \d+: fixed [1-9]',
+    symrestart=r'HO6_SYMRESTART|orbital fixing after the restart keeps|ORBHIDE',
+    tpre=r'TPRE: keeping the solution',
+    tjit=r'MIP_TJIT: on',
+)
 
 
 def check(lp, x):
@@ -80,6 +96,8 @@ for f in sys.argv[6:]:
         if os.environ.get('MF_LOG') == '1':
             L = (p.stderr or '') + (p.stdout or '')
             r['log'] = {k: L.count(k) for k in ('MIP: restart check', 'ORBHIDE:', 'MERGEMAP:', 'orbitope', 'MIP_ORBROWS_CHECK: BAD')}
+            if os.environ.get('MF_KEEPLOG'): open(f"{os.environ['MF_KEEPLOG']}/{n}_{th}_{seed}.log", 'w').write(L)
+            r['feat'] = {k: len(re.findall(p, L)) for k, p in FEAT.items()}
             ck = [l for l in L.splitlines() if 'MIP_ORBROWS_CHECK:' in l and 'checked' in l]
             if ck: r['orbrows'] = ck[-1].strip()[:200]
     except Exception as e:
