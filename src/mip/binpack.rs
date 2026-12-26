@@ -123,7 +123,13 @@ pub(crate) struct BinPack {
 impl BinPack {
     /// 形を探す。品目 2 つ以上・箱 2 つ以上・詰める列 1 本以上がなければ `None`
     pub(crate) fn detect(p: &MipProblem, lo: &[f64], up: &[f64]) -> Option<BinPack> {
-        Self::detect_with(p, lo, up, count_on())
+        Self::detect_any(p, lo, up, count_on())
+    }
+
+    /// `cnt` で広げた読み方で形がなければ、元の読み方で探し直す。広げると、品目の列だけを含む別の等式 (合計の数の行など) も品目の行と読み、
+    /// 列が 2 本の品目の行に入って、元の読み方では見つかる形を失うことがある (nursesched-sprint02 など、analysis/packdef_20261226)
+    fn detect_any(p: &MipProblem, lo: &[f64], up: &[f64], cnt: bool) -> Option<BinPack> {
+        Self::detect_with(p, lo, up, cnt).or_else(|| if cnt { Self::detect_with(p, lo, up, false) } else { None })
     }
 
     /// [`Self::detect`] の本体。`cnt` なら個数の列にまとまった品目 (`Σ_b z_kb = d_k`、`z` は 0 以上の整数) も数える
@@ -882,6 +888,22 @@ mod tests {
         let bp = BinPack::detect_with(&p, &p.col_lo, &p.col_up, true).expect("形");
         assert!((0..7).all(|b| !bp.is_pack[14 + b]));
         assert!(bp.is_pack[7] && bp.is_pack[21]);
+    }
+
+    #[test]
+    fn binpack_counts_fall_back_to_plain_items() {
+        // 詰める列みなの合計の行 `Σ x = 品目の数` を足すと、広げた読み方では列が 2 本の品目の行に入って形を失う。元の読み方に戻って見つける
+        let q = bpp(&[7.0, 5.0, 5.0, 4.0], 10.0, 4);
+        let mut rows: Vec<Vec<(usize, f64)>> = q.rows.iter().map(|r| r.to_vec()).collect();
+        let sum: Vec<(usize, f64)> = (0..rows.len()).filter(|&i| q.row_lo[i] == q.row_up[i]).flat_map(|i| rows[i].clone()).collect();
+        rows.push(sum);
+        let (mut lo, mut up) = (q.row_lo.clone(), q.row_up.clone());
+        lo.push(4.0);
+        up.push(4.0);
+        let p = MipProblem::from_rows(q.col_lo.clone(), q.col_up.clone(), q.cost.clone(), 0.0, 1.0, q.is_int.clone(), rows, lo, up);
+        assert!(BinPack::detect_with(&p, &p.col_lo, &p.col_up, true).is_none());
+        let plain = BinPack::detect_with(&p, &p.col_lo, &p.col_up, false).expect("形");
+        assert_eq!(BinPack::detect_any(&p, &p.col_lo, &p.col_up, true).expect("形").dims(), plain.dims());
     }
 
     #[test]
