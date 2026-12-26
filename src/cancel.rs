@@ -67,6 +67,11 @@ struct Baton {
     /// 試作 `ENOMOTO_MIP_G5SEQ_CONT`: 上限 `head` に着いたら止めずに、この組の側 1 に入り (尺度なしと尺度つきの比べの続き全体で側 1)、
     /// 門を開けて内点法 + クロスオーバー (側 0) と手間で交互に進む
     cont: Option<Arc<WorkRace>>,
+    /// 試作 `ENOMOTO_MIP_G5SEQ_LEAD` (既定は切、analysis/seqlead_20261226): 上限の後は側 1 (尺度つきの写し) を先に進める。側 0 は基底ごと待たせ、
+    /// 側 1 の手間が「側 0 が使った手間 + 側 0 の残りの見込み」を越えたら側 0 に戻す。残りの見込みは分からないので使った手間と同じとする
+    /// (つまり側 0 の 2 倍まで)。側 0 は側 1 に追いつくまで進んでまた譲る。側 1 が勝つときの側 0 の手間は交互の形を越えない。
+    /// 先に結論を出した側を採る (側 1 が先なら、手間の少ない側 0 にその先を続けさせない)
+    lead: bool,
 }
 
 impl IterRace {
@@ -91,6 +96,7 @@ impl IterRace {
             cap_after_fail: env_str!("ENOMOTO_MIP_G5SEQ_SCALE_CAP").is_some_and(|v| v != "0" && v != "off"),
             cap_only_after_fail: env_str!("ENOMOTO_MIP_G5SEQ_SCALE_CAP") == Some("f"),
             cont,
+            lead: env_str!("ENOMOTO_MIP_G5SEQ_LEAD").is_some_and(|v| v != "0" && v != "off"),
         };
         Arc::new(IterRace { done: [std::sync::atomic::AtomicU64::new(u64::MAX), std::sync::atomic::AtomicU64::new(u64::MAX)], stopped: [AtomicBool::new(false), AtomicBool::new(false)], baton: Some(b) })
     }
@@ -100,7 +106,7 @@ impl IterRace {
             b.prog[side].store(it, Ordering::Release);
             let o = 1 - side;
             let other_runs = b.alive[o].load(Ordering::Acquire) && self.done[o].load(Ordering::Acquire) == u64::MAX;
-            let ahead = if side == 0 { it > b.head.max(b.prog[1].load(Ordering::Acquire)) } else { it >= b.prog[0].load(Ordering::Acquire) };
+            let ahead = if side == 0 { it > b.head.max(b.prog[1].load(Ordering::Acquire)) } else { it >= b.prog[0].load(Ordering::Acquire).saturating_mul(if b.lead { 2 } else { 1 }) };
             if other_runs && ahead {
                 if side == 0 {
                     b.passed.store(true, Ordering::Release);
@@ -123,7 +129,8 @@ impl IterRace {
             }
         }
         let o = self.done[1 - side].load(Ordering::Acquire);
-        let stop = if side == 0 { it > o } else { it >= o };
+        let first_wins = self.baton.as_ref().is_some_and(|b| b.lead) && o != u64::MAX;
+        let stop = first_wins || if side == 0 { it > o } else { it >= o };
         if stop {
             self.stopped[side].store(true, Ordering::Release);
         }
