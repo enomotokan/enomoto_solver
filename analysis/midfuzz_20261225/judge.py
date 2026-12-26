@@ -14,7 +14,20 @@
 known: 真の値が決まった (HiGHS 最適・別の表・HiGHS 実行不能) か。誤り 0 の数えの分母はこれが真の問題だけ。
 """
 import json, os
+import numpy as np
 TOL = 1e-6
+
+
+def check(lp, x):
+    """解 x の、元の行・境界・整数性の破れの最大と目的値。"""
+    x = np.asarray(x, float); A = lp.a_matrix_; ac = np.zeros(lp.num_row_)
+    st, ix, vl = np.array(A.start_), np.array(A.index_), np.array(A.value_)
+    for j in range(lp.num_col_): ac[ix[st[j]:st[j + 1]]] += vl[st[j]:st[j + 1]] * x[j]
+    v = max(0.0, float(np.max(np.array(lp.row_lower_) - ac, initial=0)), float(np.max(ac - np.array(lp.row_upper_), initial=0)),
+            float(np.max(np.array(lp.col_lower_) - x, initial=0)), float(np.max(x - np.array(lp.col_upper_), initial=0)))
+    it = [j for j, t in enumerate(lp.integrality_) if int(t) == 1]
+    if it: v = max(v, float(np.max(np.abs(x[it] - np.round(x[it])))))
+    return v, float(np.dot(lp.col_cost_, x) + lp.offset_)
 
 
 def _load(p):
