@@ -22,3 +22,7 @@ S2 = {k: v.split() for k, v in S2.items()}
 assert all(p in P for v in S2.values() for p in v), [p for v in S2.values() for p in v if p not in P]
 dump("scr2", [[p, s, 120, t, e] for s in range(17, 21) for p in P if any(p in v for v in S2.values())
               for t, e in [("k0", {})] + [("k_" + n, A["k_" + n]) for n, v in S2.items() if p in v]])
+# 束の確かめ (next.md 4.8)。A = all-sub のほか全部、B = A + all-sub。1T は種 45〜48 (120 秒、4 並列)、4T は種 5・6 (300 秒、直列、腕は 1T で通ったほうだけ)
+BA = {V: "ropkeep,eqr,gap1r,dens", **A["k_lit"], **A["k_age"], **A["k_tab"]}; BB = {**BA, **AS}
+for s in range(45, 49): dump(f"b{s}", [[p, s, 120, t, e] for p in P for t, e in (("k0", {}), ("k_bA", BA), ("k_bB", BB))])
+for n, e in (("A", BA), ("B", BB)): dump(f"b4t{n}", [[p, s, 300, t, {**x, "THREADS": "4"}] for s in (5, 6) for p in P for t, x in (("k04", {}), (f"k_b{n}4", e))])
