@@ -3,7 +3,7 @@
 # 小さい問題は解析の手間の上限 (20 万項) に届かず試作の道を通らないので、ENOMOTO_T_MIP_CONFLICT_WORK を小さくして回す。
 # bash fuzz.sh <スレッド数> <NAME=値[,NAME=値]> <腕の名> [同時に回す本数 2]
 set -u
-W=/home/user/c7; T=$1 V=$2; export PYTHONPATH=$W/python; L=$W/analysis/comp07_20261225/fz/t${T}_$3; J=${4:-2}; mkdir -p $L; cd $W
+W=${FZW:-/home/user/c7}; T=$1 V=$2; export PYTHONPATH=$W/python; L=$W/analysis/comp07_20261225/fz/t${T}_$3; J=${4:-2}; mkdir -p $L; cd $W
 for k in $(env | grep -o '^ENOMOTO_[A-Z0-9_]*'); do unset $k; done
 export ENOMOTO_MIP_THREADS=$T ${V//,/ } ENOMOTO_MIP_REL_GAP=1e-9 OPENBLAS_NUM_THREADS=1 L
 one() {
