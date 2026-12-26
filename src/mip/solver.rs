@@ -1881,6 +1881,11 @@ pub(super) struct Solver<'a, L: MipLp> {
     substop_comp: bool,
     /// [`substop_c`]: 外側の暫定解が最後に良くなってから、外側の根の主のスレッドのサブ MIP が使った手間の通算 (thread ticks)
     pub(super) substop_spent: f64,
+    /// 試作 `ENOMOTO_MIP_SUBRETRY` ([`super::subretry`]): 根のサブ MIP の続きの候補と、解き直しの最中か
+    pub(super) subretry: Vec<super::subretry::Cand>,
+    pub(super) subretry_busy: bool,
+    /// 直前のサブ MIP の中の一番良い目的値 (外側に受け入れたかによらない。[`super::subretry`] の候補の成果)
+    pub(super) last_submip_obj: Option<f64>,
     /// [`substop_n`]: 外したノードの上限 (次に作るサブ MIP の止め方の情報に渡す)
     pub(super) substop_nl: std::cell::Cell<u64>,
     errens_z0: Option<f64>,
@@ -1991,10 +1996,6 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) trens: TreeRens,
     /// 試作 `ENOMOTO_MIP_HEUR1T` の `d` ([`heur1t`]): この求解の外側の根で主のスレッドで解いたサブ MIP の問題の指紋
     pub(super) heur1t_seen: Vec<u64>,
-    /// 試作 `ENOMOTO_MIP_SUBDUP` ([`super::subdup`]): この求解で解いたサブ MIP の控え
-    pub(super) subdup: super::subdup::Store,
-    /// 直前の [`Solver::spawn_submip`] がスレッドを始めたか (`ENOMOTO_MIP_SUBDUP` だけが見る)
-    pub(super) submip_spawned: bool,
     /// 試作 `ENOMOTO_MIP_HEUR1T` の `r` ([`heur1t`]): 外側の根のカットの各回の LP の被約費用からためた lurking bound
     /// (列ごとに [上限を下限に締める, 下限を上限に締める] の「その固定が正しくなる打ち切り値」= LP の値 + |被約費用| の最大。なければ -inf)
     pub(super) heur1t_lurk: Vec<[f64; 2]>,
@@ -10715,6 +10716,9 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         substop_phi: std::cell::Cell::new((f64::NAN, f64::NAN, f64::NAN)),
         substop_comp: params.submip && SUBSTOP_COMP.with(|c| c.get()),
         substop_spent: 0.0,
+        subretry: Vec::new(),
+        subretry_busy: false,
+        last_submip_obj: None,
         substop_nl: std::cell::Cell::new(0),
         errens_z0: None,
         er_at: None,
@@ -10776,8 +10780,6 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         rens_node_limited: false,
         trens: TreeRens::default(),
         heur1t_seen: Vec::new(),
-        subdup: Default::default(),
-        submip_spawned: false,
         heur1t_lurk: Vec::new(),
         heur_adapt_ft: (0, 0.0),
         heur_adapt_extra: (0.0, 0.0),
@@ -26514,6 +26516,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             self.ga_force = Some(true);
                             let _ = self.hybrid_lcg_run_tk(cap, true);
                             self.ga_force = None;
+                        } else if tk_n && self.subretry_tree(lns_avail_tk) {
+                            // 試作 `ENOMOTO_MIP_SUBRETRY` ([`super::subretry`]): 貯えが届けば、ALNS の 1 回の代わりに根のサブ MIP の続きを解き直す
                         } else {
                         match turn {
                             0 => {
@@ -44249,6 +44253,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let gens = super::SYM_OF_GENS.with(|t| t.borrow().as_ref().map(|g| (**g).clone())).unwrap_or_default();
             super::symbrk::passed(p, &newp, &gens);
         }
+        if !self.params.submip {
+            super::symcut::dump(p, &newp, self.params.restarts as usize + 1, self.nodes as u64, self.prune_limit().min(self.params.cutoff));
+        }
         // 試作 `ENOMOTO_MIP_SYMFIXW` ([`super::symcut::widen`]): 木に入る前なら、根の締めを対称性の軌道で広げて渡す
         if super::symcut::widen_on() && !self.params.submip {
             let w = super::symcut::widen(p, &mut newp, self.nodes == 0 && self.pool_tid == 0);
@@ -44748,7 +44755,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else {
             (0, None)
         };
-        self.submip_spawned = true;
         self.pending_submips.push_back((
             std::thread::spawn(crate::mip::domain::own(move || {
                 let _mg_tok = mg_tok;
