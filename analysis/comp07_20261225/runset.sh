@@ -7,7 +7,7 @@ for n in "$@"; do for s in $SEEDS; do A=$ARMS; [ $((s % 2)) = 0 ] && A=$(echo $A
 for a in $A; do
 grep -q "^a$a .*\"name\": \"$n\", \"th\": $T, \"seed\": \"$s\"" $O 2>/dev/null && continue
 L=$W/log_run/${n}_t${T}_s${s}_a$a.log
-[ $a = 0 ] && ana=0 || ana=1; [ $a = K ] && ana=1k; [ $a = 1 ] && reo=1 || reo=0
+[ $a = 0 ] && ana=0 || ana=1; [ $a = K ] && ana=1k; [ $a = B ] && ana=1b; [ $a = 1 ] && reo=1 || reo=0
 r=$(ENOMOTO_MIP_TAINTANA=$ana ENOMOTO_MIP_TAINTREOPEN=$reo python3 $W/onerun.py $n $T $s $S 2>$L | tail -1)
 echo "a$a $r | $(grep 'LCGTHREAD: {' $L | sed -E 's/.*"dropped": ([0-9]+), "drop_at": ([^,]+), "work_cap": ([0-9]+).*/drop \1 at \2 cap \3;/' | tr '\n' ' ')" >> $O
 gzip -f $L
