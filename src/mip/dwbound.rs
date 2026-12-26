@@ -1200,6 +1200,8 @@ pub(super) struct DwTurn {
     tree0: (f64, f64),
     /// 番の貯え・重み
     credit: f64,
+    /// 1 番目を始めるまでに木が使う手間 (= 根までの手間)。木がそれより早く終わる問題では始めない (dcmulti: 節点 1 で終わるのに 1.3 → 4.7 秒だった)
+    first: f64,
     w: f64,
     /// 手間の合計 (DW の側だけで数えた分)
     pub(super) work: f64,
@@ -1208,13 +1210,13 @@ pub(super) struct DwTurn {
 
 impl DwTurn {
     pub(super) fn new(root_work: f64, tk: f64, lb: f64) -> Self {
-        DwTurn { tree0: (tk, lb), credit: root_work, w: 1.0, work: 0.0, turns: 0 }
+        DwTurn { tree0: (tk, lb), credit: 0.0, first: root_work, w: 1.0, work: 0.0, turns: 0 }
     }
 
     /// 木の手間を貯えに足し、番の手間を返す (足りなければ `None`)。`need` は 1 番に要る手間の見込み
     pub(super) fn due(&self, tk: f64, need: f64) -> Option<f64> {
         let c = self.credit + self.w * (tk - self.tree0.0);
-        (c > 0.0 && c >= need).then_some(c)
+        (c > 0.0 && c >= need && (self.turns > 0 || c >= self.first)).then_some(c)
     }
 
     /// 番の後: 手間あたりの下界の伸びを木と比べて重みを変える
@@ -1441,9 +1443,11 @@ mod tests {
     #[test]
     fn weight_follows_the_better_rate() {
         let mut t = DwTurn::new(5.0, 0.0, 0.0);
-        assert_eq!(t.due(0.0, 1.0), Some(5.0));
+        assert_eq!(t.due(4.0, 1.0), None); // 1 番目は、木が根の手間 (5) に届いてから
+        assert_eq!(t.due(5.0, 1.0), Some(5.0));
         t.settle(10.0, 1.0, 5.0, 10.0); // 木 0.1、DW 0.4
-        assert_eq!((t.w, t.credit), (2.0, 5.0));
+        assert_eq!((t.w, t.credit), (2.0, 0.0));
+        assert_eq!(t.due(11.0, 1.0), Some(2.0)); // 2 番目からは 1 回の価格付けの見込みだけ
         t.settle(20.0, 7.0, 7.0, 10.0); // 木 0.2、DW 0
         assert_eq!(t.w, 1.0);
         t.settle(30.0, 7.0, 7.0, 10.0); // どちらも 0 なら変えない
