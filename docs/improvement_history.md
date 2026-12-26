@@ -15552,3 +15552,10 @@ analysis/wrongans_20261224/README.md (直し 3・4、8be29760b)、analysis/inter
 - `separation.rs` の `add_col_mag` が、集約した行の全部の項で SipHash の表を引いていた (air05 1T の CPU の 10%、nursesched-sprint02 の 8%)。使い回しの配列に替えた。
 - 1T・交互に 3 回の秒の中央値: air05 36.2 → 28.7 (0.79)、nursesched-sprint02 28.3 → 27.4 (揺れの範囲)。
 - 確かめ: 25 問で状態・ノード数・目的値が一致。fuzz 15 本は 1T・4T とも誤り 0、check_default 一致。
+
+## 2026-12-26: 重なった代入の行の誤差と、解き直しの LP の費用の大きさ (`ENOMOTO_T_ROWERR_CHAIN`・`ENOMOTO_T_LPCHECK_COST`、どちらも `=0` で前の形)
+
+記録: analysis/widecoef_20261224/README.md の 37 節。
+- smallcoef の種 4476 (−984 を最適と返す。丸め 1 つ分緩めた最適は −988): 2 変数の等式の代入が重なるとき、2 本目の式の丸めの誤差を行の誤差の表に数えていなかった。
+- 種 3112 (最適より 1.7e-6 悪く、下界も真の最適を越える): 前処理なしの解き直しの LP で、費用が小さすぎて被約費用の許容に隠れていた。費用を 2 の冪でそろえる。
+- P58 の 1T の道筋は変わらない。広い fuzz の一式に新しい誤答なし。
