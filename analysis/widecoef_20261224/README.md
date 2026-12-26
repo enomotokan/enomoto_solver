@@ -955,6 +955,9 @@ P58 は表が空で、この直しの枝を通らないため、秒は測って�
 28 節の直しがないと 29 節の直しは当たらないので、`sec28/fix_80716e1f51_main.diff` を含めた (二重に当てないこと)。
 main に合わせて、`fixhash` を標準の `HashMap` に、打ち消す前の大きさの引き方と仕上げの関数の引数を main の形に書き換えた。
 
+- **次の版でこの差分を使うときは、RowScan (開発の枝 4f5e06bcb8、analysis/rootwaste_20261226 の 2 節) も一緒に入れる。**
+  この差分の `negligible_term`・`row_noise` は小さい項ごとに行全体をなめ、行の長さの 2 乗の手間になる (neos-873061 1T で標本の 36.6%、
+  根のカットのループ 212 → 102 秒。道筋は変わらない)。0.3.4 には dd578f6547 が入っていないので影響はない (HEAD5、2026-12-26)。
 - `ROWERR_KEEP` は入らない。`src/presolve/rowerr.rs` が main にないため。11653 は 0.3.3 でもこの差分でも誤答のまま。
 - INFEAS の 0.3.4 候補 (`../infeas_20261224/release034/F_draft.patch`) とは `separation.rs`・`solver.rs` を両方が触るが、候補の上にもそのまま当たる。
 - テスト: 4T の `mip::` は 248 本とも通過。1T の全部は 570 本通過、`restart_keeps_the_better_incumbent` だけ失敗。
