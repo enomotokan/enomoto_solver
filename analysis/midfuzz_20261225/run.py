@@ -40,7 +40,8 @@ def highs(f, tl):
     h.setOptionValue('time_limit', tl); h.setOptionValue('mip_rel_gap', 0.0); h.setOptionValue('mip_abs_gap', 0.0)
     h.readModel(f); t = time.perf_counter(); h.run(); t = time.perf_counter() - t
     st = h.modelStatusToString(h.getModelStatus()); i = h.getInfo(); lp = h.getLp()
-    r = dict(status=st, time=t, objective=i.objective_function_value, bound=i.mip_dual_bound, nodes=i.mip_node_count, version=h.version())
+    r = dict(status=st, time=t, objective=i.objective_function_value, bound=i.mip_dual_bound, nodes=i.mip_node_count, version=h.version(),
+             sense=-1 if lp.sense_ == highspy.ObjSense.kMaximize else 1)
     if st == 'Optimal':
         x = np.array(h.getSolution().col_value); it = [j for j, q in enumerate(lp.integrality_) if int(q) == 1]
         x[it] = np.round(x[it]); v, o = check(lp, x)
