@@ -1343,6 +1343,31 @@ fn add_engine_knowledge(p: &MipProblem, d: &mut Domain) {
 }
 
 impl Engine {
+    /// 試作 `ENOMOTO_MIP_IMPLKEEP` の `p`: 片側の含意 `list` のうち、`best` (今までに足した分の強い方) より強いものを根の定義域に足す。足した数を返す
+    pub fn learn_implied(&mut self, p: &MipProblem, list: &[(u32, bool, u32, bool, f64)], best: &mut std::collections::BTreeMap<(u32, bool, u32, bool), f64>) -> usize {
+        self.to_base(p);
+        let Some(mut d) = self.d.take() else { return 0 };
+        let mut new = std::collections::BTreeMap::new();
+        for &(j, v, k, up, b) in list {
+            let (ju, ku) = (j as usize, k as usize);
+            let bin = p.is_int[ju] && d.lo[ju] == 0.0 && d.up[ju] == 1.0;
+            if !bin || d.lo[ku] >= d.up[ku] || (up && b >= d.up[ku] - 1e-6) || (!up && b <= d.lo[ku] + 1e-6) {
+                continue;
+            }
+            let e = best.entry((j, v, k, up)).or_insert(if up { f64::INFINITY } else { f64::NEG_INFINITY });
+            if (up && b < *e - 1e-6) || (!up && b > *e + 1e-6) {
+                *e = b;
+                new.insert((j, v, k, up), b);
+            }
+        }
+        let add: Vec<(usize, usize, usize, bool, f64)> = new.into_iter().map(|((j, v, k, up), b)| (j as usize, usize::from(v), k as usize, up, b)).collect();
+        d.bimpl_reason = true;
+        d.add_bound_implications(p, &add);
+        let _ = d.propagate(p);
+        self.d = Some(d);
+        add.len()
+    }
+
     /// ノードの定義域 `dom` (伝播済み) の写しで始める。`phase` は列ごとの好む値の初め
     pub fn new(p: &MipProblem, dom: &Domain, phase: Vec<f64>, root: bool) -> Self {
         let n = p.n;

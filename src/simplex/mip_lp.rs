@@ -1101,6 +1101,12 @@ fn sb_fresh_after() {
 /// `ENOMOTO_MIP_G5SEQ_SCALE` (2026-12-02 から既定、`=0`・`off` で使わない。analysis/scalerace_20261201): G5SEQ (1 スレッドの基底のない大きい求解) で、二段解法が上限 L に
 /// 着いた後、内点法 + クロスオーバーの代わりに、尺度なしの続きと修正 Ruiz の尺度つきの写しを 1 本ずつ交互に (反復の数で交代して) 解く。
 /// 値 `f` は fuzz 用の診断 (尺度なしを解かず、写しだけで解いて受け渡す)
+/// 試作 `ENOMOTO_MIP_G5SEQ_SAME` (既定は切、analysis/rootwaste_20261226 の 13 節): [`g5seq_scale_on`] の交互の解きで、修正 Ruiz の尺度の係数が全部 1
+/// (尺度つきの写しが元と同じ LP) なら写しを解かない
+fn g5seq_same_on() -> bool {
+    env_str!("ENOMOTO_MIP_G5SEQ_SAME").is_some_and(|v| v != "0" && v != "off")
+}
+
 fn g5seq_scale_on() -> bool {
     env_def!("ENOMOTO_MIP_G5SEQ_SCALE", "1").is_some()
 }
@@ -3871,11 +3877,21 @@ impl TwoStageLp {
                         return (None, [0; crate::ticks::NK], LpStatus::IterationLimit);
                     }
                     let tk0 = crate::ticks::raw();
+                    let (rs, cs) = ruiz_factors(lo.len(), &rows);
+                    // 試作 `ENOMOTO_MIP_G5SEQ_SAME` ([`g5seq_same_on`]): 尺度の係数が全部 1 なら写しは元と同じ LP で、同じ道をたどるだけ
+                    // (rail01 1T: 両側が反復ごとに同じ行・列を選び、同じ反復の数で終わる)。写しを解かずに降り、尺度なしを 1 本で続けさせる
+                    let n_scaled = rs.iter().chain(&cs).filter(|&&v| v != 1.0).count();
+                    if env_str!("ENOMOTO_DEBUG_RACE").is_some() {
+                        eprintln!("MIP G5SEQ scale: Ruiz factors different from 1: {n_scaled} of {}", rs.len() + cs.len());
+                    }
+                    if n_scaled == 0 && g5seq_same_on() {
+                        ir2.finish(1);
+                        return (None, [0; crate::ticks::NK], LpStatus::IterationLimit);
+                    }
                     let pool = rayon::ThreadPoolBuilder::new().num_threads(1).thread_name(|i| format!("enomoto-mip-seqscaled-{i}")).build();
                     let run = || {
                         sid::set_tl_flags(flags);
                         let _sbg = SafebdScope::enter(sbk.clone());
-                        let (rs, cs) = ruiz_factors(lo.len(), &rows);
                         let mut sc = scaled_copy_of(&lo, &up, &cost, &rows, &row_lo, &row_up, &rs, &cs, None);
                         sc.start_basis = start;
                         sc.start_after = start_after;

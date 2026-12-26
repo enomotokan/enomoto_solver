@@ -43434,7 +43434,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return false;
         }
         let z = self.objub_z();
-        let Some((f, cols, rows)) = Some(z).filter(|z| z.is_finite()).and_then(|z| super::objub::new_shrink(self.p, &self.dom.global_lo, &self.dom.global_up, z)) else { return false };
+        let (t0, k0, m0) = (std::time::Instant::now(), crate::ticks::total(), if self.params.verbose { rss_bytes() } else { None });
+        let Some((f, cols, rows)) = Some(z).filter(|z| z.is_finite()).and_then(|z| super::objub::new_shrink(self.p, &self.dom.global_lo, &self.dom.global_up, z, || rr2_now().unwrap_or(0.0))) else { return false };
+        if self.params.verbose {
+            let mb = |b: Option<u64>| b.map_or(f64::NAN, |b| b as f64 / 1048576.0);
+            eprintln!("MIP: OBJUB c: estimate {:.3}s, {:.3} tick-s, rss {:.0} -> {:.0} MB", t0.elapsed().as_secs_f64(), (crate::ticks::total() - k0) * 1e-9, mb(m0), mb(rss_bytes()));
+        }
         // 残りの手間を今までの秒と同じと見て、再スタートの損得の式に通す。`ENOMOTO_T_MIP_OBJUB_C_ALL=1` は見合わなくても再スタートする (fuzz 用)
         let go = tunable!("ENOMOTO_T_MIP_OBJUB_C_ALL", 0usize, usize) != 0 || (f > 0.0 && rr2_now().is_some_and(|w| self.rr2_value(w, f, "objub")));
         if self.params.verbose {
