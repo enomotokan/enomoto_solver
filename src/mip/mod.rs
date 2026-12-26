@@ -4641,8 +4641,8 @@ fn objub_problem(p: &MipProblem, params: &MipParams, presolved: &Option<Presolve
     }
     // 縮みの見積もりは前処理の後の問題で (なければ元の問題で)。目的の列が残っていなければ測れないので、`k` では採らない
     let est = match presolved {
-        Some(Presolved::Reduced { prob, .. }) => objub::sole(prob).map(|k| objub::estimate(prob, prob.clone(), k, objub::col_value(prob, k, u))),
-        _ => Some(objub::estimate(p, p.clone(), j, objub::col_value(p, j, u))),
+        Some(Presolved::Reduced { prob, .. }) => objub::sole(prob).map(|k| objub::estimate(prob, prob.clone(), Some((k, objub::col_value(prob, k, u))))),
+        _ => Some(objub::estimate(p, p.clone(), Some((j, objub::col_value(p, j, u))))),
     };
     // `k`: これまでの手間 (前処理) と同じだけは後に続くと見て、減る分 (割合 f) がかけ直しの手間 (残る 1 − f) に見合うときだけ
     let go = !objub::has('k') || est.is_some_and(|(f, ..)| f >= 1.0 - f);
