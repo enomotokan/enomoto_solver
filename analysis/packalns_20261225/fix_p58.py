@@ -1,6 +1,6 @@
 """P58 で、誤答の直し 3 つ (ORBROWS・ORBHIDE・MERGEMAP) の有無を比べる。先に直しあり (on) を回し、ログにオービトープも直しの行も出ない問題は
 直しの当たる所がないので「前の形」(off) を省く。ただし 60 秒以内に解けた問題は、省いてよいことの確かめとして 1T では off も回す。
-PKG=<置き場> [J=並列数] python3 fix_p58.py スレッド 種 出力.jsonl  (続きから回る。まとめは --sum 出力.jsonl)"""
+PKG=<置き場> [J=並列数] python3 fix_p58.py スレッド 種 出力.jsonl [問題,…]  (続きから回る。まとめは --sum 出力.jsonl)"""
 import json,math,os,re,subprocess,sys,threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -25,6 +25,7 @@ if sys.argv[1]=='--sum':
 sys.path.insert(0,str(R/'scripts'));import run_miplib_benchmark as rb
 nt,sd,out=int(sys.argv[1]),int(sys.argv[2]),Path(sys.argv[3]);rows=load(out);lock=threading.Lock()
 P=list(dict.fromkeys(j[0] for j in json.load(open(R/'analysis/restartinc_20261222/jobs_p58t1.json'))))
+if len(sys.argv)>4: P=[p for p in P if p in sys.argv[4].split(',')]
 env={k:v for k,v in os.environ.items() if not k.startswith('ENOMOTO_')};env.update(OPENBLAS_NUM_THREADS='1',PYTHONPATH=os.environ['PKG'],ENOMOTO_MIP_LOG='1',ENOMOTO_MIP_THREADS=str(nt),ENOMOTO_T_MIP_SEED=str(sd))
 OFF=dict(ENOMOTO_MIP_ORBROWS='0',ENOMOTO_MIP_ORBHIDE='0',ENOMOTO_MIP_MERGEMAP='0')
 def run(p,arm):
