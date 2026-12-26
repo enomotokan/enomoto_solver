@@ -588,6 +588,164 @@ impl RowEdit {
     }
 }
 
+/// 行の記録 ([`Solver::row_log`]) を読み進めながら保つ、行の通し番号の表。保存した時の行の番号への写し ([`Solver::row_orig_map`]) を、
+/// 記録を保存した時から 1 つずつ当て直さずに出す (当て直しは 1 回ごとに 記録の数 × 行数 で、記録は木の間ずっと伸びる。
+/// neos5 1T 60 秒では取り出したノードの手間で最大の項目だった。analysis/queuelp_20261226)。
+/// 行は末尾にだけ足され、消しても順は変わらないので、番号の昇順がいつも行の順になる
+#[derive(Debug, Default)]
+struct RowSerials {
+    /// 記録の世代 ([`Solver::row_log_gen`]) と、読み終えた記録の数
+    gen: u64,
+    pos: usize,
+    /// 今ある行の通し番号 (昇順)
+    cur: Vec<u32>,
+    /// 記録の i 番目を当てる前までに配った番号の数 (長さは `pos + 1`)
+    issued: Vec<u32>,
+    /// 消した行の (記録の番号, 通し番号)。記録の番号の昇順
+    dead: Vec<(u32, u32)>,
+    /// 記録と行数が合わない (使わず、当て直しに戻る)
+    bad: bool,
+}
+
+impl RowSerials {
+    /// 記録 `log` の終わりまで読み進める。`rows` は今の行数
+    fn sync(&mut self, gen: u64, log: &[RowEdit], rows: usize) {
+        if self.gen != gen || self.issued.is_empty() || self.pos > log.len() {
+            // 記録の始めの行数 = 今の行数 − 足した数 + 消した数
+            let add: usize = log.iter().map(|e| if let RowEdit::Add(k) = e { *k } else { 0 }).sum();
+            let del: usize = log.iter().map(|e| e.deleted()).sum();
+            let start = (rows + del).checked_sub(add);
+            let m = start.unwrap_or(0) as u32;
+            *self = RowSerials { gen, pos: 0, cur: (0..m).collect(), issued: vec![m], dead: Vec::new(), bad: start.is_none() };
+        }
+        for (i, e) in log.iter().enumerate().skip(self.pos) {
+            let mut next = *self.issued.last().unwrap();
+            match e {
+                RowEdit::Add(k) => {
+                    let end = next + *k as u32;
+                    self.cur.extend(next..end);
+                    next = end;
+                }
+                RowEdit::Delete(mask) => {
+                    self.bad |= mask.len() != self.cur.len();
+                    self.dead.extend(self.cur.iter().zip(mask).filter(|(_, &d)| d).map(|(&s, _)| (i as u32, s)));
+                    e.retain_rows(&mut self.cur);
+                }
+                RowEdit::DeleteIdx(len, idx) => {
+                    self.bad |= *len != self.cur.len() || idx.last().is_some_and(|&k| k as usize >= self.cur.len());
+                    if !self.bad {
+                        self.dead.extend(idx.iter().map(|&k| (i as u32, self.cur[k as usize])));
+                    }
+                    e.retain_rows(&mut self.cur);
+                }
+            }
+            self.issued.push(next);
+        }
+        self.pos = log.len();
+        self.bad |= self.cur.len() != rows;
+    }
+
+    /// 今の行ごとの、記録の `epoch` 番目の前 (行数 `m_saved`) での行の番号 (後で足した行は `usize::MAX`)。合わなければ `None`
+    fn orig_map(&self, epoch: usize, m_saved: usize) -> Option<Vec<usize>> {
+        if self.bad || epoch >= self.issued.len() {
+            return None;
+        }
+        let lim = self.issued[epoch];
+        let from = self.dead.partition_point(|&(i, _)| (i as usize) < epoch);
+        let mut gone: Vec<u32> = self.dead[from..].iter().map(|&(_, s)| s).filter(|&s| s < lim).collect();
+        gone.sort_unstable();
+        let old = self.cur.partition_point(|&s| s < lim);
+        if old + gone.len() != m_saved {
+            return None;
+        }
+        let mut g = 0;
+        let mut out = Vec::with_capacity(self.cur.len());
+        for (k, &s) in self.cur[..old].iter().enumerate() {
+            while g < gone.len() && gone[g] < s {
+                g += 1;
+            }
+            out.push(k + g);
+        }
+        out.resize(self.cur.len(), usize::MAX);
+        Some(out)
+    }
+}
+
+/// 記録を保存した時から 1 つずつ当て直す形 ([`RowSerials::orig_map`] と同じ結果)
+fn replay_row_log(log: &[RowEdit], m_saved: usize) -> Vec<usize> {
+    let mut orig: Vec<usize> = (0..m_saved).collect();
+    for e in log {
+        match e {
+            RowEdit::Add(k) => orig.extend(std::iter::repeat_n(usize::MAX, *k)),
+            _ => e.retain_rows(&mut orig),
+        }
+    }
+    orig
+}
+
+#[cfg(test)]
+mod row_serials_tests {
+    use super::{replay_row_log, RowEdit, RowSerials};
+
+    /// 乱数の行の出し入れで、どの時点への写しも当て直しと同じ (途中から読み始めても、再スタートで記録が空になっても)
+    #[test]
+    fn same_as_replaying_the_log() {
+        let mut r = 0x9e37_79b9_7f4a_7c15u64;
+        let mut rnd = |n: u64| {
+            r ^= r << 13;
+            r ^= r >> 7;
+            r ^= r << 17;
+            r % n
+        };
+        for case in 0..60u64 {
+            let mut ser = RowSerials::default();
+            for gen in 0..3u64 {
+                let mut rows = rnd(12) as usize;
+                let mut log: Vec<RowEdit> = Vec::new();
+                let mut hist = vec![rows];
+                let first_sync = rnd(40);
+                for step in 0..80u64 {
+                    if rnd(2) == 0 {
+                        let k = rnd(5) as usize;
+                        log.push(RowEdit::Add(k));
+                        rows += k;
+                    } else {
+                        let mask: Vec<bool> = (0..rows).map(|_| rnd(4) == 0).collect();
+                        let del = mask.iter().filter(|&&x| x).count();
+                        log.push(if (case + step) % 2 == 0 {
+                            RowEdit::Delete(mask)
+                        } else {
+                            RowEdit::DeleteIdx(rows, mask.iter().enumerate().filter(|(_, &x)| x).map(|(i, _)| i as u32).collect())
+                        });
+                        rows -= del;
+                    }
+                    hist.push(rows);
+                    if step >= first_sync && rnd(3) == 0 {
+                        ser.sync(gen, &log, rows);
+                        for (e, &m) in hist.iter().enumerate() {
+                            assert_eq!(ser.orig_map(e, m), Some(replay_row_log(&log[e..], m)), "case {case} gen {gen} step {step} epoch {e}");
+                        }
+                        // 行数の合わない保存は使わない
+                        assert_eq!(ser.orig_map(0, hist[0] + 1), None);
+                    }
+                }
+            }
+        }
+    }
+
+    /// 記録と行数が合わなければ使わない
+    #[test]
+    fn refuses_when_the_row_count_disagrees() {
+        let mut ser = RowSerials::default();
+        let mut log = vec![RowEdit::Add(3)];
+        ser.sync(0, &log, 5);
+        assert!(ser.orig_map(0, 2).is_some());
+        log.push(RowEdit::Add(1));
+        ser.sync(0, &log, 7);
+        assert_eq!(ser.orig_map(0, 2), None);
+    }
+}
+
 #[cfg(test)]
 mod safebd_rounded_tests {
     /// 右辺の丸めの幅が目的値の許容を越えるときだけ下げる (種 804 の強分枝の子: 最適 377766.147 を含むのに下界 377850.56、幅 3754)
@@ -2352,6 +2510,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) row_log: Vec<RowEdit>,
     /// [`Self::row_log`] を空にした回数 ([`Self::row_orig_map`] の控えの鍵。記録は末尾に足すか空にするだけなので、(長さ, この数) で中身が決まる)
     row_log_gen: u64,
+    /// 行の通し番号の表 ([`RowSerials`]、[`Self::row_orig_map`] が使う)
+    row_serials: RowSerials,
     /// [`Self::row_orig_map`] の控え: ((epoch, 保存した行数, 記録の長さ, 記録を空にした回数), 写した番号)
     row_orig_memo: Option<((usize, usize, usize, u64), Rc<Vec<usize>>)>,
     /// LP のカットの行 (元の行より後ろ) の年齢: 続けて効いていなかったノードの LP の数 ([`Self::age_cuts`])。
@@ -10857,6 +11017,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         orbitope_prunes: 0,
         row_log: Vec::new(),
         row_log_gen: 0,
+        row_serials: RowSerials::default(),
         row_orig_memo: None,
         cut_pool: Vec::new(),
         cut_arena: Vec::new(),
@@ -23812,6 +23973,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.nra_x_cur = None;
             }
             self.nodelp_sib = from_sibling;
+            if super::nodeprof::kind_on() {
+                xp("m_plunge");
+                super::nodeprof::kind_set(if from_plunge { 1 } else if from_sibling { 2 } else { 3 });
+            }
             let mut pre_qlb = f64::NAN;
             self.tp_kind = 0;
             // 試作 `ENOMOTO_MIP_NODESEL_BANDIT`: 区間 (LP の反復で数えた手間) ごとに潜り方の腕を選ぶ
@@ -24010,6 +24175,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             Err(()) => return self.finish_limit(MipStatus::TimeLimit, None),
                         },
                     };
+                    xp("q_take");
                     if !first {
                         // 根まで戻してノードの分枝を積み直す。
                         self.dom.reset_to_root(self.p);
@@ -24045,14 +24211,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         if ok {
                             ok = self.apply_inh_chain(&n.inh);
                         }
+                        xp("q_dom");
                         if ok {
                             self.rowscope_sync(&n.scope);
                             self.restore_why = 5;
                             if let Some(b) = &n.basis {
                                 self.restore_node_basis(b, n.basis_epoch, n.dse.as_ref().map(|d| d.pairs(b)).as_deref(), &full_changes(&n), n.prot.as_deref().map(|v| v.as_slice()));
+                                xp("q_setb");
                                 if ncl_has('q') || (nra_on() && !ncl_on()) {
                                     self.nra_cur_lb = n.lower_bound;
                                     self.node_cleanup_rows();
+                                    xp("q_clean");
                                 }
                             }
                         }
@@ -24743,6 +24912,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 xp("nl_start");
                 let t_lp = Instant::now();
                 let tk_lp = crate::ticks::total();
+                let np_lp = (resolves == 0 && super::nodeprof::kind_on()).then(|| (crate::ticks::raw(), crate::simplex::lu::LU_BUILDS.with(|c| c.get())));
                 let cap = Duration::from_secs_f64((50.0 * self.node_lp_secs / self.node_lps.max(1) as f64).max(0.5));
                 // 試作 `ENOMOTO_MIP_HO4_NODECAP` (analysis/highs_only_20261105/G4.md、既定では使わない): 上限を
                 // `ENOMOTO_T_MIP_HO4_NODECAP_MULT` (既定 1) x 主の根の LP の秒より短くしない。まだノードの LP を解いていないスレッドでは
@@ -25068,6 +25238,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 // 区間計時: LP の後の確かめ・解き直し・記録 (LP の中の最後の印 `after` からここまで)
                 xp("nl_post");
+                if let Some((t0, b0)) = &np_lp {
+                    super::nodeprof::kind_lp(self.lp.total_iterations() - it0, crate::simplex::lu::LU_BUILDS.with(|c| c.get()) - b0, t_lp.elapsed().as_nanos() as u64, t0);
+                }
                 self.node_lp_secs += t_lp.elapsed().as_secs_f64();
                 self.node_lp_ticks += crate::ticks::total() - tk_lp;
                 self.ll.cur_lp_s += t_lp.elapsed().as_secs_f64();
@@ -26746,6 +26919,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // 行の位置では見分けられない)
                     self.sync_cut_age();
                     let id0 = self.next_cut_id;
+                    super::nodeprof::kind_sep();
                     let added = self.node_cut_round(&x);
                     if added && densecut_has('g') {
                         self.dcut_round = Some((id0, self.next_cut_id));
@@ -35256,27 +35430,25 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 確かめ (debug のときだけ): 控えが記録を当て直した値と同じ (記録を空にした境 (再スタート) で鍵が変わっていること)
                 #[cfg(debug_assertions)]
                 {
-                    let mut orig: Vec<usize> = (0..m_saved).collect();
-                    for e in &self.row_log[epoch..] {
-                        match e {
-                            RowEdit::Add(k) => orig.extend(std::iter::repeat_n(usize::MAX, *k)),
-                            _ => e.retain_rows(&mut orig),
-                        }
-                    }
+                    let orig = replay_row_log(&self.row_log[epoch..], m_saved);
                     debug_assert!(orig == **v, "row_orig_map の控えが記録と合わない");
                 }
                 return v.clone();
             }
         }
-        let mut orig: Vec<usize> = (0..m_saved).collect();
-        for e in &self.row_log[epoch..] {
-            match e {
-                RowEdit::Add(k) => orig.extend(std::iter::repeat_n(usize::MAX, *k)),
-                _ => e.retain_rows(&mut orig),
-            }
+        xp("q_premap");
+        // 確かめ `ENOMOTO_MIP_ROWMAP_CHECK` (既定オフ): 当て直した値と比べ、違えば止める
+        let rows = self.lp.num_rows();
+        self.row_serials.sync(self.row_log_gen, &self.row_log, rows);
+        let fast = self.row_serials.orig_map(epoch, m_saved);
+        super::nodeprof::count(if fast.is_some() { "rowmap_fast" } else { "rowmap_replay" }, (self.row_log.len() - epoch) as u64);
+        if let (Some(f), true) = (&fast, env_str!("ENOMOTO_MIP_ROWMAP_CHECK").is_some()) {
+            assert!(*f == replay_row_log(&self.row_log[epoch..], m_saved), "row_orig_map: 通し番号の写しが当て直しと合わない");
         }
+        let orig = fast.unwrap_or_else(|| replay_row_log(&self.row_log[epoch..], m_saved));
         let v = Rc::new(orig);
         self.row_orig_memo = Some((key, v.clone()));
+        xp("q_origmap");
         v
     }
 
