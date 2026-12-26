@@ -7,6 +7,8 @@
 //! - `n`: ノードの伝播でも z の境界に打ち切り値を入れる
 //! - `c`: 解が良くなったら縮みを見積もり直し ([`new_shrink`])、再スタートの損得の式 (`Solver::rr2_value`) で見合えば再スタートする (`a`・`k` と合わせて使う)
 //! - `m`: 目的がほかの形の問題にも広げる: 行 Σ c x <= U を足して前処理をかけ、前処理の終わりに外す ([`drop_row`]。`l` なら残す)
+//! - `p`: 目的の形を問わず、U を問題には入れない。一時の写しに行 Σ c x <= U (1 列なら境界) を足して伝播とプロービングをかけ、決まった列の境界
+//!   だけを問題に写す ([`bounds`])。非零は増えず、外す行もない。見積もりも同じ写しで測る
 //!
 //! LP から外してよいのは z 自身の境界だけ (z から締まったほかの列の境界は、それを根拠に消えた行があるので残す)。外した LP の点が
 //! z > U なら目的の値が打ち切り値を超えるので、刈られる。前処理が目的をほかの列へ移した問題では [`sole`] が `None` になり、外さない。
@@ -41,9 +43,93 @@ thread_local! {
     static LAST: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((f64::INFINITY, 0.0)) };
 }
 
+thread_local! {
+    /// `p`: 見積もりで求めた境界 (問題の列・行・非零の数, 下限, 上限)。再スタートがそのまま使う。小さい解の値で求め直すまで正しい
+    /// (U より良い解だけを残す境界は、より小さい U に対しても正しい)
+    static FOUND: std::cell::RefCell<Option<([usize; 3], Vec<f64>, Vec<f64>)>> = const { std::cell::RefCell::new(None) };
+}
+
 /// 一番外の求解の始めに呼ぶ
 pub(crate) fn reset() {
     LAST.with(|c| c.set((f64::INFINITY, 0.0)));
+    FOUND.with(|c| *c.borrow_mut() = None);
+}
+
+/// 目的がどの形でも使うか (`m`・`p`)
+pub(crate) fn any_objective() -> bool {
+    has('m') || has('p')
+}
+
+/// `p`: 解の値 `z` より悪い点を捨てたときに成り立つ列の境界。`p` の写しにだけ目的の行を足し ([`put`])、行の伝播・早いプロービング
+/// ([`super::quick_probe_fixings`])・LCG のプロービング ([`super::prelcg::lcg_probe`]) をかける。連続列は 1 点に決まったときだけ締める
+/// (打ち切り値を連続列の境界に言い直しただけのものは LP に入ると害がある: objprop_20261124 の mas76)。`z` を与えた解は残る。
+/// 目的の行を足せなければ `None`、`z` 以下の点がないと示せれば `Some(None)`
+pub(crate) fn bounds(p: &MipProblem, z: f64, verbose: bool) -> Option<Option<(Vec<f64>, Vec<f64>)>> {
+    let mut q = p.clone();
+    if !put(&mut q, z) {
+        return None;
+    }
+    if super::quick_probe_fixings(&mut q, false, false).is_none() {
+        return Some(None);
+    }
+    // (この写しの結果が、前処理のプロービングの使い回しと「最初の P か」の印に混ざらないようにする)
+    let r = super::prelcg::isolated_probe(&q, verbose, "OBJUB p");
+    if !r.root_ok || r.out.infeasible {
+        return Some(None);
+    }
+    let (mut lo, mut up) = (p.col_lo.clone(), p.col_up.clone());
+    for j in 0..p.n {
+        let (l, u) = (q.col_lo[j].max(r.slo[j]), q.col_up[j].min(r.sup[j]));
+        if p.is_int[j] {
+            let (l, u) = ((l - 1e-6).ceil(), (u + 1e-6).floor());
+            if l > u {
+                return Some(None);
+            }
+            lo[j] = lo[j].max(l);
+            up[j] = up[j].min(u);
+        } else if lo[j] < up[j] && l >= u {
+            let v = (0.5 * (l + u)).clamp(lo[j], up[j]);
+            (lo[j], up[j]) = (v, v);
+        }
+    }
+    Some(Some((lo, up)))
+}
+
+/// `p`: 解の値 `z` で決まる境界を問題 `q` に写す。締まった列があれば真
+pub(crate) fn tighten(q: &mut MipProblem, z: f64, verbose: bool) -> bool {
+    let Some(Some((lo, up))) = bounds(q, z, verbose) else { return false };
+    let k = (0..q.n).filter(|&j| lo[j] > q.col_lo[j] || up[j] < q.col_up[j]).count();
+    let fx = (0..q.n).filter(|&j| q.col_lo[j] < q.col_up[j] && lo[j] >= up[j]).count();
+    if verbose {
+        eprintln!("MIP: OBJUB p: the solution value {z:.10e} tightens {k} columns ({fx} fixed) without a row");
+    }
+    (q.col_lo, q.col_up) = (lo, up);
+    k > 0
+}
+
+/// `p`: 再スタートに渡す境界 `glo`・`gup` (問題 `p` の列) に、見積もりで求めた境界を重ねる。見積もりがなければ `z` で求める。
+/// 締まった列の数を返す
+pub(crate) fn apply_to_restart(p: &MipProblem, glo: &mut [f64], gup: &mut [f64], z: f64, verbose: bool) -> usize {
+    let id = [p.n, p.m, p.nnz];
+    let b = FOUND.with(|c| c.borrow_mut().take()).filter(|f| f.0 == id).map(|(_, l, u)| (l, u)).or_else(|| {
+        if !(z < LAST.with(|c| c.get()).0) {
+            return None;
+        }
+        let mut q = p.clone();
+        q.col_lo.copy_from_slice(glo);
+        q.col_up.copy_from_slice(gup);
+        bounds(&q, z, verbose).flatten()
+    });
+    let Some((lo, up)) = b else { return 0 };
+    let mut k = 0;
+    for j in 0..p.n {
+        let (l, u) = (glo[j].max(lo[j]), gup[j].min(up[j]));
+        if l <= u && (l > glo[j] || u < gup[j]) {
+            (glo[j], gup[j]) = (l, u);
+            k += 1;
+        }
+    }
+    k
 }
 
 /// 値 `z` を境界に入れたことを記す (同じ値で見積もり直さない)
@@ -51,14 +137,14 @@ pub(crate) fn note(z: f64) {
     LAST.with(|c| c.set((c.get().0.min(z), c.get().1)));
 }
 
-/// `c`: 解の値 `z` が前に見積もった値より良ければ、今の大域的な境界 `lo`・`up` にそれを足した縮みを見積もって返す (前と同じ値なら `None`)。
+/// `c`: 解の値 `z` が前に見積もった値より良ければ、今の大域的な境界 `lo`・`up` にそれを足した縮みを見積もって返す (許容誤差の分しか良くなっていなければ `None`)。
 /// 見積もりの手間の合計は全体の 1/20 まで (届かなければ後の機会に回す)
 pub(crate) fn new_shrink(p: &MipProblem, lo: &[f64], up: &[f64], z: f64) -> Option<(f64, usize, usize)> {
     let (last, work) = LAST.with(|c| c.get());
-    if !(z < last - 1e-9 * z.abs().max(1.0)) || work * 20.0 > crate::ticks::total() {
+    if !(z < last - super::domain::FEASTOL * z.abs().max(1.0)) || work * 20.0 > crate::ticks::total() {
         return None;
     }
-    if sole(p).is_none() && !has('m') {
+    if sole(p).is_none() && !any_objective() {
         return None;
     }
     let t0 = crate::ticks::total();
@@ -122,7 +208,7 @@ pub(crate) fn put(q: &mut MipProblem, z: f64) -> bool {
 
 /// `m`: 目的の行 (係数, 上限)。上限は `z` の丸めの分だけ緩める (`z` を与えた解を外さないため)。自由な費用つきの列がなければ `None`
 pub(crate) fn row(p: &MipProblem, z: f64) -> Option<(Vec<(usize, f64)>, f64)> {
-    if !has('m') || !z.is_finite() || !(0..p.n).any(|j| p.cost[j] != 0.0 && p.col_lo[j] < p.col_up[j]) {
+    if !any_objective() || !z.is_finite() || !(0..p.n).any(|j| p.cost[j] != 0.0 && p.col_lo[j] < p.col_up[j]) {
         return None;
     }
     let r: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect();
@@ -215,6 +301,19 @@ pub(crate) fn estimate(p: &MipProblem, mut q: MipProblem, z: Option<f64>) -> (f6
         Some((nnz, rows, (0..q.n).filter(|&c| d.lo[c] < d.up[c]).count()))
     };
     let Some(a) = live(p) else { return (1.0, p.n, p.m) };
+    // `p`: 実際に写す境界そのもので測り、再スタートのために取っておく
+    if let (true, Some(z)) = (has('p'), z) {
+        let b = match bounds(&q, z, false) {
+            Some(Some((lo, up))) => {
+                FOUND.with(|c| *c.borrow_mut() = Some(([p.n, p.m, p.nnz], lo.clone(), up.clone())));
+                (q.col_lo, q.col_up) = (lo, up);
+                live(&q).unwrap_or((0, 0, 0))
+            }
+            Some(None) => (0, 0, 0),
+            None => a,
+        };
+        return (1.0 - b.0 as f64 / a.0.max(1) as f64, a.2.saturating_sub(b.2), a.1.saturating_sub(b.1));
+    }
     if let Some(z) = z {
         put(&mut q, z);
     }
