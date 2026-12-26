@@ -31817,6 +31817,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let bl = if lcgbank('j') { 0.5 * bpart } else { bpart };
                 let (pt, pl) = if lcgbank('x') { (tree_dp - bpart, a) } else { (tree_dp - bl, a + bl) };
                 let pl = pl + lcgp_g;
+                // `TAINTANA` の値の `b` (試作、既定は切): 探索役が決定全部の否定を大域の節とした後は、LCG の成果を数えない (1T の配分)
+                let pl = if super::lcg::taint_ana_noshare() && self.hy_lcg.as_ref().is_some_and(|e| e.neg_global()) { 0.0 } else { pl };
                 // `g`: 試し直しの窓 (戻した腕の秒が 0 のまま回った) の秒を腕ごとに溜める
                 if b.e_n > 0.0 && b.e_tl <= 0.0 {
                     b.e_rl += used;
@@ -48486,6 +48488,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.verbose && self.hy_metrics_on() {
             let z = self.incumbent.as_ref().map(|(z, _)| *z);
             let f = |v: Option<f64>| v.map_or("-".to_string(), |v| format!("{v:.4}"));
+            {
+                // 数え ([`super::lcg::NEG_COUNT`]): 衝突の解析が節を返さず決定全部の否定を学んだ回数
+                let c = &super::lcg::NEG_COUNT;
+                let v = |i: usize| c[i].load(std::sync::atomic::Ordering::Relaxed);
+                eprintln!("MIP: TAINTANA: decision negations learned as global {} local {} (first taint) {} (already tainted)", v(0), v(1), v(2));
+            }
             eprintln!(
                 "MIP: LCGGAP metrics final: g {} d0 {} dt {} (LPs {}) c {} (leaves {}, nodes {})",
                 f(super::hybrid::rel_gap01_opt(z, self.global_lower_bound())),
