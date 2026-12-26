@@ -1,0 +1,163 @@
+diff --git a/src/mip/clause_simp.rs b/src/mip/clause_simp.rs
+index 8ab53a5d6f..11ec7a4867 100644
+--- a/src/mip/clause_simp.rs
++++ b/src/mip/clause_simp.rs
+@@ -163,7 +163,15 @@ fn fix(p: &MipProblem, d: &mut Domain, pool: &mut LitConflictPool, logic: &mut O
+         let s0 = d.stack_len();
+         d.set_external(false);
+         let wc0 = super::domain::work_cuts();
+-        match d.propagate_stop(p, &mut halt) {
++        let sh_u = crate::ticks::total();
++        let sh_r = d.propagate_stop(p, &mut halt);
++        if super::lcg::creep_shadow() && sh_r == Some(true) {
++            let now = crate::ticks::total();
++            if let Some((nc, r, open)) = d.creep_forecast(p, s0, wc0, now - sh_u, end - now) {
++                eprintln!("CREEPSH clause_simp: cols {} rounds {:.3e} open {}", nc, r, open as u8);
++            }
++        }
++        match sh_r {
+             None => return None,
+             Some(false) => return Some(false),
+             Some(true) if d.creeping(p, s0, wc0, "clause simplification") => return None,
+diff --git a/src/mip/domain.rs b/src/mip/domain.rs
+index 6dbef69f20..76839bc633 100644
+--- a/src/mip/domain.rs
++++ b/src/mip/domain.rs
+@@ -568,6 +568,28 @@ impl Domain {
+         r
+     }
+ 
++    /// 影の数え (`ENOMOTO_MIP_CREEPSHADOW=1`、道筋は変えない): `from` より後に動いた列が全部まだ固定されていない整数列で、どの列も
++    /// 「この回の手間 × 残りの幅 ÷ この回に縮んだ幅」が残りの予算を超えるなら Some((列の数, 縮みに要る回数の最小, 無限の幅か))
++    pub fn creep_forecast(&self, p: &MipProblem, from: usize, cuts0: u64, work: f64, rest: f64) -> Option<(usize, f64, bool)> {
++        if work_cuts() == cuts0 || self.stack.len() <= from {
++            return None;
++        }
++        let mut first: std::collections::BTreeMap<(usize, bool), f64> = Default::default();
++        for c in &self.stack[from..] {
++            if !p.is_int[c.col] || self.lo[c.col] >= self.up[c.col] {
++                return None;
++            }
++            first.entry((c.col, c.upper)).or_insert(c.old);
++        }
++        let mut mv: std::collections::BTreeMap<usize, f64> = Default::default();
++        for (&(j, up), &old) in &first {
++            *mv.entry(j).or_default() += if up { old - self.up[j] } else { self.lo[j] - old };
++        }
++        let r = mv.iter().map(|(&j, &m)| if (self.up[j] - self.lo[j]).is_infinite() { f64::INFINITY } else { (self.up[j] - self.lo[j]) / m }).fold(f64::INFINITY, f64::min);
++        let all_open = mv.keys().all(|&j| (self.up[j] - self.lo[j]).is_infinite());
++        (r * work > rest).then_some((mv.len(), r, all_open))
++    }
++
+     /// 前回呼んでから記録が最も短くなったときの長さを返し、今の長さから数え直す。
+     pub fn take_low_water(&mut self) -> usize {
+         let l = self.low_water.min(self.stack.len());
+diff --git a/src/mip/lcg.rs b/src/mip/lcg.rs
+index 758aae0882..0db963f9ac 100644
+--- a/src/mip/lcg.rs
++++ b/src/mip/lcg.rs
+@@ -1868,11 +1868,18 @@ impl Engine {
+                 let s0 = d.stack_len();
+                 d.set_external(false);
+                 let wc0 = super::domain::work_cuts();
++                let sh_u = crate::ticks::total();
+                 match d.propagate_stop(p, &mut halt) {
+                     None => return None,
+                     Some(false) => return Some(false),
+                     Some(true) => {}
+                 }
++                if creep_shadow() && !full {
++                    let now = crate::ticks::total();
++                    if let Some((nc, r, open)) = d.creep_forecast(p, s0, wc0, now - sh_u, budget_ticks - (now - t0)) {
++                        eprintln!("CREEPSH probing: cols {} rounds {:.3e} open {}", nc, r, open as u8);
++                    }
++                }
+                 if full && super::domain::work_cuts() != wc0 {
+                     return Some(true);
+                 }
+@@ -2971,7 +2978,13 @@ impl Engine {
+     fn run_under(&mut self, p: &MipProblem, logic: Option<&mut LogicView>, prm: &Params, host: &mut dyn Host, assum: &[Lit]) -> (Out, Under) {
+         let _lx = crate::ticks::lcg_extra_guard(crate::ticks::lcg_extra() || lcgtkx());
+         let (w0, t0, r0, x0) = (std::time::Instant::now(), crate::ticks::total(), crate::ticks::raw_parts(), crate::ticks::lcg_raw_all());
++        CSH.with(|c| c.set([0; 9]));
+         let r = self.run_under_inner(p, logic, prm, host, assum);
++        let h = CSH.with(|c| c.get());
++        if h[0] > 0 {
++            eprintln!("CREEPSH search fires {} open {} A {} M {} fixpoints_after {} cuts_after {} conf_after {} learned_after {} closed {} solutions {} ticks {:.3e} budget {:.3e} secs {:.3}",
++                h[0], h[5], h[6], h[7], h[1], h[4], r.0.conflicts - h[2], r.0.learned.len() as u64 - h[3], matches!(r.0.end, End::Closed) as u8, r.0.solutions, crate::ticks::total() - t0, prm.budget_ticks, w0.elapsed().as_secs_f64());
++        }
+         let r1 = crate::ticks::raw_parts();
+         // `ENOMOTO_MIP_LCGTKX`: この呼び出しの間の伝播の上乗せ (数 6) を足す (LCGBANK の呼び手は `LCGTKX` のとき足さない)
+         if lcgtkx() {
+@@ -3165,7 +3178,9 @@ impl Engine {
+                         || (nh & 255 == 0 && wall_net.get().is_some_and(|w| std::time::Instant::now() >= w))
+                 };
+                 let wc0 = super::domain::work_cuts();
+-                match d.propagate_stop(p, &mut halt) {
++                let (sh_u, sh_t) = if creep_shadow() { (used(), Some(std::time::Instant::now())) } else { (0.0, None) };
++                let sh_r = d.propagate_stop(p, &mut halt);
++                match sh_r {
+                     // 試作 `ENOMOTO_MIP_LCGCREEP` ([`lcg_creep`]): 上限のない整数列どうしの押し上げが終わらない。この回をやめ、記録を捨てる
+                     Some(true) if d.creeping(p, s0, wc0, "search") => {
+                         heap_reinsert(&mut heap, p, &d, base, &act);
+@@ -3418,6 +3433,37 @@ impl Engine {
+                         break 'prop Some(Start::Src);
+                     }
+                 }
++                // 影の数え: 1 周 (行・目的・節・論理の伝播) の全体で見る (押し上げは節の溜めの伝播の中でも起きる)
++                if let Some(t) = sh_t {
++                    let mut h = CSH.with(|c| c.get());
++                    let (wk, rs) = if prm.budget_ticks.is_finite() { (used() - sh_u, prm.budget_ticks - used()) } else { (t.elapsed().as_secs_f64(), prm.deadline.map_or(f64::INFINITY, |x| x.saturating_duration_since(std::time::Instant::now()).as_secs_f64())) };
++                    h[4] += (h[0] > 0 && super::domain::work_cuts() != wc0) as u64;
++                    if let Some((nc, r, open)) = d.creep_forecast(p, s0, wc0, 1.0, -1.0) {
++                        // A: 残りの手間の予算 (なければ期限) を超える、M: 終わりまでの記録 (1 件 48 バイト) が載せてあるメモリを超える
++                        let (fa, fm) = (r * wk > rs, r * (d.stack_len() - s0) as f64 * 48.0 > creep_mem());
++                        if h[0] == 0 {
++                            h[2] = out.conflicts - c0;
++                            h[3] = out.learned.len() as u64;
++                            eprintln!("CREEPSH search first: cols {} rounds {:.3e} work {:.3e} rest {:.3e} open {} A {} M {} decs {} trail {}", nc, r, wk, rs, open as u8, fa as u8, fm as u8, decs.len(), d.stack_len() - base);
++                        }
++                        h[0] += 1;
++                        h[5] += open as u64;
++                        h[6] += fa as u64;
++                        h[7] += fm as u64;
++                        if (fa || fm) && h[8] == 0 {
++                            h[8] = 1;
++                            h[1] = 0;
++                            h[2] = out.conflicts - c0;
++                            h[3] = out.learned.len() as u64;
++                        }
++                    }
++                    CSH.with(|c| c.set(h));
++                }
++                if d.stack_len() == s0 && creep_shadow() {
++                    let mut h = CSH.with(|c| c.get());
++                    h[1] += (h[0] > 0) as u64;
++                    CSH.with(|c| c.set(h));
++                }
+                 prop_pos = s0;
+                 if d.stack_len() == s0 {
+                     // 試作 `LCGSYM`: 固定点で約束を伝播する (締めたら伝播を続ける)
+@@ -4987,6 +5033,22 @@ impl RowSeen {
+ /// 試作 `ENOMOTO_MIP_LCGCREEP` (既定は切、analysis/wallclock_20261225 の 9 節): 上限のない整数列どうしが境界を 1 ずつ押し上げ合う問題では
+ /// 伝播が固定点に着かず、記録だけが伸びる (7〜9 列の問題で 1 分に 1.9 億件・8 GB)。伝播をくり返す所で、押し上げと分かったら ([`Domain::creeping`])
+ /// くり返しをやめる (答えには使わない)。LCG の探索はその回の決定だけ捨て、学んだ節は残す。片側の無限な整数列が動かなければ働かない
++thread_local! {
++    /// 影の数え: [働いた回数, 1 回目の後に固定点に着いた回数, 1 回目の時の衝突, 1 回目の時の学んだ節, 1 回目の後の手間の上限の打ち切り, 無限の幅だけの回]
++    static CSH: std::cell::Cell<[u64; 9]> = const { std::cell::Cell::new([0; 9]) };
++}
++
++/// 載せてあるメモリ (`/proc/meminfo` の MemTotal、バイト)
++fn creep_mem() -> f64 {
++    static V: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
++    *V.get_or_init(|| std::fs::read_to_string("/proc/meminfo").ok().and_then(|t| t.split_whitespace().nth(1).and_then(|x| x.parse::<f64>().ok())).map_or(f64::INFINITY, |k| k * 1024.0))
++}
++
++pub(crate) fn creep_shadow() -> bool {
++    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *V.get_or_init(|| env_str!("ENOMOTO_MIP_CREEPSHADOW").is_some())
++}
++
+ pub(crate) fn lcg_creep() -> bool {
+     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+     *V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGCREEP").is_some_and(|v| v != "0" && v != "off"))
