@@ -1,4 +1,5 @@
 """束 (next.md 5 節) のうち LP だけの経路にも効く値 (eqr・dens) の計測: python3 lp_k.py <作業木>。lp_pre.py の写しで、腕を既定と束の 2 つにしただけ。"""
+import atexit, json, os, re, signal, subprocess, sys, time
 from pathlib import Path
 D = Path(__file__).resolve().parent; M = D.parents[1]; W = Path(sys.argv[1])
 MARK = M / ".git/measuring"; MARK.write_text(f"pid {os.getpid()}\nwhat noconst lp_k\nstart {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
@@ -24,7 +25,7 @@ def put(f, r):
     with open(f, "a") as h: h.write(json.dumps(r) + "\n")
 ks = list(A); F = D / "res_lp_k_netlib.jsonl"; done = {(r["a"], r["i"]) for r in load(F)}
 for i in range(4):
-    for a in ks[i:] + ks[:i]:
+    for a in ks[i % 2:] + ks[:i % 2]:
         if (a, i) in done: continue
         q = subprocess.run([sys.executable, "-c", NET, str(W), str(M / ".netlib_cache/mps")], env=env(a), capture_output=True, text=True, cwd="/")
         r = {"a": a, "i": i, "rows": [json.loads(l) for l in q.stdout.splitlines() if l.startswith("[")], "rc": q.returncode}; put(F, r)
@@ -33,7 +34,7 @@ F = D / "res_lp_k_big.jsonl"; done = {(r["p"], r["a"], r["i"]) for r in load(F)}
 P = sorted((M / ".kennington_cache/mps").glob("*.mps")) + sorted((M / ".mittelmann_cache/mps").glob("*.mps"))
 for i in range(2):
     for k, p in enumerate(P):
-        o = ks[k % 4:] + ks[:k % 4]
+        o = ks[k % 2:] + ks[:k % 2]
         for a in (o if i == 0 else o[::-1]):
             if (p.stem, a, i) in done: continue
             e = env(a); e["ENOMOTO_PROF_PHASES_EXT"] = "1"
