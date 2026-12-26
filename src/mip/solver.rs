@@ -47221,7 +47221,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let Some(pool) = &self.pool else { return false };
         let Some(sh) = pool.dw.get() else { return false };
         let tid = pool.threads.saturating_sub(1 + pool.heur_k);
-        self.snap.is_some() && self.race_done && tid > 0 && self.pool_tid as usize == tid && !sh.done.load(std::sync::atomic::Ordering::Acquire)
+        self.snap.is_some() && self.race_done && tid > 0 && self.pool_tid as usize == tid && !sh.done.load(std::sync::atomic::Ordering::Acquire) && !sh.resting()
     }
 
     /// 試作 `ENOMOTO_MIP_DWBOUND`: 列生成の役。終われば木に戻る (`None`)。木の探索が終われば `Some(true)`、時間切れなら `Some(false)`
@@ -47233,7 +47233,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         ROLE_POOL.with(|r| *r.borrow_mut() = Some(pool.clone()));
         let best = || pool.best_x.lock().unwrap().as_ref().map_or(f64::INFINITY, |(z, _)| *z);
         let halt = pool.halt.clone();
-        Self::dw_role(&sh, &best, self.deadline, &|| pool.stop.load(Ordering::Relaxed) || pool.fin.load(Ordering::Relaxed) || halt.load(Ordering::Relaxed));
+        Self::dw_role(&sh, pool.threads, &best, self.deadline, &|| pool.stop.load(Ordering::Relaxed) || pool.fin.load(Ordering::Relaxed) || halt.load(Ordering::Relaxed));
         ROLE_POOL.with(|r| *r.borrow_mut() = None);
         if pool.fin.load(Ordering::Acquire) {
             Some(true)
