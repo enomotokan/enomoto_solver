@@ -12,26 +12,6 @@ index 0d78a16ce8..298ccdbe26 100644
  """
  import json, os, subprocess, sys
  from pathlib import Path
-diff --git a/docs/improvement_history.md b/docs/improvement_history.md
-index 6a432eea81..3a39193846 100644
---- a/docs/improvement_history.md
-+++ b/docs/improvement_history.md
-@@ -15435,3 +15435,15 @@ analysis/wrongans_20261224/README.md (直し 3・4、8be29760b)、analysis/inter
- - P58 1T で道筋の変わった 24 問の手間は、種 2〜8 の合計で 1.004 [0.969, 1.040]。新しい種 4〜8 の解けた数は 120 → 120。
- - P58 4T の 27 問・種 2〜3 の秒は 1.010 [0.981, 1.040]、解けた数は 54 → 53 (gen-ip054 の種 3。種 2 は逆に速い)。
- - 1T の種ごとの差が大きいのは neos-960392 1.42 倍、roll3000 0.85 倍。目的値の食い違いはない。
-+
-+## 2026-12-26: 前処理・解探しの決め打ちの値を 13 個なくす (`ENOMOTO_MIP_NOCONST` の束 b3・b4・b9 も既定に。`=0,b1,b2,b6,b7` でこの 13 個だけ前の形。利用者の承認「★承認の言葉★」、HEAD5 から伝達)
-+
-+- 目的: 決め打ちの値を減らすため (b1・b2・b6・b7 と同じ方針)。速くする変更ではない。元の値は、前の形に戻す口としてコードに残っている。
-+- 中身 (`src/noconst_pre.rs`): b3 の 4 個 (`pstk`・`clqext`・`forceq`・`dstk`)、b4 の 8 個 (`nrlow`・`topass`・`wcro`・`lmr`・`alns`・`wcf`・`sfretry`・`fpit`)、
-+  4T だけで効く b9 の 1 個 (`rstexp`)。`ropmin` (neos-1456979 の木が 2.4 倍)・`wcvb` (savsched1 の 4T の解が悪くなる) は束から抜いた。
-+- 根拠 (`analysis/noconst_20261224/README.md` §11、版 c55b8ebf4e、20 個だけの既定に対する比):
-+  - P58 1T の手間 (120 秒、値を選ぶのに使っていない種 13〜16): 0.997 [0.990, 1.003]、解けた数 190 → 190。
-+  - P58 4T の (秒 + 10) (300 秒、種 1・2): 0.991 [0.956, 1.022] (同じ道筋を 1 と数えて 1.006 [0.980, 1.032])、解けた数 102 → 103。目的値の違いなし。
-+- 測っていないこと: 20 個と合わせた形の 1T の秒。300 秒より長い求解。計測の後に既定になった `sf16` と合わせた形の比。
-+- 確かめ: check_default は 6 問とも一致。cargo test 1T・4T、時間の上限なしの 16 問は合格。fuzz は 1T・4T とも `lp_wide_mip` の 1 件 (種 198、誤答ではなく時間切れ。前からある形) が増えたほかは、13 個を戻した形と同じ。
-+- b6・b7 (後で `sf16` が足されて 21 個) だけを戻す指定は `0,b1,b2` から `0,b1,b2,b3,b4,b9` に、`sf16` だけを戻す指定は `0,b1,b2,b6-sf16,b7` から `0,b1,b2,b3,b4,b6-sf16,b7,b9` に変わる。
 diff --git a/src/noconst_pre.rs b/src/noconst_pre.rs
 index ca671b7d92..9ae101d882 100644
 --- a/src/noconst_pre.rs
