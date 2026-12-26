@@ -20977,7 +20977,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     None
                 };
                 let t_cut = Instant::now();
-                let tk_cut = crate::ticks::total();
+                let (tk_cut, o_cut) = (crate::ticks::total(), self.lp.objective());
                 let it_cut = self.lp.total_iterations();
                 super::wc_mark("root LP and setup", self.params.submip);
                 let sc_first = self.sumcut_first();
@@ -21022,11 +21022,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     }
                 }
                 // 診断 `ENOMOTO_MIP_IMPCUT_DIAG` ([`super::impcut`]): 含意をまとめたカットの下界の伸びを測って終える
-                if cut_ok && super::impcut::val().is_some() && !self.params.submip && self.snap.is_none() {
+                if cut_ok && super::impcut::diag().is_some() && !self.params.submip && self.snap.is_none() {
                     self.join_fj_thread();
-                    self.impcut_diag();
+                    self.impcut_run(None);
                     let lb = self.root_bound_now(root_obj);
                     return self.finish(MipStatus::NodeLimit, lb);
+                }
+                // 試作 `ENOMOTO_MIP_IMPCUT` (既定は切): 同じ行をカットとして残す
+                if cut_ok && super::impcut::live().is_some() && !self.params.submip && self.snap.is_none() && self.params.restarts == 0 && !self.time_up() && !self.root_gap_closed() {
+                    self.impcut_run(Some((o_cut, tk_cut)));
                 }
                 if let Some((it0, o0)) = rr_start {
                     // 主のループが 1 ラウンドも記録せずに終わっても写しを始めさせる
