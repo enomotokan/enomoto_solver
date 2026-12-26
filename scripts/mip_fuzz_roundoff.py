@@ -92,6 +92,16 @@ def gen(seed, kinds="vpcdabg"):
         else:
             for _ in range(g.randint(1, 3)):
                 side([(j, g.choice([-4, -2, -1, 1, 2, 3, 5])) for j in P(g.randint(2, 5))], g.randint(0, 8))
+    if g.random() < 0.5:
+        # 上限を外す (1e9 か無限): 打ち消しの残りを列の幅で判定する所 (doubleton の `keep`) は、幅の広い列でだけ残しうる。元の幅は和の行で保つ
+        w = [j for j in range(len(lo)) if lo[j] == 0 and g.random() < 0.6]
+        if w:
+            cap = sum(up[j] for j in w)
+            for j in w:
+                up[j] = g.choice([1e5, 1e9, inf])
+            side([(j, 1) for j in w], min(cap, 30))
+    if g.random() < 0.2:
+        it[:] = [False] * len(it)
     return lo, up, c, it, rows, rl, ru
 
 

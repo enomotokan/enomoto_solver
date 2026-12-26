@@ -2311,7 +2311,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
             }
         }
+        // 試作 `ENOMOTO_MIP_SUBRETRY` ([`super::subretry`]): 外側の根のサブ MIP は、上限で終わったら木で解き直す候補として覚える
+        let retry = self.subretry_root_ok().then(|| (sub.clone(), crate::ticks::total()));
+        self.last_submip_obj = None;
         let r = self.solve_submip_problem_body(sub, node_limit, cutoff);
+        if let Some((s, tk0)) = retry {
+            self.subretry_note(s, node_limit, cutoff, r, crate::ticks::total() - tk0);
+        }
         if let Some((dir, f, nfix, nint, pl, tl, t0)) = dump {
             use std::io::Write;
             let num = |v: f64| if v.is_finite() { format!("{v:.12e}") } else { "null".to_string() };
@@ -2851,6 +2857,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         crate::mip::dyncount_pre::cap(if self.nodes <= 1 { crate::mip::dyncount_pre::K::SUBMIP_NODES_ROOT } else { crate::mip::dyncount_pre::K::SUBMIP_NODES_TREE }, r.nodes as f64, node_limit as f64);
         self.last_submip_nodes = r.nodes;
         self.last_submip_bound = r.best_bound;
+        self.last_submip_obj = r.objective;
         super::solver::ROOT_SUBMIP_CTL.with(|s| *s.borrow_mut() = None);
         if p3 {
             crate::set_fj_p3_force(false);
