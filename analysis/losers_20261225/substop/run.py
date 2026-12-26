@@ -20,7 +20,7 @@ if so.read_bytes() != (ROOT / "target/release/lib_core.so").read_bytes(): sys.ex
 MARK = Path(sh("git", "-C", str(ROOT), "rev-parse", "--absolute-git-dir")) / "measuring"
 MARK.write_text(f"pid {os.getpid()}\nwhat FVQq substop {sys.argv[1]}\nstart {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
 atexit.register(lambda: MARK.exists() and MARK.read_text().startswith(f"pid {os.getpid()}\n") and MARK.unlink())
-KEEP = re.compile(r"^(MIP: SUBSTOP|MIP:   SUBFIX|MIP:   sub-MIP:|MIP:   parallel sub-MIP|MIP: early restart|MIP: restart|MIP: new incumbent|MIP: root heuristic|MIP: solve returned|MIP: root LP [0-9-]|MIP: cut loop done|MIP: ROOTRESTART2|MIP: +[0-9.]+s nodes)")
+KEEP = re.compile(r"^(MIP: SUBSTOP|MIP:   SUBFIX|MIP:   sub-MIP:|MIP:   parallel sub-MIP|MIP: early restart|MIP: restart|MIP: new incumbent|MIP: root heuristic|MIP: solve returned|MIP: root LP [0-9-]|MIP: cut loop done|MIP: ROOTRESTART2|MIP: ROOTPAR2|MIP: SUBCAP B|MIP: +[0-9.]+s nodes)")
 done = {(r["problem"], r["threads"], r["seed"], r["arm"]) for r in map(json.loads, open(OUT))} if OUT.exists() else set()
 CPU = next(l.split(":", 1)[1].strip() for l in open("/proc/cpuinfo") if l.startswith("model name"))
 for job in JOBS:

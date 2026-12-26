@@ -2,7 +2,7 @@
 当方 (秒): 前 = 最後の求解に入るまでの前処理など (TRSTAT の outer − solve。木に入らなければ、全体 − solve returned)、根LP = 最初の根の LP、カット = カットのループの終わり − 根の LP の終わり、
 根の解探し = 根のヒューリスティクスの終わり − カットの終わり、木 = 残り。LCG = LCGBANK が LCG に渡した秒 (木・根の中に含まれる)、強分枝・ノードLP = 木の中の秒。
 HiGHS (秒): 前処理・根の LP の終わり・根の終わり (最初のノードの前) と全体、ノード数。"""
-import gzip, json, re
+import gzip, json, re, sys
 from pathlib import Path
 D = Path(__file__).resolve().parent
 f1 = lambda x: "—" if x is None else f"{x:.1f}"
@@ -31,11 +31,11 @@ def highs(T):
     root = max((t for n, b, t, i in ev if n == 0), default=None)
     return dict(pre=first(r"^ +([\d.]+) \(Presolve\)", T), lp=lp, root=root, nd=last(r"^  Nodes +(\d+)", T), rs=T.count("Model after restart"))
 if __name__ == "__main__":
-    R = {(r["problem"], r["solver"]): r["result"] for r in map(json.loads, open(D / "res.jsonl"))}
+    R = {(r["problem"], r["solver"]): r["result"] for r in map(json.loads, open(D / (sys.argv[1] if len(sys.argv) > 1 else "res.jsonl")))}
     t = lambda r: f"{r['time']:.1f}" if r["status"].lower()[:3] in ("opt", "inf") else f">{r['time']:.0f}"
     print("| 問題 | 当方 | 前 | 根LP | カット | 根の解探し | 木 | 強分枝 | ノードLP | LCG | ノード | 再スタート | HiGHS | 前処理 | 根LPの終わり | 根の終わり | ノード | 再スタート |\n|" + "---|" * 18)
     for p in json.load(open(D / "list.json")):
-        if (p, "highs") not in R: continue
-        L = lambda s: gzip.open(D / "logs" / f"a_{p}_s1_{s}.log.gz", "rt", errors="replace").read()
+        if (p, "highs") not in R or (p, "ours") not in R: continue
+        T = f"b_{p}_s2" if len(sys.argv) > 1 else f"a_{p}_s1"; L = lambda s: gzip.open(D / "logs" / f"{T}_{s}.log.gz", "rt", errors="replace").read()
         a, h = R[p, "ours"], R[p, "highs"]; d = ours(L("ours"), a["time"]); e = highs(L("highs"))
         print(f"| {p} | {t(a)} | " + " | ".join(f1(d[c]) for c in ("pre", "lp", "cut", "heur", "tree", "sb", "nlp", "lcg")) + f" | {a['nodes']} | {d['rs']} | {t(h)} | " + " | ".join(f1(e[c]) for c in ("pre", "lp", "root")) + f" | {h['nodes']} | {e['rs']} |")
