@@ -57,8 +57,9 @@ pub(crate) fn key_map(n: usize) -> Option<(usize, Arc<Vec<usize>>)> {
     KEY_MAP.with(|k| k.borrow().as_ref().filter(|m| m.1.len() == n).cloned())
 }
 
-/// 含意のうち、固定された列で片側が決まったものを、残る列の境界にする (変わらなくなるまで。矛盾すれば `None`)
-fn apply_implications(p: &MipProblem, lo: &mut [f64], up: &mut [f64]) -> Option<()> {
+/// 含意のうち、固定された列で片側が決まったものを、残る列の境界にする (変わらなくなるまで。矛盾すれば `None`)。
+/// `cont` が偽なら連続列の境界は触らない (含意の境界は許容の分だけずれうる。外側の求解の [`super::dropmap`] はこちら)
+pub(crate) fn apply_implications(p: &MipProblem, lo: &mut [f64], up: &mut [f64], cont: bool) -> Option<()> {
     if p.conflict_edges.is_empty() && p.implied_bounds.is_empty() {
         return Some(());
     }
@@ -90,7 +91,7 @@ fn apply_implications(p: &MipProblem, lo: &mut [f64], up: &mut [f64]) -> Option<
             let v = v as u8 as f64;
             let tol = 1e-6 * b.abs().max(1.0);
             if lo[j] == up[j] {
-                if lo[j] != v {
+                if lo[j] != v || !cont && !p.is_int[k] {
                     continue;
                 }
                 let b = match (p.is_int[k], upper) {
@@ -128,6 +129,13 @@ fn apply_implications(p: &MipProblem, lo: &mut [f64], up: &mut [f64]) -> Option<
     }
 }
 
+/// 残る列どうしの含意を詰めた番号で `q` に入れる (`map`: 元の列 -> 新しい列)
+pub(crate) fn map_implications(p: &MipProblem, q: &mut MipProblem, map: impl Fn(usize) -> Option<u32>) {
+    let lit = |l: u32| map((l / 2) as usize).map(|k| 2 * k + l % 2);
+    q.conflict_edges = p.conflict_edges.iter().filter_map(|&(a, b)| Some((lit(a)?, lit(b)?))).collect();
+    q.implied_bounds = p.implied_bounds.iter().filter_map(|&(j, v, k, u, b)| Some((map(j as usize)?, v, map(k as usize)?, u, b))).collect();
+}
+
 /// 固定された列の分を引いた辺。引き算の丸めの分だけ整数からずれた値は整数に戻す (`mag` は足し引きした量の絶対値の和)
 fn shift(b: f64, c: f64, mag: f64) -> f64 {
     if !b.is_finite() || mag == 0.0 {
@@ -154,7 +162,7 @@ pub(crate) fn build(p: &MipProblem) -> Option<(MipProblem, Expand, RowErrTab)> {
     if (0..p.n).any(|j| lo[j] > up[j] || (lo[j] == up[j] && (!lo[j].is_finite() || (p.is_int[j] && (lo[j] - lo[j].round()).abs() > super::problem::INT_ROUND_TOL)))) {
         return None;
     }
-    apply_implications(p, &mut lo, &mut up)?;
+    apply_implications(p, &mut lo, &mut up, true)?;
     let mut map = vec![u32::MAX; p.n];
     let mut keep = Vec::new();
     let mut base = vec![0.0; p.n];
@@ -207,9 +215,7 @@ pub(crate) fn build(p: &MipProblem) -> Option<(MipProblem, Expand, RowErrTab)> {
     let (lo, up) = (e.sel(&lo), e.sel(&up));
     let tab = crate::presolve::rowerr::renumbered(&rows, &errs, &mut row_lo, &mut row_up, &lo, &up);
     let mut q = MipProblem::from_rows(lo, up, e.sel(&p.cost), offset, p.sense_sign, e.sel(&p.is_int), rows, row_lo, row_up);
-    let lit = |l: u32| (map[(l / 2) as usize] != u32::MAX).then(|| 2 * map[(l / 2) as usize] + l % 2);
-    q.conflict_edges = p.conflict_edges.iter().filter_map(|&(a, b)| Some((lit(a)?, lit(b)?))).collect();
-    q.implied_bounds = p.implied_bounds.iter().filter(|t| map[t.0 as usize] != u32::MAX && map[t.2 as usize] != u32::MAX).map(|&(j, v, k, u, b)| (map[j as usize], v, map[k as usize], u, b)).collect();
+    map_implications(p, &mut q, |j| Some(map[j]).filter(|&k| k != u32::MAX));
     Some((q, e, tab))
 }
 
