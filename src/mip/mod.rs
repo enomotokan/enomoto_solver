@@ -6812,6 +6812,12 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
     // 2026-12-04 に一度既定にしたが、P の 4T で ns1116954 が 2.5 倍遅くなり (割った予算では FJ が解を見つける前に止まる。1 本は解けない)、
     // 並列の利点を消すので外した (利用者の判断)。fhnw-binpack4-4 の遅れの元は FJ の手間の数えが実時間より遅いこと (同 8 節)
     let per_thread = if threads > 1 && env_str!("ENOMOTO_MIP_FEAS_EARLY_SPLIT").is_some_and(|v| v != "0") { cap.max(0.0) / threads as f64 } else { cap.max(0.0) };
+    // 試作 `ENOMOTO_MIP_HEURBAL` の `4` ([`heurbal::Outside`]): 解がない間は、証明の側の手間の残りを 1 本ごとの期限にする
+    let bal = heurbal::outside_left().map(|l| l * 1e-9).filter(|_| tk_f);
+    let bal_cut = bal.is_some_and(|b| b < per_thread);
+    let (per_thread, tk_cap) = bal.map_or((per_thread, cap.max(0.0)), |b| (per_thread.min(b), cap.max(0.0).min(b)));
+    // スレッドごとの手間のうち一番多いもの
+    let most = AtomicU64::new(0);
     let t_end = if tk_f {
         let safe = t0 + Duration::from_secs_f64(10.0 * cap.max(0.0));
         match deadline {
@@ -6835,8 +6841,9 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
     std::thread::scope(|s| {
         let mut hs = Vec::with_capacity(threads);
         for t in 0..threads {
-            let (fj_tries, lm_steps, done, over, stop) = (&fj_tries, &lm_steps, &done, &over, &stop);
+            let (fj_tries, lm_steps, done, over, stop, most) = (&fj_tries, &lm_steps, &done, &over, &stop, &most);
             hs.push(s.spawn(crate::mip::domain::own(move || {
+                let tk_all0 = crate::ticks::total_quiet();
                 fj::SKIP_REPAIR_ON_STOP.with(|c| c.set(true));
                 let fj_seed = |k: u64| base.wrapping_add((t as u64 + k * n_fj as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
                 let fj_once = |k: u64| -> bool {
@@ -6884,7 +6891,7 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
                 };
                 if threads == 1 || mix {
                     // 1 本 (と `mix` の各スレッド): FJ2 を 1 回と Local-MIP の 1 切れを交互に (`f` なら全体の上限は手間の期限)
-                    let _tk_all = tk_f.then(|| crate::ticks::budget_guard(cap.max(0.0) * 1e9));
+                    let _tk_all = tk_f.then(|| crate::ticks::budget_guard(tk_cap * 1e9));
                     // 連鎖の手の手間も数える (数えないと Local-MIP の手間が実時間の 1/8 程度になり、上限の数倍回る。
                     // `ENOMOTO_MIP_FEAS_EARLY_NO_CHAIN_TICKS` で数えない (直す前と同じ、切り分け用))
                     let _tk_chain = (tk_f && env_str!("ENOMOTO_MIP_FEAS_EARLY_NO_CHAIN_TICKS").is_none()).then(localmip::count_chain_guard);
@@ -6958,6 +6965,7 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
                     }
                 }
                 fj::SKIP_REPAIR_ON_STOP.with(|c| c.set(false));
+                most.fetch_max((crate::ticks::total_quiet() - tk_all0) as u64, Ordering::Relaxed);
             })));
         }
         // 根のヒューリスティクスの中なら、待つ間に LCG の専用スレッドが閉じたら止める
@@ -6972,9 +6980,14 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
         }
     });
     let r = found.into_inner().unwrap();
-    // `ENOMOTO_MIP_FEAS_NORETRY` ([`feas_noretry_on`]): 最初の早めの探索 (`salt` = 0) が解なしで上限まで回ったか
+    heurbal::note_outside(most.load(Ordering::Relaxed) as f64);
+    // `ENOMOTO_MIP_FEAS_NORETRY` ([`feas_noretry_on`]): 最初の早めの探索 (`salt` = 0) が解なしで上限まで回ったか (`HEURBAL` で切ったなら上限までは
+    // 回っていないので、根の後のやり直しに続きを任せる)
     if salt == 0 {
-        FEAS_EARLY_DRY.with(|f| f.set(r.is_none()));
+        FEAS_EARLY_DRY.with(|f| f.set(r.is_none() && !bal_cut));
+    }
+    if verbose && bal.is_some() {
+        eprintln!("MIP: HEURBAL: {:.3}s of work left per thread for this search, used {:.3}s (cut {bal_cut})", bal.unwrap_or(0.0), most.load(Ordering::Relaxed) as f64 * 1e-9);
     }
     if verbose {
         eprintln!(
@@ -10428,6 +10441,8 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
             pretime::mark("fj_early_start");
             let pt_fj = pretime::guard("fj_early");
             let t_dc = std::time::Instant::now();
+            // 試作 `ENOMOTO_MIP_HEURBAL` の `4e`: ここまでの証明の側 (前処理) の手間までにする
+            let _bal = heurbal::Outside::enter(heurbal::Kind::Fj, heurbal::left(heurbal::Kind::Fj).filter(|_| heurbal::early_on()));
             let r = if feas_fj_early_lmip() { feas_fj_lmip_early(&prob, threads, cap, verbose) } else { feas_fj_early(&prob, threads, cap, verbose) };
             drop(pt_fj);
             crate::mip::dyncount_pre::rec(crate::mip::dyncount_pre::K::FEAS_FJ_EARLY, r.is_none(), r.is_none() || t_dc.elapsed().as_secs_f64() >= 0.5 * cap, r.is_none(), r.is_none());
