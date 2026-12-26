@@ -9,6 +9,8 @@
 //!   (付けなければ使わず、問題のどの解でも成り立つ含意だけ)。`z` y を目的だけにする。`v` 1 本ずつ出す。
 //! - `d` LCG に、今の LP と強分枝の子の LP の双対から作った行 c x ≥ K + Σ d_j x_j を渡す (`s` と一緒に使う)。LCG は LP の下界を自分では
 //!   持たないので、目的についての含意はこの行がないと伝播だけでは示せない。
+//!   `r` その行を今の LP の 1 本だけにする。`e` LCG を効いた所だけに絞る: 場合ごとに最初の問いが示せなければ掘らず、LCG を使ったラウンドの
+//!   「伸び ÷ 手間」がそれまでの平均を下回ったら、以後は LCG を使わない (強分枝の子の値だけで続ける)。
 //! - 含意は問題 (前処理の後) の境界と行だけから作る。木の固定・根の被約費用の固定は使わない。`s` だけは今の LP (その固定を含む) を使う。
 use super::conflict_pool::Lit;
 use super::fjlcg::PLcg;
@@ -179,6 +181,8 @@ impl<L: MipLp> Solver<'_, L> {
         let mut st = Stat::default();
         let mut seen_rows: HashSet<u64> = HashSet::default();
         let mut quiet = 0;
+        // `e`: LCG をまだ使うか
+        let mut lcg_on = true;
         let mut tot_rows = 0usize;
         for round in 0..max_rounds {
             if Instant::now() >= t_end {
@@ -320,7 +324,7 @@ impl<L: MipLp> Solver<'_, L> {
                         st.sb += 1;
                         let v = match r {
                             LpStatus::Optimal => {
-                                if arm_d {
+                                if arm_d && !has('r') {
                                     drow.insert(c, dual_row(p, &self.lp.reduced_costs(), &self.lp.col_values()));
                                 }
                                 let o = self.lp.objective() / step;
@@ -343,7 +347,7 @@ impl<L: MipLp> Solver<'_, L> {
                 self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
             }
             st.tk_s += crate::ticks::total() - t0;
-            if arm_d {
+            if arm_d && lcg_on {
                 let mut ex: Vec<(Case, (Vec<(usize, f64)>, f64))> = drow.iter().map(|(c, r)| (*c, r.clone())).collect();
                 ex.sort_by_key(|(c, _)| match *c { Case::Lit(j, b) => (j, b as usize), Case::NoneOf(i) => (n + i, 0) });
                 let mut ex: Vec<(Vec<(usize, f64)>, f64)> = ex.into_iter().map(|e| e.1).collect();
@@ -395,7 +399,7 @@ impl<L: MipLp> Solver<'_, L> {
             let t0 = crate::ticks::total();
             let (mut nq, mut nraise) = (0u64, [0u64; 2]);
             let mut closed = false;
-            if arm_l {
+            if arm_l && lcg_on {
                 let mut ord: Vec<usize> = (0..cand.len()).filter(|&i| cand[i].2 == n).collect();
                 let nz = ord.len();
                 let mut rest: Vec<usize> = (0..cand.len()).filter(|&i| cand[i].2 != n && cand[i].0 <= 1e-6).collect();
@@ -430,6 +434,7 @@ impl<L: MipLp> Solver<'_, L> {
                             let rnd = |t: f64| if !isint { t } else if up { (t - 1e-6).ceil() } else { (t + 1e-6).floor() };
                             let t = match fail.get(&(c, y, up)) {
                                 Some(&f) if (f - cur) * sg <= 1.5 * unit => break,
+                                Some(_) if has('e') && !got.contains_key(&(c, y, up)) => break,
                                 Some(&f) => rnd(0.5 * (f + cur)),
                                 None => rnd((if up { cur.min(v) } else { cur.max(v) }) + sg * d),
                             };
@@ -611,6 +616,12 @@ impl<L: MipLp> Solver<'_, L> {
                 if n_add == 0 || (!has('x') && (za - zb) / (now - tk_round).max(1.0) < avg) || za - zb <= 1e-9 * (1.0 + zb.abs()) {
                     break;
                 }
+            }
+            if has('e') && lcg_on && nq > 0 {
+                let now = crate::ticks::total();
+                // このラウンドを含まない平均 (最初のラウンドは比べない)
+                let avg = (zb - z0) / (tk_round - tk_all).max(1.0);
+                lcg_on = round == 0 || (za - zb) / (now - tk_round).max(1.0) >= avg;
             }
             quiet = if za - zb > 1e-6 * (1.0 + zb.abs()) { 0 } else { quiet + 1 };
             if quiet >= 3 {
