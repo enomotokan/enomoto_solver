@@ -4,7 +4,7 @@ import json, math, random, sys, collections
 R = collections.defaultdict(dict)
 for f in sys.argv[1:]:
     for l in open(f):
-        r = json.loads(l); a, th = r["tag"].split("_"); R[(th, r["seed"])].setdefault(r["problem"], {})[a] = r
+        r = json.loads(l); a, th = r["tag"].split("_"); R[(th, r["seed"])].setdefault(r["problem"], {})["tiny" if a == "root" else a] = r
 ok = lambda r: r["result"].get("status") in ("optimal", "infeasible")
 sec = lambda r: min(r["result"].get("time") or r["tl"], r["tl"]) if ok(r) else r["tl"]
 f = lambda v, k=".6g": "-" if v is None else format(v, k)

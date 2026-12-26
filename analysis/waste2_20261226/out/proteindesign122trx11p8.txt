@@ -1,0 +1,53 @@
+proteindesign122trx11p8 標本 125061
+== 自前 (一番内側の関数)
+ 15.3% src/mip/mod.rs                         dominated_binary_fixings_b::{closure#8}
+  6.6% src/mip/clique.rs                      CliqueGraph::build_impl ()
+  5.5% src/simplex/slope_intercept_dual.rs    slope_intercept_dual::solve_slope_intercept_dual_impl::<false>
+  4.3% src/mip/clique.rs                      push_clique
+  3.4% src/simplex/slope_intercept_dual.rs    slope_intercept_dual::lower_bound_from_basis
+  3.1% src/mip/lcg.rs                         Engine::probe_sweep
+  2.6% src/simplex/slope_intercept_dual.rs    get
+  1.9% src/simplex/slope_intercept_dual.rs    slope_intercept_dual::warm_start_basis
+  1.9% src/mip/mod.rs                         dominated_binary_fixings_b
+  1.8% src/mip/prelcg.rs                      prelcg::probe_replace
+  1.6% src/mip/domain.rs                      propagate_row
+  1.4% src/simplex/slope_intercept_dual.rs    slope_intercept_dual::chuzc1_filter::<false>
+  1.4% src/mip/domain.rs                      Domain::update_activity_mark
+  1.4% src/simplex/mip_lp.rs                  {closure#0}
+  1.1% src/mip/separation.rs                  add_col_mag
+  1.1% src/mip/mod.rs                         identical_col_fixings
+  1.0% src/mip/solver.rs                      <solver::SolverTwoStageLp>::dual_degeneracy
+  1.0% src/simplex/slope_intercept_dual.rs    slope_intercept_dual::price_row_dense
+  0.8% src/mip/clique.rs                      CliqueGraph::build_impl::{closure#0}
+  0.8% src/mip/domain.rs                      tighten_le_row<core::iter::adapters::copied::Copied<core::slice::iter::Iter<(usi
+  0.8% src/mip/separation.rs                  <solver::SolverTwoStageLp>::separate
+  0.8% src/mip/cuts.rs                        eval<core::iter::adapters::map::Map<core::slice::iter::Iter<f64>, cuts::{impl#2}
+  0.8% src/mip/solver.rs                      {closure#0}TwoStageLp
+  0.8% src/mip/listmap.rs                     ListMap::push
+  0.8% src/simplex/slope_intercept_dual.rs    {closure#0}
+== 呼び元 (一番内側の src/mip/ の関数)
+ 29.3% src/mip/lp_api.rs                      solve
+ 15.3% src/mip/mod.rs                         dominated_binary_fixings_b::{closure#8}
+  6.6% src/mip/clique.rs                      CliqueGraph::build_impl ()
+  4.3% src/mip/clique.rs                      push_clique
+  3.2% src/mip/lcg.rs                         Engine::probe_sweep
+  1.9% src/mip/mod.rs                         dominated_binary_fixings_b
+  1.8% src/mip/prelcg.rs                      prelcg::probe_replace
+  1.6% src/mip/domain.rs                      propagate_row
+  1.4% src/mip/mod.rs                         presolve_mip_depth
+  1.4% src/mip/domain.rs                      Domain::update_activity_mark
+  1.2% src/mip/separation.rs                  add_col_mag
+  1.1% src/mip/mod.rs                         identical_col_fixings
+  1.0% src/mip/solver.rs                      <solver::SolverTwoStageLp>::dual_degeneracy
+  0.8% src/mip/clique.rs                      CliqueGraph::build_impl::{closure#0}
+  0.8% src/mip/domain.rs                      tighten_le_row<core::iter::adapters::copied::Copied<core::slice::iter::Iter<(usi
+  0.8% src/mip/separation.rs                  <solver::SolverTwoStageLp>::separate
+  0.8% src/mip/cuts.rs                        eval<core::iter::adapters::map::Map<core::slice::iter::Iter<f64>, cuts::{impl#2}
+  0.8% src/mip/solver.rs                      {closure#0}TwoStageLp
+  0.8% src/mip/listmap.rs                     ListMap::push
+  0.7% src/mip/separation.rs                  finish_cut_impl_ws
+  0.6% src/mip/cuts.rs                        cmir_terms_fast_ws
+  0.6% src/mip/cuts.rs                        substitute_finish
+  0.5% src/mip/lp_api.rs                      row_activities_ref
+  0.5% src/mip/lp_api.rs                      interior_point
+  0.5% src/mip/heuristics.rs                  <solver::SolverTwoStageLp>::zi_round_with

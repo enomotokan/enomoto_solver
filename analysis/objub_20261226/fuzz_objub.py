@@ -4,7 +4,7 @@ python fuzz_objub.py 問題の数 [開始の種] [札の並び (カンマ区切�
 型: 割り当て (z >= 機械の負荷)、段取り (大 M)、1 台の順序づけ (大 M の前後)、waihi の形 (開けた箱だけ z が覆う)、乱数の行つき。
 目的の向き・係数・定数、z の境界、平行な列・目的に効かない連続列をまぜ、ときどき実行不能にする。最適値がたくさんの解でちょうど同じに
 なる (整数の係数) ので、「持っている解がちょうど最適」の場合が多く出る。札に `+` を付けると `c` の境目を 0 にして (解が良くなるたびに
-再スタート)、`~` を付けると見つけ手を切る。
+再スタート)、`~` を付けると見つけ手を切る。`!` を付けると ENOMOTO_MIP_IMPLBTOL=1 (`0!` は OBJUB なし)。`^` は ENOMOTO_MIP_TICKPAR=abc。
 """
 import collections, json, os, random, re, subprocess, sys, tempfile
 import numpy as np, highspy
@@ -84,13 +84,15 @@ def write(lp, f):
 
 def go(f, a):
     e = dict(env0)
-    if a: e['ENOMOTO_MIP_OBJUB'] = a.strip('+~')
+    if a: e['ENOMOTO_MIP_OBJUB'] = a.strip('+~!^')
     if '+' in a: e['ENOMOTO_T_MIP_OBJUB_C_ALL'] = '1'
     if '~' in a: e['ENOMOTO_MIP_FJ'] = '0'
+    if '!' in a: e['ENOMOTO_MIP_IMPLBTOL'] = '1'
+    if '^' in a: e['ENOMOTO_MIP_TICKPAR'] = 'abc'
     try: r = subprocess.run([sys.executable, A + '/../sumfold_20261225/bounds.py', '--one', f, '15', '0'], env=e, capture_output=True, text=True, timeout=200)
     except subprocess.TimeoutExpired: return dict(status='hang'), {}
     t = r.stdout + r.stderr; j = [l for l in t.splitlines() if l.startswith('{"sense"')]
-    k = {w: len(re.findall(p, t)) for w, p in dict(again='OBJUB: solution.*presolving again', c='OBJUB c: .*; restart', rst='OBJUB: restart|OBJUB p: restart', p='OBJUB p: the solution value|OBJUB p: restart [0-9]+: [1-9]', hide='bound in the LP is|OBJUB m: [1-9]', kept='OBJUB m: 0').items()}
+    k = {w: len(re.findall(p, t)) for w, p in dict(again='OBJUB: solution.*presolving again', c='OBJUB c: .*; restart', o='OBJUB o: solving again', rst='OBJUB: restart|OBJUB p: restart', p='OBJUB p: the solution value|OBJUB p: restart [0-9]+: [1-9]', hide='bound in the LP is|OBJUB m: [1-9]', kept='OBJUB m: 0').items()}
     return (dict(status='crash', err=t[-400:]) if 'panicked' in t or not j else json.loads(j[-1])), k
 
 
@@ -121,4 +123,4 @@ if __name__ == '__main__':
                 for w, v in k.items(): C[a, w] += v > 0
                 if not ok: bad += 1; print('BAD 種', s, a, h, {q: r.get(q) for q in ('status', 'objective', 'best_bound', 'err')}, flush=True)
     print(f'{N} 問 × {len(ARMS)} 腕 ({TH}T)、食い違い {bad}、HiGHS の状態 {dict(st)}')
-    for a in ARMS: print(' ', a or '(札なし)', {w: C[a, w] for w in ('again', 'c', 'rst', 'hide', 'kept', 'p', 'tl', 'rep', 'diff')})
+    for a in ARMS: print(' ', a or '(札なし)', {w: C[a, w] for w in ('again', 'c', 'o', 'rst', 'hide', 'kept', 'p', 'tl', 'rep', 'diff')})
