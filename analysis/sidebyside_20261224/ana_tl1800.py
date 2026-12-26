@@ -48,6 +48,10 @@ for l in [l for g in sorted(glob.glob(str(D / "res_tl1800_*.jsonl"))) for l in P
 S = {p: g for p, g in S.items() if "def_t4" in g and "highs_t4" in g}
 print(f"600 秒の標本 {len(done)} 問 (4T): 両方解けた {len(A)}、片方だけ {len(B)}、両方時間切れ {len(C)}。1800 秒の標本 {len(S)} 問: {sorted(S)}")
 lr = lambda a, b: math.log(a + SH) - math.log(b + SH)
+FLOOR = [0.0]  # (c) の標本の秒の下限 (補正: 600。600 秒の回では両方時間切れだったので、それより早く解けたのは 4T の回ごとの揺れとみなす)
+def sc(r, T):
+    t = r["result"].get("time") or T
+    return sol(r, T) and max(t, FLOOR[0]) <= T, (min(max(t, FLOOR[0]), T) if sol(r, T) and max(t, FLOOR[0]) <= T else T)
 def est(T, rng=None):
     a = A if rng is None else rng.choices(A, k=len(A)); b = B if rng is None else rng.choices(B, k=len(B))
     s = list(S.values()) if rng is None else rng.choices(list(S.values()), k=len(S))
@@ -61,19 +65,21 @@ def est(T, rng=None):
             th = sec(h, 600) if sol(h, 600) else (T if end == "lo" else 600.0)
             v.append(lr(td, th)); nd += sol(d, 600) or end == "hi"; nh += sol(h, 600) or end == "hi"
         if s:
-            cm = sum(lr(sec(g["def_t4"], T), sec(g["highs_t4"], T)) for g in s) / len(s)
-            fd = sum(sol(g["def_t4"], T) for g in s) / len(s); fh = sum(sol(g["highs_t4"], T) for g in s) / len(s)
+            cm = sum(lr(sc(g["def_t4"], T)[1], sc(g["highs_t4"], T)[1]) for g in s) / len(s)
+            fd = sum(sc(g["def_t4"], T)[0] for g in s) / len(s); fh = sum(sc(g["highs_t4"], T)[0] for g in s) / len(s)
         else:
             cm, fd, fh = 0.0, 0.0, 0.0
         n = len(v) + len(C)
         out[end] = (math.exp((sum(v) + len(C) * cm) / n), nd + len(C) * fd, nh + len(C) * fh, n)
     return out
-for T in (600, 900, 1200, 1800):
-    e = est(T); rng = random.Random(1); bs = [est(T, rng) for _ in range(2000)]
-    def q(end, i): x = sorted(b[end][i] for b in bs); return x[50], x[1949]
-    for end, name in (("lo", "下の端 (片方だけの問題は延ばしても解けない)"), ("hi", "上の端 (片方だけの問題は 600 秒を過ぎてすぐ解ける)")):
-        r, nd, nh, n = e[end]
-        print(f"T {T:4d} 秒 {name}: 比 当方/HiGHS {r:.3f} [{q(end, 0)[0]:.3f}, {q(end, 0)[1]:.3f}] ({n} 問)、解けた数 当方 {nd:.1f} [{q(end, 1)[0]:.1f}, {q(end, 1)[1]:.1f}]・HiGHS {nh:.1f} [{q(end, 2)[0]:.1f}, {q(end, 2)[1]:.1f}]")
+for fl, title in ((0.0, "補正なし (1800 秒の回の秒をそのまま使う)"), (600.001, "補正あり (標本で 600 秒より前に解けた回は 600 秒で解けたとみなす。600 秒の回では両方時間切れだったため)")):
+  FLOOR[0] = fl; print(f"\n== {title}")
+  for T in (600, 900, 1200, 1800):
+      e = est(T); rng = random.Random(1); bs = [est(T, rng) for _ in range(2000)]
+      def q(end, i): x = sorted(b[end][i] for b in bs); return x[50], x[1949]
+      for end, name in (("lo", "下の端 (片方だけの問題は延ばしても解けない)"), ("hi", "上の端 (片方だけの問題は 600 秒を過ぎてすぐ解ける)")):
+          r, nd, nh, n = e[end]
+          print(f"T {T:4d} 秒 {name}: 比 当方/HiGHS {r:.3f} [{q(end, 0)[0]:.3f}, {q(end, 0)[1]:.3f}] ({n} 問)、解けた数 当方 {nd:.1f} [{q(end, 1)[0]:.1f}, {q(end, 1)[1]:.1f}]・HiGHS {nh:.1f} [{q(end, 2)[0]:.1f}, {q(end, 2)[1]:.1f}]")
 print("\n1800 秒の標本の問題ごと (状態 秒 目的値 下界 最大 RSS MB):")
 for p, g in S.items():
     print(" ", p, " | ".join(f"{a} {st(g[a])} {g[a]['result'].get('time') or 0:.0f} {g[a]['result'].get('objective')} {g[a]['result'].get('bound')} {g[a].get('max_rss_mb', 0):.0f}" for a in ("def_t4", "highs_t4")))
