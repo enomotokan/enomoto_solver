@@ -2196,6 +2196,10 @@ impl TwoStageLp {
                 (Some(a), Some(b)) => Some(if a.0 >= b.0 { a } else { b }),
                 (a, b) => a.or(b),
             }
+            // 受け取りの許容 (行・列の境界を 1e-6 まで破る点も実行可能とみなす) の分だけ下界を下げる: そういう点の活動量のずれは
+            // 1e-6 × (Σ|y_i| + Σ|d_j|) を越えない。これがないと、`|d_j|` が許容と同じくらい小さい列で、受け取るはずの点を切りうる
+            // (satellites2-60-fs では余裕を足しても固定 13140 列のまま。analysis/acfix_20261226)
+            .map(|(l, d)| (l - 1e-6 * (y.iter().map(|v| v.abs()).sum::<f64>() + d.iter().map(|v| v.abs()).sum::<f64>()), d))
         });
         let y = r.y.clone();
         Some(InteriorPoint { x, vertex, lag, acdual, y })
