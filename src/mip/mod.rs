@@ -15518,6 +15518,11 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
     let cancel = tunable!("ENOMOTO_T_MIP_SPARSIFY_CANCEL", 1usize, usize) != 0;
     // 行の最小の係数の下からの見積もり (書き換えで消えた係数の分は戻さない)
     let mut rmin: Vec<f64> = if cancel { r.iter().map(|row| row.values().fold(f64::INFINITY, |m, v| m.min(v.abs()))).collect() } else { Vec::new() };
+    // 前処理から引き継いだ行の誤差 ([`crate::presolve::rowerr`]、誤差のある行がなければ `None` で何もしない)。書き換えた行は指紋が変わって表から外れるので、
+    // 等式の誤差の倍率倍を足して入れ直す (fuzz_frac の種 8804: 誤差 7e-5 の行がここで書き換わり、LCG が正しい点を「解なし」と閉じた)
+    let mut errs: Option<Vec<f64>> = (crate::presolve::rowerr::any() && tunable!("ENOMOTO_T_ROWERR_SPARSIFY", 1usize, usize) != 0)
+        .then(|| rows.iter().map(|row| crate::presolve::rowerr::get(row.iter().copied())).collect::<Vec<f64>>())
+        .filter(|v| v.iter().any(|&e| e > 0.0));
     let maxb = |j: usize| col_lo[j].abs().max(col_up[j].abs());
     let fin = |x: f64| if x.is_finite() { x } else { 0.0 };
     let mut count = 0usize;
@@ -15591,7 +15596,12 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
             if let Some(b) = pb.as_deref_mut().filter(|_| want_b) {
                 let (scale, num) = best_scale(&ps, 0);
                 if num >= 1 {
-                    if let Some(row) = proprow::combine(cr, &re, scale, rhs, row_lo[cand], row_up[cand], is_int, col_lo, col_up) {
+                    if let Some(mut row) = proprow::combine(cr, &re, scale, rhs, row_lo[cand], row_up[cand], is_int, col_lo, col_up) {
+                        if let Some(er) = &errs {
+                            let t = er[cand] + scale.abs() * er[e];
+                            row.1 -= t;
+                            row.2 += t;
+                        }
                         b.push(row);
                     }
                 }
@@ -15666,6 +15676,9 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
             if let Some(o) = ops.as_deref_mut() {
                 o.push((row, e, scale));
             }
+            if let Some(er) = &mut errs {
+                er[row] += scale.abs() * er[e];
+            }
             if debug {
                 eprintln!("MIP:   sparsify(highs) row {row} (len {}, [{}, {}]) by equation {e} (len {}, = {rhs}) x {scale}", r[row].len(), row_lo[row], row_up[row], re.len());
             }
@@ -15695,6 +15708,12 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
         if changed[i] {
             let mut v: Vec<(usize, f64)> = row.into_iter().collect();
             v.sort_unstable_by_key(|x| x.0);
+            if let Some(er) = &errs {
+                // 1 列だけになった行は表に入れられないので、辺を誤差の分だけ緩める
+                let t = crate::presolve::rowerr::tag(&v, er[i]);
+                row_lo[i] -= t;
+                row_up[i] += t;
+            }
             rows[i] = v;
         }
     }
