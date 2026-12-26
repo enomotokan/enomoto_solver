@@ -85,6 +85,11 @@ pub(crate) fn wall(k: K, t0: std::time::Instant, dl: Option<std::time::Instant>,
     if super::overrun::limit_at().is_some_and(|g| dl + std::time::Duration::from_millis(10) >= g) {
         return;
     }
+    if hit {
+        // どの期限に当たったかを見る 1 行 (期限までの長さ、使った秒、求解の期限までの残り)
+        let left = super::overrun::limit_at().map(|g| g.saturating_duration_since(t0).as_secs_f64());
+        eprintln!("DYNWALL {} dl {:.3} used {:.3} left {left:?}", NAMES[k as usize], dl.saturating_duration_since(t0).as_secs_f64(), t0.elapsed().as_secs_f64());
+    }
     let half = hit || t0.elapsed().as_secs_f64() >= 0.5 * dl.saturating_duration_since(t0).as_secs_f64();
     rec(k, hit, half, hit, hit);
 }
