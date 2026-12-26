@@ -4623,7 +4623,7 @@ fn outer_first(params: &MipParams) -> bool {
 /// 試作 `ENOMOTO_MIP_OBJUB`: 前処理の終わりに知っている一番良い解 (開始解と `kept` の良い方) の値を、元の問題 `p` の目的の列の境界に
 /// 入れた問題と、その値・解 (元の空間)。対象でない・見合わないなら `None`
 fn objub_problem(p: &MipProblem, params: &MipParams, presolved: &Option<Presolved>, kept: Option<&(f64, Vec<f64>)>, plain: bool, secs: f64) -> Option<(MipProblem, f64, Vec<f64>)> {
-    if objub::sole(p).is_none() && !objub::has('m') {
+    if objub::sole(p).is_none() && !objub::any_objective() {
         return None;
     }
     let start = solver::START_SOL.with(|s| s.borrow().clone()).filter(|_| plain).and_then(|x| {
@@ -4644,12 +4644,12 @@ fn objub_problem(p: &MipProblem, params: &MipParams, presolved: &Option<Presolve
     }
     objub::note(u);
     let mut q = p.clone();
-    if !objub::put(&mut q, u) {
+    if !objub::has('p') && !objub::put(&mut q, u) {
         return None;
     }
     // 縮みの見積もりは前処理の後の問題で (なければ元の問題で)。1 列だった目的が別の形になっていたら (`m` でなければ) 測れないので、`k` では採らない
     let est = match presolved {
-        Some(Presolved::Reduced { prob, .. }) => (objub::sole(prob).is_some() || objub::has('m')).then(|| objub::estimate(prob, prob.clone(), Some(u))),
+        Some(Presolved::Reduced { prob, .. }) => (objub::sole(prob).is_some() || objub::any_objective()).then(|| objub::estimate(prob, prob.clone(), Some(u))),
         _ => Some(objub::estimate(p, p.clone(), Some(u))),
     };
     // `k`: これまでの手間 (前処理) と同じだけは後に続くと見て、減る分 (割合 f) がかけ直しの手間 (残る 1 − f) に見合うときだけ
@@ -4660,6 +4660,10 @@ fn objub_problem(p: &MipProblem, params: &MipParams, presolved: &Option<Presolve
             est.map_or("unknown".to_string(), |(f, c, r)| format!("{:.4} of the nonzeros ({c} columns fixed, {r} rows redundant)", f)),
             if go { "presolving again with the bound on the objective" } else { "not used" }
         );
+    }
+    // `p`: 見合うときだけ、決まる境界を元の問題で求めて写す (何も締まらなければかけ直さない)
+    if go && objub::has('p') && !objub::tighten(&mut q, u, params.verbose) {
+        return None;
     }
     go.then_some((q, u, x))
 }
