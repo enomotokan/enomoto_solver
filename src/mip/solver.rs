@@ -1392,6 +1392,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) lp: L,
     pub(super) queue: NodeQueue,
     pub(super) pc: Pseudocost,
+    /// 試作 `ENOMOTO_MIP_DUALSTACK` ([`super::dualstack`]): 列ごとの、いちばん強い双対の根拠
+    pub(super) ds: super::dualstack::Store,
     pub(super) incumbent: Option<(f64, Vec<f64>)>,
     pub(super) obj_step: Option<f64>,
     /// 試作 `ENOMOTO_MIP_OBJINT` の `c` ([`ObjLat`]): 目的値の取りうる範囲 `base + k s + [m, M]` と、整数部の列の印 (計算し直しに使う)
@@ -10129,6 +10131,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
             },
             |sn| sn.pc.clone(),
         ),
+        ds: Default::default(),
         incumbent: None,
         obj_step,
         obj_lat,
@@ -21022,6 +21025,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.diag_obbt(self.p.sense_sign * u);
                 }
                 self.root_redcost_fixing();
+                self.dualstack_root(root_obj);
                 if self.params.verbose {
                     eprintln!("MIP: early root reduced costs stored ({} newly fixed integer columns, {:.2}s)", self.newly_fixed_ints(), self.start.elapsed().as_secs_f64());
                 }
@@ -21378,6 +21382,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             self.heur_stop = None;
                             self.heur_label = "";
                             self.lp_probe_diag($name);
+                            // 試作 `ENOMOTO_MIP_DUALSTACK` ([`super::dualstack`]): 暫定解が良くなったら、再スタートの判定の前に双対を重ねて固定する
+                            if self.incumbent.as_ref().map(|(z, _)| *z) != z_before {
+                                self.dualstack_root(root_obj);
+                            }
                             // 早めの再スタート (既定で使う。`ENOMOTO_MIP_NO_EARLY_RESTART` で使わない): このヒューリスティクスで暫定解が良くなり、根の被約費用による固定で
                             // 新たに固定された整数列が `ENOMOTO_T_MIP_RESTART_FIRST_FAC` (0.01) 以上なら、残りの根のヒューリスティクスを飛ばして再スタートへ進む
                             if super::early_restart_on() && self.incumbent.as_ref().map(|(z, _)| *z) != z_before
@@ -22657,6 +22665,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.propagg_root();
         self.store_root_redcost(root_obj);
         self.root_redcost_fixing();
+        // 試作 `ENOMOTO_MIP_DUALSTACK` ([`super::dualstack`]): 根の LP の双対を何通りか作って重ね、固定を増やす (再スタートの判定の前)
+        self.dualstack_root(root_obj);
         if dbg_root && !self.dbg_contains() {
             self.dbg_lost("root redcost fixing", true);
         }
@@ -27630,6 +27640,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 試作 `ENOMOTO_MIP_REGPROBE` の `i`: 溜めた領域の組の下界と今の打ち切り値を比べる
         self.regprobe_refix();
+        self.dualstack_refix();
         self.condlb_refix();
         self.ho2_global_obj_prop();
         if objprop_redo('g') && !self.params.submip && self.snap.is_none() {
@@ -27978,7 +27989,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         (fa, fb)
     }
 
-    fn has_cutoff_value(&self) -> bool {
+    pub(super) fn has_cutoff_value(&self) -> bool {
         // `ENOMOTO_MIP_TREE_OWN_INC_ONLY`: 以前の形 (自分の暫定解があるときだけ)
         self.incumbent.is_some()
             || (self.pool.is_some() && env_str!("ENOMOTO_MIP_TREE_OWN_INC_ONLY").is_none() && self.shared.as_ref().is_some_and(|s| s.best().is_finite()))
@@ -42754,7 +42765,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// (伸び Δ = 今の根の下界 − カットの前の根の LP の値、かかった秒 t = カットのループの秒) のまま、残りのギャップ G = 暫定解 − 根の下界を
     /// 閉じる秒 t·G/Δ とし、期限までの残りを上限にする。暫定解がない・Δ が 0 以下・t が測れないときは期限までの残り。G が 0 以下なら 0。
     /// 期限までの残りだけだと、1 秒で解ける木 (p0201) にも 60 秒の手間を見込み、固定 1 本でも再スタートしていた (README の 8 節)
-    fn rr2_tree_work(&self) -> f64 {
+    pub(super) fn rr2_tree_work(&self) -> f64 {
         let left = if rr2_det() { (RR2_TK0.with(|c| c.get().1) - rr2_now().unwrap_or(0.0)).max(0.0) } else { self.secs_left().max(0.0) };
         let lb = self.root_lb;
         let lp0 = RR2_LP0.with(|c| c.get());
