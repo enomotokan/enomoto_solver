@@ -39,6 +39,8 @@ keys! {
     LCG_WALL, LP_WALL, SYM_WALL, TIGHTEN_VUBS_TIME, XO_PUSH_WALL, XO_DUAL_WALL, FOLD_WALL, MPSEP_WALL, OBJPROBE_TIME,
     // 4 スレッドだけで働く秒の区切り (同): 裏のカットの待ち、裏のカットに基底を渡す 1 秒の門、サブ MIP の猶予、LMBOOST、ヒューリスティクス役の間隔・冷却
     BG_WAIT_WALL, BGX_SECS, GRACE_WALL, LMBOOST_SECS, ROLE_EVERY_SECS, ROLE_COOL_SECS,
+    // Local-MIP の 1 切れ [回, 切れを越えた回, 越えたマイクロ秒, LP で良くなった数] と、連続の列の LP [回, 良くなった, マイクロ秒]
+    LMSLICE, LMSLICE_LP,
     FJ_TOTAL, FJ_SINCE, PRE1T_FJ, LOCALMIP_RESTART, ALNS_CALLS10, ALNS_CALLS100,
 }
 
