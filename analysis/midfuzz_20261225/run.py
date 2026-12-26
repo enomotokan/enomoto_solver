@@ -36,6 +36,8 @@ FEAT = dict(
     objubm=r'MIP: OBJUB m: [1-9]',                                       # OBJUB の m: 目的の行を前処理の間だけ持った
     objubp=r'MIP: OBJUB p: the solution value \S+ tightens [1-9]',           # OBJUB の p: 打ち切り値つきのプロービングで境界が締まった
     objubpr=r'MIP: OBJUB p: restart',                                   # OBJUB の p で再スタート
+    objubo=r'MIP: OBJUB o: solving again from the original problem',  # OBJUB の o: 元の問題からやり直した
+    objubk=r'MIP: OBJUB: solution \S+ after the presolve',            # OBJUB の k: 前処理の後に解の値で縮みを見積もった
     objcol=r'MIP: OBJUB: column \d+ ',                                 # OBJUB が目的の列を見つけた
     implb=r'IMPLBTOL: n \d+ new [1-9]',                                # IMPLBTOL で整数と分かる列が増えた (ENOMOTO_MIP_IMPLBTOL_LOG=1)
     dwbs=r'MIP: DWBOUND start: \d+ blocks',                              # DWBOUND: 塊を見つけて列生成を始めた
