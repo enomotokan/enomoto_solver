@@ -613,6 +613,14 @@ pub(crate) fn cached_objective_lattice(p: &MipProblem) -> Option<(f64, f64)> {
     v.iter().rev().find(|e| e.fp == fp && e.n == p.n && e.cf == cf && e.premises.hold(p)).map(|e| (e.base, e.step))
 }
 
+/// 等式の整数の消去の秒の上限 (`ENOMOTO_T_MIP_HNFPRE_SECS`、既定 1 秒)。止めるのは手間の上限 (`ENOMOTO_T_MIP_HNFPRE_WORK`) で、秒は
+/// `ENOMOTO_MIP_PRESOLVE_WORK` (既定) ならほかの前処理の段と同じ倍率 ([`super::presolve_work_safe`]) の番人にする (台の速さで前処理の結果が変わらない
+/// ように。analysis/wallclock_20261225)
+fn hnfpre_secs() -> f64 {
+    let s = tunable!("ENOMOTO_T_MIP_HNFPRE_SECS", 1.0, f64);
+    if super::presolve_work() { s * super::presolve_work_safe() } else { s }
+}
+
 fn analyze_inner(p: &MipProblem, int_ok: &[bool], with_obj: bool) -> HnfResult {
     let t0 = std::time::Instant::now();
     let mut st = HnfStats::default();
@@ -658,8 +666,8 @@ fn analyze_inner(p: &MipProblem, int_ok: &[bool], with_obj: bool) -> HnfResult {
     }
     st.comps = comps.len();
     let mut work: i64 = tunable!("ENOMOTO_T_MIP_HNFPRE_WORK", 300_000_000.0, f64) as i64;
-    // 時間の上限 (`ENOMOTO_T_MIP_HNFPRE_SECS`、既定 1 秒。手間の上限と早い方で諦める)
-    let deadline = Some(t0 + std::time::Duration::from_secs_f64(tunable!("ENOMOTO_T_MIP_HNFPRE_SECS", 1.0, f64)));
+    // 時間の上限 ([`hnfpre_secs`]。手間の上限と早い方で諦める)
+    let deadline = Some(t0 + std::time::Duration::from_secs_f64(hnfpre_secs()));
     let mut info = Vec::new();
     let mut lmap = vec![usize::MAX; ncol];
     let mut obj_lat: Option<(f64, f64)> = None;
@@ -683,7 +691,7 @@ fn analyze_inner(p: &MipProblem, int_ok: &[bool], with_obj: bool) -> HnfResult {
         if crate::mip::dyncount_pre::on() {
             let w = tunable!("ENOMOTO_T_MIP_HNFPRE_WORK", 300_000_000.0, f64);
             crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::HNFPRE_WORK, w - work as f64, w);
-            crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::HNFPRE_SECS, t0.elapsed().as_secs_f64(), tunable!("ENOMOTO_T_MIP_HNFPRE_SECS", 1.0, f64));
+            crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::HNFPRE_SECS, t0.elapsed().as_secs_f64(), hnfpre_secs());
         }
         for &j in &gcols {
             lmap[j] = usize::MAX;
@@ -861,10 +869,19 @@ fn objective_lattice_solve(p: &MipProblem, erows: Vec<(Vec<(usize, i128)>, i128)
     if gcols.len() > 200_000 {
         return None;
     }
-    let rows: Vec<Vec<(usize, i128)>> = comp.iter().map(|&k| erows[k].0.iter().map(|&(j, a)| (lmap[j], a)).collect()).collect();
-    let b: Vec<i128> = comp.iter().map(|&k| erows[k].1).collect();
+    // 元の行を写さず、その場で局所の列番号に付け替える (`comp` は昇順。ほかの成分の行はここで解放する。square47 で約 270 MB)
+    let mut erows = erows;
+    let (rows, b): (Vec<Vec<(usize, i128)>>, Vec<i128>) = comp
+        .iter()
+        .map(|&k| {
+            let (mut r, b) = std::mem::take(&mut erows[k]);
+            r.iter_mut().for_each(|e| e.0 = lmap[e.0]);
+            (r, b)
+        })
+        .unzip();
+    drop(erows);
     let mut work: i64 = tunable!("ENOMOTO_T_MIP_HNFPRE_WORK", 300_000_000.0, f64) as i64;
-    let deadline = Some(t0 + std::time::Duration::from_secs_f64(tunable!("ENOMOTO_T_MIP_HNFPRE_SECS", 1.0, f64)));
+    let deadline = Some(t0 + std::time::Duration::from_secs_f64(hnfpre_secs()));
     let lt = lmap[tcol];
     let out = solve_comp_dl(&rows, &b, gcols.len(), &mut work, deadline);
     let secs = t0.elapsed().as_secs_f64();

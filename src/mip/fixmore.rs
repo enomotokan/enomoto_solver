@@ -166,6 +166,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// `u`: 内点法の双対のラグランジュ下界 `l` (元の単位、定数項なし) と被約費用 `d` を被約費用による固定の表に足して締める。
     pub(super) fn fixmore_ipm_rc(&mut self, l: f64, d: Vec<f64>) {
+        if super::dualstack::any() {
+            self.dualstack_ipm(l, &d);
+        }
         if self.params.submip || self.snap.is_some() || !(flag('u') || flag('c')) {
             return;
         }
