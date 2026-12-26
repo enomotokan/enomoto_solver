@@ -4,20 +4,20 @@ import glob, highspy, json, re, sys, time
 from pathlib import Path
 import numpy as np
 W, K = Path(sys.argv[1]), sys.argv[2]; split = "split" in sys.argv; OUT = Path(__file__).with_name("rootlp.jsonl")
-ts = sorted(int(re.search(r"_t(\d+)_info", f)[1]) for f in glob.glob(f"{W}/{K}_t*_info.json"))
+ts = [t for t in sorted(int(re.search(r"_t(\d+)_info", f)[1]) for f in glob.glob(f"{W}/{K}_t*_info.json")) if json.load(open(f"{W}/{K}_t{t}_info.json"))["restarts"] == 0]  # 再スタートの後の書き出しは別の問題なので除く
 def load(f):
     h = highspy.Highs(); h.silent(); h.setOptionValue("threads", 1); h.setOptionValue("time_limit", 600.0); h.readModel(str(f)); n = h.getNumCol(); h.changeColsIntegrality(n, np.arange(n, dtype=np.int32), np.array([highspy.HighsVarType.kContinuous] * n)); return h
 def solve(h):
     t = time.time(); h.run(); i = h.getInfo(); s = h.modelStatusToString(h.getModelStatus()); return (i.objective_function_value if s == "Optimal" else s), round(time.time() - t, 1)
 def rowkeys(h, m0):
-    lp = h.getLp(); a = lp.a_matrix_; h.ensureRowwise() if hasattr(h, "ensureRowwise") else None; m, n = h.getNumRow(), h.getNumCol(); import scipy.sparse as sp
-    st, ix, v = np.array(a.start_), np.array(a.index_), np.array(a.value_); M = (sp.csc_matrix((v, ix, st), shape=(m, n)).tocsr() if a.format_ == highspy.MatrixFormat.kColwise else sp.csr_matrix((v, ix, st), shape=(m, n))); M.sort_indices(); up = np.array(lp.row_upper_)
-    return [(M.indices[M.indptr[i]:M.indptr[i + 1]].tobytes(), M.data[M.indptr[i]:M.indptr[i + 1]].tobytes(), up[i]) for i in range(m0, m)]
+    lp = h.getLp(); a = lp.a_matrix_; m, n = h.getNumRow(), h.getNumCol(); st, ix, v = np.array(a.start_), np.array(a.index_), np.array(a.value_); up = np.array(lp.row_upper_)
+    maj = np.repeat(np.arange(len(st) - 1), np.diff(st)); r, c = (ix, maj) if a.format_ == highspy.MatrixFormat.kColwise else (maj, ix); o = np.lexsort((c, r)); r, c, v = r[o], c[o], v[o]; p = np.searchsorted(r, np.arange(m + 1))
+    return [(c[p[i]:p[i + 1]].tobytes(), v[p[i]:p[i + 1]].tobytes(), up[i]) for i in range(m0, m)]
 def put(**d): print(d, flush=True); open(OUT, "a").write(json.dumps(d) + "\n")
 keys0 = None
 for t in ts:
     I = json.load(open(f"{W}/{K}_t{t}_info.json")); h = load(f"{W}/{K}_t{t}_pool.mps"); v, s = solve(h); m = h.getNumRow(); m0 = I["m"]; x = np.array(h.getSolution().row_value) if isinstance(v, float) else None
-    base = {k: I[k] for k in ("t_tree", "t", "nodes_done", "open", "tree_lb", "cutoff", "root_lb", "pool", "restarts") if k in I}
+    base = {k: I[k] for k in ("t_tree", "nodes_done", "open", "tree_lb", "cutoff", "root_lb", "pool", "restarts") if k in I}
     if t == ts[0]: f = load(f"{W}/{K}_t{t}_fix.mps"); put(k=K, t=t, set="fix", lp=solve(f)[0], cuts=0, **base)
     put(k=K, t=t, set="pool", lp=v, secs=s, cuts=m - m0, **base)
     if not split: continue
