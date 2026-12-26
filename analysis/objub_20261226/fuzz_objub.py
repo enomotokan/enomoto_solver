@@ -81,7 +81,7 @@ def write(lp, f):
 def go(f, a):
     e = dict(env0)
     if a: e['ENOMOTO_MIP_OBJUB'] = a.strip('+~')
-    if '+' in a: e['ENOMOTO_T_MIP_OBJUB_C_FRAC'] = '-1'
+    if '+' in a: e['ENOMOTO_T_MIP_OBJUB_C_ALL'] = '1'
     if '~' in a: e['ENOMOTO_MIP_FJ'] = '0'
     try: r = subprocess.run([sys.executable, A + '/../sumfold_20261225/bounds.py', '--one', f, '15', '0'], env=e, capture_output=True, text=True, timeout=200)
     except subprocess.TimeoutExpired: return dict(status='hang'), {}
@@ -99,6 +99,10 @@ def one(s):
             ok = h[0] == 'Optimal' and r['status'] == 'optimal' and abs(r['objective'] - z) <= 1.1e-4 * (1 + abs(z)) and (b is None or sg * (b - z) <= tol) or h[0] == 'Infeasible' and r['status'] == 'infeasible' or h[0] not in ('Optimal', 'Infeasible')
             if r['status'] == 'time_limit' and h[0] == 'Optimal':     # 時間切れは、解と下界が最適値を挟んでいればよい
                 k['tl'] = 1; ok = sg * (b - z) <= tol and (r['objective'] is None or sg * (r['objective'] - z) >= -1e-4 * (1 + abs(z)))
+            if TH == '1' and s % 3 == 0:      # 1T は同じ走りをもう 1 回して、ノード数・LP の反復・値がまったく同じか
+                r2 = go(f, a)[0]; q = lambda r: [r.get(w) for w in ('status', 'objective', 'best_bound', 'nodes', 'lp_iterations', 'root_bound')]
+                k['rep'] = 1; k['diff'] = q(r) != q(r2) and 'time_limit' not in (r['status'], r2['status'])
+                if k['diff']: print('違い 種', s, a, q(r), q(r2), flush=True)
             out.append((s, a, ok, h, r, k))
             if not ok: subprocess.run(['cp', f, f'/tmp/objub_bad_{s}.mps'])
     return out
@@ -113,4 +117,4 @@ if __name__ == '__main__':
                 for w, v in k.items(): C[a, w] += v > 0
                 if not ok: bad += 1; print('BAD 種', s, a, h, {q: r.get(q) for q in ('status', 'objective', 'best_bound', 'err')}, flush=True)
     print(f'{N} 問 × {len(ARMS)} 腕 ({TH}T)、食い違い {bad}、HiGHS の状態 {dict(st)}')
-    for a in ARMS: print(' ', a or '(札なし)', {w: C[a, w] for w in ('again', 'c', 'rst', 'hide', 'tl')})
+    for a in ARMS: print(' ', a or '(札なし)', {w: C[a, w] for w in ('again', 'c', 'rst', 'hide', 'tl', 'rep', 'diff')})

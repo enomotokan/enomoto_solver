@@ -5,7 +5,7 @@
 //! - `k`: `a` と同じだが、かけ直しは縮みの見積もり ([`estimate`]) が見合うときだけ
 //! - `l`: z の境界を LP にも残す (文字がなければ LP からは外す)
 //! - `n`: ノードの伝播でも z の境界に打ち切り値を入れる
-//! - `c`: 解が良くなったら縮みを見積もり直し、見合えば再スタートする ([`worth_restart`]。`a`・`k` と合わせて使う)
+//! - `c`: 解が良くなったら縮みを見積もり直し ([`new_shrink`])、再スタートの損得の式 (`Solver::rr2_value`) で見合えば再スタートする (`a`・`k` と合わせて使う)
 //!
 //! LP から外してよいのは z 自身の境界だけ (z から締まったほかの列の境界は、それを根拠に消えた行があるので残す)。外した LP の点が
 //! z > U なら目的の値が打ち切り値を超えるので、刈られる。前処理が目的をほかの列へ移した問題では [`sole`] が `None` になり、外さない。
@@ -50,26 +50,21 @@ pub(crate) fn note(z: f64) {
     LAST.with(|c| c.set((c.get().0.min(z), c.get().1)));
 }
 
-/// `c`: 解の値 `z` が前に見積もった値より良ければ、今の大域的な境界 `lo`・`up` にそれを足した縮みを見積もり、再スタートが見合うかを返す。
-/// 残りの手間を今までと同じと見れば、得は f × 今まで、損は 小さくなった問題で同じ所まで戻る (1 − f) × 今まで なので、f >= 1 − f で採る。
-/// (`ENOMOTO_T_MIP_OBJUB_C_FRAC` はその境目 1/2 を変える。fuzz で 0 にして毎回かけるため)。見積もりの手間の合計は全体の 1/20 まで (届かなければ後の機会に回す)
-pub(crate) fn worth_restart(p: &MipProblem, lo: &[f64], up: &[f64], z: f64, verbose: bool) -> bool {
+/// `c`: 解の値 `z` が前に見積もった値より良ければ、今の大域的な境界 `lo`・`up` にそれを足した縮みを見積もって返す (前と同じ値なら `None`)。
+/// 見積もりの手間の合計は全体の 1/20 まで (届かなければ後の機会に回す)
+pub(crate) fn new_shrink(p: &MipProblem, lo: &[f64], up: &[f64], z: f64) -> Option<(f64, usize, usize)> {
     let (last, work) = LAST.with(|c| c.get());
     if !(z < last - 1e-9 * z.abs().max(1.0)) || work * 20.0 > crate::ticks::total() {
-        return false;
+        return None;
     }
-    let Some(j) = sole(p) else { return false };
+    let j = sole(p)?;
     let t0 = crate::ticks::total();
     let mut q = p.clone();
     q.col_lo.copy_from_slice(lo);
     q.col_up.copy_from_slice(up);
-    let (f, c, r) = estimate(p, q, j, col_value(p, j, z));
+    let r = estimate(p, q, Some((j, col_value(p, j, z))));
     LAST.with(|c| c.set((z, work + (crate::ticks::total() - t0))));
-    let go = f >= tunable!("ENOMOTO_T_MIP_OBJUB_C_FRAC", 0.5, f64);
-    if verbose {
-        eprintln!("MIP: OBJUB c: new solution {z:.10e}: estimated reduction {f:.4} of the nonzeros ({c} columns fixed, {r} rows redundant); {}", if go { "restart" } else { "no restart" });
-    }
-    go
+    Some(r)
 }
 
 /// 目的が決まっていない連続の列 1 本だけなら、その列。決まった列の費用は定数なので見ない
@@ -119,11 +114,11 @@ pub(crate) fn lp_hide(p: &MipProblem, cutoff: f64) -> Option<(usize, bool, f64)>
     Some((j, upper, if !covered { b } else if upper { f64::INFINITY } else { f64::NEG_INFINITY }))
 }
 
-/// 縮みの見積もり: 列 `j` の境界を `v` まで締めて、行の伝播と前処理の早いプロービング ([`super::quick_probe_fixings`]) だけをし、減る非零の
+/// 縮みの見積もり: `bound` (列, 値) があればその列の境界を締めて、行の伝播と前処理の早いプロービング ([`super::quick_probe_fixings`]) だけをし、減る非零の
 /// 割合 (決まる列の分と、いつも成り立つようになる行の分) を返す。`(割合, 新しく決まる列, 要らなくなる行)`。実行不能なら割合 1。
 /// 伝播だけでは足りない: neos-4532248-waihi では伝播が決めるのは 1604 列で、続くプロービング (64 列) が 76187 列を決める
 /// `q` は `p` の境界を今の大域的なものにした写し (なければ `p` の写し)。減る割合は `p` に対して数える
-pub(crate) fn estimate(p: &MipProblem, mut q: MipProblem, j: usize, v: f64) -> (f64, usize, usize) {
+pub(crate) fn estimate(p: &MipProblem, mut q: MipProblem, bound: Option<(usize, f64)>) -> (f64, usize, usize) {
     let live = |q: &MipProblem| {
         let mut d = super::domain::Domain::new(q);
         if !d.propagate(q) {
@@ -149,7 +144,9 @@ pub(crate) fn estimate(p: &MipProblem, mut q: MipProblem, j: usize, v: f64) -> (
         Some((nnz, rows, (0..q.n).filter(|&c| d.lo[c] < d.up[c]).count()))
     };
     let Some(a) = live(p) else { return (1.0, p.n, p.m) };
-    clamp(p.cost[j], &mut q.col_lo[j], &mut q.col_up[j], v);
+    if let Some((j, v)) = bound {
+        clamp(p.cost[j], &mut q.col_lo[j], &mut q.col_up[j], v);
+    }
     let b = super::quick_probe_fixings(&mut q, false, false).and_then(|_| live(&q)).unwrap_or((0, 0, 0));
     (1.0 - b.0 as f64 / a.0.max(1) as f64, a.2.saturating_sub(b.2), a.1.saturating_sub(b.1))
 }
@@ -165,9 +162,9 @@ mod tests {
         let p = MipProblem::from_rows(vec![0.0; 5], vec![f64::INFINITY, 1.0, 1.0, 1.0, 1.0], vec![1.0, 0.0, 0.0, 0.0, 0.0], 0.0, 1.0, vec![false, true, true, true, true], rows, vec![0.0; 4], vec![f64::INFINITY; 4]);
         assert_eq!(sole(&p), Some(0));
         assert_eq!(col_value(&p, 0, 5.0), 5.0);
-        let (f, c, r) = estimate(&p, p.clone(), 0, 5.0);
+        let (f, c, r) = estimate(&p, p.clone(), Some((0, 5.0)));
         assert_eq!((f, r), (1.0, 4));
         assert!(c >= 4);
-        assert_eq!(estimate(&p, p.clone(), 0, 20.0).0, 0.0);
+        assert_eq!(estimate(&p, p.clone(), Some((0, 20.0))).0, 0.0);
     }
 }
