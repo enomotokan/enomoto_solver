@@ -1795,6 +1795,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// `ENOMOTO_MIP_TREE_RESTART_GUARD` の `R` (試作) 用: 前にガードを見た時点の (木の秒, 刈った重み q) と、そのとき `R` で止めたか。
     tr_qprev: (f64, f64),
     tr_rstop: bool,
+    /// 試作 `ENOMOTO_MIP_TREERENT` ([`Self::tree_rent_due`]): 前に見送ったときの新たな固定の数と、調べ直す木の手間 (どちらかを越えるまで調べ直さない)
+    tr_rent: Option<(usize, f64)>,
     force_restart: bool,
     noinc_stall: u32,
     noinc_best_close: f64,
@@ -6027,6 +6029,14 @@ pub(super) fn cutorigin_on() -> bool {
     env_str!("ENOMOTO_MIP_CUTORIGIN").is_some_and(|v| v != "0" && v != "off")
 }
 
+/// 試作 `ENOMOTO_MIP_TREERENT` (既定は切、`1` で入。利用者の承認、analysis/acfix_20261226 の 9 節): 根で見送った再スタートを、木に入ってから
+/// 木の手間で決める ([`Solver::tree_rent_due`])。根の時点で木の手間を当てるのは難しい (見込みと実際は平均 4 倍前後ずれる) ので、当てずに
+/// 「木で使った手間 × 縮み ≥ 再スタートの費用」になるまで待つ。木の中の再スタートの判定 ([`Solver::tree_restart_due`]) はこれに替わり、
+/// 効いているカットを多く持ち込む再スタート (固定がなくても木が締まる) だけに残る
+pub(super) fn tree_rent_on() -> bool {
+    env_str!("ENOMOTO_MIP_TREERENT").is_some_and(|v| v != "0" && v != "off")
+}
+
 /// 試作 `ENOMOTO_MIP_TCUTPIN` (既定は切、gaula.md 8 節。比べのための形): 木の中の再スタートが決まったとき、再スタートせずに、
 /// その時点で LP に効いているカットの行を年齢・NODEROWS_ADAPT などで外さない行に固めて ([`Solver::merged_cuts`] に入れる)、木を続ける。
 /// 再スタートの効き目のうち「持ち越したカットが行として残る」分 (i) と、前処理のやり直し・根のカットのループのやり直しの分 (ii) を分けるため
@@ -7954,6 +7964,7 @@ thread_local! {
 pub(crate) fn rootpar2(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| env_str!("ENOMOTO_MIP_ROOTPAR2").filter(|v| *v != "0" && *v != "off").map(|v| v.to_string()).unwrap_or_default()).contains(c)
+        || (c == 'w' && substop_b())
 }
 
 /// 試作 `ENOMOTO_MIP_RINS_PAR` (analysis/rootpar_20261122、既定では使わない): 外側の根の RINS を並列のサブ MIP で出して待たずに木へ進む
@@ -8298,6 +8309,13 @@ pub(crate) fn rstloose(c: char) -> bool {
 /// supportcase7 4T では SUBFIX の RENS のサブ MIP が 6 秒の手間の上限で根のカットの途中 (0 ノード) で止まり、続く並列の RENS は 123 秒回った
 pub(crate) fn substop() -> bool {
     env_str!("ENOMOTO_MIP_SUBSTOP").is_some_and(|v| v != "0" && v != "off")
+}
+
+/// [`substop`] の文字 `b` (HEAD5 12-26): 2 スレッド以上の外側の求解で、根の SUBFIX の RENS の 1 回目を並列のサブ MIP で出し
+/// (`ENOMOTO_MIP_SUBFIX` の `p` と同じ道)、根の終わりで並列のサブ MIP を待たずに後回しの列に移して木へ進む (`ENOMOTO_MIP_ROOTPAR2` の `w` と同じ道)。
+/// 待ちの損がなくなるので、解に届くサブ MIP かどうかを見分けなくてよい。1 スレッドの動きは変えない (並列のサブ MIP がない)
+pub(crate) fn substop_b() -> bool {
+    substop() && env_str!("ENOMOTO_MIP_SUBSTOP").is_some_and(|v| v.contains('b'))
 }
 
 pub(crate) fn errens(c: char) -> bool {
@@ -10090,7 +10108,6 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
     // (`p`・`params`・`snap` だけを読むので、構造体の前で作っても値は変わらない)
     let smat = super::separation::SepMats {
         clique_graph: None,
-        clqstart: None,
         clique_graph_alt: None,
         cut_clique_adj: crate::fixhash::HashMap::default(),
         lcgclq_graph: None,
@@ -10416,6 +10433,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         tr_est: f64::NAN,
         tr_qprev: (0.0, 0.0),
         tr_rstop: false,
+        tr_rent: None,
         force_restart: false,
         noinc_stall: 0,
         noinc_best_close: 0.0,
@@ -23083,6 +23101,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.tr_root_lb = self.global_lower_bound().min(plunge.as_ref().map_or(f64::INFINITY, |n| n.lower_bound));
         self.tr_qprev = (0.0, 0.0);
         self.tr_rstop = false;
+        self.tr_rent = None;
         if crate::simplex::mip_lp::ipmrc_has('t') && !self.params.submip && self.snap.is_none() && self.watch.is_none() && self.pool_tid == 0 {
             self.ipmrc_tree_start();
         }
@@ -23166,7 +23185,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.diag_rowtypes("mid", false);
             }
             // `ENOMOTO_MIP_TREE_RESTART` (試作、既定では使わない): HiGHS 式の木の中の再スタート ([`Self::tree_restart_due`])
-            let tr_due = tree_restart_on() && self.tree_restart_due(plunge.as_ref()) && self.tree_restart_guard_ok(plunge.as_ref(), "due");
+            // 試作 `ENOMOTO_MIP_TREERENT` ([`tree_rent_on`]): 判定を木の手間 × 縮み ≥ 費用に替える。前の判定は、固定でなくカットを持ち込む再スタートだけに残す
+            let tr_due = if tree_rent_on() {
+                self.tree_rent_due(plunge.as_ref())
+                    || (tree_restart_on() && self.tree_restart_due(plunge.as_ref()) && self.tree_rent_cuts() && self.tree_restart_guard_ok(plunge.as_ref(), "due"))
+            } else {
+                tree_restart_on() && self.tree_restart_due(plunge.as_ref()) && self.tree_restart_guard_ok(plunge.as_ref(), "due")
+            };
             if tr_due && tcutpin_on() && !self.params.submip {
                 // 試作 `ENOMOTO_MIP_TCUTPIN`: 再スタートせずに、効いているカットの行を外さない行に固めて続ける
                 self.tcutpin();
@@ -30743,6 +30768,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             p_keys: crate::fixhash::HashSet<u64>,
             // 試作 `ENOMOTO_MIP_LCGZERO` の `l` ([`super::lcgzero`]): 外れの回の数 (学んだ節の重みで減る、実数)
             z_miss: f64,
+            // 診断のログ用: この根の LP の間の区切りの壁時計の秒と、数えに使った秒 (`det_k` なら手間の秒)
+            lp_wall: f64,
+            lp_used: f64,
         }
         struct H<'a> {
             p: &'a MipProblem,
@@ -30782,7 +30810,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         let bank = self.lcgb.clone().unwrap();
-        let st = Rc::new(RefCell::new(St { eng, logic, bank, sol: None, n_sol: 0, learned: Vec::new(), best: limit0, closed: false, calls: 0 , p_gain: super::prelcg::last_gain(), p_last: crate::ticks::total(), p_keys: crate::fixhash::HashSet::default(), z_miss: 0.0 }));
+        let st = Rc::new(RefCell::new(St { eng, logic, bank, sol: None, n_sol: 0, learned: Vec::new(), best: limit0, closed: false, calls: 0 , p_gain: super::prelcg::last_gain(), p_last: crate::ticks::total(), p_keys: crate::fixhash::HashSet::default(), z_miss: 0.0, lp_wall: 0.0, lp_used: 0.0 }));
         let halt = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (st2, halt2) = (st.clone(), halt.clone());
         let (start, deadline) = (self.start, self.deadline);
@@ -30919,6 +30947,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // LP の合間の LCG で閉じる問題で、閉じた回・解の回だけを成果にすると取り分が縮んで 22 秒 → 時間切れになった
             let g_learn: f64 = learned[n_learn0..].iter().map(|c| crate::mip::half_pow(c.len().min(2000) as i32)).sum();
             g.calls += 1;
+            g.lp_wall += t0.elapsed().as_secs_f64();
+            g.lp_used += used;
             g.closed = closed;
             let t_end = clk();
             let zm = g.z_miss;
@@ -30951,7 +30981,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let st = Rc::try_unwrap(st).ok().expect("ROOTLCG state still shared").into_inner();
         self.hy_lcg = Some(st.eng);
         self.logic = st.logic;
-        let (n_sol, n_cl, calls, closed) = (st.n_sol, st.learned.len(), st.calls, st.closed);
+        let (n_sol, n_cl, calls, closed, lp_wall, lp_used) = (st.n_sol, st.learned.len(), st.calls, st.closed, st.lp_wall, st.lp_used);
         self.lcgb = Some(st.bank);
         if let Some(x) = st.sol {
             self.heur_label = "ROOTLCG";
@@ -30969,7 +30999,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.verbose {
             let b = self.lcgb.as_ref().unwrap();
             eprintln!(
-                "MIP: ROOTLCG l: in the root LP: {calls} LCG runs, {:.2}s, closed {closed}, solutions {n_sol}, learned {n_cl}; LCG hits/n {}/{} ({:.2}s)",
+                "MIP: ROOTLCG l: in the root LP: {calls} LCG runs, {:.2}s, closed {closed}, solutions {n_sol}, learned {n_cl}; LCG hits/n {}/{} ({:.2}s); this LP only: wall {lp_wall:.2}s, counted {lp_used:.2}s",
                 b.spent, b.lcg.hits, b.lcg.n, self.start.elapsed().as_secs_f64()
             );
         }
@@ -33460,6 +33490,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 強分岐の前の LP の状態 (最初に強分岐する候補で 1 回だけ保存する)。各候補の子の LP は解いた後でこの状態に戻し、
         // 候補の間では LP に触れない (境界の締め付けは定義域だけ) ので、候補ごとに保存し直しても同じ状態になる
         let mut sb_saved: Option<L::State> = None;
+        // `ENOMOTO_MIP_SB_FRESH_LU` ([`crate::simplex::mip_lp::sb_fresh_on`]): この強分枝の間、子の warm start が親の基底を一から分解したら
+        // 分解したての LU を控え、次の子に写しを渡す (道筋は変えない)。関数を出るときに控えを捨てる
+        let _sb_fresh = crate::simplex::mip_lp::SbFreshGuard::new();
         // `ENOMOTO_MIP_PAR_SB`: 木を分け合う前 (主だけで探索している間) か、ほかの木のスレッドが全て待っているときは、強分岐する
         // 候補をスレッド数ずつまとめて、LP の複製で子の LP を並列に解く。結果は逐次と同じ順に当てはめる (打ち切ったら残りは
         // 捨てる)。逐次との違い: まとめた間に暫定解が良くなっても打ち切り値は解き始めたときのもの、子の LP 解が整数で暫定解に
@@ -48043,6 +48076,74 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
     }
 
+    /// 試作 `ENOMOTO_MIP_TREERENT` ([`tree_rent_on`]) の判定。T = この求解で木に入ってからの手間 (1 スレッドでは手間の秒、ほかは壁時計の秒。
+    /// 再スタートするたびに 0 から数える)、s = 縮み (木で増えた固定も入れた、新たに固定した整数列 ÷ 根の始めに自由だった整数列)、
+    /// C = 再スタートの費用 ([`Self::rr2_restart_cost`]、一度やり直した後は測った値)、q = 刈った木の重み。次の両方で再スタートする:
+    /// - T × s ≥ C: 初めから再スタートしていれば省けた手間が、費用に届いた。
+    /// - T × (s − q) ≥ C × q: 捨てる木の進みも数えて得。木の残り T(1 − q)/q が、費用 + 縮んだ木の全体 (1 − s)T/q 以上であること
+    ///   (`ENOMOTO_MIP_TREEEFF` の `f` と同じ考え方で、縮みを s にそろえた形)。木が閉じかけ (q ≥ s) なら再スタートしない。
+    /// ノード数の下限は置かない (大きな LP では 1000 ノードに届く前に時間が切れる)。
+    fn tree_rent_due(&mut self, plunge: Option<&OpenNode>) -> bool {
+        use std::sync::atomic::Ordering;
+        if self.params.submip || self.snap.is_some() || self.watch.is_some() || self.pool_tid != 0 || self.incumbent.is_none() || (self.pool.is_some() && !self.race_done) {
+            return false;
+        }
+        let t = if rr2_det() { (crate::ticks::total() - self.tr_tk0) * 1e-9 } else { self.start.elapsed().as_secs_f64() - self.tr_t0 };
+        let (c, measured) = self.rr2_restart_cost();
+        // s ≤ 1 なので、費用に届くまでは固定を数えない
+        if t < c {
+            return false;
+        }
+        let newly = self.newly_fixed_ints();
+        let s = newly as f64 / self.p.nint.saturating_sub(self.root_fixed0).max(1) as f64;
+        if t * s < c || self.tr_rent.is_some_and(|(k, next)| newly <= k && t < next) {
+            return false;
+        }
+        if self.params.sub_outer || self.params.restarts >= max_restarts(self.p) || env_str!("ENOMOTO_MIP_NO_RESTART").is_some() || self.time_up() {
+            return false;
+        }
+        if self.deadline.is_some() && self.frac_left() < tunable!("ENOMOTO_T_MIP_TREE_RESTART_MIN_LEFT", 0.1, f64) * self.params.frac_tl() {
+            return false;
+        }
+        let wt = |d: usize| crate::mip::half_pow(d.min(2000) as i32);
+        let mut w: f64 = if super::queue::qweight_exact() { self.queue.weight_exact(plunge.iter().map(|n| n.depth)) } else { self.queue.iter().chain(plunge).map(|n| wt(n.depth)).sum() };
+        if let Some(pool) = &self.pool {
+            let me = self.pool_tid as usize;
+            let g = pool.inner.lock().unwrap();
+            w += g.nodes.iter().map(|n| wt(n.depth)).sum::<f64>();
+            w += pool.slots.iter().enumerate().filter(|&(i, _)| i != me).map(|(_, sl)| f64::from_bits(sl.wtree.load(Ordering::Relaxed)).max(0.0)).sum::<f64>();
+        }
+        let q = (1.0 - w).clamp(0.0, 1.0);
+        let go = t * (s - q) >= c * q;
+        if self.params.verbose {
+            eprintln!(
+                "MIP: TREERENT: node {} tree work {t:.2}s x shrink {s:.4} vs restart cost {c:.2}s ({}), pruned weight {q:.4}: tree left {:.2}s vs cost + shrunk tree {:.2}s -> restart {go} (restarts {})",
+                self.nodes,
+                if measured { "measured" } else { "estimated" },
+                t * (1.0 - q) / q.max(1e-9),
+                c + (1.0 - s) * t / q.max(1e-9),
+                self.params.restarts
+            );
+        }
+        // 見送ったら、固定が増えるか、今の q のままでも得になる手間 C × q / (s − q) に届くまで調べ直さない (q ≥ s なら固定が増えるまで)。
+        // q を数えるのに共有の待ち行列の錠を取るので、毎ノードは調べない
+        self.tr_rent = if go { None } else { Some((newly, if s > q { c * q / (s - q) } else { f64::INFINITY })) };
+        go
+    }
+
+    /// [`tree_rent_on`]: 効いているカットの行が問題の行の `ENOMOTO_T_MIP_TREEEFF_CRATIO` (0.3) 倍以上か ([`Self::tree_restart_guard_ok`] の `R` の例外と同じ量)
+    fn tree_rent_cuts(&self) -> bool {
+        let act = self.lp.row_activities();
+        let k = (self.p.m..self.lp.num_rows())
+            .filter(|&i| {
+                let (l, u) = self.lp.row_bounds(i);
+                (u.is_finite() && act[i] >= u - 1e-6 * (1.0 + u.abs())) || (l.is_finite() && act[i] <= l + 1e-6 * (1.0 + l.abs()))
+            })
+            .count()
+            + if nra_has('2') { self.nra_k2_tight() } else { self.nra_k_tight() };
+        k as f64 >= tunable!("ENOMOTO_T_MIP_TREEEFF_CRATIO", 0.3, f64) * self.p.m as f64
+    }
+
     /// `ENOMOTO_MIP_TREE_RESTART` (試作、既定では使わない): HiGHS (`HighsMipSolver::run` の木のループ) の木の中の再スタートの判定。
     /// 全体のノード数が `ENOMOTO_T_MIP_TREE_RESTART_FIRST` (1000) を超えてから `..._EVERY` (100) 増えるごとに、未処理のノードの重み
     /// (深さ d のノードは 0.5^d) から刈った木の割合 q を出し、前に数え直した時点からの q の進み方で木の全体のノード数を見積もる。
@@ -49952,6 +50053,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("MIP: NODECNT degenerate duals (tid {}): nodes {}, candidates {}, btran {}, fixed by theta >= gap {}, fixed by theta = inf {}, nodes changed {}, sign mismatch {}", self.pool_tid, c[0], c[1], c[2], c[3], c[4], c[5], c[6]);
             }
             eprintln!("MIP: branching: {} selections, {} without strong branching for dual degeneracy; sb LPs {} iters {}", self.sb_degen_stats[0], self.sb_degen_stats[1], self.sb_lps, self.sb_iters);
+            if crate::simplex::mip_lp::sb_fresh_on() {
+                let (cap, re) = crate::simplex::slope_intercept_dual::fresh_stats();
+                eprintln!("MIP: SB_FRESH_LU (this thread): parent bases factored and kept {cap}, strong branching children started from the kept factorization {re}");
+            }
             if degen_branch_on() && !self.params.submip {
                 eprintln!("MIP: DEGEN_BRANCH (tid {}): node LPs measured {}, mean dual degeneracy {:.4}, weight {:.3e}", self.pool_tid, self.degen_hist.1, self.degen_hist.0 / self.degen_hist.1.max(1) as f64, self.pc.degen_w);
             }
