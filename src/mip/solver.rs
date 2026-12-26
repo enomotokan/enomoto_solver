@@ -589,6 +589,17 @@ impl RowEdit {
 }
 
 #[cfg(test)]
+mod safebd_rounded_tests {
+    /// 右辺の丸めの幅が目的値の許容を越えるときだけ下げる (種 804 の強分枝の子: 最適 377766.147 を含むのに下界 377850.56、幅 3754)
+    #[test]
+    fn lowers_the_bound_only_when_the_rhs_rounding_is_large() {
+        assert!(super::safebd_rounded(377850.56, 3754.1, 0.0) < 377766.147);
+        assert_eq!(super::safebd_rounded(377850.56, 1e-3, 0.0), 377850.56);
+        assert_eq!(super::safebd_rounded(-100.0, 0.05, 377950.56), -100.0);
+    }
+}
+
+#[cfg(test)]
 mod bound_step_tests {
     use super::{round_lb_to_step, ObjLat};
 
@@ -1532,6 +1543,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) alns_win: (f64, (f64, f64), (f64, f64)),
     /// 試作 `ENOMOTO_MIP_ALNSSR` ([`super::alns_cp::sr_on`]): (ALNS-CP を呼んだ回, 改善した回, 窓を切り替えた時の改善した回)
     pub(super) alns_sr: (u32, u32, u32),
+    /// 試作 `ENOMOTO_MIP_ALNSSR` の `z`: 主ギャップを割る大きさ (測り始めの max(|暫定解|, 1)。まだなら NaN)
+    pub(super) alns_scale: f64,
     /// 同じ試作の r_lns の窓: (1 つ前に ALNS-CP が改善した時の (大近傍探索の手間, ALNS-CP の改善の合計), 最後に改善した時の同じ組)
     pub(super) alns_srwin: ((f64, f64), (f64, f64)),
     /// `ENOMOTO_MIP_ALNS` の `i` ([`super::alns_cp::budget_integrate`]): (前に積んだ時の手間の合計, 積んだ予算の手間)
@@ -1540,6 +1553,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) lns_need: f64,
     /// 最後のサブ MIP が、根の LP を終えないまま上限で止まったか
     pub(super) submip_root_undone: bool,
+    /// `ENOMOTO_MIP_LNSNEED`: 最後の近傍のサブ MIP の自由な列の過半が、難しさ d で固定できない列 (連続列など) か
+    pub(super) lns_floor: bool,
     /// `ENOMOTO_MIP_SUBB_DIV` (試作): 近傍の多様化の状態 ([`super::subb::DivState`])
     pub(super) subb: super::subb::DivState,
     /// `ENOMOTO_MIP_MEMBQ_LNSGROW` (試作、analysis/membq_path_20261105.md): ALNS の腕ごとの、サブ MIP の時間の上限の倍率。
@@ -4583,10 +4598,10 @@ fn parsb_solve_one<L: MipLp>(base: &L, it: &ParsbItem, offset: f64, n: usize, sb
     }
     let it0 = lpc.total_iterations();
     // `ENOMOTO_MIP_SBCAPLB` (既定): 反復の上限で止まったら、止めた時点の双対からの下界を子の値にする (逐次と同じ)
-    let (mut st, caplb) = sb_solve_caplb(&mut lpc, lim, caplb);
+    let (mut st, caplb) = sb_solve_caplb(&mut lpc, lim, caplb, offset);
     let iters = lpc.total_iterations() - it0;
     let mut obj = caplb.unwrap_or_else(|| lpc.objective()) + offset;
-    if st == LpStatus::Infeasible && lpinf && lp_farkas_marginal(&lpc, n) {
+    if sb_child_untrusted(&lpc, st, lpinf, n, offset) {
         st = LpStatus::Error;
         obj = f64::NAN;
     }
@@ -4604,10 +4619,10 @@ fn parsb_solve_one<L: MipLp>(base: &L, it: &ParsbItem, offset: f64, n: usize, sb
 /// スレッドの数が `t` 以下)、`ENOMOTO_MIP_DLSTRICT` の `p` で次の子の期限が過ぎたときは、子を取らずに抜ける
 /// 強分枝の子の LP を解く。`ENOMOTO_MIP_SBCAPLB` (既定) ([`sbcaplb_on`]、`caplb`) なら、反復の上限で止まったときの止めた時点の双対からの
 /// ラグランジュの下界 (LP の座標) も返す (止まらなければ None。`objective` は c·x で、上限で止まると親の値のまま)
-fn sb_solve_caplb<L: MipLp>(lpc: &mut L, lim: &SolveLimits, caplb: bool) -> (LpStatus, Option<f64>) {
+fn sb_solve_caplb<L: MipLp>(lpc: &mut L, lim: &SolveLimits, caplb: bool, offset: f64) -> (LpStatus, Option<f64>) {
     let prev = caplb.then(crate::simplex::mip_lp::safebd_push);
     let st = lpc.solve(lim);
-    let lb = prev.and_then(crate::simplex::mip_lp::safebd_pop).filter(|&(m, lb)| m == lpc.num_rows() && lb.is_finite() && st == LpStatus::IterationLimit).map(|(_, lb)| lb);
+    let lb = prev.and_then(crate::simplex::mip_lp::safebd_pop).filter(|&(m, lb, _)| m == lpc.num_rows() && lb.is_finite() && st == LpStatus::IterationLimit).map(|(_, lb, e)| safebd_rounded(lb, e, offset));
     (st, lb)
 }
 
@@ -6162,6 +6177,21 @@ fn lp_bound_rounded<L: MipLp>(lp: &L, offset: f64) -> bool {
         }
     }
     4.0 * f64::EPSILON * s > 1e-6 * (lp.objective() + offset).abs().max(1.0)
+}
+
+/// 強分枝の子の LP の結論を信用しないか: 実行不能の証明が際どい ([`lp_farkas_marginal`]、`lpinf` のとき) か、値が丸めに埋もれている
+/// ([`lp_bound_rounded`])。別のスレッドで解く子に使う (同じスレッドの子は [`Solver::lpinf_untrusted`])
+fn sb_child_untrusted<L: MipLp>(lp: &L, st: LpStatus, lpinf: bool, n: usize, offset: f64) -> bool {
+    st == LpStatus::Infeasible && lpinf && lp_farkas_marginal(lp, n)
+        || matches!(st, LpStatus::ObjectiveBound | LpStatus::Optimal) && bound_round_on() && lp_bound_rounded(lp, offset)
+}
+
+/// 上限で止まった LP の双対の下界 `lb` (定数 `offset` の前) を、行の右辺の丸めの幅 `round` が目的値の許容 (1e-6 の相対) を越えるときだけ
+/// その分下げる ([`lp_bound_rounded`] と同じ基準。ふつうの問題では変わらない)。下界の計算は足し算の丸めを安全側に寄せるが、右辺 1e11 の 1 刻み
+/// (1.5e-5) は見ていないので、双対値 2e7 で数百高く出て、強分枝が最適解を含む子を刈っていた (scripts/lp_fuzz_wide.py の MIP の種 804、
+/// analysis/widecoef_20261224 の 34 節)
+fn safebd_rounded(lb: f64, round: f64, offset: f64) -> f64 {
+    if bound_round_on() && round > 1e-6 * (lb + offset).abs().max(1.0) { lb - round } else { lb }
 }
 
 /// LCG の葉 (整数列を全部固めた定義域) の LP の実行不能の証明が際どいか ([`lp_farkas_marginal`] と同じ)。固めた列の値は厳密なので、
@@ -10059,6 +10089,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
     // (`p`・`params`・`snap` だけを読むので、構造体の前で作っても値は変わらない)
     let smat = super::separation::SepMats {
         clique_graph: None,
+        clqstart: None,
         clique_graph_alt: None,
         cut_clique_adj: crate::fixhash::HashMap::default(),
         lcgclq_graph: None,
@@ -10252,10 +10283,12 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         alns_w: 1.0,
         alns_win: (f64::NAN, (0.0, 0.0), (0.0, 0.0)),
         alns_sr: (0, 0, 0),
+        alns_scale: f64::NAN,
         alns_srwin: ((0.0, 0.0), (0.0, 0.0)),
         alns_bank: None,
         lns_need: 0.0,
         submip_root_undone: false,
+        lns_floor: false,
         subb: Default::default(),
         lns_grow: [1.0; 6],
         submip_nosol_timeout: false,
@@ -11084,7 +11117,9 @@ fn tree_heur_off() -> bool {
 /// 試作 `ENOMOTO_MIP_LNSNEED=1` (既定では使わない、analysis/unowned_20261225 の 7 節の終わり): 木の大近傍探索のサブ MIP が根の LP を終えないまま手間の上限で
 /// 止まったら、次の 1 回に要る手間を使った手間の倍にし、予算の貯えがそこに届くまで始めない (暫定解のない木の RENS の [`TreeRens::need`] と同じ形)。
 /// 1 回の下限 `ENOMOTO_T_MIP_LNS_CALL_MIN` に LP の準備と根の LP が収まらない問題 (snp-02-004-104・eilA101-2・dano3_5 など) では、何も返さない
-/// サブ MIP を予算の続くかぎり繰り返していた
+/// サブ MIP を予算の続くかぎり繰り返していた。
+/// ただし難しさ d を下げればサブ MIP が小さくなる問題 (緩めた整数列が自由な列の半分以上。eilA101-2・sorrell3) では使わない: d が合うまで下がれば
+/// 下限の手間で解が出るので、1 回を長くすると本数が減って損をする (eilA101-2 は 3 種とも悪化した)
 pub(super) fn lnsneed_on() -> bool {
     env_def!("ENOMOTO_MIP_LNSNEED", "0").is_some_and(|v| v == "1")
 }
@@ -13495,8 +13530,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// 大域の境界を締める ([`super::domain::Domain::tighten_global`])。前は締まったら中央の知識の倉庫 (`know`、2026-12-13 に外した) にも札つきで写していた
+    #[track_caller]
     pub(super) fn tighten_global_here(&mut self, j: usize, upper: bool, v: f64) {
         let p = self.p;
+        // 診断 `ENOMOTO_MIP_SYMBRK_DIAG` ([`super::symbrk`])
+        if super::symbrk::on() && !self.params.submip {
+            super::symbrk::note(j, upper, v, std::panic::Location::caller(), self.nodes > 0, false);
+        }
         self.dom.tighten_global(p, j, upper, v);
     }
 
@@ -20065,7 +20105,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if let Some(p) = rootpert_prev {
             crate::simplex::set_root_perturb_mult(p);
         }
-        let safebd_lb = if safebd { crate::simplex::mip_lp::safebd_end().filter(|&(m, _)| m == self.lp.num_rows()).map(|(_, v)| v) } else { None };
+        let safebd_lb = if safebd { crate::simplex::mip_lp::safebd_end().filter(|&(m, ..)| m == self.lp.num_rows()).map(|(_, v, e)| safebd_rounded(v, e, self.p.offset)) } else { None };
         if root_st == LpStatus::TimeLimit && !self.time_up() && lcg_closed.is_some_and(|c| c.load(std::sync::atomic::Ordering::Acquire)) {
             if xo_int {
                 crate::simplex::set_xo_int_hint(None);
@@ -21211,7 +21251,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                 self.heur_label = name;
                                 let found = match k {
                                     10 => self.int_shifting(&x),
-                                    11 => self.randomized_rounding(&x, 3),
+                                    11 => self.randomized_rounding(&x),
                                     12 => self.interior_rounding(&x),
                                     0 => env_str!("ENOMOTO_MIP_NO_LOCAL_SEARCH").is_none() && self.local_search_heur(),
                                     1 => self.feasibility_pump(riters),
@@ -21645,7 +21685,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if super::binpack::root_on() && !self.params.submip {
                     heur!("binpack", self.binpack_heur());
                 }
-                heur!("randomized rounding", self.randomized_rounding(&x, 3));
+                heur!("randomized rounding", self.randomized_rounding(&x));
                 // 試作 `ENOMOTO_MIP_ROBUST` の `f` ([`robust`]): 軽い丸めまでで暫定解がなければ、重いもの (interior rounding・サブ MIP・
                 // ダイビング) の前に種を変えた FJ・Local-MIP をもう一度回す (ns1116954 は後ろの重いもので時間を使い切る: interior rounding 10 秒、
                 // RENS 9 秒、暫定解なしの RENS 19 秒で、根のヒューリスティクスの終わりには時間が残らない)
@@ -23631,6 +23671,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     && (self.root_submip.is_some() || env_str!("ENOMOTO_MIP_SUBMIP_NOSOL_CAP_ROOT").is_none())
                     && !(SUBMIP_IN_THREAD.with(|f| f.get()) && env_def!("ENOMOTO_MIP_SUBMIP_NOSOL_CAP_SERIAL", "1").is_some())
                     && !self.root_submip.as_ref().is_some_and(|c| c.outer_t1)
+                    // 試作 `ENOMOTO_MIP_SUBSTOP` (v3): 外側の根のサブ MIP は、解のないうちも手間で止める ([`Self::substop_up`])
+                    && !self.root_submip.as_ref().is_some_and(|c| c.substop_nosol > 0.0)
                 {
                     self.dbg_submip_stop("no solution");
                     return self.finish_limit(MipStatus::NodeLimit, plunge.as_ref());
@@ -23896,7 +23938,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             // 改善の見込みのないサブ MIP を早く切り、1 回の時間の上限を短くしなくて済むようにする)
                             // 成果連動の打ち切り ([`submip_outcome_stop`]): 根のサブ MIP は、解を見つけてから見つけるまでと同じだけ進めて良くならなければ止める
                             // `ENOMOTO_MIP_SUBA_STOP` の `o` ([`suba_stop`]): 成果連動の打ち切りを使わない
-                            if let (true, Some(k), false) = (self.root_submip.is_some() || self.outcome_sub(), self.last_improve_node, suba_stop('o')) {
+                            // 試作 `ENOMOTO_MIP_SUBSTOP` (v3): 外側の根のサブ MIP はノードの数で止めず、手間と成果の判定 ([`Self::substop_up`]、外側の上限より
+                            // 良い解だけを成果に数える) に任せる。ここの数えは外側の上限より悪い解 (neos-933966 の 327102、外側 319) でも始まり、早く止めていた
+                            let substop_sub = self.root_submip.as_ref().is_some_and(|c| c.substop_nosol > 0.0);
+                            if let (true, Some(k), false, false) = (self.root_submip.is_some() || self.outcome_sub(), self.last_improve_node, suba_stop('o'), substop_sub) {
                                 if crate::mip::dyncount_pre::on() {
                                     let (d, t) = (self.nodes.saturating_sub(k), tunable!("ENOMOTO_T_MIP_SUBMIP_OUTCOME_MIN_NODES", 50u64, u64));
                                     let hit = d >= k.max(t);
@@ -23915,7 +23960,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                     return self.finish_limit(MipStatus::NodeLimit, Some(&n));
                                 }
                             }
-                            let stall_lim = if self.params.submip && !self.exact_submip { tunable!("ENOMOTO_T_MIP_SUBMIP_STALL", 12u64, u64) } else { 0 };
+                            let stall_lim = if self.params.submip && !self.exact_submip && !substop_sub { tunable!("ENOMOTO_T_MIP_SUBMIP_STALL", 12u64, u64) } else { 0 };
                             // `ENOMOTO_MIP_SUBA_STOP` の `s` ([`suba_stop`]): 暫定解がなくても打ち切り値が有限なら数える (HiGHS)
                             if stall_lim > 0 && (self.incumbent.is_some() || (suba_stop('s') && self.params.cutoff.is_finite())) {
                                 if n.estimate >= self.prune_limit() {
@@ -25873,13 +25918,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         if env_str!("ENOMOTO_MIP_ALNS_BUDGET_LOG").is_some() {
                             let rates = if super::alns_cp::budget_on() { self.alns_rates(node.depth) } else { None };
                             eprintln!(
-                                "ALNSBUD: t {:.2} nodes {} frac {frac:.4} avail {:.3} used {:.3} elapsed {:.3} rates {:?}",
+                                "ALNSBUD: t {:.2} nodes {} frac {frac:.4} avail {:.3} used {:.3} elapsed {:.3} rates {:?} | z {:.6e} lb {:.6e} w {:.4e} p0 {:.4e} gain {:.4e}",
                                 self.start.elapsed().as_secs_f64(),
                                 self.nodes,
                                 lns_avail_tk * 1e-9,
                                 self.lns_ticks * 1e-9,
                                 (crate::ticks::total() - self.ticks0) * 1e-9,
-                                rates
+                                rates,
+                                self.incumbent.as_ref().map_or(f64::NAN, |(z, _)| *z),
+                                self.global_lower_bound(),
+                                self.alns_w,
+                                self.alns_bud0.map_or(f64::NAN, |b| b.0),
+                                self.alns_lns_gain
                             );
                         }
                         let t_lns = Instant::now();
@@ -26011,7 +26061,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     {
                         self.heur_label = "tree randomized rounding";
                         let (it_dc, tk_dc) = (self.heur_iters, crate::ticks::total());
-                        let found_dc = self.randomized_rounding(&x, 1);
+                        let found_dc = self.randomized_rounding(&x);
                         // 診断 `ENOMOTO_MIP_DYNCOUNT`: [呼び出し, 成功, LP の反復, 手間 (マイクロ秒相当), LP の反復の累計]
                         crate::mip::dyncount_pre::raw(crate::mip::dyncount_pre::K::TREE_RR_COST, [found_dc as u64, self.heur_iters - it_dc, ((crate::ticks::total() - tk_dc) * 1e-3) as u64], self.lp.total_iterations());
                         self.heur_label = "";
@@ -32796,10 +32846,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     lpc.set_col_bounds(c, l, u);
                 }
                 let it0 = lpc.total_iterations();
-                let (mut st, caplb_v) = sb_solve_caplb(&mut *lpc, &lim, caplb);
+                let (mut st, caplb_v) = sb_solve_caplb(&mut *lpc, &lim, caplb, offset);
                 let iters = lpc.total_iterations() - it0;
                 let mut obj = caplb_v.unwrap_or_else(|| lpc.objective()) + offset;
-                if st == LpStatus::Infeasible && lpinf && lp_farkas_marginal(&*lpc, n) {
+                if sb_child_untrusted(&*lpc, st, lpinf, n, offset) {
                     st = LpStatus::Error;
                     obj = f64::NAN;
                 }
@@ -32849,10 +32899,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                 lpc.set_col_bounds(c, l, u);
                             }
                             let it0 = lpc.total_iterations();
-                            let (mut st, caplb_v) = sb_solve_caplb(&mut *lpc, &lim_c, caplb);
+                            let (mut st, caplb_v) = sb_solve_caplb(&mut *lpc, &lim_c, caplb, offset);
                             let iters = lpc.total_iterations() - it0;
                             let mut obj = caplb_v.unwrap_or_else(|| lpc.objective()) + offset;
-                            if st == LpStatus::Infeasible && lpinf && lp_farkas_marginal(&*lpc, n) {
+                            if sb_child_untrusted(&*lpc, st, lpinf, n, offset) {
                                 st = LpStatus::Error;
                                 obj = f64::NAN;
                             }
@@ -33634,11 +33684,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                             }
                                         }
                                         let it0 = lpc.total_iterations();
-                                        let (mut st, caplb_v) = sb_solve_caplb(&mut lpc, &lim_c, caplb);
+                                        let (mut st, caplb_v) = sb_solve_caplb(&mut lpc, &lim_c, caplb, offset);
                                         let iters = lpc.total_iterations() - it0;
                                         let mut obj = caplb_v.unwrap_or_else(|| lpc.objective()) + offset;
                                         // 際どい実行不能 ([`lp_farkas_marginal`]) は信用しない: 不明 (子の値は親の値、切らない)
-                                        if st == LpStatus::Infeasible && lpinf_check_on() && lp_farkas_marginal(&lpc, lpc_n) || matches!(st, LpStatus::ObjectiveBound | LpStatus::Optimal) && bound_round_on() && lp_bound_rounded(&lpc, offset) {
+                                        if sb_child_untrusted(&lpc, st, lpinf_check_on(), lpc_n, offset) {
                                             lpinf_count(2);
                                             st = LpStatus::Error;
                                             obj = f64::NAN;
@@ -34040,8 +34090,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 let caplb = caplb_prev
                     .and_then(crate::simplex::mip_lp::safebd_pop)
-                    .filter(|&(m, lb)| m == self.lp.num_rows() && lb.is_finite() && st == LpStatus::IterationLimit)
-                    .map(|(_, lb)| lb + self.p.offset);
+                    .filter(|&(m, lb, _)| m == self.lp.num_rows() && lb.is_finite() && st == LpStatus::IterationLimit)
+                    .map(|(_, lb, e)| safebd_rounded(lb, e, self.p.offset) + self.p.offset);
                 if !self.params.submip {
                     super::dyncount::inc(super::dyncount::SB_CHILD);
                     if st == LpStatus::IterationLimit {
@@ -39089,7 +39139,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 試作 `ENOMOTO_MIP_OBJPROBE` (既定では使わない。analysis/objprobe_20261113.md): 外側の主の根のカットのループで、各ラウンドの
     /// LP を解いた後に呼ぶ (カットの写し・サブ MIP では呼ばない)。値の文字:
     /// - `r` (C2): 暫定解がないか、暫定解と LP の相対ギャップが `ENOMOTO_T_MIP_OBJPROBE_RR_GAP` (既定 0.02) を越えるとき、そのラウンドの
-    ///   LP 解で乱択丸め ([`Self::randomized_rounding`]、`ENOMOTO_T_MIP_OBJPROBE_RR_TRIES` 回、既定 2) を試す。HiGHS は根の LP の直後に
+    ///   LP 解で乱択丸め ([`Self::randomized_rounding`]、`ENOMOTO_T_MIP_RR_TRIES` 回、既定 2) を試す。HiGHS は根の LP の直後に
     ///   乱択丸めを 1 回行い (暫定解があっても)、暫定解がなければ分離のラウンドごとにも行う。hypothyroid-k1 では根の LP の直後の
     ///   乱択丸めで −2692 (ギャップ 7.3%) を得て、それを上限にした目的のプロービングで根を閉じる (analysis/highsloss2_20261113.md)。
     ///   乱択丸めの時間の合計は時間上限の `ENOMOTO_T_MIP_OBJPROBE_RR_TIME_FRAC` (既定 0.02) 倍まで、ラウンド `ENOMOTO_T_MIP_OBJPROBE_RR_ROUNDS`
@@ -39243,7 +39293,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
     }
 
-    /// [`Self::objprobe_round`] の `r`: 今の LP 解で乱択丸めを 1 回 (`ENOMOTO_T_MIP_OBJPROBE_RR_TRIES` 個の試し)
+    /// [`Self::objprobe_round`] の `r`: 今の LP 解で乱択丸めを 1 回 (`ENOMOTO_T_MIP_RR_TRIES` 個の試し)
     fn objprobe_rr(&mut self, round: usize) {
         let x = self.lp.col_values();
         if !self.fractional(&x).is_empty() {
@@ -39255,7 +39305,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 密な行 (43 万非零) で丸めの途中で手間を使い切り、解が出なかった)
             self.objp.work_mult = tunable!("ENOMOTO_T_MIP_OBJPROBE_RR_WORK", 200u64, u64);
             self.objp_swap_rng();
-            let found = self.randomized_rounding(&x, tunable!("ENOMOTO_T_MIP_OBJPROBE_RR_TRIES", 2usize, usize));
+            let found = self.randomized_rounding(&x);
             self.objp_swap_rng();
             self.objp.work_mult = 0;
             let dt = if det1t('o') { (crate::ticks::total() - tk0) * 1e-9 } else { t0.elapsed().as_secs_f64() };
@@ -39275,7 +39325,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// [`Self::objprobe_round`] の `h` (試作): そのラウンドの LP 解で軽いヒューリスティクス (1 回あたり非零数程度の手間のもの) を束で回す:
     /// 単純丸め・ZI 丸め (`ENOMOTO_MIP_NO_ZIROUND` で外す)・lock 丸め・シフト・整数シフト (`ENOMOTO_MIP_SHIFT_HEURS` が使うとき)・
-    /// 自明な解 (暫定解がないとき)・乱択丸め (`ENOMOTO_T_MIP_OBJPROBE_RR_TRIES` 回)。丸めの伝播の手間の上限は `r` と同じく非零数の
+    /// 自明な解 (暫定解がないとき)・乱択丸め (`ENOMOTO_T_MIP_RR_TRIES` 回)。丸めの伝播の手間の上限は `r` と同じく非零数の
     /// `ENOMOTO_T_MIP_OBJPROBE_RR_WORK` (200) 倍。回す条件:
     /// - 暫定解がないか、暫定解と LP の相対ギャップが `ENOMOTO_T_MIP_OBJPROBE_RR_GAP` (0.02) を越える
     /// - 前に束を回した LP 解から動いている: 分数値の整数列の集合が変わったか、整数列の |x - x_前| の和が `ENOMOTO_T_MIP_OBJPROBE_H_MOVE`
@@ -39355,7 +39405,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             self.objp.work_mult = tunable!("ENOMOTO_T_MIP_OBJPROBE_RR_WORK", 200u64, u64);
         }
-        if !self.time_up() && self.randomized_rounding(&x, tunable!("ENOMOTO_T_MIP_OBJPROBE_RR_TRIES", 2usize, usize)) {
+        if !self.time_up() && self.randomized_rounding(&x) {
             found.push("randomized rounding");
         }
         self.objp_swap_rng();
@@ -43552,15 +43602,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_OBJUB` の `a`・`k`: 解の値を目的の列の境界にして渡す (刈りの上限でなく解の値そのもの。暫定解を外さないため)
         if super::objub::pre_on() && !self.params.submip {
             let z = self.objub_z();
-            let put = if super::objub::has('p') {
+            if super::objub::has('p') {
                 let k = super::objub::apply_to_restart(p, &mut glo, &mut gup, z, self.params.verbose);
                 if self.params.verbose {
                     eprintln!("MIP: OBJUB p: restart {}: {k} columns tightened by the solution value {z:.10e}", self.params.restarts + 1);
                 }
-                false
-            } else if let Some(j) = super::objub::sole(p) {
+            }
+            let put = if let Some(j) = super::objub::sole(p) {
                 super::objub::clamp(p.cost[j], &mut glo[j], &mut gup[j], super::objub::col_value(p, j, z))
-            } else if let Some((r, b)) = super::objub::row(p, z) {
+            } else if let Some((r, b)) = super::objub::row(p, z).filter(|_| super::objub::has('m')) {
                 rows.push(r);
                 row_lo.push(f64::NEG_INFINITY);
                 row_up.push(b);
@@ -43573,7 +43623,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("MIP: OBJUB: restart {}: the objective is bounded by the solution value {z:.10e}", self.params.restarts + 1);
             }
         }
+        // 診断 `ENOMOTO_MIP_SYMBRK_DIAG` ([`super::symbrk`]): 固定の出どころと、対称性の軌道で広げたときの数
+        if super::symbrk::on() && !self.params.submip {
+            let gens = super::SYM_OF_GENS.with(|t| t.borrow().as_ref().map(|g| (**g).clone())).unwrap_or_default();
+            let sym = [super::SYM_LEX_GENS.with(|t| t.borrow().as_ref().map_or(0, |g| g.len())), super::ORBITOPES.with(|t| t.borrow().as_ref().map_or(0, |g| g.len()))];
+            super::symbrk::dump(p, &glo, &gup, &gens, sym, self.params.restarts as usize + 1, self.nodes as usize);
+        }
         let mut newp = MipProblem::from_rows(glo, gup, p.cost.clone(), p.offset, p.sense_sign, p.is_int.clone(), rows, row_lo, row_up);
+        if super::symbrk::on() && !self.params.submip {
+            let gens = super::SYM_OF_GENS.with(|t| t.borrow().as_ref().map(|g| (**g).clone())).unwrap_or_default();
+            super::symbrk::passed(p, &newp, &gens);
+        }
         // 試作 `ENOMOTO_MIP_RSTLOOSE` の `i` ([`rstloose`]): プロービングを回すときも含意を渡す (プロービングはそこから足していく)
         if rstloose('i') && !self.params.submip {
             newp.conflict_edges = p.conflict_edges.clone();
@@ -44586,7 +44646,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // `ENOMOTO_MIP_QWEIGHT_EXACT` (既定) ([`super::queue::ExactWeight`]): 待ち行列の重みを差分に持った正確な和から読む
         let w = if super::queue::qweight_exact() { self.queue.weight_exact([depth]) } else { crate::mip::half_pow(depth.min(2000) as i32) + self.queue.iter().map(|n| crate::mip::half_pow(n.depth.min(2000) as i32)).sum::<f64>() };
         self.alns_w = w;
-        let phi = ((z - self.global_lower_bound()) / z.abs().max(1.0)).max(0.0) * w;
+        // 試作 `ENOMOTO_MIP_ALNSSR` の `z` ([`super::alns_cp::sr_fixed_scale`]): 主ギャップを割る大きさを、測り始めの max(|暫定解|, 1) に固定する。
+        // 今の |暫定解| で割ると、暫定解が 0 をまたぐ qiu では改善で主ギャップが増えたり (99.6 → 82.0 で 10.3 → 12.3)、1 回の改善の手柄が
+        // 測り始めの Φ の 6 倍 (11.2 対 1.8) に数えられたりして、木の分 (Φ の減り − ALNS の分) が 0 に張り付いた
+        if super::alns_cp::sr_fixed_scale() && self.alns_scale.is_nan() {
+            self.alns_scale = z.abs().max(1.0);
+        }
+        let scale = if super::alns_cp::sr_fixed_scale() { self.alns_scale } else { z.abs().max(1.0) };
+        let phi = ((z - self.global_lower_bound()) / scale).max(0.0) * w;
         let tk = crate::ticks::total();
         let (p0, t0, l0) = *self.alns_bud0.get_or_insert((phi, tk, self.lns_ticks));
         if z != self.alns_win.0 {
@@ -46833,6 +46900,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         self.pool_stats[2] += pulled.len() as u64;
         for (j, upper, v) in pulled {
+            if super::symbrk::on() && !self.params.submip {
+                super::symbrk::note(j, upper, v, std::panic::Location::caller(), false, true);
+            }
             self.dom.tighten_global(self.p, j, upper, v);
         }
     }
