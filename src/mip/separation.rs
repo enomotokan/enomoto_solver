@@ -3989,6 +3989,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let cl_log = cs_outer && self.params.verbose && (cl.is_some_and(|v| v.contains('l')) || env_str!("ENOMOTO_MIP_CUTLPCAP_LOG").is_some());
         let mut cl_last_ok_cuts = 0usize;
         let mut loop_iters = 0u64;
+        let poolback_ok = job.is_none() && !self.params.submip && self.snap.is_none() && self.pool_tid == 0;
+        // 試作 `ENOMOTO_MIP_POOLBACK` の `a`: ループの LP に使った手間
+        let mut loop_lp_tk = 0.0f64;
+        let loop_tk0 = crate::ticks::total();
         let mut work_rounds = 0usize;
         // 試作 `ENOMOTO_MIP_TIMEDEP` の `p`: 第 2 段階の上限を手間で決める (`p2_work_cap`、時間の上限 `phase2_deadline` は 10 倍の安全網)
         let td_p = super::timedep('p');
@@ -5282,6 +5286,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 break;
             }
             let dbg_sep = env_str!("ENOMOTO_MIP_DEBUG_SEP").is_some() && !self.params.submip;
+            // 試作 `ENOMOTO_MIP_POOLBACK` の `r` ([`super::poolback`]): 破られたプールのカットを必ず入れる (同じものが候補にあれば候補の側を除く)
+            if poolback_ok && super::poolback::has('r') {
+                let viol = self.pool_violated(&x);
+                if !viol.is_empty() {
+                    let keys: crate::fixhash::HashSet<u64> = viol.iter().map(|&(_, k)| self.pool_hash[k]).collect();
+                    let n0 = cands.len();
+                    cands.retain(|c| c.forced || !keys.contains(&pool_key_of(&c.coefs, c.rhs)));
+                    if self.params.verbose {
+                        eprintln!("MIP: POOLBACK r: round {round}: {} violated pool cuts put first ({} of them also candidates)", viol.len(), n0 - cands.len());
+                    }
+                    for (eff, k) in viol {
+                        let (c, r, _) = &self.cut_pool[k];
+                        cands.push(Candidate { coefs: c.to_vec().into(), rhs: *r, efficacy: eff, forced: true, src: sepprof::SRC_POOL, sub: 0, kind: 0 });
+                    }
+                }
+            }
             let t_sel0 = std::time::Instant::now();
             if !self.params.submip {
                 self.age_pool();
@@ -5860,6 +5880,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 sepprof::add(sepprof::T_ADDROWS, add_secs);
             }
             let t_lp0 = std::time::Instant::now();
+            let tk_lp0 = crate::ticks::total();
             let it0 = self.lp.total_iterations();
             // 1 回の LP の上限を反復で決める (時間の上限は安全網)。根の LP の反復の 0.1 倍以上という下限 (`ENOMOTO_T_MIP_CUT_LP_WORK`) は、`CUTLPCAP` の `c` の
             // 下限 (根の LP の反復以上) にいつも覆われるので 2026-12-24 になくした (analysis/dynparam_20261223/remove_cuts.md)
@@ -6329,6 +6350,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.sb_iters += 0;
             loop_iters += self.lp.total_iterations() - it0;
             lp_tot += t_lp0.elapsed().as_secs_f64();
+            loop_lp_tk += crate::ticks::total() - tk_lp0;
             self.sep.last_cut_lp_secs = t_lp0.elapsed().as_secs_f64();
             if prof {
                 sepprof::add(sepprof::T_LP, t_lp0.elapsed().as_secs_f64());
@@ -7238,6 +7260,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             user_log!("Root cuts: the cut LP reached the cutoff ({:.2}s)", self.start.elapsed().as_secs_f64());
             return true;
         }
+        let loop_tk = crate::ticks::total() - loop_tk0;
         self.remove_inactive_cuts();
         // 診断 `ENOMOTO_MIP_DEBUG_ROWDEG` ([`super::rowdeg`]): 根のループの終わり (最後の片づけの後) に LP に残ったカットの行の内訳
         if super::rowdeg::on() && !self.params.submip && job.is_none() {
@@ -7289,6 +7312,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 return ok;
             }
         }
+        // 試作 `ENOMOTO_MIP_POOLBACK` の `a` ([`super::poolback`]): LP の解が破っているプールのカットを戻して解き直す
+        let st = if poolback_ok && super::poolback::has('a') && st == LpStatus::Optimal && !self.poolback_root_end(if super::poolback::has('w') { loop_tk } else { loop_lp_tk }) { LpStatus::TimeLimit } else { st };
         if clqstr && st == LpStatus::Optimal && job.is_none() {
             self.clqstr_diag("end");
         }
