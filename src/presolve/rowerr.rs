@@ -14,8 +14,9 @@ use std::cell::{Cell, RefCell};
 /// 数え: [表に入れた行 (延べ), 緩めた境界の候補, 緩めて締めなくなった候補, 見送った固定・削除・実行不能, 緩めた係数の強化・正規化, `Domain` に渡した行 (延べ),
 /// 丸めが整数列に効く行 (延べ、`domain::int_row_err`), 見送った行の疎化 (`mip::sparsify_rows_highs`),
 /// 消した古い強分岐の下界 (`ENOMOTO_T_MIP_STALE_SB`), 許容の内に戻ったので取り替えた研磨 (`ENOMOTO_T_POLISH_FEAS`),
-/// 求解の印を引き継いでいないスレッドで読んだ回数 (`mip::domain::own` の付け忘れ、0 のはず)]
-pub(crate) static STAT: [std::sync::atomic::AtomicU64; 11] = [const { std::sync::atomic::AtomicU64::new(0) }; 11];
+/// 求解の印を引き継いでいないスレッドで読んだ回数 (`mip::domain::own` の付け忘れ、0 のはず),
+/// 境界への効きは小さいが、引き継いだものなので捨てなかった誤差 (`ENOMOTO_T_ROWERR_KEEP`)]
+pub(crate) static STAT: [std::sync::atomic::AtomicU64; 12] = [const { std::sync::atomic::AtomicU64::new(0) }; 12];
 
 thread_local! {
     static TAB: RefCell<HashMap<u64, f64>> = RefCell::new(HashMap::default());
@@ -116,14 +117,18 @@ pub(crate) fn get(row: impl Iterator<Item = (usize, f64)> + Clone) -> f64 {
 
 /// 行の誤差を表に入れる。境界の候補への効き `err / min|a_j|` が [`PROPAGATE_EPS`] 以下の行は入れない (`relax_rounding` の
 /// 「見積もりが `PROPAGATE_EPS` 以下なら何もしない」と同じ決まり。ふつうの問題の 1e-13 ほどの桁落ちはここで落ちる)。
+/// ただし、元の行から引き継いだ誤差があるとき (`known`) は小さくても捨てない: 係数の比が 1e5 の次の行がその境界を読むと、6.8e-10 のずれが
+/// 1e-4 に広がる (scripts/lp_fuzz_wide.py の MIP の種 11653、analysis/widecoef_20261224 の 31 節)。`ENOMOTO_T_ROWERR_KEEP` のビット:
+/// 1 で 1 列だけ残った行、2 で列が 2 つ以上残った行 (0 で以前の動き)
 /// 1 列だけの行は、ふつうの境界の行と見分けがつかず、読むたびに緩むので入れず、呼び手が不等式の右辺に足すべき誤差を返す (ほかは 0)
 #[must_use]
-fn put(row: &[(usize, f64)], err: f64) -> f64 {
+fn put(row: &[(usize, f64)], err: f64, known: bool) -> f64 {
     let small = row.iter().filter(|t| t.1 != 0.0).fold(f64::INFINITY, |m, t| m.min(t.1.abs()));
-    if row.is_empty() || !(err > PROPAGATE_EPS * small) {
+    let keep = known && err > 0.0 && tunable!("ENOMOTO_T_ROWERR_KEEP", 1usize, usize) & if row.len() == 1 { 1 } else { 2 } != 0;
+    if row.is_empty() || !(keep || err > PROPAGATE_EPS * small) {
         return 0.0;
     }
-    count(0);
+    count(if err > PROPAGATE_EPS * small { 0 } else { 11 });
     if row.len() == 1 {
         return err;
     }
@@ -184,7 +189,7 @@ impl<'a> Rewrite<'a> {
         // 今の大きさから見た見積もり (`relax_rounding` の 4 ε) で足りる行は入れない
         if err > 4.0 * f64::EPSILON * self.scale_new {
             self.err_old = None;
-            put(self.new, err)
+            put(self.new, err, from > 0.0)
         } else {
             0.0
         }
@@ -193,7 +198,7 @@ impl<'a> Rewrite<'a> {
 
 /// 誤差のある行 `old` を `new` に書き換えたとき、誤差を引き継ぐ。返り値は [`put`] と同じ
 pub(crate) fn carry(old: &[(usize, f64)], new: &[(usize, f64)]) -> f64 {
-    if any() { put(new, get(old.iter().copied())) } else { 0.0 }
+    if any() { put(new, get(old.iter().copied()), true) } else { 0.0 }
 }
 
 /// 固定列の項を右辺へ移した行 (`old` → `new`、右辺 `new_rhs`) の誤差を引き継ぐ ([`carry`])。`ENOMOTO_T_ROWERR_FOLD` (既定 1、0 で以前の動き。analysis/widecoef_20261224 の 27 節) では、移した量の和 `moved`
@@ -205,7 +210,7 @@ pub(crate) fn folded(old: &[(usize, f64)], new: &[(usize, f64)], new_rhs: f64, m
     }
     let from = get(old.iter().copied());
     let err = from + f64::EPSILON * moved;
-    if err > 4.0 * f64::EPSILON * scale(new, new_rhs, lb, ub) || from > 0.0 { put(new, err) } else { 0.0 }
+    if err > 4.0 * f64::EPSILON * scale(new, new_rhs, lb, ub) || from > 0.0 { put(new, err, from > 0.0) } else { 0.0 }
 }
 
 /// 列の番号を付け替えた問題 (`mip::subcompact`) の行の表を作る。指紋は列の番号を含むので、元の番号の表のままでは引けない。
@@ -238,7 +243,7 @@ pub(crate) fn renumbered(rows: &[Vec<(usize, f64)>], errs: &[f64], row_lo: &mut 
 pub(crate) fn report(tag: &str) {
     if env_str!("ENOMOTO_DEBUG_ROWERR").is_some() {
         let v: Vec<u64> = STAT.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
-        eprintln!("ROWERR {tag}: tagged {} relaxed {} blocked {} skipped {} coef {} domain {} introw {} sparsify {} stalesb {} cured {} unowned {}", v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10]);
+        eprintln!("ROWERR {tag}: tagged {} relaxed {} blocked {} skipped {} coef {} domain {} introw {} sparsify {} stalesb {} cured {} unowned {} kept {}", v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11]);
     }
 }
 
@@ -266,6 +271,20 @@ mod tests {
         assert_eq!(get([(0, 1.0), (2, -2.5)].into_iter()), 0.0);
         reset();
         assert_eq!(get(new.iter().copied()), 0.0);
+    }
+
+    /// 表にある行が 1 列だけになったら、境界への効きが 1e-9 以下の誤差も返す。元の行に誤差がなければ以前どおり捨てる
+    #[test]
+    fn known_error_survives_in_a_singleton_row() {
+        reset();
+        let old = [(3, -8.0), (15, 8.0 / 3.0)];
+        let _ = put(&old, 5.46e-7, false);
+        let (lb, ub) = ([0.0; 16], [1e3; 16]);
+        assert!(get(old.iter().copied()) > 0.0);
+        TAB.with(|t| t.borrow_mut().values_mut().for_each(|e| *e = 5.46e-9));
+        assert!(folded(&old, &old[..1], -4284.0, 4300.0, &lb, &ub) >= 5.46e-9);
+        assert_eq!(folded(&[(3, -8.0), (15, 2.0)], &old[..1], -4284.0, 4300.0, &lb, &ub), 0.0);
+        reset();
     }
 
     /// 固定列を右辺へ移して桁落ちした行の誤差は、印を入れたときだけ表に入る (既定は前と同じ)
@@ -298,7 +317,7 @@ mod tests {
             let run = |reuse: bool| {
                 reset();
                 // 元の行とピボット行の 1 本に、前からの誤差を持たせる
-                let _ = (put(&old, 1e-3), put(&pivots[0], 1e-2));
+                let _ = (put(&old, 1e-3, false), put(&pivots[0], 1e-2, false));
                 let mut rw = Rewrite::new(&old, old_rhs, &new, new_rhs, &lb, &ub);
                 let r: Vec<u64> = pivots.iter().enumerate().map(|(k, p)| {
                     let f = 0.5 + k as f64;
@@ -307,7 +326,7 @@ mod tests {
                     } else {
                         let from = get(old.iter().copied()) + f.abs() * get(p.iter().copied());
                         let err = from + f64::EPSILON * (scale(&old, old_rhs, &lb, &ub) + f.abs() * scale(p, 1e8, &lb, &ub));
-                        if err > 4.0 * f64::EPSILON * scale(&new, new_rhs, &lb, &ub) { put(&new, err) } else { 0.0 }
+                        if err > 4.0 * f64::EPSILON * scale(&new, new_rhs, &lb, &ub) { put(&new, err, from > 0.0) } else { 0.0 }
                     };
                     e.to_bits()
                 }).collect();

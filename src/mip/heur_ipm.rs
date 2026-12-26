@@ -39,6 +39,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             l <= self.dom.global_lo[j] && u >= self.dom.global_up[j]
         });
         let mut gap = f64::NAN;
+        // 固定の前から範囲の外にある暫定解の列 (被約費用の固定は暫定解そのものを切ることがある)
+        let inc_out0 = if self.params.verbose { self.incumbent.as_ref().map_or(0, |(_, x)| (0..p.n).filter(|&j| p.is_int[j] && (x[j] < self.dom.global_lo[j] - 1e-5 || x[j] > self.dom.global_up[j] + 1e-5)).count() as i64) } else { 0 };
         if let (true, Some((l, d))) = (same, ip.acdual.as_ref()) {
             let g = -l;
             gap = g;
@@ -75,8 +77,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             eprintln!("ACFIXD_TRACE same {same} gap {gap:.3e} fixed {} tightened {} int |d|max {dmax:.3e} |d|>1e-6 {dpos}", nlo + nup, nlt + nut);
         }
         if self.params.verbose {
+            // 確かめ: 固定は実行可能な点を切らないので、固定の前からある暫定解は範囲の中に残るはず
+            let cut_inc = self.incumbent.as_ref().map(|(_, x)| (0..p.n).filter(|&j| p.is_int[j] && (x[j] < self.dom.global_lo[j] - 1e-5 || x[j] > self.dom.global_up[j] + 1e-5)).count() as i64 - inc_out0);
             eprintln!(
-                "MIP:   interior rounding: ENOMOTO_MIP_HO4_ACFIX=d: LP bounds global {same}, dual {}, -L {gap:.3e}; fixed {nlo} integer columns at the lower bound and {nup} at the upper bound, tightened {nlt}+{nut} (newly fixed {}, {:.2}s)",
+                "MIP:   interior rounding: ENOMOTO_MIP_HO4_ACFIX=d: LP bounds global {same}, dual {}, -L {gap:.3e}; fixed {nlo} integer columns at the lower bound and {nup} at the upper bound, tightened {nlt}+{nut} (newly fixed {}, incumbent columns cut off {cut_inc:?}, {:.2}s)",
                 ip.acdual.is_some(),
                 self.newly_fixed_ints(),
                 t0.elapsed().as_secs_f64()
