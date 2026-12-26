@@ -47610,10 +47610,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 return false;
             }
         }
-        match self.deadline {
-            Some(d) => d.saturating_duration_since(Instant::now()).as_secs_f64() >= tunable!("ENOMOTO_T_MIP_TREE_RESTART_MIN_LEFT", 0.1, f64) * self.params.frac_tl(),
-            None => true,
-        }
+        // 1 スレッドの手間の時計では、残りも手間で数える (壁時計だと、残り 1 割の際で再スタートするかどうかが走るたびに変わる)
+        self.deadline.is_none() || self.frac_left() >= tunable!("ENOMOTO_T_MIP_TREE_RESTART_MIN_LEFT", 0.1, f64) * self.params.frac_tl()
     }
 
     /// 木の中の再スタート (`ENOMOTO_MIP_TREE_RESTART` の判定を通った後、従を止める前) の時点の量を `TRSTAT:` の行に書き

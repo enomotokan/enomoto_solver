@@ -36,7 +36,7 @@ keys! {
     // 成果の数え ([`raw`]、sweep_pre2.md): [呼び出し, 成功, 手間 (マイクロ秒相当), 値ごとの数, 手間の最大]。_N は暫定解がないとき、_I はあるとき
     RRC_RES, SHIFTPROP_RES, SHIFTPROP_FILL, LOCKS_N, LOCKS_I, CLIQUE_N, CLIQUE_I, VBOUNDS_N, VBOUNDS_I,
     // 秒の安全網 ([`wall`]、analysis/wallclock_20261225): LCG の 1 回、LP の 1 回、対称性の検出、VUB の締め
-    LCG_WALL, LP_WALL, SYM_WALL, TIGHTEN_VUBS_TIME,
+    LCG_WALL, LP_WALL, SYM_WALL, TIGHTEN_VUBS_TIME, XO_PUSH_WALL, XO_DUAL_WALL, FOLD_WALL,
     FJ_TOTAL, FJ_SINCE, PRE1T_FJ, LOCALMIP_RESTART, ALNS_CALLS10, ALNS_CALLS100,
 }
 

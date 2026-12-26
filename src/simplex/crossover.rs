@@ -2355,7 +2355,8 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
         };
         // 小さな問題で打ち切らないよう 1 秒の下駄をはかせる (第 32 回: 下駄なしでは Netlib が 1.05 倍遅かった)。
         let secs = if in_race && mfac <= 0.0 { 1e6 } else { mfac * ipm_secs + if mfac > 0.0 { 1.0 } else { 0.0 } };
-        let deadline = Instant::now() + std::time::Duration::from_secs_f64(secs.clamp(0.0, 1e6));
+        let t_push = Instant::now();
+        let deadline = t_push + std::time::Duration::from_secs_f64(secs.clamp(0.0, 1e6));
         // 押し出しの間の再分解は、LU が密になった基底で稠密切替を早めに使う (行数 2000 以上・直前の LU が 1 行 16 要素以上・
         // 密度 0.1。qap15 で押し出しが 1,000 秒超 → 6 秒。二段解法全体に広げると maros-r7 が 25% 遅くなったのでここだけ。
         // `ENOMOTO_T_XO_MEGIDDO_DENSE=0` で使わない)。
@@ -2378,6 +2379,7 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
             }
             return None;
         };
+        crate::mip::dyncount_pre::wall(crate::mip::dyncount_pre::K::XO_PUSH_WALL, t_push, Some(deadline), ms.timed_out > 0);
         lu = ms.lu;
         crate::phase_timing::record("xo_megiddo_pivots", ms.pivots as f64);
         crate::phase_timing::record("xo_megiddo_bound", ms.to_bound as f64);
@@ -2696,8 +2698,10 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
         let no_limit = crate::cancel::bound().is_some() && env_str!("ENOMOTO_XO_DUAL_MEGIDDO_RACE_NOLIMIT").is_some_and(|v| v != "0");
         let secs = if no_limit { 1e6 } else { (mfac * ipm_secs + if mfac > 0.0 { 1.0 } else { 0.0 }).clamp(0.0, 1e6) };
         let deadline = Instant::now() + std::time::Duration::from_secs_f64(secs);
+        let t_push = Instant::now();
         let mut yd = y.clone();
         let dp = megiddo_dual_push(std, &mut yd, &mut basis, &mut basis_pos, &mut nb_status, lu, deadline)?;
+        crate::mip::dyncount_pre::wall(crate::mip::dyncount_pre::K::XO_DUAL_WALL, t_push, Some(deadline), dp.skipped > 0 && Instant::now() > deadline);
         lu = dp.lu;
         crate::phase_timing::record("xo_dual_megiddo_pushed", dp.pushed as f64);
         crate::phase_timing::record("xo_dual_megiddo_pivots", dp.pivots as f64);
