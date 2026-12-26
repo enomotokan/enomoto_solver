@@ -282,6 +282,17 @@ fn taint_ana_keep() -> bool {
     *V.get_or_init(|| taint_ana() && env_str!("ENOMOTO_MIP_TAINTANA").is_some_and(|v| v.contains('k')))
 }
 
+/// [`taint_ana`] の値の `b` (試作、既定は切。analysis/comp07_20261225 の 18 節の切り分け): 探索役が決定全部の否定を大域の節とした後は、その節が木で効いた分の
+/// 重みの減りを LCG の成果に数えない (1T では LCG の成果を全部数えない。役の配分を切のときと同じにする。切では、そこで tainted になって以後の節は木に渡らない)
+pub(crate) fn taint_ana_noshare() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| taint_ana() && env_str!("ENOMOTO_MIP_TAINTANA").is_some_and(|v| v.contains('b')))
+}
+
+/// 数え (解き方は変えない): 衝突の解析が節を返さず決定全部の否定を学んだ回数 (プロセスの全部の探索役)
+/// [大域の節とした, 局所の節とした (そこで tainted になった), 局所の節とした (もう tainted だった)]
+pub(crate) static NEG_COUNT: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+
 /// 葉 (整数列が全部決まった) の確かめの答え ([`search`] の `leaf`)
 pub enum Leaf {
     /// 実行可能な解 (元の問題の列の数の値)
@@ -761,6 +772,8 @@ pub struct Engine {
     has_cont: bool,
     prop_pos: usize,
     tainted: bool,
+    /// [`taint_ana`]: 決定全部の否定を大域の節としたことがあるか (切なら、そこで tainted になっていた)
+    neg_global: bool,
     /// 診断: 最初に tainted にした元 (0 なし・1 答えの出ない LP・2 局所の解析・3 確かめられない葉・4 打ち切りを締めない解の葉・5 根からでない探索役の葉)
     taint_from: u8,
     /// 試作 `ENOMOTO_MIP_TAINTREOPEN` ([`taint_reopen`]): tainted になる前に学んだ大域の節 (新しい方から [`pool_cap`] 本まで) とその鍵、
@@ -1368,6 +1381,7 @@ impl Engine {
             has_cont,
             prop_pos: base,
             tainted: false,
+            neg_global: false,
             taint_from: 0,
             valid: Default::default(),
             valid_seen: Default::default(),
@@ -2634,6 +2648,11 @@ impl Engine {
         self.tainted
     }
 
+    /// [`taint_ana`]: 決定全部の否定を大域の節としたことがあるか
+    pub(crate) fn neg_global(&self) -> bool {
+        self.neg_global
+    }
+
     /// 診断: 最初に tainted にした元 ([`Self::is_tainted`]、0 なし・1 答えの出ない LP・2 局所の解析・3 確かめられない葉・4 打ち切りを締めない解の葉・5 根からでない探索役の葉)
     pub fn taint_from(&self) -> u8 {
         self.taint_from
@@ -3527,6 +3546,10 @@ impl Engine {
                         (c, taint_ana() && self.root && !tainted && sym.is_none() && !ana_unsure)
                     }
                 };
+                if neg {
+                    NEG_COUNT[if global { 0 } else if tainted { 2 } else { 1 }].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    self.neg_global |= global;
+                }
                 let mut replaced = false;
                 if let Some((lc, lr, lbd)) = lin_res {
                     let prod = pool.stats[0][1] + pool.stats[0][2];

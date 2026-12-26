@@ -869,8 +869,17 @@ fn objective_lattice_solve(p: &MipProblem, erows: Vec<(Vec<(usize, i128)>, i128)
     if gcols.len() > 200_000 {
         return None;
     }
-    let rows: Vec<Vec<(usize, i128)>> = comp.iter().map(|&k| erows[k].0.iter().map(|&(j, a)| (lmap[j], a)).collect()).collect();
-    let b: Vec<i128> = comp.iter().map(|&k| erows[k].1).collect();
+    // 元の行を写さず、その場で局所の列番号に付け替える (`comp` は昇順。ほかの成分の行はここで解放する。square47 で約 270 MB)
+    let mut erows = erows;
+    let (rows, b): (Vec<Vec<(usize, i128)>>, Vec<i128>) = comp
+        .iter()
+        .map(|&k| {
+            let (mut r, b) = std::mem::take(&mut erows[k]);
+            r.iter_mut().for_each(|e| e.0 = lmap[e.0]);
+            (r, b)
+        })
+        .unzip();
+    drop(erows);
     let mut work: i64 = tunable!("ENOMOTO_T_MIP_HNFPRE_WORK", 300_000_000.0, f64) as i64;
     let deadline = Some(t0 + std::time::Duration::from_secs_f64(hnfpre_secs()));
     let lt = lmap[tcol];
