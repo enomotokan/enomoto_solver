@@ -5,7 +5,7 @@
 環境: PERFDIR、SODIR (.so のある所)、SRCWT (行番号表の worktree の名前)"""
 import collections, glob, json, os, re, subprocess, sys
 from pathlib import Path
-PERF = sorted(glob.glob("/usr/lib/linux-tools*/perf"))[-1]
+PERF = sorted(glob.glob("/usr/lib/linux-tools*/perf") + glob.glob("/usr/lib/linux-tools/*/perf"))[-1]
 P = sys.argv[1]; N = int(sys.argv[2]) if len(sys.argv) > 2 else 25
 data = f"{os.environ['PERFDIR']}/{P}_1t.data"
 SO = next(Path(os.environ["SODIR"]).glob("_core*.so")).resolve(); SRCWT = os.environ["SRCWT"]
@@ -31,20 +31,20 @@ def short(fn):
 own = collections.Counter(); caller = collections.Counter(); tot = sum(chains.values())
 frames_all = []
 for c, n in chains.items():
-    fs = []  # (file, fn) 内から外へ
+    fs = []; ln = []  # (file, fn) 内から外へ
     for a in c:
         if isinstance(a, str): continue
         for fn, loc in fr.get(a, []):
-            m = re.search("/" + re.escape(SRCWT) + r"/(src/[^:]*)", loc)
-            if m and not m[1].startswith(("src/lib.rs", "src/ticks")): fs.append((m[1], short(fn)))
+            m = re.search("/" + re.escape(SRCWT) + r"/(src/[^:]*):?(\d*)", loc)
+            if m and not m[1].startswith(("src/lib.rs", "src/ticks")): fs.append((m[1], short(fn))); ln.append(m[2])
     o = fs[0] if fs else ("(外)", next((x[1:] for x in c if isinstance(x, str)), "?"))
     own[o] += n
     cm = next((f for f in fs if f[0].startswith("src/mip/")), ("-", "-"))
     caller[cm] += n
-    frames_all.append((fs, n))
+    frames_all.append(([(*f, l) for f, l in zip(fs, ln)], n))
 print(P, "標本", tot)
 print("== 自前 (一番内側の関数)")
 for (f, g), n in own.most_common(N): print(f"{100*n/tot:5.1f}% {f:38} {g}")
 print("== 呼び元 (一番内側の src/mip/ の関数)")
 for (f, g), n in caller.most_common(N): print(f"{100*n/tot:5.1f}% {f:38} {g}")
-json.dump({"total": tot, "chains": [[[list(x) for x in fs[:40]], n] for fs, n in frames_all]}, open(f"out/{P}_chains.json", "w"), ensure_ascii=False)
+json.dump({"total": tot, "chains": [[[list(x) for x in fs[:40]], n] for fs, n in frames_all]}, open(f"/home/user/perf_w2/{P}_chains.json", "w"), ensure_ascii=False)

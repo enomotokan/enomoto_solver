@@ -256,6 +256,8 @@ pub struct Domain {
     pub bimpl_reason: bool,
     /// [`Self::take_low_water`] から後に変更の記録が最も短くなったときの長さ (巻き戻しで下がる)。
     low_water: usize,
+    /// [`Self::take_low_water_seen`] の側の同じ値 (LCG の「調べ済みの行」の判定用。[`Self::take_low_water`] とは別に下げる)
+    low_water_seen: usize,
     /// 根に戻ったときに適用する大域的な境界の締め付け (列, 上限か, 値)。
     pending_global: Vec<(usize, bool, f64)>,
     /// `ENOMOTO_MIP_GLOBALFIX` (2026-11-25 から既定) の `b`: 根の伝播が矛盾した (打ち切り値より良い解がない)。以後 `reset_to_root` のたびに矛盾にする
@@ -441,6 +443,7 @@ impl Domain {
             cont_frac: None,
             bimpl_reason: false,
             low_water: 0,
+            low_water_seen: 0,
             pending_global: Vec::new(),
             root_dead: false,
             dbg_sol: None,
@@ -558,6 +561,13 @@ impl Domain {
     pub fn take_low_water(&mut self) -> usize {
         let l = self.low_water.min(self.stack.len());
         self.low_water = self.stack.len();
+        l
+    }
+
+    /// [`Self::take_low_water`] と同じ形の、LCG の「調べ済みの行」([`super::lcg::RowSeen`]) 用
+    pub(crate) fn take_low_water_seen(&mut self) -> usize {
+        let l = self.low_water_seen.min(self.stack.len());
+        self.low_water_seen = self.stack.len();
         l
     }
 
@@ -1200,6 +1210,7 @@ impl Domain {
     /// 記録を `pos` まで巻き戻す (境界と活動量を戻し、矛盾の印を消す)。
     pub fn backtrack_to(&mut self, p: &MipProblem, pos: usize) {
         self.low_water = self.low_water.min(pos);
+        self.low_water_seen = self.low_water_seen.min(pos);
         // 診断 `ENOMOTO_MIP_NODEPROF` (analysis/effaudit_20261204): 戻した変更の数とその列の非零の数
         if super::nodeprof::on() && self.stack.len() > pos {
             super::nodeprof::count("dom_undo", (self.stack.len() - pos) as u64);
@@ -1409,6 +1420,7 @@ impl Domain {
         self.lcg_flag.clear();
         self.mk_old.clear();
         self.low_water = 0;
+        self.low_water_seen = 0;
         self.global_lo.clone_from(&self.lo);
         self.global_up.clone_from(&self.up);
     }

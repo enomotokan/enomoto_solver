@@ -1,0 +1,53 @@
+cryptanalysiskb128n5obj16 標本 125059
+== 自前 (一番内側の関数)
+  9.9% src/simplex/lu.rs                      axpy
+  9.7% src/simplex/slope_intercept_dual.rs    slope_intercept_dual::solve_slope_intercept_dual_impl::<true>
+  5.8% src/simplex/slope_intercept_dual.rs    slope_intercept_dual::refresh_row
+  5.2% src/mip/domain.rs                      propagate_row
+  5.0% src/mip/domain.rs                      Domain::propagate_impl ()
+  4.9% src/mip/domain.rs                      Domain::update_activity_mark
+  4.3% src/simplex/lu.rs                      FtLu::permute_out ()
+  3.2% src/simplex.rs                         InfeasibleRows::set
+  2.5% src/mip/domain.rs                      Domain::row_sides
+  2.4% src/mip/fj.rs                          Fj::do_move ()
+  1.9% src/simplex/lu.rs                      LuFactors::l_solve_gp_seeded ()
+  1.9% src/simplex.rs                         DseState::update_after_pivot
+  1.8% src/simplex/lu.rs                      seg
+  1.5% src/simplex/lu.rs                      FtLu::pair_r_u_permute_tracked
+  1.4% src/simplex/lu.rs                      EtaFile::push_scaled_dense
+  1.2% src/mip/lcg.rs                         Engine::probe_sweep
+  1.1% src/mip/domain.rs                      Domain::set_bound ()
+  1.1% src/mip/domain.rs                      {closure#0}
+  1.1% src/simplex/lu.rs                      lu::factorize_reusing_order
+  1.1% src/simplex/lu.rs                      {closure#2}MonoMaxQueue
+  1.0% src/simplex/slope_intercept_dual.rs    slope_intercept_dual::price_row_prefetch
+  1.0% src/simplex/lu.rs                      l_transpose_hyper_outMonoMaxQueue
+  0.9% src/simplex/lu.rs                      FtLu::u_transpose_sweep_heap::MonoMinQueue
+  0.9% src/simplex.rs                         weight
+  0.9% src/mip/fj.rs                          Fj::select_variable
+== 呼び元 (一番内側の src/mip/ の関数)
+ 61.2% src/mip/lp_api.rs                      solve
+  5.2% src/mip/domain.rs                      propagate_row
+  5.0% src/mip/domain.rs                      Domain::propagate_impl ()
+  4.9% src/mip/domain.rs                      Domain::update_activity_mark
+  2.5% src/mip/domain.rs                      Domain::row_sides
+  2.4% src/mip/fj.rs                          Fj::do_move ()
+  1.2% src/mip/lcg.rs                         Engine::probe_sweep
+  1.1% src/mip/domain.rs                      Domain::set_bound ()
+  1.1% src/mip/domain.rs                      {closure#0}
+  0.9% src/mip/fj.rs                          Fj::select_variable
+  0.7% src/mip/listmap.rs                     {closure#0}
+  0.7% src/mip/fj.rs                          update_value
+  0.7% src/mip/listmap.rs                     slot
+  0.6% src/mip/mod.rs                         presolve_mip_depth
+  0.6% src/mip/fj.rs                          update_good
+  0.6% src/mip/prelcg.rs                      prelcg::probe_replace
+  0.5% src/mip/fj.rs                          score
+  0.5% src/mip/fj.rs                          update_weights
+  0.4% src/mip/domain.rs                      Domain::analyze_multi_bumps
+  0.4% src/mip/domain.rs                      Domain::backtrack_to
+  0.4% src/mip/lcg.rs                         Engine::run_under_inner
+  0.4% src/mip/listmap.rs                     ListMap::push
+  0.3% src/mip/separation.rs                  <solver::SolverTwoStageLp>::separate
+  0.3% src/mip/localmip.rs                    bounds
+  0.3% src/mip/localmip.rs                    viol_at
