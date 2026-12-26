@@ -1,11 +1,12 @@
 //! 試作 `ENOMOTO_MIP_OBJUB` (既定は切、analysis/objub_20261226): 解の値 U を、目的の列の境界として前処理と伝播に使う。
 //!
-//! 目的が連続の列 1 本 z だけの問題 (最小最大の形など) が対象。c z <= U − 定数項 は、U より良い解を 1 つも失わない。文字:
+//! 目的が連続の列 1 本 z だけの問題 (最小最大の形など) が対象 (`m` でそのほかも)。c x <= U − 定数項 は、U より良い解を 1 つも失わない。文字:
 //! - `a`: 前処理の終わりに解があれば、z の境界に U を入れて前処理をかけ直す (いつも)。再スタートに渡す問題にも入れる
 //! - `k`: `a` と同じだが、かけ直しは縮みの見積もり ([`estimate`]) が見合うときだけ
 //! - `l`: z の境界を LP にも残す (文字がなければ LP からは外す)
 //! - `n`: ノードの伝播でも z の境界に打ち切り値を入れる
 //! - `c`: 解が良くなったら縮みを見積もり直し ([`new_shrink`])、再スタートの損得の式 (`Solver::rr2_value`) で見合えば再スタートする (`a`・`k` と合わせて使う)
+//! - `m`: 目的がほかの形の問題にも広げる: 行 Σ c x <= U を足して前処理をかけ、前処理の終わりに外す ([`drop_row`]。`l` なら残す)
 //!
 //! LP から外してよいのは z 自身の境界だけ (z から締まったほかの列の境界は、それを根拠に消えた行があるので残す)。外した LP の点が
 //! z > U なら目的の値が打ち切り値を超えるので、刈られる。前処理が目的をほかの列へ移した問題では [`sole`] が `None` になり、外さない。
@@ -57,12 +58,14 @@ pub(crate) fn new_shrink(p: &MipProblem, lo: &[f64], up: &[f64], z: f64) -> Opti
     if !(z < last - 1e-9 * z.abs().max(1.0)) || work * 20.0 > crate::ticks::total() {
         return None;
     }
-    let j = sole(p)?;
+    if sole(p).is_none() && !has('m') {
+        return None;
+    }
     let t0 = crate::ticks::total();
     let mut q = p.clone();
     q.col_lo.copy_from_slice(lo);
     q.col_up.copy_from_slice(up);
-    let r = estimate(p, q, Some((j, col_value(p, j, z))));
+    let r = estimate(p, q, Some(z));
     LAST.with(|c| c.set((z, work + (crate::ticks::total() - t0))));
     Some(r)
 }
@@ -99,6 +102,73 @@ pub(crate) fn clamp(cost: f64, lo: &mut f64, up: &mut f64, v: f64) -> bool {
     }
 }
 
+/// 解の値 `z` を問題 `q` に入れる: 目的が連続の列 1 本ならその境界、そうでなければ (`m`) 行 Σ c x <= z。締まれば真
+pub(crate) fn put(q: &mut MipProblem, z: f64) -> bool {
+    if let Some(j) = sole(q) {
+        let v = col_value(q, j, z);
+        return clamp(q.cost[j], &mut q.col_lo[j], &mut q.col_up[j], v);
+    }
+    let Some((r, b)) = row(q, z) else { return false };
+    let (mut rows, mut lo, mut up) = (q.rows.clone(), std::mem::take(&mut q.row_lo), std::mem::take(&mut q.row_up));
+    rows.push(r);
+    lo.push(f64::NEG_INFINITY);
+    up.push(b);
+    let mut n = MipProblem::from_rows(std::mem::take(&mut q.col_lo), std::mem::take(&mut q.col_up), std::mem::take(&mut q.cost), q.offset, q.sense_sign, std::mem::take(&mut q.is_int), rows, lo, up);
+    n.conflict_edges = std::mem::take(&mut q.conflict_edges);
+    n.implied_bounds = std::mem::take(&mut q.implied_bounds);
+    *q = n;
+    true
+}
+
+/// `m`: 目的の行 (係数, 上限)。上限は `z` の丸めの分だけ緩める (`z` を与えた解を外さないため)。自由な費用つきの列がなければ `None`
+pub(crate) fn row(p: &MipProblem, z: f64) -> Option<(Vec<(usize, f64)>, f64)> {
+    if !has('m') || !z.is_finite() || !(0..p.n).any(|j| p.cost[j] != 0.0 && p.col_lo[j] < p.col_up[j]) {
+        return None;
+    }
+    let r: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j])).collect();
+    let b = z - p.offset;
+    Some((r, b + 1e-9 * b.abs().max(1.0)))
+}
+
+/// `m`: 前処理の終わりに、目的の行を外す。自由な列の係数が費用の定数倍で、右辺が打ち切り値 `cutoff` 以上 (= 打ち切り値で必ず守られる) の
+/// 行だけを外すので、前処理が代入などで形を変えていても正しい (係数を締められて定数倍でなくなった行は残る)。外した行の数を返す
+pub(crate) fn drop_row(p: MipProblem, cutoff: f64, verbose: bool) -> MipProblem {
+    if !has('m') || has('l') || !cutoff.is_finite() {
+        return p;
+    }
+    let free = |j: usize| p.col_lo[j] < p.col_up[j];
+    let nc = (0..p.n).filter(|&j| p.cost[j] != 0.0 && free(j)).count();
+    let base: f64 = p.offset + (0..p.n).filter(|&j| p.cost[j] != 0.0 && !free(j)).map(|j| p.cost[j] * p.col_lo[j]).sum::<f64>();
+    let is_obj = |i: usize| {
+        let (mut k, mut cnt, mut act) = (0.0f64, 0usize, 0.0f64);
+        for &(j, a) in &p.rows[i] {
+            if !free(j) {
+                act += a * p.col_lo[j];
+                continue;
+            }
+            if p.cost[j] == 0.0 {
+                return false;
+            }
+            let r = a / p.cost[j];
+            if cnt == 0 {
+                k = r;
+            } else if (r - k).abs() > 1e-12 * k.abs() {
+                return false;
+            }
+            cnt += 1;
+        }
+        // k > 0 なら上限だけ、k < 0 なら下限だけの行 (反対側もあれば目的の下限を兼ねるので残す)
+        let (b, other) = if k > 0.0 { (p.row_up[i], p.row_lo[i] == f64::NEG_INFINITY) } else { (p.row_lo[i], p.row_up[i] == f64::INFINITY) };
+        nc >= 2 && cnt == nc && other && (b - act) / k + base >= cutoff - 1e-9 * cutoff.abs().max(1.0)
+    };
+    let keep: Vec<bool> = (0..p.m).map(|i| !is_obj(i)).collect();
+    let gone = keep.iter().filter(|&&k| !k).count();
+    if verbose {
+        eprintln!("MIP: OBJUB m: {gone} objective rows removed after the presolve ({nc} free columns with a cost)");
+    }
+    if gone == 0 { p } else { super::keep_rows(p, &keep) }
+}
+
 /// LP で外す境界 (列, 上限か, LP に見せる値)。打ち切り値が今の境界以下なら、境界を超えた点は打ち切り値で必ず刈られるので無限にする。
 /// そうでなければ問題の境界のまま据える (後から伝播で締まっても LP には渡さない)
 pub(crate) fn lp_hide(p: &MipProblem, cutoff: f64) -> Option<(usize, bool, f64)> {
@@ -114,18 +184,19 @@ pub(crate) fn lp_hide(p: &MipProblem, cutoff: f64) -> Option<(usize, bool, f64)>
     Some((j, upper, if !covered { b } else if upper { f64::INFINITY } else { f64::NEG_INFINITY }))
 }
 
-/// 縮みの見積もり: `bound` (列, 値) があればその列の境界を締めて、行の伝播と前処理の早いプロービング ([`super::quick_probe_fixings`]) だけをし、減る非零の
+/// 縮みの見積もり: `z` があれば解の値として入れて ([`put`])、行の伝播と前処理の早いプロービング ([`super::quick_probe_fixings`]) だけをし、減る非零の
 /// 割合 (決まる列の分と、いつも成り立つようになる行の分) を返す。`(割合, 新しく決まる列, 要らなくなる行)`。実行不能なら割合 1。
 /// 伝播だけでは足りない: neos-4532248-waihi では伝播が決めるのは 1604 列で、続くプロービング (64 列) が 76187 列を決める
 /// `q` は `p` の境界を今の大域的なものにした写し (なければ `p` の写し)。減る割合は `p` に対して数える
-pub(crate) fn estimate(p: &MipProblem, mut q: MipProblem, bound: Option<(usize, f64)>) -> (f64, usize, usize) {
+pub(crate) fn estimate(p: &MipProblem, mut q: MipProblem, z: Option<f64>) -> (f64, usize, usize) {
     let live = |q: &MipProblem| {
         let mut d = super::domain::Domain::new(q);
         if !d.propagate(q) {
             return None;
         }
         let (mut nnz, mut rows) = (0usize, 0usize);
-        for i in 0..q.m {
+        // (足した目的の行は数えない)
+        for i in 0..p.m {
             let (mut lo, mut up, mut k) = (0.0f64, 0.0f64, 0usize);
             for &(c, a) in &q.rows[i] {
                 k += (d.lo[c] < d.up[c]) as usize;
@@ -144,8 +215,8 @@ pub(crate) fn estimate(p: &MipProblem, mut q: MipProblem, bound: Option<(usize, 
         Some((nnz, rows, (0..q.n).filter(|&c| d.lo[c] < d.up[c]).count()))
     };
     let Some(a) = live(p) else { return (1.0, p.n, p.m) };
-    if let Some((j, v)) = bound {
-        clamp(p.cost[j], &mut q.col_lo[j], &mut q.col_up[j], v);
+    if let Some(z) = z {
+        put(&mut q, z);
     }
     let b = super::quick_probe_fixings(&mut q, false, false).and_then(|_| live(&q)).unwrap_or((0, 0, 0));
     (1.0 - b.0 as f64 / a.0.max(1) as f64, a.2.saturating_sub(b.2), a.1.saturating_sub(b.1))
@@ -162,9 +233,9 @@ mod tests {
         let p = MipProblem::from_rows(vec![0.0; 5], vec![f64::INFINITY, 1.0, 1.0, 1.0, 1.0], vec![1.0, 0.0, 0.0, 0.0, 0.0], 0.0, 1.0, vec![false, true, true, true, true], rows, vec![0.0; 4], vec![f64::INFINITY; 4]);
         assert_eq!(sole(&p), Some(0));
         assert_eq!(col_value(&p, 0, 5.0), 5.0);
-        let (f, c, r) = estimate(&p, p.clone(), Some((0, 5.0)));
+        let (f, c, r) = estimate(&p, p.clone(), Some(5.0));
         assert_eq!((f, r), (1.0, 4));
         assert!(c >= 4);
-        assert_eq!(estimate(&p, p.clone(), Some((0, 20.0))).0, 0.0);
+        assert_eq!(estimate(&p, p.clone(), Some(20.0)).0, 0.0);
     }
 }

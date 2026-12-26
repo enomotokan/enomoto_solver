@@ -43391,12 +43391,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 試作 `ENOMOTO_MIP_OBJUB` の `a`・`k`: 解の値を目的の列の境界にして渡す (刈りの上限でなく解の値そのもの。暫定解を外さないため)
         if super::objub::pre_on() && !self.params.submip {
-            if let Some(j) = super::objub::sole(p) {
-                let z = self.objub_z();
-                super::objub::note(z);
-                if super::objub::clamp(p.cost[j], &mut glo[j], &mut gup[j], super::objub::col_value(p, j, z)) && self.params.verbose {
-                    eprintln!("MIP: OBJUB: restart {}: the objective column {j} is bounded by the solution value {z:.10e}", self.params.restarts + 1);
-                }
+            let z = self.objub_z();
+            let put = if let Some(j) = super::objub::sole(p) {
+                super::objub::clamp(p.cost[j], &mut glo[j], &mut gup[j], super::objub::col_value(p, j, z))
+            } else if let Some((r, b)) = super::objub::row(p, z) {
+                rows.push(r);
+                row_lo.push(f64::NEG_INFINITY);
+                row_up.push(b);
+                true
+            } else {
+                false
+            };
+            super::objub::note(z);
+            if put && self.params.verbose {
+                eprintln!("MIP: OBJUB: restart {}: the objective is bounded by the solution value {z:.10e}", self.params.restarts + 1);
             }
         }
         let mut newp = MipProblem::from_rows(glo, gup, p.cost.clone(), p.offset, p.sense_sign, p.is_int.clone(), rows, row_lo, row_up);
