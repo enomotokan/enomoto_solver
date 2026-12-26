@@ -4,7 +4,7 @@ import json, math, sys, collections
 arm = sys.argv[2] if len(sys.argv) > 2 else "tiny"
 R = collections.defaultdict(dict)
 for l in open(sys.argv[1]):
-    r = json.loads(l); R[(r["problem"], r["seed"])][r["tag"]] = r["result"]
+    r = json.loads(l); R[(r["problem"], r["seed"])]["def" if r["tag"] == "rdef" else r["tag"]] = r["result"]
 prs = {k: v for k, v in R.items() if "def" in v and arm in v}
 def sgm(it, sh):
     L = [math.log((b + sh) / (a + sh)) for a, b in it]
