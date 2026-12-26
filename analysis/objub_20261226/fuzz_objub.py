@@ -4,7 +4,7 @@ python fuzz_objub.py 問題の数 [開始の種] [札の並び (カンマ区切�
 型: 割り当て (z >= 機械の負荷)、段取り (大 M)、1 台の順序づけ (大 M の前後)、waihi の形 (開けた箱だけ z が覆う)、乱数の行つき。
 目的の向き・係数・定数、z の境界、平行な列・目的に効かない連続列をまぜ、ときどき実行不能にする。最適値がたくさんの解でちょうど同じに
 なる (整数の係数) ので、「持っている解がちょうど最適」の場合が多く出る。札に `+` を付けると `c` の境目を 0 にして (解が良くなるたびに
-再スタート)、`~` を付けると見つけ手を切る。`!` を付けると ENOMOTO_MIP_IMPLBTOL=1 (`0!` は OBJUB なし)。
+再スタート)、`~` を付けると見つけ手を切る。`!` を付けると ENOMOTO_MIP_IMPLBTOL=1 (`0!` は OBJUB なし)。`^` は ENOMOTO_MIP_TICKPAR=abc。
 """
 import collections, json, os, random, re, subprocess, sys, tempfile
 import numpy as np, highspy
@@ -84,10 +84,11 @@ def write(lp, f):
 
 def go(f, a):
     e = dict(env0)
-    if a: e['ENOMOTO_MIP_OBJUB'] = a.strip('+~!')
+    if a: e['ENOMOTO_MIP_OBJUB'] = a.strip('+~!^')
     if '+' in a: e['ENOMOTO_T_MIP_OBJUB_C_ALL'] = '1'
     if '~' in a: e['ENOMOTO_MIP_FJ'] = '0'
     if '!' in a: e['ENOMOTO_MIP_IMPLBTOL'] = '1'
+    if '^' in a: e['ENOMOTO_MIP_TICKPAR'] = 'abc'
     try: r = subprocess.run([sys.executable, A + '/../sumfold_20261225/bounds.py', '--one', f, '15', '0'], env=e, capture_output=True, text=True, timeout=200)
     except subprocess.TimeoutExpired: return dict(status='hang'), {}
     t = r.stdout + r.stderr; j = [l for l in t.splitlines() if l.startswith('{"sense"')]
