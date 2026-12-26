@@ -268,12 +268,12 @@ pub(crate) fn taint_reopen() -> bool {
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_TAINTREOPEN").is_some_and(|v| v != "0" && v != "off") && super::lcgprimal::taint_guard())
 }
 
-/// 試作 `ENOMOTO_MIP_TAINTANA=1` (既定は切、analysis/comp07_20261225): 衝突の解析が節を返さなかった (長さの上限を越えたなど) とき、代わりに
+/// `ENOMOTO_MIP_TAINTANA` (既定は入、`=0`・`off` で前の形、analysis/comp07_20261225): 衝突の解析が節を返さなかった (長さの上限を越えたなど) とき、代わりに
 /// 学ぶ決定全部の否定を、根から始めた探索役では大域的に正しい節として扱う (tainted にしない)。
 /// 値に `k` があれば、その否定の節は探索役の中 (後戻りと証明) だけで使い、木へは渡さない ([`taint_ana_keep`]。HEAD5 の案)
 pub(crate) fn taint_ana() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| env_str!("ENOMOTO_MIP_TAINTANA").is_some_and(|v| v != "0" && v != "off"))
+    *V.get_or_init(|| !matches!(env_str!("ENOMOTO_MIP_TAINTANA"), Some("0") | Some("off")))
 }
 
 /// [`taint_ana`] の値の `k`: 決定全部の否定の節を木へ渡さない
@@ -3540,7 +3540,7 @@ impl Engine {
                     _ => {
                         neg = true;
                         let c: Vec<Lit> = decs.iter().map(|&(k, _)| d.trail_entry(k)).map(|(j, up, v, _)| (j, up, v)).collect();
-                        // 試作 `ENOMOTO_MIP_TAINTANA` ([`taint_ana`]): 根から始めた探索役が、大域的に正しい節・行と打ち切り値だけから矛盾に着いたなら
+                        // `ENOMOTO_MIP_TAINTANA` ([`taint_ana`]): 根から始めた探索役が、大域的に正しい節・行と打ち切り値だけから矛盾に着いたなら
                         // (まだ tainted でなく、対称性の約束も使っていない)、決定全部の否定も大域的に正しい (`bounded_leaf` と同じ理屈)
                         // 解析が手間・長さの上限で止まったときだけ (行の説明を確かに作れなかったときは、矛盾そのものを疑って今までどおり汚す)
                         (c, taint_ana() && self.root && !tainted && sym.is_none() && !ana_unsure)
