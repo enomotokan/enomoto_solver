@@ -3,15 +3,17 @@
 import json, os, re, signal, subprocess, sys, time
 W = os.path.dirname(os.path.abspath(__file__)); R = os.path.dirname(os.path.dirname(W)); out, tl, seeds = f"{W}/{sys.argv[1]}", sys.argv[2], sys.argv[3].split(",")
 done = {(j["p"], j["seed"], j["arm"]) for j in map(json.loads, open(out))} if os.path.exists(out) else set()
+ARMS = os.environ.get("ARMS", "def,lead").split(",")  # ARMS=same,samelead で G5SEQ_SAME=1 の上の LEAD
 def one(p, sd, arm):
     if (p, sd, arm) in done: return
     e = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}; e.update(ENOMOTO_DEBUG_RACE="1", PYTHONPATH=f"{R}/python")
-    if arm == "lead": e["ENOMOTO_MIP_G5SEQ_LEAD"] = "1"
+    if arm.endswith("lead"): e["ENOMOTO_MIP_G5SEQ_LEAD"] = "1"
+    if arm.startswith("same"): e["ENOMOTO_MIP_G5SEQ_SAME"] = "1"
     q = subprocess.Popen([sys.executable, f"{R}/analysis/comp07_20261225/onerun.py", p, "1", sd, tl], env=e, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace")
     d = {"p": p, "seed": sd, "arm": arm, "race": []}; on = False
     for l in q.stderr:
         if l.startswith("MIP: solving the root LP"): on = True; d["start"] = l.split("(")[1].split("s")[0]
-        if on and l.startswith("MIP G5SEQ"): d["race"].append(l.strip()[:230])
+        if on and ("G5SEQ" in l or "Ruiz factors" in l): d["race"].append(l.strip()[:230])
         if on and "ROOTLCG l: in the root LP" in l:
             m = re.search(r"LP: (\d+) LCG runs, ([\d.]+)s, closed (\w+), solutions (\d+), learned (\d+); LCG hits/n (\S+)", l); d.update(lcg_runs=int(m[1]), lcg_s=float(m[2]), closed=m[3], sols=int(m[4]), learned=int(m[5]), hits=m[6])
         m = re.search(r"this LP only: wall ([\d.]+)s, counted ([\d.]+)s", l) if on else None
@@ -25,4 +27,4 @@ def one(p, sd, arm):
     open(out, "a").write(json.dumps(d) + "\n")
 for a, sd in enumerate(seeds):
     for i, p in enumerate(sys.argv[4:]):
-        for arm in (("def", "lead"), ("lead", "def"))[(a + i) % 2]: one(p, sd, arm)
+        for arm in ARMS[::-1 if (a + i) % 2 else 1]: one(p, sd, arm)
