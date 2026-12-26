@@ -1298,11 +1298,13 @@ pub(crate) struct ExtRace {
     pub hist: Vec<(f64, f64)>,
     /// 止めたとき (使った手間, 残りの見込み。手間が `cold` に着いて止めたなら NaN)
     pub stopped: Option<(f64, f64)>,
+    /// 診断の数: [呼ばれた回数, 見た回数, うち段階 A, うち下界が有限でない, 解き直しで記録を消した回数]
+    pub seen: [u64; 5],
 }
 
 impl ExtRace {
     pub fn new(cold: f64, end: f64, predict: bool) -> Self {
-        ExtRace { cold, end, shift: 0.0, predict, w0: crate::ticks::lp_work(), next: cold / 64.0, last_iter: 0, hist: Vec::new(), stopped: None }
+        ExtRace { cold, end, shift: 0.0, predict, w0: crate::ticks::lp_work(), next: cold / 64.0, last_iter: 0, hist: Vec::new(), stopped: None, seen: [0; 5] }
     }
     /// 残りの手間の見込み (後半の伸びから)。伸びがなければ無限大、前半の点がなければ `None`
     fn remaining(&self) -> Option<f64> {
@@ -1316,6 +1318,7 @@ impl ExtRace {
         Some(if gain > 0.0 { gap * (w - wp) / gain } else { f64::INFINITY })
     }
     fn stop(&mut self, iter_idx: usize, stage_b: bool, bound: impl FnOnce() -> f64) -> bool {
+        self.seen[0] += 1;
         // 止めた後に求解の中で解き直しが始まっても、すぐ止める
         if self.stopped.is_some() {
             return true;
@@ -1323,6 +1326,7 @@ impl ExtRace {
         // 解き直し (反復の番号が戻った) では、前の求解の下界の記録を使わない。手間は通しで数える
         if iter_idx < self.last_iter {
             self.hist.clear();
+            self.seen[4] += 1;
         }
         self.last_iter = iter_idx;
         let w = crate::ticks::lp_work() - self.w0;
@@ -1334,11 +1338,14 @@ impl ExtRace {
             return false;
         }
         self.next = w + self.cold / 64.0;
+        self.seen[1] += 1;
         if !stage_b {
+            self.seen[2] += 1;
             return false;
         }
         let b = bound() + self.shift;
         if !b.is_finite() {
+            self.seen[3] += 1;
             return false;
         }
         self.hist.push((w, b));

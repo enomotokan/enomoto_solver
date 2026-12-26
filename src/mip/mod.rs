@@ -2918,7 +2918,7 @@ pub(super) fn polish_in_problem_warm_ext(p: &MipProblem, x: &mut Vec<f64>, z: f6
         } else if jcap && basis.is_some() {
             // `POLISH_KEEP` の `w`・`r` ([`polish_race_mode`]): 反復の決め打ちの上限の代わりに、冷たく解く手間と比べて止める。冷たく解く手間が
             // 分からない (根の LP の前、別スレッドの研磨) か、固定列を残した基底を作れなかったときは今の上限のまま
-            let cold_ref = POLISH_COLD.with(|c| c.get());
+            let cold_ref = POLISH_COLD.with(|c| c.get()) * tunable!("ENOMOTO_T_MIP_POLISH_RACE_C", 1.0, f64);
             let race = polish_race_mode().filter(|_| cold_ref > 0.0 && matches!(keep, Some(Some(_))));
             let st = if let Some(predict) = race {
                 let end = z - p.offset;
@@ -2950,11 +2950,12 @@ pub(super) fn polish_in_problem_warm_ext(p: &MipProblem, x: &mut Vec<f64>, z: f6
         let k = r.hist.len().div_ceil(8).max(1);
         let path: Vec<String> = r.hist.iter().rev().step_by(k).map(|h| format!("{:.2}:{:.3e}", h.0 * 1e-9, r.end - h.1)).collect();
         eprintln!(
-            "MIP: POLISH_RACE: cold {:.3} tick-s, stopped {:?} (work, expected rest), whole {:.3} tick-s, cold solve seen {:.3}; gap to the end by work (latest first) {}",
+            "MIP: POLISH_RACE: cold {:.3} tick-s, stopped {:?} (work, expected rest), whole {:.3} tick-s, cold solve seen {:.3}; calls / looks / stage A / no bound / restarts {:?}; gap to the end by work (latest first) {}",
             r.cold * 1e-9,
             r.stopped.map(|s| (s.0 * 1e-9, s.1 * 1e-9)),
             (crate::ticks::lp_work() - w_all) * 1e-9,
             POLISH_COLD_SEEN.with(|c| c.get()) * 1e-9,
+            r.seen,
             path.join(" ")
         );
     }
