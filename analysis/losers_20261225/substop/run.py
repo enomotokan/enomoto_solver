@@ -9,7 +9,7 @@ D = Path(__file__).resolve().parent; ROOT = D.parents[2]
 BUILD = (D / "BUILD").read_text().strip()
 sys.path.insert(0, str(ROOT / "scripts"))
 import run_miplib_benchmark as rb  # noqa: E402
-ARMS = {"def": {}, "ss": {"ENOMOTO_MIP_SUBSTOP": "1"}, "ssb": {"ENOMOTO_MIP_SUBSTOP": "b"}, "ssv": {"ENOMOTO_MIP_SUBSTOP": "1", "ENOMOTO_MIP_SUBMIP_VERBOSE": "1"}, "shb": {"ENOMOTO_MIP_RR2FIX": "Shb"}, "ssf": {"ENOMOTO_MIP_SUBSTOP": "1f"}, "ssf_shb": {"ENOMOTO_MIP_SUBSTOP": "1f", "ENOMOTO_MIP_RR2FIX": "Shb"}}
+ARMS = {"def": {}, "ss": {"ENOMOTO_MIP_SUBSTOP": "1"}, "ssb": {"ENOMOTO_MIP_SUBSTOP": "b"}, "ssv": {"ENOMOTO_MIP_SUBSTOP": "1", "ENOMOTO_MIP_SUBMIP_VERBOSE": "1"}, "shb": {"ENOMOTO_MIP_RR2FIX": "Shb"}, "ssf": {"ENOMOTO_MIP_SUBSTOP": "1f"}, "ssf_shb": {"ENOMOTO_MIP_SUBSTOP": "1f", "ENOMOTO_MIP_RR2FIX": "Shb"}, "ssfg": {"ENOMOTO_MIP_SUBSTOP": "1fg"}, "ssfcng": {"ENOMOTO_MIP_SUBSTOP": "1fcng"}, "ssfgt": {"ENOMOTO_MIP_SUBSTOP": "1fgt"}, "ssfcngt": {"ENOMOTO_MIP_SUBSTOP": "1fcngt"}, "ssfgt_shb": {"ENOMOTO_MIP_SUBSTOP": "1fgt", "ENOMOTO_MIP_RR2FIX": "Shb"}, "ssfcmngt": {"ENOMOTO_MIP_SUBSTOP": "1fcmngt"}}
 JOBS = json.load(open(sys.argv[1])); OUT = D / (sys.argv[2] if len(sys.argv) > 2 else "res.jsonl")
 LOGS = D / "logs"; LOGS.mkdir(exist_ok=True); FULL = ROOT.parent / "losers_full" / "substop"; FULL.mkdir(parents=True, exist_ok=True)
 LIMIT = float(os.environ.get("LIMIT", "6000")); T0 = time.time()
@@ -20,7 +20,7 @@ if so.read_bytes() != (ROOT / "target/release/lib_core.so").read_bytes(): sys.ex
 MARK = Path(sh("git", "-C", str(ROOT), "rev-parse", "--absolute-git-dir")) / "measuring"
 MARK.write_text(f"pid {os.getpid()}\nwhat FVQq substop {sys.argv[1]}\nstart {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
 atexit.register(lambda: MARK.exists() and MARK.read_text().startswith(f"pid {os.getpid()}\n") and MARK.unlink())
-KEEP = re.compile(r"^(MIP: SUBSTOP|MIP:   SUBFIX|MIP:   sub-MIP:|MIP:   parallel sub-MIP|MIP: early restart|MIP: restart|MIP: new incumbent|MIP: root heuristic|MIP: solve returned|MIP: root LP [0-9-]|MIP: cut loop done|MIP: ROOTRESTART2|MIP: +[0-9.]+s nodes)")
+KEEP = re.compile(r"^(MIP: SUBSTOP|MIP:   SUBFIX|MIP:   sub-MIP:|MIP:   parallel sub-MIP|MIP: early restart|MIP: restart|MIP: new incumbent|MIP: root heuristic|MIP: solve returned|MIP: root LP [0-9-]|MIP: cut loop done|MIP: ROOTRESTART2|MIP: ROOTPAR2|MIP: SUBCAP B|MIP: +[0-9.]+s nodes)")
 done = {(r["problem"], r["threads"], r["seed"], r["arm"]) for r in map(json.loads, open(OUT))} if OUT.exists() else set()
 CPU = next(l.split(":", 1)[1].strip() for l in open("/proc/cpuinfo") if l.startswith("model name"))
 for job in JOBS:

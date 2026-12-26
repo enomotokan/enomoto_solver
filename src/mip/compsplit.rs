@@ -914,7 +914,7 @@ fn solve_child(sub: &MipProblem, off: f64, child: MipParams, ticks: Option<f64>,
     (r, crate::ticks::total() - t0)
 }
 
-/// 試作 `ENOMOTO_MIP_SUMSIDE` ([`super::sumside`]) の子を、このスレッドで 1 スレッドの求解の設定にして解く (成分の子と同じく、一番外の求解だけの部品は使わない)
+/// 試作 `ENOMOTO_MIP_SUMCUT` ([`super::sumcut`]) の子を、このスレッドで 1 スレッドの求解の設定にして解く (成分の子と同じく、一番外の求解だけの部品は使わない)
 pub(super) fn solve_side(p: &MipProblem, params: MipParams, stop: std::sync::Arc<std::sync::atomic::AtomicBool>) -> MipResult {
     let _g = ChildScope::enter();
     LpTls { race: 1, seq: crate::simplex::mip_lp::g5seq_on() }.install();
