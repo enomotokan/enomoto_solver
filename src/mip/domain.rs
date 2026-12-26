@@ -557,6 +557,11 @@ impl Domain {
         self.stack[pos.min(self.stack.len())..].iter().map(|c| (c.col, c.upper, c.new))
     }
 
+    /// 記録の位置 `from` より後に動いた列が 1 つ以上あり、全部が今も片側の無限な整数列か (試作 `ENOMOTO_MIP_LCGCREEP`)
+    pub fn only_open_int_moved(&self, p: &MipProblem, from: usize) -> bool {
+        self.stack.len() > from && self.stack[from..].iter().all(|c| p.is_int[c.col] && !(self.lo[c.col].is_finite() && self.up[c.col].is_finite()))
+    }
+
     /// 前回呼んでから記録が最も短くなったときの長さを返し、今の長さから数え直す。
     pub fn take_low_water(&mut self) -> usize {
         let l = self.low_water.min(self.stack.len());
