@@ -46,3 +46,12 @@
 | pcmax | 8 | 0 | 0 | 136 | 185 | 0 |
 | rcmax | 8 | 0 | 0 | 12 | 25 | 0 |
 | seq | 8 | 0 | 0 | 45 | 97 | 0 |
+
+## ORBROWS 入り c730b72749 (or_JJTM.jsonl, MF_ENV="ENOMOTO_MIP_ORBROWS_CHECK=1")
+
+bp59・bp2_44・bp2_84 × seed 0–5 × 4T/1T の 36 回。誤り 0、`MIP_ORBROWS_CHECK: BAD` 0 行、最後の集計行はどれも `0 bad`
+(bp2_44 は 4T seed 1–5 と 1T 全部が根で解け、集計行が出ない)。集計行の checked は 2 の冪で出るので、最後に出た行の値。
+
+- 4T は全部最適 (bp2_84 seed 2 も 4.7 秒、dfd5104129 では時間切れ)。
+- 1T は bp59 が seed 1, 2, 3, 5 で時間切れ (18, 下界 17)。bp2_84 は全部最適だが 7–55 秒。
+- 前回の測定は run.py が子の環境から ENOMOTO_ 変数を全部外していたので検査が効いておらず、捨てた。MF_ENV で渡すように直した。
