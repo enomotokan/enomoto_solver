@@ -3291,6 +3291,29 @@ impl TwoStageLp {
         Some(st)
     }
 
+    /// [`Self::solve_scaled`] が使う行と列の尺度
+    fn solve_scaled_factors(&self) -> (Vec<f64>, Vec<f64>) {
+        match scale_improve_mode() {
+            3 => ruiz_factors(self.n, &self.rows),
+            4 => ruiz_factors_ext(self.n, &self.rows, RuizStop::Improve2).0,
+            5 => ruiz_factors_ext(self.n, &self.rows, RuizStop::One).0,
+            _ => scale_factors(self.n, &self.rows),
+        }
+    }
+
+    /// 次の [`Self::solve_once`] が、元の係数のままの LP を解くか (尺度をかけない、または係数が全部 1)。基底のない求解だけで使う
+    fn solve_once_unscaled(&self) -> bool {
+        if self.tw.is_some() {
+            return false;
+        }
+        let cold = scale_cold_on() && self.rows.len() >= tunable!("ENOMOTO_T_SIMPLEX_SCALE_MIN_M", crate::noconst::or(crate::noconst::Nc::Scale, 0, 10000usize), usize) && self.cold_scale_wanted();
+        if !cold && !(self.scale_once && self.scale_once_applies()) {
+            return true;
+        }
+        let (rs, cs) = self.solve_scaled_factors();
+        rs.iter().chain(&cs).all(|&v| v == 1.0)
+    }
+
     /// 根の LP の最後の手 (二段解法・尺度つき・内点法がすべて結論を出せなかったとき): 逸脱が丸め誤差の見積もり以下の行を実行可能と
     /// みなす双対単体法 ([`sid::RowNoise`]) で、基底なしで解く。最適なら、元の行の違反が 1e-6 × その行の最大の係数
     /// (1 列の 1e-6 のずれの分) + 1e-9 × 最大の項 (相対の分) 以下、列も同じ形で以下のときだけ採り、以後の解き直しも同じ扱いにする。双対実行可能な基底の
@@ -3330,12 +3353,7 @@ impl TwoStageLp {
     /// それ以外 (実行不能・非有界・数値の破綻など) は元の LP を基底なしで解き直す (証明・双対を元の尺度で得るため)。
     fn solve_scaled(&mut self, lim: &SolveLimits) -> LpStatus {
         let t0 = std::time::Instant::now();
-        let (rs, cs) = match scale_improve_mode() {
-            3 => ruiz_factors(self.n, &self.rows),
-            4 => ruiz_factors_ext(self.n, &self.rows, RuizStop::Improve2).0,
-            5 => ruiz_factors_ext(self.n, &self.rows, RuizStop::One).0,
-            _ => scale_factors(self.n, &self.rows),
-        };
+        let (rs, cs) = self.solve_scaled_factors();
         let mut sc = self.scaled_copy(&rs, &cs);
         // 基底があれば (`ENOMOTO_MIP_ROOTLP_SCALE` の warm start) 写しに渡す。基底と非基底の置き場所は尺度によらない。
         // 解 `x` は写しの尺度に直す (`x' = x / c`)。DSE 重みは尺度による (元の LP の重みは写しでは使わない)
@@ -3912,6 +3930,9 @@ impl TwoStageLp {
         {
             let (lo, up, cost, rows, row_lo, row_up) = (self.lo.clone(), self.up.clone(), self.cost.clone(), self.rows.clone(), self.row_lo.clone(), self.row_up.clone());
             let (start, start_after) = (self.start_basis.clone(), self.start_after);
+            // 側 0 も `ENOMOTO_MIP_ROOTLP_SCALE` の尺度で解くことがある (supportcase42: そちらは 54617 反復、係数が全部 1 の写しは 24881 反復)。
+            // 写しと同じ道なのは、側 0 が元の係数のまま解くときだけ
+            let same = g5seq_same_on() && self.solve_once_unscaled();
             let ir2 = ir.clone();
             let flags = sid::tl_flags();
             let sbk = safebd_sink();
@@ -3937,7 +3958,7 @@ impl TwoStageLp {
                     if env_str!("ENOMOTO_DEBUG_RACE").is_some() {
                         eprintln!("MIP G5SEQ scale: Ruiz factors different from 1: {n_scaled} of {}", rs.len() + cs.len());
                     }
-                    if n_scaled == 0 && g5seq_same_on() {
+                    if n_scaled == 0 && same {
                         ir2.finish(1);
                         return (None, [0; crate::ticks::NK], LpStatus::IterationLimit);
                     }

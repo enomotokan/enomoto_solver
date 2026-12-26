@@ -42,10 +42,8 @@ pub(crate) mod clrsym;
 // 試作 `ENOMOTO_MIP_ROWFOLD` (行だけの色分けで畳んで対称な形の解を作る、analysis/rowfold_20261211)
 pub(crate) mod rowfold;
 mod sumfold;
-/// 試作 `ENOMOTO_MIP_SUMSIDE`: 「和だけ整数」で畳んだ問題を横で解いて下界に使う
 pub(crate) mod sumcut;
 pub(crate) mod impcut;
-pub(crate) mod sumside;
 pub(crate) mod structype;
 pub(crate) mod carry;
 pub(crate) mod rcrow;
@@ -105,6 +103,8 @@ pub(crate) mod gapalloc;
 mod subb;
 mod alns_cp;
 pub(crate) mod subdup;
+/// 試作 `ENOMOTO_MIP_POOLBACK` (根のループで選ばれずプールに残った、破られたカットを LP に戻す)
+pub(crate) mod poolback;
 pub(crate) mod dyncount;
 pub(crate) mod dyncount_branch;
 pub(crate) mod rmb5;
@@ -961,8 +961,8 @@ const INC_CTX_SUB: u64 = u64::MAX;
 /// 試作 `ENOMOTO_MIP_SUBOUTER` が入っていて、サブ MIP の中か ([`record_root_bound`]・[`record_root_lp`]・[`record_root_heur_start`] は
 /// 記録しない。`submip` が偽のサブ MIP も入れ子の深さで外す)。試作が切なら今までどおり (既定の記録は変えない)
 fn in_submip() -> bool {
-    // 試作 `ENOMOTO_MIP_SUMSIDE` の子の値も主の求解の値ではない
-    sumside::child_on() || heuristics::subouter_on() && heuristics::SUBMIP_DEPTH.with(|d| d.get()) > 0
+    // 試作 `ENOMOTO_MIP_SUMCUT` の子の値も主の求解の値ではない
+    sumcut::lossless() || heuristics::subouter_on() && heuristics::SUBMIP_DEPTH.with(|d| d.get()) > 0
 }
 
 pub(crate) static INC_TRACE: std::sync::Mutex<IncTrace> = std::sync::Mutex::new(IncTrace { best: f64::INFINITY, comp: None });
@@ -4104,7 +4104,6 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
         if params.verbose {
             eprintln!("MIP: OBJUB o: solving again from the original problem with the solution {u:.10e}, bound {lb:.10e} ({:.2}s)", t0.elapsed().as_secs_f64());
         }
-        objub::note_start(solver::rr2_now().unwrap_or(0.0));
         RESTART_SOL.with(|s| *s.borrow_mut() = Some(x.clone()));
         objub::AGAIN.with(|f| f.set(true));
         let sub = MipParams { time_limit: left, node_limit: params.node_limit.saturating_sub(nodes), cutoff: params.cutoff.min(u), ..params };
@@ -4757,15 +4756,17 @@ fn objub_problem(p: &MipProblem, params: &MipParams, presolved: &Option<Presolve
     }
     // 縮みの見積もり: かけ直すのと同じ、元の問題で測る。waihi では、前処理の後の問題からでは大 M の行をまとめ直せず、縮みが見えない
     // (元の問題からなら 84204 行 → 7455 行、前処理の後の問題からでは非零の 2% だけ)
+    let te = std::time::Instant::now();
     let est = match presolved {
         Some(Presolved::Reduced { prob, .. }) => Some(objub::estimate(prob, p.clone(), Some(u))),
         _ => Some(objub::estimate(p, p.clone(), Some(u))),
     };
+    let te = te.elapsed().as_secs_f64();
     // `k`: これまでの手間 (前処理) と同じだけは後に続くと見て、減る分 (割合 f) がかけ直しの手間 (残る 1 − f) に見合うときだけ
     let go = !objub::has('k') || est.is_some_and(|(f, ..)| f >= 1.0 - f);
     if params.verbose {
         eprintln!(
-            "MIP: OBJUB: solution {u:.10e} after the presolve ({secs:.2}s); estimated reduction {}; {}",
+            "MIP: OBJUB: solution {u:.10e} after the presolve ({secs:.2}s); estimated reduction {} (estimate {te:.3}s); {}",
             est.map_or("unknown".to_string(), |(f, c, r)| format!("{:.4} of the nonzeros ({c} columns fixed, {r} rows redundant)", f)),
             if go { "presolving again with the bound on the objective" } else { "not used" }
         );
@@ -5973,14 +5974,8 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 sumfold::lp(&prob, "b");
             }
             let comp_r = if !early_sol && !diag_predump_on() { compsplit::try_solve(&prob, remaining(params)) } else { None };
-            // 試作 `ENOMOTO_MIP_SUMSIDE` ([`sumside`]): 前処理の後・対称性の行を足す前の問題を「和だけ整数」で畳み、横で解き始める (成分に分けた問題では使わない)
-            let mut sumside = if outer_first(&params) && !early_sol && comp_r.is_none() { sumside::start(&prob, &remaining(params)) } else { None };
             // 試作 `ENOMOTO_MIP_SUMCUT` ([`sumcut`]): 畳んだ問題の根のカットを戻して足す用意 (元の列への置き換えの記録が別にあるときは使わない)
             let _sumcut = if outer_first(&params) && !early_sol && comp_r.is_none() && hnf_subst_map.is_empty() { sumcut::start(p, &prob, &postsolve, &scaling.d, &remaining(params)) } else { None };
-            let params = match sumside.as_mut() {
-                Some(g) => MipParams { threads: g.main_threads(params.threads), ..params },
-                None => params,
-            };
             let prob = if comp_r.is_none() && !early_sol && (!params.submip || subb::sub_tables()) && params.restarts == 0 && env_str!("ENOMOTO_MIP_NO_SYMMETRY").is_none() && !sumcut::lossless() && !sym_late {
                 // 試作 `ENOMOTO_MIP_PRELCG` の段 1b: 軌道で広げた同値の行は対称性の処理の後に足す ([`prelcg::take_pending_rows`])
                 prelcg::take_pending_rows(add_symmetry_rows(prob, &params, &mut postsolve, false))
@@ -6078,7 +6073,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             install_resume_hook(p, params, Some(ps.clone()));
             let _mem3 = Mem3Level::push(p, &params, Some(ps.clone()));
             // 試作 `ENOMOTO_MIP_FINALDROP` ([`finaldrop`]): 固定された列を取り除いた問題 (解く直前の 1 か所)
-            let fin = if comp_r.is_none() && early.is_none() && sumside.is_none() && _sumcut.is_none() { finaldrop::prepare(&prob, &params, &ps.1.d) } else { None };
+            let fin = if comp_r.is_none() && early.is_none() && _sumcut.is_none() { finaldrop::prepare(&prob, &params, &ps.1.d) } else { None };
             if fin.is_some() && outer_level && hnf_subst_map.is_empty() {
                 solver::set_thread_scale(fin.as_ref().map(|f| f.d().to_vec()));
             }
