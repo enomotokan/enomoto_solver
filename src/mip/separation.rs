@@ -671,16 +671,19 @@ pub(super) struct ProbeEnd<S> {
 }
 
 /// `ENOMOTO_MIP_CUTSEL_PROBE_SEP1` (2026-12-26 から既定、`=0` で毎回分離し直す、`c` で分離し直して突き合わせる。道筋は変わらない): 比べの既定の側の 1 ラウンド目の分離の結果。
-/// POOL の側の 1 ラウンド目は同じ LP の同じ点から同じ状態で分離するので、分離し直さずにこれを使う (analysis/hloss_20261226 の 9 節)
+/// POOL の側の 1 ラウンド目と、比べの後の本番の 0 ラウンド目は、同じ LP の同じ点から同じ状態で分離するので、分離し直さずにこれを使う (analysis/hloss_20261226 の 9 節)
 #[derive(Clone)]
 pub(super) struct ProbeSep0 {
     x: Vec<f64>,
     m: usize,
     cands: (Vec<Candidate>, Vec<Candidate>),
     rng: u64,
-    tab: (crate::fixhash::HashMap<usize, u64>, u8, (u64, u64), u64, u64),
-    face: (f64, usize, bool, f64, f64),
-    sel: (f64, f64),
+    /// 分離の後の状態の全部 (`tls` は使わない) と、統計のうち判断に使う値 (tableau の記憶の数え・面の頂点の時間と手間・並列の分離の CPU 時間)
+    sep: SepState,
+    st: ((u64, u64), u64, u64, f64, usize, f64),
+    face_tk: f64,
+    /// 並列の部分で作業のスレッドが使った手間 ([`SEP_PAR_TICKS`])
+    par_tk: f64,
     iters: u64,
     tk: [u64; crate::ticks::NK],
 }
@@ -3114,47 +3117,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
         Some(SolveLimits { iteration_limit: 10 * self.avg_node_iters().max(1000) + 10_000, cutoff: f64::INFINITY, deadline: d })
     }
 
-    /// 比べの 1 ラウンド目の分離 ([`ProbeSep0`])
+    /// 比べの 1 ラウンド目の分離 ([`ProbeSep0`])。既定の側は計算して残し、POOL の側は残したものを使う
     fn probe_separate0(&mut self, x: &[f64], pool: bool) -> (Vec<Candidate>, Vec<Candidate>) {
-        let mode = env_def!("ENOMOTO_MIP_CUTSEL_PROBE_SEP1", "1");
-        let Some(mode) = mode else {
-            return self.separate_face_split(x, false);
-        };
-        let old = self.sep.tls.probe_sep0.take();
-        if pool {
-            if let Some(o) = old.filter(|o| o.m == self.lp.num_rows() && o.x.len() == x.len() && o.x.iter().zip(x).all(|(a, b)| a.to_bits() == b.to_bits())) {
-                if mode.contains('c') {
-                    let tk0 = crate::ticks::raw();
-                    let c = self.separate_face_split(x, false);
-                    let tk1 = crate::ticks::raw();
-                    let same = |a: &[Candidate], b: &[Candidate]| a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.rhs.to_bits() == b.rhs.to_bits() && a.efficacy.to_bits() == b.efficacy.to_bits() && a.src == b.src && a.forced == b.forced && a.coefs.iter().eq(b.coefs.iter()));
-                    let dtk: Vec<(usize, u64, u64)> = (0..crate::ticks::NK).map(|k| (k, o.tk[k], tk1[k].wrapping_sub(tk0[k]))).filter(|t| t.1 != t.2).collect();
-                    eprintln!(
-                        "MIP: PROBE_SEP1 check: cands {}+{} same {} {}, rng {}, tab {}, sel {}, iters {}, ticks diff {:?}",
-                        c.0.len(),
-                        c.1.len(),
-                        same(&c.0, &o.cands.0),
-                        same(&c.1, &o.cands.1),
-                        self.rng == o.rng,
-                        self.sep.tab_memo == o.tab.0 && self.sep.tab_memo_mode == o.tab.1 && self.sstat.tab_calls == o.tab.3 && self.sstat.tab_tries == o.tab.4,
-                        (self.sep.cutsel_best, self.sep.cutsel_factor) == o.sel,
-                        self.lp.total_iterations() == o.iters,
-                        dtk
-                    );
-                    return c;
-                }
-                let o = *o;
-                self.rng = o.rng;
-                (self.sep.tab_memo, self.sep.tab_memo_mode, self.sstat.tab_memo_stats, self.sstat.tab_calls, self.sstat.tab_tries) = o.tab;
-                (self.sstat.face_secs, self.sstat.face_used, self.sep.face_off_loop, self.sstat.sep_par_cpu, self.sep.last_cut_lp_secs) = o.face;
-                (self.sep.cutsel_best, self.sep.cutsel_factor) = o.sel;
-                self.lp.set_total_iterations(o.iters);
-                crate::ticks::add_raw(&o.tk);
-                return o.cands;
-            }
+        if env_def!("ENOMOTO_MIP_CUTSEL_PROBE_SEP1", "1").is_none() {
             return self.separate_face_split(x, false);
         }
-        let tk0 = crate::ticks::raw();
+        if pool {
+            return self.sep0_or_separate(x, true, "pool");
+        }
+        self.sep.tls.probe_sep0 = None;
+        let (tk0, face0, par0) = (crate::ticks::raw(), self.sstat.face_ticks, sep_par_ticks());
         let cands = self.separate_face_split(x, false);
         let tk1 = crate::ticks::raw();
         self.sep.tls.probe_sep0 = Some(Box::new(ProbeSep0 {
@@ -3162,13 +3134,75 @@ impl<'a, L: MipLp> Solver<'a, L> {
             m: self.lp.num_rows(),
             cands: cands.clone(),
             rng: self.rng,
-            tab: (self.sep.tab_memo.clone(), self.sep.tab_memo_mode, self.sstat.tab_memo_stats, self.sstat.tab_calls, self.sstat.tab_tries),
-            face: (self.sstat.face_secs, self.sstat.face_used, self.sep.face_off_loop, self.sstat.sep_par_cpu, self.sep.last_cut_lp_secs),
-            sel: (self.sep.cutsel_best, self.sep.cutsel_factor),
+            sep: self.sep.clone(),
+            st: (self.sstat.tab_memo_stats, self.sstat.tab_calls, self.sstat.tab_tries, self.sstat.face_secs, self.sstat.face_used, self.sstat.sep_par_cpu),
+            face_tk: self.sstat.face_ticks - face0,
+            par_tk: sep_par_ticks() - par0,
             iters: self.lp.total_iterations(),
             tk: std::array::from_fn(|k| tk1[k].wrapping_sub(tk0[k])),
         }));
         cands
+    }
+
+    /// 残した分離の結果 ([`ProbeSep0`]) が今の LP の点・行の数と同じなら、分離し直さずに使う (状態と手間の数えも、分離し直したときと同じにする)。
+    /// 違うか、残していなければ分離する。`keep` なら結果を残したままにする (次の使い手がいる)
+    fn sep0_or_separate(&mut self, x: &[f64], keep: bool, who: &str) -> (Vec<Candidate>, Vec<Candidate>) {
+        let Some(o) = self.sep.tls.probe_sep0.take().filter(|o| o.m == self.lp.num_rows() && o.x.len() == x.len() && o.x.iter().zip(x).all(|(a, b)| a.to_bits() == b.to_bits())) else {
+            return self.separate_face_split(x, false);
+        };
+        if env_def!("ENOMOTO_MIP_CUTSEL_PROBE_SEP1", "1").is_some_and(|v| v.contains('c')) {
+            let (tk0, face0, par0) = (crate::ticks::raw(), self.sstat.face_ticks, sep_par_ticks());
+            let c = self.separate_face_split(x, false);
+            let tk1 = crate::ticks::raw();
+            let same = |a: &[Candidate], b: &[Candidate]| {
+                a.len() == b.len()
+                    && a.iter().zip(b).all(|(a, b)| a.rhs.to_bits() == b.rhs.to_bits() && a.efficacy.to_bits() == b.efficacy.to_bits() && (a.src, a.sub, a.kind, a.forced) == (b.src, b.sub, b.kind, b.forced) && a.coefs.iter().eq(b.coefs.iter()))
+            };
+            let dtk: Vec<(usize, u64, u64)> = (0..crate::ticks::NK).map(|k| (k, o.tk[k], tk1[k].wrapping_sub(tk0[k]))).filter(|t| t.1 != t.2).collect();
+            let (a, b) = (&self.sep, &o.sep);
+            // 違う欄の名前 (浮動小数の NaN どうしは同じとみるため、文字にして比べる)
+            let mut st: Vec<&str> = Vec::new();
+            macro_rules! cmp {
+                ($($f:ident),*) => { $(if format!("{:?}", a.$f) != format!("{:?}", b.$f) { st.push(stringify!($f)); })* };
+            }
+            cmp!(cutsel_best, cutsel_factor, cutpar_ad, cutpar_w, zh_adapt_off, tab_sig, tab_memo_mode, face_off_loop, face_pts, sep_pass, sep_last_gain, path_offset, lasso_round, hcm_auto, nc_rdec);
+            cmp!(nc_path_forced, sep_local, sep_act_override, path_collect, dom_ready, last_cut_lp_secs, cut_cont, cut_cont_p2, nc_root_cnt, nca_cut_nnz, d2b_adapt, dcut_last_nnz, nra_age_tick, confcut_node_added);
+            for (name, ok) in [("tab_memo", a.tab_memo == b.tab_memo), ("nc_root_fp", a.nc_root_fp == b.nc_root_fp), ("confcut_fp", a.confcut_fp == b.confcut_fp), ("localcut_gfp", a.localcut_gfp == b.localcut_gfp)] {
+                if !ok {
+                    st.push(name);
+                }
+            }
+            eprintln!(
+                "MIP: PROBE_SEP1 check ({who}): cands {}+{} same {} {}, rng {}, state diff {st:?}, stats {}, iters {}, face ticks {}, par ticks {:.0} {:.0}, ticks diff {dtk:?}",
+                c.0.len(),
+                c.1.len(),
+                same(&c.0, &o.cands.0),
+                same(&c.1, &o.cands.1),
+                self.rng == o.rng,
+                (self.sstat.tab_memo_stats, self.sstat.tab_calls, self.sstat.tab_tries, self.sstat.face_used) == (o.st.0, o.st.1, o.st.2, o.st.4),
+                self.lp.total_iterations() == o.iters,
+                self.sstat.face_ticks - face0 == o.face_tk,
+                o.par_tk,
+                sep_par_ticks() - par0
+            );
+            self.sep.tls.probe_sep0 = keep.then_some(o);
+            return c;
+        }
+        self.rng = o.rng;
+        let tls = std::mem::take(&mut self.sep.tls);
+        self.sep = o.sep.clone();
+        self.sep.tls = tls;
+        (self.sstat.tab_memo_stats, self.sstat.tab_calls, self.sstat.tab_tries, self.sstat.face_secs, self.sstat.face_used, self.sstat.sep_par_cpu) = o.st;
+        self.sstat.face_ticks += o.face_tk;
+        self.lp.set_total_iterations(o.iters);
+        crate::ticks::add_raw(&o.tk);
+        SEP_PAR_TICKS.with(|c| c.set(c.get() + o.par_tk));
+        if keep {
+            let c = o.cands.clone();
+            self.sep.tls.probe_sep0 = Some(o);
+            return c;
+        }
+        o.cands
     }
 
     /// 比べの 1 ラウンドの LP の後 (手間の数え・伸びの記録・止めの判定)。`self.lp` はそのラウンドを解いた LP
@@ -4677,6 +4711,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if round == 0 && clique_probe_pending && job.is_none() && self.snap.is_none() && self.sep.cut_cont.is_none() && !self.time_up() {
                 clique_probe_pending = false;
                 let c0 = cap_clock_sep();
+                self.sep.tls.probe_sep0 = None;
                 let (on, nr) = self.clique_probe();
                 // `probe_r` で使わない (比べの状態を捨てた) ときは、時間の上限の起点を比べにかかった時間だけ後ろにずらす (比べがなかったのと同じ判定)
                 if !on && nr == 0 && matches!(clique_cuts_mode(), Some("probe_r") | Some("probe_f")) {
@@ -5071,6 +5106,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         (a, b)
                     }
                 }
+                // 比べの直後の 0 ラウンド目は、比べの 1 ラウンド目と同じ点なので分離し直さない ([`ProbeSep0`]。`clique_probe` が動いたら上で捨てる)
+                None if round == 0 => self.sep0_or_separate(&x, false, "main"),
                 None => self.separate_face_split(&x, false),
             };
             super::dyncount_cuts::tk("sep");
