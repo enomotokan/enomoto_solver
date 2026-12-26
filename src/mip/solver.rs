@@ -48545,7 +48545,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         go
     }
 
-    /// [`tree_rent_on`]: 効いているカットの行が問題の行の `ENOMOTO_T_MIP_TREEEFF_CRATIO` (0.3) 倍以上か ([`Self::tree_restart_guard_ok`] の `R` の例外と同じ量)
+    /// [`tree_rent_on`]: 効いているカットを持ち込む再スタートか。線は [`Self::tree_restart_guard_ok`] の `K` が固定の少ない再スタートを通す線
+    /// (50 本と問題の行の 10% の大きいほう) と同じ。`R` の例外の線 (30%) では nexp-150-20-8-5 (固定 0・効くカット 1117 / 4240 行 = 26%) の
+    /// 再スタートを止め、1 スレッドの 300 秒の下界が 3 種とも 215 → 66〜85 に下がった (analysis/acfix_20261226 の 9 節)
     fn tree_rent_cuts(&self) -> bool {
         let act = self.lp.row_activities();
         let k = (self.p.m..self.lp.num_rows())
@@ -48555,7 +48557,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             })
             .count()
             + if nra_has('2') { self.nra_k2_tight() } else { self.nra_k_tight() };
-        k as f64 >= tunable!("ENOMOTO_T_MIP_TREEEFF_CRATIO", 0.3, f64) * self.p.m as f64
+        k as f64 >= (tunable!("ENOMOTO_T_MIP_TREE_RESTART_GUARD_KCUTS", 50usize, usize) as f64).max(tunable!("ENOMOTO_T_MIP_TREE_RESTART_GUARD_KFRAC", 0.1, f64) * self.p.m as f64)
     }
 
     /// `ENOMOTO_MIP_TREE_RESTART` (試作、既定では使わない): HiGHS (`HighsMipSolver::run` の木のループ) の木の中の再スタートの判定。
