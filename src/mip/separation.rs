@@ -897,6 +897,10 @@ pub(super) mod sepprof {
         /// tableau 行の並列の形 (主のスレッド): BTRAN・集約・作業のスレッドへ渡す待ち・残りを受け取る待ち (秒)、行の数
         pub tab_par: [f64; 4],
         pub tab_rows: usize,
+        /// 前の [`add`]・[`lap`] からの壁時計の秒と手間 ([`crate::ticks::total_quiet`] の秒) を、その段階に足したもの
+        /// (段階を順に回る所の、手間の時計と壁時計のずれを段階ごとに見る。`T_ROUND`・`T_FINISH` は入れ子なので数えない)
+        pub since_w: [f64; NT],
+        pub since_tk: [f64; NT],
         /// 選び方 ([`super::select_cuts_hybrid_anchor`]) で落ちた理由 [分離器][質が最良の min_rel 倍未満, 平行, 本数の上限, 採った]
         /// と、質が足りずに落ちた候補の「質 ÷ 最良」の和・非零の和 (診断 `ENOMOTO_MIP_DEBUG_SEPPROF`、analysis/rootbound_20261222)
         pub rej: [[usize; 4]; NSRC],
@@ -915,6 +919,25 @@ pub(super) mod sepprof {
     }
     pub fn add(k: usize, secs: f64) {
         PROF.with(|p| p.borrow_mut().t[k] += secs);
+        if on() && k != T_ROUND && k % NSEP != T_FINISH {
+            since(k);
+        }
+    }
+    thread_local! {
+        /// [`since`] が前に見た (時刻, 手間)
+        static SINCE_LAST: std::cell::Cell<Option<(std::time::Instant, f64)>> = const { std::cell::Cell::new(None) };
+    }
+    /// 診断: 前の呼び出しからの壁時計と手間を段階 `k` に足す (振る舞いは変えない)
+    fn since(k: usize) {
+        let now = std::time::Instant::now();
+        let tk = crate::ticks::total_quiet() * 1e-9;
+        if let Some((w0, t0)) = SINCE_LAST.with(|c| c.replace(Some((now, tk)))) {
+            PROF.with(|p| {
+                let mut p = p.borrow_mut();
+                p.since_w[k] += (now - w0).as_secs_f64();
+                p.since_tk[k] += tk - t0;
+            });
+        }
     }
     thread_local! {
         /// [`lap`] が前に見た手間 ([`crate::ticks::total`]、`ENOMOTO_MIP_SEPSTAT` のとき)
@@ -927,6 +950,9 @@ pub(super) mod sepprof {
             let now = std::time::Instant::now();
             let f = if AT_FACE.with(|c| c.get()) { NSEP } else { 0 };
             add(k + f, (now - *lap).as_secs_f64());
+            if on() && k == T_FINISH {
+                since(k + f);
+            }
             if super::super::seplearn::stat_on() {
                 super::super::seplearn::add_stage_time(k, (now - *lap).as_secs_f64());
                 // 決定的な手間: 前の段階の終わりからの差 (前の呼び出しの後の LP などの分は `T_SETUP` に入り、数えない)
@@ -954,6 +980,15 @@ pub(super) mod sepprof {
             s += &format!(" | raw {} fin {}", p.raw[f], p.fin[f]);
         }
         s += &format!("\nSEPPROF {tag}   tableau (parallel form, main thread) per round: btran {:.1} aggregate {:.1} send wait {:.1} drain wait {:.1} | rows {:.0}", ms(p.tab_par[0]), ms(p.tab_par[1]), ms(p.tab_par[2]), ms(p.tab_par[3]), p.tab_rows as f64 / r);
+        s += &format!("\nSEPPROF {tag}   wall / ticks since the previous stage (s in total):");
+        for k in 0..NT {
+            if p.since_w[k] > 0.0 {
+                let name = if k < NSEP { SEP_NAMES[k].to_string() } else if k < 2 * NSEP { format!("face {}", SEP_NAMES[k - NSEP]) } else {
+                    ["face prep", "face LP", "pool", "select", "add_rows", "LP", "remove", "round"][k - 2 * NSEP].to_string()
+                };
+                s += &format!(" {name} {:.2}/{:.2}", p.since_w[k], p.since_tk[k]);
+            }
+        }
         let (gc, gt) = super::super::cuts::GEN_PROF.with(|g| std::mem::take(&mut *g.borrow_mut()));
         s += &format!("\nSEPPROF {tag}   generate_cuts (this thread) per round: calls {:.0} mean nnz {:.0} substituted {:.0} raw {:.0} | subst {:.1} cmir {:.1} extcover {:.1} flowcover {:.1}", gc[0] as f64 / r, gc[1] as f64 / gc[0].max(1) as f64, gc[2] as f64 / r, gc[3] as f64 / r, ms(gt[0]), ms(gt[1]), ms(gt[2]), ms(gt[3]));
         s += &format!("\nSEPPROF {tag}   cands/chosen per round:");
@@ -12008,6 +12043,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         continue;
                     }
                     let wmin_keep = 1e-9 * wmax;
+                    // 重みの比で落とす行は集約の前に分かる (下の `ok` と同じ判定)。集約 (Σ_i w_i a_i) を飛ばすだけで、結果は同じ
+                    // (neos-4413714-turia では 1 ラウンドに約 500 行をここで集約してから全部落とし、1 秒かかっていた。analysis/losers_20261225/diag)
+                    if tab_weight_reject(&w, mr, wmax, wmin_keep, tab_budget) {
+                        continue;
+                    }
                     let mut touched: Vec<usize> = Vec::new();
                     let mut base: Vec<(usize, f64)> = Vec::new();
                     let mut tiny: Vec<(usize, f64)> = Vec::new();
@@ -12197,6 +12237,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         continue;
                     }
                     work_used += work as f64;
+                }
+                // 重みの比で落とす行は集約の前に分かる (下の `ok` と同じ判定)。集約を飛ばすだけで、結果は同じ (並列の経路の同じ所を参照)
+                if tab_weight_reject(&w, mr, wmax, wmin_keep, tab_budget) {
+                    if dbg_sep {
+                        t_agg += t0.elapsed().as_secs_f64();
+                        w_nnz_total += w.iter().filter(|v| v.abs() > wmin_keep).count();
+                    }
+                    continue;
                 }
                 // 集約: sum_i w_i (a_i x - r_i) = 0
                 let mut touched: Vec<usize> = Vec::new();
@@ -14620,6 +14668,19 @@ fn base_terms(touched: &[usize], agg: &[f64], n: usize, vars: &super::cuts::CutV
 }
 
 /// tableau の行の [`keep_tiny`]
+/// tableau 行の集約 `Σ_i w_i (a_i x − r_i)` を、重みの比が大きすぎて (`wmax / 最小の重み > 1e6`、`tab_budget` なら重みが 1 本以下も) 使わないか。
+/// 集約の後の判定 (`ok`) と同じ値を、集約の前に重み `w[..mr]` だけから出す (重みは `wmin_keep` を超えるものだけ数える)
+fn tab_weight_reject(w: &[f64], mr: usize, wmax: f64, wmin_keep: f64, tab_budget: bool) -> bool {
+    let (mut wnz_min, mut cnt) = (f64::INFINITY, 0usize);
+    for &wi in &w[..mr] {
+        if wi.abs() > wmin_keep {
+            wnz_min = wnz_min.min(wi.abs());
+            cnt += 1;
+        }
+    }
+    wmax / wnz_min > 1e6 || (tab_budget && cnt <= 1)
+}
+
 fn keep_tiny_terms(base: &mut Vec<(usize, f64)>, tiny: &mut Vec<(usize, f64)>, n: usize, vars: &super::cuts::CutVars, mags: impl FnOnce(&mut ColMag)) {
     if super::cuts::small_term_relax(2) {
         keep_tiny(base, tiny, n, vars, mags);
