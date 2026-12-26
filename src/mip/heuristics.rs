@@ -2185,6 +2185,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     pub(super) fn submip_time_limit(&self) -> (f64, Option<f64>) {
+        self.submip_time_limit_ex(true)
+    }
+
+    /// [`Self::submip_time_limit`] の本体。`allow_substop` が偽なら、SUBSTOP ([`super::solver::substop`]) でも既定の決め方の上限を返す
+    /// (文字 `t` の [`super::solver::substop_t`] の基準)
+    pub(super) fn submip_time_limit_ex(&self, allow_substop: bool) -> (f64, Option<f64>) {
         let remaining = self.secs_left();
         // 試作 `ENOMOTO_MIP_TICKS` の `s`: 手間の期限の中のサブ MIP では、残り時間を手間の残り (秒に直したもの) にする
         let remaining = match self.tk_s_left() {
@@ -2208,7 +2214,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // `t` がないときの上限の `ENOMOTO_T_MIP_SUBMIP_HIGHS_NOSOL_MULT` (1) 倍で止める ([`super::solver::SubmipCtl::nosol_deadline`])
         let nosol = (time_highs && env_str!("ENOMOTO_MIP_SUBMIP_HIGHS_NOSOL").is_some()).then(|| tunable!("ENOMOTO_T_MIP_SUBMIP_HIGHS_NOSOL_MULT", 1.0, f64) * t_plain);
         // 試作 `ENOMOTO_MIP_SUBSTOP` ([`super::solver::substop`]): 外側の根のサブ MIP の上限は残り時間にして、止めるのはサブ MIP の中の手間と成果の判定に任せる
-        let substop_root = super::solver::substop() && !self.params.submip && self.snap.is_none() && self.nodes <= 1 && super::solver::submip_outcome_stop();
+        let substop_root = allow_substop && super::solver::substop() && !self.params.submip && self.snap.is_none() && self.nodes <= 1 && super::solver::submip_outcome_stop();
         let time_limit = if substop_root {
             remaining
         } else if time_highs {
@@ -2712,7 +2718,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 試作 `ENOMOTO_MIP_SUBSTOP`: 上限を残り時間にしたサブ MIP の、時間の割合で決まる量 (根のカットの時間の上限など、[`MipParams::frac_tl`]) は、
             // 解のないうちの手間 (外側の根をやり直す手間) を基準にする。残り時間を基準にすると、supportcase7 1T では SUBFIX の RENS の
             // サブ MIP が根のカットだけで 76 手間秒を使い、0 ノードで止まっていた
-            tl_base: if super::solver::substop() && !self.params.submip && self.snap.is_none() && self.nodes <= 1 && super::solver::submip_outcome_stop() { self.rr2_restart_cost().0 } else { f64::NAN },
+            tl_base: if super::solver::substop() && !self.params.submip && self.snap.is_none() && self.nodes <= 1 && super::solver::submip_outcome_stop() {
+                // 文字 `t` ([`super::solver::substop_t`]): 割合の基準は、既定ならこのサブ MIP に与えた時間の上限
+                if super::solver::substop_t() { self.submip_time_limit_ex(false).0 } else { self.rr2_restart_cost().0 }
+            } else {
+                f64::NAN
+            },
             // 時間・ノードの上限は上で与えた (土台の値は使わない)
             ..super::solver::MipParams::submip_base(time_limit, 0, self.params.seed)
         };
