@@ -7,7 +7,7 @@
 import ctypes, json, os, random, sys, time
 from pathlib import Path
 import highspy, numpy as np
-PD, SO, TB = Path(sys.argv[1]), sys.argv[2], float(sys.argv[3]); lib = ctypes.CDLL(SO); ROOT = os.environ.get("VI_ROOT"); ARMS = {"rows": 1, "obj": 2, "clq": 3}
+PD, SO, TB = Path(sys.argv[1]), sys.argv[2], float(sys.argv[3]); lib = ctypes.CDLL(SO); ROOT, GAIN = os.environ.get("VI_ROOT"), os.environ.get("VI_GAIN"); ARMS = {"rows": 1, "obj": 2, "clq": 3}
 di = np.dtypes.Int32DType; pi = np.ctypeslib.ndpointer(np.int32, flags="C"); pd_ = np.ctypeslib.ndpointer(np.float64, flags="C"); pc = np.ctypeslib.ndpointer(np.int8, flags="C"); pl = np.ctypeslib.ndpointer(np.int64, flags="C")
 lib.init.argtypes = [ctypes.c_int, ctypes.c_int, pi, pi, pd_, pd_, pc, ctypes.c_longlong, pi, ctypes.c_longlong, pi, pd_, pd_, pd_]; lib.init.restype = None
 lib.run.argtypes = [pd_, pd_, ctypes.c_int, pi, ctypes.c_int, ctypes.c_longlong, pl]
@@ -88,18 +88,22 @@ def one(P):  # VI_ROOT=1: 根だけを詳しく (vi_root.jsonl)、VI_NOCUT=1: �
             else: u1[jj] = np.floor(x[jj])
             ok, l, u, o1 = run(l1, u1, [jj], 0); bs["nodes"] += 1; bs["work"] += int(o1[0])
             if not ok: bs["dead_prop"] += 1; break
-            s, x = lps(l, u)
+            tt = time.time(); s, x = lps(l, u); bs["lp_secs"] = bs.get("lp_secs", 0) + time.time() - tt
             if s == "?": break
             for k, w in ARMS.items():
-                g, a, b, o2 = run(l, u, none, w); q = res[k]; q["vi"] += int(o2[1])
+                tt = time.time(); g, a, b, o2 = run(l, u, none, w); q = res[k]; q["secs"] = q.get("secs", 0) + time.time() - tt; q["vi"] += int(o2[1])
                 if not g: q["dead"] += 1; q["dead_early"] += s == "ok"; continue
                 d1, d2 = diff(a, b, np.maximum(l, RT[k][0]), np.minimum(u, RT[k][1])); q["nodes"] += bool(d1.any() or d2.any()); q["bin"] += int((d1 | d2)[B0].sum()); q["other"] += int(d1[~B0].sum() + d2[~B0].sum())
                 sl, su = seen[k]; e1, e2 = diff(a, b, np.maximum(l, sl), np.minimum(u, su)); q["dvbin"] += int((e1 | e2)[B0].sum()); q["dvother"] += int(e1[~B0].sum() + e2[~B0].sum()); np.maximum(sl, a, out=sl); np.minimum(su, b, out=su)
-                if s == "ok": t = 1e-6 * np.maximum(1, np.abs(x)); q["xcut"] += bool((((x < a - t) & d1) | ((x > b + t) & d2)).any())
+                if s == "ok":
+                    t = 1e-6 * np.maximum(1, np.abs(x)); xc = bool((((x < a - t) & d1) | ((x > b + t) & d2)).any()); q["xcut"] += xc
+                    if GAIN and k == "obj":  # LP の値が打ち切りまでの隙間のうち何割上がるか (不能・打ち切り越えは 1)
+                        bs.setdefault("gain", []); o0 = float(c @ x)
+                        if xc: s2, x2 = lps(a, b); bs["gain"].append(1.0 if s2 == "inf" else 0.0 if s2 != "ok" else min(1.0, (float(c @ x2) - o0) / max(1e-9, z - o0)))
             if s != "ok": bs["dead_lp"] += 1; break
     R.update(base=bs, **res, secs=round(time.time() - T0, 1)); return R
 for p in sys.argv[4:]:
     if not (PD / f"{p}.pre3.mps").exists(): print(p, "書き出しなし", flush=True); continue
     try: d = one(p)
     except Exception as e: print(p, "失敗", repr(e)[:200], flush=True); continue
-    open(Path(__file__).with_name("vi_root.jsonl" if ROOT else "vi.jsonl"), "a").write(json.dumps(d, ensure_ascii=False, default=float) + "\n"); print(json.dumps(d, ensure_ascii=False, default=float), flush=True)
+    open(Path(__file__).with_name("vi_root.jsonl" if ROOT else "vi_gain.jsonl" if GAIN else "vi.jsonl"), "a").write(json.dumps(d, ensure_ascii=False, default=float) + "\n"); print(json.dumps(d, ensure_ascii=False, default=float), flush=True)
