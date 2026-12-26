@@ -31,6 +31,9 @@ FEAT = dict(
     symrestart=r'HO6_SYMRESTART|orbital fixing after the restart keeps|ORBHIDE',
     tpre=r'TPRE: keeping the solution',
     tjit=r'MIP_TJIT: on',
+    objub=r'MIP: OBJUB: restart \d+: the objective column',             # ENOMOTO_MIP_OBJUB: 解の値で目的の列を縛って前処理をかけ直した
+    objubc=r'MIP: OBJUB c: new solution .*; restart',                  # OBJUB の c: 解が良くなって再スタート
+    objcol=r'MIP: OBJUB: column \d+ ',                                 # OBJUB が目的の列を見つけた
 )
 
 

@@ -251,7 +251,7 @@ def cfls(g, f):
 
 def mmx(g, f):
     """目的が連続列 1 本の最小最大: 仕事を K 台に割り当て、各機械の負荷 / 速さ の最大 T を小さく。速さは 2〜3 種 (部分的な対称)、同じ機械に置けない組つき。"""
-    n = g.randint(24, 40); K = g.randint(4, 7)
+    n = g.randint(14, 26); K = g.randint(3, 5)
     sp = g.sample([1, 1.5, 2, 3], g.randint(2, 3)); s = sorted(g.choice(sp) for _ in range(K))
     p = [g.randint(10, 99) for _ in range(n)]
     E = {tuple(sorted(g.sample(range(n), 2))) for _ in range(n // 2)}
@@ -265,7 +265,7 @@ def mmx(g, f):
 
 def mmo(g, f, v=None):
     """mmx の目的を変えたもの (ENOMOTO_MIP_OBJUB の検査用)。v は種 % 6 (__main__ で渡す)。"""
-    n = g.randint(24, 40); K = g.randint(4, 7)
+    n = g.randint(14, 26); K = g.randint(3, 5)
     sp = g.sample([1, 1.5, 2, 3], g.randint(2, 3)); s = sorted(g.choice(sp) for _ in range(K))
     p = [g.randint(10, 99) for _ in range(n)]
     E = {tuple(sorted(g.sample(range(n), 2))) for _ in range(n // 2)}
