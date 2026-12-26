@@ -4492,7 +4492,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if z1 < z0 {
                     // Φ ([`Self::alns_rates`]) の減り: 主ギャップの減り × 未処理の重み (相対改善でなく、Φ と同じ式で測る)
                     let lb = self.global_lower_bound();
-                    let gap = |z: f64| ((z - lb) / z.abs().max(1.0)).max(0.0);
+                    // 試作 `ENOMOTO_MIP_ALNSSR` の `z`: [`Self::alns_rates`] と同じ固定の大きさで割る (まだ決まっていなければ今の形)
+                    let sc = self.alns_scale;
+                    let fixed = super::alns_cp::sr_fixed_scale() && !sc.is_nan();
+                    let gap = |z: f64| ((z - lb) / if fixed { sc } else { z.abs().max(1.0) }).max(0.0);
                     self.alns_lns_gain += (gap(z0) - gap(z1)).max(0.0) * self.alns_w;
                     // `ENOMOTO_MIP_ALNS_BUDGET_LOG` (記録だけ): 改善 1 回ごとの手柄 (主ギャップの減り × その時の重み)
                     if env_str!("ENOMOTO_MIP_ALNS_BUDGET_LOG").is_some() {
