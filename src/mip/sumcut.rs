@@ -11,7 +11,7 @@
 //!
 //! 番: 1 スレッドでは、本体の根のカットのループが終わった所で子を始め、手間の時計だけで止める (走るたびに同じ)。2 スレッド以上では
 //! 前処理の後に子を 1 本で始め、同じ所で待つ。止め方は [`go_on`] (両方の (手間, 下界) の折れ線だけで決める。秒の決め打ちはない)。
-//! 止めたときの、一番良い回の行を使う。子の受け渡しは [`super::sumside`] の箱を使う。
+//! 止めたときの、一番良い回の行を使う。子とは [`Share`] の箱で受け渡す (消した試作 `ENOMOTO_MIP_SUMSIDE` から移したもの)。
 //!
 //! 文字: `p` 前処理の後の問題を畳む (`1` も同じ)、`o` 前処理の前の問題を畳む。`x` 確かめ用 (止め方を見ずに子のカットを終わりまで回す)、
 //! `y` 本体のカットのループを後に回す (子 → 行を足す → 本体のカット)、`q` 経過を出さない、`v` 子の経過も出す、
@@ -19,13 +19,12 @@
 
 use super::problem::MipProblem;
 use super::solver::MipParams;
-use super::sumside::{add, rate, Pt, Share, St};
 use crate::fixhash::{HashMap, HashSet};
 use crate::presolve::PostsolveStep;
 use crate::simplex::lp_fold::Fold;
 use std::cell::{Cell, RefCell};
-use std::sync::atomic::Ordering;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 
 pub(crate) type Row = (Vec<(usize, f64)>, f64, f64);
 
@@ -40,6 +39,131 @@ pub(crate) fn has(c: char) -> bool {
 /// `y`: 本体の最初のカットのループを飛ばすか (子を用意できたときだけ)
 pub(crate) fn first() -> bool {
     on() && has('y') && MAIN.with(|m| m.borrow().is_some())
+}
+
+/// 折れ線の点: (始めからの手間, 下界)
+type Pt = (f64, f64);
+
+#[derive(Default)]
+struct St {
+    /// 子に許した手間
+    granted: f64,
+    /// 子が止まった (終わった) ときの手間
+    used: f64,
+    paused: bool,
+    done: bool,
+    /// 子の下界の折れ線 (上がったときだけ足す)
+    hist: Vec<Pt>,
+    /// 子の一番良い回の行
+    snap: Option<Snap>,
+}
+
+/// 子のスレッドの始めと終わり: 受け渡しの箱と止めの合図を置き、番が来てから `f` を動かし、終わったら知らせる
+fn run_child(sh: Arc<Share>, f: impl FnOnce()) {
+    struct Done(Arc<Share>);
+    impl Drop for Done {
+        fn drop(&mut self) {
+            KID_ON.with(|c| c.set(false));
+            let mut g = self.0.lock();
+            g.used = crate::ticks::total();
+            g.done = true;
+            self.0.cv.notify_all();
+        }
+    }
+    super::solver::MIP_THREADS_SOLVE.with(|c| c.set(1));
+    let _done = Done(sh.clone());
+    CHILD.with(|c| *c.borrow_mut() = Some(sh.clone()));
+    crate::cancel::install_halt(sh.stop.clone());
+    if !pause() {
+        f();
+    }
+}
+
+/// 子: 受け渡しの箱を渡す
+fn with_share(f: impl FnOnce(&Share)) {
+    CHILD.with(|c| {
+        if let Some(sh) = c.borrow().as_ref() {
+            f(sh);
+        }
+    });
+}
+
+/// 本体と子が共有するもの
+struct Share {
+    st: Mutex<St>,
+    cv: Condvar,
+    stop: Arc<AtomicBool>,
+}
+
+impl Share {
+    fn new(st: St) -> Self {
+        Share { st: Mutex::new(st), cv: Condvar::new(), stop: Arc::new(AtomicBool::new(false)) }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, St> {
+        self.st.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// 折れ線の、手間 `w` のときの下界 (まだなければ -inf)
+fn at(h: &[Pt], w: f64) -> f64 {
+    h.iter().rev().find(|p| p.0 <= w).map_or(f64::NEG_INFINITY, |p| p.1)
+}
+
+/// 手間の後ろ半分での伸び ÷ 手間 (半分の所で下界がまだなければ、最初の点から)
+fn rate(h: &[Pt], w: f64) -> Option<f64> {
+    let first = h.first()?;
+    let a = (w * 0.5).max(first.0);
+    (w > a).then(|| (h[h.len() - 1].1 - at(h, a)) / (w - a))
+}
+
+fn add(h: &mut Vec<Pt>, w: f64, lb: f64) {
+    if h.last().is_none_or(|p| lb > p.1) {
+        h.push((w, lb));
+    }
+}
+
+fn push(sh: &Share, lb: f64) {
+    let w = crate::ticks::total();
+    let mut g = sh.lock();
+    g.used = w;
+    add(&mut g.hist, w, lb);
+}
+
+/// 子: 今の下界を渡す (子の暫定解の値で抑えたもの)
+pub(crate) fn child_note(lb: f64) {
+    if lossless() && lb.is_finite() {
+        CHILD.with(|c| {
+            if let Some(sh) = c.borrow().as_ref() {
+                push(sh, lb);
+            }
+        });
+    }
+}
+
+/// 子: 許された手間に着いていたら、次の番まで止まって待つ。止めの合図なら真
+#[cold]
+pub(crate) fn pause() -> bool {
+    CHILD.with(|c| {
+        let c = c.borrow();
+        let Some(sh) = c.as_ref() else { return false };
+        if sh.stop.load(Ordering::Relaxed) {
+            return true;
+        }
+        let w = crate::ticks::total();
+        let mut g = sh.lock();
+        g.used = w;
+        if w < g.granted {
+            return false;
+        }
+        g.paused = true;
+        sh.cv.notify_all();
+        while w >= g.granted && !sh.stop.load(Ordering::Relaxed) {
+            g = sh.cv.wait(g).unwrap_or_else(|e| e.into_inner());
+        }
+        g.paused = false;
+        sh.stop.load(Ordering::Relaxed)
+    })
 }
 
 /// 子の一番良い回の行 (畳んだ問題の列)
@@ -80,6 +204,8 @@ thread_local! {
     static KID_ON: Cell<bool> = const { Cell::new(false) };
     static KID: RefCell<Option<Kid>> = const { RefCell::new(None) };
     static MAIN: RefCell<Option<Main>> = const { RefCell::new(None) };
+    /// 子のスレッドの側の受け渡しの箱
+    static CHILD: RefCell<Option<Arc<Share>>> = const { RefCell::new(None) };
 }
 
 /// 子のスレッドか: 解を失う縮小・自分の暫定解の打ち切り値・成分の分割を切り、CPU 時間の時計を手間にする所が読む
@@ -196,7 +322,7 @@ fn go_on(c: &[Pt], wc: f64, m: &[Pt], wm: f64) -> bool {
 
 /// 本体: 畳んで用意する (`orig` は前処理の前の問題、`prob` は後で対称性の行を足す前)。2 スレッド以上なら子を始める
 pub(crate) fn start(orig: &MipProblem, prob: &MipProblem, post: &[PostsolveStep], d: &[f64], params: &MipParams) -> Option<Guard> {
-    if !on() || lossless() || super::sumside::child_on() || super::sumside::turn_on() || MAIN.with(|m| m.borrow().is_some()) {
+    if !on() || lossless() || MAIN.with(|m| m.borrow().is_some()) {
         return None;
     }
     let t0 = std::time::Instant::now();
@@ -281,7 +407,7 @@ impl Main {
                 KID_ON.with(|c| c.set(true));
                 let base = (0..q.m).map(|i| key(&q.rows[i], q.row_lo[i], q.row_up[i])).collect();
                 KID.with(|c| *c.borrow_mut() = Some(Kid { q: q.clone(), d: vec![1.0; q.n], base }));
-                super::sumside::run_child(sh.clone(), || {
+                run_child(sh.clone(), || {
                     let child = MipParams { time_limit: (tl - t0.elapsed().as_secs_f64()).max(0.0), ..child };
                     super::compsplit::solve_side(&q, child, sh.stop.clone());
                 });
@@ -409,7 +535,7 @@ pub(crate) fn child_rows<'a>(obj: f64, y: &[f64], rc: &[f64], row: impl Fn(usize
     KID.with(|c| {
         let c = c.borrow();
         let Some(k) = c.as_ref() else { return };
-        super::sumside::with_share(|sh| {
+        with_share(|sh| {
             if sh.lock().snap.as_ref().is_some_and(|s| s.obj >= obj) {
                 return;
             }
