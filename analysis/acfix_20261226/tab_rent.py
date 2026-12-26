@@ -5,7 +5,7 @@ for l in open(sys.argv[1]):
     r = json.loads(l); m = re.match(r"(def|rentnw|rent)(\w+?)_t(\d)$", r["tag"]); R[m[2], r["threads"], r["problem"], r["seed"], m[1]] = r
 G = collections.defaultdict(list)
 for k in sorted({k[:4] for k in R}):
-    if not all(k + (a,) in R for a in ("def", "rent", "rentnw")): print(*k, "そろっていない"); continue
+    if not all(k + (a,) in R for a in ("def", "rent", "rentnw")) : print(*k, "そろっていない"); continue
     o = []
     for a in ("def", "rent", "rentnw"):
         r = R[k + (a,)]; x = r["result"]; th = r["threads"]
