@@ -720,7 +720,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let seed = self.rng ^ 0xD1B5_4A32_D192_ED03;
         self.rand();
         let t_dc = std::time::Instant::now();
-        super::heuristics::LS_MAX_WORK.with(|c| c.set(self.ls_max_work()));
+        // 試作 `ENOMOTO_MIP_HEURBAL` の `4`: 解がない間は、証明の側の手間の残りまで
+        let bal = super::heurbal::outside_left().map_or(u64::MAX, |l| (l / crate::ticks::weight(crate::ticks::HEUR).max(1e-9)) as u64);
+        super::heuristics::LS_MAX_WORK.with(|c| c.set(self.ls_max_work().min(bal)));
         let (feas, inf) = match self.orig.clone() {
             Some(o) => super::heuristics::local_search(&o, &o.col_lo, &o.col_up, cap, (200 * nnz).clamp(200_000, 100_000_000), seed),
             None => super::heuristics::local_search(p, &self.dom.lo, &self.dom.up, cap, (200 * nnz).clamp(200_000, 100_000_000), seed),
