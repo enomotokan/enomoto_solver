@@ -194,7 +194,7 @@ impl MipParams {
     /// 割合で決める量 (時間の上限の x 倍) の基準。`ENOMOTO_MIP_TIMEDEP` の `b` (既定、analysis/timedep_20261114.md・det1t_20261120) なら外側の求解では
     /// 元の時間上限 `tl_base` (前処理・再スタートに使った壁時計の秒で変わらない)、それ以外は `time_limit` (残り時間)。期限は `time_limit` のまま
     pub fn frac_tl(&self) -> f64 {
-        if !self.submip && self.tl_base.is_finite() && super::timedep('b') {
+        if self.tl_base.is_finite() && ((!self.submip && super::timedep('b')) || (self.submip && substop())) {
             self.tl_base
         } else {
             self.time_limit
@@ -1687,6 +1687,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     tubr_lift_stats: [u64; 2],
     /// 早めの再スタート ([`super::early_restart_on`]): 根のヒューリスティクスの途中で再スタートの判定が通った (残りの根のヒューリスティクスを飛ばす)。
     pub(super) early_restart: bool,
+    /// 試作 `ENOMOTO_MIP_OBJUB` の `c`: 根の途中の判定が通った (次の [`Self::maybe_restart`] で必ず再スタートする)
+    pub(super) objub_due: bool,
     /// 試作 `ENOMOTO_MIP_ERRENS` ([`errens`]): 早めの再スタートに入った後に、サブ MIP の解探しを先に回すかの判定 (この段で 1 回だけ決める) と、決めたときの暫定解
     errens_dec: Option<bool>,
     errens_z0: Option<f64>,
@@ -10323,6 +10325,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         tubr_check: [0; 2],
         tubr_lift_stats: [0; 2],
         early_restart: false,
+        objub_due: false,
         errens_dec: None,
         errens_z0: None,
         er_at: None,
@@ -21502,6 +21505,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             // 試作 `ENOMOTO_MIP_DUALSTACK` ([`super::dualstack`]): 暫定解が良くなったら、再スタートの判定の前に双対を重ねて固定する
                             if self.incumbent.as_ref().map(|(z, _)| *z) != z_before {
                                 self.dualstack_root(root_obj);
+                            }
+                            // 試作 `ENOMOTO_MIP_OBJUB` の `c`: このヒューリスティクスの解で縮みが見合うなら、残りを飛ばして再スタートへ
+                            if !self.early_restart && self.objub_restart_due() {
+                                self.objub_due = true;
+                                self.early_restart = true;
+                                self.er_at.get_or_insert_with(std::time::Instant::now);
                             }
                             // 早めの再スタート (既定で使う。`ENOMOTO_MIP_NO_EARLY_RESTART` で使わない): このヒューリスティクスで暫定解が良くなり、根の被約費用による固定で
                             // 新たに固定された整数列が `ENOMOTO_T_MIP_RESTART_FIRST_FAC` (0.01) 以上なら、残りの根のヒューリスティクスを飛ばして再スタートへ進む
@@ -42991,8 +43000,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// 試作 `ENOMOTO_MIP_OBJUB` の `c`: 良くなった解の値を目的の列の境界に入れると大きく縮むか ([`super::objub::new_shrink`])
-    fn objub_restart_due(&mut self) -> bool {
-        if !super::objub::has('c') || self.params.submip || self.params.sub_outer || self.snap.is_some() || self.pool_tid != 0 || self.params.restarts >= max_restarts(self.p) {
+    pub(super) fn objub_restart_due(&mut self) -> bool {
+        if !super::objub::has('c') || self.time_up() || self.params.submip || self.params.sub_outer || self.snap.is_some() || self.pool_tid != 0 || self.params.restarts >= max_restarts(self.p) {
             return false;
         }
         let z = self.objub_z();
@@ -43007,7 +43016,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     fn maybe_restart(&mut self) -> Option<MipResult> {
         let p = self.p;
-        if !self.force_restart && self.objub_restart_due() {
+        if !self.force_restart && (std::mem::take(&mut self.objub_due) || self.objub_restart_due()) {
             self.force_restart = true;
             let r = self.maybe_restart();
             self.force_restart = false;
@@ -43524,7 +43533,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_OBJUB` の `a`・`k`: 解の値を目的の列の境界にして渡す (刈りの上限でなく解の値そのもの。暫定解を外さないため)
         if super::objub::pre_on() && !self.params.submip {
             let z = self.objub_z();
-            let put = if let Some(j) = super::objub::sole(p) {
+            let put = if super::objub::has('p') {
+                let k = super::objub::apply_to_restart(p, &mut glo, &mut gup, z, self.params.verbose);
+                if self.params.verbose {
+                    eprintln!("MIP: OBJUB p: restart {}: {k} columns tightened by the solution value {z:.10e}", self.params.restarts + 1);
+                }
+                false
+            } else if let Some(j) = super::objub::sole(p) {
                 super::objub::clamp(p.cost[j], &mut glo[j], &mut gup[j], super::objub::col_value(p, j, z))
             } else if let Some((r, b)) = super::objub::row(p, z) {
                 rows.push(r);
@@ -44569,7 +44584,25 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.alns_srwin = (self.alns_srwin.1, (self.lns_ticks, self.alns_lns_gain));
             }
             let (wl, wg) = self.alns_srwin.0;
-            let r_lns = (self.alns_lns_gain - wg + r_tree * piece) / ((self.lns_ticks - wl).max(0.0) + piece) * self.alns_sr_frac();
+            let lns_w = (self.lns_ticks - wl).max(0.0) + piece;
+            // `t` ([`super::alns_cp::sr_tree_prior`]): 木の側にも ALNS-CP と同じ仮の 1 回 (手間 `LNS_CALL_MIN`、仮の 1 回を足さない r_lns の速さ) を足す。
+            // qiu では木の初めに Φ が減らず r_tree が 0 に張り付き、成功の割合が 0.005 でも share = 1 (割合 1.0) のままだった
+            // `s` ([`super::alns_cp::sr_sym_prior`]): 両側に同じ大きさの仮の成果 q を 1 回ずつ足す (HEAD5 の案)。q は今の Φ を、測り始めからの
+            // 手間 (木 + 大近傍探索 + 仮の 2 回) の piece 1 つ分に割った量 (今の速さで残りを片付けると 1 回で減る Φ)。どちらも成果がなければ、
+            // 手間を使った側ほど率が下がり、半々へ寄る。`t` は木の手間 W が増えると仮の 1 回が薄まり、Φ が減らない qiu で share ≈ (W + piece)/(W + 2 piece) → 1 だった
+            if super::alns_cp::sr_sym_prior() {
+                let q = phi * piece / (tree_tk + lns_tk + 2.0 * piece);
+                let r_tree = (((p0 - phi) - self.alns_lns_gain).max(0.0) + q) / (tree_tk + piece);
+                let r_lns = (self.alns_lns_gain - wg + q) / lns_w * self.alns_sr_frac();
+                return Some((r_lns, r_tree));
+            }
+            let r_tree = if super::alns_cp::sr_tree_prior() {
+                let r_lns0 = (self.alns_lns_gain - wg) / lns_w * self.alns_sr_frac();
+                (((p0 - phi) - self.alns_lns_gain).max(0.0) + r_lns0 * piece) / (tree_tk + piece)
+            } else {
+                r_tree
+            };
+            let r_lns = (self.alns_lns_gain - wg + r_tree * piece) / lns_w * self.alns_sr_frac();
             return Some((r_lns, r_tree));
         }
         let (wl, wg) = self.alns_win.1;
