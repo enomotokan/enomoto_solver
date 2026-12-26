@@ -9,6 +9,8 @@
 //! - `m`: 目的がほかの形の問題にも広げる: 行 Σ c x <= U を足して前処理をかけ、前処理の終わりに外す ([`drop_row`]。`l` なら残す)
 //! - `p`: 目的の形を問わず、一時の写しに行 Σ c x <= U (1 列なら境界) を足して伝播とプロービングをかけ、決まった列の境界
 //!   だけを問題に写す ([`bounds`])。非零は増えず、外す行もない。目的が連続の列 1 本なら、その境界にも U を入れる ([`put_kept`])
+//! - `s`: `c` の縮みを、決まる整数列 ÷ 自由な整数列でも測り、非零の割合と大きいほうを使う (既定の `ENOMOTO_MIP_RR2FIX` の `S` と同じ物差し。
+//!   残る列が密だと、mushroom-best のように整数列の 97% が決まっても非零の割合は 0.045 にしかならない)
 //! - `v`: 前の再スタートを決めた時より解が良くなり、見積もりの縮みも大きければ、`ENOMOTO_MIP_RSTPREV` で再スタートを止めない
 //!
 //! LP から外してよいのは z 自身の境界だけ (z から締まったほかの列の境界は、それを根拠に消えた行があるので残す)。外した LP の点が
@@ -79,6 +81,10 @@ pub(crate) fn bounds(p: &MipProblem, z: f64, verbose: bool) -> Option<Option<(Ve
     if !r.root_ok || r.out.infeasible {
         return Some(None);
     }
+    // 並べたプロービングの写し (スレッドごと) の空きは、解放しても OS に戻らない
+    if super::solver::mip_threads() > 1 {
+        crate::memguard::trim();
+    }
     let (mut lo, mut up) = (p.col_lo.clone(), p.col_up.clone());
     for j in 0..p.n {
         let (l, u) = (q.col_lo[j].max(r.slo[j]), q.col_up[j].min(r.sup[j]));
@@ -140,21 +146,23 @@ pub(crate) fn note(z: f64) {
 }
 
 /// `c`: 解の値 `z` が前に見積もった値より良ければ、今の大域的な境界 `lo`・`up` にそれを足した縮みを見積もって返す (許容誤差の分しか良くなっていなければ `None`)。
-/// 見積もりの手間の合計は全体の 1/20 まで (届かなければ後の機会に回す)
-pub(crate) fn new_shrink(p: &MipProblem, lo: &[f64], up: &[f64], z: f64) -> Option<(f64, usize, usize)> {
+/// 見積もりの手間の合計は全体の 1/20 まで (届かなければ後の機会に回す)。`now` は求解の始めからの秒 (1 スレッドは手間の秒、2 スレッド以上は経過秒。
+/// 2 スレッド以上では、プロービングの補助のスレッドの手間がこのスレッドの数えに入らず、swath1 で 1 秒の見積もりが 0.085 秒に見えていた)
+pub(crate) fn new_shrink(p: &MipProblem, lo: &[f64], up: &[f64], z: f64, now: impl Fn() -> f64) -> Option<(f64, usize, usize)> {
     let (last, work) = LAST.with(|c| c.get());
-    if !(z < last - super::domain::FEASTOL * z.abs().max(1.0)) || work * 20.0 > crate::ticks::total() {
+    if !(z < last - super::domain::FEASTOL * z.abs().max(1.0)) || work * 20.0 > now() {
         return None;
     }
     if sole(p).is_none() && !any_objective() {
         return None;
     }
-    let t0 = crate::ticks::total();
+    let t0 = now();
     let mut q = p.clone();
     q.col_lo.copy_from_slice(lo);
     q.col_up.copy_from_slice(up);
-    let r = estimate(p, q, Some(z));
-    LAST.with(|c| c.set((z, work + (crate::ticks::total() - t0))));
+    let (f, cols, rows, ints) = estimate_int(p, q, Some(z));
+    let r = (if has('s') { f.max(ints) } else { f }, cols, rows);
+    LAST.with(|c| c.set((z, work + (now() - t0))));
     Some(r)
 }
 
@@ -284,7 +292,13 @@ pub(crate) fn lp_hide(p: &MipProblem, cutoff: f64) -> Option<(usize, bool, f64)>
 /// 大 M の係数を U まで締めて (8.8 万個) 行をまとめた後のプロービングで初めて 76187 列が決まる (締める前は LCG のプロービングでも 1750 列)
 /// `q` は前処理をかけ直すことになる問題 (再スタートなら `p` の境界を今の大域的なものにした写し、前処理の終わりなら元の問題)。減る割合は
 /// 今の問題 `p` に対して数える (元の問題のほうが大きければ負にもなる)
-pub(crate) fn estimate(p: &MipProblem, mut q: MipProblem, z: Option<f64>) -> (f64, usize, usize) {
+pub(crate) fn estimate(p: &MipProblem, q: MipProblem, z: Option<f64>) -> (f64, usize, usize) {
+    let (f, cols, rows, _) = estimate_int(p, q, z);
+    (f, cols, rows)
+}
+
+/// [`estimate`] に、新しく決まる整数列 ÷ 今の問題の自由な整数列を足したもの
+fn estimate_int(p: &MipProblem, mut q: MipProblem, z: Option<f64>) -> (f64, usize, usize, f64) {
     // 今の境界で残る非零・行・列の数 (決まった列と、いつも成り立つ行を除く)
     let live = |q: &MipProblem| {
         let mut d = super::domain::Domain::new(q);
@@ -308,10 +322,11 @@ pub(crate) fn estimate(p: &MipProblem, mut q: MipProblem, z: Option<f64>) -> (f6
             }
         }
         crate::ticks::add(crate::ticks::PRE, q.nnz as u64);
-        Some((nnz, rows, (0..q.n).filter(|&c| d.lo[c] < d.up[c]).count()))
+        let free = |c: &usize| d.lo[*c] < d.up[*c];
+        Some((nnz, rows, (0..q.n).filter(free).count(), (0..q.n).filter(free).filter(|&c| q.is_int[c]).count()))
     };
-    let Some(a) = live(p) else { return (1.0, p.n, p.m) };
-    let share = |b: (usize, usize, usize)| (1.0 - b.0 as f64 / a.0.max(1) as f64, a.2.saturating_sub(b.2), a.1.saturating_sub(b.1));
+    let Some(a) = live(p) else { return (1.0, p.n, p.m, 1.0) };
+    let share = |b: (usize, usize, usize, usize)| (1.0 - b.0 as f64 / a.0.max(1) as f64, a.2.saturating_sub(b.2), a.1.saturating_sub(b.1), a.3.saturating_sub(b.3) as f64 / a.3.max(1) as f64);
     // `p`: 実際に写す境界を求めて、再スタートのために取っておく
     if let (true, Some(z)) = (has('p'), z) {
         match bounds(&q, z, false) {
@@ -319,23 +334,23 @@ pub(crate) fn estimate(p: &MipProblem, mut q: MipProblem, z: Option<f64>) -> (f6
                 FOUND.with(|c| *c.borrow_mut() = Some(([q.n, q.m, q.nnz], lo.clone(), up.clone())));
                 (q.col_lo, q.col_up) = (lo, up);
             }
-            Some(None) => return share((0, 0, 0)),
+            Some(None) => return share((0, 0, 0, 0)),
             None => {}
         }
     }
     if let Some(z) = z {
         put_kept(&mut q, z);
     }
-    let Some(mut q) = super::light_presolve(q) else { return share((0, 0, 0)) };
+    let Some(mut q) = super::light_presolve(q) else { return share((0, 0, 0, 0)) };
     if super::quick_probe_fixings(&mut q, false, false).is_none() {
-        return share((0, 0, 0));
+        return share((0, 0, 0, 0));
     }
     // (足した目的の行は数えない)
     let q = match z {
         Some(z) => drop_row(q, z, false),
         None => q,
     };
-    share(live(&q).unwrap_or((0, 0, 0)))
+    share(live(&q).unwrap_or((0, 0, 0, 0)))
 }
 
 #[cfg(test)]
@@ -354,5 +369,7 @@ mod tests {
         assert!(c >= 4);
         // 緩い上限は、上限なしと同じ縮み (この問題は軽い前処理の双対の固定だけでも縮むので、0 にはならない)
         assert_eq!(estimate(&p, p.clone(), Some(20.0)), estimate(&p, p.clone(), None));
+        // 整数列は 4 本とも決まる
+        assert_eq!(estimate_int(&p, p.clone(), Some(5.0)).3, 1.0);
     }
 }
