@@ -54,6 +54,10 @@ FEAT = dict(
     pba=r'MIP: POOLBACK a: round \d+: \d+ pool cuts, obj',             # POOLBACK a: プールのカットが LP に残って働いた
     pbarm=r'MIP: POOLBACK a: round \d+: LP with \d+ pool cuts ended',  # POOLBACK a: 足して戻した回
     pbr=r'MIP: POOLBACK r: round \d+: \d+ violated pool cuts put first', # POOLBACK r: 破られたカットを先に入れた
+    symcut=r'MIP: symmetry: SYMCUT: restart', # SYMCUT: 再スタートで生成元を確かめ直した
+    symcutp=r'SYMCUT: restart \d+: (\d+) generators hold in the rows, (?!\1 with)\d+ with', # SYMCUT: カットを除けば残る生成元が増えた
+    symfixw=r'MIP: SYMFIXW: restart \d+: [1-9]\d* bounds copied', # SYMFIXW: 軌道で写した締めが 1 個以上
+    symkeepall=r'orbital fixing after the restart keeps (\d+) of \1 generators', # 再スタート後も生成元が全部残った
 )
 
 
