@@ -111,9 +111,27 @@ pub(crate) fn taint() {
     }
 }
 
+/// 値に `t` (試作): 木に入った後の再スタートでも使う。木の軌道固定は衝突の解析で葉 (それ以上遡らない締め) になるので、節は軌道固定の締めを
+/// リテラルに含み、代表の選びに頼らず F(P0) の全部の点で成り立つ。開いたノードの箱の和からの締め (`tighten_by_open_nodes`) は
+/// 生成元があると動かない。試作 `ENOMOTO_MIP_TC` の `g` は開いたノードから締めるので、入っていれば使わない
+fn tree_ok() -> bool {
+    let has = |v: Option<&str>, c: char| v.is_some_and(|v| v.contains(c));
+    (has(env_str!("ENOMOTO_MIP_SYMCUT"), 't') || has(env_str!("ENOMOTO_MIP_SYMFIXW"), 't')) && !has(env_str!("ENOMOTO_MIP_TC"), 'g')
+}
+
+/// 検査用 (`ENOMOTO_MIP_SYMCUT_DUMP=接頭辞`): 解いていた問題 `p`・渡す問題 `q`・使った生成元を書き出す。打ち切り値より良い `p` の解が
+/// `q` に全部残っているかを外で確かめる (analysis/memtree_20261224/symcut/fchk.py)
+pub(crate) fn dump(p: &MipProblem, q: &MipProblem, k: usize, nodes: u64, cut: f64) {
+    let Some(f) = env_str!("ENOMOTO_MIP_SYMCUT_DUMP") else { return };
+    let gens = super::SYM_OF_GENS.with(|t| t.borrow().as_ref().map(|g| (**g).clone())).unwrap_or_default();
+    super::dump_mps(p, &format!("{f}_{k}_p.mps"));
+    super::dump_mps(q, &format!("{f}_{k}_q.mps"));
+    let _ = std::fs::write(format!("{f}_{k}.txt"), format!("{nodes} {cut:.17e} {}\n{gens:?}\n", p.offset));
+}
+
 /// 解いていた問題 `p` の F(P0) を自分に写すと言える生成元。`root` は木に入る前か。使えない場合 (モジュールの説明) は空
 fn trusted(p: &MipProblem, root: bool) -> Vec<Vec<usize>> {
-    TREE.with(|t| t.set(t.get() || !root));
+    TREE.with(|t| t.set(t.get() || !(root || tree_ok())));
     let some = |t: &'static std::thread::LocalKey<RefCell<Option<std::rc::Rc<Vec<Vec<usize>>>>>>| t.with(|t| t.borrow().clone()).filter(|g| !g.is_empty());
     let orb = super::ORBITOPES.with(|t| t.borrow().as_ref().is_some_and(|o| !o.is_empty()));
     if orb || some(&super::SYM_LEX_GENS).is_some() || super::clrsym::applied() {
