@@ -72,6 +72,9 @@ def one(P):  # VI_ROOT=1: 根だけを詳しく (vi_root.jsonl)、VI_NOCUT=1: �
         return R
     # ダイブ
     h2 = highspy.Highs(); h2.setOptionValue("output_flag", False); h2.setOptionValue("threads", 1); lp.integrality_ = []; h2.passModel(lp); idx = np.arange(n, dtype=np.int32)
+    if os.environ.get("VI_CUT"):  # ノードの LP だけを、根のカット入り (cutlp.py) に差し替える。伝播と腕は元の行のまま
+        hc = highspy.Highs(); hc.setOptionValue("output_flag", False); hc.readModel(str(PD / f"{P}.cut.mps")); q = hc.getLp(); q.integrality_ = []
+        assert q.num_col_ == n and np.allclose(np.array(q.col_cost_), c); R["cut_rows"] = q.num_row_; h2.passModel(q)
     if z < 1e20 and len(j): h2.addRow(-1e30, z, len(j), j.astype(np.int32), c[j])
     h2.setOptionValue("time_limit", 1e30)
     def lps(l, u):
@@ -106,4 +109,4 @@ for p in sys.argv[4:]:
     if not (PD / f"{p}.pre3.mps").exists(): print(p, "書き出しなし", flush=True); continue
     try: d = one(p)
     except Exception as e: print(p, "失敗", repr(e)[:200], flush=True); continue
-    open(Path(__file__).with_name("vi_root.jsonl" if ROOT else "vi_gain.jsonl" if GAIN else "vi.jsonl"), "a").write(json.dumps(d, ensure_ascii=False, default=float) + "\n"); print(json.dumps(d, ensure_ascii=False, default=float), flush=True)
+    open(Path(__file__).with_name("vi_root.jsonl" if ROOT else "vi_cut.jsonl" if os.environ.get("VI_CUT") else "vi_gain.jsonl" if GAIN else "vi.jsonl"), "a").write(json.dumps(d, ensure_ascii=False, default=float) + "\n"); print(json.dumps(d, ensure_ascii=False, default=float), flush=True)
