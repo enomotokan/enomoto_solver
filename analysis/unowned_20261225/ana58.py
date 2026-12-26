@@ -1,5 +1,5 @@
 import json,sys,math,random,gzip,re
-th=sys.argv[1];P,B0,K0=('res_w58_t','p58tip','p58w') if 'w' in sys.argv[2:] else ('res_p58_t','p58b0','p58keep');D=__import__('os').path.dirname(__import__('os').path.abspath(__file__))+'/'
+th=sys.argv[1];P,B0,K0=('res_n58_t','p58off','p58need') if 'n' in sys.argv[2:] else ('res_w58_t','p58tip','p58w') if 'w' in sys.argv[2:] else ('res_p58_t','p58b0','p58keep');D=__import__('os').path.dirname(__import__('os').path.abspath(__file__))+'/'
 R={}
 for l in open(D+f'{P}{th}.jsonl'):
   d=json.loads(l);R.setdefault(d['problem'],{})[d['tag'].split('_')[0]]=d

@@ -3333,11 +3333,13 @@ fn max_row_err(a: Option<std::sync::Arc<Vec<f64>>>, b: Option<std::sync::Arc<Vec
 }
 
 /// `ENOMOTO_T_MIP_INT_ROWERR` (2026-12-24 から既定、`=0` で切。種 3545): 活動量の丸めだけで、整数列の境界の候補が整数の丸めの余裕 [`FEASTOL`] を越えてずれうる行に、その丸めの
-/// 上界を付ける (`tagged` があれば行ごとに大きい方)。ほかの行は 0 で、1 本もなければ `tagged` のまま (ふつうの問題は変わらない)
+/// 上界を付ける (`tagged` があれば行ごとに大きい方)。ほかの行は 0 で、1 本もなければ `tagged` のまま (ふつうの問題は変わらない)。
+/// `=3` で連続列の境界の候補も見る (試作。smallcoef の種 2734 の誤答が直るが、442・2294 などが結論なしになる。analysis/widecoef_20261224 の 34 節)
 fn int_row_err(p: &MipProblem, tagged: Option<std::sync::Arc<Vec<f64>>>) -> Option<std::sync::Arc<Vec<f64>>> {
     if tunable!("ENOMOTO_T_MIP_INT_ROWERR", 1usize, usize) == 0 {
         return tagged;
     }
+    let cont = tunable!("ENOMOTO_T_MIP_INT_ROWERR", 1usize, usize) & 2 != 0;
     let fin = |b: f64| if b.is_finite() { b.abs() } else { 0.0 };
     let mut out: Vec<f64> = Vec::new();
     for i in 0..p.m {
@@ -3347,7 +3349,7 @@ fn int_row_err(p: &MipProblem, tagged: Option<std::sync::Arc<Vec<f64>>>) -> Opti
             if act_fin(t) {
                 s += t;
             }
-            if a != 0.0 && p.is_int[j] && p.col_lo[j] < p.col_up[j] {
+            if a != 0.0 && (p.is_int[j] || cont) && p.col_lo[j] < p.col_up[j] {
                 small = small.min(a.abs());
             }
         }
