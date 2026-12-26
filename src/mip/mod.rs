@@ -9102,6 +9102,7 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
     // 途中で止めたか ([`presolve_stop`])。そこまでに足した文字はどれも衝突グラフの辺によるので正しい。支配された行の除去はしない
     let mut stopped = false;
     let mut crow_mk = clique::CrowMark::default();
+    let (strong, mut n_strong) = (clqunit('b'), 0usize);
     let covered_mode = if inc_dom { clqext_covered() } else { None };
     // `CLQEXT_COVERED` の数え: クリーク行、含まれる行 (上限の前)、そのうち既定でも拡張の後に消える行、上限の後のクリーク行、そのうち含まれる行、拡張の秒、含まれる行の拡張の秒
     let mut cov = (0usize, 0usize, 0usize, 0usize, 0usize, 0.0f64, 0.0f64);
@@ -9246,6 +9247,12 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
             // (候補ごとに足した文字の全部と照らすのと同じ。ns1760995 では照らしが 39 億回で、拡張の秒の大半だった)
             let mut k = 0;
             while k < v.len() && k < max_add {
+                // 試作 `ENOMOTO_MIP_CLQUNIT` の `b` ([`strongest_lit`])。回して残りの候補の昇順を保つ
+                if strong {
+                    let t = strongest_lit(&g, &v, k, ext_rows_on, &mut crow_mk.work);
+                    n_strong += usize::from(t != k);
+                    v[k..=t].rotate_right(1);
+                }
                 let c = v[k];
                 g.retain_adjacent_rows_from(c, &mut v, k + 1, |d| d / 2 != c / 2, crow_mk);
                 k += 1;
@@ -9468,6 +9475,9 @@ fn extend_clique_rows(mut prob: MipProblem, verbose: bool) -> MipProblem {
         );
     }
     if verbose {
+        if strong {
+            eprintln!("MIP: clique extension: CLQUNIT b: took a stronger literal {n_strong} times");
+        }
         eprintln!("MIP: clique extension: {ext_rows} rows extended, {added} nonzeros added, {fixed} columns fixed, {dup} duplicate and {dominated} dominated rows removed ({} edges, {:.2}s){}{}", g.num_edges(), t0.elapsed().as_secs_f64(), if inc_dom { format!(" (net {} nonzeros against the cap {add_cap})", added as i64 - removed as i64) } else { String::new() }, if stopped { " (stopped by the time limit or the stop signal)" } else if capped { " (stopped at the cap on added nonzeros, CLQEXT_CAP)" } else { "" });
     }
     let mut q = MipProblem::from_rows(col_lo, col_up, std::mem::take(&mut prob.cost), prob.offset, prob.sense_sign, std::mem::take(&mut prob.is_int), rows, row_lo, row_up);
@@ -10304,6 +10314,13 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
         COEF_TIGHTEN_SKIPPED.with(|c| c.set(0));
         let tightened = tighten_coefficients(&mut rows, &mut row_lo, &mut row_up, &pre.lb, &pre.ub, &is_int_now, env_str!("ENOMOTO_MIP_COEF_TIGHTEN_GENERAL").is_some());
         let skipped = COEF_TIGHTEN_SKIPPED.with(|c| c.get());
+        // 試作 `ENOMOTO_MIP_CLQUNIT` の `a`
+        if clqunit('a') {
+            let k = unit_integer_rows(&mut rows, &mut row_lo, &mut row_up, &pre.lb, &pre.ub, &is_int_now);
+            if verbose && k > 0 {
+                eprintln!("MIP: presolve: CLQUNIT a: scaled {k} integer rows of one coefficient size to ±1");
+            }
+        }
         let normalized = normalize_integer_rows(&mut rows, &mut row_lo, &mut row_up, &is_int_now);
         if verbose && (tightened > 0 || normalized > 0 || skipped > 0) {
             eprintln!("MIP: presolve: tightened {tightened} coefficients (skipped {skipped} in rows redundant within tolerance), normalized {normalized} integer rows");
@@ -11066,6 +11083,9 @@ fn finclean(mut prob: MipProblem) -> (MipProblem, [usize; 6]) {
             0
         };
         let before: Vec<(f64, f64)> = rlo.iter().copied().zip(rup.iter().copied()).collect();
+        if clqunit('a') {
+            unit_integer_rows(&mut rows, &mut rlo, &mut rup, &prob.col_lo, &prob.col_up, &prob.is_int);
+        }
         let normalized = if fz2_fix('n') { normalize_integer_rows(&mut rows, &mut rlo, &mut rup, &prob.is_int) } else { 0 };
         // 正規化は割った・丸めた行を数える。同じ行を毎回数えないよう、右辺が変わった行だけを繰り返しの理由にする
         let renorm = before.iter().zip(rlo.iter().zip(rup.iter())).filter(|((a, b), (c, d))| a != *c || b != *d).count();
@@ -14583,6 +14603,82 @@ fn normalize_integer_rows(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], ro
     count
 }
 
+/// 試作 `ENOMOTO_MIP_CLQUNIT` (既定は切、analysis/viagg_20261226): 文字の並びで部分を選ぶ (`1` は全部)。
+/// `a` = 係数の大きさが揃った整数の行を ±1 に直す ([`unit_integer_rows`])、`b` = クリーク行に足す文字を含意の鎖の一番強いものにする
+/// ([`strongest_lit`])
+fn clqunit(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_CLQUNIT").is_some_and(|v| v == "1" || v.contains(c))
+}
+
+/// 整数列だけで係数の大きさ c が揃った片側の行を c で割り、右辺を整数に切り下げる (`Σ ±c x <= b` → `Σ ±x <= floor(b / c)`)。
+/// [`normalize_integer_rows`] は係数が整数の行しか割らないので、係数の強化の後の `x/15 - y/15 <= 0` のような行が残り、
+/// クリーク行の拡張 (係数 ±1 の行だけを見る) から漏れる (neos-631710 の 6156 本)。
+/// 係数の強化の引き算で末尾の桁だけ違う係数が普通なので、大きさのずれは「列の範囲での左辺の誤差の和が 1e-9 以下」で見る
+/// (ずれが 0 の列は範囲が無限でもよい)。右辺を切り下げるのは、次の整数の点が元の行を許容誤差を越えて破るときだけ
+fn unit_integer_rows(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_up: &mut [f64], lo: &[f64], up: &[f64], is_int: &[bool]) -> usize {
+    let mut count = 0;
+    for i in 0..rows.len() {
+        let (l, u) = (row_lo[i], row_up[i]);
+        if l.is_finite() == u.is_finite() || rows[i].is_empty() || !rows[i].iter().all(|&(j, _)| is_int[j]) {
+            continue;
+        }
+        let c = rows[i].iter().fold(0.0f64, |m, &(_, a)| m.max(a.abs()));
+        if c == 0.0 || rows[i].iter().all(|&(_, a)| a.abs() == 1.0) {
+            continue;
+        }
+        let err: f64 = rows[i]
+            .iter()
+            .map(|&(j, a)| {
+                let d = (a.abs() / c - 1.0).abs();
+                if d == 0.0 { 0.0 } else { d * lo[j].abs().max(up[j].abs()) }
+            })
+            .sum::<f64>()
+            + crate::presolve::rowerr::get(rows[i].iter().copied()) / c;
+        if !(err <= 1e-9) {
+            continue;
+        }
+        // `<=` の向き
+        let b = if u.is_finite() { u } else { -l };
+        let k = (b / c + 1e-6 + err).floor();
+        if c * (k + 1.0 - err) - b <= 1e-6 * (1.0 + b.abs()) {
+            continue;
+        }
+        for e in rows[i].iter_mut() {
+            e.1 = e.1.signum();
+        }
+        if u.is_finite() {
+            row_up[i] = k;
+        } else {
+            row_lo[i] = -k;
+        }
+        count += 1;
+    }
+    count
+}
+
+/// クリーク行に足す文字の候補 `v[k..]` (昇順、どれもそこまでの文字の全部と衝突する) の中で、`v[k]` から含意 (c が真なら d も真 =
+/// c と ¬d が衝突する) をたどって着く一番強い文字の位置。`Σ x + (1 - y1) <= 1` と `Σ x + (1 - y2) <= 1` で y2 <= y1 なら、後のほうが
+/// 前を含む。`y2` の行が残ると `x <= y2` の行もクリーク行に含まれずに残る (neos-631710)
+fn strongest_lit(g: &clique::CliqueGraph, v: &[u32], k: usize, ext_rows: bool, work: &mut u64) -> usize {
+    let mut at = k;
+    let mut seen: crate::fixhash::HashSet<usize> = std::iter::once(k).collect();
+    loop {
+        let nb = if ext_rows { g.neighbors_rows(v[at]) } else { g.neighbors(v[at]).to_vec() };
+        *work += nb.len() as u64;
+        // 隣 e = ¬d なので d = e ^ 1
+        // c → d なら d と衝突する文字はどれも c とも衝突するので、隣の数が最も少ない文字が鎖の先にある。1 段ずつたどらずにそこへ跳ぶ
+        let deg = |t: usize| if ext_rows { g.degree_rows(v[t]) } else { g.neighbors(v[t]).len() };
+        let next = nb.iter().filter_map(|&e| v[k..].binary_search(&(e ^ 1)).ok().map(|t| k + t)).filter(|t| !seen.contains(t)).min_by_key(|&t| (deg(t), t));
+        match next {
+            Some(t) => {
+                seen.insert(t);
+                at = t;
+            }
+            None => return at,
+        }
+    }
+}
+
 /// 双対の推論による連続列の境界の締め付け (FJ の問題の前処理 `ENOMOTO_MIP_FJ_P3` で使う): 費用が非負 (最小化) の連続列 x_j が、
 /// x_j を増やすと楽になる行 (`<=` の向きで係数が負) では、ほかの列が最悪の値 (その行の最大活動) でも行を満たす値
 /// `u* = max_i (maxact_i(j を除く) - b_i) / |a_ij|` を超える必要はない。x_j を増やすと苦しくなる向き (等式を含む) には出ない
@@ -16079,6 +16175,44 @@ mod tests {
             let orig_ok = [x[0] + x[1], x[0] + x[2], x[1] + x[2], x[1] + x[3], x[4] + x[6]].iter().all(|&v| v <= 1.0) && x[4] - x[5] <= 0.0 && x[6] - x[5] <= 0.0;
             assert_eq!(orig_ok, q.is_feasible(&x, 1e-9), "{x:?}");
         }
+    }
+
+    /// 試作 `ENOMOTO_MIP_CLQUNIT` の `a`: 係数の大きさが (末尾の桁を除いて) 揃った行だけが ±1 になり、0-1 点の可否は変わらない
+    #[test]
+    fn unit_integer_rows_keeps_points() {
+        let t = 1.0 / 15.0;
+        let inf = f64::INFINITY;
+        let old = vec![vec![(0, t), (1, -(t - 1e-17))], vec![(0, 0.3), (1, 0.3), (2, 0.3)], vec![(0, -0.7), (2, -0.7)], vec![(0, 0.3), (1, 0.3001)], vec![(0, 0.5), (2, -0.5)]];
+        let (l0, u0) = (vec![-inf, -inf, -1.0, -inf, 0.0], vec![0.0, 0.7, inf, 0.3, 0.0]);
+        let (mut rows, mut l, mut u) = (old.clone(), l0.clone(), u0.clone());
+        assert_eq!(unit_integer_rows(&mut rows, &mut l, &mut u, &[0.0; 3], &[1.0; 3], &[true; 3]), 3);
+        assert_eq!((rows[0].clone(), u[0]), (vec![(0, 1.0), (1, -1.0)], 0.0));
+        assert_eq!((rows[1].clone(), u[1]), (vec![(0, 1.0), (1, 1.0), (2, 1.0)], 2.0));
+        assert_eq!((rows[2].clone(), l[2]), (vec![(0, -1.0), (2, -1.0)], -1.0));
+        assert_eq!((&rows[3], &rows[4]), (&old[3], &old[4]));
+        for mask in 0u32..8 {
+            let ok = |r: &[(usize, f64)], l: f64, u: f64| {
+                let a: f64 = r.iter().map(|&(j, v)| v * ((mask >> j) & 1) as f64).sum();
+                a >= l - 1e-9 && a <= u + 1e-9
+            };
+            for i in 0..5 {
+                assert_eq!(ok(&old[i], l0[i], u0[i]), ok(&rows[i], l[i], u[i]), "行 {i} 点 {mask:b}");
+            }
+        }
+        // 範囲が無限の列は、大きさが厳密に揃っているときだけ
+        let (mut r, mut l, mut u) = (vec![vec![(0, 0.1), (1, 0.1 + 1e-16)], vec![(0, 0.1), (1, -0.1)]], vec![-inf; 2], vec![0.5; 2]);
+        assert_eq!(unit_integer_rows(&mut r, &mut l, &mut u, &[0.0; 2], &[inf; 2], &[true; 2]), 1);
+        assert_eq!((r[1].clone(), u[1]), (vec![(0, 1.0), (1, -1.0)], 5.0));
+    }
+
+    /// 試作 `ENOMOTO_MIP_CLQUNIT` の `b`: x0 + x1 <= 1、x <= y4 <= y3 <= y2 のとき、x の行に足す文字は番号の小さい ¬y2 でなく ¬y4
+    #[test]
+    fn strongest_lit_follows_the_chain() {
+        let rows = vec![vec![(0, 1.0), (1, 1.0)], vec![(0, 1.0), (4, -1.0)], vec![(1, 1.0), (4, -1.0)], vec![(4, 1.0), (3, -1.0)], vec![(3, 1.0), (2, -1.0)]];
+        let g = clique::CliqueGraph::build(5, &rows, &[f64::NEG_INFINITY; 5], &[1.0, 0.0, 0.0, 0.0, 0.0], &[true; 5], &[0.0; 5], &[1.0; 5]);
+        let (v, mut w) = (vec![5, 7, 9], 0);
+        assert_eq!(strongest_lit(&g, &v, 0, false, &mut w), 2);
+        assert_eq!(strongest_lit(&g, &v, 2, false, &mut w), 2);
     }
 
     /// `ENOMOTO_MIP_CLQEXT_KNAP` の本体: ナップサック行から取り出すクリーク行は、元の行を満たすどの 0-1 点でも満たされる (全列挙)
