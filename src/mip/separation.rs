@@ -137,6 +137,12 @@ fn sigmoid(z: f64) -> f64 {
     1.0 / (1.0 + (-z.clamp(-50.0, 50.0)).exp())
 }
 
+/// 試作 `ENOMOTO_MIP_CLQSTART` (既定は切。analysis/clqstart_20261226): クリークのカットの分離の始点の文字の数の上限 500 をなくし、
+/// LP の手間との比べで止める ([`Solver::clqstart_separate`])。`ENOMOTO_MIP_SEP_PARALLEL` の分離では働かない
+fn clqstart_on() -> bool {
+    env_str!("ENOMOTO_MIP_CLQSTART").is_some_and(|v| v != "0")
+}
+
 /// 試作 `ENOMOTO_MIP_CLQFB_CAP=文字` (SMALLFIX の C3、既定では使わない。analysis/smallfix_20261113.md): 根のカットのループの後の
 /// clique fallback の試し ([`Solver::clique_fallback_trial`]) の LP に上限を置く。上限で止まったら使わない。
 /// - `i`: 反復の上限を max(`ENOMOTO_T_MIP_CLQFB_CAP_MINIT` (2000), `ENOMOTO_T_MIP_CLQFB_CAP_MULT` (3) x max(ループの 1 ラウンドの平均の LP の反復, 根の LP の反復)) にする
@@ -1207,6 +1213,8 @@ struct DccRes {
 pub(super) struct SepMats {
     /// clique カット用の 2 値列の衝突グラフ (根で作る)。
     pub(super) clique_graph: Option<std::sync::Arc<super::clique::CliqueGraph>>,
+    /// 試作 `ENOMOTO_MIP_CLQSTART`: (根のカットのループの始めの LP の手間 [`crate::ticks::lp_work`], それからのクリークの分離の手間)
+    pub(super) clqstart: Option<(f64, f64)>,
     /// 診断 `ENOMOTO_MIP_DIAG_CLQTAB_USE` ([`super::clique::clqtab_use`]、[`Separator::clique_graph_use`]): `clique_graph` と表の入り切りが違う
     /// 使い道のためのグラフ (元にした `clique_graph` の Arc のアドレス, 表で持つか, グラフ)。元が作り直されたら作り直す
     pub(super) clique_graph_alt: Option<(usize, bool, std::sync::Arc<super::clique::CliqueGraph>)>,
@@ -2182,6 +2190,21 @@ impl<'a, L: MipLp> Solver<'a, L> {
             out.push(raw);
         }
         out
+    }
+
+    /// 試作 `ENOMOTO_MIP_CLQSTART` ([`clqstart_on`]): クリークのカットの分離の始点の数の上限 (500) をなくし、分離の手間の合計が
+    /// 根の LP とその後の LP の解き直しの手間の合計に達したら止める
+    fn clqstart_separate(&mut self, g: &super::clique::CliqueGraph, x: &[f64], max_cuts: usize) -> Vec<RawCut> {
+        let lp = crate::ticks::lp_work();
+        let (lp0, spent) = *self.smat.clqstart.get_or_insert((lp, 0.0));
+        let budget = (self.root_lp_ticks + (lp - lp0) - spent).max(0.0);
+        let w = tunable!("ENOMOTO_T_TICKS_W_DIAG", 2.0, f64);
+        let (cuts, used, nstart) = g.separate_work(x, max_cuts, usize::MAX, budget / w);
+        self.smat.clqstart = Some((lp0, spent + used * w));
+        if self.params.verbose && !self.params.submip {
+            eprintln!("MIP: CLQSTART: {} cuts (limit {max_cuts}) from {nstart} starts, work {:.3e} of budget {budget:.3e}{}", cuts.len(), used * w, if used * w >= budget { " (stopped by work)" } else { "" });
+        }
+        cuts
     }
 
     /// 診断 `ENOMOTO_MIP_DIAG_CLQSTR` ([`super::clqstr`]): 今の根の LP 解で、いまの分離と行から始める形が見つける破れたクリークを数え、
@@ -11287,7 +11310,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else if clique_on {
             let g = self.clique_graph_use('d');
             let clq_lim = super::dyncount_cuts::val(super::dyncount_cuts::CLIQUE_MAX, self.clique_sig_max().unwrap_or_else(|| tunable!("ENOMOTO_T_MIP_CLIQUE_MAX", 100usize, usize)));
-            let clq_raws = g.separate(x, clq_lim);
+            let clq_raws = if clqstart_on() { self.clqstart_separate(&g, x, clq_lim) } else { g.separate(x, clq_lim) };
             super::dyncount_cuts::mark(super::dyncount_cuts::CLIQUE_MAX, clq_raws.len() > clq_lim / 2, clq_raws.len() >= clq_lim);
             for raw in clq_raws {
                 push(Some(raw), &mut cands, self);
