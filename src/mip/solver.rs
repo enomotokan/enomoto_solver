@@ -44008,6 +44008,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let gens = super::SYM_OF_GENS.with(|t| t.borrow().as_ref().map(|g| (**g).clone())).unwrap_or_default();
             super::symbrk::passed(p, &newp, &gens);
         }
+        // 試作 `ENOMOTO_MIP_SYMFIXW` ([`super::symcut::widen`]): 木に入る前なら、根の締めを対称性の軌道で広げて渡す
+        if super::symcut::widen_on() && !self.params.submip {
+            let w = super::symcut::widen(p, &mut newp, self.nodes == 0 && self.pool_tid == 0);
+            if self.params.verbose {
+                eprintln!(
+                    "MIP: SYMFIXW: restart {}: {} bounds copied along the orbits ({} integer columns fixed, {} generators, {} crossed)",
+                    self.params.restarts + 1, w.0, w.1, w.2, w.3
+                );
+            }
+        }
         // 試作 `ENOMOTO_MIP_RSTLOOSE` の `i` ([`rstloose`]): プロービングを回すときも含意を渡す (プロービングはそこから足していく)
         if rstloose('i') && !self.params.submip {
             newp.conflict_edges = p.conflict_edges.clone();
