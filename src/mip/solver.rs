@@ -6035,8 +6035,15 @@ pub(super) fn cutorigin_on() -> bool {
 /// 木の手間で決める ([`Solver::tree_rent_due`])。根の時点で木の手間を当てるのは難しい (見込みと実際は平均 4 倍前後ずれる) ので、当てずに
 /// 「木で使った手間 × 縮み ≥ 再スタートの費用」になるまで待つ。木の中の再スタートの判定 ([`Solver::tree_restart_due`]) はこれに替わり、
 /// 効いているカットを多く持ち込む再スタート (固定がなくても木が締まる) だけに残る
+/// 値に `g` を入れると、木からの再スタートの後は、前の木の手間 × (1 − 縮み) (前の再スタートのときに見込んだ、同じ所まで進む手間) を
+/// 今の木で使うまで次の再スタートをしない。刈った木の重み q は深く潜る木では進んでも 0 のままで、捨てる進みを数えられないため
 pub(super) fn tree_rent_on() -> bool {
     env_str!("ENOMOTO_MIP_TREERENT").is_some_and(|v| v != "0" && v != "off")
+}
+
+thread_local! {
+    /// `ENOMOTO_MIP_TREERENT` の `g`: 前の木からの再スタートのときの 手間 × (1 − 縮み) (なければ 0)。外側の求解の主スレッドだけが使う
+    static TREE_RENT_PREV: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
 }
 
 /// 試作 `ENOMOTO_MIP_TCUTPIN` (既定は切、gaula.md 8 節。比べのための形): 木の中の再スタートが決まったとき、再スタートせずに、
@@ -23168,6 +23175,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         self.tr_qprev = (0.0, 0.0);
         self.tr_rstop = false;
         self.tr_rent = None;
+        if !self.params.submip && self.snap.is_none() && self.watch.is_none() && self.pool_tid == 0 && self.params.restarts == 0 {
+            TREE_RENT_PREV.with(|c| c.set(0.0));
+        }
         if crate::simplex::mip_lp::ipmrc_has('t') && !self.params.submip && self.snap.is_none() && self.watch.is_none() && self.pool_tid == 0 {
             self.ipmrc_tree_start();
         }
@@ -23258,6 +23268,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             } else {
                 tree_restart_on() && self.tree_restart_due(plunge.as_ref()) && self.tree_restart_guard_ok(plunge.as_ref(), "due")
             };
+            if tr_due && tree_rent_on() {
+                let s = self.newly_fixed_ints() as f64 / self.p.nint.saturating_sub(self.root_fixed0).max(1) as f64;
+                TREE_RENT_PREV.with(|c| c.set(self.tree_rent_work() * (1.0 - s).max(0.0)));
+            }
             if tr_due && tcutpin_on() && !self.params.submip {
                 // 試作 `ENOMOTO_MIP_TCUTPIN`: 再スタートせずに、効いているカットの行を外さない行に固めて続ける
                 self.tcutpin();
@@ -48175,6 +48189,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
     }
 
+    /// この求解で木に入ってからの手間 (1 スレッドでは手間の秒、ほかは壁時計の秒)
+    fn tree_rent_work(&self) -> f64 {
+        if rr2_det() { (crate::ticks::total() - self.tr_tk0) * 1e-9 } else { self.start.elapsed().as_secs_f64() - self.tr_t0 }
+    }
+
     /// 試作 `ENOMOTO_MIP_TREERENT` ([`tree_rent_on`]) の判定。T = この求解で木に入ってからの手間 (1 スレッドでは手間の秒、ほかは壁時計の秒。
     /// 再スタートするたびに 0 から数える)、s = 縮み (木で増えた固定も入れた、新たに固定した整数列 ÷ 根の始めに自由だった整数列)、
     /// C = 再スタートの費用 ([`Self::rr2_restart_cost`]、一度やり直した後は測った値)、q = 刈った木の重み。次の両方で再スタートする:
@@ -48187,10 +48206,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.submip || self.snap.is_some() || self.watch.is_some() || self.pool_tid != 0 || self.incumbent.is_none() || (self.pool.is_some() && !self.race_done) {
             return false;
         }
-        let t = if rr2_det() { (crate::ticks::total() - self.tr_tk0) * 1e-9 } else { self.start.elapsed().as_secs_f64() - self.tr_t0 };
+        let t = self.tree_rent_work();
         let (c, measured) = self.rr2_restart_cost();
         // s ≤ 1 なので、費用に届くまでは固定を数えない
-        if t < c {
+        if t < c || (t < TREE_RENT_PREV.with(|p| p.get()) && env_str!("ENOMOTO_MIP_TREERENT").is_some_and(|v| v.contains('g'))) {
             return false;
         }
         let newly = self.newly_fixed_ints();
