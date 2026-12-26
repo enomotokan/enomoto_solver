@@ -4749,6 +4749,10 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         // 既定 30 秒。時間制限の半分まで) だけにする (時間制限で前処理の結果が変わらないように)
         .map(|s| if presolve_work() { tunable!("ENOMOTO_T_MIP_PRESOLVE_WORK_LP_SECS", 30.0, f64).min(if params.time_limit.is_finite() { 0.5 * params.time_limit } else { f64::INFINITY }) } else { s });
     let prev_rp = RESTART_PRESOLVE.with(|f| f.replace(params.restarts > 0));
+    // 試作 `ENOMOTO_MIP_ORBHIDE=k` (既定は切、analysis/packalns_20261225/): 再スタートの前処理で、持ち越したオービトープの列と入れ替えの動かす列を
+    // 代入で消さない (1 列消えるだけで、その列への固定が当てられず、対称性も崩れる)
+    let hold = params.restarts > 0 && (!params.submip || subb::sub_tables()) && env_def!("ENOMOTO_MIP_ORBHIDE", "1").is_some_and(|v| v.contains('k'));
+    let prev_held = crate::presolve::set_held(hold.then(|| orbitope_cols(p.n)));
     // `ENOMOTO_MIP_SUBMIP_HIGHS` の `p`: サブ MIP でも親と同じ前処理 (HiGHS の `solveSubMip` は親と同じ前処理の設定で解く)
     let pre_submip = params.submip && !submip_highs('p');
     FEAS_FJ_SOL.with(|s| *s.borrow_mut() = None);
@@ -4935,6 +4939,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     PRESOLVE_SEED.with(|f| f.set(prev_seed));
     FEAS_FJ_EARLY.with(|c| c.set(None));
     RESTART_PRESOLVE.with(|f| f.set(prev_rp));
+    crate::presolve::put_held(prev_held);
     // 前処理の最後の疎化 (`ENOMOTO_MIP_SPARSIFY_LATE`、2026-11-18〜12-12) は片付けた。疎化はプロービングの前に [`proprow`] の `s` (既定) が行う
     // (後ろの疎化は `s` の後ではどの問題でも書き換える行が 0 本だった。analysis/worse_dual_20261211 の 12 節、analysis/proprow_20261212)
     // `ENOMOTO_MIP_DUALEQ` ([`dualeq`]、2026-11-28 から既定 `1`。`=0`・`off` で使わない。analysis/presolve2_20261111.md・
@@ -5497,6 +5502,19 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 if let Some((o, hit)) = symmetry::hide_eliminated(&orbs, p, postsolve, &scaling.d) {
                     if params.verbose {
                         eprintln!("MIP: symmetry: ORBHIDE: {hit} columns of the orbitopes eliminated by the presolve after the restart");
+                        // どの段で消えたか (列, 段, 式の長さ, 係数, 右辺)
+                        let cols = orbitope_cols(p.n);
+                        let v: Vec<String> = postsolve
+                            .iter()
+                            .flat_map(|st| st.cols().into_iter().map(move |j| (j, st)))
+                            .filter(|&(j, _)| j < p.n && cols[j])
+                            .map(|(j, st)| match st {
+                                crate::presolve::PostsolveStep::Sub(s) => format!("x{j} Sub(terms {}, coeff {}, rhs {})", s.terms.len(), s.coeff, s.rhs),
+                                crate::presolve::PostsolveStep::ParallelCol(s) => format!("x{j} ParallelCol(kept x{})", s.kept),
+                                _ => format!("x{j} other"),
+                            })
+                            .collect();
+                        eprintln!("MIP: symmetry: ORBHIDE steps: {}", v.join("; "));
                     }
                     ORBITOPES.with(|t| *t.borrow_mut() = Some(std::rc::Rc::new(o)));
                 }
