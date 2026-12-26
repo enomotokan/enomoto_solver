@@ -124,5 +124,10 @@
 - mik-250-20-75-4 の 1T は、無作為の順で 12 組測って 13.97 → 14.28 秒 (中央値)。12 組のうち 9 組は候補が先で、測りのぶれと見ました (`mik.py`、直し 6 までの版)。
 - `raw/old6/` は直し 6 までの版の数です。
 
-### wheel (LTO + PGO、Linux)
-作り直しています。
+### wheel (LTO + PGO、Linux、`wtest34.sh`・`raw/wheel.txt`)
+- `E.patch` と同じ木から作りました。4 回のビルドとも hash mismatch 0、19.5 MB。
+- 新しい仮想環境で版 0.3.4。`test_model.py` は自動・base・v3 で各 49 件通過、`log=False` の出力は 0 行です。
+- 分母のある 2500 問は base・v3 の 1T・4T で誤り 0、ギャップの fuzz は違反 0、`lp_solver="interior"` の 500 問も不一致 0。
+- smallcoef 2000 問の不一致の 9 種は、LTO なしの候補と同じです。「結論なし」は 1T 7、4T 11 (base・v3 とも)。LTO なしの候補の 4T は 10 で、種 380 の分だけ多くなっています。
+  種 380 は 1T では LTO なしでも「結論なし」の問題です。
+- PGO を使う手元の Linux だけで確かめました。Windows・macOS の wheel は公開の CI で作るので、ここでは見ていません。

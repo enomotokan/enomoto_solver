@@ -43,6 +43,11 @@ pub(crate) fn sr_sym_prior() -> bool {
     env_str!("ENOMOTO_MIP_ALNSSR").is_some_and(|v| v.contains('s'))
 }
 
+/// 試作 `ENOMOTO_MIP_ALNSSR` の `z`: Φ と ALNS-CP の手柄で、主ギャップを割る大きさを測り始めの max(|暫定解|, 1) に固定する
+pub(crate) fn sr_fixed_scale() -> bool {
+    env_str!("ENOMOTO_MIP_ALNSSR").is_some_and(|v| v.contains('z'))
+}
+
 pub(crate) fn budget_on() -> bool {
     val().is_some_and(|v| v.contains('b'))
 }
@@ -792,6 +797,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             Nbhd::Problem { sub, size } => (sub, size),
             Nbhd::Direct(_) => unreachable!(),
         };
+        // 試作 `ENOMOTO_MIP_LNSNEED`: 緩めた列が自由な列の半分より少なければ、d を下げてもサブ MIP はほとんど小さくならない
+        if super::solver::lnsneed_on() {
+            let nfree = (0..p.n).filter(|&j| sub.col_lo[j] < sub.col_up[j]).count();
+            self.lns_floor = 2 * size < nfree;
+        }
         let t0 = crate::ticks::total();
         let w0 = std::time::Instant::now();
         if let Some(h) = flip_hint {

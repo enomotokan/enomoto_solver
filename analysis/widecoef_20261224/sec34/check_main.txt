@@ -1,0 +1,47 @@
+check_default libm2
+air03: optimal ノード 0 目的値 340160.0 (3.9 秒) / 基準 optimal 0 340160.0 → 一致
+neos8: optimal ノード 0 目的値 -3719.0 (4.7 秒) / 基準 optimal 0 -3719.0 → 一致
+exp-1-500-5-5: optimal ノード 1 目的値 65887.0 (2.6 秒) / 基準 optimal 1 65887.0 → 一致
+qnet1: optimal ノード 6 目的値 16029.692681 (2.4 秒) / 基準 optimal 4 16029.692681 → 違う
+mik-250-20-75-4: optimal ノード 8713 目的値 -52300.99999999998 (8.3 秒) / 基準 optimal 6327 -52300.99999999998 → 違う
+markshare_4_0: optimal ノード 2815 目的値 1.0000000000000153 (0.0 秒) / 基準 optimal 2815 1.0000000000000153 → 一致
+違う問題: ['qnet1', 'mik-250-20-75-4']
+check_default libk
+air03: optimal ノード 0 目的値 340160.0 (4.0 秒) / 基準 optimal 0 340160.0 → 一致
+neos8: optimal ノード 0 目的値 -3719.0 (5.0 秒) / 基準 optimal 0 -3719.0 → 一致
+exp-1-500-5-5: optimal ノード 1 目的値 65887.0 (2.7 秒) / 基準 optimal 1 65887.0 → 一致
+qnet1: optimal ノード 6 目的値 16029.692681 (2.5 秒) / 基準 optimal 4 16029.692681 → 違う
+mik-250-20-75-4: optimal ノード 8713 目的値 -52300.99999999998 (8.5 秒) / 基準 optimal 6327 -52300.99999999998 → 違う
+markshare_4_0: optimal ノード 2815 目的値 1.0000000000000153 (0.0 秒) / 基準 optimal 2815 1.0000000000000153 → 一致
+違う問題: ['qnet1', 'mik-250-20-75-4']
+途中 1 libm2 3300
+途中 1 libk 3300
+smallcoef 1T
+3a4
+> BAD 177
+28d28
+< BAD 3749
+  56 /tmp/claude-0/s/690987479085/scratchpad/bf/km_1_libk.lst
+  56 /tmp/claude-0/s/690987479085/scratchpad/bf/km_1_libm2.lst
+ 112 total
+smallcoef 4T
+3a4
+> BAD 177
+ 20 /tmp/claude-0/s/690987479085/scratchpad/bf/km_4_libk.lst
+ 19 /tmp/claude-0/s/690987479085/scratchpad/bf/km_4_libm2.lst
+ 39 total
+fuzz 1T
+19
+fuzz 4T
+16
+kmw_libm2 25 件 / 80 組 (終わった組 80) 07:47
+kme_libm2 6 件 / 40 組 (終わった組 40) 07:49
+kmw_libk 24 件 / 80 組 (終わった組 80) 07:54
+kme_libk 6 件 / 40 組 (終わった組 40) 07:56
+広い係数 w
+18d17
+< seed 4921 ours optimal 495797.0555651177 checked 495797.0555651177 highs [495794.0279594374]
+24
+広い係数 e
+6
+end

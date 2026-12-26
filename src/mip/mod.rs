@@ -32,6 +32,7 @@ pub(crate) mod scceq;
 // `ENOMOTO_MIP_PAIRROW` (連続列の部分が同じ行の引き算、analysis/pairrow_20261225)
 pub(crate) mod pairrow;
 pub(crate) mod eqlit;
+pub(crate) mod symbrk;
 pub(crate) mod symkeep;
 mod rowidxchk;
 pub(crate) mod rowsym;
@@ -4692,12 +4693,14 @@ fn objub_problem(p: &MipProblem, params: &MipParams, presolved: &Option<Presolve
     }
     objub::note(u);
     let mut q = p.clone();
-    if !objub::has('p') && !objub::put(&mut q, u) {
+    let mut moved = objub::put_kept(&mut q, u);
+    if !moved && !objub::has('p') {
         return None;
     }
-    // 縮みの見積もりは前処理の後の問題で (なければ元の問題で)。1 列だった目的が別の形になっていたら (`m` でなければ) 測れないので、`k` では採らない
+    // 縮みの見積もり: かけ直すのと同じ、元の問題で測る。waihi では、前処理の後の問題からでは大 M の行をまとめ直せず、縮みが見えない
+    // (元の問題からなら 84204 行 → 7455 行、前処理の後の問題からでは非零の 2% だけ)
     let est = match presolved {
-        Some(Presolved::Reduced { prob, .. }) => (objub::sole(prob).is_some() || objub::any_objective()).then(|| objub::estimate(prob, prob.clone(), Some(u))),
+        Some(Presolved::Reduced { prob, .. }) => Some(objub::estimate(prob, p.clone(), Some(u))),
         _ => Some(objub::estimate(p, p.clone(), Some(u))),
     };
     // `k`: これまでの手間 (前処理) と同じだけは後に続くと見て、減る分 (割合 f) がかけ直しの手間 (残る 1 − f) に見合うときだけ
@@ -4710,8 +4713,11 @@ fn objub_problem(p: &MipProblem, params: &MipParams, presolved: &Option<Presolve
         );
     }
     // `p`: 見合うときだけ、決まる境界を元の問題で求めて写す (何も締まらなければかけ直さない)
-    if go && objub::has('p') && !objub::tighten(&mut q, u, params.verbose) {
-        return None;
+    if go && objub::has('p') {
+        moved |= objub::tighten(&mut q, u, params.verbose);
+        if !moved {
+            return None;
+        }
     }
     go.then_some((q, u, x))
 }
@@ -10037,6 +10043,20 @@ pub(crate) fn presolve_for_fold(p: &MipProblem, verbose: bool) -> Option<(MipPro
             };
             Some((prob, Box::new(f)))
         }
+    }
+}
+
+/// [`objub::estimate`] 用: 軽い前処理 (プロービング・LP・解探しなし) を 1 回かけた問題 (何も減らなければ `q` のまま)。列の番号は変わらない。
+/// 実行不能なら `None`。手間は、前処理の巡の上限 × 非零で数える
+fn light_presolve(q: MipProblem) -> Option<MipProblem> {
+    crate::ticks::add(crate::ticks::PRE, (crate::params::simplex::PRESOLVE_ROUNDS * q.nnz) as u64);
+    let size = (q.m, q.n, q.nnz);
+    let r = presolve_mip(&q, false, false, None);
+    crate::memguard::set_copy(size.0, size.1, size.2);
+    match r {
+        Some(Presolved::Infeasible) => None,
+        Some(Presolved::Reduced { prob, .. }) => Some(prob),
+        None => Some(q),
     }
 }
 
