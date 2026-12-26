@@ -33,6 +33,9 @@ thread_local! {
     static TREE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// 点を全部調べて確かめる行の長さの上限
+const ENUM_MAX: usize = 12;
+
 type Row = (Vec<(usize, f64)>, f64, f64);
 
 thread_local! {
@@ -162,9 +165,31 @@ pub(crate) fn holds(p: &MipProblem, q: &MipProblem, post: &[PostsolveStep], d: &
         }
     };
     let tol = |b: f64| 1e-9 * (1.0 + b.abs());
+    // 0-1 列だけの短い行は、同じ列を持つ P の行を全部満たす 0-1 の点がこの行も満たすかを、点を全部調べて確かめる
+    // (固定で短くなった行の係数を前処理が締めると、P の行とは形が合わないが、集合は変わっていない)
+    let bin = |j: usize| q.is_int[j] && !gone[j] && q.col_lo[j] == 0.0 && q.col_up[j] == 1.0;
+    let implied = |known: &HashMap<Vec<(u32, i64)>, (f64, f64)>, k: &[(u32, i64)], l: f64, u: f64| -> bool {
+        if k.len() > ENUM_MAX || !k.iter().all(|t| bin(t.0 as usize)) {
+            return false;
+        }
+        let same: Vec<_> = known.iter().filter(|(kk, _)| kk.len() == k.len() && kk.iter().zip(k).all(|(x, y)| x.0 == y.0)).collect();
+        !same.is_empty()
+            && (0u32..1 << k.len()).all(|m| {
+                let act = |c: &[(u32, i64)]| c.iter().enumerate().filter(|&(i, _)| m >> i & 1 == 1).map(|(_, t)| t.1 as f64 * 1e-9).sum::<f64>();
+                let slack = |b: f64| 1e-6 * (1.0 + b.abs());
+                let v = act(k);
+                (v >= l - slack(l) || l == f64::NEG_INFINITY) && (v <= u + slack(u) || u == f64::INFINITY)
+                    || same.iter().any(|(kk, &(kl, ku))| {
+                        let w = act(kk);
+                        kl.is_finite() && w < kl - slack(kl) || ku.is_finite() && w > ku + slack(ku)
+                    })
+            })
+    };
     let is_known = |known: &HashMap<Vec<(u32, i64)>, (f64, f64)>, row: &[(usize, f64)], lo: f64, up: f64| match key(row, lo, up, fixed) {
         None => true, // 自由な列のない行は境界の確かめで足りる
-        Some((k, l, u)) => known.get(&k).is_some_and(|&(kl, ku)| (l == f64::NEG_INFINITY || l <= kl + tol(l)) && (u == f64::INFINITY || u >= ku - tol(u))),
+        Some((k, l, u)) => {
+            known.get(&k).is_some_and(|&(kl, ku)| (l == f64::NEG_INFINITY || l <= kl + tol(l)) && (u == f64::INFINITY || u >= ku - tol(u))) || implied(known, &k, l, u)
+        }
     };
     for i in 0..p.m {
         add(&mut known, &p.rows[i], p.row_lo[i], p.row_up[i], false);
@@ -291,6 +316,22 @@ mod tests {
         };
         assert!(run(prob(vec![1.0; 3], vec![base.clone(), cut.clone()])));
         assert!(!run(prob(vec![1.0; 3], vec![base.clone(), cut.clone(), (vec![(0, 1.0), (1, -1.0)], 0.0)])));
+        reset();
+    }
+
+    /// 固定で短くなった行を締めた形 (5 x0 + 4 x1 + 3 x2 <= 6 → x0 + x1 + x2 <= 1) は、点を全部調べて認める。導けない行は認めない
+    #[test]
+    fn short_rows_are_proved_by_enumeration() {
+        let cut = (vec![(0, 5.0), (2, 4.0), (3, 3.0)], 6.0);
+        let p = prob(vec![1.0; 4], vec![cut]);
+        let run = |r: (Vec<(usize, f64)>, f64)| {
+            ARMED.with(|a| *a.borrow_mut() = Some((4, vec![true])));
+            holds(&p, &prob(vec![1.0; 4], vec![r]), &[], &[], &[vec![1, 0, 2, 3]]).unwrap().0[0]
+        };
+        assert!(run((vec![(0, 1.0), (2, 1.0), (3, 1.0)], 1.0)));
+        assert!(!run((vec![(0, 1.0), (2, 1.0), (3, 1.0)], 0.0)));
+        assert!(!run((vec![(0, 1.0), (2, 1.0)], 0.0)));
+        assert!(!run((vec![(0, 2.0), (2, 1.0), (3, 1.0)], 1.0)));
         reset();
     }
 
