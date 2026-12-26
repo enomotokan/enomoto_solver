@@ -1,10 +1,10 @@
-"""試作 CLQUNIT の形の乱数生成で、MIP の結果を HiGHS と比べる (比べ方は scripts/mip_fuzz_bigm.py と同じ)。
-使い方: python3 fuzz_unit.py 件数 [開始シード]
+"""係数の末尾の桁がずれた x <= y の行・鎖・詰め込みの形 (VUBAGG の誤答、試作 CLQUNIT) の乱数生成で、MIP の結果を HiGHS と比べる (比べ方は scripts/mip_fuzz_bigm.py と同じ)。
+使い方: python3 scripts/mip_fuzz_unitcoef.py 件数 [開始シード]
 - 0-1 の x_{g,j}・y_j。割り当て Σ_j x_{g,j} = 1 (か ≥ 1)、鎖 y_{j+1} ≤ y_j (たまに切れる)、x_{g,j} ≤ y_j を s x − t y ≤ 0 (s は 1/15・0.3 などの半端な数、
   t = s か s の数倍 (係数の強化で縮む)、末尾の桁だけずらすこともある)、詰め込み Σ_g x_{g,j} ≤ 1、容量の行 Σ w x ≤ c y_j
 - 係数の大きさが揃った半端な数の行 (Σ ±s x ≤ s k + 端数、一般整数の列や範囲の大きい列を混ぜる)、否定の文字の行"""
 import os, random, sys, time
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../scripts"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mip_fuzz_bigm as fb  # noqa: E402
 inf = float("inf")
 

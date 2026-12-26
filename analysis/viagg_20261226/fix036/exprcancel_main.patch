@@ -1,0 +1,110 @@
+diff --git a/python/enomoto_solver/function.py b/python/enomoto_solver/function.py
+index ea26749469..048b3ad2a6 100644
+--- a/python/enomoto_solver/function.py
++++ b/python/enomoto_solver/function.py
+@@ -25,6 +25,20 @@ _NONLINEAR_MSG = (
+ )
+ 
+ 
++def add_term(coeffs: Dict[int, float], j: int, c: float) -> None:
++    """``coeffs[j]`` に ``c`` を足す。打ち消し合って丸めの残りだけになった係数は 0 にする。
++
++    ``0.1*x + 0.2*x - 0.3*x`` の x の係数は浮動小数では 5.6e-17 になる。残すと ``5.6e-17*x <= 0`` が x を 0 に固定し、
++    恒等的に成り立つはずの制約で最適解を失う (2026-12-26、analysis/viagg_20261226)。残りとみなすのは、和の大きさが足す前の 2 つの
++    大きいほうの 1e-12 倍以下のときだけで、もともと小さい係数 (1 度しか現れないもの) はそのまま。"""
++    old = coeffs.get(j)
++    if old is None:
++        coeffs[j] = c
++        return
++    v = old + c
++    coeffs[j] = 0.0 if abs(v) <= 1e-12 * max(abs(old), abs(c)) else v
++
++
+ class Function:
+     """線形式 ``sum(coeffs[j] * x_j) + constant``。
+ 
+@@ -73,7 +87,7 @@ class Function:
+             return NotImplemented
+         coeffs = dict(self.coeffs)
+         for j, c in rhs.coeffs.items():
+-            coeffs[j] = coeffs.get(j, 0.0) + c
++            add_term(coeffs, j, c)
+         return Function(self.model, coeffs, self.constant + rhs.constant)
+ 
+     __radd__ = __add__
+@@ -87,7 +101,7 @@ class Function:
+             return NotImplemented
+         coeffs = self.coeffs
+         for j, c in rhs.coeffs.items():
+-            coeffs[j] = coeffs.get(j, 0.0) + c
++            add_term(coeffs, j, c)
+         self.constant += rhs.constant
+         return self
+ 
+@@ -98,7 +112,7 @@ class Function:
+             return NotImplemented
+         coeffs = self.coeffs
+         for j, c in rhs.coeffs.items():
+-            coeffs[j] = coeffs.get(j, 0.0) - c
++            add_term(coeffs, j, -c)
+         self.constant -= rhs.constant
+         return self
+ 
+diff --git a/src/model.rs b/src/model.rs
+index 2f5550f048..328dd77f25 100644
+--- a/src/model.rs
++++ b/src/model.rs
+@@ -31,7 +31,8 @@ pub struct PyModel {
+ 
+ /// FFI 境界から渡された `(変数番号, 係数)` の列 (Python の `Function.coeffs.items()`) を
+ /// `LinearExpr` (番号の昇順の [`Coeffs`]) に変換する。同じ番号の係数は合算し
+-/// (`x + x` と `2*x` が同じになる)、登録済み変数の範囲外の番号は `ValueError` にする。
++/// (`x + x` と `2*x` が同じになる)、打ち消し合って丸めの残りだけになったもの (足す前の大きさの 1e-12 倍以下、Python の `function.add_term` と同じ)
++/// は 0 にする。登録済み変数の範囲外の番号は `ValueError` にする。
+ fn to_linear_expr(coeffs: Vec<(usize, f64)>, constant: f64, n_vars: usize) -> PyResult<LinearExpr> {
+     let mut map: BTreeMap<usize, f64> = BTreeMap::new();
+     for (j, v) in coeffs {
+@@ -40,7 +41,12 @@ fn to_linear_expr(coeffs: Vec<(usize, f64)>, constant: f64, n_vars: usize) -> Py
+                 "variable index {j} out of range (model has {n_vars} variables)"
+             )));
+         }
+-        *map.entry(j).or_insert(0.0) += v;
++        map.entry(j)
++            .and_modify(|e| {
++                let t = *e + v;
++                *e = if t.abs() <= 1e-12 * e.abs().max(v.abs()) { 0.0 } else { t };
++            })
++            .or_insert(v);
+     }
+     Ok(LinearExpr { coeffs: map.into_iter().collect(), constant })
+ }
+diff --git a/tests/test_model.py b/tests/test_model.py
+index 87e58af168..1d3ebe1683 100644
+--- a/tests/test_model.py
++++ b/tests/test_model.py
+@@ -489,3 +489,25 @@ def test_quicksum_matches_sum():
+     M.set_objective(quicksum(xs), sense="maximize")
+     M.add_constraint(quicksum(w[i] * xs[i] for i in range(50)) <= 100)
+     assert M.solve(log=False).status == "optimal"
++
++
++def test_cancelled_coefficients_do_not_fix_variables():
++    """0.1x + 0.2x - 0.3x の丸めの残り (5.6e-17 x) が x を 0 に固定しない。もともと小さい係数はそのまま残る。"""
++    for vtype in (int, float):
++        for sense in ("<=", "=="):
++            m = Model()
++            x = m.add_variable(vtype, 0, 1)
++            y = m.add_variable(vtype, 0, 1)
++            m.set_objective(-1 * x - y)
++            e = 0.1 * x + 0.2 * x - 0.3 * x
++            m.add_constraint(e <= 0 if sense == "<=" else e == 0)
++            assert abs(m.solve().objective - (-2)) < 1e-6
++    m = Model()
++    x = m.add_variable(float, 0, 1)
++    e = 0.1 * x
++    e += 0.2 * x
++    e -= 0.3 * x
++    assert e.coeffs[0] == 0.0
++    assert quicksum([0.1 * x] * 10 + [-1 * x]).coeffs[0] == 0.0
++    assert (1e-15 * x).coeffs[0] == 1e-15
++    assert (1.0 * x - 0.999999 * x).coeffs[0] > 9e-7
