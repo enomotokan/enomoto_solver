@@ -1,0 +1,53 @@
+eilA101-2 標本 125057
+== 自前 (一番内側の関数)
+ 23.7% src/simplex/slope_intercept_dual.rs    slope_intercept_dual::price_row_dense
+  9.9% src/mip/domain.rs                      tighten_le_row<core::iter::adapters::copied::Copied<core::slice::iter::Iter<(usi
+  6.5% src/simplex/slope_intercept_dual.rs    slope_intercept_dual::solve_slope_intercept_dual_impl::<false>
+  4.3% src/mip/separation.rs                  add_col_mag
+  3.9% src/simplex/slope_intercept_dual.rs    slope_intercept_dual::chuzc1_filter::<false>
+  3.1% src/mip/clique.rs                      {closure#0}<clique::{impl#0}::retain_adjacent_rows::{closure_env#0}>
+  2.5% src/mip/clique.rs                      has
+  2.2% src/mip/clique.rs                      retain_adjacent_rows_from<clique::{impl#0}::retain_adjacent_rows::{closure_env#0
+  2.2% src/mip/domain.rs                      Domain::update_activity_mark
+  2.0% src/mip/separation.rs                  add
+  1.9% src/mip/domain.rs                      act_fin
+  1.7% src/mip/separation.rs                  <solver::SolverTwoStageLp>::separate
+  1.5% src/mip/fj.rs                          Fj::do_move ()
+  1.3% src/mip/mod.rs                         dominated_binary_fixings_b::{closure#8}
+  1.2% src/mip/cuts.rs                        cmir_terms_fast_ws
+  0.9% src/simplex/slope_intercept_dual.rs    slope_intercept_dual::price_dense_collect
+  0.9% src/mip/separation.rs                  finish_cut_impl_ws
+  0.8% src/mip/cuts.rs                        substitute_finish
+  0.8% src/simplex/slope_intercept_dual.rs    PriceMat::build
+  0.7% src/mip/cuts.rs                        eval<core::iter::adapters::map::Map<core::slice::iter::Iter<f64>, cuts::{impl#2}
+  0.7% src/mip/lcg.rs                         Engine::probe_sweep
+  0.7% src/sparse.rs                          {closure#0}
+  0.7% src/sparse.rs                          csr_mat_t_vec_into
+  0.7% src/simplex/slope_intercept_dual.rs    get
+  0.7% src/interior_point/kkt.rs              NormalKkt::factor
+== 呼び元 (一番内側の src/mip/ の関数)
+ 41.3% src/mip/lp_api.rs                      solve
+  9.9% src/mip/domain.rs                      tighten_le_row<core::iter::adapters::copied::Copied<core::slice::iter::Iter<(usi
+  4.6% src/mip/separation.rs                  add_col_mag
+  3.1% src/mip/clique.rs                      {closure#0}<clique::{impl#0}::retain_adjacent_rows::{closure_env#0}>
+  2.8% src/mip/lp_api.rs                      interior_point
+  2.5% src/mip/clique.rs                      has
+  2.2% src/mip/clique.rs                      retain_adjacent_rows_from<clique::{impl#0}::retain_adjacent_rows::{closure_env#0
+  2.2% src/mip/domain.rs                      Domain::update_activity_mark
+  2.0% src/mip/separation.rs                  add
+  1.9% src/mip/domain.rs                      act_fin
+  1.7% src/mip/separation.rs                  <solver::SolverTwoStageLp>::separate
+  1.5% src/mip/fj.rs                          Fj::do_move ()
+  1.3% src/mip/mod.rs                         dominated_binary_fixings_b::{closure#8}
+  1.2% src/mip/cuts.rs                        cmir_terms_fast_ws
+  0.9% src/mip/separation.rs                  finish_cut_impl_ws
+  0.8% src/mip/cuts.rs                        substitute_finish
+  0.7% src/mip/lcg.rs                         Engine::probe_sweep
+  0.7% src/mip/cuts.rs                        eval<core::iter::adapters::map::Map<core::slice::iter::Iter<f64>, cuts::{impl#2}
+  0.6% src/mip/fj.rs                          update_good
+  0.5% src/mip/clique.rs                      CliqueGraph::adjacent_rows
+  0.5% src/mip/prelcg.rs                      prelcg::probe_replace
+  0.5% src/mip/heur_shift.rs                  <solver::SolverTwoStageLp>::two_opt
+  0.5% src/mip/cuts.rs                        cuts::substitute_with
+  0.5% src/mip/cuts.rs                        cuts::mir_coefs_into
+  0.4% src/mip/prelcg.rs                      {closure#2}

@@ -1,0 +1,53 @@
+lotsize 標本 124742
+== 自前 (一番内側の関数)
+  8.8% src/simplex/lu.rs                      l_transpose_hyper_outMonoMaxQueue
+  4.8% src/simplex/lu.rs                      lu::factorize_flat_markowitz_routed ()
+  4.4% src/simplex/mip_lp/back.rs             mip_lp::back::surplus ()
+  3.6% src/simplex/lu.rs                      MarkowitzState::find_best_pivot
+  3.4% src/simplex/lu.rs                      seg
+  3.3% src/simplex/lu.rs                      {closure#0}
+  3.0% src/simplex/lu.rs                      lu::permute_btran_out_zeroing
+  2.7% src/simplex/slope_intercept_dual.rs    slope_intercept_dual::solve_slope_intercept_dual_impl::<true>
+  2.6% src/simplex/lu.rs                      pop
+  2.5% src/simplex/lu.rs                      MarkowitzState::eliminate
+  2.3% src/simplex.rs                         dse_exact_row_sparse
+  2.3% src/simplex/lu.rs                      axpy
+  1.8% src/simplex/lu.rs                      sorted_find
+  1.7% src/simplex/basis_kernel.rs            basis_kernel::factorize_basis
+  1.6% src/simplex/lu.rs                      FtLu::new
+  1.6% src/simplex/lu.rs                      {closure#2}MonoMaxQueue
+  1.4% src/simplex/lu.rs                      FtLu::solve_transpose_unit_work_sparse
+  1.2% src/simplex/lu.rs                      FtLu::u_transpose_sweep_heap::MonoMinQueue
+  1.1% src/simplex/lu.rs                      push
+  1.1% src/simplex/lu.rs                      FtLu::pair_r_u_permute_tracked
+  1.0% src/simplex/lu.rs                      new
+  0.9% src/simplex/lu.rs                      FtLu::permute_out ()
+  0.8% src/mip/cuts.rs                        cuts::substitute_with
+  0.8% src/simplex/slope_intercept_dual.rs    slope_intercept_dual::price_row_prefetch
+  0.8% src/simplex/lu.rs                      lu::factorize_reusing_order
+== 呼び元 (一番内側の src/mip/ の関数)
+ 80.5% src/mip/lp_api.rs                      solve
+  4.5% src/mip/mod.rs                         polish_keep_basis
+  0.9% src/mip/lp_api.rs                      basis_inverse_row
+  0.8% src/mip/cuts.rs                        cuts::substitute_with
+  0.7% src/mip/cuts.rs                        cmir_terms_fast_ws
+  0.7% src/mip/cuts.rs                        eval<core::iter::adapters::map::Map<core::slice::iter::Iter<f64>, cuts::{impl#2}
+  0.6% src/mip/cuts.rs                        cuts::snf_relaxation_with
+  0.6% src/mip/cuts.rs                        {closure#0}
+  0.5% src/mip/separation.rs                  <solver::SolverTwoStageLp>::path_aggregation_highs::<<solver::SolverTwoStageLp>:
+  0.5% src/mip/separation.rs                  <solver::SolverTwoStageLp>::separate
+  0.3% src/mip/cuts.rs                        cuts::generate_cuts_impl ()
+  0.3% src/mip/lp_api.rs                      solve_primal
+  0.3% src/mip/cuts.rs                        lifted_flow_cover_impl
+  0.3% src/mip/cmirdelta.rs                   narrow_deltas<core::iter::adapters::map::Map<core::iter::adapters::filter::Filte
+  0.3% src/mip/cuts.rs                        cmir_terms_hnfcut
+  0.2% src/mip/separation.rs                  <solver::SolverTwoStageLp>::path_aggregation::<<solver::SolverTwoStageLp>::separ
+  0.2% src/mip/separation.rs                  finish_cut_impl_ws
+  0.2% src/mip/mod.rs                         {closure#22}
+  0.2% src/mip/cuts.rs                        substitute_finish
+  0.2% src/mip/lp_api.rs                      interior_point
+  0.2% src/mip/separation.rs                  <solver::SolverTwoStageLp>::separate::{closure#29}
+  0.2% src/mip/separation.rs                  {closure#6}<mip_lp::TwoStageLp, separation::{impl#8}::separate::{closure_env#29}
+  0.1% src/mip/separation.rs                  tab_weight_reject
+  0.1% src/mip/lp_api.rs                      add_rows
+  0.1% src/mip/lp_api.rs                      reduced_costs_ref

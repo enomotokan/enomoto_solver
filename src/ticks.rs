@@ -643,6 +643,39 @@ pub fn add_raw(d: &[u64; NK]) {
     });
 }
 
+thread_local! {
+    /// [`waited`] のうち、手間の合計に足さなかった分
+    static WAITED: Cell<f64> = const { Cell::new(0.0) };
+}
+
+/// 試作 `ENOMOTO_MIP_TICKPAR=<文字の並び>` (既定は切、analysis/objub_20261226/leak_4t.md): 2 スレッド以上で、別のスレッドに任せて待った手間を
+/// 呼び手の手間 ([`total`]) に足す。どの読み手も、使った時間に当たるもの (手間の経過に割合を掛けた予算、段どうしの成果 ÷ 手間、手間あたりの秒)
+/// なので、働き手の合計でなく待った長さに当たる分 (一番長い働き手) を足す。計算の量の上限 (プロービングの上限・強分枝の反復の上限) は、
+/// どれも今までどおり合計で別に数えている。1 スレッドでは何もしない
+/// - `a`: 並列プロービング (`PRBPAR`)
+/// - `b`: 先回りの強分枝 (`PARSB`)。逐次の道筋が使った子だけを数える (使わなかった子を数えると、手間が台の混み具合で変わる)
+/// - `c`: 根の分離の並列。仕事を早い者勝ちで取る所は、割り振りで揺れないように働き手の平均にする
+pub fn tickpar(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_TICKPAR").is_some_and(|v| v.contains(c))
+}
+
+/// 別のスレッドに任せて待った手間 `ns` を、[`tickpar`] の文字 `c` があれば部分 `k` の手間に足し、なければ控えるだけにする ([`waited`])
+pub fn add_wait(c: char, k: usize, ns: f64) {
+    if !(ns > 0.0) {
+        return;
+    }
+    if tickpar(c) {
+        add(k, (ns / weights()[k]).round() as u64);
+    } else {
+        WAITED.with(|w| w.set(w.get() + ns));
+    }
+}
+
+/// このスレッドの手間と、待った手間で [`total`] に足していない分 ([`add_wait`]) の和
+pub fn total_with_wait() -> f64 {
+    total_quiet() + WAITED.with(|w| w.get())
+}
+
 /// このスレッドに手間の門が付いているか ([`install_gate`])
 pub fn has_gate() -> bool {
     HAS_GATE.with(|g| g.get())
