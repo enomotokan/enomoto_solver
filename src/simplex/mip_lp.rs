@@ -133,6 +133,8 @@ pub(crate) struct LpShare {
 /// 二段解法を使う MIP 用の LP。
 #[derive(Clone)]
 pub struct TwoStageLp {
+    /// 根の LP の最後の手 ([`Self::solve_noise_rescue`]) で解けた LP。以後の解き直し (写しも) も同じ扱いで解く
+    row_noise: bool,
     /// 行列をほかの LP と共有しているときの置き場所 (行か行の境界を変えたら外す)
     share: Option<Arc<LpShare>>,
     /// 直近の求解の最後の DSE 重み (基底位置順) と、そのときの基底。次の求解の基底が同じなら引き継ぐ
@@ -1333,6 +1335,7 @@ impl TwoStageLp {
         let shift: Vec<f64> = (0..n).map(|j| shift_of(col_lo[j], col_up[j])).collect();
         let dummy = Self::build_std(n, &sorted, row_lo, row_up, cost, col_lo, col_up, &shift, mats);
         TwoStageLp {
+            row_noise: false,
             share: None,
             n,
             rows: sorted,
@@ -3277,6 +3280,40 @@ impl TwoStageLp {
         Some(st)
     }
 
+    /// 根の LP の最後の手 (二段解法・尺度つき・内点法がすべて結論を出せなかったとき): 逸脱が丸め誤差の見積もり以下の行を実行可能と
+    /// みなす双対単体法 ([`sid::RowNoise`]) で、基底なしで解く。最適なら、元の行の違反が 1e-6 × その行の最大の係数
+    /// (1 列の 1e-6 のずれの分) + 1e-9 × 最大の項 (相対の分) 以下、列も同じ形で以下のときだけ採り、以後の解き直しも同じ扱いにする。双対実行可能な基底の
+    /// 目的値なので、違反が残っても下界としては正しい。採れなければ `None`
+    pub fn solve_noise_rescue(&mut self, lim: &SolveLimits) -> Option<LpStatus> {
+        self.drop_basis();
+        self.row_noise = true;
+        let st = self.solve_inner(lim);
+        self.status = Some(st);
+        let ok = match st {
+            LpStatus::Optimal => {
+                let over = |v: f64, l: f64, u: f64, tol: f64| !v.is_finite() || (l - v).max(v - u) > tol;
+                let bad_row = self.rows.iter().enumerate().any(|(i, r)| {
+                    let (mut v, mut coef, mut term) = (0.0f64, 1.0f64, 0.0f64);
+                    for &(j, a) in r {
+                        let t = a * self.x[j];
+                        v += t;
+                        coef = coef.max(a.abs());
+                        term = term.max(t.abs());
+                    }
+                    over(v, self.row_lo[i], self.row_up[i], 1e-6 * coef + 1e-9 * term)
+                });
+                !bad_row && (0..self.n).all(|j| !over(self.x[j], self.lo[j], self.up[j], 1e-6 + 1e-9 * self.x[j].abs()))
+            }
+            LpStatus::Infeasible | LpStatus::TimeLimit => true,
+            _ => false,
+        };
+        if !ok {
+            self.row_noise = false;
+            self.status = Some(LpStatus::Error);
+        }
+        ok.then_some(st)
+    }
+
     /// 試作 `ENOMOTO_SIMPLEX_SCALE` ([`scale_cold_on`]) の本体: 行と列の尺度を調整した写し ([`scale_factors`]) を基底なしで解き、
     /// 最適ならその基底 (尺度によらない) から元の LP を warm start で解き直す。写しが最適で終わらなければ、時間・反復の上限はそのまま返し、
     /// それ以外 (実行不能・非有界・数値の破綻など) は元の LP を基底なしで解き直す (証明・双対を元の尺度で得るため)。
@@ -4530,6 +4567,7 @@ impl TwoStageLp {
     }
 
     fn solve_inner(&mut self, lim: &SolveLimits) -> LpStatus {
+        let _noise = self.row_noise.then(sid::RowNoise::on);
         // `ENOMOTO_T_DUAL_TOL_NOISE` (既定 16): この求解の仕上げが緩めた許容で受け入れた分の差 (このスレッドで記録される) を拾う
         sid::take_polish_gap();
         let st = self.solve_inner1(lim);

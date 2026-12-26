@@ -1050,6 +1050,10 @@ thread_local! {
     /// 作業 #8 対処 5: このスレッドの直近の求解が、壊れた基底 (Farkas の証明の立たない実行不能の結論、対処 6 の `x_B` の不整合) か
     /// 反復上限で `None` を返したか (摂動を掛け直して解き直す)。
     static RESTART_BAILOUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// 直近の [`infeasibility_certified`] で、違反はあるが丸めの余裕の内だったか
+    static CERT_IN_NOISE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// [`RowNoise`] の印
+    static ROW_NOISE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// 真なら段階 A の終わり (段階 B に移る直前) で求解を打ち切り、結果を [`STAGE_A_OUT`] に置く
     /// ([`solve_stage_a`])。
     static STOP_AFTER_STAGE_A: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -3327,12 +3331,54 @@ fn infeasibility_certified(std: &StdForm, basis_pos: &[Option<usize>], nb_status
     let margin_lo = base_tol + 100.0 * f64::EPSILON * err_lo;
     let margin_hi = base_tol + 100.0 * f64::EPSILON * err_hi;
     let ok = t > hi + margin_hi || t < lo - margin_lo;
+    CERT_IN_NOISE.with(|c| c.set(!ok && (t > hi || t < lo)));
     if debug {
         eprintln!(
             "DEBUG_EXT: infeasibility certificate r={r} t={t:.6e} range=[{lo:.6e}, {hi:.6e}] margin=({margin_lo:.3e}, {margin_hi:.3e}) inf_lo(nb,basic)={inf_lo:?} inf_hi(nb,basic)={inf_hi:?} lo_examples={examples:?} certified={ok}"
         );
     }
     ok
+}
+
+/// 根の LP の最後の手 ([`RowNoise`]) 用: 行 `r` の基底変数の値 `x_B[r] = rho^T b - Σ_N (rho^T a_j) x_j` の丸め誤差の見積もり
+/// (足し合わせる項の大きさの和の `100 eps` 倍と、前処理で生じた右辺の誤差 `b_tol` の分。[`infeasibility_certified`] の余裕と同じ数え方で、相対 1e-9 の分は足さない)。
+/// 逸脱がこれ以下なら、その行の実行可能・不能はこの基底では決められない。`x(j)` は非基底列の値。
+#[inline(never)]
+fn row_value_noise(std: &StdForm, basis_pos: &[Option<usize>], rho: &[f64], x: impl Fn(usize) -> f64) -> f64 {
+    let mut g_abs = vec![0.0f64; std.n_total];
+    let (mut err, mut rhs_err) = (0.0f64, 0.0f64);
+    for i in 0..std.n_rows {
+        let ri = rho[i];
+        if ri == 0.0 {
+            continue;
+        }
+        err += (ri * std.b[i]).abs();
+        rhs_err += ri.abs() * std.b_tol.get(i).copied().unwrap_or(0.0);
+        for &(j, v) in std.rows.row(i) {
+            g_abs[j] += (ri * v).abs();
+        }
+    }
+    for j in 0..std.n_total {
+        if g_abs[j] != 0.0 && basis_pos[j].is_none() {
+            err += g_abs[j] * x(j).abs();
+        }
+    }
+    100.0 * f64::EPSILON * err + rhs_err
+}
+
+/// 生きているあいだ、このスレッドの双対単体法は、選んだ行の逸脱が丸め誤差の見積もり ([`row_value_noise`]、実行不能の証明では
+/// その余裕) 以下なら、その行を実行可能とみなす。ほかの方法で解けなかった根の LP の最後の手
+/// ([`super::mip_lp::TwoStageLp::solve_noise_rescue`]) だけが使う (analysis/lpperiter_20261225/README.md 5 節)。
+pub(crate) struct RowNoise(bool);
+impl RowNoise {
+    pub(crate) fn on() -> Self {
+        RowNoise(ROW_NOISE.with(|c| c.replace(true)))
+    }
+}
+impl Drop for RowNoise {
+    fn drop(&mut self) {
+        ROW_NOISE.with(|c| c.set(self.0));
+    }
 }
 
 /// [`infeasibility_certified`] 用: `M`-アフィン境界を実数に写す(傾きが非 0 なら傾きの符号の無限、無ければ `∓inf`)。
@@ -6374,6 +6420,8 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
             noise_on && (wr > infeas_guard_w || (w_r.slope == 0.0 && w_r.base * w_r.base <= noise_row_k2 * wr))
         }};
     }
+    // 根の LP の最後の手 ([`RowNoise`]) か
+    let row_noise = ROW_NOISE.with(|c| c.get());
     // 作業 #5 M2: 実行不能を結論する直前(`update_count == 0`)の検査。(1) `infeas_guard!` が成り立てば行を一時的に
     // 外して続ける。(2) 段階 B では `rho` による Farkas の証明([`infeasibility_certified`])が成り立つときだけ結論する
     // (段階 A は実行不能を証明しない)。成り立たなければ LU の閾値を 1 段上げて再分解・再同期し、上限なら行を外す。
@@ -6387,6 +6435,12 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
                 let certified = !guard
                     && phase != Phase::A
                     && infeasibility_certified(std, &basis_pos, &nb_status, &rho, r, |j| (affine_bound_value(cache.lower(j), f64::NEG_INFINITY), affine_bound_value(cache.upper(j), f64::INFINITY)));
+                if !certified && !guard && phase != Phase::A && row_noise && w_r.slope == 0.0 && CERT_IN_NOISE.with(|c| c.get()) {
+                    noise_feasible[basis[r]] = true;
+                    row_bounds.mark_noise(r);
+                    infeasible_rows.set(r, false);
+                    continue;
+                }
                 if !certified {
                     diag_infeas_guard += 1;
                     if noise_diag {
@@ -7056,6 +7110,23 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
         let lc_t0 = lc.now();
         timed!(profile_phases, prof_phases::BTRAN, kernel.btran_row_steps(&lu, r, &mut rho, &mut rho_steps));
         lc.add_ns(dcl::SOLVEUS, lc_t0);
+        // 根の LP の最後の手 ([`RowNoise`]): 逸脱が丸めの見積もり以下の行は、消すために小さい軸を入れず、実行可能とみなす
+        if row_noise && w_r.slope == 0.0 {
+            let e = row_value_noise(std, &basis_pos, &rho, |j| match nb_status[j] {
+                Some(NbStatus::Lower) => cache.lower(j).map_or(0.0, |a| a.base),
+                Some(NbStatus::Upper) => cache.upper(j).map_or(0.0, |a| a.base),
+                _ => 0.0,
+            });
+            if noise_diag {
+                eprintln!("DEBUG_EXT: ROW_NOISE iter={iter_idx} r={r} dev={:.3e} noise {e:.3e}", w_r.base);
+            }
+            if w_r.base.abs() <= e {
+                noise_feasible[basis[r]] = true;
+                row_bounds.mark_noise(r);
+                infeasible_rows.set(r, false);
+                continue;
+            }
+        }
         // `ENOMOTO_DSE_WEIGHT_CHECK`: 保持している重みと真の値の比較 (上の説明)
         if dse_weight_check {
             let exact_w = dot(&rho, &rho).max(dse_floor);
@@ -9789,6 +9860,7 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
     // (polish は最終段なので、主ループの M1 のように行を雑音として外すことはしない: 本物の違反を残した解を返しうるため。)
     let polish_noise_c: f64 = tunable!("ENOMOTO_T_NOISE_C", NOISE_C, f64);
     let mut polish_uncertified = 0usize;
+    let row_noise = ROW_NOISE.with(|c| c.get());
     // 作業 #5 M1/M1'(polish 版): `‖rho‖^2` が `NOISE_MIN_SQRT_W^2` を超える行だけ、逸脱と比率テストの候補に
     // 主ループと同じ雑音判定を掛ける(`‖rho‖` は PRICE の走査で求める)。`polish_col_inf_norm` は `‖a_j‖∞`(遅延構築)。
     let polish_noise_min_w: f64 = {
@@ -9852,6 +9924,11 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
                 }
                 let rho_norm = rho.iter().map(|v| v * v).sum::<f64>().sqrt();
                 if !infeasibility_certified(std, basis_pos, nb_status, &rho, r, |j| (std.lb[j], std.ub[j])) {
+                    if row_noise && CERT_IN_NOISE.with(|c| c.get()) {
+                        noise_feasible[basis[r]] = true;
+                        infeasible_rows.set(r, false);
+                        continue;
+                    }
                     polish_uncertified += 1;
                     if debug {
                         eprintln!("DEBUG_EXT: polish infeas_guard: uncertified r={r} needed={needed:.3e} |rho|={rho_norm:.3e} count={polish_uncertified}");
@@ -10446,6 +10523,19 @@ pub(super) fn polish_with_true_bounds(std: &StdForm, basis: &mut [usize], basis_
         // BTRAN: `rho = B^-T e_r`。この反復の FT 更新用に `e_tilde` も `kernel` に記録する。
         kernel.btran_row(&lu, r, &mut rho);
         kernel.btran_rows_into(&rho, &mut rho_rows);
+        // 主ループと同じ、根の LP の最後の手 ([`RowNoise`])
+        if row_noise {
+            let e = row_value_noise(std, basis_pos, &rho, |j| match nb_status[j] {
+                Some(NbStatus::Lower) => std.lb[j],
+                Some(NbStatus::Upper) => std.ub[j],
+                _ => 0.0,
+            });
+            if needed <= e {
+                noise_feasible[basis[r]] = true;
+                infeasible_rows.set(r, false);
+                continue;
+            }
+        }
 
         // 行方向の疎 PRICE: `rho` の非ゼロ行だけを走査して `a_p = rho^T A` を作る
         // (固定列は除外。基底列は除外しない)。`rho_sq` は作業 #5 の雑音判定用の `‖rho‖^2`(`|rho_i| > TOL` の行)。
