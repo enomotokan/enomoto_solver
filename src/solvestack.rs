@@ -1,17 +1,16 @@
-//! 求解を回すスレッドのスタックの大きさと、残りの見張り (analysis/memtree_20261224 の 5.26 節)。
+//! 求解を回すスレッドのスタックの残りの見張り (analysis/memtree_20261224 の 5.26 節)。
 //!
 //! 再スタートは求解の中から次の求解を呼ぶ入れ子で、1 段で約 205 KB (`solve_with` 135・`solve_problem` 40 など) を使う。再スタートの回数の上限は
-//! 既定ではない (`noconst_pre` の `rstmax`) ので、スレッドの既定の 2 MB では再スタート 6 回とサブ MIP 2 段であふれて落ちた。
-//! - 大きさは [`SOLVE_STACK`] (64 MB)。どの OS でも取るのは番地だけで、触った分しか実メモリにならない (Linux・macOS は `mmap` のスタック、Windows は
-//!   Rust の標準ライブラリが `STACK_SIZE_PARAM_IS_A_RESERVATION` で予約だけにする)。作るスレッドのスタックには `ulimit -s` の上限も効かない。
-//!   ただし `ulimit -v` と、Linux の `overcommit_memory=2` では番地の分も数えられるので、むやみに大きくしない。作れなければ呼び出し側の
-//!   スレッドで解く (下の見張りが効く)
-//! - どんな大きさでも深さに上限がなければ足りなくなるので、残りが少なければ再スタートをやめる ([`room`])。やめても今の木をそのまま続けるだけで、
-//!   答えは正しい (回数の上限に達したときと同じ)
+//! 既定ではない (`noconst_pre` の `rstmax`)。求解のスレッドのスタックは [`crate::mip::SOLVE_STACK`] に広げてあるが、深さに上限がなければ
+//! どんな大きさでも足りなくなる。広げたスレッドを作れずに呼び出し側のスレッドで解くこともある。そこで、残りが少なければ再スタートをやめる
+//! ([`room`])。やめても今の木をそのまま続けるだけで、答えは正しい (回数の上限に達したときと同じ)。
+//!
+//! 大きなスタックで取るのは番地だけで、触った分しか実メモリにならない (Linux・macOS は `mmap`、Windows は Rust の標準ライブラリが
+//! `STACK_SIZE_PARAM_IS_A_RESERVATION` で予約だけにする)。作るスレッドには `ulimit -s` の上限も効かない。ただし `ulimit -v` と、Linux の
+//! `overcommit_memory=2` では番地の分も数えられ、作れないことがある (そのときは呼び出し側のスレッドで解く)。
 
 use std::cell::Cell;
 
-pub(crate) const SOLVE_STACK: usize = 64 << 20;
 /// 大きさの分からないスレッド (呼び出し側のスレッドで解くとき) に見込む大きさ。Windows の主スレッドの既定が 1 MB
 const UNKNOWN: usize = 1 << 20;
 /// 再スタートの先の 1 段と、その中のサブ MIP・LP などのために残す分
@@ -50,7 +49,7 @@ pub(crate) fn room() -> bool {
     touch();
     let (top, size) = TOP.with(|t| t.get());
     // 試し用: 見張りの見込む大きさ (KB) を小さくする
-    let size = size.min(tunable!("ENOMOTO_T_MIP_STACK_BUDGET_KB", SOLVE_STACK >> 10, usize) << 10);
+    let size = size.min(tunable!("ENOMOTO_T_MIP_STACK_BUDGET_KB", crate::mip::SOLVE_STACK >> 10, usize) << 10);
     top.saturating_sub(here()) + RESERVE.min(size / 2) <= size
 }
 
@@ -69,12 +68,12 @@ mod tests {
     #[test]
     fn room_runs_out_before_the_stack_does() {
         std::thread::Builder::new()
-            .stack_size(SOLVE_STACK)
+            .stack_size(64 << 20)
             .spawn(|| {
                 // 大きさが分からなければ 1 MB とみなす
                 assert!(deep(2));
                 assert!(!deep(12));
-                enter(SOLVE_STACK);
+                enter(64 << 20);
                 assert!(deep(12));
                 assert!(deep(800));
                 assert!(!deep(980));

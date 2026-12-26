@@ -250,7 +250,7 @@ impl PyModel {
         let result = py.allow_threads(move || {
             let run = || crate::log::with_sink(sink, || solve_mip(&self.variables, objective, &self.constraints, root_solver, opts, settings));
             // 前処理・成分の並列求解などの rayon の並列区間も `threads` 本に収める
-            match rayon::ThreadPoolBuilder::new().num_threads(threads).stack_size(crate::solvestack::SOLVE_STACK).start_handler(|_| crate::solvestack::enter(crate::solvestack::SOLVE_STACK)).thread_name(|i| format!("enomoto-{i}")).build() {
+            match rayon::ThreadPoolBuilder::new().num_threads(threads).stack_size(crate::mip::SOLVE_STACK).start_handler(|_| crate::solvestack::enter(crate::mip::SOLVE_STACK)).thread_name(|i| format!("enomoto-{i}")).build() {
                 Ok(pool) => pool.install(run),
                 Err(_) => run(),
             }
