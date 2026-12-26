@@ -515,6 +515,7 @@ impl Shared {
     /// 木の側 (どのスレッドからでも): 目的値 `z` (定数項を含む) の暫定解が見つかった。木と同じ式で締めた打ち切り値を、`z` なら
     /// その場で書く。遅れの診断のため、LCG がまだ使っていない値と時刻を控える (`z` の有無によらず)
     pub(crate) fn note_incumbent(&self, z: f64) {
+        super::tjit(6);
         let Some(r) = *self.rule.lock().unwrap() else { return };
         let v = r.limit(z);
         // 渡し済みの値以上なら何もしない (`z` では、その場で書いた値に届いている)
