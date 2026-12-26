@@ -43,6 +43,11 @@ pub(crate) fn sr_sym_prior() -> bool {
     env_str!("ENOMOTO_MIP_ALNSSR").is_some_and(|v| v.contains('s'))
 }
 
+/// 試作 `ENOMOTO_MIP_ALNSSR` の `z`: Φ と ALNS-CP の手柄で、主ギャップを割る大きさを測り始めの max(|暫定解|, 1) に固定する
+pub(crate) fn sr_fixed_scale() -> bool {
+    env_str!("ENOMOTO_MIP_ALNSSR").is_some_and(|v| v.contains('z'))
+}
+
 pub(crate) fn budget_on() -> bool {
     val().is_some_and(|v| v.contains('b'))
 }
