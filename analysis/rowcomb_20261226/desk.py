@@ -16,16 +16,21 @@ python3 desk.py 問題 [覚えるダイブ数] [試すダイブ数] [種] [秒�
   conf: 行ごとの「同時に成り立たない 2 リテラル」の数。new1 = 元の行 1 本からは出ない、newp = 1 つを固めた元の行の伝播でも出ない (手元の抜き取り)、
         newx = newp のうち「連続列だけが打ち消し合う 2 行」(PAIRROW の守備範囲) でない行から出たもの。実際の衝突グラフそのものではなく、その代わりの見積もり
   expl: 同じ行の +t の前後がどちらも行き止まりと言った節点で、説明に要る境界の数の合計 [前, 後, 回数]
+環境変数 DESK_PRE=1 で HiGHS の前処理の後の行を使う。xcut = 締めた境界が節点の LP の解を切った節点の数 (切らない締めは LP が既に知っている)
 数え: 元の伝播の後にさらに締めた境界の数 (整数列・全体)、行き止まりの数、行を見た非零の数。覚えるダイブと試すダイブは分ける。"""
-import sys, json, time, random
+import sys, os, json, time, random
 import numpy as np, highspy
 from pathlib import Path
 from collections import defaultdict
 ROOT = Path(__file__).resolve().parents[2]; sys.path.insert(0, str(ROOT / "scripts"))
 import run_miplib_benchmark as rb
+# DESK_PD=置き場所: dumpconf.py が書いた当方の前処理の後の行 (<問題>.pre3.mps) と衝突の表 (<問題>.edges) を使い、2 文字の衝突だけを比べて confcmp.jsonl に書く
+PD = os.environ.get("DESK_PD")
 P = sys.argv[1]; NL, NT, SEED, TL = [int(x) for x in (sys.argv[2:] + ["20", "20", "1", "600"][len(sys.argv) - 2:])]
 T0 = time.time(); left = lambda: TL - (time.time() - T0)
-h = highspy.Highs(); h.setOptionValue("output_flag", False); h.setOptionValue("threads", 1); h.readModel(str(rb.fetch(P, ROOT / ".miplib_cache")))
+h = highspy.Highs(); h.setOptionValue("output_flag", False); h.setOptionValue("threads", 1); h.readModel(f"{PD}/{P}.pre3.mps" if PD else str(rb.fetch(P, ROOT / ".miplib_cache")))
+PRE = os.environ.get("DESK_PRE") == "1"  # 1: HiGHS の前処理の後の行で数える (前処理で済む分を除く)。出力は desk_pre.jsonl
+if PRE: h.presolve(); PLP = h.getPresolvedLp(); h = highspy.Highs(); h.setOptionValue("output_flag", False); h.setOptionValue("threads", 1); h.passModel(PLP)
 lp = h.getLp(); n, m = lp.num_col_, lp.num_row_; A = lp.a_matrix_; st, ix, va = map(np.array, (A.start_, A.index_, A.value_))
 LO, UP, RL, RU = (np.array(x, float) for x in (lp.col_lower_, lp.col_upper_, lp.row_lower_, lp.row_upper_)); INF = 1e20
 for a in (LO, UP, RL, RU): a[a <= -INF] = -np.inf; a[a >= INF] = np.inf
@@ -162,7 +167,7 @@ def mir(v, b):
             q = sl / max(abs(a) for a in y.values())
             if best is None or q < best[0]: best = (q, y, r)
     return best and best[1:]
-def lits2(v, b, lim=3000):
+def lits2(v, b, lim=200000):
     """同時に成り立たない 2 リテラル (列, 値) の組"""
     ma = minact(v)
     if not np.isfinite(ma): return set()
@@ -214,7 +219,7 @@ def arm_pre(tmax, strong=False):
             cur, k, v, rhs, gain, conly = best; used.add(k)
             if strong: v, rhs = gcdr(*tighten(v, rhs))
             if not v: break
-            C.append((cur, dict(v), rhs, conly and len(used) == 2))
+            C.append((cur, dict(v), rhs, (len(used) == 2) + (conly and len(used) == 2)))
             if len(v) > NNZ or time.time() - t > tmax: break
     return pick(C), dict(starts=done, all_starts=len(order), cands=len(C)), None if strong else pick(C, 20 * NNZ)
 
@@ -337,10 +342,82 @@ for k, f in (("pre", lambda: arm_pre(max(10.0, 0.1 * TB))), ("pres", lambda: arm
     t = time.time(); ARMS[k], info[k], *al = f(); info[k].update(rows=ARMS[k].k, nnz=ARMS[k].nnz, secs=round(time.time() - t, 1))
     if al and al[0]: ARMS[k + "a"] = al[0]; info[k + "a"] = dict(rows=al[0].k, nnz=al[0].nnz)
 
+if PD:
+    G = set(); IB = []; OKC = set(); skipped = 0; T1 = time.time()
+    for l in open(f"{PD}/{P}.edges"):
+        t = l.split()
+        if t[0] == "E": G.add((int(t[1]), int(t[2])))
+        elif t[0] == "C" and t[6] == "1" and float(t[4]) == 0 and float(t[5]) == 1: OKC.add(int(t[1]))  # 診断が組を書き出す列 (残った列で尺度 1)
+        elif t[0] == "X" and t[1] == "edges_skipped": skipped = 1
+        elif t[0] == "I": IB.append((2 * int(t[1]) + (1 - int(t[2])), int(t[3]), int(t[4]), float(t[5])))
+    ea = np.array(list(G), int).reshape(-1, 2); ib = np.array(IB, float).reshape(-1, 4); il, ik, iu = (ib[:, q].astype(int) for q in range(3))
+    code = lambda q: 2 * q[0] + (1 - q[1])  # 文字: 2j = (x_j = 1)、2j + 1 = (x_j = 0)
+    # 表にない長い行の組: 行ごとの重みで直に見る (1 行の中の 2 文字が同時に成り立たないか)
+    side_w = []
+    for i in range(m):
+        for sg in (1.0, -1.0):
+            if not np.isfinite(side(i, sg)): continue
+            v = {j: sg * a for j, a in rowd[i].items()}; ma = minact(v)
+            if np.isfinite(ma): side_w.append(({code((j, int(a > 0))): abs(a) for j, a in v.items() if BIN[j]}, side(i, sg) - ma + 1e-6 * max(1, abs(side(i, sg)))))
+    lit_r = defaultdict(list)
+    for t, (w, _) in enumerate(side_w):
+        for q in w: lit_r[q].append(t)
+    def inrow(a, c):
+        A, B = lit_r.get(a, ()), lit_r.get(c, ())
+        if len(A) > len(B): a, c, A = c, a, B
+        return any(c in side_w[t][0] and side_w[t][0][a] + side_w[t][0][c] > side_w[t][1] for t in A)
+    PR2 = {}
+    def forced(a, graph):
+        """文字 a を仮定して行 (graph なら表と含意も) を不動点まで伝播。返り値: 偽になる文字の印 (矛盾なら None)"""
+        if (a, graph) in PR2: return PR2[a, graph]
+        lo, up = lo0.copy(), up0.copy(); lo[a // 2] = up[a // 2] = 1 - a % 2; ok = True
+        while ok:
+            ok, _ = fixpoint([BASE], lo, up)
+            if not ok or not graph: break
+            tr = np.zeros(2 * n, bool); tr[0::2] = BIN & (lo > 0.5); tr[1::2] = BIN & (up < 0.5); fa = np.concatenate([ea[tr[ea[:, 0]], 1], ea[tr[ea[:, 1]], 0]])
+            l2, u2 = lo.copy(), up.copy(); u2[fa[fa % 2 == 0] // 2] = 0; l2[fa[fa % 2 == 1] // 2] = 1
+            on = tr[il]; z = on & (iu == 1); np.minimum.at(u2, ik[z], ib[z, 3]); z = on & (iu == 0); np.maximum.at(l2, ik[z], ib[z, 3])
+            if (l2 > u2 + 1e-6 * np.maximum(1, np.abs(u2))).any(): ok = False; break
+            np.minimum(l2, u2, out=l2)
+            if (l2 <= lo + 1e-9).all() and (u2 >= up - 1e-9).all(): break
+            lo, up = l2, u2
+        res = None
+        if ok: fz = np.zeros(2 * n, bool); fz[0::2] = up < 0.5; fz[1::2] = lo > 0.5; res = np.packbits(fz)
+        PR2[a, graph] = res; return res
+    def drv(a, c, graph):
+        for p, q in ((a, c), (c, a)):
+            f = forced(p, graph)
+            if f is None or f[q >> 3] >> (7 - (q & 7)) & 1: return True
+        return False
+    out = dict(p=P, m=m, n=n, graph=len(G), implied=len(IB), skipped=skipped, nbin=int(BIN.sum()), okbin=int(sum(BIN[j] for j in OKC)), arms={})
+    BUD = float(os.environ.get("DESK_PDT", "300"))
+    for k in ("pre", "pres", "pagg", "learn", "proof", "prea"):
+        t = time.time(); L = {}; cutl = 0
+        for v, b, pr in ARMS[k].raw:
+            for a, c in lits2(v, b):
+                a, c = sorted((code(a), code(c))); L[a, c] = max(L.get((a, c), 0), int(pr or 0))
+            if len(L) > 3 * 10**6: cutl = 1; break
+        q = dict(rows=ARMS[k].k, pairs=len(L), cut=cutl, unknown=0, not_table=0, not_row=0, two=0, probed=0, not_prop=0, not_prop_graph=0, npg_two=0)
+        N = [(e, pr) for e, pr in L.items() if e not in G]; z = len(N); N = [t for t in N if t[0][0] // 2 in OKC and t[0][1] // 2 in OKC]; q["unknown"] = z - len(N); q["not_table"] = len(N); N = [(e, pr) for e, pr in N if not inrow(*e)]; q["not_row"] = len(N); q["two"] = sum(pr > 0 for _, pr in N)
+        random.Random(SEED).shuffle(N)
+        new = []
+        for (a, c), pr in N:
+            if time.time() - t > BUD: break
+            q["probed"] += 1; q["not_prop"] += not drv(a, c, False); z = not drv(a, c, True); q["not_prop_graph"] += z; q["npg_two"] += z and pr > 0
+            if z and len(new) < 5000: new.append((a, c))
+        # 抜き取りの確かめ: 2 文字を固めた LP が不能か
+        q["lp"] = [0, 0]; big = {}
+        for a, c in new[:20]:
+            lo, up = lo0.copy(), up0.copy()
+            for z in (a, c): lo[z // 2] = up[z // 2] = 1 - z % 2
+            st_ = lpsolve(lo, up)[0]; q["lp"][0] += st_ == "inf"; q["lp"][1] += st_ == "ok"
+        q["cols"] = len({z // 2 for e in new for z in e}); q["ex"] = new[:3]
+        q["secs"] = round(time.time() - t, 1); out["arms"][k] = q; print(P, k, q, flush=True)
+    open(Path(__file__).with_name("confcmp.jsonl"), "a").write(json.dumps(out, default=float) + "\n"); sys.exit()
 E1 = set()
 for i in range(m):
     for sg in (1.0, -1.0):
-        if np.isfinite(side(i, sg)): E1 |= lits2({j: sg * a for j, a in rowd[i].items()}, side(i, sg))
+        if np.isfinite(side(i, sg)) and len(E1) < 2 * 10**6: E1 |= lits2({j: sg * a for j, a in rowd[i].items()}, side(i, sg))
 PRB = {}
 def probed(a, b):
     """リテラル a を固めた元の行の伝播で b が否定されるか"""
@@ -350,12 +427,13 @@ def probed(a, b):
 def conf(R, tb):
     t = time.time(); o = dict(rows2=0, pairs=0, new1=0, probed=0, newp=0, newx=0); seen = set()
     for v, b, pr in R.raw:
+        if len(seen) > 2 * 10**6 or time.time() - t > 5 * tb: o["cut"] = 1; break
         L = lits2(v, b); o["rows2"] += bool(L); L -= seen; seen |= L; o["pairs"] += len(L)
         for a, c in L - E1:
             o["new1"] += 1
             if time.time() - t < tb:
                 o["probed"] += 1
-                if not probed(a, c) and not probed(c, a): o["newp"] += 1; o["newx"] += not pr
+                if not probed(a, c) and not probed(c, a): o["newp"] += 1; o["newx"] += pr != 2
     return o
 for k in list(ARMS):
     if k in ("prea", "chaina"): continue
@@ -365,7 +443,7 @@ for k in list(ARMS):
     info[k].update(tightened=nt, gcd_stronger=ng, mir=len(mm)); ARMS[k + "+t"], ARMS[k + "+g"], ARMS[k + "+m"] = mk(t), mk(g), mk(g + mm)
     if k != "proof" or R: info[k]["conf"] = {"raw": conf(ARMS[k], 0.01 * TB), "+t": conf(ARMS[k + "+t"], 0.01 * TB), "+m": conf(ARMS[k + "+m"], 0.01 * TB)}
 # 正しさの確かめ: HiGHS の解 (20 秒) を、どの腕の行も切らないこと
-hh = highspy.Highs(); hh.setOptionValue("output_flag", False); hh.setOptionValue("threads", 1); hh.setOptionValue("time_limit", 20.0); hh.readModel(str(rb.fetch(P, ROOT / ".miplib_cache"))); hh.run()
+hh = highspy.Highs(); hh.setOptionValue("output_flag", False); hh.setOptionValue("threads", 1); hh.setOptionValue("time_limit", 20.0); (hh.passModel(PLP) if PRE else hh.readModel(str(rb.fetch(P, ROOT / ".miplib_cache")))); hh.run()
 xs = np.array(hh.getSolution().col_value) if hh.getInfo().primal_solution_status == 2 else None; cutoff = {}
 if xs is not None:
     for k, R in ARMS.items():
@@ -383,7 +461,10 @@ for k, R in ARMS.items():
     key = tuple((tuple(sorted(v.items())), b) for v, b, _ in R.raw); SAME[k] = REP.setdefault(key, k)
 EX = {}
 res = {k: dict(tight_int=0, tight=0, dead=0, nodes_hit=0, work=0) for k in ARMS}; base = dict(nodes=0, prop_dead=0, lp_dead=0, work=0); RT = {k: 0 for k in ARMS}
+DV = [0]; FIRST = {}; END = {}  # FIRST[腕, ダイブ] = 腕が最初に行き止まりと言った深さ
 def test(lo, up, dep, w, r):
+    if dep == 1: DV[0] += 1
+    END[DV[0]] = (dep, "prop" if lo is None else r[0])
     base["nodes"] += 1; base["work"] += w
     if lo is None: base["prop_dead"] += 1; return
     dead = r[0] == "inf"; base["lp_dead"] += dead
@@ -401,7 +482,7 @@ def test(lo, up, dep, w, r):
             if ok and not ((a > l1 + 1e-6) | (b < u1 - 1e-6)).any(): continue
         q["nodes_hit"] += 1
         if not ok:
-            q["dead"] += 1
+            q["dead"] += 1; FIRST.setdefault((k, DV[0]), dep)
             if k + "+t" in ARMS:
                 for v, b, _ in s.raw:
                     e = expl(v, b, lo, up)
@@ -410,8 +491,16 @@ def test(lo, up, dep, w, r):
                         if e2 is not None: z[0] += e; z[1] += e2; z[2] += 1
             if r[0] == "ok": RT[k] += 1  # LP は実行可能と言った節点の行き止まり (整数の丸めの得。0 でなくてよい)
         else:
+            if r[0] == "ok":  # 節点の LP の解を、新しい境界が切るか (根の分だけで切れるものは除く)
+                x = r[1]; e = 1e-6 * np.maximum(1, np.abs(x)); c = ((x < a - e) & (x >= l1 - e)) | ((x > b + e) & (x <= u1 + e))
+                q["xcut"] = q.get("xcut", 0) + bool(c.any()); q["xcutb"] = q.get("xcutb", 0) + int(c.sum())
             d = (a > l1 + 1e-6).astype(int) + (b < u1 - 1e-6); q["tight"] += int(d.sum()); q["tight_int"] += int(d[INT].sum())
 qt = dives(NT, random.Random(SEED + 1000), test)
 for k, q in SAME.items(): res[k], RT[k] = res[q], RT[q]
+for k, s in ARMS.items():
+    z = [(d, f, *END[d]) for (kk, d), f in FIRST.items() if kk == SAME[k]]
+    # [行き止まりを見つけたダイブ, うち終わりの LP の行き止まりと同じ節点, それより前の節点, 省けた LP の数]
+    res[k] = dict(res[k], dv=[len(z), sum(f == e for _, f, e, _ in z), sum(f < e for _, f, e, _ in z), sum(e - f + (t != "prop") for _, f, e, t in z)])
+base["ends"] = {t: sum(q == t for _, q in END.values()) for t in ("prop", "inf", "ok", "?")}
 out = dict(p=P, seed=SEED, m=m, n=n, nnz=NNZ, dives=[ql, qt], learn=lst, base=base, info=info, res=res, dead_lp_ok=RT, root=rootc, expl=EX, sol=xs is not None, cuts_solution=cutoff, secs=round(time.time() - T0, 1))
-open(Path(__file__).with_name("desk.jsonl"), "a").write(json.dumps(out, default=float) + "\n"); print(json.dumps(out, default=float))
+open(Path(__file__).with_name("desk_pre.jsonl" if PRE else "desk.jsonl"), "a").write(json.dumps(out, default=float) + "\n"); print(json.dumps(out, default=float))
