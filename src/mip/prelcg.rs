@@ -2967,6 +2967,17 @@ fn prbpar_pass(pa: &MipProblem, dom: &Domain, phase: &[f64], eng: &mut Engine, c
     k
 }
 
+/// [`lcg_probe`] を、前処理の流れの外の問題 (列は同じで、打ち切り値の行を足した写し。[`super::objub::bounds`]) にかける。前の回の使い回し
+/// ([`PRB_LAST`]) は行の違いを見ないので外して戻し、「この求解の最初の `P`」の印も元に戻す
+pub(crate) fn isolated_probe(p0: &MipProblem, verbose: bool, tag: &str) -> LcgProbe {
+    let last = PRB_LAST.with(|c| c.borrow_mut().take());
+    let done = super::PRBEXT_P_DONE.with(|c| c.get());
+    let r = lcg_probe(p0, verbose, tag);
+    super::PRBEXT_P_DONE.with(|c| c.set(done));
+    PRB_LAST.with(|c| *c.borrow_mut() = last);
+    r
+}
+
 /// [`lcg_probe`] の結果
 pub(crate) struct LcgProbe {
     pub out: ProbeOut,

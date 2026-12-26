@@ -4246,6 +4246,44 @@ thread_local! {
     pub(crate) static LU_CAL: std::cell::Cell<[u64; 4]> = const { std::cell::Cell::new([0; 4]) };
 }
 
+thread_local! {
+    /// 試作 `ENOMOTO_LU_TINY_ROOT` ([`TinyRoot`]): このスレッドが主の根の最初の LP を解いている間だけ真 (写しを解く別スレッドにも渡す)
+    static TINY_ROOT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// [`TINY_ROOT`] の今の値
+pub(crate) fn tiny_root() -> bool {
+    TINY_ROOT.with(|c| c.get())
+}
+
+/// 試作 `ENOMOTO_LU_TINY_ROOT=1` (既定では使わない、analysis/lpperiter_20261225/README.md 3 節)
+#[inline]
+fn tiny_root_on() -> bool {
+    static V: OnceLock<bool> = OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_LU_TINY_ROOT").is_some_and(|v| v != "0"))
+}
+
+/// いま FTRAN・BTRAN の 1e-14 以下の値を捨てる区間か
+#[inline]
+fn tiny_root_now() -> bool {
+    tiny_root_on() && tiny_root()
+}
+
+/// 試作 `ENOMOTO_LU_TINY_ROOT`: 主の根の最初の LP (再スタートの後も) を解く間だけ、`ENOMOTO_LU_TINY_HS=1i`・`ENOMOTO_LU_BTRAN_TINY=1` と
+/// 同じ切り捨てを入れる。抜けるとき ([`Drop`]) に前の値へ戻すので、カットの後の LP・子の LP・ダイブは既定のまま
+pub(crate) struct TinyRoot(bool);
+impl TinyRoot {
+    /// 印を `v` にする (別スレッドでは、渡す側の [`tiny_root`] の値を置く)
+    pub(crate) fn put(v: bool) -> Self {
+        TinyRoot(TINY_ROOT.with(|c| c.replace(v)))
+    }
+}
+impl Drop for TinyRoot {
+    fn drop(&mut self) {
+        TINY_ROOT.with(|c| c.set(self.0));
+    }
+}
+
 /// 試作 `ENOMOTO_LU_TINY_HS` (既定では使わない。analysis/lpgap_20261126/README.md): FTRAN・BTRAN の結果と新しい eta の
 /// 絶対値 1e-14 (HiGHS の `kHighsTiny`) 未満の値を 0 にする。[`tiny_drop`] (`ENOMOTO_TINY`) と違って超疎の経路
 /// ([`FtLu::u_hyper_ok`]・BTRAN の超疎) を切らず、書き出す点 (置換の最終段・非ゼロ一覧) と `U` 段の走査の起点の判定でだけ落とす
@@ -4253,7 +4291,8 @@ thread_local! {
 #[inline]
 pub(crate) fn tiny_hs() -> f64 {
     static V: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
-    *V.get_or_init(|| if env_str!("ENOMOTO_LU_TINY_HS").is_some_and(|v| v != "0" && !v.contains('r')) { 1e-14 } else { 0.0 })
+    let v = *V.get_or_init(|| if env_str!("ENOMOTO_LU_TINY_HS").is_some_and(|v| v != "0" && !v.contains('r')) { 1e-14 } else { 0.0 });
+    if tiny_root_now() { 1e-14 } else { v }
 }
 
 /// `ENOMOTO_LU_TINY_HS` に `r` があれば、書き出す点の切り捨てを絶対 1e-14 でなく「1e-14 × そのベクトルの最大の絶対値」(相対) で行う
@@ -4269,7 +4308,8 @@ pub(crate) fn tiny_hs_rel() -> bool {
 #[inline]
 fn tiny_in() -> f64 {
     static V: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
-    *V.get_or_init(|| if env_str!("ENOMOTO_LU_TINY_HS").is_some_and(|v| v.contains('i')) { 1e-14 } else { 0.0 })
+    let v = *V.get_or_init(|| if env_str!("ENOMOTO_LU_TINY_HS").is_some_and(|v| v.contains('i')) { 1e-14 } else { 0.0 });
+    if tiny_root_now() { 1e-14 } else { v }
 }
 
 /// 試作 `ENOMOTO_LU_RETA_TICK` (既定オフ、analysis/lpiter_20261127/README.md): 再分解の時計に `R` eta を 1 本たどる手間を足す
@@ -4289,7 +4329,7 @@ pub(crate) fn tiny_cnt_on() -> bool {
     static V: OnceLock<bool> = OnceLock::new();
     *V.get_or_init(|| env_str!("ENOMOTO_DEBUG_LU_TINYCNT").is_some())
 }
-/// 診断 `ENOMOTO_DEBUG_LU_TINYCNT`: 双対の求解 1 回ごとに [`TINY_CNT`] を 1 行出す (`LUTINY m 微秒 数え 8 つ`)
+/// 診断 `ENOMOTO_DEBUG_LU_TINYCNT`: 双対の求解 1 回ごとに [`TINY_CNT`] を 1 行出す (`LUTINY m 微秒 数え 8 つ root 印`)
 pub(crate) struct TinyLog(Option<(usize, std::time::Instant)>);
 impl TinyLog {
     pub(crate) fn new(m: usize) -> Self {
@@ -4303,7 +4343,7 @@ impl Drop for TinyLog {
     fn drop(&mut self) {
         if let Some((m, t)) = self.0 {
             let a = TINY_CNT.with(|c| c.get());
-            eprintln!("LUTINY {m} {} {}", t.elapsed().as_micros(), a.map(|v| v.to_string()).join(" "));
+            eprintln!("LUTINY {m} {} {} root {}", t.elapsed().as_micros(), a.map(|v| v.to_string()).join(" "), tiny_root() as u8);
         }
     }
 }
@@ -4342,7 +4382,8 @@ fn u_drop(v: &mut f64, tin: f64, nnz: impl FnOnce() -> usize) -> bool {
 #[inline]
 fn btran_tin() -> f64 {
     static V: OnceLock<f64> = OnceLock::new();
-    *V.get_or_init(|| if env_str!("ENOMOTO_LU_BTRAN_TINY").is_some_and(|v| v != "0") { 1e-14 } else { 0.0 })
+    let v = *V.get_or_init(|| if env_str!("ENOMOTO_LU_BTRAN_TINY").is_some_and(|v| v != "0") { 1e-14 } else { 0.0 });
+    if tiny_root_now() { 1e-14 } else { v }
 }
 
 /// 試作 `ENOMOTO_LU_BTRAN_UT` (既定オフ、analysis/lpiter_20261127 10 節): BTRAN の `U^T` の全走査 (`u_transpose_sweep*`) で、散布した行ごとに
@@ -4599,6 +4640,12 @@ fn clear_r_seeds(gp_a: &mut Option<&mut GpScratch>, gp_b: &mut Option<&mut GpScr
 /// 1 本スレッドを起こして終わったら消す (rayon のワーカーは join の後もしばらく仕事を探して回り続け、主スレッドの
 /// 後続の段を遅くした)。`0` で `rayon::join`。
 fn par_join<A: FnOnce() -> RA + Send, B: FnOnce() -> RB + Send, RA: Send, RB: Send>(a: A, b: B) -> (RA, RB) {
+    // 別スレッドにも試作 `ENOMOTO_LU_TINY_ROOT` の印を渡す
+    let tr = tiny_root();
+    let b = move || {
+        let _tr = TinyRoot::put(tr);
+        b()
+    };
     if tunable!("ENOMOTO_T_PAR_FTRAN_SCOPED", 1u8, u8) != 0 {
         std::thread::scope(|sc| {
             let hb = sc.spawn(b);
