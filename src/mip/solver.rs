@@ -7814,6 +7814,7 @@ impl Portfolio {
     /// 目的値 `z` (刈りに使う値、漏れの見積りが入りうる) と、同じ解の見積りのない目的値 `raw` (c^T x) を知らせる
     pub(crate) fn publish_raw(&self, z: f64, raw: f64) {
         use std::sync::atomic::Ordering;
+        super::tjit(2);
         let mut pair = self.best_pair.lock().unwrap();
         if z < f64::from_bits(self.best.load(Ordering::Acquire)) {
             self.best.store(z.to_bits(), Ordering::Release);
@@ -13568,6 +13569,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// 解 `x` (整数列は丸める) を暫定解として試す。採用したら真。
     pub(super) fn try_incumbent(&mut self, mut x: Vec<f64>) -> bool {
+        super::tjit(3);
         // 試作 `ENOMOTO_MIP_TUBR` の `l`・`s`: I' が丸めで行に反するなら、I' 以外を固定した繊維の LP で I' を整数の頂点にする
         if tubr_on() {
             if let Some(y) = self.tubr_lift(&x) {
