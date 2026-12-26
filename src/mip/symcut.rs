@@ -15,7 +15,7 @@
 //! 軌道をまとめた固定は推論だけで F(P0) を変えない (GLOBALFIX の `a` がこれを大域に入れても同じ)。
 //!
 //! カットや締めが対称性を崩す推論に頼っていれば F(P) = F(P0) が言えない。そこで、外側の求解がまだ一度も木に入っていない再スタートで、オービトープも lex の行もなく、
-//! (一度でもあれば、以後ずっと。[`taint`]) 生成元が P0 で確かめられている (か、前の再スタートでこの確かめを通った) ときだけ使う ([`arm`])。
+//! (一度でもあれば、以後ずっと。[`taint`]) 生成元が P0 で確かめられている (か、前の再スタートでこの確かめを通った) ときだけ使う ([`trusted`])。
 use super::problem::MipProblem;
 use super::symmetry::row_hash;
 use crate::fixhash::{HashMap, HashSet};
@@ -111,25 +111,71 @@ pub(crate) fn taint() {
     }
 }
 
-/// 再スタートの直前に呼ぶ。`p` は解いていた問題、`root` は木に入る前か
-pub(crate) fn arm(p: &MipProblem, root: bool) {
-    ARMED.with(|a| *a.borrow_mut() = None);
+/// 解いていた問題 `p` の F(P0) を自分に写すと言える生成元。`root` は木に入る前か。使えない場合 (モジュールの説明) は空
+fn trusted(p: &MipProblem, root: bool) -> Vec<Vec<usize>> {
     TREE.with(|t| t.set(t.get() || !root));
-    STAGES.with(|s| s.borrow_mut().clear());
     let some = |t: &'static std::thread::LocalKey<RefCell<Option<std::rc::Rc<Vec<Vec<usize>>>>>>| t.with(|t| t.borrow().clone()).filter(|g| !g.is_empty());
     let orb = super::ORBITOPES.with(|t| t.borrow().as_ref().is_some_and(|o| !o.is_empty()));
     if orb || some(&super::SYM_LEX_GENS).is_some() || super::clrsym::applied() {
         TREE.with(|t| t.set(true));
     }
-    let Some(gens) = some(&super::SYM_OF_GENS) else { return };
-    if !on() || TREE.with(|t| t.get()) || other_sym_flags() {
-        return;
+    let Some(gens) = some(&super::SYM_OF_GENS) else { return Vec::new() };
+    if TREE.with(|t| t.get()) || other_sym_flags() {
+        return Vec::new();
     }
-    let ok: Vec<Vec<usize>> = PASSED.with(|q| {
+    PASSED.with(|q| {
         let q = q.borrow();
         gens.iter().filter(|g| q.contains(g) || !super::symmetry::verify_generators(p, std::slice::from_ref(g)).is_empty()).cloned().collect()
-    });
-    ARMED.with(|a| *a.borrow_mut() = Some((p.n, ok)));
+    })
+}
+
+/// 再スタートの直前に呼ぶ。`p` は解いていた問題、`root` は木に入る前か
+pub(crate) fn arm(p: &MipProblem, root: bool) {
+    ARMED.with(|a| *a.borrow_mut() = None);
+    STAGES.with(|s| s.borrow_mut().clear());
+    let ok = trusted(p, root);
+    if on() && !ok.is_empty() {
+        ARMED.with(|a| *a.borrow_mut() = Some((p.n, ok)));
+    }
+}
+
+/// 試作 `ENOMOTO_MIP_SYMFIXW` (既定は切、`1` で使う): 再スタートの問題の境界の締めを、対称性の軌道で広げる
+pub(crate) fn widen_on() -> bool {
+    env_str!("ENOMOTO_MIP_SYMFIXW").is_some_and(|v| !matches!(v, "" | "0" | "off"))
+}
+
+/// [`widen_on`]: 再スタートの問題 `q` の境界のうち、解いていた問題 `p` より締まったものを、使ってよい生成元の軌道で閉じるまで広げる。
+///
+/// 理屈: 木に入る前の大域の締めは推論だけから出ているので、F(P0) の全部の点で成り立つ。g が F(P0) を自分に写すなら、g で写した締めも全部の点で
+/// 成り立つ。片側だけを選ぶ締め (オービトープなど) が混ざりうるときは [`trusted`] が空を返すので広げない。
+/// 返りは (広げた境界の数, 新たに固定になった整数列の数, 使った生成元の数, 下限が上限を越えるので置かなかった数)
+pub(crate) fn widen(p: &MipProblem, q: &mut MipProblem, root: bool) -> (usize, usize, usize, usize) {
+    let gens = trusted(p, root);
+    if gens.is_empty() || q.n != p.n || gens.iter().any(|g| g.len() != p.n) {
+        return (0, 0, gens.len(), 0);
+    }
+    let (mut added, mut fixed, mut crossed) = (0, 0, 0);
+    let mut queue: Vec<usize> = (0..p.n).filter(|&j| q.col_lo[j] > p.col_lo[j] || q.col_up[j] < p.col_up[j]).collect();
+    // 締めは単調で、写した先の値は元の締めの値のどれかなので止まる
+    while let Some(j) = queue.pop() {
+        for g in &gens {
+            let k = g[j];
+            let (l, u) = (q.col_lo[k].max(q.col_lo[j]), q.col_up[k].min(q.col_up[j]));
+            if k == j || (l == q.col_lo[k] && u == q.col_up[k]) {
+                continue;
+            }
+            if l > u {
+                crossed += 1;
+                continue;
+            }
+            fixed += usize::from(q.is_int[k] && l == u && q.col_lo[k] < q.col_up[k]);
+            q.col_lo[k] = l;
+            q.col_up[k] = u;
+            added += 1;
+            queue.push(k);
+        }
+    }
+    (added, fixed, gens.len(), crossed)
 }
 
 /// 再スタートの問題 `p` から固定の列を落とすとき ([`super::restart_drop_fixed`])、使ってよい生成元を詰めた番号に写す (`keep` は残す列、
@@ -401,6 +447,24 @@ mod tests {
         assert!(!run((vec![(0, 1.0), (2, 1.0), (3, 1.0)], 0.0)));
         assert!(!run((vec![(0, 1.0), (2, 1.0)], 0.0)));
         assert!(!run((vec![(0, 2.0), (2, 1.0), (3, 1.0)], 1.0)));
+        reset();
+    }
+
+    /// 片側だけの固定を軌道で閉じるまで広げる。木に入った後は広げない
+    #[test]
+    fn root_fixings_are_widened_along_the_orbits() {
+        reset();
+        let p = prob(vec![1.0; 4], vec![(vec![(0, 1.0), (1, 1.0), (2, 1.0), (3, 2.0)], 2.0)]);
+        super::super::SYM_OF_GENS.with(|t| *t.borrow_mut() = Some(std::rc::Rc::new(vec![vec![1, 2, 0, 3]])));
+        let start = prob(vec![0.0, 1.0, 1.0, 1.0], vec![]);
+        let mut q = start.clone();
+        assert_eq!(widen(&p, &mut q, true), (2, 2, 1, 0));
+        assert_eq!(q.col_up, [0.0, 0.0, 0.0, 1.0]);
+        let mut q = start.clone();
+        assert_eq!(widen(&p, &mut q, false).0, 0);
+        assert_eq!(widen(&p, &mut q, true).0, 0);
+        assert_eq!(q.col_up, start.col_up);
+        super::super::SYM_OF_GENS.with(|t| *t.borrow_mut() = None);
         reset();
     }
 
