@@ -443,6 +443,10 @@ ropmin を抜いた 14 値 (`b3,b4-ropmin,b9`) と既定を、種 1〜6・120 �
 
 新しい種では遅さが続かないので、種 1・2 の遅さは揺れとみる。区間は広く、mas74 は ±20% ほどの差までは見分けられない。
 
+### 11.6.2 既定化のしかた (承認の後)
+
+`git apply analysis/noconst_20261224/default_on.patch` (src と check_default.py の説明) の後、`default_on_history.md` を `docs/improvement_history.md` の末尾に足す。どちらも `★承認の言葉★` を埋める。履歴を分けたのは、末尾が先端の動くたびにぶつかるため。`noconst_pre.rs` か前処理・解探しの src が変わっていれば、検査をやり直す。
+
 ### 11.7 測っていないこと
 
 - 20 個と重ねた形の 1T の秒 (手間だけ)。300 秒より長い求解。
