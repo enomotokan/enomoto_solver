@@ -130,6 +130,13 @@ pub(crate) fn learned_for_enum(n: usize) -> Vec<Vec<Lit>> {
     ST.with(|st| st.borrow().as_ref().filter(|s| s.n == n && !s.obj_dep).map(|s| s.valid.iter().filter(|c| c.len() >= 2).cloned().collect()).unwrap_or_default())
 }
 
+/// 試作 `ENOMOTO_MIP_IMPLKEEP` (既定は切、analysis/lightprobe_20261226): プロービングで見つけた片側の含意を、LCG の探索役 ([`engine_knowledge`]) まで渡す。
+/// `k` = 前処理のかけ直しに引き継ぐ (なければ、かけ直しの後のプロービングは空の表から始まる)、`p` = 巡の間に見つけた分を次の巡から使う。
+/// 30n20b8 で固定が 202 列増えるが、解くのは遅くなる
+pub(crate) fn implkeep(c: char) -> bool {
+    env_str!("ENOMOTO_MIP_IMPLKEEP").is_some_and(|v| v.contains(c))
+}
+
 /// `PQ` (プロービングの融合の段 3): LCG の探索役の定義域に、問題の衝突の組と片側の含意 (理由つき) を入れる ([`super::lcg::Engine::new`])
 pub(crate) fn engine_knowledge() -> bool {
     has('P') && has('Q')
@@ -3136,6 +3143,7 @@ pub(crate) fn lcg_probe(p0: &MipProblem, verbose: bool, tag: &str) -> LcgProbe {
         // 試作 `ENOMOTO_MIP_PRBPAR`: 写しの塊ごとの上限の数え (巡をまたいで続ける) と、どれかが上限で止まったか
         let mut par_caps: Vec<ParCap> = Vec::new();
         let mut par_stopped = false;
+        let mut implied_best = std::collections::BTreeMap::new();
         // 試作 `ENOMOTO_MIP_OUTCOME_PRE` の `probe` ([`super::outcome_pre`]): 巡ごとの重ならない衝突・同値・締めと手間
         let mut op_yield = super::outcome_pre::on(super::outcome_pre::Op::Probe).then(super::outcome_pre::Yield::default);
         loop {
@@ -3178,6 +3186,13 @@ pub(crate) fn lcg_probe(p0: &MipProblem, verbose: bool, tag: &str) -> LcgProbe {
                 eng.probe_sweep(pa, None, &[], f64::INFINITY, &mut out);
             }
             passes += 1;
+            // 試作 `ENOMOTO_MIP_IMPLKEEP` の `p`: この巡までに見つけた片側の含意を、次の巡の伝播に使う
+            if implkeep('p') && !out.infeasible && !cut {
+                let k = eng.learn_implied(pa, &out.implied, &mut implied_best);
+                if verbose {
+                    eprintln!("MIP: {tag}: IMPLKEEP p: {k} implied bounds given to the engine");
+                }
+            }
             if verbose {
             eprintln!(
                 "MIP: {tag} pass {passes}: probed {k} of {} ({:.3}s, pwork {:.3e}; so far: propagation {:.3}s + fine {:.3}s, enumeration {:.3}s, sweeps {:.3}s): units {}, edges {}, equiv {}",

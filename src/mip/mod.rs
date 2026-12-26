@@ -103,6 +103,7 @@ pub(crate) mod fjlcg;
 pub(crate) mod gapalloc;
 mod subb;
 mod alns_cp;
+pub(crate) mod subdup;
 pub(crate) mod dyncount;
 pub(crate) mod dyncount_branch;
 pub(crate) mod rmb5;
@@ -110,6 +111,7 @@ pub(crate) mod dyncount_cuts;
 pub(crate) mod dyncount_lp;
 pub(crate) mod dyncount_pre;
 pub(crate) mod poolcount;
+mod qlpshadow;
 mod s3shadow;
 mod sblpp;
 mod lcgnbr;
@@ -4070,7 +4072,48 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     }
     let t0 = std::time::Instant::now();
     let tk_all = outer.then(|| tkscan::span("rest"));
+    let objub_o = objub::has('o') && objub::has('c') && objub::pre_on() && use_presolve && outer && !compsplit::in_child();
+    if objub_o {
+        objub::set_orig(Some(p));
+    }
     let mut r = solve_problem_inner(p, params, use_presolve);
+    // 試作 `ENOMOTO_MIP_OBJUB` の `o`: 良くなった解の値を元の問題に入れて、前処理からやり直す。それまでの下界は残す
+    while objub_o && objub::take_again() {
+        // やり直すと決めた後に解き終わっていれば、そのまま返す
+        if matches!(r.status, MipStatus::Optimal | MipStatus::Infeasible | MipStatus::Unbounded | MipStatus::InfeasibleOrUnbounded) {
+            break;
+        }
+        let (lb, nodes, left) = (r.best_bound, r.nodes, (params.time_limit - t0.elapsed().as_secs_f64()).max(0.0));
+        let (Some(u), Some(x)) = (r.objective, r.x.clone()) else {
+            // 解を元の空間に戻せなかった: 途中で打ち切ったままにせず、`o` なしで残りの時間を解く
+            objub::set_orig(None);
+            r = solve_problem_inner(p, MipParams { time_limit: left, node_limit: params.node_limit.saturating_sub(nodes), ..params }, use_presolve);
+            r.nodes += nodes;
+            r.best_bound = r.best_bound.max(lb);
+            break;
+        };
+        let mut q = p.clone();
+        objub::put_kept(&mut q, u);
+        if objub::has('p') {
+            objub::tighten(&mut q, u, params.verbose);
+        }
+        objub::note(u);
+        if params.verbose {
+            eprintln!("MIP: OBJUB o: solving again from the original problem with the solution {u:.10e}, bound {lb:.10e} ({:.2}s)", t0.elapsed().as_secs_f64());
+        }
+        objub::note_start(solver::rr2_now().unwrap_or(0.0));
+        RESTART_SOL.with(|s| *s.borrow_mut() = Some(x.clone()));
+        objub::AGAIN.with(|f| f.set(true));
+        let sub = MipParams { time_limit: left, node_limit: params.node_limit.saturating_sub(nodes), cutoff: params.cutoff.min(u), ..params };
+        let r2 = solve_problem_inner(&q, sub, use_presolve);
+        objub::AGAIN.with(|f| f.set(false));
+        r = objub_patch(p, r2, u, x, &params);
+        r.nodes += nodes;
+        r.best_bound = r.best_bound.max(lb.min(r.objective.unwrap_or(u)));
+    }
+    if objub_o {
+        objub::set_orig(None);
+    }
     if outer {
         drop(tk_all);
         tkscan::report();
@@ -10080,12 +10123,20 @@ pub(crate) fn presolve_for_fold(p: &MipProblem, verbose: bool) -> Option<(MipPro
     }
 }
 
+thread_local! {
+    /// [`light_presolve`] の間: LP の秒がなくても早めのプロービング ([`quick_probe_fixings`]) を通す
+    static LIGHT_PROBE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// [`objub::estimate`] 用: 軽い前処理 (プロービング・LP・解探しなし) を 1 回かけた問題 (何も減らなければ `q` のまま)。列の番号は変わらない。
 /// 実行不能なら `None`。手間は、前処理の巡の上限 × 非零で数える
 fn light_presolve(q: MipProblem) -> Option<MipProblem> {
     crate::ticks::add(crate::ticks::PRE, (crate::params::simplex::PRESOLVE_ROUNDS * q.nnz) as u64);
     let size = (q.m, q.n, q.nnz);
+    // 早めのプロービングは本物の前処理と同じ位置で通す (後から別にかけると、間の段で形が変わって何も決まらないことがある: waihi の解 167 で 0 列と 52360 列)
+    let prev = LIGHT_PROBE.with(|f| f.replace(true));
     let r = presolve_mip(&q, false, false, None);
+    LIGHT_PROBE.with(|f| f.set(prev));
     crate::memguard::set_copy(size.0, size.1, size.2);
     match r {
         Some(Presolved::Infeasible) => None,
@@ -10378,6 +10429,19 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
         let bin = |j: usize| prob.is_int[j] && prob.col_lo[j] == 0.0 && prob.col_up[j] == 1.0 && pre.scaling.d.get(j).is_none_or(|&d| d == 1.0);
         prob.conflict_edges = p.conflict_edges.iter().copied().filter(|&(a, b)| bin((a / 2) as usize) && bin((b / 2) as usize)).collect();
     }
+    // 試作 `ENOMOTO_MIP_IMPLKEEP` の `k` ([`prelcg::implkeep`]): 片側の含意 (x_j = v なら x_k の境界) も引き継ぐ。縮約した問題の解は、値を写し直した
+    // 元の解に戻るので、写しで値の変わらない列 (後処理の段が触れず、尺度 1) どうしの含意はそのまま正しい。平行列の併合で残した列は和の意味に変わるので除く
+    if prelcg::implkeep('k') && !p.implied_bounds.is_empty() {
+        let mut same: Vec<bool> = (0..prob.n).map(|j| prob.col_lo[j] < prob.col_up[j] && pre.scaling.d.get(j).is_none_or(|&d| d == 1.0)).collect();
+        for j in pre.postsolve_log.iter().flat_map(|s| s.cols()) {
+            same[j] = false;
+        }
+        let bin = |j: usize| prob.is_int[j] && prob.col_lo[j] == 0.0 && prob.col_up[j] == 1.0;
+        prob.implied_bounds = p.implied_bounds.iter().copied().filter(|&(j, _, k, _, _)| same[j as usize] && same[k as usize] && bin(j as usize)).collect();
+        if verbose {
+            eprintln!("MIP: presolve: IMPLKEEP k: {} of {} implied bounds kept", prob.implied_bounds.len(), p.implied_bounds.len());
+        }
+    }
     // 行をまとめた後のかけ直し (既定で使う。`ENOMOTO_MIP_NO_MERGE_REPRESOLVE` で使わない): 行をまとめて等式ができたら、前処理をもう一度かける (1 回だけ)。前処理の中では向きの逆の
     // 不等式の組は等式として見えないので、`x = y`・`x + y = 1` の代入 (二項等式の消去) がされずに残る。physiciansched6-2 は
     // こうしてできた 0-1 列どうしの `x - y = 0` が 3482 本、`x + y = 1` が 46 本残り (HiGHS の前処理後は等式 283 本)、
@@ -10437,7 +10501,7 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
     if env_str!("ENOMOTO_MIP_DEBUG_INTCENSUS").is_some() && lp_probe_secs.is_some() && !submip && depth == 0 && !RESTART_PRESOLVE.with(|f| f.get()) && !QUICK_PROBE_ACTIVE.with(|f| f.get()) {
         int_census(&prob, &prob.col_lo, &prob.col_up, None, "a_presolve");
     }
-    if lp_probe_secs.is_some() && !submip && env_str!("ENOMOTO_MIP_NO_PROBE_EARLY_REPRESOLVE").is_none() && !QUICK_PROBE_ACTIVE.with(|f| f.get()) {
+    if (lp_probe_secs.is_some() || LIGHT_PROBE.with(|f| f.get())) && !submip && env_str!("ENOMOTO_MIP_NO_PROBE_EARLY_REPRESOLVE").is_none() && !QUICK_PROBE_ACTIVE.with(|f| f.get()) {
         match pre_staged("quick_probe", &mut prob, |q| quick_probe_fixings(q, verbose, submip)) {
             None => return Some(Presolved::Infeasible),
             Some(k) if k > 0 => {
@@ -15158,8 +15222,31 @@ fn dominated_binary_fixings_b(prob: &MipProblem, clo: &[f64], cup: &[f64], pred:
             }
         }
     };
+    // 支配しないことを列を読まずに見分ける印 (行の番号を 64 個に散らしたビットの和)。`have[j]` は列 j のある行、`help[2 j + (s < 0)]` は文字 (j, s) を
+    // 1 にすると助かる行 (下限側で係数が正、上限側で負)。支配するには、y_k の助ける行の全部に y_j があり、y_j の害する行 (= 逆の文字の助ける行) の
+    // 全部に y_k がなければならない (係数 0 と比べて、下の `dominates` の許容を越える項だけを印に入れるので、答えは同じ)。
+    // proteindesign122trx11p8 のサブ MIP の前処理で、合わない組の列の突き合わせが時間の 15% だった (analysis/waste2_20261226)
+    let (mut have, mut help) = (vec![0u64; n], vec![0u64; 2 * n]);
+    for j in 0..n {
+        for &(i, a) in &cols[j] {
+            let bit = 1u64 << ((i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 58);
+            have[j] |= bit;
+            if a.abs() > 1e-9 * (1.0 + a.abs()) {
+                let (up, lo) = (prob.row_up[i].is_finite(), prob.row_lo[i].is_finite());
+                if (lo && a > 0.0) || (up && a < 0.0) {
+                    help[2 * j] |= bit;
+                }
+                if (lo && a < 0.0) || (up && a > 0.0) {
+                    help[2 * j + 1] |= bit;
+                }
+            }
+        }
+    }
     // 文字 (j, sj) が (k, sk) を支配するか
     let dominates = |j: usize, sj: f64, k: usize, sk: f64| -> bool {
+        if help[2 * k + (sk < 0.0) as usize] & !have[j] != 0 || help[2 * j + (sj > 0.0) as usize] & !have[k] != 0 {
+            return false;
+        }
         if prob.is_int[j] && !prob.is_int[k] {
             return false;
         }

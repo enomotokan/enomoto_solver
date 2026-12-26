@@ -552,6 +552,8 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
     let slice = tunable!("ENOMOTO_T_MIP_FJ_MIX_SLICE", 0.2, f64).max(0.01);
     // `MIXSLICE` ([`super::heuristics::mixslice_on`]): Local-MIP の 1 切れを直前の FJ の 1 回が使った秒にする
     let (mixs, mut last_fj) = (super::heuristics::mixslice_on(), None::<f64>);
+    // 試作 `ENOMOTO_MIP_LMSLICE_TK=1` (既定は切、analysis/wallclock_20261225 の 5 節): 1 切れを直前の FJ の手間で数え、連続の列の LP は最後まで解く
+    let (lmtk, mut last_fj_tk) = (env_str!("ENOMOTO_MIP_LMSLICE_TK").is_some_and(|v| v != "0"), None::<f64>);
     let lead = tunable!("ENOMOTO_T_MIP_FJ_MIX_LEAD", 0.75, f64).clamp(0.0, 1.0);
     let fj_p3 = super::fj_p3_on();
     let mut k = 0u64;
@@ -1033,10 +1035,16 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
                 let sl = if mixs { last_fj.unwrap_or(slice) } else { slice };
                 if det {
                     l.run_work_until(sl * 1e9, t_end, Some(&*sh.wstop[id]), &|_| {});
+                } else if let Some(w) = last_fj_tk.filter(|_| lmtk) {
+                    l.run_slice_full_lp(w, t_end, sh.wstop[id].clone());
                 } else {
                     l.run((t + Duration::from_secs_f64(sl)).min(t_end), Some(&*sh.wstop[id]), &|_| {});
                 }
                 t_lm += el();
+                {
+                    let ov = ((el() - sl).max(0.0) * 1e6) as u64;
+                    super::dyncount_pre::raw(super::dyncount_pre::K::LMSLICE, [(ov > 0) as u64, ov, (l.best_obj() < before) as u64], ov);
+                }
                 n_lm += 1;
                 if l.best_obj() < before { l.res.best.clone() } else { None }
             } else {
@@ -1049,6 +1057,7 @@ fn worker(sh: Arc<Shared>, id: usize, seed: u64) {
                 n_fj += 1;
                 t_fj += el();
                 last_fj = Some(el());
+                last_fj_tk = Some(crate::ticks::total() - tk0);
                 r
             };
             if let Some(x) = got {
