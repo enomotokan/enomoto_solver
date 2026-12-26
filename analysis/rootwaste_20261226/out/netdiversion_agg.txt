@@ -1,0 +1,33 @@
+netdiversion 標本 150041
+== 自前 (一番内側の関数)
+  8.7% src/simplex/slope_intercept_dual.rs    slope_intercept_dual::lower_bound_from_basis
+  7.8% src/simplex/lu.rs                      FtLu::permute_out ()
+  7.0% src/simplex/lu.rs                      axpy
+  4.8% src/simplex/slope_intercept_dual.rs    slope_intercept_dual::solve_slope_intercept_dual_impl::<true>
+  4.4% src/mip/domain.rs                      Domain::tighten_le_row::<core::iter::adapters::copied::Copied<core::slice::iter:
+  3.1% src/simplex/lu.rs                      LuFactors::l_solve_gp_seeded ()
+  2.6% src/simplex/slope_intercept_dual.rs    slope_intercept_dual::price_row_prefetch
+  2.4% src/simplex/slope_intercept_dual.rs    slope_intercept_dual::refresh_row
+  2.4% src/simplex/lu.rs                      lu::permute_btran_out_capture::<true>
+  2.1% src/simplex/lu.rs                      l_transpose_hyper_outMonoMaxQueue
+  2.0% src/simplex/lu.rs                      FtLu::pair_r_u_permute_tracked
+  2.0% src/simplex/lu.rs                      u_solve_hyper_queue
+  1.9% src/simplex/lu.rs                      FtLu::u_transpose_sweep_track_live
+  1.9% src/simplex.rs                         dse_exact_row_sparse
+  1.8% src/simplex/lu.rs                      seg
+== 呼び元 (一番内側の src/mip/ の関数)
+ 78.7% src/mip/lp_api.rs                      solve
+  6.2% src/mip/lp_api.rs                      <mip_lp::TwoStageLp as lp_api::MipLp>::optface_move
+  4.4% src/mip/domain.rs                      Domain::tighten_le_row::<core::iter::adapters::copied::Copied<core::slice::iter:
+  0.9% src/mip/separation.rs                  <solver::SolverTwoStageLp>::separate
+  0.7% src/mip/separation.rs                  {closure#112}TwoStageLp
+  0.6% src/mip/mod.rs                         presolve_mip_depth
+  0.6% src/mip/separation.rs                  tab_weight_reject
+  0.5% src/mip/fold.rs                        fold::try_fold_with
+  0.5% src/mip/lp_api.rs                      basis_inverse_row
+  0.4% src/mip/fj.rs                          update_weights
+  0.3% src/mip/domain.rs                      act_fin
+  0.2% src/mip/prelcg.rs                      prelcg::probe_replace
+  0.2% src/mip/domain.rs                      Domain::update_activity_mark
+  0.2% src/mip/lcg.rs                         Engine::probe_sweep
+  0.2% -                                      -

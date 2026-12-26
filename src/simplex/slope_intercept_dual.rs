@@ -5407,6 +5407,7 @@ fn solve_slope_intercept_dual_impl<const BIG: bool>(std: &StdForm, opts: &crate:
     let mut last_rho_nnz = 0usize;
     // square41 報告の策3: 前反復の PRICE 要素数 (密結果モードの判定用)。
     let mut last_price_entries = 0usize;
+    let _tiny_log = super::lu::TinyLog::new(m);
     // 診断 `ENOMOTO_MIP_DYNCOUNT` ([`crate::mip::dyncount_lp`]): この求解の数え (道筋は変えない)
     let mut lc = dcl::LpCnt::new(dcl::SOLVE, Some(dcl::SOLVE + 2));
     let lc_mb = dcl::MB + [150, 300, 600, 5000, 10000, 20000].iter().filter(|&&b| m >= b).count();

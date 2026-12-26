@@ -13346,6 +13346,7 @@ fn finish_cut_impl_ws(
         }
     }
     ws.drain();
+    let xmag: f64 = ws.dense.iter().zip(&ws.mag).map(|(t, m)| (m * x[t.0]).abs()).sum();
     let (dense, mag) = (&mut ws.dense, &ws.mag);
     if crate::ticks::submip_ticks('c') {
         crate::ticks::add(crate::ticks::SEP, fin_work + dense.len() as u64);
@@ -13390,6 +13391,11 @@ fn finish_cut_impl_ws(
                 }
             }
         }
+    }
+    // 論理変数を行に戻すと、右辺も係数 × 行の境界の足し合わせになる。1e13 級の行では打ち消した後に丸めが残るので、その幅だけ緩める
+    // (生のカットの側の右辺は [`super::cuts::sum_noise`] で緩めてある。analysis/widecoef_20261224 の 33 節)
+    if super::cuts::rhs_noise_on(2) && raw.coefs.iter().any(|t| t.0 >= n) {
+        rhs0 += super::cuts::sum_noise(xmag, || dense.iter().fold(0.0f64, |m, t| m.max(t.1.abs())));
     }
     let mut rhs = rhs0;
     let cmax = dense.iter().fold(0.0f64, |m, &(_, v)| m.max(v.abs()));

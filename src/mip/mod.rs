@@ -162,6 +162,7 @@ pub(crate) mod compsplit;
 pub(crate) mod subcompact;
 pub(crate) mod vbclq;
 pub(crate) mod objclq;
+pub(crate) mod objub;
 pub(crate) mod sms;
 pub(crate) mod lscut;
 pub(crate) mod pretime;
@@ -4614,6 +4615,75 @@ fn outer_first(params: &MipParams) -> bool {
     outer_solve(params) && params.restarts == 0
 }
 
+/// 試作 `ENOMOTO_MIP_OBJUB`: 前処理の終わりに知っている一番良い解 (開始解と `kept` の良い方) の値を、元の問題 `p` の目的の列の境界に
+/// 入れた問題と、その値・解 (元の空間)。対象でない・見合わないなら `None`
+fn objub_problem(p: &MipProblem, params: &MipParams, presolved: &Option<Presolved>, kept: Option<&(f64, Vec<f64>)>, plain: bool, secs: f64) -> Option<(MipProblem, f64, Vec<f64>)> {
+    if objub::sole(p).is_none() && !objub::has('m') {
+        return None;
+    }
+    let start = solver::START_SOL.with(|s| s.borrow().clone()).filter(|_| plain).and_then(|x| {
+        let x = match presolved {
+            Some(Presolved::Reduced { prob, postsolve, scaling }) if x.len() == prob.n => {
+                let mut y = x;
+                postsolve.iter().rev().for_each(|s| s.apply(&mut y));
+                crate::presolve::scaling::unscale_x(scaling, &y)
+            }
+            None => x,
+            _ => return None,
+        };
+        (x.len() == p.n && p.is_feasible(&x, 1e-6)).then(|| (p.objective(&x), x))
+    });
+    let (u, x) = [start.as_ref(), kept].into_iter().flatten().min_by(|a, b| a.0.total_cmp(&b.0))?.clone();
+    if u > params.cutoff {
+        return None;
+    }
+    objub::note(u);
+    let mut q = p.clone();
+    if !objub::put(&mut q, u) {
+        return None;
+    }
+    // 縮みの見積もりは前処理の後の問題で (なければ元の問題で)。1 列だった目的が別の形になっていたら (`m` でなければ) 測れないので、`k` では採らない
+    let est = match presolved {
+        Some(Presolved::Reduced { prob, .. }) => (objub::sole(prob).is_some() || objub::has('m')).then(|| objub::estimate(prob, prob.clone(), Some(u))),
+        _ => Some(objub::estimate(p, p.clone(), Some(u))),
+    };
+    // `k`: これまでの手間 (前処理) と同じだけは後に続くと見て、減る分 (割合 f) がかけ直しの手間 (残る 1 − f) に見合うときだけ
+    let go = !objub::has('k') || est.is_some_and(|(f, ..)| f >= 1.0 - f);
+    if params.verbose {
+        eprintln!(
+            "MIP: OBJUB: solution {u:.10e} after the presolve ({secs:.2}s); estimated reduction {}; {}",
+            est.map_or("unknown".to_string(), |(f, c, r)| format!("{:.4} of the nonzeros ({c} columns fixed, {r} rows redundant)", f)),
+            if go { "presolving again with the bound on the objective" } else { "not used" }
+        );
+    }
+    go.then_some((q, u, x))
+}
+
+/// 試作 `ENOMOTO_MIP_OBJUB`: 境界を入れた問題の結果 `r` に、手元の解 `(u, x)` を当てはめる (より良い解がなければ `x`。実行不能・最適なら
+/// 「`u` より良い解はない」なので最適。下界は `u` まで)
+fn objub_patch(p: &MipProblem, mut r: solver::MipResult, u: f64, x: Vec<f64>, params: &MipParams) -> solver::MipResult {
+    if let (Some(z), Some(y)) = (r.objective, &r.x) {
+        if false_win(p, y, z, u, proof_tol(params, z)).is_some() {
+            (r.x, r.objective) = (None, None);
+            if r.status == MipStatus::Optimal {
+                r.status = MipStatus::NotSolved;
+            }
+        }
+    }
+    if r.x.is_none() || r.objective.is_none_or(|z| z > u) {
+        let best_kept = r.status == MipStatus::Optimal;
+        (r.x, r.objective) = (Some(x), Some(u));
+        if matches!(r.status, MipStatus::Infeasible | MipStatus::Optimal | MipStatus::InfeasibleOrUnbounded) {
+            r.status = MipStatus::Optimal;
+            if !(params.gap_given() && best_kept) {
+                r.best_bound = u;
+            }
+        }
+    }
+    r.best_bound = r.best_bound.min(u);
+    r
+}
+
 fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) -> solver::MipResult {
     wc_mark("before the solve", params.submip);
     // `ENOMOTO_MIP_OBJCLQ` (2026-12-20 から既定) ([`objclq`]): 再スタートの後の求解では、打ち切り値でクリークを使う目的の伝播をかけ、覆いの行を
@@ -4640,6 +4710,9 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             dump_mps(p, &f);
         }
         report_outer_components(p, 0, "before presolve");
+        if !objub::AGAIN.with(|f| f.get()) {
+            objub::reset();
+        }
     }
     let start = RESTART_SOL.with(|s| s.borrow_mut().take());
     // 試作 `ENOMOTO_MIP_ALNS_HINT`: サブ MIP に渡された暫定解 (入れ子のサブ MIP に残さないよう、ここで取り出す)
@@ -5410,6 +5483,20 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         }
         r
     };
+    // 試作 `ENOMOTO_MIP_OBJUB` の `a`・`k` ([`objub`]): 知っている一番良い解の値を目的の列の境界に入れて、前処理からやり直す
+    if objub::pre_on() && use_presolve && outer_first(&params) && !objub::AGAIN.with(|f| f.get()) && !UNB_CHECK.with(|f| f.get()) {
+        if let Some((q, u, x)) = objub_problem(p, &params, &presolved, tpre_orig.as_ref(), hnf_subst_map.is_empty(), t_pre.elapsed().as_secs_f64()) {
+            drop(presolved);
+            drop(_prechain);
+            solver::START_SOL.with(|s| *s.borrow_mut() = None);
+            solver::REF_SOL.with(|s| *s.borrow_mut() = None);
+            RESTART_SOL.with(|s| *s.borrow_mut() = Some(x.clone()));
+            objub::AGAIN.with(|f| f.set(true));
+            let r = solve_problem_inner(&q, remaining(MipParams { cutoff: params.cutoff.min(u), ..params }), true);
+            objub::AGAIN.with(|f| f.set(false));
+            return objub_patch(p, r, u, x, &params);
+        }
+    }
     // 再スタート前のカット: 前処理は列の番号を保ち x = d x' と尺度を変えるので係数に d を掛ける。前処理で新たに
     // 固定された (消された・代入された) 列を含むカットは捨てる (代入された列の値は前処理後の境界からは分からない)
     // 試作 `ENOMOTO_MIP_MCFCARRY`: 持ち越した根の網の行を、カットと同じく後処理の手順を代入して前処理後の問題の列へ写す
@@ -5641,6 +5728,8 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             let early = FEAS_FJ_SOL.with(|s| s.borrow_mut().take()).filter(|x| x.len() == prob.n && prob.is_feasible(x, 1e-6));
             let early_sol = early.is_some();
             let prob = if early_sol { prob } else if env_str!("ENOMOTO_MIP_NO_CLIQUE_EXTEND").is_none() && (!params.submip || env_str!("ENOMOTO_MIP_CLIQUE_EXTEND_SUBMIP").is_some() || submip_highs('p')) { extend_clique_rows(prob, params.verbose) } else { prob };
+            // 試作 `ENOMOTO_MIP_OBJUB` の `m`: 前処理の間だけ持った目的の行を外す
+            let prob = if outer_solve(&params) { objub::drop_row(prob, params.cutoff, params.verbose) } else { prob };
             // `ENOMOTO_MIP_ROWCLEAN` (2026-11-28 に既定化、`=0`・`off` で切る。analysis/presize240_20261127 の 7・8 節): 列の境界だけで両辺が満たされる行 (全部の列が固定された行を含む) を落とす
             // サブ MIP では使わない (presize240 の 8 節: noswot はサブ MIP で行を落とすと RINS などの道筋が変わり、種 2・3 で 15 -> 30 秒)
             let prob = if rowclean_on() && !early_sol && !params.submip && !late_skip(&params) { drop_redundant_rows(prob, params.verbose) } else { prob };
@@ -8724,6 +8813,11 @@ fn drop_redundant_rows(prob: MipProblem, verbose: bool) -> MipProblem {
     if dropped == 0 {
         return prob;
     }
+    keep_rows(prob, &keep)
+}
+
+/// 印のある行だけを残した問題 (列・含意はそのまま)
+pub(crate) fn keep_rows(prob: MipProblem, keep: &[bool]) -> MipProblem {
     let MipProblem { col_lo, col_up, cost, offset, sense_sign, is_int, rows, row_lo, row_up, conflict_edges, implied_bounds, .. } = prob;
     let mut it = keep.iter();
     let rows: Vec<_> = rows.into_inner().into_iter().filter(|_| *it.next().unwrap()).collect();
