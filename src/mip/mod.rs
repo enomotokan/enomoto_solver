@@ -9399,6 +9399,14 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
     }
 }
 
+/// 大きさ `w` の係数どうしの打ち消しの残りとみなす上限。[`vub_dual_agg_pairs`] が `Σ a_j ≤ M` とみなす余りと、[`vub_dual_agg_problem`] が落とす残りは
+/// 同じ線でなければならない: 前者が使った行の残り (`0.1*3` と `0.3` なら 5.6e-17) を後者で残すと、行 `5.6e-17 y ≤ 0` が前処理で y = 0 に固定され、
+/// 最適解を切る (scripts/mip_fuzz_tailbits.py)。y は 0-1 なので、落としても行の左辺はこの大きさしか変わらない。1e-9 の側に `min(1, w)` を掛けるのは、
+/// 係数がどれも 1e-9 より小さい行で、打ち消しでない本物の係数を落とさないため
+fn vubagg_residue(w: f64) -> f64 {
+    1e-12 * w + 1e-9 * w.min(1.0)
+}
+
 /// `ENOMOTO_MIP_VUBAGG` (既定で使う) の双対の集約 (SCIP の setppc・linear の双対の前処理に当たる。neos-787933 で SCIP は 236376 列を 1764 列にして根で解く)。
 /// 行 `Σ a_j x_j − M y ≤ 0` (≥ の形は符号を反転して同じ。右辺 0、y は 0-1、x_j は全て 0-1 で a_j > 0、`Σ a_j ≤ M`) は、y = 0 なら x = 0、
 /// y = 1 なら冗長なので、`x_j ≤ y` (j ごと) と同じ。x_j の費用が 0 以下で、x_j を増やして苦しくなる行 (上向きの錠) がこの行だけなら、
@@ -9438,7 +9446,7 @@ fn vub_dual_agg_pairs(prob: &MipProblem) -> Vec<(usize, usize, bool)> {
             continue;
         }
         let sum: f64 = r.iter().filter(|&&(j, _)| j != y).map(|&(_, a)| sg * a).sum();
-        if sum > m * (1.0 + 1e-12) + 1e-9 {
+        if sum > m + vubagg_residue(m) {
             continue;
         }
         for &(j, _) in r {
@@ -10206,11 +10214,14 @@ fn vub_dual_agg_problem(p: &MipProblem, pairs: &[(usize, usize, bool)]) -> MipPr
         .rows
         .iter()
         .map(|r| {
-            let mut m: std::collections::BTreeMap<usize, f64> = std::collections::BTreeMap::new();
+            // (係数の和, 係数の絶対値の和)。和が打ち消しの丸めの残りにすぎなければ 0 にする
+            let mut m: std::collections::BTreeMap<usize, (f64, f64)> = std::collections::BTreeMap::new();
             for &(j, a) in r {
-                *m.entry(rep[j]).or_insert(0.0) += a;
+                let e = m.entry(rep[j]).or_insert((0.0, 0.0));
+                e.0 += a;
+                e.1 += a.abs();
             }
-            m.into_iter().filter(|&(_, a)| a != 0.0).collect()
+            m.into_iter().filter(|&(_, (a, abs))| a.abs() > vubagg_residue(abs)).map(|(j, (a, _))| (j, a)).collect()
         })
         .collect();
     MipProblem::from_rows(col_lo, col_up, cost, p.offset, p.sense_sign, p.is_int.clone(), rows, p.row_lo.clone(), p.row_up.clone())
@@ -17792,6 +17803,34 @@ mod tests {
             assert_eq!(r.status, MipStatus::Optimal, "threads {threads}");
             assert!((r.objective.unwrap() - 115.81632653061224).abs() <= 1e-6, "threads {threads}: {:?}", r.objective);
         }
+    }
+
+    /// 双対の集約 ([`vub_dual_agg_pairs`]) の打ち消しの丸めの残り: `0.1*3 x − 0.3 y ≤ 0` の x を y に置き換えると `5.6e-17 y ≤ 0` が残り、
+    /// y = 0 に固定されて、正しい −4 (x = y = 1) の代わりに 0 を「最適」と答えていた。2 つ目は残りが別の行 (y ≤ x) に出る形
+    /// (y の費用は正。負だと y ≤ x からも組ができ、輪になるので両方捨てる)
+    #[test]
+    fn vub_dual_agg_drops_cancellation_residue() {
+        let inf = f64::INFINITY;
+        let noisy = 0.1 * 3.0;
+        assert!(noisy > 0.3);
+        for rows in [vec![vec![(0, noisy), (1, -0.3)]], vec![vec![(0, 1.0), (1, -1.0)], vec![(0, -0.3), (1, noisy)]]] {
+            let m = rows.len();
+            let p = MipProblem::from_rows(vec![0.0; 2], vec![1.0; 2], vec![-5.0, 1.0], 0.0, 1.0, vec![true; 2], rows, vec![-inf; m], vec![0.0; m]);
+            let pairs = vub_dual_agg_pairs(&p);
+            assert_eq!(pairs, vec![(0, 1, false)]);
+            assert!(vub_dual_agg_problem(&p, &pairs).rows.iter().all(|r| r.is_empty()));
+            let r = solve_problem(&p, MipParams { rel_gap: 1e-9, ..MipParams::default() }, true);
+            assert_eq!(r.status, MipStatus::Optimal);
+            assert!((r.objective.unwrap() + 4.0).abs() <= 1e-9, "{:?}", r.objective);
+        }
+        // 係数がどれも小さい行で、打ち消しでない和 (7e-10) は残す
+        let small = vec![(0, 4e-10), (1, 3e-10), (2, 5e-10)];
+        let rows = vec![vec![(0, noisy), (1, -0.3)], small.iter().map(|&(j, a)| (j, -a)).collect()];
+        let p = MipProblem::from_rows(vec![0.0; 3], vec![1.0; 3], vec![-1.0, 0.0, 0.0], 0.0, 1.0, vec![true; 3], rows, vec![-inf; 2], vec![0.0; 2]);
+        let pairs = vub_dual_agg_pairs(&p);
+        assert_eq!(pairs, vec![(0, 1, false)]);
+        let q = vub_dual_agg_problem(&p, &pairs);
+        assert!(q.rows[0].is_empty() && q.rows[1].len() == 2 && (q.rows[1][0].1 + 7e-10).abs() < 1e-20, "{:?}", q.rows);
     }
 
     /// すでに固定された列の項を右辺へ移した後の右辺で、等式の予算を測る (「不具合 (b)」の行): `10 x + 34 y − 47 z = −205` (z = 5 は固定済み、

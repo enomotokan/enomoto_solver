@@ -31,18 +31,25 @@ pub struct PyModel {
 
 /// FFI 境界から渡された `(変数番号, 係数)` の列 (Python の `Function.coeffs.items()`) を
 /// `LinearExpr` (`BTreeMap` 形) に変換する。同じ番号の係数は合算し
-/// (`x + x` と `2*x` が同じになる)、登録済み変数の範囲外の番号は `ValueError` にする。
+/// (`x + x` と `2*x` が同じになる)、合算の丸めの残りだけになったもの (誤差の見積もりの 2 倍以下か、
+/// 式の外で積もった誤差の余裕として大きいほうの 2^-45 倍以下。Python の `function._add_terms` と同じ) は 0 にする。登録済み変数の範囲外の番号は `ValueError` にする。
 fn to_linear_expr(coeffs: Vec<(usize, f64)>, constant: f64, n_vars: usize) -> PyResult<LinearExpr> {
-    let mut map: BTreeMap<usize, f64> = BTreeMap::new();
+    // 番号 -> (係数の和, 丸めの誤差の見積もり)
+    let mut map: BTreeMap<usize, (f64, f64)> = BTreeMap::new();
     for (j, v) in coeffs {
         if j >= n_vars {
             return Err(PyValueError::new_err(format!(
                 "variable index {j} out of range (model has {n_vars} variables)"
             )));
         }
-        *map.entry(j).or_insert(0.0) += v;
+        map.entry(j)
+            .and_modify(|e| {
+                let (t, err) = (e.0 + v, e.1 + 0.5 * f64::EPSILON * (e.0.abs() + v.abs()));
+                *e = (if t.abs() <= (2.0 * err).max(128.0 * f64::EPSILON * e.0.abs().max(v.abs())) { 0.0 } else { t }, err);
+            })
+            .or_insert((v, 0.0));
     }
-    Ok(LinearExpr { coeffs: map, constant })
+    Ok(LinearExpr { coeffs: map.into_iter().map(|(j, (v, _))| (j, v)).collect(), constant })
 }
 
 #[pymethods]
