@@ -32,7 +32,7 @@ def ours(q):
         elif l is not None: M.add_constraint(e >= l)
         else: M.add_constraint(e <= u)
     r = M.solve(time_limit=60.0, mip_rel_gap=1e-9, threads=TH); return r.status, r.objective
-bad = skip = 0; cnt = {}; T = {"始め": "ZEROSIDE: started", "子の解": "solution true", "受け取り": "solution accepted true", "受け取らず": "solution accepted false", "子が実行不能": "child Infeasible"}; tot = dict.fromkeys(T, 0)
+bad = skip = 0; cnt = {}; T = {"始め": "ZEROSIDE: started", "子の解": ", solution true, ", "受け取り": "ZEROSIDE: solution accepted true", "受け取らず": "ZEROSIDE: solution accepted false", "子が実行不能": "child Infeasible"}; tot = dict.fromkeys(T, 0)
 for s in range(S0, S0 + N):
     q = gen(s); hs, hz = highs(q)
     with tempfile.TemporaryFile("w+") as f:  # 標準エラーのログから子の動きを数える
