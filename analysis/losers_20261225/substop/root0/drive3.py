@@ -1,9 +1,9 @@
-"""6b61b5443e (通算の予算 c 入り、作業木 es_sub) で、既定 (g)・通算なし (gf: 1T は 1f、4T は 1b)・通算あり (gc: 1T は 1fc、4T は 1bc)・SUBDUP=abc (gd) を直列・交互に回す:
+"""6b61b5443e (通算の予算 c 入り、作業木 es_sub) で、既定 (g)・通算なし (gf: 1T は 1f、4T は 1b)・通算あり (gc: 1T は 1fc、4T は 1bc)・f も b もない通算 1c (gn)・SUBDUP=abc (gd) を直列・交互に回す:
 python3 drive3.py <区切りの分> <種> <問題:スレッド:腕+腕,...>。例 k1mushroom:1:g+gc。続きから回る。区切りを過ぎたら次の組を始めない"""
 import json, subprocess, sys, tempfile, time
 from pathlib import Path
 D = Path(__file__).resolve().parent; W = "/home/user/es_sub"; end = time.time() + 60 * float(sys.argv[1]); s = int(sys.argv[2]); OUT = D / "res.jsonl"
-def env(a, t): return {"g": {}, "gf": {"ENOMOTO_MIP_SUBSTOP": "1f" if t == 1 else "1b"}, "gc": {"ENOMOTO_MIP_SUBSTOP": "1fc" if t == 1 else "1bc"}, "gd": {"ENOMOTO_MIP_SUBDUP": "abc"}}[a]
+def env(a, t): return {"g": {}, "gf": {"ENOMOTO_MIP_SUBSTOP": "1f" if t == 1 else "1b"}, "gc": {"ENOMOTO_MIP_SUBSTOP": "1fc" if t == 1 else "1bc"}, "gn": {"ENOMOTO_MIP_SUBSTOP": "1c"}, "gd": {"ENOMOTO_MIP_SUBDUP": "abc"}}[a]
 for i, q in enumerate(sys.argv[3].split(",")):
     p, t, A = q.split(":"); t = int(t); A = A.split("+"); r = (i + s) % len(A); A = A[r:] + A[:r]
     d = {(r["problem"], r["seed"], r["tag"]) for r in map(json.loads, open(OUT))}
