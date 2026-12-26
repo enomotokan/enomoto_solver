@@ -23631,6 +23631,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     && (self.root_submip.is_some() || env_str!("ENOMOTO_MIP_SUBMIP_NOSOL_CAP_ROOT").is_none())
                     && !(SUBMIP_IN_THREAD.with(|f| f.get()) && env_def!("ENOMOTO_MIP_SUBMIP_NOSOL_CAP_SERIAL", "1").is_some())
                     && !self.root_submip.as_ref().is_some_and(|c| c.outer_t1)
+                    // 試作 `ENOMOTO_MIP_SUBSTOP` (v3): 外側の根のサブ MIP は、解のないうちも手間で止める ([`Self::substop_up`])
+                    && !self.root_submip.as_ref().is_some_and(|c| c.substop_nosol > 0.0)
                 {
                     self.dbg_submip_stop("no solution");
                     return self.finish_limit(MipStatus::NodeLimit, plunge.as_ref());
