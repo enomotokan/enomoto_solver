@@ -1890,6 +1890,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) root_lp_secs: f64,
     /// 根の LP の手間 (主のスレッド、[`crate::ticks::total`] の差。`ENOMOTO_T_MIP_TICKS_MPSEP_MOVE_FRAC` の基準)
     pub(super) root_lp_ticks: f64,
+    /// 研磨の LP を冷たく解いた手間の和と回数 ([`Self::polish_cold_ref`])
+    polish_cold: (f64, u32),
     /// 暫定解が Feasibility Jump で見つけたものだけか (`ENOMOTO_MIP_FJ2_KEEP_NOINC` の判定に使う)
     pub(super) inc_only_fj: bool,
     /// 暫定解がないときに RINS の相手に使う参照解 ([`REF_SOL`]、`ENOMOTO_MIP_RESTART_REF`)
@@ -10260,6 +10262,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         dfsbb_last_depth: 0,
         root_lp_secs: 0.0,
         root_lp_ticks: 0.0,
+        polish_cold: (0.0, 0),
         inc_only_fj: false,
         ref_sol: None,
         infeas_ref: None,
@@ -12660,6 +12663,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
             })
     }
 
+    /// 研磨の LP を冷たく解く手間の見積り (`ENOMOTO_MIP_POLISH_KEEP` の `w`・`r`): この求解で研磨を冷たく解いた手間の平均、
+    /// まだなければ根の LP の手間 (0 = 根の LP がまだ)
+    fn polish_cold_ref(&self) -> f64 {
+        if self.polish_cold.1 > 0 { self.polish_cold.0 / self.polish_cold.1 as f64 } else { self.root_lp_ticks.max(0.0) }
+    }
+
     pub(super) fn limits(&self, iteration_limit: u64) -> SolveLimits {
         // `ENOMOTO_MIP_TREE3_DIVECAP` (試作) のときだけ、根のヒューリスティクスの期限 (`heur_stop`) も LP の期限にする
         // 試作 `ENOMOTO_MIP_NODEROLE` の潜りの間 (`nr_stop_lp`) も同じ
@@ -13046,7 +13055,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 足したら真
     fn sumcut_add(&mut self) -> bool {
         let lb = self.lp.objective() + self.p.offset;
-        let Some(rows) = super::sumcut::collect(self.p.n, lb.max(self.root_cut_lb), || self.time_up()) else { return false };
+        let Some(rows) = super::sumcut::collect(self.p.n, lb.max(self.root_cut_lb), || self.secs_left()) else { return false };
         let (m0, st0, it0, t0) = (self.lp.num_rows(), self.lp.save_state(), self.lp.total_iterations(), Instant::now());
         self.add_cut_rows(&rows);
         // 足した後の LP は、カットを積んだ基底から始めると終わらないことがある (kumeu で 172 秒)。根の LP と同じ手間までで解けなければ、
@@ -13056,7 +13065,43 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let _b = crate::ticks::budget_guard(self.root_lp_ticks.max(1e8));
             self.lp.solve(&lim)
         };
-        if st != LpStatus::Optimal && !self.time_up() {
+        if st != LpStatus::Optimal && !self.time_up() && super::sumcut::has('w') {
+            let cap = crate::ticks::total();
+            let (it1, mut left, mut added, mut rounds) = (self.lp.total_iterations(), rows.clone(), 0, 0);
+            let drop_from = |s: &mut Self, m: usize, st: &_| {
+                let remove: Vec<bool> = (0..s.lp.num_rows()).map(|i| i >= m).collect();
+                s.delete_lp_rows(&remove);
+                s.lp.restore_state(st);
+                s.lp.solve(&SolveLimits { deadline: s.deadline, ..Default::default() })
+            };
+            st = drop_from(self, m0, &st0);
+            while st == LpStatus::Optimal && !self.time_up() {
+                let x = self.lp.col_values();
+                let (v, rest): (Vec<_>, Vec<_>) = left.into_iter().partition(|(c, lo, up)| {
+                    let a: f64 = c.iter().map(|&(j, a)| a * x[j]).sum();
+                    let e = 1e-6 * (1.0 + a.abs());
+                    a < lo - e || a > up + e
+                });
+                left = rest;
+                if v.is_empty() {
+                    break;
+                }
+                let (m1, s1) = (self.lp.num_rows(), self.lp.save_state());
+                self.add_cut_rows(&v);
+                let r = {
+                    let _b = crate::ticks::budget_guard((2.0 * cap - crate::ticks::total()).max(1.0));
+                    self.lp.solve(&lim)
+                };
+                if r != LpStatus::Optimal {
+                    st = drop_from(self, m1, &s1);
+                    break;
+                }
+                (added, rounds) = (added + v.len(), rounds + 1);
+            }
+            if self.params.verbose {
+                eprintln!("MIP: SUMCUT: violated rows only: {added} rows in {rounds} rounds ({} left), {st:?} obj {:.10e}, {} iters ({:.2}s)", left.len(), self.lp.objective() + self.p.offset, self.lp.total_iterations() - it1, t0.elapsed().as_secs_f64());
+            }
+        } else if st != LpStatus::Optimal && !self.time_up() {
             let (n, m) = (self.p.n, self.lp.num_rows());
             let it1 = self.lp.total_iterations();
             self.lp.set_basis_cols(&(n..n + m).collect::<Vec<_>>(), Some(&vec![0.0; n]));
@@ -13770,7 +13815,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                 let lp = &self.lp;
                                 let same = b.as_ref().is_some_and(|b| b.row.len() == lp.num_rows());
                                 let cut_row = |i: usize| lp.row(i);
-                                super::polish_in_problem_warm_ext(&self.p, &mut x, z, b.as_ref(), deadline, inlp_cold, same.then_some(&cut_row as &dyn Fn(usize) -> Vec<(usize, f64)>))
+                                super::POLISH_COLD.with(|c| c.set(self.polish_cold_ref()));
+                                super::POLISH_COLD_SEEN.with(|c| c.set(0.0));
+                                let r = super::polish_in_problem_warm_ext(&self.p, &mut x, z, b.as_ref(), deadline, inlp_cold, same.then_some(&cut_row as &dyn Fn(usize) -> Vec<(usize, f64)>));
+                                super::POLISH_COLD.with(|c| c.set(0.0));
+                                let w = super::POLISH_COLD_SEEN.with(|c| c.take());
+                                if w > 0.0 {
+                                    self.polish_cold.0 += w;
+                                    self.polish_cold.1 += 1;
+                                }
+                                r
                             };
                             // 診断 `ENOMOTO_MIP_POLISH_STATS` の `v`: 見積りと、解き直しで実際に上がった目的値を並べて出す
                             if env_str!("ENOMOTO_MIP_POLISH_STATS").is_some_and(|v| v.contains('v')) {
@@ -48639,6 +48693,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     // 試作 `ENOMOTO_MIP_POLISH_IPM` ([`super::polish_ipm`]、13 節): 最適で終わらないとき、研磨の LP を内点法だけでも解く。
                     // 1 スレッドは内点法を先に (解けなければ下の今の研磨へ)、2 スレッド以上は内点法 (別のスレッド) と今の研磨 (前処理つき → 温めた研磨。
                     // どちらもトークンを持つので温めた研磨は内点法 + クロスオーバーと同時実行しない) を同時に解き、先に採れたほうを使う
+                    super::POLISH_COLD.with(|c| c.set(self.polish_cold_ref()));
                     let ipm_mode = super::polish_ipm_on() && !matches!(status, MipStatus::Optimal) && bg.is_none();
                     let ipm_v = env_str!("ENOMOTO_MIP_POLISH_STATS").is_some_and(|v| v.contains('v'));
                     let ipm_ok = |r: &super::WarmPolish| matches!(r, super::WarmPolish::Replaced(_) | super::WarmPolish::Kept);
