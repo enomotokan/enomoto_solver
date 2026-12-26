@@ -42,12 +42,18 @@ FEAT = dict(
     dwlb=r'MIP: DWBOUND: lower bound',                                  # DWBOUND: 下界を返した
     dwsol=r'MIP: DWBOUND: solution offered: accepted true',             # DWBOUND: 解を渡して受け入れられた
     dwpr=r'MIP: DWBOUND: the column generation proves',                 # DWBOUND: 列生成で (より良い) 解が無いと示した
+    dwturn=r'MIP: DWBOUND turn \d+:',                                    # DWBOUND: 1T で列生成の番が回った
+    dwrole=r'MIP: DWBOUND role (?!rests)',                              # DWBOUND: 4T で従が役を終えた
+    dwrest=r'MIP: DWBOUND role rests',                                  # DWBOUND e: 4T で役が一時木に戻った
     dstk=r'MIP: DUALSTACK: LP ',                                        # DUALSTACK を使った
     acfx=r'interior rounding: ENOMOTO_MIP_HO4_ACFIX=d: LP bounds',      # HO4_ACFIX=d で固定を試した
     errens=r'MIP: ERRENS: the sub-MIP heuristics before the early restart improved', # ERRENS で解が良くなった
     errens0=r'MIP: ERRENS: the sub-MIP heuristics',                     # ERRENS を通った
     substop=r'SUBSTOP: stopping a root sub-MIP',                        # SUBSTOP で根の sub-MIP を止めた
     dropc=r'MIP: DROPFIXED_CARRY: ',                                    # DROPFIXED_CARRY で固定列を落とした
+    pba=r'MIP: POOLBACK a: round \d+: \d+ pool cuts, obj',             # POOLBACK a: プールのカットが LP に残って働いた
+    pbarm=r'MIP: POOLBACK a: round \d+: LP with \d+ pool cuts ended',  # POOLBACK a: 足して戻した回
+    pbr=r'MIP: POOLBACK r: round \d+: \d+ violated pool cuts put first', # POOLBACK r: 破られたカットを先に入れた
 )
 
 
