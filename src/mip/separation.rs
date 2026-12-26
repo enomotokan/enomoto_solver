@@ -2189,7 +2189,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     fn clqstr_diag(&mut self, at: &str) {
         use super::clqstr as cs;
         const CAP: usize = 2000; // 1 ラウンドに LP へ入れる本数の上限 (破れの大きい順)
-        const ROUNDS: usize = 10;
+        let rounds = if cs::long() { usize::MAX } else { 10 };
         let had = self.smat.clique_graph.is_some();
         let g = self.clique_graph_use('d');
         if !had {
@@ -2234,7 +2234,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         let mut lp = lp0.clone();
                         let mut h = String::new();
                         let t = std::time::Instant::now();
-                        for _ in 0..ROUNDS {
+                        for _ in 0..rounds {
+                            if cs::long() && secs(t) >= 60.0 {
+                                break;
+                            }
                             let x = lp.col_values();
                             let ts = std::time::Instant::now();
                             let mut c = match k {

@@ -2,7 +2,7 @@
 //! LP 解 x* で和が 1 に張り付いたクリーク T と T の外の文字 D について、T から D と両立する文字を抜いて D を足した
 //! クリーク {D} ∪ (T ∩ N(D)) の破れ x*(D) − Σ(抜いた文字の x*) を全部の組で調べ、正なら残りの全員と隣接する文字を値の大きい順に足す。
 //! いまの貪欲な分離 ([`CliqueGraph::separate`]) が見つけるものとの違い・それぞれを足した下界を、外側の最初の根のカットのループの前後で出す。
-//! LP は写しに、別のスレッドで入れる (手間の時計にも道筋にも触れない)。値が `stop` ならループの後の数えでプロセスを終える。
+//! LP は写しに、別のスレッドで入れる (手間の時計にも道筋にも触れない)。値に `stop` があればループの後の数えでプロセスを終える。
 
 use super::clique::CliqueGraph;
 use super::cuts::RawCut;
@@ -13,7 +13,12 @@ pub(crate) fn on() -> bool {
 }
 
 pub(crate) fn stop() -> bool {
-    env_str!("ENOMOTO_MIP_DIAG_CLQSTR") == Some("stop")
+    env_str!("ENOMOTO_MIP_DIAG_CLQSTR").is_some_and(|v| v.contains("stop"))
+}
+
+/// 値に `long` があれば、下界の腕を 10 ラウンドでなく腕ごとに 60 秒 (か破れがなくなる) まで回す
+pub(crate) fn long() -> bool {
+    env_str!("ENOMOTO_MIP_DIAG_CLQSTR").is_some_and(|v| v.contains("long"))
 }
 
 /// 破れとみなす下限 (いまの分離と同じ)
