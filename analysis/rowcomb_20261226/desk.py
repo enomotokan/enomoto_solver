@@ -5,7 +5,7 @@ python3 desk.py 問題 [覚えるダイブ数] [試すダイブ数] [種] [秒�
   pre  : 案 1。(打ち消しで上がる最小活動量) ÷ (足した後の行の余裕) の大きい順。値が上がる限り行を足し続ける (長さの上限なし)
   chain: 等式の鎖の足し上げ (../csched_20261225/mkchain.py と同じ考え、つなぎの列 = 0-1 でなく等式にちょうど 2 回)。長さの上限なし
   learn: 案 2。覚えるダイブで「LP は不能、伝播は気づかない」節点の Farkas の重みから、打ち消し合う行の組を数え、2 度以上出た組を多い順
-  prea・chaina: pre・chain の候補を予算なしで全部 (非零 100 万まで)。選び方の弱さと予算の足りなさを分けるため
+  prea・chaina: pre・chain の候補を予算を元の行列の非零の 20 倍に広げて (強化の腕は作らない)。選び方の弱さと予算の足りなさを分けるため
   proof: 参考。覚えるダイブの Farkas の証明を 1 本丸ごと (PROOF_POOL にあたる)
   pagg : 参考。PROPAGG の選び方 (幅が最大の列、一番短い相手、段の上限 6)。丸め (CMIR) はしない
 係数強化 (利用者の発案、2026-12-26): 腕の名前の後ろに付ける。
@@ -216,7 +216,7 @@ def arm_pre(tmax, strong=False):
             if not v: break
             C.append((cur, dict(v), rhs, conly and len(used) == 2))
             if len(v) > NNZ or time.time() - t > tmax: break
-    return pick(C), dict(starts=done, all_starts=len(order), cands=len(C)), None if strong else pick(C, 10**6)
+    return pick(C), dict(starts=done, all_starts=len(order), cands=len(C)), None if strong else pick(C, 20 * NNZ)
 
 def arm_chain():
     B = INT & (LO == 0) & (UP == 1); eq = RL == RU; ne = np.zeros(n)
@@ -244,7 +244,7 @@ def arm_chain():
             for s in (1.0, -1.0): C.append((L, {q: s * a for q, a in v.items()}, s * rhs))
         nc += L >= 3
     # 長い順に非零の予算まで
-    return pick(C), dict(chains=nc, cands=len(C)), pick(C, 10**6)
+    return pick(C), dict(chains=nc, cands=len(C)), pick(C, 20 * NNZ)
 
 def arm_pagg():
     C = []
@@ -358,6 +358,7 @@ def conf(R, tb):
                 if not probed(a, c) and not probed(c, a): o["newp"] += 1; o["newx"] += not pr
     return o
 for k in list(ARMS):
+    if k in ("prea", "chaina"): continue
     R = ARMS[k].raw; t = [(*tighten(v, b), q) for v, b, q in R]; t = [x for x in t if x[0]]; g = [(*gcdr(v, b), q) for v, b, q in t]
     mm = [(*y, q) for v, b, q in R for y in (mir(v, b),) if y]
     nt = sum(a[0] != b[0] or a[1] != b[1] for a, b in zip(R, t)); ng = sum(len(a[0]) == len(b[0]) and slack(*b[:2]) / max(map(abs, b[0].values())) < slack(*a[:2]) / max(map(abs, a[0].values())) - 1e-6 for a, b in zip(t, g))
@@ -371,6 +372,11 @@ if xs is not None:
         c = sum(sum(a * xs[j] for j, a in v.items()) > b + 1e-5 * max(1, abs(b), *(abs(a) for a in v.values())) for v, b, _ in R.raw)
         if c: cutoff[k] = int(c)
 
+# 根で腕の行がすでに締める分 (前処理で 1 回得れば済む) は、節点の数えから引く。ROOT[k] = その後の境界
+ROOT = {}; rootc = {}
+for k, R in ARMS.items():
+    a, b = lo0.copy(), up0.copy(); ok, _ = fixpoint([BASE, R], a, b); d = (a > lo0 + 1e-6).astype(int) + (b < up0 - 1e-6)
+    rootc[k] = [int(ok), int(d.sum()), int(d[INT].sum())]; ROOT[k] = (a, b) if ok and d.any() else None
 # --- 試すダイブ (種を変える)。中身が同じ腕は 1 度だけ走らせて結果を写す
 SAME = {}; REP = {}
 for k, R in ARMS.items():
@@ -387,6 +393,12 @@ def test(lo, up, dep, w, r):
         ok = s.step(a, b); q["work"] += s.nnz  # まず腕の行だけを 1 回。何も出なければ終わり
         if ok and (a == lo).all() and (b == up).all(): continue
         if ok: ok, w2 = fixpoint([BASE, s], a, b); q["work"] += w2
+        l1, u1 = lo, up
+        if ROOT[k]:
+            l1, u1 = np.maximum(lo, ROOT[k][0]), np.minimum(up, ROOT[k][1]); o1 = bool((l1 <= u1 + 1e-6).all())
+            if o1: o1, _ = fixpoint([BASE], l1, u1)
+            if not o1: q["dead_root"] = q.get("dead_root", 0) + 1; continue
+            if ok and not ((a > l1 + 1e-6) | (b < u1 - 1e-6)).any(): continue
         q["nodes_hit"] += 1
         if not ok:
             q["dead"] += 1
@@ -398,8 +410,8 @@ def test(lo, up, dep, w, r):
                         if e2 is not None: z[0] += e; z[1] += e2; z[2] += 1
             if r[0] == "ok": RT[k] += 1  # LP は実行可能と言った節点の行き止まり (整数の丸めの得。0 でなくてよい)
         else:
-            d = (a > lo + 1e-6).astype(int) + (b < up - 1e-6); q["tight"] += int(d.sum()); q["tight_int"] += int(d[INT].sum())
+            d = (a > l1 + 1e-6).astype(int) + (b < u1 - 1e-6); q["tight"] += int(d.sum()); q["tight_int"] += int(d[INT].sum())
 qt = dives(NT, random.Random(SEED + 1000), test)
 for k, q in SAME.items(): res[k], RT[k] = res[q], RT[q]
-out = dict(p=P, seed=SEED, m=m, n=n, nnz=NNZ, dives=[ql, qt], learn=lst, base=base, info=info, res=res, dead_lp_ok=RT, expl=EX, sol=xs is not None, cuts_solution=cutoff, secs=round(time.time() - T0, 1))
+out = dict(p=P, seed=SEED, m=m, n=n, nnz=NNZ, dives=[ql, qt], learn=lst, base=base, info=info, res=res, dead_lp_ok=RT, root=rootc, expl=EX, sol=xs is not None, cuts_solution=cutoff, secs=round(time.time() - T0, 1))
 open(Path(__file__).with_name("desk.jsonl"), "a").write(json.dumps(out, default=float) + "\n"); print(json.dumps(out, default=float))
