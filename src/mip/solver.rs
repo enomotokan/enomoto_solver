@@ -13819,7 +13819,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let z = self.lp.objective() + self.p.offset;
         self.root_cut_lb = self.root_cut_lb.max(z);
-        self.sumside_note(self.root_cut_lb);
+        self.sumcut_note(self.root_cut_lb);
         self.note_root_proven(z);
         if self.params.verbose {
             eprintln!("MIP: SUMCUT: {} rows added: obj {lb:.10e} -> {z:.10e}, {} iters ({:.2}s)", rows.len(), self.lp.total_iterations() - it0, t0.elapsed().as_secs_f64());
@@ -13827,28 +13827,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
         true
     }
 
-    /// 試作 `ENOMOTO_MIP_SUMSIDE` ([`super::sumside`]): 今の下界を折れ線に足す。子なら渡し (暫定解の値で抑える)、本体なら子の下界を `bisect_lb` に入れる
-    pub(super) fn sumside_note(&mut self, lb: f64) {
+    /// 試作 `ENOMOTO_MIP_SUMCUT` ([`super::sumcut`]): 今の下界を折れ線に足す。子なら本体に渡す (暫定解の値で抑える)
+    pub(super) fn sumcut_note(&mut self, lb: f64) {
         if self.params.submip || self.snap.is_some() || self.watch.is_some() {
             return;
         }
         let lb = lb.max(self.root_lb).max(self.root_cut_lb).min(self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z));
-        if super::sumside::child_on() {
-            super::sumside::child_note(lb);
+        if super::sumcut::lossless() {
+            super::sumcut::child_note(lb);
             return;
         }
         // 成分の子・外側の形のサブ MIP は目的の空間が違う
-        if self.params.sub_outer || super::compsplit::in_child() {
-            return;
-        }
-        super::sumside::main_note(lb);
-        super::sumcut::main_note(lb);
-        let mut v = super::sumside::proven();
-        if self.incumbent.is_some() && super::sumside::solved() >= self.prune_limit() {
-            v = v.max(super::sumside::solved());
-        }
-        if v > self.bisect_lb {
-            self.bisect_lb = v;
+        if !self.params.sub_outer && !super::compsplit::in_child() {
+            super::sumcut::main_note(lb);
         }
     }
 
@@ -20735,7 +20726,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             LpStatus::Optimal => {
                 self.cur_lb = self.lp.objective() + self.p.offset;
                 self.root_lb = self.cur_lb;
-                self.sumside_note(self.cur_lb);
+                self.sumcut_note(self.cur_lb);
                 self.note_root_proven(self.cur_lb);
                 // `ENOMOTO_MIP_RCROW` (既定 `re`): 根の LP (カットの前) の被約費用の行
                 self.rcrow_offer();
@@ -24044,12 +24035,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if self.board.is_some() {
                 self.lbboard_poll();
             }
-            // 試作 `ENOMOTO_MIP_SUMSIDE`: 木の下界を渡し、畳んだ問題の下界を受け取る。子が実行不能なら、元も (暫定解がなければ) 実行不能
-            if super::sumside::turn_on() || super::sumside::child_on() || super::sumside::proven().max(super::sumside::solved()) > self.bisect_lb {
-                self.sumside_note(self.global_lower_bound().min(plunge.as_ref().map_or(f64::INFINITY, |n| n.lower_bound)));
-                if self.incumbent.is_none() && self.bisect_lb == f64::INFINITY && !self.params.submip && self.snap.is_none() {
-                    return self.finish(MipStatus::Infeasible, f64::INFINITY);
-                }
+            // 試作 `ENOMOTO_MIP_SUMCUT` の子: 木の下界を渡す
+            if super::sumcut::lossless() {
+                self.sumcut_note(self.global_lower_bound().min(plunge.as_ref().map_or(f64::INFINITY, |n| n.lower_bound)));
             }
             // 試作 `ENOMOTO_MIP_OBJSHAVE=d`: 主が役に回すと決めたら、決まった番号の従が下界の専任の役に就く
             if plunge.is_none() && !first && self.shave_role_mine() {
@@ -24414,6 +24402,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                 }
                                 if self.nodes.saturating_sub(k) >= k.max(tunable!("ENOMOTO_T_MIP_SUBMIP_OUTCOME_MIN_NODES", 50u64, u64)) {
                                     self.dbg_submip_stop("outcome");
+                                    // 診断 `ENOMOTO_MIP_SUBAE_DIAG` (既定は切): 外側の根のサブ MIP が成果連動の打ち切りで止まるとき、手元の解が外側の
+                                    // 打ち切り値より悪い (`SUBA_STOP=e` なら打ち切りが始まらず、止まらなかった) かを 1 行出す (analysis/hloss_20261226)
+                                    if env_str!("ENOMOTO_MIP_SUBAE_DIAG").is_some() {
+                                        let outer = self.root_submip.as_ref().map_or(f64::INFINITY, |c| c.best());
+                                        let lim = self.params.cutoff.min(outer);
+                                        let z = self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z);
+                                        let worse = lim.is_finite() && !(z <= lim + 1e-9 * lim.abs().max(1.0));
+                                        eprintln!("MIP: SUBAE_DIAG: outcome stop at {} nodes (last improvement {k}), sub-MIP best {z:.10e}, outer limit {lim:.10e}, worse {worse}", self.nodes);
+                                    }
                                     return self.finish_limit(MipStatus::NodeLimit, Some(&n));
                                 }
                             }

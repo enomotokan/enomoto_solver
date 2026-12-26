@@ -1,0 +1,53 @@
+S=/tmp/claude-0/s/879952414304/scratchpad; O=$S/o35; export OPENBLAS_NUM_THREADS=1
+bash $S/fz35.sh; cat $O/sum.txt
+cd /home/user/es_mg
+# 分母のある係数 1 万問: 0.3.3 と候補
+for t in 1 4; do for v in v34 v35f; do for k in 0 1; do ENOMOTO_MIP_THREADS=$t PYTHONPATH=$S/$v/python python3 $S/fuzz_frac.py 5000 $((k*5000)) > $O/frac_${v}_${t}_$k.txt 2>&1 & done; wait; for k in 0 1; do echo "frac $v ${t}T $k $(grep '^done' $O/frac_${v}_${t}_$k.txt)"; done; done; done
+# 広い係数 (0.3.3 の候補のときと同じ種)
+export ENOMOTO_MIP_REL_GAP=1e-9 PYTHONPATH=$S/v35f/python
+for k in 0 1 2; do ENOMOTO_MIP_THREADS=1 python3 scripts/lp_fuzz_wide.py 1200 $((400+k*1200)) mip > $O/w_$k.txt 2>&1 & done; wait
+v34 走 164 正しい最適 120 誤答 2 ['cx_100'] 異常終了 2 ['bpc_4'] 時間切れ 40 箱を捨てた 0 ほか []
+v35f 走 164 正しい最適 122 誤答 0 [] 異常終了 0 [] 時間切れ 42 箱を捨てた 47 ほか []
+rc=0 ci_on_21 bad 0 of 1500 (当方の実行不能 460、CUTINF で根を閉じた 0、確かめられず 0、カットの LP の実行不能 44、INFCHK 176)
+rc=0 ci_on_01 bad 0 of 1500 (当方の実行不能 448、CUTINF で根を閉じた 0、確かめられず 0、カットの LP の実行不能 46、INFCHK 166)
+rc=0 ci_on_11 bad 0 of 1500 (当方の実行不能 454、CUTINF で根を閉じた 0、確かめられず 0、カットの LP の実行不能 66、INFCHK 185)
+rc=0 ci_on_31 bad 0 of 1500 (当方の実行不能 447、CUTINF で根を閉じた 0、確かめられず 0、カットの LP の実行不能 52、INFCHK 157)
+rc=0 wideeq_on_1 bad 1 of 600 (HiGHS の確かめた点なし 5、当方の方が良い 5)
+rc=0 sc_on_1 bad 10 unsolved 7 of 2000 time 64.0
+rc=0 wide_on_1 bad 2 of 800 (HiGHS の確かめた点なし 3、当方の方が良い 5)
+rc=0 symi_on_1 bad 0 of 600 infeasible 335 time 685.3
+rc=0 ci_on_04 bad 0 of 1500 (当方の実行不能 448、CUTINF で根を閉じた 0、確かめられず 0、カットの LP の実行不能 62、INFCHK 166)
+rc=0 ci_on_14 bad 0 of 1500 (当方の実行不能 454、CUTINF で根を閉じた 0、確かめられず 0、カットの LP の実行不能 106、INFCHK 185)
+rc=0 ci_on_24 bad 0 of 1500 (当方の実行不能 460、CUTINF で根を閉じた 0、確かめられず 0、カットの LP の実行不能 84、INFCHK 176)
+rc=0 symi_on_4 bad 0 of 600 infeasible 335 time 16.8
+rc=0 ci_on_34 bad 0 of 1500 (当方の実行不能 447、CUTINF で根を閉じた 0、確かめられず 0、カットの LP の実行不能 87、INFCHK 158)
+rc=0 wideeq_on_4 bad 1 of 600 (HiGHS の確かめた点なし 5、当方の方が良い 5)
+rc=0 wide_on_4 bad 6 of 800 (HiGHS の確かめた点なし 3、当方の方が良い 4)
+rc=0 sc_on_4 bad 11 unsolved 11 of 2000 time 52.4
+FZEND
+frac v34 1T 0 done 5000 開始 0 HNFPRE が動いた 4989 / 誤って実行不能: HNFPRE 0 [] 答え 0 [] / 最適値が悪い 0 [] / 結論なし 0 []
+frac v34 1T 1 done 5000 開始 5000 HNFPRE が動いた 4987 / 誤って実行不能: HNFPRE 0 [] 答え 1 [8804] / 最適値が悪い 1 [9629] / 結論なし 4 [(5154, 'time_limit'), (5335, 'time_limit'), (6014, 'time_limit'), (8922, 'time_limit')]
+frac v35f 1T 0 done 5000 開始 0 HNFPRE が動いた 4989 / 誤って実行不能: HNFPRE 0 [] 答え 0 [] / 最適値が悪い 0 [] / 結論なし 0 []
+frac v35f 1T 1 done 5000 開始 5000 HNFPRE が動いた 4987 / 誤って実行不能: HNFPRE 0 [] 答え 1 [8804] / 最適値が悪い 1 [9629] / 結論なし 4 [(5154, 'time_limit'), (5335, 'time_limit'), (6014, 'time_limit'), (8922, 'time_limit')]
+frac v34 4T 0 done 5000 開始 0 HNFPRE が動いた 4989 / 誤って実行不能: HNFPRE 0 [] 答え 0 [] / 最適値が悪い 0 [] / 結論なし 0 []
+frac v34 4T 1 done 5000 開始 5000 HNFPRE が動いた 4987 / 誤って実行不能: HNFPRE 0 [] 答え 1 [8804] / 最適値が悪い 1 [9629] / 結論なし 2 [(5154, 'time_limit'), (8922, 'time_limit')]
+frac v35f 4T 0 done 5000 開始 0 HNFPRE が動いた 4989 / 誤って実行不能: HNFPRE 0 [] 答え 0 [] / 最適値が悪い 0 [] / 結論なし 0 []
+frac v35f 4T 1 done 5000 開始 5000 HNFPRE が動いた 4987 / 誤って実行不能: HNFPRE 0 [] 答え 1 [8804] / 最適値が悪い 1 [9629] / 結論なし 3 [(5154, 'time_limit'), (7592, 'time_limit'), (8922, 'time_limit')]
+wide 0 bad 4 of 1200 (HiGHS の確かめた点なし 3、当方の方が良い 9) 種 650 807 1438 1445 
+wide 1 bad 4 of 1200 (HiGHS の確かめた点なし 6、当方の方が良い 9) 種 1682 1806 2420 2496 
+wide 2 bad 4 of 1200 (HiGHS の確かめた点なし 2、当方の方が良い 13) 種 2895 2931 3048 3866 
+wide e bad 5 of 1000 (HiGHS の確かめた点なし 9、当方の方が良い 9) 種 5552 5814 5832 6217 6236 
+wide lp bad 0 of 5000 (HiGHS の確かめた点なし 5、当方の方が良い 6) 種 
+wide 4 bad 4 of 600 (HiGHS の確かめた点なし 2、当方の方が良い 4) 種 457 639 650 807 
+gapbound mip_fuzz_components 1T mip_fuzz_components T 1 問題 150 違反 {} 下界 < 値の回 410 返り {'optimal': 600} 最適以外で下界が有限 0 最適以外で値が最適値より悪い 0 24s
+gapbound mip_fuzz_vs_highs 1T mip_fuzz_vs_highs T 1 問題 200 違反 {} 下界 < 値の回 569 返り {'optimal': 800} 最適以外で下界が有限 0 最適以外で値が最適値より悪い 0 11s
+gapbound mip_fuzz_implint 1T mip_fuzz_implint T 1 問題 195 違反 {} 下界 < 値の回 304 返り {'optimal': 780} 最適以外で下界が有限 0 最適以外で値が最適値より悪い 0 7s
+gapbound mip_fuzz_components 4T mip_fuzz_components T 4 問題 150 違反 {} 下界 < 値の回 404 返り {'optimal': 600} 最適以外で下界が有限 0 最適以外で値が最適値より悪い 0 25s
+gapbound mip_fuzz_vs_highs 4T mip_fuzz_vs_highs T 4 問題 200 違反 {} 下界 < 値の回 567 返り {'optimal': 800} 最適以外で下界が有限 0 最適以外で値が最適値より悪い 0 11s
+gapbound mip_fuzz_implint 4T mip_fuzz_implint T 4 問題 195 違反 {} 下界 < 値の回 280 返り {'optimal': 780} 最適以外で下界が有限 0 最適以外で値が最適値より悪い 0 8s
+K34A_END
+done 700 問 x 1 回: 誤答 0 異常終了 0 時間切れ 0 (解なし 0、参照なし 0)
+done 700 問 x 1 回: 誤答 0 異常終了 0 時間切れ 0 (解なし 0、参照なし 0)
+ALL35_END
+
+[exited with code 0]
