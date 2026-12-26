@@ -16,6 +16,7 @@
 //! - 複数スレッド: 木の従 1 本が役に就き、終わったら木に戻る。
 //! - 文字 (`1` はどれも付けない形): `r` = 根の LP の前にも行う (実行不能の形だけ)。`v` = 経過を出す。`x` = 確かめ用に、検出の条件を緩める。
 //!   `h` = 1 スレッドの重みを 1 で抑える (木に半分以上を残す)。`g` = 重みを決める伸びに、暫定解の改善も数える。
+//!   `c` = 価格付け 1 回が手間の上限で打ち切られたら、列生成を終える (求解の時間切れや木の終わりによる打ち切りは別)。
 
 use super::{self as solver, MipParams, MipResult, MipStatus, Solver};
 use crate::mip::lp_api::MipLp;
@@ -432,6 +433,8 @@ pub(super) struct Dw {
     started: u8,
     pub(super) work: f64,
     max_price: f64,
+    /// 根までの手間 (文字 `c`: 上限のない番で、価格付け 1 回の上限に使う)
+    root: f64,
     seed: u64,
     pub(super) stats: [u64; 6],
     /// 見つけた解の候補 (元の問題の列の並び)
@@ -557,6 +560,7 @@ impl Dw {
             started: 0,
             work: 0.0,
             max_price: 0.0,
+            root: cap,
             seed,
             stats: [0; 6],
             out: Vec::new(),
@@ -850,7 +854,7 @@ impl Dw {
             }
             if self.pass.is_some() {
                 // 1 回の価格付けの上限: 番の残りか、それまでの DW の手間の大きい方 (打ち切って解き直す無駄は全体の倍まで)
-                let left = (budget - (self.work - w0)).max(self.work);
+                let left = if budget == INF && has('c') { self.work.max(self.root) } else { (budget - (self.work - w0)).max(self.work) };
                 match self.price_next(left, deadline) {
                     Some(s) => break s,
                     None => continue,
@@ -890,7 +894,12 @@ impl Dw {
         let k = ps.k;
         let (o, slack) = self.red_cost(k, &ps.pi);
         let mult = self.blocks[k].members.len() as f64;
+        let tk = crate::ticks::total();
         let (st, lb, x) = self.mip(k, o.clone(), self.gap, true, budget, deadline);
+        if has('c') && st == MipStatus::TimeLimit && crate::ticks::total() - tk >= budget {
+            // 1 ブロックの価格付けだけで、それまでの DW 全部より重い: 一巡も終わらない見込みなので、やめる (neos-1456979)
+            return Some(Step::Done);
+        }
         if st == MipStatus::Infeasible {
             // ブロックだけで実行不能: 前処理なしで解き直して同じなら、元の問題も実行不能
             let (st2, _, _) = self.mip(k, o, 0.0, false, INF, deadline);

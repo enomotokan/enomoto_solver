@@ -1,5 +1,5 @@
 diff --git a/src/mip/mod.rs b/src/mip/mod.rs
-index 48b92def31..ef00a4de48 100644
+index 48b92def31..6ef8a95f42 100644
 --- a/src/mip/mod.rs
 +++ b/src/mip/mod.rs
 @@ -8559,6 +8559,24 @@ fn clqext_covered() -> Option<bool> {
@@ -137,7 +137,7 @@ index 48b92def31..ef00a4de48 100644
 +    if cov_ext > 0 && verbose && crate::diag_on() {
 +        eprintln!(
 +            "MIP: CLQEXT_COVERED={}: covered rows tried {ec_try} kept {ec_gain} work {ec_work}, skipped {ec_skip}; other rows tried {en_try} extended and kept {en_gain} work {en_work}",
-+            if cov_ext == 1 { "e" } else { "ea" }
++            match cov_ext { 1 => "e", 2 => "ea", _ => "k3" }
 +        );
 +    }
      if covered_mode.is_some() && verbose && crate::diag_on() {

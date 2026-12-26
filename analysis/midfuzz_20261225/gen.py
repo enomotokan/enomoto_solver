@@ -2,9 +2,13 @@
 
 python3 gen.py 置き場 型 種の始め 個数 [大きさの倍率]
 型: bp (箱詰め、対称) / bp2 (bp59 と同じ型の箱詰め、FFD が下限より多いものだけ) / gapi (同じ機械の一般化割り当て、対称) / gapu (違う機械の一般化割り当て) /
+    bpc (独立な bp2 を 2〜3 個、成分分解) / bpo (bp2 + 連続のはみ出し) / bpi (需要つき、一般整数) / bpp (容量 2〜3 種、部分的な対称) /
+    mkpd (mkp の品を写した平行な列) / cfls (同じ施設を並べた施設配置、連続の割り当て) /
+    mmo (mmx の目的の向き・係数を変えたもの、種 % 6 で: 0 そのまま / 1 小数の係数と定数項 / 2 負の係数 (S = -T) / 3 最大化 / 4 最大化・負の列・定数項 / 5 実行不能) /
+    mmx (最小最大: 目的は連続列 T 1 本、速さの違う機械 + 同じ機械に置けない組) /
     col (彩色、対称) / pcmax (同じ機械の並列機械 Cmax、対称) / rcmax (違う機械の並列機械 Cmax) /
     cfl (容量つき施設配置、単一の供給) / mkp (多次元ナップサック) / fcnf (固定費つきの流れ) / seq (大 M の順序づけ、1 機械・到着時刻・重みつき完了時刻)
-みな最小化。種は random.Random(型の名前 + 種) で決まる。
+mmo の 3・4 のほかはみな最小化。種は random.Random(型の名前 + 種) で決まる。
 """
 import random, sys
 from pathlib import Path
@@ -13,13 +17,15 @@ INF = highspy.kHighsInf
 
 
 class M:
-    def __init__(s, name): s.name, s.lb, s.ub, s.c, s.it, s.rows = name, [], [], [], [], []
+    def __init__(s, name): s.name, s.lb, s.ub, s.c, s.it, s.rows, s.bp = name, [], [], [], [], [], []; s.sense, s.off = 1, 0.0  # sense -1 は最大化、off は目的の定数項  # bp: 普通の箱詰めの成分 (大きさ, 容量) の並び (truth_bp.py 用)
     def var(s, lb=0, ub=1, c=0.0, integer=True):
         s.lb.append(lb); s.ub.append(ub); s.c.append(c); s.it.append(integer); return len(s.c) - 1
     def row(s, terms, lo=-INF, hi=INF): s.rows.append((terms, lo, hi))
     def write(s, path):
         lp = highspy.HighsLp(); n = len(s.c); lp.num_col_, lp.num_row_ = n, len(s.rows)
         lp.col_cost_, lp.col_lower_, lp.col_upper_ = s.c, s.lb, s.ub
+        lp.offset_ = s.off
+        if s.sense == -1: lp.sense_ = highspy.ObjSense.kMaximize
         lp.row_lower_ = [r[1] for r in s.rows]; lp.row_upper_ = [r[2] for r in s.rows]
         cols = [[] for _ in range(n)]
         for i, (t, _, _) in enumerate(s.rows):
@@ -48,7 +54,7 @@ def ffd(sz, cap):
 def bp(g, f):
     n = g.randint(25, 45); cap = g.choice([1000, 10000, 100000]); a, b = g.choice([(.2, .65), (.1, .5), (.05, .35), (.25, .5)])
     sz = [g.randint(int(a * cap), int(b * cap)) for _ in range(n)]; K = ffd(sz, cap)
-    m = M('bp'); y = [m.var(c=1) for _ in range(K)]; x = [[m.var() for _ in range(K)] for _ in range(n)]
+    m = M('bp'); m.bp.append((sz, cap)); y = [m.var(c=1) for _ in range(K)]; x = [[m.var() for _ in range(K)] for _ in range(n)]
     for i in range(n): m.row([(x[i][k], 1) for k in range(K)], 1, 1)
     for k in range(K): m.row([(x[i][k], sz[i]) for i in range(n)] + [(y[k], -cap)], hi=0)
     return m
@@ -60,7 +66,7 @@ def bp2(g, f):
         n = g.randint(30, 45); cap = g.choice([10000, 30000, 100000]); a, b = g.choice([(.2, .65), (.1, .5), (.05, .35), (.25, .5)])
         sz = [g.randint(int(a * cap), int(b * cap)) for _ in range(n)]; K = ffd(sz, cap)
         if K > -(-sum(sz) // cap): break
-    m = M('bp2'); y = [m.var(c=1) for _ in range(K)]; x = [[m.var() for _ in range(K)] for _ in range(n)]
+    m = M('bp2'); m.bp.append((sz, cap)); y = [m.var(c=1) for _ in range(K)]; x = [[m.var() for _ in range(K)] for _ in range(n)]
     for i in range(n): m.row([(x[i][k], 1) for k in range(K)], 1, 1)
     for k in range(K): m.row([(x[i][k], sz[i]) for i in range(n)] + [(y[k], -cap)], hi=0)
     return m
@@ -159,10 +165,128 @@ def seq(g, f):
     return m
 
 
+def _bp2sz(g, lo, hi):
+    """bp2 と同じ引き方 (FFD が下限より多いものだけ)。品の大きさと容量と FFD の箱の数を返す。"""
+    while True:
+        n = g.randint(lo, hi); cap = g.choice([10000, 30000, 100000]); a, b = g.choice([(.2, .65), (.1, .5), (.05, .35), (.25, .5)])
+        sz = [g.randint(int(a * cap), int(b * cap)) for _ in range(n)]; K = ffd(sz, cap)
+        if K > -(-sum(sz) // cap): return sz, cap, K
+
+
+def _bpblock(m, sz, cap, K, over=None):
+    if not over: m.bp.append((sz, cap))
+    y = [m.var(c=1) for _ in range(K)]; x = [[m.var() for _ in range(K)] for _ in range(len(sz))]
+    o = [m.var(0, over[0], over[1], False) for _ in range(K)] if over else None
+    for i in range(len(sz)): m.row([(x[i][k], 1) for k in range(K)], 1, 1)
+    for k in range(K): m.row([(x[i][k], sz[i]) for i in range(len(sz))] + [(y[k], -cap)] + ([(o[k], -1)] if o else []), hi=0)
+
+
+def bpc(g, f):
+    """成分分解 × 再スタート × オービトープ: 互いに独立な bp2 型の箱詰めを 2〜3 個並べる。"""
+    m = M('bpc')
+    for _ in range(g.randint(2, 3)): _bpblock(m, *_bp2sz(g, 26, 36))
+    return m
+
+
+def bpo(g, f):
+    """対称性 × 連続列: bp2 型に、箱ごとの連続のはみ出し o (上限は容量の 5〜15%、単価は 1 箱の 1.5〜3 倍/容量) を足す。"""
+    sz, cap, K = _bp2sz(g, 16, 24); m = M('bpo')
+    _bpblock(m, sz, cap, K, (int(cap * g.uniform(.05, .15)), round(g.uniform(1.5, 3) / cap, 9)))
+    return m
+
+
+def bpi(g, f):
+    """対称性 × 一般整数: 品の種類ごとの需要 d (1〜4) を、箱ごとの一般整数 x (0..d) で詰める (切り出しの割り当て型)。"""
+    while True:
+        T = g.randint(10, 18); cap = g.choice([10000, 30000, 100000]); a, b = g.choice([(.1, .5), (.05, .35), (.2, .45)])
+        s = [g.randint(int(a * cap), int(b * cap)) for _ in range(T)]; d = [g.randint(1, 4) for _ in range(T)]
+        sz = [s[t] for t in range(T) for _ in range(d[t])]; K = ffd(sz, cap)
+        if K > -(-sum(sz) // cap) and 25 <= len(sz) <= 50: break
+    m = M('bpi'); m.bp.append((sz, cap)); y = [m.var(c=1) for _ in range(K)]; x = [[m.var(0, d[t]) for _ in range(K)] for t in range(T)]
+    for t in range(T): m.row([(x[t][k], 1) for k in range(K)], d[t], d[t])
+    for k in range(K): m.row([(x[t][k], s[t]) for t in range(T)] + [(y[k], -cap)], hi=0)
+    return m
+
+
+def bpp(g, f):
+    """部分的な対称性: 箱の容量が 2〜3 種 (費用は容量にほぼ比例)。同じ種の箱どうしだけが入れ替えられる。"""
+    sz, cap, K = _bp2sz(g, 22, 32); m = M('bpp')
+    cls = [(cap, 1.0)] + [(int(cap * r), round(r * g.uniform(.95, 1.1), 4)) for r in g.sample([.6, .75, 1.3, 1.5], g.randint(1, 2))]
+    cls = [(c, w) for c, w in cls if c >= max(sz)] or [(cap, 1.0)]
+    y, x = [], [[] for _ in sz]
+    for c, w in cls:
+        for k in range(K if c == cap else max(2, int(K * cap / c * .6))):
+            yk = m.var(c=w); y.append((yk, c))
+            for i in range(len(sz)): x[i].append(m.var())
+    for i in range(len(sz)): m.row([(v, 1) for v in x[i]], 1, 1)
+    for k, (yk, c) in enumerate(y): m.row([(x[i][k], sz[i]) for i in range(len(sz))] + [(yk, -c)], hi=0)
+    return m
+
+
+def mkpd(g, f):
+    """平行な列 (併合) × 再スタート: mkp の品を 2〜4 個ずつ同じ係数で写す。"""
+    n = g.randint(15, 30); K = g.randint(5, 12); t = g.uniform(.25, .6); r = [g.randint(2, 4) for _ in range(n)]
+    a = [[g.randint(1, 1000) for _ in range(n)] for _ in range(K)]
+    c = [int(sum(a[k][j] for k in range(K)) / K + g.randint(0, 500)) for j in range(n)]
+    m = M('mkpd'); x = [[m.var(c=-c[j]) for _ in range(r[j])] for j in range(n)]
+    for k in range(K): m.row([(v, a[k][j]) for j in range(n) for v in x[j]], hi=int(t * sum(a[k][j] * r[j] for j in range(n))))
+    return m
+
+
+def cfls(g, f):
+    """対称性 × 連続列 × 再スタート: 同じ場所・同じ費用の施設を 2〜4 個ずつ置き、客の割り当ては連続 (分けてよい)。"""
+    L = g.randint(8, 14); C = g.randint(70, 120)
+    P = [(g.random(), g.random()) for _ in range(L + C)]; d = [g.randint(5, 35) for _ in range(C)]
+    loc = [(l, cp, fc) for l in range(L) for cp, fc, k in [(g.randint(80, 220), g.randint(300, 900), g.randint(2, 4))] for _ in range(k)]  # 同じ場所の施設は容量・費用も同じ
+    while sum(c for _, c, _ in loc) < 1.3 * sum(d): loc = [(l, int(c * 1.2) + 1, fc) for l, c, fc in loc]
+    m = M('cfls'); y = [m.var(c=fc) for _, _, fc in loc]
+    x = [[m.var(0, 1, round(100 * ((P[l][0] - P[L + j][0]) ** 2 + (P[l][1] - P[L + j][1]) ** 2) ** .5 * d[j] / 10, 3), False) for j in range(C)] for l, _, _ in loc]
+    for j in range(C): m.row([(x[i][j], 1) for i in range(len(loc))], 1, 1)
+    for i, (_, cp, _) in enumerate(loc): m.row([(x[i][j], d[j]) for j in range(C)] + [(y[i], -cp)], hi=0)
+    for i in range(len(loc)):
+        for j in range(C):
+            if d[j] * 4 > loc[i][1]: m.row([(x[i][j], 1), (y[i], -1)], hi=0)
+    return m
+
+
+def mmx(g, f):
+    """目的が連続列 1 本の最小最大: 仕事を K 台に割り当て、各機械の負荷 / 速さ の最大 T を小さく。速さは 2〜3 種 (部分的な対称)、同じ機械に置けない組つき。"""
+    n = g.randint(14, 26); K = g.randint(3, 5)
+    sp = g.sample([1, 1.5, 2, 3], g.randint(2, 3)); s = sorted(g.choice(sp) for _ in range(K))
+    p = [g.randint(10, 99) for _ in range(n)]
+    E = {tuple(sorted(g.sample(range(n), 2))) for _ in range(n // 2)}
+    m = M('mmx'); T = m.var(0, INF, 1, False); x = [[m.var() for _ in range(K)] for _ in range(n)]
+    for j in range(n): m.row([(x[j][k], 1) for k in range(K)], 1, 1)
+    for k in range(K): m.row([(x[j][k], p[j]) for j in range(n)] + [(T, -s[k])], hi=0)
+    for a, b in E:
+        for k in range(K): m.row([(x[a][k], 1), (x[b][k], 1)], hi=1)
+    return m
+
+
+def mmo(g, f, v=None):
+    """mmx の目的を変えたもの (ENOMOTO_MIP_OBJUB の検査用)。v は種 % 6 (__main__ で渡す)。"""
+    n = g.randint(14, 26); K = g.randint(3, 5)
+    sp = g.sample([1, 1.5, 2, 3], g.randint(2, 3)); s = sorted(g.choice(sp) for _ in range(K))
+    p = [g.randint(10, 99) for _ in range(n)]
+    E = {tuple(sorted(g.sample(range(n), 2))) for _ in range(n // 2)}
+    if v == 5: E |= {(a, b) for a in range(K + 1) for b in range(a + 1, K + 1)}  # K + 1 個の互いに置けない仕事: 実行不能
+    m = M('mmo'); neg = v in (2, 4)
+    T = m.var(-INF, 0, 0.0, False) if neg else m.var(0, INF, 0.0, False)  # neg なら S = -T
+    m.c[T] = {0: 1.0, 1: 0.37, 2: -1.0, 3: -1.0, 4: 2.5, 5: 1.0}[v]
+    m.off = {1: 12.5, 3: -3.25, 4: 7.0}.get(v, 0.0); m.sense = -1 if v in (3, 4) else 1
+    x = [[m.var() for _ in range(K)] for _ in range(n)]
+    for j in range(n): m.row([(x[j][k], 1) for k in range(K)], 1, 1)
+    for k in range(K): m.row([(x[j][k], p[j]) for j in range(n)] + [(T, s[k] if neg else -s[k])], hi=0)
+    for a, b in E:
+        for k in range(K): m.row([(x[a][k], 1), (x[b][k], 1)], hi=1)
+    return m
+
+
 T = dict(bp=bp, bp2=bp2, gapi=lambda g, f: gap(g, f, True), gapu=lambda g, f: gap(g, f, False), col=col,
-         pcmax=lambda g, f: cmax(g, f, True), rcmax=lambda g, f: cmax(g, f, False), cfl=cfl, mkp=mkp, fcnf=fcnf, seq=seq)
+         pcmax=lambda g, f: cmax(g, f, True), rcmax=lambda g, f: cmax(g, f, False), cfl=cfl, mkp=mkp, fcnf=fcnf, seq=seq,
+         bpc=bpc, bpo=bpo, bpi=bpi, bpp=bpp, mkpd=mkpd, cfls=cfls, mmx=mmx, mmo=None)
 if __name__ == '__main__':
     D = Path(sys.argv[1]); D.mkdir(parents=True, exist_ok=True); t = sys.argv[2]; s0, k = int(sys.argv[3]), int(sys.argv[4])
     f = int(sys.argv[5]) if len(sys.argv) > 5 else 1
     for s in range(s0, s0 + k):
-        T[t](random.Random(f'{t}{s}'), f).write(D / f'{t}_{s}.mps'); print(f'{t}_{s}')
+        (mmo(random.Random(f'{t}{s}'), f, s % 6) if t == 'mmo' else T[t](random.Random(f'{t}{s}'), f)).write(D / f'{t}_{s}.mps'); print(f'{t}_{s}')

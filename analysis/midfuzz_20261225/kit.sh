@@ -18,7 +18,7 @@ R kit_A.jsonl "" 4 1 $M/bp59.mps $M/bp2_84.mps
 R kit_A.jsonl "" 4 2 $M/bp59.mps
 R kit_A.jsonl "" 4 3 $M/bp2_84.mps
 R kit_A.jsonl "" 4 4 $M/bp2_84.mps
-# B: ORBHIDE を切ると c730b72749 で誤る種 (原因がまだ残っているかを見る。直れば 0 になる)
+# B: 1 つ目の誤りの直し (ORBHIDE) を外すと誤る種。直しを作り替えるときの確かめ用 (外した版では誤るのが正しい)
 # 4T は同じ種でも揺れる (1 回では出ないことがある) ので 3 回
 for k in 1 2 3; do
   R kit_B$k.jsonl "ENOMOTO_MIP_ORBHIDE=0" 4 3 $M/bp2_84.mps

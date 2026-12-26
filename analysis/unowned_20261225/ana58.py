@@ -1,12 +1,12 @@
 import json,sys,math,random,gzip,re
-th=sys.argv[1];D=__import__('os').path.dirname(__import__('os').path.abspath(__file__))+'/'
+th=sys.argv[1];P,B0,K0=('res_w58_t','p58tip','p58w') if 'w' in sys.argv[2:] else ('res_p58_t','p58b0','p58keep');D=__import__('os').path.dirname(__import__('os').path.abspath(__file__))+'/'
 R={}
-for l in open(D+f'res_p58_t{th}.jsonl'):
+for l in open(D+f'{P}{th}.jsonl'):
   d=json.loads(l);R.setdefault(d['problem'],{})[d['tag'].split('_')[0]]=d
 rat=[];same=chg=0;sol=[0,0];bad=[]
 for p,a in R.items():
   if len(a)<2: continue
-  b,k=a['p58b0'],a['p58keep'];rb,rk=b['result'],k['result']
+  b,k=a[B0],a[K0];rb,rk=b['result'],k['result']
   t=gzip.open(D+f"logs/{k['tag']}_{p}_s1{'' if th=='1' else '_t'+th}_ours.log.gz",'rt').read()
   g=re.search(r'POLISH_KEEP: given (\d+), fell back (\d+), fixed columns kept in the basis (\d+), tight cut rows exchanged (\d+)',t)
   tb=min(rb['time'],60);tk=min(rk['time'],60);rat.append((p,math.log((tk+10)/(tb+10))))

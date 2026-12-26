@@ -26,25 +26,70 @@ pub struct Src {
     pub upper: bool,
 }
 
+/// 文字の並びの集まり (節か高々 1 つ)。文字は [`lit_id`] の番号で 1 本に続けて持つ: スレッドごとに作るので、行ごとの `Vec<BLit>`
+/// (1 文字 16 バイト) では行列より大きくなる (analysis/memtree_20261224、square47)
+#[derive(Default)]
+pub struct LitRows {
+    /// 並び `i` の文字は `lit[beg[i]..beg[i + 1]]` (最後の並びの終わりは `lit` の長さ)
+    beg: Vec<usize>,
+    lit: Vec<u32>,
+    src: Vec<Src>,
+}
+
+impl LitRows {
+    fn push(&mut self, ls: impl Iterator<Item = BLit>, src: Src) {
+        self.beg.push(self.lit.len());
+        self.lit.extend(ls.map(|l| lit_id(&l) as u32));
+        self.src.push(src);
+    }
+
+    fn len(&self) -> usize {
+        self.src.len()
+    }
+
+    #[inline]
+    fn get(&self, i: usize) -> (&[u32], Src) {
+        (&self.lit[self.beg[i]..self.beg.get(i + 1).copied().unwrap_or(self.lit.len())], self.src[i])
+    }
+
+    fn shrink(&mut self) {
+        self.beg.shrink_to_fit();
+        self.lit.shrink_to_fit();
+        self.src.shrink_to_fit();
+    }
+
+    #[cfg(test)]
+    fn iter(&self) -> impl Iterator<Item = (Vec<BLit>, Src)> + '_ {
+        (0..self.len()).map(|i| (self.get(i).0.iter().map(|&l| lit_of(l)).collect(), self.src[i]))
+    }
+}
+
 /// 論理の制約の見方 (問題 1 つぶん)
 pub struct LogicView {
     /// 節 (文字のどれかが真)
-    pub clauses: Vec<(Vec<BLit>, Src)>,
+    clauses: LitRows,
     /// 高々 1 つ (文字のうち真は 1 つまで)
-    pub amos: Vec<(Vec<BLit>, Src)>,
+    amos: LitRows,
     /// 集計: [見た行, 0-1 だけの行, 節の側, 高々 1 つの側, ちょうど 1 つの行, 2 文字の節 (含意), 冗長な側, どちらかの側が論理の制約になった行]
     pub stats: [usize; 8],
     /// 節の見張り: 文字の番号 (2j + 真か) -> その文字を見張る節。見張りは「偽になった」ときに見る
     watch: Vec<Vec<u32>>,
     /// 節ごとの見張る 2 つの文字の位置
     cw: Vec<[u32; 2]>,
-    /// 文字の番号 -> その文字を含む高々 1 つ
-    amo_of: Vec<Vec<u32>>,
+    /// 文字の番号 -> その文字を含む高々 1 つ (番号の昇順): 文字 `l` の分は `amo_of[amo_beg[l]..amo_beg[l + 1]]`
+    amo_beg: Vec<usize>,
+    amo_of: Vec<u32>,
 }
 
 #[inline]
 fn lit_id(&(j, v): &BLit) -> usize {
     2 * j + usize::from(v)
+}
+
+/// [`lit_id`] の逆
+#[inline]
+fn lit_of(l: u32) -> BLit {
+    (l as usize / 2, l % 2 == 1)
 }
 
 /// 文字が今の定義域で真か・偽か (どちらでもなければ `None`)
@@ -63,7 +108,7 @@ impl LogicView {
     /// 問題の行から作る。`glo`・`gup` は大域的な境界 (0-1 列の判定に使う)
     pub fn build(p: &MipProblem, glo: &[f64], gup: &[f64]) -> Self {
         let bin = |j: usize| p.is_int[j] && glo[j] >= 0.0 && gup[j] <= 1.0 && glo[j] < gup[j];
-        let mut v = LogicView { clauses: Vec::new(), amos: Vec::new(), stats: [0; 8], watch: vec![Vec::new(); 2 * p.n], cw: Vec::new(), amo_of: vec![Vec::new(); 2 * p.n] };
+        let mut v = LogicView { clauses: LitRows::default(), amos: LitRows::default(), stats: [0; 8], watch: vec![Vec::new(); 2 * p.n], cw: Vec::new(), amo_beg: vec![0; 2 * p.n + 1], amo_of: Vec::new() };
         for i in 0..p.m {
             v.stats[0] += 1;
             let row = &p.rows[i];
@@ -124,29 +169,24 @@ impl LogicView {
                 // 高々 1 つ: 最大の w <= b' (余裕つき) かつ 最小の 2 つの和 > b' (余裕つき)
                 if lits.len() >= 2 && wmax <= bb + tol && ws[0] + ws[1] > bb + tol {
                     is_amo[s] = true;
-                    let id = v.amos.len() as u32;
-                    let ls: Vec<BLit> = lits.iter().map(|&(l, _)| l).collect();
-                    for l in &ls {
-                        v.amo_of[lit_id(l)].push(id);
-                    }
-                    v.amos.push((ls, Src { row: i, upper }));
+                    v.amos.push(lits.iter().map(|&(l, _)| l), Src { row: i, upper });
                 }
                 // 節 (補の文字): W - b' > 0 (余裕つき: 全部偽では届かない) かつ 最小の w >= W - b' (1 つで届く)
                 let r = w - bb;
                 if r > tol && ws[0] >= r - tol {
                     is_clause[s] = true;
-                    let ls: Vec<BLit> = lits.iter().map(|&((j, val), _)| (j, !val)).collect();
-                    if ls.len() == 2 {
+                    let neg = |&((j, val), _): &(BLit, f64)| (j, !val);
+                    if lits.len() == 2 {
                         v.stats[5] += 1;
                     }
                     let id = v.clauses.len() as u32;
-                    let w1 = u32::from(ls.len() > 1);
-                    v.watch[lit_id(&ls[0])].push(id);
+                    let w1 = u32::from(lits.len() > 1);
+                    v.watch[lit_id(&neg(&lits[0]))].push(id);
                     if w1 == 1 {
-                        v.watch[lit_id(&ls[1])].push(id);
+                        v.watch[lit_id(&neg(&lits[1]))].push(id);
                     }
                     v.cw.push([0, w1]);
-                    v.clauses.push((ls, Src { row: i, upper }));
+                    v.clauses.push(lits.iter().map(neg), Src { row: i, upper });
                 }
             }
             v.stats[7] += usize::from(is_clause.iter().chain(is_amo.iter()).any(|&b| b));
@@ -155,6 +195,23 @@ impl LogicView {
             // ちょうど 1 つ: 片側が高々 1 つで、反対側が同じ文字の節
             if (is_amo[0] && is_clause[1]) || (is_amo[1] && is_clause[0]) {
                 v.stats[4] += 1;
+            }
+        }
+        v.clauses.shrink();
+        v.amos.shrink();
+        // 文字ごとの表: 数えてから、高々 1 つの番号の順に詰める
+        for &l in &v.amos.lit {
+            v.amo_beg[l as usize + 1] += 1;
+        }
+        for k in 1..v.amo_beg.len() {
+            v.amo_beg[k] += v.amo_beg[k - 1];
+        }
+        v.amo_of = vec![0; v.amos.lit.len()];
+        let mut at = v.amo_beg.clone();
+        for a in 0..v.amos.len() {
+            for &l in v.amos.get(a).0 {
+                v.amo_of[at[l as usize]] = a as u32;
+                at[l as usize] += 1;
             }
         }
         v
@@ -203,10 +260,11 @@ impl LogicView {
                 let t: BLit = (j, v1);
                 let f: BLit = (j, !v1);
                 // 真になった文字を含む高々 1 つ: ほかの文字を偽に
-                let amos = self.amo_of[lit_id(&t)].clone();
-                for a in amos {
-                    let (ls, src) = (&self.amos[a as usize].0, self.amos[a as usize].1);
-                    for l in ls.clone() {
+                let tk = lit_id(&t);
+                for &a in &self.amo_of[self.amo_beg[tk]..self.amo_beg[tk + 1]] {
+                    let (ls, src) = self.amos.get(a as usize);
+                    for &l in ls {
+                        let l = lit_of(l);
                         if l == t {
                             continue;
                         }
@@ -232,29 +290,29 @@ impl LogicView {
                 while i < self.watch[key].len() {
                     let c = self.watch[key][i] as usize;
                     let [w0, w1] = self.cw[c];
-                    let (ls, src) = (&self.clauses[c].0, self.clauses[c].1);
-                    let w = if lit_id(&ls[w0 as usize]) == key {
+                    let (ls, src) = self.clauses.get(c);
+                    let w = if ls[w0 as usize] as usize == key {
                         0
-                    } else if lit_id(&ls[w1 as usize]) == key {
+                    } else if ls[w1 as usize] as usize == key {
                         1
                     } else {
                         self.watch[key].swap_remove(i);
                         continue;
                     };
                     let (me, other) = if w == 0 { (w0 as usize, w1 as usize) } else { (w1 as usize, w0 as usize) };
-                    if other != me && value(dom, &ls[other]) == Some(true) {
+                    if other != me && value(dom, &lit_of(ls[other])) == Some(true) {
                         i += 1;
                         continue;
                     }
-                    if let Some(t2) = (0..ls.len()).find(|&t2| t2 != me && t2 != other && value(dom, &ls[t2]) != Some(false)) {
-                        let nk = lit_id(&ls[t2]);
+                    if let Some(t2) = (0..ls.len()).find(|&t2| t2 != me && t2 != other && value(dom, &lit_of(ls[t2])) != Some(false)) {
+                        let nk = ls[t2] as usize;
                         self.cw[c][w] = t2 as u32;
                         self.watch[nk].push(c as u32);
                         self.watch[key].swap_remove(i);
                         continue;
                     }
                     i += 1;
-                    match if other == me { Some(false) } else { value(dom, &ls[other]) } {
+                    match if other == me { Some(false) } else { value(dom, &lit_of(ls[other])) } {
                         Some(true) => {}
                         Some(false) => {
                             dom.conflict = Some(ConflictSrc::Row(src.row, src.upper));
@@ -263,7 +321,7 @@ impl LogicView {
                         }
                         None => {
                             // ls[other] を真に = その否定を偽に
-                            let (oj, ov) = ls[other];
+                            let (oj, ov) = lit_of(ls[other]);
                             n += 1;
                             if !Self::falsify(p, dom, &(oj, !ov), src) {
                                 return Err(());

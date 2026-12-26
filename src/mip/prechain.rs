@@ -215,6 +215,7 @@ impl View {
 
     /// [`Shared::publish`] (根でない) と同じ規則で版を進める
     fn publish(&mut self, q: &Arc<MipProblem>) {
+        super::tjit(4);
         self.ver += 1;
         self.prob = q.clone();
         if let Some((_, _, x)) = self.best.take() {
@@ -416,6 +417,7 @@ impl Shared {
     /// 新しい問題を置く (主のスレッドから、前処理で問題が縮んだとき (`root` が偽) と根に入るとき (`root` が真) に呼ぶ)。
     /// 今までの最良の解を写し、根の問題なら主の受け渡し箱にも入れる
     fn publish(&self, q: Arc<MipProblem>, root: bool) {
+        super::tjit(5);
         // `C`: 主が問題を縮めたことを記録に積む (根に入るときは歩調合わせを終えてから呼ぶ)
         if let Some(ls) = self.ls.as_ref().filter(|l| l.on() && !root) {
             ls.post(0, Msg::Ep(q.clone()));

@@ -268,12 +268,12 @@ pub(crate) fn taint_reopen() -> bool {
     *V.get_or_init(|| env_str!("ENOMOTO_MIP_TAINTREOPEN").is_some_and(|v| v != "0" && v != "off") && super::lcgprimal::taint_guard())
 }
 
-/// 試作 `ENOMOTO_MIP_TAINTANA=1` (既定は切、analysis/comp07_20261225): 衝突の解析が節を返さなかった (長さの上限を越えたなど) とき、代わりに
+/// `ENOMOTO_MIP_TAINTANA` (既定は入、`=0`・`off` で前の形、analysis/comp07_20261225): 衝突の解析が節を返さなかった (長さの上限を越えたなど) とき、代わりに
 /// 学ぶ決定全部の否定を、根から始めた探索役では大域的に正しい節として扱う (tainted にしない)。
 /// 値に `k` があれば、その否定の節は探索役の中 (後戻りと証明) だけで使い、木へは渡さない ([`taint_ana_keep`]。HEAD5 の案)
 pub(crate) fn taint_ana() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| env_str!("ENOMOTO_MIP_TAINTANA").is_some_and(|v| v != "0" && v != "off"))
+    *V.get_or_init(|| !matches!(env_str!("ENOMOTO_MIP_TAINTANA"), Some("0") | Some("off")))
 }
 
 /// [`taint_ana`] の値の `k`: 決定全部の否定の節を木へ渡さない
@@ -281,6 +281,17 @@ fn taint_ana_keep() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *V.get_or_init(|| taint_ana() && env_str!("ENOMOTO_MIP_TAINTANA").is_some_and(|v| v.contains('k')))
 }
+
+/// [`taint_ana`] の値の `b` (試作、既定は切。analysis/comp07_20261225 の 18 節の切り分け): 探索役が決定全部の否定を大域の節とした後は、その節が木で効いた分の
+/// 重みの減りを LCG の成果に数えない (1T では LCG の成果を全部数えない。役の配分を切のときと同じにする。切では、そこで tainted になって以後の節は木に渡らない)
+pub(crate) fn taint_ana_noshare() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| taint_ana() && env_str!("ENOMOTO_MIP_TAINTANA").is_some_and(|v| v.contains('b')))
+}
+
+/// 数え (解き方は変えない): 衝突の解析が節を返さず決定全部の否定を学んだ回数 (プロセスの全部の探索役)
+/// [大域の節とした, 局所の節とした (そこで tainted になった), 局所の節とした (もう tainted だった)]
+pub(crate) static NEG_COUNT: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
 
 /// 葉 (整数列が全部決まった) の確かめの答え ([`search`] の `leaf`)
 pub enum Leaf {
@@ -761,6 +772,8 @@ pub struct Engine {
     has_cont: bool,
     prop_pos: usize,
     tainted: bool,
+    /// [`taint_ana`]: 決定全部の否定を大域の節としたことがあるか (切なら、そこで tainted になっていた)
+    neg_global: bool,
     /// 診断: 最初に tainted にした元 (0 なし・1 答えの出ない LP・2 局所の解析・3 確かめられない葉・4 打ち切りを締めない解の葉・5 根からでない探索役の葉)
     taint_from: u8,
     /// 試作 `ENOMOTO_MIP_TAINTREOPEN` ([`taint_reopen`]): tainted になる前に学んだ大域の節 (新しい方から [`pool_cap`] 本まで) とその鍵、
@@ -1368,6 +1381,7 @@ impl Engine {
             has_cont,
             prop_pos: base,
             tainted: false,
+            neg_global: false,
             taint_from: 0,
             valid: Default::default(),
             valid_seen: Default::default(),
@@ -2634,6 +2648,11 @@ impl Engine {
         self.tainted
     }
 
+    /// [`taint_ana`]: 決定全部の否定を大域の節としたことがあるか
+    pub(crate) fn neg_global(&self) -> bool {
+        self.neg_global
+    }
+
     /// 診断: 最初に tainted にした元 ([`Self::is_tainted`]、0 なし・1 答えの出ない LP・2 局所の解析・3 確かめられない葉・4 打ち切りを締めない解の葉・5 根からでない探索役の葉)
     pub fn taint_from(&self) -> u8 {
         self.taint_from
@@ -3047,6 +3066,8 @@ impl Engine {
         let mut pend_node = false;
         let mut conf_node = false;
         let mut last = std::time::Instant::now();
+        // 診断 `ENOMOTO_MIP_DYNCOUNT`: 秒の期限で止まったか
+        let mut wall_hit = false;
         // 試作 `LCGSYM` の `i`: 写しの節の溜めが見終えた記録の位置 (後戻りで `prop_pos` とともに下げる)
         let mut ipos = prop_pos;
         'main: loop {
@@ -3059,6 +3080,7 @@ impl Engine {
                 || prm.deadline.is_some_and(|dl| now >= dl)
                 || wall_net.get().is_some_and(|w| now >= w)
             {
+                wall_hit = !(used() > prm.budget_ticks) && !prm.stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed));
                 out.end = End::Timeout;
                 break 'main;
             }
@@ -3094,6 +3116,7 @@ impl Engine {
                     Some(true) => {}
                     Some(false) => break 'prop Some(Start::Src),
                     None => {
+                        wall_hit = !(used() > prm.budget_ticks) && !prm.stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed));
                         out.end = End::Timeout;
                         out.prop_halts += 1;
                         out.max_step = out.max_step.max(last.elapsed().as_secs_f64());
@@ -3517,12 +3540,16 @@ impl Engine {
                     _ => {
                         neg = true;
                         let c: Vec<Lit> = decs.iter().map(|&(k, _)| d.trail_entry(k)).map(|(j, up, v, _)| (j, up, v)).collect();
-                        // 試作 `ENOMOTO_MIP_TAINTANA` ([`taint_ana`]): 根から始めた探索役が、大域的に正しい節・行と打ち切り値だけから矛盾に着いたなら
+                        // `ENOMOTO_MIP_TAINTANA` ([`taint_ana`]): 根から始めた探索役が、大域的に正しい節・行と打ち切り値だけから矛盾に着いたなら
                         // (まだ tainted でなく、対称性の約束も使っていない)、決定全部の否定も大域的に正しい (`bounded_leaf` と同じ理屈)
                         // 解析が手間・長さの上限で止まったときだけ (行の説明を確かに作れなかったときは、矛盾そのものを疑って今までどおり汚す)
                         (c, taint_ana() && self.root && !tainted && sym.is_none() && !ana_unsure)
                     }
                 };
+                if neg {
+                    NEG_COUNT[if global { 0 } else if tainted { 2 } else { 1 }].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    self.neg_global |= global;
+                }
                 let mut replaced = false;
                 if let Some((lc, lr, lbd)) = lin_res {
                     let prod = pool.stats[0][1] + pool.stats[0][2];
@@ -4262,6 +4289,11 @@ impl Engine {
             } else {
                 d.tighten_lower(p, j, v);
             }
+        }
+        {
+            use super::dyncount_pre as dc;
+            // 壁時計の期限 (`prm.deadline` は手間の予算の 10 倍の安全網か求解の期限) に掛かったか
+            dc::wall(dc::K::LCG_WALL, t_run, prm.deadline.or(wall_net.get()), wall_hit);
         }
         if out.end == End::Closed {
             under = Under::Unsat { core: Vec::new(), cutoff: obj_dep.then_some(host.limit().min(cutoff)) };

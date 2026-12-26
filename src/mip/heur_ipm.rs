@@ -25,19 +25,28 @@ impl<'a, L: MipLp> Solver<'a, L> {
     pub(super) fn acfix_dual(&mut self, deadline: Instant) {
         let p = self.p;
         let t0 = Instant::now();
-        let Some(ip) = self.lp.interior_point(true, false, deadline) else {
+        // 内点法の手間 (KKT の分解の演算数、[`crate::ticks::ipm_add`]) を、スレッドの手間の合計にも足す。丸めの内点法は合計に足さない
+        // (既定の道が変わるため) が、こちらは札があるときだけの余分な手間なので、足さないと後の見積もり・予算の割合が狂う
+        let (ip, wk) = {
+            let _g = crate::ticks::ipm_work_guard();
+            let w0 = crate::ticks::total_with_ipm() - crate::ticks::total();
+            let ip = self.lp.interior_point(true, false, deadline);
+            (ip, (crate::ticks::total_with_ipm() - crate::ticks::total() - w0).max(0.0))
+        };
+        crate::ticks::add(crate::ticks::HEUR, (wk / crate::ticks::weight(crate::ticks::HEUR)) as u64);
+        let Some(ip) = ip else {
             if self.params.verbose {
-                eprintln!("MIP:   interior rounding: ENOMOTO_MIP_HO4_ACFIX=d: the zero-cost IPM failed ({:.2}s)", t0.elapsed().as_secs_f64());
+                eprintln!("MIP:   interior rounding: ENOMOTO_MIP_HO4_ACFIX=d: the zero-cost IPM failed (work {:.2}, {:.2}s)", wk * 1e-9, t0.elapsed().as_secs_f64());
             }
             return;
         };
         let (mut nlo, mut nup, mut nlt, mut nut) = (0usize, 0usize, 0usize, 0usize);
         // LP の境界が大域の境界を含むときだけ (LP の境界が狭い列があれば、示せるのは今の LP の領域の中での固定)。証明は LP の境界で
         // 書かれる (`x_j - LP の下限 <= -L / d_j`) ので、固定・締めも LP の境界から測る (大域の境界より広くても正しい)
-        let same = (0..p.n).all(|j| {
+        let same = if super::dualstack::on('c') { self.lp_covers_dom() } else { (0..p.n).all(|j| {
             let (l, u) = self.lp.col_bounds(j);
             l <= self.dom.global_lo[j] && u >= self.dom.global_up[j]
-        });
+        }) };
         let mut gap = f64::NAN;
         // 固定の前から範囲の外にある暫定解の列 (被約費用の固定は暫定解そのものを切ることがある)
         let inc_out0 = if self.params.verbose { self.incumbent.as_ref().map_or(0, |(_, x)| (0..p.n).filter(|&j| p.is_int[j] && (x[j] < self.dom.global_lo[j] - 1e-5 || x[j] > self.dom.global_up[j] + 1e-5)).count() as i64) } else { 0 };
@@ -80,9 +89,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 確かめ: 固定は実行可能な点を切らないので、固定の前からある暫定解は範囲の中に残るはず
             let cut_inc = self.incumbent.as_ref().map(|(_, x)| (0..p.n).filter(|&j| p.is_int[j] && (x[j] < self.dom.global_lo[j] - 1e-5 || x[j] > self.dom.global_up[j] + 1e-5)).count() as i64 - inc_out0);
             eprintln!(
-                "MIP:   interior rounding: ENOMOTO_MIP_HO4_ACFIX=d: LP bounds global {same}, dual {}, -L {gap:.3e}; fixed {nlo} integer columns at the lower bound and {nup} at the upper bound, tightened {nlt}+{nut} (newly fixed {}, incumbent columns cut off {cut_inc:?}, {:.2}s)",
+                "MIP:   interior rounding: ENOMOTO_MIP_HO4_ACFIX=d: LP bounds global {same}, dual {}, -L {gap:.3e}; fixed {nlo} integer columns at the lower bound and {nup} at the upper bound, tightened {nlt}+{nut} (newly fixed {}, incumbent columns cut off {cut_inc:?}, work {:.2}, {:.2}s)",
                 ip.acdual.is_some(),
                 self.newly_fixed_ints(),
+                wk * 1e-9,
                 t0.elapsed().as_secs_f64()
             );
         }
@@ -348,5 +358,5 @@ pub(super) fn centralrnd(c: char) -> bool {
 
 /// 試作 `ENOMOTO_MIP_HO4_ACFIX` の `d` ([`Solver::acfix_dual`])
 pub(super) fn acfix_d() -> bool {
-    env_str!("ENOMOTO_MIP_HO4_ACFIX").is_some_and(|v| v.contains('d')) || super::solver::rootrestart2('a')
+    env_str!("ENOMOTO_MIP_HO4_ACFIX").is_some_and(|v| v.contains('d')) || super::solver::rootrestart2('a') || super::dualstack::on('c')
 }

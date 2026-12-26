@@ -219,6 +219,11 @@ ENOMOTO_T_MIP_SHIFTPROP_BACKTRACKS=20` を引数で渡すと前の基準 (5483) 
 値を 20 個なくす)。mik-250-20-75-4 (5295 → 4893) のノード数が変わった (目的値は同じ。2 回解いて同じ) ので、`ref_default.json` を書き直した。
 ほかの 5 問は一致。`ENOMOTO_MIP_NOCONST=0,b1,b2` を引数で渡すと、既定化の直前の先端と同じになる (mik-250-20-75-4 5295、exp-1-500-5-5 0)。
 exp-1-500-5-5 の 0 は前の基準 (1) と違うが、これは束の前から先端にあったずれ (README 4.16 節)。束を入れると 1 になる。
+2026-12-26 (利用者の承認「既定化」・HEAD5 の依頼、analysis/noconst_20261224): `ENOMOTO_MIP_NOCONST` の束 b3・b4・b9 を既定にした (前処理・解探しの決め打ちの
+値を 13 個なくす)。6 問とも基準と一致した (2 回解いて同じ) ので、`ref_default.json` は書き直していない。13 個だけを戻すのは `ENOMOTO_MIP_NOCONST=0,b1,b2,b6,b7`。
+上の 20 個だけを戻す指定は `0,b1,b2` から `0,b1,b2,b3,b4,b9` に変わる。
+2026-12-26 (利用者の承認「既定化」、analysis/comp07_20261225): `ENOMOTO_MIP_TAINTANA` を既定にした。mik-250-20-75-4 (4893 → 6327) のノード数が
+変わった (目的値は同じ) ので、`ref_default.json` を書き直した。ほかの 5 問は一致。`ENOMOTO_MIP_TAINTANA=0` で前の基準 (4893) と一致する。
 """
 import json, os, subprocess, sys
 from pathlib import Path

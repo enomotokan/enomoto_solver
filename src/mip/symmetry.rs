@@ -1181,6 +1181,7 @@ fn detect_inner(
             }
         }
     }
+    super::dyncount_pre::cap(super::dyncount_pre::K::SYM_WALL, t0.elapsed().as_secs_f64(), time_cap);
     if env_str!("ENOMOTO_MIP_LOG").is_some() {
         eprintln!(
             "MIP: symmetry: deep search: stopped by {stop_why}, {} cells, {tries} tries, {} generators after {dg0} of the probe, work {} (left {}), log work {} (left {}), {:.3}s",
@@ -1613,6 +1614,49 @@ impl Orbitope {
     /// 成分に、再スタートの前処理で消えた・意味の変わった列があるか
     pub(crate) fn has_hidden(&self) -> bool {
         !self.hidden.is_empty() && self.vars.iter().flatten().any(|j| self.hidden.contains_key(j))
+    }
+
+    /// 再スタートで列を詰めるとき ([`super::dropmap`]) に残す列 (固定されていても、番号が要る列) に印を付ける: 成分・入れ替えが動かす列と、
+    /// それを足し込んだ列。続けて、印の付いた列の式に出る列も (式の中の列がまた消えた列のことがあるので、増えなくなるまで)
+    pub(crate) fn mark_cols(&self, need: &mut [bool]) {
+        self.vars.iter().flatten().for_each(|&j| need[j] = true);
+        for (_, _, perm) in &self.swaps {
+            (0..perm.len()).filter(|&j| perm[j] != j).for_each(|j| need[j] = true);
+        }
+        loop {
+            let mut add: Vec<usize> = Vec::new();
+            for (&j, h) in self.hidden.iter() {
+                if need[j] || h.mates.iter().any(|&k| need[k]) {
+                    add.push(j);
+                    add.extend(&h.mates);
+                    add.extend(h.expr.iter().flat_map(|s| s.terms.iter().map(|t| t.0)));
+                }
+            }
+            add.retain(|&j| !need[j]);
+            if add.is_empty() {
+                return;
+            }
+            add.iter().for_each(|&j| need[j] = true);
+        }
+    }
+
+    /// 詰めた番号に写す (`keep`: 新しい列 -> 元の列、`map`: 元の列 -> 新しい列か `usize::MAX`)。[`Self::mark_cols`] の列は全部残っていること
+    pub(crate) fn renumber(&self, keep: &[usize], map: &[usize]) -> Orbitope {
+        let hidden = self.hidden.iter().filter(|(&j, _)| map[j] != usize::MAX).map(|(&j, h)| {
+            let expr = h.expr.as_ref().map(|s| {
+                let mut s = (**s).clone();
+                s.var = map[s.var];
+                s.terms.iter_mut().for_each(|t| t.0 = map[t.0]);
+                std::sync::Arc::new(s)
+            });
+            (map[j], Hidden { lo: h.lo, up: h.up, expr, mates: h.mates.iter().map(|&k| map[k]).collect() })
+        });
+        Orbitope {
+            vars: self.vars.iter().map(|r| r.iter().map(|&j| map[j]).collect()).collect(),
+            swaps: self.swaps.iter().map(|(a, b, g)| (*a, *b, std::sync::Arc::new(keep.iter().map(|&j| map[g[j]]).collect()))).collect(),
+            hidden: std::sync::Arc::new(hidden.collect()),
+            ..self.clone()
+        }
     }
 
     /// 列の入れ替えが動かす列か、動かす列を併合で足し込んだ列のうち、この列での分枝が 1 行の値だけの分枝にならないもの (動的な固定で、分枝した道では
@@ -3081,6 +3125,12 @@ impl SstLevel {
     fn new(leader: usize, gens: &[Vec<usize>]) -> Self {
         let gens = gens.iter().map(|g| (0..g.len()).filter(|&j| g[j] != j).map(|j| (j as u32, g[j] as u32)).collect()).collect();
         SstLevel { leader, gens }
+    }
+
+    /// 詰めた番号に写す (`map`: 元の列 -> 新しい列)。[`Self::moved_cols`] の列は全部残っていること
+    pub(crate) fn renumber(&self, map: &[usize]) -> SstLevel {
+        let m = |j: u32| map[j as usize] as u32;
+        SstLevel { leader: map[self.leader], gens: self.gens.iter().map(|g| g.iter().map(|&(a, b)| (m(a), m(b))).collect()).collect() }
     }
 
     /// 置換の長さ (問題の列の数) が `n` 以下か (再スタートで列の数が変わったら使わない)

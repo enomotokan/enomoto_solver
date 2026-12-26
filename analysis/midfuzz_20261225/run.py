@@ -11,22 +11,31 @@ python3 run.py 出力.jsonl 真の値.jsonl スレッド 種 秒 MPS...
     solviol 我々の解が元の行を破る
 python3 run.py --one MPS 秒 スレッド 出力.json   (子プロセスの中身)
 """
-import json, os, subprocess, sys, time
+import json, os, re, subprocess, sys, time
 import numpy as np
+from judge import check  # 解の行の破れ
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOL = 1e-6
-
-
-def check(lp, x):
-    """解 x の、元の行・境界・整数性の破れの最大と目的値。"""
-    x = np.asarray(x, float); A = lp.a_matrix_; ac = np.zeros(lp.num_row_)
-    st, ix, vl = np.array(A.start_), np.array(A.index_), np.array(A.value_)
-    for j in range(lp.num_col_): ac[ix[st[j]:st[j + 1]]] += vl[st[j]:st[j + 1]] * x[j]
-    v = max(0.0, float(np.max(np.array(lp.row_lower_) - ac, initial=0)), float(np.max(ac - np.array(lp.row_upper_), initial=0)),
-            float(np.max(np.array(lp.col_lower_) - x, initial=0)), float(np.max(x - np.array(lp.col_upper_), initial=0)))
-    it = [j for j, t in enumerate(lp.integrality_) if int(t) == 1]
-    if it: v = max(v, float(np.max(np.abs(x[it] - np.round(x[it])))))
-    return v, float(np.dot(lp.col_cost_, x) + lp.offset_)
+# 機能が実際に働いたかの目印 (ENOMOTO_MIP_LOG=1 の行)。値は当たった行の数
+FEAT = dict(
+    restart=r'MIP: restart \d+ \(',
+    newfix=r'MIP: restart \d+ \([1-9]\d* of',                      # 再スタートで根の固定が新たに入った
+    drop=r'RESTART_DROP_FIXED: columns',                              # 再スタートで列が消えた
+    lcgcarry=r'literal conflicts carried to the restart: [1-9]|learned conflicts carried|of \d+ literal conflicts from before the restart added',
+    cutcarry=r'[1-9]\d* cuts from before the restart (put in the cut pool|added back)',
+    merge=r'MERGEMAP:|merged \d+ parallel rows|twins as orbitopes',
+    comp=r'COMPSPLIT: [2-9]\d* components|COMPSPLIT: \d\d+ components|solving it separately',
+    sym=r'MIP: symmetry: \d+ generators',
+    orbitope=r'full orbitopes|ORBGRP: [1-9]',
+    orbfix=r'orbital fixing \(\d+ generators\): fixed [1-9]|MIP: orbitopes \d+: fixed [1-9]',
+    symrestart=r'HO6_SYMRESTART|orbital fixing after the restart keeps|ORBHIDE',
+    tpre=r'TPRE: keeping the solution',
+    tjit=r'MIP_TJIT: on',
+    objub=r'MIP: OBJUB: restart \d+: the objective',             # ENOMOTO_MIP_OBJUB: 解の値で目的の列を縛って前処理をかけ直した
+    objubc=r'MIP: OBJUB c: new solution .*; restart',                  # OBJUB の c: 解が良くなって再スタート
+    objubm=r'MIP: OBJUB m: [1-9]',                                       # OBJUB の m: 目的の行を前処理の間だけ持った
+    objcol=r'MIP: OBJUB: column \d+ ',                                 # OBJUB が目的の列を見つけた
+)
 
 
 def highs(f, tl):
@@ -35,7 +44,8 @@ def highs(f, tl):
     h.setOptionValue('time_limit', tl); h.setOptionValue('mip_rel_gap', 0.0); h.setOptionValue('mip_abs_gap', 0.0)
     h.readModel(f); t = time.perf_counter(); h.run(); t = time.perf_counter() - t
     st = h.modelStatusToString(h.getModelStatus()); i = h.getInfo(); lp = h.getLp()
-    r = dict(status=st, time=t, objective=i.objective_function_value, bound=i.mip_dual_bound, nodes=i.mip_node_count, version=h.version())
+    r = dict(status=st, time=t, objective=i.objective_function_value, bound=i.mip_dual_bound, nodes=i.mip_node_count, version=h.version(),
+             sense=-1 if lp.sense_ == highspy.ObjSense.kMaximize else 1)
     if st == 'Optimal':
         x = np.array(h.getSolution().col_value); it = [j for j, q in enumerate(lp.integrality_) if int(q) == 1]
         x[it] = np.round(x[it]); v, o = check(lp, x)
@@ -61,6 +71,7 @@ out, tru, th, seed, tl = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], flo
 T = {r['name']: r for r in map(json.loads, open(tru))} if os.path.exists(tru) else {}
 done = {(r['name'], r['th'], r['seed']) for r in map(json.loads, open(out))} if os.path.exists(out) else set()
 import highspy
+from judge import judge  # MF_TRUE_EXTRA の表もここで読む
 for f in sys.argv[6:]:
     n = os.path.basename(f).rsplit('.mps', 1)[0]
     if (n, th, seed) in done: continue
@@ -80,6 +91,8 @@ for f in sys.argv[6:]:
         if os.environ.get('MF_LOG') == '1':
             L = (p.stderr or '') + (p.stdout or '')
             r['log'] = {k: L.count(k) for k in ('MIP: restart check', 'ORBHIDE:', 'MERGEMAP:', 'orbitope', 'MIP_ORBROWS_CHECK: BAD')}
+            if os.environ.get('MF_KEEPLOG'): open(f"{os.environ['MF_KEEPLOG']}/{n}_{th}_{seed}.log", 'w').write(L)
+            r['feat'] = {k: len(re.findall(p, L)) for k, p in FEAT.items()}
             ck = [l for l in L.splitlines() if 'MIP_ORBROWS_CHECK:' in l and 'checked' in l]
             if ck: r['orbrows'] = ck[-1].strip()[:200]
     except Exception as e:
@@ -89,13 +102,7 @@ for f in sys.argv[6:]:
     if x is not None and r.get('status') in ('optimal', 'time_limit', 'node_limit'):
         v, o = check(lp, x); r['viol'] = v
         if v > 1e-5: bad.append('solviol')
-    tv = h.get('true'); st = str(r.get('status')).lower()
-    if h['status'] == 'Optimal' and tv is not None:
-        sc = max(1.0, abs(tv))
-        if st == 'optimal' and r['objective'] is not None and r['objective'] > tv + TOL * sc: bad.append('worse')
-        if st == 'infeasible': bad.append('infeas')
-        if r.get('bound') is not None and r['bound'] > tv + TOL * sc: bad.append('bound')
-    elif h['status'] == 'Infeasible' and st == 'optimal': bad.append('infeas')
-    rec = dict(name=n, th=th, seed=seed, tl=tl, highs=h['status'], true=tv, bad=bad, **r)
+    tv, known, jb = judge(n, h, r); bad += jb
+    rec = dict(name=n, th=th, seed=seed, tl=tl, highs=h['status'], true=tv, known=known, bad=bad, **r)
     open(out, 'a').write(json.dumps(rec) + '\n')
     print(n, th, seed, h['status'], f"{h['time']:.1f}s", tv, '|', r.get('status'), r.get('objective'), r.get('bound'), r.get('nodes'), f"{r.get('time', 0):.1f}s", bad or '', flush=True)

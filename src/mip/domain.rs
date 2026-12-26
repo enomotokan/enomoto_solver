@@ -1133,6 +1133,20 @@ impl Domain {
         }
     }
 
+    /// 含意の表の控え ([`Self::implications_restore`] で戻す)。写しは次に足すときに 1 回だけ作られる
+    #[allow(clippy::type_complexity)]
+    pub fn implications_snapshot(&self) -> Option<std::sync::Arc<super::listmap::ListMap>> {
+        self.impl_adj.clone()
+    }
+
+    /// 含意の表を控えに戻す。待ち行列が空のとき (根で伝播し終えた後) に呼ぶ
+    pub fn implications_restore(&mut self, t: Option<std::sync::Arc<super::listmap::ListMap>>) {
+        self.impl_adj = t;
+        if self.impl_adj.is_none() {
+            self.impl_queue.clear();
+        }
+    }
+
     /// 含意の表に、0-1 列 a と b が同時に 1 にならない組 (文字 `2a` と `2b`) があるか (試作 `ENOMOTO_MIP_PRBCLQ=2v` の足し手のクリーク)
     pub fn conflict_ones(&self, a: usize, b: usize) -> bool {
         self.impl_adj.as_ref().is_some_and(|adj| adj.get(2 * a).contains(&(2 * b as u32)))
@@ -1428,7 +1442,7 @@ impl Domain {
             // analysis/hotspot_20261211/README.md の候補 2: mzzv42z の 4T で CPU 時間の 13%)、中身を指す参照で読む
             let adj_ptr = self.impl_adj.as_ref().map(std::sync::Arc::as_ptr);
             if let Some(ptr) = adj_ptr {
-                // SAFETY: `self.impl_adj` の `Arc` (と中身) を作り直すのは `add_implications`・`reset_implications` だけで、この含意のループ
+                // SAFETY: `self.impl_adj` の `Arc` (と中身) を作り直すのは `add_implications`・`reset_implications`・`implications_restore` だけで、この含意のループ
                 // (`set_bound`・`stop`) からは呼ばれない。`Arc` は `self` が持ち続けるので、ループの間は中身が生きていて書き換わらない
                 let adj: &super::listmap::ListMap = unsafe { &*ptr };
                 while let Some(j) = self.impl_queue.pop() {

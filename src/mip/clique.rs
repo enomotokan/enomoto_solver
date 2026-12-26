@@ -761,6 +761,22 @@ impl CliqueGraph {
 
     /// LP 解 `x` で破れる clique カットを最大 `max_cuts` 本探す。
     pub fn separate(&self, x: &[f64], max_cuts: usize) -> Vec<RawCut> {
+        self.separate_from(x, max_cuts, 500)
+    }
+
+    /// 表のクリーク・文字 `u` の 2 文字の組の相手・文字 `u` を含む表のクリークの番号 (診断 [`super::clqstr`] 用)
+    pub(crate) fn long_rows(&self) -> &[Vec<u32>] {
+        &self.crows
+    }
+    pub(crate) fn pairs_of(&self, u: u32) -> &[u32] {
+        &self.adj[u as usize]
+    }
+    pub(crate) fn rows_of(&self, u: u32) -> &[u32] {
+        if self.lit_crows.is_empty() { &[] } else { &self.lit_crows[u as usize] }
+    }
+
+    /// [`Self::separate`] の本体。始点の文字の数の上限 `max_starts` を変えられる (診断 [`super::clqstr`] は上限なしでも呼ぶ)
+    pub(crate) fn separate_from(&self, x: &[f64], max_cuts: usize, max_starts: usize) -> Vec<RawCut> {
         let n = x.len();
         let val = |l: u32| -> f64 {
             let j = (l / 2) as usize;
@@ -788,7 +804,7 @@ impl CliqueGraph {
             }
         }
         let adjf = |a: u32, b: u32| if rows_on { self.adjacent_rows(a, b) } else { self.adjacent(a, b) };
-        for &u in starts.iter().take(500) {
+        for &u in starts.iter().take(max_starts) {
             if cuts.len() >= max_cuts {
                 break;
             }
