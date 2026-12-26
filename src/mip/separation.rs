@@ -465,6 +465,16 @@ fn sepclk(ch: char) -> bool {
     env_def!("ENOMOTO_MIP_SEPCLK", "pct").is_some_and(|v| v.contains(ch))
 }
 
+/// 根の分離の並列の部分の終わり: 作業のスレッドの手間の合計 `sum` を [`SEP_PAR_TICKS`] に足す。`ENOMOTO_MIP_TICKPAR` の `c`
+/// ([`crate::ticks::tickpar`]) なら、待った長さに当たる分は主のスレッドの手間に足し、[`SEP_PAR_TICKS`] には残りだけを足す
+/// (両方を足した時計 ([`probe_clock`] など) の値は変わらない)。待った長さは、割り振りが決まっていれば一番長いスレッドの手間 `longest`、
+/// 早い者勝ちで取るなら平均 `sum / nth` から、その間に主のスレッドが使った手間 `main` を引いたもの
+fn sep_par_done(sum: f64, nth: usize, longest: Option<f64>, main: f64) {
+    let wait = if crate::ticks::tickpar('c') { (longest.unwrap_or(sum / nth.max(1) as f64) - main).max(0.0) } else { 0.0 };
+    crate::ticks::add_wait('c', crate::ticks::SEP, wait);
+    SEP_PAR_TICKS.with(|c| c.set(c.get() + sum - wait));
+}
+
 fn sep_par_ticks() -> f64 {
     SEP_PAR_TICKS.with(|c| c.get())
 }
@@ -12124,6 +12134,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 作業のスレッドの手間 ([`crate::ticks`] はスレッドごと) を主の [`SEP_PAR_TICKS`] に足す (`ENOMOTO_MIP_FACEEFF2` の `b`・`ENOMOTO_MIP_SEPCLK`)
             let sep_wtk = std::sync::atomic::AtomicU64::new(0);
             let sep_wtk_ref = &sep_wtk;
+            let sep_main0 = crate::ticks::total();
             let cpus: Vec<f64> = std::thread::scope(|sc| {
                 let hs: Vec<_> = (0..nth)
                     .map(|_| {
@@ -12312,7 +12323,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 hs.into_iter().map(|h| h.join().unwrap()).collect()
             });
-            SEP_PAR_TICKS.with(|c| c.set(c.get() + sep_wtk.load(std::sync::atomic::Ordering::Relaxed) as f64));
+            sep_par_done(sep_wtk.load(std::sync::atomic::Ordering::Relaxed) as f64, nth, None, crate::ticks::total() - sep_main0);
             merge(&mut pending, &mut next, nb, &mut exhausted, &mut cands);
             for cpu in cpus {
                 self.sstat.sep_par_cpu += cpu;
@@ -12926,7 +12937,7 @@ fn sep_parallel_parts(c: &SepParCtx, row_m: usize, zh_on: bool, clique: Option<&
             .collect();
         hs.into_iter().map(|h| h.join().unwrap()).collect()
     });
-    SEP_PAR_TICKS.with(|c| c.set(c.get() + sep_wtk.load(std::sync::atomic::Ordering::Relaxed) as f64));
+    sep_par_done(sep_wtk.load(std::sync::atomic::Ordering::Relaxed) as f64, nth, None, 0.0);
     let mut by_task: Vec<Vec<Candidate>> = (0..ntask).map(|_| Vec::new()).collect();
     let mut cpu = 0.0;
     for (part, t) in parts {
@@ -13149,6 +13160,8 @@ fn gen_cuts_parallel(
     // 作業のスレッドの手間 ([`crate::ticks`] はスレッドごと) を主の [`SEP_PAR_TICKS`] に足す (`ENOMOTO_MIP_FACEEFF2` の `b`・`ENOMOTO_MIP_SEPCLK`)
     let sep_wtk = std::sync::atomic::AtomicU64::new(0);
     let sep_wtk_ref = &sep_wtk;
+    let sep_wmax = std::sync::atomic::AtomicU64::new(0);
+    let sep_wmax_ref = &sep_wmax;
     let parts: Vec<(Vec<(usize, Vec<Candidate>)>, f64)> = std::thread::scope(|sc| {
         let hs: Vec<_> = (0..nth)
             .map(|t| {
@@ -13180,14 +13193,16 @@ fn gen_cuts_parallel(
                         out.push((k, cs));
                         k += nth;
                     }
-                    sep_wtk_ref.fetch_add((crate::ticks::total() - sep_tk0).max(0.0) as u64, std::sync::atomic::Ordering::Relaxed);
+                    let sep_w = (crate::ticks::total() - sep_tk0).max(0.0) as u64;
+                    sep_wtk_ref.fetch_add(sep_w, std::sync::atomic::Ordering::Relaxed);
+                    sep_wmax_ref.fetch_max(sep_w, std::sync::atomic::Ordering::Relaxed);
                     (out, super::cap_clock() - c0)
                 }))
             })
             .collect();
         hs.into_iter().map(|h| h.join().unwrap()).collect()
     });
-    SEP_PAR_TICKS.with(|c| c.set(c.get() + sep_wtk.load(std::sync::atomic::Ordering::Relaxed) as f64));
+    sep_par_done(sep_wtk.load(std::sync::atomic::Ordering::Relaxed) as f64, nth, Some(sep_wmax.load(std::sync::atomic::Ordering::Relaxed) as f64), 0.0);
     let mut by_row: Vec<Vec<Candidate>> = (0..nb).map(|_| Vec::new()).collect();
     let mut cpu = 0.0;
     for (part, c) in parts {
