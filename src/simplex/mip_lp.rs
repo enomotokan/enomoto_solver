@@ -2495,7 +2495,12 @@ impl TwoStageLp {
     /// LP を解く。基底がなく (warm start できない)、このスレッドの [`set_cold_race_threads`] が 2 以上なら、
     /// 二段解法と内点法 + クロスオーバーで同時に解く ([`Self::solve_race`])。それ以外は二段解法だけ ([`Self::solve_once`])。
     pub fn solve(&mut self, lim: &SolveLimits) -> LpStatus {
+        use crate::mip::dyncount_pre as dc;
+        let t_dc = (dc::on() && lim.deadline.is_some()).then(std::time::Instant::now);
         let r = self.solve_acct(lim);
+        if let Some(t) = t_dc {
+            dc::wall(dc::K::LP_WALL, t, lim.deadline, r == LpStatus::TimeLimit && !crate::ticks::over() && lim.deadline.is_some_and(|d| std::time::Instant::now() >= d));
+        }
         self.start_basis = None;
         r
     }

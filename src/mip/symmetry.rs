@@ -1181,6 +1181,7 @@ fn detect_inner(
             }
         }
     }
+    super::dyncount_pre::cap(super::dyncount_pre::K::SYM_WALL, t0.elapsed().as_secs_f64(), time_cap);
     if env_str!("ENOMOTO_MIP_LOG").is_some() {
         eprintln!(
             "MIP: symmetry: deep search: stopped by {stop_why}, {} cells, {tries} tries, {} generators after {dg0} of the probe, work {} (left {}), log work {} (left {}), {:.3}s",

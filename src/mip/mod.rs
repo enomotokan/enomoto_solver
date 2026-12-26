@@ -173,6 +173,7 @@ pub(crate) mod prechain;
 pub(crate) mod rootstop;
 mod propagg;
 pub(crate) mod rcstrong;
+pub(crate) mod dualstack;
 pub(crate) mod fixmore;
 pub(crate) mod objagg;
 pub(crate) mod propcut;
@@ -2748,16 +2749,16 @@ pub(super) fn polish_iter_cap(rows: usize, cols: usize) -> u64 {
     (tunable!("ENOMOTO_T_MIP_G5SEQ_C", 0.5, f64) * (rows + cols) as f64).max(100.0) as u64
 }
 
-/// 試作 `ENOMOTO_MIP_POLISH_KEEP=1` (既定は切、利用者の了解 2026-12-25、analysis/unowned_20261225 の 7 節): 温めた研磨の LP に、固定した整数列を
+/// `ENOMOTO_MIP_POLISH_KEEP` (**2026-12-26 に既定化**、既定 `w`、`=0`・`off` で前の形。analysis/unowned_20261225 の 7 節): 温めた研磨の LP に、固定した整数列を
 /// 基底に残したまま渡す ([`polish_keep_basis`])
 pub(super) fn polish_keep_on() -> bool {
-    env_def!("ENOMOTO_MIP_POLISH_KEEP", "0").is_some_and(|v| v != "0")
+    env_def!("ENOMOTO_MIP_POLISH_KEEP", "w").is_some_and(|v| v != "0")
 }
 
 /// [`polish_keep_on`] の値の `w`: 温めた研磨を反復の決め打ちの上限でなく、使った手間が冷たく解く手間に着いたら止める
 /// ([`crate::simplex::slope_intercept_dual::ExtRace`])。偽は今の上限
 fn polish_race_on() -> bool {
-    env_def!("ENOMOTO_MIP_POLISH_KEEP", "0").is_some_and(|v| v.contains('w'))
+    env_def!("ENOMOTO_MIP_POLISH_KEEP", "w").is_some_and(|v| v.contains('w'))
 }
 
 thread_local! {
@@ -2822,7 +2823,7 @@ pub(super) fn polish_in_problem_warm_ext(p: &MipProblem, x: &mut Vec<f64>, z: f6
     // 診断 `ENOMOTO_MIP_POLISH_STATS` の `e` (analysis/overrun240_20261127): 基底を捨てて基底のない求解の入口 (`solve_cold_entry`) で解く
     let cold = cold || env_str!("ENOMOTO_MIP_POLISH_STATS").is_some_and(|v| v.contains('e'));
     let basis = basis.filter(|_| !cold);
-    // 試作 `ENOMOTO_MIP_POLISH_KEEP`: 固定した整数列を基底に残して渡す。作れなければ下の前の渡し方
+    // `ENOMOTO_MIP_POLISH_KEEP`: 固定した整数列を基底に残して渡す。作れなければ下の前の渡し方
     let keep = basis.filter(|_| polish_keep_on()).map(|b| {
         let tk = std::time::Instant::now();
         let r = polish_keep_basis(p, b, cut_row);
@@ -4786,7 +4787,10 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     let _prechain = Disarm(outer_first(&params) && prechain::on());
     // 試作 `ENOMOTO_MIP_ROOTRESTART2`: 1 スレッドの決定的な時計の起点と時間の上限 ([`solver::rr2_arm`])
     if outer_first(&params) {
-        solver::rr2_arm(params.time_limit);
+        // 上限は元の時間の上限 (`tl_base`)。`time_limit` はここまでにかかった壁時計の秒 (問題の組み立て、同型の行・列をまとめる段) を引いた残りで、
+        // 手間の残り ([`solver::det1t_left`]) と、そこから決まる量 (根の発見法の枠・成分の基準) が 1 スレッドでも走りごとに変わっていた
+        // (physiciansched6-2・uccase12、analysis/wallclock_20261225)。期限は今までどおり `time_limit` の壁時計で守る
+        solver::rr2_arm(if params.tl_base.is_finite() { params.tl_base } else { params.time_limit });
     }
     if _prechain.0 {
         prechain::arm(params.threads, params.time_limit, params.frac_tl(), params.verbose, params.seed);
@@ -4828,10 +4832,6 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         // 既定 30 秒。時間制限の半分まで) だけにする (時間制限で前処理の結果が変わらないように)
         .map(|s| if presolve_work() { tunable!("ENOMOTO_T_MIP_PRESOLVE_WORK_LP_SECS", 30.0, f64).min(if params.time_limit.is_finite() { 0.5 * params.time_limit } else { f64::INFINITY }) } else { s });
     let prev_rp = RESTART_PRESOLVE.with(|f| f.replace(params.restarts > 0));
-    // 試作 `ENOMOTO_MIP_ORBHIDE=k` (既定は切、analysis/packalns_20261225/): 再スタートの前処理で、持ち越したオービトープの列と入れ替えの動かす列を
-    // 代入で消さない (1 列消えるだけで、その列への固定が当てられず、対称性も崩れる)
-    let hold = params.restarts > 0 && (!params.submip || subb::sub_tables()) && env_def!("ENOMOTO_MIP_ORBHIDE", "1").is_some_and(|v| v.contains('k'));
-    let prev_held = crate::presolve::set_held(hold.then(|| orbitope_cols(p.n)));
     // `ENOMOTO_MIP_SUBMIP_HIGHS` の `p`: サブ MIP でも親と同じ前処理 (HiGHS の `solveSubMip` は親と同じ前処理の設定で解く)
     let pre_submip = params.submip && !submip_highs('p');
     FEAS_FJ_SOL.with(|s| *s.borrow_mut() = None);
@@ -5018,7 +5018,6 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     PRESOLVE_SEED.with(|f| f.set(prev_seed));
     FEAS_FJ_EARLY.with(|c| c.set(None));
     RESTART_PRESOLVE.with(|f| f.set(prev_rp));
-    crate::presolve::put_held(prev_held);
     // 前処理の最後の疎化 (`ENOMOTO_MIP_SPARSIFY_LATE`、2026-11-18〜12-12) は片付けた。疎化はプロービングの前に [`proprow`] の `s` (既定) が行う
     // (後ろの疎化は `s` の後ではどの問題でも書き換える行が 0 本だった。analysis/worse_dual_20261211 の 12 節、analysis/proprow_20261212)
     // `ENOMOTO_MIP_DUALEQ` ([`dualeq`]、2026-11-28 から既定 `1`。`=0`・`off` で使わない。analysis/presolve2_20261111.md・
@@ -5595,19 +5594,6 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 if let Some((o, hit)) = symmetry::hide_eliminated(&orbs, p, postsolve, &scaling.d) {
                     if params.verbose {
                         eprintln!("MIP: symmetry: ORBHIDE: {hit} columns of the orbitopes eliminated by the presolve after the restart");
-                        // どの段で消えたか (列, 段, 式の長さ, 係数, 右辺)
-                        let cols = orbitope_cols(p.n);
-                        let v: Vec<String> = postsolve
-                            .iter()
-                            .flat_map(|st| st.cols().into_iter().map(move |j| (j, st)))
-                            .filter(|&(j, _)| j < p.n && cols[j])
-                            .map(|(j, st)| match st {
-                                crate::presolve::PostsolveStep::Sub(s) => format!("x{j} Sub(terms {}, coeff {}, rhs {})", s.terms.len(), s.coeff, s.rhs),
-                                crate::presolve::PostsolveStep::ParallelCol(s) => format!("x{j} ParallelCol(kept x{})", s.kept),
-                                _ => format!("x{j} other"),
-                            })
-                            .collect();
-                        eprintln!("MIP: symmetry: ORBHIDE steps: {}", v.join("; "));
                     }
                     ORBITOPES.with(|t| *t.borrow_mut() = Some(std::rc::Rc::new(o)));
                 }
@@ -7122,16 +7108,22 @@ fn rowdom(p: MipProblem, mode: &str, _verbose: bool) -> MipProblem {
             why = Some("the presolve stop or deadline");
         } else if done == 0.0 {
             t_run = std::time::Instant::now();
-            let spt = premarg::secs_per_tick();
-            est_secs = spt.map(|s| est * wpre * s);
-            if est_secs.zip(presolve_secs_left()).is_some_and(|(e, left)| e > left) {
+            let el = premarg::expect_left(est * wpre);
+            est_secs = el.map(|e| e.0);
+            if el.is_some_and(|(e, left)| e > left) {
                 why = Some("the expected seconds exceed the presolve time left");
             } else if est > 0.0 && marg.is_some_and(|m| gain_ub / (est * wpre) < m) {
                 why = Some("the efficiency bound is below the presolve marginal efficiency");
             }
         } else {
-            let el = t_run.elapsed().as_secs_f64();
-            if presolve_secs_left().is_some_and(|left| el * ((est - done).max(0.0) / done) > left) {
+            // 1 スレッドの手間の時計では、残りの見込みも手間の秒で数える (壁時計の期限は上の `presolve_stop` が守る)
+            let over = if solver::rr2_det() {
+                premarg::work_left().is_some_and(|left| (est - done).max(0.0) * wpre * 1e-9 > left)
+            } else {
+                let el = t_run.elapsed().as_secs_f64();
+                presolve_secs_left().is_some_and(|left| el * ((est - done).max(0.0) / done) > left)
+            };
+            if over {
                 why = Some("the projected seconds exceed the presolve time left");
             }
         }
@@ -11765,7 +11757,8 @@ fn tighten_vubs(prob: &mut MipProblem, verbose: bool) -> Option<usize> {
     let (mut k, mut solved) = (0usize, 0usize);
     'cols: for &j in &list {
         for up in [false, true] {
-            if std::time::Instant::now() > deadline {
+            crate::mip::dyncount_pre::wall(crate::mip::dyncount_pre::K::TIGHTEN_VUBS_TIME, t0, Some(deadline), std::time::Instant::now() > deadline);
+        if std::time::Instant::now() > deadline {
                 break 'cols;
             }
             c[j] = if up { -1.0 } else { 1.0 };

@@ -244,8 +244,15 @@ fn iso_classes(_p: &MipProblem, comps: &[Comp], _comp_of: &[usize], verbose: boo
         }
         let u = MipProblem::from_rows(lo, up, cost, 0.0, 1.0, is_int, rows, rlo, rup);
         let t_dc = std::time::Instant::now();
-        let (sym, _) = super::symmetry::detect(&u, tunable!("ENOMOTO_T_MIP_SYM_TIME", 0.3, f64), usize::MAX, u64::MAX);
-        crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::COMP_SYM_TIME, t_dc.elapsed().as_secs_f64(), tunable!("ENOMOTO_T_MIP_SYM_TIME", 0.3, f64));
+        // `ENOMOTO_MIP_PRESOLVE_WORK` (既定) なら、問題全体の検出 (`add_symmetry_rows`) と同じ手間の上限で止め、秒は番人だけにする
+        // (秒だけだと、台の速さで見つかる生成元が変わる。analysis/wallclock_20261225)
+        let (mut tc, mut caps) = (tunable!("ENOMOTO_T_MIP_SYM_TIME", 0.3, f64), (u64::MAX, u64::MAX));
+        if super::presolve_work() {
+            tc *= super::presolve_work_safe();
+            caps = (tunable!("ENOMOTO_T_MIP_PRESOLVE_WORK_SYM", 2.5e7, f64) as u64, tunable!("ENOMOTO_T_MIP_PRESOLVE_WORK_SYM_LOG", 1.3e8, f64) as u64);
+        }
+        let (sym, _) = super::symmetry::detect2(&u, tc, usize::MAX, caps.0, caps.1);
+        crate::mip::dyncount_pre::cap(crate::mip::dyncount_pre::K::COMP_SYM_TIME, t_dc.elapsed().as_secs_f64(), tc);
         let Some(sym) = sym else { continue };
         n_gens += sym.generators.len();
         // 並べた問題の列 → (代表の中の番号 q, 成分の中の番号)

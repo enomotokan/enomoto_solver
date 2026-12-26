@@ -35,6 +35,11 @@ pub(crate) fn past_limit() -> bool {
     LIMIT.with(|c| c.get()).is_some_and(|d| Instant::now() >= d)
 }
 
+/// 外側の求解の時間の上限の時刻 (診断 [`super::dyncount_pre::wall`] 用)
+pub(crate) fn limit_at() -> Option<Instant> {
+    LIMIT.with(|c| c.get())
+}
+
 /// 置いた上限を消す。上限は呼んだスレッドに残るので、求解の入口と出口で呼ぶ (同じスレッドで次に解く LP の前処理が見ないように)
 pub(crate) fn clear() {
     LIMIT.with(|c| c.set(None));

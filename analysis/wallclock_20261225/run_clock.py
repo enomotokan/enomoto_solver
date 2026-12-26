@@ -2,7 +2,7 @@
 同じ問題 (種 1、既定、1T) を、壁時計と CPU 時計の進みを scale 倍にして解き (clkshim.c)、ログから秒を除いて比べる。1 と違えば、時計が道筋を決めている所がある。
 本当の秒で --wall を過ぎたら止め、共通の部分だけ比べる。scale が大きいと期限そのもの (--tl) が先に来るので、最後の切れ目の違いは数えない。
 出力: <置き場>/<問題>_<scale>.log.gz と cmp.jsonl ({p, scale, tag, 最初に違う行})。"""
-import argparse,gzip,json,os,re,signal,subprocess,sys
+import argparse,gzip,json,os,re,subprocess,sys,time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 D=Path(__file__).resolve().parent; MAIN=D.parents[1]
@@ -28,8 +28,15 @@ def run(p,sc,out,wt,shim,wall,tl,rb,extra={},th='1'):
     t=out/(g.name[:-3]+'.tmp')
     with open(t,'w') as f:
         q=subprocess.Popen([sys.executable,str(wt/'scripts/run_miplib_benchmark.py'),'--worker-ours',str(rb.fetch(p,MAIN/'.miplib_cache')),'--time-limit',str(tl),'--threads',str(th)],cwd='/',env=env,stdout=f,stderr=f)
-        try: q.wait(wall)
-        except subprocess.TimeoutExpired: q.kill(); q.wait(); f.write('\nKILLED\n')
+        t0=time.time(); n=extra.get('_lines') # _lines: ログがこの行数を超えたら止める (二分で、差の出る所まで見れば足りる)
+        while q.poll() is None:
+            try: q.wait(1); break
+            except subprocess.TimeoutExpired: pass
+            if time.time()-t0>wall or (n and open(t,errors='replace').read().count('\n')>n):
+                q.terminate()
+                try: q.wait(10)
+                except subprocess.TimeoutExpired: q.kill(); q.wait()
+                f.write('\nKILLED\n')
     with gzip.open(g,'wt') as z: z.write(t.read_text(errors='replace'))
     t.unlink(); return g
 if __name__=='__main__':

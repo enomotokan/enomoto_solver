@@ -1553,9 +1553,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 None => super::lsunify::mix_work(self.p, &self.dom.lo, &self.dom.up, seed, budget),
             }
         } else {
-            match self.orig.clone() {
-                Some(o) => fj_search(&o, &o.col_lo, &o.col_up, effort, time_cap, seed, None),
+            let orig = self.orig.clone();
+            let run = || match orig.as_ref() {
+                Some(o) => fj_search(o, &o.col_lo, &o.col_up, effort, time_cap, seed, None),
                 None => fj_search(self.p, &self.dom.lo, &self.dom.up, effort, time_cap, seed, None),
+            };
+            // `ENOMOTO_MIP_DET1T` の `J` ([`super::solver::det1t_fj`]): 上限を手間で数え、壁時計は番人 (上限の 10 倍と求解の期限の早い方) だけにする
+            if super::solver::det1t_fj() {
+                let net = Instant::now() + crate::cancel::secs(10.0 * time_cap);
+                crate::ticks::with_fj_clock(self.deadline.map_or(net, |d| d.min(net)), run)
+            } else {
+                run()
             }
         };
         match found {
@@ -1936,6 +1944,15 @@ fn fj_search_old(p: &MipProblem, lo: &[f64], up: &[f64], effort: u64, time_cap: 
         // 試作 `ENOMOTO_MIP_TICKS` の `j` ([`crate::ticks::vclock`]): 手間で数えて止める (手間の門も見る)
         let vc = crate::ticks::vclock();
         let tk_end = crate::ticks::total() + time_cap.max(0.0) * 1e9;
+        // `ENOMOTO_MIP_DET1T` の `J` (1 スレッドの根の FJ): 手間で止めるが、ここの手間はふだん合計に足していないので足さない
+        // (足すと、上限に当たらない問題でも後の手間の判定が全部ずれる)
+        let fj_end = crate::ticks::fj_clock().map(|t| t + time_cap.max(0.0) * 1e9);
+        let t_dbg = Instant::now();
+        // 今の値の違反を量るときに触った列の要素 (`work` に入っていない分)
+        let mut scan = 0u64;
+        // 秒の見積もり (ns、`work` と `scan` の 1 つ。analysis/det1tfj_20261225/fit.py)
+        const OLD_NS: [f64; 2] = [3.1, 6.5];
+        let mut ns_last = 0.0;
         let mut work_last = 0u64;
         let lo = lo.to_vec();
         let up = up.to_vec();
@@ -1974,7 +1991,14 @@ fn fj_search_old(p: &MipProblem, lo: &[f64], up: &[f64], effort: u64, time_cap: 
         let mut cand: Vec<f64> = Vec::new();
         while work < effort {
             step += 1;
-            if step % 256 == 0 && vc {
+            if step % 256 == 0 && fj_end.is_some() {
+                let ns = OLD_NS[0] * work as f64 + OLD_NS[1] * scan as f64;
+                crate::ticks::fj_clock_add(ns - ns_last);
+                ns_last = ns;
+                if crate::ticks::over() || crate::ticks::fj_clock() >= fj_end {
+                    break;
+                }
+            } else if step % 256 == 0 && vc {
                 crate::ticks::add(crate::ticks::HEUR, work - work_last);
                 work_last = work;
                 if crate::ticks::over() || crate::ticks::total() >= tk_end || stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) {
@@ -1984,6 +2008,9 @@ fn fj_search_old(p: &MipProblem, lo: &[f64], up: &[f64], effort: u64, time_cap: 
                 break;
             }
             if vset.is_empty() {
+                if env_str!("ENOMOTO_MIP_FJ_DEBUG").is_some() {
+                    eprintln!("MIP:   FJ-old: {step} steps, work {work} (max {effort}), scan {scan}, found true, {:.3}s", t_dbg.elapsed().as_secs_f64());
+                }
                 return Some(x);
             }
             let i = vset[(rand() * vset.len() as f64) as usize % vset.len()];
@@ -2011,6 +2038,7 @@ fn fj_search_old(p: &MipProblem, lo: &[f64], up: &[f64], effort: u64, time_cap: 
                     cand.push(up[j]);
                 }
                 let cur: f64 = p.cols[j].iter().map(|&(r, _)| w[r] * viol(r, act[r])).sum();
+                scan += p.cols[j].len() as u64;
                 let nc = cand.len();
                 for k in 0..nc {
                     let v0 = cand[k].max(lo[j]).min(up[j].max(lo[j]));
@@ -2052,6 +2080,9 @@ fn fj_search_old(p: &MipProblem, lo: &[f64], up: &[f64], effort: u64, time_cap: 
                     }
                 }
             }
+        }
+        if env_str!("ENOMOTO_MIP_FJ_DEBUG").is_some() {
+            eprintln!("MIP:   FJ-old: {step} steps, work {work} (max {effort}), scan {scan}, found false, {:.3}s", t_dbg.elapsed().as_secs_f64());
         }
         None
     }
@@ -2161,7 +2192,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // `ENOMOTO_MIP_SUBMIP_HIGHS_NOSOL` (試作、既定では使わない): `t` で時間の上限を延ばした根のサブ MIP も、解を 1 つも見つけないうちは
         // `t` がないときの上限の `ENOMOTO_T_MIP_SUBMIP_HIGHS_NOSOL_MULT` (1) 倍で止める ([`super::solver::SubmipCtl::nosol_deadline`])
         let nosol = (time_highs && env_str!("ENOMOTO_MIP_SUBMIP_HIGHS_NOSOL").is_some()).then(|| tunable!("ENOMOTO_T_MIP_SUBMIP_HIGHS_NOSOL_MULT", 1.0, f64) * t_plain);
-        let time_limit = if time_highs {
+        // 試作 `ENOMOTO_MIP_SUBSTOP` ([`super::solver::substop`]): 外側の根のサブ MIP の上限は残り時間にして、止めるのはサブ MIP の中の手間と成果の判定に任せる
+        let substop_root = super::solver::substop() && !self.params.submip && self.snap.is_none() && self.nodes <= 1 && super::solver::submip_outcome_stop();
+        let time_limit = if substop_root {
+            remaining
+        } else if time_highs {
             (tunable!("ENOMOTO_T_MIP_SUBMIP_HIGHS_TIME_FRAC", 1.0, f64) * remaining).min(tunable!("ENOMOTO_T_MIP_SUBMIP_HIGHS_TIME_MAX", f64::INFINITY, f64))
         } else {
             t_plain
@@ -2537,6 +2572,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let tk_u_budget = if tk_u {
             let el = (crate::ticks::total() - self.ticks0) * 1e-9;
             let cap = (self.submip_time_frac * (self.params.frac_tl() - el)).min(self.submip_time_max);
+            // 試作 `ENOMOTO_MIP_SUBSTOP`: 外側の根のサブ MIP の手間の期限は残りの全部 (止めるのはサブ MIP の中の判定)
+            let cap = if super::solver::substop() && self.nodes <= 1 && super::solver::submip_outcome_stop() && !HEUR4_NO_OUTCOME.with(|c| c.get()) { cap.max(self.params.frac_tl() - el) } else { cap };
             // 試作 `ENOMOTO_MIP_T1RENS=f` (既定では使わない、analysis/vsscip_slow_20261118/tree3/): 外側の根の既定の RENS
             // (LP で整数値の列を全部固定、[`Self::rens_old`]) の手間の期限を、(元の時間の上限 - 経過) の f 倍まで延ばす (ノード上限 500 はそのまま)。
             // 並列の根では同じ RENS が別スレッドで `SUBMIP_HIGHS` の `t` (残り時間) の上限で回るが、1 スレッドではこの `u` の期限
@@ -2711,6 +2748,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_HEUR4` の `o`: `r` で足した既定の形の RENS だけは成果連動で打ち切らない ([`heur4_on`])
         if super::solver::submip_outcome_stop() && !self.params.submip && self.snap.is_none() && self.nodes <= 1 && !HEUR4_NO_OUTCOME.with(|c| c.get()) {
             let c = super::solver::SubmipCtl::new(self.prune_limit()).with_nosol(nosol).with_subcap(self.root_lp_secs).with_subcap_t(self.params.time_limit)
+                .with_substop(self.rr2_restart_cost().0 * 1e9)
                 .with_fj_calls(self.fj_calls.clone())
                 .with_outer_t1(super::solver::heur1t('n') && self.params.threads <= 1 && self.pool.is_none());
             // 試作 `ENOMOTO_MIP_LOSE6_2_SUBLB`: 目的関数を変えないサブ MIP に外側の下界を渡す
@@ -2799,6 +2837,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let hdiag = env_str!("ENOMOTO_MIP_MEMBQ_HDIAG").is_some() && !self.params.submip && self.nodes > 1;
         let hdiag_obj = r.objective;
         self.submip_nosol_timeout = r.status == super::solver::MipStatus::TimeLimit && r.x.is_none();
+        self.submip_root_undone = self.submip_nosol_timeout && r.nodes == 0 && r.best_bound == f64::NEG_INFINITY;
         self.heur_iters += r.lp_iterations;
         let acc = match r.x {
             Some(x) => {
@@ -4408,8 +4447,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let piece = tunable!("ENOMOTO_T_MIP_LNS_CALL_MIN", 0.3, f64) * 1e9;
             let split = crate::ticks::has_budget() && super::alns_cp::split_on();
             let mut any = false;
+            let lnsneed = split && super::solver::lnsneed_on();
             let _ = crate::memguard::take_denied();
             loop {
+                let piece = piece.max(self.lns_need);
+                self.submip_root_undone = false;
+                let tk_call = crate::ticks::total();
                 let pack = self.packalns_weight();
                 let k = super::alns_cp::pick_with(self.lcgnbr_ok(), pack);
                 let z0 = self.incumbent.as_ref().map(|(z, _)| *z).unwrap();
@@ -4421,12 +4464,24 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.alns_cp_run(k, x)
                 };
                 self.heur_label = "";
+                // `ENOMOTO_MIP_LNSNEED`: 根の LP に収まらなかったら、次に要る手間を使った手間の倍にする
+                if lnsneed && self.submip_root_undone {
+                    self.lns_need = self.lns_need.max(2.0 * (crate::ticks::total() - tk_call));
+                    if self.params.verbose {
+                        eprintln!("MIP: LNSNEED: node {} the sub-MIP did not finish its root LP in {:.3} tick-s, next need {:.3}", self.nodes, (crate::ticks::total() - tk_call) * 1e-9, self.lns_need * 1e-9);
+                    }
+                }
                 let z1 = self.incumbent.as_ref().map(|(z, _)| *z).unwrap();
                 // 試作の近傍 (k ≥ 3) の分も、呼ぶ時期・予算の決め方 (腕の合計だけを使う) に足す
                 let ka = k.min(self.alns_count.len() - 1);
                 self.alns_count[ka] += 1;
                 self.alns_reward[ka] += if ok && z1 < z0 { 1.0 + ((z0 - z1) / z0.abs().max(1.0)).min(1.0) } else { 0.0 };
                 any |= ok;
+                // 試作 `ENOMOTO_MIP_ALNSSR` ([`super::alns_cp::sr_on`]): 成功の割合の数え (呼んだ回, 改善した回)
+                if super::alns_cp::sr_on() {
+                    self.alns_sr.0 += 1;
+                    self.alns_sr.1 += (z1 < z0) as u32;
+                }
                 if z1 < z0 {
                     // Φ ([`Self::alns_rates`]) の減り: 主ギャップの減り × 未処理の重み (相対改善でなく、Φ と同じ式で測る)
                     let lb = self.global_lower_bound();
@@ -4435,7 +4490,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): サブ MIP の写しを持てなかったなら止める (手間を使わないので、続けると予算が尽きない)
                 // 木が閉じた (`root_dead`: 打ち切り値より良い解がどこにもない) なら止める (近傍は全部すぐ実行不能になり、手間を使わない)
-                if !split || ok || crate::ticks::left() <= 0.0 || self.time_up() || self.incumbent.is_none() || crate::memguard::take_denied() || self.dom.root_dead {
+                if !split || ok || crate::ticks::left() <= 0.0 || crate::ticks::left() < self.lns_need || self.time_up() || self.incumbent.is_none() || crate::memguard::take_denied() || self.dom.root_dead {
                     break;
                 }
             }

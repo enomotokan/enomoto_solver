@@ -2355,7 +2355,8 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
         };
         // 小さな問題で打ち切らないよう 1 秒の下駄をはかせる (第 32 回: 下駄なしでは Netlib が 1.05 倍遅かった)。
         let secs = if in_race && mfac <= 0.0 { 1e6 } else { mfac * ipm_secs + if mfac > 0.0 { 1.0 } else { 0.0 } };
-        let deadline = Instant::now() + std::time::Duration::from_secs_f64(secs.clamp(0.0, 1e6));
+        let t_push = Instant::now();
+        let deadline = t_push + std::time::Duration::from_secs_f64(secs.clamp(0.0, 1e6));
         // 押し出しの間の再分解は、LU が密になった基底で稠密切替を早めに使う (行数 2000 以上・直前の LU が 1 行 16 要素以上・
         // 密度 0.1。qap15 で押し出しが 1,000 秒超 → 6 秒。二段解法全体に広げると maros-r7 が 25% 遅くなったのでここだけ。
         // `ENOMOTO_T_XO_MEGIDDO_DENSE=0` で使わない)。
@@ -2378,6 +2379,7 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
             }
             return None;
         };
+        crate::mip::dyncount_pre::wall(crate::mip::dyncount_pre::K::XO_PUSH_WALL, t_push, Some(deadline), ms.timed_out > 0);
         lu = ms.lu;
         crate::phase_timing::record("xo_megiddo_pivots", ms.pivots as f64);
         crate::phase_timing::record("xo_megiddo_bound", ms.to_bound as f64);
@@ -2696,8 +2698,10 @@ pub(super) fn solve_ipm_crossover_with(std: &StdForm, xo: &XoOptions) -> Option<
         let no_limit = crate::cancel::bound().is_some() && env_str!("ENOMOTO_XO_DUAL_MEGIDDO_RACE_NOLIMIT").is_some_and(|v| v != "0");
         let secs = if no_limit { 1e6 } else { (mfac * ipm_secs + if mfac > 0.0 { 1.0 } else { 0.0 }).clamp(0.0, 1e6) };
         let deadline = Instant::now() + std::time::Duration::from_secs_f64(secs);
+        let t_push = Instant::now();
         let mut yd = y.clone();
         let dp = megiddo_dual_push(std, &mut yd, &mut basis, &mut basis_pos, &mut nb_status, lu, deadline)?;
+        crate::mip::dyncount_pre::wall(crate::mip::dyncount_pre::K::XO_DUAL_WALL, t_push, Some(deadline), dp.skipped > 0 && Instant::now() > deadline);
         lu = dp.lu;
         crate::phase_timing::record("xo_dual_megiddo_pushed", dp.pushed as f64);
         crate::phase_timing::record("xo_dual_megiddo_pivots", dp.pivots as f64);
@@ -3627,13 +3631,15 @@ fn megiddo_push(
     let btran_u_only = tunable!("ENOMOTO_T_XO_MEGIDDO_BTRAN_U", crate::params::crossover::MEGIDDO_BTRAN_U, u8) != 0;
     // 診断用 (`ENOMOTO_DEBUG_XO_TILDE=k`): 最初の k 回のピボットで、`e_tilde · a_tilde` と BTRAN 全体の行の値を並べて出す。
     let mut tilde_check: usize = env_str!("ENOMOTO_DEBUG_XO_TILDE").and_then(|v| v.parse().ok()).unwrap_or(0);
-    // FT 更新の回数が `ft_max` に達しても、前回の再分解からの求解 (FTRAN・BTRAN・更新) の時間がその再分解の時間に届かない間は
+    // FT 更新の回数が `ft_max` に達しても、前回の再分解からの求解 (FTRAN・BTRAN・更新) の手間がその再分解の手間に届かない間は
     // `ft_max` の `ENOMOTO_T_XO_MEGIDDO_FT_ADAPT` 倍まで更新を続ける (既定 `MEGIDDO_FT_ADAPT`、1 以下で従来どおり `ft_max` で再分解)。
     // stormG2_1000 (52.8 万行) の押し出しは FTRAN の結果が平均 12 非零と疎で、FTRAN 0.5 秒に対して 300 回ごとの再分解が 128 回・19.6 秒。
     let ft_adapt = tunable!("ENOMOTO_T_XO_MEGIDDO_FT_ADAPT", crate::params::crossover::MEGIDDO_FT_ADAPT, f64);
     let ft_hi = if ft_adapt > 1.0 { ((ft_max as f64 * ft_adapt) as usize).min(ft_max_updates(m)).max(ft_max) } else { ft_max };
-    // 直近の再分解の時間と、その時点の求解の累計時間。
-    let (mut last_refac, mut solve_mark) = (0.0f64, 0.0f64);
+    // 求解と再分解の手間は、二段解法の `CLOCK` 再分解と同じ LU の手間の数え (`FtLu::synth_tick`・`build_tick`) で比べる。
+    // `solve_mark` は直近の再分解の後 (`x_B` の計算し直しの後) の `synth_tick`。以前は壁時計の秒で比べていて、再分解の時期が走るたびに
+    // 変わり、1 スレッドでも頂点と道筋が変わっていた (radiationm40-10-02。analysis/wallclock_20261225)
+    let mut solve_mark = lu.synth_tick();
     let mut kernel = xo_kernel(m, ft_hi);
     let mut d = vec![0.0; m];
     let mut rho = vec![0.0; m];
@@ -3801,8 +3807,7 @@ fn megiddo_push(
                     let sv = |jj: usize| xs_ref[sup_idx[jj]];
                     recompute_xb(&lu, basis_pos, nb_status, &is_sup, &sv, &mut xb);
                     prof[3] += tq.elapsed().as_secs_f64();
-                    last_refac = tq.elapsed().as_secs_f64();
-                    solve_mark = prof[0] + prof[1] + prof[2] + prof[4];
+                    solve_mark = lu.synth_tick();
                     retried = true;
                     continue;
                 }
@@ -3841,7 +3846,7 @@ fn megiddo_push(
                 pivots += 1;
                 let tq = Instant::now();
                 let mut due = kernel.update_and_check(&mut lu, r).is_due();
-                if !due && ft_hi > ft_max && lu.update_count() >= ft_max && prof[0] + prof[1] + prof[2] + prof[4] - solve_mark >= last_refac {
+                if !due && ft_hi > ft_max && lu.update_count() >= ft_max && lu.synth_tick().saturating_sub(solve_mark) >= lu.build_tick() {
                     due = true;
                 }
                 // `x_B` の残差の検査 (`ENOMOTO_T_XO_MEGIDDO_XB_CHECK` 回の更新ごと、既定 200、0 で行わない。1 回の手間は `A` の非零の数で、pds-100 では 50 回ごとで計 0.75 秒): 実際の行列で
@@ -3894,8 +3899,7 @@ fn megiddo_push(
                     let sv = |jj: usize| xs_ref[sup_idx[jj]];
                     recompute_xb(&lu, basis_pos, nb_status, &is_sup, &sv, &mut xb);
                     prof[3] += tq.elapsed().as_secs_f64();
-                    last_refac = tq.elapsed().as_secs_f64();
-                    solve_mark = prof[0] + prof[1] + prof[2] + prof[4];
+                    solve_mark = lu.synth_tick();
                 }
             }
         }
