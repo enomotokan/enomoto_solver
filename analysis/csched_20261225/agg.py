@@ -3,8 +3,8 @@
 import gzip, json, re
 from pathlib import Path
 D = Path(__file__).resolve().parent
-R = [json.loads(l) for l in open(D / "res_base.jsonl")]
-BEST = {"csched008": 173, "csched007": 351}
+R = [json.loads(l) for f in ("res_base.jsonl", "res_agg.jsonl") if (D / f).exists() for l in open(D / f)]
+BEST = {"csched008": 173, "csched007": 351, "csched008agg": 173, "csched007agg": 351}  # agg = 足し上げた行を足した模型 (mkagg.py)
 def log(r):
     t = "" if r["threads"] == 1 else "_t%d" % r["threads"]
     return gzip.open(D / "logs" / f"{r['tag']}_{r['problem']}_s{r['seed']}{t}_{r['solver']}.log.gz", "rt", errors="replace").read()
@@ -36,7 +36,7 @@ for r in sorted(R, key=lambda r: (r["problem"], r["threads"], r["seed"], r["solv
             its = re.findall(r"(\d+)\s+[\d.]+s\s*$", l)
             if n == 0:
                 if its and int(its[0]) > 0 and rl is None: rl = bd
-                rb = bd
+            if n > 0 and rb is None: rb = bd  # 根のカットの後 = 木に入って初めの表示の下界
             if sol != "inf" and (not inc or float(sol) < inc[-1][1] - 1e-6): inc.append((t, float(sol), n))
     def at(v):
         for t, o, n in inc:

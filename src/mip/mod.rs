@@ -172,6 +172,7 @@ pub(crate) mod prechain;
 pub(crate) mod rootstop;
 mod propagg;
 pub(crate) mod rcstrong;
+pub(crate) mod dualstack;
 pub(crate) mod fixmore;
 pub(crate) mod objagg;
 pub(crate) mod propcut;
@@ -3854,6 +3855,24 @@ fn portfolio_bound(params: &MipParams, z: f64) -> f64 {
     if params.gap_given() { z - params.abs_gap.max(params.rel_gap * z.abs().max(1.0)) } else { z }
 }
 
+/// 木の解 `x` (元の問題 `p` の点、値 `z`) が、別に知っている解の値 `u` に、行を破った分だけの偽の値で勝っているか。勝っていれば研磨した値を返す。
+/// 木が受け取りの場 ([`origchk`]) で値を直しても、点は木の問題の点のままなので、返る値は点から計算し直した直す前の値に戻っている。そのまま
+/// 比べると正しい解を捨てる (fuzz_smallcoef 種 1111 の 4 スレッド: 元の行を絶対 4.6e-4 破る −16.999 (研磨すると 99981) が、前処理と並走する
+/// 解探しの見つけた正しい −12.999 に勝っていた。再スタートの戻りの `ENOMOTO_T_MIP_ORIGCHK_RST` と同じ形)。
+/// 研磨するのは `u` に勝ち、破れが丸めを越える点だけ。研磨の LP が解けなければ今までどおり木の解を採る。`ENOMOTO_T_MIP_TPRE_RECHK=0` で前の形
+fn false_win(p: &MipProblem, x: &[f64], z: f64, u: f64, tol: f64) -> Option<f64> {
+    if z >= u - tol || tunable!("ENOMOTO_T_MIP_TPRE_RECHK", 1usize, usize) == 0 || origchk::rel_viol(p, x) <= 4.0 * f64::EPSILON * (p.n.max(1) as f64).sqrt() {
+        return None;
+    }
+    polish_in_problem(p, &mut x.to_vec(), z).filter(|&zn| zn > z + tol && zn >= u - tol)
+}
+
+/// テスト用: 前処理の中の解を取り出す前に待つ時間 (並走する解探しが先に解を見つける順番を作る)
+#[cfg(test)]
+thread_local! {
+    pub(crate) static ORIG_BEST_DELAY: std::cell::Cell<std::time::Duration> = const { std::cell::Cell::new(std::time::Duration::ZERO) };
+}
+
 /// 「最適」の証明が崩れたとみる値の差: ギャップの許容と、相対 1e-6 の大きい方
 fn proof_tol(params: &MipParams, z: f64) -> f64 {
     params.abs_gap.max(params.rel_gap.max(1e-6) * z.abs().max(1.0))
@@ -3944,6 +3963,7 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     if outer {
         subb::reset();
         heur_subfix::reset();
+        solver::errens_reset();
         // 試作 `ENOMOTO_MIP_OBJSHAVE`: 下界の専任が示した下界の持ち越しを戻す
         solver::OBJSHAVE_CARRY.with(|c| c.set(f64::NEG_INFINITY));
         condrev::decide(p, params.verbose);
@@ -4689,7 +4709,10 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     let _prechain = Disarm(outer_first(&params) && prechain::on());
     // 試作 `ENOMOTO_MIP_ROOTRESTART2`: 1 スレッドの決定的な時計の起点と時間の上限 ([`solver::rr2_arm`])
     if outer_first(&params) {
-        solver::rr2_arm(params.time_limit);
+        // 上限は元の時間の上限 (`tl_base`)。`time_limit` はここまでにかかった壁時計の秒 (問題の組み立て、同型の行・列をまとめる段) を引いた残りで、
+        // 手間の残り ([`solver::det1t_left`]) と、そこから決まる量 (根の発見法の枠・成分の基準) が 1 スレッドでも走りごとに変わっていた
+        // (physiciansched6-2・uccase12、analysis/wallclock_20261225)。期限は今までどおり `time_limit` の壁時計で守る
+        solver::rr2_arm(if params.tl_base.is_finite() { params.tl_base } else { params.time_limit });
     }
     if _prechain.0 {
         prechain::arm(params.threads, params.time_limit, params.frac_tl(), params.verbose, params.seed);
@@ -5272,6 +5295,10 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     // 前処理の中で見つけた解のうち見つけた問題での値が一番良いもの ([`prechain::take_orig_best`]) を、元の問題の空間に戻す
     // (後処理の手順を当てた点か、そのままの点が元の問題で実行可能なら)。開始解より良いときだけ下の `tpre_orig` で使う
     // 取り出すのは主の求解だけ (前処理の中の VB01 などのサブ MIP が取ると、主の解を失う。[`prelcg::take_solution`] と同じ)
+    #[cfg(test)]
+    if outer_solve(&params) {
+        std::thread::sleep(ORIG_BEST_DELAY.with(|d| d.get()));
+    }
     let orig_best = if outer_solve(&params) { prechain::take_orig_best() } else { None };
     // 前処理の中で (打ち切り値より良い) 解を見つけていたか。見つけていれば問題は実行可能なので、「実行不能」で終わる答えは信じない:
     // 前処理の丸めが解を切ったか、その解を打ち切り値に使って「それより良い解はない」と示しただけのどちらか。どの出口 (PRELCG の回・`P` の
@@ -5358,6 +5385,15 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     // 結果に x_orig を当てはめる (木の解が U より悪いかなければ x_orig。実行不能・最適 (= U より良い解はない) なら最適、下界は U 以下に)
     let tpre_patch = |mut r: solver::MipResult| -> solver::MipResult {
         if let Some((u, x)) = tpre_orig.as_ref() {
+            // 前処理なしの解き直しでも、木が元の行を破る点を許容の内として受け取ることがある: 偽の値の勝ちなら捨て、証明も信じない
+            if let (false, Some(z), Some(y)) = (params.submip, r.objective, &r.x) {
+                if false_win(p, y, z, *u, proof_tol(&params, z)).is_some() {
+                    (r.x, r.objective) = (None, None);
+                    if r.status == MipStatus::Optimal {
+                        r.status = MipStatus::NotSolved;
+                    }
+                }
+            }
             if r.objective.is_none_or(|z| z > *u + 1e-9 * u.abs().max(1.0)) || r.x.is_none() {
                 let best_kept = r.status == MipStatus::Optimal;
                 r.x = Some(x.clone());
@@ -5999,6 +6035,19 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 }
                 ok = false;
             }
+            let mut careful = None;
+            // 木の解が、前処理の中で知った解 (`tpre_orig`) に偽の値で勝っていないか ([`false_win`])。「最適」なら証明も怪しいので前処理なしで
+            // (丸めの余裕を数える慎重な形で) 解き直し、時間切れなどなら木の解を捨てる (どちらも、下の `tpre_patch` が前の解を予備の答えにする)
+            if let (true, false, Some((u, _)), Some(z), Some(x)) = (ok, params.submip, &tpre_orig, r.objective, &r.x) {
+                if let Some(zn) = false_win(p, x, z, *u, proof_tol(&params, z)) {
+                    if params.verbose {
+                        eprintln!("MIP: TPRE_RECHK: the tree solution {z:.10e} is {zn:.10e} after polishing in the original problem and does not beat the known {u:.10e}");
+                    }
+                    (r.x, r.objective) = (None, None);
+                    ok = r.status != MipStatus::Optimal;
+                    careful = (!ok).then(domain::Careful::new);
+                }
+            }
             if !ok && r.status == MipStatus::TimeLimit && remaining(params).time_limit <= 0.0 && env_def!("ENOMOTO_MIP_LATE_NO_RESOLVE", "1").is_some() {
                 if params.verbose {
                     eprintln!("MIP: no time left; not re-solving without presolve");
@@ -6021,6 +6070,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                     clear_sym_state();
                 }
                 let r2 = solver::solve(p, remaining(params));
+                drop(careful);
                 tpre_patch(match refined {
                     // 解き直しが、元の問題の行を満たす最適解にも、控えた点より良い解にも着かない
                     Some(k) if r2.status != MipStatus::Optimal || r2.x.as_ref().is_some_and(|x| !p.is_feasible(x, domain::FEASTOL)) => {
@@ -6964,16 +7014,22 @@ fn rowdom(p: MipProblem, mode: &str, _verbose: bool) -> MipProblem {
             why = Some("the presolve stop or deadline");
         } else if done == 0.0 {
             t_run = std::time::Instant::now();
-            let spt = premarg::secs_per_tick();
-            est_secs = spt.map(|s| est * wpre * s);
-            if est_secs.zip(presolve_secs_left()).is_some_and(|(e, left)| e > left) {
+            let el = premarg::expect_left(est * wpre);
+            est_secs = el.map(|e| e.0);
+            if el.is_some_and(|(e, left)| e > left) {
                 why = Some("the expected seconds exceed the presolve time left");
             } else if est > 0.0 && marg.is_some_and(|m| gain_ub / (est * wpre) < m) {
                 why = Some("the efficiency bound is below the presolve marginal efficiency");
             }
         } else {
-            let el = t_run.elapsed().as_secs_f64();
-            if presolve_secs_left().is_some_and(|left| el * ((est - done).max(0.0) / done) > left) {
+            // 1 スレッドの手間の時計では、残りの見込みも手間の秒で数える (壁時計の期限は上の `presolve_stop` が守る)
+            let over = if solver::rr2_det() {
+                premarg::work_left().is_some_and(|left| (est - done).max(0.0) * wpre * 1e-9 > left)
+            } else {
+                let el = t_run.elapsed().as_secs_f64();
+                presolve_secs_left().is_some_and(|left| el * ((est - done).max(0.0) / done) > left)
+            };
+            if over {
                 why = Some("the projected seconds exceed the presolve time left");
             }
         }
@@ -11602,7 +11658,8 @@ fn tighten_vubs(prob: &mut MipProblem, verbose: bool) -> Option<usize> {
     let (mut k, mut solved) = (0usize, 0usize);
     'cols: for &j in &list {
         for up in [false, true] {
-            if std::time::Instant::now() > deadline {
+            crate::mip::dyncount_pre::wall(crate::mip::dyncount_pre::K::TIGHTEN_VUBS_TIME, t0, Some(deadline), std::time::Instant::now() > deadline);
+        if std::time::Instant::now() > deadline {
                 break 'cols;
             }
             c[j] = if up { -1.0 } else { 1.0 };
@@ -16494,4 +16551,41 @@ thread_local! {
 /// 主の求解の前処理の始めから、このスレッドが LP 以外 (前処理・伝播・ヒューリスティクスなど) に使った手間 (試作 `ENOMOTO_MIP_ROOTLP_CRASH=t`)
 pub(crate) fn nonlp_since_start() -> f64 {
     crate::ticks::total() - crate::ticks::lp_work() - NONLP0.with(|c| c.get())
+}
+
+#[cfg(test)]
+mod tpre_tests {
+    use super::*;
+
+    /// 前処理と並走する解探しが見つけた −12.999 に、元の行を破る −16.999 (研磨すると 99981) が勝たない ([`false_win`])。待ちを入れて、
+    /// 解が開始解の受け取りより後に見つかる順番を作る (直す前は必ず −16.999 を返した。待ちなしでも、台が混むと起きていた)
+    #[test]
+    fn false_tree_value_does_not_beat_the_presolve_solution() {
+        let inf = f64::INFINITY;
+        let p = MipProblem::from_rows(
+            vec![0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            vec![10.0, 1.0, 1.0, 10.0, 1000.0, 1000.0, 1000000000.0],
+            vec![-4.0, 3.0, 5.0, -1.0, 1e-06, 1e-06, 0.001],
+            0.0,
+            1.0,
+            vec![true, true, true, true, false, false, false],
+            vec![
+                vec![(2, 2.0), (3, 3.0)],
+                vec![(4, -9.025848501742369e-06), (1, -1.0), (0, -900910.0), (3, -12848.0), (5, -2.0)],
+                vec![(3, 2.0), (6, 1.591202787720056e-08), (5, -217060.0), (4, -65249.0), (0, 5.0)],
+                vec![(1, -1.0), (2, 3.0), (4, -1.110625977882747e-07), (3, -3.0)],
+                vec![(6, 9.064540439817165e-09), (2, 4.0), (4, -3.0), (5, 3906.0)],
+            ],
+            vec![8.0, -4530246.0090258485, -inf, -inf, -2995.0935459560183],
+            vec![8.0, inf, -65248968.40879721, -3.0001110625977883, -2995.0935459560183],
+        );
+        ORIG_BEST_DELAY.with(|d| d.set(std::time::Duration::from_millis(50)));
+        for _ in 0..3 {
+            // 番号を振らないと、元の問題での確かめ ([`origchk`]) が働かない ([`solve_mip`] と同じにする)
+            let r = solve_problem(&p, MipParams { rel_gap: 1e-9, threads: 4, chain_id: origchk::new_id(), ..MipParams::default() }, true);
+            assert_eq!(r.status, MipStatus::Optimal);
+            let z = p.objective(&r.x.unwrap());
+            assert!((z + 12.999).abs() <= 1e-5, "{z}");
+        }
+    }
 }

@@ -6,10 +6,12 @@
 #include <dlfcn.h>
 #include <link.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 #include <unwind.h>
 static int (*real)(clockid_t, struct timespec *);
 static double scale = 1; static char *rec; static int inv, nsite; static unsigned long *site;
@@ -29,11 +31,12 @@ static void dump(void) {
     for (int i = 0; i < NH; i++) if (H[i].n) { fprintf(f, "%lu", H[i].n); for (int k = 0; k < NF; k++) fprintf(f, " %lx", H[i].f[k]); fprintf(f, "\n"); }
     fclose(f);
 }
+static void term(int x) { dump(); _exit(143); } /* 途中で止めるとき (SIGTERM) も記録を書く */
 __attribute__((constructor)) static void init(void) {
     real = dlsym(RTLD_NEXT, "clock_gettime"); char *s = getenv("CLKF_SCALE"); if (s) scale = atof(s);
     rec = getenv("CLKF_REC"); inv = getenv("CLKF_NOT") != 0;
     if ((s = getenv("CLKF_SITES"))) { FILE *f = fopen(s, "r"); site = malloc(8 * 100000); while (f && fscanf(f, "%lx", &site[nsite]) == 1) nsite++; if (f) fclose(f); if (!nsite) { site[0] = 1; nsite = 1; } }
-    if (rec) atexit(dump);
+    if (rec) { atexit(dump); signal(SIGTERM, term); }
     struct timespec t; real(1, &t); t0m = t.tv_sec + t.tv_nsec * 1e-9;
 }
 struct st { unsigned long f[NF]; int n; };
