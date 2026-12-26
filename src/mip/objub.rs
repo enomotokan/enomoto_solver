@@ -207,7 +207,7 @@ pub(crate) fn note(z: f64) {
 
 /// `c`: 解の値 `z` が前に見積もった値より良ければ、今の大域的な境界 `lo`・`up` にそれを足した縮みを見積もって返す (許容誤差の分しか良くなっていなければ `None`)。
 /// 見積もりの手間の合計は全体の 1/20 まで (届かなければ後の機会に回す)。`now` は求解の始めからの秒 (1 スレッドは手間の秒、2 スレッド以上は経過秒。
-/// 2 スレッド以上では、プロービングの補助のスレッドの手間がこのスレッドの数えに入らず、swath1 で 1 秒の見積もりが 0.085 秒に見えていた)
+/// 見積もりの手間には、並べたプロービングを待った手間も入れる ([`crate::ticks::total_with_wait`]。入れないと、swath1 で 1 秒の見積もりが 0.085 秒に見えていた))
 pub(crate) fn new_shrink(p: &MipProblem, lo: &[f64], up: &[f64], z: f64, now: impl Fn() -> f64) -> Option<((f64, usize, usize), Option<f64>)> {
     let (last, work) = LAST.with(|c| c.get());
     if !(z < last - super::domain::FEASTOL * z.abs().max(1.0)) || work * 20.0 > now() {
@@ -216,7 +216,8 @@ pub(crate) fn new_shrink(p: &MipProblem, lo: &[f64], up: &[f64], z: f64, now: im
     if sole(p).is_none() && !any_objective() {
         return None;
     }
-    let t0 = now();
+    // 手間は、並べたプロービングを待った分も入れて数える (経過秒で測ると、台の混み具合で見積もりの回数が変わる)
+    let t0 = crate::ticks::total_with_wait();
     let mut q = p.clone();
     q.col_lo.copy_from_slice(lo);
     q.col_up.copy_from_slice(up);
@@ -225,7 +226,7 @@ pub(crate) fn new_shrink(p: &MipProblem, lo: &[f64], up: &[f64], z: f64, now: im
     // `o`: 元の問題からやり直したときの縮みも、今の問題に対して測る (プロービングは重いので、軽い前処理だけで)
     let orig = ORIG.with(|c| c.borrow().clone()).map(|o| pick(estimate_int(&q, (*o).clone(), Some(z), false)).0);
     let r = pick(estimate_int(p, q, Some(z), true));
-    LAST.with(|c| c.set((z, work + (now() - t0))));
+    LAST.with(|c| c.set((z, work + (crate::ticks::total_with_wait() - t0) * 1e-9)));
     Some((r, orig))
 }
 
