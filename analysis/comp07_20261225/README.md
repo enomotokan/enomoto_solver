@@ -192,4 +192,6 @@ comp07-2idx 4T 種 3 (各 1 回): 切は 120 秒で終わらず (捨てた回 38
 ## 17. 既定化の差分 (`default.diff`、未適用)
 
 `git apply analysis/comp07_20261225/default.diff` で TAINTANA を既定入にする (`=0`・`off` で前の形)。`docs/improvement_history.md` の節つき。
-cargo test と check_default は確かめ中 (12-26)。
+差分を当てた版 (`b3bdd51269` の上) の cargo test は 1T 650 件・4T (`mip::`) 301 件が通過。
+check_default は 5 問が基準と一致し、mik-250-20-75-4 だけノード数が変わる (4893 → 6327、目的値は同じ)。`=0` では 6 問とも一致。差分は基準 (`ref_default.json`) を
+含まないので、既定化するときは取り直しが要る。
