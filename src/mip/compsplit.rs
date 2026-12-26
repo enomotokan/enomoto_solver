@@ -337,8 +337,9 @@ fn same_rows(a: &MipProblem, b: &MipProblem, map: &[usize]) -> bool {
 /// 前処理の後の問題 `p` を連結成分に分けて解く。分けない (成分が 1 つ、成分に入らない行が破れているなど) なら `None`。
 /// 返す結果は `p` の空間 (列の数 `p.n`、目的値・下界は `p` の最小化形で定数込み)。
 pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> {
-    // 成分ごとの時間の割り当ては秒の期限で切るので、手間の時計で切るサブ MIP の秒の番人 (`MipParams::wall_end`) は成分に渡さない
-    // (手間の期限は呼び手が置いたものがそのまま効く)
+    // 手間の時計で切るサブ MIP の秒の番人 (`MipParams::wall_end`) は成分にそのまま渡さない (成分ごとの持ち分に付け直す。手間の期限は呼び手が
+    // 置いたものがそのまま効く)
+    let wall_end0 = params.wall_end;
     let params = MipParams { wall_end: None, ..params };
     // `ENOMOTO_MIP_SUBCOMP` (2026-12-20 に利用者の判断で既定化、`=0`・`off` で切る。analysis/slow_coll_20261219/hsfast.md の 10・11 節):
     // サブ MIP でも成分に分けて解く (neos-555424 の根の RENS のサブ問題は固定で 7 成分に分かれ、外側の求解なら成分ごとに 7.6 秒で最適、
@@ -354,9 +355,22 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
     if !on() || blocked_by_child || (params.submip && !sub_ok) || params.restarts > 0 {
         return None;
     }
+    // 試作 `ENOMOTO_MIP_SUBSTOP`: 根のサブ MIP の止め方の情報を、成分ごとに渡し直すために控える ([`COMP_CTL`])。抜けるときに戻す
+    let substop_ctl = if params.submip { super::solver::ROOT_SUBMIP_CTL.with(|s| s.borrow().clone()).filter(|c| c.substop_nosol > 0.0) } else { None };
+    struct CtlRestore(Option<Option<std::sync::Arc<super::solver::SubmipCtl>>>);
+    impl Drop for CtlRestore {
+        fn drop(&mut self) {
+            if let Some(prev) = self.0.take() {
+                COMP_CTL.with(|c| *c.borrow_mut() = prev);
+            }
+        }
+    }
+    let _ctl_restore = CtlRestore(substop_ctl.map(|c| COMP_CTL.with(|x| x.replace(Some(c)))));
     let t0 = std::time::Instant::now();
     // 外側の期限 (成分の求解の中の `ENOMOTO_MIP_DLSTRICT` が見る、[`dl_override`])。呼び出し側の期限があれば早い方
+    let tk_start = crate::ticks::total();
     let hard = params.time_limit.is_finite().then(|| t0 + std::time::Duration::from_secs_f64(params.time_limit.max(0.0)));
+    let hard = if super::solver::rr2_det() { wall_end0.or(hard) } else { hard };
     let hard = match (hard, crate::cancel::deadline()) {
         (Some(a), Some(b)) => Some(a.min(b)),
         (a, b) => a.or(b),
@@ -438,6 +452,30 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
     // 値に `p` があれば案 1' (成分を 1 スレッドずつ並べて解く。時間の代わりに手間 [`crate::ticks`] で配る)
     let par = val().is_some_and(|v| v.contains('p'));
     let wall_left = |t0: std::time::Instant| (params.time_limit - t0.elapsed().as_secs_f64()).max(0.0);
+    // 1 スレッドの手間の時計 ([`super::solver::rr2_det`]) では、成分の持ち分を手間の残りから配り、壁時計は持ち分の 10 倍 (1 秒以上、全体の期限まで) の
+    // 番人にする。壁時計の残りで配ると、小さい成分の持ち分がミリ秒になり、最後まで解けるかが走るたびに変わった (irish-electricity の根の repair の
+    // 補助 MIP。analysis/wallclock_20261225)。外側の求解の最後の成分だけは、今まで通り壁時計の期限まで解く (手間で切ると制限時間より早く止まる)
+    let det = super::solver::rr2_det() && !par;
+    let wall_rem = || hard.map_or(f64::INFINITY, |d| d.saturating_duration_since(std::time::Instant::now()).as_secs_f64());
+    let left_now = || {
+        if !det {
+            return wall_left(t0);
+        }
+        let own = params.time_limit - (crate::ticks::total() - tk_start) * 1e-9;
+        let own = if params.submip { own } else { super::solver::det1t_left().unwrap_or(own) };
+        own.min(crate::ticks::left() * 1e-9).max(0.0)
+    };
+    let has_time = || if det { wall_rem() > 0.0 && (!params.submip || left_now() > 0.0) } else { wall_left(t0) > 0.0 };
+    // 持ち分 `share` 秒の成分に渡す (時間の上限、秒の番人、手間の期限)。`last` = 残りを全部使ってよい成分
+    let give = |share: f64, last: bool| -> (f64, Option<std::time::Instant>, Option<f64>) {
+        if !det {
+            (share, None, None)
+        } else if last && !params.submip {
+            (wall_rem(), None, None)
+        } else {
+            (share, Some(std::time::Instant::now() + crate::cancel::secs(wall_rem().min((10.0 * share).clamp(1.0, 1e6)))), Some(share * 1e9))
+        }
+    };
     // 案 1' の手間の予算: 残りの壁時計の秒 × 1e9 (手間の重みは合計がおよそ CPU のナノ秒になるように決めてある)。スレッド数を掛けない
     // (スレッド数によらず各成分の手間の予算が同じになり、1 スレッドの成分の求解は手間で止まるので、結果がスレッド数によらない。
     // スレッドが多ければ早く終わる)
@@ -472,8 +510,8 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
         let tf = std::time::Instant::now();
         let mut got = 0usize;
         for &c in order.iter().filter(|&&c| !exact[c]) {
-            let left = wall_left(t0);
-            if left <= 0.0 {
+            let left = if det { wall_rem() } else { wall_left(t0) };
+            if !has_time() {
                 break;
             }
             let sub = &comps[c].sub;
@@ -549,16 +587,17 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
                 // 大きさの比で分けると、根の LP の重い成分が根を終えられずに時間切れになり、下界が -inf になる (cygnet の 1T 60 秒)
                 // 根の中の時間の割合で決まる量 (カットのラウンド・ヒューリスティクスの取り分。`MipParams::frac_tl`) は大きさの比の分 `share` を基準にし、
                 // 期限だけを残りの全部にする (期限まで全部を基準にすると、根の処理がその分だけ伸び、後の成分に時間が残らない)
-                let share = wall_left(t0) * size(c) as f64 / w_rest as f64;
+                let share = left_now() * size(c) as f64 / w_rest as f64;
                 // 1 スレッドの手間の時計 (`ENOMOTO_MIP_DET1T` の `k`) では、時間の割合で決まる量の基準 (`tl_base`) を手間で数えた残りから決める。
                 // 壁時計の残りだと、前の成分・前処理の壁時計の秒で根のカットのループの上限などが走りごとに変わった (mzzv42z 1T でノード数 0 / 12)。
-                // 期限 (`time_limit`) は壁時計の残りのまま (安全網)
+                // 期限も手間の持ち分で決める ([`give`])
                 let share_base = super::solver::det1t_left().map_or(share, |l| l * size(c) as f64 / w_rest as f64);
                 // 値に `w` があれば根だけの段に残りの全部を渡す (親の (ii)。根の重い成分が先に時間を使い切り、後の成分に何も残らないことがある:
                 // cygnet の 1T 60 秒では 6 成分のうち 2 つしか根に入れず、暫定解もそろわなかった。analysis/components_20261201)
                 let whole = val().is_some_and(|v| v.contains('w'));
-                let budget = if phase == 0 && whole { wall_left(t0) } else { share };
-                let child = MipParams { time_limit: budget, tl_base: if whole || super::solver::det1t_left().is_some() { share_base } else { budget }, restarts: 0, cutoff: f64::INFINITY, node_limit, chain_id: super::origchk::child_id(params.chain_id), ..params };
+                let budget = if phase == 0 && whole { left_now() } else { share };
+                let (budget, wall_end, tk) = give(budget, w_rest == size(c));
+                let child = MipParams { time_limit: budget, wall_end, tl_base: if whole || super::solver::det1t_left().is_some() { share_base } else { budget }, restarts: 0, cutoff: f64::INFINITY, node_limit, chain_id: super::origchk::child_id(params.chain_id), ..params };
                 // 根だけの段は一時停止できる形で解き (根の処理を終えて木に入るところで止まって待つ)、次の段はその続きから解く
                 // (根の LP・カット・暫定解を持ったまま。解き直すと根の処理を繰り返す)
                 cur(c);
@@ -596,7 +635,7 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
                     let known = |d: usize| v.iter().rev().find(|t: &&(usize, MipResult, f64, f64)| t.0 == d).map(|t| &t.1).or(res[d].as_ref());
                     off[c] = scale.offset_by(c, known);
                     super::trace_inc_comp_off(c, off[c]);
-                    solve_child(&comps[c].sub, off[c], child, None, st)
+                    solve_child(&comps[c].sub, off[c], child, tk, st)
                 };
                 record_comp(&r, off[c], params.submip);
                 let stop = r.status == MipStatus::Infeasible;
@@ -643,7 +682,7 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
                 })
             })
             .collect();
-        if wall_left(t0) <= 0.0 || (par && ticks_left <= 0.0) {
+        if !has_time() || (par && ticks_left <= 0.0) {
             break;
         }
     }
@@ -664,18 +703,18 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
                 continue;
             }
             let old = res[c].take().expect("checked above");
-            let left = wall_left(t0);
+            let (left, wall_end, tk) = give(left_now(), true);
             off[c] = o;
             super::trace_inc_comp_off(c, o);
             cur(c);
             let z = old.objective.expect("offset needs the value");
             user_log!("Component {c}: solving again with the tolerances of the whole objective ({:e} instead of {:e})", z + o, z);
-            let child = MipParams { time_limit: left, tl_base: left, restarts: 0, cutoff: f64::INFINITY, ..params };
+            let child = MipParams { time_limit: left, wall_end, tl_base: left, restarts: 0, cutoff: f64::INFINITY, ..params };
             // 時間が残っていなければ、最適とは言わず、緩い許容で閉じた分だけ下げた下界を返す
             let lb = z - (params.rel_gap * z.abs()).max(params.abs_gap).max(1e-9 * z.abs().max(1.0));
             let old = MipResult { status: MipStatus::TimeLimit, best_bound: old.best_bound.min(lb), ..old };
-            res[c] = Some(if left > 0.0 {
-                let (r, _) = solve_child(&comps[c].sub, o, child, None, old.x.clone());
+            res[c] = Some(if has_time() {
+                let (r, _) = solve_child(&comps[c].sub, o, child, tk, old.x.clone());
                 record_comp(&r, o, params.submip);
                 merge(Some(old), r)
             } else {
@@ -704,14 +743,14 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
             let Some(c) = order.iter().copied().filter(|&c| !done[c] && gap(c) > 0.0).max_by(|&a, &b| gap(a).total_cmp(&gap(b))) else { break };
             let allow = ((tol - (total - gap(c))) / mult(c)).max(1e-9);
             done[c] = allow <= 1e-9;
-            let left = wall_left(t0);
             user_log!("Component {c}: the gaps of the components add up to {total:e} (allowed {tol:e}); solving again with the absolute gap {allow:e}");
             let old = res[c].take().expect("checked above");
             let old = MipResult { status: MipStatus::TimeLimit, ..old };
-            res[c] = Some(if left > 0.0 {
+            res[c] = Some(if has_time() {
                 cur(c);
-                let child = MipParams { time_limit: left, tl_base: left, restarts: 0, cutoff: f64::INFINITY, rel_gap: 0.0, abs_gap: allow, ..params };
-                let (r, _) = solve_child(&comps[c].sub, off[c], child, None, old.x.clone());
+                let (left, wall_end, tk) = give(left_now(), true);
+                let child = MipParams { time_limit: left, wall_end, tl_base: left, restarts: 0, cutoff: f64::INFINITY, rel_gap: 0.0, abs_gap: allow, ..params };
+                let (r, _) = solve_child(&comps[c].sub, off[c], child, tk, old.x.clone());
                 record_comp(&r, off[c], params.submip);
                 merge(Some(old), r)
             } else {
@@ -739,10 +778,10 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
                     if params.verbose {
                         eprintln!("MIP: COMPSPLIT: the copied solution is infeasible in component {d}; solving it separately");
                     }
-                    let left = wall_left(t0);
-                    let child = MipParams { time_limit: left, tl_base: left, restarts: 0, cutoff: f64::INFINITY, chain_id: super::origchk::child_id(params.chain_id), ..params };
+                    let (left, wall_end, tk) = give(left_now(), true);
+                    let child = MipParams { time_limit: left, wall_end, tl_base: left, restarts: 0, cutoff: f64::INFINITY, chain_id: super::origchk::child_id(params.chain_id), ..params };
                     cur(d);
-                    rd = solve_child(&comps[d].sub, 0.0, child, None, None).0;
+                    rd = solve_child(&comps[d].sub, 0.0, child, tk, None).0;
                 }
             }
             res[d] = Some(rd);
@@ -826,8 +865,19 @@ fn rowless_optimum(sub: &MipProblem) -> Option<Vec<f64>> {
 /// 成分を 1 つ解く (中では分け直さない)。`ticks` があればその手間を期限にする ([`crate::ticks::with_budget`])。`start` は最初の暫定解
 /// (成分の空間。[`super::RESTART_SOL`] で渡す)。`off` が 0 でなければ目的の定数として足した問題を解き、結果からは引いて返す ([`Scale`])。
 /// 返す 2 つ目の値は使った手間
+thread_local! {
+    /// 試作 `ENOMOTO_MIP_SUBSTOP` ([`super::solver::substop`]): 成分に分けて解く根のサブ MIP の止め方の情報。サブ MIP の求解は
+    /// [`super::solver::ROOT_SUBMIP_CTL`] を最初の Solver が取り出す (take) ので、成分に分けると最初の成分だけが受け取っていた
+    /// (highschool1-aigio 4T の SUBFIX の RENS: 3 列の成分が受け取り、7418 列の成分は止め方なしで残り時間を全部使った。SWEEP-CUTS の調べ)。
+    /// SUBSTOP のときだけ、成分ごとに同じ情報を渡し直す (手間はこのスレッドで通して数える)。既定の成果連動の打ち切りの道は変えない
+    static COMP_CTL: std::cell::RefCell<Option<std::sync::Arc<super::solver::SubmipCtl>>> = const { std::cell::RefCell::new(None) };
+}
+
 fn solve_child(sub: &MipProblem, off: f64, child: MipParams, ticks: Option<f64>, start: Option<Vec<f64>>) -> (MipResult, f64) {
     let _g = ChildScope::enter();
+    if let Some(c) = COMP_CTL.with(|c| c.borrow().clone()) {
+        super::solver::ROOT_SUBMIP_CTL.with(|s| *s.borrow_mut() = Some(c));
+    }
     if let Some(x) = start {
         super::RESTART_SOL.with(|s| *s.borrow_mut() = Some(x));
     }
