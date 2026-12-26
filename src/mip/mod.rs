@@ -11818,12 +11818,14 @@ fn tighten_vubs(prob: &mut MipProblem, verbose: bool) -> Option<usize> {
 /// - 診断 `ENOMOTO_MIP_VBCLQ_PRE_CUTOFF=<値>` (元の問題の目的の値。解は持たない、上限だけ。VB01 の解より良ければこちら)。
 /// 解があれば [`VBCLQ_E_SOL`] に置き、前処理の後で開始解にする。境界を変えた列の数を返す。解が目的の最小値に届いて最適と証明できたら
 /// [`FEAS_FJ_SOL`] に置いて `usize::MAX` を返す (問題は変えない)
-/// `ENOMOTO_MIP_VBCLQ_E_ONCE` (2026-12-26 から既定、`=0` で前の形。analysis/rootwaste_20261226 の 5 節、HEAD5 の依頼): 同じ求解の前処理で
+/// 試作 `ENOMOTO_MIP_VBCLQ_E_ONCE` (既定は切、`=1` で使う。analysis/rootwaste_20261226 の 5 節、HEAD5 の依頼): 同じ求解の前処理で
 /// [`presolve_vbclq_e`] を一度回して解なし (VB01 の解も与えた打ち切り値もない) だったら、前処理のかけ直しでは回さない。
 /// neos-4532248-waihi 1T では、PRELCG の 1 回目が境界を 1 つ締めた後のかけ直しで VB01 がもう一度 21.5 秒回り、また解なしだった
-/// (1 回目 26.7 秒、固定の数 15464 と 15461 でほとんど同じ問題)
+/// (1 回目 26.7 秒、固定の数 15464 と 15461 でほとんど同じ問題)。
+/// 前処理の後の行・列・非零は切と同じだが、続く PRELCG の回の予算が経過の手間で決まるので短くなり (waihi で 2.845e10 → 1.430e9 tick)、
+/// 木に持ち越す学んだ衝突が 1598 → 808 本に変わる。重複した仕事を減らすだけではないので既定にしない (HEAD5 の判断、既定化は利用者に伺う)
 fn vbclq_e_once() -> bool {
-    env_def!("ENOMOTO_MIP_VBCLQ_E_ONCE", "1").is_some()
+    env_str!("ENOMOTO_MIP_VBCLQ_E_ONCE").is_some_and(|v| v != "0" && v != "off")
 }
 
 fn presolve_vbclq_e(prob: &mut MipProblem, verbose: bool, secs: f64) -> usize {
