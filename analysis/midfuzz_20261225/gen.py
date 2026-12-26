@@ -15,7 +15,7 @@ INF = highspy.kHighsInf
 
 
 class M:
-    def __init__(s, name): s.name, s.lb, s.ub, s.c, s.it, s.rows = name, [], [], [], [], []
+    def __init__(s, name): s.name, s.lb, s.ub, s.c, s.it, s.rows, s.bp = name, [], [], [], [], [], []  # bp: 普通の箱詰めの成分 (大きさ, 容量) の並び (truth_bp.py 用)
     def var(s, lb=0, ub=1, c=0.0, integer=True):
         s.lb.append(lb); s.ub.append(ub); s.c.append(c); s.it.append(integer); return len(s.c) - 1
     def row(s, terms, lo=-INF, hi=INF): s.rows.append((terms, lo, hi))
@@ -50,7 +50,7 @@ def ffd(sz, cap):
 def bp(g, f):
     n = g.randint(25, 45); cap = g.choice([1000, 10000, 100000]); a, b = g.choice([(.2, .65), (.1, .5), (.05, .35), (.25, .5)])
     sz = [g.randint(int(a * cap), int(b * cap)) for _ in range(n)]; K = ffd(sz, cap)
-    m = M('bp'); y = [m.var(c=1) for _ in range(K)]; x = [[m.var() for _ in range(K)] for _ in range(n)]
+    m = M('bp'); m.bp.append((sz, cap)); y = [m.var(c=1) for _ in range(K)]; x = [[m.var() for _ in range(K)] for _ in range(n)]
     for i in range(n): m.row([(x[i][k], 1) for k in range(K)], 1, 1)
     for k in range(K): m.row([(x[i][k], sz[i]) for i in range(n)] + [(y[k], -cap)], hi=0)
     return m
@@ -62,7 +62,7 @@ def bp2(g, f):
         n = g.randint(30, 45); cap = g.choice([10000, 30000, 100000]); a, b = g.choice([(.2, .65), (.1, .5), (.05, .35), (.25, .5)])
         sz = [g.randint(int(a * cap), int(b * cap)) for _ in range(n)]; K = ffd(sz, cap)
         if K > -(-sum(sz) // cap): break
-    m = M('bp2'); y = [m.var(c=1) for _ in range(K)]; x = [[m.var() for _ in range(K)] for _ in range(n)]
+    m = M('bp2'); m.bp.append((sz, cap)); y = [m.var(c=1) for _ in range(K)]; x = [[m.var() for _ in range(K)] for _ in range(n)]
     for i in range(n): m.row([(x[i][k], 1) for k in range(K)], 1, 1)
     for k in range(K): m.row([(x[i][k], sz[i]) for i in range(n)] + [(y[k], -cap)], hi=0)
     return m
@@ -170,6 +170,7 @@ def _bp2sz(g, lo, hi):
 
 
 def _bpblock(m, sz, cap, K, over=None):
+    if not over: m.bp.append((sz, cap))
     y = [m.var(c=1) for _ in range(K)]; x = [[m.var() for _ in range(K)] for _ in range(len(sz))]
     o = [m.var(0, over[0], over[1], False) for _ in range(K)] if over else None
     for i in range(len(sz)): m.row([(x[i][k], 1) for k in range(K)], 1, 1)
@@ -197,7 +198,7 @@ def bpi(g, f):
         s = [g.randint(int(a * cap), int(b * cap)) for _ in range(T)]; d = [g.randint(1, 4) for _ in range(T)]
         sz = [s[t] for t in range(T) for _ in range(d[t])]; K = ffd(sz, cap)
         if K > -(-sum(sz) // cap) and 25 <= len(sz) <= 50: break
-    m = M('bpi'); y = [m.var(c=1) for _ in range(K)]; x = [[m.var(0, d[t]) for _ in range(K)] for t in range(T)]
+    m = M('bpi'); m.bp.append((sz, cap)); y = [m.var(c=1) for _ in range(K)]; x = [[m.var(0, d[t]) for _ in range(K)] for t in range(T)]
     for t in range(T): m.row([(x[t][k], 1) for k in range(K)], d[t], d[t])
     for k in range(K): m.row([(x[t][k], s[t]) for t in range(T)] + [(y[k], -cap)], hi=0)
     return m
