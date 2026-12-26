@@ -324,6 +324,50 @@ mod tests {
         }
     }
 
+    /// 行の活動量の丸めを見込まない伝播が、最適解のある枝を閉じていた 2 問 (`domain::int_row_err`)。順に、右辺 1e10 級の行と係数 1 の整数列
+    /// (`scripts/lp_fuzz_wide.py` の MIP の種 3545)、係数 1e-6 の連続列 (fuzz_smallcoef.py の種 2734)
+    #[test]
+    fn propagation_allows_for_activity_rounding() {
+        for (name, z) in [("wide_mip_3545", 250161.24375), ("smallcoef_mip_2734", -15.9)] {
+            for threads in [1, 4] {
+                let (vars, obj, cons) = load(name);
+                let set = MipSettings { rel_gap: Some(0.0), threads: Some(threads), ..Default::default() };
+                let r = crate::mip::solve_mip(&vars, &obj, &cons, crate::types::RootSolver::Simplex, LpOptions::default(), set);
+                assert_eq!(r.status, Status::Optimal, "{name}");
+                let got = value(&obj, &r.x.unwrap());
+                assert!((got - z).abs() <= 1e-6 * f64::abs(z), "{name}: {got} != {z}");
+            }
+        }
+    }
+
+    /// 行の疎化 (`sparsify_rows_highs`) が右辺 1e11 の行どうしを打ち消し、丸めの誤差 1e-5 級の残った小さい行が最適点を切る
+    /// (`scripts/lp_fuzz_wide.py` の MIP の種 804。377773.495 を最適と返していた)
+    #[test]
+    fn sparsify_skips_cancelling_rewrites() {
+        for threads in [1, 4] {
+            let (vars, obj, cons) = load("wide_mip_804");
+            let set = MipSettings { rel_gap: Some(0.0), threads: Some(threads), ..Default::default() };
+            let r = crate::mip::solve_mip(&vars, &obj, &cons, crate::types::RootSolver::Simplex, LpOptions::default(), set);
+            assert_eq!(r.status, Status::Optimal);
+            let (got, z) = (value(&obj, &r.x.unwrap()), 377766.14703125);
+            assert!((got - z).abs() <= 1e-6 * z, "{got} != {z}");
+        }
+    }
+
+    /// 2 項の等式の代入で桁落ちした行 (誤差 0.037) から整数列の下限を 3 でなく 4 に上げ、-0.4 を最適と返していた (`presolve/rowerr.rs`、
+    /// fuzz_smallcoef.py の種 3749)
+    #[test]
+    fn cancelled_rows_do_not_overtighten_integer_bounds() {
+        for threads in [1, 4] {
+            let (vars, obj, cons) = load("smallcoef_mip_3749");
+            let set = MipSettings { rel_gap: Some(0.0), threads: Some(threads), ..Default::default() };
+            let r = crate::mip::solve_mip(&vars, &obj, &cons, crate::types::RootSolver::Simplex, LpOptions::default(), set);
+            assert_eq!(r.status, Status::Optimal);
+            let got = value(&obj, &r.x.unwrap());
+            assert!((got + 3.4).abs() <= 1e-6, "{got} != -3.4");
+        }
+    }
+
     /// 最後の研磨で値が大きく悪くなった点を「最適」と返さない (直す前は 45853.4)。前処理なしで解き直す。行を少しも緩めない厳密な最適は 27648.303 で、
     /// ここの値は許容の内の破れの分だけ低い
     #[test]

@@ -3355,6 +3355,7 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     // 試作 `HYBRID` の `e` ([`sideflow`]): サブ MIP (前処理の中の VB01 など) の中では、1 スレッドの副の流れの呼び口を止める
     // (サブ MIP の時間の上限を副の流れが食い、VB01 が解に届かなくなる。README 20 節)
     let _ys = params.submip.then(crate::cancel::suspend_yield);
+    let _rowerr = crate::presolve::rowerr::Scope::enter();
     let outer = !params.submip && params.restarts == 0;
     // `ENOMOTO_MIP_SUBB_SYM` (試作、既定では使わない): サブ MIP の求解の間は外側の対称性の表を退避し、サブ MIP が自分で検出した表を使う
     // (終わりに外側の表を戻す。[`subb::SymScope`])
@@ -15537,6 +15538,8 @@ fn tighten_coefficients(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_
         if !finite {
             continue;
         }
+        // 代入で桁落ちした行 ([`crate::presolve::rowerr`]) は、右辺を誤差の分だけ緩めた行とみなして縮める
+        b += crate::presolve::rowerr::get(&rows[i]);
         let tol = 1e-9 * (1.0 + b.abs()).max(maxact.abs());
         // 縮めた後の係数の大きさは `M - b` (残りの最大活動量が右辺を越える分)。これが許容誤差 (`1e-6 (1 + |b|)`) 以下の行は
         // 許容誤差の範囲で冗長なので縮めない (`ENOMOTO_MIP_COEF_TIGHTEN_TINY` で以前どおり縮める)。縮めると、許容誤差の範囲でしか
@@ -15624,6 +15627,7 @@ fn normalize_integer_rows(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], ro
         // `1 - 2e-9` が 0 に切り下がり、許容誤差の内 (違反 2e-9) で実行可能な点を厳密に切る (右辺 `1 - 1e-9` は 1 に残るので、
         // 違反 1e-9 は通し 2e-9 は切る不揃いになる。analysis/fuzz_tiny_worse_20261103.md)
         let rt = if fz2_fix('n') { 1e-6 } else { 1e-9 };
+        let rt = rt + crate::presolve::rowerr::get(&rows[i]) / g;
         let (nl, nu) = if u.is_finite() { (l, (u / g + rt).floor()) } else { ((l / g - rt).ceil(), u) };
         if g > 1.0 || (u.is_finite() && nu != u) || (l.is_finite() && nl != l) {
             for e in rows[i].iter_mut() {
@@ -16692,6 +16696,14 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
         }
         (scale, num)
     };
+    // `ENOMOTO_T_MIP_SPARSIFY_CANCEL` (2026-12-24 から既定、`=0` で切。analysis/widecoef_20261224 の 8 節): 桁落ちして丸めの誤差が効く書き換えを
+    // 見送る。大きい係数どうしを打ち消すと、行は小さくなるのに誤差は元の量に比例したまま残り、後の段はその行を正しいとみなす
+    // (`scripts/lp_fuzz_wide.py` の MIP の種 804: 右辺 1e11 が 1e3 に縮み、後の LCG の葉の LP が正しい点を実行不能とする)
+    let cancel = tunable!("ENOMOTO_T_MIP_SPARSIFY_CANCEL", 1usize, usize) != 0;
+    // 行の最小の係数の下からの見積もり (書き換えで消えた係数の分は戻さない)
+    let mut rmin: Vec<f64> = if cancel { r.iter().map(|row| row.values().fold(f64::INFINITY, |m, v| m.min(v.abs()))).collect() } else { Vec::new() };
+    let maxb = |j: usize| col_lo[j].abs().max(col_up[j].abs());
+    let fin = |x: f64| if x.is_finite() { x } else { 0.0 };
     let mut count = 0usize;
     // `ENOMOTO_MIP_DLSTRICT` の `s`: 外側の求解で期限を過ぎたら等式の残りを試さない (呼び手が期限を見て、疎化した結果を捨てる)
     let stop_on = dlstrict('s') && !PRESOLVE_IN_SUBMIP.with(|f| f.get());
@@ -16804,6 +16816,36 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
             }
         }
         for (row, scale) in targets {
+            if cancel {
+                let side = |b: f64| fin(b.abs());
+                let mut mag = side(row_lo[row]).max(side(row_up[row])) + (scale * rhs).abs();
+                let mut mn = rmin[row];
+                for &(j, a) in &re {
+                    let old = r[row].get(&j).copied().unwrap_or(0.0);
+                    let v = old + scale * a;
+                    if v.abs() > small {
+                        mn = mn.min(v.abs());
+                    }
+                    mag += fin((old.abs() + (scale * a).abs()) * maxb(j));
+                }
+                let err = f64::EPSILON * mag;
+                // 候補の誤差 (誤差 / 最小の係数) が整数の丸めの余裕を越えうるときだけ (前処理の 1e-9 で切ると P58 の blend2 で 57 回発火した)
+                if err > domain::FEASTOL * mn {
+                    // 新しい行の大きさから見た見積もり (`relax_rounding` の 4 ε) で足りるなら桁落ちではない
+                    let coef: HashMap<usize, f64> = re.iter().copied().collect();
+                    let mut now = side(row_lo[row] + scale * rhs).max(side(row_up[row] + scale * rhs));
+                    for (&j, &v) in &r[row] {
+                        now += fin((v + scale * coef.get(&j).copied().unwrap_or(0.0)).abs() * maxb(j));
+                    }
+                    for &(j, a) in re.iter().filter(|x| !r[row].contains_key(&x.0)) {
+                        now += fin((scale * a).abs() * maxb(j));
+                    }
+                    if err > 4.0 * f64::EPSILON * now {
+                        continue;
+                    }
+                }
+                rmin[row] = mn;
+            }
             if let Some(o) = ops.as_deref_mut() {
                 o.push((row, e, scale));
             }

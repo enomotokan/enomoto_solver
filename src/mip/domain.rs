@@ -382,7 +382,7 @@ impl Domain {
             min_act: vec![0.0; p.m],
             min_err: if actcomp_on() { vec![0.0; p.m] } else { Vec::new() },
             max_err: if actcomp_on() { vec![0.0; p.m] } else { Vec::new() },
-            round_err: careful(tunable!("ENOMOTO_T_MIP_ROUND_ERR", 1usize, usize)).then(|| row_round_err(p)).flatten(),
+            round_err: max_row_err(careful(tunable!("ENOMOTO_T_MIP_ROUND_ERR", 1usize, usize)).then(|| row_round_err(p)).flatten(), int_row_err(p, tagged_row_err(p))),
             min_inf: vec![0; p.m],
             max_act: vec![0.0; p.m],
             max_inf: vec![0; p.m],
@@ -3026,6 +3026,57 @@ pub(crate) fn row_round_err(p: &MipProblem) -> Option<std::sync::Arc<Vec<f64>>> 
         })
         .collect();
     wide.then(|| std::sync::Arc::new(v))
+}
+
+/// 行ごとに大きい方。慎重な確かめの間に [`row_round_err`] だけを使うと、前処理で桁落ちした行の誤差 ([`tagged_row_err`]、今の行の大きさからは
+/// 見えない) が抜け、かえって誤る (scripts/lp_fuzz_wide.py の MIP の種 650。並行する別の問題の解き直しの間に起きた)
+fn max_row_err(a: Option<std::sync::Arc<Vec<f64>>>, b: Option<std::sync::Arc<Vec<f64>>>) -> Option<std::sync::Arc<Vec<f64>>> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(std::sync::Arc::new(a.iter().zip(b.iter()).map(|(x, y)| x.max(*y)).collect())),
+        (a, b) => a.or(b),
+    }
+}
+
+/// 活動量の丸めだけで、列の境界の候補が [`FEASTOL`] を越えてずれうる行に、その丸めの上界を付ける (`tagged` があれば行ごとに大きい方)。ほかの行は 0 で、
+/// 1 本もなければ `tagged` のまま (ふつうの問題は変わらない)。`ENOMOTO_T_MIP_INT_ROWERR` (既定 3、`=0` で切): ビット 1 = 整数列だけ
+/// (scripts/lp_fuzz_wide.py の MIP の種 3545)、ビット 2 = 連続列も (fuzz_smallcoef.py の種 2734)
+fn int_row_err(p: &MipProblem, tagged: Option<std::sync::Arc<Vec<f64>>>) -> Option<std::sync::Arc<Vec<f64>>> {
+    if tunable!("ENOMOTO_T_MIP_INT_ROWERR", 3usize, usize) == 0 {
+        return tagged;
+    }
+    let cont = tunable!("ENOMOTO_T_MIP_INT_ROWERR", 3usize, usize) & 2 != 0;
+    let fin = |b: f64| if b.is_finite() { b.abs() } else { 0.0 };
+    let mut out: Vec<f64> = Vec::new();
+    for i in 0..p.m {
+        let (mut s, mut small) = (fin(p.row_lo[i]).max(fin(p.row_up[i])), f64::INFINITY);
+        for &(j, a) in &p.rows[i] {
+            let t = a.abs() * fin(p.col_lo[j]).max(fin(p.col_up[j]));
+            if act_fin(t) {
+                s += t;
+            }
+            if a != 0.0 && (p.is_int[j] || cont) && p.col_lo[j] < p.col_up[j] {
+                small = small.min(a.abs());
+            }
+        }
+        let e = f64::EPSILON * s;
+        if e > FEASTOL * small {
+            if out.is_empty() {
+                out = tagged.as_ref().map_or_else(|| vec![0.0; p.m], |t| t.to_vec());
+            }
+            out[i] = out[i].max(e);
+        }
+    }
+    if out.is_empty() { tagged } else { Some(std::sync::Arc::new(out)) }
+}
+
+/// 前処理の代入で桁落ちした行の誤差 ([`crate::presolve::rowerr`])。1 本もなければ `None` (ふつうの問題は変わらない)
+fn tagged_row_err(p: &MipProblem) -> Option<std::sync::Arc<Vec<f64>>> {
+    use crate::presolve::rowerr;
+    if !rowerr::any() {
+        return None;
+    }
+    let v: Vec<f64> = p.rows.iter().map(|r| rowerr::get(r)).collect();
+    v.iter().any(|e| *e > 0.0).then(|| std::sync::Arc::new(v))
 }
 
 /// 慎重な解き直しの中にいる呼び出しの数 ([`Careful`])

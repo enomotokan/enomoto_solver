@@ -91,6 +91,13 @@ pub fn fold_fixed_columns(rows: &[Vec<(usize, f64)>], rhs: &[f64], lb: &[f64], u
             }
             continue;
         }
+        if live.len() < row.len() {
+            // 代入で桁落ちした行の誤差は、固定列を外した後の行にも引き継ぐ ([`super::rowerr`])
+            let e = super::rowerr::carry(row, &live);
+            if e > 0.0 && matches!(sense, RowSense::Le) {
+                folded += e;
+            }
+        }
         new_rows.push(live);
         new_rhs.push(folded);
         new_scale.push(moved);

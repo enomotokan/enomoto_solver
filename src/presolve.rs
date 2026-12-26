@@ -42,6 +42,7 @@ pub mod parallelrows;
 pub mod propagate;
 pub mod redundancy;
 pub mod rowdominance;
+pub(crate) mod rowerr;
 pub mod rowsingleton;
 pub mod scaling;
 pub mod smallcoeff;
