@@ -10,7 +10,7 @@ def log(r):
     return gzip.open(D / "logs" / n, "rt", errors="replace").read().splitlines()
 for p, s, t in sorted({k[:3] for k in R}, key=lambda k: (k[1], list(dict.fromkeys(q[0] for q in R)).index(k[0]), k[2])):
     print(f"\n## {p} {t}T 種 {s}")
-    for a in ("def", "ss", "sv", "bdef", "bsv", "bfx"):
+    for a in ("def", "ss", "sv", "bdef", "bsv", "bfx", "e", "ef", "eb", "ed"):
         r = R.get((p, s, t, a))
         if not r: continue
         x = r["result"]; L = log(r)
@@ -23,5 +23,5 @@ for p, s, t in sorted({k[:3] for k in R}, key=lambda k: (k[1], list(dict.fromkey
         print(f"{a}: {x['status']} {x['time']:.1f}s 解 {f(x['objective'],10)} 下界 {f(x['bound'],10)} ノード {x['nodes']} | サブ MIP {len(w)} 回 手間 {sum(w):.1f}s (大きい順 {' '.join(f'{v:.1f}' for v in big)}) | 停止 {len(stop)} | 再スタート {sum('restart true' in l for l in rs)}/{len(rs)}")
         for l in stop[:8]: print("    ", l[:230])
         for l in L:
-            if re.search(r"root heuristic .*: found|SUBFIX RENS try|parallel sub-MIP|SSCTL", l): print("     >", l[:210])
+            if re.search(r"root heuristic .*: found|SUBFIX RENS try|parallel sub-MIP|SSCTL|SUBDUP", l): print("     >", l[:210])
         if inc: print("     最後の解:", inc[-1][:120])

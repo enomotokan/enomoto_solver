@@ -238,6 +238,8 @@ impl ContLp {
         self.simplex_calls += 1;
         let r = self.simplex_eval0(p, lo, up, x, z, t_end);
         self.simplex_secs += t.elapsed().as_secs_f64();
+        let us = t.elapsed().as_micros() as u64;
+        crate::mip::dyncount_pre::raw(crate::mip::dyncount_pre::K::LMSLICE_LP, [r as u64, us, 0], us);
         r
     }
 
