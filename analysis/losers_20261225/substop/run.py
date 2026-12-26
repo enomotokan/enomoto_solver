@@ -9,7 +9,7 @@ D = Path(__file__).resolve().parent; ROOT = D.parents[2]
 BUILD = (D / "BUILD").read_text().strip()
 sys.path.insert(0, str(ROOT / "scripts"))
 import run_miplib_benchmark as rb  # noqa: E402
-ARMS = {"def": {}, "ss": {"ENOMOTO_MIP_SUBSTOP": "1"}, "ssb": {"ENOMOTO_MIP_SUBSTOP": "b"}, "ssv": {"ENOMOTO_MIP_SUBSTOP": "1", "ENOMOTO_MIP_SUBMIP_VERBOSE": "1"}}
+ARMS = {"def": {}, "ss": {"ENOMOTO_MIP_SUBSTOP": "1"}, "ssb": {"ENOMOTO_MIP_SUBSTOP": "b"}, "ssv": {"ENOMOTO_MIP_SUBSTOP": "1", "ENOMOTO_MIP_SUBMIP_VERBOSE": "1"}, "shb": {"ENOMOTO_MIP_RR2FIX": "Shb"}, "ssf": {"ENOMOTO_MIP_SUBSTOP": "1f"}, "ssf_shb": {"ENOMOTO_MIP_SUBSTOP": "1f", "ENOMOTO_MIP_RR2FIX": "Shb"}}
 JOBS = json.load(open(sys.argv[1])); OUT = D / (sys.argv[2] if len(sys.argv) > 2 else "res.jsonl")
 LOGS = D / "logs"; LOGS.mkdir(exist_ok=True); FULL = ROOT.parent / "losers_full" / "substop"; FULL.mkdir(parents=True, exist_ok=True)
 LIMIT = float(os.environ.get("LIMIT", "6000")); T0 = time.time()
