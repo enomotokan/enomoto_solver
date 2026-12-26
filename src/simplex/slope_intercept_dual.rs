@@ -1280,6 +1280,100 @@ pub(crate) fn ext_progress_stopped() -> Option<(usize, f64, f64)> {
     EXT_PROG_STOPPED.with(|x| x.get())
 }
 
+/// 試作 `ENOMOTO_MIP_POLISH_KEEP` の `w`・`r` (研磨の LP、[`set_ext_race`]、analysis/unowned_20261225 の 7 節): 温めた求解を続けるか、止めて冷たく
+/// 解き直すかを、手間 ([`crate::ticks::lp_work`]、決定的) で決める。使った手間 W が冷たく解く手間 `cold` に着いたら反復の上限と同じに止める
+/// (余分は `cold` まで)。`predict` なら、その前でも、残りの手間の見込み R = (`end` − 今の下界) ÷ (使った手間の後半の下界の伸び ÷ その手間) が
+/// `cold` を越えたら止める。見る間隔は `cold` の 1/64。段階 A・下界の求まらない基底・W が `cold` の 1/8 に着く前は見込みを使わない
+#[derive(Clone, Debug)]
+pub(crate) struct ExtRace {
+    pub cold: f64,
+    /// 研磨の LP の最適値の上限 (LP の費用の空間。標準形への平行移動 `shift` は求解の側が入れる)
+    pub end: f64,
+    pub shift: f64,
+    pub predict: bool,
+    w0: f64,
+    next: f64,
+    last_iter: usize,
+    /// (使った手間, 下界、LP の費用の空間)
+    pub hist: Vec<(f64, f64)>,
+    /// 止めたとき (使った手間, 残りの見込み。手間が `cold` に着いて止めたなら NaN)
+    pub stopped: Option<(f64, f64)>,
+}
+
+impl ExtRace {
+    pub fn new(cold: f64, end: f64, predict: bool) -> Self {
+        ExtRace { cold, end, shift: 0.0, predict, w0: crate::ticks::lp_work(), next: cold / 64.0, last_iter: 0, hist: Vec::new(), stopped: None }
+    }
+    /// 残りの手間の見込み (後半の伸びから)。伸びがなければ無限大、前半の点がなければ `None`
+    fn remaining(&self) -> Option<f64> {
+        let &(w, d) = self.hist.last()?;
+        let &(wp, dp) = self.hist.iter().rev().find(|h| h.0 <= 0.5 * w)?;
+        let gap = self.end - d;
+        if gap <= 1e-9 * self.end.abs().max(1.0) {
+            return Some(0.0);
+        }
+        let gain = d - dp;
+        Some(if gain > 0.0 { gap * (w - wp) / gain } else { f64::INFINITY })
+    }
+    fn stop(&mut self, iter_idx: usize, stage_b: bool, bound: impl FnOnce() -> f64) -> bool {
+        // 止めた後に求解の中で解き直しが始まっても、すぐ止める
+        if self.stopped.is_some() {
+            return true;
+        }
+        // 解き直し (反復の番号が戻った) では、前の求解の下界の記録を使わない。手間は通しで数える
+        if iter_idx < self.last_iter {
+            self.hist.clear();
+        }
+        self.last_iter = iter_idx;
+        let w = crate::ticks::lp_work() - self.w0;
+        if w >= self.cold {
+            self.stopped = Some((w, f64::NAN));
+            return true;
+        }
+        if w < self.next {
+            return false;
+        }
+        self.next = w + self.cold / 64.0;
+        if !stage_b {
+            return false;
+        }
+        let b = bound() + self.shift;
+        if !b.is_finite() {
+            return false;
+        }
+        self.hist.push((w, b));
+        if self.predict && w >= self.cold / 8.0 {
+            if let Some(r) = self.remaining().filter(|&r| r > self.cold) {
+                self.stopped = Some((w, r));
+                return true;
+            }
+        }
+        false
+    }
+}
+
+thread_local! {
+    static EXT_RACE_ON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static EXT_RACE: std::cell::RefCell<Option<ExtRace>> = const { std::cell::RefCell::new(None) };
+}
+
+/// [`ExtRace`] を設定する (`None` で解除)。前の値を返す。解除するまで、このスレッドの求解の全部に効く
+pub(crate) fn set_ext_race(r: Option<ExtRace>) -> Option<ExtRace> {
+    EXT_RACE_ON.with(|x| x.set(r.is_some()));
+    EXT_RACE.with(|x| std::mem::replace(&mut *x.borrow_mut(), r))
+}
+
+/// [`ExtRace`] に標準形への平行移動 (目的値の定数) を入れる
+pub(crate) fn ext_race_shift(shift: f64) {
+    if EXT_RACE_ON.with(|x| x.get()) {
+        EXT_RACE.with(|x| {
+            if let Some(r) = x.borrow_mut().as_mut() {
+                r.shift = shift;
+            }
+        });
+    }
+}
+
 /// 試作 `ENOMOTO_MIP_NODECUT_LIVE`・診断 `ENOMOTO_MIP_NODECUT_STAT` (analysis/nodecutoff_20261106.md): 求解の途中で打ち切り値を
 /// 読み直す口。`f` は分枝限定法の刈り込みの上限 (`prune_limit` と同じ刻み・ギャップの扱い、`SolveLimits::cutoff` と同じ空間) を
 /// その時点の共有の最良値で計算し直して返す。`shift` を引いて標準形の費用の空間にする。`every` 反復ごとに読む。
@@ -1391,13 +1485,18 @@ fn ext_check(iter_idx: usize, stage_b: bool, bound: impl FnOnce() -> f64) -> boo
         return true;
     }
     let mut bound = Some(bound);
+    // `ENOMOTO_MIP_POLISH_KEEP` の `w`・`r` ([`ExtRace`]): 既定では偽で何もしない
+    if EXT_RACE_ON.with(|x| x.get()) && EXT_RACE.with(|x| x.borrow_mut().as_mut().is_some_and(|r| r.stop(iter_idx, stage_b, || bound.take().map_or(f64::NEG_INFINITY, |f| f())))) {
+        EXT_STOP.with(|x| x.set(ExtStop::IterationLimit));
+        return true;
+    }
     let mut bval: Option<f64> = None;
     // 数え `ENOMOTO_MIP_DYNCOUNT` ([`ProgSer`]): 打ち切りの窓より細かい間隔で下界を記録する (判定には使わない)
     let mut pre: Option<f64> = None;
     if PROG_SER_ON.with(|x| x.get()) {
         PROG_SER.with(|x| {
             if let Some(s) = x.borrow_mut().as_mut().filter(|s| iter_idx >= s.from && (iter_idx - s.from) % s.step == 0 && s.pts.len() < 2000) {
-                let b = (bound.take().unwrap())();
+                let b = bound.take().map_or(f64::NEG_INFINITY, |f| f());
                 pre = Some(b);
                 s.start = EXT_PROG.with(|x| x.get()).map_or(f64::NAN, |p| p.0.start);
                 s.pts.push((iter_idx, if stage_b { b } else { f64::NEG_INFINITY }));
@@ -1416,7 +1515,7 @@ fn ext_check(iter_idx: usize, stage_b: bool, bound: impl FnOnce() -> f64) -> boo
                 EXT_PROG_STOPPED.with(|x| x.set(Some((iter_idx, f64::NAN, f64::NAN))));
                 return true;
             }
-            let b = pre.unwrap_or_else(|| (bound.take().unwrap())());
+            let b = pre.unwrap_or_else(|| bound.take().map_or(f64::NEG_INFINITY, |f| f()));
             bval = Some(b);
             // 下界が求まらない (双対実行可能でない基底などで -inf) ときは、この回は見送る (前の値も残す)
             if !b.is_finite() {
