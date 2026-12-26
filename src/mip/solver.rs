@@ -10087,6 +10087,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
     // (`p`・`params`・`snap` だけを読むので、構造体の前で作っても値は変わらない)
     let smat = super::separation::SepMats {
         clique_graph: None,
+        clqstart: None,
         clique_graph_alt: None,
         cut_clique_adj: crate::fixhash::HashMap::default(),
         lcgclq_graph: None,
