@@ -11,6 +11,6 @@ for f in sys.argv[3:]:
             m = re.search(r"status=(\w+)\S* iters=(\d+) time=([\d.]+)s(.*)", t)
             d.update(status=m[1], iters=int(m[2]), secs=float(m[3]), rest=m[4][:160]) if m else d.update(err=t[-300:])
         else:
-            t = subprocess.run([sys.executable, "-I", f"{R}/analysis/rootlp_iter_20261211/hlp.py", f + ".mps", tl, "presolve=" + ("on" if a == "hon" else "off")], env=e, capture_output=True, text=True)
+            t = subprocess.run([sys.executable, "-I", f"{R}/analysis/rootlp_iter_20261211/hlp.py", f + ".mps", tl, "presolve=" + ("on" if a == "hon" else "off")] + os.environ.get("HOPT", "").split(), env=e, capture_output=True, text=True)
             d.update(json.loads(t.stdout.strip().splitlines()[-1])) if t.stdout.strip() else d.update(err=t.stderr[-300:])
         print(json.dumps(d), flush=True)
