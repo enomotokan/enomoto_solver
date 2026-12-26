@@ -1,0 +1,248 @@
+diff --git a/python/enomoto_solver/function.py b/python/enomoto_solver/function.py
+index ea26749469..a56ceb62fd 100644
+--- a/python/enomoto_solver/function.py
++++ b/python/enomoto_solver/function.py
+@@ -25,6 +25,40 @@ _NONLINEAR_MSG = (
+ )
+ 
+ 
++# 丸めの単位 2^-53 (倍精度の 1 回の計算で生じる相対誤差の上限)
++_U = 2.0**-53
++# 式の外で積もった誤差の余裕: 利用者がループで足した数値 (``s += 0.1`` を N 回) を係数にすると、その誤差は式からは見えない。およそ 2^8 回分の
++# 丸めを見込む (0.1 など 9 種の数の N <= 1000 の和 8991 通りの残りがすべてこの線の下。1e6 の横で消えるのは 2.8e-8 以下)
++_OUTER = 256.0 * _U
++
++
++def _add_terms(coeffs: Dict[int, float], err: Dict[int, float] | None, other: "Function", sign: float) -> Dict[int, float] | None:
++    """``coeffs`` に ``sign * other`` (sign は ±1) の項を足し込み、誤差の見積もり ``err`` (なければ None) を更新して返す。
++
++    同じ変数の係数を足すたびに、見積もりに ``2^-53 * (|今の値| + |足す値|)`` (2 つの数の表現の誤差と和の丸め) を足し、結果の大きさが見積もりの 2 倍以下か、
++    足す前の 2 つの大きいほうの ``_OUTER`` 倍以下 (式の外で積もった誤差の余裕) なら、打ち消しの残りとみなして 0 にする。``0.1*x + 0.2*x - 0.3*x`` の x の係数は 5.6e-17 になり、残すと ``5.6e-17*x <= 0`` が x を 0 に
++    固定して最適解を失うため (2026-12-26、analysis/viagg_20261226)。見積もりを持つのは 2 回以上出た変数だけで、1 度しか出ない係数には触らない。"""
++    oerr = other._err
++    for j, c in other.coeffs.items():
++        old = coeffs.get(j)
++        if old is None:
++            coeffs[j] = sign * c
++            if oerr is not None and j in oerr:
++                if err is None:
++                    err = {}
++                err[j] = err.get(j, 0.0) + oerr[j]
++            continue
++        v = old + sign * c
++        if err is None:
++            err = {}
++        e = err.get(j, 0.0) + _U * (abs(old) + abs(c))
++        if oerr is not None:
++            e += oerr.get(j, 0.0)
++        err[j] = e
++        coeffs[j] = 0.0 if abs(v) <= max(2.0 * e, _OUTER * max(abs(old), abs(c))) else v
++    return err
++
++
+ class Function:
+     """線形式 ``sum(coeffs[j] * x_j) + constant``。
+ 
+@@ -35,15 +69,18 @@ class Function:
+         model: この式が属する Model。
+         coeffs: 変数番号 -> 係数 の dict。
+         constant: 定数項 (float)。
++
++    ``_err`` は 2 回以上足された係数の丸めの誤差の見積もり (変数番号 -> 大きさ、なければ None。:func:`_add_terms`)。
+     """
+ 
+-    __slots__ = ("model", "coeffs", "constant")
++    __slots__ = ("model", "coeffs", "constant", "_err")
+ 
+     def __init__(self, model: "Model", coeffs: Dict[int, float] | None = None, constant: float = 0.0):
+         """式を作る。``coeffs`` は複製して保持する (省略時は空)。"""
+         self.model = model
+         self.coeffs: Dict[int, float] = dict(coeffs) if coeffs else {}
+         self.constant = float(constant)
++        self._err: Dict[int, float] | None = None
+ 
+     # -- 補助関数 -----------------------------------------------------
+     def _same_model(self, other: "Function") -> None:
+@@ -72,9 +109,10 @@ class Function:
+         if rhs is None:
+             return NotImplemented
+         coeffs = dict(self.coeffs)
+-        for j, c in rhs.coeffs.items():
+-            coeffs[j] = coeffs.get(j, 0.0) + c
+-        return Function(self.model, coeffs, self.constant + rhs.constant)
++        f = Function(self.model, None, self.constant + rhs.constant)
++        f.coeffs = coeffs
++        f._err = _add_terms(coeffs, None if self._err is None else dict(self._err), rhs, 1.0)
++        return f
+ 
+     __radd__ = __add__
+ 
+@@ -85,9 +123,9 @@ class Function:
+         rhs = self._coerce(other)
+         if rhs is None:
+             return NotImplemented
+-        coeffs = self.coeffs
+-        for j, c in rhs.coeffs.items():
+-            coeffs[j] = coeffs.get(j, 0.0) + c
++        if rhs is self:
++            rhs = self + 0.0  # 自分自身を足す (``f += f``) ときは写しを足す
++        self._err = _add_terms(self.coeffs, self._err, rhs, 1.0)
+         self.constant += rhs.constant
+         return self
+ 
+@@ -96,15 +134,17 @@ class Function:
+         rhs = self._coerce(other)
+         if rhs is None:
+             return NotImplemented
+-        coeffs = self.coeffs
+-        for j, c in rhs.coeffs.items():
+-            coeffs[j] = coeffs.get(j, 0.0) - c
++        if rhs is self:
++            rhs = self + 0.0
++        self._err = _add_terms(self.coeffs, self._err, rhs, -1.0)
+         self.constant -= rhs.constant
+         return self
+ 
+     def __neg__(self):
+         """``-self``。"""
+-        return Function(self.model, {j: -c for j, c in self.coeffs.items()}, -self.constant)
++        f = Function(self.model, {j: -c for j, c in self.coeffs.items()}, -self.constant)
++        f._err = None if self._err is None else dict(self._err)
++        return f
+ 
+     def __sub__(self, other):
+         """``self - other``。"""
+@@ -127,7 +167,11 @@ class Function:
+         if not isinstance(other, Number) or isinstance(other, bool):
+             return NotImplemented
+         scalar = float(other)
+-        return Function(self.model, {j: c * scalar for j, c in self.coeffs.items()}, self.constant * scalar)
++        f = Function(self.model, {j: c * scalar for j, c in self.coeffs.items()}, self.constant * scalar)
++        if self._err is not None:
++            k = abs(scalar)
++            f._err = {j: e * k for j, e in self._err.items()}
++        return f
+ 
+     __rmul__ = __mul__
+ 
+@@ -199,7 +243,7 @@ def quicksum(terms) -> "Function | float":
+     for t in terms:
+         if isinstance(t, Function):
+             if acc is None:
+-                acc = Function(t.model, t.coeffs, t.constant)
++                acc = t + 0.0
+             else:
+                 acc += t
+         elif isinstance(t, Number) and not isinstance(t, bool):
+diff --git a/src/model.rs b/src/model.rs
+index d437a11f5e..618995e60d 100644
+--- a/src/model.rs
++++ b/src/model.rs
+@@ -31,18 +31,25 @@ pub struct PyModel {
+ 
+ /// FFI 境界から渡された `(変数番号, 係数)` の列 (Python の `Function.coeffs.items()`) を
+ /// `LinearExpr` (`BTreeMap` 形) に変換する。同じ番号の係数は合算し
+-/// (`x + x` と `2*x` が同じになる)、登録済み変数の範囲外の番号は `ValueError` にする。
++/// (`x + x` と `2*x` が同じになる)、合算の丸めの残りだけになったもの (誤差の見積もりの 2 倍以下か、
++/// 式の外で積もった誤差の余裕として大きいほうの 2^-45 倍以下。Python の `function._add_terms` と同じ) は 0 にする。登録済み変数の範囲外の番号は `ValueError` にする。
+ fn to_linear_expr(coeffs: Vec<(usize, f64)>, constant: f64, n_vars: usize) -> PyResult<LinearExpr> {
+-    let mut map: BTreeMap<usize, f64> = BTreeMap::new();
++    // 番号 -> (係数の和, 丸めの誤差の見積もり)
++    let mut map: BTreeMap<usize, (f64, f64)> = BTreeMap::new();
+     for (j, v) in coeffs {
+         if j >= n_vars {
+             return Err(PyValueError::new_err(format!(
+                 "variable index {j} out of range (model has {n_vars} variables)"
+             )));
+         }
+-        *map.entry(j).or_insert(0.0) += v;
++        map.entry(j)
++            .and_modify(|e| {
++                let (t, err) = (e.0 + v, e.1 + 0.5 * f64::EPSILON * (e.0.abs() + v.abs()));
++                *e = (if t.abs() <= (2.0 * err).max(128.0 * f64::EPSILON * e.0.abs().max(v.abs())) { 0.0 } else { t }, err);
++            })
++            .or_insert((v, 0.0));
+     }
+-    Ok(LinearExpr { coeffs: map, constant })
++    Ok(LinearExpr { coeffs: map.into_iter().map(|(j, (v, _))| (j, v)).collect(), constant })
+ }
+ 
+ #[pymethods]
+diff --git a/tests/test_model.py b/tests/test_model.py
+index 87e58af168..b04e661422 100644
+--- a/tests/test_model.py
++++ b/tests/test_model.py
+@@ -489,3 +489,73 @@ def test_quicksum_matches_sum():
+     M.set_objective(quicksum(xs), sense="maximize")
+     M.add_constraint(quicksum(w[i] * xs[i] for i in range(50)) <= 100)
+     assert M.solve(log=False).status == "optimal"
++
++
++def test_cancelled_coefficients_do_not_fix_variables():
++    """0.1x + 0.2x - 0.3x の丸めの残り (5.6e-17 x) が x を 0 に固定しない。"""
++    for vtype in (int, float):
++        for sense in ("<=", "=="):
++            m = Model()
++            x = m.add_variable(vtype, 0, 1)
++            y = m.add_variable(vtype, 0, 1)
++            m.set_objective(-1 * x - y)
++            e = 0.1 * x + 0.2 * x - 0.3 * x
++            m.add_constraint(e <= 0 if sense == "<=" else e == 0)
++            assert abs(m.solve().objective - (-2)) < 1e-6
++
++
++@pytest.mark.parametrize("terms, true", [
++    ([1e6, -1e6, 1e-7], 1e-7),
++    ([1e6, 1e-7, -1e6], 1e-7),
++    ([1e6, 1e-5, -1e6], 1e-5),
++    ([1e6, 0.1, -1e6, -0.1], 0.0),
++    ([1e3, 0.1, -1e3, -0.1], 0.0),
++    ([0.1] * 1000 + [-100], 0.0),
++    ([0.1] * 100000 + [-10000], 0.0),
++    ([0.1, 0.2, -0.3], 0.0),
++])
++def test_cancelled_coefficients_keep_genuine_ones(terms, true):
++    """打ち消しの残りは 0 になり、大きい項と打ち消し合った後に残る本物の小さい係数は消えない (quicksum・+=・-=・定数倍・両辺で同じ)。"""
++    m = Model()
++    x = m.add_variable(int, 0, 1)
++
++    def check(c, k=1.0):
++        assert c == 0.0 if true == 0.0 else abs(c - k * true) < 3e-3 * k * true
++
++    check(quicksum(t * x for t in terms).coeffs[0])
++    e, f = 0 * x, 0 * x
++    for t in terms:
++        e += t * x
++        f -= t * x
++    check(e.coeffs[0])
++    check(-f.coeffs[0])
++    # 途中までの式を定数倍・符号反転・移項しても見積もりが引き継がれる
++    head, tail = quicksum(t * x for t in terms[:-1]), terms[-1] * x
++    check((7 * head + 7 * tail).coeffs[0], 7.0)
++    check((-(-head) + tail).coeffs[0])
++    check((head / 3 - (-tail) / 3).coeffs[0], 1 / 3)
++    c = head <= -tail
++    check(c.coeffs.get(0, 0.0))
++
++
++def test_error_accumulated_outside_the_expression_is_dropped():
++    """利用者がループで足した数値を係数にしたとき (誤差は式から見えない) の残りも 0 になる。"""
++    m = Model()
++    x = m.add_variable(int, 0, 1)
++    for a in (0.1, 0.2, 0.3, 0.7, 1 / 3, 0.01, 1.1, 0.05, 0.15):
++        s = a
++        for n in range(2, 1001):
++            s += a
++            assert (s * x - a * n * x).coeffs[0] == 0.0
++
++
++def test_single_small_coefficients_are_kept():
++    m = Model()
++    x, y = m.add_variable(float, 0, 1), m.add_variable(float, 0, 1)
++    assert (1e-15 * x + 1e6 * y).coeffs == {0: 1e-15, 1: 1e6}
++    assert (1.0 * x - 0.999999 * x).coeffs[0] > 9e-7
++    f = x + y
++    f += f
++    assert f.coeffs == {0: 2.0, 1: 2.0}
++    f -= f
++    assert f.coeffs == {0: 0.0, 1: 0.0}

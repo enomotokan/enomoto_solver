@@ -25,6 +25,40 @@ _NONLINEAR_MSG = (
 )
 
 
+# 丸めの単位 2^-53 (倍精度の 1 回の計算で生じる相対誤差の上限)
+_U = 2.0**-53
+# 式の外で積もった誤差の余裕: 利用者がループで足した数値 (``s += 0.1`` を N 回) を係数にすると、その誤差は式からは見えない。およそ 2^8 回分の
+# 丸めを見込む (0.1 など 9 種の数の N <= 1000 の和 8991 通りの残りがすべてこの線の下。1e6 の横で消えるのは 2.8e-8 以下)
+_OUTER = 256.0 * _U
+
+
+def _add_terms(coeffs: Dict[int, float], err: Dict[int, float] | None, other: "Function", sign: float) -> Dict[int, float] | None:
+    """``coeffs`` に ``sign * other`` (sign は ±1) の項を足し込み、誤差の見積もり ``err`` (なければ None) を更新して返す。
+
+    同じ変数の係数を足すたびに、見積もりに ``2^-53 * (|今の値| + |足す値|)`` (2 つの数の表現の誤差と和の丸め) を足し、結果の大きさが見積もりの 2 倍以下か、
+    足す前の 2 つの大きいほうの ``_OUTER`` 倍以下 (式の外で積もった誤差の余裕) なら、打ち消しの残りとみなして 0 にする。``0.1*x + 0.2*x - 0.3*x`` の x の係数は 5.6e-17 になり、残すと ``5.6e-17*x <= 0`` が x を 0 に
+    固定して最適解を失うため (2026-12-26、analysis/viagg_20261226)。見積もりを持つのは 2 回以上出た変数だけで、1 度しか出ない係数には触らない。"""
+    oerr = other._err
+    for j, c in other.coeffs.items():
+        old = coeffs.get(j)
+        if old is None:
+            coeffs[j] = sign * c
+            if oerr is not None and j in oerr:
+                if err is None:
+                    err = {}
+                err[j] = err.get(j, 0.0) + oerr[j]
+            continue
+        v = old + sign * c
+        if err is None:
+            err = {}
+        e = err.get(j, 0.0) + _U * (abs(old) + abs(c))
+        if oerr is not None:
+            e += oerr.get(j, 0.0)
+        err[j] = e
+        coeffs[j] = 0.0 if abs(v) <= max(2.0 * e, _OUTER * max(abs(old), abs(c))) else v
+    return err
+
+
 class Function:
     """線形式 ``sum(coeffs[j] * x_j) + constant``。
 
@@ -35,15 +69,18 @@ class Function:
         model: この式が属する Model。
         coeffs: 変数番号 -> 係数 の dict。
         constant: 定数項 (float)。
+
+    ``_err`` は 2 回以上足された係数の丸めの誤差の見積もり (変数番号 -> 大きさ、なければ None。:func:`_add_terms`)。
     """
 
-    __slots__ = ("model", "coeffs", "constant")
+    __slots__ = ("model", "coeffs", "constant", "_err")
 
     def __init__(self, model: "Model", coeffs: Dict[int, float] | None = None, constant: float = 0.0):
         """式を作る。``coeffs`` は複製して保持する (省略時は空)。"""
         self.model = model
         self.coeffs: Dict[int, float] = dict(coeffs) if coeffs else {}
         self.constant = float(constant)
+        self._err: Dict[int, float] | None = None
 
     # -- 補助関数 -----------------------------------------------------
     def _same_model(self, other: "Function") -> None:
@@ -72,9 +109,10 @@ class Function:
         if rhs is None:
             return NotImplemented
         coeffs = dict(self.coeffs)
-        for j, c in rhs.coeffs.items():
-            coeffs[j] = coeffs.get(j, 0.0) + c
-        return Function(self.model, coeffs, self.constant + rhs.constant)
+        f = Function(self.model, None, self.constant + rhs.constant)
+        f.coeffs = coeffs
+        f._err = _add_terms(coeffs, None if self._err is None else dict(self._err), rhs, 1.0)
+        return f
 
     __radd__ = __add__
 
@@ -85,9 +123,9 @@ class Function:
         rhs = self._coerce(other)
         if rhs is None:
             return NotImplemented
-        coeffs = self.coeffs
-        for j, c in rhs.coeffs.items():
-            coeffs[j] = coeffs.get(j, 0.0) + c
+        if rhs is self:
+            rhs = self + 0.0  # 自分自身を足す (``f += f``) ときは写しを足す
+        self._err = _add_terms(self.coeffs, self._err, rhs, 1.0)
         self.constant += rhs.constant
         return self
 
@@ -96,15 +134,17 @@ class Function:
         rhs = self._coerce(other)
         if rhs is None:
             return NotImplemented
-        coeffs = self.coeffs
-        for j, c in rhs.coeffs.items():
-            coeffs[j] = coeffs.get(j, 0.0) - c
+        if rhs is self:
+            rhs = self + 0.0
+        self._err = _add_terms(self.coeffs, self._err, rhs, -1.0)
         self.constant -= rhs.constant
         return self
 
     def __neg__(self):
         """``-self``。"""
-        return Function(self.model, {j: -c for j, c in self.coeffs.items()}, -self.constant)
+        f = Function(self.model, {j: -c for j, c in self.coeffs.items()}, -self.constant)
+        f._err = None if self._err is None else dict(self._err)
+        return f
 
     def __sub__(self, other):
         """``self - other``。"""
@@ -127,7 +167,11 @@ class Function:
         if not isinstance(other, Number) or isinstance(other, bool):
             return NotImplemented
         scalar = float(other)
-        return Function(self.model, {j: c * scalar for j, c in self.coeffs.items()}, self.constant * scalar)
+        f = Function(self.model, {j: c * scalar for j, c in self.coeffs.items()}, self.constant * scalar)
+        if self._err is not None:
+            k = abs(scalar)
+            f._err = {j: e * k for j, e in self._err.items()}
+        return f
 
     __rmul__ = __mul__
 
@@ -199,7 +243,7 @@ def quicksum(terms) -> "Function | float":
     for t in terms:
         if isinstance(t, Function):
             if acc is None:
-                acc = Function(t.model, t.coeffs, t.constant)
+                acc = t + 0.0
             else:
                 acc += t
         elif isinstance(t, Number) and not isinstance(t, bool):

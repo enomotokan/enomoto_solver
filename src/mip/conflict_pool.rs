@@ -1529,8 +1529,12 @@ impl LitConflictPool {
                 }
             }
             dom.set_external(false);
+            let (k0, wc0) = (dom.stack_len(), super::domain::work_cuts());
             if !dom.propagate(p) {
                 return Err(());
+            }
+            if dom.creeping(p, k0, wc0, "clause pool") {
+                break;
             }
         }
         Ok(tightened)
@@ -1793,8 +1797,12 @@ impl LitConflictPool {
                 }
             }
             dom.set_external(false);
+            let (k0, wc0) = (dom.stack_len(), super::domain::work_cuts());
             if !dom.propagate(p) {
                 return Err(());
+            }
+            if dom.creeping(p, k0, wc0, "clause pool") {
+                break;
             }
         }
         Ok(tightened)
