@@ -54,16 +54,17 @@ pub(crate) struct Shared {
     pub(crate) succ: (f64, u32),
     pub(crate) infeas: (f64, u32),
     pub(crate) root_x: Option<std::sync::Arc<Vec<f64>>>,
-    /// ログの終わりの集計: [ダイブの回数, サブ MIP の回数, 解を受け入れた回数, 根で実行不能のやり直し, 固定率 < 0.1 で諦めた回数]
-    pub(crate) count: [u64; 5],
+    /// ログの終わりの集計: [ダイブの回数, サブ MIP の回数, 解を受け入れた回数, 根で実行不能のやり直し, 固定率 < 0.1 で諦めた回数,
+    /// (試作 `ENOMOTO_MIP_DIVEINT`) ダイブの LP 解が整数だった回数, そのうち暫定解になった回数]
+    pub(crate) count: [u64; 7],
 }
 
-pub(crate) static STATS: Mutex<Shared> = Mutex::new(Shared { succ: (0.0, 0), infeas: (0.0, 0), root_x: None, count: [0; 5] });
+pub(crate) static STATS: Mutex<Shared> = Mutex::new(Shared { succ: (0.0, 0), infeas: (0.0, 0), root_x: None, count: [0; 7] });
 
 /// 外側の求解の始めに記録を消す
 pub(crate) fn reset() {
     if let Ok(mut s) = STATS.lock() {
-        *s = Shared { succ: (0.0, 0), infeas: (0.0, 0), root_x: None, count: [0; 5] };
+        *s = Shared { succ: (0.0, 0), infeas: (0.0, 0), root_x: None, count: [0; 7] };
     }
 }
 
@@ -88,12 +89,20 @@ fn count(k: usize) {
 
 /// ログの終わりに出す集計の文字列
 pub(crate) fn summary() -> String {
-    let s = STATS.lock().map(|s| (s.succ, s.infeas, s.count)).unwrap_or(((0.0, 0), (0.0, 0), [0; 5]));
+    let s = STATS.lock().map(|s| (s.succ, s.infeas, s.count)).unwrap_or(((0.0, 0), (0.0, 0), [0; 7]));
     let avg = |a: (f64, u32)| if a.1 > 0 { a.0 / a.1 as f64 } else { f64::NAN };
+    let di = if diveint() { format!("; DIVEINT: integral dive LPs {} accepted {}", s.2[5], s.2[6]) } else { String::new() };
     format!(
-        "dives {} sub-MIPs {} accepted {} root-infeasible retries {} below 0.1 {}; success {} (mean rate {:.2}), infeasible {} (mean rate {:.2})",
+        "dives {} sub-MIPs {} accepted {} root-infeasible retries {} below 0.1 {}; success {} (mean rate {:.2}), infeasible {} (mean rate {:.2}){di}",
         s.2[0], s.2[1], s.2[2], s.2[3], s.2[4], s.0 .1, avg(s.0), s.1 .1, avg(s.1)
     )
+}
+
+/// 試作 `ENOMOTO_MIP_DIVEINT` (既定は切、`1` で入): SUBFIX のダイブの各段の LP 解が整数なら [`Solver::try_lp_solution`] で暫定解として試す
+/// (HiGHS の RENS・RINS のダイブの `evaluateNode` と同じ。analysis/hloss_20261226/heur.md の qap10)
+pub(crate) fn diveint() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_DIVEINT").is_some_and(|v| v != "0"))
 }
 
 impl<'a, L: MipLp> Solver<'a, L> {
@@ -234,6 +243,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     need_lp = false;
                     let cut = self.prune_limit();
                     let ok = st == LpStatus::Optimal && !(self.lp.objective() + p.offset >= cut - 1e-9 * cut.abs().max(1.0));
+                    // 試作 `ENOMOTO_MIP_DIVEINT` ([`diveint`]、既定は切): ダイブの LP 解が整数なら暫定解として試す (HiGHS の RENS・RINS は
+                    // ダイブの各段の `evaluateNode` で整数の LP 解を拾う (印 H)。qap10 は 386 → 340 をこれで出す。analysis/hloss_20261226/heur.md)。
+                    // 固定の流れは変えない (この後の段の固定とサブ MIP はそのまま)
+                    if ok && diveint() && self.fractional(&self.lp.col_values()).is_empty() {
+                        count(5);
+                        if self.try_lp_solution() {
+                            count(6);
+                            found = true;
+                            if verbose && !self.params.submip {
+                                eprintln!("MIP:   SUBFIX {label}: DIVEINT: the dive LP at depth {} is integral; new incumbent", branch_pos.len());
+                            }
+                        }
+                    }
                     if !ok {
                         // 段の固定を捨てて、段の幅を半分にする
                         nback += 1;
