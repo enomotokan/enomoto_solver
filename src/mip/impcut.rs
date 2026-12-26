@@ -637,7 +637,7 @@ impl<L: MipLp> Solver<'_, L> {
         if live.is_some() {
             let z = self.lp.objective() + off;
             self.root_cut_lb = self.root_cut_lb.max(z);
-            self.sumside_note(self.root_cut_lb);
+            self.sumcut_note(self.root_cut_lb);
             self.note_root_proven(z);
         }
     }
