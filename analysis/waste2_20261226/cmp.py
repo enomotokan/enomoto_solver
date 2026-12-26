@@ -10,6 +10,7 @@ P = ["air03", "neos8", "exp-1-500-5-5", "qnet1", "mik-250-20-75-4", "markshare_4
      "ns1116954", "binkar10_1", "neos17", "piperout-08", "irp", "bnatt400", "pg", "neos-2978193-inde", "neos-957323",
      "physiciansched6-2", "30n20b8", "n5-3", "neos-1445765", "air05", "mas76", "nursesched-sprint02", "piperout-27", "neos-860300", "neos-3046615-murg"]
 ARMS = {"before": Path("/home/user/es_b"), "after": Path("/home/user/es_a")}
+if len(sys.argv) > 1: P = P[int(sys.argv[1])::3]  # 秒を比べないとき、3 本並べて回す用
 OUT = D / "res_cmp.jsonl"
 done = {(r["problem"], r["arm"]) for r in map(json.loads, open(OUT))} if OUT.exists() else set()
 MARK = MAIN / ".git/measuring"; MARK.write_text(f"pid {os.getpid()}\nwhat waste2 cmp\nstart {time.strftime('%m-%d %H:%M')}\n")
