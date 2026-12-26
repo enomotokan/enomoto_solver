@@ -102,7 +102,6 @@ pub(crate) mod fjlcg;
 pub(crate) mod gapalloc;
 mod subb;
 mod alns_cp;
-pub(crate) mod subdup;
 /// 試作 `ENOMOTO_MIP_POOLBACK` (根のループで選ばれずプールに残った、破られたカットを LP に戻す)
 pub(crate) mod poolback;
 pub(crate) mod dyncount;
@@ -11582,11 +11581,16 @@ fn vub_dual_agg_problem(p: &MipProblem, pairs: &[(usize, usize, bool)]) -> MipPr
         .rows
         .iter()
         .map(|r| {
-            let mut m: std::collections::BTreeMap<usize, f64> = std::collections::BTreeMap::new();
+            // 列 -> (係数の和, 大きさの和, まとめた数)
+            let mut m: std::collections::BTreeMap<usize, (f64, f64, u32)> = std::collections::BTreeMap::new();
             for &(j, a) in r {
-                *m.entry(rep[j]).or_insert(0.0) += a;
+                let e = m.entry(rep[j]).or_insert((0.0, 0.0, 0));
+                *e = (e.0 + a, e.1 + a.abs(), e.2 + 1);
             }
-            m.into_iter().filter(|&(_, a)| a != 0.0).collect()
+            // まとめて打ち消し合った係数の残りは落とす (y は 0-1 なので、行の左辺はこの大きさしか変わらない)。[`vub_dual_agg_pairs`] は
+            // `Σ a_j` が M をこの許容だけ越える行も使うので、残すと `1.4e-17 y <= 0` のような行が y を 0 に固定して最適解を失う
+            // (`0.06666666666666667 x - 0.06666666666666665 y <= 0`。analysis/viagg_20261226 の fuzz_unit.py で 1500 件中 10 件の誤答)
+            m.into_iter().filter(|&(_, (a, w, k))| a != 0.0 && (k == 1 || a.abs() > 1e-12 * w + 1e-9)).map(|(j, (a, _, _))| (j, a)).collect()
         })
         .collect();
     MipProblem::from_rows(col_lo, col_up, cost, p.offset, p.sense_sign, p.is_int.clone(), rows, p.row_lo.clone(), p.row_up.clone())
@@ -13932,13 +13936,6 @@ impl AliveSum {
     }
 }
 
-/// 試作 `ENOMOTO_MIP_ENUMCONF=1` (既定では使わない。analysis/ex9pre_20261225、HEAD5 の依頼): 行の列挙の伝播で、境界を動かした所で行の矛盾を
-/// すぐ見つけ、締まりえない行を待ち行列に積まない ([`domain::Domain::early_conf`])。今は矛盾した行が待ち行列から出るまで気づかず、その間も連鎖の伝播を続けている。
-/// 得られる関係は伝播が手間の上限で切れない限り同じだが、手間の数えが減るので、上限で止まる問題では道筋が変わる
-fn enumconf() -> bool {
-    env_str!("ENOMOTO_MIP_ENUMCONF").is_some_and(|v| v != "0" && v != "off")
-}
-
 /// [`enumerate_rows`] の葉の表の鍵: 列 `k` と上限か (`2 k + 上限`)
 #[inline]
 fn enum_key(k: usize, upper: bool) -> u64 {
@@ -14146,8 +14143,6 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
     }
     let mut out: Vec<(usize, bool, f64)> = Vec::new();
     let (mut done, mut nsol) = (0usize, 0usize);
-    // `dom` は呼び手が捨てる写しなので、印は戻さない
-    dom.early_conf = enumconf();
     // ログで、PRBEXT の延長で基準の上限を越えたことを出したか (1 回だけ出す)
     let mut enum_ext_logged = false;
     // `ENOMOTO_MIP_PRBEXT2` の `g`: この呼び出しで見つけた同値の列のまとまり (素集合。使うときだけ作る)
@@ -16175,6 +16170,21 @@ mod tests {
             let orig_ok = [x[0] + x[1], x[0] + x[2], x[1] + x[2], x[1] + x[3], x[4] + x[6]].iter().all(|&v| v <= 1.0) && x[4] - x[5] <= 0.0 && x[6] - x[5] <= 0.0;
             assert_eq!(orig_ok, q.is_feasible(&x, 1e-9), "{x:?}");
         }
+    }
+
+    /// `ENOMOTO_MIP_VUBAGG`: 末尾の桁だけ違う係数の行 `s x - s' y <= 0` で x = y とまとめたとき、打ち消しの残りが y を固定しない
+    #[test]
+    fn vub_dual_agg_drops_cancelled_coefficients() {
+        let (s, t) = (0.06666666666666667, 0.06666666666666665);
+        assert!(s > t);
+        let p = MipProblem::from_rows(vec![0.0; 3], vec![1.0; 3], vec![-4.0, 0.0, 1.0], 0.0, 1.0, vec![true; 3], vec![vec![(0, s), (1, -t)], vec![(1, 1.0), (2, 1e-10)]], vec![f64::NEG_INFINITY; 2], vec![0.0, 1.0]);
+        let pairs = vub_dual_agg_pairs(&p);
+        assert_eq!(pairs, vec![(0, 1, false)]);
+        let q = vub_dual_agg_problem(&p, &pairs);
+        assert!(q.rows[0].is_empty());
+        // まとめていない小さい係数はそのまま
+        assert_eq!(q.rows[1], vec![(1, 1.0), (2, 1e-10)]);
+        assert!(q.is_feasible(&[0.0, 1.0, 0.0], 1e-9));
     }
 
     /// 試作 `ENOMOTO_MIP_CLQUNIT` の `a`: 係数の大きさが (末尾の桁を除いて) 揃った行だけが ±1 になり、0-1 点の可否は変わらない
