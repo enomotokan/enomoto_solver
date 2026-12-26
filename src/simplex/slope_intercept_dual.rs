@@ -2396,6 +2396,53 @@ pub(super) fn take_warm_factored() -> bool {
 }
 
 thread_local! {
+    /// `ENOMOTO_MIP_SB_FRESH_LU` ([`super::mip_lp::sb_fresh_on`]): 次の warm start で渡された基底を一から分解したら、分解したての LU・分解の手間・
+    /// 基底の列の中身の鍵を控える ([`take_fresh_out`] で取り出す)
+    static FRESH_CAPTURE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static FRESH_OUT: std::cell::RefCell<Option<FreshLu>> = const { std::cell::RefCell::new(None) };
+    /// 次の warm start で、一から分解する代わりに使う分解したての LU (鍵が合うときだけ)
+    static FRESH_IN: std::cell::RefCell<Option<FreshLu>> = const { std::cell::RefCell::new(None) };
+    /// 数え (診断): (控えた回数, 使い回した回数)
+    static FRESH_STATS: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+/// `ENOMOTO_MIP_SB_FRESH_LU` の数え (このスレッドの、控えた回数と使い回した回数)
+pub(crate) fn fresh_stats() -> (u64, u64) {
+    FRESH_STATS.with(|c| c.get())
+}
+
+/// 分解したての LU ([`FRESH_OUT`]・[`FRESH_IN`]): (基底の列, LU, 分解で増えた手間 ([`crate::ticks::raw`] の差), 基底の列の中身の鍵)
+pub(crate) type FreshLu = (Vec<usize>, std::sync::Arc<sparse_lu::FtLu>, [u64; crate::ticks::NK], u64);
+
+pub(crate) fn set_fresh_capture(on: bool) {
+    FRESH_CAPTURE.with(|c| c.set(on));
+}
+
+pub(crate) fn take_fresh_out() -> Option<FreshLu> {
+    FRESH_OUT.with(|f| f.borrow_mut().take())
+}
+
+pub(crate) fn set_fresh_in(f: Option<FreshLu>) {
+    FRESH_IN.with(|x| *x.borrow_mut() = f);
+}
+
+/// 基底の列 `wb` の中身 (行の数・列の番号・各列の非零の行と値のビット) の鍵。同じ鍵なら同じ基底の行列とみなす (手間は数えない)
+fn fresh_key(std: &StdForm, wb: &[usize]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (std.n_rows, std.n_total).hash(&mut h);
+    for &j in wb {
+        j.hash(&mut h);
+        if j < std.n_total {
+            for &(i, v) in std.cols.col(j) {
+                (i, v.to_bits()).hash(&mut h);
+            }
+        }
+    }
+    h.finish()
+}
+
+thread_local! {
     /// 次の [`solve_slope_intercept_dual`] の 1 回だけ、全スラック基底の代わりに使う基底 (列番号、長さ `m`)。
     static WARM_BASIS: std::cell::RefCell<Option<Vec<usize>>> = const { std::cell::RefCell::new(None) };
 }
@@ -2610,8 +2657,32 @@ fn warm_start_basis(
             }
         }
         _ => {
-            let Some(l) = refactorize(std, &pos, None) else {
-                return false;
+            // `ENOMOTO_MIP_SB_FRESH_LU`: 同じ基底の行列を前に一から分解した LU が渡されていれば、分解の代わりにその写しを使い、
+            // 分解の手間を同じだけ数える (`refactorize(std, &pos, None)` は基底と行列だけで決まるので LU は同じ。道筋を変えない)
+            let fresh = FRESH_IN.with(|f| f.borrow_mut().take()).filter(|f| f.0.as_slice() == wb && f.3 == fresh_key(std, wb));
+            let l = match fresh {
+                Some((_, l, tk, _)) => {
+                    if refac_deadline_stop() {
+                        return false;
+                    }
+                    crate::ticks::add_raw(&tk);
+                    FRESH_STATS.with(|c| c.set((c.get().0, c.get().1 + 1)));
+                    sparse_lu::FtLu::clone(&l)
+                }
+                None => {
+                    let cap = FRESH_CAPTURE.with(|c| c.replace(false));
+                    let tk0 = cap.then(crate::ticks::raw);
+                    let Some(l) = refactorize(std, &pos, None) else {
+                        return false;
+                    };
+                    if let Some(t0) = tk0 {
+                        let t1 = crate::ticks::raw();
+                        let d: [u64; crate::ticks::NK] = std::array::from_fn(|k| t1[k].wrapping_sub(t0[k]));
+                        FRESH_OUT.with(|f| *f.borrow_mut() = Some((wb.to_vec(), std::sync::Arc::new(l.clone()), d, fresh_key(std, wb))));
+                        FRESH_STATS.with(|c| c.set((c.get().0 + 1, c.get().1)));
+                    }
+                    l
+                }
             };
             WARM_FACTORED.with(|c| c.set(true));
             l
