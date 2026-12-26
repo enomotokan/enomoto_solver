@@ -4481,6 +4481,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.alns_count[ka] += 1;
                 self.alns_reward[ka] += if ok && z1 < z0 { 1.0 + ((z0 - z1) / z0.abs().max(1.0)).min(1.0) } else { 0.0 };
                 any |= ok;
+                // 試作 `ENOMOTO_MIP_ALNSSR` ([`super::alns_cp::sr_on`]): 成功の割合の数え (呼んだ回, 改善した回)
+                if super::alns_cp::sr_on() {
+                    self.alns_sr.0 += 1;
+                    self.alns_sr.1 += (z1 < z0) as u32;
+                }
                 if z1 < z0 {
                     // Φ ([`Self::alns_rates`]) の減り: 主ギャップの減り × 未処理の重み (相対改善でなく、Φ と同じ式で測る)
                     let lb = self.global_lower_bound();
