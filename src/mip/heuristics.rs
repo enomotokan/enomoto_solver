@@ -1553,9 +1553,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 None => super::lsunify::mix_work(self.p, &self.dom.lo, &self.dom.up, seed, budget),
             }
         } else {
-            match self.orig.clone() {
-                Some(o) => fj_search(&o, &o.col_lo, &o.col_up, effort, time_cap, seed, None),
+            let orig = self.orig.clone();
+            let run = || match orig.as_ref() {
+                Some(o) => fj_search(o, &o.col_lo, &o.col_up, effort, time_cap, seed, None),
                 None => fj_search(self.p, &self.dom.lo, &self.dom.up, effort, time_cap, seed, None),
+            };
+            // `ENOMOTO_MIP_DET1T` の `J` ([`super::solver::det1t_fj`]): 上限を手間で数え、壁時計は番人 (上限の 10 倍と求解の期限の早い方) だけにする
+            if super::solver::det1t_fj() {
+                let net = Instant::now() + crate::cancel::secs(10.0 * time_cap);
+                crate::ticks::with_fj_clock(self.deadline.map_or(net, |d| d.min(net)), run)
+            } else {
+                run()
             }
         };
         match found {
@@ -1936,6 +1944,15 @@ fn fj_search_old(p: &MipProblem, lo: &[f64], up: &[f64], effort: u64, time_cap: 
         // 試作 `ENOMOTO_MIP_TICKS` の `j` ([`crate::ticks::vclock`]): 手間で数えて止める (手間の門も見る)
         let vc = crate::ticks::vclock();
         let tk_end = crate::ticks::total() + time_cap.max(0.0) * 1e9;
+        // `ENOMOTO_MIP_DET1T` の `J` (1 スレッドの根の FJ): 手間で止めるが、ここの手間はふだん合計に足していないので足さない
+        // (足すと、上限に当たらない問題でも後の手間の判定が全部ずれる)
+        let fj_end = crate::ticks::fj_clock().map(|t| t + time_cap.max(0.0) * 1e9);
+        let t_dbg = Instant::now();
+        // 今の値の違反を量るときに触った列の要素 (`work` に入っていない分)
+        let mut scan = 0u64;
+        // 秒の見積もり (ns、`work` と `scan` の 1 つ。analysis/det1tfj_20261225/fit.py)
+        const OLD_NS: [f64; 2] = [3.1, 6.5];
+        let mut ns_last = 0.0;
         let mut work_last = 0u64;
         let lo = lo.to_vec();
         let up = up.to_vec();
@@ -1974,7 +1991,14 @@ fn fj_search_old(p: &MipProblem, lo: &[f64], up: &[f64], effort: u64, time_cap: 
         let mut cand: Vec<f64> = Vec::new();
         while work < effort {
             step += 1;
-            if step % 256 == 0 && vc {
+            if step % 256 == 0 && fj_end.is_some() {
+                let ns = OLD_NS[0] * work as f64 + OLD_NS[1] * scan as f64;
+                crate::ticks::fj_clock_add(ns - ns_last);
+                ns_last = ns;
+                if crate::ticks::over() || crate::ticks::fj_clock() >= fj_end {
+                    break;
+                }
+            } else if step % 256 == 0 && vc {
                 crate::ticks::add(crate::ticks::HEUR, work - work_last);
                 work_last = work;
                 if crate::ticks::over() || crate::ticks::total() >= tk_end || stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed)) {
@@ -1984,6 +2008,9 @@ fn fj_search_old(p: &MipProblem, lo: &[f64], up: &[f64], effort: u64, time_cap: 
                 break;
             }
             if vset.is_empty() {
+                if env_str!("ENOMOTO_MIP_FJ_DEBUG").is_some() {
+                    eprintln!("MIP:   FJ-old: {step} steps, work {work} (max {effort}), scan {scan}, found true, {:.3}s", t_dbg.elapsed().as_secs_f64());
+                }
                 return Some(x);
             }
             let i = vset[(rand() * vset.len() as f64) as usize % vset.len()];
@@ -2011,6 +2038,7 @@ fn fj_search_old(p: &MipProblem, lo: &[f64], up: &[f64], effort: u64, time_cap: 
                     cand.push(up[j]);
                 }
                 let cur: f64 = p.cols[j].iter().map(|&(r, _)| w[r] * viol(r, act[r])).sum();
+                scan += p.cols[j].len() as u64;
                 let nc = cand.len();
                 for k in 0..nc {
                     let v0 = cand[k].max(lo[j]).min(up[j].max(lo[j]));
@@ -2052,6 +2080,9 @@ fn fj_search_old(p: &MipProblem, lo: &[f64], up: &[f64], effort: u64, time_cap: 
                     }
                 }
             }
+        }
+        if env_str!("ENOMOTO_MIP_FJ_DEBUG").is_some() {
+            eprintln!("MIP:   FJ-old: {step} steps, work {work} (max {effort}), scan {scan}, found false, {:.3}s", t_dbg.elapsed().as_secs_f64());
         }
         None
     }
