@@ -22,11 +22,11 @@ def one(p):
         mps = rb.fetch(p, R / ".miplib_cache")
         env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
         env.update(OPENBLAS_NUM_THREADS="1", PYTHONPATH=str(R / "python"), ENOMOTO_MIP_LOG="1", ENOMOTO_T_MIP_SEED="1", ENOMOTO_MIP_THREADS="1", ENOMOTO_MIP_DIAG_VIAGG="start" if form == "start" else "stop")
-        q = subprocess.run([sys.executable, str(R / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(mps), "--time-limit", str(lim), "--threads", "1"], env=env, cwd=R, capture_output=True, text=True, timeout=lim + 600)
+        q = subprocess.run([sys.executable, str(R / "analysis/viagg_20261226/one.py"), str(mps), str(lim)], env=env, cwd=R, capture_output=True, text=True, timeout=lim + 600)
         log = q.stdout + q.stderr
         r["rc"] = q.returncode
         r["v"] = [json.loads(l[6:]) for l in log.splitlines() if l.startswith("VIAGG {")]
-        r["clqext"] = [l for l in log.splitlines() if "clique row" in l.lower() and "ext" in l.lower()][:2]
+        r["vblift"] = [l for l in log.splitlines() if "VBLIFT m:" in l and "into 0 rows" not in l][:5]
         if not r["v"]:
             r["tail"] = log[-300:]
     except subprocess.TimeoutExpired:
