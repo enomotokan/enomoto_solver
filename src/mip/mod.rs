@@ -9,6 +9,7 @@
 
 #[macro_use]
 pub(crate) mod rmcut;
+pub(crate) mod clqstr;
 /// 分枝切除法の LP とやり取りする型 (基底・結果・打ち切り条件)。
 pub(crate) mod lp;
 pub(crate) mod idxset;
@@ -3357,6 +3358,11 @@ fn diag_predump(prob: Option<(&MipProblem, &[crate::presolve::PostsolveStep], &[
     std::process::exit(0);
 }
 
+/// 求解を回すスレッドのスタックの大きさ。再スタートは求解の入れ子の呼び出し (1 段で約 0.2 MB) で、回数の上限は既定で外してある
+/// (NOCONST の `rstmax`) ので、rayon の既定の 2 MB では約 10 回の再スタートであふれて落ちていた (analysis/objub_20261226 の 5 節)。
+/// 使った分しか実メモリは取られない
+pub(crate) const SOLVE_STACK: usize = 256 << 20;
+
 /// 試作 `ENOMOTO_MIP_PERMRACE` (既定では使わない。analysis/robust2_20261114.md の「4」): スレッドを半分ずつに分け、元の問題と
 /// 行・列を並べ替えた同値な問題 ([`permuted_problem`]) を同時に解く。並べ替えると前処理の後の列の順・同点の崩し方・候補の順が
 /// 変わり、流れ (崖のどちら側に落ちるか) が別になる (analysis/robust_20261114.md: 揺れの元は種より並べ替えのほうが大きい)。
@@ -4618,7 +4624,7 @@ fn outer_first(params: &MipParams) -> bool {
 /// 試作 `ENOMOTO_MIP_OBJUB`: 前処理の終わりに知っている一番良い解 (開始解と `kept` の良い方) の値を、元の問題 `p` の目的の列の境界に
 /// 入れた問題と、その値・解 (元の空間)。対象でない・見合わないなら `None`
 fn objub_problem(p: &MipProblem, params: &MipParams, presolved: &Option<Presolved>, kept: Option<&(f64, Vec<f64>)>, plain: bool, secs: f64) -> Option<(MipProblem, f64, Vec<f64>)> {
-    if objub::sole(p).is_none() && !objub::has('m') {
+    if objub::sole(p).is_none() && !objub::any_objective() {
         return None;
     }
     let start = solver::START_SOL.with(|s| s.borrow().clone()).filter(|_| plain).and_then(|x| {
@@ -4639,12 +4645,12 @@ fn objub_problem(p: &MipProblem, params: &MipParams, presolved: &Option<Presolve
     }
     objub::note(u);
     let mut q = p.clone();
-    if !objub::put(&mut q, u) {
+    if !objub::has('p') && !objub::put(&mut q, u) {
         return None;
     }
     // 縮みの見積もりは前処理の後の問題で (なければ元の問題で)。1 列だった目的が別の形になっていたら (`m` でなければ) 測れないので、`k` では採らない
     let est = match presolved {
-        Some(Presolved::Reduced { prob, .. }) => (objub::sole(prob).is_some() || objub::has('m')).then(|| objub::estimate(prob, prob.clone(), Some(u))),
+        Some(Presolved::Reduced { prob, .. }) => (objub::sole(prob).is_some() || objub::any_objective()).then(|| objub::estimate(prob, prob.clone(), Some(u))),
         _ => Some(objub::estimate(p, p.clone(), Some(u))),
     };
     // `k`: これまでの手間 (前処理) と同じだけは後に続くと見て、減る分 (割合 f) がかけ直しの手間 (残る 1 − f) に見合うときだけ
@@ -4655,6 +4661,10 @@ fn objub_problem(p: &MipProblem, params: &MipParams, presolved: &Option<Presolve
             est.map_or("unknown".to_string(), |(f, c, r)| format!("{:.4} of the nonzeros ({c} columns fixed, {r} rows redundant)", f)),
             if go { "presolving again with the bound on the objective" } else { "not used" }
         );
+    }
+    // `p`: 見合うときだけ、決まる境界を元の問題で求めて写す (何も締まらなければかけ直さない)
+    if go && objub::has('p') && !objub::tighten(&mut q, u, params.verbose) {
+        return None;
     }
     go.then_some((q, u, x))
 }

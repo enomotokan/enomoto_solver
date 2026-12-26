@@ -1687,6 +1687,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     tubr_lift_stats: [u64; 2],
     /// 早めの再スタート ([`super::early_restart_on`]): 根のヒューリスティクスの途中で再スタートの判定が通った (残りの根のヒューリスティクスを飛ばす)。
     pub(super) early_restart: bool,
+    /// 試作 `ENOMOTO_MIP_OBJUB` の `c`: 根の途中の判定が通った (次の [`Self::maybe_restart`] で必ず再スタートする)
+    pub(super) objub_due: bool,
     /// 試作 `ENOMOTO_MIP_ERRENS` ([`errens`]): 早めの再スタートに入った後に、サブ MIP の解探しを先に回すかの判定 (この段で 1 回だけ決める) と、決めたときの暫定解
     errens_dec: Option<bool>,
     errens_z0: Option<f64>,
@@ -10323,6 +10325,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         tubr_check: [0; 2],
         tubr_lift_stats: [0; 2],
         early_restart: false,
+        objub_due: false,
         errens_dec: None,
         errens_z0: None,
         er_at: None,
@@ -21502,6 +21505,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             // 試作 `ENOMOTO_MIP_DUALSTACK` ([`super::dualstack`]): 暫定解が良くなったら、再スタートの判定の前に双対を重ねて固定する
                             if self.incumbent.as_ref().map(|(z, _)| *z) != z_before {
                                 self.dualstack_root(root_obj);
+                            }
+                            // 試作 `ENOMOTO_MIP_OBJUB` の `c`: このヒューリスティクスの解で縮みが見合うなら、残りを飛ばして再スタートへ
+                            if !self.early_restart && self.objub_restart_due() {
+                                self.objub_due = true;
+                                self.early_restart = true;
+                                self.er_at.get_or_insert_with(std::time::Instant::now);
                             }
                             // 早めの再スタート (既定で使う。`ENOMOTO_MIP_NO_EARLY_RESTART` で使わない): このヒューリスティクスで暫定解が良くなり、根の被約費用による固定で
                             // 新たに固定された整数列が `ENOMOTO_T_MIP_RESTART_FIRST_FAC` (0.01) 以上なら、残りの根のヒューリスティクスを飛ばして再スタートへ進む
@@ -42991,8 +43000,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// 試作 `ENOMOTO_MIP_OBJUB` の `c`: 良くなった解の値を目的の列の境界に入れると大きく縮むか ([`super::objub::new_shrink`])
-    fn objub_restart_due(&mut self) -> bool {
-        if !super::objub::has('c') || self.params.submip || self.params.sub_outer || self.snap.is_some() || self.pool_tid != 0 || self.params.restarts >= max_restarts(self.p) {
+    pub(super) fn objub_restart_due(&mut self) -> bool {
+        if !super::objub::has('c') || self.time_up() || self.params.submip || self.params.sub_outer || self.snap.is_some() || self.pool_tid != 0 || self.params.restarts >= max_restarts(self.p) {
             return false;
         }
         let z = self.objub_z();
@@ -43007,7 +43016,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     fn maybe_restart(&mut self) -> Option<MipResult> {
         let p = self.p;
-        if !self.force_restart && self.objub_restart_due() {
+        if !self.force_restart && (std::mem::take(&mut self.objub_due) || self.objub_restart_due()) {
             self.force_restart = true;
             let r = self.maybe_restart();
             self.force_restart = false;
@@ -43524,7 +43533,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_OBJUB` の `a`・`k`: 解の値を目的の列の境界にして渡す (刈りの上限でなく解の値そのもの。暫定解を外さないため)
         if super::objub::pre_on() && !self.params.submip {
             let z = self.objub_z();
-            let put = if let Some(j) = super::objub::sole(p) {
+            let put = if super::objub::has('p') {
+                let k = super::objub::apply_to_restart(p, &mut glo, &mut gup, z, self.params.verbose);
+                if self.params.verbose {
+                    eprintln!("MIP: OBJUB p: restart {}: {k} columns tightened by the solution value {z:.10e}", self.params.restarts + 1);
+                }
+                false
+            } else if let Some(j) = super::objub::sole(p) {
                 super::objub::clamp(p.cost[j], &mut glo[j], &mut gup[j], super::objub::col_value(p, j, z))
             } else if let Some((r, b)) = super::objub::row(p, z) {
                 rows.push(r);
