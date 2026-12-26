@@ -11,10 +11,26 @@ python3 run.py 出力.jsonl 真の値.jsonl スレッド 種 秒 MPS...
     solviol 我々の解が元の行を破る
 python3 run.py --one MPS 秒 スレッド 出力.json   (子プロセスの中身)
 """
-import json, os, subprocess, sys, time
+import json, os, re, subprocess, sys, time
 import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOL = 1e-6
+# 機能が実際に働いたかの目印 (ENOMOTO_MIP_LOG=1 の行)。値は当たった行の数
+FEAT = dict(
+    restart=r'MIP: restart \d+ \(',
+    newfix=r'MIP: restart \d+ \([1-9]\d* of',                      # 再スタートで根の固定が新たに入った
+    drop=r'RESTART_DROP_FIXED: columns',                              # 再スタートで列が消えた
+    lcgcarry=r'literal conflicts carried to the restart: [1-9]|learned conflicts carried|of \d+ literal conflicts from before the restart added',
+    cutcarry=r'[1-9]\d* cuts from before the restart (put in the cut pool|added back)',
+    merge=r'MERGEMAP:|merged \d+ parallel rows|twins as orbitopes',
+    comp=r'COMPSPLIT: [2-9]\d* components|COMPSPLIT: \d\d+ components|solving it separately',
+    sym=r'MIP: symmetry: \d+ generators',
+    orbitope=r'full orbitopes|ORBGRP: [1-9]',
+    orbfix=r'orbital fixing \(\d+ generators\): fixed [1-9]|MIP: orbitopes \d+: fixed [1-9]',
+    symrestart=r'HO6_SYMRESTART|orbital fixing after the restart keeps|ORBHIDE',
+    tpre=r'TPRE: keeping the solution',
+    tjit=r'MIP_TJIT: on',
+)
 
 
 def check(lp, x):
@@ -61,6 +77,7 @@ out, tru, th, seed, tl = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], flo
 T = {r['name']: r for r in map(json.loads, open(tru))} if os.path.exists(tru) else {}
 done = {(r['name'], r['th'], r['seed']) for r in map(json.loads, open(out))} if os.path.exists(out) else set()
 import highspy
+from judge import judge  # MF_TRUE_EXTRA の表もここで読む
 for f in sys.argv[6:]:
     n = os.path.basename(f).rsplit('.mps', 1)[0]
     if (n, th, seed) in done: continue
@@ -69,6 +86,8 @@ for f in sys.argv[6:]:
     h = T[n]
     env = {k: v for k, v in os.environ.items() if not k.startswith('ENOMOTO_')}
     env.update(OPENBLAS_NUM_THREADS='1', ENOMOTO_MIP_THREADS=th, ENOMOTO_T_MIP_SEED=seed)
+    for kv in os.environ.get('MF_ENV', '').split():  # 子に渡す ENOMOTO_ 変数 (例 MF_ENV="ENOMOTO_MIP_ORBROWS_CHECK=1")
+        k, v = kv.split('=', 1); env[k] = v
     if os.environ.get('MF_LOG') == '1': env['ENOMOTO_MIP_LOG'] = '1'  # 再スタート・ORBHIDE・MERGEMAP を通ったかを数える
     tmp = f'/tmp/claude-0/s/181840682839/scratchpad/mf_{os.getpid()}.json'
     if os.path.exists(tmp): os.remove(tmp)
@@ -78,6 +97,10 @@ for f in sys.argv[6:]:
         if os.environ.get('MF_LOG') == '1':
             L = (p.stderr or '') + (p.stdout or '')
             r['log'] = {k: L.count(k) for k in ('MIP: restart check', 'ORBHIDE:', 'MERGEMAP:', 'orbitope', 'MIP_ORBROWS_CHECK: BAD')}
+            if os.environ.get('MF_KEEPLOG'): open(f"{os.environ['MF_KEEPLOG']}/{n}_{th}_{seed}.log", 'w').write(L)
+            r['feat'] = {k: len(re.findall(p, L)) for k, p in FEAT.items()}
+            ck = [l for l in L.splitlines() if 'MIP_ORBROWS_CHECK:' in l and 'checked' in l]
+            if ck: r['orbrows'] = ck[-1].strip()[:200]
     except Exception as e:
         r = dict(status='crash', err=repr(e)[:300])
     x = r.pop('x', None); bad = []
@@ -85,13 +108,7 @@ for f in sys.argv[6:]:
     if x is not None and r.get('status') in ('optimal', 'time_limit', 'node_limit'):
         v, o = check(lp, x); r['viol'] = v
         if v > 1e-5: bad.append('solviol')
-    tv = h.get('true'); st = str(r.get('status')).lower()
-    if h['status'] == 'Optimal' and tv is not None:
-        sc = max(1.0, abs(tv))
-        if st == 'optimal' and r['objective'] is not None and r['objective'] > tv + TOL * sc: bad.append('worse')
-        if st == 'infeasible': bad.append('infeas')
-        if r.get('bound') is not None and r['bound'] > tv + TOL * sc: bad.append('bound')
-    elif h['status'] == 'Infeasible' and st == 'optimal': bad.append('infeas')
-    rec = dict(name=n, th=th, seed=seed, tl=tl, highs=h['status'], true=tv, bad=bad, **r)
+    tv, known, jb = judge(n, h, r); bad += jb
+    rec = dict(name=n, th=th, seed=seed, tl=tl, highs=h['status'], true=tv, known=known, bad=bad, **r)
     open(out, 'a').write(json.dumps(rec) + '\n')
     print(n, th, seed, h['status'], f"{h['time']:.1f}s", tv, '|', r.get('status'), r.get('objective'), r.get('bound'), r.get('nodes'), f"{r.get('time', 0):.1f}s", bad or '', flush=True)
