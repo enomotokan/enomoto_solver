@@ -31,6 +31,7 @@ pub(crate) mod scceq;
 // `ENOMOTO_MIP_PAIRROW` (連続列の部分が同じ行の引き算、analysis/pairrow_20261225)
 pub(crate) mod pairrow;
 pub(crate) mod eqlit;
+pub(crate) mod symbrk;
 pub(crate) mod symkeep;
 mod rowidxchk;
 pub(crate) mod rowsym;
@@ -4690,12 +4691,14 @@ fn objub_problem(p: &MipProblem, params: &MipParams, presolved: &Option<Presolve
     }
     objub::note(u);
     let mut q = p.clone();
-    if !objub::has('p') && !objub::put(&mut q, u) {
+    let mut moved = objub::put_kept(&mut q, u);
+    if !moved && !objub::has('p') {
         return None;
     }
-    // 縮みの見積もりは前処理の後の問題で (なければ元の問題で)。1 列だった目的が別の形になっていたら (`m` でなければ) 測れないので、`k` では採らない
+    // 縮みの見積もり: かけ直すのと同じ、元の問題で測る。waihi では、前処理の後の問題からでは大 M の行をまとめ直せず、縮みが見えない
+    // (元の問題からなら 84204 行 → 7455 行、前処理の後の問題からでは非零の 2% だけ)
     let est = match presolved {
-        Some(Presolved::Reduced { prob, .. }) => (objub::sole(prob).is_some() || objub::any_objective()).then(|| objub::estimate(prob, prob.clone(), Some(u))),
+        Some(Presolved::Reduced { prob, .. }) => Some(objub::estimate(prob, p.clone(), Some(u))),
         _ => Some(objub::estimate(p, p.clone(), Some(u))),
     };
     // `k`: これまでの手間 (前処理) と同じだけは後に続くと見て、減る分 (割合 f) がかけ直しの手間 (残る 1 − f) に見合うときだけ
@@ -4708,8 +4711,11 @@ fn objub_problem(p: &MipProblem, params: &MipParams, presolved: &Option<Presolve
         );
     }
     // `p`: 見合うときだけ、決まる境界を元の問題で求めて写す (何も締まらなければかけ直さない)
-    if go && objub::has('p') && !objub::tighten(&mut q, u, params.verbose) {
-        return None;
+    if go && objub::has('p') {
+        moved |= objub::tighten(&mut q, u, params.verbose);
+        if !moved {
+            return None;
+        }
     }
     go.then_some((q, u, x))
 }
@@ -10024,6 +10030,20 @@ pub(crate) fn presolve_for_fold(p: &MipProblem, verbose: bool) -> Option<(MipPro
     }
 }
 
+/// [`objub::estimate`] 用: 軽い前処理 (プロービング・LP・解探しなし) を 1 回かけた問題 (何も減らなければ `q` のまま)。列の番号は変わらない。
+/// 実行不能なら `None`。手間は、前処理の巡の上限 × 非零で数える
+fn light_presolve(q: MipProblem) -> Option<MipProblem> {
+    crate::ticks::add(crate::ticks::PRE, (crate::params::simplex::PRESOLVE_ROUNDS * q.nnz) as u64);
+    let size = (q.m, q.n, q.nnz);
+    let r = presolve_mip(&q, false, false, None);
+    crate::memguard::set_copy(size.0, size.1, size.2);
+    match r {
+        Some(Presolved::Infeasible) => None,
+        Some(Presolved::Reduced { prob, .. }) => Some(prob),
+        None => Some(q),
+    }
+}
+
 fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs: Option<f64>, depth: u32) -> Option<Presolved> {
     // 診断 `ENOMOTO_MIP_DYNCOUNT` ([`dyncount::PRE_US`]): 入口から要約までの時間
     let dc_t0 = std::time::Instant::now();
@@ -11861,12 +11881,14 @@ fn tighten_vubs(prob: &mut MipProblem, verbose: bool) -> Option<usize> {
 /// - 診断 `ENOMOTO_MIP_VBCLQ_PRE_CUTOFF=<値>` (元の問題の目的の値。解は持たない、上限だけ。VB01 の解より良ければこちら)。
 /// 解があれば [`VBCLQ_E_SOL`] に置き、前処理の後で開始解にする。境界を変えた列の数を返す。解が目的の最小値に届いて最適と証明できたら
 /// [`FEAS_FJ_SOL`] に置いて `usize::MAX` を返す (問題は変えない)
-/// `ENOMOTO_MIP_VBCLQ_E_ONCE` (2026-12-26 から既定、`=0` で前の形。analysis/rootwaste_20261226 の 5 節、HEAD5 の依頼): 同じ求解の前処理で
+/// 試作 `ENOMOTO_MIP_VBCLQ_E_ONCE` (既定は切、`=1` で使う。analysis/rootwaste_20261226 の 5 節、HEAD5 の依頼): 同じ求解の前処理で
 /// [`presolve_vbclq_e`] を一度回して解なし (VB01 の解も与えた打ち切り値もない) だったら、前処理のかけ直しでは回さない。
 /// neos-4532248-waihi 1T では、PRELCG の 1 回目が境界を 1 つ締めた後のかけ直しで VB01 がもう一度 21.5 秒回り、また解なしだった
-/// (1 回目 26.7 秒、固定の数 15464 と 15461 でほとんど同じ問題)
+/// (1 回目 26.7 秒、固定の数 15464 と 15461 でほとんど同じ問題)。
+/// 前処理の後の行・列・非零は切と同じだが、続く PRELCG の回の予算が経過の手間で決まるので短くなり (waihi で 2.845e10 → 1.430e9 tick)、
+/// 木に持ち越す学んだ衝突が 1598 → 808 本に変わる。重複した仕事を減らすだけではないので既定にしない (HEAD5 の判断、既定化は利用者に伺う)
 fn vbclq_e_once() -> bool {
-    env_def!("ENOMOTO_MIP_VBCLQ_E_ONCE", "1").is_some()
+    env_str!("ENOMOTO_MIP_VBCLQ_E_ONCE").is_some_and(|v| v != "0" && v != "off")
 }
 
 fn presolve_vbclq_e(prob: &mut MipProblem, verbose: bool, secs: f64) -> usize {
@@ -15538,6 +15560,11 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
     let cancel = tunable!("ENOMOTO_T_MIP_SPARSIFY_CANCEL", 1usize, usize) != 0;
     // 行の最小の係数の下からの見積もり (書き換えで消えた係数の分は戻さない)
     let mut rmin: Vec<f64> = if cancel { r.iter().map(|row| row.values().fold(f64::INFINITY, |m, v| m.min(v.abs()))).collect() } else { Vec::new() };
+    // 前処理から引き継いだ行の誤差 ([`crate::presolve::rowerr`]、誤差のある行がなければ `None` で何もしない)。書き換えた行は指紋が変わって表から外れるので、
+    // 等式の誤差の倍率倍を足して入れ直す (fuzz_frac の種 8804: 誤差 7e-5 の行がここで書き換わり、LCG が正しい点を「解なし」と閉じた)
+    let mut errs: Option<Vec<f64>> = (crate::presolve::rowerr::any() && tunable!("ENOMOTO_T_ROWERR_SPARSIFY", 1usize, usize) != 0)
+        .then(|| rows.iter().map(|row| crate::presolve::rowerr::get(row.iter().copied())).collect::<Vec<f64>>())
+        .filter(|v| v.iter().any(|&e| e > 0.0));
     let maxb = |j: usize| col_lo[j].abs().max(col_up[j].abs());
     let fin = |x: f64| if x.is_finite() { x } else { 0.0 };
     let mut count = 0usize;
@@ -15611,7 +15638,12 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
             if let Some(b) = pb.as_deref_mut().filter(|_| want_b) {
                 let (scale, num) = best_scale(&ps, 0);
                 if num >= 1 {
-                    if let Some(row) = proprow::combine(cr, &re, scale, rhs, row_lo[cand], row_up[cand], is_int, col_lo, col_up) {
+                    if let Some(mut row) = proprow::combine(cr, &re, scale, rhs, row_lo[cand], row_up[cand], is_int, col_lo, col_up) {
+                        if let Some(er) = &errs {
+                            let t = er[cand] + scale.abs() * er[e];
+                            row.1 -= t;
+                            row.2 += t;
+                        }
                         b.push(row);
                     }
                 }
@@ -15686,6 +15718,9 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
             if let Some(o) = ops.as_deref_mut() {
                 o.push((row, e, scale));
             }
+            if let Some(er) = &mut errs {
+                er[row] += scale.abs() * er[e];
+            }
             if debug {
                 eprintln!("MIP:   sparsify(highs) row {row} (len {}, [{}, {}]) by equation {e} (len {}, = {rhs}) x {scale}", r[row].len(), row_lo[row], row_up[row], re.len());
             }
@@ -15715,6 +15750,12 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
         if changed[i] {
             let mut v: Vec<(usize, f64)> = row.into_iter().collect();
             v.sort_unstable_by_key(|x| x.0);
+            if let Some(er) = &errs {
+                // 1 列だけになった行は表に入れられないので、辺を誤差の分だけ緩める
+                let t = crate::presolve::rowerr::tag(&v, er[i]);
+                row_lo[i] -= t;
+                row_up[i] += t;
+            }
             rows[i] = v;
         }
     }

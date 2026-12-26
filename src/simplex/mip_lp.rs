@@ -329,7 +329,8 @@ pub(crate) fn rootlp_safebd_on() -> bool {
 
 /// [`rootlp_safebd_on`] の下界の置き場 (行の数, 下界 (LP の座標、定数を含む)) の最大。同じ LP の写し (尺度つき・同時実行の別スレッドの二段解法
 /// など) の下界はどれも同じ LP の最適値の下界なので、最大を採ってよい。写しを解く別スレッドにも [`SafebdScope`] で渡す
-pub(crate) type SafebdSink = Arc<std::sync::Mutex<Option<(usize, f64)>>>;
+/// 3 つ目は、行の右辺の丸めで下界が動きうる幅 ([`TwoStageLp::rhs_round`])
+pub(crate) type SafebdSink = Arc<std::sync::Mutex<Option<(usize, f64, f64)>>>;
 
 thread_local! {
     /// [`rootlp_safebd_on`]: このスレッドの求解が時間・反復の上限で止まったら下界を記録する置き場 (なければ記録しない)
@@ -357,13 +358,13 @@ pub(crate) fn take_stop_rc() -> Option<(usize, f64, Vec<f64>)> {
     STOP_RC.with(|c| c.borrow_mut().take())
 }
 
-/// [`safebd_push`] の記録をやめて前の置き場に戻し、記録した下界の最大 (行の数, 下界 (LP の座標、定数を含む)) を返す
-pub(crate) fn safebd_pop(prev: Option<SafebdSink>) -> Option<(usize, f64)> {
+/// [`safebd_push`] の記録をやめて前の置き場に戻し、記録した下界の最大 (行の数, 下界 (LP の座標、定数を含む), 右辺の丸めの幅) を返す
+pub(crate) fn safebd_pop(prev: Option<SafebdSink>) -> Option<(usize, f64, f64)> {
     SAFEBD_SINK.with(|c| c.replace(prev)).and_then(|s| *s.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
-/// [`rootlp_safebd_on`]: 記録をやめ、記録した下界の最大 (行の数, 下界) を返す (別スレッドの写しが後から書いても、もう読まない)
-pub(crate) fn safebd_end() -> Option<(usize, f64)> {
+/// [`rootlp_safebd_on`]: 記録をやめ、記録した下界の最大 (行の数, 下界, 右辺の丸めの幅) を返す (別スレッドの写しが後から書いても、もう読まない)
+pub(crate) fn safebd_end() -> Option<(usize, f64, f64)> {
     SAFEBD_SINK.with(|c| c.borrow_mut().take()).and_then(|s| *s.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
@@ -391,10 +392,10 @@ impl Drop for SafebdScope {
 }
 
 /// 置き場に下界を足す (同じ行の数の値との最大)
-fn safebd_record(s: &SafebdSink, m: usize, lb: f64) {
+fn safebd_record(s: &SafebdSink, m: usize, lb: f64, round: f64) {
     let mut g = s.lock().unwrap_or_else(|e| e.into_inner());
-    if !g.is_some_and(|(m0, v0)| m0 == m && v0 >= lb) {
-        *g = Some((m, lb));
+    if !g.is_some_and(|(m0, v0, _)| m0 == m && v0 >= lb) {
+        *g = Some((m, lb, round));
     }
 }
 
@@ -1032,6 +1033,69 @@ fn scaled_copy_of(lo: &[f64], up: &[f64], cost: &[f64], rows: &[Vec<(usize, f64)
             lp
         }
     }
+}
+
+/// `ENOMOTO_MIP_SB_FRESH_LU` (2026-12-26 から既定、`=0`・`off` で前の形。analysis/rootwaste_20261226 の 10 節、HEAD5 の依頼): 強分枝の子の LP は、
+/// 保存した親の状態に戻してから解く。親の LU の Forrest-Tomlin の更新が上限 (`ENOMOTO_T_MIP_LU_MAX_UPD`、64) 以上だと LU を渡さず、
+/// 子ごとに親の基底を一から分解し直していた (neos-873061 1T の 2 つ目のノードで 82 本、強分枝 116 秒のうち分解が大半)。
+/// 強分枝の間 ([`SbFreshGuard`])、子の warm start が親の基底を一から分解したら、分解したての LU と分解の手間を控え、次の子からは
+/// 同じ基底・同じ行列 (列の中身の鍵) のときに分解の代わりにその写しを使い、同じ手間を数える。LU も手間も一から分解したときと同じなので道筋は変わらない
+pub(crate) fn sb_fresh_on() -> bool {
+    env_def!("ENOMOTO_MIP_SB_FRESH_LU", "1").is_some()
+}
+
+thread_local! {
+    /// 強分枝の間か ([`SbFreshGuard`]) と、控えた分解したての LU
+    static SB_FRESH_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static SB_FRESH: std::cell::RefCell<Option<sid::FreshLu>> = const { std::cell::RefCell::new(None) };
+}
+
+/// 強分枝の間だけ [`sb_fresh_on`] の控えを使う印 (作ると立て、落とすと消して控えも捨てる)
+pub(crate) struct SbFreshGuard(bool);
+
+impl SbFreshGuard {
+    pub(crate) fn new() -> Self {
+        let on = sb_fresh_on();
+        if on {
+            SB_FRESH_ACTIVE.with(|a| a.set(true));
+            SB_FRESH.with(|f| *f.borrow_mut() = None);
+        }
+        SbFreshGuard(on)
+    }
+}
+
+impl Drop for SbFreshGuard {
+    fn drop(&mut self) {
+        if self.0 {
+            SB_FRESH_ACTIVE.with(|a| a.set(false));
+            SB_FRESH.with(|f| *f.borrow_mut() = None);
+            sid::set_fresh_in(None);
+            sid::set_fresh_capture(false);
+        }
+    }
+}
+
+/// LU を渡せない warm start の前 (基底 `b`): 控えが同じ基底なら渡し、なければ分解したてを控えるよう頼む
+fn sb_fresh_arm(b: &[usize]) {
+    if !SB_FRESH_ACTIVE.with(|a| a.get()) {
+        return;
+    }
+    SB_FRESH.with(|f| match &*f.borrow() {
+        Some(c) if c.0.as_slice() == b => sid::set_fresh_in(Some(c.clone())),
+        _ => sid::set_fresh_capture(true),
+    });
+}
+
+/// 求解の後: 控えを頼んで分解したてが出ていれば置き、使わなかった渡し・頼みを消す
+fn sb_fresh_after() {
+    if !SB_FRESH_ACTIVE.with(|a| a.get()) {
+        return;
+    }
+    if let Some(c) = sid::take_fresh_out() {
+        SB_FRESH.with(|f| *f.borrow_mut() = Some(c));
+    }
+    sid::set_fresh_in(None);
+    sid::set_fresh_capture(false);
 }
 
 /// `ENOMOTO_MIP_G5SEQ_SCALE` (2026-12-02 から既定、`=0`・`off` で使わない。analysis/scalerace_20261201): G5SEQ (1 スレッドの基底のない大きい求解) で、二段解法が上限 L に
@@ -3047,6 +3111,15 @@ impl TwoStageLp {
         lb - (terms as f64 + 1.0) * eps * mag
     }
 
+    /// 行の右辺に乗る丸めで、双対値 `y` の下界が動きうる幅 `4ε Σ |y_i b_i|` (`crate::mip::solver` の `lp_bound_rounded` と同じ見積り)
+    fn rhs_round(&self, y: &[f64]) -> f64 {
+        let s: f64 = (0..self.rows.len().min(y.len()))
+            .map(|i| (y[i] * if y[i] > 0.0 { self.row_lo[i] } else { self.row_up[i] }).abs())
+            .filter(|t| t.is_finite())
+            .sum();
+        4.0 * f64::EPSILON * s
+    }
+
     /// 本体の標準形 `A x = b, lb <= x <= ub` で、行の乗数 `y` が実行不能を示すか (Farkas: `y·b` が箱の上の `(A^T y)·x` の範囲の外)。
     /// 無限の境界の向きの `A^T y` の成分は `1e-9 (1 + max |y|)` 以下なら 0 とみなす ([`Self::std_lower_bound`] と同じ)
     fn std_farkas_ok(&self, y: &[f64]) -> bool {
@@ -4627,15 +4700,18 @@ impl TwoStageLp {
                         if c.lu.update_count() < 128 {
                             crate::mip::dyncount::inc(crate::mip::dyncount::LU_UPD_64_127);
                         }
-                        sid::set_warm_lu(None)
+                        sid::set_warm_lu(None);
+                        sb_fresh_arm(&b);
                     }
                     Some(_) => {
                         sid::xcount("n_diffb");
-                        sid::set_warm_lu(None)
+                        sid::set_warm_lu(None);
+                        sb_fresh_arm(&b);
                     }
                     None => {
                         sid::xcount("n_nocache");
-                        sid::set_warm_lu(None)
+                        sid::set_warm_lu(None);
+                        sb_fresh_arm(&b);
                     }
                 }
                 // 打ち切られた求解の続き (`resume_nb`) なら止まったときの置き場所、それ以外は前回の解から
@@ -4718,6 +4794,7 @@ impl TwoStageLp {
             sid::request_stop_state(false);
         }
         let last_lu = sid::take_last_lu();
+        sb_fresh_after();
         let last_d = sid::take_last_d();
         if env_str!("ENOMOTO_MIP_DEBUG_LP2").is_some() {
             eprintln!("TSLP2 r={} st={:?} duals={} last_lu={} last_dse={} stop={stop:?}", r.is_some(), r.as_ref().map(|x| x.status.clone()), duals.is_some(), last_lu.is_some(), last_dse.as_ref().map(|w| w.len()).unwrap_or(0));
@@ -4828,7 +4905,7 @@ impl TwoStageLp {
                         eprintln!("SAFEBD: {stop:?} after {} iterations; Lagrangian bound {lb:.10e} (duals {})", self.iters, yb.len());
                     }
                     if lb.is_finite() {
-                        safebd_record(sink, self.rows.len(), lb);
+                        safebd_record(sink, self.rows.len(), lb, self.rhs_round(&yb));
                         // 試作 `ENOMOTO_MIP_SBLPP` (既定は切): 下界を作った y の被約費用を、強分枝の共通の締めに渡す ([`take_stop_rc`])
                         if env_str!("ENOMOTO_MIP_SBLPP").is_some() && yb.len() == self.rows.len() {
                             let d = self.reduced_costs_for(&yb);
@@ -5969,7 +6046,7 @@ mod tests {
                     continue;
                 }
                 checks += 1;
-                if let Some((mm, v)) = lb {
+                if let Some((mm, v, _)) = lb {
                     assert_eq!(mm, m);
                     finite += 1;
                     assert!(v <= z + 1e-9 * (1.0 + z.abs()), "bound {v:.12e} above the optimum {z:.12e} (n {n}, m {m}, cap {k})");

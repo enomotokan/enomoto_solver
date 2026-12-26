@@ -1,0 +1,71 @@
+全 256 段の行あり 250 終わりあり 250 うち時間切れ 155 段の行なし ['decomp2', 'fhnw-binpack4-48', 'markshare_4_0', 'markshare2', 'neos-3004026-krka', 'ns1116954']
+前処理の終わりの固定 >=10%:112 >=25%:76 >=50%:45 >=75%:21 >=90%:8 中央 0.081
+時間切れ 155
+  終わりの固定 (前処理の分も含む) >=10%:78 >=25%:50 >=50%:29 >=75%:10 >=90%:4
+  前処理の後に固定 (late) >=10%:7 >=25%:2 >=50%:0 >=75%:0 >=90%:0
+  消えるはずの行 >=10%:7 >=25%:0 >=50%:0 >=75%:0 >=90%:0
+  消える非零 >=10%:10 >=25%:5 >=50%:0 >=75%:0 >=90%:0
+それ以外 95
+  終わりの固定 (前処理の分も含む) >=10%:67 >=25%:53 >=50%:28 >=75%:18 >=90%:10
+  前処理の後に固定 (late) >=10%:25 >=25%:15 >=50%:6 >=75%:2 >=90%:1
+  消えるはずの行 >=10%:18 >=25%:8 >=50%:4 >=75%:1 >=90%:0
+  消える非零 >=10%:31 >=25%:22 >=50%:12 >=75%:6 >=90%:4
+
+時間切れで late か gone が 25% 以上
+問題 | n | 前処理の固定 | 終わりの固定 | late | 行 | 消える行 | 残る非零 | 再スタート | 除去 | RSS | ノード
+neos-860300 1385 0.12 0.38 0.30 567 0.00 0.70 0 {} 338 341 [('end', '16.28', '0.1941', '12.73', 'estimated', 'false')]
+neos-4413714-turia 190402 0.00 0.96 0.27 3039 0.04 0.70 1 {'not used (implications carried)': 1} 1176 587 [('end', '43.53', '0.1634', '12.19', 'measured', 'false')]
+
+時間切れで前処理の固定が 50% 以上
+supportcase12 751581 0.90 late 0.00 RSS 1768 ノード 206
+highschool1-aigio 320404 0.91 late 0.00 RSS 1749 ノード 2
+radiationm40-10-02 172013 0.88 late 0.00 RSS 786 ノード 601
+proteindesign121hz512p9 159145 0.51 late 0.03 RSS 1365 ノード 306
+roi5alpha10n8 106150 0.72 late 0.00 RSS 1258 ノード 548
+square47 95030 0.62 late 0.00 RSS 3241 ノード 0
+square41 62234 0.62 late 0.00 RSS 1600 ノード 0
+rail507 63019 0.59 late 0.00 RSS 644 ノード 801
+fast0507 63009 0.59 late 0.00 RSS 577 ノード 1202
+radiationm18-12-05 40623 0.87 late 0.00 RSS 288 ノード 4930
+map10 46345 0.61 late 0.00 RSS 440 ノード 127
+map16715-04 46345 0.61 late 0.00 RSS 421 ノード 43
+cryptanalysiskb128n5obj14 48950 0.54 late 0.00 RSS 578 ノード 4
+cryptanalysiskb128n5obj16 48950 0.54 late 0.00 RSS 573 ノード 4
+atlanta-ip 37053 0.55 late 0.00 RSS 415 ノード 128
+neos-5093327-huahum 38720 0.50 late 0.00 RSS 489 ノード 101
+brazil3 23968 0.72 late 0.00 RSS 336 ノード 1066
+app1-2 26871 0.58 late 0.01 RSS 340 ノード 763
+lectsched-5-obj 21805 0.67 late 0.00 RSS 483 ノード 3813
+supportcase40 16440 0.69 late 0.00 RSS 320 ノード 13968
+traininstance2 12890 0.80 late 0.00 RSS 181 ノード 7801
+rocII-5-11 11523 0.82 late 0.02 RSS 227 ノード 11143
+traininstance6 10218 0.88 late 0.00 RSS 129 ノード 18270
+rocI-4-11 6839 0.80 late 0.00 RSS 124 ノード 16166
+neos-5107597-kakapo 3114 0.50 late 0.01 RSS 124 ノード 6432
+neos-4954672-berkel 1533 0.59 late 0.00 RSS 175 ノード 16741
+
+再スタートで固定が増えて残っている (最後の段の始まりの固定 fs - f0 >= 10%)
+mushroom-best time_limit 8468 f0 0.00 fs 0.96 f1 0.96 残る非零 1.00 k 1 {'not used (symmetry tables)': 1} RSS 318 秒 300
+neos-4413714-turia time_limit 190402 f0 0.00 fs 0.95 f1 0.96 残る非零 0.70 k 1 {'not used (implications carried)': 1} RSS 1176 秒 300
+p200x1188c optimal 2376 f0 0.00 fs 0.95 f1 0.95 残る非零 0.99 k 1 {'columns': 1} RSS 80 秒 4
+mas76 optimal 151 f0 0.01 fs 0.54 f1 0.54 残る非零 0.98 k 3 {'not used (symmetry tables)': 1, 'not used (pseudocosts carried)': 2} RSS 76 秒 27
+blend2 optimal 316 f0 0.16 fs 0.60 f1 0.62 残る非零 0.94 k 1 {'not used (implications carried)': 1} RSS 0 秒 1
+neos-1456979 optimal 4605 f0 0.00 fs 0.44 f1 0.47 残る非零 0.94 k 1 {'not used (pseudocosts carried)': 1} RSS 212 秒 191
+mik-250-20-75-4 optimal 270 f0 0.01 fs 0.39 f1 0.39 残る非零 1.00 k 1 {'not used (pseudocosts carried)': 1} RSS 81 秒 7
+mas74 time_limit 151 f0 0.01 fs 0.31 f1 0.36 残る非零 0.91 k 1 {'not used (symmetry tables)': 1} RSS 171 秒 300
+n3div36 time_limit 22120 f0 0.00 fs 0.28 f1 0.29 残る非零 0.99 k 2 {'not used (pseudocosts carried)': 2} RSS 481 秒 300
+irp optimal 20315 f0 0.06 fs 0.32 f1 0.78 残る非零 0.31 k 1 {'not used (implications carried)': 1} RSS 438 秒 29
+gmu-35-40 time_limit 772 f0 0.15 fs 0.38 f1 0.53 残る非零 0.73 k 3 {'not used (implications carried)': 1, 'not used (pseudocosts carried)': 2} RSS 154 秒 300
+sp98ar time_limit 15085 f0 0.00 fs 0.21 f1 0.28 残る非零 0.90 k 1 {'not used (pseudocosts carried)': 1} RSS 297 秒 300
+swath3 time_limit 6346 f0 0.01 fs 0.22 f1 0.22 残る非零 1.00 k 4 {'not used (implications carried)': 1, 'not used (pseudocosts carried)': 3} RSS 679 秒 300
+gmu-35-50 time_limit 1107 f0 0.14 fs 0.34 f1 0.35 残る非零 0.98 k 2 {'not used (implications carried)': 2} RSS 446 秒 300
+tr12-30 time_limit 1080 f0 0.04 fs 0.17 f1 0.18 残る非零 1.00 k 1 {'not used (pseudocosts carried)': 1} RSS 140 秒 300
+neos-4338804-snowy time_limit 1344 f0 0.02 fs 0.14 f1 0.14 残る非零 1.00 k 2 {'not used (pseudocosts carried)': 2} RSS 109 秒 300
+uct-subprob time_limit 2090 f0 0.06 fs 0.18 f1 0.18 残る非零 1.00 k 1 {'not used (pseudocosts carried)': 1} RSS 151 秒 300
+drayage-25-23 optimal 4421 f0 0.76 fs 0.88 f1 0.93 残る非零 0.71 k 1 {'not used (implications carried)': 1} RSS 0 秒 2
+
+再スタートの見積もり (最後の判断)
+判断あり 83 する 8 しない 75
+  しない: 縮み < 0.1 50 縮み >= 0.1 [('air05', '52.49', '0.1190', '12.06'), ('app1-1', '17.90', '0.2838', '14.19'), ('drayage-25-23', '0.00', '0.3864', '0.45'), ('exp-1-500-5-5', '1.95', '0.2400', '1.92'), ('eilA101-2', '224.42', '0.1300', '52.87'), ('h80x6320d', '6.98', '0.7697', '6.47'), ('irp', '4.73', '0.6393', '3.40'), ('mc11', '0.47', '0.1318', '0.75'), ('mik-250-20-75-4', '0.56', '0.4000', '0.38'), ('mzzv11', '25.73', '0.4139', '22.20'), ('neos-1582420', '10.14', '0.3490', '6.75'), ('neos-2978193-inde', '11.97', '0.1250', '5.09'), ('neos-3083819-nubu', '1.14', '0.6373', '1.06'), ('neos-4413714-turia', '43.53', '0.1634', '12.19'), ('neos-4763324-toguru', '223.59', '0.1055', '56.39'), ('neos-860300', '16.28', '0.1941', '12.73'), ('neos-957323', '6.67', '0.2590', '2.97'), ('nu25-pr12', '1.68', '0.2288', '1.49'), ('pg', '2.36', '0.2300', '2.03'), ('uccase12', '192.25', '0.2971', '84.86'), ('beavma', '0.19', '0.4825', '0.16'), ('dcmulti', '1.17', '0.2568', '0.74'), ('fiber', '0.37', '0.6520', '0.30'), ('khb05250', '0.48', '0.5000', '0.44'), ('qnet1', '1.34', '0.1524', '1.26')]
+
+除去の見送り Counter({'not used (pseudocosts carried)': 44, 'not used (implications carried)': 10, 'columns': 3, 'not used (symmetry tables)': 3}) 再スタートあり 46 回 60
