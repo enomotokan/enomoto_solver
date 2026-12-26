@@ -1,0 +1,135 @@
+| 問題 | T | 種 | 腕 | 秒 | 状態 | 根のLP | 木の前の下界 | 終わりの下界 | 最後の値 | 初解(秒,値) | 最適値+3% | 最適値 | ノード | 最適後のノード | 再スタート |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| csched007 | 1 | 1 | highs | 600 | Time limit | 269.3 | 269.3 | 326.0 | 354.0 | 53.4, 579 | 439.6 | - | 58456 | - | 4 |
+| csched007 | 1 | 1 | ours | 600 | time_limit | 269.3 | 294.8 | 307.0 | - | - | - | - | 212663 | - | 0 |
+| csched007 | 1 | 2 | highs | 600 | Time limit | 269.3 | 269.3 | 323.0 | 356.0 | 105.3, 564 | 339.7 | - | 50440 | - | 4 |
+| csched007 | 1 | 2 | ours | 600 | time_limit | 269.3 | 297.5 | 313.0 | 403.0 | 242.8, 468 | - | - | 196243 | - | 1 |
+| csched007 | 4 | 1 | highs | 556 | Optimal | 269.3 | 269.3 | 351.0 | 351.0 | 16.3, 432 | 178.1 | 185.7 | 85327 | 38499 | 4 |
+| csched007 | 4 | 1 | ours | 376 | optimal | 269.3 | 297.9 | 351.0 | 351.0 | 16.1, 502 | 32.6 | 36.0 | 196259 | - | 1 |
+| csched007 | 4 | 2 | highs | 457 | Optimal | 269.3 | 269.3 | 351.0 | 351.0 | 57.0, 485 | 142.7 | 305.5 | 74117 | 14802 | 4 |
+| csched007 | 4 | 2 | ours | 536 | optimal | 269.3 | 299.6 | 351.0 | 351.0 | 15.2, 514 | 60.2 | 153.6 | 209397 | - | 1 |
+| csched008 | 1 | 1 | highs | 139 | Optimal | 171.0 | 171.0 | 173.0 | 173.0 | 36.7, 181 | 76.1 | 94.6 | 14451 | 4980 | 2 |
+| csched008 | 1 | 1 | ours | 600 | time_limit | 171.0 | 171.0 | 171.0 | 173.0 | 42.9, 186 | 91.8 | 185.5 | 79989 | - | 1 |
+| csched008 | 1 | 2 | highs | 150 | Optimal | 171.0 | 171.0 | 173.0 | 173.0 | 3.3, 190 | 13.7 | 86.9 | 17865 | 5797 | 2 |
+| csched008 | 1 | 2 | ours | 600 | time_limit | 171.0 | 171.0 | 172.0 | 173.0 | 28.4, 186 | 54.1 | 321.2 | 63318 | - | 3 |
+| csched008 | 4 | 1 | highs | 600 | Time limit | 171.0 | 171.0 | 172.0 | 173.0 | 5.2, 188 | 30.4 | 213.2 | 124758 | 67541 | 5 |
+| csched008 | 4 | 1 | ours | 449 | optimal | 171.0 | 171.0 | 173.0 | 173.0 | 20.2, 186 | 42.1 | 109.3 | 126191 | - | 1 |
+| csched008 | 4 | 2 | highs | 600 | Time limit | 171.0 | 171.0 | 172.0 | 173.0 | 5.6, 190 | 29.9 | 105.5 | 111128 | 86839 | 4 |
+| csched008 | 4 | 2 | ours | 567 | optimal | 171.0 | 171.0 | 173.0 | 173.0 | 25.9, 187 | 74.5 | 232.8 | 96350 | - | 3 |
+
+## csched007 1 T 種 1
+  - dual proofs and conflicts 1041 (conflicts added 0 (from proofs 1950), Farkas 1937, pruned 3215 nodes, tightened 2430956 bounds, rejected as numerically unreliable 0)
+  - literal conflicts: added 2865, in pool 156 (aged out 2709), pruned 192 nodes, tightened 1322 bounds
+  - literal conflict pool: live 156 len avg 18.7
+  - CONFBUMP diag (tid 0): analyses with bumps 2296, mean length 141.20, without conflict 0 (bumps 0), longer than max length 2 537; hist
+  - LCGBANK leaves: infeasible 5076 objlim 0; this thread infeasible 5076 with objective reasoning used 0 / failed by it 0
+  - r3 checks 209256 effective 0 in
+  - LCGBANK node: mode Some('6') closed 5086 weight 1.0249e-3 to LCG 0.0000e0;
+  - cut pool propagation: calls 1000, pruned 0 nodes, tightened 0 bounds
+  - CLAUSELEN tree->lcg send: candidates 182 global 107 check 0.003s sent 107 added_1T 0
+  - inference: branchings counted 212662, mean bound changes after a branching 5.65 (
+  - node rows adapt (NODEROWS_ADAPT): leaves infeasible 5076 bound 0 (share 0.9998, f now
+  - PRELCG tree: clauses passed 0 skipped 0 left in the queue 0; with the carry mark in the tree pool: added 0 used 0
+  - SMS: 0 machines (0 jobs), 0 position rows added
+## csched007 1 T 種 2
+  - dual proofs and conflicts 51 (conflicts added 0 (from proofs 15128), Farkas 26, pruned 169 nodes, tightened 1110299 bounds, rejected as numerically unreliable 0)
+  - literal conflicts: added 16806, in pool 1093 (aged out 15713), pruned 282 nodes, tightened 5468 bounds
+  - literal conflict pool: live 1093 len avg 27.2
+  - CONFBUMP diag (tid 0): analyses with bumps 15563, mean length 113.47, without conflict 0 (bumps 0), longer than max length 0 537; hist
+  - LCGBANK leaves: infeasible 3069 objlim 14281; this thread infeasible 674 with objective reasoning used 518 / failed by it 1
+  - r3 checks 87297 effective 0 in
+  - LCGBANK node: mode Some('6') closed 13821 weight 2.3627e-3 to LCG 0.0000e0;
+  - cut pool propagation: calls 176709, pruned 201 nodes, tightened 252817 bounds
+  - CLAUSELEN tree->lcg send: candidates 996 global 990 check 0.006s sent 990 added_1T 0
+  - inference: branchings counted 196241, mean bound changes after a branching 15.02 (
+  - node rows adapt (NODEROWS_ADAPT): leaves infeasible 674 bound 13086 (share 0.0490, f now
+  - PRELCG tree: clauses passed 0 skipped 0 left in the queue 0; with the carry mark in the tree pool: added 0 used 0
+  - SMS: 0 machines (0 jobs), 0 position rows added (SMSRESTART: after restart 1)
+## csched007 4 T 種 1
+  - dual proofs and conflicts 570 (conflicts added 1 (from proofs 25830), Farkas 105, pruned 2013 nodes, tightened 737216 bounds, rejected as numerically unreliable 0)
+  - literal conflicts: added 39178, in pool 2469 (aged out 36709), pruned 273 nodes, tightened 8205 bounds
+  - literal conflict pool: live 2469 len avg 28.6
+  - CONFBUMP diag (tid 0): analyses with bumps 26754, mean length 121.81, without conflict 38 (bumps 25929), longer than max length 279 537; hist
+  - LCGBANK leaves: infeasible 10624 objlim 82314; this thread infeasible 2523 with objective reasoning used 1300 / failed by it 0
+  - r3 checks 49052 effective 0 in
+  - LCGBANK node: mode Some('6') closed 0 weight 0.0000e0 to LCG 0.0000e0;
+  - cut pool propagation: calls 100869, pruned 119 nodes, tightened 80832 bounds
+  - CLAUSELEN tree->lcg send: candidates 205 global 177 check 0.002s sent 177 added_1T 0
+  - LCGTHREAD: {"lcg_secs": 4.897, "conflicts": 3787, "restarts": 19, "rounds": 29, "learned": 2858, "solutions": 0, "closed_at": null, "unknown_leaves": 0, "leaf_lps": 62, "leaf_lp_secs": 0.070, "tree_clauses": 2858, "tree_sols": 0, "ticks": 6409340548, "leaf_proofs": 39, "leaf_closed_noproof": 23, "p_lcg": 0.0000e0, "p_tree": 3.6066e3, "t_lcg": 4.897, "t_tree": 1416.259,
+  - inference: branchings counted 206568, mean bound changes after a branching 43.89 (
+  - node rows adapt (NODEROWS_ADAPT): leaves infeasible 2525 bound 22828 (share 0.1018, f now
+  - PRELCG tree: clauses passed 0 skipped 0 left in the queue 0; with the carry mark in the tree pool: added 0 used 0
+  - SMS: 0 machines (0 jobs), 0 position rows added (SMSRESTART: after restart 1)
+## csched007 4 T 種 2
+  - dual proofs and conflicts 878 (conflicts added 1 (from proofs 25882), Farkas 214, pruned 2483 nodes, tightened 954635 bounds, rejected as numerically unreliable 0)
+  - literal conflicts: added 37335, in pool 2931 (aged out 34404), pruned 256 nodes, tightened 7867 bounds
+  - literal conflict pool: live 2931 len avg 25.4
+  - CONFBUMP diag (tid 0): analyses with bumps 26945, mean length 117.70, without conflict 69 (bumps 49929), longer than max length 313 537; hist
+  - LCGBANK leaves: infeasible 12243 objlim 85370; this thread infeasible 3136 with objective reasoning used 1058 / failed by it 0
+  - r3 checks 51811 effective 0 in
+  - LCGBANK node: mode Some('6') closed 0 weight 0.0000e0 to LCG 0.0000e0;
+  - cut pool propagation: calls 106908, pruned 199 nodes, tightened 85720 bounds
+  - CLAUSELEN tree->lcg send: candidates 86 global 85 check 0.001s sent 85 added_1T 0
+  - LCGTHREAD: {"lcg_secs": 2.896, "conflicts": 5000, "restarts": 27, "rounds": 50, "learned": 815, "solutions": 0, "closed_at": null, "unknown_leaves": 0, "leaf_lps": 41, "leaf_lp_secs": 0.054, "tree_clauses": 815, "tree_sols": 0, "ticks": 3941906681, "leaf_proofs": 41, "leaf_closed_noproof": 0, "p_lcg": 0.0000e0, "p_tree": 3.9203e3, "t_lcg": 2.896, "t_tree": 2060.460,
+  - inference: branchings counted 213591, mean bound changes after a branching 46.54 (
+  - node rows adapt (NODEROWS_ADAPT): leaves infeasible 3136 bound 24028 (share 0.1161, f now
+  - PRELCG tree: clauses passed 0 skipped 0 left in the queue 0; with the carry mark in the tree pool: added 0 used 0
+  - SMS: 0 machines (0 jobs), 0 position rows added (SMSRESTART: after restart 1)
+## csched008 1 T 種 1
+  - dual proofs and conflicts 712 (conflicts added 2 (from proofs 9062), Farkas 1700, pruned 10394 nodes, tightened 8387163 bounds, rejected as numerically unreliable 0)
+  - literal conflicts: added 13774, in pool 884 (aged out 12890), pruned 670 nodes, tightened 24449 bounds
+  - literal conflict pool: live 884 len avg 39.7
+  - CONFBUMP diag (tid 0): analyses with bumps 10621, mean length 240.16, without conflict 4 (bumps 2223), longer than max length 304 485; hist
+  - LCGBANK leaves: infeasible 14628 objlim 10819; this thread infeasible 13266 with objective reasoning used 10860 / failed by it 1557
+  - r3 checks 47212 effective 0 in
+  - LCGBANK node: mode Some('6') closed 24202 weight 1.7914e-1 to LCG 0.0000e0;
+  - cut pool propagation: calls 108953, pruned 637 nodes, tightened 117814 bounds
+  - CLAUSELEN tree->lcg send: candidates 419 global 409 check 0.003s sent 409 added_1T 0
+  - inference: branchings counted 79052, mean bound changes after a branching 66.21 (
+  - node rows adapt (NODEROWS_ADAPT): leaves infeasible 13266 bound 10880 (share 0.5494, f now
+  - PRELCG tree: clauses passed 0 skipped 0 left in the queue 0; with the carry mark in the tree pool: added 0 used 0
+  - SMS: 0 machines (0 jobs), 0 position rows added (SMSRESTART: after restart 1)
+## csched008 1 T 種 2
+  - dual proofs and conflicts 1394 (conflicts added 0 (from proofs 7226), Farkas 433, pruned 2540 nodes, tightened 2395869 bounds, rejected as numerically unreliable 0)
+  - literal conflicts: added 9987, in pool 862 (aged out 9125), pruned 538 nodes, tightened 7968 bounds
+  - literal conflict pool: live 862 len avg 47.2
+  - CONFBUMP diag (tid 0): analyses with bumps 8997, mean length 182.38, without conflict 0 (bumps 0), longer than max length 43 485; hist
+  - LCGBANK leaves: infeasible 11894 objlim 10575; this thread infeasible 4759 with objective reasoning used 4159 / failed by it 1426
+  - r3 checks 23171 effective 0 in
+  - LCGBANK node: mode Some('6') closed 12743 weight 2.5995e-1 to LCG 0.0000e0;
+  - cut pool propagation: calls 57815, pruned 380 nodes, tightened 125730 bounds
+  - CLAUSELEN tree->lcg send: candidates 0 global 0 check 0.000s sent 0 added_1T 0
+  - inference: branchings counted 59677, mean bound changes after a branching 87.55 (
+  - node rows adapt (NODEROWS_ADAPT): leaves infeasible 4759 bound 7920 (share 0.3754, f now
+  - PRELCG tree: clauses passed 0 skipped 0 left in the queue 0; with the carry mark in the tree pool: added 0 used 0
+  - SMS: 0 machines (0 jobs), 0 position rows added (SMSRESTART: after restart 3)
+## csched008 4 T 種 1
+  - dual proofs and conflicts 900 (conflicts added 0 (from proofs 4780), Farkas 781, pruned 3869 nodes, tightened 3647987 bounds, rejected as numerically unreliable 1)
+  - literal conflicts: added 14373, in pool 882 (aged out 13491), pruned 570 nodes, tightened 25569 bounds
+  - literal conflict pool: live 882 len avg 43.1
+  - CONFBUMP diag (tid 0): analyses with bumps 6917, mean length 190.85, without conflict 1 (bumps 672), longer than max length 97 485; hist
+  - LCGBANK leaves: infeasible 28675 objlim 30207; this thread infeasible 6700 with objective reasoning used 5496 / failed by it 682
+  - r3 checks 23204 effective 0 in
+  - LCGBANK node: mode Some('6') closed 0 weight 0.0000e0 to LCG 0.0000e0;
+  - cut pool propagation: calls 58613, pruned 1416 nodes, tightened 143942 bounds
+  - CLAUSELEN tree->lcg send: candidates 35 global 33 check 0.000s sent 33 added_1T 0
+  - LCGTHREAD: {"lcg_secs": 2.653, "conflicts": 20000, "restarts": 69, "rounds": 84, "learned": 601, "solutions": 0, "closed_at": null, "unknown_leaves": 0, "leaf_lps": 58, "leaf_lp_secs": 0.100, "tree_clauses": 601, "tree_sols": 0, "ticks": 3498715095, "leaf_proofs": 0, "leaf_closed_noproof": 58, "p_lcg": 0.0000e0, "p_tree": 3.7438e3, "t_lcg": 2.653, "t_tree": 1694.836,
+  - inference: branchings counted 132818, mean bound changes after a branching 89.57 (
+  - node rows adapt (NODEROWS_ADAPT): leaves infeasible 6700 bound 6305 (share 0.4634, f now
+  - PRELCG tree: clauses passed 0 skipped 0 left in the queue 0; with the carry mark in the tree pool: added 0 used 0
+  - SMS: 0 machines (0 jobs), 0 position rows added (SMSRESTART: after restart 1)
+## csched008 4 T 種 2
+  - dual proofs and conflicts 1401 (conflicts added 0 (from proofs 6117), Farkas 184, pruned 1360 nodes, tightened 1473559 bounds, rejected as numerically unreliable 0)
+  - literal conflicts: added 12410, in pool 766 (aged out 11644), pruned 394 nodes, tightened 16372 bounds
+  - literal conflict pool: live 766 len avg 39.7
+  - CONFBUMP diag (tid 0): analyses with bumps 7601, mean length 153.37, without conflict 0 (bumps 0), longer than max length 6 485; hist
+  - LCGBANK leaves: infeasible 23110 objlim 29454; this thread infeasible 3045 with objective reasoning used 2843 / failed by it 1327
+  - r3 checks 18117 effective 0 in
+  - LCGBANK node: mode Some('6') closed 0 weight 0.0000e0 to LCG 0.0000e0;
+  - cut pool propagation: calls 45217, pruned 356 nodes, tightened 137221 bounds
+  - CLAUSELEN tree->lcg send: candidates 108 global 66 check 0.006s sent 66 added_1T 0
+  - LCGTHREAD: {"lcg_secs": 3.440, "conflicts": 9484, "restarts": 40, "rounds": 50, "learned": 1210, "solutions": 0, "closed_at": null, "unknown_leaves": 0, "leaf_lps": 14, "leaf_lp_secs": 0.026, "tree_clauses": 1210, "tree_sols": 0, "ticks": 3517892915, "leaf_proofs": 0, "leaf_closed_noproof": 14, "p_lcg": 0.0000e0, "p_tree": 2.3813e3, "t_lcg": 3.440, "t_tree": 1841.429,
+  - inference: branchings counted 129145, mean bound changes after a branching 89.22 (
+  - node rows adapt (NODEROWS_ADAPT): leaves infeasible 3045 bound 7269 (share 0.3501, f now
+  - PRELCG tree: clauses passed 0 skipped 0 left in the queue 0; with the carry mark in the tree pool: added 0 used 0
+  - SMS: 0 machines (0 jobs), 0 position rows added (SMSRESTART: after restart 3)
