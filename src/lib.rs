@@ -25,9 +25,13 @@
 /// 再ビルドなしで閾値の A/B 比較をするためのもの。既定値は調整済みの値。
 macro_rules! tunable {
     ($name:literal, $default:expr, $t:ty) => {{
-        // 呼び出し箇所ごとの値のキャッシュ
-        static V: std::sync::OnceLock<$t> = std::sync::OnceLock::new();
-        *V.get_or_init(|| std::env::var($name).ok().and_then(|s| s.parse::<$t>().ok()).unwrap_or($default))
+        // 呼び出し箇所ごとの、環境変数の値のキャッシュ。既定の値は覚えない: 引数や問題の大きさで決まる既定 (`tries`・`m / 50` など) を覚えると、
+        // プロセスで最初に解いた問題の値が次の問題に残る (scripts/lp_fuzz_wide.py の MIP の種 802 → 804、analysis/widecoef_20261224 の 34 節)
+        static V: std::sync::OnceLock<Option<$t>> = std::sync::OnceLock::new();
+        match *V.get_or_init(|| std::env::var($name).ok().and_then(|s| s.parse::<$t>().ok())) {
+            Some(v) => v,
+            None => $default,
+        }
     }};
 }
 
@@ -116,6 +120,7 @@ mod phase_timing;
 mod presolve;
 mod simplex;
 mod solver;
+mod solvestack;
 mod sparse;
 mod ticks;
 mod types;
@@ -262,4 +267,14 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(cpu_x86_64_v3, m)?)?;
     m.add_function(wrap_pyfunction!(build_cpu_level, m)?)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tunable_tests {
+    /// 引数で決まる既定を、最初の呼び出しの値のまま覚えない (続けて解いたとき、前の問題の値が残っていた)
+    #[test]
+    fn tunable_does_not_remember_a_runtime_default() {
+        let f = |d: usize| tunable!("ENOMOTO_T_TEST_RUNTIME_DEFAULT", d, usize);
+        assert_eq!((f(3), f(1), f(2)), (3, 1, 2));
+    }
 }

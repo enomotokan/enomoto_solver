@@ -59,7 +59,7 @@ def gen(g):
     if sg < 0:                                   # z -> -z
         lo[0], up[0] = -up[0], -lo[0]; rows = [([(j, -v if j == 0 else v) for j, v in r], a, b) for r, a, b in rows]
     c = [0.0] * len(lo); c[0] = sg * cost
-    if any('m' in a for a in ARMS) and g.random() < 0.8:      # `m`: ほかの列にも費用 (ときどき z の費用を消す)
+    if any('m' in a or 'p' in a for a in ARMS) and g.random() < 0.8:      # `m`・`p`: ほかの列にも費用 (ときどき z の費用を消す)
         for j in g.sample(range(1, len(lo)), g.randint(1, len(lo) - 1)):
             if lo[j] > -1e9 and up[j] < 1e9: c[j] = float(g.choice([1, 2, -1, 3, 0.5, -0.25, 7]))
         if g.random() < 0.3 and any(c[1:]): c[0] = 0.0
@@ -90,7 +90,7 @@ def go(f, a):
     try: r = subprocess.run([sys.executable, A + '/../sumfold_20261225/bounds.py', '--one', f, '15', '0'], env=e, capture_output=True, text=True, timeout=200)
     except subprocess.TimeoutExpired: return dict(status='hang'), {}
     t = r.stdout + r.stderr; j = [l for l in t.splitlines() if l.startswith('{"sense"')]
-    k = {w: len(re.findall(p, t)) for w, p in dict(again='OBJUB: solution.*presolving again', c='OBJUB c: .*; restart', rst='OBJUB: restart', hide='bound in the LP is|OBJUB m: [1-9]', kept='OBJUB m: 0').items()}
+    k = {w: len(re.findall(p, t)) for w, p in dict(again='OBJUB: solution.*presolving again', c='OBJUB c: .*; restart', rst='OBJUB: restart|OBJUB p: restart', p='OBJUB p: the solution value|OBJUB p: restart [0-9]+: [1-9]', hide='bound in the LP is|OBJUB m: [1-9]', kept='OBJUB m: 0').items()}
     return (dict(status='crash', err=t[-400:]) if 'panicked' in t or not j else json.loads(j[-1])), k
 
 
@@ -121,4 +121,4 @@ if __name__ == '__main__':
                 for w, v in k.items(): C[a, w] += v > 0
                 if not ok: bad += 1; print('BAD 種', s, a, h, {q: r.get(q) for q in ('status', 'objective', 'best_bound', 'err')}, flush=True)
     print(f'{N} 問 × {len(ARMS)} 腕 ({TH}T)、食い違い {bad}、HiGHS の状態 {dict(st)}')
-    for a in ARMS: print(' ', a or '(札なし)', {w: C[a, w] for w in ('again', 'c', 'rst', 'hide', 'kept', 'tl', 'rep', 'diff')})
+    for a in ARMS: print(' ', a or '(札なし)', {w: C[a, w] for w in ('again', 'c', 'rst', 'hide', 'kept', 'p', 'tl', 'rep', 'diff')})
