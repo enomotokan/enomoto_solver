@@ -72,6 +72,7 @@ pub(crate) mod proprepair;
 pub(crate) mod clauselen;
 pub(crate) mod lcgwaste;
 pub(crate) mod submipbank;
+pub(crate) mod subretry;
 pub(crate) mod rowdeg;
 // 知識の有効の範囲の印と数え (段 0・段 0b、analysis/knowstore_20261208)
 pub(crate) mod knowscope;
@@ -102,7 +103,6 @@ pub(crate) mod fjlcg;
 pub(crate) mod gapalloc;
 mod subb;
 mod alns_cp;
-pub(crate) mod subdup;
 /// 試作 `ENOMOTO_MIP_POOLBACK` (根のループで選ばれずプールに残った、破られたカットを LP に戻す)
 pub(crate) mod poolback;
 pub(crate) mod dyncount;
@@ -10772,6 +10772,13 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
     }
 }
 
+/// 大きさの和が `w` の係数をまとめたときの「打ち消しの残り」とみなす大きさ。組を作る側 (`Σ a_j <= M` の許容) と、代入の後に係数を落とす側で同じ線を使う。
+/// 相対 1e-12 だけでは係数の差が 1e-10 ほどのときに残りが y を固定し、`+ 1e-9` だけでは係数が全部 1e-9 以下の行で本物の係数を落とす
+/// (INFEAS の 12000 問の計測、2026-12-26)。1 つだけの係数は `|a| = w` なので落ちない
+fn vub_dual_agg_slop(w: f64) -> f64 {
+    1e-12 * w + 1e-9 * w.min(1.0)
+}
+
 /// `ENOMOTO_MIP_VUBAGG` (既定で使う) の双対の集約 (SCIP の setppc・linear の双対の前処理に当たる。neos-787933 で SCIP は 236376 列を 1764 列にして根で解く)。
 /// 行 `Σ a_j x_j − M y ≤ 0` (≥ の形は符号を反転して同じ。右辺 0、y は 0-1、x_j は全て 0-1 で a_j > 0、`Σ a_j ≤ M`) は、y = 0 なら x = 0、
 /// y = 1 なら冗長なので、`x_j ≤ y` (j ごと) と同じ。x_j の費用が 0 以下で、x_j を増やして苦しくなる行 (上向きの錠) がこの行だけなら、
@@ -10811,7 +10818,7 @@ fn vub_dual_agg_pairs(prob: &MipProblem) -> Vec<(usize, usize, bool)> {
             continue;
         }
         let sum: f64 = r.iter().filter(|&&(j, _)| j != y).map(|&(_, a)| sg * a).sum();
-        if sum > m * (1.0 + 1e-12) + 1e-9 {
+        if sum > m + vub_dual_agg_slop(m) {
             continue;
         }
         for &(j, _) in r {
@@ -11582,11 +11589,16 @@ fn vub_dual_agg_problem(p: &MipProblem, pairs: &[(usize, usize, bool)]) -> MipPr
         .rows
         .iter()
         .map(|r| {
-            let mut m: std::collections::BTreeMap<usize, f64> = std::collections::BTreeMap::new();
+            // 列 -> (係数の和, 大きさの和)
+            let mut m: std::collections::BTreeMap<usize, (f64, f64)> = std::collections::BTreeMap::new();
             for &(j, a) in r {
-                *m.entry(rep[j]).or_insert(0.0) += a;
+                let e = m.entry(rep[j]).or_insert((0.0, 0.0));
+                *e = (e.0 + a, e.1 + a.abs());
             }
-            m.into_iter().filter(|&(_, a)| a != 0.0).collect()
+            // まとめて打ち消し合った係数の残りは落とす (y は 0-1 なので、行の左辺はこの大きさしか変わらない)。[`vub_dual_agg_pairs`] は
+            // `Σ a_j` が M をこの許容だけ越える行も使うので、残すと `1.4e-17 y <= 0` のような行が y を 0 に固定して最適解を失う
+            // (`0.06666666666666667 x - 0.06666666666666665 y <= 0`。analysis/viagg_20261226 の fuzz_unit.py で 1500 件中 10 件の誤答)
+            m.into_iter().filter(|&(_, (a, w))| a != 0.0 && a.abs() > vub_dual_agg_slop(w)).map(|(j, (a, _))| (j, a)).collect()
         })
         .collect();
     MipProblem::from_rows(col_lo, col_up, cost, p.offset, p.sense_sign, p.is_int.clone(), rows, p.row_lo.clone(), p.row_up.clone())
@@ -16166,6 +16178,25 @@ mod tests {
             let orig_ok = [x[0] + x[1], x[0] + x[2], x[1] + x[2], x[1] + x[3], x[4] + x[6]].iter().all(|&v| v <= 1.0) && x[4] - x[5] <= 0.0 && x[6] - x[5] <= 0.0;
             assert_eq!(orig_ok, q.is_feasible(&x, 1e-9), "{x:?}");
         }
+    }
+
+    /// `ENOMOTO_MIP_VUBAGG`: 末尾の桁だけ違う係数の行 `s x - s' y <= 0` で x = y とまとめたとき、打ち消しの残りが y を固定しない
+    #[test]
+    fn vub_dual_agg_drops_cancelled_coefficients() {
+        let (s, t) = (0.06666666666666667, 0.06666666666666665);
+        assert!(s > t);
+        let p = MipProblem::from_rows(vec![0.0; 3], vec![1.0; 3], vec![-4.0, 0.0, 1.0], 0.0, 1.0, vec![true; 3], vec![vec![(0, s), (1, -t)], vec![(1, 1.0), (2, 1e-10)]], vec![f64::NEG_INFINITY; 2], vec![0.0, 1.0]);
+        let pairs = vub_dual_agg_pairs(&p);
+        assert_eq!(pairs, vec![(0, 1, false)]);
+        let q = vub_dual_agg_problem(&p, &pairs);
+        assert!(q.rows[0].is_empty());
+        // まとめていない小さい係数はそのまま
+        assert_eq!(q.rows[1], vec![(1, 1.0), (2, 1e-10)]);
+        assert!(q.is_feasible(&[0.0, 1.0, 0.0], 1e-9));
+        // 係数が全部小さい行: 打ち消しでない係数 (4e-10 - 2e-10) は落とさず、組にもしない
+        let t = MipProblem::from_rows(vec![0.0; 3], vec![1.0; 3], vec![-4.0, 0.0, -1.0], 0.0, 1.0, vec![true; 3], vec![vec![(0, 4e-10), (1, -2e-10)], vec![(2, 1.0), (1, 1.0)]], vec![f64::NEG_INFINITY; 2], vec![0.0, 1.0]);
+        assert!(vub_dual_agg_pairs(&t).is_empty());
+        assert_eq!(vub_dual_agg_problem(&t, &pairs).rows[0].len(), 1);
     }
 
     /// 試作 `ENOMOTO_MIP_CLQUNIT` の `a`: 係数の大きさが (末尾の桁を除いて) 揃った行だけが ±1 になり、0-1 点の可否は変わらない
