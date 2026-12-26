@@ -14,6 +14,8 @@ def one(p):
         if on and l.startswith("MIP G5SEQ"): d["race"].append(l.strip()[:230])
         if on and "ROOTLCG l: in the root LP" in l:
             m = re.search(r"LP: (\d+) LCG runs, ([\d.]+)s, closed (\w+), solutions (\d+), learned (\d+); LCG hits/n (\S+)", l); d.update(lcg_runs=int(m[1]), lcg_s=float(m[2]), closed=m[3], sols=int(m[4]), learned=int(m[5]), hits=m[6])
+        m = re.search(r"this LP only: wall ([\d.]+)s, counted ([\d.]+)s", l) if on else None
+        if m: d.update(lcg_wall=float(m[1]), lcg_cnt=float(m[2]))
         m = re.match(r"MIP: root LP (\S+) \((\d+) iters, ([\d.]+)s\)", l) if on else None
         if m: d.update(z=m[1], iters=int(m[2]), end=float(m[3]))
         m = re.match(r"MIP: root LP work: ([\d.]+) tick-s \(\d+ iters, ([\d.]+)s", l) if on else None
