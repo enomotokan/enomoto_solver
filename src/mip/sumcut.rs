@@ -216,6 +216,10 @@ pub(crate) fn start(orig: &MipProblem, prob: &MipProblem, post: &[PostsolveStep]
             prob.n, prob.m, q.n, q.m, fold.stats.int_groups, fold.stats.int_grouped_cols
         );
     }
+    // 列がまとまらず行だけが減るとき (netdiversion) は、子を解いても本体の根をやり直すだけになる
+    if fold.stats.int_groups == 0 {
+        return None;
+    }
     let par = params.threads >= 2;
     let mut m = Main {
         fold,

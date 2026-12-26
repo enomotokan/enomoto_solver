@@ -23,7 +23,8 @@ def ci(E):
 print("x35 で代えた組", rep, "目的値の違い", bad or "なし")
 for s in sorted(C): print("種", s, "走・解けた数 (20 個, 20+14 個)", C[s], ci([e for e in E if e[1] == s]))
 X = ("mc11", "timtab1", "noswot")
-for n, g in ((("種 13〜16 (13 個の形)", range(13, 17)),) if any(k[2] == "r13" for k in R) else ("種 5〜12", range(5, 13)), ("種 9〜12 (選ぶのに使わない)", range(9, 13)), ("種 7〜12 (値を選ぶ計測の後)", range(7, 13))):
+G = (("種 13〜16 (13 個の形)", range(13, 17)),) if any(k[2] == "r13" for k in R) else (("種 5〜12", range(5, 13)), ("種 9〜12 (選ぶのに使わない)", range(9, 13)), ("種 7〜12 (値を選ぶ計測の後)", range(7, 13)))
+for n, g in G:
     e = [x for x in E if x[1] in g]; print(n, ci(e), "| 3 問を除く", ci([x for x in e if x[0] not in X]), "| 解けた", sum(C[s][1] for s in g), "→", sum(C[s][2] for s in g))
 D = collections.defaultdict(list); [D[p].append(d) for p, s, d in E]
-print("問題ごと (種 5〜12、5% より違うもの):", ", ".join("%s %.2f(%d)" % (p, math.exp(sum(v) / len(v)), len(v)) for p, v in sorted(D.items(), key=lambda z: -sum(z[1]) / len(z[1])) if abs(sum(v) / len(v)) > .05))
+print("問題ごと (全部の種、5% より違うもの):", ", ".join("%s %.2f(%d)" % (p, math.exp(sum(v) / len(v)), len(v)) for p, v in sorted(D.items(), key=lambda z: -sum(z[1]) / len(z[1])) if abs(sum(v) / len(v)) > .05))
