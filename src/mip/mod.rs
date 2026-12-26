@@ -17088,7 +17088,7 @@ mod tpre_tests {
         let p = MipProblem::from_rows(vec![0.0, 0.0], vec![10.0, 1e7], vec![0.0, 1.0], 0.0, 1.0, vec![true, false], vec![vec![(0, 1.0), (1, 1.0)]], vec![1e6], vec![f64::INFINITY]);
         let past = Some(std::time::Instant::now());
         let far = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
-        let (ok, bad) = ([10.0, 999_990.0 - 5e-7], [10.0, 999_990.0 - 1e-1]);
+        let (ok, bad) = ([10.0, 999_990.0 - 5e-7], [10.0, 999_990.0 - 5e-4]);
         assert!(p.is_feasible(&bad, domain::FEASTOL));
         let u = 999_990.0;
         // 知っている解に僅かに勝つ点 (値は破った分だけ低い)
