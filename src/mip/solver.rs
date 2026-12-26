@@ -11172,6 +11172,12 @@ pub(super) fn det1t_rootcap() -> bool {
     det1t('R') && rr2_det()
 }
 
+/// `ENOMOTO_MIP_DET1T` の `J` (analysis/det1tfj_20261225): 1 スレッドの根の FJ ([`Solver::feasibility_jump`]) の時間の上限を手間の秒で数える。
+/// 壁時計だと、大きい問題 (s250r10) で、解が見つかる前に上限が来るかどうかが走りごとに変わり、同じ種でも道筋が分かれた
+pub(super) fn det1t_fj() -> bool {
+    det1t('J') && rr2_det()
+}
+
 /// 区間の時計 (共有の部品): 始めからの秒を、`det` なら手間の秒 ([`crate::ticks::total`] × 1e-9、このスレッドの手間)、そうでなければ壁時計の秒で返す。
 /// 判定に使う秒を 1 スレッドで決定的にするときに、[`std::time::Instant`] の代わりに置く ([`det1t_cutflat`] の CUTFLAT の速さ)
 pub(crate) struct LapClock {
@@ -50796,11 +50802,12 @@ pub(super) fn inf_all() -> bool {
 /// `F` (2026-12-22 に既定化): 根のカットのループの止め方 CUTFLAT の速さの秒を 1 スレッドで手間の秒で数える ([`det1t_cutflat`])。
 /// `G` (2026-12-22 に既定化): 木の中の再スタートのガード KR の木の秒・根の秒を 1 スレッドで手間の秒で数える ([`det1t_guard`])。
 /// `R` (analysis/rootlp_20261224 の 14 節で既定化): 根のヒューリスティクスの枠 (`ENOMOTO_MIP_ROOTCAP` の `h`) を 1 スレッドで手間の秒で数える ([`det1t_rootcap`])。
+/// `J` (2026-12-25、決定性の直し、HEAD5 の依頼): 根の FJ の時間の上限を 1 スレッドで手間の秒で数える ([`det1t_fj`])。
 /// `w` (試作、既定から外した。analysis/det1t_20261208 の 6 版目): `ENOMOTO_MIP_LINLEARN` の門と溜めの判定の時間 (`us[0..3]`) を、壁時計のマイクロ秒でなく
 /// 手間の時計 ([`crate::ticks::work_clock`]) で数える ([`super::linlearn::LinClock`])。これがないと graph20-20-1rand が 1 スレッドで分かれた。
 /// 今の形では節の解析の手間がほぼ 0 に数えられ、LINLEARN の線形の解析がほぼ止まる (misc07 4T で 1514 → 1 回、H7if の知らせ)
 pub(super) fn det1t(c: char) -> bool {
-    env_def!("ENOMOTO_MIP_DET1T", "onilkWPFGR").is_some_and(|v| v.contains(c))
+    env_def!("ENOMOTO_MIP_DET1T", "onilkWPFGRJ").is_some_and(|v| v.contains(c))
 }
 
 /// 試作 (`ENOMOTO_MIP_LCGBANK` の `H`・`K`・`3`、analysis/lcgbank1t_20261210。HEAD5 の依頼・利用者の案): ノード単位で、閉じたノードの重み 0.5^深さ を
