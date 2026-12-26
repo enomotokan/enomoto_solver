@@ -76,6 +76,11 @@ fn record(before: Vec<Row>, q: &MipProblem) {
     }
 }
 
+/// 診断 (値に `d`): 疑う行と、同じ列を持つ P の行・その段の信じ方を出す
+fn diag() -> bool {
+    env_str!("ENOMOTO_MIP_SYMCUT").is_some_and(|v| v.contains('d'))
+}
+
 /// 控えを空にする (外側の最初の求解の始めと終わり)
 pub(crate) fn reset() {
     ARMED.with(|a| *a.borrow_mut() = None);
@@ -168,6 +173,13 @@ pub(crate) fn holds(p: &MipProblem, q: &MipProblem, post: &[PostsolveStep], d: &
     let stages = STAGES.with(|s| std::mem::take(&mut *s.borrow_mut()));
     if d.iter().all(|&v| v == 1.0) {
         for (before, new) in &stages {
+            if diag() {
+                let bad: Vec<&Row> = before.iter().filter(|(r, l, u)| !is_known(&known, r, *l, *u)).collect();
+                eprintln!("SYMCUT_D: stage: {} rows before, {} unknown, {} new", before.len(), bad.len(), new.len());
+                for r in bad.iter().take(4) {
+                    eprintln!("SYMCUT_D:   unknown before: {:?}", key(&r.0, r.1, r.2, fixed));
+                }
+            }
             if before.iter().all(|(r, l, u)| is_known(&known, r, *l, *u)) {
                 for (r, l, u) in new {
                     add(&mut known, r, *l, *u, true);
@@ -184,6 +196,17 @@ pub(crate) fn holds(p: &MipProblem, q: &MipProblem, post: &[PostsolveStep], d: &
         all.insert(row_hash(q.row_lo[i], q.row_up[i], &mut tmp));
         if !is_known(&known, &q.rows[i], q.row_lo[i], q.row_up[i]) {
             sus.push(i);
+            if diag() && sus.len() <= 16 {
+                let k = key(&q.rows[i], q.row_lo[i], q.row_up[i], fixed);
+                eprintln!("SYMCUT_D: suspect row {i}: {k:?}");
+                if let Some((k, _, _)) = k {
+                    let cols: HashSet<u32> = k.iter().map(|t| t.0).collect();
+                    let near = known.iter().map(|(kk, b)| (kk.iter().filter(|t| cols.contains(&t.0)).count() * 2, kk, b)).max_by_key(|t| (t.0 * 1000) / (t.1.len() + cols.len()));
+                    if let Some((c, kk, b)) = near {
+                        eprintln!("SYMCUT_D:   nearest ({} of {} columns shared): {kk:?} {b:?}", c / 2, cols.len());
+                    }
+                }
+            }
         }
     }
     // 0 = 残せる、1 = 解いていた問題で確かめられない、2 = 消した列を動かす、3 = 列の目的・境界・整数性、4 = 疑う行
