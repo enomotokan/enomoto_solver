@@ -1991,10 +1991,6 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) trens: TreeRens,
     /// 試作 `ENOMOTO_MIP_HEUR1T` の `d` ([`heur1t`]): この求解の外側の根で主のスレッドで解いたサブ MIP の問題の指紋
     pub(super) heur1t_seen: Vec<u64>,
-    /// 試作 `ENOMOTO_MIP_SUBDUP` ([`super::subdup`]): この求解で解いたサブ MIP の控え
-    pub(super) subdup: super::subdup::Store,
-    /// 直前の [`Solver::spawn_submip`] がスレッドを始めたか (`ENOMOTO_MIP_SUBDUP` だけが見る)
-    pub(super) submip_spawned: bool,
     /// 試作 `ENOMOTO_MIP_HEUR1T` の `r` ([`heur1t`]): 外側の根のカットの各回の LP の被約費用からためた lurking bound
     /// (列ごとに [上限を下限に締める, 下限を上限に締める] の「その固定が正しくなる打ち切り値」= LP の値 + |被約費用| の最大。なければ -inf)
     pub(super) heur1t_lurk: Vec<[f64; 2]>,
@@ -8591,7 +8587,9 @@ pub(crate) fn substop_n() -> bool {
 }
 
 /// [`substop`] の文字 `t` (HEAD5 12-26): 外側の根の SUBSTOP のサブ MIP の、時間の割合で決まる量 (根のカットの上限など) の基準 (`tl_base`、
-/// [`MipParams::frac_tl`]) を、外側の根のやり直しの手間でなく、既定ならこのサブ MIP に与えた時間の上限 (残り時間の 7% と 6 秒の小さい方など) にする。
+/// [`MipParams::frac_tl`]) を、外側の根のやり直しの手間でなく、既定ならこのサブ MIP を止めていた枠 (1 スレッドでは `TICKS` の `u` の手間の期限、
+/// 残りの 7% と 6 秒の小さい方。[`Solver::substop_default_frame`]) にする。
+/// (最初の形は `submip_time_limit` の値を使ったが、`SUBMIP_HIGHS` の `t` で根のサブ MIP の時間の上限は残り時間なので、何も変えていなかった)
 /// swath1 1T では基準が大きくなってサブ MIP の根のカットが長くなり (sep 369M → 523M)、0 ノードのまま解のないうちの予算で止まった
 /// (既定は 86 ノード・13.2 手間秒で 408)。v1 で基準を残り時間にしたときの supportcase7 4T の害 (根のカットが 76 手間秒) も、既定の枠なら起きない
 /// [`substop`] の文字 `g` (HEAD5 12-26): 外側の上限より良い解を見つけた後の続きを、外側の木の手間の見込みまでにする ([`Solver::substop_up`])。
@@ -10774,8 +10772,6 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         rens_node_limited: false,
         trens: TreeRens::default(),
         heur1t_seen: Vec::new(),
-        subdup: Default::default(),
-        submip_spawned: false,
         heur1t_lurk: Vec::new(),
         heur_adapt_ft: (0, 0.0),
         heur_adapt_extra: (0.0, 0.0),
@@ -44231,6 +44227,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let gens = super::SYM_OF_GENS.with(|t| t.borrow().as_ref().map(|g| (**g).clone())).unwrap_or_default();
             super::symbrk::passed(p, &newp, &gens);
         }
+        if !self.params.submip {
+            super::symcut::dump(p, &newp, self.params.restarts as usize + 1, self.nodes as u64, self.prune_limit().min(self.params.cutoff));
+        }
         // 試作 `ENOMOTO_MIP_SYMFIXW` ([`super::symcut::widen`]): 木に入る前なら、根の締めを対称性の軌道で広げて渡す
         if super::symcut::widen_on() && !self.params.submip {
             let w = super::symcut::widen(p, &mut newp, self.nodes == 0 && self.pool_tid == 0);
@@ -44730,7 +44729,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
         } else {
             (0, None)
         };
-        self.submip_spawned = true;
         self.pending_submips.push_back((
             std::thread::spawn(crate::mip::domain::own(move || {
                 let _mg_tok = mg_tok;

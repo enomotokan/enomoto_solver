@@ -489,3 +489,25 @@ def test_quicksum_matches_sum():
     M.set_objective(quicksum(xs), sense="maximize")
     M.add_constraint(quicksum(w[i] * xs[i] for i in range(50)) <= 100)
     assert M.solve(log=False).status == "optimal"
+
+
+def test_cancelled_coefficients_do_not_fix_variables():
+    """0.1x + 0.2x - 0.3x の丸めの残り (5.6e-17 x) が x を 0 に固定しない。もともと小さい係数はそのまま残る。"""
+    for vtype in (int, float):
+        for sense in ("<=", "=="):
+            m = Model()
+            x = m.add_variable(vtype, 0, 1)
+            y = m.add_variable(vtype, 0, 1)
+            m.set_objective(-1 * x - y)
+            e = 0.1 * x + 0.2 * x - 0.3 * x
+            m.add_constraint(e <= 0 if sense == "<=" else e == 0)
+            assert abs(m.solve().objective - (-2)) < 1e-6
+    m = Model()
+    x = m.add_variable(float, 0, 1)
+    e = 0.1 * x
+    e += 0.2 * x
+    e -= 0.3 * x
+    assert e.coeffs[0] == 0.0
+    assert quicksum([0.1 * x] * 10 + [-1 * x]).coeffs[0] == 0.0
+    assert (1e-15 * x).coeffs[0] == 1e-15
+    assert (1.0 * x - 0.999999 * x).coeffs[0] > 9e-7
