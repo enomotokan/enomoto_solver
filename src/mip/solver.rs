@@ -12663,7 +12663,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             })
     }
 
-    /// 研磨の LP を冷たく解く手間の見積り (`ENOMOTO_MIP_POLISH_KEEP` の `w`・`r`): この求解で研磨を冷たく解いた手間の平均、
+    /// 研磨の LP を冷たく解く手間の見積り (`ENOMOTO_MIP_POLISH_KEEP=w`): この求解で研磨を冷たく解いた手間の平均、
     /// まだなければ根の LP の手間 (0 = 根の LP がまだ)
     fn polish_cold_ref(&self) -> f64 {
         if self.polish_cold.1 > 0 { self.polish_cold.0 / self.polish_cold.1 as f64 } else { self.root_lp_ticks.max(0.0) }

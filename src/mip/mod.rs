@@ -2726,11 +2726,10 @@ pub(super) fn polish_keep_on() -> bool {
     env_def!("ENOMOTO_MIP_POLISH_KEEP", "0").is_some_and(|v| v != "0")
 }
 
-/// [`polish_keep_on`] の値の `w`・`r`: 温めた研磨を反復の決め打ちの上限でなく、冷たく解く手間と比べて止める ([`crate::simplex::slope_intercept_dual::ExtRace`])。
-/// `w` = 使った手間が冷たく解く手間に着いたら止める、`r` = 加えて、残りの手間の見込みが冷たく解く手間を越えたら止める。`None` は今の上限
-fn polish_race_mode() -> Option<bool> {
-    let has = |c: char| env_def!("ENOMOTO_MIP_POLISH_KEEP", "0").is_some_and(|v| v.contains(c));
-    if has('r') { Some(true) } else if has('w') { Some(false) } else { None }
+/// [`polish_keep_on`] の値の `w`: 温めた研磨を反復の決め打ちの上限でなく、使った手間が冷たく解く手間に着いたら止める
+/// ([`crate::simplex::slope_intercept_dual::ExtRace`])。偽は今の上限
+fn polish_race_on() -> bool {
+    env_def!("ENOMOTO_MIP_POLISH_KEEP", "0").is_some_and(|v| v.contains('w'))
 }
 
 thread_local! {
@@ -2916,13 +2915,12 @@ pub(super) fn polish_in_problem_warm_ext(p: &MipProblem, x: &mut Vec<f64>, z: f6
             how = " (warm race)";
             lp.solve_race_warm(&lim, crate::simplex::mip_lp::cold_race_threads())
         } else if jcap && basis.is_some() {
-            // `POLISH_KEEP` の `w`・`r` ([`polish_race_mode`]): 反復の決め打ちの上限の代わりに、冷たく解く手間と比べて止める。冷たく解く手間が
+            // `POLISH_KEEP=w` ([`polish_race_on`]): 反復の決め打ちの上限の代わりに、冷たく解く手間と比べて止める。冷たく解く手間が
             // 分からない (根の LP の前、別スレッドの研磨) か、固定列を残した基底を作れなかったときは今の上限のまま
-            let cold_ref = POLISH_COLD.with(|c| c.get());
-            let race = polish_race_mode().filter(|_| cold_ref > 0.0 && matches!(keep, Some(Some(_))));
-            let st = if let Some(predict) = race {
-                let end = z - p.offset;
-                let prev = crate::simplex::slope_intercept_dual::set_ext_race(Some(crate::simplex::slope_intercept_dual::ExtRace::new(cold_ref, end, predict)));
+            let cold_ref = POLISH_COLD.with(|c| c.get()) * tunable!("ENOMOTO_T_MIP_POLISH_RACE_C", 1.0, f64);
+            let race = polish_race_on() && cold_ref > 0.0 && matches!(keep, Some(Some(_)));
+            let st = if race {
+                let prev = crate::simplex::slope_intercept_dual::set_ext_race(Some(crate::simplex::slope_intercept_dual::ExtRace::new(cold_ref)));
                 let st = lp.solve(&lim);
                 race_out = crate::simplex::slope_intercept_dual::set_ext_race(prev);
                 st
@@ -2930,8 +2928,8 @@ pub(super) fn polish_in_problem_warm_ext(p: &MipProblem, x: &mut Vec<f64>, z: f6
                 lp.solve(&lp::SolveLimits { iteration_limit: polish_iter_cap(p.m, p.n), ..lim })
             };
             if st == lp::LpStatus::IterationLimit {
-                how = if race.is_some() { " (warm stopped against the cold work, then cold entry)" } else { " (warm hit the cap, then cold entry)" };
-                POLISH_KEEP_STATS[4].fetch_add(race.is_some() as u64, Ordering::Relaxed);
+                how = if race { " (warm stopped against the cold work, then cold entry)" } else { " (warm hit the cap, then cold entry)" };
+                POLISH_KEEP_STATS[4].fetch_add(race as u64, Ordering::Relaxed);
                 let w0 = crate::ticks::lp_work();
                 let st = lp.solve_cold_entry(&lim);
                 if st == lp::LpStatus::Optimal {
@@ -2945,17 +2943,14 @@ pub(super) fn polish_in_problem_warm_ext(p: &MipProblem, x: &mut Vec<f64>, z: f6
             lp.solve(&lim)
         }
     });
-    // 診断 `ENOMOTO_MIP_POLISH_STATS` の `v`: 手間の比べの記録 (手間は tick 秒。下界の道は 8 点に間引く)
+    // 診断 `ENOMOTO_MIP_POLISH_STATS` の `v`: 手間の比べの記録 (手間は tick 秒)
     if let Some(r) = race_out.filter(|_| env_str!("ENOMOTO_MIP_POLISH_STATS").is_some_and(|v| v.contains('v'))) {
-        let k = r.hist.len().div_ceil(8).max(1);
-        let path: Vec<String> = r.hist.iter().rev().step_by(k).map(|h| format!("{:.2}:{:.3e}", h.0 * 1e-9, r.end - h.1)).collect();
         eprintln!(
-            "MIP: POLISH_RACE: cold {:.3} tick-s, stopped {:?} (work, expected rest), whole {:.3} tick-s, cold solve seen {:.3}; gap to the end by work (latest first) {}",
+            "MIP: POLISH_RACE: cold {:.3} tick-s, stopped at {:?}, whole {:.3} tick-s, cold solve seen {:.3}",
             r.cold * 1e-9,
-            r.stopped.map(|s| (s.0 * 1e-9, s.1 * 1e-9)),
+            r.stopped.map(|s| s * 1e-9),
             (crate::ticks::lp_work() - w_all) * 1e-9,
-            POLISH_COLD_SEEN.with(|c| c.get()) * 1e-9,
-            path.join(" ")
+            POLISH_COLD_SEEN.with(|c| c.get()) * 1e-9
         );
     }
     WARM_POLISH[0].fetch_add(1, Ordering::Relaxed);
