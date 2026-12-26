@@ -14,7 +14,8 @@
 //! 止めたときの、一番良い回の行を使う。子の受け渡しは [`super::sumside`] の箱を使う。
 //!
 //! 文字: `p` 前処理の後の問題を畳む (`1` も同じ)、`o` 前処理の前の問題を畳む。`x` 確かめ用 (止め方を見ずに子のカットを終わりまで回す)、
-//! `y` 本体のカットのループを後に回す (子 → 行を足す → 本体のカット)、`q` 経過を出さない、`v` 子の経過も出す。
+//! `y` 本体のカットのループを後に回す (子 → 行を足す → 本体のカット)、`q` 経過を出さない、`v` 子の経過も出す、
+//! `w` 足した後の LP が重いとき、全スラック基底から解き直す代わりに、足す前の LP の点が破る行だけを何回かに分けて足す。
 
 use super::problem::MipProblem;
 use super::solver::MipParams;
@@ -32,7 +33,7 @@ pub(crate) fn on() -> bool {
     env_str!("ENOMOTO_MIP_SUMCUT").is_some_and(|v| v != "0" && v != "off")
 }
 
-fn has(c: char) -> bool {
+pub(crate) fn has(c: char) -> bool {
     env_str!("ENOMOTO_MIP_SUMCUT").is_some_and(|v| v.contains(c))
 }
 
@@ -315,7 +316,7 @@ pub(crate) fn main_note(lb: f64) {
 }
 
 /// 本体: 根のカットのループの後で 1 度だけ呼ぶ。子を見込みがある間だけ回し、今の下界 `lb` を超えていれば、戻した行を返す (`n` は解く問題の列の数)
-pub(crate) fn collect(n: usize, lb: f64, time_up: impl Fn() -> bool) -> Option<Vec<Row>> {
+pub(crate) fn collect(n: usize, lb: f64, left: impl Fn() -> f64) -> Option<Vec<Row>> {
     let mut m = MAIN.with(|s| s.borrow_mut().take())?;
     if n != m.lo.len() {
         m.stop();
@@ -326,14 +327,15 @@ pub(crate) fn collect(n: usize, lb: f64, time_up: impl Fn() -> bool) -> Option<V
     if !m.par {
         m.spawn();
     }
-    let sh = m.sh.clone();
+    let (sh, t1) = (m.sh.clone(), std::time::Instant::now());
     let why = loop {
         let mut g = sh.lock();
         if g.done {
             break "the child ended";
         }
-        if time_up() {
-            break "time";
+        // 行を足して解く時間を残す: 残りの時間を子と半分ずつにする
+        if t1.elapsed().as_secs_f64() >= left() {
+            break "half of the time left";
         }
         if !has('x') && !go_on(&g.hist, g.used, &m.hist, wm) {
             break "not worth the work";
