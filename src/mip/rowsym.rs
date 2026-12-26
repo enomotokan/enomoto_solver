@@ -122,6 +122,36 @@ fn heur_set(p: &MipProblem, gens: &[Vec<usize>]) {
     }
 }
 
+/// 試作 `ENOMOTO_MIP_FINALDROP` ([`super::finaldrop`]): 置換の表と控えた従属な等式を、列を詰めた問題 `q` の番号で作り直す。
+/// 置換は残す列に制限し、残す列と落とす列を入れ替えるものは捨てる
+pub(crate) fn renumber(q: &MipProblem, c: &super::finaldrop::Cols) {
+    let Some(h) = HEUR.read().ok().and_then(|h| h.clone()) else { return };
+    if h.n != c.map.len() {
+        return;
+    }
+    let row = |r: &DepRow| -> DepRow {
+        let (v, k) = c.row(&r.0);
+        (v, r.1 - k, r.2 - k)
+    };
+    let dep: Vec<(Vec<DepRow>, Vec<DepRow>)> = DEP_ROWS.read().map(|d| d.iter().map(|(a, b)| (a.iter().map(row).collect(), b.iter().map(row).collect())).collect()).unwrap_or_default();
+    // 対合でない置換は逆元を続けて持つ ([`heur_build`]) ので、逆元は飛ばして渡す
+    let mut gens: Vec<Vec<usize>> = Vec::new();
+    let mut i = 0;
+    while i < h.perms.len() {
+        let (g, moved) = &h.perms[i];
+        i += if moved.iter().all(|&j| g[g[j]] == j) { 1 } else { 2 };
+        gens.extend(c.perm(g));
+    }
+    let base = h.base.as_ref().map(|b| super::squeeze_fixed(b, 0.0, c.keep, c.map, c.base));
+    let new = heur_build(base.as_ref().unwrap_or(q), &gens, dom_cuts());
+    if let Ok(mut w) = HEUR.write() {
+        *w = new.map(std::sync::Arc::new);
+    }
+    if let Ok(mut d) = DEP_ROWS.write() {
+        *d = dep;
+    }
+}
+
 /// [`Heur`] を作る (`dom`: `g` の確かめもする)。生成元がなければ `None`
 fn heur_build(p: &MipProblem, gens: &[Vec<usize>], dom: bool) -> Option<Heur> {
     let mut perms = Vec::new();

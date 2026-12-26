@@ -1,0 +1,208 @@
+diff --git a/src/mip/dyncount_pre.rs b/src/mip/dyncount_pre.rs
+index 215a22218f..795670a50b 100644
+--- a/src/mip/dyncount_pre.rs
++++ b/src/mip/dyncount_pre.rs
+@@ -39,6 +39,10 @@ keys! {
+     LCG_WALL, LP_WALL, SYM_WALL, TIGHTEN_VUBS_TIME, XO_PUSH_WALL, XO_DUAL_WALL, FOLD_WALL, MPSEP_WALL, OBJPROBE_TIME,
+     // 4 スレッドだけで働く秒の区切り (同): 裏のカットの待ち、裏のカットに基底を渡す 1 秒の門、サブ MIP の猶予、LMBOOST、ヒューリスティクス役の間隔・冷却
+     BG_WAIT_WALL, BGX_SECS, GRACE_WALL, LMBOOST_SECS, ROLE_EVERY_SECS, ROLE_COOL_SECS,
++    // 影の判定 [見送りの間に判定した回, 就くはずだった回]、その遅れ [回, マイクロ秒]、役の 1 回 [回, 良くした, マイクロ秒]、就いた回
++    ROLE_EVERY_SHADOW, ROLE_COOL_SHADOW, ROLE_SHADOW_LATE, ROLE_RES, ROLE_ENTRY,
++    // Local-MIP の 1 切れ [回, 切れを越えた回, 越えたマイクロ秒, LP で良くなった数] と、連続の列の LP [回, 良くなった, マイクロ秒]
++    LMSLICE, LMSLICE_LP,
+     FJ_TOTAL, FJ_SINCE, PRE1T_FJ, LOCALMIP_RESTART, ALNS_CALLS10, ALNS_CALLS100,
+ }
+ 
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index 57e7f23639..58498dc422 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -2465,6 +2465,12 @@ pub(super) struct Solver<'a, L: MipLp> {
+     trig_v: f64,
+     /// 前回判定した時刻 (0.25 秒おきに判定する)。
+     trig_eval_at: Option<Instant>,
++    /// 試作 `ENOMOTO_MIP_ROLEREST`: (役が最後の改善から成果なしに使った手間、木に戻ったときのこのスレッドの手間)
++    role_debt: (f64, f64),
++    /// 試作 `ENOMOTO_MIP_ROLEEV`: 次の判定までの間 (秒) と、前の判定の材料 (最良値のビット、近傍探索の観測の数)
++    role_ev: (f64, u64, u64),
++    /// 診断 `ENOMOTO_MIP_DYNCOUNT` の影の判定: 前の影の判定の終わり、その長さ (秒)、今の見送りの続きで最初に「就く」と出た時刻
++    role_shadow: (Option<Instant>, f64, Option<Instant>),
+     /// 根のヒューリスティクスのうち暫定解があるときに呼んだものの (縮めたギャップの割合, 秒) (主解への寄与の事前の値)。
+     root_mu_obs: Vec<(f64, f64)>,
+     heur_role_stats: [u64; 3],
+@@ -7202,6 +7208,18 @@ pub(super) fn heurgap(c: char) -> bool {
+     env_str!("ENOMOTO_MIP_HEURGAP").is_some_and(|v| v.contains(c))
+ }
+ 
++/// 試作 `ENOMOTO_MIP_ROLEREST=1` (既定は切、analysis/wallclock_20261225 の 5 節): ヒューリスティクス役から木に戻った後の休みを、決めた秒
++/// (`ENOMOTO_T_MIP_HEUR_ROLE_COOLDOWN`) でなく、役が成果なしに使った手間のためと同じだけ、このスレッドが木で手間を使うまでにする
++fn role_rest_on() -> bool {
++    env_str!("ENOMOTO_MIP_ROLEREST").is_some_and(|v| v != "0")
++}
++
++/// 試作 `ENOMOTO_MIP_ROLEEV=1` (既定は切、同): 役の起動の判定を 0.25 秒おきでなく、材料 (最良値・近傍探索の観測の数) が変わったときと、
++/// 前の判定からの間が過ぎたときに見る。間は判定 1 回にかかった分から始め、同じ答えが続くたびに倍にする
++fn role_ev_on() -> bool {
++    env_str!("ENOMOTO_MIP_ROLEEV").is_some_and(|v| v != "0")
++}
++
+ fn heur_trigger_mode() -> bool {
+     env_str!("ENOMOTO_MIP_HEUR_ROLE_TRIGGER").is_none_or(|v| v != "off")
+ }
+@@ -10781,6 +10799,9 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
+         trig_last: None,
+         trig_v: -1.0,
+         trig_eval_at: None,
++        role_debt: (0.0, 0.0),
++        role_ev: (0.0, 0, 0),
++        role_shadow: (None, 0.0, None),
+         root_mu_obs: Vec::new(),
+         heur_role_stats: [0; 3],
+         role_lm: None,
+@@ -28530,20 +28551,29 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         }
+         // `ENOMOTO_MIP_HEURGAP` の `g`: 間隙が大きい間は判定なしで就く (退いた後は冷却の秒数が過ぎてから)
+         if heurgap('g') && self.heurgap_big() {
+-            return self.heur_role_retired.is_none_or(|(t, _, cool)| t.elapsed().as_secs_f64() >= cool);
++            return !self.role_resting();
+         }
+         if heur_trigger_mode() {
++            // 既定ではノードごとに錠を取らないよう、試作のときだけ材料を読む
++            let sig = if role_ev_on() { (self.shared.as_ref().map_or(f64::INFINITY, |s| s.best()).to_bits(), self.pool.as_ref().map_or(0, |p| p.mu.lock().unwrap().n)) } else { (0, 0) };
++            let early = if role_ev_on() {
++                (self.role_ev.1, self.role_ev.2) == sig && self.trig_eval_at.is_some_and(|t| t.elapsed().as_secs_f64() < self.role_ev.0)
++            } else {
++                self.trig_eval_at.is_some_and(|t| t.elapsed().as_secs_f64() < 0.25)
++            };
+             if super::dyncount_pre::on() {
+                 use super::dyncount_pre::{rec, K};
+-                let (e, c) = (self.trig_eval_at.is_some_and(|t| t.elapsed().as_secs_f64() < 0.25), self.heur_role_retired.is_some_and(|(t, _, cool)| t.elapsed().as_secs_f64() < cool));
+-                rec(K::ROLE_EVERY_SECS, e, e, e, e);
+-                if !e {
++                let c = self.role_resting();
++                rec(K::ROLE_EVERY_SECS, early, early, early, early);
++                if !early {
+                     rec(K::ROLE_COOL_SECS, c, c, c, c);
+                 }
++                self.role_shadow_eval(early, c);
+             }
+-            if self.trig_eval_at.is_some_and(|t| t.elapsed().as_secs_f64() < 0.25) || self.heur_role_retired.is_some_and(|(t, _, cool)| t.elapsed().as_secs_f64() < cool) {
++            if early || self.role_resting() {
+                 return false;
+             }
++            let t_ev = Instant::now();
+             self.trig_eval_at = Some(Instant::now());
+             self.publish_tree_weight(None);
+             let Some(ev) = self.heur_trigger_eval() else { return false };
+@@ -28558,6 +28588,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             if go && heur_role_verbose() {
+                 eprintln!("HEURTRIG: tid {} start: {}", self.pool_tid, ev.line());
+             }
++            if role_ev_on() {
++                // 就かない答えが同じ材料で続けば間を倍にし、材料が変わったら判定 1 回の分に戻す
++                let one = t_ev.elapsed().as_secs_f64();
++                let gap = if (self.role_ev.1, self.role_ev.2) == sig { (2.0 * self.role_ev.0).max(one) } else { one };
++                self.role_ev = (gap, sig.0, sig.1);
++                self.trig_eval_at = Some(Instant::now());
++            }
+             return go;
+         }
+         // 木の探索に戻った後: `ENOMOTO_MIP_HEUR_ROLE_REENTER` なら、ほかのスレッドが最良値を良くしたか (近傍の中心が変わった)、
+@@ -28582,6 +28619,50 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         TRIG_DELTAS.map(|d| z - d * (z - lb).max(0.0))
+     }
+ 
++    /// ヒューリスティクス役から木に戻った後の休みの間か。既定は決めた秒、試作 [`role_rest_on`] なら役が成果なしに使った手間の分
++    /// (戻った後にどのスレッドかが最良値を良くしたら休みは終わり)
++    fn role_resting(&self) -> bool {
++        let Some((t, best, cool)) = self.heur_role_retired else { return false };
++        if role_rest_on() {
++            let imp = self.shared.as_ref().is_some_and(|s| better_obj(s.best(), best, best));
++            return !imp && crate::ticks::total_quiet() - self.role_debt.1 < self.role_debt.0;
++        }
++        t.elapsed().as_secs_f64() < cool
++    }
++
++    /// 役の 1 回が終わったとき: 良くしたらためを 0 に、しなければ使った手間 (`tk0` から) を足す (試作 [`role_rest_on`] だけが読む)
++    fn role_debt_note(&mut self, tk0: f64, improved: bool) {
++        self.role_debt.0 = if improved { 0.0 } else { self.role_debt.0 + (crate::ticks::total_quiet() - tk0).max(0.0) };
++    }
++
++    /// 診断 (`ENOMOTO_MIP_DYNCOUNT`) の影の判定: 間引き (`early`) か休み (`cool`) で見送るときも判定だけして、就くはずだった回を数える。
++    /// 影の判定の重さが結果を乱さないように、前の影の判定の 20 倍の間を空ける。判定の状態 (速さの平滑) は元に戻す。見送りが終わって
++    /// 本当の判定に来たら、最初に「就く」と出てからの遅れ (マイクロ秒) を足す
++    fn role_shadow_eval(&mut self, early: bool, cool: bool) {
++        use super::dyncount_pre::{raw, K};
++        if !(early || cool) {
++            if let Some(t) = self.role_shadow.2.take() {
++                let us = t.elapsed().as_micros() as u64;
++                raw(K::ROLE_SHADOW_LATE, [us, 0, 0], us);
++            }
++            return;
++        }
++        if self.role_shadow.0.is_some_and(|t| t.elapsed().as_secs_f64() < 20.0 * self.role_shadow.1) {
++            return;
++        }
++        let t = Instant::now();
++        let keep = (self.trig_last, self.trig_v);
++        self.publish_tree_weight(None);
++        let go = self.heur_trigger_eval().is_some_and(|ev| ev.warm && self.mu_worth(&ev, false));
++        (self.trig_last, self.trig_v) = keep;
++        raw(if cool { K::ROLE_COOL_SHADOW } else { K::ROLE_EVERY_SHADOW }, [go as u64, 0, 0], 0);
++        if go {
++            self.role_shadow.2.get_or_insert(t);
++        }
++        self.role_shadow.1 = t.elapsed().as_secs_f64();
++        self.role_shadow.0 = Some(Instant::now());
++    }
++
+     /// 自分の未処理のノード (待ち行列と潜っている子) の重みの和と、刈れる割合の分を [`ThreadSlot`] に書く。
+     fn publish_tree_weight(&self, plunge: Option<&OpenNode>) {
+         use std::sync::atomic::Ordering;
+@@ -29013,6 +29094,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             pool.in_role_c.fetch_add(1, Ordering::Relaxed);
+         }
+         self.heur_role_entries += 1;
++        // 試作 `ENOMOTO_MIP_ROLEREST`: 木にいた間にどのスレッドかが最良値を良くしていれば、ためを 0 に戻す
++        if self.heur_role_retired.is_some_and(|(_, b, _)| self.shared.as_ref().is_some_and(|s| better_obj(s.best(), b, b))) {
++            self.role_debt.0 = 0.0;
++        }
++        super::dyncount_pre::raw(super::dyncount_pre::K::ROLE_ENTRY, [0; 3], 0);
+         self.in_heur_role = true;
+         pool.in_role.fetch_add(1, Ordering::Relaxed);
+         let mut out = Vec::with_capacity(self.queue.len());
+@@ -29099,7 +29185,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             let ev0 = if heur_mu_mode() { self.heur_trigger_eval() } else { None };
+             let keep = self.submip_time_max;
+             self.submip_time_max = keep.min(call_max);
+-            let t = Instant::now();
++            let (t, tk0) = (Instant::now(), crate::ticks::total_quiet());
+             // `ENOMOTO_MIP_ROLE_LMIP` (試作): ALNS と Local-MIP + 連鎖を競わせる ([`Self::role_pick_lmip`])
+             let use_lm = self.role_pick_lmip();
+             if use_lm {
+@@ -29129,6 +29215,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             }
+             self.lns_secs += dt;
+             self.heur_role_stats[0] += 1;
++            let improved = self.incumbent.as_ref().is_some_and(|(z, _)| *z < z0);
++            self.role_debt_note(tk0, improved);
++            super::dyncount_pre::raw(super::dyncount_pre::K::ROLE_RES, [improved as u64, (dt * 1e6) as u64, 0], (dt * 1e6) as u64);
+             if self.incumbent.as_ref().is_some_and(|(z, _)| *z < z0) {
+                 self.heur_role_stats[1] += 1;
+                 fails = 0;
+@@ -29139,6 +29228,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                     let cool = self.heur_role_retired.map_or(tunable!("ENOMOTO_T_MIP_HEUR_ROLE_COOLDOWN", 5.0, f64), |(_, _, c)| 2.0 * c);
+                     let best = self.shared.as_ref().map_or(f64::INFINITY, |s| s.best());
+                     self.heur_role_retired = Some((Instant::now(), best, cool));
++                    self.role_debt.1 = crate::ticks::total_quiet();
+                     break None;
+                 }
+             }
+@@ -29154,6 +29244,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                         let cool = self.heur_role_retired.map_or(tunable!("ENOMOTO_T_MIP_HEUR_ROLE_COOLDOWN", 5.0, f64), |(_, _, c)| 2.0 * c);
+                         let best = self.shared.as_ref().map_or(f64::INFINITY, |s| s.best());
+                         self.heur_role_retired = Some((Instant::now(), best, cool));
++                    self.role_debt.1 = crate::ticks::total_quiet();
+                         break None;
+                     }
+                 }
