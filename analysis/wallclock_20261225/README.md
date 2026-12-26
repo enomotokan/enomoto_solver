@@ -20,7 +20,7 @@
 |---|---|---|---|---|
 | `mod.rs` の根の上限 (`rr2_arm`) | 根の上限の残り | 壁時計の残り | 0.001 倍の時計で physiciansched6-2・uccase12 の道筋が変わった | 元の制限時間から |
 | `premarg.rs` の見込み (`rowdom`、従属な等式) | 前処理の残り | 測った秒 / 手間、壁時計の残り | ROWDOM が見込みで止まる 1 問 | 1T は手間の秒 |
-| `heur_scip.rs` の `repair` (枠 6 秒)・行を緩めた補助 MIP | 6 秒・残りの割合 | 壁時計 | irish-electricity (枠 6 秒のうち 2.74 秒) | 手間の予算 + 10 倍の番人 |
+| `heur_scip.rs` の `repair` (枠 6 秒)・行を緩めた補助 MIP | 6 秒・残りの割合 | 壁時計 | irish-electricity (枠 6 秒のうち 2.74 秒)。GAPNOW の試作 (ZEROSIDE) の 1T では csched008 種 1 が 30 回中 2 回打ち切られて道が変わった (`analysis/zeroside_20261225`) | 手間の予算 + 10 倍の番人 |
 | `solver.rs` の `robust_fj_retry` | 残りの割合 | 枠の大きさだけ壁時計 | irish-electricity・puriri・app1-2 (各 1/1) | 残りを手間で |
 | `solver.rs` の木の再スタートの `TREE_RESTART_MIN_LEFT` | 残りが 0.1 倍以上 | 壁時計 | 読む 17 問 (際に当たったかは未計測) | 残りを手間で |
 | `hnf.rs` の `HNFPRE_SECS` | 1 秒 | 壁時計 (手間の上限と早い方) | 0/1032 | ほかの前処理と同じ 10 倍の番人に |
