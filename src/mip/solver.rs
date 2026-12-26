@@ -7951,6 +7951,7 @@ thread_local! {
 pub(crate) fn rootpar2(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     V.get_or_init(|| env_str!("ENOMOTO_MIP_ROOTPAR2").filter(|v| *v != "0" && *v != "off").map(|v| v.to_string()).unwrap_or_default()).contains(c)
+        || (c == 'w' && substop_b())
 }
 
 /// 試作 `ENOMOTO_MIP_RINS_PAR` (analysis/rootpar_20261122、既定では使わない): 外側の根の RINS を並列のサブ MIP で出して待たずに木へ進む
@@ -8295,6 +8296,13 @@ pub(crate) fn rstloose(c: char) -> bool {
 /// supportcase7 4T では SUBFIX の RENS のサブ MIP が 6 秒の手間の上限で根のカットの途中 (0 ノード) で止まり、続く並列の RENS は 123 秒回った
 pub(crate) fn substop() -> bool {
     env_str!("ENOMOTO_MIP_SUBSTOP").is_some_and(|v| v != "0" && v != "off")
+}
+
+/// [`substop`] の文字 `b` (HEAD5 12-26): 2 スレッド以上の外側の求解で、根の SUBFIX の RENS の 1 回目を並列のサブ MIP で出し
+/// (`ENOMOTO_MIP_SUBFIX` の `p` と同じ道)、根の終わりで並列のサブ MIP を待たずに後回しの列に移して木へ進む (`ENOMOTO_MIP_ROOTPAR2` の `w` と同じ道)。
+/// 待ちの損がなくなるので、解に届くサブ MIP かどうかを見分けなくてよい。1 スレッドの動きは変えない (並列のサブ MIP がない)
+pub(crate) fn substop_b() -> bool {
+    substop() && env_str!("ENOMOTO_MIP_SUBSTOP").is_some_and(|v| v.contains('b'))
 }
 
 pub(crate) fn errens(c: char) -> bool {

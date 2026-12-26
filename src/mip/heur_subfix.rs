@@ -38,7 +38,7 @@ use std::sync::Mutex;
 pub(crate) fn on(c: char) -> bool {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     let v = V.get_or_init(|| env_def!("ENOMOTO_MIP_SUBFIX", "rtcqf").map_or(String::new(), |v| if v == "1" { "ritc".to_string() } else { v.to_string() }));
-    v.contains(c) && !super::condrev::subfix_off()
+    (v.contains(c) || (c == 'p' && super::solver::substop_b())) && !super::condrev::subfix_off()
 }
 
 /// `p` で並列に出した RENS のサブ MIP のラベル (受け取りのときにやり直しの印を付けるため)
