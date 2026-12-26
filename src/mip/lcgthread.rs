@@ -305,6 +305,8 @@ pub(crate) struct Shared {
     /// 数え: tainted なので捨てた「閉じた」の回数と、初めに捨てた時刻 (求解の始めからの ms。0 はなし)
     pub(crate) dropped: AtomicU64,
     pub(crate) drop_at: AtomicU64,
+    /// [`super::lcg::taint_ana_noshare`]: 専用のスレッドの探索役が決定全部の否定を大域の節とした (以後の節の効きを LCG の成果に数えない)
+    pub(crate) neg_seen: AtomicBool,
     /// 段 2 の役 ([`ROLE_LCG`]・[`ROLE_TREE`])
     pub role: AtomicU8,
     /// 段 2: 入れ替わりのスレッドがいる (木のスレッドを起こした後に立つ)
@@ -513,6 +515,7 @@ impl Shared {
     /// 木の側 (どのスレッドからでも): 目的値 `z` (定数項を含む) の暫定解が見つかった。木と同じ式で締めた打ち切り値を、`z` なら
     /// その場で書く。遅れの診断のため、LCG がまだ使っていない値と時刻を控える (`z` の有無によらず)
     pub(crate) fn note_incumbent(&self, z: f64) {
+        super::tjit(6);
         let Some(r) = *self.rule.lock().unwrap() else { return };
         let v = r.limit(z);
         // 渡し済みの値以上なら何もしない (`z` では、その場で書いた値に届いている)
@@ -645,7 +648,7 @@ impl Shared {
                     e.wmin = Some(m);
                 }
             } else if w < w0 {
-                if cnt > c0 {
+                if cnt > c0 && !self.neg_seen.load(Ordering::Relaxed) {
                     e.p_lcg += w0 - w;
                 } else {
                     e.p_tree += w0 - w;
@@ -1615,6 +1618,9 @@ pub(crate) fn spawn(
                     pick.note(usize::from(ar_seg), g, secs);
                 }
                 wait = t.elapsed().max(std::time::Duration::from_micros(500));
+                if super::lcg::taint_ana_noshare() && eng.neg_global() {
+                    sh.neg_seen.store(true, Ordering::Relaxed);
+                }
                 let st = &sh.stats;
                 st[0].fetch_add((secs * 1e6) as u64, Ordering::Relaxed);
                 st[1].fetch_add(out.conflicts, Ordering::Relaxed);

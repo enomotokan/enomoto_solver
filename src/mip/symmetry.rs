@@ -1181,6 +1181,7 @@ fn detect_inner(
             }
         }
     }
+    super::dyncount_pre::cap(super::dyncount_pre::K::SYM_WALL, t0.elapsed().as_secs_f64(), time_cap);
     if env_str!("ENOMOTO_MIP_LOG").is_some() {
         eprintln!(
             "MIP: symmetry: deep search: stopped by {stop_why}, {} cells, {tries} tries, {} generators after {dg0} of the probe, work {} (left {}), log work {} (left {}), {:.3}s",
@@ -1610,6 +1611,11 @@ pub struct Hidden {
 }
 
 impl Orbitope {
+    /// 成分に、再スタートの前処理で消えた・意味の変わった列があるか
+    pub(crate) fn has_hidden(&self) -> bool {
+        !self.hidden.is_empty() && self.vars.iter().flatten().any(|j| self.hidden.contains_key(j))
+    }
+
     /// 列の入れ替えが動かす列か、動かす列を併合で足し込んだ列のうち、この列での分枝が 1 行の値だけの分枝にならないもの (動的な固定で、分枝した道では
     /// 固定をやめる列)。`moved(j)`: 入れ替えが列 j を動かすか (オービトープの成分を含む)。
     pub(crate) fn merged_cols<'a>(&'a self, moved: impl Fn(usize) -> bool + 'a) -> impl Iterator<Item = usize> + 'a {
