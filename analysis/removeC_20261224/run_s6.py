@@ -22,6 +22,8 @@ env0.update(OPENBLAS_NUM_THREADS="1", PYTHONPATH=str(WT / "python"), ENOMOTO_MIP
 if os.environ.get("S6_DC") == "1": env0["ENOMOTO_MIP_DYNCOUNT"] = "1"
 SRC = subprocess.run(["git", "-C", str(WT), "rev-parse", "--short=10", "HEAD"], capture_output=True, text=True).stdout.strip()
 LK = threading.Lock()
+# 子を 1 段はさんで、その子の最大の実メモリ (kB) を標準エラーの終わりに書く
+RSS = "import subprocess,sys,resource;r=subprocess.run(sys.argv[1:]).returncode;print('MAXRSS_KB',resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss,file=sys.stderr);sys.exit(r if r>=0 else 128-r)"
 def go(j):
     p, seed, tl, tag, extra = j
     if (tag, p, seed) in done: return
@@ -30,14 +32,15 @@ def go(j):
     env = dict(env0, ENOMOTO_T_MIP_SEED=str(seed), ENOMOTO_MIP_THREADS=th, **extra)
     t0 = time.time()
     try:
-        r = subprocess.run([sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(mps), "--time-limit", str(tl), "--threads", th], env=env, cwd="/", capture_output=True, text=True, timeout=tl * 3 + 300)
+        r = subprocess.run([sys.executable, "-c", RSS, sys.executable, str(WT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(mps), "--time-limit", str(tl), "--threads", th], env=env, cwd="/", capture_output=True, text=True, timeout=tl * 3 + 300)
         js = [l for l in r.stdout.splitlines() if l.startswith("{")]; err = r.stderr
         res = json.loads(js[-1]) if js else {"status": "crash", "rc": r.returncode}
     except subprocess.TimeoutExpired as e:
         res = {"status": "hang"}; err = (e.stderr or b"").decode(errors="replace")
+    rss = [int(l.split()[1]) for l in err.splitlines() if l.startswith("MAXRSS_KB ")]
     dyn = {l.split(" ", 1)[0]: l.split(" ", 1)[1] for l in err.splitlines() if l.startswith("DYN")}
     with gzip.open(LOGS / f"{tag}_{p}_s{seed}.log.gz", "wt") as f: f.write(err)
     with LK:
-        open(OUT, "a").write(json.dumps({"tag": tag, "problem": p, "seed": seed, "tl": tl, "threads": int(th), "env": j[4], "src": SRC, "dc": "ENOMOTO_MIP_DYNCOUNT" in env0, "wall": round(time.time() - t0, 1), "result": res, "dyn": dyn}) + "\n")
+        open(OUT, "a").write(json.dumps({"tag": tag, "problem": p, "seed": seed, "tl": tl, "threads": int(th), "env": j[4], "src": SRC, "dc": "ENOMOTO_MIP_DYNCOUNT" in env0, "wall": round(time.time() - t0, 1), "rss_kb": rss[-1] if rss else None, "result": res, "dyn": dyn}) + "\n")
         print(time.strftime("%H:%M:%S"), tag, p, seed, res.get("status"), res.get("nodes"), res.get("time"), flush=True)
 with ThreadPoolExecutor(NP) as ex: list(ex.map(go, JOBS))
