@@ -1,0 +1,18 @@
+"""SUBSTOP v2 の広さ: 木の途中で止まる型の 10 問、1T (FMjE の分、HEAD5 の依頼)。python3 drive.py <区切りの分> <種> [問題,...]
+既定 (def) と入 (ss = ENOMOTO_MIP_SUBSTOP=1) を同じ台で直列・交互に回す。300 秒、1T、OPENBLAS_NUM_THREADS=1。続きから回る。
+版は作業木 /home/user/es_ss (f6832bbe4a、../root0 と同じ版)。4T は FVQq が持つ。区切りの時刻を過ぎたら次の問題を始めない (問題の 2 腕の途中では切らない)。
+腕の順は問題の番と種で入れ替える。1 走は run_ab.py (../root0/run_ab.py の写し) で、結果は res.jsonl、ログは logs/ (git には入れない)。"""
+import json, subprocess, sys, tempfile, time
+from pathlib import Path
+D = Path(__file__).resolve().parent; W = "/home/user/es_ss"; end = time.time() + 60 * float(sys.argv[1]); s = int(sys.argv[2])
+P = "fast0507 mushroom-best cvs16r128-89 neos-4413714-turia nexp-150-20-8-5 uccase9 rail507 brazil3 satellites2-60-fs blp-ar98".split()
+PR = sys.argv[3].split(",") if len(sys.argv) > 3 else P; OUT = D / "res.jsonl"; ENV = {"def": {}, "ss": {"ENOMOTO_MIP_SUBSTOP": "1"}}
+for p in PR:
+    A = ["def", "ss"]; A = A[::-1] if (P.index(p) + s) % 2 else A
+    d = {(r["problem"], r["seed"], r["tag"]) for r in map(json.loads, open(OUT))} if OUT.exists() else set()
+    J = [[p, "ours", s, 300, f"{a}1", {**ENV[a], "THREADS": 1}] for a in A if (p, s, f"{a}1") not in d]
+    if not J: continue
+    if time.time() > end: print("区切り", p); sys.exit(0)
+    with tempfile.NamedTemporaryFile("w", suffix=".json") as f:
+        json.dump(J, f); f.flush(); subprocess.run([sys.executable, str(D / "run_ab.py"), f.name, str(OUT), W], check=True)
+print("全部終わり")
