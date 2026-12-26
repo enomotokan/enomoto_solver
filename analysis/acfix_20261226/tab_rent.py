@@ -1,10 +1,10 @@
-"""TREERENT の 3 腕の表 (腕は sc7・fx が def・rent・rentnw、nx・f2 が def・rentnw・rentg、f3・sat が def・rentg)。python3 tab_rent.py res_rent.jsonl: 秒 / ノード (再スタート、うち TREERENT が通した回数)、比は (秒 + 10) の既定との比。"""
+"""TREERENT の 3 腕の表 (腕は sc7・fx が def・rent・rentnw、nx・f2 が def・rentnw・rentg、f3・n3・sat が def・rentg)。python3 tab_rent.py res_rent.jsonl: 秒 / ノード (再スタート、うち TREERENT が通した回数)、比は (秒 + 10) の既定との比。"""
 import gzip, json, math, re, sys, collections
 R = {}
 for l in open(sys.argv[1]):
-    r = json.loads(l); m = re.match(r"(def|rentnw|rentg|rent)(sc7|fx|nx|f2|f3|sat)_t(\d)$", r["tag"]); R[m[2], r["threads"], r["problem"], r["seed"], m[1]] = r
+    r = json.loads(l); m = re.match(r"(def|rentnw|rentg|rent)(sc7|fx|nx|f2|f3|n3|sat)_t(\d)$", r["tag"]); R[m[2], r["threads"], r["problem"], r["seed"], m[1]] = r
 G = collections.defaultdict(list)
-AR = {"sc7": ("def", "rent", "rentnw"), "fx": ("def", "rent", "rentnw"), "f3": ("def", "rentg"), "sat": ("def", "rentg")}
+AR = {"sc7": ("def", "rent", "rentnw"), "fx": ("def", "rent", "rentnw"), "f3": ("def", "rentg"), "n3": ("def", "rentg"), "sat": ("def", "rentg")}
 for k in sorted({k[:4] for k in R}):
     A = AR.get(k[0], ("def", "rentnw", "rentg"))
     if not all(k + (a,) in R for a in A) : print(*k, "そろっていない"); continue
