@@ -7,8 +7,8 @@
 //! - `n`: ノードの伝播でも z の境界に打ち切り値を入れる
 //! - `c`: 解が良くなったら縮みを見積もり直し ([`new_shrink`])、再スタートの損得の式 (`Solver::rr2_value`) で見合えば再スタートする (`a`・`k` と合わせて使う)
 //! - `m`: 目的がほかの形の問題にも広げる: 行 Σ c x <= U を足して前処理をかけ、前処理の終わりに外す ([`drop_row`]。`l` なら残す)
-//! - `p`: 目的の形を問わず、U を問題には入れない。一時の写しに行 Σ c x <= U (1 列なら境界) を足して伝播とプロービングをかけ、決まった列の境界
-//!   だけを問題に写す ([`bounds`])。非零は増えず、外す行もない。見積もりも同じ写しで測る
+//! - `p`: 目的の形を問わず、一時の写しに行 Σ c x <= U (1 列なら境界) を足して伝播とプロービングをかけ、決まった列の境界
+//!   だけを問題に写す ([`bounds`])。非零は増えず、外す行もない。目的が連続の列 1 本なら、その境界にも U を入れる ([`put_kept`])
 //!
 //! LP から外してよいのは z 自身の境界だけ (z から締まったほかの列の境界は、それを根拠に消えた行があるので残す)。外した LP の点が
 //! z > U なら目的の値が打ち切り値を超えるので、刈られる。前処理が目的をほかの列へ移した問題では [`sole`] が `None` になり、外さない。
@@ -66,7 +66,8 @@ pub(crate) fn any_objective() -> bool {
 /// 目的の行を足せなければ `None`、`z` 以下の点がないと示せれば `Some(None)`
 pub(crate) fn bounds(p: &MipProblem, z: f64, verbose: bool) -> Option<Option<(Vec<f64>, Vec<f64>)>> {
     let mut q = p.clone();
-    if !put(&mut q, z) {
+    // (1 列の境界は、呼び出し側がもう入れていることがある)
+    if !put(&mut q, z) && sole(p).is_none() {
         return None;
     }
     if super::quick_probe_fixings(&mut q, false, false).is_none() {
@@ -206,6 +207,12 @@ pub(crate) fn put(q: &mut MipProblem, z: f64) -> bool {
     true
 }
 
+/// 前処理に渡す問題 `q` に、解の値 `z` を入れる: 目的が連続の列 1 本ならいつもその境界 (大 M の係数を締めるのに要る)、そうでなければ
+/// `m` のときだけ目的の行 (`p` だけなら入れない)。締まれば真
+pub(crate) fn put_kept(q: &mut MipProblem, z: f64) -> bool {
+    (sole(q).is_some() || has('m')) && put(q, z)
+}
+
 /// `m`: 目的の行 (係数, 上限)。上限は `z` の丸めの分だけ緩める (`z` を与えた解を外さないため)。自由な費用つきの列がなければ `None`
 pub(crate) fn row(p: &MipProblem, z: f64) -> Option<(Vec<(usize, f64)>, f64)> {
     if !any_objective() || !z.is_finite() || !(0..p.n).any(|j| p.cost[j] != 0.0 && p.col_lo[j] < p.col_up[j]) {
@@ -270,71 +277,64 @@ pub(crate) fn lp_hide(p: &MipProblem, cutoff: f64) -> Option<(usize, bool, f64)>
     Some((j, upper, if !covered { b } else if upper { f64::INFINITY } else { f64::NEG_INFINITY }))
 }
 
-/// 行の伝播の後に残る非零・行・列の数 (始めの `m` 本の行だけ。足した目的の行は数えない)。実行不能なら `None`
-fn live(q: &MipProblem, m: usize) -> Option<(usize, usize, usize)> {
-    let mut d = super::domain::Domain::new(q);
-    if !d.propagate(q) {
-        return None;
-    }
-    let (mut nnz, mut rows) = (0usize, 0usize);
-    for i in 0..m {
-        let (mut lo, mut up, mut k) = (0.0f64, 0.0f64, 0usize);
-        for &(c, a) in &q.rows[i] {
-            k += (d.lo[c] < d.up[c]) as usize;
-            let (l, u) = if a > 0.0 { (a * d.lo[c], a * d.up[c]) } else { (a * d.up[c], a * d.lo[c]) };
-            lo += l;
-            up += u;
-        }
-        let side = |b: f64| if b.is_finite() { b.abs() } else { 0.0 };
-        let t = 1e-9 * (1.0 + side(q.row_lo[i]).max(side(q.row_up[i])));
-        if k > 0 && !(lo >= q.row_lo[i] - t && up <= q.row_up[i] + t) {
-            nnz += k;
-            rows += 1;
-        }
-    }
-    crate::ticks::add(crate::ticks::PRE, q.nnz as u64);
-    Some((nnz, rows, (0..q.n).filter(|&c| d.lo[c] < d.up[c]).count()))
-}
-
-/// `p`、前処理の終わりのかけ直し: 解の値 `z` で決まる境界を元の問題 `p` で求めて入れた問題と、縮みの見積もり (割合・列・行)。前処理の後の
-/// 問題では、前処理が行を併合した後なので縮みが見えないことがある (waihi: 元の問題では 86842 列中 76752 列が決まるのに、前処理の後では
-/// 1750 列)。割合の分母は、今までの前処理で残った非零 `after` と元の問題の非零の小さい方 (前処理だけで減る分は得に数えない)。
-/// 何も決まらなければ問題は `None`
-pub(crate) fn on_original(p: &MipProblem, after: usize, z: f64, verbose: bool) -> (Option<MipProblem>, (f64, usize, usize)) {
-    let mut q = p.clone();
-    if !tighten(&mut q, z, verbose) {
-        return (None, (0.0, 0, 0));
-    }
-    let (Some(a), Some(b)) = (live(p, p.m), live(&q, p.m)) else { return (None, (0.0, 0, 0)) };
-    let f = (1.0 - b.0 as f64 / a.0.min(after).max(1) as f64).max(0.0);
-    (Some(q), (f, a.2.saturating_sub(b.2), a.1.saturating_sub(b.1)))
-}
-
-/// 縮みの見積もり: `z` があれば解の値として入れて ([`put`])、行の伝播と前処理の早いプロービング ([`super::quick_probe_fixings`]) だけをし、減る非零の
-/// 割合 (決まる列の分と、いつも成り立つようになる行の分) を返す。`(割合, 新しく決まる列, 要らなくなる行)`。実行不能なら割合 1。
-/// 伝播だけでは足りない: neos-4532248-waihi では伝播が決めるのは 1604 列で、続くプロービング (64 列) が 76187 列を決める
-/// `q` は `p` の境界を今の大域的なものにした写し (なければ `p` の写し)。減る割合は `p` に対して数える
+/// 縮みの見積もり: `z` があれば解の値として入れて ([`put`]、`p` なら決まった境界も写して)、写しに軽い前処理 (プロービング・LP なし) と早い
+/// プロービング ([`super::quick_probe_fixings`]) を実際にかけ、減る非零の割合 (決まる列の分と、いつも成り立つようになる行の分) を返す。
+/// `(割合, 新しく決まる列, 要らなくなる行)`。実行不能なら割合 1。伝播とプロービングだけでは足りない: neos-4532248-waihi では、前処理が
+/// 大 M の係数を U まで締めて (8.8 万個) 行をまとめた後のプロービングで初めて 76187 列が決まる (締める前は LCG のプロービングでも 1750 列)
+/// `q` は前処理をかけ直すことになる問題 (再スタートなら `p` の境界を今の大域的なものにした写し、前処理の終わりなら元の問題)。減る割合は
+/// 今の問題 `p` に対して数える (元の問題のほうが大きければ負にもなる)
 pub(crate) fn estimate(p: &MipProblem, mut q: MipProblem, z: Option<f64>) -> (f64, usize, usize) {
-    let live = |q: &MipProblem| live(q, p.m);
-    let Some(a) = live(p) else { return (1.0, p.n, p.m) };
-    // `p`: 実際に写す境界そのもので測り、再スタートのために取っておく
-    if let (true, Some(z)) = (has('p'), z) {
-        let b = match bounds(&q, z, false) {
-            Some(Some((lo, up))) => {
-                FOUND.with(|c| *c.borrow_mut() = Some(([p.n, p.m, p.nnz], lo.clone(), up.clone())));
-                (q.col_lo, q.col_up) = (lo, up);
-                live(&q).unwrap_or((0, 0, 0))
+    // 今の境界で残る非零・行・列の数 (決まった列と、いつも成り立つ行を除く)
+    let live = |q: &MipProblem| {
+        let mut d = super::domain::Domain::new(q);
+        if !d.propagate(q) {
+            return None;
+        }
+        let (mut nnz, mut rows) = (0usize, 0usize);
+        for i in 0..q.m {
+            let (mut lo, mut up, mut k) = (0.0f64, 0.0f64, 0usize);
+            for &(c, a) in &q.rows[i] {
+                k += (d.lo[c] < d.up[c]) as usize;
+                let (l, u) = if a > 0.0 { (a * d.lo[c], a * d.up[c]) } else { (a * d.up[c], a * d.lo[c]) };
+                lo += l;
+                up += u;
             }
-            Some(None) => (0, 0, 0),
-            None => a,
-        };
-        return (1.0 - b.0 as f64 / a.0.max(1) as f64, a.2.saturating_sub(b.2), a.1.saturating_sub(b.1));
+            let side = |b: f64| if b.is_finite() { b.abs() } else { 0.0 };
+            let t = 1e-9 * (1.0 + side(q.row_lo[i]).max(side(q.row_up[i])));
+            if k > 0 && !(lo >= q.row_lo[i] - t && up <= q.row_up[i] + t) {
+                nnz += k;
+                rows += 1;
+            }
+        }
+        crate::ticks::add(crate::ticks::PRE, q.nnz as u64);
+        Some((nnz, rows, (0..q.n).filter(|&c| d.lo[c] < d.up[c]).count()))
+    };
+    let Some(a) = live(p) else { return (1.0, p.n, p.m) };
+    let share = |b: (usize, usize, usize)| (1.0 - b.0 as f64 / a.0.max(1) as f64, a.2.saturating_sub(b.2), a.1.saturating_sub(b.1));
+    // `p`: 実際に写す境界を求めて、再スタートのために取っておく
+    if let (true, Some(z)) = (has('p'), z) {
+        match bounds(&q, z, false) {
+            Some(Some((lo, up))) => {
+                FOUND.with(|c| *c.borrow_mut() = Some(([q.n, q.m, q.nnz], lo.clone(), up.clone())));
+                (q.col_lo, q.col_up) = (lo, up);
+            }
+            Some(None) => return share((0, 0, 0)),
+            None => {}
+        }
     }
     if let Some(z) = z {
-        put(&mut q, z);
+        put_kept(&mut q, z);
     }
-    let b = super::quick_probe_fixings(&mut q, false, false).and_then(|_| live(&q)).unwrap_or((0, 0, 0));
-    (1.0 - b.0 as f64 / a.0.max(1) as f64, a.2.saturating_sub(b.2), a.1.saturating_sub(b.1))
+    let Some(mut q) = super::light_presolve(q) else { return share((0, 0, 0)) };
+    if super::quick_probe_fixings(&mut q, false, false).is_none() {
+        return share((0, 0, 0));
+    }
+    // (足した目的の行は数えない)
+    let q = match z {
+        Some(z) => drop_row(q, z, false),
+        None => q,
+    };
+    share(live(&q).unwrap_or((0, 0, 0)))
 }
 
 #[cfg(test)]
@@ -351,6 +351,7 @@ mod tests {
         let (f, c, r) = estimate(&p, p.clone(), Some(5.0));
         assert_eq!((f, r), (1.0, 4));
         assert!(c >= 4);
-        assert_eq!(estimate(&p, p.clone(), Some(20.0)).0, 0.0);
+        // 緩い上限は、上限なしと同じ縮み (この問題は軽い前処理の双対の固定だけでも縮むので、0 にはならない)
+        assert_eq!(estimate(&p, p.clone(), Some(20.0)), estimate(&p, p.clone(), None));
     }
 }
