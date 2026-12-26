@@ -1003,4 +1003,5 @@ main で 6 回中 6 回落ちる (`sec32/slp.py` が待ちを差し込む)。
 - 最悪の回で `RISE_RESOLVE` を切ると、30 回中 22 回が正しい値のまま「結論なし」になる (誤答は 0)。守りが 2 つとも要る。
 - smallcoef 4T 種 0〜1999: 開発の枝は直しの前後で同じ。main は素の main と比べて結論なしの 1488 が消えただけ (4T の揺れとみられる)。
 - P58 の 68 問 (開発の枝、4T、10 秒) で直しが働いた問題は 0。
-- 差分は `sec32/fix_fa02a539c6_tpre_rechk.diff`。main にも、INFEAS の 0.3.4 候補 (`F_draft.patch`) の上にもそのまま当たる。
+- 差分は 2 つ (中身は同じ)。素の main (fa02a539c6) には `sec32/fix_fa02a539c6_tpre_rechk.diff`。INFEAS の 0.3.4 候補 (`F_draft.patch`) の上では、
+  候補が同じ場所に関数を足していて衝突するので `sec32/fix_on_F_draft_tpre_rechk.diff` を使う。候補に重ねた版の cargo test は 1T 571・4T の `mip::` 248 通過、失敗 0。
