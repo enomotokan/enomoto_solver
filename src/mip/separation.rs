@@ -2197,7 +2197,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let (glo, gup) = (self.dom.global_lo.clone(), self.dom.global_up.clone());
         let bin: Vec<bool> = (0..p.n).map(|j| p.is_int[j] && glo[j] == 0.0 && gup[j] == 1.0).collect();
         let free = |j: usize| glo[j] < gup[j];
-        let (st, rimp) = va::row_imps(p, &bin);
+        let (st, rimp) = va::row_imps(p, &glo, &gup, &bin);
         // プロービングの含意 (相手が 0-1 でない列のもの)
         let prob: Vec<va::Imp> = p
             .implied_bounds

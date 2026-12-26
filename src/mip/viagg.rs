@@ -43,7 +43,7 @@ pub(crate) struct Rows2 {
 pub(crate) type Imp = (u32, bool, u32, f64);
 
 /// 行から取る含意: (列 k, 上限側か, 文字, 値, 行の番号) と、行の側ごとの境界の候補
-pub(crate) fn row_imps(p: &super::problem::MipProblem, bin: &[bool]) -> (Rows2, Vec<(Imp, f64, u32)>) {
+pub(crate) fn row_imps(p: &super::problem::MipProblem, glo: &[f64], gup: &[f64], bin: &[bool]) -> (Rows2, Vec<(Imp, f64, u32)>) {
     let mut st = Rows2::default();
     let mut out = Vec::new();
     for (i, r) in p.rows.iter().enumerate() {
@@ -58,6 +58,9 @@ pub(crate) fn row_imps(p: &super::problem::MipProblem, bin: &[bool]) -> (Rows2, 
         if !bin[y] {
             st.nn += 1;
             continue;
+        }
+        if glo[k] >= gup[k] {
+            continue; // 大域で固定された列の行は実質 1 列
         }
         if bin[k] {
             st.bb += 1;
@@ -153,6 +156,11 @@ pub(crate) fn row_of(key: Key, bound: f64, cl: &[(u32, f64)]) -> Row {
 pub(crate) fn cover(g: &CliqueGraph, ent: &[(u32, f64)], dl: std::time::Instant) -> (Vec<Vec<(u32, f64)>>, bool) {
     let d: HashMap<u32, f64> = ent.iter().copied().collect();
     let mut left: Vec<u32> = ent.iter().map(|t| t.0).collect();
+    // 種は集合の中の隣の少ない文字から (相手の限られる文字を先に組ませると本数が減る)。大きい集合では表の並びのまま
+    if left.len() <= 2000 {
+        let deg: HashMap<u32, usize> = left.iter().map(|&a| (a, left.iter().filter(|&&b| b / 2 != a / 2 && g.adjacent_rows(a, b)).count())).collect();
+        left.sort_by_key(|l| (deg[l], *l));
+    }
     let mut out = Vec::new();
     let mut capped = false;
     while let Some(&seed) = left.first() {
@@ -247,7 +255,7 @@ mod tests {
         let inf = f64::INFINITY;
         let p = MipProblem::from_rows(vec![0.0; 5], vec![1.0, 1.0, 1.0, 1.0, 10.0], vec![1.0; 5], 0.0, 1.0, vec![true, true, true, true, false], rows, vec![0.0, 0.0, 0.0, 0.0, -inf, -inf, -inf], vec![inf, inf, inf, inf, 1.0, 1.0, 1.0]);
         let bin = [true, true, true, true, false];
-        let (st, im) = row_imps(&p, &bin);
+        let (st, im) = row_imps(&p, &p.col_lo, &p.col_up, &bin);
         assert_eq!((st.bc, st.bb, im.len()), (4, 3, 4));
         let g = CliqueGraph::build_with(p.n, &p.rows, &p.row_lo, &p.row_up, &bin, &p.col_lo, &p.col_up, &p.conflict_edges);
         let gr = groups(&p.col_lo, &p.col_up, &im, &[], &[]);
