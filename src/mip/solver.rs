@@ -2137,6 +2137,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// [`subcap`] の `n`: 根のサブ MIP の木に入ったときの葉の数 (擬似コストを外側から受け継ぐと数も受け継ぐので差で数える)
     subcap_leaves0: Option<u64>,
     /// 改良 (11-08) の `B`: 根で待つのをやめ、木の中で受け取る並列のサブ MIP
+    /// [`substop_y`]: 木で後回しのサブ MIP を初めて見た時刻
+    subcap_tree_t0: Option<Instant>,
     subcap_deferred: std::collections::VecDeque<(std::thread::JoinHandle<MipResult>, bool, &'static str, std::time::Instant, Option<f64>, Option<std::sync::Arc<SubmipCtl>>, u64, Option<ResumeParent>)>,
     /// 根のサブ MIP の成果連動の打ち切りの情報 ([`ROOT_SUBMIP_CTL`]、サブ MIP の側)
     root_submip: Option<std::sync::Arc<SubmipCtl>>,
@@ -8610,6 +8612,13 @@ pub(crate) fn substop_t() -> bool {
     substop() && env_str!("ENOMOTO_MIP_SUBSTOP").is_some_and(|v| v.contains('t'))
 }
 
+/// [`substop`] の文字 `y` (HEAD5 12-26、b の 12 問の表): `b` で木へ持ち越したサブ MIP が、木の間に解探しの持ち分
+/// (4 スレッドのヒューリスティクス役の割合 `ENOMOTO_T_MIP_HEUR_ROLE_FRAC` x スレッド数 x 木に入ってからの秒) を越えて回り続けたら止める
+/// ([`Solver::subcap_poll_deferred`])。新しい値は置かない。neos5 4T では成果 0 の持ち越し 3 本が裏で 224〜324 スレッド秒を使い、3 種とも負けた
+pub(crate) fn substop_y() -> bool {
+    substop() && env_str!("ENOMOTO_MIP_SUBSTOP").is_some_and(|v| v.contains('y'))
+}
+
 pub(crate) fn substop_m() -> bool {
     substop() && env_str!("ENOMOTO_MIP_SUBSTOP").is_some_and(|v| v.contains('m'))
 }
@@ -10851,6 +10860,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         subcap_t1: None,
         subcap_leaves0: None,
         subcap_deferred: std::collections::VecDeque::new(),
+        subcap_tree_t0: None,
         root_submip: if params.submip || params.sub_outer { ROOT_SUBMIP_CTL.with(|c| c.borrow_mut().take()) } else { None },
         last_improve_node: None,
         submip_basis: None,
@@ -13140,6 +13150,28 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// 改良 (11-08) の `B`: 木の中で、終わった後回しのサブ MIP を受け取る
     fn subcap_poll_deferred(&mut self) {
+        // 試作 `ENOMOTO_MIP_SUBSTOP` の `y` ([`substop_y`]): 後回しのサブ MIP が木の間に使ったスレッドの秒の合計が、木の解探しの持ち分
+        // (`ENOMOTO_T_MIP_HEUR_ROLE_FRAC` x スレッド数 x 木に入ってからの秒) を越えたら、一番長く回っているものから 1 本ずつ止める
+        if substop_y() {
+            let t1 = *self.subcap_tree_t0.get_or_insert_with(Instant::now);
+            let now = Instant::now();
+            let share = tunable!("ENOMOTO_T_MIP_HEUR_ROLE_FRAC", 0.25, f64) * mip_threads().max(1) as f64 * now.duration_since(t1).as_secs_f64();
+            let live: Vec<(usize, f64)> = (0..self.subcap_deferred.len())
+                .filter(|&k| !self.subcap_deferred[k].0.is_finished() && self.subcap_deferred[k].5.as_ref().is_some_and(|c| !c.abort.load(std::sync::atomic::Ordering::Relaxed)))
+                .map(|k| (k, now.duration_since(self.subcap_deferred[k].3.max(t1)).as_secs_f64()))
+                .collect();
+            let used: f64 = live.iter().map(|x| x.1).sum();
+            if used > share {
+                if let Some(&(k, el)) = live.iter().max_by(|a, b| a.1.total_cmp(&b.1)) {
+                    if let Some(c) = self.subcap_deferred[k].5.as_ref() {
+                        c.abort_now();
+                    }
+                    if self.params.verbose {
+                        eprintln!("MIP: SUBSTOP y: stopping a deferred sub-MIP ({}) at node {}: {used:.2} thread-secs of deferred sub-MIPs in the tree passed the share {share:.2}s ({el:.2}s for this one)", self.subcap_deferred[k].2, self.nodes);
+                    }
+                }
+            }
+        }
         let mut k = 0;
         while k < self.subcap_deferred.len() {
             if self.subcap_deferred[k].0.is_finished() {
