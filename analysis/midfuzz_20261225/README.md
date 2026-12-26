@@ -55,3 +55,12 @@ bp59・bp2_44・bp2_84 × seed 0–5 × 4T/1T の 36 回。誤り 0、`MIP_ORBRO
 - 4T は全部最適 (bp2_84 seed 2 も 4.7 秒、dfd5104129 では時間切れ)。
 - 1T は bp59 が seed 1, 2, 3, 5 で時間切れ (18, 下界 17)。bp2_84 は全部最適だが 7–55 秒。
 - 前回の測定は run.py が子の環境から ENOMOTO_ 変数を全部外していたので検査が効いておらず、捨てた。MF_ENV で渡すように直した。
+
+## 切り分け (c730b72749, 4T, seed 0–4, ORBROWS_CHECK 付き)
+
+| 版 | 誤り | BAD 行が出た回 | 備考 |
+|---|---|---|---|
+| ENOMOTO_MIP_ORBROWS=0 (ORBHIDE は有効), ab_ORBROWS0_JJTM.jsonl | 0/15 | 12/12 (bp2_44 s1–4 は根で解ける) | 集計 195〜9834 bad、答えは全部正しい |
+| ENOMOTO_MIP_ORBHIDE=0 (ORBROWS は有効), ab_ORBHIDE0_JJTM.jsonl | **3/15** | 0 | bp2_84 s3・s4 が 22 (真 21)、bp59 s4 が 18 (真 17)。どれも bound も真値超え |
+
+- ORBROWS の直しだけでは誤答が残り、ORBHIDE の直しが要る。ORBROWS の行の順のずれは、この 3 問では誤答につながっていない。
