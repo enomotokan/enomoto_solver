@@ -25866,13 +25866,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         if env_str!("ENOMOTO_MIP_ALNS_BUDGET_LOG").is_some() {
                             let rates = if super::alns_cp::budget_on() { self.alns_rates(node.depth) } else { None };
                             eprintln!(
-                                "ALNSBUD: t {:.2} nodes {} frac {frac:.4} avail {:.3} used {:.3} elapsed {:.3} rates {:?}",
+                                "ALNSBUD: t {:.2} nodes {} frac {frac:.4} avail {:.3} used {:.3} elapsed {:.3} rates {:?} | z {:.6e} lb {:.6e} w {:.4e} p0 {:.4e} gain {:.4e}",
                                 self.start.elapsed().as_secs_f64(),
                                 self.nodes,
                                 lns_avail_tk * 1e-9,
                                 self.lns_ticks * 1e-9,
                                 (crate::ticks::total() - self.ticks0) * 1e-9,
-                                rates
+                                rates,
+                                self.incumbent.as_ref().map_or(f64::NAN, |(z, _)| *z),
+                                self.global_lower_bound(),
+                                self.alns_w,
+                                self.alns_bud0.map_or(f64::NAN, |b| b.0),
+                                self.alns_lns_gain
                             );
                         }
                         let t_lns = Instant::now();

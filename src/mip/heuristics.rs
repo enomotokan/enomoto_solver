@@ -4491,6 +4491,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let lb = self.global_lower_bound();
                     let gap = |z: f64| ((z - lb) / z.abs().max(1.0)).max(0.0);
                     self.alns_lns_gain += (gap(z0) - gap(z1)).max(0.0) * self.alns_w;
+                    // `ENOMOTO_MIP_ALNS_BUDGET_LOG` (記録だけ): 改善 1 回ごとの手柄 (主ギャップの減り × その時の重み)
+                    if env_str!("ENOMOTO_MIP_ALNS_BUDGET_LOG").is_some() {
+                        eprintln!("ALNSGAIN: z {z0:.6e} -> {z1:.6e} lb {lb:.6e} gap {:.4e} -> {:.4e} w {:.4e} gain {:.4e}", gap(z0), gap(z1), self.alns_w, (gap(z0) - gap(z1)).max(0.0) * self.alns_w);
+                    }
                 }
                 // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): サブ MIP の写しを持てなかったなら止める (手間を使わないので、続けると予算が尽きない)
                 // 木が閉じた (`root_dead`: 打ち切り値より良い解がどこにもない) なら止める (近傍は全部すぐ実行不能になり、手間を使わない)
