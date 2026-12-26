@@ -6551,13 +6551,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("DET_DIAG ticks after cut round {round}: {:?}", crate::ticks::raw());
             }
             // `ENOMOTO_MIP_RR_EACH_ROUND` (試作、既定では使わない): サブ MIP の中か暫定解がないときは、各ラウンドの LP 解で乱択丸め
-            // ([`Self::randomized_rounding`]) を `ENOMOTO_T_MIP_RR_EACH_ROUND_TRIES` (1) 回行う (HiGHS の `rootSeparationRound` と同じ)。
+            // ([`Self::randomized_rounding`]) を `ENOMOTO_T_MIP_RR_TRIES` 回行う (HiGHS の `rootSeparationRound` と同じ)。
             // physiciansched6-2 の根の RENS の近傍のサブ MIP は、HiGHS ならラウンドの途中の LP 解の乱択丸めで解が出るが、ENOMOTO は
             // ループの後の LP 解でしか丸めない (analysis/physhighs_20261024.md)
             if env_str!("ENOMOTO_MIP_RR_EACH_ROUND").is_some() && job.is_none() && (self.params.submip || self.incumbent.is_none()) {
                 let xr = self.lp.col_values();
                 if !self.fractional(&xr).is_empty() {
-                    let found = self.randomized_rounding(&xr, tunable!("ENOMOTO_T_MIP_RR_EACH_ROUND_TRIES", 1usize, usize));
+                    let found = self.randomized_rounding(&xr);
                     if found && self.params.verbose {
                         eprintln!("MIP: cut round {round}: randomized rounding of the round's LP solution found {:?}", self.incumbent.as_ref().map(|(z, _)| z + 0.0));
                     }
@@ -10450,7 +10450,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // h80x6320d (12640 列) では F で根の頂点が変わると根の RINS が 9 回中 5 回 6644.8 しか出さず (既定は 6 回とも
         // 6388〜6418)、最初の再スタートで固まる列が 4473〜5126 -> 996 本になって 2 回目の再スタートが要り 54〜60 秒かかる
         // (analysis/qf_narrow_20261021.md)。mc11 は 3034 列
-        if self.smat.fc_network && env_str!("ENOMOTO_MIP_FACE_SEP_FC") != Some("on") && self.p.n <= tunable!("ENOMOTO_T_MIP_FACE_SEP_FC_MAXCOLS", 5000usize, usize) {
+        if self.smat.fc_network && env_str!("ENOMOTO_MIP_FACE_SEP_FC") != Some("on") && self.n_line('f') <= tunable!("ENOMOTO_T_MIP_FACE_SEP_FC_MAXCOLS", 5000usize, usize) {
             return (self.separate(x, light), Vec::new());
         }
         // `ENOMOTO_MIP_CUT_AGG` の `f` は、列が行の `ENOMOTO_T_MIP_CUT_AGG_F_MAX_COLS_PER_ROW` 倍 (既定 100) を超える問題では使わない:
@@ -12601,7 +12601,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if tab_sig_measure && n_rows_used > 0 {
             let w = base_nnz_total as f64 / (lp_nnz + n).max(1) as f64;
             let fw = n_fill_would as f64 / n_rows_used as f64;
-            let cont = (p.n - p.nint) as f64 / p.n.max(1) as f64;
+            let nl = self.n_line('c');
+            // 自由な列で数えるときは連続列も自由なものだけ
+            let nc = if nl == p.n { p.n - p.nint } else { (0..p.n).filter(|&j| !p.is_int[j] && p.col_lo[j] < p.col_up[j]).count() };
+            let cont = nc as f64 / nl.max(1) as f64;
             let on = w >= tunable!("ENOMOTO_T_MIP_TAB_SIG_W", 2.5, f64) && cont < tunable!("ENOMOTO_T_MIP_TAB_SIG_CONT", 0.6, f64);
             self.sep.tab_sig = if !on {
                 1
