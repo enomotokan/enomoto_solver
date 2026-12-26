@@ -1,0 +1,27 @@
+neos-873061 標本 150038
+== 自前 (一番内側の関数)
+ 35.2% src/mip/cuts.rs                        negligible_term
+  6.8% src/simplex/lu.rs                      MarkowitzState::eliminate
+  6.7% src/simplex/slope_intercept_dual.rs    slope_intercept_dual::price_row_prefetch
+  2.2% src/simplex/slope_intercept_dual.rs    slope_intercept_dual::chuzc1_filter::<true>
+  2.1% src/simplex/slope_intercept_dual.rs    slope_intercept_dual::dual_update_prefetch
+  2.0% src/simplex/slope_intercept_dual.rs    slope_intercept_dual::solve_slope_intercept_dual_impl::<true>
+  1.9% src/simplex/slope_intercept_dual.rs    prefetch_read<f64>
+  1.8% src/mip/cuts.rs                        {closure#0}
+  1.8% src/simplex/lu.rs                      LuFactors::l_solve_gp_seeded ()
+  1.7% src/simplex/lu.rs                      seg
+  1.6% src/mip/cuts.rs                        cuts::substitute_with
+  1.2% src/simplex/lu.rs                      l_transpose_hyper_outMonoMaxQueue
+== 呼び元 (一番内側の src/mip/ の関数)
+ 35.2% src/mip/cuts.rs                        negligible_term
+ 29.5% src/mip/lp_api.rs                      solve
+ 13.7% src/mip/mod.rs                         {closure#22}
+  4.2% src/mip/lp_api.rs                      basis_inverse_row
+  1.8% src/mip/cuts.rs                        {closure#0}
+  1.6% src/mip/cuts.rs                        cuts::substitute_with
+  0.9% src/mip/domain.rs                      Domain::tighten_le_row::<core::iter::adapters::copied::Copied<core::slice::iter:
+  0.7% src/mip/separation.rs                  <solver::SolverTwoStageLp>::separate
+  0.6% src/mip/lcgthread.rs                   lcgthread::solve_leaf
+  0.6% src/mip/separation.rs                  finish_cut_impl_ws
+  0.5% src/mip/mod.rs                         presolve_mip_depth
+  0.5% src/mip/fj.rs                          Fj::do_move ()
