@@ -1,0 +1,2751 @@
+{
+"problem": "irp",
+"result": {
+"status": "optimal",
+"nodes": 680,
+"time": 32.23574700100289
+},
+"cpu": 32.46092184368737,
+"tool": 0.7254509018036072,
+"outside": 3.100200400801603,
+"ticks": 17.651491,
+"rows": [
+[
+"src/mip/solver.rs:19029 run",
+10.14,
+3.58,
+{
+"src/mip/solver.rs:32915 select_branch": 1.19,
+"src/mip/solver.rs:43036 maybe_restart": 1.13,
+"src/mip/separation.rs:3087 root_cut_loop": 0.93,
+"src/mip/heuristics.rs:4617 root_reduced_cost_inner": 0.84,
+"src/mip/heuristics.rs:4985 zi_round": 0.61,
+"src/mip/heuristics.rs:185 simple_rounding": 0.58,
+"src/mip/heuristics.rs:4437 alns": 0.5,
+"src/mip/solver.rs:31082 nl_after_lp": 0.45,
+"src/mip/heur_ipm.rs:92 interior_rounding": 0.44,
+"src/mip/heuristics.rs:647 dive": 0.37,
+"src/mip/lp_api.rs:237 solve": 0.36,
+"src/mip/heuristics.rs:1545 feasibility_jump": 0.31,
+"src/mip/solver.rs:16027 try_lp_solution": 0.3,
+"src/mip/separation.rs:8505 age_cuts": 0.29,
+"src/mip/domain.rs:575 tagged_int_changes": 0.24,
+"自分": 0.2,
+"src/mip/solver.rs:35369 restore_node_basis": 0.14,
+"src/mip/heur_scip.rs:456 vbounds01_heur": 0.13,
+"src/mip/solver.rs:18001 node_cleanup_rows": 0.13,
+"src/mip/solver.rs:27693 root_redcost_fixing": 0.12,
+"src/mip/solver.rs:35117 add_dual_proof": 0.08,
+"src/mip/solver.rs:37932 rootlpp_probe": 0.07,
+"src/mip/solver.rs:29462 local_redcost_fixing": 0.07,
+"src/mip/solver.rs:17029 fractional": 0.07,
+"src/mip/solver.rs:13722 try_incumbent": 0.05,
+"src/mip/solver.rs ?": 0.05,
+"src/mip/separation.rs:7759 pool_cut_round": 0.04,
+"src/mip/domain.rs:1258 reset_to_root": 0.04,
+"src/mip/solver.rs:4038 full_changes": 0.03,
+"src/mip/separation.rs:8617 remove_aged_cuts": 0.03,
+"src/mip/solver.rs:11975 bound_untrusted": 0.03,
+"src/mip/queue.rs:185 pack": 0.02,
+"src/mip/solver.rs:14634 hy_lcg_ensure": 0.02,
+"src/mip/queue.rs:593 push": 0.02,
+"src/mip/lp_api.rs:257 objective_node": 0.02,
+"src/mip/solver.rs:29067 apply_inh_chain": 0.02,
+"src/mip/queue.rs:767 pop_hgs": 0.02,
+"src/mip/heur_scip.rs:537 lp_face": 0.01,
+"src/mip/solver.rs:40096 propagate_cut_pool_timed": 0.01,
+"src/mip/heuristics.rs:532 randomized_rounding": 0.01,
+"src/mip/separation.rs:7347 add_to_pool": 0.01,
+"src/mip/solver.rs:39114 vbclq_pseudoobj": 0.01,
+"src/mip/binpack.rs:1001 binpack_heur": 0.01,
+"src/mip/solver.rs:3236 restart_basis_for": 0.01,
+"src/simplex/mip_lp.rs:4947 objective": 0.01,
+"src/mip/solver.rs:13630 sync_lp": 0.01,
+"src/mip/queue.rs:212 pairs": 0.01,
+"src/mip/heuristics.rs:3226 rens": 0.01,
+"src/mip/solver.rs:39851 propagate_objective": 0.01,
+"src/fixhash.rs:26 build_hasher": 0.01,
+"src/mip/solver.rs:17380 rootlp_presolve_solve": 0.0,
+"src/mip/solver.rs:30641 with_root_lp_lcg": 0.0,
+"src/mip/solver.rs:32464 dual_degeneracy": 0.0,
+"src/mip/solver.rs:27590 store_root_redcost": 0.0,
+"src/mip/lp_api.rs:231 basis": 0.0,
+"src/mip/solver.rs:16324 tree0_drop": 0.0,
+"src/fixhash.rs ?": 0.0,
+"src/mip/tkscan.rs:64 span": 0.0,
+"src/mip/solver.rs:96 xp": 0.0,
+"src/mip/solver.rs:39993 node_prop_fixpoint": 0.0,
+"src/mip/rowsym.rs:252 tree_diag": 0.0,
+"src/mip/rcstrong.rs:285 rcs_prepare": 0.0,
+"src/mip/solver.rs:30199 root_lcg_tick": 0.0,
+"src/mip/heur_shift.rs:69 shifting": 0.0,
+"src/mip/solver.rs:11429 nra_has": 0.0,
+"src/mip/rcstrong.rs:156 node_round": 0.0,
+"src/mip/solver.rs:11519 mem1_siblu_keep": 0.0,
+"src/mip/solver.rs:5954 tree_restart_on": 0.0,
+"src/mip/solver.rs:30046 nl2_on": 0.0,
+"src/mip/solver.rs:30400 rcrow_offer": 0.0,
+"src/mip/solver.rs:47966 tree_restart_due": 0.0,
+"src/mip/separation.rs:7848 node_cut_round": 0.0,
+"src/mip/dwbound.rs:40 on": 0.0,
+"src/mip/genlazy.rs:473 gen_lazy_redrop": 0.0,
+"src/mip/solver.rs:12884 time_up": 0.0,
+"src/mip/tcutlazy.rs:24 active": 0.0,
+"src/mip/queue.rs:101 for_each": 0.0,
+"src/mip/separation.rs:8485 basis_protected_cuts": 0.0,
+"src/mip/solver.rs:11740 dbg_changes": 0.0,
+"src/mip/solver.rs:12659 subcap_t_up": 0.0,
+"src/mip/hybrid.rs:223 lcgbank": 0.0,
+"src/mip/solver.rs:4807 mem2": 0.0,
+"src/mip/solver.rs:37146 add_conflict": 0.0,
+"src/mip/solver.rs:305 noderole": 0.0,
+"src/mip/solver.rs:18588 rowscope_child": 0.0,
+"src/mip/solver.rs:6152 lp_bound_rounded": 0.0,
+"src/mip/solver.rs:13493 prune_limit": 0.0,
+"src/mip/domain.rs:1102 tighten_upper": 0.0,
+"src/mip/solver.rs:12216 sublb_reached": 0.0
+},
+{
+"src/mip/lcg.rs:1793 probe_sweep": 0.97,
+"src/simplex/mip_lp.rs:4910 nb_hint": 0.45,
+"src/mip/problem.rs:593 is_feasible": 0.42,
+"src/simplex/mip_lp.rs:5244 row_activities_ref": 0.32,
+"src/sparse.rs:871 transposed": 0.27,
+"src/mip/solver.rs:17029 fractional": 0.25,
+"src/simplex/mip_lp.rs:4567 solve_inner_std": 0.24,
+"src/mip/heuristics.rs:5001 zi_round_with": 0.24,
+"src/simplex/mip_lp.rs:5263 reduced_costs_for": 0.24,
+"src/mip/domain.rs:575 tagged_int_changes": 0.24,
+"src/simplex/mip_lp.rs:1334 build_std": 0.22,
+"src/mip/prelcg.rs:2724 probe_replace": 0.21,
+"src/mip/solver.rs:30988 nl_eff_bounds": 0.21,
+"src/simplex/slope_intercept_dual.rs ?": 0.21,
+"src/mip/heur_scip.rs:15 pool_add": 0.21,
+"自分": 0.2,
+"src/simplex/slope_intercept_dual.rs:5051 solve_slope_intercept_dual_with": 0.2,
+"src/mip/mod.rs:15017 dominated_binary_fixings_b": 0.19,
+"src/mip/problem.rs:723 decimal_parts": 0.19,
+"src/mip/heur_shift.rs:265 two_opt": 0.17,
+"src/mip/fj.rs:484 do_move": 0.14,
+"src/mip/solver.rs:13722 try_incumbent": 0.12,
+"src/mip/clique.rs:200 build_impl": 0.11,
+"src/simplex/mip_lp.rs:4947 objective": 0.1,
+"src/mip/domain.rs:1211 backtrack_to": 0.1,
+"src/mip/fj.rs:339 update_good": 0.1,
+"src/mip/listmap.rs:58 push": 0.09,
+"src/mip/solver.rs:36995 push_pool_row": 0.09,
+"src/mip/solver.rs:32464 dual_degeneracy": 0.09,
+"src/simplex/mip_lp.rs:2025 compute_basis": 0.09,
+"src/mip/domain.rs:780 mark_changed": 0.08,
+"src/mip/solver.rs:36491 add_proof_from": 0.08,
+"src/mip/solver.rs:50385 of_rational": 0.07,
+"src/mip/solver.rs ?": 0.07,
+"src/mip/solver.rs:31082 nl_after_lp": 0.07,
+"src/sparse.rs:1523 csr_mat_vec_into": 0.07,
+"src/mip/separation.rs:13949 dot_of": 0.06,
+"src/mip/subcompact.rs:62 apply_implications": 0.06,
+"src/mip/problem.rs:571 objective": 0.06,
+"src/interior_point/kkt.rs:1532 factor": 0.06,
+"src/mip/heuristics.rs:189 simple_rounding_hs": 0.06,
+"src/simplex/mip_lp.rs:2462 restore_state": 0.06,
+"src/sparse.rs:1531 csr_mat_t_vec_into": 0.05,
+"src/mip/prelcg.rs:2998 lcg_probe": 0.05,
+"src/mip/heur_shift.rs ?": 0.05,
+"src/mip/solver.rs:36326 hs_run": 0.05,
+"src/mip/domain.rs:3159 resolve_conflict": 0.05,
+"src/mip/mod.rs:8935 extend_clique_rows": 0.05,
+"src/mip/solver.rs:29067 apply_inh_chain": 0.05,
+"src/mip/domain.rs ?": 0.04,
+"src/mip/separation.rs ?": 0.04,
+"src/mip/problem.rs:788 feas_tol": 0.04,
+"src/mip/separation.rs:772 at": 0.04,
+"src/mip/domain.rs:1134 add_implications": 0.04,
+"src/mip/separation.rs:13999 select_cuts_hybrid_anchor": 0.04,
+"src/mip/solver.rs:5506 simplest_rational": 0.04,
+"src/mip/heuristics.rs:4989 zi_round_hs": 0.03,
+"src/mip/separation.rs:401 cut_quality": 0.03,
+"src/mip/fj.rs:46 score": 0.03,
+"src/mip/separation.rs:3147 root_cut_loop_inner": 0.03,
+"src/mip/domain.rs:400 new": 0.03,
+"src/mip/clique.rs:737 expand": 0.03,
+"src/mip/solver.rs:29462 local_redcost_fixing": 0.03,
+"src/interior_point/boxed.rs:387 solve_box_lp_scaled": 0.03,
+"src/interior_point/boxed.rs:169 set_dz_ds": 0.03,
+"src/mip/clique.rs:698 retain_adjacent_rows_from": 0.03,
+"src/simplex/mip_lp.rs:5258 compute_reduced_costs": 0.03,
+"src/mip/objclq.rs:108 deduce": 0.02,
+"src/mip/subcompact.rs:133 map_implications": 0.02,
+"src/mip/lcg.rs ?": 0.02,
+"src/mip/mod.rs:12977 probe": 0.02,
+"src/mip/solver.rs:32915 select_branch": 0.02,
+"src/mip/lp.rs:49 unpack": 0.02,
+"src/mip/separation.rs:7362 add_to_pool_inner": 0.02,
+"src/mip/separation.rs:13350 pool_key_of": 0.02,
+"src/simplex/mip_lp.rs:1410 rebuild": 0.02,
+"src/mip/separation.rs:13921 fingerprint_of": 0.02,
+"src/interior_point/boxed.rs:146 update_rz_w": 0.02,
+"src/mip/queue.rs:185 pack": 0.02,
+"src/mip/mod.rs:488 map_restart_row": 0.02,
+"src/interior_point/kkt.rs:2070 solve_refined": 0.02,
+"src/interior_point/boxed.rs:204 residuals": 0.02,
+"src/mip/heuristics.rs:4617 root_reduced_cost_inner": 0.02,
+"src/mip/problem.rs:321 columns_of": 0.02,
+"src/fixhash.rs:45 finish": 0.02,
+"src/mip/solver.rs:33070 select_branch_inner": 0.02,
+"src/simplex/lu.rs ?": 0.02,
+"src/simplex/mip_lp.rs:4957 objective_node": 0.02,
+"src/mip/heuristics.rs:536 randomized_rounding_hs": 0.02,
+"src/interior_point/boxed.rs:1614 newton": 0.02,
+"src/interior_point/boxed.rs:155 set_rs": 0.02,
+"src/interior_point/boxed.rs:269 solve_box_lp_warm": 0.02,
+"src/interior_point/boxed.rs:84 fraction_to_boundary": 0.02,
+"src/mip/mod.rs:15494 sparsify_rows_highs": 0.02,
+"src/mip/domain.rs:1437 propagate_stop": 0.02,
+"src/mip/heuristics.rs:647 dive": 0.02,
+"src/mip/lp.rs:40 pack": 0.02,
+"src/mip/solver.rs:43036 maybe_restart": 0.02,
+"src/mip/problem.rs:742 step_of_coefs_dec": 0.02,
+"src/mip/lp_api.rs:236 restore_state": 0.02,
+"src/mip/domain.rs:1025 set_bound": 0.01,
+"src/interior_point/boxed.rs:79 norm_inf": 0.01,
+"src/mip/domain.rs:3267 is_fixed": 0.01,
+"src/mip/fj.rs ?": 0.01,
+"src/mip/separation.rs:10366 separate_face_split": 0.01,
+"src/simplex/mip_lp.rs:1695 add_rows_inner": 0.01,
+"src/interior_point/kkt.rs:1879 solve_in_place": 0.01,
+"src/simplex/mip_lp.rs:4544 solve_inner0": 0.01,
+"src/mip/lp.rs ?": 0.01,
+"src/mip/domain.rs:3702 act_exact_bound": 0.01,
+"src/mip/solver.rs:27813 global_obj_prop_ex": 0.01,
+"src/mip/domain.rs:3349 int_row_err": 0.01,
+"src/mip/solver.rs:9852 solve_with": 0.01,
+"src/mip/heuristics.rs:2144 solve_submip": 0.01,
+"src/mip/lp_api.rs:235 save_state": 0.01,
+"src/mip/solver.rs:40417 cpp_sync": 0.01,
+"src/mip/cuts.rs ?": 0.01,
+"src/simplex/mip_lp.rs ?": 0.01,
+"src/mip/alns_cp.rs:732 alns_cp_run": 0.01,
+"src/mip/separation.rs:13346 pool_key": 0.01,
+"src/mip/solver.rs:35369 restore_node_basis": 0.01,
+"src/mip/origchk.rs:225 rel_viol": 0.01,
+"src/sparse.rs ?": 0.01,
+"src/mip/separation.rs:3140 root_cut_loop_back": 0.01,
+"src/interior_point/boxed.rs:60 dot": 0.01,
+"src/interior_point/boxed.rs:179 set_new": 0.01,
+"src/mip/heuristics.rs:2384 solve_submip_problem_body": 0.01,
+"src/mip/mod.rs:15738 merge_parallel_rows": 0.01,
+"src/mip/clique.rs ?": 0.01,
+"src/mip/clique.rs:1020 has": 0.01,
+"src/mip/mod.rs:708 hm_entries": 0.01,
+"src/mip/mod.rs:12831 entries": 0.01,
+"src/mip/vbclq.rs:35 pseudoobj": 0.01,
+"src/mip/objclq.rs:71 clique_row": 0.01,
+"src/simplex/mip_lp.rs:1492 set_col_bounds": 0.01,
+"src/mip/solver.rs:35117 add_dual_proof": 0.01,
+"src/mip/separation.rs:7687 pool_violated": 0.01,
+"src/interior_point/kkt.rs:964 new": 0.01,
+"src/interior_point/boxed.rs:163 set_rzp": 0.01,
+"src/mip/mod.rs:10038 presolve_mip_depth": 0.01,
+"src/mip/lcg.rs:1172 edge_room": 0.01,
+"src/mip/mod.rs:421 implbd_genint_for": 0.01,
+"src/mip/mod.rs:2028 polish_reason": 0.01,
+"src/mip/subcompact.rs ?": 0.01,
+"src/mip/pseudocost.rs:858 gain_prod": 0.01,
+"src/mip/domain.rs:1102 tighten_upper": 0.01,
+"src/mip/mod.rs ?": 0.01,
+"src/mip/domain.rs:489 recompute_activities": 0.01,
+"src/mip/solver.rs:36817 add_proof_cmir": 0.01,
+"src/mip/rowsym.rs:252 tree_diag": 0.01,
+"src/mip/clique.rs:657 adjacent_rows": 0.01,
+"src/mip/domain.rs:1429 propagate": 0.01,
+"src/mip/solver.rs:50721 prune_limit_of": 0.01,
+"src/mip/domain.rs:877 update_activity": 0.01,
+"src/mip/solver.rs:42195 rr2_cut_restart_due": 0.01,
+"src/mip/structype.rs:293 analyze": 0.01,
+"src/simplex/slope_intercept_dual.rs:2405 request_lu": 0.01,
+"src/mip/origchk.rs:311 abs_viol": 0.01,
+"src/presolve.rs:301 build_a_g_from_ranged_rows": 0.01,
+"src/mip/domain.rs:1643 propagate_row": 0.01,
+"src/mip/mod.rs:14948 identical_col_fixings": 0.01,
+"src/mip/mod.rs:4753 solve_problem_inner": 0.01,
+"src/mip/solver.rs:3236 restart_basis_for": 0.01,
+"src/mip/mod.rs:3953 solve_problem": 0.01,
+"src/simplex/slope_intercept_dual.rs:1207 ext_iterations": 0.01,
+"src/mip/hnf.rs:800 objective_row": 0.01,
+"src/mip/pseudocost.rs:650 hybrid_x": 0.01,
+"src/fixhash.rs ?": 0.01,
+"src/mip/solver.rs:12659 subcap_t_up": 0.01,
+"src/simplex/slope_intercept_dual.rs:5266 set_price_key": 0.01,
+"src/mip/solver.rs:13504 prune_limit_ex": 0.01,
+"src/fixhash.rs:26 build_hasher": 0.01,
+"src/mip/heuristics.rs ?": 0.01,
+"src/simplex/mip_lp.rs:2264 set_dse_vars": 0.01,
+"src/mip/heuristics.rs:572 one_opt": 0.01,
+"src/mip/lcg.rs:1321 add_engine_knowledge": 0.0,
+"src/simplex/mip_lp.rs:4227 crash_singletons": 0.0,
+"src/mip/solver.rs:30641 with_root_lp_lcg": 0.0,
+"src/mip/clique.rs:188 build_with_stop_rows": 0.0,
+"src/mip/solver.rs:36412 heur_propagate": 0.0,
+"src/mip/separation.rs:775 to_vec": 0.0,
+"src/mip/solver.rs:39146 objprobe_round": 0.0,
+"src/simplex/mip_lp.rs:1882 delete_rows_inner": 0.0,
+"src/mip/solver.rs:39393 objprobe_rc_fix": 0.0,
+"src/mip/domain.rs:1997 tighten_le_row_rest": 0.0,
+"src/sparse.rs:1549 csr_transpose": 0.0,
+"src/interior_point/kkt.rs:356 at_mul": 0.0,
+"src/interior_point/kkt.rs ?": 0.0,
+"src/mip/heur_ipm.rs:92 interior_rounding": 0.0,
+"src/simplex/mip_lp.rs:1232 new_raw": 0.0,
+"src/mip/solver.rs:50336 of": 0.0,
+"src/mip/problem.rs:691 step_of_coefs_table": 0.0,
+"src/mip/domain.rs:1087 tighten_lower": 0.0,
+"src/mip/heuristics.rs:49 compute_locks": 0.0,
+"src/mip/rcstrong.rs:156 node_round": 0.0,
+"src/memguard.rs:228 current": 0.0,
+"src/mip/rcstrong.rs:183 rcs_propagate": 0.0,
+"src/mip/cuts.rs:945 substitute_finish": 0.0,
+"src/mip/solver.rs:12810 work_counted": 0.0,
+"src/mip/cuts.rs:684 substitute_with": 0.0,
+"src/mip/subcompact.rs:157 build": 0.0,
+"src/mip/domain.rs:1829 propose_upper": 0.0,
+"src/simplex/mip_lp.rs:1318 clear_state_memo": 0.0,
+"src/mip/tkscan.rs:64 span": 0.0,
+"src/mip/rowsym.rs:68 take_pending": 0.0,
+"src/mip/queue.rs:101 for_each": 0.0,
+"src/mip/solver.rs:15959 leak_estimate": 0.0,
+"src/mip/rowkeep.rs:186 rk_row_key": 0.0,
+"src/mip/solver.rs:18309 nra_rec_removed_age": 0.0,
+"src/mip/lcg.rs:2478 reset_domain": 0.0,
+"src/mip/cutmix.rs:187 log_types": 0.0,
+"src/mip/clique.rs:779 separate_from": 0.0,
+"src/mip/separation.rs:1837 select_cuts_highs": 0.0,
+"src/mip/solver.rs:41977 newly_fixed_ints": 0.0,
+"src/mip/clique.rs:641 neighbors": 0.0,
+"src/mip/separation.rs:947 lap": 0.0,
+"src/mip/lcgthread.rs:150 tclk": 0.0,
+"src/mip/separation.rs:1919 extend_clique_cuts": 0.0,
+"src/simplex/mip_lp.rs:1438 num_rows": 0.0,
+"src/simplex/crossover.rs:762 interior_point": 0.0,
+"src/interior_point/boxed.rs:70 det_sum": 0.0,
+"src/interior_point/kkt.rs:2036 factor": 0.0,
+"src/simplex/crossover.rs:719 reduce_fixed": 0.0,
+"src/simplex/crossover.rs:928 solve_ipm_crossover_with": 0.0,
+"src/simplex/mip_lp.rs:2169 interior_point": 0.0,
+"src/mip/domain.rs:3729 nonint": 0.0,
+"src/mip/domain.rs:3289 bound_tol": 0.0,
+"src/mip/conflict_pool.rs:505 new": 0.0,
+"src/mip/lcg.rs:543 pair_key": 0.0,
+"src/mip/prelcg.rs ?": 0.0,
+"src/mip/liftspp.rs:142 compute": 0.0,
+"src/mip/tkscan.rs:12 on": 0.0,
+"src/mip/heuristics.rs:3909 rens_old": 0.0,
+"src/mip/heuristics.rs:661 dive_hs": 0.0,
+"src/mip/heuristics.rs:236 propagate_rounding_from": 0.0,
+"src/mip/mod.rs:14475 submip_highs": 0.0,
+"src/mip/rcstrong.rs:285 rcs_prepare": 0.0,
+"src/mip/solver.rs:27728 root_redcost_fixing_once": 0.0,
+"src/mip/solver.rs:38844 rlppu_round": 0.0,
+"src/mip/solver.rs:41775 restart_shrink": 0.0,
+"src/mip/mod.rs:14426 gcd": 0.0,
+"src/mip/proprow.rs:177 split": 0.0,
+"src/mip/mod.rs:13811 enumerate_rows": 0.0,
+"src/mip/nodeprof.rs:14 on": 0.0,
+"src/mip/liftspp.rs:59 bin01": 0.0,
+"src/mip/liftspp.rs:339 lift": 0.0,
+"src/mip/mod.rs:12356 clqact_census": 0.0,
+"src/mip/clique.rs:607 num_edges": 0.0,
+"src/presolve/rowdominance.rs:173 find_dominated_sides": 0.0,
+"src/mip/origchk.rs:163 push_level": 0.0,
+"src/simplex/mip_lp.rs:1260 new_mats": 0.0,
+"src/mip/fj.rs:275 update_value": 0.0,
+"src/mip/solver.rs:3221 row_key": 0.0,
+"src/mip/heur_scip.rs:460 vbounds01_heur_hs": 0.0,
+"src/sparse.rs:1445 push_singleton": 0.0,
+"src/mip/heur_scip.rs:1027 vb01_fix_dom": 0.0,
+"src/mip/solver.rs:15332 global_sig": 0.0,
+"src/mip/cutmix.rs:44 is_bin": 0.0,
+"src/mip/separation.rs:768 iter": 0.0,
+"src/mip/solver.rs:196 frac_tl": 0.0,
+"src/mip/cmirdelta.rs:81 fp": 0.0,
+"src/mip/solver.rs:37965 rlpp_round": 0.0,
+"src/mip/solver.rs:31657 lcg_bank_tick": 0.0,
+"src/mip/solver.rs:44974 rowfold_poll": 0.0,
+"src/simplex/mip_lp.rs:5672 basis_inverse_row": 0.0,
+"src/mip/solver.rs:42209 redcost_fixable_now": 0.0,
+"src/mip/hybrid.rs:273 lcgbank_fix": 0.0,
+"src/mip/solver.rs:13595 refresh_obj_lat": 0.0,
+"src/mip/binpack.rs:981 binpack_get": 0.0,
+"src/mip/mod.rs:12821 fold": 0.0,
+"src/mip/mod.rs:12923 premarg_restricts": 0.0,
+"src/mip/heur_shift.rs:81 shift_heur": 0.0,
+"src/mip/solver.rs:32440 hy_metrics_on": 0.0,
+"src/mip/solver.rs:11429 nra_has": 0.0,
+"src/mip/solver.rs:35788 orbitope_propagate": 0.0,
+"src/mip/solver.rs:11519 mem1_siblu_keep": 0.0,
+"src/mip/solver.rs:5954 tree_restart_on": 0.0,
+"src/mip/solver.rs:27590 store_root_redcost": 0.0,
+"src/simplex/slope_intercept_dual.rs:2367 set_warm_lu": 0.0,
+"src/simplex/mip_lp.rs:3000 std_lower_bound_safe": 0.0,
+"src/mip/solver.rs:3026 nodelp2": 0.0,
+"src/mip/dyncount_lp.rs ?": 0.0,
+"src/mip/cuts.rs:603 base_rhs_noise": 0.0,
+"src/simplex/mip_lp.rs:361 safebd_pop": 0.0,
+"src/mip/solver.rs:40847 cl_global": 0.0,
+"src/mip/solver.rs:30462 rc_row_build": 0.0,
+"src/mip/pseudocost.rs:459 add_observation_unit": 0.0,
+"src/mip/separation.rs:8505 age_cuts": 0.0,
+"src/simplex/mip_lp.rs:2530 solve_core": 0.0,
+"src/mip/solver.rs:40907 add_lit_conflict": 0.0,
+"src/mip/solver.rs:5292 memcap_level": 0.0,
+"src/simplex/slope_intercept_dual.rs:2097 set_warm_d": 0.0,
+"src/mip/solver.rs:47966 tree_restart_due": 0.0,
+"src/mip/solver.rs:52 proof_min_activity": 0.0,
+"src/simplex/mip_lp.rs:2021 basis_ref": 0.0,
+"src/simplex/basis_kernel.rs:266 ftran_fused": 0.0,
+"src/mip/heuristics.rs:4985 zi_round": 0.0,
+"src/mip/pseudocost.rs:272 s": 0.0,
+"src/mip/lcg.rs:1347 new": 0.0,
+"src/mip/problem.rs:637 objective_step_mask": 0.0,
+"src/memguard.rs:198 stat_field": 0.0,
+"src/mip/separation.rs:8001 node_cut_round_global": 0.0,
+"src/mip/alns_cp.rs:46 budget_on": 0.0,
+"src/simplex/mip_lp.rs:2508 solve_acct": 0.0,
+"src/mip/dwbound.rs:32 letters": 0.0,
+"src/mip/solver.rs:5988 confcut_has": 0.0,
+"src/simplex/mip_lp.rs:1530 zero_free": 0.0,
+"src/simplex/slope_intercept_dual.rs:2000 xprof": 0.0,
+"src/mip/genlazy.rs:473 gen_lazy_redrop": 0.0,
+"src/mip/solver.rs:13075 ts2_force": 0.0,
+"src/mip/solver.rs:13493 prune_limit": 0.0,
+"src/mip/queue.rs:593 push": 0.0,
+"src/mip/solver.rs:96 xp": 0.0,
+"src/mip/tcutlazy.rs:24 active": 0.0,
+"src/simplex/mip_lp.rs:5231 col_values": 0.0,
+"src/mip/separation.rs:171 hl2_d2": 0.0,
+"src/mip/solver.rs:11740 dbg_changes": 0.0,
+"src/mip/solver.rs:16027 try_lp_solution": 0.0,
+"src/mip/objclq.rs:64 is_bin": 0.0,
+"src/mip/solver.rs:39993 node_prop_fixpoint": 0.0,
+"src/simplex/mip_lp.rs:5254 reduced_costs_ref": 0.0,
+"src/simplex/slope_intercept_dual.rs:2465 solve_slope_intercept_dual_from_basis": 0.0,
+"src/mip/hybrid.rs:223 lcgbank": 0.0,
+"src/mip/solver.rs:4807 mem2": 0.0,
+"src/mip/solver.rs:40478 cpp_apply_changes": 0.0,
+"src/mip/pseudocost.rs:488 avg_up": 0.0,
+"src/mip/solver.rs:305 noderole": 0.0,
+"src/mip/solver.rs:18588 rowscope_child": 0.0,
+"src/mip/solver.rs:30046 nl2_on": 0.0,
+"src/mip/solver.rs:8193 unify_fix": 0.0,
+"src/mip/domain.rs:1293 globalfix_propagate": 0.0,
+"src/mip/queue.rs:212 pairs": 0.0,
+"src/mip/solver.rs:35205 d2b_readd": 0.0,
+"src/mip/solver.rs:37570 add_conflicts_multi_body": 0.0,
+"src/simplex/mip_lp.rs:1561 replace_rows": 0.0,
+"src/mip/solver.rs:18001 node_cleanup_rows": 0.0,
+"src/mip/queue.rs:139 from_log8": 0.0,
+"src/presolve/scaling.rs:324 unscale_x": 0.0,
+"src/mip/domain.rs:1380 tighten_global_inner": 0.0,
+"src/mip/queue.rs:689 remove": 0.0,
+"src/mip/solver.rs:35172 row_orig_map": 0.0,
+"src/mip/solver.rs:12216 sublb_reached": 0.0,
+"src/mip/separation.rs:8403 delete_lp_rows": 0.0,
+"src/simplex/nb_diag.rs:58 tag": 0.0,
+"src/mip/origchk.rs:142 drop": 0.0
+},
+{
+"node": 3.583135
+}
+],
+[
+"src/simplex/slope_intercept_dual.rs:5271 solve_slope_intercept_dual_impl",
+8.16,
+2.65,
+{
+"自分": 1.77,
+"src/simplex/slope_intercept_dual.rs:9238 finish": 1.58,
+"src/simplex/slope_intercept_dual.rs:2606 warm_start_basis": 1.11,
+"src/simplex/slope_intercept_dual.rs:1698 fast_finish": 0.72,
+"src/simplex/slope_intercept_dual.rs:10869 price_row_dense": 0.37,
+"src/simplex/slope_intercept_dual.rs:3780 resync_x_b": 0.34,
+"src/simplex/slope_intercept_dual.rs:5130 build": 0.31,
+"src/simplex/slope_intercept_dual.rs:10755 chuzc1_filter": 0.29,
+"src/simplex/slope_intercept_dual.rs:1409 build": 0.23,
+"src/simplex/slope_intercept_dual.rs:4933 take": 0.17,
+"src/simplex/slope_intercept_dual.rs:4766 lower": 0.16,
+"src/simplex/slope_intercept_dual.rs:5208 repartition": 0.16,
+"src/simplex/slope_intercept_dual.rs:10886 price_dense_collect": 0.15,
+"src/simplex.rs:946 cost_perturb_base": 0.11,
+"src/simplex/basis_kernel.rs:473 update_and_check": 0.1,
+"src/simplex/slope_intercept_dual.rs ?": 0.1,
+"src/simplex/slope_intercept_dual.rs:4772 upper": 0.08,
+"src/simplex/slope_intercept_dual.rs:4421 fresh_d_into": 0.07,
+"src/simplex/slope_intercept_dual.rs:847 refactorize": 0.06,
+"src/simplex/slope_intercept_dual.rs:2999 lower_bound_from_basis": 0.05,
+"src/simplex/slope_intercept_dual.rs:8888 swap_entries": 0.04,
+"src/simplex/slope_intercept_dual.rs:4620 partial_cmp": 0.04,
+"src/simplex/slope_intercept_dual.rs:4122 refresh_row": 0.03,
+"src/simplex/basis_kernel.rs:266 ftran_fused": 0.01,
+"src/simplex/slope_intercept_dual.rs:833 nb_value_affine": 0.01,
+"src/simplex.rs:2259 update_after_pivot": 0.01,
+"src/simplex/slope_intercept_dual.rs:1451 ext_check": 0.01,
+"src/simplex/slope_intercept_dual.rs:4778 width": 0.01,
+"src/simplex/slope_intercept_dual.rs:3569 residual_norm_affine": 0.01,
+"src/sparse.rs:1168 col": 0.01,
+"src/simplex/slope_intercept_dual.rs:10684 compact_rows": 0.01,
+"src/simplex/basis_kernel.rs:168 new": 0.0,
+"src/simplex/slope_intercept_dual.rs:3992 deviation": 0.0,
+"src/simplex/slope_intercept_dual.rs:3964 new": 0.0,
+"src/simplex/slope_intercept_dual.rs:2346 warm_lu_matches": 0.0,
+"src/mip/dyncount_lp.rs:287 add": 0.0,
+"src/simplex/lu.rs:5005 new": 0.0,
+"src/simplex/slope_intercept_dual.rs:783 is_flagged": 0.0,
+"src/simplex/slope_intercept_dual.rs:726 cmp_lex": 0.0,
+"src/simplex/slope_intercept_dual.rs:3321 xb_consistency_bailout": 0.0,
+"src/cancel.rs:467 is_cancelled": 0.0,
+"src/simplex/lu.rs:4465 new": 0.0,
+"src/simplex.rs:265 keep": 0.0,
+"src/simplex/slope_intercept_dual.rs:4329 rebuild_rows": 0.0,
+"src/simplex/basis_kernel.rs:196 with_paths": 0.0,
+"src/simplex/slope_intercept_dual.rs:701 new": 0.0,
+"src/simplex/lu.rs:1795 new": 0.0,
+"src/simplex.rs:2306 update_after_pivot_rows": 0.0,
+"src/mip/dyncount_lp.rs:275 new": 0.0,
+"src/simplex.rs ?": 0.0,
+"src/simplex/basis_kernel.rs:443 btran_row_steps": 0.0,
+"src/simplex/slope_intercept_dual.rs:3976 assign": 0.0
+},
+{
+"自分": 1.77,
+"src/simplex/slope_intercept_dual.rs:9510 polish_with_true_bounds": 0.95,
+"src/simplex/slope_intercept_dual.rs:2606 warm_start_basis": 0.92,
+"src/simplex/slope_intercept_dual.rs:4740 get": 0.7,
+"src/simplex/slope_intercept_dual.rs:1661 fast_finish_dual_bad": 0.37,
+"src/simplex/slope_intercept_dual.rs:10869 price_row_dense": 0.37,
+"src/simplex/slope_intercept_dual.rs:10755 chuzc1_filter": 0.29,
+"src/simplex/slope_intercept_dual.rs:5130 build": 0.23,
+"src/simplex/slope_intercept_dual.rs:9238 finish": 0.22,
+"src/simplex/slope_intercept_dual.rs ?": 0.21,
+"src/simplex/slope_intercept_dual.rs:10886 price_dense_collect": 0.15,
+"src/simplex/slope_intercept_dual.rs:4766 lower": 0.13,
+"src/simplex/slope_intercept_dual.rs:5126 priced": 0.13,
+"src/simplex.rs:946 cost_perturb_base": 0.13,
+"src/simplex/slope_intercept_dual.rs:1698 fast_finish": 0.11,
+"src/sparse.rs:899 outer_slice": 0.1,
+"src/simplex/slope_intercept_dual.rs:4895 refresh": 0.1,
+"src/simplex/slope_intercept_dual.rs:1409 build": 0.09,
+"src/simplex/slope_intercept_dual.rs:4772 upper": 0.09,
+"src/simplex/slope_intercept_dual.rs:3675 compute_rhs_affine": 0.08,
+"src/simplex/slope_intercept_dual.rs:5208 repartition": 0.08,
+"src/simplex/slope_intercept_dual.rs:4421 fresh_d_into": 0.07,
+"src/simplex/slope_intercept_dual.rs:3005 lower_bound_from_basis_or": 0.05,
+"src/simplex/basis_kernel.rs:729 factorize_basis": 0.04,
+"src/simplex/slope_intercept_dual.rs:8888 swap_entries": 0.04,
+"src/simplex/slope_intercept_dual.rs:4880 build": 0.04,
+"src/simplex/slope_intercept_dual.rs:1008 record_duals_owned": 0.04,
+"src/simplex/lu.rs:4069 push_scaled_dense": 0.04,
+"src/simplex.rs:871 compute_rhs": 0.04,
+"src/simplex.rs:1019 perturb_costs": 0.03,
+"src/simplex/slope_intercept_dual.rs:4625 cmp": 0.03,
+"src/simplex/lu.rs:2375 factorize_reusing_order": 0.03,
+"src/simplex/lu.rs:8339 commit_update": 0.03,
+"src/simplex/slope_intercept_dual.rs:4122 refresh_row": 0.02,
+"src/simplex/lu.rs:1435 eliminate": 0.02,
+"src/simplex/slope_intercept_dual.rs:833 nb_value_affine": 0.02,
+"src/simplex/slope_intercept_dual.rs:2346 warm_lu_matches": 0.02,
+"src/simplex/slope_intercept_dual.rs:4371 compute_rhs_plain": 0.02,
+"src/simplex/slope_intercept_dual.rs:4778 width": 0.02,
+"src/simplex/lu.rs:2813 factorize_flat_markowitz_routed": 0.02,
+"src/simplex.rs:972 perturb_random": 0.02,
+"src/simplex/slope_intercept_dual.rs:5070 dual_active_costs": 0.01,
+"src/simplex/slope_intercept_dual.rs:4933 take": 0.01,
+"src/simplex/lu.rs:1938 push": 0.01,
+"src/simplex/lu.rs:1965 remove_slot": 0.01,
+"src/simplex/lu.rs:896 new": 0.01,
+"src/simplex.rs:2259 update_after_pivot": 0.01,
+"src/simplex/basis_kernel.rs:266 ftran_fused": 0.01,
+"src/simplex/slope_intercept_dual.rs:648 scale": 0.01,
+"src/simplex/slope_intercept_dual.rs:3569 residual_norm_affine": 0.01,
+"src/simplex.rs ?": 0.01,
+"src/simplex/lu.rs:497 new": 0.01,
+"src/simplex/lu.rs:4005 remove_index": 0.01,
+"src/simplex/lu.rs:2240 factorize_reusing": 0.01,
+"src/simplex/slope_intercept_dual.rs:816 hat_upper": 0.01,
+"src/simplex/slope_intercept_dual.rs:10684 compact_rows": 0.01,
+"src/simplex/lu.rs:1105 find_best_pivot": 0.01,
+"src/simplex/lu.rs:586 row_get": 0.01,
+"src/simplex/lu.rs:7296 permute_out": 0.01,
+"src/simplex/slope_intercept_dual.rs:4100 deviation_flat": 0.01,
+"src/simplex/slope_intercept_dual.rs:1451 ext_check": 0.01,
+"src/simplex.rs:1128 run_phase2_incremental": 0.0,
+"src/simplex/lu.rs:5005 new": 0.0,
+"src/simplex/slope_intercept_dual.rs:4644 stable_tie_hash": 0.0,
+"src/simplex/slope_intercept_dual.rs:4620 partial_cmp": 0.0,
+"src/simplex/slope_intercept_dual.rs:3992 deviation": 0.0,
+"src/simplex/slope_intercept_dual.rs:789 delta_of": 0.0,
+"src/simplex/lu.rs:5536 u_transpose_solve_into": 0.0,
+"src/simplex/lu.rs:190 transposed_flat": 0.0,
+"src/simplex.rs:863 recompute_basics": 0.0,
+"src/simplex/slope_intercept_dual.rs:847 refactorize": 0.0,
+"src/simplex/lu.rs:1363 peel_column_singletons": 0.0,
+"src/simplex/lu.rs ?": 0.0,
+"src/simplex/lu.rs:641 col_remove": 0.0,
+"src/simplex/lu.rs:2707 factorize": 0.0,
+"src/simplex/slope_intercept_dual.rs:4871 column": 0.0,
+"src/mip/dyncount_lp.rs:287 add": 0.0,
+"src/simplex/lu.rs:7606 solve": 0.0,
+"src/simplex/slope_intercept_dual.rs:783 is_flagged": 0.0,
+"src/simplex/slope_intercept_dual.rs:729 cmp_tol": 0.0,
+"src/simplex/slope_intercept_dual.rs:3340 xb_row_mismatch": 0.0,
+"src/simplex/slope_intercept_dual.rs:1096 rangechk_diag_on": 0.0,
+"src/cancel.rs:337 lp_cap_over": 0.0,
+"src/simplex/lu.rs:4465 new": 0.0,
+"src/simplex/slope_intercept_dual.rs:10725 stable_tie_on": 0.0,
+"src/sparse.rs:541 new": 0.0,
+"src/simplex.rs:265 keep": 0.0,
+"src/simplex/lu.rs:2151 detect_border_columns": 0.0,
+"src/simplex/lu.rs:990 remove_from_bucket_col": 0.0,
+"src/simplex/lu.rs:1023 update_col_degree": 0.0,
+"src/simplex/lu.rs:1062 refresh_column": 0.0,
+"src/simplex/lu.rs:481 sorted_find": 0.0,
+"src/simplex/lu.rs:870 give_buckets": 0.0,
+"src/simplex/lu.rs:1006 remove_from_bucket_row": 0.0,
+"src/simplex/slope_intercept_dual.rs:1114 rcd_add": 0.0,
+"src/simplex/slope_intercept_dual.rs:3998 deviation_at": 0.0,
+"src/simplex/lu.rs:3482 l_active_loop": 0.0,
+"src/simplex/slope_intercept_dual.rs:1380 dl_slow_on": 0.0,
+"src/simplex.rs:2355 set": 0.0,
+"src/simplex/lu.rs:2714 factorize_routed": 0.0,
+"src/simplex/lu.rs:662 compact_cols": 0.0,
+"src/simplex/nb_diag.rs:147 take_saved": 0.0,
+"src/simplex/basis_kernel.rs:196 with_paths": 0.0,
+"src/simplex/basis_kernel.rs:886 refac_bal_due": 0.0,
+"src/simplex/lu.rs:3914 nnz": 0.0,
+"src/simplex/slope_intercept_dual.rs:701 new": 0.0,
+"src/simplex/lu.rs:1795 new": 0.0,
+"src/simplex.rs:2306 update_after_pivot_rows": 0.0,
+"src/simplex/lu.rs:2051 factorize_dense_faer": 0.0,
+"src/mip/dyncount_lp.rs:227 on": 0.0,
+"src/simplex/slope_intercept_dual.rs:3964 new": 0.0,
+"src/simplex/lu.rs:7624 permute_transpose_rhs": 0.0,
+"src/simplex/lu.rs:270 with_capacity": 0.0,
+"src/simplex/slope_intercept_dual.rs:3945 flat_pair": 0.0,
+"src/simplex/slope_intercept_dual.rs:777 has_upper": 0.0,
+"src/simplex/slope_intercept_dual.rs:636 add": 0.0
+},
+{
+"lpit": 0.330591,
+"lp": 2.316773
+}
+],
+[
+"src/mip/separation.rs:10649 separate",
+3.21,
+0.25,
+{
+"src/mip/separation.rs:13230 finish_cut": 1.27,
+"src/mip/separation.rs:14858 tab_col_mag": 0.66,
+"自分": 0.45,
+"src/mip/clique.rs:763 separate": 0.36,
+"src/mip/separation.rs:8977 path_aggregation_highs": 0.25,
+"src/mip/separation.rs:14817 keep_tiny_terms": 0.08,
+"src/mip/separation.rs:12682 mush_agg_cuts": 0.03,
+"src/mip/separation.rs:10631 sep_lp_rows": 0.02,
+"src/mip/lp_api.rs:242 row_activities": 0.02,
+"src/mip/lp_api.rs:246 basis_inverse_row": 0.01,
+"src/mip/separation.rs:9548 path_aggregation": 0.01,
+"src/mip/mod.rs:421 implbd_genint_for": 0.01,
+"src/mip/cuts.rs:3956 generate_cuts": 0.01,
+"src/mip/ibagg.rs:50 links": 0.0,
+"src/mip/solver.rs:12884 time_up": 0.0,
+"src/mip/separation.rs:947 lap": 0.0,
+"src/mip/separation.rs:14806 tab_weight_reject": 0.0,
+"src/mip/cuts.rs ?": 0.0
+},
+{
+"src/mip/separation.rs:14849 add_col_mag": 0.6,
+"src/mip/separation.rs:13439 finish_cut_impl_ws": 0.53,
+"自分": 0.45,
+"src/mip/separation.rs:13386 add": 0.37,
+"src/mip/clique.rs:657 adjacent_rows": 0.27,
+"src/mip/separation.rs:8977 path_aggregation_highs": 0.17,
+"src/mip/cmirdelta.rs:81 fp": 0.14,
+"src/mip/separation.rs:13395 drain": 0.1,
+"src/mip/separation.rs:14828 keep_tiny": 0.08,
+"src/mip/separation.rs:13256 finish_cut_inner": 0.06,
+"src/mip/separation.rs:799 from": 0.06,
+"src/mip/clique.rs:779 separate_from": 0.05,
+"src/mip/separation.rs:14868 base_amax": 0.03,
+"src/mip/separation.rs:12682 mush_agg_cuts": 0.03,
+"src/mip/clique.rs:665 adjacent_crows": 0.03,
+"src/fixhash.rs ?": 0.03,
+"src/mip/separation.rs:13025 pathh_row_types": 0.02,
+"src/mip/separation.rs:14785 base_terms": 0.02,
+"src/simplex/mip_lp.rs:5244 row_activities_ref": 0.02,
+"src/mip/solver.rs:3466 root_basis_rebuild": 0.02,
+"src/fixhash.rs:26 build_hasher": 0.01,
+"src/mip/separation.rs ?": 0.01,
+"src/mip/mod.rs:421 implbd_genint_for": 0.01,
+"src/mip/cuts.rs:3956 generate_cuts": 0.01,
+"src/mip/cmirdelta.rs:112 is_new_raw": 0.01,
+"src/mip/separation.rs:13421 finish_cut_impl": 0.01,
+"src/mip/separation.rs:14858 tab_col_mag": 0.01,
+"src/mip/separation.rs:9548 path_aggregation": 0.01,
+"src/mip/clique.rs ?": 0.01,
+"src/fixhash.rs:18 random_state": 0.01,
+"src/mip/separation.rs:14878 base_term_keep": 0.0,
+"src/simplex/mip_lp.rs:1473 row": 0.0,
+"src/mip/ibagg.rs:50 links": 0.0,
+"src/cancel.rs:434 mem_halted": 0.0,
+"src/simplex/lu.rs:896 new": 0.0,
+"src/simplex/lu.rs ?": 0.0,
+"src/mip/seplearn.rs:97 stat_on": 0.0,
+"src/mip/separation.rs:14806 tab_weight_reject": 0.0,
+"src/mip/cuts.rs ?": 0.0,
+"src/mip/solver.rs:12884 time_up": 0.0,
+"src/simplex/lu.rs:579 col": 0.0,
+"src/simplex/lu.rs:2813 factorize_flat_markowitz_routed": 0.0,
+"src/sparse.rs:899 outer_slice": 0.0,
+"src/mip/cuts.rs:591 sum_noise": 0.0,
+"src/simplex/lu.rs:497 new": 0.0
+},
+{
+"sep": 0.250893
+}
+],
+[
+"src/mip/domain.rs:1441 propagate_impl",
+1.19,
+0.5,
+{
+"src/mip/domain.rs:1643 propagate_row": 0.93,
+"自分": 0.14,
+"src/mip/domain.rs ?": 0.06,
+"src/mip/listmap.rs:53 get": 0.02,
+"src/mip/lcg.rs:1793 probe_sweep": 0.01,
+"src/mip/domain.rs:1629 row_sides": 0.01,
+"src/mip/lcg.rs ?": 0.0,
+"src/mip/mod.rs:232 lcg1": 0.0
+},
+{
+"src/mip/domain.rs:1643 propagate_row": 0.45,
+"src/mip/domain.rs:1025 set_bound": 0.2,
+"自分": 0.14,
+"src/mip/domain.rs ?": 0.11,
+"src/mip/domain.rs:1829 propose_upper": 0.06,
+"src/mip/domain.rs:780 mark_changed": 0.05,
+"src/mip/domain.rs:877 update_activity": 0.05,
+"src/mip/domain.rs:3729 nonint": 0.03,
+"src/mip/domain.rs:3289 bound_tol": 0.03,
+"src/mip/listmap.rs:34 slot": 0.01,
+"src/mip/lcg.rs:1793 probe_sweep": 0.01,
+"src/mip/domain.rs:1629 row_sides": 0.01,
+"src/mip/domain.rs:3470 row_tol": 0.01,
+"src/mip/domain.rs:3675 act_fin": 0.01,
+"src/mip/lcg.rs ?": 0.0,
+"src/mip/mod.rs:232 lcg1": 0.0,
+"src/mip/listmap.rs:53 get": 0.0
+},
+{
+"prop": 0.497957
+}
+],
+[
+"src/mip/solver.rs:41297 apply_dual_proofs",
+0.46,
+0.06,
+{
+"自分": 0.42,
+"src/mip/solver.rs:52 proof_min_activity": 0.03,
+"src/mip/domain.rs:1102 tighten_upper": 0.01,
+"src/mip/domain.rs:812 take_changed_for_proofs": 0.0,
+"src/mip/solver.rs ?": 0.0
+},
+{
+"自分": 0.42,
+"src/mip/solver.rs:52 proof_min_activity": 0.03,
+"src/mip/domain.rs:1025 set_bound": 0.01,
+"src/mip/domain.rs:780 mark_changed": 0.0,
+"src/mip/domain.rs:812 take_changed_for_proofs": 0.0,
+"src/mip/solver.rs ?": 0.0,
+"src/mip/domain.rs:877 update_activity": 0.0
+},
+{
+"prop": 0.059704999999999994
+}
+],
+[
+"外: src/mip/mod.rs:15017 dominated_binary_fixings_b",
+0.4,
+0,
+{
+"自分": 0.4
+},
+{
+"自分": 0.4
+},
+{}
+],
+[
+"外: src/mip/lcg.rs:1793 probe_sweep",
+0.37,
+0,
+{
+"自分": 0.36,
+"src/fixhash.rs:45 finish": 0.01
+},
+{
+"自分": 0.36,
+"src/fixhash.rs:45 finish": 0.01
+},
+{}
+],
+[
+"外: src/mip/symmetry.rs:18 mix",
+0.27,
+0,
+{
+"自分": 0.27
+},
+{
+"自分": 0.27
+},
+{}
+],
+[
+"(Rust の外: 読み込みなど)",
+0.23,
+0,
+{
+"自分": 0.23
+},
+{
+"自分": 0.23
+},
+{}
+],
+[
+"外: src/mip/fj.rs:484 do_move",
+0.16,
+0,
+{
+"自分": 0.16
+},
+{
+"自分": 0.16
+},
+{}
+],
+[
+"外: src/mip/symmetry.rs:610 row_hash",
+0.14,
+0,
+{
+"自分": 0.14
+},
+{
+"自分": 0.14
+},
+{}
+],
+[
+"外: src/mip/prelcg.rs:2724 probe_replace",
+0.12,
+0,
+{
+"自分": 0.12
+},
+{
+"自分": 0.12
+},
+{}
+],
+[
+"外: src/mip/fj.rs:339 update_good",
+0.11,
+0,
+{
+"自分": 0.11
+},
+{
+"自分": 0.11
+},
+{}
+],
+[
+"外: src/mip/clique.rs:200 build_impl",
+0.09,
+0,
+{
+"自分": 0.09
+},
+{
+"自分": 0.09
+},
+{}
+],
+[
+"外: src/mip/prelcg.rs:2445 after_detect",
+0.08,
+0,
+{
+"自分": 0.07,
+"src/fixhash.rs:26 build_hasher": 0.0
+},
+{
+"自分": 0.07,
+"src/fixhash.rs:26 build_hasher": 0.0
+},
+{}
+],
+[
+"src/mip/cuts.rs:4040 generate_cuts_impl",
+1.14,
+1.09,
+{
+"src/mip/cuts.rs:525 substitute": 0.84,
+"src/mip/cuts.rs:2326 extended_cover_terms": 0.18,
+"src/mip/cuts.rs:2526 lifted_flow_cover": 0.07,
+"自分": 0.05,
+"src/mip/cuts.rs ?": 0.01,
+"src/mip/mod.rs:357 efffix": 0.0,
+"src/mip/cuts.rs:4022 gen_rec_on": 0.0
+},
+{
+"src/mip/cuts.rs:603 base_rhs_noise": 0.24,
+"src/mip/cuts.rs ?": 0.19,
+"src/mip/cuts.rs:684 substitute_with": 0.19,
+"src/mip/cuts.rs:2326 extended_cover_terms": 0.18,
+"src/mip/cuts.rs:945 substitute_finish": 0.15,
+"src/mip/cuts.rs:525 substitute": 0.09,
+"自分": 0.05,
+"src/mip/cuts.rs:633 negligible": 0.03,
+"src/mip/cuts.rs:2416 snf_relaxation": 0.02,
+"src/mip/cuts.rs:2545 lifted_flow_cover_impl": 0.01,
+"src/mip/mod.rs:357 efffix": 0.0,
+"src/mip/cuts.rs:4022 gen_rec_on": 0.0
+},
+{
+"sep": 1.089472
+}
+],
+[
+"外: src/mip/symmetry.rs:702 rows_map_onto_rows",
+0.05,
+0,
+{
+"自分": 0.05
+},
+{
+"自分": 0.05
+},
+{}
+],
+[
+"外: src/mip/clique.rs:698 retain_adjacent_rows_from",
+0.05,
+0,
+{
+"自分": 0.05
+},
+{
+"自分": 0.05
+},
+{}
+],
+[
+"src/mip/domain.rs:2190 analyze_multi_bumps",
+0.05,
+0.0,
+{
+"自分": 0.05
+},
+{
+"自分": 0.05
+},
+{
+"anal": 0.000324,
+"walk": 0.0
+}
+],
+[
+"外: src/mip/mod.rs:8935 extend_clique_rows",
+0.05,
+0,
+{
+"自分": 0.05
+},
+{
+"自分": 0.05
+},
+{}
+],
+[
+"外: src/mip/fold.rs:103 try_fold_with",
+0.04,
+0,
+{
+"src/simplex/lp_fold.rs:427 build": 0.04,
+"自分": 0.01
+},
+{
+"src/simplex/lp_fold.rs:427 build": 0.02,
+"src/simplex/lp_fold.rs:202 refine_fast": 0.01,
+"自分": 0.01,
+"src/simplex/lp_fold.rs:123 qk": 0.0,
+"src/simplex/lp_fold.rs:148 close": 0.0
+},
+{}
+],
+[
+"src/mip/solver.rs:14756 hybrid_lcg_run_tk",
+0.05,
+0.01,
+{
+"src/mip/solver.rs:14634 hy_lcg_ensure": 0.03,
+"src/mip/solver.rs:15147 lcgshare_feed": 0.01,
+"src/mip/solver.rs:14428 lcg_engine_run_arm": 0.01
+},
+{
+"src/mip/listmap.rs:58 push": 0.02,
+"src/mip/lcg.rs:1321 add_engine_knowledge": 0.01,
+"src/mip/domain.rs:1134 add_implications": 0.01,
+"src/mip/solver.rs:14452 lcg_engine_run_under": 0.0,
+"src/mip/linlearn.rs:712 add_with": 0.0,
+"src/mip/logic.rs:109 build": 0.0,
+"src/mip/linlearn.rs:664 add_ext": 0.0,
+"src/mip/logic.rs ?": 0.0,
+"src/mip/logic.rs:51 get": 0.0
+},
+{
+"lu": 0.0,
+"setup": 0.011636,
+"lum": 0.0,
+"lp": 0.0,
+"lpit": 0.0
+}
+],
+[
+"外: src/mip/rowsym.rs:126 heur_build",
+0.04,
+0,
+{
+"自分": 0.04
+},
+{
+"自分": 0.04
+},
+{}
+],
+[
+"外: src/model.rs ?",
+0.04,
+0,
+{
+"src/model.rs ?": 0.04
+},
+{
+"src/mps.rs:137 parse_mps_with": 0.04,
+"src/mps.rs:406 parse_bound": 0.0,
+"src/types.rs:164 from_iter": 0.0
+},
+{}
+],
+[
+"外: src/mip/prelcg.rs:2998 lcg_probe",
+0.04,
+0,
+{
+"自分": 0.04
+},
+{
+"自分": 0.04
+},
+{}
+],
+[
+"外: src/mip/symmetry.rs:836 find",
+0.04,
+0,
+{
+"自分": 0.04
+},
+{
+"自分": 0.04
+},
+{}
+],
+[
+"外: src/mip/rowsym.rs:926 orbitopes",
+0.04,
+0,
+{
+"自分": 0.04
+},
+{
+"自分": 0.04
+},
+{}
+],
+[
+"外: src/mip/symmetry.rs:502 individualize",
+0.03,
+0,
+{
+"自分": 0.03
+},
+{
+"自分": 0.03
+},
+{}
+],
+[
+"外: src/mip/symmetry.rs:1301 search_part",
+0.03,
+0,
+{
+"自分": 0.03
+},
+{
+"自分": 0.03
+},
+{}
+],
+[
+"外: src/mip/sympre.rs:511 probe_part",
+0.03,
+0,
+{
+"自分": 0.03
+},
+{
+"自分": 0.03
+},
+{}
+],
+[
+"src/simplex/lu.rs:6384 solve_sparse_into_pair_capture",
+0.03,
+0.0,
+{
+"src/simplex/lu.rs:3509 l_solve_sparse_into": 0.02,
+"src/simplex/lu.rs:3472 l_solve_into": 0.01
+},
+{
+"src/simplex/lu.rs:3559 l_solve_gp_seeded": 0.01,
+"src/sparse.rs:576 is_marked": 0.01,
+"src/simplex/lu.rs:3509 l_solve_sparse_into": 0.01,
+"src/simplex/lu.rs:132 seg": 0.0,
+"src/simplex/lu.rs:3482 l_active_loop": 0.0,
+"src/simplex/lu.rs:3472 l_solve_into": 0.0,
+"src/simplex/lu.rs ?": 0.0
+},
+{
+"lu": 0.000547,
+"lum": 0.002118
+}
+],
+[
+"外: src/mip/symmetry.rs:389 refine",
+0.03,
+0,
+{
+"自分": 0.03
+},
+{
+"自分": 0.03
+},
+{}
+],
+[
+"外: src/mip/symmetry.rs:1239 shortcut_part",
+0.03,
+0,
+{
+"自分": 0.03
+},
+{
+"自分": 0.03
+},
+{}
+],
+[
+"外: src/mip/prelcg.rs:1118 round_inner",
+0.02,
+0,
+{
+"自分": 0.02
+},
+{
+"自分": 0.02
+},
+{}
+],
+[
+"外: src/mip/mod.rs:14948 identical_col_fixings",
+0.02,
+0,
+{
+"自分": 0.02
+},
+{
+"自分": 0.02
+},
+{}
+],
+[
+"外: src/mip/symmetry.rs ?",
+0.02,
+0,
+{
+"自分": 0.02
+},
+{
+"自分": 0.02
+},
+{}
+],
+[
+"外: src/mip/symmetry.rs:647 verify_moved",
+0.02,
+0,
+{
+"自分": 0.02
+},
+{
+"自分": 0.02
+},
+{}
+],
+[
+"外: src/mip/listmap.rs:58 push",
+0.02,
+0,
+{
+"自分": 0.02
+},
+{
+"自分": 0.02
+},
+{}
+],
+[
+"src/simplex/lu.rs:7689 solve_transpose_unit_work",
+0.06,
+0.04,
+{
+"src/simplex/lu.rs:5401 l_transpose_solve_into_ext": 0.03,
+"src/simplex/lu.rs:3957 axpy": 0.01,
+"自分": 0.01,
+"src/simplex/lu.rs:4407 bt_drop": 0.0,
+"src/simplex/lu.rs ?": 0.0,
+"src/simplex/lu.rs:5482 add_tick": 0.0
+},
+{
+"src/simplex/lu.rs:3957 axpy": 0.01,
+"src/simplex/lu.rs:4870 permute_btran_out_capture": 0.01,
+"自分": 0.01,
+"src/simplex/lu.rs:3694 l_transpose_gather_cols": 0.01,
+"src/simplex/lu.rs:5401 l_transpose_solve_into_ext": 0.0,
+"src/simplex/lu.rs:4328 tiny_cnt_on": 0.0,
+"src/simplex/lu.rs:4407 bt_drop": 0.0,
+"src/simplex/lu.rs ?": 0.0,
+"src/simplex/lu.rs:4679 add": 0.0
+},
+{
+"lu": 0.038186
+}
+],
+[
+"外: src/mip/fj.rs:46 score",
+0.02,
+0,
+{
+"自分": 0.02
+},
+{
+"自分": 0.02
+},
+{}
+],
+[
+"外: src/mip/mod.rs ?",
+0.02,
+0,
+{
+"自分": 0.02
+},
+{
+"自分": 0.02
+},
+{}
+],
+[
+"外: src/mip/fj.rs ?",
+0.02,
+0,
+{
+"自分": 0.02
+},
+{
+"自分": 0.02
+},
+{}
+],
+[
+"外: src/mip/symmetry.rs:1231 part_match",
+0.02,
+0,
+{
+"自分": 0.02
+},
+{
+"自分": 0.02
+},
+{}
+],
+[
+"外: src/mip/rowsym.rs:89 perm_keeps_rows",
+0.02,
+0,
+{
+"自分": 0.02
+},
+{
+"自分": 0.02
+},
+{}
+],
+[
+"外: src/mip/domain.rs:1211 backtrack_to",
+0.02,
+0,
+{
+"自分": 0.02
+},
+{
+"自分": 0.02
+},
+{}
+],
+[
+"外: src/mip/clique.rs:1020 has",
+0.02,
+0,
+{
+"自分": 0.02
+},
+{
+"自分": 0.02
+},
+{}
+],
+[
+"src/simplex/lu.rs:5602 u_transpose_sweep_track",
+0.03,
+0.01,
+{
+"自分": 0.02,
+"src/simplex/lu.rs:4407 bt_drop": 0.0,
+"src/simplex/lu.rs ?": 0.0,
+"src/simplex/lu.rs:1916 row": 0.0
+},
+{
+"自分": 0.02,
+"src/simplex/lu.rs:4407 bt_drop": 0.0,
+"src/simplex/lu.rs:4383 btran_tin": 0.0,
+"src/simplex/lu.rs ?": 0.0,
+"src/simplex/lu.rs:1916 row": 0.0
+},
+{
+"lu": 0.007742,
+"lum": 0.005473
+}
+],
+[
+"外: src/mip/symmetry.rs:1777 transposition",
+0.01,
+0,
+{
+"自分": 0.01
+},
+{
+"自分": 0.01
+},
+{}
+],
+[
+"外: src/mip/symmetry.rs:26 fbits",
+0.01,
+0,
+{
+"自分": 0.01
+},
+{
+"自分": 0.01
+},
+{}
+],
+[
+"外: src/mip/mod.rs:13443 quick_probe_fixings",
+0.01,
+0,
+{
+"自分": 0.01,
+"src/fixhash.rs ?": 0.0
+},
+{
+"自分": 0.01,
+"src/fixhash.rs ?": 0.0
+},
+{}
+],
+[
+"外: src/mip/lcg.rs ?",
+0.01,
+0,
+{
+"自分": 0.01
+},
+{
+"自分": 0.01
+},
+{}
+],
+[
+"外: src/mip/symmetry.rs:3214 verify_generators",
+0.01,
+0,
+{
+"自分": 0.01
+},
+{
+"自分": 0.01
+},
+{}
+],
+[
+"src/simplex/lu.rs:5791 u_solve_into",
+0.03,
+0.02,
+{
+"src/simplex/lu.rs:3957 axpy": 0.02,
+"自分": 0.01,
+"src/simplex/lu.rs:3914 nnz": 0.01
+},
+{
+"src/simplex/lu.rs:3957 axpy": 0.02,
+"自分": 0.01,
+"src/simplex/lu.rs:3914 nnz": 0.01
+},
+{
+"lu": 0.015763,
+"lum": 0.002516
+}
+],
+[
+"src/simplex/lu.rs:7648 btran_tail_cap",
+0.02,
+0.0,
+{
+"src/simplex/lu.rs:5394 l_transpose_solve_into_cap": 0.01,
+"src/simplex/lu.rs:3957 axpy": 0.0,
+"src/simplex/lu.rs:4407 bt_drop": 0.0
+},
+{
+"src/simplex/lu.rs:3694 l_transpose_gather_cols": 0.01,
+"src/simplex/lu.rs:4328 tiny_cnt_on": 0.0,
+"src/simplex/lu.rs:3957 axpy": 0.0,
+"src/simplex/lu.rs:4420 tiny_out": 0.0,
+"src/simplex/lu.rs:132 seg": 0.0,
+"src/simplex/lu.rs:4427 permute_btran_out": 0.0
+},
+{
+"lu": 0.003292,
+"lum": 0.001029
+}
+],
+[
+"外: src/mip/symmetry.rs:524 cell_elems",
+0.01,
+0,
+{
+"自分": 0.01
+},
+{
+"自分": 0.01
+},
+{}
+],
+[
+"外: src/mip/domain.rs:1134 add_implications",
+0.01,
+0,
+{
+"自分": 0.01
+},
+{
+"自分": 0.01
+},
+{}
+],
+[
+"外: src/mip/domain.rs ?",
+0.01,
+0,
+{
+"自分": 0.01
+},
+{
+"自分": 0.01
+},
+{}
+],
+[
+"外: src/mip/mod.rs:15738 merge_parallel_rows",
+0.01,
+0,
+{
+"自分": 0.01
+},
+{
+"自分": 0.01
+},
+{}
+],
+[
+"src/simplex/lu.rs:6340 solve_into_pair_capture",
+0.02,
+0.01,
+{
+"src/simplex/lu.rs:3285 l_solve_into_pair": 0.01,
+"src/simplex/lu.rs:3472 l_solve_into": 0.0,
+"自分": 0.0,
+"src/simplex/lu.rs:3322 l_pair_active": 0.0
+},
+{
+"src/simplex/lu.rs:3322 l_pair_active": 0.01,
+"src/simplex/lu.rs:132 seg": 0.0,
+"src/simplex/lu.rs ?": 0.0,
+"自分": 0.0
+},
+{
+"lum": 0.006144
+}
+],
+[
+"外: src/mip/problem.rs:321 columns_of",
+0.01,
+0,
+{
+"自分": 0.01
+},
+{
+"自分": 0.01
+},
+{}
+],
+[
+"外: src/mip/domain.rs:780 mark_changed",
+0.01,
+0,
+{
+"自分": 0.01
+},
+{
+"自分": 0.01
+},
+{}
+],
+[
+"外: src/mip/symmetry.rs:1859 find_orbitopes",
+0.01,
+0,
+{
+"自分": 0.01
+},
+{
+"自分": 0.01
+},
+{}
+],
+[
+"外: src/mip/mod.rs:4753 solve_problem_inner",
+0.01,
+0,
+{
+"自分": 0.01
+},
+{
+"自分": 0.01
+},
+{}
+],
+[
+"src/simplex/lu.rs:7348 solve_sparse_into",
+0.02,
+0.01,
+{
+"src/simplex/lu.rs:3509 l_solve_sparse_into": 0.01,
+"src/simplex/lu.rs:3934 dot": 0.01
+},
+{
+"src/simplex/lu.rs:3934 dot": 0.01,
+"src/sparse.rs:576 is_marked": 0.0,
+"src/simplex/lu.rs:3559 l_solve_gp_seeded": 0.0,
+"src/simplex/lu.rs:3509 l_solve_sparse_into": 0.0
+},
+{
+"lu": 0.008335
+}
+],
+[
+"src/mip/conflict_pool.rs:1539 propagate_inner",
+0.01,
+0.0,
+{
+"自分": 0.01
+},
+{
+"自分": 0.01
+},
+{
+"prop": 0.000981
+}
+],
+[
+"外: src/mip/mod.rs:15494 sparsify_rows_highs",
+0.01,
+0,
+{
+"自分": 0.01,
+"src/fixhash.rs:26 build_hasher": 0.0
+},
+{
+"自分": 0.01,
+"src/fixhash.rs:26 build_hasher": 0.0
+},
+{}
+],
+[
+"外: src/mip/mod.rs:7896 add_symmetry_rows",
+0.01,
+0,
+{
+"自分": 0.01
+},
+{
+"自分": 0.01
+},
+{}
+],
+[
+"外: src/mip/problem.rs:593 is_feasible",
+0.01,
+0,
+{
+"自分": 0.01
+},
+{
+"自分": 0.01
+},
+{}
+],
+[
+"外: src/mip/clique.rs ?",
+0.01,
+0,
+{
+"自分": 0.01
+},
+{
+"自分": 0.01
+},
+{}
+],
+[
+"外: src/mip/symmetry.rs:962 detect_inner",
+0.01,
+0,
+{
+"自分": 0.01
+},
+{
+"自分": 0.01
+},
+{}
+],
+[
+"外: src/mip/symmetry.rs:333 from_colors",
+0.01,
+0,
+{
+"自分": 0.01
+},
+{
+"自分": 0.01
+},
+{}
+],
+[
+"src/simplex/lu.rs:6286 ftran_through_l_and_r_into",
+0.01,
+0.01,
+{
+"src/simplex/lu.rs:3472 l_solve_into": 0.01,
+"src/simplex/lu.rs:3934 dot": 0.0,
+"自分": 0.0
+},
+{
+"src/simplex/lu.rs:3482 l_active_loop": 0.01,
+"src/simplex/lu.rs:3934 dot": 0.0,
+"自分": 0.0,
+"src/simplex/lu.rs:3472 l_solve_into": 0.0
+},
+{
+"lum": 0.001308,
+"lu": 0.004246
+}
+],
+[
+"外: src/mip/conflict_pool.rs:505 new",
+0.01,
+0,
+{
+"自分": 0.01
+},
+{
+"自分": 0.01
+},
+{}
+],
+[
+"外: src/mip/solver.rs:4949 rss_bytes",
+0.01,
+0,
+{
+"自分": 0.01
+},
+{
+"自分": 0.01
+},
+{}
+],
+[
+"src/simplex/lu.rs:5850 u_solve_hyper",
+0.01,
+0.0,
+{
+"自分": 0.01
+},
+{
+"自分": 0.01
+},
+{
+"lu": 0.0
+}
+],
+[
+"外: src/mip/prelcg.rs:1423 find",
+0.01,
+0,
+{
+"自分": 0.01
+},
+{
+"自分": 0.01
+},
+{}
+],
+[
+"外: src/mip/mod.rs:7507 merge_twin_classes",
+0.01,
+0,
+{
+"自分": 0.01
+},
+{
+"自分": 0.01
+},
+{}
+],
+[
+"src/simplex/lu.rs:5551 u_transpose_sweep",
+0.01,
+0.0,
+{
+"自分": 0.01
+},
+{
+"自分": 0.01
+},
+{
+"lum": 0.001029,
+"lu": 0.003545
+}
+],
+[
+"外: src/mip/localmip.rs:606 new",
+0.0,
+0,
+{
+"自分": 0.0
+},
+{
+"自分": 0.0
+},
+{}
+],
+[
+"外: src/mip/localmip.rs:2278 set_rows",
+0.0,
+0,
+{
+"自分": 0.0
+},
+{
+"自分": 0.0
+},
+{}
+],
+[
+"外: src/mip/domain.rs:400 new",
+0.0,
+0,
+{
+"自分": 0.0
+},
+{
+"自分": 0.0
+},
+{}
+],
+[
+"外: src/mip/prelcg.rs ?",
+0.0,
+0,
+{
+"自分": 0.0
+},
+{
+"自分": 0.0
+},
+{}
+],
+[
+"外: src/mip/domain.rs:3349 int_row_err",
+0.0,
+0,
+{
+"自分": 0.0
+},
+{
+"自分": 0.0
+},
+{}
+],
+[
+"外: src/mip/localmip.rs:179 reset",
+0.0,
+0,
+{
+"自分": 0.0
+},
+{
+"自分": 0.0
+},
+{}
+],
+[
+"外: src/mip/solver.rs:9852 solve_with",
+0.0,
+0,
+{
+"自分": 0.0
+},
+{
+"自分": 0.0
+},
+{}
+],
+[
+"外: src/mip/symmetry.rs:534 cell_len",
+0.0,
+0,
+{
+"自分": 0.0
+},
+{
+"自分": 0.0
+},
+{}
+],
+[
+"外: src/mip/mod.rs:8677 presolve_stop",
+0.0,
+0,
+{
+"自分": 0.0
+},
+{
+"自分": 0.0
+},
+{}
+],
+[
+"外: src/mip/symmetry.rs:883 twin_classes",
+0.0,
+0,
+{
+"自分": 0.0
+},
+{
+"自分": 0.0
+},
+{}
+],
+[
+"外: src/mip/domain.rs:1025 set_bound",
+0.0,
+0,
+{
+"自分": 0.0
+},
+{
+"自分": 0.0
+},
+{}
+],
+[
+"外: src/mip/symmetry.rs:2411 find_orbitopes_grp",
+0.0,
+0,
+{
+"自分": 0.0
+},
+{
+"自分": 0.0
+},
+{}
+],
+[
+"外: src/mip/mod.rs:9925 presolve_mip",
+0.0,
+0,
+{
+"自分": 0.0
+},
+{
+"自分": 0.0
+},
+{}
+],
+[
+"src/simplex/lu.rs:6430 solve_into_triple_capture",
+0.0,
+0.0,
+{
+"src/simplex/lu.rs:3370 l_solve_into_triple": 0.0,
+"自分": 0.0
+},
+{
+"src/simplex/lu.rs:3399 l_triple_active": 0.0,
+"自分": 0.0
+},
+{
+"lum": 0.000743
+}
+],
+[
+"外: src/mip/domain.rs:3729 nonint",
+0.0,
+0,
+{
+"自分": 0.0
+},
+{
+"自分": 0.0
+},
+{}
+],
+[
+"外: src/mip/liftspp.rs:142 compute",
+0.0,
+0,
+{
+"自分": 0.0
+},
+{
+"自分": 0.0
+},
+{}
+],
+[
+"外: src/mip/symmetry.rs:365 write_colors",
+0.0,
+0,
+{
+"自分": 0.0
+},
+{
+"自分": 0.0
+},
+{}
+],
+[
+"外: src/mip/problem.rs:723 decimal_parts",
+0.0,
+0,
+{
+"自分": 0.0
+},
+{
+"自分": 0.0
+},
+{}
+],
+[
+"外: src/mip/domain.rs:3702 act_exact_bound",
+0.0,
+0,
+{
+"自分": 0.0
+},
+{
+"自分": 0.0
+},
+{}
+],
+[
+"外: src/mip/mod.rs:14891 dominated_binary_fixings",
+0.0,
+0,
+{
+"自分": 0.0
+},
+{
+"自分": 0.0
+},
+{}
+],
+[
+"外: src/mip/problem.rs:571 objective",
+0.0,
+0,
+{
+"自分": 0.0
+},
+{
+"自分": 0.0
+},
+{}
+],
+[
+"外: src/presolve/rowdominance.rs:173 find_dominated_sides",
+0.0,
+0,
+{
+"自分": 0.0
+},
+{
+"自分": 0.0
+},
+{}
+],
+[
+"外: src/mip/mod.rs:14307 tighten_coefficients",
+0.0,
+0,
+{
+"自分": 0.0
+},
+{
+"自分": 0.0
+},
+{}
+],
+[
+"外: src/mip/domain.rs:1643 propagate_row",
+0.0,
+0,
+{
+"自分": 0.0
+},
+{
+"自分": 0.0
+},
+{}
+],
+[
+"外: src/mip/rowsym.rs:913 detect",
+0.0,
+0,
+{
+"自分": 0.0
+},
+{
+"自分": 0.0
+},
+{}
+],
+[
+"外: src/mip/domain.rs:877 update_activity",
+0.0,
+0,
+{
+"自分": 0.0
+},
+{
+"自分": 0.0
+},
+{}
+],
+[
+"外: src/mip/domain.rs:1087 tighten_lower",
+0.0,
+0,
+{
+"自分": 0.0
+},
+{
+"自分": 0.0
+},
+{}
+],
+[
+"外: src/mip/clique.rs:641 neighbors",
+0.0,
+0,
+{
+"自分": 0.0
+},
+{
+"自分": 0.0
+},
+{}
+],
+[
+"外: src/mip/symmetry.rs:871 detect_seeded",
+0.0,
+0,
+{
+"自分": 0.0
+},
+{
+"自分": 0.0
+},
+{}
+],
+[
+"外: src/mip/problem.rs:277 from_model",
+0.0,
+0,
+{
+"src/sparse.rs:1482 collect_with_capacity": 0.0
+},
+{
+"src/sparse.rs:1482 collect_with_capacity": 0.0
+},
+{}
+],
+[
+"外: src/mip/symmetry.rs:1284 indiv_refine",
+0.0,
+0,
+{
+"自分": 0.0
+},
+{
+"自分": 0.0
+},
+{}
+],
+[
+"外: src/mip/symmetry.rs:912 from_generators",
+0.0,
+0,
+{
+"自分": 0.0
+},
+{
+"自分": 0.0
+},
+{}
+],
+[
+"外: src/mip/pentier.rs:172 run_fj",
+0.0,
+0,
+{
+"自分": 0.0
+},
+{
+"自分": 0.0
+},
+{}
+],
+[
+"外: src/mip/heur_scip.rs:1098 vbounds01_on_problem",
+0.0,
+0,
+{
+"自分": 0.0
+},
+{
+"自分": 0.0
+},
+{}
+],
+[
+"外: src/mip/mod.rs:8859 drop_redundant_rows",
+0.0,
+0,
+{
+"自分": 0.0
+},
+{
+"自分": 0.0
+},
+{}
+],
+[
+"外: src/mip/mod.rs:6376 postsolve_clip",
+0.0,
+0,
+{
+"自分": 0.0
+},
+{
+"自分": 0.0
+},
+{}
+],
+[
+"外: src/mip/clique.rs:737 expand",
+0.0,
+0,
+{
+"自分": 0.0
+},
+{
+"自分": 0.0
+},
+{}
+],
+[
+"外: src/mip/solver.rs:5172 memcap_start",
+0.0,
+0,
+{
+"自分": 0.0
+},
+{
+"自分": 0.0
+},
+{}
+],
+[
+"外: src/mip/problem.rs ?",
+0.0,
+0,
+{
+"自分": 0.0
+},
+{
+"自分": 0.0
+},
+{}
+],
+[
+"外: src/mip/mod.rs:14425 normalize_integer_rows",
+0.0,
+0,
+{
+"自分": 0.0
+},
+{
+"自分": 0.0
+},
+{}
+],
+[
+"外: src/mip/vblift.rs:36 lift",
+0.0,
+0,
+{
+"自分": 0.0
+},
+{
+"自分": 0.0
+},
+{}
+],
+[
+"外: src/mip/problem.rs:42 deref_mut",
+0.0,
+0,
+{
+"自分": 0.0
+},
+{
+"自分": 0.0
+},
+{}
+],
+[
+"外: src/mip/domain.rs:336 work_cuts",
+0.0,
+0,
+{
+"自分": 0.0
+},
+{
+"自分": 0.0
+},
+{}
+],
+[
+"外: src/mip/prbord.rs:17 val",
+0.0,
+0,
+{
+"自分": 0.0
+},
+{
+"自分": 0.0
+},
+{}
+],
+[
+"外: src/mip/lp_api.rs:211 new",
+0.0,
+0,
+{
+"src/simplex/mip_lp.rs:1171 new": 0.0
+},
+{
+"src/simplex/mip_lp.rs:1334 build_std": 0.0
+},
+{}
+],
+[
+"src/simplex/lu.rs:6471 solve_sparse_into_triple_capture",
+0.0,
+0.0,
+{
+"src/simplex/lu.rs:3285 l_solve_into_pair": 0.0
+},
+{
+"src/simplex/lu.rs ?": 0.0
+},
+{
+"lu": 8e-06,
+"lum": 6.8e-05
+}
+],
+[
+"src/simplex/lu.rs:7952 u_transpose_sweep_heap",
+0.0,
+0.0,
+{
+"src/simplex/lu.rs:1916 row": 0.0
+},
+{
+"src/simplex/lu.rs:1916 row": 0.0
+},
+{
+"lu": 0.000383
+}
+],
+[
+"src/simplex/lu.rs:7799 solve_transpose_unit_work_sparse",
+0.0,
+0.0,
+{
+"src/simplex/lu.rs:3957 axpy": 0.0
+},
+{
+"src/simplex/lu.rs:3957 axpy": 0.0
+},
+{
+"lu": 0.00039700000000000005
+}
+],
+[
+"src/mip/conflict_pool.rs:836 rewatch_last",
+0.0,
+0.0,
+{},
+{},
+{
+"rewatch": 0.0
+}
+],
+[
+"src/simplex/lu.rs:7498 add_zero_rhs_btran_ticks",
+0.0,
+0.0,
+{},
+{},
+{
+"lu": 2e-06
+}
+],
+[
+"src/simplex/lu.rs:7507 solve_sparse_into_capture",
+0.0,
+0.0,
+{},
+{},
+{
+"lu": 9e-06,
+"lum": 1e-06
+}
+],
+[
+"src/mip/conflict_pool.rs:980 add",
+0.0,
+0.0,
+{},
+{},
+{
+"add": 1.8e-05
+}
+],
+[
+"src/mip/conflict_pool.rs:1356 propagate_watch",
+0.0,
+0.0,
+{},
+{},
+{
+"prop": 7.7e-05
+}
+],
+[
+"src/mip/linlearn.rs:1436 analyze_in",
+0.0,
+0.0,
+{},
+{},
+{
+"lin": 0.001359
+}
+],
+[
+"src/mip/lcg.rs:2921 run_under",
+0.01,
+0.01,
+{
+"src/mip/lcg.rs ?": 0.01
+},
+{
+"src/mip/lcg.rs:333 before": 0.0,
+"src/mip/lcg.rs:382 down": 0.0
+},
+{
+"prop": 0.011362
+}
+],
+[
+"src/simplex/lu.rs:6516 triple_r_u_permute",
+0.01,
+0.01,
+{
+"src/simplex/lu.rs:3914 nnz": 0.0,
+"src/simplex/lu.rs:3934 dot": 0.0,
+"src/simplex/lu.rs ?": 0.0
+},
+{
+"src/simplex/lu.rs:3914 nnz": 0.0,
+"src/simplex/lu.rs:3934 dot": 0.0,
+"src/simplex/lu.rs ?": 0.0
+},
+{
+"lu": 0.01396,
+"lum": 0.000845
+}
+],
+[
+"src/simplex/lu.rs:7482 add_zero_rhs_solve_ticks",
+0.0,
+0.02,
+{
+"src/simplex/lu.rs:3914 nnz": 0.0
+},
+{
+"src/simplex/lu.rs:3914 nnz": 0.0
+},
+{
+"lu": 0.016076999999999998
+}
+],
+[
+"src/mip/cuts.rs:1557 cmir_terms_fast_ws",
+0.99,
+1.03,
+{
+"src/mip/cuts.rs:1496 efficacy": 0.24,
+"自分": 0.23,
+"src/mip/cuts.rs:1983 mir_coefs_into": 0.13,
+"src/mip/cuts.rs:1478 build": 0.12,
+"src/mip/cuts.rs:1542 mir_pre": 0.07,
+"src/mip/cuts.rs:1905 cmirdelta_extend": 0.07,
+"src/mip/cuts.rs ?": 0.06,
+"src/mip/cuts.rs:1132 unsubstitute": 0.04,
+"src/mip/cuts.rs:1502 efficacy_pre": 0.04,
+"src/mip/dyncount_cuts.rs:148 mark": 0.0
+},
+{
+"src/mip/cuts.rs:1507 eval": 0.26,
+"自分": 0.23,
+"src/mip/cuts.rs:1983 mir_coefs_into": 0.13,
+"src/mip/cuts.rs:1478 build": 0.12,
+"src/mip/cuts.rs:1542 mir_pre": 0.08,
+"src/mip/cmirdelta.rs:291 narrow_deltas": 0.06,
+"src/mip/cuts.rs ?": 0.06,
+"src/mip/cuts.rs:1132 unsubstitute": 0.04,
+"src/mip/cuts.rs:1905 cmirdelta_extend": 0.01,
+"src/mip/cmirdelta.rs:189 extra_deltas": 0.0,
+"src/mip/cuts.rs:1496 efficacy": 0.0,
+"src/mip/dyncount_cuts.rs:148 mark": 0.0
+},
+{
+"sep": 1.033159
+}
+],
+[
+"src/simplex/lu.rs:6611 pair_r_u_permute",
+0.11,
+0.16,
+{
+"src/simplex/lu.rs:3957 axpy": 0.04,
+"src/simplex/lu.rs:3934 dot": 0.03,
+"自分": 0.02,
+"src/simplex/lu.rs:7296 permute_out": 0.02,
+"src/simplex/lu.rs:3914 nnz": 0.0
+},
+{
+"src/simplex/lu.rs:3957 axpy": 0.04,
+"src/simplex/lu.rs:3934 dot": 0.03,
+"自分": 0.02,
+"src/simplex/lu.rs:7296 permute_out": 0.02,
+"src/simplex/lu.rs:3914 nnz": 0.0
+},
+{
+"lu": 0.149668,
+"lum": 0.010381
+}
+],
+[
+"src/mip/cuts.rs:2440 snf_relaxation_with",
+0.04,
+0.12,
+{
+"自分": 0.04,
+"src/mip/cuts.rs:2400 is_binary": 0.0
+},
+{
+"自分": 0.04,
+"src/mip/cuts.rs:2400 is_binary": 0.0
+},
+{
+"sep": 0.116492
+}
+],
+[
+"src/presolve.rs:545 run_extended",
+0.09,
+0.19,
+{
+"自分": 0.02,
+"src/presolve/propagate.rs:462 propagate_split": 0.01,
+"src/presolve/redundancy.rs:701 reduce_inequalities": 0.01,
+"src/presolve/scaling.rs:100 compute": 0.01,
+"src/presolve/parallelcols.rs:107 merge_parallel_columns_if_any": 0.01,
+"src/presolve/scaling.rs:284 apply": 0.01,
+"src/presolve/doubleton.rs:177 eliminate_doubleton_equalities_view": 0.0,
+"src/presolve/colsingleton.rs:150 eliminate_singleton_equalities_view": 0.0,
+"src/presolve/dualfix.rs:23 fix_by_lock_count": 0.0,
+"src/presolve/propagate.rs:720 nrows": 0.0,
+"src/presolve/redundancy.rs:847 reduce_inequality_rows": 0.0,
+"src/presolve/propagate.rs ?": 0.0,
+"src/presolve/redundancy.rs:154 dedupe_equalities": 0.0,
+"src/sparse.rs:1404 push_row": 0.0,
+"src/presolve/propagate.rs:450 propagate_without_g_rebuild": 0.0,
+"src/presolve/redundancy.rs:1017 find_opposite_equality_pairs": 0.0,
+"src/presolve/foldfixed.rs:41 fold_fixed_columns": 0.0,
+"src/presolve/propagate.rs:101 extract_bounds": 0.0
+},
+{
+"自分": 0.02,
+"src/presolve/propagate.rs:462 propagate_split": 0.01,
+"src/presolve/scaling.rs:106 compute_impl": 0.01,
+"src/sparse.rs:1489 csr_row_vec": 0.01,
+"src/presolve/redundancy.rs:701 reduce_inequalities": 0.01,
+"src/sparse.rs:1404 push_row": 0.01,
+"src/sparse.rs:1371 csr_is_canonical": 0.0,
+"src/presolve/colsingleton.rs:150 eliminate_singleton_equalities_view": 0.0,
+"src/sparse.rs:1115 from_entry_stream": 0.0,
+"src/presolve/dualfix.rs:23 fix_by_lock_count": 0.0,
+"src/presolve/propagate.rs:720 nrows": 0.0,
+"src/presolve/redundancy.rs:850 mix": 0.0,
+"src/presolve/propagate.rs ?": 0.0,
+"src/presolve/redundancy.rs:1019 mix": 0.0,
+"src/presolve/foldfixed.rs:41 fold_fixed_columns": 0.0,
+"src/presolve/parallelcols.rs:107 merge_parallel_columns_if_any": 0.0,
+"src/presolve/doubleton.rs:44 inputs_pass_through_unchanged": 0.0,
+"src/sparse.rs ?": 0.0,
+"src/presolve/redundancy.rs:713 mix": 0.0
+},
+{
+"pre": 0.186623
+}
+],
+[
+"src/simplex/lu.rs:5218 new",
+0.01,
+0.11,
+{
+"自分": 0.01
+},
+{
+"自分": 0.01
+},
+{
+"lu": 0.114768
+}
+],
+[
+"src/mip/domain.rs:1930 tighten_le_row",
+0.68,
+0.82,
+{
+"自分": 0.58,
+"src/mip/domain.rs:3675 act_fin": 0.09
+},
+{
+"自分": 0.58,
+"src/mip/domain.rs:3675 act_fin": 0.09
+},
+{
+"tight": 0.82479
+}
+],
+[
+"src/mip/domain.rs:882 update_activity_mark",
+1.63,
+1.79,
+{
+"自分": 1.07,
+"src/mip/domain.rs:3714 comp_add": 0.44,
+"src/mip/domain.rs:3675 act_fin": 0.06,
+"src/mip/domain.rs:869 mark_row": 0.04,
+"src/mip/domain.rs ?": 0.01
+},
+{
+"自分": 1.07,
+"src/mip/domain.rs:3714 comp_add": 0.44,
+"src/mip/domain.rs:3675 act_fin": 0.06,
+"src/mip/domain.rs:869 mark_row": 0.04,
+"src/mip/domain.rs ?": 0.01
+},
+{
+"prop": 1.785977
+}
+],
+[
+"src/mip/solver.rs:41696 proof_absorb",
+0.24,
+0.6,
+{
+"自分": 0.24
+},
+{
+"自分": 0.24
+},
+{
+"prop": 0.600149
+}
+],
+[
+"src/mip/lcg.rs:2952 run_under_inner",
+0.02,
+0.7,
+{
+"自分": 0.01,
+"src/mip/lcg.rs:4882 begin": 0.0,
+"src/mip/problem.rs:593 is_feasible": 0.0,
+"src/mip/lcglparm.rs:55 set_depth": 0.0,
+"src/mip/domain.rs:1437 propagate_stop": 0.0
+},
+{
+"自分": 0.01,
+"src/mip/problem.rs:593 is_feasible": 0.0,
+"src/mip/lcglparm.rs:55 set_depth": 0.0,
+"src/mip/lcg.rs:4898 scan": 0.0,
+"src/mip/listmap.rs:53 get": 0.0,
+"src/mip/domain.rs:1643 propagate_row": 0.0
+},
+{
+"setup": 0.000153,
+"tight": 0.701518
+}
+],
+[
+"src/mip/cuts.rs:1782 cmir_terms_hnfcut",
+0.09,
+1.01,
+{
+"自分": 0.08,
+"src/mip/cuts.rs:1132 unsubstitute": 0.0,
+"src/mip/hnfcut.rs:92 with_cmir_table": 0.0
+},
+{
+"自分": 0.08,
+"src/mip/cuts.rs:1132 unsubstitute": 0.0,
+"src/mip/hnfcut.rs:92 with_cmir_table": 0.0
+},
+{
+"sep": 1.011821
+}
+],
+[
+"src/mip/cuts.rs:1827 cmir_terms",
+0.02,
+1.03,
+{
+"src/mip/cuts.rs:1548 cmir_terms_fast": 0.02
+},
+{
+"src/mip/cuts.rs:1548 cmir_terms_fast": 0.01,
+"src/mip/cuts.rs ?": 0.01,
+"src/mip/cuts.rs:652 terms_put": 0.0
+},
+{
+"sep": 1.033159
+}
+],
+[
+"src/mip/fj.rs:864 fj2_search_shared",
+0.05,
+1.79,
+{
+"src/mip/fj.rs:421 select_variable": 0.03,
+"src/mip/fj.rs:575 fj_build": 0.02
+},
+{
+"src/mip/fj.rs:374 update_weights": 0.01,
+"src/mip/fj.rs:153 build": 0.01,
+"src/mip/fj.rs:339 update_good": 0.01,
+"src/mip/fj.rs:421 select_variable": 0.01,
+"src/mip/fj.rs:575 fj_build": 0.01,
+"src/mip/fj.rs:46 score": 0.0,
+"src/mip/fj.rs ?": 0.0,
+"src/mip/fj.rs:275 update_value": 0.0
+},
+{
+"heur": 1.794784
+}
+]
+]
+}
