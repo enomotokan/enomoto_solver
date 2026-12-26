@@ -77,6 +77,7 @@ out, tru, th, seed, tl = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], flo
 T = {r['name']: r for r in map(json.loads, open(tru))} if os.path.exists(tru) else {}
 done = {(r['name'], r['th'], r['seed']) for r in map(json.loads, open(out))} if os.path.exists(out) else set()
 import highspy
+from judge import judge  # MF_TRUE_EXTRA の表もここで読む
 for f in sys.argv[6:]:
     n = os.path.basename(f).rsplit('.mps', 1)[0]
     if (n, th, seed) in done: continue
@@ -107,13 +108,7 @@ for f in sys.argv[6:]:
     if x is not None and r.get('status') in ('optimal', 'time_limit', 'node_limit'):
         v, o = check(lp, x); r['viol'] = v
         if v > 1e-5: bad.append('solviol')
-    tv = h.get('true'); st = str(r.get('status')).lower()
-    if h['status'] == 'Optimal' and tv is not None:
-        sc = max(1.0, abs(tv))
-        if st == 'optimal' and r['objective'] is not None and r['objective'] > tv + TOL * sc: bad.append('worse')
-        if st == 'infeasible': bad.append('infeas')
-        if r.get('bound') is not None and r['bound'] > tv + TOL * sc: bad.append('bound')
-    elif h['status'] == 'Infeasible' and st == 'optimal': bad.append('infeas')
-    rec = dict(name=n, th=th, seed=seed, tl=tl, highs=h['status'], true=tv, bad=bad, **r)
+    tv, known, jb = judge(n, h, r); bad += jb
+    rec = dict(name=n, th=th, seed=seed, tl=tl, highs=h['status'], true=tv, known=known, bad=bad, **r)
     open(out, 'a').write(json.dumps(rec) + '\n')
     print(n, th, seed, h['status'], f"{h['time']:.1f}s", tv, '|', r.get('status'), r.get('objective'), r.get('bound'), r.get('nodes'), f"{r.get('time', 0):.1f}s", bad or '', flush=True)
