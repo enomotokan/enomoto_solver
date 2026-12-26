@@ -1,0 +1,33 @@
+supportcase22 標本 150303
+== 自前 (一番内側の関数)
+ 21.7% src/simplex/lu.rs                      axpy
+  9.2% src/simplex/lu.rs                      FtLu::permute_out ()
+  8.9% src/simplex/slope_intercept_dual.rs    slope_intercept_dual::refresh_row
+  7.0% src/simplex/slope_intercept_dual.rs    slope_intercept_dual::solve_slope_intercept_dual_impl::<true>
+  5.5% src/simplex.rs                         {closure#1}
+  4.8% src/mip/domain.rs                      comp_add
+  3.2% src/simplex/lu.rs                      EtaFile::push_scaled_dense
+  3.0% src/mip/domain.rs                      Domain::update_activity_mark
+  2.4% src/simplex.rs                         DseState::update_after_pivot
+  2.3% src/simplex/lu.rs                      LuFactors::l_solve_gp_seeded ()
+  1.9% src/mip/fj.rs                          Fj::do_move ()
+  1.6% src/simplex.rs                         set
+  1.5% src/simplex/lu.rs                      FtLu::pair_r_u_permute_tracked
+  1.2% src/simplex/slope_intercept_dual.rs    slope_intercept_dual::price_row_prefetch
+  0.9% src/simplex/basis_kernel.rs            BasisKernel::ftran_fused::<true>
+== 呼び元 (一番内側の src/mip/ の関数)
+ 75.6% src/mip/lp_api.rs                      solve
+  5.6% src/mip/lp_api.rs                      solve_primal
+  4.8% src/mip/domain.rs                      comp_add
+  3.0% src/mip/domain.rs                      Domain::update_activity_mark
+  1.9% src/mip/fj.rs                          Fj::do_move ()
+  0.8% src/mip/fj.rs                          update_good
+  0.6% src/mip/fold.rs                        fold::try_fold_with
+  0.6% src/mip/symmetry.rs                    Part::refine
+  0.4% src/mip/fj.rs                          update_value
+  0.4% src/mip/domain.rs                      act_fin
+  0.4% src/mip/fj.rs                          score
+  0.4% src/mip/domain.rs                      propagate_row
+  0.4% -                                      -
+  0.4% src/mip/domain.rs                      Domain::row_sides
+  0.3% src/mip/mod.rs                         presolve_mip_depth
