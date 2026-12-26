@@ -20773,6 +20773,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         eprintln!("MIP: SUMCUT: the cut loop after the rows: obj {:.10e} ({:.2}s)", self.lp.objective() + self.p.offset, self.start.elapsed().as_secs_f64());
                     }
                 }
+                // 診断 `ENOMOTO_MIP_IMPCUT_DIAG` ([`super::impcut`]): 含意をまとめたカットの下界の伸びを測って終える
+                if cut_ok && super::impcut::val().is_some() && !self.params.submip && self.snap.is_none() {
+                    self.join_fj_thread();
+                    self.impcut_diag();
+                    let lb = self.root_bound_now(root_obj);
+                    return self.finish(MipStatus::NodeLimit, lb);
+                }
                 if let Some((it0, o0)) = rr_start {
                     // 主のループが 1 ラウンドも記録せずに終わっても写しを始めさせる
                     if let Some(j) = self.rr_signal.take() {

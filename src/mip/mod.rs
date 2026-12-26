@@ -42,6 +42,7 @@ pub(crate) mod rowfold;
 mod sumfold;
 /// 試作 `ENOMOTO_MIP_SUMSIDE`: 「和だけ整数」で畳んだ問題を横で解いて下界に使う
 pub(crate) mod sumcut;
+pub(crate) mod impcut;
 pub(crate) mod sumside;
 pub(crate) mod structype;
 pub(crate) mod carry;
