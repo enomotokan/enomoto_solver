@@ -1,0 +1,43 @@
+check_default libe
+air03: optimal ノード 0 目的値 340160.0 (1.8 秒) / 基準 optimal 0 340160.0 → 一致
+neos8: optimal ノード 0 目的値 -3719.0 (3.1 秒) / 基準 optimal 0 -3719.0 → 一致
+exp-1-500-5-5: optimal ノード 1 目的値 65887.0 (1.8 秒) / 基準 optimal 1 65887.0 → 一致
+qnet1: optimal ノード 4 目的値 16029.692681 (2.0 秒) / 基準 optimal 4 16029.692681 → 一致
+mik-250-20-75-4: optimal ノード 6327 目的値 -52300.99999999998 (5.8 秒) / 基準 optimal 6327 -52300.99999999998 → 一致
+markshare_4_0: optimal ノード 2815 目的値 1.0000000000000153 (0.0 秒) / 基準 optimal 2815 1.0000000000000153 → 一致
+全部一致 (既定の道筋は基準と同じ)
+check_default libh2
+air03: optimal ノード 0 目的値 340160.0 (1.9 秒) / 基準 optimal 0 340160.0 → 一致
+neos8: optimal ノード 0 目的値 -3719.0 (3.2 秒) / 基準 optimal 0 -3719.0 → 一致
+exp-1-500-5-5: optimal ノード 1 目的値 65887.0 (1.8 秒) / 基準 optimal 1 65887.0 → 一致
+qnet1: optimal ノード 4 目的値 16029.692681 (2.0 秒) / 基準 optimal 4 16029.692681 → 一致
+mik-250-20-75-4: optimal ノード 6327 目的値 -52300.99999999998 (5.7 秒) / 基準 optimal 6327 -52300.99999999998 → 一致
+markshare_4_0: optimal ノード 2815 目的値 1.0000000000000153 (0.0 秒) / 基準 optimal 2815 1.0000000000000153 → 一致
+全部一致 (既定の道筋は基準と同じ)
+途中 1 libe 3300
+途中 1 libh2 3300
+smallcoef 1T
+  48 /tmp/claude-0/s/690987479085/scratchpad/bf/kd_1_libe.lst
+  48 /tmp/claude-0/s/690987479085/scratchpad/bf/kd_1_libh2.lst
+  96 total
+smallcoef 4T
+ 17 /tmp/claude-0/s/690987479085/scratchpad/bf/kd_4_libe.lst
+ 17 /tmp/claude-0/s/690987479085/scratchpad/bf/kd_4_libh2.lst
+ 34 total
+fuzz 1T
+19
+fuzz 4T
+16
+kdw_libe 9 件 / 80 組 (終わった組 80) 08:25
+kde_libe 4 件 / 40 組 (終わった組 40) 08:28
+kdw_libh2 7 件 / 80 組 (終わった組 80) 08:34
+kde_libh2 4 件 / 40 組 (終わった組 40) 08:37
+広い係数 w
+3d2
+< seed 804 ours optimal 377773.49524323037 checked 377773.49524323037 highs [377766.147031251, 377766.14703125]
+9d7
+< seed 7320 ours time_limit 112040.80362460135 checked None highs [112040.80372981359, 112040.80372981407]
+7
+広い係数 e
+4
+end
