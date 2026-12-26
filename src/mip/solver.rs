@@ -7132,6 +7132,8 @@ pub(super) struct RlppShared {
 
 /// [`rootlpp`] の `t`: 主の側の状態 (外側の根ごと)
 struct RlppMain {
+    /// 起こした求解の通し番号 ([`RlppGuard`])。違う求解の箱は列の番号が別の問題のものなので使わない
+    owner: u64,
     sh: std::sync::Arc<RlppShared>,
     h: Option<std::thread::JoinHandle<MipResult>>,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -7148,6 +7150,56 @@ struct RlppMain {
     sync_joins: usize,
 }
 
+/// 捨てるときは手伝いを止めて待つ
+impl Drop for RlppMain {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Some(h) = self.h.take() {
+            let _ = h.join();
+        }
+    }
+}
+
+/// 外側の求解 1 回の番人。手伝いの箱 ([`RLPP_MAIN`]) を片付けるのは根の終わりの [`Solver::rlpp_finish`] だが、根のカットの途中で差が閉じるなどで
+/// 抜けるとそこを通らない。残った箱の固定は列の番号がその問題のものなので、同じスレッドが続けて解く次の問題 ([`super::compsplit`] の次の成分) が
+/// 取り込むと、範囲外で落ちるか、誤った固定が入る。どの出口でも、この求解が置いた箱が残っていれば手伝いを止めて捨てる
+struct RlppGuard {
+    id: u64,
+    prev: u64,
+}
+
+impl RlppGuard {
+    fn enter() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        RlppGuard { id, prev: RLPP_OWNER.with(|c| c.replace(id)) }
+    }
+}
+
+impl Drop for RlppGuard {
+    fn drop(&mut self) {
+        RLPP_OWNER.with(|c| c.set(self.prev));
+        let left = RLPP_MAIN.with(|c| {
+            let mut c = c.borrow_mut();
+            if c.as_ref().is_some_and(|m| m.owner == self.id) { c.take() } else { None }
+        });
+        if let Some(m) = left {
+            let sh = m.sh.clone();
+            drop(m);
+            super::fj::root_release("rlpp");
+            RLPP_SYNC_FREE.with(|c| c.set(None));
+            if crate::diag_on() {
+                eprintln!("MIP: ROOTLPP t: the solve ended inside the root; {} helper fixes discarded", sh.fixes.lock().map_or(0, |f| f.len()));
+            }
+        }
+    }
+}
+
+/// この求解が置いた箱を取り出す (違う求解の箱なら手伝いを止めて捨てる)
+fn rlpp_own_box() -> Option<RlppMain> {
+    RLPP_MAIN.with(|c| c.borrow_mut().take()).filter(|m| m.owner == RLPP_OWNER.with(|c| c.get()))
+}
+
 /// 試作 `ENOMOTO_MIP_ROOTLPP_SYNC` (既定では使わない。HEAD5 の依頼 2026-12-24、analysis/shiftreg_20261223/sepclk/rootlpp_async.md):
 /// `ROOTLPP` の `t` の手伝いを、時刻の競争ではなくラウンドの番号で受け渡す。4T で同じ設定の 2 回の道筋を揃えるための形。
 /// - ラウンド r の終わりで起こした手伝いは、次に [`Solver::rlpp_round`] を呼ぶラウンドの終わりで **待って** join し、固定を全部取り込んでから
@@ -7162,6 +7214,8 @@ pub(super) fn rootlpp_sync() -> bool {
 
 thread_local! {
     static RLPP_MAIN: std::cell::RefCell<Option<RlppMain>> = const { std::cell::RefCell::new(None) };
+    /// 今の外側の求解の通し番号 ([`RlppGuard`])
+    static RLPP_OWNER: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// `ROOTLPP_SYNC` ([`rootlpp_sync`]): この根で最初に決めた空いたコアの数
     static RLPP_SYNC_FREE: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
     /// 手伝いのスレッドの中: 箱
@@ -10080,6 +10134,7 @@ pub(super) static DEPDROP_AUX: std::sync::Mutex<Option<std::sync::Arc<Vec<(Vec<(
 fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::sync::Arc<TreeSnapshot>>, pool: Option<std::sync::Arc<WorkPool>>) -> MipResult {
     let start = Instant::now();
     let deadline = params.deadline_from(start);
+    let _rlpp = (!params.submip && snap.is_none()).then(RlppGuard::enter);
     // `ENOMOTO_MIP_RCROW` (既定 `re`): 前の求解の行と数えを捨てる (行には問題の印もあり、違う問題の行は渡さない)
     if super::rcrow::on() && !params.submip && snap.is_none() && pool.is_none() {
         RC1.with(|c| *c.borrow_mut() = Rc1::default());
@@ -38323,7 +38378,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if free == 0 {
             return;
         }
-        let mut m = RLPP_MAIN.with(|c| c.borrow_mut().take()).unwrap_or_else(|| RlppMain {
+        let mut m = rlpp_own_box().unwrap_or_else(|| RlppMain {
+            owner: RLPP_OWNER.with(|c| c.get()),
             sh: std::sync::Arc::new(RlppShared {
                 fixes: std::sync::Mutex::new(Vec::new()),
                 stat: Default::default(),
@@ -38374,6 +38430,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         RLPP_MAIN.with(|c| {
             c.borrow()
                 .as_ref()
+                .filter(|m| m.owner == RLPP_OWNER.with(|c| c.get()))
                 .map(|m| {
                     let g = m.sh.seen.lock().unwrap();
                     let v = g[(*pos).min(g.len())..].to_vec();
@@ -38503,7 +38560,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     fn rlpp_finish(&mut self) -> bool {
         super::fj::root_release("rlpp");
         RLPP_SYNC_FREE.with(|c| c.set(None));
-        let Some(mut m) = RLPP_MAIN.with(|c| c.borrow_mut().take()) else { return false };
+        let Some(mut m) = rlpp_own_box() else { return false };
         // `ROOTLPP_SYNC`: 止めの旗は立てず、手伝いの 1 回の仕事が終わるまで待つ
         if !rootlpp_sync() {
             m.stop.store(true, std::sync::atomic::Ordering::Relaxed);
