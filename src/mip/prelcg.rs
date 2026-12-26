@@ -2952,7 +2952,7 @@ fn prbpar_pass(pa: &MipProblem, dom: &Domain, phase: &[f64], eng: &mut Engine, c
     let ctx = super::PresolveStopCtx::capture();
     let tp = std::time::Instant::now();
     // 写しは各スレッドの中で作る (組の多い問題では含意の表の作り直しが重い)。返すのは (調べた列, 結果, 使った手間, 足した組, 上限の状態)
-    type Res = (usize, ProbeOut, f64, usize, Option<(usize, f64, bool, bool)>);
+    type Res = (usize, ProbeOut, f64, usize, Option<(usize, f64, bool, bool)>, f64);
     let res: Vec<Res> = {
         let eng_r: &Engine = eng;
         std::thread::scope(|s| {
@@ -2965,6 +2965,7 @@ fn prbpar_pass(pa: &MipProblem, dom: &Domain, phase: &[f64], eng: &mut Engine, c
                         .stack_size(64 << 20)
                         .spawn_scoped(s, crate::mip::domain::own(move || {
                             super::PresolveStopCtx::run(ctx, || {
+                                let tk0 = crate::ticks::total_quiet();
                                 let mut e = eng_r.probe_fork(pa, dom, phase.to_vec());
                                 e.set_dup_who(2);
                                 let mut c = super::lcg::ProbeCap::new(bl.len()).with_edge_cap(nnz);
@@ -2981,7 +2982,7 @@ fn prbpar_pass(pa: &MipProblem, dom: &Domain, phase: &[f64], eng: &mut Engine, c
                                 let k = e.probe_sweep(pa, None, bl, f64::INFINITY, &mut o);
                                 let (pw, ne) = e.probe_cap_used();
                                 let st = e.probe_cap.as_ref().map(|c| (c.probed, c.contingent, c.gained, c.stopped));
-                                (k, o, pw, ne, st)
+                                (k, o, pw, ne, st, crate::ticks::total_quiet() - tk0)
                             })
                         }))
                         .expect("PRBPAR: スレッドを作れない")
@@ -2990,9 +2991,15 @@ fn prbpar_pass(pa: &MipProblem, dom: &Domain, phase: &[f64], eng: &mut Engine, c
             hs.into_iter().map(|h| h.join().expect("PRBPAR: 写しの探りが落ちた")).collect()
         })
     };
+    // 塊の仕事は巡の始めの状態だけで決まるので、一番長い塊の手間は台の混み具合によらない (`ENOMOTO_MIP_TICKPAR` の `a`)
+    let tk_max = res.iter().map(|r| r.5).fold(0.0, f64::max);
+    crate::ticks::add_wait('a', crate::ticks::PRE, tk_max);
+    if verbose {
+        eprintln!("MIP: {tag} PRBPAR: ticks of the blocks: total {:.3e}, longest {tk_max:.3e}", res.iter().map(|r| r.5).sum::<f64>());
+    }
     let mut k = 0usize;
     let (mut units, mut cont, mut edges) = (Vec::new(), Vec::new(), Vec::new());
-    for (b, (kb, o, pw, ne, st)) in res.into_iter().enumerate() {
+    for (b, (kb, o, pw, ne, st, _)) in res.into_iter().enumerate() {
         k += kb;
         if let Some((probed, contingent, gained, stopped)) = st {
             caps[b] = ParCap { probed, contingent, gained, stopped, pw: caps[b].pw + pw, edges: caps[b].edges + ne };
