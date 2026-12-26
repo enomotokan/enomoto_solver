@@ -12273,11 +12273,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// = 結論なし)。それ以外 (時間・反復の上限など) は `Error`。温め始動・全論理変数基底の双対単体法が実行不能と判定した LP でも、
     /// 一から作った LP は実行可能と出ることがある (analysis/wrong_widden_20261117 の 2 節)
     ///
-    /// 「実行不能」を確かめる慎重な解き直し ([`super::domain::Careful`]) で係数の範囲が広い問題なら、一から作った LP の証明も際どいときは
-    /// 信用せず `Error` にする ([`leaf_farkas_marginal`] と同じ考え): 解が 1 点しかない LP では、カットの右辺の 1e-7 のずれだけで空になる
-    /// (scripts/lp_fuzz_wide.py の MIP の種 7900 (WIDE_EQ=all)、analysis/widecoef_20261224 の 30 節)。`ENOMOTO_T_MIP_NODEINF`: 0 で
-    /// 確かめない (以前の動き)、1 (既定) で慎重な解き直しの間だけ、2 で常に
-    fn lpinf_fresh_check(&mut self, lim: &SolveLimits) -> LpStatus {
+    /// 係数の範囲が広い問題で、一から作った LP の証明も際どいときの扱い (`ENOMOTO_T_MIP_NODEINF`、既定 3):
+    /// - 0: 信用する。
+    /// - 1 (2026-12-26 までの既定): 「実行不能」を確かめる慎重な解き直し ([`super::domain::Careful`]) の間だけ `Error` にする
+    ///   ([`leaf_farkas_marginal`] と同じ考え): 解が 1 点しかない LP では、カットの右辺の 1e-7 のずれだけで空になる
+    ///   (scripts/lp_fuzz_wide.py の MIP の種 7900 (WIDE_EQ=all)、analysis/widecoef_20261224 の 30 節)。
+    /// - 2: 常に `Error`。ノードの LP がほとんど際どい問題で、木を閉じられなくなる (同 38 節の種 5832・6217)。
+    /// - 3: 1 に加えて、根の LP (`root`) なら `Error` にして後の安全網 (尺度を調整した二段解法) に回し、ノードの LP なら同じ解法で
+    ///   解き直して裁定する。4T の根の LP の同時実行で、丸めに埋もれた「実行不能」が先に着くと、一から作った LP も同じ結論になって
+    ///   信用していた (同じ fuzz の種 1346、38 節)
+    fn lpinf_fresh_check(&mut self, lim: &SolveLimits, root: bool) -> LpStatus {
         lpinf_count(0);
         let n = self.p.n;
         let m = self.lp.num_rows();
@@ -12287,11 +12292,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let mut fresh = L::new(&clo, &cup, &self.lp.costs(), &rows, &rlo, &rup);
         let it0 = fresh.total_iterations();
         let st = fresh.solve(&SolveLimits { iteration_limit: lim.iteration_limit, deadline: lim.deadline, ..Default::default() });
+        let mut untrusted = false;
+        let mut st = st;
+        if st == LpStatus::Infeasible && super::domain::wide_range(self.p) && lp_farkas_marginal(&fresh, n) {
+            let mode = tunable!("ENOMOTO_T_MIP_NODEINF", 3usize, usize);
+            untrusted = super::domain::careful(mode.min(1)) || mode == 2 || mode >= 3 && root;
+            if !untrusted && mode >= 3 {
+                // 尺度を調整した写しで解き直して裁定する: 最適が出れば下でその基底から解き直し、結論が出なければ信用しない
+                match fresh.solve_scaled_rescue(&SolveLimits { iteration_limit: lim.iteration_limit, deadline: lim.deadline, ..Default::default() }) {
+                    Some(LpStatus::Infeasible) | None => {}
+                    Some(s) => st = s,
+                }
+            }
+        }
         self.node_iters += fresh.total_iterations() - it0;
         match st {
-            LpStatus::Infeasible
-                if super::domain::careful(tunable!("ENOMOTO_T_MIP_NODEINF", 1usize, usize)) && super::domain::wide_range(self.p) && lp_farkas_marginal(&fresh, n) =>
-            {
+            LpStatus::Infeasible if untrusted => {
                 lpinf_count(1);
                 LpStatus::Error
             }
@@ -20721,7 +20737,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // として下の安全網 (尺度を調整した二段解法・内点法) に回す (analysis/wrong_widden_20261117)
         if self.lpinf_untrusted(root_st) && !self.time_up() {
             lpinf_count(3);
-            root_st = self.lpinf_fresh_check(&SolveLimits { deadline: self.deadline, ..Default::default() });
+            root_st = self.lpinf_fresh_check(&SolveLimits { deadline: self.deadline, ..Default::default() }, true);
             if self.params.verbose {
                 eprintln!("MIP: root LP marginally infeasible; checked with a fresh LP: {root_st:?}");
             }
@@ -25554,7 +25570,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     st = LpStatus::Error;
                 } else if self.lpinf_untrusted(st) {
                     lpinf_marg = true;
-                    st = { let _g = det_l_guard(); self.lpinf_fresh_check(&capped(self, u64::MAX)) };
+                    st = { let _g = det_l_guard(); self.lpinf_fresh_check(&capped(self, u64::MAX), false) };
                     if st == LpStatus::TimeLimit && !self.time_up() {
                         st = LpStatus::Error;
                     }
