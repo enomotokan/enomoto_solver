@@ -15,6 +15,7 @@
 //!   手間の時計で決めるので、走るたびに同じになる。DW の手間は木の側の数え ([`crate::ticks::total`]) には足さない。
 //! - 複数スレッド: 木の従 1 本が役に就き、終わったら木に戻る。
 //! - 文字 (`1` はどれも付けない形): `r` = 根の LP の前にも行う (実行不能の形だけ)。`v` = 経過を出す。`x` = 確かめ用に、検出の条件を緩める。
+//!   `h` = 1 スレッドの重みを 1 で抑える (木に半分以上を残す)。`g` = 重みを決める伸びに、暫定解の改善も数える。
 
 use super::{self as solver, MipParams, MipResult, MipStatus, Solver};
 use crate::mip::lp_api::MipLp;
@@ -1196,10 +1197,17 @@ impl DwShared {
 
 /// 1 スレッドの時分け
 pub(super) struct DwTurn {
-    /// 木の手間の読み始めと、その時の全体の下界
-    tree0: (f64, f64),
+    /// 木の手間の読み始めと、その時の全体の下界・暫定解の値
+    tree0: (f64, f64, f64),
+    /// 文字 `h`: 重みを 1 で抑える (木に必ず半分以上を残す)。
+    /// 重みが大きいと木の番が短くなって伸びが 0 に見え、重みがさらに倍になる (cvs16r128-89 で 2048 まで) のを断つ
+    half: bool,
+    /// 文字 `g`: 暫定解の改善も伸びに数える (隙間の縮みで比べる)
+    gap: bool,
     /// 番の貯え・重み
     credit: f64,
+    /// 1 番目を始めるまでに木が使う手間 (= 根までの手間)。木がそれより早く終わる問題では始めない (dcmulti: 節点 1 で終わるのに 1.3 → 4.7 秒だった)
+    first: f64,
     w: f64,
     /// 手間の合計 (DW の側だけで数えた分)
     pub(super) work: f64,
@@ -1207,31 +1215,34 @@ pub(super) struct DwTurn {
 }
 
 impl DwTurn {
-    pub(super) fn new(root_work: f64, tk: f64, lb: f64) -> Self {
-        DwTurn { tree0: (tk, lb), credit: root_work, w: 1.0, work: 0.0, turns: 0 }
+    pub(super) fn new(root_work: f64, tk: f64, lb: f64, ub: f64) -> Self {
+        DwTurn { tree0: (tk, lb, ub), half: has('h'), gap: has('g'), credit: 0.0, first: root_work, w: 1.0, work: 0.0, turns: 0 }
     }
 
     /// 木の手間を貯えに足し、番の手間を返す (足りなければ `None`)。`need` は 1 番に要る手間の見込み
     pub(super) fn due(&self, tk: f64, need: f64) -> Option<f64> {
         let c = self.credit + self.w * (tk - self.tree0.0);
-        (c > 0.0 && c >= need).then_some(c)
+        (c > 0.0 && c >= need && (self.turns > 0 || c >= self.first)).then_some(c)
     }
 
-    /// 番の後: 手間あたりの下界の伸びを木と比べて重みを変える
-    pub(super) fn settle(&mut self, tk: f64, lb0: f64, lb1: f64, used: f64) {
+    /// 番の後: 手間あたりの伸びを木と比べて重みを変える。`b0`・`b1` は番の前と後の (下界, 暫定解の値)
+    pub(super) fn settle(&mut self, tk: f64, b0: (f64, f64), b1: (f64, f64), used: f64) {
         let tw = tk - self.tree0.0;
         self.credit += self.w * tw - used;
         let gain = |a: f64, b: f64| if b > a && a.is_finite() { b - a } else { 0.0 };
-        let (gt, gd) = (gain(self.tree0.1, lb0), gain(lb0, lb1));
+        // 初めての暫定解は、どんな下界の伸びより値打ちがあるとみなす
+        let drop = |a: f64, b: f64| if self.gap && b < a { a - b } else { 0.0 };
+        let gt = gain(self.tree0.1, b0.0) + drop(self.tree0.2, b0.1);
+        let gd = gain(b0.0, b1.0) + drop(b0.1, b1.1);
         if tw > 0.0 && used > 0.0 {
             let (rt, rd) = (gt / tw, gd / used);
             if rd > rt {
-                self.w *= 2.0;
+                self.w = if self.half { (self.w * 2.0).min(1.0) } else { self.w * 2.0 };
             } else if rd < rt {
                 self.w *= 0.5;
             }
         }
-        self.tree0 = (tk, lb1);
+        self.tree0 = (tk, b1.0, b1.1);
         self.work += used;
         self.turns += 1;
     }
@@ -1264,8 +1275,12 @@ impl<L: MipLp> Solver<'_, L> {
         }
         if let Some(d) = d {
             self.dw = Some(Arc::new(DwShared::new(d)));
-            self.dw_turn = (self.params.threads <= 1).then(|| DwTurn::new(root, crate::ticks::total(), self.global_lower_bound()));
+            self.dw_turn = (self.params.threads <= 1).then(|| DwTurn::new(root, crate::ticks::total(), self.global_lower_bound(), self.dw_ub()));
         }
+    }
+
+    fn dw_ub(&self) -> f64 {
+        self.incumbent.as_ref().map_or(INF, |(z, _)| *z)
     }
 
     /// この求解の、木に入るまでの手間
@@ -1312,6 +1327,7 @@ impl<L: MipLp> Solver<'_, L> {
         let mut d = slot.take()?;
         let sn = crate::ticks::snap();
         let lb0 = self.global_lower_bound().max(self.bisect_lb);
+        let ub0 = self.dw_ub();
         let (w0, t0) = (d.work, Instant::now());
         let deadline = self.deadline;
         let mut closed = false;
@@ -1339,8 +1355,9 @@ impl<L: MipLp> Solver<'_, L> {
         let done = matches!(end, Step::Done);
         crate::ticks::restore(&sn);
         let lb1 = self.global_lower_bound().max(self.bisect_lb);
+        let ub1 = self.dw_ub();
         let turn = self.dw_turn.as_mut().unwrap();
-        turn.settle(tk, lb0, lb1, used);
+        turn.settle(tk, (lb0, ub0), (lb1, ub1), used);
         if self.params.verbose {
             eprintln!(
                 "MIP: DWBOUND turn {}: work {:.3} (sum {:.3}, {:.2}s), bound {lb0:.10e} -> {lb1:.10e}, own {:.10e}, limit {:.10e}, zero {}, next weight {}, credit {:.3}, prices {} (cut {}) columns {} rays {} passes {} LPs {}{} ({:.2}s)",
@@ -1440,13 +1457,28 @@ mod tests {
 
     #[test]
     fn weight_follows_the_better_rate() {
-        let mut t = DwTurn::new(5.0, 0.0, 0.0);
-        assert_eq!(t.due(0.0, 1.0), Some(5.0));
-        t.settle(10.0, 1.0, 5.0, 10.0); // 木 0.1、DW 0.4
-        assert_eq!((t.w, t.credit), (2.0, 5.0));
-        t.settle(20.0, 7.0, 7.0, 10.0); // 木 0.2、DW 0
+        let mut t = DwTurn::new(5.0, 0.0, 0.0, INF);
+        assert_eq!(t.due(4.0, 1.0), None); // 1 番目は、木が根の手間 (5) に届いてから
+        assert_eq!(t.due(5.0, 1.0), Some(5.0));
+        t.settle(10.0, (1.0, INF), (5.0, INF), 10.0); // 木 0.1、DW 0.4
+        assert_eq!((t.w, t.credit), (2.0, 0.0));
+        assert_eq!(t.due(11.0, 1.0), Some(2.0)); // 2 番目からは 1 回の価格付けの見込みだけ
+        t.settle(20.0, (7.0, INF), (7.0, INF), 10.0); // 木 0.2、DW 0
         assert_eq!(t.w, 1.0);
-        t.settle(30.0, 7.0, 7.0, 10.0); // どちらも 0 なら変えない
+        t.settle(30.0, (7.0, INF), (7.0, INF), 10.0); // どちらも 0 なら変えない
+        assert_eq!(t.w, 1.0);
+    }
+
+    /// 文字 `h` と `g`
+    #[test]
+    fn half_and_gap_letters() {
+        let mut t = DwTurn::new(5.0, 0.0, 0.0, 9.0);
+        (t.half, t.gap) = (true, true);
+        t.settle(10.0, (0.0, 9.0), (5.0, 9.0), 10.0); // 木 0、DW 0.5 でも 1 を越えない
+        assert_eq!(t.w, 1.0);
+        t.settle(20.0, (5.0, 7.0), (6.0, 7.0), 10.0); // 木は解で 0.2、DW 0.1
+        assert_eq!(t.w, 0.5);
+        t.settle(30.0, (6.0, 7.0), (6.0, 6.5), 10.0); // 番の間の解は DW の側に数える
         assert_eq!(t.w, 1.0);
     }
 }
