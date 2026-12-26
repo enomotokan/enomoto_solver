@@ -1035,6 +1035,69 @@ fn scaled_copy_of(lo: &[f64], up: &[f64], cost: &[f64], rows: &[Vec<(usize, f64)
     }
 }
 
+/// `ENOMOTO_MIP_SB_FRESH_LU` (2026-12-26 から既定、`=0`・`off` で前の形。analysis/rootwaste_20261226 の 10 節、HEAD5 の依頼): 強分枝の子の LP は、
+/// 保存した親の状態に戻してから解く。親の LU の Forrest-Tomlin の更新が上限 (`ENOMOTO_T_MIP_LU_MAX_UPD`、64) 以上だと LU を渡さず、
+/// 子ごとに親の基底を一から分解し直していた (neos-873061 1T の 2 つ目のノードで 82 本、強分枝 116 秒のうち分解が大半)。
+/// 強分枝の間 ([`SbFreshGuard`])、子の warm start が親の基底を一から分解したら、分解したての LU と分解の手間を控え、次の子からは
+/// 同じ基底・同じ行列 (列の中身の鍵) のときに分解の代わりにその写しを使い、同じ手間を数える。LU も手間も一から分解したときと同じなので道筋は変わらない
+pub(crate) fn sb_fresh_on() -> bool {
+    env_def!("ENOMOTO_MIP_SB_FRESH_LU", "1").is_some()
+}
+
+thread_local! {
+    /// 強分枝の間か ([`SbFreshGuard`]) と、控えた分解したての LU
+    static SB_FRESH_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static SB_FRESH: std::cell::RefCell<Option<sid::FreshLu>> = const { std::cell::RefCell::new(None) };
+}
+
+/// 強分枝の間だけ [`sb_fresh_on`] の控えを使う印 (作ると立て、落とすと消して控えも捨てる)
+pub(crate) struct SbFreshGuard(bool);
+
+impl SbFreshGuard {
+    pub(crate) fn new() -> Self {
+        let on = sb_fresh_on();
+        if on {
+            SB_FRESH_ACTIVE.with(|a| a.set(true));
+            SB_FRESH.with(|f| *f.borrow_mut() = None);
+        }
+        SbFreshGuard(on)
+    }
+}
+
+impl Drop for SbFreshGuard {
+    fn drop(&mut self) {
+        if self.0 {
+            SB_FRESH_ACTIVE.with(|a| a.set(false));
+            SB_FRESH.with(|f| *f.borrow_mut() = None);
+            sid::set_fresh_in(None);
+            sid::set_fresh_capture(false);
+        }
+    }
+}
+
+/// LU を渡せない warm start の前 (基底 `b`): 控えが同じ基底なら渡し、なければ分解したてを控えるよう頼む
+fn sb_fresh_arm(b: &[usize]) {
+    if !SB_FRESH_ACTIVE.with(|a| a.get()) {
+        return;
+    }
+    SB_FRESH.with(|f| match &*f.borrow() {
+        Some(c) if c.0.as_slice() == b => sid::set_fresh_in(Some(c.clone())),
+        _ => sid::set_fresh_capture(true),
+    });
+}
+
+/// 求解の後: 控えを頼んで分解したてが出ていれば置き、使わなかった渡し・頼みを消す
+fn sb_fresh_after() {
+    if !SB_FRESH_ACTIVE.with(|a| a.get()) {
+        return;
+    }
+    if let Some(c) = sid::take_fresh_out() {
+        SB_FRESH.with(|f| *f.borrow_mut() = Some(c));
+    }
+    sid::set_fresh_in(None);
+    sid::set_fresh_capture(false);
+}
+
 /// `ENOMOTO_MIP_G5SEQ_SCALE` (2026-12-02 から既定、`=0`・`off` で使わない。analysis/scalerace_20261201): G5SEQ (1 スレッドの基底のない大きい求解) で、二段解法が上限 L に
 /// 着いた後、内点法 + クロスオーバーの代わりに、尺度なしの続きと修正 Ruiz の尺度つきの写しを 1 本ずつ交互に (反復の数で交代して) 解く。
 /// 値 `f` は fuzz 用の診断 (尺度なしを解かず、写しだけで解いて受け渡す)
@@ -2601,6 +2664,8 @@ impl TwoStageLp {
             eprintln!("MEMGUARD: race copy not held; sequential fallback (G5SEQ order, rows {}, columns {})", self.rows.len(), self.n);
         }
         let l = (tunable!("ENOMOTO_T_MIP_G5SEQ_C", 0.5, f64) * (self.rows.len() + self.n) as f64).max(100.0) as u64;
+        // 診断の値 `f` (fuzz 用、`ENOMOTO_MIP_G5SEQ_LEAD`): 上限を 1 反復にして、小さな問題でも番の受け渡しを必ず通す
+        let l = if env_str!("ENOMOTO_MIP_G5SEQ_LEAD") == Some("f") { 1 } else { l };
         let it_dc = self.total_iterations();
         let cap = SolveLimits { iteration_limit: lim.iteration_limit.min(l), ..*lim };
         let t0 = std::time::Instant::now();
@@ -4637,15 +4702,18 @@ impl TwoStageLp {
                         if c.lu.update_count() < 128 {
                             crate::mip::dyncount::inc(crate::mip::dyncount::LU_UPD_64_127);
                         }
-                        sid::set_warm_lu(None)
+                        sid::set_warm_lu(None);
+                        sb_fresh_arm(&b);
                     }
                     Some(_) => {
                         sid::xcount("n_diffb");
-                        sid::set_warm_lu(None)
+                        sid::set_warm_lu(None);
+                        sb_fresh_arm(&b);
                     }
                     None => {
                         sid::xcount("n_nocache");
-                        sid::set_warm_lu(None)
+                        sid::set_warm_lu(None);
+                        sb_fresh_arm(&b);
                     }
                 }
                 // 打ち切られた求解の続き (`resume_nb`) なら止まったときの置き場所、それ以外は前回の解から
@@ -4728,6 +4796,7 @@ impl TwoStageLp {
             sid::request_stop_state(false);
         }
         let last_lu = sid::take_last_lu();
+        sb_fresh_after();
         let last_d = sid::take_last_d();
         if env_str!("ENOMOTO_MIP_DEBUG_LP2").is_some() {
             eprintln!("TSLP2 r={} st={:?} duals={} last_lu={} last_dse={} stop={stop:?}", r.is_some(), r.as_ref().map(|x| x.status.clone()), duals.is_some(), last_lu.is_some(), last_dse.as_ref().map(|w| w.len()).unwrap_or(0));

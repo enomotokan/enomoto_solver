@@ -406,6 +406,15 @@ mod tests {
         }
     }
 
+    /// 右辺が 2.2e6 から 121.5 に縮んだ行の誤差 1e-9 が、比 7e4 の代入で整数だけの行に 7e-5 のずれを作り、LCG が正しい点を「解なし」と閉じていた
+    /// (`presolve/rowerr.rs` の `from_err`、`mip/mod.rs` の `sparsify_rows_highs`、fuzz_frac.py の種 8804)。解は 1 つだけ (総当たり)
+    #[test]
+    fn small_row_errors_are_carried_through_steep_substitutions() {
+        for threads in [1, 4] {
+            check_mips_t(&[("frac_mip_8804", 3004194.1)], threads);
+        }
+    }
+
     /// 最後の研磨で値が大きく悪くなった点を「最適」と返さない (直す前は 45853.4)。前処理なしで解き直す。行を少しも緩めない厳密な最適は 27648.303 で、
     /// ここの値は許容の内の破れの分だけ低い (analysis/widecoef_20261224 の 25 節)
     #[test]
