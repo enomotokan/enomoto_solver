@@ -69,6 +69,8 @@ for f in sys.argv[6:]:
     h = T[n]
     env = {k: v for k, v in os.environ.items() if not k.startswith('ENOMOTO_')}
     env.update(OPENBLAS_NUM_THREADS='1', ENOMOTO_MIP_THREADS=th, ENOMOTO_T_MIP_SEED=seed)
+    for kv in os.environ.get('MF_ENV', '').split():  # 子に渡す ENOMOTO_ 変数 (例 MF_ENV="ENOMOTO_MIP_ORBROWS_CHECK=1")
+        k, v = kv.split('=', 1); env[k] = v
     if os.environ.get('MF_LOG') == '1': env['ENOMOTO_MIP_LOG'] = '1'  # 再スタート・ORBHIDE・MERGEMAP を通ったかを数える
     tmp = f'/tmp/claude-0/s/181840682839/scratchpad/mf_{os.getpid()}.json'
     if os.path.exists(tmp): os.remove(tmp)
@@ -77,7 +79,9 @@ for f in sys.argv[6:]:
         r = json.load(open(tmp)); r['exit'] = p.returncode
         if os.environ.get('MF_LOG') == '1':
             L = (p.stderr or '') + (p.stdout or '')
-            r['log'] = {k: L.count(k) for k in ('MIP: restart check', 'ORBHIDE:', 'MERGEMAP:', 'orbitope')}
+            r['log'] = {k: L.count(k) for k in ('MIP: restart check', 'ORBHIDE:', 'MERGEMAP:', 'orbitope', 'MIP_ORBROWS_CHECK: BAD')}
+            ck = [l for l in L.splitlines() if 'MIP_ORBROWS_CHECK:' in l and 'checked' in l]
+            if ck: r['orbrows'] = ck[-1].strip()[:200]
     except Exception as e:
         r = dict(status='crash', err=repr(e)[:300])
     x = r.pop('x', None); bad = []
