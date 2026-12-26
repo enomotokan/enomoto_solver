@@ -1706,6 +1706,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) objub_due: bool,
     /// 試作 `ENOMOTO_MIP_ERRENS` ([`errens`]): 早めの再スタートに入った後に、サブ MIP の解探しを先に回すかの判定 (この段で 1 回だけ決める) と、決めたときの暫定解
     errens_dec: Option<bool>,
+    /// 試作 `ENOMOTO_MIP_SUBSTOP` の `f` ([`substop_f`]): 解のないうちの木の重みの見本 (最初の見本の (手間, 重み)、前の見本の手間)。NaN ならまだ
+    substop_phi: std::cell::Cell<(f64, f64, f64)>,
     errens_z0: Option<f64>,
     /// 試作 `ENOMOTO_MIP_ERWAIT` ([`erwait`]) と診断 `ENOMOTO_MIP_ERWAIT_DIAG` ([`erwait_diag`]): 早めの再スタートを決めた時刻
     pub(super) er_at: Option<Instant>,
@@ -8313,6 +8315,11 @@ pub(crate) fn substop() -> bool {
 /// [`substop`] の文字 `b` (HEAD5 12-26): 2 スレッド以上の外側の求解で、根の SUBFIX の RENS の 1 回目を並列のサブ MIP で出し
 /// (`ENOMOTO_MIP_SUBFIX` の `p` と同じ道)、根の終わりで並列のサブ MIP を待たずに後回しの列に移して木へ進む (`ENOMOTO_MIP_ROOTPAR2` の `w` と同じ道)。
 /// 待ちの損がなくなるので、解に届くサブ MIP かどうかを見分けなくてよい。1 スレッドの動きは変えない (並列のサブ MIP がない)
+/// [`substop`] の文字 `f` (HEAD5 12-26 の (a)): 解のないうちのサブ MIP を、木の重みの減りから片づかない見込みなら早くやめる ([`Solver::substop_phi_hopeless`])
+pub(crate) fn substop_f() -> bool {
+    substop() && env_str!("ENOMOTO_MIP_SUBSTOP").is_some_and(|v| v.contains('f'))
+}
+
 pub(crate) fn substop_b() -> bool {
     substop() && env_str!("ENOMOTO_MIP_SUBSTOP").is_some_and(|v| v.contains('b'))
 }
@@ -8434,6 +8441,9 @@ pub(crate) struct SubmipCtl {
     /// [`substop`]: サブ MIP のスレッドの手間で数えた、始め・外側の上限より良い解を最後に見つけた時 (f64 のビット、NaN ならまだ)
     pub(crate) substop_t0: std::sync::atomic::AtomicU64,
     pub(crate) substop_found: std::sync::atomic::AtomicU64,
+    /// [`substop_b`]: 外側が根で待たずに木へ持ち越した (ROOTPAR2 の `w` の道)。持ち越した後は外側の木と並んで走るので、
+    /// 手間と成果では止めない (外側の再スタート・終わりの前に止めて受け取る既存の道だけ)
+    pub(crate) substop_deferred: std::sync::atomic::AtomicBool,
 }
 
 /// `ENOMOTO_MIP_TREE3_JOINCAP` (試作、既定では使わない。analysis/tree_close3_20261104.md): 外側の根で並列のサブ MIP の終わりを全部待つ
@@ -8499,7 +8509,7 @@ pub(crate) fn erwait_diag() -> bool {
 
 impl SubmipCtl {
     pub(crate) fn new(z: f64) -> Self {
-        SubmipCtl { outer_best: std::sync::atomic::AtomicU64::new(z.to_bits()), nosol_deadline: None, abort: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), abort_at: std::sync::atomic::AtomicU64::new(u64::MAX), outer_lb: None, cap_leaves: 0, cap_node_secs: 0.0, t0: Instant::now(), found_at: std::sync::atomic::AtomicU64::new(u64::MAX), cap_t: 0.0, outer_t1: false, fj_calls: Default::default(), substop_nosol: 0.0, substop_t0: std::sync::atomic::AtomicU64::new(f64::NAN.to_bits()), substop_found: std::sync::atomic::AtomicU64::new(f64::NAN.to_bits()) }
+        SubmipCtl { outer_best: std::sync::atomic::AtomicU64::new(z.to_bits()), nosol_deadline: None, abort: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), abort_at: std::sync::atomic::AtomicU64::new(u64::MAX), outer_lb: None, cap_leaves: 0, cap_node_secs: 0.0, t0: Instant::now(), found_at: std::sync::atomic::AtomicU64::new(u64::MAX), cap_t: 0.0, outer_t1: false, fj_calls: Default::default(), substop_nosol: 0.0, substop_t0: std::sync::atomic::AtomicU64::new(f64::NAN.to_bits()), substop_found: std::sync::atomic::AtomicU64::new(f64::NAN.to_bits()), substop_deferred: std::sync::atomic::AtomicBool::new(false) }
     }
     /// 試作 `ENOMOTO_MIP_SUBSTOP` の止め方を付ける (`nosol` は解のないうちに使ってよい手間、手間の単位)
     pub(crate) fn with_substop(mut self, nosol: f64) -> Self {
@@ -10385,6 +10395,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         early_restart: false,
         objub_due: false,
         errens_dec: None,
+        substop_phi: std::cell::Cell::new((f64::NAN, f64::NAN, f64::NAN)),
         errens_z0: None,
         er_at: None,
         l63_cut_left: false,
@@ -11359,6 +11370,10 @@ struct RstPrevRec {
     nnz: f64,
     /// その根の再スタートの回数 (`restarts`)
     r: u32,
+    /// 決めたときの解の値 ([`Solver::objub_z`])
+    z: f64,
+    /// 決めたときの縮みの見積もり
+    s: f64,
 }
 
 thread_local! {
@@ -12679,7 +12694,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// - 見つけた: 最後に見つけてからの手間が、始めから最後に見つけるまでの手間 (このサブ MIP の根の LP の手間より小さければそれ) を超えたら止める
     fn substop_up(&self) -> bool {
         let Some(c) = self.root_submip.as_ref() else { return false };
-        if c.substop_nosol <= 0.0 || !self.params.submip {
+        if c.substop_nosol <= 0.0 || !self.params.submip || c.substop_deferred.load(std::sync::atomic::Ordering::Relaxed) {
             return false;
         }
         let now = crate::ticks::total();
@@ -12695,7 +12710,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let found = f64::from_bits(c.substop_found.load(std::sync::atomic::Ordering::Relaxed));
         let (stop, why) = if found.is_nan() {
-            (now - t0 > c.substop_nosol, "no solution better than the outer bound")
+            if now - t0 > c.substop_nosol {
+                (true, "no solution better than the outer bound")
+            } else if substop_f() && self.substop_phi_hopeless(now, t0, c.substop_nosol) {
+                (true, "the tree weight does not shrink fast enough to finish within the no-solution budget")
+            } else {
+                (false, "")
+            }
         } else {
             (now - found > (found - t0).max(self.root_lp_ticks), "no improvement")
         };
@@ -12710,6 +12731,35 @@ impl<'a, L: MipLp> Solver<'a, L> {
             );
         }
         stop
+    }
+
+    /// [`substop_f`] (HEAD5 12-26 の (a)、analysis/losers_20261225/substop の (a) の節): 解のないうちのサブ MIP の木の残りの重み Φ
+    /// (待ち行列の Σ 2^-深さ、[`super::queue::NodeQueue::weight_exact`]) の減りの速さから、解のないうちの予算の残りで木を片づけられるかを見込む。
+    /// 見本はこのサブ MIP の根の LP の手間ごとに取り、最初の見本からの減りの速さ (ΔΦ / Δ手間) で Φ を割った手間が予算の残りより大きく、
+    /// しかも最初の見本から見てきた手間が予算の残り以上になったら (残りと同じだけ見てから決める)、見込みなしとする。決め打ちの値は置かない。
+    /// neos-933966 4T の SUBFIX の RENS では、届く種は開いたノードが頭打ちになり (Δopen/Δnodes 0.35・0.64)、届かない種はほぼ全部が枝分かれする (0.97・1.0)
+    fn substop_phi_hopeless(&self, now: f64, t0: f64, budget: f64) -> bool {
+        if self.nodes < 1 || self.root_lp_ticks <= 0.0 {
+            return false;
+        }
+        let (tk_first, phi_first, tk_last) = self.substop_phi.get();
+        if !tk_last.is_nan() && now - tk_last < self.root_lp_ticks {
+            return false;
+        }
+        let phi = self.queue.weight_exact([]);
+        if tk_first.is_nan() {
+            self.substop_phi.set((now, phi, now));
+            return false;
+        }
+        self.substop_phi.set((tk_first, phi_first, now));
+        let watched = now - tk_first;
+        let left = budget - (now - t0);
+        if watched < left {
+            return false;
+        }
+        let rate = (phi_first - phi) / watched.max(1e-9);
+        let need = if rate > 0.0 { phi / rate } else { f64::INFINITY };
+        need > left
     }
 
     fn subcap_t_up(&self) -> bool {
@@ -33500,6 +33550,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 強分岐の前の LP の状態 (最初に強分岐する候補で 1 回だけ保存する)。各候補の子の LP は解いた後でこの状態に戻し、
         // 候補の間では LP に触れない (境界の締め付けは定義域だけ) ので、候補ごとに保存し直しても同じ状態になる
         let mut sb_saved: Option<L::State> = None;
+        // `ENOMOTO_MIP_SB_FRESH_LU` ([`crate::simplex::mip_lp::sb_fresh_on`]): この強分枝の間、子の warm start が親の基底を一から分解したら
+        // 分解したての LU を控え、次の子に写しを渡す (道筋は変えない)。関数を出るときに控えを捨てる
+        let _sb_fresh = crate::simplex::mip_lp::SbFreshGuard::new();
         // `ENOMOTO_MIP_PAR_SB`: 木を分け合う前 (主だけで探索している間) か、ほかの木のスレッドが全て待っているときは、強分岐する
         // 候補をスレッド数ずつまとめて、LP の複製で子の LP を並列に解く。結果は逐次と同じ順に当てはめる (打ち切ったら残りは
         // 捨てる)。逐次との違い: まとめた間に暫定解が良くなっても打ち切り値は解き始めたときのもの、子の LP 解が整数で暫定解に
@@ -42962,16 +43015,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // `ENOMOTO_MIP_RSTPREV` (既定 `nr`、[`rstprev`]): 前の根の再スタートが成果を出していなければ通さない。通すなら今の根の記録を残す
         if sig >= 0.5 && tag != RR2_EXPECT && !self.params.submip && self.snap.is_none() && rstprev_any() {
-            if self.rstprev_block(tag) {
+            if self.rstprev_block(tag, s) {
                 return false;
             }
-            self.rstprev_note(w);
+            self.rstprev_note(w, s);
         }
         sig >= 0.5
     }
 
     /// [`rstprev`]: 根 k (k ≥ 1、前の根 k−1 で再スタートを決めた記録があるとき) の判定で、前の再スタートの成果が `n`・`b`・`r` のどれかに当たれば真
-    fn rstprev_block(&self, tag: &str) -> bool {
+    fn rstprev_block(&self, tag: &str, s: f64) -> bool {
         let (prev, _, nnz) = RSTPREV.with(|c| c.get());
         let Some(pv) = prev.filter(|pv| self.params.restarts >= 1 && pv.r + 1 == self.params.restarts) else { return false };
         let lb = self.root_lb_now();
@@ -42992,17 +43045,25 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 組ごと: 文字のある組の条件がすべて当たったら通さない (LP の組 n、下界の組 b・r)
         let lp_grp = !rstprev('n') || n;
         let lb_grp = !(rstprev('b') || rstprev('r')) || b || r;
-        lp_grp && lb_grp
+        let block = lp_grp && lb_grp;
+        // 試作 `ENOMOTO_MIP_OBJUB` の `v`: 前の成果は、解が良くなって見積もりの縮みも前より大きいときは次の見込みを表さないので、止めない
+        if block && super::objub::has('v') && self.objub_z() < pv.z && s > pv.s {
+            if self.params.verbose {
+                eprintln!("MIP: OBJUB v: RSTPREV does not block: solution {:.10e} -> {:.10e}, shrink {:.4} -> {s:.4}", pv.z, self.objub_z(), pv.s);
+            }
+            return false;
+        }
+        block
     }
 
     /// [`rstprev`]: 今の根で再スタートを決めた記録を残す (次の根の LP が解けたら [`Self::rr2_root_done`] が前の根の記録に移す)
-    fn rstprev_note(&self, w: f64) {
+    fn rstprev_note(&self, w: f64, s: f64) {
         let lb = self.root_lb_now();
         let gap = self.incumbent.as_ref().map_or(f64::NAN, |(z, _)| *z - lb);
         let t = rr2_now().unwrap_or(f64::NAN);
         RSTPREV.with(|c| {
             let (prev, _, nnz) = c.get();
-            c.set((prev, Some(RstPrevRec { lb, gap, w, t, nnz, r: self.params.restarts }), nnz));
+            c.set((prev, Some(RstPrevRec { lb, gap, w, t, nnz, r: self.params.restarts, z: self.objub_z(), s }), nnz));
         });
     }
 
@@ -44292,6 +44353,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         let item = self.pending_submips.remove(k).unwrap();
                         if self.params.verbose {
                             eprintln!("MIP: ROOTPAR2 w: deferring the parallel sub-MIP ({}) to the tree ({:.2}s after its start, {:.2}s)", item.2, item.3.elapsed().as_secs_f64(), self.start.elapsed().as_secs_f64());
+                        }
+                        // 試作 `ENOMOTO_MIP_SUBSTOP` の `b`: 持ち越したサブ MIP は手間と成果で止めない ([`SubmipCtl::substop_deferred`])
+                        if substop_b() {
+                            if let Some(c) = item.5.as_ref() {
+                                c.substop_deferred.store(true, std::sync::atomic::Ordering::Relaxed);
+                            }
                         }
                         self.subcap_deferred.push_back(item);
                         continue;
@@ -50059,6 +50126,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("MIP: NODECNT degenerate duals (tid {}): nodes {}, candidates {}, btran {}, fixed by theta >= gap {}, fixed by theta = inf {}, nodes changed {}, sign mismatch {}", self.pool_tid, c[0], c[1], c[2], c[3], c[4], c[5], c[6]);
             }
             eprintln!("MIP: branching: {} selections, {} without strong branching for dual degeneracy; sb LPs {} iters {}", self.sb_degen_stats[0], self.sb_degen_stats[1], self.sb_lps, self.sb_iters);
+            if crate::simplex::mip_lp::sb_fresh_on() {
+                let (cap, re) = crate::simplex::slope_intercept_dual::fresh_stats();
+                eprintln!("MIP: SB_FRESH_LU (this thread): parent bases factored and kept {cap}, strong branching children started from the kept factorization {re}");
+            }
             if degen_branch_on() && !self.params.submip {
                 eprintln!("MIP: DEGEN_BRANCH (tid {}): node LPs measured {}, mean dual degeneracy {:.4}, weight {:.3e}", self.pool_tid, self.degen_hist.1, self.degen_hist.0 / self.degen_hist.1.max(1) as f64, self.pc.degen_w);
             }
