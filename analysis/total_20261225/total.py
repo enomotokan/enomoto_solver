@@ -1,13 +1,13 @@
 """既定化・直しをまとめた効果の測り直し (HEAD5、2026-12-25): P58 を新旧 2 つの版で解く。
 python3 total.py スレッド数 [種] → res_total.jsonl (続きから回る)。`python3 total.py sum` で表。
 `TOTAL_P=mas74,rout` で問題を絞る (種 1 で遅くなった問題の確かめ用。選んだ問題なので全体の比には混ぜない)。
-`TOTAL_A=nc0` で腕を選ぶ (nc0 = 新の版で決め打ちの値をなくす束 10 個を前の形に)。
+`TOTAL_A=nc0` で腕を選ぶ (nc0 = 新の版で決め打ちの値をなくす束 10 個を前の形に、tip = 12-26 の先端)。`TOTAL_TL=600` で時間の上限を変える (res_total600.jsonl)。
 版は別の作業木 (NEW・OLD)。300 秒・直列、版の順は問題ごとに入れ替え。秒の比は (秒+10) の相乗平均、問題で引き直す bootstrap 95%。
 両方時間切れの組は 1。ログは logs/ (.gitignore)。計測中の印 <git dir>/measuring を置く。"""
 import atexit, collections, gzip, json, math, os, random, signal, subprocess, sys, time
 from pathlib import Path
-D = Path(__file__).resolve().parent; W = D.parents[1]; OUT = D / "res_total.jsonl"; L = D / "logs"; TL = 300
-TREE = {"new": Path("/home/user/es_new"), "old": Path("/home/user/es_a705"), "nc0": Path("/home/user/es_new")}; EXTRA = {"nc0": {"ENOMOTO_MIP_NOCONST": "0"}}
+D = Path(__file__).resolve().parent; W = D.parents[1]; TL = int(os.environ.get("TOTAL_TL", 300)); OUT = D / ("res_total.jsonl" if TL == 300 else f"res_total{TL}.jsonl"); L = D / "logs"
+TREE = {"new": Path("/home/user/es_new"), "old": Path("/home/user/es_a705"), "nc0": Path("/home/user/es_new"), "tip": Path("/home/user/es_tip")}; EXTRA = {"nc0": {"ENOMOTO_MIP_NOCONST": "0"}}
 P = sorted({j[0] for j in json.load(open(W / "analysis/dynparam_20261223/jobs_b5_p58.json"))}); OK = ("optimal", "infeasible")
 R = [json.loads(l) for l in open(OUT)] if OUT.exists() else []
 if os.environ.get("TOTAL_P"): P = os.environ["TOTAL_P"].split(",")
@@ -28,7 +28,7 @@ def run(th, s):
             try: q = subprocess.run(c, env=env, capture_output=True, text=True, errors="replace", timeout=TL * 1.5 + 120, cwd="/"); o, e, rc = q.stdout, q.stderr, q.returncode
             except subprocess.TimeoutExpired: o, e, rc = "", "", "timeout"
             ls = o.strip().splitlines(); x = json.loads(ls[-1]) if ls and ls[-1].startswith("{") else {"status": "crash", "rc": rc}
-            with gzip.open(L / f"{p}_{a}_s{s}_t{th}.log.gz", "wt") as f: f.write(o + "\n" + e)
+            with gzip.open(L / f"{p}_{a}_s{s}_t{th}{'' if TL == 300 else f'_{TL}'}.log.gz", "wt") as f: f.write(o + "\n" + e)
             with open(OUT, "a") as f: f.write(json.dumps({"p": p, "s": s, "th": th, "a": a, "src": src[a], "at": time.strftime("%m-%d %H:%M"), "result": x}) + "\n")
             print(p, s, f"{th}T", a, x["status"], x.get("time"), x.get("nodes"), x.get("objective"), x.get("bound"), flush=True)
     print(f"total {th}T 種 {s} 全部終わり")
