@@ -470,9 +470,10 @@ fn sepclk(ch: char) -> bool {
 /// (両方を足した時計 ([`probe_clock`] など) の値は変わらない)。待った長さは、割り振りが決まっていれば一番長いスレッドの手間 `longest`、
 /// 早い者勝ちで取るなら平均 `sum / nth` から、その間に主のスレッドが使った手間 `main` を引いたもの
 fn sep_par_done(sum: f64, nth: usize, longest: Option<f64>, main: f64) {
-    let wait = if crate::ticks::tickpar('c') { (longest.unwrap_or(sum / nth.max(1) as f64) - main).max(0.0) } else { 0.0 };
+    let wait = (longest.unwrap_or(sum / nth.max(1) as f64) - main).max(0.0);
     crate::ticks::add_wait('c', crate::ticks::SEP, wait);
-    SEP_PAR_TICKS.with(|c| c.set(c.get() + sum - wait));
+    let counted = if crate::ticks::tickpar('c') { wait } else { 0.0 };
+    SEP_PAR_TICKS.with(|c| c.set(c.get() + sum - counted));
 }
 
 fn sep_par_ticks() -> f64 {
@@ -1340,6 +1341,14 @@ pub(super) struct SepStats {
 }
 
 /// 適応的な飛ばしを使う分離器 (tableau 行・一時的な行・プールは使わない)
+/// 試作 `ENOMOTO_MIP_IMPLBD_RAW` (既定は切、analysis/viagg_20261226): 含意の上下限のカット `x_k + Σ d_j L_j <= 上限` のうち、仕上げ ([`finish_cut`])
+/// で捨てられたものを、小さい係数の吸収をせずに入れる。x_k の係数は 1 なので、d_j が 1e4 以上だと x_k の項が最大係数の 1e-4 倍以下として
+/// 境界で吸収され、カットが何も切らなくなって捨てられる (traininstance2・6 の根では、破れた候補の大半がこれで失われ、下界が 0 のまま止まる。
+/// まとめた 1 本が捨てられると、それが覆った 1 本ずつのカットも入らない)。係数の幅が 1e6 を越えるもの・暫定解を切るものはここでも入れない
+fn implbd_raw() -> bool {
+    env_str!("ENOMOTO_MIP_IMPLBD_RAW").is_some_and(|v| v != "0" && v != "off")
+}
+
 /// `ENOMOTO_MIP_IMPLBD_CLQ` (2026-12-06 に既定で使う形に。`=0`・`off` で前の形。analysis/regress_20261205/traininstance6_fix.md・analysis/clqp_20261206): implied bound カットのうち、
 /// 同じ列・同じ向きで y の文字が clique の表で互いに隣り合うものを 1 本の持ち上げたカットにまとめ、1 本ずつのカットは入れない
 pub(super) fn implbd_clq_on() -> bool {
@@ -11664,8 +11673,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
             viol.append(&mut merged);
             viol.sort_by(|a, b| b.0.total_cmp(&a.0));
             let n0 = cands.len();
+            // 試作 `ENOMOTO_MIP_IMPLBD_RAW` (既定は切、[`implbd_raw`])
+            let keep_raw = implbd_raw();
+            let mut nback = 0usize;
             for (_, raw) in viol.into_iter().take(max_ib) {
+                let (saved, before) = (keep_raw.then(|| raw.clone()), cands.len());
                 push(Some(raw), &mut cands, self);
+                if let Some(r) = saved.filter(|_| cands.len() == before) {
+                    let inc = self.incumbent.as_ref().map(|(_, v)| v.as_slice());
+                    if let Some(c) = conf_candidate(r.coefs, r.rhs, x).filter(|c| inc.is_none_or(|v| c.coefs.iter().map(|(j, a)| a * v[j]).sum::<f64>() <= c.rhs + 1e-6 * (1.0 + c.rhs.abs()))) {
+                        cands.push(c);
+                        nback += 1;
+                    }
+                }
+            }
+            if nback > 0 && self.params.verbose && !light {
+                eprintln!("MIP: IMPLBD_RAW: {nback} implied bound cuts kept without absorbing small coefficients");
             }
             // 診断 `ENOMOTO_MIP_DEBUG_IMPLBD_HSEL=1` (道筋は変えない。nodesep 5.20 節、HEAD5 の依頼): このラウンドの implbd の候補に、HiGHS 流の選び
             // ([`Self::select_cuts_highs`]、点数 = 違反 / (動いている非零 × ノルム) の最良 × 係数以上、平行度 0.1 以下) を implbd だけで当てたら何本残るか、
