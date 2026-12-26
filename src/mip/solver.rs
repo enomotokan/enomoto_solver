@@ -148,6 +148,9 @@ pub struct MipParams {
     /// 手間の秒 (手間 × 1e-9) と読み、呼び手が `time_limit` の手間を期限に置く ([`crate::ticks::budget_guard`])。求解の期限はこの時刻だけで、
     /// 残り時間 ([`Solver::secs_left`]) は手間の残りで数える (壁時計の揺れで打ち切る所・割合で決める量が変わらない)
     pub wall_end: Option<Instant>,
+    /// 試作 `ENOMOTO_MIP_FINALDROP` ([`super::finaldrop`]) がここまでに落とした固定列の数。列の数で決める線 ([`Solver::n_line`]) だけが足して使う。
+    /// サブ MIP は 0 (入口の [`super::subcompact`] が、この試作によらず固定列を詰める)
+    pub lost_cols: usize,
 }
 
 /// 種の既定値: 環境変数 `ENOMOTO_T_MIP_SEED` (計測の台本用) の値、なければ 0
@@ -183,6 +186,7 @@ impl MipParams {
             chain_id: 0,
             sub_outer: false,
             wall_end: None,
+            lost_cols: 0,
         }
     }
 
@@ -526,7 +530,7 @@ fn light_root_heur(name: &str) -> bool {
 
 impl Default for MipParams {
     fn default() -> Self {
-        MipParams { time_limit: f64::INFINITY, node_limit: u64::MAX, rel_gap: 0.0, abs_gap: 0.0, verbose: false, submip: false, cutoff: f64::INFINITY, restarts: 0, skip_heurs: 0, threads: 1, distinguish: false, fc_submip: false, tl_base: f64::NAN, seed: default_seed(), chain_id: 0, sub_outer: false, wall_end: None }
+        MipParams { time_limit: f64::INFINITY, node_limit: u64::MAX, rel_gap: 0.0, abs_gap: 0.0, verbose: false, submip: false, cutoff: f64::INFINITY, restarts: 0, skip_heurs: 0, threads: 1, distinguish: false, fc_submip: false, tl_base: f64::NAN, seed: default_seed(), chain_id: 0, sub_outer: false, wall_end: None, lost_cols: 0 }
     }
 }
 
@@ -38396,11 +38400,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// analysis/memtree_20261224 の 5.25 節): 文字の線だけ自由な列の数で決める。`t` 木の分離の密度 (0.05 n。前の試作 S3_TSDENSE の `floor` と
     /// 同じ形で、drayage-25-23 が時間切れになった)、`g` G5INH の鎖の長さ (0.01 n)、`d` 証明の密度 (0.5 n + 20)、`p` 証明の本数の上限、
     /// `l` 衝突の長さ (0.1 n + 10)、`f` flow cover の面の分離を止める列の数、`c` 連続列の割合。`1` は全部
+    /// 既定の形では、解く直前に落とした固定列 ([`MipParams::lost_cols`]) も数える (落とす前と同じ線になる。mas76 は 151 → 71 列で証明の密度の線が
+    /// 95 → 55 本に下がり、証明をほとんど捨ててノード数が 2 倍になった。analysis/finaldrop_20261226)
     pub(super) fn n_line(&self, c: char) -> usize {
         if env_str!("ENOMOTO_MIP_FREEN").is_some_and(|v| v == "1" || v.contains(c)) {
             self.nfree_cols
         } else {
-            self.p.n
+            self.p.n + self.params.lost_cols
         }
     }
 
