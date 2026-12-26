@@ -8434,6 +8434,9 @@ pub(crate) struct SubmipCtl {
     /// [`substop`]: サブ MIP のスレッドの手間で数えた、始め・外側の上限より良い解を最後に見つけた時 (f64 のビット、NaN ならまだ)
     pub(crate) substop_t0: std::sync::atomic::AtomicU64,
     pub(crate) substop_found: std::sync::atomic::AtomicU64,
+    /// [`substop_b`]: 外側が根で待たずに木へ持ち越した (ROOTPAR2 の `w` の道)。持ち越した後は外側の木と並んで走るので、
+    /// 手間と成果では止めない (外側の再スタート・終わりの前に止めて受け取る既存の道だけ)
+    pub(crate) substop_deferred: std::sync::atomic::AtomicBool,
 }
 
 /// `ENOMOTO_MIP_TREE3_JOINCAP` (試作、既定では使わない。analysis/tree_close3_20261104.md): 外側の根で並列のサブ MIP の終わりを全部待つ
@@ -8499,7 +8502,7 @@ pub(crate) fn erwait_diag() -> bool {
 
 impl SubmipCtl {
     pub(crate) fn new(z: f64) -> Self {
-        SubmipCtl { outer_best: std::sync::atomic::AtomicU64::new(z.to_bits()), nosol_deadline: None, abort: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), abort_at: std::sync::atomic::AtomicU64::new(u64::MAX), outer_lb: None, cap_leaves: 0, cap_node_secs: 0.0, t0: Instant::now(), found_at: std::sync::atomic::AtomicU64::new(u64::MAX), cap_t: 0.0, outer_t1: false, fj_calls: Default::default(), substop_nosol: 0.0, substop_t0: std::sync::atomic::AtomicU64::new(f64::NAN.to_bits()), substop_found: std::sync::atomic::AtomicU64::new(f64::NAN.to_bits()) }
+        SubmipCtl { outer_best: std::sync::atomic::AtomicU64::new(z.to_bits()), nosol_deadline: None, abort: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), abort_at: std::sync::atomic::AtomicU64::new(u64::MAX), outer_lb: None, cap_leaves: 0, cap_node_secs: 0.0, t0: Instant::now(), found_at: std::sync::atomic::AtomicU64::new(u64::MAX), cap_t: 0.0, outer_t1: false, fj_calls: Default::default(), substop_nosol: 0.0, substop_t0: std::sync::atomic::AtomicU64::new(f64::NAN.to_bits()), substop_found: std::sync::atomic::AtomicU64::new(f64::NAN.to_bits()), substop_deferred: std::sync::atomic::AtomicBool::new(false) }
     }
     /// 試作 `ENOMOTO_MIP_SUBSTOP` の止め方を付ける (`nosol` は解のないうちに使ってよい手間、手間の単位)
     pub(crate) fn with_substop(mut self, nosol: f64) -> Self {
@@ -12680,7 +12683,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// - 見つけた: 最後に見つけてからの手間が、始めから最後に見つけるまでの手間 (このサブ MIP の根の LP の手間より小さければそれ) を超えたら止める
     fn substop_up(&self) -> bool {
         let Some(c) = self.root_submip.as_ref() else { return false };
-        if c.substop_nosol <= 0.0 || !self.params.submip {
+        if c.substop_nosol <= 0.0 || !self.params.submip || c.substop_deferred.load(std::sync::atomic::Ordering::Relaxed) {
             return false;
         }
         let now = crate::ticks::total();
@@ -44295,6 +44298,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         let item = self.pending_submips.remove(k).unwrap();
                         if self.params.verbose {
                             eprintln!("MIP: ROOTPAR2 w: deferring the parallel sub-MIP ({}) to the tree ({:.2}s after its start, {:.2}s)", item.2, item.3.elapsed().as_secs_f64(), self.start.elapsed().as_secs_f64());
+                        }
+                        // 試作 `ENOMOTO_MIP_SUBSTOP` の `b`: 持ち越したサブ MIP は手間と成果で止めない ([`SubmipCtl::substop_deferred`])
+                        if substop_b() {
+                            if let Some(c) = item.5.as_ref() {
+                                c.substop_deferred.store(true, std::sync::atomic::Ordering::Relaxed);
+                            }
                         }
                         self.subcap_deferred.push_back(item);
                         continue;
