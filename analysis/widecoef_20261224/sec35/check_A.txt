@@ -1,0 +1,62 @@
+cargo test 1T
+test graph::tests::max_bipartite_matching_falls_through_a_failed_recursion_to_its_own_free_column ... ok
+test mip::scceq::tests::scc_fixes_failed_literals_and_detects_infeasible ... ok
+test result: ok. 573 passed; 0 failed; 20 ignored; 0 measured; 0 filtered out; finished in 40.09s
+cargo test 4T mip::
+test mip::scceq::tests::scc_fixes_failed_literals_and_detects_infeasible ... ok
+test result: ok. 248 passed; 0 failed; 3 ignored; 0 measured; 342 filtered out; finished in 30.01s
+check_default libm4
+air03: optimal ノード 0 目的値 340160.0 (4.1 秒) / 基準 optimal 0 340160.0 → 一致
+neos8: optimal ノード 0 目的値 -3719.0 (5.0 秒) / 基準 optimal 0 -3719.0 → 一致
+exp-1-500-5-5: optimal ノード 0 目的値 65887.0 (2.6 秒) / 基準 optimal 1 65887.0 → 違う
+qnet1: optimal ノード 6 目的値 16029.692681 (2.5 秒) / 基準 optimal 4 16029.692681 → 違う
+mik-250-20-75-4: optimal ノード 8713 目的値 -52300.99999999998 (8.5 秒) / 基準 optimal 6327 -52300.99999999998 → 違う
+markshare_4_0: optimal ノード 2815 目的値 1.0000000000000153 (0.0 秒) / 基準 optimal 2815 1.0000000000000153 → 一致
+違う問題: ['exp-1-500-5-5', 'qnet1', 'mik-250-20-75-4']
+check_default libk4
+air03: optimal ノード 0 目的値 340160.0 (4.1 秒) / 基準 optimal 0 340160.0 → 一致
+neos8: optimal ノード 0 目的値 -3719.0 (4.9 秒) / 基準 optimal 0 -3719.0 → 一致
+exp-1-500-5-5: optimal ノード 0 目的値 65887.0 (2.5 秒) / 基準 optimal 1 65887.0 → 違う
+qnet1: optimal ノード 6 目的値 16029.692681 (2.6 秒) / 基準 optimal 4 16029.692681 → 違う
+mik-250-20-75-4: optimal ノード 8713 目的値 -52300.99999999998 (8.7 秒) / 基準 optimal 6327 -52300.99999999998 → 違う
+markshare_4_0: optimal ノード 2815 目的値 1.0000000000000153 (0.0 秒) / 基準 optimal 2815 1.0000000000000153 → 一致
+違う問題: ['exp-1-500-5-5', 'qnet1', 'mik-250-20-75-4']
+途中 1 libm4 3300
+途中 1 libk4 3300
+smallcoef 1T
+3a4
+> BAD 177
+28d28
+< BAD 3749
+  56 /tmp/claude-0/s/690987479085/scratchpad/bf/km4_1_libk4.lst
+  56 /tmp/claude-0/s/690987479085/scratchpad/bf/km4_1_libm4.lst
+ 112 total
+smallcoef 4T
+3a4
+> BAD 177
+ 20 /tmp/claude-0/s/690987479085/scratchpad/bf/km4_4_libk4.lst
+ 19 /tmp/claude-0/s/690987479085/scratchpad/bf/km4_4_libm4.lst
+ 39 total
+fuzz 1T
+19
+fuzz 4T
+16
+km4w_libm4 27 件 / 80 組 (終わった組 80) 11:21
+km4e_libm4 6 件 / 40 組 (終わった組 40) 11:22
+km4w_libk4 25 件 / 80 組 (終わった組 80) 11:27
+km4e_libk4 5 件 / 40 組 (終わった組 40) 11:29
+広い係数 w
+3d2
+< seed 804 ours optimal 377773.49524323037 checked 377773.49524323037 highs [377766.147031251, 377766.14703125]
+18d16
+< seed 4921 ours optimal 495797.0555651177 checked 495797.0555651177 highs [495794.0279594374]
+23c21
+< seed 6098 ours optimal 486477.17983515916 checked None highs [486487.6712376505, 486487.6712376505]
+---
+> seed 6098 ours optimal 486477.1798323154 checked None highs [486487.6712376505, 486487.6712376505]
+25
+広い係数 e
+2d1
+< seed 804 ours optimal 377773.49524323037 checked 377773.49524323037 highs [377766.147031251, 377766.14703125]
+5
+end

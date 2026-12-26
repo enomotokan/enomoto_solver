@@ -1,0 +1,81 @@
+cargo test 1T
+test graph::tests::max_bipartite_matching_falls_through_a_failed_recursion_to_its_own_free_column ... ok
+test mip::scceq::tests::scc_fixes_failed_literals_and_detects_infeasible ... ok
+test result: ok. 574 passed; 0 failed; 20 ignored; 0 measured; 0 filtered out; finished in 40.06s
+cargo test 4T mip::
+test mip::scceq::tests::scc_fixes_failed_literals_and_detects_infeasible ... ok
+test result: ok. 248 passed; 0 failed; 3 ignored; 0 measured; 343 filtered out; finished in 40.01s
+check_default libm4
+air03: optimal ノード 0 目的値 340160.0 (4.0 秒) / 基準 optimal 0 340160.0 → 一致
+neos8: optimal ノード 0 目的値 -3719.0 (4.9 秒) / 基準 optimal 0 -3719.0 → 一致
+exp-1-500-5-5: optimal ノード 0 目的値 65887.0 (2.4 秒) / 基準 optimal 1 65887.0 → 違う
+qnet1: optimal ノード 6 目的値 16029.692681 (2.4 秒) / 基準 optimal 4 16029.692681 → 違う
+mik-250-20-75-4: optimal ノード 8713 目的値 -52300.99999999998 (8.1 秒) / 基準 optimal 6327 -52300.99999999998 → 違う
+markshare_4_0: optimal ノード 2815 目的値 1.0000000000000153 (0.0 秒) / 基準 optimal 2815 1.0000000000000153 → 一致
+違う問題: ['exp-1-500-5-5', 'qnet1', 'mik-250-20-75-4']
+check_default libk5
+air03: optimal ノード 0 目的値 340160.0 (3.9 秒) / 基準 optimal 0 340160.0 → 一致
+neos8: optimal ノード 0 目的値 -3719.0 (4.7 秒) / 基準 optimal 0 -3719.0 → 一致
+exp-1-500-5-5: optimal ノード 0 目的値 65887.0 (2.4 秒) / 基準 optimal 1 65887.0 → 違う
+qnet1: optimal ノード 6 目的値 16029.692681 (2.4 秒) / 基準 optimal 4 16029.692681 → 違う
+mik-250-20-75-4: optimal ノード 8713 目的値 -52300.99999999998 (8.0 秒) / 基準 optimal 6327 -52300.99999999998 → 違う
+markshare_4_0: optimal ノード 2815 目的値 1.0000000000000153 (0.0 秒) / 基準 optimal 2815 1.0000000000000153 → 一致
+違う問題: ['exp-1-500-5-5', 'qnet1', 'mik-250-20-75-4']
+途中 1 libm4 3300
+途中 1 libk5 3300
+smallcoef 1T
+3a4
+> BAD 177
+6d6
+< BAD 633
+14a15
+> BAD 1424
+17a19
+> UNSOLVED 2294
+20d21
+< BAD 2734
+28,29d28
+< BAD 3749
+< BAD 3809
+34d32
+< BAD 4206
+48d45
+< BAD 5404
+  53 /tmp/claude-0/s/690987479085/scratchpad/bf/km5_1_libk5.lst
+  56 /tmp/claude-0/s/690987479085/scratchpad/bf/km5_1_libm4.lst
+ 109 total
+smallcoef 4T
+3a4
+> BAD 177
+4a6
+> UNSOLVED 380
+15a18
+> BAD 1424
+ 22 /tmp/claude-0/s/690987479085/scratchpad/bf/km5_4_libk5.lst
+ 19 /tmp/claude-0/s/690987479085/scratchpad/bf/km5_4_libm4.lst
+ 41 total
+fuzz 1T
+19
+fuzz 4T
+16
+km5w_libm4 27 件 / 80 組 (終わった組 80) 11:57
+km5e_libm4 6 件 / 40 組 (終わった組 40) 11:59
+km5w_libk5 24 件 / 80 組 (終わった組 80) 12:03
+km5e_libk5 5 件 / 40 組 (終わった組 40) 12:05
+広い係数 w
+3d2
+< seed 804 ours optimal 377773.49524323037 checked 377773.49524323037 highs [377766.147031251, 377766.14703125]
+15d13
+< seed 3545 ours optimal 250171.64979297703 checked 250171.64979297703 highs [250161.24375, 250161.24375]
+18d15
+< seed 4921 ours optimal 495797.0555651177 checked 495797.0555651177 highs [495794.0279594374]
+22c19
+< seed 5832 ours optimal 403102.66290870565 checked None highs [403133.17036986776]
+---
+> seed 5832 ours optimal 403102.66290963575 checked None highs [403133.17036986776]
+24
+広い係数 e
+2d1
+< seed 804 ours optimal 377773.49524323037 checked 377773.49524323037 highs [377766.147031251, 377766.14703125]
+5
+end
