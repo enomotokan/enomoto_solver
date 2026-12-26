@@ -95,7 +95,7 @@ perf の秒は 300 秒 × 割合で読む (標本は 1 問およそ 15 万)。pe
 
 - 25 問の前後比べ (`res_cmp.jsonl`): 25 問とも状態・ノード数・目的値が一致。
 - check_default (`check_default.txt`): 6 問とも基準と一致。
-- fuzz 一式 1T・4T (`fuzz.sh`、`fuzz_t1.out`・`fuzz_t4.out`、ログ `fuzz_logs/` はコミットしない): 16 本とも誤答 0
+- fuzz 一式 1T・4T (`fuzz.sh`、`fuzz_t1.out`・`fuzz_t4.out`、ログ `fuzz_logs/` はコミットしない): 15 本とも誤答 0
   (fuzz_tiny・fuzz_tiny2 の refbad 1 は比べ先の HiGHS の既知の誤り。fuzz_slack・fuzz_slack2 は mismatches 0)。
 - cargo test は push_checked で通す。
 
