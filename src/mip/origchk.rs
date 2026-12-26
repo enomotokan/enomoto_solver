@@ -222,7 +222,7 @@ fn to_orig(id: u64, x: &[f64]) -> Option<(Arc<MipProblem>, Vec<f64>)> {
 }
 
 /// 点 `x` の `p` での最大の違反を、行の尺度 `max(|右辺|, Σ|a_j x_j|)` (境界は `max(|境界|, |x_j|)`) で割った相対で
-fn rel_viol(p: &MipProblem, x: &[f64]) -> f64 {
+pub(super) fn rel_viol(p: &MipProblem, x: &[f64]) -> f64 {
     let mut v = 0.0f64;
     for j in 0..p.n {
         let d = (p.col_lo[j] - x[j]).max(x[j] - p.col_up[j]);
