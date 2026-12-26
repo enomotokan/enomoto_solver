@@ -193,6 +193,19 @@ pub(crate) fn holds(p: &MipProblem, q: &MipProblem, post: &[PostsolveStep], d: &
     };
     for i in 0..p.m {
         add(&mut known, &p.rows[i], p.row_lo[i], p.row_up[i], false);
+        // 消した列を含む行は、その列の項を P の境界での範囲に置き換えて緩めた形も成り立つ (和 + 余りの列 = 1 → 和 <= 1)
+        if p.rows[i].iter().any(|&(j, _)| gone[j]) {
+            let (mut lo, mut up) = (0.0f64, 0.0f64);
+            for &(j, a) in p.rows[i].iter().filter(|t| gone[t.0]) {
+                let (x, y) = (a * p.col_lo[j], a * p.col_up[j]);
+                lo += x.min(y);
+                up += x.max(y);
+            }
+            let rest: Vec<(usize, f64)> = p.rows[i].iter().copied().filter(|t| !gone[t.0]).collect();
+            if !lo.is_nan() && !up.is_nan() {
+                add(&mut known, &rest, p.row_lo[i] - up, p.row_up[i] - lo, false);
+            }
+        }
     }
     // 推論だけの段の行 (列の尺度が 1 でなければ、段がどちらの尺度で動いたか分からないので使わない)
     let stages = STAGES.with(|s| std::mem::take(&mut *s.borrow_mut()));
@@ -316,6 +329,22 @@ mod tests {
         };
         assert!(run(prob(vec![1.0; 3], vec![base.clone(), cut.clone()])));
         assert!(!run(prob(vec![1.0; 3], vec![base.clone(), cut.clone(), (vec![(0, 1.0), (1, -1.0)], 0.0)])));
+        reset();
+    }
+
+    /// 余りの列を消した行 (x0 + x1' + s = 1 → x0 + x1' <= 1) は認める。緩めた範囲よりきつい行は認めない
+    #[test]
+    fn rows_that_lost_an_eliminated_column_are_known() {
+        let inf = f64::NEG_INFINITY;
+        let p = MipProblem::from_rows(vec![0.0; 5], vec![1.0; 5], vec![-1.0; 5], 0.0, 1.0, vec![true; 5], vec![vec![(0, 1.0), (2, 1.0), (4, 1.0)]], vec![1.0], vec![1.0]);
+        let post = [PostsolveStep::ParallelCol(crate::presolve::parallelcols::Substitution { var: 4, kept: 4, s: 1.0, var_lb: 0.0, var_ub: 1.0, kept_lb: 0.0 })];
+        let run = |b: f64| {
+            ARMED.with(|a| *a.borrow_mut() = Some((5, vec![true])));
+            let q = MipProblem::from_rows(vec![0.0; 5], vec![1.0, 1.0, 1.0, 1.0, 0.0], vec![-1.0; 5], 0.0, 1.0, vec![true; 5], vec![vec![(0, 1.0), (2, 1.0)]], vec![inf], vec![b]);
+            holds(&p, &q, &post, &[], &[vec![1, 0, 2, 3, 4]]).unwrap().0[0]
+        };
+        assert!(run(1.0));
+        assert!(!run(0.0));
         reset();
     }
 
