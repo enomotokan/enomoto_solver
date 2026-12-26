@@ -761,6 +761,30 @@ impl CliqueGraph {
 
     /// LP 解 `x` で破れる clique カットを最大 `max_cuts` 本探す。
     pub fn separate(&self, x: &[f64], max_cuts: usize) -> Vec<RawCut> {
+        self.separate_from(x, max_cuts, 500)
+    }
+
+    /// 表のクリーク・文字 `u` の 2 文字の組の相手・文字 `u` を含む表のクリークの番号 (診断 [`super::clqstr`] 用)
+    pub(crate) fn long_rows(&self) -> &[Vec<u32>] {
+        &self.crows
+    }
+    pub(crate) fn pairs_of(&self, u: u32) -> &[u32] {
+        &self.adj[u as usize]
+    }
+    pub(crate) fn rows_of(&self, u: u32) -> &[u32] {
+        if self.lit_crows.is_empty() { &[] } else { &self.lit_crows[u as usize] }
+    }
+
+    /// [`Self::separate`] の本体。始点の文字の数の上限 `max_starts` を変えられる (診断 [`super::clqstr`] は上限なしでも呼ぶ)
+    pub(crate) fn separate_from(&self, x: &[f64], max_cuts: usize, max_starts: usize) -> Vec<RawCut> {
+        self.separate_work(x, max_cuts, max_starts, f64::INFINITY).0
+    }
+
+    /// [`Self::separate_from`] に手間の上限 `budget` (診断用の手間の単位 [`crate::ticks::diag_add`]) をつけたもの (試作 `ENOMOTO_MIP_CLQSTART`、
+    /// [`super::separation`] の `clqstart_separate`)。使った手間と調べた始点の数も返す。上限が有限なら、`adj` のほかに長い行から来た候補の分も数える
+    pub(crate) fn separate_work(&self, x: &[f64], max_cuts: usize, max_starts: usize, budget: f64) -> (Vec<RawCut>, f64, usize) {
+        let mut nstart = 0usize;
+        let mut used = 2 * x.len() as u64;
         let n = x.len();
         let val = |l: u32| -> f64 {
             let j = (l / 2) as usize;
@@ -788,10 +812,11 @@ impl CliqueGraph {
             }
         }
         let adjf = |a: u32, b: u32| if rows_on { self.adjacent_rows(a, b) } else { self.adjacent(a, b) };
-        for &u in starts.iter().take(500) {
-            if cuts.len() >= max_cuts {
+        for &u in starts.iter().take(max_starts) {
+            if cuts.len() >= max_cuts || used as f64 >= budget {
                 break;
             }
+            nstart += 1;
             // 貪欲: 隣接する文字を値の大きい順に、clique の全員と隣接するものだけ加える
             let mut cand: Vec<u32> = self.adj[u as usize].iter().copied().filter(|&v| val(v) > 1e-9).collect();
             if rows_on {
@@ -804,13 +829,16 @@ impl CliqueGraph {
             cand.sort_by(|&a, &b| val(b).total_cmp(&val(a)));
             let mut clique = vec![u];
             let mut w = val(u);
+            let nrow = if budget.is_finite() && rows_on { cand.len() } else { 0 };
             for v in cand {
                 if clique.iter().all(|&c| adjf(c, v)) {
                     clique.push(v);
                     w += val(v);
                 }
             }
-            crate::ticks::diag_add((self.adj[u as usize].len() * clique.len()) as u64);
+            let work = ((self.adj[u as usize].len() + nrow) * clique.len()) as u64;
+            used += work;
+            crate::ticks::diag_add(work);
             if w <= 1.0 + 1e-4 {
                 continue;
             }
@@ -858,7 +886,7 @@ impl CliqueGraph {
             coefs.sort_by_key(|&(j, _)| j);
             cuts.push(RawCut { coefs, rhs: 1.0 - neg, kind: 0 });
         }
-        cuts
+        (cuts, used as f64, nstart)
     }
 }
 

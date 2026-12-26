@@ -146,7 +146,7 @@ impl Back {
     }
 }
 
-/// 試作 `ENOMOTO_MIP_POLISH_KEEP` (src/mip/mod.rs の `polish_keep_basis`): 行 `rows` + 外す行からなる LP の正則な基底から、外す行を除いた基底を作る。
+/// `ENOMOTO_MIP_POLISH_KEEP` (src/mip/mod.rs の `polish_keep_basis`): 行 `rows` + 外す行からなる LP の正則な基底から、外す行を除いた基底を作る。
 /// `cols` は外す行のスラックを除いた基底の列 (構造列 `j < n`、行 `n + i`)、`gone` は外す行のうちスラックが非基底 (効いている) もの。
 /// スラックが基底にいる外す行は、その行と列を一緒に除くだけなので正則のまま。効いている行の分だけ列が余るので [`surplus`] で外す。
 /// 列の数が合わない・外せないときは `None`

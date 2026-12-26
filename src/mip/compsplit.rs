@@ -921,7 +921,9 @@ fn spawn_resumable(sub: &MipProblem, child: MipParams, start: Option<Vec<f64>>) 
     let (link, parent) = super::solver::resume_link();
     let h = std::thread::Builder::new()
         .name("enomoto-comp".into())
+        .stack_size(super::SOLVE_STACK)
         .spawn(crate::mip::domain::own(move || {
+            crate::solvestack::enter(super::SOLVE_STACK);
             let run = move || {
                 crate::cancel::with_deadline(deadline, || {
                     crate::cancel::with_token(token, || {
@@ -941,7 +943,7 @@ fn spawn_resumable(sub: &MipProblem, child: MipParams, start: Option<Vec<f64>>) 
                     })
                 })
             };
-            match rayon::ThreadPoolBuilder::new().num_threads(threads).thread_name(|j| format!("enomoto-comp-{j}")).build() {
+            match rayon::ThreadPoolBuilder::new().num_threads(threads).stack_size(super::SOLVE_STACK).start_handler(|_| crate::solvestack::enter(super::SOLVE_STACK)).thread_name(|j| format!("enomoto-comp-{j}")).build() {
                 Ok(pool) => pool.install(super::domain::own(run)),
                 Err(_) => run(),
             }

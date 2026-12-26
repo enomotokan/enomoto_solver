@@ -401,7 +401,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let _ = self.simple_rounding(x)
             || self.zi_round(x)
             || (super::solver::shift_heurs_on() && (self.lock_rounding(x) || self.shifting(x) || (super::solver::shift_heurs_int() && self.int_shifting(x))))
-            || (!self.time_up() && self.randomized_rounding(x, 3));
+            || (!self.time_up() && self.randomized_rounding(x));
     }
 
     /// 今の定義域で FJ・Local-MIP を、今の暫定解より良い最初の解まで手間 `ticks` の間回す (時計は手間。前処理の `PRECHAIN` の `L` と同じ形)

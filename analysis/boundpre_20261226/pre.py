@@ -1,15 +1,18 @@
 """目的の下界・解の値を渡した前処理の縮みの数え (前処理だけ)。python3 pre.py <作業木> <res.jsonl> <並列> [問題 …]
 腕: a = 何もなし、b = 上限 (解) だけ、c = 下界と上限、l = 下界だけ、d = c の前処理の後で目的の下限だけ外して前処理をもう 1 度、c2 = c の前処理の後を外さずにもう 1 度 (d の対照)、a2 = a をもう 1 度。
 目的が 1 列ならその列の境界、そうでなければ行 L <= c x <= U を足す (どちらも相対 1e-6 緩める)。どの腕も highspy で書き直した MPS を使う。
+f = 終わりの解を上限にした形 (解が早く出たときの見込み)。腕は環境変数 BP_ARMS で選ぶ (既定は a b c f)。
 大きさは ENOMOTO_MIP_DEBUG_DUMP_PRESOLVED3 (対称性の行の後) の書き出しから、固定されていない列・それを含む行・非零。成分に分ける道は書き出さないので COMPSPLIT=0。"""
 import json, os, re, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import highspy, numpy as np
+sys.path.insert(0, str(Path(sys.argv[1]) / "scripts"))
+import run_miplib_benchmark as rb  # noqa: E402
 D = Path(__file__).resolve().parent; MAIN = D.parents[1]; WT = Path(sys.argv[1]); OUT = Path(sys.argv[2]); NP = int(sys.argv[3]); INP = json.load(open(D / "inputs.json"))["use"]; UE = os.environ.get("BP_U")  # BP_U: 別の L・U の表 (JSON)
 if UE: INP = {p: {**INP.get(p, {}), **v} for p, v in json.load(open(UE)).items()}
 PS = sys.argv[4:] or sorted(INP, key=lambda p: os.path.getsize(MAIN / f".miplib_cache/{p}.mps") if (MAIN / f".miplib_cache/{p}.mps").exists() else 0)
-KEEP = os.environ.get("BP_KEEP"); INF = highspy.kHighsInf; LK = threading.Lock(); done = {(r["p"], r["arm"]) for r in map(json.loads, open(OUT))} if OUT.exists() else set()
+KEEP = os.environ.get("BP_KEEP"); INF = highspy.kHighsInf; ARMS = os.environ.get("BP_ARMS", "a b c f").split(); LK = threading.Lock(); done = {(r["p"], r["arm"]) for r in map(json.loads, open(OUT))} if OUT.exists() else set()
 env0 = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}; env0.update(OPENBLAS_NUM_THREADS="1", PYTHONPATH=str(WT / "python"), ENOMOTO_MIP_LOG="1", ENOMOTO_MIP_THREADS="1", ENOMOTO_MIP_COMPSPLIT="0", ENOMOTO_MIP_DEBUG_STOP_PRESOLVED="1")
 
 
@@ -68,14 +71,18 @@ def run(f, dump, tl=600):
 
 
 def go(p):
-    if all((p, a) in done for a in "abcld"): return
+    if all((p, a) in done for a in ARMS): return
     v = INP[p]
     with tempfile.TemporaryDirectory(dir=os.environ.get("BP_TMP")) as T:
-        T = Path(T); src = MAIN / f".miplib_cache/{p}.mps"; src = src if src.exists() else MAIN / f".miplib_cache/{p}.mps.gz"; S = {}
+        T = Path(T); S = {}
+        with LK: src = rb.fetch(p, MAIN / ".miplib_cache")
         def put(a, r):
             with LK, open(OUT, "a") as f: f.write(json.dumps(dict(p=p, arm=a, **r), ensure_ascii=False) + "\n")
             print(time.strftime("%H:%M:%S"), p, a, r.get("st"), r.get("rows"), r.get("cols"), r.get("nz"), r.get("sec"), flush=True)
-        for a, lo, up in (("a", None, None), ("b", None, v["U"]), ("l", v["L"], None), ("c", v["L"], v["U"])):
+        B = dict(a=(None, None), b=(None, v["U"]), l=(v["L"], None), c=(v["L"], v["U"]), f=(None, v.get("F", v["U"])))
+        for a in ARMS:
+            if a not in B or (p, a) in done or (a == "f" and v.get("F", v["U"]) == v["U"]): continue
+            lo, up = B[a]
             k = bound(src, T / f"{a}.mps", lo, up); r = run(T / f"{a}.mps", T / f"{a}.p.mps"); S[a] = r; put(a, dict(r, ncost=k))
         def again(x, a, prep=None):
             if S[x]["st"] != "ok": return
@@ -83,6 +90,7 @@ def go(p):
             if prep: kw["dropped"], kw["cost_left"] = prep(T / f"{x}.p.mps", y)
             else: read(T / f"{x}.p.mps").writeModel(str(y))
             put(a, dict(run(y, T / f"{a}.p.mps"), **kw))
+        if not set(ARMS) & {"d", "a2", "c2"}: return
         lo0 = None
         if S["a"]["st"] == "ok" and S["c"]["st"] == "ok":
             A = read(T / "a.p.mps").getLp(); c = np.array(A.col_cost_); J = np.nonzero(c)[0]; lo0 = A.col_lower_[int(J[0])] if len(J) == 1 else -INF

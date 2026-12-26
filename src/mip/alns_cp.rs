@@ -25,6 +25,29 @@ pub(crate) fn on() -> bool {
 }
 
 /// `b` (budget): 1 スレッドの木の大近傍探索の割合を、ALNS-CP の効き目のシグモイドで決める ([`super::solver::Solver::alns_budget_frac`])
+/// 試作 `ENOMOTO_MIP_ALNSSR` (既定は切、analysis/frac_20261226): 1 スレッドの木の大近傍探索の割合 ([`super::Solver::alns_budget_frac`]) の r_lns に
+/// ALNS-CP の成功の割合 (改善した回 + 1)/(呼んだ回 + 2) を掛け、r_lns の窓の切り替えを「暫定解が変わった時」から「ALNS-CP が改善した時」に移す。
+/// 率が測れない間 (r_lns と r_tree がどちらも 0) の割合も、真ん中 0.5 でなく同じ成功の割合にする。noswot では木の初めの 1 回の大きな改善が
+/// 窓に残り、91 回で改善 1 回でも割合が 0.7 のままだった。上限 `ENOMOTO_T_MIP_HEUR_ROLE_FRAC` を外した形 (1.0) と組で確かめる
+pub(crate) fn sr_on() -> bool {
+    env_str!("ENOMOTO_MIP_ALNSSR").is_some()
+}
+
+/// 試作 `ENOMOTO_MIP_ALNSSR` の `t`: r_tree にも仮の 1 回を足し、木の Φ が減らない間に share が 1 に張り付かないようにする
+pub(crate) fn sr_tree_prior() -> bool {
+    env_str!("ENOMOTO_MIP_ALNSSR").is_some_and(|v| v.contains('t'))
+}
+
+/// 試作 `ENOMOTO_MIP_ALNSSR` の `s`: 両側 (r_lns・r_tree) に同じ大きさの仮の成果を 1 回ずつ足す (`t` より先に見る)
+pub(crate) fn sr_sym_prior() -> bool {
+    env_str!("ENOMOTO_MIP_ALNSSR").is_some_and(|v| v.contains('s'))
+}
+
+/// 試作 `ENOMOTO_MIP_ALNSSR` の `z`: Φ と ALNS-CP の手柄で、主ギャップを割る大きさを測り始めの max(|暫定解|, 1) に固定する
+pub(crate) fn sr_fixed_scale() -> bool {
+    env_str!("ENOMOTO_MIP_ALNSSR").is_some_and(|v| v.contains('z'))
+}
+
 pub(crate) fn budget_on() -> bool {
     val().is_some_and(|v| v.contains('b'))
 }
@@ -774,6 +797,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             Nbhd::Problem { sub, size } => (sub, size),
             Nbhd::Direct(_) => unreachable!(),
         };
+        // 試作 `ENOMOTO_MIP_LNSNEED`: 緩めた列が自由な列の半分より少なければ、d を下げてもサブ MIP はほとんど小さくならない
+        if super::solver::lnsneed_on() {
+            let nfree = (0..p.n).filter(|&j| sub.col_lo[j] < sub.col_up[j]).count();
+            self.lns_floor = 2 * size < nfree;
+        }
         let t0 = crate::ticks::total();
         let w0 = std::time::Instant::now();
         if let Some(h) = flip_hint {

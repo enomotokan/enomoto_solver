@@ -5,6 +5,7 @@ set -u
 D="$(cd "$(dirname "$0")" && pwd)"; cd "$D/../.."; export PYTHONPATH="$PWD/python" OPENBLAS_NUM_THREADS=1
 for k in $(env | grep -o '^ENOMOTO_[A-Z0-9_]*'); do unset $k; done
 export ENOMOTO_MIP_THREADS=$1; NP=$2; [ "$3" = off ] || export ENOMOTO_MIP_NOCONST=$3
+for kv in ${XENV:-}; do export "$kv"; done  # ほかの印 (空白区切りの 名=値)
 L=$D/logs_fuzz/$4_t$1; mkdir -p $L
 run() { while [ "$(jobs -rp | wc -l)" -ge "$NP" ]; do wait -n; done; run1 "$@" & }
 run1() {
