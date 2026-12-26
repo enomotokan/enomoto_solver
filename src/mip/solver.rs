@@ -1543,6 +1543,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) alns_win: (f64, (f64, f64), (f64, f64)),
     /// 試作 `ENOMOTO_MIP_ALNSSR` ([`super::alns_cp::sr_on`]): (ALNS-CP を呼んだ回, 改善した回, 窓を切り替えた時の改善した回)
     pub(super) alns_sr: (u32, u32, u32),
+    /// 試作 `ENOMOTO_MIP_ALNSSR` の `z`: 主ギャップを割る大きさ (測り始めの max(|暫定解|, 1)。まだなら NaN)
+    pub(super) alns_scale: f64,
     /// 同じ試作の r_lns の窓: (1 つ前に ALNS-CP が改善した時の (大近傍探索の手間, ALNS-CP の改善の合計), 最後に改善した時の同じ組)
     pub(super) alns_srwin: ((f64, f64), (f64, f64)),
     /// `ENOMOTO_MIP_ALNS` の `i` ([`super::alns_cp::budget_integrate`]): (前に積んだ時の手間の合計, 積んだ予算の手間)
@@ -10289,6 +10291,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         alns_w: 1.0,
         alns_win: (f64::NAN, (0.0, 0.0), (0.0, 0.0)),
         alns_sr: (0, 0, 0),
+        alns_scale: f64::NAN,
         alns_srwin: ((0.0, 0.0), (0.0, 0.0)),
         alns_bank: None,
         lns_need: 0.0,
@@ -25923,13 +25926,18 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         if env_str!("ENOMOTO_MIP_ALNS_BUDGET_LOG").is_some() {
                             let rates = if super::alns_cp::budget_on() { self.alns_rates(node.depth) } else { None };
                             eprintln!(
-                                "ALNSBUD: t {:.2} nodes {} frac {frac:.4} avail {:.3} used {:.3} elapsed {:.3} rates {:?}",
+                                "ALNSBUD: t {:.2} nodes {} frac {frac:.4} avail {:.3} used {:.3} elapsed {:.3} rates {:?} | z {:.6e} lb {:.6e} w {:.4e} p0 {:.4e} gain {:.4e}",
                                 self.start.elapsed().as_secs_f64(),
                                 self.nodes,
                                 lns_avail_tk * 1e-9,
                                 self.lns_ticks * 1e-9,
                                 (crate::ticks::total() - self.ticks0) * 1e-9,
-                                rates
+                                rates,
+                                self.incumbent.as_ref().map_or(f64::NAN, |(z, _)| *z),
+                                self.global_lower_bound(),
+                                self.alns_w,
+                                self.alns_bud0.map_or(f64::NAN, |b| b.0),
+                                self.alns_lns_gain
                             );
                         }
                         let t_lns = Instant::now();
@@ -30741,6 +30749,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             p_keys: crate::fixhash::HashSet<u64>,
             // 試作 `ENOMOTO_MIP_LCGZERO` の `l` ([`super::lcgzero`]): 外れの回の数 (学んだ節の重みで減る、実数)
             z_miss: f64,
+            // 診断のログ用: この根の LP の間の区切りの壁時計の秒と、数えに使った秒 (`det_k` なら手間の秒)
+            lp_wall: f64,
+            lp_used: f64,
         }
         struct H<'a> {
             p: &'a MipProblem,
@@ -30780,7 +30791,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         let bank = self.lcgb.clone().unwrap();
-        let st = Rc::new(RefCell::new(St { eng, logic, bank, sol: None, n_sol: 0, learned: Vec::new(), best: limit0, closed: false, calls: 0 , p_gain: super::prelcg::last_gain(), p_last: crate::ticks::total(), p_keys: crate::fixhash::HashSet::default(), z_miss: 0.0 }));
+        let st = Rc::new(RefCell::new(St { eng, logic, bank, sol: None, n_sol: 0, learned: Vec::new(), best: limit0, closed: false, calls: 0 , p_gain: super::prelcg::last_gain(), p_last: crate::ticks::total(), p_keys: crate::fixhash::HashSet::default(), z_miss: 0.0, lp_wall: 0.0, lp_used: 0.0 }));
         let halt = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (st2, halt2) = (st.clone(), halt.clone());
         let (start, deadline) = (self.start, self.deadline);
@@ -30917,6 +30928,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // LP の合間の LCG で閉じる問題で、閉じた回・解の回だけを成果にすると取り分が縮んで 22 秒 → 時間切れになった
             let g_learn: f64 = learned[n_learn0..].iter().map(|c| crate::mip::half_pow(c.len().min(2000) as i32)).sum();
             g.calls += 1;
+            g.lp_wall += t0.elapsed().as_secs_f64();
+            g.lp_used += used;
             g.closed = closed;
             let t_end = clk();
             let zm = g.z_miss;
@@ -30949,7 +30962,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let st = Rc::try_unwrap(st).ok().expect("ROOTLCG state still shared").into_inner();
         self.hy_lcg = Some(st.eng);
         self.logic = st.logic;
-        let (n_sol, n_cl, calls, closed) = (st.n_sol, st.learned.len(), st.calls, st.closed);
+        let (n_sol, n_cl, calls, closed, lp_wall, lp_used) = (st.n_sol, st.learned.len(), st.calls, st.closed, st.lp_wall, st.lp_used);
         self.lcgb = Some(st.bank);
         if let Some(x) = st.sol {
             self.heur_label = "ROOTLCG";
@@ -30967,7 +30980,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.verbose {
             let b = self.lcgb.as_ref().unwrap();
             eprintln!(
-                "MIP: ROOTLCG l: in the root LP: {calls} LCG runs, {:.2}s, closed {closed}, solutions {n_sol}, learned {n_cl}; LCG hits/n {}/{} ({:.2}s)",
+                "MIP: ROOTLCG l: in the root LP: {calls} LCG runs, {:.2}s, closed {closed}, solutions {n_sol}, learned {n_cl}; LCG hits/n {}/{} ({:.2}s); this LP only: wall {lp_wall:.2}s, counted {lp_used:.2}s",
                 b.spent, b.lcg.hits, b.lcg.n, self.start.elapsed().as_secs_f64()
             );
         }
@@ -44646,7 +44659,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // `ENOMOTO_MIP_QWEIGHT_EXACT` (既定) ([`super::queue::ExactWeight`]): 待ち行列の重みを差分に持った正確な和から読む
         let w = if super::queue::qweight_exact() { self.queue.weight_exact([depth]) } else { crate::mip::half_pow(depth.min(2000) as i32) + self.queue.iter().map(|n| crate::mip::half_pow(n.depth.min(2000) as i32)).sum::<f64>() };
         self.alns_w = w;
-        let phi = ((z - self.global_lower_bound()) / z.abs().max(1.0)).max(0.0) * w;
+        // 試作 `ENOMOTO_MIP_ALNSSR` の `z` ([`super::alns_cp::sr_fixed_scale`]): 主ギャップを割る大きさを、測り始めの max(|暫定解|, 1) に固定する。
+        // 今の |暫定解| で割ると、暫定解が 0 をまたぐ qiu では改善で主ギャップが増えたり (99.6 → 82.0 で 10.3 → 12.3)、1 回の改善の手柄が
+        // 測り始めの Φ の 6 倍 (11.2 対 1.8) に数えられたりして、木の分 (Φ の減り − ALNS の分) が 0 に張り付いた
+        if super::alns_cp::sr_fixed_scale() && self.alns_scale.is_nan() {
+            self.alns_scale = z.abs().max(1.0);
+        }
+        let scale = if super::alns_cp::sr_fixed_scale() { self.alns_scale } else { z.abs().max(1.0) };
+        let phi = ((z - self.global_lower_bound()) / scale).max(0.0) * w;
         let tk = crate::ticks::total();
         let (p0, t0, l0) = *self.alns_bud0.get_or_insert((phi, tk, self.lns_ticks));
         if z != self.alns_win.0 {

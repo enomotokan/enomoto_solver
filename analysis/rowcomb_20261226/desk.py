@@ -389,7 +389,9 @@ if PD:
             f = forced(p, graph)
             if f is None or f[q >> 3] >> (7 - (q & 7)) & 1: return True
         return False
-    out = dict(p=P, m=m, n=n, graph=len(G), implied=len(IB), skipped=skipped, nbin=int(BIN.sum()), okbin=int(sum(BIN[j] for j in OKC)), arms={})
+    X0 = lpsolve(lo0, up0)[1]; val = lambda z: 0.0 if X0 is None else (X0[z // 2] if z % 2 == 0 else 1 - X0[z // 2])
+    out = dict(p=P, m=m, n=n, x0=X0 is not None, graph=len(G), implied=len(IB), skipped=skipped, nbin=int(BIN.sum()), okbin=int(sum(BIN[j] for j in OKC)), arms={})
+    NEW = defaultdict(set)
     BUD = float(os.environ.get("DESK_PDT", "300"))
     for k in ("pre", "pres", "pagg", "learn", "proof", "prea"):
         t = time.time(); L = {}; cutl = 0
@@ -399,6 +401,12 @@ if PD:
             if len(L) > 3 * 10**6: cutl = 1; break
         q = dict(rows=ARMS[k].k, pairs=len(L), cut=cutl, unknown=0, not_table=0, not_row=0, two=0, probed=0, not_prop=0, not_prop_graph=0, npg_two=0)
         N = [(e, pr) for e, pr in L.items() if e not in G]; z = len(N); N = [t for t in N if t[0][0] // 2 in OKC and t[0][1] // 2 in OKC]; q["unknown"] = z - len(N); q["not_table"] = len(N); N = [(e, pr) for e, pr in N if not inrow(*e)]; q["not_row"] = len(N); q["two"] = sum(pr > 0 for _, pr in N)
+        # viol = 根の LP の解 (カットの前) で 2 文字の和が 1 を越える組、maxv = 越える量の最大、rows_new = 表にない組を出した行の数
+        vv = [val(a) + val(c) - 1 for (a, c), _ in N]; q["viol"] = sum(z > 1e-6 for z in vv); q["maxv"] = max(vv, default=0.0); NS = {e for e, _ in N}; q["rows_new"] = 0
+        if len(NS) > 0:
+            for v, b, _ in ARMS[k].raw:
+                q["rows_new"] += any(tuple(sorted((code(a), code(c)))) in NS for a, c in lits2(v, b))
+        for (a, c), _ in N: NEW[k].add((a, c))
         random.Random(SEED).shuffle(N)
         new = []
         for (a, c), pr in N:
@@ -413,7 +421,28 @@ if PD:
             st_ = lpsolve(lo, up)[0]; q["lp"][0] += st_ == "inf"; q["lp"][1] += st_ == "ok"
         q["cols"] = len({z // 2 for e in new for z in e}); q["ex"] = new[:3]
         q["secs"] = round(time.time() - t, 1); out["arms"][k] = q; print(P, k, q, flush=True)
-    open(Path(__file__).with_name("confcmp.jsonl"), "a").write(json.dumps(out, default=float) + "\n"); sys.exit()
+    # クリークのカット: 表にない組 (両方の値が正) を種に、根の LP の解 (カットの前) の値の大きい文字から足して広げる。
+    # clq[腕] = [試した種, 種の数, 重みが 1 を越えたクリーク, うち種の片方を外すと越えなくなるもの (= 新しい組が要る), 最大の重み]
+    FR = sorted((q for j in range(n) if BIN[j] for q in (2 * j, 2 * j + 1) if val(q) > 1e-6), key=lambda q: -val(q)); old = {}; POS = {q: val(q) for q in FR}
+    def adj(a, c):
+        e = (a, c) if a < c else (c, a)
+        if e not in old: old[e] = a // 2 != c // 2 and (e in G or inrow(*e))
+        return old[e]
+    def cliques(extra, tb):
+        o = set(); need = set(); w = 0.0; t0 = time.time(); SD = sorted(((POS[a] + POS[c], a, c) for a, c in extra if a in POS and c in POS), reverse=True); done = 0; nb = defaultdict(set)
+        for a, c in extra: nb[a].add(c); nb[c].add(a)
+        for t, a, c in SD:
+            if time.time() - t0 > tb: break
+            done += 1; C = [a, c]
+            for z in FR:
+                if z != a and z != c and all(z in nb[y] or adj(z, y) for y in C): C.append(z); t += POS[z]
+            w = max(w, t); key = tuple(sorted(C))
+            if t > 1 + 1e-6:
+                o.add(key)
+                if t - max(POS[a], POS[c]) <= 1 + 1e-6: need.add(key)
+        return [done, len(SD), len(o), len(need), round(float(w), 4)]
+    out["clq"] = {k: cliques(z, 90) for k, z in NEW.items() if z}; print(P, "clq", out["clq"], flush=True)
+    open(Path(__file__).with_name(os.environ.get("DESK_OUT", "confcmp.jsonl")), "a").write(json.dumps(out, default=float) + "\n"); sys.exit()
 E1 = set()
 for i in range(m):
     for sg in (1.0, -1.0):
