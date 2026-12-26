@@ -17081,7 +17081,7 @@ mod tpre_tests {
     use super::*;
 
     /// 確かめの LP が期限に間に合わないとき ([`origchk::polish_until`]): 元の行を絶対の許容の内で守る点の勝ちは認め、許容を越えて破る点の
-    /// 勝ちは認めない (行の大きさに比例する許容の内でも)。期限の前なら LP で確かめる
+    /// 勝ちは認めない (右辺の大きさに比例する許容 1e-9 |b| の内でも)。期限の前なら LP で確かめる
     #[test]
     fn false_win_after_the_deadline_needs_the_absolute_tolerance() {
         // x0 + x1 >= 1e6 (x0 は整数)、x1 の費用 1
@@ -17089,7 +17089,6 @@ mod tpre_tests {
         let past = Some(std::time::Instant::now());
         let far = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
         let (ok, bad) = ([10.0, 999_990.0 - 5e-7], [10.0, 999_990.0 - 5e-4]);
-        assert!(p.is_feasible(&bad, domain::FEASTOL));
         let u = 999_990.0;
         // 知っている解に僅かに勝つ点 (値は破った分だけ低い)
         assert!(false_win(&p, &ok, p.objective(&ok), u, 1e-8, past).is_none());

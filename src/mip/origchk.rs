@@ -339,7 +339,7 @@ fn abs_viol(p: &MipProblem, x: &[f64]) -> (f64, f64) {
 }
 
 /// 元の問題 `p` の点 `x` が、行を絶対値の許容 ([`super::domain::FEASTOL`]、丸めの幅を除く) の内で守るか。研磨の LP で確かめる時間がないときの判定。
-/// 行の大きさに比例する許容 ([`MipProblem::is_feasible`]) より厳しい (fuzz_smallcoef 種 1111 の偽の値の点は、比例の許容の内で絶対 4.6e-4 破る)
+/// [`MipProblem::is_feasible`] は札 (`ENOMOTO_T_MIP_FEASABS`) によっては行の大きさに比例する許容なので、ここでは絶対の破れも必ず見る (fuzz_smallcoef 種 1111 の偽の値の点は、比例の許容の内で絶対 4.6e-4 破る)
 pub(crate) fn abs_ok(p: &MipProblem, x: &[f64]) -> bool {
     p.is_feasible(x, super::domain::FEASTOL) && abs_viol(p, x).1 <= super::domain::FEASTOL
 }
