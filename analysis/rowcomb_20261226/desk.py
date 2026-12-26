@@ -5,6 +5,7 @@ python3 desk.py 問題 [覚えるダイブ数] [試すダイブ数] [種] [秒�
   pre  : 案 1。(打ち消しで上がる最小活動量) ÷ (足した後の行の余裕) の大きい順。値が上がる限り行を足し続ける (長さの上限なし)
   chain: 等式の鎖の足し上げ (../csched_20261225/mkchain.py と同じ考え、つなぎの列 = 0-1 でなく等式にちょうど 2 回)。長さの上限なし
   learn: 案 2。覚えるダイブで「LP は不能、伝播は気づかない」節点の Farkas の重みから、打ち消し合う行の組を数え、2 度以上出た組を多い順
+  prea・chaina: pre・chain の候補を予算なしで全部 (非零 100 万まで)。選び方の弱さと予算の足りなさを分けるため
   proof: 参考。覚えるダイブの Farkas の証明を 1 本丸ごと (PROOF_POOL にあたる)
   pagg : 参考。PROPAGG の選び方 (幅が最大の列、一番短い相手、段の上限 6)。丸め (CMIR) はしない
 係数強化 (利用者の発案、2026-12-26): 腕の名前の後ろに付ける。
@@ -88,14 +89,14 @@ colr = defaultdict(list)
 for i in range(m):
     for j, a in rowd[i].items(): colr[j].append(i)
 
-def pick(C):
+def pick(C, cap=NNZ):
     """(点数, 行, 右辺) の列から、平行・重複を除き、非零の合計が元の行列まで。点数の大きい順"""
     C.sort(key=lambda t: -t[0]); out, seen, nz = [], set(), 0
     for sc, v, rhs, *src in C:
         if len(v) < 1 or not np.isfinite(rhs): continue
         big = max(abs(a) for a in v.values()); key = tuple(sorted((j, round(a / big, 9)) for j, a in v.items()))
         if key in seen: continue
-        if nz + len(v) > NNZ: break
+        if nz + len(v) > cap: break
         seen.add(key); nz += len(v); out.append((v, rhs, src[0] if src else None))
     return mk(out)
 def mk(out):
@@ -215,7 +216,7 @@ def arm_pre(tmax, strong=False):
             if not v: break
             C.append((cur, dict(v), rhs, conly and len(used) == 2))
             if len(v) > NNZ or time.time() - t > tmax: break
-    return pick(C), dict(starts=done, all_starts=len(order), cands=len(C))
+    return pick(C), dict(starts=done, all_starts=len(order), cands=len(C)), None if strong else pick(C, 10**6)
 
 def arm_chain():
     B = INT & (LO == 0) & (UP == 1); eq = RL == RU; ne = np.zeros(n)
@@ -243,7 +244,7 @@ def arm_chain():
             for s in (1.0, -1.0): C.append((L, {q: s * a for q, a in v.items()}, s * rhs))
         nc += L >= 3
     # 長い順に非零の予算まで
-    return pick(C), dict(chains=nc, cands=len(C))
+    return pick(C), dict(chains=nc, cands=len(C)), pick(C, 10**6)
 
 def arm_pagg():
     C = []
@@ -333,7 +334,8 @@ def arm_learn():
 def arm_proof(): return pick([(t, v, r) for t, (v, r) in enumerate(proofs)]), {}
 ARMS, info = {}, {}
 for k, f in (("pre", lambda: arm_pre(max(10.0, 0.1 * TB))), ("pres", lambda: arm_pre(max(10.0, 0.1 * TB), True)), ("chain", arm_chain), ("learn", arm_learn), ("proof", arm_proof), ("pagg", arm_pagg)):
-    t = time.time(); ARMS[k], info[k] = f(); info[k].update(rows=ARMS[k].k, nnz=ARMS[k].nnz, secs=round(time.time() - t, 1))
+    t = time.time(); ARMS[k], info[k], *al = f(); info[k].update(rows=ARMS[k].k, nnz=ARMS[k].nnz, secs=round(time.time() - t, 1))
+    if al and al[0]: ARMS[k + "a"] = al[0]; info[k + "a"] = dict(rows=al[0].k, nnz=al[0].nnz)
 
 E1 = set()
 for i in range(m):
@@ -369,7 +371,10 @@ if xs is not None:
         c = sum(sum(a * xs[j] for j, a in v.items()) > b + 1e-5 * max(1, abs(b), *(abs(a) for a in v.values())) for v, b, _ in R.raw)
         if c: cutoff[k] = int(c)
 
-# --- 試すダイブ (種を変える)
+# --- 試すダイブ (種を変える)。中身が同じ腕は 1 度だけ走らせて結果を写す
+SAME = {}; REP = {}
+for k, R in ARMS.items():
+    key = tuple((tuple(sorted(v.items())), b) for v, b, _ in R.raw); SAME[k] = REP.setdefault(key, k)
 EX = {}
 res = {k: dict(tight_int=0, tight=0, dead=0, nodes_hit=0, work=0) for k in ARMS}; base = dict(nodes=0, prop_dead=0, lp_dead=0, work=0); RT = {k: 0 for k in ARMS}
 def test(lo, up, dep, w, r):
@@ -377,7 +382,7 @@ def test(lo, up, dep, w, r):
     if lo is None: base["prop_dead"] += 1; return
     dead = r[0] == "inf"; base["lp_dead"] += dead
     for k, s in ARMS.items():
-        if not s.k: continue
+        if not s.k or SAME[k] != k: continue
         a, b = lo.copy(), up.copy(); q = res[k]
         ok = s.step(a, b); q["work"] += s.nnz  # まず腕の行だけを 1 回。何も出なければ終わり
         if ok and (a == lo).all() and (b == up).all(): continue
@@ -395,5 +400,6 @@ def test(lo, up, dep, w, r):
         else:
             d = (a > lo + 1e-6).astype(int) + (b < up - 1e-6); q["tight"] += int(d.sum()); q["tight_int"] += int(d[INT].sum())
 qt = dives(NT, random.Random(SEED + 1000), test)
+for k, q in SAME.items(): res[k], RT[k] = res[q], RT[q]
 out = dict(p=P, seed=SEED, m=m, n=n, nnz=NNZ, dives=[ql, qt], learn=lst, base=base, info=info, res=res, dead_lp_ok=RT, expl=EX, sol=xs is not None, cuts_solution=cutoff, secs=round(time.time() - T0, 1))
-open(Path(__file__).with_name("desk.jsonl"), "a").write(json.dumps(out) + "\n"); print(json.dumps(out))
+open(Path(__file__).with_name("desk.jsonl"), "a").write(json.dumps(out, default=float) + "\n"); print(json.dumps(out, default=float))
