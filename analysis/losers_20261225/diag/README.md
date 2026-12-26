@@ -84,7 +84,8 @@ SEPPROF に「前の段階からの壁時計と手間」を段階ごとに足す
 - 確かめ (`tabskip/`):
   - 直しの前 (作業木 ../es_tip、4d8d16c70a) と後で、25 問を 1T・種 1・上限 200 秒で交互に解き、状態・ノード数・目的値の一致を見た (`cmp.py` → `res_cmp.jsonl`)。
   - turia 1T のログの道筋 (カットのラウンドごとの本数・目的値・手間の時計・暫定解・再スタート) が元の走りと同じ。
-  - fuzz 一式 1T・4T (`fuzz.sh`、`fuzz_t1.out`・`fuzz_t4.out`)。cargo test は push_checked で通す。
+  - 結果: 25 問とも状態・ノード数・目的値が一致した (秒は前後で ±10% の揺れの中)。
+  - fuzz 一式 1T・4T (`fuzz.sh`、`fuzz_t1.out`・`fuzz_t4.out`): 16 本とも誤答 0 (fuzz_tiny の refbad 1 は比べ先の HiGHS の既知の誤り)。cargo test は push_checked で通した。
 
 ### 案 1 の対象の数え (早めの再スタートで根の RENS を飛ばす問題)
 
