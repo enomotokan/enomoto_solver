@@ -2808,6 +2808,23 @@ impl Engine {
 
     /// 決定の順の状態 (活動度・決定の山・増分) と再スタートの間隔を作り直し、phase を `phase` にする。学んだ節・打ち切り値・閉じたかは残す
     /// (試作 `ENOMOTO_MIP_PRELCG` の `H`: 前処理で回した探索役を、根の問題に合わせてから木で続ける)
+    /// 列を詰めた問題 `q` (伝播済みの定義域 `dom`、残した列 `keep`) の探索役に作り直す ([`super::finaldrop`])。活動度・phase・再スタートの間隔・
+    /// 印は引き継ぎ、溜めは空にする (節は呼ぶ側が写して [`Self::reset_pool`] で入れる)
+    pub fn renumbered(mut self, q: &MipProblem, dom: &Domain, keep: &[usize]) -> Engine {
+        let sel = |v: &[f64]| if v.is_empty() { Vec::new() } else { keep.iter().map(|&j| v[j]).collect::<Vec<f64>>() };
+        let mut e = Engine::new(q, dom, sel(&self.phase), self.root);
+        e.act = sel(&self.act);
+        e.heap = VarHeap::new(q, &e.act);
+        e.inc = self.inc;
+        (e.restart_i, e.next_restart, e.restart_unit, e.conflicts) = (self.restart_i, self.next_restart, self.restart_unit, self.conflicts);
+        (e.tainted, e.taint_from, e.neg_global, e.unknown_leaves, e.closed) = (self.tainted, self.taint_from, self.neg_global, self.unknown_leaves, self.closed);
+        (e.cutoff, e.obj_dep, e.leafq) = (self.cutoff, self.obj_dep, self.leafq);
+        (e.row_stats, e.obj_stats, e.dep_stats) = (self.row_stats, self.obj_stats, self.dep_stats);
+        e.lin.dep_mode = self.lin.dep_mode;
+        e.dup = self.dup.take();
+        e
+    }
+
     pub fn reset_heuristics(&mut self, p: &MipProblem, phase: Vec<f64>) {
         self.to_base(p);
         self.act = vec![0.0; p.n];
@@ -3139,7 +3156,22 @@ impl Engine {
                         || (prm.deadline.is_none() && gate.over(prm.budget_ticks, &used))
                         || (nh & 255 == 0 && wall_net.get().is_some_and(|w| std::time::Instant::now() >= w))
                 };
+                let wc0 = super::domain::work_cuts();
                 match d.propagate_stop(p, &mut halt) {
+                    // 試作 `ENOMOTO_MIP_LCGCREEP` ([`lcg_creep`]): 上限のない整数列どうしの押し上げが終わらない。この回をやめ、記録を捨てる
+                    Some(true) if lcg_creep() && super::domain::work_cuts() != wc0 && d.only_open_int_moved(p, s0) => {
+                        if env_str!("ENOMOTO_MIP_LOG").is_some() {
+                            eprintln!("MIP: LCGCREEP: only integer columns with an infinite side moved in a propagation cut by its work cap: this search gives up ({} decisions, {} changes)", decs.len(), d.stack_len() - base);
+                        }
+                        heap_reinsert(&mut heap, p, &d, base, &act);
+                        d.backtrack_to(p, base);
+                        let tlen = if lcgtbl { 0 } else { decs.first().map_or(table.len(), |&(_, t)| t) };
+                        decs.clear();
+                        table.truncate(tlen);
+                        prop_pos = base;
+                        out.end = End::Timeout;
+                        break 'main;
+                    }
                     Some(true) => {}
                     Some(false) => break 'prop Some(Start::Src),
                     None => {
@@ -4945,6 +4977,14 @@ impl RowSeen {
         let none = matches!(res, LeRowTighten::Done(0) | LeRowTighten::Skip);
         self.rows[r as usize] = if none { Seen { at, rhs: rhs.to_bits(), cf: cf.to_bits(), no: self.now, skip: matches!(res, LeRowTighten::Skip) } } else { NOT_SEEN };
     }
+}
+
+/// 試作 `ENOMOTO_MIP_LCGCREEP` (既定は切、analysis/wallclock_20261225 の 9 節): LCG の探索役は固定点まで伝播をくり返すので、上限のない整数列どうしが
+/// 境界を 1 ずつ押し上げ合う問題では終わらず、記録だけが伸びる (7〜9 列の問題で 1 分に 1.9 億件)。1 回の伝播が既にある手間の上限で打ち切られ、
+/// その回に動いたのが片側の無限な整数列だけなら、その回の探索をやめる (答えには使わない)。整数列が全部有界なら働かない
+fn lcg_creep() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGCREEP").is_some_and(|v| v != "0" && v != "off"))
 }
 
 /// `ENOMOTO_MIP_LCGOBJSTEP` (既定は `og`。`o` は 2026-12-11 に既定化、analysis/savsched_oom_20261211。`g` は analysis/rootlp_20261224): LCG の探索役の伝播で、連続列を行の伝播と同じ締め幅の決まり

@@ -260,18 +260,19 @@ static STATE: std::sync::Mutex<AlnsCp> = std::sync::Mutex::new(AlnsCp::new());
 
 /// 次に使う近傍 (CP-SAT の UCB1)
 pub(crate) fn pick() -> usize {
-    state().pick_ok(true, false)
+    state().pick_ok(true, false, 0).unwrap_or(0)
 }
 
 /// [`pick`] と同じ。`pack` は試作 `ENOMOTO_MIP_PACKALNS` ([`Solver::packalns_weight`]) の腕 17 `packdp` の重み (この回で使わなければ `None`)。
+/// `skip` (番号のビット) は今の呼び出しで外す近傍 (試作 `ENOMOTO_MIP_SUBDUP`: 前と同じ問題になって省いた近傍)。残りがなければ `None`
 /// 試作 `LCGNBR` (10 番) は `lcg_ok` (主の LCG の探索役の情報がある、[`Solver::lcgnbr_ok`]) のときだけ候補にする
 /// (情報のない回に乱数の近傍で代えて、その成果を LCGNBR に付けないため)
-pub(crate) fn pick_with(lcg_ok: bool, pack: Option<f64>) -> usize {
+pub(crate) fn pick_with(lcg_ok: bool, pack: Option<f64>, skip: u32) -> Option<usize> {
     let mut s = state();
     if let Some(w) = pack {
         s.w[17] = w;
     }
-    s.pick_ok(lcg_ok, pack.is_some())
+    s.pick_ok(lcg_ok, pack.is_some(), skip)
 }
 
 /// 全スレッドの合計を 1 行で出す (`ENOMOTO_MIP_LOG`、外側の求解の終わり)
@@ -345,24 +346,24 @@ impl AlnsCp {
         self.avg[k] + (2.0 * (total.max(1) as f64).ln() / self.calls[k] as f64).sqrt()
     }
     pub fn pick(&self) -> usize {
-        self.pick_ok(true, false)
+        self.pick_ok(true, false, 0).unwrap_or(0)
     }
     /// `pack`: 詰め込みの腕 17 番を候補に入れ、試しの段を巡回にする (`ENOMOTO_MIP_PACKALNS`)
-    pub fn pick_ok(&self, lcg_ok: bool, pack: bool) -> usize {
+    pub fn pick_ok(&self, lcg_ok: bool, pack: bool, skip: u32) -> Option<usize> {
         let total: u64 = self.calls.iter().sum();
         // 0 (rins) はいつも候補に残す (作れない近傍だけになっても選ぶものがあるように)。試作 `LCGNBR` (10 番) は `lcg_ok` のときだけ
-        let ok = |k: usize| (arm_on(k) || (pack && k == 17)) && (k == 0 || !self.off[k]) && (k != 10 || lcg_ok);
+        let ok = |k: usize| skip & (1 << k) == 0 && (arm_on(k) || (pack && k == 17)) && (k == 0 || !self.off[k]) && (k != 10 || lcg_ok);
         // `ENOMOTO_MIP_ALNS_ARMS` (2026-12-20 から既定は `0` で使わない) を使うときだけ: まだ 10 回以下の腕 (UCB が ∞) は番号順に 11 回ずつではなく、
         // 呼んだ回数の一番少ない腕 (同じなら番号の小さい腕) から 1 回ずつ巡回で試す (短い求解でも後ろの番号の腕が選ばれるように)。
         // `=0` では前の形 (番号順に 11 回ずつ) に戻る
         if arms_val().is_some() || pack {
             // 重み ([`AlnsCp::w`]、初めは 1) で割った回数の少ない腕から (重みが全部 1 なら前と同じ順)
             if let Some(k) = (0..NARM).filter(|&k| ok(k) && self.calls[k] <= 10).min_by(|&a, &b| (self.calls[a] as f64 / self.w[a]).total_cmp(&(self.calls[b] as f64 / self.w[b])).then(a.cmp(&b))) {
-                return k;
+                return Some(k);
             }
         }
         let score = |k: usize| if self.w[k] == 1.0 { self.ucb(k, total) } else { self.w[k] * self.ucb(k, total) };
-        (0..NARM).filter(|&k| ok(k)).max_by(|&a, &b| score(a).total_cmp(&score(b)).then(b.cmp(&a))).unwrap()
+        (0..NARM).filter(|&k| ok(k)).max_by(|&a, &b| score(a).total_cmp(&score(b)).then(b.cmp(&a)))
     }
     pub fn add_gain(&mut self, k: usize, gain: f64) {
         self.calls[k] += 1;
@@ -582,7 +583,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let w0 = std::time::Instant::now();
         let pack = self.packalns_weight();
-        let k = pick_with(self.lcgnbr_ok(), pack);
+        let k = pick_with(self.lcgnbr_ok(), pack, 0).unwrap_or(0);
         self.heur_label = ROOT_LABELS[k];
         let prev = self.alns_secs_cap.replace(secs);
         let ok = self.alns_cp_run(k, x);
@@ -820,6 +821,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let z1 = self.incumbent.as_ref().map_or(z0, |(z, _)| *z);
         let Some((st, acc)) = r else { return false };
         let solved = matches!(st, MipStatus::Optimal | MipStatus::Infeasible);
+        // 試作 `ENOMOTO_MIP_SUBDUP`: 省いた回は、近傍の大きさだけを前の結果で動かし (同じ箱を作り続けないように)、回数・成果・手間には数えない
+        if self.subdup.skipped {
+            let mut s = state();
+            if solved { s.d[k].increase() } else { s.d[k].decrease() }
+            return false;
+        }
         let mut s = state();
         if solved {
             s.d[k].increase();

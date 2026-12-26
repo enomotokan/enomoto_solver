@@ -133,6 +133,8 @@ pub(crate) struct LpShare {
 /// 二段解法を使う MIP 用の LP。
 #[derive(Clone)]
 pub struct TwoStageLp {
+    /// 根の LP の最後の手 ([`Self::solve_noise_rescue`]) で解けた LP。以後の解き直し (写しも) も同じ扱いで解く
+    row_noise: bool,
     /// 行列をほかの LP と共有しているときの置き場所 (行か行の境界を変えたら外す)
     share: Option<Arc<LpShare>>,
     /// 直近の求解の最後の DSE 重み (基底位置順) と、そのときの基底。次の求解の基底が同じなら引き継ぐ
@@ -1101,6 +1103,17 @@ fn sb_fresh_after() {
 /// `ENOMOTO_MIP_G5SEQ_SCALE` (2026-12-02 から既定、`=0`・`off` で使わない。analysis/scalerace_20261201): G5SEQ (1 スレッドの基底のない大きい求解) で、二段解法が上限 L に
 /// 着いた後、内点法 + クロスオーバーの代わりに、尺度なしの続きと修正 Ruiz の尺度つきの写しを 1 本ずつ交互に (反復の数で交代して) 解く。
 /// 値 `f` は fuzz 用の診断 (尺度なしを解かず、写しだけで解いて受け渡す)
+/// 診断 `ENOMOTO_MIP_RUIZ_ONE_DIAG` (既定は切、解き方は変えない。analysis/rootwaste_20261226 の 13 節): 根の LP の尺度の競争 (`where`) に入るとき、
+/// 修正 Ruiz の係数のうち 1 でない数を `RUIZ_ONE {where} k of n` で出す。値に `x` があれば出したところで処理を終える (多くの問題で数えるため)
+fn ruiz_one_diag(at: &str, rs: &[f64], cs: &[f64]) {
+    let Some(v) = env_str!("ENOMOTO_MIP_RUIZ_ONE_DIAG") else { return };
+    let k = rs.iter().chain(cs).filter(|&&x| x != 1.0).count();
+    eprintln!("RUIZ_ONE {at} {k} of {}", rs.len() + cs.len());
+    if v.contains('x') {
+        std::process::exit(0);
+    }
+}
+
 /// 試作 `ENOMOTO_MIP_G5SEQ_SAME` (既定は切、analysis/rootwaste_20261226 の 13 節): [`g5seq_scale_on`] の交互の解きで、修正 Ruiz の尺度の係数が全部 1
 /// (尺度つきの写しが元と同じ LP) なら写しを解かない
 fn g5seq_same_on() -> bool {
@@ -1333,6 +1346,7 @@ impl TwoStageLp {
         let shift: Vec<f64> = (0..n).map(|j| shift_of(col_lo[j], col_up[j])).collect();
         let dummy = Self::build_std(n, &sorted, row_lo, row_up, cost, col_lo, col_up, &shift, mats);
         TwoStageLp {
+            row_noise: false,
             share: None,
             n,
             rows: sorted,
@@ -3300,6 +3314,40 @@ impl TwoStageLp {
         rs.iter().chain(&cs).all(|&v| v == 1.0)
     }
 
+    /// 根の LP の最後の手 (二段解法・尺度つき・内点法がすべて結論を出せなかったとき): 逸脱が丸め誤差の見積もり以下の行を実行可能と
+    /// みなす双対単体法 ([`sid::RowNoise`]) で、基底なしで解く。最適なら、元の行の違反が 1e-6 × その行の最大の係数
+    /// (1 列の 1e-6 のずれの分) + 1e-9 × 最大の項 (相対の分) 以下、列も同じ形で以下のときだけ採り、以後の解き直しも同じ扱いにする。双対実行可能な基底の
+    /// 目的値なので、違反が残っても下界としては正しい。採れなければ `None`
+    pub fn solve_noise_rescue(&mut self, lim: &SolveLimits) -> Option<LpStatus> {
+        self.drop_basis();
+        self.row_noise = true;
+        let st = self.solve_inner(lim);
+        self.status = Some(st);
+        let ok = match st {
+            LpStatus::Optimal => {
+                let over = |v: f64, l: f64, u: f64, tol: f64| !v.is_finite() || (l - v).max(v - u) > tol;
+                let bad_row = self.rows.iter().enumerate().any(|(i, r)| {
+                    let (mut v, mut coef, mut term) = (0.0f64, 1.0f64, 0.0f64);
+                    for &(j, a) in r {
+                        let t = a * self.x[j];
+                        v += t;
+                        coef = coef.max(a.abs());
+                        term = term.max(t.abs());
+                    }
+                    over(v, self.row_lo[i], self.row_up[i], 1e-6 * coef + 1e-9 * term)
+                });
+                !bad_row && (0..self.n).all(|j| !over(self.x[j], self.lo[j], self.up[j], 1e-6 + 1e-9 * self.x[j].abs()))
+            }
+            LpStatus::Infeasible | LpStatus::TimeLimit => true,
+            _ => false,
+        };
+        if !ok {
+            self.row_noise = false;
+            self.status = Some(LpStatus::Error);
+        }
+        ok.then_some(st)
+    }
+
     /// 試作 `ENOMOTO_SIMPLEX_SCALE` ([`scale_cold_on`]) の本体: 行と列の尺度を調整した写し ([`scale_factors`]) を基底なしで解き、
     /// 最適ならその基底 (尺度によらない) から元の LP を warm start で解き直す。写しが最適で終わらなければ、時間・反復の上限はそのまま返し、
     /// それ以外 (実行不能・非有界・数値の破綻など) は元の LP を基底なしで解き直す (証明・双対を元の尺度で得るため)。
@@ -3440,6 +3488,7 @@ impl TwoStageLp {
             // 写しの二段解法も 1 スレッドの専用プールで解く (並列区間が大域のプールを使わないように)
             if let (Some(tok), Ok(pool_c)) = (crate::memguard::acquire(crate::memguard::Kind::Race, crate::memguard::est_lp(self.rows.len(), self.n, nnz)), build(1, "scaled")) {
                 let (rs, cs) = ruiz_factors(self.n, &self.rows);
+                ruiz_one_diag("ROOTLP_SCALE_RACE", &rs, &cs);
                 let mut sc = self.scaled_copy(&rs, &cs);
                 let ir = crate::cancel::IterRace::new();
                 let (tx_s, rx_s) = mpsc::channel::<Option<(RootWon, u64)>>();
@@ -3871,6 +3920,10 @@ impl TwoStageLp {
     }
 
     fn seq_scale_race_cont(&mut self, lim: &SolveLimits, l: u64, debug: bool, t0: std::time::Instant, cont: Option<Arc<crate::cancel::WorkRace>>) -> Result<LpStatus, LpStatus> {
+        if env_str!("ENOMOTO_MIP_RUIZ_ONE_DIAG").is_some() {
+            let (rs, cs) = ruiz_factors(self.lo.len(), &self.rows);
+            ruiz_one_diag("G5SEQ_SCALE", &rs, &cs);
+        }
         use std::sync::atomic::Ordering;
         let ir = crate::cancel::IterRace::new_baton_cont(l, cont.clone());
         let (tx, rx) = std::sync::mpsc::channel::<(Option<(Vec<usize>, Vec<f64>, u64, u64)>, [u64; crate::ticks::NK], LpStatus)>();
@@ -4551,6 +4604,7 @@ impl TwoStageLp {
     }
 
     fn solve_inner(&mut self, lim: &SolveLimits) -> LpStatus {
+        let _noise = self.row_noise.then(sid::RowNoise::on);
         // `ENOMOTO_T_DUAL_TOL_NOISE` (既定 16): この求解の仕上げが緩めた許容で受け入れた分の差 (このスレッドで記録される) を拾う
         sid::take_polish_gap();
         let st = self.solve_inner1(lim);
@@ -5766,6 +5820,22 @@ impl TwoStageLp {
                 }
             }
         }
+        if self.lu.is_none() && env_str!("ENOMOTO_MIP_BINV_FACT_LOG").is_some() {
+            // 診断 `ENOMOTO_MIP_BINV_FACT_LOG` (既定は切、解き方は変えない。analysis/rootwaste_20261226 の 11 節): tableau 行のために一から分解する訳。
+            // 控えの基底と今の基底の長さ・共通の変数の数・控えにだけある変数のうちスラック (列番号 n 以上) の数
+            match (&self.lu_cache, &self.basis) {
+                (Some(c), Some(b)) => {
+                    let cs: crate::fixhash::HashSet<usize> = c.basis.iter().copied().collect();
+                    let common = b.iter().filter(|v| cs.contains(v)).count();
+                    let bs: crate::fixhash::HashSet<usize> = b.iter().copied().collect();
+                    let only_c = c.basis.iter().filter(|v| !bs.contains(v)).count();
+                    let only_c_slack = c.basis.iter().filter(|&&v| !bs.contains(&v) && v >= self.n).count();
+                    eprintln!("BINV_FACT: m {m}, cache basis {} (n then {}), current basis {}, common {common}, only in the cache {only_c} (slacks {only_c_slack}), only now {}", c.basis.len(), c.lu.dim(), b.len(), b.len() - common);
+                }
+                (None, Some(b)) => eprintln!("BINV_FACT: m {m}, no cache, current basis {}", b.len()),
+                _ => eprintln!("BINV_FACT: m {m}, no basis"),
+            }
+        }
         if self.lu.is_none() {
             let n_total = self.n + m;
             let mut pos: Vec<Option<usize>> = vec![None; n_total];
@@ -5805,6 +5875,22 @@ impl TwoStageLp {
                 if c.basis == *b {
                     self.lu = Some(c.lu.clone());
                 }
+            }
+        }
+        if self.lu.is_none() && env_str!("ENOMOTO_MIP_BINV_FACT_LOG").is_some() {
+            // 診断 `ENOMOTO_MIP_BINV_FACT_LOG` (既定は切、解き方は変えない。analysis/rootwaste_20261226 の 11 節): tableau 行のために一から分解する訳。
+            // 控えの基底と今の基底の長さ・共通の変数の数・控えにだけある変数のうちスラック (列番号 n 以上) の数
+            match (&self.lu_cache, &self.basis) {
+                (Some(c), Some(b)) => {
+                    let cs: crate::fixhash::HashSet<usize> = c.basis.iter().copied().collect();
+                    let common = b.iter().filter(|v| cs.contains(v)).count();
+                    let bs: crate::fixhash::HashSet<usize> = b.iter().copied().collect();
+                    let only_c = c.basis.iter().filter(|v| !bs.contains(v)).count();
+                    let only_c_slack = c.basis.iter().filter(|&&v| !bs.contains(&v) && v >= self.n).count();
+                    eprintln!("BINV_FACT: m {m}, cache basis {} (n then {}), current basis {}, common {common}, only in the cache {only_c} (slacks {only_c_slack}), only now {}", c.basis.len(), c.lu.dim(), b.len(), b.len() - common);
+                }
+                (None, Some(b)) => eprintln!("BINV_FACT: m {m}, no cache, current basis {}", b.len()),
+                _ => eprintln!("BINV_FACT: m {m}, no basis"),
             }
         }
         if self.lu.is_none() {

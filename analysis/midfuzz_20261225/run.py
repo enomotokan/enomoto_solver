@@ -37,6 +37,17 @@ FEAT = dict(
     objubp=r'MIP: OBJUB p: the solution value \S+ tightens [1-9]',           # OBJUB の p: 打ち切り値つきのプロービングで境界が締まった
     objubpr=r'MIP: OBJUB p: restart',                                   # OBJUB の p で再スタート
     objcol=r'MIP: OBJUB: column \d+ ',                                 # OBJUB が目的の列を見つけた
+    implb=r'IMPLBTOL: n \d+ new [1-9]',                                # IMPLBTOL で整数と分かる列が増えた (ENOMOTO_MIP_IMPLBTOL_LOG=1)
+    dwbs=r'MIP: DWBOUND start: \d+ blocks',                              # DWBOUND: 塊を見つけて列生成を始めた
+    dwlb=r'MIP: DWBOUND: lower bound',                                  # DWBOUND: 下界を返した
+    dwsol=r'MIP: DWBOUND: solution offered: accepted true',             # DWBOUND: 解を渡して受け入れられた
+    dwpr=r'MIP: DWBOUND: the column generation proves',                 # DWBOUND: 列生成で (より良い) 解が無いと示した
+    dstk=r'MIP: DUALSTACK: LP ',                                        # DUALSTACK を使った
+    acfx=r'interior rounding: ENOMOTO_MIP_HO4_ACFIX=d: LP bounds',      # HO4_ACFIX=d で固定を試した
+    errens=r'MIP: ERRENS: the sub-MIP heuristics before the early restart improved', # ERRENS で解が良くなった
+    errens0=r'MIP: ERRENS: the sub-MIP heuristics',                     # ERRENS を通った
+    substop=r'SUBSTOP: stopping a root sub-MIP',                        # SUBSTOP で根の sub-MIP を止めた
+    dropc=r'MIP: DROPFIXED_CARRY: ',                                    # DROPFIXED_CARRY で固定列を落とした
 )
 
 
