@@ -7,6 +7,8 @@
 //! g は F(Q) を自分に写す:
 //! 1. Q の列の目的・境界・整数性が g で変わらない (支配・双対の固定で片側だけ締まった所はここで落ちる)
 //! 2. P にそのままある行 (側が P と同じか緩い) 以外の、g が動かす列に触れる行 r について、g(r) も Q にある
+//!    (推論だけの段 (クリーク行の拡張・PROPROW の書き換え) が作った行も、F(P) ∩ Q の境界の点で成り立つので疑わない。[`infer`]。ただし段の前の
+//!    行が全部、P の行か既に信じた行のときだけ: 支配で足した行を元に広げた行まで信じると、片側だけの制限を見逃す)
 //! 3. 前処理が消した・意味を変えた列 (後処理の段に出る列) を g が動かさない
 //!
 //! カットや締めが対称性を崩す推論に頼っていれば F(P) = F(P0) が言えない。そこで、外側の求解がまだ一度も木に入っていない再スタートで、オービトープも lex の行もなく、
@@ -31,11 +33,55 @@ thread_local! {
     static TREE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+type Row = (Vec<(usize, f64)>, f64, f64);
+
+thread_local! {
+    /// 推論だけの段の記録: (段の前の行, 段が作った・変えた行)
+    static STAGES: RefCell<Vec<(Vec<Row>, Vec<Row>)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// 推論だけの段 `f` (整数解の集合を変えない) を回し、行の変わり方を控える。次の [`holds`] を待っているとき以外は `f` を回すだけ
+pub(crate) fn infer<R>(p: MipProblem, f: impl FnOnce(MipProblem) -> (MipProblem, R)) -> (MipProblem, R) {
+    let Some(before) = snapshot(&p) else { return f(p) };
+    let (q, r) = f(p);
+    record(before, &q);
+    (q, r)
+}
+
+/// [`infer`] の、問題をその場で書き換える形
+pub(crate) fn infer_mut<R>(p: &mut MipProblem, f: impl FnOnce(&mut MipProblem) -> R) -> R {
+    let before = snapshot(p);
+    let r = f(p);
+    if let Some(b) = before {
+        record(b, p);
+    }
+    r
+}
+
+fn rows_of(p: &MipProblem) -> Vec<Row> {
+    (0..p.m).map(|i| (p.rows[i].clone(), p.row_lo[i], p.row_up[i])).collect()
+}
+
+fn snapshot(p: &MipProblem) -> Option<Vec<Row>> {
+    let armed = ARMED.with(|a| a.borrow().as_ref().is_some_and(|a| a.0 == p.n)) && super::heuristics::SUBMIP_DEPTH.with(|d| d.get()) == 0;
+    armed.then(|| rows_of(p))
+}
+
+fn record(before: Vec<Row>, q: &MipProblem) {
+    let h = |r: &Row| row_hash(r.1, r.2, &mut r.0.clone());
+    let old: HashSet<u64> = before.iter().map(h).collect();
+    let new: Vec<Row> = rows_of(q).into_iter().filter(|r| !old.contains(&h(r))).collect();
+    if !new.is_empty() {
+        STAGES.with(|s| s.borrow_mut().push((before, new)));
+    }
+}
+
 /// 控えを空にする (外側の最初の求解の始めと終わり)
 pub(crate) fn reset() {
     ARMED.with(|a| *a.borrow_mut() = None);
     PASSED.with(|a| a.borrow_mut().clear());
     TREE.with(|t| t.set(false));
+    STAGES.with(|s| s.borrow_mut().clear());
 }
 
 /// 対称性の扱いを変える試作の札 (前提を崩しうるので、入っているときは使わない)
@@ -48,6 +94,7 @@ fn other_sym_flags() -> bool {
 pub(crate) fn arm(p: &MipProblem, root: bool) {
     ARMED.with(|a| *a.borrow_mut() = None);
     TREE.with(|t| t.set(t.get() || !root));
+    STAGES.with(|s| s.borrow_mut().clear());
     let some = |t: &'static std::thread::LocalKey<RefCell<Option<std::rc::Rc<Vec<Vec<usize>>>>>>| t.with(|t| t.borrow().clone()).filter(|g| !g.is_empty());
     let orb = super::ORBITOPES.with(|t| t.borrow().as_ref().is_some_and(|o| !o.is_empty()));
     let Some(gens) = some(&super::SYM_OF_GENS) else { return };
@@ -85,8 +132,8 @@ fn key(row: &[(usize, f64)], lo: f64, up: f64, fixed: impl Fn(usize) -> Option<f
 }
 
 /// 前処理の後の問題 `q` で使い続けてよい生成元の印 (`gens` の順)。`p` は前処理に渡した再スタートの問題、`d` は列の尺度 (空なら 1)、
-/// `post` は後処理の段。使えないときは `None`。返りの 2 つ目は疑う行の数
-pub(crate) fn holds(p: &MipProblem, q: &MipProblem, post: &[PostsolveStep], d: &[f64], gens: &[Vec<usize>]) -> Option<(Vec<bool>, usize)> {
+/// `post` は後処理の段。使えないときは `None`。返りの 2 つ目は疑う行の数と落ちた理由の内訳
+pub(crate) fn holds(p: &MipProblem, q: &MipProblem, post: &[PostsolveStep], d: &[f64], gens: &[Vec<usize>]) -> Option<(Vec<bool>, String)> {
     let (n, ok) = ARMED.with(|a| a.borrow_mut().take())?;
     if n != p.n || q.n != n || ok.len() != gens.len() || gens.iter().any(|g| g.len() != n) {
         return None;
@@ -97,50 +144,75 @@ pub(crate) fn holds(p: &MipProblem, q: &MipProblem, post: &[PostsolveStep], d: &
             gone[j] = true;
         }
     }
-    let fixed = |j: usize| (q.col_lo[j] == q.col_up[j]).then_some(q.col_lo[j]);
+    // 消した列の境界は仮の値なので、固定とはみなさない (消した列を含む行は Q の行とは合わない)
+    let fixed = |j: usize| (!gone[j] && q.col_lo[j] == q.col_up[j]).then_some(q.col_lo[j]);
     let sc = |j: usize| d.get(j).copied().unwrap_or(1.0);
-    // P の行 (消した列を含む行は比べられないので入れない)。同じ係数の行は、いちばんきつい側を持つ
+    // P の行。同じ係数の行は、いちばんきつい側を持つ
     let mut known: HashMap<Vec<(u32, i64)>, (f64, f64)> = HashMap::default();
-    let mut tmp: Vec<(usize, f64)> = Vec::new();
-    for i in 0..p.m {
-        if p.rows[i].iter().any(|&(j, _)| gone[j]) {
-            continue;
-        }
-        tmp.clear();
-        tmp.extend(p.rows[i].iter().map(|&(j, a)| (j, a * sc(j))));
-        if let Some((k, l, u)) = key(&tmp, p.row_lo[i], p.row_up[i], fixed) {
+    let add = |known: &mut HashMap<Vec<(u32, i64)>, (f64, f64)>, row: &[(usize, f64)], lo: f64, up: f64, scaled: bool| {
+        let r: Vec<(usize, f64)> = row.iter().map(|&(j, a)| (j, if scaled { a } else { a * sc(j) })).collect();
+        if let Some((k, l, u)) = key(&r, lo, up, fixed) {
             let e = known.entry(k).or_insert((f64::NEG_INFINITY, f64::INFINITY));
             *e = (e.0.max(l), e.1.min(u));
         }
-    }
+    };
     let tol = |b: f64| 1e-9 * (1.0 + b.abs());
+    let is_known = |known: &HashMap<Vec<(u32, i64)>, (f64, f64)>, row: &[(usize, f64)], lo: f64, up: f64| match key(row, lo, up, fixed) {
+        None => true, // 自由な列のない行は境界の確かめで足りる
+        Some((k, l, u)) => known.get(&k).is_some_and(|&(kl, ku)| (l == f64::NEG_INFINITY || l <= kl + tol(l)) && (u == f64::INFINITY || u >= ku - tol(u))),
+    };
+    for i in 0..p.m {
+        add(&mut known, &p.rows[i], p.row_lo[i], p.row_up[i], false);
+    }
+    // 推論だけの段の行 (列の尺度が 1 でなければ、段がどちらの尺度で動いたか分からないので使わない)
+    let stages = STAGES.with(|s| std::mem::take(&mut *s.borrow_mut()));
+    if d.iter().all(|&v| v == 1.0) {
+        for (before, new) in &stages {
+            if before.iter().all(|(r, l, u)| is_known(&known, r, *l, *u)) {
+                for (r, l, u) in new {
+                    add(&mut known, r, *l, *u, true);
+                }
+            }
+        }
+    }
+    let mut tmp: Vec<(usize, f64)> = Vec::new();
     let mut all: HashSet<u64> = HashSet::default();
     let mut sus: Vec<usize> = Vec::new();
     for i in 0..q.m {
         tmp.clear();
         tmp.extend_from_slice(&q.rows[i]);
         all.insert(row_hash(q.row_lo[i], q.row_up[i], &mut tmp));
-        let same = match key(&q.rows[i], q.row_lo[i], q.row_up[i], fixed) {
-            None => true, // 自由な列のない行は境界の確かめで足りる
-            Some((k, l, u)) => known.get(&k).is_some_and(|&(kl, ku)| (l == f64::NEG_INFINITY || l <= kl + tol(l)) && (u == f64::INFINITY || u >= ku - tol(u))),
-        };
-        if !same {
+        if !is_known(&known, &q.rows[i], q.row_lo[i], q.row_up[i]) {
             sus.push(i);
         }
     }
-    let good = |g: &Vec<usize>| {
-        (0..n).all(|j| {
+    // 0 = 残せる、1 = 解いていた問題で確かめられない、2 = 消した列を動かす、3 = 列の目的・境界・整数性、4 = 疑う行
+    let why = |g: &Vec<usize>, o: bool| -> usize {
+        let moved = || (0..n).filter(|&j| g[j] != j);
+        if !o {
+            1
+        } else if moved().any(|j| gone[j]) {
+            2
+        } else if moved().any(|j| {
             let k = g[j];
-            k == j || !gone[j] && q.cost[j] == q.cost[k] && q.col_lo[j] == q.col_lo[k] && q.col_up[j] == q.col_up[k] && q.is_int[j] == q.is_int[k]
-        }) && sus.iter().all(|&i| {
-            if q.rows[i].iter().all(|&(j, _)| g[j] == j) {
-                return true;
+            q.cost[j] != q.cost[k] || q.col_lo[j] != q.col_lo[k] || q.col_up[j] != q.col_up[k] || q.is_int[j] != q.is_int[k]
+        }) {
+            3
+        } else if sus.iter().any(|&i| {
+            q.rows[i].iter().any(|&(j, _)| g[j] != j) && {
+                let mut r: Vec<(usize, f64)> = q.rows[i].iter().map(|&(j, a)| (g[j], a)).collect();
+                !all.contains(&row_hash(q.row_lo[i], q.row_up[i], &mut r))
             }
-            let mut r: Vec<(usize, f64)> = q.rows[i].iter().map(|&(j, a)| (g[j], a)).collect();
-            all.contains(&row_hash(q.row_lo[i], q.row_up[i], &mut r))
-        })
+        }) {
+            4
+        } else {
+            0
+        }
     };
-    Some((gens.iter().zip(&ok).map(|(g, &o)| o && good(g)).collect(), sus.len()))
+    let w: Vec<usize> = gens.iter().zip(&ok).map(|(g, &o)| why(g, o)).collect();
+    let c = |k: usize| w.iter().filter(|&&x| x == k).count();
+    let note = format!("{} rows made by the presolve; dropped by the parent {}, eliminated columns {}, columns {}, rows {}", sus.len(), c(1), c(2), c(3), c(4));
+    Some((w.iter().map(|&x| x == 0).collect(), note))
 }
 
 /// この確かめで残した生成元を、次の再スタートのために覚える
@@ -181,6 +253,22 @@ mod tests {
         // 前処理が作った対称な行の組は構わない
         let pair = vec![(vec![(0, 1.0), (2, -1.0)], 0.0), (vec![(1, 1.0), (2, -1.0)], 0.0)];
         assert!(check(&p, &prob(vec![1.0; 3], [vec![base.clone(), cut], pair].concat()), &[]));
+    }
+
+    /// 推論だけの段の行は疑わない。ただし段の前に支配で足したような知らない行があれば、その段は信じない
+    #[test]
+    fn inference_stages_are_trusted_only_from_known_rows() {
+        let (base, cut) = ((vec![(0, 2.0), (1, 2.0), (2, 3.0)], 4.0), (vec![(0, 1.0), (2, 1.0)], 1.0));
+        let p = prob(vec![1.0; 3], vec![base.clone(), cut.clone()]);
+        let wide = (vec![(0, 1.0), (1, 2.0), (2, 1.0)], 2.0);
+        let run = |from: MipProblem| {
+            ARMED.with(|a| *a.borrow_mut() = Some((3, vec![true])));
+            let (q, _) = infer(from, |_| (prob(vec![1.0; 3], vec![base.clone(), wide.clone()]), ()));
+            holds(&p, &q, &[], &[], &[vec![1, 0, 2]]).unwrap().0[0]
+        };
+        assert!(run(prob(vec![1.0; 3], vec![base.clone(), cut.clone()])));
+        assert!(!run(prob(vec![1.0; 3], vec![base.clone(), cut.clone(), (vec![(0, 1.0), (1, -1.0)], 0.0)])));
+        reset();
     }
 
     /// 一度木に入ったら、その後の段がノード 0 でも使わない

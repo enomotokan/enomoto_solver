@@ -5785,7 +5785,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             // `ENOMOTO_MIP_FEAS_FJ_EARLY`: 前処理の中の早めの FJ が解を見つけていれば、クリーク行の拡張・対称性・木を飛ばす
             let early = FEAS_FJ_SOL.with(|s| s.borrow_mut().take()).filter(|x| x.len() == prob.n && prob.is_feasible(x, 1e-6));
             let early_sol = early.is_some();
-            let prob = if early_sol { prob } else if env_str!("ENOMOTO_MIP_NO_CLIQUE_EXTEND").is_none() && (!params.submip || env_str!("ENOMOTO_MIP_CLIQUE_EXTEND_SUBMIP").is_some() || submip_highs('p')) { extend_clique_rows(prob, params.verbose) } else { prob };
+            let prob = if early_sol { prob } else if env_str!("ENOMOTO_MIP_NO_CLIQUE_EXTEND").is_none() && (!params.submip || env_str!("ENOMOTO_MIP_CLIQUE_EXTEND_SUBMIP").is_some() || submip_highs('p')) { symcut::infer(prob, |q| (extend_clique_rows(q, params.verbose), ())).0 } else { prob };
             // 試作 `ENOMOTO_MIP_OBJUB` の `m`: 前処理の間だけ持った目的の行を外す
             let prob = if outer_solve(&params) { objub::drop_row(prob, params.cutoff, params.verbose) } else { prob };
             // `ENOMOTO_MIP_ROWCLEAN` (2026-11-28 に既定化、`=0`・`off` で切る。analysis/presize240_20261127 の 7・8 節): 列の境界だけで両辺が満たされる行 (全部の列が固定された行を含む) を落とす
@@ -7331,7 +7331,7 @@ fn sym_of_reverify(p: &MipProblem, params: &MipParams, pre: Option<(&MipProblem,
         kept.extend(more.iter().cloned());
         symcut::note(more);
         if verbose {
-            eprintln!("MIP: symmetry: SYMCUT: restart {}: {} generators hold in the rows, {} with the carried cuts set aside (of {}; {sus} rows made by the presolve)", params.restarts, k0, kept.len(), gens.len());
+            eprintln!("MIP: symmetry: SYMCUT: restart {}: {} generators hold in the rows, {} with the carried cuts set aside (of {}; {sus})", params.restarts, k0, kept.len(), gens.len());
         }
     }
     if verbose {
@@ -12989,7 +12989,7 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
         // 試作 `ENOMOTO_MIP_PROPROW` の `s` ([`proprow::split`]): プロービングの前に疎化を 2 つに分ける ((a) 非零が減る組み合わせは行を書き換え、
         // (b) 連続列が減るだけの組み合わせは伝播専用の行としてこの回のプロービングに渡す)
         if proprow::has('s') {
-            proprow::split(prob, verbose);
+            symcut::infer_mut(prob, |q| proprow::split(q, verbose));
         }
         let (r, eq, fx, tg) = prelcg::probe_replace(prob, verbose);
         overrun::late("PRELCG P");
