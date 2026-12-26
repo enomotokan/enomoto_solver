@@ -670,6 +670,21 @@ pub(super) struct ProbeEnd<S> {
     all: Option<(Box<SepState>, Option<Box<SepStats>>)>,
 }
 
+/// `ENOMOTO_MIP_CUTSEL_PROBE_SEP1` (2026-12-26 から既定、`=0` で毎回分離し直す、`c` で分離し直して突き合わせる。道筋は変わらない): 比べの既定の側の 1 ラウンド目の分離の結果。
+/// POOL の側の 1 ラウンド目は同じ LP の同じ点から同じ状態で分離するので、分離し直さずにこれを使う (analysis/hloss_20261226 の 9 節)
+#[derive(Clone)]
+pub(super) struct ProbeSep0 {
+    x: Vec<f64>,
+    m: usize,
+    cands: (Vec<Candidate>, Vec<Candidate>),
+    rng: u64,
+    tab: (crate::fixhash::HashMap<usize, u64>, u8, (u64, u64), u64, u64),
+    face: (f64, usize, bool, f64, f64),
+    sel: (f64, f64),
+    iters: u64,
+    tk: [u64; crate::ticks::NK],
+}
+
 /// 比べの 1 回 ([`Solver::probe_cut_mode_r`]) の途中の状態 (始め [`Solver::probe_begin`]・LP の前 [`Solver::probe_pre`]・LP の後 [`Solver::probe_post`]・
 /// 終わり [`Solver::probe_finish`] に分けた。2 つの側を 1 ラウンドずつ交互に進める形 (消した試作 `CUTSEL_PROBE_PAR`、cutgap 15 節) や、
 /// 分離器の状態の作り直し (sepstate の 2c) で使う)
@@ -1084,6 +1099,8 @@ pub(super) struct SepTls {
     /// [`Solver::probe_cut_mode`] の最後の呼び出しのラウンドごとの足したカットの本数の累計 (添字 0: 既定、1: POOL)。
     /// 試作 `ENOMOTO_MIP_CUTSEL_PROBE_TIE_FEWER` の同点の比べに使う
     pub(super) probe_nadd_hist: [Vec<usize>; 2],
+    /// `ENOMOTO_MIP_CUTSEL_PROBE_SEP1` ([`ProbeSep0`])
+    pub(super) probe_sep0: Option<Box<ProbeSep0>>,
     /// 試作 `ENOMOTO_MIP_LOSE6_2_TIE` ([`lose6_2_tie`]): 同点の比べ直しの間だけ、比べの 1 回の LP の上限に掛ける倍率
     pub(super) lose6_2_probe_cap_mult: f64,
 }
@@ -1098,6 +1115,7 @@ impl Default for SepTls {
             clqfb_loop: (0.0, 0, 0),
             clique_sig_s: 0.0,
             probe_nadd_hist: [Vec::new(), Vec::new()],
+            probe_sep0: None,
             lose6_2_probe_cap_mult: 1.0,
         }
     }
@@ -3041,7 +3059,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let alt_has = |c: char| env_def!("ENOMOTO_MIP_CUTSEL_PROBE_ALT", "NS").is_none_or(|v| v.contains(c));
         let (cands, forced_r): (Vec<Candidate>, Vec<Candidate>) = {
             let x = self.lp.col_values();
-            let (mut c, _) = self.separate_face_split(&x, false);
+            let (mut c, _) = if r == 0 { self.probe_separate0(&x, pool) } else { self.separate_face_split(&x, false) };
             if pool && r > 0 && alt_has('P') {
                 for (eff, kk) in self.pool_violated(&x) {
                     let (cc, rr, _) = &self.cut_pool[kk];
@@ -3094,6 +3112,63 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let d = Some(self.deadline.map_or(d, |g| g.min(d)));
         run.it_r0 = self.lp.total_iterations();
         Some(SolveLimits { iteration_limit: 10 * self.avg_node_iters().max(1000) + 10_000, cutoff: f64::INFINITY, deadline: d })
+    }
+
+    /// 比べの 1 ラウンド目の分離 ([`ProbeSep0`])
+    fn probe_separate0(&mut self, x: &[f64], pool: bool) -> (Vec<Candidate>, Vec<Candidate>) {
+        let mode = env_def!("ENOMOTO_MIP_CUTSEL_PROBE_SEP1", "1");
+        let Some(mode) = mode else {
+            return self.separate_face_split(x, false);
+        };
+        let old = self.sep.tls.probe_sep0.take();
+        if pool {
+            if let Some(o) = old.filter(|o| o.m == self.lp.num_rows() && o.x.len() == x.len() && o.x.iter().zip(x).all(|(a, b)| a.to_bits() == b.to_bits())) {
+                if mode.contains('c') {
+                    let tk0 = crate::ticks::raw();
+                    let c = self.separate_face_split(x, false);
+                    let tk1 = crate::ticks::raw();
+                    let same = |a: &[Candidate], b: &[Candidate]| a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.rhs.to_bits() == b.rhs.to_bits() && a.efficacy.to_bits() == b.efficacy.to_bits() && a.src == b.src && a.forced == b.forced && a.coefs.iter().eq(b.coefs.iter()));
+                    let dtk: Vec<(usize, u64, u64)> = (0..crate::ticks::NK).map(|k| (k, o.tk[k], tk1[k].wrapping_sub(tk0[k]))).filter(|t| t.1 != t.2).collect();
+                    eprintln!(
+                        "MIP: PROBE_SEP1 check: cands {}+{} same {} {}, rng {}, tab {}, sel {}, iters {}, ticks diff {:?}",
+                        c.0.len(),
+                        c.1.len(),
+                        same(&c.0, &o.cands.0),
+                        same(&c.1, &o.cands.1),
+                        self.rng == o.rng,
+                        self.sep.tab_memo == o.tab.0 && self.sep.tab_memo_mode == o.tab.1 && self.sstat.tab_calls == o.tab.3 && self.sstat.tab_tries == o.tab.4,
+                        (self.sep.cutsel_best, self.sep.cutsel_factor) == o.sel,
+                        self.lp.total_iterations() == o.iters,
+                        dtk
+                    );
+                    return c;
+                }
+                let o = *o;
+                self.rng = o.rng;
+                (self.sep.tab_memo, self.sep.tab_memo_mode, self.sstat.tab_memo_stats, self.sstat.tab_calls, self.sstat.tab_tries) = o.tab;
+                (self.sstat.face_secs, self.sstat.face_used, self.sep.face_off_loop, self.sstat.sep_par_cpu, self.sep.last_cut_lp_secs) = o.face;
+                (self.sep.cutsel_best, self.sep.cutsel_factor) = o.sel;
+                self.lp.set_total_iterations(o.iters);
+                crate::ticks::add_raw(&o.tk);
+                return o.cands;
+            }
+            return self.separate_face_split(x, false);
+        }
+        let tk0 = crate::ticks::raw();
+        let cands = self.separate_face_split(x, false);
+        let tk1 = crate::ticks::raw();
+        self.sep.tls.probe_sep0 = Some(Box::new(ProbeSep0 {
+            x: x.to_vec(),
+            m: self.lp.num_rows(),
+            cands: cands.clone(),
+            rng: self.rng,
+            tab: (self.sep.tab_memo.clone(), self.sep.tab_memo_mode, self.sstat.tab_memo_stats, self.sstat.tab_calls, self.sstat.tab_tries),
+            face: (self.sstat.face_secs, self.sstat.face_used, self.sep.face_off_loop, self.sstat.sep_par_cpu, self.sep.last_cut_lp_secs),
+            sel: (self.sep.cutsel_best, self.sep.cutsel_factor),
+            iters: self.lp.total_iterations(),
+            tk: std::array::from_fn(|k| tk1[k].wrapping_sub(tk0[k])),
+        }));
+        cands
     }
 
     /// 比べの 1 ラウンドの LP の後 (手間の数え・伸びの記録・止めの判定)。`self.lp` はそのラウンドを解いた LP
