@@ -4562,6 +4562,7 @@ pub(crate) fn restart_drop_fixed(p: &MipProblem, verbose: bool) -> Option<DropFi
         *t.borrow_mut() = o2;
         o
     });
+    symcut::drop_cols(&lo, &up, &keep, &map);
     let saved_tables = has_sym.then(|| {
         tables.renumber(&keep, &map).store();
         saved_tables

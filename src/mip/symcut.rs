@@ -27,8 +27,8 @@ pub(crate) fn on() -> bool {
 }
 
 thread_local! {
-    /// 次の再スタートで使ってよい生成元 (`SYM_OF_GENS` の順の印と、列の数)
-    static ARMED: RefCell<Option<(usize, Vec<bool>)>> = const { RefCell::new(None) };
+    /// 次の再スタートで使ってよい生成元と、列の数
+    static ARMED: RefCell<Option<(usize, Vec<Vec<usize>>)>> = const { RefCell::new(None) };
     /// 前の再スタートでこの確かめを通った生成元 (今の問題の行では普通の確かめを通らない)
     static PASSED: RefCell<Vec<Vec<usize>>> = const { RefCell::new(Vec::new()) };
     /// 外側の求解の始めから一度でも木に入ったか。段ごとのノード数だけでは足りない: 木からの再スタートの次の段はノード 0 で始まるが、
@@ -125,11 +125,34 @@ pub(crate) fn arm(p: &MipProblem, root: bool) {
     if !on() || TREE.with(|t| t.get()) || other_sym_flags() {
         return;
     }
-    let ok: Vec<bool> = PASSED.with(|q| {
+    let ok: Vec<Vec<usize>> = PASSED.with(|q| {
         let q = q.borrow();
-        gens.iter().map(|g| q.contains(g) || !super::symmetry::verify_generators(p, std::slice::from_ref(g)).is_empty()).collect()
+        gens.iter().filter(|g| q.contains(g) || !super::symmetry::verify_generators(p, std::slice::from_ref(g)).is_empty()).cloned().collect()
     });
     ARMED.with(|a| *a.borrow_mut() = Some((p.n, ok)));
+}
+
+/// 再スタートの問題 `p` から固定の列を落とすとき ([`super::restart_drop_fixed`])、使ってよい生成元を詰めた番号に写す (`keep` は残す列、
+/// `map` は元の番号から詰めた番号、落とす列は `usize::MAX`)。落とす列を落とす列に、同じ値で写す生成元だけを残す: F(P) を自分に写す g が
+/// 固定の列どうしを同じ値で入れ替えるなら、残す列への制限も、落とした後の問題の F を自分に写す
+pub(crate) fn drop_cols(lo: &[f64], up: &[f64], keep: &[usize], map: &[usize]) {
+    if super::heuristics::SUBMIP_DEPTH.with(|d| d.get()) != 0 {
+        return;
+    }
+    ARMED.with(|a| {
+        let mut a = a.borrow_mut();
+        let Some((n, ok)) = a.as_mut() else { return };
+        if *n != map.len() || ok.iter().any(|g| g.len() != map.len()) {
+            *a = None;
+            return;
+        }
+        *ok = ok
+            .iter()
+            .filter(|g| g.iter().enumerate().all(|(j, &k)| (map[j] == usize::MAX) == (map[k] == usize::MAX) && (map[j] != usize::MAX || (lo[j], up[j]) == (lo[k], up[k]))))
+            .map(|g| keep.iter().map(|&j| map[g[j]]).collect())
+            .collect();
+        *n = keep.len();
+    });
 }
 
 /// 行を比べる鍵: 固定の列を除いて (`fixed` が値を返す列)、いちばん小さい番号の係数を 1 にした係数の並び。返りは (鍵, 下側, 上側)
@@ -159,9 +182,10 @@ fn key(row: &[(usize, f64)], lo: f64, up: f64, fixed: impl Fn(usize) -> Option<f
 /// `post` は後処理の段。使えないときは `None`。返りの 2 つ目は疑う行の数と落ちた理由の内訳
 pub(crate) fn holds(p: &MipProblem, q: &MipProblem, post: &[PostsolveStep], d: &[f64], gens: &[Vec<usize>]) -> Option<(Vec<bool>, String)> {
     let (n, ok) = ARMED.with(|a| a.borrow_mut().take())?;
-    if n != p.n || q.n != n || ok.len() != gens.len() || gens.iter().any(|g| g.len() != n) {
+    if n != p.n || q.n != n || gens.iter().any(|g| g.len() != n) {
         return None;
     }
+    let ok: Vec<bool> = gens.iter().map(|g| ok.contains(g)).collect();
     let mut gone = vec![false; n];
     for s in post {
         for j in s.cols() {
@@ -308,7 +332,7 @@ mod tests {
     }
 
     fn check(p: &MipProblem, q: &MipProblem, post: &[PostsolveStep]) -> bool {
-        ARMED.with(|a| *a.borrow_mut() = Some((p.n, vec![true])));
+        ARMED.with(|a| *a.borrow_mut() = Some((p.n, vec![vec![1, 0, 2]])));
         holds(p, q, post, &[], &[vec![1, 0, 2]]).unwrap().0[0]
     }
 
@@ -339,7 +363,7 @@ mod tests {
         let p = prob(vec![1.0; 3], vec![base.clone(), cut.clone()]);
         let wide = (vec![(0, 1.0), (1, 2.0), (2, 1.0)], 2.0);
         let run = |from: MipProblem| {
-            ARMED.with(|a| *a.borrow_mut() = Some((3, vec![true])));
+            ARMED.with(|a| *a.borrow_mut() = Some((3, vec![vec![1, 0, 2]])));
             let (q, _) = infer(from, |_| (prob(vec![1.0; 3], vec![base.clone(), wide.clone()]), ()));
             holds(&p, &q, &[], &[], &[vec![1, 0, 2]]).unwrap().0[0]
         };
@@ -355,7 +379,7 @@ mod tests {
         let p = MipProblem::from_rows(vec![0.0; 5], vec![1.0; 5], vec![-1.0; 5], 0.0, 1.0, vec![true; 5], vec![vec![(0, 1.0), (2, 1.0), (4, 1.0)]], vec![1.0], vec![1.0]);
         let post = [PostsolveStep::ParallelCol(crate::presolve::parallelcols::Substitution { var: 4, kept: 4, s: 1.0, var_lb: 0.0, var_ub: 1.0, kept_lb: 0.0 })];
         let run = |b: f64| {
-            ARMED.with(|a| *a.borrow_mut() = Some((5, vec![true])));
+            ARMED.with(|a| *a.borrow_mut() = Some((5, vec![vec![1, 0, 2, 3, 4]])));
             let q = MipProblem::from_rows(vec![0.0; 5], vec![1.0, 1.0, 1.0, 1.0, 0.0], vec![-1.0; 5], 0.0, 1.0, vec![true; 5], vec![vec![(0, 1.0), (2, 1.0)]], vec![inf], vec![b]);
             holds(&p, &q, &post, &[], &[vec![1, 0, 2, 3, 4]]).unwrap().0[0]
         };
@@ -370,7 +394,7 @@ mod tests {
         let cut = (vec![(0, 5.0), (2, 4.0), (3, 3.0)], 6.0);
         let p = prob(vec![1.0; 4], vec![cut]);
         let run = |r: (Vec<(usize, f64)>, f64)| {
-            ARMED.with(|a| *a.borrow_mut() = Some((4, vec![true])));
+            ARMED.with(|a| *a.borrow_mut() = Some((4, vec![vec![1, 0, 2, 3]])));
             holds(&p, &prob(vec![1.0; 4], vec![r]), &[], &[], &[vec![1, 0, 2, 3]]).unwrap().0[0]
         };
         assert!(run((vec![(0, 1.0), (2, 1.0), (3, 1.0)], 1.0)));
@@ -404,6 +428,20 @@ mod tests {
         crate::mip::SYM_OF_GENS.with(|t| *t.borrow_mut() = None);
         ARMED.with(|a| assert!(a.borrow().is_none()));
         TREE.with(|t| assert!(t.get()));
+        reset();
+    }
+
+    /// 固定の列を落としても、固定の列どうしを同じ値で入れ替える生成元は残る。自由な列に写す・値の違う固定に写すものは外す
+    #[test]
+    fn dropped_columns_are_renumbered() {
+        let max = usize::MAX;
+        let gens = vec![vec![1, 0, 3, 2, 4], vec![1, 0, 2, 4, 3], vec![2, 1, 0, 3, 4]];
+        ARMED.with(|a| *a.borrow_mut() = Some((5, gens)));
+        // 列 2・3 は 0 に、列 4 は 1 に固定
+        drop_cols(&[0.0, 0.0, 0.0, 0.0, 1.0], &[1.0, 1.0, 0.0, 0.0, 1.0], &[0, 1], &[0, 1, max, max, max]);
+        ARMED.with(|a| assert_eq!(*a.borrow(), Some((2, vec![vec![1, 0]]))));
+        let p = prob(vec![1.0; 2], vec![(vec![(0, 2.0), (1, 2.0)], 3.0), (vec![(0, 1.0)], 1.0)]);
+        assert!(holds(&p, &p, &[], &[], &[vec![1, 0]]).unwrap().0[0]);
         reset();
     }
 
