@@ -1003,7 +1003,7 @@ pub fn eliminate_implied_free_columns_v2_scaled(n: usize, a: &FaerCsr, b: &[f64]
     let mut rs_cont = [0usize; 7];
     let is_intc = |j: usize| int_mask.as_ref().is_some_and(|m| m[j]);
     for j in 0..n {
-        if col_a_count[j] < min_a || col_a_count[j] + col_g_count[j] < 2 || is_free(j) || crate::presolve::held(j, n) {
+        if col_a_count[j] < min_a || col_a_count[j] + col_g_count[j] < 2 || is_free(j) {
             if dbg_reasons && lb[j] < ub[j] && col_a_count[j] + col_g_count[j] > 0 {
                 let r = if col_a_count[j] < min_a { 0 } else { 1 };
                 if is_intc(j) { rs_int[r] += 1 } else { rs_cont[r] += 1 }
