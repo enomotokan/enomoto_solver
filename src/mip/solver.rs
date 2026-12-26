@@ -33488,6 +33488,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 強分岐の前の LP の状態 (最初に強分岐する候補で 1 回だけ保存する)。各候補の子の LP は解いた後でこの状態に戻し、
         // 候補の間では LP に触れない (境界の締め付けは定義域だけ) ので、候補ごとに保存し直しても同じ状態になる
         let mut sb_saved: Option<L::State> = None;
+        // `ENOMOTO_MIP_SB_FRESH_LU` ([`crate::simplex::mip_lp::sb_fresh_on`]): この強分枝の間、子の warm start が親の基底を一から分解したら
+        // 分解したての LU を控え、次の子に写しを渡す (道筋は変えない)。関数を出るときに控えを捨てる
+        let _sb_fresh = crate::simplex::mip_lp::SbFreshGuard::new();
         // `ENOMOTO_MIP_PAR_SB`: 木を分け合う前 (主だけで探索している間) か、ほかの木のスレッドが全て待っているときは、強分岐する
         // 候補をスレッド数ずつまとめて、LP の複製で子の LP を並列に解く。結果は逐次と同じ順に当てはめる (打ち切ったら残りは
         // 捨てる)。逐次との違い: まとめた間に暫定解が良くなっても打ち切り値は解き始めたときのもの、子の LP 解が整数で暫定解に
@@ -50028,6 +50031,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("MIP: NODECNT degenerate duals (tid {}): nodes {}, candidates {}, btran {}, fixed by theta >= gap {}, fixed by theta = inf {}, nodes changed {}, sign mismatch {}", self.pool_tid, c[0], c[1], c[2], c[3], c[4], c[5], c[6]);
             }
             eprintln!("MIP: branching: {} selections, {} without strong branching for dual degeneracy; sb LPs {} iters {}", self.sb_degen_stats[0], self.sb_degen_stats[1], self.sb_lps, self.sb_iters);
+            if crate::simplex::mip_lp::sb_fresh_on() {
+                let (cap, re) = crate::simplex::slope_intercept_dual::fresh_stats();
+                eprintln!("MIP: SB_FRESH_LU (this thread): parent bases factored and kept {cap}, strong branching children started from the kept factorization {re}");
+            }
             if degen_branch_on() && !self.params.submip {
                 eprintln!("MIP: DEGEN_BRANCH (tid {}): node LPs measured {}, mean dual degeneracy {:.4}, weight {:.3e}", self.pool_tid, self.degen_hist.1, self.degen_hist.0 / self.degen_hist.1.max(1) as f64, self.pc.degen_w);
             }
