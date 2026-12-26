@@ -1,4 +1,4 @@
-"""run.py と rejudge.py の判定 (みな最小化)。
+"""run.py と rejudge.py の判定。最大化 (HiGHS の記録の sense が -1) は値の符号を反して最小化として見る。
 
 真の値: HiGHS (ギャップ 0) が最適まで解けたらその値 (丸めて行で確かめたもの)、解けなければ別の表 (MF_TRUE_EXTRA に
 コンマ区切りで置き場を書く。箱詰めは analysis/packalns_20261225/bp_true.json の全探索の値) の値。
@@ -48,7 +48,10 @@ def judge(name, h, r):
     bad = []; st = str(r.get('status')).lower(); hs = h.get('status')
     tv = h.get('true') if hs == 'Optimal' else None
     if tv is None: tv = EXTRA.get(name)
-    ob, bd = r.get('objective'), r.get('bound')
+    sg = -1.0 if h.get('sense', 1) == -1 else 1.0  # 最大化は符号を反す (下界は上界になる)
+    neg = lambda v: None if v is None else sg * v
+    tv0 = tv; tv = neg(tv)
+    ob, bd = neg(r.get('objective')), neg(r.get('bound'))
     has_sol = st in ('optimal', 'time_limit', 'node_limit') and ob is not None
     t = lambda v: TOL * max(1.0, abs(v))
     if tv is not None:
@@ -58,10 +61,10 @@ def judge(name, h, r):
         if bd is not None and bd > tv + t(tv): bad.append('bound')
     elif hs == 'Infeasible' and has_sol: bad.append('infeas')
     if hs not in ('Optimal', 'Infeasible'):
-        hb, hi = h.get('bound'), h.get('objective')
+        hb, hi = neg(h.get('bound')), neg(h.get('objective'))
         if hb is not None and abs(hb) < 1e30 and has_sol and ob < hb - t(hb): bad.append('lt_hbound')
         if hi is not None and abs(hi) < 1e30:
             if bd is not None and bd > hi + t(hi): bad.append('gt_hinc')
             if st == 'optimal' and ob is not None and ob > hi + t(hi): bad.append('worse_hinc')
     known = tv is not None or hs == 'Infeasible'
-    return tv, known, bad
+    return tv0, known, bad

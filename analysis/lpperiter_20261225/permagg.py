@@ -5,7 +5,7 @@ R=collections.defaultdict(lambda:collections.defaultdict(dict))
 for l in open(sys.argv[1]):
     r=json.loads(l);p,k=r['problem'].rsplit('_p',1);x=r['result']
     t=gzip.open(f"logs/{r['tag']}_{r['problem']}_t{r['th']}_s{r['seed']}.log.gz",'rt').read();m=re.search(r'dual simplex iterations (\d+)',t)
-    R[p][int(k)][r['tag']]=(x.get('time'),int(m[1]) if m else 0,x.get('nodes'),x['status'],x.get('objective'))
+    R[p][int(k)]['def' if r['tag']=='rdef' else r['tag']]=(x.get('time'),int(m[1]) if m else 0,x.get('nodes'),x['status'],x.get('objective'))
 for p,v in R.items():
     print(p);L=[];I=[]
     for k,w in sorted(v.items()):
