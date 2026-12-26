@@ -837,6 +837,32 @@ pub(crate) fn objtarget_bounds() -> Option<(f64, f64)> {
     l.is_finite().then_some((l, s.best_z))
 }
 
+/// 試験用の時刻の揺らぎ (`ENOMOTO_T_MIP_JITTER="種,最大ミリ秒"`、既定で切): 解の公表・前処理の受け渡しなど `site` の所で、
+/// 半分の確率で 0〜最大ミリ秒眠る。時刻で結果が変わる所 (前処理中に見つかった解の扱いなど) を 4T の fuzz で早く出すためのもの。
+/// 付けなければ環境変数を 1 回読むだけで何もしない。初めて眠る前に `MIP_TJIT: on` を 1 行出す
+pub(crate) fn tjit(site: u64) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static CFG: std::sync::OnceLock<Option<(u64, u64)>> = std::sync::OnceLock::new();
+    static CNT: AtomicU64 = AtomicU64::new(0);
+    let Some((seed, max)) = *CFG.get_or_init(|| {
+        let v = std::env::var("ENOMOTO_T_MIP_JITTER").ok()?;
+        let (a, b) = v.split_once(',')?;
+        let c = (a.trim().parse::<u64>().ok()?, b.trim().parse::<u64>().ok()?);
+        eprintln!("MIP_TJIT: on (seed {}, up to {} ms)", c.0, c.1);
+        Some(c)
+    }) else {
+        return;
+    };
+    // splitmix64 で (種, 所, 何回目) から引く
+    let mut z = seed ^ site.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ CNT.fetch_add(1, Ordering::Relaxed).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^= z >> 31;
+    if z & 1 == 1 {
+        std::thread::sleep(std::time::Duration::from_millis((z >> 1) % (max + 1)));
+    }
+}
+
 /// 暫定解の記録 ([`RUN_STATS`])。最初のものだけを残す。
 /// 成分分解 ([`compsplit::try_solve`]) の成分の求解の中で受け取る `z` は成分の目的値なので、[`INC_TRACE`] の成分の表で全体の値
 /// (全成分の最良の和 + 定数) に直して記録し、全成分に解がそろうまでは記録しない (それまでは first_solution_* が成分の値になっていて、
@@ -850,6 +876,7 @@ pub(crate) fn record_incumbent(z: f64) {
 /// 成分分解の前に作られたものの値は全体の値なので、成分の表を通さずにそのまま記録する。今までは今の成分の値として表に入り、
 /// 全体の値が二重に足されて最適値より良い値が記録された (mzzv42z の 4T、analysis/mzzv42z_inc_20261219)
 pub(crate) fn record_incumbent_from(ctx: u64, z: f64) {
+    tjit(1);
     if ctx == INC_CTX_SUB {
         return;
     }
@@ -5738,7 +5765,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 eprintln!("MIP: stopped after the symmetry detection (ENOMOTO_MIP_DEBUG_STOP_AFTER_SYM, {:.2}s)", t_pre.elapsed().as_secs_f64());
                 std::process::exit(0);
             }
-            if !params.submip && params.restarts > 0 && !sym_restart {
+            if (!params.submip || subb::sub_tables()) && params.restarts > 0 && !sym_restart {
                 sym_of_reverify(&prob, &params);
             }
             // `ENOMOTO_MIP_DEPDROP=sa` (2026-12-21 に既定にした (利用者の承認)、analysis/slow_coll_20261219/neos-1324574.md。`=s` で前の既定): 対称性の検出の後に消す (対称性の生成元は列の置換なので、含意される行を消しても使える)
@@ -6022,7 +6049,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             if params.submip && debug_submip_components() && heuristics::SUBMIP_DEPTH.with(|d| d.get()) == 1 {
                 report_submip_components(p, "after presolve (no reduction)");
             }
-            if !params.submip && params.restarts > 0 {
+            if (!params.submip || subb::sub_tables()) && params.restarts > 0 {
                 sym_of_reverify(p, &params);
             }
             if outer_first(&params) && diag_predump_on() {

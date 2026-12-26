@@ -4007,6 +4007,15 @@ pub(super) struct TcQ {
     secs: f64,
 }
 
+/// `ENOMOTO_MIP_ORBROWS` (誤答の直しなので既定で使う、`=0` で前の形。analysis/packalns_20261225/): 動的なオービトープの固定で行の順を決めるのは
+/// 本物の分枝だけにする。引き継いだ固定 (`sym`: 被約費用・強分枝・LCG の締め付け) は、`TC` の `s` では鎖で子に渡り、[`flat_changes`] で
+/// 並びの後ろに新しい順につながる。親では先だった行が子では新しい分枝の行の後ろに回るので、親と子が別々の代表を残し、解の像が全て消える
+/// (fuzz_dw の種 1002458 で 525 の問題を 529 と答えた)。引き継いだ固定は定義域には入っているので、固定には今までどおり効く
+fn orders_orbitope_row(c: &BoundChange) -> bool {
+    static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    !c.sym || !*F.get_or_init(|| env_def!("ENOMOTO_MIP_ORBROWS", "1").is_some())
+}
+
 /// ノードの境界の変更の全部 (並び + 引き継ぎの鎖)。鎖がなければ並びをそのまま (写さない) 返す。`TC` の `s` で鎖に移した固定も、
 /// `b` と同じく伝播・オービトープ・木の中の再スタートの共通の境界などに見せるために使う (既定では鎖がないので今までと同じ)
 fn full_changes(n: &OpenNode) -> std::borrow::Cow<'_, [BoundChange]> {
@@ -4014,6 +4023,101 @@ fn full_changes(n: &OpenNode) -> std::borrow::Cow<'_, [BoundChange]> {
         std::borrow::Cow::Owned(flat_changes(n))
     } else {
         std::borrow::Cow::Borrowed(&n.changes)
+    }
+}
+
+/// オービトープごとの分枝した行 (分枝した順、[`orders_orbitope_row`])。`at(列)` は (オービトープ, 行)、`k` はオービトープの数
+fn branched_orbitope_rows(changes: &[BoundChange], at: impl Fn(usize) -> Option<(usize, usize)>, k: usize) -> Vec<Vec<usize>> {
+    let mut rows: Vec<Vec<usize>> = vec![Vec::new(); k];
+    for c in changes.iter().filter(|c| orders_orbitope_row(c)) {
+        if let Some((k, i)) = at(c.col) {
+            if !rows[k].contains(&i) {
+                rows[k].push(i);
+            }
+        }
+    }
+    rows
+}
+
+/// 検査 `ENOMOTO_MIP_ORBROWS_CHECK=1` (試験・fuzz のときだけ、解き方は変えない): 動的なオービトープの固定に使う行の順が、親のノードで使った順の
+/// 先頭からの続きになっているか。ノードは本物の分枝の並びで見分ける (最後の分枝を除いた並びが親)。違えば `MIP_ORBROWS_CHECK: BAD` を出す。
+/// 表は過程全体で 1 つ (ノードを渡し合うスレッドの間も調べる)
+mod orbrows_check {
+    use super::{BoundChange, MipProblem};
+    use crate::fixhash::HashMap;
+    use std::sync::Mutex;
+    static SEEN: Mutex<Option<HashMap<u64, Vec<Vec<usize>>>>> = Mutex::new(None);
+    /// 調べたノード・食い違い・親が表にないノードの数
+    static CNT: Mutex<[u64; 3]> = Mutex::new([0; 3]);
+
+    pub(super) fn on() -> bool {
+        static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *F.get_or_init(|| env_str!("ENOMOTO_MIP_ORBROWS_CHECK").is_some_and(|v| v != "0"))
+    }
+
+    pub(super) fn check(p: &MipProblem, orbs: &[crate::mip::symmetry::Orbitope], changes: &[BoundChange], rows: &[Vec<usize>]) {
+        let mix = |h: u64, x: u64| (h ^ x).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(29);
+        // 別の問題・再スタートの前後の表と混ざらないように、問題とオービトープの中身も鍵に入れる
+        let mut h = mix(p.n as u64, p.rows.len() as u64);
+        for j in 0..p.n {
+            h = mix(mix(mix(h, p.cost[j].to_bits()), p.col_lo[j].to_bits()), p.col_up[j].to_bits());
+        }
+        for j in orbs.iter().flat_map(|o| o.vars.iter().flatten()) {
+            h = mix(h, *j as u64);
+        }
+        let mut parent = None;
+        for c in changes.iter().filter(|c| !c.sym) {
+            parent = Some(h);
+            h = mix(mix(h, (c.col as u64) << 1 | c.upper as u64), c.value.to_bits());
+        }
+        let mut seen = SEEN.lock().unwrap();
+        let seen = seen.get_or_insert_with(Default::default);
+        let mut cnt = CNT.lock().unwrap();
+        if let Some(q) = parent {
+            cnt[0] += 1;
+            match seen.get(&q) {
+                Some(r) => {
+                    if let Some(k) = (0..rows.len()).find(|&k| !rows[k].starts_with(&r[k])) {
+                        cnt[1] += 1;
+                        if cnt[1] <= 5 {
+                            eprintln!("MIP_ORBROWS_CHECK: BAD orbitope {k}: parent rows {:?}, node rows {:?}", r[k], rows[k]);
+                        }
+                    }
+                }
+                None => cnt[2] += 1,
+            }
+        }
+        if cnt[0].is_power_of_two() {
+            eprintln!("MIP_ORBROWS_CHECK: {} checked, {} bad, {} without a known parent", cnt[0], cnt[1], cnt[2]);
+        }
+        seen.insert(h, rows.to_vec());
+    }
+}
+
+#[cfg(test)]
+mod orbrows_tests {
+    use super::*;
+
+    /// 親の行の順は子の行の順の先頭に一致しないといけない (分枝した行の順の辞書式の代表が親子で同じになる条件)。
+    /// 引き継ぎの鎖は並びの後ろに新しい順につながるので、鎖の固定の行を数えると崩れる (fuzz_dw の種 1002458 の節点 1357 と 1359 の形)
+    #[test]
+    fn inherited_fixings_do_not_reorder_orbitope_rows() {
+        let br = |col| BoundChange { col, upper: true, value: 0.0, sym: false };
+        let fx = |col| BoundChange { col, upper: true, value: 0.0, sym: true };
+        let node = |changes: Vec<BoundChange>, inh: Option<std::sync::Arc<InhChain>>| {
+            let snap = SnapNode { changes, lower_bound: 0.0, estimate: 0.0, depth: 0, branch: None, basis: None, cut_basis: None, dse: None, mem: 0, pbasis: None, changes_p: None, basis_p: None, inh, cwm: None };
+            snap.into_open()
+        };
+        let c1 = std::sync::Arc::new(InhChain { parent: None, fixes: vec![fx(11), fx(1)] });
+        let c2 = std::sync::Arc::new(InhChain { parent: Some(c1.clone()), fixes: vec![fx(7)] });
+        let parent = node(vec![br(15), br(14)], Some(c1));
+        let child = node(vec![br(15), br(14), br(9)], Some(c2));
+        let rows = |n: &OpenNode| branched_orbitope_rows(&full_changes(n), |j| Some((0, j)), 1).remove(0);
+        let (a, b) = (rows(&parent), rows(&child));
+        assert!(b.starts_with(&a), "{a:?} {b:?}");
+        assert_eq!(b, vec![15, 14, 9]);
+        // 鎖の固定そのものは定義域に入れるために残っている
+        assert_eq!(full_changes(&child).len(), 6);
     }
 }
 
@@ -5042,7 +5146,9 @@ fn memcap_judge(rss: f64, short: f64, long: f64, limit: f64, fr: &[f64; 3]) -> (
 }
 
 /// `ENOMOTO_MIP_MEMCAP` の見張りのスレッドを (まだなら) 立てる。プロセスが終わるまで回る。段階が上がると、次の順に減らす:
-/// 1. 返却済みの領域を OS に返す ([`crate::memguard::trim`]。道筋は変わらない)。0.5 秒と、かけた時間の 50 倍 (手間を 2% までに抑える) がたつまで次はしない
+/// 1. 返却済みの領域を OS に返す ([`crate::memguard::trim`]。道筋は変わらない)。段階 1 からのほか、使えるメモリの 1 割を越えて、前に返した後より
+///    2 割育ったときにも返す (スレッドごとの置き場に空きがたまる。splice1k1 の 4T では RSS 4.3 GB のうち使用中は約 2 GB)。かけた時間と返した分を
+///    取り直す時間の 50 倍 (手間を 2% までに抑える) と 0.5 秒がたつまで次はしない
 /// 2. 段階 2 から、根の FJ/Local-MIP のスレッドを止める ([`super::prechain::mem_shed`])。木の側は開いたノードの持ち物を捨てる ([`Solver::memcap_check`])
 /// 3. 段階 3 が 4 回続くか、次の 1 回までに使い切る勢いなら、求解を終わらせる ([`crate::cancel::set_mem_halt`])。FJ のスレッド・木の従がいる間は、
 ///    退くのを待つ ([`Solver::memcap_stop`]) 分だけ遅らせる (20 回)
@@ -5059,7 +5165,7 @@ pub(super) fn memcap_start() {
             let mut hist = std::collections::VecDeque::<(Instant, u64)>::new();
             let every = std::time::Duration::from_secs_f64(secs);
             let (mut trim_at, mut tick_at) = (Instant::now(), Instant::now());
-            let (mut high, mut limit) = (0u32, limit0);
+            let (mut high, mut limit, mut trimmed) = (0u32, limit0, 0u64);
             loop {
                 let t = Instant::now();
                 let Some(mut rss) = rss_bytes() else {
@@ -5082,14 +5188,20 @@ pub(super) fn memcap_start() {
                     memcap_judge(rss as f64, up(every), up(every * 4), limit, &fr)
                 };
                 let (mut lv, mut now) = judge(rss);
-                if lv >= 1 && on && t >= trim_at {
+                // 使えるメモリの 1 割を越えたら、前に返した後より 2 割育つたびに空きを返す (段階 1 からは育ちを見ない)
+                let grown = tick && rss as f64 > 0.1 * limit && rss as f64 > 1.2 * trimmed as f64;
+                if (lv >= 1 || grown) && on && t >= trim_at {
                     crate::memguard::trim();
                     let t1 = Instant::now();
-                    trim_at = t1 + ((t1 - t) * 50).max(every);
+                    let mut cost = t1 - t;
                     if let Some(r) = rss_bytes() {
+                        // 返した分は、また使うときに OS から取り直す手間がかかる (1 GB に約 0.25 秒と見る)
+                        cost += std::time::Duration::from_secs_f64(rss.saturating_sub(r) as f64 / 4e9);
                         rss = r;
                         (lv, now) = judge(rss);
                     }
+                    trimmed = rss;
+                    trim_at = t1 + (cost * 50).max(every);
                 }
                 hist.push_back((t, rss));
                 if tick || lv >= 2 {
@@ -7710,6 +7822,7 @@ impl Portfolio {
     /// 目的値 `z` (刈りに使う値、漏れの見積りが入りうる) と、同じ解の見積りのない目的値 `raw` (c^T x) を知らせる
     pub(crate) fn publish_raw(&self, z: f64, raw: f64) {
         use std::sync::atomic::Ordering;
+        super::tjit(2);
         let mut pair = self.best_pair.lock().unwrap();
         if z < f64::from_bits(self.best.load(Ordering::Acquire)) {
             self.best.store(z.to_bits(), Ordering::Release);
@@ -13464,6 +13577,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// 解 `x` (整数列は丸める) を暫定解として試す。採用したら真。
     pub(super) fn try_incumbent(&mut self, mut x: Vec<f64>) -> bool {
+        super::tjit(3);
         // 試作 `ENOMOTO_MIP_TUBR` の `l`・`s`: I' が丸めで行に反するなら、I' 以外を固定した繊維の LP で I' を整数の頂点にする
         if tubr_on() {
             if let Some(y) = self.tubr_lift(&x) {
@@ -35541,14 +35655,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let check_others = env_str!("ENOMOTO_MIP_ORBITOPE_IGNORE_OTHERS").is_none();
         // オービトープごとの分枝した行 (分枝した順)
         let subs: Vec<super::symmetry::Orbitope> = if dynamic {
-            let mut rows: Vec<Vec<usize>> = vec![Vec::new(); orbs.len()];
+            let rows = branched_orbitope_rows(changes, |j| self.orb_col.get(&j).copied(), orbs.len());
+            if orbrows_check::on() {
+                orbrows_check::check(self.p, &orbs, changes, &rows);
+            }
             let mut broken = vec![false; orbs.len()];
             for c in changes {
-                if let Some(&(k, i)) = self.orb_col.get(&c.col) {
-                    if !rows[k].contains(&i) {
-                        rows[k].push(i);
-                    }
-                }
                 if check_others {
                     for (k, o) in others.iter().enumerate() {
                         if o.contains(&c.col) {
@@ -35588,7 +35700,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     match super::symmetry::orbitopal_fixing(o, &self.dom.lo, &self.dom.up) {
                         None => return false,
                         Some(f) => {
-                            let reason_ok = with_reason && (!dynamic || o.static_pp);
+                            // 再スタートで消えた列があると、固定は代入の式の列の境界にも頼る。理由の組 (成分の列だけ) に入らないので理由を付けない
+                            let reason_ok = with_reason && (!dynamic || o.static_pp) && !o.has_hidden();
                             // 全体の組 (大きい) は小さい組で導けない固定のときだけ作る
                             let mut all: Option<Option<Vec<(usize, bool)>>> = None;
                             for (j, v) in f {
@@ -41965,6 +42078,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 締めた列の数を返す。
     fn tighten_by_open_nodes(&mut self, plunge: Option<&OpenNode>) -> usize {
         let p = self.p;
+        // 対称性の表があるときは使わない: 開いたノードは古い木の行の順で選んだ代表に寄っていて、
+        // 別の順で始まる再スタートの後の木へ持ち越すと、その木の代表を切りうる (analysis/packalns_20261225/)
+        if !self.orbitopes.is_empty() || !self.of_gens.gens.is_empty() {
+            return 0;
+        }
         let nodes: Vec<&OpenNode> = self.queue.iter().chain(plunge).collect();
         if nodes.is_empty() {
             return 0;
@@ -42188,6 +42306,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// ([`OpenNode::changes`]) だけ (HiGHS はノードの伝播の結果も持つ)。手間は変更の総数に比例する
     fn tc_open_tighten(&mut self, plunge: Option<&OpenNode>) -> bool {
         let p = self.p;
+        // 対称性の表があるときは使わない: 開いたノードは古い木の行の順で選んだ代表に寄っていて、
+        // 別の順で始まる再スタートの後の木へ持ち越すと、その木の代表を切りうる (analysis/packalns_20261225/)
+        if !self.orbitopes.is_empty() || !self.of_gens.gens.is_empty() {
+            return false;
+        }
         let u = self.prune_limit();
         if !u.is_finite() {
             return false;
