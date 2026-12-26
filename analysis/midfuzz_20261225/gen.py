@@ -15,7 +15,7 @@ INF = highspy.kHighsInf
 
 
 class M:
-    def __init__(s, name): s.name, s.lb, s.ub, s.c, s.it, s.rows = name, [], [], [], [], []
+    def __init__(s, name): s.name, s.lb, s.ub, s.c, s.it, s.rows, s.bp = name, [], [], [], [], [], []  # bp: 普通の箱詰めの成分 (大きさ, 容量) の並び (truth_bp.py 用)
     def var(s, lb=0, ub=1, c=0.0, integer=True):
         s.lb.append(lb); s.ub.append(ub); s.c.append(c); s.it.append(integer); return len(s.c) - 1
     def row(s, terms, lo=-INF, hi=INF): s.rows.append((terms, lo, hi))
@@ -50,7 +50,7 @@ def ffd(sz, cap):
 def bp(g, f):
     n = g.randint(25, 45); cap = g.choice([1000, 10000, 100000]); a, b = g.choice([(.2, .65), (.1, .5), (.05, .35), (.25, .5)])
     sz = [g.randint(int(a * cap), int(b * cap)) for _ in range(n)]; K = ffd(sz, cap)
-    m = M('bp'); y = [m.var(c=1) for _ in range(K)]; x = [[m.var() for _ in range(K)] for _ in range(n)]
+    m = M('bp'); m.bp.append((sz, cap)); y = [m.var(c=1) for _ in range(K)]; x = [[m.var() for _ in range(K)] for _ in range(n)]
     for i in range(n): m.row([(x[i][k], 1) for k in range(K)], 1, 1)
     for k in range(K): m.row([(x[i][k], sz[i]) for i in range(n)] + [(y[k], -cap)], hi=0)
     return m
@@ -62,7 +62,7 @@ def bp2(g, f):
         n = g.randint(30, 45); cap = g.choice([10000, 30000, 100000]); a, b = g.choice([(.2, .65), (.1, .5), (.05, .35), (.25, .5)])
         sz = [g.randint(int(a * cap), int(b * cap)) for _ in range(n)]; K = ffd(sz, cap)
         if K > -(-sum(sz) // cap): break
-    m = M('bp2'); y = [m.var(c=1) for _ in range(K)]; x = [[m.var() for _ in range(K)] for _ in range(n)]
+    m = M('bp2'); m.bp.append((sz, cap)); y = [m.var(c=1) for _ in range(K)]; x = [[m.var() for _ in range(K)] for _ in range(n)]
     for i in range(n): m.row([(x[i][k], 1) for k in range(K)], 1, 1)
     for k in range(K): m.row([(x[i][k], sz[i]) for i in range(n)] + [(y[k], -cap)], hi=0)
     return m
@@ -170,6 +170,7 @@ def _bp2sz(g, lo, hi):
 
 
 def _bpblock(m, sz, cap, K, over=None):
+    if not over: m.bp.append((sz, cap))
     y = [m.var(c=1) for _ in range(K)]; x = [[m.var() for _ in range(K)] for _ in range(len(sz))]
     o = [m.var(0, over[0], over[1], False) for _ in range(K)] if over else None
     for i in range(len(sz)): m.row([(x[i][k], 1) for k in range(K)], 1, 1)
@@ -185,7 +186,7 @@ def bpc(g, f):
 
 def bpo(g, f):
     """対称性 × 連続列: bp2 型に、箱ごとの連続のはみ出し o (上限は容量の 5〜15%、単価は 1 箱の 1.5〜3 倍/容量) を足す。"""
-    sz, cap, K = _bp2sz(g, 22, 32); m = M('bpo')
+    sz, cap, K = _bp2sz(g, 16, 24); m = M('bpo')
     _bpblock(m, sz, cap, K, (int(cap * g.uniform(.05, .15)), round(g.uniform(1.5, 3) / cap, 9)))
     return m
 
@@ -197,7 +198,7 @@ def bpi(g, f):
         s = [g.randint(int(a * cap), int(b * cap)) for _ in range(T)]; d = [g.randint(1, 4) for _ in range(T)]
         sz = [s[t] for t in range(T) for _ in range(d[t])]; K = ffd(sz, cap)
         if K > -(-sum(sz) // cap) and 25 <= len(sz) <= 50: break
-    m = M('bpi'); y = [m.var(c=1) for _ in range(K)]; x = [[m.var(0, d[t]) for _ in range(K)] for t in range(T)]
+    m = M('bpi'); m.bp.append((sz, cap)); y = [m.var(c=1) for _ in range(K)]; x = [[m.var(0, d[t]) for _ in range(K)] for t in range(T)]
     for t in range(T): m.row([(x[t][k], 1) for k in range(K)], d[t], d[t])
     for k in range(K): m.row([(x[t][k], s[t]) for t in range(T)] + [(y[k], -cap)], hi=0)
     return m
@@ -230,7 +231,7 @@ def mkpd(g, f):
 
 def cfls(g, f):
     """対称性 × 連続列 × 再スタート: 同じ場所・同じ費用の施設を 2〜4 個ずつ置き、客の割り当ては連続 (分けてよい)。"""
-    L = g.randint(6, 10); C = g.randint(50, 90)
+    L = g.randint(8, 14); C = g.randint(70, 120)
     P = [(g.random(), g.random()) for _ in range(L + C)]; d = [g.randint(5, 35) for _ in range(C)]
     loc = [(l, cp, fc) for l in range(L) for cp, fc, k in [(g.randint(80, 220), g.randint(300, 900), g.randint(2, 4))] for _ in range(k)]  # 同じ場所の施設は容量・費用も同じ
     while sum(c for _, c, _ in loc) < 1.3 * sum(d): loc = [(l, int(c * 1.2) + 1, fc) for l, c, fc in loc]
