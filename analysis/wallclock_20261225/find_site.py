@@ -1,10 +1,11 @@
 """道筋を変えた時計の読みの行を二分で探す: python3 find_site.py <作業木 (行番地つき)> <shim.so> <置き場> <問題> <scale> [--wall 90]
 1 回目に CLKF_REC で読みの番地を集め、addr2line で src の行にまとめる。その行の集まりだけ時計を scale 倍にして解き、最初の違いの行番号が
-全体を変えたときと同じ所に出る最小の集まり (1 行ずつ) を探す。結果は標準出力 1 行ずつ。"""
+全体を変えたときと同じ所に出る最小の集まり (1 行ずつ) を探す。結果は標準出力 1 行ずつ。
+--same: 普段の速さどうしでも揺れる問題用。その行だけ時計を scale 倍 (0.001 = ほぼ止める) にすると、全体を変えたときと同じになる最小の集まりを探す (半分ずつ 2 本並べて解く)。"""
 import argparse,re,subprocess,sys
 from pathlib import Path
 D=Path(__file__).resolve().parent; MAIN=D.parents[1]
-a=argparse.ArgumentParser(); [a.add_argument(x) for x in ('wt','shim','out','p','scale')]; a.add_argument('--wall',type=float,default=90); a.add_argument('--tl',type=float,default=300); A=a.parse_args(); av=sys.argv; sys.argv=['x']
+a=argparse.ArgumentParser(); [a.add_argument(x) for x in ('wt','shim','out','p','scale')]; a.add_argument('--wall',type=float,default=90); a.add_argument('--tl',type=float,default=300); a.add_argument('--same',action='store_true'); A=a.parse_args(); av=sys.argv; sys.argv=['x']
 sys.path[:0]=[str(D),str(Path(A.wt)/'scripts')]
 import run_clock as rc, run_miplib_benchmark as rb
 from recmp_lib import lines,first,SK
@@ -38,9 +39,18 @@ L=sorted(site); print('   読みの行',len(L),flush=True)
 def test(S,i,_n=[0]):
     _n[0]+=1; f=out/f'{A.p}_{A.scale}_s{_n[0]}.txt'; f.write_text('\n'.join(x for s in S for x in site[s]))
     v=go(f'_s{_n[0]}',A.scale,CLKF_SITES=str(f)); j=first(base[:i+1],v[:i+1]); return j is not None
+if A.same: # full と同じになるか (違いの所まで進んでいること)
+    def test(S,i,_n=[0]):
+        _n[0]+=1; k=_n[0]; f=out/f'{A.p}_{A.scale}_s{k}.txt'; f.write_text('\n'.join(x for s in S for x in site[s]))
+        v=go(f'_s{k}',A.scale,CLKF_SITES=str(f)); r=len(v)>i and first(full[:i+1],v[:i+1]) is None; print('   試し',k,len(S),r,S[:3] if len(S)<4 else '',flush=True); return r
 def find(S,i):
     while len(S)>1:
         h=S[:len(S)//2]
+        if A.same:
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(2) as ex: a,b=ex.map(lambda q:test(q,i),(h,S[len(S)//2:]))
+            if a==b: print('   両方',a); return S
+            S=h if a else S[len(S)//2:]; continue
         if test(h,i): S=h
         elif test(S[len(S)//2:],i): S=S[len(S)//2:]
         else: return S # 組で初めて起きる
