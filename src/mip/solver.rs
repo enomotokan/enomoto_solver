@@ -16481,11 +16481,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     /// LP 解の整数列を丸めた点を試し、行で少しはみ出るなら整数を固定して連続部分を LP で解き直す。
     pub(super) fn try_lp_solution(&mut self) -> bool {
+        self.try_lp_solution_ex().0
+    }
+
+    /// [`Self::try_lp_solution`] と同じ。返り値の 2 つ目は、LP の値が検査に落ちて連続列を解き直したか (試作 `ENOMOTO_MIP_DIVEINT` の手間の数え)
+    pub(super) fn try_lp_solution_ex(&mut self) -> (bool, bool) {
         if self.try_incumbent(self.lp.col_values()) {
-            return true;
+            return (true, false);
         }
         if !self.p.is_int.iter().any(|&b| !b) {
-            return false;
+            return (false, false);
         }
         // 整数を固定して連続変数を解き直す (`try_incumbent` が偽なら LP には触れていないので、LP の値は上と同じ)
         // `ENOMOTO_MIP_UNIFY_FIX` の `t`: [`Self::with_fixed_int_lp`] で解く (元の費用で解き、反復を累計に入れない。連続列はノードの境界のまま)
@@ -16493,7 +16498,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let x = self.lp.col_values();
             let cost = self.lp.costs();
             let (_, _, ok) = self.with_fixed_int_lp(&x, true, cost, |s, j| s.lp.col_bounds(j), self.deadline, None, |s, y| s.try_incumbent(y));
-            return ok.unwrap_or(false);
+            return (ok.unwrap_or(false), true);
         }
         let saved = self.lp.save_state();
         for j in 0..self.p.n {
@@ -16508,7 +16513,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.try_incumbent(y)
         };
         self.lp.restore_state(&saved);
-        ok
+        (ok, true)
     }
 
     /// 試作 `ENOMOTO_MIP_TUBR` (analysis/tubr_20261112.md): ノードの分数の整数列 `frac` から I' (分枝しなくてよい整数列、
