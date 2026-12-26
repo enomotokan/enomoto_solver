@@ -331,11 +331,71 @@ def dwb(g, f, v=None):
     return m
 
 
+# ---- ENOMOTO_MIP_IMPLBTOL の検査用 (WIDECOEF の案、2026-12-26): 目的に連続列が 2 本以上あり、整数の係数の行 z >= Σ a x で下から押さえられる形
+def ibf(g, f):
+    """工場ごとの最小最大の和: min Σ w_k z_k。仕事を工場 k とその中の機械へ割り当て、z_k >= 各機械の負荷。w は 1〜5、工場 2〜4、機械は各 2〜3"""
+    F = g.randint(2, 4); Mk = [g.randint(2, 3) for _ in range(F)]; n = g.randint(8, 14); p = [g.randint(5, 60) for _ in range(n)]
+    m = M('ibf'); z = [m.var(0, INF, g.randint(1, 5), False) for _ in range(F)]
+    x = [[[m.var() for _ in range(Mk[k])] for k in range(F)] for _ in range(n)]
+    for j in range(n): m.row([(x[j][k][i], 1) for k in range(F) for i in range(Mk[k])], 1, 1)
+    for k in range(F):
+        for i in range(Mk[k]): m.row([(x[j][k][i], p[j]) for j in range(n)] + [(z[k], -1)], hi=0)
+    for k in range(F): m.row([(x[j][k][i], 1) for j in range(n) for i in range(Mk[k])], lo=1)  # どの工場も 1 つは仕事を持つ
+    return m
+
+
+def ibd(g, f):
+    """最大と最小の差: min zmax − zmin。各機械の負荷を zmin 以上 zmax 以下に (2 本の向きが逆)。機械 3〜5"""
+    K = g.randint(3, 5); n = g.randint(8, 16); p = [g.randint(5, 60) for _ in range(n)]
+    m = M('ibd'); zx = m.var(0, INF, 1, False); zn = m.var(0, INF, -1, False); x = [[m.var() for _ in range(K)] for _ in range(n)]
+    for j in range(n): m.row([(x[j][k], 1) for k in range(K)], 1, 1)
+    for k in range(K):
+        m.row([(x[j][k], p[j]) for j in range(n)] + [(zx, -1)], hi=0); m.row([(x[j][k], p[j]) for j in range(n)] + [(zn, -1)], lo=0)
+    return m
+
+
+def ibt(g, f):
+    """遅れの和: min Σ w_j T_j。1 台の機械、時刻の番号つきの 0/1 (x_jt = 仕事 j を t に始める)。T_j >= Σ_t (t + p_j − d_j) x_jt、T_j >= 0 (連続)"""
+    n = g.randint(5, 8); p = [g.randint(1, 6) for _ in range(n)]; H = sum(p); d = [g.randint(p[j], max(p[j], int(H * 0.7))) for j in range(n)]
+    m = M('ibt'); T = [m.var(0, INF, g.randint(1, 5), False) for _ in range(n)]
+    x = [[m.var() for _ in range(H - p[j] + 1)] for j in range(n)]
+    for j in range(n):
+        m.row([(x[j][t], 1) for t in range(H - p[j] + 1)], 1, 1)
+        m.row([(x[j][t], t + p[j] - d[j]) for t in range(H - p[j] + 1) if t + p[j] - d[j]] + [(T[j], -1)], hi=0)
+    for t in range(H): m.row([(x[j][u], 1) for j in range(n) for u in range(max(0, t - p[j] + 1), min(t, H - p[j]) + 1)], hi=1)
+    return m
+
+
+def ibc(g, f):
+    """最小最大 + 整数の費用: min 10 z + Σ c x (rcmax に割り当ての費用を足す)。機械 3〜5、処理時間は機械ごと"""
+    K = g.randint(3, 5); n = g.randint(8, 16)
+    m = M('ibc'); z = m.var(0, INF, 10, False); x = [[m.var(c=g.randint(0, 9)) for _ in range(K)] for _ in range(n)]
+    pt = [[g.randint(5, 60) for _ in range(K)] for _ in range(n)]
+    for j in range(n): m.row([(x[j][k], 1) for k in range(K)], 1, 1)
+    for k in range(K): m.row([(x[j][k], pt[j][k]) for j in range(n)] + [(z, -1)], hi=0)
+    return m
+
+
+def ibe(g, f, v=None):
+    """端数つき (正しさの本命): ちょうど等分できる重さを K 台に分ける min 10 z + Σ c x。z の下限 (v 偶数) か 1 本の行 (v 奇数) に base + δ の本物の端数。
+    δ は 0.5・1/3・1e-3〜1e-6。目的の定数 −10 base で値を 0 近くに打ち消す (z を整数と取り違えると 10 ずれる)。c は 0/1"""
+    K = g.randint(2, 4); mm = g.randint(3, 6); base = g.randint(50, 2000); dl = g.choice([0.5, 1 / 3, 1e-3, 1e-4, 1e-5, 1e-6]); w = []
+    for _ in range(K):
+        c = sorted(g.sample(range(base // (4 * mm), base - base // (4 * mm)), mm - 1)); w += [b - a for a, b in zip([0] + c, c + [base])]
+    g.shuffle(w); n = len(w)
+    m = M('ibe'); m.off = -10.0 * base; z = m.var(base + dl if v % 2 == 0 else 0, INF, 10, False)
+    x = [[m.var(c=g.choice([0, 0, 1])) for _ in range(K)] for _ in range(n)]
+    for j in range(n): m.row([(x[j][k], 1) for k in range(K)], 1, 1)
+    for k in range(K): m.row([(x[j][k], w[j]) for j in range(n)] + [(z, -1)], hi=0)
+    if v % 2: m.row([(z, 1)], lo=base + dl)
+    return m
+
+
 T = dict(bp=bp, bp2=bp2, gapi=lambda g, f: gap(g, f, True), gapu=lambda g, f: gap(g, f, False), col=col,
          pcmax=lambda g, f: cmax(g, f, True), rcmax=lambda g, f: cmax(g, f, False), cfl=cfl, mkp=mkp, fcnf=fcnf, seq=seq,
-         bpc=bpc, bpo=bpo, bpi=bpi, bpp=bpp, mkpd=mkpd, cfls=cfls, mmx=mmx, mmo=None, dwb=None)
+         bpc=bpc, bpo=bpo, bpi=bpi, bpp=bpp, mkpd=mkpd, cfls=cfls, mmx=mmx, mmo=None, dwb=None, ibf=ibf, ibd=ibd, ibt=ibt, ibc=ibc, ibe=None)
 if __name__ == '__main__':
     D = Path(sys.argv[1]); D.mkdir(parents=True, exist_ok=True); t = sys.argv[2]; s0, k = int(sys.argv[3]), int(sys.argv[4])
     f = int(sys.argv[5]) if len(sys.argv) > 5 else 1
     for s in range(s0, s0 + k):
-        (mmo(random.Random(f'{t}{s}'), f, s % 6) if t == 'mmo' else dwb(random.Random(f'{t}{s}'), f, s % 6) if t == 'dwb' else T[t](random.Random(f'{t}{s}'), f)).write(D / f'{t}_{s}.mps'); print(f'{t}_{s}')
+        (mmo(random.Random(f'{t}{s}'), f, s % 6) if t == 'mmo' else dwb(random.Random(f'{t}{s}'), f, s % 6) if t == 'dwb' else ibe(random.Random(f'{t}{s}'), f, s) if t == 'ibe' else T[t](random.Random(f'{t}{s}'), f)).write(D / f'{t}_{s}.mps'); print(f'{t}_{s}')
