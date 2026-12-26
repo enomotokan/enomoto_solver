@@ -4709,7 +4709,10 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
     let _prechain = Disarm(outer_first(&params) && prechain::on());
     // 試作 `ENOMOTO_MIP_ROOTRESTART2`: 1 スレッドの決定的な時計の起点と時間の上限 ([`solver::rr2_arm`])
     if outer_first(&params) {
-        solver::rr2_arm(params.time_limit);
+        // 上限は元の時間の上限 (`tl_base`)。`time_limit` はここまでにかかった壁時計の秒 (問題の組み立て、同型の行・列をまとめる段) を引いた残りで、
+        // 手間の残り ([`solver::det1t_left`]) と、そこから決まる量 (根の発見法の枠・成分の基準) が 1 スレッドでも走りごとに変わっていた
+        // (physiciansched6-2・uccase12、analysis/wallclock_20261225)。期限は今までどおり `time_limit` の壁時計で守る
+        solver::rr2_arm(if params.tl_base.is_finite() { params.tl_base } else { params.time_limit });
     }
     if _prechain.0 {
         prechain::arm(params.threads, params.time_limit, params.frac_tl(), params.verbose, params.seed);
@@ -7029,16 +7032,22 @@ fn rowdom(p: MipProblem, mode: &str, _verbose: bool) -> MipProblem {
             why = Some("the presolve stop or deadline");
         } else if done == 0.0 {
             t_run = std::time::Instant::now();
-            let spt = premarg::secs_per_tick();
-            est_secs = spt.map(|s| est * wpre * s);
-            if est_secs.zip(presolve_secs_left()).is_some_and(|(e, left)| e > left) {
+            let el = premarg::expect_left(est * wpre);
+            est_secs = el.map(|e| e.0);
+            if el.is_some_and(|(e, left)| e > left) {
                 why = Some("the expected seconds exceed the presolve time left");
             } else if est > 0.0 && marg.is_some_and(|m| gain_ub / (est * wpre) < m) {
                 why = Some("the efficiency bound is below the presolve marginal efficiency");
             }
         } else {
-            let el = t_run.elapsed().as_secs_f64();
-            if presolve_secs_left().is_some_and(|left| el * ((est - done).max(0.0) / done) > left) {
+            // 1 スレッドの手間の時計では、残りの見込みも手間の秒で数える (壁時計の期限は上の `presolve_stop` が守る)
+            let over = if solver::rr2_det() {
+                premarg::work_left().is_some_and(|left| (est - done).max(0.0) * wpre * 1e-9 > left)
+            } else {
+                let el = t_run.elapsed().as_secs_f64();
+                presolve_secs_left().is_some_and(|left| el * ((est - done).max(0.0) / done) > left)
+            };
+            if over {
                 why = Some("the projected seconds exceed the presolve time left");
             }
         }
@@ -11667,7 +11676,8 @@ fn tighten_vubs(prob: &mut MipProblem, verbose: bool) -> Option<usize> {
     let (mut k, mut solved) = (0usize, 0usize);
     'cols: for &j in &list {
         for up in [false, true] {
-            if std::time::Instant::now() > deadline {
+            crate::mip::dyncount_pre::wall(crate::mip::dyncount_pre::K::TIGHTEN_VUBS_TIME, t0, Some(deadline), std::time::Instant::now() > deadline);
+        if std::time::Instant::now() > deadline {
                 break 'cols;
             }
             c[j] = if up { -1.0 } else { 1.0 };

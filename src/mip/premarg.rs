@@ -34,6 +34,24 @@ pub(crate) fn secs_per_tick() -> Option<f64> {
     })
 }
 
+/// 見込みの手間 `est` にかかる秒と、前処理に残っている秒 (`(見込み, 残り)`。記録していない・期限がないなら `None`)。前者が後者を超える段は始めない。
+/// 1 スレッドの手間の時計 ([`super::solver::rr2_det`]) では、どちらも手間の秒 (手間 × 1e-9) で数える。測った秒 ([`secs_per_tick`]) だと、
+/// neos-4647030-tutaki 1T の ROWDOM (見込み 650 秒、残り 276 秒) を始めるかどうかが台の速さで変わり、前処理の後の問題が変わった
+/// (analysis/wallclock_20261225)。ほか (4T) は測った手間あたりの秒と壁時計の残り
+pub(crate) fn expect_left(est: f64) -> Option<(f64, f64)> {
+    let spt = secs_per_tick()?;
+    if super::solver::rr2_det() {
+        return Some((est * 1e-9, work_left()?));
+    }
+    Some((est * spt, super::presolve_secs_left()?))
+}
+
+/// 1 スレッドの手間の時計で数えた残りの秒 (求解の上限と、サブ MIP などの手間の期限の近い方。どちらもなければ `None`)
+pub(crate) fn work_left() -> Option<f64> {
+    let l = super::solver::det1t_left().unwrap_or(f64::INFINITY).min(crate::ticks::left() * 1e-9);
+    l.is_finite().then_some(l)
+}
+
 /// 段を打ち切る基準の効率: 限界の効率 ([`marginal`])。成果を出した記録がなければ、前処理の始めからの平均の効率
 /// (外した非零 ÷ 手間、`nnz` は今の非零の数) に戻る (`ENOMOTO_MIP_FACTOR` の [`super::factor_step`] と同じ決め方)。どちらもなければ `None`
 pub(crate) fn limit(nnz: usize) -> Option<f64> {

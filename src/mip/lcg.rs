@@ -3066,6 +3066,8 @@ impl Engine {
         let mut pend_node = false;
         let mut conf_node = false;
         let mut last = std::time::Instant::now();
+        // 診断 `ENOMOTO_MIP_DYNCOUNT`: 秒の期限で止まったか
+        let mut wall_hit = false;
         // 試作 `LCGSYM` の `i`: 写しの節の溜めが見終えた記録の位置 (後戻りで `prop_pos` とともに下げる)
         let mut ipos = prop_pos;
         'main: loop {
@@ -3078,6 +3080,7 @@ impl Engine {
                 || prm.deadline.is_some_and(|dl| now >= dl)
                 || wall_net.get().is_some_and(|w| now >= w)
             {
+                wall_hit = !(used() > prm.budget_ticks) && !prm.stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed));
                 out.end = End::Timeout;
                 break 'main;
             }
@@ -3113,6 +3116,7 @@ impl Engine {
                     Some(true) => {}
                     Some(false) => break 'prop Some(Start::Src),
                     None => {
+                        wall_hit = !(used() > prm.budget_ticks) && !prm.stop.is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed));
                         out.end = End::Timeout;
                         out.prop_halts += 1;
                         out.max_step = out.max_step.max(last.elapsed().as_secs_f64());
@@ -4285,6 +4289,11 @@ impl Engine {
             } else {
                 d.tighten_lower(p, j, v);
             }
+        }
+        {
+            use super::dyncount_pre as dc;
+            // 壁時計の期限 (`prm.deadline` は手間の予算の 10 倍の安全網か求解の期限) に掛かったか
+            dc::wall(dc::K::LCG_WALL, t_run, prm.deadline.or(wall_net.get()), wall_hit);
         }
         if out.end == End::Closed {
             under = Under::Unsat { core: Vec::new(), cutoff: obj_dep.then_some(host.limit().min(cutoff)) };
