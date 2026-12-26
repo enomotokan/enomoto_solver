@@ -13521,8 +13521,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// 大域の境界を締める ([`super::domain::Domain::tighten_global`])。前は締まったら中央の知識の倉庫 (`know`、2026-12-13 に外した) にも札つきで写していた
+    #[track_caller]
     pub(super) fn tighten_global_here(&mut self, j: usize, upper: bool, v: f64) {
         let p = self.p;
+        // 診断 `ENOMOTO_MIP_SYMBRK_DIAG` ([`super::symbrk`])
+        if super::symbrk::on() && !self.params.submip {
+            super::symbrk::note(j, upper, v, std::panic::Location::caller(), self.nodes > 0, false);
+        }
         self.dom.tighten_global(p, j, upper, v);
     }
 
@@ -43599,7 +43604,17 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 eprintln!("MIP: OBJUB: restart {}: the objective is bounded by the solution value {z:.10e}", self.params.restarts + 1);
             }
         }
+        // 診断 `ENOMOTO_MIP_SYMBRK_DIAG` ([`super::symbrk`]): 固定の出どころと、対称性の軌道で広げたときの数
+        if super::symbrk::on() && !self.params.submip {
+            let gens = super::SYM_OF_GENS.with(|t| t.borrow().as_ref().map(|g| (**g).clone())).unwrap_or_default();
+            let sym = [super::SYM_LEX_GENS.with(|t| t.borrow().as_ref().map_or(0, |g| g.len())), super::ORBITOPES.with(|t| t.borrow().as_ref().map_or(0, |g| g.len()))];
+            super::symbrk::dump(p, &glo, &gup, &gens, sym, self.params.restarts as usize + 1, self.nodes as usize);
+        }
         let mut newp = MipProblem::from_rows(glo, gup, p.cost.clone(), p.offset, p.sense_sign, p.is_int.clone(), rows, row_lo, row_up);
+        if super::symbrk::on() && !self.params.submip {
+            let gens = super::SYM_OF_GENS.with(|t| t.borrow().as_ref().map(|g| (**g).clone())).unwrap_or_default();
+            super::symbrk::passed(p, &newp, &gens);
+        }
         // 試作 `ENOMOTO_MIP_RSTLOOSE` の `i` ([`rstloose`]): プロービングを回すときも含意を渡す (プロービングはそこから足していく)
         if rstloose('i') && !self.params.submip {
             newp.conflict_edges = p.conflict_edges.clone();
@@ -46859,6 +46874,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         self.pool_stats[2] += pulled.len() as u64;
         for (j, upper, v) in pulled {
+            if super::symbrk::on() && !self.params.submip {
+                super::symbrk::note(j, upper, v, std::panic::Location::caller(), false, true);
+            }
             self.dom.tighten_global(self.p, j, upper, v);
         }
     }
