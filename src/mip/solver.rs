@@ -14030,7 +14030,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                 self.deadline
                             };
                             let r = {
-                                // 試作 `ENOMOTO_MIP_POLISH_KEEP`: 基底の行が今の LP の行と同じ数のときだけ、カットの行の中身を渡す
+                                // `ENOMOTO_MIP_POLISH_KEEP`: 基底の行が今の LP の行と同じ数のときだけ、カットの行の中身を渡す
                                 let lp = &self.lp;
                                 let same = b.as_ref().is_some_and(|b| b.row.len() == lp.num_rows());
                                 let cut_row = |i: usize| lp.row(i);

@@ -2748,16 +2748,16 @@ pub(super) fn polish_iter_cap(rows: usize, cols: usize) -> u64 {
     (tunable!("ENOMOTO_T_MIP_G5SEQ_C", 0.5, f64) * (rows + cols) as f64).max(100.0) as u64
 }
 
-/// 試作 `ENOMOTO_MIP_POLISH_KEEP=1` (既定は切、利用者の了解 2026-12-25、analysis/unowned_20261225 の 7 節): 温めた研磨の LP に、固定した整数列を
+/// `ENOMOTO_MIP_POLISH_KEEP` (**2026-12-26 に既定化**、既定 `w`、`=0`・`off` で前の形。analysis/unowned_20261225 の 7 節): 温めた研磨の LP に、固定した整数列を
 /// 基底に残したまま渡す ([`polish_keep_basis`])
 pub(super) fn polish_keep_on() -> bool {
-    env_def!("ENOMOTO_MIP_POLISH_KEEP", "0").is_some_and(|v| v != "0")
+    env_def!("ENOMOTO_MIP_POLISH_KEEP", "w").is_some_and(|v| v != "0")
 }
 
 /// [`polish_keep_on`] の値の `w`: 温めた研磨を反復の決め打ちの上限でなく、使った手間が冷たく解く手間に着いたら止める
 /// ([`crate::simplex::slope_intercept_dual::ExtRace`])。偽は今の上限
 fn polish_race_on() -> bool {
-    env_def!("ENOMOTO_MIP_POLISH_KEEP", "0").is_some_and(|v| v.contains('w'))
+    env_def!("ENOMOTO_MIP_POLISH_KEEP", "w").is_some_and(|v| v.contains('w'))
 }
 
 thread_local! {
@@ -2822,7 +2822,7 @@ pub(super) fn polish_in_problem_warm_ext(p: &MipProblem, x: &mut Vec<f64>, z: f6
     // 診断 `ENOMOTO_MIP_POLISH_STATS` の `e` (analysis/overrun240_20261127): 基底を捨てて基底のない求解の入口 (`solve_cold_entry`) で解く
     let cold = cold || env_str!("ENOMOTO_MIP_POLISH_STATS").is_some_and(|v| v.contains('e'));
     let basis = basis.filter(|_| !cold);
-    // 試作 `ENOMOTO_MIP_POLISH_KEEP`: 固定した整数列を基底に残して渡す。作れなければ下の前の渡し方
+    // `ENOMOTO_MIP_POLISH_KEEP`: 固定した整数列を基底に残して渡す。作れなければ下の前の渡し方
     let keep = basis.filter(|_| polish_keep_on()).map(|b| {
         let tk = std::time::Instant::now();
         let r = polish_keep_basis(p, b, cut_row);
