@@ -1593,6 +1593,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     parsb_stats: [u64; 9],
     /// 試作 `ENOMOTO_MIP_PARSB` の秒: [LP の複製, 組の壁時計, 作業のスレッドが子の LP を解いた秒の和]
     parsb_secs: [f64; 4],
+    /// `ENOMOTO_MIP_TICKPAR` の `b`: 今のノードで使った先回りの子の手間の (合計, 最大) と、作業のスレッドの数
+    parsb_tk: (f64, f64, usize),
     /// 試作 `ENOMOTO_MIP_PARSB`: 子の LP を解く 1 本ずつのスレッドの池 (求解の間使い回し、スレッドごとの作業の領域を使い回す)
     parsb_pools: Vec<std::sync::Arc<rayon::ThreadPool>>,
     pub(super) deadline: Option<Instant>,
@@ -4649,6 +4651,8 @@ struct SbSide {
     y: Option<Vec<f64>>,
     /// 最適なら、分けた列の被約費用 (その列が分けた境界にあるときだけ。なければ 0)。`ENOMOTO_MIP_SB_RC` で使う
     rc: f64,
+    /// 子の LP に使った手間 (`ENOMOTO_MIP_TICKPAR` の `b`)
+    tk: f64,
 }
 
 /// 試作 `ENOMOTO_MIP_PARSB` (analysis/parsb_20261126): 強分枝の 1 候補について先に解いた子の LP と、そのときの入力
@@ -4766,6 +4770,7 @@ impl Drop for ParsbPipe {
 fn parsb_solve_one<L: MipLp>(base: &L, it: &ParsbItem, offset: f64, n: usize, sbrc: bool, lpinf: bool, caplb: bool) -> (SbSide, f64) {
     let (j, side, ref bounds, ref lim, tlf) = *it;
     let is_up = side == 1;
+    let tk0 = crate::ticks::total_quiet();
     let tc = Instant::now();
     let mut lpc = base.clone();
     let tcl = tc.elapsed().as_secs_f64();
@@ -4789,7 +4794,7 @@ fn parsb_solve_one<L: MipLp>(base: &L, it: &ParsbItem, offset: f64, n: usize, sb
         _ => None,
     };
     let rc = if st == LpStatus::Optimal && sbrc { sb_child_rc(&lpc, j, is_up) } else { 0.0 };
-    (SbSide { st, obj, iters, x, y, rc }, tcl)
+    (SbSide { st, obj, iters, x, y, rc, tk: crate::ticks::total_quiet() - tk0 }, tcl)
 }
 
 /// 試作 `ENOMOTO_MIP_PARSB` の `q`: [`ParsbPipe`] の作業のスレッド `t` の繰り返し。止める合図、木の中で手を返すとき (待っている木の
@@ -10485,6 +10490,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         par_sb_stats: [0; 2],
         parsb_stats: [0; 9],
         parsb_secs: [0.0; 4],
+        parsb_tk: (0.0, 0.0, 0),
         parsb_pools: Vec::new(),
         deadline,
         nodes: 0,
@@ -33169,6 +33175,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
         }
         self.parsb_stats[0] += 1;
+        self.parsb_tk.2 = self.parsb_tk.2.max(k);
         ParsbPipe { sh, hs, at: crate::fixhash::HashMap::default(), k, queued: Vec::new(), cur, _tok: tok }
     }
 
@@ -33203,6 +33210,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.parsb_secs[0] += tc.elapsed().as_secs_f64();
             self.parsb_stats[1] += 1;
         }
+        self.parsb_tk.2 = self.parsb_tk.2.max(k);
         let offset = self.p.offset;
         let n = self.p.n;
         let sbrc = sb_rc();
@@ -33250,7 +33258,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     _ => None,
                 };
                 let rc = if st == LpStatus::Optimal && sbrc { sb_child_rc(&*lpc, j, is_up) } else { 0.0 };
-                out.push((j, side, SbSide { st, obj, iters, x, y, rc }));
+                // (このスレッドで解いたので、手間はもう数えてある)
+                out.push((j, side, SbSide { st, obj, iters, x, y, rc, tk: 0.0 }));
                 crate::simplex::slope_intercept_dual::set_tl_flags(tl0);
             }
             vec![out]
@@ -33280,6 +33289,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             if super::dlstrict('p') && super::compsplit::dl_override(lim_c.deadline).is_some_and(|d| Instant::now() >= d) {
                                 break;
                             }
+                            let tk0 = crate::ticks::total_quiet();
                             let tc = Instant::now();
                             let mut lpc_own = base.clone();
                             tcl += tc.elapsed().as_secs_f64();
@@ -33303,7 +33313,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                 _ => None,
                             };
                             let rc = if st == LpStatus::Optimal && sbrc { sb_child_rc(&*lpc, j, is_up) } else { 0.0 };
-                            out.push((j, side, SbSide { st, obj, iters, x, y, rc }));
+                            out.push((j, side, SbSide { st, obj, iters, x, y, rc, tk: crate::ticks::total_quiet() - tk0 }));
                             q += k;
                         }
                         (out, tw0.elapsed().as_secs_f64(), tcl)
@@ -33387,7 +33397,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.pc.degen_lin = degen_branch_lin();
             }
         }
+        self.parsb_tk = (0.0, 0.0, 0);
         let r = self.select_branch_inner(frac, node_obj, depth);
+        // `ENOMOTO_MIP_TICKPAR` の `b`: 使った子の手間を、手が空かないように配ったとみた長さ (合計 ÷ 本数) と一番長い子の大きいほうにする
+        // (どのスレッドがどの子を取ったかによらない)
+        let (sum, longest, k) = self.parsb_tk;
+        crate::ticks::add_wait('b', crate::ticks::NODE, (sum / k.max(1) as f64).max(longest));
         // 診断 `ENOMOTO_MIP_SBTRACE=N` (振る舞いは変えない、sbadapt_20261124 6 節): 部分 MIP でない始めの N ノードで、分枝の選び方を 1 行ずつ出す
         // (ノード番号・深さ・ノードの値・候補の数・この選びで解いた強分枝の LP・伝播で切った子の累計・結果)
         if !self.params.submip && env_str!("ENOMOTO_MIP_SBTRACE").and_then(|v| v.parse::<u64>().ok()).is_some_and(|n| self.nodes < n) {
@@ -34093,7 +34108,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                             _ => None,
                                         };
                                         let rc = if st == LpStatus::Optimal && sb_rc() { sb_child_rc(&lpc, jj, is_up) } else { 0.0 };
-                                        sides.push(SbSide { st, obj, iters, x, y, rc });
+                                        sides.push(SbSide { st, obj, iters, x, y, rc, tk: 0.0 });
                                         lpc.restore_state(&saved_c);
                                     }
                                     let up_side = sides.pop().unwrap();
@@ -34350,6 +34365,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.lp.set_total_iterations(it + r.iters);
                     self.sb_iters += r.iters;
                     self.sb_lps += 1;
+                    self.parsb_tk.0 += r.tk;
+                    self.parsb_tk.1 = self.parsb_tk.1.max(r.tk);
                     let sb_untrusted = r.obj.is_nan() && r.st == LpStatus::Error;
                     if sb_untrusted {
                         lpinf_count(2);
