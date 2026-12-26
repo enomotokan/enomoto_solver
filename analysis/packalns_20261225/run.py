@@ -11,7 +11,7 @@ env0 = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}; en
 def one(j):
     p, seed, tl, nt, tag, ex = j
     if (tag, p, seed, nt) in done: return
-    mps = f"/home/user/bp_mps/{p}.mps" if p.startswith("bp") and p[2:].isdigit() else str(REPO / f".miplib_cache/{p}.mps")
+    mps = f"/home/user/bp_mps/{p}.mps" if p.startswith("bp") and p[2:].isdigit() else next((str(f) for f in (REPO / f".miplib_cache/{p}.mps", Path(f"/home/user/mps_bench/{p}.mps")) if f.exists()), p)
     hi = tag == "highs"; env = {**env0} if hi else {**env0, "ENOMOTO_MIP_THREADS": str(nt), "ENOMOTO_MIP_LOG": "1", "ENOMOTO_T_MIP_SEED": str(seed), **ex}
     pr = subprocess.run([sys.executable, str(REPO / "scripts/run_miplib_benchmark.py"), "--worker-highs" if hi else "--worker-ours", mps, "--time-limit", str(tl), "--threads", str(nt)], env=env, capture_output=True, text=True, timeout=tl * 2 + 200, cwd="/")
     res = next((json.loads(l) for l in reversed(pr.stdout.strip().splitlines()) if l.startswith("{")), {"status": "crash", "rc": pr.returncode, "err": pr.stderr[-300:]})
