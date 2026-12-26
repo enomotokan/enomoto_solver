@@ -529,11 +529,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// ランダム丸め: しきい値を乱数にして丸めた点を fix_and_propagate で試す (整数に近い列から固定)。
-    pub(super) fn randomized_rounding(&mut self, x: &[f64], tries: usize) -> bool {
-        self.hs_run("randomized_rounding", |s| s.randomized_rounding_hs(x, tries))
+    pub(super) fn randomized_rounding(&mut self, x: &[f64]) -> bool {
+        self.hs_run("randomized_rounding", |s| s.randomized_rounding_hs(x))
     }
 
-    fn randomized_rounding_hs(&mut self, x: &[f64], tries: usize) -> bool {
+    fn randomized_rounding_hs(&mut self, x: &[f64]) -> bool {
         let p = self.p;
         let mut order: Vec<usize> = (0..p.n).filter(|&j| p.is_int[j]).collect();
         order.sort_by(|&a, &b| {
@@ -541,7 +541,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let fb = (x[b] - x[b].round()).abs();
             fa.total_cmp(&fb)
         });
-        let tries = if crate::noconst_pre::np(crate::noconst_pre::Np::RrOne) { 1 } else { tunable!("ENOMOTO_T_MIP_RR_TRIES", tries, usize) };
+        // 呼び手が 1〜3 回を渡していたが、`tunable!` が最初の呼び手の値を覚えていたので、ほとんどの求解では根の目的のプロービングの 2 回が全部に
+        // 効いていた。続けて解くと前の問題の値が残って道筋が変わるので、効いていた 2 に固定する (analysis/widecoef_20261224 の 34 節)
+        let tries = if crate::noconst_pre::np(crate::noconst_pre::Np::RrOne) { 1 } else { tunable!("ENOMOTO_T_MIP_RR_TRIES", 2usize, usize) };
         let k_dc = if self.objp.work_mult > 0 { crate::mip::dyncount_pre::K::RR_TRIES_OBJP } else { crate::mip::dyncount_pre::K::RR_TRIES };
         for t in 0..tries {
             let t0 = std::time::Instant::now();
@@ -2659,7 +2661,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 } else {
                     tunable!("ENOMOTO_T_MIP_SUBMIP_NODES_MULT_TREE", 1.0, f64)
                 }) as u64;
-                if super::solver::subcap('n') && !self.params.submip && self.snap.is_none() && self.nodes <= 1 {
+                // 試作 `ENOMOTO_MIP_SUBSTOP` (v3): 外側の根のサブ MIP はノードの上限を置かず、手間と成果の判定で止める
+                if super::solver::substop() && !self.params.submip && self.snap.is_none() && self.nodes <= 1 && super::solver::submip_outcome_stop() {
+                    u64::MAX
+                } else if super::solver::subcap('n') && !self.params.submip && self.snap.is_none() && self.nodes <= 1 {
                     nl.min(tunable!("ENOMOTO_T_MIP_SUBCAP_NODES", 200u64, u64) + self.nodes / 20)
                 } else {
                     nl
@@ -4469,7 +4474,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 };
                 self.heur_label = "";
                 // `ENOMOTO_MIP_LNSNEED`: 根の LP に収まらなかったら、次に要る手間を使った手間の倍にする
-                if lnsneed && self.submip_root_undone {
+                // (d を下げればサブ MIP が小さくなるなら、手間を増やさず d に任せる)
+                if lnsneed && self.submip_root_undone && self.lns_floor {
                     self.lns_need = self.lns_need.max(2.0 * (crate::ticks::total() - tk_call));
                     if self.params.verbose {
                         eprintln!("MIP: LNSNEED: node {} the sub-MIP did not finish its root LP in {:.3} tick-s, next need {:.3}", self.nodes, (crate::ticks::total() - tk_call) * 1e-9, self.lns_need * 1e-9);
@@ -4489,8 +4495,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if z1 < z0 {
                     // Φ ([`Self::alns_rates`]) の減り: 主ギャップの減り × 未処理の重み (相対改善でなく、Φ と同じ式で測る)
                     let lb = self.global_lower_bound();
-                    let gap = |z: f64| ((z - lb) / z.abs().max(1.0)).max(0.0);
+                    // 試作 `ENOMOTO_MIP_ALNSSR` の `z`: [`Self::alns_rates`] と同じ固定の大きさで割る (まだ決まっていなければ今の形)
+                    let sc = self.alns_scale;
+                    let fixed = super::alns_cp::sr_fixed_scale() && !sc.is_nan();
+                    let gap = |z: f64| ((z - lb) / if fixed { sc } else { z.abs().max(1.0) }).max(0.0);
                     self.alns_lns_gain += (gap(z0) - gap(z1)).max(0.0) * self.alns_w;
+                    // `ENOMOTO_MIP_ALNS_BUDGET_LOG` (記録だけ): 改善 1 回ごとの手柄 (主ギャップの減り × その時の重み)
+                    if env_str!("ENOMOTO_MIP_ALNS_BUDGET_LOG").is_some() {
+                        eprintln!("ALNSGAIN: z {z0:.6e} -> {z1:.6e} lb {lb:.6e} gap {:.4e} -> {:.4e} w {:.4e} gain {:.4e}", gap(z0), gap(z1), self.alns_w, (gap(z0) - gap(z1)).max(0.0) * self.alns_w);
+                    }
                 }
                 // `ENOMOTO_MIP_MEMGUARD` ([`crate::memguard`]): サブ MIP の写しを持てなかったなら止める (手間を使わないので、続けると予算が尽きない)
                 // 木が閉じた (`root_dead`: 打ち切り値より良い解がどこにもない) なら止める (近傍は全部すぐ実行不能になり、手間を使わない)

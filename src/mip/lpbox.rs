@@ -263,7 +263,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     self.heur_label = name;
                     let _ = match kind {
                         0 => self.simple_rounding(&x),
-                        1 => self.randomized_rounding(&x, 3),
+                        1 => self.randomized_rounding(&x),
                         2 => self.fractional_dive(budget),
                         3 => self.dive(DiveKind::Coefficient, budget, f64::INFINITY),
                         4 => self.dive(DiveKind::VectorLength, budget, f64::INFINITY),
