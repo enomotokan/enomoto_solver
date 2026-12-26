@@ -10261,14 +10261,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 試作 `ENOMOTO_MIP_TICKS` の `m` の別の形 (`ENOMOTO_T_MIP_TICKS_MPSEP_MOVE_FRAC` = f > 0、既定 0 = 使わない。12.11 節): 1 回の移動を、
             // 時間版と同じ式の手間の期限 clamp(f x 根の LP の手間, 1e7, 1e8) で止める (入れ替えの上限は時間版と同じ、時間は 1 秒の安全網)
             let tk_move = tunable!("ENOMOTO_T_MIP_TICKS_MPSEP_MOVE_FRAC", 0.0, f64);
-            let tk_budget = (super::ticks_on('m') && tk_move > 0.0).then(|| (tk_move * self.root_lp_ticks).clamp(1e7, 1e8));
+            let mut tk_budget = (super::ticks_on('m') && tk_move > 0.0).then(|| (tk_move * self.root_lp_ticks).clamp(1e7, 1e8));
             let (cap, piv) = if tk_budget.is_some() {
                 (tunable!("ENOMOTO_T_MIP_TIMEDEP_MPSEP_SAFE", 1.0, f64), piv)
             } else if super::timedep('m') || super::ticks_on('m') {
                 let p0 = super::dyncount_cuts::val(super::dyncount_cuts::MP_P0, tunable!("ENOMOTO_T_MIP_TIMEDEP_MPSEP_P0", 8.0, f64));
                 let c = tunable!("ENOMOTO_T_MIP_TIMEDEP_MPSEP_C", 0.0, f64);
                 let k = p0.max(c * self.root_lp_iters as f64).ceil() as usize;
-                (tunable!("ENOMOTO_T_MIP_TIMEDEP_MPSEP_SAFE", 1.0, f64), piv.min(k))
+                // 1 スレッドの手間の時計 ([`super::solver::rr2_det`]) では、番人の秒と同じ量の手間で止め、壁時計はその 10 倍にする (netdiversion は
+                // 入れ替えの前の用意だけで 1 秒を超え、毎回番人に当たっていた。analysis/wallclock_20261225)
+                let safe = tunable!("ENOMOTO_T_MIP_TIMEDEP_MPSEP_SAFE", 1.0, f64);
+                if super::solver::rr2_det() {
+                    tk_budget = Some(safe * 1e9);
+                }
+                (if tk_budget.is_some() { 10.0 * safe } else { safe }, piv.min(k))
             } else {
                 (cap, piv)
             };
