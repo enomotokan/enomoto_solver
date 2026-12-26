@@ -9911,6 +9911,14 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         None => L::new(&dom.lo, &dom.up, &p.cost, &p.rows, &p.row_lo, &p.row_up),
     };
     let mut lp = lp;
+    // 試作 `ENOMOTO_MIP_OBJUB` ([`super::objub`]): 目的の列の境界に入れた解の値を LP から外す
+    let objub_hide = if params.submip || !super::objub::on() { None } else { super::objub::lp_hide(p, params.cutoff) };
+    if let Some(h) = objub_hide {
+        lp.hide_bound(h);
+        if params.verbose {
+            eprintln!("MIP: OBJUB: column {} [{}, {}] is the objective; its bound in the LP is {}", h.0, p.col_lo[h.0], p.col_up[h.0], h.2);
+        }
+    }
     let pool_tid = pool.as_ref().map_or(0, |p| p.next_tid.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
     // racing ramp-up の競争中に始めた従か (主は start_workers で決める)
     let racing0 = pool.as_ref().is_some_and(|pl| pl.racing.load(std::sync::atomic::Ordering::Relaxed));
@@ -19996,6 +20004,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 伝える。前は根の LP の終わりまで見ず、gfd-schedulen180f7d50m30k18 の 4T では 0.5 秒で閉じていたのに 72 秒続けていた
         // (内点法の分解で 6 GB。analysis/memtree_20261224/README.md)。すでに合図があれば (外側から止められる求解) 置かない
         let lcg_closed = self.lcgt.as_ref().map(|h| h.sh.closed.clone()).filter(|_| !self.params.submip && crate::cancel::inherit().flag().is_none());
+        // 試作 `ENOMOTO_LU_TINY_ROOT` ([`crate::simplex::lu::TinyRoot`]): 主の根の最初の LP の間だけ、FTRAN・BTRAN の 1e-14 以下の値を捨てる
+        let tiny_root = matches!(root_kind, Some(3) | Some(4)).then(|| crate::simplex::lu::TinyRoot::put(true));
         let mut root_st = if let Some(st) = self.rootlp3_solve(rootlp3.as_ref()) {
             st
         } else if let Some(st) = self.rootlp_presolve_solve(root_kind) {
@@ -20054,6 +20064,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 閉じた打ち切り値が今と違うなどで根を閉じられなかった: 合図なしで続きを解く
             root_st = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
         }
+        drop(tiny_root);
         self.rootlp3_after(root_kind, rootlp3, root_st, self.lp.total_iterations() - root_it0, t_root_lp);
         let race_d = if xolazy_log || ipmrc_u { crate::simplex::mip_lp::take_race_diag() } else { None };
         if ipmrc_u && root_st == LpStatus::Optimal {
@@ -39939,7 +39950,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if tag {
             self.objprop_umin = self.objprop_umin.min(u);
         }
-        self.propagate_le_row_tag(&obj, u, conflicts, obj_prop_int(), tag)
+        // 試作 `ENOMOTO_MIP_OBJUB` の `n`: 目的が連続の列 1 本なら、その列も締めて行へ伝える (LP には見せない: `TwoStageLp::hide_bound`)
+        let int_only = obj_prop_int() && !(super::objub::has('n') && !self.params.submip && obj.len() == 1);
+        self.propagate_le_row_tag(&obj, u, conflicts, int_only, tag)
     }
 
     /// [`prop_fixpoint`] の本体: ノードの伝播の各段を、境界の変更の記録が伸びなくなるまで回し直す。矛盾なら偽。
@@ -42966,8 +42979,34 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
     }
 
+    /// 試作 `ENOMOTO_MIP_OBJUB`: 知っている一番良い解の値
+    fn objub_z(&self) -> f64 {
+        [&self.incumbent, &self.orig_best].into_iter().flatten().map(|(z, _)| *z).fold(self.params.cutoff, f64::min)
+    }
+
+    /// 試作 `ENOMOTO_MIP_OBJUB` の `c`: 良くなった解の値を目的の列の境界に入れると大きく縮むか ([`super::objub::new_shrink`])
+    fn objub_restart_due(&mut self) -> bool {
+        if !super::objub::has('c') || self.params.submip || self.params.sub_outer || self.snap.is_some() || self.pool_tid != 0 || self.params.restarts >= max_restarts(self.p) {
+            return false;
+        }
+        let z = self.objub_z();
+        let Some((f, cols, rows)) = Some(z).filter(|z| z.is_finite()).and_then(|z| super::objub::new_shrink(self.p, &self.dom.global_lo, &self.dom.global_up, z)) else { return false };
+        // 残りの手間を今までの秒と同じと見て、再スタートの損得の式に通す。`ENOMOTO_T_MIP_OBJUB_C_ALL=1` は見合わなくても再スタートする (fuzz 用)
+        let go = tunable!("ENOMOTO_T_MIP_OBJUB_C_ALL", 0usize, usize) != 0 || (f > 0.0 && rr2_now().is_some_and(|w| self.rr2_value(w, f, "objub")));
+        if self.params.verbose {
+            eprintln!("MIP: OBJUB c: new solution {z:.10e}: estimated reduction {f:.4} of the nonzeros ({cols} columns fixed, {rows} rows redundant); {}", if go { "restart" } else { "no restart" });
+        }
+        go
+    }
+
     fn maybe_restart(&mut self) -> Option<MipResult> {
         let p = self.p;
+        if !self.force_restart && self.objub_restart_due() {
+            self.force_restart = true;
+            let r = self.maybe_restart();
+            self.force_restart = false;
+            return r;
+        }
         if self.params.restarts == 0 && !self.params.submip {
             RCLOOP_PREV_ROOT_LB.with(|c| c.set(f64::NAN));
         }
@@ -43473,6 +43512,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 if self.params.verbose {
                     eprintln!("MIP: OBJCLQ g: restart {}: {} covering cliques passed as equalities, fixed {} to 0 and {} to 1", self.params.restarts + 1, r.cover.len(), r.fix0.len(), r.fix1.len());
+                }
+            }
+        }
+        // 試作 `ENOMOTO_MIP_OBJUB` の `a`・`k`: 解の値を目的の列の境界にして渡す (刈りの上限でなく解の値そのもの。暫定解を外さないため)
+        if super::objub::pre_on() && !self.params.submip {
+            if let Some(j) = super::objub::sole(p) {
+                let z = self.objub_z();
+                super::objub::note(z);
+                if super::objub::clamp(p.cost[j], &mut glo[j], &mut gup[j], super::objub::col_value(p, j, z)) && self.params.verbose {
+                    eprintln!("MIP: OBJUB: restart {}: the objective column {j} is bounded by the solution value {z:.10e}", self.params.restarts + 1);
                 }
             }
         }
@@ -47845,6 +47894,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 木を分け合うスレッドが同じ木を別々に解く間 (`race_done` の前) は重みが重なるので数えない
         if self.pool.is_some() && !self.race_done {
             return false;
+        }
+        if self.objub_restart_due() {
+            return true;
         }
         // 全体のノード数は錠を取らずに数える ([`Self::global_node_counts`] は共有の待ち行列の錠を取る。毎ノード取ると、ほかのスレッドの
         // 受け渡しと競り、試作の 2 版までは再スタートのない qiu・roll3000 が 1.4〜1.5 倍遅くなっていた)
