@@ -281,7 +281,7 @@ fn eliminate_doubleton_equalities_full(n: usize, a: &FaerCsr, b: &[f64], gv: GVi
         }
         let (var_elim, coeff_elim) = term_elim;
         let (var_keep, coeff_keep) = term_keep;
-        if coeff_elim.abs() < TOL || crate::presolve::held(var_elim, n) || claimed.contains(&var_elim) || claimed.contains(&var_keep) || var_elim == var_keep {
+        if coeff_elim.abs() < TOL || claimed.contains(&var_elim) || claimed.contains(&var_keep) || var_elim == var_keep {
             continue;
         }
 

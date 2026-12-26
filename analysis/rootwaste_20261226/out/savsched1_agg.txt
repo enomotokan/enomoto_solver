@@ -1,0 +1,33 @@
+savsched1 標本 150537
+== 自前 (一番内側の関数)
+ 11.3% src/mip/domain.rs                      Domain::tighten_le_row::<core::iter::adapters::copied::Copied<core::slice::iter:
+  8.2% src/simplex/slope_intercept_dual.rs    slope_intercept_dual::solve_slope_intercept_dual_impl::<true>
+  7.5% src/simplex/lu.rs                      u_solve_hyper_queue
+  6.8% src/simplex/slope_intercept_dual.rs    slope_intercept_dual::price_row_prefetch
+  4.8% src/simplex/lu.rs                      axpy
+  3.5% src/simplex/slope_intercept_dual.rs    slope_intercept_dual::chuzc1_filter::<true>
+  2.9% src/simplex/lu.rs                      FtLu::permute_out ()
+  2.3% src/mip/fj.rs                          Fj::do_move ()
+  2.2% src/simplex/slope_intercept_dual.rs    slope_intercept_dual::refresh_row
+  2.1% src/simplex/lu.rs                      lu::permute_btran_out_capture::<true>
+  2.0% src/simplex/slope_intercept_dual.rs    slope_intercept_dual::dual_update_prefetch
+  2.0% src/simplex/lu.rs                      FtLu::permute_list_tracked
+  1.8% src/simplex/lu.rs                      FtLu::u_transpose_sweep_track_live
+  1.7% src/simplex/slope_intercept_dual.rs    prefetch_read<f64>
+  1.6% src/simplex/lu.rs                      FtLu::apply_r_sparse
+== 呼び元 (一番内側の src/mip/ の関数)
+ 71.3% src/mip/lp_api.rs                      solve
+ 11.3% src/mip/domain.rs                      Domain::tighten_le_row::<core::iter::adapters::copied::Copied<core::slice::iter:
+  2.3% src/mip/fj.rs                          Fj::do_move ()
+  1.6% src/mip/domain.rs                      act_fin
+  1.4% src/mip/domain.rs                      propagate_row
+  1.2% src/mip/mcf.rs                         Data::flowrow_fit
+  1.1% src/mip/domain.rs                      {closure#0}<core::iter::adapters::copied::Copied<core::slice::iter::Iter<(usize,
+  1.1% src/mip/mcf.rs                         next_flowrow
+  0.8% src/mip/fj.rs                          update_good
+  0.7% src/mip/domain.rs                      next<(usize, f64)>
+  0.6% src/mip/mod.rs                         presolve_mip_depth
+  0.6% src/mip/fold.rs                        fold::try_fold_with
+  0.5% src/mip/symmetry.rs                    Part::refine
+  0.5% -                                      -
+  0.4% src/mip/mcf.rs                         Data::delete_commodity

@@ -221,6 +221,8 @@ pub struct TwoStageLp {
     /// 双子の基底・解が次の求解の出発点として使えるか (直前の求解を双子で解き、その後に本体の基底が外から置かれていない)。
     /// 偽なら次の求解の前に本体から写す ([`Self::tw_pull`])
     tw_sync: bool,
+    /// 試作 `ENOMOTO_MIP_OBJUB` ([`crate::mip::objub::lp_hide`]): 外から与えられた境界を見せない側 (列, 上限か, 代わりに置く値)
+    hide: Option<(usize, bool, f64)>,
     /// 試作 `ENOMOTO_MIP_LPSCALE=h`: 尺度なしの求解が重かったら双子を作る ([`Self::solve_once`])
     tw_lazy: bool,
     /// 試作 `ENOMOTO_MIP_DSE_COST` ([`sid::dse_cost_skip`]): 直前の求解の反復の数と、この LP の求解の手間・反復の数の合計
@@ -1304,6 +1306,7 @@ impl TwoStageLp {
             tw_rs: Vec::new(),
             tw_cs: Arc::new(Vec::new()),
             tw_sync: false,
+            hide: None,
             tw_lazy: false,
             resume_nb: None,
             basis_nb: None,
@@ -1479,7 +1482,19 @@ impl TwoStageLp {
         self.cost.clone()
     }
 
+    /// 以後、列 `h.0` の片側 (`h.1` なら上限) をいつも `h.2` に据える ([`Self::set_col_bounds`] の値を使わない)
+    pub fn hide_bound(&mut self, h: (usize, bool, f64)) {
+        self.hide = Some(h);
+        let (lo, up) = self.col_bounds(h.0);
+        self.set_col_bounds(h.0, lo, up);
+    }
+
     pub fn set_col_bounds(&mut self, j: usize, lo: f64, up: f64) {
+        let (lo, up) = match self.hide {
+            Some((k, true, v)) if k == j => (lo, v),
+            Some((k, false, v)) if k == j => (v, up),
+            _ => (lo, up),
+        };
         if self.lo[j] == lo && self.up[j] == up {
             return;
         }
@@ -2480,7 +2495,12 @@ impl TwoStageLp {
     /// LP を解く。基底がなく (warm start できない)、このスレッドの [`set_cold_race_threads`] が 2 以上なら、
     /// 二段解法と内点法 + クロスオーバーで同時に解く ([`Self::solve_race`])。それ以外は二段解法だけ ([`Self::solve_once`])。
     pub fn solve(&mut self, lim: &SolveLimits) -> LpStatus {
+        use crate::mip::dyncount_pre as dc;
+        let t_dc = (dc::on() && lim.deadline.is_some()).then(std::time::Instant::now);
         let r = self.solve_acct(lim);
+        if let Some(t) = t_dc {
+            dc::wall(dc::K::LP_WALL, t, lim.deadline, r == LpStatus::TimeLimit && !crate::ticks::over() && lim.deadline.is_some_and(|d| std::time::Instant::now() >= d));
+        }
         self.start_basis = None;
         r
     }
