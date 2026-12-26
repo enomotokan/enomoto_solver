@@ -77,7 +77,7 @@ for f in sys.argv[6:]:
         r = json.load(open(tmp)); r['exit'] = p.returncode
         if os.environ.get('MF_LOG') == '1':
             L = (p.stderr or '') + (p.stdout or '')
-            r['log'] = {k: L.count(k) for k in ('MIP: restart check', 'ORBHIDE:', 'MERGEMAP:', 'orbitope')}
+            r['log'] = {k: L.count(k) for k in ('MIP: restart check', 'ORBHIDE:', 'MERGEMAP:', 'orbitope', 'MIP_ORBROWS_CHECK: BAD')}
     except Exception as e:
         r = dict(status='crash', err=repr(e)[:300])
     x = r.pop('x', None); bad = []
