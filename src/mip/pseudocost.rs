@@ -157,6 +157,15 @@ pub fn lcgact_has(c: char) -> bool {
 }
 
 impl Pseudocost {
+    /// 中身が変わったかを見る値 (試作 `ENOMOTO_MIP_SUBDUP`)。観測・推論・衝突は足すたびに合計が動くので、合計だけを混ぜる (列ごとの値は見ない)
+    pub(super) fn version(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (self.total_n_up, self.total_n_down, self.inf_total_n, self.infeasible_leaves, self.objlim_leaves).hash(&mut h);
+        [self.total_up, self.total_down, self.inf_total, self.conflict_inc, self.conflict_total].iter().for_each(|v| v.to_bits().hash(&mut h));
+        h.finish()
+    }
+
     pub fn new(n: usize) -> Self {
         Pseudocost {
             sq_up: vec![0.0; n],
