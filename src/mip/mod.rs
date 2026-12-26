@@ -10,6 +10,7 @@
 #[macro_use]
 pub(crate) mod rmcut;
 pub(crate) mod dropmap;
+pub(crate) mod symcut;
 pub(crate) mod clqstr;
 /// 分枝切除法の LP とやり取りする型 (基底・結果・打ち切り条件)。
 pub(crate) mod lp;
@@ -3999,6 +4000,7 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
         SYM_OF_GENS.with(|t| *t.borrow_mut() = None);
         SYM_ALL_GENS.with(|t| *t.borrow_mut() = None);
         symdyn::reset();
+        symcut::reset();
         SYM_CUT_GENS.with(|t| *t.borrow_mut() = None);
         prelcg::reset_probe_last();
         PREMARG_DOM.with(|c| *c.borrow_mut() = None);
@@ -4561,6 +4563,7 @@ pub(crate) fn restart_drop_fixed(p: &MipProblem, verbose: bool) -> Option<DropFi
         *t.borrow_mut() = o2;
         o
     });
+    symcut::drop_cols(&lo, &up, &keep, &map);
     let saved_tables = has_sym.then(|| {
         tables.renumber(&keep, &map).store();
         saved_tables
@@ -5790,7 +5793,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             // `ENOMOTO_MIP_FEAS_FJ_EARLY`: 前処理の中の早めの FJ が解を見つけていれば、クリーク行の拡張・対称性・木を飛ばす
             let early = FEAS_FJ_SOL.with(|s| s.borrow_mut().take()).filter(|x| x.len() == prob.n && prob.is_feasible(x, 1e-6));
             let early_sol = early.is_some();
-            let prob = if early_sol { prob } else if env_str!("ENOMOTO_MIP_NO_CLIQUE_EXTEND").is_none() && (!params.submip || env_str!("ENOMOTO_MIP_CLIQUE_EXTEND_SUBMIP").is_some() || submip_highs('p')) { extend_clique_rows(prob, params.verbose) } else { prob };
+            let prob = if early_sol { prob } else if env_str!("ENOMOTO_MIP_NO_CLIQUE_EXTEND").is_none() && (!params.submip || env_str!("ENOMOTO_MIP_CLIQUE_EXTEND_SUBMIP").is_some() || submip_highs('p')) { symcut::infer(prob, |q| (extend_clique_rows(q, params.verbose), ())).0 } else { prob };
             // 試作 `ENOMOTO_MIP_OBJUB` の `m`: 前処理の間だけ持った目的の行を外す
             let prob = if outer_solve(&params) { objub::drop_row(prob, params.cutoff, params.verbose) } else { prob };
             // `ENOMOTO_MIP_ROWCLEAN` (2026-11-28 に既定化、`=0`・`off` で切る。analysis/presize240_20261127 の 7・8 節): 列の境界だけで両辺が満たされる行 (全部の列が固定された行を含む) を落とす
@@ -5954,7 +5957,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 std::process::exit(0);
             }
             if (!params.submip || subb::sub_tables()) && params.restarts > 0 && !sym_restart {
-                sym_of_reverify(&prob, &params);
+                sym_of_reverify(&prob, &params, hnf_subst_map.is_empty().then_some((p, &postsolve[..], &scaling.d[..])));
             }
             // `ENOMOTO_MIP_DEPDROP=sa` (2026-12-21 に既定にした (利用者の承認)、analysis/slow_coll_20261219/neos-1324574.md。`=s` で前の既定): 対称性の検出の後に消す (対称性の生成元は列の置換なので、含意される行を消しても使える)
             let prob = if dds.is_some_and(|m| m.contains('a')) { solver::depdrop_struct(prob, &params) } else { prob };
@@ -6252,7 +6255,7 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
                 report_submip_components(p, "after presolve (no reduction)");
             }
             if (!params.submip || subb::sub_tables()) && params.restarts > 0 {
-                sym_of_reverify(p, &params);
+                sym_of_reverify(p, &params, Some((p, &[], &[])));
             }
             if outer_first(&params) && diag_predump_on() {
                 diag_predump(Some((p, &[], &vec![1.0; p.n])), "none", t_pre.elapsed().as_secs_f64(), crate::ticks::total() - tk_pre, false);
@@ -7333,14 +7336,25 @@ fn reverse_rows(p: MipProblem) -> MipProblem {
     q
 }
 
-fn sym_of_reverify(p: &MipProblem, params: &MipParams) {
+/// `pre`: 前処理に渡した問題・後処理の段・列の尺度 ([`symcut`] の確かめに使う。列を置き換えていれば `None`)
+fn sym_of_reverify(p: &MipProblem, params: &MipParams, pre: Option<(&MipProblem, &[crate::presolve::PostsolveStep], &[f64])>) {
     let verbose = params.verbose;
     // 試作 `ENOMOTO_MIP_PRESOLVE_DEPEQ` の `y` ([`solver::depeq_sym_view`]): 検出と同じく、従属な等式を除いた写しで確かめる
     let view = solver::depeq_sym_view(p, params);
     let p = view.as_ref().unwrap_or(p);
     symdyn::reverify(p, verbose);
     let Some(gens) = SYM_OF_GENS.with(|t| t.borrow().clone()) else { return };
-    let kept = symmetry::verify_generators(p, &gens);
+    let mut kept = symmetry::verify_generators(p, &gens);
+    // 試作 `ENOMOTO_MIP_SYMCUT` ([`symcut`]): 渡したカットの行のせいで落ちるだけの生成元は残す
+    if let Some((ok, sus)) = pre.filter(|_| symcut::on()).and_then(|(p0, post, d)| symcut::holds(p0, p, post, d, &gens)) {
+        let k0 = kept.len();
+        let more: Vec<Vec<usize>> = gens.iter().zip(&ok).filter(|(g, &o)| o && !kept.contains(g)).map(|(g, _)| g.clone()).collect();
+        kept.extend(more.iter().cloned());
+        symcut::note(more);
+        if verbose {
+            eprintln!("MIP: symmetry: SYMCUT: restart {}: {} generators hold in the rows, {} with the carried cuts set aside (of {}; {sus})", params.restarts, k0, kept.len(), gens.len());
+        }
+    }
     if verbose {
         eprintln!("MIP: symmetry: orbital fixing after the restart keeps {} of {} generators", kept.len(), gens.len());
     }
@@ -8440,6 +8454,9 @@ fn add_symmetry_rows(prob: MipProblem, params: &MipParams, postsolve: &mut Vec<c
                 o.row_packing = vec![true; k];
             }
         }
+    }
+    if !orbs.is_empty() {
+        symcut::taint();
     }
     if verbose && static_fix > 0 {
         eprintln!("MIP: symmetry: packing orbitopes fixed {static_fix} columns to 0");
@@ -13012,7 +13029,7 @@ fn probe(prob: &mut MipProblem, verbose: bool, submip: bool) -> Option<bool> {
         // 試作 `ENOMOTO_MIP_PROPROW` の `s` ([`proprow::split`]): プロービングの前に疎化を 2 つに分ける ((a) 非零が減る組み合わせは行を書き換え、
         // (b) 連続列が減るだけの組み合わせは伝播専用の行としてこの回のプロービングに渡す)
         if proprow::has('s') {
-            proprow::split(prob, verbose);
+            symcut::infer_mut(prob, |q| proprow::split(q, verbose));
         }
         let (r, eq, fx, tg) = prelcg::probe_replace(prob, verbose);
         overrun::late("PRELCG P");

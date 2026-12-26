@@ -44115,6 +44115,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 super::rstinc_diag(&newp, x, params.cutoff, "restart problem");
             }
         }
+        // 試作 `ENOMOTO_MIP_SYMCUT` ([`super::symcut`]): 木に入る前なら、渡すカットに関係なく生成元を確かめられるようにする
+        if !self.params.submip {
+            super::symcut::arm(p, self.nodes == 0 && self.pool_tid == 0);
+        }
         let mut r = solve_child(&newp, params);
         // `ENOMOTO_MIP_RESTART_LPFAIL_NOCUTS` (既定): 再スタートの後の根の LP が解けずに諦めたら、持ち込んだカットの行を除いて解き直す
         if r.status == MipStatus::NotSolved && super::RESTART_ROOT_LP_FAILED.with(|f| f.replace(false)) {
