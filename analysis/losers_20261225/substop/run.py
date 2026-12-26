@@ -30,7 +30,7 @@ for job in JOBS:
     mps = rb.fetch(p, ROOT / ".miplib_cache")
     env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
     env.update(OPENBLAS_NUM_THREADS="1", PYTHONPATH=str(ROOT / "python"), ENOMOTO_MIP_LOG="1", ENOMOTO_T_MIP_SEED=str(seed), ENOMOTO_MIP_THREADS=str(th), **ARMS[arm])
-    tag = f"{p}_t{th}_s{seed}_{arm}" + (f"_tl{tl}" if tl != 600 else ""); fo, fe = FULL / f"{tag}.out", FULL / f"{tag}.err"
+    tag = f"{p}_t{th}_s{seed}_{arm}" + (f"_tl{tl}" if tl != 600 else "") + os.environ.get("TAG", ""); fo, fe = FULL / f"{tag}.out", FULL / f"{tag}.err"
     t0 = time.time()
     with open(fo, "w") as o, open(fe, "w") as e:
         try: rc = subprocess.run([sys.executable, str(ROOT / "scripts/run_miplib_benchmark.py"), "--worker-ours", str(mps), "--time-limit", str(tl), "--threads", str(th)], env=env, stdout=o, stderr=e, cwd="/", timeout=1000).returncode
