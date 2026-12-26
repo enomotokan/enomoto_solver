@@ -37,6 +37,7 @@ FEAT = dict(
     objubp=r'MIP: OBJUB p: the solution value \S+ tightens [1-9]',           # OBJUB の p: 打ち切り値つきのプロービングで境界が締まった
     objubpr=r'MIP: OBJUB p: restart',                                   # OBJUB の p で再スタート
     objcol=r'MIP: OBJUB: column \d+ ',                                 # OBJUB が目的の列を見つけた
+    implb=r'IMPLBTOL: n \d+ new [1-9]',                                # IMPLBTOL で整数と分かる列が増えた (ENOMOTO_MIP_IMPLBTOL_LOG=1)
 )
 
 
