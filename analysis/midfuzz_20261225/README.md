@@ -1,0 +1,30 @@
+# midfuzz_20261225: 中規模ランダム MIP による誤答検出 (JJTM)
+
+- gen.py: 問題生成 (`python3 gen.py dir type seed_start count`)。型は bp, bp2, gapi, gapu, col, pcmax, rcmax, cfl, mkp, fcnf, seq。
+  問題は /home/user/mf_mps (リポジトリ外)。bp59.mps は analysis/packalns_20261225 から。
+- run.py: `python3 run.py out.jsonl true.jsonl th seed tl MPS...`。HiGHS (gap 0) を真値として true_JJTM.jsonl に保存し、
+  当ソルバーを子プロセスで解いて worse / infeas / bound / solviol を判定する。MF_LOG=1 で restart・ORBHIDE・MERGEMAP・orbitope・ORBROWS_CHECK BAD の行数を数える。
+
+## 結果 (4T, seed 0, 各 60 秒)
+
+- r4_JJTM.jsonl: 旧版 a242912a27。元 10 型 300 問は誤り 0。bp2 100 問で 2 件 (bp2_44 18 vs 17, bp2_84 22 vs 21)。
+  seed 0–5 の誤り率は bp59 2/6、bp2_44 1/6、bp2_84 4/6。
+- fx4_JJTM.jsonl: 修正版 dfd5104129 (ORBHIDE・MERGEMAP 入り)。上の 3 問 × seed 0–5 は 0/18、全 401 問 (seed 0) も誤り 0。
+
+| 型 | 問数 | 時間切れ 旧 | 時間切れ 修正 | 合計秒 旧 | 合計秒 修正 |
+|---|---|---|---|---|---|
+| bp | 30 | 1 | 2 | 146 | 271 |
+| bp2 | 100 | 9 | 10 | 993 | 1348 |
+| cfl | 30 | 2 | 1 | 421 | 376 |
+| col | 30 | 0 | 0 | 28 | 23 |
+| fcnf | 30 | 1 | 1 | 52 | 58 |
+| gapi | 30 | 0 | 0 | 1 | 1 |
+| gapu | 30 | 7 | 7 | 13 | 13 |
+| mkp | 30 | 0 | 0 | 64 | 64 |
+| pcmax | 30 | 0 | 0 | 955 | 1003 |
+| rcmax | 30 | 5 | 6 | 538 | 565 |
+| seq | 30 | 0 | 0 | 62 | 82 |
+
+- 修正版は bp・bp2 で遅い (合計 1139→1619 秒)。目立つのは bp2_51: 旧版は根 0.1 秒で 12 (最適)、修正版は 13 のまま時間切れ
+  (下界 12, 134417 ノード, ORBHIDE 2 回)。ほかに旧版最適→修正版時間切れは bp_2, bp2_13, bp2_58。
+- ORBHIDE は bp 5/30、bp2 41/100 で出た。MERGEMAP は 0。
