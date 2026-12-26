@@ -1197,7 +1197,8 @@ pub(super) struct DwShared {
     lb0: f64,
     left_at: std::sync::atomic::AtomicU64,
     resume_at: std::sync::atomic::AtomicU64,
-    rate: std::sync::Mutex<DwRate>,
+    /// 物差しと今の重み (木に戻っている間も持ち越す)
+    rate: std::sync::Mutex<(DwRate, f64)>,
 }
 
 impl DwShared {
@@ -1207,7 +1208,7 @@ impl DwShared {
             lb0,
             left_at: std::sync::atomic::AtomicU64::new(0),
             resume_at: std::sync::atomic::AtomicU64::new(0),
-            rate: Default::default(),
+            rate: std::sync::Mutex::new((DwRate::default(), 1.0)),
             dw: std::sync::Mutex::new(Some(d)),
             lb: std::sync::atomic::AtomicU64::new((-INF).to_bits()),
             infeasible: Default::default(),
@@ -1506,14 +1507,13 @@ impl<L: MipLp> Solver<'_, L> {
         let first = d.work == 0.0;
         // 木に戻っていた間は、この従も木の手間を使った
         let mut tw = if first { 0.0 } else { (crate::ticks::total() - f64::from_bits(sh.left_at.load(Relaxed))).max(0.0) * threads as f64 };
-        let mut w = 1.0;
         let t0 = Instant::now();
         let look = || (f64::from_bits(sh.tree_lb.load(Relaxed)).max(f64::from_bits(sh.lb.load(Relaxed))), f64::from_bits(sh.lim.load(Relaxed)).min(best()));
         // 番の始めの全体の下界と列生成の手間、番の残り
         let glb = || look().0.max(sh.lb0);
         let mut last = f64::from_bits(sh.lb.load(Relaxed)).max(sh.lb0);
         let (mut b0, mut u0) = (glb(), d.work);
-        let mut left = if !ex { INF } else if first { d.root } else { d.max_price };
+        let mut left = if !ex { INF } else if first { d.root } else { d.max_price.max(f64::MIN_POSITIVE) }; // 正の値なら 1 歩は進む
         let end = loop {
             d.want_below(Some(best()));
             let w1 = d.work;
@@ -1542,21 +1542,27 @@ impl<L: MipLp> Solver<'_, L> {
                     let gain = |a: f64, b: f64| if b > a && a.is_finite() { b - a } else { 0.0 };
                     let up = (gain(last, b0), gain(b0, own));
                     last = glb();
-                    w = sh.rate.lock().unwrap().step(w, tw, used, f64::from_bits(sh.tree_w.load(Relaxed)), up, look().1 - sh.lb0);
+                    let mut rt = sh.rate.lock().unwrap();
+                    let w0 = rt.1;
+                    let w = rt.0.step(w0, tw, used, f64::from_bits(sh.tree_w.load(Relaxed)), up, look().1 - sh.lb0);
+                    rt.1 = w;
+                    drop(rt);
                     if w < 1.0 {
                         let tk = crate::ticks::total();
+                        // この番に使った手間 (次の価格付けの見込みの方が大きければそれ) を、重みで割った分だけ木に回す
+                        let rest = used.max(d.max_price) / w.max(f64::MIN_POSITIVE);
                         sh.left_at.store(tk.to_bits(), Relaxed);
-                        sh.resume_at.store((tk + d.max_price / w).to_bits(), Relaxed);
+                        sh.resume_at.store((tk + rest).to_bits(), Relaxed);
                         if solver::log_env() {
                             eprintln!(
                                 "MIP: DWBOUND role rests: work {:.3} (sum {:.3}, {:.2}s), weight {w:.4}, tree weight {:.6e}, bound {:.10e}, limit {:.10e}, back after work {:.3}",
-                                used * 1e-9, d.work * 1e-9, t0.elapsed().as_secs_f64(), f64::from_bits(sh.tree_w.load(Relaxed)), last, look().1, d.max_price / w * 1e-9
+                                used * 1e-9, d.work * 1e-9, t0.elapsed().as_secs_f64(), f64::from_bits(sh.tree_w.load(Relaxed)), last, look().1, rest * 1e-9
                             );
                         }
                         *sh.dw.lock().unwrap() = Some(d);
                         return;
                     }
-                    (tw, b0, u0, left) = (0.0, last, d.work, d.max_price);
+                    (tw, b0, u0, left) = (0.0, last, d.work, d.max_price.max(f64::MIN_POSITIVE));
                 }
                 Step::More => break "stopped",
             }
