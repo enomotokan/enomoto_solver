@@ -11,7 +11,7 @@ JOBS = json.load(open(sys.argv[1])); OUT = Path(sys.argv[2])
 WT = Path(sys.argv[3]) if len(sys.argv) > 3 else MAIN
 sys.path.insert(0, str(WT / "scripts"))
 import run_miplib_benchmark as rb  # noqa: E402
-LOGS = D / "logs_ab"; LOGS.mkdir(exist_ok=True)
+LOGS = D / os.environ.get("PAIRS_LOGS", "logs_ab"); LOGS.mkdir(exist_ok=True)
 done = {(r["tag"], r["problem"], r["seed"], r["solver"]) for r in map(json.loads, open(OUT))} if OUT.exists() else set()
 SRC = subprocess.run(["git", "-C", str(WT), "rev-parse", "--short=10", "HEAD"], capture_output=True, text=True).stdout.strip() or (WT / "SRC").read_text().strip()
 GITDIR = Path(subprocess.run(["git", "-C", str(MAIN), "rev-parse", "--absolute-git-dir"], capture_output=True, text=True).stdout.strip())
