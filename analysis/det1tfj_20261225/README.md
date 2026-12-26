@@ -70,7 +70,8 @@
 - 良い手の集合の出入りと、行の中の列番号の飛び (メモリの読み出し) も数えた版 (j3、102 回・44 問、`fjwork.jsonl`・`fit.py`) では、その問題を抜いて当てはめた散らばりが、
   非零だけ 0.455、+ 行の数 0.318、+ 出入り・飛び 0.287。数える手間に見合わないので、非零と行の数だけにした。
 
-## 残っている実時間の上限 (GAPNOW からの知らせ、2026-12-26。未対応)
+## 残っている実時間の上限 (GAPNOW からの知らせ、2026-12-26。対応済み)
 
-- `src/mip/heur_scip.rs` の `repair` (min(0.07 × 残り秒, 6) 秒) と `min_relaxation` (min(0.1 × 残り秒, 10) 秒) の補助 MIP は、`time_limit` が壁時計のまま。
+- `src/mip/heur_scip.rs` の `repair` (min(0.07 × 残り秒, 6) 秒) と `min_relaxation` (min(0.1 × 残り秒, 10) 秒) の補助 MIP は、`time_limit` が壁時計だった。
 - 既定の形で道筋が割れた例はまだない。試作 ZEROSIDE では csched008 1T 種 1 の repair が 30 回中 2 回打ち切られ、手間で数える形で 60 回中 0 回になった (`analysis/zeroside_20261225/zeroside.patch`)。
+- 231aaf87c2 (`analysis/wallclock_20261225`) が、既定の 1T で 2 つとも手間で数える形 (残りは `frac_left`、秒は枠の 10 倍の番人) にした。
