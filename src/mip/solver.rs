@@ -23896,7 +23896,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             // 改善の見込みのないサブ MIP を早く切り、1 回の時間の上限を短くしなくて済むようにする)
                             // 成果連動の打ち切り ([`submip_outcome_stop`]): 根のサブ MIP は、解を見つけてから見つけるまでと同じだけ進めて良くならなければ止める
                             // `ENOMOTO_MIP_SUBA_STOP` の `o` ([`suba_stop`]): 成果連動の打ち切りを使わない
-                            if let (true, Some(k), false) = (self.root_submip.is_some() || self.outcome_sub(), self.last_improve_node, suba_stop('o')) {
+                            // 試作 `ENOMOTO_MIP_SUBSTOP` (v3): 外側の根のサブ MIP はノードの数で止めず、手間と成果の判定 ([`Self::substop_up`]、外側の上限より
+                            // 良い解だけを成果に数える) に任せる。ここの数えは外側の上限より悪い解 (neos-933966 の 327102、外側 319) でも始まり、早く止めていた
+                            let substop_sub = self.root_submip.as_ref().is_some_and(|c| c.substop_nosol > 0.0);
+                            if let (true, Some(k), false, false) = (self.root_submip.is_some() || self.outcome_sub(), self.last_improve_node, suba_stop('o'), substop_sub) {
                                 if crate::mip::dyncount_pre::on() {
                                     let (d, t) = (self.nodes.saturating_sub(k), tunable!("ENOMOTO_T_MIP_SUBMIP_OUTCOME_MIN_NODES", 50u64, u64));
                                     let hit = d >= k.max(t);
@@ -23915,7 +23918,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                                     return self.finish_limit(MipStatus::NodeLimit, Some(&n));
                                 }
                             }
-                            let stall_lim = if self.params.submip && !self.exact_submip { tunable!("ENOMOTO_T_MIP_SUBMIP_STALL", 12u64, u64) } else { 0 };
+                            let stall_lim = if self.params.submip && !self.exact_submip && !substop_sub { tunable!("ENOMOTO_T_MIP_SUBMIP_STALL", 12u64, u64) } else { 0 };
                             // `ENOMOTO_MIP_SUBA_STOP` の `s` ([`suba_stop`]): 暫定解がなくても打ち切り値が有限なら数える (HiGHS)
                             if stall_lim > 0 && (self.incumbent.is_some() || (suba_stop('s') && self.params.cutoff.is_finite())) {
                                 if n.estimate >= self.prune_limit() {
