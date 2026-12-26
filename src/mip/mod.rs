@@ -4104,7 +4104,6 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
         if params.verbose {
             eprintln!("MIP: OBJUB o: solving again from the original problem with the solution {u:.10e}, bound {lb:.10e} ({:.2}s)", t0.elapsed().as_secs_f64());
         }
-        objub::note_start(solver::rr2_now().unwrap_or(0.0));
         RESTART_SOL.with(|s| *s.borrow_mut() = Some(x.clone()));
         objub::AGAIN.with(|f| f.set(true));
         let sub = MipParams { time_limit: left, node_limit: params.node_limit.saturating_sub(nodes), cutoff: params.cutoff.min(u), ..params };
@@ -4757,15 +4756,17 @@ fn objub_problem(p: &MipProblem, params: &MipParams, presolved: &Option<Presolve
     }
     // 縮みの見積もり: かけ直すのと同じ、元の問題で測る。waihi では、前処理の後の問題からでは大 M の行をまとめ直せず、縮みが見えない
     // (元の問題からなら 84204 行 → 7455 行、前処理の後の問題からでは非零の 2% だけ)
+    let te = std::time::Instant::now();
     let est = match presolved {
         Some(Presolved::Reduced { prob, .. }) => Some(objub::estimate(prob, p.clone(), Some(u))),
         _ => Some(objub::estimate(p, p.clone(), Some(u))),
     };
+    let te = te.elapsed().as_secs_f64();
     // `k`: これまでの手間 (前処理) と同じだけは後に続くと見て、減る分 (割合 f) がかけ直しの手間 (残る 1 − f) に見合うときだけ
     let go = !objub::has('k') || est.is_some_and(|(f, ..)| f >= 1.0 - f);
     if params.verbose {
         eprintln!(
-            "MIP: OBJUB: solution {u:.10e} after the presolve ({secs:.2}s); estimated reduction {}; {}",
+            "MIP: OBJUB: solution {u:.10e} after the presolve ({secs:.2}s); estimated reduction {} (estimate {te:.3}s); {}",
             est.map_or("unknown".to_string(), |(f, c, r)| format!("{:.4} of the nonzeros ({c} columns fixed, {r} rows redundant)", f)),
             if go { "presolving again with the bound on the objective" } else { "not used" }
         );
