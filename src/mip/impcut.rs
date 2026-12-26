@@ -9,6 +9,8 @@
 //!   (付けなければ使わず、問題のどの解でも成り立つ含意だけ)。`z` y を目的だけにする。`v` 1 本ずつ出す。
 //! - `d` LCG に、今の LP と強分枝の子の LP の双対から作った行 c x ≥ K + Σ d_j x_j を渡す (`s` と一緒に使う)。LCG は LP の下界を自分では
 //!   持たないので、目的についての含意はこの行がないと伝播だけでは示せない。
+//!   `r` その行を今の LP の 1 本だけにする。`e` LCG を効いた所だけに絞る: 場合ごとに最初の問いが示せなければ掘らず、LCG を使ったラウンドの
+//!   「伸び ÷ 手間」がそれまでの平均を下回ったら、以後は LCG を使わない (強分枝の子の値だけで続ける)。
 //! - 含意は問題 (前処理の後) の境界と行だけから作る。木の固定・根の被約費用の固定は使わない。`s` だけは今の LP (その固定を含む) を使う。
 use super::conflict_pool::Lit;
 use super::fjlcg::PLcg;
@@ -20,8 +22,17 @@ use super::lp::{LpStatus, SolveLimits};
 use super::lp_api::MipLp;
 use std::time::{Duration, Instant};
 
-pub(crate) fn val() -> Option<&'static str> {
+/// 診断の文字
+pub(crate) fn diag() -> Option<&'static str> {
     env_str!("ENOMOTO_MIP_IMPCUT_DIAG").filter(|v| *v != "0" && *v != "off")
+}
+/// 試作 `ENOMOTO_MIP_IMPCUT` (既定は切): 根のカットのループの後で同じ行を作り、カットとして残して木へ進む。`1` は `ps`
+pub(crate) fn live() -> Option<&'static str> {
+    let on = env_def!("ENOMOTO_MIP_IMPCUT", "0").is_some_and(|v| v != "0" && v != "off");
+    if on { env_str!("ENOMOTO_MIP_IMPCUT").map(|v| if v == "1" { "ps" } else { v }) } else { None }
+}
+fn val() -> Option<&'static str> {
+    diag().or_else(live)
 }
 fn has(c: char) -> bool {
     val().is_some_and(|v| v.contains(c))
@@ -114,7 +125,11 @@ fn dual_row(p: &MipProblem, d: &[f64], x: &[f64]) -> (Vec<(usize, f64)>, f64) {
 }
 
 impl<L: MipLp> Solver<'_, L> {
-    pub(super) fn impcut_diag(&mut self) {
+    /// `live` = (カットのループに入る前の LP の値, その時の手間の時計): 行をカットとして残す。`None` なら診断。
+    /// 止め方 (`live`): 全部の手間は根のカットのループに使った分まで。1 ラウンドの「伸び ÷ 手間」が、カットのループの始めから今までの
+    /// 平均の「伸び ÷ 手間」を下回ったら終える (`x`: これを見ずに手間の上限まで回す、確かめ用)
+    pub(super) fn impcut_run(&mut self, live: Option<(f64, f64)>) {
+        let say = live.is_none() || self.params.verbose;
         let p = self.p;
         let n = p.n;
         let t_all = Instant::now();
@@ -122,7 +137,8 @@ impl<L: MipLp> Solver<'_, L> {
         let (arm_p, arm_l, arm_s, only_z) = (has('p') || has('l'), has('l'), has('s'), has('z'));
         let use_u = has('u');
         let qwork = tunable!("ENOMOTO_T_MIP_IMPCUT_Q", 0.02, f64) * 1e9;
-        let round_tk = tunable!("ENOMOTO_T_MIP_IMPCUT_ROUND", 5.0, f64) * 1e9;
+        let round_diag = tunable!("ENOMOTO_T_MIP_IMPCUT_ROUND", 5.0, f64) * 1e9;
+        let cap = live.map_or(f64::INFINITY, |(_, tk0)| tk_all - tk0);
         let max_rounds = tunable!("ENOMOTO_T_MIP_IMPCUT_ROUNDS", 20, usize);
         let max_rows = tunable!("ENOMOTO_T_MIP_IMPCUT_ROWS", 300, usize);
         let t_end = self.deadline.unwrap_or_else(|| Instant::now() + Duration::from_secs(3600));
@@ -134,7 +150,9 @@ impl<L: MipLp> Solver<'_, L> {
         // `d`: 今の LP と強分枝の子の LP の双対から作った行 (場合ごとに 1 本)
         let arm_d = has('d');
         let mut drow: HashMap<Case, (Vec<(usize, f64)>, f64)> = HashMap::default();
-        eprintln!("IMPCUT: start obj {:.10e} incumbent {:?} n {n} step {step} z_int {z_int} arms {:?} cutoff {u:.6e}", z0 + off, self.incumbent.as_ref().map(|(z, _)| *z), val());
+        if say {
+            eprintln!("IMPCUT: start obj {:.10e} incumbent {:?} n {n} step {step} z_int {z_int} arms {:?} cutoff {u:.6e}", z0 + off, self.incumbent.as_ref().map(|(z, _)| *z), val());
+        }
         let mut d0 = super::domain::Domain::new(&q);
         if !d0.propagate(&q) {
             eprintln!("IMPCUT: infeasible at the root");
@@ -163,9 +181,17 @@ impl<L: MipLp> Solver<'_, L> {
         let mut st = Stat::default();
         let mut seen_rows: HashSet<u64> = HashSet::default();
         let mut quiet = 0;
+        // `e`: LCG をまだ使うか
+        let mut lcg_on = true;
         let mut tot_rows = 0usize;
         for round in 0..max_rounds {
             if Instant::now() >= t_end {
+                break;
+            }
+            let tk_round = crate::ticks::total();
+            // このラウンドの各段 (伝播・強分枝の子・LCG) の手間の上限: 残りの半分
+            let round_tk = if live.is_some() { 0.5 * (cap - (tk_round - tk_all)) } else { round_diag };
+            if round_tk <= 0.0 {
                 break;
             }
             let x = self.lp.col_values();
@@ -298,11 +324,11 @@ impl<L: MipLp> Solver<'_, L> {
                         st.sb += 1;
                         let v = match r {
                             LpStatus::Optimal => {
-                                if arm_d {
+                                if arm_d && !has('r') {
                                     drow.insert(c, dual_row(p, &self.lp.reduced_costs(), &self.lp.col_values()));
                                 }
                                 let o = self.lp.objective() / step;
-                                if z_int { (o - 1e-6 * (1.0 + o.abs())).ceil() } else { o - 1e-7 * (1.0 + o.abs()) }
+                                if z_int { (o - 1e-6 * (1.0 + o.abs())).ceil() } else { o - 1e-6 * (1.0 + o.abs()) }
                             }
                             LpStatus::Infeasible => {
                                 memo.insert(c, None);
@@ -321,7 +347,7 @@ impl<L: MipLp> Solver<'_, L> {
                 self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
             }
             st.tk_s += crate::ticks::total() - t0;
-            if arm_d {
+            if arm_d && lcg_on {
                 let mut ex: Vec<(Case, (Vec<(usize, f64)>, f64))> = drow.iter().map(|(c, r)| (*c, r.clone())).collect();
                 ex.sort_by_key(|(c, _)| match *c { Case::Lit(j, b) => (j, b as usize), Case::NoneOf(i) => (n + i, 0) });
                 let mut ex: Vec<(Vec<(usize, f64)>, f64)> = ex.into_iter().map(|e| e.1).collect();
@@ -373,7 +399,7 @@ impl<L: MipLp> Solver<'_, L> {
             let t0 = crate::ticks::total();
             let (mut nq, mut nraise) = (0u64, [0u64; 2]);
             let mut closed = false;
-            if arm_l {
+            if arm_l && lcg_on {
                 let mut ord: Vec<usize> = (0..cand.len()).filter(|&i| cand[i].2 == n).collect();
                 let nz = ord.len();
                 let mut rest: Vec<usize> = (0..cand.len()).filter(|&i| cand[i].2 != n && cand[i].0 <= 1e-6).collect();
@@ -408,6 +434,7 @@ impl<L: MipLp> Solver<'_, L> {
                             let rnd = |t: f64| if !isint { t } else if up { (t - 1e-6).ceil() } else { (t + 1e-6).floor() };
                             let t = match fail.get(&(c, y, up)) {
                                 Some(&f) if (f - cur) * sg <= 1.5 * unit => break,
+                                Some(_) if has('e') && !got.contains_key(&(c, y, up)) => break,
                                 Some(&f) => rnd(0.5 * (f + cur)),
                                 None => rnd((if up { cur.min(v) } else { cur.max(v) }) + sg * d),
                             };
@@ -536,7 +563,8 @@ impl<L: MipLp> Solver<'_, L> {
                         continue;
                     }
                 }
-                add.push((r, rhs, f64::INFINITY));
+                // ほかのカットと同じ ≤ の形にする (外す判定・溜めは上側だけを見る)
+                add.push((r.into_iter().map(|(j, b)| (j, -b)).collect(), f64::NEG_INFINITY, -rhs));
             }
             // 成り立たない場合に LP の重みがあれば、その 0-1 列を固定する行
             let mut nfix = 0;
@@ -546,7 +574,7 @@ impl<L: MipLp> Solver<'_, L> {
                         add.push((vec![(j, 1.0)], f64::NEG_INFINITY, 0.0));
                         nfix += 1;
                     } else if !one && x[j] < 1.0 - 1e-6 {
-                        add.push((vec![(j, 1.0)], 1.0, f64::INFINITY));
+                        add.push((vec![(j, -1.0)], f64::NEG_INFINITY, -1.0));
                         nfix += 1;
                     }
                 }
@@ -555,26 +583,62 @@ impl<L: MipLp> Solver<'_, L> {
             let (n_add, m0) = (add.len(), self.lp.num_rows());
             let mut r = LpStatus::Optimal;
             if n_add > 0 {
+                let st0 = live.map(|_| self.lp.save_state());
                 self.add_cut_rows(&add);
+                let _b = live.map(|_| crate::ticks::budget_guard(self.root_lp_ticks.max(cap)));
                 r = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
+                drop(_b);
+                if let Some(st0) = st0.filter(|_| r != LpStatus::Optimal) {
+                    // 解けなければ (実行不能も含めて) 足した行を外して戻る
+                    let remove: Vec<bool> = (0..self.lp.num_rows()).map(|i| i >= m0).collect();
+                    self.delete_lp_rows(&remove);
+                    self.lp.restore_state(&st0);
+                    self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
+                }
             }
             tot_rows += n_add;
             let za = self.lp.objective();
+            if say {
             eprintln!(
                 "IMPCUT: round {round} groups {} (cliques {n_clq}, propagated {n_done}) cand {} queries {nq} raised y {} z {} violated {nviol} [z,int,cont,bin]x[prop,other] {kinds:?} added {n_add} fixes {nfix} (rows {m0}) {r:?} obj {:.10e} -> {:.10e} {:.1}s",
                 groups.len(), cand.len(), nraise[0], nraise[1], zb + off, za + off, t_all.elapsed().as_secs_f64()
             );
+            }
             if r != LpStatus::Optimal || (n_add == 0 && nq == 0) {
                 break;
+            }
+            if let Some((o0, tk0)) = live {
+                if n_add > 0 {
+                    self.remove_inactive_cuts();
+                }
+                let now = crate::ticks::total();
+                let avg = (za - o0).max(0.0) / (now - tk0).max(1.0);
+                if n_add == 0 || (!has('x') && (za - zb) / (now - tk_round).max(1.0) < avg) || za - zb <= 1e-9 * (1.0 + zb.abs()) {
+                    break;
+                }
+            }
+            if has('e') && lcg_on && nq > 0 {
+                let now = crate::ticks::total();
+                // このラウンドを含まない平均 (最初のラウンドは比べない)
+                let avg = (zb - z0) / (tk_round - tk_all).max(1.0);
+                lcg_on = round == 0 || (za - zb) / (now - tk_round).max(1.0) >= avg;
             }
             quiet = if za - zb > 1e-6 * (1.0 + zb.abs()) { 0 } else { quiet + 1 };
             if quiet >= 3 {
                 break;
             }
         }
+        if say {
         eprintln!(
             "IMPCUT: end arms {} obj {:.10e} -> {:.10e} rows {tot_rows} prop {} (dead {}) queries unsat {} sat {} budget {} sb {} ticks prop {:.3} lcg {:.3} sb {:.3} all {:.3} {:.1}s",
             val().unwrap_or(""), z0 + off, self.lp.objective() + off, st.prop, st.dead, st.unsat, st.sat, st.budget, st.sb, st.tk_p * 1e-9, st.tk_l * 1e-9, st.tk_s * 1e-9, (crate::ticks::total() - tk_all) * 1e-9, t_all.elapsed().as_secs_f64()
         );
+        }
+        if live.is_some() {
+            let z = self.lp.objective() + off;
+            self.root_cut_lb = self.root_cut_lb.max(z);
+            self.sumside_note(self.root_cut_lb);
+            self.note_root_proven(z);
+        }
     }
 }
