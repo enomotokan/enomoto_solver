@@ -21522,6 +21522,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             }
                             // 試作 `ENOMOTO_MIP_HEURBAL` ([`super::heurbal`]): 解がない間は、証明の側の手間の残りをこの 1 本の手間の期限にする
                             let hb_t0 = crate::ticks::total_quiet();
+                            let hb_out = super::heurbal::Outside::enter(super::heurbal::Kind::Heur, self.heurbal_left());
                             let hb = self.heurbal_left().map(crate::ticks::push_budget);
                             let tk = super::tkscan::span($name);
                             // 試作 `ENOMOTO_MIP_ERRENS`: 早めの再スタートの前に回すサブ MIP は、結果を待ってから再スタートするので主のスレッドで解く
@@ -21533,8 +21534,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             }
                             drop(tk);
                             if let Some(b) = hb {
+                                if self.params.verbose && (crate::ticks::over() || super::heurbal::outside_left() == Some(0.0)) {
+                                    eprintln!("MIP: root heuristic {}: stopped at the work of the proof side (HEURBAL)", $name);
+                                }
                                 crate::ticks::pop_budget(b);
                             }
+                            drop(hb_out);
                             if !self.params.submip && self.snap.is_none() {
                                 super::heurbal::note(super::heurbal::Kind::Heur, hb_t0);
                             }
