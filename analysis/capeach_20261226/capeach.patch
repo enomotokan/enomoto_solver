@@ -1,0 +1,52 @@
+diff --git a/src/mip/mod.rs b/src/mip/mod.rs
+index 8dbd22e421..f14b5daed3 100644
+--- a/src/mip/mod.rs
++++ b/src/mip/mod.rs
+@@ -13750,6 +13750,12 @@ pub(crate) fn prbext2(c: char) -> bool {
+     env_def!("ENOMOTO_MIP_PRBEXT2", "efg").is_some_and(|v| v.contains(c) || v.contains('1'))
+ }
+ 
++/// 試作 `ENOMOTO_MIP_ENUMCAP_EACH=1` (既定は切。analysis/waste2_20261226 の 7 節、HEAD5 の依頼): 行の列挙の手間の上限 ([`ENUM_PCAP`]) と
++/// 延長の上限を、16 行ごとでなく 1 行終わるたびに積算の手間で確かめる。1 行の列挙が重い ns1760995 では、最初の 16 行で上限の 5 倍を使っていた
++fn enum_cap_each() -> bool {
++    env_str!("ENOMOTO_MIP_ENUMCAP_EACH").is_some_and(|v| v != "0" && v != "off")
++}
++
+ /// 行の列挙の延長 (PRBEXT) を使うか ([`prbext_on`] と、[`prbext2`] の `f` の最初の `P` か)
+ pub(crate) fn prbext_enum_on() -> bool {
+     prbext_on() && (!prbext2('f') || PRBEXT_P_FIRST.with(|c| c.get()))
+@@ -13873,6 +13879,7 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
+     let mut gain_k = 0usize;
+     // 行の重なりの比べで見た列の延べ本数 (`b` の手間に数える)
+     let mut sel_work = 0u64;
++    let each = enum_cap_each();
+     let row_vars = |dom: &domain::Domain, i: usize| -> Option<Vec<usize>> {
+         let mut v = Vec::new();
+         for &(j, _) in &prob.rows[i] {
+@@ -13948,7 +13955,7 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
+         }
+         keep.push((rows[a].1, rows[a].2.clone()));
+         // `b`: 行を選ぶ間も手間の上限を見る (重なりの比べは行の数の 2 乗の手間)
+-        if keep.len() % 16 == 0 && enum_pcap_over(pc, dom, sel_work) {
++        if (each || keep.len() % 16 == 0) && enum_pcap_over(pc, dom, sel_work) {
+             if env_str!("ENOMOTO_MIP_LOG").is_some() {
+                 eprintln!("MIP: PRBENUM b: stopped choosing the rows at the probing work cap after {} of {} candidate rows", keep.len(), rows.len());
+             }
+@@ -14094,7 +14101,7 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
+         let over = if prbext_enum_on() {
+             let pw = enum_pcap_pw(pc, dom, sel_work);
+             let ext = 2.0 * ENUM_LAST_GAIN_PW.with(|c| c.get());
+-            if done > 0 && done % 16 == 0 && pw > pc.2 && pw <= ext && !enum_ext_logged && env_str!("ENOMOTO_MIP_LOG").is_some() {
++            if done > 0 && (each || done % 16 == 0) && pw > pc.2 && pw <= ext && !enum_ext_logged && env_str!("ENOMOTO_MIP_LOG").is_some() {
+                 enum_ext_logged = true;
+                 eprintln!("MIP: PRBEXT: the enumeration runs past the base cap {:.3e} (work {pw:.3e}, extended cap {ext:.3e}, row {done} of {}, first P {})", pc.2, keep.len(), PRBEXT_P_FIRST.with(|c| c.get()));
+             }
+@@ -14102,7 +14109,7 @@ fn enumerate_rows(prob: &MipProblem, dom: &mut domain::Domain, bin0: &[bool], mu
+         } else {
+             enum_pcap_over(pc, dom, sel_work)
+         };
+-        if done > 0 && done % 16 == 0 && over {
++        if done > 0 && (each || done % 16 == 0) && over {
+             if env_str!("ENOMOTO_MIP_LOG").is_some() {
+                 eprintln!("MIP: PRBENUM b: stopped the enumeration at the probing work cap after {done} of {} rows: gain {gain_k}", keep.len());
+             }
