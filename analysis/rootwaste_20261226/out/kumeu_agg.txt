@@ -1,0 +1,43 @@
+neos-3656078-kumeu 標本 149776
+== 自前 (一番内側の関数)
+ 10.6% src/simplex/lu.rs                      axpy
+ 10.5% src/simplex/slope_intercept_dual.rs    slope_intercept_dual::solve_slope_intercept_dual_impl::<true>
+  5.5% src/simplex/lu.rs                      FtLu::permute_out ()
+  4.6% src/simplex/lu.rs                      FtLu::pair_r_u_permute_tracked
+  4.6% src/simplex/slope_intercept_dual.rs    slope_intercept_dual::refresh_row
+  4.3% src/simplex/slope_intercept_dual.rs    slope_intercept_dual::price_row_prefetch
+  3.1% src/simplex/slope_intercept_dual.rs    slope_intercept_dual::lower_bound_from_basis
+  2.8% src/simplex/lu.rs                      lu::permute_btran_out_capture::<true>
+  2.7% src/simplex/lu.rs                      FtLu::u_transpose_sweep_track_live
+  2.1% src/simplex/lu.rs                      LuFactors::l_transpose_scatter_rows
+  2.0% src/simplex/lu.rs                      lu::factorize_reusing_order
+  1.9% src/simplex/lu.rs                      LuFactors::l_active_loop
+  1.8% src/simplex/slope_intercept_dual.rs    compact_rows<slope_intercept_dual::solve_slope_intercept_dual_impl::{closure_env
+  1.7% src/simplex/lu.rs                      {closure#1}
+  1.6% src/simplex/lu.rs                      seg
+  1.4% src/simplex/lu.rs                      dot
+  1.2% src/simplex/lu.rs                      l_solve_into
+  1.2% src/simplex/slope_intercept_dual.rs    slope_intercept_dual::chuzc1_filter::<true>
+  1.1% src/simplex.rs                         DseState::update_after_pivot
+  1.0% src/mip/localmip.rs                    {closure#5}St
+== 呼び元 (一番内側の src/mip/ の関数)
+ 89.1% src/mip/lp_api.rs                      solve
+  1.0% src/mip/localmip.rs                    {closure#5}St
+  0.7% src/mip/fj.rs                          Fj::do_move ()
+  0.6% src/mip/lp_api.rs                      basis_inverse_row
+  0.6% src/mip/lp_api.rs                      interior_point
+  0.4% src/mip/lp_api.rs                      solve_primal
+  0.4% src/mip/domain.rs                      Domain::analyze_multi_bumps
+  0.4% src/mip/fj.rs                          update_good
+  0.4% src/mip/domain.rs                      Domain::propagate_impl ()
+  0.3% src/mip/localmip.rs                    viol_at
+  0.2% src/mip/domain.rs                      propagate_row
+  0.2% src/mip/domain.rs                      Domain::lit_pos_levels
+  0.2% src/mip/mod.rs                         presolve_mip_depth
+  0.2% src/mip/separation.rs                  tab_weight_reject
+  0.2% src/mip/heuristics.rs                  heuristics::local_search
+  0.2% src/mip/domain.rs                      {closure#1}
+  0.2% src/mip/lcg.rs                         Engine::run_under_inner
+  0.2% src/mip/fj.rs                          score
+  0.2% src/mip/fj.rs                          update_weights
+  0.2% src/mip/localmip.rs                    bounds
