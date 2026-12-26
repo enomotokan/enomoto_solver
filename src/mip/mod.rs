@@ -3384,6 +3384,7 @@ fn solve_permrace(p: &MipProblem, params: MipParams) -> solver::MipResult {
                 std::thread::Builder::new().name("e-race".into())
                     .stack_size(256 << 20)
                     .spawn_scoped(sc, crate::mip::domain::own(move || {
+                        crate::solvestack::enter(256 << 20);
                         solver::MIP_THREADS_TL.with(|c| c.set(th));
                         solver::set_thread_portfolio(Some(shared.clone()));
                         let r = solve_problem(q, params, use_presolve);
@@ -3930,6 +3931,7 @@ fn patch_user_cutoff(mut r: solver::MipResult, cutoff: f64, verbose: bool) -> so
 }
 
 pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: bool) -> solver::MipResult {
+    crate::solvestack::touch();
     // `ENOMOTO_MIP_SUBCOMPACT` (既定、[`subcompact`]): サブ MIP は固定された列を落とした問題にして解く (詰めた問題でもう一度ここに入る)
     if params.submip && params.restarts == 0 && subcompact::on() {
         if let Some(r) = subcompact::solve(p, &params, use_presolve) {

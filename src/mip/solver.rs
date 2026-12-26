@@ -9229,7 +9229,11 @@ impl Drop for SubOuterTls {
 /// 再スタートの回数の上限 (`ENOMOTO_T_MIP_MAX_RESTARTS`、既定 4。[`small1`] の `r` なら `ENOMOTO_T_MIP_SMALL1_RESTARTS`)。
 /// 試作 `ENOMOTO_MIP_SUBOUTER` の外側の形のサブ MIP (`sub_outer`) は再スタートしない (呼ぶ所で `sub_outer ||` を付けている。再スタートの
 /// 持ち越し (`RESTART_SOL` など) はスレッドごとの欄で、外側の求解の途中で使うと混ざる。hsfast.md の 12 節)
+/// 残りのスタックが少なければ 0 (再スタートは入れ子の呼び出し。[`crate::solvestack`])
 fn max_restarts(p: &MipProblem) -> u32 {
+    if !crate::solvestack::room() {
+        return 0;
+    }
     if small1(p, 'r') {
         return tunable!("ENOMOTO_T_MIP_SMALL1_RESTARTS", 10u32, u32);
     }

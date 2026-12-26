@@ -76,11 +76,6 @@ macro_rules! env_def {
     }};
 }
 
-/// MIP の求解を回すスレッドのスタック。再スタート 1 段ごとに求解が入れ子になり、1 段で約 205 KB (`solve_with` 135・`solve_problem` 40) を使うので、
-/// 既定の 2 MB では再スタート 6 回 + サブ MIP 2 段であふれて落ちた (再スタートの回数の上限は既定ではない。`noconst_pre` の `rstmax`。analysis/memtree_20261224 の 5.26 節)。
-/// 取るのは番地だけで、使わない分は RSS に入らない
-pub(crate) const SOLVE_STACK: usize = 256 << 20;
-
 /// 開発用の診断の行 (標準エラー) を出すか: `ENOMOTO_MIP_LOG` を付けたときだけ
 pub(crate) fn diag_on() -> bool {
     env_str!("ENOMOTO_MIP_LOG").is_some()
@@ -121,6 +116,7 @@ mod phase_timing;
 mod presolve;
 mod simplex;
 mod solver;
+mod solvestack;
 mod sparse;
 mod ticks;
 mod types;
