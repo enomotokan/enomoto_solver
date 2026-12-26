@@ -12581,6 +12581,16 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.wall_end.is_some() { wall.min(crate::ticks::left() * 1e-9) } else { wall }
     }
 
+    /// 解探しの枠を残りの割合で決めるときの残り (秒)。外側の 1 スレッドの手間の時計 ([`det1t_rootcap`]) では手間の残り ([`det1t_left`])、
+    /// ほかは [`Self::secs_left`]。壁時計の残りだと枠の大きさが走るたびに変わる (analysis/wallclock_20261225)。期限そのものは別に守ること
+    pub(super) fn frac_left(&self) -> f64 {
+        if !self.params.submip && self.snap.is_none() && det1t_rootcap() {
+            det1t_left().unwrap_or(f64::INFINITY)
+        } else {
+            self.secs_left()
+        }
+    }
+
     /// `ENOMOTO_MIP_MEMCAP` の段 3 (RSS が使えるメモリの 9 割を超えた) で、このスレッドの求解を止めるか。
     /// - 木を分け合う従 (外側の求解の木のスレッド): このスレッドだけ退く (残ったノードは [`Self::finish_limit`] が共有の待ち行列に返す)。
     /// - 主 (外側の求解): 退いていない従がまだ動いていれば止めず、従が退くのを待つ (1 本で続ける)。従がいなければ求解を止め、
@@ -13405,7 +13415,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.restarts > 0 {
             return false;
         }
-        let left = self.params.frac_tl() - self.start.elapsed().as_secs_f64();
+        // 1 スレッドの手間の時計では、枠を決める残りも手間で数える (壁時計だと、残り 40 秒 (実行可能性問題は 60 秒) を切った根で枠が走るたびに変わる)
+        let el = if rr2_det() { (crate::ticks::total() - self.ticks0) * 1e-9 } else { self.start.elapsed().as_secs_f64() };
+        let left = self.params.frac_tl() - el;
         // 目的が全部 0 (実行可能性問題) なら解が見つかれば最適で、ほかの根のヒューリスティクスはほとんど当たらないので、
         // 残りの `ENOMOTO_T_MIP_ROBUST_FJ_FEAS_FRAC` (0.5) まで回す (秒の上限なし)。ns1116954 では残り 16 秒の 0.15 倍 (2.5 秒、FJ 2〜3 回) では足りなかった
         let feas = super::heuristics::fj_feas_extend(&self.p);
