@@ -9,7 +9,7 @@
 //! 2. P にそのままある行 (側が P と同じか緩い) 以外の、g が動かす列に触れる行 r について、g(r) も Q にある
 //! 3. 前処理が消した・意味を変えた列 (後処理の段に出る列) を g が動かさない
 //!
-//! カットや締めが対称性を崩す推論に頼っていれば F(P) = F(P0) が言えない。そこで、木に入る前の再スタートで、オービトープも lex の行もなく、
+//! カットや締めが対称性を崩す推論に頼っていれば F(P) = F(P0) が言えない。そこで、外側の求解がまだ一度も木に入っていない再スタートで、オービトープも lex の行もなく、
 //! 生成元が P0 で確かめられている (か、前の再スタートでこの確かめを通った) ときだけ使う ([`arm`])。
 use super::problem::MipProblem;
 use super::symmetry::row_hash;
@@ -26,21 +26,32 @@ thread_local! {
     static ARMED: RefCell<Option<(usize, Vec<bool>)>> = const { RefCell::new(None) };
     /// 前の再スタートでこの確かめを通った生成元 (今の問題の行では普通の確かめを通らない)
     static PASSED: RefCell<Vec<Vec<usize>>> = const { RefCell::new(Vec::new()) };
+    /// 外側の求解の始めから一度でも木に入ったか。段ごとのノード数だけでは足りない: 木からの再スタートの次の段はノード 0 で始まるが、
+    /// 木の軌道固定に頼った固定・節・カットを引き継いでいるかもしれない (Eug の指摘)
+    static TREE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// 控えを空にする (外側の最初の求解の始めと終わり)
 pub(crate) fn reset() {
     ARMED.with(|a| *a.borrow_mut() = None);
     PASSED.with(|a| a.borrow_mut().clear());
+    TREE.with(|t| t.set(false));
+}
+
+/// 対称性の扱いを変える試作の札 (前提を崩しうるので、入っているときは使わない)
+fn other_sym_flags() -> bool {
+    let set = |v: Option<&str>| v.is_some_and(|v| !matches!(v, "" | "0" | "off"));
+    set(env_str!("ENOMOTO_MIP_SYMDYN")) || set(env_str!("ENOMOTO_MIP_LCGSYM")) || set(env_str!("ENOMOTO_MIP_SUBB_SYM")) || set(env_str!("ENOMOTO_MIP_ORBITOPE_REASON"))
 }
 
 /// 再スタートの直前に呼ぶ。`p` は解いていた問題、`root` は木に入る前か
 pub(crate) fn arm(p: &MipProblem, root: bool) {
     ARMED.with(|a| *a.borrow_mut() = None);
+    TREE.with(|t| t.set(t.get() || !root));
     let some = |t: &'static std::thread::LocalKey<RefCell<Option<std::rc::Rc<Vec<Vec<usize>>>>>>| t.with(|t| t.borrow().clone()).filter(|g| !g.is_empty());
     let orb = super::ORBITOPES.with(|t| t.borrow().as_ref().is_some_and(|o| !o.is_empty()));
     let Some(gens) = some(&super::SYM_OF_GENS) else { return };
-    if !on() || !root || orb || some(&super::SYM_LEX_GENS).is_some() || super::clrsym::applied() {
+    if !on() || TREE.with(|t| t.get()) || other_sym_flags() || orb || some(&super::SYM_LEX_GENS).is_some() || super::clrsym::applied() {
         return;
     }
     let ok: Vec<bool> = PASSED.with(|q| {
@@ -170,6 +181,19 @@ mod tests {
         // 前処理が作った対称な行の組は構わない
         let pair = vec![(vec![(0, 1.0), (2, -1.0)], 0.0), (vec![(1, 1.0), (2, -1.0)], 0.0)];
         assert!(check(&p, &prob(vec![1.0; 3], [vec![base.clone(), cut], pair].concat()), &[]));
+    }
+
+    /// 一度木に入ったら、その後の段がノード 0 でも使わない
+    #[test]
+    fn not_armed_after_the_tree() {
+        reset();
+        TREE.with(|t| assert!(!t.get()));
+        let p = prob(vec![1.0; 2], vec![(vec![(0, 1.0), (1, 1.0)], 1.0)]);
+        arm(&p, false);
+        arm(&p, true);
+        TREE.with(|t| assert!(t.get()));
+        reset();
+        TREE.with(|t| assert!(!t.get()));
     }
 
     #[test]
