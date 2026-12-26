@@ -1,6 +1,6 @@
 //! `ENOMOTO_MIP_NOCONST` の前処理・解探しの分 (analysis/noconst_20261224/pre.md)。印の読み方は [`crate::noconst`] と同じ:
-//! 束 [`B6`]・[`B7`] (20 個) は既定で入る (2026-12-25 に既定化、analysis/removeC_20261224)。`ENOMOTO_MIP_NOCONST=0` (または `off`) で前の形に戻る
-//! (LP・伝播の `b1`・`b2` を残してこの 20 個だけを戻すなら `0,b1,b2`)。ほかの値は書けば足され、`0` と並べれば書いた値だけになる。
+//! 束 [`B6`]・[`B7`] (21 個) は既定で入る (2026-12-25 に既定化、analysis/removeC_20261224)。`ENOMOTO_MIP_NOCONST=0` (または `off`) で前の形に戻る
+//! (LP・伝播の `b1`・`b2` を残してこの 21 個だけを戻すなら `0,b1,b2`)。ほかの値は書けば足され、`0` と並べれば書いた値だけになる。
 //! `,` 区切りの名前で、束の名 `b3` (前処理)・`b4` (解探し)・`b6`・`b7` (根拠の記録がなかった値。`b7` は 4T だけ)・`b9` (片側に固定) は [`B3`]・[`B4`]・[`B6`]・[`B7`]・[`B9`] の組に開く。`b4-s3gap` のように
 //! 束の名の後に `-名前` を続けると、束からその値を抜く。知らない名前は無視する (LP・伝播の名前は [`crate::noconst`] が読む)。
 //! 値ごとの環境変数 (`ENOMOTO_T_*`) を明示すれば、そちらが勝つ (この印は既定の値だけを替える)。
@@ -57,7 +57,7 @@ items! {
     LmSp "lmsp",        // Local-MIP の重みをならす確率を 0 にする (`LOCALMIP_SP`)
     SfCh "sfch",        // SUBFIX の丸め幅の和の上限 0.5 なし
     SfStep "sfstep",    // SUBFIX の 1 段の幅を 0.1 でなく目標までにする
-    Sf16 "sf16",        // SUBFIX の固定率を 16 列ごとでなく毎回見る。整数列の多い s250r10 で時間の上限を 90 秒越えたので束に入れない
+    Sf16 "sf16",        // SUBFIX の固定率を 16 列ごとでなく毎回見る。整数列の数え直しは差分で持つので、1 列ごとでも重くない (`heur_subfix.rs` の `FixCount`)
     Alpha1 "alpha1",    // 内点の中心の丸めを中心だけにする (5 点の混ぜ方なし)
     LnsMin "lnsmin",    // 大近傍探索の時間の割合の下限なし (`LNS_TIME_MIN`)
     ToCand "tocand",    // 2 列の入れ替えの相手の数の上限なし (`TWOOPT_CANDS`)
@@ -82,7 +82,7 @@ items! {
 /// `lrow0`・`lrow1` は MIP の前処理では通らず LP 単独と FJ だけに効くので入れない
 const B3: &[&str] = &["pstk", "clqext", "forceq", "dstk"];
 const B4: &[&str] = &["nrlow", "topass", "wcro", "lmr", "alns", "ropmin", "wcvb", "wcf", "sfretry", "fpit"];
-const B6: &[&str] = &["fjtot", "lmdep", "lmsp", "sfch", "sfstep", "alpha1", "lnsmin", "tocand", "ph2par", "rstnnz", "rstmax", "rlurk"];
+const B6: &[&str] = &["fjtot", "lmdep", "lmsp", "sfch", "sfstep", "sf16", "alpha1", "lnsmin", "tocand", "ph2par", "rstnnz", "rstmax", "rlurk"];
 const B7: &[&str] = &["hmu", "htrig", "hdiv", "hpat"];
 const B9: &[&str] = &["rstexp"];
 
@@ -130,10 +130,10 @@ mod tests {
         for g in [B3, B4, B6, B7, B9] {
             assert!(g.iter().all(|n| NAMES.iter().any(|e| e.0 == *n)));
         }
-        // 既定は b6・b7 だけ (lmrow・sf16・spawn は入らない)。知らない名前を書いても切れない
+        // 既定は b6・b7 だけ (lmrow・spawn は入らない)。知らない名前を書いても切れない
         assert_eq!(parse(""), parse("0,b6,b7"));
         assert_eq!(parse("").count_ones() as usize, B6.len() + B7.len());
-        assert_eq!(parse("") & (1u64 << Np::LmRow as u32 | 1 << Np::Sf16 as u32 | 1 << Np::Spawn as u32), 0);
+        assert_eq!(parse("") & (1u64 << Np::LmRow as u32 | 1 << Np::Spawn as u32), 0);
         assert_eq!(parse("b1,ft"), parse(""));
         // 0・off で前の形、0 と並べれば書いた値だけ
         assert_eq!(parse("0"), 0);
