@@ -20773,6 +20773,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         eprintln!("MIP: SUMCUT: the cut loop after the rows: obj {:.10e} ({:.2}s)", self.lp.objective() + self.p.offset, self.start.elapsed().as_secs_f64());
                     }
                 }
+                // 診断 `ENOMOTO_MIP_IMPCUT_DIAG` ([`super::impcut`]): 含意をまとめたカットの下界の伸びを測って終える
+                if cut_ok && super::impcut::val().is_some() && !self.params.submip && self.snap.is_none() {
+                    self.join_fj_thread();
+                    self.impcut_diag();
+                    let lb = self.root_bound_now(root_obj);
+                    return self.finish(MipStatus::NodeLimit, lb);
+                }
                 if let Some((it0, o0)) = rr_start {
                     // 主のループが 1 ラウンドも記録せずに終わっても写しを始めさせる
                     if let Some(j) = self.rr_signal.take() {
@@ -21578,6 +21585,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             }
                             // 試作 `ENOMOTO_MIP_HEURBAL` ([`super::heurbal`]): 解がない間は、証明の側の手間の残りをこの 1 本の手間の期限にする
                             let hb_t0 = crate::ticks::total_quiet();
+                            let hb_out = super::heurbal::Outside::enter(super::heurbal::Kind::Heur, self.heurbal_left());
                             let hb = self.heurbal_left().map(crate::ticks::push_budget);
                             let tk = super::tkscan::span($name);
                             // 試作 `ENOMOTO_MIP_ERRENS`: 早めの再スタートの前に回すサブ MIP は、結果を待ってから再スタートするので主のスレッドで解く
@@ -21589,8 +21597,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             }
                             drop(tk);
                             if let Some(b) = hb {
+                                if self.params.verbose && (crate::ticks::over() || super::heurbal::outside_left() == Some(0.0)) {
+                                    eprintln!("MIP: root heuristic {}: stopped at the work of the proof side (HEURBAL)", $name);
+                                }
                                 crate::ticks::pop_budget(b);
                             }
+                            drop(hb_out);
                             if !self.params.submip && self.snap.is_none() {
                                 super::heurbal::note(super::heurbal::Kind::Heur, hb_t0);
                             }
