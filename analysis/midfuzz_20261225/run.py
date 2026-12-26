@@ -13,6 +13,7 @@ python3 run.py --one MPS 秒 スレッド 出力.json   (子プロセスの中�
 """
 import json, os, re, subprocess, sys, time
 import numpy as np
+from judge import check  # 解の行の破れ
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOL = 1e-6
 # 機能が実際に働いたかの目印 (ENOMOTO_MIP_LOG=1 の行)。値は当たった行の数
@@ -31,18 +32,6 @@ FEAT = dict(
     tpre=r'TPRE: keeping the solution',
     tjit=r'MIP_TJIT: on',
 )
-
-
-def check(lp, x):
-    """解 x の、元の行・境界・整数性の破れの最大と目的値。"""
-    x = np.asarray(x, float); A = lp.a_matrix_; ac = np.zeros(lp.num_row_)
-    st, ix, vl = np.array(A.start_), np.array(A.index_), np.array(A.value_)
-    for j in range(lp.num_col_): ac[ix[st[j]:st[j + 1]]] += vl[st[j]:st[j + 1]] * x[j]
-    v = max(0.0, float(np.max(np.array(lp.row_lower_) - ac, initial=0)), float(np.max(ac - np.array(lp.row_upper_), initial=0)),
-            float(np.max(np.array(lp.col_lower_) - x, initial=0)), float(np.max(x - np.array(lp.col_upper_), initial=0)))
-    it = [j for j, t in enumerate(lp.integrality_) if int(t) == 1]
-    if it: v = max(v, float(np.max(np.abs(x[it] - np.round(x[it])))))
-    return v, float(np.dot(lp.col_cost_, x) + lp.offset_)
 
 
 def highs(f, tl):
@@ -77,6 +66,7 @@ out, tru, th, seed, tl = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], flo
 T = {r['name']: r for r in map(json.loads, open(tru))} if os.path.exists(tru) else {}
 done = {(r['name'], r['th'], r['seed']) for r in map(json.loads, open(out))} if os.path.exists(out) else set()
 import highspy
+from judge import judge  # MF_TRUE_EXTRA の表もここで読む
 for f in sys.argv[6:]:
     n = os.path.basename(f).rsplit('.mps', 1)[0]
     if (n, th, seed) in done: continue
@@ -107,13 +97,7 @@ for f in sys.argv[6:]:
     if x is not None and r.get('status') in ('optimal', 'time_limit', 'node_limit'):
         v, o = check(lp, x); r['viol'] = v
         if v > 1e-5: bad.append('solviol')
-    tv = h.get('true'); st = str(r.get('status')).lower()
-    if h['status'] == 'Optimal' and tv is not None:
-        sc = max(1.0, abs(tv))
-        if st == 'optimal' and r['objective'] is not None and r['objective'] > tv + TOL * sc: bad.append('worse')
-        if st == 'infeasible': bad.append('infeas')
-        if r.get('bound') is not None and r['bound'] > tv + TOL * sc: bad.append('bound')
-    elif h['status'] == 'Infeasible' and st == 'optimal': bad.append('infeas')
-    rec = dict(name=n, th=th, seed=seed, tl=tl, highs=h['status'], true=tv, bad=bad, **r)
+    tv, known, jb = judge(n, h, r); bad += jb
+    rec = dict(name=n, th=th, seed=seed, tl=tl, highs=h['status'], true=tv, known=known, bad=bad, **r)
     open(out, 'a').write(json.dumps(rec) + '\n')
     print(n, th, seed, h['status'], f"{h['time']:.1f}s", tv, '|', r.get('status'), r.get('objective'), r.get('bound'), r.get('nodes'), f"{r.get('time', 0):.1f}s", bad or '', flush=True)
