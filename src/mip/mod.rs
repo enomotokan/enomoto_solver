@@ -10329,6 +10329,19 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
         let bin = |j: usize| prob.is_int[j] && prob.col_lo[j] == 0.0 && prob.col_up[j] == 1.0 && pre.scaling.d.get(j).is_none_or(|&d| d == 1.0);
         prob.conflict_edges = p.conflict_edges.iter().copied().filter(|&(a, b)| bin((a / 2) as usize) && bin((b / 2) as usize)).collect();
     }
+    // 試作 `ENOMOTO_MIP_IMPLKEEP` の `k` ([`prelcg::implkeep`]): 片側の含意 (x_j = v なら x_k の境界) も引き継ぐ。縮約した問題の解は、値を写し直した
+    // 元の解に戻るので、写しで値の変わらない列 (後処理の段が触れず、尺度 1) どうしの含意はそのまま正しい。平行列の併合で残した列は和の意味に変わるので除く
+    if prelcg::implkeep('k') && !p.implied_bounds.is_empty() {
+        let mut same: Vec<bool> = (0..prob.n).map(|j| prob.col_lo[j] < prob.col_up[j] && pre.scaling.d.get(j).is_none_or(|&d| d == 1.0)).collect();
+        for j in pre.postsolve_log.iter().flat_map(|s| s.cols()) {
+            same[j] = false;
+        }
+        let bin = |j: usize| prob.is_int[j] && prob.col_lo[j] == 0.0 && prob.col_up[j] == 1.0;
+        prob.implied_bounds = p.implied_bounds.iter().copied().filter(|&(j, _, k, _, _)| same[j as usize] && same[k as usize] && bin(j as usize)).collect();
+        if verbose {
+            eprintln!("MIP: presolve: IMPLKEEP k: {} of {} implied bounds kept", prob.implied_bounds.len(), p.implied_bounds.len());
+        }
+    }
     // 行をまとめた後のかけ直し (既定で使う。`ENOMOTO_MIP_NO_MERGE_REPRESOLVE` で使わない): 行をまとめて等式ができたら、前処理をもう一度かける (1 回だけ)。前処理の中では向きの逆の
     // 不等式の組は等式として見えないので、`x = y`・`x + y = 1` の代入 (二項等式の消去) がされずに残る。physiciansched6-2 は
     // こうしてできた 0-1 列どうしの `x - y = 0` が 3482 本、`x + y = 1` が 46 本残り (HiGHS の前処理後は等式 283 本)、
