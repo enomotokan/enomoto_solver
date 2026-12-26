@@ -1530,6 +1530,10 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) alns_w: f64,
     /// r_lns の窓: (最後に見た暫定解の値, 1 つ前に暫定解が変わった時の (大近傍探索の手間, ALNS-CP の改善の合計), 最後に変わった時の同じ組)
     pub(super) alns_win: (f64, (f64, f64), (f64, f64)),
+    /// 試作 `ENOMOTO_MIP_ALNSSR` ([`super::alns_cp::sr_on`]): (ALNS-CP を呼んだ回, 改善した回, 窓を切り替えた時の改善した回)
+    pub(super) alns_sr: (u32, u32, u32),
+    /// 同じ試作の r_lns の窓: (1 つ前に ALNS-CP が改善した時の (大近傍探索の手間, ALNS-CP の改善の合計), 最後に改善した時の同じ組)
+    pub(super) alns_srwin: ((f64, f64), (f64, f64)),
     /// `ENOMOTO_MIP_ALNS` の `i` ([`super::alns_cp::budget_integrate`]): (前に積んだ時の手間の合計, 積んだ予算の手間)
     pub(super) alns_bank: Option<(f64, f64)>,
     /// 試作 `ENOMOTO_MIP_LNSNEED` ([`lnsneed_on`]): 木の大近傍探索の 1 回に要る手間 (0 = まだ下限で足りないと分かっていない)
@@ -1683,6 +1687,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     tubr_lift_stats: [u64; 2],
     /// 早めの再スタート ([`super::early_restart_on`]): 根のヒューリスティクスの途中で再スタートの判定が通った (残りの根のヒューリスティクスを飛ばす)。
     pub(super) early_restart: bool,
+    /// 試作 `ENOMOTO_MIP_OBJUB` の `c`: 根の途中の判定が通った (次の [`Self::maybe_restart`] で必ず再スタートする)
+    pub(super) objub_due: bool,
     /// 試作 `ENOMOTO_MIP_ERRENS` ([`errens`]): 早めの再スタートに入った後に、サブ MIP の解探しを先に回すかの判定 (この段で 1 回だけ決める) と、決めたときの暫定解
     errens_dec: Option<bool>,
     errens_z0: Option<f64>,
@@ -10239,6 +10245,8 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         alns_lns_gain: 0.0,
         alns_w: 1.0,
         alns_win: (f64::NAN, (0.0, 0.0), (0.0, 0.0)),
+        alns_sr: (0, 0, 0),
+        alns_srwin: ((0.0, 0.0), (0.0, 0.0)),
         alns_bank: None,
         lns_need: 0.0,
         submip_root_undone: false,
@@ -10317,6 +10325,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         tubr_check: [0; 2],
         tubr_lift_stats: [0; 2],
         early_restart: false,
+        objub_due: false,
         errens_dec: None,
         errens_z0: None,
         er_at: None,
@@ -21496,6 +21505,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
                             // 試作 `ENOMOTO_MIP_DUALSTACK` ([`super::dualstack`]): 暫定解が良くなったら、再スタートの判定の前に双対を重ねて固定する
                             if self.incumbent.as_ref().map(|(z, _)| *z) != z_before {
                                 self.dualstack_root(root_obj);
+                            }
+                            // 試作 `ENOMOTO_MIP_OBJUB` の `c`: このヒューリスティクスの解で縮みが見合うなら、残りを飛ばして再スタートへ
+                            if !self.early_restart && self.objub_restart_due() {
+                                self.objub_due = true;
+                                self.early_restart = true;
+                                self.er_at.get_or_insert_with(std::time::Instant::now);
                             }
                             // 早めの再スタート (既定で使う。`ENOMOTO_MIP_NO_EARLY_RESTART` で使わない): このヒューリスティクスで暫定解が良くなり、根の被約費用による固定で
                             // 新たに固定された整数列が `ENOMOTO_T_MIP_RESTART_FIRST_FAC` (0.01) 以上なら、残りの根のヒューリスティクスを飛ばして再スタートへ進む
@@ -42985,8 +43000,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
     }
 
     /// 試作 `ENOMOTO_MIP_OBJUB` の `c`: 良くなった解の値を目的の列の境界に入れると大きく縮むか ([`super::objub::new_shrink`])
-    fn objub_restart_due(&mut self) -> bool {
-        if !super::objub::has('c') || self.params.submip || self.params.sub_outer || self.snap.is_some() || self.pool_tid != 0 || self.params.restarts >= max_restarts(self.p) {
+    pub(super) fn objub_restart_due(&mut self) -> bool {
+        if !super::objub::has('c') || self.time_up() || self.params.submip || self.params.sub_outer || self.snap.is_some() || self.pool_tid != 0 || self.params.restarts >= max_restarts(self.p) {
             return false;
         }
         let z = self.objub_z();
@@ -43001,7 +43016,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
 
     fn maybe_restart(&mut self) -> Option<MipResult> {
         let p = self.p;
-        if !self.force_restart && self.objub_restart_due() {
+        if !self.force_restart && (std::mem::take(&mut self.objub_due) || self.objub_restart_due()) {
             self.force_restart = true;
             let r = self.maybe_restart();
             self.force_restart = false;
@@ -43517,12 +43532,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         // 試作 `ENOMOTO_MIP_OBJUB` の `a`・`k`: 解の値を目的の列の境界にして渡す (刈りの上限でなく解の値そのもの。暫定解を外さないため)
         if super::objub::pre_on() && !self.params.submip {
-            if let Some(j) = super::objub::sole(p) {
-                let z = self.objub_z();
-                super::objub::note(z);
-                if super::objub::clamp(p.cost[j], &mut glo[j], &mut gup[j], super::objub::col_value(p, j, z)) && self.params.verbose {
-                    eprintln!("MIP: OBJUB: restart {}: the objective column {j} is bounded by the solution value {z:.10e}", self.params.restarts + 1);
-                }
+            let z = self.objub_z();
+            let put = if let Some(j) = super::objub::sole(p) {
+                super::objub::clamp(p.cost[j], &mut glo[j], &mut gup[j], super::objub::col_value(p, j, z))
+            } else if let Some((r, b)) = super::objub::row(p, z) {
+                rows.push(r);
+                row_lo.push(f64::NEG_INFINITY);
+                row_up.push(b);
+                true
+            } else {
+                false
+            };
+            super::objub::note(z);
+            if put && self.params.verbose {
+                eprintln!("MIP: OBJUB: restart {}: the objective is bounded by the solution value {z:.10e}", self.params.restarts + 1);
             }
         }
         let mut newp = MipProblem::from_rows(glo, gup, p.cost.clone(), p.offset, p.sense_sign, p.is_int.clone(), rows, row_lo, row_up);
@@ -44525,7 +44548,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let lo = tunable!("ENOMOTO_T_MIP_LNS_TIME_MIN", crate::noconst_pre::or(crate::noconst_pre::Np::LnsMin, 0.0, 0.02), f64);
         let hi = tunable!("ENOMOTO_T_MIP_HEUR_ROLE_FRAC", 0.25, f64).max(lo);
         let Some((r_lns, r_tree)) = self.alns_rates(depth) else { return lo };
-        let share = if r_lns + r_tree > 0.0 { r_lns / (r_lns + r_tree) } else { 0.5 };
+        // 試作 `ENOMOTO_MIP_ALNSSR`: 率が測れない間も成功の割合 (呼ぶ前は (0 + 1)/(0 + 2) = 0.5 で今と同じ)
+        let none = if super::alns_cp::sr_on() { self.alns_sr_frac() } else { 0.5 };
+        let share = if r_lns + r_tree > 0.0 { r_lns / (r_lns + r_tree) } else { none };
         lo + (hi - lo) * share
     }
 
@@ -44546,9 +44571,24 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let lns_tk = (self.lns_ticks - l0).max(0.0);
         let tree_tk = (tk - t0 - lns_tk).max(piece);
         let r_tree = ((p0 - phi) - self.alns_lns_gain).max(0.0) / tree_tk;
+        // 試作 `ENOMOTO_MIP_ALNSSR` ([`super::alns_cp::sr_on`]): 窓は ALNS-CP が改善した時に切り替え、成功の割合を掛ける
+        if super::alns_cp::sr_on() {
+            if self.alns_sr.1 != self.alns_sr.2 {
+                self.alns_sr.2 = self.alns_sr.1;
+                self.alns_srwin = (self.alns_srwin.1, (self.lns_ticks, self.alns_lns_gain));
+            }
+            let (wl, wg) = self.alns_srwin.0;
+            let r_lns = (self.alns_lns_gain - wg + r_tree * piece) / ((self.lns_ticks - wl).max(0.0) + piece) * self.alns_sr_frac();
+            return Some((r_lns, r_tree));
+        }
         let (wl, wg) = self.alns_win.1;
         let r_lns = (self.alns_lns_gain - wg + r_tree * piece) / ((self.lns_ticks - wl).max(0.0) + piece);
         Some((r_lns, r_tree))
+    }
+
+    /// 試作 `ENOMOTO_MIP_ALNSSR`: ALNS-CP の成功の割合 (改善した回 + 1)/(呼んだ回 + 2)
+    fn alns_sr_frac(&self) -> f64 {
+        (self.alns_sr.1 as f64 + 1.0) / (self.alns_sr.0 as f64 + 2.0)
     }
 
     /// 試作 `ENOMOTO_MIP_HEUR_ADAPT` ([`heur_adapt`]) の f_t (1 スレッドの外側の木、64 ノードおきに測り直す)。`cur` は今のノード

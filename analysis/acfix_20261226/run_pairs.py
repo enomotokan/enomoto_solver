@@ -4,7 +4,7 @@ python3 run_pairs.py 組.json res.jsonl 作業木 [入れ替えの秒]
 次の組が 6900 秒に収まらないときは入らずに終わる (同じ命令で続きから)。"""
 import json, subprocess, sys, tempfile, time
 from pathlib import Path
-D = Path(__file__).resolve().parent; C = json.load(open(sys.argv[1])); OUT = Path(sys.argv[2]).resolve(); T0 = time.time(); tl = C["tl"]
+D = Path(__file__).resolve().parent; C = json.load(open(sys.argv[1])); OUT = Path(sys.argv[2]).resolve(); T0 = float(__import__("os").environ.get("PAIRS_T0", time.time())); tl = C["tl"]
 def done(): return {(r["tag"], r["problem"], r["seed"]) for r in map(json.loads, open(OUT))} if OUT.exists() else set()
 for i, (p, s, th) in enumerate(C["pairs"]):
     A = C["arms"] if i % 2 == 0 else C["arms"][::-1]; dn = done()

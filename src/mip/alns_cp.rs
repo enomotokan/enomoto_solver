@@ -25,6 +25,14 @@ pub(crate) fn on() -> bool {
 }
 
 /// `b` (budget): 1 スレッドの木の大近傍探索の割合を、ALNS-CP の効き目のシグモイドで決める ([`super::solver::Solver::alns_budget_frac`])
+/// 試作 `ENOMOTO_MIP_ALNSSR` (既定は切、analysis/frac_20261226): 1 スレッドの木の大近傍探索の割合 ([`super::Solver::alns_budget_frac`]) の r_lns に
+/// ALNS-CP の成功の割合 (改善した回 + 1)/(呼んだ回 + 2) を掛け、r_lns の窓の切り替えを「暫定解が変わった時」から「ALNS-CP が改善した時」に移す。
+/// 率が測れない間 (r_lns と r_tree がどちらも 0) の割合も、真ん中 0.5 でなく同じ成功の割合にする。noswot では木の初めの 1 回の大きな改善が
+/// 窓に残り、91 回で改善 1 回でも割合が 0.7 のままだった。上限 `ENOMOTO_T_MIP_HEUR_ROLE_FRAC` を外した形 (1.0) と組で確かめる
+pub(crate) fn sr_on() -> bool {
+    env_str!("ENOMOTO_MIP_ALNSSR").is_some()
+}
+
 pub(crate) fn budget_on() -> bool {
     val().is_some_and(|v| v.contains('b'))
 }

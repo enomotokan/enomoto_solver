@@ -4,9 +4,11 @@ python3 gen.py 置き場 型 種の始め 個数 [大きさの倍率]
 型: bp (箱詰め、対称) / bp2 (bp59 と同じ型の箱詰め、FFD が下限より多いものだけ) / gapi (同じ機械の一般化割り当て、対称) / gapu (違う機械の一般化割り当て) /
     bpc (独立な bp2 を 2〜3 個、成分分解) / bpo (bp2 + 連続のはみ出し) / bpi (需要つき、一般整数) / bpp (容量 2〜3 種、部分的な対称) /
     mkpd (mkp の品を写した平行な列) / cfls (同じ施設を並べた施設配置、連続の割り当て) /
+    mmo (mmx の目的の向き・係数を変えたもの、種 % 6 で: 0 そのまま / 1 小数の係数と定数項 / 2 負の係数 (S = -T) / 3 最大化 / 4 最大化・負の列・定数項 / 5 実行不能) /
+    mmx (最小最大: 目的は連続列 T 1 本、速さの違う機械 + 同じ機械に置けない組) /
     col (彩色、対称) / pcmax (同じ機械の並列機械 Cmax、対称) / rcmax (違う機械の並列機械 Cmax) /
     cfl (容量つき施設配置、単一の供給) / mkp (多次元ナップサック) / fcnf (固定費つきの流れ) / seq (大 M の順序づけ、1 機械・到着時刻・重みつき完了時刻)
-みな最小化。種は random.Random(型の名前 + 種) で決まる。
+mmo の 3・4 のほかはみな最小化。種は random.Random(型の名前 + 種) で決まる。
 """
 import random, sys
 from pathlib import Path
@@ -15,13 +17,15 @@ INF = highspy.kHighsInf
 
 
 class M:
-    def __init__(s, name): s.name, s.lb, s.ub, s.c, s.it, s.rows, s.bp = name, [], [], [], [], [], []  # bp: 普通の箱詰めの成分 (大きさ, 容量) の並び (truth_bp.py 用)
+    def __init__(s, name): s.name, s.lb, s.ub, s.c, s.it, s.rows, s.bp = name, [], [], [], [], [], []; s.sense, s.off = 1, 0.0  # sense -1 は最大化、off は目的の定数項  # bp: 普通の箱詰めの成分 (大きさ, 容量) の並び (truth_bp.py 用)
     def var(s, lb=0, ub=1, c=0.0, integer=True):
         s.lb.append(lb); s.ub.append(ub); s.c.append(c); s.it.append(integer); return len(s.c) - 1
     def row(s, terms, lo=-INF, hi=INF): s.rows.append((terms, lo, hi))
     def write(s, path):
         lp = highspy.HighsLp(); n = len(s.c); lp.num_col_, lp.num_row_ = n, len(s.rows)
         lp.col_cost_, lp.col_lower_, lp.col_upper_ = s.c, s.lb, s.ub
+        lp.offset_ = s.off
+        if s.sense == -1: lp.sense_ = highspy.ObjSense.kMaximize
         lp.row_lower_ = [r[1] for r in s.rows]; lp.row_upper_ = [r[2] for r in s.rows]
         cols = [[] for _ in range(n)]
         for i, (t, _, _) in enumerate(s.rows):
@@ -245,11 +249,44 @@ def cfls(g, f):
     return m
 
 
+def mmx(g, f):
+    """目的が連続列 1 本の最小最大: 仕事を K 台に割り当て、各機械の負荷 / 速さ の最大 T を小さく。速さは 2〜3 種 (部分的な対称)、同じ機械に置けない組つき。"""
+    n = g.randint(14, 26); K = g.randint(3, 5)
+    sp = g.sample([1, 1.5, 2, 3], g.randint(2, 3)); s = sorted(g.choice(sp) for _ in range(K))
+    p = [g.randint(10, 99) for _ in range(n)]
+    E = {tuple(sorted(g.sample(range(n), 2))) for _ in range(n // 2)}
+    m = M('mmx'); T = m.var(0, INF, 1, False); x = [[m.var() for _ in range(K)] for _ in range(n)]
+    for j in range(n): m.row([(x[j][k], 1) for k in range(K)], 1, 1)
+    for k in range(K): m.row([(x[j][k], p[j]) for j in range(n)] + [(T, -s[k])], hi=0)
+    for a, b in E:
+        for k in range(K): m.row([(x[a][k], 1), (x[b][k], 1)], hi=1)
+    return m
+
+
+def mmo(g, f, v=None):
+    """mmx の目的を変えたもの (ENOMOTO_MIP_OBJUB の検査用)。v は種 % 6 (__main__ で渡す)。"""
+    n = g.randint(14, 26); K = g.randint(3, 5)
+    sp = g.sample([1, 1.5, 2, 3], g.randint(2, 3)); s = sorted(g.choice(sp) for _ in range(K))
+    p = [g.randint(10, 99) for _ in range(n)]
+    E = {tuple(sorted(g.sample(range(n), 2))) for _ in range(n // 2)}
+    if v == 5: E |= {(a, b) for a in range(K + 1) for b in range(a + 1, K + 1)}  # K + 1 個の互いに置けない仕事: 実行不能
+    m = M('mmo'); neg = v in (2, 4)
+    T = m.var(-INF, 0, 0.0, False) if neg else m.var(0, INF, 0.0, False)  # neg なら S = -T
+    m.c[T] = {0: 1.0, 1: 0.37, 2: -1.0, 3: -1.0, 4: 2.5, 5: 1.0}[v]
+    m.off = {1: 12.5, 3: -3.25, 4: 7.0}.get(v, 0.0); m.sense = -1 if v in (3, 4) else 1
+    x = [[m.var() for _ in range(K)] for _ in range(n)]
+    for j in range(n): m.row([(x[j][k], 1) for k in range(K)], 1, 1)
+    for k in range(K): m.row([(x[j][k], p[j]) for j in range(n)] + [(T, s[k] if neg else -s[k])], hi=0)
+    for a, b in E:
+        for k in range(K): m.row([(x[a][k], 1), (x[b][k], 1)], hi=1)
+    return m
+
+
 T = dict(bp=bp, bp2=bp2, gapi=lambda g, f: gap(g, f, True), gapu=lambda g, f: gap(g, f, False), col=col,
          pcmax=lambda g, f: cmax(g, f, True), rcmax=lambda g, f: cmax(g, f, False), cfl=cfl, mkp=mkp, fcnf=fcnf, seq=seq,
-         bpc=bpc, bpo=bpo, bpi=bpi, bpp=bpp, mkpd=mkpd, cfls=cfls)
+         bpc=bpc, bpo=bpo, bpi=bpi, bpp=bpp, mkpd=mkpd, cfls=cfls, mmx=mmx, mmo=None)
 if __name__ == '__main__':
     D = Path(sys.argv[1]); D.mkdir(parents=True, exist_ok=True); t = sys.argv[2]; s0, k = int(sys.argv[3]), int(sys.argv[4])
     f = int(sys.argv[5]) if len(sys.argv) > 5 else 1
     for s in range(s0, s0 + k):
-        T[t](random.Random(f'{t}{s}'), f).write(D / f'{t}_{s}.mps'); print(f'{t}_{s}')
+        (mmo(random.Random(f'{t}{s}'), f, s % 6) if t == 'mmo' else T[t](random.Random(f'{t}{s}'), f)).write(D / f'{t}_{s}.mps'); print(f'{t}_{s}')
