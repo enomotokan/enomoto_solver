@@ -567,6 +567,8 @@ pub(super) struct LocalMip<'a> {
     pub work_cap: u64,
     /// `ENOMOTO_MIP_LMIP_CONTLP` (2026-12-02 から既定 `1`、`0` で切る) ([`contlp`]): 実行可能な点の連続の列を、整数を固定した LP で決め直す
     clp: Option<contlp::ContLp>,
+    /// 試作 `ENOMOTO_MIP_LMSLICE_TK` ([`Self::run_slice_full_lp`]) の間だけ真
+    lp_full: bool,
 }
 
 /// `ENOMOTO_MIP_LMIP1_CAND` (試作) の候補集めの作業域: 本家 v2 の `explore_unsat_mtm_bm` に合わせ、違反行を重複なしに
@@ -648,6 +650,7 @@ impl<'a> LocalMip<'a> {
             step_cap: u64::MAX,
             work_cap: u64::MAX,
             clp: contlp::ContLp::new(p, lo, up),
+            lp_full: false,
         })
     }
 
@@ -785,6 +788,19 @@ impl<'a> LocalMip<'a> {
         self.run_to_net(t_end, Some(tk_end), Some(t_end), stop, on_sol);
     }
 
+    /// 試作 `ENOMOTO_MIP_LMSLICE_TK` (既定は切、analysis/wallclock_20261225 の 5 節): 切れは手間 `work` で数え、連続の列の LP は始めたら最後まで
+    /// 解く (求解の期限 `t_end` と止めの合図 `halt` では止まる)。越えた分は呼ぶ側の持ち分の数えで返る
+    pub(super) fn run_slice_full_lp(&mut self, work: f64, t_end: Instant, halt: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+        self.lp_full = true;
+        let h = halt.clone();
+        crate::cancel::with_halt(Some(h), || {
+            crate::cancel::set_halt_cancels(true);
+            self.run_to_net(t_end, Some(crate::ticks::total() + work.max(0.0)), Some(t_end), Some(&*halt), &|_| {});
+            crate::cancel::set_halt_cancels(false);
+        });
+        self.lp_full = false;
+    }
+
     fn run_to(&mut self, t_end: Instant, tk_end: Option<f64>, stop: Option<&std::sync::atomic::AtomicBool>, on_sol: &dyn Fn(&[f64])) {
         self.run_to_net(t_end, tk_end, None, stop, on_sol)
     }
@@ -792,6 +808,7 @@ impl<'a> LocalMip<'a> {
     /// `net`: 手間で止めるとき (`tk_end`) にも見る壁時計の安全網 ([`Self::run_work_until`])
     fn run_to_net(&mut self, t_end: Instant, tk_end: Option<f64>, net: Option<Instant>, stop: Option<&std::sync::atomic::AtomicBool>, on_sol: &dyn Fn(&[f64])) {
         let _tk = crate::mip::tkscan::span("localmip");
+        let lp_full = self.lp_full;
         let past_end = || match tk_end { Some(e) => crate::ticks::total() >= e || net.is_some_and(|t| super::fj::hold_now() >= t), None => super::fj::hold_now() >= t_end };
         if self.done {
             return;
@@ -852,7 +869,7 @@ impl<'a> LocalMip<'a> {
         let c1_rows = tunable!("ENOMOTO_T_MIP_LMIP1_ROWS", 10usize, usize).max(1);
         let c1_ops = tunable!("ENOMOTO_T_MIP_LMIP1_OPS", 2250usize, usize).max(1);
         let c1_full = tunable!("ENOMOTO_T_MIP_LMIP1_FULL", 4.0, f64);
-        let LocalMip { s, res, start, lift_order, set_of, cand, buf, best_obj: best_obj_r, since_improve: since_r, round_best: round_r, restarts: restarts_r, step: step_r, chain_tries: tries_r, chain, t0, done: done_r, c1, swap, ot_alpha, ot_since, step_cap, work_cap, clp } = self;
+        let LocalMip { s, res, start, lift_order, set_of, cand, buf, best_obj: best_obj_r, since_improve: since_r, round_best: round_r, restarts: restarts_r, step: step_r, chain_tries: tries_r, chain, t0, done: done_r, c1, swap, ot_alpha, ot_since, step_cap, work_cap, clp, lp_full: _ } = self;
         let step_cap = *step_cap;
         let work_cap = *work_cap;
         let ot_steps = tunable!("ENOMOTO_T_MIP_OBJTARGET_STEPS", 20_000u64, u64).max(1);
@@ -1003,6 +1020,7 @@ impl<'a> LocalMip<'a> {
                     // 壁時計の締め切りで単体法を止めると、1 スレッドでも止まる点が走りごとに変わった (timtab1 1T 種 1 の PRECHAIN L の前置きで
                     // 4 通りの最初の解。PRELCG の既定の決定性の確かめ、analysis/rootdef_20261210)
                     let (lp_end, _lp_tk) = match tk_end {
+                        Some(_) if lp_full => (t_end, None),
                         Some(e) => {
                             let left = (e - crate::ticks::total()).max(0.0);
                             (Instant::now() + std::time::Duration::from_secs_f64((10.0 * left * 1e-9).clamp(1.0, 1e6)), Some(crate::ticks::budget_guard(left)))

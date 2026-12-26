@@ -1,6 +1,6 @@
 #!/bin/bash
 # 試作 (PATHTIGHT・PATHMIX) の誤答の確かめ。analysis/cutgap_20261213/fuzz.sh の写しで、cargo test は分け、1T の台本は 3 本ずつ・4T は 1 本ずつ回す。
-# リポジトリの根から: bash analysis/pathcut_20261225/fuzz.sh <1|4> <def|tt|tt2|ttmix|pk|pknc|sw>
+# リポジトリの根から: bash analysis/pathcut_20261225/fuzz.sh <1|4> <def|tt|tt2|ttmix|pk|pknc|sw|lt>
 set -u
 cd "$(dirname "$0")/../.."
 for k in $(env | grep -o '^ENOMOTO_[A-Z0-9_]*'); do unset $k; done
@@ -8,6 +8,8 @@ t=$1; ARM=$2
 case $ARM in tt|ttmix) export ENOMOTO_MIP_PATHTIGHT=1;; tt2) export ENOMOTO_MIP_PATHTIGHT=2;; esac
 # nearsolve_20261225 の試作: pk = PATHPICK、pknc = PATHPICK + 始点の上限なし
 case $ARM in pk|pknc) export ENOMOTO_MIP_PATHPICK=1;; esac
+# lt = LMSLICE_TK (wallclock_20261225 の 8 節)
+[ "$ARM" = lt ] && export ENOMOTO_MIP_LMSLICE_TK=1
 # sw = PROBE_SEPWORK
 [ "$ARM" = sw ] && export ENOMOTO_MIP_PROBE_SEPWORK=1
 [ "$ARM" = pknc ] && export ENOMOTO_T_MIP_PATH_STARTS=1000000000
