@@ -9,7 +9,7 @@ sys.path[:0]=[str(D),str(Path(A.wt)/'scripts'),str(MAIN/'analysis/cbcimpl_202610
 import run_clock as rc, run_miplib_benchmark as rb, probs
 wt=Path(A.wt).resolve(); out=Path(A.out).resolve(); out.mkdir(parents=True,exist_ok=True); shim=Path(A.shim).resolve()
 P=list(probs.PROBS) if A.probs=='P58' else A.probs.split(',')
-K=re.compile(r'(TIME|SECS|WALL|FJ|FEAS_FJ_EARLY)')
+K=re.compile(r'(TIME|SECS|WALL|FJ|FEAS_FJ_EARLY|LMBOOST)')
 def go(p):
     g=rc.run(p,'1',out,wt,shim,A.tl*1.3+30,A.tl,rb,dict(_tag=f'_dc{A.th}',ENOMOTO_MIP_DYNCOUNT='1'),th=A.th); d={}; s=None
     for l in rc.read(g):
