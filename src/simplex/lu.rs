@@ -3628,7 +3628,7 @@ impl LuFactors {
                 }
                 w[s] -= mult * w[row_step];
             });
-            bt_drop(&mut w[s]);
+            bt_drop(&mut w[s], || 0);
         }
     }
 
@@ -3650,7 +3650,7 @@ impl LuFactors {
                 let d = dot_lanes(seg.rval, &w[seg.rlo..seg.rlo + seg.rval.len()]);
                 w[s] -= d;
             }
-            bt_drop(&mut w[s]);
+            bt_drop(&mut w[s], || 0);
         }
     }
 
@@ -3674,7 +3674,7 @@ impl LuFactors {
         for &s in rows.iter().rev() {
             let s = s as usize;
             let ws = w[s];
-            if ws == 0.0 || bt_drop(&mut w[s]) {
+            if ws == 0.0 || bt_drop(&mut w[s], || { let g = self.l_row.seg(s); g.idx.len() + g.rval.len() }) {
                 continue;
             }
             let seg = self.l_row.seg(s);
@@ -3705,7 +3705,7 @@ impl LuFactors {
                 }
                 w[s] -= mult * w[r];
             }
-            bt_drop(&mut w[s]);
+            bt_drop(&mut w[s], || 0);
         }
     }
 
@@ -3715,7 +3715,7 @@ impl LuFactors {
         let m = self.m;
         for s in (0..m).rev() {
             let ws = w[s];
-            if ws == 0.0 || bt_drop(&mut w[s]) {
+            if ws == 0.0 || bt_drop(&mut w[s], || { let g = self.l_row.seg(s); g.idx.len() + g.rval.len() }) {
                 continue;
             }
             let seg = self.l_row.seg(s);
@@ -4246,6 +4246,44 @@ thread_local! {
     pub(crate) static LU_CAL: std::cell::Cell<[u64; 4]> = const { std::cell::Cell::new([0; 4]) };
 }
 
+thread_local! {
+    /// 試作 `ENOMOTO_LU_TINY_ROOT` ([`TinyRoot`]): このスレッドが主の根の最初の LP を解いている間だけ真 (写しを解く別スレッドにも渡す)
+    static TINY_ROOT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// [`TINY_ROOT`] の今の値
+pub(crate) fn tiny_root() -> bool {
+    TINY_ROOT.with(|c| c.get())
+}
+
+/// 試作 `ENOMOTO_LU_TINY_ROOT=1` (既定では使わない、analysis/lpperiter_20261225/README.md 3 節)
+#[inline]
+fn tiny_root_on() -> bool {
+    static V: OnceLock<bool> = OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_LU_TINY_ROOT").is_some_and(|v| v != "0"))
+}
+
+/// いま FTRAN・BTRAN の 1e-14 以下の値を捨てる区間か
+#[inline]
+fn tiny_root_now() -> bool {
+    tiny_root_on() && tiny_root()
+}
+
+/// 試作 `ENOMOTO_LU_TINY_ROOT`: 主の根の最初の LP (再スタートの後も) を解く間だけ、`ENOMOTO_LU_TINY_HS=1i`・`ENOMOTO_LU_BTRAN_TINY=1` と
+/// 同じ切り捨てを入れる。抜けるとき ([`Drop`]) に前の値へ戻すので、カットの後の LP・子の LP・ダイブは既定のまま
+pub(crate) struct TinyRoot(bool);
+impl TinyRoot {
+    /// 印を `v` にする (別スレッドでは、渡す側の [`tiny_root`] の値を置く)
+    pub(crate) fn put(v: bool) -> Self {
+        TinyRoot(TINY_ROOT.with(|c| c.replace(v)))
+    }
+}
+impl Drop for TinyRoot {
+    fn drop(&mut self) {
+        TINY_ROOT.with(|c| c.set(self.0));
+    }
+}
+
 /// 試作 `ENOMOTO_LU_TINY_HS` (既定では使わない。analysis/lpgap_20261126/README.md): FTRAN・BTRAN の結果と新しい eta の
 /// 絶対値 1e-14 (HiGHS の `kHighsTiny`) 未満の値を 0 にする。[`tiny_drop`] (`ENOMOTO_TINY`) と違って超疎の経路
 /// ([`FtLu::u_hyper_ok`]・BTRAN の超疎) を切らず、書き出す点 (置換の最終段・非ゼロ一覧) と `U` 段の走査の起点の判定でだけ落とす
@@ -4253,7 +4291,8 @@ thread_local! {
 #[inline]
 pub(crate) fn tiny_hs() -> f64 {
     static V: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
-    *V.get_or_init(|| if env_str!("ENOMOTO_LU_TINY_HS").is_some_and(|v| v != "0" && !v.contains('r')) { 1e-14 } else { 0.0 })
+    let v = *V.get_or_init(|| if env_str!("ENOMOTO_LU_TINY_HS").is_some_and(|v| v != "0" && !v.contains('r')) { 1e-14 } else { 0.0 });
+    if tiny_root_now() { 1e-14 } else { v }
 }
 
 /// `ENOMOTO_LU_TINY_HS` に `r` があれば、書き出す点の切り捨てを絶対 1e-14 でなく「1e-14 × そのベクトルの最大の絶対値」(相対) で行う
@@ -4269,7 +4308,8 @@ pub(crate) fn tiny_hs_rel() -> bool {
 #[inline]
 fn tiny_in() -> f64 {
     static V: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
-    *V.get_or_init(|| if env_str!("ENOMOTO_LU_TINY_HS").is_some_and(|v| v.contains('i')) { 1e-14 } else { 0.0 })
+    let v = *V.get_or_init(|| if env_str!("ENOMOTO_LU_TINY_HS").is_some_and(|v| v.contains('i')) { 1e-14 } else { 0.0 });
+    if tiny_root_now() { 1e-14 } else { v }
 }
 
 /// 試作 `ENOMOTO_LU_RETA_TICK` (既定オフ、analysis/lpiter_20261127/README.md): 再分解の時計に `R` eta を 1 本たどる手間を足す
@@ -4280,10 +4320,55 @@ fn reta_tick() -> bool {
     *V.get_or_init(|| env_str!("ENOMOTO_LU_RETA_TICK").is_some_and(|v| v != "0"))
 }
 
+thread_local! {
+    /// 診断 `ENOMOTO_DEBUG_LU_TINYCNT`: [FTRAN `U` 段の起点, うち 1e-14 以下, 起点の eta の要素, うち 1e-14 以下の分, BTRAN の同じ 4 つ]
+    pub(crate) static TINY_CNT: std::cell::Cell<[u64; 8]> = const { std::cell::Cell::new([0; 8]) };
+}
+#[inline]
+pub(crate) fn tiny_cnt_on() -> bool {
+    static V: OnceLock<bool> = OnceLock::new();
+    *V.get_or_init(|| env_str!("ENOMOTO_DEBUG_LU_TINYCNT").is_some())
+}
+/// 診断 `ENOMOTO_DEBUG_LU_TINYCNT`: 双対の求解 1 回ごとに [`TINY_CNT`] を 1 行出す (`LUTINY m 微秒 数え 8 つ root 印`)
+pub(crate) struct TinyLog(Option<(usize, std::time::Instant)>);
+impl TinyLog {
+    pub(crate) fn new(m: usize) -> Self {
+        TinyLog(tiny_cnt_on().then(|| {
+            TINY_CNT.with(|c| c.set([0; 8]));
+            (m, std::time::Instant::now())
+        }))
+    }
+}
+impl Drop for TinyLog {
+    fn drop(&mut self) {
+        if let Some((m, t)) = self.0 {
+            let a = TINY_CNT.with(|c| c.get());
+            eprintln!("LUTINY {m} {} {} root {}", t.elapsed().as_micros(), a.map(|v| v.to_string()).join(" "), tiny_root() as u8);
+        }
+    }
+}
+#[inline(always)]
+fn tiny_cnt(b: usize, v: f64, nnz: impl FnOnce() -> usize) {
+    if tiny_cnt_on() && v != 0.0 {
+        let n = nnz() as u64;
+        TINY_CNT.with(|c| {
+            let mut a = c.get();
+            a[b] += 1;
+            a[b + 2] += n;
+            if v.abs() <= 1e-14 {
+                a[b + 1] += 1;
+                a[b + 3] += n;
+            }
+            c.set(a);
+        });
+    }
+}
+
 /// `U` 段で値 `v` を起点にせず 0 にするか ([`tiny_in`] の `tin` が正で `|v| <= tin` なら 0 にして真)。
 /// `ENOMOTO_LU_TINY_HS` の `i` を、超疎の `U` 段だけでなく全走査・融合・部分の `U` 段にも同じく当て、経路によって値・tick が変わらないようにする
 #[inline(always)]
-fn u_drop(v: &mut f64, tin: f64) -> bool {
+fn u_drop(v: &mut f64, tin: f64, nnz: impl FnOnce() -> usize) -> bool {
+    tiny_cnt(0, *v, nnz);
     if tin > 0.0 && v.abs() <= tin {
         *v = 0.0;
         true
@@ -4297,7 +4382,8 @@ fn u_drop(v: &mut f64, tin: f64) -> bool {
 #[inline]
 fn btran_tin() -> f64 {
     static V: OnceLock<f64> = OnceLock::new();
-    *V.get_or_init(|| if env_str!("ENOMOTO_LU_BTRAN_TINY").is_some_and(|v| v != "0") { 1e-14 } else { 0.0 })
+    let v = *V.get_or_init(|| if env_str!("ENOMOTO_LU_BTRAN_TINY").is_some_and(|v| v != "0") { 1e-14 } else { 0.0 });
+    if tiny_root_now() { 1e-14 } else { v }
 }
 
 /// 試作 `ENOMOTO_LU_BTRAN_UT` (既定オフ、analysis/lpiter_20261127 10 節): BTRAN の `U^T` の全走査 (`u_transpose_sweep*`) で、散布した行ごとに
@@ -4318,7 +4404,8 @@ fn btran_out_fast() -> bool {
 
 /// BTRAN の段の起点 `v` を [`btran_tin`] 以下なら 0 にして真を返す。
 #[inline(always)]
-fn bt_drop(v: &mut f64) -> bool {
+fn bt_drop(v: &mut f64, nnz: impl FnOnce() -> usize) -> bool {
+    tiny_cnt(4, *v, nnz);
     let t = btran_tin();
     if t > 0.0 && v.abs() <= t {
         *v = 0.0;
@@ -4553,6 +4640,12 @@ fn clear_r_seeds(gp_a: &mut Option<&mut GpScratch>, gp_b: &mut Option<&mut GpScr
 /// 1 本スレッドを起こして終わったら消す (rayon のワーカーは join の後もしばらく仕事を探して回り続け、主スレッドの
 /// 後続の段を遅くした)。`0` で `rayon::join`。
 fn par_join<A: FnOnce() -> RA + Send, B: FnOnce() -> RB + Send, RA: Send, RB: Send>(a: A, b: B) -> (RA, RB) {
+    // 別スレッドにも試作 `ENOMOTO_LU_TINY_ROOT` の印を渡す
+    let tr = tiny_root();
+    let b = move || {
+        let _tr = TinyRoot::put(tr);
+        b()
+    };
     if tunable!("ENOMOTO_T_PAR_FTRAN_SCOPED", 1u8, u8) != 0 {
         std::thread::scope(|sc| {
             let hb = sc.spawn(b);
@@ -5467,7 +5560,7 @@ impl FtLu {
         let mut tk_batch = 0u64;
         for (p, pivot) in self.u_transpose_order() {
             let zp = z[p];
-            if zp == 0.0 || bt_drop(&mut z[p]) {
+            if zp == 0.0 || bt_drop(&mut z[p], || self.row_owners.row(p).len()) {
                 continue;
             }
             let zp = zp / pivot;
@@ -5520,7 +5613,7 @@ impl FtLu {
         let mut tk_batch = 0u64;
         for (p, pivot) in self.u_transpose_order() {
             let zp = z[p];
-            if zp == 0.0 || bt_drop(&mut z[p]) {
+            if zp == 0.0 || bt_drop(&mut z[p], || self.row_owners.row(p).len()) {
                 continue;
             }
             let zp = zp / pivot;
@@ -5588,7 +5681,7 @@ impl FtLu {
         let mut tk_batch = 0u64;
         for (p, pivot) in self.u_transpose_order_live() {
             let zp = z[p];
-            if zp == 0.0 || bt_drop(&mut z[p]) {
+            if zp == 0.0 || bt_drop(&mut z[p], || self.row_owners.row(p).len()) {
                 continue;
             }
             let zp = zp / pivot;
@@ -5628,7 +5721,7 @@ impl FtLu {
         let mut tk_batch = 0u64;
         for (p, pivot) in self.u_transpose_order_live() {
             let zp = z[p];
-            if zp == 0.0 || bt_drop(&mut z[p]) {
+            if zp == 0.0 || bt_drop(&mut z[p], || self.row_owners.row(p).len()) {
                 continue;
             }
             let zp = zp / pivot;
@@ -5728,7 +5821,7 @@ impl FtLu {
             if x[p] == 0.0 {
                 continue;
             }
-            if u_drop(&mut x[p], tin) {
+            if u_drop(&mut x[p], tin, || self.u_seq.nnz(eta.k)) {
                 continue;
             }
             x[p] /= self.u_seq.pivot[eta.k];
@@ -5800,7 +5893,7 @@ impl FtLu {
             if x[p] == 0.0 {
                 continue;
             }
-            if u_drop(&mut x[p], tin) {
+            if u_drop(&mut x[p], tin, || self.u_seq.nnz(k)) {
                 continue;
             }
             x[p] /= self.u_seq.pivot[k];
@@ -5892,7 +5985,7 @@ impl FtLu {
                     if x[p] == 0.0 {
                         continue;
                     }
-                    if u_drop(&mut x[p], tin) {
+                    if u_drop(&mut x[p], tin, || self.u_seq.nnz(kk)) {
                         continue;
                     }
                     x[p] /= self.u_seq.pivot[kk];
@@ -5957,7 +6050,7 @@ impl FtLu {
                     if x[p] == 0.0 {
                         continue;
                     }
-                    if u_drop(&mut x[p], tin) {
+                    if u_drop(&mut x[p], tin, || self.u_seq.nnz(kk)) {
                         continue;
                     }
                     x[p] /= self.u_seq.pivot[kk];
@@ -6045,7 +6138,7 @@ impl FtLu {
                 let q = self.u_seq.key[k] as usize;
                 u_list.push(q);
                 let mut xq = x[q];
-                if xq == 0.0 || u_drop(&mut x[q], tin) {
+                if xq == 0.0 || u_drop(&mut x[q], tin, || self.u_seq.nnz(k)) {
                     continue;
                 }
                 xq /= self.u_seq.pivot[k];
@@ -6082,7 +6175,7 @@ impl FtLu {
                     continue;
                 }
                 let mut xq = x[q];
-                if xq == 0.0 || u_drop(&mut x[q], tin) {
+                if xq == 0.0 || u_drop(&mut x[q], tin, || self.u_seq.nnz(k)) {
                     continue;
                 }
                 xq /= self.u_seq.pivot[k];
@@ -6119,7 +6212,7 @@ impl FtLu {
                 }
             }
             let k = slot_pos[p];
-            if k != usize::MAX && xp != 0.0 && !u_drop(&mut xp, tin) {
+            if k != usize::MAX && xp != 0.0 && !u_drop(&mut xp, tin, || self.u_seq.nnz(k)) {
                 xp /= self.u_seq.pivot[k];
             }
             x[p] = xp;
@@ -6477,19 +6570,19 @@ impl FtLu {
         let mut tk_batch = 0u64;
         for eta in self.u_seq.iter().rev() {
             let p = eta.slot;
-            if a_in_scan && scratch_a[p] != 0.0 && !u_drop(&mut scratch_a[p], tin) {
+            if a_in_scan && scratch_a[p] != 0.0 && !u_drop(&mut scratch_a[p], tin, || self.u_seq.nnz(eta.k)) {
                 scratch_a[p] /= self.u_seq.pivot[eta.k];
                 let xp = scratch_a[p];
                 tk_batch += self.u_seq.nnz(eta.k) as u64;
                 self.u_seq.axpy(eta.k, -xp, scratch_a);
             }
-            if b_in_scan && scratch_b[p] != 0.0 && !u_drop(&mut scratch_b[p], tin) {
+            if b_in_scan && scratch_b[p] != 0.0 && !u_drop(&mut scratch_b[p], tin, || self.u_seq.nnz(eta.k)) {
                 scratch_b[p] /= self.u_seq.pivot[eta.k];
                 let xp = scratch_b[p];
                 tk_batch += self.u_seq.nnz(eta.k) as u64;
                 self.u_seq.axpy(eta.k, -xp, scratch_b);
             }
-            if scratch_c[p] != 0.0 && !u_drop(&mut scratch_c[p], tin) {
+            if scratch_c[p] != 0.0 && !u_drop(&mut scratch_c[p], tin, || self.u_seq.nnz(eta.k)) {
                 scratch_c[p] /= self.u_seq.pivot[eta.k];
                 let xp = scratch_c[p];
                 tk_batch += self.u_seq.nnz(eta.k) as u64;
@@ -6566,13 +6659,13 @@ impl FtLu {
         let mut tk_batch = 0u64;
         for eta in self.u_seq.iter().rev() {
             let p = eta.slot;
-            if a_in_scan && scratch_a[p] != 0.0 && !u_drop(&mut scratch_a[p], tin) {
+            if a_in_scan && scratch_a[p] != 0.0 && !u_drop(&mut scratch_a[p], tin, || self.u_seq.nnz(eta.k)) {
                 scratch_a[p] /= self.u_seq.pivot[eta.k];
                 let xp = scratch_a[p];
                 tk_batch += self.u_seq.nnz(eta.k) as u64;
                 self.u_seq.axpy(eta.k, -xp, scratch_a);
             }
-            if b_in_scan && scratch_b[p] != 0.0 && !u_drop(&mut scratch_b[p], tin) {
+            if b_in_scan && scratch_b[p] != 0.0 && !u_drop(&mut scratch_b[p], tin, || self.u_seq.nnz(eta.k)) {
                 scratch_b[p] /= self.u_seq.pivot[eta.k];
                 let xp = scratch_b[p];
                 tk_batch += self.u_seq.nnz(eta.k) as u64;
@@ -7044,19 +7137,19 @@ impl FtLu {
         let mut tk_batch = 0u64;
         for eta in self.u_seq.iter().rev() {
             let p = eta.slot;
-            if a_scan && scratch_a[p] != 0.0 && !u_drop(&mut scratch_a[p], tin) {
+            if a_scan && scratch_a[p] != 0.0 && !u_drop(&mut scratch_a[p], tin, || self.u_seq.nnz(eta.k)) {
                 scratch_a[p] /= self.u_seq.pivot[eta.k];
                 let xp = scratch_a[p];
                 tk_batch += self.u_seq.nnz(eta.k) as u64;
                 self.u_seq.axpy(eta.k, -xp, scratch_a);
             }
-            if b_scan && scratch_b[p] != 0.0 && !u_drop(&mut scratch_b[p], tin) {
+            if b_scan && scratch_b[p] != 0.0 && !u_drop(&mut scratch_b[p], tin, || self.u_seq.nnz(eta.k)) {
                 scratch_b[p] /= self.u_seq.pivot[eta.k];
                 let xp = scratch_b[p];
                 tk_batch += self.u_seq.nnz(eta.k) as u64;
                 self.u_seq.axpy(eta.k, -xp, scratch_b);
             }
-            if scratch_c[p] != 0.0 && !u_drop(&mut scratch_c[p], tin) {
+            if scratch_c[p] != 0.0 && !u_drop(&mut scratch_c[p], tin, || self.u_seq.nnz(eta.k)) {
                 scratch_c[p] /= self.u_seq.pivot[eta.k];
                 let xp = scratch_c[p];
                 tk_batch += self.u_seq.nnz(eta.k) as u64;
@@ -7142,13 +7235,13 @@ impl FtLu {
             let mut tk_batch = 0u64;
             for eta in self.u_seq.iter().rev() {
                 let p = eta.slot;
-                if a_scan && scratch_a[p] != 0.0 && !u_drop(&mut scratch_a[p], tin) {
+                if a_scan && scratch_a[p] != 0.0 && !u_drop(&mut scratch_a[p], tin, || self.u_seq.nnz(eta.k)) {
                     scratch_a[p] /= self.u_seq.pivot[eta.k];
                     let xp = scratch_a[p];
                     tk_batch += self.u_seq.nnz(eta.k) as u64;
                     self.u_seq.axpy(eta.k, -xp, scratch_a);
                 }
-                if b_scan && scratch_b[p] != 0.0 && !u_drop(&mut scratch_b[p], tin) {
+                if b_scan && scratch_b[p] != 0.0 && !u_drop(&mut scratch_b[p], tin, || self.u_seq.nnz(eta.k)) {
                     scratch_b[p] /= self.u_seq.pivot[eta.k];
                     let xp = scratch_b[p];
                     tk_batch += self.u_seq.nnz(eta.k) as u64;
@@ -7557,7 +7650,7 @@ impl FtLu {
         let mut tk_batch = 0u64;
         for reta in self.r_etas.iter().rev() {
             let yp = scratch[reta.slot];
-            if yp == 0.0 || bt_drop(&mut scratch[reta.slot]) {
+            if yp == 0.0 || bt_drop(&mut scratch[reta.slot], || self.r_etas.nnz(reta.k)) {
                 continue;
             }
             tk_batch += self.r_etas.nnz(reta.k) as u64;
@@ -7631,7 +7724,7 @@ impl FtLu {
         self.reta_tick_btran();
         for reta in self.r_etas.iter().rev() {
             let yp = w[reta.slot];
-            if yp == 0.0 || bt_drop(&mut w[reta.slot]) {
+            if yp == 0.0 || bt_drop(&mut w[reta.slot], || self.r_etas.nnz(reta.k)) {
                 continue;
             }
             let nnz = self.r_etas.nnz(reta.k);
@@ -7784,7 +7877,7 @@ impl FtLu {
         let mut tk_batch = 0u64;
         for reta in self.r_etas.iter().rev() {
             let yp = w[reta.slot];
-            if yp == 0.0 || bt_drop(&mut w[reta.slot]) {
+            if yp == 0.0 || bt_drop(&mut w[reta.slot], || self.r_etas.nnz(reta.k)) {
                 continue;
             }
             let nnz = self.r_etas.nnz(reta.k);
@@ -7871,7 +7964,7 @@ impl FtLu {
         while let Some(k) = heap.qpop() {
             let (p, pivot) = self.u_transpose_at(k);
             let zp = z[p];
-            if zp == 0.0 || bt_drop(&mut z[p]) {
+            if zp == 0.0 || bt_drop(&mut z[p], || self.row_owners.row(p).len()) {
                 continue;
             }
             let zp = zp / pivot;
@@ -7909,7 +8002,7 @@ impl FtLu {
                     }
                     let (p, pivot) = self.u_transpose_at(kk);
                     let zp = z[p];
-                    if zp == 0.0 || bt_drop(&mut z[p]) {
+                    if zp == 0.0 || bt_drop(&mut z[p], || self.row_owners.row(p).len()) {
                         continue;
                     }
                     let zp = zp / pivot;
@@ -7995,7 +8088,7 @@ impl FtLu {
         }
         while let Some(s) = heap.qpop() {
             let ws = w[s];
-            if ws == 0.0 || bt_drop(&mut w[s]) {
+            if ws == 0.0 || bt_drop(&mut w[s], || { let g = base.l_row.seg(s); g.idx.len() + g.rval.len() }) {
                 continue;
             }
             base.l_row.seg(s).for_each(|k, mult| {
@@ -8015,7 +8108,7 @@ impl FtLu {
                 heap.qclear();
                 for s2 in (0..s).rev() {
                     let ws = w[s2];
-                    if ws == 0.0 || bt_drop(&mut w[s2]) {
+                    if ws == 0.0 || bt_drop(&mut w[s2], || { let g = base.l_row.seg(s2); g.idx.len() + g.rval.len() }) {
                         continue;
                     }
                     let seg = base.l_row.seg(s2);
