@@ -14582,7 +14582,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // HIGHSFIX (analysis/highsfix_20261211、利用者の判断): 元の問題の空間で確かめる ([`super::origchk`])。前処理が許容の内で緩めた分だけ
                 // 元の問題を破る解は、元の問題で研磨した値で比べ、直らなければ暫定解にしない (打ち切り値に使わず木を続ける)
                 if !self.params.submip {
-                    match super::origchk::check(self.params.chain_id, self.p, &x, z) {
+                    match super::origchk::check(self.params.chain_id, self.p, &x, z, self.deadline) {
                         super::origchk::Check::Ok => {}
                         super::origchk::Check::Raised(zo) => {
                             z = zo;
@@ -44577,7 +44577,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 99981 を「最適」と返した)。勝つ前に元の問題で確かめ直す。`ENOMOTO_T_MIP_ORIGCHK_RST=0` で前の形
         let robj = match (&r.x, r.objective, &self.incumbent) {
             (Some(x2), Some(z2), Some((z, _))) if z2 < *z && !self.params.submip && tunable!("ENOMOTO_T_MIP_ORIGCHK_RST", 1usize, usize) != 0 => {
-                let zo = match super::origchk::check(self.params.chain_id, p, x2, z2) {
+                let zo = match super::origchk::check(self.params.chain_id, p, x2, z2, self.deadline) {
                     super::origchk::Check::Ok => z2,
                     super::origchk::Check::Raised(zo) => zo,
                     super::origchk::Check::Reject => f64::INFINITY,
@@ -49568,11 +49568,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let prev = super::UNB_CHECK.with(|f| f.replace(feas));
         let r = crate::log::suspend(|| super::solve_problem(&sub, params, env_str!("ENOMOTO_MIP_NO_PRESOLVE").is_none()));
         super::UNB_CHECK.with(|f| f.set(prev));
+        // 確かめる時間がなくて退けた点があれば、「実行不能」とは言えない ([`super::origchk::late_min`])
+        let status = if super::origchk::late_min(chain_id).is_some() && r.status == MipStatus::Infeasible { MipStatus::TimeLimit } else { r.status };
         super::origchk::forget(chain_id);
         if self.params.verbose {
             eprintln!("MIP: intercept problem {:?} ({:.2}s)", r.status, self.start.elapsed().as_secs_f64());
         }
-        match r.status {
+        match status {
             _ if r.x.is_some() => MipStatus::Unbounded,
             MipStatus::Infeasible => MipStatus::Infeasible,
             MipStatus::TimeLimit if capped => MipStatus::InfeasibleOrUnbounded,
