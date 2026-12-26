@@ -717,15 +717,14 @@ impl NodeQueue {
         if self.prio_only {
             n.estimate
         } else {
-            // 推定値の重み (HiGHS は 0.5)。天井の比べ用のつまみ (analysis/dynparam_20261223/sweep_branch_ceil.md)
-            let w = if super::rmb5::on('e') {
+            // 既定は推定値だけ (`rmb5` の `e`)。外せば HiGHS と同じ半々
+            if super::rmb5::on('e') {
                 return n.estimate;
-            } else if super::rmb5::on('o') {
+            }
+            if super::rmb5::on('o') {
                 return n.lower_bound;
-            } else {
-                tunable!("ENOMOTO_T_MIP_EST_W", 0.5, f64)
-            };
-            (1.0 - w) * n.lower_bound + w * n.estimate
+            }
+            0.5 * n.lower_bound + 0.5 * n.estimate
         }
     }
 
