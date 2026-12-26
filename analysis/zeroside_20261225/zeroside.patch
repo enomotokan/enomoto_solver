@@ -1,9 +1,9 @@
 diff --git a/src/cancel.rs b/src/cancel.rs
-index 21368fa0ec..b54e8200d8 100644
+index e9e8d88cdf..a917b632e2 100644
 --- a/src/cancel.rs
 +++ b/src/cancel.rs
-@@ -474,6 +474,12 @@ pub fn is_cancelled() -> bool {
-     } else if crate::mip::sumside::child_on() && crate::mip::sumside::pause() {
+@@ -479,6 +479,12 @@ pub fn is_cancelled() -> bool {
+     if crate::mip::sumcut::lossless() && crate::mip::sumcut::pause() {
          return true;
      }
 +    // 試作 `ENOMOTO_MIP_ZEROSIDE` ([`crate::mip::zeroside`]): 同じ形の番の受け渡し
@@ -16,30 +16,30 @@ index 21368fa0ec..b54e8200d8 100644
  }
  
 diff --git a/src/mip/mod.rs b/src/mip/mod.rs
-index 0c6e1d09af..e57d98ec2f 100644
+index 3ff873c714..c3f31609b3 100644
 --- a/src/mip/mod.rs
 +++ b/src/mip/mod.rs
-@@ -40,6 +40,8 @@ mod sumfold;
- /// 試作 `ENOMOTO_MIP_SUMSIDE`: 「和だけ整数」で畳んだ問題を横で解いて下界に使う
+@@ -44,6 +44,8 @@ pub(crate) mod rowfold;
+ mod sumfold;
  pub(crate) mod sumcut;
- pub(crate) mod sumside;
+ pub(crate) mod impcut;
 +/// 試作 `ENOMOTO_MIP_ZEROSIDE`: 暫定解がない間、目的を 0 にした根の問題を横で解いて最初の解を渡す
 +pub(crate) mod zeroside;
  pub(crate) mod structype;
  pub(crate) mod carry;
  pub(crate) mod rcrow;
-@@ -953,8 +955,8 @@ const INC_CTX_SUB: u64 = u64::MAX;
+@@ -961,8 +963,8 @@ const INC_CTX_SUB: u64 = u64::MAX;
  /// 試作 `ENOMOTO_MIP_SUBOUTER` が入っていて、サブ MIP の中か ([`record_root_bound`]・[`record_root_lp`]・[`record_root_heur_start`] は
  /// 記録しない。`submip` が偽のサブ MIP も入れ子の深さで外す)。試作が切なら今までどおり (既定の記録は変えない)
  fn in_submip() -> bool {
--    // 試作 `ENOMOTO_MIP_SUMSIDE` の子の値も主の求解の値ではない
--    sumside::child_on() || heuristics::subouter_on() && heuristics::SUBMIP_DEPTH.with(|d| d.get()) > 0
-+    // 試作 `ENOMOTO_MIP_SUMSIDE`・`ENOMOTO_MIP_ZEROSIDE` の子の値も主の求解の値ではない
-+    sumside::child_on() || zeroside::child_on() || heuristics::subouter_on() && heuristics::SUBMIP_DEPTH.with(|d| d.get()) > 0
+-    // 試作 `ENOMOTO_MIP_SUMCUT` の子の値も主の求解の値ではない
+-    sumcut::lossless() || heuristics::subouter_on() && heuristics::SUBMIP_DEPTH.with(|d| d.get()) > 0
++    // 試作 `ENOMOTO_MIP_SUMCUT`・`ENOMOTO_MIP_ZEROSIDE` の子の値も主の求解の値ではない
++    sumcut::lossless() || zeroside::child_on() || heuristics::subouter_on() && heuristics::SUBMIP_DEPTH.with(|d| d.get()) > 0
  }
  
  pub(crate) static INC_TRACE: std::sync::Mutex<IncTrace> = std::sync::Mutex::new(IncTrace { best: f64::INFINITY, comp: None });
-@@ -4839,6 +4841,9 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
+@@ -4956,6 +4958,9 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
      FEAS_FJ_EARLY.with(|c| {
          c.set((feas_fj_early_on() && lp_probe_secs.is_some() && !UNB_CHECK.with(|f| f.get())).then(|| {
              let cap = if params.time_limit.is_finite() { tunable!("ENOMOTO_T_MIP_FEAS_FJ_EARLY_FRAC", 0.1, f64) * params.time_limit } else { 10.0 };
@@ -49,7 +49,7 @@ index 0c6e1d09af..e57d98ec2f 100644
              (params.threads.max(1), cap)
          }))
      });
-@@ -6774,12 +6779,18 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
+@@ -6900,12 +6905,18 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
          }
          stop.store(true, Ordering::Relaxed);
      };
@@ -61,25 +61,25 @@ index 0c6e1d09af..e57d98ec2f 100644
 +        let zs = &zs;
          let mut hs = Vec::with_capacity(threads);
          for t in 0..threads {
-             let (fj_tries, lm_steps, done, over, stop) = (&fj_tries, &lm_steps, &done, &over, &stop);
+             let (fj_tries, lm_steps, done, over, stop, most) = (&fj_tries, &lm_steps, &done, &over, &stop, &most);
              hs.push(s.spawn(crate::mip::domain::own(move || {
 +                if let Some(z) = zs {
 +                    z.enter();
 +                }
+                 let tk_all0 = crate::ticks::total_quiet();
                  fj::SKIP_REPAIR_ON_STOP.with(|c| c.set(true));
                  let fj_seed = |k: u64| base.wrapping_add((t as u64 + k * n_fj as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
-                 let fj_once = |k: u64| -> bool {
-@@ -6901,6 +6912,9 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
-                     }
+@@ -7029,6 +7040,9 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
                  }
                  fj::SKIP_REPAIR_ON_STOP.with(|c| c.set(false));
+                 most.fetch_max((crate::ticks::total_quiet() - tk_all0) as u64, Ordering::Relaxed);
 +                if let Some(z) = zs {
 +                    z.leave();
 +                }
              })));
          }
          // 根のヒューリスティクスの中なら、待つ間に LCG の専用スレッドが閉じたら止める
-@@ -6914,6 +6928,9 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
+@@ -7042,6 +7056,9 @@ pub(crate) fn feas_fj_lmip_early_from(prob: &MipProblem, threads: usize, cap: f6
              }
          }
      });
@@ -87,13 +87,13 @@ index 0c6e1d09af..e57d98ec2f 100644
 +        z.joined();
 +    }
      let r = found.into_inner().unwrap();
-     // `ENOMOTO_MIP_FEAS_NORETRY` ([`feas_noretry_on`]): 最初の早めの探索 (`salt` = 0) が解なしで上限まで回ったか
-     if salt == 0 {
+     heurbal::note_outside(most.load(Ordering::Relaxed) as f64);
+     // `ENOMOTO_MIP_FEAS_NORETRY` ([`feas_noretry_on`]): 最初の早めの探索 (`salt` = 0) が解なしで上限まで回ったか (`HEURBAL` で切ったなら上限までは
 diff --git a/src/mip/prechain.rs b/src/mip/prechain.rs
-index c3f2d7bede..39ae90d0bd 100644
+index f009c2a7d4..02ce0e0882 100644
 --- a/src/mip/prechain.rs
 +++ b/src/mip/prechain.rs
-@@ -1231,6 +1231,12 @@ fn mapped(q: &MipProblem, x: &[f64]) -> Option<(f64, Vec<f64>)> {
+@@ -1266,6 +1266,12 @@ fn mapped(q: &MipProblem, x: &[f64]) -> Option<(f64, Vec<f64>)> {
      map_to(q, x).map(|y| (q.objective(&y), y))
  }
  
@@ -106,7 +106,7 @@ index c3f2d7bede..39ae90d0bd 100644
  /// 1 スレッドの `L`: 最初の LCG の回の前に FJ・Local-MIP を短く回す (ROOTFJ p の窓: 0.05 × 時間上限・5 秒まで。最初の解で止める)
  fn pre1t_fj(prob: &MipProblem) {
      let _tk = crate::mip::tkscan::span("pre1t_fj");
-@@ -1240,7 +1246,7 @@ fn pre1t_fj(prob: &MipProblem) {
+@@ -1275,7 +1281,7 @@ fn pre1t_fj(prob: &MipProblem) {
      }
      // 枠は元の制限時間 `base` の割合で決める。前は残りの壁時計の秒 `tl` の割合で、残りが 100 秒を切ると枠が走りごとに変わり、1 スレッドでも
      // 道筋が揺れた (physiciansched6-2 の 100 秒、analysis/memtree_20261224/clock.md)。残りの秒は制限時間を越えないための上限にだけ使う
@@ -115,11 +115,39 @@ index c3f2d7bede..39ae90d0bd 100644
      let cap = if tl.is_finite() { win.min((tl - t0.elapsed().as_secs_f64()).max(0.0)) } else { win };
      if cap <= 0.0 {
          return;
+diff --git a/src/mip/separation.rs b/src/mip/separation.rs
+index 15249f2401..c845d04757 100644
+--- a/src/mip/separation.rs
++++ b/src/mip/separation.rs
+@@ -9767,6 +9767,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         }
+     }
+ 
++    /// 経路の集約を始点の途中でやめるか: 求解の期限と、試作 `ENOMOTO_MIP_ZEROSIDE` の番・止めの合図
++    fn path_late(&self) -> bool {
++        super::zeroside::yield_now() || self.deadline.is_some_and(|d| std::time::Instant::now() >= d)
++    }
++
+     /// 経路集約: 元の行を 1 本選び、集約行に残った連続変数のうち LP 値が境界 (変数上下限を含む) から
+     /// 最も離れたものを、それを含む別の元の行で打ち消す、を最大 `PATH_MAX_LEN` 段繰り返し、各段で CMIR を試す
+     /// (Marchand & Wolsey の集約ヒューリスティクス)。行 i の活動量を変数 `n + i` として
+@@ -9893,6 +9898,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                     None => (offset + sidx / if both_signs { 2 } else { 1 }) % m_start,
+                 };
+                 let sign = if both_signs && sidx % 2 == 1 { -1.0 } else { 1.0 };
++                // 1 始点に 0.1 秒を越える問題 (app1-2) では 64 始点ごとの確かめだけだと期限を 10 秒ほど過ぎるので、期限だけは始点ごとに見る
++                // (手間の上限は道筋を変えるので今までどおり 64 始点ごと)
++                if self.path_late() {
++                    break;
++                }
+                 if starts >= max_starts || (sidx % 64 == 0 && self.time_up()) {
+                     if fs_init.is_some() && !self.time_up() {
+                         continue;
 diff --git a/src/mip/solver.rs b/src/mip/solver.rs
-index 6637d88464..456cb6421d 100644
+index 5dab9f1240..c003a361db 100644
 --- a/src/mip/solver.rs
 +++ b/src/mip/solver.rs
-@@ -12888,6 +12888,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -13343,6 +13343,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
              || (self.iter_cap > 0 && self.lp.total_iterations() >= self.iter_cap)
              || crate::ticks::over()
              || self.heur_stop.is_some_and(|d| Instant::now() >= d)
@@ -128,13 +156,21 @@ index 6637d88464..456cb6421d 100644
              || ((self.bg_watch.is_some() || self.root_submip.is_some()) && self.bg_proved())
              || super::lcgthread::watch_closed()
              || (self.incumbent.is_none() && self.root_submip.as_ref().is_some_and(|c| c.nosol_deadline.is_some_and(|d| Instant::now() >= d)))
-@@ -13378,6 +13380,28 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -13833,6 +13835,36 @@ impl<'a, L: MipLp> Solver<'a, L> {
          true
      }
  
 +    /// 試作 `ENOMOTO_MIP_ZEROSIDE` を使う求解か (一番外の求解の主だけ)
 +    fn zeroside_here(&self) -> bool {
 +        !self.params.submip && !self.params.sub_outer && self.snap.is_none() && self.watch.is_none() && self.pool_tid == 0 && !super::compsplit::in_child()
++    }
++
++    /// 試作 `ENOMOTO_MIP_ZEROSIDE`: 暫定解も打ち切り値もなければ、目的を 0 にした問題を横で解き始める
++    fn zeroside_start(&self) -> Option<super::zeroside::Guard> {
++        if !(self.zeroside_here() && self.incumbent.is_none() && self.ref_sol.is_none() && self.params.cutoff == f64::INFINITY && !proof_only()) {
++            return None;
++        }
++        super::zeroside::start(self.p, &self.dom.global_lo, &self.dom.global_up, &self.params, self.secs_left())
 +    }
 +
 +    /// 試作 `ENOMOTO_MIP_ZEROSIDE` ([`super::zeroside`]): 暫定解ができていれば子を止め、なければ子の解を受け取る
@@ -154,31 +190,38 @@ index 6637d88464..456cb6421d 100644
 +        }
 +    }
 +
-     /// 試作 `ENOMOTO_MIP_SUMSIDE` ([`super::sumside`]): 今の下界を折れ線に足す。子なら渡し (暫定解の値で抑える)、本体なら子の下界を `bisect_lb` に入れる
-     pub(super) fn sumside_note(&mut self, lb: f64) {
+     /// 試作 `ENOMOTO_MIP_SUMCUT` ([`super::sumcut`]): 今の下界を折れ線に足す。子なら本体に渡す (暫定解の値で抑える)
+     pub(super) fn sumcut_note(&mut self, lb: f64) {
          if self.params.submip || self.snap.is_some() || self.watch.is_some() {
-@@ -19868,6 +19892,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -20329,6 +20361,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
          if self.snap.is_none() && !self.params.submip {
              super::phase_inc("presolve_end", None);
          }
-+        // 試作 `ENOMOTO_MIP_ZEROSIDE` ([`super::zeroside`]): 暫定解も打ち切り値もなければ、目的を 0 にした根の問題を横で解き始める (この求解の終わりまで)
-+        let _zeroside = if self.zeroside_here() && self.incumbent.is_none() && self.ref_sol.is_none() && self.params.cutoff == f64::INFINITY && !proof_only() {
-+            super::zeroside::start(self.p, &self.dom.global_lo, &self.dom.global_up, &self.params, self.secs_left())
-+        } else {
-+            None
-+        };
++        // 試作 `ENOMOTO_MIP_ZEROSIDE` ([`super::zeroside`]): 文字 `e` は根の LP の前から、`e` なしは根の解探しが一巡した後 (下) から始める
++        let mut _zeroside = if super::zeroside::early() { self.zeroside_start() } else { None };
          if self.params.verbose && self.snap.is_none() && !self.params.submip {
              eprintln!("MIP: solving the root LP ({:.2}s)", self.start.elapsed().as_secs_f64());
          }
-@@ -23536,6 +23566,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -22566,6 +22600,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         self.bg_watch = None;
+         self.bg_proved_seen.set(false);
+         self.join_submips(0);
++        // 試作 `ENOMOTO_MIP_ZEROSIDE` ([`super::zeroside`]): 根の解探しが一巡しても暫定解がなければ始める (この求解の終わりまで)
++        if _zeroside.is_none() && !super::zeroside::early() {
++            _zeroside = self.zeroside_start();
++        }
+         drop(lcg_watch);
+         if lcg_closed.as_ref().is_some_and(|c| c.load(std::sync::atomic::Ordering::Acquire)) && self.root_lcg_tick("in the root heuristics") {
+             // 裏のカットは LP の途中でも止める (結果は使わない)
+@@ -24041,6 +24079,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
              if self.board.is_some() {
                  self.lbboard_poll();
              }
 +            self.zeroside_poll();
-             // 試作 `ENOMOTO_MIP_SUMSIDE`: 木の下界を渡し、畳んだ問題の下界を受け取る。子が実行不能なら、元も (暫定解がなければ) 実行不能
-             if super::sumside::turn_on() || super::sumside::child_on() || super::sumside::proven().max(super::sumside::solved()) > self.bisect_lb {
-                 self.sumside_note(self.global_lower_bound().min(plunge.as_ref().map_or(f64::INFINITY, |n| n.lower_bound)));
-@@ -35051,6 +35082,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             // 試作 `ENOMOTO_MIP_SUMCUT` の子: 木の下界を渡す
+             if super::sumcut::lossless() {
+                 self.sumcut_note(self.global_lower_bound().min(plunge.as_ref().map_or(f64::INFINITY, |n| n.lower_bound)));
+@@ -35637,6 +35676,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
      }
  
      fn finish_limit(&mut self, status: MipStatus, current: Option<&OpenNode>) -> MipResult {
@@ -187,7 +230,7 @@ index 6637d88464..456cb6421d 100644
          // 木を分け合う従: 残ったノードを共有の待ち行列に返す (主がそれも含めて下界を出す)
          if let (Some(pool), true) = (self.pool.clone(), self.snap.is_some()) {
              // `ENOMOTO_MIP_G5FIN` (既定で使う。`=0` で従来の展開。analysis/vsscip_slow_20261118/g5/README.md): 時間切れで終わるときは、返すノードを主が下界を
-@@ -44971,6 +45004,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -45725,6 +45766,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
  
      /// FJ のスレッドの Local-MIP の受け渡し箱の解を受け取る (待たない。別スレッドで回す試作 `ENOMOTO_MIP_LOCALMIP` は 2026-11-18 に削除)。
      pub(super) fn poll_lmip_thread(&mut self) {
@@ -195,7 +238,7 @@ index 6637d88464..456cb6421d 100644
          self.rowfold_poll(false);
          // 試作 `ENOMOTO_MIP_TPRE` (p・pl、待たない形): 前処理の間に始めた PDLP の点からの FJ・Local-MIP の解が出来上がっていれば受け取る
          // (最初の回の外側の求解だけ。前処理後の問題で実行不能なら、その点から FJ を 1 回 (手間 2e8) 回して直す)
-@@ -48770,6 +48804,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
+@@ -49617,6 +49659,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
      }
  
      fn finish(&mut self, status: MipStatus, best_bound: f64) -> MipResult {
@@ -208,10 +251,10 @@ index 6637d88464..456cb6421d 100644
          // 試作 `ENOMOTO_MIP_GSHARE` の `s` ([`gshare`]): 木を分け合う従は、終わる前に自分の大域的な境界を共有の境界に書く
 diff --git a/src/mip/zeroside.rs b/src/mip/zeroside.rs
 new file mode 100644
-index 0000000000..50cdbcfa2c
+index 0000000000..4520d21838
 --- /dev/null
 +++ b/src/mip/zeroside.rs
-@@ -0,0 +1,320 @@
+@@ -0,0 +1,356 @@
 +//! 試作 `ENOMOTO_MIP_ZEROSIDE` (既定では使わない、analysis/zeroside_20261225、利用者の承認 2026-12-26): 外側の求解に暫定解がない間だけ、
 +//! 前処理の後の根の問題の目的を 0 にした問題を横で解き、最初の解が出たらやめて本体に渡す。
 +//!
@@ -219,14 +262,17 @@ index 0000000000..50cdbcfa2c
 +//! 1 回解いて値を良くしてから暫定解にする (目的 0 の解の値は質が悪い。germanrr では 5691 万 → 5297 万)。
 +//!
 +//! - 子は別のスレッドで解き (手間の時計・打ち切り・対称性の表などはスレッドごとなので本体と混ざらない)、`sub_outer` の形を 1 スレッドで走らせる
-+//!   ([`super::sumside`] と同じ。成分に分けた求解・サブ MIP の中では使わない)。
++//!   (成分に分けた求解・サブ MIP の中では使わない)。
 +//! - 1 スレッド: 本体と子は同時に動かない。本体の打ち切りの確かめ ([`crate::cancel::is_cancelled`]) の所で手間の時計を見て番を渡す ([`turn`])。
 +//!   子に許す手間は本体が使った手間と同じだけ (解がないまま進むほど延びる)。決め打ちの秒・ノード数は置かない。止めた子は続きから動くので、延ばしても
 +//!   解き直しの無駄はない。番は根の LP の途中・カットの周・根の解探し・木のどこでも来る。
-+//! - 2 スレッド以上: 子は止めずに 1 本で走る。
++//! - 2 スレッド以上 (文字 `p`): 子は止めずに 1 本で走る。
 +//! - 本体に暫定解ができたら (どこから来ても) 子を止める。
 +//!
-+//! 文字: `1` 既定の形。`x` 確かめ用 (1 スレッドの最初の番で子を終わりまで解く。fuzz 用)。`q` 経過を出さない。`v` 子の経過も出す (本体の行と混ざる)。
++//! - 始めるのは根の解探しが一巡しても暫定解がないときだけ。根の LP の前から始めると、本体の解探しがすぐ解を見つける問題 (swath1) では手間を取り、
++//!   悪い解を先に渡す問題 (dano3_3) では本体の道筋を悪くしていた。
++//!
++//! 文字: `1` 既定の形 (1 スレッドだけ)。`p` 2 スレッド以上でも使う。`e` 根の LP の前から始める (前の形)。`x` 確かめ用 (1 スレッドの最初の番で子を終わりまで解く。fuzz 用)。`q` 経過を出さない。`v` 子の経過も出す (本体の行と混ざる)。
 +
 +use super::problem::MipProblem;
 +use super::solver::{MipParams, MipStatus};
@@ -240,6 +286,11 @@ index 0000000000..50cdbcfa2c
 +
 +fn has(c: char) -> bool {
 +    env_str!("ENOMOTO_MIP_ZEROSIDE").is_some_and(|v| v.contains(c))
++}
++
++/// 根の LP の前から始めるか (文字 `e`)
++pub(super) fn early() -> bool {
++    has('e')
 +}
 +
 +#[derive(Default)]
@@ -281,6 +332,8 @@ index 0000000000..50cdbcfa2c
 +    par: bool,
 +    log: bool,
 +    t0: std::time::Instant,
++    /// 本体の期限。過ぎたら番を渡さず、子を止める
++    wall: Option<std::time::Instant>,
 +}
 +
 +thread_local! {
@@ -340,7 +393,11 @@ index 0000000000..50cdbcfa2c
 +
 +/// 子を始める。`lo`・`up` は今の大域の境界。目的が初めから 0 なら (本体と同じ問題なので) 何もしない。返す値が落ちるときに子を止めて待つ
 +pub(super) fn start(p: &MipProblem, lo: &[f64], up: &[f64], params: &MipParams, left: f64) -> Option<Guard> {
-+    if !on() || p.nint == 0 || p.cost.iter().all(|&c| c == 0.0) || LIVE.with(|l| l.get()) || CHILD_ON.with(|c| c.get()) || super::sumside::child_on() {
++    if !on() || p.nint == 0 || p.cost.iter().all(|&c| c == 0.0) || LIVE.with(|l| l.get()) || CHILD_ON.with(|c| c.get()) || super::sumcut::lossless() {
++        return None;
++    }
++    // 2 スレッド以上では、文字 `p` のときだけ使う (4 スレッドは得が 25 問中 2 問だけで、値・証明が悪くなる問題があった)
++    if params.threads >= 2 && !has('p') {
 +        return None;
 +    }
 +    // 解く写しを持てなければ使わない (持った分は子が終わるときに返す)
@@ -411,7 +468,7 @@ index 0000000000..50cdbcfa2c
 +    if log {
 +        eprintln!("MIP: ZEROSIDE: started on {} rows, {} columns (time left {left:.2}s)", p.m, p.n);
 +    }
-+    SIDE.with(|s| *s.borrow_mut() = Some(Side { sh, handle: Some(h), base: crate::ticks::total(), next: 0.0, par, log, t0 }));
++    SIDE.with(|s| *s.borrow_mut() = Some(Side { sh, handle: Some(h), base: crate::ticks::total(), next: 0.0, par, log, t0, wall: left.is_finite().then(|| t0 + std::time::Duration::from_secs_f64(left.max(0.0))) }));
 +    LIVE.with(|l| l.set(true));
 +    TURN_ON.with(|t| t.set(!par));
 +    Some(Guard)
@@ -493,13 +550,35 @@ index 0000000000..50cdbcfa2c
 +        g.granted = if has('x') { f64::INFINITY } else { w };
 +        s.sh.cv.notify_all();
 +        while !(g.done || g.paused && g.used >= g.granted) {
-+            g = s.sh.wait(g);
++            let Some(d) = s.wall else {
++                g = s.sh.wait(g);
++                continue;
++            };
++            // 本体の期限が来たら待たない (子が止めの合図を見ない長い処理の中にいると、本体まで期限を過ぎていた。app1-2)
++            let now = std::time::Instant::now();
++            if now >= d {
++                s.sh.stop.store(true, Ordering::Release);
++                g.granted = f64::INFINITY;
++                s.sh.cv.notify_all();
++                return true;
++            }
++            g = s.sh.cv.wait_timeout(g, d - now).unwrap_or_else(|e| e.into_inner()).0;
 +        }
 +        g.done
 +    });
 +    if done {
 +        TURN_ON.with(|t| t.set(false));
 +    }
++}
++
++/// 打ち切りの確かめを通らない長い処理の途中で番を守る。子が止められていれば真
++#[inline]
++pub(super) fn yield_now() -> bool {
++    if turn_on() {
++        turn();
++        return false;
++    }
++    child_on() && pause()
 +}
 +
 +/// 子のスレッドか ([`crate::cancel::is_cancelled`] が毎回読む)

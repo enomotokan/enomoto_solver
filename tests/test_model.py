@@ -492,7 +492,7 @@ def test_quicksum_matches_sum():
 
 
 def test_cancelled_coefficients_do_not_fix_variables():
-    """0.1x + 0.2x - 0.3x の丸めの残り (5.6e-17 x) が x を 0 に固定しない。もともと小さい係数はそのまま残る。"""
+    """0.1x + 0.2x - 0.3x の丸めの残り (5.6e-17 x) が x を 0 に固定しない。"""
     for vtype in (int, float):
         for sense in ("<=", "=="):
             m = Model()
@@ -502,12 +502,60 @@ def test_cancelled_coefficients_do_not_fix_variables():
             e = 0.1 * x + 0.2 * x - 0.3 * x
             m.add_constraint(e <= 0 if sense == "<=" else e == 0)
             assert abs(m.solve().objective - (-2)) < 1e-6
+
+
+@pytest.mark.parametrize("terms, true", [
+    ([1e6, -1e6, 1e-7], 1e-7),
+    ([1e6, 1e-7, -1e6], 1e-7),
+    ([1e6, 1e-5, -1e6], 1e-5),
+    ([1e6, 0.1, -1e6, -0.1], 0.0),
+    ([1e3, 0.1, -1e3, -0.1], 0.0),
+    ([0.1] * 1000 + [-100], 0.0),
+    ([0.1] * 100000 + [-10000], 0.0),
+    ([0.1, 0.2, -0.3], 0.0),
+])
+def test_cancelled_coefficients_keep_genuine_ones(terms, true):
+    """打ち消しの残りは 0 になり、大きい項と打ち消し合った後に残る本物の小さい係数は消えない (quicksum・+=・-=・定数倍・両辺で同じ)。"""
     m = Model()
-    x = m.add_variable(float, 0, 1)
-    e = 0.1 * x
-    e += 0.2 * x
-    e -= 0.3 * x
-    assert e.coeffs[0] == 0.0
-    assert quicksum([0.1 * x] * 10 + [-1 * x]).coeffs[0] == 0.0
-    assert (1e-15 * x).coeffs[0] == 1e-15
+    x = m.add_variable(int, 0, 1)
+
+    def check(c, k=1.0):
+        assert c == 0.0 if true == 0.0 else abs(c - k * true) < 3e-3 * k * true
+
+    check(quicksum(t * x for t in terms).coeffs[0])
+    e, f = 0 * x, 0 * x
+    for t in terms:
+        e += t * x
+        f -= t * x
+    check(e.coeffs[0])
+    check(-f.coeffs[0])
+    # 途中までの式を定数倍・符号反転・移項しても見積もりが引き継がれる
+    head, tail = quicksum(t * x for t in terms[:-1]), terms[-1] * x
+    check((7 * head + 7 * tail).coeffs[0], 7.0)
+    check((-(-head) + tail).coeffs[0])
+    check((head / 3 - (-tail) / 3).coeffs[0], 1 / 3)
+    c = head <= -tail
+    check(c.coeffs.get(0, 0.0))
+
+
+def test_error_accumulated_outside_the_expression_is_dropped():
+    """利用者がループで足した数値を係数にしたとき (誤差は式から見えない) の残りも 0 になる。"""
+    m = Model()
+    x = m.add_variable(int, 0, 1)
+    for a in (0.1, 0.2, 0.3, 0.7, 1 / 3, 0.01, 1.1, 0.05, 0.15):
+        s = a
+        for n in range(2, 1001):
+            s += a
+            assert (s * x - a * n * x).coeffs[0] == 0.0
+
+
+def test_single_small_coefficients_are_kept():
+    m = Model()
+    x, y = m.add_variable(float, 0, 1), m.add_variable(float, 0, 1)
+    assert (1e-15 * x + 1e6 * y).coeffs == {0: 1e-15, 1: 1e6}
     assert (1.0 * x - 0.999999 * x).coeffs[0] > 9e-7
+    f = x + y
+    f += f
+    assert f.coeffs == {0: 2.0, 1: 2.0}
+    f -= f
+    assert f.coeffs == {0: 0.0, 1: 0.0}
