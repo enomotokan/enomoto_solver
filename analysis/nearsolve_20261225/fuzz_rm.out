@@ -25,3 +25,18 @@ all-done def t1
 ==  objint2_t4 rc=0: bad 0 of 1000 status {'optimal': 971, 'infeasible': 29} with nodes>0 27 new step 77 new step and nodes>0 0 c range with width 19 c and nodes>0 0 time 72.1|
 ==  slack_t4 rc=0: done 1000 (seeds 0..999): mismatches 0, HiGHS statuses {'Infeasible': 614, 'Optimal': 268, 'Primal infeasible or unbounded': 115, 'Unbounded': 3}|
 ==  domcol_t4 rc=0: bad 0 of 0 time 0.0|bad 0 of 2000 statuses {'Optimal': 2000} time 40.4|
+==  eqlit_t4 rc=0: bad 0 of 300 status {'optimal': 246, 'infeasible': 54} problems with EQLIT runs 0 with equivalences 0 EQLIT {"runs": 0, "equiv": 0, "fixed": 0, "contradictions": 0, "clauses_rewritten": 0, "removed_taut": 0, "removed_dup": 0, "removed_subsumed": 0, "eq_rows": 0, "rows_rewritten": 0, "returned_equiv": 0, "returned_fixed": 0, "kept_inside": 0, "no_input": 0, "lines": 0} time 271.5|
+==  fc_t4 rc=0: HIGHSPY: 1.16.1|bad 0 of 300 {'optimal': 214, 'infeasible': 86} time 11.9|
+==  bigbound_t4 rc=0: HIGHSPY: 1.16.1|bad 0 of 600 (problems with a 9.2e17 bound 536 ) time 12.3|
+==  bigm_t4 rc=0: HIGHSPY: 1.16.1|bad 0 of 300 {'optimal': 279, 'infeasible': 21} ref_bad 0 time 36.9|
+==  sym1_t4 rc=0: HIGHSPY: 1.16.1|bad 0 of 200 time 13.0|
+==  sym2_t4 rc=0: HIGHSPY: 1.16.1|bad 0 of 300 time 19.9|
+==  rcbig_t4 rc=0: bad 0 of 500 time 18.3|
+==  symrestart_t4 rc=0: bad 0 of 200 with nodes 26 with restarts 0 restarts 0 dom at restarts (domcol, on sym, dualfix, on sym, orbitope rows partial, full, tie on sym, orbitope rows partial by ties, DOMSYM dropped domcol, dualfix) [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] problems with dom on sym 0 with partial orbitope rows 0 with partial orbitope rows by ties 0 time 368.3|
+all-done def t4
+== def clique_t4 rc=0: HIGHSPY: 1.16.1|bad 0 of 500 time 33.2|
+== def components_t4 rc=0: HIGHSPY: 1.16.1|bad 0 of 200 statuses {'optimal': 150, 'infeasible': 50} time 21.0|
+== def genlazy_t4 rc=0: HIGHSPY: 1.16.1|bad 0 of 500 time 74.6|
+== def mcf_t4 rc=0: HIGHSPY: 1.16.1|bad 0 of 200 {'optimal': 189, 'infeasible': 11} time 18.1|
+== def syminf_t4 rc=0: HIGHSPY: 1.16.1|bad 0 of 200 infeasible 107 time 3.0|
+all-done def t4
