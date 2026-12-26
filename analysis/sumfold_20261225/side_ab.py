@@ -1,9 +1,9 @@
 """SUMSIDE の有無の比べ。同じ問題の腕を続けて直列に回す (順は 1 問ごとに逆にする)。RSS の最大も残し、13 GB を超えたら止める。
-PKG=<置き場> python3 side_ab.py 出力.jsonl 種 秒 腕,腕,… 問題...   腕: 1def 1s 4def 4s 4sa 1dw 4dw。まとめは --sum 出力.jsonl"""
+PKG=<置き場> python3 side_ab.py 出力.jsonl 種 秒 腕,腕,… 問題...   腕: 1def 1s 4def 4s 4sa 1dw 4dw 1hc 4hc (hc は DWBOUND=1hc)、d2 は既定の測り直し。まとめは --sum 出力.jsonl"""
 import gzip,json,os,re,subprocess,sys,threading,time
 from pathlib import Path
 D=Path(__file__).resolve().parent;R=D.parents[1]
-ARM={'def':{},'s':{'ENOMOTO_MIP_SUMSIDE':'1'},'sa':{'ENOMOTO_MIP_SUMSIDE':'1a'},'dw':{'ENOMOTO_MIP_DWBOUND':'1'}}
+ARM={'def':{},'s':{'ENOMOTO_MIP_SUMSIDE':'1'},'sa':{'ENOMOTO_MIP_SUMSIDE':'1a'},'dw':{'ENOMOTO_MIP_DWBOUND':'1'},'hc':{'ENOMOTO_MIP_DWBOUND':'1hc'},'d2':{}}
 load=lambda f:[json.loads(l) for l in open(f)] if Path(f).exists() else []
 if sys.argv[1]=='--sum':
     by={}

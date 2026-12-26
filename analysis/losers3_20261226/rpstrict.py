@@ -30,10 +30,12 @@ for fn in sys.argv[3:]:
         if not m: continue
         t = m[1].split(); s = int(t[1])
         if s not in H or t[3] != "br" or H[s][1] != "5": continue
-        n += 1; o = tight(x for x in t[12:] if x[0] != "#"); h = H[s][0]
+        n += 1
+        if float(t[5]) != float(t[5]): u += 1; continue  # LP 値がない (NaN) ノード
+        o = tight(x for x in t[12:] if x[0] != "#"); h = H[s][0]
         if all(h.get(k) == v for k, v in o.items() if k[:-1] in gen): R[s] = (float(t[5]), H[s][2], int(t[7]) - H[s][3], sum(k[:-1] in gen for k in o), len(o))
     D.append(R); v = list(R.values())
-    print(fn.split("/")[-1], "両者とも分枝", n, "値も一致", len(v), "うち一般整数の分枝あり", sum(x[3] > 0 for x in v))
+    print(fn.split("/")[-1], "両者とも分枝", n, "LP 値なし", u, "値も一致", len(v), "うち一般整数の分枝あり", sum(x[3] > 0 for x in v))
     for nm, w in (("全部", v), ("深さ 5 以下", [x for x in v if x[4] <= 5]), ("深さ 6 以上", [x for x in v if x[4] > 5])):
         if len(w) > 1: print("  ", nm, len(w), "LP 差の四分位", q([a[0] - a[1] for a in w]), "平均", round(st.mean(a[0] - a[1] for a in w), 2), "固定数の差", q([a[2] for a in w]))
 for i in range(1, len(D)):
