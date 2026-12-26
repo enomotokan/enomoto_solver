@@ -4695,7 +4695,20 @@ fn objub_problem(p: &MipProblem, params: &MipParams, presolved: &Option<Presolve
         return None;
     }
     // 縮みの見積もりは前処理の後の問題で (なければ元の問題で)。1 列だった目的が別の形になっていたら (`m` でなければ) 測れないので、`k` では採らない
+    // `p` は、かけ直しに使う境界そのものを元の問題で求めて測る ([`objub::on_original`])
     let est = match presolved {
+        _ if objub::has('p') => {
+            let after = if let Some(Presolved::Reduced { prob, .. }) = presolved { prob.nnz } else { p.nnz };
+            let (t, e) = objub::on_original(p, after, u, params.verbose);
+            let Some(t) = t else {
+                if params.verbose {
+                    eprintln!("MIP: OBJUB: solution {u:.10e} after the presolve ({secs:.2}s) tightens no column of the original problem; not used");
+                }
+                return None;
+            };
+            q = t;
+            Some(e)
+        }
         Some(Presolved::Reduced { prob, .. }) => (objub::sole(prob).is_some() || objub::any_objective()).then(|| objub::estimate(prob, prob.clone(), Some(u))),
         _ => Some(objub::estimate(p, p.clone(), Some(u))),
     };
@@ -4707,10 +4720,6 @@ fn objub_problem(p: &MipProblem, params: &MipParams, presolved: &Option<Presolve
             est.map_or("unknown".to_string(), |(f, c, r)| format!("{:.4} of the nonzeros ({c} columns fixed, {r} rows redundant)", f)),
             if go { "presolving again with the bound on the objective" } else { "not used" }
         );
-    }
-    // `p`: 見合うときだけ、決まる境界を元の問題で求めて写す (何も締まらなければかけ直さない)
-    if go && objub::has('p') && !objub::tighten(&mut q, u, params.verbose) {
-        return None;
     }
     go.then_some((q, u, x))
 }
