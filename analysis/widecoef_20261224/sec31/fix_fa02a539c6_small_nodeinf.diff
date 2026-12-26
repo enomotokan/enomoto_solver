@@ -1,0 +1,471 @@
+diff --git a/src/mip/cuts.rs b/src/mip/cuts.rs
+index fbadfc24b0..a63b72545a 100644
+--- a/src/mip/cuts.rs
++++ b/src/mip/cuts.rs
+@@ -550,6 +550,37 @@ fn substitute(vars: &CutVars, base: &[(usize, f64)], rhs: f64) -> Option<(Vec<Te
+     out
+ }
+ 
++/// 右辺を緩めずに小さい項を落とす所を直したか (analysis/widecoef_20261224 29 節)。`ENOMOTO_T_SMALL_TERM_RELAX` のビット (既定は全部入り、0 で以前の動き):
++/// 1 = 経路・網の集約、2 = tableau、4 = mushagg、8 = 境界の置き換え (CMIR など) と変数上下限の被覆、16 = 仕上げの打ち消しの残り、32 = 双対証明の閾値
++pub(crate) fn small_term_relax(bit: usize) -> bool {
++    tunable!("ENOMOTO_T_SMALL_TERM_RELAX", 63usize, usize) & bit != 0
++}
++
++/// 列の打ち消しの残りを丸めの誤差とみなす幅 (打ち消す前の大きさに対する相対)
++pub(crate) const NOISE_REL: f64 = 64.0 * f64::EPSILON;
++
++/// 行 `Σ a x <= rhs` から小さい項 `a x` (`l <= x <= u`) を消すとき、右辺から引く量 (項の最小値)。その側の境界が無限なら消せないので
++/// `None`。ただし `|a|` が丸めの誤差の幅 `noise` 以下なら係数 0 とみなして 0 を返す (ずれは、残した項の係数の丸めの誤差と同じ大きさ)
++pub(crate) fn small_term_min(a: f64, l: f64, u: f64, noise: f64) -> Option<f64> {
++    if a.abs() <= noise {
++        return Some(0.0);
++    }
++    let m = if a > 0.0 { a * l } else { a * u };
++    m.is_finite().then_some(m)
++}
++
++/// [`small_term_min`] の `noise`: 行の最大の |係数| (1 以上とみる) の [`NOISE_REL`] 倍
++fn row_noise(base: &[(usize, f64)]) -> f64 {
++    NOISE_REL * base.iter().fold(1.0f64, |m, &(_, a)| m.max(a.abs()))
++}
++
++/// 項 `a x` (`l <= x <= u`) の値が、行に残る係数 (1e-6 より大きいもの。カットの δ はここから選ぶ) の最小の 1e-9 倍以下で、右辺を緩めずに
++/// 落としてもカットに効かないか
++fn negligible_term(a: f64, l: f64, u: f64, row: &[(usize, f64)]) -> bool {
++    let amin = row.iter().filter(|t| t.1.abs() > 1e-6).fold(f64::INFINITY, |m, t| m.min(t.1.abs()));
++    amin < f64::INFINITY && a.abs() * l.abs().max(u.abs()) <= 1e-9 * amin
++}
++
+ thread_local! {
+     static SUBST_POS: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(Vec::new()) };
+     /// [`substitute`] の整数列の係数の作業用の Vec (使い回す)
+@@ -569,10 +600,17 @@ fn substitute_with(vars: &CutVars, base: &[(usize, f64)], terms: &mut Vec<Term>,
+     let beta_ref = beta;
+     let mut beta = *beta_ref;
+     for &(k, a) in base {
++        let (l, u, x) = (vars.lo[k], vars.up[k], vars.x[k]);
+         if a.abs() < 1e-12 {
+-            continue;
++            if a == 0.0 || !small_term_relax(8) || negligible_term(a, l, u, base) {
++                continue;
++            }
++            // 小さい項は境界で右辺に移す。境界が無限なら普通の項として扱う
++            if let Some(m) = small_term_min(a, l, u, row_noise(base)) {
++                beta -= m;
++                continue;
++            }
+         }
+-        let (l, u, x) = (vars.lo[k], vars.up[k], vars.x[k]);
+         if l == u {
+             beta -= a * l;
+             continue;
+@@ -861,10 +899,16 @@ fn substitute_finish(vars: &CutVars, mut terms: Vec<Term>, mut beta: f64, int_co
+         }
+     }
+     for &(k, a) in int_coef.iter() {
++        let (l, u, x) = (vars.lo[k], vars.up[k], vars.x[k]);
+         if a.abs() < 1e-12 {
+-            continue;
++            if a == 0.0 || !small_term_relax(8) || negligible_term(a, l, u, int_coef) {
++                continue;
++            }
++            if let Some(m) = small_term_min(a, l, u, row_noise(int_coef)) {
++                beta -= m;
++                continue;
++            }
+         }
+-        let (l, u, x) = (vars.lo[k], vars.up[k], vars.x[k]);
+         if l == u {
+             beta -= a * l;
+             continue;
+@@ -1650,6 +1694,26 @@ fn mir_efficacy(terms: &[Term], beta: f64, delta: f64) -> Option<f64> {
+ mod tests {
+     use super::*;
+ 
++    /// 係数 -9e-13 でも上限 1e12 なら値は -0.9。境界で右辺に移すので、CMIR は実行可能な整数点を切らない
++    #[test]
++    fn tiny_coefficient_of_a_wide_column_is_moved_to_the_rhs() {
++        let (lo, up, x) = ([0.0, 0.0], [10.0, 1.0e12], [0.5, 0.0]);
++        for wide_int in [false, true] {
++            let is_int = [true, wide_int];
++            let vars = CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: None, imp: None };
++            let base = [(0, 1.0), (1, -9.0e-13)];
++            let (_, beta) = substitute(&vars, &base, 0.5).unwrap();
++            assert!((beta - 1.4).abs() < 1e-9, "beta {beta}");
++            // x0 = 1、x1 = 1e12 は 1 - 0.9 <= 0.5 を満たす
++            if let Some(c) = cmir(&vars, &base, 0.5) {
++                let a: f64 = c.coefs.iter().map(|&(j, v)| v * [1.0, 1.0e12][j]).sum();
++                assert!(a <= c.rhs + 1e-6, "{:?} {}", c.coefs, c.rhs);
++            }
++        }
++        assert_eq!(small_term_min(1e-14, f64::NEG_INFINITY, 0.0, NOISE_REL), Some(0.0));
++        assert_eq!(small_term_min(1e-12, f64::NEG_INFINITY, 0.0, NOISE_REL), None);
++    }
++
+     #[test]
+     fn cover_on_knapsack() {
+         // 3x0 + 4x1 + 5x2 <= 7 (0-1)、LP 点 (1, 1, 0) は違反しない; (0.8, 0.8, 0.2) なら cover {0,1}: x0 + x1 <= 1 ... 拡張で x2 も
+@@ -3469,10 +3533,13 @@ pub fn vb_cover_cut(vars: &CutVars, base: &[(usize, f64)], rhs: f64) -> Option<R
+     let mut lits: Vec<(f64, usize, bool)> = Vec::new();
+     let mut minact = 0.0f64;
+     for &(k, a) in base {
++        let (l, u) = (vars.lo[k], vars.up[k]);
+         if a.abs() < 1e-12 {
++            if a != 0.0 && small_term_relax(8) {
++                minact += small_term_min(a, l, u, row_noise(base))?;
++            }
+             continue;
+         }
+-        let (l, u) = (vars.lo[k], vars.up[k]);
+         let m0 = if a > 0.0 { a * l } else { a * u };
+         if !m0.is_finite() {
+             return None;
+diff --git a/src/mip/separation.rs b/src/mip/separation.rs
+index 5e682302bb..28af919987 100644
+--- a/src/mip/separation.rs
++++ b/src/mip/separation.rs
+@@ -7739,8 +7739,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                     }
+                     // カットを作る (集約行と、その符号を反転したもの)
+                     let n_before = cands.len();
+-                    let amax = touched.iter().fold(0.0f64, |mx, &k| mx.max(agg[k].abs()));
+-                    let base: Vec<(usize, f64)> = touched.iter().filter(|&&k| base_term_keep(agg[k], k, n, vars, 1e-9 * amax.max(1.0)) || k >= n && agg[k] != 0.0).map(|&k| (k, agg[k])).collect();
++                    let base = base_terms(&touched, &agg, n, vars, |g| touched.iter().filter(|&&k| k >= n && agg[k] != 0.0).for_each(|&k| add_col_mag(g, agg[k], &lp_rows[k - n])));
+                     if super::lassoagg::log_on() {
+                         super::lassoagg::note(0, base.iter().filter(|&&(k, _)| k < n && !vars.is_int[k] && bound_dist(k) > 0.0).count(), path.len());
+                     }
+@@ -8035,8 +8034,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 }
+                 agg[n + i] -= wt;
+             }
+-            let amax = touched.iter().fold(0.0f64, |mx, &k| mx.max(agg[k].abs()));
+-            let base: Vec<(usize, f64)> = touched.iter().filter(|&&k| base_term_keep(agg[k], k, n, vars, 1e-9 * amax.max(1.0)) || k >= n && agg[k] != 0.0).map(|&k| (k, agg[k])).collect();
++            let base = base_terms(&touched, &agg, n, vars, |g| touched.iter().filter(|&&k| k >= n && agg[k] != 0.0).for_each(|&k| add_col_mag(g, agg[k], &lp_rows[k - n])));
+             if log {
+                 la::note(2, base.iter().filter(|&&(k, _)| k < n && bdd[k] > 0.0).count(), sup.len());
+             }
+@@ -8210,13 +8208,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+             for step in 0..PATH_MAX_LEN {
+                 if step > 0 || extra {
+                     let n_before = cands.len();
+-                    let mut base: Vec<(usize, f64)> = Vec::with_capacity(touched.len() + weights.len());
+-                    let amax = touched.iter().fold(0.0f64, |mx, &j| mx.max(agg[j].abs()));
+-                    for &j in &touched {
+-                        if base_term_keep(agg[j], j, n, vars, 1e-9 * amax.max(1.0)) {
+-                            base.push((j, agg[j]));
+-                        }
+-                    }
++                    let mut base = base_terms(&touched, &agg, n, vars, |g| weights.iter().for_each(|&(i, w)| add_col_mag(g, w, &lp_rows[i])));
+                     for &(i, w) in &weights {
+                         base.push((n + i, -w));
+                     }
+@@ -10152,8 +10144,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                         }
+                     }
+                     touched.sort_unstable();
+-                    let amax = touched.iter().fold(0.0f64, |mx, &j| mx.max(agg[j].abs()));
+-                    let mut base: Vec<(usize, f64)> = touched.iter().filter(|&&j| base_term_keep(agg[j], j, n, &vars, 1e-9 * amax.max(1.0))).map(|&j| (j, agg[j])).collect();
++                    let mut base = base_terms(&touched, &agg, n, &vars, |g| wts.iter().for_each(|&(i, w)| add_col_mag(g, w, &agg_rows[i])));
+                     let mut slk: Vec<(usize, f64)> = wts.iter().filter(|&&(i, _)| aux.is_none() || i < m0).map(|&(i, w)| (n + i, -w)).collect();
+                     slk.sort_unstable_by_key(|&(k, _)| k);
+                     base.extend(slk);
+@@ -10569,6 +10560,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                     let wmin_keep = 1e-9 * wmax;
+                     let mut touched: Vec<usize> = Vec::new();
+                     let mut base: Vec<(usize, f64)> = Vec::new();
++                    let mut tiny: Vec<(usize, f64)> = Vec::new();
+                     let mut wnz_min = f64::INFINITY;
+                     for i in 0..mr {
+                         let wi = w[i];
+@@ -10592,9 +10584,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                         let v = agg[j];
+                         if v.abs() > 1e-11 && ok {
+                             base.push((j, v));
++                        } else if ok && v.abs() > 1e-300 {
++                            tiny.push((j, v));
+                         }
+                         agg[j] = 0.0;
+                     }
++                    keep_tiny_terms(&mut base, &mut tiny, n, &vars, |g| tab_col_mag(g, &w, wmin_keep, lp_rows));
+                     if !ok {
+                         continue;
+                     }
+@@ -10749,6 +10744,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 // 集約: sum_i w_i (a_i x - r_i) = 0
+                 let mut touched: Vec<usize> = Vec::new();
+                 let mut base: Vec<(usize, f64)> = Vec::new();
++                let mut tiny: Vec<(usize, f64)> = Vec::new();
+                 let mut ok = true;
+                 let mut wnz_min = f64::INFINITY;
+                 for i in 0..mr {
+@@ -10776,9 +10772,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                     let v = agg[j];
+                     if v.abs() > 1e-11 && ok {
+                         base.push((j, v));
++                    } else if ok && v.abs() > 1e-300 {
++                        tiny.push((j, v));
+                     }
+                     agg[j] = 0.0;
+                 }
++                keep_tiny_terms(&mut base, &mut tiny, n, &vars, |g| tab_col_mag(g, &w, wmin_keep, lp_rows));
+                 let w_nnz = w.iter().filter(|v| v.abs() > wmin_keep).count();
+                 // 診断 `ENOMOTO_MIP_DEBUG_TAB_BASIC` (振る舞いは変えない、analysis/worse_dual2_20261212 の 26 節): 集約行のうち基底の構造列
+                 // (単体表の行では、行の基底変数を除き係数がちょうど 0 のはずの列) の本数と係数の大きさを出す
+@@ -11106,7 +11105,7 @@ pub(crate) fn mush_agg_cuts(vars: &CutVars, p: &MipProblem, x: &[f64], mode: u8)
+         let (wp, wq) = (sp / ap, sq / -aq);
+         let rhs_p = if sp > 0.0 { p.row_up[ip] } else { p.row_lo[ip] };
+         let rhs_q = if sq > 0.0 { p.row_up[iq] } else { p.row_lo[iq] };
+-        let rhs = wp * rhs_p + wq * rhs_q;
++        let mut rhs = wp * rhs_p + wq * rhs_q;
+         for &(i, w) in &[(ip, wp), (iq, wq)] {
+             for &(k, c) in &p.rows[i] {
+                 if acc[k] == 0.0 {
+@@ -11123,6 +11122,13 @@ pub(crate) fn mush_agg_cuts(vars: &CutVars, p: &MipProblem, x: &[f64], mode: u8)
+             let v = acc[k];
+             if k != j && v.abs() > 1e-9 {
+                 base.push((k, v));
++            } else if k != j && v.abs() > 1e-300 && super::cuts::small_term_relax(4) {
++                // 小さい項は境界で右辺に移す。境界が無限なら残す
++                let mag = |w: f64, i: usize| p.rows[i].iter().filter(|t| t.0 == k).map(|t| (w * t.1).abs()).sum::<f64>();
++                match super::cuts::small_term_min(v, vars.lo[k], vars.up[k], super::cuts::NOISE_REL * (mag(wp, ip) + mag(wq, iq))) {
++                    Some(m) => rhs -= m,
++                    None => base.push((k, v)),
++                }
+             }
+             acc[k] = 0.0;
+         }
+@@ -11755,13 +11761,15 @@ fn finish_cut_impl_ws(
+     }
+     let small_rel = tunable!("ENOMOTO_T_MIP_CUT_SMALL_REL", 1e-4, f64);
+     let small_floor = if env_def!("ENOMOTO_MIP_CUT_SMALL_FLOOR", "1").is_some() { tunable!("ENOMOTO_T_MIP_CUT_SMALL_FLOOR", 1e-3, f64) } else { 0.0 };
++    let mut rhs0 = raw.rhs;
+     if cancel && !mag.is_empty() {
+         // 打ち消した後の係数が、その列の打ち消す前の大きさの 1e-9 倍以下なら打ち消しの残りとみなす (既存の「cmax の 1e-9 倍以下は捨てる」と同じ尺度)。
+         // 残りがすべて下の小さい係数の吸収 (下限つき) で消えるなら何もしない (既定の動きを変えない)。消えない残りが 1 つでもあれば、残りを全部 0 にする
+         mag.sort_unstable_by_key(|&(j, _)| j);
+         let cmax0 = dense.iter().fold(0.0f64, |m, &(_, v)| m.max(v.abs()));
+         let thr0 = small_rel * cmax0.max(small_floor);
+-        let mut resid: Vec<usize> = Vec::new();
++        // 残りの (位置, 打ち消す前の大きさ)
++        let mut resid: Vec<(usize, f64)> = Vec::new();
+         let mut not_floor = 0u64;
+         let mut m = 0usize;
+         for (t, &(j, v)) in dense.iter().enumerate() {
+@@ -11774,7 +11782,7 @@ fn finish_cut_impl_ws(
+                 m += 1;
+             }
+             if v != 0.0 && v.abs() <= 1e-9 * s {
+-                resid.push(t);
++                resid.push((t, s));
+                 not_floor += (v.abs() > thr0) as u64;
+             }
+         }
+@@ -11785,7 +11793,15 @@ fn finish_cut_impl_ws(
+             if not_floor > 0 {
+                 CANCEL_STATS[2].fetch_add(not_floor, Relaxed);
+                 CANCEL_STATS[3].fetch_add(1, Relaxed);
+-                for &t in &resid {
++                // 残りを消す分だけ右辺を緩める。その側の境界が無限なら、丸めの誤差の幅のものだけ 0 とみなし、ほかは残す
++                for &(t, s) in &resid {
++                    let (j, v) = dense[t];
++                    if super::cuts::small_term_relax(16) {
++                        match super::cuts::small_term_min(v, lo[j], up[j], super::cuts::NOISE_REL * s) {
++                            Some(m) => rhs0 -= m,
++                            None => continue,
++                        }
++                    }
+                     dense[t].1 = 0.0;
+                 }
+                 dense.retain(|&(_, v)| v != 0.0);
+@@ -11795,7 +11811,7 @@ fn finish_cut_impl_ws(
+             }
+         }
+     }
+-    let mut rhs = raw.rhs;
++    let mut rhs = rhs0;
+     let cmax = dense.iter().fold(0.0f64, |m, &(_, v)| m.max(v.abs()));
+     if cmax <= 0.0 || !rhs.is_finite() {
+         return None;
+@@ -12982,6 +12998,83 @@ pub(super) fn g0_adjacent(p: &super::problem::MipProblem, dom: &super::domain::D
+     false
+ }
+ 
++/// 集約した行 (`Σ a_k x_k = 0`) に残す項。小さい項 ([`base_term_keep`] が偽) は、落としてもカットに効かないとき ([`keep_tiny_terms`]) だけ落とす。
++/// 行の余裕 (k >= n) は 0 でなければ残す
++fn base_terms(touched: &[usize], agg: &[f64], n: usize, vars: &super::cuts::CutVars, mags: impl FnOnce(&mut ColMag)) -> Vec<(usize, f64)> {
++    let thr = 1e-9 * base_amax(touched, agg, vars).max(1.0);
++    let mut base = Vec::with_capacity(touched.len());
++    let mut tiny = Vec::new();
++    for &k in touched {
++        let a = agg[k];
++        if base_term_keep(a, k, n, vars, thr) || k >= n && a != 0.0 {
++            base.push((k, a));
++        } else if a.abs() > 1e-300 {
++            tiny.push((k, a));
++        }
++    }
++    if super::cuts::small_term_relax(1) {
++        keep_tiny(&mut base, &mut tiny, n, vars, mags);
++    }
++    base
++}
++
++/// tableau の行の [`keep_tiny`]
++fn keep_tiny_terms(base: &mut Vec<(usize, f64)>, tiny: &mut Vec<(usize, f64)>, n: usize, vars: &super::cuts::CutVars, mags: impl FnOnce(&mut ColMag)) {
++    if super::cuts::small_term_relax(2) {
++        keep_tiny(base, tiny, n, vars, mags);
++    }
++}
++
++/// 落とそうとしている小さい項 `tiny` のうち、落とすとカットが有効でなくなりうるものを `base` に戻す。戻した項は、カットの仕上げが境界で右辺を
++/// 緩めて吸収する。集約した行は符号を反転して両向きに使うので、ここで右辺に移すより残す方が簡単で、カットも弱くならない。
++/// カットのずれは落とす項の値の和 / δ で、δ は残す係数から選ぶ (1e-6 より大きいもの) ので、値の和が残す係数の最小の 1e-9 倍以下なら効かない。
++/// 打ち消しの丸めの誤差 (打ち消す前の大きさの [`super::cuts::NOISE_REL`] 倍以下) の項は係数 0 とみなして落とす。打ち消す前の大きさは、
++/// 効きうる項があるときだけ `mags` で計る
++fn keep_tiny(base: &mut Vec<(usize, f64)>, tiny: &mut Vec<(usize, f64)>, n: usize, vars: &super::cuts::CutVars, mags: impl FnOnce(&mut ColMag)) {
++    if tiny.is_empty() {
++        return;
++    }
++    let amin = base.iter().filter(|&&(k, a)| k < n && vars.lo[k] != vars.up[k] && a.abs() > 1e-6).fold(f64::INFINITY, |m, &(_, a)| m.min(a.abs()));
++    if amin == f64::INFINITY {
++        return;
++    }
++    let cap = 1e-9 * amin / tiny.len() as f64;
++    tiny.retain(|&(k, a)| !(a.abs() * vars.lo[k].abs().max(vars.up[k].abs()) <= cap));
++    if tiny.is_empty() {
++        return;
++    }
++    let mut mag: ColMag = tiny.iter().map(|&(k, _)| (k, 0.0)).collect();
++    mags(&mut mag);
++    base.extend(tiny.iter().filter(|&&(k, a)| a.abs() > super::cuts::NOISE_REL * mag[&k]));
++}
++
++/// 列 → 打ち消す前の大きさ `Σ |w_i a_ij|` (求める列だけを 0 で入れておく)
++type ColMag = std::collections::HashMap<usize, f64>;
++
++fn add_col_mag(mag: &mut ColMag, w: f64, row: &[(usize, f64)]) {
++    for &(j, a) in row {
++        if let Some(m) = mag.get_mut(&j) {
++            *m += (w * a).abs();
++        }
++    }
++}
++
++/// tableau の行の [`ColMag`]
++fn tab_col_mag(mag: &mut ColMag, w: &[f64], wmin: f64, lp_rows: &[Vec<(usize, f64)>]) {
++    for (&wi, r) in w.iter().zip(lp_rows).filter(|(wi, _)| wi.abs() > wmin) {
++        add_col_mag(mag, wi, r);
++    }
++}
++
++/// [`base_term_keep`] の閾値に使う最大の |係数|。固定された列 (lo = up) は数えない: 固定の列は定数として右辺に入り、カットの大きさ (δ) を
++/// 決めないので、その係数が大きいと閾値だけが大きくなり、カットの係数に比べて小さくない項を右辺を緩めずに落とす。lp_fuzz_wide mip 種 2864:
++/// 0 に固定した列の係数 9.0e13 で閾値が 9.0e4 になり、値が数百の項を落として、δ = 1.05e8 のカットが最適解を 8.5e-6 切った
++/// (analysis/widecoef_20261224 28 節)。`ENOMOTO_T_PATH_BASE_AMAX_FREE=0` で従来どおり固定の列も数える
++fn base_amax(touched: &[usize], agg: &[f64], vars: &super::cuts::CutVars) -> f64 {
++    let free = tunable!("ENOMOTO_T_PATH_BASE_AMAX_FREE", 1usize, usize) != 0;
++    touched.iter().filter(|&&k| !free || vars.lo[k] != vars.up[k]).fold(0.0f64, |mx, &k| mx.max(agg[k].abs()))
++}
++
+ /// 集約した基底の行 (`Σ a_k x_k - Σ w_i s_i = 0`、右辺 0 のまま CMIR などに渡す) に項 `a x_k` を残すか (HIGHSFIX、analysis/highsfix_20261211)。
+ /// 係数が `thr` (= 1e-9 × 最大の |係数|) を越えれば残す。越えなくても、列の取りうる値で項 `|a| max(|lo|, |up|)` が `thr` を越えるなら残す
+ /// (落とすと右辺を緩めずに基底が |a x| だけずれ、MIR の丸めで有効でないカットになる。HiGHS #3507 と同じ形)。残した小さい係数は
+@@ -12997,3 +13090,58 @@ fn base_term_keep(a: f64, k: usize, n: usize, vars: &super::cuts::CutVars, thr:
+     let m = vars.lo[k].abs().max(vars.up[k].abs());
+     !(a.abs() * m <= thr)
+ }
++
++#[cfg(test)]
++mod base_amax_tests {
++    use super::{base_amax, base_term_keep};
++
++    /// 0 に固定した列の大きい係数は閾値を上げない: カットの係数 (1e8) に比べて小さくない項 (48 x、x <= 7) を落とさない
++    #[test]
++    fn fixed_column_does_not_raise_the_drop_threshold() {
++        let (lo, up, x) = ([0.0; 3], [0.0, 10.0, 7.0], [0.0; 3]);
++        let is_int = [true; 3];
++        let vars = super::super::cuts::CutVars { lo: &lo, up: &up, is_int: &is_int, x: &x, vb: None, imp: None };
++        let agg = [9.0e13, 1.0e8, 48.0];
++        let amax = base_amax(&[0, 1, 2], &agg, &vars);
++        assert_eq!(amax, 1.0e8);
++        assert!(base_term_keep(agg[2], 2, 3, &vars, 1e-9 * amax));
++        assert!(!base_term_keep(agg[2], 2, 3, &vars, 1e-9 * agg[0]));
++    }
++
++    fn vars_of<'a>(lo: &'a [f64], up: &'a [f64], is_int: &'a [bool], x: &'a [f64]) -> super::super::cuts::CutVars<'a> {
++        super::super::cuts::CutVars { lo, up, is_int, x, vb: None, imp: None }
++    }
++
++    /// 固定でない列の係数 1e7 が閾値を 1e-2 に上げても、係数 1 の列が δ になりうる行では値 5e-3 の項を落とさない。値がほぼ 0 の項は落とす
++    #[test]
++    fn base_keeps_terms_that_matter_for_the_smallest_coefficient() {
++        let (lo, up, x, is_int) = ([0.0; 4], [1.0, 10.0, 5.0, 1.0], [0.0; 4], [true; 4]);
++        let vars = vars_of(&lo, &up, &is_int, &x);
++        let b = super::base_terms(&[0, 1, 2, 3], &[1.0e7, 1.0, 1.0e-3, 1.0e-13], 4, &vars, |_| {});
++        assert_eq!(b, vec![(0, 1.0e7), (1, 1.0), (2, 1.0e-3)]);
++    }
++
++    /// tableau: 上限 1e9 の列の係数 1e-11 (値 1e-2) は残す。境界が無限の列は、打ち消しの丸めの誤差なら落とし、それより大きければ残す
++    #[test]
++    fn tableau_keeps_small_terms_of_wide_columns() {
++        let (lo, up, x, is_int) = ([0.0; 5], [1.0, 1.0e9, 1.0, f64::INFINITY, f64::INFINITY], [0.0; 5], [false; 5]);
++        let vars = vars_of(&lo, &up, &is_int, &x);
++        let mut base = vec![(0, 1.0)];
++        let mut tiny = vec![(1, 1.0e-11), (2, 1.0e-12), (3, 1.0e-14), (4, 1.0e-12)];
++        super::keep_tiny(&mut base, &mut tiny, 5, &vars, |g| g.values_mut().for_each(|m| *m = 1.0));
++        assert_eq!(base, vec![(0, 1.0), (1, 1.0e-11), (4, 1.0e-12)]);
++    }
++
++    /// 仕上げ: 1e8 x1 - (1e8 - 0.05) x1 = 0.05 x1 (x1 >= -1000) は打ち消しの残りとみなして消すが、その最小値 -50 の分だけ右辺を緩める
++    #[test]
++    fn cancelled_residue_relaxes_the_rhs() {
++        let (lo, up, x) = ([0.0, -1000.0], [10.0, 0.0], [9.0, 0.0]);
++        let raw = super::RawCut { coefs: vec![(0, 1.0), (1, 1.0e8), (1, -(1.0e8 - 0.05))], rhs: 5.0, kind: 0 };
++        for y in [[5.0, 0.0], [10.0, -100.0], [10.0, -1000.0]] {
++            if let Some(c) = super::finish_cut_impl(super::RawCut { coefs: raw.coefs.clone(), rhs: raw.rhs, kind: 0 }, 2, &[], &[true, false], &lo, &up, &x, None, &mut [0.0; 2]) {
++                let a = c.coefs.iter().map(|&(j, v)| v * y[j]).sum::<f64>();
++                assert!(a <= c.rhs + 1e-6, "{y:?}: {a} > {}", c.rhs);
++            }
++        }
++    }
++}
+diff --git a/src/mip/solver.rs b/src/mip/solver.rs
+index 21d486ff15..c804e733c4 100644
+--- a/src/mip/solver.rs
++++ b/src/mip/solver.rs
+@@ -10559,6 +10559,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
+     /// `Infeasible` (信用する)。実行可能 (最適) なら、その基底を `self.lp` に移して解き直した状態を返す (それでも実行不能なら `Error`
+     /// = 結論なし)。それ以外 (時間・反復の上限など) は `Error`。温め始動・全論理変数基底の双対単体法が実行不能と判定した LP でも、
+     /// 一から作った LP は実行可能と出ることがある (analysis/wrong_widden_20261117 の 2 節)
++    ///
++    /// 「実行不能」を確かめる慎重な解き直し ([`super::domain::Careful`]) で係数の範囲が広い問題なら、一から作った LP の証明も際どいときは
++    /// 信用せず `Error` にする ([`leaf_farkas_marginal`] と同じ考え): 解が 1 点しかない LP では、カットの右辺の 1e-7 のずれだけで空になる
++    /// (scripts/lp_fuzz_wide.py の MIP の種 7900 (WIDE_EQ=all)、analysis/widecoef_20261224 の 30 節)。`ENOMOTO_T_MIP_NODEINF`: 0 で
++    /// 確かめない (以前の動き)、1 (既定) で慎重な解き直しの間だけ、2 で常に
+     fn lpinf_fresh_check(&mut self, lim: &SolveLimits) -> LpStatus {
+         lpinf_count(0);
+         let n = self.p.n;
+@@ -10571,6 +10576,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         let st = fresh.solve(&SolveLimits { iteration_limit: lim.iteration_limit, deadline: lim.deadline, ..Default::default() });
+         self.node_iters += fresh.total_iterations() - it0;
+         match st {
++            LpStatus::Infeasible
++                if super::domain::careful(tunable!("ENOMOTO_T_MIP_NODEINF", 1usize, usize)) && super::domain::wide_range(self.p) && lp_farkas_marginal(&fresh, n) =>
++            {
++                lpinf_count(1);
++                LpStatus::Error
++            }
+             LpStatus::Infeasible => LpStatus::Infeasible,
+             LpStatus::Optimal => {
+                 lpinf_count(4);
+@@ -33265,6 +33276,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         // 常に移すと (=1) 証明が大域的に弱くなる: 移した列は、他のノードでその列の境界が締まっても証明に効かない
+         // (mas76 で 11 秒 -> 35 秒)
+         let side_mode = proof_side_reduce_mode();
++        // 極小とみなす係数の基準。大域で固定された列は右辺に入るだけなので数えない (大きい双対値が閾値だけを上げ、境界が無限の側の
++        // 小さくない係数を捨てる。analysis/widecoef_20261224 29 節)
++        let dmax = if super::cuts::small_term_relax(32) { (0..p.n).filter(|&j| self.dom.global_lo[j] != self.dom.global_up[j]).fold(0.0f64, |m, j| m.max(d[j].abs())) } else { dmax };
+         let konst_rows = konst;
+         let dense_len = tunable!("ENOMOTO_T_MIP_PROOF_DENSITY", 0.5, f64).mul_add(p.n as f64, 20.0) as usize;
+         let mut side = side_mode == 1;
