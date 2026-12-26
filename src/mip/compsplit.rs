@@ -356,6 +356,10 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
     }
     // 試作 `ENOMOTO_MIP_SUBSTOP`: 根のサブ MIP の止め方の情報を、成分ごとに渡し直すために控える ([`COMP_CTL`])。抜けるときに戻す
     let substop_ctl = if params.submip { super::solver::ROOT_SUBMIP_CTL.with(|s| s.borrow().clone()).filter(|c| c.substop_nosol > 0.0) } else { None };
+    // 解のないうちの予算は、サブ MIP の始め (ここ) から成分を通して数える (最初の成分の根の LP の後の判定で始めると、成分の数だけずれる)
+    if let Some(c) = substop_ctl.as_ref() {
+        let _ = c.substop_t0.compare_exchange(f64::NAN.to_bits(), crate::ticks::total().to_bits(), std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed);
+    }
     struct CtlRestore(Option<Option<std::sync::Arc<super::solver::SubmipCtl>>>);
     impl Drop for CtlRestore {
         fn drop(&mut self) {
@@ -847,9 +851,20 @@ thread_local! {
 
 fn solve_child(sub: &MipProblem, off: f64, child: MipParams, ticks: Option<f64>, start: Option<Vec<f64>>) -> (MipResult, f64) {
     let _g = ChildScope::enter();
-    if let Some(c) = COMP_CTL.with(|c| c.borrow().clone()) {
-        super::solver::ROOT_SUBMIP_CTL.with(|s| *s.borrow_mut() = Some(c));
+    // SUBSTOP のときは成分ごとに止め方の情報を渡し直し、成分の印を立てる (抜けるときに戻す)。前の成分の「見つけた」は持ち越さない
+    struct CompFlag(Option<bool>);
+    impl Drop for CompFlag {
+        fn drop(&mut self) {
+            if let Some(v) = self.0 {
+                super::solver::SUBSTOP_COMP.with(|c| c.set(v));
+            }
+        }
     }
+    let _flag = CompFlag(COMP_CTL.with(|c| c.borrow().clone()).map(|c| {
+        c.substop_found.store(f64::NAN.to_bits(), std::sync::atomic::Ordering::Relaxed);
+        super::solver::ROOT_SUBMIP_CTL.with(|s| *s.borrow_mut() = Some(c));
+        super::solver::SUBSTOP_COMP.with(|x| x.replace(true))
+    }));
     if let Some(x) = start {
         super::RESTART_SOL.with(|s| *s.borrow_mut() = Some(x));
     }
