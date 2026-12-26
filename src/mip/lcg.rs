@@ -3166,7 +3166,7 @@ impl Engine {
                 };
                 let wc0 = super::domain::work_cuts();
                 match d.propagate_stop(p, &mut halt) {
-                    // 試作 `ENOMOTO_MIP_LCGCREEP` ([`lcg_creep`]): 上限のない整数列どうしの押し上げが終わらない。この回をやめ、記録を捨てる
+                    // `ENOMOTO_MIP_LCGCREEP` ([`lcg_creep`]): 上限のない整数列どうしの押し上げが終わらない。この回をやめ、記録を捨てる
                     Some(true) if d.creeping(p, s0, wc0, "search") => {
                         heap_reinsert(&mut heap, p, &d, base, &act);
                         d.backtrack_to(p, base);
@@ -4984,12 +4984,12 @@ impl RowSeen {
     }
 }
 
-/// 試作 `ENOMOTO_MIP_LCGCREEP` (既定は切、analysis/wallclock_20261225 の 9 節): 上限のない整数列どうしが境界を 1 ずつ押し上げ合う問題では
+/// `ENOMOTO_MIP_LCGCREEP` (既定で入。2026-12-27 に既定化、analysis/wallclock_20261225 の 9 節。`0`・`off` で前の形): 上限のない整数列どうしが境界を 1 ずつ押し上げ合う問題では
 /// 伝播が固定点に着かず、記録だけが伸びる (7〜9 列の問題で 1 分に 1.9 億件・8 GB)。伝播をくり返す所で、押し上げと分かったら ([`Domain::creeping`])
 /// くり返しをやめる (答えには使わない)。LCG の探索はその回の決定だけ捨て、学んだ節は残す。片側の無限な整数列が動かなければ働かない
 pub(crate) fn lcg_creep() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGCREEP").is_some_and(|v| v != "0" && v != "off"))
+    *V.get_or_init(|| env_str!("ENOMOTO_MIP_LCGCREEP").is_none_or(|v| v != "0" && v != "off"))
 }
 
 /// `ENOMOTO_MIP_LCGOBJSTEP` (既定は `og`。`o` は 2026-12-11 に既定化、analysis/savsched_oom_20261211。`g` は analysis/rootlp_20261224): LCG の探索役の伝播で、連続列を行の伝播と同じ締め幅の決まり
