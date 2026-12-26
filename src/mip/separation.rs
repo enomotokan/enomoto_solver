@@ -2247,7 +2247,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let t0 = std::time::Instant::now();
                     // 1 段目: 行の含意だけをクリークで覆う。2 段目: ほかの出どころの文字で伸ばす
                     let (mut agg, mut ext): (Vec<va::Row>, Vec<va::Row>) = (Vec::new(), Vec::new());
-                    let mut cov: std::collections::HashSet<(u32, bool, u32)> = Default::default();
+                    let mut cov: crate::fixhash::HashSet<(u32, bool, u32)> = Default::default();
                     let (mut n_cl, mut maxcl, mut grown, mut capped) = (0usize, 0usize, 0usize, false);
                     let (mut gk, mut gl) = ([0usize; 3], [0usize; 3]);
                     let mut keys: Vec<_> = gr.keys().copied().collect();

@@ -6,7 +6,8 @@
 //! 値に `stop` があれば後の数えでプロセスを終える。`start` ならループの前の数えで終える。
 
 use super::clique::CliqueGraph;
-use std::collections::{BTreeMap, HashMap};
+use crate::fixhash::{HashMap, HashSet};
+use std::collections::BTreeMap;
 
 pub(crate) fn on() -> bool {
     env_str!("ENOMOTO_MIP_DIAG_VIAGG").is_some_and(|v| v != "0")
@@ -92,7 +93,7 @@ pub(crate) fn row_imps(p: &super::problem::MipProblem, glo: &[f64], gup: &[f64],
 
 /// 出どころごとの含意から組を作る。`imps[s]` は出どころ s の含意 (値は上限側にそろえたもの)
 pub(crate) fn groups(glo: &[f64], gup: &[f64], rows: &[(Imp, f64, u32)], probing: &[Imp], learned: &[Imp]) -> HashMap<Key, Group> {
-    let mut g: HashMap<Key, Group> = HashMap::new();
+    let mut g: HashMap<Key, Group> = HashMap::default();
     let base = |k: u32, u: bool| if u { gup[k as usize] } else { -glo[k as usize] };
     let mut add = |&(k, u, l, v): &Imp, b: f64, s: usize| {
         let e = g.entry((k, u)).or_insert_with(|| Group { bound: base(k, u), lits: BTreeMap::new() });
@@ -164,7 +165,7 @@ pub(crate) fn cover(g: &CliqueGraph, ent: &[(u32, f64)], dl: std::time::Instant)
     let mut out = Vec::new();
     let mut capped = false;
     while let Some(&seed) = left.first() {
-        let inl: std::collections::HashSet<u32> = left.iter().copied().collect();
+        let inl: HashSet<u32> = left.iter().copied().collect();
         let mut best: Vec<u32> = Vec::new();
         for &c in g.rows_of(seed) {
             let t: Vec<u32> = g.long_rows()[c as usize].iter().copied().filter(|l| inl.contains(l)).collect();
@@ -176,7 +177,7 @@ pub(crate) fn cover(g: &CliqueGraph, ent: &[(u32, f64)], dl: std::time::Instant)
             best.push(seed);
         }
         if std::time::Instant::now() < dl {
-            let mut has: std::collections::HashSet<u32> = best.iter().copied().collect();
+            let mut has: HashSet<u32> = best.iter().copied().collect();
             for &l in &left {
                 if !has.contains(&l) && best.iter().all(|&b| b / 2 != l / 2 && g.adjacent_rows(b, l)) {
                     best.push(l);
@@ -186,7 +187,7 @@ pub(crate) fn cover(g: &CliqueGraph, ent: &[(u32, f64)], dl: std::time::Instant)
         } else {
             capped = true;
         }
-        let has: std::collections::HashSet<u32> = best.iter().copied().collect();
+        let has: HashSet<u32> = best.iter().copied().collect();
         left.retain(|l| !has.contains(l));
         out.push(best.into_iter().map(|l| (l, d[&l])).collect());
     }
