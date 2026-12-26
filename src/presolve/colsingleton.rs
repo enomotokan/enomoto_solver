@@ -232,7 +232,7 @@ pub fn eliminate_singleton_equalities_view(n: usize, a: &FaerCsr, b: &[f64], gv:
     let mut intsing_stats: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
     let mut intsing_len = 0usize;
     for j in col_order {
-        if appearances[j] != 1 || crate::presolve::held(j, n) {
+        if appearances[j] != 1 {
             continue;
         }
         let is_int_col = int_mask.as_ref().is_some_and(|m| m[j]);
