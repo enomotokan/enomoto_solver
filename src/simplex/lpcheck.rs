@@ -374,6 +374,23 @@ mod tests {
         }
     }
 
+    /// 根のカットの右辺のずれで、解のある問題を実行不能と返していた (`mip/cuts.rs` の `base_rhs_noise`・`small_term_min`)。2606 は 1e13 級の右辺の打ち消しに
+    /// 残る丸め (行を少しも緩めない最適は -41、丸めの分だけ緩めると -43)、5365 は係数 4e-15・境界 5.8e13 の行の余裕を 0 とみなした分
+    #[test]
+    fn cuts_from_huge_rows_keep_the_solutions() {
+        for threads in [1, 4] {
+            check_mips_t(&[("smallcoef_mip_2606", -43.0), ("smallcoef_mip_5365", 100014.5)], threads);
+        }
+    }
+
+    /// 2 項の等式の代入が行の誤差を引き継がず、整数列の下限を 3 から 4 に上げて -0.4 を最適と返していた (`presolve/rowerr.rs` の `bound_row`)
+    #[test]
+    fn bound_rows_inherit_the_error_of_the_equation() {
+        for threads in [1, 4] {
+            check_mips_t(&[("smallcoef_mip_3749", -3.4)], threads);
+        }
+    }
+
     /// 前処理後の右辺 3957906.2962963 の端数 8/27 を 3/10 と取り違え、Hermite 標準形の前処理が「整数解なし」と答えていた (`mip/hnf.rs` の `to_rat`、
     /// fuzz_cutinf.py の種 901)。2 つ目は係数が 1e5〜1e6 台で端数のある等式 1 本 (fuzz_frac.py の種 56)
     #[test]

@@ -524,7 +524,7 @@ struct Term {
 /// 連続変数は単純な上下限と変数上下限のうち LP 値に近いものを使う (変数上下限なら整数変数の係数が増える)。
 fn substitute(vars: &CutVars, base: &[(usize, f64)], rhs: f64) -> Option<(Vec<Term>, f64)> {
     let mut terms: Vec<Term> = terms_take();
-    let mut beta = rhs;
+    let mut beta = rhs + base_rhs_noise(vars, base);
     // 整数変数の係数 (変数上下限の置き換えで増える分を含む)。base の順を保つ。
     // 作業用の Vec はスレッドごとに使い回す (置き換えのたびに作り直していた。analysis/copyaudit_20261213)。入れ子で呼ばれても空の Vec になるだけ
     let mut int_coef: Vec<(usize, f64)> = SUBST_INT.with(|c| c.take());
@@ -569,13 +569,43 @@ pub(crate) fn small_term_relax(bit: usize) -> bool {
 pub(crate) const NOISE_REL: f64 = 64.0 * f64::EPSILON;
 
 /// 行 `Σ a x <= rhs` から小さい項 `a x` (`l <= x <= u`) を消すとき、右辺から引く量 (項の最小値)。その側の境界が無限なら消せないので
-/// `None`。ただし `|a|` が丸めの誤差の幅 `noise` 以下なら係数 0 とみなして 0 を返す (ずれは、残した項の係数の丸めの誤差と同じ大きさ)
+/// `None`。ただし `|a|` が丸めの誤差の幅 `noise` 以下なら係数 0 とみなして 0 を返す (ずれは、残した項の係数の丸めの誤差と同じ大きさ)。
+/// 境界が有限で項の最小値が 1e-9 を越えるなら、係数が `noise` 以下でもそれを返す: 大きさが違いすぎる行を足した行の余裕は、係数が 4e-15 でも境界が 5.8e13 なら値は 0.24 あり、
+/// 誤差ではない (fuzz_smallcoef 種 5365: 等式の行の余裕を落として右辺が 0.24 ずれ、解のある問題を実行不能と返していた。`ENOMOTO_T_CUT_RHS_NOISE` の 4)
 pub(crate) fn small_term_min(a: f64, l: f64, u: f64, noise: f64) -> Option<f64> {
-    if a.abs() <= noise {
+    let m = if a > 0.0 { a * l } else { a * u };
+    if a.abs() <= noise && !(m.is_finite() && m.abs() > 1e-9 && rhs_noise_on(4)) {
         return Some(0.0);
     }
-    let m = if a > 0.0 { a * l } else { a * u };
     m.is_finite().then_some(m)
+}
+
+/// `ENOMOTO_T_CUT_RHS_NOISE` (既定 7、0 で以前の動き。analysis/widecoef_20261224 の 33 節) のビット: 1 = 1 行の緩和を作る所、2 = カットの仕上げで、
+/// 右辺を足し合わせた値の丸めの分だけ緩める、4 = [`small_term_min`] で、有限の境界を持つ項を係数が小さいだけで落とさない
+pub(crate) fn rhs_noise_on(bit: usize) -> bool {
+    tunable!("ENOMOTO_T_CUT_RHS_NOISE", 7usize, usize) & bit != 0
+}
+
+/// 足し合わせた項の絶対値の和が `mag` の値の丸めの誤差の幅。残す係数 (最小の大きさ `amin`) の 1e-7 倍 (行の許容 1e-6 より小さい) 以下なら
+/// 効かないので 0。1e-9 倍では、桁の広くないふつうの問題でも緩めてしまい、P58 の道筋が大きく動いた (1e-7〜1e-4 倍なら、直したい 2 問は直ったまま)
+pub(crate) fn sum_noise(mag: f64, amin: impl FnOnce() -> f64) -> f64 {
+    let e = 4.0 * f64::EPSILON * mag;
+    if e > 1e-15 && e.is_finite() && e > 1e-7 * amin() {
+        e
+    } else {
+        0.0
+    }
+}
+
+/// 集約した行 `Σ a_k v_k <= rhs` から 1 行の緩和を作るときに右辺を緩める幅 ([`sum_noise`])。右辺は `a × 境界` の足し合わせで作るので、1e13 級の等式の行
+/// どうしを足し引きすると、打ち消した後の小さい右辺に 1e-3 級の丸めが残る。CMIR は右辺の小数部を使うので、そのずれが整数 1 つ分のカットの誤りになる
+/// (fuzz_smallcoef 種 2606・5365: 解のある問題を実行不能と返していた)
+fn base_rhs_noise(vars: &CutVars, base: &[(usize, f64)]) -> f64 {
+    if !rhs_noise_on(1) {
+        return 0.0;
+    }
+    let mag: f64 = base.iter().map(|&(k, a)| (a * vars.x[k]).abs()).sum();
+    sum_noise(mag, || base.iter().filter(|&&(k, a)| a.abs() > 1e-6 && vars.lo[k] != vars.up[k]).fold(f64::INFINITY, |m, t| m.min(t.1.abs())))
 }
 
 /// [`small_term_min`] の `noise`: 行の最大の |係数| (1 以上とみる) の [`NOISE_REL`] 倍
@@ -583,11 +613,34 @@ fn row_noise(base: &[(usize, f64)]) -> f64 {
     NOISE_REL * base.iter().fold(1.0f64, |m, &(_, a)| m.max(a.abs()))
 }
 
-/// 項 `a x` (`l <= x <= u`) の値が、行に残る係数 (1e-6 より大きいもの。カットの δ はここから選ぶ) の最小の 1e-9 倍以下で、右辺を緩めずに
-/// 落としてもカットに効かないか
-fn negligible_term(a: f64, l: f64, u: f64, row: &[(usize, f64)]) -> bool {
-    let amin = row.iter().filter(|t| t.1.abs() > 1e-6).fold(f64::INFINITY, |m, t| m.min(t.1.abs()));
-    amin < f64::INFINITY && a.abs() * l.abs().max(u.abs()) <= 1e-9 * amin
+/// 1 つの行について、[`RowScan::negligible`] と [`RowScan::noise`] が行全体をなめて求める値を、初めて要るときに 1 度だけ計って持つ。
+/// 小さい項のたびに行をなめると、長い行に小さい項が多いとき行の長さの 2 乗の手間になり、しかも手間の時計に数えられない
+/// (neos-873061 の 1T で根のカットの 1 ラウンドの分離が 36〜46 秒、手間の時計では 1〜2 秒。analysis/rootwaste_20261226)。
+/// 値は毎回なめるのと同じ (同じ順に畳む)
+struct RowScan<'a> {
+    row: &'a [(usize, f64)],
+    amin: Option<f64>,
+    noise: Option<f64>,
+}
+
+impl<'a> RowScan<'a> {
+    fn new(row: &'a [(usize, f64)]) -> Self {
+        RowScan { row, amin: None, noise: None }
+    }
+
+    /// 項 `a x` (`l <= x <= u`) の値が、行に残る係数 (1e-6 より大きいもの。カットの δ はここから選ぶ) の最小の 1e-9 倍以下で、右辺を緩めずに
+    /// 落としてもカットに効かないか
+    fn negligible(&mut self, a: f64, l: f64, u: f64) -> bool {
+        let row = self.row;
+        let amin = *self.amin.get_or_insert_with(|| row.iter().filter(|t| t.1.abs() > 1e-6).fold(f64::INFINITY, |m, t| m.min(t.1.abs())));
+        amin < f64::INFINITY && a.abs() * l.abs().max(u.abs()) <= 1e-9 * amin
+    }
+
+    /// [`row_noise`] の値
+    fn noise(&mut self) -> f64 {
+        let row = self.row;
+        *self.noise.get_or_insert_with(|| row_noise(row))
+    }
 }
 
 /// 空の項の列を取り出す ([`terms_put`] で戻したものを使い回す)
@@ -640,14 +693,15 @@ fn substitute_with(vars: &CutVars, base: &[(usize, f64)], terms: &mut Vec<Term>,
     };
     let beta_ref = beta;
     let mut beta = *beta_ref;
+    let mut scan = RowScan::new(base);
     for &(k, a) in base {
         let (l, u, x) = (vars.lo[k], vars.up[k], vars.x[k]);
         if a.abs() < 1e-12 {
-            if a == 0.0 || !small_term_relax(8) || negligible_term(a, l, u, base) {
+            if a == 0.0 || !small_term_relax(8) || scan.negligible(a, l, u) {
                 continue;
             }
             // 小さい項は境界で右辺に移す。境界が無限なら普通の項として扱う
-            if let Some(m) = small_term_min(a, l, u, row_noise(base)) {
+            if let Some(m) = small_term_min(a, l, u, scan.noise()) {
                 beta -= m;
                 continue;
             }
@@ -939,13 +993,14 @@ fn substitute_finish(vars: &CutVars, mut terms: Vec<Term>, mut beta: f64, int_co
             cmirclq_subst(vars, &g, &bin, &mut terms, &mut beta, int_coef);
         }
     }
+    let mut scan = RowScan::new(int_coef);
     for &(k, a) in int_coef.iter() {
         let (l, u, x) = (vars.lo[k], vars.up[k], vars.x[k]);
         if a.abs() < 1e-12 {
-            if a == 0.0 || !small_term_relax(8) || negligible_term(a, l, u, int_coef) {
+            if a == 0.0 || !small_term_relax(8) || scan.negligible(a, l, u) {
                 continue;
             }
-            if let Some(m) = small_term_min(a, l, u, row_noise(int_coef)) {
+            if let Some(m) = small_term_min(a, l, u, scan.noise()) {
                 beta -= m;
                 continue;
             }
@@ -1997,6 +2052,7 @@ mod tests {
         }
         assert_eq!(small_term_min(1e-14, f64::NEG_INFINITY, 0.0, NOISE_REL), Some(0.0));
         assert_eq!(small_term_min(1e-12, f64::NEG_INFINITY, 0.0, NOISE_REL), None);
+        assert_eq!(small_term_min(-4e-15, 0.0, 5.8e13, 6e-14), Some(-4e-15 * 5.8e13));
     }
 
     #[test]
@@ -2488,7 +2544,7 @@ thread_local! {
 
 fn lifted_flow_cover_impl(vars: &CutVars, base: &[(usize, f64)], rhs: f64) -> Option<RawCut> {
     const FEAS: f64 = 1e-6;
-    let Some((items, b)) = snf_relaxation(vars, base, rhs) else {
+    let Some((items, b)) = snf_relaxation(vars, base, rhs + base_rhs_noise(vars, base)) else {
         if env_str!("ENOMOTO_MIP_DEBUG_FC").is_some() {
             FC_STATS.with(|s| s.borrow_mut().2 += 1);
         }
@@ -3812,11 +3868,12 @@ pub fn vb_cover_cut(vars: &CutVars, base: &[(usize, f64)], rhs: f64) -> Option<R
     // (最小の活動量の上がり, リテラルの列, 1 - x の形か)
     let mut lits: Vec<(f64, usize, bool)> = Vec::new();
     let mut minact = 0.0f64;
+    let mut scan = RowScan::new(base);
     for &(k, a) in base {
         let (l, u) = (vars.lo[k], vars.up[k]);
         if a.abs() < 1e-12 {
             if a != 0.0 && small_term_relax(8) {
-                minact += small_term_min(a, l, u, row_noise(base))?;
+                minact += small_term_min(a, l, u, scan.noise())?;
             }
             continue;
         }
