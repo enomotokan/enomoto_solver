@@ -1884,6 +1884,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 試作 `ENOMOTO_MIP_SUBRETRY` ([`super::subretry`]): 根のサブ MIP の続きの候補と、解き直しの最中か
     pub(super) subretry: Vec<super::subretry::Cand>,
     pub(super) subretry_busy: bool,
+    /// 直前のサブ MIP の中の一番良い目的値 (外側に受け入れたかによらない。[`super::subretry`] の候補の成果)
+    pub(super) last_submip_obj: Option<f64>,
     /// [`substop_n`]: 外したノードの上限 (次に作るサブ MIP の止め方の情報に渡す)
     pub(super) substop_nl: std::cell::Cell<u64>,
     errens_z0: Option<f64>,
@@ -10720,6 +10722,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         substop_spent: 0.0,
         subretry: Vec::new(),
         subretry_busy: false,
+        last_submip_obj: None,
         substop_nl: std::cell::Cell::new(0),
         errens_z0: None,
         er_at: None,

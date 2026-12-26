@@ -34,6 +34,20 @@ pub(crate) struct Cand {
     cutoff: Option<f64>,
     /// これまでに解いた回数 (根の 1 回を含む)
     tries: u32,
+    /// 前の回の成果: サブ MIP の中の一番良い目的値と下界 (解がなければ目的値は None)
+    obj: Option<f64>,
+    bound: f64,
+}
+
+impl Cand {
+    /// 前の回の成果の良さ (小さいほど良い): 解のあるものを先に、その中では相対の主ギャップ (目的値 − 下界) / max(|目的値|, 1) の小さい順。
+    /// 解のないものは手間の小さい順 (解のあるものより後)
+    fn rank(&self) -> (u8, f64) {
+        match self.obj {
+            Some(z) if z.is_finite() => (0, ((z - self.bound) / z.abs().max(1.0)).max(0.0)),
+            _ => (1, self.budget),
+        }
+    }
 }
 
 impl<'a, L: MipLp> Solver<'a, L> {
@@ -54,7 +68,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.verbose {
             eprintln!("MIP: SUBRETRY: keeping the root sub-MIP ({label}) as a candidate: status {st:?}, {:.3}s of work, node limit {node_limit}", used * 1e-9);
         }
-        self.subretry.push(Cand { sub, label, nodes: node_limit.saturating_mul(2), budget: (2.0 * used).max(1e8), cutoff, tries: 1 });
+        let (obj, bound) = (self.last_submip_obj, self.last_submip_bound);
+        self.subretry.push(Cand { sub, label, nodes: node_limit.saturating_mul(2), budget: (2.0 * used).max(1e8), cutoff, tries: 1, obj, bound });
     }
 
     /// 木の大近傍探索の 1 回の代わりに、貯え (`avail`、thread ticks) が届く候補を 1 本解き直す。解き直したら true
@@ -62,15 +77,35 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if !on() || self.subretry.is_empty() || self.params.submip || self.pool.is_some() || self.params.threads > 1 {
             return false;
         }
-        // 手間の上限が一番小さい候補 (並びが同じなら先に覚えたもの)
-        let k = (0..self.subretry.len()).min_by(|&a, &b| self.subretry[a].budget.total_cmp(&self.subretry[b].budget)).unwrap();
+        // 前の回の成果が一番良い 1 本 (HEAD5: 全部を倍にしない。並びが同じなら先に覚えたもの)
+        let k = (0..self.subretry.len())
+            .min_by(|&a, &b| {
+                let (ra, rb) = (self.subretry[a].rank(), self.subretry[b].rank());
+                ra.0.cmp(&rb.0).then(ra.1.total_cmp(&rb.1))
+            })
+            .unwrap();
         if avail < self.subretry[k].budget {
             return false;
         }
-        let c = self.subretry.remove(k);
+        let mut c = self.subretry.remove(k);
+        // 箱は根のときと同じ (木に入ってからの大域の固定だけを反映する)。空になれば解き直さない
+        let (glo, gup) = self.dom.root_bounds();
+        if c.sub.n == glo.len() {
+            for j in 0..c.sub.n {
+                c.sub.col_lo[j] = c.sub.col_lo[j].max(glo[j]);
+                c.sub.col_up[j] = c.sub.col_up[j].min(gup[j]);
+            }
+            if (0..c.sub.n).any(|j| c.sub.col_lo[j] > c.sub.col_up[j] + 1e-9) {
+                if self.params.verbose {
+                    eprintln!("MIP: SUBRETRY: dropping the root sub-MIP ({}): the global bounds left it empty", c.label);
+                }
+                return false;
+            }
+        }
         let z0 = self.incumbent.as_ref().map(|(z, _)| *z);
         let (label0, max0, frac0) = (self.heur_label, self.submip_time_max, self.submip_time_frac);
         self.heur_label = c.label;
+        self.last_submip_obj = None;
         // 時間の上限の決め方 (残り時間の割合と最大) がこの 1 回の手間を削らないようにする (手間の期限で止める)
         self.submip_time_max = c.budget * 1e-9;
         self.submip_time_frac = 1.0;
@@ -100,7 +135,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         let done = improved || r.is_some_and(|(st, _)| matches!(st, super::solver::MipStatus::Optimal | super::solver::MipStatus::Infeasible));
         if !done && r.is_some() {
-            self.subretry.push(Cand { budget: 2.0 * c.budget, nodes: c.nodes.saturating_mul(2), tries: c.tries + 1, ..c });
+            let (obj, bound) = (self.last_submip_obj, self.last_submip_bound);
+            self.subretry.push(Cand { budget: 2.0 * c.budget, nodes: c.nodes.saturating_mul(2), tries: c.tries + 1, obj, bound, ..c });
         }
         true
     }
