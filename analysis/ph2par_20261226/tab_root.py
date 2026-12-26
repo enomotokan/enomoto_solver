@@ -8,7 +8,7 @@ for p in dict.fromkeys(r["p"] for r in R):
     V = [v for (q, s), v in sorted(d.items()) if q == p and len(v) == 2 and all("root" in x for x in v.values())]
     if not V: print("値なし", p); continue
     D = [100 * (v["h3"]["root"] - v["def"]["root"]) / max(1e-9, abs(v["def"]["root"] - v["def"]["lp0"])) for v in V]
-    f = lambda a, k: m([v[a][k] for v in V])
+    f = lambda a, k, V=V: m([v[a][k] for v in V])
     rows.append((m(D), p, V, D, f))
 rows.sort(key=lambda r: -r[0])
 print("| 問題 | 2 段目 | 根の LP | 根の下界 既定 | 上限 0.3 | 差 (伸びの %、種 1/2/3) | CPU 秒 既定 → 0.3 | 足した本数 | 終わりの LP の行 | 周 |\n|---|---|---|---|---|---|---|---|---|---|")
