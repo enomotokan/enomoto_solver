@@ -43533,15 +43533,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 試作 `ENOMOTO_MIP_OBJUB` の `a`・`k`: 解の値を目的の列の境界にして渡す (刈りの上限でなく解の値そのもの。暫定解を外さないため)
         if super::objub::pre_on() && !self.params.submip {
             let z = self.objub_z();
-            let put = if super::objub::has('p') {
+            if super::objub::has('p') {
                 let k = super::objub::apply_to_restart(p, &mut glo, &mut gup, z, self.params.verbose);
                 if self.params.verbose {
                     eprintln!("MIP: OBJUB p: restart {}: {k} columns tightened by the solution value {z:.10e}", self.params.restarts + 1);
                 }
-                false
-            } else if let Some(j) = super::objub::sole(p) {
+            }
+            let put = if let Some(j) = super::objub::sole(p) {
                 super::objub::clamp(p.cost[j], &mut glo[j], &mut gup[j], super::objub::col_value(p, j, z))
-            } else if let Some((r, b)) = super::objub::row(p, z) {
+            } else if let Some((r, b)) = super::objub::row(p, z).filter(|_| super::objub::has('m')) {
                 rows.push(r);
                 row_lo.push(f64::NEG_INFINITY);
                 row_up.push(b);
