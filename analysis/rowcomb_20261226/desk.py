@@ -421,23 +421,27 @@ if PD:
             st_ = lpsolve(lo, up)[0]; q["lp"][0] += st_ == "inf"; q["lp"][1] += st_ == "ok"
         q["cols"] = len({z // 2 for e in new for z in e}); q["ex"] = new[:3]
         q["secs"] = round(time.time() - t, 1); out["arms"][k] = q; print(P, k, q, flush=True)
-    # クリークのカット: 根の LP の解 (カットの前) で値が正の文字の貪欲なクリーク (各文字から、値の大きい順)。重みが 1 を越えた異なるクリークの数と最大の重み。表だけ → 表 + 各腕の組
-    FR = sorted((q for j in range(n) if BIN[j] for q in (2 * j, 2 * j + 1) if 1e-6 < val(q)), key=lambda q: -val(q)) if X0 is not None else []
-    FF = [q for q in FR if val(q) < 1 - 1e-6][:1500]; old = {}
+    # クリークのカット: 表にない組 (両方の値が正) を種に、根の LP の解 (カットの前) の値の大きい文字から足して広げる。
+    # clq[腕] = [試した種, 種の数, 重みが 1 を越えたクリーク, うち種の片方を外すと越えなくなるもの (= 新しい組が要る), 最大の重み]
+    FR = sorted((q for j in range(n) if BIN[j] for q in (2 * j, 2 * j + 1) if val(q) > 1e-6), key=lambda q: -val(q)); old = {}; POS = {q: val(q) for q in FR}
     def adj(a, c):
         e = (a, c) if a < c else (c, a)
         if e not in old: old[e] = a // 2 != c // 2 and (e in G or inrow(*e))
         return old[e]
-    def cliques(extra):
-        o = set(); w = 0.0
-        for a in FF:
-            C = [a]
-            for c in FF:
-                if c not in C and all(adj(c, z) or ((c, z) if c < z else (z, c)) in extra for z in C): C.append(c)
-            t = sum(map(val, C)); w = max(w, t)
-            if t > 1 + 1e-6: o.add(tuple(sorted(C)))
-        return [len(o), round(w, 4)]
-    out["frac"] = len(FF) // 2; out["clq0"] = cliques(set()); out["clq"] = {k: cliques(z) for k, z in NEW.items() if z}; print(P, "clq", out["frac"], out["clq0"], out["clq"], flush=True)
+    def cliques(extra, tb):
+        o = set(); need = set(); w = 0.0; t0 = time.time(); SD = sorted(((POS[a] + POS[c], a, c) for a, c in extra if a in POS and c in POS), reverse=True); done = 0; nb = defaultdict(set)
+        for a, c in extra: nb[a].add(c); nb[c].add(a)
+        for t, a, c in SD:
+            if time.time() - t0 > tb: break
+            done += 1; C = [a, c]
+            for z in FR:
+                if z != a and z != c and all(z in nb[y] or adj(z, y) for y in C): C.append(z); t += POS[z]
+            w = max(w, t); key = tuple(sorted(C))
+            if t > 1 + 1e-6:
+                o.add(key)
+                if t - max(POS[a], POS[c]) <= 1 + 1e-6: need.add(key)
+        return [done, len(SD), len(o), len(need), round(float(w), 4)]
+    out["clq"] = {k: cliques(z, 90) for k, z in NEW.items() if z}; print(P, "clq", out["clq"], flush=True)
     open(Path(__file__).with_name(os.environ.get("DESK_OUT", "confcmp.jsonl")), "a").write(json.dumps(out, default=float) + "\n"); sys.exit()
 E1 = set()
 for i in range(m):
