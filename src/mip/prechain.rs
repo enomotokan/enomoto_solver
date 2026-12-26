@@ -117,6 +117,8 @@ pub(crate) struct Shared {
     /// 試作 `ENOMOTO_MIP_HEURCL` の `f`: 前処理の LCG の学んだ長さ 2 以上の節と、その印 `u` (無限なら Global、有限なら Below(u)、定数項を含む目的値)。
     /// 鍵で重複を除いて足していく。`cl_ser` は足すたびに増える
     clauses: Mutex<(Vec<(Vec<super::conflict_pool::Lit>, f64)>, crate::fixhash::HashSet<u64>)>,
+    /// 根の問題の列を詰めたとき ([`set_columns`]) の (前の列の数, 新しい列 -> 前の列)
+    keep: Mutex<Option<(usize, Arc<Vec<usize>>)>>,
     cl_ser: AtomicU64,
     /// 根の問題の FJ_P3 の問題 (版, 作れなければ `None`)。`p3_ser` は置くたびに増える
     p3: Mutex<Option<(u64, Option<P3>)>>,
@@ -341,7 +343,31 @@ fn map_to(q: &MipProblem, x: &[f64]) -> Option<Vec<f64>> {
     q.is_feasible(&y, 1e-6).then_some(y)
 }
 
+/// 試作 `ENOMOTO_MIP_FINALDROP` ([`super::finaldrop`]): これから渡す根の問題は、今の問題 (`n` 列) の列 `keep` だけを残したもの。
+/// 前の版で見つけた解は、残した列の値を取って写す
+pub(crate) fn set_columns(n: usize, keep: &[usize]) {
+    CUR.with(|c| {
+        if let Some(c) = c.borrow().as_ref() {
+            *c.sh.keep.lock().unwrap() = Some((n, Arc::new(keep.to_vec())));
+            // 前の番号の節は使えない (試作 HEURCL の `f`)
+            c.sh.clauses.lock().unwrap().0.clear();
+        }
+    });
+}
+
 impl Shared {
+    /// [`map_to`] に、列を詰めた問題への番号の付け替えを足したもの
+    fn map_in(&self, q: &MipProblem, x: &[f64]) -> Option<Vec<f64>> {
+        if x.len() != q.n {
+            let (n, keep) = self.keep.lock().unwrap().clone()?;
+            if n != x.len() || keep.len() != q.n {
+                return None;
+            }
+            return map_to(q, &keep.iter().map(|&j| x[j]).collect::<Vec<f64>>());
+        }
+        map_to(q, x)
+    }
+
     /// 問題 `key` を探すスレッドの間で共有する FJ の行列の置き場所。使うスレッドがいなくなれば中身は捨てる (`Weak` が割り当てを押さえるので、
     /// 捨てた問題と番地が重なって取り違えることはない)
     fn fj_share(&self, key: Arc<dyn std::any::Any + Send + Sync>) -> Arc<super::fj::FjShare> {
@@ -375,7 +401,7 @@ impl Shared {
         // 根の問題が届いた後に前処理の途中の問題で見つけた解は、根の問題に写す
         let (cur, qc) = self.epoch();
         if ver < cur {
-            return match map_to(&qc, x) {
+            return match self.map_in(&qc, x) {
                 Some(y) => self.offer(cur, &qc, &y),
                 None => {
                     self.n_drop.fetch_add(1, Ordering::Relaxed);
@@ -437,7 +463,7 @@ impl Shared {
         *self.ep_t.lock().unwrap() = Instant::now();
         self.epoch_ver.store(ver, Ordering::Release);
         if let Some((_, _, x)) = old {
-            match map_to(&q, &x) {
+            match self.map_in(&q, &x) {
                 Some(y) => {
                     let z = q.objective(&y);
                     *self.best.lock().unwrap() = Some((ver, z, Arc::new(y.clone())));
@@ -1916,6 +1942,7 @@ fn spawn(q: Arc<MipProblem>, k: usize, deadline: (Instant, Instant), t0: Instant
         orig_best: Mutex::new(None),
         best_ser: AtomicU64::new(0),
         main_inc: Mutex::new(None),
+        keep: Mutex::new(None),
         main_ser: AtomicU64::new(0),
         bounds: Mutex::new(None),
         bnd_ser: AtomicU64::new(0),
@@ -2027,7 +2054,7 @@ fn free_nnz(q: &MipProblem) -> usize {
 /// 前処理で縮んだ問題に乗り換えさせる
 pub(crate) fn attach(q: Arc<MipProblem>, t_end: Instant, t_ext: Instant, restarts: u32, verbose: bool, seed: u64) -> Option<Arc<Shared>> {
     let cur = CUR.with(|c| c.borrow().as_ref().map(|c| c.sh.clone()));
-    let alive = cur.as_ref().is_some_and(|sh| sh.epoch().1.n == q.n && !sh.stop.load(Ordering::Relaxed) && sh.running.load(Ordering::Acquire) > 0);
+    let alive = cur.as_ref().is_some_and(|sh| (sh.epoch().1.n == q.n || sh.keep.lock().unwrap().as_ref().is_some_and(|(n, k)| *n == sh.epoch().1.n && k.len() == q.n)) && !sh.stop.load(Ordering::Relaxed) && sh.running.load(Ordering::Acquire) > 0);
     if !alive {
         stop_current();
         // `R`: 再スタートの後の根で、スレッドが終わっていれば (打ち切りに達した・木に入って止めた) 縮んだ問題で立て直す

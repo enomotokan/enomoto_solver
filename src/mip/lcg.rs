@@ -2783,6 +2783,23 @@ impl Engine {
 
     /// 決定の順の状態 (活動度・決定の山・増分) と再スタートの間隔を作り直し、phase を `phase` にする。学んだ節・打ち切り値・閉じたかは残す
     /// (試作 `ENOMOTO_MIP_PRELCG` の `H`: 前処理で回した探索役を、根の問題に合わせてから木で続ける)
+    /// 列を詰めた問題 `q` (伝播済みの定義域 `dom`、残した列 `keep`) の探索役に作り直す ([`super::finaldrop`])。活動度・phase・再スタートの間隔・
+    /// 印は引き継ぎ、溜めは空にする (節は呼ぶ側が写して [`Self::reset_pool`] で入れる)
+    pub fn renumbered(mut self, q: &MipProblem, dom: &Domain, keep: &[usize]) -> Engine {
+        let sel = |v: &[f64]| if v.is_empty() { Vec::new() } else { keep.iter().map(|&j| v[j]).collect::<Vec<f64>>() };
+        let mut e = Engine::new(q, dom, sel(&self.phase), self.root);
+        e.act = sel(&self.act);
+        e.heap = VarHeap::new(q, &e.act);
+        e.inc = self.inc;
+        (e.restart_i, e.next_restart, e.restart_unit, e.conflicts) = (self.restart_i, self.next_restart, self.restart_unit, self.conflicts);
+        (e.tainted, e.taint_from, e.neg_global, e.unknown_leaves, e.closed) = (self.tainted, self.taint_from, self.neg_global, self.unknown_leaves, self.closed);
+        (e.cutoff, e.obj_dep, e.leafq) = (self.cutoff, self.obj_dep, self.leafq);
+        (e.row_stats, e.obj_stats, e.dep_stats) = (self.row_stats, self.obj_stats, self.dep_stats);
+        e.lin.dep_mode = self.lin.dep_mode;
+        e.dup = self.dup.take();
+        e
+    }
+
     pub fn reset_heuristics(&mut self, p: &MipProblem, phase: Vec<f64>) {
         self.to_base(p);
         self.act = vec![0.0; p.n];
