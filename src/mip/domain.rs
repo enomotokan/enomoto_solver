@@ -557,9 +557,18 @@ impl Domain {
         self.stack[pos.min(self.stack.len())..].iter().map(|c| (c.col, c.upper, c.new))
     }
 
-    /// 記録の位置 `from` より後に動いた列が 1 つ以上あり、全部が今も片側の無限な整数列か (試作 `ENOMOTO_MIP_LCGCREEP`)
-    pub fn only_open_int_moved(&self, p: &MipProblem, from: usize) -> bool {
-        self.stack.len() > from && self.stack[from..].iter().all(|c| p.is_int[c.col] && !(self.lo[c.col].is_finite() && self.up[c.col].is_finite()))
+    /// 試作 `ENOMOTO_MIP_LCGCREEP` ([`super::lcg::lcg_creep`]) の守り。固定点まで伝播をくり返す所 (LCG の探索・空間の見積もり・プロービング・
+    /// 節の簡単化・節の溜めと論理の制約の伝播・木のノード) で共通に使う: 1 回の伝播が手間の上限で打ち切られ (`cuts0` は前の [`work_cuts`])、記録の位置 `from` より後に動いた列が
+    /// 1 つ以上あり、全部が今も片側の無限な整数列なら真。上限のない整数列どうしの押し上げは固定点に着かないので、呼ぶ側はくり返しをやめる
+    pub fn creeping(&self, p: &MipProblem, from: usize, cuts0: u64, site: &str) -> bool {
+        let r = super::lcg::lcg_creep()
+            && work_cuts() != cuts0
+            && self.stack.len() > from
+            && self.stack[from..].iter().all(|c| p.is_int[c.col] && !(self.lo[c.col].is_finite() && self.up[c.col].is_finite()));
+        if r && env_str!("ENOMOTO_MIP_LOG").is_some() {
+            eprintln!("MIP: LCGCREEP ({site}): only integer columns with an infinite side moved in a propagation cut by its work cap ({} changes)", self.stack.len());
+        }
+        r
     }
 
     /// 前回呼んでから記録が最も短くなったときの長さを返し、今の長さから数え直す。

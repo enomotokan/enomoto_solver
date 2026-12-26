@@ -40509,6 +40509,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             last = s0;
             let s3p = s3propstat();
+            let wc0 = super::domain::work_cuts();
             if !self.dom.propagate(self.p) {
                 if s3p {
                     S3PROP[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -40516,6 +40517,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.add_conflict();
                 return false;
             }
+            // 押し上げが終わらないなら、この周の残りの伝播だけして止める
+            let creep = self.dom.creeping(self.p, s0, wc0, "node");
             if s3p {
                 for (j, _, _) in self.dom.changes_since(s0) {
                     S3PROP[if self.p.is_int[j] { 1 } else { 2 }].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -40576,7 +40579,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if !self.orbital_fixing_checked(changes) {
                 return false;
             }
-            if self.dom.stack_len() == s0 {
+            if creep || self.dom.stack_len() == s0 {
                 break;
             }
             dcb.1 += (dcb.1 == passes) as usize;
