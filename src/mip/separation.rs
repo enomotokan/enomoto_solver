@@ -465,6 +465,16 @@ fn sepclk(ch: char) -> bool {
     env_def!("ENOMOTO_MIP_SEPCLK", "pct").is_some_and(|v| v.contains(ch))
 }
 
+/// 根の分離の並列の部分の終わり: 作業のスレッドの手間の合計 `sum` を [`SEP_PAR_TICKS`] に足す。`ENOMOTO_MIP_TICKPAR` の `c`
+/// ([`crate::ticks::tickpar`]) なら、待った長さに当たる分は主のスレッドの手間に足し、[`SEP_PAR_TICKS`] には残りだけを足す
+/// (両方を足した時計 ([`probe_clock`] など) の値は変わらない)。待った長さは、割り振りが決まっていれば一番長いスレッドの手間 `longest`、
+/// 早い者勝ちで取るなら平均 `sum / nth` から、その間に主のスレッドが使った手間 `main` を引いたもの
+fn sep_par_done(sum: f64, nth: usize, longest: Option<f64>, main: f64) {
+    let wait = if crate::ticks::tickpar('c') { (longest.unwrap_or(sum / nth.max(1) as f64) - main).max(0.0) } else { 0.0 };
+    crate::ticks::add_wait('c', crate::ticks::SEP, wait);
+    SEP_PAR_TICKS.with(|c| c.set(c.get() + sum - wait));
+}
+
 fn sep_par_ticks() -> f64 {
     SEP_PAR_TICKS.with(|c| c.get())
 }
@@ -2184,6 +2194,169 @@ impl<'a, L: MipLp> Solver<'a, L> {
         out
     }
 
+    /// 診断 `ENOMOTO_MIP_DIAG_VIAGG` ([`super::viagg`]): 0-1 でない列の含意をクリークでまとめたときに減る行の数と、LP の写しに
+    /// まとめた行・カットを足した下界を 1 行の JSON で出す。LP は写し、別のスレッドで動かす (手間の時計・道筋に触れない)
+    fn viagg_diag(&mut self, at: &str) {
+        use super::viagg as va;
+        let had = self.smat.clique_graph.is_some();
+        let g = self.clique_graph_use('d');
+        if !had {
+            self.smat.clique_graph = None;
+        }
+        let p = self.p;
+        let (glo, gup) = (self.dom.global_lo.clone(), self.dom.global_up.clone());
+        let bin: Vec<bool> = (0..p.n).map(|j| p.is_int[j] && glo[j] == 0.0 && gup[j] == 1.0).collect();
+        let free = |j: usize| glo[j] < gup[j];
+        let (st, rimp) = va::row_imps(p, &glo, &gup, &bin);
+        // プロービングの含意 (相手が 0-1 でない列のもの)
+        let prob: Vec<va::Imp> = p
+            .implied_bounds
+            .iter()
+            .filter(|t| bin[t.0 as usize] && !bin[t.2 as usize] && free(t.2 as usize))
+            .map(|&(y, v, k, u, b)| (k, u, 2 * y + u32::from(!v), if u { b } else { -b }))
+            .collect();
+        // 学んだ長さ 2 の節 (同時に成り立たない組) のうち、片方が 0-1 の文字で、もう片方が 0-1 でない列のもの。印が無限のものだけを使う
+        let (mut learned, mut n_l2, mut n_mixed, mut n_below) = (Vec::<va::Imp>::new(), 0usize, 0usize, 0usize);
+        for (c, u) in self.lit_conflicts.live_tagged() {
+            if c.len() != 2 {
+                continue;
+            }
+            n_l2 += 1;
+            let (mut a, mut b) = (c.at(0), c.at(1));
+            if !bin[a.0] {
+                std::mem::swap(&mut a, &mut b);
+            }
+            if !bin[a.0] || bin[b.0] || !free(b.0) {
+                continue;
+            }
+            if u != f64::INFINITY {
+                n_below += 1;
+                continue;
+            }
+            n_mixed += 1;
+            let int = p.is_int[b.0];
+            // b が `x <= v` なら含意は `x >= v` (整数なら floor(v) + 1)、`x >= v` なら `x <= v` (整数なら ceil(v) − 1)
+            let v = match (b.1, int) {
+                (true, true) => -(b.2.floor() + 1.0),
+                (true, false) => -b.2,
+                (false, true) => b.2.ceil() - 1.0,
+                (false, false) => b.2,
+            };
+            learned.push((b.0 as u32, !b.1, 2 * a.0 as u32 + u32::from(a.1), v));
+        }
+        let gr = va::groups(&glo, &gup, &rimp, &prob, &learned);
+        let offset = p.offset;
+        let lp0 = self.lp.clone();
+        let halt = crate::cancel::inherit().flag();
+        let line = std::thread::scope(|sc| {
+            sc.spawn(crate::mip::domain::own(move || {
+                crate::cancel::with_halt(halt, || {
+                    let secs = |t: std::time::Instant| t.elapsed().as_secs_f64();
+                    let dl = |s: u64| std::time::Instant::now() + std::time::Duration::from_secs(s);
+                    let x = lp0.col_values();
+                    let t0 = std::time::Instant::now();
+                    // 1 段目: 行の含意だけをクリークで覆う。2 段目: ほかの出どころの文字で伸ばす
+                    let (mut agg, mut ext): (Vec<va::Row>, Vec<va::Row>) = (Vec::new(), Vec::new());
+                    let mut cov: crate::fixhash::HashSet<(u32, bool, u32)> = Default::default();
+                    let (mut n_cl, mut maxcl, mut grown, mut capped) = (0usize, 0usize, 0usize, false);
+                    let (mut gk, mut gl) = ([0usize; 3], [0usize; 3]);
+                    let mut keys: Vec<_> = gr.keys().copied().collect();
+                    keys.sort_unstable();
+                    let d = dl(120);
+                    for &key in &keys {
+                        let e = &gr[&key];
+                        for (s, m) in [1u8, 2, 4].iter().enumerate() {
+                            let k = e.ent(*m).len();
+                            gk[s] += usize::from(k > 0);
+                            gl[s] += k;
+                        }
+                        let ent = e.ent(1);
+                        if ent.is_empty() {
+                            continue;
+                        }
+                        let all = e.ent(7);
+                        let (cl, c) = va::cover(&g, &ent, d);
+                        capped |= c;
+                        for c in cl {
+                            maxcl = maxcl.max(c.len());
+                            if c.len() >= 2 {
+                                n_cl += 1;
+                                cov.extend(c.iter().map(|t| (key.0, key.1, t.0)));
+                                agg.push(va::row_of(key, e.bound, &c));
+                            }
+                            let w = if std::time::Instant::now() < d { va::extend(&g, &c, &all) } else { c.clone() };
+                            if w != c {
+                                grown += 1;
+                            }
+                            if w != c || c.len() >= 2 {
+                                ext.push(va::row_of(key, e.bound, &w));
+                            }
+                        }
+                    }
+                    // 消せる行: 有限の側が全部まとめた行に覆われるもの
+                    let mut sides: std::collections::BTreeMap<u32, bool> = Default::default();
+                    for (im, _, i) in &rimp {
+                        *sides.entry(*i).or_insert(true) &= cov.contains(&(im.0, im.1, im.2));
+                    }
+                    let gone = sides.values().filter(|&&b| b).count();
+                    let t_agg = secs(t0);
+                    let mut arms = String::new();
+                    let solve = |lp: &mut L, rows: &[va::Row]| -> (Option<f64>, u64, f64) {
+                        let r: Vec<(Vec<(usize, f64)>, f64, f64)> = rows.iter().map(|r| (r.0.clone(), f64::NEG_INFINITY, r.1)).collect();
+                        lp.add_rows(&r);
+                        let (i0, t) = (lp.total_iterations(), std::time::Instant::now());
+                        let s = lp.solve(&SolveLimits { deadline: Some(dl(120)), ..Default::default() });
+                        ((s == LpStatus::Optimal).then(|| lp.objective() + offset), (lp.total_iterations() - i0) as u64, secs(t))
+                    };
+                    let show = |v: Option<f64>| v.map_or("null".to_string(), |v| format!("{v:.10e}"));
+                    let viol = |r: &[va::Row]| r.iter().filter(|r| r.0.iter().map(|&(j, a)| a * x[j]).sum::<f64>() - r.1 > 1e-6 * (1.0 + r.1.abs())).count();
+                    for (name, r) in [("agg", &agg), ("ext", &ext)] {
+                        if !r.is_empty() {
+                            let (o, it, s) = solve(&mut lp0.clone(), r);
+                            arms += &format!(",\"{name}\":[{},{},{},{it},{s:.3}]", r.len(), viol(r), show(o));
+                        }
+                    }
+                    // カットの形: 出どころごとに、破れるものがなくなるまで (30 ラウンド・60 秒まで)
+                    for (name, mask, merge) in [("p1", 2u8, false), ("p", 2, true), ("r", 1, true), ("rp", 3, true), ("rpl", 7, true)] {
+                        let mut lp = lp0.clone();
+                        let t = std::time::Instant::now();
+                        let mut h = String::new();
+                        for _ in 0..30 {
+                            if secs(t) > 60.0 {
+                                break;
+                            }
+                            let mut c = va::separate(&g, &gr, &lp.col_values(), mask, merge);
+                            if c.is_empty() {
+                                break;
+                            }
+                            let (n, big) = (c.len(), c.iter().filter(|c| c.2 >= 2).count());
+                            c.truncate(5000);
+                            let rows: Vec<va::Row> = c.into_iter().map(|c| c.1).collect();
+                            let (o, it, _) = solve(&mut lp, &rows);
+                            h += &format!("{}[{n},{big},{},{it}]", if h.is_empty() { "" } else { "," }, show(o));
+                            if o.is_none() {
+                                break;
+                            }
+                        }
+                        arms += &format!(",\"c_{name}\":[{h}]");
+                    }
+                    format!(
+                        "VIAGG {{\"at\":\"{at}\",\"n\":{},\"m\":{},\"lp_rows\":{},\"obj\":{:.10e},\"nonbin\":[{},{}],\"bb\":{},\"bi\":{},\"bc\":{},\"nn\":{},\"two\":{},\"prob\":{},\"prob_all\":{},\"l2\":{n_l2},\"learned\":{n_mixed},\"below\":{n_below},\"gk\":{gk:?},\"gl\":{gl:?},\"cl\":{n_cl},\"maxcl\":{maxcl},\"gone\":{gone},\"grown\":{grown},\"capped\":{capped},\"t_agg\":{t_agg:.3}{arms}}}",
+                        p.n, p.m, lp0.num_rows(), lp0.objective() + offset,
+                        (0..p.n).filter(|&j| p.is_int[j] && !bin[j] && free(j)).count(), (0..p.n).filter(|&j| !p.is_int[j] && free(j)).count(),
+                        st.bb, st.bi, st.bc, st.nn, st.two_sided, prob.len(), p.implied_bounds.len()
+                    )
+                })
+            }))
+            .join()
+            .expect("VIAGG")
+        });
+        eprintln!("{line}");
+        if va::has(if at == "end" { "stop" } else { "start" }) {
+            std::process::exit(0);
+        }
+    }
+
     /// 診断 `ENOMOTO_MIP_DIAG_CLQSTR` ([`super::clqstr`]): 今の根の LP 解で、いまの分離と行から始める形が見つける破れたクリークを数え、
     /// それぞれを足して解き直した下界を 1 行の JSON で出す。LP は写し、別のスレッドで動かす (手間の時計・道筋に触れない)
     fn clqstr_diag(&mut self, at: &str) {
@@ -3246,6 +3419,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let clqstr = super::clqstr::on() && !self.params.submip && self.params.restarts == 0 && self.snap.is_none() && self.sep.cut_cont.is_none();
         if clqstr {
             self.clqstr_diag("start");
+        }
+        // 診断 `ENOMOTO_MIP_DIAG_VIAGG` ([`super::viagg`]): 同じところで含意のまとめ上げを数える
+        let viagg = super::viagg::on() && !self.params.submip && self.params.restarts == 0 && self.snap.is_none() && self.sep.cut_cont.is_none();
+        if viagg {
+            self.viagg_diag("start");
         }
         let mut clique_sig_adapt = clique_cuts_mode() == Some("sigmoid_a") && !self.params.submip && self.params.restarts == 0;
         // 試作 `ENOMOTO_MIP_PRIMAL` の `c` (C3、[`super::heuristics::primal`]): 外側の主の根のループで 1 回だけ
@@ -4875,10 +5053,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 期限を過ぎていれば別の点の分離もしない (下でこのラウンドを捨てる)
             let mp_go = mp_go && !(sep_deadline(self.deadline).is_some_and(|d| std::time::Instant::now() >= d) || crate::cancel::halt_requested());
             let dcc_mp0 = (mp_go && dcc_res.as_ref().is_some_and(|r| r.shadow)).then(|| self.dcc_save(false));
+            // 診断 `ENOMOTO_MIP_MPSEP_LOG` (既定は切、解き方は変えない。analysis/rootwaste_20261226 の 14 節): mpsep を回したラウンドに印を出す
+            // (回す前の目的値、足した点・候補の数、mpsep の秒と手間)。そのラウンドの伸びは、続く `cut round {round}: ... obj` の行と比べて読む
+            let mp_log = (mp_go && self.params.verbose && env_str!("ENOMOTO_MIP_MPSEP_LOG").is_some()).then(|| (self.lp.objective() + p.offset, mp_stats.5, crate::ticks::total()));
             let mp_pts: Vec<Vec<f64>> = match &mpsep {
                 Some(f) if mp_go => self.mpsep_extra(f, &x, round, &mut mp_cands, &mut mp_center, &mut mp_center_tried, &mut mp_stats),
                 _ => Vec::new(),
             };
+            if let Some((o0, s0, t0)) = mp_log {
+                eprintln!(
+                    "MIP: cut round {round}: MPSEP_ROUND obj before {o0:.10e}, points {}, extra candidates {}, secs {:.4}, ticks {:.4e}",
+                    mp_pts.len(),
+                    mp_cands.len(),
+                    mp_stats.5 - s0,
+                    crate::ticks::total() - t0
+                );
+            }
             let mp_quota = mpsep.as_ref().is_some_and(|f| f.contains('q'));
             // 数えの影: 点を動かす入れ替えの数・点の数を変えて別の点の分離を回し直す (結果は下の別枠の選びで比べる)
             let dcc_mp: Vec<(usize, usize, Vec<Candidate>, Vec<Vec<f64>>)> = match (&mpsep, dcc_mp0) {
@@ -7101,6 +7291,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
         }
         if clqstr && st == LpStatus::Optimal && job.is_none() {
             self.clqstr_diag("end");
+        }
+        if viagg && st == LpStatus::Optimal && job.is_none() {
+            self.viagg_diag("end");
         }
         if !self.params.submip && st == LpStatus::Optimal && job.is_none() {
             super::record_root_bound(self.lp.objective() + p.offset);
@@ -12124,6 +12317,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             // 作業のスレッドの手間 ([`crate::ticks`] はスレッドごと) を主の [`SEP_PAR_TICKS`] に足す (`ENOMOTO_MIP_FACEEFF2` の `b`・`ENOMOTO_MIP_SEPCLK`)
             let sep_wtk = std::sync::atomic::AtomicU64::new(0);
             let sep_wtk_ref = &sep_wtk;
+            let sep_main0 = crate::ticks::total();
             let cpus: Vec<f64> = std::thread::scope(|sc| {
                 let hs: Vec<_> = (0..nth)
                     .map(|_| {
@@ -12312,7 +12506,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 }
                 hs.into_iter().map(|h| h.join().unwrap()).collect()
             });
-            SEP_PAR_TICKS.with(|c| c.set(c.get() + sep_wtk.load(std::sync::atomic::Ordering::Relaxed) as f64));
+            sep_par_done(sep_wtk.load(std::sync::atomic::Ordering::Relaxed) as f64, nth, None, crate::ticks::total() - sep_main0);
             merge(&mut pending, &mut next, nb, &mut exhausted, &mut cands);
             for cpu in cpus {
                 self.sstat.sep_par_cpu += cpu;
@@ -12926,7 +13120,7 @@ fn sep_parallel_parts(c: &SepParCtx, row_m: usize, zh_on: bool, clique: Option<&
             .collect();
         hs.into_iter().map(|h| h.join().unwrap()).collect()
     });
-    SEP_PAR_TICKS.with(|c| c.set(c.get() + sep_wtk.load(std::sync::atomic::Ordering::Relaxed) as f64));
+    sep_par_done(sep_wtk.load(std::sync::atomic::Ordering::Relaxed) as f64, nth, None, 0.0);
     let mut by_task: Vec<Vec<Candidate>> = (0..ntask).map(|_| Vec::new()).collect();
     let mut cpu = 0.0;
     for (part, t) in parts {
@@ -13149,6 +13343,8 @@ fn gen_cuts_parallel(
     // 作業のスレッドの手間 ([`crate::ticks`] はスレッドごと) を主の [`SEP_PAR_TICKS`] に足す (`ENOMOTO_MIP_FACEEFF2` の `b`・`ENOMOTO_MIP_SEPCLK`)
     let sep_wtk = std::sync::atomic::AtomicU64::new(0);
     let sep_wtk_ref = &sep_wtk;
+    let sep_wmax = std::sync::atomic::AtomicU64::new(0);
+    let sep_wmax_ref = &sep_wmax;
     let parts: Vec<(Vec<(usize, Vec<Candidate>)>, f64)> = std::thread::scope(|sc| {
         let hs: Vec<_> = (0..nth)
             .map(|t| {
@@ -13180,14 +13376,16 @@ fn gen_cuts_parallel(
                         out.push((k, cs));
                         k += nth;
                     }
-                    sep_wtk_ref.fetch_add((crate::ticks::total() - sep_tk0).max(0.0) as u64, std::sync::atomic::Ordering::Relaxed);
+                    let sep_w = (crate::ticks::total() - sep_tk0).max(0.0) as u64;
+                    sep_wtk_ref.fetch_add(sep_w, std::sync::atomic::Ordering::Relaxed);
+                    sep_wmax_ref.fetch_max(sep_w, std::sync::atomic::Ordering::Relaxed);
                     (out, super::cap_clock() - c0)
                 }))
             })
             .collect();
         hs.into_iter().map(|h| h.join().unwrap()).collect()
     });
-    SEP_PAR_TICKS.with(|c| c.set(c.get() + sep_wtk.load(std::sync::atomic::Ordering::Relaxed) as f64));
+    sep_par_done(sep_wtk.load(std::sync::atomic::Ordering::Relaxed) as f64, nth, Some(sep_wmax.load(std::sync::atomic::Ordering::Relaxed) as f64), 0.0);
     let mut by_row: Vec<Vec<Candidate>> = (0..nb).map(|_| Vec::new()).collect();
     let mut cpu = 0.0;
     for (part, c) in parts {
