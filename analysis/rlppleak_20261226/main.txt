@@ -1,0 +1,22 @@
+ src/mip/solver.rs | 60 +++++++++++++++++++++++++++++++++++++++++++++++++++++--
+ 1 file changed, 58 insertions(+), 2 deletions(-)
+    Finished `release` profile [optimized] target(s) in 5m 04s
+built mainfix
+    Finished `release` profile [optimized] target(s) in 3m 44s
+built main034
+ 1 file changed, 58 insertions(+), 2 deletions(-)
+== main034 mps/bpc_4 4T
+      5 ('optimal', 42.0, 42.0) 
+      5 落ちた 
+== main034 mpsx/cx_100 4T
+      1 ('optimal', 11868.0739, 11868.0739) 
+      8 ('optimal', 11921.0585, 11921.0585) 
+      1 ('optimal', 11958.723, 11958.723) 
+== mainfix mps/bpc_4 4T
+      5 ('optimal', 42.0, 42.0) 捨てた箱
+      5 ('time_limit', 42.0, 41.0) 捨てた箱
+== mainfix mpsx/cx_100 4T
+     10 ('optimal', 11868.0739, 11868.0739) 捨てた箱
+MAINDONE
+
+[exited with code 0]

@@ -1955,6 +1955,7 @@ pub(crate) fn xprof(label: &'static str) {
                 Some(e) => e.1 += ns,
                 None => acc.push((label, ns)),
             }
+            crate::mip::nodeprof::kind_add(label, ns);
         }
     });
 }
