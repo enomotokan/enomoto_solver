@@ -55,8 +55,7 @@ struct Stat {
 }
 
 /// 目的の列 z (番号 n) と行 c x / 刻み ≤ z を足した写し。返すのは (写し, 刻み)
-fn with_z(p: &MipProblem) -> (MipProblem, f64, bool) {
-    let step = p.objective_step().filter(|s| *s > 0.0);
+fn with_z(p: &MipProblem, step: Option<f64>) -> (MipProblem, f64, bool) {
     let s = step.unwrap_or(1.0);
     let mut row: Vec<(usize, f64)> = (0..p.n).filter(|&j| p.cost[j] != 0.0).map(|j| (j, p.cost[j] / s)).collect();
     let (mut lo, mut up) = (0.0, 0.0);
@@ -93,7 +92,7 @@ impl<L: MipLp> Solver<'_, L> {
         let n = p.n;
         let t_all = Instant::now();
         let tk_all = crate::ticks::total();
-        let (q, step, z_int) = with_z(p);
+        let (q, step, z_int) = with_z(p, self.obj_step.or_else(|| p.objective_step()).filter(|s| *s > 0.0));
         let use_u = has('u');
         let (arm_p, arm_l, arm_s, only_z) = (has('p') || has('l'), has('l'), has('s'), has('z'));
         let qwork = tunable!("ENOMOTO_T_MIP_IMPCUT_Q", 0.02, f64) * 1e9;
@@ -340,20 +339,23 @@ impl<L: MipLp> Solver<'_, L> {
                     for k in cs {
                         let c = g.cases[k];
                         let sg = if up { -1.0 } else { 1.0 };
-                        let mut d = if isint { 1.0 } else { 1e-3 * scale(y) };
+                        // 区切り: 整数なら 1、連続なら幅の 1/100 (目的は LP の値の 1/1000)
+                        let unit = if isint { 1.0 } else if y == n { 0.1 * scale(y) } else { 1e-2 * scale(y) };
+                        let mut d = unit;
                         loop {
                             let Some(cur) = bound(&memo, &got, &sbv, c, y, up, false) else { break };
                             if !cur.is_finite() {
                                 break;
                             }
-                            // 今の LP の値を越える所から始め、示せたら幅を倍にする
+                            // 今の LP の値を越える所から始め、示せたら幅を倍に、示せなければ「示せた所」と「示せなかった所」の中ほどを試す
                             let v = val_of(y);
-                            let from = if up { cur.min(v) } else { cur.max(v) };
-                            let t = if isint { if up { (from - d + 1e-6).ceil() } else { (from + d - 1e-6).floor() } } else { from + sg * d };
+                            let rnd = |t: f64| if !isint { t } else if up { (t - 1e-6).ceil() } else { (t + 1e-6).floor() };
+                            let t = match fail.get(&(c, y, up)) {
+                                Some(&f) if (f - cur) * sg <= 1.5 * unit => break,
+                                Some(&f) => rnd(0.5 * (f + cur)),
+                                None => rnd((if up { cur.min(v) } else { cur.max(v) }) + sg * d),
+                            };
                             if (up && t < glo[y]) || (!up && t > gup[y]) || (t - cur) * sg <= 1e-9 {
-                                break;
-                            }
-                            if fail.get(&(c, y, up)).is_some_and(|&f| if up { t <= f } else { t >= f }) {
                                 break;
                             }
                             let mut a = assum(c);
@@ -380,12 +382,10 @@ impl<L: MipLp> Solver<'_, L> {
                                 Under::Sat(_) => {
                                     st.sat += 1;
                                     fail.insert((c, y, up), t);
-                                    break;
                                 }
                                 _ => {
                                     st.budget += 1;
                                     fail.insert((c, y, up), t);
-                                    break;
                                 }
                             }
                         }
