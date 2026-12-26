@@ -125,3 +125,19 @@ LCG の番人 5 / 58、Local-MIP を強める 10 秒 2 / 58、裏のカットの
 - 読むだけ (記録に出すが判断しない): `sb_secs` (`SUBMIP_SB_TIME_FRAC` が既定 0)、`ok_lp_secs` (`CUT_LP_CAP_MULT` が既定 0)、`root_mu_obs`・`tc_e_secs`・`r3_secs`・`dive_secs`、`contlp` の `simplex_secs`、`prelcg` の `leaf_lp_secs`、`GONDZIO_AUTO` の秒 (既定 0)。
 - 診断だけ: `CLQTAB_TIME` 60 秒、`dcc_select` 5 秒、`diag_costshift`・`diag_objagg`・`diag_propcut`・`diag_clqrows` 60 秒、`real_thread_cpu`、`sympre0.rs` の `SYM_TIME`、`REFLSYM_TIME` 20 秒。
 - 既定で切の試作: `MINREL` (10 秒)、`TIGHTEN_VUBS` (1 秒)、`ROOT_LMIP` (2 秒)、`CUTCONF` (0.1 倍)、`SBCAND_FULL` (60 秒)、`TREE_RACE` (5 秒)、`TPRE` (5 秒)、`ROBUST_LNSFREQ` (停滞 5 秒)、`OBJPROP_REDO` (`objredo_secs`、0.2 倍)、`CUT0_RETRY`、`GAP2_ZEROCAP`、`RESTART_FIRST_LPW`、`ROBUST_ROOTIPM`、`TREE3_*CAP`、`ROOTCAP` の `d`、`SUBCAP`、`SNFMODK_TIME`、`MPSEP_*`、`HO4_NODECAP`、`BG_CUTS_LP_CAP`、`S6_CUTLP_TCAP`、`CUTHARD`、`LOSE6_3_JOINSTOP`、`HYBRID` の `a`、クロスオーバーの修復の 10 秒 (`XO_MIP_REPAIR`。LP の求解だけの道は別)。
+
+## 5. 4T の多い 3 つを、手間か成果で決める案 (コードと手元の記録だけの調べ、試作は利用者の了承の後)
+
+| 場所 | 今 | 案 (新しい秒・割合は足さない) | 見分け方 |
+|---|---|---|---|
+| 役から木に戻った後の休み (5 秒、戻るたびに倍。`heur_role_loop` の `cool`) | 成果が出たかによらず倍になり、戻らない | 役で成果なしに使った手間をためておき、木で同じ量の手間を使うまで休む。暫定解が良くなったらためを 0 に戻す | 役の回数・良くした回数・役の秒 (`HEURROLE` の行) |
+| Local-MIP の 1 切れ (直前の FJ の秒、最初だけ 0.2 秒。`prechain.rs`) | 壁時計。切れの終わりに連続の列の LP が始まると、期限切れですぐ戻る | 切れを手間で数え (1T の `run_work_until` と同じ道)、直前の FJ の手間を使う。始めた LP は最後まで解き、その手間を Local-MIP の側に付ける | LP に期限切れで入る回数と、LP で良くなった解の数 |
+| 役の判定 0.25 秒おき (`heur_role_mine`) | 待ち行列を全部数えるので間引いている。木の速さの平均は 0.5 秒以上たたないと更新しない | 判定の材料が変わったとき (暫定解・近傍探索の観測) に見る。同じ答えが続く間は間を倍にし、最初の間は判定 1 回の手間にする | 判定の回数と手間、就くのが遅れた秒 |
+
+- 当たりの読み方: 休みの 13 問は「休みのため判定を見送った」問題で、休みがなければ役に就いたかは分からない。判定の 32 問も同じで、見送りの大半は
+  ノードの軽い問題 (gen-ip002・gen-ip054・mas74・assign1-5-8) に集まる。Local-MIP の 30 問は、期限切れで入った LP が何もせずに戻った回。
+  呼び出し元まで確かめたのは 6 問。
+- 4T の秒で見分けられるか: 手元の記録の P58 4T の同じ問題の繰り返しの標準偏差は ln(秒+10) で 0.06〜0.13 (古い記録で、腕の印のない物は別の設定が
+  混ざりうるので上限寄り)。0.10 なら、58 問を 3 回ずつ比べた 95% の幅は約 ±2%。休みの効く問題は標準偏差が 0.1〜0.36 と大きく、13 問を 3 回ずつで
+  約 ±9% (0.2 として)。同じプログラムどうしの 136 組でも 1.013 [0.979, 1.045] だった (`analysis/polishroot_20261224`)。したがって数 % の得は
+  秒では見分けられず、上の「見分け方」の数と、P58 で遅れていないことの確かめを組にする。

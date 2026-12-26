@@ -48623,12 +48623,20 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // `ENOMOTO_T_MIP_UNB_FEAS_SECS` (既定 60 秒) までにし、結論が出なければ以前どおり `InfeasibleOrUnbounded` にする
         // (上限のない整数列の木の探索が終わらないことがある)
         let capped = !self.params.distinguish;
-        let remaining = if capped { remaining.min(tunable!("ENOMOTO_T_MIP_UNB_FEAS_SECS", 60.0, f64)) } else { remaining };
+        let unb_secs = tunable!("ENOMOTO_T_MIP_UNB_FEAS_SECS", 60.0, f64);
+        // 1 スレッドの手間の時計 ([`rr2_det`]) では、同じ量の手間で止め、壁時計は 10 倍 (求解の期限まで) の番人にする。壁時計の際では、返事が
+        // 「実行不能」・「非有界」と `InfeasibleOrUnbounded` の間で走るたびに変わりうる (analysis/wallclock_20261225)
+        let _unb_budget = (capped && rr2_det()).then(|| crate::ticks::budget_guard(unb_secs * 1e9));
+        let (remaining, wall_end) = if _unb_budget.is_some() {
+            (unb_secs, Some(self.deadline_in(10.0 * unb_secs)))
+        } else {
+            (if capped { remaining.min(unb_secs) } else { remaining }, self.params.wall_end)
+        };
         // 切片問題は目的も行・列の境界も元の問題と違うので、暫定解の確かめ ([`super::origchk`]) の番号は別に振る。外側の番号のままだと、
         // 切片問題の正しい解を元の問題の行で確かめて拒み続け、木が終わらない (fuzz_slack の種 5224 の 4T: 1 問で 35 秒、LCG の伝播の記録で
         // 8 GB 以上。analysis/mem4t_20261224)
         let chain_id = super::origchk::new_id();
-        let params = MipParams { time_limit: remaining, distinguish: false, restarts: 0, skip_heurs: 0, cutoff: f64::INFINITY, chain_id, ..self.params };
+        let params = MipParams { time_limit: remaining, wall_end, distinguish: false, restarts: 0, skip_heurs: 0, cutoff: f64::INFINITY, chain_id, ..self.params };
         if self.params.verbose {
             eprintln!("MIP: root relaxation unbounded; solving the intercept problem with integrality ({:.2}s)", self.start.elapsed().as_secs_f64());
         }
