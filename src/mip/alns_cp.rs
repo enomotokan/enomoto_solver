@@ -792,6 +792,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             Nbhd::Problem { sub, size } => (sub, size),
             Nbhd::Direct(_) => unreachable!(),
         };
+        // 試作 `ENOMOTO_MIP_LNSNEED`: 緩めた列が自由な列の半分より少なければ、d を下げてもサブ MIP はほとんど小さくならない
+        if super::solver::lnsneed_on() {
+            let nfree = (0..p.n).filter(|&j| sub.col_lo[j] < sub.col_up[j]).count();
+            self.lns_floor = 2 * size < nfree;
+        }
         let t0 = crate::ticks::total();
         let w0 = std::time::Instant::now();
         if let Some(h) = flip_hint {
