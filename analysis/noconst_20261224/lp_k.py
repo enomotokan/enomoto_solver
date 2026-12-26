@@ -32,10 +32,12 @@ for i in range(4):
         print(a, i, len(r["rows"]), "rc", q.returncode, "計 %.2f" % sum(x[1] for x in r["rows"]), flush=True)
 F = D / "res_lp_k_big.jsonl"; done = {(r["p"], r["a"], r["i"]) for r in load(F)}
 P = sorted((M / ".kennington_cache/mps").glob("*.mps")) + sorted((M / ".mittelmann_cache/mps").glob("*.mps"))
-for i in range(2):
+R = 2
+if len(sys.argv) > 2: P = [p for p in P if p.stem in sys.argv[2].split(',')]; R = int(sys.argv[3])  # 問題と回数を選んで足す
+for i in range(R):
     for k, p in enumerate(P):
         o = ks[k % 2:] + ks[:k % 2]
-        for a in (o if i == 0 else o[::-1]):
+        for a in (o if i % 2 == 0 else o[::-1]):
             if (p.stem, a, i) in done: continue
             e = env(a); e["ENOMOTO_PROF_PHASES_EXT"] = "1"
             try:
