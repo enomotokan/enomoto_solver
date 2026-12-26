@@ -23,6 +23,9 @@
 
 ## 2. 列挙の手間を減らす試作 (`ENOMOTO_MIP_ENUMCONF`・`ENOMOTO_MIP_PRBSHRINK`): 既定にしない
 
+**2026-12-26: 2 つとも閉じたので、札のコードを src から消した** (HEAD5 の了承)。`path.py`・`ecser.sh`・`fuzz_all.py` の腕 c・s は、消す前の版でしか働かない。
+消す前後で check_default は全部一致、ex9・ex10・neos-911970・roll3000・seymour1 (1T・種 1) は状態・ノード数・目的値・下界が同じ、fuzz 一式 (1T 80 件・4T 30 件) は誤り 0。
+
 1 節の前の版では、2 つ合わせて ex9 1T が 22.4 → 14.5 秒だった。1 節を入れた版で測り直すと、得は ex10 の ENUMCONF だけになった。
 
 - 数え上げ (前処理だけ、1T・種 1、P58 の 58 問 `path_p58.jsonl` と P58 以外の 554 問 `path_bc.jsonl`): PRBSHRINK が働くのは ex9 と neos-3218348-suir だけ

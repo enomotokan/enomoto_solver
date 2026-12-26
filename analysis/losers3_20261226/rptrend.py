@@ -16,5 +16,6 @@ print("区間 件数 深さ | LP 当方 HiGHS | 固定 当方 HiGHS | 大域分 
 av = lambda ds: " ".join(f"{k}{st.mean(d.get(k, 0) for d in ds):.0f}" for k in dict.fromkeys(k for d in ds for k in d) if st.mean(d.get(k, 0) for d in ds) >= .5)
 for i in range(n):
     r = R[len(R) * i // n:len(R) * (i + 1) // n]
+    if not r: continue
     print(r[0][0], len(r), med([x[5][3] for x in r]), "|", med([x[1] for x in r]), med([x[5][1] for x in r]), "|", med([x[2] for x in r]), med([x[5][2] for x in r]), "|",
           med([x[2] - sum(x[4].values()) for x in r]), med([x[5][2] - sum(x[5][4].values()) for x in r]), "|", av([x[4] for x in r]), "|", av([x[5][4] for x in r]))
