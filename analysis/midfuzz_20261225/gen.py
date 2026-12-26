@@ -331,6 +331,57 @@ def dwb(g, f, v=None):
     return m
 
 
+def _bknap(a, b, U, cap):
+    """有界ナップサック: max Σ a x、Σ b x <= cap、0 <= x <= U (整数) の最大値 (DP)。LP の最大値も返す (比の順に詰める)"""
+    best = [0] + [-1] * cap
+    for aj, bj, uj in zip(a, b, U):
+        for _ in range(uj):
+            for c in range(cap, bj - 1, -1):
+                if best[c - bj] >= 0 and best[c - bj] + aj > best[c]: best[c] = best[c - bj] + aj
+    ip = max(best); lp = 0.0; left = float(cap)
+    for aj, bj, uj in sorted(zip(a, b, U), key=lambda t: -t[0] / t[1]):
+        t = min(uj, left / bj); lp += aj * t; left -= bj * t
+    return ip, lp
+
+
+def dwc(g, f, v=None):
+    """ENOMOTO_MIP_DWBOUND の「列生成が閉じる」道の検査用 (SUBCOMPACT の依頼)。v は種 % 4 (__main__ で渡す):
+    0・1 = noswot 型: 同じ塊を K 個、Σ y_k <= L で結ぶ。塊は x <= U y と、奇数の容量のナップサック 2〜4 本。目的は −Σ p x (整数の刻み 1)。
+          列生成の下界は L × (塊の整数の最良) で最適値に届き、LP の下界はナップサックの隙間の分だけ下。v=1 は塊ごとに費用を少しずらす
+    2・3 = wolgan 型: 塊は x のナップサックで「作る量」を決め、2 値 y_kq (q < Q) を c Σ y <= Σ a x で立てる。結ぶ行 Σ y >= D は、
+          整数の最大 K × floor(ip / c) より 1 大きく、LP の最大以下なので、LP は実行可能・整数では実行不能。v=2 は費用 0、v=3 は x に費用"""
+    if v in (0, 1):
+        K = g.randint(5, 9); L = g.randint(2, K - 2); n = g.randint(6, 9); R = g.randint(2, 4); U = [g.randint(1, 3) for _ in range(n)]
+        A = [[g.choice([3, 4, 5, 6, 7, 9, 11]) for _ in range(n)] for _ in range(R)]
+        cap = [int(sum(A[i][j] * U[j] for j in range(n)) * g.uniform(0.3, 0.5)) | 1 for i in range(R)]
+        p = [g.randint(3, 15) for _ in range(n)]
+        m = M('dwc'); Y = []
+        for k in range(K):
+            d = (k % 3) if v == 1 else 0
+            x = [m.var(0, U[j], -(p[j] + (d if j == 0 else 0)), True) for j in range(n)]; y = m.var(0, 1, 0.0, True)
+            for i in range(R): m.row([(x[j], A[i][j]) for j in range(n)] + [(y, -cap[i])], hi=0)
+            m.row([(x[j], 1) for j in range(n)] + [(y, -sum(U))], hi=0)
+            Y.append(y)
+        m.row([(y, 1) for y in Y], hi=L)
+        return m
+    for _ in range(200):
+        K = g.randint(4, 8); n = g.randint(5, 8); U = [g.randint(1, 3) for _ in range(n)]; Q = g.randint(3, 6)
+        a = [g.randint(3, 12) for _ in range(n)]; b = [g.randint(3, 12) for _ in range(n)]
+        cap = int(sum(bj * uj for bj, uj in zip(b, U)) * g.uniform(0.3, 0.5)); c = g.randint(5, 15)
+        ip, lp = _bknap(a, b, U, cap); qi, ql = min(Q, ip // c), min(Q, lp / c)
+        D = K * qi + 1
+        if D <= K * ql - 0.5: break
+    m = M('dwc'); Y = []
+    for k in range(K):
+        x = [m.var(0, U[j], g.randint(1, 9) if v == 3 else 0.0, True) for j in range(n)]; y = [m.var(0, 1, 0.0, True) for _ in range(Q)]
+        m.row([(x[j], b[j]) for j in range(n)], hi=cap)
+        m.row([(q, c) for q in y] + [(x[j], -a[j]) for j in range(n)], hi=0)
+        m.row([(x[j], 1) for j in range(n)] + [(y[0], -1)], lo=0)  # x を少しは使う (塊の行を 3 本に)
+        Y += y
+    m.row([(q, 1) for q in Y], lo=D)
+    return m
+
+
 # ---- ENOMOTO_MIP_IMPLBTOL の検査用 (WIDECOEF の案、2026-12-26): 目的に連続列が 2 本以上あり、整数の係数の行 z >= Σ a x で下から押さえられる形
 def ibf(g, f):
     """工場ごとの最小最大の和: min Σ w_k z_k。仕事を工場 k とその中の機械へ割り当て、z_k >= 各機械の負荷。w は 1〜5、工場 2〜4、機械は各 2〜3"""
@@ -391,11 +442,34 @@ def ibe(g, f, v=None):
     return m
 
 
+# ---- ENOMOTO_MIP_SYMCUT・SYMFIXW の検査用 (HEAD5 の依頼、2026-12-26): 群が巡回 (輪) なのでオービトープにならず、根で再スタートする形
+def symr(g, f, v=None):
+    """K 個の同じ塊を、塊 i と i+1 にまたがる行で輪につなぐ (memtree の cxgen.py を大きくしたもの)。v は種 % 3 (__main__ で渡す):
+    0 = 集合被覆の塊 (費用 1〜3、隙間が小さく根で多く固定される) / 1 = 集合分割を混ぜた被覆 / 2 = ナップサックの塊 (2 値、輪の隣と同じ品を両方は取れない)"""
+    K = g.randint(5, 9); m = M('symr')
+    if v == 2:
+        n = g.randint(8, 14); w = [g.randint(3, 20) for _ in range(n)]; p = [g.randint(5, 30) for _ in range(n)]; cap = int(sum(w) * g.uniform(0.35, 0.55))
+        x = [[m.var(c=-p[j]) for j in range(n)] for _ in range(K)]; L = g.sample(range(n), n // 2)  # 輪の隣と取り合う品 (どの塊も同じ)
+        for i in range(K):
+            m.row([(x[i][j], w[j]) for j in range(n)], hi=cap)
+            for j in L: m.row([(x[i][j], 1), (x[(i + 1) % K][j], 1)], hi=1)
+        return m
+    n = g.randint(10, 18); u = g.random() < 0.6; c = [g.randint(1, 3) if u else g.randint(5, 20) for _ in range(n)]
+    x = [[m.var(c=c[j]) for j in range(n)] for _ in range(K)]
+    rows = [set(g.sample(range(n), g.randint(2, 5))) for _ in range(g.randint(n // 2, n))]
+    eq = [v == 1 and g.random() < 0.3 for _ in rows]
+    link = [({j for j in g.sample(range(n), g.randint(1, 3))}, {j for j in g.sample(range(n), g.randint(1, 3))}) for _ in range(g.randint(2, 5))]
+    for i in range(K):
+        for S, e in zip(rows, eq): m.row([(x[i][j], 1) for j in S], 1, 1 if e else INF)
+        for A, B in link: m.row([(x[i][j], 1) for j in A] + [(x[(i + 1) % K][j], 1) for j in B], lo=1)
+    return m
+
+
 T = dict(bp=bp, bp2=bp2, gapi=lambda g, f: gap(g, f, True), gapu=lambda g, f: gap(g, f, False), col=col,
          pcmax=lambda g, f: cmax(g, f, True), rcmax=lambda g, f: cmax(g, f, False), cfl=cfl, mkp=mkp, fcnf=fcnf, seq=seq,
-         bpc=bpc, bpo=bpo, bpi=bpi, bpp=bpp, mkpd=mkpd, cfls=cfls, mmx=mmx, mmo=None, dwb=None, ibf=ibf, ibd=ibd, ibt=ibt, ibc=ibc, ibe=None)
+         bpc=bpc, bpo=bpo, bpi=bpi, bpp=bpp, mkpd=mkpd, cfls=cfls, mmx=mmx, mmo=None, dwb=None, ibf=ibf, ibd=ibd, ibt=ibt, ibc=ibc, ibe=None, dwc=None, symr=None)
 if __name__ == '__main__':
     D = Path(sys.argv[1]); D.mkdir(parents=True, exist_ok=True); t = sys.argv[2]; s0, k = int(sys.argv[3]), int(sys.argv[4])
     f = int(sys.argv[5]) if len(sys.argv) > 5 else 1
     for s in range(s0, s0 + k):
-        (mmo(random.Random(f'{t}{s}'), f, s % 6) if t == 'mmo' else dwb(random.Random(f'{t}{s}'), f, s % 6) if t == 'dwb' else ibe(random.Random(f'{t}{s}'), f, s) if t == 'ibe' else T[t](random.Random(f'{t}{s}'), f)).write(D / f'{t}_{s}.mps'); print(f'{t}_{s}')
+        (mmo(random.Random(f'{t}{s}'), f, s % 6) if t == 'mmo' else dwb(random.Random(f'{t}{s}'), f, s % 6) if t == 'dwb' else ibe(random.Random(f'{t}{s}'), f, s) if t == 'ibe' else dwc(random.Random(f'{t}{s}'), f, s % 4) if t == 'dwc' else symr(random.Random(f'{t}{s}'), f, s % 3) if t == 'symr' else T[t](random.Random(f'{t}{s}'), f)).write(D / f'{t}_{s}.mps'); print(f'{t}_{s}')

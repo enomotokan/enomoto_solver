@@ -1,5 +1,5 @@
 #!/bin/bash
-# OBJUB (WIDECOEF の試作) の腕を順に回す: bash ob.sh 腕... (腕: base / ib (ENOMOTO_MIP_IMPLBTOL=1) / dw (DWBOUND=1h) / acfix (HO4_ACFIX=d) / dstk (DUALSTACK=gica) / errens (ERRENS=ra + SUBSTOP=1) / dropc (DROPFIXED_CARRY=1) / acn / an / acnl / kcn / acnC。末尾の A は ENOMOTO_T_MIP_OBJUB_C_ALL=1 を足す (解が良くなるたびに再スタート))
+# OBJUB (WIDECOEF の試作) の腕を順に回す: bash ob.sh 腕... (腕: base / ib (ENOMOTO_MIP_IMPLBTOL=1) / dw (DWBOUND=1h) / acfix (HO4_ACFIX=d) / dstk (DUALSTACK=gica) / errens (ERRENS=ra + SUBSTOP=1) / dropc (DROPFIXED_CARRY=1) / pbaw・pbr・pbawr (POOLBACK=aw・r・awr) / sc・sct・scf・sctf (SYMCUT=1・1t、f は SYMFIXW=1 を足す) / acn / an / acnl / kcn / acnC。末尾の A は ENOMOTO_T_MIP_OBJUB_C_ALL=1 を足す (解が良くなるたびに再スタート))
 # 問題: mmx 20・mmo 30 (/home/user/mf_mps4) と pcmax・rcmax 各 30 (/home/user/mf_mps)。4T、種 0、60 秒、ジッター 1,20
 D=$(cd "$(dirname "$0")" && pwd)
 P=$(ls /home/user/mf_mps4/*.mps /home/user/mf_mps/pcmax_*.mps /home/user/mf_mps/rcmax_*.mps); O=ob; TR=trueob
@@ -8,11 +8,17 @@ if [ "$SET" = m ]; then P=$(python3 -c "import json;print(' '.join(('/home/user/
   export MF_TRUE_EXTRA=$D/../packalns_20261225/bp_true.json,$D/bpx_JJTM.json,$D/long_JJTM.json; fi
 # SET=p なら pcmax 30 問だけ (出力は obp_腕_JJTM.jsonl)。TH でスレッド数 (既定 4)、SUF で出力名の末尾 (例 _a94b) を変える
 if [ "$SET" = p ]; then P=$(ls /home/user/mf_mps/pcmax_*.mps); O=obp; fi
+# SET=pb なら固定費の型 80 問 (fcnf・cfl 各 30 と cfls 20、truepb_JJTM.jsonl、POOLBACK の検査用)。出力は obpb_腕_JJTM.jsonl
+if [ "$SET" = pb ]; then P=$(ls /home/user/mf_mps/fcnf_*.mps /home/user/mf_mps/cfl_*.mps /home/user/mf_mps3/cfls_*.mps); O=obpb; TR=truepb; fi
+# SET=sym なら対称で再スタートする 72 問 (先端 eee3b55873 の 4T 揺らぎで symrestart が出た問題、truesym_JJTM.jsonl、SYMCUT・SYMFIXW の検査用)。出力は obsym_腕_JJTM.jsonl
+if [ "$SET" = sym ]; then P=$(python3 -c "import json,os;print(' '.join(next(d+n+'.mps' for d in ('/home/user/mf_mps/','/home/user/mf_mps3/') if os.path.exists(d+n+'.mps')) for n in (json.loads(l)['name'] for l in open('$D/truesym_JJTM.jsonl'))))"); O=obsym; TR=truesym
+  export MF_TRUE_EXTRA=$D/../packalns_20261225/bp_true.json,$D/bpx_JJTM.json,$D/long_JJTM.json; fi
 TH=${TH:-4}
 for a in "$@"; do
   case $a in base) E="";; ib) E="ENOMOTO_MIP_IMPLBTOL=1 ENOMOTO_MIP_IMPLBTOL_LOG=1";;
     dw) E="ENOMOTO_MIP_DWBOUND=1h";; acfix) E="ENOMOTO_MIP_HO4_ACFIX=d";; dstk) E="ENOMOTO_MIP_DUALSTACK=gica";;
-    errens) E="ENOMOTO_MIP_ERRENS=ra ENOMOTO_MIP_SUBSTOP=1";; dropc) E="ENOMOTO_MIP_DROPFIXED_CARRY=1";; *A) E="ENOMOTO_MIP_OBJUB=${a%A} ENOMOTO_T_MIP_OBJUB_C_ALL=1";; *) E="ENOMOTO_MIP_OBJUB=$a";; esac
-  MF_ENV="ENOMOTO_T_MIP_JITTER=1,20 $E" MF_LOG=1 OPENBLAS_NUM_THREADS=1 PYTHONPATH=${PYP:-/home/user/es_fx/python} \
+    errens) E="ENOMOTO_MIP_ERRENS=ra ENOMOTO_MIP_SUBSTOP=1";; dropc) E="ENOMOTO_MIP_DROPFIXED_CARRY=1";; pb*) E="ENOMOTO_MIP_POOLBACK=${a#pb}";; sc) E="ENOMOTO_MIP_SYMCUT=1";; sct) E="ENOMOTO_MIP_SYMCUT=1t";; scf) E="ENOMOTO_MIP_SYMCUT=1 ENOMOTO_MIP_SYMFIXW=1";; sctf) E="ENOMOTO_MIP_SYMCUT=1t ENOMOTO_MIP_SYMFIXW=1";; *A) E="ENOMOTO_MIP_OBJUB=${a%A} ENOMOTO_T_MIP_OBJUB_C_ALL=1";; *) E="ENOMOTO_MIP_OBJUB=$a";; esac
+  J="ENOMOTO_T_MIP_JITTER=1,20"; [ "$TH" = 1 ] && [ -n "$NOJIT1" ] && J=""  # NOJIT1=1 なら 1T は揺らぎ無し
+  MF_ENV="$J $E" MF_LOG=1 OPENBLAS_NUM_THREADS=1 PYTHONPATH=${PYP:-/home/user/es_fx/python} \
     python3 $D/run.py $D/${O}_${a}${SUF}_${TH}T_JJTM.jsonl $D/${TR}_JJTM.jsonl $TH 0 60 $P
 done

@@ -470,9 +470,10 @@ fn sepclk(ch: char) -> bool {
 /// (両方を足した時計 ([`probe_clock`] など) の値は変わらない)。待った長さは、割り振りが決まっていれば一番長いスレッドの手間 `longest`、
 /// 早い者勝ちで取るなら平均 `sum / nth` から、その間に主のスレッドが使った手間 `main` を引いたもの
 fn sep_par_done(sum: f64, nth: usize, longest: Option<f64>, main: f64) {
-    let wait = if crate::ticks::tickpar('c') { (longest.unwrap_or(sum / nth.max(1) as f64) - main).max(0.0) } else { 0.0 };
+    let wait = (longest.unwrap_or(sum / nth.max(1) as f64) - main).max(0.0);
     crate::ticks::add_wait('c', crate::ticks::SEP, wait);
-    SEP_PAR_TICKS.with(|c| c.set(c.get() + sum - wait));
+    let counted = if crate::ticks::tickpar('c') { wait } else { 0.0 };
+    SEP_PAR_TICKS.with(|c| c.set(c.get() + sum - counted));
 }
 
 fn sep_par_ticks() -> f64 {
@@ -667,6 +668,24 @@ pub(super) struct ProbeEnd<S> {
     nfrac: usize,
     /// 試作 `ENOMOTO_MIP_CUTSEL_PROBE_ALLBACK` ([`probe_allback`]): 終わりの分離の状態の全部
     all: Option<(Box<SepState>, Option<Box<SepStats>>)>,
+}
+
+/// `ENOMOTO_MIP_CUTSEL_PROBE_SEP1` (2026-12-26 から既定、`=0` で毎回分離し直す、`c` で分離し直して突き合わせる。道筋は変わらない): 比べの既定の側の 1 ラウンド目の分離の結果。
+/// POOL の側の 1 ラウンド目と、比べの後の本番の 0 ラウンド目は、同じ LP の同じ点から同じ状態で分離するので、分離し直さずにこれを使う (analysis/hloss_20261226 の 9 節)
+#[derive(Clone)]
+pub(super) struct ProbeSep0 {
+    x: Vec<f64>,
+    m: usize,
+    cands: (Vec<Candidate>, Vec<Candidate>),
+    rng: u64,
+    /// 分離の後の状態の全部 (`tls` は使わない) と、統計のうち判断に使う値 (tableau の記憶の数え・面の頂点の時間と手間・並列の分離の CPU 時間)
+    sep: SepState,
+    st: ((u64, u64), u64, u64, f64, usize, f64),
+    face_tk: f64,
+    /// 並列の部分で作業のスレッドが使った手間 ([`SEP_PAR_TICKS`])
+    par_tk: f64,
+    iters: u64,
+    tk: [u64; crate::ticks::NK],
 }
 
 /// 比べの 1 回 ([`Solver::probe_cut_mode_r`]) の途中の状態 (始め [`Solver::probe_begin`]・LP の前 [`Solver::probe_pre`]・LP の後 [`Solver::probe_post`]・
@@ -1083,6 +1102,8 @@ pub(super) struct SepTls {
     /// [`Solver::probe_cut_mode`] の最後の呼び出しのラウンドごとの足したカットの本数の累計 (添字 0: 既定、1: POOL)。
     /// 試作 `ENOMOTO_MIP_CUTSEL_PROBE_TIE_FEWER` の同点の比べに使う
     pub(super) probe_nadd_hist: [Vec<usize>; 2],
+    /// `ENOMOTO_MIP_CUTSEL_PROBE_SEP1` ([`ProbeSep0`])
+    pub(super) probe_sep0: Option<Box<ProbeSep0>>,
     /// 試作 `ENOMOTO_MIP_LOSE6_2_TIE` ([`lose6_2_tie`]): 同点の比べ直しの間だけ、比べの 1 回の LP の上限に掛ける倍率
     pub(super) lose6_2_probe_cap_mult: f64,
 }
@@ -1097,6 +1118,7 @@ impl Default for SepTls {
             clqfb_loop: (0.0, 0, 0),
             clique_sig_s: 0.0,
             probe_nadd_hist: [Vec::new(), Vec::new()],
+            probe_sep0: None,
             lose6_2_probe_cap_mult: 1.0,
         }
     }
@@ -1340,6 +1362,14 @@ pub(super) struct SepStats {
 }
 
 /// 適応的な飛ばしを使う分離器 (tableau 行・一時的な行・プールは使わない)
+/// 試作 `ENOMOTO_MIP_IMPLBD_RAW` (既定は切、analysis/viagg_20261226): 含意の上下限のカット `x_k + Σ d_j L_j <= 上限` のうち、仕上げ ([`finish_cut`])
+/// で捨てられたものを、小さい係数の吸収をせずに入れる。x_k の係数は 1 なので、d_j が 1e4 以上だと x_k の項が最大係数の 1e-4 倍以下として
+/// 境界で吸収され、カットが何も切らなくなって捨てられる (traininstance2・6 の根では、破れた候補の大半がこれで失われ、下界が 0 のまま止まる。
+/// まとめた 1 本が捨てられると、それが覆った 1 本ずつのカットも入らない)。係数の幅が 1e6 を越えるもの・暫定解を切るものはここでも入れない
+fn implbd_raw() -> bool {
+    env_str!("ENOMOTO_MIP_IMPLBD_RAW").is_some_and(|v| v != "0" && v != "off")
+}
+
 /// `ENOMOTO_MIP_IMPLBD_CLQ` (2026-12-06 に既定で使う形に。`=0`・`off` で前の形。analysis/regress_20261205/traininstance6_fix.md・analysis/clqp_20261206): implied bound カットのうち、
 /// 同じ列・同じ向きで y の文字が clique の表で互いに隣り合うものを 1 本の持ち上げたカットにまとめ、1 本ずつのカットは入れない
 pub(super) fn implbd_clq_on() -> bool {
@@ -3032,7 +3062,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let alt_has = |c: char| env_def!("ENOMOTO_MIP_CUTSEL_PROBE_ALT", "NS").is_none_or(|v| v.contains(c));
         let (cands, forced_r): (Vec<Candidate>, Vec<Candidate>) = {
             let x = self.lp.col_values();
-            let (mut c, _) = self.separate_face_split(&x, false);
+            let (mut c, _) = if r == 0 { self.probe_separate0(&x, pool) } else { self.separate_face_split(&x, false) };
             if pool && r > 0 && alt_has('P') {
                 for (eff, kk) in self.pool_violated(&x) {
                     let (cc, rr, _) = &self.cut_pool[kk];
@@ -3085,6 +3115,94 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let d = Some(self.deadline.map_or(d, |g| g.min(d)));
         run.it_r0 = self.lp.total_iterations();
         Some(SolveLimits { iteration_limit: 10 * self.avg_node_iters().max(1000) + 10_000, cutoff: f64::INFINITY, deadline: d })
+    }
+
+    /// 比べの 1 ラウンド目の分離 ([`ProbeSep0`])。既定の側は計算して残し、POOL の側は残したものを使う
+    fn probe_separate0(&mut self, x: &[f64], pool: bool) -> (Vec<Candidate>, Vec<Candidate>) {
+        if env_def!("ENOMOTO_MIP_CUTSEL_PROBE_SEP1", "1").is_none() {
+            return self.separate_face_split(x, false);
+        }
+        if pool {
+            return self.sep0_or_separate(x, true, "pool");
+        }
+        self.sep.tls.probe_sep0 = None;
+        let (tk0, face0, par0) = (crate::ticks::raw(), self.sstat.face_ticks, sep_par_ticks());
+        let cands = self.separate_face_split(x, false);
+        let tk1 = crate::ticks::raw();
+        self.sep.tls.probe_sep0 = Some(Box::new(ProbeSep0 {
+            x: x.to_vec(),
+            m: self.lp.num_rows(),
+            cands: cands.clone(),
+            rng: self.rng,
+            sep: self.sep.clone(),
+            st: (self.sstat.tab_memo_stats, self.sstat.tab_calls, self.sstat.tab_tries, self.sstat.face_secs, self.sstat.face_used, self.sstat.sep_par_cpu),
+            face_tk: self.sstat.face_ticks - face0,
+            par_tk: sep_par_ticks() - par0,
+            iters: self.lp.total_iterations(),
+            tk: std::array::from_fn(|k| tk1[k].wrapping_sub(tk0[k])),
+        }));
+        cands
+    }
+
+    /// 残した分離の結果 ([`ProbeSep0`]) が今の LP の点・行の数と同じなら、分離し直さずに使う (状態と手間の数えも、分離し直したときと同じにする)。
+    /// 違うか、残していなければ分離する。`keep` なら結果を残したままにする (次の使い手がいる)
+    fn sep0_or_separate(&mut self, x: &[f64], keep: bool, who: &str) -> (Vec<Candidate>, Vec<Candidate>) {
+        let Some(o) = self.sep.tls.probe_sep0.take().filter(|o| o.m == self.lp.num_rows() && o.x.len() == x.len() && o.x.iter().zip(x).all(|(a, b)| a.to_bits() == b.to_bits())) else {
+            return self.separate_face_split(x, false);
+        };
+        if env_def!("ENOMOTO_MIP_CUTSEL_PROBE_SEP1", "1").is_some_and(|v| v.contains('c')) {
+            let (tk0, face0, par0) = (crate::ticks::raw(), self.sstat.face_ticks, sep_par_ticks());
+            let c = self.separate_face_split(x, false);
+            let tk1 = crate::ticks::raw();
+            let same = |a: &[Candidate], b: &[Candidate]| {
+                a.len() == b.len()
+                    && a.iter().zip(b).all(|(a, b)| a.rhs.to_bits() == b.rhs.to_bits() && a.efficacy.to_bits() == b.efficacy.to_bits() && (a.src, a.sub, a.kind, a.forced) == (b.src, b.sub, b.kind, b.forced) && a.coefs.iter().eq(b.coefs.iter()))
+            };
+            let dtk: Vec<(usize, u64, u64)> = (0..crate::ticks::NK).map(|k| (k, o.tk[k], tk1[k].wrapping_sub(tk0[k]))).filter(|t| t.1 != t.2).collect();
+            let (a, b) = (&self.sep, &o.sep);
+            // 違う欄の名前 (浮動小数の NaN どうしは同じとみるため、文字にして比べる)
+            let mut st: Vec<&str> = Vec::new();
+            macro_rules! cmp {
+                ($($f:ident),*) => { $(if format!("{:?}", a.$f) != format!("{:?}", b.$f) { st.push(stringify!($f)); })* };
+            }
+            cmp!(cutsel_best, cutsel_factor, cutpar_ad, cutpar_w, zh_adapt_off, tab_sig, tab_memo_mode, face_off_loop, face_pts, sep_pass, sep_last_gain, path_offset, lasso_round, hcm_auto, nc_rdec);
+            cmp!(nc_path_forced, sep_local, sep_act_override, path_collect, dom_ready, last_cut_lp_secs, cut_cont, cut_cont_p2, nc_root_cnt, nca_cut_nnz, d2b_adapt, dcut_last_nnz, nra_age_tick, confcut_node_added);
+            for (name, ok) in [("tab_memo", a.tab_memo == b.tab_memo), ("nc_root_fp", a.nc_root_fp == b.nc_root_fp), ("confcut_fp", a.confcut_fp == b.confcut_fp), ("localcut_gfp", a.localcut_gfp == b.localcut_gfp)] {
+                if !ok {
+                    st.push(name);
+                }
+            }
+            eprintln!(
+                "MIP: PROBE_SEP1 check ({who}): cands {}+{} same {} {}, rng {}, state diff {st:?}, stats {}, iters {}, face ticks {}, par ticks {:.0} {:.0}, ticks diff {dtk:?}",
+                c.0.len(),
+                c.1.len(),
+                same(&c.0, &o.cands.0),
+                same(&c.1, &o.cands.1),
+                self.rng == o.rng,
+                (self.sstat.tab_memo_stats, self.sstat.tab_calls, self.sstat.tab_tries, self.sstat.face_used) == (o.st.0, o.st.1, o.st.2, o.st.4),
+                self.lp.total_iterations() == o.iters,
+                self.sstat.face_ticks - face0 == o.face_tk,
+                o.par_tk,
+                sep_par_ticks() - par0
+            );
+            self.sep.tls.probe_sep0 = keep.then_some(o);
+            return c;
+        }
+        self.rng = o.rng;
+        let tls = std::mem::take(&mut self.sep.tls);
+        self.sep = o.sep.clone();
+        self.sep.tls = tls;
+        (self.sstat.tab_memo_stats, self.sstat.tab_calls, self.sstat.tab_tries, self.sstat.face_secs, self.sstat.face_used, self.sstat.sep_par_cpu) = o.st;
+        self.sstat.face_ticks += o.face_tk;
+        self.lp.set_total_iterations(o.iters);
+        crate::ticks::add_raw(&o.tk);
+        SEP_PAR_TICKS.with(|c| c.set(c.get() + o.par_tk));
+        if keep {
+            let c = o.cands.clone();
+            self.sep.tls.probe_sep0 = Some(o);
+            return c;
+        }
+        o.cands
     }
 
     /// 比べの 1 ラウンドの LP の後 (手間の数え・伸びの記録・止めの判定)。`self.lp` はそのラウンドを解いた LP
@@ -4593,6 +4711,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if round == 0 && clique_probe_pending && job.is_none() && self.snap.is_none() && self.sep.cut_cont.is_none() && !self.time_up() {
                 clique_probe_pending = false;
                 let c0 = cap_clock_sep();
+                self.sep.tls.probe_sep0 = None;
                 let (on, nr) = self.clique_probe();
                 // `probe_r` で使わない (比べの状態を捨てた) ときは、時間の上限の起点を比べにかかった時間だけ後ろにずらす (比べがなかったのと同じ判定)
                 if !on && nr == 0 && matches!(clique_cuts_mode(), Some("probe_r") | Some("probe_f")) {
@@ -4987,6 +5106,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                         (a, b)
                     }
                 }
+                // 比べの直後の 0 ラウンド目は、比べの 1 ラウンド目と同じ点なので分離し直さない ([`ProbeSep0`]。`clique_probe` が動いたら上で捨てる)
+                None if round == 0 => self.sep0_or_separate(&x, false, "main"),
                 None => self.separate_face_split(&x, false),
             };
             super::dyncount_cuts::tk("sep");
@@ -11664,8 +11785,22 @@ impl<'a, L: MipLp> Solver<'a, L> {
             viol.append(&mut merged);
             viol.sort_by(|a, b| b.0.total_cmp(&a.0));
             let n0 = cands.len();
+            // 試作 `ENOMOTO_MIP_IMPLBD_RAW` (既定は切、[`implbd_raw`])
+            let keep_raw = implbd_raw();
+            let mut nback = 0usize;
             for (_, raw) in viol.into_iter().take(max_ib) {
+                let (saved, before) = (keep_raw.then(|| raw.clone()), cands.len());
                 push(Some(raw), &mut cands, self);
+                if let Some(r) = saved.filter(|_| cands.len() == before) {
+                    let inc = self.incumbent.as_ref().map(|(_, v)| v.as_slice());
+                    if let Some(c) = conf_candidate(r.coefs, r.rhs, x).filter(|c| inc.is_none_or(|v| c.coefs.iter().map(|(j, a)| a * v[j]).sum::<f64>() <= c.rhs + 1e-6 * (1.0 + c.rhs.abs()))) {
+                        cands.push(c);
+                        nback += 1;
+                    }
+                }
+            }
+            if nback > 0 && self.params.verbose && !light {
+                eprintln!("MIP: IMPLBD_RAW: {nback} implied bound cuts kept without absorbing small coefficients");
             }
             // 診断 `ENOMOTO_MIP_DEBUG_IMPLBD_HSEL=1` (道筋は変えない。nodesep 5.20 節、HEAD5 の依頼): このラウンドの implbd の候補に、HiGHS 流の選び
             // ([`Self::select_cuts_highs`]、点数 = 違反 / (動いている非零 × ノルム) の最良 × 係数以上、平行度 0.1 以下) を implbd だけで当てたら何本残るか、
