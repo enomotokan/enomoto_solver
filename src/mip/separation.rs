@@ -470,9 +470,10 @@ fn sepclk(ch: char) -> bool {
 /// (両方を足した時計 ([`probe_clock`] など) の値は変わらない)。待った長さは、割り振りが決まっていれば一番長いスレッドの手間 `longest`、
 /// 早い者勝ちで取るなら平均 `sum / nth` から、その間に主のスレッドが使った手間 `main` を引いたもの
 fn sep_par_done(sum: f64, nth: usize, longest: Option<f64>, main: f64) {
-    let wait = if crate::ticks::tickpar('c') { (longest.unwrap_or(sum / nth.max(1) as f64) - main).max(0.0) } else { 0.0 };
+    let wait = (longest.unwrap_or(sum / nth.max(1) as f64) - main).max(0.0);
     crate::ticks::add_wait('c', crate::ticks::SEP, wait);
-    SEP_PAR_TICKS.with(|c| c.set(c.get() + sum - wait));
+    let counted = if crate::ticks::tickpar('c') { wait } else { 0.0 };
+    SEP_PAR_TICKS.with(|c| c.set(c.get() + sum - counted));
 }
 
 fn sep_par_ticks() -> f64 {
