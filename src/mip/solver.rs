@@ -1594,8 +1594,6 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) pc: Pseudocost,
     /// 試作 `ENOMOTO_MIP_DUALSTACK` ([`super::dualstack`]): 列ごとの、いちばん強い双対の根拠
     pub(super) ds: super::dualstack::Store,
-    /// 試作 `ENOMOTO_MIP_RRPERM` ([`super::rrperm`])
-    pub(super) rrperm: super::rrperm::Stat,
     pub(super) incumbent: Option<(f64, Vec<f64>)>,
     pub(super) obj_step: Option<f64>,
     /// 試作 `ENOMOTO_MIP_OBJINT` の `c` ([`ObjLat`]): 目的値の取りうる範囲 `base + k s + [m, M]` と、整数部の列の印 (計算し直しに使う)
@@ -2087,6 +2085,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     /// 試作 `ENOMOTO_MIP_LPFACE` の `r` ([`Self::lp_face_obj`]): 次に別スレッドで始めるサブ MIP の目的値の行の番号と、その行を外して
     /// 解き直すときの打ち切り値 ([`Self::spawn_submip`] に渡す)
     pub(super) submip_lpface_fb: Option<(usize, f64)>,
+    /// 試作 `ENOMOTO_MIP_INTPROBE` の `b` ([`super::intprobe`])
+    pub(super) intprobe: super::intprobe::Stat,
     /// 最初の根の LP の反復数 (丸め系のヒューリスティクスの連続部分の LP の反復上限に使う)
     pub(super) root_lp_iters: u64,
     /// 試作 `ENOMOTO_MIP_CENTRALRND` の `l` ([`super::heur_ipm::centralrnd`]): 0 でなければ、丸めの連続部分の LP の反復上限をこれ以上にする
@@ -3078,8 +3078,6 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) lift_pool: Vec<usize>,
     /// 求解の開始時 (根の伝播の後) に固定されていた整数列の数 (再スタートの判定用)。
     pub(super) root_fixed0: usize,
-    /// 自由な列 (求解の始めの境界で固定されていない列) の数 ([`Self::n_line`])
-    nfree_cols: usize,
     /// ノードでのダイビングの LP 反復数・呼び出し回数・解を見つけた回数。
     dive_iters: u64,
     dive_calls: u64,
@@ -10567,7 +10565,6 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
             |sn| sn.pc.clone(),
         ),
         ds: Default::default(),
-        rrperm: Default::default(),
         incumbent: None,
         obj_step,
         obj_lat,
@@ -10827,6 +10824,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         sublb_seen: std::cell::Cell::new(false),
         submip_same_obj: false,
         submip_lpface_fb: None,
+        intprobe: Default::default(),
         root_lp_iters: 0,
         rr_lp_iter_min: 0,
         cls_root: None,
@@ -11371,7 +11369,6 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
         pool_nocap: false,
         lift_pool: Vec::new(),
         root_fixed0: 0,
-        nfree_cols: (0..p.n).filter(|&j| p.col_lo[j] < p.col_up[j]).count(),
         dive_iters: 0,
         dive_calls: 0,
         dive_succ: 0,
@@ -13774,7 +13771,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 密と判定して木の分離を止め、5 秒 -> 3 回中 2 回時間切れ (60 秒) になった
         let s3 = env_str!("ENOMOTO_MIP_S3_TSDENSE").filter(|v| *v != "0" && self.tree_sep);
         let nfree = if s3.is_some() { (0..self.p.n).filter(|&j| self.p.col_lo[j] < self.p.col_up[j]).count().max(1) } else { self.p.n };
-        let ncols = if s3 == Some("floor") { nfree } else { self.n_line('t') };
+        let ncols = if s3 == Some("floor") { nfree } else { self.n_line() };
         let floor = if self.tree_sep { tunable!("ENOMOTO_T_MIP_TREE_SEP_DENSITY_COLS", 0.05, f64) * ncols as f64 } else { 0.0 };
         let dense0 = self.sep.nca_cut_nnz.is_some_and(|d| d > (r * avg).max(floor));
         if let (Some(d), false) = (self.sep.nca_cut_nnz, self.params.submip) {
@@ -18429,7 +18426,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let nnz: usize = self.p.rows.iter().map(|r| r.len()).sum();
         if env_str!("ENOMOTO_MIP_ROOTLP_DUMP_ONLY").is_some() {
             eprintln!("ROOTLP_SIMPLEX {{\"n\":{n},\"m\":{m},\"nnz\":{nnz},\"dump_only\":true,\"offset\":{:.17e}}}", self.p.offset);
-            return;
+            // 戻ると解の確かめ直し (前処理なし) が同じ名前で別の LP を書いてしまうので、ここで終える
+            std::process::exit(0);
         }
         let pool = rayon::ThreadPoolBuilder::new().num_threads(1).thread_name(|i| format!("enomoto-mip-diag-simplex-{i}")).build().unwrap();
         let lim = SolveLimits { deadline: self.deadline, ..Default::default() };
@@ -27663,7 +27661,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let g5_full = g5inh('c') && {
                 let mut k = 0usize;
                 InhChain::for_each(&node.inh, |_| k += 1);
-                k as f64 > (tunable!("ENOMOTO_T_MIP_G5INH_FRAC", 0.01, f64) * self.n_line('g') as f64).max(64.0)
+                k as f64 > (tunable!("ENOMOTO_T_MIP_G5INH_FRAC", 0.01, f64) * self.n_line() as f64).max(64.0)
             };
             if (tc_on('r') || tc_on('a') || tc_on('b')) && !self.params.submip && !g5_full {
                 // `a`: 被約費用 (−3) に加えて強分枝 (−4)・双対証明 (−6)・リテラルの衝突 (−7)・目的関数の伝播 (−8)・カットプールの伝播 (−9) の固定も
@@ -37294,7 +37292,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 小さくない係数を捨てる。analysis/widecoef_20261224 29 節)
         let dmax = if super::cuts::small_term_relax(32) { (0..p.n).filter(|&j| self.dom.global_lo[j] != self.dom.global_up[j]).fold(0.0f64, |m, j| m.max(d[j].abs())) } else { dmax };
         let konst_rows = konst;
-        let dense_len = tunable!("ENOMOTO_T_MIP_PROOF_DENSITY", 0.5, f64).mul_add(self.n_line('d') as f64, 20.0) as usize;
+        let dense_len = tunable!("ENOMOTO_T_MIP_PROOF_DENSITY", 0.5, f64).mul_add(self.n_line() as f64, 20.0) as usize;
         let mut side = side_mode == 1;
         let mut coefs: Vec<(usize, f64)>;
         loop {
@@ -37409,7 +37407,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if coefs.is_empty() {
             return false;
         }
-        let dense = coefs.len() > tunable!("ENOMOTO_T_MIP_PROOF_DENSITY", 0.5, f64).mul_add(self.n_line('d') as f64, 20.0) as usize;
+        let dense = coefs.len() > tunable!("ENOMOTO_T_MIP_PROOF_DENSITY", 0.5, f64).mul_add(self.n_line() as f64, 20.0) as usize;
         if dense && env_str!("ENOMOTO_MIP_DENSE_PROOF_NO_CONFLICT").is_some() {
             if dbg {
                 eprintln!("PROOF reject dense {} of {}", coefs.len(), p.n);
@@ -37789,7 +37787,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let per_col = tunable!("ENOMOTO_T_MIP_PROOF_POOL_PER_COL", 4usize, usize);
         // `ENOMOTO_MIP_PROOFCOST` の `p` ([`proofcost`]、既定): 1 スレッドでも同じ上限にする
         // (サブ MIP には使わない。`aging` と同じ)
-        let cap = if per_col > 0 && (self.pool.is_some() || (proofcost('p') && !self.params.submip && self.params.threads <= 1)) { cap.min((per_col * self.n_line('p')).max(200)) } else { cap };
+        let cap = if per_col > 0 && (self.pool.is_some() || (proofcost('p') && !self.params.submip && self.params.threads <= 1)) { cap.min((per_col * self.n_line()).max(200)) } else { cap };
         if cap == 0 {
             return;
         }
@@ -38583,18 +38581,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
         true
     }
 
-    /// 列の数で決める線に使う列の数。前処理は固定した列を番号ごと残すので `p.n` は固定列も数える。試作 `ENOMOTO_MIP_FREEN` (既定は切、
-    /// analysis/memtree_20261224 の 5.25 節): 文字の線だけ自由な列の数で決める。`t` 木の分離の密度 (0.05 n。前の試作 S3_TSDENSE の `floor` と
-    /// 同じ形で、drayage-25-23 が時間切れになった)、`g` G5INH の鎖の長さ (0.01 n)、`d` 証明の密度 (0.5 n + 20)、`p` 証明の本数の上限、
-    /// `l` 衝突の長さ (0.1 n + 10)、`f` flow cover の面の分離を止める列の数、`c` 連続列の割合。`1` は全部
-    /// 既定の形では、解く直前に落とした固定列 ([`MipParams::lost_cols`]) も数える (落とす前と同じ線になる。mas76 は 151 → 71 列で証明の密度の線が
-    /// 95 → 55 本に下がり、証明をほとんど捨ててノード数が 2 倍になった。analysis/finaldrop_20261226)
-    pub(super) fn n_line(&self, c: char) -> usize {
-        if env_str!("ENOMOTO_MIP_FREEN").is_some_and(|v| v == "1" || v.contains(c)) {
-            self.nfree_cols
-        } else {
-            self.p.n + self.params.lost_cols
-        }
+    /// 列の数で決める線 (木の分離の密度・証明の密度と本数・衝突の長さなど) に使う列の数。前処理は固定した列を番号ごと残すので、固定列も数える。
+    /// 解く直前に落とした固定列 ([`MipParams::lost_cols`]) も足して、落とす前と同じ線にする。自由な列だけで数えると、mas76 は 151 → 71 列で証明の
+    /// 密度の線が 95 → 55 本に下がり、証明をほとんど捨ててノード数が 2.7 倍になる (analysis/finaldrop_20261226、analysis/memtree_20261224 の 5.25 節)
+    pub(super) fn n_line(&self) -> usize {
+        self.p.n + self.params.lost_cols
     }
 
     fn conflict_max_len(&self) -> usize {
@@ -38602,7 +38593,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if crate::noconst::nc(crate::noconst::Nc::CLen) {
             return 1 << 40;
         }
-        (tunable!("ENOMOTO_T_MIP_CONFLICT_LEN", 0.1, f64).mul_add(self.n_line('l') as f64, 10.0) as usize).min(tunable!("ENOMOTO_T_MIP_CONFLICT_MAXLEN", 50usize, usize))
+        (tunable!("ENOMOTO_T_MIP_CONFLICT_LEN", 0.1, f64).mul_add(self.n_line() as f64, 10.0) as usize).min(tunable!("ENOMOTO_T_MIP_CONFLICT_MAXLEN", 50usize, usize))
     }
 
     /// 破れている証明 (`coefs`、今のノードの境界で最小活動量が右辺を超える) から衝突を作ってプールに入れる。
@@ -39914,6 +39905,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if self.params.submip || self.snap.is_some() || self.dom.infeasible || self.time_up() {
             return;
         }
+        // 試作 `ENOMOTO_MIP_INTPROBE` の `b` ([`super::intprobe`]、既定は切)
+        self.intprobe_round(round);
         let p = self.p;
         let tl = if self.params.frac_tl().is_finite() { self.params.frac_tl() } else { 300.0 };
         let rel_gap = |s: &Self| -> f64 {
@@ -39924,8 +39917,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             (cut_z - lp_z).max(0.0) / cut_z.abs().max(lp_z.abs()).max(1.0)
         };
-        // 診断 `ENOMOTO_MIP_RRPERM_DIAG` ([`super::rrperm`])
-        self.rrperm_diag(round);
         // `h`: 軽いヒューリスティクスの束 (乱択丸めを含む、`r` の一般化)
         if v.contains('h') {
             self.objprobe_heur_bundle(round, tl);
@@ -39963,8 +39954,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
         {
             self.objprobe_rr(round);
         }
-        // 試作 `ENOMOTO_MIP_RRPERM` ([`super::rrperm`]): 並びに頼らない順の乱択丸めを、見合う間だけ
-        self.rrperm_round(round);
         // C1: 被約費用による大域的な固定
         let every = tunable!("ENOMOTO_T_MIP_OBJPROBE_EVERY", 1usize, usize).max(1);
         let budget = tunable!("ENOMOTO_T_MIP_OBJPROBE_TIME_FRAC", 0.1, f64) * tl;
