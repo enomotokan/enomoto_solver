@@ -65,6 +65,24 @@ fn lp_touch_mode() -> u8 {
     *V.get_or_init(|| if tickfill('l') { 2 } else { crate::mip::tkscan::on2() as u8 })
 }
 
+/// `ENOMOTO_MIP_TICKFILL` の `y` (試作、既定に入れない。analysis/heurbudget_20261227 の 5 節): 疎な道で、していない仕事を数えない
+pub fn sparse_true() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| tickfill('y'))
+}
+
+/// `ENOMOTO_MIP_TICKFILL` の `z` (試作、既定に入れない。analysis/heurbudget_20261227 の 5 節): 手間の二重数えを引き戻す
+pub fn untwice() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| tickfill('z'))
+}
+
+/// [`sparse_true`]・[`untwice`] のとき、先に足した部分 `k` の手間 `n` を引き戻す (足した直後、同じスレッドで呼ぶこと)
+#[inline]
+pub fn refund(k: usize, n: u64) {
+    RAW.with(|r| r[k].set(r[k].get().wrapping_sub(n)));
+}
+
 /// 触った数を `n` 足す (診断 `ENOMOTO_MIP_TKSCAN=2` か [`tickfill`] の `l` のときだけ)。`l` なら [`LP`] にも足す (新しい重みはない)
 #[inline]
 pub fn lp_touch(k: usize, n: usize) {
@@ -74,6 +92,10 @@ pub fn lp_touch(k: usize, n: usize) {
         if md > 1 {
             add(LP, n as u64);
         }
+    }
+    if k == LT_ROW && md < 2 && sparse_true() {
+        // 反復ごとの「行の数」の代わりに、実際に見た行を数える
+        add(LP, n as u64);
     }
 }
 
@@ -371,6 +393,10 @@ pub fn submip_ticks(c: char) -> bool {
 ///   P58 と重い 5 問の 63 問中 30 問で変わる (PRELCG の回の予算など)。前処理の後の大きさは 63 問とも同じ
 /// - `l` (試作、既定に入れない。analysis/ticksec_20261225): 双対単体法の、価格付けの後の列の走査 (比のテスト・被約費用の更新)・行の走査・
 ///   残差の確かめと作り直し・求解ごとの用意で触った数を LP の手間に足す ([`lp_touch`])
+/// - `y` (試作、既定に入れない。analysis/heurbudget_20261227 の 5 節): 双対単体法の疎な道 (超疎の `U`・`U^T`・`L^T` 段、疎な `R` 段、
+///   右辺 0 で省いた求解) で、密な道と同じ数 (行の数 m・`R` の全部の非零) の代わりに、実際に触った数だけを足す。1 反復ごとの m も、
+///   見た行の数に替える。重みは変えない。再分解の時計 (`FtLu` の `tick`) は変えない
+/// - `z` (試作、既定に入れない。同じ 5 節): 超疎の `U` 段を試さずに全走査へ回るときの、m の二重数え (4 か所) を引き戻す
 pub fn tickfill(c: char) -> bool {
     env_def!("ENOMOTO_MIP_TICKFILL", "csd").is_some_and(|v| v.contains(c) || v.contains('1'))
 }

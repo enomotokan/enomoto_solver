@@ -16,6 +16,7 @@ def show(name, t, ps):
     print(f'{t} {name}: {len(ps)} 組 比 {e(w):.3f} [{b[100]:.3f}, {b[3899]:.3f}]')
     return g
 for t in sys.argv[1:]:
+    show("q1〜q3 (noswot を除く)", t, [p for p, u in T if u == t and "__" in p and not p.startswith("noswot") and T[p, t][1] == T[p, "n0"][1] == "optimal"])
     A = [p for p, u in T if u == t and (p, 'n0') in T]; ok = lambda p, u: T[p, u][1] == 'optimal'
     P = [p for p in A if ok(p, t) and ok(p, 'n0')]
     print(t, '解けた', sum(ok(p, 'n0') for p in A), '→', sum(ok(p, t) for p in A), '値の違い', [p for p in P if abs(T[p, t][2] - T[p, 'n0'][2]) > 1e-6 * max(1, abs(T[p, 'n0'][2]))])
