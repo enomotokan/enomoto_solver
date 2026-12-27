@@ -10214,6 +10214,9 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
     lp.set_lost(params.lost_cols, params.lost_nnz);
     // 試作 `ENOMOTO_MIP_OBJUB` ([`super::objub`]): 目的の列の境界に入れた解の値を LP から外す
     let objub_hide = if params.submip || !super::objub::on() { None } else { super::objub::lp_hide(p, params.cutoff) };
+    // 打ち切り値で外せないときは、LP に入れた境界 (始めの伝播の後) のまま据える。問題の境界に戻すと LP が緩み、際どく実行不能な問題 (dell) で
+    // 根の LP の判定が割れる
+    let objub_hide = objub_hide.map(|(j, up, v)| (j, up, if v.is_infinite() && params.cutoff.is_infinite() { if up { dom.up[j] } else { dom.lo[j] } } else { v }));
     if let Some(h) = objub_hide {
         lp.hide_bound(h);
         if params.verbose {
