@@ -380,3 +380,13 @@ BESTGUARD は先の「元の問題で確かめた良い点」と食い違うの�
 
 **直しの案 (許容を広げない)**: `best_guard` が「最適」を「結論なし」に替える前に、控えた点 `xb` を今より厳しい許容 (例: 1e-9) でも確かめ、
 通らなければ `xb` を捨てて返す結果をそのままにする (「その点を捨てて続ける」)。許容は狭める向きだけ。
+
+### 9034706: 今日の直し ROWERR_LOGIC の副作用 (訂正: 前の節で「前からある」と書いたが、ENOMOTO_T_ROWERR_LOGIC は c92e112656、2026-12-27 で 0.3.6 の後)
+
+ログ (logs_wide/n9034706_1T_seed0_3a27.log.gz) の流れ:
+1. 前処理の途中の解 548685.47865 (正しい値) が元の問題で実行可能 (`PRECHAIN L: the best solution found in the presolve … is feasible in the original problem`)。
+2. `ROWCLEAN: dropped 2 of 3 rows implied by the column bounds` → `COMPSPLIT: 2 of 3 components to solve have no rows, solved directly`。
+3. 成分ごとの解を合わせた点が前処理の後の問題で許容 1e-6 を破る: `COMPSPLIT: the combined solution is infeasible in the presolved problem (dropped)` (`src/mip/compsplit.rs` 1035 行)。状態を NotSolved にし、
+   手持ちの正しい解は使わずに `solve returned NotSolved`。
+`ENOMOTO_T_ROWERR_LOGIC=0` で 1T・4T とも正答 (wstage_fix_JJTM.jsonl)。行の誤差を読むと、ROWCLEAN が「列の境界から成り立つ」とみる行が増え、落とした行を合わせた点が破る形に見える。
+COMPSPLIT・ROWCLEAN は 0.3.6 にもある。
