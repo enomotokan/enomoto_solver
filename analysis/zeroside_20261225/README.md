@@ -23,7 +23,7 @@
 
 ## 3. 確かめ
 
-- **`zeroside_default.patch` = 1T だけ既定で入にする版** (src と docs、土台 5d00a15ef8、既定化の承認 2026-12-27)。環境変数なしで 1T は `=1` と同じ解の列、4T では始まらない (`res_defon.jsonl`)。
+- **既定化は済み (HEAD5 が 8578af885e で push、2026-12-27)。** `zeroside_default.patch` がその patch (src と docs、土台 5d00a15ef8。cargo test 6 通り・fuzz 22 本×4 通り・専用 fuzz・既定の一致が全部通過)。環境変数なしで 1T は `=1` と同じ解の列、4T では始まらない (`res_defon.jsonl`)。
 - `zeroside_v3_off.patch` = 既定は切の版 3 (土台 b88bf211f8)。4〜5 節の計測と再現は 88267075d3、6 節は b88bf211f8 の上のもの。
 - `checks.txt`: cargo test 5 組 失敗 0、fuzz 一式 20 本 × 3 通り (最初の土台では 19 本) 不一致 0、専用 fuzz 300 問 × 4 通り 不一致 0、切の既定は 6 問とも一致。
 - 1T の再現 (`det.jsonl`): csched007 種 3・csched008・germanrr・neos-1354092 種 1 を 6 回ずつ。解の出方と子の終わり方が全部同じ。
