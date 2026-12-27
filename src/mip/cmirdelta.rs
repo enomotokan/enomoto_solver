@@ -65,12 +65,20 @@ static GAIN_LOG_MICRO: AtomicU64 = AtomicU64::new(0);
 static WINS_NOOLD: AtomicU64 = AtomicU64::new(0);
 static WIN_KIND: [AtomicU64; 3] = [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)];
 static TIME_NS: AtomicU64 = AtomicU64::new(0);
+/// この求解で使った時間 (ナノ秒。上限 `ENOMOTO_T_CMIRDELTA_SECS` の判定に使う)。プロセスの累計で判定すると、続けて解いた合計が上限を超えた後の
+/// 求解だけ新しい δ を作らず、道筋が前に解いた問題に依っていた (analysis/crosssolve_20261227)
+static SPENT: crate::solve_id::PerSolve<u64> = crate::solve_id::PerSolve::new();
+
+fn spend(ns: u64) {
+    TIME_NS.fetch_add(ns, Ordering::Relaxed);
+    SPENT.update(|v| v.unwrap_or(0) + ns);
+}
 static CAND_NEW: AtomicU64 = AtomicU64::new(0);
 static CHOSEN_ALL: AtomicU64 = AtomicU64::new(0);
 static CHOSEN_NEW: AtomicU64 = AtomicU64::new(0);
 static EFF_ALL_MICRO: AtomicU64 = AtomicU64::new(0);
 static EFF_NEW_MICRO: AtomicU64 = AtomicU64::new(0);
-/// 集計の数 (`TIME_NS` は時間の上限の判定に使う) の写し。カットの値の影 ([`super::dyncount_cuts`]) の前後で戻す
+/// 集計の数 の写し。カットの値の影 ([`super::dyncount_cuts`]) の前後で戻す
 pub(crate) fn counters() -> [&'static AtomicU64; 10] {
     [&CALLS, &CALLS_NEW, &NEW_DELTAS, &WINS, &GAIN_LOG_MICRO, &WINS_NOOLD, &WIN_KIND[0], &WIN_KIND[1], &WIN_KIND[2], &TIME_NS]
 }
@@ -183,7 +191,7 @@ pub(crate) fn extra_is_empty(best_old: Option<f64>) -> bool {
     if m & 8 != 0 && best_old.is_none() {
         return true;
     }
-    TIME_NS.load(Ordering::Relaxed) as f64 > tunable!("ENOMOTO_T_CMIRDELTA_SECS", 20.0, f64) * 1e9
+    SPENT.get().unwrap_or(0) as f64 > tunable!("ENOMOTO_T_CMIRDELTA_SECS", 20.0, f64) * 1e9
 }
 
 pub(crate) fn extra_deltas(ints: impl Iterator<Item = (f64, f64, f64)>, existing: &[f64], best_old: Option<f64>) -> Vec<(f64, usize)> {
@@ -196,7 +204,7 @@ pub(crate) fn extra_deltas(ints: impl Iterator<Item = (f64, f64, f64)>, existing
         return narrow_deltas(ints, existing, best_old);
     }
     let budget = tunable!("ENOMOTO_T_CMIRDELTA_SECS", 20.0, f64);
-    if TIME_NS.load(Ordering::Relaxed) as f64 > budget * 1e9 {
+    if SPENT.get().unwrap_or(0) as f64 > budget * 1e9 {
         return out;
     }
     let t0 = std::time::Instant::now();
@@ -221,7 +229,7 @@ pub(crate) fn extra_deltas(ints: impl Iterator<Item = (f64, f64, f64)>, existing
         }
     }
     if vals.len() < 2 {
-        TIME_NS.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+        spend(t0.elapsed().as_nanos() as u64);
         return out;
     }
     // 基準: 内側の列の係数 (最大 2 つ)。なければ最大の係数
@@ -279,7 +287,7 @@ pub(crate) fn extra_deltas(ints: impl Iterator<Item = (f64, f64, f64)>, existing
         NEW_DELTAS.fetch_add(out.len() as u64, Ordering::Relaxed);
     }
     let el = t0.elapsed().as_nanos() as u64;
-    TIME_NS.fetch_add(el, Ordering::Relaxed);
+    spend(el);
     out
 }
 
@@ -294,7 +302,7 @@ fn narrow_deltas(ints: impl Iterator<Item = (f64, f64, f64)>, existing: &[f64], 
         return out;
     };
     let budget = tunable!("ENOMOTO_T_CMIRDELTA_SECS", 20.0, f64);
-    if TIME_NS.load(Ordering::Relaxed) as f64 > budget * 1e9 {
+    if SPENT.get().unwrap_or(0) as f64 > budget * 1e9 {
         return out;
     }
     let t0 = std::time::Instant::now();
@@ -314,7 +322,7 @@ fn narrow_deltas(ints: impl Iterator<Item = (f64, f64, f64)>, existing: &[f64], 
             CALLS_NEW.fetch_add(1, Ordering::Relaxed);
             NEW_DELTAS.fetch_add(out.len() as u64, Ordering::Relaxed);
         }
-        TIME_NS.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+        spend(t0.elapsed().as_nanos() as u64);
         out
     };
     if !misaligned {
