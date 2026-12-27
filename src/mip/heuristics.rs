@@ -3923,7 +3923,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let p = self.p;
         let mut lo = self.dom.lo.clone();
         let mut up = self.dom.up.clone();
-        let (mut nint, mut nfix) = (0usize, 0usize);
+        let (mut nint, mut nfix) = (p.lost_int, p.lost_int);
         for j in 0..p.n {
             if !p.is_int[j] {
                 continue;
@@ -4120,7 +4120,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
             return self.rins_highs(x, fixes);
         }
         let fill = env_str!("ENOMOTO_MIP_RINS_NO_FILL").is_none() && (self.nodes <= 1 || env_str!("ENOMOTO_MIP_RINS_FILL_TREE").is_some());
-        if (fixes.len() as f64) < 0.5 * nint as f64 {
+        // 前もって落とした固定列 (`ENOMOTO_MIP_FINALDROP`) は一致した列に数える
+        let (nint, lost) = (nint + p.lost_int, p.lost_int);
+        if ((fixes.len() + lost) as f64) < 0.5 * nint as f64 {
             if !fill {
                 return false;
             }
@@ -4131,7 +4133,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 .collect();
             extra.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
             fixes.sort_by_key(|&(_, v, _)| (v == 0.0) as u8);
-            for &(_, j) in extra.iter().take(want.saturating_sub(fixes.len())) {
+            for &(_, j) in extra.iter().take(want.saturating_sub(fixes.len() + lost)) {
                 fixes.push((j, inc[j], inc[j]));
             }
             let (lo, up, _) = self.propagated_fixings(&fixes);
@@ -4142,7 +4144,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.shuffle_fixes(&mut fixes);
             let (lo, up, fr) = self.capped_fixings(&fixes, target);
             if self.params.verbose && self.nodes <= 1 {
-                eprintln!("MIP:   RINS (capped): fixing rate {fr:.2} (target {target:.2}, agreeing {:.2})", fixes.len() as f64 / nint as f64);
+                eprintln!("MIP:   RINS (capped): fixing rate {fr:.2} (target {target:.2}, agreeing {:.2})", (fixes.len() + lost) as f64 / nint as f64);
             }
             self.submip_fix_rate = Some(fr);
             return self.solve_submip(lo, up, 500);
@@ -4738,7 +4740,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let (lo, up) = (self.dom.lo.clone(), self.dom.up.clone());
         self.dom.backtrack_to(p, pos);
         // 伝播の後に自由に残る列 (整数・連続とも) の割合 (`ENOMOTO_MIP_P2RRC` の判定と、その洗い出しのログ用)
-        let free = (0..p.n).filter(|&j| lo[j] < up[j]).count() as f64 / p.n.max(1) as f64;
+        let free = (0..p.n).filter(|&j| lo[j] < up[j]).count() as f64 / p.n_full().max(1) as f64;
         if self.params.verbose && self.nodes <= 1 {
             eprintln!("MIP:   root reduced cost: {} lurking bounds, fixing rate {fr:.2}, free columns {free:.4}", lurking.len());
         }

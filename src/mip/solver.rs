@@ -10262,6 +10262,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
     let mut lp = lp;
     // 試作 `ENOMOTO_MIP_FINALDROP`: LP の中の列の数・大きさで決まる線を、固定列を落とす前に合わせる
     lp.set_lost(params.lost_cols, params.lost_nnz);
+    lp.set_col_tags(p.col_tags.clone());
     // 試作 `ENOMOTO_MIP_OBJUB` ([`super::objub`]): 目的の列の境界に入れた解の値を LP から外す
     let objub_hide = if params.submip || !super::objub::on() { None } else { super::objub::lp_hide(p, params.cutoff) };
     // 打ち切り値で外せないときは、LP に入れた境界 (始めの伝播の後) のまま据える。問題の境界に戻すと LP が緩み、際どく実行不能な問題 (dell) で
@@ -12301,6 +12302,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let (clo, cup): (Vec<f64>, Vec<f64>) = (0..n).map(|j| self.lp.col_bounds(j)).unzip();
         let mut fresh = L::new(&clo, &cup, &self.lp.costs(), &rows, &rlo, &rup);
         fresh.set_lost(self.params.lost_cols, self.params.lost_nnz);
+        fresh.set_col_tags(self.p.col_tags.clone());
         let it0 = fresh.total_iterations();
         let st = fresh.solve(&SolveLimits { iteration_limit: lim.iteration_limit, deadline: lim.deadline, ..Default::default() });
         let mut untrusted = false;
@@ -12352,6 +12354,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let (rlo, rup): (Vec<f64>, Vec<f64>) = (0..m).map(|i| self.lp.row_bounds(i)).unzip();
         let mut fresh = L::new(&self.dom.lo, &self.dom.up, &self.lp.costs(), &rows, &rlo, &rup);
         fresh.set_lost(self.params.lost_cols, self.params.lost_nnz);
+        fresh.set_col_tags(self.p.col_tags.clone());
         let it0 = fresh.total_iterations();
         let st = fresh.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
         self.node_iters += fresh.total_iterations() - it0;
@@ -13196,6 +13199,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 free += (self.dom.global_up[j] > self.dom.global_lo[j]) as usize;
             }
         }
+        nint += self.p.lost_int;
         let phi = if nint == 0 { 1.0 } else { free.saturating_sub(extra_fixed) as f64 / nint as f64 };
         g * phi
     }
@@ -38169,7 +38173,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// 衝突解析の上限の長さ。
     /// HiGHS 式の衝突解析での衝突の長さの上限 (HiGHS: 10 長さ > 1000 + 3 整数列数 なら捨てる)。
     fn conflict_max_len_multi(&self) -> usize {
-        conflict_max_len_of(self.p.nint)
+        conflict_max_len_of(self.p.nint_full())
     }
 }
 
@@ -44233,6 +44237,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             super::symbrk::dump(p, &glo, &gup, &gens, sym, self.params.restarts as usize + 1, self.nodes as usize);
         }
         let mut newp = MipProblem::from_rows(glo, gup, p.cost.clone(), p.offset, p.sense_sign, p.is_int.clone(), rows, row_lo, row_up);
+        newp.col_tags = p.col_tags.clone();
+        newp.lost_int = p.lost_int;
         if super::symbrk::on() && !self.params.submip {
             let gens = super::SYM_OF_GENS.with(|t| t.borrow().as_ref().map(|g| (**g).clone())).unwrap_or_default();
             super::symbrk::passed(p, &newp, &gens);
