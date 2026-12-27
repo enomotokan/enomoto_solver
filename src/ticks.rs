@@ -922,6 +922,11 @@ pub fn raise_deadline(to: f64) {
     DEADLINE.with(|d| d.set(d.get().max(to)));
 }
 
+/// このスレッドの手間の期限を `to` まで下げる (今の期限より早いときだけ。試作 `ENOMOTO_MIP_NESTHS` の `b`)。
+pub fn lower_deadline(to: f64) {
+    DEADLINE.with(|d| d.set(d.get().min(to)));
+}
+
 /// このスレッドに手間の期限があるか。
 pub fn has_budget() -> bool {
     DEADLINE.with(|d| d.get()).is_finite()
