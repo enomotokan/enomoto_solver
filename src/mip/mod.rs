@@ -4168,6 +4168,9 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     }
     // (成分の求解に渡る問題の境界は、もう伝播が緩めた後のもの。元のデータの端数は一番外でずらしてある)
     let real_frac = if outer && !compsplit::in_child() { problem::split_real_fractions(p) } else { None };
+    // 最後の確かめ ([`final_check`]) は、ずらす前の問題で行う。ずらした問題で確かめると、右辺 5e8 の行で 7e-6 (許容の幅の 5 倍) 破る点を通していた
+    // (fuzz_smallcoef の種 9108829 など。`ENOMOTO_T_FINALCHECK_ORIG=0` で以前の形。analysis/widecoef_20261224 の 56 節)
+    let p_check = if tunable!("ENOMOTO_T_FINALCHECK_ORIG", 1usize, usize) != 0 { p } else { real_frac.as_ref().unwrap_or(p) };
     let p = real_frac.as_ref().unwrap_or(p);
     let t0 = std::time::Instant::now();
     let tk_all = outer.then(|| tkscan::span("rest"));
@@ -4366,9 +4369,9 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     // 一番外の求解の終わりで、返す解を元の問題で確かめ直す ([`final_check`])。前処理なしの解き直しの道 (後処理で戻した解が元の問題で
     // 実行不能だったとき) と、前処理で何も縮まなかった道は、返す前に元の問題で確かめていなかった。ここで全部の返り道をまとめて確かめる
     if outer && final_check_on() {
-        pair_raised(p, &mut r, params.chain_id);
+        pair_raised(p_check, &mut r, params.chain_id);
         let z = r.objective.unwrap_or(0.0);
-        final_check(p, &mut r, proof_tol(gaps, z));
+        final_check(p_check, &mut r, proof_tol(gaps, z));
     }
     r
 }
@@ -7378,6 +7381,8 @@ thread_local! {
     static PROBE_EQUIV: std::cell::RefCell<Vec<(usize, usize, bool)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// 同値な列による前処理のかけ直しの深さ。
     static PROBE_EQUIV_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// 試作 `ENOMOTO_MIP_PREGD` の `e` ([`prr_early_return`]): 代入のかけ直しの間、プロービングをしない
+    static EQUIV_NOPROBE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// [`tighten_coefficients`] が許容誤差の範囲で冗長として縮めなかった係数の数 (ログ用)
     static COEF_TIGHTEN_SKIPPED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// 再スタート後の求解の前処理の間か ([`probe`] の `ENOMOTO_MIP_PROBE_EQUIV2_RESTART` などの判定)
@@ -10816,10 +10821,6 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
         symkeep::stage(&format!("presolve call (depth {depth}{})", if restart_presolve_now() { ", restart" } else { "" }), p);
     }
     use crate::params::simplex::{PRESOLVE_ROUNDS, PROPAGATION_PASSES, ROWSINGLETON_COLSINGLETON_INNER_ROUNDS};
-    // 試作 `ENOMOTO_MIP_PRBORD` の `h` ([`prbord`]): 探りの数えは 1 回の前処理 (かけ直しを含む) の間だけ持つ
-    if depth == 0 && !submip && !PRESOLVE_IN_SUBMIP.with(|f| f.get()) {
-        prbord::reset_h();
-    }
     // 前処理の期限・止めの合図を過ぎていれば、前処理を (かけ直しも) 始めない。`None` は「変化なし」で、呼び手は今の問題をそのまま使う
     // (かけ直しは毎回核の前処理とプロービングを最初からやり直すので、期限の後に始めると長く越えていた。analysis/hybrid_20261202 35 節)
     if presolve_stop() {
@@ -11355,7 +11356,7 @@ fn presolve_mip_depth(p: &MipProblem, verbose: bool, submip: bool, lp_probe_secs
     }
     // `ENOMOTO_MIP_DOMCOL_NOPROBE2` (2026-11-18 から既定、`=0` で止める): `ENOMOTO_MIP_DOMCOL` の固定の後のかけ直しではプロービングをしない。プロービングは
     // 固定の前に済んでいて、air03 では 2297 列の固定の後のかけ直しで 2.8 秒のプロービングをやり直し (固定 0)、4.5 → 6.8 秒になっていた
-    let skip_probe2 = DOMCOL_REPRESOLVING.with(|f| f.get()) && env_def!("ENOMOTO_MIP_DOMCOL_NOPROBE2", "1").is_some();
+    let skip_probe2 = (DOMCOL_REPRESOLVING.with(|f| f.get()) && env_def!("ENOMOTO_MIP_DOMCOL_NOPROBE2", "1").is_some()) || EQUIV_NOPROBE.with(|f| f.get());
     if env_str!("ENOMOTO_MIP_NO_PROBING").is_none() && !skip_probe2 {
         match pre_staged("probe", &mut prob, |q| probe(q, verbose, submip)) {
             Some(false) => return searched_infeasible(submip),
@@ -12325,6 +12326,10 @@ fn substitute_probe_equiv(prob: &MipProblem, mut postsolve: Vec<crate::presolve:
         match r {
             Some(Presolved::Infeasible) => return Ok(Presolved::Infeasible),
             Some(Presolved::Reduced { prob: prob2, postsolve: post2, scaling: sc2 }) if sc2.d.iter().chain(&scaling.d).all(|&d| d == 1.0) => {
+                let mut prob2 = prob2;
+                if EQUIV_NOPROBE.with(|f| f.get()) {
+                    carry_probe_knowledge(prob, &equiv, &post2, &mut prob2, verbose);
+                }
                 postsolve.extend(post2);
                 return Ok(Presolved::Reduced { prob: prob2, postsolve, scaling });
             }
@@ -12332,6 +12337,79 @@ fn substitute_probe_equiv(prob: &MipProblem, mut postsolve: Vec<crate::presolve:
         }
     }
     Err((postsolve, scaling))
+}
+
+/// 試作 `ENOMOTO_MIP_PREGD` の `e`: 同値な組 `equiv` を代入した後の問題 `q` (後処理 `post`) に、代入の前の問題 `p` のプロービングの組と片側の含意を引き継ぐ。
+/// `q` の解は `post` で `p` の解に戻り、後処理の段が触れない列の値はそのままなので、触れない列どうしの組・含意は `q` でも正しい。
+/// 代入で消えた列の文字は、同値な列のうち残ったものの文字に読み替える (同値は `p` の解の全部で成り立つ)
+fn carry_probe_knowledge(p: &MipProblem, equiv: &[(usize, usize, bool)], post: &[crate::presolve::PostsolveStep], q: &mut MipProblem, verbose: bool) {
+    let mut same = vec![true; q.n];
+    for j in post.iter().flat_map(|s| s.cols()) {
+        same[j] = false;
+    }
+    let bin = |j: usize| same[j] && q.is_int[j] && q.col_lo[j] == 0.0 && q.col_up[j] == 1.0;
+    // 同値な列の組 (根からの符号つきの木)。`up[j] = (親, 反転か)`
+    let mut up: Vec<(usize, bool)> = (0..p.n).map(|j| (j, false)).collect();
+    fn find(up: &mut [(usize, bool)], j: usize) -> (usize, bool) {
+        let (mut r, mut s) = (j, false);
+        while up[r].0 != r {
+            let (a, t) = up[r];
+            (r, s) = (a, s ^ t);
+        }
+        // 経路を縮める
+        let (mut x, mut sx) = (j, s);
+        while up[x].0 != x {
+            let (a, t) = up[x];
+            up[x] = (r, sx);
+            (x, sx) = (a, sx ^ t);
+        }
+        (r, s)
+    }
+    for &(j, k, neg) in equiv {
+        let ((a, s), (b, t)) = (find(&mut up, j), find(&mut up, k));
+        if a != b {
+            up[b] = (a, s ^ t ^ neg);
+        }
+    }
+    // 組ごとに残った列 (番号の小さいもの): 根の値 = 列の値 (反転なら 1 - 値)
+    let mut rep: Vec<Option<(usize, bool)>> = vec![None; p.n];
+    let root: Vec<(usize, bool)> = (0..p.n).map(|j| find(&mut up, j)).collect();
+    for j in (0..p.n).filter(|&j| bin(j)) {
+        rep[root[j].0].get_or_insert((j, root[j].1));
+    }
+    // 文字 (`2j` は x_j = 1、`2j + 1` は x_j = 0) の読み替え
+    let lit = |l: u32| -> Option<u32> {
+        let j = (l / 2) as usize;
+        if bin(j) {
+            return Some(l);
+        }
+        let (r, s) = root[j];
+        rep[r].map(|(k, t)| 2 * k as u32 + ((l & 1) ^ (s ^ t) as u32))
+    };
+    let mut e: Vec<(u32, u32)> = p.conflict_edges.iter().filter_map(|&(a, b)| Some((lit(a)?, lit(b)?))).filter(|&(a, b)| a / 2 != b / 2).map(|(a, b)| (a.min(b), a.max(b))).collect();
+    e.sort_unstable();
+    e.dedup();
+    e.shrink_to_fit();
+    let mut im: Vec<(u32, bool, u32, bool, f64)> = p
+        .implied_bounds
+        .iter()
+        .filter(|&&(_, _, k, _, _)| same[k as usize] && q.col_lo[k as usize] < q.col_up[k as usize])
+        .filter_map(|&(j, v, k, u, b)| lit(2 * j + !v as u32).map(|l| (l / 2, l & 1 == 0, k, u, b)))
+        .filter(|&(j, _, k, _, _)| j != k)
+        .collect();
+    im.sort_by(|a, b| (a.0, a.1, a.2, a.3).cmp(&(b.0, b.1, b.2, b.3)));
+    im.dedup_by(|x, e| {
+        let eq = (x.0, x.1, x.2, x.3) == (e.0, e.1, e.2, e.3);
+        if eq {
+            e.4 = if e.3 { e.4.min(x.4) } else { e.4.max(x.4) };
+        }
+        eq
+    });
+    if verbose {
+        eprintln!("MIP: presolve: {} equivalent pairs substituted without probing again: {} of {} pairs, {} of {} implied bounds kept (ENOMOTO_MIP_PREGD e)", equiv.len(), e.len(), p.conflict_edges.len(), im.len(), p.implied_bounds.len());
+    }
+    q.conflict_edges = e;
+    q.implied_bounds = im;
 }
 
 /// 締め付けでの前処理のかけ直しの形 (`ENOMOTO_MIP_PRR_TIGHT` の値)。既定は `o` (締め付けだけで固定の無い周にだけ使う。
@@ -12428,11 +12506,16 @@ fn prr_tight_gain(prev: &(Vec<f64>, Vec<f64>, usize, usize), p: &MipProblem) -> 
 /// かけ直しの判定で早く戻り、組を代入しないまま次のプロービングで消していた (rocI-4-11 を `ENOMOTO_MIP_TREE2_INTAGG=1` で解くと最後の 90 組が残り、
 /// HiGHS の前処理をかけると 1132 -> 1055 列になる)
 fn prr_early_return(prob: MipProblem, postsolve: Vec<crate::presolve::PostsolveStep>, scaling: crate::presolve::scaling::Scaling, verbose: bool, submip: bool) -> Option<Presolved> {
-    if pregd('d') && PROBE_EQUIV.with(|e| !e.borrow().is_empty()) {
+    if (pregd('d') || pregd('e')) && PROBE_EQUIV.with(|e| !e.borrow().is_empty()) {
         if verbose {
             eprintln!("MIP: presolve again after probing: substituting {} equivalent pairs before returning (ENOMOTO_MIP_PREGD d)", PROBE_EQUIV.with(|e| e.borrow().len()));
         }
-        return match substitute_probe_equiv(&prob, postsolve, scaling, verbose, submip) {
+        // 試作の `e` (analysis/pregdtime_20261227): ここへ来たのは「もうプロービングしない」と決めたからなので、代入のかけ直しの中でもしない
+        // (`d` は中でまたプロービングし、piperout-08 では 5 回・5.5e9 ticks で 26 列しか減らない)
+        let prev = EQUIV_NOPROBE.with(|f| f.replace(pregd('e')));
+        let r = substitute_probe_equiv(&prob, postsolve, scaling, verbose, submip);
+        EQUIV_NOPROBE.with(|f| f.set(prev));
+        return match r {
             Ok(r) => Some(r),
             Err((postsolve, scaling)) => Some(Presolved::Reduced { prob, postsolve, scaling }),
         };
@@ -15885,7 +15968,7 @@ fn dominated_binary_fixings(prob: &MipProblem) -> Vec<(usize, f64)> {
 
 /// `ENOMOTO_MIP_PREGD` (analysis/pregd_20261128) の形の文字 `c` が入っているか。既定は `pg` (2026-11-28 に既定にした。P で 1 スレッド 0.988・
 /// 4 スレッド 0.989、nw04 0.45〜0.53、seymour1 335 -> 167 秒、supportcase7 349 -> 235 秒)。`0`・`off` で使わない (前の形)。値を与えると既定を置き換える
-/// (`d` は試作で既定オフ。`pg` と合わせるには `pgd`)
+/// (`d` は試作で既定オフ。`pg` と合わせるには `pgd`。`e` は `d` のうちかけ直しの中でプロービングをしない形、これも試作)
 fn pregd(c: char) -> bool {
     env_def!("ENOMOTO_MIP_PREGD", "pg").is_some_and(|v| v.contains(c))
 }

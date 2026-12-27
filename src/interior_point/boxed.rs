@@ -91,70 +91,6 @@ fn fraction_to_boundary(v: &[f64], dv: &[f64]) -> f64 {
     a.clamp(0.0, 1.0)
 }
 
-// IPX (HiGHS 1.16.1、ipx_internal.h 51-55) の centring の既定値: 歩数・中心とみなす比・受け入れる比の伸び・歩幅の縮め
-const IPX_CENTRING_STEPS: usize = 5;
-const IPX_CENTRING_TOL: f64 = 100.0;
-const IPX_CENTRING_REDUCTION: f64 = 1.5;
-const IPX_CENTRING_SCALE: f64 = 0.5;
-
-thread_local! {
-    static CENTRING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    static CENTRING_STAT: std::cell::Cell<(usize, f64, f64, usize)> = const { std::cell::Cell::new((0, 0.0, 0.0, 0)) };
-}
-
-/// 試作 `ENOMOTO_MIP_CENTRALLS` の `r` (analysis/centralls_20261227): `on` なら、`f` の中のこのスレッドの費用 0 の内点法の後に IPX の centring の
-/// 写しを回す。戻り値の 2 つ目は (歩数, 前の max(sz)/min(sz), 後の比, μ の 0.1〜10 倍を外れた積の数)
-pub fn with_centring<R>(on: bool, f: impl FnOnce() -> R) -> (R, (usize, f64, f64, usize)) {
-    let prev = CENTRING.with(|c| c.replace(on));
-    CENTRING_STAT.with(|c| c.set((0, 0.0, 0.0, 0)));
-    let r = f();
-    CENTRING.with(|c| c.set(prev));
-    (r, CENTRING_STAT.with(|c| c.get()))
-}
-
-/// IPX の `AssessCentrality`: 相補積の最大 ÷ 最小 (どちらも μ を含める) と、[0.1 μ, 10 μ] を外れた積の数
-fn centrality(sl: &[f64], zl: &[f64], su: &[f64], zu: &[f64], mu: f64) -> (f64, usize) {
-    let (mut mn, mut mx, mut bad) = (mu, mu, 0usize);
-    for (s, z) in sl.iter().zip(zl).chain(su.iter().zip(zu)) {
-        let v = s * z;
-        bad += (v < 0.1 * mu || v > 10.0 * mu) as usize;
-        mn = mn.min(v);
-        mx = mx.max(v);
-    }
-    (if mn > 0.0 { mx / mn } else { f64::INFINITY }, bad)
-}
-
-/// IPX の `StepSizes` (Mehrotra の歩幅、γ_f = 0.9)
-fn ipx_step_sizes(lo: &Side, up: &Side) -> (f64, f64) {
-    // 境界までの歩幅 (1 を上限) と、止めた成分 (側, 番号)
-    let to_bnd = |prim: bool| {
-        let (mut a, mut blk) = (1.0f64, None);
-        for (q, sd) in [lo, up].into_iter().enumerate() {
-            let (v, dv) = if prim { (&sd.s, &sd.ds) } else { (&sd.z, &sd.dz) };
-            for k in 0..v.len() {
-                if v[k] + a * dv[k] < 0.0 {
-                    a = (-v[k] / dv[k]).max(0.0);
-                    blk = Some((q, k));
-                }
-            }
-        }
-        (a, blk)
-    };
-    let ((maxp, bp), (maxd, bd)) = (to_bnd(true), to_bnd(false));
-    let sides = [lo, up];
-    let nb = (lo.len() + up.len()).max(1) as f64;
-    let mufull = sides.iter().map(|sd| (0..sd.len()).map(|k| (sd.s[k] + maxp * sd.ds[k]) * (sd.z[k] + maxd * sd.dz[k])).sum::<f64>()).sum::<f64>() / nb * (1.0 - 0.9);
-    let ap = bp.map_or(1.0, |(q, k)| {
-        let sd = sides[q];
-        ((sd.s[k] - mufull / (sd.z[k] + maxd * sd.dz[k])) / -sd.ds[k]).max(0.9 * maxp).min(1.0)
-    });
-    let ad = bd.map_or(1.0, |(q, k)| {
-        let sd = sides[q];
-        ((sd.z[k] - mufull / (sd.s[k] + maxp * sd.ds[k])) / -sd.dz[k]).max(0.9 * maxd).min(1.0)
-    });
-    (ap, ad)
-}
-
 /// 境界 1 種類 (下限側または上限側) の内点法の変数。`idx[k]` が対象の列、`bnd[k]` がその境界値。
 /// 下限側は `s = x - l`、上限側は `s = u - x` (`G` 行の符号 `sgn` = -1 / +1)。
 struct Side {
@@ -513,8 +449,6 @@ fn solve_box_lp_scaled(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], 
 
     let reg0 = warm.and_then(|w| w.reg0);
     let dual_feasible_known = warm.is_some_and(|w| w.dual_feasible_known);
-    // 試作 `ENOMOTO_MIP_CENTRALLS` の `r` ([`with_centring`]): IPX と同じく、初期点 ([`init_ipx`]) から始め、停止基準に達したらすぐ中心化に入る (高精度化はしない)
-    let centring = dual_feasible_known && CENTRING.with(|c| c.get());
     let reg_init = tunable!("ENOMOTO_T_IPM_REG0", BOX_REG0, f64);
     let mut rho = reg0.unwrap_or(reg_init);
     let mut delta = reg0.unwrap_or(reg_init);
@@ -632,7 +566,7 @@ fn solve_box_lp_scaled(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], 
         // 試験用 `ENOMOTO_T_IPM_INIT_IPX=1`: IPX (HiGHS) の初期点。主は境界に寄せた点からの最小ノルムの修正 (c によらない)、
         // 双対は `Aᵀ y ≈ c` の最小二乗解で別々に作り、それぞれを `1 + 1.5 × (最大の違反)` だけ持ち上げた後、相補積の
         // 平均で水準をそろえる。
-        if centring || tunable!("ENOMOTO_T_IPM_INIT_IPX", 0u8, u8) != 0 {
+        if tunable!("ENOMOTO_T_IPM_INIT_IPX", 0u8, u8) != 0 {
             init_ipx(&mut kkt, a, &at, b, c, l, u, delta, &mut top, &mut mid, &mut rhs, &mut refine_work, &mut x, &mut y, &mut lo, &mut up);
             xi.copy_from_slice(&x);
         }
@@ -748,7 +682,7 @@ fn solve_box_lp_scaled(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], 
     let blowup = tunable!("ENOMOTO_T_IPM_BLOWUP", BOX_BLOWUP, f64);
     let mut noimprove = 0usize;
     // 停止基準の後の高精度化の目標 (停止基準の倍率、既定 1e-3 は第 43〜46 回の比較で決めた。0 で行わない)。
-    let push_f = if centring { 0.0 } else { tunable!("ENOMOTO_T_IPM_PUSH", 1e-3f64, f64) };
+    let push_f = tunable!("ENOMOTO_T_IPM_PUSH", 1e-3f64, f64);
     let gap_obj = tunable!("ENOMOTO_T_IPM_GAP_OBJ", 0u8, u8) != 0;
     let solve_acc = tunable!("ENOMOTO_T_IPM_SOLVE_ACC", 0.0f64, f64);
     let solve_acc_bump = tunable!("ENOMOTO_T_IPM_SOLVE_ACC_BUMP", 100.0f64, f64);
@@ -820,9 +754,7 @@ fn solve_box_lp_scaled(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], 
         let cx = dot(c, &x);
         let by = dot(b, &y);
         let hz: f64 = -dot(&lo.bnd, &lo.z) + dot(&up.bnd, &up.z);
-        // `r` ([`with_centring`]): 費用 0 では双対の目的値が b·y の丸め誤差で 0 にならない (irish-electricity: 相補積の和が 1e-13 台でも差は 2.4e-8 で、
-        // 停止の判定に通らずに回り続けて数値が破綻した) ので、差の代わりに相補積の和で見る
-        let gap = if centring { dot(&lo.s, &lo.z) + dot(&up.s, &up.z) } else { (cx + by + hz).abs() };
+        let gap = (cx + by + hz).abs();
         let gx = x.par_iter().enumerate().with_min_len(PAR_MIN_LEN).filter(|&(j, _)| pos.lo[j] != usize::MAX || pos.up[j] != usize::MAX).map(|(_, v)| v.abs()).reduce(|| 0.0, f64::max);
         let s_inf = norm_inf(&lo.s).max(norm_inf(&up.s));
         let z_inf = norm_inf(&lo.z).max(norm_inf(&up.z));
@@ -1467,73 +1399,6 @@ fn solve_box_lp_scaled(a: &FaerCsr, b: &[f64], c: &[f64], l: &[f64], u: &[f64], 
         iters = it + 1;
     }
 
-    if centring && status == Status::Optimal {
-        // IPX (HiGHS 1.16.1 の ipm.cc 117-192・452-489・548-602) の centring の写し。μ を固定した純粋な中心化の Newton 歩を最大 5 歩。
-        // 費用 0 なので双対 (y, z) は何倍しても双対実行可能: μ = 1 になるよう割っておく (IPX は割らない。式は同じで、正則化 ρ・δ に
-        // 対して Hessian z/s が埋もれないようにするだけ)
-        let nb = (lo.len() + up.len()).max(1) as f64;
-        let mu = (dot(&lo.s, &lo.z) + dot(&up.s, &up.z)) / nb;
-        if mu > 0.0 && mu.is_finite() {
-            y.iter_mut().for_each(|v| *v /= mu);
-            for side in [&mut lo, &mut up] {
-                side.z.iter_mut().for_each(|v| *v /= mu);
-            }
-            let (mut ratio, mut bad) = centrality(&lo.s, &lo.z, &up.s, &up.z, 1.0);
-            let ratio0 = ratio;
-            let mut steps = 0usize;
-            let (zx, zy) = (vec![0.0; n], vec![0.0; p]);
-            while ratio >= IPX_CENTRING_TOL && steps < IPX_CENTRING_STEPS && !crate::cancel::is_cancelled() {
-                lo.update_rz_w(&x, delta);
-                up.update_rz_w(&x, delta);
-                top.iter_mut().enumerate().for_each(|(j, t)| {
-                    *t = rho + if pos.lo[j] != usize::MAX { 1.0 / lo.w[pos.lo[j]] } else { 0.0 } + if pos.up[j] != usize::MAX { 1.0 / up.w[pos.up[j]] } else { 0.0 };
-                });
-                let fac_ok = kkt.factor(&top, delta, &mut mid);
-                if crate::ticks::ipm_work() {
-                    crate::ticks::ipm_add(tunable!("ENOMOTO_T_IPM_TICKS_PER_FLOP", 0.03, f64) * kkt.factor_flops() + 4.0 * a.compute_nnz() as f64);
-                    if crate::ticks::ipm_over() {
-                        break;
-                    }
-                }
-                if !fac_ok {
-                    break;
-                }
-                for side in [&mut lo, &mut up] {
-                    side.r_z.iter_mut().for_each(|v| *v = 0.0);
-                    side.ds_aff.iter_mut().for_each(|v| *v = 0.0);
-                    side.dz_aff.iter_mut().for_each(|v| *v = 0.0);
-                    side.set_rs(true, 1.0);
-                }
-                newton(&mut kkt, a, &at, &top, delta, &zx, &zy, &mut lo, &mut up, &pos, &mut rhs, n, &mut refine_work);
-                if !rhs.iter().all(|v| v.is_finite()) {
-                    break;
-                }
-                let (ap, ad) = ipx_step_sizes(&lo, &up);
-                let (ap, ad) = (ap * IPX_CENTRING_SCALE, ad * IPX_CENTRING_SCALE);
-                lo.set_new(ap, ad);
-                up.set_new(ap, ad);
-                let mu_t = (dot(&lo.s_new, &lo.z_new) + dot(&up.s_new, &up.z_new)) / nb;
-                let (r_t, b_t) = centrality(&lo.s_new, &lo.z_new, &up.s_new, &up.z_new, mu_t);
-                // 受け入れ: 比が前の 1.5 倍を超えないか、外れた積の数が減る
-                if !(r_t < IPX_CENTRING_REDUCTION * ratio || b_t < bad) {
-                    break;
-                }
-                let (dx, dy) = rhs.split_at(n);
-                x.iter_mut().zip(dx).for_each(|(v, d)| *v += ap * d);
-                y.iter_mut().zip(dy).for_each(|(v, d)| *v += ad * d);
-                for side in [&mut lo, &mut up] {
-                    std::mem::swap(&mut side.s, &mut side.s_new);
-                    std::mem::swap(&mut side.z, &mut side.z_new);
-                }
-                (ratio, bad) = (r_t, b_t);
-                steps += 1;
-                if debug {
-                    eprintln!("IPM centring step {steps}: ratio {ratio:.3e} outside {bad} alpha {ap:.3} {ad:.3}");
-                }
-            }
-            CENTRING_STAT.with(|c| c.set((steps, ratio0, ratio, bad)));
-        }
-    }
     if pushing && status != Status::Optimal {
         // 高精度化の途中で止めた: 停止基準を満たした最良の点を最適として返す。
         status = Status::Optimal;
