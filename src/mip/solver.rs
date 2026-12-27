@@ -1137,6 +1137,8 @@ struct LcgHost<'s, 'a, L: MipLp> {
     s: &'s mut Solver<'a, L>,
     /// 連続列の値の初め (葉の LP の始点)
     x0: Vec<f64>,
+    /// 直前の解を [`Solver::try_incumbent`] が断った
+    dropped: bool,
 }
 
 impl<L: MipLp> super::lcg::Host for LcgHost<'_, '_, L> {
@@ -1153,8 +1155,11 @@ impl<L: MipLp> super::lcg::Host for LcgHost<'_, '_, L> {
         if lab.is_empty() {
             INCSRC_TAG.with(|t| t.set("LCG"));
         }
-        let _ = self.s.try_incumbent(x.to_vec());
+        self.dropped = !self.s.try_incumbent(x.to_vec());
         INCSRC_TAG.with(|t| t.set(lab));
+    }
+    fn dropped(&self) -> bool {
+        self.dropped
     }
     /// 整数列を固めた LP で連続列を決める ([`Solver::resolve_continuous`])。実行可能になれば解、そうでなければ確かめられない。
     /// `ENOMOTO_MIP_LCGF` (既定で入、[`lcgf_on`]) なら、まず葉の LP を解き、実行不能なら Farkas の射線から、打ち切り値以上なら双対値から証明の行を作って
@@ -1268,7 +1273,23 @@ impl<L: MipLp> LcgHost<'_, '_, L> {
         let mut x: Vec<f64> = (0..p.n).map(|j| if p.is_int[j] { d.lo[j] } else { self.x0.get(j).copied().unwrap_or(d.lo[j]).clamp(d.lo[j], d.up[j]) }).collect();
         let mut z = p.objective(&x);
         self.s.resolve_continuous(&mut x, &mut z);
-        if p.is_feasible(&x, FEASTOL) {
+        let feas = p.is_feasible(&x, FEASTOL);
+        // ここへ来るのは葉の LP の答えを使えなかったとき (最適点が行の絶対値の確かめに通らない・実行不能の証明が際どい・LP が止まった)。
+        // `resolve_continuous` は良くできなければ渡した点のまま返すので、打ち切り値に届かない点は葉の最良とは限らない。
+        // 連続列をずれの LP で解き直し、良い点が出れば解、出なければ確かめられない葉とする ([`super::lcg::leaf_open`])。
+        // 解き直しの「実行不能」は、値が 1e14 ほどの行では始めの点しだいで誤るので (fuzz_smallcoef 種 1742)、葉を閉じる根拠にしない
+        if super::lcg::leaf_open() && !(feas && p.objective(&x) < self.s.prune_limit()) {
+            let r = if self.s.time_up() { super::Refined::Unknown } else { crate::cancel::with_deadline(self.s.deadline, || super::refine_fixed(p, &x)) };
+            let better = match r {
+                super::Refined::Feas(y) => (p.objective(&y) < self.s.prune_limit()).then_some(y),
+                _ => None,
+            };
+            if env_str!("ENOMOTO_DEBUG_FEASABS").is_some() {
+                eprintln!("FEASABS: LCG leaf without a usable LP answer: point feasible {feas}, refined to a better point {}", better.is_some());
+            }
+            return better.map_or(super::lcg::Leaf::Unknown, super::lcg::Leaf::Feasible);
+        }
+        if feas {
             super::lcg::Leaf::Feasible(x)
         } else {
             super::lcg::Leaf::Unknown
@@ -1292,7 +1313,10 @@ impl<L: MipLp> super::lcg::Host for CoreHost<'_, '_, L> {
             return;
         }
         let n = self.n0.min(x.len());
-        let _ = self.h.s.try_incumbent(x[..n].to_vec());
+        self.h.dropped = !self.h.s.try_incumbent(x[..n].to_vec());
+    }
+    fn dropped(&self) -> bool {
+        self.h.dropped
     }
     fn leaf(&mut self, d: &super::domain::Domain) -> super::lcg::Leaf {
         match self.h.leaf(d) {
@@ -1573,6 +1597,8 @@ pub(super) struct Solver<'a, L: MipLp> {
     pub(super) pc: Pseudocost,
     /// 試作 `ENOMOTO_MIP_DUALSTACK` ([`super::dualstack`]): 列ごとの、いちばん強い双対の根拠
     pub(super) ds: super::dualstack::Store,
+    /// 試作 `ENOMOTO_MIP_RRPERM` ([`super::rrperm`])
+    pub(super) rrperm: super::rrperm::Stat,
     pub(super) incumbent: Option<(f64, Vec<f64>)>,
     pub(super) obj_step: Option<f64>,
     /// 試作 `ENOMOTO_MIP_OBJINT` の `c` ([`ObjLat`]): 目的値の取りうる範囲 `base + k s + [m, M]` と、整数部の列の印 (計算し直しに使う)
@@ -10286,6 +10312,9 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
     lp.set_lost(params.lost_cols, params.lost_nnz);
     // 試作 `ENOMOTO_MIP_OBJUB` ([`super::objub`]): 目的の列の境界に入れた解の値を LP から外す
     let objub_hide = if params.submip || !super::objub::on() { None } else { super::objub::lp_hide(p, params.cutoff) };
+    // 打ち切り値で外せないときは、LP に入れた境界 (始めの伝播の後) のまま据える。問題の境界に戻すと LP が緩み、際どく実行不能な問題 (dell) で
+    // 根の LP の判定が割れる
+    let objub_hide = objub_hide.map(|(j, up, v)| (j, up, if v.is_infinite() && params.cutoff.is_infinite() { if up { dom.up[j] } else { dom.lo[j] } } else { v }));
     if let Some(h) = objub_hide {
         lp.hide_bound(h);
         if params.verbose {
@@ -10537,6 +10566,7 @@ fn solve_with<L: MipLp>(p: &MipProblem, params: MipParams, snap: Option<std::syn
             |sn| sn.pc.clone(),
         ),
         ds: Default::default(),
+        rrperm: Default::default(),
         incumbent: None,
         obj_step,
         obj_lat,
@@ -14996,7 +15026,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let dl = Instant::now() + Duration::from_secs_f64(secs.clamp(0.0, 1e9));
         let deadline = Some(self.deadline.map_or(dl, |d| d.min(dl)));
         let (under, out) = {
-            let mut h = LcgHost { s: self, x0: phase.clone() };
+            let mut h = LcgHost { s: self, x0: phase.clone(), dropped: false };
             eng.solve_under(p, logic.as_mut(), &super::lcg::Params { budget_ticks, deadline, max_len, obj: &obj, phase: Vec::new(), stop: None, max_restarts }, &mut h, assum)
         };
         // 診断 `ENOMOTO_MIP_LCGWASTE`: 学んだ節の履歴
@@ -15827,7 +15857,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let x0 = self.lcg_phase();
         let n0 = r.n0();
         let out = {
-            let mut h = CoreHost { h: LcgHost { s: self, x0 }, n0 };
+            let mut h = CoreHost { h: LcgHost { s: self, x0, dropped: false }, n0 };
             r.pull(&mut h, deadline, max_len, &obj)
         };
         let b = r.bound();
@@ -32512,6 +32542,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             Some(u1) if fix_t => secs.min(u1 + b.hit_secs),
             _ => secs,
         };
+        // 試作 `k` (既定に含めない、analysis/diveint_20261226、HEAD5 の依頼): 1 回の LCG に配る秒を、前の 1 回の秒 × max(2, 直前の窓の
+        // LCG の効率 / 木の効率) までにする。直前の 1 回で何も進めなかったら前の倍まで。木が進まず LCG だけ進んだなら抑えない
+        // (neos5 1T 種 4: 0.01 秒の 1 回の小さな成果で取り分が 0.91 に跳ね、貯え 77.22 秒を一度に渡して木が 75 秒止まった)
+        let secs = if lcgbank_fix('k') && b.first_used.is_some() { secs.min(b.last_used * b.k_ratio.max(2.0)) } else { secs };
         if secs <= 0.0 {
             return false;
         }
@@ -32636,6 +32670,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 if b.e_n > 0.0 && b.e_tt <= 0.0 {
                     b.e_rt += tree_secs;
                 }
+                // 試作 `k`: 直前の窓の LCG の効率 / 木の効率 (次の 1 回の秒の伸びの上限に使う)
+                b.k_ratio = if pl <= 0.0 {
+                    0.0
+                } else if pt <= 0.0 || tree_secs <= 0.0 {
+                    f64::INFINITY
+                } else {
+                    (pl / used.max(f64::MIN_POSITIVE)) / (pt / tree_secs)
+                };
                 b.e_pt += pt;
                 b.e_pl += pl;
                 // `v`: 腕ごとの窓の標本 (成果, 秒)
@@ -38029,7 +38071,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let deadline = Some(Instant::now() + Duration::from_secs_f64(per));
                 let mut sols = 0u64;
                 let (u, out) = {
-                    let mut h = CubeDiagHost { h: LcgHost { s: self, x0: phase }, sols: &mut sols };
+                    let mut h = CubeDiagHost { h: LcgHost { s: self, x0: phase, dropped: false }, sols: &mut sols };
                     e.solve_under(p, logic.as_mut(), &super::lcg::Params { budget_ticks: f64::INFINITY, deadline, max_len, obj: &obj, phase: Vec::new(), stop: None, max_restarts: u64::MAX }, &mut h, assum)
                 };
                 let secs = t0.elapsed().as_secs_f64();
@@ -39829,6 +39871,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             (cut_z - lp_z).max(0.0) / cut_z.abs().max(lp_z.abs()).max(1.0)
         };
+        // 診断 `ENOMOTO_MIP_RRPERM_DIAG` ([`super::rrperm`])
+        self.rrperm_diag(round);
         // `h`: 軽いヒューリスティクスの束 (乱択丸めを含む、`r` の一般化)
         if v.contains('h') {
             self.objprobe_heur_bundle(round, tl);
@@ -39866,6 +39910,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
         {
             self.objprobe_rr(round);
         }
+        // 試作 `ENOMOTO_MIP_RRPERM` ([`super::rrperm`]): 並びに頼らない順の乱択丸めを、見合う間だけ
+        self.rrperm_round(round);
         // C1: 被約費用による大域的な固定
         let every = tunable!("ENOMOTO_T_MIP_OBJPROBE_EVERY", 1usize, usize).max(1);
         let budget = tunable!("ENOMOTO_T_MIP_OBJPROBE_TIME_FRAC", 0.1, f64) * tl;
@@ -44261,19 +44307,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let gens = super::SYM_OF_GENS.with(|t| t.borrow().as_ref().map(|g| (**g).clone())).unwrap_or_default();
             super::symbrk::passed(p, &newp, &gens);
         }
-        if !self.params.submip {
-            super::symcut::dump(p, &newp, self.params.restarts as usize + 1, self.nodes as u64, self.prune_limit().min(self.params.cutoff));
-        }
-        // 試作 `ENOMOTO_MIP_SYMFIXW` ([`super::symcut::widen`]): 木に入る前なら、根の締めを対称性の軌道で広げて渡す
-        if super::symcut::widen_on() && !self.params.submip {
-            let w = super::symcut::widen(p, &mut newp, self.nodes == 0 && self.pool_tid == 0);
-            if self.params.verbose {
-                eprintln!(
-                    "MIP: SYMFIXW: restart {}: {} bounds copied along the orbits ({} integer columns fixed, {} generators, {} crossed)",
-                    self.params.restarts + 1, w.0, w.1, w.2, w.3
-                );
-            }
-        }
         // 試作 `ENOMOTO_MIP_RSTLOOSE` の `i` ([`rstloose`]): プロービングを回すときも含意を渡す (プロービングはそこから足していく)
         if rstloose('i') && !self.params.submip {
             newp.conflict_edges = p.conflict_edges.clone();
@@ -44556,7 +44589,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     let _oc = if params.submip { super::origchk::Guard::none() } else { super::origchk::push_expand(params.chain_id, &df.base, df.keep()) };
                     let _rowerr = crate::presolve::rowerr::Carried::enter(df.rowerr.take());
                     // 試作 `ENOMOTO_MIP_FINALDROP`: 札がなければここで前処理の固定列もまとめて落ちるので、落とした数は持ち越さない
-                    super::solve_problem(&df.q, MipParams { lost_cols: 0, lost_nnz: 0, ..params }, true)
+                    // 試作 `ENOMOTO_MIP_DROPFIXED_CARRY` の `n`: 落とした数を足して、列の数で決まる線 ([`Self::n_line`]) を落とす前と同じにする
+                    let lost = if super::dropmap::keep_lines() { (params.lost_cols + (q.n - df.q.n), params.lost_nnz + q.nnz.saturating_sub(df.q.nnz)) } else { (0, 0) };
+                    super::solve_problem(&df.q, MipParams { lost_cols: lost.0, lost_nnz: lost.1, ..params }, true)
                 };
                 df.expand(r)
             }
@@ -44567,10 +44602,6 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if let Some((_, x)) = self.incumbent.as_ref().filter(|(_, x)| x.len() == newp.n) {
                 super::rstinc_diag(&newp, x, params.cutoff, "restart problem");
             }
-        }
-        // 試作 `ENOMOTO_MIP_SYMCUT` ([`super::symcut`]): 木に入る前なら、渡すカットに関係なく生成元を確かめられるようにする
-        if !self.params.submip {
-            super::symcut::arm(p, self.nodes == 0 && self.pool_tid == 0);
         }
         let mut r = solve_child(&newp, params);
         // `ENOMOTO_MIP_RESTART_LPFAIL_NOCUTS` (既定): 再スタートの後の根の LP が解けずに諦めたら、持ち込んだカットの行を除いて解き直す

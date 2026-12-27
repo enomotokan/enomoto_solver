@@ -181,3 +181,6 @@ peg-solitaire-a3 は 250 秒で進んだノードが 815・775・781 → 862・8
 確かめ: 25 問 (`res_cmp_hash.jsonl`) で状態・ノード数・目的値が全部一致。fuzz 15 本と fuzz_timelimit は 1T・4T とも誤り 0。`check_default.py` 一致。
 
 `ENOMOTO_MIP_LCGSEEN` は残す: eilA101-2 (ノード 1) で切ると命令数が 1.057 倍。cost266-UUE では 0.07% しか効かない。
+
+支配の印 (3 節 4) も残す: proteindesign122trx11p8 (1T・ノード 1 まで、`dnew`・`dnosig`) で、印のビットを 0 にした版は命令数が 1.008 倍 (道筋は同じ)。
+重かったのは木の中のサブ MIP の前処理で、ノード 1 まではその一部しか入らない。木まで進めた命令数は測っていない。
