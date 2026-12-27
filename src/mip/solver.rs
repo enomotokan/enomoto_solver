@@ -32507,10 +32507,24 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // 待ちを戻すのは、前の測り直しからの窓で LCG の効率が木の効率以上だったときだけ (成果が少し増えただけでは戻さない)
                 // 試作 `z` (HEAD5 の案): LCG も木も成果 0 の窓なら倍々にしない (優劣がつかないので同じ手間を配る)
                 if b.r_lforced {
-                    b.r_le = if b.r_win_won(true) || (lcgbank_fix('z') && b.r_win_idle(true, lb, z, rem)) { 0 } else { b.r_le + 1 };
+                    // 試作 `i` (HEAD5 の案 (b')): 前に z が戻した番からの窓で、LCG の成果も LCG による暫定解の改善もなければ、z で戻す先を倍に
+                    if lcgbank_fix('i') && b.r_zback {
+                        let got = b.e_pl > b.r_mark_l[0] || b.r_linc > b.r_mark_linc;
+                        b.r_zexp = if got { 0 } else { b.r_zexp + 1 };
+                    }
+                    let idle = lcgbank_fix('z') && b.r_win_idle(true, lb, z, rem);
+                    b.r_zback = idle && !b.r_win_won(true);
+                    b.r_le = if b.r_win_won(true) {
+                        0
+                    } else if idle {
+                        if lcgbank_fix('i') { b.r_zexp } else { 0 }
+                    } else {
+                        b.r_le + 1
+                    };
                 }
                 b.r_lforced = true;
                 b.r_mark_l = [b.e_pl, b.e_tl, b.e_pt, b.e_tt];
+                b.r_mark_linc = b.r_linc;
                 b.r_mark_lb[0] = lb;
                 b.r_nl += 1;
                 force_l = Some(u);
@@ -32645,6 +32659,10 @@ impl<'a, L: MipLp> Solver<'a, L> {
             b.first_used = Some(used);
         } else if hit {
             b.hit_secs += used;
+        }
+        // 試作 `i`: この LCG の回が暫定解を良くしたか (呼ぶ前の z と比べる)
+        if z2.is_some_and(|z2| z.is_none_or(|z| z2 < z)) {
+            b.r_linc += 1;
         }
         b.win_z = z2;
         b.win_lb = lb2;

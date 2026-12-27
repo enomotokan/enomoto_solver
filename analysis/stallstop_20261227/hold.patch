@@ -1,0 +1,62 @@
+diff --git a/src/mip/separation.rs b/src/mip/separation.rs
+index 626322beb5..b39cac34d3 100644
+--- a/src/mip/separation.rs
++++ b/src/mip/separation.rs
+@@ -3574,6 +3574,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
+         // 40 問では 19 問 27.87 -> 17 問 28.49 (最大 100 ラウンドにすると 16 問 29.77): 根の下界は上がる (neos-1456979
+         // 154 -> 163) が、こちらの 1 ラウンドは HiGHS の数倍重く、根に時間がかかる問題 (qnet1・10teams・misc07) が遅くなる
+         let highs_stall = env_str!("ENOMOTO_MIP_CUT_STALL_HIGHS").is_some() && !self.params.submip;
++        // 診断 `ENOMOTO_MIP_STALL_HOLD=1` (既定では使わない、analysis/stallstop_20261227): 外側の根のカットのループを停滞 (`stall`・`intobj_stall`) では止めず、
++        // 止まるはずだったラウンドを STALLHOLD の行で出して続ける。ラウンド数・時間の上限などほかの止め方はそのまま
++        let stall_hold = !self.params.submip && self.snap.is_none() && env_str!("ENOMOTO_MIP_STALL_HOLD").is_some_and(|v| v != "0");
++        // 診断 `ENOMOTO_MIP_CUTSTOP_LOG`: 選んだカットのうち、前のラウンドまでに同じ列の組で出たものの数 (CUTSEL の行)
++        let mut sel_seen: Option<crate::fixhash::HashSet<Vec<usize>>> =
++            (!self.params.submip && self.snap.is_none() && env_str!("ENOMOTO_MIP_CUTSTOP_LOG").is_some_and(|v| v != "0")).then(Default::default);
+         let first_x = self.lp.col_values();
+         let mut avgdir = vec![0.0f64; n];
+         let mut smooth = 0.0f64;
+@@ -5864,6 +5870,14 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                 (super::dyncount::on() && !self.params.submip && job.is_none()).then(|| chosen.iter().map(|c| if c.src % sepprof::SRC_FACE == sepprof::SRC_TAB { c.sub } else { 0 }).collect());
+             let mut rows: Vec<(Vec<(usize, f64)>, f64, f64)> = chosen.into_iter().map(|c| (c.coefs.to_vec(), f64::NEG_INFINITY, c.rhs)).collect();
+             total_added += rows.len();
++            if let Some(seen) = sel_seen.as_mut() {
++                let old = rows.iter().filter(|(c, _, _)| {
++                    let mut k: Vec<usize> = c.iter().map(|&(j, _)| j).collect();
++                    k.sort_unstable();
++                    !seen.insert(k)
++                }).count();
++                eprintln!("CUTSEL round {round} chosen {} seen {old}", rows.len());
++            }
+             // `x` (共有の置き場がないとき): 負けた写しから足したカットのうち選ばれた数を数える
+             if race_x && !share_keys.is_empty() && job.as_ref().is_some_and(|j| j.share.lock().unwrap().is_none()) {
+                 let used = rows.iter().filter(|(c, _, _)| share_keys.contains(&c.iter().map(|&(j, a)| (j, a.to_bits())).collect::<Vec<_>>())).count();
+@@ -7205,8 +7219,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                             if self.params.verbose {
+                                 eprintln!("MIP: cut loop: {}, LP bound unchanged for {intobj_stall} rounds; stop", if gap2_flat.is_some() { "GAP2_FLAT" } else { "integral objective" });
+                             }
+-                            cutstop = "intobj_stall";
+-                            break;
++                            if stall_hold {
++                                eprintln!("STALLHOLD round {round} reason intobj_stall obj {:.10e} tk {:.0}", obj + p.offset, super::sepalloc::loop_ticks());
++                            } else {
++                                cutstop = "intobj_stall";
++                                break;
++                            }
+                         }
+                     } else {
+                         intobj_stall = 0;
+@@ -7296,8 +7314,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
+                                 if cs_gap.is_some() && self.params.verbose {
+                                     eprintln!("MIP: cut round {round}: stall stop (ENOMOTO_MIP_CUTSTALL_GAP, obj {obj:.10e})");
+                                 }
+-                                cutstop = "stall";
+-                                break;
++                                if stall_hold {
++                                    eprintln!("STALLHOLD round {round} reason stall obj {:.10e} tk {:.0}", obj + p.offset, super::sepalloc::loop_ticks());
++                                } else {
++                                    cutstop = "stall";
++                                    break;
++                                }
+                             } else {
+                             // 第 2 段階へ (ラウンド数の上限を延ばす)
+                             phase2 = true;
