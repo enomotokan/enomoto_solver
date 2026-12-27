@@ -1,0 +1,42 @@
+push 成功 (2 回目)
+## ccr-1beed81b-ex0uhq...origin/ccr-1beed81b-ex0uhq
+9cdf826fce Merge branch 'ccr-1beed81b-ex0uhq' of https://github.com/enomotokan/enomoto_solver into ccr-1beed81b-ex0uhq
+    Finished `release` profile [optimized] target(s) in 4m 00s
+開発 1T 0-3000 1T 誤り 0 / 0-2000 1T 誤り LP 0 MIP 0 (分けない形の誤り 0) 例 []
+開発 4T 0-3000 4T 誤り 0 / 0-2000 4T 誤り LP 0 MIP 0 (分けない形の誤り 0) 例 []
+例1 (正しい値 -4): optimal -4.0 1.0
+例2 float (正しい値 10): optimal 10.0 10.0
+例2 int (正しい値 10): optimal 10.0 10.0
+DEV_END
+snp-02-004-104 4T 上限300 v36b A=1 {'status': 'time_limit', 'objective': 586812080.711521, 'bound': 586784219.6286712, 'time': 344.8688314789997}
+neos-3555904-turama 4T 上限40 v36b A=1 {'status': 'time_limit', 'objective': -34.7, 'bound': -inf, 'time': 47.52395427600004}
+savsched1 4T 上限20 v36b A=1 {'status': 'time_limit', 'objective': 3855.7, 'bound': -inf, 'time': 20.83947845299963}
+neos-3555904-turama 4T 上限20 v36b A=1 {'status': 'time_limit', 'objective': -34.7, 'bound': -inf, 'time': 20.422199116999764}
+neos-3555904-turama 4T 上限40 v36b A=1 {'status': 'time_limit', 'objective': -34.7, 'bound': -inf, 'time': 50.46149489800018}
+savsched1 4T 上限20 v36b A=1 {'status': 'time_limit', 'objective': 7534.3, 'bound': -inf, 'time': 22.85400874800007}
+neos-3555904-turama 4T 上限20 v36b A=1 {'status': 'time_limit', 'objective': -34.7, 'bound': -inf, 'time': 20.230623062000177}
+snp-02-004-104 4T 上限300 v37a A=1 {'status': 'time_limit', 'objective': 586812098.1555941, 'bound': 586784219.6286755, 'time': 300.27823102599996}
+neos-3555904-turama 4T 上限40 v37a A=1 {'status': 'time_limit', 'objective': -34.7, 'bound': -inf, 'time': 40.087195249999695}
+savsched1 4T 上限20 v37a A=1 {'status': 'time_limit', 'objective': 7534.3, 'bound': -inf, 'time': 21.187367656999868}
+neos-3555904-turama 4T 上限20 v37a A=1 {'status': 'time_limit', 'objective': -34.7, 'bound': -inf, 'time': 20.08465618199989}
+neos-3555904-turama 4T 上限40 v37a A=1 {'status': 'time_limit', 'objective': -34.7, 'bound': -inf, 'time': 40.12362543300014}
+savsched1 4T 上限20 v37a A=1 {'status': 'time_limit', 'objective': 7534.3, 'bound': -inf, 'time': 21.026837592999982}
+neos-3555904-turama 4T 上限20 v37a A=1 {'status': 'time_limit', 'objective': -34.7, 'bound': -inf, 'time': 20.129062416000124}
+TIME_END
+unb 37 1T v36b  rc 2 0.0 秒 13 MB
+unb 37 1T v37a  rc 2 0.0 秒 13 MB
+unb 30 1T v36b  rc 2 0.0 秒 13 MB
+unb 30 1T v37a  rc 2 0.0 秒 13 MB
+unb 130 1T v36b  rc 2 0.0 秒 13 MB
+unb 130 1T v37a  rc 2 0.0 秒 13 MB
+unb 35 1T v36b  rc 2 0.0 秒 13 MB
+unb 35 1T v37a  rc 2 0.0 秒 13 MB
+unb 37 4T v36b  rc 2 0.0 秒 13 MB
+unb 37 4T v37a  rc 2 0.0 秒 13 MB
+unb 30 4T v36b  rc 2 0.0 秒 13 MB
+unb 30 4T v37a  rc 2 0.0 秒 13 MB
+unb 130 4T v36b  rc 2 0.0 秒 13 MB
+unb 130 4T v37a  rc 2 0.0 秒 13 MB
+unb 35 4T v36b  rc 2 0.0 秒 13 MB
+unb 35 4T v37a  rc 2 0.0 秒 13 MB
+MEM_END
