@@ -367,21 +367,6 @@ pub(crate) fn try_solve(p: &MipProblem, params: MipParams) -> Option<MipResult> 
     if !on() || blocked_by_child || (params.submip && !sub_ok) || params.restarts > 0 {
         return None;
     }
-    // 試作 `ENOMOTO_MIP_SUBSTOP`: 根のサブ MIP の止め方の情報を、成分ごとに渡し直すために控える ([`COMP_CTL`])。抜けるときに戻す
-    let substop_ctl = if params.submip { super::solver::ROOT_SUBMIP_CTL.with(|s| s.borrow().clone()).filter(|c| c.substop_nosol > 0.0) } else { None };
-    // 解のないうちの予算は、サブ MIP の始め (ここ) から成分を通して数える (最初の成分の根の LP の後の判定で始めると、成分の数だけずれる)
-    if let Some(c) = substop_ctl.as_ref() {
-        let _ = c.substop_t0.compare_exchange(f64::NAN.to_bits(), crate::ticks::total().to_bits(), std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed);
-    }
-    struct CtlRestore(Option<Option<std::sync::Arc<super::solver::SubmipCtl>>>);
-    impl Drop for CtlRestore {
-        fn drop(&mut self) {
-            if let Some(prev) = self.0.take() {
-                COMP_CTL.with(|c| *c.borrow_mut() = prev);
-            }
-        }
-    }
-    let _ctl_restore = CtlRestore(substop_ctl.map(|c| COMP_CTL.with(|x| x.replace(Some(c)))));
     let t0 = std::time::Instant::now();
     // 外側の期限 (成分の求解の中の `ENOMOTO_MIP_DLSTRICT` が見る、[`dl_override`])。呼び出し側の期限があれば早い方
     let tk_start = crate::ticks::total();
@@ -884,32 +869,10 @@ fn rowless_optimum(sub: &MipProblem) -> Option<Vec<f64>> {
 /// 成分を 1 つ解く (中では分け直さない)。`ticks` があればその手間を期限にする ([`crate::ticks::with_budget`])。`start` は最初の暫定解
 /// (成分の空間。[`super::RESTART_SOL`] で渡す)。`off` が 0 でなければ目的の定数として足した問題を解き、結果からは引いて返す ([`Scale`])。
 /// 返す 2 つ目の値は使った手間
-thread_local! {
-    /// 試作 `ENOMOTO_MIP_SUBSTOP` ([`super::solver::substop`]): 成分に分けて解く根のサブ MIP の止め方の情報。サブ MIP の求解は
-    /// [`super::solver::ROOT_SUBMIP_CTL`] を最初の Solver が取り出す (take) ので、成分に分けると最初の成分だけが受け取っていた
-    /// (highschool1-aigio 4T の SUBFIX の RENS: 3 列の成分が受け取り、7418 列の成分は止め方なしで残り時間を全部使った。SWEEP-CUTS の調べ)。
-    /// SUBSTOP のときだけ、成分ごとに同じ情報を渡し直す (手間はこのスレッドで通して数える)。既定の成果連動の打ち切りの道は変えない
-    static COMP_CTL: std::cell::RefCell<Option<std::sync::Arc<super::solver::SubmipCtl>>> = const { std::cell::RefCell::new(None) };
-}
-
 fn solve_child(comp: &Comp, off: f64, child: MipParams, ticks: Option<f64>, start: Option<Vec<f64>>) -> (MipResult, f64) {
     let _g = ChildScope::enter();
     let _rowerr = crate::presolve::rowerr::Carried::enter(comp.err.clone());
     let sub = &comp.sub;
-    // SUBSTOP のときは成分ごとに止め方の情報を渡し直し、成分の印を立てる (抜けるときに戻す)。前の成分の「見つけた」は持ち越さない
-    struct CompFlag(Option<bool>);
-    impl Drop for CompFlag {
-        fn drop(&mut self) {
-            if let Some(v) = self.0 {
-                super::solver::SUBSTOP_COMP.with(|c| c.set(v));
-            }
-        }
-    }
-    let _flag = CompFlag(COMP_CTL.with(|c| c.borrow().clone()).map(|c| {
-        c.substop_found.store(f64::NAN.to_bits(), std::sync::atomic::Ordering::Relaxed);
-        super::solver::ROOT_SUBMIP_CTL.with(|s| *s.borrow_mut() = Some(c));
-        super::solver::SUBSTOP_COMP.with(|x| x.replace(true))
-    }));
     if let Some(x) = start {
         super::RESTART_SOL.with(|s| *s.borrow_mut() = Some(x));
     }
