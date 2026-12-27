@@ -1,7 +1,7 @@
 """REGSCAN: 12/24 の版 (1cab956e30) と今の先端を同じ台で直列・交互に回し、個別に大きく遅くなった問題を洗い出す (HEAD5 の依頼 12-27)。
 python3 run.py 一覧.json [出力.jsonl] → 既定 res.jsonl (続きから)。一覧は [[問題, スレッド数, 種, 腕, 上限秒(, 並べ替え)], ...]。
 並べ替え k (1 以上) は analysis/frac_20261226/permute_mps.py の種 k で行・列を並べ替えた問題 (/home/user/perm_mps に作る)。0 か省略は元の並び。
-腕は版のこと: old = /home/user/es_rs_old (1cab956e30)、new = /home/user/es_rs_new (先端)。それぞれ git archive で取り出した src・python・scripts を
+腕は版のこと (「new@組+組」で、revert.json の組の札を足して既定を前の形に戻す。組は all・gNN・gAA-gBB、「!組」で除く): old = /home/user/es_rs_old (1cab956e30)、new = /home/user/es_rs_new (先端)。それぞれ git archive で取り出した src・python・scripts を
 その場でビルドした .so で、その版の scripts/run_miplib_benchmark.py を使う。環境変数 ENOMOTO_* は渡さない (どちらも既定)。
 OPENBLAS_NUM_THREADS=1・drop_caches なし。計測中の印 <git dir>/measuring を置く。LIMIT 秒 (既定 6000) を過ぎたら次を始めない。
 ログは要る行だけを logs/<tag>.log.gz に、全体は /home/user/losers_full/regscan/ に残す。"""
@@ -39,8 +39,18 @@ for job in JOBS:
     if time.time() - T0 > LIMIT: print("区切り", flush=True); break
     mps = rb.fetch(p, ROOT / ".miplib_cache")
     if perm: mps = permuted(p, mps, perm)
-    W = ARMS[arm]
+    W = ARMS[arm.split("@")[0]]
     env = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")}
+    if "@" in arm:
+        RV = json.load(open(D / "revert.json")); ks = sorted(x for x in RV if x != "_")
+        def pick(t):  # all・gNN (名の頭)・gAA-gBB (範囲)
+            if t == "all": return ks
+            if "-" in t: a, b = t.split("-"); return [k for k in ks if a <= k[:3] <= b]
+            return [k for k in ks if k == t or k[:3] == t]
+        inc, *exc = arm.split("@")[1].split("!")  # 「!」の後は除く (例 all!g01-g08)
+        use = [k for t in inc.split("+") for k in pick(t)]
+        for t in exc: use = [k for k in use if k not in pick(t)]
+        for k in use: env.update(RV[k])
     env.update(OPENBLAS_NUM_THREADS="1", PYTHONPATH=str(W / "python"), ENOMOTO_MIP_LOG="1", ENOMOTO_T_MIP_SEED=str(seed), ENOMOTO_MIP_THREADS=str(th))
     tag = f"{p}_t{th}_s{seed}" + (f"_p{perm}" if perm else "") + f"_{arm}_tl{tl}" + os.environ.get("TAG", ""); fo, fe = FULL / f"{tag}.out", FULL / f"{tag}.err"
     t0 = time.time()
@@ -52,5 +62,5 @@ for job in JOBS:
         f.writelines(l for l in open(fe, errors="replace") if KEEP.match(l))
     keep = {k: res.get(k) for k in ("status", "objective", "bound", "nodes", "time", "root_bound", "first_solution_time", "first_solution_objective", "trace")}
     with open(OUT, "a") as f:
-        f.write(json.dumps({"problem": p, "threads": th, "seed": seed, "arm": arm, "perm": perm, "tl": tl, "src": VER[arm][:10], "cpu": CPU, "result": keep, "wall": round(time.time() - t0, 1), "at": time.strftime("%m-%d %H:%M:%S")}) + "\n")
+        f.write(json.dumps({"problem": p, "threads": th, "seed": seed, "arm": arm, "perm": perm, "tl": tl, "src": VER[arm.split("@")[0]][:10], "cpu": CPU, "result": keep, "wall": round(time.time() - t0, 1), "at": time.strftime("%m-%d %H:%M:%S")}) + "\n")
     print(tag, res.get("status"), res.get("time") and round(res["time"], 1), flush=True)
