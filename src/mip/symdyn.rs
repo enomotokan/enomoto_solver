@@ -408,7 +408,7 @@ pub struct DynSym {
 }
 
 struct OrbState {
-    og: super::symmetry::OrbitalGens,
+    og: std::sync::Arc<super::symmetry::OrbitalGens>,
     stab: RefCell<crate::fixhash::HashMap<Vec<u32>, Rc<Vec<Rc<Vec<u32>>>>>>,
     orbit: RefCell<crate::fixhash::HashMap<(Vec<u32>, u32), Rc<Vec<usize>>>>,
 }
@@ -417,8 +417,9 @@ struct OrbState {
 pub type DynStats = [u64; 4];
 
 impl DynSym {
-    pub fn new(p: &MipProblem, plain: &[Vec<usize>], refl: &[SignedGen]) -> Option<DynSym> {
-        let mut gens: Vec<SignedGen> = plain.iter().filter(|g| g.len() == p.n).map(|g| SignedGen::from_perm(g)).filter(|s| !s.moves.is_empty()).collect();
+    pub fn new(p: &MipProblem, plain: &std::sync::Arc<super::symmetry::OrbitalGens>, refl: &[SignedGen]) -> Option<DynSym> {
+        let og = super::symmetry::OrbitalGens::valid(plain, p.n);
+        let mut gens: Vec<SignedGen> = (0..og.len()).map(|k| SignedGen { moves: og.moved(k).map(|(v, b)| (v as u32, b as u32, false)).collect() }).collect();
         let nplain = gens.len();
         gens.extend(refl.iter().filter(|s| s.moves.iter().all(|m| (m.0 as usize) < p.n && (m.1 as usize) < p.n)).cloned());
         if gens.is_empty() {
@@ -431,9 +432,8 @@ impl DynSym {
             }
         }
         let lsum = (0..p.n).map(|j| p.col_lo[j] + p.col_up[j]).collect();
-        let plain_ok: Vec<Vec<usize>> = plain.iter().filter(|g| g.len() == p.n && g.iter().enumerate().any(|(j, &t)| j != t)).cloned().collect();
-        let orb = (symdyn_orbital() && !plain_ok.is_empty()).then(|| OrbState {
-            og: super::symmetry::OrbitalGens::new(plain_ok),
+        let orb = (symdyn_orbital() && !og.is_empty()).then(|| OrbState {
+            og,
             stab: RefCell::new(crate::fixhash::HashMap::default()),
             orbit: RefCell::new(crate::fixhash::HashMap::default()),
         });
@@ -513,7 +513,7 @@ impl DynSym {
     fn orbits_for(&self, order: &[usize]) -> Vec<(usize, Rc<Vec<usize>>)> {
         let Some(os) = &self.orb else { return Vec::new() };
         let max_orbit = tunable!("ENOMOTO_T_MIP_SYMDYN_ORBIT", 4096usize, usize);
-        let max_gens = tunable!("ENOMOTO_T_MIP_SYMDYN_GENS", 64usize, usize).max(os.og.gens.len());
+        let max_gens = tunable!("ENOMOTO_T_MIP_SYMDYN_GENS", 64usize, usize).max(os.og.len());
         let memo_cap = tunable!("ENOMOTO_T_MIP_SYMDYN_MEMO", 20000usize, usize);
         let mut stab = os.stab.borrow_mut();
         let mut orbm = os.orbit.borrow_mut();
@@ -746,7 +746,7 @@ mod tests {
     fn symdyn_lex_fixes() {
         let rows = vec![vec![(0, 1.0), (1, 1.0)]];
         let p = prob(2, rows, vec![f64::NEG_INFINITY], vec![2.0], vec![1.0, 1.0]);
-        let ds = DynSym::new(&p, &[vec![1, 0]], &[]).unwrap();
+        let ds = DynSym::new(&p, &std::sync::Arc::new(crate::mip::symmetry::OrbitalGens::new(&[vec![1, 0]])), &[]).unwrap();
         let mut dom = Domain::new(&p);
         dom.tighten_upper(&p, 0, 0.0);
         let mut st = [0; 4];
@@ -760,7 +760,7 @@ mod tests {
     fn symdyn_orbit_fixes_whole_orbit() {
         let rows = vec![vec![(0, 1.0), (1, 1.0), (2, 1.0), (3, 1.0)]];
         let p = prob(4, rows, vec![f64::NEG_INFINITY], vec![4.0], vec![1.0; 4]);
-        let mut ds = DynSym::new(&p, &[vec![1, 2, 3, 0]], &[]).unwrap();
+        let mut ds = DynSym::new(&p, &std::sync::Arc::new(crate::mip::symmetry::OrbitalGens::new(&[vec![1, 2, 3, 0]])), &[]).unwrap();
         let mut dom = Domain::new(&p);
         dom.tighten_upper(&p, 0, 0.0);
         let mut st = [0; 4];
@@ -768,7 +768,7 @@ mod tests {
         assert_eq!(dom.up[1], 0.0);
         assert_eq!(dom.up[2], 1.0);
         ds.orb = Some(OrbState {
-            og: crate::mip::symmetry::OrbitalGens::new(vec![vec![1, 2, 3, 0]]),
+            og: std::sync::Arc::new(crate::mip::symmetry::OrbitalGens::new(&[vec![1, 2, 3, 0]])),
             stab: RefCell::new(crate::fixhash::HashMap::default()),
             orbit: RefCell::new(crate::fixhash::HashMap::default()),
         });

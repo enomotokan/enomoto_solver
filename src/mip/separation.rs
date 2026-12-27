@@ -6526,6 +6526,9 @@ impl<'a, L: MipLp> Solver<'a, L> {
                     return false;
                 }
             }
+            // 試験用 (`ENOMOTO_MIP_CUTFAIL_CHECK` の `t`): 最初の失敗に見せかけ、下の確かめの道を通す
+            let cf_test = lp_failures == 0 && !self.params.submip && job.is_none() && self.snap.is_none() && super::solver::cutfail_test();
+            let st = if cf_test { LpStatus::Error } else { st };
             if st != LpStatus::Optimal {
                 // 数値的に困ったら今回のカットを外して戻す
                 let mut remove = vec![false; self.lp.num_rows()];
@@ -6554,7 +6557,30 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let it2 = self.lp.total_iterations();
                 let t_re = std::time::Instant::now();
                 let lp_secs_failed = t_lp0.elapsed().as_secs_f64();
-                let st2 = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
+                let mut st2 = self.lp.solve(&SolveLimits { deadline: self.deadline, ..Default::default() });
+                if cf_test && st2 == LpStatus::Optimal {
+                    st2 = LpStatus::Error;
+                }
+                // `ENOMOTO_MIP_CUTFAIL_CHECK` ([`super::solver::cutfail_check`]): 外す前は最適だった LP が最適にならない。根の LP と同じく確かめる
+                if matches!(st2, LpStatus::Infeasible | LpStatus::Error | LpStatus::IterationLimit) && !self.params.submip && job.is_none() && self.snap.is_none() && !self.time_up() && super::solver::cutfail_check() {
+                    let st_raw = st2;
+                    st2 = self.root_lp_recheck(st2, "LP without the cuts");
+                    if st2 == LpStatus::Infeasible {
+                        // 別スレッドが見つけた解を先に受け取る (解があれば実行不能ではない)
+                        self.join_fj_thread();
+                        if self.lcgt.is_some() {
+                            self.lcgt_drain();
+                        }
+                        self.root_cut_infeas = self.incumbent.is_none() && !(self.prune_limit() < f64::INFINITY);
+                    }
+                    if self.params.verbose {
+                        eprintln!("MIP: cut round {round}: CUTFAIL_CHECK: the LP without the cuts was {st_raw:?}, checked: {st2:?} ({:.2}s)", self.start.elapsed().as_secs_f64());
+                    }
+                    if self.root_cut_infeas {
+                        user_log!("Root cuts: the LP is infeasible after removing the cuts ({:.2}s)", self.start.elapsed().as_secs_f64());
+                        return false;
+                    }
+                }
                 if self.params.verbose && saved_state.is_some() {
                     eprintln!("MIP: cut round {round}: re-solve from the saved state: {} iters", self.lp.total_iterations() - it2);
                 }
