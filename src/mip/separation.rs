@@ -8067,8 +8067,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             let (s, e) = (self.pool_start[k] as usize, self.pool_start[k + 1] as usize);
             let mut act = 0.0;
-            for t in s..e {
-                act += self.pool_val[t] * x[self.pool_idx[t] as usize];
+            for (&v, &j) in self.pool_val[s..e].iter().zip(&self.pool_idx[s..e]) {
+                act += v * x[j as usize];
             }
             let r = self.cut_pool[k].1;
             let eff = (act - r) / self.cut_pool[k].2.max(1e-12);
