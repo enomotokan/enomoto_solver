@@ -4071,7 +4071,8 @@ pub(crate) fn solve_problem(p: &MipProblem, params: MipParams, use_presolve: boo
     if outer && prbord::on() {
         prbord::reset();
     }
-    let real_frac = if outer { problem::split_real_fractions(p) } else { None };
+    // (成分の求解に渡る問題の境界は、もう伝播が緩めた後のもの。元のデータの端数は一番外でずらしてある)
+    let real_frac = if outer && !compsplit::in_child() { problem::split_real_fractions(p) } else { None };
     let p = real_frac.as_ref().unwrap_or(p);
     let t0 = std::time::Instant::now();
     let tk_all = outer.then(|| tkscan::span("rest"));
