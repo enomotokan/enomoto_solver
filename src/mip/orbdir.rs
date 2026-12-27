@@ -71,9 +71,10 @@ fn colors(p: &MipProblem) -> Vec<u64> {
     }
 }
 
-/// `dom` で、静的なオービトープ `o` の固定と行の伝播を変わらなくなるまで繰り返す。矛盾すれば偽
-fn close(p: &MipProblem, dom: &mut Domain, o: &Orbitope) -> bool {
+/// `dom` で、静的なオービトープ `o` の固定と行の伝播を変わらなくなるまで繰り返す。矛盾すれば偽。`work` に見たオービトープの成分の数を足す
+fn close(p: &MipProblem, dom: &mut Domain, o: &Orbitope, work: &mut u64) -> bool {
     loop {
+        *work += (o.vars.len() * o.vars[0].len()) as u64;
         if dom.infeasible || !dom.propagate(p) {
             return false;
         }
@@ -89,8 +90,17 @@ fn close(p: &MipProblem, dom: &mut Domain, o: &Orbitope) -> bool {
     }
 }
 
+/// 記録の `pos` 番目から後に新しく固定された整数列の数
+fn fixed_since(p: &MipProblem, dom: &Domain, pos: usize) -> usize {
+    let mut c: Vec<usize> = dom.changed_since(pos).filter(|&j| p.is_int[j] && dom.lo[j] == dom.up[j]).collect();
+    c.sort_unstable();
+    c.dedup();
+    c.len()
+}
+
 /// 静的にするオービトープ `o` (行は全部パッキング) の行の順。`dom` は、ほかのオービトープの固定だけが入った定義域で、選んだ順の固定を足して返す。
-/// 手間 (走査した行の長さ) が `cap` を越えたら、残りは同点の崩し方の順
+/// 選ぶのは `x_{i,c} = 0` (c > i) が出る先頭の「列の数 - 1」行だけ (supportcase18 の 1100×9 で全部の行を選ぶと 30 秒かかった)。残りと、
+/// 手間 (走査した行の長さ + オービトープの成分の数) が `cap` を越えた後は、同点の崩し方の順
 fn order(p: &MipProblem, dom: &mut Domain, o: &Orbitope, color: &[u64], greedy: bool, cap: u64) -> Vec<usize> {
     let (r, s) = (o.vars.len(), o.vars[0].len());
     let mut left: Vec<usize> = (0..r).collect();
@@ -103,33 +113,34 @@ fn order(p: &MipProblem, dom: &mut Domain, o: &Orbitope, color: &[u64], greedy: 
     }
     let mut ord: Vec<usize> = Vec::with_capacity(r);
     // 位置 i に行 k を置いたときの固定。矛盾すれば偽
-    let place = |dom: &mut Domain, ord: &[usize], k: usize| -> bool {
+    let mut work = 0u64;
+    let place = |dom: &mut Domain, ord: &[usize], k: usize, work: &mut u64| -> bool {
         for &j in o.vars[k].iter().skip(ord.len() + 1) {
             dom.tighten_upper(p, j, 0.0);
         }
         let mut rows = ord.to_vec();
         rows.push(k);
-        close(p, dom, &o.sub_rows(&rows))
+        close(p, dom, &o.sub_rows(&rows), work)
     };
-    while !left.is_empty() && dom.debug_work() < cap && !super::presolve_late() {
+    while ord.len() + 1 < s && !left.is_empty() && dom.debug_work() + work < cap && !super::presolve_late() {
         let mut best: Option<(usize, usize)> = None;
         for (t, &k) in left.iter().enumerate() {
             let pos = dom.stack_len();
-            let ok = place(dom, &ord, k);
-            let n = if ok { (0..p.n).filter(|&j| p.is_int[j] && dom.lo[j] == dom.up[j]).count() } else { usize::MAX };
+            let ok = place(dom, &ord, k, &mut work);
+            let n = if ok { fixed_since(p, dom, pos) } else { usize::MAX };
             dom.backtrack_to(p, pos);
             if best.is_none_or(|b| n > b.0) {
                 best = Some((n, t));
             }
-            if dom.debug_work() >= cap {
+            if dom.debug_work() + work >= cap {
                 break;
             }
         }
         let k = left.remove(best.unwrap().1);
-        let ok = place(dom, &ord, k);
+        let ok = place(dom, &ord, k, &mut work);
         ord.push(k);
-        // 矛盾 (問題が実行不能) か、1 を置ける列が残っていない
-        if !ok || ord.len() >= s && o.vars.iter().flatten().all(|&j| dom.lo[j] == dom.up[j]) {
+        // 矛盾 (問題が実行不能)
+        if !ok {
             break;
         }
     }
