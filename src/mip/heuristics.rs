@@ -2555,6 +2555,11 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let nfi = (0..sub.n).filter(|&j| sub.is_int[j] && sub.col_lo[j] < sub.col_up[j]).count();
             (h.finish() & 0xffff_ffff, nfi, self.incumbent.as_ref().map_or(f64::INFINITY, |(z, _)| *z))
         });
+        // 試作 `ENOMOTO_MIP_SUBCONT`: [`Self::root_reduced_cost`] が置いた印を受け取る
+        let sc_twice = std::mem::take(&mut self.sc_twice);
+        let sc_t0 = crate::ticks::total();
+        let sc_went = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let sc_bounds = sc_twice.then(|| (sub.col_lo.clone(), sub.col_up.clone()));
         let hs_drop = self.hs_drop();
         let r0 = self.submip_r0_on();
         // `ENOMOTO_MIP_SUBMIP_HIGHS` の `g`: ギャップを親と同じにする (HiGHS は `mip_rel_gap = 0`)
@@ -2743,6 +2748,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             let c = super::solver::SubmipCtl::new(self.prune_limit()).with_nosol(nosol).with_subcap(self.root_lp_secs).with_subcap_t(self.params.time_limit)
                 .with_fj_calls(self.fj_calls.clone())
                 .with_outer_t1(super::solver::heur1t('n') && self.params.threads <= 1 && self.pool.is_none());
+            let c = c.with_sc_twice(tk_u_budget.filter(|_| sc_twice).map(|b| (crate::ticks::total(), b)), &sc_went);
             // 試作 `ENOMOTO_MIP_LOSE6_2_SUBLB`: 目的関数を変えないサブ MIP に外側の下界を渡す
             let c = if super::solver::lose6_2_sublb() && cutoff.is_none() { c.with_outer_lb(self.root_lb_now(), self.bg_watch_job()) } else { c };
             super::solver::ROOT_SUBMIP_CTL.with(|s| *s.borrow_mut() = Some(std::sync::Arc::new(c)));
@@ -2790,6 +2796,12 @@ impl<'a, L: MipLp> Solver<'a, L> {
         if let Some((id, prev)) = &trace {
             SUBMIP_TAG.with(|t| *t.borrow_mut() = prev.clone());
             eprintln!("MIP: SMT end id={id} status={:?} nodes={} objective={:?} secs={:.3} T={:.3}{}", r.status, r.nodes, r.objective, t_sub.elapsed().as_secs_f64(), submip_trace_secs(), if paused.is_some() { " paused=1" } else { "" });
+        }
+        if sc_went.load(std::sync::atomic::Ordering::Relaxed) {
+            self.sc_done = sc_bounds;
+            if self.params.verbose {
+                eprintln!("MIP:   SUBCONT: the root sub-MIP of {} went on past its limit in place of the identical LP face: nodes {}, objective {:?}, {:.3} ticks in all", self.heur_label, r.nodes, r.objective, (crate::ticks::total() - sc_t0) * 1e-9);
+            }
         }
         self.submip_full_nodes = r.nodes >= node_limit;
         crate::mip::dyncount_pre::cap(if self.nodes <= 1 { crate::mip::dyncount_pre::K::SUBMIP_NODES_ROOT } else { crate::mip::dyncount_pre::K::SUBMIP_NODES_TREE }, r.nodes as f64, node_limit as f64);
@@ -4751,7 +4763,19 @@ impl<'a, L: MipLp> Solver<'a, L> {
             self.submip_fix_rate = Some(fr);
         }
         let tk = crate::ticks::total() as f64;
+        // 試作 `ENOMOTO_MIP_SUBCONT` ([`super::solver::subcont`]): 次の LP face が同じ問題なら、上限に着いてもその分の手間だけ続けさせる
+        self.sc_twice = super::solver::subcont()
+            && self.nodes <= 1
+            && self.snap.is_none()
+            && self.pool.is_none()
+            && self.params.threads <= 1
+            && !self.parallel_submips
+            && !self.params.sub_outer
+            && env_str!("ENOMOTO_MIP_NO_LPFACE").is_none()
+            && env_str!("ENOMOTO_MIP_LPFACE").is_none_or(|v| v.is_empty() || v == "0")
+            && self.lp_face_bounds().is_some_and(|(l, u, _, _)| l == lo && u == up);
         let r = self.solve_submip(lo, up, 500);
+        self.sc_twice = false;
         crate::mip::dyncount_pre::res(crate::mip::dyncount_pre::K::RRC_RES, r, tk, (1000.0 * fr) as u64);
         self.submip_time_frac = keep;
         // 試作 `ENOMOTO_MIP_FJLCG` の `r` ([`Self::rrc_polish`]): サブ MIP が解を出したら、その解から FJLCG の LCG と Local-MIP で磨く
