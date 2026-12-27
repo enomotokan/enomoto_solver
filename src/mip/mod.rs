@@ -15888,7 +15888,9 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
     let fin = |x: f64| if x.is_finite() { x } else { 0.0 };
     // 試作 `ENOMOTO_MIP_SPARSIFY_SIGN` (既定は切、analysis/bab6iter_20261226 の 9 節): 不等式の行の書き換えを係数の符号で見送る。
     // `f` = 残る係数のどれかの符号が裏返る書き換えを見送る、`b` = 整数列の符号がそろった行を正負の混ざった行にする書き換えを見送る、
-    // `u` = 整数列の符号がそろった行で、残る係数の符号が裏返る書き換えだけを見送る (もともと混ざった行の裏返りは app1-2 で LP の値を上げているので残す)、
+    // `u` = 整数列の符号がそろった行で、残る係数の符号が裏返る書き換えだけを見送る 、
+    // `m` = `b` と `f` の両方に当たる (符号のそろった行で、残る係数の一部だけが裏返って混ざる) 書き換えだけを見送る。app1-2 は行の符号が全部裏返って反対向きに
+    // そろう形で、LP の値を上げているので残す、
     // `n` = 数えるだけ (道筋は変えない)。waihi では負荷の行 (z >= Σ p x) に割り当ての等式の倍を足して符号が裏返り、
     // 非零は 1% しか減らないのに根の LP の反復が 15 倍になる
     let sign_mode = env_str!("ENOMOTO_MIP_SPARSIFY_SIGN").filter(|v| *v != "0" && *v != "off");
@@ -16035,8 +16037,8 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
                     let mixes = before != (true, true) && after == (true, true);
                     sg_flip += flips as usize;
                     sg_mix += mixes as usize;
-                    sg_uni += (flips && before != (true, true)) as usize;
-                    if (mode == "f" && flips) || (mode == "b" && mixes) || (mode == "u" && flips && before != (true, true)) {
+                    sg_uni += (flips && mixes) as usize;
+                    if (mode == "f" && flips) || (mode == "b" && mixes) || (mode == "m" && flips && mixes) || (mode == "u" && flips && before != (true, true)) {
                         continue;
                     }
                 }
@@ -16104,7 +16106,7 @@ fn sparsify_rows_highs(rows: &mut [Vec<(usize, f64)>], row_lo: &mut [f64], row_u
         }
     }
     if let Some(mode) = sign_mode {
-        diag_log!("MIP: SPARSIFY_SIGN {mode}: {sg_ops} rewrites, {sg_ineq} on inequality rows, {sg_flip} flip a sign, {sg_mix} mix the signs, {count} rows changed, {sg_uni} flip a sign of a one-signed row");
+        diag_log!("MIP: SPARSIFY_SIGN {mode}: {sg_ops} rewrites, {sg_ineq} on inequality rows, {sg_flip} flip a sign, {sg_mix} mix the signs, {count} rows changed, {sg_uni} both");
     }
     for (i, row) in r.into_iter().enumerate() {
         if changed[i] {
