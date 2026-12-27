@@ -423,6 +423,7 @@ pub(crate) fn drop_row(p: MipProblem, cutoff: f64, verbose: bool) -> MipProblem 
 
 /// LP で外す境界 (列, 上限か, LP に見せる値)。打ち切り値が今の境界以下なら、境界を超えた点は打ち切り値で必ず刈られるので無限にする。
 /// そうでなければ問題の境界のまま据える (後から伝播で締まっても LP には渡さない)
+/// 打ち切り値がなく問題の境界も無限なら、呼び出し側が始めの伝播の後の境界に替える (`x` のように働く文字のない値を与えると、この処理だけになる)
 pub(crate) fn lp_hide(p: &MipProblem, cutoff: f64) -> Option<(usize, bool, f64)> {
     if !on() || has('l') {
         return None;
