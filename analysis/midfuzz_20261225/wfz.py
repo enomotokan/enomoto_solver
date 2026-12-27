@@ -34,23 +34,29 @@ def ratio(s, x):
     else:
         lp, _ = g['gen'](s, True); rows = list(zip(lp[4], lp[5], lp[6])) if len(lp) > 6 else None
         if rows is None: return None
-    inf = float('inf'); w = 0.0
+    inf = float('inf'); w, rhs = 0.0, 0.0
     for t, a, b in rows:
         act = sum(F(v) * F(x[j]) for j, v in t); W = F(1, 10**6) + 8 * F(2) ** -52 * sum(abs(F(v) * F(x[j])) for j, v in t)
-        d = max(F(a) - act if a > -inf else F(0), act - F(b) if b < inf else F(0)); w = max(w, float(d / W))
-    return w
+        d = max(F(a) - act if a > -inf else F(0), act - F(b) if b < inf else F(0))
+        if float(d / W) > w:
+            w, rhs = float(d / W), (a if a > -inf and act < F(a) else b)
+    return w, rhs
+def bad_kind(rt, rhs):
+    """幅を越えた点の区分 (SWEEP-BRANCH の頼み、2026-12-27。捨てずに分けて数える): 比 1.05 以下 = rowsum (倍精度の行の和の丸め 1 つ分ほど)、
+    一番破れた行の右辺の絶対値が 1000 以下 = relterm (is_feasible が右辺 1000 以下の行に認める相対 1e-9 の項の内側)、ほか = real"""
+    return 'rowsum' if rt <= 1.05 else 'relterm' if abs(rhs) <= 1000 else 'real'
 def good(q, refs):
     st, ob = q['status'], q['obj']
     return st == 'optimal' and bool(refs) and any(abs(ob - v) <= 1e-6 * (1 + abs(v)) for v in refs)
-cnt = {'n': 0, 'ok': 0, 'flag': 0, 'carry': 0, 'badpt': 0}; t0 = time.time()
+cnt = {'n': 0, 'ok': 0, 'flag': 0, 'carry': 0, 'badpt': 0, 'rowsum': 0, 'relterm': 0, 'real': 0}; t0 = time.time()
 for b0 in range(s0, s0 + N, B):
     seeds = list(range(b0, min(b0 + B, s0 + N))); res = ours(seeds)
     for s in seeds:
         q = res[s]; refs = refs_of(s); cnt['n'] += 1
-        rt = ratio(s, q['x']) if q.get('x') else None
+        rt, rhs = (ratio(s, q['x']) or (None, None)) if q.get('x') else (None, None)
         if rt is not None and rt > 1:
-            cnt['badpt'] += 1
-            print(json.dumps({'kind': kind, 'th': int(th), 'seed': s, 'badpt': rt, 'status': q['status'], 'obj': q['obj'], 'refs': refs}), flush=True)
+            cnt['badpt'] += 1; bk = bad_kind(rt, rhs); cnt[bk] += 1
+            print(json.dumps({'kind': kind, 'th': int(th), 'seed': s, 'badpt': rt, 'bad_kind': bk, 'rhs': rhs, 'status': q['status'], 'obj': q['obj'], 'refs': refs}), flush=True)
         if good(q, refs):
             cnt['ok'] += 1
             continue
@@ -58,4 +64,4 @@ for b0 in range(s0, s0 + N, B):
         q1 = ours([s])[s]; carry = (q1['status'], q1['obj']) != (q['status'], q['obj'])
         cnt['carry'] += carry
         print(json.dumps({'kind': kind, 'th': int(th), 'seed': s, 'status': q['status'], 'obj': q['obj'], 'single': [q1['status'], q1['obj']], 'carry': carry, 'refs': refs}), flush=True)
-print(json.dumps({'kind': 'summary', 'type': kind, 'th': int(th), 'from': s0, 'n': cnt['n'], 'ok': cnt['ok'], 'flag': cnt['flag'], 'carry': cnt['carry'], 'badpt': cnt['badpt'], 'secs': round(time.time() - t0)}), flush=True)
+print(json.dumps({'kind': 'summary', 'type': kind, 'th': int(th), 'from': s0, 'n': cnt['n'], 'ok': cnt['ok'], 'flag': cnt['flag'], 'carry': cnt['carry'], 'badpt': cnt['badpt'], 'rowsum': cnt['rowsum'], 'relterm': cnt['relterm'], 'real': cnt['real'], 'secs': round(time.time() - t0)}), flush=True)
