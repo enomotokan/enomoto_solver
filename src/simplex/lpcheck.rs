@@ -408,6 +408,15 @@ mod tests {
         }
     }
 
+    /// 4T の根の LP の同時実行で、丸めに埋もれた「実行不能」が先に着くと信用し、暫定解の 293728.299 を最適と返していた (約半分の割合。
+    /// `mip/solver.rs` の `lpinf_fresh_check`)
+    #[test]
+    fn marginal_root_infeasibility_is_not_trusted() {
+        for _ in 0..12 {
+            check_mips_t(&[("wide_mip_1346", 293721.41057)], 4);
+        }
+    }
+
     /// 解き直しの標準形の費用が小さすぎて、最適でない点が被約費用の許容を通っていた ([`exact_form`])
     #[test]
     fn small_costs_are_scaled_in_the_exact_form() {
