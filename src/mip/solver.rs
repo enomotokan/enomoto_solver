@@ -10673,7 +10673,15 @@ impl<'a, L: MipLp> Solver<'a, L> {
     /// `Infeasible` (信用する)。実行可能 (最適) なら、その基底を `self.lp` に移して解き直した状態を返す (それでも実行不能なら `Error`
     /// = 結論なし)。それ以外 (時間・反復の上限など) は `Error`。温め始動・全論理変数基底の双対単体法が実行不能と判定した LP でも、
     /// 一から作った LP は実行可能と出ることがある (analysis/wrong_widden_20261117 の 2 節)
-    fn lpinf_fresh_check(&mut self, lim: &SolveLimits) -> LpStatus {
+    ///
+    /// 係数の範囲が広い問題で、一から作った LP の証明も際どいときの扱い (`ENOMOTO_T_MIP_NODEINF`、既定 3。analysis/widecoef_20261224 の 38 節):
+    /// - 0: 信用する (0.3.6 までの動き)。
+    /// - 1: 「実行不能」を確かめる慎重な解き直し ([`super::domain::Careful`]) の間だけ `Error` にする。
+    /// - 2: 常に `Error`。ノードの LP がほとんど際どい問題で、木を閉じられなくなる。
+    /// - 3: 1 に加えて、根の LP (`root`) なら `Error` にして後の安全網 (尺度を調整した二段解法) に回し、ノードの LP なら同じ解法で
+    ///   解き直して裁定する。4T の根の LP の同時実行で、丸めに埋もれた「実行不能」が先に着くと、一から作った LP も同じ結論になって
+    ///   信用していた (scripts/lp_fuzz_wide.py の MIP の種 1346)
+    fn lpinf_fresh_check(&mut self, lim: &SolveLimits, root: bool) -> LpStatus {
         lpinf_count(0);
         let n = self.p.n;
         let m = self.lp.num_rows();
@@ -10682,9 +10690,25 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let (clo, cup): (Vec<f64>, Vec<f64>) = (0..n).map(|j| self.lp.col_bounds(j)).unzip();
         let mut fresh = L::new(&clo, &cup, &self.lp.costs(), &rows, &rlo, &rup);
         let it0 = fresh.total_iterations();
-        let st = fresh.solve(&SolveLimits { iteration_limit: lim.iteration_limit, deadline: lim.deadline, ..Default::default() });
+        let mut st = fresh.solve(&SolveLimits { iteration_limit: lim.iteration_limit, deadline: lim.deadline, ..Default::default() });
+        let mut untrusted = false;
+        if st == LpStatus::Infeasible && super::domain::wide_range(self.p) && lp_farkas_marginal(&fresh, n) {
+            let mode = tunable!("ENOMOTO_T_MIP_NODEINF", 3usize, usize);
+            untrusted = super::domain::careful(mode.min(1)) || mode == 2 || mode >= 3 && root;
+            if !untrusted && mode >= 3 {
+                // 尺度を調整した写しで解き直して裁定する: 最適が出れば下でその基底から解き直し、結論が出なければ信用しない
+                match fresh.solve_scaled_rescue(&SolveLimits { iteration_limit: lim.iteration_limit, deadline: lim.deadline, ..Default::default() }) {
+                    Some(LpStatus::Infeasible) | None => {}
+                    Some(s) => st = s,
+                }
+            }
+        }
         self.node_iters += fresh.total_iterations() - it0;
         match st {
+            LpStatus::Infeasible if untrusted => {
+                lpinf_count(1);
+                LpStatus::Error
+            }
             LpStatus::Infeasible => LpStatus::Infeasible,
             LpStatus::Optimal => {
                 lpinf_count(4);
@@ -12551,7 +12575,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 // HIGHSFIX (analysis/highsfix_20261211、利用者の判断): 元の問題の空間で確かめる ([`super::origchk`])。前処理が許容の内で緩めた分だけ
                 // 元の問題を破る解は、元の問題で研磨した値で比べ、直らなければ暫定解にしない (打ち切り値に使わず木を続ける)
                 if !self.params.submip {
-                    match super::origchk::check(self.params.chain_id, self.p, &x, z) {
+                    match super::origchk::check(self.params.chain_id, self.p, &x, z, self.deadline) {
                         super::origchk::Check::Ok => {}
                         super::origchk::Check::Raised(zo) => {
                             z = zo;
@@ -18256,7 +18280,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // として下の安全網 (尺度を調整した二段解法・内点法) に回す (analysis/wrong_widden_20261117)
         if self.lpinf_untrusted(root_st) && !self.time_up() {
             lpinf_count(3);
-            root_st = self.lpinf_fresh_check(&SolveLimits { deadline: self.deadline, ..Default::default() });
+            root_st = self.lpinf_fresh_check(&SolveLimits { deadline: self.deadline, ..Default::default() }, true);
             if self.params.verbose {
                 eprintln!("MIP: root LP marginally infeasible; checked with a fresh LP: {root_st:?}");
             }
@@ -22682,7 +22706,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 let mut lpinf_marg = false;
                 if self.lpinf_untrusted(st) {
                     lpinf_marg = true;
-                    st = { let _g = det_l_guard(); self.lpinf_fresh_check(&capped(self, u64::MAX)) };
+                    st = { let _g = det_l_guard(); self.lpinf_fresh_check(&capped(self, u64::MAX), false) };
                     if st == LpStatus::TimeLimit && !self.time_up() {
                         st = LpStatus::Error;
                     }
@@ -36729,6 +36753,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             }
             last = s0;
             let s3p = s3propstat();
+            let wc0 = super::domain::work_cuts();
             if !self.dom.propagate(self.p) {
                 if s3p {
                     S3PROP[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -36736,6 +36761,8 @@ impl<'a, L: MipLp> Solver<'a, L> {
                 self.add_conflict();
                 return false;
             }
+            // 押し上げが終わらないなら、この周の残りの伝播だけして止める
+            let creep = self.dom.creeping(self.p, s0, wc0, "node");
             if s3p {
                 for (j, _, _) in self.dom.changes_since(s0) {
                     S3PROP[if self.p.is_int[j] { 1 } else { 2 }].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -36796,7 +36823,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
             if !self.orbital_fixing_checked(changes) {
                 return false;
             }
-            if self.dom.stack_len() == s0 {
+            if creep || self.dom.stack_len() == s0 {
                 break;
             }
         }
@@ -40174,7 +40201,7 @@ impl<'a, L: MipLp> Solver<'a, L> {
         // 99981 を「最適」と返した)。勝つ前に元の問題で確かめ直す。`ENOMOTO_T_MIP_ORIGCHK_RST=0` で前の形
         let robj = match (&r.x, r.objective, &self.incumbent) {
             (Some(x2), Some(z2), Some((z, _))) if z2 < *z && !self.params.submip && tunable!("ENOMOTO_T_MIP_ORIGCHK_RST", 1usize, usize) != 0 => {
-                let zo = match super::origchk::check(self.params.chain_id, p, x2, z2) {
+                let zo = match super::origchk::check(self.params.chain_id, p, x2, z2, self.deadline) {
                     super::origchk::Check::Ok => z2,
                     super::origchk::Check::Raised(zo) => zo,
                     super::origchk::Check::Reject => f64::INFINITY,
@@ -44937,11 +44964,13 @@ impl<'a, L: MipLp> Solver<'a, L> {
         let prev = super::UNB_CHECK.with(|f| f.replace(feas));
         let r = crate::log::suspend(|| super::solve_problem(&sub, params, env_str!("ENOMOTO_MIP_NO_PRESOLVE").is_none()));
         super::UNB_CHECK.with(|f| f.set(prev));
+        // 確かめる時間がなくて退けた点があれば、「実行不能」とは言えない ([`super::origchk::late_min`])
+        let status = if super::origchk::late_min(chain_id).is_some() && r.status == MipStatus::Infeasible { MipStatus::TimeLimit } else { r.status };
         super::origchk::forget(chain_id);
         if self.params.verbose {
             eprintln!("MIP: intercept problem {:?} ({:.2}s)", r.status, self.start.elapsed().as_secs_f64());
         }
-        match r.status {
+        match status {
             _ if r.x.is_some() => MipStatus::Unbounded,
             MipStatus::Infeasible => MipStatus::Infeasible,
             MipStatus::TimeLimit if capped => MipStatus::InfeasibleOrUnbounded,

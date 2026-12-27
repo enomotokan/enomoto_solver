@@ -528,6 +528,43 @@ impl Domain {
         self.stack[pos.min(self.stack.len())..].iter().map(|c| (c.col, c.upper, c.new))
     }
 
+    /// `ENOMOTO_MIP_LCGCREEP` ([`super::lcg::lcg_creep`]) の守り。固定点まで伝播をくり返す所 (LCG の探索・空間の見積もり・プロービング・
+    /// 節の簡単化・節の溜めと論理の制約の伝播・木のノード) で共通に使う: 1 回の伝播が手間の上限で打ち切られ (`cuts0` は前の [`work_cuts`])、記録の位置 `from` より後に動いた列が
+    /// 1 つ以上あり、全部が今も片側の無限な整数列なら真。上限のない整数列どうしの押し上げは固定点に着かないので、呼ぶ側はくり返しをやめる
+    pub fn creeping(&self, p: &MipProblem, from: usize, cuts0: u64, site: &str) -> bool {
+        let r = super::lcg::lcg_creep()
+            && work_cuts() != cuts0
+            && self.stack.len() > from
+            && self.stack[from..].iter().all(|c| p.is_int[c.col] && !(self.lo[c.col].is_finite() && self.up[c.col].is_finite()));
+        if r && env_str!("ENOMOTO_MIP_LOG").is_some() {
+            eprintln!("MIP: LCGCREEP ({site}): only integer columns with an infinite side moved in a propagation cut by its work cap ({} changes)", self.stack.len());
+        }
+        r
+    }
+
+    /// `ENOMOTO_MIP_LCGCREEP` の `n` ([`super::lcg::lcg_creep_far`]): [`Self::creeping`] の「幅が無限」の代わりに、残りの周の見込みで決める。
+    /// 手間の上限で打ち切られ、`from` より後に動いた列が全部まだ固定されていない整数列で、固定までに要る周の数 (残りの幅 ÷ この周に縮んだ幅) が
+    /// どの列も行と列の数の和を超えるなら真 (行から列へ 1 度ずつ伝わる連鎖の長さの程度を超える)
+    pub fn creeping_far(&self, p: &MipProblem, from: usize, cuts0: u64) -> bool {
+        if !super::lcg::lcg_creep_far() || work_cuts() == cuts0 || self.stack.len() <= from {
+            return false;
+        }
+        let ch = &self.stack[from..];
+        if ch.iter().any(|c| !p.is_int[c.col] || self.lo[c.col] >= self.up[c.col]) {
+            return false;
+        }
+        let mut mv: std::collections::BTreeMap<usize, f64> = std::collections::BTreeMap::new();
+        for c in ch {
+            *mv.entry(c.col).or_default() += (c.new - c.old).abs();
+        }
+        let rounds = mv.iter().map(|(&j, &m)| if m.is_finite() { (self.up[j] - self.lo[j]) / m } else { 0.0 }).fold(f64::INFINITY, f64::min);
+        let r = rounds > (p.n + p.m) as f64;
+        if r && env_str!("ENOMOTO_MIP_LOG").is_some() {
+            eprintln!("MIP: LCGCREEP (search, far): {} integer columns need {rounds:.3e} more rounds of {} changes ({} rows + columns)", mv.len(), ch.len(), p.n + p.m);
+        }
+        r
+    }
+
     /// 前回呼んでから記録が最も短くなったときの長さを返し、今の長さから数え直す。
     pub fn take_low_water(&mut self) -> usize {
         let l = self.low_water.min(self.stack.len());

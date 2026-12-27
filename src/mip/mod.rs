@@ -1613,6 +1613,15 @@ fn solve_mip_inner(
         };
         (r.nodes, r.lp_iterations) = (nodes, lp_iterations);
     }
+    if !params.submip {
+        // 確かめる時間がなくて退けた点があれば、木を閉じていても「最適」「実行不能」とは言わない ([`origchk::late_min`])
+        if let Some(zl) = origchk::late_min(params.chain_id) {
+            if matches!(r.status, MipStatus::Optimal | MipStatus::Infeasible | MipStatus::InfeasibleOrUnbounded) {
+                r.status = MipStatus::TimeLimit;
+            }
+            r.best_bound = r.best_bound.min(zl);
+        }
+    }
     // `ENOMOTO_MIP_BOUND_STEP` (試作、既定では使わない): 元の問題の目的値が刻みの格子 (`offset + k * step`) にしか乗らなければ、
     // 報告の下界を格子の点に切り上げる (木の中の切り上げ [`solver::Solver::step_lb`] は前処理後の問題の刻みで行う。こちらは
     // 前処理・後処理の修復・再スタートを通った後の値に、元の問題で確かな刻みを当てる)。切り上げた下界が暫定解の値に届けば最適
@@ -3305,16 +3314,28 @@ fn portfolio_bound(params: &MipParams, z: f64) -> f64 {
     if params.gap_given() { z - params.abs_gap.max(params.rel_gap * z.abs().max(1.0)) } else { z }
 }
 
+/// 残りの秒 `left` から決まる求解の期限 ([`false_win`] の研磨の LP に渡す)。上限なしなら `None`
+fn chk_dl(left: f64) -> Option<std::time::Instant> {
+    left.is_finite().then(|| std::time::Instant::now() + std::time::Duration::from_secs_f64(left.clamp(0.0, 1e9)))
+}
+
 /// 木の解 `x` (元の問題 `p` の点、値 `z`) が、別に知っている解の値 `u` に、行を破った分だけの偽の値で勝っているか。勝っていれば研磨した値を返す。
 /// 木が受け取りの場 ([`origchk`]) で値を直しても、点は木の問題の点のままなので、返る値は点から計算し直した直す前の値に戻っている。そのまま
 /// 比べると正しい解を捨てる (fuzz_smallcoef 種 1111 の 4 スレッド: 元の行を絶対 4.6e-4 破る −16.999 (研磨すると 99981) が、前処理と並走する
 /// 解探しの見つけた正しい −12.999 に勝っていた。再スタートの戻りの `ENOMOTO_T_MIP_ORIGCHK_RST` と同じ形)。
 /// 研磨するのは `u` に勝ち、破れが丸めを越える点だけ。研磨の LP が解けなければ今までどおり木の解を採る。`ENOMOTO_T_MIP_TPRE_RECHK=0` で前の形
-fn false_win(p: &MipProblem, x: &[f64], z: f64, u: f64, tol: f64) -> Option<f64> {
+///
+/// 研磨の LP は求解の期限 `dl` までにする (期限なしで一から解いて、snp-02-004-104 の 4 スレッドで上限を 60 秒越えていた。
+/// analysis/snpover_20261226)。間に合わなければ、元の行を絶対の許容の内で守る点 ([`origchk::abs_ok`]) だけを採り、それも破る点は勝ちと
+/// 認めない (呼び出し側が、確かめてある解に戻す)。`ENOMOTO_T_MIP_CHK_DL=0` で期限なし (前の形)
+fn false_win(p: &MipProblem, x: &[f64], z: f64, u: f64, tol: f64, dl: Option<std::time::Instant>) -> Option<f64> {
     if z >= u - tol || tunable!("ENOMOTO_T_MIP_TPRE_RECHK", 1usize, usize) == 0 || origchk::rel_viol(p, x) <= 4.0 * f64::EPSILON * (p.n.max(1) as f64).sqrt() {
         return None;
     }
-    polish_in_problem(p, &mut x.to_vec(), z).filter(|&zn| zn > z + tol && zn >= u - tol)
+    match origchk::polish_until(p, &mut x.to_vec(), z, dl) {
+        origchk::Timed::Done(r) => r.filter(|&zn| zn > z + tol && zn >= u - tol),
+        origchk::Timed::Late => (!origchk::abs_ok(p, x)).then_some(z),
+    }
 }
 
 /// テスト用: 前処理の中の解を取り出す前に待つ時間 (並走する解探しが先に解を見つける順番を作る)
@@ -4537,11 +4558,13 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
         None => params,
     };
     // 結果に x_orig を当てはめる (木の解が U より悪いかなければ x_orig。実行不能・最適 (= U より良い解はない) なら最適、下界は U 以下に)
+    // 木から戻ったときに偽の勝ちでないと確かめた点 (同じ点の研磨の LP を `tpre_patch` でもう一度解かない。答えは同じ)
+    let win_ok: std::cell::RefCell<Option<Vec<f64>>> = std::cell::RefCell::new(None);
     let tpre_patch = |mut r: solver::MipResult| -> solver::MipResult {
         if let Some((u, x)) = tpre_orig.as_ref() {
             // 前処理なしの解き直しでも、木が元の行を破る点を許容の内として受け取ることがある: 偽の値の勝ちなら捨て、証明も信じない
             if let (false, Some(z), Some(y)) = (params.submip, r.objective, &r.x) {
-                if false_win(p, y, z, *u, proof_tol(&params, z)).is_some() {
+                if win_ok.borrow().as_ref() != Some(y) && false_win(p, y, z, *u, proof_tol(&params, z), chk_dl(remaining(params).time_limit)).is_some() {
                     (r.x, r.objective) = (None, None);
                     if r.status == MipStatus::Optimal {
                         r.status = MipStatus::NotSolved;
@@ -5129,13 +5152,16 @@ fn solve_problem_inner(p: &MipProblem, params: MipParams, use_presolve: bool) ->
             // 木の解が、前処理の中で知った解 (`tpre_orig`) に偽の値で勝っていないか ([`false_win`])。「最適」なら証明も怪しいので前処理なしで
             // (丸めの余裕を数える慎重な形で) 解き直し、時間切れなどなら木の解を捨てる (どちらも、下の `tpre_patch` が前の解を予備の答えにする)
             if let (true, false, Some((u, _)), Some(z), Some(x)) = (ok, params.submip, &tpre_orig, r.objective, &r.x) {
-                if let Some(zn) = false_win(p, x, z, *u, proof_tol(&params, z)) {
+                if let Some(zn) = false_win(p, x, z, *u, proof_tol(&params, z), chk_dl(remaining(params).time_limit)) {
                     if params.verbose {
-                        eprintln!("MIP: TPRE_RECHK: the tree solution {z:.10e} is {zn:.10e} after polishing in the original problem and does not beat the known {u:.10e}");
+                        let how = if zn == z { " (could not be checked before the deadline)" } else { "" };
+                        eprintln!("MIP: TPRE_RECHK: the tree solution {z:.10e} is {zn:.10e} after polishing in the original problem and does not beat the known {u:.10e}{how}");
                     }
                     (r.x, r.objective) = (None, None);
                     ok = r.status != MipStatus::Optimal;
                     careful = (!ok).then(domain::Careful::new);
+                } else {
+                    *win_ok.borrow_mut() = Some(x.clone());
                 }
             }
             if !ok && r.status == MipStatus::TimeLimit && remaining(params).time_limit <= 0.0 && env_def!("ENOMOTO_MIP_LATE_NO_RESOLVE", "1").is_some() {
@@ -6163,7 +6189,8 @@ fn build_prestruct(mut p: MipProblem, _params: &MipParams) -> MipProblem {
     // 試作 `ENOMOTO_MIP_DEPDROP=s` (analysis/nodewarm_20261129 の 14 節): 多品種フローの網 (根の最初の分離からここへ移した) とクリークのグラフを、
     // 従属な等式を消す前 ([`solver::depdrop_struct`] の前) の行から作る
     if solver::depdrop_struct_mode().is_some() {
-        let (nets, _) = mcf::extract(&p);
+        // 網の検出の中でも前処理の期限を見る (期限を過ぎると網なしで抜ける。savsched1 で 10 秒前後かかる。analysis/snpover_20261226 の 8 節)
+        let (nets, _) = crate::cancel::with_deadline(PRESOLVE_DEADLINE.with(|d| d.get()).filter(|_| dlstrict('s')), || mcf::extract(&p));
         if !nets.is_empty() {
             s.mcf = Some(std::sync::Arc::new(mcf::McfPre { nets, aux: std::sync::Arc::new(Vec::new()), base_m: p.m }));
         }
@@ -7558,6 +7585,12 @@ pub(crate) fn presolve_stop() -> bool {
     // 試作 `HYBRID` の `e`: 1 スレッドの副の流れの時分けの呼び口 ([`sideflow`])
     crate::cancel::poll_yield();
     (crate::cancel::halted() || crate::ticks::over() || PRESOLVE_DEADLINE.with(|d| d.get()).is_some_and(|d| std::time::Instant::now() >= d)) && env_str!("ENOMOTO_MIP_NO_PRESOLVE_STOP").is_none()
+}
+
+/// `ENOMOTO_MIP_DLSTRICT` の `s`: 止めの合図が来たか、前処理の期限を過ぎたか。[`presolve_stop`] と違い、手間の上限は見ない
+/// (期限の前の道筋を変えずに、重い段の途中で抜けるため)
+fn presolve_late() -> bool {
+    dlstrict('s') && (crate::cancel::halted() || PRESOLVE_DEADLINE.with(|d| d.get()).is_some_and(|d| std::time::Instant::now() >= d))
 }
 
 /// `ENOMOTO_MIP_PRESOLVE_STOP_FINE` (analysis/objtarget_20261119/ の 10 節。**2026-11-20 に既定にした: `=0`・`off` で使わない (前の形)**): プロービングで止めの合図
@@ -9516,7 +9549,7 @@ fn orbpp_reprobe(prob: &mut MipProblem, orbs: &[symmetry::Orbitope]) -> [usize; 
         // (3) プロービング (固定だけ)
         let f0 = count_fixed(&dom, prob);
         for j in 0..prob.n {
-            if dom.debug_work() - w0 > work_cap {
+            if dom.debug_work() - w0 > work_cap || presolve_late() {
                 break;
             }
             if !bin(prob, j) || dom.lo[j] == dom.up[j] {
@@ -9572,7 +9605,7 @@ fn orbpp_reprobe(prob: &mut MipProblem, orbs: &[symmetry::Orbitope]) -> [usize; 
             prob.col_lo[j] = prob.col_lo[j].max(dom.lo[j]);
             prob.col_up[j] = prob.col_up[j].min(dom.up[j]);
         }
-        if count_fixed(&dom, prob) == before || dom.debug_work() - w0 > work_cap {
+        if count_fixed(&dom, prob) == before || dom.debug_work() - w0 > work_cap || presolve_late() {
             break;
         }
     }
@@ -18025,4 +18058,28 @@ impl Drop for DebugSolScope {
 /// `=0`・`off` で使わない (前の既定)、`=early` は前処理の前にかける試作)。analysis/dualeq2_20261127
 pub(crate) fn dualeq() -> Option<&'static str> {
     env_def!("ENOMOTO_MIP_DUALEQ", "1")
+}
+
+#[cfg(test)]
+mod tpre_tests {
+    use super::*;
+
+    /// 確かめの LP が期限に間に合わないとき ([`origchk::polish_until`]): 元の行を絶対の許容の内で守る点の勝ちは認め、許容を越えて破る点の
+    /// 勝ちは認めない (行の大きさに比例する許容の内でも)。期限の前なら LP で確かめる
+    #[test]
+    fn false_win_after_the_deadline_needs_the_absolute_tolerance() {
+        // x0 + x1 >= 1e6 (x0 は整数)、x1 の費用 1
+        let p = MipProblem::from_rows(vec![0.0, 0.0], vec![10.0, 1e7], vec![0.0, 1.0], 0.0, 1.0, vec![true, false], vec![vec![(0, 1.0), (1, 1.0)]], vec![1e6], vec![f64::INFINITY]);
+        let past = Some(std::time::Instant::now());
+        let far = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
+        let (ok, bad) = ([10.0, 999_990.0 - 5e-7], [10.0, 999_990.0 - 5e-4]);
+        assert!(p.is_feasible(&bad, domain::FEASTOL));
+        let u = 999_990.0;
+        // 知っている解に僅かに勝つ点 (値は破った分だけ低い)
+        assert!(false_win(&p, &ok, p.objective(&ok), u, 1e-8, past).is_none());
+        assert!(false_win(&p, &bad, p.objective(&bad), u, 1e-8, past).is_some());
+        assert!(false_win(&p, &bad, p.objective(&bad), u, 1e-8, far).is_some());
+        // 本当に勝っている点は、期限の前なら破っていても LP で確かめて認める
+        assert!(false_win(&p, &bad, p.objective(&bad), u + 1.0, 1e-8, far).is_none());
+    }
 }

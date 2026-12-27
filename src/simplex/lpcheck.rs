@@ -396,6 +396,26 @@ mod tests {
         }
     }
 
+    fn check_mips_t(cases: &[(&str, f64)], threads: usize) {
+        for &(name, z) in cases {
+            let (vars, obj, cons) = load(name);
+            let set = MipSettings { rel_gap: Some(0.0), threads: Some(threads), ..Default::default() };
+            let r = crate::mip::solve_mip(&vars, &obj, &cons, crate::types::RootSolver::Simplex, LpOptions::default(), set);
+            assert_eq!(r.status, Status::Optimal, "{name}");
+            let got = value(&obj, &r.x.unwrap());
+            assert!((got - z).abs() <= 1e-6 * z.abs(), "{name}: {got} != {z}");
+        }
+    }
+
+    /// 4T の根の LP の同時実行で、丸めに埋もれた「実行不能」が先に着くと信用し、暫定解の 293728.299 を最適と返していた (約半分の割合。
+    /// `mip/solver.rs` の `lpinf_fresh_check`)
+    #[test]
+    fn marginal_root_infeasibility_is_not_trusted() {
+        for _ in 0..12 {
+            check_mips_t(&[("wide_mip_1346", 293721.41057)], 4);
+        }
+    }
+
     /// 厳密な伝播は、余裕のある矛盾は証明し、丸めの大きさの矛盾 (1e11 級の行で 1e-6) は証明しない
     #[test]
     fn exact_propagation_proves_only_beyond_rounding() {
