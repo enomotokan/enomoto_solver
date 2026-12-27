@@ -1,9 +1,9 @@
-"""効く 19 問 (変わった所から見る順の 13 問と PREGD=pgd の 7 問、重なりは gfd) の ×1・q1・q2 で、4 つの腕の前処理だけを通す: python3 pre4.py <版> <並列> <並び,...>。結果は pre4.jsonl"""
+"""効く 19 問 (変わった所から見る順の 13 問と PREGD=pgd の 7 問、重なりは gfd) の ×1・q1・q2 で、4 つの腕の前処理だけを通す: python3 pre4.py <版> <並列> <並び,...>。結果は pre4.jsonl。環境変数 ARMS・PS で腕と問題の一覧を替える"""
 import json, os, re, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 D = Path(__file__).resolve().parent; M = D.parents[1]; C = M / ".miplib_cache"; O = D / "pre4.jsonl"
-ARM = dict(json.load(open(D / "arms.json"))); PS = json.load(open(D / "p19.json"))
+ARM = dict(json.load(open(D / os.environ.get("ARMS", "arms.json")))); PS = json.load(open(D / os.environ.get("PS", "p19.json")))
 base = {k: v for k, v in os.environ.items() if not k.startswith("ENOMOTO_")} | dict(OPENBLAS_NUM_THREADS="1", ENOMOTO_MIP_THREADS="1", ENOMOTO_MIP_LOG="1", ENOMOTO_MIP_DEBUG_PRETIME="stop", ENOMOTO_T_MIP_SEED="1")
 def perm(x):
     p, q = x; f = C / f"{p}__{q}.mps"
